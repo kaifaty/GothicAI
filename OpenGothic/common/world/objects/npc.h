@@ -1033,6 +1033,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool      implGoTo   (uint64_t dt);
     bool      implGoTo   (uint64_t dt, float destDist);
     bool      implSimpleGoTo(uint64_t dt, float destDist);
+    bool      advanceSimpleEdge(uint64_t dt, const Tempest::Vec3& target);
     auto      societyRouteDestination() const -> const WayPoint*;
     bool      nativeBodyAction() const;
     bool      hasNativeCombatActivity() const;

@@ -17,9 +17,9 @@ bool Npc::societyWalkReady() const {
   if(!point->isConnected() || point->isGuarded() || point->isFreePoint() || point->ladder!=nullptr ||
      aiQueue.size()!=0 || aiQueueOverlay.size()!=0)
     return false;
-  auto vertex = point->groundPos;
-  vertex.y = simpleMovement.ground->heightAt(vertex);
-  if((vertex-position()).quadLength()<=.01f*.01f)
+  const auto to = point->groundPos-position();
+  // Return to the full tick even if X/Z reached the vertex before its height.
+  if(to.x*to.x+to.z*to.z<=.01f*.01f)
     return false;
   const auto gameNow = owner.time();
   if(!aiState.started || aiState.eTime<=gameNow ||
@@ -83,5 +83,5 @@ void Npc::stepSocietyWalk(uint64_t dt) {
   if(visual.hasGaze())
     implHeadBack(dt);
   meleeAiDodgeTiming.reset();
-  implSimpleGoTo(dt,0.f);
+  advanceSimpleEdge(dt,go2.wp->groundPos);
   }

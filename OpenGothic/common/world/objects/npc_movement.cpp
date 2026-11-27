@@ -648,6 +648,10 @@ bool Npc::implSimpleGoTo(uint64_t dt, float destDist) {
       }
     }
 
+  return advanceSimpleEdge(dt,target);
+  }
+
+bool Npc::advanceSimpleEdge(uint64_t dt, const Vec3& target) {
   const auto direction = target-position();
   if(go2.flag!=GT_Flee && implTurnTo(direction.x,direction.z,AnimationSolver::TurnType::Std,dt)) {
     simpleMovement.body = BS_STAND;
