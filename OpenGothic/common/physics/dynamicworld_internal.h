@@ -3,6 +3,7 @@
 #include "dynamicworld.h"
 #include "collisionworld.h"
 #include "convexparts.h"
+#include "npccontactgrid.h"
 
 #include <Tempest/Log>
 
@@ -210,6 +211,7 @@ struct DynamicWorld::NpcBody {
   bool          enable   = true;
   bool          suspended = false;
   size_t        frozen   = size_t(-1);
+  size_t        activeSlot = size_t(-1);
   uint64_t      lastMove = 0;
 
   // Relevant for npc-to-npc collision; Jolt does not move these ellipsoids.
@@ -263,7 +265,9 @@ struct DynamicWorld::NpcBodyList final {
     float    x    = 0.f;
     };
 
-  NpcBodyList(DynamicWorld& wrld):wrld(wrld){
+  NpcBodyList(DynamicWorld& wrld, bool indexActive):wrld(wrld){
+    if(indexActive)
+      cells=std::make_unique<NpcContactGrid>();
     body  .reserve(1024);
     frozen.reserve(1024);
     }
@@ -311,10 +315,24 @@ struct DynamicWorld::NpcBodyList final {
     }
 
   void add(NpcBody* b){
+    if(cells) {
+      b->activeSlot=body.size();
+      cells->add(b->pos.x,b->pos.z);
+      }
     Record r;
     r.body = b;
     r.x    = b->pos.x;
     body.push_back(r);
+    }
+
+  void removeActive(size_t i) {
+    if(cells) {
+      cells->eraseSwap(i);
+      body.back().body->activeSlot=i;
+      body[i].body->activeSlot=size_t(-1);
+      }
+    body[i]=body.back();
+    body.pop_back();
     }
 
   bool del(void* b) {
@@ -337,8 +355,7 @@ struct DynamicWorld::NpcBodyList final {
           if(arr[j].body!=nullptr)
             arr[j].body->frozen=j;
         } else {
-        arr[i]=arr.back();
-        arr.pop_back();
+        removeActive(i);
         }
       return true;
       }
@@ -362,9 +379,7 @@ struct DynamicWorld::NpcBodyList final {
 
     fr.body = nullptr;
 
-    Record r;
-    r.body = &n;
-    body.push_back(r);
+    add(&n);
 
     n.lastMove = tick;
     n.frozen   = size_t(-1);
@@ -528,14 +543,22 @@ struct DynamicWorld::NpcBodyList final {
       return false;
 
     bool ret=false;
-    for(;l!=r;++l){
-      auto& v = (*l);
+    const auto test = [&](const Record& v) {
       if(replaySeq!=0 && v.body!=nullptr && hiddenByReplay(*v.body))
-        continue;
+        return;
       if(v.body!=nullptr && v.body->enable && hasCollision(n,*v.body,normal,colDepth)) {
         npc = v.body->toNpc();
         ret = true;
         }
+      };
+    if(!sorted && cells) {
+      std::vector<size_t> slots;
+      cells->candidates(n.pos.x,n.pos.z,maxRXZ+n.maxRXZ,slots);
+      for(auto i:slots)
+        test(arr[i]);
+      } else {
+      for(;l!=r;++l)
+        test(*l);
       }
     return ret;
     }
@@ -555,8 +578,7 @@ struct DynamicWorld::NpcBodyList final {
     for(size_t i=0;i<body.size();) {
       if(body[i].body->lastMove!=tick){
         auto b = body[i];
-        body[i]=body.back();
-        body.pop_back();
+        removeActive(i);
 
         b.x = b.body->pos.x;
         frozen.push_back(b);
@@ -572,7 +594,7 @@ struct DynamicWorld::NpcBodyList final {
         }
       else if(frozen[i].body->lastMove==tick){
         frozen[i].body->frozen=size_t(-1);
-        body.push_back(frozen[i]);
+        add(frozen[i].body);
         frozen[i]=frozen.back();
         frozen.pop_back();
         }
@@ -587,6 +609,7 @@ struct DynamicWorld::NpcBodyList final {
 
   DynamicWorld&         wrld;
   std::vector<Record>   body, frozen;
+  std::unique_ptr<NpcContactGrid> cells;
 
   uint64_t              tick   = 0;
   float                 maxRXZ = 0;

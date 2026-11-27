@@ -118,6 +118,23 @@ namespace PhysicsContract {
     const auto cleared=world.rayNpc({900,90,0},{1100,90,0},nullptr);
     require(cleared.npcHit==nullptr,"removing a moved NPC must remove its only broad-phase record");
     world.tick(0);
+
+    auto walker=world.addGhostObj(&shape);
+    auto vacated=world.addGhostObj(&shape);
+    auto neighbor=world.addGhostObj(&shape);
+    walker.setPosition({-514,1000,0});
+    neighbor.setPosition({3000,1000,0});
+    require(!walker.hasCollision(),"distant active NPC must not block walking");
+    vacated.suspendBody(); // the last active slot is now the neighbor's new slot
+    neighbor.setPosition({-510,1000,0});
+    require(walker.hasCollision(),"teleported active NPC across a cell boundary must block walking immediately");
+    DynamicWorld::CollisionTest trial;
+    neighbor.testMove({3000,1000,0},{3000,1000,0},trial);
+    require(walker.hasCollision(),"a trial position must not move the blocker in the contact index");
+    neighbor.suspendBody();
+    require(!walker.hasCollision(),"a suspended NPC must leave its contact cell");
+    neighbor.resumeBody();
+    require(walker.hasCollision(),"a resumed NPC must immediately rejoin its contact cell");
     }
 
   void testNpcScalarWitness() {

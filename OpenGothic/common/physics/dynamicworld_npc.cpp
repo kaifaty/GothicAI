@@ -61,6 +61,8 @@ void DynamicWorld::NpcItem::setPosition(const Tempest::Vec3& pos, bool keepSuspe
   }
 
 void DynamicWorld::NpcItem::implSetPosition(const Tempest::Vec3& pos) {
+  if(obj->activeSlot!=size_t(-1))
+    owner->npcList->cells->move(obj->activeSlot,pos.x,pos.z);
   obj->setPosition(pos);
   }
 
@@ -287,7 +289,7 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
     const int count = std::max(1,int(std::ceil(delta.length()/std::max(obj->stepSz*0.5f,1.f))));
     auto accepted = initial;
     for(int i=1;i<=count;++i) {
-      obj->setPosition(initial+delta*(float(i)/float(count)));
+      implSetPosition(initial+delta*(float(i)/float(count)));
       for(auto& obstacle:obstacles) {
         Tempest::Vec3 normal;
         float depth = 0;
@@ -327,7 +329,7 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
         break;
       accepted = obj->pos;
       }
-    obj->setPosition(initial);
+    implSetPosition(initial);
     return accepted;
     };
   bool requestClipped = false;
@@ -370,7 +372,7 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
       moved.steep = support.steep;
       }
     }
-  obj->setPosition(accepted);
+  implSetPosition(accepted);
   owner->npcList->onMove(*obj);
   owner->bulletList->onMoveNpc(*obj,*owner->npcList);
   result.position = accepted;

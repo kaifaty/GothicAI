@@ -265,7 +265,7 @@ DynamicWorld::DynamicWorld(PhysicsHost* owner, const StaticCollision::Input& inp
     }
 
   world->setBBox(bbox[0],bbox[1]);
-  npcList   .reset(new NpcBodyList(*this));
+  npcList   .reset(new NpcBodyList(*this,npcPairBoundsFirst));
   bulletList.reset(new BulletsList(*this));
   bboxList  .reset(new BBoxList   (*this));
 
