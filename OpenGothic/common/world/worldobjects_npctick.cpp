@@ -83,7 +83,11 @@ size_t WorldObjects::clearIdleNpcCadence(uint64_t clock, size_t visited) {
     const auto i = npc.societyDispatchIndex;
     const bool passed = i<visited;
     const auto bit = uint64_t(1)<<(i%64);
-    deferred += passed && (idleReady[i/64]&bit)==0;
+    if(passed && (idleReady[i/64]&bit)==0) {
+      ++deferred;
+      if((societyWalkParked[i/64]&bit)!=0)
+        ++simTiers.societyWalkDeferred;
+      }
     state.pending = (passed ? simTickClock : clock)-state.lastIdleTick;
     state.idleParked = false;
     }
@@ -100,6 +104,7 @@ void WorldObjects::prepareIdleNpcCadence(uint64_t dt, uint64_t period) {
     refreshSocietyDispatch();
     const auto words = nativeNpcMask.size();
     idleParked.assign(words,0);
+    societyWalkParked.assign(words,0);
     idleReady.resize(words);
     idleUrgent = std::make_unique<std::atomic<uint64_t>[]>(words);
     for(auto& mask:idlePhase)
@@ -138,6 +143,8 @@ void WorldObjects::parkIdleNpc(Npc& npc) {
   const auto phase = NpcSimTick::phase(npc,idlePeriod);
   const auto age = state.lastIdleTick+3*idlePeriod/2+1;
   idleParked[word] |= bit;
+  if(state.walkScheduled)
+    societyWalkParked[word] |= bit;
   idleReady[word] |= bit; // This slot has already been visited this step.
   idlePhase[phase][word] |= bit;
   idleAge[age%IdleAgeSlots][word] |= bit;
@@ -151,6 +158,7 @@ void WorldObjects::unparkIdleNpc(Npc& npc, uint64_t clock) {
   const auto phase = NpcSimTick::phase(npc,idlePeriod);
   const auto age = state.lastIdleTick+3*idlePeriod/2+1;
   idleParked[word] &= ~bit;
+  societyWalkParked[word] &= ~bit;
   idleUrgent[word].fetch_and(~bit,std::memory_order_relaxed);
   idlePhase[phase][word] &= ~bit;
   idleAge[age%IdleAgeSlots][word] &= ~bit;
@@ -205,8 +213,10 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
   uint64_t simTicked = 0, simDeferred = 0, simNative = 0;
   uint64_t societySkipped = 0;
   size_t idleDeferred = 0;
+  const auto walkDeferredBefore = simTiers.societyWalkDeferred;
   const auto previous = simTickClock;
   simTickClock += dt;
+  prepareSocietyWalk(frozen);
   const auto period = !frozen && cfg.scope==NpcSimTick::Scope::Graph &&
                       !BodyController::hasOwners() && BodyObservations::watchedCount()==0 ? cfg.periodMs : 0;
   {
@@ -279,13 +289,11 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
         continue;
         }
       simTicked += simplified ? 1 : 0;
-      if(simplified && NpcSimTiers::farClassProfile())
-        NpcSimTiers::profileFarTick(npc,owed,simTiers);
-      else
-        npc.tick(owed);
+      stepNpc(npc,owed,simplified);
       }
     if(idlePeriod!=0 && !idleCadenceInvalid && dt<idlePeriod && &npc!=pl && tier==NpcSimTier::Simplified &&
-       npc.weaponState()==WeaponState::Fist && !npc.graphMovementFallback() && NpcSimTick::qualifies(npc,cfg.scope))
+       (state.walkScheduled || npc.weaponState()==WeaponState::Fist) &&
+       !npc.graphMovementFallback() && NpcSimTick::qualifies(npc,cfg.scope))
       parkIdleNpc(npc);
     if(tier==NpcSimTier::Simplified && (nativeCombat || npc.nativeCombatMovement()))
       ++simTiers.nativeCombatNpcTicks;
@@ -297,8 +305,11 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
   if(idlePeriod!=0 && idleCadenceInvalid)
     idleDeferred += clearIdleNpcCadence(previous,i);
   if(idlePeriod!=0) {
-    for(size_t word=0; word<idleParked.size(); ++word)
-      idleDeferred += size_t(std::popcount(idleParked[word]&~idleReady[word]));
+    for(size_t word=0; word<idleParked.size(); ++word) {
+      const auto deferred = idleParked[word]&~idleReady[word];
+      idleDeferred += size_t(std::popcount(deferred));
+      simTiers.societyWalkDeferred += size_t(std::popcount(deferred&societyWalkParked[word]));
+      }
 #ifndef NDEBUG
     for(const auto& ptr:npcArr) {
       const auto& npc = *ptr;
@@ -314,10 +325,11 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
 #endif
     }
   simDeferred += idleDeferred;
-  simNative += profiled ? idleDeferred : 0;
+  const auto idleNativeDeferred = idleDeferred-(simTiers.societyWalkDeferred-walkDeferredBefore);
+  simNative += profiled ? idleNativeDeferred : 0;
   tierTicks[size_t(NpcSimTier::Simplified)] += idleDeferred;
-  simTiers.nativeCombatNpcTicks += idleDeferred;
-  FrameProfile::add(FrameProfile::Amount::NpcIdleWheelDeferred,idleDeferred);
+  simTiers.nativeCombatNpcTicks += idleNativeDeferred;
+  FrameProfile::add(FrameProfile::Amount::NpcIdleWheelDeferred,idleNativeDeferred);
   if(runOpen)
     tierMs[size_t(runTier)] += std::chrono::duration<double,std::milli>(Clock::now()-runStart).count();
   tierZone.reset();

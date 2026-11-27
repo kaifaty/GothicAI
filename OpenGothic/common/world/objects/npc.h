@@ -716,6 +716,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool      societyGestureNeedsPose(uint64_t leadMs) const;
     std::string_view societyRoutineBlocker(std::string_view state, bool groupPilot, bool wide) const;
     bool      trySocietyEarlyTick();
+    bool      societyWalkReady() const;
+    void      stepSocietyWalk(uint64_t dt);
     void      applySimTier(NpcSimTier t);
     bool      canDeferIdleMonsterBody() const;
     bool      canSleepMonsterRest() const;
@@ -1070,6 +1072,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      restoreActivityEvents(const ActivityEvents::Record* activity);
     void      tickActivityEvents(bool runLoop);
     void      tickActivityDeadline();
+    bool      tickBenchOverride(uint64_t dt);
     void      fireActivityWatchdog();
     void      dropActivityCommand();
     void      stepActivityEvents(uint16_t wakes);

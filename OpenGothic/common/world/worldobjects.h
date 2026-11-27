@@ -286,7 +286,7 @@ class WorldObjects final {
     static constexpr size_t IdleAgeSlots = 2*NpcSimTick::MaxPeriodMs+1;
     std::array<std::vector<uint64_t>, NpcSimTick::MaxPeriodMs> idlePhase;
     std::array<std::vector<uint64_t>, IdleAgeSlots> idleAge;
-    std::vector<uint64_t> idleParked, idleReady;
+    std::vector<uint64_t> idleParked, idleReady, societyWalkParked;
     std::unique_ptr<std::atomic<uint64_t>[]> idleUrgent;
     uint64_t idlePeriod = 0;
     bool idleCadenceInvalid = true;
@@ -362,6 +362,10 @@ class WorldObjects final {
     void                              updateSimTiers(bool beforeTick);
     // worldobjects_npctick.cpp: the Npc::tick loop; far NPCs at the rate of world/npcsimtick.h
     void                              tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool freeCam, bool frozen);
+    void                              stepNpc(Npc& npc, uint64_t dt, bool simplified);
+    bool                              societyWalkOutsideInterest(const Npc& npc) const;
+    void                              prepareSocietyWalk(bool frozen);
+    std::optional<AnimationLod::View>  societyWalkView;
     uint64_t                          simTickClock = 0; // the sum of the dt the loop handed out (not dtPlayer)
     void                              updateNpcPolicies(const Npc* player, const Tempest::Vec3& position);
 

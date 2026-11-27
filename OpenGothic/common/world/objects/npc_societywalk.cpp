@@ -1,0 +1,87 @@
+#include "npc.h"
+
+#include "game/bodycontroller.h"
+#include "game/npckeys.h"
+#include "world/world.h"
+
+bool Npc::societyWalkReady() const {
+  if(go2.flag!=GT_Way || go2.npc!=nullptr || go2.wp==nullptr || wayPath.first()==nullptr ||
+     simpleMovement.edgeTo!=go2.wp || simpleMovement.ground==nullptr ||
+     !simpleMovement.active || !usesSimplifiedMovement() || !isHuman() ||
+     aiPolicy!=NpcProcessPolicy::AiFar2 || isDown() || isInAir() || isExternalControl() ||
+     currentInteract!=nullptr || mvAlgo.state()!=MoveAlgo::Run || !simpleMovement.body)
+    return false;
+  if(*simpleMovement.body!=BS_RUN && *simpleMovement.body!=BS_WALK)
+    return false;
+  const auto* point = go2.wp;
+  if(!point->isConnected() || point->isGuarded() || point->isFreePoint() || point->ladder!=nullptr ||
+     aiQueue.size()!=0 || aiQueueOverlay.size()!=0)
+    return false;
+  auto vertex = point->groundPos;
+  vertex.y = simpleMovement.ground->heightAt(vertex);
+  if((vertex-position()).quadLength()<=.01f*.01f)
+    return false;
+  const auto gameNow = owner.time();
+  if(!aiState.started || aiState.eTime<=gameNow ||
+     (activityEvents.activity!=nullptr && (activityEvents.deadline<=gameNow ||
+       activityEvents.retry || activityEvents.restart)))
+    return false;
+
+  const auto now = owner.tickCount();
+  // Exclude work that can interrupt the step or call into game scripts.
+  if(waitTime>=now || nativeBodyAction() ||
+     currentLookAt!=nullptr || currentLookAtNpc!=nullptr || itemUse.item!=0 || foodPool.remaining!=0 ||
+     castLevel!=CS_NoCast || peeStream || spellFrozen() || spellWhirling() ||
+     physicsNoiseUntil!=0 || physicsInvestigationUntil!=0 || nonlethalTarget!=size_t(-1) ||
+     bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight || meleeKnockdown ||
+     meleePosture.value!=0.f || meleeStunUntil!=0 || meleeParadeOrigin ||
+     meleeChargePhase!=ChargePhase::None || meleeAiSpecial!=MeleeAi::Special::None ||
+     BodyController::owns(*this) || NpcKeys::enabled(*this) || bodySuspended())
+    return false;
+
+  // Ground sound tags are handled unchanged below. Other events or transitions
+  // can change the route before the native movement section is reached.
+  const auto& pose = visual.pose();
+  if(!pose.hasAnim())
+    return false;
+  for(size_t i=0; i<pose.logicalLayerCount(); ++i) {
+    const auto layer = pose.logicalLayer(i);
+    if(layer.sequence->animCls!=Animation::Loop ||
+       !layer.sequence->data->events.empty() || !layer.sequence->data->mmStartAni.empty())
+      return false;
+    }
+
+  const auto& attr = hnpc->attribute;
+  return (attr[ATR_REGENERATEHP]==0 || (attr[ATR_REGENERATEHP]>0 && attr[ATR_HITPOINTS]==attr[ATR_HITPOINTSMAX])) &&
+         (attr[ATR_REGENERATEMANA]==0 || (attr[ATR_REGENERATEMANA]>0 && attr[ATR_MANA]==attr[ATR_MANAMAX]));
+  }
+
+void Npc::stepSocietyWalk(uint64_t dt) {
+  if(tickBenchOverride(dt))
+    return;
+  // Use the same clock and local presentation work as the native tick. No
+  // state Loop, overlay command, point reservation or arrival runs in this step.
+  updateQuiver();
+  updateSimpleMovement();
+  NpcLogicalState::Tick logicalTick(*this,dt);
+  foodPoolTick = owner.tickCount();
+  tickMeleeParry();
+  tickMeleeStamina();
+  meleeShadowSuspended = false;
+  headInput.reset();
+  tickMeleePosture(dt);
+  tickAnimationTags();
+  tickPeeStream();
+  visual.updateMouth(*this,dt);
+  visual.updateGestures(*this,dt);
+  visual.updateBlink(*this,dt);
+  if(visual.hasGaze())
+    attention.tick(*this,owner);
+  archAi.tick(*this,dt);
+  if(aniWaitTime==logicalBody.nativeWaitEnd)
+    logicalBody.waitReleased(owner.tickCount());
+  if(visual.hasGaze())
+    implHeadBack(dt);
+  meleeAiDodgeTiming.reset();
+  implSimpleGoTo(dt,0.f);
+  }

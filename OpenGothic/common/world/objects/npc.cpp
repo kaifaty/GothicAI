@@ -374,6 +374,7 @@ void Npc::wakeSociety() {
     resumeBody();
   if(simTickState.idleParked)
     owner.noteIdleNpcChange(*this);
+  simTickState.walkScheduled = false;
   if(societySleeping)
     owner.wakeSocietyNpc(*this);
   }
@@ -1035,15 +1036,18 @@ void Npc::tickAnimationTags() {
   tickTimedEvt(ev);
   }
 
-void Npc::tick(uint64_t dt) {
+bool Npc::tickBenchOverride(uint64_t dt) {
   const auto benchTick = Bench::beforeNpcTick(*this);
   if(benchTick==BenchNpcTick::MeleeDrain) {
     tickAnimationTags();
     if(isAttackAnim())
       mvAlgo.tick(dt,MoveAlgo::WaitMove);
-    return;
     }
-  if(benchTick==BenchNpcTick::Paused)
+  return benchTick!=BenchNpcTick::Normal;
+  }
+
+void Npc::tick(uint64_t dt) {
+  if(tickBenchOverride(dt))
     return;
   updateQuiver();
   updateSimpleMovement();

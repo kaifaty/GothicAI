@@ -86,7 +86,9 @@ std::string Stats::probeFields() const {
                 "npc_native_mobsi_approach_ticks=%llu npc_graph_fp_load_resolutions=%llu "
                 "npc_graph_fallback_ground=%llu npc_graph_fallback_segment=%llu npc_graph_fallback_ticks=%llu "
                 "far_combat_ms=%.3f far_mobsi_ms=%.3f far_fallback_ms=%.3f far_graph_ms=%.3f far_other_ms=%.3f "
-                "far_combat_n=%llu far_mobsi_n=%llu far_fallback_n=%llu far_graph_n=%llu far_other_n=%llu",
+                "far_combat_n=%llu far_mobsi_n=%llu far_fallback_n=%llu far_graph_n=%llu far_other_n=%llu "
+                "society_walk_due=%llu society_walk_steps=%llu society_walk_actors=%llu society_walk_returns=%llu "
+                "society_walk_deferred=%llu",
                 full,simplified,(unsigned long long)toFull,(unsigned long long)toSimplified,
                 fullTickMs,simplifiedTickMs,fullTickMsTotal,simplifiedTickMsTotal,
                 (unsigned long long)ticks,name(mode),(unsigned long long)nativeCombatNpcTicks,
@@ -96,7 +98,9 @@ std::string Stats::probeFields() const {
                 classMsTotal[FarCombat],classMsTotal[FarMobsi],classMsTotal[FarFallback],classMsTotal[FarGraph],classMsTotal[FarOther],
                 (unsigned long long)classCount[FarCombat],(unsigned long long)classCount[FarMobsi],
                 (unsigned long long)classCount[FarFallback],(unsigned long long)classCount[FarGraph],
-                (unsigned long long)classCount[FarOther]);
+                (unsigned long long)classCount[FarOther],(unsigned long long)societyWalkDue,(unsigned long long)societyWalkSteps,
+                (unsigned long long)societyWalkActors,(unsigned long long)societyWalkReturns,
+                (unsigned long long)societyWalkDeferred);
   return buf;
   }
 
