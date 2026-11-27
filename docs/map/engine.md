@@ -242,6 +242,8 @@
 
 ## Физика и модули движка
 
+Столкновения NPC: `physics/dynamicworld.cpp`, опыт `OPENGOTHIC_NPC_PAIR_BOUNDS_FIRST=1` меняет порядок проверок пары тел. [Замер 10k и условия приёмки](../../reports/engine/2026-11-27-mass-far-sim/README.md).
+
 Физика тонких клинков: `[GAME] item_deepest_contact=1` сохраняет глубину EPA только для `C_Item`; `placed-items-diagnose-{1644,6863}` и варианты `-control` проверяют 300 шагов ON/OFF, контракт — `gothic-physics-contract`. [Отчёт и офлайн-стенд](../../reports/physics/2026-10-31-thin-blades/README.md), [текущее поведение](../physics.md#как-работает-сейчас).
 
 Клинки ближнего боя и тени тел — в [`collisionworld_melee.cpp`](../../OpenGothic/common/physics/collisionworld_melee.cpp), плавучесть и вода — в [`collisionworld_water.cpp`](../../OpenGothic/common/physics/collisionworld_water.cpp).
