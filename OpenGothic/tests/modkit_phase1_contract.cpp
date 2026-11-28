@@ -428,6 +428,20 @@ void testLiveWorldPhase1(const std::filesystem::path& caseDir) {
   auto* xardas = xardasSym ? world->findNpcByInstance(*xardasSym) : nullptr;
   require(xardas!=nullptr,"Xardas must exist in NEWWORLD.ZEN");
 
+  // A normal torch use consumes exactly one item from the selected stack.
+  const auto torchSym = world->rules().findSymbolIndex("ItLsTorch");
+  require(torchSym!=size_t(-1),"ItLsTorch must exist in base catalog");
+  auto torch = std::make_unique<Item>(*world,torchSym,Item::T_Inventory);
+  torch->setCount(2);
+  auto* torchStack = hero->addItem(std::move(torch));
+  require(torchStack!=nullptr && !hero->isUsingTorch(),"hero must start with an unlit torch stack");
+  const auto torchUid = torchStack->uid();
+  const auto torchCount = hero->itemCountByUid(torchUid);
+  hero->useItemByUid(torchUid);
+  require(hero->isUsingTorch(),"the selected torch must light normally");
+  require(hero->itemCountByUid(torchUid)+1==torchCount,"lighting a torch must consume exactly one item");
+  hero->setTorch(false);
+
   // O(1) EntityId lookup for NPCs, Interactives, and WorldItems.
   const auto heroEntId   = hero->entityId();
   const auto xardasEntId = xardas->entityId();

@@ -205,4 +205,6 @@
    - `gothic-native-story-contract` (ветка Беннета + отказ v56 + v58 reload) и `--npc-inventory` на Ryzen — **PASS**.
    - `engine_layers.py check --base origin/main` (0 новых нарушений), `engine_link_census.py --check-native-v3` (чисто), `launcher/core` pytest (131 passed, 7 Windows-only skipped).
 
+### Журнал Phase 1
 
+- #1871: при зажигании факела после эффекта проверяем исходного владельца в мире и ищем факел в его инвентаре по UID. Обычное использование по-прежнему расходует один экземпляр. Сейвы и остальные способы использования предметов не меняются.

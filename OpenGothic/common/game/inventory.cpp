@@ -1069,12 +1069,18 @@ bool Inventory::useItem(Item* it, Npc& owner, uint8_t slotHint, bool force) {
   if(!owner.startItemUse(*it,deferred))
     return false;
 
-  // owner.stopDlgAnim();
+  auto* world = deleteLater ? &owner.world() : nullptr;
+  const auto ownerId = deleteLater ? owner.entityId() : modkit::EntityId{};
+  const auto itemUid = deleteLater ? it->uid() : modkit::ItemUid{};
   setCurrentItem(it->clsId());
   owner.beginItemUseEffect(*it);
 
-  if(deleteLater)
-    delItem(it,1,owner);
+  // The effect may change the inventory or remove its owner.
+  if(world!=nullptr) {
+    auto* liveOwner = world->findNpcByEntityId(ownerId);
+    if(liveOwner!=nullptr && &liveOwner->inventory()==this)
+      delItemByUid(itemUid,1,*liveOwner);
+    }
 
   return true;
   }
