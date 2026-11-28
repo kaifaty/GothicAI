@@ -42,6 +42,7 @@ class GlobalFx;
 class ClothVisual;
 class MdlVisual;
 class SocietyProjection;
+class ResidentDistrict;
 struct PhysicsNoise;
 struct HeroDeed;
 struct ItemRecord;
@@ -86,6 +87,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 insertPlayer(std::unique_ptr<Npc>&& npc, std::string_view waypoint);
     void                 setPlayer(Npc* npc);
     void                 postInit();
+    void                 addResidentDistrict(const std::filesystem::path& path, double clockRate);
+    ResidentDistrict*    residentDistrict() { return residents.get(); }
     void                 startSocietyProjection(double clockRate);
     void                 restoreSocietyProjection(double clockRate, Serialize& archive);
     void                 saveSocietyProjection(Serialize& archive);
@@ -224,7 +227,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     WayPath              wayTo(const Npc& pos,const WayPoint& end) const;
     WayPath              wayTo(const WayPoint& begin, const WayPoint& end) const;
     const WayHeights::Profile& groundProfile(const Tempest::Vec3& from,const Tempest::Vec3& to,
-                                             float stepHeight,float slopeCos) const;
+                                             uint32_t guild) const;
 
     WorldView*           view()     const { return wview.get();    }
     WorldSound*          sound()          { return &wsound;        }
@@ -407,6 +410,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     WorldSound                            wsound;
     WorldObjects                          wobj;
     std::unique_ptr<SocietyProjection>    societyProjection;
+    std::unique_ptr<ResidentDistrict>     residents;
     struct StuckArrow {
       ItemView mesh; // with the arrow's effect while it fades (graphics/itemview)
       std::string visual;

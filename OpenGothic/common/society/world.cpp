@@ -1,6 +1,8 @@
 #include "core.h"
 
 #include <rapidjson/document.h>
+#include <rapidjson/writer.h>
+#include <rapidjson/stringbuffer.h>
 
 #include <algorithm>
 #include <cmath>
@@ -10,6 +12,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
+#include <unordered_set>
 
 namespace Society {
 namespace {
@@ -1015,7 +1018,40 @@ uint16_t startStateAt(const World& w, uint32_t npc, Time t) {
   return start;
   }
 
-World parseWorld(std::string_view json, std::string_view config, const std::filesystem::path& configDir) {
+namespace {
+
+void groupRoutines(rapidjson::Document& doc, DistrictResidents& rows) {
+  array(doc,"npcs");
+  auto& list=doc["npcs"];
+  std::unordered_map<std::string,uint32_t> clocks;
+  std::unordered_set<std::string> keys;
+  Value compact(rapidjson::kArrayType);
+  for(auto& row:list.GetArray()) {
+    const auto key=str(row,"key");
+    need(keys.insert(key).second,"duplicate resident key "+key);
+    rapidjson::StringBuffer buf;
+    rapidjson::Writer<rapidjson::StringBuffer> writer(buf);
+    writer.StartObject();
+    for(const auto& field:row.GetObject())
+      if(std::string_view(field.name.GetString(),field.name.GetStringLength())!="key") {
+        field.name.Accept(writer);
+        field.value.Accept(writer);
+        }
+    writer.EndObject();
+    const auto [it,inserted]=clocks.try_emplace(std::string(buf.GetString(),buf.GetSize()),compact.Size());
+    if(inserted) {
+      rows.first.push_back(uint32_t(rows.key.size()));
+      rows.count.push_back(0);
+      compact.PushBack(row,doc.GetAllocator());
+      }
+    ++rows.count[it->second];
+    rows.clock.push_back(it->second);
+    rows.key.push_back(key);
+    }
+  list.Swap(compact);
+  }
+
+World parseExport(std::string_view json, DistrictResidents* rows) {
   World w;
   try {
     rapidjson::Document doc;
@@ -1028,12 +1064,28 @@ World parseWorld(std::string_view json, std::string_view config, const std::file
     readPoints(w,doc);
     readEdges(w,doc);
     readObjects(w,doc);
+    if(rows!=nullptr) {
+      groupRoutines(doc,*rows);
+      w.exportHash=fnv1a64("routine-district-1",w.exportHash);
+      }
     readNpcs(w,doc);
     buildTimelines(w);
     }
   catch(const Bad& e) {
     throw std::runtime_error(std::string("society-world: ")+e.what());
     }
+  return w;
+  }
+
+}
+
+World parseRoutineDistrict(std::string_view json, DistrictResidents& residents) {
+  residents={};
+  return parseExport(json,&residents);
+  }
+
+World parseWorld(std::string_view json, std::string_view config, const std::filesystem::path& configDir) {
+  auto w=parseExport(json,nullptr);
   if(config.empty())
     return w;
   try {

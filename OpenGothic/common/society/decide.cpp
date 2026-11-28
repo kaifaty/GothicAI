@@ -274,6 +274,12 @@ void release(Sim& sim, uint32_t npc) {
   if(h==0)
     throw std::logic_error("society core: a reservation is released twice");
   --h;
+  const auto target=targetOf(OptionType(s.actType[npc]),s.actObject[npc],s.actPoint[npc]);
+  auto i=sim.places.chosen.find(target);
+  i->second.erase(npc);
+  if(i->second.empty())
+    sim.places.chosen.erase(i);
+  changedPlace(sim,target);
   s.actSeq[npc]   = 0;
   s.actKind[npc]  = NoKind;
   s.deferred[npc] = 0;
@@ -334,6 +340,7 @@ uint32_t releaseRoutine(Sim& sim, uint32_t npc) {
   if(h==0)
     throw std::logic_error("society core: a routine's place is released twice");
   --h;
+  changedPlace(sim,t);
   const uint16_t kind = s.routineKind[npc];
   s.routineTarget[npc] = NoObject;
   s.routineKind[npc]   = NoKind;
@@ -348,14 +355,22 @@ uint32_t releaseRoutine(Sim& sim, uint32_t npc) {
 void refill(Sim& sim, uint32_t freed, uint32_t except) {
   if(freed==NoObject)
     return;
-  for(uint32_t j=0; j<sim.world->npcs.size(); ++j)
-    if(sim.s.routineWait[j] && j!=except)
-      routinePlace(sim,j);
-  }
-
-// The place an option is: its target (TargetPoint for a point).
-uint32_t targetOf(OptionType type, uint32_t object, uint32_t point) {
-  return type==OptionType::Object ? object : (point | TargetPoint);
+  uint32_t cursor=0;
+  for(;;) {
+    uint32_t first=NoNpc;
+    for(const auto& slot:sim.places.available) {
+      const auto& q=sim.places.waiters.at(slot);
+      auto i=q.lower_bound(cursor);
+      if(i!=q.end() && *i==except)
+        ++i;
+      if(i!=q.end())
+        first=std::min(first,*i);
+      }
+    if(first==NoNpc)
+      return;
+    routinePlace(sim,first);
+    cursor=first+1;
+    }
   }
 
 void startChosen(Sim& sim, uint32_t npc, const Option& o) {
@@ -374,6 +389,9 @@ void startChosen(Sim& sim, uint32_t npc, const Option& o) {
   s.deferred[npc]  = 0;
   const uint32_t freed = releaseRoutine(sim,npc);
   ++holders(s,o.type,o.object,o.point);
+  const auto target=targetOf(o.type,o.object,o.point);
+  sim.places.chosen[target].insert(npc);
+  changedPlace(sim,target);
   refill(sim,freed,npc);
   const bool walking = moving(s,npc);
   if(!walking)
@@ -644,6 +662,7 @@ void sizeDecisions(Sim& sim) {
   }
 
 void resetDecisions(Sim& sim) {
+  sim.places={};
   auto& s = sim.s;
   std::fill(s.mode.begin(),s.mode.end(),uint8_t(Mode::Routine));
   std::fill(s.want.begin(),s.want.end(),0);
@@ -774,12 +793,11 @@ void onRecheck(Sim& sim, uint32_t npc) {
 
 // A chosen activity at `target` gives way to the place's routine user: on the way to it it failed, at it it finished
 // (Evicted); its NPC is asked again at this second, with the causes it held. False when no chosen activity holds the
-// place. The first such NPC by index: evictions are rare, a scan of the NPCs is cheaper than an index kept up.
+// place. Evict the first such NPC by index, even when its reservation began later.
 bool evict(Sim& sim, uint32_t target) {
   auto& s = sim.s;
-  for(uint32_t j=0; j<sim.world->npcs.size(); ++j) {
-    if(modeOf(s,j)!=Mode::Chosen || targetOf(OptionType(s.actType[j]),s.actObject[j],s.actPoint[j])!=target)
-      continue;
+  if(auto i=sim.places.chosen.find(target); i!=sim.places.chosen.end()) {
+    const auto j=*i->second.begin();
     const uint8_t held = s.deferred[j];
     if(s.actBegin[j]<0)
       emitOption(sim,EventKind::ActionFailed,j,uint8_t(FailReason::Evicted)); else
@@ -798,7 +816,10 @@ void routinePlace(Sim& sim, uint32_t npc) {
   uint32_t want = NoObject;
   uint16_t wantKind = NoKind;
   const uint16_t state = s.state[npc];
-  s.routineWait[npc] = 0;
+  if(s.routineWait[npc]) {
+    stopWaiting(sim,npc);
+    s.routineWait[npc]=0;
+    }
   // Only at the point its routine entry wants it at (within NearPointCm it does the entry where it stands): an NPC
   // passing a place on its way does not take it.
   const uint32_t entry = entryPoint(sim,npc,s.stateEntry[npc]);
@@ -848,6 +869,9 @@ void routinePlace(Sim& sim, uint32_t npc) {
         }
     // Every place full of the routine's users: it waits for one to go free (refill).
     s.routineWait[npc] = want==NoObject && !full.empty() ? 1 : 0;
+    if(s.routineWait[npc])
+      for(const auto& [target,kind]:full)
+        waitAt(sim,npc,target,kind);
     }
   if(want==s.routineTarget[npc] && wantKind==s.routineKind[npc])
     return;
@@ -855,6 +879,7 @@ void routinePlace(Sim& sim, uint32_t npc) {
   if(want!=NoObject) {
     const uint32_t id = targetId(want);
     ++(targetIsPoint(want) ? s.pointUse[id] : s.objectUse[id]);
+    changedPlace(sim,want);
     s.routineTarget[npc] = want;
     s.routineKind[npc]   = wantKind;
     emit(sim,EventKind::PlaceHeld,npc,0,wantKind,targetIsPoint(want) ? id : w.objects.waypoint[id],

@@ -1,6 +1,7 @@
 #include "testbench_internal.h"
 
 #include <cctype>
+#include <charconv>
 #include <cstdlib>
 #include <fstream>
 #include <string>
@@ -9,6 +10,8 @@
 #include "../game/societyexport.h"
 #include "game/gamesession.h"
 #include "world/world.h"
+#include "world/residentdistrict.h"
+#include "world/objects/npc.h"
 
 using namespace testbench_detail;
 
@@ -52,6 +55,62 @@ std::string writeExport(World& w, const std::string& name) {
 namespace testbench_detail {
 
 bool societyExportCommand(const std::vector<std::string>& a, World& w) {
+  if(a.size()==4 && a[1]=="witness") {
+    const auto key=a[2]+"#"+a[3];
+    auto* npc=SocietyExport::atKey(w,key);
+    if(npc==nullptr)
+      throw std::runtime_error("missing native society witness: "+key);
+    bench.subject=npc;
+    const auto* point=npc->currentWayPoint();
+    if(!point)
+      point=w.findWayPoint(npc->position());
+    event("resident_witness","\"key\":"+jsonStr(key)+",\"slot\":"+std::to_string(w.npcId(npc))+
+          ",\"start\":"+jsonStr(point ? std::string_view(point->name) : std::string_view{}));
+    return true;
+    }
+  if(a.size()==2 && a[1]=="nearby") {
+    if(!w.residentDistrict() || !w.player())
+      throw std::runtime_error("society nearby needs a district and the player");
+    auto& district=*w.residentDistrict();
+    const auto p=w.player()->position();
+    const auto result=district.nearby(w,{p.x,p.y,p.z},6000.f);
+    event("resident_interest","\"residents\":"+std::to_string(result.residents)+",\"tested_groups\":"+std::to_string(result.testedGroups)+
+          ",\"nearest\":"+(result.nearest==Society::NoNpc ? "null" : std::to_string(result.nearest)));
+    return true;
+    }
+  if(a.size()==2 && a[1]=="district") {
+    if(!w.residentDistrict())
+      throw std::runtime_error("no resident district installed");
+    const auto& publication=w.residentDistrict()->lastPublication();
+    event("resident_district","\"residents\":"+std::to_string(w.residentDistrict()->size())+
+          ",\"routine_clocks\":"+std::to_string(w.residentDistrict()->clocks())+
+          ",\"last_due\":"+std::to_string(publication.at)+",\"queue_pops\":"+std::to_string(publication.events)+
+          ",\"publish_ns\":"+std::to_string(publication.elapsedNs)+
+          ",\"native_npcs\":"+std::to_string(w.npcCount()));
+    return true;
+    }
+  if(a.size()==3 && a[1]=="resident") {
+    uint32_t id=0;
+    const auto end=a[2].data()+a[2].size();
+    const auto [last,error]=std::from_chars(a[2].data(),end,id);
+    if(error!=std::errc{} || last!=end || !w.residentDistrict())
+      throw std::runtime_error("society resident needs an installed district and a numeric id");
+    auto& district=*w.residentDistrict();
+    const auto now=w.time().toInt()/1000;
+    const auto resident=district.resident(w,id);
+    event("resident","\"id\":"+std::to_string(id)+",\"key\":"+jsonStr(resident.key)+",\"state\":"+jsonStr(resident.state)+
+          ",\"from\":"+jsonStr(resident.from)+",\"to\":"+jsonStr(resident.to)+",\"now\":"+std::to_string(now)+
+          ",\"world_ms\":"+std::to_string(w.time().toInt())+
+          ",\"depart\":"+std::to_string(resident.depart)+",\"arrive\":"+std::to_string(resident.arrive)+
+          ",\"began\":"+std::to_string(resident.began)+",\"ends\":"+std::to_string(resident.ends)+
+          ",\"edge_from\":"+jsonStr(resident.edgeFrom)+",\"edge_to\":"+jsonStr(resident.edgeTo)+
+          ",\"routine_place\":"+(resident.routinePlace==Society::NoObject ? "null" : std::to_string(resident.routinePlace))+
+          ",\"waiting\":"+(resident.waiting ? "true" : "false")+
+          ",\"feet\":["+std::to_string(resident.feet[0])+","+std::to_string(resident.feet[1])+","+std::to_string(resident.feet[2])+"]"+
+          ",\"position\":["+std::to_string(resident.position[0])+","+std::to_string(resident.position[1])+","+
+          std::to_string(resident.position[2])+"],\"native_npcs\":"+std::to_string(w.npcCount()));
+    return true;
+    }
   if(a.size()<2) {
     say("society: usage: society export <name> | society start <name>");
     return true;

@@ -59,11 +59,11 @@ const std::vector<uint32_t>& Paths::route(uint32_t from, uint32_t to) {
   return ret;
   }
 
-std::array<float,3> Paths::along(uint32_t from, uint32_t to, double fraction) {
+Paths::Sample Paths::sample(uint32_t from, uint32_t to, double fraction) {
   const auto& w = *world;
   const auto& r = route(from,to);
   if(r.size()<2)
-    return w.points.pos[from];
+    return {w.points.pos[from],from,from};
   // The length of each step as length() sums it: the edge's integer length on the waynet, the straight segment
   // between a freepoint and its near_waypoint.
   const auto step = [&](uint32_t u, uint32_t v) -> int64_t {
@@ -84,11 +84,11 @@ std::array<float,3> Paths::along(uint32_t from, uint32_t to, double fraction) {
       const double f = l>0 ? std::clamp(left/l,0.0,1.0) : 1.0;
       const auto& a = w.points.pos[r[i-1]];
       const auto& b = w.points.pos[r[i]];
-      return {float(a[0]+(b[0]-a[0])*f),float(a[1]+(b[1]-a[1])*f),float(a[2]+(b[2]-a[2])*f)};
+      return {{float(a[0]+(b[0]-a[0])*f),float(a[1]+(b[1]-a[1])*f),float(a[2]+(b[2]-a[2])*f)},r[i-1],r[i]};
       }
     left -= l;
     }
-  return w.points.pos[to];
+  return {w.points.pos[to],to,to};
   }
 
 int64_t Paths::search(uint32_t from, uint32_t to, std::vector<uint32_t>* points) {
@@ -731,9 +731,20 @@ void restore(Sim& sim, const Snapshot& snapshot) {
      snapshot.state.mode.size()!=sim.s.mode.size())
     throw std::invalid_argument("society core: the snapshot is of a run with other needs or decisions");
   sim.s       = snapshot.state;
+  rebuildPlaces(sim);
   sim.seed    = snapshot.seed;
   sim.drained = 0;
   sim.s.queue.reserve(queueCapacity(sim));
+  }
+
+Paths::Sample location(Sim& sim, uint32_t npc, uint16_t subsecondMs) {
+  const auto& s=sim.s;
+  const auto from=s.place.at(npc);
+  if(!(s.flags[npc]&Moving))
+    return {sim.world->points.pos[from],from,from};
+  const Time span=s.arrive[npc]-s.depart[npc];
+  const double elapsed=double(s.now-s.depart[npc])+double(subsecondMs)/1000.;
+  return sim.paths.sample(from,s.dest[npc],span>0 ? elapsed/double(span) : 1.0);
   }
 
 std::span<const Event> drainEvents(Sim& sim) {

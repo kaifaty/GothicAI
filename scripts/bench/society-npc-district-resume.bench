@@ -1,0 +1,11 @@
+# @headless
+# Load session-district-mid.sav without a district file.
+society resident 1000
+world-check NEWWORLD.ZEN
+society nearby
+wait 266
+society resident 1000
+wait 43000
+society resident 0
+society resident 1000
+character save district-end

@@ -292,6 +292,39 @@ void checkRules() {
   expect("DAY just before its state's end and the delay",at(0),"ZS_WORK at B");
   Society::advance(sim,batch,hm(0,20,1));
   expect("DAY at 20:01",at(0),"ZS_GOTOBED moving");
+  // Same routine and speed share a clock; changing just the speed needs another clock.
+  std::string exportRows=RulesWorld;
+  const auto begin=exportRows.find("{\"id\":\"DAY\"");
+  const auto end=exportRows.find("}]}",begin)+3;
+  auto clone=exportRows.substr(begin,end-begin);
+  clone.replace(clone.find("DAY#0"),5,"DAY#1");
+  auto faster=clone;
+  faster.replace(faster.find("DAY#1"),5,"DAY#2");
+  faster.replace(faster.find("50.0"),4,"99.0");
+  exportRows.insert(end,","+clone+","+faster);
+  Society::DistrictResidents residents;
+  const auto shared=Society::parseRoutineDistrict(exportRows,residents);
+  const auto separate=Society::parseWorld(exportRows);
+  auto clocks=Society::makeSim(shared,config), individuals=Society::makeSim(separate,config);
+  need(residents.key==separate.npcs.key && residents.clock[0]==residents.clock[1] &&
+       residents.clock[0]!=residents.clock[2] && shared.npcs.size()+1==separate.npcs.size(),
+       "district lost a resident identity or merged different walk speeds");
+  for(const auto when:{hm(0,20,0)+19,hm(0,20,0)+20,hm(0,20,4),hm(0,21,0)}) {
+    Society::advance(clocks,batch,when);
+    Society::advance(individuals,batch,when);
+    for(uint32_t i=0;i<separate.npcs.size();++i) {
+      const auto k=residents.clock[i];
+      need(Society::position(clocks,k)==Society::position(individuals,i) &&
+           clocks.s.state[k]==individuals.s.state[i] && clocks.s.arrive[k]==individuals.s.arrive[i],
+           "district state differs from individual simulation across a routine change");
+      }
+    if(when==hm(0,20,4)) {
+      const auto whole=Society::location(clocks,residents.clock[0]);
+      const auto half=Society::location(clocks,residents.clock[0],500);
+      need(whole.from==half.from && whole.to==half.to && whole.at!=half.at &&
+           half.at==Society::location(individuals,1,500).at,"subsecond moving resident query");
+      }
+    }
   expect("DAY's walk to bed, game s after 20:00",std::to_string(sim.s.arrive[0]-hm(0,20,0)),
          std::to_string(Society::StartDelay+2900));
   Society::advance(sim,batch,hm(0,21,0));

@@ -585,6 +585,10 @@ bool TestBench::tick(uint64_t dt, PlayerControl& ctrl) {
       else if(args.size()==2 && args[0]=="placed-items" && args[1]=="initial") {
         ++bench.pc;placedItemsSnapshot(*world,"initial",dt);
         }
+      else if(dt==0 && args.size()==3 && args[0]=="society" && args[1]=="resident") {
+        // Read the loaded district and arm its continuation wait before the first native step.
+        run(*world,*player,ctrl);
+        }
       else if(args.size()==2 && args[0]=="item-save" && args[1]=="initial") {
         ++bench.pc;
         try {savedItemInitial(*world,*player,dt);}

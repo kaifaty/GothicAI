@@ -628,18 +628,15 @@ bool Npc::implSimpleGoTo(uint64_t dt, float destDist) {
       // Its ground endpoint also comes from the waynet, without a tick ray.
       target.y = near->groundPos.y;
       }
-    const auto& guild=owner.rules().guildVal();
-    const float step=guild.step_height[this->guild()]>0 ? float(guild.step_height[this->guild()]) : 50.f;
-    const float slope=std::clamp(std::sin((90.f-float(guild.slide_angle[this->guild()]))*(float(M_PI)/180.f)),0.f,1.f);
     try {
       if(go2.wp!=nullptr) {
         // Bake once on segment admission. The profile follows the real support
         // between these endpoints; its target-anchored grid survives save/load.
         const float distance=std::hypot(target.x-x,target.z-z);
-        simpleMovement.ground=distance>0.f ? &owner.groundProfile(position(),target,step,slope) : nullptr;
+        simpleMovement.ground=distance>0.f ? &owner.groundProfile(position(),target,guild()) : nullptr;
         }
       else if(simpleMovement.ground==nullptr) {
-        simpleMovement.ground=&owner.groundProfile(position(),position(),step,slope);
+        simpleMovement.ground=&owner.groundProfile(position(),position(),guild());
         }
       }
     catch(const std::runtime_error& error) {

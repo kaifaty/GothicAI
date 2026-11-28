@@ -220,6 +220,8 @@ void validateActors(const State& s, const World& w, bool decisions) {
     require(s.mode[i]<=uint8_t(Mode::Chosen) && s.want[i]==0 && s.routineWait[i]<=1 &&
             s.actType[i]<=uint8_t(OptionType::Point) && s.actFinish[i]<=uint8_t(FinishReason::AboveLow),
             "invalid or unsettled decision state");
+    require(!s.routineWait[i] || (s.state[i]!=NoState && s.mode[i]==uint8_t(Mode::Routine) &&
+            s.routineTarget[i]==NoObject && !(s.flags[i]&Moving)),"invalid routine waiter");
     require((s.actBegin[i]==-1 || (validTime(s.actBegin[i]) && s.actBegin[i]<=s.now)) &&
             (s.actMin[i]==Never || validTime(s.actMin[i])) && (s.actEnd[i]==Never || validTime(s.actEnd[i])) &&
             (s.forecastFor[i]==-1 || validTime(s.forecastFor[i])),"invalid activity time");
@@ -309,6 +311,7 @@ void deserialize(Sim& sim, std::string_view bytes) {
   validateActors(state,w,sim.config.decisions);
   validateQueue(state,w,sim.config.decisions);
   sim.s = std::move(state);
+  detail::rebuildPlaces(sim);
   sim.seed = seed;
   sim.drained = 0;
   }

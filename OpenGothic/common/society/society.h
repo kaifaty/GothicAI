@@ -14,6 +14,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <limits>
+#include <map>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -303,6 +305,13 @@ struct World {
 // for byte. The config's `cards` path is relative to the config's folder.
 World loadWorld(const std::filesystem::path& exportPath, const std::filesystem::path& configPath = {});
 World parseWorld(std::string_view json, std::string_view config = {}, const std::filesystem::path& configDir = {});
+// Read-only routine clocks can be shared only when every input except identity is identical.
+// Decisions, reservations and native/script effects never run on a representative.
+struct DistrictResidents {
+  std::vector<std::string> key;
+  std::vector<uint32_t> clock, first, count;
+  };
+World parseRoutineDistrict(std::string_view json, DistrictResidents& residents);
 
 // The routine entry in force at `t`, exactly as Npc::currentRoutine(requirePoint): the first entry (by start)
 // whose [start, end) holds the time of day, an entry with end < start over midnight; otherwise the entry that
@@ -344,7 +353,12 @@ class Paths {
     // The points of that walk in order, both ends included; empty when there is none. For the marks' positions.
     const std::vector<uint32_t>& route(uint32_t from, uint32_t to);
     // Where a walk from `from` to `to` is after `fraction` (0..1) of its length; integer cm summed as length() does.
-    std::array<float,3> along(uint32_t from, uint32_t to, double fraction);
+    struct Sample {
+      std::array<float,3> at;
+      uint32_t from, to;
+      };
+    Sample sample(uint32_t from, uint32_t to, double fraction);
+    std::array<float,3> along(uint32_t from, uint32_t to, double fraction) { return sample(from,to,fraction).at; }
     size_t  cached() const { return cache.size(); }
     size_t  searches() const { return searchCount; }
 
@@ -635,12 +649,22 @@ constexpr uint32_t TargetPoint = 0x80000000u;
 inline bool     targetIsPoint(uint32_t t) { return (t & TargetPoint)!=0; }
 inline uint32_t targetId(uint32_t t) { return t & ~TargetPoint; }
 
+// Derived reservation queues. One target may have several kinds with different capacities.
+struct PlaceIndex {
+  using Slot = std::pair<uint32_t,uint16_t>;
+  std::map<Slot,std::set<uint32_t>> waiters;
+  std::unordered_map<uint32_t,std::vector<Slot>> waitingAt;
+  std::unordered_map<uint32_t,std::set<uint32_t>> chosen;
+  std::set<Slot> available;
+  };
+
 struct Sim {
   const World* world = nullptr;
   SimConfig    config;
   State        s;
   Paths        paths;
   Nearby       nearby;
+  PlaceIndex   places;
   uint64_t     seed = 0;
   size_t       drained = 0;
   explicit Sim(const World& w) : world(&w), paths(w), nearby(w) {}
@@ -670,6 +694,9 @@ void        deserialize(Sim& sim, std::string_view bytes);
 std::span<const Event> drainEvents(Sim& sim);
 // A person's level of need k at the sim's current time (its segment goes on until the next rate event).
 double   needLevel(const Sim& sim, uint32_t npc, size_t need);
+// A single resident at the simulation clock; coordinates belong to the logical waynet.
+Paths::Sample location(Sim& sim, uint32_t npc, uint16_t subsecondMs=0);
+inline std::array<float,3> position(Sim& sim, uint32_t npc) { return location(sim,npc).at; }
 
 // --- Policies: a batch in, a choice per row out -----------------------------------------------------------------
 // The teacher's score of every option of the batch ([n, K], -inf for a closed slot): how much lower the drive
