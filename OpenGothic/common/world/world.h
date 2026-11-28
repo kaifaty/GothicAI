@@ -121,6 +121,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     bool                 persistentSocietyEnabled() const;
     void                 prepareSocietyTick(uint64_t dt);
     void                 noteNpcCellChange(Npc& npc) { wobj.noteNpcCellChange(npc); }
+    void                 stopFarFight(Npc& npc) { wobj.stopFarFight(npc); }
     void                 invalidateNpcTiers() { wobj.npcTiersRebuild = true; }
     void                 updateSocietyInterest();
     std::optional<bool>  stepSocietyRoute(Npc& npc, const WayPoint* destination, uint64_t dt, float destDist);

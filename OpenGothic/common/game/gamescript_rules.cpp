@@ -4015,8 +4015,8 @@ size_t GameScript::scriptStatePayloadSize() const {
   return bytes;
   }
 
-DamageValue GameScript::damageValue(Npc& src, Npc& other, const Bullet* bullet, bool isSpell, const Damage& spellDamage, CollideMask mask) {
-  return DamageCalculator::damageValue(src,other,bullet,isSpell,spellDamage,mask);
+DamageValue GameScript::damageValue(Npc& src, Npc& other, const Bullet* bullet, bool isSpell, const Damage& spellDamage, CollideMask mask, int critRoll) {
+  return DamageCalculator::damageValue(src,other,bullet,isSpell,spellDamage,mask,critRoll);
   }
 
 float GameScript::meleeMultiplier(float speedCmS, float typicalCmS, float bladeFraction, float surfaceAngleDeg, size_t targetIndex) {

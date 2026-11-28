@@ -1397,13 +1397,21 @@ trace. Select two to four distinct actors by a unique script instance, `id:<worl
 [`archery-smoke.bench`](archery-smoke.bench), open the trace with `npcfight-record begin archer crew player` after
 the archer and hero are ready, then close it after `waitdown`.
 
-`events.jsonl` has `npc_fight_record_begin` with the seed, initial stats, weapons, mana and positions,
+`events.jsonl` has `npc_fight_record_begin` with the seed, initial stats, weapons, mana, ammunition, active item,
+target creation ID, physical body suspension and positions,
 `npc_fight_record_hit` with native positive HP loss typed `melee`, `ranged` or `spell`, and
 `npc_fight_record_end` with elapsed simulation time, final HP, position, down and dead flags. Creation IDs identify
 actors within the trace even if two have the same instance. Hits involving a participant and a bystander have
 `external:true`. A removed or reloaded actor has `present:false` at the end. A missing end produces
 `npc_fight_record_error`. The trace captures the chosen window. An oracle for a combat model also needs scenarios
 with verified starting conditions and an episode-level outcome rule.
+
+[`far-fight.bench`](far-fight.bench) starts a regular duel with `fight`, moves the hero away, saves during the
+exchange, then returns. Run with `OPENGOTHIC_FAR_FIGHT=1 WORLD=NEWWORLD.ZEN scripts/bench.sh far-fight`.
+In `npc-scale-{distant,before_return,returned}.json`, expect two far fighters, more attempts before the return,
+then zero fighters. `far_strikes` counts attempts, including misses. Check `events.jsonl` for actual HP losses
+and a fresh native hit after returning. `session-midway.sav` can be passed back to the bench as `SAVE`
+without `WORLD`; use the same far camera and the commands after `character save midway`, without reseeding.
 
 `npcfight-handoff arm <archer A> <archer B>` exercises one bench-only transfer between the native game and the Society
 combat queue. Equip the two existing NPCs with bows and at least 20 arrows each. Start their native fight and use

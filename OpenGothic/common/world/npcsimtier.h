@@ -35,6 +35,9 @@ NpcSimTier  desired(Mode mode, bool hero, bool alwaysFull, const ChunkResidency*
                     ChunkId cell, NpcSimTier previous);
 
 struct Stats {
+  size_t farFighters = 0;
+  uint64_t farStrikes = 0;
+  double farFightMs = 0; // Queue and pre-tick interest check; OPENGOTHIC_FAR_CLASS_PROFILE only.
   size_t   full = 0, simplified = 0;
   // Cumulative changes of an already assigned NPC; the first assignment after
   // insertion or a load is not a transition.

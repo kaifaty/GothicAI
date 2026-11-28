@@ -134,9 +134,14 @@ void npcFightTraceCommand(NpcFightTrace& trace,const std::vector<std::string>& a
     if(rows.size()>1)
       rows += ',';
     const auto* ranged = npc->currentRangedWeapon();
+    const auto* active = npc->activeWeapon();
     const auto weaponName = ranged ? world.script().symbolName(ranged->clsId()) : std::string_view{};
     rows += "{\"id\":"+std::to_string(id)+",\"npc_id\":"+std::to_string(world.npcId(npc))+
             ",\"position_cm\":"+ragdollVector(npc->position())+",\"mana\":"+std::to_string(npc->attribute(ATR_MANA))+
+            ",\"target\":"+(npc->target() ? std::to_string(npc->target()->creationSeq()) : "null")+
+            ",\"body_suspended\":"+(npc->bodySuspended() ? "true" : "false")+
+            ",\"active_item\":"+jsonStr(active ? world.script().symbolName(active->clsId()) : std::string_view{})+
+            ",\"ammo\":"+std::to_string(ranged && ranged->handle().munition>0 ? npc->itemCount(size_t(ranged->handle().munition)) : 0)+
             ",\"ranged_weapon\":"+jsonStr(weaponName)+","+npcDuelSnapshot(world,*npc)+"}";
     };
   for(size_t i=3; i<args.size(); ++i) {

@@ -369,6 +369,8 @@ uint64_t Npc::pendingSimTick() const {
   }
 
 void Npc::wakeSociety() {
+  if(farOpponent)
+    owner.stopFarFight(*this);
   monsterRestSleeping = false;
   if(societyWalkOwnedValue && !societyWalkApplying)
     releaseSocietyWalk();
@@ -412,7 +414,7 @@ void Npc::setSimTier(NpcSimTier t) {
   }
 
 void Npc::applySimTier(NpcSimTier t) {
-  if(simTierValue!=t)
+  if(simTierValue!=t && (!farOpponent || simTierAssigned))
     wakeSociety();
   simTierValue = t;
   simTierAssigned = true;
@@ -544,7 +546,8 @@ bool Npc::checkHealth(bool onChange, bool allowUnconscious) {
       return false;
       }
     }
-  physic.setEnable(ragdoll==nullptr);
+  if(!farOpponent)
+    physic.setEnable(ragdoll==nullptr);
   return true;
   }
 

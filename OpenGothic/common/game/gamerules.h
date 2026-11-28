@@ -85,7 +85,8 @@ class GameRules {
     virtual bool isFriendlyFire(const Npc& src, const Npc& dst) const = 0;
 
     // Damage and native combat tactics.
-    virtual DamageValue damageValue(Npc& src, Npc& other, const Bullet* bullet, bool isSpell, const Damage& spellDamage, CollideMask mask) = 0;
+    // A scheduled exchange supplies its own melee roll; native damage draws from the script stream.
+    virtual DamageValue damageValue(Npc& src, Npc& other, const Bullet* bullet, bool isSpell, const Damage& spellDamage, CollideMask mask, int critRoll=-1) = 0;
     virtual float meleeMultiplier(float speedCmS, float typicalCmS, float bladeFraction, float surfaceAngleDeg, size_t targetIndex) = 0;
     virtual DamageValue damageFall(Npc& npc, float speed) = 0;
     virtual int32_t vanillaChance(int32_t hitChance, float distance) = 0;

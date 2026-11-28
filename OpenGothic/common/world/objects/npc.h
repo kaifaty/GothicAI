@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include "animationsound.h"
 #include "particletarget.h"
 #include "cameratarget.h"
@@ -1095,6 +1096,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      nextAiAction(AiQueue& queue, uint64_t dt);
     bool      startQueuedState(const AiQueue::AiAction& act);
     void      commitDamage();
+    void      changeAttribute(Attribute a, int32_t val, bool allowUnconscious, bool fromFarFight);
     // The blow a destructible movable vob takes from this NPC's current melee weapon.
     struct MeleeDestructionBlow final {
       FractureRule::Melee kind = FractureRule::Melee::Fist;
@@ -1184,6 +1186,9 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                           societyAnimationDebt = false;
     bool                           societySleeping = false;
     bool                           societyPoseSuspended = false;
+    Npc*                           farOpponent = nullptr; // Held pair, independent of script target changes.
+    uint32_t                       farFightRandom = 0;
+    std::multimap<uint64_t,Npc*>::iterator farStrikeSlot;
     bool                           societyWalkOwnedValue = false;
     bool                           societyWalkApplying = false;
     std::unique_ptr<NpcWalkCursor> walkInterval;

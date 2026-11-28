@@ -19,7 +19,7 @@ void WorldObjects::refreshSocietyDispatch() {
   for(size_t i=0; i<npcArr.size(); ++i) {
     auto& npc = *npcArr[i];
     npc.societyDispatchIndex = uint32_t(i);
-    if(!npc.societySleeping && !npc.walkInterval)
+    if(!npc.societySleeping && !npc.walkInterval && !npc.farOpponent)
       nativeNpcMask[i/64] |= uint64_t(1)<<(i%64);
     }
   npcDispatchDirty = false;
@@ -32,7 +32,7 @@ void WorldObjects::updateSocietyDispatch(Npc& npc) {
   if(!npcDispatchDirty) {
     const auto i = npc.societyDispatchIndex;
     const auto bit = uint64_t(1)<<(i%64);
-    if(npc.societySleeping || npc.walkInterval)
+    if(npc.societySleeping || npc.walkInterval || npc.farOpponent)
       nativeNpcMask[i/64] &= ~bit;
     else
       nativeNpcMask[i/64] |= bit;
@@ -46,7 +46,7 @@ void WorldObjects::refreshSocietyPoseDispatch() {
     return;
   nativePoseIndices.clear();
   for(size_t i=0; i<npcArr.size(); ++i)
-    if(!npcArr[i]->societyPoseSuspended)
+    if(!npcArr[i]->societyPoseSuspended && !npcArr[i]->farOpponent)
       nativePoseIndices.push_back(i);
   poseDispatchDirty = false;
   }
@@ -236,7 +236,7 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
   for(; i<npcArr.size();) {
     if(idlePeriod!=0 && idleCadenceInvalid)
       idleDeferred += clearIdleNpcCadence(previous,i);
-    if(persistent || idlePeriod!=0 || !walkEnds.empty()) {
+    if(persistent || idlePeriod!=0 || !walkEnds.empty() || !farStrikes.empty()) {
       refreshSocietyDispatch();
       if(!walkEnds.empty()) {
         // Intervals exist only when persistent sleep is off and all cadence
@@ -244,9 +244,12 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
         assert(!persistent && dt>=idlePeriod);
         const auto next = nextNativeNpc(i,true,false);
         simTiers.societyWalkSlotsSkipped += next-i;
+        if(!farStrikes.empty())
+          for(auto j=i;j<next;++j)
+            simTiers.societyWalkSlotsSkipped -= npcArr[j]->farOpponent!=nullptr;
         i = next;
         } else {
-        i = nextNativeNpc(i,persistent,idlePeriod!=0);
+        i = nextNativeNpc(i,persistent || !farStrikes.empty(),idlePeriod!=0);
         }
       if(i==npcArr.size())
         break;
@@ -260,6 +263,8 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
       continue;
     // The frozen world of body training: the same NPCs the animation pass passes over.
     if(!npc.societyWalkOwned() && animationPassSkips(npc,pl,false,frozen))
+      continue;
+    if(npc.target()!=nullptr && farFightView && tryFarFight(npc))
       continue;
     const auto tier = npc.simTier();
     if(!runOpen || tier!=runTier) {

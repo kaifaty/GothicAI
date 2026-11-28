@@ -105,6 +105,10 @@ bool Npc::suspendDistantBody(bool resting) {
   }
 
 void Npc::resumeBody() {
+  if(farOpponent) {
+    owner.stopFarFight(*this);
+    return;
+    }
   if(!bodySuspended() && !restingBody)
     return;
   physic.resumeBody();

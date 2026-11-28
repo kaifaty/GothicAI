@@ -35,9 +35,9 @@ void WorldObjects::updateNpcCell(Npc& npc) {
   const auto* previous = existing!=npcCellMembers.end() ? &existing->second : nullptr;
   const auto override = npc.simTierOverride();
   const auto policy = npc.processPolicy();
-  const bool combat = npc.target()!=nullptr;
-  const bool bodyCandidate = npc.hasCampfireActivity() || npc.bodySuspended() ||
-      (AnimationLod::config().enabled && NpcSimTiers::mode()==NpcSimTiers::Mode::Auto && npc.hasRestingBodyActivity());
+  const bool combat = !npc.farOpponent && npc.target()!=nullptr;
+  const bool bodyCandidate = !npc.farOpponent && (npc.hasCampfireActivity() || npc.bodySuspended() ||
+      (AnimationLod::config().enabled && NpcSimTiers::mode()==NpcSimTiers::Mode::Auto && npc.hasRestingBodyActivity()));
   if(!previous || previous->key!=key || previous->tierOverride!=override)
     npcTierChanges.insert(&npc);
   if(previous && (previous->position!=position || previous->policy!=policy)) {
@@ -269,6 +269,8 @@ void WorldObjects::updateSimTiers(bool beforeTick) {
       full -= size_t(prev==NpcSimTier::Full);
     npc.applySimTier(next);
     full += size_t(next==NpcSimTier::Full);
+    if(npc.farOpponent)
+      continue;
     if(beforeTick && npc.target()!=nullptr)
       npc.refreshMeleeFighter();
     if(!npcBodyCandidates.contains(&npc))

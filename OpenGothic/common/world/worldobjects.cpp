@@ -93,9 +93,14 @@ WorldObjects::WorldObjects(World& owner):owner(owner){
   }
 
 WorldObjects::~WorldObjects() {
+  for(auto& [due,npc]:farStrikes)
+    npc->farOpponent=nullptr; // NPC destructors can wake their activity during world teardown.
   }
 
 void WorldObjects::load(Serialize &fin) {
+  while(!farStrikes.empty())
+    stopFarFight(*farStrikes.begin()->second);
+  farFightView.reset();
   {
   uint16_t v = 0;
   fin.setEntry("worlds/",fin.worldName(),"/version");
@@ -161,9 +166,11 @@ void WorldObjects::load(Serialize &fin) {
     i->postValidate();
   for(auto& i:npcArr)
     i->postValidate();
+  loadFarFights(fin);
   }
 
 void WorldObjects::save(Serialize &fout) {
+  saveFarFights(fout);
   fout.setEntry("worlds/",fout.worldName(),"/version");
   fout.write(Serialize::Version::Current);
 
@@ -559,6 +566,7 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
   const auto pl      = owner.player();
   // Body training with a frozen world: other NPCs (but the hero) and interactive objects stand still.
   const bool frozen  = BodyArena::frozenWorld();
+  tickFarFights(frozen);
   tickNpcs(dt,dtPlayer,pl,freeCam,frozen);
   FrameProfile::add(FrameProfile::Amount::NpcLogicSamples,logic.ticks-logicBefore[0]);
   FrameProfile::add(FrameProfile::Amount::NpcLogicBodyMismatch,logic.bodyMismatch-logicBefore[1]);
@@ -759,8 +767,8 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
   for(size_t i=0; i<npcArr.size(); ++i){
     auto& npc=*npcArr[i];
     if(&npc==ptr){
-      npc.suspendRagdoll();
       npc.wakeSociety();
+      npc.suspendRagdoll();
       npc.simTick().pending = npc.pendingSimTick();
       npc.simTick().idleParked = false;
       invalidateNpcOrder();
@@ -840,6 +848,8 @@ bool WorldObjects::execTriggerEvent(const TriggerEvent& e) {
 
 void WorldObjects::prepareRagdolls() {
   for(auto& npc:npcArr) {
+    if(npc->farOpponent)
+      continue;
     npc->prepareRagdoll();
     npc->prepareLivingBody();
     }
@@ -847,7 +857,8 @@ void WorldObjects::prepareRagdolls() {
 
 void WorldObjects::syncRagdolls() {
   for(auto& npc:npcArr)
-    npc->syncRagdoll();
+    if(!npc->farOpponent)
+      npc->syncRagdoll();
   }
 
 static bool animationProbed(const Npc& npc) {
@@ -879,7 +890,7 @@ void WorldObjects::pinAnimationLodTargets() {
   fighters.clear();
   for(auto& npc:npcArr) {
     npc->setAnimationLodTargeted(false);
-    if(npc->weaponState()==WeaponState::NoWeapon || npc->isDead())
+    if(npc->farOpponent || npc->weaponState()==WeaponState::NoWeapon || npc->isDead())
       continue;
     if(auto* t = npc->target()) {
       t->wakeSociety();
@@ -966,6 +977,8 @@ void WorldObjects::updateAnimation(uint64_t dt) {
   FrameProfile::Scope npcPass(FrameProfile::Zone::AnimationNpcPass);
   AnimationLod::beginPass();
   const auto updateNpc = [&](std::unique_ptr<Npc>& i){
+    if(i->farOpponent)
+      return;
     auto& plan = tailPlan[size_t(&i-npcArr.data())];
     if(animationPassSkips(*i,pl,skipFar,frozen)) {
       plan = i->animationTailPlan(true,keepShadow);
@@ -1036,6 +1049,8 @@ void WorldObjects::updateAnimation(uint64_t dt) {
   }
 
 void WorldObjects::catchUpAnimation() {
+  if(!farStrikes.empty())
+    updateFarFightInterest();
   // Runs after the camera has moved for this frame and before anything is
   // drawn: an NPC the turn has brought into view gets its pose now.
   FrameProfile::add(FrameProfile::Amount::NpcAnimSyncOnRead,AnimationLod::takeSyncs());
@@ -1054,7 +1069,7 @@ void WorldObjects::catchUpAnimation() {
     refreshNpcCells();
     orderNpcCandidates(npcBodyCandidates);
     for(auto* npc:npcSpatialOrder)
-      if(npc->bodySuspended() && bodyNeedsSimulation(*npc,view,npc->restingBodySuspended()))
+      if(!npc->farOpponent && npc->bodySuspended() && bodyNeedsSimulation(*npc,view,npc->restingBodySuspended()))
         npc->resumeBody();
     }
   if(!catchUp)

@@ -218,6 +218,19 @@ class WorldObjects final {
   private:
     friend class World;
     friend class SocietyProjection;
+    void tickFarFights(bool frozen);
+    void updateFarFightInterest();
+    void stopFarFight(Npc& npc);
+    void saveFarFights(Serialize& out);
+    void loadFarFights(Serialize& in);
+    bool farFightOutside(const Npc& npc) const;
+    bool canFightFar(Npc& npc, Npc& other) const;
+    bool tryFarFight(Npc& npc);
+    void holdFarFighter(Npc& npc, uint64_t due);
+    void strikeFar(Npc& npc, uint64_t due);
+    std::multimap<uint64_t,Npc*> farStrikes;
+    std::optional<AnimationLod::View> farFightView;
+    Tempest::Vec3 farFightHero;
     void invalidateNpcOrder();
     void refreshSocietyDispatch();
     void noteNpcCellChange(Npc& npc);
