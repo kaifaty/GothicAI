@@ -157,16 +157,6 @@ bool DynamicWorld::NpcItem::testMove(const Tempest::Vec3& to, const Tempest::Vec
     return false;
   resumeBody();
   auto prev = obj->pos;
-  NpcBodyList::CandidateBatch candidates;
-  struct CandidatesGuard final {
-    NpcBodyList& list;
-    CandidatesGuard(NpcBodyList& list,NpcBodyList::CandidateBatch& batch):list(list) { list.candidateBatch=&batch; }
-    ~CandidatesGuard() { list.candidateBatch=nullptr; }
-    } candidatesGuard(*owner->npcList,candidates);
-  if(groupWorldQueries && obj->activeSlot!=size_t(-1) && owner->npcList->cells) {
-    owner->npcList->cells->candidates(pos0.x,pos0.z,to.x,to.z,owner->npcList->maxRXZ+obj->maxRXZ,candidates.slots);
-    candidates.generation=owner->npcList->candidateGeneration;
-    }
   auto code = implTryMove(to,pos0,out,groupWorldQueries);
   implSetPosition(prev);
   return code==MoveCode::MC_OK;
