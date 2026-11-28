@@ -8,27 +8,38 @@
 #include <cstdlib>
 
 namespace {
-bool enabled() {
-  static const bool on = [] {
+int mode() {
+  static const int value = [] {
     const auto* value = std::getenv("OPENGOTHIC_SOCIETY_WALK");
-    return value!=nullptr && std::string_view(value)=="1";
+    if(value==nullptr)
+      return 0;
+    if(std::string_view(value)=="2")
+      return 2;
+    return std::string_view(value)=="1" ? 1 : 0;
     }();
-  return on;
+  return value;
   }
 }
 
 void WorldObjects::prepareSocietyWalk(bool frozen) {
-  if(!enabled())
+  if(mode()==0)
     return;
   if(frozen || owner.persistentSocietyEnabled()) {
+    for(auto& npc:npcArr)
+      if(npc->societyWalkOwned())
+        npc->releaseSocietyWalk();
     societyWalkView.reset();
     return;
     }
   AnimationLod::View view;
   if(makeAnimationLodView(view))
     societyWalkView = view;
-  else
+  else {
+    for(auto& npc:npcArr)
+      if(npc->societyWalkOwned())
+        npc->releaseSocietyWalk();
     societyWalkView.reset();
+    }
   }
 
 bool WorldObjects::societyWalkOutsideInterest(const Npc& npc) const {
@@ -49,11 +60,15 @@ bool WorldObjects::societyWalkOutsideInterest(const Npc& npc) const {
 
 void WorldObjects::stepNpc(Npc& npc, uint64_t dt, bool simplified) {
   auto& dispatch = npc.simTick();
-  if(simplified && societyWalkView && dispatch.walkScheduled) {
+  const bool owned = npc.societyWalkOwned();
+  if(simplified && societyWalkView && (dispatch.walkScheduled || owned)) {
     ++simTiers.societyWalkDue;
     // The native cadence already made this slot due. Never cross a vertex, run
     // a script, or commit the step out of NPC order.
-    if(npc.societyWalkReady() && societyWalkOutsideInterest(npc)) {
+    const bool poseReady = !owned || !npc.societyPoseSuspended || npc.canPauseDistantPose(0);
+    if(poseReady && npc.societyWalkReady() && societyWalkOutsideInterest(npc)) {
+      if(mode()==2)
+        npc.holdSocietyWalk();
       npc.stepSocietyWalk(dt);
       ++simTiers.societyWalkSteps;
       if(!dispatch.walkSeen) {
@@ -64,12 +79,17 @@ void WorldObjects::stepNpc(Npc& npc, uint64_t dt, bool simplified) {
       return;
       }
     ++simTiers.societyWalkReturns;
+    if(npc.societyWalkOwned())
+      npc.releaseSocietyWalk();
     }
   dispatch.walkScheduled = false;
   if(simplified && NpcSimTiers::farClassProfile())
     NpcSimTiers::profileFarTick(npc,dt,simTiers);
   else
     npc.tick(dt);
-  if(simplified && societyWalkView && npc.societyWalkReady() && societyWalkOutsideInterest(npc))
+  if(simplified && societyWalkView && npc.societyWalkReady() && societyWalkOutsideInterest(npc)) {
+    if(mode()==2)
+      npc.holdSocietyWalk();
     dispatch.walkScheduled = true;
+    }
   }

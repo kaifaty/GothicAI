@@ -103,6 +103,19 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 wakeSocietyNpc(Npc& npc);
     void                 noteIdleNpcChange(Npc& npc) { wobj.noteIdleNpcChange(npc); }
     uint64_t             npcCadenceClock() const { return wobj.simTickClock; }
+    uint64_t             npcAnimationClock() const { return wobj.npcAnimationClock; }
+    void                 noteSocietyWalkDispatch(Npc& npc, bool held) {
+      if(held) {
+        ++wobj.societyWalkOwnedCount;
+        ++wobj.simTiers.societyWalkHolds;
+        }
+      else if(wobj.societyWalkOwnedCount>0) {
+        --wobj.societyWalkOwnedCount;
+        ++wobj.simTiers.societyWalkMaterializations;
+        }
+      wobj.simTiers.societyWalkOwned = wobj.societyWalkOwnedCount;
+      wobj.updateSocietyDispatch(npc);
+      }
     bool                 persistentSocietyEnabled() const;
     void                 prepareSocietyTick(uint64_t dt);
     void                 noteNpcCellChange(Npc& npc) { wobj.noteNpcCellChange(npc); }

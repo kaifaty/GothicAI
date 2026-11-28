@@ -56,9 +56,41 @@ bool Npc::societyWalkReady() const {
          (attr[ATR_REGENERATEMANA]==0 || (attr[ATR_REGENERATEMANA]>0 && attr[ATR_MANA]==attr[ATR_MANAMAX]));
   }
 
+void Npc::holdSocietyWalk() {
+  if(societyWalkOwnedValue)
+    return;
+  societyWalkOwnedValue = true;
+  societyWalkPoseClock = owner.npcAnimationClock();
+  // The query capsule and logical animation clocks stay live. Only the solved
+  // native pose is dormant while the confirmed edge needs no full Npc::tick.
+  societyPoseSuspended = canPauseDistantPose(0);
+  owner.noteNpcCellChange(*this);
+  owner.noteSocietyWalkDispatch(*this,true);
+  }
+
+void Npc::releaseSocietyWalk() {
+  if(!societyWalkOwnedValue)
+    return;
+  societyWalkOwnedValue = false;
+  simTickState.walkScheduled = false;
+  if(societyPoseSuspended) {
+    societyPoseSuspended = false;
+    const auto elapsed = owner.npcAnimationClock()-societyWalkPoseClock;
+    if(elapsed>0)
+      deferSocietyAnimation(elapsed);
+    }
+  owner.noteNpcCellChange(*this);
+  owner.noteSocietyWalkDispatch(*this,false);
+  }
+
 void Npc::stepSocietyWalk(uint64_t dt) {
   if(tickBenchOverride(dt))
     return;
+  struct ApplyGuard final {
+    Npc& npc;
+    explicit ApplyGuard(Npc& npc):npc(npc) { npc.societyWalkApplying = true; }
+    ~ApplyGuard() { npc.societyWalkApplying = false; }
+    } apply(*this);
   // Use the same clock and local presentation work as the native tick. No
   // state Loop, overlay command, point reservation or arrival runs in this step.
   updateQuiver();

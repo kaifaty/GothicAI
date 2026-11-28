@@ -1040,7 +1040,7 @@ void WorldObjects::catchUpAnimation() {
   // drawn: an NPC the turn has brought into view gets its pose now.
   FrameProfile::add(FrameProfile::Amount::NpcAnimSyncOnRead,AnimationLod::takeSyncs());
   const bool persistent = owner.persistentSocietyEnabled();
-  const bool catchUp = animationLodDeferred!=0 || societyPoseWakePending;
+  const bool catchUp = animationLodDeferred!=0 || societyPoseWakePending || societyWalkOwnedCount!=0;
   societyPoseWakePending = false;
   if(!catchUp && !npcBodiesSuspended)
     return;
@@ -1062,6 +1062,9 @@ void WorldObjects::catchUpAnimation() {
   collectLatePoses(view,persistent);
   FrameProfile::add(FrameProfile::Amount::NpcLatePoseCandidates,latePoses.size());
   const auto needsPose = [&](const Npc& npc) {
+    if(npc.societyWalkOwned())
+      return view.visible(npc) || view.nearCamera(npc) || mustUpdateAnimation(npc,view) ||
+             !owner.societyHoldsAnimation(npc);
     if(!npc.hasDeferredAnimation())
       return false;
     const bool societyWake = npc.hasSocietyAnimationDebt() &&
@@ -1070,6 +1073,8 @@ void WorldObjects::catchUpAnimation() {
     };
 #ifndef NDEBUG
   for(const auto& npc:npcArr)
+    if(npc->societyWalkOwned())
+      continue;
     if((!persistent || !npc->societyPoseSuspended) && needsPose(*npc))
       assert(std::binary_search(latePoses.begin(),latePoses.end(),npc.get(),[](const Npc* a,const Npc* b) {
         return a->societyDispatchIndex<b->societyDispatchIndex;
@@ -1077,6 +1082,9 @@ void WorldObjects::catchUpAnimation() {
 #endif
   if(latePoses.empty())
     return;
+  for(auto* npc:latePoses)
+    if(npc->societyWalkOwned() && needsPose(*npc))
+      npc->wakeSociety();
   std::atomic<uint64_t> caught{0};
   AnimationLod::beginPass();
   Workers::parallelTasks(latePoses,[&](Npc* npc) {

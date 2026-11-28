@@ -1638,6 +1638,23 @@ and contact near the hero, and resumed skips after departure. For [route](societ
 for `Society route` movement steps in both far phases and none near the hero. Compare the position, destination,
 animation and collision ray samples with the native control.
 
+#### Generic far walking
+
+The [walking scenario](society-walk-handoff.bench) needs no Society export or pilot selection. It adds 200 civilians,
+runs one game minute on the shared script RNG, saves on confirmed edges and turns the camera toward deferred actors.
+Run the native and persistent-owner pair with the same binary:
+
+```bash
+WORLD=NEWWORLD.ZEN OPENGOTHIC_NPC_SIM_TICK_MS=66 OPENGOTHIC_SOCIETY_WALK=0 \
+  scripts/bench.sh society-walk-handoff "$out/walk-off"
+WORLD=NEWWORLD.ZEN OPENGOTHIC_NPC_SIM_TICK_MS=66 OPENGOTHIC_SOCIETY_WALK=2 \
+  OPENGOTHIC_SOCIETY_POSE_TRACE=1 scripts/bench.sh society-walk-handoff "$out/walk-on"
+```
+
+The world exports, NPC-day journals and saved NPC entries must match. `society_walk_holds` and
+`society_walk_materializations` must be nonzero. With `OPENGOTHIC_SOCIETY_POSE_TRACE=1` on both runs,
+`society_pose` events compare the root, six bones and four capsule rays at the first exposed tick.
+
 #### Guarded post
 
 The [guard scenario](society-guard-handoff.bench) starts from a fresh world and ends after the 09:00 shift

@@ -60,7 +60,7 @@ void WorldObjects::updateNpcCell(Npc& npc) {
     else
       npcBodyCandidates.erase(&npc);
     }
-  const bool deferred = npc.hasDeferredAnimation();
+  const bool deferred = npc.hasDeferredAnimation() || npc.societyWalkOwned();
   Tempest::Vec3 lo = position, hi = position;
   if(deferred) {
     AnimationLod::View::bodyBounds(npc,lo,hi);
@@ -157,12 +157,12 @@ void WorldObjects::collectLatePoses(const AnimationLod::View& view, bool persist
     if(!cell.couldSee)
       continue;
     for(auto* npc:cell.actors)
-      if(npc->hasDeferredAnimation() && !npc->hasSocietyAnimationDebt())
+      if(npc->societyWalkOwned() || (npc->hasDeferredAnimation() && !npc->hasSocietyAnimationDebt()))
         latePoses.push_back(npc);
     }
   // Society can resume a pose for an interaction outside the view.
   for(auto* npc:societyPoseDebts)
-    if(!persistent || !npc->societyPoseSuspended)
+    if(!npc->societyWalkOwned() && (!persistent || !npc->societyPoseSuspended))
       latePoses.push_back(npc);
   std::sort(latePoses.begin(),latePoses.end(),[](const Npc* a,const Npc* b) {
     return a->societyDispatchIndex<b->societyDispatchIndex;

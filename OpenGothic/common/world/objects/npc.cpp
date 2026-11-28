@@ -370,6 +370,8 @@ uint64_t Npc::pendingSimTick() const {
 
 void Npc::wakeSociety() {
   monsterRestSleeping = false;
+  if(societyWalkOwnedValue && !societyWalkApplying)
+    releaseSocietyWalk();
   if(restingBody)
     resumeBody();
   if(simTickState.idleParked)

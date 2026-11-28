@@ -52,6 +52,7 @@ struct Stats {
   uint64_t graphFallbackGround = 0, graphFallbackSegment = 0, graphFallbackNpcTicks = 0;
   uint64_t societyWalkDue = 0, societyWalkSteps = 0, societyWalkActors = 0, societyWalkReturns = 0;
   uint64_t societyWalkDeferred = 0;
+  uint64_t societyWalkHolds = 0, societyWalkMaterializations = 0, societyWalkOwned = 0;
   Mode     mode = Mode::Auto;
 
   // Diagnostic only (OPENGOTHIC_FAR_CLASS_PROFILE): Simplified Npc::tick wall time and count,

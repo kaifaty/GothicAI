@@ -1,0 +1,18 @@
+# Generic far-walk ownership: shared RNG, a mid-edge save and camera exposure.
+# Compare OPENGOTHIC_SOCIETY_WALK=0 and =2; optional OPENGOTHIC_SOCIETY_POSE_TRACE=1
+# writes root, six bones and four collider rays at the first exposed tick.
+# @headless
+# @timeout 240
+seed 73106
+cheat god
+world-check NEWWORLD.ZEN
+goto NW_XARDAS_TOWER_VALLEY_091
+cam at 23546 1200 -10265 24546 1200 -10265
+npcscale 200
+npcday 1 1 shared
+npcscale stats far
+character save walk-mid
+cam at 72271 5342 29381 71571 5142 28581
+wait 1500
+npcscale stats turned
+society export world.json

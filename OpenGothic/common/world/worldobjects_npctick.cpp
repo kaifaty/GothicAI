@@ -249,7 +249,7 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
     if(freeCam && pl==&npc)
       continue;
     // The frozen world of body training: the same NPCs the animation pass passes over.
-    if(animationPassSkips(npc,pl,false,frozen))
+    if(!npc.societyWalkOwned() && animationPassSkips(npc,pl,false,frozen))
       continue;
     const auto tier = npc.simTier();
     if(!runOpen || tier!=runTier) {

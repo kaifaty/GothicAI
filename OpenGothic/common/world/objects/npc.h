@@ -718,6 +718,9 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool      trySocietyEarlyTick();
     bool      societyWalkReady() const;
     void      stepSocietyWalk(uint64_t dt);
+    bool      societyWalkOwned() const { return societyWalkOwnedValue; }
+    void      holdSocietyWalk();
+    void      releaseSocietyWalk();
     void      applySimTier(NpcSimTier t);
     bool      canDeferIdleMonsterBody() const;
     bool      canSleepMonsterRest() const;
@@ -1180,6 +1183,9 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                           societyAnimationDebt = false;
     bool                           societySleeping = false;
     bool                           societyPoseSuspended = false;
+    bool                           societyWalkOwnedValue = false;
+    bool                           societyWalkApplying = false;
+    uint64_t                       societyWalkPoseClock = 0;
     uint32_t                       societyDispatchIndex = uint32_t(-1);
     bool                           npcCellChangePending = false;
     bool                           animLodTargeted = false;

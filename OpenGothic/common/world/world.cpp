@@ -484,6 +484,11 @@ bool World::societyAnimationEnabled() const {
   }
 
 bool World::societyHoldsAnimation(const Npc& npc, uint64_t leadMs) const {
+  if(npc.societyWalkOwned()) {
+    const auto* hero = player();
+    return npc.societyPoseSuspended && npc.canPauseDistantPose(leadMs) && hero!=nullptr &&
+           (hero->position()-npc.position()).quadLength()>=SocietyProjection::FarDistance*SocietyProjection::FarDistance;
+    }
   if(npc.societySleeping || !societyAnimationEnabled() || !societyProjection->holdsRoutineAfterTick(npc))
     return false;
   if(societyProjection->wideGroupEnabled() && npc.societyGestureNeedsPose(leadMs))
@@ -582,6 +587,9 @@ void World::load(Serialize &fin) {
   }
 
 void World::save(Serialize &fout) {
+  for(auto& npc:wobj.npcArr)
+    if(npc->societyWalkOwned())
+      npc->releaseSocietyWalk();
   // The pose is saved with its solved bones: no NPC may still owe frames to the animation LOD.
   if(persistentSocietyEnabled())
     societyProjection->wakeAll(*this);

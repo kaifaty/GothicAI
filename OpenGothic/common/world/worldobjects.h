@@ -295,6 +295,7 @@ class WorldObjects final {
     bool poseDispatchDirty = true;
     bool societyPoseWakePending = false;
     uint64_t npcAnimationClock = 0;
+    uint64_t societyWalkOwnedCount = 0;
     struct NpcCadenceStep {
       uint64_t clock = 0, dt = 0;
       };
