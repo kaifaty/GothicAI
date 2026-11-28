@@ -39,8 +39,15 @@ void WorldObjects::updateNpcCell(Npc& npc) {
       (AnimationLod::config().enabled && NpcSimTiers::mode()==NpcSimTiers::Mode::Auto && npc.hasRestingBodyActivity());
   if(!previous || previous->key!=key || previous->tierOverride!=override)
     npcTierChanges.insert(&npc);
-  if(!previous || previous->position!=position || previous->policy!=policy)
-    npcPolicyChanges.insert(&npc);
+  if(previous && (previous->position!=position || previous->policy!=policy)) {
+    const auto step=position-previous->position;
+    // Ordinary movement cannot make an already far NPC near. Explicit policy
+    // changes and any jump still request the exact distance re-evaluation.
+    const bool farMove = previous->policy==NpcProcessPolicy::AiFar2 && policy==previous->policy &&
+                         step.length()<300.f && !npc.isPlayer();
+    if(!farMove)
+      npcPolicyChanges.insert(&npc);
+    }
   if(!previous || previous->combat!=combat) {
     if(combat)
       npcCombat.insert(&npc);
