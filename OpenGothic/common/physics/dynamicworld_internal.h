@@ -4,6 +4,7 @@
 #include "collisionworld.h"
 #include "convexparts.h"
 #include "npccontactgrid.h"
+#include "npcwalkcursor.h"
 
 #include <Tempest/Log>
 
@@ -205,6 +206,29 @@ struct DynamicWorld::NpcBody {
   float         radius      = 0.f;
   float         cylinderHeight = 0.f;
   Tempest::Vec3 pos      = {};
+  const NpcWalkCursor* walk = nullptr;
+  uint64_t walkPhysicsFrame = 0; // Last placement already seen by the active/frozen pass.
+  Tempest::Vec3 queryPosition() const { return walk ? walk->read().position : pos; }
+  float queryAngle() const { return walk ? float(walk->read().degrees*M_PI)/180.f-float(M_PI_2) : angle; }
+  bool walkRayPose(const Tempest::Vec3& start,const Tempest::Vec3& end,float extR,Tempest::Vec3& at,float& yaw) const {
+    at=pos;
+    yaw=angle;
+    if(!walk)
+      return true;
+    // Includes the offset centre, the doubled hit ellipsoid, and the looser
+    // segment-to-bone candidate test. Reject the swept box before replay.
+    const float pad=4*maxR+2*extR+1.f;
+    const auto outside=[pad](float a,float b,float lo,float hi) {
+      return std::max(a,b)+pad<lo || std::min(a,b)-pad>hi;
+      };
+    if(outside(start.x,end.x,walk->lo.x,walk->hi.x) || outside(start.z,end.z,walk->lo.z,walk->hi.z) ||
+       outside(start.y,end.y,walk->lo.y,walk->hi.y))
+      return false;
+    const auto pose=walk->read();
+    at=pose.position;
+    yaw=float(pose.degrees*M_PI)/180.f-float(M_PI_2);
+    return true;
+    }
   float         h        = 0;
   float         gPadd    = 0.f;
   float         stepSz   = 0.f;
@@ -251,7 +275,8 @@ struct DynamicWorld::NpcBody {
 
   auto centerPosition() const {
     float padd = groundOffset();
-    return Tempest::Vec3(pos.x, pos.y+padd, pos.z);
+    const auto& at = queryPosition();
+    return Tempest::Vec3(at.x, at.y+padd, at.z);
     }
 
   void setPosition(const Tempest::Vec3& p) {
@@ -432,11 +457,13 @@ struct DynamicWorld::NpcBodyList final {
     if(!npc.enable)
       return false;
 
-    if(raySphereTest(s, dir, npc.pos, npc.maxR+extR)<0.f)
+    Tempest::Vec3 at;
+    float yaw;
+    if(!npc.walkRayPose(s,s+dir*tMax,extR,at,yaw) || raySphereTest(s, dir, at, npc.maxR+extR)<0.f)
       return false;
 
-    const float acos = std::cos(npc.angle), asin = std::sin(npc.angle);
-    const auto  pos  = npc.pos + npc.offsetCenter(acos, asin);
+    const float acos = std::cos(yaw), asin = std::sin(yaw);
+    const auto  pos  = at + npc.offsetCenter(acos, asin);
 
     static float multiplyer = 2; // to address overly small bboxes
     const float t = rayEllipseTest(s, dir, pos, npc.bboxSize*multiplyer+extR);
@@ -480,8 +507,12 @@ struct DynamicWorld::NpcBodyList final {
   bool nearTest(NpcBody& npc, const Tempest::Vec3& s, const Tempest::Vec3& dir, float tMax, float extR, float& proj) {
     if(!npc.enable)
       return false;
-    const float acos = std::cos(npc.angle), asin = std::sin(npc.angle);
-    const auto  cen  = npc.pos + npc.offsetCenter(acos, asin);
+    Tempest::Vec3 at;
+    float yaw;
+    if(!npc.walkRayPose(s,s+dir*tMax,extR,at,yaw))
+      return false;
+    const float acos = std::cos(yaw), asin = std::sin(yaw);
+    const auto  cen  = at + npc.offsetCenter(acos, asin);
     const float r    = 2.f*npc.maxR + extR;
     const float t    = std::clamp(Tempest::Vec3::dotProduct(cen-s,dir), 0.f, tMax);
     if((s+dir*t-cen).quadLength()>r*r)
@@ -576,6 +607,11 @@ struct DynamicWorld::NpcBodyList final {
 
   void tickAabbs() {
     for(size_t i=0;i<body.size();) {
+      auto& npc=*body[i].body;
+      if(npc.walk && npc.walkPhysicsFrame!=npc.walk->visibleFrame()) {
+        npc.walkPhysicsFrame=npc.walk->visibleFrame();
+        npc.lastMove=tick;
+        }
       if(body[i].body->lastMove!=tick){
         auto b = body[i];
         removeActive(i);

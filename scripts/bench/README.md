@@ -1655,6 +1655,10 @@ The world exports, NPC-day journals and saved NPC entries must match. `society_w
 `society_walk_materializations` must be nonzero. With `OPENGOTHIC_SOCIETY_POSE_TRACE=1` on both runs,
 `society_pose` events compare the root, six bones and four capsule rays at the first exposed tick.
 
+For skipped dispatch slots use the default 33 ms period and compare `OPENGOTHIC_SOCIETY_WALK=2` with `=3`.
+Require `society_walk_slots_skipped > 0` in the latter, and compare gameplay entries in both
+`session-walk-mid.sav` and `session-walk-turned.sav`. The game log identifies saves taken with live intervals.
+
 #### Guarded post
 
 The [guard scenario](society-guard-handoff.bench) starts from a fresh world and ends after the 09:00 shift

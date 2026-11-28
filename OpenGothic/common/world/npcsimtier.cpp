@@ -88,7 +88,7 @@ std::string Stats::probeFields() const {
                 "far_combat_ms=%.3f far_mobsi_ms=%.3f far_fallback_ms=%.3f far_graph_ms=%.3f far_other_ms=%.3f "
                 "far_combat_n=%llu far_mobsi_n=%llu far_fallback_n=%llu far_graph_n=%llu far_other_n=%llu "
                 "society_walk_due=%llu society_walk_steps=%llu society_walk_actors=%llu society_walk_returns=%llu "
-                "society_walk_deferred=%llu society_walk_holds=%llu society_walk_materializations=%llu society_walk_owned=%llu",
+                "society_walk_deferred=%llu society_walk_holds=%llu society_walk_materializations=%llu society_walk_owned=%llu society_walk_interval_actors=%llu society_walk_slots_skipped=%llu",
                 full,simplified,(unsigned long long)toFull,(unsigned long long)toSimplified,
                 fullTickMs,simplifiedTickMs,fullTickMsTotal,simplifiedTickMsTotal,
                 (unsigned long long)ticks,name(mode),(unsigned long long)nativeCombatNpcTicks,
@@ -101,7 +101,8 @@ std::string Stats::probeFields() const {
                 (unsigned long long)classCount[FarOther],(unsigned long long)societyWalkDue,(unsigned long long)societyWalkSteps,
                 (unsigned long long)societyWalkActors,(unsigned long long)societyWalkReturns,
                 (unsigned long long)societyWalkDeferred,(unsigned long long)societyWalkHolds,
-                (unsigned long long)societyWalkMaterializations,(unsigned long long)societyWalkOwned);
+                (unsigned long long)societyWalkMaterializations,(unsigned long long)societyWalkOwned,
+                (unsigned long long)societyWalkIntervalActors,(unsigned long long)societyWalkSlotsSkipped);
   return buf;
   }
 

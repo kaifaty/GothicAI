@@ -54,6 +54,8 @@ void DynamicWorld::NpcItem::setPosition(const Tempest::Vec3& pos, bool keepSuspe
     resumeBody();
     resetVirtual();
     implSetPosition(pos);
+    if(obj->walk && obj->walkPhysicsFrame==obj->walk->visibleFrame())
+      return; // Materializing an already observed step is not another physical move.
     owner->npcList->onMove(*obj);
     //NOTE: not very usefull, but can create non-trivial cases, for spells
     // owner->bulletList->onMoveNpc(*obj,*owner->npcList);
@@ -94,7 +96,7 @@ float DynamicWorld::NpcItem::centerY() const {
   }
 
 auto DynamicWorld::NpcItem::centerAsym() const -> Tempest::Vec3 {
-  const float acos = std::cos(obj->angle), asin = std::sin(obj->angle);
+  const float acos = std::cos(obj->queryAngle()), asin = std::sin(obj->queryAngle());
   return obj->offsetCenter(acos, asin);
   }
 
@@ -114,8 +116,18 @@ float DynamicWorld::NpcItem::capsuleHeight() const {
   return obj!=nullptr ? obj->cylinderHeight+2.f*obj->radius : 0.f;
   }
 
-const Tempest::Vec3& DynamicWorld::NpcItem::position() const {
-  return obj->pos;
+Tempest::Vec3 DynamicWorld::NpcItem::position() const {
+  return obj->queryPosition();
+  }
+
+bool DynamicWorld::NpcItem::canHoldMovingPlacement() const {
+  return hasBody() && obj->frozen==size_t(-1) && obj->lastMove==owner->npcList->tick;
+  }
+
+void DynamicWorld::NpcItem::setWalkCursor(const NpcWalkCursor* cursor) {
+  obj->walk = cursor;
+  if(cursor)
+    obj->walkPhysicsFrame = cursor->start;
   }
 
 void DynamicWorld::NpcItem::setRotation(float a) {
@@ -271,7 +283,7 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
       // tick re-sorts that list, so use current poses for this broad phase.
       for(const auto& record:*records) {
         auto* other = record.body;
-        if(other==nullptr || other==obj || !other->enable)
+        if(other==nullptr || other==obj || !other->enable || other->walk)
           continue;
         const float reachXZ = obj->maxRXZ+other->maxRXZ;
         const float reachY = obj->maxRY+other->maxRY;

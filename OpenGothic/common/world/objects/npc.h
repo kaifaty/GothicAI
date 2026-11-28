@@ -30,6 +30,7 @@
 #include "world/aiqueue.h"
 #include "world/npclogicalstate.h"
 #include "world/npcsimtick.h"
+#include "physics/npcwalkcursor.h"
 #include "world/objects/attention.h"
 #include "world/objects/archer.h"
 #include "world/objects/npcroutinetable.h"
@@ -522,7 +523,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      setAimLook(const Tempest::Vec3& dir) { stanceLook = dir; }
     auto      aimLook()   const -> Tempest::Vec3 { return stanceLook; }
     // the animation of that name plays k times as fast from its next start (the reload by dexterity)
-    void      setAnimSpeed(std::string_view name, float k) { visual.setAnimSpeed(name,k); }
+    void      setAnimSpeed(std::string_view name, float k) { if(walkInterval) wakeSociety(); visual.setAnimSpeed(name,k); }
     // how far the animation of that name has played, 0..1; -1: it does not play
     float     animProgress(std::string_view name) const;
     auto      manualAimPoint() const -> Tempest::Vec3 { return manualPoint; }
@@ -1185,6 +1186,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                           societyPoseSuspended = false;
     bool                           societyWalkOwnedValue = false;
     bool                           societyWalkApplying = false;
+    std::unique_ptr<NpcWalkCursor> walkInterval;
     uint64_t                       societyWalkPoseClock = 0;
     uint32_t                       societyDispatchIndex = uint32_t(-1);
     bool                           npcCellChangePending = false;

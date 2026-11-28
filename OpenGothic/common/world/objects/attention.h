@@ -16,6 +16,7 @@ class Attention final {
     void tick(Npc& self, World& world);
     void clear();
     Npc* target() const { return current; }
+    uint64_t nextCheckTime() const { return nextCheck; }
 
   private:
     bool     canLook(const Npc& self) const;

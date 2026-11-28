@@ -661,32 +661,7 @@ bool Npc::advanceSimpleEdge(uint64_t dt, const Vec3& target) {
     return true;
     }
   const float travel = simplifiedMoveSpeed()*float(dt);
-  const auto edge = target-simpleMovement.edgeFrom;
-  const float length2 = edge.x*edge.x+edge.z*edge.z;
-  if(length2>0.f && travel>0.f) {
-    const auto offset = position()-simpleMovement.edgeFrom;
-    const float progress = std::clamp((offset.x*edge.x+offset.z*edge.z)/length2,0.f,1.f);
-    const float nextProgress = std::min(1.f,progress+travel/std::sqrt(length2));
-    auto next = simpleMovement.edgeFrom+edge*nextProgress;
-    const auto correction = next-position();
-    const float horizontal = std::sqrt(correction.x*correction.x+correction.z*correction.z);
-    if(horizontal>travel) {
-      next.x = x+correction.x*travel/horizontal;
-      next.z = z+correction.z*travel/horizontal;
-      const auto along = next-simpleMovement.edgeFrom;
-      next.y = simpleMovement.edgeFrom.y+edge.y*std::clamp((along.x*edge.x+along.z*edge.z)/length2,0.f,1.f);
-      }
-    if(simpleMovement.ground!=nullptr) {
-      // A live NPC/item tail uses the last anchor's cached support plane as a
-      // local approximation. Its current X/Z still follows the moving target;
-      // a changed waynet anchor admits a new profile, never a per-tick ray.
-      next.y=go2.wp!=nullptr ? simpleMovement.ground->heightAt(next) : simpleMovement.ground->terminalHeightAt(next);
-      }
-    implSetPosition(next,true);
-    }
-  else if(length2==0.f && travel>0.f && target.y!=y) {
-    implSetPosition(Vec3(x,y+std::copysign(std::min(std::abs(target.y-y),travel),target.y-y),z),true);
-    }
+  implSetPosition(WayHeights::advanceEdge(position(),simpleMovement.edgeFrom,target,travel,simpleMovement.ground,go2.wp==nullptr),true);
   if(setAnim(AnimationSolver::Move))
     simpleMovement.body = bool(walkMode()&WalkBit::WM_Sneak) ? BS_SNEAK :
                           bool(walkMode()&WalkBit::WM_Walk) ? BS_WALK : BS_RUN;
@@ -826,6 +801,8 @@ void Npc::attachToPoint(const WayPoint *p) {
   }
 
 bool Npc::goToPosition(const Vec3& position) {
+  if(walkInterval)
+    wakeSociety();
   if(isInAir() || !setInteraction(nullptr))
     return false;
   attachToPoint(nullptr);
@@ -839,6 +816,8 @@ bool Npc::goToPosition(const Vec3& position) {
   }
 
 void Npc::clearGoTo() {
+  if(walkInterval)
+    wakeSociety();
   if(go2.activity)
     resumeBody();
   simpleMovement.ground=nullptr;

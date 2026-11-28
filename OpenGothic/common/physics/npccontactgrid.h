@@ -10,6 +10,7 @@
 // Slots mirror the active body array, including its swap-with-last removals.
 class NpcContactGrid {
   public:
+    static constexpr int CellSize = 512;
     void add(float x, float z) {
       const auto k=key(cell(x),cell(z));
       buckets[k].push_back(keys.size());
@@ -50,7 +51,7 @@ class NpcContactGrid {
       }
 
   private:
-    static int cell(float cm) { return int(std::floor(cm/512.f)); }
+    static int cell(float cm) { return int(std::floor(cm/CellSize)); }
     static uint64_t key(int x, int z) { return (uint64_t(uint32_t(x))<<32) | uint32_t(z); }
 
     void remove(size_t slot) {

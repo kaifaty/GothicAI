@@ -328,6 +328,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
   }
 
 World::~World() {
+  wobj.releaseSocietyWalks();
   if(societyProjection)
     societyProjection->wakeAll(*this);
   }
@@ -546,6 +547,7 @@ void World::recordSocietyEarlyTick(const Npc& npc) {
   }
 
 void World::load(Serialize &fin) {
+  wobj.releaseSocietyWalks();
   if(societyProjection)
     societyProjection->wakeAll(*this);
   societyProjection.reset();
@@ -587,9 +589,9 @@ void World::load(Serialize &fin) {
   }
 
 void World::save(Serialize &fout) {
-  for(auto& npc:wobj.npcArr)
-    if(npc->societyWalkOwned())
-      npc->releaseSocietyWalk();
+  if(!wobj.walkEnds.empty())
+    Tempest::Log::i("Society walk: materializing ",wobj.walkEnds.size()," intervals for save");
+  wobj.releaseSocietyWalks();
   // The pose is saved with its solved bones: no NPC may still owe frames to the animation LOD.
   if(persistentSocietyEnabled())
     societyProjection->wakeAll(*this);
@@ -1414,6 +1416,7 @@ uint64_t World::tickCount() const {
   }
 
 void World::setDayTime(int32_t h, int32_t min) {
+  wobj.releaseSocietyWalks();
   // The script sets the clock and repositions all native routines; the startup projection
   // cannot follow that discontinuity from its captured world.
   if(societyProjection) {
@@ -2016,8 +2019,8 @@ Sound World::addHitEffect(std::string_view src, std::string_view dst, std::strin
   return ret;
   }
 
-bool World::isInSfxRange(const Tempest::Vec3& pos) const {
-  return wsound.isInListenerRange(pos,WorldSound::talkRange);
+bool World::isInSfxRange(const Tempest::Vec3& pos,float margin) const {
+  return wsound.isInListenerRange(pos,WorldSound::talkRange+margin);
   }
 
 bool World::isInPfxRange(const Tempest::Vec3& p) const {

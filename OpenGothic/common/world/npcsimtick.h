@@ -57,6 +57,7 @@ struct State {
   bool     idleParked = false;
   bool     walkScheduled = false;
   bool     walkSeen = false;
+  bool     walkIntervalSeen = false;
   };
 
 // Whether a qualifying NPC ticks in this frame: `clock` is the world clock of the tick loop after the frame,

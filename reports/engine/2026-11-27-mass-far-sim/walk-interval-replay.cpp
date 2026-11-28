@@ -1,6 +1,7 @@
 // Stand for the recorded Linux 10k run. See replay_walk.py and next-step.md.
 #include "world/wayheights.h"
 #include "physics/npccontactgrid.h"
+#include "physics/npcwalkcursor.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -86,6 +87,7 @@ int main(int argc,char** argv) {
   }
   size_t runs=0,slots=0,observations=0,skips=0,atVertex=0,diffBefore=0,diffAfter=0,diffSparse=0,badEvent=0;
   size_t spatialEvents=0,gridMisses=0,staleMisses=0;
+  size_t cursorBefore=0,cursorAfter=0,outsideHeight=0;
   std::vector<size_t> hits;
   auto found=[&](const NpcContactGrid& grid,Vec3 p) {
     grid.candidates(p.x,p.z,0,hits);
@@ -110,12 +112,39 @@ int main(int argc,char** argv) {
       // interrupt this prediction; no destination, height or future position is fed back.
       auto prediction=every;
       prediction.read(clock.rbegin()->first,clock);
+      NpcWalkCursor::Epoch epoch;
+      NpcWalkCursor cursor;
+      cursor.epoch=&epoch;
+      cursor.slot=actor;
+      cursor.anchor.position=entry.start;
+      cursor.from=entry.edge;
+      cursor.speed=entry.speed;
+      cursor.support=&every.support;
+      cursor.advance=[](const NpcWalkCursor& c,const NpcWalkCursor::Pose& pose,NpcWalkCursor::Step step) {
+        const auto& p=*static_cast<const Profile*>(c.support);
+        return NpcWalkCursor::Pose{groundStep(pose.position,c.from,p,c.speed*float(step.dt)),0,step.dt,step.tick};
+      };
       auto vertex=every.support.to;
       vertex.y=every.support.heightAt(vertex);
       uint32_t nativeVertex=0;
       ++runs;
       for(size_t k=i;k<j;++k) {
         const auto& r=rows[k];
+        if(epoch.frame-cursor.start==cursor.Capacity) {
+          cursor.anchor=cursor.read();
+          cursor.start=epoch.frame;
+        }
+        ++epoch.frame;
+        epoch.steps[epoch.frame%cursor.Capacity]={r.dt,r.time};
+        epoch.passed=cursor.slot;
+        cursorBefore+=!bits(cursor.read().position,r.start);
+        epoch.passed=cursor.slot+1;
+        const auto observed=cursor.read();
+        cursorAfter+=!bits(observed.position,r.end) || observed.dt!=r.dt || observed.tick!=r.time;
+        if(every.support.length>0) {
+          const auto [lo,hi]=every.support.heightBounds(r.start,r.speed*float(r.dt)+1.f);
+          outsideHeight+=r.end.y<lo || r.end.y>hi;
+        }
         ++slots;
         gridMisses+=!found(grid,r.start);
         if(next==r.time) {
@@ -150,7 +179,8 @@ int main(int argc,char** argv) {
   std::cout<<"actors="<<actors.size()<<" profiles="<<profiles.size()<<" intervals="<<runs<<" slots="<<slots
            <<" sparse_observed_slots="<<observations<<" sparse_omitted_slots="<<skips<<" arrivals="<<atVertex
            <<" mismatch_before="<<diffBefore<<" mismatch_after="<<diffAfter<<" mismatch_sparse="<<diffSparse
-           <<" mismatch_vertex="<<badEvent<<" max_cm="<<maxError
+           <<" mismatch_vertex="<<badEvent<<" cursor_before="<<cursorBefore<<" cursor_after="<<cursorAfter
+           <<" outside_height="<<outsideHeight<<" max_cm="<<maxError
            <<" spatial_events="<<spatialEvents<<" grid_misses="<<gridMisses<<" anchor_only_misses="<<staleMisses<<'\n';
-  return diffBefore || diffAfter || diffSparse || badEvent || gridMisses || !staleMisses;
+  return diffBefore || diffAfter || diffSparse || badEvent || cursorBefore || cursorAfter || outsideHeight || gridMisses || !staleMisses;
 }

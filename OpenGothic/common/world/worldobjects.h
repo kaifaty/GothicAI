@@ -7,6 +7,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -15,6 +16,7 @@
 #include "bullet.h"
 #include "spaceindex.h"
 #include "physics/dynamicworld.h"
+#include "physics/npcwalkcursor.h"
 #include "game/gametime.h"
 #include "game/perceptionmsg.h"
 #include "game/rpgvocabulary.h"
@@ -365,7 +367,15 @@ class WorldObjects final {
     void                              tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool freeCam, bool frozen);
     void                              stepNpc(Npc& npc, uint64_t dt, bool simplified);
     bool                              societyWalkOutsideInterest(const Npc& npc) const;
-    void                              prepareSocietyWalk(bool frozen);
+    void                              prepareSocietyWalk(bool frozen, uint64_t dt);
+    void                              planWalkInterval(Npc& npc);
+    void                              finishWalkInterval(Npc& npc);
+    void                              clearWalkIntervals();
+    void                              releaseSocietyWalks();
+    NpcWalkCursor::Epoch              walkEpoch;
+    uint64_t                          walkTick = 0;
+    std::set<std::pair<uint64_t,Npc*>> walkEnds;
+    gtime                             walkWorldDeadline = gtime::endOfTime();
     std::optional<AnimationLod::View>  societyWalkView;
     uint64_t                          simTickClock = 0; // the sum of the dt the loop handed out (not dtPlayer)
     void                              updateNpcPolicies(const Npc* player, const Tempest::Vec3& position);

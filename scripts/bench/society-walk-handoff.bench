@@ -1,5 +1,5 @@
 # Generic far-walk ownership: shared RNG, a mid-edge save and camera exposure.
-# Compare OPENGOTHIC_SOCIETY_WALK=0 and =2; optional OPENGOTHIC_SOCIETY_POSE_TRACE=1
+# Compare WALK=0/2 at 66 ms or WALK=2/3 at 33 ms; optional OPENGOTHIC_SOCIETY_POSE_TRACE=1
 # writes root, six bones and four collider rays at the first exposed tick.
 # @headless
 # @timeout 240
@@ -15,4 +15,5 @@ character save walk-mid
 cam at 72271 5342 29381 71571 5142 28581
 wait 1500
 npcscale stats turned
+character save walk-turned
 society export world.json

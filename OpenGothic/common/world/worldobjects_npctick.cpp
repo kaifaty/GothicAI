@@ -19,7 +19,7 @@ void WorldObjects::refreshSocietyDispatch() {
   for(size_t i=0; i<npcArr.size(); ++i) {
     auto& npc = *npcArr[i];
     npc.societyDispatchIndex = uint32_t(i);
-    if(!npc.societySleeping)
+    if(!npc.societySleeping && !npc.walkInterval)
       nativeNpcMask[i/64] |= uint64_t(1)<<(i%64);
     }
   npcDispatchDirty = false;
@@ -32,7 +32,7 @@ void WorldObjects::updateSocietyDispatch(Npc& npc) {
   if(!npcDispatchDirty) {
     const auto i = npc.societyDispatchIndex;
     const auto bit = uint64_t(1)<<(i%64);
-    if(npc.societySleeping)
+    if(npc.societySleeping || npc.walkInterval)
       nativeNpcMask[i/64] &= ~bit;
     else
       nativeNpcMask[i/64] |= bit;
@@ -216,7 +216,7 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
   const auto walkDeferredBefore = simTiers.societyWalkDeferred;
   const auto previous = simTickClock;
   simTickClock += dt;
-  prepareSocietyWalk(frozen);
+  prepareSocietyWalk(frozen,dt);
   const auto period = !frozen && cfg.scope==NpcSimTick::Scope::Graph &&
                       !BodyController::hasOwners() && BodyObservations::watchedCount()==0 ? cfg.periodMs : 0;
   {
@@ -236,12 +236,22 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
   for(; i<npcArr.size();) {
     if(idlePeriod!=0 && idleCadenceInvalid)
       idleDeferred += clearIdleNpcCadence(previous,i);
-    if(persistent || idlePeriod!=0) {
+    if(persistent || idlePeriod!=0 || !walkEnds.empty()) {
       refreshSocietyDispatch();
-      i = nextNativeNpc(i,persistent,idlePeriod!=0);
+      if(!walkEnds.empty()) {
+        // Intervals exist only when persistent sleep is off and all cadence
+        // slots are due. Count gaps in the walk mask alone.
+        assert(!persistent && dt>=idlePeriod);
+        const auto next = nextNativeNpc(i,true,false);
+        simTiers.societyWalkSlotsSkipped += next-i;
+        i = next;
+        } else {
+        i = nextNativeNpc(i,persistent,idlePeriod!=0);
+        }
       if(i==npcArr.size())
         break;
       }
+    walkEpoch.passed = i;
     auto& npc = *npcArr[i++];
     if(npc.simTick().idleParked)
       unparkIdleNpc(npc,previous);
@@ -302,6 +312,7 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
     if(graphFallback || npc.graphMovementFallback())
       ++simTiers.graphFallbackNpcTicks;
     }
+  walkEpoch.passed = size_t(-1);
   if(idlePeriod!=0 && idleCadenceInvalid)
     idleDeferred += clearIdleNpcCadence(previous,i);
   if(idlePeriod!=0) {

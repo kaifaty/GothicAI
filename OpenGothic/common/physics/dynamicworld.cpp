@@ -964,6 +964,8 @@ bool DynamicWorld::NpcBodyList::hiddenByReplay(const NpcBody& b) const {
   }
 
 bool DynamicWorld::NpcBodyList::hasCollision(const NpcBody& a, const NpcBody& b, Tempest::Vec3& normal, float& colDepth) const {
+    if(a.walk || b.walk)
+      return false; // Confirmed graph movement is excluded by graphPair below.
     const auto graphPair = [&] {
       return (a.toNpc()!=nullptr && wrld.host->npcUsesSimplifiedMovement(*a.toNpc())) ||
              (b.toNpc()!=nullptr && wrld.host->npcUsesSimplifiedMovement(*b.toNpc()));

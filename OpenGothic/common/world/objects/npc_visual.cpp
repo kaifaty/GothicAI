@@ -400,6 +400,8 @@ const Animation::Sequence* Npc::setAnimAngGet(Anim a) {
   }
 
 const Animation::Sequence* Npc::setAnimAngGet(Anim a, uint8_t comb) {
+  if(walkInterval)
+    wakeSociety();
   if(a==Anim::AttackBlock && (!allowMeleeStunAction("parade") ||
      (Settings::physicsFlags().meleeParry && !allowStaminaAction("parade",0.f))))
     return nullptr;

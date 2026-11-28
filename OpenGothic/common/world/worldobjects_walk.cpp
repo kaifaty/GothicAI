@@ -9,6 +9,7 @@
 #include <cassert>
 
 void WorldObjects::invalidateNpcOrder() {
+  clearWalkIntervals();
   npcDispatchDirty = true;
   npcCellsDirty = true;
   npcSortDirty = true;
@@ -64,6 +65,10 @@ void WorldObjects::updateNpcCell(Npc& npc) {
   Tempest::Vec3 lo = position, hi = position;
   if(deferred) {
     AnimationLod::View::bodyBounds(npc,lo,hi);
+    if(npc.walkInterval) {
+      lo += npc.walkInterval->lo-position;
+      hi += npc.walkInterval->hi-position;
+      }
     lo = {std::min(lo.x,position.x),std::min(lo.y,position.y),std::min(lo.z,position.z)};
     hi = {std::max(hi.x,position.x),std::max(hi.y,position.y),std::max(hi.z,position.z)};
     }

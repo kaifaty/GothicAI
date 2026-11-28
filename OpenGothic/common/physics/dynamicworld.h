@@ -26,6 +26,7 @@ class Ragdoll;
 class ProtoMesh;
 
 class PhysicsHost;
+struct NpcWalkCursor;
 class Npc;
 class Item;
 class Interactive;
@@ -173,7 +174,9 @@ class DynamicWorld final {
 
         // Graph movement can update the saved placement while its collision body is absent.
         void  setPosition(const Tempest::Vec3& pos, bool keepSuspended = false);
-        const Tempest::Vec3& position() const;
+        Tempest::Vec3 position() const;
+        bool  canHoldMovingPlacement() const;
+        void  setWalkCursor(const NpcWalkCursor* cursor);
         bool  hasBody() const;
         bool  bodySuspended() const;
         void  suspendBody();

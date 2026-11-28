@@ -1160,7 +1160,13 @@ void WorldObjects::detectNpcNear(const std::function<void(Npc&)>& f) {
 void WorldObjects::detectNpc(const float x, const float y, const float z,
                              const float r, const std::function<void(Npc&)>& f) {
   float maxDist=r*r;
+  const float reach=std::abs(r)+1.f; // Outward allowance for the float distance test.
   for(auto& i:npcArr) {
+    if(const auto* walk=i->walkInterval.get()) {
+      if(x+reach<walk->lo.x || x-reach>walk->hi.x || z+reach<walk->lo.z || z-reach>walk->hi.z ||
+         y+reach<walk->lo.y || y-reach>walk->hi.y)
+        continue;
+      }
     auto qDist = (i->position()-Vec3(x,y,z)).quadLength();
     if(qDist<maxDist)
       f(*i);

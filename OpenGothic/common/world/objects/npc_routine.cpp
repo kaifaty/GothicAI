@@ -100,6 +100,8 @@ void Npc::clearState(bool noFinalize) {
 
 void Npc::finishState(bool noFinalize, uint16_t reason) {
   if(BodyController::deferNative(*this,[this,noFinalize,reason] { finishState(noFinalize,reason); })) return;
+  if(walkInterval)
+    wakeSociety();
   monsterRestSleeping = false;
   resumeBody();
   stopActivityEvents(reason);

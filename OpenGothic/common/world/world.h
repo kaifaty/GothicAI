@@ -104,6 +104,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 noteIdleNpcChange(Npc& npc) { wobj.noteIdleNpcChange(npc); }
     uint64_t             npcCadenceClock() const { return wobj.simTickClock; }
     uint64_t             npcAnimationClock() const { return wobj.npcAnimationClock; }
+    void                 finishWalkInterval(Npc& npc) { wobj.finishWalkInterval(npc); }
+    void                 clearWalkIntervals() { wobj.clearWalkIntervals(); }
     void                 noteSocietyWalkDispatch(Npc& npc, bool held) {
       if(held) {
         ++wobj.societyWalkOwnedCount;
@@ -339,7 +341,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 sendImmediatePerc(Npc& self, Npc& other, Npc& victim, int32_t perc);
     void                 sendImmediatePerc(Npc& self, Npc& other, Npc& victim, Item& item, int32_t perc);
 
-    bool                 isInSfxRange(const Tempest::Vec3& pos) const;
+    bool                 isInSfxRange(const Tempest::Vec3& pos,float margin=0.f) const;
     bool                 isInPfxRange(const Tempest::Vec3& pos) const;
     // A headless run that stands in for the rendered game: the camera origin the renderer would hand to
     // its particle range after this step. Without it a headless world treats every point as in range.

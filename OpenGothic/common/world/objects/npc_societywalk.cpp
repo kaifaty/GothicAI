@@ -71,6 +71,8 @@ void Npc::holdSocietyWalk() {
 void Npc::releaseSocietyWalk() {
   if(!societyWalkOwnedValue)
     return;
+  if(walkInterval)
+    owner.finishWalkInterval(*this);
   societyWalkOwnedValue = false;
   simTickState.walkScheduled = false;
   if(societyPoseSuspended) {

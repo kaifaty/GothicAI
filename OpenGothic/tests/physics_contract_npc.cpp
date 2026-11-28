@@ -5,6 +5,7 @@
 #include "physics/collisionworld.h"
 #include "physics/physicmeshshape.h"
 #include "physics/physicvbo.h"
+#include "physics/npcwalkcursor.h"
 #include "physics/ragdoll.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/mesh/skeleton.h"
@@ -157,6 +158,41 @@ namespace PhysicsContract {
     compare(false,true);
     wall.setObjMatrix(at(100,3000,0));
     compare(true,false);
+
+    NpcWalkCursor::Epoch clock{10,0};
+    NpcWalkCursor walk;
+    walk.epoch=&clock;
+    walk.start=10;
+    walk.slot=7;
+    walk.anchor.position={100,1000,100};
+    walk.lo=walk.anchor.position;
+    walk.hi={480,1038,100};
+    walk.advance=[](const NpcWalkCursor&,const NpcWalkCursor::Pose& p,NpcWalkCursor::Step s) {
+      return NpcWalkCursor::Pose{p.position+Tempest::Vec3(10,1,0)*float(s.dt),float(s.tick),s.dt,s.tick};
+      };
+    walker.setUserPointer(npc);
+    walker.setPosition(walk.anchor.position);
+    walker.setWalkCursor(&walk);
+    const auto hitAt=[&](float x) { return world.rayNpc({x,1070,0},{x,1070,200},nullptr).npcHit==npc; };
+    clock={11,6};
+    clock.steps[11%walk.Capacity]={20,20};
+    require(hitAt(100) && !hitAt(300),"a reader before the walk slot must find only the previous capsule");
+    clock.passed=8;
+    require(!hitAt(100) && hitAt(300) && walker.position()==Tempest::Vec3(300,1020,100) && walk.read().degrees==20,
+            "a reader after the skipped walk slot must find only the current capsule");
+    world.tick(0);
+    clock.frame=12;
+    clock.passed=6;
+    clock.steps[12%walk.Capacity]={18,38};
+    require(hitAt(300) && walk.read().degrees==20,"the next observer must still see the previous placement");
+    clock.passed=8;
+    require(hitAt(480) && !hitAt(300) && walk.read().degrees==38 && walker.position()==walk.hi,
+            "the cursor must consume the actual second dt");
+    world.tick(0);
+    walker.setPosition(walk.hi);
+    walker.setWalkCursor(nullptr);
+    require(hitAt(480) && !walker.canHoldMovingPlacement(),
+            "materialization after physics must preserve the capsule without reporting another movement");
     }
 
   void testNpcScalarWitness() {

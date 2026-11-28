@@ -1,8 +1,7 @@
 """Replay confirmed walks from the 10k probe: python3 replay_walk.py RUN.
 
-Use this checkout (engine 2a2a8d686) and the two binary traces in RUN. The
-stand reuses its native segment and support math; no scene, assets or game
-process are loaded. The extractor deliberately targets this revision.
+Use the two binary traces from engine 2a2a8d686. The stand reuses the current
+native segment and support math; no scene, assets or game process are loaded.
 """
 from pathlib import Path
 import subprocess
@@ -14,19 +13,14 @@ if len(sys.argv) != 2:
 source = Path(__file__).resolve().parent
 root = source.parents[2]
 world = root / "OpenGothic/common/world"
-move = (world / "objects/npc_movement.cpp").read_text().split("bool Npc::advanceSimpleEdge(", 1)[1]
 heights = (world / "wayheights.cpp").read_text()
 heights = heights[heights.index("float WayHeights::Profile::terminalHeightAt"):
                   heights.index("const WayHeights::Profile& WayHeights::profile")]
-step = move[move.index("  const auto edge = "):move.index("    if(simpleMovement.ground!=nullptr)")]
-step = (step.replace("position()", "pos").replace("simpleMovement.edgeFrom", "from")
-        .replace("next.x = x+", "next.x = pos.x+").replace("next.z = z+", "next.z = pos.z+"))
 with TemporaryDirectory() as build:
     folder = Path(build)
     (folder / "walk-interval-native.inc").write_text(heights +
         "Vec3 groundStep(Vec3 pos, Vec3 from,const Profile& profile,float travel) {\n"
-        "  const auto target=profile.to;\n" + step +
-        "    next.y=profile.heightAt(next); return next;\n    }\n  return pos;\n}\n")
+        "  return WayHeights::advanceEdge(pos,from,profile.to,travel,&profile,false);\n}\n")
     binary = folder / "replay"
     subprocess.run(["c++", "-std=c++20", "-O2", "-ffp-contract=off", f"-I{folder}", f"-I{world.parent}",
                     f"-I{root}/OpenGothic/lib/Tempest/Engine/include", str(source / "walk-interval-replay.cpp"),
