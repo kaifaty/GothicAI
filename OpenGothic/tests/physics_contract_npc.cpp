@@ -193,6 +193,25 @@ namespace PhysicsContract {
     walker.setWalkCursor(nullptr);
     require(hitAt(480) && !walker.canHoldMovingPlacement(),
             "materialization after physics must preserve the capsule without reporting another movement");
+
+    walk.anchor.position={3000,1000,100};
+    walk.lo=walk.anchor.position;
+    walk.hi={3380,1038,100};
+    walker.setPosition(walk.anchor.position);
+    neighbor.resumeBody();
+    neighbor.setPosition({3200,1000,100});
+    world.tick(0);
+    world.tick(0);
+    clock.frame=walk.start;
+    walker.setWalkCursor(&walk);
+    ++clock.frame;
+    require(walker.publishWalkIndex() && !walker.canHoldMovingPlacement(),
+            "a frozen walker must update the sorted X record in its slot");
+    ++clock.frame;
+    require(walker.publishWalkIndex() && walker.canHoldMovingPlacement(),
+            "the next move from a tied X record must promote the body in native order");
+    walker.setPosition(walk.hi);
+    walker.setWalkCursor(nullptr);
     }
 
   void testNpcScalarWitness() {

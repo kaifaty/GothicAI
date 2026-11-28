@@ -103,7 +103,8 @@ std::string Stats::probeFields() const {
                 (unsigned long long)societyWalkDeferred,(unsigned long long)societyWalkHolds,
                 (unsigned long long)societyWalkMaterializations,(unsigned long long)societyWalkOwned,
                 (unsigned long long)societyWalkIntervalActors,(unsigned long long)societyWalkSlotsSkipped);
-  return std::string(buf)+" far_fighters="+std::to_string(farFighters)+" far_strikes="+std::to_string(farStrikes)+
+  return std::string(buf)+" society_walk_index_steps="+std::to_string(societyWalkIndexSteps)+
+         " far_fighters="+std::to_string(farFighters)+" far_strikes="+std::to_string(farStrikes)+
          " far_fight_ms_total="+std::to_string(farFightMs);
   }
 

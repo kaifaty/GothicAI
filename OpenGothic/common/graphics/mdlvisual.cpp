@@ -1972,6 +1972,11 @@ void MdlVisual::updateBrows(Npc& npc, uint64_t now, bool probing) {
     }
   }
 
+bool MdlVisual::needsFarFaceTick(const Npc& npc, uint64_t now) const {
+  return mouth.needsUpdate() || gestureSeq!=nullptr || !gestures.isIdle(now) ||
+         &npc==LipSync::probeNpc || &npc==TalkGestures::probeNpc || &npc==EyeBlink::probeNpc;
+  }
+
 void MdlVisual::updateMouth(Npc& npc, uint64_t dt) {
   LipSync::Shape s;
   if(mouth.update(npc.world().tickCount(),dt,s)) {

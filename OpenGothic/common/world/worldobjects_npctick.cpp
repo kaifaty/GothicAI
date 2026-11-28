@@ -244,9 +244,15 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
         assert(!persistent && dt>=idlePeriod);
         const auto next = nextNativeNpc(i,true,false);
         simTiers.societyWalkSlotsSkipped += next-i;
-        if(!farStrikes.empty())
-          for(auto j=i;j<next;++j)
-            simTiers.societyWalkSlotsSkipped -= npcArr[j]->farOpponent!=nullptr;
+        for(auto j=i;j<next;++j) {
+          auto& walker=*npcArr[j];
+          if(walker.walkInterval) {
+            walkEpoch.passed=j+1;
+            simTiers.societyWalkIndexSteps+=walker.physic.publishWalkIndex();
+            }
+          else if(walker.farOpponent)
+            --simTiers.societyWalkSlotsSkipped;
+          }
         i = next;
         } else {
         i = nextNativeNpc(i,persistent || !farStrikes.empty(),idlePeriod!=0);

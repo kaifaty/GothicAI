@@ -124,6 +124,17 @@ bool DynamicWorld::NpcItem::canHoldMovingPlacement() const {
   return hasBody() && obj->frozen==size_t(-1) && obj->lastMove==owner->npcList->tick;
   }
 
+bool DynamicWorld::NpcItem::publishWalkIndex() {
+  if(obj->frozen==size_t(-1))
+    return false;
+  // The sorted X record can move or switch into the active list. Later NPCs
+  // must see exactly the change onMove would have made in this actor's slot.
+  obj->pos=obj->walk->read().position;
+  owner->npcList->onMove(*obj);
+  obj->walkPhysicsFrame=obj->walk->visibleFrame();
+  return true;
+  }
+
 void DynamicWorld::NpcItem::setWalkCursor(const NpcWalkCursor* cursor) {
   obj->walk = cursor;
   if(cursor)
