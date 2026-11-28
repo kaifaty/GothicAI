@@ -315,6 +315,7 @@ struct DynamicWorld::NpcBodyList final {
     }
 
   void add(NpcBody* b){
+    invalidateCandidates();
     if(cells) {
       b->activeSlot=body.size();
       cells->add(b->pos.x,b->pos.z);
@@ -326,6 +327,7 @@ struct DynamicWorld::NpcBodyList final {
     }
 
   void removeActive(size_t i) {
+    invalidateCandidates();
     if(cells) {
       cells->eraseSwap(i);
       body.back().body->activeSlot=i;
@@ -344,6 +346,7 @@ struct DynamicWorld::NpcBodyList final {
     }
 
   bool del(void* b, std::vector<Record>& arr, bool preserveOrder) {
+    invalidateCandidates();
     for(size_t i=0;i<arr.size();++i){
       if(arr[i].body!=b)
         continue;
@@ -362,11 +365,20 @@ struct DynamicWorld::NpcBodyList final {
     return false;
     }
 
+  struct CandidateBatch final {
+    size_t generation = 0;
+    std::vector<size_t> slots;
+    };
+  CandidateBatch* candidateBatch = nullptr;
+  size_t candidateGeneration = 0;
+  void invalidateCandidates() { ++candidateGeneration; }
+
   void onMove(NpcBody& n){
     if(n.frozen==size_t(-1)) {
       n.lastMove = tick;
       return;
       }
+    invalidateCandidates();
 
     auto&       fr = frozen[n.frozen];
     const float x  = fr.x;
@@ -523,12 +535,14 @@ struct DynamicWorld::NpcBodyList final {
       return false;
 
     const NpcBody& n = *pn;
-    if(hasCollision(n,frozen,normal,npc,colDepth,true))
+    if(hasCollision(n,frozen,normal,npc,colDepth,true,nullptr))
       return true;
-    return hasCollision(n,body,normal,npc,colDepth,false);
+    return hasCollision(n,body,normal,npc,colDepth,false,
+                        candidateBatch!=nullptr && candidateBatch->generation==candidateGeneration ? &candidateBatch->slots : nullptr);
     }
 
-  bool hasCollision(const NpcBody& n, const std::vector<Record>& arr, Tempest::Vec3& normal, Npc*& npc, float& colDepth, bool sorted) const {
+  bool hasCollision(const NpcBody& n, const std::vector<Record>& arr, Tempest::Vec3& normal, Npc*& npc, float& colDepth, bool sorted,
+                    const std::vector<size_t>* candidates) const {
     auto l = arr.begin();
     auto r = arr.end();
 
@@ -551,10 +565,14 @@ struct DynamicWorld::NpcBodyList final {
         ret = true;
         }
       };
-    if(!sorted && cells) {
+    if(!sorted && (cells || candidates!=nullptr)) {
       std::vector<size_t> slots;
-      cells->candidates(n.pos.x,n.pos.z,maxRXZ+n.maxRXZ,slots);
-      for(auto i:slots)
+      const auto* selected=candidates;
+      if(selected==nullptr) {
+        cells->candidates(n.pos.x,n.pos.z,maxRXZ+n.maxRXZ,slots);
+        selected=&slots;
+        }
+      for(auto i:*selected)
         test(arr[i]);
       } else {
       for(;l!=r;++l)

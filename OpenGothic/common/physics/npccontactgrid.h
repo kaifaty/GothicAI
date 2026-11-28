@@ -37,12 +37,17 @@ class NpcContactGrid {
       }
 
     void candidates(float x, float z, float radius, std::vector<size_t>& out) const {
+      candidates(x,z,x,z,radius,out);
+      }
+
+    void candidates(float x0, float z0, float x1, float z1, float radius, std::vector<size_t>& out) const {
       out.clear();
       // Include the boundary even when the pair distance rounds down at the radius.
       const float r=radius+1.f;
-      const int x0=cell(x-r), x1=cell(x+r), z0=cell(z-r), z1=cell(z+r);
-      for(int iz=z0;iz<=z1;++iz)
-        for(int ix=x0;ix<=x1;++ix)
+      const int cx0=cell(std::min(x0,x1)-r), cx1=cell(std::max(x0,x1)+r);
+      const int cz0=cell(std::min(z0,z1)-r), cz1=cell(std::max(z0,z1)+r);
+      for(int iz=cz0;iz<=cz1;++iz)
+        for(int ix=cx0;ix<=cx1;++ix)
           if(auto it=buckets.find(key(ix,iz));it!=buckets.end())
             out.insert(out.end(),it->second.begin(),it->second.end());
       // Normal accumulation and the last contacting NPC depend on native slot order.
