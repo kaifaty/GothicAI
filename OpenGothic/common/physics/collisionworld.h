@@ -267,6 +267,7 @@ class CollisionWorld final {
     using CapsuleContact = std::function<void(CollisionBody*,const Tempest::Vec3&,const Tempest::Vec3&,const Tempest::Vec3&)>;
     bool hasCollision(const JPH::Shape* shape, const Tempest::Vec3& center, Tempest::Vec3& normal, Interactive*& vob,
                       const CapsuleContact& contact = {}) const;
+    bool capsuleBlockEmpty(const JPH::Shape& shape, const Tempest::Vec3& firstCenter, const Tempest::Vec3& lastCenter) const;
 
     // Diagnostic: every contact of the body's own shape at its current pose,
     // including separated ones within marginCm. Depth is positive when penetrating.

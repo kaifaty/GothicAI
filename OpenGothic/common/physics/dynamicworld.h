@@ -198,8 +198,8 @@ class DynamicWorld final {
         float capsuleRadius() const;
         float capsuleHeight() const;
 
-        bool  testMove(const Tempest::Vec3& to, CollisionTest& out);
-        bool  testMove(const Tempest::Vec3& to, const Tempest::Vec3& from, CollisionTest& out);
+        bool  testMove(const Tempest::Vec3& to, CollisionTest& out, bool groupWorldQueries=false);
+        bool  testMove(const Tempest::Vec3& to, const Tempest::Vec3& from, CollisionTest& out, bool groupWorldQueries=false);
         auto  tryMove (const Tempest::Vec3& to, CollisionTest& out) -> DynamicWorld::MoveCode;
         bool  hasFloorBelow(const Tempest::Vec3& feet) const;
 
@@ -233,7 +233,7 @@ class DynamicWorld final {
         DynamicWorld*       owner  = nullptr;
         NpcBody*            obj    = nullptr;
 
-        auto  implTryMove    (const Tempest::Vec3& dp, const Tempest::Vec3& pos0, CollisionTest& out) -> DynamicWorld::MoveCode;
+        auto  implTryMove    (const Tempest::Vec3& to, const Tempest::Vec3& pos0, CollisionTest& out, bool groupWorldQueries=false) -> DynamicWorld::MoveCode;
         void  implSetPosition(const Tempest::Vec3& pos);
         VirtualMoveResult implMoveVirtual(const Tempest::Vec3& displacement, uint64_t dt,
                                          float stepHeight, float maxSlope, float mass, Npc* culprit, bool carry,
@@ -795,7 +795,7 @@ class DynamicWorld final {
     void           moveBullet(BulletBody& b, const Tempest::Vec3& dir, uint64_t dt);
     RayWaterResult implWaterRay(const Tempest::Vec3& from, const Tempest::Vec3& to, float stepHeight,
                                  uint32_t solidMask = 0) const;
-    bool           hasCollision(const NpcItem &it, CollisionTest& out);
+    bool           hasCollision(const NpcItem &it, CollisionTest& out, bool worldEmpty=false);
     void           prepareMovableVobShape(BodyData& body);
     void           rebuildMovableVob(BodyData& body);
     bool           meleeEligible(const BodyData& body) const;

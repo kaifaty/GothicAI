@@ -20,6 +20,15 @@
 #include <unordered_map>
 
 namespace CollisionWorldInternal {
+  constexpr uint32_t npcContactLayers = (1u<<DynamicWorld::C_Landscape)|(1u<<DynamicWorld::C_Object)|
+                                        (1u<<DynamicWorld::C_Ragdoll)|(1u<<DynamicWorld::C_MovableQuery);
+  inline float angularMotionDisc(const JPH::Shape& shape) {
+    const auto bounds = shape.GetLocalBounds();
+    // Jolt's bounds are centered on the center of mass. The legacy sphere used the shape origin.
+    return bounds.GetExtent().Length()+(bounds.GetCenter()+shape.GetCenterOfMass()).Length();
+    }
+  inline float npcContactDistance(float radius,float disc) { return radius+disc*0.02f; }
+
   constexpr JPH::BroadPhaseLayer staticLayer(0);
   constexpr JPH::BroadPhaseLayer dynamicLayer(1);
   constexpr JPH::BroadPhaseLayer sensorLayer(2);

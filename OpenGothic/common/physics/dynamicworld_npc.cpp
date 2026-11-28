@@ -146,18 +146,18 @@ void DynamicWorld::NpcItem::debugDraw(DbgPainter& p) const {
   */
   }
 
-bool DynamicWorld::NpcItem::testMove(const Tempest::Vec3& to, CollisionTest& out) {
+bool DynamicWorld::NpcItem::testMove(const Tempest::Vec3& to, CollisionTest& out, bool groupWorldQueries) {
   if(!obj)
     return false;
-  return testMove(to,obj->pos,out);
+  return testMove(to,obj->pos,out,groupWorldQueries);
   }
 
-bool DynamicWorld::NpcItem::testMove(const Tempest::Vec3& to, const Tempest::Vec3& pos0, CollisionTest& out) {
+bool DynamicWorld::NpcItem::testMove(const Tempest::Vec3& to, const Tempest::Vec3& pos0, CollisionTest& out, bool groupWorldQueries) {
   if(!obj)
     return false;
   resumeBody();
   auto prev = obj->pos;
-  auto code = implTryMove(to,pos0,out);
+  auto code = implTryMove(to,pos0,out,groupWorldQueries);
   implSetPosition(prev);
   return code==MoveCode::MC_OK;
   }
@@ -425,7 +425,7 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
   return result;
   }
 
-DynamicWorld::MoveCode DynamicWorld::NpcItem::implTryMove(const Tempest::Vec3& to, const Tempest::Vec3& pos0, CollisionTest& out) {
+DynamicWorld::MoveCode DynamicWorld::NpcItem::implTryMove(const Tempest::Vec3& to, const Tempest::Vec3& pos0, CollisionTest& out, bool groupWorldQueries) {
   const auto initial = pos0; // avoid self-reference
 
   auto r       = obj->stepSz;
@@ -442,11 +442,23 @@ DynamicWorld::MoveCode DynamicWorld::NpcItem::implTryMove(const Tempest::Vec3& t
   float skipNpc    = 0;
   bool  skipLnd    = false;
   bool  secondPass = false;
+  int   blockEnd   = 1; // The first point, including its collision retry, stays native.
+  bool  worldEmpty = false;
   for(int i=1; i<=count; ++i) {
     const auto pos = initial + dp*(float(i)/float(count));
     implSetPosition(pos);
 
-    if(!owner->hasCollision(*this,out))
+    if(groupWorldQueries && i>blockEnd) {
+      constexpr int blockSize = 32;
+      blockEnd = i+std::min(count-i,blockSize-1);
+      worldEmpty = false;
+      if(blockEnd-i==blockSize-1 && obj->shape!=nullptr) {
+        auto endCenter = initial+dp*(float(blockEnd)/float(count));
+        endCenter.y += obj->groundOffset();
+        worldEmpty = owner->world->capsuleBlockEmpty(*obj->shape,obj->centerPosition(),endCenter);
+        }
+      }
+    if(!owner->hasCollision(*this,out,worldEmpty))
       continue;
 
     if((skipNpc>=out.npcCol) && (!out.landCol || skipLnd))

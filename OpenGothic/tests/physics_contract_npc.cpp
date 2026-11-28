@@ -3,6 +3,7 @@
 #include "settings.h"
 #include "asset/fromzenkit.h"
 #include "physics/collisionworld.h"
+#include "physics/physicmeshshape.h"
 #include "physics/physicvbo.h"
 #include "physics/ragdoll.h"
 #include "graphics/mesh/protomesh.h"
@@ -135,6 +136,27 @@ namespace PhysicsContract {
     require(!walker.hasCollision(),"a suspended NPC must leave its contact cell");
     neighbor.resumeBody();
     require(walker.hasCollision(),"a resumed NPC must immediately rejoin its contact cell");
+
+    // The endpoints are clear; first a neighbor and then a wall block intermediate samples.
+    const Tempest::Vec3 start(-1500,1000,0), goal(1500,1000,0);
+    walker.setPosition(start);
+    neighbor.setPosition({-1100,1000,0});
+    std::unique_ptr<PhysicMeshShape> wallShape(PhysicMeshShape::load(PackedMesh(movableCollisionBox({20,300,200}),PackedMesh::PK_Visual)));
+    auto wall=world.addStaticObj(wallShape.get(),at(100,1150,0));
+    const auto compare=[&](bool clear,bool land) {
+      DynamicWorld::CollisionTest native,grouped;
+      require(walker.testMove(goal,native)==clear && walker.position()==start,"native probe must restore its initial position");
+      require(walker.testMove(goal,grouped,true)==clear && walker.position()==start,"grouped probe must restore its initial position");
+      require(grouped.landCol==land && grouped.landCol==native.landCol && grouped.partial==native.partial &&
+              grouped.normal==native.normal && grouped.npcCol==native.npcCol,
+              "grouping must preserve the first collision, partial step and normal");
+      if(!clear && !land) require(grouped.npcCol>0,"empty geometry must still check NPCs");
+      };
+    compare(false,false);
+    neighbor.suspendBody();
+    compare(false,true);
+    wall.setObjMatrix(at(100,3000,0));
+    compare(true,false);
     }
 
   void testNpcScalarWitness() {
@@ -158,6 +180,10 @@ namespace PhysicsContract {
             "NPC sweep frame 19 must retain the unblocked source-face pose");
     require(world.hasCollision(&capsule,{36720.9766f,4488.3374f,-32688.2539f},normal,vob),
             "NPC sweep frame 20 must block at the next source-face pose");
+    require(!world.capsuleBlockEmpty(capsule,{36600,4488,-32688},{36800,4489,-32688}),
+            "a block spanning a separated contact must retain the native query");
+    require(world.capsuleBlockEmpty(capsule,{36600,9000,-32688},{36800,9000,-32688}),
+            "a block above the mesh must be empty");
     // Frozen original scalar callback direction from this accepted pose.
     requireNear(normal.x,-.976384342f,.000002f,"NPC separated contact must preserve the original conservative X direction");
     requireNear(normal.y,-.126087219f,.000002f,"NPC separated contact must preserve the original conservative Y direction");

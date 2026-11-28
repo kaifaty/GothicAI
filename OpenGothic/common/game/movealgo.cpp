@@ -12,6 +12,7 @@
 #include "navdemos.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -1514,12 +1515,17 @@ void MoveAlgo::onMoveFailed(const Tempest::Vec3& dp, const DynamicWorld::Collisi
     }
 
   if(std::abs(val)>=threshold && !info.preFall && bump) {
+    static const bool groupWorldQueries = [] {
+      const auto* env = std::getenv("OPENGOTHIC_NPC_SIDE_PROBE_BLOCKS");
+      return env!=nullptr && std::string_view(env)=="1";
+      }();
     // emulate bouncing behaviour of original game
     Tempest::Vec3 corr;
     for(int i=5; i<=35; i+=5) {
       for(float angle:{float(i),-float(i)}) {
         applyRotation(corr,dp,float(angle*M_PI)/180.f);
-        if(npc.testMove(corr)) {
+        DynamicWorld::CollisionTest probe;
+        if(npc.physic.testMove(corr,probe,groupWorldQueries)) {
           if(forward)
             npc.setDirection(npc.rotation()+angle);
           return;

@@ -999,7 +999,7 @@ bool DynamicWorld::NpcBodyList::hasCollision(const NpcBody& a, const NpcBody& b,
     return false;
     }
 
-bool DynamicWorld::hasCollision(const NpcItem& it, CollisionTest& out) {
+bool DynamicWorld::hasCollision(const NpcItem& it, CollisionTest& out, bool worldEmpty) {
   bool ret = false;
 
   out.normal = Tempest::Vec3();
@@ -1021,7 +1021,7 @@ bool DynamicWorld::hasCollision(const NpcItem& it, CollisionTest& out) {
           -Tempest::Vec3::dotProduct(out.bodyImpactVelocity-velocity*.001f,normal));
       };
     }
-  if(it.obj->shape!=nullptr && world->hasCollision(it.obj->shape.GetPtr(),it.obj->centerPosition(),out.normal,out.vob,contact)) {
+  if(!worldEmpty && it.obj->shape!=nullptr && world->hasCollision(it.obj->shape.GetPtr(),it.obj->centerPosition(),out.normal,out.vob,contact)) {
     out.landCol = true;
     ret = true;
     }
