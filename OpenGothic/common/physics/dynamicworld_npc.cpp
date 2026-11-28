@@ -185,6 +185,17 @@ bool DynamicWorld::NpcItem::testMove(const Tempest::Vec3& to, const Tempest::Vec
   return code==MoveCode::MC_OK;
   }
 
+bool DynamicWorld::NpcItem::testSideMove(const Tempest::Vec3& to, int& blockedStep) {
+  if(!obj)
+    return false;
+  resumeBody();
+  const auto start = obj->pos;
+  CollisionTest trial;
+  const auto code = implTryMove(to,start,trial,true,&blockedStep);
+  implSetPosition(start);
+  return code==MoveCode::MC_OK;
+  }
+
 DynamicWorld::MoveCode DynamicWorld::NpcItem::tryMove(const Tempest::Vec3& to, CollisionTest& out) {
   if(!obj)
     return MoveCode::MC_Fail;
@@ -448,7 +459,8 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
   return result;
   }
 
-DynamicWorld::MoveCode DynamicWorld::NpcItem::implTryMove(const Tempest::Vec3& to, const Tempest::Vec3& pos0, CollisionTest& out, bool groupWorldQueries) {
+DynamicWorld::MoveCode DynamicWorld::NpcItem::implTryMove(const Tempest::Vec3& to, const Tempest::Vec3& pos0, CollisionTest& out,
+                                                          bool groupWorldQueries, int* blockedStep) {
   const auto initial = pos0; // avoid self-reference
 
   auto r       = obj->stepSz;
@@ -467,8 +479,18 @@ DynamicWorld::MoveCode DynamicWorld::NpcItem::implTryMove(const Tempest::Vec3& t
   bool  secondPass = false;
   int   blockEnd   = 1; // The first point, including its collision retry, stays native.
   bool  worldEmpty = false;
+  const auto pointAt = [&](int i) { return initial + dp*(float(i)/float(count)); };
   for(int i=1; i<=count; ++i) {
-    const auto pos = initial + dp*(float(i)/float(count));
+    if(i==2 && blockedStep!=nullptr && *blockedStep>2 && *blockedStep<=count) {
+      // The first sample has established the overlap allowances for this angle.
+      // A forbidden contact at any later native sample precludes MC_OK, even if
+      // an earlier sample would have stopped the trial. A miss proves nothing.
+      implSetPosition(pointAt(*blockedStep));
+      CollisionTest hit;
+      if(owner->hasCollision(*this,hit) && (hit.npcCol>skipNpc || (hit.landCol && !skipLnd)))
+        return MoveCode::MC_Fail;
+      }
+    const auto pos = pointAt(i);
     implSetPosition(pos);
 
     if(groupWorldQueries && i>blockEnd) {
@@ -489,6 +511,8 @@ DynamicWorld::MoveCode DynamicWorld::NpcItem::implTryMove(const Tempest::Vec3& t
 
     if(i>1) {
       // moved a bit
+      if(blockedStep!=nullptr)
+        *blockedStep=i;
       out.partial = initial + dp*(float(i-1)/float(count));
       implSetPosition(out.partial);
       return MoveCode::MC_Partial;
@@ -498,16 +522,17 @@ DynamicWorld::MoveCode DynamicWorld::NpcItem::implTryMove(const Tempest::Vec3& t
     if(i==1 && !secondPass) {
       // maybe we were stuck into something(npc) from the start?
       CollisionTest tmpOut = {};
-      if(!owner->hasCollision(*this,tmpOut)) {
-        return MoveCode::MC_Fail;
+      if(owner->hasCollision(*this,tmpOut)) {
+        skipNpc    = tmpOut.npcCol;
+        skipLnd    = tmpOut.landCol;
+        secondPass = true;
+        i          = 0;
+        continue;
         }
-      skipNpc    = tmpOut.npcCol;
-      skipLnd    = tmpOut.landCol;
-      secondPass = true;
-      i          = 0;
-      continue;
       }
 
+    if(blockedStep!=nullptr)
+      *blockedStep=1;
     return MoveCode::MC_Fail;
     }
   return MoveCode::MC_OK;

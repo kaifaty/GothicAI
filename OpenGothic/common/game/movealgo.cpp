@@ -1515,17 +1515,19 @@ void MoveAlgo::onMoveFailed(const Tempest::Vec3& dp, const DynamicWorld::Collisi
     }
 
   if(std::abs(val)>=threshold && !info.preFall && bump) {
-    static const bool groupWorldQueries = [] {
+    static const int probeMode = [] {
       const auto* env = std::getenv("OPENGOTHIC_NPC_SIDE_PROBE_BLOCKS");
-      return env!=nullptr && std::string_view(env)=="1";
+      const std::string_view mode = env!=nullptr ? env : "";
+      return mode=="2" ? 2 : int(mode=="1");
       }();
     // emulate bouncing behaviour of original game
     Tempest::Vec3 corr;
+    int blockedStep = 0;
     for(int i=5; i<=35; i+=5) {
       for(float angle:{float(i),-float(i)}) {
         applyRotation(corr,dp,float(angle*M_PI)/180.f);
         DynamicWorld::CollisionTest probe;
-        if(npc.physic.testMove(corr,probe,groupWorldQueries)) {
+        if(probeMode==2 ? npc.physic.testSideMove(corr,blockedStep) : npc.physic.testMove(corr,probe,probeMode==1)) {
           if(forward)
             npc.setDirection(npc.rotation()+angle);
           return;

@@ -204,6 +204,8 @@ class DynamicWorld final {
 
         bool  testMove(const Tempest::Vec3& to, CollisionTest& out, bool groupWorldQueries=false);
         bool  testMove(const Tempest::Vec3& to, const Tempest::Vec3& from, CollisionTest& out, bool groupWorldQueries=false);
+        // Boolean-only trial. Share the failed substep only within one side-angle search.
+        bool  testSideMove(const Tempest::Vec3& to, int& blockedStep);
         auto  tryMove (const Tempest::Vec3& to, CollisionTest& out) -> DynamicWorld::MoveCode;
         bool  hasFloorBelow(const Tempest::Vec3& feet) const;
 
@@ -237,7 +239,8 @@ class DynamicWorld final {
         DynamicWorld*       owner  = nullptr;
         NpcBody*            obj    = nullptr;
 
-        auto  implTryMove    (const Tempest::Vec3& to, const Tempest::Vec3& pos0, CollisionTest& out, bool groupWorldQueries=false) -> DynamicWorld::MoveCode;
+        auto  implTryMove    (const Tempest::Vec3& to, const Tempest::Vec3& pos0, CollisionTest& out, bool groupWorldQueries=false,
+                              int* blockedStep=nullptr) -> DynamicWorld::MoveCode;
         void  implSetPosition(const Tempest::Vec3& pos);
         VirtualMoveResult implMoveVirtual(const Tempest::Vec3& displacement, uint64_t dt,
                                          float stepHeight, float maxSlope, float mass, Npc* culprit, bool carry,

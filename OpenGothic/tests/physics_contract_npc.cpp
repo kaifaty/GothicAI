@@ -144,6 +144,7 @@ namespace PhysicsContract {
     neighbor.setPosition({-1100,1000,0});
     std::unique_ptr<PhysicMeshShape> wallShape(PhysicMeshShape::load(PackedMesh(movableCollisionBox({20,300,200}),PackedMesh::PK_Visual)));
     auto wall=world.addStaticObj(wallShape.get(),at(100,1150,0));
+    int blockedStep=0;
     const auto compare=[&](bool clear,bool land) {
       DynamicWorld::CollisionTest native,grouped;
       require(walker.testMove(goal,native)==clear && walker.position()==start,"native probe must restore its initial position");
@@ -152,12 +153,29 @@ namespace PhysicsContract {
               grouped.normal==native.normal && grouped.npcCol==native.npcCol,
               "grouping must preserve the first collision, partial step and normal");
       if(!clear && !land) require(grouped.npcCol>0,"empty geometry must still check NPCs");
+      require(walker.testSideMove(goal,blockedStep)==clear && walker.position()==start,
+              "the boolean side probe must preserve completion and restore the body");
       };
     compare(false,false);
+    require(blockedStep>2 && !walker.testSideMove(goal+Tempest::Vec3(0,0,5),blockedStep) && walker.position()==start,
+            "a neighboring angle must check its own intermediate blocker");
     neighbor.suspendBody();
     compare(false,true);
     wall.setObjMatrix(at(100,3000,0));
     compare(true,false);
+
+    neighbor.resumeBody();
+    neighbor.setPosition({-1100,1000,0});
+    require(!walker.testSideMove(goal,blockedStep) && blockedStep>2,"a fresh neighbor must block the trial");
+    vacated.resumeBody();
+    vacated.setPosition(start);
+    DynamicWorld::CollisionTest overlap;
+    require(walker.hasCollision() && walker.testMove(goal,overlap,true) && overlap.npcCol>0,
+            "initial overlap must permit later shallower contacts");
+    require(walker.testSideMove(goal,blockedStep) && walker.position()==start,
+            "a contact at the old blocked step must honor the new initial overlap allowance");
+    vacated.suspendBody();
+    neighbor.suspendBody();
 
     NpcWalkCursor::Epoch clock{10,0};
     NpcWalkCursor walk;
