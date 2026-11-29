@@ -18,6 +18,8 @@
 #include <unordered_set>
 
 namespace {
+constexpr size_t MassClocks=128;
+
 std::string readDistrictFile(const std::filesystem::path& path) {
   std::ifstream file(path,std::ios::binary);
   if(!file)
@@ -71,10 +73,12 @@ ResidentDistrict::ResidentDistrict(const World& owner, std::string bytes,const s
       ++frequency[t];
     }
   for(const auto& [time,count]:frequency)
-    if(count>=128)
+    if(count>=MassClocks)
       shifts.push_back(time);
-  if(!shifts.empty())
+  if(!shifts.empty()) {
+    front->collectMassArrivals();
     prepare(std::make_unique<Timeline>(rows,front->sim),front->sim.s.now);
+    }
   }
 
 ResidentDistrict::~ResidentDistrict() {
@@ -108,6 +112,21 @@ void ResidentDistrict::Timeline::advance(Society::Time now) {
     } while(batch.size());
   }
 
+// Only predicts when to prepare a version. The ordinary queue still resolves every
+// arrival and reservation in sequence, including changes before the predicted second.
+void ResidentDistrict::Timeline::collectMassArrivals() {
+  std::map<Society::Time,size_t> counts;
+  for(const auto& [journey,group]:groups) {
+    const auto arrive=std::get<3>(journey);
+    if(arrive>sim.s.now)
+      counts[arrive]+=group.ids.size();
+    }
+  massArrivals.clear();
+  for(const auto& [time,count]:counts)
+    if(count>=MassClocks)
+      massArrivals.push_back(time);
+  }
+
 namespace {
 using Clock=std::chrono::steady_clock;
 uint64_t nsSince(Clock::time_point start) {
@@ -119,6 +138,9 @@ void ResidentDistrict::prepare(std::unique_ptr<Timeline> spare,Society::Time now
   const auto day=now%Society::DaySeconds;
   const auto next=std::upper_bound(shifts.begin(),shifts.end(),day);
   due=now-day+(next!=shifts.end() ? *next : Society::DaySeconds+shifts.front());
+  const auto& arrivals=front->massArrivals;
+  if(auto it=std::upper_bound(arrivals.begin(),arrivals.end(),now);it!=arrivals.end())
+    due=std::min(due,*it);
   prepared=std::async(std::launch::async,[this,t=due,bank=std::move(spare)]() mutable {
     // Allow a world unload to stop a long replay. No game/physics/script calls or
     // native RNG on the worker. Only the immutable export and row counts are shared.
@@ -129,6 +151,7 @@ void ResidentDistrict::prepare(std::unique_ptr<Timeline> spare,Society::Time now
       const auto started=Clock::now();
       bank->advance(t);
       bank->batchNs=nsSince(started);
+      bank->collectMassArrivals();
       bank->prepareNs=nsSince(start);
       }
     return std::move(bank);

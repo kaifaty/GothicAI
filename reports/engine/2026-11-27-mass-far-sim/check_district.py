@@ -21,6 +21,36 @@ def checkpoint(run, mark="end"):
         return archive.read(entry)
 
 
+def compare_arrival(run, control, baseline):
+    start, before, after = events(run, "resident")
+    assert all(r["key"] == "BAU_904_BAUER#1000" for r in (start, before, after))
+    assert start["world_ms"] == 82943000
+    assert before["world_ms"] == 83540879 and before["arrive"] == 83541 and not before["waiting"]
+    assert after["world_ms"] == 83541357 and after["arrive"] == 0 and after["waiting"]
+    assert after["from"] == before["to"] == "NW_BIGFARM_KITCHEN_09" and after["routine_place"] is None
+    pulse, = events(run, "resident_district")
+    assert pulse["last_due"] == after["now"] and pulse["t"] == after["t"]
+    assert pulse["residents"] == 2001 and pulse["native_npcs"] == 1053
+    assert pulse["queue_pops"] == 1841 and 0 < pulse["publish_ns"]
+    # Direct core replay from the archived mid-route save, through the arrival second.
+    wrapper = checkpoint(run, "arrival")
+    assert struct.unpack_from("<I?", wrapper) == (3, True)
+    offset = 9 + struct.unpack_from("<I", wrapper, 5)[0]
+    size, = struct.unpack_from("<I", wrapper, offset)
+    raw = wrapper[offset + 4:offset + 4 + size]
+    digest = hashlib.sha256(raw).hexdigest()
+    assert digest == "48a898d15cd0165e70b2685e9b3728aa4b2adc03305c119c8659d7f4e91b2232", digest
+    assert checkpoint(run) == checkpoint(control), "end differs from the archived teacher run"
+    print("Arrival snapshot:", digest, "; end identical to archive")
+    print("Pops:", pulse["queue_pops"], "prepared:", pulse["prepared"],
+          "main / worker batch / wait (ms):", *(round(pulse[k] / 1e6, 4)
+          for k in ("publish_ns", "worker_batch_ns", "wait_ns")))
+    old, = events(baseline, "resident_district")
+    assert pulse["prepared"] and not old["prepared"] and old["last_due"] == pulse["last_due"]
+    assert pulse["ready_at_due"] and pulse["wait_ns"] == 0 and pulse["publish_ns"] <= 250_000
+    assert wrapper == checkpoint(baseline, "arrival")
+
+
 def compare_shift(control, live):
     def district_at_shift(run):
         shift, = [e for e in events(run, "resident_district") if e["last_due"] == 82820]
@@ -127,7 +157,9 @@ def compare(live, reload, native=None):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--shift"]:
+    if sys.argv[1:2] == ["--arrival"]:
+        compare_arrival(*(Path(arg) for arg in sys.argv[2:]))
+    elif sys.argv[1:2] == ["--shift"]:
         compare_shift(*(Path(arg) for arg in sys.argv[2:]))
     elif sys.argv[1:2] == ["--body"]:
         compare_body(*(Path(arg) for arg in sys.argv[2:]))

@@ -69,6 +69,7 @@ class ResidentDistrict final {
       Timeline(const Timeline&)=delete;
       void advance(Society::Time now);
       void updateLocation(uint32_t id);
+      void collectMassArrivals();
       const Society::DistrictResidents& rows;
       Society::Sim sim;
       Society::DecisionBatch batch;
@@ -76,6 +77,7 @@ class ResidentDistrict final {
       Groups groups;
       std::map<Cell,std::set<const Group*>> cells;
       std::vector<Groups::iterator> membership;
+      std::vector<Society::Time> massArrivals;
       uint64_t prepareNs=0, batchNs=0;
       };
     void prepare(std::unique_ptr<Timeline> spare, Society::Time now);
