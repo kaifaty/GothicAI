@@ -137,6 +137,8 @@ int64_t Paths::search(uint32_t from, uint32_t to, std::vector<uint32_t>* points)
 // --- SharedCaches: thread-safe waynet & nearby caches shared across regions ---------------------------------
 
 SharedCaches::SharedCaches(const World& w) : world(&w) {
+  static std::atomic<uint64_t> nextCacheId{1};
+  cacheId = nextCacheId.fetch_add(1,std::memory_order_relaxed);
   if(w.config.decisions.loaded && w.clockRate>0) {
     nearbyLists.resize(w.points.size());
     nearbyDone = std::make_unique<std::atomic<uint8_t>[]>(w.points.size());
@@ -215,25 +217,46 @@ int64_t SharedCaches::length(uint32_t from, uint32_t to) {
   if(a==b)
     return ends;
   const uint64_t key = a<b ? ((uint64_t(a)<<32) | b) : ((uint64_t(b)<<32) | a);
+  struct LenSlot { uint64_t owner = 0, key = 0; int64_t dist = 0; };
+  constexpr size_t L1Size = 8192;
+  thread_local std::vector<LenSlot> l1;
+  if(l1.empty())
+    l1.resize(L1Size);
+  const size_t slot = size_t((key*0x9e3779b97f4a7c15ull)>>51) & (L1Size-1);
+  if(l1[slot].owner==cacheId && l1[slot].key==key)
+    return l1[slot].dist<0 ? -1 : ends+l1[slot].dist;
   {
     std::shared_lock lock(lengthMu);
-    if(auto it = lengthCache.find(key); it!=lengthCache.end())
+    if(auto it = lengthCache.find(key); it!=lengthCache.end()) {
+      l1[slot] = {cacheId,key,it->second};
       return it->second<0 ? -1 : ends+it->second;
+      }
   }
   const int64_t d = search(a,b);
   {
     std::unique_lock lock(lengthMu);
     lengthCache.emplace(key,d);
   }
+  l1[slot] = {cacheId,key,d};
   return d<0 ? -1 : ends+d;
   }
 
 const std::vector<uint32_t>& SharedCaches::route(uint32_t from, uint32_t to) {
   const uint64_t key = (uint64_t(from)<<32) | to;
+  struct RouteSlot { uint64_t owner = 0, key = 0; const std::vector<uint32_t>* vec = nullptr; };
+  constexpr size_t L1Size = 2048;
+  thread_local std::vector<RouteSlot> l1;
+  if(l1.empty())
+    l1.resize(L1Size);
+  const size_t slot = size_t((key*0x9e3779b97f4a7c15ull)>>53) & (L1Size-1);
+  if(l1[slot].owner==cacheId && l1[slot].key==key)
+    return *l1[slot].vec;
   {
     std::shared_lock lock(routeMu);
-    if(auto it = routeCache.find(key); it!=routeCache.end())
+    if(auto it = routeCache.find(key); it!=routeCache.end()) {
+      l1[slot] = {cacheId,key,it->second.get()};
       return *it->second;
+      }
   }
   auto vec = std::make_unique<std::vector<uint32_t>>();
   const auto& p = world->points;
@@ -257,6 +280,7 @@ const std::vector<uint32_t>& SharedCaches::route(uint32_t from, uint32_t to) {
     }
   std::unique_lock lock(routeMu);
   auto [it,inserted] = routeCache.emplace(key,std::move(vec));
+  l1[slot] = {cacheId,key,it->second.get()};
   return *it->second;
   }
 

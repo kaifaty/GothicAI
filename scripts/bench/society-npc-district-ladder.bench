@@ -1,0 +1,39 @@
+# @headless
+# @timeout 600
+# Headless 10k/100k/1M ladder with teacher decisions and automatic body pool.
+seed 73106
+cheat god
+world-check NEWWORLD.ZEN
+mark start
+society status
+# 1. Idle far from Onar's farm (Xardas tower, 08:00)
+mark far_idle
+wait 3000
+society nearby
+society status
+# 2. Approach mass shift 23:00:20 with natural PrepareLead (300 game s = ~20.7 real s)
+set time 22 55
+mark pre_shift
+wait 21500
+society status
+# Cross 23:00:20 mass shift (all regions simultaneously)
+mark shift_window
+wait 2000
+society status
+mark post_shift
+# Wait until walkers reach NW_BIGFARM_KITCHEN_OUT_01 (~23:02:30)
+wait 8000
+# 3. Approach farm during walk -> automatic body materialization
+goto NW_BIGFARM_KITCHEN_OUT_01
+wait 2000
+society nearby
+society status
+mark near_farm
+wait 3000
+society status
+# 4. Leave farm (>75 m) -> automatic body dematerialization back to 0
+goto NW_XARDAS_TOWER_VALLEY_091
+wait 2000
+society nearby
+society status
+mark after_leave

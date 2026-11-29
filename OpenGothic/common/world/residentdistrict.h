@@ -67,6 +67,7 @@ class ResidentDistrict final {
       Society::Time at = 0;
       uint64_t elapsedNs = 0, events = 0;
       uint64_t prepareNs = 0, batchNs = 0, waitNs = 0;
+      uint64_t maxAdvanceNs = 0, totalWaitNs = 0, missedDeadlines = 0;
       bool prepared = false, ready = false;
       };
     const Publication& lastPublication() const { return last; }
@@ -89,6 +90,7 @@ class ResidentDistrict final {
     struct WorldTemplate;
     struct Timeline;
     struct Region;
+    struct BgWave;
     class  PrepPool;
 
     struct ActiveBody {
@@ -118,6 +120,9 @@ class ResidentDistrict final {
     void initRegions(std::vector<LoadedRegionSpec> specs, bool decisionsEnabled);
     void scheduleRegion(Region& r, std::unique_ptr<Timeline> spare, Society::Time now);
     void recomputeNextWake();
+    void pollBgWave();
+    void syncBgWave() const;
+    bool regionHasBody(const Region& r) const;
     std::pair<Region*, uint32_t> locate(uint32_t globalId) const;
     void registerBody(uint32_t globalId, Npc* npc, uint64_t tickMs, bool pinned);
     bool materializeResident(World& owner, uint32_t globalId, bool pinned);
@@ -128,12 +133,14 @@ class ResidentDistrict final {
     std::vector<std::shared_ptr<const WorldTemplate>> templates;
     std::vector<std::unique_ptr<Region>>              regions;
     std::unique_ptr<PrepPool>                         pool;
+    std::unique_ptr<BgWave>                           bgWave;
     std::atomic_bool                                  stopping = false;
     size_t                                            totalResidents = 0;
     size_t                                            totalClocks = 0;
     double                                            rate = 0;
     bool                                              decisions = false;
     Society::Time                                     nextWake = 0;
+    Society::Time                                     lastAdvanceNow = 0;
     Publication                                       last;
 
     size_t                                            autoMaxBodies = 0;

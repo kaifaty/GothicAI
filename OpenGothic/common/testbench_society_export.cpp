@@ -6,6 +6,12 @@
 #include <fstream>
 #include <string>
 #include <vector>
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#include <sys/resource.h>
+#elif defined(__linux__)
+#include <sys/resource.h>
+#endif
 
 #include "../game/societyexport.h"
 #include "game/gamesession.h"
@@ -24,6 +30,39 @@ using namespace testbench_detail;
 // path; without this command the game is unchanged.
 
 namespace {
+
+std::pair<uint64_t,uint64_t> processMemoryBytes() {
+  uint64_t rss = 0, peak = 0;
+#if defined(__APPLE__)
+  mach_task_basic_info info{};
+  mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+  if(task_info(mach_task_self(),MACH_TASK_BASIC_INFO,reinterpret_cast<task_info_t>(&info),&count)==KERN_SUCCESS)
+    rss = info.resident_size;
+  rusage usage{};
+  if(getrusage(RUSAGE_SELF,&usage)==0 && usage.ru_maxrss>0)
+    peak = uint64_t(usage.ru_maxrss);
+#elif defined(__linux__)
+  std::ifstream st("/proc/self/status");
+  std::string line;
+  while(std::getline(st,line)) {
+    if(line.starts_with("VmRSS:")) {
+      const auto* p = line.c_str()+6;
+      while(*p==' ' || *p=='\t') ++p;
+      rss = std::strtoull(p,nullptr,10)*1024ull;
+      } else if(line.starts_with("VmHWM:")) {
+      const auto* p = line.c_str()+6;
+      while(*p==' ' || *p=='\t') ++p;
+      peak = std::strtoull(p,nullptr,10)*1024ull;
+      }
+    }
+  if(peak==0) {
+    rusage usage{};
+    if(getrusage(RUSAGE_SELF,&usage)==0 && usage.ru_maxrss>0)
+      peak = uint64_t(usage.ru_maxrss)*1024ull;
+    }
+#endif
+  return {rss,peak};
+  }
 
 std::string sanitizeName(std::string name) {
   for(char& c:name)
@@ -78,13 +117,19 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
           ",\"nearest\":"+(result.nearest==Society::NoNpc ? "null" : std::to_string(result.nearest)));
     return true;
     }
-  if(a.size()==2 && a[1]=="district") {
-    if(!w.residentDistrict())
-      throw std::runtime_error("no resident district installed");
+  if(a.size()==2 && (a[1]=="district" || a[1]=="status")) {
+    const auto [rssBytes,peakRssBytes]=processMemoryBytes();
+    if(!w.residentDistrict()) {
+      if(a[1]=="district")
+        throw std::runtime_error("no resident district installed");
+      event("resident_district","\"installed\":false,\"residents\":0,\"native_npcs\":"+std::to_string(w.npcCount())+
+            ",\"rss_bytes\":"+std::to_string(rssBytes)+",\"peak_rss_bytes\":"+std::to_string(peakRssBytes));
+      return true;
+      }
     const auto& d = *w.residentDistrict();
     const auto& publication=d.lastPublication();
     const auto mem=d.memoryStats();
-    event("resident_district","\"residents\":"+std::to_string(d.size())+
+    event("resident_district","\"installed\":true,\"residents\":"+std::to_string(d.size())+
           ",\"routine_clocks\":"+std::to_string(d.clocks())+
           ",\"regions\":"+std::to_string(mem.regions)+",\"templates\":"+std::to_string(mem.templates)+
           ",\"active_bodies\":"+std::to_string(d.activeBodies())+
@@ -93,12 +138,16 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
           ",\"state_bytes\":"+std::to_string(mem.stateBytes)+",\"queue_bytes\":"+std::to_string(mem.queueBytes)+
           ",\"index_bytes\":"+std::to_string(mem.indexBytes)+",\"batch_bytes\":"+std::to_string(mem.batchBytes)+
           ",\"source_bytes\":"+std::to_string(mem.compressedSourceBytes)+
+          ",\"rss_bytes\":"+std::to_string(rssBytes)+",\"peak_rss_bytes\":"+std::to_string(peakRssBytes)+
           ",\"last_due\":"+std::to_string(publication.at)+",\"queue_pops\":"+std::to_string(publication.events)+
           ",\"publish_ns\":"+std::to_string(publication.elapsedNs)+
           ",\"prepared\":"+(publication.prepared ? "true" : "false")+
           ",\"ready_at_due\":"+(publication.ready ? "true" : "false")+
           ",\"worker_ns\":"+std::to_string(publication.prepareNs)+",\"worker_batch_ns\":"+std::to_string(publication.batchNs)+
           ",\"wait_ns\":"+std::to_string(publication.waitNs)+
+          ",\"max_advance_ns\":"+std::to_string(publication.maxAdvanceNs)+
+          ",\"total_wait_ns\":"+std::to_string(publication.totalWaitNs)+
+          ",\"missed_deadlines\":"+std::to_string(publication.missedDeadlines)+
           ",\"native_npcs\":"+std::to_string(w.npcCount()));
     return true;
     }

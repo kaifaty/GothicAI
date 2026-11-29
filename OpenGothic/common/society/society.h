@@ -702,6 +702,7 @@ class SharedCaches {
     int64_t search(uint32_t from, uint32_t to, std::vector<uint32_t>* points = nullptr) const;
 
     const World*                                                     world = nullptr;
+    uint64_t                                                         cacheId = 0;
     int64_t                                                          reach = 0;
     std::shared_mutex                                                lengthMu;
     std::unordered_map<uint64_t,int64_t>                             lengthCache;
