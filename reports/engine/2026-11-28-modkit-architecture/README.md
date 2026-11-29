@@ -290,3 +290,8 @@
 
    Регрессии P95 нет (`-0,465 мс`, mean `+0,040 мс` в пределах шума прогона).
    - `engine_layers.py` (0 новых нарушений), `engine_link_census.py --check-native-v3` (чисто), `scripts/debt.py check --base origin/main` (чисто), `python3 scripts/check.py run` (34 passed).
+5. **Исправления по итогам живой визуальной обкатки (Mac):**
+   - Исправлен несуществующий меш `ember_smithing:ember_blade` (`ItMw_030_1h_Sword_01.3DS` → `ItMw_045_1h_Sword_Smith_02.3DS`, из-за которого клинок был невидим в инвентаре и руке); добавлены штатные значения по умолчанию для мод-оружия/брони в `ContentRegistry` (`range=90/110`, `material=MAT_METAL`) и строки `Damage`/`Value` в `freeze()` (после Pass 2 патчей `base_value`).
+   - `ember_smithing` `item.use`: клик по горячему `Ember Blade` в `InventoryMenu` теперь даёт вспышку (`720→670°`) и возвращает `false`, чтобы меч сразу надевался; `ember_coal` возвращает `true`, расходуя уголь на разогрев активного клинка до `720°`.
+   - `GameScript::findItemInstance` теперь ищет и мод-предметы (`mod:item`), включая Marvin `insert`/`give` и стенды.
+   - `ModPanelMenu`: автовыбор первой доступной кнопки при открытии/обновлении, поддержка наведения и клика мышью (`mouseMoveEvent`/`mouseDownEvent`), затемнённая подложка под `DLG_CHOICE.TGA`.

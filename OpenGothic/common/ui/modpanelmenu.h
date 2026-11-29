@@ -24,12 +24,15 @@ class ModPanelMenu : public Tempest::Widget {
     void keyDownEvent   (Tempest::KeyEvent&   e) override;
     void keyRepeatEvent (Tempest::KeyEvent&   e) override;
     void keyUpEvent     (Tempest::KeyEvent&   e) override;
+    void mouseDownEvent (Tempest::MouseEvent& e) override;
+    void mouseMoveEvent (Tempest::MouseEvent& e) override;
     void mouseWheelEvent(Tempest::MouseEvent& e) override;
 
   protected:
     void paintEvent(Tempest::PaintEvent& e) override;
 
   private:
+    int  actionAtPoint(int mx, int my) const;
     void moveAction(int delta);
     void scrollRows(int delta);
     void triggerSelectedAction();

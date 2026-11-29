@@ -519,7 +519,18 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
         const std::string_view cat(it->value.GetString(), it->value.GetStringLength());
         def.record.main_flag = categoryMainFlag(cat);
         def.record.flags     = categoryItemFlags(cat);
+        if(cat == "weapon_1h" || cat == "melee") {
+          def.record.range    = 90;
+          def.record.material = 2; // MAT_METAL
+          } else if(cat == "weapon_2h") {
+          def.record.range    = 110;
+          def.record.material = 2; // MAT_METAL
+          } else if(cat == "armor") {
+          def.record.material = 2; // MAT_METAL
+          }
         }
+      if(auto it = itVal.FindMember("range"); it != itVal.MemberEnd() && it->value.IsInt())
+        def.record.range = it->value.GetInt();
       if(auto it = itVal.FindMember("damage"); it != itVal.MemberEnd() && it->value.IsObject()) {
         int32_t total = 0;
         int32_t mask  = 0;
@@ -862,6 +873,18 @@ bool ContentRegistry::freeze(std::string& error) {
     if(!dlg.requiresQuest.empty() && questsById.find(dlg.requiresQuest) == questsById.end()) {
       error = "Dialog '" + id + "' references unknown quest '" + dlg.requiresQuest + "'";
       return false;
+      }
+    }
+  for(auto& [id, arch] : itemsById) {
+    if(arch.runtimeId < ModItemIdBase)
+      continue;
+    if(arch.record.damage_total > 0 && arch.record.text[0].empty()) {
+      arch.record.text[0]  = "Damage";
+      arch.record.count[0] = arch.record.damage_total;
+      }
+    if(arch.record.value > 0 && arch.record.text[5].empty()) {
+      arch.record.text[5]  = "Value";
+      arch.record.count[5] = arch.record.value;
       }
     }
   frozen = true;

@@ -44,6 +44,28 @@ events.on("modkit:item_crafted", function(payload)
 end)
 
 hooks.register("item.use", function(ctx)
+  if ctx.item_id == "ember_smithing:ember_coal" then
+    local w = query.active_weapon(ctx.actor)
+    if w == nil or w.item_id ~= "ember_smithing:ember_blade" then
+      return false
+    end
+    local cur = w.props or {}
+    if (cur.temperature or 100.0) >= BASE_TEMP then
+      return false
+    end
+    world.transaction(function(tx)
+      tx:consume_item(ctx.actor, "ember_smithing:ember_coal", 1)
+      tx:set_item_props(ctx.actor, w.uid, {
+        quality = cur.quality or BASE_QUALITY,
+        durability = cur.durability or 100.0,
+        max_durability = cur.max_durability or 100.0,
+        temperature = BASE_TEMP,
+        unique = true,
+      })
+      tx:toast("Ember Coal stokes the blade to 720 deg!")
+    end)
+    return true
+  end
   if ctx.item_id ~= "ember_smithing:ember_blade" then
     return false
   end
@@ -66,5 +88,6 @@ hooks.register("item.use", function(ctx)
     })
     tx:toast("Ember Blade flares with heat!")
   end)
-  return true
+  -- Return false so the engine proceeds to equip the blade in InventoryMenu.
+  return false
 end)

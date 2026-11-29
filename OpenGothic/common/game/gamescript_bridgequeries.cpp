@@ -24,8 +24,11 @@ std::optional<int32_t> GameScript::intConstant(std::string_view name) const {
   }
 
 std::optional<uint32_t> GameScript::findItemInstance(std::string_view name) const {
-  const auto* item = NativeBaseCatalog::findIdentity(baseNativeCatalog()->identities.items,name);
-  return item!=nullptr ? std::optional(item->id) : std::nullopt;
+  if(const auto* item = NativeBaseCatalog::findIdentity(baseNativeCatalog()->identities.items,name))
+    return item->id;
+  if(name.find(':')!=std::string_view::npos)
+    return owner.contentRegistry().runtimeIdOfItem(name);
+  return std::nullopt;
   }
 
 std::optional<uint32_t> GameScript::storyNpcId(std::string_view name) {

@@ -25,10 +25,24 @@ void ModPanelMenu::show(const modkit::PanelSpec& spec) {
   currentSpec = spec;
   if(!samePanel) {
     selectedAction = 0;
-    rowScroll      = 0;
+    for(size_t i = 0; i < currentSpec.actions.size(); ++i) {
+      if(currentSpec.actions[i].enabled) {
+        selectedAction = i;
+        break;
+        }
+      }
+    rowScroll = 0;
     } else {
     if(selectedAction >= currentSpec.actions.size())
       selectedAction = currentSpec.actions.empty() ? 0 : currentSpec.actions.size() - 1;
+    if(!currentSpec.actions.empty() && !currentSpec.actions[selectedAction].enabled) {
+      for(size_t i = 0; i < currentSpec.actions.size(); ++i) {
+        if(currentSpec.actions[i].enabled) {
+          selectedAction = i;
+          break;
+          }
+        }
+      }
     }
   active = !currentSpec.title.empty();
   update();
@@ -164,6 +178,62 @@ void ModPanelMenu::keyUpEvent(KeyEvent& e) {
     e.accept();
   }
 
+int ModPanelMenu::actionAtPoint(int mx, int my) const {
+  if(!active || currentSpec.actions.empty())
+    return -1;
+  const float scale = Gothic::interfaceScale(this);
+  const auto& fntNorm = Resources::font(Resources::FontType::Normal, scale);
+  const int panelW = std::min(w() - int(40*scale), int(700*scale));
+  const int panelH = std::min(h() - int(40*scale), int(440*scale));
+  const int px     = (w() - panelW) / 2;
+  const int py     = (h() - panelH) / 2;
+  const int pad    = int(24*scale);
+  const int lineH  = std::max(int(fntNorm.pixelSize()) + int(10*scale), int(26*scale));
+  const int footerH     = lineH * 2 + int(8*scale);
+  const int footerRuleY = py + panelH - pad - footerH;
+  const int actY        = footerRuleY + int(8*scale);
+  if(my < actY || my > actY + lineH)
+    return -1;
+  const int totalW = panelW - pad*2;
+  const int gap    = int(12*scale);
+  const int n      = int(currentSpec.actions.size());
+  const int btnW   = std::max(int(80*scale), (totalW - gap * (n - 1)) / std::max(1, n));
+  for(int i = 0; i < n; ++i) {
+    const int bx = px + pad + i * (btnW + gap);
+    if(mx >= bx && mx <= bx + btnW)
+      return i;
+    }
+  return -1;
+  }
+
+void ModPanelMenu::mouseDownEvent(MouseEvent& e) {
+  if(!active) {
+    e.ignore();
+    return;
+    }
+  if(e.button == Event::ButtonLeft) {
+    const int idx = actionAtPoint(e.x, e.y);
+    if(idx >= 0) {
+      selectedAction = size_t(idx);
+      triggerSelectedAction();
+      }
+    }
+  e.accept();
+  }
+
+void ModPanelMenu::mouseMoveEvent(MouseEvent& e) {
+  if(!active) {
+    e.ignore();
+    return;
+    }
+  const int idx = actionAtPoint(e.x, e.y);
+  if(idx >= 0 && size_t(idx) != selectedAction) {
+    selectedAction = size_t(idx);
+    update();
+    }
+  e.accept();
+  }
+
 void ModPanelMenu::mouseWheelEvent(MouseEvent& e) {
   if(!active) {
     e.ignore();
@@ -196,6 +266,8 @@ void ModPanelMenu::paintEvent(PaintEvent& e) {
   const Brush ruleBrush(Color(0.72f, 0.58f, 0.36f, 0.40f), Painter::Alpha);
 
   if(backTex != nullptr) {
+    p.setBrush(Brush(Color(0.03f, 0.02f, 0.015f, 0.50f), Painter::Alpha));
+    p.drawRect(px, py, panelW, panelH);
     p.setBrush(*backTex);
     p.drawRect(px, py, panelW, panelH, 0, 0, backTex->w(), backTex->h());
     } else {
