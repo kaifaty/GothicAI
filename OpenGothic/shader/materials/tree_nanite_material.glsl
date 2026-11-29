@@ -3,6 +3,7 @@
 
 #include "common.glsl"
 #include "scene.glsl"
+#include "specular_aa.glsl"
 #include "lighting/crown_light.glsl"
 
 struct TreeMaterial {
@@ -31,6 +32,7 @@ layout(location=3) out vec2 outMotion;
 struct TreeGradients {
   vec2 uvDx, uvDy;
   vec3 posDx, posDy;
+  vec3 normalDx, normalDy;
   };
 
 vec3 treeSafeNormal(vec3 normal) {
@@ -60,17 +62,36 @@ vec2 treeMotion(vec3 previousStatic, vec3 previousDelta) {
   return (previousDelta.xy*w0 - previousStatic.xy*previousDelta.z) / (w0*w1) * 0.5;
   }
 
+const uint TreeControlNoSpecularAa = 1u;
+
 void treeWriteMaterial(uint layer, TreeMaterial material, vec2 uv, vec3 normal, bool front, TreeGradients grad) {
   const uint flags = floatBitsToUint(material.uvScaleFlags.z);
   const vec3 texCoord = vec3(uv, float(layer));
   const vec3 facingNormal = front && (flags & BK_TWO_SIDED_FLIP) != 0u ? -normal : normal;
   vec3 shadedNormal = treeSafeNormal(facingNormal);
   vec4 orm = vec4(1, 1, 0, (flags & BK_MATERIAL_MAPS) != 0u ? 1.0 : 0.0);
+  const bool specAa = (frame.control.y & TreeControlNoSpecularAa) == 0u && orm.a > 0.5;
   int hints = 0; // Stage 1 rasterizes opaque triangles.
-  if((flags & BK_NORMAL) != 0u)
-    shadedNormal = treeMappedNormal(facingNormal, grad, textureGrad(treeNormal, texCoord, grad.uvDx, grad.uvDy));
+  float normalMapVar = 0.0;
+  if((flags & BK_NORMAL) != 0u) {
+    const vec4 nmTex = textureGrad(treeNormal, texCoord, grad.uvDx, grad.uvDy);
+    shadedNormal = treeMappedNormal(facingNormal, grad, nmTex);
+    if(specAa) {
+      // Single-tap mip-difference Toksvig variance: stays strictly inside the winning primitive in visibility-buffer
+      // resolve (unlike quad dFdx/dFdy which crosses needle silhouettes) and is zero on flat normal maps.
+      const vec2 xyFine   = nmTex.ag * 2.0 - 1.0;
+      const vec2 xyCoarse = textureGrad(treeNormal, texCoord, grad.uvDx * 2.0, grad.uvDy * 2.0).ag * 2.0 - 1.0;
+      const vec2 dnm      = xyFine - xyCoarse;
+      normalMapVar = dot(dnm, dnm);
+      }
+    }
   if((flags & BK_ORM) != 0u)
     orm.rgb = textureGrad(treeOrm, texCoord, grad.uvDx, grad.uvDy).rgb;
+  if(specAa) {
+    const float invLen2 = 1.0 / max(dot(facingNormal, facingNormal), 1e-12);
+    const float geoVar  = (dot(grad.normalDx, grad.normalDx) + dot(grad.normalDy, grad.normalDy)) * invLen2;
+    orm.g = specularAaNormalVariance(orm.g, geoVar + normalMapVar, SpecularAaVariance, SpecularAaThreshold);
+    }
   if((flags & BK_FOLIAGE) != 0u && material.uvScaleFlags.w > 0.0) {
     orm.b = material.uvScaleFlags.w;
     hints |= GBufFoliageBit;

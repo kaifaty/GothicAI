@@ -239,18 +239,34 @@ void Renderer::drawCMAA2(Tempest::Attachment& result, Tempest::Encoder<Tempest::
   }
 
 void Renderer::drawTaa(Tempest::Encoder<Tempest::CommandBuffer>& cmd, bool fused) {
-  // In linear HDR after the translucent and underwater passes, before bloom (shader/antialiasing/taa_resolve.frag)
+  // In linear HDR after the translucent and underwater passes, before bloom (shader/antialiasing/temporal_resolve.glsl)
+  constexpr float NativeWMax = 9.f; // 1/(1 + 9) = 0.1 share at full history on smooth areas
   struct Push {
     Matrix4x4 reproject;
-    float     alpha = 0.1f; // the share of the new frame
-    uint32_t  reset = 0;    // no history: the frame as it is
-    float     reactiveMax = 0.9f; // the reactive mask (graphics plan 1v): its ceiling, and 0 when it is off
-    uint32_t  reactive    = 0;
+    float     wMax          = NativeWMax;
+    uint32_t  reset         = 0;    // no history: the frame as it is
+    float     reactiveMax   = 0.9f; // the reactive mask (graphics plan 1v): its ceiling, and 0 when it is off
+    uint32_t  reactive      = 0;
+    float     wBoost        = 0.f;  // extra static history weight cap on high-contrast sub-pixel edges
+    float     clipTrust     = 4.f;
+    float     moveWeight    = NativeWMax;
+    float     moveSpeed     = 1.f;
+    float     antiFlickerLo = Taa::AntiFlickerLo;
+    float     antiFlickerHi = Taa::AntiFlickerHi;
+    float     staticClip    = 1.f;
+    float     staticDecay   = 0.f;
     } push;
   push.reproject   = taa.reproject;
+  push.wMax        = NativeWMax;
   push.reset       = taa.valid ? 0 : 1;
   push.reactiveMax = settings.taaReactiveMax;
   push.reactive    = settings.taaReactive ? 1 : 0;
+  push.wBoost      = Taa::upscaleAntiFlickerBoost(push.wMax, Taa::Phases, settings.taauAntiFlicker);
+  push.clipTrust   = settings.taauClipTrust;
+  push.moveWeight  = NativeWMax;
+  push.moveSpeed   = settings.taauMoveSpeed;
+  push.staticClip  = Taa::temporalStaticClip(settings.taauAntiFlicker);
+  push.staticDecay = Taa::temporalStaticDecay(settings.taauAntiFlicker);
 
   auto& next = taa.history[taa.cur];
   auto& prev = taa.history[taa.cur^1];
@@ -301,26 +317,36 @@ void Renderer::drawTaau(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
   // the nearest point and the colour box the history is clipped to
   struct Prepare {
     Matrix4x4 reproject;
-    float     gamma    = 1;
-    float     depthOff = 0;
-    float     depthTol = 0;
-    float     pad0     = 0;
+    float     gamma     = 1;
+    float     depthOff  = 0;
+    float     depthTol  = 0;
+    float     boxDecay  = 0;
+    float     boxMotion = 1;
+    float     pad0      = 0;
+    float     pad1      = 0;
+    float     pad2      = 0;
     } prep;
   prep.reproject = taa.valid ? taa.reproject : Matrix4x4::mkIdentity();
   prep.gamma     = settings.taauGamma;
   prep.depthOff  = Taa::upscaleDepthOffset(camHistory.cur.proj);
   prep.depthTol  = taa.valid ? settings.taauDepthTol : 0.f;
-  // this frame's depth and motion; the previous frame's are the other one, as the history
-  auto& depthNow = temporal.depth[taa.cur];
+  prep.boxDecay  = taa.valid ? Taa::temporalBoxDecay(settings.taauAntiFlicker) : 0.f;
+  prep.boxMotion = settings.taauBoxMotion*float(sceneLinear.w())/float(std::max(temporal.outSize.w, 1));
+  // this frame's colour box, depth and motion; the previous frame's are the other one, as the history
+  auto& boxMidNow = temporal.boxMid[taa.cur];
+  auto& boxExtNow = temporal.boxExt[taa.cur];
+  auto& depthNow  = temporal.depth[taa.cur];
   cmd.setDebugMarker("TAAU-prepare");
-  cmd.setFramebuffer({{temporal.boxMid, Tempest::Discard, Tempest::Preserve},
-                      {temporal.boxExt, Tempest::Discard, Tempest::Preserve},
-                      {depthNow,        Tempest::Discard, Tempest::Preserve},
-                      {temporal.flags,  Tempest::Discard, Tempest::Preserve}});
-  cmd.setBinding(0, zbuffer,      Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(1, gbufMotion,   Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(2, sceneLinear,  Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(3, temporal.depth[taa.cur^1], Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setFramebuffer({{boxMidNow,      Tempest::Discard, Tempest::Preserve},
+                      {boxExtNow,      Tempest::Discard, Tempest::Preserve},
+                      {depthNow,       Tempest::Discard, Tempest::Preserve},
+                      {temporal.flags, Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, zbuffer,                    Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(1, gbufMotion,                 Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, sceneLinear,                Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(3, temporal.depth[taa.cur^1],  Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(4, temporal.boxMid[taa.cur^1], Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(5, temporal.boxExt[taa.cur^1], Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setPushData(prep);
   cmd.setPipeline(shaders.taauPrepare);
   cmd.draw(nullptr, 0, 3);
@@ -340,9 +366,14 @@ void Renderer::drawTaau(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
     float     histSharp   = 0.5f;
     float     moveConf    = 1;
     float     moveSpeed   = 1;
-    float     depthClip   = 1;
-    float     edgeBox     = 1;
-    float     moveWeight  = 1;
+    float     depthClip     = 1;
+    float     edgeBox       = 1;
+    float     moveWeight    = 1;
+    float     wBoost        = 0;
+    float     antiFlickerLo = Taa::AntiFlickerLo;
+    float     antiFlickerHi = Taa::AntiFlickerHi;
+    float     staticClip    = 1;
+    float     staticDecay   = 0;
     } push;
   push.jitter      = taa.jitter;
   push.wMax        = 1.f/settings.taauAlpha - 1.f;
@@ -360,14 +391,17 @@ void Renderer::drawTaau(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
   push.moveSpeed   = settings.taauMoveShare>0.f ? settings.taauMoveSpeed : 1e9f;
   push.depthClip   = settings.taauDepthClip;
   push.edgeBox     = settings.taauEdgeBox;
+  push.wBoost      = Taa::upscaleAntiFlickerBoost(push.wMax, temporal.phases, settings.taauAntiFlicker);
+  push.staticClip  = Taa::temporalStaticClip(settings.taauAntiFlicker);
+  push.staticDecay = Taa::temporalStaticDecay(settings.taauAntiFlicker);
 
   auto& next = taa.history[taa.cur];
   auto& prev = taa.history[taa.cur^1];
   cmd.setDebugMarker("TAAU");
   cmd.setFramebuffer({{next, Tempest::Discard, Tempest::Preserve}});
   cmd.setBinding(0, sceneLinear,     Sampler::bilinear(ClampMode::ClampToEdge));
-  cmd.setBinding(1, temporal.boxMid, Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(2, temporal.boxExt, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(1, boxMidNow,       Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, boxExtNow,       Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setBinding(3, prev,            Sampler::bilinear(ClampMode::ClampToEdge));
   cmd.setBinding(4, taa.reactive,    Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setBinding(5, temporal.flags,  Sampler::nearest(ClampMode::ClampToEdge));

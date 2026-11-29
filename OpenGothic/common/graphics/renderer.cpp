@@ -393,8 +393,11 @@ void Renderer::setupSettings() {
     settings.taauMoveWeight = 1.f;
     if(const char* e = std::getenv("OPENGOTHIC_TAAU_MOVE_WEIGHT"))
       settings.taauMoveWeight = std::clamp(std::strtof(e, nullptr), 0.05f, 100.f);
-    settings.taauDepthClip = 1.f;
-    settings.taauEdgeBox   = 1.f;
+    settings.taauDepthClip   = 1.f;
+    settings.taauEdgeBox     = 1.f;
+    settings.taauAntiFlicker = std::clamp(::Settings::getF("INTERNAL","taauAntiFlicker"), 0.f, 4.f);
+    if(const char* e = std::getenv("OPENGOTHIC_TAAU_ANTI_FLICKER"))
+      settings.taauAntiFlicker = std::clamp(std::strtof(e, nullptr), 0.f, 4.f);
     if(const char* e = std::getenv("OPENGOTHIC_TAAU_DEPTH_TOL"))
       settings.taauDepthTol = std::clamp(std::strtof(e, nullptr), 0.f, 1.f);
     if(const char* e = std::getenv("OPENGOTHIC_TAAU_DEPTH_CLIP"))
@@ -437,7 +440,8 @@ void Renderer::setupSettings() {
                ", box static = ", settings.taauBoxStatic, ", box motion = ", settings.taauBoxMotion,
                ", move share = ", settings.taauMoveShare, ", move speed = ", settings.taauMoveSpeed,
                ", hist sharp = ", settings.taauHistSharp, ", move weight = ", settings.taauMoveWeight, ", depth tol = ", settings.taauDepthTol,
-               ", depth clip = ", settings.taauDepthClip, ", edge box = ", settings.taauEdgeBox);
+               ", depth clip = ", settings.taauDepthClip, ", edge box = ", settings.taauEdgeBox,
+               ", anti flicker = ", settings.taauAntiFlicker);
       }
   }
   // CMAA2 runs at internal resolution, so it needs a same-size target: native or the upscaler input
@@ -713,8 +717,10 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
     temporal.taau    = settings.taau;
     temporal.outSize = Size(int(bw), int(bh));
     temporal.motion  = temporal.taau ? Attachment() : device.attachment(TextureFormat::RG16F, w, h);
-    temporal.boxMid  = temporal.taau ? device.attachment(TextureFormat::RGBA16F, w, h) : Attachment();
-    temporal.boxExt  = temporal.taau ? device.attachment(TextureFormat::RGBA16F, w, h) : Attachment();
+    for(auto& b : temporal.boxMid)
+      b = temporal.taau ? device.attachment(TextureFormat::RGBA16F, w, h) : Attachment();
+    for(auto& b : temporal.boxExt)
+      b = temporal.taau ? device.attachment(TextureFormat::RGBA16F, w, h) : Attachment();
     for(auto& d : temporal.depth)
       d = temporal.taau ? device.attachment(TextureFormat::RGBA16F, w, h) : Attachment();
     temporal.flags   = temporal.taau ? device.attachment(TextureFormat::RG8, w, h) : Attachment();
@@ -729,8 +735,10 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
     temporal.taau    = false;
     temporal.outSize = Size(0, 0);
     temporal.motion  = Attachment();
-    temporal.boxMid  = Attachment();
-    temporal.boxExt  = Attachment();
+    temporal.boxMid[0] = Attachment();
+    temporal.boxMid[1] = Attachment();
+    temporal.boxExt[0] = Attachment();
+    temporal.boxExt[1] = Attachment();
     temporal.depth[0] = Attachment();
     temporal.depth[1] = Attachment();
     temporal.flags    = Attachment();

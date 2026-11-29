@@ -22,7 +22,8 @@ void main() {
   const TreeMaterial material = materials[materialId];
   const vec2 uv = rasterUv * material.uvScaleFlags.xy;
   const TreeGradients grad = TreeGradients(dFdxFine(uv), dFdyFine(uv),
-                                          dFdxFine(rasterPosition), dFdyFine(rasterPosition));
+                                          dFdxFine(rasterPosition), dFdyFine(rasterPosition),
+                                          dFdxFine(rasterNormal), dFdyFine(rasterNormal));
   treeWriteMaterial(materialId, material, uv, rasterNormal, gl_FrontFacing, grad);
   outMotion = treeMotion(rasterPreviousStatic, rasterPreviousDelta);
 #if defined(VERIFY)
