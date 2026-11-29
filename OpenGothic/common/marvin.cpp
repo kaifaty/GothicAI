@@ -387,6 +387,8 @@ bool Marvin::exec(std::string_view v) {
         }
       std::string report;
       const bool ok = mh->reloadScripts(report);
+      if(ok)
+        Gothic::inst().onModCatalogChanged();
       print(report);
       return ok;
       }

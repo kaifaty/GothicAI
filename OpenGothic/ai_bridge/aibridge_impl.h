@@ -122,6 +122,9 @@ struct AiBridge::Impl final {
   void onPhysicsNoiseHeard(Npc& self, const PhysicsNoise& noise);
   void onHeroDeed(const HeroDeed& deed);
   void onCombatHit(Npc& npc, Npc& by, int32_t damage, std::string_view kind);
+  void onModFact(const modkit::ModFact& fact);
+  void onModCatalogChanged();
+  void sendModCatalog(World* world);
   bool onSvmLine(Npc& npc, std::string_view svm, std::string_view line, Npc* target, bool overlay);
   // who drives the npc instead of its scripts: "attached" or nobody
   std::string_view npcOwner(std::string_view symbol) const;

@@ -19,6 +19,8 @@
 #include "game/serialize.h"
 #include "game/definitions/scriptvars.h"
 #include "game/herodeed.h"
+#include "modkit/modhost.h"
+#include "modkit/worldadapter.h"
 #include "utils/string_frm.h"
 #include "world/objects/npc.h"
 #include "world/objects/item.h"
@@ -652,6 +654,22 @@ const QuestLog& GameScript::questLog() const {
   return quests;
   }
 
+void GameScript::syncModQuest(const modkit::QuestRuntimeState& quest, std::string_view newEntry) {
+  const auto sec = (quest.section == modkit::QuestSection::Note) ? QuestLog::Note : QuestLog::Mission;
+  quests.add(quest.title, sec);
+  QuestLog::Status st = QuestLog::Status::Running;
+  switch(quest.status) {
+    case modkit::QuestStatus::None:
+    case modkit::QuestStatus::Running:  st = QuestLog::Status::Running;  break;
+    case modkit::QuestStatus::Success:  st = QuestLog::Status::Success;  break;
+    case modkit::QuestStatus::Failed:   st = QuestLog::Status::Failed;   break;
+    case modkit::QuestStatus::Obsolete: st = QuestLog::Status::Obsolete; break;
+    }
+  quests.setStatus(quest.title, st);
+  if(!newEntry.empty())
+    quests.addEntry(quest.title, newEntry);
+  }
+
 ScriptVars::Value GameScript::stateValue(const ScriptVars::Slot& slot) {
   return std::visit([&](const auto& value) -> ScriptVars::Value {
     using T = std::decay_t<decltype(value)>;
@@ -863,6 +881,20 @@ std::vector<GameScript::DlgChoice> GameScript::dialogChoices(std::shared_ptr<Npc
       }
     if(Gothic::inst().dialogExtraFn)
       Gothic::inst().dialogExtraFn(static_cast<const daedalus::INpc&>(*hnpc),important!=0,choice);
+    if(auto* mh = world().modHost(); mh != nullptr && mh->hasMods()) {
+      if(Npc* npcObj = findNpc(hnpc.get())) {
+        modkit::RealWorldAdapter adapter(world());
+        std::vector<modkit::ModDialogChoice> modChoices;
+        mh->collectDialogChoices(adapter, npcObj->entityId(), world().npcSymbolName(npcObj), important!=0, modChoices);
+        for(auto& mc : modChoices) {
+          DlgChoice ch;
+          ch.title    = std::move(mc.title);
+          ch.sort     = mc.nr;
+          ch.external = "modkit:" + mc.dialogId;
+          choice.emplace_back(std::move(ch));
+          }
+        }
+      }
     if(!choice.empty()){
       sort(choice);
       return choice;
@@ -910,8 +942,16 @@ void GameScript::exec(const GameScript::DlgChoice &dlg, Npc& player, Npc& npc) {
   if(dlg.handle==nullptr) {
     if(&player!=&npc)
       player.stopAnim("");
-    if(Gothic::inst().dialogExtraExecFn)
+    if(dlg.external.rfind("modkit:", 0) == 0) {
+      if(auto* mh = world().modHost()) {
+        modkit::RealWorldAdapter adapter(world());
+        mh->execDialog(adapter, std::string_view(dlg.external).substr(7),
+                       player.entityId(), npc.entityId(), world().npcSymbolName(&npc));
+        }
+      }
+    else if(Gothic::inst().dialogExtraExecFn) {
       Gothic::inst().dialogExtraExecFn(dlg,player,npc);
+      }
     Gothic::inst().onDialogChosen(dlg,player,npc);
     return;
     }

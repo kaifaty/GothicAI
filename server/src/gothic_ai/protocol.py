@@ -18,7 +18,8 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 # story_program), v24: choices in the director's dialogs (steps choice, clear_choices; debug choices, talk,
 # menu, menu_pick), v25: story_program.own (the scripts' program under the director's), v26: the director's
 # lines in the npc's voice (line_voice).
-PROTOCOL_VERSION = 65
+PROTOCOL_VERSION = 66
+MODKIT_PROTOCOL = 66  # mod_catalog, mod_fact and mod item metadata in snapshot
 NOISE_PROTOCOL = 36  # npc_event noise and npc_act investigate
 TRACE_PROTOCOL = 37  # visible physical traces and game time on noise events
 PACE_PROTOCOL = 38  # go_to_waypoint.pace: a guide keeps the hero's pace; start_activity.place
@@ -211,12 +212,26 @@ class WorldInfo(_GameMessage):
     minute: int
 
 
+class ItemPropsSnap(_GameMessage):
+    """v66: per-instance mod item properties carried in inventory snapshots."""
+
+    quality: float | None = None
+    durability: float | None = None
+    max_durability: float | None = None
+    temperature: float | None = None
+    unique: bool = False
+
+
 class InventoryItem(_GameMessage):
     item: str  # script symbol, e.g. ITMW_1H_BAU_MACE
     name: str
     count: int
     equipped: bool = False
     mission: bool = False  # v39: a mission item (ITEM_MISSION), never given from one npc to another
+    canonical_id: str | None = None  # v66: canonical mod item id ("mod:item")
+    uid: int | None = None  # v66: persistent ItemUid
+    props: ItemPropsSnap | None = None  # v66: dynamic instance properties
+    ai_tags: list[str] = Field(default_factory=list)  # v66: semantic AI tags from mod archetype
 
 
 class NpcState(_GameMessage):
@@ -251,6 +266,8 @@ class PlayerState(_GameMessage):
     armor: str | None = None
     melee: str | None = None
     ranged: str | None = None
+    # v66: mod & custom-prop items carried by hero
+    mod_items: list[InventoryItem] = Field(default_factory=list)
 
 
 class NearbyNpc(_GameMessage):
@@ -1260,6 +1277,76 @@ class BodyControlEvents(_BodyModel):
         return self
 
 
+class ModInfoSnap(_GameMessage):
+    id: str
+    version: str = ""
+
+
+class ModItemDefSnap(_GameMessage):
+    id: str
+    name: str = ""
+    description: str = ""
+    value: int = 0
+    damage_total: int = 0
+    ai_tags: list[str] = Field(default_factory=list)
+
+
+class ModRecipeDefSnap(_GameMessage):
+    id: str
+    title: str = ""
+    station_scheme: str = ""
+    outputs: list[str] = Field(default_factory=list)
+
+
+class ModQuestSnap(_GameMessage):
+    id: str
+    title: str = ""
+    status: Literal["none", "running", "success", "failed", "obsolete"] = "none"
+    summary: str = ""
+    entries: list[str] = Field(default_factory=list)
+
+
+class ModFactionSnap(_GameMessage):
+    id: str
+    name: str = ""
+    reputation: int = 0
+
+
+class ModFactEntry(_GameMessage):
+    fact_id: str
+    mod: str = ""
+    scope: str = "global"
+    subject: str = ""
+    text: str
+    tags: list[str] = Field(default_factory=list)
+    t: int = 0
+
+
+class ModCatalog(_GameMessage):
+    """v66: active mod definitions, quests, faction reputations and recorded facts."""
+
+    type: Literal["mod_catalog"]
+    mods: list[ModInfoSnap] = Field(default_factory=list)
+    items: list[ModItemDefSnap] = Field(default_factory=list)
+    recipes: list[ModRecipeDefSnap] = Field(default_factory=list)
+    quests: list[ModQuestSnap] = Field(default_factory=list)
+    factions: list[ModFactionSnap] = Field(default_factory=list)
+    facts: list[ModFactEntry] = Field(default_factory=list)
+
+
+class ModFact(_GameMessage):
+    """v66: incremental structured fact emitted by a mod transaction (`tx:emit_fact`)."""
+
+    type: Literal["mod_fact"]
+    fact_id: str
+    mod: str = ""
+    scope: str = "global"
+    subject: str = ""
+    text: str
+    tags: list[str] = Field(default_factory=list)
+    t: int = 0
+
+
 GameMessage = Annotated[
     Hello
     | SvmLine
@@ -1304,7 +1391,9 @@ GameMessage = Annotated[
     | NpcViews
     | BodyObservations
     | BodyPolicy
-    | BodyControlEvents,
+    | BodyControlEvents
+    | ModCatalog
+    | ModFact,
     Field(discriminator="type"),
 ]
 

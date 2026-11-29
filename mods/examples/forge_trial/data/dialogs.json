@@ -1,0 +1,44 @@
+{
+  "dialogs": [
+    {
+      "id": "forge_trial:harad_offer",
+      "npc": "VLK_412_HARAD",
+      "title": "Tell me about the Trial of Embers.",
+      "nr": 5,
+      "important": false,
+      "permanent": false,
+      "requires_quest": "forge_trial:trial_of_embers",
+      "requires_quest_status": "none",
+      "lines": [
+        {
+          "speaker": "hero",
+          "text": "I heard you test smiths with a Trial of Embers."
+        },
+        {
+          "speaker": "npc",
+          "text": "Take raw steel to my anvil and forge an Ember Blade. Bring it back to me."
+        }
+      ]
+    },
+    {
+      "id": "forge_trial:harad_turnin",
+      "npc": "VLK_412_HARAD",
+      "title": "I forged the Ember Blade.",
+      "nr": 4,
+      "important": false,
+      "permanent": false,
+      "requires_quest": "forge_trial:trial_of_embers",
+      "requires_quest_status": "running",
+      "lines": [
+        {
+          "speaker": "hero",
+          "text": "Here is the Ember Blade I forged at your anvil."
+        },
+        {
+          "speaker": "npc",
+          "text": "Fine work! The smiths of Khorinis will remember your name."
+        }
+      ]
+    }
+  ]
+}

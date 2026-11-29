@@ -999,6 +999,17 @@ add_custom_target(check-modkit-phase2
   COMMAND $<TARGET_FILE:gothic-modkit-phase2-contract>
   DEPENDS gothic-modkit-phase2-contract USES_TERMINAL)
 
+# Phase 3 modkit contract tests (quests, native dialogs at GOTHIC_AI=0, reputation, routines, AI-bridge mod_catalog/mod_fact).
+add_executable(gothic-modkit-phase3-contract EXCLUDE_FROM_ALL tests/modkit_phase3_contract.cpp)
+target_link_libraries(gothic-modkit-phase3-contract PRIVATE OpenGothic AiBridge)
+target_compile_definitions(gothic-modkit-phase3-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-phase3-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-phase3
+  COMMAND $<TARGET_FILE:gothic-modkit-phase3-contract>
+  DEPENDS gothic-modkit-phase3-contract USES_TERMINAL)
+
 # installation
 install(TARGETS Gothic2Notr DESTINATION bin)
 install(FILES "$<TARGET_FILE_DIR:Gothic2Notr>/native-catalog-version.txt" DESTINATION bin)

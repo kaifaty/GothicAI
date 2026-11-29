@@ -2,6 +2,7 @@
 
 #include "entityid.h"
 #include "itemprops.h"
+#include "modnarrative.h"
 #include "modstate.h"
 
 #include <cstdint>
@@ -37,6 +38,11 @@ class IWorldAdapter {
     virtual std::optional<ItemInstanceProps> itemProps(EntityId entity, ItemUid uid) const = 0;
     virtual std::string canonicalItemIdOf(EntityId entity, ItemUid uid) const = 0;
 
+    // Phase 3 narrative / NPC queries.
+    virtual EntityId    npcBySymbol(std::string_view symbol) const { (void)symbol; return EntityId{}; }
+    virtual std::string npcSymbol(EntityId entity) const { (void)entity; return {}; }
+    virtual uint64_t    gameTimeMs() const { return 0; }
+
     // Mutations invoked exclusively during TxPlan::commit after full validation.
     virtual bool     consumeItem(EntityId entity, std::string_view canonicalItemId, uint32_t count,
                                  std::optional<float> minQuality, std::optional<float> minTemperature) = 0;
@@ -47,6 +53,15 @@ class IWorldAdapter {
     virtual bool     addXp(EntityId entity, int32_t amount) = 0;
     virtual bool     modifyAttr(EntityId entity, std::string_view attrName, int32_t delta) = 0;
     virtual void     showToast(std::string_view message) = 0;
+
+    // Phase 3 narrative / routine / AI-bridge mutations.
+    virtual void     syncQuest(const QuestRuntimeState& quest, std::string_view newEntry) { (void)quest; (void)newEntry; }
+    virtual bool     setRoutine(EntityId entity, std::string_view routineName) { (void)entity; (void)routineName; return false; }
+    virtual void     playDialogLines(EntityId player, EntityId npc, const std::vector<DialogLineDef>& lines) {
+      (void)player; (void)npc; (void)lines;
+      }
+    virtual void     notifyModFact(const ModFact& fact) { (void)fact; }
+    virtual void     notifyCatalogChanged() {}
   };
 
 // Atomic transaction plan collected during `world.transaction(function(tx) ... end)`.
@@ -68,6 +83,14 @@ class TxPlan final {
     void addOnceKey(std::string key);
     void addEmitEvent(std::string eventName, std::map<std::string, ItemPropValue> payload);
     void addToast(std::string message);
+
+    // Phase 3 transactional narrative & AI-fact operations.
+    void addQuestStart(std::string questId, std::string title, QuestSection section = QuestSection::Mission);
+    void addQuestEntry(std::string questId, std::string entry);
+    void addQuestStatus(std::string questId, QuestStatus status);
+    void addModifyReputation(std::string factionId, int32_t delta);
+    void addSetRoutine(EntityId entity, std::string routineName);
+    void addEmitFact(ModFact fact);
 
     bool hasPendingOnceKey(std::string_view key) const;
     const std::string& modId() const noexcept { return ownerMod; }
@@ -91,6 +114,12 @@ class TxPlan final {
       MarkOnce,
       EmitEvent,
       Toast,
+      QuestStart,
+      QuestEntry,
+      QuestStatusOp,
+      ModifyReputation,
+      SetRoutine,
+      EmitFact,
       };
 
     struct Op final {
@@ -98,11 +127,15 @@ class TxPlan final {
       EntityId                         entity{};
       ItemUid                          itemUid{};
       std::string                      strA;
+      std::string                      strB;
       uint32_t                         count = 0;
       int64_t                          delta = 0;
+      QuestSection                     questSection = QuestSection::Mission;
+      QuestStatus                      questStatus  = QuestStatus::None;
       std::optional<float>             minQuality;
       std::optional<float>             minTemperature;
       std::optional<ItemInstanceProps> props;
+      std::optional<ModFact>           fact;
       ItemPropValue                    stateVal;
       std::map<std::string, ItemPropValue> payload;
       };

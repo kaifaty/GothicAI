@@ -237,3 +237,28 @@
    - `gothic-modkit-phase2-contract` (паритет SDK v1, вертикальный срез 3 модов, миграция `v1→v2`, hot reload с заменой формулы при сохранении `ModState`/`once`, изоляция OOM + таймеры) — **PASS** на Mac и Ryzen.
    - `gothic-modkit-phase2-contract --world` в живом `NEWWORLD.ZEN` (база v3 `fab0e9d2b263` на Ryzen): 3 мода из `--mods`, крафт на реальной наковальне `BSANVIL`, свойства `quality=0.75`/`temperature=720`, `item.use` `720→670`, скидка `guild_renown` в `Npc::buyItemByUid` (`500→400` золота), откат `faulty_listener`, полный v58 save/reload — **PASS** (`gothic-modkit-phase1-contract --world` также **PASS**).
    - `engine_layers.py` (0 новых нарушений), `engine_link_census.py --check-native-v3` (чисто на Mac и Linux), `scripts/debt.py check --base origin/main` (чисто), `python3 scripts/check.py run` (40 passed).
+
+---
+
+## 9. Итоги Phase 3 (квесты, нативные мод-диалоги при `GOTHIC_AI=0`, репутация, распорядки и проекция v66 в ИИ-сервер)
+
+Реализован сюжетный слой модкита и двусторонняя проекция на ИИ-сервер (протокол **v66**):
+
+1. **Декларативные квесты, диалоги, фракции `base_gothic` и персистенция в v58 (`common/modkit/` в слое `rpg`):**
+   - [`modnarrative.h`](../../../OpenGothic/common/modkit/modnarrative.h) — типы `QuestDef`, `QuestRuntimeState`, `DialogDef`, `DialogLineDef`, `FactionDef`, `ModFact`, `ModDialogChoice`.
+   - [`contentregistry.h`](../../../OpenGothic/common/modkit/contentregistry.h) / [`contentregistry.cpp`](../../../OpenGothic/common/modkit/contentregistry.cpp): старт переноса стока в `base_gothic` (`registerStockBase()` — 8 базовых фракций `gothic:*`), разбор `quests`, `dialogs`, `factions` в Data Stage Pass 1 и валидация `requires_quest` в `freeze()`.
+   - [`modstate.h`](../../../OpenGothic/common/modkit/modstate.h) / [`modstate.cpp`](../../../OpenGothic/common/modkit/modstate.cpp): персистентное хранение `mods/quests.json`, `mods/reputation.json`, `mods/facts.json` в сейвах v58 (обратная совместимость при отсутствии записей сохранена).
+   - [`modtransaction.h`](../../../OpenGothic/common/modkit/modtransaction.h) / [`modtransaction.cpp`](../../../OpenGothic/common/modkit/modtransaction.cpp), [`modhost.h`](../../../OpenGothic/common/modkit/modhost.h) / [`modhost.cpp`](../../../OpenGothic/common/modkit/modhost.cpp), [`sdkschema.h`](../../../OpenGothic/common/modkit/sdkschema.h): транзакционные `tx:quest_start`, `tx:quest_entry`, `tx:quest_status`, `tx:modify_reputation`, `tx:set_routine`, `tx:emit_fact`; запросы `query.quest_status`, `query.reputation`, `query.has_fact`, `query.npc_by_symbol`, `query.npc_symbol`; хук `dialog.can_show` и событие `modkit:dialog_chosen`. SDK v1 переэкспортирован в [`sdk/v1/gothic_sdk.d.luau`](../../../sdk/v1/gothic_sdk.d.luau) и [`sdk/v1/api-v1.md`](../../../sdk/v1/api-v1.md).
+2. **Нативная работа без ИИ-сервера (`GOTHIC_AI=0`):**
+   - [`gamescript.cpp`](../../../OpenGothic/common/game/gamescript.cpp): `GameScript::dialogChoices` и `GameScript::exec` подключают мод-диалоги (`external="modkit:<id>"`) напрямую через `ModHost`; `GameScript::syncModQuest` синхронизирует квесты модов с нативным `QuestLog` (`MENU_LOG`). `GameHost`/`GothicHost` пробрасывают `syncModQuest`, `setModNpcRoutine`, `emitModFact`, `emitModCatalogChanged` без нарушения границ слоёв.
+3. **Проекция в ИИ-мост и Python-сервер (протокол v66):**
+   - [`OpenGothic/ai_bridge/modbridge.*`](../../../OpenGothic/ai_bridge/modbridge.h) и [`aibridge.cpp`](../../../OpenGothic/ai_bridge/aibridge.cpp): сообщения `mod_catalog` (при `world_loaded`, подключении, `mod reload`, смене квеста/репутации) и `mod_fact` (при `tx:emit_fact`); [`npccontroller.cpp`](../../../OpenGothic/ai_bridge/npccontroller.cpp) добавляет `player.mod_items` и поля `canonical_id`/`uid`/`props`/`ai_tags` в `snapshot`.
+   - [`server/src/gothic_ai/modkit.py`](../../../server/src/gothic_ai/modkit.py): `ModDesk` (`TurnExtension`, выключатель `--no-mods` в `cli.py`, подключение в `session.py`) с ветвлением фактов/квестов/репутации по сейвам (`Session`/`Saved`), фильтрацией фактов по `scope` (`global`/`faction`/`npc`), блоком `situation(npc)` и ответами `recall(npc, query)`.
+4. **Квест-кампания `forge_trial` (0 правок C++):**
+   - [`mods/examples/forge_trial/`](../../../mods/examples/forge_trial/mod.json): квест `forge_trial:trial_of_embers` у Гарада (`VLK_412_HARAD`), два нативных диалога с хуком `dialog.can_show`, реакция на `ember_smithing:blade_forged`, награды XP/золота/репутации `gothic:blacksmiths` + `gothic:citizens` и структурированные факты для ИИ-NPC.
+5. **Проверки:**
+   - Mac (`AppleClang 21`, `-Wall -Wconversion -Werror`) и Ryzen (`Linux GCC 15.2 + LTO`, `Ryzen: protocol 66 (engine = server)`): сборка `Gothic2Notr`, `AiBridge`, `gothic-mod-runner`, `gothic-modkit-phase1/2/3-contract`, `engine-layer-guard`, `engine-platform-link`, `engine_layers.py` (0 новых нарушений), `engine_link_census.py` (чисто), `debt.py check` (чисто).
+   - `gothic-mod-runner --validate mods/examples` (4 мода, `379–588 КиБ` RAM/мод) и `--run-vertical-slice` — **PASS**.
+   - Живой `NEWWORLD.ZEN` (`gothic-modkit-phase2-contract --world` и `GOTHIC_AI=0 gothic-modkit-phase3-contract --world`): нативные мод-диалоги на Гараде, синхронизация с `QuestLog`, крафт `BSANVIL`, валидный `ModBridge` v66 JSON, полный v58 save/reload — **PASS**.
+   - Python-сервер: `ruff check` (All checks passed), `test_modkit.py` + `test_protocol.py` (106 passed на Mac и Ryzen), `test_cli.py` + `test_dialogue.py` (404 passed, 1 skipped), `scripts/tests` (40 passed).
+   - E2E (`SCENARIO=m0 OPENGOTHIC_MODS=mods/examples scripts/e2e.sh` на Mac): `7 steps, 0 failed`, живой `AiBridge` v66 доставил `mod_catalog: 4 mod(s), 2 item(s), 1 recipe(s), 1 quest(s), 0 fact(s)` в `ModDesk`.

@@ -40,7 +40,7 @@
 #include "storygraph/nativeexec.h"
 
 namespace storygraph { struct Program; struct Value; }
-namespace modkit { class ContentRegistry; }
+namespace modkit { class ContentRegistry; struct QuestRuntimeState; }
 
 class GameSession;
 class GameStoryExternals;
@@ -174,6 +174,7 @@ class GameScript final : public GameRules {
                                    std::span<const std::pair<uint32_t,int32_t>> items);
 
     auto         questLog() const -> const QuestLog&;
+    void         syncModQuest(const modkit::QuestRuntimeState& quest, std::string_view newEntry);
 
     const World& world() const;
     World&       world();

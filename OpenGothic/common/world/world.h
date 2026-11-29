@@ -50,6 +50,7 @@ struct ItemRecord;
 struct FocusRecord;
 namespace modkit {
 class ModHost;
+struct QuestRuntimeState;
 }
 
 class World final : public ClothWorld, public BloodDecalSource, public PhysicsHost {
@@ -197,6 +198,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     const modkit::ContentRegistry& contentRegistry() const;
     modkit::ModHost*               modHost();
     const modkit::ModHost*         modHost() const;
+    void                           syncModQuest(const modkit::QuestRuntimeState& quest, std::string_view newEntry);
+    bool                           setModNpcRoutine(Npc& npc, std::string_view routineName);
     Npc*                 findNpcByEntityId(modkit::EntityId id) const { return wobj.findNpcByEntityId(id); }
     Interactive*         findInteractiveByEntityId(modkit::EntityId id) const { return wobj.findInteractiveByEntityId(id); }
     Item*                findItemByEntityId(modkit::EntityId id) const { return wobj.findItemByEntityId(id); }

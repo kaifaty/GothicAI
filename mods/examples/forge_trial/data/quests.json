@@ -1,0 +1,12 @@
+{
+  "quests": [
+    {
+      "id": "forge_trial:trial_of_embers",
+      "title": "Trial of Embers",
+      "section": "mission",
+      "summary": "Harad challenged the hero to forge an Ember Blade at his anvil.",
+      "initial_entry": "Harad wants to see if I can forge a glowing Ember Blade on his anvil from raw steel.",
+      "ai_tags": ["smithing", "khorinis", "harad", "ember_blade"]
+    }
+  ]
+}

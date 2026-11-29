@@ -24,6 +24,8 @@ namespace modkit {
 class ContentRegistry;
 class IdGenerator;
 class ModHost;
+struct ModFact;
+struct QuestRuntimeState;
 }
 
 // Services supplied by the game program to the RPG framework. Without a host,
@@ -93,6 +95,10 @@ class GameHost {
     virtual modkit::ModHost* sessionModHost(GameSession&) { return nullptr; }
     virtual const modkit::ModHost* sessionModHost(const GameSession&) const { return nullptr; }
     virtual void openCraftingMenu(Npc&, Interactive&) {}
+    virtual void syncModQuest(GameSession&, const modkit::QuestRuntimeState&, std::string_view) {}
+    virtual bool setModNpcRoutine(GameSession&, Npc&, std::string_view) { return false; }
+    virtual void emitModFact(const modkit::ModFact&) {}
+    virtual void emitModCatalogChanged() {}
 
   protected:
     GameHost() { instance = this; }

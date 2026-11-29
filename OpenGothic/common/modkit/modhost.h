@@ -68,6 +68,7 @@ class ModHost final {
                            std::string& error);
 
     bool hasMods() const noexcept { return !mods.empty(); }
+    const ContentRegistry*          registry() const noexcept { return activeRegistry; }
     const std::vector<ModManifest>& manifests() const noexcept { return orderedManifests; }
     std::vector<ModStatus>          statuses() const;
     const std::vector<std::string>& logs() const noexcept { return logLines; }
@@ -88,6 +89,12 @@ class ModHost final {
     int32_t     evaluateTradeQuote(IWorldAdapter& world, EntityId buyer, EntityId seller,
                                    ItemUid itemUid, int32_t basePrice, bool isBuying);
     bool        dispatchItemUse(IWorldAdapter& world, EntityId actor, ItemUid itemUid);
+
+    // Phase 3: native mod dialogs (work with or without ai_bridge / GOTHIC_AI=0).
+    void        collectDialogChoices(IWorldAdapter& world, EntityId npc, std::string_view npcSymbol,
+                                     bool important, std::vector<ModDialogChoice>& out);
+    bool        execDialog(IWorldAdapter& world, std::string_view dialogId,
+                           EntityId player, EntityId npc, std::string_view npcSymbol);
 
     // Persistence & state_schema migrations (v58 saves).
     ModStateStore&       stateStore() noexcept { return state; }

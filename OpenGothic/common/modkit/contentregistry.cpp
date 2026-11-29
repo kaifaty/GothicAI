@@ -365,6 +365,116 @@ bool ContentRegistry::registerRecipe(RecipeDef def, std::string& error) {
   return true;
   }
 
+void ContentRegistry::registerStockBase() {
+  if(frozen)
+    return;
+  struct BaseFaction { const char* id; const char* name; const char* desc; };
+  static constexpr BaseFaction kBaseFactions[] = {
+    {"gothic:citizens",    "Citizens of Khorinis", "Artisans, merchants and townsfolk of Khorinis."},
+    {"gothic:blacksmiths", "Smiths Guild",         "Master blacksmiths and forge apprentices."},
+    {"gothic:militia",     "City Militia",         "Town watch and militia of Khorinis."},
+    {"gothic:paladins",    "Order of Paladins",    "The King's paladins stationed in Khorinis."},
+    {"gothic:mercenaries", "Onar's Mercenaries",   "Lee's mercenaries defending Onar's farm."},
+    {"gothic:fire_mages",  "Circle of Fire",       "Magicians of Innos at the Monastery."},
+    {"gothic:water_mages", "Circle of Water",      "Adanos mages researching the ancient ruins."},
+    {"gothic:bandits",     "Bandits",              "Outlaws roaming the wilds of Khorinis."},
+    };
+  for(const auto& f : kBaseFactions) {
+    if(factionsById.find(f.id) != factionsById.end())
+      continue;
+    FactionDef def;
+    def.id          = f.id;
+    def.name        = f.name;
+    def.description = f.desc;
+    def.ownerMod    = "gothic";
+    factionsById.emplace(def.id, std::move(def));
+    }
+  }
+
+bool ContentRegistry::registerQuest(QuestDef def, std::string& error) {
+  if(frozen) {
+    error = "ContentRegistry is frozen";
+    return false;
+    }
+  if(!isValidCanonicalId(def.id)) {
+    error = "Invalid quest canonical ID: " + def.id;
+    return false;
+    }
+  const auto ns = namespaceOf(def.id);
+  if(!def.ownerMod.empty() && ns != def.ownerMod) {
+    error = "Mod '" + def.ownerMod + "' cannot declare quest '" + def.id + "' in foreign namespace";
+    return false;
+    }
+  if(questsById.find(def.id) != questsById.end()) {
+    error = "Duplicate quest ID: " + def.id;
+    return false;
+    }
+  if(def.ownerMod.empty())
+    def.ownerMod = std::string(ns);
+  if(def.title.empty())
+    def.title = def.id;
+  questsById.emplace(def.id, std::move(def));
+  return true;
+  }
+
+bool ContentRegistry::registerDialog(DialogDef def, std::string& error) {
+  if(frozen) {
+    error = "ContentRegistry is frozen";
+    return false;
+    }
+  if(!isValidCanonicalId(def.id)) {
+    error = "Invalid dialog canonical ID: " + def.id;
+    return false;
+    }
+  const auto ns = namespaceOf(def.id);
+  if(!def.ownerMod.empty() && ns != def.ownerMod) {
+    error = "Mod '" + def.ownerMod + "' cannot declare dialog '" + def.id + "' in foreign namespace";
+    return false;
+    }
+  if(dialogsById.find(def.id) != dialogsById.end()) {
+    error = "Duplicate dialog ID: " + def.id;
+    return false;
+    }
+  if(def.npc.empty()) {
+    error = "Dialog '" + def.id + "' missing 'npc'";
+    return false;
+    }
+  for(char& ch : def.npc)
+    ch = char(std::toupper(static_cast<unsigned char>(ch)));
+  if(def.ownerMod.empty())
+    def.ownerMod = std::string(ns);
+  if(def.title.empty())
+    def.title = def.id;
+  dialogsById.emplace(def.id, std::move(def));
+  return true;
+  }
+
+bool ContentRegistry::registerFaction(FactionDef def, std::string& error) {
+  if(frozen) {
+    error = "ContentRegistry is frozen";
+    return false;
+    }
+  if(!isValidCanonicalId(def.id)) {
+    error = "Invalid faction canonical ID: " + def.id;
+    return false;
+    }
+  const auto ns = namespaceOf(def.id);
+  if(!def.ownerMod.empty() && ns != def.ownerMod) {
+    error = "Mod '" + def.ownerMod + "' cannot declare faction '" + def.id + "' in foreign namespace";
+    return false;
+    }
+  if(factionsById.find(def.id) != factionsById.end()) {
+    error = "Duplicate faction ID: " + def.id;
+    return false;
+    }
+  if(def.ownerMod.empty())
+    def.ownerMod = std::string(ns);
+  if(def.name.empty())
+    def.name = def.id;
+  factionsById.emplace(def.id, std::move(def));
+  return true;
+  }
+
 bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view jsonText, std::string& error) {
   if(frozen) {
     error = "ContentRegistry is frozen";
@@ -503,6 +613,107 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
           def.computePropsHook.assign(m->value.GetString(), m->value.GetStringLength());
         }
       if(!registerRecipe(std::move(def), error))
+        return false;
+      }
+    }
+
+  if(auto questsIt = doc.FindMember("quests"); questsIt != doc.MemberEnd() && questsIt->value.IsArray()) {
+    for(const auto& qVal : questsIt->value.GetArray()) {
+      if(!qVal.IsObject()) {
+        error = "Quest entry must be an object";
+        return false;
+        }
+      QuestDef def;
+      def.ownerMod = modId;
+      if(auto it = qVal.FindMember("id"); it != qVal.MemberEnd() && it->value.IsString())
+        def.id.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = qVal.FindMember("title"); it != qVal.MemberEnd() && it->value.IsString())
+        def.title.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = qVal.FindMember("section"); it != qVal.MemberEnd() && it->value.IsString()) {
+        const std::string_view sec(it->value.GetString(), it->value.GetStringLength());
+        def.section = (sec == "note") ? QuestSection::Note : QuestSection::Mission;
+        }
+      if(auto it = qVal.FindMember("summary"); it != qVal.MemberEnd() && it->value.IsString())
+        def.summary.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = qVal.FindMember("initial_entry"); it != qVal.MemberEnd() && it->value.IsString())
+        def.initialEntry.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = qVal.FindMember("ai_tags"); it != qVal.MemberEnd() && it->value.IsArray()) {
+        for(const auto& t : it->value.GetArray())
+          if(t.IsString())
+            def.aiTags.emplace_back(t.GetString(), t.GetStringLength());
+        }
+      if(!registerQuest(std::move(def), error))
+        return false;
+      }
+    }
+
+  if(auto dialogsIt = doc.FindMember("dialogs"); dialogsIt != doc.MemberEnd() && dialogsIt->value.IsArray()) {
+    for(const auto& dVal : dialogsIt->value.GetArray()) {
+      if(!dVal.IsObject()) {
+        error = "Dialog entry must be an object";
+        return false;
+        }
+      DialogDef def;
+      def.ownerMod = modId;
+      if(auto it = dVal.FindMember("id"); it != dVal.MemberEnd() && it->value.IsString())
+        def.id.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = dVal.FindMember("npc"); it != dVal.MemberEnd() && it->value.IsString())
+        def.npc.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = dVal.FindMember("title"); it != dVal.MemberEnd() && it->value.IsString())
+        def.title.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = dVal.FindMember("nr"); it != dVal.MemberEnd() && it->value.IsInt())
+        def.nr = it->value.GetInt();
+      if(auto it = dVal.FindMember("important"); it != dVal.MemberEnd() && it->value.IsBool())
+        def.important = it->value.GetBool();
+      if(auto it = dVal.FindMember("permanent"); it != dVal.MemberEnd() && it->value.IsBool())
+        def.permanent = it->value.GetBool();
+      if(auto it = dVal.FindMember("requires_quest"); it != dVal.MemberEnd() && it->value.IsString())
+        def.requiresQuest.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = dVal.FindMember("requires_quest_status"); it != dVal.MemberEnd() && it->value.IsString()) {
+        const auto parsed = parseQuestStatus(std::string_view(it->value.GetString(), it->value.GetStringLength()));
+        if(!parsed.has_value()) {
+          error = "Invalid requires_quest_status in dialog '" + def.id + "'";
+          return false;
+          }
+        def.requiresQuestStatus = *parsed;
+        }
+      if(auto it = dVal.FindMember("condition_hook"); it != dVal.MemberEnd() && it->value.IsString())
+        def.conditionHook.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = dVal.FindMember("lines"); it != dVal.MemberEnd() && it->value.IsArray()) {
+        for(const auto& lVal : it->value.GetArray()) {
+          if(!lVal.IsObject())
+            continue;
+          DialogLineDef line;
+          if(auto sIt = lVal.FindMember("speaker"); sIt != lVal.MemberEnd() && sIt->value.IsString()) {
+            const std::string_view sp(sIt->value.GetString(), sIt->value.GetStringLength());
+            line.hero = (sp == "hero" || sp == "player");
+            }
+          if(auto tIt = lVal.FindMember("text"); tIt != lVal.MemberEnd() && tIt->value.IsString())
+            line.text.assign(tIt->value.GetString(), tIt->value.GetStringLength());
+          if(!line.text.empty())
+            def.lines.push_back(std::move(line));
+          }
+        }
+      if(!registerDialog(std::move(def), error))
+        return false;
+      }
+    }
+
+  if(auto factionsIt = doc.FindMember("factions"); factionsIt != doc.MemberEnd() && factionsIt->value.IsArray()) {
+    for(const auto& fVal : factionsIt->value.GetArray()) {
+      if(!fVal.IsObject()) {
+        error = "Faction entry must be an object";
+        return false;
+        }
+      FactionDef def;
+      def.ownerMod = modId;
+      if(auto it = fVal.FindMember("id"); it != fVal.MemberEnd() && it->value.IsString())
+        def.id.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = fVal.FindMember("name"); it != fVal.MemberEnd() && it->value.IsString())
+        def.name.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = fVal.FindMember("description"); it != fVal.MemberEnd() && it->value.IsString())
+        def.description.assign(it->value.GetString(), it->value.GetStringLength());
+      if(!registerFaction(std::move(def), error))
         return false;
       }
     }
@@ -647,6 +858,12 @@ bool ContentRegistry::freeze(std::string& error) {
         }
       }
     }
+  for(const auto& [id, dlg] : dialogsById) {
+    if(!dlg.requiresQuest.empty() && questsById.find(dlg.requiresQuest) == questsById.end()) {
+      error = "Dialog '" + id + "' references unknown quest '" + dlg.requiresQuest + "'";
+      return false;
+      }
+    }
   frozen = true;
   return true;
   }
@@ -657,6 +874,9 @@ void ContentRegistry::clear() {
   itemsById.clear();
   itemIdByRuntime.clear();
   recipesById.clear();
+  questsById.clear();
+  dialogsById.clear();
+  factionsById.clear();
   patchProvenance.clear();
   }
 
@@ -698,6 +918,38 @@ std::vector<const RecipeDef*> ContentRegistry::recipesForStation(std::string_vie
     if(eqIgnoreCase(rec.stationScheme, stationScheme))
       out.push_back(&rec);
     }
+  return out;
+  }
+
+const QuestDef* ContentRegistry::findQuest(std::string_view canonicalId) const {
+  auto it = questsById.find(canonicalId);
+  return it != questsById.end() ? &it->second : nullptr;
+  }
+
+const DialogDef* ContentRegistry::findDialog(std::string_view canonicalId) const {
+  auto it = dialogsById.find(canonicalId);
+  return it != dialogsById.end() ? &it->second : nullptr;
+  }
+
+const FactionDef* ContentRegistry::findFaction(std::string_view canonicalId) const {
+  auto it = factionsById.find(canonicalId);
+  return it != factionsById.end() ? &it->second : nullptr;
+  }
+
+std::vector<const DialogDef*> ContentRegistry::dialogsForNpc(std::string_view npcSymbol) const {
+  std::string upperNpc(npcSymbol);
+  for(char& ch : upperNpc)
+    ch = char(std::toupper(static_cast<unsigned char>(ch)));
+  std::vector<const DialogDef*> out;
+  for(const auto& [id, dlg] : dialogsById) {
+    if(dlg.npc == upperNpc)
+      out.push_back(&dlg);
+    }
+  std::sort(out.begin(), out.end(), [](const DialogDef* a, const DialogDef* b) {
+    if(a->nr != b->nr)
+      return a->nr < b->nr;
+    return a->id < b->id;
+    });
   return out;
   }
 

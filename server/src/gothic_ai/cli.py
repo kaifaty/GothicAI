@@ -1210,6 +1210,11 @@ def main() -> None:
         help="disable the chronicler's feats (enabled by default outside scenarios and in feats)",
     )
     p.add_argument(
+        "--no-mods",
+        action="store_true",
+        help="disable Modkit catalog and fact projection into NPC context",
+    )
+    p.add_argument(
         "--no-fate-card", action="store_true", help="disable the final fate card",
     )
     p.add_argument(

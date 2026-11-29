@@ -108,6 +108,25 @@ void Gothic::openCraftingMenu(Npc& player, Interactive& station) {
   onOpenCrafting(player, station);
   }
 
+void Gothic::syncModQuest(GameSession& session, const modkit::QuestRuntimeState& quest, std::string_view newEntry) {
+  if(auto* sc = session.script())
+    sc->syncModQuest(quest, newEntry);
+  }
+
+bool Gothic::setModNpcRoutine(GameSession& session, Npc& npc, std::string_view routineName) {
+  if(auto* sc = session.script())
+    return sc->exchangeNpcRoutine(npc, routineName);
+  return false;
+  }
+
+void Gothic::emitModFact(const modkit::ModFact& fact) {
+  onModFact(fact);
+  }
+
+void Gothic::emitModCatalogChanged() {
+  onModCatalogChanged();
+  }
+
 GameHost::ParticleNameCheck Gothic::particleNameCheck() {
   return ParticleContent::nameChecker();
   }

@@ -186,6 +186,8 @@ class Gothic final : public GameServices, public GameHost {
     Tempest::Signal<void(const ChapterScreen::Show&)>                   onIntroChapter;
     Tempest::Signal<void(const DocumentMenu::Show&)>                    onShowDocument;
     Tempest::Signal<void(Npc&,Interactive&)>                            onOpenCrafting;
+    Tempest::Signal<void(const modkit::ModFact&)>                       onModFact;
+    Tempest::Signal<void()>                                             onModCatalogChanged;
     Tempest::Signal<void()>                                             onWorldLoaded;
     Tempest::Signal<void()>                                             onStartLoading;
     Tempest::Signal<void()>                                             onSessionExit;
@@ -277,6 +279,10 @@ class Gothic final : public GameServices, public GameHost {
     modkit::ModHost* sessionModHost(GameSession& session) override;
     const modkit::ModHost* sessionModHost(const GameSession& session) const override;
     void openCraftingMenu(Npc& player, Interactive& station) override;
+    void syncModQuest(GameSession& session, const modkit::QuestRuntimeState& quest, std::string_view newEntry) override;
+    bool setModNpcRoutine(GameSession& session, Npc& npc, std::string_view routineName) override;
+    void emitModFact(const modkit::ModFact& fact) override;
+    void emitModCatalogChanged() override;
 
     Settings                                settings;
     std::mt19937                            randGen;

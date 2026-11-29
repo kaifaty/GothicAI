@@ -95,6 +95,54 @@ void TxPlan::addToast(std::string message) {
   ops.push_back(std::move(op));
   }
 
+void TxPlan::addQuestStart(std::string questId, std::string title, QuestSection section) {
+  Op op;
+  op.kind         = OpKind::QuestStart;
+  op.strA         = std::move(questId);
+  op.strB         = std::move(title);
+  op.questSection = section;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addQuestEntry(std::string questId, std::string entry) {
+  Op op;
+  op.kind = OpKind::QuestEntry;
+  op.strA = std::move(questId);
+  op.strB = std::move(entry);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addQuestStatus(std::string questId, QuestStatus status) {
+  Op op;
+  op.kind        = OpKind::QuestStatusOp;
+  op.strA        = std::move(questId);
+  op.questStatus = status;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addModifyReputation(std::string factionId, int32_t delta) {
+  Op op;
+  op.kind  = OpKind::ModifyReputation;
+  op.strA  = std::move(factionId);
+  op.delta = delta;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addSetRoutine(EntityId entity, std::string routineName) {
+  Op op;
+  op.kind   = OpKind::SetRoutine;
+  op.entity = entity;
+  op.strA   = std::move(routineName);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addEmitFact(ModFact fact) {
+  Op op;
+  op.kind = OpKind::EmitFact;
+  op.fact = std::move(fact);
+  ops.push_back(std::move(op));
+  }
+
 bool TxPlan::hasPendingOnceKey(std::string_view key) const {
   for(const auto& op : ops) {
     if(op.kind == OpKind::MarkOnce && op.strA == key)
@@ -104,9 +152,10 @@ bool TxPlan::hasPendingOnceKey(std::string_view key) const {
   }
 
 bool TxPlan::validate(const IWorldAdapter& world, const ContentRegistry& registry,
-                      const ModStateStore& /*state*/, std::string& error) const {
+                      const ModStateStore& state, std::string& error) const {
   std::map<std::pair<uint64_t, std::string>, uint64_t> pendingConsumed;
   std::map<uint64_t, int64_t> pendingGoldDelta;
+  std::set<std::string> pendingQuestsStarted;
 
   for(const auto& op : ops) {
     switch(op.kind) {
@@ -196,6 +245,61 @@ bool TxPlan::validate(const IWorldAdapter& world, const ContentRegistry& registr
       case OpKind::EmitEvent:
       case OpKind::Toast:
         break;
+      case OpKind::QuestStart: {
+        if(!ContentRegistry::isValidCanonicalId(op.strA)) {
+          error = "quest_start: invalid quest ID '" + op.strA + "'";
+          return false;
+          }
+        pendingQuestsStarted.insert(op.strA);
+        break;
+        }
+      case OpKind::QuestEntry: {
+        if(state.questState(op.strA) == nullptr && pendingQuestsStarted.find(op.strA) == pendingQuestsStarted.end()) {
+          error = "quest_entry: quest '" + op.strA + "' is not started";
+          return false;
+          }
+        if(op.strB.empty()) {
+          error = "quest_entry: entry text cannot be empty";
+          return false;
+          }
+        break;
+        }
+      case OpKind::QuestStatusOp: {
+        if(state.questState(op.strA) == nullptr && pendingQuestsStarted.find(op.strA) == pendingQuestsStarted.end()) {
+          error = "quest_status: quest '" + op.strA + "' is not started";
+          return false;
+          }
+        if(op.questStatus == QuestStatus::None) {
+          error = "quest_status: status must be running/success/failed/obsolete";
+          return false;
+          }
+        break;
+        }
+      case OpKind::ModifyReputation: {
+        if(!ContentRegistry::isValidCanonicalId(op.strA)) {
+          error = "modify_reputation: invalid faction ID '" + op.strA + "'";
+          return false;
+          }
+        break;
+        }
+      case OpKind::SetRoutine: {
+        if(!world.entityExists(op.entity)) {
+          error = "set_routine: entity does not exist";
+          return false;
+          }
+        if(op.strA.empty()) {
+          error = "set_routine: routine name cannot be empty";
+          return false;
+          }
+        break;
+        }
+      case OpKind::EmitFact: {
+        if(!op.fact.has_value() || op.fact->factId.empty() || op.fact->text.empty()) {
+          error = "emit_fact: requires non-empty fact_id and text";
+          return false;
+          }
+        break;
+        }
       }
     }
   return true;
@@ -260,6 +364,84 @@ bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModSt
       case OpKind::Toast:
         world.showToast(op.strA);
         break;
+      case OpKind::QuestStart: {
+        std::string title   = op.strB;
+        QuestSection sec    = op.questSection;
+        std::string initEnt;
+        if(const auto* def = registry.findQuest(op.strA)) {
+          if(title.empty())
+            title = def->title;
+          sec     = def->section;
+          initEnt = def->initialEntry;
+          }
+        const uint64_t nowMs = world.gameTimeMs();
+        auto& q = state.startQuest(op.strA, title, sec, ownerMod, nowMs);
+        if(!initEnt.empty() && q.entries.empty())
+          q.entries.push_back(initEnt);
+        world.syncQuest(q, initEnt);
+        world.notifyCatalogChanged();
+        outEvents.push_back(ModEvent{"modkit:quest_changed", {
+          {"quest_id", op.strA},
+          {"status",   std::string(questStatusName(q.status))},
+          }});
+        break;
+        }
+      case OpKind::QuestEntry: {
+        const uint64_t nowMs = world.gameTimeMs();
+        state.addQuestEntry(op.strA, op.strB, nowMs);
+        if(const auto* q = state.questState(op.strA)) {
+          world.syncQuest(*q, op.strB);
+          world.notifyCatalogChanged();
+          }
+        break;
+        }
+      case OpKind::QuestStatusOp: {
+        const uint64_t nowMs = world.gameTimeMs();
+        state.setQuestStatus(op.strA, op.questStatus, nowMs);
+        if(const auto* q = state.questState(op.strA)) {
+          world.syncQuest(*q, "");
+          world.notifyCatalogChanged();
+          outEvents.push_back(ModEvent{"modkit:quest_changed", {
+            {"quest_id", op.strA},
+            {"status",   std::string(questStatusName(q->status))},
+            }});
+          }
+        break;
+        }
+      case OpKind::ModifyReputation: {
+        const int32_t after = state.modifyReputation(op.strA, int32_t(op.delta));
+        world.notifyCatalogChanged();
+        outEvents.push_back(ModEvent{"modkit:reputation_changed", {
+          {"faction_id", op.strA},
+          {"delta",      int64_t(op.delta)},
+          {"value",      int64_t(after)},
+          }});
+        break;
+        }
+      case OpKind::SetRoutine: {
+        if(!world.setRoutine(op.entity, op.strA)) {
+          error = "commit failed during set_routine '" + op.strA + "'";
+          return false;
+          }
+        break;
+        }
+      case OpKind::EmitFact: {
+        ModFact fact = *op.fact;
+        fact.mod        = ownerMod;
+        fact.gameTimeMs = world.gameTimeMs();
+        if(fact.scope.empty())
+          fact.scope = "global";
+        state.recordFact(fact);
+        world.notifyModFact(fact);
+        outEvents.push_back(ModEvent{"modkit:fact_recorded", {
+          {"fact_id", fact.factId},
+          {"mod",     fact.mod},
+          {"scope",   fact.scope},
+          {"subject", fact.subject},
+          {"text",    fact.text},
+          }});
+        break;
+        }
       }
     }
   return true;
