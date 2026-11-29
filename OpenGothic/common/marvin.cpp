@@ -26,6 +26,8 @@
 #include "graphics/mesh/eyeblink.h"
 #include "camera.h"
 #include "gothic.h"
+#include "modkit/modhost.h"
+#include "modkit/worldadapter.h"
 #include "settings.h"
 
 static bool startsWith(std::string_view str, std::string_view needle) {
@@ -79,6 +81,11 @@ Marvin::Marvin() {
   cmd = std::vector<Cmd>{
     {"census",                     C_Census},
     {"playvideo %s",               C_PlayVideo},
+    {"mod list",                   C_ModList},
+    {"mod reload",                 C_ModReload},
+    {"mod disable %s",             C_ModDisable},
+    {"mod enable %s",              C_ModEnable},
+    {"mod craft %s",               C_ModCraft},
     // gdb-like commands
     {"p %v",                       C_PrintVar},
     // similar to "Marvin Helper" https://steamcommunity.com/sharedfiles/filedetails/?id=2847617433
@@ -353,6 +360,69 @@ bool Marvin::exec(std::string_view v) {
     case C_PlayVideo:
       Gothic::inst().onVideo(ret.argv[0],true);
       return true;
+    case C_ModList: {
+      World* world = Gothic::inst().world();
+      auto* mh = world ? world->modHost() : nullptr;
+      if(mh==nullptr || !mh->hasMods()) {
+        print("No mods loaded");
+        return true;
+        }
+      for(const auto& s : mh->statuses()) {
+        std::string line = s.id + "@" + s.version + (s.enabled ? " [ON]" : " [OFF]") +
+                           " schema=" + std::to_string(s.stateSchema) +
+                           " faults=" + std::to_string(s.faultCount) +
+                           " mem=" + std::to_string(s.liveBytes/1024u) + "KiB";
+        if(!s.lastError.empty())
+          line += " err=" + s.lastError;
+        print(line);
+        }
+      return true;
+      }
+    case C_ModReload: {
+      World* world = Gothic::inst().world();
+      auto* mh = world ? world->modHost() : nullptr;
+      if(mh==nullptr || !mh->hasMods()) {
+        print("No mods loaded");
+        return false;
+        }
+      std::string report;
+      const bool ok = mh->reloadScripts(report);
+      print(report);
+      return ok;
+      }
+    case C_ModDisable:
+    case C_ModEnable: {
+      World* world = Gothic::inst().world();
+      auto* mh = world ? world->modHost() : nullptr;
+      if(mh==nullptr) {
+        print("Mod host unavailable");
+        return false;
+        }
+      const bool en = (ret.cmd.type==C_ModEnable);
+      if(!mh->setModEnabled(ret.argv[0], en)) {
+        print("Unknown mod: " + std::string(ret.argv[0]));
+        return false;
+        }
+      print(std::string(ret.argv[0]) + (en ? ": enabled" : ": disabled"));
+      return true;
+      }
+    case C_ModCraft: {
+      World* world  = Gothic::inst().world();
+      Npc*   player = Gothic::inst().player();
+      auto*  mh     = world ? world->modHost() : nullptr;
+      if(world==nullptr || player==nullptr || mh==nullptr) {
+        print("No active world/player/mods");
+        return false;
+        }
+      modkit::RealWorldAdapter adapter(*world);
+      const auto res = mh->craftRecipe(adapter, player->entityId(), modkit::EntityId{}, ret.argv[0]);
+      if(res.ok) {
+        print("Crafted " + std::string(ret.argv[0]));
+        return true;
+        }
+      print("Craft failed: " + res.error);
+      return false;
+      }
     case C_None:
       return true;
     case C_Incomplete:

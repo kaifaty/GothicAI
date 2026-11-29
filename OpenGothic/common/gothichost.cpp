@@ -96,6 +96,18 @@ const modkit::ContentRegistry* Gothic::sessionContentRegistry(const GameSession&
   return &session.contentRegistry();
   }
 
+modkit::ModHost* Gothic::sessionModHost(GameSession& session) {
+  return &session.modHost();
+  }
+
+const modkit::ModHost* Gothic::sessionModHost(const GameSession& session) const {
+  return &session.modHost();
+  }
+
+void Gothic::openCraftingMenu(Npc& player, Interactive& station) {
+  onOpenCrafting(player, station);
+  }
+
 GameHost::ParticleNameCheck Gothic::particleNameCheck() {
   return ParticleContent::nameChecker();
   }

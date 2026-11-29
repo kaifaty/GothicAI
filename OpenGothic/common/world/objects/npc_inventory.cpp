@@ -6,6 +6,8 @@
 #include "graphics/mesh/skeleton.h"
 #include "settings.h"
 #include "game/gamehost.h"
+#include "modkit/modhost.h"
+#include "modkit/worldadapter.h"
 #include "world/benchhooks.h"
 #include "utils/string_frm.h"
 #include "world/objects/interactive.h"
@@ -210,7 +212,11 @@ void Npc::sellItemByUid(modkit::ItemUid uid, Npc& to, size_t count) {
   auto* it = invent.findByUid(uid);
   if(it==nullptr || it->isGold())
     return;
-  const int32_t price = it->sellCost();
+  int32_t price = it->sellCost();
+  if(auto* mh = owner.modHost(); mh!=nullptr && mh->hasMods()) {
+    modkit::RealWorldAdapter adapter(owner);
+    price = mh->evaluateTradeQuote(adapter, to.entityId(), entityId(), uid, price, false);
+    }
   const size_t  moved = Inventory::transferByUid(to.invent,invent,this,uid,count,owner);
   if(moved>0 && price>0)
     invent.addItem(owner.rules().goldItemId(),size_t(price)*moved,owner);
@@ -221,7 +227,11 @@ void Npc::buyItemByUid(modkit::ItemUid uid, Npc& from, size_t count) {
   if(it==nullptr || it->isGold())
     return;
 
-  const int32_t price = it->cost();
+  int32_t price = it->cost();
+  if(auto* mh = owner.modHost(); mh!=nullptr && mh->hasMods()) {
+    modkit::RealWorldAdapter adapter(owner);
+    price = mh->evaluateTradeQuote(adapter, entityId(), from.entityId(), uid, price, true);
+    }
   if(price>0 && size_t(price)*count>invent.goldCount()) {
     count = invent.goldCount()/size_t(price);
     }

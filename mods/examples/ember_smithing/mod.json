@@ -1,0 +1,13 @@
+{
+  "id": "ember_smithing",
+  "version": "1.0.0",
+  "sdk_api": "1.0.0",
+  "state_schema": 2,
+  "data": [
+    "data/items.json",
+    "data/recipes.json"
+  ],
+  "patches": [
+    "patches/balance.json"
+  ]
+}

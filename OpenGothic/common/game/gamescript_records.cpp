@@ -13,6 +13,7 @@
 #include "game/definitions/basescripts.h"
 #include "game/definitions/dialoginfodata.h"
 #include "game/definitions/nativebasecatalog.h"
+#include "game/gamesession.h"
 #include "game/serialize.h"
 #include "resources.h"
 #include "world/objects/item.h"
@@ -375,6 +376,8 @@ auto GameScript::loadItem(Serialize& fin, Item& owner, uint32_t& kind) -> std::s
   item->user_ptr = &owner;
   uint32_t symbol = 0;
   fin.read(symbol);
+  if(symbol>=modkit::ContentRegistry::ModItemIdBase)
+    symbol = this->owner.remapSavedItemId(symbol);
   bindPreparedItem(item,symbol);
   kind = item->symbol_index();
   fin.readItem(*item);

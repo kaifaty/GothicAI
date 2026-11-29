@@ -8,6 +8,7 @@
 
 #include "asset/worldtypes.h"
 
+#include "game/gamehost.h"
 #include "game/serialize.h"
 #include "utils/string_frm.h"
 #include "world/triggers/abstracttrigger.h"
@@ -534,9 +535,18 @@ bool Interactive::setMobState(std::string_view scheme, int32_t st) {
   }
 
 void Interactive::invokeStateFunc(Npc& npc) {
-  if(onStateFunc.empty() || state<0)
+  if(state<0 || loopState)
     return;
-  if(loopState)
+
+  if(npc.isPlayer() && state==1) {
+    const auto scheme = schemeName();
+    if(!scheme.empty() && !npc.world().contentRegistry().recipesForStation(scheme).empty()) {
+      GameHost::inst().openCraftingMenu(npc, *this);
+      return;
+      }
+    }
+
+  if(onStateFunc.empty())
     return;
 
   // TODO: hero only?

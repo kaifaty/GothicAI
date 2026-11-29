@@ -23,6 +23,7 @@ secrets/
 *.sqlite3
 data/
 !reports/navigation/2026-11-04-nav-sim-research/data/
+!mods/**/data/
 !/data/
 /data/*
 !/data/npc/

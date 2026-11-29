@@ -755,6 +755,10 @@ void GameScript::storeItem(Item* item) {
   }
 
 size_t GameScript::findSymbolIndex(std::string_view name) {
+  if(name.find(':')!=std::string_view::npos) {
+    if(const auto modId = owner.contentRegistry().runtimeIdOfItem(name))
+      return size_t(*modId);
+    }
   if(const auto id = storySymbolIndex(name))
     return uint32_t(*id);
   return size_t(-1);

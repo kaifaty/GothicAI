@@ -1,0 +1,10 @@
+{
+  "id": "faulty_listener",
+  "version": "1.0.0",
+  "sdk_api": "1.0.0",
+  "state_schema": 1,
+  "load_after": [
+    "ember_smithing",
+    "guild_renown"
+  ]
+}

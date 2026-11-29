@@ -1,0 +1,35 @@
+{
+  "items": [
+    {
+      "id": "ember_smithing:ember_blade",
+      "name": "Ember Blade",
+      "description": "A red-hot forged blade imbued with lingering forge embers.",
+      "visual": "ItMw_030_1h_Sword_01.3DS",
+      "category": "weapon_1h",
+      "base_value": 420,
+      "damage": {
+        "edge": 45,
+        "fire": 15
+      },
+      "stackable": false,
+      "ai_tags": ["weapon", "melee", "ember", "crafted"],
+      "default_props": {
+        "quality": 0.5,
+        "durability": 100.0,
+        "max_durability": 100.0,
+        "temperature": 25.0,
+        "unique": true
+      }
+    },
+    {
+      "id": "ember_smithing:ember_coal",
+      "name": "Ember Coal",
+      "description": "Dense charcoal harvested from forge cinders.",
+      "visual": "ItMi_Coal.3DS",
+      "category": "misc",
+      "base_value": 15,
+      "stackable": true,
+      "ai_tags": ["material", "fuel"]
+    }
+  ]
+}

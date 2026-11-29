@@ -1,0 +1,417 @@
+#include "worldadapter.h"
+
+#include "game/gamehost.h"
+#include "game/inventory.h"
+#include "game/rpgvocabulary.h"
+#include "world/objects/interactive.h"
+#include "world/objects/item.h"
+#include "world/objects/npc.h"
+#include "world/world.h"
+
+#include <algorithm>
+#include <limits>
+
+namespace modkit {
+
+namespace {
+
+bool matchesPropsFilter(const ItemInstanceProps* props,
+                        std::optional<float> minQuality,
+                        std::optional<float> minTemperature) {
+  if(minQuality.has_value()) {
+    if(props == nullptr || !props->quality.has_value() || *props->quality < *minQuality)
+      return false;
+    }
+  if(minTemperature.has_value()) {
+    if(props == nullptr || !props->temperature.has_value() || *props->temperature < *minTemperature)
+      return false;
+    }
+  return true;
+  }
+
+std::optional<Attribute> parseAttribute(std::string_view name) {
+  if(name == "hp")       return ATR_HITPOINTS;
+  if(name == "hp_max")   return ATR_HITPOINTSMAX;
+  if(name == "mana")     return ATR_MANA;
+  if(name == "mana_max") return ATR_MANAMAX;
+  if(name == "str")      return ATR_STRENGTH;
+  if(name == "dex")      return ATR_DEXTERITY;
+  return std::nullopt;
+  }
+
+} // namespace
+
+// --- RealWorldAdapter ---
+
+EntityId RealWorldAdapter::heroId() const {
+  if(const auto* pl = wrld.player())
+    return pl->entityId();
+  return EntityId{};
+  }
+
+bool RealWorldAdapter::entityExists(EntityId id) const {
+  return wrld.findNpcByEntityId(id) != nullptr ||
+         wrld.findInteractiveByEntityId(id) != nullptr ||
+         wrld.findItemByEntityId(id) != nullptr;
+  }
+
+size_t RealWorldAdapter::itemCount(EntityId entity, std::string_view canonicalItemId,
+                                   std::optional<float> minQuality,
+                                   std::optional<float> minTemperature) const {
+  const auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr)
+    return 0;
+  const auto rtId = wrld.contentRegistry().runtimeIdOfItem(canonicalItemId);
+  if(!rtId.has_value())
+    return 0;
+  size_t total = 0;
+  for(auto it = npc->inventory().iterator(Inventory::T_Inventory); it.isValid(); ++it) {
+    if(it->clsId() != size_t(*rtId))
+      continue;
+    if(!matchesPropsFilter(it->props(), minQuality, minTemperature))
+      continue;
+    total += it.count();
+    }
+  return total;
+  }
+
+int64_t RealWorldAdapter::goldCount(EntityId entity) const {
+  const auto* npc = wrld.findNpcByEntityId(entity);
+  return npc ? int64_t(npc->inventory().goldCount()) : 0;
+  }
+
+int32_t RealWorldAdapter::attribute(EntityId entity, std::string_view attrName) const {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr)
+    return 0;
+  if(attrName == "xp")
+    return npc->handle().exp;
+  if(const auto attr = parseAttribute(attrName))
+    return npc->attribute(*attr);
+  return 0;
+  }
+
+std::optional<ItemInstanceProps> RealWorldAdapter::itemProps(EntityId entity, ItemUid uid) const {
+  const auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr)
+    return std::nullopt;
+  const auto* item = npc->inventory().findByUid(uid);
+  if(item == nullptr || item->props() == nullptr)
+    return std::nullopt;
+  return *item->props();
+  }
+
+std::string RealWorldAdapter::canonicalItemIdOf(EntityId entity, ItemUid uid) const {
+  const auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr)
+    return {};
+  const auto* item = npc->inventory().findByUid(uid);
+  if(item == nullptr || item->clsId() > std::numeric_limits<uint32_t>::max())
+    return {};
+  if(const auto* arch = wrld.contentRegistry().findItemByRuntimeId(uint32_t(item->clsId())))
+    return arch->id;
+  return {};
+  }
+
+bool RealWorldAdapter::consumeItem(EntityId entity, std::string_view canonicalItemId, uint32_t count,
+                                   std::optional<float> minQuality, std::optional<float> minTemperature) {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr || count == 0)
+    return false;
+  const auto rtId = wrld.contentRegistry().runtimeIdOfItem(canonicalItemId);
+  if(!rtId.has_value())
+    return false;
+
+  std::vector<std::pair<ItemUid, size_t>> matching;
+  for(auto it = npc->inventory().iterator(Inventory::T_Inventory); it.isValid(); ++it) {
+    if(it->clsId() != size_t(*rtId))
+      continue;
+    if(!matchesPropsFilter(it->props(), minQuality, minTemperature))
+      continue;
+    matching.emplace_back(it->uid(), it.count());
+    }
+
+  uint32_t remaining = count;
+  for(const auto& [uid, avail] : matching) {
+    if(remaining == 0)
+      break;
+    const uint32_t take = uint32_t(std::min<size_t>(remaining, avail));
+    npc->delItemByUid(uid, take);
+    remaining -= take;
+    }
+  return remaining == 0;
+  }
+
+ItemUid RealWorldAdapter::giveItem(EntityId entity, std::string_view canonicalItemId, uint32_t count,
+                                   const std::optional<ItemInstanceProps>& props) {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr || count == 0)
+    return ItemUid{};
+  const auto rtId = wrld.contentRegistry().runtimeIdOfItem(canonicalItemId);
+  if(!rtId.has_value())
+    return ItemUid{};
+  const auto* arch = wrld.contentRegistry().findItemByRuntimeId(*rtId);
+
+  if(!props.has_value() || props->empty()) {
+    Item* added = npc->addItem(size_t(*rtId), count);
+    return added ? added->uid() : ItemUid{};
+    }
+
+  auto item = std::make_unique<Item>(wrld, size_t(*rtId), Item::T_Inventory);
+  item->setCount(count);
+  ItemInstanceProps merged = *props;
+  if(arch != nullptr && !arch->stackable)
+    merged.unique = true;
+  item->setProps(std::move(merged));
+  Item* added = npc->addItem(std::move(item));
+  return added ? added->uid() : ItemUid{};
+  }
+
+bool RealWorldAdapter::setItemProps(EntityId entity, ItemUid uid, const ItemInstanceProps& props) {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr)
+    return false;
+  auto* item = npc->getItemByUid(uid);
+  if(item == nullptr)
+    return false;
+  item->setProps(props);
+  return true;
+  }
+
+bool RealWorldAdapter::modifyGold(EntityId entity, int64_t delta) {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr)
+    return false;
+  const size_t goldId = wrld.rules().goldItemId();
+  if(delta > 0) {
+    return npc->addItem(goldId, size_t(delta)) != nullptr;
+    }
+  if(delta < 0) {
+    const uint64_t need = uint64_t(-delta);
+    if(npc->inventory().goldCount() < need)
+      return false;
+    npc->delItem(goldId, uint32_t(need));
+    }
+  return true;
+  }
+
+bool RealWorldAdapter::addXp(EntityId entity, int32_t amount) {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr || amount < 0)
+    return false;
+  npc->handle().exp += amount;
+  return true;
+  }
+
+bool RealWorldAdapter::modifyAttr(EntityId entity, std::string_view attrName, int32_t delta) {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr)
+    return false;
+  const auto attr = parseAttribute(attrName);
+  if(!attr.has_value())
+    return false;
+  npc->changeAttribute(*attr, delta, false);
+  return true;
+  }
+
+void RealWorldAdapter::showToast(std::string_view message) {
+  GameHost::inst().emitPrint(message);
+  }
+
+// --- HeadlessWorldAdapter ---
+
+HeadlessWorldAdapter::HeadlessWorldAdapter(const ContentRegistry& reg) : registry(reg) {}
+
+EntityId HeadlessWorldAdapter::addActor(std::string name, bool isHero) {
+  Actor a;
+  a.id   = ids.allocEntity();
+  a.name = std::move(name);
+  if(isHero)
+    heroEnt = a.id;
+  const EntityId res = a.id;
+  actors.emplace(res.raw, std::move(a));
+  return res;
+  }
+
+EntityId HeadlessWorldAdapter::addStation(std::string scheme) {
+  const EntityId id = ids.allocEntity();
+  stations.emplace(id.raw, std::move(scheme));
+  return id;
+  }
+
+const HeadlessWorldAdapter::Actor* HeadlessWorldAdapter::findActor(EntityId id) const {
+  auto it = actors.find(id.raw);
+  return it == actors.end() ? nullptr : &it->second;
+  }
+
+HeadlessWorldAdapter::Actor* HeadlessWorldAdapter::findActor(EntityId id) {
+  auto it = actors.find(id.raw);
+  return it == actors.end() ? nullptr : &it->second;
+  }
+
+bool HeadlessWorldAdapter::entityExists(EntityId id) const {
+  return actors.find(id.raw) != actors.end() || stations.find(id.raw) != stations.end();
+  }
+
+size_t HeadlessWorldAdapter::itemCount(EntityId entity, std::string_view canonicalItemId,
+                                       std::optional<float> minQuality,
+                                       std::optional<float> minTemperature) const {
+  const auto* a = findActor(entity);
+  if(!a)
+    return 0;
+  size_t total = 0;
+  for(const auto& st : a->inventory) {
+    if(st.canonicalId != canonicalItemId)
+      continue;
+    const ItemInstanceProps* p = st.props.has_value() ? &(*st.props) : nullptr;
+    if(!matchesPropsFilter(p, minQuality, minTemperature))
+      continue;
+    total += st.count;
+    }
+  return total;
+  }
+
+int64_t HeadlessWorldAdapter::goldCount(EntityId entity) const {
+  const auto* a = findActor(entity);
+  return a ? a->gold : 0;
+  }
+
+int32_t HeadlessWorldAdapter::attribute(EntityId entity, std::string_view attrName) const {
+  const auto* a = findActor(entity);
+  if(!a)
+    return 0;
+  if(attrName == "xp")
+    return a->xp;
+  auto it = a->attrs.find(std::string(attrName));
+  return it == a->attrs.end() ? 0 : it->second;
+  }
+
+std::optional<ItemInstanceProps> HeadlessWorldAdapter::itemProps(EntityId entity, ItemUid uid) const {
+  const auto* a = findActor(entity);
+  if(!a)
+    return std::nullopt;
+  for(const auto& st : a->inventory) {
+    if(st.uid == uid)
+      return st.props;
+    }
+  return std::nullopt;
+  }
+
+std::string HeadlessWorldAdapter::canonicalItemIdOf(EntityId entity, ItemUid uid) const {
+  const auto* a = findActor(entity);
+  if(!a)
+    return {};
+  for(const auto& st : a->inventory) {
+    if(st.uid == uid)
+      return st.canonicalId;
+    }
+  return {};
+  }
+
+bool HeadlessWorldAdapter::consumeItem(EntityId entity, std::string_view canonicalItemId, uint32_t count,
+                                       std::optional<float> minQuality, std::optional<float> minTemperature) {
+  auto* a = findActor(entity);
+  if(!a || count == 0)
+    return false;
+  uint32_t remaining = count;
+  for(auto it = a->inventory.begin(); it != a->inventory.end() && remaining > 0; ) {
+    if(it->canonicalId != canonicalItemId) {
+      ++it;
+      continue;
+      }
+    const ItemInstanceProps* p = it->props.has_value() ? &(*it->props) : nullptr;
+    if(!matchesPropsFilter(p, minQuality, minTemperature)) {
+      ++it;
+      continue;
+      }
+    const uint32_t take = std::min(remaining, it->count);
+    it->count -= take;
+    remaining -= take;
+    if(it->count == 0)
+      it = a->inventory.erase(it); else
+      ++it;
+    }
+  return remaining == 0;
+  }
+
+ItemUid HeadlessWorldAdapter::giveItem(EntityId entity, std::string_view canonicalItemId, uint32_t count,
+                                       const std::optional<ItemInstanceProps>& props) {
+  auto* a = findActor(entity);
+  if(!a || count == 0)
+    return ItemUid{};
+  const auto* arch = registry.findItem(canonicalItemId);
+
+  std::optional<ItemInstanceProps> finalProps = props;
+  if(!finalProps.has_value() && arch != nullptr && arch->defaultProps.has_value())
+    finalProps = arch->defaultProps;
+  if(arch != nullptr && !arch->stackable) {
+    if(!finalProps.has_value())
+      finalProps = ItemInstanceProps{};
+    finalProps->unique = true;
+    }
+
+  const ItemInstanceProps* pPtr = (finalProps.has_value() && !finalProps->empty()) ? &(*finalProps) : nullptr;
+  for(auto& st : a->inventory) {
+    if(st.canonicalId == canonicalItemId) {
+      const ItemInstanceProps* ePtr = (st.props.has_value() && !st.props->empty()) ? &(*st.props) : nullptr;
+      if(ItemInstanceProps::canStack(ePtr, pPtr)) {
+        st.count += count;
+        return st.uid;
+        }
+      }
+    }
+
+  Stack st;
+  st.uid         = ids.allocItem();
+  st.canonicalId = std::string(canonicalItemId);
+  st.count       = count;
+  if(pPtr != nullptr)
+    st.props = *pPtr;
+  a->inventory.push_back(std::move(st));
+  return a->inventory.back().uid;
+  }
+
+bool HeadlessWorldAdapter::setItemProps(EntityId entity, ItemUid uid, const ItemInstanceProps& props) {
+  auto* a = findActor(entity);
+  if(!a)
+    return false;
+  for(auto& st : a->inventory) {
+    if(st.uid == uid) {
+      st.props = props;
+      return true;
+      }
+    }
+  return false;
+  }
+
+bool HeadlessWorldAdapter::modifyGold(EntityId entity, int64_t delta) {
+  auto* a = findActor(entity);
+  if(!a)
+    return false;
+  if(a->gold + delta < 0)
+    return false;
+  a->gold += delta;
+  return true;
+  }
+
+bool HeadlessWorldAdapter::addXp(EntityId entity, int32_t amount) {
+  auto* a = findActor(entity);
+  if(!a || amount < 0)
+    return false;
+  a->xp += amount;
+  return true;
+  }
+
+bool HeadlessWorldAdapter::modifyAttr(EntityId entity, std::string_view attrName, int32_t delta) {
+  auto* a = findActor(entity);
+  if(!a)
+    return false;
+  a->attrs[std::string(attrName)] += delta;
+  return true;
+  }
+
+void HeadlessWorldAdapter::showToast(std::string_view message) {
+  toastLog.emplace_back(message);
+  }
+
+} // namespace modkit

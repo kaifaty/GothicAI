@@ -15,7 +15,9 @@
 #include "sound/soundfx.h"
 #include "serialize.h"
 #include "camera.h"
+#include "commandline.h"
 #include "gothic.h"
+#include "modkit/worldadapter.h"
 #include "settings.h"
 #include "resources.h"
 #include "loadprobe.h"
@@ -106,6 +108,7 @@ GameSession::GameSession(std::string file) {
   auto probeT = LoadProbe::now();
   vm.reset(new GameScript(*this));
   vm->initPerceptions();
+  initMods();
   if(LoadProbe::enabled())
     LoadProbe::mark("scripts_vm",LoadProbe::msSince(probeT));
 
@@ -223,6 +226,16 @@ GameSession::GameSession(Serialize &fin) {
       Log::e("Invalid game/modkit-ids entry in save; continuing with monotonic fallback");
     }
 
+  initMods();
+  {
+    std::vector<std::string> missingArchetypes;
+    std::string modLoadErr;
+    if(!modRuntime.load(fin, savedItemRemap, missingArchetypes, modLoadErr))
+      Log::e("Modkit save load warning: ", modLoadErr);
+    for(const auto& missing : missingArchetypes)
+      Log::e("Modkit save references missing item archetype: ", missing);
+  }
+
   if(true) {
     setWorld(std::unique_ptr<World>(new World(*this,*vm,wname,false,[&](int v){
       Gothic::inst().setLoadingProgress(int(v*0.55));
@@ -299,11 +312,7 @@ void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& scr
   fout.setEntry("game/modkit-ids");
   modIds.save(fout);
 
-  {
-  const std::string manifest = modRegistry.serializeManifestJson(activeMods);
-  fout.setEntry("mods/manifest.json");
-  fout.writeBytes(manifest.data(),manifest.size());
-  }
+  modRuntime.save(fout);
 
   fout.setEntry("game/camera");
   saveCamera(fout,*cam);
@@ -338,6 +347,36 @@ void GameSession::setupSettings() {
   const float soundVolume = Settings::soundVolume();
   if(sound)
     sound->setGlobalVolume(soundVolume);
+  }
+
+void GameSession::initMods() {
+  if(vm)
+    vm->registerStockItems(modRegistry);
+
+  std::string modsDir;
+  if(const char* envMods = std::getenv("OPENGOTHIC_MODS"); envMods!=nullptr && *envMods!='\0')
+    modsDir = envMods;
+  if(CommandLine::hasInstance()) {
+    const auto cliMods = CommandLine::inst().modsDir();
+    if(!cliMods.empty())
+      modsDir = std::string(cliMods);
+    }
+
+  std::vector<std::string> warnings;
+  std::string err;
+  const std::filesystem::path root = modsDir.empty() ? std::filesystem::path{} : std::filesystem::path(modsDir);
+  if(!modRuntime.loadFromDirectory(root, modRegistry, warnings, err))
+    Log::e("Modkit load failed (", modsDir, "): ", err);
+  for(const auto& w : warnings)
+    Log::i("[modkit] warning: ", w);
+  if(modRuntime.hasMods())
+    Log::i("[modkit] loaded ", modRuntime.manifests().size(), " mod(s) from ", modsDir);
+  }
+
+uint32_t GameSession::remapSavedItemId(uint32_t savedId) const {
+  if(const auto it = savedItemRemap.find(savedId); it!=savedItemRemap.end())
+    return it->second;
+  return savedId;
   }
 
 void GameSession::setWorld(std::unique_ptr<World> &&w) {
@@ -446,6 +485,10 @@ void GameSession::tick(uint64_t dt) {
 
   vm->tick(dt);
   wrld->tick(dt);
+  if(modRuntime.hasMods() && wrld!=nullptr) {
+    modkit::RealWorldAdapter adapter(*wrld);
+    modRuntime.tick(adapter, dt);
+    }
   // std::this_thread::sleep_for(std::chrono::milliseconds(60));
 
   if(exitSessionFlg) {

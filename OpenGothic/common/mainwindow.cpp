@@ -58,6 +58,7 @@ MainWindow::MainWindow(Device& device)
       (std::getenv("OPENGOTHIC_BENCH_VISIBLE")!=nullptr && std::strcmp(std::getenv("OPENGOTHIC_BENCH_VISIBLE"),"1")==0 ? Normal : Minimized) : Maximized),
     device(device),swapchain(SystemApi::isOffscreen() ? Swapchain() : Swapchain(device,hwnd())),
     atlas(device),rootMenu(keycodec),inventory(keycodec),
+    crafting(keycodec),
     dialogs(inventory),document(keycodec),
     console(*this),
 #if defined(__MOBILE_PLATFORM__)
@@ -180,6 +181,7 @@ MainWindow::~MainWindow() {
   Gothic::inst().cancelLoading();
   device.waitIdle();
   takeWidget(&dialogs);
+  takeWidget(&crafting);
   takeWidget(&inventory);
   takeWidget(&chapter);
   takeWidget(&document);
@@ -205,6 +207,7 @@ void MainWindow::setupUi() {
   setLayout(new StackLayout());
   addWidget(&document);
   addWidget(&dialogs);
+  addWidget(&crafting);
   addWidget(&inventory);
   addWidget(&chapter);
   addWidget(&video);
@@ -225,6 +228,7 @@ void MainWindow::setupUi() {
 
   Gothic::inst().onIntroChapter.bind(&chapter, &ChapterScreen::show);
   Gothic::inst().onShowDocument.bind(&document,&DocumentMenu::show);
+  Gothic::inst().onOpenCrafting.bind(&crafting,&CraftingMenu::open);
   }
 
 void MainWindow::paintEvent(PaintEvent& event) {
@@ -627,6 +631,10 @@ void MainWindow::onSettings() {
   }
 
 void MainWindow::mouseWheelEvent(MouseEvent &event) {
+  if(crafting.isActive()) {
+    crafting.mouseWheelEvent(event);
+    return;
+    }
   if(player.onMouseWheel(event.delta))
     return;
   if(auto camera = Gothic::inst().camera())
@@ -679,6 +687,15 @@ void MainWindow::keyDownEvent(KeyEvent &event) {
       }
     }
 
+  if(crafting.isActive()){
+    event.accept();
+    crafting.keyDownEvent(event);
+    if(event.isAccepted()){
+      uiKeyUp=&crafting;
+      return;
+      }
+    }
+
   if(inventory.isActive()){
     event.accept();
     inventory.keyDownEvent(event);
@@ -723,6 +740,11 @@ void MainWindow::keyRepeatEvent(KeyEvent& event) {
     if(event.isAccepted())
       return;
     }
+  if(uiKeyUp==&crafting){
+    crafting.keyRepeatEvent(event);
+    if(event.isAccepted())
+      return;
+    }
   if(uiKeyUp==&inventory){
     inventory.keyRepeatEvent(event);
     if(event.isAccepted())
@@ -752,6 +774,11 @@ void MainWindow::keyUpEvent(KeyEvent &event) {
     }
   if(uiKeyUp==&dialogs){
     dialogs.keyUpEvent(event);
+    if(event.isAccepted())
+      return;
+    }
+  if(uiKeyUp==&crafting){
+    crafting.keyUpEvent(event);
     if(event.isAccepted())
       return;
     }
@@ -1218,8 +1245,9 @@ uint64_t MainWindow::tick() {
 
   dialogs.tick(dt);
   inventory.tick(dt);
+  crafting.tick(dt);
   SimulationStep::worldPlayerStep(dt,player,[&] {
-    if(document.isActive())
+    if(document.isActive() || crafting.isActive())
       clearInput();
     tickMouse(dt);
     });
@@ -1297,6 +1325,9 @@ Camera::Mode MainWindow::solveCameraMode() const {
 
   if(camera!=nullptr && camera->isFirstPerson())
     return Camera::FirstPerson;
+
+  if(crafting.isActive())
+    return Camera::Mobsi;
 
   if(inventory.isOpen()==InventoryMenu::State::Equip ||
      inventory.isOpen()==InventoryMenu::State::Ransack)
@@ -1470,6 +1501,7 @@ void MainWindow::onStartLoading() {
   }
 
 void MainWindow::onWorldLoaded() {
+  crafting.close();
   dMouse = Point();
   if(Bench::isActive())
     Log::i("[bench] drawable ",frameW(),"x",frameH());
@@ -1508,6 +1540,7 @@ void MainWindow::onWorldLoaded() {
   }
 
 void MainWindow::onSessionExit() {
+  crafting.close();
   rootMenu.setMainMenu();
   }
 

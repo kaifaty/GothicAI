@@ -11,6 +11,8 @@
 #include "utils/gthfont.h"
 #include "utils/keycodec.h"
 #include "gothic.h"
+#include "modkit/modhost.h"
+#include "modkit/worldadapter.h"
 #include "settings.h"
 #include "resources.h"
 #include "world/benchhooks.h"
@@ -743,8 +745,16 @@ void InventoryMenu::drawInfo(Painter &p) {
       continue;
     rowUsed[i] = true;
 
-    if(i+1==Item::MAX_UI_ROWS && state==State::Trade && player!=nullptr && pg.is(&player->inventory())){
-      val = r.sellCost();
+    if(i+1==Item::MAX_UI_ROWS && state==State::Trade && player!=nullptr && trader!=nullptr) {
+      const bool selling = pg.is(&player->inventory());
+      val = selling ? r.sellCost() : r.cost();
+      if(auto* mh = player->world().modHost(); mh!=nullptr && mh->hasMods()) {
+        modkit::RealWorldAdapter adapter(player->world());
+        val = mh->evaluateTradeQuote(adapter,
+                                     selling ? trader->entityId() : player->entityId(),
+                                     selling ? player->entityId() : trader->entityId(),
+                                     r.uid(), val, !selling);
+        }
       }
 
     string_frm vint(val);
