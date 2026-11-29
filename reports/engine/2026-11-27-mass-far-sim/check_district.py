@@ -1,8 +1,10 @@
 """Check the farm's save continuation; optionally compare a native control (bench output dirs)."""
 
+import csv
 import hashlib
 import json
 import math
+import struct
 import sys
 import zipfile
 from pathlib import Path
@@ -13,10 +15,46 @@ def events(run, kind):
     return [row for row in rows if row["kind"] == kind]
 
 
-def checkpoint(run):
-    with zipfile.ZipFile(run / "session-district-end.sav") as archive:
+def checkpoint(run, mark="end"):
+    with zipfile.ZipFile(run / f"session-district-{mark}.sav") as archive:
         entry, = [p for p in archive.namelist() if p.endswith("/resident-district")]
         return archive.read(entry)
+
+
+def compare_shift(control, live):
+    def district_at_shift(run):
+        shift, = [e for e in events(run, "resident_district") if e["last_due"] == 82820]
+        return shift
+
+    old, new = map(district_at_shift, (control, live))
+    for field in ("residents", "native_npcs", "routine_clocks", "queue_pops"):
+        assert old[field] == new[field], field
+    before, after = [e for e in events(live, "resident") if e["id"] == 1]
+    assert before["key"] == after["key"] and (before["now"], after["now"]) == (82819, 82820)
+    assert before["began"] < 82820 == after["began"] == after["depart"]
+    assert before["state"] == "ZS_SAW"
+    assert after["state"] == ("ZS_SMALLTALK" if new["routine_clocks"] == 2001 else "ZS_SIT_CHAIR")
+    for a, b in zip(events(control, "resident_interest"), events(live, "resident_interest"), strict=True):
+        for field in ("t", "nearest", "tested_groups", "residents"):
+            assert a[field] == b[field], field
+    for mark in ("mid", "end"):
+        a, b = checkpoint(control, mark), checkpoint(live, mark)
+        # The archive is a v2 district. v3 added a native binding after the Society checkpoint.
+        assert struct.unpack_from("<I", a) == (2,) and struct.unpack_from("<I", b) == (3,)
+        assert struct.unpack("<I?I", b[-9:]) == (0xffffffff, False, 0xffffffff)
+        assert a[4:] == b[4:-9], f"{mark}: source or Society checkpoint differs"
+        print(mark, "matches the synchronous district:", hashlib.sha256(a).hexdigest())
+    print("Main thread (sync / prepared), worker (batch / whole job), wait, ms:",
+          *(round(ns / 1e6, 4) for ns in (old["publish_ns"], new["publish_ns"],
+            new["worker_batch_ns"], new["worker_ns"], new["wait_ns"])))
+    for run, shift in ((control, old), (live, new)):
+        with (run / "frameprofile.csv").open() as f:
+            # Runner's frame clock starts at 1 ms; the scenario clock starts at 0.
+            frame, = [r for r in csv.DictReader(f) if int(r["frame"]) == shift["t"] + 1]
+        print(run.name, "complete headless step, ms:",
+              round((int(frame["end_ns"]) - int(frame["begin_ns"])) / 1e6, 3))
+    assert new["prepared"] and new["ready_at_due"] and new["wait_ns"] == 0
+    assert 0 < new["worker_batch_ns"] <= new["worker_ns"] and 0 < new["publish_ns"] <= 250_000
 
 
 def compare_body(live, reload):
@@ -89,7 +127,9 @@ def compare(live, reload, native=None):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--body"]:
+    if sys.argv[1:2] == ["--shift"]:
+        compare_shift(*(Path(arg) for arg in sys.argv[2:]))
+    elif sys.argv[1:2] == ["--body"]:
         compare_body(*(Path(arg) for arg in sys.argv[2:]))
     else:
         compare(*(Path(arg) for arg in sys.argv[1:]))

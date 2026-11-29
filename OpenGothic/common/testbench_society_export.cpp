@@ -86,6 +86,10 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
           ",\"routine_clocks\":"+std::to_string(w.residentDistrict()->clocks())+
           ",\"last_due\":"+std::to_string(publication.at)+",\"queue_pops\":"+std::to_string(publication.events)+
           ",\"publish_ns\":"+std::to_string(publication.elapsedNs)+
+          ",\"prepared\":"+(publication.prepared ? "true" : "false")+
+          ",\"ready_at_due\":"+(publication.ready ? "true" : "false")+
+          ",\"worker_ns\":"+std::to_string(publication.prepareNs)+",\"worker_batch_ns\":"+std::to_string(publication.batchNs)+
+          ",\"wait_ns\":"+std::to_string(publication.waitNs)+
           ",\"native_npcs\":"+std::to_string(w.npcCount()));
     return true;
     }

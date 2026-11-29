@@ -3,6 +3,8 @@
 #include "society/society.h"
 
 #include <memory>
+#include <atomic>
+#include <future>
 #include <map>
 #include <set>
 #include <tuple>
@@ -17,6 +19,7 @@ class ResidentDistrict final {
   public:
     ResidentDistrict(const World& owner, std::string source, const std::filesystem::path& config, std::string_view checkpoint={});
     ResidentDistrict(const ResidentDistrict&) = delete; // Sim refers to data.
+    ~ResidentDistrict();
     void advance(Society::Time now);
     void save(Serialize& out, const World& owner);
     static std::unique_ptr<ResidentDistrict> load(Serialize& in, World& owner);
@@ -45,6 +48,8 @@ class ResidentDistrict final {
     struct Publication {
       Society::Time at = 0;
       uint64_t elapsedNs = 0, events = 0;
+      uint64_t prepareNs = 0, batchNs = 0, waitNs = 0;
+      bool prepared = false, ready = false;
       };
     const Publication& lastPublication() const { return last; }
 
@@ -57,21 +62,36 @@ class ResidentDistrict final {
       std::set<Cell> footprint;
       };
     using Groups = std::map<Journey,Group>;
-    void updateLocation(uint32_t id);
-    void rebuildLocations();
+    // Each version owns its caches as well as the state and index: even a read of
+    // a route can populate Paths. The maps contain pointers/iterators into this version.
+    struct Timeline {
+      Timeline(const Society::DistrictResidents& rows, Society::Sim sim);
+      Timeline(const Timeline&)=delete;
+      void advance(Society::Time now);
+      void updateLocation(uint32_t id);
+      const Society::DistrictResidents& rows;
+      Society::Sim sim;
+      Society::DecisionBatch batch;
+      std::vector<Society::Choice> choices;
+      Groups groups;
+      std::map<Cell,std::set<const Group*>> cells;
+      std::vector<Groups::iterator> membership;
+      uint64_t prepareNs=0, batchNs=0;
+      };
+    void prepare(std::unique_ptr<Timeline> spare, Society::Time now);
     void transfer(Npc* npc);
     float support(const World& owner, const Society::Paths::Sample& sample, uint32_t guild) const;
     std::string            source;
     Society::DistrictResidents rows;
     Society::World         data;
-    Society::Sim           sim;
-    Society::DecisionBatch batch;
-    std::vector<Society::Choice> choices;
+    std::unique_ptr<Timeline> front;
+    std::vector<Society::Time> shifts;
+    Society::Time due = 0;
+    std::atomic_bool stopping = false;
+    std::future<std::unique_ptr<Timeline>> prepared;
     Publication last;
-    Groups groups;
-    std::map<Cell,std::set<const Group*>> cells;
-    std::vector<Groups::iterator> membership;
     uint32_t selected = Society::NoNpc;
+    uint32_t nextInClock = Society::NoNpc;
     bool transferred = false;
     Npc* actor = nullptr;
   };

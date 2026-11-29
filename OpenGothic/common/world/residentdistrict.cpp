@@ -48,27 +48,54 @@ Society::World loadData(std::string_view source,Society::DistrictResidents& rows
 }
 
 ResidentDistrict::ResidentDistrict(const World& owner, std::string bytes,const std::filesystem::path& config,std::string_view checkpoint)
-  :source(std::move(bytes)), data(loadData(source,rows,config)), sim(Society::makeSim(data,{.decisions=!config.empty()})) {
+  :source(std::move(bytes)), data(loadData(source,rows,config)) {
   if(data.version!=3 || data.dataFingerprint.empty() || data.dataFingerprint!=Resources::selectedBaseFingerprint() ||
      !std::ranges::equal(data.worldName,owner.name(),[](unsigned char a,unsigned char b){return std::toupper(a)==std::toupper(b);}))
     throw std::runtime_error("resident district belongs to a different world or base");
+  auto sim=Society::makeSim(data,{.decisions=!config.empty()});
   if(checkpoint.empty())
     Society::drainEvents(sim); else
     Society::deserialize(sim,checkpoint);
-  rebuildLocations();
+  front=std::make_unique<Timeline>(rows,std::move(sim));
+  // Eligible seconds come from the authored schedules, never from bench coordinates or IDs.
+  // Small unaligned events still run synchronously. Count clocks (not identical residents).
+  std::map<Society::Time,size_t> frequency;
+  for(uint32_t i=0;i<clocks();++i) {
+    std::set<Society::Time> times;
+    if(data.npcs.timelineBegin[i+1]-data.npcs.timelineBegin[i]>1)
+      for(auto k=data.npcs.timelineBegin[i];k<data.npcs.timelineBegin[i+1];++k)
+        times.insert(data.npcs.timelineMinute[k]*60);
+    for(auto k=data.npcs.routineBegin[i];k<data.npcs.routineBegin[i+1];++k)
+      times.insert((data.routines.end[k]*60+Society::StartDelay)%Society::DaySeconds);
+    for(auto t:times)
+      ++frequency[t];
+    }
+  for(const auto& [time,count]:frequency)
+    if(count>=128)
+      shifts.push_back(time);
+  if(!shifts.empty())
+    prepare(std::make_unique<Timeline>(rows,front->sim),front->sim.s.now);
   }
 
-void ResidentDistrict::advance(Society::Time now) {
+ResidentDistrict::~ResidentDistrict() {
+  stopping.store(true);
+  if(prepared.valid())
+    prepared.wait();
+  }
+
+ResidentDistrict::Timeline::Timeline(const Society::DistrictResidents& rows,Society::Sim state)
+  :rows(rows),sim(std::move(state)),membership(sim.world->npcs.size(),groups.end()) {
+  for(uint32_t i=0;i<membership.size();++i)
+    updateLocation(i);
+  }
+
+void ResidentDistrict::Timeline::advance(Society::Time now) {
   if(now<sim.s.now)
     throw std::runtime_error("resident district cannot rewind without its checkpoint");
   if(sim.s.asked.empty() && (sim.s.queue.empty() || sim.s.queue.front().time>now)) {
     sim.s.now=now;
     return;
     }
-  const bool profile=FrameProfile::enabled();
-  using Clock=std::chrono::steady_clock;
-  const auto started=profile ? Clock::now() : Clock::time_point{};
-  const auto before=sim.s.processed;
   do {
     Society::advance(sim,batch,now);
     if(batch.size()) {
@@ -79,18 +106,75 @@ void ResidentDistrict::advance(Society::Time now) {
       if(e.kind==Society::EventKind::TravelStarted || e.kind==Society::EventKind::Arrived || e.kind==Society::EventKind::Teleported)
         updateLocation(e.npc);
     } while(batch.size());
-  if(profile)
-    last={now,uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-started).count()),sim.s.processed-before};
+  }
+
+namespace {
+using Clock=std::chrono::steady_clock;
+uint64_t nsSince(Clock::time_point start) {
+  return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now()-start).count());
+  }
+}
+
+void ResidentDistrict::prepare(std::unique_ptr<Timeline> spare,Society::Time now) {
+  const auto day=now%Society::DaySeconds;
+  const auto next=std::upper_bound(shifts.begin(),shifts.end(),day);
+  due=now-day+(next!=shifts.end() ? *next : Society::DaySeconds+shifts.front());
+  prepared=std::async(std::launch::async,[this,t=due,bank=std::move(spare)]() mutable {
+    // Allow a world unload to stop a long replay. No game/physics/script calls or
+    // native RNG on the worker. Only the immutable export and row counts are shared.
+    const auto start=Clock::now();
+    while(bank->sim.s.now<t-1 && !stopping.load())
+      bank->advance(std::min(t-1,bank->sim.s.now+600));
+    if(!stopping.load()) {
+      const auto started=Clock::now();
+      bank->advance(t);
+      bank->batchNs=nsSince(started);
+      bank->prepareNs=nsSince(start);
+      }
+    return std::move(bank);
+    });
+  }
+
+void ResidentDistrict::advance(Society::Time now) {
+  const auto& s=front->sim.s;
+  const bool publish=prepared.valid() && now>=due;
+  if(!publish && s.asked.empty() && (s.queue.empty() || s.queue.front().time>now)) {
+    front->advance(now);
+    return;
+    }
+  const bool profile=FrameProfile::enabled();
+  const auto start=profile ? Clock::now() : Clock::time_point{};
+  const auto before=s.processed; // Count from the visible state, even when the clock jumps across a shift.
+  Publication stats;
+  stats.at=now;
+  if(publish) {
+    stats.prepared=true;
+    stats.ready=prepared.wait_for(std::chrono::seconds(0))==std::future_status::ready;
+    auto next=prepared.get(); // Mandatory at the deadline even if the worker missed it.
+    if(profile && !stats.ready)
+      stats.waitNs=nsSince(start);
+    front.swap(next);
+    stats.prepareNs=front->prepareNs;
+    stats.batchNs=front->batchNs;
+    prepare(std::move(next),now);
+    }
+  front->advance(now);
+  if(profile) {
+    stats.events=front->sim.s.processed-before;
+    stats.elapsedNs=nsSince(start);
+    last=stats;
+    }
   }
 
 // A group's occupants share a position at every time on this journey, not just
 // its endpoints. They still have individual identities, routines and deadlines.
-void ResidentDistrict::updateLocation(uint32_t id) {
+void ResidentDistrict::Timeline::updateLocation(uint32_t id) {
+  const auto& data=*sim.world;
   const auto& s=sim.s;
   Journey key{s.place[id],s.dest[id],s.depart[id],s.arrive[id],data.npcs.guild[id]};
   auto& old=membership[id];
   if(old!=groups.end()) {
-    if(old->first==key && rows.count[id]!=0)
+    if(old->first==key)
       return;
     auto& group=old->second;
     group.ids.erase(id);
@@ -104,10 +188,6 @@ void ResidentDistrict::updateLocation(uint32_t id) {
         }
       groups.erase(old);
       }
-    }
-  if(rows.count[id]==0) {
-    old=groups.end();
-    return;
     }
   auto [it,inserted]=groups.try_emplace(key);
   old=it;
@@ -135,17 +215,11 @@ void ResidentDistrict::updateLocation(uint32_t id) {
     cells[cell].insert(&group);
   }
 
-void ResidentDistrict::rebuildLocations() {
-  cells.clear();
-  groups.clear();
-  membership.assign(clocks(),groups.end());
-  for(uint32_t id=0; id<clocks(); ++id)
-    updateLocation(id);
-  }
-
 ResidentDistrict::Interest ResidentDistrict::nearby(const World& owner,const std::array<float,3>& center,float radius) {
   const auto nowMs=owner.time().toInt();
   advance(nowMs/1000);
+  auto& sim=front->sim;
+  const auto& cells=front->cells;
   const auto lo=ChunkId::fromPosition(center[0]-radius,center[2]-radius);
   const auto hi=ChunkId::fromPosition(center[0]+radius,center[2]+radius);
   std::set<const Group*> candidates;
@@ -165,6 +239,9 @@ ResidentDistrict::Interest ResidentDistrict::nearby(const World& owner,const std
       }
     }
   for(const auto* group:candidates) {
+    const bool ownsBody=transferred && &front->membership[rows.clock[selected]]->second==group;
+    if(group->residents==size_t(ownsBody))
+      continue;
     const auto first=*group->ids.begin();
     const auto point=Society::location(sim,first,uint16_t(nowMs%1000));
     const double x=double(point.at[0])-center[0], z=double(point.at[2])-center[2];
@@ -175,10 +252,13 @@ ResidentDistrict::Interest ResidentDistrict::nearby(const World& owner,const std
     const double d=horizontal+y*y;
     if(d>double(radius)*radius)
       continue;
-    result.residents+=group->residents;
+    result.residents+=group->residents-size_t(ownsBody);
     auto nearest=rows.first[first];
-    if(transferred && first==rows.clock[selected] && group->ids.size()>1)
-      nearest=std::min(nearest,rows.first[*std::next(group->ids.begin())]);
+    if(ownsBody && nearest==selected) {
+      nearest=nextInClock;
+      if(group->ids.size()>1)
+        nearest=std::min(nearest,rows.first[*std::next(group->ids.begin())]);
+      }
     if(d<best || (d==best && nearest<result.nearest)) {
       result.nearest=nearest;
       best=d;
@@ -188,7 +268,7 @@ ResidentDistrict::Interest ResidentDistrict::nearby(const World& owner,const std
   }
 
 void ResidentDistrict::selectWalker(uint32_t id) {
-  if(id>=size() || sim.config.decisions || !data.npcs.person[rows.clock[id]])
+  if(id>=size() || front->sim.config.decisions || !data.npcs.person[rows.clock[id]])
     throw std::invalid_argument("encounter needs a human resident on a plain routine");
   if(selected!=Society::NoNpc && selected!=id)
     throw std::logic_error("district already has a selected walker");
@@ -197,13 +277,8 @@ void ResidentDistrict::selectWalker(uint32_t id) {
 
 void ResidentDistrict::transfer(Npc* npc) {
   const auto clock=rows.clock[selected];
-  auto group=membership[clock];
-  --group->second.residents;
-  if(--rows.count[clock]==0) {
-    updateLocation(clock);
-    } else if(rows.first[clock]==selected) {
-    rows.first[clock]=uint32_t(std::find(rows.clock.begin()+selected+1,rows.clock.end(),clock)-rows.clock.begin());
-    }
+  if(rows.count[clock]>1 && rows.first[clock]==selected)
+    nextInClock=uint32_t(std::find(rows.clock.begin()+selected+1,rows.clock.end(),clock)-rows.clock.begin());
   actor=npc;
   transferred=true;
   }
@@ -214,6 +289,7 @@ void ResidentDistrict::tick(World& owner) {
   advance(ms/1000);
   if(selected==Society::NoNpc || transferred || !owner.player())
     return;
+  auto& sim=front->sim;
   const auto i=rows.clock[selected];
   if(!(sim.s.flags[i]&Society::Moving))
     return;
@@ -221,7 +297,7 @@ void ResidentDistrict::tick(World& owner) {
   constexpr float range=6000.f;
   const auto lo=ChunkId::fromPosition(hero.x-range,hero.z-range);
   const auto hi=ChunkId::fromPosition(hero.x+range,hero.z+range);
-  const auto& footprint=membership[i]->second.footprint;
+  const auto& footprint=front->membership[i]->second.footprint;
   bool close=false;
   for(int x=lo.x;x<=hi.x && !close;++x)
     for(int z=lo.z;z<=hi.z && !close;++z)
@@ -330,6 +406,7 @@ ResidentDistrict::Resident ResidentDistrict::resident(const World& owner, uint32
     }
   const auto nowMs=owner.time().toInt();
   advance(nowMs/1000);
+  auto& sim=front->sim;
   const auto& s=sim.s;
   const auto i=rows.clock.at(id);
   const auto from=s.place[i];
@@ -347,7 +424,7 @@ ResidentDistrict::Resident ResidentDistrict::resident(const World& owner, uint32
 void ResidentDistrict::save(Serialize& out, const World& owner) {
   advance(owner.time().toInt()/1000);
   out.setEntry("worlds/",owner.name(),"/resident-district");
-  out.write(uint32_t(3),sim.config.decisions,source,Society::serialize(sim),selected,transferred,owner.npcId(actor));
+  out.write(uint32_t(3),front->sim.config.decisions,source,Society::serialize(front->sim),selected,transferred,owner.npcId(actor));
   }
 
 std::unique_ptr<ResidentDistrict> ResidentDistrict::load(Serialize& in, World& owner) {
