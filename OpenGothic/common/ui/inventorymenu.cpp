@@ -765,8 +765,19 @@ void InventoryMenu::drawInfo(Painter &p) {
       fnt.drawText(p,x+dw-tw-20,y+int(i+2)*fnt.pixelSize(),vint);
     }
 
-  if(const auto* props = r.props()) {
-    const auto extraRows = props->tooltipRows();
+  std::vector<std::pair<std::string, std::string>> extraRows;
+  if(const auto* props = r.props())
+    extraRows = props->tooltipRows();
+  if(player != nullptr) {
+    if(auto* mh = player->world().modHost(); mh != nullptr && mh->hasTooltipHook()) {
+      const Npc* ownerNpc = (trader != nullptr && !pg.is(&player->inventory())) ? trader : player;
+      modkit::RealWorldAdapter adapter(player->world());
+      const auto modRows = mh->evaluateItemTooltip(adapter, ownerNpc->entityId(), r.uid());
+      for(const auto& mr : modRows)
+        extraRows.emplace_back(mr.label, mr.value);
+      }
+    }
+  if(!extraRows.empty()) {
     size_t extraIdx = 0;
     for(size_t i=0; i+1<Item::MAX_UI_ROWS && extraIdx<extraRows.size(); ++i) {
       if(rowUsed[i])

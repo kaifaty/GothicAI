@@ -25,6 +25,7 @@ class ContentRegistry;
 class IdGenerator;
 class ModHost;
 struct ModFact;
+struct PanelSpec;
 struct QuestRuntimeState;
 }
 
@@ -99,6 +100,8 @@ class GameHost {
     virtual bool setModNpcRoutine(GameSession&, Npc&, std::string_view) { return false; }
     virtual void emitModFact(const modkit::ModFact&) {}
     virtual void emitModCatalogChanged() {}
+    virtual void showModPanel(const modkit::PanelSpec&) {}
+    virtual void closeModPanel() {}
 
   protected:
     GameHost() { instance = this; }

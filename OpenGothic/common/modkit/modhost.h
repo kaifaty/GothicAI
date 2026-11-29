@@ -3,6 +3,7 @@
 #include "contentregistry.h"
 #include "entityid.h"
 #include "itemprops.h"
+#include "modcombat.h"
 #include "modstate.h"
 #include "modtransaction.h"
 
@@ -28,6 +29,7 @@ namespace modkit {
 struct ModHostConfig final {
   size_t   memoryLimitBytes       = 8u * 1024u * 1024u; // 8 MiB per mod
   uint32_t cpuBudgetUs            = 2000u;              // 2.0 ms per callback
+  uint32_t syncHookBudgetUs       = 250u;               // <= 0.25 ms for synchronous combat/spell/tooltip hooks
   uint32_t maxEventDepth          = 8u;
   uint32_t quarantineFaultLimit   = 5u;                 // consecutive faults before auto-disable (0 = never)
   };
@@ -68,6 +70,14 @@ class ModHost final {
                            std::string& error);
 
     bool hasMods() const noexcept { return !mods.empty(); }
+    bool hasDamageHook()        const noexcept { return (fastFlags & FlagDamageHook)        != 0; }
+    bool hasSpellCastHook()     const noexcept { return (fastFlags & FlagSpellCastHook)     != 0; }
+    bool hasLootRollHook()      const noexcept { return (fastFlags & FlagLootRollHook)      != 0; }
+    bool hasTooltipHook()       const noexcept { return (fastFlags & FlagTooltipHook)       != 0; }
+    bool hasCombatHitListener() const noexcept { return (fastFlags & FlagCombatHitListener) != 0; }
+    bool hasSpellCastListener() const noexcept { return (fastFlags & FlagSpellCastListener) != 0; }
+    bool hasHook(std::string_view hookName) const;
+    bool hasEventListener(std::string_view eventName) const;
     const ContentRegistry*          registry() const noexcept { return activeRegistry; }
     const std::vector<ModManifest>& manifests() const noexcept { return orderedManifests; }
     std::vector<ModStatus>          statuses() const;
@@ -95,6 +105,18 @@ class ModHost final {
                                      bool important, std::vector<ModDialogChoice>& out);
     bool        execDialog(IWorldAdapter& world, std::string_view dialogId,
                            EntityId player, EntityId npc, std::string_view npcSymbol);
+
+    // Phase 4: synchronous combat/spell/loot/tooltip hooks (<= 0.25 ms read-only) & declarative panels.
+    DamageHookResult           evaluateDamageCalculate(IWorldAdapter& world, const DamageHookInput& in);
+    SpellCastHookResult        evaluateSpellCast(IWorldAdapter& world, const SpellCastHookInput& in);
+    std::vector<LootDropEntry> evaluateLootRoll(IWorldAdapter& world, const LootRollInput& in);
+    std::vector<TooltipRow>    evaluateItemTooltip(IWorldAdapter& world, EntityId actor, ItemUid itemUid);
+
+    void        dispatchCombatHit(IWorldAdapter& world, const DamageHookInput& in,
+                                  int32_t appliedDamage, bool critical, bool killed, bool unconscious);
+    void        dispatchSpellCast(IWorldAdapter& world, const SpellCastHookInput& in, bool cancelled);
+    void        dispatchPanelAction(IWorldAdapter& world, std::string_view panelId, std::string_view actionId);
+    void        dispatchOpenPanel(IWorldAdapter& world, std::string_view panelId, EntityId player);
 
     // Persistence & state_schema migrations (v58 saves).
     ModStateStore&       stateStore() noexcept { return state; }
@@ -152,8 +174,20 @@ class ModHost final {
 
     void closeModLua(ModRuntime& mod);
     void bindSdkGlobals(ModRuntime& mod, lua_State* L);
+    void bindPhase4QueryGlobals(ModRuntime& mod, lua_State* L);
+    void bindPhase4TxMethods(ModRuntime& mod, lua_State* L);
     bool runMigrationIfNeeded(ModRuntime& mod, uint32_t savedSchema, std::string& error);
     void recordFault(ModRuntime& mod, std::string_view err);
+    void rebuildFastFlags();
+
+    enum FastFlag : uint32_t {
+      FlagDamageHook        = 1u << 0,
+      FlagSpellCastHook     = 1u << 1,
+      FlagLootRollHook      = 1u << 2,
+      FlagTooltipHook       = 1u << 3,
+      FlagCombatHitListener = 1u << 4,
+      FlagSpellCastListener = 1u << 5,
+      };
 
     ModHostConfig                             config;
     ContentRegistry*                          activeRegistry = nullptr;
@@ -161,14 +195,16 @@ class ModHost final {
     std::vector<std::unique_ptr<ModRuntime>>  mods;
     ModStateStore                             state;
     Watchdog                                  watchdog;
+    uint32_t                                  fastFlags   = 0;
     uint64_t                                  simTimeMs   = 0;
     uint64_t                                  nextTimerId = 1;
     std::vector<std::string>                  logLines;
 
     // Active call context (main simulation thread only).
-    IWorldAdapter*                            currentWorld = nullptr;
-    ModRuntime*                               currentMod   = nullptr;
-    TxPlan*                                   currentTx    = nullptr;
+    IWorldAdapter*                            currentWorld   = nullptr;
+    ModRuntime*                               currentMod     = nullptr;
+    TxPlan*                                   currentTx      = nullptr;
+    bool                                      inReadOnlyHook = false;
   };
 
 } // namespace modkit

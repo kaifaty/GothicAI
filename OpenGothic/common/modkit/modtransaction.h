@@ -2,6 +2,7 @@
 
 #include "entityid.h"
 #include "itemprops.h"
+#include "modcombat.h"
 #include "modnarrative.h"
 #include "modstate.h"
 
@@ -42,6 +43,8 @@ class IWorldAdapter {
     virtual EntityId    npcBySymbol(std::string_view symbol) const { (void)symbol; return EntityId{}; }
     virtual std::string npcSymbol(EntityId entity) const { (void)entity; return {}; }
     virtual uint64_t    gameTimeMs() const { return 0; }
+    // Phase 4 combat / equipment queries.
+    virtual std::optional<ActiveWeaponInfo> activeWeapon(EntityId entity) const { (void)entity; return std::nullopt; }
 
     // Mutations invoked exclusively during TxPlan::commit after full validation.
     virtual bool     consumeItem(EntityId entity, std::string_view canonicalItemId, uint32_t count,
@@ -62,6 +65,9 @@ class IWorldAdapter {
       }
     virtual void     notifyModFact(const ModFact& fact) { (void)fact; }
     virtual void     notifyCatalogChanged() {}
+    // Phase 4 declarative UI panel mutations.
+    virtual void     showPanel(const PanelSpec& spec) { (void)spec; }
+    virtual void     closePanel() {}
   };
 
 // Atomic transaction plan collected during `world.transaction(function(tx) ... end)`.
@@ -92,6 +98,10 @@ class TxPlan final {
     void addSetRoutine(EntityId entity, std::string routineName);
     void addEmitFact(ModFact fact);
 
+    // Phase 4 declarative UI panel operations.
+    void addShowPanel(PanelSpec spec);
+    void addClosePanel();
+
     bool hasPendingOnceKey(std::string_view key) const;
     const std::string& modId() const noexcept { return ownerMod; }
 
@@ -120,6 +130,8 @@ class TxPlan final {
       ModifyReputation,
       SetRoutine,
       EmitFact,
+      ShowPanel,
+      ClosePanel,
       };
 
     struct Op final {
@@ -136,6 +148,7 @@ class TxPlan final {
       std::optional<float>             minTemperature;
       std::optional<ItemInstanceProps> props;
       std::optional<ModFact>           fact;
+      std::optional<PanelSpec>         panel;
       ItemPropValue                    stateVal;
       std::map<std::string, ItemPropValue> payload;
       };

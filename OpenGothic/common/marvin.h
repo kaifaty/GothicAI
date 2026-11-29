@@ -123,6 +123,7 @@ class Marvin {
       C_ModDisable,
       C_ModEnable,
       C_ModCraft,
+      C_ModPanel,
       C_ToggleMeleeBackstab,
       C_ToggleMeleeDodge,
       C_ToggleMeleeCharge,

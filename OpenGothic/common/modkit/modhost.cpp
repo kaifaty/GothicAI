@@ -1,4 +1,5 @@
 #include "modhost.h"
+#include "modhost_internal.h"
 
 #include "savearchive.h"
 
@@ -19,20 +20,12 @@
 
 namespace modkit {
 
-struct ModHost::ModRuntime final {
-  ModManifest               manifest;
-  std::filesystem::path     rootDir;
-  AllocTracker              alloc;
-  lua_State*                L                = nullptr;
-  bool                      enabled          = true;
-  uint32_t                  faultCount       = 0;
-  uint32_t                  consecutiveFault = 0;
-  std::string               lastError;
-  std::map<std::string, std::vector<int>> eventRefs;
-  std::map<std::string, std::vector<int>> hookRefs;
-  std::vector<TimerEntry>   timers;
-  ModHost*                  host             = nullptr;
-  };
+using detail::popLuaError;
+using detail::pushItemProps;
+using detail::pushPropValue;
+using detail::readLuaItemProps;
+using detail::readLuaPropValue;
+using detail::runtimeFromUpvalue;
 
 namespace {
 
@@ -45,131 +38,6 @@ bool readTextFile(const std::filesystem::path& path, std::string& out, std::stri
   std::ostringstream ss;
   ss << in.rdbuf();
   out = ss.str();
-  return true;
-  }
-
-void pushPropValue(lua_State* L, const ItemPropValue& v) {
-  switch(v.index()) {
-    case 0:
-      lua_pushnumber(L, double(std::get<int64_t>(v)));
-      break;
-    case 1:
-      lua_pushnumber(L, std::get<double>(v));
-      break;
-    case 2:
-      lua_pushboolean(L, std::get<bool>(v) ? 1 : 0);
-      break;
-    case 3: {
-      const auto& s = std::get<std::string>(v);
-      lua_pushlstring(L, s.data(), s.size());
-      break;
-      }
-    }
-  }
-
-bool readLuaPropValue(lua_State* L, int idx, ItemPropValue& out) {
-  const int t = lua_type(L, idx);
-  if(t == LUA_TBOOLEAN) {
-    out = (lua_toboolean(L, idx) != 0);
-    return true;
-    }
-  if(t == LUA_TNUMBER) {
-    const double d = lua_tonumber(L, idx);
-    if(!std::isfinite(d))
-      return false;
-    const double truncated = std::trunc(d);
-    if(truncated == d && d >= -9007199254740992.0 && d <= 9007199254740992.0)
-      out = int64_t(truncated); else
-      out = d;
-    return true;
-    }
-  if(t == LUA_TSTRING) {
-    size_t len = 0;
-    const char* s = lua_tolstring(L, idx, &len);
-    out = std::string(s, len);
-    return true;
-    }
-  return false;
-  }
-
-void pushItemProps(lua_State* L, const ItemInstanceProps& p) {
-  lua_newtable(L);
-  if(p.quality.has_value()) {
-    lua_pushnumber(L, double(*p.quality));
-    lua_setfield(L, -2, "quality");
-    }
-  if(p.durability.has_value()) {
-    lua_pushnumber(L, double(*p.durability));
-    lua_setfield(L, -2, "durability");
-    }
-  if(p.maxDurability.has_value()) {
-    lua_pushnumber(L, double(*p.maxDurability));
-    lua_setfield(L, -2, "max_durability");
-    }
-  if(p.temperature.has_value()) {
-    lua_pushnumber(L, double(*p.temperature));
-    lua_setfield(L, -2, "temperature");
-    }
-  if(p.unique) {
-    lua_pushboolean(L, 1);
-    lua_setfield(L, -2, "unique");
-    }
-  if(!p.custom.empty()) {
-    lua_newtable(L);
-    for(const auto& [k, v] : p.custom) {
-      pushPropValue(L, v);
-      lua_setfield(L, -2, k.c_str());
-      }
-    lua_setfield(L, -2, "custom");
-    }
-  }
-
-bool readLuaItemProps(lua_State* L, int idx, ItemInstanceProps& out) {
-  if(!lua_istable(L, idx))
-    return false;
-  const int absIdx = idx < 0 ? (lua_gettop(L) + idx + 1) : idx;
-
-  lua_getfield(L, absIdx, "quality");
-  if(lua_isnumber(L, -1))
-    out.quality = float(lua_tonumber(L, -1));
-  lua_pop(L, 1);
-
-  lua_getfield(L, absIdx, "durability");
-  if(lua_isnumber(L, -1))
-    out.durability = float(lua_tonumber(L, -1));
-  lua_pop(L, 1);
-
-  lua_getfield(L, absIdx, "max_durability");
-  if(lua_isnumber(L, -1))
-    out.maxDurability = float(lua_tonumber(L, -1));
-  lua_pop(L, 1);
-
-  lua_getfield(L, absIdx, "temperature");
-  if(lua_isnumber(L, -1))
-    out.temperature = float(lua_tonumber(L, -1));
-  lua_pop(L, 1);
-
-  lua_getfield(L, absIdx, "unique");
-  if(lua_isboolean(L, -1))
-    out.unique = (lua_toboolean(L, -1) != 0);
-  lua_pop(L, 1);
-
-  lua_getfield(L, absIdx, "custom");
-  if(lua_istable(L, -1)) {
-    const int customIdx = lua_gettop(L);
-    lua_pushnil(L);
-    while(lua_next(L, customIdx) != 0) {
-      if(lua_type(L, -2) == LUA_TSTRING) {
-        size_t klen = 0;
-        const char* kstr = lua_tolstring(L, -2, &klen);
-        ItemPropValue pv;
-        if(readLuaPropValue(L, -1, pv))
-          out.custom.emplace(std::string(kstr, klen), std::move(pv));
-        }
-      lua_pop(L, 1);
-      }
-    }
-  lua_pop(L, 1);
   return true;
   }
 
@@ -196,18 +64,6 @@ void readPayloadTable(lua_State* L, int idx, std::map<std::string, ItemPropValue
       }
     lua_pop(L, 1);
     }
-  }
-
-ModHost::ModRuntime* runtimeFromUpvalue(lua_State* L) {
-  return static_cast<ModHost::ModRuntime*>(lua_touserdata(L, lua_upvalueindex(1)));
-  }
-
-std::string popLuaError(lua_State* L) {
-  size_t len = 0;
-  const char* msg = lua_tolstring(L, -1, &len);
-  std::string out = msg ? std::string(msg, len) : std::string("unknown Luau error");
-  lua_pop(L, 1);
-  return out;
   }
 
 } // namespace
@@ -327,6 +183,7 @@ void ModHost::recordFault(ModRuntime& mod, std::string_view err) {
     mod.enabled = false;
     logLines.push_back("[quarantine:" + mod.manifest.id + "] disabled after " +
                        std::to_string(mod.consecutiveFault) + " consecutive faults");
+    rebuildFastFlags();
     }
   }
 
@@ -404,6 +261,8 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
 
   pushFn([](lua_State* s) -> int {
     auto* rt = runtimeFromUpvalue(s);
+    if(rt->host->inReadOnlyHook)
+      luaL_error(s, "state.set is forbidden inside a read-only synchronous hook");
     size_t len = 0;
     const char* key = luaL_checklstring(s, 1, &len);
     if(lua_isnil(s, 2)) {
@@ -532,6 +391,7 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
     return 1;
     }, "query.npc_symbol");
   lua_setfield(L, -2, "npc_symbol");
+  bindPhase4QueryGlobals(mod, L);
   lua_setglobal(L, "query");
 
   // log.info / log.warn
@@ -560,6 +420,8 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
   pushFn([](lua_State* s) -> int {
     auto* rt = runtimeFromUpvalue(s);
     auto* host = rt->host;
+    if(host->inReadOnlyHook)
+      luaL_error(s, "world.transaction is forbidden inside a read-only synchronous hook");
     luaL_checktype(s, 1, LUA_TFUNCTION);
     if(host->currentWorld == nullptr || host->activeRegistry == nullptr) {
       lua_pushboolean(s, 0);
@@ -843,6 +705,8 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
       return 1;
       }, "emit_fact");
 
+    host->bindPhase4TxMethods(*rt, s);
+
     // Invoke callback: fn(tx). Propagate errors (and roll back plan) to outer pcall!
     lua_pushvalue(s, 1);
     lua_pushvalue(s, -2);
@@ -1009,6 +873,7 @@ bool ModHost::loadFromDirectory(const std::filesystem::path& modsRoot,
     mods.push_back(std::move(rt));
     }
 
+  rebuildFastFlags();
   return true;
   }
 
@@ -1036,6 +901,7 @@ bool ModHost::setModEnabled(std::string_view modId, bool enabled) {
       m->enabled = enabled;
       if(enabled)
         m->consecutiveFault = 0;
+      rebuildFastFlags();
       return true;
       }
     }
@@ -1113,6 +979,7 @@ bool ModHost::reloadScripts(std::string& report) {
     ++reloaded;
     }
 
+  rebuildFastFlags();
   oss << "Reloaded " << reloaded << " mod(s), " << failed << " failed (ModState preserved)";
   report = oss.str();
   return failed == 0;

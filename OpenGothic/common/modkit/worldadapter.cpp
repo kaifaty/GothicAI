@@ -243,6 +243,26 @@ uint64_t RealWorldAdapter::gameTimeMs() const {
   return wrld.tickCount();
   }
 
+std::optional<ActiveWeaponInfo> RealWorldAdapter::activeWeapon(EntityId entity) const {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr)
+    return std::nullopt;
+  const auto* w = npc->activeWeapon();
+  if(w == nullptr)
+    w = npc->currentMeleeWeapon();
+  if(w == nullptr)
+    return std::nullopt;
+  ActiveWeaponInfo info;
+  info.uid = w->uid();
+  if(w->clsId() <= std::numeric_limits<uint32_t>::max()) {
+    if(const auto* arch = wrld.contentRegistry().findItemByRuntimeId(uint32_t(w->clsId())))
+      info.itemId = arch->id;
+    }
+  if(const auto* p = w->props())
+    info.props = *p;
+  return info;
+  }
+
 void RealWorldAdapter::syncQuest(const QuestRuntimeState& quest, std::string_view newEntry) {
   wrld.syncModQuest(quest, newEntry);
   }
@@ -272,6 +292,14 @@ void RealWorldAdapter::notifyModFact(const ModFact& fact) {
 
 void RealWorldAdapter::notifyCatalogChanged() {
   GameHost::inst().emitModCatalogChanged();
+  }
+
+void RealWorldAdapter::showPanel(const PanelSpec& spec) {
+  GameHost::inst().showModPanel(spec);
+  }
+
+void RealWorldAdapter::closePanel() {
+  GameHost::inst().closeModPanel();
   }
 
 // --- HeadlessWorldAdapter ---
@@ -517,6 +545,48 @@ void HeadlessWorldAdapter::notifyModFact(const ModFact& fact) {
 
 void HeadlessWorldAdapter::notifyCatalogChanged() {
   ++catalogChanges;
+  }
+
+bool HeadlessWorldAdapter::equipWeapon(EntityId entity, ItemUid uid) {
+  auto* a = findActor(entity);
+  if(!a)
+    return false;
+  if(!uid.valid()) {
+    a->equippedWeaponUid = ItemUid{};
+    return true;
+    }
+  for(const auto& st : a->inventory) {
+    if(st.uid == uid) {
+      a->equippedWeaponUid = uid;
+      return true;
+      }
+    }
+  return false;
+  }
+
+std::optional<ActiveWeaponInfo> HeadlessWorldAdapter::activeWeapon(EntityId entity) const {
+  const auto* a = findActor(entity);
+  if(!a || !a->equippedWeaponUid.valid())
+    return std::nullopt;
+  for(const auto& st : a->inventory) {
+    if(st.uid == a->equippedWeaponUid) {
+      ActiveWeaponInfo info;
+      info.itemId = st.canonicalId;
+      info.uid    = st.uid;
+      info.props  = st.props;
+      return info;
+      }
+    }
+  return std::nullopt;
+  }
+
+void HeadlessWorldAdapter::showPanel(const PanelSpec& spec) {
+  currentPanel = spec;
+  }
+
+void HeadlessWorldAdapter::closePanel() {
+  currentPanel.reset();
+  ++panelCloses;
   }
 
 } // namespace modkit

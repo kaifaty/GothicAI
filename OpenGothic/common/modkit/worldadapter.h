@@ -32,6 +32,7 @@ class RealWorldAdapter final : public IWorldAdapter {
     EntityId    npcBySymbol(std::string_view symbol) const override;
     std::string npcSymbol(EntityId entity) const override;
     uint64_t    gameTimeMs() const override;
+    std::optional<ActiveWeaponInfo> activeWeapon(EntityId entity) const override;
 
     bool     consumeItem(EntityId entity, std::string_view canonicalItemId, uint32_t count,
                          std::optional<float> minQuality, std::optional<float> minTemperature) override;
@@ -48,6 +49,8 @@ class RealWorldAdapter final : public IWorldAdapter {
     void     playDialogLines(EntityId player, EntityId npc, const std::vector<DialogLineDef>& lines) override;
     void     notifyModFact(const ModFact& fact) override;
     void     notifyCatalogChanged() override;
+    void     showPanel(const PanelSpec& spec) override;
+    void     closePanel() override;
 
   private:
     World& wrld;
@@ -73,6 +76,7 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
         {"hp", 100}, {"hp_max", 100}, {"mana", 50}, {"mana_max", 50}, {"str", 30}, {"dex", 20}
         };
       std::vector<Stack>          inventory;
+      ItemUid                     equippedWeaponUid{};
       };
 
     explicit HeadlessWorldAdapter(const ContentRegistry& reg);
@@ -80,6 +84,7 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     EntityId addActor(std::string name, bool isHero = false);
     EntityId addStation(std::string scheme);
     void     setGameTimeMs(uint64_t ms) noexcept { currentTimeMs = ms; }
+    bool     equipWeapon(EntityId entity, ItemUid uid);
 
     const Actor* findActor(EntityId id) const;
     Actor*       findActor(EntityId id);
@@ -87,6 +92,8 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     const std::vector<DialogLineDef>& dialogLog() const noexcept { return spokenLines; }
     const std::vector<ModFact>&       emittedFacts() const noexcept { return factLog; }
     uint32_t                          catalogChangeCount() const noexcept { return catalogChanges; }
+    const std::optional<PanelSpec>&   activePanel() const noexcept { return currentPanel; }
+    uint32_t                          panelCloseCount() const noexcept { return panelCloses; }
 
     EntityId heroId() const override { return heroEnt; }
     bool     entityExists(EntityId id) const override;
@@ -102,6 +109,7 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     EntityId    npcBySymbol(std::string_view symbol) const override;
     std::string npcSymbol(EntityId entity) const override;
     uint64_t    gameTimeMs() const override { return currentTimeMs; }
+    std::optional<ActiveWeaponInfo> activeWeapon(EntityId entity) const override;
 
     bool     consumeItem(EntityId entity, std::string_view canonicalItemId, uint32_t count,
                          std::optional<float> minQuality, std::optional<float> minTemperature) override;
@@ -118,6 +126,8 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     void     playDialogLines(EntityId player, EntityId npc, const std::vector<DialogLineDef>& lines) override;
     void     notifyModFact(const ModFact& fact) override;
     void     notifyCatalogChanged() override;
+    void     showPanel(const PanelSpec& spec) override;
+    void     closePanel() override;
 
   private:
     const ContentRegistry&               registry;
@@ -130,6 +140,8 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     std::vector<DialogLineDef>           spokenLines;
     std::vector<ModFact>                 factLog;
     uint32_t                             catalogChanges = 0;
+    std::optional<PanelSpec>             currentPanel;
+    uint32_t                             panelCloses    = 0;
   };
 
 } // namespace modkit
