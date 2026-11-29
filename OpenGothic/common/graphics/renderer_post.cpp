@@ -331,7 +331,7 @@ void Renderer::drawTaau(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
   prep.depthOff  = Taa::upscaleDepthOffset(camHistory.cur.proj);
   prep.depthTol  = taa.valid ? settings.taauDepthTol : 0.f;
   prep.boxDecay  = taa.valid ? Taa::temporalBoxDecay(settings.taauAntiFlicker) : 0.f;
-  prep.boxMotion = settings.taauBoxMotion*float(sceneLinear.w())/float(std::max(temporal.outSize.w, 1));
+  prep.boxMotion = Taa::AntiFlickerStillSpeed*float(sceneLinear.w())/float(std::max(temporal.outSize.w, 1));
   // this frame's colour box, depth and motion; the previous frame's are the other one, as the history
   auto& boxMidNow = temporal.boxMid[taa.cur];
   auto& boxExtNow = temporal.boxExt[taa.cur];

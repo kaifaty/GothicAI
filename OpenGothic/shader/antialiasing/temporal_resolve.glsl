@@ -103,9 +103,10 @@ void main() {
   const hvec3 bMid  = H05*(vMax + vMin);
   const hvec3 bExt  = H05*(vMax - vMin);
 
-  const float speed      = length(mv*sizeF);
-  const float move       = clamp(speed/max(push.moveSpeed, 1e-4), 0.0, 1.0);
-  const float stillClean = (1.0 - move)*(1.0 - kS);
+  const float speed       = length(mv*sizeF);
+  const float move        = clamp(speed/max(push.moveSpeed, 1e-4), 0.0, 1.0);
+  const float stillStrict = 1.0 - clamp(speed/AntiFlickerStillSpeed, 0.0, 1.0);
+  const float stillClean  = stillStrict*(1.0 - kS);
   const hvec3 histY0     = rgb2ycocg(hist);
   const hvec3 clippedY   = clipToBox(bMid, bExt, histY0);
   const float clipAlpha  = mix(1.0, push.staticClip, stillClean);
@@ -204,8 +205,9 @@ void main() {
   if(any(isnan(hist)) || any(isinf(hist)))
     hist = hvec3(cur);
 
-  const float stillClean = still*(1.0 - max(hidden, edge))*(1.0 - kS);
-  const float held       = clamp((histA - WeightInit)/(1.0 - WeightInit), 0.0, 1.0);
+  const float stillStrict = 1.0 - clamp(speed/AntiFlickerStillSpeed, 0.0, 1.0);
+  const float stillClean  = stillStrict*(1.0 - max(hidden, edge))*(1.0 - kS);
+  const float held        = clamp((histA - WeightInit)/(1.0 - WeightInit), 0.0, 1.0);
   const hvec3 bMid       = hvec3(bm.rgb);
   const hvec3 bExt       = hvec3(be.rgb)*hfloat(mix(1.0, push.boxStatic, still*held*(1.0 - max(hidden, edge))));
   const hvec3 histY0     = rgb2ycocg(hist);

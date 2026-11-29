@@ -17,8 +17,9 @@ const float BoxEps = 1e-5;
 const float BoxFar = 1e30;
 #endif
 
-const float WeightInit = 0.05; // the weight of a frame taken as it is: soon replaced by converged samples
-const float MaskSmooth = 8.0;  // the reactive mask from 1/MaskSmooth takes one share and empties history weight
+const float WeightInit            = 0.05; // the weight of a frame taken as it is: soon replaced by converged samples
+const float MaskSmooth            = 8.0;  // the reactive mask from 1/MaskSmooth takes one share and empties history weight
+const float AntiFlickerStillSpeed = 0.08; // output px/frame (Taa::AntiFlickerStillSpeed): strict stillness gate for soft clip
 
 const hfloat H025 = hfloat(0.25);
 const hfloat H05  = hfloat(0.5);

@@ -48,9 +48,10 @@ namespace Taa {
   // history resets.
   constexpr float    AntiFlickerLo          = 0.05f;
   constexpr float    AntiFlickerHi          = 0.22f;
-  constexpr float    AntiFlickerBoxDecay    = 0.85f;
-  constexpr float    AntiFlickerStaticClip  = 0.25f;
-  constexpr float    AntiFlickerStaticDecay = 0.75f;
+  constexpr float    AntiFlickerStillSpeed  = 0.08f; // output px/frame: temporal box & soft clip engage only on truly stationary pixels
+  constexpr float    AntiFlickerBoxDecay    = 0.78f;
+  constexpr float    AntiFlickerStaticClip  = 0.50f;
+  constexpr float    AntiFlickerStaticDecay = 0.50f;
   struct UpscaleShare {
     float share  = 0; // of the new frame
     float weight = 0; // the history's alpha after this frame
