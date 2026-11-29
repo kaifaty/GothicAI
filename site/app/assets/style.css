@@ -172,6 +172,10 @@ main > section { padding: var(--section) max(var(--gutter), calc((100% - var(--w
   display: block; width: 100%; height: auto; aspect-ratio: 9 / 16; object-fit: cover;
   border-radius: 16px; background: var(--night-1); border: 0;
 }
+.short.wide { max-width: 50rem; }
+.short.wide .glow { opacity: 0.35; }
+.short.wide video, .short.wide > img:not(.glow), .short.wide .yt img, .short.wide iframe { aspect-ratio: 16 / 9; }
+.post-wide { margin-bottom: 3rem; max-width: 50rem; }
 .short video, .short > img:not(.glow), .short .yt, .short iframe { box-shadow: 0 0 0 1px var(--line-2), 0 24px 64px -24px rgba(8, 6, 4, 0.9); border-radius: 16px; }
 .short .yt { display: block; position: relative; width: 100%; padding: 0; border: 0; background: none; cursor: pointer; }
 .short .play {

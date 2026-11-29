@@ -42,9 +42,9 @@ function pageData(site: Site, base: string, sizes: Sizes) {
       versions: Object.fromEntries(
         Object.entries(post.versions).map(([lang, v]) => [
           lang,
-          { title: v.title, summary: v.summary, cover: v.cover, youtube: v.youtube, html: mediaLinks(md(v.body, sizes[post.slug]), base, post.slug) },
+          { title: v.title, summary: v.summary, cover: v.cover, youtube: v.youtube, wide: v.wide, html: mediaLinks(md(v.body, sizes[post.slug]), base, post.slug) },
         ]),
-      ) as Partial<Record<Lang, { title: string; summary: string; cover: string; youtube: string; html: string }>>,
+      ) as Partial<Record<Lang, { title: string; summary: string; cover: string; youtube: string; wide: boolean; html: string }>>,
     })),
     pages: site.pages.map((page) => ({
       slug: page.slug,

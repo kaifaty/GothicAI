@@ -102,6 +102,15 @@ describe("the generated site", () => {
     expect(short).not.toMatch(/youtube|<video|<iframe/); // the iframe comes from the script on click
   });
 
+  test("a wide YouTube post renders a 16:9 click-to-play frame above the text", () => {
+    const html = read("ru/posts/without-daedalus/index.html");
+    const wide = html.match(/<div class="short wide">.*?<\/button><\/div>/s)?.[0] ?? "";
+    expect(wide).toContain('data-id="Eq3Qk0slZvY"');
+    expect(wide).not.toMatch(/youtube|<video|<iframe/);
+    expect(read("ru/posts/index.html")).toContain('<span class="badge">Видео</span>');
+    expect(read("posts/index.html")).toContain('<span class="badge">Video</span>');
+  });
+
   test("the privacy page is linked from every page", () => {
     for (const prefix of ["", "ru/"]) expect(existsSync(join(out, prefix, "privacy/index.html"))).toBe(true);
     expect(read("index.html")).toContain('href="/GothicAI/privacy/">Privacy</a>');
