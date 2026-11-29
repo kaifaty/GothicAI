@@ -7,9 +7,12 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 #include "game/gamescript.h"
 #include "game/inventory.h"
+#include "modkit/contentregistry.h"
+#include "modkit/itemprops.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "physics/dynamicworld.h"
@@ -1155,6 +1158,35 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
   if(auto wp = world.findWayPoint(pos))
     j.str("nearest_waypoint",wp->name); else
     j.null("nearest_waypoint");
+  auto writeModMeta = [&](const Item& item) {
+    const auto* arch = (item.clsId() <= std::numeric_limits<uint32_t>::max())
+                       ? world.contentRegistry().findItemByRuntimeId(uint32_t(item.clsId()))
+                       : nullptr;
+    const bool isModItem = item.clsId() >= modkit::ContentRegistry::ModItemIdBase;
+    const auto* p = item.props();
+    if(!isModItem && p == nullptr)
+      return;
+    if(arch != nullptr)
+      j.str("canonical_id", arch->id);
+    if(item.uid().valid())
+      j.integer("uid", int64_t(item.uid().raw));
+    if(p != nullptr && !p->empty()) {
+      j.object("props");
+      if(p->quality.has_value())       j.num("quality", double(*p->quality));
+      if(p->durability.has_value())    j.num("durability", double(*p->durability));
+      if(p->maxDurability.has_value()) j.num("max_durability", double(*p->maxDurability));
+      if(p->temperature.has_value())   j.num("temperature", double(*p->temperature));
+      if(p->unique)                    j.boolean("unique", true);
+      j.end();
+      }
+    if(arch != nullptr && !arch->aiTags.empty()) {
+      j.array("ai_tags");
+      for(const auto& tag : arch->aiTags)
+        j.item(tag);
+      j.endArray();
+      }
+    };
+
   j.array("inventory");
   size_t n = 0;
   for(auto it = npc.inventory().iterator(Inventory::T_Inventory); it.isValid() && n<InventoryLimit; ++it, ++n) {
@@ -1165,6 +1197,7 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
        .boolean("equipped",it.isEquipped());
     if(it->isMission())
       j.boolean("mission",true);  // v39: a mission item (ITEM_MISSION) never changes hands between npc's
+    writeModMeta(*it);
     j.end();
     }
   j.endArray();
@@ -1193,6 +1226,31 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
     equipment("armor", inv.currentArmor());
     equipment("melee", inv.currentMeleeWeapon());
     equipment("ranged",inv.currentRangedWeapon());
+    // v66: mod items & custom-property items carried by the hero so AI-NPCs know about crafted gear
+    bool hasModItems = false;
+    for(auto it = inv.iterator(Inventory::T_Inventory); it.isValid(); ++it) {
+      if(it->clsId() >= modkit::ContentRegistry::ModItemIdBase || it->props() != nullptr) {
+        hasModItems = true;
+        break;
+        }
+      }
+    if(hasModItems) {
+      j.array("mod_items");
+      size_t mn = 0;
+      for(auto it = inv.iterator(Inventory::T_Inventory); it.isValid() && mn<24; ++it) {
+        if(it->clsId() < modkit::ContentRegistry::ModItemIdBase && it->props() == nullptr)
+          continue;
+        ++mn;
+        j.object()
+           .str("item",itemSymbol(world,it->clsId()))
+           .str("name",TextCodec::toUtf8(it->displayName()))
+           .integer("count",int64_t(it.count()))
+           .boolean("equipped",it.isEquipped());
+        writeModMeta(*it);
+        j.end();
+        }
+      j.endArray();
+      }
     j.end();
     }
 

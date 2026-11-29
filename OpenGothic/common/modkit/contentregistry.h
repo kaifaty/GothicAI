@@ -1,6 +1,7 @@
 #pragma once
 
 #include "itemprops.h"
+#include "modnarrative.h"
 #include "world/records/itemrecord.h"
 
 #include <cstdint>
@@ -84,12 +85,17 @@ class ContentRegistry final {
 
     // Registers a stock Gothic II item with its fixed catalog numeric ID (namespace "gothic:<lower>").
     bool registerStockItem(std::string canonicalId, uint32_t fixedId, ItemRecord record, std::string& error);
+    // Registers baseline stock Gothic II factions (`gothic:*`) as the start of `base_gothic` migration.
+    void registerStockBase();
 
-    // Data Stage Pass 1: register new mod-owned item/recipe in the mod's own namespace.
+    // Data Stage Pass 1: register new mod-owned item/recipe/quest/dialog/faction in the mod's own namespace.
     bool registerItem(ItemArchetype def, std::string& error);
     bool registerRecipe(RecipeDef def, std::string& error);
+    bool registerQuest(QuestDef def, std::string& error);
+    bool registerDialog(DialogDef def, std::string& error);
+    bool registerFaction(FactionDef def, std::string& error);
 
-    // Data Stage Pass 1 JSON loader (`data/*.json`: {"items": [...], "recipes": [...]}).
+    // Data Stage Pass 1 JSON loader (`data/*.json`: {"items", "recipes", "quests", "dialogs", "factions"}).
     bool loadDataJson(const std::string& modId, std::string_view jsonText, std::string& error);
 
     // Data Stage Pass 2 JSON patches (`patches/*.json`: {"patches": [...]}).
@@ -109,8 +115,22 @@ class ContentRegistry final {
     const RecipeDef* findRecipe(std::string_view canonicalId) const;
     std::vector<const RecipeDef*> recipesForStation(std::string_view stationScheme) const;
 
-    size_t itemCount()   const noexcept { return itemsById.size(); }
-    size_t recipeCount() const noexcept { return recipesById.size(); }
+    const QuestDef*   findQuest(std::string_view canonicalId) const;
+    const DialogDef*  findDialog(std::string_view canonicalId) const;
+    const FactionDef* findFaction(std::string_view canonicalId) const;
+    std::vector<const DialogDef*> dialogsForNpc(std::string_view npcSymbol) const;
+
+    const std::map<std::string, ItemArchetype, std::less<>>& items()    const noexcept { return itemsById; }
+    const std::map<std::string, RecipeDef,     std::less<>>& recipes()  const noexcept { return recipesById; }
+    const std::map<std::string, QuestDef,      std::less<>>& quests()   const noexcept { return questsById; }
+    const std::map<std::string, DialogDef,     std::less<>>& dialogs()  const noexcept { return dialogsById; }
+    const std::map<std::string, FactionDef,    std::less<>>& factions() const noexcept { return factionsById; }
+
+    size_t itemCount()    const noexcept { return itemsById.size(); }
+    size_t recipeCount()  const noexcept { return recipesById.size(); }
+    size_t questCount()   const noexcept { return questsById.size(); }
+    size_t dialogCount()  const noexcept { return dialogsById.size(); }
+    size_t factionCount() const noexcept { return factionsById.size(); }
 
     // Serializes active mod manifests and the canonical string->runtimeId map (`mods/manifest.json`).
     std::string serializeManifestJson(const std::vector<ModManifest>& activeMods) const;
@@ -130,6 +150,9 @@ class ContentRegistry final {
     std::map<std::string, ItemArchetype, std::less<>> itemsById;
     std::unordered_map<uint32_t, std::string>         itemIdByRuntime;
     std::map<std::string, RecipeDef, std::less<>>     recipesById;
+    std::map<std::string, QuestDef, std::less<>>      questsById;
+    std::map<std::string, DialogDef, std::less<>>     dialogsById;
+    std::map<std::string, FactionDef, std::less<>>    factionsById;
     // Tracks last modifier per (targetId, field) to emit deterministic multi-mod conflict warnings.
     std::map<std::pair<std::string, std::string>, std::string> patchProvenance;
   };

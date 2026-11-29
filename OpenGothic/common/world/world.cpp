@@ -1219,6 +1219,14 @@ const modkit::ModHost* World::modHost() const {
   return GameHost::inst().sessionModHost(game);
   }
 
+void World::syncModQuest(const modkit::QuestRuntimeState& quest, std::string_view newEntry) {
+  GameHost::inst().syncModQuest(game, quest, newEntry);
+  }
+
+bool World::setModNpcRoutine(Npc& npc, std::string_view routineName) {
+  return GameHost::inst().setModNpcRoutine(game, npc, routineName);
+  }
+
 void World::runEffect(Effect&& e) {
   wobj.runEffect(std::move(e));
   }

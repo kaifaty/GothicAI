@@ -1,4 +1,4 @@
-# Протокол игра ↔ ИИ-сервер (v65)
+# Протокол игра ↔ ИИ-сервер (v66)
 
 ## Версии
 
@@ -15,7 +15,7 @@
 
 Брони:
 
-- `v66` — занято: `modkit-phase3`
+Нет.
 
 ### Что добавила каждая версия
 
@@ -86,6 +86,7 @@
 | v63 | лицо по звуку: `say_face` — дорожка весов 52 форм ARKit к реплике, посчитанная Audio2Face по её звуку | [Лицо по звуку](#лицо-по-звуку-v63) |
 | v64 | `ptt_audio`: живой PCM игрока в немую дорожку речи героя | [Живой голос игрока](#живой-голос-игрока-v64) |
 | v65 | `routine.event_activities` и проверка `start_activity.catalog_only` по загруженному каталогу | [Планировщик NPC](#планировщик-npc-v5) |
+| v66 | проекция модкита: `mod_catalog`, `mod_fact`, поля мод-предметов в `snapshot` (`player.mod_items`, `inventory[].canonical_id/uid/props/ai_tags`) | [Модкит](#модкит-v66) |
 
 `ProtocolVersion` в мосту отставал от серверного номера на v22 и с v27 снова равен ему.
 
@@ -1442,3 +1443,11 @@ TTS-сервис запрашивает Inworld `timestampType: "WORD"`, `timest
 `npc_event enter_room` продолжает приходить как контекст. При включённых
 преступлениях планировщик не решает реакцию на него моделью. `--no-crimes`
 не включает удержание дел и комнат; их восприятия снова принадлежат ванили.
+
+## Модкит (v66)
+
+Проекция активных модов из `ModHost`/`ContentRegistry` на ИИ-сервер (`ai_bridge/modbridge.*` → `server/src/gothic_ai/modkit.py`, выключатель сервера `--no-mods`). При `GOTHIC_AI=0` квесты, диалоги, репутация и крафт модов продолжают работать в движке автономно.
+
+- `mod_catalog` (игра → сервер при `world_loaded`, подключении и `mod reload` / смене квеста или репутации): `mods[{id, version}]`, `items[{id, name, description, value, damage_total, ai_tags}]`, `recipes[{id, title, station_scheme, outputs}]`, `quests[{id, title, status, summary, entries}]`, `factions[{id, name, reputation}]`, `facts[{fact_id, mod, scope, subject, text, tags, t}]`.
+- `mod_fact` (игра → сервер при `tx:emit_fact`): `fact_id`, `mod`, `scope` (`"global"|"npc"|"faction"`), `subject`, `text`, `tags`, `t`. Сервер ветвит факты/квесты/репутацию по сохранениям (`session` / `saved`).
+- Поля в `snapshot`: опциональные `canonical_id`, `uid`, `props` (`quality`, `durability`, `max_durability`, `temperature`, `unique`) и `ai_tags` на предметах инвентаря, а также `player.mod_items` — мод-предметы и предметы с динамическими свойствами у героя.

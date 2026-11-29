@@ -109,11 +109,19 @@ void testVerticalSliceHeadless() {
   std::string err;
   require(host.loadFromDirectory(examplesDir, reg, warnings, err),
           "loadFromDirectory(mods/examples) must succeed");
-  require(host.manifests().size() == 3, "must load exactly 3 example mods");
-  require(host.manifests()[0].id == "ember_smithing" &&
-          host.manifests()[1].id == "guild_renown" &&
-          host.manifests()[2].id == "faulty_listener",
-          "deterministic load_after order must be ember_smithing -> guild_renown -> faulty_listener");
+  require(host.manifests().size() >= 3, "must load at least 3 example mods");
+  auto indexOfMod = [&](std::string_view id) -> size_t {
+    for(size_t i = 0; i < host.manifests().size(); ++i)
+      if(host.manifests()[i].id == id)
+        return i;
+    return size_t(-1);
+    };
+  const size_t iEmber  = indexOfMod("ember_smithing");
+  const size_t iRenown = indexOfMod("guild_renown");
+  const size_t iFaulty = indexOfMod("faulty_listener");
+  require(iEmber != size_t(-1) && iRenown != size_t(-1) && iFaulty != size_t(-1) &&
+          iEmber < iRenown && iRenown < iFaulty,
+          "deterministic load_after order must preserve ember_smithing -> guild_renown -> faulty_listener");
 
   const auto* bladeArch = reg.findItem("ember_smithing:ember_blade");
   require(bladeArch != nullptr && bladeArch->record.value == 500,
@@ -387,7 +395,7 @@ void testLiveWorldPhase2(const std::filesystem::path& caseDir) {
   auto* hero  = world != nullptr ? world->player() : nullptr;
   auto* mh    = world != nullptr ? world->modHost() : nullptr;
   require(world != nullptr && hero != nullptr && mh != nullptr, "NEWWORLD.ZEN must load with hero and ModHost");
-  require(mh->manifests().size() == 3, "live GameSession must load 3 example mods from --mods");
+  require(mh->manifests().size() >= 3, "live GameSession must load example mods from --mods");
 
   // Verify BSANVIL recipes registered & patched base_value == 500
   const auto anvilRecipes = world->contentRegistry().recipesForStation("BSANVIL");

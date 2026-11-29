@@ -9,6 +9,7 @@
 #include "world/world.h"
 
 #include <algorithm>
+#include <cctype>
 #include <limits>
 
 namespace modkit {
@@ -218,6 +219,61 @@ void RealWorldAdapter::showToast(std::string_view message) {
   GameHost::inst().emitPrint(message);
   }
 
+EntityId RealWorldAdapter::npcBySymbol(std::string_view symbol) const {
+  if(symbol.empty())
+    return EntityId{};
+  if(symbol == "PLAYER" || symbol == "PC_HERO")
+    return heroId();
+  const size_t idx = wrld.rules().findSymbolIndex(symbol);
+  if(idx == size_t(-1))
+    return EntityId{};
+  if(const auto* npc = wrld.findNpcByInstance(idx))
+    return npc->entityId();
+  return EntityId{};
+  }
+
+std::string RealWorldAdapter::npcSymbol(EntityId entity) const {
+  const auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr)
+    return {};
+  return std::string(wrld.npcSymbolName(npc));
+  }
+
+uint64_t RealWorldAdapter::gameTimeMs() const {
+  return wrld.tickCount();
+  }
+
+void RealWorldAdapter::syncQuest(const QuestRuntimeState& quest, std::string_view newEntry) {
+  wrld.syncModQuest(quest, newEntry);
+  }
+
+bool RealWorldAdapter::setRoutine(EntityId entity, std::string_view routineName) {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr || routineName.empty())
+    return false;
+  return wrld.setModNpcRoutine(*npc, routineName);
+  }
+
+void RealWorldAdapter::playDialogLines(EntityId /*player*/, EntityId npc, const std::vector<DialogLineDef>& lines) {
+  std::string speakerName = "NPC";
+  if(const auto* n = wrld.findNpcByEntityId(npc))
+    speakerName = std::string(n->displayName());
+  for(const auto& line : lines) {
+    if(line.text.empty())
+      continue;
+    const std::string prefix = line.hero ? "Hero: " : (speakerName + ": ");
+    GameHost::inst().emitPrint(prefix + line.text);
+    }
+  }
+
+void RealWorldAdapter::notifyModFact(const ModFact& fact) {
+  GameHost::inst().emitModFact(fact);
+  }
+
+void RealWorldAdapter::notifyCatalogChanged() {
+  GameHost::inst().emitModCatalogChanged();
+  }
+
 // --- HeadlessWorldAdapter ---
 
 HeadlessWorldAdapter::HeadlessWorldAdapter(const ContentRegistry& reg) : registry(reg) {}
@@ -412,6 +468,55 @@ bool HeadlessWorldAdapter::modifyAttr(EntityId entity, std::string_view attrName
 
 void HeadlessWorldAdapter::showToast(std::string_view message) {
   toastLog.emplace_back(message);
+  }
+
+EntityId HeadlessWorldAdapter::npcBySymbol(std::string_view symbol) const {
+  if(symbol.empty())
+    return EntityId{};
+  auto eqIgnoreCase = [](std::string_view a, std::string_view b) {
+    if(a.size() != b.size())
+      return false;
+    for(size_t i = 0; i < a.size(); ++i)
+      if(std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
+        return false;
+    return true;
+    };
+  if(eqIgnoreCase(symbol, "PLAYER") || eqIgnoreCase(symbol, "PC_HERO"))
+    return heroEnt;
+  for(const auto& [raw, actor] : actors) {
+    if(eqIgnoreCase(actor.name, symbol))
+      return actor.id;
+    }
+  return EntityId{};
+  }
+
+std::string HeadlessWorldAdapter::npcSymbol(EntityId entity) const {
+  if(const auto* a = findActor(entity))
+    return a->name;
+  return {};
+  }
+
+void HeadlessWorldAdapter::syncQuest(const QuestRuntimeState& /*quest*/, std::string_view /*newEntry*/) {}
+
+bool HeadlessWorldAdapter::setRoutine(EntityId entity, std::string_view routineName) {
+  auto* a = findActor(entity);
+  if(!a || routineName.empty())
+    return false;
+  a->routine = std::string(routineName);
+  return true;
+  }
+
+void HeadlessWorldAdapter::playDialogLines(EntityId /*player*/, EntityId /*npc*/, const std::vector<DialogLineDef>& lines) {
+  for(const auto& l : lines)
+    spokenLines.push_back(l);
+  }
+
+void HeadlessWorldAdapter::notifyModFact(const ModFact& fact) {
+  factLog.push_back(fact);
+  }
+
+void HeadlessWorldAdapter::notifyCatalogChanged() {
+  ++catalogChanges;
   }
 
 } // namespace modkit

@@ -164,7 +164,7 @@ def test_v64_player_audio_is_a_silent_pcm_stream_with_delivery_timing():
 
 
 def test_v65_routine_distinguishes_unavailable_catalog_from_legacy_bridge():
-    assert PROTOCOL_VERSION == 65
+    assert PROTOCOL_VERSION >= 65
     payload = {"type": "routine", "npc": "X"}
     legacy = parse_game_message(_json(payload))
     assert isinstance(legacy, RoutineInfo) and legacy.event_activities is None

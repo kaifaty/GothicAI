@@ -1,0 +1,57 @@
+-- Forge Trial: Phase 3 quest campaign mod (0 C++ edits).
+-- Demonstrates native mod dialogs (works at GOTHIC_AI=0), QuestLog sync,
+-- faction reputation, cross-mod event listeners, and AI-NPC fact projection.
+
+hooks.register("dialog.can_show", function(ctx)
+  if ctx.dialog_id == "forge_trial:harad_turnin" then
+    return query.item_count(ctx.player, "ember_smithing:ember_blade") > 0
+  end
+  return true
+end)
+
+events.on("modkit:dialog_chosen", function(payload)
+  local hero = query.hero_id()
+  if payload.dialog_id == "forge_trial:harad_offer" then
+    world.transaction(function(tx)
+      tx:quest_start("forge_trial:trial_of_embers")
+      tx:emit_fact(
+        "forge_trial:accepted",
+        "Harad challenged the hero to forge an Ember Blade at Khorinis smithy.",
+        { scope = "npc", subject = "VLK_412_HARAD", tags = { "quest", "smithing" } }
+      )
+      tx:toast("New Quest: Trial of Embers")
+    end)
+  elseif payload.dialog_id == "forge_trial:harad_turnin" then
+    world.transaction(function(tx)
+      tx:once("forge_trial_reward", function()
+        tx:quest_entry("forge_trial:trial_of_embers", "Harad praised my Ember Blade and welcomed me among the smiths.")
+        tx:quest_status("forge_trial:trial_of_embers", "success")
+        tx:add_xp(hero, 350)
+        tx:modify_gold(hero, 150)
+        tx:modify_reputation("gothic:blacksmiths", 25)
+        tx:modify_reputation("gothic:citizens", 10)
+        tx:emit_fact(
+          "forge_trial:completed",
+          "The hero passed Harad's Trial of Embers by forging an Ember Blade and earned the respect of the Smiths Guild.",
+          { scope = "global", subject = "VLK_412_HARAD", tags = { "quest", "smithing", "ember_blade" } }
+        )
+        tx:toast("Quest Completed: Trial of Embers (+350 XP)")
+      end)
+    end)
+  end
+end)
+
+events.on("ember_smithing:blade_forged", function(_payload)
+  if query.quest_status("forge_trial:trial_of_embers") == "running" then
+    world.transaction(function(tx)
+      tx:once("forge_trial_forged_entry", function()
+        tx:quest_entry("forge_trial:trial_of_embers", "I forged the Ember Blade. I should show it to Harad.")
+        tx:emit_fact(
+          "forge_trial:blade_ready",
+          "The hero forged a glowing Ember Blade at Harad's anvil.",
+          { scope = "npc", subject = "VLK_412_HARAD", tags = { "ember_blade", "smithing" } }
+        )
+      end)
+    end)
+  end
+end)

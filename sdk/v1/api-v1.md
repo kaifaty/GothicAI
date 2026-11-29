@@ -7,7 +7,7 @@ Auto-generated from `OpenGothic/common/modkit/sdkschema.h`.
 ```text
 <mod_id>/
   mod.json                # manifest: id, version, sdk_api, state_schema, dependencies, load_after, conflicts, data, patches
-  data/*.json             # Data Stage Pass 1: items & recipes (owned namespace only)
+  data/*.json             # Data Stage Pass 1: items, recipes, quests, dialogs, factions (owned namespace only)
   patches/*.json          # Data Stage Pass 2: merge/add_ingredient/remove_ingredient patches
   scripts/main.luau       # Runtime hooks, event listeners, timers (sandboxed Luau)
   scripts/migrations.luau # Optional: migrate(from_schema, to_schema, state) -> state
@@ -35,22 +35,29 @@ Executes an atomic world mutation plan (`TxContext`). All checks run before comm
 - `tx:once(key, fn) -> boolean` — idempotent guard persisted in `mods/once.json`; runs `fn()` at most once per save
 - `tx:emit_event(event_name, payload)` — buffered until commit; delivered to all subscribed mods in load order
 - `tx:toast(message)` — buffered UI notification shown on commit
+- `tx:quest_start(quest_id [, title [, section]]) -> boolean` — starts a mod quest in `ModState` and the native `QuestLog` (`"mission"` or `"note"`)
+- `tx:quest_entry(quest_id, entry) -> boolean` — appends a journal entry to a started mod quest
+- `tx:quest_status(quest_id, status) -> boolean` — updates quest status (`"running"`, `"success"`, `"failed"`, `"obsolete"`)
+- `tx:modify_reputation(faction_id, delta) -> boolean` — adjusts persistent faction reputation (e.g. `gothic:blacksmiths`, `gothic:citizens`)
+- `tx:set_routine(entity, routine_name) -> boolean` — switches an NPC's active routine via `GameScript::exchangeNpcRoutine`
+- `tx:emit_fact(fact_id, text [, { scope, subject, tags }]) -> boolean` — records a persistent fact (`mods/facts.json`) and projects it to AI-NPCs (`mod_fact`) when `ai_bridge` is connected (safe no-op when `GOTHIC_AI=0`)
 
 ### `events.on(event_name, handler)`
-Subscribes to engine events (`modkit:item_crafted`) or custom mod events (`<mod_id>:<event>`).
+Subscribes to engine events (`modkit:item_crafted`, `modkit:dialog_chosen`, `modkit:quest_changed`, `modkit:reputation_changed`, `modkit:fact_recorded`) or custom mod events (`<mod_id>:<event>`).
 
 ### `hooks.register(hook_name, fn)`
 - `"trade.quote"`: `fn(ctx: TradeQuoteCtx) -> number?` — returns an adjusted price or `nil` to keep `ctx.current_price`.
 - `"item.use"`: `fn(ctx: ItemUseCtx) -> boolean?` — return `true` if handled (suppresses default stock use).
 - `"recipe.can_craft"`: `fn(ctx: CraftHookCtx) -> (boolean, string?)` — return `false, reason` to block crafting.
 - `"recipe.compute_props"`: `fn(ctx: CraftHookCtx) -> ItemInstanceProps?` — returns per-instance properties for crafted output.
+- `"dialog.can_show"`: `fn(ctx: DialogHookCtx) -> boolean?` — return `false` to hide a mod dialog choice on an NPC.
 - `"loot.roll"`: `fn(ctx) -> { { item: string, count: number, props: ItemInstanceProps? } }?`.
 
 ### `state.get(key)` / `state.set(key, value)`
 Reads/writes persistent scalar mod state saved under `mods/state/<mod_id>.json` in v58 saves.
 
 ### `query.*`
-Read-only queries: `query.hero_id()`, `query.item_count(entity, item_id)`, `query.gold(entity)`, `query.attr(entity, attr_name)`, `query.item_props(entity, item_uid)`.
+Read-only queries: `query.hero_id()`, `query.item_count(entity, item_id)`, `query.gold(entity)`, `query.attr(entity, attr_name)`, `query.item_props(entity, item_uid)`, `query.quest_status(quest_id)`, `query.reputation(faction_id)`, `query.has_fact(fact_id)`, `query.npc_by_symbol(symbol)`, `query.npc_symbol(entity)`.
 
 ### `timers.after(delay_ms, fn)`
 Schedules a one-shot callback after `delay_ms` of game time.

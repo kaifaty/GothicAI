@@ -479,6 +479,59 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
     return 1;
     }, "query.item_props");
   lua_setfield(L, -2, "item_props");
+
+  pushFn([](lua_State* s) -> int {
+    auto* rt = runtimeFromUpvalue(s);
+    size_t len = 0;
+    const char* qid = luaL_checklstring(s, 1, &len);
+    const auto st = questStatusName(rt->host->state.questStatus(std::string_view(qid, len)));
+    lua_pushlstring(s, st.data(), st.size());
+    return 1;
+    }, "query.quest_status");
+  lua_setfield(L, -2, "quest_status");
+
+  pushFn([](lua_State* s) -> int {
+    auto* rt = runtimeFromUpvalue(s);
+    size_t len = 0;
+    const char* fid = luaL_checklstring(s, 1, &len);
+    lua_pushnumber(s, double(rt->host->state.reputation(std::string_view(fid, len))));
+    return 1;
+    }, "query.reputation");
+  lua_setfield(L, -2, "reputation");
+
+  pushFn([](lua_State* s) -> int {
+    auto* rt = runtimeFromUpvalue(s);
+    size_t len = 0;
+    const char* fid = luaL_checklstring(s, 1, &len);
+    lua_pushboolean(s, rt->host->state.hasFact(std::string_view(fid, len)) ? 1 : 0);
+    return 1;
+    }, "query.has_fact");
+  lua_setfield(L, -2, "has_fact");
+
+  pushFn([](lua_State* s) -> int {
+    auto* rt = runtimeFromUpvalue(s);
+    const auto* w = rt->host->currentWorld;
+    size_t len = 0;
+    const char* sym = luaL_checklstring(s, 1, &len);
+    const EntityId id = w ? w->npcBySymbol(std::string_view(sym, len)) : EntityId{};
+    if(!id.valid()) {
+      lua_pushnil(s);
+      return 1;
+      }
+    lua_pushnumber(s, double(id.raw));
+    return 1;
+    }, "query.npc_by_symbol");
+  lua_setfield(L, -2, "npc_by_symbol");
+
+  pushFn([](lua_State* s) -> int {
+    auto* rt = runtimeFromUpvalue(s);
+    const auto* w = rt->host->currentWorld;
+    const EntityId ent{uint64_t(luaL_checknumber(s, 1))};
+    const std::string sym = w ? w->npcSymbol(ent) : std::string{};
+    lua_pushlstring(s, sym.data(), sym.size());
+    return 1;
+    }, "query.npc_symbol");
+  lua_setfield(L, -2, "npc_symbol");
   lua_setglobal(L, "query");
 
   // log.info / log.warn
@@ -669,6 +722,127 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
       return 0;
       }, "toast");
 
+    bindTx([](lua_State* ls) -> int {
+      auto* m = runtimeFromUpvalue(ls);
+      auto* tx = m->host->currentTx;
+      if(!tx) luaL_error(ls, "transaction expired");
+      size_t qlen = 0;
+      const char* qid = luaL_checklstring(ls, 2, &qlen);
+      std::string title;
+      if(lua_isstring(ls, 3)) {
+        size_t tlen = 0;
+        const char* ts = lua_tolstring(ls, 3, &tlen);
+        title.assign(ts, tlen);
+        }
+      QuestSection sec = QuestSection::Mission;
+      if(lua_isstring(ls, 4)) {
+        size_t slen = 0;
+        const char* ss = lua_tolstring(ls, 4, &slen);
+        if(std::string_view(ss, slen) == "note")
+          sec = QuestSection::Note;
+        }
+      tx->addQuestStart(std::string(qid, qlen), std::move(title), sec);
+      lua_pushboolean(ls, 1);
+      return 1;
+      }, "quest_start");
+
+    bindTx([](lua_State* ls) -> int {
+      auto* m = runtimeFromUpvalue(ls);
+      auto* tx = m->host->currentTx;
+      if(!tx) luaL_error(ls, "transaction expired");
+      size_t qlen = 0, elen = 0;
+      const char* qid   = luaL_checklstring(ls, 2, &qlen);
+      const char* entry = luaL_checklstring(ls, 3, &elen);
+      tx->addQuestEntry(std::string(qid, qlen), std::string(entry, elen));
+      lua_pushboolean(ls, 1);
+      return 1;
+      }, "quest_entry");
+
+    bindTx([](lua_State* ls) -> int {
+      auto* m = runtimeFromUpvalue(ls);
+      auto* tx = m->host->currentTx;
+      if(!tx) luaL_error(ls, "transaction expired");
+      size_t qlen = 0, slen = 0;
+      const char* qid = luaL_checklstring(ls, 2, &qlen);
+      const char* st  = luaL_checklstring(ls, 3, &slen);
+      const auto parsed = parseQuestStatus(std::string_view(st, slen));
+      if(!parsed.has_value() || *parsed == QuestStatus::None)
+        luaL_error(ls, "quest_status: expected running|success|failed|obsolete");
+      tx->addQuestStatus(std::string(qid, qlen), *parsed);
+      lua_pushboolean(ls, 1);
+      return 1;
+      }, "quest_status");
+
+    bindTx([](lua_State* ls) -> int {
+      auto* m = runtimeFromUpvalue(ls);
+      auto* tx = m->host->currentTx;
+      if(!tx) luaL_error(ls, "transaction expired");
+      size_t flen = 0;
+      const char* fid = luaL_checklstring(ls, 2, &flen);
+      const int32_t delta = int32_t(luaL_checknumber(ls, 3));
+      tx->addModifyReputation(std::string(fid, flen), delta);
+      lua_pushboolean(ls, 1);
+      return 1;
+      }, "modify_reputation");
+
+    bindTx([](lua_State* ls) -> int {
+      auto* m = runtimeFromUpvalue(ls);
+      auto* tx = m->host->currentTx;
+      if(!tx) luaL_error(ls, "transaction expired");
+      const EntityId ent{uint64_t(luaL_checknumber(ls, 2))};
+      size_t rlen = 0;
+      const char* rname = luaL_checklstring(ls, 3, &rlen);
+      tx->addSetRoutine(ent, std::string(rname, rlen));
+      lua_pushboolean(ls, 1);
+      return 1;
+      }, "set_routine");
+
+    bindTx([](lua_State* ls) -> int {
+      auto* m = runtimeFromUpvalue(ls);
+      auto* tx = m->host->currentTx;
+      if(!tx) luaL_error(ls, "transaction expired");
+      size_t flen = 0, tlen = 0;
+      const char* fid  = luaL_checklstring(ls, 2, &flen);
+      const char* text = luaL_checklstring(ls, 3, &tlen);
+      ModFact fact;
+      fact.factId.assign(fid, flen);
+      fact.text.assign(text, tlen);
+      fact.scope = "global";
+      if(lua_istable(ls, 4)) {
+        lua_getfield(ls, 4, "scope");
+        if(lua_isstring(ls, -1)) {
+          size_t l = 0;
+          const char* sVal = lua_tolstring(ls, -1, &l);
+          fact.scope.assign(sVal, l);
+          }
+        lua_pop(ls, 1);
+        lua_getfield(ls, 4, "subject");
+        if(lua_isstring(ls, -1)) {
+          size_t l = 0;
+          const char* sVal = lua_tolstring(ls, -1, &l);
+          fact.subject.assign(sVal, l);
+          }
+        lua_pop(ls, 1);
+        lua_getfield(ls, 4, "tags");
+        if(lua_istable(ls, -1)) {
+          const int n = lua_objlen(ls, -1);
+          for(int i = 1; i <= n; ++i) {
+            lua_rawgeti(ls, -1, i);
+            if(lua_isstring(ls, -1)) {
+              size_t l = 0;
+              const char* tag = lua_tolstring(ls, -1, &l);
+              fact.tags.emplace_back(tag, l);
+              }
+            lua_pop(ls, 1);
+            }
+          }
+        lua_pop(ls, 1);
+        }
+      tx->addEmitFact(std::move(fact));
+      lua_pushboolean(ls, 1);
+      return 1;
+      }, "emit_fact");
+
     // Invoke callback: fn(tx). Propagate errors (and roll back plan) to outer pcall!
     lua_pushvalue(s, 1);
     lua_pushvalue(s, -2);
@@ -750,7 +924,10 @@ bool ModHost::loadFromDirectory(const std::filesystem::path& modsRoot,
   if(!ContentRegistry::resolveLoadOrder(discovered, orderedManifests, error))
     return false;
 
-  // Data Stage Pass 1: items & recipes in deterministic load order.
+  // Register baseline stock Gothic II factions (`gothic:*`) before Pass 1.
+  registry.registerStockBase();
+
+  // Data Stage Pass 1: items, recipes, quests, dialogs & factions in deterministic load order.
   for(const auto& m : orderedManifests) {
     const auto& dir = dirByMod.at(m.id);
     for(const auto& rel : m.dataFiles) {
@@ -1304,6 +1481,96 @@ bool ModHost::dispatchItemUse(IWorldAdapter& world, EntityId actor, ItemUid item
 
   currentWorld = prevWorld;
   return handled;
+  }
+
+void ModHost::collectDialogChoices(IWorldAdapter& world, EntityId npc, std::string_view npcSymbol,
+                                   bool important, std::vector<ModDialogChoice>& out) {
+  if(activeRegistry == nullptr || npcSymbol.empty())
+    return;
+  const auto dialogs = activeRegistry->dialogsForNpc(npcSymbol);
+  if(dialogs.empty())
+    return;
+
+  auto* prevWorld = currentWorld;
+  currentWorld = &world;
+  const EntityId playerId = world.heroId();
+
+  for(const auto* dlg : dialogs) {
+    if(dlg->important != important)
+      continue;
+    if(!dlg->permanent && state.hasOnceKey(dlg->ownerMod, "dialog:" + dlg->id))
+      continue;
+    if(!dlg->requiresQuest.empty() && state.questStatus(dlg->requiresQuest) != dlg->requiresQuestStatus)
+      continue;
+
+    bool visible = true;
+    for(auto& mod : mods) {
+      if(!mod->enabled || mod->L == nullptr)
+        continue;
+      auto it = mod->hookRefs.find("dialog.can_show");
+      if(it == mod->hookRefs.end())
+        continue;
+      for(int fnRef : it->second) {
+        if(!mod->enabled || !visible)
+          break;
+        lua_getref(mod->L, fnRef);
+        lua_newtable(mod->L);
+        lua_pushlstring(mod->L, dlg->id.data(), dlg->id.size()); lua_setfield(mod->L, -2, "dialog_id");
+        lua_pushnumber(mod->L, double(npc.raw));                 lua_setfield(mod->L, -2, "npc");
+        lua_pushlstring(mod->L, npcSymbol.data(), npcSymbol.size()); lua_setfield(mod->L, -2, "npc_symbol");
+        lua_pushnumber(mod->L, double(playerId.raw));            lua_setfield(mod->L, -2, "player");
+
+        currentMod = mod.get();
+        int status = LUA_OK;
+        {
+          WatchdogGuard guard(watchdog, mod->L, config.cpuBudgetUs);
+          status = lua_pcall(mod->L, 1, 1, 0);
+        }
+        currentMod = nullptr;
+        if(status != LUA_OK) {
+          recordFault(*mod, popLuaError(mod->L));
+          continue;
+          }
+        mod->consecutiveFault = 0;
+        if(lua_isboolean(mod->L, -1) && lua_toboolean(mod->L, -1) == 0)
+          visible = false;
+        lua_pop(mod->L, 1);
+        }
+      }
+
+    if(visible) {
+      ModDialogChoice ch;
+      ch.dialogId  = dlg->id;
+      ch.title     = dlg->title;
+      ch.nr        = dlg->nr;
+      ch.important = dlg->important;
+      out.push_back(std::move(ch));
+      }
+    }
+
+  currentWorld = prevWorld;
+  }
+
+bool ModHost::execDialog(IWorldAdapter& world, std::string_view dialogId,
+                         EntityId player, EntityId npc, std::string_view npcSymbol) {
+  if(activeRegistry == nullptr)
+    return false;
+  const auto* dlg = activeRegistry->findDialog(dialogId);
+  if(dlg == nullptr)
+    return false;
+  if(!dlg->permanent)
+    state.markOnceKey(dlg->ownerMod, "dialog:" + dlg->id);
+  if(!dlg->lines.empty())
+    world.playDialogLines(player, npc, dlg->lines);
+
+  ModEvent ev;
+  ev.name = "modkit:dialog_chosen";
+  ev.payload.emplace("dialog_id",  dlg->id);
+  ev.payload.emplace("npc",        int64_t(npc.raw));
+  ev.payload.emplace("npc_symbol", std::string(npcSymbol));
+  ev.payload.emplace("player",     int64_t(player.raw));
+  emitEvent(world, ev, 0);
+  return true;
   }
 
 bool ModHost::runMigrationIfNeeded(ModRuntime& mod, uint32_t savedSchema, std::string& error) {

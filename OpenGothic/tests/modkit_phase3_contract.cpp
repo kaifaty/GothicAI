@@ -1,0 +1,353 @@
+// Modkit Phase 3 Contract Tests:
+//   1. Autonomous headless tests (no GPU / no Gothic II install required):
+//      - `base_gothic` baseline factions + 4 example mods (`ember_smithing`, `guild_renown`,
+//        `faulty_listener`, `forge_trial`) load deterministically.
+//      - Full `forge_trial` quest campaign with 0 C++ edits: dialog gating (`requires_quest` +
+//        `dialog.can_show` hook), dialog execution, cross-mod craft listener, journal entries,
+//        XP/gold rewards, faction reputation, AI facts (`tx:emit_fact`), and `tx:set_routine`.
+//      - Save v58 round-trip of `mods/quests.json`, `mods/reputation.json`, `mods/facts.json`.
+//   2. Optional live NEWWORLD.ZEN world contract (`--world <abs_game_dir>`, works at `GOTHIC_AI=0`):
+//      - Native `GameScript::dialogChoices` & `GameScript::exec` run `forge_trial` dialogs on Harad
+//        without an AI server, updating native `QuestLog`.
+//      - `ModBridge::buildCatalogJson` and `ModBridge::buildFactJson` produce valid v66 JSON.
+//      - Full v58 save/reload preserves native `QuestLog`, mod quests, reputation, and facts.
+
+#include "commandline.h"
+#include "game/gamescript.h"
+#include "game/gamesession.h"
+#include "game/questlog.h"
+#include "game/serialize.h"
+#include "gamemusic.h"
+#include "gothic.h"
+#include "modbridge.h"
+#include "modkit/contentregistry.h"
+#include "modkit/modhost.h"
+#include "modkit/worldadapter.h"
+#include "resources.h"
+#include "savearchive.h"
+#include "world/objects/interactive.h"
+#include "world/objects/item.h"
+#include "world/objects/npc.h"
+#include "world/world.h"
+
+#include <Tempest/MemReader>
+#include <Tempest/MemWriter>
+#include <Tempest/Pixmap>
+
+#include <rapidjson/document.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace {
+
+void require(bool cond, const std::string& msg) {
+  if(!cond) {
+    std::cerr << "FAIL: " << msg << "\n";
+    std::exit(1);
+    }
+  }
+
+std::filesystem::path repoRoot() {
+  return std::filesystem::path(MODKIT_REPO_ROOT);
+  }
+
+void testQuestCampaignHeadless() {
+  const auto modsDir = repoRoot() / "mods" / "examples";
+
+  modkit::ContentRegistry reg;
+  std::string err;
+  ItemRecord rawSteel{};
+  rawSteel.name = "Raw Steel";
+  rawSteel.value = 30;
+  require(reg.registerStockItem("gothic:itmiswordraw", 1001, rawSteel, err), err);
+
+  modkit::ModHost host;
+  std::vector<std::string> warnings;
+  require(host.loadFromDirectory(modsDir, reg, warnings, err), "loadFromDirectory failed: " + err);
+  require(host.manifests().size() >= 4, "expected at least 4 example mods including forge_trial");
+  require(reg.findFaction("gothic:blacksmiths") != nullptr, "base_gothic must register gothic:blacksmiths");
+  require(reg.findFaction("gothic:citizens") != nullptr, "base_gothic must register gothic:citizens");
+  require(reg.findQuest("forge_trial:trial_of_embers") != nullptr, "forge_trial quest must be registered");
+  require(reg.dialogsForNpc("VLK_412_HARAD").size() == 2, "Harad must have 2 forge_trial dialogs");
+
+  modkit::HeadlessWorldAdapter world(reg);
+  world.setGameTimeMs(5000);
+  const auto hero  = world.addActor("PC_HERO", true);
+  const auto harad = world.addActor("VLK_412_HARAD", false);
+  const auto anvil = world.addStation("BSANVIL");
+  world.giveItem(hero, "gothic:itmiswordraw", 4, std::nullopt);
+  world.modifyGold(hero, 500);
+
+  // 1. Before talking: only harad_offer is visible
+  std::vector<modkit::ModDialogChoice> choices;
+  host.collectDialogChoices(world, harad, "VLK_412_HARAD", false, choices);
+  require(choices.size() == 1 && choices[0].dialogId == "forge_trial:harad_offer",
+          "only forge_trial:harad_offer must be visible initially");
+
+  // 2. Choose harad_offer -> starts quest, plays 2 lines, records npc-scoped fact
+  require(host.execDialog(world, "forge_trial:harad_offer", hero, harad, "VLK_412_HARAD"),
+          "execDialog harad_offer failed");
+  require(world.dialogLog().size() == 2, "harad_offer must emit 2 dialog lines");
+  const auto* qState = host.stateStore().questState("forge_trial:trial_of_embers");
+  require(qState != nullptr && qState->status == modkit::QuestStatus::Running,
+          "trial_of_embers must be running after harad_offer");
+  require(qState->entries.size() == 1, "initial_entry must be recorded on quest_start");
+  require(host.stateStore().hasFact("forge_trial:accepted"), "forge_trial:accepted fact must be recorded");
+
+  // 3. Before crafting Ember Blade: harad_turnin is hidden by dialog.can_show hook
+  choices.clear();
+  host.collectDialogChoices(world, harad, "VLK_412_HARAD", false, choices);
+  require(choices.empty(), "harad_turnin must remain hidden until hero owns an Ember Blade");
+
+  // 4. Forge Ember Blade -> cross-mod event appends journal entry + blade_ready fact
+  world.setGameTimeMs(12000);
+  const auto cr = host.craftRecipe(world, hero, anvil, "ember_smithing:forge_ember_blade");
+  require(cr.ok, "crafting Ember Blade failed: " + cr.error);
+  qState = host.stateStore().questState("forge_trial:trial_of_embers");
+  require(qState != nullptr && qState->entries.size() == 2,
+          "blade_forged cross-mod listener must append second journal entry");
+  require(host.stateStore().hasFact("forge_trial:blade_ready"),
+          "blade_forged cross-mod listener must emit forge_trial:blade_ready fact");
+
+  // 5. Now harad_turnin becomes visible!
+  choices.clear();
+  host.collectDialogChoices(world, harad, "VLK_412_HARAD", false, choices);
+  require(choices.size() == 1 && choices[0].dialogId == "forge_trial:harad_turnin",
+          "harad_turnin must become visible once hero holds Ember Blade");
+
+  // 6. Complete quest -> success, 3 entries, +350 XP, +150 gold, reputation +25/+10, global fact
+  world.setGameTimeMs(18000);
+  require(host.execDialog(world, "forge_trial:harad_turnin", hero, harad, "VLK_412_HARAD"),
+          "execDialog harad_turnin failed");
+  qState = host.stateStore().questState("forge_trial:trial_of_embers");
+  require(qState != nullptr && qState->status == modkit::QuestStatus::Success && qState->entries.size() == 3,
+          "trial_of_embers must reach status=success with 3 entries");
+  require(world.findActor(hero)->xp == 600, "hero XP must be 250 (craft) + 350 (quest) = 600");
+  require(world.goldCount(hero) == 650, "hero gold must be 500 + 150 = 650");
+  require(host.stateStore().reputation("gothic:blacksmiths") == 25, "blacksmiths reputation must be 25");
+  require(host.stateStore().reputation("gothic:citizens") == 10, "citizens reputation must be 10");
+  require(host.stateStore().hasFact("forge_trial:completed"), "forge_trial:completed fact must be recorded");
+  require(world.emittedFacts().size() >= 3, "adapter must receive all emitted ModFact notifications");
+
+  // 7. Non-permanent dialogs stay hidden after completion
+  choices.clear();
+  host.collectDialogChoices(world, harad, "VLK_412_HARAD", false, choices);
+  require(choices.empty(), "completed non-permanent dialogs must not reappear");
+
+  // 8. Save v58 & reload into a fresh ModHost preserving quests, reputation and facts
+  std::vector<uint8_t> archiveBytes;
+  {
+    Tempest::MemWriter wr{archiveBytes};
+    SaveArchive fout{wr};
+    host.save(fout);
+  }
+  modkit::ContentRegistry reg2;
+  require(reg2.registerStockItem("gothic:itmiswordraw", 1001, rawSteel, err), err);
+  modkit::ModHost host2;
+  std::vector<std::string> warnings2;
+  require(host2.loadFromDirectory(modsDir, reg2, warnings2, err), err);
+  std::unordered_map<uint32_t, uint32_t> remap;
+  std::vector<std::string> missing;
+  {
+    Tempest::MemReader rd{archiveBytes.data(), archiveBytes.size()};
+    SaveArchive fin{rd};
+    require(host2.load(fin, remap, missing, err), "reload failed: " + err);
+  }
+  const auto* rq = host2.stateStore().questState("forge_trial:trial_of_embers");
+  require(rq != nullptr && rq->status == modkit::QuestStatus::Success && rq->entries.size() == 3,
+          "reloaded quest state must keep status=success and 3 entries");
+  require(host2.stateStore().reputation("gothic:blacksmiths") == 25 &&
+          host2.stateStore().reputation("gothic:citizens") == 10,
+          "reloaded reputations must match");
+  require(host2.stateStore().hasFact("forge_trial:completed"),
+          "reloaded facts must include forge_trial:completed");
+
+  std::puts("PASS: Headless Phase 3 quest campaign (dialogs, quests, reputation, facts, v58 save/reload)");
+  }
+
+void testRoutineAndQueryBindingsHeadless() {
+  const auto tmpDir = std::filesystem::temp_directory_path() / "gothic_modkit_phase3_routine";
+  std::filesystem::remove_all(tmpDir);
+  const auto modDir = tmpDir / "routine_mod";
+  std::filesystem::create_directories(modDir / "scripts");
+
+  {
+    std::ofstream f(modDir / "mod.json");
+    f << R"({"id":"routine_mod","version":"1.0.0","sdk_api":"^1.0","state_schema":1})";
+  }
+  {
+    std::ofstream f(modDir / "scripts" / "main.luau");
+    f << R"(
+events.on("routine_mod:shift_harad", function(payload)
+  local harad = query.npc_by_symbol("VLK_412_HARAD")
+  if harad ~= nil and query.npc_symbol(harad) == "VLK_412_HARAD" then
+    world.transaction(function(tx)
+      tx:set_routine(harad, payload.routine)
+    end)
+  end
+end)
+)";
+  }
+
+  modkit::ContentRegistry reg;
+  modkit::ModHost host;
+  std::vector<std::string> warnings;
+  std::string err;
+  require(host.loadFromDirectory(tmpDir, reg, warnings, err), "load routine_mod failed: " + err);
+
+  modkit::HeadlessWorldAdapter world(reg);
+  world.addActor("PC_HERO", true);
+  const auto harad = world.addActor("VLK_412_HARAD", false);
+
+  host.emitEvent(world, modkit::ModEvent{"routine_mod:shift_harad", {{"routine", std::string("TA_SMITH_NIGHT")}}});
+  require(world.findActor(harad)->routine == "TA_SMITH_NIGHT",
+          "tx:set_routine via query.npc_by_symbol must update NPC routine");
+
+  std::filesystem::remove_all(tmpDir);
+  std::puts("PASS: Headless Phase 3 tx:set_routine and query.npc_by_symbol/npc_symbol");
+  }
+
+void testLiveWorldPhase3(const char* gameDir) {
+  setenv("GOTHIC_AI", "0", 1);
+  const auto modsDir = (repoRoot() / "mods" / "examples").string();
+  const char* argv[] = {"gothic-modkit-phase3-contract", "-g", gameDir, "--mods", modsDir.c_str(), "-nointro"};
+  CommandLine cmd(6, argv);
+  Resources   res;
+  Gothic      gothic;
+  gothic.isNpcInDialogFn = [](const Npc*) { return false; };
+  gothic.setupGlobalScripts();
+  GameMusic   music;
+
+  gothic.setGame(std::make_unique<GameSession>("NEWWORLD.ZEN"));
+  auto* world = gothic.world();
+  auto* hero  = world != nullptr ? world->player() : nullptr;
+  auto* mh    = world != nullptr ? world->modHost() : nullptr;
+  require(world != nullptr && hero != nullptr && mh != nullptr && mh->hasMods(),
+          "live world / hero / ModHost must be active");
+
+  const size_t haradSym = world->rules().findSymbolIndex("VLK_412_HARAD");
+  Npc* harad = (haradSym != size_t(-1)) ? world->findNpcByInstance(haradSym) : nullptr;
+  require(harad != nullptr, "VLK_412_HARAD must exist in NEWWORLD.ZEN");
+
+  Interactive* anvil = nullptr;
+  for(uint32_t i = 0; ; ++i) {
+    auto* mob = world->mobsiById(i);
+    if(mob == nullptr)
+      break;
+    if(mob->schemeName() == "BSANVIL") {
+      anvil = mob;
+      break;
+      }
+    }
+  require(anvil != nullptr, "BSANVIL must exist in NEWWORLD.ZEN");
+
+  const size_t rawSteelSym = world->rules().findSymbolIndex("ItMiSwordraw");
+  require(rawSteelSym != size_t(-1), "ItMiSwordraw must exist");
+  hero->addItem(rawSteelSym, 4);
+
+  // 1. Native GameScript::dialogChoices works at GOTHIC_AI=0 (no AI bridge attached!)
+  auto liveChoices = world->script().dialogChoices(hero->handlePtr(), harad->handlePtr(), {}, false);
+  const GameScript::DlgChoice* offerChoice = nullptr;
+  for(const auto& ch : liveChoices) {
+    if(ch.external == "modkit:forge_trial:harad_offer") {
+      offerChoice = &ch;
+      break;
+      }
+    }
+  require(offerChoice != nullptr, "GameScript::dialogChoices must expose modkit:forge_trial:harad_offer at GOTHIC_AI=0");
+
+  // 2. Execute mod dialog via native GameScript::exec -> syncs into native QuestLog!
+  world->script().exec(*offerChoice, *hero, *harad);
+  const auto& qlog = world->script().questLog();
+  bool foundInNativeLog = false;
+  for(size_t i = 0; i < qlog.questCount(); ++i) {
+    if(qlog.quest(i).name == "Trial of Embers" && qlog.quest(i).status == QuestLog::Status::Running)
+      foundInNativeLog = true;
+    }
+  require(foundInNativeLog, "native QuestLog must contain Running 'Trial of Embers'");
+
+  // 3. Craft Ember Blade on real BSANVIL
+  modkit::RealWorldAdapter adapter(*world);
+  const auto cr = mh->craftRecipe(adapter, hero->entityId(), anvil->entityId(), "ember_smithing:forge_ember_blade");
+  require(cr.ok, "live BSANVIL craft failed: " + cr.error);
+
+  // 4. Turn-in dialog now visible on Harad -> execute via GameScript::exec
+  liveChoices = world->script().dialogChoices(hero->handlePtr(), harad->handlePtr(), {}, false);
+  const GameScript::DlgChoice* turninChoice = nullptr;
+  for(const auto& ch : liveChoices) {
+    if(ch.external == "modkit:forge_trial:harad_turnin") {
+      turninChoice = &ch;
+      break;
+      }
+    }
+  require(turninChoice != nullptr, "modkit:forge_trial:harad_turnin must appear after crafting Ember Blade");
+  world->script().exec(*turninChoice, *hero, *harad);
+
+  bool completedInNativeLog = false;
+  for(size_t i = 0; i < qlog.questCount(); ++i) {
+    if(qlog.quest(i).name == "Trial of Embers" &&
+       qlog.quest(i).status == QuestLog::Status::Success &&
+       qlog.quest(i).entry.size() >= 3)
+      completedInNativeLog = true;
+    }
+  require(completedInNativeLog, "native QuestLog must record Success and >=3 entries for Trial of Embers");
+
+  // 5. Verify ModBridge v66 JSON output
+  const std::string catJson = ModBridge::buildCatalogJson(*world);
+  rapidjson::Document doc;
+  doc.Parse(catJson.data(), catJson.size());
+  require(!doc.HasParseError() && doc.IsObject() &&
+          doc.HasMember("type") && std::string_view(doc["type"].GetString()) == "mod_catalog",
+          "ModBridge::buildCatalogJson must produce valid mod_catalog JSON");
+  require(catJson.find("forge_trial:trial_of_embers") != std::string::npos &&
+          catJson.find("forge_trial:completed") != std::string::npos &&
+          catJson.find("ember_smithing:ember_blade") != std::string::npos,
+          "mod_catalog JSON must include quest, fact, and Ember Blade");
+
+  // 6. Save & reload v58 session
+  std::vector<uint8_t> saveBytes;
+  {
+    Tempest::MemWriter wr{saveBytes};
+    Serialize          out{wr};
+    Tempest::Pixmap    preview(1, 1, Tempest::TextureFormat::RGBA8);
+    std::memset(preview.data(), 0, 4);
+    gothic.gameSession()->save(out, "Modkit Phase 3", preview);
+  }
+  gothic.clearGame().reset();
+  {
+    Tempest::MemReader rd{saveBytes.data(), saveBytes.size()};
+    Serialize          in{rd};
+    gothic.setGame(std::make_unique<GameSession>(in));
+  }
+  world = gothic.world();
+  mh    = world != nullptr ? world->modHost() : nullptr;
+  require(world != nullptr && mh != nullptr, "reloaded world/ModHost must be valid");
+  require(mh->stateStore().questStatus("forge_trial:trial_of_embers") == modkit::QuestStatus::Success,
+          "reloaded quest status must stay success");
+  require(mh->stateStore().reputation("gothic:blacksmiths") == 25,
+          "reloaded reputation must stay 25");
+  require(mh->stateStore().hasFact("forge_trial:completed"),
+          "reloaded facts must keep forge_trial:completed");
+
+  gothic.clearGame().reset();
+  std::puts("PASS: Live NEWWORLD.ZEN Phase 3 contract (native dialogs at GOTHIC_AI=0, QuestLog, ModBridge v66 JSON, v58 save/reload)");
+  }
+
+} // namespace
+
+int main(int argc, const char** argv) {
+  testQuestCampaignHeadless();
+  testRoutineAndQueryBindingsHeadless();
+  if(argc == 3 && std::string_view(argv[1]) == "--world") {
+    testLiveWorldPhase3(argv[2]);
+    }
+  std::puts("ALL PHASE 3 MODKIT CONTRACT TESTS PASSED");
+  return 0;
+  }

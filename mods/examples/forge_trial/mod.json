@@ -1,0 +1,8 @@
+{
+  "id": "forge_trial",
+  "version": "1.0.0",
+  "sdk_api": "^1.0",
+  "state_schema": 1,
+  "dependencies": ["ember_smithing"],
+  "data": ["data/quests.json", "data/dialogs.json"]
+}

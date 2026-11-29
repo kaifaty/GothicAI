@@ -33,6 +33,7 @@
 #include "jsonread.h"
 #include "jsonwriter.h"
 #include "linecues.h"
+#include "modbridge.h"
 #include "npcfind.h"
 #include "textcodec.h"
 #include "voicebuffer.h"
@@ -45,7 +46,7 @@ using namespace Tempest;
 
 namespace {
 
-constexpr int         ProtocolVersion = 65;
+constexpr int         ProtocolVersion = 66;
 AiBridge*             activeBridge = nullptr;
 constexpr const char* SaveEntry       = "ai_bridge/session";  // own entry in save games
 constexpr const char* DefaultUrl      = "ws://127.0.0.1:47817";
@@ -125,6 +126,8 @@ AiBridge::Impl::Impl() {
   gothic.onPhysicsNoiseHeard .bind(this,&Impl::onPhysicsNoiseHeard);
   gothic.onCombatHit         .bind(this,&Impl::onCombatHit);
   gothic.onHeroDeed          .bind(this,&Impl::onHeroDeed);
+  gothic.onModFact           .bind(this,&Impl::onModFact);
+  gothic.onModCatalogChanged .bind(this,&Impl::onModCatalogChanged);
   gothic.interceptPerception = [this](Npc& self, Npc& other, Npc* victim, PercType perc, const HeroDeed* deed) {
     World* world = Gothic::inst().world();
     // the wolves' own (they leave the hero be) without the server too: the console drives them on the bench
@@ -262,6 +265,8 @@ AiBridge::Impl::~Impl() {
   gothic.onPhysicsNoiseHeard .ubind(this,&Impl::onPhysicsNoiseHeard);
   gothic.onCombatHit         .ubind(this,&Impl::onCombatHit);
   gothic.onHeroDeed          .ubind(this,&Impl::onHeroDeed);
+  gothic.onModFact           .ubind(this,&Impl::onModFact);
+  gothic.onModCatalogChanged .ubind(this,&Impl::onModCatalogChanged);
   gothic.interceptPerception = nullptr;
   gothic.interceptSvm       = nullptr;
   gothic.consoleCommandFn  = nullptr;
@@ -359,8 +364,10 @@ void AiBridge::Impl::processInbound(World* world, Inbound& in) {
       session.reason = "connect";
       sendSession();
       refreshChronicle();
-      if(world!=nullptr)
+      if(world!=nullptr) {
         sendWorld("world_loaded",world);
+        sendModCatalog(world);
+        }
       break;
     case Inbound::Close:
     case Inbound::Error:
@@ -462,6 +469,25 @@ void AiBridge::Impl::onWorldLoaded() {
   if(newGame && !CommandLine::inst().doIntro() && Gothic::inst().world()!=nullptr)
     skipIntro(*Gothic::inst().world());
   sendWorld("world_loaded",Gothic::inst().world());
+  sendModCatalog(Gothic::inst().world());
+  }
+
+void AiBridge::Impl::sendModCatalog(World* world) {
+  if(!connected || world==nullptr)
+    return;
+  std::string msg = ModBridge::buildCatalogJson(*world);
+  if(!msg.empty())
+    send(std::move(msg));
+  }
+
+void AiBridge::Impl::onModCatalogChanged() {
+  sendModCatalog(Gothic::inst().world());
+  }
+
+void AiBridge::Impl::onModFact(const modkit::ModFact& fact) {
+  if(!connected)
+    return;
+  send(ModBridge::buildFactJson(fact));
   }
 
 void AiBridge::Impl::skipIntro(World& world) {
