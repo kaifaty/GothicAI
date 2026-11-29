@@ -369,10 +369,14 @@ class Resources final {
 
     static bool                      hasWorld(std::string_view name);
 
-    static std::filesystem::path      baseDir();
-    static std::filesystem::path      worldBaseDir(std::string_view world);
-    static std::filesystem::path      contentDir();
-    static std::filesystem::path      worldOverrideDir(std::string_view world);
+    static std::filesystem::path              baseDir();
+    static std::filesystem::path              worldBaseDir(std::string_view world);
+    static std::filesystem::path              contentDir();
+    static std::vector<std::filesystem::path> contentDirs();
+    static void                               setExtraContentDirs(std::vector<std::filesystem::path> dirs);
+    static std::vector<std::filesystem::path> extraContentDirs();
+    static std::filesystem::path              worldOverrideDir(std::string_view world);
+    static std::vector<std::filesystem::path> worldOverrideDirs(std::string_view world);
     struct WayHeightInputs {
       std::string baseFingerprint;
       std::string contentFingerprint;

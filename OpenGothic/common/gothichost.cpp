@@ -136,5 +136,5 @@ void Gothic::closeModPanel() {
   }
 
 GameHost::ParticleNameCheck Gothic::particleNameCheck() {
-  return ParticleContent::nameChecker();
+  return ParticleContent::nameChecker(Resources::extraContentDirs());
   }

@@ -1,4 +1,5 @@
 #include "modhost.h"
+#include "modcontent.h"
 #include "modhost_internal.h"
 
 #include "savearchive.h"
@@ -758,35 +759,12 @@ bool ModHost::loadFromDirectory(const std::filesystem::path& modsRoot,
   orderedManifests.clear();
   activeRegistry = &registry;
 
-  if(!std::filesystem::exists(modsRoot) || !std::filesystem::is_directory(modsRoot))
-    return true;
-
-  std::vector<ModManifest> discovered;
   std::map<std::string, std::filesystem::path> dirByMod;
-
-  std::vector<std::filesystem::path> entries;
-  for(const auto& entry : std::filesystem::directory_iterator(modsRoot)) {
-    if(entry.is_directory())
-      entries.push_back(entry.path());
-    }
-  std::sort(entries.begin(), entries.end());
-
-  for(const auto& dir : entries) {
-    const auto manifestPath = dir / "mod.json";
-    if(!std::filesystem::is_regular_file(manifestPath))
-      continue;
-    std::string text;
-    if(!readTextFile(manifestPath, text, error))
-      return false;
-    ModManifest m;
-    if(!ContentRegistry::parseManifestJson(text, m, error))
-      return false;
-    dirByMod[m.id] = dir;
-    discovered.push_back(std::move(m));
-    }
-
-  if(!ContentRegistry::resolveLoadOrder(discovered, orderedManifests, error))
+  const auto disabledIds = disabledModIdsFromEnv();
+  if(!discoverMods(modsRoot, disabledIds, orderedManifests, dirByMod, error))
     return false;
+  if(orderedManifests.empty())
+    return true;
 
   // Register baseline stock Gothic II factions (`gothic:*`) before Pass 1.
   registry.registerStockBase();

@@ -19,7 +19,7 @@ ParticlesDefinitions::ParticlesDefinitions() {
 
   if(auto* census=Resources::contentCensus())
     census->replaced("ParticleFx.dat","base/"+section.lexically_relative(base).generic_string());
-  content=ParticleContent::load(*catalog,Resources::contentDir());
+  content=ParticleContent::load(*catalog,Resources::contentDirs());
   for(const auto& error:content.errors) Log::e("particles: skipped ",error);
   }
 

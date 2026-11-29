@@ -1021,6 +1021,16 @@ add_custom_target(check-modkit-phase4
   COMMAND $<TARGET_FILE:gothic-modkit-phase4-contract>
   DEPENDS gothic-modkit-phase4-contract USES_TERMINAL)
 
+# Phase 5A modkit contract tests (OPENGOTHIC_MODS_DISABLED, multi-root mod content stack, ParticleContent stack).
+add_executable(gothic-modkit-phase5-contract EXCLUDE_FROM_ALL tests/modkit_phase5_contract.cpp)
+target_link_libraries(gothic-modkit-phase5-contract PRIVATE OpenGothic)
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-phase5-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-phase5
+  COMMAND $<TARGET_FILE:gothic-modkit-phase5-contract>
+  DEPENDS gothic-modkit-phase5-contract USES_TERMINAL)
+
 # installation
 install(TARGETS Gothic2Notr DESTINATION bin)
 install(FILES "$<TARGET_FILE_DIR:Gothic2Notr>/native-catalog-version.txt" DESTINATION bin)

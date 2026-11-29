@@ -251,53 +251,57 @@ void Resources::indexBaseContent() {
 void Resources::indexContentModels() {
   contentModels.clear();
   renderRigs.reset();
-  const auto root = contentDir();
-  if(root.empty())
-    return;
-  const auto folder = root/"models";
-  const auto index = folder/"models.json";
-  std::ifstream file(index,std::ios::binary);
-  if(!file) {
-    std::error_code ec;
-    if(std::filesystem::exists(index,ec) || ec)
-      Log::e("content models: cannot read \"",index.string(),"\"");
-    }
-  else try {
-    const std::string text{std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
-    rapidjson::Document table;
-    table.Parse<rapidjson::kParseValidateEncodingFlag>(text.data(),text.size());
-    if(table.HasParseError() || !table.IsObject() ||
-       !table.HasMember("format") || !table["format"].IsString() ||
-       std::string_view(table["format"].GetString(),table["format"].GetStringLength())!="gothic-models" ||
-       !table.HasMember("version") || !table["version"].IsUint() || table["version"].GetUint()!=1 ||
-       !table.HasMember("files") || !table["files"].IsObject())
-      throw std::runtime_error("expected gothic-models index version 1 with files object");
-    for(const auto& entry:table["files"].GetObject()) {
-      const std::string key(entry.name.GetString(),entry.name.GetStringLength());
-      if(key.empty() || key.find_first_of("/\\")!=std::string::npos || key.find('\0')!=std::string::npos ||
-         key!=modelKey(key) || !entry.value.IsString()) {
-        Log::e("content models: invalid entry \"",key,"\" in \"",index.string(),"\"");
-        continue;
-        }
-      const std::string path(entry.value.GetString(),entry.value.GetStringLength());
-      const std::filesystem::path relative(path);
-      if(path.empty() || path.find('\0')!=std::string::npos || path.find('\\')!=std::string::npos ||
-         relative.is_absolute() || relative.has_root_name() ||
-         std::any_of(relative.begin(),relative.end(),[](const auto& part) { return part==".."; })) {
-        Log::e("content models: invalid path for \"",key,"\" in \"",index.string(),"\"");
-        continue;
-        }
-      if((FileExt::hasExt(key,"MSB") || FileExt::hasExt(key,"MDS")) && baseModels.files.count(key)==0) {
-        Log::e("content models: warning: no base script for overlay \"",(folder/relative).string(),"\" (",key,")");
-        continue;
-        }
-      contentModels.emplace(key,folder/relative);
+  std::filesystem::path rigFile;
+  for(const auto& root : contentDirs()) {
+    const auto folder = root/"models";
+    const auto index = folder/"models.json";
+    std::ifstream file(index,std::ios::binary);
+    if(!file) {
+      std::error_code ec;
+      if(std::filesystem::exists(index,ec) || ec)
+        Log::e("content models: cannot read \"",index.string(),"\"");
       }
+    else try {
+      const std::string text{std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
+      rapidjson::Document table;
+      table.Parse<rapidjson::kParseValidateEncodingFlag>(text.data(),text.size());
+      if(table.HasParseError() || !table.IsObject() ||
+         !table.HasMember("format") || !table["format"].IsString() ||
+         std::string_view(table["format"].GetString(),table["format"].GetStringLength())!="gothic-models" ||
+         !table.HasMember("version") || !table["version"].IsUint() || table["version"].GetUint()!=1 ||
+         !table.HasMember("files") || !table["files"].IsObject())
+        throw std::runtime_error("expected gothic-models index version 1 with files object");
+      for(const auto& entry:table["files"].GetObject()) {
+        const std::string key(entry.name.GetString(),entry.name.GetStringLength());
+        if(key.empty() || key.find_first_of("/\\")!=std::string::npos || key.find('\0')!=std::string::npos ||
+           key!=modelKey(key) || !entry.value.IsString()) {
+          Log::e("content models: invalid entry \"",key,"\" in \"",index.string(),"\"");
+          continue;
+          }
+        const std::string path(entry.value.GetString(),entry.value.GetStringLength());
+        const std::filesystem::path relative(path);
+        if(path.empty() || path.find('\0')!=std::string::npos || path.find('\\')!=std::string::npos ||
+           relative.is_absolute() || relative.has_root_name() ||
+           std::any_of(relative.begin(),relative.end(),[](const auto& part) { return part==".."; })) {
+          Log::e("content models: invalid path for \"",key,"\" in \"",index.string(),"\"");
+          continue;
+          }
+        if((FileExt::hasExt(key,"MSB") || FileExt::hasExt(key,"MDS")) && baseModels.files.count(key)==0) {
+          Log::e("content models: warning: no base script for overlay \"",(folder/relative).string(),"\" (",key,")");
+          continue;
+          }
+        contentModels.insert_or_assign(key,folder/relative);
+        }
+      }
+    catch(const std::exception& error) {
+      Log::e("content models: \"",index.string(),"\": ",error.what());
+      }
+    std::error_code ec;
+    if(std::filesystem::is_regular_file(folder/"render-rigs.json", ec))
+      rigFile = folder/"render-rigs.json";
     }
-  catch(const std::exception& error) {
-    Log::e("content models: \"",index.string(),"\": ",error.what());
-    }
-  indexRenderRigs(folder/"render-rigs.json");
+  if(!rigFile.empty())
+    indexRenderRigs(rigFile);
   }
 
 // After the content models: a rig's skeleton record may be one of them. Each rig is built at once. A body bound to a
@@ -408,6 +412,13 @@ void Resources::BaseIndex::validate(const std::vector<std::pair<std::string,uint
     throw std::runtime_error("selected base archives differ from base index: "+dir.string());
   }
 
+namespace {
+std::vector<std::filesystem::path>& extraContentStorage() {
+  static std::vector<std::filesystem::path> dirs;
+  return dirs;
+  }
+}
+
 std::filesystem::path Resources::contentDir() {
   if(const char* dir = std::getenv("OPENGOTHIC_CONTENT")) {
     if(dir[0]=='\0')
@@ -419,9 +430,55 @@ std::filesystem::path Resources::contentDir() {
   return {};
   }
 
+void Resources::setExtraContentDirs(std::vector<std::filesystem::path> dirs) {
+  auto& storage = extraContentStorage();
+  storage.clear();
+  for(auto& d : dirs) {
+    if(!d.empty())
+      storage.push_back(std::move(d));
+    }
+  if(inst!=nullptr) {
+    inst->meshOverrides.clear();
+    inst->characterHeads.clear();
+    inst->indexMeshOverrides();
+    inst->indexCharacterHeads();
+    if(inst->dev!=nullptr) {
+      inst->hdTextures.clear();
+      inst->materialMaps.clear();
+      inst->materialMapsPresent = false;
+      inst->indexHdTextures();
+      inst->indexMaterialMaps();
+      }
+    if(!inst->baseFingerprint.empty())
+      inst->indexContentModels();
+    }
+  }
+
+std::vector<std::filesystem::path> Resources::extraContentDirs() {
+  return extraContentStorage();
+  }
+
+std::vector<std::filesystem::path> Resources::contentDirs() {
+  std::vector<std::filesystem::path> out;
+  if(auto base = contentDir(); !base.empty())
+    out.push_back(std::move(base));
+  for(const auto& extra : extraContentStorage()) {
+    if(!extra.empty())
+      out.push_back(extra);
+    }
+  return out;
+  }
+
 std::filesystem::path Resources::worldOverrideDir(std::string_view world) {
   const auto root=contentDir();
   return root.empty() ? std::filesystem::path{} : worldContentDir(root,world);
+  }
+
+std::vector<std::filesystem::path> Resources::worldOverrideDirs(std::string_view world) {
+  std::vector<std::filesystem::path> out;
+  for(const auto& root : contentDirs())
+    out.push_back(worldContentDir(root,world));
+  return out;
   }
 
 std::string Resources::selectedBaseFingerprint() {
@@ -450,23 +507,34 @@ Resources::WayHeightInputs Resources::wayHeightInputs(std::string_view world) {
     field(layers!=nullptr && std::string_view(layers)=="0" ? "layers=0" : "layers=1");
     field(isHeadless() ? "headless=1" : "headless=0");
     std::vector<fs::path> files;
-    if(!contentWorld.empty()) {
-      if(fs::is_directory(contentWorld))
-        for(const auto& entry:fs::recursive_directory_iterator(contentWorld)) {
+    auto collectContentWorld = [&](const fs::path& cw) -> bool {
+      if(cw.empty())
+        return true;
+      if(fs::is_directory(cw))
+        for(const auto& entry:fs::recursive_directory_iterator(cw)) {
           // The world loader follows directory links. Avoid an incomplete key
           // rather than reusing heights when such a directory changes.
-          if(entry.is_symlink() && entry.is_directory()) return {};
+          if(entry.is_symlink() && entry.is_directory()) return false;
           if(entry.is_regular_file()) files.push_back(entry.path());
           }
-      files.push_back(contentWorld.parent_path().parent_path()/"meshes/meshes.json");
+      files.push_back(cw.parent_path().parent_path()/"meshes/meshes.json");
       // A layer file containing a collidable mesh is also rejected when one of its emitters
       // loses its custom PFX. Include definitions even though emitters have no collision.
-      const auto particles=contentWorld.parent_path().parent_path()/"particles.d";
+      const auto particles=cw.parent_path().parent_path()/"particles.d";
       if(fs::is_directory(particles)) {
-        if(fs::is_symlink(particles)) return {};
+        if(fs::is_symlink(particles)) return false;
         for(const auto& entry:fs::directory_iterator(particles))
           if(entry.is_regular_file() && entry.path().extension()==".json") files.push_back(entry.path());
         }
+      return true;
+      };
+    if(!collectContentWorld(contentWorld))
+      return {};
+    for(const auto& extraRoot : extraContentStorage()) {
+      const auto extraWorld = worldContentDir(extraRoot, world);
+      field(fs::absolute(extraWorld).lexically_normal().generic_string());
+      if(!collectContentWorld(extraWorld))
+        return {};
       }
     // Indexed replacements may be shared by several worlds. The key must not
     // depend on which of them this process has already loaded.
@@ -585,28 +653,20 @@ static float meshImpostorFiles(const rapidjson::Value& levels, const std::filesy
   }
 
 void Resources::indexMeshOverrides() {
-  std::filesystem::path root;
-  if(const char* dir = std::getenv("OPENGOTHIC_CONTENT")) {
-    if(dir[0]=='\0')
-      return;
-    root = dir;
-    } else if(const auto home=userHome(); !home.empty()) {
-    root = home/".local/share/gothic-ai/content";
-    } else {
-    return;
-    }
-  root /= "meshes";
-  std::ifstream file(root/"meshes.json",std::ios::binary);
-  if(!file)
-    return;
-  const std::string text{std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
-  rapidjson::Document table;
-  table.Parse<rapidjson::kParseValidateEncodingFlag>(text.data(),text.size());
-  if(table.HasParseError() || !table.IsObject()) {
-    Log::e("meshes: invalid meshes.json in \"",root.string(),"\"");
-    return;
-    }
-  for(const auto& entry:table.GetObject()) {
+  for(const auto& baseRoot : contentDirs()) {
+    const auto root = baseRoot / "meshes";
+    std::ifstream file(root/"meshes.json",std::ios::binary);
+    if(!file)
+      continue;
+    const std::string text{std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
+    rapidjson::Document table;
+    table.Parse<rapidjson::kParseValidateEncodingFlag>(text.data(),text.size());
+    if(table.HasParseError() || !table.IsObject()) {
+      Log::e("meshes: invalid meshes.json in \"",root.string(),"\"");
+      continue;
+      }
+    size_t count = 0;
+    for(const auto& entry:table.GetObject()) {
     std::string key(entry.name.GetString(),entry.name.GetStringLength());
     if(key.empty() || key.find('\0')!=std::string::npos || key.find_first_of("/\\")!=std::string::npos ||
        std::filesystem::path(key).has_extension() || !entry.value.IsObject() ||
@@ -651,62 +711,63 @@ void Resources::indexMeshOverrides() {
           Log::e("meshes: the impostor of \"",key,"\" is not used: ",error);
         }
       }
-    meshOverrides[std::move(key)] = std::move(mesh);
+      meshOverrides[std::move(key)] = std::move(mesh);
+      ++count;
+      }
+    Log::i("meshes: ",count," entries from \"",root.string(),"\"");
     }
-  Log::i("meshes: ",meshOverrides.size()," entries from \"",root.string(),"\"");
   }
 
 void Resources::indexCharacterHeads() {
-  const auto content=contentDir();
-  if(content.empty())
-    return;
-  const auto root=content/"characters";
-  std::ifstream file(root/"characters.json",std::ios::binary);
-  if(!file)
-    return;
-  const std::string text{std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
-  rapidjson::Document table;
-  table.Parse<rapidjson::kParseValidateEncodingFlag>(text.data(),text.size());
-  if(table.HasParseError() || !table.IsObject()) {
-    Log::e("characters: invalid characters.json in \"",root.string(),"\"");
-    return;
-    }
-  for(const auto& entry:table.GetObject()) {
-    std::string key(entry.name.GetString(),entry.name.GetStringLength());
-    if(key.empty() || key.find('\0')!=std::string::npos || key.find_first_of("/\\")!=std::string::npos ||
-       !entry.value.IsObject() || !entry.value.HasMember("head") || !entry.value["head"].IsString()) {
-      Log::e("characters: invalid head entry for \"",key,"\": expected an instance name and a head string");
+  for(const auto& content : contentDirs()) {
+    const auto root=content/"characters";
+    std::ifstream file(root/"characters.json",std::ios::binary);
+    if(!file)
+      continue;
+    const std::string text{std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
+    rapidjson::Document table;
+    table.Parse<rapidjson::kParseValidateEncodingFlag>(text.data(),text.size());
+    if(table.HasParseError() || !table.IsObject()) {
+      Log::e("characters: invalid characters.json in \"",root.string(),"\"");
       continue;
       }
-    const auto& value=entry.value["head"];
-    const std::string path(value.GetString(),value.GetStringLength());
-    if(!contentGlbPath(path)) {
-      Log::e("characters: invalid head path for \"",key,"\": expected a relative .glb path without '..'");
-      continue;
+    for(const auto& entry:table.GetObject()) {
+      std::string key(entry.name.GetString(),entry.name.GetStringLength());
+      if(key.empty() || key.find('\0')!=std::string::npos || key.find_first_of("/\\")!=std::string::npos ||
+         !entry.value.IsObject() || !entry.value.HasMember("head") || !entry.value["head"].IsString()) {
+        Log::e("characters: invalid head entry for \"",key,"\": expected an instance name and a head string");
+        continue;
+        }
+      const auto& value=entry.value["head"];
+      const std::string path(value.GetString(),value.GetStringLength());
+      if(!contentGlbPath(path)) {
+        Log::e("characters: invalid head path for \"",key,"\": expected a relative .glb path without '..'");
+        continue;
+        }
+      // the face profile: without a valid one the head shows no face anims
+      std::filesystem::path face;
+      if(entry.value.HasMember("face")) {
+        const auto& f=entry.value["face"];
+        const std::string facePath=f.IsString() ? std::string(f.GetString(),f.GetStringLength()) : std::string();
+        if(!f.IsString() || !contentPath(facePath,"JSON"))
+          Log::e("characters: invalid face path for \"",key,"\": expected a relative .json path without '..'"); else
+          face=(root/facePath).lexically_normal();
+        }
+      // the strands of the head (scripts/content/npc/hair/groom_export.py): hair and beard drawn as ribbons
+      std::filesystem::path groom;
+      if(entry.value.HasMember("groom")) {
+        const auto& g=entry.value["groom"];
+        const std::string groomPath=g.IsString() ? std::string(g.GetString(),g.GetStringLength()) : std::string();
+        if(!g.IsString() || !contentPath(groomPath,"GROOM"))
+          Log::e("characters: invalid groom path for \"",key,"\": expected a relative .groom path without '..'"); else
+          groom=(root/groomPath).lexically_normal();
+        }
+      for(auto& c:key)
+        c=char(std::toupper(uint8_t(c)));
+      auto& head=characterHeads[std::move(key)];
+      head.file=(root/path).lexically_normal();
+      head.face=std::move(face);
+      head.groom=std::move(groom);
       }
-    // the face profile: without a valid one the head shows no face anims
-    std::filesystem::path face;
-    if(entry.value.HasMember("face")) {
-      const auto& f=entry.value["face"];
-      const std::string facePath=f.IsString() ? std::string(f.GetString(),f.GetStringLength()) : std::string();
-      if(!f.IsString() || !contentPath(facePath,"JSON"))
-        Log::e("characters: invalid face path for \"",key,"\": expected a relative .json path without '..'"); else
-        face=(root/facePath).lexically_normal();
-      }
-    // the strands of the head (scripts/content/npc/hair/groom_export.py): hair and beard drawn as ribbons
-    std::filesystem::path groom;
-    if(entry.value.HasMember("groom")) {
-      const auto& g=entry.value["groom"];
-      const std::string groomPath=g.IsString() ? std::string(g.GetString(),g.GetStringLength()) : std::string();
-      if(!g.IsString() || !contentPath(groomPath,"GROOM"))
-        Log::e("characters: invalid groom path for \"",key,"\": expected a relative .groom path without '..'"); else
-        groom=(root/groomPath).lexically_normal();
-      }
-    for(auto& c:key)
-      c=char(std::toupper(uint8_t(c)));
-    auto& head=characterHeads[std::move(key)];
-    head.file=(root/path).lexically_normal();
-    head.face=std::move(face);
-    head.groom=std::move(groom);
     }
   }
