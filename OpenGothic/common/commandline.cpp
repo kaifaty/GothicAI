@@ -5,11 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cassert>
-
-#if defined(__APPLE__)
 #include <filesystem>
-#endif
-
 #include <algorithm>
 
 #include "utils/installdetect.h"
@@ -199,6 +195,16 @@ CommandLine::CommandLine(int argc, const char** argv) {
       }
     else {
       Log::i("unrecognized commandline option: \"", arg, "\"");
+      }
+    }
+
+  if(!modsPath.empty()) {
+    std::error_code ec;
+    std::filesystem::path mp(modsPath);
+    if(mp.is_relative()) {
+      auto absPath = std::filesystem::absolute(mp, ec);
+      if(!ec)
+        modsPath = absPath.lexically_normal().string();
       }
     }
 

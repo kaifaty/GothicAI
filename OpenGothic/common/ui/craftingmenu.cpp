@@ -22,8 +22,7 @@ using namespace Tempest;
 CraftingMenu::CraftingMenu(const KeyCodec& key)
   : keycodec(key) {
   setFocusPolicy(NoFocus);
-  backTex = Resources::loadTexture("INV_BACK.TGA");
-  selTex  = Resources::loadTexture("INV_SLOT_HIGHLIGHTED.TGA");
+  backTex = Resources::loadTexture("DLG_CHOICE.TGA");
   }
 
 void CraftingMenu::open(Npc& pl, Interactive& st) {
@@ -213,39 +212,46 @@ void CraftingMenu::paintEvent(PaintEvent& e) {
   const auto& fntRed  = Resources::font(Resources::FontType::Red,    scale);
 
   const int panelW = std::min(w() - int(40*scale), int(780*scale));
-  const int panelH = std::min(h() - int(40*scale), int(480*scale));
+  const int panelH = std::min(h() - int(40*scale), int(460*scale));
   const int px     = (w() - panelW) / 2;
   const int py     = (h() - panelH) / 2;
-  const int pad    = int(18*scale);
-  const int lineH  = std::max(int(fntNorm.pixelSize()) + int(6*scale), int(22*scale));
+  const int pad    = int(22*scale);
+  const int lineH  = std::max(int(fntNorm.pixelSize()) + int(10*scale), int(26*scale));
+  const int ruleH  = std::max(1, int(scale));
+  const Brush ruleBrush(Color(0.72f, 0.58f, 0.36f, 0.40f), Painter::Alpha);
 
-  // Panel backdrop
+  // Panel backdrop (native Gothic II dialog/choice stone texture)
   if(backTex!=nullptr) {
     p.setBrush(*backTex);
     p.drawRect(px, py, panelW, panelH, 0, 0, backTex->w(), backTex->h());
     } else {
-    p.setBrush(Brush(Color(0.06f, 0.06f, 0.08f, 0.90f), Painter::Alpha));
+    p.setBrush(Brush(Color(0.06f, 0.05f, 0.04f, 0.92f), Painter::Alpha));
     p.drawRect(px, py, panelW, panelH);
     }
-
-  // Subtle dark scrim for legibility
-  p.setBrush(Brush(Color(0.02f, 0.02f, 0.03f, 0.55f), Painter::Alpha));
-  p.drawRect(px, py, panelW, panelH);
 
   // Header
   const std::string header = "Crafting: " + stationTitle;
   const int headerW = fntHi.textSize(header).w;
-  fntHi.drawText(p, px + (panelW - headerW)/2, py + pad + int(fntHi.pixelSize()), header);
+  const int headerY = py + pad + int(fntHi.pixelSize());
+  fntHi.drawText(p, px + (panelW - headerW)/2, headerY, header);
 
-  const int contentTop    = py + pad + lineH + int(10*scale);
-  const int footerH       = lineH + pad;
-  const int contentH      = std::max(lineH, panelH - (contentTop - py) - footerH);
-  const int leftW         = int(float(panelW - pad*3) * 0.44f);
-  const int rightX        = px + pad*2 + leftW;
+  const int headerRuleY = headerY + int(10*scale);
+  p.setBrush(ruleBrush);
+  p.drawRect(px + pad, headerRuleY, panelW - pad*2, ruleH);
+
+  const int footerRuleY = py + panelH - pad - lineH - int(6*scale);
+  p.setBrush(ruleBrush);
+  p.drawRect(px + pad, footerRuleY, panelW - pad*2, ruleH);
+
+  const int contentTop = headerRuleY + int(12*scale);
+  const int contentH   = std::max(lineH, footerRuleY - contentTop - int(10*scale));
+  const int leftW      = int(float(panelW - pad*3) * 0.42f);
+  const int rightX     = px + pad*2 + leftW;
+  const int rightW     = std::max(int(120*scale), (px + panelW - pad) - rightX);
 
   // Vertical divider
-  p.setBrush(Brush(Color(0.75f, 0.65f, 0.45f, 0.35f), Painter::Alpha));
-  p.drawRect(px + pad + leftW + pad/2, contentTop, std::max(1, int(scale)), contentH);
+  p.setBrush(ruleBrush);
+  p.drawRect(px + pad + leftW + pad/2, contentTop, ruleH, contentH);
 
   modkit::RealWorldAdapter adapter(*world);
   auto* mh = world->modHost();
@@ -267,18 +273,17 @@ void CraftingMenu::paintEvent(PaintEvent& e) {
         mh->canCraftRecipe(adapter, player->entityId(), station->entityId(), rec->id, why);
 
     if(idx==selected) {
-      if(selTex!=nullptr) {
-        p.setBrush(*selTex);
-        p.drawRect(px + pad, ry, leftW, lineH, 0, 0, selTex->w(), selTex->h());
-        } else {
-        p.setBrush(Brush(Color(0.85f, 0.65f, 0.25f, 0.28f), Painter::Alpha));
-        p.drawRect(px + pad, ry, leftW, lineH);
-        }
+      p.setBrush(Brush(Color(0.32f, 0.23f, 0.10f, 0.45f), Painter::Alpha));
+      p.drawRect(px + pad, ry, leftW, lineH);
+      p.setBrush(Brush(Color(0.88f, 0.68f, 0.30f, 0.85f), Painter::Alpha));
+      p.drawRect(px + pad, ry, std::max(2, int(3*scale)), lineH);
       }
 
-    const std::string label = (craftable ? "[+] " : "[-] ") + (rec->title.empty() ? rec->id : rec->title);
+    const std::string label = (craftable ? "+ " : "- ") + (rec->title.empty() ? rec->id : rec->title);
     const auto& rfnt = (idx==selected) ? fntHi : (craftable ? fntNorm : fntRed);
-    rfnt.drawText(p, px + pad + int(6*scale), ry + int(rfnt.pixelSize()), label);
+    const int   th   = rfnt.textSize(label).h;
+    const int   ty   = ry + (lineH + th)/2 - int(2*scale);
+    rfnt.drawText(p, px + pad + int(10*scale), ty, label);
     }
 
   // Right pane: selected recipe details
@@ -289,11 +294,36 @@ void CraftingMenu::paintEvent(PaintEvent& e) {
     fntHi.drawText(p, rightX, cy, rec->title.empty() ? rec->id : rec->title);
     cy += lineH;
 
-    // Outputs
+    // Outputs + item summary
     for(const auto& out : rec->outputs) {
       const std::string line = "Output: " + std::to_string(out.count) + "x " + displayNameForItem(out.itemId);
       fntNorm.drawText(p, rightX, cy, line);
       cy += lineH;
+      }
+
+    if(!rec->outputs.empty()) {
+      if(const auto* arch = world->contentRegistry().findItem(rec->outputs.front().itemId)) {
+        if(!arch->record.description.empty()) {
+          const int descTop = cy - int(fntNorm.pixelSize()) + int(4*scale);
+          const auto sz = fntNorm.textSize(rightW, arch->record.description);
+          const int availH = std::max(lineH, footerRuleY - descTop - lineH*3);
+          const int drawH  = std::min(sz.h + int(4*scale), availH);
+          fntNorm.drawText(p, rightX, descTop, rightW, drawH, arch->record.description, AlignLeft | AlignTop);
+          cy = descTop + drawH + int(fntNorm.pixelSize()) + int(4*scale);
+          }
+        if(arch->record.value > 0 || arch->record.damage_total > 0) {
+          std::ostringstream stats;
+          if(arch->record.damage_total > 0) {
+            stats << "Damage: " << arch->record.damage_total;
+            if(arch->record.value > 0)
+              stats << "   Value: " << arch->record.value << " gold";
+            } else {
+            stats << "Value: " << arch->record.value << " gold";
+            }
+          fntNorm.drawText(p, rightX, cy, stats.str());
+          cy += lineH;
+          }
+        }
       }
 
     cy += int(6*scale);
@@ -326,7 +356,7 @@ void CraftingMenu::paintEvent(PaintEvent& e) {
     const bool craftable = (mh!=nullptr) &&
         mh->canCraftRecipe(adapter, player->entityId(), station->entityId(), rec->id, reason);
     if(craftable) {
-      fntHi.drawText(p, rightX, cy, "Ready to craft [Enter]");
+      fntHi.drawText(p, rightX, cy, "Ready to craft (Enter)");
       } else {
       fntRed.drawText(p, rightX, cy, reason.empty() ? "Cannot craft" : reason);
       }
@@ -339,7 +369,8 @@ void CraftingMenu::paintEvent(PaintEvent& e) {
     }
 
   // Footer
-  const std::string footer = "[Up/Down] Select   [Enter] Craft   [Esc] Close";
-  const int footerW = fntNorm.textSize(footer).w;
-  fntNorm.drawText(p, px + (panelW - footerW)/2, py + panelH - pad, footer);
+  const std::string footer = "Up/Down: Select    Enter: Craft    Esc: Close";
+  const auto footerSz = fntNorm.textSize(footer);
+  const int footerY = footerRuleY + ((py + panelH - pad) - footerRuleY + footerSz.h)/2;
+  fntNorm.drawText(p, px + (panelW - footerSz.w)/2, footerY, footer);
   }

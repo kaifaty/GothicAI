@@ -40,7 +40,6 @@ class CraftingMenu : public Tempest::Widget {
 
     const KeyCodec&                      keycodec;
     const Tempest::Texture2d*            backTex  = nullptr;
-    const Tempest::Texture2d*            selTex   = nullptr;
     Npc*                                 player   = nullptr;
     Interactive*                         station  = nullptr;
     std::string                          stationTitle;
