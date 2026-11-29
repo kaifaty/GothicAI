@@ -2,27 +2,32 @@
 
 #include "society/society.h"
 
-#include <memory>
+#include <array>
 #include <atomic>
-#include <future>
-#include <map>
-#include <set>
-#include <tuple>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
 
 class World;
 class Serialize;
 class Npc;
 
 // Additional residents with their own identities, not a projection of native NPCs.
-// The logical clock owns the action until the selected walker is handed to the world.
+// Partitioned into independent regions so mass schedule shifts prepare in parallel
+// and hot state stays compact without keeping redundant full-world copies.
 class ResidentDistrict final {
   public:
-    ResidentDistrict(const World& owner, std::string source, const std::filesystem::path& config, std::string_view checkpoint={});
-    ResidentDistrict(const ResidentDistrict&) = delete; // Sim refers to data.
+    ResidentDistrict(const World& owner, std::string source, const std::filesystem::path& config,
+                     std::string_view checkpoint={}, const std::filesystem::path& sourceDir={});
+    ResidentDistrict(const ResidentDistrict&) = delete;
     ~ResidentDistrict();
+
     void advance(Society::Time now);
     void save(Serialize& out, const World& owner);
     static std::unique_ptr<ResidentDistrict> load(Serialize& in, World& owner);
+
     // First encounter pilot: one selected walking resident, one-way native ownership.
     void selectWalker(uint32_t id);
     void tick(World& owner);
@@ -30,21 +35,26 @@ class ResidentDistrict final {
     void forget(const Npc& npc) { if(actor==&npc) actor=nullptr; }
 
     struct Resident {
-      std::string_view key, state, from, to, edgeFrom, edgeTo;
+      std::string key;
+      std::string_view state, from, to, edgeFrom, edgeTo;
       Society::Time began, ends, depart, arrive;
       uint32_t routinePlace;
       bool waiting;
       std::array<float,3> position, feet;
       };
     Resident resident(const World& owner, uint32_t id);
+
     struct Interest {
       uint32_t nearest = Society::NoNpc;
       size_t residents = 0, testedGroups = 0;
       };
     Interest nearby(const World& owner, const std::array<float,3>& center, float radius);
-    size_t size() const { return rows.key.size(); }
-    size_t clocks() const { return data.npcs.size(); }
-    double clockRate() const { return data.clockRate; }
+
+    size_t size() const { return totalResidents; }
+    size_t clocks() const { return totalClocks; }
+    size_t regionCount() const { return regions.size(); }
+    double clockRate() const { return rate; }
+
     struct Publication {
       Society::Time at = 0;
       uint64_t elapsedNs = 0, events = 0;
@@ -53,47 +63,57 @@ class ResidentDistrict final {
       };
     const Publication& lastPublication() const { return last; }
 
-  private:
-    using Journey = std::tuple<uint32_t,uint32_t,Society::Time,Society::Time,uint32_t>;
-    using Cell = std::pair<int32_t,int32_t>;
-    struct Group {
-      std::set<uint32_t> ids;
+    struct MemoryStats {
+      size_t regions = 0;
+      size_t templates = 0;
       size_t residents = 0;
-      std::set<Cell> footprint;
+      size_t clocks = 0;
+      size_t liveTimelines = 0;
+      size_t stateBytes = 0;
+      size_t queueBytes = 0;
+      size_t indexBytes = 0;
+      size_t batchBytes = 0;
+      size_t compressedSourceBytes = 0;
       };
-    using Groups = std::map<Journey,Group>;
-    // Each version owns its caches as well as the state and index: even a read of
-    // a route can populate Paths. The maps contain pointers/iterators into this version.
-    struct Timeline {
-      Timeline(const Society::DistrictResidents& rows, Society::Sim sim);
-      Timeline(const Timeline&)=delete;
-      void advance(Society::Time now);
-      void updateLocation(uint32_t id);
-      void collectMassArrivals();
-      const Society::DistrictResidents& rows;
-      Society::Sim sim;
-      Society::DecisionBatch batch;
-      std::vector<Society::Choice> choices;
-      Groups groups;
-      std::map<Cell,std::set<const Group*>> cells;
-      std::vector<Groups::iterator> membership;
-      std::vector<Society::Time> massArrivals;
-      uint64_t prepareNs=0, batchNs=0;
+    MemoryStats memoryStats() const;
+
+  private:
+    struct WorldTemplate;
+    struct Timeline;
+    struct Region;
+    class  PrepPool;
+
+    struct LoadedRegionSpec {
+      size_t templateIndex = 0;
+      std::string prefix;
+      uint64_t seed = 0;
+      std::string checkpoint;
       };
-    void prepare(std::unique_ptr<Timeline> spare, Society::Time now);
+
+    ResidentDistrict(const World& owner,
+                     std::vector<std::shared_ptr<const WorldTemplate>> templates,
+                     std::vector<LoadedRegionSpec> specs,
+                     bool decisionsEnabled);
+
+    void initRegions(std::vector<LoadedRegionSpec> specs, bool decisionsEnabled);
+    void scheduleRegion(Region& r, std::unique_ptr<Timeline> spare, Society::Time now);
+    void recomputeNextWake();
+    std::pair<Region*, uint32_t> locate(uint32_t globalId) const;
     void transfer(Npc* npc);
-    float support(const World& owner, const Society::Paths::Sample& sample, uint32_t guild) const;
-    std::string            source;
-    Society::DistrictResidents rows;
-    Society::World         data;
-    std::unique_ptr<Timeline> front;
-    std::vector<Society::Time> shifts;
-    Society::Time due = 0;
-    std::atomic_bool stopping = false;
-    std::future<std::unique_ptr<Timeline>> prepared;
-    Publication last;
-    uint32_t selected = Society::NoNpc;
-    uint32_t nextInClock = Society::NoNpc;
-    bool transferred = false;
-    Npc* actor = nullptr;
+    float support(const World& owner, const Society::World& data, const Society::Paths::Sample& sample, uint32_t guild) const;
+
+    std::vector<std::shared_ptr<const WorldTemplate>> templates;
+    std::vector<std::unique_ptr<Region>>              regions;
+    std::unique_ptr<PrepPool>                         pool;
+    std::atomic_bool                                  stopping = false;
+    size_t                                            totalResidents = 0;
+    size_t                                            totalClocks = 0;
+    double                                            rate = 0;
+    bool                                              decisions = false;
+    Society::Time                                     nextWake = 0;
+    Publication                                       last;
+    uint32_t                                          selected = Society::NoNpc;
+    uint32_t                                          nextInClock = Society::NoNpc;
+    bool                                              transferred = false;
+    Npc*                                              actor = nullptr;
   };

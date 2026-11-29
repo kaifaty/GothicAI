@@ -79,6 +79,72 @@ const std::vector<Nearby::Item>& Nearby::at(uint32_t g) {
   return list;
   }
 
+const std::vector<Nearby::Item>& SharedCaches::nearbyAt(uint32_t g) {
+  if(nearbyDone[g].load(std::memory_order_acquire)!=0)
+    return nearbyLists[g];
+  struct Scratch {
+    std::vector<int64_t>  dist;
+    std::vector<uint32_t> stamp, visited;
+    std::vector<std::pair<int64_t,uint32_t>> heap;
+    uint32_t round = 0;
+    };
+  thread_local Scratch sc;
+  const auto& w = *world;
+  const size_t n = w.points.size();
+  if(sc.stamp.size()!=n) {
+    sc.dist.assign(n,0);
+    sc.stamp.assign(n,0);
+    sc.round = 0;
+    }
+  if(++sc.round==0) {
+    std::fill(sc.stamp.begin(),sc.stamp.end(),0u);
+    sc.round = 1;
+    }
+  const auto later = [](const std::pair<int64_t,uint32_t>& x, const std::pair<int64_t,uint32_t>& y) { return x>y; };
+  sc.heap.clear();
+  sc.visited.clear();
+  sc.dist[g]  = 0;
+  sc.stamp[g] = sc.round;
+  sc.heap.emplace_back(0,g);
+  while(!sc.heap.empty()) {
+    std::pop_heap(sc.heap.begin(),sc.heap.end(),later);
+    const auto [d,u] = sc.heap.back();
+    sc.heap.pop_back();
+    if(d!=sc.dist[u])
+      continue;
+    sc.visited.push_back(u);
+    for(uint32_t k=w.edgeBegin[u]; k<w.edgeBegin[u+1]; ++k) {
+      const uint32_t v  = w.edgeTo[k];
+      const int64_t  nd = d+w.edgeCm[k];
+      if(nd>reach)
+        continue;
+      if(sc.stamp[v]!=sc.round || nd<sc.dist[v]) {
+        sc.stamp[v] = sc.round;
+        sc.dist[v]  = nd;
+        sc.heap.emplace_back(nd,v);
+        std::push_heap(sc.heap.begin(),sc.heap.end(),later);
+        }
+      }
+    }
+  std::vector<Nearby::Item> built;
+  for(auto u:sc.visited)
+    for(uint32_t k=w.targetBegin[u]; k<w.targetBegin[u+1]; ++k) {
+      const uint32_t t = w.targets[k];
+      const int64_t cm = sc.dist[u]+(targetIsPoint(t) ? w.points.graphCm[targetId(t)] : 0);
+      if(cm<=reach)
+        built.push_back({int32_t(cm),t,w.targetKind[k]});
+      }
+  std::sort(built.begin(),built.end(),[](const Nearby::Item& a, const Nearby::Item& b) {
+    return a.cm!=b.cm ? a.cm<b.cm : a.target!=b.target ? a.target<b.target : a.kind<b.kind;
+    });
+  std::lock_guard lock(nearbyMu);
+  if(nearbyDone[g].load(std::memory_order_relaxed)==0) {
+    nearbyLists[g] = std::move(built);
+    nearbyDone[g].store(1,std::memory_order_release);
+    }
+  return nearbyLists[g];
+  }
+
 namespace detail {
 namespace {
 
@@ -110,7 +176,7 @@ Hold hold(const Sim& sim, uint32_t npc) {
 bool critical(const Sim& sim, uint32_t npc) {
   const size_t n = needCount(*sim.world);
   for(size_t k=0; k<n; ++k)
-    if(sim.s.needZone[size_t(npc)*n+k]==2)
+    if(getNeedZone(sim.s,n,npc,k)==2)
       return true;
   return false;
   }
@@ -119,7 +185,7 @@ bool critical(const Sim& sim, uint32_t npc) {
 bool wanting(const Sim& sim, uint32_t npc) {
   const size_t n = needCount(*sim.world);
   for(size_t k=0; k<n; ++k)
-    if(sim.s.needZone[size_t(npc)*n+k]>0)
+    if(getNeedZone(sim.s,n,npc,k)>0)
       return true;
   return false;
   }
@@ -137,7 +203,7 @@ bool unfilled(const Sim& sim, uint32_t npc) {
   const uint16_t next  = state==NoState ? NoState : w.followState[state];
   const size_t n = needCount(w);
   for(size_t k=0; k<n; ++k)
-    if(sim.s.needZone[size_t(npc)*n+k]>=least && !fills(w,state,k) && !(next!=NoState && fills(w,next,k)))
+    if(getNeedZone(sim.s,n,npc,k)>=least && !fills(w,state,k) && !(next!=NoState && fills(w,next,k)))
       return true;
   return false;
   }
@@ -162,7 +228,7 @@ bool fillsCritical(const Sim& sim, uint32_t npc, uint16_t state) {
     return false;
   const size_t n = needCount(w);
   for(size_t k=0; k<n; ++k)
-    if(sim.s.needZone[size_t(npc)*n+k]==2 && w.config.states.fill[size_t(row)*n+k]>0)
+    if(getNeedZone(sim.s,n,npc,k)==2 && w.config.states.fill[size_t(row)*n+k]>0)
       return true;
   return false;
   }
@@ -220,8 +286,7 @@ bool nextAnchorRun(const Sim& sim, uint32_t npc, AnchorRun& run) {
 double forecastLow(const Sim& sim, uint32_t npc, size_t k, const AnchorRun& run) {
   const auto& w = *sim.world;
   const auto& s = sim.s;
-  const size_t i = size_t(npc)*needCount(w)+k;
-  const double decay = s.needDecay[i];
+  const double decay = needDecay(sim,npc,k);
   double level = needLevel(sim,npc,k);
   level = needLevelAt(level,needRate(w,k,decay,entryState(sim,npc,s.entry[npc]),false),s.now,run.begin);
   double low = level;
@@ -262,9 +327,9 @@ uint16_t& holders(State& s, OptionType type, uint32_t object, uint32_t point) {
 
 void scheduleActivity(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
-  Time next = s.actEnd[npc];
-  if(s.deferred[npc]!=0)
-    next = std::min(next,s.actMin[npc]);
+  Time next = s.actEnd[npc]==NeverSimTime ? Never : Time(s.actEnd[npc]);
+  if(s.deferred[npc]!=0 && s.actMin[npc]!=NeverSimTime)
+    next = std::min(next,Time(s.actMin[npc]));
   s.actSeq[npc] = push(s,std::max(next,s.now),npc,Pending::Activity)+1;
   }
 
@@ -381,9 +446,9 @@ void startChosen(Sim& sim, uint32_t npc, const Option& o) {
   s.actKind[npc]   = o.kind;
   s.actPoint[npc]  = o.point;
   s.actObject[npc] = o.object;
-  s.actBegin[npc]  = -1;
-  s.actMin[npc]    = Never;
-  s.actEnd[npc]    = Never;
+  s.actBegin[npc]  = NoSimTime;
+  s.actMin[npc]    = NeverSimTime;
+  s.actEnd[npc]    = NeverSimTime;
   s.actFinish[npc] = uint8_t(FinishReason::MaxTime);
   s.actSeq[npc]    = 0;
   s.deferred[npc]  = 0;
@@ -416,7 +481,7 @@ Time duration(const Sim& sim, uint32_t npc, uint16_t kind, uint16_t state, std::
   for(size_t k=0; k<n && row!=NoState; ++k) {
     if(!(w.config.states.fill[size_t(row)*n+k]>0))
       continue;
-    const double rate = needRate(w,k,sim.s.needDecay[size_t(npc)*n+k],state,false);
+    const double rate = needRate(w,k,needDecay(sim,npc,k),state,false);
     const double low  = w.config.needs.low[k];
     const double goal = anchored ? (levels[k]<=low ? low : levels[k]) : 1.0;
     double need = 0;
@@ -445,7 +510,7 @@ Time walk(Sim& sim, uint32_t npc, uint32_t from, uint32_t to) {
   const auto& w = *sim.world;
   if(to==NoPoint || to==from || near(w,to,from))
     return 0;
-  const int64_t cm = sim.paths.length(from,to);
+  const int64_t cm = sim.pathLength(from,to);
   return cm<0 ? 0 : travelSeconds(cm,w.npcs.walkCmPerS[npc],w.clockRate);
   }
 
@@ -480,7 +545,7 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
   thread_local std::vector<uint8_t> seen;
   cands.clear();
   seen.assign(w.config.objectKinds.size(),0);
-  const auto& list = sim.nearby.at(w.points.graph[origin]);
+  const auto& list = sim.nearbyAt(w.points.graph[origin]);
   const int64_t offset = w.points.graphCm[origin];
   const double  speed  = w.npcs.walkCmPerS[npc];
   const bool    actPoint = mode==Mode::Chosen;
@@ -569,7 +634,7 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
     std::fill(under.begin(),under.end(),0.0);
   const auto wanted = [&](uint16_t state) {
     for(size_t k=0; k<n; ++k)
-      if((s.needZone[size_t(npc)*n+k]>0 || under[k]<0) && fills(w,state,k))
+      if((getNeedZone(s,n,npc,k)>0 || under[k]<0) && fills(w,state,k))
         return true;
     return false;
     };
@@ -606,7 +671,7 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
       }
     }
   if(home!=NoPoint && left>0)
-    for(const auto& it:sim.nearby.at(w.points.graph[home])) {
+    for(const auto& it:sim.nearbyAt(w.points.graph[home])) {
       const uint32_t id = targetId(it.target);
       auto& c = backCm[targetIsPoint(it.target) ? id : w.objects.waypoint[id]];
       if(c!=-2)
@@ -671,13 +736,13 @@ void resetDecisions(Sim& sim) {
   std::fill(s.actKind.begin(),s.actKind.end(),NoKind);
   std::fill(s.actPoint.begin(),s.actPoint.end(),NoPoint);
   std::fill(s.actObject.begin(),s.actObject.end(),NoObject);
-  std::fill(s.actBegin.begin(),s.actBegin.end(),-1);
-  std::fill(s.actMin.begin(),s.actMin.end(),Never);
-  std::fill(s.actEnd.begin(),s.actEnd.end(),Never);
+  std::fill(s.actBegin.begin(),s.actBegin.end(),NoSimTime);
+  std::fill(s.actMin.begin(),s.actMin.end(),NeverSimTime);
+  std::fill(s.actEnd.begin(),s.actEnd.end(),NeverSimTime);
   std::fill(s.actFinish.begin(),s.actFinish.end(),uint8_t(FinishReason::MaxTime));
   std::fill(s.actSeq.begin(),s.actSeq.end(),0);
   std::fill(s.recheckSeq.begin(),s.recheckSeq.end(),0);
-  std::fill(s.forecastFor.begin(),s.forecastFor.end(),-1);
+  std::fill(s.forecastFor.begin(),s.forecastFor.end(),NoSimTime);
   std::fill(s.routineTarget.begin(),s.routineTarget.end(),NoObject);
   std::fill(s.routineKind.begin(),s.routineKind.end(),NoKind);
   std::fill(s.routineWait.begin(),s.routineWait.end(),0);
@@ -716,8 +781,8 @@ void beginEntry(Sim& sim, uint32_t npc) {
   const auto& w = *sim.world;
   const auto e = entryAt(w,npc,s.now);
   s.stateEntry[npc] = e;
-  s.stateEnd[npc]   = stateEndAt(w,npc,e,s.now);
-  push(s,s.stateEnd[npc]+StartDelay,npc,Pending::Begin);
+  s.stateEnd[npc]   = toSimTime(stateEndAt(w,npc,e,s.now));
+  push(s,Time(s.stateEnd[npc])+StartDelay,npc,Pending::Begin);
   const auto h = hold(sim,npc);
   const bool yields = h==Hold::Free || (h==Hold::Anchor && critical(sim,npc));
   const uint8_t cause = h==Hold::Free ? CauseFreeEntry : CauseAnchorCritical;
@@ -774,9 +839,9 @@ void onSegment(Sim& sim, uint32_t npc) {
   thread_local std::vector<double> under;
   under.resize(needCount(*sim.world));
   const Time run = forecast(sim,npc,under);
-  if(run<0 || s.forecastFor[npc]==run)
+  if(run<0 || s.forecastFor[npc]==toSimTime(run))
     return;
-  s.forecastFor[npc] = run;
+  s.forecastFor[npc] = toSimTime(run);
   ask(sim,npc,CauseForecast);
   }
 
@@ -891,7 +956,7 @@ void routinePlace(Sim& sim, uint32_t npc) {
 void arrivedChosen(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
   s.bodySeq[npc]  = 0;
-  s.actBegin[npc] = s.now;
+  s.actBegin[npc] = toSimTime(s.now);
   thread_local std::vector<double> levels;
   levelsNow(sim,npc,levels);
   bool full = false;
@@ -899,9 +964,9 @@ void arrivedChosen(Sim& sim, uint32_t npc) {
   const bool anchored = hold(sim,npc)==Hold::Anchor;
   const Time dur = duration(sim,npc,s.actKind[npc],s.state[npc],levels,anchored,full);
   const Time longest = Time(sim.world->config.objectKinds.minutes[s.actKind[npc]])*60;
-  s.actEnd[npc]    = s.now+dur;
+  s.actEnd[npc]    = toSimTime(s.now+dur);
   s.actFinish[npc] = uint8_t(!full ? FinishReason::MaxTime : anchored ? FinishReason::AboveLow : FinishReason::Setpoint);
-  s.actMin[npc]  = s.now+std::min(dec(sim).minDwell,longest);
+  s.actMin[npc]    = toSimTime(s.now+std::min(dec(sim).minDwell,longest));
   scheduleActivity(sim,npc);
   }
 
@@ -910,7 +975,7 @@ void onActivity(Sim& sim, uint32_t npc) {
   s.actSeq[npc] = 0;
   if(modeOf(s,npc)!=Mode::Chosen || s.actBegin[npc]<0)
     return;
-  if(s.now>=s.actEnd[npc]) {
+  if(s.actEnd[npc]!=NeverSimTime && s.now>=s.actEnd[npc]) {
     const uint8_t held = s.deferred[npc];
     emitOption(sim,EventKind::ActivityFinished,npc,s.actFinish[npc]);
     release(sim,npc);
@@ -918,7 +983,7 @@ void onActivity(Sim& sim, uint32_t npc) {
     ask(sim,npc,uint8_t(CauseFinished | held));
     return;
     }
-  if(s.deferred[npc]!=0 && s.now>=s.actMin[npc]) {
+  if(s.deferred[npc]!=0 && s.actMin[npc]!=NeverSimTime && s.now>=s.actMin[npc]) {
     const uint8_t held = s.deferred[npc];
     s.deferred[npc] = 0;
     ask(sim,npc,held);
@@ -954,7 +1019,7 @@ size_t buildBatch(Sim& sim, DecisionBatch& out) {
       thread_local std::vector<double> under;
       under.resize(needCount(*sim.world));
       if(const Time run = forecast(sim,npc,under); run>=0)
-        s.forecastFor[npc] = run;
+        s.forecastFor[npc] = toSimTime(run);
       }
     const size_t row = b.npc.size()-1, K = b.stride;
     uint32_t allowed = 0;
@@ -1077,7 +1142,7 @@ void teacherScores(const Sim& sim, const DecisionBatch& b, std::span<float> scor
     decay.resize(n);
     for(size_t k=0; k<n; ++k) {
       now[k]   = needLevel(sim,npc,k);
-      decay[k] = s.needDecay[size_t(npc)*n+k];
+      decay[k] = needDecay(sim,npc,k);
       }
     // Foresight: in a free entry, a need that would be critical in the next anchor run counts at its forecast low,
     // so what fills it now is worth what it saves there.

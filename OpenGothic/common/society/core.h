@@ -21,7 +21,8 @@ inline bool later(const Pending& x, const Pending& y) {
   }
 
 // sim.cpp
-uint64_t push(State& s, Time t, uint32_t npc, Pending::Kind kind);
+SimTime  toSimTime(Time t);
+Seq      push(State& s, Time t, uint32_t npc, Pending::Kind kind);
 void     pushBody(State& s, Time t, uint32_t npc, Pending::Kind kind);
 // An event of the journal; one that can change what a person does ends its needs' segment (thresholds first).
 void     emit(Sim& sim, EventKind kind, uint32_t npc, uint8_t reason, uint32_t a, uint32_t b, Time c = 0);

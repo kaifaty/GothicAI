@@ -81,9 +81,15 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
   if(a.size()==2 && a[1]=="district") {
     if(!w.residentDistrict())
       throw std::runtime_error("no resident district installed");
-    const auto& publication=w.residentDistrict()->lastPublication();
-    event("resident_district","\"residents\":"+std::to_string(w.residentDistrict()->size())+
-          ",\"routine_clocks\":"+std::to_string(w.residentDistrict()->clocks())+
+    const auto& d = *w.residentDistrict();
+    const auto& publication=d.lastPublication();
+    const auto mem=d.memoryStats();
+    event("resident_district","\"residents\":"+std::to_string(d.size())+
+          ",\"routine_clocks\":"+std::to_string(d.clocks())+
+          ",\"regions\":"+std::to_string(mem.regions)+",\"templates\":"+std::to_string(mem.templates)+
+          ",\"state_bytes\":"+std::to_string(mem.stateBytes)+",\"queue_bytes\":"+std::to_string(mem.queueBytes)+
+          ",\"index_bytes\":"+std::to_string(mem.indexBytes)+",\"batch_bytes\":"+std::to_string(mem.batchBytes)+
+          ",\"source_bytes\":"+std::to_string(mem.compressedSourceBytes)+
           ",\"last_due\":"+std::to_string(publication.at)+",\"queue_pops\":"+std::to_string(publication.events)+
           ",\"publish_ns\":"+std::to_string(publication.elapsedNs)+
           ",\"prepared\":"+(publication.prepared ? "true" : "false")+

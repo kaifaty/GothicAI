@@ -10,12 +10,16 @@
 // Folder rule (README.md here): the standard library and rapidjson only, nothing from the engine.
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <memory>
+#include <mutex>
 #include <set>
+#include <shared_mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -26,7 +30,12 @@ namespace Society {
 
 // Integer game seconds since day 0, 00:00. Routine bounds in the export are minutes of the day.
 using Time = int64_t;
-constexpr Time DaySeconds = 24*60*60;
+// Compact game seconds inside hot per-NPC State (~68 game years; -1 unset, INT32_MAX never).
+using SimTime = int32_t;
+using Seq = uint32_t;
+constexpr Time    DaySeconds   = 24*60*60;
+constexpr SimTime NoSimTime    = -1;
+constexpr SimTime NeverSimTime = std::numeric_limits<SimTime>::max();
 
 constexpr uint32_t NoPoint = 0xFFFFFFFFu;
 constexpr uint16_t NoKind  = 0xFFFFu;
@@ -348,6 +357,7 @@ Time    needCrossing(const World& world, size_t need, double level, double rate,
 // a straight segment); -1 when they are in different components. Dijkstra, cached by the pair of waynet points.
 class Paths {
   public:
+    Paths() = default;
     explicit Paths(const World& world);
     int64_t length(uint32_t from, uint32_t to);
     // The points of that walk in order, both ends included; empty when there is none. For the marks' positions.
@@ -524,6 +534,9 @@ struct SimConfig {
   // People decide (the config needs its `decisions` section): advance hands out the decision rows and act takes a
   // choice for each. Off, the routine decides as before, byte for byte.
   bool     decisions = false;
+  // Record only TravelStarted, Arrived and Teleported in State::events (used by ResidentDistrict to avoid
+  // allocating/buffering unused journal entries while keeping spatial tracking exact).
+  bool     movementEventsOnly = false;
   };
 
 // A small generator of its own per world (xoshiro256**): part of the state and of every snapshot. The routine and
@@ -544,16 +557,18 @@ struct Pending {
   // Activity: a chosen activity's end or the end of its least time with a decision deferred; Recheck: a decider's
   // check whether a need in want is still not filled by what it does (decisions.recheck after its last decision).
   enum Kind : uint8_t { RoutineChange = 0, Arrival = 1, Begin = 2, Settle = 3, Need = 4, Activity = 5, Recheck = 6 };
-  Time     time = 0;
-  uint64_t seq  = 0;
+  SimTime  time = 0;
+  Seq      seq  = 0;
   uint32_t npc  = 0;
   Kind     kind = RoutineChange;
   };
 
 enum NpcFlag : uint8_t {
-  Moving       = 1, // on the way: from `place` to `dest`, arrives at `arrive`
-  AtStart      = 2, // has not left the start placement yet
-  PendingStart = 4, // a routine entry's state waits for the decision asked at its start
+  Moving       = 1,  // on the way: from `place` to `dest`, arrives at `arrive`
+  AtStart      = 2,  // has not left the start placement yet
+  PendingStart = 4,  // a routine entry's state waits for the decision asked at its start
+  NeedMoving   = 8,  // moving flag of the currently open needs segment
+  NeedInactive = 16, // before the first needs segment opens (rate is 0)
   };
 
 // What a decider does: its routine, a chosen activity (walking to it or at it), or a chosen activity just over,
@@ -561,56 +576,70 @@ enum NpcFlag : uint8_t {
 enum class Mode : uint8_t { Routine = 0, Chosen = 1, Finished = 2 };
 
 // The changing state: arrays by field (SoA), indices only, no pointers; capacities fixed by makeSim.
+// Compact hot layout: 32-bit game seconds and queue sequence numbers; needDecay and needRate are derived on demand
+// from World::npcDecay, seed, needState and NeedMoving/NeedInactive flags; needZones packs 2 bits per need.
 struct State {
   Time                  now = 0;
-  uint64_t              seq = 0;
+  uint64_t              seq = 0;       // total events ever pushed (seq - processed == queue.size())
+  Seq                   queueSeq = 0;  // 32-bit sequence counter for Pending::seq, rebased before wrap
   Rng                   rng;
-  std::vector<Pending>  queue;      // binary heap by (time, seq)
-  std::vector<uint32_t> place;      // the point it stands at, or the walk's start while Moving
-  std::vector<uint32_t> dest;       // the walk's end, NoPoint when not Moving
-  std::vector<Time>     depart;     // when the walk began, while Moving
-  std::vector<Time>     arrive;     // when it arrives, while Moving
-  std::vector<uint64_t> bodySeq;    // the sequence number of the body event in force, 0 for none
-  std::vector<uint16_t> entry;      // routine entry in force (Npc::currentRoutine), NoEntry
-  std::vector<uint16_t> stateEntry; // the entry whose state is done and whose point it goes to, NoEntry
-  std::vector<Time>     stateEnd;   // when that state ends (stateEndAt; four hours on for start_aistate)
-  std::vector<uint16_t> state;      // ZS_* being done (index in World::stateNames), also on the way, as the engine
-  std::vector<Time>     stateStart; // when that state began
-  std::vector<uint8_t>  flags;      // NpcFlag
+  std::vector<Pending>  queue;         // binary heap by (time, seq)
+  std::vector<uint32_t> place;         // the point it stands at, or the walk's start while Moving
+  std::vector<uint32_t> dest;          // the walk's end, NoPoint when not Moving
+  std::vector<SimTime>  depart;        // when the walk began, while Moving
+  std::vector<SimTime>  arrive;        // when it arrives, while Moving
+  std::vector<Seq>      bodySeq;       // the sequence number + 1 of the body event in force, 0 for none
+  std::vector<uint16_t> entry;         // routine entry in force (Npc::currentRoutine), NoEntry
+  std::vector<uint16_t> stateEntry;    // the entry whose state is done and whose point it goes to, NoEntry
+  std::vector<SimTime>  stateEnd;      // when that state ends (stateEndAt; four hours on for start_aistate)
+  std::vector<uint16_t> state;         // ZS_* being done (index in World::stateNames), also on the way, as the engine
+  std::vector<SimTime>  stateStart;    // when that state began
+  std::vector<uint8_t>  flags;         // NpcFlag
   // Needs, only with a config that has them (empty otherwise), [npc × needs] or by NPC:
-  std::vector<double>   needLevel;  // [npc × needs]: the level at needSince
-  std::vector<double>   needRate;   // [npc × needs]: per game second on the segment
-  std::vector<double>   needDecay;  // [npc × needs]: own decay per game second, World::npcDecay with the seed's noise
-  std::vector<uint8_t>  needZone;   // [npc × needs]: the zone the journal last gave
-  std::vector<Time>     needSince;  // by NPC: when its segment began
-  std::vector<uint64_t> needSeq;    // by NPC: the sequence number + 1 of its need event in force, 0 for none
-  std::vector<Time>     needAt;     // by NPC: that event's time (never later than the first crossing)
+  std::vector<double>   needLevel;     // [npc × needs]: the level at needSince
+  std::vector<uint8_t>  needZones;     // [npc × ceil(needs/4)]: 2 bits per need, the zone the journal last gave
+  std::vector<uint16_t> needState;     // by NPC: state of the currently open needs segment
+  std::vector<SimTime>  needSince;     // by NPC: when its segment began
+  std::vector<Seq>      needSeq;       // by NPC: the sequence number + 1 of its need event in force, 0 for none
+  std::vector<SimTime>  needAt;        // by NPC: that event's time (never later than the first crossing)
   // Decisions, only with SimConfig::decisions (empty otherwise), by NPC unless said:
-  std::vector<uint8_t>  mode;       // Mode
-  std::vector<uint8_t>  want;       // Cause bits asked at this second, 0 for none
-  std::vector<uint8_t>  deferred;   // Cause bits held until the chosen activity's least time is over
-  std::vector<uint8_t>  actType;    // the chosen activity: OptionType, kind, where, the object
+  std::vector<uint8_t>  mode;          // Mode
+  std::vector<uint8_t>  want;          // Cause bits asked at this second, 0 for none
+  std::vector<uint8_t>  deferred;      // Cause bits held until the chosen activity's least time is over
+  std::vector<uint8_t>  actType;       // the chosen activity: OptionType, kind, where, the object
   std::vector<uint16_t> actKind;
   std::vector<uint32_t> actPoint, actObject;
-  std::vector<Time>     actBegin;   // when it began at its place, -1 on the way
-  std::vector<Time>     actMin;     // its least time is over
-  std::vector<Time>     actEnd;     // its end: needs at the setpoint or its kind's longest time
-  std::vector<uint8_t>  actFinish;  // the FinishReason at actEnd: Setpoint, AboveLow (an anchor entry) or MaxTime
-  std::vector<uint64_t> actSeq;     // the sequence number + 1 of its activity event in force, 0 for none
-  std::vector<uint64_t> recheckSeq; // the sequence number + 1 of its recheck event in force, 0 for none
-  std::vector<uint16_t> objectUse;  // by object: holders — the routine's users, chosen activities, reservations
-  std::vector<uint16_t> pointUse;   // by point: the same
+  std::vector<SimTime>  actBegin;      // when it began at its place, NoSimTime on the way
+  std::vector<SimTime>  actMin;        // its least time is over, NeverSimTime none
+  std::vector<SimTime>  actEnd;        // its end: needs at the setpoint or its kind's longest time, NeverSimTime none
+  std::vector<uint8_t>  actFinish;     // the FinishReason at actEnd: Setpoint, AboveLow (an anchor entry) or MaxTime
+  std::vector<Seq>      actSeq;        // the sequence number + 1 of its activity event in force, 0 for none
+  std::vector<Seq>      recheckSeq;    // the sequence number + 1 of its recheck event in force, 0 for none
+  std::vector<uint16_t> objectUse;     // by object: holders — the routine's users, chosen activities, reservations
+  std::vector<uint16_t> pointUse;      // by point: the same
   std::vector<uint32_t> routineTarget; // the place the routine uses now (World::targets' encoding), NoObject for none
   std::vector<uint16_t> routineKind;   // that place's kind
   std::vector<uint8_t>  routineWait;   // 1: doing a kind's state at its entry's point, every place full of the routine's
                                        // users; it takes one as it goes free
-  std::vector<Time>     forecastFor; // the start of the anchor entry a forecast decision was asked for, -1 none
-  std::vector<uint32_t> asked;      // NPCs with `want`, in the order asked
-  DecisionBatch         batch;      // the rows handed out and not answered yet
+  std::vector<SimTime>  forecastFor;   // the start of the anchor entry a forecast decision was asked for, NoSimTime none
+  std::vector<uint32_t> asked;         // NPCs with `want`, in the order asked
+  DecisionBatch         batch;         // the rows handed out and not answered yet
   uint64_t              decisions = 0;
-  std::vector<Event>    events;     // the journal since the last drainEvents
+  std::vector<Event>    events;        // the journal since the last drainEvents
   uint64_t              processed = 0, emitted = 0;
   };
+
+inline size_t  needZoneStride(size_t needs) { return (needs+3)/4; }
+inline uint8_t getNeedZone(const State& s, size_t needs, uint32_t npc, size_t k) {
+  const size_t stride = needZoneStride(needs);
+  return uint8_t((s.needZones[size_t(npc)*stride+(k>>2)] >> ((k&3)*2)) & 3u);
+  }
+inline void    setNeedZone(State& s, size_t needs, uint32_t npc, size_t k, uint8_t z) {
+  const size_t stride = needZoneStride(needs);
+  auto& byte = s.needZones[size_t(npc)*stride+(k>>2)];
+  const uint8_t shift = uint8_t((k&3)*2);
+  byte = uint8_t((byte & ~(3u<<shift)) | ((z&3u)<<shift));
+  }
 
 struct Snapshot {
   State state;
@@ -626,6 +655,7 @@ struct Snapshot {
 // outside the snapshot.
 class Nearby {
   public:
+    Nearby() = default;
     explicit Nearby(const World& world);
     struct Item { int32_t cm; uint32_t target; uint16_t kind; };
     const std::vector<Item>& at(uint32_t waynetPoint);
@@ -658,19 +688,52 @@ struct PlaceIndex {
   std::set<Slot> available;
   };
 
-struct Sim {
-  const World* world = nullptr;
-  SimConfig    config;
-  State        s;
-  Paths        paths;
-  Nearby       nearby;
-  PlaceIndex   places;
-  uint64_t     seed = 0;
-  size_t       drained = 0;
-  explicit Sim(const World& w) : world(&w), paths(w), nearby(w) {}
+// Thread-safe immutable-world path and nearby caches shared across many Sim instances (regions)
+// that run over the same World, avoiding per-region duplication of waynet/menu tables.
+class SharedCaches {
+  public:
+    explicit SharedCaches(const World& world);
+    int64_t                      length(uint32_t from, uint32_t to);
+    const std::vector<uint32_t>& route(uint32_t from, uint32_t to);
+    Paths::Sample                sample(uint32_t from, uint32_t to, double fraction);
+    const std::vector<Nearby::Item>& nearbyAt(uint32_t waynetPoint);
+
+  private:
+    int64_t search(uint32_t from, uint32_t to, std::vector<uint32_t>* points = nullptr) const;
+
+    const World*                                                     world = nullptr;
+    int64_t                                                          reach = 0;
+    std::shared_mutex                                                lengthMu;
+    std::unordered_map<uint64_t,int64_t>                             lengthCache;
+    std::shared_mutex                                                routeMu;
+    std::unordered_map<uint64_t,std::unique_ptr<std::vector<uint32_t>>> routeCache;
+    std::mutex                                                       nearbyMu;
+    std::vector<std::vector<Nearby::Item>>                           nearbyLists;
+    std::unique_ptr<std::atomic<uint8_t>[]>                          nearbyDone;
   };
 
-Sim      makeSim(const World& world, const SimConfig& config);
+struct Sim {
+  const World*  world  = nullptr;
+  SharedCaches* shared = nullptr; // optional shared waynet/nearby cache across regions of the same World
+  SimConfig     config;
+  State         s;
+  Paths         paths;
+  Nearby        nearby;
+  PlaceIndex    places;
+  uint64_t      seed = 0;
+  size_t        drained = 0;
+  explicit Sim(const World& w, SharedCaches* caches = nullptr)
+    : world(&w), shared(caches),
+      paths(caches ? Paths{} : Paths(w)),
+      nearby(caches ? Nearby{} : Nearby(w)) {}
+
+  int64_t                          pathLength(uint32_t from, uint32_t to) { return shared ? shared->length(from,to) : paths.length(from,to); }
+  const std::vector<uint32_t>&     pathRoute(uint32_t from, uint32_t to)  { return shared ? shared->route(from,to) : paths.route(from,to); }
+  Paths::Sample                    pathSample(uint32_t from, uint32_t to, double f) { return shared ? shared->sample(from,to,f) : paths.sample(from,to,f); }
+  const std::vector<Nearby::Item>& nearbyAt(uint32_t g) { return shared ? shared->nearbyAt(g) : nearby.at(g); }
+  };
+
+Sim      makeSim(const World& world, const SimConfig& config, SharedCaches* shared = nullptr);
 // Back to the export's start (day and minute of `start`): every NPC at start_waypoint doing its entry in force, or its
 // start_aistate without a routine; every person's needs at their `start` level with its own noise from `seed`.
 void     reset(Sim& sim, uint64_t seed);
@@ -694,8 +757,10 @@ std::string serialize(const Sim& sim);
 void        deserialize(Sim& sim, std::string_view bytes);
 // The journal since the previous call; valid until the next advance, reset or restore.
 std::span<const Event> drainEvents(Sim& sim);
-// A person's level of need k at the sim's current time (its segment goes on until the next rate event).
+// A person's level, own decay and current segment rate of need k at the sim's current time.
 double   needLevel(const Sim& sim, uint32_t npc, size_t need);
+double   needDecay(const Sim& sim, uint32_t npc, size_t need);
+double   needRate(const Sim& sim, uint32_t npc, size_t need);
 // A single resident at the simulation clock; coordinates belong to the logical waynet.
 Paths::Sample location(Sim& sim, uint32_t npc, uint16_t subsecondMs=0);
 inline std::array<float,3> position(Sim& sim, uint32_t npc) { return location(sim,npc).at; }

@@ -478,7 +478,11 @@ Day dayWithMarks(const Society::World& w) {
   Day day;
   day.journal = Society::Journal::header(w,Seed);
   day.marks   = Society::Marks::header(w);
-  day.decay   = sim.s.needDecay;
+  const size_t nNeeds = Society::needCount(w);
+  day.decay.resize(w.npcs.size()*nNeeds);
+  for(uint32_t i=0; i<w.npcs.size(); ++i)
+    for(size_t k=0; k<nNeeds; ++k)
+      day.decay[size_t(i)*nNeeds+k] = Society::needDecay(sim,i,k);
   MarkStats st;
   const auto take = [&]() {
     const auto ev = Society::drainEvents(sim);
@@ -766,14 +770,13 @@ void checkNeedRules(const fs::path& root) {
   // Moving: no fill (ZS_GOTOBED fills social here, standing only); standing at the bed it fills; asleep the awake-only
   // sleep does not fall and its fill is all of the rate, food falls on.
   advanceTo(hm(0,20,1));
-  const auto& st = sim.s;
-  if(!close(st.needRate[0*n+2],-w.npcDecay[0*n+2]))
+  if(!close(Society::needRate(sim,0,2),-w.npcDecay[0*n+2]))
     fail("needs rules: on the way to bed DAY's social must only fall");
   advanceTo(hm(0,20,48,45));
-  if(!close(st.needRate[0*n+2],1.0/3600-w.npcDecay[0*n+2]))
+  if(!close(Society::needRate(sim,0,2),1.0/3600-w.npcDecay[0*n+2]))
     fail("needs rules: standing at the bed in ZS_GOTOBED DAY's social must rise by its fill minus its decay");
   advanceTo(hm(0,21,0));
-  if(!close(st.needRate[0*n+1],1.0/8/3600) || !close(st.needRate[0*n+0],-w.npcDecay[0*n+0]))
+  if(!close(Society::needRate(sim,0,1),1.0/8/3600) || !close(Society::needRate(sim,0,0),-w.npcDecay[0*n+0]))
     fail("needs rules: asleep DAY's sleep must rise by its fill only and its food fall on");
   advanceTo(hm(2,8,0));
   bool inRange = true;
@@ -830,12 +833,15 @@ void checkNeedRules(const fs::path& root) {
   const auto noisy = Society::parseWorld(RulesWorld,config("0.15"));
   auto a = Society::makeSim(noisy,Society::SimConfig{1});
   auto b = Society::makeSim(noisy,Society::SimConfig{2});
-  bool within = true;
-  for(size_t i=0; i<noisy.npcDecay.size(); ++i) {
-    const double base = noisy.npcDecay[i];
-    within = within && a.s.needDecay[i]>=base*0.85 && a.s.needDecay[i]<=base*1.15;
-    }
-  if(!within || a.s.needDecay==b.s.needDecay)
+  bool within = true, differs = false;
+  for(uint32_t i=0; i<noisy.npcs.size(); ++i)
+    for(size_t k=0; k<n; ++k) {
+      const double base = noisy.npcDecay[size_t(i)*n+k];
+      const double da = Society::needDecay(a,i,k), db = Society::needDecay(b,i,k);
+      within = within && da>=base*0.85 && da<=base*1.15;
+      differs = differs || da!=db;
+      }
+  if(!within || !differs)
     fail("needs rules: the noise must stay within ±15% and differ between seeds 1 and 2");
 
   // Bad configs are refused with the reason.
@@ -1408,6 +1414,28 @@ void checkCheckpoint(const fs::path& root) {
     };
   const auto expected = continueRun(sim);
   sameBytes("checkpoint: a resumed world divergent from the uninterrupted run",expected,continueRun(restored));
+
+  // SharedCaches must match per-Sim Paths/Nearby byte for byte, and hot Pending stays compact.
+  static_assert(sizeof(Society::Pending)<=16,"Pending queue entry must stay <= 16 bytes");
+  Society::SharedCaches shared(w);
+  auto simLocal  = Society::makeSim(w,{Seed,true});
+  auto simShared = Society::makeSim(w,{Seed,true},&shared);
+  auto runFull = [&](Society::Sim& st) {
+    Society::DecisionBatch b;
+    std::vector<Society::Choice> ch;
+    std::string out;
+    while(Society::advanceToMenu(st,b,end)!=0) {
+      Society::teacher(st,b,ch);
+      Society::act(st,ch);
+      Society::Journal::append(out,Society::drainEvents(st));
+      }
+    Society::Journal::append(out,Society::drainEvents(st));
+    return std::pair{out,Society::serialize(st)};
+    };
+  const auto [jLocal,ckLocal]   = runFull(simLocal);
+  const auto [jShared,ckShared] = runFull(simShared);
+  sameBytes("shared caches: journal diverges from local caches",jLocal,jShared);
+  sameBytes("shared caches: checkpoint diverges from local caches",ckLocal,ckShared);
   }
 
 void checkFeatureEncoding() {
@@ -1503,7 +1531,7 @@ void checkWayBack() {
       now[k] = Society::needLevel(sim,0,k);
     const auto go = [&](std::vector<double>& x, uint16_t state, bool walking, Time dt) {
       for(size_t k=0; k<n; ++k)
-        x[k] = Society::needLevelAt(x[k],Society::needRate(w,k,sim.s.needDecay[k],state,walking),0,dt);
+        x[k] = Society::needLevelAt(x[k],Society::needRate(w,k,Society::needDecay(sim,0,k),state,walking),0,dt);
       };
     h = now;
     go(h,Society::NoState,true,2400);
