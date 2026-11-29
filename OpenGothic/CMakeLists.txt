@@ -963,7 +963,7 @@ endif()
     COMMAND $<TARGET_FILE:gothic-followtrail-contract>
     DEPENDS gothic-followtrail-contract USES_TERMINAL)
 
-# Phase 0 modkit runtime spike: upstream Luau (Common, Ast, Bytecode, Compiler, VM) and standalone microbenchmark.
+# Modkit Luau runtime (upstream Luau Common, Ast, Bytecode, Compiler, VM) and standalone microbenchmark.
 add_subdirectory(lib/luau EXCLUDE_FROM_ALL)
 add_executable(gothic-mod-bench EXCLUDE_FROM_ALL tests/mod_bench.cpp)
 target_link_libraries(gothic-mod-bench PRIVATE Luau.VM Luau.Compiler)
@@ -981,6 +981,24 @@ add_custom_target(check-modkit-phase1
   COMMAND $<TARGET_FILE:gothic-modkit-phase1-contract>
   DEPENDS gothic-modkit-phase1-contract USES_TERMINAL)
 
+# Phase 2 modkit headless runner (SDK export, manifest/data/Luau validator, vertical-slice runner).
+add_executable(gothic-mod-runner EXCLUDE_FROM_ALL tools/mod_runner.cpp)
+target_link_libraries(gothic-mod-runner PRIVATE OpenGothic AiBridge)
+if(NOT MSVC)
+  target_compile_options(gothic-mod-runner PRIVATE -Wall -Wconversion -Werror)
+endif()
+
+# Phase 2 modkit contract tests (Luau ModHost, 3-mod vertical slice, migrations, hot reload, OOM, live NEWWORLD.ZEN).
+add_executable(gothic-modkit-phase2-contract EXCLUDE_FROM_ALL tests/modkit_phase2_contract.cpp)
+target_link_libraries(gothic-modkit-phase2-contract PRIVATE OpenGothic AiBridge)
+target_compile_definitions(gothic-modkit-phase2-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-phase2-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-phase2
+  COMMAND $<TARGET_FILE:gothic-modkit-phase2-contract>
+  DEPENDS gothic-modkit-phase2-contract USES_TERMINAL)
+
 # installation
 install(TARGETS Gothic2Notr DESTINATION bin)
 install(FILES "$<TARGET_FILE_DIR:Gothic2Notr>/native-catalog-version.txt" DESTINATION bin)
@@ -988,6 +1006,6 @@ install(FILES "$<TARGET_FILE_DIR:Gothic2Notr>/native-catalog-version.txt" DESTIN
 include(cmake/ZenKitGuard.cmake)
 include(cmake/EngineLayerGuard.cmake)
 include(cmake/EnginePlatform.cmake)
-# Society belongs to the RPG layer and the platform must not inherit it.
-target_link_libraries(OpenGothic society-core)
+# Society and Modkit Luau runtime belong to the RPG layer and the platform must not inherit them.
+target_link_libraries(OpenGothic society-core Luau.VM Luau.Compiler)
 include(cmake/Island.cmake)

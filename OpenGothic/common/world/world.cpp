@@ -1211,6 +1211,14 @@ const modkit::ContentRegistry& World::contentRegistry() const {
   return fallbackRegistry;
   }
 
+modkit::ModHost* World::modHost() {
+  return GameHost::inst().sessionModHost(game);
+  }
+
+const modkit::ModHost* World::modHost() const {
+  return GameHost::inst().sessionModHost(game);
+  }
+
 void World::runEffect(Effect&& e) {
   wobj.runEffect(std::move(e));
   }

@@ -2,6 +2,7 @@
 
 #include "game/definitions/basescripts.h"
 #include "game/definitions/nativebasecatalog.h"
+#include "game/gamesession.h"
 #include "world/bodytraces.h"
 #include "world/objects/npc.h"
 
@@ -42,6 +43,11 @@ std::string_view GameScript::storyNpcName(uint32_t id) {
   }
 
 std::string_view GameScript::storyItemName(uint32_t id) {
+  if(id>=modkit::ContentRegistry::ModItemIdBase) {
+    if(const auto* arch = owner.contentRegistry().findItemByRuntimeId(id))
+      return arch->id;
+    return {};
+    }
   const auto* item = NativeBaseCatalog::findIdentity(baseNativeCatalog()->identities.items,id);
   return item!=nullptr ? std::string_view(item->name) : std::string_view{};
   }

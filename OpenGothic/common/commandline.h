@@ -17,6 +17,7 @@ class CommandLine {
   public:
     CommandLine(int argc,const char** argv);
     static const CommandLine& inst();
+    static bool hasInstance() noexcept;
     static bool renderPipelineEnabled();
 
     enum GraphicBackend : uint8_t {
@@ -51,6 +52,7 @@ class CommandLine {
     int                 motionVectors()    const { return isMv;         }
     bool                doHashedAlpha()    const { return isHashAlpha;  }
     std::string_view    defaultSave()      const { return saveDef;    }
+    std::string_view    modsDir()          const { return modsPath;   }
 
     std::string         wrldDef;
 
@@ -58,6 +60,7 @@ class CommandLine {
     GraphicBackend      graphics = GraphicBackend::Vulkan;
     std::u16string      gpath, gmod;
     std::string         saveDef;
+    std::string         modsPath;
     bool                devmode      = false;
     bool                noMenu       = false;
     bool                noIntro      = false;  // -nointro: no videos, the start's dialog counts as told

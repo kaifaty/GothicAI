@@ -1,0 +1,11 @@
+{
+  "patches": [
+    {
+      "target": "ember_smithing:ember_blade",
+      "op": "merge",
+      "set": {
+        "base_value": 500
+      }
+    }
+  ]
+}

@@ -6,7 +6,9 @@
 #include "game/definitions/basescripts.h"
 #include "gothic.h"
 #include "loadprobe.h"
+#include "modkit/contentregistry.h"
 #include "resources.h"
+#include <cctype>
 #include "settings.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
@@ -60,6 +62,14 @@ auto GameScript::createItemForQuery(size_t instance) -> std::shared_ptr<ItemReco
   if(instance>UINT32_MAX)
     throw std::runtime_error("item archetype is out of range");
   const auto id=uint32_t(instance);
+  if(id>=modkit::ContentRegistry::ModItemIdBase) {
+    const auto* arch = owner.contentRegistry().findItemByRuntimeId(id);
+    if(arch==nullptr)
+      throw std::runtime_error("missing mod item archetype "+std::to_string(id));
+    static_cast<ItemRecord&>(*item) = arch->record;
+    item->setRecordIdentity(id);
+    return item;
+    }
   if(id==itemDefinitions.brokenEye) {
     static_cast<ItemRecord&>(*item)=brokenEyePrepared;
     item->text[0]=itemRuntimeText("TEXT_INNOSEYE_SETTING");
@@ -71,9 +81,34 @@ auto GameScript::createItemForQuery(size_t instance) -> std::shared_ptr<ItemReco
   return item;
   }
 
+void GameScript::registerStockItems(modkit::ContentRegistry& registry) const {
+  const auto* catalog = baseNativeCatalog();
+  if(catalog==nullptr)
+    return;
+  std::string regErr;
+  for(const auto& ident : catalog->identities.items) {
+    std::string canonical = "gothic:";
+    canonical.reserve(canonical.size() + ident.name.size());
+    for(char c : ident.name)
+      canonical.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+    if(ident.id == itemDefinitions.brokenEye) {
+      registry.registerStockItem(canonical, ident.id, brokenEyePrepared, regErr);
+      continue;
+      }
+    if(const auto it = itemDefinitions.items.find(ident.id); it!=itemDefinitions.items.end())
+      registry.registerStockItem(canonical, ident.id, it->second, regErr);
+    }
+  }
+
 std::optional<std::string> GameScript::itemNameForQuery(size_t instance) {
   if(instance<=UINT32_MAX) {
-    const auto definition = itemDefinitions.items.find(uint32_t(instance));
+    const auto id = uint32_t(instance);
+    if(id>=modkit::ContentRegistry::ModItemIdBase) {
+      if(const auto* arch = owner.contentRegistry().findItemByRuntimeId(id))
+        return arch->record.name;
+      return std::nullopt;
+      }
+    const auto definition = itemDefinitions.items.find(id);
     if(definition!=itemDefinitions.items.end())
       return definition->second.name;
     if(itemDefinitions.brokenEye==instance)
@@ -161,6 +196,10 @@ void GameScript::bindPreparedInventory() {
   }
 
 bool GameScript::bindPreparedItem(const std::shared_ptr<daedalus::IItem>& item, uint32_t instance) {
+  if(instance>=modkit::ContentRegistry::ModItemIdBase) {
+    item->setRecordIdentity(instance);
+    return true;
+    }
   auto* alias=ownedInstance(instance);
   if(alias==nullptr || (!itemDefinitions.items.contains(instance) && itemDefinitions.brokenEye!=instance))
     throw std::runtime_error("missing prepared item archetype "+std::to_string(instance));
@@ -175,6 +214,14 @@ void GameScript::initializeInstanceItem(const std::shared_ptr<daedalus::IItem>& 
   if(instance>UINT32_MAX)
     throw std::runtime_error("item archetype is out of range");
   const auto id=uint32_t(instance);
+  if(id>=modkit::ContentRegistry::ModItemIdBase) {
+    const auto* arch = owner.contentRegistry().findItemByRuntimeId(id);
+    if(arch==nullptr)
+      throw std::runtime_error("missing mod item archetype "+std::to_string(id));
+    static_cast<ItemRecord&>(*item) = arch->record;
+    item->setRecordIdentity(id);
+    return;
+    }
   bindPreparedItem(item,id);
   if(itemDefinitions.brokenEye==id) {
     static_cast<ItemRecord&>(*item)=brokenEyePrepared;

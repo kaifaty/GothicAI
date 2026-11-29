@@ -1,0 +1,167 @@
+#pragma once
+
+#include "contentregistry.h"
+#include "entityid.h"
+#include "itemprops.h"
+#include "modstate.h"
+#include "modtransaction.h"
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+class SaveArchive;
+struct lua_State;
+
+namespace modkit {
+
+struct ModHostConfig final {
+  size_t   memoryLimitBytes       = 8u * 1024u * 1024u; // 8 MiB per mod
+  uint32_t cpuBudgetUs            = 2000u;              // 2.0 ms per callback
+  uint32_t maxEventDepth          = 8u;
+  uint32_t quarantineFaultLimit   = 5u;                 // consecutive faults before auto-disable (0 = never)
+  };
+
+struct ModStatus final {
+  std::string id;
+  std::string version;
+  uint32_t    stateSchema = 1;
+  bool        enabled     = true;
+  uint32_t    faultCount  = 0;
+  size_t      liveBytes   = 0;
+  size_t      peakBytes   = 0;
+  std::string lastError;
+  };
+
+struct CraftResult final {
+  bool                 ok = false;
+  std::string          error;
+  std::vector<ItemUid> createdUids;
+  };
+
+// Sandboxed Luau mod runtime (1 isolated lua_State per mod, external watchdog CPU budget,
+// bounded allocator, atomic world.transaction, persistent ModState + schema migrations, hot reload).
+class ModHost final {
+  public:
+    explicit ModHost(ModHostConfig cfg = {});
+    ~ModHost();
+
+    ModHost(const ModHost&)            = delete;
+    ModHost& operator=(const ModHost&) = delete;
+
+    // Discovers `*/mod.json` under `modsRoot`, resolves deterministic load order,
+    // runs Data Stage Pass 1 + Pass 2 into `registry`, freezes `registry`, and loads Luau scripts.
+    // Callers may pre-populate `registry` with stock items (`registerStockItem`) before calling.
+    bool loadFromDirectory(const std::filesystem::path& modsRoot,
+                           ContentRegistry& registry,
+                           std::vector<std::string>& warnings,
+                           std::string& error);
+
+    bool hasMods() const noexcept { return !mods.empty(); }
+    const std::vector<ModManifest>& manifests() const noexcept { return orderedManifests; }
+    std::vector<ModStatus>          statuses() const;
+    const std::vector<std::string>& logs() const noexcept { return logLines; }
+    void                            clearLogs() { logLines.clear(); }
+
+    bool setModEnabled(std::string_view modId, bool enabled);
+    bool reloadScripts(std::string& report);
+
+    // Runtime entry points.
+    void        tick(IWorldAdapter& world, uint64_t dtMs);
+    void        emitEvent(IWorldAdapter& world, const ModEvent& evt, uint32_t depth = 0);
+
+    bool        canCraftRecipe(IWorldAdapter& world, EntityId crafter, EntityId station,
+                               std::string_view recipeId, std::string& reason);
+    CraftResult craftRecipe(IWorldAdapter& world, EntityId crafter, EntityId station,
+                            std::string_view recipeId);
+
+    int32_t     evaluateTradeQuote(IWorldAdapter& world, EntityId buyer, EntityId seller,
+                                   ItemUid itemUid, int32_t basePrice, bool isBuying);
+    bool        dispatchItemUse(IWorldAdapter& world, EntityId actor, ItemUid itemUid);
+
+    // Persistence & state_schema migrations (v58 saves).
+    ModStateStore&       stateStore() noexcept { return state; }
+    const ModStateStore& stateStore() const noexcept { return state; }
+
+    void save(SaveArchive& fout) const;
+    bool load(SaveArchive& fin,
+              std::unordered_map<uint32_t, uint32_t>& outSaveRemap,
+              std::vector<std::string>& outMissingArchetypes,
+              std::string& error);
+
+    // Public helpers for C->Luau callbacks (accessed via lightuserdata upvalues).
+    struct ModRuntime;
+    struct CallScope;
+
+  private:
+    struct AllocTracker final {
+      size_t liveBytes  = 0;
+      size_t peakBytes  = 0;
+      size_t limitBytes = 0;
+      };
+
+    struct TimerEntry final {
+      uint64_t id        = 0;
+      uint64_t fireAtMs  = 0;
+      int      fnRef     = -1;
+      };
+
+    struct Watchdog final {
+      std::thread             worker;
+      std::mutex              mtx;
+      std::condition_variable cv;
+      bool                    stop     = false;
+      bool                    armed    = false;
+      lua_State*              targetL  = nullptr;
+      std::chrono::steady_clock::time_point deadline{};
+
+      void start();
+      void shutdown();
+      void arm(lua_State* L, uint32_t budgetUs);
+      void disarm(lua_State* L);
+      };
+
+    struct WatchdogGuard final {
+      Watchdog&  wd;
+      lua_State* L;
+      WatchdogGuard(Watchdog& w, lua_State* state, uint32_t budgetUs) : wd(w), L(state) {
+        wd.arm(L, budgetUs);
+        }
+      ~WatchdogGuard() { wd.disarm(L); }
+      };
+
+    static void* boundedAlloc(void* ud, void* ptr, size_t osize, size_t nsize);
+    static void  watchdogInterrupt(lua_State* L, int gc);
+
+    void closeModLua(ModRuntime& mod);
+    void bindSdkGlobals(ModRuntime& mod, lua_State* L);
+    bool runMigrationIfNeeded(ModRuntime& mod, uint32_t savedSchema, std::string& error);
+    void recordFault(ModRuntime& mod, std::string_view err);
+
+    ModHostConfig                             config;
+    ContentRegistry*                          activeRegistry = nullptr;
+    std::vector<ModManifest>                  orderedManifests;
+    std::vector<std::unique_ptr<ModRuntime>>  mods;
+    ModStateStore                             state;
+    Watchdog                                  watchdog;
+    uint64_t                                  simTimeMs   = 0;
+    uint64_t                                  nextTimerId = 1;
+    std::vector<std::string>                  logLines;
+
+    // Active call context (main simulation thread only).
+    IWorldAdapter*                            currentWorld = nullptr;
+    ModRuntime*                               currentMod   = nullptr;
+    TxPlan*                                   currentTx    = nullptr;
+  };
+
+} // namespace modkit

@@ -15,6 +15,7 @@
 class AiOuputPipe;
 class GameScript;
 class GameSession;
+class Interactive;
 class Npc;
 class SoundFx;
 struct HeroDeed;
@@ -22,6 +23,7 @@ struct PhysicsNoise;
 namespace modkit {
 class ContentRegistry;
 class IdGenerator;
+class ModHost;
 }
 
 // Services supplied by the game program to the RPG framework. Without a host,
@@ -88,6 +90,9 @@ class GameHost {
     virtual modkit::IdGenerator* sessionModIds(GameSession&) { return nullptr; }
     virtual modkit::ContentRegistry* sessionContentRegistry(GameSession&) { return nullptr; }
     virtual const modkit::ContentRegistry* sessionContentRegistry(const GameSession&) const { return nullptr; }
+    virtual modkit::ModHost* sessionModHost(GameSession&) { return nullptr; }
+    virtual const modkit::ModHost* sessionModHost(const GameSession&) const { return nullptr; }
+    virtual void openCraftingMenu(Npc&, Interactive&) {}
 
   protected:
     GameHost() { instance = this; }

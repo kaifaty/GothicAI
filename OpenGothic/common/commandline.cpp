@@ -61,6 +61,9 @@ CommandLine::CommandLine(int argc, const char** argv) {
   // OPENGOTHIC_EYE=0|1: the eye's adaptation under GI (graphics/eyeadaptation.h) for benches; -eye wins
   if(const char* eye = std::getenv("OPENGOTHIC_EYE"); eye!=nullptr && *eye!='\0')
     isEye = boolArg(eye);
+  // OPENGOTHIC_MODS=<dir>: mod directory for the Modkit runtime; --mods <dir> wins
+  if(const char* mods = std::getenv("OPENGOTHIC_MODS"); mods!=nullptr && *mods!='\0')
+    modsPath = mods;
   if(argc<1)
     return;
 
@@ -113,6 +116,11 @@ CommandLine::CommandLine(int argc, const char** argv) {
       }
     else if(arg=="--no-hand-motion") {
       noHandMotion = true;
+      }
+    else if(arg=="--mods") {
+      ++i;
+      if(i<argc)
+        modsPath = argv[i];
       }
     else if(arg=="-benchmark") {
       isBenchmark = Benchmark::Normal;
@@ -219,6 +227,10 @@ CommandLine::CommandLine(int argc, const char** argv) {
 const CommandLine& CommandLine::inst() {
   assert(instance!=nullptr);
   return *instance;
+  }
+
+bool CommandLine::hasInstance() noexcept {
+  return instance!=nullptr;
   }
 
 CommandLine::GraphicBackend CommandLine::graphicsApi() const {

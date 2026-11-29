@@ -48,6 +48,9 @@ struct PhysicsNoise;
 struct HeroDeed;
 struct ItemRecord;
 struct FocusRecord;
+namespace modkit {
+class ModHost;
+}
 
 class World final : public ClothWorld, public BloodDecalSource, public PhysicsHost {
   public:
@@ -192,6 +195,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 observeItemUid(modkit::ItemUid uid);
     modkit::ContentRegistry&       contentRegistry();
     const modkit::ContentRegistry& contentRegistry() const;
+    modkit::ModHost*               modHost();
+    const modkit::ModHost*         modHost() const;
     Npc*                 findNpcByEntityId(modkit::EntityId id) const { return wobj.findNpcByEntityId(id); }
     Interactive*         findInteractiveByEntityId(modkit::EntityId id) const { return wobj.findInteractiveByEntityId(id); }
     Item*                findItemByEntityId(modkit::EntityId id) const { return wobj.findItemByEntityId(id); }

@@ -208,3 +208,32 @@
 ### Журнал Phase 1
 
 - #1871: при зажигании факела после эффекта проверяем исходного владельца в мире и ищем факел в его инвентаре по UID. Обычное использование по-прежнему расходует один экземпляр. Сейвы и остальные способы использования предметов не меняются.
+
+---
+
+## 8. Итоги Phase 2 (рантайм Luau `ModHost`, `CraftingMenu`, SDK v1 и вертикальный срез 3 модов)
+
+Реализованы все пять критериев приёмки v0.1 без единой правки C++ со стороны авторов модов:
+
+1. **Изолированный рантайм Luau (`common/modkit/` в слое `rpg`, линковка `Luau.VM` + `Luau.Compiler` только в `OpenGothic`, не в `engine-platform`):**
+   - [`modhost.h`](../../../OpenGothic/common/modkit/modhost.h) / [`modhost.cpp`](../../../OpenGothic/common/modkit/modhost.cpp): по одному изолированному `lua_State` на мод (`luaL_sandbox` + `luaL_sandboxthread`, удалены `require`/`loadstring`/I/O/OS), `boundedAlloc` (лимит 8 МиБ на мод), внешний поток `Watchdog` (`QOS_CLASS_USER_INTERACTIVE` на macOS, `cb.interrupt == nullptr` на горячем пути, отсечение бесконечных циклов по CPU-бюджету 2 мс), таймеры `timers.after`, шина событий с ограничением глубины и изоляцией сбоев, хуки `trade.quote`, `item.use`, `recipe.can_craft`, `recipe.compute_props`, горячая перезагрузка `reloadScripts()` с сохранением `ModState` и `once`-ключей.
+   - [`modtransaction.h`](../../../OpenGothic/common/modkit/modtransaction.h) / [`modtransaction.cpp`](../../../OpenGothic/common/modkit/modtransaction.cpp): двухфазный атомарный `TxPlan` (`world.transaction(fn)`): `consume_item`, `give_item`, `set_item_props`, `modify_gold`, `add_xp`, `modify_attr`, `set_state`, `once`, `emit_event`, `toast`. При ошибке или таймауте план полностью отбрасывается.
+   - [`modstate.h`](../../../OpenGothic/common/modkit/modstate.h) / [`modstate.cpp`](../../../OpenGothic/common/modkit/modstate.cpp): персистентное состояние модов `mods/state/<mod>.json` + `mods/once.json` в сейвах v58 и автоматический запуск `scripts/migrations.luau` (`migrate(from, to, state)`) при повышении `state_schema`.
+   - [`worldadapter.h`](../../../OpenGothic/common/modkit/worldadapter.h) / [`worldadapter.cpp`](../../../OpenGothic/common/modkit/worldadapter.cpp): `RealWorldAdapter` для живого `World` и `HeadlessWorldAdapter` для автономных прогонов и тестов.
+2. **Интеграция в движок, нативный `CraftingMenu` и консоль Marvin:**
+   - Загрузка модов через `--mods <dir>` / `OPENGOTHIC_MODS` в `GameSession::initMods()` (регистрация базовых предметов `gothic:<symbol>` в `ContentRegistry`, загрузка и `load()` с `savedItemRemap` до загрузки мира).
+   - Поддержка предметов модов (`runtimeId >= 0x10000000`) в `GameScript` (`createItem`, `loadItem`, `findSymbolIndex`, `storyItemName`, `createItemForQuery`), хуки `trade.quote` (`Npc::sellItemByUid`/`buyItemByUid` и тултип цены в `InventoryMenu::drawInfo`), `item.use` (`Inventory::useItem`) и открытие крафта на MOBSI-станциях (`Interactive::invokeStateFunc` → `GameHost::openCraftingMenu`).
+   - Отдельный нативный виджет [`OpenGothic/common/ui/craftingmenu.*`](../../../OpenGothic/common/ui/craftingmenu.h) в `MainWindow` (выбор пользователя): список рецептов станции, ингредиенты `have/need` с порогами качества/температуры, статус `canCraftRecipe` и обратная связь.
+   - Команды Marvin: `mod list`, `mod reload`, `mod disable <id>`, `mod enable <id>`, `mod craft <recipe_id>`.
+3. **Публичный SDK v1 и инструменты:**
+   - Единый источник правды [`sdkschema.h`](../../../OpenGothic/common/modkit/sdkschema.h) → экспорт через `gothic-mod-runner --export-sdk sdk/v1` в [`sdk/v1/gothic_sdk.d.luau`](../../../sdk/v1/gothic_sdk.d.luau) и [`sdk/v1/api-v1.md`](../../../sdk/v1/api-v1.md) (паритет проверяется в контракте).
+   - Headless-утилита [`OpenGothic/tools/mod_runner.cpp`](../../../OpenGothic/tools/mod_runner.cpp) (`--export-sdk`, `--validate`, `--run-vertical-slice`) и CLI [`scripts/gothic_mod.py`](../../../scripts/gothic_mod.py) (`new`, `validate`, `test`, `sdk-export`, `pack`) с тестами [`scripts/tests/test_gothic_mod.py`](../../../scripts/tests/test_gothic_mod.py).
+4. **Вертикальный срез 3 модов ([`mods/examples/`](../../../mods/examples/)):**
+   - `ember_smithing` (`state_schema: 2`, предметы + рецепт на `BSANVIL` + Pass 2 патч цены `420→500`, `recipe.compute_props`, `tx:once` +250 XP, событие `ember_smithing:blade_forged`, `item.use` охлаждение, миграция `v1→v2`).
+   - `guild_renown` (слушает `ember_smithing:blade_forged`, копит репутацию в `ModState`, применяет скидку в `trade.quote`).
+   - `faulty_listener` (в том же событии меняет золото в транзакции и уходит в `while true do end` → watchdog отсекает его по CPU-бюджету, откатывает транзакцию, изолирует сбой).
+5. **Проверки на Mac (AppleClang 21) и Ryzen (Linux GCC 15.2 + LTO):**
+   - `gothic-mod-runner --validate mods/examples` (3 мода, `379–524 КиБ` RAM на изолированный `lua_State`) и `--run-vertical-slice mods/examples` — **PASS** на Mac и Ryzen.
+   - `gothic-modkit-phase2-contract` (паритет SDK v1, вертикальный срез 3 модов, миграция `v1→v2`, hot reload с заменой формулы при сохранении `ModState`/`once`, изоляция OOM + таймеры) — **PASS** на Mac и Ryzen.
+   - `gothic-modkit-phase2-contract --world` в живом `NEWWORLD.ZEN` (база v3 `fab0e9d2b263` на Ryzen): 3 мода из `--mods`, крафт на реальной наковальне `BSANVIL`, свойства `quality=0.75`/`temperature=720`, `item.use` `720→670`, скидка `guild_renown` в `Npc::buyItemByUid` (`500→400` золота), откат `faulty_listener`, полный v58 save/reload — **PASS** (`gothic-modkit-phase1-contract --world` также **PASS**).
+   - `engine_layers.py` (0 новых нарушений), `engine_link_census.py --check-native-v3` (чисто на Mac и Linux), `scripts/debt.py check --base origin/main` (чисто), `python3 scripts/check.py run` (40 passed).

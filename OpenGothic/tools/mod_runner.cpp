@@ -1,0 +1,255 @@
+#include "modkit/contentregistry.h"
+#include "modkit/modhost.h"
+#include "modkit/sdkschema.h"
+#include "modkit/worldadapter.h"
+#include "savearchive.h"
+#include "game/serialize.h"
+
+#include <Tempest/MemReader>
+#include <Tempest/MemWriter>
+
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace {
+
+void registerDefaultStockPlaceholders(modkit::ContentRegistry& reg) {
+  auto addStock = [&](std::string id, uint32_t fixedId, std::string name, int32_t value) {
+    ItemRecord rec{};
+    rec.name        = std::move(name);
+    rec.description = rec.name;
+    rec.value       = value;
+    std::string err;
+    reg.registerStockItem(std::move(id), fixedId, std::move(rec), err);
+    };
+  addStock("gothic:itmi_gold",       100u, "Gold",          1);
+  addStock("gothic:itmiswordraw",    101u, "Raw Steel",     10);
+  addStock("gothic:itmiswordrawhot", 102u, "Hot Raw Steel", 15);
+  addStock("gothic:itmi_hammer",     103u, "Hammer",        20);
+  addStock("gothic:itmi_nugget",     104u, "Magic Ore",     50);
+  }
+
+int exportSdk(const std::filesystem::path& outDir) {
+  std::error_code ec;
+  std::filesystem::create_directories(outDir, ec);
+  if(ec) {
+    std::cerr << "Failed to create SDK output directory " << outDir << ": " << ec.message() << "\n";
+    return 1;
+    }
+
+  const auto luauPath = outDir / "gothic_sdk.d.luau";
+  const auto mdPath   = outDir / "api-v1.md";
+
+  {
+    std::ofstream out(luauPath, std::ios::binary | std::ios::trunc);
+    if(!out) {
+      std::cerr << "Failed to write " << luauPath << "\n";
+      return 1;
+      }
+    out << modkit::SdkSchema::generateLuauDefinitions();
+  }
+  {
+    std::ofstream out(mdPath, std::ios::binary | std::ios::trunc);
+    if(!out) {
+      std::cerr << "Failed to write " << mdPath << "\n";
+      return 1;
+      }
+    out << modkit::SdkSchema::generateMarkdownReference();
+  }
+
+  std::cout << "Exported SDK v" << modkit::SdkSchema::ApiVersion
+            << " to " << luauPath.string() << " and " << mdPath.string() << "\n";
+  return 0;
+  }
+
+int validateMods(const std::filesystem::path& modsDir) {
+  modkit::ContentRegistry registry;
+  registerDefaultStockPlaceholders(registry);
+
+  modkit::ModHost host;
+  std::vector<std::string> warnings;
+  std::string err;
+  if(!host.loadFromDirectory(modsDir, registry, warnings, err)) {
+    std::cerr << "Validation FAILED: " << err << "\n";
+    return 1;
+    }
+
+  for(const auto& w : warnings)
+    std::cout << "[warn] " << w << "\n";
+
+  std::cout << "Validated " << host.manifests().size() << " mod(s) in " << modsDir.string()
+            << " (items=" << registry.itemCount()
+            << ", recipes=" << registry.recipeCount() << ")\n";
+  for(const auto& s : host.statuses()) {
+    std::cout << "  - " << s.id << "@" << s.version
+              << " schema=" << s.stateSchema
+              << " mem=" << (s.liveBytes / 1024u) << "KiB\n";
+    }
+  return 0;
+  }
+
+int runVerticalSlice(const std::filesystem::path& modsDir) {
+  modkit::ContentRegistry registry;
+  registerDefaultStockPlaceholders(registry);
+
+  modkit::ModHostConfig cfg;
+  cfg.cpuBudgetUs = 3000u;
+  modkit::ModHost host(cfg);
+
+  std::vector<std::string> warnings;
+  std::string err;
+  if(!host.loadFromDirectory(modsDir, registry, warnings, err)) {
+    std::cerr << "Vertical slice load FAILED: " << err << "\n";
+    return 1;
+    }
+
+  modkit::HeadlessWorldAdapter world(registry);
+  const auto hero   = world.addActor("hero", true);
+  const auto trader = world.addActor("trader", false);
+  const auto anvil  = world.addStation("BSANVIL");
+  world.findActor(hero)->gold = 500;
+  world.findActor(hero)->attrs["str"] = 40;
+  world.findActor(trader)->gold = 1000;
+
+  world.giveItem(hero, "gothic:itmiswordraw", 4, std::nullopt);
+
+  // 1. First craft: consumes 2 steel, computes props, grants tx:once XP, fires blade_forged -> guild_renown & faulty_listener.
+  const auto c1 = host.craftRecipe(world, hero, anvil, "ember_smithing:forge_ember_blade");
+  if(!c1.ok || c1.createdUids.empty()) {
+    std::cerr << "Craft 1 failed: " << c1.error << "\n";
+    return 1;
+    }
+  if(world.itemCount(hero, "gothic:itmiswordraw") != 2) {
+    std::cerr << "Expected 2 raw steel remaining after craft 1\n";
+    return 1;
+    }
+  if(world.findActor(hero)->xp != 250) {
+    std::cerr << "Expected 250 XP from tx:once after craft 1, got " << world.findActor(hero)->xp << "\n";
+    return 1;
+    }
+  if(world.goldCount(hero) != 500) {
+    std::cerr << "Faulty listener transaction leaked gold mutation! gold=" << world.goldCount(hero) << "\n";
+    return 1;
+    }
+
+  // 2. Second craft: tx:once must NOT grant XP again.
+  const auto c2 = host.craftRecipe(world, hero, anvil, "ember_smithing:forge_ember_blade");
+  if(!c2.ok || c2.createdUids.empty()) {
+    std::cerr << "Craft 2 failed: " << c2.error << "\n";
+    return 1;
+    }
+  if(world.findActor(hero)->xp != 250) {
+    std::cerr << "tx:once fired twice! xp=" << world.findActor(hero)->xp << "\n";
+    return 1;
+    }
+
+  // 3. Guild renown discount via trade.quote.
+  const auto traderSteelUid = world.giveItem(trader, "gothic:itmiswordraw", 1, std::nullopt);
+  const int32_t quoted = host.evaluateTradeQuote(world, hero, trader, traderSteelUid, 100, true);
+  if(quoted >= 100) {
+    std::cerr << "Expected guild_renown discount (<100), got " << quoted << "\n";
+    return 1;
+    }
+
+  // 4. Item use hook on crafted ember blade.
+  const auto bladeUid = c1.createdUids.front();
+  const auto propsBefore = world.itemProps(hero, bladeUid);
+  if(!propsBefore.has_value() || !propsBefore->temperature.has_value()) {
+    std::cerr << "Crafted ember blade missing temperature prop\n";
+    return 1;
+    }
+  if(!host.dispatchItemUse(world, hero, bladeUid)) {
+    std::cerr << "Expected ember_smithing item.use hook to handle hot ember_blade\n";
+    return 1;
+    }
+  const auto propsAfter = world.itemProps(hero, bladeUid);
+  if(!propsAfter.has_value() || !propsAfter->temperature.has_value() ||
+     *propsAfter->temperature >= *propsBefore->temperature) {
+    std::cerr << "Expected ember_blade temperature to drop after item.use\n";
+    return 1;
+    }
+
+  // 5. Verify faulty_listener faulted & isolated.
+  bool faultySawFault = false;
+  for(const auto& st : host.statuses()) {
+    if(st.id == "faulty_listener" && st.faultCount >= 2)
+      faultySawFault = true;
+    if((st.id == "ember_smithing" || st.id == "guild_renown") && st.faultCount != 0) {
+      std::cerr << "Healthy mod '" << st.id << "' unexpectedly faulted: " << st.lastError << "\n";
+      return 1;
+      }
+    }
+  if(!faultySawFault) {
+    std::cerr << "Expected faulty_listener to accumulate faults\n";
+    return 1;
+    }
+
+  // 6. Save & reload persistence check.
+  std::vector<uint8_t> bytes;
+  {
+    Tempest::MemWriter mw(bytes);
+    Serialize fout(mw);
+    host.save(fout);
+  }
+  modkit::ContentRegistry registryReloaded;
+  registerDefaultStockPlaceholders(registryReloaded);
+  modkit::ModHost hostReloaded(cfg);
+  if(!hostReloaded.loadFromDirectory(modsDir, registryReloaded, warnings, err)) {
+    std::cerr << "Reload host failed: " << err << "\n";
+    return 1;
+    }
+  {
+    Tempest::MemReader mr(bytes);
+    Serialize fin(mr);
+    std::unordered_map<uint32_t, uint32_t> remap;
+    std::vector<std::string> missing;
+    if(!hostReloaded.load(fin, remap, missing, err)) {
+      std::cerr << "Save load failed: " << err << "\n";
+      return 1;
+      }
+  }
+  const auto bladesVal = hostReloaded.stateStore().get("ember_smithing", "blades_forged");
+  if(!bladesVal.has_value() || !std::holds_alternative<int64_t>(*bladesVal) || std::get<int64_t>(*bladesVal) != 2) {
+    std::cerr << "Persisted blades_forged mismatch after reload\n";
+    return 1;
+    }
+  if(!hostReloaded.stateStore().hasOnceKey("ember_smithing", "first_ember_blade_xp")) {
+    std::cerr << "Persisted once key missing after reload\n";
+    return 1;
+    }
+
+  std::cout << "Vertical slice PASS: crafted 2 blades, xp=250 (once), quote=" << quoted
+            << "/100, faulty_listener isolated & rolled back, save/reload intact\n";
+  return 0;
+  }
+
+void printUsage() {
+  std::cout << "Usage:\n"
+            << "  gothic-mod-runner --export-sdk <out_dir>\n"
+            << "  gothic-mod-runner --validate <mods_dir>\n"
+            << "  gothic-mod-runner --run-vertical-slice <mods_dir>\n";
+  }
+
+} // namespace
+
+int main(int argc, char** argv) {
+  if(argc < 3) {
+    printUsage();
+    return 1;
+    }
+  const std::string_view cmd = argv[1];
+  const std::filesystem::path target = argv[2];
+  if(cmd == "--export-sdk")
+    return exportSdk(target);
+  if(cmd == "--validate")
+    return validateMods(target);
+  if(cmd == "--run-vertical-slice")
+    return runVerticalSlice(target);
+  printUsage();
+  return 1;
+  }

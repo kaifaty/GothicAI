@@ -9,6 +9,8 @@
 #include "serialize.h"
 #include "settings.h"
 #include "game/gamehost.h"
+#include "modkit/modhost.h"
+#include "modkit/worldadapter.h"
 
 using namespace Tempest;
 
@@ -1013,6 +1015,16 @@ bool Inventory::useByUid(modkit::ItemUid uid, Npc& owner, uint8_t slotHint, bool
 bool Inventory::useItem(Item* it, Npc& owner, uint8_t slotHint, bool force) {
   if(it==nullptr)
     return false;
+
+  if(auto* mh = owner.world().modHost(); mh!=nullptr && mh->hasMods()) {
+    const auto uid = it->uid();
+    modkit::RealWorldAdapter adapter(owner.world());
+    if(mh->dispatchItemUse(adapter, owner.entityId(), uid))
+      return true;
+    it = findByUid(uid);
+    if(it==nullptr)
+      return true;
+    }
 
   auto& itData   = it->handle();
   auto  mainflag = ItmFlags(itData.main_flag);
