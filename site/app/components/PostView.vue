@@ -33,8 +33,11 @@ const neighbours = [
         <h1>{{ v.title }}</h1>
         <p class="lede">{{ v.summary }}</p>
       </header>
-      <div :class="['post-grid', { 'has-short': v.youtube || v.cover }]">
-        <aside v-if="v.youtube || v.cover" class="post-short"><ShortPlayer :youtube="v.youtube" :poster="poster" :label="ui.play" :alt="v.title" eager /></aside>
+      <div v-if="v.wide && (v.youtube || v.cover)" class="post-wide">
+        <ShortPlayer :youtube="v.youtube" :poster="poster" :label="ui.play_video" :alt="v.title" wide eager />
+      </div>
+      <div :class="['post-grid', { 'has-short': !v.wide && (v.youtube || v.cover) }]">
+        <aside v-if="!v.wide && (v.youtube || v.cover)" class="post-short"><ShortPlayer :youtube="v.youtube" :poster="poster" :label="ui.play" :alt="v.title" eager /></aside>
         <div class="text" v-html="v.html" />
       </div>
       <nav class="post-nav"><a v-for="n in neighbours" :key="n.cls" :class="n.cls" :href="url(lang, `posts/${n.post!.slug}/`)"><span class="eyebrow">{{ ui[n.cls] }}</span><span class="to">{{ n.post!.versions[lang]!.title }}</span></a></nav><p class="back"><a class="arrow back-arrow" :href="url(lang, 'posts/')">{{ ui.back }}</a></p>
