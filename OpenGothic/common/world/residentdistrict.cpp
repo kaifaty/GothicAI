@@ -101,7 +101,7 @@ void ResidentDistrict::Timeline::advance(Society::Time now) {
     return;
     }
   do {
-    Society::advance(sim,batch,now);
+    Society::advanceToMenu(sim,batch,now);
     if(batch.size()) {
       Society::teacher(sim,batch,choices);
       Society::act(sim,choices);

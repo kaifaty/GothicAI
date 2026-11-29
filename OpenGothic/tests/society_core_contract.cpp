@@ -1461,7 +1461,9 @@ void checkFeatureEncoding() {
      restored.mask!=first.mask || sim.s.rng.s!=pending.state.rng.s)
     fail("features: encoding a restored pending batch must reproduce its bytes without drawing RNG");
   Society::act(sim,choices);
-  need(Society::advance(sim,replayed,end)==1,"features: the next decision must occur again after restoring");
+  need(Society::advanceToMenu(sim,replayed,end)==1 && replayed.own.capacity()==0 && replayed.options.capacity()==0,
+       "features: replaying a menu alone must reach the decision without allocating observations");
+  Society::encode(sim,replayed);
   if(!bytesEqual(replayed.own,next.own) || !bytesEqual(replayed.options,next.options) ||
      replayed.npc!=next.npc || replayed.mask!=next.mask)
     fail("features: the next decision after restoring a pending batch must reproduce its bytes");

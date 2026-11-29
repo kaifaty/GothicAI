@@ -678,6 +678,8 @@ void     reset(Sim& sim, uint64_t seed);
 // asked: then `out` holds an encoded row per deciding NPC (in NPC order) and the time stays at that second.
 // Returns the rows.
 size_t   advance(Sim& sim, DecisionBatch& out, Time horizon);
+// Same stops and menus as advance, without encoding own/options. The rule-based teacher reads the menu directly.
+size_t   advanceToMenu(Sim& sim, DecisionBatch& out, Time horizon);
 // Fills only the feature arrays of a batch built at the current second. Does not change the simulation or its RNG.
 void     encode(const Sim& sim, DecisionBatch& batch);
 // The choices for the rows of the last batch, one per row in its order. A choice out of its row's mask is a logic

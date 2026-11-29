@@ -641,6 +641,13 @@ void reset(Sim& sim, uint64_t seed) {
   }
 
 size_t advance(Sim& sim, DecisionBatch& out, Time horizon) {
+  const auto rows=advanceToMenu(sim,out,horizon);
+  if(rows!=0)
+    encode(sim,out);
+  return rows;
+  }
+
+size_t advanceToMenu(Sim& sim, DecisionBatch& out, Time horizon) {
   out.clear();
   out.stride = sim.world->config.decisions.menu;
   if(!sim.s.batch.npc.empty())
@@ -658,10 +665,8 @@ size_t advance(Sim& sim, DecisionBatch& out, Time horizon) {
       builtAt = s.now;
       if(builds>1000)
         throw std::logic_error("society core: decisions keep asking for more at one second");
-      if(buildBatch(sim,out)>0) {
-        encode(sim,out);
+      if(buildBatch(sim,out)>0)
         return out.size();
-        }
       continue;
       }
     if(!more)
