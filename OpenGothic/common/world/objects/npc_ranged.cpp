@@ -9,8 +9,13 @@
 #include "world/objects/item.h"
 #include "world/world.h"
 #include "world/benchhooks.h"
+#include "modkit/modhost.h"
+#include "modkit/worldadapter.h"
 
+#include <cmath>
 #include <cstdio>
+#include <limits>
+#include <optional>
 #include <string>
 
 using namespace Tempest;
@@ -26,6 +31,40 @@ void Npc::commitSpell() {
   const int32_t splId = active->spellId();
   const auto&   spl   = owner.rules().spellDesc(splId);
 
+  modkit::SpellCastHookResult spellModRes;
+  std::optional<modkit::SpellCastHookInput> spellModIn;
+  auto* modHost = owner.modHost();
+  if(modHost != nullptr && (modHost->hasSpellCastHook() || modHost->hasSpellCastListener())) {
+    modkit::SpellCastHookInput in;
+    in.caster         = entityId();
+    in.casterSymbol   = std::string(owner.npcSymbolName(this));
+    if(currentTarget != nullptr) {
+      in.target       = currentTarget->entityId();
+      in.targetSymbol = std::string(owner.npcSymbolName(currentTarget));
+      }
+    in.spellId        = splId;
+    in.spellItemUid   = active->uid();
+    if(active->clsId() <= std::numeric_limits<uint32_t>::max()) {
+      if(const auto* arch = owner.contentRegistry().findItemByRuntimeId(uint32_t(active->clsId())))
+        in.spellItemId = arch->id;
+      }
+    in.isScroll       = active->isSpell();
+    in.castLevel      = (castLevel - CS_Emit_0) + 1;
+    in.manaCost       = int32_t(manaInvested);
+    in.damagePerLevel = spl.damage_per_level;
+    if(modHost->hasSpellCastHook()) {
+      modkit::RealWorldAdapter adapter(owner);
+      spellModRes = modHost->evaluateSpellCast(adapter, in);
+      if(spellModRes.cancelled) {
+        if(modHost->hasSpellCastListener())
+          modHost->dispatchSpellCast(adapter, in, true);
+        visual.setMagicWeaponKey(owner, SpellFxKey::Init);
+        return;
+        }
+      }
+    spellModIn = std::move(in);
+    }
+
   owner.rules().invokeSpell(*this,currentTarget,*active);
 
   if(active->isSpellShoot()) {
@@ -33,7 +72,8 @@ void Npc::commitSpell() {
     Damage dmg={};
     for(size_t i=0; i<DamageType::NUM; ++i)
       if((spl.damage_type&(1<<i))!=0) {
-        dmg[i] = spl.damage_per_level*lvl;
+        const float scaled = float(spl.damage_per_level * lvl) * spellModRes.damageScale;
+        dmg[i] = std::max<int32_t>(0, int32_t(std::lround(scaled)) + spellModRes.bonusDamage);
         }
 
     auto& b = owner.shootSpell(*active, *this, currentTarget);
@@ -83,6 +123,11 @@ void Npc::commitSpell() {
 
   if(spellInfo!=0 && transformInto(size_t(spellInfo)))
     spellInfo = 0;
+
+  if(spellModIn.has_value() && modHost != nullptr && modHost->hasSpellCastListener()) {
+    modkit::RealWorldAdapter adapter(owner);
+    modHost->dispatchSpellCast(adapter, *spellModIn, false);
+    }
   }
 
 Npc::BeginCastResult Npc::beginCastSpell() {

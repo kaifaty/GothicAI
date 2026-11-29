@@ -1010,6 +1010,17 @@ add_custom_target(check-modkit-phase3
   COMMAND $<TARGET_FILE:gothic-modkit-phase3-contract>
   DEPENDS gothic-modkit-phase3-contract USES_TERMINAL)
 
+# Phase 4 modkit contract tests (synchronous <=0.25 ms combat/spell/tooltip hooks, loot.roll, declarative UI panels).
+add_executable(gothic-modkit-phase4-contract EXCLUDE_FROM_ALL tests/modkit_phase4_contract.cpp)
+target_link_libraries(gothic-modkit-phase4-contract PRIVATE OpenGothic)
+target_compile_definitions(gothic-modkit-phase4-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-phase4-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-phase4
+  COMMAND $<TARGET_FILE:gothic-modkit-phase4-contract>
+  DEPENDS gothic-modkit-phase4-contract USES_TERMINAL)
+
 # installation
 install(TARGETS Gothic2Notr DESTINATION bin)
 install(FILES "$<TARGET_FILE_DIR:Gothic2Notr>/native-catalog-version.txt" DESTINATION bin)

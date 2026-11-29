@@ -17,8 +17,8 @@ Auto-generated from `OpenGothic/common/modkit/sdkschema.h`.
 
 - **Isolation:** Each mod runs in its own sandboxed `lua_State` (`luaL_sandbox` + `luaL_sandboxthread`). File I/O, OS, `package`, `debug`, `loadfile`, and `dofile` are removed.
 - **Memory limit:** Bounded custom allocator (`8 MiB` default per mod). OOM aborts only the offending mod.
-- **CPU budget:** External watchdog (`2.0 ms` default per callback). Infinite loops are interrupted and rolled back without affecting neighboring mods or the frame.
-- **Fault isolation:** Exceptions and budget aborts roll back any active `world.transaction(...)` and increment the mod's fault counter.
+- **CPU budget:** External watchdog (`2.0 ms` default per callback; `0.25 ms` strict budget for synchronous read-only hooks `damage.calculate`, `spell.cast`, `item.tooltip`). Infinite loops are interrupted and rolled back without affecting neighboring mods or the frame.
+- **Fault isolation:** Exceptions, budget aborts, or attempting `world.transaction`/`state.set` inside a read-only synchronous hook roll back any active plan and increment the mod's fault counter.
 
 ## Global API
 
@@ -41,23 +41,28 @@ Executes an atomic world mutation plan (`TxContext`). All checks run before comm
 - `tx:modify_reputation(faction_id, delta) -> boolean` — adjusts persistent faction reputation (e.g. `gothic:blacksmiths`, `gothic:citizens`)
 - `tx:set_routine(entity, routine_name) -> boolean` — switches an NPC's active routine via `GameScript::exchangeNpcRoutine`
 - `tx:emit_fact(fact_id, text [, { scope, subject, tags }]) -> boolean` — records a persistent fact (`mods/facts.json`) and projects it to AI-NPCs (`mod_fact`) when `ai_bridge` is connected (safe no-op when `GOTHIC_AI=0`)
+- `tx:show_panel(spec: PanelSpec) -> boolean` — opens or updates a native declarative Gothic UI panel (`ModPanelMenu`) with typed rows and interactive action buttons
+- `tx:close_panel() -> boolean` — closes the active declarative mod panel
 
 ### `events.on(event_name, handler)`
-Subscribes to engine events (`modkit:item_crafted`, `modkit:dialog_chosen`, `modkit:quest_changed`, `modkit:reputation_changed`, `modkit:fact_recorded`) or custom mod events (`<mod_id>:<event>`).
+Subscribes to engine events (`modkit:item_crafted`, `modkit:dialog_chosen`, `modkit:quest_changed`, `modkit:reputation_changed`, `modkit:fact_recorded`, `modkit:combat_hit`, `modkit:spell_cast`, `modkit:open_panel`, `modkit:panel_action`) or custom mod events (`<mod_id>:<event>`).
 
 ### `hooks.register(hook_name, fn)`
 - `"trade.quote"`: `fn(ctx: TradeQuoteCtx) -> number?` — returns an adjusted price or `nil` to keep `ctx.current_price`.
 - `"item.use"`: `fn(ctx: ItemUseCtx) -> boolean?` — return `true` if handled (suppresses default stock use).
+- `"item.tooltip"` *(read-only, <=0.25 ms)*: `fn(ctx: TooltipHookCtx) -> { { label: string, value: string? } }?` — appends dynamic rows to `InventoryMenu` item tooltips.
 - `"recipe.can_craft"`: `fn(ctx: CraftHookCtx) -> (boolean, string?)` — return `false, reason` to block crafting.
 - `"recipe.compute_props"`: `fn(ctx: CraftHookCtx) -> ItemInstanceProps?` — returns per-instance properties for crafted output.
 - `"dialog.can_show"`: `fn(ctx: DialogHookCtx) -> boolean?` — return `false` to hide a mod dialog choice on an NPC.
-- `"loot.roll"`: `fn(ctx) -> { { item: string, count: number, props: ItemInstanceProps? } }?`.
+- `"damage.calculate"` *(read-only, <=0.25 ms)*: `fn(ctx: DamageHookCtx) -> number | { damage: number?, critical: boolean? }?` — adjusts synchronous combat hit damage (clamped `>= 0`).
+- `"spell.cast"` *(read-only, <=0.25 ms)*: `fn(ctx: SpellCastHookCtx) -> boolean | { cancel: boolean?, damage_scale: number?, bonus_damage: number? }?` — cancels or scales spell casts.
+- `"loot.roll"` *(read-only)*: `fn(ctx: LootRollCtx) -> { { item: string, count: number, props: ItemInstanceProps? } }?` — spawns bonus loot items on NPC death.
 
 ### `state.get(key)` / `state.set(key, value)`
 Reads/writes persistent scalar mod state saved under `mods/state/<mod_id>.json` in v58 saves.
 
 ### `query.*`
-Read-only queries: `query.hero_id()`, `query.item_count(entity, item_id)`, `query.gold(entity)`, `query.attr(entity, attr_name)`, `query.item_props(entity, item_uid)`, `query.quest_status(quest_id)`, `query.reputation(faction_id)`, `query.has_fact(fact_id)`, `query.npc_by_symbol(symbol)`, `query.npc_symbol(entity)`.
+Read-only queries: `query.hero_id()`, `query.item_count(entity, item_id)`, `query.gold(entity)`, `query.attr(entity, attr_name)`, `query.item_props(entity, item_uid)`, `query.item_id(entity, item_uid)`, `query.active_weapon(entity)`, `query.quest_status(quest_id)`, `query.reputation(faction_id)`, `query.has_fact(fact_id)`, `query.npc_by_symbol(symbol)`, `query.npc_symbol(entity)`.
 
 ### `timers.after(delay_ms, fn)`
 Schedules a one-shot callback after `delay_ms` of game time.
@@ -67,5 +72,5 @@ When loading a save whose `state_schema` is lower than the active mod's `mod.jso
 
 ## Console & CLI Commands
 
-- In-game Marvin console: `mod list`, `mod reload`, `mod disable <id>`, `mod enable <id>`, `mod craft <recipe_id>`.
+- In-game Marvin console: `mod list`, `mod reload`, `mod disable <id>`, `mod enable <id>`, `mod craft <recipe_id>`, `mod panel <panel_id>`.
 - CLI: `python3 scripts/gothic_mod.py new|validate|test|sdk-export|pack`.

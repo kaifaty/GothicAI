@@ -22,6 +22,34 @@ export type FactOptions = {
   tags: { string }?,
 }
 
+export type PanelTone = "normal" | "accent" | "muted" | "good" | "warn"
+
+export type PanelRow = {
+  label: string,
+  value: string?,
+  tone: PanelTone?,
+}
+
+export type PanelAction = {
+  id: string,
+  label: string,
+  enabled: boolean?,
+}
+
+export type PanelSpec = {
+  id: string,
+  title: string,
+  subtitle: string?,
+  rows: { PanelRow }?,
+  actions: { PanelAction }?,
+}
+
+export type ActiveWeaponInfo = {
+  item_id: string,
+  uid: ItemUid,
+  props: ItemInstanceProps?,
+}
+
 export type TxContext = {
   consume_item: (self: TxContext, entity: EntityId, item_id: string, count: number, min_quality: number?, min_temperature: number?) -> boolean,
   give_item: (self: TxContext, entity: EntityId, item_id: string, count: number, props: ItemInstanceProps?) -> boolean,
@@ -39,6 +67,8 @@ export type TxContext = {
   modify_reputation: (self: TxContext, faction_id: string, delta: number) -> boolean,
   set_routine: (self: TxContext, entity: EntityId, routine_name: string) -> boolean,
   emit_fact: (self: TxContext, fact_id: string, text: string, opts: FactOptions?) -> boolean,
+  show_panel: (self: TxContext, spec: PanelSpec) -> boolean,
+  close_panel: (self: TxContext) -> boolean,
 }
 
 export type TradeQuoteCtx = {
@@ -73,12 +103,57 @@ export type DialogHookCtx = {
   player: EntityId,
 }
 
+export type DamageHookCtx = {
+  attacker: EntityId,
+  attacker_symbol: string,
+  victim: EntityId,
+  victim_symbol: string,
+  kind: "melee" | "ranged" | "spell",
+  weapon_id: string,
+  weapon_uid: ItemUid,
+  weapon_props: ItemInstanceProps?,
+  spell_id: number,
+  base_damage: number,
+  current_damage: number,
+  critical: boolean,
+  invincible: boolean,
+}
+
+export type SpellCastHookCtx = {
+  caster: EntityId,
+  caster_symbol: string,
+  target: EntityId,
+  target_symbol: string,
+  spell_id: number,
+  spell_item_id: string,
+  spell_item_uid: ItemUid,
+  is_scroll: boolean,
+  cast_level: number,
+  mana_cost: number,
+  damage_per_level: number,
+}
+
+export type LootRollCtx = {
+  victim: EntityId,
+  victim_symbol: string,
+  killer: EntityId,
+  killer_symbol: string,
+  is_monster: boolean,
+}
+
+export type TooltipHookCtx = {
+  actor: EntityId,
+  item_uid: ItemUid,
+  item_id: string,
+  props: ItemInstanceProps?,
+}
+
 declare events: {
   on: (event_name: string, handler: (payload: { [string]: PropScalar }) -> ()) -> (),
 }
 
 declare hooks: {
-  register: (hook_name: "trade.quote" | "item.use" | "recipe.can_craft" | "recipe.compute_props" | "loot.roll" | "dialog.can_show", fn: (...any) -> ...any) -> (),
+  register: (hook_name: "trade.quote" | "item.use" | "item.tooltip" | "recipe.can_craft" | "recipe.compute_props" | "loot.roll" | "dialog.can_show" | "damage.calculate" | "spell.cast", fn: (...any) -> ...any) -> (),
 }
 
 declare timers: {
@@ -105,6 +180,8 @@ declare query: {
   has_fact: (fact_id: string) -> boolean,
   npc_by_symbol: (symbol: string) -> EntityId?,
   npc_symbol: (entity: EntityId) -> string,
+  item_id: (entity: EntityId, item_uid: ItemUid) -> string,
+  active_weapon: (entity: EntityId) -> ActiveWeaponInfo?,
 }
 
 declare log: {

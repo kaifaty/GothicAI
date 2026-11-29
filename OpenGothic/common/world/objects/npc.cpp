@@ -33,6 +33,8 @@
 #include "physics/physicsnoise.h"
 #include "game/ragdollsave.h"
 #include "game/meleeparry.h"
+#include "modkit/modhost.h"
+#include "modkit/worldadapter.h"
 #include "game/meleecharge.h"
 #include "game/gamerules.h"
 #include "utils/string_frm.h"
@@ -620,6 +622,23 @@ void Npc::onNoHealth(bool death, HitSound sndMask) {
 
   if(death)
     physic.setEnable(false);
+
+  if(death && !wasDead) {
+    if(auto* mh = owner.modHost(); mh != nullptr && mh->hasLootRollHook()) {
+      modkit::LootRollInput lin;
+      lin.victim       = entityId();
+      lin.victimSymbol = std::string(owner.npcSymbolName(this));
+      if(lastHit != nullptr) {
+        lin.killer       = lastHit->entityId();
+        lin.killerSymbol = std::string(owner.npcSymbolName(lastHit));
+        }
+      lin.isMonster = isMonster();
+      modkit::RealWorldAdapter adapter(owner);
+      const auto drops = mh->evaluateLootRoll(adapter, lin);
+      for(const auto& d : drops)
+        adapter.giveItem(entityId(), d.itemId, d.count, d.props);
+      }
+    }
 
   if(death)
     setAnim(lastHitType=='A' ? Anim::DeadA        : Anim::DeadB); else

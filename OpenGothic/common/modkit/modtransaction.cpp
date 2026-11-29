@@ -143,6 +143,19 @@ void TxPlan::addEmitFact(ModFact fact) {
   ops.push_back(std::move(op));
   }
 
+void TxPlan::addShowPanel(PanelSpec spec) {
+  Op op;
+  op.kind  = OpKind::ShowPanel;
+  op.panel = std::move(spec);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addClosePanel() {
+  Op op;
+  op.kind = OpKind::ClosePanel;
+  ops.push_back(std::move(op));
+  }
+
 bool TxPlan::hasPendingOnceKey(std::string_view key) const {
   for(const auto& op : ops) {
     if(op.kind == OpKind::MarkOnce && op.strA == key)
@@ -300,6 +313,19 @@ bool TxPlan::validate(const IWorldAdapter& world, const ContentRegistry& registr
           }
         break;
         }
+      case OpKind::ShowPanel: {
+        if(!op.panel.has_value() || !ContentRegistry::isValidCanonicalId(op.panel->id)) {
+          error = "show_panel: requires canonical panel id ('mod:panel')";
+          return false;
+          }
+        if(op.panel->title.empty()) {
+          error = "show_panel: title cannot be empty";
+          return false;
+          }
+        break;
+        }
+      case OpKind::ClosePanel:
+        break;
       }
     }
   return true;
@@ -442,6 +468,15 @@ bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModSt
           }});
         break;
         }
+      case OpKind::ShowPanel: {
+        PanelSpec spec = *op.panel;
+        spec.ownerMod = ownerMod;
+        world.showPanel(spec);
+        break;
+        }
+      case OpKind::ClosePanel:
+        world.closePanel();
+        break;
       }
     }
   return true;

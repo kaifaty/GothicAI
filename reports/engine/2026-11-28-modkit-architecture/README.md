@@ -262,3 +262,31 @@
    - Живой `NEWWORLD.ZEN` (`gothic-modkit-phase2-contract --world` и `GOTHIC_AI=0 gothic-modkit-phase3-contract --world`): нативные мод-диалоги на Гараде, синхронизация с `QuestLog`, крафт `BSANVIL`, валидный `ModBridge` v66 JSON, полный v58 save/reload — **PASS**.
    - Python-сервер: `ruff check` (All checks passed), `test_modkit.py` + `test_protocol.py` (106 passed на Mac и Ryzen), `test_cli.py` + `test_dialogue.py` (404 passed, 1 skipped), `scripts/tests` (40 passed).
    - E2E (`SCENARIO=m0 OPENGOTHIC_MODS=mods/examples scripts/e2e.sh` на Mac): `7 steps, 0 failed`, живой `AiBridge` v66 доставил `mod_catalog: 4 mod(s), 2 item(s), 1 recipe(s), 1 quest(s), 0 fact(s)` в `ModDesk`.
+
+---
+
+## 10. Итоги Phase 4 (синхронные хуки боя/заклинаний `≤0,25 мс`, лут, тултипы, декларативные UI-панели и боевой стенд)
+
+Реализован боевой, магический, лутовый и расширенный UI-слой модкита без регрессии кадра на боевом стенде:
+
+1. **Синхронные read-only хуки (`≤0,25 мс`) и быстрый путь нулевого оверхеда (`common/modkit/` в слое `rpg`):**
+   - [`modcombat.h`](../../../OpenGothic/common/modkit/modcombat.h), [`modhost_internal.h`](../../../OpenGothic/common/modkit/modhost_internal.h), [`modhost_phase4.cpp`](../../../OpenGothic/common/modkit/modhost_phase4.cpp): кэшированные битовые флаги `fastFlags` (`hasDamageHook`, `hasSpellCastHook`, `hasLootRollHook`, `hasTooltipHook`, `hasCombatHitListener`, `hasSpellCastListener`) обеспечивают стоимость 1 битовой проверки при отсутствии подписчиков.
+   - Жёсткий `ReadOnlyGuard` запрещает `world.transaction` и `state.set` внутри синхронных хуков (`damage.calculate`, `spell.cast`, `loot.roll`, `item.tooltip`), а `WatchdogGuard` использует строгий бюджет `syncHookBudgetUs = 250` (`0,25 мс`).
+   - В [`npc_damage.cpp`](../../../OpenGothic/common/world/objects/npc_damage.cpp) подключены `damage.calculate` и пост-событие `modkit:combat_hit`; в [`npc_ranged.cpp`](../../../OpenGothic/common/world/objects/npc_ranged.cpp) — `spell.cast` (масштабирование урона и отмена каста) и `modkit:spell_cast`; в [`npc.cpp`](../../../OpenGothic/common/world/objects/npc.cpp) (`Npc::onNoHealth`) — `loot.roll` со спавном предметов с `ItemInstanceProps`; в [`inventorymenu.cpp`](../../../OpenGothic/common/ui/inventorymenu.cpp) — динамические строки `item.tooltip`.
+   - Добавлены `query.item_id(entity, uid)`, `query.active_weapon(entity)`, `tx:show_panel(spec)` и `tx:close_panel()`; переэкспортирован SDK v1 ([`gothic_sdk.d.luau`](../../../sdk/v1/gothic_sdk.d.luau), [`api-v1.md`](../../../sdk/v1/api-v1.md)).
+2. **Декларативные нативные UI-панели (`OpenGothic/common/ui/modpanelmenu.*` в слое `gothic`):**
+   - [`modpanelmenu.h`](../../../OpenGothic/common/ui/modpanelmenu.h) / [`modpanelmenu.cpp`](../../../OpenGothic/common/ui/modpanelmenu.cpp), подключены в `MainWindow` и `GameHost`/`Gothic` (`onShowModPanel`/`onCloseModPanel`, `DLG_CHOICE.TGA`, строки с тонами `normal`/`accent`/`muted`/`good`/`warn`, интерактивные кнопки `modkit:panel_action`, закрытие при `mod reload`, консольная команда Marvin `mod panel <id>`).
+3. **Пятый пример-мод `ember_combat` (0 правок C++):**
+   - [`mods/examples/ember_combat/`](../../../mods/examples/ember_combat/mod.json): `damage.calculate` добавляет огненный урон раскалённому `Ember Blade`, `modkit:combat_hit` остужает клинок (`-20°`) и изнашивает прочность (`-1`), `spell.cast` усиливает заклинания при репутации кузнецов / с `Ember Blade` (и отменяет тестовый `spell_id=999`), `loot.roll` добавляет трофейную сталь (`quality=0.85`), `item.tooltip` показывает живой бонус урона, а панель `ember_combat:smith_codex` выводит телеметрию и позволяет раскалить клинок кнопкой.
+4. **Проверки и замеры на боевом стенде (Mac и Ryzen):**
+   - `gothic-mod-runner --validate mods/examples` (5 модов, `381–588 КиБ` RAM/мод) и `--run-vertical-slice` — **PASS**.
+   - `gothic-modkit-phase4-contract` (Mac, автономно и `--world` в живом `NEWWORLD.ZEN` при `GOTHIC_AI=0`): `damage.calculate`, `modkit:combat_hit`, `spell.cast` (скейл + отмена), `loot.roll`, `item.tooltip`, `ModPanelMenu`-сигналы, запрет мутаций в read-only хуке, отсечение бесконечного цикла за `330–358 мкс` и **среднее время синхронного хука `0,93–1,03 мкс/вызов`** (в **~250× быстрее бюджета `250 мкс`**, что окончательно подтверждает отказ от `Luau.CodeGen`) — **PASS**. Регрессия `phase1`, `phase2 --world`, `phase3 --world` — **ALL PASS**.
+   - **Боевой стенд Ryzen (`melee-physics.bench`, `OPENGOTHIC_MELEE_BENCH=fixture`, `WORLD=NEWWORLD.ZEN`, 10 пар бойцов, offscreen RTX 3080, `appcadence.csv`):**
+
+| Вариант | Кадров (`complete`) | FPS | P50, мс | P95, мс | P99, мс | Mean, мс |
+|---|---:|---:|---:|---:|---:|---:|
+| Контроль (0 модов) | 4908 (`true`) | 163,60 | 5,677 | **10,985** | 12,905 | 6,112 |
+| 5 активных модов (`mods/examples` + `ember_combat`) | 4876 (`true`) | 162,56 | 5,771 | **10,520** | 12,241 | 6,152 |
+
+   Регрессии P95 нет (`-0,465 мс`, mean `+0,040 мс` в пределах шума прогона).
+   - `engine_layers.py` (0 новых нарушений), `engine_link_census.py --check-native-v3` (чисто), `scripts/debt.py check --base origin/main` (чисто), `python3 scripts/check.py run` (34 passed).

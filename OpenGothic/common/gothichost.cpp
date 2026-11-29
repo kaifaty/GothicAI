@@ -127,6 +127,14 @@ void Gothic::emitModCatalogChanged() {
   onModCatalogChanged();
   }
 
+void Gothic::showModPanel(const modkit::PanelSpec& spec) {
+  onShowModPanel(spec);
+  }
+
+void Gothic::closeModPanel() {
+  onCloseModPanel();
+  }
+
 GameHost::ParticleNameCheck Gothic::particleNameCheck() {
   return ParticleContent::nameChecker();
   }
