@@ -50,6 +50,7 @@ Access targetAccess(const World& w, uint32_t npc, uint32_t target, uint16_t kind
 // decide.cpp
 void   sizeDecisions(Sim& sim);
 void   resetDecisions(Sim& sim);
+void   clearDecisionsForSync(Sim& sim, uint32_t npc);
 void   rebuildPlaces(Sim& sim);
 void   changedPlace(Sim& sim, uint32_t target);
 void   waitAt(Sim& sim, uint32_t npc, uint32_t target, uint16_t kind);

@@ -337,8 +337,9 @@ void validateActors(const State& s, const World& w, bool decisions) {
       }
     else
       require(s.dest[i]==NoPoint && s.depart[i]==0 && s.arrive[i]==0,"invalid standing actor");
-    require(s.entry[i]==entryAt(w,i,s.now) && (s.stateEntry[i]==NoEntry || s.stateEntry[i]<w.entryCount(i)) &&
-            (s.state[i]==NoState || s.state[i]<w.stateNames.size()) && validTime(s.stateEnd[i]) &&
+    const bool deadActor = s.stateEnd[i]==NeverSimTime && s.state[i]==NoState && s.stateEntry[i]==NoEntry;
+    require((deadActor || s.entry[i]==entryAt(w,i,s.now)) && (s.stateEntry[i]==NoEntry || s.stateEntry[i]<w.entryCount(i)) &&
+            (s.state[i]==NoState || s.state[i]<w.stateNames.size()) && (deadActor || validTime(s.stateEnd[i])) &&
             validTime(s.stateStart[i]) && s.stateStart[i]<=s.now,"invalid actor routine");
     if(!s.needSince.empty()) {
       require(validTime(s.needSince[i]) && s.needSince[i]<=s.now && validTime(s.needAt[i]) &&

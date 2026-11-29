@@ -765,6 +765,14 @@ double   needRate(const Sim& sim, uint32_t npc, size_t need);
 Paths::Sample location(Sim& sim, uint32_t npc, uint16_t subsecondMs=0);
 inline std::array<float,3> position(Sim& sim, uint32_t npc) { return location(sim,npc).at; }
 
+// Returns a materialized actor back to the logical simulation at its live waynet point (or marks it dead).
+// Releases active logical reservations, updates needs to `sim.s.now` and resumes routine/decisions from `point`.
+struct ActorSync {
+  uint32_t point = NoPoint;
+  bool     dead  = false;
+  };
+void syncActor(Sim& sim, uint32_t npc, const ActorSync& sync);
+
 // --- Policies: a batch in, a choice per row out -----------------------------------------------------------------
 // The teacher's score of every option of the batch ([n, K], -inf for a closed slot): how much lower the drive
 // D = (Σ w·|1 − h|^n)^(1/m) is after the option (the walk, the activity, the walk back to the routine's point —

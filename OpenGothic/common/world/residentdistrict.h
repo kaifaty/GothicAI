@@ -8,6 +8,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 class World;
@@ -15,8 +16,8 @@ class Serialize;
 class Npc;
 
 // Additional residents with their own identities, not a projection of native NPCs.
-// Partitioned into independent regions so mass schedule shifts prepare in parallel
-// and hot state stays compact without keeping redundant full-world copies.
+// Partitioned into independent regions so mass schedule shifts prepare in parallel,
+// with bidirectional materialization/dematerialization around the player.
 class ResidentDistrict final {
   public:
     ResidentDistrict(const World& owner, std::string source, const std::filesystem::path& config,
@@ -28,11 +29,15 @@ class ResidentDistrict final {
     void save(Serialize& out, const World& owner);
     static std::unique_ptr<ResidentDistrict> load(Serialize& in, World& owner);
 
-    // First encounter pilot: one selected walking resident, one-way native ownership.
+    // Explicit encounter pilot: pins one walking resident to one-way native ownership.
     void selectWalker(uint32_t id);
+    // Automatic bidirectional pool: materializes nearby residents within 60 m and returns them beyond 75 m out of view.
+    void setAutoBodyLimit(size_t maxBodies);
+    size_t autoBodyLimit() const { return autoMaxBodies; }
+
     void tick(World& owner);
-    Npc* body(uint32_t id) const { return id==selected ? actor : nullptr; }
-    void forget(const Npc& npc) { if(actor==&npc) actor=nullptr; }
+    Npc* body(uint32_t id) const;
+    void forget(const Npc& npc);
 
     struct Resident {
       std::string key;
@@ -53,6 +58,9 @@ class ResidentDistrict final {
     size_t size() const { return totalResidents; }
     size_t clocks() const { return totalClocks; }
     size_t regionCount() const { return regions.size(); }
+    size_t activeBodies() const { return bodies.size(); }
+    size_t materializedCount() const { return totalMaterialized; }
+    size_t dematerializedCount() const { return totalDematerialized; }
     double clockRate() const { return rate; }
 
     struct Publication {
@@ -83,6 +91,18 @@ class ResidentDistrict final {
     struct Region;
     class  PrepPool;
 
+    struct ActiveBody {
+      uint32_t residentId = Society::NoNpc;
+      Npc*     npc = nullptr;
+      uint64_t spawnedAtTick = 0;
+      bool     pinned = false;
+      };
+
+    struct ResidentOverride {
+      int32_t hp = -1;
+      bool    dead = false;
+      };
+
     struct LoadedRegionSpec {
       size_t templateIndex = 0;
       std::string prefix;
@@ -99,7 +119,10 @@ class ResidentDistrict final {
     void scheduleRegion(Region& r, std::unique_ptr<Timeline> spare, Society::Time now);
     void recomputeNextWake();
     std::pair<Region*, uint32_t> locate(uint32_t globalId) const;
-    void transfer(Npc* npc);
+    void registerBody(uint32_t globalId, Npc* npc, uint64_t tickMs, bool pinned);
+    bool materializeResident(World& owner, uint32_t globalId, bool pinned);
+    void dematerializeResident(World& owner, uint32_t globalId);
+    bool isDeadResident(uint32_t globalId) const;
     float support(const World& owner, const Society::World& data, const Society::Paths::Sample& sample, uint32_t guild) const;
 
     std::vector<std::shared_ptr<const WorldTemplate>> templates;
@@ -112,8 +135,13 @@ class ResidentDistrict final {
     bool                                              decisions = false;
     Society::Time                                     nextWake = 0;
     Publication                                       last;
+
+    size_t                                            autoMaxBodies = 0;
+    size_t                                            totalMaterialized = 0;
+    size_t                                            totalDematerialized = 0;
     uint32_t                                          selected = Society::NoNpc;
-    uint32_t                                          nextInClock = Society::NoNpc;
-    bool                                              transferred = false;
-    Npc*                                              actor = nullptr;
+    bool                                              selectedTransferred = false;
+    std::unordered_map<uint32_t,ActiveBody>           bodies;
+    std::unordered_map<const Npc*,uint32_t>           bodyByNpc;
+    std::unordered_map<uint32_t,ResidentOverride>     overrides;
   };

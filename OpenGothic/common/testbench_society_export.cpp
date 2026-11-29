@@ -87,6 +87,9 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
     event("resident_district","\"residents\":"+std::to_string(d.size())+
           ",\"routine_clocks\":"+std::to_string(d.clocks())+
           ",\"regions\":"+std::to_string(mem.regions)+",\"templates\":"+std::to_string(mem.templates)+
+          ",\"active_bodies\":"+std::to_string(d.activeBodies())+
+          ",\"materialized\":"+std::to_string(d.materializedCount())+
+          ",\"dematerialized\":"+std::to_string(d.dematerializedCount())+
           ",\"state_bytes\":"+std::to_string(mem.stateBytes)+",\"queue_bytes\":"+std::to_string(mem.queueBytes)+
           ",\"index_bytes\":"+std::to_string(mem.indexBytes)+",\"batch_bytes\":"+std::to_string(mem.batchBytes)+
           ",\"source_bytes\":"+std::to_string(mem.compressedSourceBytes)+
@@ -97,6 +100,15 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
           ",\"worker_ns\":"+std::to_string(publication.prepareNs)+",\"worker_batch_ns\":"+std::to_string(publication.batchNs)+
           ",\"wait_ns\":"+std::to_string(publication.waitNs)+
           ",\"native_npcs\":"+std::to_string(w.npcCount()));
+    return true;
+    }
+  if(a.size()==3 && a[1]=="bodies") {
+    size_t maxBodies = 0;
+    const auto end = a[2].data()+a[2].size();
+    const auto [last,error] = std::from_chars(a[2].data(),end,maxBodies);
+    if(error!=std::errc{} || last!=end || !w.residentDistrict())
+      throw std::runtime_error("society bodies needs an installed district and a numeric limit");
+    w.residentDistrict()->setAutoBodyLimit(maxBodies);
     return true;
     }
   if(a.size()==3 && (a[1]=="resident" || a[1]=="meet" || a[1]=="body")) {

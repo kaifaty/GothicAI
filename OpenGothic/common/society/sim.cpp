@@ -547,6 +547,8 @@ void startEntry(Sim& sim, uint32_t npc, uint32_t at) {
 // entry begins under the rules of decisions.
 void onBegin(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
+  if(s.stateEnd[npc]==NeverSimTime)
+    return;
   const auto& w = *sim.world;
   if(w.entryCount(npc)==0) {
     // The engine restarts it even when the dispatcher picks the same state (zs_end, zs_start in its journal).
@@ -577,6 +579,8 @@ void onSettle(Sim& sim, uint32_t npc) {
 // own end, which for a routine without gaps is this same moment.
 void onRoutineChange(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
+  if(s.stateEnd[npc]==NeverSimTime)
+    return;
   const auto& w = *sim.world;
   Time next = 0;
   const auto e = entryAt(w,npc,s.now,&next);
@@ -970,6 +974,60 @@ Paths::Sample location(Sim& sim, uint32_t npc, uint16_t subsecondMs) {
   const Time span=s.arrive[npc]-s.depart[npc];
   const double elapsed=double(s.now-s.depart[npc])+double(subsecondMs)/1000.;
   return sim.pathSample(from,s.dest[npc],span>0 ? elapsed/double(span) : 1.0);
+  }
+
+void syncActor(Sim& sim, uint32_t npc, const ActorSync& sync) {
+  const auto& w = *sim.world;
+  auto& s = sim.s;
+  if(npc>=w.npcs.size() || sync.point>=w.points.size())
+    throw std::out_of_range("society core: syncActor npc or point out of range");
+  if(deciding(sim))
+    clearDecisionsForSync(sim,npc);
+  const uint32_t prevPlace = s.place[npc];
+  const SimTime  prevEnd   = s.stateEnd[npc];
+  s.place[npc]   = sync.point;
+  s.dest[npc]    = NoPoint;
+  s.depart[npc]  = 0;
+  s.arrive[npc]  = 0;
+  s.bodySeq[npc] = 0;
+  s.flags[npc]   = uint8_t(s.flags[npc] & ~(Moving | AtStart | PendingStart));
+
+  if(sync.dead) {
+    s.state[npc]      = NoState;
+    s.stateEntry[npc] = NoEntry;
+    s.stateEnd[npc]   = NeverSimTime;
+    s.stateStart[npc] = toSimTime(s.now);
+    s.events.push_back({s.now,npc,EventKind::Teleported,uint8_t(TeleportReason::None),s.entry[npc],prevPlace,sync.point,0});
+    ++s.emitted;
+    if(!s.needSince.empty()) {
+      s.needSeq[npc] = 0;
+      s.needAt[npc]  = 0;
+      s.flags[npc]   = uint8_t(s.flags[npc] | NeedInactive);
+      }
+    return;
+    }
+
+  emit(sim,EventKind::Teleported,npc,uint8_t(TeleportReason::None),prevPlace,sync.point);
+  if(w.entryCount(npc)==0) {
+    const auto st = startStateAt(w,npc,s.now);
+    setState(sim,npc,st,ActivityReason::StartState,sync.point);
+    if(st!=NoState) {
+      s.stateEnd[npc] = toSimTime(s.now+StartStateSeconds);
+      if(prevEnd!=s.stateEnd[npc])
+        push(s,Time(s.stateEnd[npc])+StartDelay,npc,Pending::Begin);
+      }
+    return;
+    }
+  const auto e = entryAt(w,npc,s.now);
+  s.entry[npc]      = e;
+  s.stateEntry[npc] = e;
+  s.stateEnd[npc]   = toSimTime(stateEndAt(w,npc,e,s.now));
+  setState(sim,npc,entryState(sim,npc,e),ActivityReason::Return,sync.point);
+  if(prevEnd!=s.stateEnd[npc])
+    push(s,Time(s.stateEnd[npc])+StartDelay,npc,Pending::Begin);
+  follow(sim,npc);
+  if(deciding(sim) && decides(w,npc))
+    startDecisions(sim,npc);
   }
 
 std::span<const Event> drainEvents(Sim& sim) {

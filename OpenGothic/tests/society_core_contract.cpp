@@ -1436,6 +1436,38 @@ void checkCheckpoint(const fs::path& root) {
   const auto [jShared,ckShared] = runFull(simShared);
   sameBytes("shared caches: journal diverges from local caches",jLocal,jShared);
   sameBytes("shared caches: checkpoint diverges from local caches",ckLocal,ckShared);
+
+  // syncActor: return a live actor to another point (releasing its reservation) and mark dead; both survive serialize.
+  auto synced = Society::makeSim(w,{Seed,true});
+  Society::DecisionBatch sb;
+  std::vector<Society::Choice> sc;
+  need(Society::advanceToMenu(synced,sb,at)==1,"syncActor: expected initial decision");
+  sc = {{sb.npc[0],1,Society::Chooser::External}};
+  Society::act(synced,sc);
+  Society::advanceToMenu(synced,sb,at);
+  Society::drainEvents(synced);
+  need(synced.s.objectUse[0]==1,"syncActor: chair must be held before sync");
+  Society::syncActor(synced,0,{0,false});
+  need(synced.s.objectUse[0]==0 && synced.s.place[0]==0,"syncActor: live sync must release reservation and place actor");
+  while(Society::advanceToMenu(synced,sb,at)!=0) {
+    Society::teacher(synced,sb,sc);
+    Society::act(synced,sc);
+    }
+  Society::drainEvents(synced);
+  const auto liveCk = Society::serialize(synced);
+  auto liveCopy = Society::makeSim(w,{Seed,true});
+  Society::deserialize(liveCopy,liveCk);
+  need(Society::serialize(liveCopy)==liveCk,"syncActor: live checkpoint round-trip mismatch");
+
+  Society::syncActor(synced,0,{0,true});
+  Society::drainEvents(synced);
+  need(synced.s.state[0]==Society::NoState && synced.s.stateEnd[0]==Society::NeverSimTime,
+       "syncActor: dead actor must be inactive");
+  const auto deadCk = Society::serialize(synced);
+  auto deadCopy = Society::makeSim(w,{Seed,true});
+  Society::deserialize(deadCopy,deadCk);
+  need(Society::serialize(deadCopy)==deadCk,"syncActor: dead checkpoint round-trip mismatch");
+  need(Society::advanceToMenu(deadCopy,sb,end)==0,"syncActor: dead actor must ask for no decisions");
   }
 
 void checkFeatureEncoding() {

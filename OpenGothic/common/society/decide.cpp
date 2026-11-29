@@ -753,6 +753,35 @@ void resetDecisions(Sim& sim) {
   s.decisions = 0;
   }
 
+void clearDecisionsForSync(Sim& sim, uint32_t npc) {
+  auto& s = sim.s;
+  s.want[npc] = 0;
+  s.deferred[npc] = 0;
+  s.actSeq[npc] = 0;
+  s.recheckSeq[npc] = 0;
+  s.forecastFor[npc] = NoSimTime;
+  if(s.routineWait[npc]) {
+    stopWaiting(sim,npc);
+    s.routineWait[npc] = 0;
+    }
+  if(modeOf(s,npc)==Mode::Chosen) {
+    const auto target = targetOf(OptionType(s.actType[npc]),s.actObject[npc],s.actPoint[npc]);
+    release(sim,npc);
+    refill(sim,target,npc);
+    }
+  const uint32_t freed = releaseRoutine(sim,npc);
+  refill(sim,freed,npc);
+  s.mode[npc]      = uint8_t(Mode::Routine);
+  s.actType[npc]   = 0;
+  s.actKind[npc]   = NoKind;
+  s.actPoint[npc]  = NoPoint;
+  s.actObject[npc] = NoObject;
+  s.actBegin[npc]  = NoSimTime;
+  s.actMin[npc]    = NeverSimTime;
+  s.actEnd[npc]    = NeverSimTime;
+  s.actFinish[npc] = uint8_t(FinishReason::MaxTime);
+  }
+
 // A decision is asked now, or held until the chosen activity's least time is over (the walk to it included).
 void ask(Sim& sim, uint32_t npc, uint8_t cause) {
   auto& s = sim.s;
