@@ -121,12 +121,13 @@ class Catalog final {
   };
 
 std::optional<Catalog> openStockCatalog(const std::filesystem::path& base);
-GameHost::ParticleNameCheck nameChecker();
+GameHost::ParticleNameCheck nameChecker(std::vector<std::filesystem::path> extraContentRoots = {});
 std::string canonicalName(std::string_view name);
 
 // Sorted files commit individually. Overrides apply to the copied definition's fields;
 // ParticleFx builds derived settings through its ordinary constructor.
 Result load(const Catalog& catalog, const std::filesystem::path& contentRoot);
+Result load(const Catalog& catalog, const std::vector<std::filesystem::path>& contentRoots);
 #if defined(CONTENT_CONVERT_PARTICLE_PROGRAMS)
 Result check(const std::filesystem::path& baseRoot, const std::filesystem::path& contentRoot);
 #endif

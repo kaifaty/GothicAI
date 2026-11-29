@@ -295,3 +295,17 @@
    - `ember_smithing` `item.use`: клик по горячему `Ember Blade` в `InventoryMenu` теперь даёт вспышку (`720→670°`) и возвращает `false`, чтобы меч сразу надевался; `ember_coal` возвращает `true`, расходуя уголь на разогрев активного клинка до `720°`.
    - `GameScript::findItemInstance` теперь ищет и мод-предметы (`mod:item`), включая Marvin `insert`/`give` и стенды.
    - `ModPanelMenu`: автовыбор первой доступной кнопки при открытии/обновлении, поддержка наведения и клика мышью (`mouseMoveEvent`/`mouseDownEvent`), затемнённая подложка под `DLG_CHOICE.TGA`.
+
+---
+
+## 11. Итоги Phase 5A (стек визуальных ассетов `mods/<id>/content/`, `OPENGOTHIC_MODS_DISABLED` и CLI `gothic-mod`)
+
+1. **Стек визуальных ассетов поверх `OPENGOTHIC_CONTENT` (слой `platform` без зависимости от `rpg`):**
+   - [`OpenGothic/common/modkit/modcontent.*`](../../../OpenGothic/common/modkit/modcontent.h): разбор `OPENGOTHIC_MODS_DISABLED`, единый `activeModsRoot`, `discoverMods` и `resolveModContentDirs` (топологический порядок `<mod>/content/`, поздние моды перекрывают ранние и `OPENGOTHIC_CONTENT`).
+   - [`OpenGothic/common/resources.h`](../../../OpenGothic/common/resources.h), [`resources_base.cpp`](../../../OpenGothic/common/resources_base.cpp), [`resources_textures.cpp`](../../../OpenGothic/common/resources_textures.cpp): `Resources::setExtraContentDirs` / `contentDirs` / `worldOverrideDirs` монтируются из `Gothic` до `Resources::loadBase` и объединяют `meshes/meshes.json`, `materials/materials.json`, `textures/`, `characters/characters.json`, `models/models.json`, `models/render-rigs.json` и хэш `wayHeightInputs`.
+   - [`OpenGothic/common/game/definitions/particlecontent.*`](../../../OpenGothic/common/game/definitions/particlecontent.h) и [`worldbase.cpp`](../../../OpenGothic/common/worldbase.cpp): многоуровневая загрузка `particles.d/*.json` с кросс-модовым наследованием и перекрытием, последовательное наложение `worlds/<WORLD>/vobs.d/*.json` и обратный поиск `vobtrees.d/*.json`.
+2. **CLI-инструментарий (`scripts/gothic_mod.py`):**
+   - `inspect-save <save.sav> [--json]` — разбор версии заголовка и всех секций `mods/*` сейва v58;
+   - `check <mods_dir> [--strict-luau]` — проверка манифестов, пространств имён `items`/`recipes`/`quests`/`dialogs`/`factions`, валидация JSON и запрещённых форматов в `content/`, `gothic-mod-runner --validate` и опциональный `luau-analyze`;
+   - детерминированная сборка `.gmod`/`.zip` в `pack` с SHA-256 и отклонением оригинальных ассетов Gothic и `.blend`.
+3. **Проверки:** `gothic-modkit-phase5-contract`, `gothic-vob-layer-test`, `gothic-mod-runner`, `scripts/tests/test_gothic_mod.py`, `engine_layers.py`, `engine_link_census.py`, `debt.py` и `scripts/island.sh` на Ryzen (обязательно для правок слоя `platform`).

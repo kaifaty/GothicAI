@@ -78,6 +78,11 @@ WorldBaseResult tryWorldData(WorldData::Data& world, asset::WorldMesh& worldMesh
       throw std::runtime_error("world waynet missing");
     probeT = LoadProbe::now();
     VobLayer::apply(data,dir,overrideDir,GameHost::inst().particleNameCheck(),ownMeshes);
+    for(const auto& extraRoot : Resources::extraContentDirs()) {
+      const auto extraWorld = Resources::worldContentDir(extraRoot, name);
+      if(!extraWorld.empty() && extraWorld != overrideDir)
+        VobLayer::apply(data,dir,extraWorld,GameHost::inst().particleNameCheck(),ownMeshes);
+      }
     if(LoadProbe::enabled())
       LoadProbe::mark("voblayer",LoadProbe::msSince(probeT));
     ChunkTable chunkTable;
@@ -129,41 +134,45 @@ void loadWorld(WorldData::Data& world, asset::WorldMesh& worldMesh, std::string_
 
 namespace {
 bool readVobTreeLayer(Resources::VobTree& bundle, std::string_view filename) {
-  bool overridden=false;
-  const auto content=Resources::contentDir();
   const auto* layers=std::getenv("OPENGOTHIC_VOB_LAYERS");
-  if(!content.empty() && (layers==nullptr || std::string_view(layers)!="0")) {
+  if(layers!=nullptr && std::string_view(layers)=="0")
+    return false;
+  const auto dirs = Resources::contentDirs();
+  const auto separator=filename.find_last_of("/\\");
+  auto name=std::filesystem::path(std::string(filename.substr(separator==std::string_view::npos ? 0 : separator+1)))
+              .stem().string()+".json";
+  for(auto& c:name) c=char(std::toupper(uint8_t(c)));
+  const auto ownMeshes=Resources::meshReplacementFiles();
+  for(auto it = dirs.rbegin(); it != dirs.rend(); ++it) {
+    const auto& content = *it;
+    if(content.empty())
+      continue;
     auto file=content/"vobtrees.d";
     try {
-      const auto separator=filename.find_last_of("/\\");
-      auto name=std::filesystem::path(std::string(filename.substr(separator==std::string_view::npos ? 0 : separator+1)))
-                  .stem().string()+".json";
-      for(auto& c:name) c=char(std::toupper(uint8_t(c)));
-      if(std::filesystem::is_directory(file))
-        for(const auto& entry:std::filesystem::directory_iterator(file)) {
-          auto candidate=entry.path().filename().string();
-          for(auto& c:candidate) c=char(std::toupper(uint8_t(c)));
-          if(candidate!=name || !entry.is_regular_file()) continue;
-          file=entry.path();
-          const auto ownMeshes=Resources::meshReplacementFiles();
-          const auto result=VobLayer::readTree(bundle,Resources::baseDir(),file,GameHost::inst().particleNameCheck(),content,&ownMeshes);
-          overridden=result.errors.empty();
-          if(!overridden) {
-            std::string errors;
-            for(const auto& error:result.errors) {
-              if(!errors.empty()) errors+="; ";
-              errors+=error;
-              }
-            Log::e("vob tree: skipped ",errors);
-            }
-          break;
+      if(!std::filesystem::is_directory(file))
+        continue;
+      for(const auto& entry:std::filesystem::directory_iterator(file)) {
+        auto candidate=entry.path().filename().string();
+        for(auto& c:candidate) c=char(std::toupper(uint8_t(c)));
+        if(candidate!=name || !entry.is_regular_file()) continue;
+        file=entry.path();
+        const auto result=VobLayer::readTree(bundle,Resources::baseDir(),file,GameHost::inst().particleNameCheck(),content,&ownMeshes);
+        if(result.errors.empty())
+          return true;
+        std::string errors;
+        for(const auto& error:result.errors) {
+          if(!errors.empty()) errors+="; ";
+          errors+=error;
           }
+        Log::e("vob tree: skipped ",errors);
+        break;
+        }
       }
     catch(const std::exception& error) {
       Log::e("vob tree: skipped ",file.string(),": ",error.what());
       }
     }
-  return overridden;
+  return false;
   }
 }
 

@@ -285,21 +285,29 @@ Catalog openCatalog(const fs::path& baseRoot) {
 }
 
 Result load(const Catalog& catalog, const fs::path& contentRoot) {
+  if(contentRoot.empty())
+    return {};
+  return load(catalog, std::vector<fs::path>{contentRoot});
+  }
+
+Result load(const Catalog& catalog, const std::vector<fs::path>& contentRoots) {
   Result result;
-  if(contentRoot.empty()) return result;
-  const auto directory=contentRoot/"particles.d";
-  std::vector<fs::path> files;
-  try {
-    if(!fs::is_directory(directory)) return result;
-    for(const auto& entry:fs::directory_iterator(directory))
-      if(entry.is_regular_file() && entry.path().extension()==".json") files.push_back(entry.path());
-    std::sort(files.begin(),files.end());
-    }
-  catch(const fs::filesystem_error& error) {
-    result.errors.push_back(directory.string()+": "+error.what());
-    return result;
-    }
-  for(const auto& file:files) {
+  for(const auto& contentRoot : contentRoots) {
+    if(contentRoot.empty()) continue;
+    const auto directory=contentRoot/"particles.d";
+    std::vector<fs::path> files;
+    try {
+      if(!fs::is_directory(directory)) continue;
+      for(const auto& entry:fs::directory_iterator(directory))
+        if(entry.is_regular_file() && entry.path().extension()==".json") files.push_back(entry.path());
+      std::sort(files.begin(),files.end());
+      }
+    catch(const fs::filesystem_error& error) {
+      result.errors.push_back(directory.string()+": "+error.what());
+      continue;
+      }
+    std::set<std::string> rootEffects;
+    for(const auto& file:files) {
     try {
       const auto bytes=gothicglb::readFile(file);
       rapidjson::Document doc;
@@ -332,7 +340,7 @@ Result load(const Catalog& catalog, const fs::path& contentRoot) {
           }
         if(replaces) require(catalog.contains(name),"replaces: no base PFX "+name);
         else require(!catalog.contains(name),"effect name conflicts with base PFX "+name);
-        require(result.effects.count(name)==0 && pending.count(name)==0,"duplicate effect "+name);
+        require(rootEffects.count(name)==0 && pending.count(name)==0,"duplicate effect "+name);
         const auto baseName=canonicalName(text(member(entry,"base")));
         std::shared_ptr<Def::ParticleEffect> original;
         if(const auto found=pending.find(baseName); found!=pending.end()) original=found->second;
@@ -431,14 +439,18 @@ Result load(const Catalog& catalog, const fs::path& contentRoot) {
           }
         pending.emplace(name,std::move(definition));
         }
-      result.effects.insert(pending.begin(),pending.end());
-      result.flipbooks.insert(pendingFlipbooks.begin(),pendingFlipbooks.end());
-      result.motions.insert(pendingMotions.begin(),pendingMotions.end());
-      result.with.insert(pendingWith.begin(),pendingWith.end());
-      result.land.insert(pendingLand.begin(),pendingLand.end());
-      result.nodes.insert(pendingNodes.begin(),pendingNodes.end());
+      for(auto& [k, v] : pending) {
+        rootEffects.insert(k);
+        result.effects.insert_or_assign(k, std::move(v));
+        }
+      for(auto& [k, v] : pendingFlipbooks) result.flipbooks.insert_or_assign(k, std::move(v));
+      for(auto& [k, v] : pendingMotions)   result.motions.insert_or_assign(k, std::move(v));
+      for(auto& [k, v] : pendingWith)      result.with.insert_or_assign(k, std::move(v));
+      for(auto& [k, v] : pendingLand)      result.land.insert_or_assign(k, std::move(v));
+      for(auto& [k, v] : pendingNodes)     result.nodes.insert_or_assign(k, std::move(v));
       }
     catch(const std::exception& error) { result.errors.push_back(file.string()+": "+error.what()); }
+    }
     }
   return result;
   }
@@ -449,16 +461,26 @@ Result check(const fs::path& baseRoot, const fs::path& contentRoot) {
   }
 #endif
 
-GameHost::ParticleNameCheck nameChecker() {
+GameHost::ParticleNameCheck nameChecker(std::vector<fs::path> extraContentRoots) {
   struct State {
     std::optional<Catalog> catalog;
     Result own;
+    std::vector<fs::path> extra;
     };
-  return [state=std::make_shared<State>()](std::string_view name, const fs::path& baseRoot,
-                                         const fs::path& contentRoot, std::vector<std::string>& errors) {
+  auto state = std::make_shared<State>();
+  state->extra = std::move(extraContentRoots);
+  return [state=std::move(state)](std::string_view name, const fs::path& baseRoot,
+                                  const fs::path& contentRoot, std::vector<std::string>& errors) {
     if(!state->catalog) {
       state->catalog.emplace(openCatalog(baseRoot));
-      state->own=load(*state->catalog,contentRoot);
+      std::vector<fs::path> roots;
+      if(!contentRoot.empty())
+        roots.push_back(contentRoot);
+      for(const auto& extra : state->extra) {
+        if(!extra.empty() && extra != contentRoot)
+          roots.push_back(extra);
+        }
+      state->own=load(*state->catalog,roots);
       }
     errors=state->own.errors;
     return state->own.effects.count(std::string(name))!=0 || state->catalog->contains(name);

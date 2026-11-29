@@ -100,52 +100,51 @@ Tempest::Texture2d* Resources::implLoadTexture(std::string_view cname, bool forc
   }
 
 void Resources::indexHdTextures() {
-  const char* dir = std::getenv("OPENGOTHIC_TEXTURES");
-  if(dir==nullptr || dir[0]=='\0')
-    return;
-  std::error_code ec;
-  for(auto& e:std::filesystem::directory_iterator(dir,ec)) {
-    auto ext = e.path().extension().string();
-    for(auto& c:ext)
-      c = char(std::toupper(uint8_t(c)));
-    if(ext!=".DDS" && ext!=".PNG")
-      continue;
-    auto key = e.path().stem().string();
-    for(auto& c:key)
-      c = char(std::toupper(uint8_t(c)));
-    // DXT with mipmaps (DDS) over RGBA (PNG): a fraction of the memory
-    auto& path = hdTextures[key];
-    if(path.empty() || ext==".DDS")
-      path = e.path().string();
-    }
-  if(ec)
-    Log::e("textures: unable to read \"",dir,"\"");
-  Log::i("textures: ",hdTextures.size()," of our own from \"",dir,"\"");
+  auto scanDir = [&](const std::filesystem::path& dir, bool overwriteExisting) {
+    std::error_code ec;
+    if(!std::filesystem::is_directory(dir, ec))
+      return;
+    size_t count = 0;
+    for(auto& e : std::filesystem::directory_iterator(dir, ec)) {
+      auto ext = e.path().extension().string();
+      for(auto& c : ext)
+        c = char(std::toupper(uint8_t(c)));
+      if(ext!=".DDS" && ext!=".PNG")
+        continue;
+      auto key = e.path().stem().string();
+      for(auto& c : key)
+        c = char(std::toupper(uint8_t(c)));
+      // DXT with mipmaps (DDS) over RGBA (PNG): a fraction of the memory
+      auto& path = hdTextures[key];
+      if(overwriteExisting || path.empty() || ext==".DDS") {
+        path = e.path().string();
+        ++count;
+        }
+      }
+    if(ec)
+      Log::e("textures: unable to read \"",dir.string(),"\"");
+    if(count>0)
+      Log::i("textures: ",count," of our own from \"",dir.string(),"\"");
+    };
+  if(const char* dir = std::getenv("OPENGOTHIC_TEXTURES"); dir!=nullptr && dir[0]!='\0')
+    scanDir(dir, false);
+  for(const auto& extra : extraContentDirs())
+    scanDir(extra/"textures", true);
   }
 
 void Resources::indexMaterialMaps() {
-  std::filesystem::path root;
-  if(const char* dir = std::getenv("OPENGOTHIC_CONTENT")) {
-    if(dir[0]=='\0')
-      return;
-    root = dir;
-    } else if(const auto home=userHome(); !home.empty()) {
-    root = home/".local/share/gothic-ai/content";
-    } else {
-    return;
-    }
-  root /= "materials";
-
-  std::ifstream file(root/"materials.json", std::ios::binary);
-  if(!file)
-    return;
-  const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-  rapidjson::Document table;
-  table.Parse<rapidjson::kParseValidateEncodingFlag>(text.data(), text.size());
-  if(table.HasParseError() || !table.IsObject()) {
-    Log::e("materials: invalid materials.json in \"",root.string(),"\"");
-    return;
-    }
+  for(const auto& contentRoot : contentDirs()) {
+    const auto root = contentRoot / "materials";
+    std::ifstream file(root/"materials.json", std::ios::binary);
+    if(!file)
+      continue;
+    const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    rapidjson::Document table;
+    table.Parse<rapidjson::kParseValidateEncodingFlag>(text.data(), text.size());
+    if(table.HasParseError() || !table.IsObject()) {
+      Log::e("materials: invalid materials.json in \"",root.string(),"\"");
+      continue;
+      }
 
   for(auto& entry:table.GetObject()) {
     if(!entry.value.IsObject()) {
@@ -447,8 +446,9 @@ void Resources::indexMaterialMaps() {
       c = char(std::toupper(uint8_t(c)));
     materialMaps[std::move(key)] = std::move(maps);
     }
+    Log::i("materials: ",materialMaps.size()," entries from \"",root.string(),"\"");
+    }
   materialMapsPresent = !materialMaps.empty();
-  Log::i("materials: ",materialMaps.size()," entries from \"",root.string(),"\"");
   }
 
 const Texture2d* Resources::implLoadMaterialTexture(const std::string& path, TextureKind kind) {

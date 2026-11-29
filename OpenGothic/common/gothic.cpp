@@ -26,6 +26,7 @@
 #include "game/definitions/fightaidefinitions.h"
 #include "game/definitions/particlesdefinitions.h"
 
+#include "modkit/modcontent.h"
 #include "world/objects/npc.h"
 
 #include "utils/fileutil.h"
@@ -101,6 +102,18 @@ Gothic::Gothic() {
   if(ouDef.empty()) {
     // suffixes added later in GameScript::loadDialogOU()
     ouDef = "OU";
+    }
+
+  if(const auto modsRoot = modkit::activeModsRoot(CommandLine::inst().modsDir()); !modsRoot.empty()) {
+    std::string modErr;
+    auto modContentDirs = modkit::resolveModContentDirs(modsRoot, modkit::disabledModIdsFromEnv(), modErr);
+    if(!modErr.empty())
+      Log::e("[modkit] content stack error (", modsRoot.string(), "): ", modErr);
+    else if(!modContentDirs.empty())
+      Log::i("[modkit] mounted ", modContentDirs.size(), " mod content layer(s) from ", modsRoot.string());
+    Resources::setExtraContentDirs(std::move(modContentDirs));
+    } else {
+    Resources::setExtraContentDirs({});
     }
 
   Resources::loadBase({.projectedOnly=true,.catalogVersion=NativeBaseCatalog::catalogVersion});

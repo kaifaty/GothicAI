@@ -17,6 +17,7 @@
 #include "camera.h"
 #include "commandline.h"
 #include "gothic.h"
+#include "modkit/modcontent.h"
 #include "modkit/worldadapter.h"
 #include "settings.h"
 #include "resources.h"
@@ -353,24 +354,17 @@ void GameSession::initMods() {
   if(vm)
     vm->registerStockItems(modRegistry);
 
-  std::string modsDir;
-  if(const char* envMods = std::getenv("OPENGOTHIC_MODS"); envMods!=nullptr && *envMods!='\0')
-    modsDir = envMods;
-  if(CommandLine::hasInstance()) {
-    const auto cliMods = CommandLine::inst().modsDir();
-    if(!cliMods.empty())
-      modsDir = std::string(cliMods);
-    }
+  const auto cliMods = CommandLine::hasInstance() ? CommandLine::inst().modsDir() : std::string_view{};
+  const auto root    = modkit::activeModsRoot(cliMods);
 
   std::vector<std::string> warnings;
   std::string err;
-  const std::filesystem::path root = modsDir.empty() ? std::filesystem::path{} : std::filesystem::path(modsDir);
   if(!modRuntime.loadFromDirectory(root, modRegistry, warnings, err))
-    Log::e("Modkit load failed (", modsDir, "): ", err);
+    Log::e("Modkit load failed (", root.string(), "): ", err);
   for(const auto& w : warnings)
     Log::i("[modkit] warning: ", w);
   if(modRuntime.hasMods())
-    Log::i("[modkit] loaded ", modRuntime.manifests().size(), " mod(s) from ", modsDir);
+    Log::i("[modkit] loaded ", modRuntime.manifests().size(), " mod(s) from ", root.string());
   }
 
 uint32_t GameSession::remapSavedItemId(uint32_t savedId) const {
