@@ -8,6 +8,7 @@
 #endif
 
 #include "materials_common.glsl"
+#include "specular_aa.glsl"
 #include "foliage_wind.glsl"
 #include "window_glow.glsl"
 // FLAT_NORMAL: the landscape's variants (a fragment shader is not told MESH_TYPE)
@@ -602,6 +603,12 @@ void mainGBuffer(vec4 t) {
     if((bucket[bucketId].flags & BK_ORM)!=0)
       outOrm.rgb = textureGrad(sampler2D(textureOrm[tId], samplerMain), uv, duvdx*scene.mipGradScale, duvdy*scene.mipGradScale).rgb;
     }
+  if((scene.viewFlags & VF_SPECULAR_AA)!=0u && outOrm.a>0.5 && (bucket[bucketId].flags & (BK_HAIR | BK_EYE))==0u) {
+    // Normal-variance specular AA (specular_aa.glsl): suppresses highlight shimmer from rapid normal variation
+    // across geometric edges and normal maps without blurring albedo. Hair uses outOrm.g for strand ID; eye
+    // applies its own corneal specular AA below.
+    outOrm.g = specularAaScreen(outOrm.g, decodeNormal(outNormal), SpecularAaVariance, SpecularAaThreshold);
+    }
   if((bucket[bucketId].flags & BK_HAIR)!=0) {
     // Hair cards. The strands run along v, the root at v=0, so the strand's direction on the surface is where v
     // grows: the cotangent frame's b, as in mappedNormal(). It goes into the G-buffer as an angle around the
@@ -646,10 +653,8 @@ void mainGBuffer(vec4 t) {
     const float EyeEta        = 1.0/1.336;    // air to the aqueous humour (the tear film and the cornea add little)
     const float lid = clamp(length(shInp.normal)*2.0 - 1.0, 0.0, 1.0);
     const vec3  n   = normalize(shInp.normal);
-    const vec3  dn  = dFdx(n), dm = dFdy(n);
-    const float kernel = min(0.5*(dot(dn,dn) + dot(dm,dm)), 0.18);
     const float r0  = (bucket[bucketId].flags & BK_ORM)!=0 ? outOrm.g : EyeRoughness;
-    const float a2  = clamp(r0*r0*r0*r0 + kernel, 0.0, 1.0);
+    const float eyeR = specularAaScreen(r0, n, 0.5, SpecularAaThreshold);
     // The iris in its depth under the cornea (eye-shader.md, "Способ" 5; Jimenez 2012): the ORM's b is how deep the
     // iris lies under this point of the dome (scripts/content/npc/eye_cornea.py), 0 off the iris and in older maps. The
     // eye sees it along the ray the cornea bends, so the colour comes from where that ray meets the iris: the map is
@@ -678,7 +683,7 @@ void mainGBuffer(vec4 t) {
         outDiffuse.rgb = iris;
         }
       }
-    outOrm.g        = sqrt(sqrt(a2));
+    outOrm.g        = eyeR;
     outOrm.b        = lid;
     outOrm.a        = 1.0;
     outDiffuse.rgb *= mix(EyeLidAlbedo, 1.0, lid);

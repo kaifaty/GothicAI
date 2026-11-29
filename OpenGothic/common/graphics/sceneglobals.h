@@ -44,6 +44,7 @@ class SceneGlobals final {
       VF_HIZ_PRECISE = 0x400,
       VF_HIZ_VERIFY  = 0x800,
       VF_HIZ_HISTORY_REFERENCE = 0x1000,
+      VF_SPECULAR_AA = 0x2000,
       };
 
     static bool isShadowView(VisCamera v);

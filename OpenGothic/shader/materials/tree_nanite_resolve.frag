@@ -187,7 +187,8 @@ void main() {
   const vec3 dy = treeQuadDerivative(interp.q, interp.dqDy, float(pixel.y & 1));
   const TreeGradients grad = TreeGradients((texCoords * dx) * material.uvScaleFlags.xy,
                                           (texCoords * dy) * material.uvScaleFlags.xy,
-                                          position * dx, position * dy);
+                                          position * dx, position * dy,
+                                          normals * dx, normals * dy);
   if(resolveMode == 3u) {
     outDiffuse = vec4(fract(uv), length(grad.uvDx), length(grad.uvDy));
     outNormal = encodeNormal(treeSafeNormal(normal));
