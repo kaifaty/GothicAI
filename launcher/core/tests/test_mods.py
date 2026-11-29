@@ -1,0 +1,285 @@
+import ast
+import json
+import sys
+import zipfile
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from gothic_launcher import cli, mods
+from gothic_launcher.commands import Layout, Ports, child_env, game, services
+from gothic_launcher.control import Control
+from gothic_launcher.mods import (
+    FORBIDDEN_PACK_EXTS,
+    ModError,
+    inspect_mods,
+    install_archive,
+    remove_mod,
+    toggle_mod,
+)
+from gothic_launcher.settings import Config
+from tests.test_control import Window, call
+
+PORTS = Ports(server=50001, asr=50002, tts=50003)
+LAYOUT = Layout(
+    Path("/repo"), Path("/bin/uv"), Path("/repo/Gothic2Notr"), Path("/games/G2"), Path("/home/game")
+)
+
+
+def _write_mod(root: Path, mod_id: str, **extra) -> Path:
+    mod_dir = root / mod_id
+    mod_dir.mkdir(parents=True, exist_ok=True)
+    manifest = {"id": mod_id, "version": "1.0.0", "sdk_api": "1.0.0", **extra}
+    (mod_dir / "mod.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return mod_dir
+
+
+def _pack_zip(target: Path, entries: dict[str, str | bytes]) -> Path:
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for name, data in entries.items():
+            zf.writestr(name, data.encode("utf-8") if isinstance(data, str) else data)
+    return target
+
+
+def test_forbidden_exts_match_gothic_mod_cli() -> None:
+    source = Path(__file__).resolve().parents[3] / "scripts/gothic_mod.py"
+    for node in ast.parse(source.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            if node.targets[0].id == "FORBIDDEN_PACK_EXTS":
+                assert isinstance(node.value, ast.Call)
+                cli_exts = frozenset(ast.literal_eval(node.value.args[0]))
+                assert cli_exts == FORBIDDEN_PACK_EXTS
+                return
+    pytest.fail("FORBIDDEN_PACK_EXTS not found in scripts/gothic_mod.py")
+
+
+def test_inspect_mods_resolves_topological_order_and_content(tmp_path: Path) -> None:
+    mods_dir = tmp_path / "mods"
+    mod_a = _write_mod(mods_dir, "alpha_base", title="Alpha Base")
+    (mod_a / "content" / "meshes").mkdir(parents=True)
+    _write_mod(mods_dir, "beta_addon", dependencies=["alpha_base"])
+    _write_mod(mods_dir, "gamma_patch", load_after=["beta_addon"])
+    _write_mod(mods_dir, "delta_disabled")
+
+    inv = inspect_mods(mods_dir, disabled=["delta_disabled"])
+    assert inv.errors == []
+    assert inv.load_order == ["alpha_base", "beta_addon", "gamma_patch"]
+    assert [m.id for m in inv.mods] == ["alpha_base", "beta_addon", "gamma_patch", "delta_disabled"]
+    by_id = {m.id: m for m in inv.mods}
+    assert by_id["alpha_base"].has_content is True
+    assert by_id["alpha_base"].load_order == 0
+    assert by_id["beta_addon"].load_order == 1
+    assert by_id["gamma_patch"].load_order == 2
+    assert by_id["delta_disabled"].enabled is False
+    assert by_id["delta_disabled"].load_order is None
+
+
+def test_inspect_mods_reports_missing_disabled_conflict_and_cycle(tmp_path: Path) -> None:
+    mods_dir = tmp_path / "mods"
+    _write_mod(mods_dir, "core_mod")
+    _write_mod(mods_dir, "needs_core", dependencies=["core_mod"])
+    _write_mod(mods_dir, "needs_ghost", dependencies=["missing_mod"])
+    _write_mod(mods_dir, "conflict_a", conflicts=["conflict_b"])
+    _write_mod(mods_dir, "conflict_b")
+    _write_mod(mods_dir, "cyc_a", dependencies=["cyc_b"])
+    _write_mod(mods_dir, "cyc_b", dependencies=["cyc_a"])
+
+    inv = inspect_mods(mods_dir, disabled=["core_mod"])
+    by_id = {m.id: m for m in inv.mods}
+    assert any("отключённый мод 'core_mod'" in e for e in by_id["needs_core"].errors)
+    assert any("отсутствующий мод 'missing_mod'" in e for e in by_id["needs_ghost"].errors)
+    assert any("Конфликтует" in e for e in by_id["conflict_a"].errors)
+    assert any("Конфликтует" in e for e in by_id["conflict_b"].errors)
+    assert any("Циклическая" in e for e in by_id["cyc_a"].errors)
+    assert any("Циклическая" in e for e in by_id["cyc_b"].errors)
+    assert inv.errors
+
+
+def test_install_archive_validates_replaces_and_rejects_unsafe(tmp_path: Path) -> None:
+    mods_dir = tmp_path / "mods"
+    archive = _pack_zip(
+        tmp_path / "ember_v1.gmod",
+        {
+            "ember_mod/mod.json": json.dumps({"id": "ember_mod", "version": "1.0.0", "sdk_api": "1.0.0"}),
+            "ember_mod/content/meshes/meshes.json": '{"OWN_BLADE":{"glb":"blade.glb"}}',
+            "ember_mod/scripts/init.luau": "-- hello\n",
+        },
+    )
+    info = install_archive(archive, mods_dir)
+    assert info.id == "ember_mod" and info.version == "1.0.0" and info.has_content is True
+    assert (mods_dir / "ember_mod" / "scripts" / "init.luau").is_file()
+
+    # Root-level mod.json archive updates existing version cleanly.
+    archive_v2 = _pack_zip(
+        tmp_path / "ember_v2.zip",
+        {
+            "mod.json": json.dumps({"id": "ember_mod", "version": "1.1.0", "sdk_api": "1.0.0"}),
+            "scripts/init.luau": "-- v2\n",
+        },
+    )
+    info2 = install_archive(archive_v2, mods_dir)
+    assert info2.version == "1.1.0" and info2.has_content is False
+    assert (mods_dir / "ember_mod" / "scripts" / "init.luau").read_text(encoding="utf-8") == "-- v2\n"
+
+    # Reject path traversal.
+    bad_traversal = _pack_zip(
+        tmp_path / "traversal.gmod",
+        {
+            "evil/mod.json": json.dumps({"id": "evil", "version": "1.0.0", "sdk_api": "1.0.0"}),
+            "../outside.txt": "nope",
+        },
+    )
+    with pytest.raises(ModError, match="Небезопасный путь"):
+        install_archive(bad_traversal, mods_dir)
+
+    # Reject forbidden original/source asset formats.
+    bad_asset = _pack_zip(
+        tmp_path / "forbidden.gmod",
+        {
+            "stolen/mod.json": json.dumps({"id": "stolen", "version": "1.0.0", "sdk_api": "1.0.0"}),
+            "stolen/content/Worlds.vdf": b"VDF",
+        },
+    )
+    with pytest.raises(ModError, match="запрещённый формат"):
+        install_archive(bad_asset, mods_dir)
+
+    # Reject broken JSON inside archive.
+    bad_json = _pack_zip(
+        tmp_path / "broken_json.gmod",
+        {
+            "broken/mod.json": json.dumps({"id": "broken", "version": "1.0.0", "sdk_api": "1.0.0"}),
+            "broken/content/meshes/meshes.json": "{not json",
+        },
+    )
+    with pytest.raises(ModError, match="Некорректный JSON"):
+        install_archive(bad_json, mods_dir)
+
+    # Reject symlink member.
+    symlink_zip = tmp_path / "symlink.gmod"
+    with zipfile.ZipFile(symlink_zip, "w") as zf:
+        zf.writestr("sym/mod.json", json.dumps({"id": "sym", "version": "1.0.0", "sdk_api": "1.0.0"}))
+        zi = zipfile.ZipInfo("sym/link")
+        zi.external_attr = (0o120777 << 16)
+        zf.writestr(zi, "/etc/passwd")
+    with pytest.raises(ModError, match="Символические ссылки"):
+        install_archive(symlink_zip, mods_dir)
+
+    # Remove mod cleans folder cleanly.
+    remove_mod("ember_mod", mods_dir)
+    assert not (mods_dir / "ember_mod").exists()
+    with pytest.raises(ModError, match="не найден"):
+        remove_mod("ember_mod", mods_dir)
+
+
+def test_settings_and_commands_wire_mods_env_and_no_mods(tmp_path: Path, monkeypatch) -> None:
+    mods_dir = tmp_path / "mods"
+    _write_mod(mods_dir, "ember_smithing")
+    _write_mod(mods_dir, "faulty_listener")
+
+    config = Config.load(tmp_path / "cfg")
+    config.set("mods.dir", str(mods_dir))
+    config.set("mods.disabled", "faulty_listener, faulty_listener")
+    config.save()
+
+    reloaded = Config.load(tmp_path / "cfg")
+    assert reloaded.settings.mods.enabled is True
+    assert reloaded.settings.mods.dir == mods_dir
+    assert reloaded.settings.mods.disabled == ["faulty_listener"]
+
+    # Game gets OPENGOTHIC_MODS + OPENGOTHIC_MODS_DISABLED; server does NOT get --no-mods.
+    g = game(reloaded, LAYOUT, PORTS)
+    assert g.env["OPENGOTHIC_MODS"] == str(mods_dir)
+    assert g.env["OPENGOTHIC_MODS_DISABLED"] == "faulty_listener"
+    srv = next(p for p in services(reloaded, LAYOUT, PORTS, tmp_path) if p.name == "server")
+    assert "--no-mods" not in srv.argv
+
+    # Disabling master switch omits OPENGOTHIC_MODS and passes --no-mods to server.
+    reloaded.set("mods.enabled", False)
+    g_off = game(reloaded, replace(LAYOUT, mods_dir=mods_dir), PORTS)
+    assert "OPENGOTHIC_MODS" not in g_off.env
+    assert "OPENGOTHIC_MODS_DISABLED" not in g_off.env
+    srv_off = next(p for p in services(reloaded, LAYOUT, PORTS, tmp_path) if p.name == "server")
+    assert "--no-mods" in srv_off.argv
+
+    # Inherited shell OPENGOTHIC_MODS* are stripped by child_env.
+    monkeypatch.setenv("OPENGOTHIC_MODS", "/shell/mods")
+    monkeypatch.setenv("OPENGOTHIC_MODS_DISABLED", "shell_mod")
+    env = child_env({})
+    assert "OPENGOTHIC_MODS" not in env and "OPENGOTHIC_MODS_DISABLED" not in env
+
+    # .env import maps OPENGOTHIC_MODS -> mods.dir.
+    dotenv = tmp_path / ".env"
+    dotenv.write_text(f"OPENGOTHIC_MODS={mods_dir}\n", encoding="utf-8")
+    fresh = Config.load(tmp_path / "cfg2")
+    imported, skipped = fresh.import_env(dotenv)
+    assert imported == ["mods.dir"] and skipped == []
+    assert fresh.settings.mods.dir == mods_dir
+
+
+async def test_control_rpc_mods_lifecycle(tmp_path: Path) -> None:
+    mods_dir = tmp_path / "mods"
+    config_dir = tmp_path / "cfg"
+    config_dir.mkdir()
+    (config_dir / "settings.toml").write_text(f'[mods]\ndir = "{mods_dir.as_posix()}"\n', encoding="utf-8")
+
+    window = Window()
+    c = Control(
+        window, config_dir=config_dir, state_file=tmp_path / "launcher.json", log_root=tmp_path / "logs"
+    )
+
+    state = await call(c, "state")
+    assert Path(state["paths"]["mods"]) == mods_dir
+
+    inv = await call(c, "mods.list")
+    assert inv["mods"] == [] and inv["enabled"] is True
+
+    pkg = _pack_zip(
+        tmp_path / "forge.gmod",
+        {"forge_mod/mod.json": json.dumps({"id": "forge_mod", "version": "1.0.0", "sdk_api": "1.0.0"})},
+    )
+    res = await call(c, "mods.install", path=str(pkg))
+    assert res["installed"]["id"] == "forge_mod"
+    assert [m["id"] for m in res["inventory"]["mods"]] == ["forge_mod"]
+
+    toggled = await call(c, "mods.toggle", id="forge_mod", enabled=False)
+    assert toggled["mods"][0]["enabled"] is False
+    assert toggled["load_order"] == []
+
+    removed = await call(c, "mods.remove", id="forge_mod")
+    assert removed["mods"] == []
+    assert Config.load(config_dir).settings.mods.disabled == []
+
+
+def test_cli_mods_subcommands(tmp_path: Path, monkeypatch, capsys) -> None:
+    mods_dir = tmp_path / "mods"
+    config_dir = tmp_path / "cfg"
+    cfg = Config.load(config_dir)
+    cfg.set("mods.dir", str(mods_dir))
+    cfg.save()
+    monkeypatch.setattr(cli, "_config", lambda: Config.load(config_dir))
+
+    pkg = _pack_zip(
+        tmp_path / "demo.gmod",
+        {"demo_mod/mod.json": json.dumps({"id": "demo_mod", "version": "1.2.0", "sdk_api": "1.0.0"})},
+    )
+
+    for argv in (
+        ["gothic-launcher", "mods", "install", str(pkg)],
+        ["gothic-launcher", "mods", "disable", "demo_mod"],
+        ["gothic-launcher", "mods", "list", "--json"],
+        ["gothic-launcher", "mods", "enable", "demo_mod"],
+        ["gothic-launcher", "mods", "remove", "demo_mod"],
+    ):
+        monkeypatch.setattr(sys, "argv", argv)
+        with pytest.raises(SystemExit) as exc:
+            cli.main()
+        assert exc.value.code == 0
+
+    out = capsys.readouterr().out
+    assert "Installed demo_mod@1.2.0" in out
+    assert '"id": "demo_mod"' in out
+    assert "Removed demo_mod" in out
+    assert not (mods_dir / "demo_mod").exists()
+    assert toggle_mod(Config.load(config_dir), "demo_mod", True) == []
+    assert mods.effective_mods_dir(None) == mods.MODS_DIR

@@ -25,6 +25,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import base
+from .mods import effective_mods_dir, has_installed_mods
 from .settings import CONFIG_DIR, Config
 
 GAME_HOME = Path.home() / ".local" / "share" / "gothic-ai" / "game"
@@ -73,7 +74,13 @@ UV_CANDIDATES_WINDOWS = (
     "~/.cargo/bin/uv.exe",
     "%LOCALAPPDATA%/Microsoft/WinGet/Links/uv.exe",
 )
-MANAGED_ENV = ("OPENAI_API_KEY", "INWORLD_API_KEY", "OPENGOTHIC_BODY_NET")
+MANAGED_ENV = (
+    "OPENAI_API_KEY",
+    "INWORLD_API_KEY",
+    "OPENGOTHIC_BODY_NET",
+    "OPENGOTHIC_MODS",
+    "OPENGOTHIC_MODS_DISABLED",
+)
 FOREIGN_ENV = ("VIRTUAL_ENV",)  # the launcher's own venv: `uv run` of a service would warn and ignore it
 SAVE_RE = re.compile(r"save_slot_(\d+)\.sav")
 SAVE_TAG = b"OpenGothic/Save\0"
@@ -108,6 +115,7 @@ class Layout:
     play_content: Path | None = None  # the personal Linux install's content (OPENGOTHIC_CONTENT)
     game_env: dict[str, str] = field(default_factory=dict)
     convex_parts_cache: Path | None = None  # offline furniture collision (OPENGOTHIC_CONVEX_PARTS)
+    mods_dir: Path | None = None  # installed Luau/content mods (OPENGOTHIC_MODS)
 
 
 @dataclass(frozen=True)
@@ -210,8 +218,20 @@ def find_layout(config: Config) -> Layout:
     fracture = FRACTURE_CACHE if FRACTURE_CACHE.is_dir() else None
     convex_parts = CONVEX_PARTS_CACHE if CONVEX_PARTS_CACHE.is_dir() else None
     content = PLAY_CONTENT if sys.platform == "linux" else None
+    mods_root = effective_mods_dir(config.settings.mods.dir)
+    mods_dir = mods_root if config.settings.mods.enabled and has_installed_mods(mods_root) else None
     return Layout(
-        repo, uv, game_bin, game_dir, paths.game_home or GAME_HOME, hd, fracture, content, game_env, convex_parts
+        repo,
+        uv,
+        game_bin,
+        game_dir,
+        paths.game_home or GAME_HOME,
+        hd,
+        fracture,
+        content,
+        game_env,
+        convex_parts,
+        mods_dir,
     )
 
 
@@ -244,6 +264,23 @@ def content_env(layout: Layout) -> dict[str, str]:
     if content is not None and (content / "materials" / "materials.json").is_file():
         return {"OPENGOTHIC_CONTENT": str(content)}
     return {}
+
+
+def mods_env(config: Config, layout: Layout) -> dict[str, str]:
+    """Pass OPENGOTHIC_MODS / OPENGOTHIC_MODS_DISABLED when mods are enabled and present."""
+    if not config.settings.mods.enabled:
+        return {}
+    target = layout.mods_dir
+    if target is None and config.settings.mods.dir is not None:
+        candidate = config.settings.mods.dir.expanduser()
+        if has_installed_mods(candidate):
+            target = candidate
+    if target is None:
+        return {}
+    env = {"OPENGOTHIC_MODS": str(target)}
+    if config.settings.mods.disabled:
+        env["OPENGOTHIC_MODS_DISABLED"] = ",".join(config.settings.mods.disabled)
+    return env
 
 
 def tools(config: Config) -> tuple[Path, Path]:
@@ -368,6 +405,7 @@ def services(config: Config, layout: Layout, ports: Ports, cwd: Path) -> list[Pr
     server_args += ["--body-policy", s.llm.body_policy] + _opt("--body-url", s.llm.body_url)
     server_args += [] if s.voice.player_face else ["--no-player-face"]
     server_args += [] if s.llm.quick else ["--no-quick"]  # on by default, next to the decider
+    server_args += [] if s.mods.enabled else ["--no-mods"]
     openai_key = {"OPENAI_API_KEY": keys.openai_api_key} if keys.openai_api_key else {}
 
     if s.voice.enabled:
@@ -437,6 +475,7 @@ def game(config: Config, layout: Layout, ports: Ports, save: str | None = None, 
         **fracture_env(layout),
         **convex_parts_env(layout),
         **content_env(layout),
+        **mods_env(config, layout),
     }
     if s.chat_scale is not None:
         env["GOTHIC_AI_CHAT_SCALE"] = f"{s.chat_scale:g}"
