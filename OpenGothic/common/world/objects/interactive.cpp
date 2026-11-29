@@ -751,10 +751,13 @@ bool Interactive::checkUseConditions(Npc& npc) {
       }
 
     if(!useWithItem.empty()) {
-      size_t it = sc.findSymbolIndex(useWithItem);
-      if(it!=size_t(-1) && npc.itemCount(it)==0) {
-        sc.printMobMissingItem(npc);
-        return false;
+      const bool hasModRecipes = !world.contentRegistry().recipesForStation(schemeName()).empty();
+      if(!hasModRecipes) {
+        size_t it = sc.findSymbolIndex(useWithItem);
+        if(it!=size_t(-1) && npc.itemCount(it)==0) {
+          sc.printMobMissingItem(npc);
+          return false;
+          }
         }
       }
     }
