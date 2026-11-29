@@ -1,6 +1,7 @@
 <script lang="ts">
   import Header from "../components/Header.svelte";
   import Icon from "../components/Icon.svelte";
+  import ModsPanel from "../components/ModsPanel.svelte";
   import Reach from "../components/Reach.svelte";
   import Setting from "../components/Setting.svelte";
   import SignIn from "../components/SignIn.svelte";
@@ -17,6 +18,7 @@
     { id: "brain", label: "Мозг NPC" },
     { id: "voice", label: "Голос игрока" },
     { id: "speech", label: "Озвучка NPC" },
+    { id: "mods", label: "Моды" },
     { id: "more", label: "Дополнительно" },
   ] as const;
   let tab = $state<(typeof TABS)[number]["id"]>("game");
@@ -78,6 +80,8 @@
           <Reach part={launcher.providers?.speech} />
           <SpeechTest />
         {/if}
+      {:else if tab === "mods"}
+        <ModsPanel />
       {:else}
         <Setting key="game.dev_mode" kind="toggle" />
         <Setting key="game.chat_scale" kind="number" placeholder="1" />

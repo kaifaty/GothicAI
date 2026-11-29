@@ -92,6 +92,42 @@
     "title": "LlmSettings",
     "type": "object"
    },
+   "ModsSettings": {
+    "additionalProperties": false,
+    "properties": {
+     "enabled": {
+      "default": true,
+      "description": "Загружать моды Luau и их ассеты; выключено: чистая игра и --no-mods для сервера",
+      "title": "Включить моды",
+      "type": "boolean"
+     },
+     "dir": {
+      "anyOf": [
+       {
+        "format": "path",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Каталог с модами (*/mod.json). Пусто: ~/.local/share/gothic-ai/mods",
+      "title": "Папка модов"
+     },
+     "disabled": {
+      "default": [],
+      "description": "ID модов, пропускаемых при запуске (OPENGOTHIC_MODS_DISABLED)",
+      "items": {
+       "type": "string"
+      },
+      "title": "Отключённые моды",
+      "type": "array"
+     }
+    },
+    "title": "ModsSettings",
+    "type": "object"
+   },
    "PathSettings": {
     "additionalProperties": false,
     "properties": {
@@ -277,6 +313,10 @@
    "tts": {
     "$ref": "#/$defs/TtsSettings",
     "title": "Озвучка NPC"
+   },
+   "mods": {
+    "$ref": "#/$defs/ModsSettings",
+    "title": "Моды"
    },
    "paths": {
     "$ref": "#/$defs/PathSettings",

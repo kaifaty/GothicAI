@@ -4,7 +4,7 @@
 // install's update.
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import type { JournalEntry, ServiceEvent, Session, State, Update } from "./core";
+import type { JournalEntry, ModInfo, ModsInventory, ServiceEvent, Session, State, Update } from "./core";
 import schema from "./schema.mock.json"; // `gothic-launcher` settings models, dumped; may lag behind them
 
 const scenario = new URLSearchParams(location.search).get("scenario") ?? "ready";
@@ -18,6 +18,7 @@ const state: State = {
     llm: { backend: "chatgpt", model: null, base_url: null, reasoning_effort: "low" },
     voice: { enabled: true, provider: "inworld", fallback: "chatgpt", voxtral_url: "http://gpu-server:47830", mic_device: null },
     tts: { enabled: true, provider: "inworld", fallback: "none", voxcpm_url: "ws://gpu-server:47831", loudness: null },
+    mods: { enabled: true, dir: null, disabled: [] },
     paths: { repo: null, uv: null, game_bin: null, game_home: null },
   },
   secrets: { openai_api_key: false, inworld_api_key: true },
@@ -25,8 +26,65 @@ const state: State = {
   last_save: scenario === "fresh" ? null : { slot: "1", time: now() - 3600 },
   session: null,
   journal: [],
-  paths: { config: "/Users/me/.config/gothic-ai", logs: "/Users/me/Library/Logs/GothicAI", game_home: "/Users/me/.local/share/gothic-ai/game" },
+  paths: {
+    config: "/Users/me/.config/gothic-ai",
+    logs: "/Users/me/Library/Logs/GothicAI",
+    game_home: "/Users/me/.local/share/gothic-ai/game",
+    mods: "/Users/me/.local/share/gothic-ai/mods",
+  },
 };
+
+let mockMods: ModInfo[] = [
+  {
+    id: "ember_smithing",
+    version: "1.0.0",
+    sdk_api: "1.0.0",
+    title: "Ember Smithing",
+    description: "Кузнечный крафт раскалённых клинков и перегрев углём",
+    dependencies: [],
+    load_after: [],
+    conflicts: [],
+    enabled: true,
+    load_order: 0,
+    has_content: true,
+    path: "/Users/me/.local/share/gothic-ai/mods/ember_smithing",
+    errors: [],
+  },
+  {
+    id: "forge_trial",
+    version: "1.0.0",
+    sdk_api: "1.0.0",
+    title: "Forge Trial",
+    description: "Квест и диалог Харада на испытание в кузнице",
+    dependencies: ["ember_smithing"],
+    load_after: [],
+    conflicts: [],
+    enabled: true,
+    load_order: 1,
+    has_content: false,
+    path: "/Users/me/.local/share/gothic-ai/mods/forge_trial",
+    errors: [],
+  },
+];
+
+function buildMockInventory(): ModsInventory {
+  const disabled = new Set(state.settings.mods.disabled);
+  let order = 0;
+  const mods = mockMods.map((m) => {
+    const enabled = !disabled.has(m.id);
+    const errors = enabled
+      ? m.dependencies.filter((d) => disabled.has(d)).map((d) => `Требует отключённый мод '${d}'`)
+      : [];
+    return { ...m, enabled, load_order: enabled ? order++ : null, errors };
+  });
+  return {
+    dir: state.settings.mods.dir ?? state.paths.mods,
+    enabled: state.settings.mods.enabled,
+    mods,
+    load_order: mods.filter((m) => m.enabled).map((m) => m.id),
+    errors: mods.flatMap((m) => m.errors.map((e) => `${m.id}: ${e}`)),
+  };
+}
 
 const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 const update: Update | null = ["update", "update-unbuilt", "update-failed", "update-manual", "failed-update"].includes(scenario)
@@ -226,6 +284,42 @@ export function installMock(): void {
         }
         case "report.create":
           return { path: "/Users/me/Library/Logs/GothicAI/report.zip" };
+        case "mods.list":
+          return buildMockInventory();
+        case "mods.toggle": {
+          const id = String(params.id);
+          const enabled = Boolean(params.enabled);
+          const next = new Set(state.settings.mods.disabled);
+          if (enabled) next.delete(id);
+          else next.add(id);
+          state.settings.mods.disabled = [...next].sort();
+          return buildMockInventory();
+        }
+        case "mods.install": {
+          const installed: ModInfo = {
+            id: "installed_mod",
+            version: "1.0.0",
+            sdk_api: "1.0.0",
+            title: "Installed Mod",
+            description: `Установлен из ${String(params.path)}`,
+            dependencies: [],
+            load_after: [],
+            conflicts: [],
+            enabled: true,
+            load_order: mockMods.length,
+            has_content: false,
+            path: `${state.paths.mods}/installed_mod`,
+            errors: [],
+          };
+          mockMods = [...mockMods.filter((m) => m.id !== installed.id), installed];
+          return { installed, inventory: buildMockInventory() };
+        }
+        case "mods.remove": {
+          const id = String(params.id);
+          mockMods = mockMods.filter((m) => m.id !== id);
+          state.settings.mods.disabled = state.settings.mods.disabled.filter((d) => d !== id);
+          return buildMockInventory();
+        }
       }
       throw new Error(`mock: no ${method}`);
     },

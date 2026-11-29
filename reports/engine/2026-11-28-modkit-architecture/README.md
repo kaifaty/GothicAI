@@ -309,3 +309,14 @@
    - `check <mods_dir> [--strict-luau]` — проверка манифестов, пространств имён `items`/`recipes`/`quests`/`dialogs`/`factions`, валидация JSON и запрещённых форматов в `content/`, `gothic-mod-runner --validate` и опциональный `luau-analyze`;
    - детерминированная сборка `.gmod`/`.zip` в `pack` с SHA-256 и отклонением оригинальных ассетов Gothic и `.blend`.
 3. **Проверки:** `gothic-modkit-phase5-contract`, `gothic-vob-layer-test`, `gothic-mod-runner`, `scripts/tests/test_gothic_mod.py`, `engine_layers.py`, `engine_link_census.py`, `debt.py` и `scripts/island.sh` на Ryzen (обязательно для правок слоя `platform`).
+
+---
+
+## 12. Итоги Phase 5B (менеджер модов в лаунчере)
+
+1. **Ядро лаунчера (`launcher/core`):**
+   - [`launcher/core/src/gothic_launcher/mods.py`](../../../launcher/core/src/gothic_launcher/mods.py): сканирование `*/mod.json` в каталоге модов (по умолчанию `~/.local/share/gothic-ai/mods`), топологическая сортировка по `dependencies`/`load_after` с проверкой конфликтов, циклов и отключённых зависимостей (зеркало C++ `ContentRegistry::resolveLoadOrder`), атомарная установка `.gmod`/`.zip` с проверкой path traversal, симлинков, JSON и запрещённых форматов (`FORBIDDEN_PACK_EXTS`), безопасное удаление модов.
+   - [`settings.py`](../../../launcher/core/src/gothic_launcher/settings.py), [`commands.py`](../../../launcher/core/src/gothic_launcher/commands.py), [`control.py`](../../../launcher/core/src/gothic_launcher/control.py), [`cli.py`](../../../launcher/core/src/gothic_launcher/cli.py): секция `[mods]` (`enabled`, `dir`, `disabled`), проброс `OPENGOTHIC_MODS` / `OPENGOTHIC_MODS_DISABLED` игре и `--no-mods` серверу, JSON-RPC методы `mods.list` / `mods.toggle` / `mods.install` / `mods.remove`, CLI-подкоманда `gothic-launcher mods list|enable|disable|install|remove`.
+2. **Окно лаунчера (`launcher/app`, Tauri / Svelte 5):**
+   - [`launcher/app/src/components/ModsPanel.svelte`](../../../launcher/app/src/components/ModsPanel.svelte), [`Settings.svelte`](../../../launcher/app/src/screens/Settings.svelte), [`core.ts`](../../../launcher/app/src/lib/core.ts), [`launcher.svelte.ts`](../../../launcher/app/src/lib/launcher.svelte.ts), [`mock.ts`](../../../launcher/app/src/lib/mock.ts), [`schema.mock.json`](../../../launcher/app/src/lib/schema.mock.json): вкладка «Моды» в настройках с общим выключателем, выбором папки модов, установкой `.gmod`/`.zip` через системный диалог, списком модов в порядке загрузки с бейджами `#N` / `content` / ошибками зависимостей и подтверждением удаления.
+3. **Проверки:** `launcher/core/tests/test_mods.py` + весь пакет `launcher/core/tests` (`173 passed`), `svelte-check` (0 errors, 0 warnings), `vite build`, `ruff`, `scripts/check.py run`, `scripts/debt.py check`.

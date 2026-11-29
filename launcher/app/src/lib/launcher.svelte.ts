@@ -9,6 +9,8 @@ import {
   toMenuBar,
   type CoreMessage,
   type JournalEntry,
+  type ModInfo,
+  type ModsInventory,
   type Providers,
   type ServiceEvent,
   type State,
@@ -120,7 +122,9 @@ class Launcher {
   state = $state<State | null>(null);
   schema = $state<Schema | null>(null);
   providers = $state<Providers | null>(null);
+  mods = $state<ModsInventory | null>(null);
   checking = $state(false);
+  modsBusy = $state(false);
   lines = $state<Line[]>([]);
   coreDown = $state(false);
   /** The microphone check while it records: recent levels (0..1) and the text heard so far. */
@@ -134,10 +138,52 @@ class Launcher {
     [this.schema] = await Promise.all([call<Schema>("schema"), this.refresh()]);
     this.lines = (this.state?.journal ?? []).map(journalLine).filter((l): l is Line => l !== null);
     void this.checkProviders();
+    void this.refreshMods();
   }
 
   async refresh(): Promise<void> {
     this.state = await call<State>("state");
+  }
+
+  async refreshMods(): Promise<void> {
+    this.modsBusy = true;
+    try {
+      this.mods = await call<ModsInventory>("mods.list");
+    } finally {
+      this.modsBusy = false;
+    }
+  }
+
+  async toggleMod(id: string, enabled: boolean): Promise<void> {
+    this.modsBusy = true;
+    try {
+      this.mods = await call<ModsInventory>("mods.toggle", { id, enabled });
+      await this.refresh();
+    } finally {
+      this.modsBusy = false;
+    }
+  }
+
+  async installMod(path: string): Promise<ModInfo> {
+    this.modsBusy = true;
+    try {
+      const res = await call<{ installed: ModInfo; inventory: ModsInventory }>("mods.install", { path });
+      this.mods = res.inventory;
+      await this.refresh();
+      return res.installed;
+    } finally {
+      this.modsBusy = false;
+    }
+  }
+
+  async removeMod(id: string): Promise<void> {
+    this.modsBusy = true;
+    try {
+      this.mods = await call<ModsInventory>("mods.remove", { id });
+      await this.refresh();
+    } finally {
+      this.modsBusy = false;
+    }
   }
 
   async checkProviders(): Promise<void> {
@@ -154,6 +200,7 @@ class Launcher {
     try {
       this.state = await call<State>("settings.set", { key, value });
       this.error = null;
+      if (key.startsWith("mods.")) void this.refreshMods();
     } catch (err) {
       this.error = String(err);
       throw err;
