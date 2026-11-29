@@ -156,21 +156,33 @@ int runVerticalSlice(const std::filesystem::path& modsDir) {
     return 1;
     }
 
-  // 4. Item use hook on crafted ember blade.
+  // 4. Item use hook on crafted ember blade (flares & allows equip) and ember coal (consumes & reheats).
   const auto bladeUid = c1.createdUids.front();
   const auto propsBefore = world.itemProps(hero, bladeUid);
   if(!propsBefore.has_value() || !propsBefore->temperature.has_value()) {
     std::cerr << "Crafted ember blade missing temperature prop\n";
     return 1;
     }
-  if(!host.dispatchItemUse(world, hero, bladeUid)) {
-    std::cerr << "Expected ember_smithing item.use hook to handle hot ember_blade\n";
+  if(host.dispatchItemUse(world, hero, bladeUid)) {
+    std::cerr << "Expected ember_smithing item.use on ember_blade to return false so equip proceeds\n";
     return 1;
     }
   const auto propsAfter = world.itemProps(hero, bladeUid);
   if(!propsAfter.has_value() || !propsAfter->temperature.has_value() ||
      *propsAfter->temperature >= *propsBefore->temperature) {
     std::cerr << "Expected ember_blade temperature to drop after item.use\n";
+    return 1;
+    }
+  world.equipWeapon(hero, bladeUid);
+  const auto coalUid = world.giveItem(hero, "ember_smithing:ember_coal", 1, std::nullopt);
+  if(!host.dispatchItemUse(world, hero, coalUid)) {
+    std::cerr << "Expected ember_smithing item.use on ember_coal to handle and return true\n";
+    return 1;
+    }
+  const auto propsStoked = world.itemProps(hero, bladeUid);
+  if(!propsStoked.has_value() || !propsStoked->temperature.has_value() ||
+     *propsStoked->temperature < 719.0f) {
+    std::cerr << "Expected ember_coal item.use to stoke active ember_blade back to 720\n";
     return 1;
     }
 

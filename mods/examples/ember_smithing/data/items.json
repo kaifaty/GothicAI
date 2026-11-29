@@ -4,7 +4,7 @@
       "id": "ember_smithing:ember_blade",
       "name": "Ember Blade",
       "description": "A red-hot forged blade imbued with lingering forge embers.",
-      "visual": "ItMw_030_1h_Sword_01.3DS",
+      "visual": "ItMw_045_1h_Sword_Smith_02.3DS",
       "category": "weapon_1h",
       "base_value": 420,
       "damage": {

@@ -167,13 +167,25 @@ void testVerticalSliceHeadless() {
   const int32_t sellQuote = host.evaluateTradeQuote(world, trader, hero, c1.createdUids.front(), 100, false);
   require(sellQuote == 120, "guild_renown (renown=20) must boost sell price 100 -> 120");
 
-  // item.use cools hot blade
-  require(host.dispatchItemUse(world, hero, c1.createdUids.front()),
-          "item.use must handle hot ember_blade");
+  // item.use flares hot ember_blade (720 -> 670) and returns false so Inventory::useItem equips it.
+  require(!host.dispatchItemUse(world, hero, c1.createdUids.front()),
+          "item.use on ember_blade must return false so equipping proceeds after flaring");
   const auto p1After = world.itemProps(hero, c1.createdUids.front());
   require(p1After.has_value() && p1After->temperature.has_value() &&
           std::fabs(*p1After->temperature - 670.0f) < 1e-3f,
           "item.use must cool ember_blade 720 -> 670");
+
+  // item.use on ember_coal consumes coal, stokes active ember_blade back to 720, and returns true.
+  world.equipWeapon(hero, c1.createdUids.front());
+  const auto coalUid = world.giveItem(hero, "ember_smithing:ember_coal", 1, std::nullopt);
+  require(host.dispatchItemUse(world, hero, coalUid),
+          "item.use on ember_coal must consume and return true");
+  const auto p1Stoked = world.itemProps(hero, c1.createdUids.front());
+  require(p1Stoked.has_value() && p1Stoked->temperature.has_value() &&
+          std::fabs(*p1Stoked->temperature - 720.0f) < 1e-3f,
+          "item.use on ember_coal must reheat active ember_blade to 720");
+  require(world.itemCount(hero, "ember_smithing:ember_coal") == 0,
+          "item.use on ember_coal must consume 1 coal");
 
   // Fault isolation check
   bool sawFaulty = false;
@@ -459,8 +471,14 @@ void testLiveWorldPhase2(const std::filesystem::path& caseDir) {
   require(hero->experience() == xpBefore + 250, "live craft 2 tx:once must NOT duplicate XP");
   require(hero->inventory().goldCount() == 500, "live faulty_listener rollback must hold on craft 2");
 
-  // Verify live item.use via Inventory::useByUid cools blade1 (720 -> 670)
+  // Verify live item.use via Inventory::useByUid cools blade1 (720 -> 670) AND equips it
+  require(liveBlade1->swordLength() == 90, "mod 1H sword must default to Gothic 1H range=90");
+  require(liveBlade1->uiText(0) == "Damage" && liveBlade1->uiValue(0) == 60,
+          "mod weapon must expose Damage UI row");
+  require(liveBlade1->uiText(5) == "Value" && liveBlade1->uiValue(5) == 500,
+          "mod item must expose patched Value UI row");
   hero->useItemByUid(liveBlade1->uid());
+  require(liveBlade1->isEquipped(), "clicking hot Ember Blade in inventory must equip it after flare");
   require(liveBlade1->props() != nullptr && liveBlade1->props()->temperature.has_value() &&
           std::fabs(*liveBlade1->props()->temperature - 670.0f) < 1e-3f,
           "live item.use hook must cool ember_blade 720 -> 670");
