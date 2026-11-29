@@ -1,0 +1,8 @@
+# @headless
+# Load session-district-body.sav before stepping the game.
+society resident 1000
+society body 1000
+wait 2000
+society body 1000
+wait 43000
+society body 1000

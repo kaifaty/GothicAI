@@ -21,6 +21,7 @@
 #include "world/triggers/abstracttrigger.h"
 #include "world/triggers/movetrigger.h"
 #include "world.h"
+#include "residentdistrict.h"
 #include "utils/workers.h"
 #include "utils/dbgpainter.h"
 #include "settings.h"
@@ -767,6 +768,8 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
   for(size_t i=0; i<npcArr.size(); ++i){
     auto& npc=*npcArr[i];
     if(&npc==ptr){
+      if(auto* district=owner.residentDistrict())
+        district->forget(npc);
       npc.wakeSociety();
       npc.suspendRagdoll();
       npc.simTick().pending = npc.pendingSimTick();

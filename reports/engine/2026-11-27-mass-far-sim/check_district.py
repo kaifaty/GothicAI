@@ -19,6 +19,41 @@ def checkpoint(run):
         return archive.read(entry)
 
 
+def compare_body(live, reload):
+    far, = events(live, "resident")
+    born, saved, walking, end = events(live, "resident_body")
+    loaded, resumed, resumed_end = events(reload, "resident_body")
+    restored_id, = events(reload, "resident")
+    assert restored_id["key"] == loaded["key"] and restored_id["feet"] == loaded["cm"]
+    assert far["key"] == "BAU_904_BAUER#1000" and far["native_npcs"] == 1053
+    assert far["depart"] < far["now"] < far["arrive"]
+    for e in (born, saved, walking, end, loaded, resumed, resumed_end):
+        assert e["key"] == far["key"] and e["native_npcs"] == 1054
+    assert born["floor_cm"] is not None and abs(born["cm"][1] - born["floor_cm"]) < 2
+    assert not born["collision"] and math.dist(born["cm"], far["feet"]) < 160
+    assert born["state"] == "ZS_SIT_CHAIR"
+    assert born["goal"] == far["edge_to"]
+    # This edge heads south. A stationary native duplicate or a walk back to the
+    # previous waypoint must not pass just because the checkpoint links a slot.
+    assert born["cm"][2] - saved["cm"][2] > 15
+    for before, after in ((saved, walking), (loaded, resumed)):
+        assert 35 < math.dist(before["cm"], after["cm"]) < 300
+        assert after["goal"] == far["to"]
+    assert saved["world_ms"] == loaded["world_ms"] and saved["slot"] == loaded["slot"]
+    assert math.dist(saved["cm"], loaded["cm"]) < .1
+    for direct, replay in ((walking, resumed), (end, resumed_end)):
+        assert direct["world_ms"] == replay["world_ms"]
+        assert direct["state"] == replay["state"] and direct["goal"] == replay["goal"]
+        for e in (direct, replay):
+            assert not e["collision"] and abs(e["cm"][1] - e["floor_cm"]) < 2
+    print("First frame: offset", round(math.dist(born["cm"], far["feet"]), 2),
+          "cm from last logical read; floor error", round(abs(born["cm"][1] - born["floor_cm"]), 2), "cm")
+    print("Two seconds after save, walked", round(math.dist(saved["cm"], walking["cm"]), 2),
+          "cm directly and", round(math.dist(loaded["cm"], resumed["cm"]), 2), "cm after load")
+    print("Direct/reload separation (2 s, 45 s):",
+          *(round(math.dist(a["cm"], b["cm"]), 2) for a, b in ((walking, resumed), (end, resumed_end))), "cm")
+
+
 def compare(live, reload, native=None):
     key = "BAU_904_BAUER#1000"
     residents = [e for e in events(live, "resident") if e["key"] == key]
@@ -54,4 +89,7 @@ def compare(live, reload, native=None):
 
 
 if __name__ == "__main__":
-    compare(*(Path(arg) for arg in sys.argv[1:]))
+    if sys.argv[1:2] == ["--body"]:
+        compare_body(*(Path(arg) for arg in sys.argv[2:]))
+    else:
+        compare(*(Path(arg) for arg in sys.argv[1:]))

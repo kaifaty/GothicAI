@@ -1,15 +1,18 @@
 #include "residentdistrict.h"
 
 #include "game/serialize.h"
+#include "game/gamerules.h"
 #include "frameprofile.h"
 #include "resources.h"
 #include "world.h"
 #include "worldchunkmanifest.h"
+#include "objects/npc.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
+#include <numbers>
 #include <numeric>
 #include <stdexcept>
 #include <unordered_set>
@@ -87,7 +90,7 @@ void ResidentDistrict::updateLocation(uint32_t id) {
   Journey key{s.place[id],s.dest[id],s.depart[id],s.arrive[id],data.npcs.guild[id]};
   auto& old=membership[id];
   if(old!=groups.end()) {
-    if(old->first==key)
+    if(old->first==key && rows.count[id]!=0)
       return;
     auto& group=old->second;
     group.ids.erase(id);
@@ -101,6 +104,10 @@ void ResidentDistrict::updateLocation(uint32_t id) {
         }
       groups.erase(old);
       }
+    }
+  if(rows.count[id]==0) {
+    old=groups.end();
+    return;
     }
   auto [it,inserted]=groups.try_emplace(key);
   old=it;
@@ -149,6 +156,14 @@ ResidentDistrict::Interest ResidentDistrict::nearby(const World& owner,const std
   Interest result;
   result.testedGroups=candidates.size();
   double best=double(radius)*radius;
+  if(actor) {
+    const auto delta=actor->position()-Tempest::Vec3(center[0],center[1],center[2]);
+    if(const auto d=delta.quadLength(); d<=best) {
+      result.residents=1;
+      result.nearest=selected;
+      best=d;
+      }
+    }
   for(const auto* group:candidates) {
     const auto first=*group->ids.begin();
     const auto point=Society::location(sim,first,uint16_t(nowMs%1000));
@@ -161,12 +176,135 @@ ResidentDistrict::Interest ResidentDistrict::nearby(const World& owner,const std
     if(d>double(radius)*radius)
       continue;
     result.residents+=group->residents;
-    if(d<best || (d==best && rows.first[first]<result.nearest)) {
-      result.nearest=rows.first[first];
+    auto nearest=rows.first[first];
+    if(transferred && first==rows.clock[selected] && group->ids.size()>1)
+      nearest=std::min(nearest,rows.first[*std::next(group->ids.begin())]);
+    if(d<best || (d==best && nearest<result.nearest)) {
+      result.nearest=nearest;
       best=d;
       }
     }
   return result;
+  }
+
+void ResidentDistrict::selectWalker(uint32_t id) {
+  if(id>=size() || sim.config.decisions || !data.npcs.person[rows.clock[id]])
+    throw std::invalid_argument("encounter needs a human resident on a plain routine");
+  if(selected!=Society::NoNpc && selected!=id)
+    throw std::logic_error("district already has a selected walker");
+  selected=id;
+  }
+
+void ResidentDistrict::transfer(Npc* npc) {
+  const auto clock=rows.clock[selected];
+  auto group=membership[clock];
+  --group->second.residents;
+  if(--rows.count[clock]==0) {
+    updateLocation(clock);
+    } else if(rows.first[clock]==selected) {
+    rows.first[clock]=uint32_t(std::find(rows.clock.begin()+selected+1,rows.clock.end(),clock)-rows.clock.begin());
+    }
+  actor=npc;
+  transferred=true;
+  }
+
+void ResidentDistrict::tick(World& owner) {
+  using Tempest::Vec3;
+  const auto ms=owner.time().toInt();
+  advance(ms/1000);
+  if(selected==Society::NoNpc || transferred || !owner.player())
+    return;
+  const auto i=rows.clock[selected];
+  if(!(sim.s.flags[i]&Society::Moving))
+    return;
+  const auto hero=owner.player()->position();
+  constexpr float range=6000.f;
+  const auto lo=ChunkId::fromPosition(hero.x-range,hero.z-range);
+  const auto hi=ChunkId::fromPosition(hero.x+range,hero.z+range);
+  const auto& footprint=membership[i]->second.footprint;
+  bool close=false;
+  for(int x=lo.x;x<=hi.x && !close;++x)
+    for(int z=lo.z;z<=hi.z && !close;++z)
+      close=footprint.contains({x,z});
+  if(!close)
+    return;
+  const auto sample=Society::location(sim,i,uint16_t(ms%1000));
+  if(std::hypot(sample.at[0]-hero.x,sample.at[2]-hero.z)>range)
+    return;
+  const auto guild=data.npcs.guild[i];
+  const Vec3 at(sample.at[0],support(owner,sample,guild),sample.at[2]);
+  if((at-hero).quadLength()>range*range)
+    return;
+  const auto* from=owner.findPoint(data.points.name[sample.from],false);
+  const auto* to=owner.findPoint(data.points.name[sample.to],false);
+  const auto delta=to->groundPos-from->groundPos;
+  const float len=std::hypot(delta.x,delta.z);
+  if(len<1.f)
+    return;
+  const Vec3 dir(delta.x/len,0,delta.z/len),side(-dir.z,0,dir.x);
+  const auto instance=owner.rules().findSymbolIndex(data.npcs.id[i]);
+  const auto* model=owner.findNpcByInstance(instance);
+  if(!model || !model->visualSkeleton())
+    throw std::runtime_error("walking resident needs its native template skeleton");
+  // The movement collision query omits simplified actors. On an approach those same
+  // actors can become solid before rendering, so include their occupied volumes now.
+  struct Occupant { Vec3 at; float radius,height; };
+  std::vector<Occupant> occupied;
+  owner.detectNpc(at,600.f,[&](Npc& other) {
+    if(const auto* box=other.bBoxCol()) {
+      float r=std::max({std::abs(box[0].x),std::abs(box[1].x),std::abs(box[0].z),std::abs(box[1].z)});
+      occupied.push_back({other.position(),r,box[1].y-box[0].y});
+      }
+    });
+  // Probe the live floor and template capsule before constructing a script instance.
+  // Prefer a place behind the walker in front, on this same edge.
+  const auto spot=[&]() -> std::optional<Vec3> {
+    auto capsule=owner.physic()->addGhostObj(model->visualSkeleton());
+    capsule.setRotation(std::atan2(dir.z,dir.x)*180.f/std::numbers::pi_v<float>);
+    const float radius=capsule.radiusXZ();
+    const float width=2.f*radius+15.f;
+    const auto& values=owner.rules().guildVal();
+    const float step=float(values.step_height[guild]>0 ? values.step_height[guild] : 50);
+    const float slope=std::cos(float(values.slide_angle[guild])*std::numbers::pi_v<float>/180.f);
+    for(const auto offset:{Vec3(),dir*(-width),side*width,side*(-width),dir*width}) {
+      auto p=at+offset;
+      const float along=Vec3::dotProduct(p-from->groundPos,dir);
+      if(along<0 || along>len)
+        continue;
+      p.y=owner.groundProfile(from->groundPos,to->groundPos,guild).heightAt(p);
+      const Vec3 up(0,step,0);
+      if(offset!=Vec3() && owner.physic()->rayStatic(at+up,p+up).hasCol)
+        continue;
+      const auto floor=owner.physic()->landRay(p+up,2.f*step);
+      if(!floor.hasCol || floor.n.y<=0 || floor.n.y<slope)
+        continue;
+      if(std::ranges::any_of(occupied,[&](const Occupant& other) {
+        const auto d=floor.v-other.at;
+        return d.y<other.height && -d.y<model->bBoxCol()[1].y-model->bBoxCol()[0].y &&
+               std::hypot(d.x,d.z)<radius+other.radius+5.f;
+        }))
+        continue;
+      capsule.setPosition(floor.v);
+      if(!capsule.hasCollision())
+        return floor.v;
+      }
+    return {};
+    }();
+  if(!spot)
+    return;
+  auto* npc=owner.addNpc(instance,*spot);
+  npc->setDirection(dir);
+  if(npc->navigationCapsule().x<=0 || npc->hasCollision())
+    throw std::runtime_error("resident body differs from its placement capsule");
+  auto end=gtime();
+  end.addMilis(uint64_t(sim.s.stateEnd[i])*1000);
+  const auto state=owner.rules().findFunction(data.stateNames.at(sim.s.state[i]));
+  if(!npc->startState(state,data.points.name[sim.s.dest[i]],end,false))
+    throw std::runtime_error("cannot start resident routine at handoff");
+  npc->setWalkMode(WalkBit::WM_Walk);
+  npc->aiPush(AiQueue::aiGoToPoint(*to));
+  npc->updateTransform();
+  transfer(npc);
   }
 
 float ResidentDistrict::support(const World& owner,const Society::Paths::Sample& point,uint32_t guild) const {
@@ -179,6 +317,17 @@ float ResidentDistrict::support(const World& owner,const Society::Paths::Sample&
   }
 
 ResidentDistrict::Resident ResidentDistrict::resident(const World& owner, uint32_t id) {
+  if(id==selected && transferred) {
+    if(!actor)
+      throw std::out_of_range("district resident has left the world");
+    const auto p=actor->position();
+    const auto goal=actor->navigationGoal();
+    const auto* wp=actor->currentWayPoint();
+    const auto state=actor->currentState();
+    return {rows.key[id],state.isValid() ? owner.rules().symbolName(state.ptr) : std::string_view{},
+            wp ? std::string_view(wp->name) : std::string_view{},goal.name,{},{},0,0,0,0,
+            Society::NoObject,false,{p.x,p.y,p.z},{p.x,p.y,p.z}};
+    }
   const auto nowMs=owner.time().toInt();
   advance(nowMs/1000);
   const auto& s=sim.s;
@@ -198,19 +347,19 @@ ResidentDistrict::Resident ResidentDistrict::resident(const World& owner, uint32
 void ResidentDistrict::save(Serialize& out, const World& owner) {
   advance(owner.time().toInt()/1000);
   out.setEntry("worlds/",owner.name(),"/resident-district");
-  out.write(uint32_t(2),sim.config.decisions,source,Society::serialize(sim));
+  out.write(uint32_t(3),sim.config.decisions,source,Society::serialize(sim),selected,transferred,owner.npcId(actor));
   }
 
-std::unique_ptr<ResidentDistrict> ResidentDistrict::load(Serialize& in, const World& owner) {
+std::unique_ptr<ResidentDistrict> ResidentDistrict::load(Serialize& in, World& owner) {
   if(!in.setEntry("worlds/",owner.name(),"/resident-district"))
     return {};
   uint32_t version=0;
   in.read(version);
-  if(version!=1 && version!=2)
+  if(version<1 || version>3)
     throw std::runtime_error("unsupported resident district checkpoint");
   std::string source,checkpoint;
   bool decides=false;
-  if(version==2)
+  if(version>=2)
     in.read(decides);
   in.read(source,checkpoint);
   if(checkpoint.empty())
@@ -218,7 +367,22 @@ std::unique_ptr<ResidentDistrict> ResidentDistrict::load(Serialize& in, const Wo
   const auto config=decides ? decisionConfig() : std::filesystem::path{};
   if(decides && config.empty())
     throw std::runtime_error("resident district checkpoint requires its Society config");
-  return std::make_unique<ResidentDistrict>(owner,std::move(source),config,checkpoint);
+  auto district=std::make_unique<ResidentDistrict>(owner,std::move(source),config,checkpoint);
+  if(version==3) {
+    uint32_t id,slot;
+    bool claimed;
+    in.read(id,claimed,slot);
+    if(id!=Society::NoNpc)
+      district->selectWalker(id);
+    if(claimed) {
+      auto* npc=owner.npcById(slot);
+      if(id==Society::NoNpc || (slot!=Society::NoNpc && (!npc ||
+         owner.rules().symbolName(npc->instanceSymbol())!=district->data.npcs.id[district->rows.clock[id]])))
+        throw std::runtime_error("invalid resident body in checkpoint");
+      district->transfer(npc);
+      }
+    }
+  return district;
   }
 
 void World::addResidentDistrict(const std::filesystem::path& path, double clockRate) {

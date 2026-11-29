@@ -1392,7 +1392,7 @@ void World::tick(uint64_t dt) {
   if(!doTicks)
     return;
   if(residents)
-    residents->advance(time().toInt()/1000);
+    residents->tick(*this);
   if(societyProjection) {
     societyProjection->writeProfile();
     if(!societyProjection->advance(*this)) {

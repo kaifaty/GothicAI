@@ -89,13 +89,33 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
           ",\"native_npcs\":"+std::to_string(w.npcCount()));
     return true;
     }
-  if(a.size()==3 && a[1]=="resident") {
+  if(a.size()==3 && (a[1]=="resident" || a[1]=="meet" || a[1]=="body")) {
     uint32_t id=0;
     const auto end=a[2].data()+a[2].size();
     const auto [last,error]=std::from_chars(a[2].data(),end,id);
     if(error!=std::errc{} || last!=end || !w.residentDistrict())
       throw std::runtime_error("society resident needs an installed district and a numeric id");
     auto& district=*w.residentDistrict();
+    if(a[1]=="meet") {
+      district.selectWalker(id);
+      return true;
+      }
+    if(a[1]=="body") {
+      auto* npc=district.body(id);
+      if(!npc)
+        throw std::runtime_error("selected district resident has no native body");
+      bench.subject=npc;
+      const auto p=npc->position();
+      const auto floor=w.physic()->landRay(p+Tempest::Vec3(0,30,0),60.f);
+      const auto goal=npc->navigationGoal();
+      event("resident_body","\"key\":"+jsonStr(district.resident(w,id).key)+",\"slot\":"+std::to_string(w.npcId(npc))+
+            ",\"world_ms\":"+std::to_string(w.time().toInt())+",\"native_npcs\":"+std::to_string(w.npcCount())+
+            ",\"cm\":["+std::to_string(p.x)+","+std::to_string(p.y)+","+std::to_string(p.z)+"]"+
+            ",\"floor_cm\":"+(floor.hasCol ? std::to_string(floor.v.y) : "null")+
+            ",\"collision\":"+(npc->hasCollision() ? "true" : "false")+
+            ",\"state\":"+jsonStr(w.rules().symbolName(npc->currentState().ptr))+",\"goal\":"+jsonStr(goal.name));
+      return true;
+      }
     const auto now=w.time().toInt()/1000;
     const auto resident=district.resident(w,id);
     event("resident","\"id\":"+std::to_string(id)+",\"key\":"+jsonStr(resident.key)+",\"state\":"+jsonStr(resident.state)+
