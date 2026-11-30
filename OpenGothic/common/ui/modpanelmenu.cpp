@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <sstream>
 
 #include "gothic.h"
@@ -16,6 +17,38 @@
 
 using namespace Tempest;
 
+namespace {
+
+void appendUtf8Codepoint(std::string& dst, uint32_t cp, size_t maxBytes) {
+  char buf[4] = {};
+  size_t len = 0;
+  if(cp >= 0x20u && cp <= 0x7Eu) {
+    buf[0] = char(cp);
+    len = 1;
+    } else if(cp >= 0x80u && cp <= 0x7FFu) {
+    buf[0] = char(0xC0u | (cp >> 6));
+    buf[1] = char(0x80u | (cp & 0x3Fu));
+    len = 2;
+    } else if(cp >= 0x800u && cp <= 0xFFFFu) {
+    buf[0] = char(0xE0u | (cp >> 12));
+    buf[1] = char(0x80u | ((cp >> 6) & 0x3Fu));
+    buf[2] = char(0x80u | (cp & 0x3Fu));
+    len = 3;
+    }
+  if(len > 0 && dst.size() + len <= maxBytes)
+    dst.append(buf, len);
+  }
+
+void popLastUtf8Char(std::string& s) {
+  if(s.empty())
+    return;
+  s.pop_back();
+  while(!s.empty() && (uint8_t(s.back()) & 0xC0u) == 0x80u)
+    s.pop_back();
+  }
+
+} // namespace
+
 ModPanelMenu::ModPanelMenu(const KeyCodec& key)
   : keycodec(key) {
   setFocusPolicy(NoFocus);
@@ -23,42 +56,43 @@ ModPanelMenu::ModPanelMenu(const KeyCodec& key)
   slotTex = Resources::loadTexture("INV_SLOT.TGA");
   }
 
-void ModPanelMenu::rebuildActionList(bool preserveSelection) {
-  const std::string prevId = (preserveSelection && selectedAction < actionList.size())
-      ? actionList[selectedAction].id
+void ModPanelMenu::rebuildControlList(bool preserveSelection) {
+  const std::string prevId = (preserveSelection && selectedControl < controlList.size())
+      ? controlList[selectedControl].id
       : std::string{};
 
-  actionList.clear();
+  controlList.clear();
   if(!currentSpec.body.empty()) {
-    std::vector<std::pair<std::string, bool>> inlineBtns;
-    ModUiRenderer::collectButtons(currentSpec.body, inlineBtns);
-    for(const auto& [id, en] : inlineBtns)
-      actionList.push_back(ActionEntry{id, en});
+    std::vector<std::pair<std::string, bool>> inlineCtrls;
+    ModUiRenderer::collectControls(currentSpec.body, inlineCtrls);
+    for(const auto& [id, en] : inlineCtrls) {
+      bool dup = false;
+      for(const auto& ex : controlList)
+        if(ex.id == id) { dup = true; break; }
+      if(!dup)
+        controlList.push_back(ControlEntry{id, en});
+      }
     }
   for(const auto& act : currentSpec.actions) {
-    bool duplicate = false;
-    for(const auto& existing : actionList) {
-      if(existing.id == act.id) {
-        duplicate = true;
-        break;
-        }
-      }
-    if(!duplicate)
-      actionList.push_back(ActionEntry{act.id, act.enabled});
+    bool dup = false;
+    for(const auto& ex : controlList)
+      if(ex.id == act.id) { dup = true; break; }
+    if(!dup)
+      controlList.push_back(ControlEntry{act.id, act.enabled});
     }
 
-  selectedAction = 0;
+  selectedControl = 0;
   if(!prevId.empty()) {
-    for(size_t i = 0; i < actionList.size(); ++i) {
-      if(actionList[i].id == prevId && actionList[i].enabled) {
-        selectedAction = i;
+    for(size_t i = 0; i < controlList.size(); ++i) {
+      if(controlList[i].id == prevId && controlList[i].enabled) {
+        selectedControl = i;
         return;
         }
       }
     }
-  for(size_t i = 0; i < actionList.size(); ++i) {
-    if(actionList[i].enabled) {
-      selectedAction = i;
+  for(size_t i = 0; i < controlList.size(); ++i) {
+    if(controlList[i].enabled) {
+      selectedControl = i;
       return;
       }
     }
@@ -74,10 +108,20 @@ void ModPanelMenu::show(const modkit::PanelSpec& spec) {
     bodyScrollPx   = 0;
     previewSpinDeg = 0.f;
     previewDraws   = 0;
-    hoveredButtonId.clear();
+    listScrolls.clear();
+    hoveredControlId.clear();
+    hoveredSubId.clear();
+    editingInputId.clear();
+    draftInputText.clear();
+    draggingSliderId.clear();
     previewRenderer.reset();
+    } else if(!editingInputId.empty()) {
+    if(ModUiRenderer::findNodeById(currentSpec.body, editingInputId) == nullptr) {
+      editingInputId.clear();
+      draftInputText.clear();
+      }
     }
-  rebuildActionList(samePanel);
+  rebuildControlList(samePanel);
   active = !currentSpec.title.empty();
   update();
   }
@@ -88,10 +132,16 @@ void ModPanelMenu::close() {
   active          = false;
   hasItemPreview  = false;
   currentSpec     = {};
-  actionList.clear();
+  controlList.clear();
   paintedHits.clear();
-  selectedAction  = 0;
-  hoveredButtonId.clear();
+  paintedLists.clear();
+  listScrolls.clear();
+  selectedControl = 0;
+  hoveredControlId.clear();
+  hoveredSubId.clear();
+  editingInputId.clear();
+  draftInputText.clear();
+  draggingSliderId.clear();
   rowScroll       = 0;
   bodyScrollPx    = 0;
   maxBodyScroll   = 0;
@@ -111,10 +161,20 @@ void ModPanelMenu::tick(uint64_t dt) {
     close();
     return;
     }
+  bool needRepaint = false;
   if(hasItemPreview && dt > 0) {
     previewSpinDeg = std::fmod(previewSpinDeg + float(dt) * 0.030f, 360.f);
-    update();
+    needRepaint = true;
     }
+  if(!editingInputId.empty() && dt > 0) {
+    const bool prevBlink = ((caretClockMs / 500u) % 2u) == 0u;
+    caretClockMs += dt;
+    const bool nextBlink = ((caretClockMs / 500u) % 2u) == 0u;
+    if(prevBlink != nextBlink)
+      needRepaint = true;
+    }
+  if(needRepaint)
+    update();
   }
 
 void ModPanelMenu::draw(Encoder<CommandBuffer>& cmd) {
@@ -126,16 +186,64 @@ void ModPanelMenu::draw(Encoder<CommandBuffer>& cmd) {
 bool ModPanelMenu::benchTriggerAction(std::string_view actionId) {
   if(!active)
     return false;
-  for(size_t i = 0; i < actionList.size(); ++i) {
-    if(actionList[i].id == actionId) {
-      if(!actionList[i].enabled)
+  for(size_t i = 0; i < controlList.size(); ++i) {
+    if(controlList[i].id == actionId) {
+      if(!controlList[i].enabled)
         return false;
-      selectedAction = i;
-      triggerActionById(actionList[i].id, actionList[i].enabled);
+      selectedControl = i;
+      triggerActionById(controlList[i].id, controlList[i].enabled);
       return true;
       }
     }
   return false;
+  }
+
+bool ModPanelMenu::benchSetControl(std::string_view controlId, std::string_view rawValue) {
+  if(!active)
+    return false;
+  const auto* node = ModUiRenderer::findNodeById(currentSpec.body, controlId);
+  if(node == nullptr || !node->enabled)
+    return false;
+  selectControlById(controlId);
+  switch(node->kind) {
+    case modkit::UiNodeKind::Tabs:
+    case modkit::UiNodeKind::List: {
+      for(const auto& opt : node->options) {
+        if(opt.id == rawValue && opt.enabled) {
+          emitControlChange(node->id, node->kind, std::string(rawValue));
+          return true;
+          }
+        }
+      return false;
+      }
+    case modkit::UiNodeKind::Toggle: {
+      bool next = !node->checked;
+      if(rawValue == "true" || rawValue == "1" || rawValue == "on")
+        next = true;
+      else if(rawValue == "false" || rawValue == "0" || rawValue == "off")
+        next = false;
+      emitControlChange(node->id, node->kind, next);
+      return true;
+      }
+    case modkit::UiNodeKind::Slider: {
+      std::string tmp(rawValue);
+      char* endp = nullptr;
+      const double parsed = std::strtod(tmp.c_str(), &endp);
+      if(endp == tmp.c_str() || !std::isfinite(parsed))
+        return false;
+      const float q = modkit::quantizeSliderValue(node->minVal, node->maxVal, node->step, float(parsed));
+      emitControlChange(node->id, node->kind, double(q));
+      return true;
+      }
+    case modkit::UiNodeKind::Input: {
+      std::string txt(rawValue);
+      modkit::detail::truncateUtf8(txt, size_t(std::clamp(node->maxLength, 1, modkit::UiLimits::MaxInputLength)));
+      emitControlChange(node->id, node->kind, txt);
+      return true;
+      }
+    default:
+      return false;
+    }
   }
 
 std::string ModPanelMenu::statusSummary() const {
@@ -143,24 +251,46 @@ std::string ModPanelMenu::statusSummary() const {
   oss << "active=" << (active ? 1 : 0)
       << " id=" << (currentSpec.id.empty() ? "none" : currentSpec.id)
       << " nodes=" << modkit::countUiNodes(currentSpec.body)
-      << " actions=" << actionList.size()
+      << " controls=" << controlList.size()
       << " preview_draws=" << previewDraws;
   return oss.str();
   }
 
-void ModPanelMenu::moveAction(int delta) {
-  if(actionList.empty())
+void ModPanelMenu::selectControlById(std::string_view id) {
+  for(size_t i = 0; i < controlList.size(); ++i) {
+    if(controlList[i].id == id) {
+      selectedControl = i;
+      return;
+      }
+    }
+  }
+
+void ModPanelMenu::moveControl(int delta) {
+  if(controlList.empty())
     return;
-  const size_t n = actionList.size();
+  const size_t n = controlList.size();
   if(delta < 0)
-    selectedAction = (selectedAction == 0) ? (n - 1) : (selectedAction - 1);
+    selectedControl = (selectedControl == 0) ? (n - 1) : (selectedControl - 1);
   else if(delta > 0)
-    selectedAction = (selectedAction + 1) % n;
+    selectedControl = (selectedControl + 1) % n;
   Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
   update();
   }
 
-void ModPanelMenu::scrollContent(int delta) {
+void ModPanelMenu::scrollContent(int delta, int mx, int my) {
+  if(mx >= 0 && my >= 0) {
+    for(const auto& lb : paintedLists) {
+      if(lb.maxScroll > 0 && mx >= lb.x && mx <= lb.x + lb.w && my >= lb.y && my <= lb.y + lb.h) {
+        int& scr = listScrolls[lb.id];
+        const int next = std::clamp(scr + delta, 0, lb.maxScroll);
+        if(next != scr) {
+          scr = next;
+          update();
+          }
+        return;
+        }
+      }
+    }
   if(!currentSpec.body.empty()) {
     const int step = std::max(16, int(36 * Gothic::interfaceScale(this)));
     const int next = std::clamp(bodyScrollPx + delta * step, 0, std::max(0, maxBodyScroll));
@@ -200,17 +330,137 @@ void ModPanelMenu::triggerActionById(std::string_view actionId, bool enabled) {
   update();
   }
 
-void ModPanelMenu::triggerSelectedAction() {
+void ModPanelMenu::emitControlChange(std::string_view controlId, modkit::UiNodeKind kind,
+                                     const modkit::ItemPropValue& value) {
   if(!active)
     return;
-  if(actionList.empty()) {
+  auto* world = Gothic::inst().world();
+  auto* mh    = world ? world->modHost() : nullptr;
+  const std::string panelId = currentSpec.id;
+  const std::string cid(controlId);
+  const std::string_view kindName = modkit::uiNodeKindName(kind);
+  if(mh != nullptr && world != nullptr) {
+    modkit::RealWorldAdapter adapter(*world);
+    mh->dispatchPanelChange(adapter, panelId, cid, kindName, value);
+    }
+  update();
+  }
+
+void ModPanelMenu::commitEditingInput(bool emitEvent) {
+  if(editingInputId.empty())
+    return;
+  const std::string cid = editingInputId;
+  const std::string txt = draftInputText;
+  editingInputId.clear();
+  draftInputText.clear();
+  if(emitEvent) {
+    Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_SELECT"));
+    emitControlChange(cid, modkit::UiNodeKind::Input, txt);
+    } else {
+    update();
+    }
+  }
+
+void ModPanelMenu::updateSliderFromX(const ModUiRenderer::ControlHit& hit, int mx, bool playSound) {
+  if(!hit.enabled || hit.trackW <= 0)
+    return;
+  const float frac = std::clamp(float(mx - hit.trackX) / float(hit.trackW), 0.f, 1.f);
+  const float raw  = hit.minVal + frac * (hit.maxVal - hit.minVal);
+  const float q    = modkit::quantizeSliderValue(hit.minVal, hit.maxVal, hit.step, raw);
+  if(std::fabs(q - lastSliderSent) > 1e-4f || playSound) {
+    lastSliderSent = q;
+    if(playSound)
+      Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+    emitControlChange(hit.id, modkit::UiNodeKind::Slider, double(q));
+    }
+  }
+
+void ModPanelMenu::activateFocusedControl() {
+  if(!active)
+    return;
+  if(controlList.empty()) {
     close();
     return;
     }
-  if(selectedAction >= actionList.size())
+  if(selectedControl >= controlList.size())
     return;
-  const auto act = actionList[selectedAction];
-  triggerActionById(act.id, act.enabled);
+  const auto entry = controlList[selectedControl];
+  if(!entry.enabled) {
+    Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_ESC"));
+    return;
+    }
+  if(const auto* node = ModUiRenderer::findNodeById(currentSpec.body, entry.id)) {
+    switch(node->kind) {
+      case modkit::UiNodeKind::Button:
+        triggerActionById(node->id, node->enabled);
+        return;
+      case modkit::UiNodeKind::Toggle:
+        Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_SELECT"));
+        emitControlChange(node->id, modkit::UiNodeKind::Toggle, !node->checked);
+        return;
+      case modkit::UiNodeKind::Input:
+        editingInputId = node->id;
+        draftInputText = node->value;
+        draftMaxLength = node->maxLength;
+        caretClockMs   = 0;
+        Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+        update();
+        return;
+      case modkit::UiNodeKind::Tabs:
+        stepFocusedHorizontal(1);
+        return;
+      case modkit::UiNodeKind::List: {
+        if(!node->options.empty()) {
+          size_t idx = 0;
+          for(size_t i = 0; i < node->options.size(); ++i)
+            if(node->options[i].id == node->selected) { idx = (i + 1) % node->options.size(); break; }
+          if(node->options[idx].enabled) {
+            Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_SELECT"));
+            emitControlChange(node->id, modkit::UiNodeKind::List, node->options[idx].id);
+            }
+          }
+        return;
+        }
+      case modkit::UiNodeKind::Slider:
+        stepFocusedHorizontal(1);
+        return;
+      default:
+        break;
+      }
+    }
+  // Bottom footer action button
+  triggerActionById(entry.id, entry.enabled);
+  }
+
+bool ModPanelMenu::stepFocusedHorizontal(int delta) {
+  if(selectedControl >= controlList.size())
+    return false;
+  const auto& entry = controlList[selectedControl];
+  const auto* node  = ModUiRenderer::findNodeById(currentSpec.body, entry.id);
+  if(node == nullptr || !node->enabled)
+    return false;
+  if(node->kind == modkit::UiNodeKind::Slider) {
+    const float next = modkit::quantizeSliderValue(
+        node->minVal, node->maxVal, node->step, node->numValue + float(delta) * node->step);
+    if(std::fabs(next - node->numValue) > 1e-4f) {
+      Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+      emitControlChange(node->id, modkit::UiNodeKind::Slider, double(next));
+      }
+    return true;
+    }
+  if(node->kind == modkit::UiNodeKind::Tabs && !node->options.empty()) {
+    size_t cur = 0;
+    for(size_t i = 0; i < node->options.size(); ++i)
+      if(node->options[i].id == node->selected) { cur = i; break; }
+    const size_t n = node->options.size();
+    const size_t next = (delta < 0) ? ((cur == 0) ? (n - 1) : (cur - 1)) : ((cur + 1) % n);
+    if(node->options[next].enabled && next != cur) {
+      Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+      emitControlChange(node->id, modkit::UiNodeKind::Tabs, node->options[next].id);
+      }
+    return true;
+    }
+  return false;
   }
 
 void ModPanelMenu::keyDownEvent(KeyEvent& e) {
@@ -218,6 +468,36 @@ void ModPanelMenu::keyDownEvent(KeyEvent& e) {
     e.ignore();
     return;
     }
+  // Dedicated text-input edit mode: never leak letters to gameplay or close panel on first Esc.
+  if(!editingInputId.empty()) {
+    if(e.key == Event::K_ESCAPE) {
+      Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_ESC"));
+      commitEditingInput(false);
+      e.accept();
+      return;
+      }
+    if(e.key == Event::K_Return) {
+      commitEditingInput(true);
+      e.accept();
+      return;
+      }
+    if(e.key == Event::K_Back) {
+      popLastUtf8Char(draftInputText);
+      caretClockMs = 0;
+      update();
+      e.accept();
+      return;
+      }
+    if(e.code >= 0x20u && e.code != 0x7Fu) {
+      appendUtf8Codepoint(draftInputText, uint32_t(e.code),
+                          size_t(std::clamp(draftMaxLength, 1, modkit::UiLimits::MaxInputLength)));
+      caretClockMs = 0;
+      update();
+      }
+    e.accept();
+    return;
+    }
+
   const auto act = keycodec.tr(e);
   if(e.key == Event::K_ESCAPE || act == KeyCodec::Escape || act == KeyCodec::Inventory) {
     Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_ESC"));
@@ -226,20 +506,27 @@ void ModPanelMenu::keyDownEvent(KeyEvent& e) {
     return;
     }
   if(e.key == Event::K_Left || act == KeyCodec::Left || act == KeyCodec::RotateL) {
-    moveAction(-1);
+    if(!stepFocusedHorizontal(-1))
+      moveControl(-1);
     e.accept();
     return;
     }
   if(e.key == Event::K_Right || act == KeyCodec::Right || act == KeyCodec::RotateR) {
-    moveAction(1);
+    if(!stepFocusedHorizontal(1))
+      moveControl(1);
+    e.accept();
+    return;
+    }
+  if(e.key == Event::K_Tab) {
+    moveControl(1);
     e.accept();
     return;
     }
   if(e.key == Event::K_Up || act == KeyCodec::Forward) {
     if(!currentSpec.body.empty() && maxBodyScroll > 0)
       scrollContent(-1);
-    else if(!actionList.empty() && currentSpec.rows.size() <= 8)
-      moveAction(-1);
+    else if(!controlList.empty() && currentSpec.rows.size() <= 8)
+      moveControl(-1);
     else
       scrollContent(-1);
     e.accept();
@@ -248,15 +535,15 @@ void ModPanelMenu::keyDownEvent(KeyEvent& e) {
   if(e.key == Event::K_Down || act == KeyCodec::Back) {
     if(!currentSpec.body.empty() && maxBodyScroll > 0)
       scrollContent(1);
-    else if(!actionList.empty() && currentSpec.rows.size() <= 8)
-      moveAction(1);
+    else if(!controlList.empty() && currentSpec.rows.size() <= 8)
+      moveControl(1);
     else
       scrollContent(1);
     e.accept();
     return;
     }
   if(e.key == Event::K_Return || act == KeyCodec::ActionGeneric) {
-    triggerSelectedAction();
+    activateFocusedControl();
     e.accept();
     return;
     }
@@ -268,15 +555,23 @@ void ModPanelMenu::keyRepeatEvent(KeyEvent& e) {
     e.ignore();
     return;
     }
+  if(!editingInputId.empty()) {
+    keyDownEvent(e);
+    return;
+    }
   const auto act = keycodec.tr(e);
   if(e.key == Event::K_Up || act == KeyCodec::Forward)
     scrollContent(-1);
   else if(e.key == Event::K_Down || act == KeyCodec::Back)
     scrollContent(1);
-  else if(e.key == Event::K_Left || act == KeyCodec::Left)
-    moveAction(-1);
-  else if(e.key == Event::K_Right || act == KeyCodec::Right)
-    moveAction(1);
+  else if(e.key == Event::K_Left || act == KeyCodec::Left) {
+    if(!stepFocusedHorizontal(-1))
+      moveControl(-1);
+    }
+  else if(e.key == Event::K_Right || act == KeyCodec::Right) {
+    if(!stepFocusedHorizontal(1))
+      moveControl(1);
+    }
   e.accept();
   }
 
@@ -285,7 +580,7 @@ void ModPanelMenu::keyUpEvent(KeyEvent& e) {
     e.accept();
   }
 
-int ModPanelMenu::hitButtonAt(int mx, int my) const {
+int ModPanelMenu::hitControlAt(int mx, int my) const {
   for(size_t i = 0; i < paintedHits.size(); ++i) {
     const auto& r = paintedHits[i];
     if(mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h)
@@ -300,24 +595,94 @@ void ModPanelMenu::mouseDownEvent(MouseEvent& e) {
     return;
     }
   if(e.button == Event::ButtonRight) {
+    if(!editingInputId.empty()) {
+      commitEditingInput(false);
+      e.accept();
+      return;
+      }
     Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_ESC"));
     close();
     e.accept();
     return;
     }
   if(e.button == Event::ButtonLeft) {
-    const int hi = hitButtonAt(e.x, e.y);
-    if(hi >= 0) {
-      const auto hit = paintedHits[size_t(hi)];
-      for(size_t i = 0; i < actionList.size(); ++i) {
-        if(actionList[i].id == hit.id) {
-          selectedAction = i;
-          break;
+    const int hi = hitControlAt(e.x, e.y);
+    if(hi < 0) {
+      if(!editingInputId.empty())
+        commitEditingInput(true);
+      e.accept();
+      return;
+      }
+    const auto hit = paintedHits[size_t(hi)];
+    if(!editingInputId.empty() && (hit.kind != modkit::UiNodeKind::Input || hit.id != editingInputId))
+      commitEditingInput(true);
+
+    selectControlById(hit.id);
+    if(!hit.enabled) {
+      Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_ESC"));
+      e.accept();
+      return;
+      }
+    switch(hit.kind) {
+      case modkit::UiNodeKind::Button:
+        triggerActionById(hit.id, hit.enabled);
+        break;
+      case modkit::UiNodeKind::Tabs:
+        Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+        emitControlChange(hit.id, modkit::UiNodeKind::Tabs, hit.subId);
+        break;
+      case modkit::UiNodeKind::List:
+        Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_SELECT"));
+        emitControlChange(hit.id, modkit::UiNodeKind::List, hit.subId);
+        break;
+      case modkit::UiNodeKind::Toggle:
+        Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_SELECT"));
+        emitControlChange(hit.id, modkit::UiNodeKind::Toggle, !hit.checked);
+        break;
+      case modkit::UiNodeKind::Slider:
+        draggingSliderId = hit.id;
+        lastSliderSent   = hit.numVal;
+        updateSliderFromX(hit, e.x, true);
+        break;
+      case modkit::UiNodeKind::Input:
+        if(editingInputId != hit.id) {
+          editingInputId = hit.id;
+          draftInputText = hit.textVal;
+          draftMaxLength = hit.maxLength;
+          caretClockMs   = 0;
+          Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_BROWSE"));
+          update();
           }
-        }
-      triggerActionById(hit.id, hit.enabled);
+        break;
+      default:
+        break;
       }
     }
+  e.accept();
+  }
+
+void ModPanelMenu::mouseDragEvent(MouseEvent& e) {
+  if(!active) {
+    e.ignore();
+    return;
+    }
+  if(!draggingSliderId.empty()) {
+    for(const auto& hit : paintedHits) {
+      if(hit.kind == modkit::UiNodeKind::Slider && hit.id == draggingSliderId) {
+        updateSliderFromX(hit, e.x, false);
+        break;
+        }
+      }
+    }
+  e.accept();
+  }
+
+void ModPanelMenu::mouseUpEvent(MouseEvent& e) {
+  if(!active) {
+    e.ignore();
+    return;
+    }
+  draggingSliderId.clear();
   e.accept();
   }
 
@@ -326,18 +691,14 @@ void ModPanelMenu::mouseMoveEvent(MouseEvent& e) {
     e.ignore();
     return;
     }
-  const int hi = hitButtonAt(e.x, e.y);
+  const int hi = hitControlAt(e.x, e.y);
   const std::string nextHover = (hi >= 0) ? paintedHits[size_t(hi)].id : std::string{};
-  if(nextHover != hoveredButtonId) {
-    hoveredButtonId = nextHover;
-    if(!hoveredButtonId.empty()) {
-      for(size_t i = 0; i < actionList.size(); ++i) {
-        if(actionList[i].id == hoveredButtonId) {
-          selectedAction = i;
-          break;
-          }
-        }
-      }
+  const std::string nextSub   = (hi >= 0) ? paintedHits[size_t(hi)].subId : std::string{};
+  if(nextHover != hoveredControlId || nextSub != hoveredSubId) {
+    hoveredControlId = nextHover;
+    hoveredSubId     = nextSub;
+    if(!hoveredControlId.empty() && editingInputId.empty())
+      selectControlById(hoveredControlId);
     update();
     }
   e.accept();
@@ -349,15 +710,16 @@ void ModPanelMenu::mouseWheelEvent(MouseEvent& e) {
     return;
     }
   if(e.delta > 0)
-    scrollContent(-1);
+    scrollContent(-1, e.x, e.y);
   else if(e.delta < 0)
-    scrollContent(1);
+    scrollContent(1, e.x, e.y);
   e.accept();
   }
 
 void ModPanelMenu::paintEvent(PaintEvent& e) {
   previewRenderer.reset();
   paintedHits.clear();
+  paintedLists.clear();
   if(!active)
     return;
 
@@ -369,7 +731,7 @@ void ModPanelMenu::paintEvent(PaintEvent& e) {
 
   const bool hasBody = !currentSpec.body.empty();
   const int defW = currentSpec.width  > 0 ? currentSpec.width  : (hasBody ? 760 : 700);
-  const int defH = currentSpec.height > 0 ? currentSpec.height : (hasBody ? 500 : 440);
+  const int defH = currentSpec.height > 0 ? currentSpec.height : (hasBody ? 540 : 440);
   const int panelW = std::min(w() - int(40 * scale), int(float(defW) * scale));
   const int panelH = std::min(h() - int(40 * scale), int(float(defH) * scale));
   const int px     = (w() - panelW) / 2;
@@ -421,8 +783,8 @@ void ModPanelMenu::paintEvent(PaintEvent& e) {
   const int contentH   = std::max(lineH, contentBot - contentTop);
   const int innerW     = std::max(1, panelW - pad * 2);
 
-  const std::string_view selId = (selectedAction < actionList.size())
-      ? std::string_view(actionList[selectedAction].id)
+  const std::string_view selId = (selectedControl < controlList.size())
+      ? std::string_view(controlList[selectedControl].id)
       : std::string_view{};
 
   if(hasBody) {
@@ -430,14 +792,21 @@ void ModPanelMenu::paintEvent(PaintEvent& e) {
     maxBodyScroll = std::max(0, bodyH - contentH);
     bodyScrollPx  = std::clamp(bodyScrollPx, 0, maxBodyScroll);
 
+    const bool caretOn = !editingInputId.empty() && (((caretClockMs / 500u) % 2u) == 0u);
     ModUiRenderer::PaintContext ctx{
       p, scale, slotTex,
       hasItemPreview ? &previewRenderer : nullptr,
       previewSpinDeg,
       &previewDraws,
       &paintedHits,
+      &paintedLists,
+      &listScrolls,
       selId,
-      hoveredButtonId,
+      hoveredControlId,
+      hoveredSubId,
+      editingInputId,
+      draftInputText,
+      caretOn,
       false
       };
     ModUiRenderer::paintList(ctx, currentSpec.body, px + pad, contentTop - bodyScrollPx,
@@ -482,7 +851,7 @@ void ModPanelMenu::paintEvent(PaintEvent& e) {
       const auto& act = currentSpec.actions[size_t(i)];
       const int bx  = px + pad + i * (btnW + gap);
       const bool sel = (!selId.empty() && selId == act.id);
-      const bool hov = (!hoveredButtonId.empty() && hoveredButtonId == act.id);
+      const bool hov = (!hoveredControlId.empty() && hoveredControlId == act.id);
       if(sel && act.enabled) {
         p.setBrush(Brush(Color(0.32f, 0.23f, 0.10f, 0.58f), Painter::Alpha));
         p.drawRect(bx, actY, btnW, lineH);
@@ -498,13 +867,20 @@ void ModPanelMenu::paintEvent(PaintEvent& e) {
       const auto& bf = !act.enabled ? fntRed : ((sel || hov) ? fntHi : fntNorm);
       const int lw = bf.textSize(act.label).w;
       bf.drawText(p, bx + (btnW - lw) / 2, actY + rowTextBaseOff, act.label);
-      paintedHits.push_back(ModUiRenderer::ButtonHit{act.id, act.enabled, bx, actY, btnW, lineH});
+      ModUiRenderer::ControlHit hit;
+      hit.kind    = modkit::UiNodeKind::Button;
+      hit.id      = act.id;
+      hit.enabled = act.enabled;
+      hit.x = bx; hit.y = actY; hit.w = btnW; hit.h = lineH;
+      paintedHits.push_back(std::move(hit));
       }
     }
 
-  const std::string hint = actionList.empty()
-      ? "Esc / RClick: Close"
-      : "Arrows: Select   Enter / Click: Confirm   Esc / RClick: Close";
+  const std::string hint = !editingInputId.empty()
+      ? "Type text   Backspace: Delete   Enter: Apply   Esc: Cancel"
+      : (controlList.empty()
+             ? "Esc / RClick: Close"
+             : "Arrows / Tab: Navigate   Enter / Click: Interact   Esc / RClick: Close");
   const int hintW = fntNorm.textSize(hint).w;
   fntNorm.drawText(p, px + (panelW - hintW) / 2, py + panelH - pad + int(2 * scale), hint);
   }

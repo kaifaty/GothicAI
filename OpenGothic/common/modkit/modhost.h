@@ -117,6 +117,9 @@ class ModHost final {
                                   int32_t appliedDamage, bool critical, bool killed, bool unconscious);
     void        dispatchSpellCast(IWorldAdapter& world, const SpellCastHookInput& in, bool cancelled);
     void        dispatchPanelAction(IWorldAdapter& world, std::string_view panelId, std::string_view actionId);
+    void        dispatchPanelChange(IWorldAdapter& world, std::string_view panelId,
+                                    std::string_view controlId, std::string_view kind,
+                                    const ItemPropValue& value);
     void        dispatchOpenPanel(IWorldAdapter& world, std::string_view panelId, EntityId player);
 
     // Persistence & state_schema migrations (v58 saves).

@@ -1,5 +1,5 @@
 --!strict
--- GothicAI Modkit SDK v1.1.0 (auto-generated from OpenGothic/common/modkit/sdkschema.h)
+-- GothicAI Modkit SDK v1.2.0 (auto-generated from OpenGothic/common/modkit/sdkschema.h)
 
 export type EntityId = number
 export type ItemUid = number
@@ -31,7 +31,17 @@ export type HudAnchor =
 
 export type UiNodeKind =
   "vstack" | "hstack" | "card" | "text" | "kv" | "bar" |
-  "badge" | "button" | "item_preview" | "image" | "divider" | "spacer"
+  "badge" | "button" | "item_preview" | "image" | "divider" | "spacer" |
+  "tabs" | "list" | "toggle" | "slider" | "input"
+
+export type UiOptionItem = {
+  id: string,
+  label: string,
+  value: string?,
+  badge: string?,
+  tone: PanelTone?,
+  enabled: boolean?,
+}
 
 export type UiNode = {
   type: UiNodeKind,
@@ -42,7 +52,17 @@ export type UiNode = {
   value: (string | number)?,
   current: number?,
   max: number?,
+  min: number?,
+  step: number?,
+  unit: string?,
   progress: number?,
+  selected: string?,
+  checked: boolean?,
+  placeholder: string?,
+  max_length: number?,
+  max_visible: number?,
+  options: { UiOptionItem }?,
+  items: { UiOptionItem }?,
   item_id: string?,
   texture: string?,
   tone: PanelTone?,

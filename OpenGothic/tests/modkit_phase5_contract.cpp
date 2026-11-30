@@ -492,6 +492,124 @@ end)
   std::puts("PASS: Mod-UI v1.1 declarative widget tree, HUD layer & namespace/budget guards");
   }
 
+void testModUiV12InteractiveContracts(const std::filesystem::path& tmp) {
+  using namespace modkit;
+
+  // 1. Sanitizer checks for all 5 interactive v1.2 controls + HUD stripping.
+  PanelSpec panel;
+  panel.id    = "ui_v12:ctrl";
+  panel.title = "Controls";
+  UiNode tabs;
+  tabs.kind = UiNodeKind::Tabs;
+  tabs.id   = "t";
+  for(int i = 0; i < 12; ++i)
+    tabs.options.push_back(UiOptionItem{"o" + std::to_string(i), "Tab " + std::to_string(i)});
+  UiNode list;
+  list.kind       = UiNodeKind::List;
+  list.id         = "l";
+  list.maxVisible = 99;
+  for(int i = 0; i < 60; ++i)
+    list.options.push_back(UiOptionItem{"i" + std::to_string(i), "Item " + std::to_string(i)});
+  UiNode slider;
+  slider.kind     = UiNodeKind::Slider;
+  slider.id       = "s";
+  slider.minVal   = 400.f;
+  slider.maxVal   = 800.f;
+  slider.step     = 20.f;
+  slider.numValue = 753.f; // must quantize to 760
+  UiNode input;
+  input.kind      = UiNodeKind::Input;
+  input.id        = "inp";
+  input.maxLength = 10;
+  input.value     = "0123456789ABCDEF";
+  panel.body = {tabs, list, slider, input};
+  sanitizePanelSpec(panel);
+  require(panel.body[0].options.size() == UiLimits::MaxTabsOptions, "tabs must cap at MaxTabsOptions");
+  require(panel.body[0].selected == "o0", "tabs must default selected to first option");
+  require(panel.body[1].options.size() == UiLimits::MaxListItems, "list must cap at MaxListItems");
+  require(panel.body[1].maxVisible == UiLimits::MaxListVisible, "list maxVisible must clamp to MaxListVisible");
+  require(std::fabs(panel.body[2].numValue - 760.f) < 1e-3f, "slider must quantize 753 -> 760");
+  require(panel.body[3].value == "0123456789", "input value must truncate to maxLength");
+
+  HudWidgetSpec hud;
+  hud.id = "ui_v12:hud"; hud.ownerMod = "ui_v12";
+  UiNode tog; tog.kind = UiNodeKind::Toggle; tog.id = "tg";
+  UiNode txt; txt.kind = UiNodeKind::Text; txt.text = "kept";
+  hud.body = {tabs, list, slider, input, tog, txt};
+  sanitizeHudSpec(hud);
+  require(hud.body.size() == 1 && hud.body[0].kind == UiNodeKind::Text,
+          "HUD sanitizer must strip all v1.2 interactive controls");
+
+  // 2. End-to-end Luau dispatchPanelChange round-trip (tabs, toggle, slider, input, list).
+  const auto modsDir = tmp / "ui_v12_mods";
+  writeFile(modsDir / "ui_v12" / "mod.json",
+            R"({"id":"ui_v12","version":"1.0.0","sdk_api":"^1.2","state_schema":1})");
+  writeFile(modsDir / "ui_v12" / "scripts" / "main.luau", R"LUA(
+local function make_panel()
+  return {
+    id = "ui_v12:main",
+    title = "Mod-UI v1.2",
+    body = {
+      {
+        type = "tabs", id = "tab", selected = state.get("tab") or "a",
+        options = { { id = "a", label = "A" }, { id = "b", label = "B" } },
+      },
+      { type = "toggle", id = "flag", label = "Flag", checked = state.get("flag") == true },
+      { type = "slider", id = "heat", label = "Heat", min = 400, max = 800, step = 20, value = state.get("heat") or 720, unit = " C" },
+      { type = "input",  id = "note", label = "Note", value = state.get("note") or "", max_length = 32 },
+      {
+        type = "list", id = "pick", selected = state.get("pick") or "k1", max_visible = 4,
+        items = { { id = "k1", label = "One" }, { id = "k2", label = "Two", badge = "OK" } },
+      },
+    },
+  }
+end
+
+events.on("modkit:open_panel", function(p)
+  if p.panel_id == "ui_v12:main" then
+    world.transaction(function(tx) tx:show_panel(make_panel()) end)
+  end
+end)
+
+events.on("modkit:panel_change", function(p)
+  if p.panel_id ~= "ui_v12:main" then return end
+  world.transaction(function(tx)
+    tx:set_state(p.control_id, p.value)
+  end)
+  world.transaction(function(tx)
+    tx:show_panel(make_panel())
+  end)
+end)
+)LUA");
+
+  ContentRegistry reg;
+  std::vector<std::string> warnings;
+  std::string err;
+  ModHost host;
+  require(host.loadFromDirectory(modsDir, reg, warnings, err), "load ui_v12 mod: " + err);
+  HeadlessWorldAdapter world(reg);
+  const EntityId hero = world.addActor("HERO", true);
+
+  host.dispatchOpenPanel(world, "ui_v12:main", hero);
+  require(world.activePanel().has_value() && world.activePanel()->body.size() == 5,
+          "ui_v12:main must render 5 interactive nodes");
+
+  host.dispatchPanelChange(world, "ui_v12:main", "tab",  "tabs",   std::string("b"));
+  host.dispatchPanelChange(world, "ui_v12:main", "flag", "toggle", true);
+  host.dispatchPanelChange(world, "ui_v12:main", "heat", "slider", double(760.0));
+  host.dispatchPanelChange(world, "ui_v12:main", "note", "input",  std::string("Dragonfire"));
+  host.dispatchPanelChange(world, "ui_v12:main", "pick", "list",   std::string("k2"));
+
+  const auto& b = world.activePanel()->body;
+  require(b[0].selected == "b", "tabs panel_change must select 'b'");
+  require(b[1].checked == true, "toggle panel_change must set checked=true");
+  require(std::fabs(b[2].numValue - 760.f) < 1e-3f, "slider panel_change must update heat to 760");
+  require(b[3].value == "Dragonfire", "input panel_change must update note to 'Dragonfire'");
+  require(b[4].selected == "k2", "list panel_change must select 'k2'");
+
+  std::puts("PASS: Mod-UI v1.2 interactive controls (tabs, list, toggle, slider, input) & panel_change");
+  }
+
 } // namespace
 
 int main() {
@@ -506,6 +624,7 @@ int main() {
   testSaveModDiffDetection();
   testCraftingStatsAndBatchCount();
   testModUiV11Contracts(tmp);
+  testModUiV12InteractiveContracts(tmp);
 
   std::filesystem::remove_all(tmp, ec);
   std::puts("ALL PHASE 5A MODKIT CONTRACT TESTS PASSED");

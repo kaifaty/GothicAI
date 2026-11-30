@@ -56,7 +56,7 @@ def test_example_mods_validate_static() -> None:
 def test_sdk_files_exist_and_match_version() -> None:
     luau_defs = (REPO_ROOT / "sdk" / "v1" / "gothic_sdk.d.luau").read_text(encoding="utf-8")
     md_ref = (REPO_ROOT / "sdk" / "v1" / "api-v1.md").read_text(encoding="utf-8")
-    assert "v1.1.0" in luau_defs
+    assert "v1.2.0" in luau_defs
     assert "world.transaction" in md_ref
     assert "trade.quote" in luau_defs
 

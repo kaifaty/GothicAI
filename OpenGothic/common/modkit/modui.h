@@ -9,20 +9,27 @@
 
 namespace modkit {
 
-// Mod-UI v1.1 declarative widget tree and persistent HUD model (RPG layer, no Tempest dependency).
+// Mod-UI v1.2 declarative widget tree and persistent HUD model (RPG layer, no Tempest dependency).
 struct UiLimits final {
-  static constexpr uint32_t MaxDepth       = 6;
-  static constexpr uint32_t MaxPanelNodes  = 96;
-  static constexpr uint32_t MaxHudNodes    = 24;
-  static constexpr uint32_t MaxHudPerMod   = 4;
-  static constexpr uint32_t MaxHudTotal    = 12;
-  static constexpr int32_t  MinHudWidth    = 120;
-  static constexpr int32_t  MaxHudWidth    = 420;
-  static constexpr int32_t  DefaultHudW    = 240;
-  static constexpr int32_t  MinPanelWidth  = 360;
-  static constexpr int32_t  MaxPanelWidth  = 980;
-  static constexpr int32_t  MinPanelHeight = 240;
-  static constexpr int32_t  MaxPanelHeight = 680;
+  static constexpr uint32_t MaxDepth           = 6;
+  static constexpr uint32_t MaxPanelNodes      = 96;
+  static constexpr uint32_t MaxHudNodes        = 24;
+  static constexpr uint32_t MaxHudPerMod       = 4;
+  static constexpr uint32_t MaxHudTotal        = 12;
+  static constexpr size_t   MaxTabsOptions     = 8;
+  static constexpr size_t   MaxListItems       = 48;
+  static constexpr int32_t  MaxInputLength     = 128;
+  static constexpr int32_t  DefaultInputLength = 64;
+  static constexpr int32_t  MinListVisible     = 1;
+  static constexpr int32_t  MaxListVisible     = 12;
+  static constexpr int32_t  DefaultListVisible = 5;
+  static constexpr int32_t  MinHudWidth        = 120;
+  static constexpr int32_t  MaxHudWidth        = 420;
+  static constexpr int32_t  DefaultHudW        = 240;
+  static constexpr int32_t  MinPanelWidth      = 360;
+  static constexpr int32_t  MaxPanelWidth      = 980;
+  static constexpr int32_t  MinPanelHeight     = 240;
+  static constexpr int32_t  MaxPanelHeight     = 680;
   };
 
 enum class PanelTone : uint8_t {
@@ -63,30 +70,55 @@ enum class UiNodeKind : uint8_t {
   Image       = 9,
   Divider     = 10,
   Spacer      = 11,
+  Tabs        = 12,
+  List        = 13,
+  Toggle      = 14,
+  Slider      = 15,
+  Input       = 16,
+  };
+
+struct UiOptionItem final {
+  std::string id;
+  std::string label;
+  std::string value;
+  std::string badge;
+  PanelTone   tone    = PanelTone::Normal;
+  bool        enabled = true;
   };
 
 struct UiNode final {
-  UiNodeKind          kind     = UiNodeKind::Text;
-  std::string         id;       // button action id (or optional node id)
-  std::string         title;    // card header
-  std::string         text;     // text, badge, or bar overlay text
-  std::string         label;    // kv / bar / button label
-  std::string         value;    // kv right-side value
-  std::string         itemId;   // canonical item id for ItemPreview
-  std::string         texture;  // texture name for Image (Resources::loadTexture)
-  PanelTone           tone     = PanelTone::Normal;
-  UiAlign             align    = UiAlign::Left;
-  float               progress = 0.f;   // [0..1] for Bar
-  float               flex     = 1.f;   // horizontal weight inside HStack
-  int32_t             gap      = -1;    // < 0 uses theme default
-  int32_t             pad      = -1;    // < 0 uses theme default
-  int32_t             width    = 0;     // logical px (Image / ItemPreview / fixed slot)
-  int32_t             height   = 0;     // logical px (Image / Bar / Spacer)
-  int32_t             size     = 0;     // logical px (ItemPreview box or Spacer size)
-  bool                wrap     = true;  // multi-line wrapping for Text
-  bool                enabled  = true;  // interactive state for Button
-  bool                spin     = true;  // Y-axis spin for ItemPreview
-  std::vector<UiNode> children;
+  UiNodeKind                kind       = UiNodeKind::Text;
+  std::string               id;          // control/action id
+  std::string               title;       // card header
+  std::string               text;        // text, badge, or bar overlay text
+  std::string               label;       // kv / bar / button / toggle / slider / input label
+  std::string               value;       // kv right-side value or input text value
+  std::string               itemId;      // canonical item id for ItemPreview
+  std::string               texture;     // texture name for Image (Resources::loadTexture)
+  std::string               selected;    // selected option/item id for Tabs / List
+  std::string               unit;        // optional suffix for Slider readout (e.g. " C", "%")
+  std::string               placeholder; // placeholder text for Input
+  PanelTone                 tone       = PanelTone::Normal;
+  UiAlign                   align      = UiAlign::Left;
+  float                     progress   = 0.f;   // [0..1] for Bar
+  float                     minVal     = 0.f;   // Slider min
+  float                     maxVal     = 100.f; // Slider max
+  float                     step       = 1.f;   // Slider step (> 0)
+  float                     numValue   = 0.f;   // Slider value in [minVal..maxVal]
+  float                     flex       = 1.f;   // horizontal weight inside HStack
+  int32_t                   gap        = -1;    // < 0 uses theme default
+  int32_t                   pad        = -1;    // < 0 uses theme default
+  int32_t                   width      = 0;     // logical px (Image / ItemPreview / fixed slot)
+  int32_t                   height     = 0;     // logical px (Image / Bar / Spacer)
+  int32_t                   size       = 0;     // logical px (ItemPreview box or Spacer size)
+  int32_t                   maxLength  = UiLimits::DefaultInputLength; // Input max UTF-8 bytes
+  int32_t                   maxVisible = UiLimits::DefaultListVisible; // List visible rows
+  bool                      wrap       = true;  // multi-line wrapping for Text
+  bool                      enabled    = true;  // interactive state for controls
+  bool                      checked    = false; // Toggle state
+  bool                      spin       = true;  // Y-axis spin for ItemPreview
+  std::vector<UiOptionItem> options;            // Tabs options or List items
+  std::vector<UiNode>       children;
   };
 
 // Phase 4 v1.0 flat row & action definitions (fully supported in v1.1).
@@ -179,7 +211,60 @@ inline bool parseUiNodeKind(std::string_view s, UiNodeKind& out) noexcept {
   if(s == "image")        { out = UiNodeKind::Image;       return true; }
   if(s == "divider")      { out = UiNodeKind::Divider;     return true; }
   if(s == "spacer")       { out = UiNodeKind::Spacer;      return true; }
+  if(s == "tabs")         { out = UiNodeKind::Tabs;        return true; }
+  if(s == "list")         { out = UiNodeKind::List;        return true; }
+  if(s == "toggle")       { out = UiNodeKind::Toggle;      return true; }
+  if(s == "slider")       { out = UiNodeKind::Slider;      return true; }
+  if(s == "input")        { out = UiNodeKind::Input;       return true; }
   return false;
+  }
+
+inline std::string_view uiNodeKindName(UiNodeKind k) noexcept {
+  switch(k) {
+    case UiNodeKind::VStack:      return "vstack";
+    case UiNodeKind::HStack:      return "hstack";
+    case UiNodeKind::Card:        return "card";
+    case UiNodeKind::Text:        return "text";
+    case UiNodeKind::KeyValue:    return "kv";
+    case UiNodeKind::Bar:         return "bar";
+    case UiNodeKind::Badge:       return "badge";
+    case UiNodeKind::Button:      return "button";
+    case UiNodeKind::ItemPreview: return "item_preview";
+    case UiNodeKind::Image:       return "image";
+    case UiNodeKind::Divider:     return "divider";
+    case UiNodeKind::Spacer:      return "spacer";
+    case UiNodeKind::Tabs:        return "tabs";
+    case UiNodeKind::List:        return "list";
+    case UiNodeKind::Toggle:      return "toggle";
+    case UiNodeKind::Slider:      return "slider";
+    case UiNodeKind::Input:       return "input";
+    }
+  return "text";
+  }
+
+inline bool isInteractiveUiNode(UiNodeKind k) noexcept {
+  switch(k) {
+    case UiNodeKind::Button:
+    case UiNodeKind::Tabs:
+    case UiNodeKind::List:
+    case UiNodeKind::Toggle:
+    case UiNodeKind::Slider:
+    case UiNodeKind::Input:
+      return true;
+    default:
+      return false;
+    }
+  }
+
+inline float quantizeSliderValue(float minVal, float maxVal, float step, float raw) noexcept {
+  if(!std::isfinite(raw))
+    raw = minVal;
+  const float clamped = std::clamp(raw, minVal, maxVal);
+  if(step > 0.f && std::isfinite(step)) {
+    const float steps = std::round((clamped - minVal) / step);
+    return std::clamp(minVal + steps * step, minVal, maxVal);
+    }
+  return clamped;
   }
 
 inline uint32_t countUiNodes(const std::vector<UiNode>& nodes) noexcept {
@@ -190,6 +275,15 @@ inline uint32_t countUiNodes(const std::vector<UiNode>& nodes) noexcept {
   }
 
 namespace detail {
+inline void truncateUtf8(std::string& s, size_t maxBytes) {
+  if(s.size() <= maxBytes)
+    return;
+  size_t len = maxBytes;
+  while(len > 0 && (uint8_t(s[len]) & 0xC0u) == 0x80u)
+    --len;
+  s.resize(len);
+  }
+
 inline void sanitizeUiNodeList(std::vector<UiNode>& nodes, uint32_t depth,
                                uint32_t& budget, bool allowInteractive) {
   std::vector<UiNode> clean;
@@ -197,7 +291,7 @@ inline void sanitizeUiNodeList(std::vector<UiNode>& nodes, uint32_t depth,
   for(auto& n : nodes) {
     if(budget == 0)
       break;
-    if(!allowInteractive && (n.kind == UiNodeKind::Button || n.kind == UiNodeKind::ItemPreview))
+    if(!allowInteractive && (isInteractiveUiNode(n.kind) || n.kind == UiNodeKind::ItemPreview))
       continue;
     --budget;
     if(!std::isfinite(n.progress))
@@ -211,6 +305,29 @@ inline void sanitizeUiNodeList(std::vector<UiNode>& nodes, uint32_t depth,
     n.width  = std::clamp(n.width,  0, 512);
     n.height = std::clamp(n.height, 0, 512);
     n.size   = std::clamp(n.size,   0, 256);
+
+    if(n.kind == UiNodeKind::Tabs) {
+      if(n.options.size() > UiLimits::MaxTabsOptions)
+        n.options.resize(UiLimits::MaxTabsOptions);
+      if(n.selected.empty() && !n.options.empty())
+        n.selected = n.options.front().id;
+      } else if(n.kind == UiNodeKind::List) {
+      if(n.options.size() > UiLimits::MaxListItems)
+        n.options.resize(UiLimits::MaxListItems);
+      n.maxVisible = std::clamp(n.maxVisible, UiLimits::MinListVisible, UiLimits::MaxListVisible);
+      } else if(n.kind == UiNodeKind::Slider) {
+      if(!std::isfinite(n.minVal))
+        n.minVal = 0.f;
+      if(!std::isfinite(n.maxVal) || n.maxVal <= n.minVal)
+        n.maxVal = n.minVal + 100.f;
+      if(!std::isfinite(n.step) || n.step <= 0.f)
+        n.step = (n.maxVal - n.minVal) / 20.f;
+      n.numValue = quantizeSliderValue(n.minVal, n.maxVal, n.step, n.numValue);
+      } else if(n.kind == UiNodeKind::Input) {
+      n.maxLength = std::clamp(n.maxLength, 1, UiLimits::MaxInputLength);
+      truncateUtf8(n.value, size_t(n.maxLength));
+      }
+
     if(depth + 1u >= UiLimits::MaxDepth) {
       n.children.clear();
       } else if(!n.children.empty()) {
