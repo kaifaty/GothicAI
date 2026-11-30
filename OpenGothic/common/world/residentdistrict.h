@@ -47,6 +47,15 @@ class ResidentDistrict final {
     void configureMigration(const World& owner, double ratePerHour, uint32_t dwellMin,
                             uint32_t dwellMax = 0, std::string_view prefix = {});
 
+    // Starts an off-screen combat encounter between two residents (zero native bodies required).
+    bool startEncounter(World& owner, uint32_t idA, uint32_t idB, bool lethal = false);
+    // Applies a signed inventory item delta (works both when materialized and off-screen).
+    bool modifyInventory(World& owner, uint32_t id, std::string_view itemSym, int32_t delta);
+    // Counts an item in a resident's live inventory (if materialized) or effective off-screen override delta.
+    int32_t itemDelta(uint32_t id, std::string_view itemSym) const;
+    // Checks whether resident `id` is currently engaged in an active off-screen combat encounter.
+    bool inCombat(uint32_t id) const;
+
     void tick(World& owner);
     Npc* body(uint32_t id) const;
     void forget(const Npc& npc);
@@ -58,6 +67,8 @@ class ResidentDistrict final {
       uint32_t routinePlace;
       bool waiting, inTransit;
       std::array<float,3> position, feet;
+      int32_t hp = -1;
+      bool inCombat = false;
       };
     Resident resident(const World& owner, uint32_t id);
 
@@ -78,6 +89,15 @@ class ResidentDistrict final {
     size_t autoReturnCount() const { return totalAutoReturns; }
     size_t migrationStreamCount() const { return streams.size(); }
     size_t inTransitCount() const { return inTransitById.size(); }
+    size_t reservationsBoundCount() const { return totalReservationsBound; }
+    size_t overrideCount() const { return overrides.size(); }
+    size_t activeEncounterCount() const;
+    size_t resolvedEncounterCount() const;
+    size_t combatEventCount() const;
+    size_t liveToFarCombatCount() const;
+    size_t farToLiveCombatCount() const;
+    uint64_t lastCombatNs() const;
+    uint64_t maxCombatNs() const;
     double clockRate() const { return rate; }
 
     struct Publication {
@@ -109,6 +129,7 @@ class ResidentDistrict final {
     struct Timeline;
     struct Region;
     struct BgWave;
+    struct CombatState;
     class  PrepPool;
 
     struct ActiveBody {
@@ -116,11 +137,13 @@ class ResidentDistrict final {
       Npc*     npc = nullptr;
       uint64_t spawnedAtTick = 0;
       bool     pinned = false;
+      std::vector<std::pair<std::string,uint32_t>> baseItems;
       };
 
     struct ResidentOverride {
       int32_t hp = -1;
       bool    dead = false;
+      std::vector<std::pair<std::string,int32_t>> inventoryDelta;
       };
 
     struct LoadedRegionSpec {
@@ -234,11 +257,33 @@ class ResidentDistrict final {
     std::string residentKey(uint32_t globalId) const;
     std::string_view residentInstanceId(uint32_t globalId) const;
     std::vector<uint32_t> shortestLinkPath(uint32_t fromRegion, uint32_t toRegion) const;
-    void registerBody(uint32_t globalId, Npc* npc, uint64_t tickMs, bool pinned);
+    void registerBody(uint32_t globalId, Npc* npc, uint64_t tickMs, bool pinned,
+                      std::vector<std::pair<std::string,uint32_t>> baseItems = {});
     bool materializeResident(World& owner, uint32_t globalId, bool pinned);
+    bool materializeResidentCore(World& owner, uint32_t globalId, bool pinned, bool ignoreRadius,
+                                 const std::array<float,2>* overrideXZ = nullptr);
     void dematerializeResident(World& owner, uint32_t globalId);
     bool isDeadResident(uint32_t globalId) const;
+    int32_t residentOverrideHp(uint32_t globalId) const;
     float support(const World& owner, const Society::World& data, const Society::Paths::Sample& sample, uint32_t guild) const;
+
+    // Bridge helpers (residentdistrict_combat.cpp): inventory, place reservations, off-screen combat, v8 save/load.
+    void initCombat(int64_t nowMs);
+    void tickCombat(int64_t nowMs);
+    std::optional<Society::Time> nextCombatWakeSec() const;
+    void applyMaterializedOverrides(World& owner, uint32_t globalId, Npc& npc,
+                                    std::vector<std::pair<std::string,uint32_t>>& outBaseItems);
+    void bindPlaceReservation(World& owner, const Society::Sim& sim, const Society::World& data,
+                              uint32_t slot, Npc& npc, bool moving);
+    void releasePlaceReservation(Npc& npc);
+    void recordDematerializedOverride(const World& owner, uint32_t globalId, const ActiveBody& body, Npc& npc);
+    bool handoffEncounterToLive(World& owner, uint32_t encId, uint32_t triggerId, bool pinned);
+    void tryHandoffDistantFights(World& owner, std::vector<uint32_t>& outDematerialize);
+    void saveBodiesAndOverrides(Serialize& out, const World& owner) const;
+    void loadBodiesAndOverrides(Serialize& in, World& owner, uint32_t version);
+    void loadLegacyBody(Serialize& in, World& owner);
+    void saveCombatState(Serialize& out, int64_t nowMs) const;
+    void loadCombatState(Serialize& in);
 
     std::vector<std::shared_ptr<const WorldTemplate>> templates;
     std::vector<std::unique_ptr<Region>>              regions;
@@ -247,6 +292,7 @@ class ResidentDistrict final {
     std::vector<std::vector<uint32_t>>                linksFrom;
     std::unique_ptr<PrepPool>                         pool;
     std::unique_ptr<BgWave>                           bgWave;
+    std::unique_ptr<CombatState>                      combat;
     std::atomic_bool                                  stopping = false;
     size_t                                            totalResidents = 0;
     size_t                                            totalClocks = 0;
@@ -262,6 +308,7 @@ class ResidentDistrict final {
     size_t                                            totalMigrations = 0;
     size_t                                            totalAutoDepartures = 0;
     size_t                                            totalAutoReturns = 0;
+    size_t                                            totalReservationsBound = 0;
     uint32_t                                          selected = Society::NoNpc;
     bool                                              selectedTransferred = false;
     std::unordered_map<uint32_t,ActiveBody>           bodies;
