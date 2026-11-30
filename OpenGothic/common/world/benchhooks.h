@@ -351,4 +351,6 @@ namespace Bench {
   extern std::function<std::string(World&,std::string_view npc)> npcView;
   // Set by the main window to open a menu by its script name.
   extern std::function<void(std::string_view menu)> openMenu;
+  // Set by the main window to drive CraftingMenu during deterministic UI visual tests.
+  extern std::function<std::string(std::string_view op, std::string_view arg)> craftingCommand;
   }

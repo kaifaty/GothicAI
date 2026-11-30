@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Automated visual verification of Modkit in-game UI with PNG screenshots.
+
+Runs two deterministic bench passes via `scripts/bench.sh`:
+  1. `modkit-crafting-ui.bench` with `mods/examples` (excluding `faulty_listener`):
+     opens CraftingMenu at Harad's anvil with 4x ItMiSwordRaw, verifies 3D preview draws,
+     captures `craft_ready.png`, crafts twice (`craft_after_1.png`, `craft_empty.png`),
+     asserts inventory counts (2x ember_blade, 0x itmiswordraw), and saves v58 `save_slot_7.sav`.
+  2. `modkit-save-mismatch-ui.bench` loading that v58 save with `ember_smithing` disabled:
+     verifies the `[modkit] save mod mismatch` log and captures `save_mismatch_banner.png`.
+
+Outputs screenshots and logs into `--out` (default: `.bench-out/modkit-ui`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+import re
+import struct
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PNG_SIG = b"\x89PNG\r\n\x1a\n"
+
+
+def _max_preview_draws(bench_log: str) -> int:
+    draws = [int(v) for v in re.findall(r"preview_draws=(\d+)", bench_log)]
+    return max(draws) if draws else 0
+
+
+def _png_info(path: Path) -> tuple[int, int, str]:
+    if not path.is_file():
+        raise AssertionError(f"Missing screenshot: {path}")
+    data = path.read_bytes()
+    if len(data) < 24 or data[:8] != PNG_SIG:
+        raise AssertionError(f"Invalid PNG screenshot: {path} ({len(data)} bytes)")
+    width, height = struct.unpack(">II", data[16:24])
+    if width < 320 or height < 240:
+        raise AssertionError(f"Unexpected tiny screenshot {path}: {width}x{height}")
+    digest = hashlib.sha256(data).hexdigest()[:16]
+    return width, height, digest
+
+
+def _run_bench(
+    scenario: str,
+    out_dir: Path,
+    extra_env: dict[str, str],
+    *,
+    host: str,
+    window: str,
+    no_build: bool,
+) -> None:
+    env = os.environ.copy()
+    env["BENCH_HOST"] = host
+    env["TEMPEST_WINDOW_SIZE"] = window
+    if no_build:
+        env["NO_BUILD"] = "1"
+    env.update(extra_env)
+    cmd = [str(ROOT / "scripts/bench.sh"), scenario, str(out_dir)]
+    print(f"[modkit-ui] running: {' '.join(cmd)}", flush=True)
+    res = subprocess.run(cmd, cwd=ROOT, env=env, check=False)
+    if res.returncode != 0:
+        raise SystemExit(f"bench failed ({res.returncode}): {scenario} -> {out_dir}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--out", type=Path, default=ROOT / ".bench-out/modkit-ui")
+    parser.add_argument("--host", choices=("local", "ryzen", "auto"), default="local")
+    parser.add_argument("--window", default="1280x720")
+    parser.add_argument("--no-build", action="store_true")
+    args = parser.parse_args(argv)
+
+    out_root = args.out.resolve()
+    craft_out = out_root / "crafting"
+    mismatch_out = out_root / "save-mismatch"
+    mods_dir = ROOT / "mods/examples"
+
+    # Pass 1: CraftingMenu 3D preview + craft flow + v58 save
+    _run_bench(
+        "modkit-crafting-ui",
+        craft_out,
+        {
+            "WORLD": "NEWWORLD.ZEN",
+            "OPENGOTHIC_MODS": str(mods_dir),
+            "OPENGOTHIC_MODS_DISABLED": "faulty_listener",
+        },
+        host=args.host,
+        window=args.window,
+        no_build=args.no_build,
+    )
+
+    craft_game_log = (craft_out / "game.log").read_text(encoding="utf-8", errors="replace")
+    craft_bench_log = (craft_out / "bench.log").read_text(encoding="utf-8", errors="replace")
+
+    if "[modkit] loaded 4 mod(s)" not in craft_game_log:
+        raise AssertionError("Pass 1 game.log missing '[modkit] loaded 4 mod(s)'")
+    if _max_preview_draws(craft_bench_log) <= 0:
+        raise AssertionError(f"Pass 1 did not record 3D preview_draws > 0 in {craft_out / 'bench.log'}")
+    if "modui assert-item ember_smithing:ember_blade have=2 want=2" not in craft_bench_log:
+        raise AssertionError("Pass 1 missing ember_blade=2 assertion in bench.log")
+    if "modui assert-item gothic:itmiswordraw have=0 want=0" not in craft_bench_log:
+        raise AssertionError("Pass 1 missing itmiswordraw=0 assertion in bench.log")
+
+    shot_ready = craft_out / "craft_ready.png"
+    shot_after_1 = craft_out / "craft_after_1.png"
+    shot_empty = craft_out / "craft_empty.png"
+    w1, h1, d1 = _png_info(shot_ready)
+    w2, h2, d2 = _png_info(shot_after_1)
+    w3, h3, d3 = _png_info(shot_empty)
+    if len({d1, d2, d3}) < 3:
+        raise AssertionError(
+            f"Expected 3 visually distinct CraftingMenu screenshots, got digests {d1}, {d2}, {d3}"
+        )
+
+    saved_v58 = craft_out / "run/save_slot_7.sav"
+    if not saved_v58.is_file():
+        raise AssertionError(f"Pass 1 did not produce v58 save: {saved_v58}")
+
+    inspect_res = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/gothic_mod.py"), "inspect-save", str(saved_v58)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if inspect_res.returncode != 0 or "ember_smithing" not in inspect_res.stdout:
+        raise AssertionError(
+            f"Saved v58 inspection failed ({inspect_res.returncode}): {inspect_res.stdout}\n{inspect_res.stderr}"
+        )
+
+    # Pass 2: Load v58 save with ember_smithing disabled -> verify mismatch log & on-screen warning banner
+    _run_bench(
+        "modkit-save-mismatch-ui",
+        mismatch_out,
+        {
+            "SAVE": str(saved_v58),
+            "OPENGOTHIC_MODS": str(mods_dir),
+            "OPENGOTHIC_MODS_DISABLED": "faulty_listener,ember_smithing,forge_trial,ember_combat",
+        },
+        host=args.host,
+        window=args.window,
+        no_build=True,
+    )
+
+    mismatch_game_log = (mismatch_out / "game.log").read_text(encoding="utf-8", errors="replace")
+    if "[modkit] save mod mismatch: Missing mods:" not in mismatch_game_log:
+        raise AssertionError("Pass 2 game.log missing '[modkit] save mod mismatch: Missing mods:'")
+    if "ember_smithing" not in mismatch_game_log:
+        raise AssertionError("Pass 2 game.log mismatch warning did not mention ember_smithing")
+
+    shot_mismatch = mismatch_out / "save_mismatch_banner.png"
+    w4, h4, d4 = _png_info(shot_mismatch)
+
+    print("PASS: Modkit visual UI verification")
+    print(f"  craft_ready:          {shot_ready} ({w1}x{h1}, sha256:{d1})")
+    print(f"  craft_after_1:        {shot_after_1} ({w2}x{h2}, sha256:{d2})")
+    print(f"  craft_empty:          {shot_empty} ({w3}x{h3}, sha256:{d3})")
+    print(f"  save_mismatch_banner: {shot_mismatch} ({w4}x{h4}, sha256:{d4})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -99,6 +99,17 @@ MainWindow::MainWindow(Device& device)
       rootMenu.setPlayer(*pl);
     clearInput();
     };
+  Bench::craftingCommand = [this](std::string_view op, std::string_view /*arg*/) -> std::string {
+    if(op=="exec")
+      return crafting.benchCraftSelected() ? "ok" : "failed";
+    if(op=="status")
+      return crafting.statusSummary();
+    if(op=="close") {
+      crafting.close();
+      return "ok";
+      }
+    return "unknown";
+    };
 
   barBack    = Resources::loadTexture("BAR_BACK.TGA");
   barHp      = Resources::loadTexture("BAR_HEALTH.TGA");
@@ -177,7 +188,8 @@ MainWindow::~MainWindow() {
     recordTh.join();
   for(auto& e:recEnc)
     delete e;
-  Bench::openMenu = nullptr;
+  Bench::openMenu        = nullptr;
+  Bench::craftingCommand = nullptr;
   GameMusic::inst().stopMusic();
   Gothic::inst().cancelLoading();
   device.waitIdle();
@@ -1456,7 +1468,7 @@ Attachment MainWindow::screenshotWithUi(Attachment&& reuse) {
   CommandBuffer cmd;
   {
   auto enc = cmd.startEncoding(device);
-  drawGameFrame(renderer,img,enc,cmdId,uiMesh[cmdId],numMesh[cmdId],inventory,video);
+  drawGameFrame(renderer,img,enc,cmdId,uiMesh[cmdId],numMesh[cmdId],inventory,crafting,video);
   }
   auto sync = device.submit(cmd);
   sync.wait();
@@ -1526,11 +1538,12 @@ void MainWindow::onVideo(std::string_view fname, bool explicitRequest) {
 void MainWindow::onStartLoading() {
   player   .clearInput();
   inventory.onWorldChanged();
+  crafting .onWorldChanged();
   dialogs  .onWorldChanged();
   }
 
 void MainWindow::onWorldLoaded() {
-  crafting.close();
+  crafting.onWorldChanged();
   modPanel.close();
   dMouse = Point();
   if(Bench::isActive())
@@ -1571,7 +1584,6 @@ void MainWindow::onWorldLoaded() {
   if(const auto warn = Gothic::inst().takeModLoadWarning(); !warn.empty()) {
     const float scale = Gothic::interfaceScale(this);
     Gothic::inst().onPrintScreen(warn, -1, 14, 7, Resources::font(Resources::FontType::Red, scale));
-    Gothic::inst().onPrint(warn);
     }
   }
 
@@ -1814,7 +1826,8 @@ void MainWindow::render(){
     auto* camera = GameServices::inst().camera();
     const bool pipeFrame = CommandLine::renderPipelineEnabled() && !capture && wview!=nullptr && camera!=nullptr &&
                            Gothic::inst().checkLoading()==Gothic::LoadState::Idle &&
-                           !video.isActive() && !Bench::filming() && inventory.isOpen()==InventoryMenu::State::Closed;
+                           !video.isActive() && !Bench::filming() &&
+                           inventory.isOpen()==InventoryMenu::State::Closed && !crafting.isActive();
     if(pipeFrame && !recordTh.joinable())
       recordTh = std::thread(&MainWindow::recordLoop,this);
     if(pipeFrame) {
@@ -1840,7 +1853,7 @@ void MainWindow::render(){
       {
       FrameProfile::Scope timing(FrameProfile::Zone::Encode);
       auto enc = cmd.startEncoding(device);
-      drawGameFrame(renderer,frameImage(),enc,cmdId,uiMesh[cmdId],numMesh[cmdId],inventory,video);
+      drawGameFrame(renderer,frameImage(),enc,cmdId,uiMesh[cmdId],numMesh[cmdId],inventory,crafting,video);
       }
       { FrameProfile::Scope timing(FrameProfile::Zone::Submit); sync = device.submit(cmd); }
       profile.flag(FrameProfile::Flag::SubmitCompleted);

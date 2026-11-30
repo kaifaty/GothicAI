@@ -2,6 +2,7 @@
 
 #include "graphics/renderer.h"
 #include "frameprofile.h"
+#include "craftingmenu.h"
 #include "inventorymenu.h"
 #include "videowidget.h"
 
@@ -9,7 +10,7 @@ using namespace Tempest;
 
 void drawGameFrame(Renderer& renderer, Attachment& result, Encoder<CommandBuffer>& cmd, uint8_t fId,
                    VectorImage::Mesh& uiLayer, VectorImage::Mesh& numOverlay,
-                   InventoryMenu& inventory, VideoWidget& video) {
+                   InventoryMenu& inventory, CraftingMenu& crafting, VideoWidget& video) {
   renderer.drawScene(result,cmd,fId,!video.isActive());
   FrameProfile::Scope uiTiming(FrameProfile::Zone::EncodeUi);
   cmd.setDebugMarker("UI");
@@ -24,5 +25,13 @@ void drawGameFrame(Renderer& renderer, Attachment& result, Encoder<CommandBuffer
     cmd.setFramebuffer({{result, Tempest::Preserve, Tempest::Preserve}});
     cmd.setDebugMarker("Inventory-counters");
     numOverlay.draw(cmd);
+    }
+
+  if(crafting.isActive()) {
+    auto& zb = renderer.uiDepthBuffer();
+    cmd.setFramebuffer({{result, Tempest::Preserve, Tempest::Preserve}},{zb, 1.f, Tempest::Preserve});
+    cmd.setDebugMarker("CraftingPreview");
+    crafting.draw(cmd);
+    cmd.setFramebuffer({{result, Tempest::Preserve, Tempest::Preserve}});
     }
   }

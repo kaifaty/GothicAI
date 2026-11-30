@@ -35,7 +35,9 @@ class Item : public Vob {
     ~Item();
     Item& operator=(Item&&)=delete;
 
-    void    drawInventory(InventoryRenderer& renderer, int x, int y, int w, int h) const;
+    void        drawInventory(InventoryRenderer& renderer, int x, int y, int w, int h) const;
+    static bool drawInventoryRecord(InventoryRenderer& renderer, const ItemRecord& itData,
+                                    int x, int y, int w, int h, float spinDeg = 0.f);
 
     void    drawVobBox(DbgPainter& p) const;
     void    drawVobRay(DbgPainter& p, const Npc& npc) const;

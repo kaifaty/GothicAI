@@ -15,6 +15,7 @@
 #include "utils/gthfont.h"
 #include "utils/keycodec.h"
 #include "world/objects/interactive.h"
+#include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 
@@ -49,6 +50,7 @@ CraftingMenu::CraftingMenu(const KeyCodec& key)
   : keycodec(key) {
   setFocusPolicy(NoFocus);
   backTex = Resources::loadTexture("DLG_CHOICE.TGA");
+  slotTex = Resources::loadTexture("INV_SLOT.TGA");
   }
 
 void CraftingMenu::open(Npc& pl, Interactive& st) {
@@ -58,10 +60,13 @@ void CraftingMenu::open(Npc& pl, Interactive& st) {
   stationTitle  = std::string(st.displayName());
   if(stationTitle.empty())
     stationTitle = stationScheme.empty() ? "Crafting" : stationScheme;
-  selected      = 0;
-  scroll        = 0;
-  hoveredRecipe = -1;
-  hoveredAction = -1;
+  selected       = 0;
+  scroll         = 0;
+  hoveredRecipe  = -1;
+  hoveredAction  = -1;
+  previewSpinDeg = 0.f;
+  previewDraws   = 0;
+  previewRenderer.reset();
   statusText.clear();
   statusError   = false;
   statusTimerMs = 0;
@@ -81,6 +86,7 @@ void CraftingMenu::close() {
   active        = false;
   hoveredRecipe = -1;
   hoveredAction = -1;
+  previewRenderer.reset(true);
   recipes.clear();
   statusText.clear();
   if(player!=nullptr)
@@ -91,12 +97,45 @@ void CraftingMenu::close() {
   update();
   }
 
+void CraftingMenu::onWorldChanged() {
+  close();
+  previewRenderer.reset(true);
+  }
+
+void CraftingMenu::draw(Encoder<CommandBuffer>& cmd) {
+  if(!active)
+    return;
+  previewRenderer.draw(cmd);
+  }
+
+bool CraftingMenu::benchCraftSelected() {
+  if(!active)
+    return false;
+  craftSelected();
+  return !statusError;
+  }
+
+std::string CraftingMenu::statusSummary() const {
+  std::ostringstream oss;
+  oss << "active=" << (active ? 1 : 0)
+      << " recipes=" << recipes.size()
+      << " selected=" << selected
+      << " preview_draws=" << previewDraws;
+  if(!statusText.empty())
+    oss << " status=\"" << statusText << "\"";
+  return oss.str();
+  }
+
 void CraftingMenu::tick(uint64_t dt) {
   if(!active)
     return;
   if(Gothic::inst().world()==nullptr || player==nullptr || station==nullptr) {
     close();
     return;
+    }
+  if(dt > 0) {
+    previewSpinDeg = std::fmod(previewSpinDeg + float(dt) * 0.030f, 360.f);
+    update();
     }
   if(statusTimerMs>0) {
     if(dt>=statusTimerMs) {
@@ -350,6 +389,7 @@ std::string CraftingMenu::displayNameForItem(std::string_view canonicalId) const
   }
 
 void CraftingMenu::paintEvent(PaintEvent& e) {
+  previewRenderer.reset();
   if(!active || player==nullptr || station==nullptr)
     return;
   auto* world = Gothic::inst().world();
@@ -475,7 +515,7 @@ void CraftingMenu::paintEvent(PaintEvent& e) {
     int cy = l.contentTop + int(fntHi.pixelSize());
 
     // Title + owner mod tag
-    const std::string modTag = rec->ownerMod.empty() ? std::string{} : ("[" + rec->ownerMod + "]");
+    const std::string modTag = rec->ownerMod;
     const int modTagW = modTag.empty() ? 0 : fntNorm.textSize(modTag).w;
     const int maxRecTitleW = std::max(int(80*scale), l.rightW - (modTagW > 0 ? modTagW + int(10*scale) : 0));
     const std::string recTitle = elideText(fntHi, rec->title.empty() ? rec->id : rec->title, maxRecTitleW);
@@ -484,30 +524,74 @@ void CraftingMenu::paintEvent(PaintEvent& e) {
       fntNorm.drawText(p, l.rightX + l.rightW - modTagW, cy, modTag);
     cy += l.lineH;
 
-    // Outputs + category tag
+    // Outputs + 3D preview showcase
     const modkit::ItemArchetype* primaryArch = nullptr;
     if(!rec->outputs.empty())
       primaryArch = world->contentRegistry().findItem(rec->outputs.front().itemId);
 
-    for(size_t oi = 0; oi < rec->outputs.size() && cy <= bodyBottom; ++oi) {
+    // Reserve enough vertical space for ingredients + tool so stats/description/3D preview never crowd them out.
+    const size_t ingRows = 1 + rec->ingredients.size() + (rec->requiresTool.empty() ? 0 : 1);
+    const int ingNeedH    = int(ingRows) * l.lineH + int(12*scale);
+    const int statsLimitY = std::max(cy, bodyBottom - ingNeedH);
+
+    // Framed 3D preview box on the upper-right of the detail pane (rendered via InventoryRenderer).
+    const int previewTop  = cy - int(fntHi.pixelSize()) + int(2*scale);
+    const int maxPreviewH = std::max(0, statsLimitY - previewTop - int(4*scale));
+    const int previewSz   = std::min(maxPreviewH, std::clamp(int(128*scale), int(84*scale), l.rightW * 35 / 100));
+    bool hasPreview       = false;
+    int  previewBottom    = previewTop;
+    int  metaW            = l.rightW;
+    if(primaryArch != nullptr && !primaryArch->record.visual.empty() && previewSz >= int(72*scale)) {
+      const int previewX = l.rightX + l.rightW - previewSz;
+      const int previewY = previewTop;
+      const int inset    = std::max(4, int(6*scale));
+      p.setBrush(Brush(Color(0.05f, 0.04f, 0.03f, 0.72f), Painter::Alpha));
+      p.drawRect(previewX, previewY, previewSz, previewSz);
+      if(slotTex != nullptr) {
+        p.setBrush(*slotTex);
+        p.drawRect(previewX, previewY, previewSz, previewSz, 0, 0, slotTex->w(), slotTex->h());
+        } else {
+        p.setBrush(ruleBrush);
+        p.drawRect(previewX, previewY, previewSz, l.ruleH);
+        p.drawRect(previewX, previewY + previewSz - l.ruleH, previewSz, l.ruleH);
+        p.drawRect(previewX, previewY, l.ruleH, previewSz);
+        p.drawRect(previewX + previewSz - l.ruleH, previewY, l.ruleH, previewSz);
+        }
+      if(Item::drawInventoryRecord(previewRenderer, primaryArch->record,
+                                   previewX + inset, previewY + inset,
+                                   previewSz - inset*2, previewSz - inset*2,
+                                   previewSpinDeg)) {
+        ++previewDraws;
+        }
+      hasPreview    = true;
+      previewBottom = previewY + previewSz;
+      metaW         = std::max(int(120*scale), previewX - l.rightX - int(12*scale));
+      }
+
+    const int metaColW = hasPreview ? metaW : l.rightW;
+
+    for(size_t oi = 0; oi < rec->outputs.size() && cy <= statsLimitY; ++oi) {
       const auto& out = rec->outputs[oi];
+      const int availW = metaColW;
       std::string line = (oi == 0 ? "Output: " : "        ")
                          + std::to_string(out.count) + "x " + displayNameForItem(out.itemId);
       std::string cat;
       if(oi == 0 && primaryArch != nullptr)
         cat = modkit::itemCategoryLabel(primaryArch->record);
-      const int catW = cat.empty() ? 0 : fntHi.textSize("[" + cat + "]").w;
-      const int maxLineW = std::max(int(80*scale), l.rightW - (catW > 0 ? catW + int(8*scale) : 0));
-      fntNorm.drawText(p, l.rightX, cy, elideText(fntNorm, line, maxLineW));
-      if(!cat.empty())
-        fntHi.drawText(p, l.rightX + l.rightW - catW, cy, "[" + cat + "]");
+      const std::string catChip = cat;
+      const int catW = catChip.empty() ? 0 : fntHi.textSize(catChip).w;
+      if(!catChip.empty() && availW > catW + int(110*scale)) {
+        fntNorm.drawText(p, l.rightX, cy, elideText(fntNorm, line, availW - catW - int(8*scale)));
+        fntHi.drawText(p, l.rightX + availW - catW, cy, catChip);
+        } else {
+        fntNorm.drawText(p, l.rightX, cy, elideText(fntNorm, line, availW));
+        if(!catChip.empty() && cy + l.lineH <= statsLimitY) {
+          cy += l.lineH - int(2*scale);
+          fntHi.drawText(p, l.rightX, cy, catChip);
+          }
+        }
       cy += l.lineH;
       }
-
-    // Reserve enough vertical space for ingredients + tool so stats/description never crowd them out.
-    const size_t ingRows = 1 + rec->ingredients.size() + (rec->requiresTool.empty() ? 0 : 1);
-    const int ingNeedH = int(ingRows) * l.lineH + int(10*scale);
-    const int statsLimitY = std::max(cy, bodyBottom - ingNeedH);
 
     // Output item stats (damage, range, protection, requirements, custom text/props, value)
     if(primaryArch != nullptr) {
@@ -515,29 +599,37 @@ void CraftingMenu::paintEvent(PaintEvent& e) {
       for(const auto& sr : statRows) {
         if(cy > statsLimitY)
           break;
+        const int availW = metaColW;
         if(!sr.value.empty()) {
-          const int vw = fntNorm.textSize(sr.value).w;
-          const int maxLblW = std::max(int(60*scale), l.rightW - vw - int(12*scale));
+          const int vw = fntHi.textSize(sr.value).w;
+          const int maxLblW = std::max(int(50*scale), availW - vw - int(10*scale));
           fntNorm.drawText(p, l.rightX, cy, elideText(fntNorm, sr.label, maxLblW));
-          fntHi.drawText(p, l.rightX + l.rightW - vw, cy, sr.value);
+          fntHi.drawText(p, l.rightX + availW - vw, cy, sr.value);
           } else {
-          fntNorm.drawText(p, l.rightX, cy, elideText(fntNorm, sr.label, l.rightW));
+          fntNorm.drawText(p, l.rightX, cy, elideText(fntNorm, sr.label, availW));
           }
         cy += l.lineH - int(2*scale);
         }
 
-      if(!primaryArch->record.description.empty() && cy + l.lineH <= statsLimitY + int(4*scale)) {
-        const int descTop = cy - int(fntNorm.pixelSize()) + int(4*scale);
-        const auto sz = fntNorm.textSize(l.rightW, primaryArch->record.description);
-        const int availH = std::max(0, statsLimitY - descTop);
+      if(hasPreview)
+        cy = std::max(cy, previewBottom + int(fntNorm.pixelSize()) + int(6*scale));
+
+      if(!primaryArch->record.description.empty() && cy <= statsLimitY) {
+        const int descBaseY = cy + int(4*scale);
+        const int descTop   = descBaseY - int(fntNorm.pixelSize());
+        const auto sz       = fntNorm.textSize(l.rightW, primaryArch->record.description);
+        const int availH    = std::max(0, statsLimitY - descTop);
         if(availH >= int(fntNorm.pixelSize())) {
-          const int drawH = std::min(sz.h + int(4*scale), availH);
-          fntNorm.drawText(p, l.rightX, descTop, l.rightW, drawH,
+          const int drawH = std::min(sz.h, availH);
+          fntNorm.drawText(p, l.rightX, descBaseY, l.rightW, drawH,
                            primaryArch->record.description, AlignLeft | AlignTop);
-          cy = descTop + drawH + int(fntNorm.pixelSize()) + int(2*scale);
+          cy = descTop + drawH + int(fntHi.pixelSize()) + int(6*scale);
           }
         }
       }
+
+    if(hasPreview)
+      cy = std::max(cy, previewBottom + int(fntHi.pixelSize()) + int(6*scale));
 
     // Ingredients & tool section
     if(cy <= bodyBottom) {
