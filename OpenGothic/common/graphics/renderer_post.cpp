@@ -142,23 +142,26 @@ void Renderer::drawBloom(Encoder<CommandBuffer>& cmd, bool fused) {
   cmd.draw(nullptr, 0, 3);
   }
 
-void Renderer::drawTonemapping(Attachment& result, Encoder<CommandBuffer>& cmd, const WorldView& wview) {
-  struct Push {
-    float brightness = 0;
-    float contrast   = 1;
-    float gamma      = 1.f/2.2f;
-    float mul        = 1;
-    };
-
-  Push p;
+Tonemap::VideoSettings Renderer::tonemapSettings() const {
+  Tonemap::VideoSettings p;
   p.brightness = (settings.zVidBrightness - 0.5f)*0.1f;
   p.contrast   = std::max(1.5f - settings.zVidContrast, 0.01f);
-  p.gamma      = p.gamma/std::max(2.0f*settings.zVidGamma,  0.01f);
+  p.gamma      = (1.f/2.2f)/std::max(2.0f*settings.zVidGamma, 0.01f);
+  p.mulExposure = eye.mul(); // 1 without GI (renderer_eye.cpp)
 
-  p.mul = eye.mul(); // 1 without GI (renderer_eye.cpp)
-  static float mul = 0.f;
-  if(mul>0)
-    p.mul = mul;
+  const auto mode = (benchTonemapMode>=0 && benchTonemapMode<=int32_t(Tonemap::Mode::PbrNeutral))
+                        ? Tonemap::Mode(benchTonemapMode)
+                        : settings.tonemapMode;
+  const auto look = settings.agxLookCustom ? settings.agxLook : Tonemap::defaultLook(mode);
+  p.tonemapMode   = uint32_t(mode);
+  p.agxExposure   = look.exposure;
+  p.agxPower      = look.power;
+  p.agxSaturation = look.saturation;
+  return p;
+  }
+
+void Renderer::drawTonemapping(Attachment& result, Encoder<CommandBuffer>& cmd, const WorldView& wview) {
+  const auto p = tonemapSettings();
 
   const bool native = (result.size()==sceneLinear.size());
   auto& pso = native ? shaders.tonemapping : shaders.tonemappingUpscale;
@@ -200,22 +203,7 @@ void Renderer::drawCMAA2(Tempest::Attachment& result, Tempest::Encoder<Tempest::
   cmd.dispatchIndirect(cmaa2.indirectBuffer, 0);
 
   // deferred color apply
-  struct Push {
-    float brightness = 0;
-    float contrast   = 1;
-    float gamma      = 1.f/2.2f;
-    float mul        = 1;
-    };
-
-  Push p;
-  p.brightness = (settings.zVidBrightness - 0.5f)*0.1f;
-  p.contrast   = std::max(1.5f - settings.zVidContrast, 0.01f);
-  p.gamma      = p.gamma/std::max(2.0f*settings.zVidGamma,  0.01f);
-
-  p.mul = eye.mul(); // 1 without GI (renderer_eye.cpp)
-  static float mul = 0.f;
-  if(mul>0)
-    p.mul = mul;
+  const auto p = tonemapSettings();
 
   // CMAA2 writes pixels in sceneLinear coordinates: result must have the same size
   auto& psoTone = shaders.tonemapping;
@@ -445,20 +433,14 @@ void Renderer::drawTemporalUpscale(Tempest::Encoder<Tempest::CommandBuffer>& cmd
 void Renderer::drawTonemappingTaa(Attachment& result, Encoder<CommandBuffer>& cmd, const WorldView& wview) {
   // drawTaaSharpen, the mix of drawBloom and drawTonemapping in one pass (tonemapping.frag BLOOM, RCAS)
   struct Push {
-    float brightness    = 0;
-    float contrast      = 1;
-    float gamma         = 1.f/2.2f;
-    float mul           = 1;
-    float bloomStrength = 0.05f; // as drawBloom's mix
-    float bloomLevels   = 1;
-    float sharpness     = 0;
+    Tonemap::VideoSettings settings;
+    float                  bloomStrength = 0.05f; // as drawBloom's mix
+    float                  bloomLevels   = 1;
+    float                  sharpness     = 0;
     } p;
-  p.brightness  = (settings.zVidBrightness - 0.5f)*0.1f;
-  p.contrast    = std::max(1.5f - settings.zVidContrast, 0.01f);
-  p.gamma       = p.gamma/std::max(2.0f*settings.zVidGamma,  0.01f);
+  p.settings    = tonemapSettings();
   p.bloomLevels = float(bloomChain.size());
   p.sharpness   = settings.taaSharpness;
-  p.mul         = eye.mul();
   // our own upscale comes here with the bloom off too: the frame itself stands in for it, with no share
   const bool bloom = settings.bloomEnabled && !bloomChain[0].isEmpty();
   if(!bloom)
@@ -476,17 +458,11 @@ void Renderer::drawTonemappingTaa(Attachment& result, Encoder<CommandBuffer>& cm
 void Renderer::drawTonemappingTemporal(Attachment& result, Encoder<CommandBuffer>& cmd, const WorldView& wview) {
   // drawTonemapping at the output resolution, from the upscaled frame; the bloom goes in here (tonemapping.frag BLOOM)
   struct Push {
-    float brightness    = 0;
-    float contrast      = 1;
-    float gamma         = 1.f/2.2f;
-    float mul           = 1;
-    float bloomStrength = 0.05f; // as drawBloom's mix
-    float bloomLevels   = 1;
+    Tonemap::VideoSettings settings;
+    float                  bloomStrength = 0.05f; // as drawBloom's mix
+    float                  bloomLevels   = 1;
     } p;
-  p.brightness = (settings.zVidBrightness - 0.5f)*0.1f;
-  p.contrast   = std::max(1.5f - settings.zVidContrast, 0.01f);
-  p.gamma      = p.gamma/std::max(2.0f*settings.zVidGamma,  0.01f);
-  p.mul        = eye.mul();
+  p.settings = tonemapSettings();
 
   const bool bloom = settings.bloomEnabled && !bloomChain[0].isEmpty();
   cmd.setFramebuffer({ {result, Tempest::Discard, Tempest::Preserve} });
@@ -498,7 +474,7 @@ void Renderer::drawTonemappingTemporal(Attachment& result, Encoder<CommandBuffer
     cmd.setPushData(p);
     cmd.setPipeline(shaders.tonemappingBloom);
     } else {
-    cmd.setPushData(&p, 4*sizeof(float));
+    cmd.setPushData(&p.settings, sizeof(p.settings));
     cmd.setPipeline(shaders.tonemapping);
     }
   cmd.draw(nullptr, 0, 3);

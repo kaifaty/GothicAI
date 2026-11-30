@@ -12,6 +12,7 @@
 #include "shaders.h"
 #include "blooddecals.h"
 #include "taa.h"
+#include "tonemapping.h"
 #include "eyeadaptation.h"
 #include "hizhistoryverify.h"
 
@@ -33,6 +34,8 @@ class Renderer final {
     // the camera are read off the screen as before 2026-11-13, 2 the frame is the blurred occlusion alone (red)
     static uint32_t benchSsaoStudy;
     static bool     benchClusterLodMask;
+    // bench `tonemap aces|agx|agx-base|neutral|default`: override display tonemapper per shot (-1: setting)
+    static int32_t  benchTonemapMode;
 
     void drawScene(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
                    bool sceneActive);
@@ -161,6 +164,7 @@ class Renderer final {
     void drawLights       (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& view);
     void drawSky          (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& view);
     void drawAmbient      (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& view);
+    Tonemap::VideoSettings tonemapSettings() const;
     void drawTonemapping  (Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void drawBloom        (Tempest::Encoder<Tempest::CommandBuffer>& cmd, bool fused = false);
     void drawCMAA2        (Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
@@ -265,6 +269,9 @@ class Renderer final {
       float          zVidBrightness     = 0.5;
       float          zVidContrast       = 0.5;
       float          zVidGamma          = 0.5;
+      Tonemap::Mode  tonemapMode        = Tonemap::Mode::Agx;
+      Tonemap::Look  agxLook            = Tonemap::AgxDefaultLook;
+      bool           agxLookCustom      = false;
 
       float          sunSize            = 0;
       float          moonSize           = 0;

@@ -2,6 +2,7 @@
 // rule. CPU only: no device, no game data.
 #include "graphics/taa.h"
 #include "graphics/specularaa.h"
+#include "graphics/tonemapping.h"
 
 #include <Tempest/Matrix4x4>
 
@@ -542,6 +543,55 @@ void specularAaMath() {
   require(matte>=0.85f && matte<0.90f, "matte roughness shifted too much: " + std::to_string(matte));
   }
 
+// Display tonemappers (tonemapping.h / tonemapping.glsl): AgX Punchy/Base, PBR Neutral, ACES
+void tonemapMath() {
+  // Parsing mode names and AgX look overrides.
+  Tonemap::Mode m = Tonemap::Mode::Aces;
+  require(Tonemap::parseMode("aces", m) && m==Tonemap::Mode::Aces, "parse aces");
+  require(Tonemap::parseMode("agx", m) && m==Tonemap::Mode::Agx, "parse agx");
+  require(Tonemap::parseMode("agx-base", m) && m==Tonemap::Mode::AgxBase, "parse agx-base");
+  require(Tonemap::parseMode("neutral", m) && m==Tonemap::Mode::PbrNeutral, "parse neutral");
+  require(!Tonemap::parseMode("unknown", m), "reject unknown tonemap mode");
+  Tonemap::Look lk = Tonemap::AgxDefaultLook;
+  require(Tonemap::parseLook("1.6,1.25,1.3", lk) &&
+          std::abs(lk.exposure - 1.6f)<1e-5f && std::abs(lk.power - 1.25f)<1e-5f && std::abs(lk.saturation - 1.3f)<1e-5f,
+          "parse OPENGOTHIC_AGX_LOOK");
+
+  // Neutral grey ramp: strictly monotonic, finite, [0, 1], and zero chromatic tint across all 4 modes.
+  for(auto mode : {Tonemap::Mode::Aces, Tonemap::Mode::Agx, Tonemap::Mode::AgxBase, Tonemap::Mode::PbrNeutral}) {
+    Tonemap::VideoSettings s;
+    const auto look = Tonemap::defaultLook(mode);
+    s.tonemapMode   = uint32_t(mode);
+    s.agxExposure   = look.exposure;
+    s.agxPower      = look.power;
+    s.agxSaturation = look.saturation;
+    float prev = -1.f;
+    for(float x : {0.f, 0.01f, 0.05f, 0.10f, 0.18f, 0.5f, 1.f, 2.f, 8.f, 64.f, 1000.f}) {
+      const Vec3 o = Tonemap::gameTonemap({x, x, x}, s);
+      require(std::isfinite(o.x) && std::isfinite(o.y) && std::isfinite(o.z), "tonemap non-finite output");
+      require(o.x>=0.f && o.x<=1.f && o.y>=0.f && o.y<=1.f && o.z>=0.f && o.z<=1.f, "tonemap out of [0,1]");
+      require(std::abs(o.x - o.y)<1e-4f && std::abs(o.y - o.z)<1e-4f,
+              "tonemap tinted neutral grey in mode " + std::string(Tonemap::modeName(mode)));
+      require(o.x>=prev - 1e-6f, "tonemap not monotonic in mode " + std::string(Tonemap::modeName(mode)));
+      prev = o.x;
+      }
+    }
+
+  // Hot orange flame core (8.0, 1.8, 0.15): ACES clips to flat yellow (low blue),
+  // whereas AgX Punchy smoothly lifts blue toward incandescent white-gold.
+  Tonemap::VideoSettings sAces, sAgx;
+  sAces.tonemapMode = uint32_t(Tonemap::Mode::Aces);
+  sAgx.tonemapMode  = uint32_t(Tonemap::Mode::Agx);
+  const Vec3 fireAces = Tonemap::gameTonemap({8.f, 1.8f, 0.15f}, sAces);
+  const Vec3 fireAgx  = Tonemap::gameTonemap({8.f, 1.8f, 0.15f}, sAgx);
+  require(fireAgx.z > fireAces.z + 0.15f, "AgX flame core must desaturate toward white more than ACES");
+  require(fireAgx.x >= fireAgx.y && fireAgx.y > fireAgx.z, "AgX flame core preserves warm ordering R >= G > B");
+
+  // Midtone red banner (0.5, 0.05, 0.04): AgX Punchy preserves vivid red saturation (no pink washout).
+  const Vec3 redAgx = Tonemap::gameTonemap({0.5f, 0.05f, 0.04f}, sAgx);
+  require(redAgx.x > 0.75f && redAgx.y < 0.35f, "AgX Punchy washed out midtone red");
+  }
+
 int main() {
   try {
     jitterSequence();
@@ -556,6 +606,7 @@ int main() {
     reactiveWeights();
     antiFlickerCap();
     specularAaMath();
+    tonemapMath();
     std::cout << "{\"test\":\"taa\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }
