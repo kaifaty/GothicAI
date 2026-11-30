@@ -9,6 +9,8 @@ Commands:
   inspect-save <save_path> [--json]     Inspect modkit sections inside a v58 .sav archive.
   sdk-export <out_dir>                  Export SDK v1 Luau types & Markdown reference.
   pack <mod_dir> <out_zip>              Package a validated mod directory into a deterministic .gmod/.zip archive.
+  verify <archive> [--sha256 <hex>]     Validate a .gmod/.zip archive offline and verify optional SHA-256.
+  pack-catalog <mods_dir> <out_dir>     Package all mods in a directory and write a catalog.json release index.
 """
 
 from __future__ import annotations
@@ -22,10 +24,12 @@ import shutil
 import subprocess
 import sys
 import zipfile
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 MOD_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 CANONICAL_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}:[a-z0-9_./-]{1,128}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+MAX_ARCHIVE_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
 FORBIDDEN_PACK_EXTS = frozenset({
     ".vdf", ".zen", ".dat", ".bik", ".sav", ".blend",
     ".mrm", ".mdm", ".man", ".mdh", ".mms", ".tex", ".sgt", ".dls",
@@ -291,29 +295,192 @@ def cmd_inspect_save(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_pack(args: argparse.Namespace) -> int:
-    mod_dir = Path(args.mod_dir).resolve()
+def _pack_mod_dir(mod_dir: Path, out_zip: Path) -> tuple[dict[str, object], str, int]:
     errors = validate_mod_dir_python(mod_dir)
     for path in sorted(mod_dir.rglob("*")):
-        if path.is_file() and path.suffix.lower() in FORBIDDEN_PACK_EXTS:
+        if path.is_symlink():
+            errors.append(f"{path}: symlinks are forbidden in .gmod packages")
+        elif path.is_file() and path.suffix.lower() in FORBIDDEN_PACK_EXTS:
             errors.append(f"{path}: forbidden original/source asset format '{path.suffix.lower()}'")
     if errors:
-        for err in errors:
-            print(f"ERROR: {err}", file=sys.stderr)
-        return 1
+        raise ValueError("\n".join(errors))
 
-    out_zip = Path(args.out_zip).resolve()
+    manifest = json.loads((mod_dir / "mod.json").read_text(encoding="utf-8"))
+    mod_id = str(manifest["id"])
+    out_zip = out_zip.resolve()
     out_zip.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for path in sorted(mod_dir.rglob("*")):
             if path.is_file():
-                rel = path.relative_to(mod_dir.parent).as_posix()
+                rel = f"{mod_id}/{path.relative_to(mod_dir).as_posix()}"
                 zi = zipfile.ZipInfo(rel, date_time=DETERMINISTIC_ZIP_TIME)
                 zi.compress_type = zipfile.ZIP_DEFLATED
                 zi.external_attr = 0o644 << 16
                 zf.writestr(zi, path.read_bytes())
-    digest = hashlib.sha256(out_zip.read_bytes()).hexdigest()
-    print(f"Packed {mod_dir.name} -> {out_zip} (sha256={digest})")
+    raw = out_zip.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    return manifest, digest, len(raw)
+
+
+def verify_gmod_archive(archive_path: Path, expected_sha256: str | None = None) -> dict[str, object]:
+    if not archive_path.is_file():
+        raise ValueError(f"archive not found: {archive_path}")
+    raw = archive_path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    if expected_sha256:
+        exp = expected_sha256.strip().lower()
+        if exp.startswith("sha256:"):
+            exp = exp[len("sha256:") :].strip()
+        if not SHA256_RE.fullmatch(exp):
+            raise ValueError("invalid --sha256 (expected 64 hex chars)")
+        if digest != exp:
+            raise ValueError(f"SHA-256 mismatch: expected {exp}, got {digest}")
+
+    with zipfile.ZipFile(archive_path, "r") as zf:
+        files: list[tuple[zipfile.ZipInfo, PurePosixPath]] = []
+        total_size = 0
+        for info in zf.infolist():
+            name = info.filename
+            if not name or "\0" in name or "\\" in name:
+                raise ValueError(f"unsafe archive path: {name!r}")
+            if (info.external_attr >> 16) & 0o170000 == 0o120000:
+                raise ValueError(f"symlinks are forbidden in archive: {name!r}")
+            rel = PurePosixPath(name)
+            if rel.is_absolute() or any(part in ("..", "") or ":" in part for part in rel.parts):
+                raise ValueError(f"unsafe archive path: {name!r}")
+            if info.is_dir():
+                continue
+            total_size += info.file_size
+            if total_size > MAX_ARCHIVE_UNCOMPRESSED_BYTES:
+                raise ValueError("archive exceeds 512 MiB uncompressed limit")
+            if rel.suffix.lower() in FORBIDDEN_PACK_EXTS:
+                raise ValueError(f"forbidden format '{rel.suffix.lower()}' in archive: {rel.as_posix()}")
+            files.append((info, rel))
+
+        if not files:
+            raise ValueError("archive is empty")
+
+        root_manifest = next((rel for _, rel in files if rel.parts == ("mod.json",)), None)
+        nested_manifests = [rel for _, rel in files if len(rel.parts) == 2 and rel.parts[1] == "mod.json"]
+        if root_manifest is not None:
+            manifest_rel = root_manifest
+        elif len(nested_manifests) == 1:
+            prefix = nested_manifests[0].parts[0]
+            if any(rel.parts[0] != prefix for _, rel in files):
+                raise ValueError("all archive entries must live under a single mod folder")
+            manifest_rel = nested_manifests[0]
+        elif len(nested_manifests) > 1:
+            raise ValueError("archive contains multiple mod.json manifests")
+        else:
+            raise ValueError("mod.json not found in archive")
+
+        manifest = json.loads(zf.read(manifest_rel.as_posix()).decode("utf-8"))
+        if not isinstance(manifest, dict):
+            raise ValueError("mod.json root must be a JSON object")
+        mod_id = manifest.get("id")
+        if not isinstance(mod_id, str) or not MOD_ID_RE.fullmatch(mod_id):
+            raise ValueError(f"invalid mod id in mod.json: {mod_id!r}")
+        version = manifest.get("version")
+        if not isinstance(version, str) or not version.strip():
+            raise ValueError("missing string 'version' in mod.json")
+
+        for info, rel in files:
+            if rel.suffix.lower() == ".json":
+                json.loads(zf.read(info).decode("utf-8"))
+
+    return {
+        "archive": str(archive_path),
+        "id": mod_id,
+        "version": version.strip(),
+        "sdk_api": manifest.get("sdk_api", "1.0.0"),
+        "title": manifest.get("title") or manifest.get("name") or mod_id,
+        "sha256": digest,
+        "size_bytes": len(raw),
+        "file_count": len(files),
+    }
+
+
+def cmd_pack(args: argparse.Namespace) -> int:
+    mod_dir = Path(args.mod_dir).resolve()
+    try:
+        manifest, digest, _size = _pack_mod_dir(mod_dir, Path(args.out_zip))
+    except ValueError as exc:
+        for line in str(exc).splitlines():
+            print(f"ERROR: {line}", file=sys.stderr)
+        return 1
+    out_zip = Path(args.out_zip).resolve()
+    print(f"Packed {manifest['id']}@{manifest['version']} -> {out_zip} (sha256={digest})")
+    return 0
+
+
+def cmd_verify(args: argparse.Namespace) -> int:
+    archive_path = Path(args.archive).resolve()
+    try:
+        info = verify_gmod_archive(archive_path, expected_sha256=args.sha256)
+    except Exception as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps(info, indent=2, ensure_ascii=False))
+    else:
+        print(
+            f"Verified {info['id']}@{info['version']} ({info['file_count']} files, "
+            f"{info['size_bytes']} bytes, sha256={info['sha256']})"
+        )
+    return 0
+
+
+def cmd_pack_catalog(args: argparse.Namespace) -> int:
+    mods_dir = Path(args.mods_dir).resolve()
+    if not mods_dir.is_dir():
+        print(f"Error: directory not found: {mods_dir}", file=sys.stderr)
+        return 1
+    mod_dirs = sorted(p for p in mods_dir.iterdir() if p.is_dir() and (p / "mod.json").is_file())
+    if not mod_dirs:
+        print(f"Error: no mod.json found in {mods_dir}", file=sys.stderr)
+        return 1
+
+    out_dir = Path(args.out_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    base_url = (args.base_url or "").rstrip("/")
+    entries: list[dict[str, object]] = []
+    for mod_dir in mod_dirs:
+        try:
+            raw_manifest = json.loads((mod_dir / "mod.json").read_text(encoding="utf-8"))
+            mod_id = str(raw_manifest.get("id", mod_dir.name))
+            version = str(raw_manifest.get("version", "0.0.0")).strip()
+            filename = f"{mod_id}-{version}.gmod"
+            manifest, digest, size_bytes = _pack_mod_dir(mod_dir, out_dir / filename)
+        except Exception as exc:
+            print(f"ERROR: {mod_dir.name}: {exc}", file=sys.stderr)
+            return 1
+        deps_raw = manifest.get("dependencies", [])
+        deps = list(deps_raw.keys()) if isinstance(deps_raw, dict) else list(deps_raw or [])
+        entry: dict[str, object] = {
+            "id": str(manifest["id"]),
+            "version": str(manifest["version"]).strip(),
+            "sdk_api": str(manifest.get("sdk_api", "1.0.0")),
+            "title": str(manifest.get("title") or manifest.get("name") or manifest["id"]),
+            "description": str(manifest.get("description") or ""),
+            "dependencies": deps,
+            "load_after": list(manifest.get("load_after") or []),
+            "conflicts": list(manifest.get("conflicts") or []),
+            "file": filename,
+            "sha256": digest,
+            "size_bytes": size_bytes,
+        }
+        if base_url:
+            entry["url"] = f"{base_url}/{filename}"
+        entries.append(entry)
+
+    entries.sort(key=lambda item: str(item["id"]))
+    catalog = {
+        "schema_version": 1,
+        "mods": entries,
+    }
+    catalog_path = out_dir / "catalog.json"
+    catalog_path.write_text(json.dumps(catalog, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"Packed {len(entries)} mod(s) + catalog -> {catalog_path}")
     return 0
 
 
@@ -354,6 +521,18 @@ def main(argv: list[str] | None = None) -> int:
     p_pack.add_argument("mod_dir", help="Single mod directory containing mod.json")
     p_pack.add_argument("out_zip", help="Output .gmod/.zip path")
     p_pack.set_defaults(func=cmd_pack)
+
+    p_ver = sub.add_parser("verify", help="Validate a .gmod/.zip archive offline and verify optional SHA-256")
+    p_ver.add_argument("archive", help="Path to .gmod or .zip file")
+    p_ver.add_argument("--sha256", default=None, help="Optional expected SHA-256 hex digest")
+    p_ver.add_argument("--json", action="store_true", help="Emit JSON summary")
+    p_ver.set_defaults(func=cmd_verify)
+
+    p_cat = sub.add_parser("pack-catalog", help="Package all mods in a directory and write catalog.json")
+    p_cat.add_argument("mods_dir", help="Directory containing mod folders")
+    p_cat.add_argument("out_dir", help="Output directory for .gmod packages and catalog.json")
+    p_cat.add_argument("--base-url", default="", help="Optional HTTPS base URL prefix for catalog entries")
+    p_cat.set_defaults(func=cmd_pack_catalog)
 
     args = parser.parse_args(argv)
     return int(args.func(args))

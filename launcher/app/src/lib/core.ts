@@ -52,6 +52,14 @@ export type ModsInventory = {
   errors: string[];
 };
 
+export type ModExportResult = {
+  id: string;
+  version: string;
+  path: string;
+  sha256: string;
+  size_bytes: number;
+};
+
 export type Health = { ok: boolean; service?: string; game?: boolean; providers?: { name: string; ok?: boolean }[] };
 export type ServiceState = { state: string; detail: string; health?: Health };
 

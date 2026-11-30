@@ -71,6 +71,8 @@ fi
 if [ -z "$identity" ]; then
   echo "GOTHIC_SIGNING_IDENTITY is not set: signing ad hoc, macOS will ask for the microphone after each build" >&2
   identity="-"
+  # Ad-hoc signatures cannot be notarized; clear inherited notarization vars so Tauri skips xcrun notarytool.
+  unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID APPLE_API_KEY APPLE_API_ISSUER APPLE_API_KEY_PATH
 fi
 
 if [ "$INSTALL" = 1 ] && pgrep -f "$TARGET/Contents/MacOS/" >/dev/null; then

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { open, save } from "@tauri-apps/plugin-dialog";
   import Setting from "./Setting.svelte";
   import { openFolder } from "../lib/core";
   import { launcher } from "../lib/launcher.svelte";
@@ -7,6 +7,9 @@
   let notice = $state<string | null>(null);
   let actionError = $state<string | null>(null);
   let confirmingRemove = $state<string | null>(null);
+  let showUrlForm = $state(false);
+  let modUrl = $state("");
+  let modSha256 = $state("");
 
   const inventory = $derived(launcher.mods);
   const modsDir = $derived(inventory?.dir ?? launcher.state?.paths.mods ?? "");
@@ -41,6 +44,40 @@
       } else if (installed.length > 1) {
         notice = `Установлено модов: ${installed.length} (${installed.map((m) => m.id).join(", ")})`;
       }
+    } catch (err) {
+      actionError = String(err);
+    }
+  }
+
+  async function installFromUrl(e: SubmitEvent) {
+    e.preventDefault();
+    actionError = null;
+    notice = null;
+    const url = modUrl.trim();
+    if (!url) return;
+    try {
+      const { installed, sha256 } = await launcher.installModUrl(url, modSha256);
+      notice = `Установлен по URL: ${installed.title} (${installed.id} v${installed.version}, sha256: ${sha256.slice(0, 12)}…)`;
+      modUrl = "";
+      modSha256 = "";
+      showUrlForm = false;
+    } catch (err) {
+      actionError = String(err);
+    }
+  }
+
+  async function exportModArchive(id: string, version: string) {
+    actionError = null;
+    notice = null;
+    try {
+      const out = await save({
+        title: `Экспортировать ${id} в .gmod`,
+        defaultPath: `${id}-${version}.gmod`,
+        filters: [{ name: "Gothic Mod", extensions: ["gmod"] }],
+      });
+      if (!out) return;
+      const res = await launcher.exportMod(id, out);
+      notice = `Экспортирован ${res.id} v${res.version} → ${res.path.split("/").pop()} (sha256: ${res.sha256.slice(0, 16)}…)`;
     } catch (err) {
       actionError = String(err);
     }
@@ -83,11 +120,63 @@
 
 <div class="toolbar">
   <button class="btn btn-primary" onclick={installArchive} disabled={launcher.modsBusy}>Установить .gmod…</button>
+  <button
+    class="btn btn-ghost"
+    onclick={() => {
+      showUrlForm = !showUrlForm;
+      actionError = null;
+    }}
+    disabled={launcher.modsBusy}
+  >
+    По URL…
+  </button>
   <button class="btn btn-ghost" onclick={() => void launcher.refreshMods()} disabled={launcher.modsBusy}>Обновить</button>
   {#if modsDir}
     <button class="link folder" onclick={() => void openModsFolder()} disabled={launcher.modsBusy}>Открыть папку модов</button>
   {/if}
 </div>
+
+{#if showUrlForm}
+  <form class="url-form panel" onsubmit={installFromUrl}>
+    <label class="field">
+      <span class="faint">HTTPS-ссылка на архив <span class="mono">.gmod</span> или <span class="mono">.zip</span></span>
+      <input
+        class="input mono"
+        type="url"
+        required
+        placeholder="https://github.com/.../releases/download/v1.0.0/my_mod-1.0.0.gmod"
+        bind:value={modUrl}
+        disabled={launcher.modsBusy}
+      />
+    </label>
+    <label class="field">
+      <span class="faint">Ожидаемый SHA-256 (необязательно)</span>
+      <input
+        class="input mono"
+        type="text"
+        placeholder="64 hex-символа для проверки целостности"
+        bind:value={modSha256}
+        disabled={launcher.modsBusy}
+      />
+    </label>
+    <div class="url-actions">
+      <button class="btn btn-primary small" type="submit" disabled={launcher.modsBusy || !modUrl.trim()}>
+        {launcher.modsBusy ? "Скачиваю…" : "Скачать и установить"}
+      </button>
+      <button
+        class="btn btn-ghost small"
+        type="button"
+        onclick={() => {
+          showUrlForm = false;
+          actionError = null;
+        }}
+        disabled={launcher.modsBusy}
+      >
+        Отмена
+      </button>
+    </div>
+  </form>
+{/if}
 
 {#if notice}
   <div class="banner ok" role="status">{notice}</div>
@@ -119,7 +208,7 @@
 {:else}
   <div class="summary faint">
     {#if masterEnabled}
-      Активно: {inventory.load_order.length} из {inventory.mods.length} (показаны в порядке загрузки, поздние перекрывают ранние)
+      Активно: {inventory.load_order.length} из {inventory.mods.length} (порядок загрузки; в игре <span class="mono">F11</span> / <span class="mono">Alt+M</span> открывает Mod Hub)
     {:else}
       Моды выключены: игра и сервер запустятся в чистом режиме (<span class="mono">--no-mods</span>)
     {/if}
@@ -177,6 +266,7 @@
             <button class="btn btn-stop small" onclick={() => void remove(m.id)} disabled={launcher.modsBusy}>Да, удалить</button>
             <button class="btn btn-ghost small" onclick={() => (confirmingRemove = null)} disabled={launcher.modsBusy}>Отмена</button>
           {:else}
+            <button class="link" onclick={() => void exportModArchive(m.id, m.version)} disabled={launcher.modsBusy}>Экспорт .gmod</button>
             <button class="link danger" onclick={() => (confirmingRemove = m.id)} disabled={launcher.modsBusy}>Удалить</button>
           {/if}
         </div>
@@ -199,6 +289,33 @@
   }
   .folder {
     margin-left: auto;
+  }
+  .url-form {
+    margin-bottom: 12px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 14px;
+  }
+  .input {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 4px;
+    border: 1px solid var(--line);
+    background: var(--bg);
+    color: var(--text);
+    font-size: 13px;
+  }
+  .url-actions {
+    display: flex;
+    gap: 10px;
+    align-items: center;
   }
   .banner {
     margin-bottom: 12px;

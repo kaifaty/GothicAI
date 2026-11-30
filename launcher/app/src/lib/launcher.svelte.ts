@@ -9,6 +9,7 @@ import {
   toMenuBar,
   type CoreMessage,
   type JournalEntry,
+  type ModExportResult,
   type ModInfo,
   type ModsInventory,
   type Providers,
@@ -164,13 +165,41 @@ class Launcher {
     }
   }
 
-  async installMod(path: string): Promise<ModInfo> {
+  async installMod(path: string, sha256?: string): Promise<ModInfo> {
     this.modsBusy = true;
     try {
-      const res = await call<{ installed: ModInfo; inventory: ModsInventory }>("mods.install", { path });
+      const params: Record<string, unknown> = { path };
+      if (sha256 && sha256.trim()) params.sha256 = sha256.trim();
+      const res = await call<{ installed: ModInfo; inventory: ModsInventory }>("mods.install", params);
       this.mods = res.inventory;
       await this.refresh();
       return res.installed;
+    } finally {
+      this.modsBusy = false;
+    }
+  }
+
+  async installModUrl(url: string, sha256?: string): Promise<{ installed: ModInfo; sha256: string }> {
+    this.modsBusy = true;
+    try {
+      const params: Record<string, unknown> = { url: url.trim() };
+      if (sha256 && sha256.trim()) params.sha256 = sha256.trim();
+      const res = await call<{ installed: ModInfo; sha256: string; inventory: ModsInventory }>(
+        "mods.install_url",
+        params,
+      );
+      this.mods = res.inventory;
+      await this.refresh();
+      return { installed: res.installed, sha256: res.sha256 };
+    } finally {
+      this.modsBusy = false;
+    }
+  }
+
+  async exportMod(id: string, path: string): Promise<ModExportResult> {
+    this.modsBusy = true;
+    try {
+      return await call<ModExportResult>("mods.export", { id, path });
     } finally {
       this.modsBusy = false;
     }
