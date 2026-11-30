@@ -217,7 +217,7 @@ class ModsSettings(_Section):
     enabled: bool = Field(
         True,
         title="Включить моды",
-        description="Загружать моды Luau и их ассеты; выключено: чистая игра и --no-mods для сервера",
+        description="Загружать моды Luau и их ассеты; выключено: чистая игра (--no-mods)",
     )
     dir: Path | None = Field(
         None,

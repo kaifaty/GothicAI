@@ -22,11 +22,35 @@
     try {
       const picked = await open({
         title: "Установить мод (.gmod / .zip)",
+        multiple: true,
         filters: [{ name: "Gothic Mod", extensions: ["gmod", "zip"] }],
       });
-      if (typeof picked !== "string") return;
-      const installed = await launcher.installMod(picked);
-      notice = `Установлен мод ${installed.title} (${installed.id} v${installed.version})`;
+      const paths = typeof picked === "string" ? [picked] : Array.isArray(picked) ? picked : [];
+      if (paths.length === 0) return;
+      const installed = [];
+      try {
+        for (const path of paths) {
+          installed.push(await launcher.installMod(path));
+        }
+      } catch (err) {
+        actionError = String(err);
+      }
+      if (installed.length === 1) {
+        const mod = installed[0];
+        notice = `Установлен мод ${mod.title} (${mod.id} v${mod.version})`;
+      } else if (installed.length > 1) {
+        notice = `Установлено модов: ${installed.length} (${installed.map((m) => m.id).join(", ")})`;
+      }
+    } catch (err) {
+      actionError = String(err);
+    }
+  }
+
+  async function openModsFolder() {
+    actionError = null;
+    try {
+      const dir = await launcher.ensureModsDir();
+      await openFolder(dir);
     } catch (err) {
       actionError = String(err);
     }
@@ -56,13 +80,12 @@
 </script>
 
 <Setting key="mods.enabled" kind="toggle" />
-<Setting key="mods.dir" kind="folder" placeholder="~/.local/share/gothic-ai/mods" />
 
 <div class="toolbar">
   <button class="btn btn-primary" onclick={installArchive} disabled={launcher.modsBusy}>Установить .gmod…</button>
   <button class="btn btn-ghost" onclick={() => void launcher.refreshMods()} disabled={launcher.modsBusy}>Обновить</button>
   {#if modsDir}
-    <button class="link folder" onclick={() => openFolder(modsDir)}>Открыть папку модов</button>
+    <button class="link folder" onclick={() => void openModsFolder()} disabled={launcher.modsBusy}>Открыть папку модов</button>
   {/if}
 </div>
 
@@ -74,7 +97,7 @@
 {/if}
 {#if inventory && inventory.errors.length > 0}
   <div class="banner bad" role="alert">
-    <strong>Проблемы порядка загрузки:</strong>
+    <strong>Проблемы с модами:</strong>
     <ul>
       {#each inventory.errors as err (err)}
         <li>{err}</li>
@@ -162,6 +185,10 @@
   </ul>
 {/if}
 
+<div class="mods-dir">
+  <Setting key="mods.dir" kind="folder" clearable placeholder="~/.local/share/gothic-ai/mods" />
+</div>
+
 <style>
   .toolbar {
     display: flex;
@@ -178,6 +205,11 @@
     padding: 10px 14px;
     border-radius: 6px;
     font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+  .mods-dir {
+    margin-top: 16px;
+    border-top: 1px solid var(--line);
   }
   .banner.ok {
     border: 1px solid var(--ok-line);

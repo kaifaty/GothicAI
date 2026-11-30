@@ -186,6 +186,11 @@ class Launcher {
     }
   }
 
+  async ensureModsDir(): Promise<string> {
+    const res = await call<{ dir: string }>("mods.ensure_dir");
+    return res.dir;
+  }
+
   async checkProviders(): Promise<void> {
     this.checking = true;
     try {

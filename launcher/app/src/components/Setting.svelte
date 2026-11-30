@@ -13,6 +13,7 @@
     title,
     description,
     mono = false,
+    clearable = false,
   }: {
     key: string;
     kind?: Kind;
@@ -21,6 +22,7 @@
     title?: string;
     description?: string;
     mono?: boolean;
+    clearable?: boolean;
   } = $props();
 
   const info = $derived(launcher.info(key));
@@ -81,6 +83,9 @@
     <div class="row">
       <span {id} class="path mono selectable" class:unset={value == null}>{value ?? (placeholder || "не выбрана")}</span>
       <button class="btn btn-ghost" onclick={pickFolder} disabled={saving}>Выбрать…</button>
+      {#if clearable && value != null}
+        <button class="btn btn-ghost" onclick={() => save(null)} disabled={saving}>Сбросить</button>
+      {/if}
     </div>
   {:else if kind === "secret"}
     {#if value}
@@ -122,6 +127,14 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
+    gap: 6px 16px;
+  }
+  .setting.inline .text {
+    flex: 1 1 200px;
+    min-width: 0;
+  }
+  .setting.inline .failed {
+    flex: 1 0 100%;
   }
   .text {
     display: flex;
@@ -145,6 +158,7 @@
   }
   .path {
     flex: 1 1 260px;
+    min-width: 0;
     min-height: 40px;
     display: flex;
     align-items: center;
@@ -168,5 +182,6 @@
   .failed {
     color: var(--bad-text);
     font-size: 14px;
+    overflow-wrap: anywhere;
   }
 </style>

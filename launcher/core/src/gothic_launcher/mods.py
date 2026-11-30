@@ -101,6 +101,19 @@ class _ParsedManifest:
     has_content: bool
 
 
+def ensure_mods_dir(mods_dir: Path) -> Path:
+    if mods_dir.exists() and not mods_dir.is_dir():
+        raise ModError(
+            f"Папка модов указывает на файл вместо каталога: {mods_dir}. "
+            "Сбросьте «Папку модов» по умолчанию или выберите каталог."
+        )
+    try:
+        mods_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as err:
+        raise ModError(f"Не удалось создать папку модов '{mods_dir}': {err}") from None
+    return mods_dir
+
+
 def effective_mods_dir(configured: Path | None) -> Path:
     return configured.expanduser() if configured is not None else MODS_DIR
 
@@ -173,7 +186,12 @@ def inspect_mods(
     discovered: dict[str, _ParsedManifest] = {}
     global_errors: list[str] = []
 
-    if mods_dir.is_dir():
+    if mods_dir.exists() and not mods_dir.is_dir():
+        global_errors.append(
+            f"Папка модов указывает на файл вместо каталога: {mods_dir}. "
+            "Сбросьте «Папку модов» по умолчанию или выберите каталог."
+        )
+    elif mods_dir.is_dir():
         try:
             subdirs = sorted(p for p in mods_dir.iterdir() if p.is_dir())
         except OSError as err:
@@ -370,7 +388,7 @@ def install_archive(archive_path: Path, mods_dir: Path) -> ModInfo:
                     raise ModError(f"Некорректный JSON '{dest_rel.as_posix()}': {err}") from None
             extracted.append((dest_rel, payload))
 
-    mods_dir.mkdir(parents=True, exist_ok=True)
+    ensure_mods_dir(mods_dir)
     target = mods_dir / parsed.id
     staging = mods_dir / f".install-{parsed.id}-{os.getpid()}"
     backup = mods_dir / f".backup-{parsed.id}-{os.getpid()}"
