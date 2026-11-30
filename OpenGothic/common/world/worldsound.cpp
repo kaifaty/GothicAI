@@ -13,7 +13,6 @@
 #include "sound/soundfx.h"
 #include "utils/string_frm.h"
 #include "world.h"
-#include "gamemusic.h"
 #include "resources.h"
 #include "world/benchhooks.h"
 #include "frameprofile.h"
@@ -346,15 +345,15 @@ void WorldSound::tickSoundZone(Npc& player) {
   bool  isDay = (gtime(4,0)<=time && time<=gtime(21,0));
   bool  isFgt = owner.isTargeted(player) || player.isDead();
 
-  GameMusic::Tags mode = GameMusic::Std;
+  MusicTags mode = MUSIC_STD;
   if(isFgt) {
     if(player.weaponState()==WeaponState::NoWeapon) {
-      mode  = GameMusic::Thr;
+      mode  = MUSIC_THR;
       } else {
-      mode = GameMusic::Fgt;
+      mode = MUSIC_FGT;
       }
     }
-  GameMusic::Tags tags = GameMusic::mkTags(isDay ? GameMusic::Day : GameMusic::Ngt,mode);
+  MusicTags tags = mkMusicTags(isDay ? MUSIC_DAY : MUSIC_NGT,mode);
 
   if(currentZone==zone && currentTags==tags)
     return;
@@ -362,9 +361,9 @@ void WorldSound::tickSoundZone(Npc& player) {
   currentZone = zone;
   currentTags = tags;
 
-  Zone*           zTry[]    = {zone, def.get()};
-  GameMusic::Tags dayTry[]  = {isDay ? GameMusic::Day : GameMusic::Ngt, GameMusic::Day};
-  GameMusic::Tags modeTry[] = {mode, mode==GameMusic::Thr ? GameMusic::Fgt : GameMusic::Std, GameMusic::Std};
+  Zone*     zTry[]    = {zone, def.get()};
+  MusicTags dayTry[]  = {isDay ? MUSIC_DAY : MUSIC_NGT, MUSIC_DAY};
+  MusicTags modeTry[] = {mode, mode==MUSIC_THR ? MUSIC_FGT : MUSIC_STD, MUSIC_STD};
 
   // multi-fallback strategy
   for(auto zone:zTry)
@@ -377,7 +376,7 @@ void WorldSound::tickSoundZone(Npc& player) {
         if(sep!=std::string::npos)
           tag = tag+sep+1;
 
-        tags = GameMusic::mkTags(day,mode);
+        tags = mkMusicTags(day,mode);
         if(setMusic(tag,tags))
           return;
         }
@@ -426,12 +425,12 @@ void WorldSound::initSlot(WorldSound::Effect& slot) {
   slot.setOcclusion(std::max(0.f,1.f-occ));
   }
 
-bool WorldSound::setMusic(std::string_view zone, GameMusic::Tags tags) {
-  bool             isDay = (tags&GameMusic::Ngt)==0;
+bool WorldSound::setMusic(std::string_view zone, MusicTags tags) {
+  bool             isDay = (tags&MUSIC_NGT)==0;
   std::string_view smode = "STD";
-  if(tags&GameMusic::Thr)
+  if(tags&MUSIC_THR)
     smode = "THR";
-  if(tags&GameMusic::Fgt)
+  if(tags&MUSIC_FGT)
     smode = "FGT";
 
   string_frm name(zone,'_',(isDay ? "DAY" : "NGT"),'_',smode);

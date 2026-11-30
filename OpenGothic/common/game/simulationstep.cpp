@@ -2,13 +2,12 @@
 #include "playercontrol.h"
 #include "bodyobservations.h"
 #include "bodycontroller.h"
-#include "bodytrajectory.h"
-#include "bodyreplay.h"
 #include "frameprofile.h"
 #include "gameservices.h"
 #include "game/gamehost.h"
 #include "camera.h"
 #include "world/benchhooks.h"
+#include "world/simhooks.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 
@@ -32,11 +31,11 @@ bool SimulationStep::finishStep(uint64_t dt, PlayerControl& player,
   else
     observerCamera(dt);
   BodyController::postStep();
-  BodyTrajectory::postStep();
+  SimHooks::trajectoryPostStep();
   { FrameProfile::Scope timing(FrameProfile::Zone::Observations); BodyObservations::sampleAll(); }
   const bool capture = Bench::tick(dt,player);
   if(dt>0)
-    BodyReplay::postStep();
+    SimHooks::replayPostStep();
   // Animation LOD: the game and bench cameras have moved for this frame; NPCs they
   // now see get their pose before anything is drawn or captured.
   if(auto* world = GameServices::inst().world()) {

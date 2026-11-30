@@ -187,6 +187,9 @@ class Gothic final : public GameServices, public GameHost {
     Tempest::Signal<void(const ChapterScreen::Show&)>                   onIntroChapter;
     Tempest::Signal<void(const DocumentMenu::Show&)>                    onShowDocument;
     Tempest::Signal<void(Npc&,Interactive&)>                            onOpenCrafting;
+    std::function<void(Npc&,Interactive&)>                              openInventoryFn;
+    std::function<bool(Npc&,Npc&)>                                      ransackInventoryFn;
+    std::function<void()>                                               closeInventoryFn;
     Tempest::Signal<void(const modkit::PanelSpec&)>                     onShowModPanel;
     Tempest::Signal<void()>                                             onCloseModPanel;
     Tempest::Signal<void(const modkit::HudWidgetSpec&)>                 onSetModHud;
@@ -271,6 +274,7 @@ class Gothic final : public GameServices, public GameHost {
     bool setMusic(std::string_view name, uint8_t tags) override;
     const std::vector<ItmFlags>& inventoryCategoryOrder() const override;
     Camera* sessionCamera(GameSession& session) override;
+    GameRules* sessionRules(GameSession& session) override;
     GameScript* sessionScript(GameSession& session) override;
     uint64_t sessionTickCount(GameSession& session) const override;
     gtime sessionTime(GameSession& session) const override;
@@ -285,6 +289,10 @@ class Gothic final : public GameServices, public GameHost {
     modkit::ModHost* sessionModHost(GameSession& session) override;
     const modkit::ModHost* sessionModHost(const GameSession& session) const override;
     void openCraftingMenu(Npc& player, Interactive& station) override;
+    bool openInventory(Npc& player, Interactive& container) override;
+    bool ransackInventory(Npc& player, Npc& other) override;
+    void closeInventory() override;
+    void notifyBenchmarkFinished() override;
     void syncModQuest(GameSession& session, const modkit::QuestRuntimeState& quest, std::string_view newEntry) override;
     bool setModNpcRoutine(GameSession& session, Npc& npc, std::string_view routineName) override;
     void emitModFact(const modkit::ModFact& fact) override;

@@ -26,9 +26,8 @@
 #include "world/objects/interactive.h"
 #include "world/triggers/abstracttrigger.h"
 #include "world/triggers/cscamera.h"
-#include "game/bodyarena.h"
+#include "world/simhooks.h"
 #include "game/bodycontroller.h"
-#include "navdemos.h"
 #include "game/globaleffects.h"
 #include "game/serialize.h"
 #include "game/physicssave.h"
@@ -1020,7 +1019,7 @@ void World::sweepBodiesAt(int64_t now) {
     return;
   // Stands and training hold their actors by pointer: an arena, navigation demos and any
   // bench but the one that asks for the sweep (body_traces) keep every body.
-  if(BodyArena::enabled() || BodyArena::frozenWorld() || NavDemos::running() ||
+  if(SimHooks::arenaEnabled() || SimHooks::arenaFrozenWorld() || SimHooks::navDemosRunning() ||
      (Bench::isActive() && !Bench::bodySweepAllowed()))
     return;
   std::vector<Npc*> gone;
@@ -1028,7 +1027,7 @@ void World::sweepBodiesAt(int64_t now) {
     auto& npc = wobj.npc(i);
     if(&npc==hero || !npc.isDead())
       continue;
-    if(BodyArena::isActor(npc) || NavDemos::fullSimulation(npc) || BodyController::owns(npc))
+    if(SimHooks::arenaIsActor(npc) || SimHooks::navDemosFullSimulation(npc) || BodyController::owns(npc))
       continue;
     auto rule = bodyRule(npc,hero);
     if(!BodyTraces::removableUnseen(rule))
@@ -1484,7 +1483,7 @@ void World::tick(uint64_t dt) {
   if(societyProjection)
     societyProjection->sample(*this);
   FrameProfile::Scope timing(FrameProfile::Zone::WorldMisc);
-  if(auto pl = player(); pl!=nullptr && !BodyArena::frozenWorld())
+  if(auto pl = player(); pl!=nullptr && !SimHooks::arenaFrozenWorld())
     wsound.tick(*pl);
   globFx->tick(dt);
   }

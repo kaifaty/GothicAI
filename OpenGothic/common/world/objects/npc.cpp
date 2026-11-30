@@ -25,9 +25,7 @@
 #include "game/herodeed.h"
 #include "game/deedwitness.h"
 #include "game/bodyobservations.h"
-#include "game/bodyarena.h"
 #include "game/bodycontroller.h"
-#include "game/bodytrajectory.h"
 #include "game/npckeys.h"
 #include "game/serialize.h"
 #include "physics/physicsnoise.h"
@@ -50,8 +48,6 @@
 #include "game/gamehost.h"
 #include "resources.h"
 #include "frameprofile.h"
-#include "navdemos.h"
-#include "npcdayjournal.h"
 
 #include <atomic>
 #include <bit>

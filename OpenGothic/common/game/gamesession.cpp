@@ -95,7 +95,11 @@ void GameSession::HeroStorage::putToWorld(World& owner, std::string_view wayPoin
   }
 
 
-GameSession::GameSession(std::string file) {
+GameSession::GameSession(std::string file)
+  : GameSession(std::move(file), nullptr) {
+  }
+
+GameSession::GameSession(std::string file, std::unique_ptr<GameRules> customRules) {
   if(!Resources::isHeadless())
     sound = std::make_unique<Tempest::SoundDevice>();
   cam.reset(new Camera());
@@ -108,18 +112,26 @@ GameSession::GameSession(std::string file) {
     LoadProbe::mark("session_begin");
   LoadProbe::Requests::begin();
   auto probeT = LoadProbe::now();
-  vm.reset(new GameScript(*this));
-  vm->initPerceptions();
+  if(customRules) {
+    activeRules = std::move(customRules);
+    vm          = nullptr;
+    } else {
+    auto script = std::make_unique<GameScript>(*this);
+    vm          = script.get();
+    activeRules = std::move(script);
+    vm->initPerceptions();
+    }
   initMods();
   if(LoadProbe::enabled())
     LoadProbe::mark("scripts_vm",LoadProbe::msSince(probeT));
 
-  setWorld(std::unique_ptr<World>(new World(*this,*vm,std::move(file),true,[&](int v){
+  setWorld(std::unique_ptr<World>(new World(*this,*activeRules,std::move(file),true,[&](int v){
     Gothic::inst().setLoadingProgress(int(v*0.55));
     })));
 
   probeT = LoadProbe::now();
-  vm->initDialogs();
+  if(vm)
+    vm->initDialogs();
   if(LoadProbe::enabled())
     LoadProbe::mark("dialogs",LoadProbe::msSince(probeT));
   Gothic::inst().setLoadingProgress(70);
@@ -219,7 +231,11 @@ GameSession::GameSession(Serialize &fin) {
   fin.read(ticks,wrldTime,wrldTimePart,wname);
 
   cam.reset(new Camera());
-  vm.reset(new GameScript(*this));
+  {
+    auto script = std::make_unique<GameScript>(*this);
+    vm          = script.get();
+    activeRules = std::move(script);
+  }
   vm->initDialogs();
   // The world resolves director NPCs by their declared IDs.
   if(!fin.setEntry(OwnSymbols::SaveEntry) || !vm->loadDirectorState(fin))
@@ -263,7 +279,7 @@ GameSession::GameSession(Serialize &fin) {
   }
 
   if(true) {
-    setWorld(std::unique_ptr<World>(new World(*this,*vm,wname,false,[&](int v){
+    setWorld(std::unique_ptr<World>(new World(*this,*activeRules,wname,false,[&](int v){
       Gothic::inst().setLoadingProgress(int(v*0.55));
       })));
     wrld->load(fin);
@@ -287,7 +303,7 @@ GameSession::GameSession(Serialize &fin) {
   vm->loadBennetProgress(fin);
 
   if(auto hero = wrld->player())
-    vm->setInstanceNPC("HERO",*hero);
+    activeRules->setInstanceNPC("HERO",*hero);
 
   fin.setEntry("game/camera");
   loadCamera(fin,*cam,wrld->player());
@@ -332,8 +348,10 @@ void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& scr
   fout.setEntry("game/session");
   fout.write(ticks,wrldTime,wrldTimePart,wrld->name());
 
-  fout.setEntry(OwnSymbols::SaveEntry);
-  vm->ownSymbols().save(fout);
+  if(vm) {
+    fout.setEntry(OwnSymbols::SaveEntry);
+    vm->ownSymbols().save(fout);
+    }
 
   fout.setEntry("game/modkit-ids");
   modIds.save(fout);
@@ -354,16 +372,18 @@ void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& scr
   wrld->saveSocietyProjection(fout);
   Gothic::inst().setLoadingProgress(60);
 
-  fout.setEntry("game/perc");
-  vm->savePerc(fout);
+  if(vm) {
+    fout.setEntry("game/perc");
+    vm->savePerc(fout);
 
-  fout.setEntry("game/quests");
-  vm->saveQuests(fout);
+    fout.setEntry("game/quests");
+    vm->saveQuests(fout);
 
-  fout.setEntry(ScriptVars::StateEntry);
-  vm->saveVar(fout);
-  fout.setEntry("game/bennet");
-  vm->saveBennetProgress(fout);
+    fout.setEntry(ScriptVars::StateEntry);
+    vm->saveVar(fout);
+    fout.setEntry("game/bennet");
+    vm->saveBennetProgress(fout);
+    }
   if(auto& fn = Gothic::inst().saveExtFn)
     fn(fout);
   Gothic::inst().setLoadingProgress(80);
@@ -508,7 +528,8 @@ void GameSession::tick(uint64_t dt) {
   wrldTimePart = add%divTime;
   wrldTime.addMilis(add/divTime);
 
-  vm->tick(dt);
+  if(activeRules)
+    activeRules->tick(dt);
   wrld->tick(dt);
   if(modRuntime.hasMods() && wrld!=nullptr) {
     modkit::RealWorldAdapter adapter(*wrld);
@@ -580,7 +601,8 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
     LoadProbe::mark("change_store_old",LoadProbe::msSince(probeT),"stored_bytes="+std::to_string(stored));
     }
 
-  vm->resetVarPointers();
+  if(vm)
+    vm->resetVarPointers();
 
   const WorldStateStorage& wss = findStorage(w);
   // Update world name for non-empty wss in case we have a mixed-case world name - otherwise wss is empty for already visited world
@@ -591,8 +613,9 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
     Gothic::inst().setLoadingProgress(v);
     };
 
-  vm->initPerceptions();
-  std::unique_ptr<World> ret = std::unique_ptr<World>(new World(*this,*vm,w,wss.isEmpty(),loadProgress));
+  if(vm)
+    vm->initPerceptions();
+  std::unique_ptr<World> ret = std::unique_ptr<World>(new World(*this,*activeRules,w,wss.isEmpty(),loadProgress));
   setWorld(std::move(ret));
 
   probeT = LoadProbe::now();
@@ -609,7 +632,7 @@ auto GameSession::implChangeWorld(std::unique_ptr<GameSession>&& game,
     hdata.putToWorld(*game->wrld,wayPoint);
     }
   if(auto hero = wrld->player())
-    vm->setInstanceNPC("HERO",*hero);
+    activeRules->setInstanceNPC("HERO",*hero);
 
   probeT = LoadProbe::now();
   initScripts(wss.isEmpty());
@@ -651,29 +674,33 @@ void GameSession::updateAnimation(uint64_t dt) {
   }
 
 std::vector<GameScript::DlgChoice> GameSession::updateDialog(const GameScript::DlgChoice &dlg, Npc& player, Npc& npc) {
+  if(!vm)
+    return {};
   return vm->updateDialog(dlg,player,npc);
   }
 
 void GameSession::dialogExec(const GameScript::DlgChoice &dlg, Npc& player, Npc& npc) {
+  if(!vm)
+    return;
   return vm->exec(dlg,player,npc);
   }
 
 std::string_view GameSession::messageFromSvm(std::string_view id, int voice) const {
-  if(!wrld)
+  if(!wrld || !activeRules)
     return "";
-  return vm->messageFromSvm(id,voice);
+  return activeRules->messageFromSvm(id,voice);
   }
 
 std::string_view GameSession::messageByName(std::string_view id) const {
-  if(!wrld)
+  if(!wrld || !vm)
     return "";
   return vm->messageByName(id);
   }
 
 uint32_t GameSession::messageTime(std::string_view id) const {
-  if(!wrld)
+  if(!wrld || !activeRules)
     return 0;
-  return vm->messageTime(id);
+  return activeRules->messageTime(id);
   }
 
 AiOuputPipe *GameSession::openDlgOuput(Npc &player, Npc &npc) {
@@ -703,6 +730,11 @@ void GameSession::initScripts(bool firstTime) {
   auto wname = wrld->name();
   auto dot   = wname.rfind('.');
   auto name  = (dot==std::string::npos ? wname : wname.substr(0,dot));
+
+  if(!vm) {
+    wrld->resetPositionToTA();
+    return;
+    }
 
   if(firstTime) {
     // Fresh start: Wld_InsertNpc leaves the floor fix to the final placement below (game/gamescript_startupfloor.h).

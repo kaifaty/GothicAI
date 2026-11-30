@@ -1045,5 +1045,5 @@ include(cmake/ZenKitGuard.cmake)
 include(cmake/EngineLayerGuard.cmake)
 include(cmake/EnginePlatform.cmake)
 # Society and Modkit Luau runtime belong to the RPG layer and the platform must not inherit them.
-target_link_libraries(OpenGothic society-core Luau.VM Luau.Compiler)
+include(cmake/EngineRpg.cmake)
 include(cmake/Island.cmake)

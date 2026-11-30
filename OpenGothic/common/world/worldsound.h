@@ -10,7 +10,7 @@
 
 #include <mutex>
 
-#include "gamemusic.h"
+#include "game/rpgvocabulary.h"
 #include "graphics/mesh/lipsync.h"
 
 class GameSession;
@@ -76,7 +76,7 @@ class WorldSound final {
     void    tickSlot(std::vector<PEffect>& eff);
     void    tickSlot(Effect& slot);
     void    initSlot(Effect& slot);
-    bool    setMusic(std::string_view zone, GameMusic::Tags tags);
+    bool    setMusic(std::string_view zone, MusicTags tags);
 
     Sound   implAddSound(const SoundFx& s, const Tempest::Vec3& pos, float rangeMax);
     Sound   implAddSound(Tempest::SoundEffect&& s, const Tempest::Vec3& pos, float rangeMax);
@@ -90,7 +90,7 @@ class WorldSound final {
 
     uint64_t                                nextSoundUpdate=0;
     Zone*                                   currentZone = nullptr;
-    GameMusic::Tags                         currentTags = GameMusic::Tags::Std;
+    MusicTags                               currentTags = MUSIC_STD;
 
     Tempest::Vec3                           plPos;
 

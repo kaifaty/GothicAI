@@ -34,7 +34,7 @@
 #include "settings.h"
 #include "loadprobe.h"
 #include "outputunits.h"
-#include "navdemos.h"
+#include "world/simhooks.h"
 
 using namespace Tempest;
 
@@ -1380,7 +1380,7 @@ void GameScript::useInteractive(const std::shared_ptr<NpcRecord>& actor, std::st
 Attitude GameScript::guildAttitude(const Npc &p0, const Npc &p1) const {
   // The approach stand's single target must wander without becoming a combat
   // encounter. Preserve its real guild, including all locomotion parameters.
-  if(NavDemos::nonhostileTarget(p0) || NavDemos::nonhostileTarget(p1))
+  if(SimHooks::navDemosNonhostileTarget(p0) || SimHooks::navDemosNonhostileTarget(p1))
     return ATT_NEUTRAL;
   auto selfG = std::min<size_t>(gilCount-1,p0.guild());
   auto npcG  = std::min<size_t>(gilCount-1,p1.guild());
@@ -1389,7 +1389,7 @@ Attitude GameScript::guildAttitude(const Npc &p0, const Npc &p1) const {
   }
 
 Attitude GameScript::personAttitude(const Npc &p0, const Npc &p1) const {
-  if(NavDemos::nonhostileTarget(p0) || NavDemos::nonhostileTarget(p1))
+  if(SimHooks::navDemosNonhostileTarget(p0) || SimHooks::navDemosNonhostileTarget(p1))
     return ATT_NEUTRAL;
   if(!p0.isPlayer() && !p1.isPlayer())
     return guildAttitude(p0,p1);

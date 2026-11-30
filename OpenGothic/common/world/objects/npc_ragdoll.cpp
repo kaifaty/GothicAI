@@ -6,14 +6,13 @@
 #include <cstdlib>
 #include <stdexcept>
 
-#include "game/bodyarena.h"
+#include "world/simhooks.h"
 #include "graphics/mesh/skeleton.h"
 #include "physics/collisionworld.h"
 #include "world/bullet.h"
 #include "world/world.h"
 #include "frameprofile.h"
 #include "settings.h"
-#include "navdemos.h"
 
 using namespace Tempest;
 
@@ -226,7 +225,7 @@ void Npc::updateRagdollQuestAnchor() {
     return;
   // Training (OPENGOTHIC_FREEZE_WORLD): NPCs outside the arena stand still, so their anchors
   // keep the value sampled before the arena; resampling all of them costs two rays each.
-  if(BodyArena::frozenWorld() && !BodyArena::isActor(*this))
+  if(SimHooks::arenaFrozenWorld() && !SimHooks::arenaIsActor(*this))
     return;
   if(isPlayer() || !isHuman() || isDown() || ragdoll || interactive()!=nullptr ||
      ragdollQuestReturn.armed ||
@@ -436,7 +435,7 @@ void Npc::prepareLivingBody() {
   const auto* hero = owner.player();
   // Fighters and population actors retain the same rig as actors near the hero.
   const bool keep = MeleeFighter::keepPhysics(Settings::physicsFlags().livingBodies,!isPlayer() && hero!=nullptr,
-                                             isMeleeFighter() || NavDemos::fullSimulation(*this),bool(living),
+                                             isMeleeFighter() || SimHooks::navDemosFullSimulation(*this),bool(living),
                                              hero!=nullptr ? qDistTo(*hero) : 0.f);
   if(benchMode==MeleeBenchMode::Base || isDown() || ragdoll || interacting || (!benchRig && !frozen && !keep)) {
     living.reset();

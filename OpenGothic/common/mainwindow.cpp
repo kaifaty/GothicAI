@@ -1,6 +1,7 @@
 #include "loadprobe.h"
 #include "appcadence.h"
 #include "mainwindow.h"
+#include "gamemusic.h"
 
 #include <Tempest/Except>
 #include <Tempest/Painter>
@@ -208,6 +209,9 @@ MainWindow::~MainWindow() {
     delete e;
   Bench::openMenu        = nullptr;
   Bench::craftingCommand = nullptr;
+  Gothic::inst().openInventoryFn    = nullptr;
+  Gothic::inst().ransackInventoryFn = nullptr;
+  Gothic::inst().closeInventoryFn   = nullptr;
   GameMusic::inst().stopMusic();
   Gothic::inst().cancelLoading();
   device.waitIdle();
@@ -264,6 +268,15 @@ void MainWindow::setupUi() {
   Gothic::inst().onIntroChapter.bind(&chapter, &ChapterScreen::show);
   Gothic::inst().onShowDocument.bind(&document,&DocumentMenu::show);
   Gothic::inst().onOpenCrafting.bind(&crafting,&CraftingMenu::open);
+  Gothic::inst().openInventoryFn = [this](Npc& pl, Interactive& it) {
+    inventory.open(pl,it);
+    };
+  Gothic::inst().ransackInventoryFn = [this](Npc& pl, Npc& other) {
+    return inventory.ransack(pl,other);
+    };
+  Gothic::inst().closeInventoryFn = [this]() {
+    inventory.close();
+    };
   Gothic::inst().onShowModPanel.bind(&modPanel,&ModPanelMenu::show);
   Gothic::inst().onCloseModPanel.bind(&modPanel,&ModPanelMenu::close);
   Gothic::inst().onSetModHud.bind(&modHud,&ModHudOverlay::setWidget);

@@ -1,4 +1,5 @@
 #include "gamemenu.h"
+#include "gamemusic.h"
 
 #include <Tempest/Painter>
 #include <Tempest/Log>

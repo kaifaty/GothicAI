@@ -29,6 +29,7 @@ class GameSession final {
     GameSession()=delete;
     GameSession(const GameSession&)=delete;
     GameSession(std::string file);
+    GameSession(std::string file, std::unique_ptr<GameRules> customRules);
     GameSession(Serialize&  fin);
     ~GameSession();
 
@@ -45,7 +46,8 @@ class GameSession final {
     World*       world()       { return wrld.get(); }
 
     WorldView*   view()   const;
-    GameScript*  script() const { return vm.get(); }
+    GameRules*   rules()  const { return activeRules.get(); }
+    GameScript*  script() const { return vm; }
 
     modkit::IdGenerator&                   modIdGenerator()        { return modIds; }
     const modkit::IdGenerator&             modIdGenerator() const  { return modIds; }
@@ -110,7 +112,8 @@ class GameSession final {
     std::unique_ptr<Tempest::SoundDevice> sound;
 
     std::unique_ptr<Camera>        cam;
-    std::unique_ptr<GameScript>    vm;
+    std::unique_ptr<GameRules>     activeRules;
+    GameScript*                    vm = nullptr; // non-null when activeRules is a Gothic GameScript
     std::unique_ptr<World>         wrld;
 
     modkit::IdGenerator                      modIds;

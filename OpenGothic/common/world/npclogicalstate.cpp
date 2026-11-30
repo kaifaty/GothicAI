@@ -4,7 +4,7 @@
 #include "world/objects/interactive.h"
 #include "world/world.h"
 #include "frameprofile.h"
-#include "npcdayjournal.h"
+#include "world/simhooks.h"
 
 #include <algorithm>
 #include <chrono>
@@ -20,7 +20,7 @@ using Clock=std::chrono::steady_clock;
 // All entry points run on the main thread. Nested admissions/events are timed
 // once, so wallNs measures total shadow work rather than elapsed sums.
 struct AuditTimer final {
-  bool active=NpcLogicAudit::enabled() || NpcDayJournal::running();
+  bool active=NpcLogicAudit::enabled() || SimHooks::dayJournalRunning();
   bool outer=active && depth++==0;
   Clock::time_point start=outer ? Clock::now() : Clock::time_point{};
   FrameProfile::Scope zone{FrameProfile::Zone::NpcLogicShadow,outer};

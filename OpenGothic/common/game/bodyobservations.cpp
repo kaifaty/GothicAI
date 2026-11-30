@@ -1,7 +1,7 @@
 #include "bodyobservations.h"
 #include "bodyclock.h"
 #include "bodycontroller.h"
-#include "bodytrajectory.h"
+#include "world/simhooks.h"
 
 #include "world/objects/npc.h"
 #include "world/world.h"
@@ -208,7 +208,7 @@ void accountCost(uint64_t cost) {
 }
 
 void BodyObservations::reset(uint64_t generation) {
-  BodyTrajectory::reset("observation_reset");
+  SimHooks::trajectoryReset("observation_reset");
   BodyController::reset("observation_reset");
   auto sink = std::move(state().sink);
   auto config = state().config;
@@ -326,7 +326,7 @@ BodyObservations::SentObservation BodyObservations::latestSent(const Npc& npc) {
   }
 
 void BodyObservations::forget(const Npc* npc) {
-  BodyTrajectory::forget(npc);
+  SimHooks::trajectoryForget(npc);
   BodyController::forget(npc);
   auto& s = state();
   s.ids.erase(npc);
@@ -592,7 +592,7 @@ void BodyObservations::sample(Npc& npc, uint64_t now, bool force) {
     // included in sampleAll's simulation-thread cost, but IPC packet encoding is measured separately.
     if(s.sink)
       s.sink(j.s);
-    BodyTrajectory::observe(j.s);
+    SimHooks::trajectoryObserve(j.s);
     if(s.queue.size()==s.config.queueCapacity) {
       s.queue.pop_front();
       s.queuedRows.pop_front();

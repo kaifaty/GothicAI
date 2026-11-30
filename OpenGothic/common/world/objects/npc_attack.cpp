@@ -4,7 +4,7 @@
 
 #include "game/bodyobservations.h"
 #include "game/bodycontroller.h"
-#include "game/bodytrajectory.h"
+#include "world/simhooks.h"
 #include "game/meleeparry.h"
 #include "game/gamerules.h"
 #include "world/objects/item.h"
@@ -174,7 +174,7 @@ bool Npc::implAttack(uint64_t dt, bool bodyOverride, FightAlgo::Action bodyActio
     meleeAiDodgeTiming.reset();
     if(bodyOverride) { BodyController::consumed(*this); return; }
     const auto before = fghAlgo.queuedAction();
-    BodyTrajectory::nativeConsumed(*this);
+    SimHooks::trajectoryNativeConsumed(*this);
     fghAlgo.consumeAction();
     if(Bench::bodyTracing())
       Bench::bodyEvent(*this,currentTarget,"native_consume",owner.tickCount(),
@@ -203,7 +203,7 @@ bool Npc::implAttack(uint64_t dt, bool bodyOverride, FightAlgo::Action bodyActio
   // Recorder labels describe the physical opportunity after all native gates. The pure
   // normalization mirrors the executor below without changing its queue, RNG or decisions.
   auto trajectoryEffective=act;
-  if(BodyTrajectory::enabled() && !bodyOverride) {
+  if(SimHooks::trajectoryEnabled() && !bodyOverride) {
     // Diagnostic effective primitives follow the native executor even when LOS makes the
     // separate shared policy mask invalid. Hidden geometry never enters capture features.
     auto resolver=nativeResolution;
@@ -218,7 +218,7 @@ bool Npc::implAttack(uint64_t dt, bool bodyOverride, FightAlgo::Action bodyActio
       else if(!resolver.focus5) trajectoryEffective=FightAlgo::MV_TURN2HIT;
       }
     }
-  BodyTrajectory::Attempt trajectory(*this,!bodyOverride,int(act),int(trajectoryEffective),
+  SimHooks::TrajectoryAttempt trajectory(*this,!bodyOverride,int(act),int(trajectoryEffective),
                                     fghAlgo.traceChoiceId(),fghAlgo.traceParentInstruction(),fghAlgo.traceEntrySerial());
 
   if(act==FightAlgo::MV_BLOCK) {

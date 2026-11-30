@@ -1,4 +1,5 @@
 #include "npcdayjournal.h"
+#include "world/simhooks.h"
 #include "npcdaymeasurement.h"
 
 #include <Tempest/Log>
@@ -392,6 +393,10 @@ bool NpcDayJournal::running() {
   }
 
 bool NpcDayJournal::start(World& w, const Options& options, std::string& error) {
+  SimHooks::setNpcDayJournal({
+    &NpcDayJournal::running,
+    &NpcDayJournal::arrived,
+    });
   auto& j = journal();
   if(j.active) {
     error = "a journal is already running";

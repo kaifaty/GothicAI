@@ -5,7 +5,6 @@
 #include "world/objects/item.h"
 #include "world/objects/interactive.h"
 #include "world/world.h"
-#include "ui/inventorymenu.h"
 #include "physics/dynamicworld.h"
 #include "game/meleecharge.h"
 #include "camera.h"
@@ -486,8 +485,7 @@ bool PlayerControl::interact(Interactive &it) {
   if(it.isContainer()){
     if(inv==nullptr)
       return false;
-    inv->open(*pl,it);
-    return true;
+    return GameHost::inst().openInventory(*pl,it);
     }
   if(pl->setInteraction(&it)){
     }
@@ -511,7 +509,7 @@ bool PlayerControl::interact(Npc &other) {
       return false;
     if(inv==nullptr)
       return false;
-    if(!inv->ransack(*w->player(),other))
+    if(!GameHost::inst().ransackInventory(*w->player(),other))
       w->rules().printNothingToGet();
     } else {
     if((state&BS_MAX)!=BS_NONE)
@@ -1500,7 +1498,7 @@ void PlayerControl::processLadder(Npc& pl, Interactive& inter, KeyCodec::Action 
 
 void PlayerControl::quitPicklock(Npc& pl) {
   if(inv!=nullptr)
-    inv->close();
+    GameHost::inst().closeInventory();
   pickLockProgress = 0;
   pl.setInteraction(nullptr);
   }

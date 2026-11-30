@@ -9,7 +9,7 @@
 #include "settings.h"
 #include "serialize.h"
 #include "world/benchhooks.h"
-#include "navdemos.h"
+#include "world/simhooks.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -711,7 +711,7 @@ bool MoveAlgo::useCharacterVirtual() {
     return false;
   if(npc.isPlayer())
     return Settings::physicsFlags().characterVirtual;
-  if(NavDemos::forceCharacterVirtual(npc) && npc.isHuman() && !npc.isDown())
+  if(SimHooks::navDemosForceCharacterVirtual(npc) && npc.isHuman() && !npc.isDown())
     return true;
   const auto* hero = npc.world().player();
   const bool human = npc.isHuman();
