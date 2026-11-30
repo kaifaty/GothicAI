@@ -1,0 +1,255 @@
+# Моддинг GothicAI (SDK v1.4)
+
+Руководство для авторов модов и разработчиков движка. Для быстрой работы ИИ-агентов есть короткие правила [`mods/AGENTS.md`](../mods/AGENTS.md), скилл [`.claude/skills/modding/SKILL.md`](../.claude/skills/modding/SKILL.md) и самодостаточный английский справочник для внешних агентов [`sdk/v1/llms.txt`](../sdk/v1/llms.txt) вместе с [`sdk/v1/gothic_sdk.d.luau`](../sdk/v1/gothic_sdk.d.luau) и [`sdk/v1/api-v1.md`](../sdk/v1/api-v1.md).
+
+## Как работает сейчас
+
+- **Назначение:** безопасный модкит без правки C++ и Daedalus: декларативные данные (`items`, `recipes`, `quests`, `dialogs`, `factions`, `patches`), изолированные скрипты на **Luau** (`SDK v1.4.0`), нативные интерфейсы (`CraftingMenu`, `ModPanelMenu`, `ModHudOverlay`, встроенный In-Game Mod Hub `gothic:mod_hub`), визуальные ассеты `content/` поверх VFS, сохранения v58 с миграциями `ModState`, детерминированные пакеты `.gmod` и бесплатный каталог-стор на GitHub Releases (`mods-catalog`).
+- **Модули:** движок — `OpenGothic/common/modkit/*`, `OpenGothic/common/ui/{craftingmenu,modpanelmenu,modhudoverlay,moduirenderer}.*`, `OpenGothic/common/resources_base.cpp`, `OpenGothic/tools/mod_runner.cpp`; CLI и упаковка — `scripts/gothic_mod.py`, `scripts/check_modkit_ui.py`; реестр и CI каталога — `mods/community-catalog.json`, `.github/workflows/mods-catalog.yml`; лаунчер — `launcher/core/src/gothic_launcher/{mods,catalog}.py`, `launcher/app/src/components/ModsPanel.svelte`; эталонные примеры — `mods/examples/{ember_smithing,guild_renown,forge_trial,ember_combat}`.
+- **Выключатели:**
+  - Движок: `--mods <папка>` или `OPENGOTHIC_MODS=<папка>` (без пути модкит неактивен); `OPENGOTHIC_MODS_DISABLED=id1,id2` отключает выбранные моды.
+  - Лаунчер: `mods.enabled` (`--no-mods` при отключении), `mods.dir`, `mods.disabled`, `mods.catalog_url` (по умолчанию `github:kaifaty/GothicAI`).
+  - В игре: `F11` / `Alt+M` открывает Mod Hub; консоль Marvin: `mod list`, `mod reload`, `mod disable <id>`, `mod enable <id>`, `mod craft <id>`, `mod panel <id>`, `mod hub`.
+- **Проверки:** `python3 scripts/gothic_mod.py validate|check|test`, `gothic-mod-runner`, C++ контракты `gothic-modkit-phase1..5-contract`, визуальная скриншотная приёмка `scripts/check_modkit_ui.py`, Python-тесты `scripts/tests/test_gothic_mod.py`, `launcher/core/tests/{test_mods,test_catalog}.py`.
+- **Ограничения:** нет произвольных шейдеров/C++-плагинов; каждый мод ограничен `8 МиБ` RAM и CPU-бюджетом (`2.0 мс` на коллбэк, `0.25 мс` на синхронные read-only хуки `damage.calculate`/`spell.cast`/`item.tooltip`); шрифт Gothic (CP1251) не содержит Unicode-тире `—` и типографских символов — в игровом UI используется ASCII `-` или кириллица/латиница.
+
+---
+
+## Быстрый старт (5 минут)
+
+### 1. Создайте скелет мода
+
+```bash
+python3 scripts/gothic_mod.py new my_alchemy --dir ./my_mods
+```
+
+Создастся стандартная структура каталога:
+
+```text
+my_mods/my_alchemy/
+  mod.json                # манифест, зависимости, список data/ и patches/
+  data/
+    items.json            # Data Stage Pass 1: предметы (только в namespace my_alchemy:*)
+    recipes.json          # рецепты крафта (station_scheme: BSANVIL, ALCHEMY, ...)
+    quests.json           # (опционально) определения квестов
+    dialogs.json          # (опционально) нативные реплики диалогов NPC
+  patches/
+    balance.json          # (опционально) Data Stage Pass 2: патчи чужих/своих записей
+  scripts/
+    main.luau             # хуки, события, таймеры, UI-панели и настройки (песочница Luau)
+    migrations.luau       # (опционально) миграция ModState между версиями state_schema
+  content/                # (опционально) визуальные ассеты поверх VFS (текстуры, GLB, звуки)
+```
+
+### 2. Проверьте мод локально без запуска игры
+
+```bash
+python3 scripts/gothic_mod.py validate ./my_mods
+python3 scripts/gothic_mod.py check ./my_mods
+```
+
+Если движок собран локально (`OpenGothic/build`), `check` дополнительно прогонит C++ headless-раннер `gothic-mod-runner` (загрузит манифесты, проверит Pass 1 + Pass 2, скомпилирует и запустит Luau в песочнице).
+
+### 3. Запустите в игре или через лаунчер
+
+- Через движок напрямую: передайте `--mods /абсолютный/путь/к/my_mods` (или `OPENGOTHIC_MODS=...`).
+- Через лаунчер: скопируйте папку в `~/.local/share/gothic-ai/mods/` или упакуйте в `.gmod` и нажмите **Настройки → Моды → Установить .gmod…**.
+- Во время игры правьте `scripts/main.luau` и перезагружайте скрипты без перезапуска мира через **Mod Hub (`F11` / `Alt+M`) → Reload Scripts** или команду Marvin `mod reload`.
+
+---
+
+## Манифест `mod.json` и порядок загрузки
+
+```json
+{
+  "id": "ember_smithing",
+  "version": "1.0.0",
+  "sdk_api": "^1.4",
+  "title": "Ember Smithing",
+  "description": "Ковка раскалённого клинка на наковальне и разогрев углём",
+  "author": "YourName",
+  "state_schema": 2,
+  "dependencies": ["core_lib"],
+  "load_after": ["optional_pack"],
+  "conflicts": ["incompatible_mod"],
+  "data": ["data/items.json", "data/recipes.json"],
+  "patches": ["patches/balance.json"]
+}
+```
+
+Правила:
+- **`id`**: `^[a-z][a-z0-9_]{0,63}$`. Все создаваемые модом сущности обязаны использовать префикс `<mod_id>:` (например, `ember_smithing:ember_blade`). Префикс `gothic:` зарезервирован за базовой игрой.
+- **`sdk_api`**: версия SDK (`"1.0.0"`, `"^1.4"`). Несовместимая мажорная версия отклоняется при загрузке.
+- **Детерминированный порядок загрузки:** топологическая сортировка по `dependencies` (жёсткая зависимость) и `load_after` (мягкая, если мод установлен), при равенстве — лексикографически по `id`. Циклы и активные `conflicts` отклоняются.
+- **`state_schema`**: целое число `>= 1`. Если в сохранении v58 версия меньше текущей, движок вызовет `migrate(from_schema, to_schema, state)` из `scripts/migrations.luau`.
+
+---
+
+## Этап данных (Data Stage)
+
+Движок загружает данные в два строго разделённых прохода, после чего `ContentRegistry` замораживается (read-only во время игры):
+
+1. **Pass 1 (`data/*.json`):** регистрация новых сущностей только в собственном пространстве имён `<mod_id>:*`:
+   - `items`: `id`, `name`, `description`, `visual` (напр. `"ItMw_045_1h_Sword_Smith_02.3DS"`), `category` (`weapon_1h`, `weapon_2h`, `armor`, `potion`, `food`, `misc`, ...), `base_value`, `damage` (`edge`, `blunt`, `point`, `fire`, `magic`), `stackable`, `ai_tags`, `default_props` (`quality`, `durability`, `max_durability`, `temperature`, `unique`, `custom`).
+   - `recipes`: `id`, `title`, `station_scheme` (схема MOBSI в мире: `"BSANVIL"`, `"HERBPSI"`, `"LAB"`, `"STOVE"` и т.д.), `ingredients` (`[{ "item": "gothic:itmiswordraw", "count": 2 }]`), `outputs`, опциональные `hooks`.
+   - `quests`: `id`, `title`, `section` (`"mission"` или `"note"`), `summary`, `initial_entry`, `ai_tags`.
+   - `dialogs`: `id`, `npc` (символ NPC, напр. `"VLK_412_HARAD"`), `title`, `nr`, `important`, `permanent`, `requires_quest`, `requires_quest_status` (`"none"`, `"running"`, `"success"`, `"failed"`, `"obsolete"`), `lines` (`[{ "speaker": "hero"|"npc", "text": "..." }]`).
+   - `factions`: `id`, `name`, `default_reputation`.
+2. **Pass 2 (`patches/*.json`):** совместимые правки уже зарегистрированных записей (своих или чужих модов из `dependencies`/`load_after`) без перезаписи файлов целиком:
+   - `"op": "merge"` с объектом `"set": { ... }`;
+   - `"op": "add_ingredient"` / `"op": "remove_ingredient"` для рецептов.
+
+Эталонные примеры лежат в [`mods/examples/`](../mods/examples/):
+- [`ember_smithing`](../mods/examples/ember_smithing/) — предметы, рецепты на наковальне, патчи, `recipe.compute_props`, `item.use`, `tx:once`, `migrations.luau`, `content/`;
+- [`guild_renown`](../mods/examples/guild_renown/) — межмодовая подписка на `ember_smithing:blade_forged` и хук торговли `trade.quote`;
+- [`forge_trial`](../mods/examples/forge_trial/) — нативные квесты, диалоги Харада, репутация фракции и факты `tx:emit_fact` для ИИ-NPC;
+- [`ember_combat`](../mods/examples/ember_combat/) — хуки боя/заклинаний/лута/тултипов + полный пример Mod-UI v1.4 (3-вкладочный `Forgemaster Codex`, HUD, 3D-превью, настройки и хоткей).
+
+---
+
+## Скрипты на Luau, песочница и транзакции
+
+Каждый мод исполняется в отдельном `lua_State` (`luaL_sandbox` + `luaL_sandboxthread`). Файловый ввод-вывод, ОС, `package`, `debug`, `loadfile` и `dofile` удалены.
+
+### Жёсткие бюджеты безопасности (`ModHostConfig`)
+
+| Параметр | Лимит | Что происходит при превышении |
+|---|---|---|
+| Память на один мод | `8 МиБ` | OOM прерывает только этот мод |
+| Инициализация / `mod reload` / миграции | `50 мс` | Прерывание watchdog, откат |
+| Обычный коллбэк (событие, таймер, `item.use`, `trade.quote`, `dialog.can_show`) | `2.0 мс` | Откат активной транзакции, +1 к счётчику сбоев |
+| Синхронные read-only хуки (`damage.calculate`, `spell.cast`, `item.tooltip`) | `0.25 мс` | Прерывание watchdog; вызов `world.transaction`/`state.set` запрещён |
+| Глубина вложенности событий | `8` | Дальнейшая рекурсия событий отбрасывается |
+| Карантин по сбоям подряд | `5` | Мод автоматически отключается до `mod enable` / перезагрузки |
+
+### Атомарные изменения через `world.transaction(fn)`
+
+Все мутации мира выполняются только внутри `world.transaction(function(tx) ... end)`. Сначала проверяются предусловия, и только если весь коллбэк завершился без ошибок и не вышел за бюджет, план фиксируется целиком:
+
+- Инвентарь и параметры: `tx:consume_item`, `tx:give_item`, `tx:set_item_props`, `tx:modify_gold`, `tx:add_xp`, `tx:modify_attr` (`"hp"`, `"hp_max"`, `"mana"`, `"mana_max"`, `"str"`, `"dex"`).
+- Состояние и события: `tx:set_state(key, scalar)`, `tx:once(key, fn)` (сработает не более одного раза на сохранение, хранится в `mods/once.json`), `tx:emit_event(name, payload)`, `tx:toast(message)`.
+- Сюжет, репутация и ИИ-NPC: `tx:quest_start`, `tx:quest_entry`, `tx:quest_status`, `tx:modify_reputation`, `tx:set_routine`, `tx:emit_fact(fact_id, text, opts)` (пишет факт в `mods/facts.json` и проецирует `mod_fact` в ИИ-сервер при подключённом `ai_bridge`; безопасно работает и при `GOTHIC_AI=0`).
+- UI: `tx:show_panel(spec)`, `tx:close_panel()`, `tx:set_hud(spec)`, `tx:remove_hud(hud_id)`.
+
+Полный список хуков (`hooks.register`), событий (`events.on`), запросов (`query.*`) и типов описан в [`sdk/v1/api-v1.md`](../sdk/v1/api-v1.md) и [`sdk/v1/gothic_sdk.d.luau`](../sdk/v1/gothic_sdk.d.luau).
+
+---
+
+## Интерфейс модов (Mod-UI v1.4) и In-Game Mod Hub
+
+Движок предоставляет четыре нативных UI-слоя в стиле Gothic (без HTML и без доступа к GPU из Luau):
+
+1. **`CraftingMenu`** — автоматически открывается на станциях крафта (например, наковальня `BSANVIL`) для всех рецептов этой станции, рисует список рецептов, ингредиенты и вращающееся 3D-превью результата.
+2. **`ModPanelMenu` (`tx:show_panel`)** — модальные декларативные окна (`360..980 × 240..680 px`, максимум `96` узлов, глубина дерева до `6`):
+   - Раскладка и вывод (v1.1): `vstack`, `hstack`, `card`, `text`, `kv`, `bar`, `badge`, `button`, `item_preview` (3D-меш предмета), `image` (текстура из VFS/`content/`), `divider`, `spacer`.
+   - Интерактивные контролы (v1.2): `tabs` (до 8 вкладок), `list` (до 48 строк, `1..12` видимых), `toggle`, `slider`, `input` (до 128 символов). Изменение любого контрола шлёт событие `modkit:panel_change` (`{ panel_id, control_id, kind, value, player }`), нажатие кнопки/действия — `modkit:panel_action` (`{ panel_id, action_id, player }`).
+3. **`ModHudOverlay` (`tx:set_hud` / `tx:remove_hud`)** — постоянные неблокирующие HUD-виджеты в 8 безопасных якорях (`top_left`, `top_center`, `top_right`, `middle_left`, `middle_right`, `bottom_left`, `bottom_center`, `bottom_right`), ширина `120..420 px`, до `24` узлов на виджет, до `4` виджетов на мод и `12` всего.
+4. **In-Game Mod Hub (`gothic:mod_hub`, `F11` / `Alt+M`)** и глобальный `ui.*`:
+   - `ui.register_panel({ id, title, description?, category?, icon_item? })` — добавляет панель в каталог Mod Hub с живым 3D-превью предмета `icon_item` (до `8` на мод / `48` всего).
+   - `ui.register_setting({ id, label, kind = "toggle"|"slider"|"choice", default, min?, max?, step?, options? })` и `ui.get_setting(id)` — декларативные настройки в вкладке **Settings & Keys** Mod Hub, сохраняются в `ModState` под ключом `cfg:<id>` без изменения формата сейва (до `16` на мод / `96` всего; при смене шлют `modkit:setting_changed`).
+   - `ui.register_hotkey({ id, label, default_key?, panel_id? })` — переназначаемая клавиша в `ModState` (`hotkey:<id>`, до `6` на мод / `24` всего). При нажатии шлёт `modkit:hotkey` и, если задан `panel_id`, сама открывает/закрывает панель.
+   - **Разрешённый пул из 24 бесконфликтных клавиш:** `F6`–`F10`, `Alt+1`–`Alt+9`, `Alt+G`, `Alt+H`, `Alt+J`, `Alt+K`, `Alt+L`, `Alt+N`, `Alt+P`, `Alt+R`, `Alt+U`, `Alt+Y`.
+
+> **Важно про шрифт Gothic (CP1251):** битовый шрифт игры не содержит длинного тире `—` (`U+2014`) и редких Unicode-символов (в меню они рисуются как кракозябры). Используйте обычный дефис `-` и стандартную латиницу/кириллицу.
+
+---
+
+## Визуальные ассеты (`content/`)
+
+Необязательная папка `<mod_id>/content/` автоматически монтируется поверх базовой VFS в порядке загрузки модов (более поздний мод перекрывает более ранний). Поддерживаются современные открытые форматы:
+- `content/textures/*.dds` / `.png` / `materials.json` (PBR albedo/normal/ORM);
+- `content/meshes/*.glb`;
+- `content/models/`, `content/audio/`.
+
+Оригинальные проприетарные форматы Gothic (`.vdf`, `.zen`, `.dat`, `.bik`, `.mrm`, `.mdm`, `.man`, `.mdh`, `.mms`, `.tex`, `.sgt`, `.dls`), а также `.sav` и `.blend` **запрещены** к упаковке в `.gmod` (и проверяются `gothic-mod pack` / `verify`).
+
+---
+
+## Отладка, тестирование и приёмка
+
+1. **Статическая проверка и headless-тест:**
+   ```bash
+   python3 scripts/gothic_mod.py validate ./my_mods
+   python3 scripts/gothic_mod.py check ./my_mods
+   python3 scripts/gothic_mod.py test ./my_mods
+   ```
+2. **Инспекция сохранений v58:**
+   ```bash
+   python3 scripts/gothic_mod.py inspect-save ~/.local/share/OpenGothic/save_slot_1.sav --json
+   ```
+3. **Горячая перезагрузка в игре:**
+   - Консоль Marvin (`B` → `MARVIN` → `B`, затем `F2`): `mod list`, `mod reload`, `mod panel <id>`, `mod craft <recipe_id>`, `mod hub`, `mod disable <id>`, `mod enable <id>`.
+4. **Автоматическая визуальная приёмка со скриншотами:**
+   ```bash
+   python3 scripts/check_modkit_ui.py --host local --no-build
+   ```
+   Скрипт прогоняет детерминированные стенды (`modkit-crafting-ui`, `modkit-save-mismatch-ui`, `modkit-ui-v11`, `modkit-ui-v12`, `modkit-mod-hub`) и сохраняет PNG-скриншоты в `.bench-out/modkit-ui/`.
+
+---
+
+## Упаковка `.gmod` и публикация в GitHub Mod Store
+
+### 1. Соберите и проверьте детерминированный `.gmod`
+
+```bash
+python3 scripts/gothic_mod.py pack ./my_mods/my_alchemy ./dist/my_alchemy-1.0.0.gmod
+python3 scripts/gothic_mod.py verify ./dist/my_alchemy-1.0.0.gmod
+```
+
+Команда выведет SHA-256 и размер в байтах. Повторная упаковка тех же исходников даёт побайтно идентичный архив и тот же `sha256`.
+
+### 2. Опубликуйте релиз в своём репозитории на GitHub
+
+Загрузите `my_alchemy-1.0.0.gmod` в GitHub Release вашего репозитория (например, тег `v1.0.0`) — получится прямая HTTPS-ссылка вида:
+`https://github.com/<user>/<repo>/releases/download/v1.0.0/my_alchemy-1.0.0.gmod`.
+
+### 3. Добавьте мод в официальный каталог GothicAI (через PR)
+
+Откройте Pull Request в `kaifaty/GothicAI`, добавив запись в [`mods/community-catalog.json`](../mods/community-catalog.json):
+
+```json
+{
+  "schema_version": 1,
+  "mods": [
+    {
+      "id": "my_alchemy",
+      "version": "1.0.0",
+      "sdk_api": "^1.4",
+      "title": "My Alchemy",
+      "description": "Короткое описание мода для карточки в лаунчере.",
+      "author": "YourName",
+      "tags": ["alchemy", "crafting"],
+      "dependencies": [],
+      "load_after": [],
+      "conflicts": [],
+      "homepage": "https://github.com/<user>/<repo>",
+      "url": "https://github.com/<user>/<repo>/releases/download/v1.0.0/my_alchemy-1.0.0.gmod",
+      "sha256": "<64 lowercase hex chars>",
+      "size_bytes": 12345
+    }
+  ]
+}
+```
+
+Перед PR проверьте файл локально:
+
+```bash
+python3 scripts/gothic_mod.py validate-catalog mods/community-catalog.json
+```
+
+После слияния PR workflow [`.github/workflows/mods-catalog.yml`](../.github/workflows/mods-catalog.yml) автоматически пересоберёт и опубликует обновлённый `catalog.json` в скользящем релизе [`mods-catalog`](https://github.com/kaifaty/GothicAI/releases/tag/mods-catalog). Мод сразу появится у всех игроков в лаунчере во вкладке **Моды → Каталог (GitHub)** с проверкой SHA-256 и автоустановкой зависимостей.
+
+### Свой альтернативный каталог на GitHub
+
+Любой автор или сообщество может вести свой стор в отдельном репозитории: соберите релиз командой `python3 scripts/gothic_mod.py pack-catalog <папка_модов> dist --base-url "https://github.com/<owner>/<repo>/releases/download/mods-catalog"`, залейте `*.gmod` и `catalog.json` в релиз `mods-catalog` и укажите в настройке лаунчера `mods.catalog_url` адрес `github:<owner>/<repo>` (или `github:<owner>/<repo>@<tag>`).
+
+---
+
+## План и журнал
+
+- **2026-11-28 — Phase 0–5 (ядро модкита):** архитектура на Luau, `ContentRegistry`, `ModHost` с песочницей и watchdog, атомарные транзакции, крафт `CraftingMenu`, квесты/диалоги/репутация/факты ИИ-NPC, хуки боя/заклинаний/лута/тултипов, стек `content/`, сейвы v58 + миграции, CLI `gothic_mod.py` ([архитектурный отчёт](../reports/engine/2026-11-28-modkit-architecture/README.md)).
+- **2026-11-30 — Mod-UI v1.1–v1.4, In-Game Mod Hub, дистрибуция и GitHub Mod Store:**
+  - Дерево виджетов `UiNode` (12 базовых + 5 интерактивных контролов) и постоянный `ModHudOverlay` ([v1.1](../reports/engine/2026-11-30-mod-ui-v1-1/README.md), [v1.2](../reports/engine/2026-11-30-mod-ui-v1-2/README.md)).
+  - Встроенный Mod Hub (`gothic:mod_hub`, `F11` / `Alt+M`) и `ui.register_panel` ([v1.3](../reports/engine/2026-11-30-in-game-mod-hub/README.md)).
+  - Настройки `ui.register_setting`, 24 бесконфликтных хоткея `ui.register_hotkey` в `ModState` и 3D `icon_item` в Mod Hub ([v1.4](../reports/engine/2026-11-30-mod-settings-hotkeys-hub-preview/README.md)).
+  - Детерминированный `.gmod`, SHA-256, установка по URL, пересборка лаунчера ([дистрибуция](../reports/engine/2026-11-30-modkit-distribution/README.md)) и GitHub Mod Store ([стор](../reports/engine/2026-11-30-github-mod-store/README.md)).
