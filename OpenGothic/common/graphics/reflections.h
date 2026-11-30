@@ -1,0 +1,108 @@
+#pragma once
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <string>
+#include <string_view>
+
+namespace Reflections {
+
+enum class Mode : uint32_t {
+  Auto   = 0, // Analytic RT on ray-query GPUs, else SSR if enabled, else sky
+  Rt     = 1, // Pure analytic RT (falls back to SSR if GPU lacks ray query)
+  Ssr    = 2, // Screen-space reflections with sky fallback (no RT)
+  Sky    = 3, // Sky LUT only (no SSR, no RT)
+  Hybrid = 4, // Hybrid short-range SSR -> RT fallback
+  };
+
+enum Flags : uint32_t {
+  FlagUseSsr = 1u << 0,
+  };
+
+struct Push {
+  uint32_t flags = 0;
+  };
+static_assert(sizeof(Push) == 4);
+
+inline const char* modeName(Mode m) {
+  switch(m) {
+    case Mode::Auto:   return "auto";
+    case Mode::Rt:     return "rt";
+    case Mode::Ssr:    return "ssr";
+    case Mode::Sky:    return "sky";
+    case Mode::Hybrid: return "hybrid";
+    }
+  return "auto";
+  }
+
+inline bool parseMode(std::string_view raw, Mode& out) {
+  while(!raw.empty() && std::isspace(static_cast<unsigned char>(raw.front())))
+    raw.remove_prefix(1);
+  while(!raw.empty() && std::isspace(static_cast<unsigned char>(raw.back())))
+    raw.remove_suffix(1);
+  if(raw.empty())
+    return false;
+  std::string s;
+  s.reserve(raw.size());
+  for(char c : raw)
+    s.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+
+  if(s=="auto" || s=="default") {
+    out = Mode::Auto;
+    return true;
+    }
+  if(s=="rt" || s=="rt-only" || s=="rtonly" || s=="rt_only" || s=="1" || s=="on") {
+    out = Mode::Rt;
+    return true;
+    }
+  if(s=="hybrid") {
+    out = Mode::Hybrid;
+    return true;
+    }
+  if(s=="ssr") {
+    out = Mode::Ssr;
+    return true;
+    }
+  if(s=="sky" || s=="off" || s=="0" || s=="none") {
+    out = Mode::Sky;
+    return true;
+    }
+  return false;
+  }
+
+// Resolves the user/bench request against hardware capabilities and legacy zEnvMappingEnabled.
+// Returns a concrete runtime mode (never Mode::Auto).
+inline Mode resolveMode(Mode requested, bool hasRayQuery, bool envMappingEnabled) {
+  switch(requested) {
+    case Mode::Auto:
+      if(hasRayQuery && envMappingEnabled)
+        return Mode::Rt;
+      return envMappingEnabled ? Mode::Ssr : Mode::Sky;
+    case Mode::Rt:
+      return hasRayQuery ? Mode::Rt : Mode::Ssr;
+    case Mode::Hybrid:
+      return hasRayQuery ? Mode::Hybrid : Mode::Ssr;
+    case Mode::Ssr:
+      return Mode::Ssr;
+    case Mode::Sky:
+      return Mode::Sky;
+    }
+  return envMappingEnabled ? Mode::Ssr : Mode::Sky;
+  }
+
+inline float smoothstep(float edge0, float edge1, float x) {
+  const float t = std::clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+  return t * t * (3.0f - 2.0f * t);
+  }
+
+// CPU mirror of ssrEdgeFade(vec2 uv) in water_reflection.frag:
+// smooth 4-edge attenuation over the outer 8% of the viewport.
+inline float ssrEdgeFade(float u, float v) {
+  const float ex = std::min(u, 1.0f - u);
+  const float ey = std::min(v, 1.0f - v);
+  return smoothstep(0.0f, 0.08f, ex) * smoothstep(0.0f, 0.08f, ey);
+  }
+
+} // namespace Reflections

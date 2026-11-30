@@ -192,10 +192,18 @@ void Shaders::compileShaders() noexcept {
   fog3dHQ            = fogShader ("fog3d_hq");
   fog3dHQSky         = fogShader ("fog3d_hq_sky");
 
-  underwaterT        = inWaterShader("underwater_t", false);
-  underwaterS        = inWaterShader("underwater_s", true);
-  waterReflection    = reflectionShader("water_reflection.frag.sprv", opts.doMeshShading);
-  waterReflectionSSR = reflectionShader("water_reflection_ssr.frag.sprv", opts.doMeshShading);
+  underwaterT          = inWaterShader("underwater_t", false);
+  underwaterS          = inWaterShader("underwater_s", true);
+  waterReflection      = reflectionShader("water_reflection.frag.sprv",       opts.doMeshShading, false);
+  waterReflectionSSR   = reflectionShader("water_reflection_ssr.frag.sprv",   opts.doMeshShading, false);
+  waterReflectionTaa   = reflectionShader("water_reflection_taa.frag.sprv",   opts.doMeshShading, false);
+  waterReflectionDown  = postEffect("water_reflection_down");
+  waterReflectionApply = reflectionShader("water_reflection_apply.frag.sprv", opts.doMeshShading, true);
+  if(opts.doRayQuery) {
+    waterReflectionRTNoGi = reflectionShader("water_reflection_rt_nogi.frag.sprv", opts.doMeshShading, false);
+    if(isGi1Supported())
+      waterReflectionRT   = reflectionShader("water_reflection_rt.frag.sprv",      opts.doMeshShading, false);
+    }
 
   {
   RenderState state;
@@ -893,14 +901,16 @@ RenderPipeline Shaders::inWaterShader(std::string_view name, bool isScattering) 
   return device.pipeline(Triangles,state,vs,fs);
   }
 
-RenderPipeline Shaders::reflectionShader(std::string_view name, bool hasMeshlets) {
+RenderPipeline Shaders::reflectionShader(std::string_view name, bool hasMeshlets, bool additive) {
   auto& device = Resources::device();
 
   RenderState state;
   state.setZTestMode    (RenderState::ZTestMode::LEqual);
   state.setZWriteEnabled(false);
-  state.setBlendSource  (RenderState::BlendMode::One);
-  state.setBlendDest    (RenderState::BlendMode::One);
+  if(additive) {
+    state.setBlendSource(RenderState::BlendMode::One);
+    state.setBlendDest  (RenderState::BlendMode::One);
+    }
 
   auto sh = GothicShader::get("triangle.vert.sprv");
   auto vs = device.shader(sh.data,sh.len);

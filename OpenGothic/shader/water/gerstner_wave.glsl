@@ -93,11 +93,12 @@ Wave wave(vec3 pos, float minLength, const int iterations, const float amplitude
   float weight = 1.0;
 
   for(int i=0; i<iterations; i++) {
-    if(freq*minLength > 2.0)
-      continue;
+    const float octaveFade = 1.0 - smoothstep(1.0, 2.0, freq*minLength);
+    if(octaveFade<=0.0)
+      break;
 
     vec2  dir = vec2(cos(iter), sin(iter));
-    float res = wave(w, dir, weight*amplitude/wsum, pos.xz, speed, freq);
+    float res = wave(w, dir, octaveFade*weight*amplitude/wsum, pos.xz, speed, freq);
 
     pos.xz += res * weight * dir * dragMult;
 
