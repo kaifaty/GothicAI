@@ -170,16 +170,25 @@ bool Npc::supportsSocietyActivity(const ActivityEvents::Record& activity) {
   using Form = ActivityDefinitions::PointActivity::Form;
   if(const auto* point = activity.point)
     return point->timed() || point->form==Form::Campfire;
-  return activity.mob!=nullptr && (!activity.mob->timer || activity.mob->skipApproachWhenBusy);
+  return activity.mob!=nullptr;
   }
 
 bool Npc::societyFurnitureHold() const {
   const auto* record = activityEvents.activity;
   const auto* mob = record!=nullptr ? record->mob : nullptr;
-  return mob!=nullptr && activityEvents.stage==ActivityEvents::Stage::Hold &&
-         ActivityDefinitions::mobInitChecksBody(aiState.hint) && mob->loopResult==LOOP_CONTINUE &&
-         currentInteract!=nullptr && currentInteract->checkMobName(mob->scheme) &&
-         currentInteract->stateId()==mob->useState && settledFurniturePose();
+  if(mob==nullptr || activityEvents.stage!=ActivityEvents::Stage::Hold ||
+     mob->loopResult!=LOOP_CONTINUE || currentInteract==nullptr ||
+     !currentInteract->checkMobName(mob->scheme) || currentInteract->stateId()!=mob->useState)
+    return false;
+  if(ActivityDefinitions::mobInitChecksBody(aiState.hint))
+    return settledFurniturePose();
+  return currentInteract->hasSettledUser(*this);
+  }
+
+bool Npc::isSettledSleep() const {
+  const std::string_view state = aiState.hint;
+  return (state=="ZS_SLEEP" || state=="ZS_SLEEP_DEEP") &&
+         bodyStateMasked()==BS_LIE && settledFurniturePose();
   }
 
 const WayPoint* Npc::societyWaitingPoint() const {
@@ -199,9 +208,11 @@ std::string_view Npc::societyRoutineBlocker(std::string_view state, bool groupPi
   if(activityEvents.stage!=Stage::Hold && !waiting)
     return "native_activity_stage";
   const bool furniture = wide && owner.persistentIdleEnabled() && societyFurnitureHold();
+  const bool campfireHold = wide && !waiting && point!=nullptr && point->form==Form::Campfire;
   if(wide && (record==nullptr || !supportsSocietyActivity(*record) || (bodySuspended() && !restingBodySuspended())))
     return "native_activity_type";
-  if(wide && !furniture && (waiting ? record->mob!=nullptr && record->mob->timer : point==nullptr || !point->timed()))
+  if(wide && !furniture && (waiting ? record->mob!=nullptr && record->mob->timer :
+                            point==nullptr || (!point->timed() && !campfireHold)))
     return "native_activity_type";
   if(!aiState.started || activityEvents.init!=aiState.funcIni.ptr ||
      activityEvents.pending!=0 || activityEvents.awaitQueue || activityEvents.retry || activityEvents.restart)
@@ -216,7 +227,8 @@ std::string_view Npc::societyRoutineBlocker(std::string_view state, bool groupPi
   const auto body = bodyStateMasked();
   // The stock standing poses can carry no body-state tag.
   const bool idle = body==BS_NONE && !isFalling() && visual.pose().isInAnim(guardedPost ? "S_HGUARD" : "S_LGUARD");
-  if(isInAir() || (!furniture && body!=BS_STAND && !idle))
+  const bool seatedCampfire = campfireHold && body==BS_SIT && animProgress("S_SIT")>=0;
+  if(isInAir() || (!furniture && !seatedCampfire && body!=BS_STAND && !idle))
     return "native_body_state";
   if(weaponState()!=WeaponState::NoWeapon)
     return "native_weapon";
@@ -233,7 +245,8 @@ std::string_view Npc::societyRoutineBlocker(std::string_view state, bool groupPi
     if(anchor==nullptr || qDistTo(anchor)>reach*reach)
       return "native_wait_anchor";
     } else {
-    const bool needsFreePoint = !waiting && (guardedPost || (wide && point!=nullptr && point->form==Form::ArmsCrossed));
+    const bool needsFreePoint = !waiting && (guardedPost || (wide && point!=nullptr &&
+                                (point->form==Form::ArmsCrossed || point->form==Form::Campfire)));
     if(currentFp==nullptr || currentFpLock.point()!=currentFp || currentFp->isFreePoint()!=needsFreePoint)
       return "native_waypoint_lock";
     if(needsFreePoint && (!currentFp->isGuarded() || currentFp->useCounter()!=1 ||
@@ -289,7 +302,7 @@ bool Npc::trySocietyEarlyTick(bool standalone) {
      (hasStamina() && (meleeStamina.exhausted || stamina()<staminaMax())))
     return false;
 
-  if(currentInteract!=nullptr) {
+  if(currentInteract!=nullptr && owner.isInSfxRange(position())) {
     const auto& pose = visual.pose();
     for(size_t i=0; i<pose.logicalLayerCount(); ++i)
       if(!pose.logicalLayer(i).sequence->data->sfx.empty())
@@ -323,6 +336,97 @@ bool Npc::trySocietyEarlyTick(bool standalone) {
   return true;
   }
 
+bool Npc::tryFarNativeIdle(uint64_t& nextActionMs) {
+  if(isMonster() || isPlayer() || aiPolicy!=NpcProcessPolicy::AiFar2 ||
+     activityEvents.activity!=nullptr || !aiState.started ||
+     !aiState.funcIni.isValid() || !aiState.funcLoop.isValid() ||
+     currentTarget!=nullptr || !go2.empty() ||
+     aiQueue.size()!=0 || aiQueueOverlay.size()!=0 || externalCtrl ||
+     isDead() || isDown() || isInAir() || hasNativeCombatActivity() ||
+     weaponState()!=WeaponState::NoWeapon || !outputPipe->isFinished())
+    return false;
+
+  const std::string_view state = aiState.hint;
+  const auto body = bodyStateMasked();
+  bool settled = false;
+  bool sleepBed = false;
+  nextActionMs = std::numeric_limits<uint64_t>::max();
+  if(state=="ZS_SLEEP" || state=="ZS_SLEEP_DEEP") {
+    sleepBed = isSettledSleep();
+    settled  = sleepBed;
+    }
+  else if(state=="ZS_BANDIT") {
+    if(currentInteract==nullptr && hnpc->aivar[19]==0) {
+      if(body==BS_SIT) {
+        settled = true;
+        }
+      else if(body==BS_STAND || isStanding() || (body==BS_NONE && !isFalling() && visual.pose().isInAnim("S_HGUARD"))) {
+        settled = true;
+        nextActionMs = 6000;
+        }
+      }
+    }
+  else if(state=="ZS_GUARD_PASSAGE") {
+    if(currentInteract==nullptr && (body==BS_STAND || isStanding())) {
+      settled = true;
+      nextActionMs = 3000;
+      }
+    }
+  else if(state=="ZS_SMALLTALK") {
+    if(currentInteract==nullptr && isOnFreePoint("SMALLTALK") && (body==BS_STAND || isStanding())) {
+      settled = true;
+      nextActionMs = 8000;
+      }
+    }
+  if(!settled)
+    return false;
+
+  const auto now = owner.tickCount();
+  const bool loopDue = aiState.loopNextTime<=now;
+  if(loopDue && nextActionMs<std::numeric_limits<uint64_t>::max() &&
+     now>=aiState.sTime && (now-aiState.sTime)>=nextActionMs)
+    return false;
+
+  if(waitTime>=now || aniWaitTime>=now || outWaitTime>now || nonlethalTarget!=size_t(-1) ||
+     BodyController::owns(*this) || NpcKeys::enabled(*this) ||
+     simpleMovement.active!=usesSimplifiedMovement() || mvAlgo.state()!=MoveAlgo::Run ||
+     !visual.pose().hasAnim() || needsLayerPoseUpdate() || visual.pose().hasLayerTickWork() ||
+     currentLookAt!=nullptr || currentLookAtNpc!=nullptr ||
+     itemUse.item!=0 || foodPool.remaining!=0 || castLevel!=CS_NoCast || peeStream ||
+     physicsNoiseUntil!=0 || physicsInvestigationUntil!=0 ||
+     bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight || meleeKnockdown ||
+     meleePosture.value!=0.f || isMeleeStunned() || meleeChargePhase!=ChargePhase::None ||
+     meleeAiSpecial!=MeleeAi::Special::None)
+    return false;
+
+  if(!meleeRecentHits.empty() && now-meleeRecentHits.back().second<=NpcSimTick::MaxPeriodMs)
+    return false;
+
+  if(animationLodPinned(sleepBed) || (sleepBed && !canPauseDistantPose(0)))
+    return false;
+
+  const auto& attributes = hnpc->attribute;
+  if(attributes[ATR_REGENERATEHP]<0 || attributes[ATR_REGENERATEMANA]<0 ||
+     (attributes[ATR_REGENERATEHP]>0 && attributes[ATR_HITPOINTS]<attributes[ATR_HITPOINTSMAX]) ||
+     (attributes[ATR_REGENERATEMANA]>0 && attributes[ATR_MANA]<attributes[ATR_MANAMAX]) ||
+     (hasStamina() && (meleeStamina.exhausted || stamina()<staminaMax())))
+    return false;
+
+  const auto gameNow = owner.time();
+  if(!(gameNow<aiState.eTime))
+    return false;
+
+  if(!owner.societyVisibilityBlocker(*this).empty())
+    return false;
+
+  if(loopDue)
+    aiState.loopNextTime = now + perceptionTimeClampt();
+  lastEventTime = now;
+  foodPoolTick  = now;
+  headInput.reset();
+  return true;
+  }
+
 bool Npc::tryFarMonsterSleep(gtime& windowEnd) {
   if(!isMonster() || aiPolicy!=NpcProcessPolicy::AiFar2 || !routines.empty() ||
      activityEvents.activity!=nullptr || !aiState.started || !aiState.funcIni.isValid() || !aiState.funcLoop.isValid() ||
@@ -334,6 +438,7 @@ bool Npc::tryFarMonsterSleep(gtime& windowEnd) {
   const std::string_view state = aiState.hint;
   const auto body = bodyStateMasked();
   bool settled = false;
+  const bool dormantGolem = state=="ZS_GOLEMDOWN";
   if(state=="ZS_MM_RTN_ROAM" || state=="ZS_MM_RTN_WUSEL")
     settled = isStanding();
   else if(state=="ZS_MM_RTN_REST")
@@ -344,6 +449,8 @@ bool Npc::tryFarMonsterSleep(gtime& windowEnd) {
     settled = body==BS_LIE && visual.pose().isInAnim("S_SLEEP");
   else if(state=="ZS_MM_RTN_ORCSIT")
     settled = hnpc->aivar[19]==0 && body==BS_SIT;
+  else if(dormantGolem)
+    settled = hnpc->aivar[19]==0;
   if(!settled)
     return false;
 
@@ -370,7 +477,8 @@ bool Npc::tryFarMonsterSleep(gtime& windowEnd) {
     return false;
 
   const auto gameNow = owner.time();
-  const auto end = owner.rules().monsterRoutineWindowEnd(*this,aiState.funcLoop,gameNow);
+  const auto end = dormantGolem ? std::optional<gtime>(aiState.eTime)
+                                : owner.rules().monsterRoutineWindowEnd(*this,aiState.funcLoop,gameNow);
   if(!end || !(gameNow<*end) || !(gameNow<aiState.eTime))
     return false;
 

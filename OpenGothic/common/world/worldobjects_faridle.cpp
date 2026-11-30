@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -46,10 +47,11 @@ struct WorldObjects::FarIdleState final {
     Npc*                      npc       = nullptr;
     uint64_t                  entered   = 0;
     uint64_t                  poseClock = 0;
-    uint64_t                  stepAt    = 0;
-    int64_t                   routineAt = 0;
+    uint64_t                  stepAt            = 0;
+    uint64_t                  nativeThresholdMs = 0;
+    int64_t                   routineAt         = 0;
     std::pair<int32_t,int32_t> cell{};
-    bool                      monster   = false;
+    bool                      monster           = false;
     };
 
   struct Cell {
@@ -96,6 +98,17 @@ const AnimationLod::View* WorldObjects::farIdleInterestView() const {
 void WorldObjects::scheduleFarIdle(uint32_t seq, uint64_t now) {
   auto& record   = farIdle->sleeping.at(seq);
   const auto& npc = *record.npc;
+  if(record.nativeThresholdMs!=0) {
+    auto next = npc.aiState.loopNextTime;
+    if(record.nativeThresholdMs<std::numeric_limits<uint64_t>::max() && npc.societyPoseSuspended) {
+      const auto action = std::max(npc.aiState.sTime + record.nativeThresholdMs, npc.aiState.loopNextTime);
+      const auto prepare = action>farIdle->poseLead ? action-farIdle->poseLead : 0;
+      next = std::min(next,prepare);
+      }
+    record.stepAt = std::max(next,now+1);
+    farIdle->deadlines.emplace(record.stepAt,seq);
+    return;
+    }
   const auto* activity = npc.activityEvents.activity;
   if(activity==nullptr) {
     record.stepAt = now+1;
@@ -132,7 +145,7 @@ void WorldObjects::resumeFarIdlePose(Npc& npc, uint64_t poseClock) {
   updateSocietyDispatch(npc);
   }
 
-void WorldObjects::sleepFarIdle(Npc& npc, std::optional<gtime> monsterWindowEnd) {
+void WorldObjects::sleepFarIdle(Npc& npc, std::optional<gtime> monsterWindowEnd, uint64_t nativeThresholdMs) {
   if(!farIdle)
     farIdle.reset(new FarIdleState());
   if(npc.societyWalkOwned())
@@ -142,17 +155,19 @@ void WorldObjects::sleepFarIdle(Npc& npc, std::optional<gtime> monsterWindowEnd)
 
   const auto seq = npc.creationSeq();
   auto& record = farIdle->sleeping[seq];
-  record.npc       = &npc;
-  record.entered   = simTickClock;
-  record.poseClock = npcAnimationClock;
-  record.monster   = monsterWindowEnd.has_value();
-  record.stepAt    = 0;
-  record.routineAt = record.monster ? monsterWindowEnd->toInt() :
-                     std::min(npc.aiState.eTime.toInt(),npc.activityEvents.deadline.toInt());
+  record.npc               = &npc;
+  record.entered           = simTickClock;
+  record.poseClock         = npcAnimationClock;
+  record.monster           = monsterWindowEnd.has_value();
+  record.nativeThresholdMs = nativeThresholdMs;
+  record.stepAt            = 0;
+  record.routineAt         = record.monster ? monsterWindowEnd->toInt() :
+                             nativeThresholdMs!=0 ? npc.aiState.eTime.toInt() :
+                             std::min(npc.aiState.eTime.toInt(),npc.activityEvents.deadline.toInt());
   farIdle->routineDeadlines.emplace(record.routineAt,seq);
 
   npc.societySleeping      = true;
-  npc.societyPoseSuspended = record.monster ? npc.canPauseDistantPose(0) :
+  npc.societyPoseSuspended = (record.monster || nativeThresholdMs!=0) ? npc.canPauseDistantPose(0) :
                              !npc.societyGestureNeedsPose(farIdle->poseLead);
   updateSocietyDispatch(npc);
 
@@ -333,6 +348,29 @@ void WorldObjects::prepareFarIdle(uint64_t dt) {
     auto& record = found->second;
     record.stepAt = 0;
     auto& npc = *record.npc;
+    if(record.nativeThresholdMs!=0) {
+      if(npc.societyPoseSuspended && record.nativeThresholdMs<std::numeric_limits<uint64_t>::max()) {
+        const auto action = std::max(npc.aiState.sTime + record.nativeThresholdMs, npc.aiState.loopNextTime);
+        if(now + farIdle->poseLead >= action)
+          resumeFarIdlePose(npc,record.poseClock);
+        }
+      const bool loopDue = npc.aiState.loopNextTime<=now;
+      const bool actionDue = loopDue && record.nativeThresholdMs<std::numeric_limits<uint64_t>::max() &&
+                             now>=npc.aiState.sTime && (now-npc.aiState.sTime)>=record.nativeThresholdMs;
+      if(loopDue) {
+        const auto elapsed = societyDueStep(npc,record.entered);
+        if(elapsed>0) {
+          if(actionDue) {
+            wakeFarIdle(npc);
+            npc.simTick().pending = elapsed-dt;
+            continue;
+            }
+          npc.aiState.loopNextTime = now + npc.perceptionTimeClampt();
+          }
+        }
+      scheduleFarIdle(seq,now);
+      continue;
+      }
     if(npc.societyPoseSuspended && npc.societyGestureNeedsPose(farIdle->poseLead))
       resumeFarIdlePose(npc,record.poseClock);
     const auto* activity = npc.activityEvents.activity;
@@ -378,9 +416,16 @@ bool WorldObjects::tryFarIdle(Npc& npc) {
     ++simTiers.farIdleSkipped;
     return true;
     }
-  if(!npc.trySocietyEarlyTick(true))
-    return false;
-  sleepFarIdle(npc);
-  ++simTiers.farIdleSkipped;
-  return true;
+  if(npc.trySocietyEarlyTick(true)) {
+    sleepFarIdle(npc);
+    ++simTiers.farIdleSkipped;
+    return true;
+    }
+  uint64_t nativeThresholdMs = 0;
+  if(npc.tryFarNativeIdle(nativeThresholdMs)) {
+    sleepFarIdle(npc,{},nativeThresholdMs);
+    ++simTiers.farIdleSkipped;
+    return true;
+    }
+  return false;
   }

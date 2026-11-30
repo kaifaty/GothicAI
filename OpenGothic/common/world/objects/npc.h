@@ -719,9 +719,11 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     static bool supportsSocietyActivity(const ActivityEvents::Record& activity);
     const WayPoint* societyWaitingPoint() const;
     bool      societyFurnitureHold() const;
+    bool      isSettledSleep() const;
     bool      societyGestureNeedsPose(uint64_t leadMs) const;
     std::string_view societyRoutineBlocker(std::string_view state, bool groupPilot, bool wide) const;
     bool      trySocietyEarlyTick(bool standalone = false);
+    bool      tryFarNativeIdle(uint64_t& nextActionMs);
     bool      tryFarMonsterSleep(gtime& windowEnd);
     bool      societyWalkReady() const;
     void      stepSocietyWalk(uint64_t dt);

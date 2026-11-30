@@ -245,7 +245,7 @@ class WorldObjects final {
     void prepareFarIdle(uint64_t dt);
     void updateFarIdleInterest();
     bool tryFarIdle(Npc& npc);
-    void sleepFarIdle(Npc& npc, std::optional<gtime> monsterWindowEnd = {});
+    void sleepFarIdle(Npc& npc, std::optional<gtime> monsterWindowEnd = {}, uint64_t nativeThresholdMs = 0);
     void wakeFarIdle(Npc& npc);
     void wakeAllFarIdle();
     void scheduleFarIdle(uint32_t seq, uint64_t now);
