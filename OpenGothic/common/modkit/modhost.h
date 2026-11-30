@@ -29,6 +29,7 @@ namespace modkit {
 struct ModHostConfig final {
   size_t   memoryLimitBytes       = 8u * 1024u * 1024u; // 8 MiB per mod
   uint32_t cpuBudgetUs            = 2000u;              // 2.0 ms per callback
+  uint32_t initBudgetUs           = 50000u;             // 50 ms for one-shot init / hot-reload / save migrations
   uint32_t syncHookBudgetUs       = 250u;               // <= 0.25 ms for synchronous combat/spell/tooltip hooks
   uint32_t maxEventDepth          = 8u;
   uint32_t quarantineFaultLimit   = 5u;                 // consecutive faults before auto-disable (0 = never)
