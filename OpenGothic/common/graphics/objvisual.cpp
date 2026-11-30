@@ -650,7 +650,15 @@ void ObjVisual::processLayers(World& world) {
   }
 
 bool ObjVisual::isAnimIdle() const {
-  return type!=M_Mdl || mdl.view.pose().isIdle();
+  return type!=M_Mdl || !mdl.view.pose().hasLayerTransitions();
+  }
+
+bool ObjVisual::needsPoseUpdate() const {
+  return type==M_Mdl && mdl.view.needsPoseUpdate();
+  }
+
+bool ObjVisual::isStaticIdle() const {
+  return type!=M_Mdl || mdl.view.isStaticIdle();
   }
 
 void ObjVisual::syncPhysics() {

@@ -981,6 +981,14 @@ bool MdlVisual::canPauseAnimation() const {
   return true;
   }
 
+bool MdlVisual::needsPoseUpdate() const {
+  return skInst->needsPoseUpdate();
+  }
+
+bool MdlVisual::isStaticIdle() const {
+  return bodyRig==nullptr && !solver.hasAnyOverlay() && canPauseAnimation() && skInst->isSettledStatic();
+  }
+
 bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint64_t dt, bool force, bool pausePose) {
   Pose&    pose      = *skInst;
   uint64_t tickCount = world.tickCount();

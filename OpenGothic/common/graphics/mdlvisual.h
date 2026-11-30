@@ -137,6 +137,8 @@ class MdlVisual final {
     void                           setTorch(bool t, World& owner);
     bool                           isUsingTorch() const;
     bool                           canPauseAnimation() const;
+    bool                           needsPoseUpdate() const;
+    bool                           isStaticIdle() const;
     void                           skipAnimationSoundsThrough(uint64_t now) { skippedAnimationSoundUntil = now; }
 
     Pose&                          pose() { return *skInst; }

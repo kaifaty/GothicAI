@@ -86,9 +86,9 @@ void WorldObjects::updateAnimationTail(uint64_t dt, const Npc* player, bool skip
   if(!frozen) {
     FrameProfile::Scope interactive(FrameProfile::Zone::InteractiveAnimation);
     AnimationLod::beginPass();
-    interactiveObj.parallelFor([dt](Interactive& i){
-      i.updateAnimation(dt);
-      });
+    for(auto& i:interactiveObj)
+      if(!i->isAnimStatic())
+        i->updateAnimation(dt);
     AnimationLod::endPass();
     }
 

@@ -233,10 +233,17 @@ void Npc::updateRagdollQuestAnchor() {
      (!Settings::physicsFlags().ragdoll && !Settings::physicsFlags().meleePosture) || mvAlgo.state()!=MoveAlgo::Run)
     return;
   const auto now = owner.tickCount();
-  if(ragdollQuestReturn.hasAnchor && now>=ragdollQuestSampleTick && now-ragdollQuestSampleTick<250)
+  if(ragdollQuestSampleTick!=0 && now>=ragdollQuestSampleTick && now-ragdollQuestSampleTick<250)
     return;
   ragdollQuestSampleTick = now;
   const auto at = position();
+  if(ragdollQuestHasSamplePos && (at-ragdollQuestSamplePos).quadLength()<1.f) {
+    if(ragdollQuestReturn.hasAnchor)
+      ragdollQuestReturn.angle = angle;
+    return;
+    }
+  ragdollQuestSamplePos = at;
+  ragdollQuestHasSamplePos = true;
   const auto floor = owner.physic()->landRay(at+Vec3(0,15,0),45.f);
   if(!floor.hasCol || floor.n.y<0.7f || std::abs(floor.v.y-at.y)>30.f)
     return;
@@ -302,6 +309,9 @@ bool Npc::recoverSpellThrow() {
 
 void Npc::prepareRagdoll() {
   if(usesSimplifiedMovement())
+    return;
+  if(simTier()==NpcSimTier::Simplified && !ragdoll && !ragdollDormant && !isDown() && !isInAir() &&
+     !ragdollQuestReturn.armed && !ragdollQuestSpellThrow && arrowImpacts.empty() && !meleeKnockdown)
     return;
   if(!isDown() || !Settings::physicsFlags().spellPhysics)
     pendingSpellImpulse = {};
@@ -370,7 +380,8 @@ void Npc::prepareRagdoll() {
       recoverRagdoll();
     else {
       ragdollRecovering = false;
-      physic.setEnable(true);
+      if(!physic.isEnabled())
+        physic.setEnable(true);
       }
     const auto now = owner.tickCount();
     if(ragdollHasLastPosition && now>ragdollLastTick && now-ragdollLastTick<=250) {
@@ -408,6 +419,9 @@ void Npc::prepareLivingBody() {
     }
   const auto benchMode = meleeBenchMode();
   const bool benchRig = benchMode==MeleeBenchMode::Full || benchMode==MeleeBenchMode::Chain || benchMode==MeleeBenchMode::Blade;
+  if(!benchRig && simTier()==NpcSimTier::Simplified && !living && !spellFrozen() && !livingWasFrozen &&
+     arrowImpacts.empty() && !isMeleeFighter() && !SimHooks::navDemosFullSimulation(*this))
+    return;
   if(currentInteract!=nullptr)
     livingWasInteracting = true;
   else if(visual.pose().isStanding())

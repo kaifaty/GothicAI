@@ -53,7 +53,8 @@ class Interactive : public Vob, public AnimationSound, public AnimationInteracti
 
     int32_t             stateId() const { return state; }
     // Parked by the idle state machine: the world's tick walk skips it until a mutator wakes it.
-    bool                isParked() const { return parked.load(std::memory_order_relaxed); }
+    bool                isParked() const { return !animChanged && parked.load(std::memory_order_relaxed); }
+    bool                isAnimStatic() const { return animStatic.load(std::memory_order_relaxed); }
     uint32_t            zenId() const { return vobObjectID; }
     modkit::EntityId    entityId() const { return entId; }
     void                setEntityId(modkit::EntityId id) { entId = id; }
@@ -142,7 +143,10 @@ class Interactive : public Vob, public AnimationSound, public AnimationInteracti
     void                autoDetachNpc();
     void                implChState(bool next);
     bool                checkUseConditions(Npc& npc);
-    void                wake() { parked.store(false,std::memory_order_relaxed); }
+    void                wake() {
+      parked.store(false,std::memory_order_relaxed);
+      animStatic.store(false,std::memory_order_relaxed);
+      }
 
     auto                setAnim(Anim t) -> const Animation::Sequence*;
     bool                setAnim(Npc* npc, Anim dir);
@@ -193,6 +197,8 @@ class Interactive : public Vob, public AnimationSound, public AnimationInteracti
     // Idle parking (OPENGOTHIC_INTERACTIVE_LOD): set by tick at rest, cleared by every mutator. A worker may
     // wake it from an animation event while the main thread walks the tick list, hence atomic.
     std::atomic<bool>   parked{false};
+    // Static idle visual (OPENGOTHIC_INTERACTIVE_LOD): parked object with no animated/PFX/SFX pose work.
+    std::atomic<bool>   animStatic{false};
 
     std::vector<Pos>    attPos;
     ObjVisual           visual;

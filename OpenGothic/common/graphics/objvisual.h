@@ -48,6 +48,9 @@ class ObjVisual : public StreamedVisual {
     void processLayers(World& world);
     // No skeletal animation but idle ones: the interactive state machine may park such an object.
     bool isAnimIdle() const;
+    bool needsPoseUpdate() const;
+    // Settled static idle visual (non-skeletal or 1-frame skeletal with no active effects/events).
+    bool isStaticIdle() const;
     void syncPhysics();
 
     const ProtoMesh* protoMesh() const;

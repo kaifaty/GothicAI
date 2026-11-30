@@ -544,6 +544,7 @@ bool Pose::update(uint64_t tickCount, bool force) {
 
   bool needMkSkeleton = false;
   if(lastUpdate!=tickCount || force) {
+    bool hasDynamicFrame = false;
     rootNow = RootDriver();
     for(auto& i:lay) {
       const Animation::Sequence* seq = i.seq;
@@ -557,9 +558,13 @@ bool Pose::update(uint64_t tickCount, bool force) {
       if(numFrames==1 && !needToUpdate)
         continue; //mobsi
 
-      needMkSkeleton |= updateFrame(*seq,i.bs,i.sAnim,i.sOrigin,layerTime(i,tickCount));
+      const bool frameChanged = updateFrame(*seq,i.bs,i.sAnim,i.sOrigin,layerTime(i,tickCount));
+      needMkSkeleton |= frameChanged;
+      if(numFrames>1 && frameChanged)
+        hasDynamicFrame = true;
       }
-    needMkSkeleton |= settleRootShift(tickCount);
+    const bool rootChanged = settleRootShift(tickCount);
+    needMkSkeleton |= rootChanged;
     // The physical return already owns the transition from the shown pose. A second ordinary
     // offset underneath it would change its target, and is not part of the legacy pose save.
     blendingLayerPose = false;
@@ -568,9 +573,10 @@ bool Pose::update(uint64_t tickCount, bool force) {
     else
       blendingLayerPose = blend.apply(raw,base,numBones,tickCount);
     needMkSkeleton |= blendingLayerPose;
-    needMkSkeleton |= applyHalt(tickCount);
+    const bool haltChanged = applyHalt(tickCount);
+    needMkSkeleton |= haltChanged;
     lastUpdate   = tickCount;
-    needToUpdate = needMkSkeleton;
+    needToUpdate = hasDynamicFrame || rootChanged || blendingLayerPose || haltChanged;
     pendingLayerPose = false;
     }
 
@@ -1315,6 +1321,26 @@ bool Pose::isIdle() const {
   for(auto& i:lay)
     if(!i.seq->isIdle())
       return false;
+  return true;
+  }
+
+bool Pose::isSettledStatic() const {
+  if(lastUpdate==0 || trRevision==0 || needToUpdate || pendingLayerPose || blendingLayerPose ||
+     !physical.empty() || physicalReturning || stopUntil!=0 || hasLayerTickWork() ||
+     haltSeq!=nullptr || rootCarry!=Vec3())
+    return false;
+  for(const auto& i:lay) {
+    const Animation::Sequence* seq = i.seq;
+    if(0<i.comb && i.comb<=i.seq->comb.size()) {
+      if(auto sx = i.seq->comb[size_t(i.comb-1)])
+        seq = sx;
+      }
+    if(seq==nullptr || seq->data==nullptr || seq->animCls==Animation::Transition)
+      return false;
+    const auto& d = *seq->data;
+    if(d.numFrames>1 || !d.sfx.empty() || !d.gfx.empty() || !d.pfx.empty())
+      return false;
+    }
   return true;
   }
 

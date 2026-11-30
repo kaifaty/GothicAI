@@ -1057,7 +1057,7 @@ bool WorldObjects::execTriggerEvent(const TriggerEvent& e) {
 
 void WorldObjects::prepareRagdolls() {
   for(auto& npc:npcArr) {
-    if(npc->farOpponent)
+    if(npc->farOpponent || npc->societySleeping)
       continue;
     npc->prepareRagdoll();
     npc->prepareLivingBody();
@@ -1104,6 +1104,8 @@ void WorldObjects::pinAnimationLodTargets() {
     if(auto* t = npc->target()) {
       t->wakeSociety();
       t->setAnimationLodTargeted(true);
+      fighters.push_back(npc->position());
+      } else if(npc->hasMeleeWindow()) {
       fighters.push_back(npc->position());
       }
     }
@@ -1172,7 +1174,7 @@ void WorldObjects::updateAnimation(uint64_t dt) {
   const uint64_t gestureLead = 4*rate*dt;
   const uint32_t frame = animationLodFrame++;
   const auto now = owner.tickCount();
-  if(lod || societyLod || persistent)
+  if(lod || societyLod || persistent || Settings::physicsFlags().meleeBladeShadow || Settings::physicsFlags().meleePhysicsHits)
     pinAnimationLodTargets();
   // Animation uses the step before the game-clock multiplier is applied.
   npcAnimationClock += dt;

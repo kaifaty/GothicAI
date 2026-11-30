@@ -66,6 +66,9 @@ class Pose final {
     void               setObjectMatrix(const Tempest::Matrix4x4& obj, bool sync);
     bool               update(uint64_t tickCount, bool force);
     bool               needsLayerPoseUpdate() const { return pendingLayerPose || blendingLayerPose; }
+    bool               needsPoseUpdate() const { return lastUpdate==0 || needToUpdate || pendingLayerPose || blendingLayerPose; }
+    bool               isSettledStatic() const;
+    bool               hasLayerTransitions() const { return hasTransitions!=0; }
     bool               hasLayerTickWork() const { return hasEvents!=0 || hasTransitions!=0; }
 
     void               processLayers(AnimationSolver &solver, uint64_t tickCount);
