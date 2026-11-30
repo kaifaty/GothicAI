@@ -2,6 +2,7 @@
 #include "commandline.h"
 #include "dialoggraph.h"
 #include "npccontroller.h"
+#include "storyworld.h"
 #include "storygraph/exprjson.h"
 #include "world/npcactivityprobe.h"
 #include "game/definitions/basescripts.h"
@@ -2884,10 +2885,30 @@ void nativeStoryGraphContract(const std::filesystem::path& caseDir) {
   require(!message.Parse(snapshot.c_str()).HasParseError() && message.HasMember("npc"),
           "the bridge must emit an NPC snapshot");
   const auto& actor=message["npc"];
+  const auto oreValue=script.itemValueForQuery(*ore);
+  require(oreValue.has_value(),"native item catalog must expose ITMI_NUGGET value");
   require(std::string_view(actor["id"].GetString())==banditNames.front() &&
-          std::ranges::any_of(actor["inventory"].GetArray(),[](const auto& item) {
-            return std::string_view(item["item"].GetString())=="ITMI_NUGGET" && item["count"].GetInt()==1;
-            }),"the snapshot must name the intended NPC and its ore stack");
+          std::ranges::any_of(actor["inventory"].GetArray(),[&](const auto& item) {
+            return std::string_view(item["item"].GetString())=="ITMI_NUGGET" &&
+                   item["count"].GetInt()==1 &&
+                   item.HasMember("value") && item["value"].GetInt()==*oreValue;
+            }),"the snapshot must name the intended NPC, its ore stack and unit value");
+
+  const auto swordId=script.findItemInstance("ITMW_1H_VLK_SWORD");
+  const auto swordValue=swordId ? script.itemValueForQuery(*swordId) : std::nullopt;
+  require(swordValue.has_value(),"native item catalog must expose ITMW_1H_VLK_SWORD value");
+  StoryWorld story({},{});
+  rapidjson::Document itemQuery,itemReply;
+  itemQuery.Parse(R"({"items":["itmi_nugget","ITMW_1H_VLK_SWORD","BDT_1013_BANDIT_L","UNKNOWN"]})");
+  itemReply.Parse(story.state(world,itemQuery).c_str());
+  require(itemReply.IsObject() && itemReply.HasMember("item_values") && itemReply["item_values"].IsObject(),
+          "story_state must return item_values");
+  const auto& prices=itemReply["item_values"];
+  require(prices.MemberCount()==2 &&
+          prices.HasMember("ITMI_NUGGET") && prices["ITMI_NUGGET"].GetInt()==*oreValue &&
+          prices.HasMember("ITMW_1H_VLK_SWORD") && prices["ITMW_1H_VLK_SWORD"].GetInt()==*swordValue &&
+          itemReply["items"].HasMember("ITMI_NUGGET") && itemReply["items"].HasMember("ITMW_1H_VLK_SWORD"),
+          "story_state.item_values must return native catalog unit values only for known items");
 
   std::puts("Cavalorn and authored StoryGraph effects survived save and reload");
   gothic.clearGame().reset();

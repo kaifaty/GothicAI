@@ -7,6 +7,8 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <utility>
+#include <vector>
 
 #include "game/gamescript.h"
 
@@ -457,6 +459,7 @@ std::string StoryWorld::state(World& world, const rapidjson::Value& msg) {
     });
   w.EndObject();
 
+  std::vector<std::pair<std::string,int32_t>> itemValues;
   w.Key("items");
   w.StartObject();
   eachString(msg,"items",[&](const std::string& name) {
@@ -468,7 +471,17 @@ std::string StoryWorld::state(World& world, const rapidjson::Value& msg) {
       key(name);
       w.String(text.data(),rapidjson::SizeType(text.size()));
       }
+    if(const auto val = script.itemValueForQuery(*id))
+      itemValues.emplace_back(name,*val);
     });
+  w.EndObject();
+
+  w.Key("item_values");
+  w.StartObject();
+  for(const auto& [name,value] : itemValues) {
+    key(name);
+    w.Int(value);
+    }
   w.EndObject();
 
   if(auto target = msg.FindMember("deed_target"); target!=msg.MemberEnd() && target->value.IsObject()) {

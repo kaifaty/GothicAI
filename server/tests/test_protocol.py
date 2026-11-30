@@ -174,6 +174,17 @@ def test_v65_routine_distinguishes_unavailable_catalog_from_legacy_bridge():
         assert isinstance(routine, RoutineInfo) and routine.event_activities == catalog
 
 
+def test_v67_inventory_carries_script_unit_prices_and_accepts_older_snapshots():
+    assert PROTOCOL_VERSION >= 67
+    raw = FakeGame().snapshot("X")
+    entries = raw["npc"]["inventory"]
+    entries[0]["value"] = 3000
+    entries.append({**entries[0], "value": 0})
+    snapshot = parse_game_message(_json(raw))
+    assert isinstance(snapshot, Snapshot)
+    assert [item.value for item in snapshot.npc.inventory] == [3000, None, 0]
+
+
 def test_word_timings_are_optional_for_streamed_and_whole_audio():
     old = SayAudioCmd.model_validate_json('{"type":"say_audio","npc":"X","line":"AIB_1","data":"AA=="}')
     assert old.words is None and "words" not in json.loads(old.to_json())
