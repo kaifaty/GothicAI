@@ -45,6 +45,8 @@ class SceneGlobals final {
       VF_HIZ_VERIFY  = 0x800,
       VF_HIZ_HISTORY_REFERENCE = 0x1000,
       VF_SPECULAR_AA = 0x2000,
+      VF_PROBE_SPECULAR = 0x4000,
+      VF_SURFACE_REFL = 0x8000,
       };
 
     static bool isShadowView(VisCamera v);
@@ -80,6 +82,8 @@ class SceneGlobals final {
     void setVsmLampSides(uint32_t sides);
     // bench `vsm study <bits>`: the shadow test on a mesh's facets, VSM_STUDY_* of scene.glsl (0: the game's)
     void setVsmStudy(uint32_t bits);
+    // PBR environment reflections: directional L2 GI probe specular (2a) and pre-TAA traced surface reflections (2b)
+    void setReflectionsFlags(bool probeSpecular, bool surfaceRefl);
 
     void setTime(uint64_t time);
     void commitUbo(uint8_t fId);

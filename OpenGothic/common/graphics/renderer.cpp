@@ -587,7 +587,8 @@ void Renderer::resetTemporal() {
 void Renderer::resetViewHistory() {
   taa.valid  = false;
   ssao.valid = false;
-  waterRefl.valid = false;
+  waterRefl.valid   = false;
+  surfaceRefl.valid = false;
   camHistory.hasCur = false;
   treeHistory.valid = false;
   boughHiZDiag.valid = false;
@@ -801,7 +802,8 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
     taa.history[1] = Attachment();
     }
   taa.valid = false;
-  waterRefl.valid = false;
+  waterRefl.valid   = false;
+  surfaceRefl.valid = false;
 
   if(settings.aaEnabled) {
     cmaa2.workingEdges               = device.image2d(TextureFormat::R8, (w + 1) / 2, h);
@@ -895,7 +897,8 @@ void Renderer::prepareScene(Attachment& result, Encoder<CommandBuffer>& cmd, uin
     prepareFrame(result, cmd, fId, *wview, *camera);
     } else {
     taa.valid = false;
-  waterRefl.valid = false; // a video or no world: the next world frame starts over
+  waterRefl.valid   = false;
+  surfaceRefl.valid = false; // a video or no world: the next world frame starts over
     boughHiZDiag.valid = false;
     }
   }
@@ -1007,6 +1010,21 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
   wview.setVsmLampSides(!Shaders::options().doMeshShading ? 1u : (benchVsmLampSides!=0 ? benchVsmLampSides : settings.vsmLampSides));
 
   wview.setVsmStudy(benchVsmStudy);
+  {
+    const auto requestedRefl = (benchReflectionsMode>=0 && benchReflectionsMode<=int32_t(Reflections::Mode::Hybrid))
+                                 ? Reflections::Mode(benchReflectionsMode)
+                                 : settings.reflectionsMode;
+    const bool hasRt         = Shaders::options().doRayQuery && !wview.sceneGlobals().rtScene.tlas.isEmpty();
+    const auto reflMode      = Reflections::resolveMode(requestedRefl, hasRt, settings.zEnvMappingEnabled);
+    const bool probeSpecular = (reflMode!=Reflections::Mode::Sky) && settings.giMethod==GiMethod::Probes &&
+                               Shaders::options().doMaterialMaps;
+    const bool surfaceReflOn = (reflMode==Reflections::Mode::Rt || reflMode==Reflections::Mode::Hybrid) &&
+                               hasRt && Shaders::options().doMaterialMaps && !captureLandscapeDepth;
+    wview.setReflectionsFlags(probeSpecular, surfaceReflOn);
+    surfaceRefl.activeThisFrame = surfaceReflOn;
+    if(!surfaceReflOn)
+      surfaceRefl.valid = false;
+    }
 
   static bool updFr = true;
   if(updFr){
@@ -1193,6 +1211,8 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   drawLightTreeDbg(sceneLinear, cmd, wview);
 
   stashSceneAux(cmd);
+  if(surfaceRefl.activeThisFrame)
+    drawSurfaceReflections(cmd, wview);
   lightingTiming.finish();
 
   FrameProfile::Scope waterTiming(FrameProfile::Zone::EncodeWater);
@@ -1452,6 +1472,125 @@ void Renderer::drawGWater(Encoder<CommandBuffer>& cmd, WorldView& view) {
   //                    {zbuffer, Tempest::Preserve, Tempest::Preserve});
   cmd.setDebugMarker("GWater");
   view.drawWater(cmd);
+  }
+
+void Renderer::drawSurfaceReflections(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
+  const auto  requested = (benchReflectionsMode>=0 && benchReflectionsMode<=int32_t(Reflections::Mode::Hybrid))
+                              ? Reflections::Mode(benchReflectionsMode)
+                              : settings.reflectionsMode;
+  const auto& scene     = wview.sceneGlobals();
+  const bool  hasRt     = Shaders::options().doRayQuery && !scene.rtScene.tlas.isEmpty();
+  const auto  mode      = Reflections::resolveMode(requested, hasRt, settings.zEnvMappingEnabled);
+  if(!hasRt || !Shaders::options().doMaterialMaps ||
+     (mode!=Reflections::Mode::Rt && mode!=Reflections::Mode::Hybrid)) {
+    surfaceRefl.valid = false;
+    return;
+    }
+
+  const bool useGi = settings.giMethod==GiMethod::Probes && Shaders::isGi1Supported() &&
+                     !lightsTree.bvh.isEmpty() && !gi.hashTable.isEmpty() &&
+                     !gi.probes.isEmpty() && !gi.probesLighting.isEmpty();
+  const RenderPipeline& tracePso = useGi ? shaders.surfaceReflectionRT : shaders.surfaceReflectionRTNoGi;
+
+  const Size sz      = gbufDiffuse.size();
+  const bool resized = surfaceRefl.history[0].size()!=sz || surfaceRefl.history[1].size()!=sz;
+  // Reuse waterRefl.raw as transient Pass-1 target: drawReflections clears it later after drawGWater.
+  auto& raw   = usesAttachment(waterRefl.raw,          TextureFormat::RGBA16F, sz);
+  auto& hist0 = usesAttachment(surfaceRefl.history[0], TextureFormat::RGBA16F, sz);
+  auto& hist1 = usesAttachment(surfaceRefl.history[1], TextureFormat::RGBA16F, sz);
+  (void)hist0; (void)hist1;
+
+  // Pass 1: tiled 1-spp GGX VNDF reflection trace -> vec4(radiancePostExp, rayT_cm).
+  Reflections::Push push = {};
+  push.flags = (mode==Reflections::Mode::Hybrid) ? Reflections::FlagUseSsr : 0u;
+  cmd.setFramebuffer({{raw, Vec4(0,0,0,0), Tempest::Preserve}});
+  cmd.setDebugMarker("SurfaceRefl-trace");
+  cmd.setPushData(push);
+  cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1,  sceneOpaque, Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(2,  gbufDiffuse, Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(3,  gbufOrm,     Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(4,  gbufNormal,  Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(5,  zbuffer,     Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(6,  scene.rtScene.tlas);
+  cmd.setBinding(7,  Sampler::bilinear());
+  cmd.setBinding(8,  scene.rtScene.tex);
+  cmd.setBinding(9,  scene.rtScene.vbo);
+  cmd.setBinding(10, scene.rtScene.ibo);
+  cmd.setBinding(11, scene.rtScene.rtDesc);
+  cmd.setBinding(12, sky.viewCldLut, sky.sampler);
+  cmd.setBinding(13, sky.irradianceLut);
+  if(useGi) {
+    cmd.setBinding(14, lightsTree.bvh);
+    cmd.setBinding(15, gi.hashTable);
+    cmd.setBinding(16, gi.probes);
+    cmd.setBinding(17, gi.probesLighting, Sampler::nearest());
+    }
+  cmd.setBinding(18, sceneDepth, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setPipeline(tracePso);
+  if(Shaders::options().doMeshShading)
+    cmd.dispatchMeshThreads(sz);
+  else
+    cmd.draw(nullptr, 0, 3);
+
+  // Pass 2: virtual-motion + gbufMotion temporal accumulation with normal/depth-guided YCoCg clamp.
+  struct TaaPush {
+    Matrix4x4 reproject;
+    uint32_t  reset     = 0;
+    float     maxWeight = 16.f;
+    } taaPush;
+  const bool resetHist = !surfaceRefl.valid || resized || !camHistory.continuous || surfaceRefl.lastMode!=int32_t(mode);
+  if(resetHist) {
+    taaPush.reproject = Matrix4x4::mkIdentity();
+    taaPush.reset     = 1;
+    } else {
+    taaPush.reproject = taa.active
+        ? (taa.valid ? taa.reproject : Matrix4x4::mkIdentity())
+        : Taa::reprojection(camHistory.cur, camHistory.prev, Matrix4x4::mkIdentity());
+    taaPush.reset     = (taa.active && !taa.valid) ? 1u : 0u;
+    }
+
+  auto& nextHist = surfaceRefl.history[surfaceRefl.cur];
+  auto& prevHist = surfaceRefl.history[surfaceRefl.cur^1];
+  cmd.setFramebuffer({{nextHist, Vec4(0,0,0,0), Tempest::Preserve}});
+  cmd.setDebugMarker("SurfaceRefl-taa");
+  cmd.setPushData(taaPush);
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, raw,         Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(2, gbufDiffuse, Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(3, gbufOrm,     Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(4, gbufNormal,  Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(5, zbuffer,     Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(6, prevHist,    Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(7, gbufMotion,  Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setPipeline(shaders.surfaceReflectionTaa);
+  if(Shaders::options().doMeshShading)
+    cmd.dispatchMeshThreads(sz);
+  else
+    cmd.draw(nullptr, 0, 3);
+
+  // Pass 3: roughness-scaled edge-aware bilateral filter + EnvBRDF additive composite into sceneLinear.
+  cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}});
+  cmd.setDebugMarker("SurfaceRefl-apply");
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, nextHist,    Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, gbufDiffuse, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(3, gbufOrm,     Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(4, gbufNormal,  Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(5, zbuffer,     Sampler::nearest(ClampMode::ClampToEdge));
+  if(ContactAo::enabled() && !ssao.ssaoBlur.isEmpty())
+    cmd.setBinding(6, ssao.ssaoBlur, Sampler::nearest(ClampMode::ClampToEdge));
+  else
+    cmd.setBinding(6, Resources::fallbackBlack(), Sampler::nearest());
+  cmd.setPipeline(shaders.surfaceReflectionApply);
+  if(Shaders::options().doMeshShading)
+    cmd.dispatchMeshThreads(sz);
+  else
+    cmd.draw(nullptr, 0, 3);
+
+  surfaceRefl.cur     ^= 1;
+  surfaceRefl.valid    = true;
+  surfaceRefl.lastMode = int32_t(mode);
   }
 
 void Renderer::drawReflections(Encoder<CommandBuffer>& cmd, const WorldView& wview) {

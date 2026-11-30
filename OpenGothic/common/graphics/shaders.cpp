@@ -203,6 +203,13 @@ void Shaders::compileShaders() noexcept {
     waterReflectionRTNoGi = reflectionShader("water_reflection_rt_nogi.frag.sprv", opts.doMeshShading, false);
     if(isGi1Supported())
       waterReflectionRT   = reflectionShader("water_reflection_rt.frag.sprv",      opts.doMeshShading, false);
+    if(opts.doMaterialMaps) {
+      surfaceReflectionRTNoGi = reflectionShader("surface_reflection_rt_nogi.frag.sprv", opts.doMeshShading, false, "surface_reflection.mesh.sprv");
+      surfaceReflectionTaa    = reflectionShader("surface_reflection_taa.frag.sprv",     opts.doMeshShading, false, "surface_reflection.mesh.sprv");
+      surfaceReflectionApply  = reflectionShader("surface_reflection_apply.frag.sprv",   opts.doMeshShading, true,  "surface_reflection.mesh.sprv");
+      if(isGi1Supported())
+        surfaceReflectionRT   = reflectionShader("surface_reflection_rt.frag.sprv",      opts.doMeshShading, false, "surface_reflection.mesh.sprv");
+      }
     }
 
   {
@@ -901,7 +908,8 @@ RenderPipeline Shaders::inWaterShader(std::string_view name, bool isScattering) 
   return device.pipeline(Triangles,state,vs,fs);
   }
 
-RenderPipeline Shaders::reflectionShader(std::string_view name, bool hasMeshlets, bool additive) {
+RenderPipeline Shaders::reflectionShader(std::string_view name, bool hasMeshlets, bool additive,
+                                         std::string_view meshShader) {
   auto& device = Resources::device();
 
   RenderState state;
@@ -918,7 +926,7 @@ RenderPipeline Shaders::reflectionShader(std::string_view name, bool hasMeshlets
   auto fs = device.shader(sh.data,sh.len);
 
   if(hasMeshlets) {
-    sh = GothicShader::get("water_reflection.mesh.sprv");
+    sh = GothicShader::get(meshShader);
     vs = device.shader(sh.data,sh.len);
     }
 

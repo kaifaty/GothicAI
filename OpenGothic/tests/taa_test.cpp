@@ -627,6 +627,25 @@ void reflectionsMath() {
   const float fB = Reflections::ssrEdgeFade(0.5f, 0.96f);
   require(fL > 0.4f && fL < 0.6f, "fade midpoint near 0.5");
   require(std::abs(fL - fR)<1e-5f && std::abs(fL - fT)<1e-5f && std::abs(fT - fB)<1e-5f, "fade symmetric on all 4 edges");
+
+  // PBR surface reflection handoff (step 2): rough wood stays untouched (0.0), smooth glass & polished metal
+  // (r <= 0.30) take 1.0 traced RT, medium gloss blends smoothly over 0.30..0.45, brushed metals >= 0.45 go
+  // 100% to noise-free directional L2 GI probes.
+  require(Reflections::surfaceReflWeight(0.85f, 0.0f)==0.0f, "rough wood must have 0 surface refl weight");
+  require(Reflections::surfaceReflWeight(0.80f, 0.0f)==0.0f, "rough dielectric 0.80 excluded");
+  require(Reflections::surfaceReflWeight(0.25f, 0.0f)==1.0f, "window glass takes full traced reflections");
+  require(Reflections::surfaceReflWeight(0.15f, 0.90f)==1.0f, "polished metal takes full traced reflections");
+  const float glossMid = Reflections::surfaceReflWeight(0.375f, 0.80f);
+  require(glossMid > 0.45f && glossMid < 0.55f, "medium gloss blends smoothly around 0.5 at r=0.375");
+  require(Reflections::surfaceReflWeight(0.55f, 0.85f)==0.0f, "brushed metal >= 0.45 goes 100% to L2 GI probes");
+  // Monotonic non-increasing in roughness for metals.
+  float prevW = 1.0f;
+  for(int i=0; i<=100; ++i) {
+    const float r = float(i) * 0.01f;
+    const float w = Reflections::surfaceReflWeight(r, 1.0f);
+    require(w >= 0.0f && w <= 1.0f && w <= prevW + 1e-6f, "surfaceReflWeight monotonic in [0,1]");
+    prevW = w;
+    }
   }
 
 int main() {

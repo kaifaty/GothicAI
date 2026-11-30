@@ -258,6 +258,14 @@ void SceneGlobals::setVsmStudy(uint32_t bits) {
   uboGlobalCpu.vsmStudy = bits;
   }
 
+void SceneGlobals::setReflectionsFlags(bool probeSpecular, bool surfaceRefl) {
+  uboGlobalCpu.viewFlags &= ~(VF_PROBE_SPECULAR | VF_SURFACE_REFL);
+  if(probeSpecular)
+    uboGlobalCpu.viewFlags |= VF_PROBE_SPECULAR;
+  if(surfaceRefl)
+    uboGlobalCpu.viewFlags |= VF_SURFACE_REFL;
+  }
+
 void SceneGlobals::setUnderWater(bool w) {
   uboGlobalCpu.underWater = w ? 1 : 0;
   }

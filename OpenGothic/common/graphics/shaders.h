@@ -87,6 +87,8 @@ class Shaders {
     Tempest::RenderPipeline  waterReflection, waterReflectionSSR;
     Tempest::RenderPipeline  waterReflectionRT, waterReflectionRTNoGi;
     Tempest::RenderPipeline  waterReflectionTaa, waterReflectionDown, waterReflectionApply;
+    Tempest::RenderPipeline  surfaceReflectionRT, surfaceReflectionRTNoGi;
+    Tempest::RenderPipeline  surfaceReflectionTaa, surfaceReflectionApply;
 
     Tempest::RenderPipeline  tonemapping, tonemappingUpscale;
     Tempest::RenderPipeline  motionView; // debug: gbufMotion as the frame (OPENGOTHIC_MOTION_VIEW=1)
@@ -195,7 +197,8 @@ class Shaders {
     void compileGrassShaders(bool historySupported);
     Tempest::RenderPipeline  fogShader (std::string_view name);
     Tempest::RenderPipeline  inWaterShader   (std::string_view name, bool isScattering);
-    Tempest::RenderPipeline  reflectionShader(std::string_view name, bool hasMeshlets, bool additive = false);
+    Tempest::RenderPipeline  reflectionShader(std::string_view name, bool hasMeshlets, bool additive = false,
+                                              std::string_view meshShader = "water_reflection.mesh.sprv");
     Tempest::RenderPipeline  ambientLightShader(std::string_view name);
     Tempest::RenderPipeline bloodDecalShader(bool materialMaps);
 
