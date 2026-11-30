@@ -26,7 +26,9 @@ Methods (params in brackets):
     session.stop
     mods.list                          discovered mods in resolved load order with errors
     mods.toggle [id, enabled]          enable or disable one mod; returns updated mods inventory
-    mods.install [path]                validate & install a .gmod/.zip; returns installed & inventory
+    mods.install [path, sha256?]       validate & install a .gmod/.zip; returns installed & inventory
+    mods.install_url [url, sha256?]    download an HTTPS .gmod/.zip, verify SHA-256 & install
+    mods.export [id, path]             export an installed mod to a deterministic .gmod archive
     mods.remove [id]                   remove an installed mod directory; returns updated mods inventory
     mods.ensure_dir                    ensure the configured mods directory exists; returns {"dir"}
     update.start                       release the install lock, update via systemd; restart when finished
@@ -80,8 +82,10 @@ from .mods import (
     ModError,
     effective_mods_dir,
     ensure_mods_dir,
+    export_mod,
     inspect_mods,
     install_archive,
+    install_from_url,
     remove_mod,
     toggle_mod,
 )
@@ -172,6 +176,8 @@ class Control:
             "mods.list": self.mods_list,
             "mods.toggle": self.mods_toggle,
             "mods.install": self.mods_install,
+            "mods.install_url": self.mods_install_url,
+            "mods.export": self.mods_export,
             "mods.remove": self.mods_remove,
             "mods.ensure_dir": self.mods_ensure_dir,
             "update.start": self.update_start,
@@ -277,11 +283,25 @@ class Control:
         toggle_mod(config, id, bool(enabled))
         return await self.mods_list()
 
-    async def mods_install(self, path: str) -> dict[str, Any]:
+    async def mods_install(self, path: str, sha256: str | None = None) -> dict[str, Any]:
         config = self._config()
         mods_dir = effective_mods_dir(config.settings.mods.dir)
-        installed = await asyncio.to_thread(install_archive, Path(path), mods_dir)
+        installed = await asyncio.to_thread(install_archive, Path(path), mods_dir, expected_sha256=sha256)
         return {"installed": installed.plain(), "inventory": await self.mods_list()}
+
+    async def mods_install_url(self, url: str, sha256: str | None = None) -> dict[str, Any]:
+        config = self._config()
+        mods_dir = effective_mods_dir(config.settings.mods.dir)
+        installed, digest = await asyncio.to_thread(
+            install_from_url, url, mods_dir, expected_sha256=sha256
+        )
+        return {"installed": installed.plain(), "sha256": digest, "inventory": await self.mods_list()}
+
+    async def mods_export(self, id: str, path: str) -> dict[str, Any]:  # noqa: A002
+        config = self._config()
+        mods_dir = effective_mods_dir(config.settings.mods.dir)
+        result = await asyncio.to_thread(export_mod, id, mods_dir, Path(path))
+        return result.plain()
 
     async def mods_remove(self, id: str) -> dict[str, Any]:  # noqa: A002
         config = self._config()

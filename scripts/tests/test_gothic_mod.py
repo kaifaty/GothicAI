@@ -103,3 +103,49 @@ def test_inspect_save_reads_mod_sections(tmp_path: Path, capsys) -> None:
     assert gothic_mod.main(["inspect-save", str(sav)]) == 0
     text = capsys.readouterr().out
     assert "ember_smithing@1.0.0" in text
+
+
+def test_verify_and_pack_catalog_examples(tmp_path: Path, capsys) -> None:
+    examples_dir = REPO_ROOT / "mods" / "examples"
+    dist_dir = tmp_path / "release"
+    assert (
+        gothic_mod.main(
+            [
+                "pack-catalog",
+                str(examples_dir),
+                str(dist_dir),
+                "--base-url",
+                "https://example.invalid/releases/v1.3",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    catalog_path = dist_dir / "catalog.json"
+    assert catalog_path.is_file()
+    catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    assert catalog["schema_version"] == 1
+    by_id = {m["id"]: m for m in catalog["mods"]}
+    assert {"ember_smithing", "guild_renown", "ember_combat", "forge_trial"}.issubset(by_id.keys())
+
+    ember = by_id["ember_combat"]
+    assert ember["url"] == f"https://example.invalid/releases/v1.3/{ember['file']}"
+    pkg_path = dist_dir / ember["file"]
+    assert pkg_path.is_file()
+
+    # Verify succeeds with matching SHA-256 and fails on mismatch.
+    assert gothic_mod.main(["verify", str(pkg_path), "--sha256", ember["sha256"], "--json"]) == 0
+    verified = json.loads(capsys.readouterr().out)
+    assert verified["id"] == "ember_combat"
+    assert verified["sha256"] == ember["sha256"]
+
+    assert gothic_mod.main(["verify", str(pkg_path), "--sha256", "0" * 64]) != 0
+    capsys.readouterr()
+
+    # Verify rejects zip-slip archive.
+    evil = tmp_path / "evil.gmod"
+    with zipfile.ZipFile(evil, "w") as zf:
+        zf.writestr("evil/mod.json", json.dumps({"id": "evil", "version": "1.0.0"}))
+        zf.writestr("../escape.txt", "nope")
+    assert gothic_mod.main(["verify", str(evil)]) != 0

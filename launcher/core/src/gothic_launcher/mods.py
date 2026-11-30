@@ -7,28 +7,36 @@ Mirrors the engine's `ContentRegistry::resolveLoadOrder` and `modkit::discoverMo
 
 from __future__ import annotations
 
+import hashlib
 import heapq
 import json
 import os
 import re
 import shutil
+import urllib.error
+import urllib.request
 import zipfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
+from urllib.parse import urlsplit
 
 from .settings import Config
 
 MODS_DIR = Path.home() / ".local" / "share" / "gothic-ai" / "mods"
 MOD_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
 SDK_API_RE = re.compile(r"^\^?1(?:\.\d+){1,2}$")
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 # Kept in sync with scripts/gothic_mod.py (checked by launcher/core/tests/test_mods.py).
 FORBIDDEN_PACK_EXTS = frozenset({
     ".vdf", ".zen", ".dat", ".bik", ".sav", ".blend",
     ".mrm", ".mdm", ".man", ".mdh", ".mms", ".tex", ".sgt", ".dls",
 })
+DETERMINISTIC_ZIP_TIME = (2026, 1, 1, 0, 0, 0)
 MAX_ARCHIVE_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
+MAX_ARCHIVE_DOWNLOAD_BYTES = 256 * 1024 * 1024
+_DOWNLOAD_CHUNK_BYTES = 64 * 1024
 
 
 class ModError(Exception):
@@ -84,6 +92,48 @@ class ModInventory:
             "mods": [m.plain() for m in self.mods],
             "load_order": list(self.load_order),
             "errors": list(self.errors),
+        }
+
+
+@dataclass(frozen=True)
+class ArchiveMeta:
+    id: str
+    version: str
+    sdk_api: str
+    title: str
+    description: str
+    sha256: str
+    size_bytes: int
+    file_count: int
+
+    def plain(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "version": self.version,
+            "sdk_api": self.sdk_api,
+            "title": self.title,
+            "description": self.description,
+            "sha256": self.sha256,
+            "size_bytes": self.size_bytes,
+            "file_count": self.file_count,
+        }
+
+
+@dataclass(frozen=True)
+class ExportResult:
+    id: str
+    version: str
+    path: str
+    sha256: str
+    size_bytes: int
+
+    def plain(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "version": self.version,
+            "path": self.path,
+            "sha256": self.sha256,
+            "size_bytes": self.size_bytes,
         }
 
 
@@ -313,6 +363,27 @@ def toggle_mod(config: Config, mod_id: str, enabled: bool) -> list[str]:
     return updated
 
 
+def normalize_sha256(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip().lower()
+    if not cleaned:
+        return None
+    if cleaned.startswith("sha256:"):
+        cleaned = cleaned[len("sha256:") :].strip()
+    if not SHA256_RE.fullmatch(cleaned):
+        raise ModError("Некорректный SHA-256: ожидается 64 шестнадцатеричных символа")
+    return cleaned
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        while chunk := fh.read(_DOWNLOAD_CHUNK_BYTES):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def _validate_zip_member(info: zipfile.ZipInfo) -> PurePosixPath:
     name = info.filename
     if not name or "\0" in name or "\\" in name:
@@ -325,10 +396,21 @@ def _validate_zip_member(info: zipfile.ZipInfo) -> PurePosixPath:
     return rel
 
 
-def install_archive(archive_path: Path, mods_dir: Path) -> ModInfo:
+def _read_and_validate_archive(
+    archive_path: Path,
+    *,
+    expected_sha256: str | None = None,
+) -> tuple[_ParsedManifest, list[tuple[PurePosixPath, bytes]], str, int]:
     archive_path = archive_path.expanduser()
     if not archive_path.is_file():
         raise ModError(f"Файл архива не найден: {archive_path}")
+
+    expected = normalize_sha256(expected_sha256)
+    digest = sha256_file(archive_path)
+    if expected is not None and digest != expected:
+        raise ModError(f"Несовпадение SHA-256 для '{archive_path.name}': ожидалось {expected[:16]}…, получено {digest[:16]}…")
+    size_bytes = archive_path.stat().st_size
+
     try:
         zf_ctx = zipfile.ZipFile(archive_path, "r")
     except (OSError, zipfile.BadZipFile) as err:
@@ -372,7 +454,7 @@ def install_archive(archive_path: Path, mods_dir: Path) -> ModInfo:
             manifest_data = json.loads(zf.read(manifest_rel.as_posix()).decode("utf-8"))
         except Exception as err:
             raise ModError(f"Некорректный mod.json: {err}") from None
-        parsed = _parse_manifest_dict(manifest_data, archive_path.name, mods_dir / "placeholder")
+        parsed = _parse_manifest_dict(manifest_data, archive_path.name, archive_path.parent / "placeholder")
 
         # Validate all JSON files in the archive before writing to disk.
         extracted: list[tuple[PurePosixPath, bytes]] = []
@@ -387,6 +469,35 @@ def install_archive(archive_path: Path, mods_dir: Path) -> ModInfo:
                 except Exception as err:
                     raise ModError(f"Некорректный JSON '{dest_rel.as_posix()}': {err}") from None
             extracted.append((dest_rel, payload))
+
+    return parsed, extracted, digest, size_bytes
+
+
+def verify_archive(archive_path: Path, *, expected_sha256: str | None = None) -> ArchiveMeta:
+    parsed, extracted, digest, size_bytes = _read_and_validate_archive(
+        archive_path, expected_sha256=expected_sha256
+    )
+    return ArchiveMeta(
+        id=parsed.id,
+        version=parsed.version,
+        sdk_api=parsed.sdk_api,
+        title=parsed.title,
+        description=parsed.description,
+        sha256=digest,
+        size_bytes=size_bytes,
+        file_count=len(extracted),
+    )
+
+
+def install_archive(
+    archive_path: Path,
+    mods_dir: Path,
+    *,
+    expected_sha256: str | None = None,
+) -> ModInfo:
+    parsed, extracted, _digest, _size = _read_and_validate_archive(
+        archive_path, expected_sha256=expected_sha256
+    )
 
     ensure_mods_dir(mods_dir)
     target = mods_dir / parsed.id
@@ -423,7 +534,79 @@ def install_archive(archive_path: Path, mods_dir: Path) -> ModInfo:
     return installed
 
 
-def remove_mod(mod_id: str, mods_dir: Path) -> None:
+def install_from_url(
+    url: str,
+    mods_dir: Path,
+    *,
+    expected_sha256: str | None = None,
+    timeout_s: float = 30.0,
+    max_bytes: int = MAX_ARCHIVE_DOWNLOAD_BYTES,
+    _opener: Callable[..., Any] | None = None,
+) -> tuple[ModInfo, str]:
+    cleaned_url = url.strip()
+    parts = urlsplit(cleaned_url)
+    if parts.scheme.lower() != "https" or not parts.netloc:
+        raise ModError("Поддерживаются только защищённые ссылки https:// на архив .gmod или .zip")
+    expected = normalize_sha256(expected_sha256)
+
+    ensure_mods_dir(mods_dir)
+    tmp_path = mods_dir / f".download-{os.getpid()}-{os.urandom(4).hex()}.gmod"
+    opener = _opener or urllib.request.urlopen
+    req = urllib.request.Request(
+        cleaned_url,
+        headers={"User-Agent": "GothicAI-Launcher/1.3"},
+    )
+    h = hashlib.sha256()
+    written = 0
+    try:
+        try:
+            resp_ctx = opener(req, timeout=timeout_s)
+        except urllib.error.HTTPError as err:
+            raise ModError(f"Сервер вернул ошибку HTTP {err.code} при скачивании мода") from None
+        except urllib.error.URLError as err:
+            raise ModError(f"Не удалось скачать архив мода: {err.reason}") from None
+        except OSError as err:
+            raise ModError(f"Не удалось скачать архив мода: {err}") from None
+
+        with resp_ctx as resp:
+            headers = getattr(resp, "headers", None)
+            if headers is not None:
+                cl_raw = headers.get("Content-Length")
+                if cl_raw is not None:
+                    try:
+                        if int(cl_raw) > max_bytes:
+                            raise ModError(
+                                f"Размер архива превышает лимит скачивания ({max_bytes // (1024 * 1024)} МБ)"
+                            )
+                    except ValueError:
+                        pass
+            with tmp_path.open("wb") as out:
+                while True:
+                    chunk = resp.read(_DOWNLOAD_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    if written > max_bytes:
+                        raise ModError(
+                            f"Размер скачиваемого архива превышает лимит ({max_bytes // (1024 * 1024)} МБ)"
+                        )
+                    h.update(chunk)
+                    out.write(chunk)
+
+        digest = h.hexdigest()
+        if expected is not None and digest != expected:
+            raise ModError(f"Несовпадение SHA-256: ожидалось {expected[:16]}…, получено {digest[:16]}…")
+        installed = install_archive(tmp_path, mods_dir, expected_sha256=digest)
+        return installed, digest
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+
+def _locate_mod_dir(mod_id: str, mods_dir: Path) -> Path:
     if not MOD_ID_RE.fullmatch(mod_id):
         raise ModError(f"Некорректный id мода: {mod_id!r}")
     if not mods_dir.is_dir():
@@ -451,5 +634,62 @@ def remove_mod(mod_id: str, mods_dir: Path) -> None:
         raise ModError(f"Мод '{mod_id}' не найден в {mods_dir}")
     resolved = target.resolve()
     if resolved.parent != root_resolved:
-        raise ModError(f"Отказ удаления пути вне папки модов: {target}")
+        raise ModError(f"Отказ доступа к пути вне папки модов: {target}")
+    return resolved
+
+
+def export_mod(mod_id: str, mods_dir: Path, out_path: Path) -> ExportResult:
+    mod_dir = _locate_mod_dir(mod_id, mods_dir)
+    manifest_path = mod_dir / "mod.json"
+    try:
+        manifest_raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except Exception as err:
+        raise ModError(f"Некорректный mod.json у '{mod_id}': {err}") from None
+    parsed = _parse_manifest_dict(manifest_raw, mod_dir.name, mod_dir)
+
+    files: list[Path] = []
+    for path in sorted(mod_dir.rglob("*")):
+        if path.is_symlink():
+            raise ModError(f"Символические ссылки в моде запрещены: {path.relative_to(mod_dir)}")
+        if not path.is_file():
+            continue
+        ext = path.suffix.lower()
+        if ext in FORBIDDEN_PACK_EXTS:
+            raise ModError(f"Мод содержит запрещённый формат файла ({ext}): {path.relative_to(mod_dir)}")
+        if ext == ".json":
+            try:
+                json.loads(path.read_text(encoding="utf-8"))
+            except Exception as err:
+                raise ModError(f"Некорректный JSON '{path.relative_to(mod_dir)}': {err}") from None
+        files.append(path)
+
+    out_path = out_path.expanduser().resolve()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_zip = out_path.parent / f".export-{parsed.id}-{os.getpid()}.tmp"
+    try:
+        with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for path in files:
+                rel = f"{parsed.id}/{path.relative_to(mod_dir).as_posix()}"
+                zi = zipfile.ZipInfo(rel, date_time=DETERMINISTIC_ZIP_TIME)
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                zi.external_attr = 0o644 << 16
+                zf.writestr(zi, path.read_bytes())
+        os.replace(tmp_zip, out_path)
+    except Exception as err:
+        if tmp_zip.exists():
+            tmp_zip.unlink(missing_ok=True)
+        raise ModError(f"Не удалось экспортировать мод '{parsed.id}': {err}") from None
+
+    digest = sha256_file(out_path)
+    return ExportResult(
+        id=parsed.id,
+        version=parsed.version,
+        path=str(out_path),
+        sha256=digest,
+        size_bytes=out_path.stat().st_size,
+    )
+
+
+def remove_mod(mod_id: str, mods_dir: Path) -> None:
+    resolved = _locate_mod_dir(mod_id, mods_dir)
     shutil.rmtree(resolved)

@@ -1,4 +1,6 @@
 import ast
+import hashlib
+import io
 import json
 import sys
 import zipfile
@@ -13,10 +15,13 @@ from gothic_launcher.control import Control
 from gothic_launcher.mods import (
     FORBIDDEN_PACK_EXTS,
     ModError,
+    export_mod,
     inspect_mods,
     install_archive,
+    install_from_url,
     remove_mod,
     toggle_mod,
+    verify_archive,
 )
 from gothic_launcher.settings import Config
 from tests.test_control import Window, call
@@ -350,3 +355,159 @@ async def test_mods_dir_pointing_to_file_is_rejected_and_ensure_dir_creates(
     ensured = await call(c, "mods.ensure_dir")
     assert Path(ensured["dir"]) == mods_dir
     assert mods_dir.is_dir()
+
+
+class _FakeHttpResponse:
+    def __init__(self, payload: bytes, headers: dict[str, str] | None = None) -> None:
+        self._stream = io.BytesIO(payload)
+        self.headers = headers or {"Content-Length": str(len(payload))}
+
+    def read(self, n: int = -1) -> bytes:
+        return self._stream.read(n)
+
+    def __enter__(self) -> "_FakeHttpResponse":
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self._stream.close()
+
+
+def test_verify_export_and_install_from_url(tmp_path: Path) -> None:
+    mods_dir = tmp_path / "mods"
+    mod_dir = _write_mod(
+        mods_dir,
+        "ember_dist",
+        version="1.2.3",
+        sdk_api="^1.3",
+        title="Ember Dist",
+        description="Distribution test mod",
+    )
+    (mod_dir / "scripts").mkdir(parents=True)
+    (mod_dir / "scripts" / "main.luau").write_text('log.info("hi")\n', encoding="utf-8")
+
+    # Deterministic export (two exports produce identical bytes & SHA-256).
+    out1 = tmp_path / "out" / "ember_dist-1.2.3.gmod"
+    out2 = tmp_path / "out" / "ember_dist-copy.gmod"
+    exp1 = export_mod("ember_dist", mods_dir, out1)
+    exp2 = export_mod("ember_dist", mods_dir, out2)
+    assert exp1.sha256 == exp2.sha256
+    assert out1.read_bytes() == out2.read_bytes()
+    assert exp1.size_bytes == out1.stat().st_size
+
+    # verify_archive checks manifest & optional SHA-256.
+    meta = verify_archive(out1, expected_sha256=f"sha256:{exp1.sha256.upper()}")
+    assert meta.id == "ember_dist" and meta.version == "1.2.3" and meta.file_count == 2
+    with pytest.raises(ModError, match="Несовпадение SHA-256"):
+        verify_archive(out1, expected_sha256="0" * 64)
+    with pytest.raises(ModError, match="Некорректный SHA-256"):
+        verify_archive(out1, expected_sha256="not-hex")
+
+    # install_from_url enforces HTTPS, checks SHA-256, rejects oversized downloads, cleans up temp files.
+    target_dir = tmp_path / "installed_via_url"
+    raw = out1.read_bytes()
+
+    def fake_open(_req, timeout=30.0):
+        return _FakeHttpResponse(raw)
+
+    installed, digest = install_from_url(
+        "https://example.invalid/releases/ember_dist-1.2.3.gmod",
+        target_dir,
+        expected_sha256=exp1.sha256,
+        _opener=fake_open,
+    )
+    assert installed.id == "ember_dist" and installed.version == "1.2.3"
+    assert digest == exp1.sha256
+    assert not list(target_dir.glob(".download-*"))
+
+    with pytest.raises(ModError, match="только защищённые ссылки https://"):
+        install_from_url("http://example.invalid/mod.gmod", target_dir, _opener=fake_open)
+    with pytest.raises(ModError, match="только защищённые ссылки https://"):
+        install_from_url("file:///etc/passwd", target_dir, _opener=fake_open)
+    with pytest.raises(ModError, match="Несовпадение SHA-256"):
+        install_from_url(
+            "https://example.invalid/releases/ember_dist-1.2.3.gmod",
+            target_dir,
+            expected_sha256="f" * 64,
+            _opener=fake_open,
+        )
+    assert not list(target_dir.glob(".download-*"))
+
+    with pytest.raises(ModError, match="превышает лимит"):
+        install_from_url(
+            "https://example.invalid/releases/huge.gmod",
+            target_dir,
+            max_bytes=16,
+            _opener=lambda _req, timeout=30.0: _FakeHttpResponse(raw, headers={}),
+        )
+    assert not list(target_dir.glob(".download-*"))
+
+    # Export rejects forbidden asset extensions inside mod folder.
+    (mod_dir / "bad.vdf").write_bytes(b"VDF")
+    with pytest.raises(ModError, match="запрещённый формат"):
+        export_mod("ember_dist", mods_dir, tmp_path / "out" / "bad.gmod")
+
+
+async def test_control_rpc_and_cli_export_and_url_install(tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(checks, "CHATGPT_TOKENS", tmp_path / "chatgpt.json")
+    mods_dir = tmp_path / "mods"
+    config_dir = tmp_path / "cfg"
+    config_dir.mkdir()
+    (config_dir / "settings.toml").write_text(
+        f'[mods]\ndir = "{mods_dir.as_posix()}"\n[paths]\ngame_home = "{(tmp_path / "game").as_posix()}"\n',
+        encoding="utf-8",
+    )
+
+    pkg = _pack_zip(
+        tmp_path / "remote_mod.gmod",
+        {"remote_mod/mod.json": json.dumps({"id": "remote_mod", "version": "1.0.0", "sdk_api": "^1.3"})},
+    )
+    raw = pkg.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    monkeypatch.setattr(
+        mods.urllib.request,
+        "urlopen",
+        lambda _req, timeout=30.0: _FakeHttpResponse(raw),
+    )
+
+    window = Window()
+    c = Control(
+        window, config_dir=config_dir, state_file=tmp_path / "launcher.json", log_root=tmp_path / "logs"
+    )
+    res = await call(
+        c,
+        "mods.install_url",
+        url="https://example.invalid/remote_mod-1.0.0.gmod",
+        sha256=digest,
+    )
+    assert res["installed"]["id"] == "remote_mod"
+    assert res["sha256"] == digest
+
+    exported_path = tmp_path / "exports" / "remote_mod.gmod"
+    exp = await call(c, "mods.export", id="remote_mod", path=str(exported_path))
+    assert exp["id"] == "remote_mod" and exp["version"] == "1.0.0"
+    assert exported_path.is_file()
+    assert verify_archive(exported_path, expected_sha256=exp["sha256"]).id == "remote_mod"
+
+    # CLI install from HTTPS URL + export.
+    monkeypatch.setattr(cli, "_config", lambda: Config.load(config_dir))
+    cli_out = tmp_path / "exports" / "cli_remote.gmod"
+    for argv in (
+        [
+            "gothic-launcher",
+            "mods",
+            "install",
+            "https://example.invalid/remote_mod-1.0.0.gmod",
+            "--sha256",
+            digest,
+        ],
+        ["gothic-launcher", "mods", "export", "remote_mod", str(cli_out)],
+    ):
+        monkeypatch.setattr(sys, "argv", argv)
+        with pytest.raises(SystemExit) as exc:
+            cli.main()
+        assert exc.value.code == 0
+
+    out = capsys.readouterr().out
+    assert f"sha256={digest}" in out
+    assert "Exported remote_mod@1.0.0" in out
+    assert cli_out.read_bytes() == exported_path.read_bytes()
