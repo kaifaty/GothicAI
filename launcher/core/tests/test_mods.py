@@ -307,6 +307,13 @@ def test_inspect_real_repo_example_mods_and_manifest_variants(tmp_path: Path) ->
     assert by_id["ember_smithing"].has_content is True
     assert by_id["forge_trial"].sdk_api == "^1.0"
 
+    # Standalone game packages (kind="game") are excluded from regular Gothic mod discovery,
+    # and sorted first when include_games=True (matching C++ ContentRegistry).
+    inv_with_games = inspect_mods(examples_dir, include_games=True)
+    assert inv_with_games.errors == []
+    assert inv_with_games.load_order[0] == "empty_game"
+    assert {m.id: m.kind for m in inv_with_games.mods}["empty_game"] == "game"
+
     # Dict-style dependencies + base_gothic always-first ordering match C++ ContentRegistry.
     custom = tmp_path / "custom"
     _write_mod(custom, "zeta_mod", sdk_api="^1.0", dependencies={"alpha_dep": "^1.0"})

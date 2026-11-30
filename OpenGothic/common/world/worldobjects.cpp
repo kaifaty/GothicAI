@@ -317,7 +317,7 @@ std::vector<DynamicWorld::PlacedItemCensusEntry> WorldObjects::placedCensusVerdi
   std::vector<DynamicWorld::PlacedItemCensusEntry> verdicts;
   std::optional<PlacedCensusCache> cache;
   auto status=PlacedCensusCache::Status::Disabled;
-  if(PlacedCensusCache::enabled()) {
+  if(!Resources::isStandaloneMode() && PlacedCensusCache::enabled()) {
     std::filesystem::path cacheRoot;
     try {
       cacheRoot=BaseStore::cacheRoot();
@@ -558,7 +558,7 @@ bool WorldObjects::npcSimulationFixtureActive() {
   }
 
 bool WorldObjects::isFrozenWorld() {
-  return BodyArena::frozenWorld();
+  return SimHooks::arenaFrozenWorld();
   }
 
 bool WorldObjects::keepsNearPolicy(const Npc& npc) {

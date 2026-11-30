@@ -138,6 +138,17 @@ void Npc::dropTorch(bool burnout) {
 Tempest::Vec3 Npc::animMoveSpeed(uint64_t dt) const {
   if(!ragdoll && needsRagdollQuestReturn() && !visual.pose().isStanding())
     return {};
+  if(visual.visualSkeleton()==nullptr) {
+    const float sec = float(dt) * 0.001f;
+    const bool  walking = bool(walkMode() & WalkBit::WM_Walk);
+    switch(kinematicAnim) {
+      case Anim::Move:     return Tempest::Vec3{0.f, 0.f, (walking ? 137.f : 345.f) * sec};
+      case Anim::MoveBack: return Tempest::Vec3{0.f, 0.f, -180.f * sec};
+      case Anim::MoveL:    return Tempest::Vec3{-220.f * sec, 0.f, 0.f};
+      case Anim::MoveR:    return Tempest::Vec3{ 220.f * sec, 0.f, 0.f};
+      default:             return {};
+      }
+    }
   return visual.pose().animMoveSpeed(owner.tickCount(),dt);
   }
 
@@ -437,6 +448,10 @@ const Animation::Sequence* Npc::setAnimAngGet(Anim a, uint8_t comb) {
     }
   if(currentInteract!=nullptr && (a==Anim::InteractOut || a==Anim::InteractToStand))
     syncDeferredAnimation();
+  if(visual.visualSkeleton()==nullptr) {
+    kinematicAnim = a;
+    return nullptr;
+    }
   const auto result = visual.startAnimAndGet(*this,a,comb,st,wlk);
   if(result!=nullptr && simTickState.idleParked)
     owner.noteIdleNpcChange(*this);

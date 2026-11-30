@@ -170,6 +170,58 @@ bool ContentRegistry::parseManifestJson(std::string_view jsonText, ModManifest& 
     error = "mod.json missing string field 'version'";
     return false;
     }
+  if(auto it = doc.FindMember("title"); it != doc.MemberEnd() && it->value.IsString())
+    out.title.assign(it->value.GetString(), it->value.GetStringLength());
+  else if(auto it2 = doc.FindMember("name"); it2 != doc.MemberEnd() && it2->value.IsString())
+    out.title.assign(it2->value.GetString(), it2->value.GetStringLength());
+
+  if(auto it = doc.FindMember("kind"); it != doc.MemberEnd()) {
+    if(!it->value.IsString()) {
+      error = "mod.json field 'kind' must be a string ('mod' or 'game')";
+      return false;
+      }
+    const std::string_view k(it->value.GetString(), it->value.GetStringLength());
+    if(k == "mod")
+      out.kind = ModKind::Mod;
+    else if(k == "game")
+      out.kind = ModKind::Game;
+    else {
+      error = "mod.json invalid 'kind': expected 'mod' or 'game', got '" + std::string(k) + "'";
+      return false;
+      }
+    }
+
+  if(auto it = doc.FindMember("game"); it != doc.MemberEnd()) {
+    if(!it->value.IsObject()) {
+      error = "mod.json field 'game' must be an object";
+      return false;
+      }
+    GameEntryConfig cfg;
+    const auto& g = it->value;
+    if(auto m = g.FindMember("title"); m != g.MemberEnd() && m->value.IsString())
+      cfg.title.assign(m->value.GetString(), m->value.GetStringLength());
+    if(auto m = g.FindMember("entry_world"); m != g.MemberEnd() && m->value.IsString())
+      cfg.entryWorld.assign(m->value.GetString(), m->value.GetStringLength());
+    if(auto m = g.FindMember("start_waypoint"); m != g.MemberEnd() && m->value.IsString())
+      cfg.startWaypoint.assign(m->value.GetString(), m->value.GetStringLength());
+    if(auto m = g.FindMember("player_archetype"); m != g.MemberEnd() && m->value.IsString() && m->value.GetStringLength() > 0)
+      cfg.playerArchetype.assign(m->value.GetString(), m->value.GetStringLength());
+    if(auto m = g.FindMember("rules"); m != g.MemberEnd() && m->value.IsString())
+      cfg.rulesFile.assign(m->value.GetString(), m->value.GetStringLength());
+    if(auto m = g.FindMember("ai_pack"); m != g.MemberEnd() && m->value.IsString())
+      cfg.aiPack.assign(m->value.GetString(), m->value.GetStringLength());
+    if(cfg.title.empty())
+      cfg.title = !out.title.empty() ? out.title : out.id;
+    out.game = std::move(cfg);
+    }
+
+  if(out.kind == ModKind::Game) {
+    if(!out.game || out.game->entryWorld.empty()) {
+      error = "mod.json with kind='game' requires game.entry_world";
+      return false;
+      }
+    }
+
   if(auto it = doc.FindMember("sdk_api"); it != doc.MemberEnd() && it->value.IsString())
     out.sdkApi.assign(it->value.GetString(), it->value.GetStringLength());
   if(auto it = doc.FindMember("state_schema"); it != doc.MemberEnd() && it->value.IsUint())
@@ -231,10 +283,23 @@ bool ContentRegistry::resolveLoadOrder(const std::vector<ModManifest>& mods,
       indeg[v]++;
     };
 
+  std::optional<size_t> gameIdx;
+  for(size_t i = 0; i < mods.size(); ++i) {
+    if(mods[i].kind == ModKind::Game) {
+      if(gameIdx.has_value()) {
+        error = "Multiple game packages active simultaneously: '" + mods[*gameIdx].id + "' and '" + mods[i].id + "'";
+        return false;
+        }
+      gameIdx = i;
+      }
+    }
+
   auto baseIt = byId.find("base_gothic");
   for(size_t i = 0; i < mods.size(); ++i) {
     if(baseIt != byId.end() && i != baseIt->second)
       addEdge(baseIt->second, i);
+    if(gameIdx.has_value() && i != *gameIdx)
+      addEdge(*gameIdx, i);
     for(const auto& dep : mods[i].dependencies)
       addEdge(byId.at(dep), i);
     for(const auto& after : mods[i].loadAfter) {
@@ -976,12 +1041,17 @@ std::vector<const DialogDef*> ContentRegistry::dialogsForNpc(std::string_view np
   return out;
   }
 
-std::string ContentRegistry::serializeManifestJson(const std::vector<ModManifest>& activeMods) const {
+std::string ContentRegistry::serializeManifestJson(const std::vector<ModManifest>& activeMods,
+                                                   std::string_view gameId) const {
   rapidjson::StringBuffer sb;
   rapidjson::Writer<rapidjson::StringBuffer> w(sb);
   w.StartObject();
   w.Key("format");
   w.Int(ManifestFormat);
+  if(!gameId.empty()) {
+    w.Key("game_id");
+    w.String(gameId.data(), rapidjson::SizeType(gameId.size()));
+    }
   w.Key("mods");
   w.StartArray();
   for(const auto& m : activeMods) {

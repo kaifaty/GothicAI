@@ -1037,6 +1037,17 @@ add_custom_target(check-modkit-phase5
   COMMAND $<TARGET_FILE:gothic-modkit-phase5-contract>
   DEPENDS gothic-modkit-phase5-contract USES_TERMINAL)
 
+# Phase R1 standalone RPG contract (UTF-8 GthFont, kind="game", ModGameRules, --game session & v58 save without Gothic II).
+add_executable(gothic-standalone-game-contract EXCLUDE_FROM_ALL tests/standalone_game_contract.cpp)
+target_link_libraries(gothic-standalone-game-contract PRIVATE OpenGothic)
+target_compile_definitions(gothic-standalone-game-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-standalone-game-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-standalone-game
+  COMMAND $<TARGET_FILE:gothic-standalone-game-contract>
+  DEPENDS gothic-standalone-game-contract USES_TERMINAL)
+
 # installation
 install(TARGETS Gothic2Notr DESTINATION bin)
 install(FILES "$<TARGET_FILE_DIR:Gothic2Notr>/native-catalog-version.txt" DESTINATION bin)

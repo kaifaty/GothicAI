@@ -7,7 +7,7 @@
 - **Назначение:** безопасный модкит без правки C++ и Daedalus: декларативные данные (`items`, `recipes`, `quests`, `dialogs`, `factions`, `patches`), изолированные скрипты на **Luau** (`SDK v1.4.0`), нативные интерфейсы (`CraftingMenu`, `ModPanelMenu`, `ModHudOverlay`, встроенный In-Game Mod Hub `gothic:mod_hub`), визуальные ассеты `content/` поверх VFS, сохранения v58 с миграциями `ModState`, детерминированные пакеты `.gmod` и бесплатный каталог-стор на GitHub Releases (`mods-catalog`).
 - **Модули:** движок — `OpenGothic/common/modkit/*`, `OpenGothic/common/ui/{craftingmenu,modpanelmenu,modhudoverlay,moduirenderer}.*`, `OpenGothic/common/resources_base.cpp`, `OpenGothic/tools/mod_runner.cpp`; CLI и упаковка — `scripts/gothic_mod.py`, `scripts/check_modkit_ui.py`; реестр и CI каталога — `mods/community-catalog.json`, `.github/workflows/mods-catalog.yml`; лаунчер — `launcher/core/src/gothic_launcher/{mods,catalog}.py`, `launcher/app/src/components/ModsPanel.svelte`; эталонные примеры — `mods/examples/{ember_smithing,guild_renown,forge_trial,ember_combat}`.
 - **Выключатели:**
-  - Движок: `--mods <папка>` или `OPENGOTHIC_MODS=<папка>` (без пути модкит неактивен); `OPENGOTHIC_MODS_DISABLED=id1,id2` отключает выбранные моды.
+  - Движок: `--mods <папка>` или `OPENGOTHIC_MODS=<папка>` (без пути модкит неактивен); `OPENGOTHIC_MODS_DISABLED=id1,id2` отключает выбранные моды; `--game <папка_или_id>` (или `OPENGOTHIC_GAME`) + `--engine-core <папка>` запускают самостоятельную RPG (`kind: "game"`) без установки Gothic II и `OPENGOTHIC_BASE`.
   - Лаунчер: `mods.enabled` (`--no-mods` при отключении), `mods.dir`, `mods.disabled`, `mods.catalog_url` (по умолчанию `github:kaifaty/GothicAI`).
   - В игре: `F11` / `Alt+M` открывает Mod Hub; консоль Marvin: `mod list`, `mod reload`, `mod disable <id>`, `mod enable <id>`, `mod craft <id>`, `mod panel <id>`, `mod hub`.
 - **Проверки:** `python3 scripts/gothic_mod.py validate|check|test`, `gothic-mod-runner`, C++ контракты `gothic-modkit-phase1..5-contract`, визуальная скриншотная приёмка `scripts/check_modkit_ui.py`, Python-тесты `scripts/tests/test_gothic_mod.py`, `launcher/core/tests/{test_mods,test_catalog}.py`.
@@ -82,6 +82,7 @@ python3 scripts/gothic_mod.py check ./my_mods
 - **`sdk_api`**: версия SDK (`"1.0.0"`, `"^1.4"`). Несовместимая мажорная версия отклоняется при загрузке.
 - **Детерминированный порядок загрузки:** топологическая сортировка по `dependencies` (жёсткая зависимость) и `load_after` (мягкая, если мод установлен), при равенстве — лексикографически по `id`. Циклы и активные `conflicts` отклоняются.
 - **`state_schema`**: целое число `>= 1`. Если в сохранении v58 версия меньше текущей, движок вызовет `migrate(from_schema, to_schema, state)` из `scripts/migrations.luau`.
+- **`kind`** *(опционально)*: `"mod"` (по умолчанию — аддон поверх игры) или `"game"` (самостоятельная RPG, запускаемая флагом `--game <папка_или_id>` без файлов Gothic II). Для `kind: "game"` обязателен объект `"game": { "entry_world": "meadow.zen", "title": "...", "start_waypoint": "START", "player_archetype": "PC_HERO" }`, а в сохранениях v58+ записывается `"game_id"`. Пример — [`mods/examples/empty_game/`](../mods/examples/empty_game/README.md).
 
 ---
 

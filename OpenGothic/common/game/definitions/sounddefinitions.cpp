@@ -5,6 +5,8 @@
 #include "sfxdefinitiondata.h"
 
 SoundDefinitions::SoundDefinitions() {
+  if(Resources::isStandaloneMode())
+    return;
   constexpr auto program = SfxDefinitionData::stockProgram;
   const auto base = Resources::baseDir();
   const auto section = SfxDefinitionData::section(base,program);

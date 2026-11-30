@@ -2,6 +2,7 @@
 #include "appcadence.h"
 #include "mainwindow.h"
 #include "gamemusic.h"
+#include "ui/standalonemenu.h"
 
 #include <Tempest/Except>
 #include <Tempest/Painter>
@@ -88,7 +89,9 @@ MainWindow::MainWindow(Device& device)
     Log::i("[offscreen] frame ",w(),"x",h(),", limit ",fps," fps (",offscreenFrameInv," ms)");
     }
 
-  setWindowTitle("Gothic II");
+  setWindowTitle(Gothic::inst().isStandaloneGame()
+                   ? std::string(Gothic::inst().standaloneGameTitle()).c_str()
+                   : "Gothic II");
 
   if(!CommandLine::inst().isWindowMode()) {
     setFullscreen(true);
@@ -150,8 +153,8 @@ MainWindow::MainWindow(Device& device)
 
   Gothic::inst().onVideo       .bind(this,&MainWindow::onVideo);
 
-  if(CommandLine::inst().doIntro() && !Gothic::inst().isBenchmarkMode() &&
-     Settings::getI("GAME","scaleVideos")>=0)
+  if(!Gothic::inst().isStandaloneGame() && CommandLine::inst().doIntro() &&
+     !Gothic::inst().isBenchmarkMode() && Settings::getI("GAME","scaleVideos")>=0)
     Resources::startVideoBase();
 
   Gothic::inst().onBenchmarkFinished.bind(this,&MainWindow::onBenchmarkFinished);
@@ -163,6 +166,10 @@ MainWindow::MainWindow(Device& device)
   else if(!CommandLine::inst().doStartMenu()) {
     startGame(Gothic::inst().defaultWorld());
     rootMenu.popMenu();
+    }
+  else if(Gothic::inst().isStandaloneGame()) {
+    StandaloneMenu::show(modPanel, false);
+    Log::i("Standalone main menu ready: ", Gothic::inst().standaloneGameTitle());
     }
   else {
     rootMenu.processMusicTheme();
@@ -255,7 +262,25 @@ void MainWindow::setupUi() {
   addWidget(&mobileUi);
 #endif
 
-  rootMenu.setMainMenu();
+  if(!Gothic::inst().isStandaloneGame())
+    rootMenu.setMainMenu();
+  modPanel.setSystemActionHandler([this](std::string_view panelId, std::string_view actionId) {
+    return StandaloneMenu::handleAction(panelId, actionId, {
+      [this]() { modPanel.close(); },
+      [this]() { modPanel.close(); startGame(Gothic::inst().defaultWorld()); },
+      [this]() { modPanel.close(); Gothic::inst().quickSave(); },
+      [this]() { modPanel.close(); Gothic::inst().quickLoad(); },
+      []() {
+        if(auto* w = Gothic::inst().world()) {
+          if(auto* mh = w->modHost(); mh != nullptr && mh->hasMods()) {
+            modkit::RealWorldAdapter adapter(*w);
+            mh->openModHub(adapter);
+            }
+          }
+        },
+      []() { Tempest::SystemApi::exit(); },
+      });
+    });
   Gothic::inst().onDialogPipe  .bind(&dialogs,&DialogMenu::openPipe);
   Gothic::inst().isNpcInDialogFn = std::bind(&DialogMenu::isNpcInDialog, &dialogs, std::placeholders::_1);
   Gothic::inst().isDialogActiveFn = [this]() { return dialogs.isActive(); };
@@ -947,6 +972,13 @@ void MainWindow::keyUpEvent(KeyEvent &event) {
   auto act     = keycodec.tr(event);
   auto mapping = keycodec.mapping(event);
 
+  if(act==KeyCodec::Escape && Gothic::inst().isStandaloneGame()) {
+    StandaloneMenu::show(modPanel, Gothic::inst().isInGame());
+    clearInput();
+    uiKeyUp = &modPanel;
+    return;
+    }
+
   std::string_view menuEv;
   if(act==KeyCodec::Escape)
     menuEv = Gothic::inst().menuMain();
@@ -1356,8 +1388,11 @@ uint64_t MainWindow::tick() {
   auto st = Gothic::inst().checkLoading();
   if(st==Gothic::LoadState::Finalize || st==Gothic::LoadState::FailedLoad || st==Gothic::LoadState::FailedSave) {
     Gothic::inst().finishLoading();
-    if(st==Gothic::LoadState::FailedLoad)
-      rootMenu.setMainMenu();
+    if(st==Gothic::LoadState::FailedLoad) {
+      if(Gothic::inst().isStandaloneGame())
+        StandaloneMenu::show(modPanel, false); else
+        rootMenu.setMainMenu();
+      }
     if(st==Gothic::LoadState::FailedSave)
       Gothic::inst().onPrint("unable to write savegame file");
     return 0;
@@ -1532,8 +1567,9 @@ void MainWindow::startGame(std::string_view slot) {
 
   Gothic::inst().startLoad("LOADING.TGA",[slot=std::string(slot)](std::unique_ptr<GameSession>&& game){
     game = nullptr; // clear world-memory now
-    std::unique_ptr<GameSession> w(new GameSession(slot));
-    return w;
+    if(Gothic::inst().isStandaloneGame())
+      return std::make_unique<GameSession>(slot, Gothic::inst().createStandaloneRules());
+    return std::make_unique<GameSession>(slot);
     });
 
   background = Texture2d();
@@ -1564,8 +1600,9 @@ void MainWindow::loadGame(std::string_view slot) {
     game = nullptr; // clear world-memory now
     Tempest::RFile file(slot);
     Serialize      s(file);
-    std::unique_ptr<GameSession> w(new GameSession(s));
-    return w;
+    if(Gothic::inst().isStandaloneGame())
+      return std::make_unique<GameSession>(s, Gothic::inst().createStandaloneRules());
+    return std::make_unique<GameSession>(s);
     });
 
   background = Texture2d();
@@ -1709,7 +1746,9 @@ void MainWindow::onSessionExit() {
   crafting.close();
   modPanel.close();
   modHud  .onWorldChanged();
-  rootMenu.setMainMenu();
+  if(Gothic::inst().isStandaloneGame())
+    StandaloneMenu::show(modPanel, false); else
+    rootMenu.setMainMenu();
   }
 
 void MainWindow::onBenchmarkFinished() {

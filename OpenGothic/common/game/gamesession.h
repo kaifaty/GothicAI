@@ -31,6 +31,7 @@ class GameSession final {
     GameSession(std::string file);
     GameSession(std::string file, std::unique_ptr<GameRules> customRules);
     GameSession(Serialize&  fin);
+    GameSession(Serialize&  fin, std::unique_ptr<GameRules> customRules);
     ~GameSession();
 
     void         save(Serialize& fout, std::string_view name, const Tempest::Pixmap &screen);

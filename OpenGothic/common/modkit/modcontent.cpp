@@ -130,7 +130,8 @@ bool discoverMods(const std::filesystem::path& modsRoot,
                   const std::set<std::string>& disabledIds,
                   std::vector<ModManifest>& outOrdered,
                   std::map<std::string, std::filesystem::path>& outDirByMod,
-                  std::string& error) {
+                  std::string& error,
+                  bool includeGames) {
   outOrdered.clear();
   outDirByMod.clear();
   if(modsRoot.empty())
@@ -161,6 +162,8 @@ bool discoverMods(const std::filesystem::path& modsRoot,
     ModManifest m;
     if(!ContentRegistry::parseManifestJson(text, m, error))
       return false;
+    if(!includeGames && m.kind == ModKind::Game)
+      continue;
     if(disabledIds.count(m.id) != 0)
       continue;
     outDirByMod[m.id] = dir;
@@ -170,6 +173,130 @@ bool discoverMods(const std::filesystem::path& modsRoot,
   if(!ContentRegistry::resolveLoadOrder(discovered, outOrdered, error))
     return false;
   return true;
+  }
+
+bool resolveStandaloneGame(std::string_view gameSpec,
+                           std::string_view cliModsDir,
+                           ModManifest& outGameManifest,
+                           std::filesystem::path& outGameDir,
+                           std::string& error) {
+  outGameManifest = ModManifest{};
+  outGameDir.clear();
+  if(gameSpec.empty()) {
+    error = "empty --game specification";
+    return false;
+    }
+
+  std::error_code ec;
+  auto tryDir = [&](const std::filesystem::path& dir) -> bool {
+    const auto manifestPath = dir / "mod.json";
+    if(!std::filesystem::is_regular_file(manifestPath, ec))
+      return false;
+    std::string text;
+    if(!readTextFile(manifestPath, text, error))
+      return false;
+    ModManifest m;
+    if(!ContentRegistry::parseManifestJson(text, m, error))
+      return false;
+    if(m.kind != ModKind::Game || !m.game.has_value()) {
+      error = "Package at '" + dir.string() + "' is not a standalone game (expected kind=\"game\")";
+      return false;
+      }
+    outGameManifest = std::move(m);
+    outGameDir = std::filesystem::weakly_canonical(dir, ec);
+    if(ec || outGameDir.empty())
+      outGameDir = dir;
+    return true;
+    };
+
+  const std::filesystem::path directPath{std::string(gameSpec)};
+  if(std::filesystem::is_directory(directPath, ec) &&
+     std::filesystem::is_regular_file(directPath / "mod.json", ec)) {
+    return tryDir(directPath);
+    }
+
+  // Search by mod ID inside active mods root and standard relative paths.
+  std::vector<std::filesystem::path> roots;
+  if(auto active = activeModsRoot(cliModsDir); !active.empty())
+    roots.push_back(std::move(active));
+  roots.emplace_back("mods");
+  roots.emplace_back("mods/examples");
+  for(const auto& root : roots) {
+    if(!std::filesystem::is_directory(root, ec))
+      continue;
+    const auto direct = root / std::string(gameSpec);
+    if(std::filesystem::is_directory(direct, ec) &&
+       std::filesystem::is_regular_file(direct / "mod.json", ec)) {
+      return tryDir(direct);
+      }
+    for(const auto& entry : std::filesystem::directory_iterator(root, ec)) {
+      if(!entry.is_directory())
+        continue;
+      const auto manifestPath = entry.path() / "mod.json";
+      if(!std::filesystem::is_regular_file(manifestPath, ec))
+        continue;
+      std::string text;
+      std::string parseErr;
+      ModManifest m;
+      if(readTextFile(manifestPath, text, parseErr) &&
+         ContentRegistry::parseManifestJson(text, m, parseErr) &&
+         m.id == gameSpec && m.kind == ModKind::Game && m.game.has_value()) {
+        outGameManifest = std::move(m);
+        outGameDir = std::filesystem::weakly_canonical(entry.path(), ec);
+        if(ec || outGameDir.empty())
+          outGameDir = entry.path();
+        return true;
+        }
+      }
+    }
+
+  error = "Standalone game package not found: '" + std::string(gameSpec) + "'";
+  return false;
+  }
+
+std::filesystem::path findEngineCoreDir(std::string_view cliEngineCoreDir) {
+  std::error_code ec;
+  auto validCore = [&](const std::filesystem::path& p) {
+    return !p.empty() &&
+           std::filesystem::is_directory(p, ec) &&
+           std::filesystem::is_regular_file(p / "fonts" / "engine_font.json", ec);
+    };
+
+  if(!cliEngineCoreDir.empty()) {
+    std::filesystem::path p{std::string(cliEngineCoreDir)};
+    if(validCore(p))
+      return std::filesystem::weakly_canonical(p, ec);
+    }
+  if(const char* env = std::getenv("OPENGOTHIC_ENGINE_CORE"); env != nullptr && *env != '\0') {
+    std::filesystem::path p{env};
+    if(validCore(p))
+      return std::filesystem::weakly_canonical(p, ec);
+    }
+
+  std::filesystem::path cur = std::filesystem::current_path(ec);
+  for(int depth = 0; depth < 6 && !cur.empty(); ++depth) {
+    const auto candidate = cur / "assets" / "engine-core";
+    if(validCore(candidate))
+      return candidate;
+    const auto parent = cur.parent_path();
+    if(parent == cur)
+      break;
+    cur = parent;
+    }
+  return {};
+  }
+
+bool parseSavedGameId(std::string_view savedManifestJson, std::string& outGameId) {
+  outGameId.clear();
+  rapidjson::Document doc;
+  doc.Parse(savedManifestJson.data(), savedManifestJson.size());
+  if(doc.HasParseError() || !doc.IsObject())
+    return false;
+  auto it = doc.FindMember("game_id");
+  if(it == doc.MemberEnd() || !it->value.IsString())
+    return false;
+  outGameId.assign(it->value.GetString(), it->value.GetStringLength());
+  return !outGameId.empty();
   }
 
 std::vector<ModManifest> activeModManifests(std::string_view cliModsDir, std::string* errorOut) {

@@ -203,6 +203,9 @@ def test_pack_catalog_exclude_merge_and_validate_community_catalog(tmp_path: Pat
     cat_path = out_dir / "catalog.json"
     assert gothic_mod.main(["validate-catalog", str(cat_path)]) == 0
     cat = json.loads(cat_path.read_text(encoding="utf-8"))
-    ids = {m["id"] for m in cat["mods"]}
-    assert "faulty_listener" not in ids
-    assert {"ember_smithing", "guild_renown", "ember_combat", "forge_trial", "community_pack"} == ids
+    by_id = {m["id"]: m for m in cat["mods"]}
+    assert "faulty_listener" not in by_id
+    assert {"ember_smithing", "guild_renown", "ember_combat", "forge_trial", "empty_game", "community_pack"} == set(by_id)
+    assert by_id["empty_game"]["kind"] == "game"
+    assert by_id["empty_game"]["game"]["entry_world"] == "meadow.zen"
+    assert by_id["ember_smithing"]["kind"] == "mod"

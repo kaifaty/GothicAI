@@ -450,7 +450,7 @@ float DynamicWorld::soundOclusion(const Tempest::Vec3& from, const Tempest::Vec3
   }
 
 DynamicWorld::NpcItem DynamicWorld::addGhostObj(const Skeleton* src) {
-  Tempest::Vec3 min={0,0,0}, max={0,0,0};
+  Tempest::Vec3 min={-35.f,0.f,-35.f}, max={35.f,180.f,35.f};
   if(src != nullptr) {
     min = src->bboxCol[0];
     max = src->bboxCol[1];

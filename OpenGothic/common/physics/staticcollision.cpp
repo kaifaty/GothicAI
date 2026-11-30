@@ -16,6 +16,8 @@
 
 StaticCollision::Cache StaticCollision::gameCache(const PhysicsHost& host, bool split) {
   Cache out;
+  if(Resources::isStandaloneMode())
+    return out;
   const auto* enabled=std::getenv("OPENGOTHIC_COLLISION_CACHE");
   if(enabled!=nullptr && std::string_view(enabled)=="0")
     return out;

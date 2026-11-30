@@ -41,8 +41,10 @@ const WayHeights::Profile& WayMatrix::groundProfile(const Tempest::Vec3& from,co
                                                    float stepHeight,float slopeCos) {
   if(heightCache==nullptr) {
     std::filesystem::path cacheRoot;
-    try { cacheRoot=BaseStore::cacheRoot(); }
-    catch(const std::exception&) { }
+    if(!Resources::isStandaloneMode()) {
+      try { cacheRoot=BaseStore::cacheRoot(); }
+      catch(const std::exception&) { }
+      }
     const auto inputs=Resources::wayHeightInputs(world.name());
     const auto& flags=Settings::physicsFlags();
     heightCache=std::make_unique<WayHeights>(cacheRoot,WayHeights::Key{inputs.baseFingerprint,
@@ -58,7 +60,7 @@ void WayMatrix::buildIndex() {
   std::filesystem::path cacheRoot;
   Resources::WayHeightInputs inputs;
   const auto* cacheEnabled = std::getenv("OPENGOTHIC_WAYHEIGHT_CACHE");
-  if(cacheEnabled==nullptr || std::string_view(cacheEnabled)!="0") {
+  if(!Resources::isStandaloneMode() && (cacheEnabled==nullptr || std::string_view(cacheEnabled)!="0")) {
     try {
       cacheRoot = BaseStore::cacheRoot();
       }

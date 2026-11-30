@@ -113,12 +113,153 @@ WorldBaseResult tryWorldData(WorldData::Data& world, asset::WorldMesh& worldMesh
   return result;
   }
 
+namespace {
+
+WorldBaseResult tryStandaloneWorldData(WorldData::Data& world, asset::WorldMesh& worldMesh,
+                                       std::string_view name, const std::filesystem::path& dir,
+                                       ChunkTable* chunks, bool catalogue) {
+  WorldBaseResult result;
+  const auto started = std::chrono::steady_clock::now();
+  try {
+    if(dir.empty() || !std::filesystem::is_regular_file(dir / "world.json"))
+      throw std::runtime_error("world.json missing");
+
+    const auto manifest = readWorldChunkManifest(dir);
+    if(manifest.chunks.empty())
+      throw std::runtime_error("standalone world has no chunks");
+    for(const auto& chunk : manifest.chunks) {
+      if(!std::filesystem::is_regular_file(dir / chunk))
+        throw std::runtime_error(chunk + " missing from standalone world");
+      }
+
+    ChunkTable chunkTable;
+    auto mesh = chunks==nullptr ? readWorldChunks(dir, {}) :
+                                  startWorldChunks(dir, {}, manifest, chunkTable, catalogue);
+
+    // Derive world bbox from loaded vertices or chunk bounds when not provided by WorldData.
+    if(!mesh.vertices.empty()) {
+      asset::Vec3 bmin = mesh.vertices.front();
+      asset::Vec3 bmax = mesh.vertices.front();
+      for(const auto& v : mesh.vertices) {
+        bmin.x = std::min(bmin.x, v.x); bmin.y = std::min(bmin.y, v.y); bmin.z = std::min(bmin.z, v.z);
+        bmax.x = std::max(bmax.x, v.x); bmax.y = std::max(bmax.y, v.y); bmax.z = std::max(bmax.z, v.z);
+        }
+      mesh.bbox = asset::Aabb{bmin, bmax};
+      }
+    else if(!chunkTable.entries.empty()) {
+      asset::Vec3 bmin = chunkTable.entries.front().min;
+      asset::Vec3 bmax = chunkTable.entries.front().max;
+      for(const auto& e : chunkTable.entries) {
+        if(e.triangleCount == 0)
+          continue;
+        bmin.x = std::min(bmin.x, e.min.x); bmin.y = std::min(bmin.y, e.min.y); bmin.z = std::min(bmin.z, e.min.z);
+        bmax.x = std::max(bmax.x, e.max.x); bmax.y = std::max(bmax.y, e.max.y); bmax.z = std::max(bmax.z, e.max.z);
+        }
+      mesh.bbox = asset::Aabb{bmin, bmax};
+      }
+
+    WorldData::Data data;
+    bool hasFullData = true;
+    for(const char* required : {"vobs.json", "waynet.json", "sectors.json", "bsp.bin", "rooms.bin"}) {
+      if(!std::filesystem::is_regular_file(dir / required)) {
+        hasFullData = false;
+        break;
+        }
+      }
+    if(hasFullData) {
+      data = WorldData::read(dir, {});
+      } else {
+      data.name   = std::string(name);
+      data.bbox   = mesh.bbox;
+      data.waynet = std::make_shared<asset::WayNet>();
+
+      // Optional start_point / start_waypoint in world.json, defaulting to bbox center above ground.
+      asset::Vec3 startPos{
+        0.5f * (mesh.bbox.min.x + mesh.bbox.max.x),
+        mesh.bbox.max.y + 100.f,
+        0.5f * (mesh.bbox.min.z + mesh.bbox.max.z)
+        };
+      std::string startName = "START";
+      {
+        std::ifstream f(dir / "world.json", std::ios::binary);
+        if(f) {
+          const std::string text{std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
+          rapidjson::Document doc;
+          doc.Parse(text.data(), text.size());
+          if(!doc.HasParseError() && doc.IsObject()) {
+            if(auto it = doc.FindMember("start_point"); it != doc.MemberEnd() && it->value.IsArray() && it->value.Size() == 3) {
+              const auto& a = it->value.GetArray();
+              if(a[0].IsNumber() && a[1].IsNumber() && a[2].IsNumber())
+                startPos = asset::Vec3{float(a[0].GetDouble()), float(a[1].GetDouble()), float(a[2].GetDouble())};
+              }
+            if(auto it = doc.FindMember("start_waypoint"); it != doc.MemberEnd() && it->value.IsString() && it->value.GetStringLength() > 0)
+              startName.assign(it->value.GetString(), it->value.GetStringLength());
+            }
+          }
+      }
+
+      auto wp = std::make_shared<asset::WayPoint>();
+      wp->name       = startName;
+      wp->position   = startPos;
+      wp->direction  = asset::Vec3{0.f, 0.f, 1.f};
+      wp->free_point = true;
+      data.waynet->points.push_back(std::move(wp));
+
+      auto sp = std::make_shared<asset::VirtualObject>();
+      sp->type     = asset::VirtualObjectType::zCVobStartpoint;
+      sp->vob_name = startName;
+      sp->position = startPos;
+      sp->rotation = asset::Mat3{1,0,0, 0,1,0, 0,0,1};
+      data.vobs.push_back(std::move(sp));
+      }
+
+    if(!data.waynet)
+      data.waynet = std::make_shared<asset::WayNet>();
+    mesh.name        = data.name.empty() ? std::string(name) : data.name;
+    mesh.bbox        = data.bbox;
+    result.triangles = loadedWorldTriangles(mesh, chunkTable);
+    result.chunks    = manifest.chunks.size();
+    worldMesh        = std::move(mesh);
+    world            = std::move(data);
+    if(chunks != nullptr)
+      *chunks = std::move(chunkTable);
+    result.replaced = true;
+    }
+  catch(const std::exception& error) {
+    result.error = error.what();
+    }
+  result.readMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+  return result;
+  }
+
+} // namespace
+
 void loadWorld(WorldData::Data& world, asset::WorldMesh& worldMesh, std::string_view name, ChunkTable* chunks) {
+  const bool catalogue = chunks!=nullptr && !GameHost::inst().isBenchmarkMode();
+  if(Resources::isStandaloneMode()) {
+    std::filesystem::path standaloneDir;
+    std::error_code ec;
+    const auto extra = Resources::extraContentDirs();
+    for(auto it = extra.rbegin(); it != extra.rend(); ++it) {
+      const auto candidate = Resources::worldContentDir(*it, name);
+      if(std::filesystem::is_regular_file(candidate / "world.json", ec)) {
+        standaloneDir = candidate;
+        break;
+        }
+      }
+    const auto result = tryStandaloneWorldData(world, worldMesh, name, standaloneDir, chunks, catalogue);
+    if(result.replaced) {
+      Log::i("world standalone: \"", standaloneDir.string(), "\", ", result.triangles, " triangles, ",
+             result.chunks, " chunks, ", result.readMs, " ms");
+      return;
+      }
+    throw BaseStore::Error("standalone world " + std::string(name) + ": " + result.error);
+    }
+
   const auto dir = Resources::worldBaseDir(name);
   const auto ownMeshes = Resources::meshReplacementFiles();
   // The catalogue start serves the streaming landscape; the built-in benchmark's whole landscape still comes from
   // the stitched mesh (docs/landscape-plan.md, Д3, task 9), as without streaming (startWorldChunks).
-  const bool catalogue = chunks!=nullptr && !GameHost::inst().isBenchmarkMode();
   const auto result = tryWorldData(world,worldMesh,name,dir,Resources::worldOverrideDir(name),Resources::baseArchiveFiles(),
                                    &ownMeshes,chunks,catalogue);
   if(result.replaced) {

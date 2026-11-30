@@ -60,6 +60,11 @@ CommandLine::CommandLine(int argc, const char** argv) {
   // OPENGOTHIC_MODS=<dir>: mod directory for the Modkit runtime; --mods <dir> wins
   if(const char* mods = std::getenv("OPENGOTHIC_MODS"); mods!=nullptr && *mods!='\0')
     modsPath = mods;
+  // OPENGOTHIC_GAME=<path_or_id>: standalone RPG game package; --game <path_or_id> wins
+  if(const char* g = std::getenv("OPENGOTHIC_GAME"); g!=nullptr && *g!='\0')
+    gameSpec = g;
+  if(const char* ec = std::getenv("OPENGOTHIC_ENGINE_CORE"); ec!=nullptr && *ec!='\0')
+    engineCore = ec;
   if(argc<1)
     return;
 
@@ -117,6 +122,16 @@ CommandLine::CommandLine(int argc, const char** argv) {
       ++i;
       if(i<argc)
         modsPath = argv[i];
+      }
+    else if(arg=="--game") {
+      ++i;
+      if(i<argc)
+        gameSpec = argv[i];
+      }
+    else if(arg=="--engine-core") {
+      ++i;
+      if(i<argc)
+        engineCore = argv[i];
       }
     else if(arg=="-benchmark") {
       isBenchmark = Benchmark::Normal;
@@ -208,7 +223,7 @@ CommandLine::CommandLine(int argc, const char** argv) {
       }
     }
 
-  if(gpath.empty()) {
+  if(gpath.empty() && gameSpec.empty()) {
     InstallDetect inst;
     gpath = inst.detectG2();
 #if defined(__APPLE__)

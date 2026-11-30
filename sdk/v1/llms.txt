@@ -64,6 +64,8 @@ GothicAI mods require **zero C++ and zero Daedalus edits**. Each mod is a direct
 
 Load order is deterministic: topological sort by `dependencies` (hard requirement) and `load_after` (soft ordering if installed), tie-broken lexicographically by `id`.
 
+Optional standalone RPG game fields: set `"kind": "game"` (default `"mod"`) and `"game": { "title": "...", "entry_world": "meadow.zen", "start_waypoint": "START", "player_archetype": "PC_HERO" }` to launch the package directly via `Gothic2Notr --game <dir_or_id>` on top of `assets/engine-core/` (UTF-8 PT Serif font + open UI/sky) without Gothic II files. See `mods/examples/empty_game/`.
+
 ---
 
 ## 3. Data Stage Schemas (Pass 1 & Pass 2)

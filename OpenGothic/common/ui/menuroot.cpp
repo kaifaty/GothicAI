@@ -40,6 +40,8 @@ MenuRoot::~MenuRoot() {
   }
 
 void MenuRoot::initSettings() {
+  if(Resources::isStandaloneMode())
+    return;
   const auto lang = Settings::getI("GAME", "language");
   if(lang==menuLanguage && records.has_value())
     return;
@@ -66,7 +68,7 @@ void MenuRoot::initSettings() {
   }
 
 bool MenuRoot::hasMenu(std::string_view name) const {
-  return records->menus.contains(menuSymbol(name));
+  return records.has_value() && records->menus.contains(menuSymbol(name));
   }
 
 std::shared_ptr<MenuDefinitions::Menu> MenuRoot::menu(std::string_view name) {
@@ -82,7 +84,7 @@ std::shared_ptr<MenuDefinitions::MenuItem> MenuRoot::menuItem(std::string_view n
   }
 
 std::optional<std::pair<int32_t,int32_t>> MenuRoot::infoPosition() const {
-  return records->infoPosition;
+  return records.has_value() ? records->infoPosition : std::nullopt;
   }
 
 void MenuRoot::execute(int32_t symbol) {

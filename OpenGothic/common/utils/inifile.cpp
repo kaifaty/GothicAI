@@ -26,6 +26,8 @@ static bool compareNoCase(std::string_view a, std::string_view b) {
   }
 
 IniFile::IniFile(std::u16string_view file) {
+  if(file.empty())
+    return;
   fileName = std::u16string(file);
   if(!FileUtil::exists(fileName)) {
     char name[256] = {};

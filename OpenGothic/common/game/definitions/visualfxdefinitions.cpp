@@ -24,6 +24,8 @@ std::string symbolName(std::string_view name) {
 }
 
 VisualFxDefinitions::VisualFxDefinitions() {
+  if(Resources::isStandaloneMode())
+    return;
   constexpr auto program = EffectDefinitionData::stockVisualProgram;
   const auto base = Resources::baseDir();
   const auto section = EffectDefinitionData::visualSection(base,program);

@@ -6,6 +6,8 @@
 #include "resources.h"
 
 FightAi::FightAi() {
+  if(Resources::isStandaloneMode())
+    return;
   const auto catalog = baseFightCatalog();
   if(catalog.empty())
     throw BaseStore::Error("fight tactics require a prepared catalog");

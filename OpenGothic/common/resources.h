@@ -371,6 +371,8 @@ class Resources final {
 
     static std::filesystem::path              baseDir();
     static std::filesystem::path              worldBaseDir(std::string_view world);
+    static void                               setStandaloneMode(bool enabled);
+    static bool                               isStandaloneMode();
     static std::filesystem::path              contentDir();
     static std::vector<std::filesystem::path> contentDirs();
     static void                               setExtraContentDirs(std::vector<std::filesystem::path> dirs);
@@ -806,4 +808,5 @@ class Resources final {
 
     std::recursive_mutex                                              syncFont;
     std::unordered_map<FontK,std::unique_ptr<GthFont>,Hash>           gothicFnt;
+    std::unique_ptr<GthFont>                                          implLoadUtf8Font(FontType type, float scale);
   };

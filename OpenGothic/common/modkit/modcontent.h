@@ -57,12 +57,26 @@ std::set<std::string> disabledModIdsFromEnv();
 std::filesystem::path activeModsRoot(std::string_view cliModsDir);
 
 // Discovers `*/mod.json` under `modsRoot`, skips IDs listed in `disabledIds`,
-// and produces a deterministic topological load order.
+// and produces a deterministic topological load order. Skips `kind == "game"` packages unless `includeGames` is true.
 bool discoverMods(const std::filesystem::path& modsRoot,
                   const std::set<std::string>& disabledIds,
                   std::vector<ModManifest>& outOrdered,
                   std::map<std::string, std::filesystem::path>& outDirByMod,
-                  std::string& error);
+                  std::string& error,
+                  bool includeGames = false);
+
+// Resolves a standalone `--game <path_or_id>` package (validates `kind == "game"` and `game.entry_world`).
+bool resolveStandaloneGame(std::string_view gameSpec,
+                           std::string_view cliModsDir,
+                           ModManifest& outGameManifest,
+                           std::filesystem::path& outGameDir,
+                           std::string& error);
+
+// Locates the open `assets/engine-core/` directory from CLI, OPENGOTHIC_ENGINE_CORE, or relative search.
+std::filesystem::path findEngineCoreDir(std::string_view cliEngineCoreDir = {});
+
+// Parses the optional `game_id` field from a v58 save's `mods/manifest.json`.
+bool parseSavedGameId(std::string_view savedManifestJson, std::string& outGameId);
 
 // Discovers currently active mod manifests from CLI/env configuration.
 std::vector<ModManifest> activeModManifests(std::string_view cliModsDir, std::string* errorOut = nullptr);
