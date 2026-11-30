@@ -36,14 +36,23 @@ bool sameDesc(const RtScene::RtObjectDesc& a, const RtScene::RtObjectDesc& b) {
 
 // The arrays of the buckets with at least 1024 entries, as DrawBuckets: Tempest gives such an array a capacity of 8192
 // in the pipeline layout, so a new bucket (a vob's mesh, a chunk's texture in a page) does not make every ray query
-// pipeline compile anew for the next array size. No more than that: the texture array is made anew whenever a texture
-// changes its level. The tail is never read (bucket ids are below the real count).
+// pipeline compile anew for the next array size. The tail is never read (bucket ids are below the real count).
 template<class T>
 std::vector<const T*> padded(const std::vector<const T*>& v) {
   constexpr size_t StableLayout = 1024;
   auto ret = v;
   if(ret.size()<StableLayout)
     ret.resize(StableLayout, nullptr);
+  return ret;
+  }
+
+// Round the texture descriptor bank up to multiples of 1024 so bucket additions within a block patch in place via
+// Device::updateDescriptors on Vulkan instead of allocating a new descriptor pool/set.
+std::vector<const Texture2d*> paddedTextures(const std::vector<const Texture2d*>& v) {
+  constexpr size_t Rounding = 1024;
+  auto ret = v;
+  const size_t size = ret.empty() ? Rounding : ((ret.size()+Rounding-1)/Rounding)*Rounding;
+  ret.resize(size, nullptr);
   return ret;
   }
 
@@ -223,6 +232,8 @@ uint32_t RtScene::bucketId(const Texture2d* t, const StorageBuffer* v, const Sto
   bucketTex.push_back(key.tex);
   bucketVbo.push_back(key.vbo);
   bucketIbo.push_back(key.ibo);
+  if(key.tex!=nullptr)
+    textureUsers[key.tex].push_back(id);
   return id;
   }
 
@@ -394,13 +405,33 @@ void RtScene::packInstance(size_t index, const RtInstance& inst) {
 
 RtScene::Stats RtScene::stats() const {
   Stats ret;
-  ret.slots          = slots.size() - freeSlots.size();
-  ret.landscapeSlots = landscapeSlots;
-  ret.entries        = entries.end;
+  ret.slots               = slots.size() - freeSlots.size();
+  ret.landscapeSlots      = landscapeSlots;
+  ret.entries             = entries.end;
+  ret.textureRebuilds     = textureRebuilds;
+  ret.texturePatchedSlots = texturePatchedSlots;
   for(auto& s:slots)
     if(s.used && s.landscape && s.inst.blas!=nullptr && !s.inst.blas->isEmpty() && s.inst.mask!=0)
       ++ret.landscapeShown;
   return ret;
+  }
+
+const DescriptorArray& RtScene::textures() const {
+  return texBanks[currentFrame].tex;
+  }
+
+void RtScene::rebuildTexBank(uint8_t fId) {
+  auto& bank   = texBanks[fId];
+  auto& device = Resources::device();
+  const auto slots = paddedTextures(bucketTex);
+  if(!device.updateDescriptors(bank.tex, slots)) {
+    Resources::recycle(std::move(bank.tex));
+    bank.tex = device.descriptors(slots);
+    device.updateDescriptors(bank.tex, slots, true);
+    }
+  bank.pending.clear();
+  bank.rebuild = false;
+  ++textureRebuilds;
   }
 
 void RtScene::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
@@ -408,6 +439,7 @@ void RtScene::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   const auto start = std::chrono::steady_clock::now();
   logLandscape();
 #endif
+  currentFrame = fId;
   auto& device = Resources::device();
   const char* reason = nullptr;
 
@@ -446,12 +478,15 @@ void RtScene::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
 
   // the arrays of the buckets anew only when a bucket is new: once a frame, rarely after the world is loaded
   if(bucketsUploaded!=bucketTex.size()) {
-    Resources::recycle(std::move(tex));
     Resources::recycle(std::move(vbo));
     Resources::recycle(std::move(ibo));
-    tex = device.descriptors(padded(bucketTex));
     vbo = device.descriptors(padded(bucketVbo));
     ibo = device.descriptors(padded(bucketIbo));
+    for(auto& bank:texBanks) {
+      bank.pending.clear();
+      bank.rebuild = true;
+      }
+    rebuildTexBank(fId);
     textureGeneration = Resources::textureGeneration();
     bucketsUploaded   = bucketTex.size();
     reason            = "bucket";
@@ -525,12 +560,39 @@ void RtScene::logLandscape() {
   }
 #endif
 
-bool RtScene::refreshTextures() {
-  const auto generation=Resources::textureGeneration();
-  if(textureGeneration==generation || bucketsUploaded==size_t(-1))
+bool RtScene::refreshTextures(uint8_t fId) {
+  currentFrame = fId;
+  if(bucketsUploaded==size_t(-1))
     return false;
-  Resources::recycle(std::move(tex));
-  tex=Resources::device().descriptors(padded(bucketTex));
-  textureGeneration=generation;
+  const auto generation = Resources::textureGeneration();
+  auto& bank = texBanks[fId];
+  if(textureGeneration==generation && !bank.rebuild && bank.pending.empty())
+    return false;
+  if(textureGeneration!=generation) {
+    for(const auto* texture:Resources::textureChanges(textureGeneration)) {
+      const auto found = textureUsers.find(texture);
+      if(found==textureUsers.end())
+        continue;
+      for(auto& dst:texBanks)
+        if(!dst.rebuild)
+          dst.pending.insert(dst.pending.end(), found->second.begin(), found->second.end());
+      }
+    textureGeneration = generation;
+    }
+  if(bank.rebuild) {
+    rebuildTexBank(fId);
+    return true;
+    }
+  if(bank.pending.empty())
+    return false;
+  if(bank.pending.size()>1) {
+    std::sort(bank.pending.begin(), bank.pending.end());
+    bank.pending.erase(std::unique(bank.pending.begin(), bank.pending.end()), bank.pending.end());
+    }
+  // commit/refresh runs after this frame slot's fence; other banks keep their previous descriptors until their own turn
+  for(const uint32_t idx:bank.pending)
+    bank.tex.set(idx, bucketTex[idx]);
+  texturePatchedSlots += bank.pending.size();
+  bank.pending.clear();
   return true;
   }

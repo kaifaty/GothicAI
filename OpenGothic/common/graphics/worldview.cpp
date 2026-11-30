@@ -982,7 +982,7 @@ void WorldView::updateRtScene(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uin
     return;
   FrameProfile::Scope profile(FrameProfile::Zone::RtScene);
   visuals.updateRtScene(sGlobal.rtScene, cmd, fId);
-  sGlobal.rtScene.refreshTextures();
+  sGlobal.rtScene.refreshTextures(fId);
   }
 
 void WorldView::postFrameupdate() {

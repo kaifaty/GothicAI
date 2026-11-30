@@ -159,7 +159,7 @@ void twoSidedPixels(Tempest::Device& device, Shaders& shaders, std::array<Materi
       if(traced) {
         enc.setBinding(6,rays.tlas);
         enc.setBinding(7,Sampler::nearest());
-        enc.setBinding(8,rays.tex);
+        enc.setBinding(8,rays.textures());
         enc.setBinding(9,rays.vbo);
         enc.setBinding(10,rays.ibo);
         enc.setBinding(11,rays.rtDesc);

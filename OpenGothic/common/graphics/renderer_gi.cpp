@@ -360,7 +360,7 @@ void Renderer::surfelsTrace(Tempest::Encoder<Tempest::CommandBuffer>& cmd, World
   cmd.setBinding(5, gbuffHitT);
   cmd.setBinding(6, scene.rtScene.tlas);
   cmd.setBinding(7, Sampler::trillinear());
-  cmd.setBinding(8, scene.rtScene.tex);
+  cmd.setBinding(8, scene.rtScene.textures());
   cmd.setBinding(9, scene.rtScene.vbo);
   cmd.setBinding(10,scene.rtScene.ibo);
   cmd.setBinding(11,scene.rtScene.rtDesc);
@@ -569,7 +569,7 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
   cmd.setBinding(5, probes);
   cmd.setBinding(6, scene.rtScene.tlas);
   cmd.setBinding(7, Sampler::bilinear());
-  cmd.setBinding(8, scene.rtScene.tex);
+  cmd.setBinding(8, scene.rtScene.textures());
   cmd.setBinding(9, scene.rtScene.vbo);
   cmd.setBinding(10,scene.rtScene.ibo);
   cmd.setBinding(11,scene.rtScene.rtDesc);
@@ -624,7 +624,7 @@ void Renderer::prepareGi(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wv
   cmd.setBinding(5, sky.viewCldLut,  sky.sampler);
   cmd.setBinding(6, scene.rtScene.tlas);
   cmd.setBinding(7, Sampler::bilinear());
-  cmd.setBinding(8, scene.rtScene.tex);
+  cmd.setBinding(8, scene.rtScene.textures());
   cmd.setBinding(9, scene.rtScene.vbo);
   cmd.setBinding(10,scene.rtScene.ibo);
   cmd.setBinding(11,scene.rtScene.rtDesc);
@@ -735,7 +735,7 @@ void Renderer::drawPathtrace(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Worl
   cmd.setBinding(5, lightsTree.tree);
   cmd.setBinding(6, scene.rtScene.tlas);
   cmd.setBinding(7, Sampler::trillinear());
-  cmd.setBinding(8, scene.rtScene.tex);
+  cmd.setBinding(8, scene.rtScene.textures());
   cmd.setBinding(9, scene.rtScene.vbo);
   cmd.setBinding(10,scene.rtScene.ibo);
   cmd.setBinding(11,scene.rtScene.rtDesc);
@@ -778,7 +778,7 @@ void Renderer::drawRayQueryDbg(Tempest::Encoder<Tempest::CommandBuffer>& cmd, co
   //
   cmd.setBinding(6, scene.rtScene.tlas);
   cmd.setBinding(7, Sampler::trillinear());
-  cmd.setBinding(8, scene.rtScene.tex);
+  cmd.setBinding(8, scene.rtScene.textures());
   cmd.setBinding(9, scene.rtScene.vbo);
   cmd.setBinding(10,scene.rtScene.ibo);
   cmd.setBinding(11,scene.rtScene.rtDesc);

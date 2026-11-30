@@ -1514,7 +1514,7 @@ void Renderer::drawSurfaceReflections(Encoder<CommandBuffer>& cmd, const WorldVi
   cmd.setBinding(5,  zbuffer,     Sampler::nearest (ClampMode::ClampToEdge));
   cmd.setBinding(6,  scene.rtScene.tlas);
   cmd.setBinding(7,  Sampler::bilinear());
-  cmd.setBinding(8,  scene.rtScene.tex);
+  cmd.setBinding(8,  scene.rtScene.textures());
   cmd.setBinding(9,  scene.rtScene.vbo);
   cmd.setBinding(10, scene.rtScene.ibo);
   cmd.setBinding(11, scene.rtScene.rtDesc);
@@ -1641,7 +1641,7 @@ void Renderer::drawReflections(Encoder<CommandBuffer>& cmd, const WorldView& wvi
     cmd.setPushData(push);
     cmd.setBinding(6,  scene.rtScene.tlas);
     cmd.setBinding(7,  Sampler::bilinear());
-    cmd.setBinding(8,  scene.rtScene.tex);
+    cmd.setBinding(8,  scene.rtScene.textures());
     cmd.setBinding(9,  scene.rtScene.vbo);
     cmd.setBinding(10, scene.rtScene.ibo);
     cmd.setBinding(11, scene.rtScene.rtDesc);
@@ -1783,7 +1783,7 @@ void Renderer::drawShadowResolve(Encoder<CommandBuffer>& cmd, const WorldView& w
       }
     cmd.setBinding(6, scene.rtScene.tlas);
     cmd.setBinding(7, Sampler::bilinear());
-    cmd.setBinding(8, scene.rtScene.tex);
+    cmd.setBinding(8, scene.rtScene.textures());
     cmd.setBinding(9, scene.rtScene.vbo);
     cmd.setBinding(10,scene.rtScene.ibo);
     cmd.setBinding(11,scene.rtScene.rtDesc);
@@ -1825,7 +1825,7 @@ void Renderer::drawLights(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
   if(lights.directLightPso==&shaders.lightsRq) {
     cmd.setBinding(6, scene.rtScene.tlas);
     cmd.setBinding(7, Sampler::bilinear());
-    cmd.setBinding(8, scene.rtScene.tex);
+    cmd.setBinding(8, scene.rtScene.textures());
     cmd.setBinding(9, scene.rtScene.vbo);
     cmd.setBinding(10,scene.rtScene.ibo);
     cmd.setBinding(11,scene.rtScene.rtDesc);

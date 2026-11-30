@@ -61,10 +61,12 @@ class RtScene {
       };
 
     struct Stats {
-      size_t   slots          = 0;  // slots given out
-      size_t   landscapeSlots = 0;  // ...of them a landscape BLAS (setLandscapeSlot)
-      size_t   landscapeShown = 0;  // ...of those with a BLAS and visible
-      uint32_t entries        = 0;  // the end of the ranges of rtDesc given out
+      size_t   slots               = 0;  // slots given out
+      size_t   landscapeSlots      = 0;  // ...of them a landscape BLAS (setLandscapeSlot)
+      size_t   landscapeShown      = 0;  // ...of those with a BLAS and visible
+      uint32_t entries             = 0;  // the end of the ranges of rtDesc given out
+      uint64_t textureRebuilds     = 0;  // texture bank rebuilds (bucket additions / initial bank fill)
+      uint64_t texturePatchedSlots = 0;  // individual texture slots patched in place
       };
 
     static constexpr uint32_t NoSlot = uint32_t(-1);
@@ -87,12 +89,13 @@ class RtScene {
 
     // Uploads the changed slots and records the TLAS build into the frame (debug marker "RT-TLAS"), if anything changed
     void commit(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
-    bool refreshTextures();
+    bool refreshTextures(uint8_t fId);
     Stats stats() const;
+
+    const Tempest::DescriptorArray& textures() const;
 
     Tempest::AccelerationStructure             tlas;
 
-    Tempest::DescriptorArray                   tex;
     Tempest::DescriptorArray                   vbo;
     Tempest::DescriptorArray                   ibo;
     Tempest::StorageBuffer                     rtDesc;
@@ -144,7 +147,14 @@ class RtScene {
       void commit(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, Tempest::StorageBuffer& gpu);
       };
 
+    struct TexBank {
+      Tempest::DescriptorArray tex;
+      std::vector<uint32_t>    pending;
+      bool                     rebuild = true;
+      };
+
     uint32_t     bucketId(const Tempest::Texture2d* tex, const Tempest::StorageBuffer* vbo, const Tempest::StorageBuffer* ibo);
+    void         rebuildTexBank(uint8_t fId);
     RtObjectDesc objectDesc(const Geometry& geom, Material::AlphaFunc alpha, Material::TwoSided sides);
     // The instance and the entries of a slot: a new range when the number of geometries changes
     void         writeSlot(uint32_t slot, Tempest::RtInstance ix, Material::AlphaFunc alpha, Material::TwoSided sides,
@@ -168,8 +178,13 @@ class RtScene {
     std::vector<const Tempest::Texture2d*>                    bucketTex;
     std::vector<const Tempest::StorageBuffer*>                bucketVbo;
     std::vector<const Tempest::StorageBuffer*>                bucketIbo;
+    std::unordered_map<const Tempest::Texture2d*,std::vector<uint32_t>> textureUsers;
+    TexBank                                                   texBanks[Resources::MaxFramesInFlight];
+    uint8_t                                                   currentFrame = 0;
     size_t                                                    bucketsUploaded = size_t(-1);
     uint64_t                                                  textureGeneration = 0;
+    uint64_t                                                  textureRebuilds = 0;
+    uint64_t                                                  texturePatchedSlots = 0;
 
     // the landscape slots: given out and, with the frame profile, their triangles and BLAS bytes (-1: unknown)
     size_t                                                    landscapeSlots = 0;
