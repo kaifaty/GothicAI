@@ -1413,6 +1413,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     RagdollSave::QuestReturn       ragdollQuestReturn;
     bool                          ragdollQuestSpellThrow = false;
     uint64_t                      ragdollQuestSampleTick = 0;
+    Tempest::Vec3                 ragdollQuestSamplePos;
+    bool                          ragdollQuestHasSamplePos = false;
     uint32_t                      ragdollQuestReturns = 0;
     Tempest::Vec3                 ragdollQuestFrom;
 

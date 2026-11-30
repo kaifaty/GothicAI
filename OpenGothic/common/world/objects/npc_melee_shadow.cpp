@@ -592,8 +592,17 @@ void Npc::syncMeleeShadowSwing() {
   }
 
 bool Npc::wantsMeleeShadowBody() const {
-  return !meleeShadowSuspended && (Settings::physicsFlags().meleeBladeShadow || Settings::physicsFlags().meleePhysicsHits ||
-                                   (meleeShadow && meleeShadow->window));
+  if(meleeShadowSuspended)
+    return false;
+  if(meleeShadow && meleeShadow->window)
+    return true;
+  if(!Settings::physicsFlags().meleeBladeShadow && !Settings::physicsFlags().meleePhysicsHits)
+    return false;
+  if(aiPolicy==NpcProcessPolicy::AiFar2 && currentTarget==nullptr && !animLodTargeted &&
+     (weaponState()==WeaponState::NoWeapon || (isMonster() && !isAttackAnim())) &&
+     !Bench::bodyTracing() && !NpcMeleeShadow::checking())
+    return false;
+  return true;
   }
 
 void Npc::prepareMeleeShadowBody() {

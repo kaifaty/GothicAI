@@ -151,6 +151,7 @@ void Interactive::load(Serialize &fin) {
   visual.load(fin, *this);
   visual.setObjMatrix(transform());
   visual.syncPhysics();
+  wake();
   }
 
 void Interactive::save(Serialize &fout) const {
@@ -179,6 +180,7 @@ void Interactive::save(Serialize &fout) const {
   }
 
 void Interactive::postValidate() {
+  wake();
   for(auto& i:attPos)
     if(i.user!=nullptr && i.user->interactive()!=this)
       i.user = nullptr;
@@ -241,6 +243,7 @@ void Interactive::resetPositionToTA(int32_t state) {
   }
 
 void Interactive::setVisual(const asset::VirtualObject& vob) {
+  wake();
   visual.setVisual(vob,world,true);
   visual.setObjMatrix(transform());
   visual.setInteractive(this);
@@ -257,8 +260,14 @@ void Interactive::setVisual(const asset::VirtualObject& vob) {
   }
 
 void Interactive::updateAnimation(uint64_t dt) {
-  if(visual.updateAnimation(nullptr,this,world,dt,false))
+  if(animStatic.load(std::memory_order_relaxed))
+    return;
+  if(visual.updateAnimation(nullptr,this,world,dt,false)) {
     animChanged = true;
+    return;
+    }
+  if(parked.load(std::memory_order_relaxed) && visual.isStaticIdle())
+    animStatic.store(true,std::memory_order_relaxed);
   }
 
 void Interactive::tick(uint64_t dt) {
@@ -302,18 +311,25 @@ void Interactive::tick(uint64_t dt) {
     // Note: oCMobInter::rewind, oCMobInter with killed user has to go back to state=-1
     // All other cases, oCMobFire, oCMobDoor in particular - preserve old state
     const int destSt = -1;
+    bool pendingRewind = false;
     for(auto& i:attPos) {
       if(destSt!=state && (i.started==Quit || rewind)) {
+        pendingRewind = true;
         if(!setAnim(nullptr,Anim::Out))
           return;
         setState(state-1);
         i.started = NotStarted;
         }
       }
-    // At rest with nothing pending: state -1 leaves the rewind loop above a no-op, the looped effects were
-    // stopped this frame, and the visual holds only idle animation. Park until a mutator wakes it.
-    if(lod && state==-1 && !loopState && world.tickCount()>=waitAnim && visual.isAnimIdle())
+    if(destSt!=state && rewind && !attPos.empty())
+      pendingRewind = true;
+    // At rest with nothing pending: no user is attached, no rewind step remains, the looped effects were
+    // stopped when state<=0, and the visual holds no pending transitions. Park until a mutator wakes it.
+    if(lod && !pendingRewind && !loopState && world.tickCount()>=waitAnim && visual.isAnimIdle()) {
       parked.store(true,std::memory_order_relaxed);
+      if(visual.isStaticIdle())
+        animStatic.store(true,std::memory_order_relaxed);
+      }
     return;
     }
 
@@ -616,6 +632,7 @@ Inventory &Interactive::inventory()  {
   }
 
 void Interactive::setSlotItem(ItemView&& itm, std::string_view slot) {
+  wake();
   visual.setSlotItem(std::move(itm),slot);
   }
 
@@ -1103,10 +1120,11 @@ bool Interactive::setAnim(Npc* npc, Anim dir) {
 
 void Interactive::setState(int st) {
   wake();
-  if(st!=state)
-    for(const auto& p:attPos)
-      if(p.user!=nullptr)
-        p.user->wakeSociety();
+  if(st==state)
+    return;
+  for(const auto& p:attPos)
+    if(p.user!=nullptr)
+      p.user->wakeSociety();
   state = st;
   onStateChanged();
   }
