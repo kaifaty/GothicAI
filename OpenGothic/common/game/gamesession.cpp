@@ -232,12 +232,34 @@ GameSession::GameSession(Serialize &fin) {
 
   initMods();
   {
+    modkit::SaveModDiff modDiff;
+    if(hdr.version >= 58 && fin.setEntry("mods/manifest.json")) {
+      std::string manifestJson;
+      try {
+        fin.read(manifestJson);
+        }
+      catch(...) {
+        manifestJson.clear();
+        }
+      std::vector<modkit::SavedModEntry> savedMods;
+      std::string parseErr;
+      if(!manifestJson.empty() && modkit::parseSavedModsJson(manifestJson, savedMods, parseErr))
+        modDiff = modkit::compareSaveMods(savedMods, modRuntime.manifests());
+      }
+
     std::vector<std::string> missingArchetypes;
     std::string modLoadErr;
     if(!modRuntime.load(fin, savedItemRemap, missingArchetypes, modLoadErr))
       Log::e("Modkit save load warning: ", modLoadErr);
     for(const auto& missing : missingArchetypes)
       Log::e("Modkit save references missing item archetype: ", missing);
+    if(modDiff.hasWarning()) {
+      const std::string summary = modDiff.shortWarning();
+      Log::e("[modkit] save mod mismatch: ", summary);
+      modLoadWarning = "Save warning: " + summary;
+      } else if(!missingArchetypes.empty()) {
+      modLoadWarning = "Save warning: " + std::to_string(missingArchetypes.size()) + " missing mod item(s)";
+      }
   }
 
   if(true) {
@@ -374,6 +396,12 @@ uint32_t GameSession::remapSavedItemId(uint32_t savedId) const {
   if(const auto it = savedItemRemap.find(savedId); it!=savedItemRemap.end())
     return it->second;
   return savedId;
+  }
+
+std::string GameSession::takeModLoadWarning() {
+  std::string out = std::move(modLoadWarning);
+  modLoadWarning.clear();
+  return out;
   }
 
 void GameSession::setWorld(std::unique_ptr<World> &&w) {

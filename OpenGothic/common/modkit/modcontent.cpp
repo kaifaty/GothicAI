@@ -1,10 +1,17 @@
 #include "modcontent.h"
 
+#include "worldadapter.h"
+
+#include <rapidjson/document.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <limits>
+#include <sstream>
+#include <unordered_map>
 
 namespace modkit {
 
@@ -30,7 +37,65 @@ std::string trimAscii(std::string_view sv) {
   return std::string(sv.substr(b, e - b));
   }
 
+const char* damageTypeName(uint32_t dt) noexcept {
+  switch(dt) {
+    case DamageType::BLUNT: return "Blunt";
+    case DamageType::EDGE:  return "Edge";
+    case DamageType::FIRE:  return "Fire";
+    case DamageType::FLY:   return "Fly";
+    case DamageType::MAGIC: return "Magic";
+    case DamageType::POINT: return "Point";
+    case DamageType::FALL:  return "Fall";
+    default:                return nullptr;
+    }
+  }
+
+const char* reqAttributeLabel(int32_t atr) noexcept {
+  switch(uint32_t(atr)) {
+    case NpcAttribute::STRENGTH:      return "Req. Strength";
+    case NpcAttribute::DEXTERITY:     return "Req. Dexterity";
+    case NpcAttribute::MANA:
+    case NpcAttribute::MANA_MAX:      return "Req. Mana";
+    case NpcAttribute::HITPOINTS:
+    case NpcAttribute::HITPOINTS_MAX: return "Req. HP";
+    default:                          return nullptr;
+    }
+  }
+
 } // namespace
+
+std::string SaveModDiff::shortWarning(size_t maxNames) const {
+  if(!hasWarning())
+    return {};
+  const size_t cap = std::max<size_t>(1, maxNames);
+  std::ostringstream oss;
+  if(!missingMods.empty()) {
+    oss << "Missing mods: ";
+    const size_t shown = std::min(cap, missingMods.size());
+    for(size_t i = 0; i < shown; ++i) {
+      if(i > 0)
+        oss << ", ";
+      oss << missingMods[i].id;
+      }
+    if(missingMods.size() > shown)
+      oss << " (+" << (missingMods.size() - shown) << ")";
+    }
+  if(!changedMods.empty()) {
+    if(!missingMods.empty())
+      oss << "; ";
+    oss << "Changed mods: ";
+    const size_t shown = std::min(cap, changedMods.size());
+    for(size_t i = 0; i < shown; ++i) {
+      if(i > 0)
+        oss << ", ";
+      const auto& c = changedMods[i];
+      oss << c.id << " (" << c.savedVersion << "->" << c.activeVersion << ")";
+      }
+    if(changedMods.size() > shown)
+      oss << " (+" << (changedMods.size() - shown) << ")";
+    }
+  return oss.str();
+  }
 
 std::set<std::string> parseDisabledModIds(std::string_view raw) {
   std::set<std::string> out;
@@ -107,6 +172,22 @@ bool discoverMods(const std::filesystem::path& modsRoot,
   return true;
   }
 
+std::vector<ModManifest> activeModManifests(std::string_view cliModsDir, std::string* errorOut) {
+  const auto root = activeModsRoot(cliModsDir);
+  if(root.empty())
+    return {};
+  const auto disabled = disabledModIdsFromEnv();
+  std::vector<ModManifest> ordered;
+  std::map<std::string, std::filesystem::path> dirByMod;
+  std::string err;
+  if(!discoverMods(root, disabled, ordered, dirByMod, err)) {
+    if(errorOut != nullptr)
+      *errorOut = std::move(err);
+    return {};
+    }
+  return ordered;
+  }
+
 std::vector<std::filesystem::path> resolveModContentDirs(const std::filesystem::path& modsRoot,
                                                          const std::set<std::string>& disabledIds,
                                                          std::string& error) {
@@ -123,6 +204,212 @@ std::vector<std::filesystem::path> resolveModContentDirs(const std::filesystem::
       out.push_back(contentRoot);
     }
   return out;
+  }
+
+bool parseSavedModsJson(std::string_view savedManifestJson,
+                        std::vector<SavedModEntry>& outMods,
+                        std::string& error) {
+  outMods.clear();
+  rapidjson::Document doc;
+  doc.Parse(savedManifestJson.data(), savedManifestJson.size());
+  if(doc.HasParseError() || !doc.IsObject()) {
+    error = "Invalid saved mods/manifest.json";
+    return false;
+    }
+  auto fmtIt = doc.FindMember("format");
+  if(fmtIt == doc.MemberEnd() || !fmtIt->value.IsInt() ||
+     fmtIt->value.GetInt() != ContentRegistry::ManifestFormat) {
+    error = "Unsupported mods/manifest.json format";
+    return false;
+    }
+  auto modsIt = doc.FindMember("mods");
+  if(modsIt == doc.MemberEnd() || !modsIt->value.IsArray())
+    return true;
+  for(const auto& item : modsIt->value.GetArray()) {
+    if(!item.IsObject())
+      continue;
+    auto idIt = item.FindMember("id");
+    if(idIt == item.MemberEnd() || !idIt->value.IsString())
+      continue;
+    SavedModEntry entry;
+    entry.id.assign(idIt->value.GetString(), idIt->value.GetStringLength());
+    if(entry.id.empty())
+      continue;
+    if(auto vIt = item.FindMember("version"); vIt != item.MemberEnd() && vIt->value.IsString())
+      entry.version.assign(vIt->value.GetString(), vIt->value.GetStringLength());
+    if(auto sIt = item.FindMember("state_schema"); sIt != item.MemberEnd() && sIt->value.IsUint())
+      entry.stateSchema = sIt->value.GetUint();
+    outMods.push_back(std::move(entry));
+    }
+  return true;
+  }
+
+SaveModDiff compareSaveMods(const std::vector<SavedModEntry>& savedMods,
+                            const std::vector<ModManifest>& activeMods) {
+  SaveModDiff diff;
+  diff.savedMods = savedMods;
+
+  std::unordered_map<std::string_view, const ModManifest*> activeById;
+  activeById.reserve(activeMods.size());
+  for(const auto& m : activeMods)
+    activeById.emplace(m.id, &m);
+
+  std::set<std::string_view> savedIds;
+  for(const auto& sm : savedMods) {
+    savedIds.insert(sm.id);
+    const auto it = activeById.find(sm.id);
+    if(it == activeById.end()) {
+      diff.missingMods.push_back(sm);
+      continue;
+      }
+    const auto* am = it->second;
+    if(am->version != sm.version || am->stateSchema != sm.stateSchema) {
+      ModVersionDiff ch;
+      ch.id            = sm.id;
+      ch.savedVersion  = sm.version;
+      ch.activeVersion = am->version;
+      ch.savedSchema   = sm.stateSchema;
+      ch.activeSchema  = am->stateSchema;
+      diff.changedMods.push_back(std::move(ch));
+      }
+    }
+
+  for(const auto& am : activeMods) {
+    if(savedIds.count(am.id) == 0)
+      diff.addedMods.push_back(SavedModEntry{am.id, am.version, am.stateSchema});
+    }
+  return diff;
+  }
+
+std::string itemCategoryLabel(const ItemRecord& rec) {
+  if(rec.flags & ItemFlag::TWO_HANDED_SWORD)
+    return "2H Sword";
+  if(rec.flags & ItemFlag::TWO_HANDED_AXE)
+    return "2H Axe";
+  if(rec.flags & ItemFlag::SWORD)
+    return "1H Sword";
+  if(rec.flags & ItemFlag::AXE)
+    return "1H Axe";
+  if(rec.flags & ItemFlag::DAGGER)
+    return "Dagger";
+  if(rec.flags & ItemFlag::BOW)
+    return "Bow";
+  if(rec.flags & ItemFlag::CROSSBOW)
+    return "Crossbow";
+  if(rec.flags & ItemFlag::RING)
+    return "Ring";
+  if(rec.flags & ItemFlag::AMULET)
+    return "Amulet";
+  if(rec.flags & ItemFlag::BELT)
+    return "Belt";
+  for(uint32_t i = 0; i < DamageType::NUM; ++i) {
+    if(rec.protection[i] > 0)
+      return "Armor";
+    }
+  if(rec.mag_circle > 0)
+    return "Magic";
+  if(rec.nutrition > 0)
+    return "Food";
+  return {};
+  }
+
+std::vector<ItemStatRow> collectItemStatRows(const ItemArchetype& arch) {
+  const auto& rec = arch.record;
+  std::vector<ItemStatRow> rows;
+
+  if(rec.damage_total > 0) {
+    std::ostringstream breakdown;
+    size_t parts = 0;
+    for(uint32_t dt = 0; dt < DamageType::NUM; ++dt) {
+      if(rec.damage[dt] <= 0)
+        continue;
+      if(const char* name = damageTypeName(dt)) {
+        if(parts > 0)
+          breakdown << ", ";
+        breakdown << name << " " << rec.damage[dt];
+        ++parts;
+        }
+      }
+    std::string val = std::to_string(rec.damage_total);
+    if(parts > 1)
+      val += " (" + breakdown.str() + ")";
+    rows.push_back(ItemStatRow{"Damage", std::move(val)});
+    }
+
+  if(rec.range > 0)
+    rows.push_back(ItemStatRow{"Range", std::to_string(rec.range)});
+
+  {
+    std::ostringstream prot;
+    size_t protParts = 0;
+    for(uint32_t dt : {DamageType::EDGE, DamageType::BLUNT, DamageType::POINT, DamageType::FIRE, DamageType::MAGIC}) {
+      if(rec.protection[dt] <= 0)
+        continue;
+      if(const char* name = damageTypeName(dt)) {
+        if(protParts > 0)
+          prot << ", ";
+        prot << name << " +" << rec.protection[dt];
+        ++protParts;
+        }
+      }
+    if(protParts > 0)
+      rows.push_back(ItemStatRow{"Protection", prot.str()});
+  }
+
+  for(uint32_t i = 0; i < ItemRecord::condition_count; ++i) {
+    if(rec.cond_value[i] <= 0)
+      continue;
+    if(const char* label = reqAttributeLabel(rec.cond_atr[i]))
+      rows.push_back(ItemStatRow{label, std::to_string(rec.cond_value[i])});
+    }
+
+  if(rec.mag_circle > 0)
+    rows.push_back(ItemStatRow{"Circle", std::to_string(rec.mag_circle)});
+  if(rec.nutrition > 0)
+    rows.push_back(ItemStatRow{"Nutrition", "+" + std::to_string(rec.nutrition)});
+
+  for(uint32_t i = 0; i < ItemRecord::text_count; ++i) {
+    if(rec.text[i].empty())
+      continue;
+    if((rec.text[i] == "Damage" && rec.damage_total > 0) ||
+       (rec.text[i] == "Value" && rec.value > 0))
+      continue;
+    rows.push_back(ItemStatRow{
+      rec.text[i],
+      rec.count[i] != 0 ? std::to_string(rec.count[i]) : std::string{},
+    });
+    }
+
+  if(arch.defaultProps.has_value()) {
+    for(const auto& [label, val] : arch.defaultProps->tooltipRows())
+      rows.push_back(ItemStatRow{label, val});
+    }
+
+  if(rec.value > 0)
+    rows.push_back(ItemStatRow{"Value", std::to_string(rec.value) + " gold"});
+
+  return rows;
+  }
+
+uint32_t maxCraftableBatches(const RecipeDef& rec,
+                             const IWorldAdapter& world,
+                             EntityId crafter) {
+  if(!rec.requiresTool.empty() && world.itemCount(crafter, rec.requiresTool) == 0)
+    return 0;
+  if(rec.ingredients.empty())
+    return 1;
+  uint64_t batches = std::numeric_limits<uint64_t>::max();
+  for(const auto& ing : rec.ingredients) {
+    if(ing.count == 0)
+      continue;
+    const size_t have = world.itemCount(crafter, ing.itemId, ing.minQuality, ing.minTemperature);
+    batches = std::min<uint64_t>(batches, uint64_t(have / ing.count));
+    if(batches == 0)
+      return 0;
+    }
+  if(batches == std::numeric_limits<uint64_t>::max())
+    return 1;
+  return uint32_t(std::min<uint64_t>(batches, uint64_t(std::numeric_limits<uint32_t>::max())));
   }
 
 } // namespace modkit

@@ -1567,6 +1567,12 @@ void MainWindow::onWorldLoaded() {
     pl->multSpeed(1.f);
   lastTick = Application::tickCount();
   player.clearFocus();
+
+  if(const auto warn = Gothic::inst().takeModLoadWarning(); !warn.empty()) {
+    const float scale = Gothic::interfaceScale(this);
+    Gothic::inst().onPrintScreen(warn, -1, 14, 7, Resources::font(Resources::FontType::Red, scale));
+    Gothic::inst().onPrint(warn);
+    }
   }
 
 void MainWindow::onSessionExit() {
