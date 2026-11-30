@@ -1,7 +1,9 @@
 #pragma once
 
 #include "contentregistry.h"
+#include "entityid.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <map>
 #include <set>
@@ -10,6 +12,40 @@
 #include <vector>
 
 namespace modkit {
+
+class IWorldAdapter;
+
+struct SavedModEntry final {
+  std::string id;
+  std::string version;
+  uint32_t    stateSchema = 1;
+  };
+
+struct ModVersionDiff final {
+  std::string id;
+  std::string savedVersion;
+  std::string activeVersion;
+  uint32_t    savedSchema  = 1;
+  uint32_t    activeSchema = 1;
+
+  bool schemaDowngrade() const noexcept { return savedSchema > activeSchema; }
+  };
+
+struct SaveModDiff final {
+  std::vector<SavedModEntry>  savedMods;
+  std::vector<SavedModEntry>  missingMods;
+  std::vector<ModVersionDiff> changedMods;
+  std::vector<SavedModEntry>  addedMods;
+
+  bool        hasWarning() const noexcept { return !missingMods.empty() || !changedMods.empty(); }
+  bool        hasMissing() const noexcept { return !missingMods.empty(); }
+  std::string shortWarning(size_t maxNames = 3) const;
+  };
+
+struct ItemStatRow final {
+  std::string label;
+  std::string value;
+  };
 
 // Parses a comma- or semicolon-separated list of disabled mod IDs (e.g. from OPENGOTHIC_MODS_DISABLED).
 std::set<std::string> parseDisabledModIds(std::string_view raw);
@@ -28,10 +64,29 @@ bool discoverMods(const std::filesystem::path& modsRoot,
                   std::map<std::string, std::filesystem::path>& outDirByMod,
                   std::string& error);
 
+// Discovers currently active mod manifests from CLI/env configuration.
+std::vector<ModManifest> activeModManifests(std::string_view cliModsDir, std::string* errorOut = nullptr);
+
 // Returns existing `<mod>/content` directories in topological load order (lowest priority first,
 // later mods override earlier mods and OPENGOTHIC_CONTENT).
 std::vector<std::filesystem::path> resolveModContentDirs(const std::filesystem::path& modsRoot,
                                                          const std::set<std::string>& disabledIds,
                                                          std::string& error);
+
+// Parses the `mods` array from a v58 save's `mods/manifest.json`.
+bool parseSavedModsJson(std::string_view savedManifestJson,
+                        std::vector<SavedModEntry>& outMods,
+                        std::string& error);
+
+// Compares mods recorded in a v58 save against the currently active mod set.
+SaveModDiff compareSaveMods(const std::vector<SavedModEntry>& savedMods,
+                            const std::vector<ModManifest>& activeMods);
+
+// Pure UI helpers for CraftingMenu: category badge, deduplicated stat rows, and max craftable batches.
+std::string              itemCategoryLabel(const ItemRecord& rec);
+std::vector<ItemStatRow> collectItemStatRows(const ItemArchetype& arch);
+uint32_t                 maxCraftableBatches(const RecipeDef& rec,
+                                             const IWorldAdapter& world,
+                                             EntityId crafter);
 
 } // namespace modkit

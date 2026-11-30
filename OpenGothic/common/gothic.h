@@ -76,6 +76,7 @@ class Gothic final : public GameServices, public GameHost {
     void         cameraProjection(Tempest::Matrix4x4& proj) override;
     bool         cameraShake(Tempest::Vec3& shake) override;
     auto         questLog() const -> const QuestLog*;
+    std::string  takeModLoadWarning();
     // the hero's chronicle for the diary (ai_bridge keeps it fresh; empty without the server)
     auto         chronicle() const -> const ChronicleData& { return chronicleBook; }
     void         setChronicle(ChronicleData data) { chronicleBook = std::move(data); }

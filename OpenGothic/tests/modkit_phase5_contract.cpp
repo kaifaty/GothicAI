@@ -6,6 +6,7 @@
 
 #include "game/definitions/particlecontent.h"
 #include "modkit/modcontent.h"
+#include "modkit/worldadapter.h"
 #include "resources.h"
 
 #include <cstdio>
@@ -174,6 +175,146 @@ void testMultiRootParticleContentStack(const std::filesystem::path& tmp) {
   std::puts("PASS: Phase 5A multi-root ParticleContent::load cross-mod inheritance & override");
   }
 
+void testSaveModDiffDetection() {
+  using namespace modkit;
+
+  ContentRegistry reg;
+  std::string err;
+  require(reg.freeze(err), "freeze empty registry: " + err);
+
+  ModManifest m1; m1.id = "ember_smithing"; m1.version = "1.0.0"; m1.stateSchema = 2;
+  ModManifest m2; m2.id = "forge_trial";    m2.version = "1.0.0"; m2.stateSchema = 1;
+  ModManifest m3; m3.id = "guild_renown";   m3.version = "1.0.0"; m3.stateSchema = 1;
+  const std::vector<ModManifest> savedManifests = {m1, m2, m3};
+
+  const std::string json = reg.serializeManifestJson(savedManifests);
+  std::vector<SavedModEntry> parsed;
+  require(parseSavedModsJson(json, parsed, err), "parseSavedModsJson must succeed: " + err);
+  require(parsed.size() == 3, "must parse 3 saved mod entries");
+  require(parsed[0].id == "ember_smithing" && parsed[0].version == "1.0.0" && parsed[0].stateSchema == 2,
+          "first saved mod must keep version and state_schema");
+
+  // Exact match produces no warning.
+  const auto clean = compareSaveMods(parsed, savedManifests);
+  require(!clean.hasWarning() && clean.shortWarning().empty(), "exact match must not warn");
+
+  // Missing mod + version bump + schema downgrade + added mod.
+  ModManifest a1; a1.id = "ember_smithing"; a1.version = "1.0.0"; a1.stateSchema = 1; // schema downgrade
+  ModManifest a3; a3.id = "guild_renown";   a3.version = "1.2.0"; a3.stateSchema = 1; // version bump
+  ModManifest a4; a4.id = "extra_mod";      a4.version = "0.5.0"; a4.stateSchema = 1; // newly added
+  const auto diff = compareSaveMods(parsed, {a1, a3, a4});
+  require(diff.hasWarning() && diff.hasMissing(), "must flag missing and changed mods");
+  require(diff.missingMods.size() == 1 && diff.missingMods[0].id == "forge_trial",
+          "forge_trial must be listed as missing");
+  require(diff.changedMods.size() == 2, "ember_smithing (schema) and guild_renown (version) must be changed");
+  require(diff.changedMods[0].id == "ember_smithing" && diff.changedMods[0].schemaDowngrade(),
+          "ember_smithing must report schema downgrade");
+  require(diff.changedMods[1].id == "guild_renown" && !diff.changedMods[1].schemaDowngrade() &&
+          diff.changedMods[1].savedVersion == "1.0.0" && diff.changedMods[1].activeVersion == "1.2.0",
+          "guild_renown must report version change 1.0.0 -> 1.2.0");
+  require(diff.addedMods.size() == 1 && diff.addedMods[0].id == "extra_mod",
+          "extra_mod must be tracked in addedMods");
+  const std::string summary = diff.shortWarning();
+  require(summary.find("Missing mods: forge_trial") != std::string::npos,
+          "shortWarning must name missing mods: " + summary);
+  require(summary.find("Changed mods:") != std::string::npos,
+          "shortWarning must name changed mods: " + summary);
+
+  std::puts("PASS: Save v58 mod-mismatch diff & summary");
+  }
+
+void testCraftingStatsAndBatchCount() {
+  using namespace modkit;
+
+  ContentRegistry reg;
+  std::string err;
+
+  ItemArchetype blade;
+  blade.id = "ember:blade";
+  blade.ownerMod = "ember";
+  blade.record.name = "Ember Blade";
+  blade.record.flags = ItemFlag::SWORD;
+  blade.record.damage_total = 65;
+  blade.record.damage[DamageType::EDGE] = 50;
+  blade.record.damage[DamageType::FIRE] = 15;
+  blade.record.range = 100;
+  blade.record.cond_atr[0] = int32_t(NpcAttribute::STRENGTH);
+  blade.record.cond_value[0] = 40;
+  blade.record.value = 450;
+  blade.record.text[0] = "Damage"; // duplicate with damage_total -> must be deduplicated
+  blade.record.count[0] = 65;
+  blade.record.text[1] = "Bonus";
+  blade.record.count[1] = 10;
+  ItemInstanceProps defProps;
+  defProps.quality = 0.9f;
+  blade.defaultProps = defProps;
+  require(reg.registerItem(blade, err), "register ember:blade: " + err);
+
+  ItemArchetype ore;
+  ore.id = "ember:ore"; ore.ownerMod = "ember"; ore.record.name = "Ore";
+  require(reg.registerItem(ore, err), "register ore: " + err);
+  ItemArchetype coal;
+  coal.id = "ember:coal"; coal.ownerMod = "ember"; coal.record.name = "Coal";
+  require(reg.registerItem(coal, err), "register coal: " + err);
+  ItemArchetype hammer;
+  hammer.id = "ember:hammer"; hammer.ownerMod = "ember"; hammer.record.name = "Hammer";
+  require(reg.registerItem(hammer, err), "register hammer: " + err);
+  require(reg.freeze(err), "freeze registry: " + err);
+
+  const auto* frozenBlade = reg.findItem("ember:blade");
+  require(frozenBlade != nullptr, "frozen ember:blade must exist");
+  require(itemCategoryLabel(frozenBlade->record) == "1H Sword", "category must be 1H Sword");
+
+  const auto rows = collectItemStatRows(*frozenBlade);
+  auto hasRow = [&](std::string_view lbl, std::string_view substr) {
+    for(const auto& r : rows) {
+      if(r.label == lbl && r.value.find(substr) != std::string::npos)
+        return true;
+      }
+    return false;
+    };
+  require(hasRow("Damage", "65 (Edge 50, Fire 15)"), "must include elemental damage breakdown");
+  require(hasRow("Range", "100"), "must include range");
+  require(hasRow("Req. Strength", "40"), "must include strength requirement");
+  require(hasRow("Bonus", "10"), "must include non-duplicate custom text row");
+  require(hasRow("Quality", "90%"), "must include defaultProps quality row");
+  require(hasRow("Value", "450 gold"), "must include value");
+  size_t dmgCount = 0;
+  for(const auto& r : rows)
+    if(r.label == "Damage") ++dmgCount;
+  require(dmgCount == 1, "Damage row must not be duplicated by text[0]");
+
+  RecipeDef rec;
+  rec.id = "ember:forge_blade";
+  rec.title = "Forge Ember Blade";
+  rec.stationScheme = "BSANVIL";
+  rec.requiresTool = "ember:hammer";
+  rec.ingredients.push_back(RecipeIngredient{"ember:ore", 2, std::nullopt, 500.f});
+  rec.ingredients.push_back(RecipeIngredient{"ember:coal", 3, std::nullopt, std::nullopt});
+  rec.outputs.push_back(RecipeOutput{"ember:blade", 1});
+
+  HeadlessWorldAdapter world(reg);
+  const EntityId hero = world.addActor("HERO", true);
+
+  ItemInstanceProps hot;
+  hot.temperature = 700.f;
+  ItemInstanceProps cold;
+  cold.temperature = 100.f;
+  world.giveItem(hero, "ember:ore", 5, hot);
+  world.giveItem(hero, "ember:ore", 4, cold);
+  world.giveItem(hero, "ember:coal", 9, std::nullopt);
+
+  // Missing required tool -> 0 batches.
+  require(maxCraftableBatches(rec, world, hero) == 0, "missing tool must yield 0 craftable batches");
+
+  // With tool: 5 hot ore / 2 = 2, 9 coal / 3 = 3 -> min = 2 batches.
+  world.giveItem(hero, "ember:hammer", 1, std::nullopt);
+  require(maxCraftableBatches(rec, world, hero) == 2,
+          "5 hot ore (need 2) + 9 coal (need 3) + hammer must yield 2 craftable batches");
+
+  std::puts("PASS: CraftingMenu item stats, category badge & max batch count");
+  }
+
 } // namespace
 
 int main() {
@@ -185,6 +326,8 @@ int main() {
   testDisabledParsingAndContentResolution(tmp);
   testResourcesMultiRootMeshStacking(tmp);
   testMultiRootParticleContentStack(tmp);
+  testSaveModDiffDetection();
+  testCraftingStatsAndBatchCount();
 
   std::filesystem::remove_all(tmp, ec);
   std::puts("ALL PHASE 5A MODKIT CONTRACT TESTS PASSED");

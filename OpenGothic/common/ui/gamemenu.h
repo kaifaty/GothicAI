@@ -14,6 +14,7 @@
 #include "game/savegameheader.h"
 #include "game/chronicle.h"
 #include "game/questlog.h"
+#include "modkit/modcontent.h"
 #include "utils/keycodec.h"
 
 class Gothic;
@@ -59,6 +60,7 @@ class GameMenu : public Tempest::Widget {
     struct ListViewDialog;
     struct KeyEditDialog;
     struct SavNameDialog;
+    struct ModMismatchDialog;
     struct ChronicleDialog;
     struct ChronicleRow;
     struct Item {
@@ -67,6 +69,7 @@ class GameMenu : public Tempest::Widget {
       const Tempest::Texture2d*           img=nullptr;
       SaveGameHeader                      savHdr;
       Tempest::Pixmap                     savPriview;
+      modkit::SaveModDiff                 savModDiff;
       int32_t                             value   = 0;
       int32_t                             scroll  = 0;
       bool                                visible = true;

@@ -230,6 +230,12 @@ const QuestLog* Gothic::questLog() const {
   return nullptr;
   }
 
+std::string Gothic::takeModLoadWarning() {
+  if(game)
+    return game->takeModLoadWarning();
+  return {};
+  }
+
 int Gothic::loadingProgress() const {
   return loadProgress.load();
   }

@@ -55,6 +55,7 @@ class GameSession final {
     const modkit::ModHost&                 modHost() const         { return modRuntime; }
     const std::vector<modkit::ModManifest>& loadedMods() const     { return modRuntime.manifests(); }
     uint32_t                               remapSavedItemId(uint32_t savedId) const;
+    std::string                            takeModLoadWarning();
 
     Camera&      camera()       { return     *cam; }
 
@@ -116,6 +117,7 @@ class GameSession final {
     modkit::ContentRegistry                  modRegistry;
     modkit::ModHost                          modRuntime;
     std::unordered_map<uint32_t, uint32_t>   savedItemRemap;
+    std::string                              modLoadWarning;
 
     uint64_t                       ticks = 0, wrldTimePart = 0;
     uint64_t                       timeMul = 1000, timeMulFract = 0;
