@@ -558,7 +558,7 @@ bool WorldObjects::npcSimulationFixtureActive() {
   }
 
 bool WorldObjects::isFrozenWorld() {
-  return BodyArena::frozenWorld();
+  return SimHooks::arenaFrozenWorld();
   }
 
 bool WorldObjects::keepsNearPolicy(const Npc& npc) {
