@@ -575,6 +575,39 @@ enum NpcFlag : uint8_t {
 // waiting for the decision of this same second.
 enum class Mode : uint8_t { Routine = 0, Chosen = 1, Finished = 2 };
 
+// Compact profile for a visiting traveler imported into a region's Sim (0 bytes when no guests are present).
+struct Guest {
+  enum Flag : uint8_t {
+    Active   = 1u << 0,
+    Person   = 1u << 1,
+    HasNeeds = 1u << 2,
+    Decider  = 1u << 3,
+    };
+  uint32_t            residentId = NoNpc;   // stable global ResidentId across regions
+  uint32_t            guild      = 0;
+  float               walkCmPerS = 113.1f;
+  uint32_t            goalPoint  = NoPoint; // target waypoint in this region (stay point or next border gate)
+  uint16_t            goalState  = NoState; // state performed at goalPoint
+  uint8_t             flags      = 0;       // Guest::Flag
+  uint8_t             needMask   = 0;       // active need bitmask (up to 8 needs)
+  uint64_t            noiseSeed  = 0;       // preserves personal trait decay noise across regions
+  std::array<float,8> baseDecay  = {};      // base decay per need before trait noise
+  };
+
+// Transfer packet carried across a region border by exportTraveler / importTraveler / returnHome.
+struct Traveler {
+  uint32_t             residentId = NoNpc;
+  uint32_t             guild      = 0;
+  float                walkCmPerS = 113.1f;
+  uint8_t              flags      = 0;      // Guest::Flag (Person | HasNeeds | Decider)
+  uint8_t              needMask   = 0;
+  uint8_t              needCount  = 0;
+  uint16_t             goalState  = NoState;
+  uint64_t             noiseSeed  = 0;
+  std::array<float,8>  baseDecay  = {};
+  std::array<double,8> needLevel  = {1,1,1,1,1,1,1,1};
+  };
+
 // The changing state: arrays by field (SoA), indices only, no pointers; capacities fixed by makeSim.
 // Compact hot layout: 32-bit game seconds and queue sequence numbers; needDecay and needRate are derived on demand
 // from World::npcDecay, seed, needState and NeedMoving/NeedInactive flags; needZones packs 2 bits per need.
@@ -627,6 +660,10 @@ struct State {
   uint64_t              decisions = 0;
   std::vector<Event>    events;        // the journal since the last drainEvents
   uint64_t              processed = 0, emitted = 0;
+  // Visiting travelers and sparse border travel goals (empty / 0 bytes when unused):
+  std::vector<Guest>                    guests;      // slots [world->npcs.size(), place.size())
+  std::vector<uint32_t>                 freeGuests;  // recycled guest slot indices (>= world->npcs.size())
+  std::unordered_map<uint32_t,uint32_t> travelGoals; // native slot -> override goal waypoint (e.g. border gate)
   };
 
 inline size_t  needZoneStride(size_t needs) { return (needs+3)/4; }
@@ -774,6 +811,29 @@ struct ActorSync {
   };
 void syncActor(Sim& sim, uint32_t npc, const ActorSync& sync);
 
+// Slot helpers covering both native slots [0, world->npcs.size()) and visiting guest slots [world->npcs.size(), slotCount).
+inline size_t   slotCount(const Sim& sim) { return sim.s.place.size(); }
+inline bool     isGuest(const Sim& sim, uint32_t npc) { return npc>=sim.world->npcs.size(); }
+inline bool     isGuestActive(const Sim& sim, uint32_t npc) {
+  return npc>=sim.world->npcs.size() && (sim.s.guests[npc-sim.world->npcs.size()].flags & Guest::Active)!=0;
+  }
+inline uint32_t npcGuild(const Sim& sim, uint32_t npc) {
+  return npc<sim.world->npcs.size() ? sim.world->npcs.guild[npc] : sim.s.guests[npc-sim.world->npcs.size()].guild;
+  }
+inline double   npcWalkSpeed(const Sim& sim, uint32_t npc) {
+  return npc<sim.world->npcs.size() ? sim.world->npcs.walkCmPerS[npc] : double(sim.s.guests[npc-sim.world->npcs.size()].walkCmPerS);
+  }
+inline bool     npcPerson(const Sim& sim, uint32_t npc) {
+  return npc<sim.world->npcs.size() ? sim.world->npcs.person[npc]!=0
+                                    : (sim.s.guests[npc-sim.world->npcs.size()].flags & Guest::Person)!=0;
+  }
+
+// Inter-region travel: direct to a border gate, export from a region, import as a guest, or return to home slot.
+void     setTravelGoal(Sim& sim, uint32_t npc, uint32_t goalPoint);
+Traveler exportTraveler(Sim& sim, uint32_t npc, uint32_t residentId);
+uint32_t importTraveler(Sim& sim, const Traveler& traveler, uint32_t entryPoint, uint32_t goalPoint);
+void     returnHome(Sim& sim, uint32_t nativeSlot, const Traveler& traveler, uint32_t entryPoint);
+
 // --- Policies: a batch in, a choice per row out -----------------------------------------------------------------
 // The teacher's score of every option of the batch ([n, K], -inf for a closed slot): how much lower the drive
 // D = (Σ w·|1 − h|^n)^(1/m) is after the option (the walk, the activity, the walk back to the routine's point —
@@ -789,7 +849,13 @@ void     teacher(Sim& sim, const DecisionBatch& batch, std::vector<Choice>& out)
 void     randomPolicy(Sim& sim, const DecisionBatch& batch, std::vector<Choice>& out);
 // The drive of levels h (needCount values) by the config's teacher.
 double   drive(const World& world, std::span<const double> levels);
-// Whether `npc` decides at all: a person with a routine, not protected, of a guild that decides.
+// Whether `npc` decides at all: a person with a routine, not protected, of a guild that decides (or an active decider guest).
 inline bool decides(const World& world, uint32_t npc) { return !world.npcDecider.empty() && world.npcDecider[npc]!=0; }
+inline bool decides(const Sim& sim, uint32_t npc) {
+  if(npc<sim.world->npcs.size())
+    return decides(*sim.world,npc);
+  const uint8_t f = sim.s.guests[npc-sim.world->npcs.size()].flags;
+  return (f & (Guest::Active | Guest::Decider))==(Guest::Active | Guest::Decider);
+  }
 
 }

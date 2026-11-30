@@ -42,10 +42,13 @@ inline uint32_t targetOf(OptionType type, uint32_t object, uint32_t point) {
 void   applyReach(World& w, const std::unordered_map<std::string,std::string>& placeOf);
 bool   fills(const World& w, uint16_t state, size_t need);        // the state raises the need
 bool   guildMay(const World& w, uint32_t npc, uint16_t kind);     // the kind's guilds let the NPC use it
+bool   guildMay(const Sim& sim, uint32_t npc, uint16_t kind);
 Access access(const World& w, uint32_t npc, uint32_t ownerNpc, int32_t ownerGuild);
+Access accessForGuild(uint32_t npc, uint32_t guild, uint32_t ownerNpc, int32_t ownerGuild);
 // Who an option's place is to the NPC by its kind's rule: outdoors and places are public, own rooms only own or
 // the guild's; Access::Other is closed.
 Access targetAccess(const World& w, uint32_t npc, uint32_t target, uint16_t kind);
+Access targetAccess(const Sim& sim, uint32_t npc, uint32_t target, uint16_t kind);
 
 // decide.cpp
 void   sizeDecisions(Sim& sim);
