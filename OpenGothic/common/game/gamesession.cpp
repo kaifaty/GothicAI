@@ -19,6 +19,7 @@
 #include "commandline.h"
 #include "gothic.h"
 #include "modkit/modcontent.h"
+#include "modkit/modgamerules.h"
 #include "modkit/worldadapter.h"
 #include "settings.h"
 #include "resources.h"
@@ -204,7 +205,11 @@ GameSession::GameSession(std::string file, std::unique_ptr<GameRules> customRule
     fn(nullptr);
   }
 
-GameSession::GameSession(Serialize &fin) {
+GameSession::GameSession(Serialize &fin)
+  : GameSession(fin, nullptr) {
+  }
+
+GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules) {
   SaveGameHeader hdr;
   fin.setEntry("header");
   fin.read(hdr);
@@ -231,15 +236,18 @@ GameSession::GameSession(Serialize &fin) {
   fin.read(ticks,wrldTime,wrldTimePart,wname);
 
   cam.reset(new Camera());
-  {
+  if(customRules) {
+    activeRules = std::move(customRules);
+    vm          = nullptr;
+    } else {
     auto script = std::make_unique<GameScript>(*this);
     vm          = script.get();
     activeRules = std::move(script);
-  }
-  vm->initDialogs();
-  // The world resolves director NPCs by their declared IDs.
-  if(!fin.setEntry(OwnSymbols::SaveEntry) || !vm->loadDirectorState(fin))
-    throw std::runtime_error("Invalid director state in save");
+    vm->initDialogs();
+    // The world resolves director NPCs by their declared IDs.
+    if(!fin.setEntry(OwnSymbols::SaveEntry) || !vm->loadDirectorState(fin))
+      throw std::runtime_error("Invalid director state in save");
+    }
 
   if(fin.setEntry("game/modkit-ids")) {
     if(!modIds.load(fin))
@@ -256,6 +264,14 @@ GameSession::GameSession(Serialize &fin) {
         }
       catch(...) {
         manifestJson.clear();
+        }
+      std::string savedGameId;
+      if(!manifestJson.empty() && modkit::parseSavedGameId(manifestJson, savedGameId)) {
+        const auto activeGame = modRuntime.activeGameId();
+        if(!activeGame.empty() && savedGameId != activeGame) {
+          Log::e("[modkit] save game_id mismatch: save='", savedGameId, "' active='", activeGame, "'");
+          modLoadWarning = "Save belongs to game '" + savedGameId + "'";
+          }
         }
       std::vector<modkit::SavedModEntry> savedMods;
       std::string parseErr;
@@ -287,20 +303,22 @@ GameSession::GameSession(Serialize &fin) {
 
   Gothic::inst().setLoadingProgress(70);
 
-  if(fin.setEntry("game/perc"))
-    vm->loadPerc(fin); else
-    vm->initPerceptions();
+  if(vm) {
+    if(fin.setEntry("game/perc"))
+      vm->loadPerc(fin); else
+      vm->initPerceptions();
 
-  fin.setEntry("game/quests");
-  vm->loadQuests(fin);
+    fin.setEntry("game/quests");
+    vm->loadQuests(fin);
 
-  if(!fin.setEntry(ScriptVars::StateEntry))
-    throw std::runtime_error("Missing runtime state in save");
-  vm->loadVar(fin);
+    if(!fin.setEntry(ScriptVars::StateEntry))
+      throw std::runtime_error("Missing runtime state in save");
+    vm->loadVar(fin);
 
-  if(!fin.setEntry("game/bennet"))
-    throw std::runtime_error("Missing Bennet progression in save");
-  vm->loadBennetProgress(fin);
+    if(!fin.setEntry("game/bennet"))
+      throw std::runtime_error("Missing Bennet progression in save");
+    vm->loadBennetProgress(fin);
+    }
 
   if(auto hero = wrld->player())
     activeRules->setInstanceNPC("HERO",*hero);
@@ -404,12 +422,24 @@ void GameSession::initMods() {
 
   std::vector<std::string> warnings;
   std::string err;
-  if(!modRuntime.loadFromDirectory(root, modRegistry, warnings, err))
-    Log::e("Modkit load failed (", root.string(), "): ", err);
+  bool ok = false;
+  if(Gothic::inst().isStandaloneGame()) {
+    ok = modRuntime.loadStandaloneGame(Gothic::inst().standaloneGameDir(), root, modRegistry, warnings, err);
+    if(!ok)
+      Log::e("Modkit standalone game load failed (", Gothic::inst().standaloneGameDir().string(), "): ", err);
+    } else {
+    ok = modRuntime.loadFromDirectory(root, modRegistry, warnings, err);
+    if(!ok)
+      Log::e("Modkit load failed (", root.string(), "): ", err);
+    }
+  if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
+    mr->setContentRegistry(&modRegistry);
+    mr->setRemapCallback([this](uint32_t savedId) { return remapSavedItemId(savedId); });
+    }
   for(const auto& w : warnings)
     Log::i("[modkit] warning: ", w);
   if(modRuntime.hasMods())
-    Log::i("[modkit] loaded ", modRuntime.manifests().size(), " mod(s) from ", root.string());
+    Log::i("[modkit] loaded ", modRuntime.manifests().size(), " mod(s)");
   }
 
 uint32_t GameSession::remapSavedItemId(uint32_t savedId) const {

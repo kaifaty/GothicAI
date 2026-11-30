@@ -27,6 +27,7 @@
 #include "game/definitions/particlesdefinitions.h"
 
 #include "modkit/modcontent.h"
+#include "modkit/modgamerules.h"
 #include "world/objects/npc.h"
 
 #include "utils/fileutil.h"
@@ -54,6 +55,57 @@ Gothic::Gothic() {
   if(!Resources::isHeadless())
     sndDev = std::make_unique<Tempest::SoundDevice>();
 
+  if(CommandLine::inst().isStandaloneGame()) {
+    modkit::ModManifest gameManifest;
+    std::filesystem::path gameDir;
+    std::string err;
+    if(!modkit::resolveStandaloneGame(CommandLine::inst().standaloneGame(), CommandLine::inst().modsDir(),
+                                      gameManifest, gameDir, err))
+      throw BaseStore::Error("standalone game: " + err);
+
+    const auto coreDir = modkit::findEngineCoreDir(CommandLine::inst().engineCoreDir());
+    if(coreDir.empty())
+      throw BaseStore::Error("standalone game: assets/engine-core not found (pass --engine-core or set OPENGOTHIC_ENGINE_CORE)");
+
+    standaloneGame = std::move(gameManifest);
+    standaloneDir  = std::move(gameDir);
+
+    systemPackIniFile.reset(new IniFile());
+    settings.loadSystemPackOptions(*systemPackIniFile);
+    setMarvinEnabled(CommandLine::inst().isDevMode());
+    setFRate(CommandLine::inst().isBenchmarkMode()!=Benchmark::None);
+    setBenchmarkMode(CommandLine::inst().isBenchmarkMode());
+    settings.setupOptions();
+    settings.load(u"", u"");
+
+    wrldDef = !CommandLine::inst().wrldDef.empty() ? CommandLine::inst().wrldDef : standaloneGame->game->entryWorld;
+    plDef   = standaloneGame->game->playerArchetype.empty() ? "PC_HERO" : standaloneGame->game->playerArchetype;
+    ouDef   = "OU";
+
+    Resources::setStandaloneMode(true);
+    std::vector<std::filesystem::path> layers;
+    layers.push_back(coreDir);
+    std::error_code ec;
+    if(const auto gameContent = standaloneDir / "content"; std::filesystem::is_directory(gameContent, ec))
+      layers.push_back(gameContent);
+    if(const auto modsRoot = modkit::activeModsRoot(CommandLine::inst().modsDir()); !modsRoot.empty()) {
+      std::string modErr;
+      auto addonDirs = modkit::resolveModContentDirs(modsRoot, modkit::disabledModIdsFromEnv(), modErr);
+      if(!modErr.empty())
+        Log::e("[modkit] content stack error (", modsRoot.string(), "): ", modErr);
+      for(auto& d : addonDirs)
+        layers.push_back(std::move(d));
+      }
+    Resources::setExtraContentDirs(std::move(layers));
+    Log::i("standalone game: ", standaloneGame->id, " (", standaloneGameTitle(), "), world=", wrldDef,
+           ", engine-core=", coreDir.string());
+
+    Settings::inst().onSettingsChanged.bind(this,&Gothic::setupSettings);
+    setupSettings();
+    return;
+    }
+
+  Resources::setStandaloneMode(false);
   systemPackIniFile.reset(new IniFile(nestedPath({u"system",u"SystemPack.ini"},Dir::FT_File)));
   showFpsCounter = systemPackIniFile->getI("DEBUG","Show_FPS_Counter");
   settings.loadSystemPackOptions(*systemPackIniFile);
@@ -225,9 +277,29 @@ bool Gothic::cameraShake(Tempest::Vec3& shake) {
   }
 
 const QuestLog* Gothic::questLog() const {
-  if(game)
+  if(game && game->script())
     return &game->script()->questLog();
   return nullptr;
+  }
+
+std::string_view Gothic::standaloneGameTitle() const noexcept {
+  if(!standaloneGame)
+    return {};
+  if(standaloneGame->game && !standaloneGame->game->title.empty())
+    return standaloneGame->game->title;
+  if(!standaloneGame->title.empty())
+    return standaloneGame->title;
+  return standaloneGame->id;
+  }
+
+std::unique_ptr<GameRules> Gothic::createStandaloneRules() const {
+  modkit::ModGameRules::Config cfg;
+  if(standaloneGame) {
+    cfg.gameId = standaloneGame->id;
+    if(standaloneGame->game && !standaloneGame->game->playerArchetype.empty())
+      cfg.playerArchetype = standaloneGame->game->playerArchetype;
+    }
+  return std::make_unique<modkit::ModGameRules>(std::move(cfg));
   }
 
 std::string Gothic::takeModLoadWarning() {

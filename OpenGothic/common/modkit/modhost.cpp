@@ -762,6 +762,7 @@ bool ModHost::loadFromDirectory(const std::filesystem::path& modsRoot,
     closeModLua(*m);
   mods.clear();
   orderedManifests.clear();
+  gameId.clear();
   activeRegistry = &registry;
 
   std::map<std::string, std::filesystem::path> dirByMod;
@@ -771,8 +772,58 @@ bool ModHost::loadFromDirectory(const std::filesystem::path& modsRoot,
   if(orderedManifests.empty())
     return true;
 
-  // Register baseline stock Gothic II factions (`gothic:*`) before Pass 1.
-  registry.registerStockBase();
+  return loadResolvedMods(dirByMod, registry, /*registerGothicStockBase=*/true, warnings, error);
+  }
+
+bool ModHost::loadStandaloneGame(const std::filesystem::path& gameDir,
+                                 const std::filesystem::path& extraModsRoot,
+                                 ContentRegistry& registry,
+                                 std::vector<std::string>& warnings,
+                                 std::string& error) {
+  for(auto& m : mods)
+    closeModLua(*m);
+  mods.clear();
+  orderedManifests.clear();
+  gameId.clear();
+  activeRegistry = &registry;
+
+  ModManifest gameManifest;
+  std::filesystem::path resolvedGameDir;
+  if(!resolveStandaloneGame(gameDir.string(), {}, gameManifest, resolvedGameDir, error))
+    return false;
+
+  std::vector<ModManifest> combined;
+  std::map<std::string, std::filesystem::path> dirByMod;
+  dirByMod[gameManifest.id] = resolvedGameDir;
+  combined.push_back(gameManifest);
+
+  if(!extraModsRoot.empty()) {
+    std::vector<ModManifest> addons;
+    std::map<std::string, std::filesystem::path> addonDirs;
+    const auto disabledIds = disabledModIdsFromEnv();
+    if(!discoverMods(extraModsRoot, disabledIds, addons, addonDirs, error, /*includeGames=*/false))
+      return false;
+    for(auto& m : addons) {
+      if(m.id == gameManifest.id)
+        continue;
+      dirByMod[m.id] = addonDirs.at(m.id);
+      combined.push_back(std::move(m));
+      }
+    }
+
+  if(!ContentRegistry::resolveLoadOrder(combined, orderedManifests, error))
+    return false;
+  gameId = gameManifest.id;
+  return loadResolvedMods(dirByMod, registry, /*registerGothicStockBase=*/false, warnings, error);
+  }
+
+bool ModHost::loadResolvedMods(const std::map<std::string, std::filesystem::path>& dirByMod,
+                               ContentRegistry& registry,
+                               bool registerGothicStockBase,
+                               std::vector<std::string>& warnings,
+                               std::string& error) {
+  if(registerGothicStockBase)
+    registry.registerStockBase();
 
   // Data Stage Pass 1: items, recipes, quests, dialogs & factions in deterministic load order.
   for(const auto& m : orderedManifests) {
@@ -1512,7 +1563,7 @@ bool ModHost::runMigrationIfNeeded(ModRuntime& mod, uint32_t savedSchema, std::s
 
 void ModHost::save(SaveArchive& fout) const {
   if(activeRegistry != nullptr) {
-    const std::string manifest = activeRegistry->serializeManifestJson(orderedManifests);
+    const std::string manifest = activeRegistry->serializeManifestJson(orderedManifests, gameId);
     fout.setEntry("mods/manifest.json");
     fout.write(manifest);
     }

@@ -222,6 +222,8 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
 
   fin.setEntry("worlds/",fin.worldName(),directory,id,"/visual");
   visual.load(fin,*this);
+  if(visual.visualSkeleton()==nullptr && !physic.hasBody() && owner.physic()!=nullptr)
+    setPhysic(owner.physic()->addGhostObj(nullptr));
   physic.setPosition(phyPos);
 
   setVisualBody(vHead,vTeeth,vColor,bdColor,body,head);

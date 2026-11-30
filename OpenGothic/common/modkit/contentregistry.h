@@ -14,17 +14,34 @@
 
 namespace modkit {
 
+enum class ModKind : uint8_t {
+  Mod  = 0,
+  Game = 1,
+  };
+
+struct GameEntryConfig final {
+  std::string title;
+  std::string entryWorld;
+  std::string startWaypoint;
+  std::string playerArchetype = "PC_HERO";
+  std::string rulesFile;
+  std::string aiPack;
+  };
+
 struct ModManifest final {
-  std::string              id;
-  std::string              version;
-  std::string              sdkApi = "^1.0";
-  uint32_t                 stateSchema = 1;
-  std::vector<std::string> dependencies;
-  std::vector<std::string> loadAfter;
-  std::vector<std::string> conflicts;
-  std::vector<std::string> permissions;
-  std::vector<std::string> dataFiles;
-  std::vector<std::string> patchFiles;
+  std::string                    id;
+  std::string                    version;
+  std::string                    title;
+  ModKind                        kind = ModKind::Mod;
+  std::optional<GameEntryConfig> game;
+  std::string                    sdkApi = "^1.0";
+  uint32_t                       stateSchema = 1;
+  std::vector<std::string>       dependencies;
+  std::vector<std::string>       loadAfter;
+  std::vector<std::string>       conflicts;
+  std::vector<std::string>       permissions;
+  std::vector<std::string>       dataFiles;
+  std::vector<std::string>       patchFiles;
   };
 
 struct ItemArchetype final {
@@ -133,7 +150,8 @@ class ContentRegistry final {
     size_t factionCount() const noexcept { return factionsById.size(); }
 
     // Serializes active mod manifests and the canonical string->runtimeId map (`mods/manifest.json`).
-    std::string serializeManifestJson(const std::vector<ModManifest>& activeMods) const;
+    std::string serializeManifestJson(const std::vector<ModManifest>& activeMods,
+                                      std::string_view gameId = {}) const;
 
     // Builds an old_runtime_id -> new_runtime_id remap table from a saved `mods/manifest.json`.
     // Archetypes that were removed from the active mod set are reported in `missingArchetypes`

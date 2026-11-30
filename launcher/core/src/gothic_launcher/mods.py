@@ -58,12 +58,14 @@ class ModInfo:
     has_content: bool
     path: str
     errors: list[str] = field(default_factory=list)
+    kind: str = "mod"
 
     def plain(self) -> dict[str, Any]:
         return {
             "id": self.id,
             "version": self.version,
             "sdk_api": self.sdk_api,
+            "kind": self.kind,
             "title": self.title,
             "description": self.description,
             "dependencies": list(self.dependencies),
@@ -149,6 +151,7 @@ class _ParsedManifest:
     conflicts: list[str]
     path: Path
     has_content: bool
+    kind: str = "mod"
 
 
 def ensure_mods_dir(mods_dir: Path) -> Path:
@@ -208,6 +211,9 @@ def _parse_manifest_dict(data: Any, label: str, mod_path: Path) -> _ParsedManife
     sdk_api = data.get("sdk_api")
     if not isinstance(sdk_api, str) or not SDK_API_RE.fullmatch(sdk_api):
         raise ModError(f"{label}: неподдерживаемый sdk_api {sdk_api!r} (требуется 1.x или ^1.x)")
+    kind_raw = data.get("kind", "mod")
+    if not isinstance(kind_raw, str) or kind_raw not in ("mod", "game"):
+        raise ModError(f"{label}: поле 'kind' должно быть 'mod' или 'game'")
     title_raw = data.get("title") or data.get("name") or mod_id
     title = title_raw if isinstance(title_raw, str) and title_raw.strip() else mod_id
     desc_raw = data.get("description") or ""
@@ -223,6 +229,7 @@ def _parse_manifest_dict(data: Any, label: str, mod_path: Path) -> _ParsedManife
         conflicts=_str_list(data.get("conflicts"), "conflicts", label),
         path=mod_path,
         has_content=(mod_path / "content").is_dir(),
+        kind=kind_raw,
     )
 
 
@@ -231,6 +238,7 @@ def inspect_mods(
     disabled: Iterable[str] = (),
     *,
     master_enabled: bool = True,
+    include_games: bool = False,
 ) -> ModInventory:
     disabled_set = {m.strip() for m in disabled if m and m.strip()}
     discovered: dict[str, _ParsedManifest] = {}
@@ -256,6 +264,8 @@ def inspect_mods(
                 parsed = _parse_manifest_dict(raw, subdir.name, subdir)
             except (OSError, ValueError, ModError) as err:
                 global_errors.append(f"{subdir.name}/mod.json: {err}")
+                continue
+            if parsed.kind == "game" and not include_games:
                 continue
             if parsed.id in discovered:
                 global_errors.append(
@@ -290,10 +300,21 @@ def inspect_mods(
                     per_mod_errors[conflict].append(rev)
 
     # Topological load order (Kahn's algorithm with lexicographic tie-breaking, matching C++ ContentRegistry).
+    active_games = sorted(mid for mid in active_ids if discovered[mid].kind == "game")
+    if len(active_games) > 1:
+        msg = f"Одновременно включено несколько игровых пакетов (kind='game'): {', '.join(active_games)}"
+        global_errors.append(msg)
+        for mid in active_games:
+            per_mod_errors[mid].append(msg)
+    primary_game = active_games[0] if len(active_games) == 1 else None
+
     indegree: dict[str, int] = {mid: 0 for mid in active_ids}
     edges: dict[str, set[str]] = {mid: set() for mid in active_ids}
     for mid in active_ids:
-        if "base_gothic" in active_ids and mid != "base_gothic" and mid not in edges["base_gothic"]:
+        if primary_game is not None and mid != primary_game and mid not in edges[primary_game]:
+            edges[primary_game].add(mid)
+            indegree[mid] += 1
+        if "base_gothic" in active_ids and mid != "base_gothic" and mid != primary_game and mid not in edges["base_gothic"]:
             edges["base_gothic"].add(mid)
             indegree[mid] += 1
         m = discovered[mid]
@@ -337,6 +358,7 @@ def inspect_mods(
             has_content=m.has_content,
             path=str(m.path),
             errors=per_mod_errors[m.id],
+            kind=m.kind,
         )
         for m in (discovered[mid] for mid in ordered_ids)
     ]

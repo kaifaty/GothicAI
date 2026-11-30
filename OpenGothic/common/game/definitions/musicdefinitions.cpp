@@ -8,6 +8,8 @@
 #include <cctype>
 
 MusicDefinitions::MusicDefinitions() {
+  if(Resources::isStandaloneMode())
+    return;
   constexpr auto program = MusicDefinitionData::stockProgram;
   const auto base = Resources::baseDir();
   const auto section = MusicDefinitionData::section(base,program);

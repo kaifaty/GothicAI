@@ -284,6 +284,8 @@ Npc::Npc(World &owner, size_t instance, std::string_view waypoint, NpcProcessPol
     hnpc->damage_type = 2;
   setTrueGuild(hnpc->guild); // https://worldofplayers.ru/threads/12446/post-878087
   setPerceptionTime(5000);   // https://github.com/Try/OpenGothic/pull/720#issuecomment-2602908614
+  if(visual.visualSkeleton()==nullptr && !physic.hasBody() && owner.physic()!=nullptr)
+    setPhysic(owner.physic()->addGhostObj(nullptr));
   }
 
 Npc::~Npc(){
@@ -710,6 +712,8 @@ Vec3 Npc::characterVisualPosition() const {
   }
 
 Vec3 Npc::cameraBone(bool isFirstPerson) const {
+  if(visual.visualSkeleton()==nullptr)
+    return Vec3(x, y + (isFirstPerson ? 165.f : 140.f), z);
   syncDeferredAnimation();
   const size_t head = visual.pose().findNode("BIP01 HEAD");
 
@@ -1135,7 +1139,7 @@ void Npc::tick(uint64_t dt) {
   visual.updateGestures(*this,dt);
   visual.updateBlink(*this,dt);
 
-  if(!visual.pose().hasAnim())
+  if(visual.visualSkeleton()!=nullptr && !visual.pose().hasAnim())
     setAnim(AnimationSolver::Idle);
 
   if(meleeAiSpecial==MeleeAi::Special::Charge) {
@@ -1492,6 +1496,19 @@ BodyState Npc::bodyState() const {
     return BS_FALL;
 
   uint32_t s = visual.pose().bodyState();
+  if(visual.visualSkeleton()==nullptr) {
+    switch(kinematicAnim) {
+      case Anim::Move:
+      case Anim::MoveBack:
+      case Anim::MoveL:
+      case Anim::MoveR:
+        s = bool(walkMode() & WalkBit::WM_Walk) ? uint32_t(BS_WALK) : uint32_t(BS_RUN);
+        break;
+      default:
+        s = uint32_t(BS_STAND);
+        break;
+      }
+    }
   if(const auto simple = simplifiedBodyState())
     s = uint32_t(*simple);
   if(auto i = interactive())

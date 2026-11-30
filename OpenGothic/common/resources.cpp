@@ -106,6 +106,7 @@ const char* scriptDirectory(int language) {
 Resources::Resources() {
   inst=this;
   ++instGeneration;
+  setStandaloneMode(CommandLine::hasInstance() && CommandLine::inst().isStandaloneGame());
   configureTextures();
   initCensus();
   indexMeshOverrides();
@@ -119,6 +120,7 @@ Resources::Resources(Tempest::Device &device, Audio audio)
   : dev(&device), sound(audio==Audio::Open ? std::make_unique<Tempest::SoundDevice>() : nullptr) {
   inst=this;
   ++instGeneration;
+  setStandaloneMode(CommandLine::hasInstance() && CommandLine::inst().isStandaloneGame());
   configureTextures();
   initCensus();
 
@@ -1287,6 +1289,11 @@ GthFont &Resources::implLoadFont(std::string_view name, FontType type, const flo
     c = char(std::toupper(static_cast<unsigned char>(c)));
   const auto entry = baseFonts.files.find(fntKey);
   if(entry == baseFonts.files.end()) {
+    if(auto utf8 = implLoadUtf8Font(type, scale)) {
+      GthFont* f = utf8.get();
+      gothicFnt[key] = std::move(utf8);
+      return *f;
+      }
     Log::e("failed to open resource: ", fnt);
     if(census) census->missing(fnt,"missing from base index");
     // throw std::runtime_error("failed to open resource: " + std::string{fnt});

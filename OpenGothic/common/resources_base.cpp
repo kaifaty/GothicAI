@@ -8,6 +8,7 @@
 #include "graphics/mesh/protomesh.h"
 #include "graphics/mesh/renderrig.h"
 #include "utils/fileext.h"
+#include "utils/gthfont.h"
 #include "utils/userhome.h"
 
 #include <Tempest/Log>
@@ -79,11 +80,31 @@ std::string wayHeightFileStamp(const std::filesystem::path& file) {
 
 std::filesystem::path Resources::worldContentDir(const std::filesystem::path& root, std::string_view world) {
   const auto separator = world.find_last_of("/\\");
-  std::string name(separator==std::string_view::npos ? world : world.substr(separator+1));
-  name = std::filesystem::path(name).stem().string();
-  for(auto& c:name)
+  const std::string stem = std::filesystem::path(
+      separator==std::string_view::npos ? world : world.substr(separator+1)).stem().string();
+  std::string upper = stem;
+  for(auto& c:upper)
     c = char(std::toupper(static_cast<unsigned char>(c)));
-  return root/"worlds"/name;
+  const auto canonical = root/"worlds"/upper;
+  if(root.empty())
+    return canonical;
+  std::error_code ec;
+  if(std::filesystem::is_directory(canonical, ec))
+    return canonical;
+  if(!stem.empty() && stem != upper) {
+    const auto exact = root/"worlds"/stem;
+    if(std::filesystem::is_directory(exact, ec))
+      return exact;
+    std::string lower = stem;
+    for(auto& c:lower)
+      c = char(std::tolower(static_cast<unsigned char>(c)));
+    if(lower != stem) {
+      const auto low = root/"worlds"/lower;
+      if(std::filesystem::is_directory(low, ec))
+        return low;
+      }
+    }
+  return canonical;
   }
 
 void Resources::loadBase(BaseStore::Profile profile) {
@@ -210,7 +231,16 @@ bool Resources::writeCensus() {
 
 bool Resources::hasWorld(std::string_view name) {
   const auto dir=worldContentDir({},name);
-  return inst->baseWorlds.contains(dir.filename().string());
+  if(inst->baseWorlds.contains(dir.filename().string()))
+    return true;
+  std::error_code ec;
+  const auto extra = extraContentDirs();
+  for(auto it = extra.rbegin(); it != extra.rend(); ++it) {
+    const auto candidate = worldContentDir(*it, name) / "world.json";
+    if(std::filesystem::is_regular_file(candidate, ec))
+      return true;
+    }
+  return false;
   }
 
 std::filesystem::path Resources::baseDir() {
@@ -419,7 +449,21 @@ std::vector<std::filesystem::path>& extraContentStorage() {
   }
 }
 
+namespace {
+std::atomic<bool> gStandaloneResourcesMode{false};
+}
+
+void Resources::setStandaloneMode(bool enabled) {
+  gStandaloneResourcesMode.store(enabled, std::memory_order_relaxed);
+  }
+
+bool Resources::isStandaloneMode() {
+  return gStandaloneResourcesMode.load(std::memory_order_relaxed);
+  }
+
 std::filesystem::path Resources::contentDir() {
+  if(isStandaloneMode())
+    return {};
   if(const char* dir = std::getenv("OPENGOTHIC_CONTENT")) {
     if(dir[0]=='\0')
       return {};
@@ -428,6 +472,63 @@ std::filesystem::path Resources::contentDir() {
   if(const auto home=userHome(); !home.empty())
     return home/".local/share/gothic-ai/content";
   return {};
+  }
+
+std::unique_ptr<GthFont> Resources::implLoadUtf8Font(FontType type, float scale) {
+  std::error_code ec;
+  const auto extra = extraContentDirs();
+  for(auto it = extra.rbegin(); it != extra.rend(); ++it) {
+    const auto jsonPath = (*it) / "fonts" / "engine_font.json";
+    if(!std::filesystem::is_regular_file(jsonPath, ec))
+      continue;
+    uint32_t height = 0;
+    std::string texName;
+    std::vector<GthFont::UnicodeGlyph> glyphs;
+    std::string err;
+    if(!GthFont::readUtf8FontJson(jsonPath, height, texName, glyphs, err)) {
+      Log::e("utf8 font: ", err);
+      continue;
+      }
+    const auto texPath = jsonPath.parent_path() / texName;
+    if(!std::filesystem::is_regular_file(texPath, ec)) {
+      Log::e("utf8 font: missing atlas texture ", texPath.string());
+      continue;
+      }
+    const std::string cacheKey = "@utf8:" + texPath.generic_string();
+    const Tempest::Texture2d* texture = nullptr;
+    {
+      std::lock_guard<std::recursive_mutex> guard(sync);
+      if(auto found = texCache.find(cacheKey); found != texCache.end()) {
+        texture = found->second.get();
+        } else if(dev != nullptr) {
+        try {
+          Tempest::Pixmap pm(texPath.string());
+          if(!pm.isEmpty()) {
+            auto uploaded = std::make_unique<Tempest::Texture2d>(dev->texture(pm, false));
+            texture = uploaded.get();
+            texCache[cacheKey] = std::move(uploaded);
+            }
+          }
+        catch(const std::exception& e) {
+          Log::e("utf8 font: failed to load texture ", texPath.string(), ": ", e.what());
+          }
+        }
+    }
+    if(texture == nullptr)
+      continue;
+    Tempest::Color color(0.92f, 0.90f, 0.84f, 1.f);
+    switch(type) {
+      case FontType::Normal:   color = Tempest::Color(0.92f, 0.90f, 0.84f, 1.f); break;
+      case FontType::Hi:       color = Tempest::Color(0.98f, 0.84f, 0.44f, 1.f); break;
+      case FontType::Disabled: color = Tempest::Color(0.62f, 0.62f, 0.62f, 0.65f); break;
+      case FontType::Yellow:   color = Tempest::Color(1.00f, 0.92f, 0.25f, 1.f); break;
+      case FontType::Red:      color = Tempest::Color(0.95f, 0.28f, 0.24f, 1.f); break;
+      }
+    auto ptr = std::make_unique<GthFont>(height, std::move(glyphs), texture, color);
+    ptr->setScale(scale);
+    return ptr;
+    }
+  return nullptr;
   }
 
 void Resources::setExtraContentDirs(std::vector<std::filesystem::path> dirs) {

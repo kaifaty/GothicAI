@@ -11,6 +11,8 @@
 using namespace Tempest;
 
 ParticlesDefinitions::ParticlesDefinitions() {
+  if(Resources::isStandaloneMode())
+    return;
   const auto base=Resources::baseDir();
   catalog=ParticleContent::openStockCatalog(base);
   const auto section=EffectDefinitionData::particleSection(base,EffectDefinitionData::stockParticleProgram);
@@ -134,8 +136,10 @@ std::shared_ptr<Def::ParticleEffect> ParticlesDefinitions::implGetDirect(std::st
     return effect->second;
 
   if(name=="PFX_GAI_PEE")
-    return peeStream();
+    return catalog ? peeStream() : nullptr;
 
+  if(!catalog)
+    return nullptr;
   auto ret=catalog->materialize(name);
   if(ret==nullptr) {
     if(!relaxed)

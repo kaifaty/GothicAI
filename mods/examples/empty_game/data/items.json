@@ -1,0 +1,23 @@
+{
+  "items": [
+    {
+      "id": "empty_game:traveler_blade",
+      "name": "Traveler's Blade",
+      "description": "A simple iron blade forged for testing standalone RPG worlds.",
+      "category": "weapon_1h",
+      "value": 60,
+      "damage_total": 25,
+      "damage_type": "edge",
+      "range": 95,
+      "stackable": false
+    },
+    {
+      "id": "empty_game:meadow_herb",
+      "name": "Meadow Herb",
+      "description": "Restores vitality on the road.",
+      "category": "food",
+      "value": 12,
+      "stackable": true
+    }
+  ]
+}

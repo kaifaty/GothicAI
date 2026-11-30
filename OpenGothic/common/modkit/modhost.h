@@ -70,6 +70,16 @@ class ModHost final {
                            std::vector<std::string>& warnings,
                            std::string& error);
 
+    // Loads a standalone game package (`kind == "game"`) plus optional addon mods from `extraModsRoot`,
+    // without calling `registerStockBase()`, and tags v58 saves with `game_id`.
+    bool loadStandaloneGame(const std::filesystem::path& gameDir,
+                            const std::filesystem::path& extraModsRoot,
+                            ContentRegistry& registry,
+                            std::vector<std::string>& warnings,
+                            std::string& error);
+
+    std::string_view activeGameId() const noexcept { return gameId; }
+
     bool hasMods() const noexcept { return !mods.empty(); }
     bool hasDamageHook()        const noexcept { return (fastFlags & FlagDamageHook)        != 0; }
     bool hasSpellCastHook()     const noexcept { return (fastFlags & FlagSpellCastHook)     != 0; }
@@ -186,6 +196,11 @@ class ModHost final {
     static void* boundedAlloc(void* ud, void* ptr, size_t osize, size_t nsize);
     static void  watchdogInterrupt(lua_State* L, int gc);
 
+    bool loadResolvedMods(const std::map<std::string, std::filesystem::path>& dirByMod,
+                          ContentRegistry& registry,
+                          bool registerGothicStockBase,
+                          std::vector<std::string>& warnings,
+                          std::string& error);
     void closeModLua(ModRuntime& mod);
     void bindSdkGlobals(ModRuntime& mod, lua_State* L);
     void bindPhase4QueryGlobals(ModRuntime& mod, lua_State* L);
@@ -209,6 +224,7 @@ class ModHost final {
 
     ModHostConfig                             config;
     ContentRegistry*                          activeRegistry = nullptr;
+    std::string                               gameId;
     std::vector<ModManifest>                  orderedManifests;
     std::vector<std::unique_ptr<ModRuntime>>  mods;
     ModStateStore                             state;

@@ -468,6 +468,9 @@ def validate_catalog_data(data: object, *, label: str = "catalog.json", require_
             val = entry.get(list_field)
             if val is not None and (not isinstance(val, list) or not all(isinstance(x, str) and x for x in val)):
                 errors.append(f"{prefix}: '{list_field}' must be a list of non-empty strings")
+        kind = entry.get("kind")
+        if kind is not None and kind not in ("mod", "game"):
+            errors.append(f"{prefix}: 'kind' must be 'mod' or 'game' ({kind!r})")
     return errors
 
 
@@ -527,6 +530,7 @@ def cmd_pack_catalog(args: argparse.Namespace) -> int:
         entry: dict[str, object] = {
             "id": str(manifest["id"]),
             "version": str(manifest["version"]).strip(),
+            "kind": str(manifest.get("kind") or "mod"),
             "sdk_api": str(manifest.get("sdk_api", "1.0.0")),
             "title": str(manifest.get("title") or manifest.get("name") or manifest["id"]),
             "description": str(manifest.get("description") or ""),
@@ -538,6 +542,8 @@ def cmd_pack_catalog(args: argparse.Namespace) -> int:
             "size_bytes": size_bytes,
             "author": str(manifest.get("author") or "GothicAI"),
         }
+        if isinstance(manifest.get("game"), dict):
+            entry["game"] = manifest["game"]
         if base_url:
             entry["url"] = f"{base_url}/{filename}"
         entries.append(entry)

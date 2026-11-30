@@ -39,6 +39,7 @@ jobs:
         run: |
           python3 scripts/gothic_mod.py pack-catalog mods/examples dist/mods \
             --exclude faulty_listener \
+            --exclude empty_game \
             --merge-catalog mods/community-catalog.json \
             --base-url "https://github.com/${{ github.repository }}/releases/download/mods-catalog"
           python3 scripts/gothic_mod.py validate-catalog dist/mods/catalog.json
@@ -61,6 +62,7 @@ jobs:
         run: |
           python3 scripts/gothic_mod.py pack-catalog mods/examples dist/mods \
             --exclude faulty_listener \
+            --exclude empty_game \
             --merge-catalog mods/community-catalog.json \
             --base-url "https://github.com/kaifaty/GothicAI/releases/download/mods-catalog"
           python3 scripts/gothic_mod.py validate-catalog dist/mods/catalog.json

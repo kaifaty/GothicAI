@@ -18,7 +18,11 @@
 
 #include "game/chronicle.h"
 #include "game/gamesession.h"
+#include "modkit/contentregistry.h"
 #include "world/world.h"
+
+#include <filesystem>
+#include <optional>
 #include "ui/documentmenu.h"
 #include "ui/chapterscreen.h"
 #include "sound/soundfx.h"
@@ -58,6 +62,12 @@ class Gothic final : public GameServices, public GameHost {
     std::string_view defaultSave()        const;
     std::string_view defaultGameDatFile() const;
     std::string_view defaultOutputUnits() const;
+
+    bool                         isStandaloneGame() const noexcept { return standaloneGame.has_value(); }
+    const modkit::ModManifest*   standaloneGameManifest() const noexcept { return standaloneGame ? &*standaloneGame : nullptr; }
+    const std::filesystem::path& standaloneGameDir() const noexcept { return standaloneDir; }
+    std::string_view             standaloneGameTitle() const noexcept;
+    std::unique_ptr<GameRules>   createStandaloneRules() const;
 
     std::string_view menuMain() const;
 
@@ -322,6 +332,8 @@ class Gothic final : public GameServices, public GameHost {
 
     std::unique_ptr<IniFile>                modFile;
     std::unique_ptr<IniFile>                systemPackIniFile;
+    std::optional<modkit::ModManifest>      standaloneGame;
+    std::filesystem::path                   standaloneDir;
 
     Tempest::Texture2d                      loadTex;
     Tempest::Texture2d                      saveTex;

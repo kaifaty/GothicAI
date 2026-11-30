@@ -321,6 +321,10 @@ void ModPanelMenu::triggerActionById(std::string_view actionId, bool enabled) {
   const std::string panelId = currentSpec.id;
   const std::string actId(actionId);
   Gothic::inst().emitGlobalSound(Gothic::inst().loadSoundFx("MENU_SELECT"));
+  if(systemActionHandler && systemActionHandler(panelId, actId)) {
+    update();
+    return;
+    }
   if(mh != nullptr && world != nullptr) {
     modkit::RealWorldAdapter adapter(*world);
     mh->dispatchPanelAction(adapter, panelId, actId);

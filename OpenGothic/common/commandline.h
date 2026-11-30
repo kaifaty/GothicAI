@@ -53,6 +53,9 @@ class CommandLine {
     bool                doHashedAlpha()    const { return isHashAlpha;  }
     std::string_view    defaultSave()      const { return saveDef;    }
     std::string_view    modsDir()          const { return modsPath;   }
+    std::string_view    standaloneGame()   const { return gameSpec;   }
+    std::string_view    engineCoreDir()    const { return engineCore; }
+    bool                isStandaloneGame() const { return !gameSpec.empty(); }
 
     std::string         wrldDef;
 
@@ -61,6 +64,8 @@ class CommandLine {
     std::u16string      gpath, gmod;
     std::string         saveDef;
     std::string         modsPath;
+    std::string         gameSpec;
+    std::string         engineCore;
     bool                devmode      = false;
     bool                noMenu       = false;
     bool                noIntro      = false;  // -nointro: no videos, the start's dialog counts as told

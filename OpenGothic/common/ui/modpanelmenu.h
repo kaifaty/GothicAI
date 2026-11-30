@@ -10,6 +10,7 @@
 #include <Tempest/Widget>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <string>
 #include <string_view>
@@ -26,6 +27,9 @@ class ModPanelMenu : public Tempest::Widget {
 
     void show(const modkit::PanelSpec& spec);
     void close();
+    void setSystemActionHandler(std::function<bool(std::string_view panelId, std::string_view actionId)> fn) {
+      systemActionHandler = std::move(fn);
+      }
     void onWorldChanged();
     bool isActive() const { return active; }
     const std::string& activePanelId() const { return currentSpec.id; }
@@ -95,4 +99,5 @@ class ModPanelMenu : public Tempest::Widget {
     int                                     bodyScrollPx     = 0;
     int                                     maxBodyScroll    = 0;
     bool                                    active           = false;
+    std::function<bool(std::string_view, std::string_view)> systemActionHandler;
   };

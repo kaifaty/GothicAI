@@ -12,6 +12,41 @@
 using namespace Tempest;
 
 CameraDefinitions::CameraDefinitions() {
+  if(Resources::isStandaloneMode()) {
+    Def::Camera def{};
+    def.best_range      = 3.2f;
+    def.min_range       = 1.5f;
+    def.max_range       = 6.5f;
+    def.best_elevation  = 18.f;
+    def.min_elevation   = -35.f;
+    def.max_elevation   = 70.f;
+    def.min_azimuth     = -180.f;
+    def.max_azimuth     = 180.f;
+    def.target_offset_y = 140.f;
+    def.velo_trans      = 30.f;
+    def.velo_rot        = 18.f;
+    def.translate       = 1;
+    def.rotate          = 1;
+    def.collision       = 1;
+
+    camModNormal    = def;
+    camModMelee     = def;
+    camModRange     = def;
+    camModMage      = def;
+    camModSwim      = def;
+    camModDive      = def;
+    camModFall      = def;
+    camModDeath     = def;
+    camModDialog    = def;
+    camModInventory = def;
+    camModBack      = def;
+    camModBack.best_azimuth = 180.f;
+    camModFp        = def;
+    camModFp.best_range = 0.f;
+    camModFp.min_range  = 0.f;
+    camModFp.max_range  = 0.f;
+    return;
+    }
   constexpr auto program = CameraDefinitionData::stockProgram;
   const auto base = Resources::baseDir();
   const auto section = CameraDefinitionData::section(base,program);
