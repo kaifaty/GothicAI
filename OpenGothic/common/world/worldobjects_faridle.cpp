@@ -29,6 +29,16 @@ bool farIdleFlagEnabled(bool simpleMove) {
     return overrideMode!=0;
   return NpcSimTiers::mode()!=NpcSimTiers::Mode::Full && simpleMove;
   }
+
+bool farMonsterFlagEnabled() {
+  static const bool on = [] {
+    const char* v = std::getenv("OPENGOTHIC_FAR_MONSTER");
+    if(v==nullptr || v[0]=='\0')
+      return true;
+    return std::string_view(v)!="0";
+    }();
+  return on;
+  }
 }
 
 struct WorldObjects::FarIdleState final {
@@ -39,6 +49,7 @@ struct WorldObjects::FarIdleState final {
     uint64_t                  stepAt    = 0;
     int64_t                   routineAt = 0;
     std::pair<int32_t,int32_t> cell{};
+    bool                      monster   = false;
     };
 
   struct Cell {
@@ -54,6 +65,8 @@ struct WorldObjects::FarIdleState final {
   std::optional<AnimationLod::View>           view;
   Tempest::Vec3                               viewHero{};
   uint64_t                                    poseLead = 0;
+  uint64_t                                    lastDt   = 0;
+  size_t                                      monsterSleeping = 0;
   };
 
 void WorldObjects::FarIdleDeleter::operator()(FarIdleState* state) const {
@@ -119,7 +132,7 @@ void WorldObjects::resumeFarIdlePose(Npc& npc, uint64_t poseClock) {
   updateSocietyDispatch(npc);
   }
 
-void WorldObjects::sleepFarIdle(Npc& npc) {
+void WorldObjects::sleepFarIdle(Npc& npc, std::optional<gtime> monsterWindowEnd) {
   if(!farIdle)
     farIdle.reset(new FarIdleState());
   if(npc.societyWalkOwned())
@@ -132,11 +145,15 @@ void WorldObjects::sleepFarIdle(Npc& npc) {
   record.npc       = &npc;
   record.entered   = simTickClock;
   record.poseClock = npcAnimationClock;
-  record.routineAt = std::min(npc.aiState.eTime.toInt(),npc.activityEvents.deadline.toInt());
+  record.monster   = monsterWindowEnd.has_value();
+  record.stepAt    = 0;
+  record.routineAt = record.monster ? monsterWindowEnd->toInt() :
+                     std::min(npc.aiState.eTime.toInt(),npc.activityEvents.deadline.toInt());
   farIdle->routineDeadlines.emplace(record.routineAt,seq);
 
   npc.societySleeping      = true;
-  npc.societyPoseSuspended = !npc.societyGestureNeedsPose(farIdle->poseLead);
+  npc.societyPoseSuspended = record.monster ? npc.canPauseDistantPose(0) :
+                             !npc.societyGestureNeedsPose(farIdle->poseLead);
   updateSocietyDispatch(npc);
 
   const auto position = npc.position();
@@ -156,8 +173,12 @@ void WorldObjects::sleepFarIdle(Npc& npc) {
     }
   cell.actors.push_back(seq);
 
-  scheduleFarIdle(seq,owner.tickCount());
-  simTiers.farIdleSleeping = farIdle->sleeping.size();
+  if(!record.monster)
+    scheduleFarIdle(seq,owner.tickCount());
+  else
+    ++farIdle->monsterSleeping;
+  simTiers.farIdleSleeping    = farIdle->sleeping.size();
+  simTiers.farMonsterSleeping = farIdle->monsterSleeping;
   ++simTiers.farIdleSleeps;
   }
 
@@ -171,11 +192,20 @@ void WorldObjects::wakeFarIdle(Npc& npc) {
 
   const auto record = found->second;
   resumeFarIdlePose(npc,record.poseClock);
+  const auto now = owner.tickCount();
+  if(record.monster && npc.aiState.loopNextTime<=now) {
+    const auto period = npc.perceptionTimeClampt();
+    const auto simPeriod = npc.simTier()==NpcSimTier::Simplified ? NpcSimTick::config().periodMs : uint64_t(0);
+    const auto step   = std::max<uint64_t>({1,farIdle->lastDt,simPeriod});
+    const auto stride = ((period+step-1)/step)*step;
+    const auto gap    = now-npc.aiState.loopNextTime;
+    npc.aiState.loopNextTime += ((gap+stride-1)/stride)*stride;
+    }
   npc.societySleeping   = false;
   npc.simTick().pending = 0;
   // Dormant actors have no live tags or nutrition. Skip the idle interval on return.
-  npc.lastEventTime     = owner.tickCount();
-  npc.foodPoolTick      = owner.tickCount();
+  npc.lastEventTime     = now;
+  npc.foodPoolTick      = now;
   updateSocietyDispatch(npc);
 
   if(record.stepAt!=0)
@@ -188,7 +218,10 @@ void WorldObjects::wakeFarIdle(Npc& npc) {
       farIdle->cells.erase(cell);
     }
   farIdle->sleeping.erase(found);
-  simTiers.farIdleSleeping = farIdle->sleeping.size();
+  if(record.monster && farIdle->monsterSleeping>0)
+    --farIdle->monsterSleeping;
+  simTiers.farIdleSleeping    = farIdle->sleeping.size();
+  simTiers.farMonsterSleeping = farIdle->monsterSleeping;
   ++simTiers.farIdleWakes;
   }
 
@@ -264,6 +297,7 @@ void WorldObjects::prepareFarIdle(uint64_t dt) {
   updateFarIdleInterest();
   if(!farIdle)
     return;
+  farIdle->lastDt = dt;
 
   const auto now     = owner.tickCount();
   const auto gameNow = owner.time().toInt();
@@ -336,6 +370,14 @@ bool WorldObjects::tryFarIdle(Npc& npc) {
     return false;
   if(BodyObservations::watchedCount()!=0 && BodyObservations::watched(npc))
     return false;
+  if(npc.isMonster()) {
+    gtime windowEnd;
+    if(!farMonsterFlagEnabled() || !npc.tryFarMonsterSleep(windowEnd))
+      return false;
+    sleepFarIdle(npc,windowEnd);
+    ++simTiers.farIdleSkipped;
+    return true;
+    }
   if(!npc.trySocietyEarlyTick(true))
     return false;
   sleepFarIdle(npc);

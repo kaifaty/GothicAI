@@ -323,6 +323,67 @@ bool Npc::trySocietyEarlyTick(bool standalone) {
   return true;
   }
 
+bool Npc::tryFarMonsterSleep(gtime& windowEnd) {
+  if(!isMonster() || aiPolicy!=NpcProcessPolicy::AiFar2 || !routines.empty() ||
+     activityEvents.activity!=nullptr || !aiState.started || !aiState.funcIni.isValid() || !aiState.funcLoop.isValid() ||
+     currentTarget!=nullptr || currentInteract!=nullptr || !go2.empty() ||
+     aiQueue.size()!=0 || aiQueueOverlay.size()!=0 || externalCtrl ||
+     isDead() || isDown() || isInAir() || hasNativeCombatActivity() || !outputPipe->isFinished())
+    return false;
+
+  const std::string_view state = aiState.hint;
+  const auto body = bodyStateMasked();
+  bool settled = false;
+  if(state=="ZS_MM_RTN_ROAM" || state=="ZS_MM_RTN_WUSEL")
+    settled = isStanding();
+  else if(state=="ZS_MM_RTN_REST")
+    settled = hnpc->aivar[19]==0 && isStanding();
+  else if(state=="ZS_MM_RTN_EATGROUND")
+    settled = isStanding() || visual.pose().isInAnim("S_EAT");
+  else if(state=="ZS_MM_RTN_SLEEP")
+    settled = body==BS_LIE && visual.pose().isInAnim("S_SLEEP");
+  else if(state=="ZS_MM_RTN_ORCSIT")
+    settled = hnpc->aivar[19]==0 && body==BS_SIT;
+  if(!settled)
+    return false;
+
+  const auto now = owner.tickCount();
+  if(waitTime>=now || aniWaitTime>=now || outWaitTime>now || nonlethalTarget!=size_t(-1) ||
+     BodyController::owns(*this) || NpcKeys::enabled(*this) || mvAlgo.state()!=MoveAlgo::Run ||
+     !visual.pose().hasAnim() || needsLayerPoseUpdate() || visual.pose().hasLayerTickWork() ||
+     currentLookAt!=nullptr || currentLookAtNpc!=nullptr ||
+     itemUse.item!=0 || foodPool.remaining!=0 || castLevel!=CS_NoCast || peeStream ||
+     physicsNoiseUntil!=0 || physicsInvestigationUntil!=0 ||
+     bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight || meleeKnockdown ||
+     meleePosture.value!=0.f || isMeleeStunned() || meleeChargePhase!=ChargePhase::None ||
+     meleeAiSpecial!=MeleeAi::Special::None)
+    return false;
+
+  if(!meleeRecentHits.empty() && now-meleeRecentHits.back().second<=NpcSimTick::MaxPeriodMs)
+    return false;
+
+  const auto& attributes = hnpc->attribute;
+  if(attributes[ATR_REGENERATEHP]<0 || attributes[ATR_REGENERATEMANA]<0 ||
+     (attributes[ATR_REGENERATEHP]>0 && attributes[ATR_HITPOINTS]<attributes[ATR_HITPOINTSMAX]) ||
+     (attributes[ATR_REGENERATEMANA]>0 && attributes[ATR_MANA]<attributes[ATR_MANAMAX]) ||
+     (hasStamina() && (meleeStamina.exhausted || stamina()<staminaMax())))
+    return false;
+
+  const auto gameNow = owner.time();
+  const auto end = owner.rules().monsterRoutineWindowEnd(*this,aiState.funcLoop,gameNow);
+  if(!end || !(gameNow<*end) || !(gameNow<aiState.eTime))
+    return false;
+
+  if(!owner.societyVisibilityBlocker(*this).empty())
+    return false;
+
+  lastEventTime = now;
+  foodPoolTick  = now;
+  headInput.reset();
+  windowEnd = std::min(aiState.eTime,*end);
+  return true;
+  }
+
 bool Npc::canSleepMonsterRest() const {
   // The stock Loop and row end share the perception deadline. Keep the
   // original callback, including its random draws, on that native beat.

@@ -312,6 +312,42 @@ bool GameScript::routineTimerDue(const Npc& npc, ScriptFn loop) const {
   return true;
   }
 
+std::optional<gtime> GameScript::monsterRoutineWindowEnd(const Npc& npc, ScriptFn loop, gtime now) const {
+  if(!activityEvents || nativeRoutinePhases.empty() || floorDefer.active() || !loop.isValid())
+    return {};
+  const auto guild = npc.handlePtr()->guild;
+  if(guild==GIL_Stoneguardian || guild==GIL_DRAGON)
+    return {};
+  const auto it = nativeRoutinePhases.find(uint32_t(loop.ptr));
+  if(it==nativeRoutinePhases.end())
+    return {};
+  const auto state = std::string_view(it->second.state);
+  const MonsterRoutineWindow* found = nullptr;
+  for(const auto& window : monsterRoutineWindows)
+    if(state==window.state) {
+      found = &window;
+      break;
+      }
+  if(found==nullptr)
+    return {};
+  const auto& aivar = npc.handlePtr()->aivar;
+  const int32_t start = aivar[found->stockStart];
+  const int32_t end   = aivar[found->stockEnd];
+  if(start==-1)
+    return gtime::endOfTime();
+  if(start<0 || start>24 || end<0 || end>24)
+    return {};
+  const gtime cur   = gtime(0,now.hour(),now.minute());
+  const gtime begin = gtime(start,0);
+  const gtime stop  = gtime(end,0);
+  const bool active = begin<=stop ? (begin<=cur && cur<stop) : (cur<stop || begin<=cur);
+  if(!active)
+    return {};
+  if(cur<stop)
+    return gtime(now.day(),end,0);
+  return gtime(now.day()+1,end,0);
+  }
+
 void GameScript::runActivityGesture(Npc& npc, const ActivityEvents::Record& activity) {
   const auto storeLoopRoll = [&](std::string_view variable, int32_t roll) {
     const auto loop = storyProgramName(uint32_t(npc.aiState.funcLoop.ptr));
