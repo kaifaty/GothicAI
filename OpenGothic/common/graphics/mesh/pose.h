@@ -134,6 +134,7 @@ class Pose final {
     void               hitStop(uint64_t until, float k);
     BowDraw&           bowDrawIk() { return bowDraw; }
     AimWalk&           aimWalk() { return walk; }
+    const AimWalk&     aimWalk() const { return walk; }
     bool               updateAimWalk(const AimWalk::Input& in);
     bool               updateBowDraw(const BowDraw::Input& in);
     const QuiverHand&  quiverHandIk() const { return qhand; }
