@@ -5,7 +5,7 @@
 #include "world/world.h"
 
 bool Npc::societyWalkReady() const {
-  if(go2.flag!=GT_Way || go2.npc!=nullptr || go2.wp==nullptr || wayPath.first()==nullptr ||
+  if(societySleeping || go2.flag!=GT_Way || go2.npc!=nullptr || go2.wp==nullptr || wayPath.first()==nullptr ||
      simpleMovement.edgeTo!=go2.wp || simpleMovement.ground==nullptr ||
      !simpleMovement.active || !usesSimplifiedMovement() || !isHuman() ||
      aiPolicy!=NpcProcessPolicy::AiFar2 || isDown() || isInAir() || isExternalControl() ||

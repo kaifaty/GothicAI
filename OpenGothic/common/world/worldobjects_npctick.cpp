@@ -15,12 +15,21 @@
 void WorldObjects::refreshSocietyDispatch() {
   if(!npcDispatchDirty)
     return;
-  nativeNpcMask.assign((npcArr.size()+63)/64,0);
+  const size_t words = (npcArr.size()+63)/64;
+  nativeNpcMask.assign(words,0);
+  walkIntervalMask.assign(words,0);
+  walkFrozenMask.assign(words,0);
   for(size_t i=0; i<npcArr.size(); ++i) {
     auto& npc = *npcArr[i];
     npc.societyDispatchIndex = uint32_t(i);
+    const uint64_t bit = uint64_t(1)<<(i%64);
     if(!npc.societySleeping && !npc.walkInterval && !npc.farOpponent)
-      nativeNpcMask[i/64] |= uint64_t(1)<<(i%64);
+      nativeNpcMask[i/64] |= bit;
+    if(npc.walkInterval) {
+      walkIntervalMask[i/64] |= bit;
+      if(npc.physic.isWalkFrozen())
+        walkFrozenMask[i/64] |= bit;
+      }
     }
   npcDispatchDirty = false;
   poseDispatchDirty = true;
@@ -31,13 +40,55 @@ void WorldObjects::updateSocietyDispatch(Npc& npc) {
     noteNpcCellChange(npc);
   if(!npcDispatchDirty) {
     const auto i = npc.societyDispatchIndex;
+    const auto word = i/64;
     const auto bit = uint64_t(1)<<(i%64);
     if(npc.societySleeping || npc.walkInterval || npc.farOpponent)
-      nativeNpcMask[i/64] &= ~bit;
+      nativeNpcMask[word] &= ~bit;
     else
-      nativeNpcMask[i/64] |= bit;
+      nativeNpcMask[word] |= bit;
+    if(npc.walkInterval) {
+      walkIntervalMask[word] |= bit;
+      if(npc.physic.isWalkFrozen())
+        walkFrozenMask[word] |= bit;
+      else
+        walkFrozenMask[word] &= ~bit;
+      }
+    else {
+      walkIntervalMask[word] &= ~bit;
+      walkFrozenMask[word] &= ~bit;
+      }
     }
   poseDispatchDirty = true;
+  }
+
+void WorldObjects::advanceSkippedWalkers(size_t from, size_t to) {
+  const size_t firstWord = from/64;
+  const size_t lastWord = (to-1)/64;
+  for(size_t w=firstWord; w<=lastWord; ++w) {
+    uint64_t mask = ~uint64_t(0);
+    if(w==firstWord)
+      mask &= ~uint64_t(0)<<(from%64);
+    if(w==lastWord && (to%64)!=0)
+      mask &= (uint64_t(1)<<(to%64))-1;
+    simTiers.societyWalkSlotsSkipped += size_t(std::popcount(walkIntervalMask[w]&mask));
+    uint64_t frozenBits = walkFrozenMask[w]&mask;
+    while(frozenBits!=0) {
+      const size_t bit = size_t(std::countr_zero(frozenBits));
+      frozenBits &= frozenBits-1;
+      const size_t j = w*64+bit;
+      auto& walker = *npcArr[j];
+      walkEpoch.passed = j+1;
+      walker.walkInterval->advanceCache(walkEpoch.frame);
+      if(walker.physic.publishWalkIndex()) {
+        ++simTiers.societyWalkIndexSteps;
+        if(!walker.physic.isWalkFrozen())
+          walkFrozenMask[w] &= ~(uint64_t(1)<<bit);
+        }
+      else {
+        walkFrozenMask[w] &= ~(uint64_t(1)<<bit);
+        }
+      }
+    }
   }
 
 void WorldObjects::refreshSocietyPoseDispatch() {
@@ -238,25 +289,10 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
       idleDeferred += clearIdleNpcCadence(previous,i);
     if(persistent || idlePeriod!=0 || !walkEnds.empty() || !farStrikes.empty()) {
       refreshSocietyDispatch();
-      if(!walkEnds.empty()) {
-        // Intervals exist only when persistent sleep is off and all cadence
-        // slots are due. Count gaps in the walk mask alone.
-        assert(!persistent && dt>=idlePeriod);
-        const auto next = nextNativeNpc(i,true,false);
-        simTiers.societyWalkSlotsSkipped += next-i;
-        for(auto j=i;j<next;++j) {
-          auto& walker=*npcArr[j];
-          if(walker.walkInterval) {
-            walkEpoch.passed=j+1;
-            simTiers.societyWalkIndexSteps+=walker.physic.publishWalkIndex();
-            }
-          else if(walker.farOpponent)
-            --simTiers.societyWalkSlotsSkipped;
-          }
-        i = next;
-        } else {
-        i = nextNativeNpc(i,persistent || !farStrikes.empty(),idlePeriod!=0);
-        }
+      const auto next = nextNativeNpc(i,persistent || !walkEnds.empty() || !farStrikes.empty(),idlePeriod!=0);
+      if(!walkEnds.empty() && next>i)
+        advanceSkippedWalkers(i,next);
+      i = next;
       if(i==npcArr.size())
         break;
       }

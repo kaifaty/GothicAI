@@ -39,17 +39,20 @@ void WorldObjects::prepareSocietyWalk(bool frozen, uint64_t dt) {
   if(mode()==0)
     return;
   if(mode()==3) {
-    if(dt<std::max<uint64_t>(1,NpcSimTick::config().periodMs) || walkTick+dt!=owner.tickCount() || walkWorldDeadline<=owner.time() ||
-       frozen || owner.persistentSocietyEnabled() || BodyController::hasOwners() || BodyObservations::watchedCount()!=0)
+    if(dt<std::max<uint64_t>(1,NpcSimTick::config().periodMs) || walkTick+dt!=owner.tickCount() ||
+       frozen || BodyController::hasOwners() || BodyObservations::watchedCount()!=0)
       clearWalkIntervals();
     while(!walkEnds.empty() && walkEnds.begin()->first<simTickClock)
       finishWalkInterval(*walkEnds.begin()->second);
+    const auto gameNow = owner.time();
+    while(!walkWorldEnds.empty() && walkWorldEnds.begin()->first<=gameNow)
+      finishWalkInterval(*walkWorldEnds.begin()->second);
     walkTick = owner.tickCount();
     walkEpoch.passed = 0;
     ++walkEpoch.frame;
     walkEpoch.steps[walkEpoch.frame%NpcWalkCursor::Capacity] = {dt,walkTick};
     }
-  if(frozen || owner.persistentSocietyEnabled()) {
+  if(frozen) {
     releaseSocietyWalks();
     societyWalkView.reset();
     return;
@@ -136,13 +139,17 @@ void WorldObjects::releaseSocietyWalks() {
 void WorldObjects::clearWalkIntervals() {
   while(!walkEnds.empty())
     finishWalkInterval(*walkEnds.begin()->second);
-  walkWorldDeadline = gtime::endOfTime();
   }
 
 void WorldObjects::finishWalkInterval(Npc& npc) {
-  auto cursor = std::move(npc.walkInterval);
-  const auto sample = cursor->read();
-  walkEnds.erase({cursor->until,&npc});
+  const auto cursor = *npc.walkInterval;
+  npc.walkInterval.reset();
+  const auto sample = cursor.read();
+  walkEnds.erase({cursor.until,&npc});
+  if(npc.walkWorldDeadline!=gtime::endOfTime()) {
+    walkWorldEnds.erase({npc.walkWorldDeadline,&npc});
+    npc.walkWorldDeadline = gtime::endOfTime();
+    }
   if(sample.dt!=0) {
     npc.societyWalkApplying = true;
     npc.setDirection(sample.degrees);
@@ -194,7 +201,7 @@ void WorldObjects::planWalkInterval(Npc& npc) {
     };
   const auto radius = std::min({clearance(anchor.x,NpcContactGrid::CellSize),clearance(anchor.z,NpcContactGrid::CellSize),
                                 clearance(anchor.x,ChunkId::Size),clearance(anchor.z,ChunkId::Size),
-                                distance*std::sin(std::min(turn,90.f)*float(M_PI)/360.f),150.f});
+                                distance*std::sin(std::min(turn,90.f)*float(M_PI)/360.f),240.f});
   const auto rate = speed+round/float(minimum);
   auto duration = uint64_t(std::clamp((radius-round-1.f)/rate,0.f,float(minimum*NpcWalkCursor::Capacity)));
   if(npc.visual.hasGaze()) {
@@ -205,8 +212,15 @@ void WorldObjects::planWalkInterval(Npc& npc) {
     }
   if(duration<minimum || npc.societyGestureNeedsPose(duration))
     return;
-  const float reach=rate*float(duration)+round;
-  const auto [bottom,top]=npc.simpleMovement.ground->heightBounds(anchor,reach);
+  float reach=rate*float(duration)+round;
+  auto [bottom,top]=npc.simpleMovement.ground->heightBounds(anchor,reach);
+  if(!(std::hypot(reach,std::max(top-anchor.y,anchor.y-bottom))<250.f) && reach>150.f) {
+    duration=std::min(duration,uint64_t(std::max(0.f,(150.f-round-1.f)/rate)));
+    if(duration<minimum || npc.societyGestureNeedsPose(duration))
+      return;
+    reach=rate*float(duration)+round;
+    std::tie(bottom,top)=npc.simpleMovement.ground->heightBounds(anchor,reach);
+    }
   if(!(std::hypot(reach,std::max(top-anchor.y,anchor.y-bottom))<250.f))
     return;
   NpcWalkCursor cursor;
@@ -233,11 +247,14 @@ void WorldObjects::planWalkInterval(Npc& npc) {
   hi+=cursor.hi-anchor;
   if(!outsideHeroRange(owner.player()->position(),lo,hi) || societyWalkView->couldSee(lo,hi) || owner.isInSfxRange(anchor,250.f))
     return;
-  walkWorldDeadline = std::min(walkWorldDeadline,npc.aiState.eTime);
+  gtime worldDeadline = npc.aiState.eTime;
   if(npc.activityEvents.activity)
-    walkWorldDeadline = std::min(walkWorldDeadline,npc.activityEvents.deadline);
-  npc.walkInterval = std::make_unique<NpcWalkCursor>(cursor);
-  npc.physic.setWalkCursor(npc.walkInterval.get());
+    worldDeadline = std::min(worldDeadline,npc.activityEvents.deadline);
+  npc.walkWorldDeadline = worldDeadline;
+  if(worldDeadline!=gtime::endOfTime())
+    walkWorldEnds.emplace(worldDeadline,&npc);
+  npc.walkInterval.emplace(cursor);
+  npc.physic.setWalkCursor(&*npc.walkInterval);
   walkEnds.emplace(cursor.until,&npc);
   if(!npc.simTick().walkIntervalSeen) {
     npc.simTick().walkIntervalSeen = true;

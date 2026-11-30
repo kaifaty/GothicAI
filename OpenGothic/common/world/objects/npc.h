@@ -1211,9 +1211,9 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                           farFightApplying = false;
     uint32_t                       farFightRandom = 0;
     std::multimap<uint64_t,Npc*>::iterator farStrikeSlot;
-    bool                           societyWalkOwnedValue = false;
-    bool                           societyWalkApplying = false;
-    std::unique_ptr<NpcWalkCursor> walkInterval;
+    bool                           societyWalkOwnedValue = false, societyWalkApplying = false;
+    std::optional<NpcWalkCursor>   walkInterval;
+    gtime                          walkWorldDeadline = gtime::endOfTime();
     uint64_t                       societyWalkPoseClock = 0;
     uint32_t                       societyDispatchIndex = uint32_t(-1);
     bool                           npcCellChangePending = false;

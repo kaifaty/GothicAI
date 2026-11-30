@@ -7,9 +7,9 @@
 #include <cassert>
 
 // A bounded history of actual world steps, shared by all walkers. Pure reads
-// can run in pose workers. Only the main thread advances the slot frontier.
+// can run in pose workers. Only the main thread advances the slot frontier or cache.
 struct NpcWalkCursor {
-  static constexpr size_t Capacity = 8;
+  static constexpr size_t Capacity = 32;
   struct Step { uint64_t dt = 0, tick = 0; };
   struct Epoch {
     uint64_t frame = 0;
@@ -29,14 +29,45 @@ struct NpcWalkCursor {
   float speed = 0;
   const void* support = nullptr;
   Pose (*advance)(const NpcWalkCursor&,const Pose&,Step) = nullptr;
+  // Main-thread incremental cache for O(1) before/after-slot reads on active cursors.
+  uint64_t cachedFrame = 0;
+  Pose     prevPose{}, currPose{};
 
   uint64_t visibleFrame() const {
     return epoch->frame-(epoch->frame!=start && epoch->passed<=slot);
     }
 
+  void advanceCache(uint64_t targetFrame) {
+    if(targetFrame<=start)
+      return;
+    assert(targetFrame-start<=Capacity);
+    if(cachedFrame<start || cachedFrame>targetFrame) {
+      cachedFrame = start;
+      prevPose = currPose = anchor;
+      }
+    while(cachedFrame<targetFrame) {
+      prevPose = currPose;
+      ++cachedFrame;
+      currPose = advance(*this,currPose,epoch->steps[cachedFrame%Capacity]);
+      }
+    }
+
   Pose read() const {
-    const auto count = visibleFrame()-start;
-    assert(count<=Capacity);
+    const uint64_t vf = visibleFrame();
+    assert(vf>=start && vf-start<=Capacity);
+    if(cachedFrame>start) {
+      if(vf==cachedFrame)
+        return currPose;
+      if(vf+1==cachedFrame)
+        return prevPose;
+      if(vf>cachedFrame) {
+        auto p = currPose;
+        for(uint64_t f=cachedFrame+1; f<=vf; ++f)
+          p = advance(*this,p,epoch->steps[f%Capacity]);
+        return p;
+        }
+      }
+    const auto count = vf-start;
     auto p = anchor;
     for(uint64_t i=1;i<=count;++i)
       p=advance(*this,p,epoch->steps[(start+i)%Capacity]);

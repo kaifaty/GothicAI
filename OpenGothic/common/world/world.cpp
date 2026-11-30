@@ -458,6 +458,8 @@ bool World::persistentSocietyEnabled() const {
   }
 
 void World::sleepSocietyNpc(Npc& npc) {
+  if(npc.societyWalkOwned())
+    npc.releaseSocietyWalk();
   if(npc.restingBodySuspended())
     npc.resumeBody();
   societyProjection->sleep(*this,npc);

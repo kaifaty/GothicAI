@@ -176,6 +176,7 @@ class DynamicWorld final {
         void  setPosition(const Tempest::Vec3& pos, bool keepSuspended = false);
         Tempest::Vec3 position() const;
         bool  canHoldMovingPlacement() const;
+        bool  isWalkFrozen() const;
         bool  publishWalkIndex();
         void  setWalkCursor(const NpcWalkCursor* cursor);
         bool  hasBody() const;
