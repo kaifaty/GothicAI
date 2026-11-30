@@ -6,7 +6,7 @@
 #include "basestore.h"
 #include "resources.h"
 #include "game/herodeed.h"
-#include "game/bodyarena.h"
+#include "world/simhooks.h"
 #include "physics/physicsnoise.h"
 #include "game/bodyobservations.h"
 #include "world/objects/itemtorchburning.h"
@@ -39,7 +39,6 @@
 #include "graphics/mesh/eyeblink.h"
 #include "graphics/mesh/lipsync.h"
 #include "graphics/worldview.h"
-#include "navdemos.h"
 #include "sha256.h"
 #include <Tempest/Painter>
 #include <Tempest/Application>
@@ -548,15 +547,15 @@ void WorldObjects::loadPlacedItems(Serialize& fin) {
 
 // Keep the training/arena dependencies in this translation unit, as for the animation tail.
 bool WorldObjects::keepsFullSimulation(const Npc& npc) {
-  return NavDemos::fullSimulation(npc) || BodyArena::isActor(npc);
+  return SimHooks::navDemosFullSimulation(npc) || SimHooks::arenaIsActor(npc);
   }
 
 bool WorldObjects::npcSimulationFixtureActive() {
-  return NavDemos::hasFullSimulationActors() || BodyArena::enabled();
+  return SimHooks::navDemosHasFullSimulationActors() || SimHooks::arenaEnabled();
   }
 
 bool WorldObjects::keepsNearPolicy(const Npc& npc) {
-  return NavDemos::fullSimulation(npc);
+  return SimHooks::navDemosFullSimulation(npc);
   }
 
 void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
@@ -575,7 +574,7 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
   const bool freeCam = (camera!=nullptr && camera->isFree());
   const auto pl      = owner.player();
   // Body training with a frozen world: other NPCs (but the hero) and interactive objects stand still.
-  const bool frozen  = BodyArena::frozenWorld();
+  const bool frozen  = SimHooks::arenaFrozenWorld();
   tickFarFights(frozen);
   tickNpcs(dt,dtPlayer,pl,freeCam,frozen);
   FrameProfile::add(FrameProfile::Amount::NpcLogicSamples,logic.ticks-logicBefore[0]);
@@ -1117,7 +1116,7 @@ bool WorldObjects::mustUpdateAnimation(const Npc& npc, const AnimationLod::View&
   // bodies, dialogs and native combat around the hero read the pose there.
   return npc.processPolicy()!=NpcProcessPolicy::AiFar && npc.processPolicy()!=NpcProcessPolicy::AiFar2 ? true :
          npc.animationLodPinned(allowSettledFurniture) || view.nearCamera(npc) || BodyObservations::watched(npc) ||
-         BodyArena::isActor(npc) || NavDemos::fullSimulation(npc) || animationProbed(npc);
+         SimHooks::arenaIsActor(npc) || SimHooks::navDemosFullSimulation(npc) || animationProbed(npc);
   }
 
 bool WorldObjects::bodyNeedsSimulation(const Npc& npc, const AnimationLod::View& view, bool resting) const {
@@ -1134,7 +1133,7 @@ bool WorldObjects::animationPassSkips(const Npc& npc, const Npc* player, bool sk
   if(npc.societyPoseSuspended ||
      (skipFar && npc.processPolicy()==NpcProcessPolicy::AiFar2 && !BodyObservations::watched(npc)))
     return true;
-  return frozen && &npc!=player && !BodyArena::isActor(npc);
+  return frozen && &npc!=player && !SimHooks::arenaIsActor(npc);
   }
 
 void WorldObjects::updateAnimation(uint64_t dt) {
@@ -1148,7 +1147,7 @@ void WorldObjects::updateAnimation(uint64_t dt) {
     const char* v = std::getenv("OPENGOTHIC_ANIM_SKIP_FAR");
     return v!=nullptr && v[0]=='1';
     }();
-  const bool frozen = BodyArena::frozenWorld();
+  const bool frozen = SimHooks::arenaFrozenWorld();
   const auto pl     = owner.player();
   const bool persistent = owner.persistentSocietyEnabled();
   if(persistent)

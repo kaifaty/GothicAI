@@ -13,7 +13,7 @@
 #include "world/objects/item.h"
 #include "world/world.h"
 #include "game/gamehost.h"
-#include "npcdayjournal.h"
+#include "world/simhooks.h"
 #include "world/benchhooks.h"
 
 using namespace Tempest;
@@ -313,7 +313,7 @@ void Npc::refreshSimpleGoTo() {
       terminal.pos=target;
       }
     if(terminal.isClose(*this,distance)) {
-      NpcDayJournal::arrived(*this);
+      SimHooks::dayJournalArrived(*this);
       aiQueue.pop();
       wayPath.clear();
       clearGoTo();
@@ -395,7 +395,7 @@ bool Npc::finishSimpleGoTo(uint64_t dt) {
     if(implTurnTo(go2.wp,AnimationSolver::TurnType::Std,dt))
       return true;
     }
-  NpcDayJournal::arrived(*this);
+  SimHooks::dayJournalArrived(*this);
   aiQueue.pop();
   wayPath.clear();
   clearGoTo();
@@ -490,7 +490,7 @@ bool Npc::implGoTo(uint64_t dt, float destDist) {
         return finishSimpleGoTo(dt);
       if(go2.flag==Npc::GT_NextFp && implTurnTo(go2.wp,AnimationSolver::TurnType::Std,dt))
         return true;
-      NpcDayJournal::arrived(*this);
+      SimHooks::dayJournalArrived(*this);
       clearGoTo();
       }
     }
@@ -582,7 +582,7 @@ bool Npc::implSimpleGoTo(uint64_t dt, float destDist) {
         return finishSimpleGoTo(dt);
       if(go2.flag==GT_NextFp && implTurnTo(go2.wp,AnimationSolver::TurnType::Std,dt))
         return true;
-      NpcDayJournal::arrived(*this);
+      SimHooks::dayJournalArrived(*this);
       clearGoTo();
       simpleMovement.body = BS_STAND;
       return false;

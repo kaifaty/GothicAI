@@ -310,3 +310,15 @@ enum class ScriptLang : int32_t {
   IT   = 6,
   CZ   = 7,
   };
+
+enum MusicTags : uint8_t {
+  MUSIC_DAY = 0,
+  MUSIC_NGT = 1<<0,
+  MUSIC_STD = 0,
+  MUSIC_FGT = 1<<1,
+  MUSIC_THR = 1<<2,
+  };
+
+inline MusicTags mkMusicTags(MusicTags daytime, MusicTags mode) {
+  return MusicTags(uint8_t(daytime) | uint8_t(mode));
+  }

@@ -4,7 +4,7 @@
 #include "graphics/effect.h"
 #include "game/gamerules.h"
 #include "game/bodyobservations.h"
-#include "game/bodyarena.h"
+#include "world/simhooks.h"
 #include "world/objects/item.h"
 #include "world/world.h"
 #include "utils/dbgpainter.h"
@@ -69,7 +69,7 @@ void writeMeleeShadow(const std::string& row) {
   static uintmax_t bytes = 0;
   constexpr uintmax_t limit = 8*1024*1024;
   const char* path = "melee-blade-shadow.jsonl";
-  const auto entry = "{\"arena_seed\":" + (BodyArena::enabled() ? std::to_string(BodyArena::seed()) : "null") + ',' + row.substr(1);
+  const auto entry = "{\"arena_seed\":" + (SimHooks::arenaEnabled() ? std::to_string(SimHooks::arenaSeed()) : "null") + ',' + row.substr(1);
   if(!out.is_open()) {
     std::error_code error;
     bytes = std::filesystem::file_size(path,error);

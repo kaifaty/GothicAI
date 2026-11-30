@@ -1,7 +1,7 @@
 # Архитектурный план: RPG-движок, где игра строится поверх модкита
 
 Дата: 2026-11-30 (`origin/main` после PR #1909)
-Статус: **архитектурный план (на согласовании)**
+Статус: **принят 2026-11-30; Phase R0 выполнена, далее Phase R1**
 Связанные документы: [Граница движка и Готики](../2026-11-10-engine-layers/README.md), [Пустой остров](../2026-11-13-empty-island/README.md), [Архитектура модкита](../2026-11-28-modkit-architecture/README.md), [Руководство по моддингу](../../../docs/modding.md), [GitHub Mod Store](../2026-11-30-github-mod-store/README.md).
 
 ---
@@ -211,8 +211,20 @@
 
 ---
 
-## 7. Вопросы на решение перед стартом Phase R0
+## 7. Принятые решения (2026-11-30)
 
-1. **Единый скелет персонажей для standalone-игр:** закрепляем за `engine-core` наш открытый риг из `character-tool` (MPFB 2 + базовый набор открытых анимаций), чтобы новые RPG вообще не зависели от `HUMANS.MDS` Готики? *(Рекомендую: да.)*
-2. **Общий стор в лаунчере:** публикуем самостоятельные игры (`kind = "game"`) в том же GitHub Mod Store с переключением профиля запуска в лаунчере (`Gothic II` / установленные RPG-игры)? *(Рекомендую: да.)*
-3. **Порядок старта:** начинаем последовательно с **Phase R0** (`engine-rpg-link` + зачистка 30 связей `rpg → gothic` и 23 `rpg → tools` + полиморфный `GameRules` в `GameSession`), чтобы фундамент был защищён линкером с первого дня? *(Рекомендую: да.)*
+1. **Единый скелет персонажей для standalone-игр:** принят открытый риг из [`character-tool`](../../../character-tool/README.md) (MPFB 2 + базовые открытые анимации) как стандарт `engine-core`.
+2. **Единый стор и лаунчер:** самостоятельные игры (`kind = "game"`) публикуются в том же GitHub Mod Store с переключением профиля запуска в лаунчере.
+3. **Порядок:** последовательный старт с **Phase R0**.
+
+---
+
+## 8. Журнал исполнения
+
+- **2026-11-30 — Phase R0 (чистая библиотека `engine-rpg` + `engine-rpg-link` + полиморфный `GameRules`):**
+  - Введён лёгкий реестр коллбэков стендов `OpenGothic/common/world/simhooks.{h,cpp}` (`SimHooks` для `BodyArena`, `BodyTrajectory`, `BodyReplay`, `NavDemos`, `NpcDayJournal`); убраны все 23 включения `rpg → tools` и 1 включение `gothic → tools` (`gamescript.cpp`), а также 4 мёртвых `#include` в `npc.cpp`.
+  - Убраны все 30 включений `rpg → gothic`: триггеры `common/world/triggers/*`, `globaleffects` и `savegameheader` очищены и переведены в `rpg` (`touchdamage.cpp` переведён на `PROT_*`, `triggerlist.cpp`/`triggerscript.cpp` — на `GameRules`, `pfxcontroller.cpp`/`cscamera.cpp` — на `GameServices`/`GameHost`); `worldsound.{h,cpp}` переведён на `MusicTags` из `rpgvocabulary.h`; `playercontrol.cpp` переведён на `GameHost::openInventory`/`ransackInventory`/`closeInventory`.
+  - 3 чужих определения `*_Instance::register_` в `common/daedalus/classes.cpp` осознанно оставлены до ближайшего планового изменения `BaseFormat.cmake` (они не вызываются из `engine-rpg` и не мешают линковке `engine-rpg-link`, но их правка меняет хеш кэша базы и вызвала бы переимпорт базы у всех игроков).
+  - `GameSession` переведён на полиморфное владение `std::unique_ptr<GameRules> activeRules` (добавлен конструктор `GameSession(file, std::unique_ptr<GameRules>)`, `GameRules::tick`, `GameHost::sessionRules`).
+  - Добавлен [`OpenGothic/cmake/EngineRpg.cmake`](../../../OpenGothic/cmake/EngineRpg.cmake): библиотека `engine-rpg` (зависит только от `engine-platform`, `society-core`, `Luau.VM`, `Luau.Compiler`) и линкерный гейт `engine-rpg-link` (`-force_load` / `--whole-archive` + `engine_link_map_check(engine-rpg-link "platform;rpg")`, обязательная зависимость `Gothic2Notr` и `gothic-body-runner`).
+  - Проверки: `engine_layers.py` — **0** нарушений у `platform`, `rpg` и `gothic`; `engine-rpg-link` — 26 объектов смешанных рантаймов проверено, все `platform`/`rpg` (сборка и линковка проверены на macOS Apple ld64 и Linux GCC/GNU ld на Ryzen); `engine-platform-link` — 25 объектов, все `platform`; `Gothic2Notr`, `gothic-body-runner`, `gothic-mod-runner`, все 5 контрактов `gothic-modkit-phase1..5-contract`, 36 Python-тестов слоёв и e2e `SCENARIO=load_rewind` (4/4 `done`) зелёные.

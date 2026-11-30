@@ -1,4 +1,5 @@
 #include "bodyreplay.h"
+#include "world/simhooks.h"
 
 #include "bodyarena.h"
 #include "bodycontroller.h"
@@ -175,6 +176,7 @@ void finish() {
 }
 
 void BodyReplay::load(const std::string& path, const std::string& outDir, uint64_t tailMs) {
+  SimHooks::setBodyReplay({&BodyReplay::postStep});
   auto& r=replay();
   if(r.active)
     throw std::runtime_error("bodyreplay: a replay is already running");

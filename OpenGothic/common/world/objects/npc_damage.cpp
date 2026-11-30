@@ -8,7 +8,7 @@
 #include "game/bodyimpact.h"
 #include "game/herodeed.h"
 #include "game/bodyobservations.h"
-#include "game/bodyarena.h"
+#include "world/simhooks.h"
 #include "game/bodycontroller.h"
 #include "game/meleeparry.h"
 #include "game/meleecharge.h"
@@ -128,7 +128,7 @@ void writeMeleePosture(const std::string& row) {
   static uintmax_t bytes = 0;
   constexpr uintmax_t limit = 8*1024*1024;
   const char* path = "melee-posture.jsonl";
-  const auto entry = "{\"arena_seed\":" + (BodyArena::enabled() ? std::to_string(BodyArena::seed()) : "null") + ',' + row.substr(1);
+  const auto entry = "{\"arena_seed\":" + (SimHooks::arenaEnabled() ? std::to_string(SimHooks::arenaSeed()) : "null") + ',' + row.substr(1);
   if(!out.is_open()) {
     std::error_code error;
     bytes = std::filesystem::file_size(path,error);

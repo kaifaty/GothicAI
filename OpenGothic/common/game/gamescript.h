@@ -104,7 +104,7 @@ class GameScript final : public GameRules {
     bool         hasSymbolName(std::string_view fn);
     void         runStartup(std::string_view fn);
     void         runWorldInit(std::string_view fn);
-    void         invokeWorldTrigger(std::string_view fn);
+    void         invokeWorldTrigger(std::string_view fn) override;
 
     auto         createNpc(Npc& owner, size_t instance, std::string_view waypoint, uint32_t& kind) -> std::shared_ptr<NpcRecord> override;
     uint32_t     initializeInstanceNpc(const std::shared_ptr<NpcRecord>& npc, size_t instance) override;
@@ -180,7 +180,7 @@ class GameScript final : public GameRules {
     const World& world() const;
     World&       world();
     uint64_t     tickCount() const;
-    void         tick(uint64_t dt);
+    void         tick(uint64_t dt) override;
 
     // Draws for `actor` come from its own stream when the test bench isolated it; everything
     // else (and every NPC by default) shares randGen in tick order.

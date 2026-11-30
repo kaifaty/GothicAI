@@ -52,6 +52,10 @@ Camera* Gothic::sessionCamera(GameSession& session) {
   return &session.camera();
   }
 
+GameRules* Gothic::sessionRules(GameSession& session) {
+  return session.rules();
+  }
+
 GameScript* Gothic::sessionScript(GameSession& session) {
   return session.script();
   }
@@ -106,6 +110,28 @@ const modkit::ModHost* Gothic::sessionModHost(const GameSession& session) const 
 
 void Gothic::openCraftingMenu(Npc& player, Interactive& station) {
   onOpenCrafting(player, station);
+  }
+
+bool Gothic::openInventory(Npc& player, Interactive& container) {
+  if(!openInventoryFn)
+    return false;
+  openInventoryFn(player, container);
+  return true;
+  }
+
+bool Gothic::ransackInventory(Npc& player, Npc& other) {
+  if(!ransackInventoryFn)
+    return false;
+  return ransackInventoryFn(player, other);
+  }
+
+void Gothic::closeInventory() {
+  if(closeInventoryFn)
+    closeInventoryFn();
+  }
+
+void Gothic::notifyBenchmarkFinished() {
+  onBenchmarkFinished();
   }
 
 void Gothic::syncModQuest(GameSession& session, const modkit::QuestRuntimeState& quest, std::string_view newEntry) {

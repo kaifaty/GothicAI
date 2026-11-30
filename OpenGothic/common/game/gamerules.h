@@ -69,6 +69,7 @@ class GameRules {
     virtual int  invokeCond(Npc& npc, std::string_view func) = 0;
     virtual void invokePickLock(Npc& npc, int success, int brokenOpen) = 0;
     virtual void invokeRefreshAtInsert(Npc& npc) = 0;
+    virtual void invokeWorldTrigger(std::string_view fn) = 0;
     virtual void useInteractive(const std::shared_ptr<NpcRecord>& npc, std::string_view func) = 0;
     virtual bool isDead(const Npc& npc) = 0;
     virtual bool isUnconscious(const Npc& npc) = 0;
@@ -136,6 +137,7 @@ class GameRules {
     virtual const FocusRecord& focusMage() const = 0;
 
     // Other game rules and startup placement.
+    virtual void tick(uint64_t /*dt*/) {}
     virtual int  npcDamDiveTime() = 0;
     virtual float tradeValueMultiplier() const = 0;
     virtual BodyState schemeToBodystate(std::string_view scheme) = 0;

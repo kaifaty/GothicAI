@@ -16,6 +16,7 @@
 #include "utils/crashlog.h"
 #include "mainwindow.h"
 #include "gothic.h"
+#include "gamemusic.h"
 #include "build.h"
 #include "commandline.h"
 #include "resources.h"

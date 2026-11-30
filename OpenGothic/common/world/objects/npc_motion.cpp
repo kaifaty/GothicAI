@@ -7,7 +7,7 @@
 #include "world/world.h"
 #include "settings.h"
 #include "loadprobe.h"
-#include "navdemos.h"
+#include "world/simhooks.h"
 
 #include <algorithm>
 #include <cmath>
@@ -223,7 +223,7 @@ void Npc::clearSpeed() {
   }
 
 void Npc::resetNavigationEpisode() {
-  if(!NavDemos::fullSimulation(*this))
+  if(!SimHooks::navDemosFullSimulation(*this))
     return;
   setInteraction(nullptr,true);
   clearAiQueue();

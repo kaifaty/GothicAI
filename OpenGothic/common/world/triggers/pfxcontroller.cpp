@@ -3,20 +3,20 @@
 #include "world/world.h"
 #include "graphics/pfx/particlefx.h"
 #include "game/serialize.h"
-#include "gothic.h"
+#include "gameservices.h"
 
 PfxController::PfxController(Vob* parent, World& world, const asset::VParticleEffectController& ctrl, Flags flags)
   :AbstractTrigger(parent,world,ctrl,flags) {
   killWhenDone = ctrl.kill_when_done;
 
-  if(const ParticleFx* view = Gothic::inst().loadParticleFx(ctrl.visual->name)) {
+  if(const ParticleFx* view = GameServices::inst().loadParticleFx(ctrl.visual->name)) {
     visual = PfxEmitter(world,view);
     visual.setActive(true);
     visual.setLooped(true);
     visual.setObjMatrix(transform());
     }
 
-  if(const ParticleFx* view = Gothic::inst().loadParticleFx(ctrl.pfx_name)) {
+  if(const ParticleFx* view = GameServices::inst().loadParticleFx(ctrl.pfx_name)) {
     lifeTime = view->maxLifetime();
     pfx = PfxEmitter(world,view);
     pfx.setActive(ctrl.initially_running);

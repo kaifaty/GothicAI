@@ -1,4 +1,5 @@
 #include "navdemos.h"
+#include "world/simhooks.h"
 #include "game/navigationeyeworld.h"
 #include "game/gamescript.h"
 #include "navdemos_internal.h"
@@ -2108,8 +2109,24 @@ bool NavDemos::fullSimulation(const Npc& npc) {
   return TestBench::npcDuelActor(npc) || (legacy.active && legacy.target==&npc) ||
          (population.active && population.members.contains(&npc)) || forceCharacterVirtual(npc);
 }
-void NavDemos::reset() {legacy=Episode{};population=Population{};settings=DemoSettings{};preparingLegacy=nullptr;}
+void NavDemos::reset() {
+  SimHooks::setNavDemos({
+    &NavDemos::running,
+    &NavDemos::fullSimulation,
+    &NavDemos::hasFullSimulationActors,
+    &NavDemos::forceCharacterVirtual,
+    &NavDemos::nonhostileTarget,
+    });
+  legacy=Episode{};population=Population{};settings=DemoSettings{};preparingLegacy=nullptr;
+}
 void NavDemos::command(const std::vector<std::string>& args,World& w,Npc& player,const std::string& output) {
+  SimHooks::setNavDemos({
+    &NavDemos::running,
+    &NavDemos::fullSimulation,
+    &NavDemos::hasFullSimulationActors,
+    &NavDemos::forceCharacterVirtual,
+    &NavDemos::nonhostileTarget,
+    });
   if(args.size()>=2 && args[1]=="dump-package") {
     if(running() || NavBench::running())throw std::runtime_error("navsim package requires an idle stand");
     NavSimPackage::write(args,w,output);return;

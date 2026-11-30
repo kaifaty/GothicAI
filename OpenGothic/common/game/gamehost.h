@@ -13,6 +13,7 @@
 #include "rpgvocabulary.h"
 
 class AiOuputPipe;
+class GameRules;
 class GameScript;
 class GameSession;
 class Interactive;
@@ -45,6 +46,7 @@ class GameHost {
 
     virtual bool isMarvinEnabled() const { return false; }
     virtual bool isBenchmarkMode() const { return false; }
+    virtual void notifyBenchmarkFinished() {}
     virtual bool isGodMode() const { return false; }
     virtual bool doMeleeBladeDraw() const { return false; }
     virtual bool doMeleeBladeLabels() const { return false; }
@@ -83,6 +85,7 @@ class GameHost {
     // A loading session need not be the current session. Keep its identity;
     // Gothic's session and script types cross this boundary only opaquely.
     virtual Camera* sessionCamera(GameSession&) { return nullptr; }
+    virtual GameRules* sessionRules(GameSession&) { return nullptr; }
     virtual GameScript* sessionScript(GameSession&) { return nullptr; }
     virtual uint64_t sessionTickCount(GameSession&) const { return 0; }
     virtual gtime sessionTime(GameSession&) const { return gtime(); }
@@ -97,6 +100,9 @@ class GameHost {
     virtual modkit::ModHost* sessionModHost(GameSession&) { return nullptr; }
     virtual const modkit::ModHost* sessionModHost(const GameSession&) const { return nullptr; }
     virtual void openCraftingMenu(Npc&, Interactive&) {}
+    virtual bool openInventory(Npc&, Interactive&) { return false; }
+    virtual bool ransackInventory(Npc&, Npc&) { return false; }
+    virtual void closeInventory() {}
     virtual void syncModQuest(GameSession&, const modkit::QuestRuntimeState&, std::string_view) {}
     virtual bool setModNpcRoutine(GameSession&, Npc&, std::string_view) { return false; }
     virtual void emitModFact(const modkit::ModFact&) {}
