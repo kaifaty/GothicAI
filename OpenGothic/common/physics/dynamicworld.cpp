@@ -39,7 +39,7 @@ namespace {
 constexpr uint32_t waterMask     = 1u << DynamicWorld::C_Water;
 const bool npcPairBoundsFirst = [] {
   const auto* value = std::getenv("OPENGOTHIC_NPC_PAIR_BOUNDS_FIRST");
-  return value!=nullptr && std::string_view(value)=="1";
+  return value==nullptr || std::string_view(value)!="0";
   }();
 
 
