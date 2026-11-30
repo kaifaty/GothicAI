@@ -45,6 +45,7 @@ uint32_t Renderer::benchVsmLampSides = 0;
 uint32_t Renderer::benchVsmStudy     = 0;
 uint32_t Renderer::benchSsaoStudy    = 0;
 bool     Renderer::benchClusterLodMask = false;
+int32_t  Renderer::benchTonemapMode  = -1;
 
 Renderer::Renderer() {
   auto& device = Resources::device();
@@ -494,6 +495,22 @@ void Renderer::setupSettings() {
   else {
     settings.giMethod = GiMethod::None;
     }
+
+  // display tonemapper (graphics/tonemapping.h): [INTERNAL] tonemap=agx|aces|agx-base|neutral, OPENGOTHIC_TONEMAP wins
+  settings.tonemapMode   = Tonemap::Mode::Agx;
+  settings.agxLookCustom = false;
+  {
+    const auto iniTm = ::Settings::getS("INTERNAL", "tonemap");
+    Tonemap::parseMode(iniTm, settings.tonemapMode);
+    const char* envTm = std::getenv("OPENGOTHIC_TONEMAP");
+    const bool  fromEnv = envTm!=nullptr && *envTm!='\0' && Tonemap::parseMode(envTm, settings.tonemapMode);
+    settings.agxLook = Tonemap::defaultLook(settings.tonemapMode);
+    if(const char* envLook = std::getenv("OPENGOTHIC_AGX_LOOK"))
+      settings.agxLookCustom = Tonemap::parseLook(envLook, settings.agxLook);
+    Log::i("render: tonemap = ", Tonemap::modeName(settings.tonemapMode),
+           fromEnv ? " by OPENGOTHIC_TONEMAP" : " by [INTERNAL] tonemap",
+           settings.agxLookCustom ? " (custom look)" : "");
+  }
 
   Log::i("render: ray query = ", int(Shaders::options().doRayQuery), ", meshlets = ", int(Shaders::options().doMeshShading),
          ", gi = ", int(settings.giMethod), ", aa = ", settings.aaEnabled ? int(::Settings::options().aaPreset) : 0,

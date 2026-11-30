@@ -918,6 +918,14 @@ bool cameraCommand(const CameraContext& ctx,const std::string& line,const std::v
     // the camera are read off the screen as before 2026-11-13, 2 the frame is the occlusion alone (red); 0 the game's
     Renderer::benchSsaoStudy = uint32_t(std::clamp(int(num(a,2,0)), 0, 3));
     }
+  else if(c=="tonemap" && a.size()>1) {
+    // tonemap aces|agx|agx-base|neutral|default: switch display tonemapper live for same-frame A/B shots
+    Tonemap::Mode m = Tonemap::Mode::Aces;
+    if(a[1]=="default")
+      Renderer::benchTonemapMode = -1;
+    else if(Tonemap::parseMode(a[1], m))
+      Renderer::benchTonemapMode = int32_t(m);
+    }
   else if(c=="slowmo") {
     // slowmo <k>: the game runs k times slower than the video (1: normal); the game's sound is not recorded
     // while slowed (silence keeps the sound in step with the picture)
