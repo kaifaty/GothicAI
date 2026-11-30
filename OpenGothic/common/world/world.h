@@ -128,6 +128,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
       wobj.updateSocietyDispatch(npc);
       }
     bool                 persistentSocietyEnabled() const;
+    bool                 persistentIdleEnabled() const;
     void                 prepareSocietyTick(uint64_t dt);
     void                 noteNpcCellChange(Npc& npc) { wobj.noteNpcCellChange(npc); }
     void                 stopFarFight(Npc& npc) { wobj.stopFarFight(npc); }

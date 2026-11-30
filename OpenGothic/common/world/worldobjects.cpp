@@ -94,6 +94,7 @@ WorldObjects::WorldObjects(World& owner):owner(owner){
   }
 
 WorldObjects::~WorldObjects() {
+  destroyFarIdle();
   for(auto& [due,npc]:farStrikes) {
     if(npc->farOpponent)
       npc->farOpponent->farAttackers = 0;
@@ -102,6 +103,8 @@ WorldObjects::~WorldObjects() {
   }
 
 void WorldObjects::load(Serialize &fin) {
+  wakeAllFarIdle();
+  destroyFarIdle();
   while(!farStrikes.empty())
     stopFarFight(*farStrikes.begin()->second);
   farFightView.reset();
@@ -555,6 +558,10 @@ bool WorldObjects::npcSimulationFixtureActive() {
   return NavDemos::hasFullSimulationActors() || BodyArena::enabled();
   }
 
+bool WorldObjects::isFrozenWorld() {
+  return BodyArena::frozenWorld();
+  }
+
 bool WorldObjects::keepsNearPolicy(const Npc& npc) {
   return NavDemos::fullSimulation(npc);
   }
@@ -982,6 +989,8 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
 void WorldObjects::removeNpc(Npc& npc) {
   if(npc.farOpponent || npc.farAttackers>0)
     stopFarFight(npc);
+  if(npc.societySleeping)
+    npc.wakeSociety();
   auto ptr = takeNpc(&npc);
   if(ptr==nullptr)
     return;
@@ -1150,7 +1159,7 @@ void WorldObjects::updateAnimation(uint64_t dt) {
     }();
   const bool frozen = BodyArena::frozenWorld();
   const auto pl     = owner.player();
-  const bool persistent = owner.persistentSocietyEnabled();
+  const bool persistent = owner.persistentIdleEnabled();
   if(persistent)
     owner.updateSocietyInterest();
   bool animationProbe=FrameProfile::enabled();
@@ -1255,7 +1264,7 @@ void WorldObjects::catchUpAnimation() {
   // Runs after the camera has moved for this frame and before anything is
   // drawn: an NPC the turn has brought into view gets its pose now.
   FrameProfile::add(FrameProfile::Amount::NpcAnimSyncOnRead,AnimationLod::takeSyncs());
-  const bool persistent = owner.persistentSocietyEnabled();
+  const bool persistent = owner.persistentIdleEnabled();
   const bool catchUp = animationLodDeferred!=0 || societyPoseWakePending || societyWalkOwnedCount!=0;
   societyPoseWakePending = false;
   if(!catchUp && !npcBodiesSuspended)

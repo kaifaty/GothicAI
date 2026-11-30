@@ -198,7 +198,7 @@ std::string_view Npc::societyRoutineBlocker(std::string_view state, bool groupPi
   const bool waiting = activityEvents.stage==Stage::Wait && (wide || (groupPilot && guardedPost));
   if(activityEvents.stage!=Stage::Hold && !waiting)
     return "native_activity_stage";
-  const bool furniture = wide && owner.persistentSocietyEnabled() && societyFurnitureHold();
+  const bool furniture = wide && owner.persistentIdleEnabled() && societyFurnitureHold();
   if(wide && (record==nullptr || !supportsSocietyActivity(*record) || (bodySuspended() && !restingBodySuspended())))
     return "native_activity_type";
   if(wide && !furniture && (waiting ? record->mob!=nullptr && record->mob->timer : point==nullptr || !point->timed()))
@@ -251,15 +251,23 @@ std::string_view Npc::societyRoutineBlocker(std::string_view state, bool groupPi
   return {};
   }
 
-bool Npc::trySocietyEarlyTick() {
+bool Npc::trySocietyEarlyTick(bool standalone) {
   const auto* activity = activityEvents.activity;
   if(activity==nullptr)
+    return false;
+  if(standalone &&
+     ((activityEvents.stage!=ActivityEvents::Stage::Hold && activityEvents.stage!=ActivityEvents::Stage::Wait) ||
+      currentTarget!=nullptr || !go2.empty() || !aiState.started ||
+      activityEvents.pending!=0 || activityEvents.awaitQueue || activityEvents.retry || activityEvents.restart ||
+      routines.empty() || !aiState.funcLoop.isValid()))
     return false;
   const auto now = owner.tickCount();
   const bool loopDue = aiState.loopNextTime<=now;
   const auto* point = activity->point;
   if(point!=nullptr && point->timed() &&
      (loopDue || point->form==ActivityDefinitions::PointActivity::Form::Guard) && pointGestureDue())
+    return false;
+  if(activity->mob!=nullptr && activity->mob->timer && loopDue && mobGestureDue())
     return false;
 
   // Let the native tick finish any work that precedes an otherwise idle routine.
@@ -288,15 +296,30 @@ bool Npc::trySocietyEarlyTick() {
         return false;
     }
 
-  if(!owner.societyHoldsRoutine(*this,{}))
+  if(standalone) {
+    if(nonlethalTarget!=size_t(-1) || aniWaitTime>=now || outWaitTime>now || !visual.pose().hasAnim())
+      return false;
+    if(currentInteract!=nullptr && !societyFurnitureHold())
+      return false;
+    const auto& r = currentRoutine();
+    if(!r.callback.isValid() || r.callback.ptr!=aiState.funcIni.ptr || r.point==nullptr ||
+       r.wayPointName()!=std::string_view(hnpc->wp))
+      return false;
+    if(!societyRoutineBlocker(aiState.hint,true,true).empty())
+      return false;
+    if(!owner.societyVisibilityBlocker(*this).empty())
+      return false;
+    } else if(!owner.societyHoldsRoutine(*this,{})) {
     return false;
+    }
   if(loopDue)
     aiState.loopNextTime = now + perceptionTimeClampt();
   // These cursors normally advance even when there are no events or healing.
   lastEventTime = now;
   foodPoolTick = now;
   headInput.reset();
-  owner.recordSocietyEarlyTick(*this);
+  if(!standalone)
+    owner.recordSocietyEarlyTick(*this);
   return true;
   }
 
