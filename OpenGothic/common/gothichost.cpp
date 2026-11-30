@@ -135,6 +135,18 @@ void Gothic::closeModPanel() {
   onCloseModPanel();
   }
 
+void Gothic::setModHud(const modkit::HudWidgetSpec& spec) {
+  onSetModHud(spec);
+  }
+
+void Gothic::removeModHud(std::string_view hudId) {
+  onRemoveModHud(hudId);
+  }
+
+void Gothic::clearModHud(std::string_view modId) {
+  onClearModHud(modId);
+  }
+
 GameHost::ParticleNameCheck Gothic::particleNameCheck() {
   return ParticleContent::nameChecker(Resources::extraContentDirs());
   }

@@ -2,6 +2,7 @@
 
 #include "entityid.h"
 #include "itemprops.h"
+#include "modui.h"
 
 #include <cstdint>
 #include <optional>
@@ -72,36 +73,6 @@ struct LootDropEntry final {
 struct TooltipRow final {
   std::string label;
   std::string value;
-  };
-
-// Phase 4 declarative native UI panel (`tx:show_panel` / `ModPanelMenu`).
-enum class PanelTone : uint8_t {
-  Normal = 0,
-  Accent = 1,
-  Muted  = 2,
-  Good   = 3,
-  Warn   = 4,
-  };
-
-struct PanelRowDef final {
-  std::string label;
-  std::string value;
-  PanelTone   tone = PanelTone::Normal;
-  };
-
-struct PanelActionDef final {
-  std::string id;
-  std::string label;
-  bool        enabled = true;
-  };
-
-struct PanelSpec final {
-  std::string                 id;       // canonical "mod:panel"
-  std::string                 title;    // UTF-8 header
-  std::string                 subtitle; // optional UTF-8 subheader
-  std::vector<PanelRowDef>    rows;
-  std::vector<PanelActionDef> actions;
-  std::string                 ownerMod;
   };
 
 // Read-only weapon summary for `query.active_weapon(entity)`.

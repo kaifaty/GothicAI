@@ -1,0 +1,28 @@
+# Mod-UI v1.1 declarative panel widget tree (cards, bars, badges, 3D item_preview) + persistent HUD overlay verification.
+# Run via: python3 scripts/check_modkit_ui.py
+# @timeout 180
+seed 42
+overlay off
+cheat god
+set time 10 2
+goto NW_CITY_SMITH_ANVIL
+give ItMiSwordRaw 2
+wait 300
+ui on
+modui craft-open BSANVIL
+wait 250
+modui craft-exec
+wait 250
+modui craft-close
+modui equip-mod ember_smithing:ember_blade
+wait 250
+modui panel-open ember_combat:smith_codex
+wait 550
+modui panel-status require-preview
+shot mod_panel_v11
+wait 150
+modui panel-action close
+wait 400
+modui hud-status require-active
+shot mod_hud_v11
+wait 200

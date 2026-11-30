@@ -189,6 +189,9 @@ class Gothic final : public GameServices, public GameHost {
     Tempest::Signal<void(Npc&,Interactive&)>                            onOpenCrafting;
     Tempest::Signal<void(const modkit::PanelSpec&)>                     onShowModPanel;
     Tempest::Signal<void()>                                             onCloseModPanel;
+    Tempest::Signal<void(const modkit::HudWidgetSpec&)>                 onSetModHud;
+    Tempest::Signal<void(std::string_view)>                             onRemoveModHud;
+    Tempest::Signal<void(std::string_view)>                             onClearModHud;
     Tempest::Signal<void(const modkit::ModFact&)>                       onModFact;
     Tempest::Signal<void()>                                             onModCatalogChanged;
     Tempest::Signal<void()>                                             onWorldLoaded;
@@ -288,6 +291,9 @@ class Gothic final : public GameServices, public GameHost {
     void emitModCatalogChanged() override;
     void showModPanel(const modkit::PanelSpec& spec) override;
     void closeModPanel() override;
+    void setModHud(const modkit::HudWidgetSpec& spec) override;
+    void removeModHud(std::string_view hudId) override;
+    void clearModHud(std::string_view modId) override;
 
     Settings                                settings;
     std::mt19937                            randGen;

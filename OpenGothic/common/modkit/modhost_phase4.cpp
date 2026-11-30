@@ -18,12 +18,115 @@ using detail::runtimeFromUpvalue;
 
 namespace {
 
-PanelTone parsePanelTone(std::string_view s) noexcept {
-  if(s == "accent") return PanelTone::Accent;
-  if(s == "muted")  return PanelTone::Muted;
-  if(s == "good")   return PanelTone::Good;
-  if(s == "warn")   return PanelTone::Warn;
-  return PanelTone::Normal;
+std::string readLuaStrField(lua_State* L, int tblIdx, const char* key) {
+  std::string out;
+  lua_getfield(L, tblIdx, key);
+  if(lua_type(L, -1) == LUA_TSTRING) {
+    size_t l = 0;
+    const char* s = lua_tolstring(L, -1, &l);
+    out.assign(s, l);
+    }
+  lua_pop(L, 1);
+  return out;
+  }
+
+bool readLuaOptNumField(lua_State* L, int tblIdx, const char* key, double& out) {
+  lua_getfield(L, tblIdx, key);
+  const bool ok = (lua_type(L, -1) == LUA_TNUMBER);
+  if(ok)
+    out = lua_tonumber(L, -1);
+  lua_pop(L, 1);
+  return ok;
+  }
+
+bool readLuaOptBoolField(lua_State* L, int tblIdx, const char* key, bool& out) {
+  lua_getfield(L, tblIdx, key);
+  const bool ok = lua_isboolean(L, -1) != 0;
+  if(ok)
+    out = (lua_toboolean(L, -1) != 0);
+  lua_pop(L, 1);
+  return ok;
+  }
+
+void parseUiNodeListFromLua(lua_State* L, int listIdx, std::vector<UiNode>& out,
+                            uint32_t depth, uint32_t& budget) {
+  if(depth >= UiLimits::MaxDepth || budget == 0 || !lua_istable(L, listIdx))
+    return;
+  const int absList = listIdx < 0 ? (lua_gettop(L) + listIdx + 1) : listIdx;
+  const int n = std::min(lua_objlen(L, absList), int(budget));
+  for(int i = 1; i <= n && budget > 0; ++i) {
+    lua_rawgeti(L, absList, i);
+    if(lua_istable(L, -1)) {
+      const int nIdx = lua_gettop(L);
+      const std::string kindStr = readLuaStrField(L, nIdx, "type");
+      UiNodeKind kind = UiNodeKind::Text;
+      if(parseUiNodeKind(kindStr, kind)) {
+        --budget;
+        UiNode node;
+        node.kind    = kind;
+        node.id      = readLuaStrField(L, nIdx, "id");
+        node.title   = readLuaStrField(L, nIdx, "title");
+        node.text    = readLuaStrField(L, nIdx, "text");
+        node.label   = readLuaStrField(L, nIdx, "label");
+        node.value   = readLuaStrField(L, nIdx, "value");
+        node.itemId  = readLuaStrField(L, nIdx, "item_id");
+        node.texture = readLuaStrField(L, nIdx, "texture");
+
+        const std::string toneStr = readLuaStrField(L, nIdx, "tone");
+        if(!toneStr.empty())
+          node.tone = parsePanelTone(toneStr);
+        const std::string alignStr = readLuaStrField(L, nIdx, "align");
+        if(!alignStr.empty())
+          node.align = parseUiAlign(alignStr);
+
+        double numVal = 0.0;
+        if(kind == UiNodeKind::Bar) {
+          double curVal = 0.0, maxVal = 0.0;
+          if(readLuaOptNumField(L, nIdx, "current", curVal) &&
+             readLuaOptNumField(L, nIdx, "max", maxVal) && maxVal > 0.0) {
+            node.progress = float(curVal / maxVal);
+            } else if(readLuaOptNumField(L, nIdx, "value", numVal)) {
+            node.progress = float(numVal);
+            node.value.clear();
+            } else if(readLuaOptNumField(L, nIdx, "progress", numVal)) {
+            node.progress = float(numVal);
+            }
+          }
+        if(readLuaOptNumField(L, nIdx, "flex", numVal))
+          node.flex = float(numVal);
+        if(readLuaOptNumField(L, nIdx, "gap", numVal))
+          node.gap = int32_t(std::lround(numVal));
+        if(readLuaOptNumField(L, nIdx, "pad", numVal))
+          node.pad = int32_t(std::lround(numVal));
+        if(readLuaOptNumField(L, nIdx, "width", numVal))
+          node.width = int32_t(std::lround(numVal));
+        if(readLuaOptNumField(L, nIdx, "height", numVal))
+          node.height = int32_t(std::lround(numVal));
+        if(readLuaOptNumField(L, nIdx, "size", numVal))
+          node.size = int32_t(std::lround(numVal));
+
+        bool bVal = false;
+        if(readLuaOptBoolField(L, nIdx, "wrap", bVal))
+          node.wrap = bVal;
+        if(readLuaOptBoolField(L, nIdx, "enabled", bVal))
+          node.enabled = bVal;
+        if(readLuaOptBoolField(L, nIdx, "spin", bVal))
+          node.spin = bVal;
+
+        if(kind == UiNodeKind::Button && node.label.empty())
+          node.label = node.text.empty() ? node.id : node.text;
+
+        if(depth + 1u < UiLimits::MaxDepth && budget > 0) {
+          lua_getfield(L, nIdx, "children");
+          if(lua_istable(L, -1))
+            parseUiNodeListFromLua(L, -1, node.children, depth + 1u, budget);
+          lua_pop(L, 1);
+          }
+        out.push_back(std::move(node));
+        }
+      }
+    lua_pop(L, 1);
+    }
   }
 
 PanelSpec parsePanelSpecFromLua(lua_State* L, int idx) {
@@ -31,19 +134,22 @@ PanelSpec parsePanelSpecFromLua(lua_State* L, int idx) {
   const int absIdx = idx < 0 ? (lua_gettop(L) + idx + 1) : idx;
 
   PanelSpec spec;
-  auto readStr = [&](const char* key, std::string& dst) {
-    lua_getfield(L, absIdx, key);
-    if(lua_isstring(L, -1)) {
-      size_t l = 0;
-      const char* s = lua_tolstring(L, -1, &l);
-      dst.assign(s, l);
-      }
-    lua_pop(L, 1);
-    };
+  spec.id       = readLuaStrField(L, absIdx, "id");
+  spec.title    = readLuaStrField(L, absIdx, "title");
+  spec.subtitle = readLuaStrField(L, absIdx, "subtitle");
 
-  readStr("id", spec.id);
-  readStr("title", spec.title);
-  readStr("subtitle", spec.subtitle);
+  double numVal = 0.0;
+  if(readLuaOptNumField(L, absIdx, "width", numVal))
+    spec.width = int32_t(std::lround(numVal));
+  if(readLuaOptNumField(L, absIdx, "height", numVal))
+    spec.height = int32_t(std::lround(numVal));
+
+  lua_getfield(L, absIdx, "body");
+  if(lua_istable(L, -1)) {
+    uint32_t budget = UiLimits::MaxPanelNodes;
+    parseUiNodeListFromLua(L, -1, spec.body, 0, budget);
+    }
+  lua_pop(L, 1);
 
   lua_getfield(L, absIdx, "rows");
   if(lua_istable(L, -1)) {
@@ -53,30 +159,11 @@ PanelSpec parsePanelSpecFromLua(lua_State* L, int idx) {
       if(lua_istable(L, -1)) {
         const int rIdx = lua_gettop(L);
         PanelRowDef row;
-        lua_getfield(L, rIdx, "label");
-        if(lua_isstring(L, -1)) {
-          size_t l = 0;
-          const char* s = lua_tolstring(L, -1, &l);
-          row.label.assign(s, l);
-          }
-        lua_pop(L, 1);
-
-        lua_getfield(L, rIdx, "value");
-        if(lua_isstring(L, -1)) {
-          size_t l = 0;
-          const char* s = lua_tolstring(L, -1, &l);
-          row.value.assign(s, l);
-          }
-        lua_pop(L, 1);
-
-        lua_getfield(L, rIdx, "tone");
-        if(lua_isstring(L, -1)) {
-          size_t l = 0;
-          const char* s = lua_tolstring(L, -1, &l);
-          row.tone = parsePanelTone(std::string_view(s, l));
-          }
-        lua_pop(L, 1);
-
+        row.label = readLuaStrField(L, rIdx, "label");
+        row.value = readLuaStrField(L, rIdx, "value");
+        const std::string toneStr = readLuaStrField(L, rIdx, "tone");
+        if(!toneStr.empty())
+          row.tone = parsePanelTone(toneStr);
         if(!row.label.empty() || !row.value.empty())
           spec.rows.push_back(std::move(row));
         }
@@ -93,27 +180,11 @@ PanelSpec parsePanelSpecFromLua(lua_State* L, int idx) {
       if(lua_istable(L, -1)) {
         const int aIdx = lua_gettop(L);
         PanelActionDef act;
-        lua_getfield(L, aIdx, "id");
-        if(lua_isstring(L, -1)) {
-          size_t l = 0;
-          const char* s = lua_tolstring(L, -1, &l);
-          act.id.assign(s, l);
-          }
-        lua_pop(L, 1);
-
-        lua_getfield(L, aIdx, "label");
-        if(lua_isstring(L, -1)) {
-          size_t l = 0;
-          const char* s = lua_tolstring(L, -1, &l);
-          act.label.assign(s, l);
-          }
-        lua_pop(L, 1);
-
-        lua_getfield(L, aIdx, "enabled");
-        if(lua_isboolean(L, -1))
-          act.enabled = (lua_toboolean(L, -1) != 0);
-        lua_pop(L, 1);
-
+        act.id    = readLuaStrField(L, aIdx, "id");
+        act.label = readLuaStrField(L, aIdx, "label");
+        bool en = true;
+        if(readLuaOptBoolField(L, aIdx, "enabled", en))
+          act.enabled = en;
         if(!act.id.empty()) {
           if(act.label.empty())
             act.label = act.id;
@@ -125,6 +196,49 @@ PanelSpec parsePanelSpecFromLua(lua_State* L, int idx) {
     }
   lua_pop(L, 1);
 
+  sanitizePanelSpec(spec);
+  return spec;
+  }
+
+std::string qualifyHudId(std::string_view rawId, std::string_view ownerMod) {
+  if(rawId.empty())
+    return {};
+  if(rawId.find(':') != std::string_view::npos)
+    return std::string(rawId);
+  return std::string(ownerMod) + ":" + std::string(rawId);
+  }
+
+HudWidgetSpec parseHudSpecFromLua(lua_State* L, int idx, std::string_view ownerMod) {
+  luaL_checktype(L, idx, LUA_TTABLE);
+  const int absIdx = idx < 0 ? (lua_gettop(L) + idx + 1) : idx;
+
+  HudWidgetSpec spec;
+  spec.id       = qualifyHudId(readLuaStrField(L, absIdx, "id"), ownerMod);
+  spec.ownerMod = std::string(ownerMod);
+  spec.title    = readLuaStrField(L, absIdx, "title");
+
+  const std::string anchorStr = readLuaStrField(L, absIdx, "anchor");
+  if(!anchorStr.empty())
+    spec.anchor = parseHudAnchor(anchorStr);
+
+  double numVal = 0.0;
+  if(readLuaOptNumField(L, absIdx, "order", numVal))
+    spec.order = int32_t(std::lround(numVal));
+  if(readLuaOptNumField(L, absIdx, "width", numVal))
+    spec.width = int32_t(std::lround(numVal));
+
+  bool vis = true;
+  if(readLuaOptBoolField(L, absIdx, "visible", vis))
+    spec.visible = vis;
+
+  lua_getfield(L, absIdx, "body");
+  if(lua_istable(L, -1)) {
+    uint32_t budget = UiLimits::MaxHudNodes;
+    parseUiNodeListFromLua(L, -1, spec.body, 0, budget);
+    }
+  lua_pop(L, 1);
+
+  sanitizeHudSpec(spec);
   return spec;
   }
 
@@ -249,6 +363,27 @@ void ModHost::bindPhase4TxMethods(ModRuntime& mod, lua_State* s) {
     lua_pushboolean(ls, 1);
     return 1;
     }, "close_panel");
+
+  bindTx([](lua_State* ls) -> int {
+    auto* m = runtimeFromUpvalue(ls);
+    auto* tx = m->host->currentTx;
+    if(!tx) luaL_error(ls, "transaction expired");
+    HudWidgetSpec spec = parseHudSpecFromLua(ls, 2, m->manifest.id);
+    tx->addSetHud(std::move(spec));
+    lua_pushboolean(ls, 1);
+    return 1;
+    }, "set_hud");
+
+  bindTx([](lua_State* ls) -> int {
+    auto* m = runtimeFromUpvalue(ls);
+    auto* tx = m->host->currentTx;
+    if(!tx) luaL_error(ls, "transaction expired");
+    size_t l = 0;
+    const char* s = luaL_checklstring(ls, 2, &l);
+    tx->addRemoveHud(qualifyHudId(std::string_view(s, l), m->manifest.id));
+    lua_pushboolean(ls, 1);
+    return 1;
+    }, "remove_hud");
   }
 
 DamageHookResult ModHost::evaluateDamageCalculate(IWorldAdapter& world, const DamageHookInput& in) {

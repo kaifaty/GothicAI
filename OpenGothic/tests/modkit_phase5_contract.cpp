@@ -6,14 +6,18 @@
 
 #include "game/definitions/particlecontent.h"
 #include "modkit/modcontent.h"
+#include "modkit/modhost.h"
+#include "modkit/modui.h"
 #include "modkit/worldadapter.h"
 #include "resources.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -315,6 +319,179 @@ void testCraftingStatsAndBatchCount() {
   std::puts("PASS: CraftingMenu item stats, category badge & max batch count");
   }
 
+void testModUiV11Contracts(const std::filesystem::path& tmp) {
+  using namespace modkit;
+
+  // 1. Direct sanitizer checks: depth cap, node budget, progress clamping, HUD interactive stripping.
+  PanelSpec deepPanel;
+  deepPanel.id    = "ui_mod:deep";
+  deepPanel.title = "Deep Panel";
+  deepPanel.width = 5000;
+  UiNode root;
+  root.kind = UiNodeKind::VStack;
+  UiNode* cur = &root;
+  for(uint32_t d = 0; d < 10; ++d) {
+    UiNode child;
+    child.kind = UiNodeKind::VStack;
+    cur->children.push_back(std::move(child));
+    cur = &cur->children.back();
+    }
+  deepPanel.body.push_back(std::move(root));
+  sanitizePanelSpec(deepPanel);
+  require(deepPanel.width == UiLimits::MaxPanelWidth, "panel width must clamp to MaxPanelWidth");
+  require(countUiNodes(deepPanel.body) == UiLimits::MaxDepth,
+          "deep UiNode tree must truncate at UiLimits::MaxDepth");
+
+  HudWidgetSpec rawHud;
+  rawHud.id       = "ui_mod:hud";
+  rawHud.ownerMod = "ui_mod";
+  rawHud.width    = 10; // below MinHudWidth
+  UiNode badBtn; badBtn.kind = UiNodeKind::Button; badBtn.id = "nope";
+  UiNode bad3d;  bad3d.kind  = UiNodeKind::ItemPreview; bad3d.itemId = "ui_mod:item";
+  UiNode bar;    bar.kind    = UiNodeKind::Bar; bar.progress = 2.5f;
+  UiNode nanBar; nanBar.kind = UiNodeKind::Bar; nanBar.progress = std::numeric_limits<float>::quiet_NaN();
+  rawHud.body = {badBtn, bad3d, bar, nanBar};
+  for(uint32_t i = 0; i < 40; ++i) {
+    UiNode t; t.kind = UiNodeKind::Text; t.text = "line";
+    rawHud.body.push_back(std::move(t));
+    }
+  sanitizeHudSpec(rawHud);
+  require(rawHud.width == UiLimits::MinHudWidth, "hud width must clamp to MinHudWidth");
+  require(countUiNodes(rawHud.body) == UiLimits::MaxHudNodes, "hud nodes must cap at MaxHudNodes");
+  require(rawHud.body[0].kind == UiNodeKind::Bar && std::fabs(rawHud.body[0].progress - 1.f) < 1e-4f,
+          "HUD sanitizer must strip Button/ItemPreview and clamp progress to 1.0");
+  require(rawHud.body[1].kind == UiNodeKind::Bar && std::fabs(rawHud.body[1].progress) < 1e-4f,
+          "HUD sanitizer must clamp NaN progress to 0.0");
+
+  // 2. End-to-end Luau ModHost test: v1.1 panel body, tx:set_hud / tx:remove_hud, namespace enforcement, per-mod cap.
+  const auto modsDir = tmp / "ui_v11_mods";
+  writeFile(modsDir / "ui_demo" / "mod.json",
+            R"({"id":"ui_demo","version":"1.0.0","sdk_api":"^1.1","state_schema":1})");
+  writeFile(modsDir / "ui_demo" / "scripts" / "main.luau", R"LUA(
+events.on("modkit:open_panel", function(p)
+  if p.panel_id == "ui_demo:main" then
+    world.transaction(function(tx)
+      tx:show_panel({
+        id = "ui_demo:main",
+        title = "UI v1.1 Demo",
+        width = 760,
+        body = {
+          {
+            type = "hstack",
+            children = {
+              {
+                type = "card",
+                title = "Meters",
+                children = {
+                  { type = "bar", label = "Heat", current = 600, max = 800, text = "600 C", tone = "accent" },
+                  { type = "badge", text = "Hot", tone = "good" },
+                  { type = "button", id = "ping", label = "Ping", enabled = true },
+                },
+              },
+              { type = "item_preview", item_id = "ui_demo:sword", size = 128, spin = true },
+            },
+          },
+        },
+        actions = {
+          { id = "close", label = "Close", enabled = true },
+        },
+      })
+      tx:set_hud({
+        id = "heat_bar",
+        anchor = "top_right",
+        order = 5,
+        width = 240,
+        title = "Heat",
+        body = {
+          { type = "bar", label = "Forge", value = 0.75, text = "75%", tone = "accent" },
+        },
+      })
+    end)
+  end
+end)
+
+events.on("modkit:panel_action", function(p)
+  if p.action_id == "hijack_hud" then
+    local ok, err = world.transaction(function(tx)
+      tx:set_hud({
+        id = "other_mod:stolen",
+        anchor = "top_left",
+        body = { { type = "text", text = "nope" } },
+      })
+    end)
+    state.set("hijack_ok", ok)
+    state.set("hijack_err", err or "")
+  elseif p.action_id == "remove_own" then
+    world.transaction(function(tx)
+      tx:remove_hud("heat_bar")
+    end)
+  elseif p.action_id == "flood_hud" then
+    for i = 1, 6 do
+      world.transaction(function(tx)
+        tx:set_hud({
+          id = "slot_" .. tostring(i),
+          anchor = "top_left",
+          body = { { type = "text", text = "slot " .. tostring(i) } },
+        })
+      end)
+    end
+  end
+end)
+)LUA");
+
+  ContentRegistry reg;
+  std::vector<std::string> warnings;
+  std::string err;
+  ModHost host;
+  require(host.loadFromDirectory(modsDir, reg, warnings, err), "load ui_demo mod: " + err);
+
+  HeadlessWorldAdapter world(reg);
+  const EntityId hero = world.addActor("HERO", true);
+
+  host.dispatchOpenPanel(world, "ui_demo:main", hero);
+  require(world.activePanel().has_value(), "ui_demo:main panel must be active");
+  require(world.activePanel()->body.size() == 1 &&
+          world.activePanel()->body[0].kind == UiNodeKind::HStack,
+          "v1.1 panel body must preserve HStack root");
+  require(countUiNodes(world.activePanel()->body) == 6,
+          "v1.1 panel body node count must be 6 (got " +
+          std::to_string(countUiNodes(world.activePanel()->body)) + ")");
+  const auto& card = world.activePanel()->body[0].children[0];
+  require(card.children[0].kind == UiNodeKind::Bar &&
+          std::fabs(card.children[0].progress - 0.75f) < 1e-4f,
+          "Bar with current=600, max=800 must resolve to progress=0.75");
+
+  require(world.activeHuds().size() == 1 &&
+          world.activeHuds().count("ui_demo:heat_bar") == 1,
+          "short hud id 'heat_bar' must qualify to 'ui_demo:heat_bar'");
+  const auto& hud = world.activeHuds().at("ui_demo:heat_bar");
+  require(hud.anchor == HudAnchor::TopRight && hud.body.size() == 1 &&
+          std::fabs(hud.body[0].progress - 0.75f) < 1e-4f,
+          "Bar with numeric value=0.75 must preserve progress=0.75");
+
+  // Namespace isolation: writing to other_mod:stolen must fail validation and roll back.
+  host.dispatchPanelAction(world, "ui_demo:main", "hijack_hud");
+  const auto hijackOk = host.stateStore().get("ui_demo", "hijack_ok");
+  require(hijackOk.has_value() && std::holds_alternative<bool>(*hijackOk) && !std::get<bool>(*hijackOk),
+          "cross-namespace tx:set_hud must fail transaction validation");
+  require(world.activeHuds().count("other_mod:stolen") == 0,
+          "failed cross-namespace set_hud must not create widget");
+
+  // Removing own HUD widget works.
+  host.dispatchPanelAction(world, "ui_demo:main", "remove_own");
+  require(world.activeHuds().empty(), "tx:remove_hud must remove ui_demo:heat_bar");
+
+  // Per-mod HUD widget cap enforced at UiLimits::MaxHudPerMod (4).
+  host.dispatchPanelAction(world, "ui_demo:main", "flood_hud");
+  require(world.activeHuds().size() == UiLimits::MaxHudPerMod,
+          "per-mod HUD count must cap at UiLimits::MaxHudPerMod");
+
+  world.clearModHud("ui_demo");
+  require(world.activeHuds().empty(), "clearModHud must remove all widgets for the mod");
+
+  std::puts("PASS: Mod-UI v1.1 declarative widget tree, HUD layer & namespace/budget guards");
+  }
+
 } // namespace
 
 int main() {
@@ -328,6 +505,7 @@ int main() {
   testMultiRootParticleContentStack(tmp);
   testSaveModDiffDetection();
   testCraftingStatsAndBatchCount();
+  testModUiV11Contracts(tmp);
 
   std::filesystem::remove_all(tmp, ec);
   std::puts("ALL PHASE 5A MODKIT CONTRACT TESTS PASSED");

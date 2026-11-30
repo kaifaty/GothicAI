@@ -156,6 +156,20 @@ void TxPlan::addClosePanel() {
   ops.push_back(std::move(op));
   }
 
+void TxPlan::addSetHud(HudWidgetSpec spec) {
+  Op op;
+  op.kind = OpKind::SetHud;
+  op.hud  = std::move(spec);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addRemoveHud(std::string hudId) {
+  Op op;
+  op.kind = OpKind::RemoveHud;
+  op.strA = std::move(hudId);
+  ops.push_back(std::move(op));
+  }
+
 bool TxPlan::hasPendingOnceKey(std::string_view key) const {
   for(const auto& op : ops) {
     if(op.kind == OpKind::MarkOnce && op.strA == key)
@@ -326,6 +340,34 @@ bool TxPlan::validate(const IWorldAdapter& world, const ContentRegistry& registr
         }
       case OpKind::ClosePanel:
         break;
+      case OpKind::SetHud: {
+        if(!op.hud.has_value() || !ContentRegistry::isValidCanonicalId(op.hud->id)) {
+          error = "set_hud: requires canonical hud id ('mod:hud')";
+          return false;
+          }
+        const std::string prefix = ownerMod + ":";
+        if(op.hud->id.rfind(prefix, 0) != 0) {
+          error = "set_hud: hud id '" + op.hud->id + "' must belong to namespace '" + ownerMod + "'";
+          return false;
+          }
+        if(op.hud->visible && op.hud->title.empty() && op.hud->body.empty()) {
+          error = "set_hud: visible hud widget requires title or body nodes";
+          return false;
+          }
+        break;
+        }
+      case OpKind::RemoveHud: {
+        if(!ContentRegistry::isValidCanonicalId(op.strA)) {
+          error = "remove_hud: requires canonical hud id ('mod:hud')";
+          return false;
+          }
+        const std::string prefix = ownerMod + ":";
+        if(op.strA.rfind(prefix, 0) != 0) {
+          error = "remove_hud: hud id '" + op.strA + "' must belong to namespace '" + ownerMod + "'";
+          return false;
+          }
+        break;
+        }
       }
     }
   return true;
@@ -471,11 +513,22 @@ bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModSt
       case OpKind::ShowPanel: {
         PanelSpec spec = *op.panel;
         spec.ownerMod = ownerMod;
+        sanitizePanelSpec(spec);
         world.showPanel(spec);
         break;
         }
       case OpKind::ClosePanel:
         world.closePanel();
+        break;
+      case OpKind::SetHud: {
+        HudWidgetSpec spec = *op.hud;
+        spec.ownerMod = ownerMod;
+        sanitizeHudSpec(spec);
+        world.setHudWidget(spec);
+        break;
+        }
+      case OpKind::RemoveHud:
+        world.removeHudWidget(op.strA);
         break;
       }
     }

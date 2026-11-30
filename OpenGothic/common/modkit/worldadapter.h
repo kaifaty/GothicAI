@@ -51,6 +51,9 @@ class RealWorldAdapter final : public IWorldAdapter {
     void     notifyCatalogChanged() override;
     void     showPanel(const PanelSpec& spec) override;
     void     closePanel() override;
+    void     setHudWidget(const HudWidgetSpec& spec) override;
+    void     removeHudWidget(std::string_view id) override;
+    void     clearModHud(std::string_view modId) override;
 
   private:
     World& wrld;
@@ -94,6 +97,7 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     uint32_t                          catalogChangeCount() const noexcept { return catalogChanges; }
     const std::optional<PanelSpec>&   activePanel() const noexcept { return currentPanel; }
     uint32_t                          panelCloseCount() const noexcept { return panelCloses; }
+    const std::map<std::string, HudWidgetSpec>& activeHuds() const noexcept { return hudWidgets; }
 
     EntityId heroId() const override { return heroEnt; }
     bool     entityExists(EntityId id) const override;
@@ -128,6 +132,9 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     void     notifyCatalogChanged() override;
     void     showPanel(const PanelSpec& spec) override;
     void     closePanel() override;
+    void     setHudWidget(const HudWidgetSpec& spec) override;
+    void     removeHudWidget(std::string_view id) override;
+    void     clearModHud(std::string_view modId) override;
 
   private:
     const ContentRegistry&               registry;
@@ -142,6 +149,7 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     uint32_t                             catalogChanges = 0;
     std::optional<PanelSpec>             currentPanel;
     uint32_t                             panelCloses    = 0;
+    std::map<std::string, HudWidgetSpec> hudWidgets;
   };
 
 } // namespace modkit

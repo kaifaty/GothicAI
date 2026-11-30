@@ -9,11 +9,11 @@ namespace modkit {
 // `gothic-mod-runner --export-sdk <dir>` emits `gothic_sdk.d.luau` and `api-v1.md`
 // from these definitions so C++ bindings, Luau types, and docs stay in lockstep.
 struct SdkSchema final {
-  static constexpr std::string_view ApiVersion = "1.0.0";
+  static constexpr std::string_view ApiVersion = "1.1.0";
 
   static std::string generateLuauDefinitions() {
     return R"(--!strict
--- GothicAI Modkit SDK v1.0.0 (auto-generated from OpenGothic/common/modkit/sdkschema.h)
+-- GothicAI Modkit SDK v1.1.0 (auto-generated from OpenGothic/common/modkit/sdkschema.h)
 
 export type EntityId = number
 export type ItemUid = number
@@ -37,6 +37,41 @@ export type FactOptions = {
 }
 
 export type PanelTone = "normal" | "accent" | "muted" | "good" | "warn"
+export type UiAlign = "left" | "center" | "right"
+export type HudAnchor =
+  "top_left" | "top_center" | "top_right" |
+  "middle_left" | "middle_right" |
+  "bottom_left" | "bottom_center" | "bottom_right"
+
+export type UiNodeKind =
+  "vstack" | "hstack" | "card" | "text" | "kv" | "bar" |
+  "badge" | "button" | "item_preview" | "image" | "divider" | "spacer"
+
+export type UiNode = {
+  type: UiNodeKind,
+  id: string?,
+  title: string?,
+  text: string?,
+  label: string?,
+  value: (string | number)?,
+  current: number?,
+  max: number?,
+  progress: number?,
+  item_id: string?,
+  texture: string?,
+  tone: PanelTone?,
+  align: UiAlign?,
+  flex: number?,
+  gap: number?,
+  pad: number?,
+  width: number?,
+  height: number?,
+  size: number?,
+  wrap: boolean?,
+  enabled: boolean?,
+  spin: boolean?,
+  children: { UiNode }?,
+}
 
 export type PanelRow = {
   label: string,
@@ -54,8 +89,21 @@ export type PanelSpec = {
   id: string,
   title: string,
   subtitle: string?,
+  width: number?,
+  height: number?,
   rows: { PanelRow }?,
+  body: { UiNode }?,
   actions: { PanelAction }?,
+}
+
+export type HudSpec = {
+  id: string,
+  anchor: HudAnchor?,
+  order: number?,
+  width: number?,
+  title: string?,
+  body: { UiNode },
+  visible: boolean?,
 }
 
 export type ActiveWeaponInfo = {
@@ -83,6 +131,8 @@ export type TxContext = {
   emit_fact: (self: TxContext, fact_id: string, text: string, opts: FactOptions?) -> boolean,
   show_panel: (self: TxContext, spec: PanelSpec) -> boolean,
   close_panel: (self: TxContext) -> boolean,
+  set_hud: (self: TxContext, spec: HudSpec) -> boolean,
+  remove_hud: (self: TxContext, hud_id: string) -> boolean,
 }
 
 export type TradeQuoteCtx = {
@@ -206,7 +256,7 @@ declare log: {
     }
 
   static std::string generateMarkdownReference() {
-    return R"(# GothicAI Modkit SDK v1.0.0
+    return R"(# GothicAI Modkit SDK v1.1.0
 
 Auto-generated from `OpenGothic/common/modkit/sdkschema.h`.
 
@@ -249,8 +299,10 @@ Executes an atomic world mutation plan (`TxContext`). All checks run before comm
 - `tx:modify_reputation(faction_id, delta) -> boolean` — adjusts persistent faction reputation (e.g. `gothic:blacksmiths`, `gothic:citizens`)
 - `tx:set_routine(entity, routine_name) -> boolean` — switches an NPC's active routine via `GameScript::exchangeNpcRoutine`
 - `tx:emit_fact(fact_id, text [, { scope, subject, tags }]) -> boolean` — records a persistent fact (`mods/facts.json`) and projects it to AI-NPCs (`mod_fact`) when `ai_bridge` is connected (safe no-op when `GOTHIC_AI=0`)
-- `tx:show_panel(spec: PanelSpec) -> boolean` — opens or updates a native declarative Gothic UI panel (`ModPanelMenu`) with typed rows and interactive action buttons
+- `tx:show_panel(spec: PanelSpec) -> boolean` — opens or updates a native declarative Gothic UI panel (`ModPanelMenu`), supporting both v1.0 flat `rows` and v1.1 composable `body` widget trees (`vstack`, `hstack`, `card`, `text`, `kv`, `bar`, `badge`, `button`, `item_preview`, `image`, `divider`, `spacer`; max depth 6, max 96 nodes) plus optional bottom `actions`
 - `tx:close_panel() -> boolean` — closes the active declarative mod panel
+- `tx:set_hud(spec: HudSpec) -> boolean` — creates or updates a non-interactive persistent HUD widget owned by the calling mod (anchored in one of 8 safe zones: `top_left`, `top_center`, `top_right`, `middle_left`, `middle_right`, `bottom_left`, `bottom_center`, `bottom_right`; max 24 nodes per widget, max 4 widgets per mod, max 12 total)
+- `tx:remove_hud(hud_id: string) -> boolean` — removes a persistent HUD widget owned by the calling mod
 
 ### `events.on(event_name, handler)`
 Subscribes to engine events (`modkit:item_crafted`, `modkit:dialog_chosen`, `modkit:quest_changed`, `modkit:reputation_changed`, `modkit:fact_recorded`, `modkit:combat_hit`, `modkit:spell_cast`, `modkit:open_panel`, `modkit:panel_action`) or custom mod events (`<mod_id>:<event>`).

@@ -65,9 +65,12 @@ class IWorldAdapter {
       }
     virtual void     notifyModFact(const ModFact& fact) { (void)fact; }
     virtual void     notifyCatalogChanged() {}
-    // Phase 4 declarative UI panel mutations.
+    // Phase 4 / Mod-UI v1.1 declarative UI panel & persistent HUD mutations.
     virtual void     showPanel(const PanelSpec& spec) { (void)spec; }
     virtual void     closePanel() {}
+    virtual void     setHudWidget(const HudWidgetSpec& spec) { (void)spec; }
+    virtual void     removeHudWidget(std::string_view id) { (void)id; }
+    virtual void     clearModHud(std::string_view modId) { (void)modId; }
   };
 
 // Atomic transaction plan collected during `world.transaction(function(tx) ... end)`.
@@ -98,9 +101,11 @@ class TxPlan final {
     void addSetRoutine(EntityId entity, std::string routineName);
     void addEmitFact(ModFact fact);
 
-    // Phase 4 declarative UI panel operations.
+    // Phase 4 / Mod-UI v1.1 declarative UI panel & HUD operations.
     void addShowPanel(PanelSpec spec);
     void addClosePanel();
+    void addSetHud(HudWidgetSpec spec);
+    void addRemoveHud(std::string hudId);
 
     bool hasPendingOnceKey(std::string_view key) const;
     const std::string& modId() const noexcept { return ownerMod; }
@@ -132,6 +137,8 @@ class TxPlan final {
       EmitFact,
       ShowPanel,
       ClosePanel,
+      SetHud,
+      RemoveHud,
       };
 
     struct Op final {
@@ -149,6 +156,7 @@ class TxPlan final {
       std::optional<ItemInstanceProps> props;
       std::optional<ModFact>           fact;
       std::optional<PanelSpec>         panel;
+      std::optional<HudWidgetSpec>     hud;
       ItemPropValue                    stateVal;
       std::map<std::string, ItemPropValue> payload;
       };

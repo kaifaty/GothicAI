@@ -1,5 +1,5 @@
 --!strict
--- GothicAI Modkit SDK v1.0.0 (auto-generated from OpenGothic/common/modkit/sdkschema.h)
+-- GothicAI Modkit SDK v1.1.0 (auto-generated from OpenGothic/common/modkit/sdkschema.h)
 
 export type EntityId = number
 export type ItemUid = number
@@ -23,6 +23,41 @@ export type FactOptions = {
 }
 
 export type PanelTone = "normal" | "accent" | "muted" | "good" | "warn"
+export type UiAlign = "left" | "center" | "right"
+export type HudAnchor =
+  "top_left" | "top_center" | "top_right" |
+  "middle_left" | "middle_right" |
+  "bottom_left" | "bottom_center" | "bottom_right"
+
+export type UiNodeKind =
+  "vstack" | "hstack" | "card" | "text" | "kv" | "bar" |
+  "badge" | "button" | "item_preview" | "image" | "divider" | "spacer"
+
+export type UiNode = {
+  type: UiNodeKind,
+  id: string?,
+  title: string?,
+  text: string?,
+  label: string?,
+  value: (string | number)?,
+  current: number?,
+  max: number?,
+  progress: number?,
+  item_id: string?,
+  texture: string?,
+  tone: PanelTone?,
+  align: UiAlign?,
+  flex: number?,
+  gap: number?,
+  pad: number?,
+  width: number?,
+  height: number?,
+  size: number?,
+  wrap: boolean?,
+  enabled: boolean?,
+  spin: boolean?,
+  children: { UiNode }?,
+}
 
 export type PanelRow = {
   label: string,
@@ -40,8 +75,21 @@ export type PanelSpec = {
   id: string,
   title: string,
   subtitle: string?,
+  width: number?,
+  height: number?,
   rows: { PanelRow }?,
+  body: { UiNode }?,
   actions: { PanelAction }?,
+}
+
+export type HudSpec = {
+  id: string,
+  anchor: HudAnchor?,
+  order: number?,
+  width: number?,
+  title: string?,
+  body: { UiNode },
+  visible: boolean?,
 }
 
 export type ActiveWeaponInfo = {
@@ -69,6 +117,8 @@ export type TxContext = {
   emit_fact: (self: TxContext, fact_id: string, text: string, opts: FactOptions?) -> boolean,
   show_panel: (self: TxContext, spec: PanelSpec) -> boolean,
   close_panel: (self: TxContext) -> boolean,
+  set_hud: (self: TxContext, spec: HudSpec) -> boolean,
+  remove_hud: (self: TxContext, hud_id: string) -> boolean,
 }
 
 export type TradeQuoteCtx = {
