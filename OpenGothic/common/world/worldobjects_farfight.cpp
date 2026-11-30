@@ -23,12 +23,16 @@ namespace {
 constexpr float MaxEngageDistance = 1800.f;
 constexpr float MaxApproachHeight = 300.f;
 
-bool enabled() {
-  static const bool on=[] {
+bool enabled(bool simpleMove) {
+  static const int overrideMode=[] {
     const char* v=std::getenv("OPENGOTHIC_FAR_FIGHT");
-    return v!=nullptr && std::string_view(v)=="1";
+    if(v==nullptr || v[0]=='\0')
+      return -1;
+    return std::string_view(v)!="0" ? 1 : 0;
     }();
-  return on;
+  if(overrideMode>=0)
+    return overrideMode!=0;
+  return NpcSimTiers::mode()!=NpcSimTiers::Mode::Full && simpleMove;
   }
 
 bool bow(WeaponState w) { return w==WeaponState::Bow || w==WeaponState::CBow; }
@@ -344,7 +348,7 @@ void WorldObjects::strikeFar(Npc& npc, uint64_t due) {
   }
 
 void WorldObjects::tickFarFights(bool frozen) {
-  if(!enabled())
+  if(!enabled(Npc::simplifiedMovementEnabled()))
     return;
   if(frozen || (npcCombat.empty() && farStrikes.empty())) {
     while(!farStrikes.empty())
@@ -375,7 +379,7 @@ void WorldObjects::saveFarFights(Serialize& out) {
   }
 
 void WorldObjects::loadFarFights(Serialize& in) {
-  if(!enabled() || !in.setEntry("worlds/",in.worldName(),"/far-strikes"))
+  if(!enabled(Npc::simplifiedMovementEnabled()) || !in.setEntry("worlds/",in.worldName(),"/far-strikes"))
     return;
   uint16_t version=0;
   uint32_t count=0;
