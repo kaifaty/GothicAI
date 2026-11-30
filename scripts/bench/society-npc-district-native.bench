@@ -1,0 +1,16 @@
+# @headless
+# Match the original export's startup ordinal before anyone moves.
+seed 73106
+cheat god
+world-check NEWWORLD.ZEN
+goto NW_XARDAS_TOWER_VALLEY_091
+npcscale 10000
+society witness BAU_904_BAUER 1000
+set time 22 59
+wait 13967
+goto NW_BIGFARM_KITCHEN_OUT_01
+npccharacter placeprobe watched BAU_950_LOBART FP_STAND_CITY_17 native_meeting
+wait 266
+npccharacter placeprobe watched BAU_950_LOBART FP_STAND_CITY_17 native_eight_steps
+wait 43000
+npccharacter placeprobe watched BAU_950_LOBART FP_STAND_CITY_17 native_arrival

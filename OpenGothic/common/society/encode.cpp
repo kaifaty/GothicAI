@@ -83,7 +83,7 @@ void encodeOwn(const Sim& sim, uint32_t npc, Time routineLeft, bool routineLimit
   for(size_t k=0; k<needs; ++k) {
     const size_t i = size_t(npc)*needs+k;
     const std::array values = {float(needLevel(sim,npc,k)), float(w.needActive.empty() || w.needActive[i]!=0),
-                               perHour(s.needDecay[i]), perHour(s.needRate[i])};
+                               perHour(needDecay(sim,npc,k)), perHour(needRate(sim,npc,k))};
     static_assert(values.size()==NeedNames.size());
     out = std::copy(values.begin(),values.end(),out);
     }

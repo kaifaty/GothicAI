@@ -91,7 +91,7 @@ class GameScript final : public GameRules {
     std::array<int32_t,3> storyNpcTypes() override;
     size_t           scriptStatePayloadSize() const override;
 
-    DamageValue damageValue(Npc& src, Npc& other, const Bullet* bullet, bool isSpell, const Damage& spellDamage, CollideMask mask) override;
+    DamageValue damageValue(Npc& src, Npc& other, const Bullet* bullet, bool isSpell, const Damage& spellDamage, CollideMask mask, int critRoll=-1) override;
     float meleeMultiplier(float speedCmS, float typicalCmS, float bladeFraction, float surfaceAngleDeg, size_t targetIndex) override;
     DamageValue damageFall(Npc& npc, float speed) override;
     int32_t vanillaChance(int32_t hitChance, float distance) override;

@@ -371,11 +371,16 @@ uint64_t Npc::pendingSimTick() const {
   }
 
 void Npc::wakeSociety() {
+  if(farOpponent)
+    owner.stopFarFight(*this);
   monsterRestSleeping = false;
+  if(societyWalkOwnedValue && !societyWalkApplying)
+    releaseSocietyWalk();
   if(restingBody)
     resumeBody();
   if(simTickState.idleParked)
     owner.noteIdleNpcChange(*this);
+  simTickState.walkScheduled = false;
   if(societySleeping)
     owner.wakeSocietyNpc(*this);
   }
@@ -411,7 +416,7 @@ void Npc::setSimTier(NpcSimTier t) {
   }
 
 void Npc::applySimTier(NpcSimTier t) {
-  if(simTierValue!=t)
+  if(simTierValue!=t && (!farOpponent || simTierAssigned))
     wakeSociety();
   simTierValue = t;
   simTierAssigned = true;
@@ -492,6 +497,8 @@ void Npc::applySimTier(NpcSimTier t) {
   }
 
 void Npc::setWalkMode(WalkBit m) {
+  if(walkInterval && m!=wlkMode)
+    wakeSociety();
   if(isUsingItemInHand() && !bool(m&WalkBit::WM_Walk))
     interruptItemUse("run");
   //NOTE: other bits are situational, and should not be set directly
@@ -541,7 +548,8 @@ bool Npc::checkHealth(bool onChange, bool allowUnconscious) {
       return false;
       }
     }
-  physic.setEnable(ragdoll==nullptr);
+  if(!farOpponent)
+    physic.setEnable(ragdoll==nullptr);
   return true;
   }
 
@@ -687,7 +695,7 @@ const World& Npc::world() const {
   }
 
 Vec3 Npc::position() const {
-  return {x,y,z};
+  return walkInterval ? walkInterval->read().position : Vec3{x,y,z};
   }
 
 Matrix4x4 Npc::transform() const {
@@ -729,11 +737,11 @@ Matrix4x4 Npc::cameraMatrix(bool isFirstPerson) const {
   }
 
 float Npc::rotation() const {
-  return angle;
+  return walkInterval ? walkInterval->read().degrees : angle;
   }
 
 float Npc::rotationRad() const {
-  return angle*float(M_PI)/180.f;
+  return rotation()*float(M_PI)/180.f;
   }
 
 float Npc::rotationY() const {
@@ -1054,15 +1062,18 @@ void Npc::tickAnimationTags() {
   tickTimedEvt(ev);
   }
 
-void Npc::tick(uint64_t dt) {
+bool Npc::tickBenchOverride(uint64_t dt) {
   const auto benchTick = Bench::beforeNpcTick(*this);
   if(benchTick==BenchNpcTick::MeleeDrain) {
     tickAnimationTags();
     if(isAttackAnim())
       mvAlgo.tick(dt,MoveAlgo::WaitMove);
-    return;
     }
-  if(benchTick==BenchNpcTick::Paused)
+  return benchTick!=BenchNpcTick::Normal;
+  }
+
+void Npc::tick(uint64_t dt) {
+  if(tickBenchOverride(dt))
     return;
   updateQuiver();
   updateSimpleMovement();

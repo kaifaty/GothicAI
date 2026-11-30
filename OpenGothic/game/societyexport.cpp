@@ -225,7 +225,34 @@ struct Records {
     }
   };
 
+struct Actor { Npc* npc; std::string symbol; float x, z, y; uint32_t index; };
+
+std::vector<Actor> orderedActors(World& world) {
+  std::vector<Actor> all;
+  all.reserve(world.npcCount());
+  for(uint32_t i=0; i<world.npcCount(); ++i) {
+    auto* npc=world.npcById(i);
+    const auto p=npc->position();
+    all.push_back({npc,symbolName(world,npc->instanceSymbol()),p.x,p.z,p.y,i});
+    }
+  std::sort(all.begin(),all.end(),[](const Actor& a,const Actor& b) {
+    return std::tie(a.symbol,a.x,a.z,a.y,a.index)<std::tie(b.symbol,b.x,b.z,b.y,b.index);
+    });
+  return all;
+  }
+
 }
+
+Npc* atKey(World& world, std::string_view key) {
+  const auto actors=orderedActors(world);
+  uint32_t ordinal=0;
+  for(size_t i=0;i<actors.size();++i) {
+    ordinal=i>0 && actors[i-1].symbol==actors[i].symbol ? ordinal+1 : 0;
+    if(actors[i].symbol+"#"+std::to_string(ordinal)==key)
+      return actors[i].npc;
+    }
+  return nullptr;
+  }
 
 Result build(World& world) {
   // Points: the waynet's waypoints in ZEN order, then the freepoints (World::forEachWayPoint). Start points
@@ -350,16 +377,7 @@ Result build(World& world) {
 
   // NPCs ordered and keyed as the npc-day journal keys them (NpcDayJournal::start): the instance symbol,
   // then the position, then the place in the world's array; `key` is SYMBOL#ordinal among the same symbol.
-  struct Start { Npc* npc; std::string symbol; float x, z, y; uint32_t index; };
-  std::vector<Start> all;
-  for(uint32_t i=0; i<world.npcCount(); ++i) {
-    auto* npc = world.npcById(i);
-    const auto p = npc->position();
-    all.push_back({npc,symbolName(world,size_t(npc->instanceSymbol())),p.x,p.z,p.y,i});
-    }
-  std::sort(all.begin(),all.end(),[](const Start& a, const Start& b) {
-    return std::tie(a.symbol,a.x,a.z,a.y,a.index)<std::tie(b.symbol,b.x,b.z,b.y,b.index);
-    });
+  const auto all=orderedActors(world);
   std::vector<double> walk, run;
   size_t people = 0, entries = 0, unresolved = 0, aistates = 0, schedules = 0;
   std::vector<std::pair<size_t,size_t>> mmAivars;

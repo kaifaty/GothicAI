@@ -628,18 +628,15 @@ bool Npc::implSimpleGoTo(uint64_t dt, float destDist) {
       // Its ground endpoint also comes from the waynet, without a tick ray.
       target.y = near->groundPos.y;
       }
-    const auto& guild=owner.rules().guildVal();
-    const float step=guild.step_height[this->guild()]>0 ? float(guild.step_height[this->guild()]) : 50.f;
-    const float slope=std::clamp(std::sin((90.f-float(guild.slide_angle[this->guild()]))*(float(M_PI)/180.f)),0.f,1.f);
     try {
       if(go2.wp!=nullptr) {
         // Bake once on segment admission. The profile follows the real support
         // between these endpoints; its target-anchored grid survives save/load.
         const float distance=std::hypot(target.x-x,target.z-z);
-        simpleMovement.ground=distance>0.f ? &owner.groundProfile(position(),target,step,slope) : nullptr;
+        simpleMovement.ground=distance>0.f ? &owner.groundProfile(position(),target,guild()) : nullptr;
         }
       else if(simpleMovement.ground==nullptr) {
-        simpleMovement.ground=&owner.groundProfile(position(),position(),step,slope);
+        simpleMovement.ground=&owner.groundProfile(position(),position(),guild());
         }
       }
     catch(const std::runtime_error& error) {
@@ -648,6 +645,10 @@ bool Npc::implSimpleGoTo(uint64_t dt, float destDist) {
       }
     }
 
+  return advanceSimpleEdge(dt,target);
+  }
+
+bool Npc::advanceSimpleEdge(uint64_t dt, const Vec3& target) {
   const auto direction = target-position();
   if(go2.flag!=GT_Flee && implTurnTo(direction.x,direction.z,AnimationSolver::TurnType::Std,dt)) {
     simpleMovement.body = BS_STAND;
@@ -657,32 +658,7 @@ bool Npc::implSimpleGoTo(uint64_t dt, float destDist) {
     return true;
     }
   const float travel = simplifiedMoveSpeed()*float(dt);
-  const auto edge = target-simpleMovement.edgeFrom;
-  const float length2 = edge.x*edge.x+edge.z*edge.z;
-  if(length2>0.f && travel>0.f) {
-    const auto offset = position()-simpleMovement.edgeFrom;
-    const float progress = std::clamp((offset.x*edge.x+offset.z*edge.z)/length2,0.f,1.f);
-    const float nextProgress = std::min(1.f,progress+travel/std::sqrt(length2));
-    auto next = simpleMovement.edgeFrom+edge*nextProgress;
-    const auto correction = next-position();
-    const float horizontal = std::sqrt(correction.x*correction.x+correction.z*correction.z);
-    if(horizontal>travel) {
-      next.x = x+correction.x*travel/horizontal;
-      next.z = z+correction.z*travel/horizontal;
-      const auto along = next-simpleMovement.edgeFrom;
-      next.y = simpleMovement.edgeFrom.y+edge.y*std::clamp((along.x*edge.x+along.z*edge.z)/length2,0.f,1.f);
-      }
-    if(simpleMovement.ground!=nullptr) {
-      // A live NPC/item tail uses the last anchor's cached support plane as a
-      // local approximation. Its current X/Z still follows the moving target;
-      // a changed waynet anchor admits a new profile, never a per-tick ray.
-      next.y=go2.wp!=nullptr ? simpleMovement.ground->heightAt(next) : simpleMovement.ground->terminalHeightAt(next);
-      }
-    implSetPosition(next,true);
-    }
-  else if(length2==0.f && travel>0.f && target.y!=y) {
-    implSetPosition(Vec3(x,y+std::copysign(std::min(std::abs(target.y-y),travel),target.y-y),z),true);
-    }
+  implSetPosition(WayHeights::advanceEdge(position(),simpleMovement.edgeFrom,target,travel,simpleMovement.ground,go2.wp==nullptr),true);
   if(setAnim(AnimationSolver::Move))
     simpleMovement.body = bool(walkMode()&WalkBit::WM_Sneak) ? BS_SNEAK :
                           bool(walkMode()&WalkBit::WM_Walk) ? BS_WALK : BS_RUN;
@@ -822,6 +798,8 @@ void Npc::attachToPoint(const WayPoint *p) {
   }
 
 bool Npc::goToPosition(const Vec3& position) {
+  if(walkInterval)
+    wakeSociety();
   if(isInAir() || !setInteraction(nullptr))
     return false;
   attachToPoint(nullptr);
@@ -835,6 +813,8 @@ bool Npc::goToPosition(const Vec3& position) {
   }
 
 void Npc::clearGoTo() {
+  if(walkInterval)
+    wakeSociety();
   if(go2.activity)
     resumeBody();
   simpleMovement.ground=nullptr;

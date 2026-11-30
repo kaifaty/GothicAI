@@ -24,6 +24,10 @@ bool Npc::setPosition(const Tempest::Vec3& pos) {
   }
 
 bool Npc::implSetPosition(const Tempest::Vec3& pos, bool keepBodySuspended) {
+  if(walkInterval)
+    wakeSociety();
+  if(isPlayer() && pos!=position())
+    owner.clearWalkIntervals();
   const float ix=pos.x, iy=pos.y, iz=pos.z;
   if(x==ix && y==iy && z==iz)
     return false;
@@ -93,6 +97,10 @@ bool Npc::implSetPosition(const Tempest::Vec3& pos, bool keepBodySuspended) {
   }
 
 void Npc::setViewPosition(const Tempest::Vec3& pos) {
+  if(walkInterval)
+    wakeSociety();
+  if(isPlayer() && pos!=position())
+    owner.clearWalkIntervals();
   if(pos!=position()) {
     wakeSociety();
     owner.noteNpcCellChange(*this);
@@ -122,7 +130,7 @@ void Npc::setDirection(const Tempest::Vec3& pos) {
   }
 
 void Npc::setDirection(float rotation) {
-  if(angle!=rotation)
+  if(walkInterval || angle!=rotation)
     wakeSociety();
   durtyTranform |= TR_Rot;
   angle = rotation;
@@ -394,6 +402,8 @@ void Npc::multSpeed(float s) {
   }
 
 bool Npc::testMove(const Vec3& pos) {
+  if(walkInterval)
+    wakeSociety();
   DynamicWorld::CollisionTest out;
   return physic.testMove(pos,out);
   }
@@ -404,7 +414,7 @@ bool Npc::tryMove(const Vec3& dp) {
   }
 
 bool Npc::tryMove(const Vec3& dp, DynamicWorld::CollisionTest& out) {
-  return tryTranslate(Vec3(x,y,z) + dp, out);
+  return tryTranslate(position()+dp,out);
   }
 
 bool Npc::tryTranslate(const Vec3& to) {
@@ -413,6 +423,8 @@ bool Npc::tryTranslate(const Vec3& to) {
   }
 
 bool Npc::tryTranslate(const Vec3& to, DynamicWorld::CollisionTest& out) {
+  if(walkInterval)
+    wakeSociety();
   switch(physic.tryMove(to, out)) {
     case DynamicWorld::MoveCode::MC_Fail:
       return false;

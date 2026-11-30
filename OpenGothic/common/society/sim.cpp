@@ -59,11 +59,11 @@ const std::vector<uint32_t>& Paths::route(uint32_t from, uint32_t to) {
   return ret;
   }
 
-std::array<float,3> Paths::along(uint32_t from, uint32_t to, double fraction) {
+Paths::Sample Paths::sample(uint32_t from, uint32_t to, double fraction) {
   const auto& w = *world;
   const auto& r = route(from,to);
   if(r.size()<2)
-    return w.points.pos[from];
+    return {w.points.pos[from],from,from};
   // The length of each step as length() sums it: the edge's integer length on the waynet, the straight segment
   // between a freepoint and its near_waypoint.
   const auto step = [&](uint32_t u, uint32_t v) -> int64_t {
@@ -84,11 +84,11 @@ std::array<float,3> Paths::along(uint32_t from, uint32_t to, double fraction) {
       const double f = l>0 ? std::clamp(left/l,0.0,1.0) : 1.0;
       const auto& a = w.points.pos[r[i-1]];
       const auto& b = w.points.pos[r[i]];
-      return {float(a[0]+(b[0]-a[0])*f),float(a[1]+(b[1]-a[1])*f),float(a[2]+(b[2]-a[2])*f)};
+      return {{float(a[0]+(b[0]-a[0])*f),float(a[1]+(b[1]-a[1])*f),float(a[2]+(b[2]-a[2])*f)},r[i-1],r[i]};
       }
     left -= l;
     }
-  return w.points.pos[to];
+  return {w.points.pos[to],to,to};
   }
 
 int64_t Paths::search(uint32_t from, uint32_t to, std::vector<uint32_t>* points) {
@@ -132,6 +132,186 @@ int64_t Paths::search(uint32_t from, uint32_t to, std::vector<uint32_t>* points)
       }
     }
   return -1;
+  }
+
+// --- SharedCaches: thread-safe waynet & nearby caches shared across regions ---------------------------------
+
+SharedCaches::SharedCaches(const World& w) : world(&w) {
+  static std::atomic<uint64_t> nextCacheId{1};
+  cacheId = nextCacheId.fetch_add(1,std::memory_order_relaxed);
+  if(w.config.decisions.loaded && w.clockRate>0) {
+    nearbyLists.resize(w.points.size());
+    nearbyDone = std::make_unique<std::atomic<uint8_t>[]>(w.points.size());
+    for(size_t i=0; i<w.points.size(); ++i)
+      nearbyDone[i].store(0,std::memory_order_relaxed);
+    const auto& d = w.config.decisions;
+    const double cm = double(std::max(d.travelLimit,d.horizon)+1)*w.deciderWalk/w.clockRate;
+    reach = int64_t(std::ceil(cm))+100;
+    }
+  }
+
+int64_t SharedCaches::search(uint32_t from, uint32_t to, std::vector<uint32_t>* points) const {
+  struct Scratch {
+    std::vector<uint32_t> previous, stamp;
+    std::vector<int64_t>  dist;
+    std::vector<std::pair<int64_t,uint32_t>> heap;
+    uint32_t round = 0;
+    };
+  thread_local Scratch sc;
+  const auto& w = *world;
+  const size_t n = w.points.size();
+  if(sc.stamp.size()!=n) {
+    sc.previous.assign(n,NoPoint);
+    sc.dist.assign(n,0);
+    sc.stamp.assign(n,0);
+    sc.round = 0;
+    }
+  if(++sc.round==0) {
+    std::fill(sc.stamp.begin(),sc.stamp.end(),0u);
+    sc.round = 1;
+    }
+  const auto later = [](const std::pair<int64_t,uint32_t>& x, const std::pair<int64_t,uint32_t>& y) { return x>y; };
+  sc.heap.clear();
+  sc.dist[from]     = 0;
+  sc.stamp[from]    = sc.round;
+  sc.previous[from] = NoPoint;
+  sc.heap.emplace_back(0,from);
+  while(!sc.heap.empty()) {
+    std::pop_heap(sc.heap.begin(),sc.heap.end(),later);
+    const auto [d,u] = sc.heap.back();
+    sc.heap.pop_back();
+    if(d!=sc.dist[u])
+      continue;
+    if(u==to) {
+      if(points!=nullptr) {
+        points->clear();
+        for(uint32_t q=to; q!=NoPoint; q=sc.previous[q])
+          points->push_back(q);
+        std::reverse(points->begin(),points->end());
+        }
+      return d;
+      }
+    for(uint32_t k=w.edgeBegin[u]; k<w.edgeBegin[u+1]; ++k) {
+      const uint32_t v  = w.edgeTo[k];
+      const int64_t  nd = d+w.edgeCm[k];
+      if(sc.stamp[v]!=sc.round || nd<sc.dist[v]) {
+        sc.stamp[v]    = sc.round;
+        sc.dist[v]     = nd;
+        sc.previous[v] = u;
+        sc.heap.emplace_back(nd,v);
+        std::push_heap(sc.heap.begin(),sc.heap.end(),later);
+        }
+      }
+    }
+  return -1;
+  }
+
+int64_t SharedCaches::length(uint32_t from, uint32_t to) {
+  if(from==to)
+    return 0;
+  const auto& p = world->points;
+  const uint32_t a = p.graph[from], b = p.graph[to];
+  if(p.component[from]!=p.component[to])
+    return -1;
+  const int64_t ends = int64_t(p.graphCm[from])+p.graphCm[to];
+  if(a==b)
+    return ends;
+  const uint64_t key = a<b ? ((uint64_t(a)<<32) | b) : ((uint64_t(b)<<32) | a);
+  struct LenSlot { uint64_t owner = 0, key = 0; int64_t dist = 0; };
+  constexpr size_t L1Size = 8192;
+  thread_local std::vector<LenSlot> l1;
+  if(l1.empty())
+    l1.resize(L1Size);
+  const size_t slot = size_t((key*0x9e3779b97f4a7c15ull)>>51) & (L1Size-1);
+  if(l1[slot].owner==cacheId && l1[slot].key==key)
+    return l1[slot].dist<0 ? -1 : ends+l1[slot].dist;
+  {
+    std::shared_lock lock(lengthMu);
+    if(auto it = lengthCache.find(key); it!=lengthCache.end()) {
+      l1[slot] = {cacheId,key,it->second};
+      return it->second<0 ? -1 : ends+it->second;
+      }
+  }
+  const int64_t d = search(a,b);
+  {
+    std::unique_lock lock(lengthMu);
+    lengthCache.emplace(key,d);
+  }
+  l1[slot] = {cacheId,key,d};
+  return d<0 ? -1 : ends+d;
+  }
+
+const std::vector<uint32_t>& SharedCaches::route(uint32_t from, uint32_t to) {
+  const uint64_t key = (uint64_t(from)<<32) | to;
+  struct RouteSlot { uint64_t owner = 0, key = 0; const std::vector<uint32_t>* vec = nullptr; };
+  constexpr size_t L1Size = 2048;
+  thread_local std::vector<RouteSlot> l1;
+  if(l1.empty())
+    l1.resize(L1Size);
+  const size_t slot = size_t((key*0x9e3779b97f4a7c15ull)>>53) & (L1Size-1);
+  if(l1[slot].owner==cacheId && l1[slot].key==key)
+    return *l1[slot].vec;
+  {
+    std::shared_lock lock(routeMu);
+    if(auto it = routeCache.find(key); it!=routeCache.end()) {
+      l1[slot] = {cacheId,key,it->second.get()};
+      return *it->second;
+      }
+  }
+  auto vec = std::make_unique<std::vector<uint32_t>>();
+  const auto& p = world->points;
+  if(from==to) {
+    vec->push_back(from);
+    } else if(p.component[from]==p.component[to]) {
+    vec->push_back(from);
+    const uint32_t a = p.graph[from], b = p.graph[to];
+    if(a!=b) {
+      thread_local std::vector<uint32_t> walk;
+      walk.clear();
+      search(a,b,&walk);
+      for(auto q:walk)
+        if(q!=vec->back())
+          vec->push_back(q);
+      } else if(a!=from) {
+      vec->push_back(a);
+      }
+    if(vec->back()!=to)
+      vec->push_back(to);
+    }
+  std::unique_lock lock(routeMu);
+  auto [it,inserted] = routeCache.emplace(key,std::move(vec));
+  l1[slot] = {cacheId,key,it->second.get()};
+  return *it->second;
+  }
+
+Paths::Sample SharedCaches::sample(uint32_t from, uint32_t to, double fraction) {
+  const auto& w = *world;
+  const auto& r = route(from,to);
+  if(r.size()<2)
+    return {w.points.pos[from],from,from};
+  const auto step = [&](uint32_t u, uint32_t v) -> int64_t {
+    if(w.points.free[u] || w.points.free[v])
+      return w.points.free[u] ? w.points.graphCm[u] : w.points.graphCm[v];
+    for(uint32_t k=w.edgeBegin[u]; k<w.edgeBegin[u+1]; ++k)
+      if(w.edgeTo[k]==v)
+        return w.edgeCm[k];
+    return 0;
+    };
+  int64_t total = 0;
+  for(size_t i=1; i<r.size(); ++i)
+    total += step(r[i-1],r[i]);
+  double left = std::clamp(fraction,0.0,1.0)*double(total);
+  for(size_t i=1; i<r.size(); ++i) {
+    const double l = double(step(r[i-1],r[i]));
+    if(left<=l || i+1==r.size()) {
+      const double f = l>0 ? std::clamp(left/l,0.0,1.0) : 1.0;
+      const auto& a = w.points.pos[r[i-1]];
+      const auto& b = w.points.pos[r[i]];
+      return {{float(a[0]+(b[0]-a[0])*f),float(a[1]+(b[1]-a[1])*f),float(a[2]+(b[2]-a[2])*f)},r[i-1],r[i]};
+      }
+    left -= l;
+    }
+  return {w.points.pos[to],to,to};
   }
 
 // --- Generator ---------------------------------------------------------------------------------------------
@@ -235,10 +415,41 @@ Time needCrossing(const World& w, size_t k, double level, double rate, Time sinc
   return t;
   }
 
+// A uniform number in [0, 1) of the seed and a slot (splitmix64): a person's noise does not depend on the order of
+// anything else and draws nothing from the world's generator.
+namespace {
+double seedUnit(uint64_t seed, uint64_t slot) {
+  uint64_t z = seed+0x9e3779b97f4a7c15ull*(slot+1);
+  z = (z^(z>>30))*0xbf58476d1ce4e5b9ull;
+  z = (z^(z>>27))*0x94d049bb133111ebull;
+  z = z^(z>>31);
+  return double(z>>11)*0x1.0p-53;
+  }
+}
+
+double needDecay(const Sim& sim, uint32_t npc, size_t k) {
+  const auto& w = *sim.world;
+  const size_t i = size_t(npc)*needCount(w)+k;
+  const double base = w.npcDecay[i];
+  if(base==0.0 || w.config.noise==0.0)
+    return base;
+  const double u      = seedUnit(sim.seed,i);
+  const double spread = 2.0*u-1.0;
+  const double noise  = w.config.noise*spread;
+  return base*(1.0+noise);
+  }
+
+double needRate(const Sim& sim, uint32_t npc, size_t k) {
+  const auto& s = sim.s;
+  if((s.flags[npc] & NeedInactive)!=0)
+    return 0.0;
+  return needRate(*sim.world,k,needDecay(sim,npc,k),s.needState[npc],(s.flags[npc] & NeedMoving)!=0);
+  }
+
 double needLevel(const Sim& sim, uint32_t npc, size_t k) {
   const auto& s = sim.s;
   const size_t i = size_t(npc)*needCount(*sim.world)+k;
-  return needLevelAt(s.needLevel[i],s.needRate[i],s.needSince[npc],s.now);
+  return needLevelAt(s.needLevel[i],needRate(sim,npc,k),s.needSince[npc],s.now);
   }
 
 // --- Rules: routine only -----------------------------------------------------------------------------------
@@ -247,8 +458,11 @@ namespace detail {
 
 namespace {
 
-void record(State& s, EventKind kind, uint32_t npc, uint8_t reason, uint32_t a, uint32_t b, Time c = 0) {
-  s.events.push_back({s.now,npc,kind,reason,s.entry[npc],a,b,c});
+void record(Sim& sim, EventKind kind, uint32_t npc, uint8_t reason, uint32_t a, uint32_t b, Time c = 0) {
+  auto& s = sim.s;
+  if(!sim.config.movementEventsOnly ||
+     kind==EventKind::TravelStarted || kind==EventKind::Arrived || kind==EventKind::Teleported)
+    s.events.push_back({s.now,npc,kind,reason,s.entry[npc],a,b,c});
   ++s.emitted;
   }
 
@@ -266,17 +480,20 @@ void crossings(Sim& sim, uint32_t npc) {
   const bool asks = deciding(sim) && decides(w,npc);
   for(size_t k=0; k<n; ++k) {
     const size_t i = size_t(npc)*n+k;
-    const auto zone = needZone(w,k,needLevelAt(s.needLevel[i],s.needRate[i],s.needSince[npc],s.now));
+    const auto zone = needZone(w,k,needLevelAt(s.needLevel[i],needRate(sim,npc,k),s.needSince[npc],s.now));
     const uint32_t state = s.state[npc]==NoState ? 0xFFFFu : s.state[npc];
-    while(s.needZone[i]<zone) {
-      ++s.needZone[i];
-      record(s,EventKind::NeedThreshold,npc,uint8_t(NeedDirection::Down),uint32_t(k),s.needZone[i],state);
+    uint8_t cur = getNeedZone(s,n,npc,k);
+    while(cur<zone) {
+      ++cur;
+      setNeedZone(s,n,npc,k,cur);
+      record(sim,EventKind::NeedThreshold,npc,uint8_t(NeedDirection::Down),uint32_t(k),cur,state);
       if(asks)
-        onDown(sim,npc,s.needZone[i]);
+        onDown(sim,npc,cur);
       }
-    while(s.needZone[i]>zone) {
-      record(s,EventKind::NeedThreshold,npc,uint8_t(NeedDirection::Up),uint32_t(k),s.needZone[i],state);
-      --s.needZone[i];
+    while(cur>zone) {
+      record(sim,EventKind::NeedThreshold,npc,uint8_t(NeedDirection::Up),uint32_t(k),cur,state);
+      --cur;
+      setNeedZone(s,n,npc,k,cur);
       }
     }
   }
@@ -290,12 +507,13 @@ void scheduleNeed(Sim& sim, uint32_t npc) {
   Time next = std::numeric_limits<Time>::max();
   for(size_t k=0; k<n; ++k) {
     const size_t i = size_t(npc)*n+k;
-    next = std::min(next,needCrossing(w,k,s.needLevel[i],s.needRate[i],s.needSince[npc],s.needZone[i],s.now));
+    next = std::min(next,needCrossing(w,k,s.needLevel[i],needRate(sim,npc,k),s.needSince[npc],
+                                      getNeedZone(s,n,npc,k),s.now));
     }
-  if(next==std::numeric_limits<Time>::max() || (s.needSeq[npc]!=0 && s.needAt[npc]<=next))
+  if(next>=NeverSimTime || (s.needSeq[npc]!=0 && s.needAt[npc]<=next))
     return;
   s.needSeq[npc] = push(s,next,npc,Pending::Need)+1;
-  s.needAt[npc]  = next;
+  s.needAt[npc]  = toSimTime(next);
   }
 
 // A new segment from now: the levels so far, the rates of what the NPC does now.
@@ -306,10 +524,11 @@ void segment(Sim& sim, uint32_t npc) {
   const bool walking = moving(s,npc);
   for(size_t k=0; k<n; ++k) {
     const size_t i = size_t(npc)*n+k;
-    s.needLevel[i] = needLevelAt(s.needLevel[i],s.needRate[i],s.needSince[npc],s.now);
-    s.needRate[i]  = needRate(w,k,s.needDecay[i],s.state[npc],walking);
+    s.needLevel[i] = needLevelAt(s.needLevel[i],needRate(sim,npc,k),s.needSince[npc],s.now);
     }
-  s.needSince[npc] = s.now;
+  s.needState[npc] = s.state[npc];
+  s.flags[npc]     = uint8_t((s.flags[npc] & ~(NeedMoving | NeedInactive)) | (walking ? NeedMoving : 0));
+  s.needSince[npc] = toSimTime(s.now);
   scheduleNeed(sim,npc);
   if(deciding(sim) && decides(w,npc))
     onSegment(sim,npc);
@@ -342,9 +561,9 @@ void startEntry(Sim& sim, uint32_t npc, uint32_t at) {
   auto& s = sim.s;
   const auto e = entryAt(*sim.world,npc,s.now);
   s.stateEntry[npc] = e;
-  s.stateEnd[npc]   = stateEndAt(*sim.world,npc,e,s.now);
+  s.stateEnd[npc]   = toSimTime(stateEndAt(*sim.world,npc,e,s.now));
   setState(sim,npc,entryState(sim,npc,e),ActivityReason::Entry,at);
-  push(s,s.stateEnd[npc]+StartDelay,npc,Pending::Begin);
+  push(s,Time(s.stateEnd[npc])+StartDelay,npc,Pending::Begin);
   }
 
 // The state's end has passed: the entry in force starts its state and the NPC sets off to its point; on the way the
@@ -352,12 +571,14 @@ void startEntry(Sim& sim, uint32_t npc, uint32_t at) {
 // entry begins under the rules of decisions.
 void onBegin(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
+  if(s.stateEnd[npc]==NeverSimTime)
+    return;
   const auto& w = *sim.world;
   if(w.entryCount(npc)==0) {
     // The engine restarts it even when the dispatcher picks the same state (zs_end, zs_start in its journal).
     setState(sim,npc,startStateAt(w,npc,s.now),ActivityReason::StartState,s.place[npc]);
-    s.stateEnd[npc] = s.now+StartStateSeconds;
-    push(s,s.stateEnd[npc]+StartDelay,npc,Pending::Begin);
+    s.stateEnd[npc] = toSimTime(s.now+StartStateSeconds);
+    push(s,Time(s.stateEnd[npc])+StartDelay,npc,Pending::Begin);
     return;
     }
   if(deciding(sim) && decides(w,npc)) {
@@ -382,6 +603,8 @@ void onSettle(Sim& sim, uint32_t npc) {
 // own end, which for a routine without gaps is this same moment.
 void onRoutineChange(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
+  if(s.stateEnd[npc]==NeverSimTime)
+    return;
   const auto& w = *sim.world;
   Time next = 0;
   const auto e = entryAt(w,npc,s.now,&next);
@@ -406,38 +629,23 @@ void onArrival(Sim& sim, uint32_t npc) {
   follow(sim,npc);
   }
 
-// A uniform number in [0, 1) of the seed and a slot (splitmix64): a person's noise does not depend on the order of
-// anything else and draws nothing from the world's generator.
-double unit(uint64_t seed, uint64_t slot) {
-  uint64_t z = seed+0x9e3779b97f4a7c15ull*(slot+1);
-  z = (z^(z>>30))*0xbf58476d1ce4e5b9ull;
-  z = (z^(z>>27))*0x94d049bb133111ebull;
-  z = z^(z>>31);
-  return double(z>>11)*0x1.0p-53;
-  }
-
-// Every person at the start level of each need, in zone 0 (a start below a threshold crosses it at the start), with
-// its own decay: traits and guild (World::npcDecay) times 1 ± noise from the seed.
-void resetNeeds(Sim& sim, uint64_t seed) {
+// Every person at the start level of each need, in zone 0 (a start below a threshold crosses it at the start).
+void resetNeeds(Sim& sim, uint64_t /*seed*/) {
   auto& s = sim.s;
   if(s.needSince.empty())
     return;
   const auto& w = *sim.world;
   const size_t n = needCount(w);
+  std::fill(s.needZones.begin(),s.needZones.end(),0);
   for(uint32_t npc=0; npc<w.npcs.size(); ++npc) {
-    s.needSince[npc] = s.now;
+    s.needState[npc] = NoState;
+    s.needSince[npc] = toSimTime(s.now);
     s.needSeq[npc]   = 0;
     s.needAt[npc]    = 0;
     for(size_t k=0; k<n; ++k) {
       const size_t i = size_t(npc)*n+k;
-      const double u = unit(seed,i);
-      const double spread = 2.0*u-1.0;
-      const double noise  = w.config.noise*spread;
-      s.needDecay[i] = w.npcDecay[i]*(1.0+noise);
       // A need not in use stays at 1 (it never falls), whatever the start.
       s.needLevel[i] = w.needActive.empty() || w.needActive[i] ? w.config.needs.start[k] : 1.0;
-      s.needRate[i]  = 0;
-      s.needZone[i]  = 0;
       }
     }
   }
@@ -445,9 +653,13 @@ void resetNeeds(Sim& sim, uint64_t seed) {
 // Drops the journal already handed out by drainEvents.
 void compact(Sim& sim) {
   auto& ev = sim.s.events;
-  if(sim.drained==ev.size())
-    ev.clear(); else
+  if(sim.drained==ev.size()) {
+    ev.clear();
+    if(sim.config.movementEventsOnly && ev.capacity()>512)
+      std::vector<Event>().swap(ev);
+    } else {
     ev.erase(ev.begin(),ev.begin()+std::ptrdiff_t(sim.drained));
+    }
   sim.drained = 0;
   }
 
@@ -456,12 +668,48 @@ size_t queueCapacity(const Sim& sim) {
   return (sim.s.needSince.empty() ? 3 : deciding(sim) ? 6 : 4)*n;
   }
 
+void rebaseQueue(State& s) {
+  std::sort(s.queue.begin(),s.queue.end(),[](const Pending& a, const Pending& b) {
+    return a.seq<b.seq;
+    });
+  Seq next = 0;
+  for(auto& p:s.queue) {
+    const Seq oldKey = p.seq+1;
+    const Seq newSeq = next++;
+    const Seq newKey = newSeq+1;
+    const uint32_t i = p.npc;
+    if((p.kind==Pending::Arrival || p.kind==Pending::Settle) && s.bodySeq[i]==oldKey)
+      s.bodySeq[i] = newKey;
+    else if(p.kind==Pending::Need && !s.needSeq.empty() && s.needSeq[i]==oldKey)
+      s.needSeq[i] = newKey;
+    else if(p.kind==Pending::Activity && !s.actSeq.empty() && s.actSeq[i]==oldKey)
+      s.actSeq[i] = newKey;
+    else if(p.kind==Pending::Recheck && !s.recheckSeq.empty() && s.recheckSeq[i]==oldKey)
+      s.recheckSeq[i] = newKey;
+    p.seq = newSeq;
+    }
+  s.queueSeq = next;
+  std::make_heap(s.queue.begin(),s.queue.end(),later);
+  }
+
 }
 
-uint64_t push(State& s, Time t, uint32_t npc, Pending::Kind kind) {
-  s.queue.push_back({t,s.seq,npc,kind});
+SimTime toSimTime(Time t) {
+  if(t<0)
+    return NoSimTime;
+  if(t>=NeverSimTime)
+    return NeverSimTime;
+  return SimTime(t);
+  }
+
+Seq push(State& s, Time t, uint32_t npc, Pending::Kind kind) {
+  if(s.queueSeq>=0xF0000000u)
+    rebaseQueue(s);
+  const Seq id = s.queueSeq++;
+  ++s.seq;
+  s.queue.push_back({toSimTime(t),id,npc,kind});
   std::push_heap(s.queue.begin(),s.queue.end(),later);
-  return s.seq++;
+  return id;
   }
 
 // The one body event of an NPC in force: an earlier one left in the queue is skipped when it comes up.
@@ -472,11 +720,10 @@ void pushBody(State& s, Time t, uint32_t npc, Pending::Kind kind) {
 // An event of the journal. One that can change what a person does ends its needs' segment: thresholds passed until
 // now come first, a new segment starts after the event.
 void emit(Sim& sim, EventKind kind, uint32_t npc, uint8_t reason, uint32_t a, uint32_t b, Time c) {
-  auto& s = sim.s;
   const bool needs = changesRate(kind) && hasNeeds(sim,npc);
   if(needs)
     crossings(sim,npc);
-  record(s,kind,npc,reason,a,b,c);
+  record(sim,kind,npc,reason,a,b,c);
   if(needs)
     segment(sim,npc);
   }
@@ -492,7 +739,7 @@ uint16_t entryState(const Sim& sim, uint32_t npc, uint16_t e) {
 void setState(Sim& sim, uint32_t npc, uint16_t state, ActivityReason reason, uint32_t at) {
   auto& s = sim.s;
   s.state[npc]      = state;
-  s.stateStart[npc] = s.now;
+  s.stateStart[npc] = toSimTime(s.now);
   if(state!=NoState)
     emit(sim,EventKind::ActivityStarted,npc,uint8_t(reason),state,at);
   else if(hasNeeds(sim,npc)) {
@@ -530,7 +777,7 @@ void follow(Sim& sim, uint32_t npc) {
     return;
     }
   s.flags[npc] = uint8_t(s.flags[npc] & ~AtStart);
-  const int64_t cm = sim.paths.length(s.place[npc],target);
+  const int64_t cm = sim.pathLength(s.place[npc],target);
   if(cm<0) {
     emit(sim,EventKind::Teleported,npc,uint8_t(TeleportReason::OtherComponent),s.place[npc],target);
     s.place[npc] = target;
@@ -538,8 +785,8 @@ void follow(Sim& sim, uint32_t npc) {
     return;
     }
   s.dest[npc]   = target;
-  s.depart[npc] = s.now;
-  s.arrive[npc] = s.now+travelSeconds(cm,w.npcs.walkCmPerS[npc],w.clockRate);
+  s.depart[npc] = toSimTime(s.now);
+  s.arrive[npc] = toSimTime(s.now+travelSeconds(cm,w.npcs.walkCmPerS[npc],w.clockRate));
   s.flags[npc]  = uint8_t(s.flags[npc] | Moving);
   emit(sim,EventKind::TravelStarted,npc,0,s.place[npc],target,s.arrive[npc]);
   pushBody(s,s.arrive[npc],npc,Pending::Arrival);
@@ -551,8 +798,8 @@ void follow(Sim& sim, uint32_t npc) {
 
 using namespace detail;
 
-Sim makeSim(const World& world, const SimConfig& config) {
-  Sim sim(world);
+Sim makeSim(const World& world, const SimConfig& config, SharedCaches* shared) {
+  Sim sim(world,shared);
   sim.config = config;
   const size_t n = world.npcs.size();
   auto& s = sim.s;
@@ -570,9 +817,8 @@ Sim makeSim(const World& world, const SimConfig& config) {
   if(needCount(world)>0) {
     const size_t m = n*needCount(world);
     s.needLevel.resize(m);
-    s.needRate.resize(m);
-    s.needDecay.resize(m);
-    s.needZone.resize(m);
+    s.needZones.resize(n*needZoneStride(needCount(world)));
+    s.needState.resize(n);
     s.needSince.resize(n);
     s.needSeq.resize(n);
     s.needAt.resize(n);
@@ -583,7 +829,7 @@ Sim makeSim(const World& world, const SimConfig& config) {
     sizeDecisions(sim);
     }
   s.queue.reserve(queueCapacity(sim));
-  s.events.reserve(8*n);
+  s.events.reserve(config.movementEventsOnly ? std::min<size_t>(n,256) : std::min<size_t>(8*n,4096));
   reset(sim,config.seed);
   return sim;
   }
@@ -595,6 +841,7 @@ void reset(Sim& sim, uint64_t seed) {
   sim.drained = 0;
   s.now       = w.startTime();
   s.seq       = 0;
+  s.queueSeq  = 0;
   s.processed = 0;
   s.emitted   = 0;
   s.rng.seed(seed);
@@ -603,6 +850,7 @@ void reset(Sim& sim, uint64_t seed) {
   resetNeeds(sim,seed);
   if(deciding(sim))
     resetDecisions(sim);
+  const uint8_t initFlags = uint8_t(AtStart | (s.needSince.empty() ? 0 : NeedInactive));
   for(uint32_t i=0; i<w.npcs.size(); ++i) {
     s.place[i]      = w.npcs.startPoint[i];
     s.dest[i]       = NoPoint;
@@ -613,15 +861,15 @@ void reset(Sim& sim, uint64_t seed) {
     s.stateEntry[i] = NoEntry;
     s.stateEnd[i]   = 0;
     s.state[i]      = NoState;
-    s.stateStart[i] = s.now;
-    s.flags[i]      = AtStart;
+    s.stateStart[i] = toSimTime(s.now);
+    s.flags[i]      = initFlags;
     emit(sim,EventKind::Teleported,i,uint8_t(TeleportReason::StartPlacement),NoPoint,s.place[i]);
     if(w.entryCount(i)==0) {
       // Without a routine: start_aistate (the monster dispatcher's pick), started again every four hours.
       setState(sim,i,startStateAt(w,i,s.now),ActivityReason::StartState,s.place[i]);
       if(s.state[i]!=NoState) {
-        s.stateEnd[i] = s.now+StartStateSeconds;
-        push(s,s.stateEnd[i]+StartDelay,i,Pending::Begin);
+        s.stateEnd[i] = toSimTime(s.now+StartStateSeconds);
+        push(s,Time(s.stateEnd[i])+StartDelay,i,Pending::Begin);
         }
       continue;
       }
@@ -641,6 +889,13 @@ void reset(Sim& sim, uint64_t seed) {
   }
 
 size_t advance(Sim& sim, DecisionBatch& out, Time horizon) {
+  const auto rows=advanceToMenu(sim,out,horizon);
+  if(rows!=0)
+    encode(sim,out);
+  return rows;
+  }
+
+size_t advanceToMenu(Sim& sim, DecisionBatch& out, Time horizon) {
   out.clear();
   out.stride = sim.world->config.decisions.menu;
   if(!sim.s.batch.npc.empty())
@@ -658,10 +913,8 @@ size_t advance(Sim& sim, DecisionBatch& out, Time horizon) {
       builtAt = s.now;
       if(builds>1000)
         throw std::logic_error("society core: decisions keep asking for more at one second");
-      if(buildBatch(sim,out)>0) {
-        encode(sim,out);
+      if(buildBatch(sim,out)>0)
         return out.size();
-        }
       continue;
       }
     if(!more)
@@ -731,9 +984,74 @@ void restore(Sim& sim, const Snapshot& snapshot) {
      snapshot.state.mode.size()!=sim.s.mode.size())
     throw std::invalid_argument("society core: the snapshot is of a run with other needs or decisions");
   sim.s       = snapshot.state;
+  rebuildPlaces(sim);
   sim.seed    = snapshot.seed;
   sim.drained = 0;
   sim.s.queue.reserve(queueCapacity(sim));
+  }
+
+Paths::Sample location(Sim& sim, uint32_t npc, uint16_t subsecondMs) {
+  const auto& s=sim.s;
+  const auto from=s.place.at(npc);
+  if(!(s.flags[npc]&Moving))
+    return {sim.world->points.pos[from],from,from};
+  const Time span=s.arrive[npc]-s.depart[npc];
+  const double elapsed=double(s.now-s.depart[npc])+double(subsecondMs)/1000.;
+  return sim.pathSample(from,s.dest[npc],span>0 ? elapsed/double(span) : 1.0);
+  }
+
+void syncActor(Sim& sim, uint32_t npc, const ActorSync& sync) {
+  const auto& w = *sim.world;
+  auto& s = sim.s;
+  if(npc>=w.npcs.size() || sync.point>=w.points.size())
+    throw std::out_of_range("society core: syncActor npc or point out of range");
+  if(deciding(sim))
+    clearDecisionsForSync(sim,npc);
+  const uint32_t prevPlace = s.place[npc];
+  const SimTime  prevEnd   = s.stateEnd[npc];
+  s.place[npc]   = sync.point;
+  s.dest[npc]    = NoPoint;
+  s.depart[npc]  = 0;
+  s.arrive[npc]  = 0;
+  s.bodySeq[npc] = 0;
+  s.flags[npc]   = uint8_t(s.flags[npc] & ~(Moving | AtStart | PendingStart));
+
+  if(sync.dead) {
+    s.state[npc]      = NoState;
+    s.stateEntry[npc] = NoEntry;
+    s.stateEnd[npc]   = NeverSimTime;
+    s.stateStart[npc] = toSimTime(s.now);
+    s.events.push_back({s.now,npc,EventKind::Teleported,uint8_t(TeleportReason::None),s.entry[npc],prevPlace,sync.point,0});
+    ++s.emitted;
+    if(!s.needSince.empty()) {
+      s.needSeq[npc] = 0;
+      s.needAt[npc]  = 0;
+      s.flags[npc]   = uint8_t(s.flags[npc] | NeedInactive);
+      }
+    return;
+    }
+
+  emit(sim,EventKind::Teleported,npc,uint8_t(TeleportReason::None),prevPlace,sync.point);
+  if(w.entryCount(npc)==0) {
+    const auto st = startStateAt(w,npc,s.now);
+    setState(sim,npc,st,ActivityReason::StartState,sync.point);
+    if(st!=NoState) {
+      s.stateEnd[npc] = toSimTime(s.now+StartStateSeconds);
+      if(prevEnd!=s.stateEnd[npc])
+        push(s,Time(s.stateEnd[npc])+StartDelay,npc,Pending::Begin);
+      }
+    return;
+    }
+  const auto e = entryAt(w,npc,s.now);
+  s.entry[npc]      = e;
+  s.stateEntry[npc] = e;
+  s.stateEnd[npc]   = toSimTime(stateEndAt(w,npc,e,s.now));
+  setState(sim,npc,entryState(sim,npc,e),ActivityReason::Return,sync.point);
+  if(prevEnd!=s.stateEnd[npc])
+    push(s,Time(s.stateEnd[npc])+StartDelay,npc,Pending::Begin);
+  follow(sim,npc);
+  if(deciding(sim) && decides(w,npc))
+    startDecisions(sim,npc);
   }
 
 std::span<const Event> drainEvents(Sim& sim) {

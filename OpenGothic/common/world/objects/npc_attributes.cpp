@@ -58,6 +58,10 @@ int32_t Npc::attribute(Attribute a) const {
   }
 
 void Npc::changeAttribute(Attribute a, int32_t val, bool allowUnconscious) {
+  changeAttribute(a,val,allowUnconscious,false);
+  }
+
+void Npc::changeAttribute(Attribute a, int32_t val, bool allowUnconscious, bool fromFarFight) {
   if(a>=ATR_MAX || val==0)
     return;
 
@@ -77,7 +81,8 @@ void Npc::changeAttribute(Attribute a, int32_t val, bool allowUnconscious) {
       interruptItemUse("hp loss");
     }
 
-  wakeSociety();
+  if(!fromFarFight)
+    wakeSociety();
   hnpc->attribute[a]+=val;
   if(hnpc->attribute[a]<0)
     hnpc->attribute[a]=0;

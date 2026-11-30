@@ -56,13 +56,6 @@
 #endif
 
 namespace {
-  float angularMotionDisc(const JPH::Shape& shape) {
-    const auto bounds = shape.GetLocalBounds();
-    // Jolt's bounds are centered on the center of mass. The previous query
-    // measured the bounding sphere from the original shape's local origin.
-    return bounds.GetExtent().Length()+(bounds.GetCenter()+shape.GetCenterOfMass()).Length();
-    }
-
   bool npcContactCandidate(const JPH::Shape& shape, JPH::Vec3Arg center, const JPH::Body& body,
                            JPH::Vec3Arg scale, const JPH::Vec3 (&vertices)[3], float contactDistance, JPH::Vec3* outNormal=nullptr) {
     if(shape.GetSubType()!=JPH::EShapeSubType::Capsule && shape.GetSubType()!=JPH::EShapeSubType::Sphere)
@@ -1139,12 +1132,10 @@ bool CollisionWorld::hasCollision(const JPH::Shape* shape, const Tempest::Vec3& 
   // The old contact callback also received separated contacts: its final GJK
   // distance bound included the capsule radius and relative breaking threshold.
   // Keep that query tolerance without changing the physical capsule.
-  settings.mMaxSeparationDistance = radius+disc*0.02f;
+  settings.mMaxSeparationDistance = npcContactDistance(radius,disc);
   JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
-  constexpr uint32_t mask = (1u<<DynamicWorld::C_Landscape)|(1u<<DynamicWorld::C_Object)|(1u<<DynamicWorld::C_Ragdoll)|
-                            (1u<<DynamicWorld::C_MovableQuery);
-  QueryLayerFilter filter(mask);
-  QueryBroadPhaseFilter broadFilter(mask);
+  QueryLayerFilter filter(npcContactLayers);
+  QueryBroadPhaseFilter broadFilter(npcContactLayers);
   const auto position = toMeters(center);
   impl->system.GetNarrowPhaseQuery().CollideShape(shape,JPH::Vec3::sOne(),JPH::RMat44::sTranslation(position),
                                                settings,position,collector,broadFilter,filter);
@@ -1163,7 +1154,7 @@ bool CollisionWorld::hasCollision(const JPH::Shape* shape, const Tempest::Vec3& 
       continue;
     auto* body = reinterpret_cast<CollisionBody*>(native.GetUserData());
     const auto* baseShape = body==nullptr ? native.GetShape() : body->baseShape.GetPtr();
-    const float contactDistance = radius+std::min(disc,angularMotionDisc(*baseShape))*0.02f;
+    const float contactDistance = npcContactDistance(radius,std::min(disc,angularMotionDisc(*baseShape)));
     if(-hit.mPenetrationDepth>=contactDistance)
       continue;
     auto contactNormal = -hit.mPenetrationAxis.NormalizedOr(JPH::Vec3::sAxisY());

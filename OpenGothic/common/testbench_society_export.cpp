@@ -1,14 +1,23 @@
 #include "testbench_internal.h"
 
 #include <cctype>
+#include <charconv>
 #include <cstdlib>
 #include <fstream>
 #include <string>
 #include <vector>
+#if defined(__APPLE__)
+#include <mach/mach.h>
+#include <sys/resource.h>
+#elif defined(__linux__)
+#include <sys/resource.h>
+#endif
 
 #include "../game/societyexport.h"
 #include "game/gamesession.h"
 #include "world/world.h"
+#include "world/residentdistrict.h"
+#include "world/objects/npc.h"
 
 using namespace testbench_detail;
 
@@ -21,6 +30,39 @@ using namespace testbench_detail;
 // path; without this command the game is unchanged.
 
 namespace {
+
+std::pair<uint64_t,uint64_t> processMemoryBytes() {
+  uint64_t rss = 0, peak = 0;
+#if defined(__APPLE__)
+  mach_task_basic_info info{};
+  mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+  if(task_info(mach_task_self(),MACH_TASK_BASIC_INFO,reinterpret_cast<task_info_t>(&info),&count)==KERN_SUCCESS)
+    rss = info.resident_size;
+  rusage usage{};
+  if(getrusage(RUSAGE_SELF,&usage)==0 && usage.ru_maxrss>0)
+    peak = uint64_t(usage.ru_maxrss);
+#elif defined(__linux__)
+  std::ifstream st("/proc/self/status");
+  std::string line;
+  while(std::getline(st,line)) {
+    if(line.starts_with("VmRSS:")) {
+      const auto* p = line.c_str()+6;
+      while(*p==' ' || *p=='\t') ++p;
+      rss = std::strtoull(p,nullptr,10)*1024ull;
+      } else if(line.starts_with("VmHWM:")) {
+      const auto* p = line.c_str()+6;
+      while(*p==' ' || *p=='\t') ++p;
+      peak = std::strtoull(p,nullptr,10)*1024ull;
+      }
+    }
+  if(peak==0) {
+    rusage usage{};
+    if(getrusage(RUSAGE_SELF,&usage)==0 && usage.ru_maxrss>0)
+      peak = uint64_t(usage.ru_maxrss)*1024ull;
+    }
+#endif
+  return {rss,peak};
+  }
 
 std::string sanitizeName(std::string name) {
   for(char& c:name)
@@ -52,6 +94,114 @@ std::string writeExport(World& w, const std::string& name) {
 namespace testbench_detail {
 
 bool societyExportCommand(const std::vector<std::string>& a, World& w) {
+  if(a.size()==4 && a[1]=="witness") {
+    const auto key=a[2]+"#"+a[3];
+    auto* npc=SocietyExport::atKey(w,key);
+    if(npc==nullptr)
+      throw std::runtime_error("missing native society witness: "+key);
+    bench.subject=npc;
+    const auto* point=npc->currentWayPoint();
+    if(!point)
+      point=w.findWayPoint(npc->position());
+    event("resident_witness","\"key\":"+jsonStr(key)+",\"slot\":"+std::to_string(w.npcId(npc))+
+          ",\"start\":"+jsonStr(point ? std::string_view(point->name) : std::string_view{}));
+    return true;
+    }
+  if(a.size()==2 && a[1]=="nearby") {
+    if(!w.residentDistrict() || !w.player())
+      throw std::runtime_error("society nearby needs a district and the player");
+    auto& district=*w.residentDistrict();
+    const auto p=w.player()->position();
+    const auto result=district.nearby(w,{p.x,p.y,p.z},6000.f);
+    event("resident_interest","\"residents\":"+std::to_string(result.residents)+",\"tested_groups\":"+std::to_string(result.testedGroups)+
+          ",\"nearest\":"+(result.nearest==Society::NoNpc ? "null" : std::to_string(result.nearest)));
+    return true;
+    }
+  if(a.size()==2 && (a[1]=="district" || a[1]=="status")) {
+    const auto [rssBytes,peakRssBytes]=processMemoryBytes();
+    if(!w.residentDistrict()) {
+      if(a[1]=="district")
+        throw std::runtime_error("no resident district installed");
+      event("resident_district","\"installed\":false,\"residents\":0,\"native_npcs\":"+std::to_string(w.npcCount())+
+            ",\"rss_bytes\":"+std::to_string(rssBytes)+",\"peak_rss_bytes\":"+std::to_string(peakRssBytes));
+      return true;
+      }
+    const auto& d = *w.residentDistrict();
+    const auto& publication=d.lastPublication();
+    const auto mem=d.memoryStats();
+    event("resident_district","\"installed\":true,\"residents\":"+std::to_string(d.size())+
+          ",\"routine_clocks\":"+std::to_string(d.clocks())+
+          ",\"regions\":"+std::to_string(mem.regions)+",\"templates\":"+std::to_string(mem.templates)+
+          ",\"active_bodies\":"+std::to_string(d.activeBodies())+
+          ",\"materialized\":"+std::to_string(d.materializedCount())+
+          ",\"dematerialized\":"+std::to_string(d.dematerializedCount())+
+          ",\"state_bytes\":"+std::to_string(mem.stateBytes)+",\"queue_bytes\":"+std::to_string(mem.queueBytes)+
+          ",\"index_bytes\":"+std::to_string(mem.indexBytes)+",\"batch_bytes\":"+std::to_string(mem.batchBytes)+
+          ",\"source_bytes\":"+std::to_string(mem.compressedSourceBytes)+
+          ",\"rss_bytes\":"+std::to_string(rssBytes)+",\"peak_rss_bytes\":"+std::to_string(peakRssBytes)+
+          ",\"last_due\":"+std::to_string(publication.at)+",\"queue_pops\":"+std::to_string(publication.events)+
+          ",\"publish_ns\":"+std::to_string(publication.elapsedNs)+
+          ",\"prepared\":"+(publication.prepared ? "true" : "false")+
+          ",\"ready_at_due\":"+(publication.ready ? "true" : "false")+
+          ",\"worker_ns\":"+std::to_string(publication.prepareNs)+",\"worker_batch_ns\":"+std::to_string(publication.batchNs)+
+          ",\"wait_ns\":"+std::to_string(publication.waitNs)+
+          ",\"max_advance_ns\":"+std::to_string(publication.maxAdvanceNs)+
+          ",\"total_wait_ns\":"+std::to_string(publication.totalWaitNs)+
+          ",\"missed_deadlines\":"+std::to_string(publication.missedDeadlines)+
+          ",\"native_npcs\":"+std::to_string(w.npcCount()));
+    return true;
+    }
+  if(a.size()==3 && a[1]=="bodies") {
+    size_t maxBodies = 0;
+    const auto end = a[2].data()+a[2].size();
+    const auto [last,error] = std::from_chars(a[2].data(),end,maxBodies);
+    if(error!=std::errc{} || last!=end || !w.residentDistrict())
+      throw std::runtime_error("society bodies needs an installed district and a numeric limit");
+    w.residentDistrict()->setAutoBodyLimit(maxBodies);
+    return true;
+    }
+  if(a.size()==3 && (a[1]=="resident" || a[1]=="meet" || a[1]=="body")) {
+    uint32_t id=0;
+    const auto end=a[2].data()+a[2].size();
+    const auto [last,error]=std::from_chars(a[2].data(),end,id);
+    if(error!=std::errc{} || last!=end || !w.residentDistrict())
+      throw std::runtime_error("society resident needs an installed district and a numeric id");
+    auto& district=*w.residentDistrict();
+    if(a[1]=="meet") {
+      district.selectWalker(id);
+      return true;
+      }
+    if(a[1]=="body") {
+      auto* npc=district.body(id);
+      if(!npc)
+        throw std::runtime_error("selected district resident has no native body");
+      bench.subject=npc;
+      const auto p=npc->position();
+      const auto floor=w.physic()->landRay(p+Tempest::Vec3(0,30,0),60.f);
+      const auto goal=npc->navigationGoal();
+      event("resident_body","\"key\":"+jsonStr(district.resident(w,id).key)+",\"slot\":"+std::to_string(w.npcId(npc))+
+            ",\"world_ms\":"+std::to_string(w.time().toInt())+",\"native_npcs\":"+std::to_string(w.npcCount())+
+            ",\"cm\":["+std::to_string(p.x)+","+std::to_string(p.y)+","+std::to_string(p.z)+"]"+
+            ",\"floor_cm\":"+(floor.hasCol ? std::to_string(floor.v.y) : "null")+
+            ",\"collision\":"+(npc->hasCollision() ? "true" : "false")+
+            ",\"state\":"+jsonStr(w.rules().symbolName(npc->currentState().ptr))+",\"goal\":"+jsonStr(goal.name));
+      return true;
+      }
+    const auto now=w.time().toInt()/1000;
+    const auto resident=district.resident(w,id);
+    event("resident","\"id\":"+std::to_string(id)+",\"key\":"+jsonStr(resident.key)+",\"state\":"+jsonStr(resident.state)+
+          ",\"from\":"+jsonStr(resident.from)+",\"to\":"+jsonStr(resident.to)+",\"now\":"+std::to_string(now)+
+          ",\"world_ms\":"+std::to_string(w.time().toInt())+
+          ",\"depart\":"+std::to_string(resident.depart)+",\"arrive\":"+std::to_string(resident.arrive)+
+          ",\"began\":"+std::to_string(resident.began)+",\"ends\":"+std::to_string(resident.ends)+
+          ",\"edge_from\":"+jsonStr(resident.edgeFrom)+",\"edge_to\":"+jsonStr(resident.edgeTo)+
+          ",\"routine_place\":"+(resident.routinePlace==Society::NoObject ? "null" : std::to_string(resident.routinePlace))+
+          ",\"waiting\":"+(resident.waiting ? "true" : "false")+
+          ",\"feet\":["+std::to_string(resident.feet[0])+","+std::to_string(resident.feet[1])+","+std::to_string(resident.feet[2])+"]"+
+          ",\"position\":["+std::to_string(resident.position[0])+","+std::to_string(resident.position[1])+","+
+          std::to_string(resident.position[2])+"],\"native_npcs\":"+std::to_string(w.npcCount()));
+    return true;
+    }
   if(a.size()<2) {
     say("society: usage: society export <name> | society start <name>");
     return true;

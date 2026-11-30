@@ -856,12 +856,7 @@ void SocietyProjection::sampleShadow(World& world) {
     const auto place = sim.s.place[actor];
     if(place==Society::NoPoint)
       continue;
-    auto at = data.points.pos[place];
-    if(sim.s.flags[actor] & Society::Moving) {
-      const auto span = sim.s.arrive[actor]-sim.s.depart[actor];
-      const auto fraction = span>0 ? double(sim.s.now-sim.s.depart[actor])/double(span) : 1.0;
-      at = sim.paths.along(place,sim.s.dest[actor],fraction);
-      }
+    const auto at = Society::position(sim,actor);
     if((npc->position()-Tempest::Vec3(at[0],at[1],at[2])).quadLength()<=1000.f*1000.f)
       ++withinTenMeters;
     }

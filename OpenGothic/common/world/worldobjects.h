@@ -7,6 +7,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -15,6 +16,7 @@
 #include "bullet.h"
 #include "spaceindex.h"
 #include "physics/dynamicworld.h"
+#include "physics/npcwalkcursor.h"
 #include "game/gametime.h"
 #include "game/perceptionmsg.h"
 #include "game/rpgvocabulary.h"
@@ -220,6 +222,19 @@ class WorldObjects final {
   private:
     friend class World;
     friend class SocietyProjection;
+    void tickFarFights(bool frozen);
+    void updateFarFightInterest();
+    void stopFarFight(Npc& npc);
+    void saveFarFights(Serialize& out);
+    void loadFarFights(Serialize& in);
+    bool farFightOutside(const Npc& npc) const;
+    bool canFightFar(Npc& npc, Npc& other) const;
+    bool tryFarFight(Npc& npc);
+    void holdFarFighter(Npc& npc, uint64_t due);
+    void strikeFar(Npc& npc, uint64_t due);
+    std::multimap<uint64_t,Npc*> farStrikes;
+    std::optional<AnimationLod::View> farFightView;
+    Tempest::Vec3 farFightHero;
     void invalidateNpcOrder();
     void refreshSocietyDispatch();
     void noteNpcCellChange(Npc& npc);
@@ -290,7 +305,7 @@ class WorldObjects final {
     static constexpr size_t IdleAgeSlots = 2*NpcSimTick::MaxPeriodMs+1;
     std::array<std::vector<uint64_t>, NpcSimTick::MaxPeriodMs> idlePhase;
     std::array<std::vector<uint64_t>, IdleAgeSlots> idleAge;
-    std::vector<uint64_t> idleParked, idleReady;
+    std::vector<uint64_t> idleParked, idleReady, societyWalkParked;
     std::unique_ptr<std::atomic<uint64_t>[]> idleUrgent;
     uint64_t idlePeriod = 0;
     bool idleCadenceInvalid = true;
@@ -299,6 +314,7 @@ class WorldObjects final {
     bool poseDispatchDirty = true;
     bool societyPoseWakePending = false;
     uint64_t npcAnimationClock = 0;
+    uint64_t societyWalkOwnedCount = 0;
     struct NpcCadenceStep {
       uint64_t clock = 0, dt = 0;
       };
@@ -376,6 +392,18 @@ class WorldObjects final {
     void                              updateSimTiers(bool beforeTick);
     // worldobjects_npctick.cpp: the Npc::tick loop; far NPCs at the rate of world/npcsimtick.h
     void                              tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool freeCam, bool frozen);
+    void                              stepNpc(Npc& npc, uint64_t dt, bool simplified);
+    bool                              societyWalkOutsideInterest(const Npc& npc) const;
+    void                              prepareSocietyWalk(bool frozen, uint64_t dt);
+    void                              planWalkInterval(Npc& npc);
+    void                              finishWalkInterval(Npc& npc);
+    void                              clearWalkIntervals();
+    void                              releaseSocietyWalks();
+    NpcWalkCursor::Epoch              walkEpoch;
+    uint64_t                          walkTick = 0;
+    std::set<std::pair<uint64_t,Npc*>> walkEnds;
+    gtime                             walkWorldDeadline = gtime::endOfTime();
+    std::optional<AnimationLod::View>  societyWalkView;
     uint64_t                          simTickClock = 0; // the sum of the dt the loop handed out (not dtPlayer)
     void                              updateNpcPolicies(const Npc* player, const Tempest::Vec3& position);
 

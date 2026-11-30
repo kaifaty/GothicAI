@@ -21,7 +21,8 @@ inline bool later(const Pending& x, const Pending& y) {
   }
 
 // sim.cpp
-uint64_t push(State& s, Time t, uint32_t npc, Pending::Kind kind);
+SimTime  toSimTime(Time t);
+Seq      push(State& s, Time t, uint32_t npc, Pending::Kind kind);
 void     pushBody(State& s, Time t, uint32_t npc, Pending::Kind kind);
 // An event of the journal; one that can change what a person does ends its needs' segment (thresholds first).
 void     emit(Sim& sim, EventKind kind, uint32_t npc, uint8_t reason, uint32_t a, uint32_t b, Time c = 0);
@@ -33,6 +34,9 @@ uint32_t entryPoint(const Sim& sim, uint32_t npc, uint16_t e);
 uint16_t entryState(const Sim& sim, uint32_t npc, uint16_t e);
 inline bool deciding(const Sim& sim) { return !sim.s.mode.empty(); }
 inline bool moving(const State& s, uint32_t npc) { return (s.flags[npc] & Moving)!=0; }
+inline uint32_t targetOf(OptionType type, uint32_t object, uint32_t point) {
+  return type==OptionType::Object ? object : point|TargetPoint;
+  }
 
 // reach.cpp: what the decisions section gives a world at load.
 void   applyReach(World& w, const std::unordered_map<std::string,std::string>& placeOf);
@@ -46,6 +50,11 @@ Access targetAccess(const World& w, uint32_t npc, uint32_t target, uint16_t kind
 // decide.cpp
 void   sizeDecisions(Sim& sim);
 void   resetDecisions(Sim& sim);
+void   clearDecisionsForSync(Sim& sim, uint32_t npc);
+void   rebuildPlaces(Sim& sim);
+void   changedPlace(Sim& sim, uint32_t target);
+void   waitAt(Sim& sim, uint32_t npc, uint32_t target, uint16_t kind);
+void   stopWaiting(Sim& sim, uint32_t npc);
 // At the start: a decider in a free entry (or with a critical need in an anchor one) is asked.
 void   startDecisions(Sim& sim, uint32_t npc);
 // The state's end of a decider has passed: the routine's next entry begins under the rules of decisions.

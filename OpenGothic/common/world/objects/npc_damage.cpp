@@ -396,6 +396,8 @@ bool Npc::tickMeleePosture(uint64_t dt) {
   }
 
 void Npc::takeDamage(Npc &other, const Bullet* b, bool ignoreDefence, float meleeScale, const MeleeBladeContact* contact) {
+  if(walkInterval)
+    wakeSociety();
   if(isDown())
     return;
   // Inside a dodge's window nothing passes: no damage, balance, reaction or perception
@@ -444,6 +446,8 @@ void Npc::takeDamage(Npc &other, const Bullet* b, bool ignoreDefence, float mele
   }
 
 void Npc::takeDamage(Npc& other, const Bullet* b, const VisualFx* vfx, int32_t splId) {
+  if(walkInterval)
+    wakeSociety();
   if(isDown())
     return;
   if(meleeDodgeEvades(other,"spell"))
@@ -461,6 +465,10 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const VisualFx* vfx, int32_t s
   }
 
 void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32_t splId, bool isSpell, float meleeScale, const MeleeBladeContact* contact) {
+  if(walkInterval)
+    wakeSociety();
+  if(other.walkInterval)
+    other.wakeSociety();
   if(simTickState.idleParked)
     owner.noteIdleNpcChange(*this);
   const int32_t traceHpBefore = attribute(ATR_HITPOINTS);

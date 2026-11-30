@@ -276,8 +276,8 @@ void TestBench::sampleSocietyPose(World& world) {
   for(uint32_t i=0;i<world.npcCount();++i) {
     auto* npc = world.npcById(i);
     const auto id = npc->creationSeq();
-    const bool held = world.societyHoldsRoutineAfterTick(*npc);
-    const bool debt = npc->hasSocietyAnimationDebt();
+    const bool held = world.societyHoldsRoutineAfterTick(*npc) || npc->societyWalkOwned();
+    const bool debt = npc->hasSocietyAnimationDebt() || npc->hasDeferredAnimation();
     if(!held && !debt && !tracks.contains(id))
       continue;
     auto& track = tracks[id];

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include "animationsound.h"
 #include "particletarget.h"
 #include "cameratarget.h"
@@ -31,6 +32,7 @@
 #include "world/aiqueue.h"
 #include "world/npclogicalstate.h"
 #include "world/npcsimtick.h"
+#include "physics/npcwalkcursor.h"
 #include "world/objects/attention.h"
 #include "world/objects/archer.h"
 #include "world/objects/npcroutinetable.h"
@@ -526,7 +528,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      setAimLook(const Tempest::Vec3& dir) { stanceLook = dir; }
     auto      aimLook()   const -> Tempest::Vec3 { return stanceLook; }
     // the animation of that name plays k times as fast from its next start (the reload by dexterity)
-    void      setAnimSpeed(std::string_view name, float k) { visual.setAnimSpeed(name,k); }
+    void      setAnimSpeed(std::string_view name, float k) { if(walkInterval) wakeSociety(); visual.setAnimSpeed(name,k); }
     // how far the animation of that name has played, 0..1; -1: it does not play
     float     animProgress(std::string_view name) const;
     auto      manualAimPoint() const -> Tempest::Vec3 { return manualPoint; }
@@ -720,6 +722,11 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool      societyGestureNeedsPose(uint64_t leadMs) const;
     std::string_view societyRoutineBlocker(std::string_view state, bool groupPilot, bool wide) const;
     bool      trySocietyEarlyTick();
+    bool      societyWalkReady() const;
+    void      stepSocietyWalk(uint64_t dt);
+    bool      societyWalkOwned() const { return societyWalkOwnedValue; }
+    void      holdSocietyWalk();
+    void      releaseSocietyWalk();
     void      applySimTier(NpcSimTier t);
     bool      canDeferIdleMonsterBody() const;
     bool      canSleepMonsterRest() const;
@@ -1047,6 +1054,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool      implGoTo   (uint64_t dt);
     bool      implGoTo   (uint64_t dt, float destDist);
     bool      implSimpleGoTo(uint64_t dt, float destDist);
+    bool      advanceSimpleEdge(uint64_t dt, const Tempest::Vec3& target);
     auto      societyRouteDestination() const -> const WayPoint*;
     bool      nativeBodyAction() const;
     bool      hasNativeCombatActivity() const;
@@ -1086,6 +1094,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      restoreActivityEvents(const ActivityEvents::Record* activity);
     void      tickActivityEvents(bool runLoop);
     void      tickActivityDeadline();
+    bool      tickBenchOverride(uint64_t dt);
     void      fireActivityWatchdog();
     void      dropActivityCommand();
     void      stepActivityEvents(uint16_t wakes);
@@ -1103,6 +1112,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      nextAiAction(AiQueue& queue, uint64_t dt);
     bool      startQueuedState(const AiQueue::AiAction& act);
     void      commitDamage();
+    void      changeAttribute(Attribute a, int32_t val, bool allowUnconscious, bool fromFarFight);
     // The blow a destructible movable vob takes from this NPC's current melee weapon.
     struct MeleeDestructionBlow final {
       FractureRule::Melee kind = FractureRule::Melee::Fist;
@@ -1192,6 +1202,13 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                           societyAnimationDebt = false;
     bool                           societySleeping = false;
     bool                           societyPoseSuspended = false;
+    Npc*                           farOpponent = nullptr; // Held pair, independent of script target changes.
+    uint32_t                       farFightRandom = 0;
+    std::multimap<uint64_t,Npc*>::iterator farStrikeSlot;
+    bool                           societyWalkOwnedValue = false;
+    bool                           societyWalkApplying = false;
+    std::unique_ptr<NpcWalkCursor> walkInterval;
+    uint64_t                       societyWalkPoseClock = 0;
     uint32_t                       societyDispatchIndex = uint32_t(-1);
     bool                           npcCellChangePending = false;
     bool                           animLodTargeted = false;

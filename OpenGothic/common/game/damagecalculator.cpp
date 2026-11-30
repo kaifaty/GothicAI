@@ -13,7 +13,7 @@
 // https://forum.worldofplayers.de/forum/threads/127320-Damage-System?p=2198181#post2198181
 // https://strafkolonie-online.net/forum/board/thread/1895-info-erkl%C3%A4rung-der-berechnung-der-trefferchance-im-fernkampf/
 
-DamageCalculator::Val DamageCalculator::damageValue(Npc& src, Npc& other, const Bullet* b, bool isSpell, const DamageCalculator::Damage& splDmg, const CollideMask bMsk) {
+DamageCalculator::Val DamageCalculator::damageValue(Npc& src, Npc& other, const Bullet* b, bool isSpell, const DamageCalculator::Damage& splDmg, const CollideMask bMsk, int critRoll) {
   DamageCalculator::Val ret;
   if(b!=nullptr) {
     ret = rangeDamage(src,other,*b,bMsk);
@@ -22,7 +22,7 @@ DamageCalculator::Val DamageCalculator::damageValue(Npc& src, Npc& other, const 
     ret = rangeDamage(src,other,splDmg,bMsk);
     }
   else {
-    ret = swordDamage(src,other);
+    ret = swordDamage(src,other,critRoll);
     }
 
 #if 0
@@ -148,7 +148,7 @@ DamageCalculator::Val DamageCalculator::rangeDamage(Npc&, Npc& nother, Damage dm
   return Val(value,true,invincible);
   }
 
-DamageCalculator::Val DamageCalculator::swordDamage(Npc& nsrc, Npc& nother) {
+DamageCalculator::Val DamageCalculator::swordDamage(Npc& nsrc, Npc& nother, int critRoll) {
   if(!checkDamageMask(nsrc,nother,nullptr))
     return Val(0,true,true);
 
@@ -160,7 +160,7 @@ DamageCalculator::Val DamageCalculator::swordDamage(Npc& nsrc, Npc& nother) {
   const int dtype      = damageTypeMask(nsrc);
   Talent    tal        = TALENT_UNKNOWN;
   int       str        = nsrc.attribute(Attribute::ATR_STRENGTH);
-  int       critChance = int(script.rand(100,&nsrc));
+  int       critChance = critRoll<0 ? int(script.rand(100,&nsrc)) : critRoll;
 
   int value = 0;
 

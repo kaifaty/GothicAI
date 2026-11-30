@@ -9,6 +9,7 @@
 #include <cassert>
 
 void WorldObjects::invalidateNpcOrder() {
+  clearWalkIntervals();
   npcDispatchDirty = true;
   npcCellsDirty = true;
   npcSortDirty = true;
@@ -34,13 +35,20 @@ void WorldObjects::updateNpcCell(Npc& npc) {
   const auto* previous = existing!=npcCellMembers.end() ? &existing->second : nullptr;
   const auto override = npc.simTierOverride();
   const auto policy = npc.processPolicy();
-  const bool combat = npc.target()!=nullptr;
-  const bool bodyCandidate = npc.hasCampfireActivity() || npc.bodySuspended() ||
-      (AnimationLod::config().enabled && NpcSimTiers::mode()==NpcSimTiers::Mode::Auto && npc.hasRestingBodyActivity());
+  const bool combat = !npc.farOpponent && npc.target()!=nullptr;
+  const bool bodyCandidate = !npc.farOpponent && (npc.hasCampfireActivity() || npc.bodySuspended() ||
+      (AnimationLod::config().enabled && NpcSimTiers::mode()==NpcSimTiers::Mode::Auto && npc.hasRestingBodyActivity()));
   if(!previous || previous->key!=key || previous->tierOverride!=override)
     npcTierChanges.insert(&npc);
-  if(!previous || previous->position!=position || previous->policy!=policy)
-    npcPolicyChanges.insert(&npc);
+  if(previous && (previous->position!=position || previous->policy!=policy)) {
+    const auto step=position-previous->position;
+    // Ordinary movement cannot make an already far NPC near. Explicit policy
+    // changes and any jump still request the exact distance re-evaluation.
+    const bool farMove = previous->policy==NpcProcessPolicy::AiFar2 && policy==previous->policy &&
+                         step.length()<300.f && !npc.isPlayer();
+    if(!farMove)
+      npcPolicyChanges.insert(&npc);
+    }
   if(!previous || previous->combat!=combat) {
     if(combat)
       npcCombat.insert(&npc);
@@ -53,10 +61,14 @@ void WorldObjects::updateNpcCell(Npc& npc) {
     else
       npcBodyCandidates.erase(&npc);
     }
-  const bool deferred = npc.hasDeferredAnimation();
+  const bool deferred = npc.hasDeferredAnimation() || npc.societyWalkOwned();
   Tempest::Vec3 lo = position, hi = position;
   if(deferred) {
     AnimationLod::View::bodyBounds(npc,lo,hi);
+    if(npc.walkInterval) {
+      lo += npc.walkInterval->lo-position;
+      hi += npc.walkInterval->hi-position;
+      }
     lo = {std::min(lo.x,position.x),std::min(lo.y,position.y),std::min(lo.z,position.z)};
     hi = {std::max(hi.x,position.x),std::max(hi.y,position.y),std::max(hi.z,position.z)};
     }
@@ -150,12 +162,12 @@ void WorldObjects::collectLatePoses(const AnimationLod::View& view, bool persist
     if(!cell.couldSee)
       continue;
     for(auto* npc:cell.actors)
-      if(npc->hasDeferredAnimation() && !npc->hasSocietyAnimationDebt())
+      if(npc->societyWalkOwned() || (npc->hasDeferredAnimation() && !npc->hasSocietyAnimationDebt()))
         latePoses.push_back(npc);
     }
   // Society can resume a pose for an interaction outside the view.
   for(auto* npc:societyPoseDebts)
-    if(!persistent || !npc->societyPoseSuspended)
+    if(!npc->societyWalkOwned() && (!persistent || !npc->societyPoseSuspended))
       latePoses.push_back(npc);
   std::sort(latePoses.begin(),latePoses.end(),[](const Npc* a,const Npc* b) {
     return a->societyDispatchIndex<b->societyDispatchIndex;
@@ -257,6 +269,8 @@ void WorldObjects::updateSimTiers(bool beforeTick) {
       full -= size_t(prev==NpcSimTier::Full);
     npc.applySimTier(next);
     full += size_t(next==NpcSimTier::Full);
+    if(npc.farOpponent)
+      continue;
     if(beforeTick && npc.target()!=nullptr)
       npc.refreshMeleeFighter();
     if(!npcBodyCandidates.contains(&npc))

@@ -35,6 +35,9 @@ NpcSimTier  desired(Mode mode, bool hero, bool alwaysFull, const ChunkResidency*
                     ChunkId cell, NpcSimTier previous);
 
 struct Stats {
+  size_t farFighters = 0;
+  uint64_t farStrikes = 0;
+  double farFightMs = 0; // Queue and pre-tick interest check; OPENGOTHIC_FAR_CLASS_PROFILE only.
   size_t   full = 0, simplified = 0;
   // Cumulative changes of an already assigned NPC; the first assignment after
   // insertion or a load is not a transition.
@@ -50,6 +53,11 @@ struct Stats {
   uint64_t nativeMobsiApproachNpcTicks = 0;
   uint64_t fpLoadResolutions = 0;
   uint64_t graphFallbackGround = 0, graphFallbackSegment = 0, graphFallbackNpcTicks = 0;
+  uint64_t societyWalkDue = 0, societyWalkSteps = 0, societyWalkActors = 0, societyWalkReturns = 0;
+  uint64_t societyWalkIntervalActors = 0, societyWalkSlotsSkipped = 0;
+  uint64_t societyWalkIndexSteps = 0;
+  uint64_t societyWalkDeferred = 0;
+  uint64_t societyWalkHolds = 0, societyWalkMaterializations = 0, societyWalkOwned = 0;
   Mode     mode = Mode::Auto;
 
   // Diagnostic only (OPENGOTHIC_FAR_CLASS_PROFILE): Simplified Npc::tick wall time and count,

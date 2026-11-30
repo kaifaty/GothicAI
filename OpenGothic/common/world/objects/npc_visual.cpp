@@ -400,6 +400,8 @@ const Animation::Sequence* Npc::setAnimAngGet(Anim a) {
   }
 
 const Animation::Sequence* Npc::setAnimAngGet(Anim a, uint8_t comb) {
+  if(walkInterval)
+    wakeSociety();
   if(a==Anim::AttackBlock && (!allowMeleeStunAction("parade") ||
      (Settings::physicsFlags().meleeParry && !allowStaminaAction("parade",0.f))))
     return nullptr;
@@ -505,10 +507,12 @@ float Npc::leakWeight() {
   }
 
 void Npc::startSpeech(const Tempest::Sound& voice, std::string_view name) {
-  visual.startSpeech(*this,LipSync::Track::fromSound(voice,name));
+  startSpeech(LipSync::Track::fromSound(voice,name));
   }
 
 void Npc::startSpeech(std::shared_ptr<LipSync::Track> voice) {
+  if(walkInterval)
+    wakeSociety();
   visual.startSpeech(*this,std::move(voice));
   }
 
@@ -525,6 +529,8 @@ void Npc::setTalkMood(std::string_view mood, std::string_view line, uint64_t hol
   }
 
 void Npc::listenTo(uint64_t ms, const Npc* speaker) {
+  if(walkInterval)
+    wakeSociety();
   auto toward = TalkGestures::Mood::Neutral;
   if(speaker!=nullptr)
     switch(owner.rules().personAttitude(*this,*speaker)) {  // as Npc_GetAttitude
@@ -545,10 +551,14 @@ void Npc::stopListening() {
   }
 
 void Npc::heardWords() {
+  if(walkInterval)
+    wakeSociety();
   visual.heard(owner.tickCount());
   }
 
 void Npc::thinkOfAnswer(uint64_t ms) {
+  if(walkInterval)
+    wakeSociety();
   const uint64_t now = owner.tickCount();
   visual.think(now,ms==0 ? 0 : now+ms);
   }
@@ -735,9 +745,11 @@ Matrix4x4 Npc::mkPositionMatrix() const {
   const auto ground = groundNormal();
   const bool align  = isAlignedToGround();
 
+  // Pose workers and on-demand bone reads share the same slot frontier as physics.
+  const auto feet = walkInterval ? walkInterval->read() : NpcWalkCursor::Pose{{x,y,z},angle};
   float angY = mvAlgo.isDive() ? angleY : 0;
   if(align) {
-    float rot  = rotationRad();
+    float rot  = feet.degrees*float(M_PI)/180.f;
     float s    = std::sin(rot), c = std::cos(rot);
     auto  dir  = Vec3(c,0,s);
     auto  norm = Vec3::normalize(ground);
@@ -748,8 +760,8 @@ Matrix4x4 Npc::mkPositionMatrix() const {
 
   Matrix4x4 mt = Matrix4x4();
   mt.identity();
-  mt.translate(x,y,z);
-  mt.rotateOY(90-angle);
+  mt.translate(feet.position.x,feet.position.y,feet.position.z);
+  mt.rotateOY(90-feet.degrees);
   if(angY!=0)
     mt.rotateOX(-angY);
   if(isPlayer() && !align) {
@@ -962,16 +974,15 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
 
   updateCharacterVisualHeight();
 
-  if(durtyTranform) {
+  if(durtyTranform || walkInterval) {
     const auto ground = groundNormal();
     if(lastGroundNormal!=ground) {
       durtyTranform |= TR_Rot;
       lastGroundNormal = ground;
       }
 
-    sfxWeapon.setPosition(x,y,z);
     Matrix4x4 pos;
-    if(durtyTranform==TR_Pos) {
+    if(durtyTranform==TR_Pos && !walkInterval) {
       pos = visual.transform();
       pos.set(3,0,x);
       pos.set(3,1,y+characterVisualYOffset);
@@ -980,7 +991,7 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
       pos = mkPositionMatrix();
       pos.set(3,1,pos.at(3,1)+characterVisualYOffset);
       }
-
+    sfxWeapon.setPosition(position());
     visual.setObjMatrix(pos,false);
     durtyTranform = 0;
     }

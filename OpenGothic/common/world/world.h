@@ -44,6 +44,7 @@ class GlobalFx;
 class ClothVisual;
 class MdlVisual;
 class SocietyProjection;
+class ResidentDistrict;
 struct PhysicsNoise;
 struct HeroDeed;
 struct ItemRecord;
@@ -92,6 +93,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 insertPlayer(std::unique_ptr<Npc>&& npc, std::string_view waypoint);
     void                 setPlayer(Npc* npc);
     void                 postInit();
+    void                 addResidentDistrict(const std::filesystem::path& path, double clockRate);
+    ResidentDistrict*    residentDistrict() { return residents.get(); }
     void                 startSocietyProjection(double clockRate);
     void                 restoreSocietyProjection(double clockRate, Serialize& archive);
     void                 saveSocietyProjection(Serialize& archive);
@@ -109,9 +112,25 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 wakeSocietyNpc(Npc& npc);
     void                 noteIdleNpcChange(Npc& npc) { wobj.noteIdleNpcChange(npc); }
     uint64_t             npcCadenceClock() const { return wobj.simTickClock; }
+    uint64_t             npcAnimationClock() const { return wobj.npcAnimationClock; }
+    void                 finishWalkInterval(Npc& npc) { wobj.finishWalkInterval(npc); }
+    void                 clearWalkIntervals() { wobj.clearWalkIntervals(); }
+    void                 noteSocietyWalkDispatch(Npc& npc, bool held) {
+      if(held) {
+        ++wobj.societyWalkOwnedCount;
+        ++wobj.simTiers.societyWalkHolds;
+        }
+      else if(wobj.societyWalkOwnedCount>0) {
+        --wobj.societyWalkOwnedCount;
+        ++wobj.simTiers.societyWalkMaterializations;
+        }
+      wobj.simTiers.societyWalkOwned = wobj.societyWalkOwnedCount;
+      wobj.updateSocietyDispatch(npc);
+      }
     bool                 persistentSocietyEnabled() const;
     void                 prepareSocietyTick(uint64_t dt);
     void                 noteNpcCellChange(Npc& npc) { wobj.noteNpcCellChange(npc); }
+    void                 stopFarFight(Npc& npc) { wobj.stopFarFight(npc); }
     void                 invalidateNpcTiers() { wobj.npcTiersRebuild = true; }
     void                 updateSocietyInterest();
     std::optional<bool>  stepSocietyRoute(Npc& npc, const WayPoint* destination, uint64_t dt, float destDist);
@@ -228,7 +247,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     WayPath              wayTo(const Npc& pos,const WayPoint& end) const;
     WayPath              wayTo(const WayPoint& begin, const WayPoint& end) const;
     const WayHeights::Profile& groundProfile(const Tempest::Vec3& from,const Tempest::Vec3& to,
-                                             float stepHeight,float slopeCos) const;
+                                             uint32_t guild) const;
 
     WorldView*           view()     const { return wview.get();    }
     WorldSound*          sound()          { return &wsound;        }
@@ -346,7 +365,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 sendImmediatePerc(Npc& self, Npc& other, Npc& victim, int32_t perc);
     void                 sendImmediatePerc(Npc& self, Npc& other, Npc& victim, Item& item, int32_t perc);
 
-    bool                 isInSfxRange(const Tempest::Vec3& pos) const;
+    bool                 isInSfxRange(const Tempest::Vec3& pos,float margin=0.f) const;
     bool                 isInPfxRange(const Tempest::Vec3& pos) const;
     // A headless run that stands in for the rendered game: the camera origin the renderer would hand to
     // its particle range after this step. Without it a headless world treats every point as in range.
@@ -411,6 +430,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     WorldSound                            wsound;
     WorldObjects                          wobj;
     std::unique_ptr<SocietyProjection>    societyProjection;
+    std::unique_ptr<ResidentDistrict>     residents;
     struct StuckArrow {
       ItemView mesh; // with the arrow's effect while it fades (graphics/itemview)
       std::string visual;

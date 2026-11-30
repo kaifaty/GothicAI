@@ -3,6 +3,8 @@
 #include "dynamicworld.h"
 #include "collisionworld.h"
 #include "convexparts.h"
+#include "npccontactgrid.h"
+#include "npcwalkcursor.h"
 
 #include <Tempest/Log>
 
@@ -204,12 +206,36 @@ struct DynamicWorld::NpcBody {
   float         radius      = 0.f;
   float         cylinderHeight = 0.f;
   Tempest::Vec3 pos      = {};
+  const NpcWalkCursor* walk = nullptr;
+  uint64_t walkPhysicsFrame = 0; // Last placement already seen by the active/frozen pass.
+  Tempest::Vec3 queryPosition() const { return walk ? walk->read().position : pos; }
+  float queryAngle() const { return walk ? float(walk->read().degrees*M_PI)/180.f-float(M_PI_2) : angle; }
+  bool walkRayPose(const Tempest::Vec3& start,const Tempest::Vec3& end,float extR,Tempest::Vec3& at,float& yaw) const {
+    at=pos;
+    yaw=angle;
+    if(!walk)
+      return true;
+    // Includes the offset centre, the doubled hit ellipsoid, and the looser
+    // segment-to-bone candidate test. Reject the swept box before replay.
+    const float pad=4*maxR+2*extR+1.f;
+    const auto outside=[pad](float a,float b,float lo,float hi) {
+      return std::max(a,b)+pad<lo || std::min(a,b)-pad>hi;
+      };
+    if(outside(start.x,end.x,walk->lo.x,walk->hi.x) || outside(start.z,end.z,walk->lo.z,walk->hi.z) ||
+       outside(start.y,end.y,walk->lo.y,walk->hi.y))
+      return false;
+    const auto pose=walk->read();
+    at=pose.position;
+    yaw=float(pose.degrees*M_PI)/180.f-float(M_PI_2);
+    return true;
+    }
   float         h        = 0;
   float         gPadd    = 0.f;
   float         stepSz   = 0.f;
   bool          enable   = true;
   bool          suspended = false;
   size_t        frozen   = size_t(-1);
+  size_t        activeSlot = size_t(-1);
   uint64_t      lastMove = 0;
 
   // Relevant for npc-to-npc collision; Jolt does not move these ellipsoids.
@@ -249,7 +275,8 @@ struct DynamicWorld::NpcBody {
 
   auto centerPosition() const {
     float padd = groundOffset();
-    return Tempest::Vec3(pos.x, pos.y+padd, pos.z);
+    const auto& at = queryPosition();
+    return Tempest::Vec3(at.x, at.y+padd, at.z);
     }
 
   void setPosition(const Tempest::Vec3& p) {
@@ -263,7 +290,9 @@ struct DynamicWorld::NpcBodyList final {
     float    x    = 0.f;
     };
 
-  NpcBodyList(DynamicWorld& wrld):wrld(wrld){
+  NpcBodyList(DynamicWorld& wrld, bool indexActive):wrld(wrld){
+    if(indexActive)
+      cells=std::make_unique<NpcContactGrid>();
     body  .reserve(1024);
     frozen.reserve(1024);
     }
@@ -311,10 +340,24 @@ struct DynamicWorld::NpcBodyList final {
     }
 
   void add(NpcBody* b){
+    if(cells) {
+      b->activeSlot=body.size();
+      cells->add(b->pos.x,b->pos.z);
+      }
     Record r;
     r.body = b;
     r.x    = b->pos.x;
     body.push_back(r);
+    }
+
+  void removeActive(size_t i) {
+    if(cells) {
+      cells->eraseSwap(i);
+      body.back().body->activeSlot=i;
+      body[i].body->activeSlot=size_t(-1);
+      }
+    body[i]=body.back();
+    body.pop_back();
     }
 
   bool del(void* b) {
@@ -337,8 +380,7 @@ struct DynamicWorld::NpcBodyList final {
           if(arr[j].body!=nullptr)
             arr[j].body->frozen=j;
         } else {
-        arr[i]=arr.back();
-        arr.pop_back();
+        removeActive(i);
         }
       return true;
       }
@@ -362,9 +404,7 @@ struct DynamicWorld::NpcBodyList final {
 
     fr.body = nullptr;
 
-    Record r;
-    r.body = &n;
-    body.push_back(r);
+    add(&n);
 
     n.lastMove = tick;
     n.frozen   = size_t(-1);
@@ -417,11 +457,13 @@ struct DynamicWorld::NpcBodyList final {
     if(!npc.enable)
       return false;
 
-    if(raySphereTest(s, dir, npc.pos, npc.maxR+extR)<0.f)
+    Tempest::Vec3 at;
+    float yaw;
+    if(!npc.walkRayPose(s,s+dir*tMax,extR,at,yaw) || raySphereTest(s, dir, at, npc.maxR+extR)<0.f)
       return false;
 
-    const float acos = std::cos(npc.angle), asin = std::sin(npc.angle);
-    const auto  pos  = npc.pos + npc.offsetCenter(acos, asin);
+    const float acos = std::cos(yaw), asin = std::sin(yaw);
+    const auto  pos  = at + npc.offsetCenter(acos, asin);
 
     static float multiplyer = 2; // to address overly small bboxes
     const float t = rayEllipseTest(s, dir, pos, npc.bboxSize*multiplyer+extR);
@@ -465,8 +507,12 @@ struct DynamicWorld::NpcBodyList final {
   bool nearTest(NpcBody& npc, const Tempest::Vec3& s, const Tempest::Vec3& dir, float tMax, float extR, float& proj) {
     if(!npc.enable)
       return false;
-    const float acos = std::cos(npc.angle), asin = std::sin(npc.angle);
-    const auto  cen  = npc.pos + npc.offsetCenter(acos, asin);
+    Tempest::Vec3 at;
+    float yaw;
+    if(!npc.walkRayPose(s,s+dir*tMax,extR,at,yaw))
+      return false;
+    const float acos = std::cos(yaw), asin = std::sin(yaw);
+    const auto  cen  = at + npc.offsetCenter(acos, asin);
     const float r    = 2.f*npc.maxR + extR;
     const float t    = std::clamp(Tempest::Vec3::dotProduct(cen-s,dir), 0.f, tMax);
     if((s+dir*t-cen).quadLength()>r*r)
@@ -528,14 +574,22 @@ struct DynamicWorld::NpcBodyList final {
       return false;
 
     bool ret=false;
-    for(;l!=r;++l){
-      auto& v = (*l);
+    const auto test = [&](const Record& v) {
       if(replaySeq!=0 && v.body!=nullptr && hiddenByReplay(*v.body))
-        continue;
+        return;
       if(v.body!=nullptr && v.body->enable && hasCollision(n,*v.body,normal,colDepth)) {
         npc = v.body->toNpc();
         ret = true;
         }
+      };
+    if(!sorted && cells) {
+      std::vector<size_t> slots;
+      cells->candidates(n.pos.x,n.pos.z,maxRXZ+n.maxRXZ,slots);
+      for(auto i:slots)
+        test(arr[i]);
+      } else {
+      for(;l!=r;++l)
+        test(*l);
       }
     return ret;
     }
@@ -553,10 +607,14 @@ struct DynamicWorld::NpcBodyList final {
 
   void tickAabbs() {
     for(size_t i=0;i<body.size();) {
+      auto& npc=*body[i].body;
+      if(npc.walk && npc.walkPhysicsFrame!=npc.walk->visibleFrame()) {
+        npc.walkPhysicsFrame=npc.walk->visibleFrame();
+        npc.lastMove=tick;
+        }
       if(body[i].body->lastMove!=tick){
         auto b = body[i];
-        body[i]=body.back();
-        body.pop_back();
+        removeActive(i);
 
         b.x = b.body->pos.x;
         frozen.push_back(b);
@@ -572,7 +630,7 @@ struct DynamicWorld::NpcBodyList final {
         }
       else if(frozen[i].body->lastMove==tick){
         frozen[i].body->frozen=size_t(-1);
-        body.push_back(frozen[i]);
+        add(frozen[i].body);
         frozen[i]=frozen.back();
         frozen.pop_back();
         }
@@ -587,6 +645,7 @@ struct DynamicWorld::NpcBodyList final {
 
   DynamicWorld&         wrld;
   std::vector<Record>   body, frozen;
+  std::unique_ptr<NpcContactGrid> cells;
 
   uint64_t              tick   = 0;
   float                 maxRXZ = 0;

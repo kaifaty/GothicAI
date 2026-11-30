@@ -51,6 +51,7 @@
 #include "world/bullet.h"
 #include "world/animationlod.h"
 #include "world/societyprojection.h"
+#include "world/residentdistrict.h"
 
 namespace {
 
@@ -328,6 +329,7 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
   }
 
 World::~World() {
+  wobj.releaseSocietyWalks();
   if(societyProjection)
     societyProjection->wakeAll(*this);
   }
@@ -484,6 +486,11 @@ bool World::societyAnimationEnabled() const {
   }
 
 bool World::societyHoldsAnimation(const Npc& npc, uint64_t leadMs) const {
+  if(npc.societyWalkOwned()) {
+    const auto* hero = player();
+    return npc.societyPoseSuspended && npc.canPauseDistantPose(leadMs) && hero!=nullptr &&
+           (hero->position()-npc.position()).quadLength()>=SocietyProjection::FarDistance*SocietyProjection::FarDistance;
+    }
   if(npc.societySleeping || !societyAnimationEnabled() || !societyProjection->holdsRoutineAfterTick(npc))
     return false;
   if(societyProjection->wideGroupEnabled() && npc.societyGestureNeedsPose(leadMs))
@@ -541,6 +548,7 @@ void World::recordSocietyEarlyTick(const Npc& npc) {
   }
 
 void World::load(Serialize &fin) {
+  wobj.releaseSocietyWalks();
   if(societyProjection)
     societyProjection->wakeAll(*this);
   societyProjection.reset();
@@ -570,6 +578,7 @@ void World::load(Serialize &fin) {
   wdynamic->loadMovableVobs(fin);
   loadStuckArrows(fin);
   loadBloodStains(fin);
+  residents=ResidentDistrict::load(fin,*this);
   if(const char* env=std::getenv("OPENGOTHIC_PLACED_CENSUS_DIGEST"); env!=nullptr && std::string_view(env)=="1") {
     // Same moment for every run: the save is restored, no tick has run.
     // Two lines: Tempest truncates a log line at 255 bytes.
@@ -582,6 +591,9 @@ void World::load(Serialize &fin) {
   }
 
 void World::save(Serialize &fout) {
+  if(!wobj.walkEnds.empty())
+    Tempest::Log::i("Society walk: materializing ",wobj.walkEnds.size()," intervals for save");
+  wobj.releaseSocietyWalks();
   // The pose is saved with its solved bones: no NPC may still owe frames to the animation LOD.
   if(persistentSocietyEnabled())
     societyProjection->wakeAll(*this);
@@ -600,6 +612,8 @@ void World::save(Serialize &fout) {
   wobj.savePlacedItems(fout);
   saveBodyTraces(fout);
   saveBloodStains(fout);
+  if(residents)
+    residents->save(fout,*this);
   }
 
 uint32_t World::npcId(const Npc *ptr) const {
@@ -1429,6 +1443,8 @@ void World::tick(uint64_t dt) {
   static bool doTicks=true;
   if(!doTicks)
     return;
+  if(residents)
+    residents->tick(*this);
   if(societyProjection) {
     societyProjection->writeProfile();
     if(!societyProjection->advance(*this)) {
@@ -1458,6 +1474,7 @@ uint64_t World::tickCount() const {
   }
 
 void World::setDayTime(int32_t h, int32_t min) {
+  wobj.releaseSocietyWalks();
   // The script sets the clock and repositions all native routines; the startup projection
   // cannot follow that discontinuity from its captured world.
   if(societyProjection) {
@@ -2060,8 +2077,8 @@ Sound World::addHitEffect(std::string_view src, std::string_view dst, std::strin
   return ret;
   }
 
-bool World::isInSfxRange(const Tempest::Vec3& pos) const {
-  return wsound.isInListenerRange(pos,WorldSound::talkRange);
+bool World::isInSfxRange(const Tempest::Vec3& pos,float margin) const {
+  return wsound.isInListenerRange(pos,WorldSound::talkRange+margin);
   }
 
 bool World::isInPfxRange(const Tempest::Vec3& p) const {
@@ -2266,8 +2283,13 @@ WayPath World::wayTo(const WayPoint& begin, const WayPoint& end) const {
   }
 
 const WayHeights::Profile& World::groundProfile(const Tempest::Vec3& from,const Tempest::Vec3& to,
-                                               float stepHeight,float slopeCos) const {
-  return wmatrix->groundProfile(from,to,stepHeight,slopeCos);
+                                               uint32_t guild) const {
+  const auto& values=rules().guildVal();
+  if(guild>=GuildRecord::count)
+    throw std::out_of_range("invalid ground profile guild");
+  const float step=values.step_height[guild]>0 ? float(values.step_height[guild]) : 50.f;
+  const float slope=std::clamp(std::sin((90.f-float(values.slide_angle[guild]))*(float(M_PI)/180.f)),0.f,1.f);
+  return wmatrix->groundProfile(from,to,step,slope);
   }
 
 WayPath World::wayTo(const Npc &npc, const WayPoint &end) const {

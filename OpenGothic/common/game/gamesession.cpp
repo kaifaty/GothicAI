@@ -6,6 +6,7 @@
 #include <Tempest/MemReader>
 #include <Tempest/MemWriter>
 #include <cctype>
+#include <cstdlib>
 
 #include "utils/string_frm.h"
 #include "worldstatestorage.h"
@@ -158,6 +159,8 @@ GameSession::GameSession(std::string file) {
                     "npcs="+std::to_string(wrld->npcCount()));
   probeT = LoadProbe::now();
   wrld->triggerOnStart(true);
+  if(const char* district=std::getenv("OPENGOTHIC_SOCIETY_DISTRICT"); district && *district)
+    wrld->addResidentDistrict(district,clockRate());
   wrld->startSocietyProjection(clockRate());
   if(LoadProbe::enabled())
     LoadProbe::mark("trigger_start",LoadProbe::msSince(probeT));

@@ -254,6 +254,7 @@ class MdlVisual final {
     // the face track of a line (say_face): the voice of that line plays it, whichever comes first (SpeechFace)
     void                           setFaceTrack   (std::shared_ptr<const SpeechFace::Track> track, std::string_view line);
     void                           updateMouth    (Npc& npc, uint64_t dt);
+    bool                           needsFarFaceTick(const Npc& npc, uint64_t now) const;
     // the hands and the head while it speaks (TalkGestures)
     // the mood of a line it starts to say (line: its id of the AI, empty: a line of the game), held until then
     void                           setTalkMood    (std::string_view mood, std::string_view line, uint64_t holdUntil);
@@ -475,4 +476,3 @@ class MdlVisual final {
     friend struct MeshGltfTest;
     friend struct NpcDefinitionContract;
   };
-
