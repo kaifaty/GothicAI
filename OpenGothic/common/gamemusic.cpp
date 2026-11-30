@@ -39,11 +39,12 @@ struct GameMusic::MusicProvider : Tempest::SoundProducer {
 
       enable.store(b);
       if(b) {
-        hasPending = pendingMusic.has_value();
+        hasPending = pendingMusic.has_value() && !pendingMusic->file.empty();
         ++requestVersion;
-        pendingChanged.notify_one();
+        if(hasPending)
+          pendingChanged.notify_one();
         } else {
-        cancelTheme();
+        pauseTheme();
         }
       }
 
@@ -116,12 +117,16 @@ struct GameMusic::MusicProvider : Tempest::SoundProducer {
       }
 
   private:
-    void cancelTheme() {
-      pendingMusic.reset();
+    void pauseTheme() {
       hasPending = false;
       stopPending = true;
       themeStopped.store(true);
       ++requestVersion;
+      }
+
+    void cancelTheme() {
+      pendingMusic.reset();
+      pauseTheme();
       }
 
     void loaderMain() {
