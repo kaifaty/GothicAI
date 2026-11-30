@@ -17,13 +17,15 @@ namespace {
 int mode() {
   static const int value = [] {
     const auto* value = std::getenv("OPENGOTHIC_SOCIETY_WALK");
-    if(value==nullptr)
-      return 0;
-    if(std::string_view(value)=="3")
+    if(value==nullptr || value[0]=='\0')
       return 3;
+    if(std::string_view(value)=="0")
+      return 0;
+    if(std::string_view(value)=="1")
+      return 1;
     if(std::string_view(value)=="2")
       return 2;
-    return std::string_view(value)=="1" ? 1 : 0;
+    return std::string_view(value)=="3" ? 3 : 0;
     }();
   return value;
   }
@@ -36,7 +38,7 @@ bool outsideHeroRange(const Tempest::Vec3& pos,const Tempest::Vec3& lo,const Tem
 }
 
 void WorldObjects::prepareSocietyWalk(bool frozen, uint64_t dt) {
-  if(mode()==0)
+  if(mode()==0 || NpcSimTiers::mode()==NpcSimTiers::Mode::Full || !Npc::simplifiedMovementEnabled())
     return;
   if(mode()==3) {
     if(dt<std::max<uint64_t>(1,NpcSimTick::config().periodMs) || walkTick+dt!=owner.tickCount() ||
