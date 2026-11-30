@@ -429,6 +429,17 @@ double seedUnit(uint64_t seed, uint64_t slot) {
 
 double needDecay(const Sim& sim, uint32_t npc, size_t k) {
   const auto& w = *sim.world;
+  if(npc>=w.npcs.size()) {
+    const auto& g = sim.s.guests[npc-w.npcs.size()];
+    if(k>=8 || (g.needMask & (1u<<k))==0)
+      return 0.0;
+    const double base = double(g.baseDecay[k]);
+    if(base==0.0 || w.config.noise==0.0)
+      return base;
+    const double u      = seedUnit(g.noiseSeed,k);
+    const double spread = 2.0*u-1.0;
+    return base*(1.0+w.config.noise*spread);
+    }
   const size_t i = size_t(npc)*needCount(w)+k;
   const double base = w.npcDecay[i];
   if(base==0.0 || w.config.noise==0.0)
@@ -467,7 +478,12 @@ void record(Sim& sim, EventKind kind, uint32_t npc, uint8_t reason, uint32_t a, 
   }
 
 bool hasNeeds(const Sim& sim, uint32_t npc) {
-  return !sim.s.needSince.empty() && sim.world->npcNeeds[npc]!=0;
+  if(sim.s.needSince.empty())
+    return false;
+  if(npc<sim.world->npcs.size())
+    return sim.world->npcNeeds[npc]!=0;
+  const uint8_t f = sim.s.guests[npc-sim.world->npcs.size()].flags;
+  return (f & (Guest::Active | Guest::HasNeeds))==(Guest::Active | Guest::HasNeeds);
   }
 
 // The zone of each need at `now` on the current segment; every threshold passed since the journal last said is
@@ -477,7 +493,7 @@ void crossings(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
   const auto& w = *sim.world;
   const size_t n = needCount(w);
-  const bool asks = deciding(sim) && decides(w,npc);
+  const bool asks = deciding(sim) && decides(sim,npc);
   for(size_t k=0; k<n; ++k) {
     const size_t i = size_t(npc)*n+k;
     const auto zone = needZone(w,k,needLevelAt(s.needLevel[i],needRate(sim,npc,k),s.needSince[npc],s.now));
@@ -530,7 +546,7 @@ void segment(Sim& sim, uint32_t npc) {
   s.flags[npc]     = uint8_t((s.flags[npc] & ~(NeedMoving | NeedInactive)) | (walking ? NeedMoving : 0));
   s.needSince[npc] = toSimTime(s.now);
   scheduleNeed(sim,npc);
-  if(deciding(sim) && decides(w,npc))
+  if(deciding(sim) && decides(sim,npc))
     onSegment(sim,npc);
   }
 
@@ -571,7 +587,7 @@ void startEntry(Sim& sim, uint32_t npc, uint32_t at) {
 // entry begins under the rules of decisions.
 void onBegin(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
-  if(s.stateEnd[npc]==NeverSimTime)
+  if(s.stateEnd[npc]==NeverSimTime || npc>=sim.world->npcs.size())
     return;
   const auto& w = *sim.world;
   if(w.entryCount(npc)==0) {
@@ -581,7 +597,7 @@ void onBegin(Sim& sim, uint32_t npc) {
     push(s,Time(s.stateEnd[npc])+StartDelay,npc,Pending::Begin);
     return;
     }
-  if(deciding(sim) && decides(w,npc)) {
+  if(deciding(sim) && decides(sim,npc)) {
     beginEntry(sim,npc);
     return;
     }
@@ -603,7 +619,7 @@ void onSettle(Sim& sim, uint32_t npc) {
 // own end, which for a routine without gaps is this same moment.
 void onRoutineChange(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
-  if(s.stateEnd[npc]==NeverSimTime)
+  if(s.stateEnd[npc]==NeverSimTime || npc>=sim.world->npcs.size())
     return;
   const auto& w = *sim.world;
   Time next = 0;
@@ -729,10 +745,17 @@ void emit(Sim& sim, EventKind kind, uint32_t npc, uint8_t reason, uint32_t a, ui
   }
 
 uint32_t entryPoint(const Sim& sim, uint32_t npc, uint16_t e) {
+  if(npc>=sim.world->npcs.size())
+    return sim.s.guests[npc-sim.world->npcs.size()].goalPoint;
+  if(!sim.s.travelGoals.empty())
+    if(auto it = sim.s.travelGoals.find(npc); it!=sim.s.travelGoals.end())
+      return it->second;
   return e==NoEntry ? NoPoint : sim.world->routines.point[sim.world->entryIndex(npc,e)];
   }
 
 uint16_t entryState(const Sim& sim, uint32_t npc, uint16_t e) {
+  if(npc>=sim.world->npcs.size())
+    return sim.s.guests[npc-sim.world->npcs.size()].goalState;
   return e==NoEntry ? NoState : sim.world->routines.state[sim.world->entryIndex(npc,e)];
   }
 
@@ -786,7 +809,7 @@ void follow(Sim& sim, uint32_t npc) {
     }
   s.dest[npc]   = target;
   s.depart[npc] = toSimTime(s.now);
-  s.arrive[npc] = toSimTime(s.now+travelSeconds(cm,w.npcs.walkCmPerS[npc],w.clockRate));
+  s.arrive[npc] = toSimTime(s.now+travelSeconds(cm,npcWalkSpeed(sim,npc),w.clockRate));
   s.flags[npc]  = uint8_t(s.flags[npc] | Moving);
   emit(sim,EventKind::TravelStarted,npc,0,s.place[npc],target,s.arrive[npc]);
   pushBody(s,s.arrive[npc],npc,Pending::Arrival);
@@ -847,6 +870,22 @@ void reset(Sim& sim, uint64_t seed) {
   s.rng.seed(seed);
   s.queue.clear();
   s.events.clear();
+  s.guests.clear();
+  s.freeGuests.clear();
+  s.travelGoals.clear();
+  const size_t n = w.npcs.size();
+  if(s.place.size()!=n) {
+    s.place.resize(n); s.dest.resize(n); s.depart.resize(n); s.arrive.resize(n);
+    s.bodySeq.resize(n); s.entry.resize(n); s.stateEntry.resize(n); s.stateEnd.resize(n);
+    s.state.resize(n); s.stateStart.resize(n); s.flags.resize(n);
+    if(!s.needSince.empty()) {
+      const size_t nn = needCount(w);
+      s.needLevel.resize(n*nn); s.needZones.resize(n*needZoneStride(nn));
+      s.needState.resize(n); s.needSince.resize(n); s.needSeq.resize(n); s.needAt.resize(n);
+      }
+    if(deciding(sim))
+      sizeDecisions(sim);
+    }
   resetNeeds(sim,seed);
   if(deciding(sim))
     resetDecisions(sim);
@@ -977,11 +1016,13 @@ Snapshot save(const Sim& sim) {
 
 void restore(Sim& sim, const Snapshot& snapshot) {
   const size_t n = sim.world->npcs.size();
+  const size_t total = n+snapshot.state.guests.size();
   if(snapshot.version!=1 || snapshot.worldHash!=sim.world->exportHash ||
-     (snapshot.worldHash==0 && snapshot.syntheticWorld!=sim.world) || snapshot.state.place.size()!=n)
+     (snapshot.worldHash==0 && snapshot.syntheticWorld!=sim.world) || snapshot.state.place.size()!=total)
     throw std::invalid_argument("society core: the snapshot is of another world");
-  if(snapshot.configHash!=sim.world->config.resolvedHash || snapshot.state.needSince.size()!=sim.s.needSince.size() ||
-     snapshot.state.mode.size()!=sim.s.mode.size())
+  if(snapshot.configHash!=sim.world->config.resolvedHash ||
+     snapshot.state.needSince.empty()!=sim.s.needSince.empty() ||
+     snapshot.state.mode.empty()!=sim.s.mode.empty())
     throw std::invalid_argument("society core: the snapshot is of a run with other needs or decisions");
   sim.s       = snapshot.state;
   rebuildPlaces(sim);
@@ -1003,7 +1044,7 @@ Paths::Sample location(Sim& sim, uint32_t npc, uint16_t subsecondMs) {
 void syncActor(Sim& sim, uint32_t npc, const ActorSync& sync) {
   const auto& w = *sim.world;
   auto& s = sim.s;
-  if(npc>=w.npcs.size() || sync.point>=w.points.size())
+  if(npc>=s.place.size() || sync.point>=w.points.size())
     throw std::out_of_range("society core: syncActor npc or point out of range");
   if(deciding(sim))
     clearDecisionsForSync(sim,npc);
@@ -1017,6 +1058,7 @@ void syncActor(Sim& sim, uint32_t npc, const ActorSync& sync) {
   s.flags[npc]   = uint8_t(s.flags[npc] & ~(Moving | AtStart | PendingStart));
 
   if(sync.dead) {
+    s.travelGoals.erase(npc);
     s.state[npc]      = NoState;
     s.stateEntry[npc] = NoEntry;
     s.stateEnd[npc]   = NeverSimTime;
@@ -1028,10 +1070,28 @@ void syncActor(Sim& sim, uint32_t npc, const ActorSync& sync) {
       s.needAt[npc]  = 0;
       s.flags[npc]   = uint8_t(s.flags[npc] | NeedInactive);
       }
+    if(npc>=w.npcs.size()) {
+      auto& g = s.guests[npc-w.npcs.size()];
+      if((g.flags & Guest::Active)!=0) {
+        g.flags = uint8_t(g.flags & ~Guest::Active);
+        s.freeGuests.push_back(npc);
+        }
+      }
     return;
     }
 
   emit(sim,EventKind::Teleported,npc,uint8_t(TeleportReason::None),prevPlace,sync.point);
+  if(npc>=w.npcs.size()) {
+    const auto& g = s.guests[npc-w.npcs.size()];
+    s.entry[npc]      = NoEntry;
+    s.stateEntry[npc] = NoEntry;
+    s.stateEnd[npc]   = NeverSimTime;
+    setState(sim,npc,g.goalState,ActivityReason::Return,sync.point);
+    follow(sim,npc);
+    if(deciding(sim) && decides(sim,npc))
+      startDecisions(sim,npc);
+    return;
+    }
   if(w.entryCount(npc)==0) {
     const auto st = startStateAt(w,npc,s.now);
     setState(sim,npc,st,ActivityReason::StartState,sync.point);
@@ -1050,8 +1110,231 @@ void syncActor(Sim& sim, uint32_t npc, const ActorSync& sync) {
   if(prevEnd!=s.stateEnd[npc])
     push(s,Time(s.stateEnd[npc])+StartDelay,npc,Pending::Begin);
   follow(sim,npc);
-  if(deciding(sim) && decides(w,npc))
+  if(deciding(sim) && decides(sim,npc))
     startDecisions(sim,npc);
+  }
+
+void setTravelGoal(Sim& sim, uint32_t npc, uint32_t goalPoint) {
+  const auto& w = *sim.world;
+  auto& s = sim.s;
+  if(npc>=s.place.size() || goalPoint>=w.points.size())
+    throw std::out_of_range("society core: setTravelGoal npc or point out of range");
+  const uint32_t curPoint = moving(s,npc) ? location(sim,npc).from : s.place[npc];
+  if(npc>=w.npcs.size())
+    s.guests[npc-w.npcs.size()].goalPoint = goalPoint; else
+    s.travelGoals[npc] = goalPoint;
+  if(deciding(sim))
+    clearDecisionsForSync(sim,npc);
+  s.place[npc]   = curPoint;
+  s.dest[npc]    = NoPoint;
+  s.depart[npc]  = 0;
+  s.arrive[npc]  = 0;
+  s.bodySeq[npc] = 0;
+  s.flags[npc]   = uint8_t(s.flags[npc] & ~(Moving | AtStart | PendingStart));
+  if(s.state[npc]==NoState && !w.stateNames.empty())
+    s.state[npc] = 0;
+  emit(sim,EventKind::Teleported,npc,uint8_t(TeleportReason::None),curPoint,curPoint);
+  follow(sim,npc);
+  }
+
+Traveler exportTraveler(Sim& sim, uint32_t npc, uint32_t residentId) {
+  const auto& w = *sim.world;
+  auto& s = sim.s;
+  if(npc>=s.place.size())
+    throw std::out_of_range("society core: exportTraveler npc out of range");
+  const size_t nNeeds = needCount(w);
+  Traveler t;
+  t.residentId = residentId;
+  t.guild      = npcGuild(sim,npc);
+  t.walkCmPerS = float(npcWalkSpeed(sim,npc));
+  t.needCount  = uint8_t(std::min<size_t>(nNeeds,8));
+  t.goalState  = s.state[npc];
+  if(npc<w.npcs.size()) {
+    uint8_t f = 0;
+    if(w.npcs.person[npc]!=0) f = uint8_t(f | Guest::Person);
+    if(!s.needSince.empty() && w.npcNeeds[npc]!=0) f = uint8_t(f | Guest::HasNeeds);
+    if(decides(w,npc)) f = uint8_t(f | Guest::Decider);
+    t.flags = f;
+    t.noiseSeed = sim.seed+0x9e3779b97f4a7c15ull*uint64_t(npc+1);
+    for(size_t k=0; k<t.needCount; ++k) {
+      const size_t idx = size_t(npc)*nNeeds+k;
+      const bool active = w.needActive.empty() || w.needActive[idx]!=0;
+      if(active)
+        t.needMask = uint8_t(t.needMask | (1u<<k));
+      t.baseDecay[k] = float(w.npcDecay[idx]);
+      t.needLevel[k] = !s.needSince.empty() ? needLevel(sim,npc,k) : 1.0;
+      }
+    } else {
+    const auto& g = s.guests[npc-w.npcs.size()];
+    t.flags     = uint8_t(g.flags & ~Guest::Active);
+    t.needMask  = g.needMask;
+    t.noiseSeed = g.noiseSeed;
+    t.baseDecay = g.baseDecay;
+    if(t.goalState==NoState)
+      t.goalState = g.goalState;
+    for(size_t k=0; k<t.needCount; ++k)
+      t.needLevel[k] = !s.needSince.empty() ? needLevel(sim,npc,k) : 1.0;
+    }
+
+  s.travelGoals.erase(npc);
+  if(deciding(sim))
+    clearDecisionsForSync(sim,npc);
+  const uint32_t prevPlace = s.place[npc];
+  s.dest[npc]       = NoPoint;
+  s.depart[npc]     = 0;
+  s.arrive[npc]     = 0;
+  s.bodySeq[npc]    = 0;
+  s.state[npc]      = NoState;
+  s.stateEntry[npc] = NoEntry;
+  s.stateEnd[npc]   = NeverSimTime;
+  s.stateStart[npc] = toSimTime(s.now);
+  s.flags[npc]      = uint8_t(s.needSince.empty() ? 0 : NeedInactive);
+  if(!s.needSince.empty()) {
+    s.needSeq[npc]   = 0;
+    s.needAt[npc]    = 0;
+    s.needState[npc] = NoState;
+    s.needSince[npc] = toSimTime(s.now);
+    for(size_t k=0; k<t.needCount; ++k)
+      s.needLevel[size_t(npc)*nNeeds+k] = t.needLevel[k];
+    }
+  s.events.push_back({s.now,npc,EventKind::Teleported,uint8_t(TeleportReason::None),s.entry[npc],prevPlace,prevPlace,0});
+  ++s.emitted;
+  if(npc>=w.npcs.size()) {
+    auto& g = s.guests[npc-w.npcs.size()];
+    if((g.flags & Guest::Active)!=0) {
+      g.flags = uint8_t(g.flags & ~Guest::Active);
+      s.freeGuests.push_back(npc);
+      }
+    }
+  return t;
+  }
+
+uint32_t importTraveler(Sim& sim, const Traveler& traveler, uint32_t entryPoint, uint32_t goalPoint) {
+  const auto& w = *sim.world;
+  auto& s = sim.s;
+  if(entryPoint>=w.points.size() || goalPoint>=w.points.size())
+    throw std::out_of_range("society core: importTraveler point out of range");
+  const size_t nNeeds = needCount(w);
+  uint32_t slot = NoNpc;
+  if(!s.freeGuests.empty()) {
+    slot = s.freeGuests.back();
+    s.freeGuests.pop_back();
+    } else {
+    slot = uint32_t(s.place.size());
+    s.guests.emplace_back();
+    s.place.push_back(entryPoint);
+    s.dest.push_back(NoPoint);
+    s.depart.push_back(0);
+    s.arrive.push_back(0);
+    s.bodySeq.push_back(0);
+    s.entry.push_back(NoEntry);
+    s.stateEntry.push_back(NoEntry);
+    s.stateEnd.push_back(NeverSimTime);
+    s.state.push_back(NoState);
+    s.stateStart.push_back(toSimTime(s.now));
+    s.flags.push_back(0);
+    if(!s.needSince.empty()) {
+      s.needLevel.resize(size_t(slot+1)*nNeeds,1.0);
+      s.needZones.resize(size_t(slot+1)*needZoneStride(nNeeds),0);
+      s.needState.push_back(NoState);
+      s.needSince.push_back(toSimTime(s.now));
+      s.needSeq.push_back(0);
+      s.needAt.push_back(0);
+      }
+    if(deciding(sim)) {
+      s.mode.push_back(uint8_t(Mode::Routine));
+      s.want.push_back(0);
+      s.deferred.push_back(0);
+      s.actType.push_back(0);
+      s.actKind.push_back(NoKind);
+      s.actPoint.push_back(NoPoint);
+      s.actObject.push_back(NoObject);
+      s.actBegin.push_back(NoSimTime);
+      s.actMin.push_back(NeverSimTime);
+      s.actEnd.push_back(NeverSimTime);
+      s.actFinish.push_back(uint8_t(FinishReason::MaxTime));
+      s.actSeq.push_back(0);
+      s.recheckSeq.push_back(0);
+      s.routineTarget.push_back(NoObject);
+      s.routineKind.push_back(NoKind);
+      s.routineWait.push_back(0);
+      s.forecastFor.push_back(NoSimTime);
+      }
+    }
+
+  uint16_t st = traveler.goalState;
+  if(st==NoState || st>=w.stateNames.size())
+    st = w.stateNames.empty() ? NoState : uint16_t(0);
+  auto& g = s.guests[slot-w.npcs.size()];
+  g.residentId = traveler.residentId;
+  g.guild      = traveler.guild;
+  g.walkCmPerS = traveler.walkCmPerS>0.f ? traveler.walkCmPerS : 113.1f;
+  g.goalPoint  = goalPoint;
+  g.goalState  = st;
+  g.flags      = uint8_t((traveler.flags & (Guest::Person | Guest::HasNeeds | Guest::Decider)) | Guest::Active);
+  g.needMask   = traveler.needMask;
+  g.noiseSeed  = traveler.noiseSeed;
+  g.baseDecay  = traveler.baseDecay;
+
+  s.place[slot]      = entryPoint;
+  s.dest[slot]       = NoPoint;
+  s.depart[slot]     = 0;
+  s.arrive[slot]     = 0;
+  s.bodySeq[slot]    = 0;
+  s.entry[slot]      = NoEntry;
+  s.stateEntry[slot] = NoEntry;
+  s.stateEnd[slot]   = NeverSimTime;
+  s.state[slot]      = NoState;
+  s.stateStart[slot] = toSimTime(s.now);
+  s.flags[slot]      = uint8_t(s.needSince.empty() ? 0 : NeedInactive);
+  if(deciding(sim))
+    clearDecisionsForSync(sim,slot);
+  if(!s.needSince.empty()) {
+    s.needState[slot] = NoState;
+    s.needSince[slot] = toSimTime(s.now);
+    s.needSeq[slot]   = 0;
+    s.needAt[slot]    = 0;
+    for(size_t k=0; k<nNeeds; ++k) {
+      const double lv = k<traveler.needCount ? std::clamp(traveler.needLevel[k],0.0,1.0) : 1.0;
+      s.needLevel[size_t(slot)*nNeeds+k] = lv;
+      setNeedZone(s,nNeeds,slot,k,needZone(w,k,lv));
+      }
+    }
+
+  emit(sim,EventKind::Teleported,slot,uint8_t(TeleportReason::None),NoPoint,entryPoint);
+  setState(sim,slot,st,ActivityReason::Return,entryPoint);
+  follow(sim,slot);
+  if(deciding(sim) && decides(sim,slot))
+    startDecisions(sim,slot);
+  return slot;
+  }
+
+void returnHome(Sim& sim, uint32_t nativeSlot, const Traveler& traveler, uint32_t entryPoint) {
+  const auto& w = *sim.world;
+  auto& s = sim.s;
+  if(nativeSlot>=w.npcs.size() || entryPoint>=w.points.size())
+    throw std::out_of_range("society core: returnHome npc or point out of range");
+  s.travelGoals.erase(nativeSlot);
+  if(!s.needSince.empty()) {
+    const size_t nNeeds = needCount(w);
+    s.needSince[nativeSlot] = toSimTime(s.now);
+    s.needSeq[nativeSlot]   = 0;
+    s.needAt[nativeSlot]    = 0;
+    s.needState[nativeSlot] = NoState;
+    s.flags[nativeSlot]     = uint8_t(s.flags[nativeSlot] | NeedInactive);
+    for(size_t k=0; k<nNeeds; ++k) {
+      const double lv = k<traveler.needCount ? std::clamp(traveler.needLevel[k],0.0,1.0) : 1.0;
+      s.needLevel[size_t(nativeSlot)*nNeeds+k] = lv;
+      setNeedZone(s,nNeeds,nativeSlot,k,needZone(w,k,lv));
+      }
+    }
+  syncActor(sim,nativeSlot,{entryPoint,false});
+  if(w.entryCount(nativeSlot)>0) {
+    Time next = 0;
+    entryAt(w,nativeSlot,s.now,&next);
+    if(next!=std::numeric_limits<Time>::max())
+      push(s,next,nativeSlot,Pending::RoutineChange);
+    }
   }
 
 std::span<const Event> drainEvents(Sim& sim) {

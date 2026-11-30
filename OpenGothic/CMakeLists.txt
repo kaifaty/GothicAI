@@ -691,7 +691,9 @@ endif()
   # the routine and checks the 5-minute marks, the journal's repeat and snapshot, the speed and gothic-society-day;
   # then the same with the needs of data/society/config.json.
   if(TARGET gothic-body-runner)
-    add_executable(gothic-society-core-contract EXCLUDE_FROM_ALL tests/society_core_contract.cpp)
+    add_executable(gothic-society-core-contract EXCLUDE_FROM_ALL
+      tests/society_core_contract.cpp
+      tests/society_travel_contract.cpp)
     add_dependencies(gothic-society-core-contract gothic-body-runner gothic-society-day)
     target_link_libraries(gothic-society-core-contract PRIVATE society-core)
     get_filename_component(SOCIETY_CONFIG_FILE "${CMAKE_CURRENT_SOURCE_DIR}/../data/society/config.json" ABSOLUTE)

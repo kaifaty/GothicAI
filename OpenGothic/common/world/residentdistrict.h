@@ -35,16 +35,20 @@ class ResidentDistrict final {
     void setAutoBodyLimit(size_t maxBodies);
     size_t autoBodyLimit() const { return autoMaxBodies; }
 
+    // Directs resident `id` to travel across region borders to `targetRegion` (and optional `targetPoint`).
+    // Returns false if target region/point is unknown or unreachable in the border link graph.
+    bool startTravel(const World& owner, uint32_t id, std::string_view targetRegion, std::string_view targetPoint = {});
+
     void tick(World& owner);
     Npc* body(uint32_t id) const;
     void forget(const Npc& npc);
 
     struct Resident {
       std::string key;
-      std::string_view state, from, to, edgeFrom, edgeTo;
+      std::string_view region, state, from, to, edgeFrom, edgeTo;
       Society::Time began, ends, depart, arrive;
       uint32_t routinePlace;
-      bool waiting;
+      bool waiting, inTransit;
       std::array<float,3> position, feet;
       };
     Resident resident(const World& owner, uint32_t id);
@@ -61,6 +65,8 @@ class ResidentDistrict final {
     size_t activeBodies() const { return bodies.size(); }
     size_t materializedCount() const { return totalMaterialized; }
     size_t dematerializedCount() const { return totalDematerialized; }
+    size_t migrationCount() const { return totalMigrations; }
+    size_t inTransitCount() const { return inTransit.size(); }
     double clockRate() const { return rate; }
 
     struct Publication {
@@ -107,9 +113,46 @@ class ResidentDistrict final {
 
     struct LoadedRegionSpec {
       size_t templateIndex = 0;
+      std::string name;
       std::string prefix;
       uint64_t seed = 0;
       std::string checkpoint;
+      };
+
+    struct BorderLink {
+      uint32_t      fromRegion = 0;
+      uint32_t      fromPoint  = Society::NoPoint;
+      uint32_t      toRegion   = 0;
+      uint32_t      toPoint    = Society::NoPoint;
+      Society::Time transitSec = 0;
+      };
+
+    struct MigratedLoc {
+      uint32_t region    = 0;
+      uint32_t slot      = Society::NoNpc;
+      bool     inTransit = false;
+      };
+
+    struct CurrentLoc {
+      Region*  region      = nullptr;
+      uint32_t regionIndex = 0;
+      uint32_t slot        = Society::NoNpc; // clock/slot index inside region->front->sim
+      bool     guest       = false;
+      bool     inTransit   = false;
+      };
+
+    struct JourneyPlan {
+      uint32_t              targetRegion = 0;
+      uint32_t              targetPoint  = Society::NoPoint;
+      std::vector<uint32_t> linkPath;
+      uint32_t              nextHop      = 0;
+      };
+
+    struct TransitEntry {
+      Society::Time     arriveAt   = 0;
+      uint32_t          residentId = Society::NoNpc;
+      uint32_t          linkIndex  = 0;
+      Society::Traveler traveler;
       };
 
     ResidentDistrict(const World& owner,
@@ -122,8 +165,13 @@ class ResidentDistrict final {
     void recomputeNextWake();
     void pollBgWave();
     void syncBgWave() const;
+    void flushBorders(Society::Time now);
     bool regionHasBody(const Region& r) const;
-    std::pair<Region*, uint32_t> locate(uint32_t globalId) const;
+    std::pair<Region*, uint32_t> homeLocate(uint32_t globalId) const;
+    CurrentLoc currentLocate(uint32_t globalId) const;
+    std::string residentKey(uint32_t globalId) const;
+    std::string_view residentInstanceId(uint32_t globalId) const;
+    std::vector<uint32_t> shortestLinkPath(uint32_t fromRegion, uint32_t toRegion) const;
     void registerBody(uint32_t globalId, Npc* npc, uint64_t tickMs, bool pinned);
     bool materializeResident(World& owner, uint32_t globalId, bool pinned);
     void dematerializeResident(World& owner, uint32_t globalId);
@@ -132,6 +180,8 @@ class ResidentDistrict final {
 
     std::vector<std::shared_ptr<const WorldTemplate>> templates;
     std::vector<std::unique_ptr<Region>>              regions;
+    std::unordered_map<std::string,uint32_t>          regionByName;
+    std::vector<BorderLink>                           links;
     std::unique_ptr<PrepPool>                         pool;
     std::unique_ptr<BgWave>                           bgWave;
     std::atomic_bool                                  stopping = false;
@@ -146,9 +196,13 @@ class ResidentDistrict final {
     size_t                                            autoMaxBodies = 0;
     size_t                                            totalMaterialized = 0;
     size_t                                            totalDematerialized = 0;
+    size_t                                            totalMigrations = 0;
     uint32_t                                          selected = Society::NoNpc;
     bool                                              selectedTransferred = false;
     std::unordered_map<uint32_t,ActiveBody>           bodies;
     std::unordered_map<const Npc*,uint32_t>           bodyByNpc;
     std::unordered_map<uint32_t,ResidentOverride>     overrides;
+    std::unordered_map<uint32_t,MigratedLoc>          migrated;
+    std::unordered_map<uint32_t,JourneyPlan>          activeJourneys;
+    std::vector<TransitEntry>                         inTransit;
   };

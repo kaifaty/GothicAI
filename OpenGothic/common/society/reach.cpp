@@ -297,14 +297,23 @@ bool guildMay(const World& w, uint32_t npc, uint16_t kind) {
   return g.empty() || std::binary_search(g.begin(),g.end(),w.npcs.guild[npc]);
   }
 
-Access access(const World& w, uint32_t npc, uint32_t ownerNpc, int32_t ownerGuild) {
+bool guildMay(const Sim& sim, uint32_t npc, uint16_t kind) {
+  const auto& g = sim.world->config.objectKinds.guilds[kind];
+  return g.empty() || std::binary_search(g.begin(),g.end(),npcGuild(sim,npc));
+  }
+
+Access accessForGuild(uint32_t npc, uint32_t guild, uint32_t ownerNpc, int32_t ownerGuild) {
   if(ownerNpc==NoNpc && ownerGuild==-1)
     return Access::Public;
   if(ownerNpc==npc)
     return Access::Own;
-  if(ownerGuild>=0 && uint32_t(ownerGuild)==w.npcs.guild[npc])
+  if(ownerGuild>=0 && uint32_t(ownerGuild)==guild)
     return Access::Guild;
   return Access::Other;
+  }
+
+Access access(const World& w, uint32_t npc, uint32_t ownerNpc, int32_t ownerGuild) {
+  return accessForGuild(npc,w.npcs.guild[npc],ownerNpc,ownerGuild);
   }
 
 Access targetAccess(const World& w, uint32_t npc, uint32_t target, uint16_t kind) {
@@ -314,6 +323,20 @@ Access targetAccess(const World& w, uint32_t npc, uint32_t target, uint16_t kind
   const uint32_t id = targetId(target);
   const auto acc = targetIsPoint(target) ? access(w,npc,w.pointOwnerNpc[id],w.pointOwnerGuild[id])
                                          : access(w,npc,w.objectOwnerNpc[id],w.objectOwnerGuild[id]);
+  if(at==KindAt::OwnRooms)
+    return acc==Access::Own || acc==Access::Guild ? acc : Access::Other;
+  return acc;
+  }
+
+Access targetAccess(const Sim& sim, uint32_t npc, uint32_t target, uint16_t kind) {
+  const auto& w = *sim.world;
+  const auto at = KindAt(w.config.objectKinds.at[kind]);
+  if(at==KindAt::Outdoors || at==KindAt::Places)
+    return Access::Public;
+  const uint32_t id = targetId(target);
+  const uint32_t g  = npcGuild(sim,npc);
+  const auto acc = targetIsPoint(target) ? accessForGuild(npc,g,w.pointOwnerNpc[id],w.pointOwnerGuild[id])
+                                         : accessForGuild(npc,g,w.objectOwnerNpc[id],w.objectOwnerGuild[id]);
   if(at==KindAt::OwnRooms)
     return acc==Access::Own || acc==Access::Guild ? acc : Access::Other;
   return acc;

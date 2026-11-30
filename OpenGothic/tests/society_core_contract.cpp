@@ -2468,6 +2468,7 @@ void checkEncounterSchedule() {
     }
   }
 
+void checkInterRegionTravel();
 int main() {
   try {
     const auto* gothic = std::getenv("GOTHIC_DIR");
@@ -2475,8 +2476,7 @@ int main() {
     const fs::path root = fs::current_path()/("society-core-contract-"+std::to_string(getpid()));
     struct Cleanup { fs::path path; ~Cleanup() { std::error_code e; fs::remove_all(path,e); } } cleanup{root};
     fs::create_directories(root);
-
-    checkTravelTime();
+    checkTravelTime(); checkInterRegionTravel();
     checkRules();
     checkNeedRules(root);
     checkPlaces();

@@ -135,6 +135,8 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
           ",\"active_bodies\":"+std::to_string(d.activeBodies())+
           ",\"materialized\":"+std::to_string(d.materializedCount())+
           ",\"dematerialized\":"+std::to_string(d.dematerializedCount())+
+          ",\"migrations\":"+std::to_string(d.migrationCount())+
+          ",\"in_transit\":"+std::to_string(d.inTransitCount())+
           ",\"state_bytes\":"+std::to_string(mem.stateBytes)+",\"queue_bytes\":"+std::to_string(mem.queueBytes)+
           ",\"index_bytes\":"+std::to_string(mem.indexBytes)+",\"batch_bytes\":"+std::to_string(mem.batchBytes)+
           ",\"source_bytes\":"+std::to_string(mem.compressedSourceBytes)+
@@ -158,6 +160,18 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
     if(error!=std::errc{} || last!=end || !w.residentDistrict())
       throw std::runtime_error("society bodies needs an installed district and a numeric limit");
     w.residentDistrict()->setAutoBodyLimit(maxBodies);
+    return true;
+    }
+  if((a.size()==4 || a.size()==5) && a[1]=="travel") {
+    uint32_t id=0;
+    const auto end=a[2].data()+a[2].size();
+    const auto [last,error]=std::from_chars(a[2].data(),end,id);
+    if(error!=std::errc{} || last!=end || !w.residentDistrict())
+      throw std::runtime_error("society travel needs an installed district, numeric id, and target region");
+    const std::string_view targetPoint = a.size()==5 ? std::string_view(a[4]) : std::string_view{};
+    const bool ok = w.residentDistrict()->startTravel(w,id,a[3],targetPoint);
+    event("resident_travel","\"id\":"+std::to_string(id)+",\"target_region\":"+jsonStr(a[3])+
+          ",\"target_point\":"+jsonStr(targetPoint)+",\"ok\":"+(ok ? "true" : "false"));
     return true;
     }
   if(a.size()==3 && (a[1]=="resident" || a[1]=="meet" || a[1]=="body")) {
@@ -189,7 +203,9 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
       }
     const auto now=w.time().toInt()/1000;
     const auto resident=district.resident(w,id);
-    event("resident","\"id\":"+std::to_string(id)+",\"key\":"+jsonStr(resident.key)+",\"state\":"+jsonStr(resident.state)+
+    event("resident","\"id\":"+std::to_string(id)+",\"key\":"+jsonStr(resident.key)+
+          ",\"region\":"+jsonStr(resident.region)+",\"in_transit\":"+(resident.inTransit ? "true" : "false")+
+          ",\"state\":"+jsonStr(resident.state)+
           ",\"from\":"+jsonStr(resident.from)+",\"to\":"+jsonStr(resident.to)+",\"now\":"+std::to_string(now)+
           ",\"world_ms\":"+std::to_string(w.time().toInt())+
           ",\"depart\":"+std::to_string(resident.depart)+",\"arrive\":"+std::to_string(resident.arrive)+

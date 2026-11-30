@@ -163,6 +163,8 @@ Mode modeOf(const State& s, uint32_t npc) {
 // What the routine's entry in force allows: a guard's post holds (unless posts release for needs), an anchor entry
 // gives way to a critical need only, a free one to any decision.
 Hold hold(const Sim& sim, uint32_t npc) {
+  if(isGuest(sim,npc))
+    return Hold::Free;
   const auto& w = *sim.world;
   const auto state = entryState(sim,npc,sim.s.entry[npc]);
   if(state==NoState)
@@ -511,7 +513,7 @@ Time walk(Sim& sim, uint32_t npc, uint32_t from, uint32_t to) {
   if(to==NoPoint || to==from || near(w,to,from))
     return 0;
   const int64_t cm = sim.pathLength(from,to);
-  return cm<0 ? 0 : travelSeconds(cm,w.npcs.walkCmPerS[npc],w.clockRate);
+  return cm<0 ? 0 : travelSeconds(cm,npcWalkSpeed(sim,npc),w.clockRate);
   }
 
 // The menu of one row: the routine, then the options within the travel limit (docs/society-sim.md, «Меню»).
@@ -547,7 +549,7 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
   seen.assign(w.config.objectKinds.size(),0);
   const auto& list = sim.nearbyAt(w.points.graph[origin]);
   const int64_t offset = w.points.graphCm[origin];
-  const double  speed  = w.npcs.walkCmPerS[npc];
+  const double  speed  = npcWalkSpeed(sim,npc);
   const bool    actPoint = mode==Mode::Chosen;
   const auto consider = [&](OptionType type, uint16_t kind, uint32_t object, uint32_t point, Access acc, Time travel) {
     Option o;
@@ -561,7 +563,7 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
     const bool mine = (actPoint && OptionType(s.actType[npc])==type && s.actKind[npc]==kind && s.actPoint[npc]==point &&
                        s.actObject[npc]==object) || s.routineTarget[npc]==targetOf(type,object,point);
     o.use = uint32_t(holders(s,type,object,point))-(mine ? 1u : 0u);
-    const bool ok = acc!=Access::Other && guildMay(w,npc,kind) && o.use<w.config.objectKinds.capacity[kind] &&
+    const bool ok = acc!=Access::Other && guildMay(sim,npc,kind) && o.use<w.config.objectKinds.capacity[kind] &&
                     o.travel<=d.travelLimit && (h==Hold::Free || fillsCritical(sim,npc,o.state));
     cands.push_back({o,ok});
     return ok;
@@ -593,7 +595,7 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
     if(KindAt(w.config.objectKinds.at[kind])==KindAt::Listed) {
       if(allowedOf[kind]>=PerKind)
         continue;
-      if(consider(type,kind,object,point,targetAccess(w,npc,it.target,kind),travel()))
+      if(consider(type,kind,object,point,targetAccess(sim,npc,it.target,kind),travel()))
         ++allowedOf[kind];
       else if(closedOf[kind]<ClosedPerKind)
         ++closedOf[kind];
@@ -604,11 +606,11 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
     // Outdoors, own rooms, places: the nearest allowed one of each such kind this NPC may use.
     if(seen[kind])
       continue;
-    if(!guildMay(w,npc,kind)) {
+    if(!guildMay(sim,npc,kind)) {
       seen[kind] = 1;
       continue;
       }
-    const auto acc = targetAccess(w,npc,it.target,kind);
+    const auto acc = targetAccess(sim,npc,it.target,kind);
     if(acc==Access::Other)
       continue;
     consider(type,kind,object,point,acc,travel());
