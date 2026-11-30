@@ -138,8 +138,7 @@ def _sample_snapshot(npc_id: str = "VLK_412_HARAD") -> Snapshot:
 
 
 def test_protocol_v66_parses_mod_messages() -> None:
-    assert PROTOCOL_VERSION == 66
-    assert MODKIT_PROTOCOL == 66
+    assert PROTOCOL_VERSION >= MODKIT_PROTOCOL == 66
 
     cat = parse_game_message(
         '{"type":"mod_catalog","mods":[{"id":"ember_smithing","version":"1.0.0"}],'

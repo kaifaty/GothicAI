@@ -70,6 +70,7 @@ class GameScript final : public GameRules {
     bool                      isPartyMember(const Npc& npc);
     std::optional<bool>       queryNpcKnowsInfo(const Npc& npc, std::string_view name);
     std::optional<std::string> itemNameForQuery(size_t instance);
+    std::optional<int32_t>     itemValueForQuery(size_t instance) const;
     std::optional<int32_t>     intConstant(std::string_view name) const;
     std::optional<uint32_t>    findItemInstance(std::string_view name) const;
     bool                      setGlobalIntSymbol(std::string_view name, int32_t value);
@@ -954,6 +955,7 @@ class GameScript final : public GameRules {
     InventoryTransfer::Variables                                inventoryTransferVariables;
     InventoryTransfer::Text                                     inventoryTransferText;
     std::string_view                                            inventoryTransferFont;
+    const ItemRecord* itemRecordForQuery(size_t instance) const;
     ItemRecord                                                  brokenEyePrepared;
     int32_t                                                     bennetOreMission = 0, bennetOreTeaching = 0;
     struct PointGestureRolls {

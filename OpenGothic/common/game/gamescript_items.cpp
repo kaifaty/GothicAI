@@ -100,20 +100,32 @@ void GameScript::registerStockItems(modkit::ContentRegistry& registry) const {
     }
   }
 
-std::optional<std::string> GameScript::itemNameForQuery(size_t instance) {
+const ItemRecord* GameScript::itemRecordForQuery(size_t instance) const {
   if(instance<=UINT32_MAX) {
     const auto id = uint32_t(instance);
     if(id>=modkit::ContentRegistry::ModItemIdBase) {
       if(const auto* arch = owner.contentRegistry().findItemByRuntimeId(id))
-        return arch->record.name;
-      return std::nullopt;
+        return &arch->record;
+      return nullptr;
       }
     const auto definition = itemDefinitions.items.find(id);
     if(definition!=itemDefinitions.items.end())
-      return definition->second.name;
+      return &definition->second;
     if(itemDefinitions.brokenEye==instance)
-      return brokenEyePrepared.name;
+      return &brokenEyePrepared;
     }
+  return nullptr;
+  }
+
+std::optional<std::string> GameScript::itemNameForQuery(size_t instance) {
+  if(const auto* record = itemRecordForQuery(instance))
+    return record->name;
+  return std::nullopt;
+  }
+
+std::optional<int32_t> GameScript::itemValueForQuery(size_t instance) const {
+  if(const auto* record = itemRecordForQuery(instance))
+    return record->value;
   return std::nullopt;
   }
 
