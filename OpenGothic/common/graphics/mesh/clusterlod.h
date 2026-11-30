@@ -11,6 +11,8 @@ namespace ClusterLod {
 
 constexpr uint32_t MaxVertices = 64;
 constexpr uint32_t MaxTriangles = 64;
+constexpr uint32_t MaxFoliageVertices = 256;
+constexpr uint32_t MaxFoliageTriangles = 128;
 constexpr uint32_t NoGroup = std::numeric_limits<uint32_t>::max();
 
 using Point = std::array<float, 3>;
@@ -20,6 +22,14 @@ struct Vertex {
   Point                normal;
   std::array<float, 2> uv;
   uint32_t             color;    // RGBA8, red in the low byte
+  };
+
+struct Skin {
+  uint16_t first, second;
+  uint8_t weight; // weight of first; second uses the complement
+  std::array<uint8_t, 3> reserved{};
+
+  bool operator==(const Skin&) const = default;
   };
 
 struct Triangle {
@@ -57,6 +67,7 @@ struct Graph {
   std::vector<uint8_t>  indices;       // three meshlet-local indices per triangle
   std::vector<Cluster>  clusters;
   std::vector<Group>    groups;
+  std::vector<Skin>     skin;         // optional, parallel to vertices
 
   size_t byteSize() const; // payload bytes, excluding vector bookkeeping and capacity
   };
@@ -65,18 +76,24 @@ struct Graph {
 Graph build(std::span<const Vertex> vertices, std::span<const Triangle> triangles,
             std::span<const uint8_t> boundary);
 
-enum class StopReason { Reduction, Material, Boundary, Locked, Count };
+enum class StopReason { Reduction, Material, Boundary, Locked, Area, Count };
 enum class CensusVariant { Normal, NoMaterials, NoOpenBorder, NoBoundaries, NoAttributeSeams, AnyReduction, PositionsOnly };
 
 struct BuildStats {
   std::vector<float> positionErrorCm; // parallel to Graph::groups
   std::array<size_t, size_t(StopReason::Count)> stoppedGroups{}, stoppedTriangles{};
+  std::vector<float> dilationCm; // foliage transitions, parallel to Graph::groups
   };
 
 // Counterfactual variants are for the census and can discard material or boundary guarantees.
 Graph buildWithStats(std::span<const Vertex> vertices, std::span<const Triangle> triangles,
                      std::span<const uint8_t> boundary, BuildStats& stats,
                      CensusVariant variant = CensusVariant::Normal);
+
+// Tree profile. Mark bark triangles locked and keep their original geometry.
+Graph buildFoliage(std::span<const Vertex> vertices, std::span<const Triangle> triangles,
+                   std::span<const uint8_t> boundary, BuildStats& stats, bool logical128 = true,
+                   std::span<const Skin> skin = {});
 
 struct View {
   Point camera;

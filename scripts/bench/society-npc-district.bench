@@ -1,0 +1,29 @@
+# @headless
+# New game; OPENGOTHIC_SOCIETY_DISTRICT is the 2001-resident farm export.
+seed 73106
+world-check NEWWORLD.ZEN
+society district
+society resident 1000
+set time 22 59
+society nearby
+wait 5500
+society resident 1
+wait 33
+society district
+society resident 1
+# Save at a complete 100 ms lockstep cycle, so reload feeds identical 33/33/34 ms steps.
+wait 8433
+society nearby
+goto NW_BIGFARM_KITCHEN_OUT_01
+society nearby
+society resident 1000
+npccharacter placeprobe BAU_904_BAUER BAU_950_LOBART FP_STAND_CITY_17 native_meeting
+character save district-mid
+wait 266
+society resident 1000
+npccharacter placeprobe BAU_904_BAUER BAU_950_LOBART FP_STAND_CITY_17 native_eight_steps
+wait 43000
+society resident 0
+society resident 1000
+npccharacter placeprobe BAU_904_BAUER BAU_950_LOBART FP_STAND_CITY_17 native_arrival
+character save district-end

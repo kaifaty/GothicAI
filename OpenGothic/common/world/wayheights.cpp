@@ -80,6 +80,55 @@ float WayHeights::Profile::heightAt(const Tempest::Vec3& position) const {
   return center.y-(normal.x*offset.x+normal.z*offset.z)/normal.y;
   }
 
+std::pair<float,float> WayHeights::Profile::heightBounds(const Tempest::Vec3& at,float reach) const {
+  // heightAt interpolates the centre and normal between adjacent samples,
+  // then evaluates that support plane at the actual (possibly lateral) X/Z.
+  const auto direction=(to-from)/length;
+  const auto distance=(to.x-at.x)*direction.x+(to.z-at.z)*direction.z;
+  const auto index=[&](float d) { return std::min(size_t(std::clamp(d,0.f,length)/spacing),samples.size()-2); };
+  const auto first=index(distance-reach-1.f), last=index(distance+reach+1.f)+1;
+  float minY=at.y,maxY=at.y,dx=0,dz=0,nx=0,nz=0,ny=1;
+  for(auto i=first;i<=last;++i) {
+    const auto& s=samples[i];
+    minY=std::min(minY,s.position.y);
+    maxY=std::max(maxY,s.position.y);
+    dx=std::max(dx,std::abs(s.position.x-at.x));
+    dz=std::max(dz,std::abs(s.position.z-at.z));
+    nx=std::max(nx,std::abs(s.normal.x));
+    nz=std::max(nz,std::abs(s.normal.z));
+    ny=std::min(ny,s.normal.y);
+    }
+  const float pad=((dx+reach)*nx+(dz+reach)*nz)/ny+1.f;
+  return {minY-pad,maxY+pad};
+  }
+
+Tempest::Vec3 WayHeights::advanceEdge(const Tempest::Vec3& at,const Tempest::Vec3& from,const Tempest::Vec3& target,
+                                      float travel,const Profile* ground,bool terminal) {
+  const auto edge = target-from;
+  const float length2 = edge.x*edge.x+edge.z*edge.z;
+  if(length2>0.f && travel>0.f) {
+    const auto offset = at-from;
+    const float progress = std::clamp((offset.x*edge.x+offset.z*edge.z)/length2,0.f,1.f);
+    const float nextProgress = std::min(1.f,progress+travel/std::sqrt(length2));
+    auto next = from+edge*nextProgress;
+    const auto correction = next-at;
+    const float horizontal = std::sqrt(correction.x*correction.x+correction.z*correction.z);
+    if(horizontal>travel) {
+      next.x = at.x+correction.x*travel/horizontal;
+      next.z = at.z+correction.z*travel/horizontal;
+      const auto along = next-from;
+      next.y = from.y+edge.y*std::clamp((along.x*edge.x+along.z*edge.z)/length2,0.f,1.f);
+      }
+    // A live NPC/item tail follows its last anchor's support plane.
+    if(ground!=nullptr)
+      next.y=terminal ? ground->terminalHeightAt(next) : ground->heightAt(next);
+    return next;
+    }
+  if(length2==0.f && travel>0.f && target.y!=at.y)
+    return {at.x,at.y+std::copysign(std::min(std::abs(target.y-at.y),travel),target.y-at.y),at.z};
+  return at;
+  }
+
 const WayHeights::Profile& WayHeights::profile(const Tempest::Vec3& from,const Tempest::Vec3& to,
                                              float stepHeight,float slopeCos,const DynamicWorld& physics) {
   if(!profilesRead)
@@ -102,7 +151,8 @@ const WayHeights::Profile& WayHeights::profile(const Tempest::Vec3& from,const T
         break;
       const float difference=std::abs(hit.v.y-previousY);
       if(hit.n.y>0.f && hit.n.y>=slopeCos && difference<stepHeight+1.f)
-        return Profile::Sample{hit.v,hit.n};
+        // The cache reconstructs X/Z from the segment, while physics rounds them through metres.
+        return Profile::Sample{{at.x,hit.v.y,at.z},hit.n};
       begin=hit.v-Tempest::Vec3(0,.1f,0);
       }
     throw std::runtime_error("Simplified movement has no continuous ground support at "+

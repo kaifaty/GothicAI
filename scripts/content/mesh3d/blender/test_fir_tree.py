@@ -15,6 +15,7 @@ import pytest
 
 import fir
 import fir_hierarchy
+import fir_nanite
 import fir_tree
 import tree_bough_lod
 import tree_density
@@ -335,7 +336,8 @@ def test_spruce_a_has_the_size_of_the_intent_within_the_budget(spruce, config):
     metrics = spruce['metrics']
     assert metrics['fails'] == []
     assert metrics['triangles'] <= config['budget_tris'] == 48000
-    assert 44900 <= metrics['triangles'] <= 45400       # a bough's triangle is drawn once: 83 912 with the twins
+    assert metrics['triangles'] == 45_167
+    assert metrics['cards_total'] == 7_175
     assert 17.5 <= metrics['height_m'] <= 18.5
     assert .5 <= metrics['trunk_diameter_m'][1] <= .7 < metrics['trunk_diameter_m'][0]
     assert metrics['inside_out_parts'] == 0
@@ -527,6 +529,32 @@ def test_colour_0_is_laid_out_for_the_tree_wind(spruce):
     assert wood['colour'].shape[1] == boughs['colour'].shape[1] == 4
 
 
+def test_nanite_fir_uses_one_skin_per_attachment_and_shares_the_blade_fold(spruce):
+    from shapely.geometry import Polygon
+
+    tree = spruce['tree']
+    bones, bark, cards = fir_nanite.rig(tree)
+    assert {kind: sum(bone[1] == kind for bone in bones) for kind in range(4)} == {0: 1, 1: 4, 2: 34, 3: 235}
+    assert all(-1 <= bone[0] < index and (bone[0] == -1) == (index == 0) for index, bone in enumerate(bones))
+    assert (bark[:, 3] == 1).all() and int(cards[:, 3].sum()) == len(tree.cards)
+    for card in tree.cards:
+        first = card['first']
+        assert (cards[first:first + card['count'], :3] == cards[first, :3]).all()
+    for skin in (bark, cards):
+        rigid = skin[:, 0] == skin[:, 1]
+        assert (skin[rigid, 2] == 255).all() and ((skin[~rigid, 2] > 0) & (skin[~rigid, 2] < 255)).all()
+
+    uv = np.array(((0., 0.), (1., 0.), (1., 1.), (0., 1.)), np.float32)
+    faces = np.array(((0, 1, 2), (0, 2, 3)))
+    shape = Polygon(((1., 4.), (4., 1.), (9., 6.), (6., 9.)))
+    barycentric, index, root, relief = fir_nanite.stencil(uv, faces, shape, dict(cell=(0, 0, 10, 10)), 10)
+    np.testing.assert_allclose(barycentric.sum(axis=1), 1.)
+    seam = np.flatnonzero((barycentric[:, 1] == 0) & (barycentric[:, 3] == 0))
+    assert len(seam) >= 2 and (relief[seam] == 0.).all()
+    assert sum(np.isin(face, seam).sum() == 2 for face in index) >= 2
+    assert ((barycentric[:, 0] == 1.) & root).any()
+
+
 def test_a_seed_and_a_scale_give_another_spruce_of_the_same_kind(config, spruce, tmp_path):
     other = fir.build(config, tmp_path, 'fir-b', seed=48, scale=.8)['metrics']
     assert other['fails'] == []
@@ -561,10 +589,10 @@ def digest(tree) -> str:
     return h.hexdigest()
 
 
-def test_spruce_a_is_built_as_before_and_thin_is_a_separate_step(spruce):
+def test_spruce_a_rebuilds_deterministically_and_thin_is_a_separate_step(spruce):
     tree = spruce['tree']
-    # Built with fir_tree.py and fir.json from 0e7d1cc9, before the cost stand (#1545).
-    accepted = '8be2b1489a4c3f34cf2b5859855ac3250aea5823cbf9abeb5dab3d9e0cbc069a'
+    # Accepted geometry in reports/engine/2026-11-16-modern-trees/tree-crown-fix.md.
+    accepted = '0c89a6df799f6ee4f8d449dc622fbe658188bc25f405735265fd3b89401125a6'
     assert digest(tree) == accepted
     assert fir_tree.thin(tree, 1.) is tree
     full_width = np.ptp(tree.parts[1]['position'][:, :2], axis=0)
@@ -628,6 +656,8 @@ def test_designed_levels_preserve_the_crown_and_the_source_cards_wind(spruce, co
     level_wood, level_boughs = level.parts
     triangles = sum(len(part['index']) for part in level.parts)
     assert triangles <= int(tree.metrics['triangles'] * settings['share'])
+    if px == 200:
+        assert triangles <= 5_645
     assert triangles <= fir_tree.thin(tree, old_share, seed=4).metrics['triangles']
     assert (level_wood['owner'] == 0).all()
     assert any(len(card['members']) > 1 for card in level.cards)

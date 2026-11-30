@@ -170,11 +170,13 @@ bool calcMipIndex(out vec3 pagePos, out int mip, const float z, const vec3 norma
 
   mip   = shadowLod((shPos1 - shPos0.xy)*VSM_CLIPMAP_SIZE,
                     (shPos2 - shPos0.xy)*VSM_CLIPMAP_SIZE);
-  mip   = vsmCalcMipIndex(shPos0.xy, mip);
+  mip   = vsmCalcMipIndexAligned(shPos0.xy, mip, scene.vsmPageOrigin);
+  if(mip>=VSM_PAGE_MIPS)
+    return false;
 
-  pagePos = vec3(shPos0.xy / (1 << mip), shPos0.z);
+  pagePos = vec3(vsmSunPagePos(shPos0.xy, mip, scene.vsmPageOrigin), shPos0.z);
 
-  return mip<VSM_PAGE_MIPS;
+  return true;
   }
 
 void realMain() {
@@ -212,7 +214,7 @@ void realMain() {
 
   //if(mip>6)
   //  return;
-  ivec2 pageI = ivec2((page.xy*0.5+0.5)*VSM_PAGE_TBL_SIZE);
+  ivec2 pageI = ivec2(page.xy);
   markPage(ivec3(pageI, mip), page.z);
   }
 

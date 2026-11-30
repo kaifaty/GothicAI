@@ -30,7 +30,12 @@ const char* names[Zones]={"tick","finish_step","camera","observations","bench","
   "encode_shadows","encode_main","encode_water","encode_post","encode_ui",
   "animation_npc_pass","melee_shadow","melee_contacts","interactive_animation","logical_body_sync",
   "pfx_prepare","upload_wait","rt_scene",
-  "npc_pre_tick","npc_sort","npc_policy","collision_zones","interactive_tick","triggers_tick","npc_tick_near","npc_perception"};
+  "npc_pre_tick","npc_sort","npc_policy","collision_zones","interactive_tick","triggers_tick","npc_tick_near","npc_perception",
+  "npc_animation_catchup",
+  "world_pre_frame","visuals_prepare","wind_prepare","morph_prepare","strands_prepare","trees_prepare","levels_prepare","prepare_uniforms",
+  "storage_plan_scan","storage_plan_copy","storage_plan_history","clusters_commit","houses_tick","lights_tick","grass_update","commit_ubo",
+  "visibility_cpu","lighting_prep","gbuffer_record","sky_prepare",
+  "encode_record","bucket_publish"};
 const char* amountNames[Amounts]={"palette_calls","palette_bytes","identical_calls","identical_bytes",
   "patch_calls","patch_bytes","patch_blocks","grow_bytes","upload_execution_bytes","draw_calls","dispatch_calls",
   "bindless_texture_slots","bindless_buffer_slots","bindless_patched_slots",
@@ -45,7 +50,15 @@ const char* amountNames[Amounts]={"palette_calls","palette_bytes","identical_cal
   "hiz_history_early_clusters","hiz_history_early_meshlets","hiz_history_tested_clusters",
   "hiz_history_rejected_clusters","hiz_history_rejected_meshlets",
   "tree_bough_nodes","tree_bough_source_cards","tree_bough_parent_cards","tree_bough_triangles","tree_bough_height_mpx",
-  "tree_bough_active_bands","tree_bough_version_pairs","tree_bough_band_triangles","tree_level_bands","tree_shadow_bands"};
+  "tree_bough_active_bands","tree_bough_version_pairs","tree_bough_band_triangles","tree_level_bands","tree_shadow_bands",
+  "npc_simplified_ticked","npc_simplified_deferred","npc_simplified_native",
+  "society_anim_deferred","society_anim_catchup","society_npc_tick_skipped","npc_late_pose_candidates",
+  "npc_idle_wheel_deferred","npc_tier_candidates","npc_policy_candidates",
+  "npc_rest_routine_deferred","npc_rest_routine_deadline",
+  "wind_computed","wind_skipped",
+  "interactive_parked",
+  "objects_levels_n","objects_tree_n","tree_fade_computed","tree_fade_skipped","levels_computed","levels_skipped",
+  "lod_cache_mismatch","storage_growths","levels_verified","buckets_total","buckets_refreshed"};
 uint64_t ns() {
   return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
   }
@@ -172,6 +185,14 @@ struct Recorder {
 // Process-lifetime storage protects a late async upload scope during shutdown.
 // The bounded diagnostic buffer is explicitly flushed after rendering stops.
 Recorder& recorder() { static Recorder* value=new Recorder; return *value; }
+
+// A recording thread adopts its frame's record so its scopes and GPU submissions attribute to that
+// frame, not to whichever attempt the main thread currently holds. Records live for the process
+// lifetime, so an adopted record stays valid after the main attempt ends.
+static thread_local Record* t_profileRecord = nullptr;
+static Record* curRecord() {
+  return t_profileRecord!=nullptr ? t_profileRecord : recorder().current.load(std::memory_order_acquire);
+  }
 TextureRecord* textureRecord(FrameProfile::TextureActivity activity) {
   auto& recorder=::recorder();
   if(recorder.textures==nullptr || recorder.closed.load())
@@ -211,9 +232,17 @@ void FrameProfile::sample(std::string_view segment, uint64_t frame) {
   const auto length=std::min(segment.size(),sizeof(r->segment)-1);
   std::memcpy(r->segment,segment.data(),length); r->segment[length]=0; r->frame=frame;
   }
+bool FrameProfile::hasSample() {
+  const auto* r=recorder().current.load(std::memory_order_acquire);
+  return r!=nullptr && r->segment[0]!=0;
+  }
+void* FrameProfile::captureContext() { return curRecord(); }
+void FrameProfile::adoptContext(void* record) { t_profileRecord = static_cast<Record*>(record); }
+void FrameProfile::dropContext() { t_profileRecord = nullptr; }
+
 FrameProfile::Scope::Scope(Zone zone, bool include):zone(zone) {
   if(!include || !enabled()) return;
-  if(include) record=recorder().current.load(std::memory_order_acquire);
+  if(include) record=curRecord();
   if(include && record==nullptr && zone==Zone::StorageUploadWorker)
     record=recorder().latest.load(std::memory_order_acquire);
   if(record!=nullptr) begin=ns();
@@ -258,13 +287,13 @@ void FrameProfile::Attempt::outcome(Outcome value) { if(record!=nullptr) static_
 void FrameProfile::Attempt::flag(Flag value) { if(record!=nullptr) static_cast<Record*>(record)->flags|=uint32_t(value); }
 void FrameProfile::add(Amount amount,uint64_t value) {
   if(!enabled()) return;
-  auto* r=recorder().current.load(std::memory_order_acquire);
+  auto* r=curRecord();
   if(r==nullptr && amount==Amount::UploadBytes) r=recorder().latest.load(std::memory_order_acquire);
   if(r!=nullptr) r->amounts[size_t(amount)].fetch_add(value,std::memory_order_relaxed);
   }
 void FrameProfile::npcAnimation(size_t tier,size_t policy,bool visible,uint64_t elapsedNs) {
   if(!enabled()) return;
-  if(auto* r=recorder().current.load(std::memory_order_acquire)) {
+  if(auto* r=curRecord()) {
     auto& cell=r->npcAnimation[(tier*4+policy)*2+size_t(visible)];
     cell.calls.fetch_add(1,std::memory_order_relaxed);
     cell.sum.fetch_add(elapsedNs,std::memory_order_relaxed);
@@ -313,7 +342,7 @@ void FrameProfile::gpuCompletedNs(void* record, uint64_t gpuNs, bool valid) {
 
 void* FrameProfile::geometrySubmitted() {
   if(!enabled()) return nullptr;
-  auto* record=recorder().current.load(std::memory_order_acquire);
+  auto* record=curRecord();
   if(record!=nullptr) record->geometryBuffers.fetch_add(1,std::memory_order_relaxed);
   return record;
   }
@@ -330,7 +359,7 @@ void FrameProfile::geometryCompleted(void* record, uint64_t triangles, bool vali
 
 void* FrameProfile::gpuPassesSubmitted() {
   if(!enabled()) return nullptr;
-  return recorder().current.load(std::memory_order_acquire);
+  return curRecord();
   }
 
 void FrameProfile::gpuPassesCompleted(void* record, std::vector<GpuPass>&& passes) {

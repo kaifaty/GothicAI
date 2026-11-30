@@ -1,8 +1,10 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
 class World;
+class Npc;
 
 // The world of the society stand (docs/society-sim.md, «Интерфейсы → 1. Выгрузка мира», format v3): the
 // waynet and its freepoints, every mobsi, every NPC with the daily routine in force. It reads the world and
@@ -16,5 +18,7 @@ struct Result {
   };
 
 Result build(World& world);
+// Resolve once at export time; the ordinal depends on the startup positions.
+Npc* atKey(World& world, std::string_view key);
 
 }

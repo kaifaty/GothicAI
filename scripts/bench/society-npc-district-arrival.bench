@@ -1,0 +1,11 @@
+# @headless
+# Start at the teacher district's mid-route checkpoint, 82,943,000 game ms.
+society resident 1000
+wait 41233
+society resident 1000
+wait 33
+society district
+society resident 1000
+character save district-arrival
+wait 2000
+character save district-end

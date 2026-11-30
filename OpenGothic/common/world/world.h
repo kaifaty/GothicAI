@@ -6,6 +6,7 @@
 #include <string>
 #include <functional>
 #include <array>
+#include <optional>
 
 #include "worlddata.h"
 #include "graphics/mesh/animation.h"
@@ -19,6 +20,8 @@
 #include "graphics/itemview.h"
 #include "game/gamerules.h"
 #include "game/rpgvocabulary.h"
+#include "modkit/contentregistry.h"
+#include "modkit/entityid.h"
 #include "physics/dynamicworld.h"
 #include "worldobjects.h"
 #include "worldsound.h"
@@ -40,10 +43,16 @@ class Interactive;
 class GlobalFx;
 class ClothVisual;
 class MdlVisual;
+class SocietyProjection;
+class ResidentDistrict;
 struct PhysicsNoise;
 struct HeroDeed;
 struct ItemRecord;
 struct FocusRecord;
+namespace modkit {
+class ModHost;
+struct QuestRuntimeState;
+}
 
 class World final : public ClothWorld, public BloodDecalSource, public PhysicsHost {
   public:
@@ -84,6 +93,47 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 insertPlayer(std::unique_ptr<Npc>&& npc, std::string_view waypoint);
     void                 setPlayer(Npc* npc);
     void                 postInit();
+    void                 addResidentDistrict(const std::filesystem::path& path, double clockRate);
+    ResidentDistrict*    residentDistrict() { return residents.get(); }
+    void                 startSocietyProjection(double clockRate);
+    void                 restoreSocietyProjection(double clockRate, Serialize& archive);
+    void                 saveSocietyProjection(Serialize& archive);
+    bool                 societyHoldsRoutine(const Npc& npc, std::string_view blocker);
+    void                 retainDeferredSocietyRoutine(const Npc& npc);
+    bool                 societyHoldsRoutineAfterTick(const Npc& npc) const;
+    bool                 societyEarlyTickEnabled() const;
+    bool                 societyAnimationEnabled() const;
+    bool                 societyHoldsAnimation(const Npc& npc, uint64_t leadMs=0) const;
+    std::string_view     societyVisibilityBlocker(const Npc& npc) const;
+    std::string_view     societyVisibilityBlocker(const Npc& npc, const AnimationLod::View& view) const;
+    void                 recordSocietyRoutineExecution(bool skipped);
+    void                 recordSocietyEarlyTick(const Npc& npc);
+    void                 sleepSocietyNpc(Npc& npc);
+    void                 wakeSocietyNpc(Npc& npc);
+    void                 noteIdleNpcChange(Npc& npc) { wobj.noteIdleNpcChange(npc); }
+    uint64_t             npcCadenceClock() const { return wobj.simTickClock; }
+    uint64_t             npcAnimationClock() const { return wobj.npcAnimationClock; }
+    void                 finishWalkInterval(Npc& npc) { wobj.finishWalkInterval(npc); }
+    void                 clearWalkIntervals() { wobj.clearWalkIntervals(); }
+    void                 noteSocietyWalkDispatch(Npc& npc, bool held) {
+      if(held) {
+        ++wobj.societyWalkOwnedCount;
+        ++wobj.simTiers.societyWalkHolds;
+        }
+      else if(wobj.societyWalkOwnedCount>0) {
+        --wobj.societyWalkOwnedCount;
+        ++wobj.simTiers.societyWalkMaterializations;
+        }
+      wobj.simTiers.societyWalkOwned = wobj.societyWalkOwnedCount;
+      wobj.updateSocietyDispatch(npc);
+      }
+    bool                 persistentSocietyEnabled() const;
+    void                 prepareSocietyTick(uint64_t dt);
+    void                 noteNpcCellChange(Npc& npc) { wobj.noteNpcCellChange(npc); }
+    void                 stopFarFight(Npc& npc) { wobj.stopFarFight(npc); }
+    void                 invalidateNpcTiers() { wobj.npcTiersRebuild = true; }
+    void                 updateSocietyInterest();
+    std::optional<bool>  stepSocietyRoute(Npc& npc, const WayPoint* destination, uint64_t dt, float destDist);
     std::string_view     name() const override { return wname; }
     double               loadMilliseconds() const { return worldLoadMs; }
     const std::vector<WorldObjects::PlacedItem>& placedItemCensus() const { return wobj.placedItemCensus(); }
@@ -159,6 +209,20 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     uint32_t             itmId(const void* ptr) const;
     Item*                itmById(uint32_t id);
 
+    modkit::EntityId     allocEntityId();
+    void                 observeEntityId(modkit::EntityId id);
+    modkit::ItemUid      allocItemUid();
+    void                 observeItemUid(modkit::ItemUid uid);
+    modkit::ContentRegistry&       contentRegistry();
+    const modkit::ContentRegistry& contentRegistry() const;
+    modkit::ModHost*               modHost();
+    const modkit::ModHost*         modHost() const;
+    void                           syncModQuest(const modkit::QuestRuntimeState& quest, std::string_view newEntry);
+    bool                           setModNpcRoutine(Npc& npc, std::string_view routineName);
+    Npc*                 findNpcByEntityId(modkit::EntityId id) const { return wobj.findNpcByEntityId(id); }
+    Interactive*         findInteractiveByEntityId(modkit::EntityId id) const { return wobj.findInteractiveByEntityId(id); }
+    Item*                findItemByEntityId(modkit::EntityId id) const { return wobj.findItemByEntityId(id); }
+
     const WayPoint*      findPoint(std::string_view name, bool inexact=true) const;
     const WayPoint*      findWayPoint(std::string_view name) const;
     void                 forEachWayPoint(const std::function<void(const WayPoint&)>& f) const;
@@ -166,7 +230,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     const WayPoint*      findWayPoint(const Tempest::Vec3& pos, const std::function<bool(const WayPoint&)>& f) const;
     const WayPoint*      findWayPoint(const Tempest::Vec3& pos, std::string_view name) const;
 
-    const WayPoint*      findFreePoint(const Npc& pos,           std::string_view name) const;
+    const WayPoint*      findFreePoint(const Npc& npc, std::string_view name, std::vector<const WayPoint*>* occupied=nullptr) const;
     const WayPoint*      findFreePoint(const Tempest::Vec3& pos, std::string_view name) const;
 
     const WayPoint*      findNextFreePoint(const Npc& pos, std::string_view name) const;
@@ -183,7 +247,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     WayPath              wayTo(const Npc& pos,const WayPoint& end) const;
     WayPath              wayTo(const WayPoint& begin, const WayPoint& end) const;
     const WayHeights::Profile& groundProfile(const Tempest::Vec3& from,const Tempest::Vec3& to,
-                                             float stepHeight,float slopeCos) const;
+                                             uint32_t guild) const;
 
     WorldView*           view()     const { return wview.get();    }
     WorldSound*          sound()          { return &wsound;        }
@@ -288,6 +352,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     // the velocity an arrow, a bolt leaves with to fall onto the target
     static Tempest::Vec3 bulletVelocity(const Tempest::Vec3& from, const Tempest::Vec3& to);
     Bullet&              shootSpell(const Item &itm, const Npc &npc, const Npc *target);
+    bool                 hasActiveProjectileFrom(const Npc& npc) const;
     void                 applySpellImpact(int32_t spellId, const Tempest::Vec3& point, Npc* caster, Npc* target);
     void                 startSpellField(int32_t spellId, const Tempest::Vec3& point, Npc* caster, Npc* target);
     size_t               spellFieldCount() const { return spellFields.size(); }
@@ -300,7 +365,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 sendImmediatePerc(Npc& self, Npc& other, Npc& victim, int32_t perc);
     void                 sendImmediatePerc(Npc& self, Npc& other, Npc& victim, Item& item, int32_t perc);
 
-    bool                 isInSfxRange(const Tempest::Vec3& pos) const;
+    bool                 isInSfxRange(const Tempest::Vec3& pos,float margin=0.f) const;
     bool                 isInPfxRange(const Tempest::Vec3& pos) const;
     // A headless run that stands in for the rendered game: the camera origin the renderer would hand to
     // its particle range after this step. Without it a headless world treats every point as in range.
@@ -324,7 +389,9 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     std::vector<Vob::AttachmentSnapshot> vobAttachmentSnapshot(uint32_t zenId) const { return wobj.vobAttachmentSnapshot(zenId); }
 
   private:
+    friend class SocietyProjection;
     friend struct WorldDataContract;
+    friend struct NpcDefinitionContract;
     friend struct WayHeightsContract;
     double               worldLoadMs = 0;
     bool                 textureLoadingPending = true;
@@ -362,6 +429,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     std::unique_ptr<GlobalEffects>        globFx;
     WorldSound                            wsound;
     WorldObjects                          wobj;
+    std::unique_ptr<SocietyProjection>    societyProjection;
+    std::unique_ptr<ResidentDistrict>     residents;
     struct StuckArrow {
       ItemView mesh; // with the arrow's effect while it fades (graphics/itemview)
       std::string visual;
@@ -400,6 +469,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
       };
     std::vector<SpellField>               spellFields;
     std::unique_ptr<Npc>                  lvlInspector;
+    modkit::IdGenerator                   fallbackModIds;
+    modkit::ContentRegistry               fallbackRegistry;
 
     auto         roomAt(const asset::BspNode &node) -> std::string_view;
     auto         portalAt(std::string_view tag) -> BspSector*;

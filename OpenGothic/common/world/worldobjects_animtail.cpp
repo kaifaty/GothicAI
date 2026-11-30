@@ -26,11 +26,19 @@ void WorldObjects::updateAnimationTail(uint64_t dt, const Npc* player, bool skip
     Watch()  { begin(); }
     ~Watch() { end();   }
     } watch;
-  const auto& plan = tailPlan;
+  // A damage script can invalidate the plan. Even a full tail pass must leave
+  // the actors owned by the far fight alone, including in check mode.
+  const auto nativeStep = [&](Step step, auto run, auto check) {
+    loop(npcArr,tailPlan,step,[&](Npc& npc,bool planned) {
+      if(!npc.farOpponent) run(npc,planned);
+      },[&](Npc& npc) {
+      if(!npc.farOpponent) check(npc);
+      });
+    };
   uint64_t shadows = 0, logical = 0;
 
   // the own heads' faces: the eyes aim from the heads as posed now; the deformation goes out on this thread
-  loop(npcArr,plan,Face,[](Npc& npc,bool) {
+  nativeStep(Face,[](Npc& npc,bool) {
     npc.updateFace();
     },[](Npc& npc) {
     npc.checkSkippedTailStep(Face);
@@ -39,7 +47,7 @@ void WorldObjects::updateAnimationTail(uint64_t dt, const Npc* player, bool skip
   // Retiring a shadow window can also run damage scripts here. Scripts may
   // append or remove NPCs, so retain neither vector iterators nor references.
   FrameProfile::Scope meleeShadow(FrameProfile::Zone::MeleeShadow);
-  loop(npcArr,plan,Shadow,[&](Npc& npc,bool planned) {
+  nativeStep(Shadow,[&](Npc& npc,bool planned) {
     if(!planned && animationPassSkips(npc,player,skipFar,frozen))
       return;
     ++shadows;
@@ -62,7 +70,7 @@ void WorldObjects::updateAnimationTail(uint64_t dt, const Npc* player, bool skip
 
   FrameProfile::Scope meleeContacts(FrameProfile::Zone::MeleeContacts);
   owner.physic()->flushShadowBlades();
-  loop(npcArr,plan,Contacts,[](Npc& npc,bool) {
+  nativeStep(Contacts,[](Npc& npc,bool) {
     const bool window = npc.hasMeleeWindow();
     npc.resolveMeleeContacts();
     if(window)
@@ -92,7 +100,7 @@ void WorldObjects::updateAnimationTail(uint64_t dt, const Npc* player, bool skip
                                  logic.waitEarly,logic.waitLate,logic.reanchoredCount(),logic.bodySamples,logic.weaponSamples};
   {
   FrameProfile::Scope logicalBodies(FrameProfile::Zone::LogicalBodySync);
-  loop(npcArr,plan,Logic,[&](Npc& npc,bool) {
+  nativeStep(Logic,[&](Npc& npc,bool) {
     ++logical;
     npc.syncLogicalBodyState();
     },[](Npc& npc) {

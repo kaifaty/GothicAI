@@ -197,7 +197,7 @@ bool projectCluster(const Cluster cluster, out vec4 aabb, out float depthMin) {
 bool pageBoundsTest(in vec4 aabb, const ivec3 page, const ivec2 sz) {
   aabb /= (1u << page.z);
   aabb = (aabb*0.5+0.5); // [0..1]
-  aabb = (aabb*VSM_PAGE_TBL_SIZE - page.xyxy);
+  aabb = (aabb*VSM_PAGE_TBL_SIZE + vsmMipPageBias(page.z, scene.vsmPageOrigin).xyxy - page.xyxy);
   if(aabb.z < 0 || sz.x <= aabb.x)
     return false;
   if(aabb.w < 0 || sz.y <= aabb.y)

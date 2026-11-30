@@ -102,6 +102,10 @@ uint shadowPageId = 0;
 #if defined(VIRTUAL_SHADOW) && !defined(GL_VERTEX_SHADER)
 // the meshlet's vertices in clip space (x, y, w): the facing of its triangles (meshShader)
 shared vec3 vsmClip[MaxVert];
+#if defined(ATEST) && (MESH_TYPE==T_OBJ)
+#define SUN_CROWN_PAGE_CULL
+shared uint vsmOutside[MaxVert];
+#endif
 #endif
 
 #if defined(VIRTUAL_SHADOW)
@@ -132,7 +136,7 @@ vec4 mapViewportOrtho(const uint data, vec4 pos, out float clipDistance[4]) {
   pos.xy /= float(1u << page.z);
 
   pos.xy = (pos.xy*0.5+0.5); // [0..1]
-  pos.xy = (pos.xy*VSM_PAGE_TBL_SIZE - page.xy);
+  pos.xy = (pos.xy*VSM_PAGE_TBL_SIZE + vsmMipPageBias(page.z, scene.vsmPageOrigin) - page.xy);
 
   {
     clipDistance[0] = 0   +pos.x;
@@ -187,6 +191,10 @@ vec4 processVertexVsm(out Varyings var, const Vertex vert, const uint bucketId, 
 
   float clip[4];
   pos4 = mapViewport(pos4, clip);
+#if defined(SUN_CROWN_PAGE_CULL)
+  vsmOutside[laneID] = (clip[0]<0.0 ? 1u : 0u) | (clip[1]<0.0 ? 2u : 0u) |
+                       (clip[2]<0.0 ? 4u : 0u) | (clip[3]<0.0 ? 8u : 0u);
+#endif
 #if defined(GL_VERTEX_SHADER)
   [[unroll]] for(int i=0; i<4; ++i)
     gl_ClipDistance[i] = clip[i];
@@ -390,6 +398,12 @@ void meshShader(const uvec4 task, const uint materialRef) {
     const bool bothSides = false;
 #endif
     gl_MeshPrimitivesEXT[laneID].gl_CullPrimitiveEXT = det>0.0 && (!omni || !twoSided) && !bothSides;
+#if defined(SUN_CROWN_PAGE_CULL)
+    // All three vertices must lie strictly outside the same edge of the page.
+    if(!omni && (bucket[bucketId].flags & BK_CROWN)!=0u &&
+       (vsmOutside[prim.x] & vsmOutside[prim.y] & vsmOutside[prim.z])!=0u)
+      gl_MeshPrimitivesEXT[laneID].gl_CullPrimitiveEXT = true;
+#endif
     }
 #endif
   }
@@ -414,10 +428,14 @@ void main() {
   const uint payloadId = workIndex + firstMeshlet;
   const uvec4 task     = payload[payloadId];
 #if defined(TREE_BOUGH_CARDS)
+#if defined(MATERIAL_MAPS)
+  uint materialRef = boughBucket(task);
+#else
   const uint materialRef = boughBucket(task);
+#endif
 #elif defined(HISTORY_PAYLOAD)
   // Both history phases use this same vertex shader and carry the unchanged payload index.
-#if defined(TREE_BOUGH_JOINT)
+#if defined(TREE_BOUGH_JOINT) || (MESH_TYPE==T_OBJ && defined(MATERIAL_MAPS))
   uint materialRef = payloadId;
 #else
   const uint materialRef = payloadId;
@@ -441,6 +459,10 @@ void main() {
     if((obj.animPtr & BoughJointTag)!=0u || boughBandActive(boughBandWord(obj)))
       materialRef = payloadId | BoughJointTag;
   }
+#endif
+
+#if MESH_TYPE==T_OBJ && defined(GBUFFER_MOTION) && defined(MATERIAL_MAPS)
+  materialRef |= canopyNormalTag(task.x);
 #endif
 
 #if defined(VIRTUAL_SHADOW)

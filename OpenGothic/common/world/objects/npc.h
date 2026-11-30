@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <map>
 #include "animationsound.h"
 #include "particletarget.h"
 #include "cameratarget.h"
@@ -11,6 +12,7 @@
 #include "game/gametime.h"
 #include "game/movealgo.h"
 #include "game/inventory.h"
+#include "modkit/entityid.h"
 #include "game/fightalgo.h"
 #include "game/archerai.h"
 #include "game/gamerules.h"
@@ -29,6 +31,8 @@
 #include "world/activityevents.h"
 #include "world/aiqueue.h"
 #include "world/npclogicalstate.h"
+#include "world/npcsimtick.h"
+#include "physics/npcwalkcursor.h"
 #include "world/objects/attention.h"
 #include "world/objects/archer.h"
 #include "world/objects/npcroutinetable.h"
@@ -181,13 +185,14 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     NpcSimTier simTier() const { return simTierValue; }
     bool       hasSimTier() const { return simTierAssigned; }
     void       setSimTier(NpcSimTier t);
-    void       setSimTierOverride(std::optional<NpcSimTier> t) { simTierOverrideValue = t; }
+    void       setSimTierOverride(std::optional<NpcSimTier> t);
     auto       simTierOverride() const -> std::optional<NpcSimTier> { return simTierOverrideValue; }
 
     bool       isPlayer() const;
     void       setWalkMode(WalkBit m);
     WalkBit    walkMode() const;
     bool       usesSimplifiedMovement() const;
+    bool       canDeferIdleMonsterTick() const;
     bool       graphMovementFallback() const { return simpleMovement.nativeFallback; }
     bool       nativeCombatMovement() const;
     bool       nativeMobsiApproach() const;
@@ -196,6 +201,15 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     float      simplifiedMoveSpeed() const;
     // The same in another walk mode (WM_Walk, WM_Run), cm per ms of world time: the society export.
     float      simplifiedMoveSpeed(WalkBit mode) const;
+    bool       hasCampfireActivity() const;
+    bool       canSuspendCampfireBody() const;
+    bool       hasRestingBodyActivity() const;
+    bool       canSuspendRestingBody() const;
+    bool       bodySuspended() const { return physic.bodySuspended(); }
+    bool       restingBodySuspended() const { return restingBody && bodySuspended(); }
+    bool       suspendDistantBody(bool resting);
+    void       resumeBody();
+
     void       tick(uint64_t dt);
     const NpcLogicalState& logicalBodyState() const { return logicalBody; }
     void       syncLogicalBodyState(bool rebuild=false);
@@ -205,6 +219,9 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
 
     auto       world() -> World&;
     auto       world() const -> const World&;
+
+    modkit::EntityId entityId() const { return entId; }
+    void             setEntityId(modkit::EntityId id) { entId = id; }
 
     auto       centerPosition() const -> Tempest::Vec3;
     auto       collosionCenter() const -> Tempest::Vec3;
@@ -225,15 +242,28 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void       updateTransform();
     // Animation LOD (world/animationlod.h): an NPC outside the frustum keeps the
     // skipped frames' dt here; the next updateAnimation of any caller applies it.
-    void       deferAnimation(uint64_t dt) { animLodPendingDt += dt; }
+    void       deferAnimation(uint64_t dt);
+    void       deferDistantAnimation(uint64_t dt, uint64_t now) {
+      deferAnimation(dt);
+      visual.skipAnimationSoundsThrough(now);
+      }
     bool       hasDeferredAnimation() const { return animLodPendingDt>0; }
+    void       deferSocietyAnimation(uint64_t dt);
+    bool       hasSocietyAnimationDebt() const { return societyAnimationDebt || societyPoseSuspended; }
+    bool       needsLayerPoseUpdate() const { return visual.pose().needsLayerPoseUpdate(); }
+    bool       canPauseDistantPose(uint64_t gestureLead) const;
+    bool       settledFurniturePose() const;
     // Logic is about to read this NPC's bones: apply the deferred frames now.
     // Main thread only, outside the parallel pass; a no-op otherwise.
     void       syncDeferredAnimation() const;
     // Whose pose the world logic reads every frame: never deferred.
-    bool       animationLodPinned() const;
+    bool       animationLodPinned(bool allowSettledFurniture=false) const;
     void       setAnimationLodTargeted(bool t) { animLodTargeted = t; }
     uint32_t   animationLodSeed() const { return animLodSeed; }
+    // Far NPC tick (world/npcsimtick.h): world time not yet handed to tick(), its rhythm. Runtime only, not saved.
+    auto       simTick() -> NpcSimTick::State& { return simTickState; }
+    auto       simTick() const -> const NpcSimTick::State& { return simTickState; }
+    uint64_t   pendingSimTick() const;
 
     std::string_view displayName() const;
     auto       displayPosition() const -> Tempest::Vec3;
@@ -351,7 +381,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     int32_t    talentValue(Talent t) const;
     int32_t    hitChance(Talent t) const;
 
-    void       setRefuseTalk(uint64_t milis);
+    void       setRefuseTalkSeconds(int32_t seconds);
     bool       isRefuseTalk() const;
 
     int32_t    mageCycle() const;
@@ -406,7 +436,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      loseActivityReservation();
     ActivityEvents::Stage activityStage() const { return activityEvents.stage; }
     // external AI control (ai_bridge): routines and script perceptions are paused
-    void      setExternalControl(bool e) { externalCtrl = e; }
+    void      setExternalControl(bool e);
     bool      isExternalControl() const  { return externalCtrl; }
 
     bool      canSwitchWeapon() const;
@@ -498,7 +528,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      setAimLook(const Tempest::Vec3& dir) { stanceLook = dir; }
     auto      aimLook()   const -> Tempest::Vec3 { return stanceLook; }
     // the animation of that name plays k times as fast from its next start (the reload by dexterity)
-    void      setAnimSpeed(std::string_view name, float k) { visual.setAnimSpeed(name,k); }
+    void      setAnimSpeed(std::string_view name, float k) { if(walkInterval) wakeSociety(); visual.setAnimSpeed(name,k); }
     // how far the animation of that name has played, 0..1; -1: it does not play
     float     animProgress(std::string_view name) const;
     auto      manualAimPoint() const -> Tempest::Vec3 { return manualPoint; }
@@ -673,7 +703,6 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      addRoutine(gtime s, gtime e, uint32_t callback, std::string_view point);
     // a day the scripts did not give (ai_bridge, the director's npc's): entries added after this replace it
     void      clearRoutine();
-    void      excRoutine(size_t callback);
 
     // the daily routine, read-only: for tools outside the scripts (the AI bridge)
     struct RoutineInfo final {
@@ -687,6 +716,21 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     // Index (in forEachRoutine order) of the entry in force now, -1 without routines: diagnostics only.
     int       currentRoutineIndex() const;
     ScriptFn  currentState() const { return aiState.funcIni; }
+    static bool supportsSocietyActivity(const ActivityEvents::Record& activity);
+    const WayPoint* societyWaitingPoint() const;
+    bool      societyFurnitureHold() const;
+    bool      societyGestureNeedsPose(uint64_t leadMs) const;
+    std::string_view societyRoutineBlocker(std::string_view state, bool groupPilot, bool wide) const;
+    bool      trySocietyEarlyTick();
+    bool      societyWalkReady() const;
+    void      stepSocietyWalk(uint64_t dt);
+    bool      societyWalkOwned() const { return societyWalkOwnedValue; }
+    void      holdSocietyWalk();
+    void      releaseSocietyWalk();
+    void      applySimTier(NpcSimTier t);
+    bool      canDeferIdleMonsterBody() const;
+    bool      canSleepMonsterRest() const;
+    void      wakeSociety();
     // The initializer has run; installing funcIni alone does not start the state.
     bool      isStateStarted() const { return aiState.started; }
     Npc*      stateOther() const { return currentOther; }  // ai_bridge: whom the script state is about
@@ -760,27 +804,39 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
 
     auto      inventory() const -> const Inventory& { return invent; }
     size_t    itemCount  (size_t id) const;
+    size_t    itemCountByUid(modkit::ItemUid uid) const;
     Item*     activeWeapon();
     Item*     getItem    (size_t id);
+    Item*     getItemByUid(modkit::ItemUid uid);
     Item*     addItem    (size_t id, size_t amount);
     Item*     addItem    (std::unique_ptr<Item>&& i);
     Item*     takeItem   (Item& i);
     void      onWldItemRemoved(const Item& itm);
     void      delItem    (size_t id, uint32_t amount);
+    void      delItemByUid(modkit::ItemUid uid, uint32_t amount);
     void      useItem    (size_t item);
     void      useItem    (size_t item, uint8_t slotHint, bool force);
+    void      useItemByUid(modkit::ItemUid uid);
+    void      useItemByUid(modkit::ItemUid uid, uint8_t slotHint, bool force);
     void      beginItemUseEffect(const Item& item);
     bool      startItemUse(const Item& item, bool allowMissing);
     std::string itemUseInHandAnimation(const Item& item) const;
     bool      isUsingItemInHand() const;
     void      setCurrentItem(size_t item);
     void      unequipItem(size_t item);
+    void      unequipItemByUid(modkit::ItemUid uid);
     void      addItem    (size_t id, Interactive& chest, size_t count=1);
     void      addItem    (size_t id, Npc& from,          size_t count=1);
     void      moveItem   (size_t id, Interactive& to,    size_t count=1);
     void      sellItem   (size_t id, Npc& to,            size_t count=1);
     void      buyItem    (size_t id, Npc& from,          size_t count=1);
     void      dropItem   (size_t id,                     size_t count=1);
+    void      addItemByUid (modkit::ItemUid uid, Interactive& chest, size_t count=1);
+    void      addItemByUid (modkit::ItemUid uid, Npc& from,          size_t count=1);
+    void      moveItemByUid(modkit::ItemUid uid, Interactive& to,    size_t count=1);
+    void      sellItemByUid(modkit::ItemUid uid, Npc& to,            size_t count=1);
+    void      buyItemByUid (modkit::ItemUid uid, Npc& from,          size_t count=1);
+    void      dropItemByUid(modkit::ItemUid uid,                     size_t count=1);
     void      clearInventory();
     Item*     currentArmor();
     Item*     currentMeleeWeapon();
@@ -826,10 +882,12 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      clearAiQueue();
 
     auto      currentWayPoint() const -> const WayPoint* { return currentFp; }
+    auto      lockedWayPoint() const -> const WayPoint* { return currentFpLock.point(); }
     auto      currentGoToPoint() const -> const WayPoint* { return go2.wp; }
     auto      navigationPath() const -> const WayPath& { return wayPath; }
     auto      currentTaPoint() const -> const WayPoint*;
     void      attachToPoint(const WayPoint* p);
+    bool      isOnFreePoint(std::string_view name) const;
     GoToHint  moveHint() const { return go2.flag; }
     // Passive navigation telemetry: reads the active destination or a ready go-to queue head.
     struct NavigationGoal final {
@@ -841,6 +899,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       std::string_view name;
       };
     auto      navigationGoal() const -> NavigationGoal;
+    // Called by World for an admitted society route. Steps the existing waypoint walk once.
+    bool      stepSocietyWaypoint(uint64_t dt, float destDist);
     // Radius and full height of the landscape-query capsule, in game centimeters.
     auto      navigationCapsule() const -> Tempest::Vec2 {
       return {physic.capsuleRadius(),physic.capsuleHeight()};
@@ -967,6 +1027,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      updateWeaponSkeleton();
     void      tickTimedEvt(Animation::EvCount &ev);
     void      tickRegen(int32_t& v,const int32_t max,const int32_t chg, const uint64_t dt);
+    bool      implSetPosition(const Tempest::Vec3& pos, bool keepBodySuspended);
     void      setViewPosition(const Tempest::Vec3& pos);
     void      syncCharacterVirtualSupport(const Tempest::Vec3& pos);
     bool      tickCast(uint64_t dt);
@@ -993,7 +1054,10 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool      implGoTo   (uint64_t dt);
     bool      implGoTo   (uint64_t dt, float destDist);
     bool      implSimpleGoTo(uint64_t dt, float destDist);
+    bool      advanceSimpleEdge(uint64_t dt, const Tempest::Vec3& target);
+    auto      societyRouteDestination() const -> const WayPoint*;
     bool      nativeBodyAction() const;
+    bool      hasNativeCombatActivity() const;
     auto      pendingSimpleGoTo() const -> const AiQueue::AiAction*;
     static bool simplifiedMovementEnabled();
     void      fallbackSimpleMovement(std::string_view reason, bool ground = false);
@@ -1024,19 +1088,31 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
 
     bool      isPlayerEnabledState(const ::AiState& st) const;
     void      tickRoutine();
+    void      finishState(bool noFinalize, uint16_t reason);
     void      runStateInit();
-    void      startActivityEvents(const ActivityDefinitions::MobActivity* activity);
-    bool      armActivityEvents();
-    void      tickActivityEvents();
+    void      startActivityEvents(const ActivityEvents::Record* activity);
+    void      restoreActivityEvents(const ActivityEvents::Record* activity);
+    void      tickActivityEvents(bool runLoop);
     void      tickActivityDeadline();
+    bool      tickBenchOverride(uint64_t dt);
     void      fireActivityWatchdog();
     void      dropActivityCommand();
     void      stepActivityEvents(uint16_t wakes);
+    void      seekActivityPoint(uint16_t wakes);
+    bool      isActivityPoint(const WayPoint* point) const;
+    void      stopWaitingForPoints();
+    bool      pointGestureDue(uint64_t leadMs=0) const;
+    void      tickPointGesture();
+    bool      mobGestureDue(uint64_t leadMs=0) const;
+    void      tickMobTimer();
+    void      playActivityGesture();
+    void      pushActivityCommand(AiQueue::AiAction&& action);
     void      seekActivityPlace();
     int       invokeRoutine(ScriptFn function);
     void      nextAiAction(AiQueue& queue, uint64_t dt);
     bool      startQueuedState(const AiQueue::AiAction& act);
     void      commitDamage();
+    void      changeAttribute(Attribute a, int32_t val, bool allowUnconscious, bool fromFarFight);
     // The blow a destructible movable vob takes from this NPC's current melee weapon.
     struct MeleeDestructionBlow final {
       FractureRule::Melee kind = FractureRule::Melee::Fist;
@@ -1123,8 +1199,23 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     // Transient placement of an animated lying mesh; never changes the walking root.
     float                          lieVisualYOffset = 0;
     uint64_t                       animLodPendingDt = 0;
+    bool                           societyAnimationDebt = false;
+    bool                           societySleeping = false;
+    bool                           societyPoseSuspended = false;
+    Npc*                           farOpponent = nullptr; // Held pair, independent of script target changes.
+    uint32_t                       farFightRandom = 0;
+    std::multimap<uint64_t,Npc*>::iterator farStrikeSlot;
+    bool                           societyWalkOwnedValue = false;
+    bool                           societyWalkApplying = false;
+    std::unique_ptr<NpcWalkCursor> walkInterval;
+    uint64_t                       societyWalkPoseClock = 0;
+    uint32_t                       societyDispatchIndex = uint32_t(-1);
+    bool                           npcCellChangePending = false;
     bool                           animLodTargeted = false;
     uint32_t                       animLodSeed = 0;
+    NpcSimTick::State              simTickState;
+    bool                           monsterRestSleeping = false;
+    bool                           restingBody = false;
     Tempest::Vec3                  characterVisualSamplePosition;
     Tempest::Vec3                  characterVisualSampleNormal;
     uint64_t                       characterVisualSampleTick = 0;
@@ -1470,8 +1561,12 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     float                          runAng   = 0.f;
 
     Sound                          sfxWeapon;
+    modkit::EntityId               entId{};
 
   friend class GameScript;
+  friend class SocietyProjection;
+  friend class World;
+  friend class WorldObjects;
   friend class MoveAlgo;
   friend class BodyController;
   friend class BodyArena;

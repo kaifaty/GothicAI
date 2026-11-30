@@ -8,6 +8,7 @@
 #endif
 
 #include "materials_common.glsl"
+#include "specular_aa.glsl"
 #include "foliage_wind.glsl"
 #include "window_glow.glsl"
 // FLAT_NORMAL: the landscape's variants (a fragment shader is not told MESH_TYPE)
@@ -35,10 +36,21 @@ layout(location = 0) in flat uint bucketId;
 #if defined(MAT_VARYINGS)
 layout(location = 1) in Varyings  shInp;
 #endif
+#if defined(GBUFFER_MOTION) && defined(MATERIAL_MAPS) && defined(ATEST)
+// The coarse crown's detail normal is already in its vertices. The tag can decorate a bucket or a payload index.
+#define DRAW_MATERIAL_REF (materialRef & ~CanopyVertexNormal)
+#define GBUF_HAS_NORMAL ((bucket[bucketId].flags & BK_NORMAL)!=0 && (materialRef & CanopyVertexNormal)==0u)
+#else
+#define DRAW_MATERIAL_REF materialRef
+#define GBUF_HAS_NORMAL ((bucket[bucketId].flags & BK_NORMAL)!=0)
+#endif
 #if defined(TREE_BOUGH_CARDS) || defined(TREE_BOUGH_JOINT)
 #include "tree_bough_dissolve.glsl"
 #endif
 #if defined(TREE_BOUGH_CARDS)
+#ifdef TREE_COVERAGE
+layout(location = 11) flat in uint crownOwner;
+#endif
 layout(location = 7) in flat uvec3 boughFadeIn;
 layout(location = 8) in flat vec3 boughMaskIn;
 #endif
@@ -188,7 +200,8 @@ float sunShadow(const vec3 pos, const vec3 normal) {
     planeN = dot(planeN,planeN)>1e-12 ? normalize(planeN) : normal;
     if(dot(planeN, normal)<0)
       planeN = -planeN;
-    return vsmSunShadow(sh0.xyz/sh0.w, sh1.xy/sh1.w, sh2.xy/sh2.w, m, planeN, 0.25, vsmPageTbl, vsmPageAtlas);
+    return vsmSunShadow(sh0.xyz/sh0.w, sh1.xy/sh1.w, sh2.xy/sh2.w, m, planeN, 0.25,
+                        scene.vsmPageOrigin, vsmPageTbl, vsmPageAtlas);
     }
   return calcShadow(vec4(pos,1), 0, scene, textureSm0, textureSm1);
   }
@@ -544,7 +557,7 @@ void mainGBuffer(vec4 t) {
   const uint tId = 0;
 #endif
   if(maps.antitile) {
-    const bool hasNormal = (bucket[bucketId].flags & BK_NORMAL)!=0;
+    const bool hasNormal = GBUF_HAS_NORMAL;
     const bool hasOrm = (bucket[bucketId].flags & BK_ORM)!=0;
     const float peak = max(maps.weights.x, max(maps.weights.y, maps.weights.z));
     const uint dominant = maps.weights.x==peak ? 0u : (maps.weights.y==peak ? 1u : 2u);
@@ -584,12 +597,18 @@ void mainGBuffer(vec4 t) {
     } else if(maps.proj.on) {
     projectionMaps(maps.proj, tId, outNormal, outOrm.rgb);
     } else {
-    if((bucket[bucketId].flags & BK_NORMAL)!=0) {
+    if(GBUF_HAS_NORMAL) {
       vec4 nm = textureGrad(sampler2D(textureNormal[tId], samplerMain), uv, duvdx*scene.mipGradScale, duvdy*scene.mipGradScale);
       outNormal = encodeNormal(mappedNormal(normal, dpdx, dpdy, duvdx, duvdy, nm));
       }
     if((bucket[bucketId].flags & BK_ORM)!=0)
       outOrm.rgb = textureGrad(sampler2D(textureOrm[tId], samplerMain), uv, duvdx*scene.mipGradScale, duvdy*scene.mipGradScale).rgb;
+    }
+  if((scene.viewFlags & VF_SPECULAR_AA)!=0u && outOrm.a>0.5 && (bucket[bucketId].flags & (BK_HAIR | BK_EYE))==0u) {
+    // Normal-variance specular AA (specular_aa.glsl): suppresses highlight shimmer from rapid normal variation
+    // across geometric edges and normal maps without blurring albedo. Hair uses outOrm.g for strand ID; eye
+    // applies its own corneal specular AA below.
+    outOrm.g = specularAaScreen(outOrm.g, decodeNormal(outNormal), SpecularAaVariance, SpecularAaThreshold);
     }
   if((bucket[bucketId].flags & BK_HAIR)!=0) {
     // Hair cards. The strands run along v, the root at v=0, so the strand's direction on the surface is where v
@@ -635,10 +654,8 @@ void mainGBuffer(vec4 t) {
     const float EyeEta        = 1.0/1.336;    // air to the aqueous humour (the tear film and the cornea add little)
     const float lid = clamp(length(shInp.normal)*2.0 - 1.0, 0.0, 1.0);
     const vec3  n   = normalize(shInp.normal);
-    const vec3  dn  = dFdx(n), dm = dFdy(n);
-    const float kernel = min(0.5*(dot(dn,dn) + dot(dm,dm)), 0.18);
     const float r0  = (bucket[bucketId].flags & BK_ORM)!=0 ? outOrm.g : EyeRoughness;
-    const float a2  = clamp(r0*r0*r0*r0 + kernel, 0.0, 1.0);
+    const float eyeR = specularAaScreen(r0, n, 0.5, SpecularAaThreshold);
     // The iris in its depth under the cornea (eye-shader.md, "Способ" 5; Jimenez 2012): the ORM's b is how deep the
     // iris lies under this point of the dome (scripts/content/npc/eye_cornea.py), 0 off the iris and in older maps. The
     // eye sees it along the ray the cornea bends, so the colour comes from where that ray meets the iris: the map is
@@ -667,7 +684,7 @@ void mainGBuffer(vec4 t) {
         outDiffuse.rgb = iris;
         }
       }
-    outOrm.g        = sqrt(sqrt(a2));
+    outOrm.g        = eyeR;
     outOrm.b        = lid;
     outOrm.a        = 1.0;
     outDiffuse.rgb *= mix(EyeLidAlbedo, 1.0, lid);
@@ -1105,22 +1122,22 @@ void main() {
 #endif
 #if defined(TREE_BOUGH_JOINT) && defined(GBUFFER)
   const bool treeJoint = (materialRef & BoughJointTag)!=0u;
-  const uint taskRef = materialRef & ~BoughJointTag;
+  const uint taskRef = DRAW_MATERIAL_REF & ~BoughJointTag;
 #endif
 #if defined(TREE_BOUGH_CARDS)
-  bucketId = materialRef;
+  bucketId = DRAW_MATERIAL_REF;
 #elif defined(HISTORY_PAYLOAD)
 #if defined(TREE_BOUGH_JOINT)
   const uvec4 historyTask = payload[taskRef];
 #else
-  const uvec4 historyTask = payload[materialRef];
+  const uvec4 historyTask = payload[DRAW_MATERIAL_REF];
 #endif
   const uint historyOwner = historyTask.w & 0x00FFFFFFu;
   bucketId = historyTask.z;
   uint clusterLevel = historyTask.w >> 24u;
 #elif defined(MAT_CLUSTER_LEVEL)
   bucketId = materialRef & 0xffffu;
-  uint clusterLevel = materialRef >> 16u;
+  uint clusterLevel = DRAW_MATERIAL_REF >> 16u;
 #elif defined(MAT_MOTION)
   bucketId = materialRef;
 #endif
@@ -1131,7 +1148,7 @@ void main() {
     const uvec4 task = payload[taskRef];
 #else
   if(treeProbe) {
-    const uvec4 task = payload[materialRef];
+    const uvec4 task = payload[DRAW_MATERIAL_REF];
 #endif
     bucketId = task.z;
     const bool historyReference = (scene.viewFlags & VF_HIZ_HISTORY_REFERENCE)!=0u;
@@ -1239,7 +1256,11 @@ void main() {
   if(treeJoint) {
     // the impostor joint's 3D side, then the side of a level band, at independent ranks of the same sample
     const Instance instance = pullInstance(payload[taskRef].x);
+#if defined(MATERIAL_MAPS) && defined(ATEST)
+    const uint fade = boughJointFade(instance.animPtr & ~CanopyVertexNormal) ^ BoughFadeChild;
+#else
     const uint fade = boughJointFade(instance.animPtr) ^ BoughFadeChild;
+#endif
     const uint seed = boughJointSeed(instance.mat[3]);
     const vec2 sampleOffset = boughSampleOffset(gl_FragCoord.xy, boughMaskCoordinates(instance.mat[3], scene));
     if(!boughCovers(fade, seed, sampleOffset) ||
@@ -1261,6 +1282,8 @@ void main() {
 #if defined(HISTORY_OWNER)
 #if defined(HISTORY_PAYLOAD)
   outHistoryOwner = historyOwner;
+#elif defined(TREE_COVERAGE)
+  outHistoryOwner = 0x40000000u | crownOwner;
 #else
   // Opaque particles can win the pixel after a mesh and must clear its owner.
   outHistoryOwner = 0u;

@@ -1,0 +1,25 @@
+{
+  "recipes": [
+    {
+      "id": "ember_smithing:forge_ember_blade",
+      "title": "Forge Ember Blade",
+      "station_scheme": "BSANVIL",
+      "ingredients": [
+        {
+          "item": "gothic:itmiswordraw",
+          "count": 2
+        }
+      ],
+      "outputs": [
+        {
+          "item": "ember_smithing:ember_blade",
+          "count": 1
+        }
+      ],
+      "hooks": {
+        "can_craft": "can_forge",
+        "compute_props": "compute_blade_props"
+      }
+    }
+  ]
+}

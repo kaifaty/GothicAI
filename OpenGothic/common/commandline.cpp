@@ -5,11 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cassert>
-
-#if defined(__APPLE__)
 #include <filesystem>
-#endif
-
 #include <algorithm>
 
 #include "utils/installdetect.h"
@@ -29,6 +25,14 @@ static int intArg(std::string_view v) {
   if(v=="false")
     return 0;
   return (std::stoi(std::string(v)));
+  }
+
+bool CommandLine::renderPipelineEnabled() {
+  static const bool enabled = [] {
+    const char* env = std::getenv("OPENGOTHIC_RENDER_PIPELINE");
+    return env!=nullptr && env[0]=='1';
+    }();
+  return enabled;
   }
 
 CommandLine::CommandLine(int argc, const char** argv) {
@@ -53,6 +57,9 @@ CommandLine::CommandLine(int argc, const char** argv) {
   // OPENGOTHIC_EYE=0|1: the eye's adaptation under GI (graphics/eyeadaptation.h) for benches; -eye wins
   if(const char* eye = std::getenv("OPENGOTHIC_EYE"); eye!=nullptr && *eye!='\0')
     isEye = boolArg(eye);
+  // OPENGOTHIC_MODS=<dir>: mod directory for the Modkit runtime; --mods <dir> wins
+  if(const char* mods = std::getenv("OPENGOTHIC_MODS"); mods!=nullptr && *mods!='\0')
+    modsPath = mods;
   if(argc<1)
     return;
 
@@ -105,6 +112,11 @@ CommandLine::CommandLine(int argc, const char** argv) {
       }
     else if(arg=="--no-hand-motion") {
       noHandMotion = true;
+      }
+    else if(arg=="--mods") {
+      ++i;
+      if(i<argc)
+        modsPath = argv[i];
       }
     else if(arg=="-benchmark") {
       isBenchmark = Benchmark::Normal;
@@ -186,6 +198,16 @@ CommandLine::CommandLine(int argc, const char** argv) {
       }
     }
 
+  if(!modsPath.empty()) {
+    std::error_code ec;
+    std::filesystem::path mp(modsPath);
+    if(mp.is_relative()) {
+      auto absPath = std::filesystem::absolute(mp, ec);
+      if(!ec)
+        modsPath = absPath.lexically_normal().string();
+      }
+    }
+
   if(gpath.empty()) {
     InstallDetect inst;
     gpath = inst.detectG2();
@@ -211,6 +233,10 @@ CommandLine::CommandLine(int argc, const char** argv) {
 const CommandLine& CommandLine::inst() {
   assert(instance!=nullptr);
   return *instance;
+  }
+
+bool CommandLine::hasInstance() noexcept {
+  return instance!=nullptr;
   }
 
 CommandLine::GraphicBackend CommandLine::graphicsApi() const {

@@ -24,6 +24,10 @@ Methods (params in brackets):
     test.speech                        one line in Xardas' voice through a temporary TTS service, aloud
     session.start [mode, smoke?]       "menu" (default), "continue" or "new"; smoke: quota-free run
     session.stop
+    mods.list                          discovered mods in resolved load order with errors
+    mods.toggle [id, enabled]          enable or disable one mod; returns updated mods inventory
+    mods.install [path]                validate & install a .gmod/.zip; returns installed & inventory
+    mods.remove [id]                   remove an installed mod directory; returns updated mods inventory
     update.start                       release the install lock, update via systemd; restart when finished
     report.create                      a zip of the latest session's logs, keys removed
 
@@ -71,6 +75,7 @@ from .commands import (
     services,
     tools,
 )
+from .mods import ModError, effective_mods_dir, inspect_mods, install_archive, remove_mod, toggle_mod
 from .settings import CONFIG_DIR, Config, Secrets, Settings
 from .state import STATE_DIR, AlreadyRunning, SessionFile
 from .supervisor import Event, NotReady, Supervisor, temporary
@@ -155,6 +160,10 @@ class Control:
             "test.llm": self.test_llm,
             "session.start": self.session_start,
             "session.stop": self.session_stop,
+            "mods.list": self.mods_list,
+            "mods.toggle": self.mods_toggle,
+            "mods.install": self.mods_install,
+            "mods.remove": self.mods_remove,
             "update.start": self.update_start,
             "report.create": self.report_create,
         }
@@ -166,7 +175,7 @@ class Control:
             if method is None:
                 raise RequestError(f"unknown method {msg.get('method')!r}")
             result = await method(**(msg.get("params") or {}))
-        except (RequestError, LaunchError, AlreadyRunning, ValueError, TypeError) as err:
+        except (RequestError, LaunchError, AlreadyRunning, ModError, ValueError, TypeError) as err:
             self.write({"id": req, "error": str(err)})
         except Exception as err:  # the window gets an answer for every request, whatever happened
             log.exception("%s failed", msg.get("method"))
@@ -217,6 +226,7 @@ class Control:
                 "config": str(config.dir),
                 "logs": str(self.log_root),
                 "game_home": str(game_home),
+                "mods": str(effective_mods_dir(config.settings.mods.dir)),
             },
         }
 
@@ -237,6 +247,35 @@ class Control:
         imported, skipped = config.import_env(env)
         config.save()
         return {"imported": imported, "skipped": skipped}
+
+    # --- mods ----------------------------------------------------------------------------------
+
+    async def mods_list(self) -> dict[str, Any]:
+        config = self._config()
+        mods_dir = effective_mods_dir(config.settings.mods.dir)
+        inv = await asyncio.to_thread(
+            inspect_mods, mods_dir, config.settings.mods.disabled, master_enabled=config.settings.mods.enabled
+        )
+        return inv.plain()
+
+    async def mods_toggle(self, id: str, enabled: bool) -> dict[str, Any]:  # noqa: A002
+        config = self._config()
+        toggle_mod(config, id, bool(enabled))
+        return await self.mods_list()
+
+    async def mods_install(self, path: str) -> dict[str, Any]:
+        config = self._config()
+        mods_dir = effective_mods_dir(config.settings.mods.dir)
+        installed = await asyncio.to_thread(install_archive, Path(path), mods_dir)
+        return {"installed": installed.plain(), "inventory": await self.mods_list()}
+
+    async def mods_remove(self, id: str) -> dict[str, Any]:  # noqa: A002
+        config = self._config()
+        mods_dir = effective_mods_dir(config.settings.mods.dir)
+        await asyncio.to_thread(remove_mod, id, mods_dir)
+        if id in config.settings.mods.disabled:
+            toggle_mod(config, id, True)
+        return await self.mods_list()
 
     # --- checks --------------------------------------------------------------------------------
 

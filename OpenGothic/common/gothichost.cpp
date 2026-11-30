@@ -84,6 +84,57 @@ void Gothic::updateListenerPos(GameSession& session, const Camera::ListenerPos& 
   session.updateListenerPos(position);
   }
 
+modkit::IdGenerator* Gothic::sessionModIds(GameSession& session) {
+  return &session.modIdGenerator();
+  }
+
+modkit::ContentRegistry* Gothic::sessionContentRegistry(GameSession& session) {
+  return &session.contentRegistry();
+  }
+
+const modkit::ContentRegistry* Gothic::sessionContentRegistry(const GameSession& session) const {
+  return &session.contentRegistry();
+  }
+
+modkit::ModHost* Gothic::sessionModHost(GameSession& session) {
+  return &session.modHost();
+  }
+
+const modkit::ModHost* Gothic::sessionModHost(const GameSession& session) const {
+  return &session.modHost();
+  }
+
+void Gothic::openCraftingMenu(Npc& player, Interactive& station) {
+  onOpenCrafting(player, station);
+  }
+
+void Gothic::syncModQuest(GameSession& session, const modkit::QuestRuntimeState& quest, std::string_view newEntry) {
+  if(auto* sc = session.script())
+    sc->syncModQuest(quest, newEntry);
+  }
+
+bool Gothic::setModNpcRoutine(GameSession& session, Npc& npc, std::string_view routineName) {
+  if(auto* sc = session.script())
+    return sc->exchangeNpcRoutine(npc, routineName);
+  return false;
+  }
+
+void Gothic::emitModFact(const modkit::ModFact& fact) {
+  onModFact(fact);
+  }
+
+void Gothic::emitModCatalogChanged() {
+  onModCatalogChanged();
+  }
+
+void Gothic::showModPanel(const modkit::PanelSpec& spec) {
+  onShowModPanel(spec);
+  }
+
+void Gothic::closeModPanel() {
+  onCloseModPanel();
+  }
+
 GameHost::ParticleNameCheck Gothic::particleNameCheck() {
-  return ParticleContent::nameChecker();
+  return ParticleContent::nameChecker(Resources::extraContentDirs());
   }

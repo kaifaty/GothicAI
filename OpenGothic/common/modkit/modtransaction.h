@@ -1,0 +1,160 @@
+#pragma once
+
+#include "entityid.h"
+#include "itemprops.h"
+#include "modcombat.h"
+#include "modnarrative.h"
+#include "modstate.h"
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace modkit {
+
+class ContentRegistry;
+
+struct ModEvent final {
+  std::string                          name;
+  std::map<std::string, ItemPropValue> payload;
+  };
+
+// Abstract world interface implemented by both RealWorldAdapter (Gothic2Notr)
+// and HeadlessWorldAdapter (gothic-mod-runner / unit tests).
+class IWorldAdapter {
+  public:
+    virtual ~IWorldAdapter() = default;
+
+    virtual EntityId heroId() const = 0;
+    virtual bool     entityExists(EntityId id) const = 0;
+
+    virtual size_t   itemCount(EntityId entity, std::string_view canonicalItemId,
+                               std::optional<float> minQuality = std::nullopt,
+                               std::optional<float> minTemperature = std::nullopt) const = 0;
+    virtual int64_t  goldCount(EntityId entity) const = 0;
+    virtual int32_t  attribute(EntityId entity, std::string_view attrName) const = 0;
+    virtual std::optional<ItemInstanceProps> itemProps(EntityId entity, ItemUid uid) const = 0;
+    virtual std::string canonicalItemIdOf(EntityId entity, ItemUid uid) const = 0;
+
+    // Phase 3 narrative / NPC queries.
+    virtual EntityId    npcBySymbol(std::string_view symbol) const { (void)symbol; return EntityId{}; }
+    virtual std::string npcSymbol(EntityId entity) const { (void)entity; return {}; }
+    virtual uint64_t    gameTimeMs() const { return 0; }
+    // Phase 4 combat / equipment queries.
+    virtual std::optional<ActiveWeaponInfo> activeWeapon(EntityId entity) const { (void)entity; return std::nullopt; }
+
+    // Mutations invoked exclusively during TxPlan::commit after full validation.
+    virtual bool     consumeItem(EntityId entity, std::string_view canonicalItemId, uint32_t count,
+                                 std::optional<float> minQuality, std::optional<float> minTemperature) = 0;
+    virtual ItemUid  giveItem(EntityId entity, std::string_view canonicalItemId, uint32_t count,
+                              const std::optional<ItemInstanceProps>& props) = 0;
+    virtual bool     setItemProps(EntityId entity, ItemUid uid, const ItemInstanceProps& props) = 0;
+    virtual bool     modifyGold(EntityId entity, int64_t delta) = 0;
+    virtual bool     addXp(EntityId entity, int32_t amount) = 0;
+    virtual bool     modifyAttr(EntityId entity, std::string_view attrName, int32_t delta) = 0;
+    virtual void     showToast(std::string_view message) = 0;
+
+    // Phase 3 narrative / routine / AI-bridge mutations.
+    virtual void     syncQuest(const QuestRuntimeState& quest, std::string_view newEntry) { (void)quest; (void)newEntry; }
+    virtual bool     setRoutine(EntityId entity, std::string_view routineName) { (void)entity; (void)routineName; return false; }
+    virtual void     playDialogLines(EntityId player, EntityId npc, const std::vector<DialogLineDef>& lines) {
+      (void)player; (void)npc; (void)lines;
+      }
+    virtual void     notifyModFact(const ModFact& fact) { (void)fact; }
+    virtual void     notifyCatalogChanged() {}
+    // Phase 4 declarative UI panel mutations.
+    virtual void     showPanel(const PanelSpec& spec) { (void)spec; }
+    virtual void     closePanel() {}
+  };
+
+// Atomic transaction plan collected during `world.transaction(function(tx) ... end)`.
+// Validates all preconditions before mutating the world or ModState.
+class TxPlan final {
+  public:
+    explicit TxPlan(std::string modId) : ownerMod(std::move(modId)) {}
+
+    void addConsumeItem(EntityId entity, std::string itemId, uint32_t count,
+                        std::optional<float> minQuality = std::nullopt,
+                        std::optional<float> minTemperature = std::nullopt);
+    void addGiveItem(EntityId entity, std::string itemId, uint32_t count,
+                     std::optional<ItemInstanceProps> props = std::nullopt);
+    void addSetItemProps(EntityId entity, ItemUid uid, ItemInstanceProps props);
+    void addModifyGold(EntityId entity, int64_t delta);
+    void addXp(EntityId entity, int32_t amount);
+    void addModifyAttr(EntityId entity, std::string attrName, int32_t delta);
+    void addSetState(std::string key, ItemPropValue value);
+    void addOnceKey(std::string key);
+    void addEmitEvent(std::string eventName, std::map<std::string, ItemPropValue> payload);
+    void addToast(std::string message);
+
+    // Phase 3 transactional narrative & AI-fact operations.
+    void addQuestStart(std::string questId, std::string title, QuestSection section = QuestSection::Mission);
+    void addQuestEntry(std::string questId, std::string entry);
+    void addQuestStatus(std::string questId, QuestStatus status);
+    void addModifyReputation(std::string factionId, int32_t delta);
+    void addSetRoutine(EntityId entity, std::string routineName);
+    void addEmitFact(ModFact fact);
+
+    // Phase 4 declarative UI panel operations.
+    void addShowPanel(PanelSpec spec);
+    void addClosePanel();
+
+    bool hasPendingOnceKey(std::string_view key) const;
+    const std::string& modId() const noexcept { return ownerMod; }
+
+    bool validate(const IWorldAdapter& world, const ContentRegistry& registry,
+                  const ModStateStore& state, std::string& error) const;
+
+    bool commit(IWorldAdapter& world, const ContentRegistry& registry, ModStateStore& state,
+                std::vector<ModEvent>& outEvents, std::vector<ItemUid>& outGivenUids,
+                std::string& error) const;
+
+  private:
+    enum class OpKind : uint8_t {
+      ConsumeItem,
+      GiveItem,
+      SetItemProps,
+      ModifyGold,
+      AddXp,
+      ModifyAttr,
+      SetState,
+      MarkOnce,
+      EmitEvent,
+      Toast,
+      QuestStart,
+      QuestEntry,
+      QuestStatusOp,
+      ModifyReputation,
+      SetRoutine,
+      EmitFact,
+      ShowPanel,
+      ClosePanel,
+      };
+
+    struct Op final {
+      OpKind                           kind = OpKind::Toast;
+      EntityId                         entity{};
+      ItemUid                          itemUid{};
+      std::string                      strA;
+      std::string                      strB;
+      uint32_t                         count = 0;
+      int64_t                          delta = 0;
+      QuestSection                     questSection = QuestSection::Mission;
+      QuestStatus                      questStatus  = QuestStatus::None;
+      std::optional<float>             minQuality;
+      std::optional<float>             minTemperature;
+      std::optional<ItemInstanceProps> props;
+      std::optional<ModFact>           fact;
+      std::optional<PanelSpec>         panel;
+      ItemPropValue                    stateVal;
+      std::map<std::string, ItemPropValue> payload;
+      };
+
+    std::string     ownerMod;
+    std::vector<Op> ops;
+  };
+
+} // namespace modkit

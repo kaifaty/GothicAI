@@ -40,6 +40,7 @@ export interface Version {
   body: string; // Markdown
   cover: string;
   youtube: string;
+  wide: boolean;
 }
 
 export interface Post {
@@ -102,6 +103,7 @@ function version(meta: Record<string, any>, body: string): Version {
     body,
     cover: String(meta.cover ?? ""),
     youtube: String(meta.youtube ?? ""),
+    wide: Boolean(meta.wide),
   };
 }
 

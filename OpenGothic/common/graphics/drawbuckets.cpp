@@ -2,6 +2,9 @@
 
 #include <Tempest/Vec>
 #include <algorithm>
+#include <cassert>
+#include <cstdlib>
+#include <unordered_set>
 
 #include "graphics/mesh/submesh/staticmesh.h"
 #include "graphics/mesh/submesh/animmesh.h"
@@ -57,6 +60,93 @@ const Tempest::StorageBuffer& DrawBuckets::Bucket::vboBuffer() const {
   return staticMesh!=nullptr ? staticMesh->vboBuffer() : animMesh->vbo;
   }
 
+void DrawBuckets::publishBuckets() {
+  FrameProfile::Scope timing(FrameProfile::Zone::BucketPublish);
+  const auto generation = Resources::textureGeneration();
+  FrameProfile::add(FrameProfile::Amount::BucketsTotal,bucketsCpu.size());
+  if(pubBuckets!=nullptr && !cpuDirty && pubGeneration==generation && pubBuckets->size()==bucketsCpu.size()) {
+    curBuckets = pubBuckets.get();
+    return;
+    }
+  static const bool selective = [] {
+    const char* env = std::getenv("OPENGOTHIC_BUCKET_SELECTIVE_REFRESH");
+    return env==nullptr || env[0]!='0';
+    }();
+  if(selective && pubBuckets!=nullptr && !cpuDirty && pubGeneration!=generation && pubBuckets->size()==bucketsCpu.size()) {
+    const auto changes = Resources::textureChanges(pubGeneration);
+    const std::unordered_set<const Texture2d*> changed(changes.begin(),changes.end());
+    size_t refreshed = 0;
+    for(size_t i=0; i<bucketsCpu.size(); ++i) {
+      const auto& b = bucketsCpu[i];
+      auto& pb = (*pubBuckets)[i];
+      assert(pb.frames.size()==b.mat.frames.size());
+      bool bucketChanged = false;
+      auto refresh = [&](const Texture2d* source, Texture2d& destination) {
+        if(source!=nullptr && changed.find(source)!=changed.end()) {
+          destination = source->shared();
+          bucketChanged = true;
+          }
+        };
+      refresh(b.mat.tex,pb.tex);
+      refresh(b.mat.normal,pb.normal);
+      refresh(b.mat.orm,pb.orm);
+      if(b.mat.hasFringe()) {
+        refresh(b.mat.fringe.albedo,pb.frAlbedo);
+        refresh(b.mat.fringe.normal,pb.frNormal);
+        refresh(b.mat.fringe.orm,pb.frOrm);
+        }
+      for(size_t frame=0; frame<b.mat.frames.size(); ++frame)
+        refresh(b.mat.frames[frame],pb.frames[frame]);
+      refreshed += bucketChanged ? 1u : 0u;
+      }
+    // prepareFrame runs after joinRecord: no recording thread is reading this vector during a texture-only refresh.
+    pubGeneration = generation;
+    curBuckets = pubBuckets.get();
+    FrameProfile::add(FrameProfile::Amount::BucketsRefreshed,refreshed);
+    return;
+    }
+  pubGeneration = generation;
+  auto p = std::make_shared<std::vector<BucketPub>>();
+  p->reserve(bucketsCpu.size());
+  for(const auto& b:bucketsCpu) {
+    BucketPub pb;
+    // the mesh buffers by value: Bucket::iboBuffer/vboBuffer resolve the bough page, the static mesh (or its
+    // landscape page) or the anim mesh; the copied handles keep the allocation alive past a streaming teardown
+    if(b.staticMesh!=nullptr || b.animMesh!=nullptr) {
+      pb.ibo = b.iboBuffer();
+      pb.vbo = b.vboBuffer();
+      }
+    if(b.staticMesh!=nullptr) {
+      if(b.staticMesh->morph.index!=nullptr)
+        pb.morphId = *b.staticMesh->morph.index;
+      if(b.staticMesh->morph.samples!=nullptr)
+        pb.morph = *b.staticMesh->morph.samples;
+      }
+    if(b.mat.tex!=nullptr)
+      pb.tex = b.mat.tex->shared();
+    if(b.mat.normal!=nullptr)
+      pb.normal = b.mat.normal->shared();
+    if(b.mat.orm!=nullptr)
+      pb.orm = b.mat.orm->shared();
+    if(b.mat.hasFringe()) {
+      pb.frAlbedo = b.mat.fringe.albedo->shared();
+      pb.frNormal = b.mat.fringe.normal->shared();
+      pb.frOrm    = b.mat.fringe.orm->shared();
+      }
+    pb.fringeOn = b.mat.hasFringe();
+    pb.frames.reserve(b.mat.frames.size());
+    for(const auto* t:b.mat.frames)
+      pb.frames.push_back(t->shared());
+    pb.texAniFPSInv = b.mat.texAniFPSInv;
+    pb.frameAni     = b.mat.hasFrameAnimation();
+    p->push_back(std::move(pb));
+    }
+  pubBuckets = std::move(p);
+  curBuckets = pubBuckets.get();
+  cpuDirty   = false;
+  FrameProfile::add(FrameProfile::Amount::BucketsRefreshed,pubBuckets->size());
+  }
+
 DrawBuckets::Id DrawBuckets::alloc(const Material& mat, const StaticMesh& mesh, const TreeBough::Page* page) {
   for(size_t i=0; i<bucketsCpu.size(); ++i) {
     auto& b = bucketsCpu[i];
@@ -73,9 +163,11 @@ DrawBuckets::Id DrawBuckets::alloc(const Material& mat, const StaticMesh& mesh, 
   for(size_t i=0;i<bucketsCpu.size();++i)
     if(bucketsCpu[i].staticMesh==nullptr && bucketsCpu[i].animMesh==nullptr) {
       bucketsCpu[i] = std::move(bx);
+      cpuDirty = true;
       return Id(this,i);
       }
   bucketsCpu.emplace_back(std::move(bx));
+  cpuDirty = true;
   return Id(this, bucketsCpu.size()-1);
   }
 
@@ -92,6 +184,7 @@ DrawBuckets::Id DrawBuckets::alloc(const Material& mat, const AnimMesh& mesh) {
 
   bucketsDurtyBit = true;
   bucketsCpu.emplace_back(std::move(bx));
+  cpuDirty = true;
   return Id(this, bucketsCpu.size()-1);
   }
 
@@ -101,6 +194,7 @@ void DrawBuckets::invalidate(const StaticMesh& mesh) {
     if(bucket.staticMesh==&mesh) {
       bucket = Bucket();
       bucketsDurtyBit = true;
+      cpuDirty = true;
       }
   }
 
@@ -108,15 +202,90 @@ const std::vector<DrawBuckets::Bucket>& DrawBuckets::buckets() const {
   return bucketsCpu;
   }
 
-void DrawBuckets::updateTextureArrays(uint8_t fId) {
+const DescriptorArray& DrawBuckets::textures() const { return textureDesc[currentFrame].arrays[0]; }
+const DescriptorArray& DrawBuckets::normals() const  { return textureDesc[currentFrame].arrays[1]; }
+const DescriptorArray& DrawBuckets::orm() const      { return textureDesc[currentFrame].arrays[2]; }
+
+const DescriptorArray& DrawBuckets::vbo() const {
+  const auto& bank = textureDesc[currentFrame];
+  return bank.updateBuffers ? bank.buffers.vbo : desc.vbo;
+  }
+
+const DescriptorArray& DrawBuckets::ibo() const {
+  const auto& bank = textureDesc[currentFrame];
+  return bank.updateBuffers ? bank.buffers.ibo : desc.ibo;
+  }
+
+const DescriptorArray& DrawBuckets::morphId() const {
+  const auto& bank = textureDesc[currentFrame];
+  return bank.updateBuffers ? bank.buffers.morphId : desc.morphId;
+  }
+
+const DescriptorArray& DrawBuckets::morph() const {
+  const auto& bank = textureDesc[currentFrame];
+  return bank.updateBuffers ? bank.buffers.morph : desc.morph;
+  }
+
+template<class T>
+static void publishArray(DescriptorArray& array, const std::vector<const T*>& slots, FrameProfile::Scope& timing,
+                         FrameProfile::Amount allocated) {
+  auto& device = Resources::device();
+  if(const auto count = device.updateDescriptors(array, slots)) {
+    timing.add(FrameProfile::Amount::BindlessPatchedSlots,*count);
+    return;
+    }
+  Resources::recycle(std::move(array));
+  array = device.descriptors(slots);
+  device.updateDescriptors(array,slots,true);
+  timing.add(allocated,slots.size());
+  }
+
+void DrawBuckets::updateTextureArrays(uint8_t fId, FrameProfile::Scope& timing) {
   auto& bank=textureDesc[fId];
   for(size_t i=0;i<textureSlots.size();++i) {
-    Resources::recycle(std::move(bank.arrays[i]));
-    if(!textureSlots[i].empty())
-      bank.arrays[i]=Resources::device().descriptors(textureSlots[i]);
+    if(textureSlots[i].empty())
+      Resources::recycle(std::move(bank.arrays[i]));
+    else
+      publishArray(bank.arrays[i],textureSlots[i],timing,FrameProfile::Amount::BindlessTextureSlots);
     }
+  bank.updateBuffers = bank.arrays[0].supportsBatchUpdates();
   bank.pending.clear();
   bank.rebuild=false;
+  rebuiltTextureBank = true;
+  }
+
+void DrawBuckets::updateBufferArrays(uint8_t fId, FrameProfile::Scope& timing) {
+  std::vector<const StorageBuffer*> vbo, ibo, morphId, morph;
+  const auto capacity = roundup(bucketsCpu.size());
+  for(auto* slots : {&vbo,&ibo,&morphId,&morph})
+    slots->reserve(capacity);
+  for(const auto& bucket : bucketsCpu) {
+    if(bucket.staticMesh!=nullptr) {
+      ibo    .push_back(&bucket.iboBuffer());
+      vbo    .push_back(&bucket.vboBuffer());
+      morphId.push_back(bucket.staticMesh->morph.index);
+      morph  .push_back(bucket.staticMesh->morph.samples);
+      } else if(bucket.animMesh!=nullptr) {
+      ibo    .push_back(&bucket.animMesh->ibo8);
+      vbo    .push_back(&bucket.animMesh->vbo);
+      morphId.push_back(nullptr);
+      morph  .push_back(nullptr);
+      } else {
+      ibo    .push_back(nullptr);
+      vbo    .push_back(nullptr);
+      morphId.push_back(nullptr);
+      morph  .push_back(nullptr);
+      }
+    }
+  for(auto* slots : {&vbo,&ibo,&morphId,&morph})
+    slots->resize(capacity);
+
+  auto& bank = textureDesc[fId];
+  auto& dst  = bank.updateBuffers ? bank.buffers : desc;
+  publishArray(dst.vbo,    vbo,    timing,FrameProfile::Amount::BindlessBufferSlots);
+  publishArray(dst.ibo,    ibo,    timing,FrameProfile::Amount::BindlessBufferSlots);
+  publishArray(dst.morphId,morphId,timing,FrameProfile::Amount::BindlessBufferSlots);
+  publishArray(dst.morph,  morph,  timing,FrameProfile::Amount::BindlessBufferSlots);
   }
 
 void DrawBuckets::updateBindlessArrays(bool updateBuffers, uint8_t fId) {
@@ -138,9 +307,9 @@ void DrawBuckets::updateBindlessArrays(bool updateBuffers, uint8_t fId) {
     if(bank.rebuild) {
       timing.finish();
       FrameProfile::Scope rebuildTiming(FrameProfile::Zone::BindlessRebuild);
-      updateTextureArrays(fId);
-      rebuildTiming.add(FrameProfile::Amount::BindlessTextureSlots,
-                        textureSlots[0].size()+textureSlots[1].size()+textureSlots[2].size());
+      updateTextureArrays(fId,rebuildTiming);
+      if(bank.updateBuffers)
+        updateBufferArrays(fId,rebuildTiming);
       return;
       }
     std::sort(bank.pending.begin(),bank.pending.end());
@@ -160,29 +329,11 @@ void DrawBuckets::updateBindlessArrays(bool updateBuffers, uint8_t fId) {
   auto& tex=textureSlots[0];
   auto& normal=textureSlots[1];
   auto& orm=textureSlots[2];
-  std::vector<const Tempest::StorageBuffer*> vbo, ibo;
-  std::vector<const Tempest::StorageBuffer*> morphId, morph;
   for(auto& i:bucketsCpu) {
     tex.push_back(i.mat.tex);
     if(Shaders::options().doMaterialMaps) {
       normal.push_back(i.mat.normal!=nullptr ? i.mat.normal : &Resources::fallbackTexture());
       orm.push_back(i.mat.orm!=nullptr ? i.mat.orm : &Resources::fallbackTexture());
-      }
-    if(i.staticMesh!=nullptr) {
-      ibo    .push_back(&i.iboBuffer());
-      vbo    .push_back(&i.vboBuffer());
-      morphId.push_back(i.staticMesh->morph.index);
-      morph  .push_back(i.staticMesh->morph.samples);
-      } else if(i.animMesh!=nullptr) {
-      ibo    .push_back(&i.animMesh->ibo8);
-      vbo    .push_back(&i.animMesh->vbo);
-      morphId.push_back(nullptr);
-      morph  .push_back(nullptr);
-      } else {
-      ibo    .push_back(nullptr);
-      vbo    .push_back(nullptr);
-      morphId.push_back(nullptr);
-      morph  .push_back(nullptr);
       }
     }
 
@@ -217,23 +368,8 @@ void DrawBuckets::updateBindlessArrays(bool updateBuffers, uint8_t fId) {
     bank.pending.clear();
     bank.rebuild=true;
     }
-  updateTextureArrays(fId);
-
-  auto& device = Resources::device();
-  vbo    .resize(roundup(vbo.size()));
-  ibo    .resize(roundup(ibo.size()));
-  morphId.resize(roundup(morphId.size()));
-  morph  .resize(roundup(morph.size()));
-  Resources::recycle(std::move(desc.vbo));
-  Resources::recycle(std::move(desc.ibo));
-  Resources::recycle(std::move(desc.morphId));
-  Resources::recycle(std::move(desc.morph));
-  desc.vbo     = device.descriptors(vbo);
-  desc.ibo     = device.descriptors(ibo);
-  desc.morphId = device.descriptors(morphId);
-  desc.morph   = device.descriptors(morph);
-  timing.add(FrameProfile::Amount::BindlessTextureSlots,tex.size()+normal.size()+orm.size());
-  timing.add(FrameProfile::Amount::BindlessBufferSlots,vbo.size()+ibo.size()+morphId.size()+morph.size());
+  updateTextureArrays(fId,timing);
+  updateBufferArrays(fId,timing);
   }
 
 void DrawBuckets::updatePrimitiveCounts(Encoder<CommandBuffer>& cmd) {
@@ -274,7 +410,9 @@ void DrawBuckets::updatePrimitiveCounts(Encoder<CommandBuffer>& cmd) {
   }
 
 bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
+  rebuiltTextureBank = false;
   currentFrame=fId;
+  publishBuckets();
   spheres.commit(cmd,fId);
   const auto generation=Resources::textureGeneration();
   if(!bucketsDurtyBit) {

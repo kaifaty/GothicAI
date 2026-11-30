@@ -24,7 +24,32 @@ export type Settings = {
     voxcpm_url: string | null;
     loudness: number | "none" | null;
   };
+  mods: { enabled: boolean; dir: string | null; disabled: string[] };
   paths: { repo: string | null; uv: string | null; game_bin: string | null; game_home: string | null };
+};
+
+export type ModInfo = {
+  id: string;
+  version: string;
+  sdk_api: string;
+  title: string;
+  description: string;
+  dependencies: string[];
+  load_after: string[];
+  conflicts: string[];
+  enabled: boolean;
+  load_order: number | null;
+  has_content: boolean;
+  path: string;
+  errors: string[];
+};
+
+export type ModsInventory = {
+  dir: string;
+  enabled: boolean;
+  mods: ModInfo[];
+  load_order: string[];
+  errors: string[];
 };
 
 export type Health = { ok: boolean; service?: string; game?: boolean; providers?: { name: string; ok?: boolean }[] };
@@ -103,7 +128,7 @@ export type State = {
   last_save: { slot: string; time: number } | null;
   session: Session | null;
   journal: JournalEntry[];
-  paths: { config: string; logs: string; game_home: string };
+  paths: { config: string; logs: string; game_home: string; mods: string };
   update?: Update | null;
 };
 

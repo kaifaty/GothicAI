@@ -12,14 +12,50 @@ bool isNpcMoveSkipped(const Tempest::Vec3& displacement) {
 DynamicWorld::NpcItem::~NpcItem() {
   if(owner==nullptr || obj==nullptr)
     return;
-  owner->npcList->del(obj);
+  if(!obj->suspended)
+    owner->npcList->del(obj);
   delete obj;
   }
 
-void DynamicWorld::NpcItem::setPosition(const Tempest::Vec3& pos) {
+bool DynamicWorld::NpcItem::hasBody() const {
+  return obj!=nullptr && !obj->suspended;
+  }
+
+bool DynamicWorld::NpcItem::bodySuspended() const {
+  return obj!=nullptr && obj->suspended;
+  }
+
+void DynamicWorld::NpcItem::suspendBody() {
+  if(!hasBody())
+    return;
+  // Keep the placement and dimensions for read-only queries and ordinary saves.
+  owner->npcList->del(obj);
+  obj->frozen = size_t(-1);
+  resetVirtual();
+  obj->shape = nullptr;
+  obj->suspended = true;
+  }
+
+void DynamicWorld::NpcItem::resumeBody() {
+  if(!bodySuspended())
+    return;
+  obj->createShape();
+  owner->npcList->add(obj);
+  owner->npcList->onMove(*obj);
+  obj->suspended = false;
+  }
+
+void DynamicWorld::NpcItem::setPosition(const Tempest::Vec3& pos, bool keepSuspended) {
   if(obj) {
+    if(keepSuspended && obj->suspended) {
+      implSetPosition(pos);
+      return;
+      }
+    resumeBody();
     resetVirtual();
     implSetPosition(pos);
+    if(obj->walk && obj->walkPhysicsFrame==obj->walk->visibleFrame())
+      return; // Materializing an already observed step is not another physical move.
     owner->npcList->onMove(*obj);
     //NOTE: not very usefull, but can create non-trivial cases, for spells
     // owner->bulletList->onMoveNpc(*obj,*owner->npcList);
@@ -27,11 +63,16 @@ void DynamicWorld::NpcItem::setPosition(const Tempest::Vec3& pos) {
   }
 
 void DynamicWorld::NpcItem::implSetPosition(const Tempest::Vec3& pos) {
+  if(obj->activeSlot!=size_t(-1))
+    owner->npcList->cells->move(obj->activeSlot,pos.x,pos.z);
   obj->setPosition(pos);
   }
 
 void DynamicWorld::NpcItem::setEnable(bool e) {
-  if(obj==nullptr || obj->enable==e)
+  if(obj==nullptr)
+    return;
+  resumeBody();
+  if(obj->enable==e)
     return;
   obj->enable = e;
   resetVirtual();
@@ -39,7 +80,7 @@ void DynamicWorld::NpcItem::setEnable(bool e) {
   }
 
 bool DynamicWorld::NpcItem::isEnabled() const {
-  return obj!=nullptr && obj->enable;
+  return hasBody() && obj->enable;
   }
 
 void DynamicWorld::NpcItem::setUserPointer(void *p) {
@@ -55,7 +96,7 @@ float DynamicWorld::NpcItem::centerY() const {
   }
 
 auto DynamicWorld::NpcItem::centerAsym() const -> Tempest::Vec3 {
-  const float acos = std::cos(obj->angle), asin = std::sin(obj->angle);
+  const float acos = std::cos(obj->queryAngle()), asin = std::sin(obj->queryAngle());
   return obj->offsetCenter(acos, asin);
   }
 
@@ -75,8 +116,29 @@ float DynamicWorld::NpcItem::capsuleHeight() const {
   return obj!=nullptr ? obj->cylinderHeight+2.f*obj->radius : 0.f;
   }
 
-const Tempest::Vec3& DynamicWorld::NpcItem::position() const {
-  return obj->pos;
+Tempest::Vec3 DynamicWorld::NpcItem::position() const {
+  return obj->queryPosition();
+  }
+
+bool DynamicWorld::NpcItem::canHoldMovingPlacement() const {
+  return hasBody() && obj->frozen==size_t(-1) && obj->lastMove==owner->npcList->tick;
+  }
+
+bool DynamicWorld::NpcItem::publishWalkIndex() {
+  if(obj->frozen==size_t(-1))
+    return false;
+  // The sorted X record can move or switch into the active list. Later NPCs
+  // must see exactly the change onMove would have made in this actor's slot.
+  obj->pos=obj->walk->read().position;
+  owner->npcList->onMove(*obj);
+  obj->walkPhysicsFrame=obj->walk->visibleFrame();
+  return true;
+  }
+
+void DynamicWorld::NpcItem::setWalkCursor(const NpcWalkCursor* cursor) {
+  obj->walk = cursor;
+  if(cursor)
+    obj->walkPhysicsFrame = cursor->start;
   }
 
 void DynamicWorld::NpcItem::setRotation(float a) {
@@ -107,18 +169,30 @@ void DynamicWorld::NpcItem::debugDraw(DbgPainter& p) const {
   */
   }
 
-bool DynamicWorld::NpcItem::testMove(const Tempest::Vec3& to, CollisionTest& out) {
+bool DynamicWorld::NpcItem::testMove(const Tempest::Vec3& to, CollisionTest& out, bool groupWorldQueries) {
   if(!obj)
     return false;
-  return testMove(to,obj->pos,out);
+  return testMove(to,obj->pos,out,groupWorldQueries);
   }
 
-bool DynamicWorld::NpcItem::testMove(const Tempest::Vec3& to, const Tempest::Vec3& pos0, CollisionTest& out) {
+bool DynamicWorld::NpcItem::testMove(const Tempest::Vec3& to, const Tempest::Vec3& pos0, CollisionTest& out, bool groupWorldQueries) {
   if(!obj)
     return false;
+  resumeBody();
   auto prev = obj->pos;
-  auto code = implTryMove(to,pos0,out);
+  auto code = implTryMove(to,pos0,out,groupWorldQueries);
   implSetPosition(prev);
+  return code==MoveCode::MC_OK;
+  }
+
+bool DynamicWorld::NpcItem::testSideMove(const Tempest::Vec3& to, int& blockedStep) {
+  if(!obj)
+    return false;
+  resumeBody();
+  const auto start = obj->pos;
+  CollisionTest trial;
+  const auto code = implTryMove(to,start,trial,true,&blockedStep);
+  implSetPosition(start);
   return code==MoveCode::MC_OK;
   }
 
@@ -126,6 +200,7 @@ DynamicWorld::MoveCode DynamicWorld::NpcItem::tryMove(const Tempest::Vec3& to, C
   if(!obj)
     return MoveCode::MC_Fail;
 
+  resumeBody();
   resetVirtual();
 
   auto dp = to - obj->pos;
@@ -199,6 +274,7 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
   result.position = obj->pos;
   if(!obj->enable || (carry && obj->virtualCharacter==nullptr))
     return result;
+  resumeBody();
   if(obj->virtualCharacter==nullptr) {
     obj->virtualCharacter = owner->world->createVirtualCharacter(obj->radius,obj->h,obj->pos);
     obj->virtualCharacter->setDiagnosticsEnabled(obj->virtualDiagnosticsEnabled);
@@ -229,7 +305,7 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
       // tick re-sorts that list, so use current poses for this broad phase.
       for(const auto& record:*records) {
         auto* other = record.body;
-        if(other==nullptr || other==obj || !other->enable)
+        if(other==nullptr || other==obj || !other->enable || other->walk)
           continue;
         const float reachXZ = obj->maxRXZ+other->maxRXZ;
         const float reachY = obj->maxRY+other->maxRY;
@@ -247,7 +323,7 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
     const int count = std::max(1,int(std::ceil(delta.length()/std::max(obj->stepSz*0.5f,1.f))));
     auto accepted = initial;
     for(int i=1;i<=count;++i) {
-      obj->setPosition(initial+delta*(float(i)/float(count)));
+      implSetPosition(initial+delta*(float(i)/float(count)));
       for(auto& obstacle:obstacles) {
         Tempest::Vec3 normal;
         float depth = 0;
@@ -287,7 +363,7 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
         break;
       accepted = obj->pos;
       }
-    obj->setPosition(initial);
+    implSetPosition(initial);
     return accepted;
     };
   bool requestClipped = false;
@@ -330,7 +406,7 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
       moved.steep = support.steep;
       }
     }
-  obj->setPosition(accepted);
+  implSetPosition(accepted);
   owner->npcList->onMove(*obj);
   owner->bulletList->onMoveNpc(*obj,*owner->npcList);
   result.position = accepted;
@@ -383,7 +459,8 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
   return result;
   }
 
-DynamicWorld::MoveCode DynamicWorld::NpcItem::implTryMove(const Tempest::Vec3& to, const Tempest::Vec3& pos0, CollisionTest& out) {
+DynamicWorld::MoveCode DynamicWorld::NpcItem::implTryMove(const Tempest::Vec3& to, const Tempest::Vec3& pos0, CollisionTest& out,
+                                                          bool groupWorldQueries, int* blockedStep) {
   const auto initial = pos0; // avoid self-reference
 
   auto r       = obj->stepSz;
@@ -400,11 +477,33 @@ DynamicWorld::MoveCode DynamicWorld::NpcItem::implTryMove(const Tempest::Vec3& t
   float skipNpc    = 0;
   bool  skipLnd    = false;
   bool  secondPass = false;
+  int   blockEnd   = 1; // The first point, including its collision retry, stays native.
+  bool  worldEmpty = false;
+  const auto pointAt = [&](int i) { return initial + dp*(float(i)/float(count)); };
   for(int i=1; i<=count; ++i) {
-    const auto pos = initial + dp*(float(i)/float(count));
+    if(i==2 && blockedStep!=nullptr && *blockedStep>2 && *blockedStep<=count) {
+      // The first sample has established the overlap allowances for this angle.
+      // A forbidden contact at any later native sample precludes MC_OK, even if
+      // an earlier sample would have stopped the trial. A miss proves nothing.
+      implSetPosition(pointAt(*blockedStep));
+      CollisionTest hit;
+      if(owner->hasCollision(*this,hit) && (hit.npcCol>skipNpc || (hit.landCol && !skipLnd)))
+        return MoveCode::MC_Fail;
+      }
+    const auto pos = pointAt(i);
     implSetPosition(pos);
 
-    if(!owner->hasCollision(*this,out))
+    if(groupWorldQueries && i>blockEnd) {
+      constexpr int blockSize = 32;
+      blockEnd = i+std::min(count-i,blockSize-1);
+      worldEmpty = false;
+      if(blockEnd-i==blockSize-1 && obj->shape!=nullptr) {
+        auto endCenter = initial+dp*(float(blockEnd)/float(count));
+        endCenter.y += obj->groundOffset();
+        worldEmpty = owner->world->capsuleBlockEmpty(*obj->shape,obj->centerPosition(),endCenter);
+        }
+      }
+    if(!owner->hasCollision(*this,out,worldEmpty))
       continue;
 
     if((skipNpc>=out.npcCol) && (!out.landCol || skipLnd))
@@ -412,6 +511,8 @@ DynamicWorld::MoveCode DynamicWorld::NpcItem::implTryMove(const Tempest::Vec3& t
 
     if(i>1) {
       // moved a bit
+      if(blockedStep!=nullptr)
+        *blockedStep=i;
       out.partial = initial + dp*(float(i-1)/float(count));
       implSetPosition(out.partial);
       return MoveCode::MC_Partial;
@@ -421,23 +522,24 @@ DynamicWorld::MoveCode DynamicWorld::NpcItem::implTryMove(const Tempest::Vec3& t
     if(i==1 && !secondPass) {
       // maybe we were stuck into something(npc) from the start?
       CollisionTest tmpOut = {};
-      if(!owner->hasCollision(*this,tmpOut)) {
-        return MoveCode::MC_Fail;
+      if(owner->hasCollision(*this,tmpOut)) {
+        skipNpc    = tmpOut.npcCol;
+        skipLnd    = tmpOut.landCol;
+        secondPass = true;
+        i          = 0;
+        continue;
         }
-      skipNpc    = tmpOut.npcCol;
-      skipLnd    = tmpOut.landCol;
-      secondPass = true;
-      i          = 0;
-      continue;
       }
 
+    if(blockedStep!=nullptr)
+      *blockedStep=1;
     return MoveCode::MC_Fail;
     }
   return MoveCode::MC_OK;
   }
 
 bool DynamicWorld::NpcItem::hasCollision() const {
-  if(!obj)
+  if(!hasBody())
     return false;
   CollisionTest info;
   return owner->hasCollision(*this,info);

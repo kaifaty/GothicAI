@@ -1,0 +1,205 @@
+// World-grid page-snapped sun VSM (graphics/vsmgrid.h): matrix precision, LWC parity,
+// per-mip world-page invariance across positive/negative page origins, and aligned mip bounds.
+// CPU only: no device, no game data.
+#include "graphics/vsmgrid.h"
+
+#include <Tempest/Matrix4x4>
+
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+
+using namespace Tempest;
+
+namespace {
+size_t assertions = 0;
+
+void require(bool condition, const std::string& message) {
+  ++assertions;
+  if(!condition)
+    throw std::runtime_error(message);
+  }
+
+Vec4 apply(const Matrix4x4& m, const Vec4& v) {
+  Vec4 r = v;
+  m.project(r);
+  return r;
+  }
+
+// Mirror of vsm_common.glsl helpers for CPU verification.
+int32_t vsmCalcMipIndex(Vec2 shPos) {
+  const float    d  = std::max(std::abs(shPos.x), std::abs(shPos.y));
+  const uint32_t id = uint32_t(d);
+  if(id==0u)
+    return 0;
+  int32_t msb = 0;
+  for(uint32_t v=id; v>1u; v>>=1u)
+    ++msb;
+  return msb + 1;
+  }
+
+Vec2 vsmSunPagePos(Vec2 shPos, int32_t mip, Point pageOrigin) {
+  const float scale = float(1 << mip);
+  const Vec2  bias  = VsmSunGrid::mipPageBias(mip, pageOrigin);
+  return Vec2((shPos.x/scale*0.5f + 0.5f)*float(VsmSunGrid::PageTableSize) + bias.x,
+              (shPos.y/scale*0.5f + 0.5f)*float(VsmSunGrid::PageTableSize) + bias.y);
+  }
+
+int32_t vsmCalcMipIndexAligned(Vec2 shPos, int32_t minMip, Point pageOrigin) {
+  int32_t mip = std::max(vsmCalcMipIndex(shPos), minMip);
+  if(mip<VsmSunGrid::PageMips) {
+    const Vec2 p = vsmSunPagePos(shPos, mip, pageOrigin);
+    if(p.x<0.f || p.y<0.f || p.x>=float(VsmSunGrid::PageTableSize) || p.y>=float(VsmSunGrid::PageTableSize))
+      ++mip;
+    }
+  return mip;
+  }
+
+void lwcParityAndLargeCoords() {
+  const Vec3 dirs[] = {
+    Vec3(0.32f, 0.78f, -0.54f),
+    Vec3(-0.61f, 0.25f, 0.75f),
+    Vec3(0.0f, 0.01f, 0.99995f), // exercises alternate up-vector branch (|z| >= 0.999)
+    Vec3(0.0f, 1.0f, 0.0f),
+    };
+  const Vec3 targets[] = {
+    Vec3(0.f, 0.f, 0.f),
+    Vec3(1234.5f, -456.7f, 8901.2f),
+    Vec3(-185432.25f, 4321.5f, 219876.75f),
+    Vec3(250000.f, -12000.f, -240000.f),
+    };
+
+  for(const Vec3& ldir : dirs) {
+    for(const Vec3& target : targets) {
+      const Vec3 origin = target + Vec3(-240.f, 130.f, 180.f);
+      const auto sun    = VsmSunGrid::build(target, origin, ldir);
+      // Sample nearby world points around the target and verify view * P == viewLwc * (P - origin).
+      const Vec3 offsets[] = {Vec3(0,0,0), Vec3(45, -18, 92), Vec3(-750, 310, -420), Vec3(3200, 150, 2900)};
+      for(const Vec3& off : offsets) {
+        const Vec3 pWorld = target + off;
+        const Vec3 pLwc   = pWorld - origin;
+        const Vec4 a      = apply(sun.view,    Vec4(pWorld.x, pWorld.y, pWorld.z, 1.f));
+        const Vec4 b      = apply(sun.viewLwc, Vec4(pLwc.x,   pLwc.y,   pLwc.z,   1.f));
+        require(std::abs(a.x - b.x) < 2e-4f && std::abs(a.y - b.y) < 2e-4f && std::abs(a.z - b.z) < 2e-4f,
+                "view and viewLwc diverge for world point");
+        }
+      }
+    }
+  }
+
+void subPageStillness() {
+  const Vec3 ldir(0.38f, 0.72f, -0.58f);
+  // Start cleanly inside a mip-0 page (at exact page center of pageOrigin = (0,0) -> target = (0,0,0)).
+  const auto base = VsmSunGrid::build(Vec3(0,0,0), Vec3(-120, 60, 80), ldir);
+  require(base.pageOrigin.x==0 && base.pageOrigin.y==0, "origin target must snap to page (0,0)");
+
+  // Any target displacement with |dot(axis, d)| < 32 cm and |dot(z, d)| < 100 cm must produce a bit-identical
+  // world matrix and pageOrigin (zero shadow swimming while walking within a page).
+  const Vec3 nudges[] = {
+    Vec3(5.f, -3.f, 7.f),
+    Vec3(-14.f, 11.f, -9.f),
+    Vec3(18.f, 15.f, -12.f),
+    Vec3(-17.f, -16.f, 14.f),
+    };
+  for(const Vec3& d : nudges) {
+    const auto moved = VsmSunGrid::build(d, Vec3(-120, 60, 80) + d, ldir);
+    require(moved.pageOrigin.x==base.pageOrigin.x && moved.pageOrigin.y==base.pageOrigin.y,
+            "small camera move shifted pageOrigin");
+    require(moved.view == base.view, "small camera move changed world VSM matrix");
+    }
+  }
+
+void perMipWorldGridInvariance() {
+  const Vec3 ldir(0.42f, 0.68f, -0.60f);
+  // Fixed world point near the middle of the tested camera walk.
+  const Vec3 worldPt(1437.3f, 215.8f, -982.4f);
+
+  // Reference camera at the world point itself.
+  const auto ref    = VsmSunGrid::build(worldPt, worldPt + Vec3(-100, 80, 60), ldir);
+  const Vec4 refSh  = apply(ref.view, Vec4(worldPt.x, worldPt.y, worldPt.z, 1.f));
+
+  // Walk camera target across many mip-0 pages (both positive and negative page origins relative to zero).
+  for(int step=-40; step<=40; ++step) {
+    const Vec3 target = Vec3(float(step) * 37.5f, float(step % 7) * 29.f, float(-step) * 53.25f);
+    const auto cur    = VsmSunGrid::build(target, target + Vec3(-150, 90, 120), ldir);
+    const Vec4 sh     = apply(cur.view, Vec4(worldPt.x, worldPt.y, worldPt.z, 1.f));
+
+    for(int32_t mip=0; mip<VsmSunGrid::PageMips; ++mip) {
+      const Vec2  refPage = vsmSunPagePos({refSh.x, refSh.y}, mip, ref.pageOrigin);
+      const Vec2  curPage = vsmSunPagePos({sh.x, sh.y},       mip, cur.pageOrigin);
+      const Point refOrig = VsmSunGrid::mipWorldOrigin(mip, ref.pageOrigin);
+      const Point curOrig = VsmSunGrid::mipWorldOrigin(mip, cur.pageOrigin);
+
+      // World-space page coordinate = tablePage + mipWorldOrigin - 16 must be completely invariant!
+      const float refWorldX = refPage.x + float(refOrig.x - VsmSunGrid::PageTableSize/2);
+      const float refWorldY = refPage.y + float(refOrig.y - VsmSunGrid::PageTableSize/2);
+      const float curWorldX = curPage.x + float(curOrig.x - VsmSunGrid::PageTableSize/2);
+      const float curWorldY = curPage.y + float(curOrig.y - VsmSunGrid::PageTableSize/2);
+
+      require(std::abs(curWorldX - refWorldX) < 1e-4f && std::abs(curWorldY - refWorldY) < 1e-4f,
+              "world page coordinate drifted at mip " + std::to_string(mip) + " step " + std::to_string(step));
+      }
+    }
+  }
+
+void mipBiasRangeAndAlignedBounds() {
+  // Check exact bias bounds [-0.5, +0.5) and divisibility of (origin - rem) by 2^mip for negative & positive origins.
+  const int32_t origins[] = {-100000, -1025, -1024, -17, -2, -1, 0, 1, 2, 15, 16, 17, 1023, 1024, 99999};
+  for(int32_t ox : origins) {
+    for(int32_t oy : origins) {
+      const Point po = {ox, oy};
+      for(int32_t mip=0; mip<VsmSunGrid::PageMips; ++mip) {
+        const Vec2  bias = VsmSunGrid::mipPageBias(mip, po);
+        const Point rem  = VsmSunGrid::mipRemainder(mip, po);
+        const Point worg = VsmSunGrid::mipWorldOrigin(mip, po);
+        require(bias.x >= -0.5f && bias.x < 0.5f && bias.y >= -0.5f && bias.y < 0.5f,
+                "mipPageBias out of [-0.5, 0.5)");
+        require((worg.x << mip) + rem.x == ox && (worg.y << mip) + rem.y == oy,
+                "mipWorldOrigin*2^mip + rem != pageOrigin");
+        }
+      }
+    }
+
+  // Zero origin produces zero bias (backwards compatible with unit tests using pageOrigin = (0,0)).
+  for(int32_t mip=0; mip<VsmSunGrid::PageMips; ++mip) {
+    const Vec2 bias = VsmSunGrid::mipPageBias(mip, {0, 0});
+    require(bias.x==0.f && bias.y==0.f, "zero pageOrigin must give zero bias");
+    }
+
+  // vsmCalcMipIndexAligned must always land strictly inside [0, 32) for every shPos near a mip boundary.
+  const Point testOrigins[] = {{0, 0}, {1, -1}, {-3, 5}, {15, -16}, {-1023, 2047}};
+  for(const Point& po : testOrigins) {
+    for(int32_t m=0; m<14; ++m) {
+      const float edge = float(1 << m) * 0.995f;
+      const Vec2  pts[] = {
+        {edge, 0.f}, {-edge, 0.f}, {0.f, edge}, {0.f, -edge},
+        {edge, edge}, {-edge, -edge}, {edge, -edge}, {-edge, edge},
+        };
+      for(const Vec2& sh : pts) {
+        const int32_t mip = vsmCalcMipIndexAligned(sh, 0, po);
+        require(mip>=0 && mip<VsmSunGrid::PageMips, "aligned mip out of range");
+        const Vec2 p = vsmSunPagePos(sh, mip, po);
+        require(p.x>=0.f && p.y>=0.f && p.x<float(VsmSunGrid::PageTableSize) && p.y<float(VsmSunGrid::PageTableSize),
+                "aligned page coordinate outside [0, 32) at mip " + std::to_string(mip));
+        }
+      }
+    }
+  }
+}
+
+int main() {
+  try {
+    lwcParityAndLargeCoords();
+    subPageStillness();
+    perMipWorldGridInvariance();
+    mipBiasRangeAndAlignedBounds();
+    std::cout << "{\"test\":\"vsm_grid\",\"passed\":true,\"assertions\":" << assertions << "}\n";
+    return 0;
+    }
+  catch(const std::exception& e) {
+    std::cerr << "vsm grid test failed: " << e.what() << "\n";
+    return 1;
+    }
+  }

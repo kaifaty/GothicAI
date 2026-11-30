@@ -393,8 +393,11 @@ void Renderer::setupSettings() {
     settings.taauMoveWeight = 1.f;
     if(const char* e = std::getenv("OPENGOTHIC_TAAU_MOVE_WEIGHT"))
       settings.taauMoveWeight = std::clamp(std::strtof(e, nullptr), 0.05f, 100.f);
-    settings.taauDepthClip = 1.f;
-    settings.taauEdgeBox   = 1.f;
+    settings.taauDepthClip   = 1.f;
+    settings.taauEdgeBox     = 1.f;
+    settings.taauAntiFlicker = std::clamp(::Settings::getF("INTERNAL","taauAntiFlicker"), 0.f, 4.f);
+    if(const char* e = std::getenv("OPENGOTHIC_TAAU_ANTI_FLICKER"))
+      settings.taauAntiFlicker = std::clamp(std::strtof(e, nullptr), 0.f, 4.f);
     if(const char* e = std::getenv("OPENGOTHIC_TAAU_DEPTH_TOL"))
       settings.taauDepthTol = std::clamp(std::strtof(e, nullptr), 0.f, 1.f);
     if(const char* e = std::getenv("OPENGOTHIC_TAAU_DEPTH_CLIP"))
@@ -437,7 +440,8 @@ void Renderer::setupSettings() {
                ", box static = ", settings.taauBoxStatic, ", box motion = ", settings.taauBoxMotion,
                ", move share = ", settings.taauMoveShare, ", move speed = ", settings.taauMoveSpeed,
                ", hist sharp = ", settings.taauHistSharp, ", move weight = ", settings.taauMoveWeight, ", depth tol = ", settings.taauDepthTol,
-               ", depth clip = ", settings.taauDepthClip, ", edge box = ", settings.taauEdgeBox);
+               ", depth clip = ", settings.taauDepthClip, ", edge box = ", settings.taauEdgeBox,
+               ", anti flicker = ", settings.taauAntiFlicker);
       }
   }
   // CMAA2 runs at internal resolution, so it needs a same-size target: native or the upscaler input
@@ -530,15 +534,30 @@ void Renderer::onWorldChanged() {
   ssao.valid           = false;
   camHistory.hasCur    = false;
   treeHistory.valid   = false;
+  boughHiZDiag.valid  = false;
   gi.resetHistory      = true;
   resetSkyFog();
   }
 
 void Renderer::resetTemporal() {
+  resetViewHistory();
+  if(settings.giMethod==GiMethod::Probes && settings.zCloudShadowScale) {
+    // GI still updates while streaming holds the world clock. Start its history at the first fixed step.
+    gi.resetHistory = true;
+    gi.frame        = 0;
+    gi.frameTime    = 0;
+    fogSky.hasLast  = false;
+    fogSky.frame    = 0;
+    eye.off();
+    }
+  }
+
+void Renderer::resetViewHistory() {
   taa.valid  = false;
   ssao.valid = false;
   camHistory.hasCur = false;
   treeHistory.valid = false;
+  boughHiZDiag.valid = false;
   taa.frame = 0;
   taa.cur   = 0;
   // the phase of the SSAO cycle picks each texel's quarter of the sample set: a history that starts at another
@@ -698,8 +717,10 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
     temporal.taau    = settings.taau;
     temporal.outSize = Size(int(bw), int(bh));
     temporal.motion  = temporal.taau ? Attachment() : device.attachment(TextureFormat::RG16F, w, h);
-    temporal.boxMid  = temporal.taau ? device.attachment(TextureFormat::RGBA16F, w, h) : Attachment();
-    temporal.boxExt  = temporal.taau ? device.attachment(TextureFormat::RGBA16F, w, h) : Attachment();
+    for(auto& b : temporal.boxMid)
+      b = temporal.taau ? device.attachment(TextureFormat::RGBA16F, w, h) : Attachment();
+    for(auto& b : temporal.boxExt)
+      b = temporal.taau ? device.attachment(TextureFormat::RGBA16F, w, h) : Attachment();
     for(auto& d : temporal.depth)
       d = temporal.taau ? device.attachment(TextureFormat::RGBA16F, w, h) : Attachment();
     temporal.flags   = temporal.taau ? device.attachment(TextureFormat::RG8, w, h) : Attachment();
@@ -714,8 +735,10 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
     temporal.taau    = false;
     temporal.outSize = Size(0, 0);
     temporal.motion  = Attachment();
-    temporal.boxMid  = Attachment();
-    temporal.boxExt  = Attachment();
+    temporal.boxMid[0] = Attachment();
+    temporal.boxMid[1] = Attachment();
+    temporal.boxExt[0] = Attachment();
+    temporal.boxExt[1] = Attachment();
     temporal.depth[0] = Attachment();
     temporal.depth[1] = Attachment();
     temporal.flags    = Attachment();
@@ -760,6 +783,7 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
 
   zbuffer = device.zbuffer(zBufferFormat,w,h);
   treeHistory.valid = false;
+  boughHiZDiag.valid = false;
   if(res!=fullRes)
     zbufferUi = device.zbuffer(zBufferFormat, fullRes); else
     zbufferUi = ZBuffer();
@@ -818,14 +842,31 @@ void Renderer::resetShadowmap() {
   }
 
 void Renderer::drawScene(Attachment& result, Encoder<CommandBuffer>& cmd, uint8_t fId, bool sceneActive) {
+  prepareScene(result,cmd,fId,sceneActive);
+  recordScene(result,cmd,fId,sceneActive);
+  }
+
+void Renderer::prepareScene(Attachment& result, Encoder<CommandBuffer>& cmd, uint8_t fId, bool sceneActive) {
+  readBoughHiZDepth(fId);
   auto wview  = GameServices::inst().worldView();
   auto camera = GameServices::inst().camera();
 
   if(sceneActive && wview!=nullptr && camera!=nullptr) {
-    draw(result, cmd, fId, *wview, *camera);
-    cmd.setFramebuffer({{result, Tempest::Preserve, Tempest::Preserve}});
+    prepareFrame(result, cmd, fId, *wview, *camera);
     } else {
     taa.valid = false; // a video or no world: the next world frame starts over
+    boughHiZDiag.valid = false;
+    }
+  }
+
+void Renderer::recordScene(Attachment& result, Encoder<CommandBuffer>& cmd, uint8_t fId, bool sceneActive) {
+  auto wview  = GameServices::inst().worldView();
+  auto camera = GameServices::inst().camera();
+
+  if(sceneActive && wview!=nullptr && camera!=nullptr) {
+    recordFrame(result, cmd, fId, *wview, *camera);
+    cmd.setFramebuffer({{result, Tempest::Preserve, Tempest::Preserve}});
+    } else {
     cmd.setFramebuffer({{result, Vec4(), Tempest::Preserve}});
     }
   }
@@ -870,6 +911,11 @@ void Renderer::dbgDraw(Tempest::Painter& p) {
   }
 
 void Renderer::draw(Tempest::Attachment& result, Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wview, const Camera& camera) {
+  prepareFrame(result,cmd,fId,wview,camera);
+  recordFrame(result,cmd,fId,wview,camera);
+  }
+
+void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wview, const Camera& camera) {
   FrameProfile::Scope mainTiming(FrameProfile::Zone::EncodeMain);
   const auto gameTime  = GameServices::inst().worldTime();
   const auto tickCount = GameServices::inst().worldTickCount();
@@ -944,15 +990,34 @@ void Renderer::draw(Tempest::Attachment& result, Encoder<CommandBuffer>& cmd, ui
       });
     }
 
-  prepareUniforms(wview);
+  { FrameProfile::Scope z(FrameProfile::Zone::PrepareUniforms); prepareUniforms(wview); }
   wview.preFrameUpdate(camera, tickCount, fId);
   wview.prepareGlobals(cmd,fId);
 
+  // Prep, ahead of the recording: the blood and grass CPU lists are built here, so recording only reads them
+  // (BloodDecals::draw, GrassField::draw). The guards keep the frames that never drew them (path trace, landscape
+  // depth capture, tree probe) from preparing them.
+  if(!captureLandscapeDepth && !settings.pathTraceEnabled)
+    wview.prepareGrassCpu(fId);
+  const auto* bloodWorld = GameServices::inst().bloodDecalSource();
+  const bool bloodReady = !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr &&
+                          bloodWorld!=nullptr &&
+                          blood.prepare(fId, *bloodWorld, wview.sceneGlobals(), camera.listenerPosition().pos);
+  prepBloodReady = bloodReady;
+  prepShotNative = shotNative;
+  prepInWater    = camera.isInWater();
+  prepareHistoryVerify();
+  }
+
+void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wview, const Camera& camera) {
+  FrameProfile::Scope recTiming(FrameProfile::Zone::EncodeRecord);
+  const bool bloodReady = prepBloodReady;
+  const bool shotNative = prepShotNative;
   if(settings.pathTraceEnabled && !captureLandscapeDepth) {
     treeHistory.valid = false;
+    boughHiZDiag.valid = false;
     ssao.valid = false; // no SSAO in this frame: its history is not the frame before the next one
     drawPathtrace(cmd, wview, fId);
-    mainTiming.finish();
     FrameProfile::Scope postTiming(FrameProfile::Zone::EncodePost);
     cmd.setDebugMarker("Tonemapping");
     drawTonemapping(result, cmd, wview);
@@ -961,9 +1026,11 @@ void Renderer::draw(Tempest::Attachment& result, Encoder<CommandBuffer>& cmd, ui
     return;
     }
 
-  wview.visibilityPass(cmd, 0);
-  if(!captureLandscapeDepth)
+  { FrameProfile::Scope z(FrameProfile::Zone::VisibilityCpu); wview.visibilityPass(cmd, 0); }
+  if(!captureLandscapeDepth) {
+    FrameProfile::Scope z(FrameProfile::Zone::SkyPrepare);
     prepareSky(cmd, wview);
+    }
 
   // The SSAO depth sampler copies every texel when its output is full size.
   const auto copyProbeDepth = [&](StorageImage& dst) {
@@ -982,27 +1049,34 @@ void Renderer::draw(Tempest::Attachment& result, Encoder<CommandBuffer>& cmd, ui
   if(treeProbe!=nullptr)
     copyProbeDepth(treeProbe->occluderDepth);
 
-  auto* bench = taa.shot || treeProbe!=nullptr || captureLandscapeDepth ? nullptr : BenchProbe::get();
-  const auto verify = bench!=nullptr ? bench->historyVerifyRequest() : BenchProbe::HistoryVerifyRequest{};
-  if(verify.finish)
-    bench->historyVerifyComplete(treeHistory.verify.finish());
+  const auto& verify = treeHistory.request;
   const bool historyView = !taa.shot && treeProbe==nullptr && !captureLandscapeDepth;
   const bool history = historyView && DrawCommands::treeHistoryEnabled() &&
                        wview.treeHistoryCommands().prepareHistory(cmd, textureCast<const Texture2d&>(
                            usesAttachment(treeHistory.winners, TextureFormat::R32U, zbuffer.size())), fId);
+  { FrameProfile::Scope z(FrameProfile::Zone::VisibilityCpu);
   wview.visibilityPass(cmd, 1, history);
   if(treeProbe==nullptr && !captureLandscapeDepth)
     wview.visibilityStats(cmd, fId);
+    }
   if(history) {
+    const bool rebuiltTextureBank = wview.drawBuckets().textureBankRebuilt();
+    if(rebuiltTextureBank)
+      cmd.setGraphicsDescriptorArrayReuse(true);
     drawTreeHistory(cmd, fId, wview, verify);
+    if(rebuiltTextureBank)
+      cmd.setGraphicsDescriptorArrayReuse(false);
     } else {
-    if(historyView)
+    if(historyView) {
       treeHistory.valid = false;
-    if(verify)
-      bench->historyVerifyComplete(false);
+      boughHiZDiag.valid = false;
+      }
+    treeHistory.verifyFailed = bool(verify);
+    { FrameProfile::Scope z(FrameProfile::Zone::GBufferRecord);
     if(!captureLandscapeDepth)
       wview.prepareGrass(cmd, fId, textureCast<const Texture2d&>(hiz.hiZ));
     drawGBuffer(cmd, fId, wview);
+      }
     }
   if(captureLandscapeDepth) {
     // Water is a separate depth-writing landscape pass. Give it valid inputs
@@ -1020,8 +1094,7 @@ void Renderer::draw(Tempest::Attachment& result, Encoder<CommandBuffer>& cmd, ui
     wview.postFrameupdate();
     return;
     }
-  const auto* world = GameServices::inst().bloodDecalSource();
-  if(world!=nullptr && blood.prepare(fId, *world, wview.sceneGlobals(), camera.listenerPosition().pos))
+  if(bloodReady)
     blood.draw(cmd, fId, wview.sceneGlobals(), gbufDiffuse, Shaders::options().doMaterialMaps ? &gbufOrm : nullptr,
                gbufNormal, zbuffer);
   const auto grassStudy = taa.shot && Shaders::options().doMaterialMaps ? GrassContact::study() : GrassContact::None;
@@ -1042,7 +1115,6 @@ void Renderer::draw(Tempest::Attachment& result, Encoder<CommandBuffer>& cmd, ui
     }
   // SSAO needs only the depth: ahead of the shadow maps its compute runs under their vertex work on Metal
   prepareSSAO(cmd, wview);
-  mainTiming.finish();
 
   drawShadowMap(cmd, fId, wview);
   prepareEpipolar(cmd, wview);
@@ -1052,10 +1124,12 @@ void Renderer::draw(Tempest::Attachment& result, Encoder<CommandBuffer>& cmd, ui
   { FrameProfile::Scope timing(FrameProfile::Zone::EncodeMain); prepareIrradiance(cmd, wview); }
   prepareExposure(cmd, wview);
   FrameProfile::Scope lightingTiming(FrameProfile::Zone::EncodeMain);
+  { FrameProfile::Scope z(FrameProfile::Zone::LightingPrep);
   prepareFogSkyVis(cmd, wview);
   prepareFog (cmd, wview);
   prepareGi  (cmd, fId, wview);
   prepareSurfels(cmd, wview);
+    }
 
   if(grassStudy!=GrassContact::None) {
     // Capture the shader's classes directly, before any exposure, fog or antialiasing.
@@ -1064,8 +1138,14 @@ void Renderer::draw(Tempest::Attachment& result, Encoder<CommandBuffer>& cmd, ui
     drawShadowResolve(cmd, wview, buildGrassMask, grassStudy);
     }
 
-  cmd.setFramebuffer({{sceneLinear, Tempest::Discard, Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
-  drawShadowResolve(cmd, wview, useGrassMask, GrassContact::None);
+  // Below Camera::minShadowY (< 0), sky_exposure sets sunOcclusion=0 so direct_light writes vec4(0) everywhere.
+  const bool sunActive = wview.mainLight().dir().y > Camera::minShadowY;
+  if(sunActive) {
+    cmd.setFramebuffer({{sceneLinear, Tempest::Discard, Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
+    drawShadowResolve(cmd, wview, useGrassMask, GrassContact::None);
+    } else {
+    cmd.setFramebuffer({{sceneLinear, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
+    }
   drawAmbient(cmd, wview);
   drawLights(cmd, wview);
   drawSky(cmd, wview);
@@ -1089,7 +1169,7 @@ void Renderer::draw(Tempest::Attachment& result, Encoder<CommandBuffer>& cmd, ui
   // reads the depth of what lies behind them. They take the fog of their own depth.
   cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}});
   drawReflections(cmd, wview);
-  if(!camera.isInWater()) {
+  if(!prepInWater) {
     FrameProfile::Scope fogTiming(FrameProfile::Zone::EncodePost);
     cmd.setDebugMarker("Fog");
     drawFog(cmd, wview);
@@ -1122,7 +1202,7 @@ void Renderer::draw(Tempest::Attachment& result, Encoder<CommandBuffer>& cmd, ui
   //
 
   FrameProfile::Scope postTiming(FrameProfile::Zone::EncodePost);
-  if(camera.isInWater()) {
+  if(prepInWater) {
     cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}});
     cmd.setDebugMarker("Underwater");
     drawUnderwater(cmd, wview);
@@ -1440,7 +1520,7 @@ void Renderer::drawLights(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
   if(Shaders::options().doMaterialMaps)
     cmd.setBinding(12, gbufOrm, Sampler::nearest());
   for(size_t i=0; i<LightGroup::MaxCookies; ++i)
-    cmd.setBinding(13+i, wview.lights().cookie(i), Sampler::bilinear()); // u is the azimuth: it wraps
+    cmd.setBinding(13+i, wview.lights().publishedCookie(i), Sampler::bilinear()); // u is the azimuth: it wraps
   if(lights.directLightPso==&shaders.lightsVsm || lights.directLightPso==&shaders.lightsVsmHard ||
      lights.directLightPso==&shaders.lightsVsmProbe) {
     cmd.setBinding(5, vsm.pageTblOmni);
@@ -1476,7 +1556,7 @@ void Renderer::drawLights(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
     cmd.setPushData(&push, sizeof(push)); else
     cmd.setPushData(&push.originLwc, sizeof(push.originLwc));
   cmd.setPipeline(*lights.directLightPso);
-  cmd.draw(nullptr,ibo, 0,ibo.size(), 0,wview.lights().size());
+  cmd.draw(nullptr,ibo, 0,ibo.size(), 0,wview.lights().publishedCount());
   }
 
 void Renderer::prepareSSAO(Encoder<CommandBuffer>& cmd, WorldView& wview) {
@@ -1695,7 +1775,7 @@ Tempest::Attachment Renderer::screenshoot(uint8_t frameId, Tempest::Attachment&&
       rgba[4*i+2] = 255;
       rgba[4*i+3] = 255;
       }
-    resetTemporal();
+    resetViewHistory();
     return img;
     }
   if(benchShot) {
@@ -1759,4 +1839,3 @@ Size Renderer::internalResolution(Tempest::Size src) const {
     return settings.taau ? Size(2*src.w/3, 2*src.h/3) : Size(3*src.w/4, 3*src.h/4);
   return Size(src.w/2, src.h/2);
   }
-

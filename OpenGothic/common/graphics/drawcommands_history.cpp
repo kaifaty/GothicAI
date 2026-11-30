@@ -9,6 +9,7 @@
 #include "settings.h"
 #include "shaders.h"
 #include "treeboughrender.h"
+#include "treeboughdraw.h"
 #include "visualobjects.h"
 
 using namespace Tempest;
@@ -28,50 +29,59 @@ bool DrawCommands::treeHistoryEnabled() {
   }
 
 uint32_t DrawCommands::historyClusterCount() const {
-  return uint32_t(clusters.size());
+  return uint32_t(cur->clusterCount);
   }
 
 bool DrawCommands::prepareHistory(Encoder<CommandBuffer>& enc, const Texture2d& winners, uint8_t fId) {
-  if(cmd.empty() || clusters.size()==0 || clusters.size()>=0xffffffu || maxPayload==0)
+  if(cur->cmd.empty() || cur->clusterCount==0 || cur->clusterCount>=0xffffffu || cur->maxPayload==0)
     return false;
   auto& device = Resources::device();
   if(history.dirty) {
     // The map follows capacities, not visible counts. Each block covers at most 128 consecutive
     // meshlets of one draw, so independent workgroups can compact without changing raster order.
-    struct CmdInfo { uint32_t first, blocks, flags, pad; };
-    struct Block { uint32_t command, offset; };
-    std::vector<CmdInfo> commands(cmd.size());
-    std::vector<Block> blocks;
-    for(size_t id=0; id<cmd.size(); ++id) {
-      const auto& cx = cmd[id];
+    std::vector<HistoryCommand> commands(cur->cmd.size());
+    uint32_t blockCount = 0;
+    for(size_t id=0; id<cur->cmd.size(); ++id) {
+      const auto& cx = cur->cmd[id];
       if(cx.pMain==nullptr || (cx.alpha!=Material::Solid && cx.alpha!=Material::AlphaTest) || cx.maxPayload==0)
         continue;
       if(cx.pHistoryGBuffer==nullptr || cx.pHistoryDepth==nullptr || cx.pHistoryVerify==nullptr)
         return false;
       const uint32_t count = (cx.maxPayload+127)/128;
-      commands[id] = {uint32_t(blocks.size()), count, 1u, 0u};
-      for(uint32_t i=0; i<count; ++i)
-        blocks.push_back({uint32_t(id), i*128});
+      commands[id] = {blockCount, count, 1u, 0u};
+      blockCount += count;
       }
-    if(blocks.empty())
+    if(blockCount==0)
       return false;
-    Resources::recycle(std::move(history.commands));
-    Resources::recycle(std::move(history.blocks));
-    history.commands = device.ssbo(commands);
-    history.blocks = device.ssbo(blocks);
-    history.blockCount = uint32_t(blocks.size());
+    // Each active command determines every block's owner and local offset.
+    if(commands!=history.uploadedCommands) {
+      struct Block { uint32_t command, offset; };
+      std::vector<Block> blocks;
+      blocks.reserve(blockCount);
+      for(size_t id=0; id<commands.size(); ++id)
+        for(uint32_t i=0; i<commands[id].blocks; ++i)
+          blocks.push_back({uint32_t(id), i*128});
+      auto commandBuffer = device.ssbo(commands);
+      auto blockBuffer = device.ssbo(blocks);
+      Resources::recycle(std::move(history.commands));
+      Resources::recycle(std::move(history.blocks));
+      history.commands = std::move(commandBuffer);
+      history.blocks = std::move(blockBuffer);
+      history.blockCount = blockCount;
+      history.uploadedCommands = std::move(commands);
+      }
     const auto reserve = [&](StorageBuffer& buffer, size_t bytes) {
       if(buffer.byteSize()>=bytes)
         return;
       Resources::recycle(std::move(buffer));
       buffer = device.ssbo(Uninitialized, bytes);
       };
-    reserve(history.compactScratch, blocks.size()*5*sizeof(uint32_t));
-    reserve(history.view.visClusters, maxPayload*4*sizeof(uint32_t));
-    reserve(history.view.indirectCmd, cmd.size()*sizeof(IndirectCmd));
+    reserve(history.compactScratch, size_t(blockCount)*5*sizeof(uint32_t));
+    reserve(history.view.visClusters, cur->maxPayload*4*sizeof(uint32_t));
+    reserve(history.view.indirectCmd, cur->cmd.size()*sizeof(IndirectCmd));
     history.dirty = false;
     }
-  const size_t slots = (clusters.size()+1023) & ~size_t(1023);
+  const size_t slots = (cur->clusterCount+1023) & ~size_t(1023);
   if(history.status.byteSize()<slots*sizeof(uint32_t)) {
     Resources::recycle(std::move(history.status));
     history.status = device.ssbo(Uninitialized, slots*sizeof(uint32_t));
@@ -127,7 +137,7 @@ void DrawCommands::classifyHistory(Encoder<CommandBuffer>& enc, const Texture2d&
 void DrawCommands::compactHistory(Encoder<CommandBuffer>& enc, bool early) {
   auto& main = views[SceneGlobals::V_Main];
   struct Push { uint32_t phase, blockCount, commandCount, early; };
-  Push push = {0, history.blockCount, uint32_t(cmd.size()), uint32_t(early)};
+  Push push = {0, history.blockCount, uint32_t(cur->cmd.size()), uint32_t(early)};
   enc.setFramebuffer({});
   enc.setDebugMarker(early ? "HiZ-history-pack-seeds" : "HiZ-history-pack-final");
   enc.setBinding(0, main.visClusters);
@@ -166,6 +176,8 @@ void DrawCommands::sampleHistory(Encoder<CommandBuffer>& enc, const Texture2d& w
   }
 
 void DrawCommands::finishHistory(Encoder<CommandBuffer>& enc, const Texture2d& winners, uint8_t fId) {
+  if(boughExpanded && TreeBough::coverageEnabled())
+    boughs->countCoverage(enc,winners);
   enc.setDebugMarker("HiZ-history-owners");
   sampleHistory(enc, winners, 0);
   sampleHistory(enc, winners, 1);
