@@ -179,6 +179,10 @@ size_t InstanceStorage::gpuBytes() const {
   return (dataCpu.size() + 0xFFF) & ~size_t(0xFFF);
   }
 
+size_t InstanceStorage::commitBytes() const {
+  return std::max(gpuCapacity, gpuBytes());
+  }
+
 void InstanceStorage::setHistory(bool enabled) {
   if(history==enabled)
     return;
@@ -220,7 +224,7 @@ void InstanceStorage::pushCopies(std::vector<Copy>& out, size_t firstBlock, size
 
 InstanceStorage::Plan InstanceStorage::planCommit(size_t gpuCapacity) {
   Plan plan;
-  if(gpuCapacity!=gpuBytes()) {
+  if(gpuCapacity!=commitBytes()) {
     // cur (and prev) are recreated from dataCpu: nothing is pending, no motion in this frame
     plan.grow = true;
     std::memset(durty.data(), 0, durty.size()*sizeof(uint32_t));
@@ -234,6 +238,7 @@ InstanceStorage::Plan InstanceStorage::planCommit(size_t gpuCapacity) {
 
   patchBlock.clear();
   size_t payloadSize = 0;
+  { FrameProfile::Scope z(FrameProfile::Zone::StoragePlanScan);
   for(size_t i = 0; i<blockCnt; ++i) {
     if(i%32==0 && durty[i/32]==0) {
       i+=31;
@@ -264,6 +269,8 @@ InstanceStorage::Plan InstanceStorage::planCommit(size_t gpuCapacity) {
       p.src       += p.size;
       }
     }
+    }
+  { FrameProfile::Scope z(FrameProfile::Zone::StoragePlanHistory);
   if(history) {
     // durtyPrev and fresh follow durty in alloc; a mismatch would be a bug, keep it harmless
     durtyPrev.resize(durty.size(), 0);
@@ -287,6 +294,7 @@ InstanceStorage::Plan InstanceStorage::planCommit(size_t gpuCapacity) {
     std::fill(fresh.begin(), fresh.end(), 0);
     historyValid = true;
     }
+    }
   std::memset(durty.data(), 0, durty.size()*sizeof(durty[0]));
 
   const bool copies = history && (saveBlock.size()>0 || freshBlock.size()>0);
@@ -297,6 +305,7 @@ InstanceStorage::Plan InstanceStorage::planCommit(size_t gpuCapacity) {
   const size_t saveSize   = copies ? saveBlock .size()*sizeof(Copy) : 0;
   const size_t freshSize  = copies ? freshBlock.size()*sizeof(Copy) : 0;
   patchCpu.resize(headerSize + payloadSize + saveSize + freshSize);
+  { FrameProfile::Scope z(FrameProfile::Zone::StoragePlanCopy);
   for(auto& i:patchBlock) {
     i.src += uint32_t(headerSize);
     std::memcpy(patchCpu.data()+i.src, dataCpu.data() + i.dst, i.size);
@@ -308,6 +317,7 @@ InstanceStorage::Plan InstanceStorage::planCommit(size_t gpuCapacity) {
     }
   if(headerSize>0)
     std::memcpy(patchCpu.data(), patchBlock.data(), headerSize);
+    }
 
   plan.upload     = true;
   plan.patchCount = uint32_t(patchBlock.size());
@@ -337,10 +347,11 @@ bool InstanceStorage::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   std::atomic_thread_fence(std::memory_order_acquire);
   join();
 
-  const size_t dataSize = gpuBytes();
+  const size_t dataSize = commitBytes();
   if(dataGpu.byteSize()!=dataSize) {
     FrameProfile::Scope growth(FrameProfile::Zone::StorageGrow);
     FrameProfile::add(FrameProfile::Amount::GrowBytes,dataCpu.size());
+    FrameProfile::add(FrameProfile::Amount::StorageGrowths,1);
     planCommit(dataGpu.byteSize());
     Resources::recycle(std::move(dataGpu));
     dataGpu = device.ssbo(BufferHeap::Device,Tempest::Uninitialized,dataSize);
@@ -451,6 +462,9 @@ InstanceStorage::Id InstanceStorage::alloc(const size_t size) {
   r.asize = size;
 
   dataCpu.resize(dataCpu.size() + nsize);
+  const size_t pages = gpuBytes();
+  if(pages>gpuCapacity)
+    gpuCapacity = std::max({pages, gpuCapacity*2, size_t(131072)});
 
   blockCnt = (dataCpu.size()+blockSz-1)/blockSz;
   durty.resize((blockCnt+32-1)/32, 0);

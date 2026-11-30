@@ -92,6 +92,9 @@ class DrawCommands {
     void compactHistory(Tempest::Encoder<Tempest::CommandBuffer>& cmd, bool early);
     void finishHistory(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::Texture2d& winners, uint8_t fId);
     void finishBoughVisibility(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, bool late);
+    bool hasPendingBoughExpansion() const { return boughHistoryToken!=0; }
+    bool diagnoseBoughVisibility(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, const Tempest::Texture2d& depth,
+                                  const Tempest::Matrix4x4& viewProject, bool verify, uint64_t stamp);
     const Tempest::StorageBuffer& historyStatus() const { return history.status; }
     uint32_t historyClusterCount() const;
 
@@ -160,7 +163,7 @@ class DrawCommands {
       };
 
     bool                     isViewEnabled(SceneGlobals::VisCamera v) const;
-    const Tempest::StorageBuffer& orderedClusters();
+    void prepareOrderedClusters();
 
     void                     setBindings(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const DrawCmd& cx, SceneGlobals::VisCamera viewId);
     void                     sampleHistory(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::Texture2d& owners, uint32_t phase);
@@ -175,8 +178,29 @@ class DrawCommands {
     std::vector<DrawCmd*>    ord;
     bool                     cmdDurtyBit = false;
     View                     views[SceneGlobals::V_Count];
+
+    // Published draw state of the frame being recorded: tick writes cmd/ord, recording reads cur.
+    // Rebuilt at commit only when the commands or the cluster count changed; otherwise reused.
+    struct Pub {
+      std::vector<DrawCmd>        cmd;
+      std::vector<const DrawCmd*> ord;
+      size_t                maxPayload   = 0;
+      size_t                clusterCount = 0;
+      bool                  hasLevels    = false;
+      };
+    std::shared_ptr<Pub>     pub;
+    const Pub*               cur = nullptr;
+    bool                     pubDirty = true;
+    void                     publish();
+
+    struct HistoryCommand {
+      uint32_t first, blocks, flags, pad;
+      bool operator==(const HistoryCommand&) const = default;
+      };
+    static_assert(sizeof(HistoryCommand)==4*sizeof(uint32_t));
     struct {
       View view;
+      std::vector<HistoryCommand> uploadedCommands;
       Tempest::StorageBuffer commands, blocks, compactScratch, status, stats, counts[2];
       Tempest::StorageBuffer read[Resources::MaxFramesInFlight];
       bool written[Resources::MaxFramesInFlight] = {};
@@ -190,6 +214,7 @@ class DrawCommands {
 
     // bench `deterministic on`: cluster ids sorted by what they draw, not by the order they were allocated in
     std::vector<uint32_t>    orderIds, orderNext;
+    bool                     pubOrdered = false;
     Tempest::StorageBuffer   orderSsbo;
     Tempest::StorageBuffer   treeOcclusionDecisions;
     Tempest::StorageBuffer   vsmIndirectCmd;
@@ -200,7 +225,8 @@ class DrawCommands {
     Tempest::StorageBuffer   statsSum;
     Tempest::StorageBuffer   statsRead[Resources::MaxFramesInFlight];
     bool                     statsWritten[Resources::MaxFramesInFlight] = {};
-    std::unique_ptr<TreeBoughRender> boughs;
+    std::unique_ptr<TreeBoughRender> liveBoughs;
+    TreeBoughRender*         boughs = nullptr; // published at commit, before recording
     bool                     boughExpanded = false;
     uint32_t                 boughHistoryToken = 0;
     friend class TreeBoughRender;

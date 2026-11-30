@@ -143,6 +143,7 @@ class LipSync final {
 
     void           start(std::shared_ptr<Track> track, uint64_t now);
     void           stop();                          // the line is cut off: the mouth closes
+    bool           needsUpdate() const { return active; }
     bool           isSpeaking(uint64_t now) const;  // a voice line moves the mouth
     uint64_t       voiceLeft(uint64_t now) const;   // ms of the voice left, 0: none or not known yet (streaming)
     // the rule a syllable starts by (as update finds them): the voice rises `rise` above the quietest moment after the

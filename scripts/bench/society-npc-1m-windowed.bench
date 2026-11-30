@@ -1,0 +1,65 @@
+# @timeout 300
+# Paired windowed 120 FPS route: control (no district) vs +1M logical residents.
+# Covers quiet area, populated Khorinis market across the 23:00:20 mass shift,
+# fast approach to Onar's farm with body materialization and 180-deg turn, and departure.
+seed 73106
+cheat god
+world-check NEWWORLD.ZEN
+set time 22 55
+cadence normal
+overlay off
+ui off
+view full
+cam lift off
+society status
+# 1. Quiet forest road (warmup starts PrepareLead at 22:55:00 for 500 regions)
+goto NW_FOREST_PATH_16
+watch player
+cam look 120
+cam world 700 280 0
+wait 8000
+cam hold
+mark quiet_start
+perf sample society-1m/quiet
+wait 6000
+perf stop
+mark quiet_end
+society status
+# 2. Khorinis market across the simultaneous 23:00:00 and 23:00:20 mass shifts (1,000,500 residents)
+goto NW_CITY_MERCHANT_TRADE_04
+cam world 700 280 0
+wait 4000
+cam hold
+mark market_shift_start
+perf sample society-1m/market-shift
+wait 10000
+perf stop
+mark market_shift_end
+society status
+# 3. Fast transition into Onar's farm during walk (auto body pool + 180-deg turn)
+wait 3000
+goto NW_BIGFARM_KITCHEN_OUT_01
+cam world 700 280 0
+wait 2000
+cam hold
+mark farm_start
+perf sample society-1m/farm-approach
+wait 4000
+cam world 700 280 180
+wait 34
+cam hold
+wait 4000
+perf stop
+mark farm_end
+society status
+# 4. Departure (>75 m) -> dematerialization back to baseline native population
+goto NW_FOREST_PATH_16
+cam world 700 280 0
+wait 3000
+cam hold
+mark leave_start
+perf sample society-1m/after-leave
+wait 6000
+perf stop
+mark leave_end
+society status

@@ -49,15 +49,13 @@
 namespace {
 
 std::string npcSymbol(World& world, Npc& npc) {
-  if(auto sym = world.script().findSymbol(npc.instanceSymbol()))
-    return sym->name();
-  return {};
+  return std::string(world.script().storyNpcName(npc.instanceSymbol()));
   }
 
-// any npc of the world by script symbol (attached or not)
+// An NPC of the world by its instance name.
 Npc* npcBySymbol(World& world, std::string_view symbol) {
-  const size_t id = world.script().findSymbolIndex(symbol);
-  return id==size_t(-1) ? nullptr : world.findNpcByInstance(id);
+  const auto id = world.script().storyNpcId(symbol);
+  return id ? world.findNpcByInstance(*id) : nullptr;
   }
 
 }
@@ -124,6 +122,9 @@ struct AiBridge::Impl final {
   void onPhysicsNoiseHeard(Npc& self, const PhysicsNoise& noise);
   void onHeroDeed(const HeroDeed& deed);
   void onCombatHit(Npc& npc, Npc& by, int32_t damage, std::string_view kind);
+  void onModFact(const modkit::ModFact& fact);
+  void onModCatalogChanged();
+  void sendModCatalog(World* world);
   bool onSvmLine(Npc& npc, std::string_view svm, std::string_view line, Npc* target, bool overlay);
   // who drives the npc instead of its scripts: "attached" or nobody
   std::string_view npcOwner(std::string_view symbol) const;

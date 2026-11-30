@@ -14,6 +14,7 @@
 #include "settings.h"
 #include "gameservices.h"
 #include "game/gamehost.h"
+#include "game/gamescript_nativecall.h"
 
 #include "game/chronicle.h"
 #include "game/gamesession.h"
@@ -176,12 +177,19 @@ class Gothic final : public GameServices, public GameHost {
     std::function<std::vector<std::string>()>                           dialogEntriesFn;
     std::function<bool(size_t)>                                         dialogPickFn;
 
+    bool printscreen(std::string_view msg, int posx, int posy, std::string_view font, int timesec);
+
     Tempest::Signal<void(std::string_view,int,int,int,const GthFont&)>  onPrintScreen;
     Tempest::Signal<void(std::string_view)>                             onPrint;
     Tempest::Signal<void(std::string_view, bool)>                       onVideo;
 
     Tempest::Signal<void(const ChapterScreen::Show&)>                   onIntroChapter;
     Tempest::Signal<void(const DocumentMenu::Show&)>                    onShowDocument;
+    Tempest::Signal<void(Npc&,Interactive&)>                            onOpenCrafting;
+    Tempest::Signal<void(const modkit::PanelSpec&)>                     onShowModPanel;
+    Tempest::Signal<void()>                                             onCloseModPanel;
+    Tempest::Signal<void(const modkit::ModFact&)>                       onModFact;
+    Tempest::Signal<void()>                                             onModCatalogChanged;
     Tempest::Signal<void()>                                             onWorldLoaded;
     Tempest::Signal<void()>                                             onStartLoading;
     Tempest::Signal<void()>                                             onSessionExit;
@@ -226,18 +234,16 @@ class Gothic final : public GameServices, public GameHost {
     // a dialog or a choice was chosen and has run
     Tempest::Signal<void(const GameScript::DlgChoice&,Npc&,Npc&)>       onDialogChosen;
     // a dialog's script function (its condition, its information or a choice) is about to run, self and other
-    // set: true if the story graph ran it in place of the VM, a condition's answer in `result`
-    std::function<bool(daedalus::DaedalusSymbol&,int32_t&)>               dialogScriptFn;
+    // set: true if the director handled the function, a condition's answer in result
+    std::function<bool(uint32_t,int32_t&)>                              dialogScriptFn;
+    std::function<void(bool ran,bool failed)>                           dialogStockResultFn;
 
     std::string_view                      messageFromSvm(std::string_view id, int voice) const;
     std::string_view                      messageByName (std::string_view id) const;
     uint32_t                              messageTime   (std::string_view id) const;
 
     static std::u16string                 nestedPath(const std::initializer_list<const char16_t*> &name, Tempest::Dir::FileType type);
-    std::unique_ptr<daedalus::DaedalusVm>   createPhoenixVm(std::string_view datFile, const ScriptLang lang = ScriptLang::NONE);
-    daedalus::DaedalusScript                loadScript(std::string_view datFile, const ScriptLang lang);
-    void                                  setupCommonScriptClasses(daedalus::DaedalusScript &sc);
-    void                                  setupVmCommonApi(daedalus::DaedalusVm &vm);
+    void                                  bindNativeGameApi(storygraph::NativeExternals& operations);
 
     static const FightAi&                 fai();
     static const SoundDefinitions&        sfx();
@@ -269,6 +275,18 @@ class Gothic final : public GameServices, public GameHost {
     Tempest::SoundEffect loadSound(GameSession& session, const Tempest::Sound& sound) override;
     Tempest::SoundEffect loadSound(GameSession& session, const SoundFx& sound, bool& looped) override;
     void updateListenerPos(GameSession& session, const Camera::ListenerPos& position) override;
+    modkit::IdGenerator* sessionModIds(GameSession& session) override;
+    modkit::ContentRegistry* sessionContentRegistry(GameSession& session) override;
+    const modkit::ContentRegistry* sessionContentRegistry(const GameSession& session) const override;
+    modkit::ModHost* sessionModHost(GameSession& session) override;
+    const modkit::ModHost* sessionModHost(const GameSession& session) const override;
+    void openCraftingMenu(Npc& player, Interactive& station) override;
+    void syncModQuest(GameSession& session, const modkit::QuestRuntimeState& quest, std::string_view newEntry) override;
+    bool setModNpcRoutine(GameSession& session, Npc& npc, std::string_view routineName) override;
+    void emitModFact(const modkit::ModFact& fact) override;
+    void emitModCatalogChanged() override;
+    void showModPanel(const modkit::PanelSpec& spec) override;
+    void closeModPanel() override;
 
     Settings                                settings;
     std::mt19937                            randGen;
@@ -285,7 +303,7 @@ class Gothic final : public GameServices, public GameHost {
     bool                                    meleeBladeLabels = true;
     Benchmark                               isBenchmark    = Benchmark::None;
 
-    std::string                             wrldDef, plDef, gameDatDef, ouDef;
+    std::string                             wrldDef, plDef, ouDef;
 
     std::unique_ptr<IniFile>                modFile;
     std::unique_ptr<IniFile>                systemPackIniFile;
@@ -331,7 +349,7 @@ class Gothic final : public GameServices, public GameHost {
 
     auto                                    getDocument(int id) -> std::unique_ptr<DocumentMenu::Show>&;
 
-    static void                             notImplementedRoutine(std::string_view fn);
+    friend class MenuRoot;
 
     static std::string                      concatstrings     (std::string_view a, std::string_view b);
     static std::string                      inttostring       (int i);
@@ -345,7 +363,6 @@ class Gothic final : public GameServices, public GameHost {
     void                                    introducechapter  (std::string_view title, std::string_view subtitle, std::string_view img, std::string_view sound, int time);
     bool                                    playvideo         (std::string_view name);
     bool                                    playvideoex       (std::string_view name, bool screenBlend, bool exitSession);
-    bool                                    printscreen       (std::string_view msg, int posx, int posy, std::string_view font, int timesec);
     bool                                    printdialog       (int dialognr, std::string_view msg, int posx, int posy, std::string_view font, int timesec);
     void                                    print             (std::string_view msg);
 

@@ -122,7 +122,7 @@ class VisualObjects final {
     const DrawCommands& drawCommands() const { return drawCmd; }
     const DrawBuckets&  drawBuckets()  const { return bucketsMem; };
 
-    void preFrameUpdate ();
+    void preFrameUpdate (uint8_t fId);
     void prepareGlobals (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     void postFrameupdate();
 
@@ -221,6 +221,13 @@ class VisualObjects final {
       uint8_t             strandLevel    = 0;    // ...the level: 2^(-level/8) of the list
       bool                tree           = false; // a tree in the wind: its sphere follows the wind's fade
       uint16_t            treeFade       = 0;     // ...the fade its sphere is grown by now (preFrameUpdateTrees)
+      // the fade's interval cache (foliagefadeinterval.h): the distance range where treeFade holds and the inputs
+      // it was derived from; fadeBound is re-evaluated only when the distance leaves the range or an input changes
+      float               fadeReach      = -1;
+      float               fadeScale      = -1;
+      float               fadePx         = -1;
+      float               fadeLo         = 0;
+      float               fadeHi         = 0;
       uint8_t             levelSub       = NoLevels; // its submesh of a mesh with levels of detail (meshlevels.h)
       MeshLevels::Selection level;                // ...the stage selected for this instance, 0 the mesh itself
       uint8_t             shadowLevel    = 0;
@@ -232,6 +239,14 @@ class VisualObjects final {
       uint16_t            bandCmd        = uint16_t(-1);
       uint32_t            bandReserve    = 0;
       uint32_t            bandWord       = 0;
+      // the level selection cache (preFrameUpdateLevels): the scene key and transform stamp of the last full
+      // selection, the deform count it was computed with and the heights the band replay takes;
+      // posStamp grows at setObjMatrix/setAsGhost
+      uint32_t            posStamp       = 0;
+      uint64_t            lodKey         = 0;
+      uint32_t            lodDeform      = 0;
+      float               lodHeight      = 0;
+      float               lodShadowHeight = 0;
       bool                clusterLod     = false;
       bool                isGhost       = false;
       bool                visible       = true;
@@ -273,8 +288,11 @@ class VisualObjects final {
     // The level bands of a tree with a bough hierarchy (visualobjects_levelband.cpp)
     void     allocLevelBand(Object& obj);
     void     freeLevelBand(Object& obj);
-    void     updateLevelBand(Object& obj, float height, float shadowHeight, bool shadowLevels, bool fullShadows,
+    uint32_t updateLevelBand(Object& obj, float height, float shadowHeight, bool shadowLevels, bool fullShadows,
                              MeshLevels::Selection& level, uint8_t& shadowLevel, bool& shadowCoarse);
+    // Builds the impostor instances of impostorDraws and uploads impostorBuffer[fId]; drawImpostors reads only
+    // the published runs and the buffer
+    void     prepareImpostors(uint8_t fId);
     void     drawImpostors(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, bool history);
     // the meshlets the object's cluster draws while visible: [first, first+count) of its bucket's mesh
     std::pair<uint32_t,uint32_t> drawnMeshlets(Object& obj);
@@ -330,10 +348,30 @@ class VisualObjects final {
 
     std::vector<Object>        objects;
     std::unordered_set<size_t> objectsWind;
+    std::vector<size_t>        windIds; // snapshot of objectsWind for the parallel pass
     std::unordered_set<size_t> objectsMorph;
     std::unordered_set<size_t> objectsStrand;
     std::unordered_set<size_t> objectsTree;
     std::unordered_set<size_t> objectsLevels;
+    // Dense iteration caches of the two sets (reports/engine/2026-11-27-instance-management, next cycle): the sets
+    // stay the membership truth; the sorted id vectors give the frame loops sequential access to objects[] instead
+    // of a pointer chase through scattered set nodes and random object slots. Rebuilt only when membership changes.
+    std::vector<size_t>      treeIds;
+    std::vector<size_t>      levelsIds;
+    bool                     treeIdsDirty   = true;
+    bool                     levelsIdsDirty = true;
+    // the level cache's scene key: grows when any input of the preFrameUpdateLevels selection changes
+    uint32_t               lodSceneKey = 1;
+    struct LodSceneInputs {
+      Tempest::Vec3 cam;
+      float    py      = 0;
+      int      resY    = 0;
+      float    nearPx  = 0;
+      float    probePx = 0;
+      uint32_t flags   = 0;
+      bool operator==(const LodSceneInputs&) const = default;
+      };
+    LodSceneInputs         lodScenePrev;
     struct ShadowProbe {
       uint32_t coarseTrees = 0, changedTrees = 0;
       uint64_t coarseMeshlets = 0, coarseTriangles = 0;
@@ -348,6 +386,15 @@ class VisualObjects final {
     std::vector<size_t>           impostorDraws;
     std::vector<ImpostorInstance> impostorInstances;
     Tempest::StorageBuffer       impostorBuffer[Resources::MaxFramesInFlight];
+    // Published impostor runs of the frame being recorded (prepareImpostors): one per mesh, its instance range in
+    // impostorBuffer[fId], the push and the texture handles by value (ref-counted), as DrawBuckets::BucketPub
+    struct ImpostorPub {
+      Tempest::Vec4      push;
+      Tempest::Texture2d tex[3];
+      size_t             first = 0, count = 0;
+      bool               joint = false;
+      };
+    std::vector<ImpostorPub>      impostorPub[Resources::MaxFramesInFlight];
     std::unordered_set<size_t> objectsFree;
     mutable std::recursive_mutex textureSync;
     ChunkResidency*            textureResidency = nullptr;

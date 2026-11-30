@@ -7,6 +7,7 @@
 #include <cstring>
 #include <string>
 
+#include "camera.h"
 #include "graphics/drawcommands.h"
 #include "frameprofile.h"
 
@@ -104,7 +105,8 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
   ++vsm.frameNo;
 
   static bool omniLights = true;
-  const bool doVirtualFog = sky.quality!=VolumetricLQ;
+  const bool sunActive    = wview.mainLight().dir().y > Camera::minShadowY;
+  const bool doVirtualFog = sunActive && sky.quality!=VolumetricLQ;
 
   auto& scene      = wview.sceneGlobals();
   auto& sceneUbo   = scene.uboGlobal[SceneGlobals::V_Main];
@@ -122,7 +124,7 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
   auto& pageList    = usesSsboInit(vsm.pageList, shaders.vsmClear.sizeofBuffer(0, pageCount));
   auto& pageListTmp = usesSsbo(vsm.pageListTmp, shaders.vsmAllocPages.sizeofBuffer(3, pageCount));
 
-  const uint32_t lightsTotal  = omniLights ? uint32_t(wview.lights().size()) : 0;
+  const uint32_t lightsTotal  = omniLights ? uint32_t(wview.lights().publishedCount()) : 0;
   const size_t   numOmniPages = lightsTotal*6;
   auto& pageTblOmni   = usesSsbo(vsm.pageTblOmni,   shaders.vsmClearOmni.sizeofBuffer(0, numOmniPages));
   auto& visibleLights = usesSsbo(vsm.visibleLights, shaders.vsmClearOmni.sizeofBuffer(1, lightsTotal ));
@@ -152,18 +154,20 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
     cmd.setBinding(3, *scene.hiZ);
     cmd.setPushData(push);
     cmd.setPipeline(shaders.vsmCullLights);
-    cmd.dispatchThreads(wview.lights().size());
+    cmd.dispatchThreads(wview.lights().publishedCount());
     }
 
-  cmd.setBinding(0, sceneUbo);
-  cmd.setBinding(1, gbufDiffuse, Sampler::nearest());
-  cmd.setBinding(2, gbufNormal,  Sampler::nearest());
-  cmd.setBinding(3, zbuffer,     Sampler::nearest());
-  cmd.setBinding(4, pageTbl);
-  cmd.setBinding(5, pageHiZ);
-  cmd.setPushData(settings.vsmMipBias);
-  cmd.setPipeline(shaders.vsmMarkPages);
-  cmd.dispatchThreads(zbuffer.size());
+  if(sunActive) {
+    cmd.setBinding(0, sceneUbo);
+    cmd.setBinding(1, gbufDiffuse, Sampler::nearest());
+    cmd.setBinding(2, gbufNormal,  Sampler::nearest());
+    cmd.setBinding(3, zbuffer,     Sampler::nearest());
+    cmd.setBinding(4, pageTbl);
+    cmd.setBinding(5, pageHiZ);
+    cmd.setPushData(settings.vsmMipBias);
+    cmd.setPipeline(shaders.vsmMarkPages);
+    cmd.dispatchThreads(zbuffer.size());
+    }
 
   if(omniLights) {
     struct Push { Vec3 originLwc; float znear; float vsmMipBias; } push = {};
@@ -186,7 +190,7 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
     cmd.setBinding(0, pageTblOmni);
     cmd.setPushData(&lightsTotal, sizeof(lightsTotal));
     cmd.setPipeline(shaders.vsmPostprocessOmni);
-    cmd.dispatchThreads(wview.lights().size());
+    cmd.dispatchThreads(wview.lights().publishedCount());
     }
 
   // sky&fog
@@ -202,7 +206,7 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
     }
 
   cmd.setDebugMarker("VSM-pages-alloc");
-  if(true) {
+  if(sunActive) {
     // clump
     cmd.setBinding(0, pageList);
     cmd.setBinding(1, pageTbl);
@@ -224,9 +228,11 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
   cmd.setPipeline(shaders.vsmAllocPages);
   cmd.dispatch(1);
 
-  // hor-merge
-  cmd.setPipeline(shaders.vsmMergePages);
-  cmd.dispatch(1);
+  // hor-merge (sun pages only)
+  if(sunActive) {
+    cmd.setPipeline(shaders.vsmMergePages);
+    cmd.dispatch(1);
+    }
 
   cmd.setDebugMarker("VSM-visibility");
   auto* geometryStats = settings.vsmStatsFrames ? &usesSsbo(vsm.geometryStats, sizeof(VsmGeometryCpu)) : nullptr;
@@ -272,7 +278,7 @@ void Renderer::logVsmStats(const WorldView& wview) {
          ", demand = ", demand, (demand>cap ? " OVERFLOW" : ""), " (whole clusters ", h.clusterPairs, ")",
          ", candidates = ", h.candidateCount, (h.candidateCount>cap ? " LOST" : ""),
          ", spilled = ", h.pairSpill,
-         ", lights = ", visibleLights, "/", uint32_t(wview.lights().size()),
+         ", lights = ", visibleLights, "/", uint32_t(wview.lights().publishedCount()),
          ", tile lights max = ", h.omniTileLightsMax, ", tiles over limit = ", h.omniTileOverflow);
   // the pairs of the lamps and of each sun's mip with any, and how many of them the bins left out this frame
   // (vsm_cull_meshlets.comp) did not draw

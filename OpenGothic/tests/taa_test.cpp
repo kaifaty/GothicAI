@@ -1,6 +1,7 @@
 // TAA by the camera (graphics/taa): the jitter sequence, the reprojection of the history and the camera jump
 // rule. CPU only: no device, no game data.
 #include "graphics/taa.h"
+#include "graphics/specularaa.h"
 
 #include <Tempest/Matrix4x4>
 
@@ -483,6 +484,64 @@ void reactiveWeights() {
   require(Taa::resolveBlend(w2, bg, spark) < bg + 0.15f*(spark-bg), "the trail of a spark stays in the history");
   }
 
+// Contrast-aware phase-scaled anti-flicker weight cap and clip-trust scaling (temporal_common.glsl)
+void antiFlickerCap() {
+  // Phase scaling: 32 phases (2x) boosts wBase=4 by +12 -> cap 16; 18 phases (1.5x) boosts by +5 -> cap 9;
+  // native 8 phases boosts wBase=9 by +4.5 -> cap 13.5; strength=0 disables boost.
+  require(std::abs(Taa::upscaleAntiFlickerBoost(4.f, 32, 1.f) - 12.f)<1e-4f, "32-phase anti-flicker boost is not 12");
+  require(std::abs(Taa::upscaleAntiFlickerBoost(4.f, 18, 1.f) -  5.f)<1e-4f, "18-phase anti-flicker boost is not 5");
+  require(std::abs(Taa::upscaleAntiFlickerBoost(9.f,  8, 1.f) - 4.5f)<1e-4f, "native anti-flicker boost is not 4.5");
+  require(Taa::upscaleAntiFlickerBoost(4.f, 32, 0.f)==0.f, "strength 0 leaves anti-flicker boost non-zero");
+
+  const float wBase = 4.f, wBoost = 12.f, moveW = 1.f;
+  // Smooth surfaces stay strictly at wBase (fast lighting response); high-contrast edges lock at wBase + wBoost.
+  require(std::abs(Taa::temporalWeightCap(wBase, wBoost, 0.02f, Taa::AntiFlickerLo, Taa::AntiFlickerHi, 0.f, moveW) - 4.f)<1e-5f,
+          "smooth area exceeds wBase");
+  require(std::abs(Taa::temporalWeightCap(wBase, wBoost, 0.50f, Taa::AntiFlickerLo, Taa::AntiFlickerHi, 0.f, moveW) - 16.f)<1e-5f,
+          "high-contrast edge does not reach wBase + wBoost");
+  const float mid = Taa::temporalWeightCap(wBase, wBoost, 0.135f, Taa::AntiFlickerLo, Taa::AntiFlickerHi, 0.f, moveW);
+  require(mid>9.f && mid<11.f, "mid-contrast cap is out of smoothstep range: " + std::to_string(mid));
+  // Full motion drops straight back to moveWeight regardless of contrast.
+  require(std::abs(Taa::temporalWeightCap(wBase, wBoost, 0.80f, Taa::AntiFlickerLo, Taa::AntiFlickerHi, 1.f, moveW) - moveW)<1e-5f,
+          "full motion does not drop cap to moveWeight");
+
+  // Clip trust scales with wCap/wBase so a locked edge (w=16) still drops below 1 on a genuine box clip (moved=1).
+  const float trustEff = Taa::temporalClipTrust(4.f, wBase, 16.f);
+  require(std::abs(trustEff - 16.f)<1e-5f, "scaled clip trust is not 16");
+  const auto clipped = Taa::upscaleShare(1.f, 16.f, 16.f, 1.f, trustEff, 0.f);
+  require(clipped.share>0.5f, "locked edge fails to yield on a genuine box clip: " + std::to_string(clipped.share));
+  require(Taa::temporalClipTrust(4.f, wBase, 1.f)==4.f, "clip trust shrinks below base when moving");
+
+  // Temporal box envelope decay & soft static clip/decay helpers: strength=0 restores exact hard clip;
+  // strength=1 engages the clean-static anti-strobe defaults.
+  require(Taa::temporalBoxDecay(0.f)==0.f && std::abs(Taa::temporalBoxDecay(1.f) - Taa::AntiFlickerBoxDecay)<1e-6f,
+          "temporalBoxDecay endpoints");
+  require(Taa::temporalStaticClip(0.f)==1.f && std::abs(Taa::temporalStaticClip(1.f) - Taa::AntiFlickerStaticClip)<1e-6f,
+          "temporalStaticClip endpoints");
+  require(Taa::temporalStaticDecay(0.f)==0.f && std::abs(Taa::temporalStaticDecay(1.f) - Taa::AntiFlickerStaticDecay)<1e-6f,
+          "temporalStaticDecay endpoints");
+  require(Taa::temporalBoxDecay(2.f)==Taa::AntiFlickerBoxDecay &&
+          Taa::temporalStaticClip(2.f)==Taa::AntiFlickerStaticClip &&
+          Taa::temporalStaticDecay(2.f)==Taa::AntiFlickerStaticDecay,
+          "anti-flicker static helpers must clamp strength at 1");
+  }
+
+// Normal-variance specular AA (specularaa.h / specular_aa.glsl)
+void specularAaMath() {
+  // Zero variance preserves roughness exactly (flat surfaces and flat normal maps unchanged).
+  for(float r : {0.08f, 0.25f, 0.5f, 0.85f, 1.0f})
+    require(std::abs(SpecularAa::roughness(r, 0.f) - r)<1e-5f, "zero normal variance changes roughness");
+  // Glossy surface with rapid normal variation roughens significantly; threshold caps the maximum floor.
+  const float glossy = SpecularAa::roughness(0.15f, 1.0f);
+  require(glossy>0.6f && glossy<0.7f, "glossy specular AA roughness out of range: " + std::to_string(glossy));
+  const float capped = SpecularAa::roughness(0.05f, 100.f);
+  require(std::abs(capped - std::sqrt(std::sqrt(SpecularAa::DefaultThreshold)))<1e-3f,
+          "specular AA threshold cap broken: " + std::to_string(capped));
+  // Already rough matte surface barely shifts.
+  const float matte = SpecularAa::roughness(0.85f, 0.4f);
+  require(matte>=0.85f && matte<0.90f, "matte roughness shifted too much: " + std::to_string(matte));
+  }
+
 int main() {
   try {
     jitterSequence();
@@ -495,6 +554,8 @@ int main() {
     cameraJump();
     motionResidual();
     reactiveWeights();
+    antiFlickerCap();
+    specularAaMath();
     std::cout << "{\"test\":\"taa\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }

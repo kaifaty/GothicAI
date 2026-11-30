@@ -1,6 +1,8 @@
 #include "core.h"
 
 #include <rapidjson/document.h>
+#include <rapidjson/writer.h>
+#include <rapidjson/stringbuffer.h>
 
 #include <algorithm>
 #include <cmath>
@@ -10,6 +12,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
+#include <unordered_set>
 
 namespace Society {
 namespace {
@@ -78,13 +81,15 @@ std::array<float,3> position(const Value& v, const char* key) {
   return {float(m[0].GetDouble()),float(m[1].GetDouble()),float(m[2].GetDouble())};
   }
 
-uint64_t fnv1a64(std::string_view bytes) {
-  uint64_t h = 14695981039346656037ull;
-  for(char c:bytes) {
-    h ^= uint8_t(c);
-    h *= 1099511628211ull;
-    }
-  return h;
+using detail::fnv1a64;
+
+void includeConfigFile(Config& c, std::string_view kind, std::string_view bytes) {
+  c.resolvedHash = fnv1a64(kind,c.resolvedHash);
+  const auto hash = fnv1a64(bytes);
+  std::array<char,8> digest;
+  for(size_t i=0; i<digest.size(); ++i)
+    digest[i] = char(uint8_t(hash>>(8*i)));
+  c.resolvedHash = fnv1a64(std::string_view(digest.data(),digest.size()),c.resolvedHash);
   }
 
 void readHeader(World& w, const Value& doc) {
@@ -528,6 +533,7 @@ std::unordered_map<std::string,std::vector<uint8_t>> readCards(Config& c, const 
   text << in.rdbuf();
   rapidjson::Document doc;
   const auto json = text.str();
+  includeConfigFile(c,"cards",json);
   doc.Parse(json.data(),json.size());
   need(!doc.HasParseError() && doc.IsObject(),"the cards "+path.string()+" are not a JSON object");
   const auto& cards = member(doc,"cards");
@@ -652,7 +658,7 @@ void readDecisions(Config& c, const Value& doc, const std::filesystem::path& dir
   }
 
 // The protected list (data/society/protected.json): [{"id": instance, "reasons": [...]}].
-std::vector<std::string> readProtected(const std::string& path) {
+std::vector<std::string> readProtected(Config& c, const std::string& path) {
   std::vector<std::string> ret;
   if(path.empty())
     return ret;
@@ -662,6 +668,7 @@ std::vector<std::string> readProtected(const std::string& path) {
   text << in.rdbuf();
   rapidjson::Document doc;
   const auto json = text.str();
+  includeConfigFile(c,"protected",json);
   doc.Parse(json.data(),json.size());
   need(!doc.HasParseError() && doc.IsArray(),"the protected list "+path+" is not a JSON array");
   for(const auto& e:doc.GetArray())
@@ -834,7 +841,7 @@ void applyConfig(World& w, const std::unordered_map<std::string,std::vector<uint
   }
 
 // places.json of the server (places[] with ids, points: name -> place index): the place id of each point name.
-std::unordered_map<std::string,std::string> readPlaces(const std::string& path) {
+std::unordered_map<std::string,std::string> readPlaces(Config& c, const std::string& path) {
   std::unordered_map<std::string,std::string> ret;
   if(path.empty())
     return ret;
@@ -844,6 +851,7 @@ std::unordered_map<std::string,std::string> readPlaces(const std::string& path) 
   text << in.rdbuf();
   rapidjson::Document doc;
   const auto json = text.str();
+  includeConfigFile(c,"places",json);
   doc.Parse(json.data(),json.size());
   need(!doc.HasParseError() && doc.IsObject(),"the places "+path+" are not a JSON object");
   const auto& places = array(doc,"places");
@@ -866,6 +874,7 @@ void readConfig(World& w, std::string_view json, const std::filesystem::path& di
   auto& c = w.config;
   c.loaded = true;
   c.hash   = fnv1a64(json);
+  c.resolvedHash = c.hash;
   c.bytes  = json.size();
   onlyKeys(doc,{"format","version","note","needs","states","object_kinds","traits","decisions"},"the config");
   need(str(doc,"format")=="society-config","format must be society-config");
@@ -882,14 +891,14 @@ void readConfig(World& w, std::string_view json, const std::filesystem::path& di
     readTraits(c,doc,dir,cards);
     readDecisions(c,doc,dir);
     if(c.decisions.loaded) {
-      protectedIds = readProtected(c.decisions.protectedPath);
+      protectedIds = readProtected(c,c.decisions.protectedPath);
       appendKindStates(w);
       }
     }
   applyConfig(w,cards);
   if(c.decisions.loaded) {
     applyDecisions(w,protectedIds);
-    detail::applyReach(w,readPlaces(c.decisions.placesPath));
+    detail::applyReach(w,readPlaces(c,c.decisions.placesPath));
     }
   }
 
@@ -1009,7 +1018,40 @@ uint16_t startStateAt(const World& w, uint32_t npc, Time t) {
   return start;
   }
 
-World parseWorld(std::string_view json, std::string_view config, const std::filesystem::path& configDir) {
+namespace {
+
+void groupRoutines(rapidjson::Document& doc, DistrictResidents& rows) {
+  array(doc,"npcs");
+  auto& list=doc["npcs"];
+  std::unordered_map<std::string,uint32_t> clocks;
+  std::unordered_set<std::string> keys;
+  Value compact(rapidjson::kArrayType);
+  for(auto& row:list.GetArray()) {
+    const auto key=str(row,"key");
+    need(keys.insert(key).second,"duplicate resident key "+key);
+    rapidjson::StringBuffer buf;
+    rapidjson::Writer<rapidjson::StringBuffer> writer(buf);
+    writer.StartObject();
+    for(const auto& field:row.GetObject())
+      if(std::string_view(field.name.GetString(),field.name.GetStringLength())!="key") {
+        field.name.Accept(writer);
+        field.value.Accept(writer);
+        }
+    writer.EndObject();
+    const auto [it,inserted]=clocks.try_emplace(std::string(buf.GetString(),buf.GetSize()),compact.Size());
+    if(inserted) {
+      rows.first.push_back(uint32_t(rows.key.size()));
+      rows.count.push_back(0);
+      compact.PushBack(row,doc.GetAllocator());
+      }
+    ++rows.count[it->second];
+    rows.clock.push_back(it->second);
+    rows.key.push_back(key);
+    }
+  list.Swap(compact);
+  }
+
+World parseExport(std::string_view json, DistrictResidents* rows) {
   World w;
   try {
     rapidjson::Document doc;
@@ -1022,12 +1064,28 @@ World parseWorld(std::string_view json, std::string_view config, const std::file
     readPoints(w,doc);
     readEdges(w,doc);
     readObjects(w,doc);
+    if(rows!=nullptr) {
+      groupRoutines(doc,*rows);
+      w.exportHash=fnv1a64("routine-district-1",w.exportHash);
+      }
     readNpcs(w,doc);
     buildTimelines(w);
     }
   catch(const Bad& e) {
     throw std::runtime_error(std::string("society-world: ")+e.what());
     }
+  return w;
+  }
+
+}
+
+World parseRoutineDistrict(std::string_view json, DistrictResidents& residents) {
+  residents={};
+  return parseExport(json,&residents);
+  }
+
+World parseWorld(std::string_view json, std::string_view config, const std::filesystem::path& configDir) {
+  auto w=parseExport(json,nullptr);
   if(config.empty())
     return w;
   try {

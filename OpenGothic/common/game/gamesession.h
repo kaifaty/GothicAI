@@ -2,9 +2,14 @@
 
 #include <Tempest/Sound>
 #include <Tempest/SoundDevice>
+#include <filesystem>
 #include <memory>
+#include <unordered_map>
 
 #include "game/gamescript.h"
+#include "modkit/contentregistry.h"
+#include "modkit/entityid.h"
+#include "modkit/modhost.h"
 #include "camera.h"
 #include "gametime.h"
 
@@ -41,6 +46,15 @@ class GameSession final {
 
     WorldView*   view()   const;
     GameScript*  script() const { return vm.get(); }
+
+    modkit::IdGenerator&                   modIdGenerator()        { return modIds; }
+    const modkit::IdGenerator&             modIdGenerator() const  { return modIds; }
+    modkit::ContentRegistry&               contentRegistry()       { return modRegistry; }
+    const modkit::ContentRegistry&         contentRegistry() const { return modRegistry; }
+    modkit::ModHost&                       modHost()               { return modRuntime; }
+    const modkit::ModHost&                 modHost() const         { return modRuntime; }
+    const std::vector<modkit::ModManifest>& loadedMods() const     { return modRuntime.manifests(); }
+    uint32_t                               remapSavedItemId(uint32_t savedId) const;
 
     Camera&      camera()       { return     *cam; }
 
@@ -87,7 +101,7 @@ class GameSession final {
       };
 
     bool         isWorldKnown(std::string_view name) const;
-    void         initPerceptions();
+    void         initMods();
     void         initScripts(bool firstTime);
     auto         implChangeWorld(std::unique_ptr<GameSession> &&game, std::string_view world, std::string_view wayPoint) -> std::unique_ptr<GameSession>;
     auto         findStorage(std::string_view name) -> const WorldStateStorage&;
@@ -97,6 +111,11 @@ class GameSession final {
     std::unique_ptr<Camera>        cam;
     std::unique_ptr<GameScript>    vm;
     std::unique_ptr<World>         wrld;
+
+    modkit::IdGenerator                      modIds;
+    modkit::ContentRegistry                  modRegistry;
+    modkit::ModHost                          modRuntime;
+    std::unordered_map<uint32_t, uint32_t>   savedItemRemap;
 
     uint64_t                       ticks = 0, wrldTimePart = 0;
     uint64_t                       timeMul = 1000, timeMulFract = 0;

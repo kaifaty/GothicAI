@@ -5,6 +5,7 @@
     gothic-launcher up --no-game        only the services, on their usual ports, until Ctrl-C
     gothic-launcher login               sign in to ChatGPT (once)
     gothic-launcher config show | set KEY [VALUE] | unset KEY | import-env [FILE]
+    gothic-launcher mods list [--json] | enable ID | disable ID | install ARCHIVE | remove ID
     gothic-launcher setup [--game-dir DIR] [--change-key]    first run: game folder, remote-only
                                         profile, Inworld key (hidden input), ChatGPT sign-in
     gothic-launcher setup --check       what is still missing before `up`, in plain Russian
@@ -46,11 +47,13 @@ from .commands import (
     load_config,
     new_log_dir,
     preparation,
+    prepared_game_environment,
     repo_dir,
     services,
     storygraph_tool,
     tools,
 )
+from .mods import ModError, effective_mods_dir, inspect_mods, install_archive, remove_mod, toggle_mod
 from .settings import Config, Secrets, Settings, SettingsError
 from .state import AlreadyRunning, SessionFile
 from .supervisor import Event, Supervisor
@@ -83,7 +86,7 @@ def _up(args: argparse.Namespace, session: SessionFile) -> int:
     if args.continue_:
         save = latest_save(layout.game_home)
         if save is None:
-            print(f"no saves in {layout.game_home} yet: starting with the menu")
+            print(f"no compatible saves in {layout.game_home}: starting with the menu")
     _warn_login(config)
     print(f"logs: {log_dir}")
     if sys.platform == "linux":
@@ -340,10 +343,14 @@ def _preflight(config: Config) -> int:
         missing.append(f"Не найден uv или папка проекта. Запустите {hint}.")
     else:
         game_bin = s.paths.game_bin or default_game_bin(repo)
-        # `up` prepares the base with the converter beside the game, unless a base is given explicitly
-        prepares = not os.environ.get("OPENGOTHIC_BASE")
-        if not game_bin.is_file() or (prepares and not content_converter(game_bin).is_file()):
+        if not game_bin.is_file():
             missing.append(f"Игра ещё не собрана. Запустите {hint}.")
+        elif s.game.dir is not None and not content_converter(game_bin).is_file():
+            try:
+                prepared_game_environment(game_bin, s.game.dir)
+            except RuntimeError:
+                missing.append("Подготовьте игровую базу отдельным content-convert resolve "
+                               "и задайте OPENGOTHIC_BASE.")
         if "STORYGRAPH_TOOL" not in os.environ and not storygraph_tool(repo).is_file():
             missing.append(f"Не собран граф сюжета, без него NPC не знают сюжета. Запустите {hint}.")
     providers = _providers_in_use(config)
@@ -396,6 +403,50 @@ def config_cmd(args: argparse.Namespace) -> int:
             path = Path(args.file) if args.file else tools(config)[0] / ".env"
             _import_env(config, path)
             config.save()
+    return 0
+
+
+def mods_cmd(args: argparse.Namespace) -> int:
+    config = _config()
+    mods_dir = effective_mods_dir(config.settings.mods.dir)
+    match args.action:
+        case "list":
+            inv = inspect_mods(
+                mods_dir, config.settings.mods.disabled, master_enabled=config.settings.mods.enabled
+            )
+            if args.json:
+                print(json.dumps(inv.plain(), ensure_ascii=False, indent=2))
+                return 0
+            status = "включены" if inv.enabled else "выключены"
+            print(f"Моды ({status}): {inv.dir}")
+            if not inv.mods:
+                print("  Установленных модов нет.")
+            for m in inv.mods:
+                mark = f"#{m.load_order + 1}" if m.enabled and m.load_order is not None else "off"
+                extras = []
+                if m.has_content:
+                    extras.append("content")
+                if m.dependencies:
+                    extras.append("deps: " + ", ".join(m.dependencies))
+                meta = f" [{'; '.join(extras)}]" if extras else ""
+                print(f"  [{mark:>3}] {m.id}@{m.version} — {m.title}{meta}")
+                for err in m.errors:
+                    print(f"        ! {err}")
+            for err in inv.errors:
+                print(f"error: {err}", file=sys.stderr)
+            return 1 if inv.errors else 0
+        case "enable" | "disable":
+            enabled = args.action == "enable"
+            toggle_mod(config, args.mod_id, enabled)
+            print(f"{args.mod_id}: {'enabled' if enabled else 'disabled'}")
+        case "install":
+            installed = install_archive(Path(args.archive), mods_dir)
+            print(f"Installed {installed.id}@{installed.version} -> {installed.path}")
+        case "remove":
+            remove_mod(args.mod_id, mods_dir)
+            if args.mod_id in config.settings.mods.disabled:
+                toggle_mod(config, args.mod_id, True)
+            print(f"Removed {args.mod_id}")
     return 0
 
 
@@ -574,6 +625,19 @@ def main() -> None:
     a = actions.add_parser("import-env", help="take the values of a .env (default: the repository's)")
     a.add_argument("file", nargs="?")
 
+    p = sub.add_parser("mods", help="manage installed Luau and visual content mods")
+    mod_actions = p.add_subparsers(dest="action", required=True)
+    m_list = mod_actions.add_parser("list", help="list mods in resolved load order")
+    m_list.add_argument("--json", action="store_true", help="emit JSON inventory")
+    m_en = mod_actions.add_parser("enable", help="enable a mod")
+    m_en.add_argument("mod_id")
+    m_dis = mod_actions.add_parser("disable", help="disable a mod")
+    m_dis.add_argument("mod_id")
+    m_inst = mod_actions.add_parser("install", help="install a .gmod or .zip mod archive")
+    m_inst.add_argument("archive")
+    m_rm = mod_actions.add_parser("remove", help="remove an installed mod")
+    m_rm.add_argument("mod_id")
+
     args = parser.parse_args()
     os.environ.update(base_cache_env())  # Windows: the base readers here and in every child agree
     interrupted = False
@@ -595,6 +659,8 @@ def main() -> None:
                 code = control.main()
             case "config":
                 code = config_cmd(args)
+            case "mods":
+                code = mods_cmd(args)
             case "setup":
                 code = setup(args)
             case "check":
@@ -605,7 +671,7 @@ def main() -> None:
                 code = 0 if all(item.ok for item in items) else 1
             case _:
                 code = 2
-    except (SettingsError, LaunchError, AlreadyRunning) as err:
+    except (SettingsError, LaunchError, AlreadyRunning, ModError) as err:
         print(f"error: {err}", file=sys.stderr)
         code = 2
     except KeyboardInterrupt:

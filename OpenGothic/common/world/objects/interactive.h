@@ -3,11 +3,14 @@
 #include <Tempest/Matrix4x4>
 #include "asset/worldtypes.h"
 
+#include <atomic>
+
 #include "graphics/mesh/animationsolver.h"
 #include "graphics/mesh/animationinteractive.h"
 #include "graphics/objvisual.h"
 #include "world/triggers/abstracttrigger.h"
 #include "game/inventory.h"
+#include "modkit/entityid.h"
 #include "utils/keycodec.h"
 #include "vob.h"
 #include "animationsound.h"
@@ -49,7 +52,11 @@ class Interactive : public Vob, public AnimationSound, public AnimationInteracti
     auto                bBox() const -> const Tempest::Vec3*;
 
     int32_t             stateId() const { return state; }
+    // Parked by the idle state machine: the world's tick walk skips it until a mutator wakes it.
+    bool                isParked() const { return parked.load(std::memory_order_relaxed); }
     uint32_t            zenId() const { return vobObjectID; }
+    modkit::EntityId    entityId() const { return entId; }
+    void                setEntityId(modkit::EntityId id) { entId = id; }
     const ObjVisual&    objVisual() const { return visual; }
     int32_t             stateCount() const { return stateNum; }
     bool                setMobState(std::string_view scheme,int32_t st) override;
@@ -83,6 +90,7 @@ class Interactive : public Vob, public AnimationSound, public AnimationInteracti
 
     bool                isAvailable() const;
     bool                isStaticState() const;
+    bool                hasSettledUser(const Npc& npc) const;
     bool                isDetachState(const Npc& npc) const;
     bool                canQuitAtState(const Npc& npc, int32_t state) const;
     bool                attach(Npc& npc);
@@ -134,6 +142,7 @@ class Interactive : public Vob, public AnimationSound, public AnimationInteracti
     void                autoDetachNpc();
     void                implChState(bool next);
     bool                checkUseConditions(Npc& npc);
+    void                wake() { parked.store(false,std::memory_order_relaxed); }
 
     auto                setAnim(Anim t) -> const Animation::Sequence*;
     bool                setAnim(Npc* npc, Anim dir);
@@ -181,7 +190,11 @@ class Interactive : public Vob, public AnimationSound, public AnimationInteracti
 
     uint64_t            waitAnim      = 0;
     bool                animChanged   = false;
+    // Idle parking (OPENGOTHIC_INTERACTIVE_LOD): set by tick at rest, cleared by every mutator. A worker may
+    // wake it from an animation event while the main thread walks the tick list, hence atomic.
+    std::atomic<bool>   parked{false};
 
     std::vector<Pos>    attPos;
     ObjVisual           visual;
+    modkit::EntityId    entId{};
   };

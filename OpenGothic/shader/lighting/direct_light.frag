@@ -131,7 +131,7 @@ vec3 depthNormalWide(ivec2 c, float d, vec3 n1) {
   const vec2 shPos1 = vsmShadowPos(wpos, scene.vsmDdx).xy;
   const vec2 shPos2 = vsmShadowPos(wpos, scene.vsmDdy).xy;
   int mip = vsmSunLod((shPos1 - shPos0.xy)*VSM_CLIPMAP_SIZE, (shPos2 - shPos0.xy)*VSM_CLIPMAP_SIZE, push.vsmMipBias);
-  mip = vsmCalcMipIndex(shPos0.xy, mip);
+  mip = vsmCalcMipIndexAligned(shPos0.xy, mip, scene.vsmPageOrigin);
   const mat4  m     = scene.viewVirtualShadowLwc;
   const float texel = (2.0*float(1 << mip)/float(VSM_CLIPMAP_SIZE)) / length(vec3(m[0][0], m[1][0], m[2][0])); // cm
   const vec3  p0    = lwcAt(c, d);
@@ -176,7 +176,8 @@ float sunShadowVsm(const float depth, const vec3 normal) {
   const vec2 shPos1 = vsmShadowPos(wpos, scene.vsmDdx).xy;
   const vec2 shPos2 = vsmShadowPos(wpos, scene.vsmDdy).xy;
   const vec3 planeN = (geomNormal!=vec3(0)) ? geomNormal : normal;
-  return vsmSunShadow(shPos0, shPos1, shPos2, scene.viewVirtualShadowLwc, planeN, push.vsmMipBias, pageTbl, pageData);
+  return vsmSunShadow(shPos0, shPos1, shPos2, scene.viewVirtualShadowLwc, planeN, push.vsmMipBias,
+                      scene.vsmPageOrigin, pageTbl, pageData);
   }
 #endif
 

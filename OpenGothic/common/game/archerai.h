@@ -52,6 +52,7 @@ class ArcherAi final {
     // this one aims by hand (else the dice)
     bool           isDriving(Npc& npc) const;
     void           probe(Probe& p) const;
+    bool           idle() const { return !active && !want && !done; }
 
     static Probe       subjectProbe; // the npc the test bench watches
     static const void* probeNpc;

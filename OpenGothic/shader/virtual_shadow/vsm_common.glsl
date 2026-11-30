@@ -9,6 +9,13 @@
 const int VSM_PAGE_SIZE     = 128;
 const int VSM_PAGE_TBL_SIZE = 32;  // small for testing, 64 can be better
 const int VSM_PAGE_MIPS     = 16;
+// Receiver depth is written with its low 16 bits clear. On the fog caster mips the low bit is
+// set for fog-only marks and remains clear where the GBuffer marked a receiver before fog.
+const uint VSM_FOG_ONLY_DEPTH_BIT = 1u;
+bool vsmFogCasterMip(uint mip) {
+  return 4u<=mip && mip<=6u;
+  }
+
 //const int VSM_FOG_MIP       = 6;
 //const int VSM_PAGE_PER_ROW  = 4096/VSM_PAGE_SIZE;
 const int VSM_FOG_MIP       = 5;
@@ -48,8 +55,13 @@ const uint VSM_GEOMETRY_CLASSES = 3u;
 const uint VSM_GEOMETRY_ROWS    = VSM_GEOMETRY_CLASSES*(VSM_PAGE_MIPS+1);
 const uint VSM_GEOMETRY_MASK    = 0x70000u;
 const uint VSM_GEOMETRY_PROBE   = 0x40000u;
+const uint VSM_GEOMETRY_COARSE  = 0x20000u;
 // No sphere of an object's meshlets (Bucket::meshletSpheres): its cluster is taken whole
 const uint VSM_NO_SPHERES = 0xFFFFFFFFu;
+// In the candidate's SunCaster word, the top bit selects L1 and the low bits hold the instance word offset.
+const uint VSM_SUN_LOD1 = 1u << 31;
+#define VSM_SUN_MASKED_L4 (1u << 30)
+#define VSM_SUN_COARSE_SIDE (1u << 31) // in SunCaster::meshletCount
 // const int VSM_CUBE_TBL_SIZE = 2;
 
 struct VsmHeader {
@@ -178,6 +190,31 @@ int vsmCalcMipIndex(in vec2 shPos, int minMip) {
   return max(vsmCalcMipIndex(shPos), minMip);
   }
 
+// Fractional page offset in [-0.5, +0.5) that locks mip's virtual page table to the world page grid
+// (mirrored in VsmSunGrid::mipPageBias). Zero for mip 0 and when pageOrigin is (0, 0).
+vec2 vsmMipPageBias(int mip, ivec2 pageOrigin) {
+  if(mip<=0 || mip>=VSM_PAGE_MIPS)
+    return vec2(0.0);
+  const int   mask     = (1 << mip) - 1;
+  const int   halfSpan = 1 << (mip - 1);
+  const ivec2 rem      = ((pageOrigin + halfSpan) & mask) - halfSpan;
+  return vec2(rem) / float(1 << mip);
+  }
+
+vec2 vsmSunPagePos(vec2 shPos, int mip, ivec2 pageOrigin) {
+  return (shPos/float(1 << mip)*0.5 + 0.5)*float(VSM_PAGE_TBL_SIZE) + vsmMipPageBias(mip, pageOrigin);
+  }
+
+int vsmCalcMipIndexAligned(vec2 shPos, int minMip, ivec2 pageOrigin) {
+  int mip = vsmCalcMipIndex(shPos, minMip);
+  if(mip<VSM_PAGE_MIPS) {
+    const vec2 p = vsmSunPagePos(shPos, mip, pageOrigin);
+    if(any(lessThan(p, vec2(0.0))) || any(greaterThanEqual(p, vec2(VSM_PAGE_TBL_SIZE))))
+      mip++;
+    }
+  return mip;
+  }
+
 int vsmCalcMipIndexFog(in vec2 shPos) {
   float d  = max(abs(shPos.x), abs(shPos.y));
   uint  id = uint(d * 16.0);
@@ -199,36 +236,34 @@ float vsmTexelFetch(in texture2D pageData, const ivec2 pixel) {
   return texelFetch(pageData, pixel, 0).x;
   }
 
-uint shadowPageIdFetch(in vec2 page, in int mip, in utexture3D pageTbl) {
-  //page-local
-  const ivec2 pageI       = ivec2((page*0.5+0.5)*VSM_PAGE_TBL_SIZE);
-  const vec2  pageF       = fract((page*0.5+0.5)*VSM_PAGE_TBL_SIZE);
-  const ivec2 at          = ivec2(pageF*VSM_PAGE_SIZE);
-
-  //page-global
-  const uint  pageD       = texelFetch(pageTbl, ivec3(pageI, mip), 0).x;
+uint shadowPageIdFetchPage(in vec2 pagePos, in int mip, in utexture3D pageTbl) {
+  const ivec2 pageI = ivec2(pagePos);
+  const uint  pageD = texelFetch(pageTbl, ivec3(pageI, mip), 0).x;
   if(pageD==0)
     return -1;
-
   return pageD >> 16u;
   }
 
-float shadowTexelFetch(in vec2 page, in int mip, in utexture3D pageTbl, in texture2D pageData) {
-  //page-local
-  const ivec2 pageI       = ivec2((page*0.5+0.5)*VSM_PAGE_TBL_SIZE);
-  const vec2  pageF       = fract((page*0.5+0.5)*VSM_PAGE_TBL_SIZE);
-  const ivec2 at          = ivec2(pageF*VSM_PAGE_SIZE);
+float shadowTexelFetchPage(in vec2 pagePos, in int mip, in utexture3D pageTbl, in texture2D pageData) {
+  const ivec2 pageI = ivec2(pagePos);
+  const vec2  pageF = fract(pagePos);
+  const ivec2 at    = ivec2(pageF*VSM_PAGE_SIZE);
 
-  //page-global
-  const uint  pageD       = texelFetch(pageTbl, ivec3(pageI, mip), 0).x;
+  const uint  pageD = texelFetch(pageTbl, ivec3(pageI, mip), 0).x;
   if(pageD==0)
     return -1;
 
   const uint  pageId      = pageD >> 16u;
-
-  // const uint  pageId      = shadowPageIdFetch(page, mip, pageTbl);
   const ivec2 pageImageAt = unpackVsmPageId(pageId)*VSM_PAGE_SIZE + at;
   return vsmTexelFetch(pageData, pageImageAt);
+  }
+
+uint shadowPageIdFetch(in vec2 page, in int mip, in utexture3D pageTbl) {
+  return shadowPageIdFetchPage((page*0.5+0.5)*VSM_PAGE_TBL_SIZE, mip, pageTbl);
+  }
+
+float shadowTexelFetch(in vec2 page, in int mip, in utexture3D pageTbl, in texture2D pageData) {
+  return shadowTexelFetchPage((page*0.5+0.5)*VSM_PAGE_TBL_SIZE, mip, pageTbl, pageData);
   }
 
 float shadowTexelFetch_(in vec2 page, in int mip, in utexture3D pageTbl, in texture2D pageData) {

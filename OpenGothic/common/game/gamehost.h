@@ -15,10 +15,19 @@
 class AiOuputPipe;
 class GameScript;
 class GameSession;
+class Interactive;
 class Npc;
 class SoundFx;
 struct HeroDeed;
 struct PhysicsNoise;
+namespace modkit {
+class ContentRegistry;
+class IdGenerator;
+class ModHost;
+struct ModFact;
+struct PanelSpec;
+struct QuestRuntimeState;
+}
 
 // Services supplied by the game program to the RPG framework. Without a host,
 // modes and dialogs are off, sounds are empty and notifications have no listeners.
@@ -81,6 +90,18 @@ class GameHost {
     virtual Tempest::SoundEffect loadSound(GameSession&, const Tempest::Sound&) { return {}; }
     virtual Tempest::SoundEffect loadSound(GameSession&, const SoundFx&, bool& looped) { looped = false; return {}; }
     virtual void updateListenerPos(GameSession&, const Camera::ListenerPos&) {}
+    virtual modkit::IdGenerator* sessionModIds(GameSession&) { return nullptr; }
+    virtual modkit::ContentRegistry* sessionContentRegistry(GameSession&) { return nullptr; }
+    virtual const modkit::ContentRegistry* sessionContentRegistry(const GameSession&) const { return nullptr; }
+    virtual modkit::ModHost* sessionModHost(GameSession&) { return nullptr; }
+    virtual const modkit::ModHost* sessionModHost(const GameSession&) const { return nullptr; }
+    virtual void openCraftingMenu(Npc&, Interactive&) {}
+    virtual void syncModQuest(GameSession&, const modkit::QuestRuntimeState&, std::string_view) {}
+    virtual bool setModNpcRoutine(GameSession&, Npc&, std::string_view) { return false; }
+    virtual void emitModFact(const modkit::ModFact&) {}
+    virtual void emitModCatalogChanged() {}
+    virtual void showModPanel(const modkit::PanelSpec&) {}
+    virtual void closeModPanel() {}
 
   protected:
     GameHost() { instance = this; }

@@ -1,8 +1,12 @@
 #include "particlecontent.h"
-#include "definitiontypes.h"
 
-#include "gothicglb.h"
+#if defined(CONTENT_CONVERT_PARTICLE_PROGRAMS)
+#include "definitiontypes.h"
 #include "programdata.h"
+#endif
+
+#include "basestore.h"
+#include "gothicglb.h"
 
 #include <rapidjson/document.h>
 #include <rapidjson/error/en.h>
@@ -60,17 +64,14 @@ void overrideField(std::string& field, const Json& value, const std::string& nam
   require(value.IsString(),name+": expected string");
   field=text(value);
   }
-void overrideFields(daedalus::DaedalusVm& vm, Def::ParticleEffect& effect, const Json& values) {
+void overrideFields(const Catalog& catalog, Def::ParticleEffect& effect, const Json& values) {
   require(values.IsObject(),"set: expected object");
-  const auto* cls=vm.find_symbol_by_name("C_PARTICLEFX");
   std::set<std::string> seen;
   for(const auto& field:values.GetObject()) {
     const auto name=text(field.name);
     const auto key=uppercase(name);
     require(seen.insert(key).second,"duplicate field "+name);
-    auto* symbol=vm.find_symbol_by_name("C_PARTICLEFX."+key);
-    require(symbol!=nullptr && symbol->is_member() && cls!=nullptr && symbol->parent()==cls->index(),
-            "unknown field "+name);
+    require(catalog.hasField(key),"unknown field "+name);
 #define DEF_OVERRIDE_FIELD(type, fieldName, extent, symbolName) \
     if(key==symbolName) { \
       overrideField(effect.fieldName,field.value,name); \
@@ -181,6 +182,8 @@ std::string canonicalName(std::string_view name) {
   return result;
   }
 
+#if defined(CONTENT_CONVERT_PARTICLE_PROGRAMS)
+namespace {
 bool hasBase(const daedalus::DaedalusScript& script, std::string_view name) {
   const auto* symbol=script.find_symbol_by_name(canonicalName(name));
   const auto* cls=script.find_symbol_by_name("C_PARTICLEFX");
@@ -198,37 +201,113 @@ std::shared_ptr<Def::ParticleEffect> base(daedalus::DaedalusVm& vm, std::string_
   vm.init_instance(result,canonicalName(name));
   return std::make_shared<Def::ParticleEffect>(result->copy());
   }
+}
 
-std::unique_ptr<daedalus::DaedalusVm> openProgram(const fs::path& baseRoot) {
-  const auto index=ProgramData::readIndex(baseRoot/"programs");
-  const auto* source=index.findVfs("ParticleFx.dat");
-  if(source==nullptr) source=index.findHost("_work/Data/Scripts/_compiled/ParticleFx.dat");
-  require(source!=nullptr,"ParticleFx.dat missing from program base index");
-  std::string sha256;
-  auto program=ProgramData::readProgram(index.path(*source),&sha256);
-  require(sha256==source->recordSha256,"particle program identity differs from base index");
-  auto script=daedalus::DaedalusScript::from_program(std::move(program));
-  VmDef::ParticleEffect::register_(script);
-  return std::make_unique<daedalus::DaedalusVm>(std::move(script),
-      daedalus::DaedalusVmExecutionFlag::ALLOW_NULL_INSTANCE_ACCESS);
+Catalog::Catalog(std::unique_ptr<daedalus::DaedalusVm> vm) : program(std::move(vm)) {
+  }
+#endif
+
+Catalog::Catalog(EffectDefinitionData::Particles rows) {
+  for(auto& row:rows)
+    records.emplace(std::move(row.name),std::move(row.value));
   }
 
-Result load(daedalus::DaedalusVm& vm, const fs::path& contentRoot) {
-  Result result;
-  if(contentRoot.empty()) return result;
-  const auto directory=contentRoot/"particles.d";
-  std::vector<fs::path> files;
+bool Catalog::contains(std::string_view name) const {
+#if defined(CONTENT_CONVERT_PARTICLE_PROGRAMS)
+  if(program!=nullptr)
+    return hasBase(*program,name);
+#endif
+  return records.contains(canonicalName(name));
+  }
+
+bool Catalog::hasField(std::string_view name) const {
+#if defined(CONTENT_CONVERT_PARTICLE_PROGRAMS)
+  if(program!=nullptr) {
+    const auto* cls=program->find_symbol_by_name("C_PARTICLEFX");
+    const auto* symbol=program->find_symbol_by_name("C_PARTICLEFX."+std::string(name));
+    return symbol!=nullptr && symbol->is_member() && cls!=nullptr && symbol->parent()==cls->index();
+    }
+#endif
+#define PARTICLE_FIELD_NAME(type, field, extent, symbol) symbol,
+  static constexpr std::string_view fields[]={DEF_PARTICLE_EFFECT_FIELDS(PARTICLE_FIELD_NAME)};
+#undef PARTICLE_FIELD_NAME
+  return std::find(std::begin(fields),std::end(fields),name)!=std::end(fields);
+  }
+
+std::shared_ptr<Def::ParticleEffect> Catalog::materialize(std::string_view name) const {
+#if defined(CONTENT_CONVERT_PARTICLE_PROGRAMS)
+  if(program!=nullptr)
+    return base(*program,name);
+#endif
+  const auto it=records.find(canonicalName(name));
+  if(it==records.end())
+    return nullptr;
+  return std::make_shared<Def::ParticleEffect>(it->second);
+  }
+
+std::optional<Catalog> openStockCatalog(const fs::path& base) {
+  constexpr auto program=EffectDefinitionData::stockParticleProgram;
+  const auto section=EffectDefinitionData::particleSection(base,program);
   try {
-    if(!fs::is_directory(directory)) return result;
-    for(const auto& entry:fs::directory_iterator(directory))
-      if(entry.is_regular_file() && entry.path().extension()==".json") files.push_back(entry.path());
-    std::sort(files.begin(),files.end());
+    if(fs::exists(section))
+      return Catalog(EffectDefinitionData::readParticles(base,program));
     }
-  catch(const fs::filesystem_error& error) {
-    result.errors.push_back(directory.string()+": "+error.what());
-    return result;
+  catch(const std::runtime_error& error) {
+    throw BaseStore::Error(section.string()+": "+error.what());
     }
-  for(const auto& file:files) {
+  return std::nullopt;
+  }
+
+namespace {
+Catalog openCatalog(const fs::path& baseRoot) {
+#if defined(CONTENT_CONVERT_PARTICLE_PROGRAMS)
+  const auto programs=baseRoot/"programs";
+  if(fs::exists(programs/"programs.json")) {
+    const auto index=ProgramData::readIndex(programs);
+    const auto* source=ProgramData::particleFxProgram(index);
+    require(source!=nullptr,"ParticleFx.dat missing from program base index");
+    if(source->recordSha256==EffectDefinitionData::stockParticleProgram)
+      if(auto stock=openStockCatalog(baseRoot))
+        return std::move(*stock);
+    std::string sha256;
+    auto program=ProgramData::readProgram(index.path(*source),&sha256);
+    require(sha256==source->recordSha256,"particle program identity differs from base index");
+    auto script=daedalus::DaedalusScript::from_program(std::move(program));
+    VmDef::ParticleEffect::register_(script);
+    return Catalog(std::make_unique<daedalus::DaedalusVm>(std::move(script),
+        daedalus::DaedalusVmExecutionFlag::ALLOW_NULL_INSTANCE_ACCESS));
+    }
+#endif
+  if(auto stock=openStockCatalog(baseRoot))
+    return std::move(*stock);
+  throw BaseStore::Error("native game requires a prepared particle catalog");
+  }
+}
+
+Result load(const Catalog& catalog, const fs::path& contentRoot) {
+  if(contentRoot.empty())
+    return {};
+  return load(catalog, std::vector<fs::path>{contentRoot});
+  }
+
+Result load(const Catalog& catalog, const std::vector<fs::path>& contentRoots) {
+  Result result;
+  for(const auto& contentRoot : contentRoots) {
+    if(contentRoot.empty()) continue;
+    const auto directory=contentRoot/"particles.d";
+    std::vector<fs::path> files;
+    try {
+      if(!fs::is_directory(directory)) continue;
+      for(const auto& entry:fs::directory_iterator(directory))
+        if(entry.is_regular_file() && entry.path().extension()==".json") files.push_back(entry.path());
+      std::sort(files.begin(),files.end());
+      }
+    catch(const fs::filesystem_error& error) {
+      result.errors.push_back(directory.string()+": "+error.what());
+      continue;
+      }
+    std::set<std::string> rootEffects;
+    for(const auto& file:files) {
     try {
       const auto bytes=gothicglb::readFile(file);
       rapidjson::Document doc;
@@ -259,17 +338,17 @@ Result load(daedalus::DaedalusVm& vm, const fs::path& contentRoot) {
           require(entry["replaces"].IsBool(),"replaces: expected boolean");
           replaces=entry["replaces"].GetBool();
           }
-        if(replaces) require(hasBase(vm,name),"replaces: no base PFX "+name);
-        else require(!hasBase(vm,name),"effect name conflicts with base PFX "+name);
-        require(result.effects.count(name)==0 && pending.count(name)==0,"duplicate effect "+name);
+        if(replaces) require(catalog.contains(name),"replaces: no base PFX "+name);
+        else require(!catalog.contains(name),"effect name conflicts with base PFX "+name);
+        require(rootEffects.count(name)==0 && pending.count(name)==0,"duplicate effect "+name);
         const auto baseName=canonicalName(text(member(entry,"base")));
         std::shared_ptr<Def::ParticleEffect> original;
         if(const auto found=pending.find(baseName); found!=pending.end()) original=found->second;
         else if(const auto found=result.effects.find(baseName); found!=result.effects.end()) original=found->second;
-        else original=base(vm,baseName);
+        else original=catalog.materialize(baseName);
         require(original!=nullptr,"unknown base PFX "+baseName+" for "+name);
         auto definition=std::make_shared<Def::ParticleEffect>(*original);
-        overrideFields(vm,*definition,member(entry,"set"));
+        overrideFields(catalog,*definition,member(entry,"set"));
         // a flipbook comes with the entry, or from an own base that has one
         if(entry.HasMember("flipbook")) {
           const auto& fb=entry["flipbook"];
@@ -360,36 +439,56 @@ Result load(daedalus::DaedalusVm& vm, const fs::path& contentRoot) {
           }
         pending.emplace(name,std::move(definition));
         }
-      result.effects.insert(pending.begin(),pending.end());
-      result.flipbooks.insert(pendingFlipbooks.begin(),pendingFlipbooks.end());
-      result.motions.insert(pendingMotions.begin(),pendingMotions.end());
-      result.with.insert(pendingWith.begin(),pendingWith.end());
-      result.land.insert(pendingLand.begin(),pendingLand.end());
-      result.nodes.insert(pendingNodes.begin(),pendingNodes.end());
+      for(auto& [k, v] : pending) {
+        rootEffects.insert(k);
+        result.effects.insert_or_assign(k, std::move(v));
+        result.flipbooks.erase(k);
+        result.motions.erase(k);
+        result.with.erase(k);
+        result.land.erase(k);
+        result.nodes.erase(k);
+        }
+      for(auto& [k, v] : pendingFlipbooks) result.flipbooks.insert_or_assign(k, std::move(v));
+      for(auto& [k, v] : pendingMotions)   result.motions.insert_or_assign(k, std::move(v));
+      for(auto& [k, v] : pendingWith)      result.with.insert_or_assign(k, std::move(v));
+      for(auto& [k, v] : pendingLand)      result.land.insert_or_assign(k, std::move(v));
+      for(auto& [k, v] : pendingNodes)     result.nodes.insert_or_assign(k, std::move(v));
       }
     catch(const std::exception& error) { result.errors.push_back(file.string()+": "+error.what()); }
+    }
     }
   return result;
   }
 
+#if defined(CONTENT_CONVERT_PARTICLE_PROGRAMS)
 Result check(const fs::path& baseRoot, const fs::path& contentRoot) {
-  auto vm=openProgram(baseRoot);
-  return load(*vm,contentRoot);
+  return load(openCatalog(baseRoot),contentRoot);
   }
+#endif
 
-GameHost::ParticleNameCheck nameChecker() {
+GameHost::ParticleNameCheck nameChecker(std::vector<fs::path> extraContentRoots) {
   struct State {
-    std::unique_ptr<daedalus::DaedalusVm> program;
+    std::optional<Catalog> catalog;
     Result own;
+    std::vector<fs::path> extra;
     };
-  return [state=std::make_shared<State>()](std::string_view name, const fs::path& baseRoot,
-                                         const fs::path& contentRoot, std::vector<std::string>& errors) {
-    if(state->program==nullptr) {
-      state->program=openProgram(baseRoot);
-      state->own=load(*state->program,contentRoot);
+  auto state = std::make_shared<State>();
+  state->extra = std::move(extraContentRoots);
+  return [state=std::move(state)](std::string_view name, const fs::path& baseRoot,
+                                  const fs::path& contentRoot, std::vector<std::string>& errors) {
+    if(!state->catalog) {
+      state->catalog.emplace(openCatalog(baseRoot));
+      std::vector<fs::path> roots;
+      if(!contentRoot.empty())
+        roots.push_back(contentRoot);
+      for(const auto& extra : state->extra) {
+        if(!extra.empty() && extra != contentRoot)
+          roots.push_back(extra);
+        }
+      state->own=load(*state->catalog,roots);
       }
     errors=state->own.errors;
-    return state->own.effects.count(std::string(name))!=0 || hasBase(*state->program,name);
+    return state->own.effects.count(std::string(name))!=0 || state->catalog->contains(name);
     };
   }
 

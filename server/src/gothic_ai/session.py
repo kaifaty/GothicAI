@@ -68,6 +68,7 @@ from .llm import LLMBackend
 from .meetings import Meetings
 from .memory import MemoryStore
 from .mercy import Mercy
+from .modkit import ModDesk
 from .npc_crime_law import NpcCrimeLaw
 from .npc_crimes import NpcCrimes
 from .npc_will import NpcWill
@@ -114,6 +115,7 @@ log = logging.getLogger("gothic_ai")
 class ServerState:
     def __init__(self) -> None:
         self.dialogue: DialogueManager | None = None
+        self.mod_desk: ModDesk | None = None
         self.combat_barks: CombatBarks | None = None
         self.mercy: Mercy | None = None
         self.voice: VoiceInput | None = None
@@ -382,6 +384,9 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
             player_face=not args.no_player_face,
             hints=state.talk.asr_hints,
         )
+    if not getattr(args, "no_mods", False):
+        state.mod_desk = ModDesk(link)
+        state.dialogue.extensions.append(state.mod_desk)
     if graph is not None and not args.no_knowledge:
         # what each npc knows of the world as far as the story has got: its dialogs, quests, talk (M6)
         state.knowledge = Knowledge(link, graph, state.story)

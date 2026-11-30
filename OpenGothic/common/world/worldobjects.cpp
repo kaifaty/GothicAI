@@ -21,6 +21,7 @@
 #include "world/triggers/abstracttrigger.h"
 #include "world/triggers/movetrigger.h"
 #include "world.h"
+#include "residentdistrict.h"
 #include "utils/workers.h"
 #include "utils/dbgpainter.h"
 #include "settings.h"
@@ -93,9 +94,14 @@ WorldObjects::WorldObjects(World& owner):owner(owner){
   }
 
 WorldObjects::~WorldObjects() {
+  for(auto& [due,npc]:farStrikes)
+    npc->farOpponent=nullptr; // NPC destructors can wake their activity during world teardown.
   }
 
 void WorldObjects::load(Serialize &fin) {
+  while(!farStrikes.empty())
+    stopFarFight(*farStrikes.begin()->second);
+  farFightView.reset();
   {
   uint16_t v = 0;
   fin.setEntry("worlds/",fin.worldName(),"/version");
@@ -106,8 +112,11 @@ void WorldObjects::load(Serialize &fin) {
     source.item=nullptr;
   itemArr.clear();
   items.clear();
+  npcByEntityId.clear();
+  itemByEntityId.clear();
 
   uint32_t sz = fin.directorySize("worlds/",fin.worldName(),"/npc/");
+  invalidateNpcOrder();
   npcArr.resize(sz);
   for(size_t i=0; i<sz; ++i)
     npcArr[i] = std::make_unique<Npc>(owner,size_t(-1),"");
@@ -156,13 +165,17 @@ void WorldObjects::load(Serialize &fin) {
   for(auto& i:routines)
     i.load(fin);
 
+  loadEntityIds(fin);
+
   for(auto& i:interactiveObj)
     i->postValidate();
   for(auto& i:npcArr)
     i->postValidate();
+  loadFarFights(fin);
   }
 
 void WorldObjects::save(Serialize &fout) {
+  saveFarFights(fout);
   fout.setEntry("worlds/",fout.worldName(),"/version");
   fout.write(Serialize::Version::Current);
 
@@ -190,6 +203,8 @@ void WorldObjects::save(Serialize &fout) {
   fout.write(uint32_t(routines.size()));
   for(auto& i:routines)
     i.save(fout);
+
+  saveEntityIds(fout);
   }
 
 void WorldObjects::saveItemPhysics(Serialize& fout) const {
@@ -533,11 +548,16 @@ bool WorldObjects::keepsFullSimulation(const Npc& npc) {
   return NavDemos::fullSimulation(npc) || BodyArena::isActor(npc);
   }
 
+bool WorldObjects::npcSimulationFixtureActive() {
+  return NavDemos::hasFullSimulationActors() || BodyArena::enabled();
+  }
+
 bool WorldObjects::keepsNearPolicy(const Npc& npc) {
   return NavDemos::fullSimulation(npc);
   }
 
 void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
+  owner.prepareSocietyTick(dt);
   updateSimTiers(true);
   reservations.tick();
   const auto& logic = NpcLogicAudit::stats();
@@ -553,55 +573,8 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
   const auto pl      = owner.player();
   // Body training with a frozen world: other NPCs (but the hero) and interactive objects stand still.
   const bool frozen  = BodyArena::frozenWorld();
-  // One clock read per run of consecutive NPCs of the same tier keeps the cost
-  // proportional to tier changes along the array, not to the NPC count.
-  using Clock = std::chrono::steady_clock;
-  std::optional<FrameProfile::Scope> tierZone;
-  NpcSimTier        runTier  = NpcSimTier::Full;
-  bool              runOpen  = false;
-  Clock::time_point runStart;
-  double            tierMs[2] = {};
-  uint64_t          tierTicks[2] = {};
-  for(size_t i=0; i<npcArr.size(); ++i) {
-    auto& npc = *npcArr[i];
-    uint64_t d = (pl==&npc ? dtPlayer : dt);
-    if(freeCam && pl==&npc)
-      continue;
-    if(frozen && pl!=&npc && !BodyArena::isActor(npc))
-      continue;
-    const auto tier = npc.simTier();
-    if(!runOpen || tier!=runTier) {
-      const auto now = Clock::now();
-      if(runOpen)
-        tierMs[size_t(runTier)] += std::chrono::duration<double,std::milli>(now-runStart).count();
-      tierZone.reset();
-      tierZone.emplace(tier==NpcSimTier::Full ? FrameProfile::Zone::NpcFullTick : FrameProfile::Zone::NpcSimplifiedTick);
-      runTier  = tier;
-      runStart = now;
-      runOpen  = true;
-      }
-    ++tierTicks[size_t(tier)];
-    const bool nativeCombat=tier==NpcSimTier::Simplified && npc.nativeCombatMovement();
-    const bool nativeMobsi=tier==NpcSimTier::Simplified && npc.nativeMobsiApproach();
-    const bool graphFallback=npc.graphMovementFallback();
-    npc.tick(d);
-    if(tier==NpcSimTier::Simplified && (nativeCombat || npc.nativeCombatMovement()))
-      ++simTiers.nativeCombatNpcTicks;
-    if(tier==NpcSimTier::Simplified && (nativeMobsi || npc.nativeMobsiApproach()))
-      ++simTiers.nativeMobsiApproachNpcTicks;
-    if(graphFallback || npc.graphMovementFallback())
-      ++simTiers.graphFallbackNpcTicks;
-    }
-  if(runOpen)
-    tierMs[size_t(runTier)] += std::chrono::duration<double,std::milli>(Clock::now()-runStart).count();
-  tierZone.reset();
-  simTiers.fullTickMs             = tierMs[size_t(NpcSimTier::Full)];
-  simTiers.simplifiedTickMs       = tierMs[size_t(NpcSimTier::Simplified)];
-  simTiers.fullTickMsTotal       += simTiers.fullTickMs;
-  simTiers.simplifiedTickMsTotal += simTiers.simplifiedTickMs;
-  simTiers.fullNpcTicks         += tierTicks[size_t(NpcSimTier::Full)];
-  simTiers.simplifiedNpcTicks   += tierTicks[size_t(NpcSimTier::Simplified)];
-  ++simTiers.ticks;
+  tickFarFights(frozen);
+  tickNpcs(dt,dtPlayer,pl,freeCam,frozen);
   FrameProfile::add(FrameProfile::Amount::NpcLogicSamples,logic.ticks-logicBefore[0]);
   FrameProfile::add(FrameProfile::Amount::NpcLogicBodyMismatch,logic.bodyMismatch-logicBefore[1]);
   FrameProfile::add(FrameProfile::Amount::NpcLogicWeaponMismatch,logic.weaponMismatch-logicBefore[2]);
@@ -635,9 +608,17 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
 
   {
   FrameProfile::Scope timing(FrameProfile::Zone::InteractiveTick);
-  if(!frozen)
-    for(auto& i:interactiveObj)
+  if(!frozen) {
+    uint64_t parked = 0;
+    for(auto& i:interactiveObj) {
+      if(i->isParked()) {
+        ++parked;
+        continue;
+        }
       i->tick(dt);
+      }
+    FrameProfile::add(FrameProfile::Amount::InteractiveParked,parked);
+    }
   }
 
   {
@@ -700,6 +681,189 @@ uint32_t WorldObjects::npcId(const Npc *ptr) const {
   return uint32_t(-1);
   }
 
+void WorldObjects::registerNpcEntity(Npc& npc) {
+  if(!npc.entityId().valid())
+    npc.setEntityId(owner.allocEntityId()); else
+    owner.observeEntityId(npc.entityId());
+  npcByEntityId[npc.entityId().raw] = &npc;
+  }
+
+void WorldObjects::unregisterNpcEntity(const Npc& npc) {
+  if(!npc.entityId().valid())
+    return;
+  auto it = npcByEntityId.find(npc.entityId().raw);
+  if(it!=npcByEntityId.end() && it->second==&npc)
+    npcByEntityId.erase(it);
+  }
+
+void WorldObjects::registerInteractiveEntity(Interactive& obj) {
+  if(!obj.entityId().valid())
+    obj.setEntityId(owner.allocEntityId()); else
+    owner.observeEntityId(obj.entityId());
+  mobsiByEntityId[obj.entityId().raw] = &obj;
+  }
+
+void WorldObjects::registerItemEntity(Item& item) {
+  if(!item.entityId().valid())
+    item.setEntityId(owner.allocEntityId()); else
+    owner.observeEntityId(item.entityId());
+  itemByEntityId[item.entityId().raw] = &item;
+  }
+
+void WorldObjects::unregisterItemEntity(const Item& item) {
+  if(!item.entityId().valid())
+    return;
+  auto it = itemByEntityId.find(item.entityId().raw);
+  if(it!=itemByEntityId.end() && it->second==&item)
+    itemByEntityId.erase(it);
+  }
+
+Npc* WorldObjects::findNpcByEntityId(modkit::EntityId id) const {
+  if(!id.valid())
+    return nullptr;
+  auto it = npcByEntityId.find(id.raw);
+  return it==npcByEntityId.end() ? nullptr : it->second;
+  }
+
+Interactive* WorldObjects::findInteractiveByEntityId(modkit::EntityId id) const {
+  if(!id.valid())
+    return nullptr;
+  auto it = mobsiByEntityId.find(id.raw);
+  return it==mobsiByEntityId.end() ? nullptr : it->second;
+  }
+
+Item* WorldObjects::findItemByEntityId(modkit::EntityId id) const {
+  if(!id.valid())
+    return nullptr;
+  auto it = itemByEntityId.find(id.raw);
+  return it==itemByEntityId.end() ? nullptr : it->second;
+  }
+
+void WorldObjects::saveEntityIds(Serialize& fout) const {
+  static constexpr uint32_t Magic  = 0x31444945u; // "EID1"
+  static constexpr uint16_t Schema = 1;
+  fout.setEntry("worlds/",fout.worldName(),"/entity-ids");
+  fout.write(Magic,Schema);
+  fout.write(uint32_t(npcArr.size()));
+  for(const auto& n:npcArr)
+    fout.write(n->entityId().raw);
+  fout.write(uint32_t(npcInvalid.size()));
+  for(const auto& n:npcInvalid)
+    fout.write(n->entityId().raw);
+  fout.write(uint32_t(itemArr.size()));
+  for(const auto& it:itemArr)
+    fout.write(it->entityId().raw);
+  fout.write(uint32_t(interactiveObj.size()));
+  for(const auto* m:interactiveObj)
+    fout.write(m->zenId(),m->entityId().raw);
+  }
+
+void WorldObjects::loadEntityIds(Serialize& fin) {
+  npcByEntityId.clear();
+  itemByEntityId.clear();
+  mobsiByEntityId.clear();
+
+  for(auto& n:npcArr)
+    n->setEntityId({});
+  for(auto& n:npcInvalid)
+    n->setEntityId({});
+  for(auto& it:itemArr)
+    it->setEntityId({});
+
+  if(fin.setEntry("worlds/",fin.worldName(),"/entity-ids")) {
+    try {
+      static constexpr uint32_t Magic  = 0x31444945u; // "EID1"
+      static constexpr uint16_t Schema = 1;
+      uint32_t magic  = 0;
+      uint16_t schema = 0;
+      fin.read(magic,schema);
+      if(magic==Magic && schema==Schema) {
+        uint32_t nCnt = 0;
+        fin.read(nCnt);
+        std::vector<uint64_t> nIds(nCnt);
+        for(auto& id:nIds)
+          fin.read(id);
+
+        uint32_t invCnt = 0;
+        fin.read(invCnt);
+        std::vector<uint64_t> invIds(invCnt);
+        for(auto& id:invIds)
+          fin.read(id);
+
+        uint32_t itmCnt = 0;
+        fin.read(itmCnt);
+        std::vector<uint64_t> itmIds(itmCnt);
+        for(auto& id:itmIds)
+          fin.read(id);
+
+        uint32_t mobCnt = 0;
+        fin.read(mobCnt);
+        std::vector<std::pair<uint32_t,uint64_t>> mobIds(mobCnt);
+        for(auto& [zen,id]:mobIds)
+          fin.read(zen,id);
+
+        if(nIds.size()==npcArr.size()) {
+          for(size_t i=0; i<npcArr.size(); ++i)
+            if(nIds[i]!=0)
+              npcArr[i]->setEntityId(modkit::EntityId{nIds[i]});
+          }
+        if(invIds.size()==npcInvalid.size()) {
+          for(size_t i=0; i<npcInvalid.size(); ++i)
+            if(invIds[i]!=0)
+              npcInvalid[i]->setEntityId(modkit::EntityId{invIds[i]});
+          }
+        if(itmIds.size()==itemArr.size()) {
+          for(size_t i=0; i<itemArr.size(); ++i)
+            if(itmIds[i]!=0)
+              itemArr[i]->setEntityId(modkit::EntityId{itmIds[i]});
+          }
+
+        bool matchedByOrder = (mobIds.size()==interactiveObj.size());
+        if(matchedByOrder) {
+          size_t idx = 0;
+          for(const auto* m:interactiveObj) {
+            if(m->zenId()!=mobIds[idx++].first) {
+              matchedByOrder = false;
+              break;
+              }
+            }
+          }
+        if(matchedByOrder) {
+          size_t idx = 0;
+          for(auto* m:interactiveObj) {
+            const uint64_t savedId = mobIds[idx++].second;
+            if(savedId!=0)
+              m->setEntityId(modkit::EntityId{savedId});
+            }
+          } else {
+          std::unordered_map<uint32_t,uint64_t> byZen;
+          byZen.reserve(mobIds.size());
+          for(const auto& [zen,id]:mobIds)
+            if(zen!=0 && id!=0)
+              byZen.emplace(zen,id);
+          for(auto* m:interactiveObj) {
+            auto it = byZen.find(m->zenId());
+            if(it!=byZen.end())
+              m->setEntityId(modkit::EntityId{it->second});
+            }
+          }
+        }
+      }
+    catch(const std::exception& e) {
+      Log::e("world entity-ids load: ",e.what());
+      }
+    }
+
+  for(auto& n:npcArr)
+    registerNpcEntity(*n);
+  for(auto& n:npcInvalid)
+    registerNpcEntity(*n);
+  for(auto& it:itemArr)
+    registerItemEntity(*it);
+  for(auto* m:interactiveObj)
+    registerInteractiveEntity(*m);
+  }
+
 uint32_t WorldObjects::itmId(const void *ptr) const {
   for(size_t i=0;i<itemArr.size();++i)
     if(&itemArr[i]->handle()==ptr)
@@ -732,6 +896,7 @@ Npc* WorldObjects::addNpc(size_t npcInstance, std::string_view at) {
     npc->attachToPoint(pos);
     npc->updateTransform();
     owner.rules().invokeRefreshAtInsert(*npc);
+    invalidateNpcOrder();
     npcArr.emplace_back(npc);
     } else {
     const auto sym = owner.rules().symbolName(npcInstance);
@@ -744,6 +909,7 @@ Npc* WorldObjects::addNpc(size_t npcInstance, std::string_view at) {
     npcInvalid.emplace_back(npc);
     }
 
+  registerNpcEntity(*npc);
   return npc;
   }
 
@@ -761,7 +927,9 @@ Npc* WorldObjects::addNpc(size_t npcInstance, const Vec3& pos) {
   npc->updateTransform();
   owner.rules().invokeRefreshAtInsert(*npc);
 
+  invalidateNpcOrder();
   npcArr.emplace_back(npc);
+  registerNpcEntity(*npc);
   return npc;
   }
 
@@ -782,7 +950,9 @@ Npc* WorldObjects::insertPlayer(std::unique_ptr<Npc> &&npc, std::string_view at)
   npc->setDirection (pos->direction());
   npc->attachToPoint(pos);
   npc->updateTransform();
+  invalidateNpcOrder();
   npcArr.emplace_back(std::move(npc));
+  registerNpcEntity(*npcArr.back());
   return npcArr.back().get();
   }
 
@@ -790,9 +960,16 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
   for(size_t i=0; i<npcArr.size(); ++i){
     auto& npc=*npcArr[i];
     if(&npc==ptr){
+      if(auto* district=owner.residentDistrict())
+        district->forget(npc);
+      npc.wakeSociety();
       npc.suspendRagdoll();
+      npc.simTick().pending = npc.pendingSimTick();
+      npc.simTick().idleParked = false;
+      invalidateNpcOrder();
       auto ret=std::move(npcArr[i]);
       npcArr.erase(npcArr.begin() + int32_t(i));
+      unregisterNpcEntity(*ret);
       return ret;
       }
     }
@@ -867,6 +1044,8 @@ bool WorldObjects::execTriggerEvent(const TriggerEvent& e) {
 
 void WorldObjects::prepareRagdolls() {
   for(auto& npc:npcArr) {
+    if(npc->farOpponent)
+      continue;
     npc->prepareRagdoll();
     npc->prepareLivingBody();
     }
@@ -874,7 +1053,8 @@ void WorldObjects::prepareRagdolls() {
 
 void WorldObjects::syncRagdolls() {
   for(auto& npc:npcArr)
-    npc->syncRagdoll();
+    if(!npc->farOpponent)
+      npc->syncRagdoll();
   }
 
 static bool animationProbed(const Npc& npc) {
@@ -906,9 +1086,10 @@ void WorldObjects::pinAnimationLodTargets() {
   fighters.clear();
   for(auto& npc:npcArr) {
     npc->setAnimationLodTargeted(false);
-    if(npc->weaponState()==WeaponState::NoWeapon || npc->isDead())
+    if(npc->farOpponent || npc->weaponState()==WeaponState::NoWeapon || npc->isDead())
       continue;
     if(auto* t = npc->target()) {
+      t->wakeSociety();
       t->setAnimationLodTargeted(true);
       fighters.push_back(npc->position());
       }
@@ -919,24 +1100,34 @@ void WorldObjects::pinAnimationLodTargets() {
     const auto at = npc->position();
     for(const auto& f:fighters)
       if((at-f).quadLength()<BladeReach*BladeReach) {
+        npc->wakeSociety();
         npc->setAnimationLodTargeted(true);
         break;
         }
     }
   }
 
-bool WorldObjects::mustUpdateAnimation(const Npc& npc, const AnimationLod::View& view) const {
+bool WorldObjects::mustUpdateAnimation(const Npc& npc, const AnimationLod::View& view, bool allowSettledFurniture) const {
   // NpcProcessPolicy::AiNormal is the hero's 30 m ring: perceptions, living
   // bodies, dialogs and native combat around the hero read the pose there.
   return npc.processPolicy()!=NpcProcessPolicy::AiFar && npc.processPolicy()!=NpcProcessPolicy::AiFar2 ? true :
-         npc.animationLodPinned() || view.nearCamera(npc) || BodyObservations::watched(npc) ||
+         npc.animationLodPinned(allowSettledFurniture) || view.nearCamera(npc) || BodyObservations::watched(npc) ||
          BodyArena::isActor(npc) || NavDemos::fullSimulation(npc) || animationProbed(npc);
+  }
+
+bool WorldObjects::bodyNeedsSimulation(const Npc& npc, const AnimationLod::View& view, bool resting) const {
+  // The hero can move before its process-policy ring is refreshed.
+  const auto* hero = owner.player();
+  if(resting && hero && npc.qDistTo(*hero)<NpcNearPolicyRadius*NpcNearPolicyRadius)
+    return true;
+  return mustUpdateAnimation(npc,view,resting && npc.settledFurniturePose()) || view.visible(npc);
   }
 
 bool WorldObjects::animationPassSkips(const Npc& npc, const Npc* player, bool skipFar, bool frozen) {
   // Headless body training may skip NPCs beyond the far range (>60 m from the hero)
   // that are not arena actors: nobody sees them, and they are most of the world.
-  if(skipFar && npc.processPolicy()==NpcProcessPolicy::AiFar2 && !BodyObservations::watched(npc))
+  if(npc.societyPoseSuspended ||
+     (skipFar && npc.processPolicy()==NpcProcessPolicy::AiFar2 && !BodyObservations::watched(npc)))
     return true;
   return frozen && &npc!=player && !BodyArena::isActor(npc);
   }
@@ -954,33 +1145,70 @@ void WorldObjects::updateAnimation(uint64_t dt) {
     }();
   const bool frozen = BodyArena::frozenWorld();
   const auto pl     = owner.player();
+  const bool persistent = owner.persistentSocietyEnabled();
+  if(persistent)
+    owner.updateSocietyInterest();
   bool animationProbe=FrameProfile::enabled();
   const auto& lodCfg = AnimationLod::config();
+  const bool societyAnim = owner.societyAnimationEnabled() && !frozen && !skipFar;
   AnimationLod::View view;
-  const bool hasView = (lodCfg.enabled || animationProbe) && makeAnimationLodView(view);
+  const bool hasView = (lodCfg.enabled || animationProbe || societyAnim) && makeAnimationLodView(view);
   const bool lod     = lodCfg.enabled && hasView && !frozen;
+  const bool societyLod = societyAnim && hasView;
   const uint32_t rate  = lodCfg.rate;
+  const uint64_t gestureLead = 4*rate*dt;
   const uint32_t frame = animationLodFrame++;
-  if(lod)
+  const auto now = owner.tickCount();
+  if(lod || societyLod || persistent)
     pinAnimationLodTargets();
+  // Animation uses the step before the game-clock multiplier is applied.
+  npcAnimationClock += dt;
+  societyPoseWakePending = false;
   const bool keepShadow = animationTailKeepsShadow();
   // What the steps after the pass have to do for each NPC (world/animationtail.h); the pass
   // decides it at the end of its work on that NPC, the skipped ones included.
   tailPlan.assign(npcArr.size(),0);
   std::atomic<uint64_t> deferred{0};
+  std::atomic<uint64_t> societyDeferred{0};
   FrameProfile::Scope npcPass(FrameProfile::Zone::AnimationNpcPass);
   AnimationLod::beginPass();
-  Workers::parallelTasks(npcArr,[&](std::unique_ptr<Npc>& i){
+  const auto updateNpc = [&](std::unique_ptr<Npc>& i){
+    if(i->farOpponent)
+      return;
     auto& plan = tailPlan[size_t(&i-npcArr.data())];
     if(animationPassSkips(*i,pl,skipFar,frozen)) {
       plan = i->animationTailPlan(true,keepShadow);
       return;
       }
-    if(lod && i.get()!=pl && (frame+AnimationLod::phase(*i))%rate!=0 &&
-       !view.visible(*i) && !mustUpdateAnimation(*i,view)) {
-      // Outside the frustum and its shadow: the next update applies this dt.
-      i->deferAnimation(dt);
+    if(i->restingBodySuspended()) {
+      i->deferDistantAnimation(dt,now);
       deferred.fetch_add(1,std::memory_order_relaxed);
+      plan = i->animationTailPlan(true,keepShadow);
+      return;
+      }
+    const bool society = societyLod && i->processPolicy()==NpcProcessPolicy::AiFar2 &&
+                         !i->needsLayerPoseUpdate() && owner.societyHoldsAnimation(*i,gestureLead);
+    // Once Society releases an actor, its next native pose bypasses the cadence gate.
+    const bool nativeLod = lod && i.get()!=pl && !i->hasSocietyAnimationDebt();
+    const bool deferNative = nativeLod && (frame+AnimationLod::phase(*i))%rate!=0;
+    const bool farLod = nativeLod && i->processPolicy()==NpcProcessPolicy::AiFar2;
+    const bool furniture = i->interactive()!=nullptr;
+    const bool pauseFurniture = farLod && furniture && i->settledFurniturePose() && i->canPauseDistantPose(gestureLead);
+    const bool pauseFar = pauseFurniture || (farLod && !deferNative && !furniture && i->canPauseDistantPose(gestureLead));
+    if((society || deferNative || pauseFar) && !view.visible(*i) && !mustUpdateAnimation(*i,view,pauseFurniture)) {
+      // Outside the frustum and its shadow: the next update applies this dt.
+      if(society) {
+        i->deferSocietyAnimation(dt);
+        societyDeferred.fetch_add(1,std::memory_order_relaxed);
+        } else {
+        // At a skipped cadence slot the actor was outside earshot, so this
+        // sound window would already have expired even without a pose pause.
+        if(pauseFar)
+          i->deferDistantAnimation(dt,now);
+        else
+          i->deferAnimation(dt);
+        deferred.fetch_add(1,std::memory_order_relaxed);
+        }
       // The same bones the shadow loop would pose this body from in place.
       i->prepareMeleeShadowBody();
       plan = i->animationTailPlan(false,keepShadow);
@@ -999,32 +1227,81 @@ void WorldObjects::updateAnimation(uint64_t dt) {
     // The melee shadow loop below publishes this body unless its bones move first.
     i->prepareMeleeShadowBody();
     plan = i->animationTailPlan(false,keepShadow);
-    });
+    };
+  if(persistent) {
+    refreshSocietyPoseDispatch();
+    Workers::parallelTasks(nativePoseIndices,[&](size_t i) { updateNpc(npcArr[i]); });
+    } else {
+    Workers::parallelTasks(npcArr,updateNpc);
+    }
   AnimationLod::endPass();
   npcPass.finish();
-  animationLodDeferred = deferred.load(std::memory_order_relaxed);
+  const auto deferredBySociety = societyDeferred.load(std::memory_order_relaxed);
+  animationLodDeferred = deferred.load(std::memory_order_relaxed)+deferredBySociety;
   FrameProfile::add(FrameProfile::Amount::NpcAnimDeferred,animationLodDeferred);
+  if(deferredBySociety!=0)
+    FrameProfile::add(FrameProfile::Amount::SocietyAnimDeferred,deferredBySociety);
   updateAnimationTail(dt,pl,skipFar,frozen);
   }
 
 void WorldObjects::catchUpAnimation() {
+  if(!farStrikes.empty())
+    updateFarFightInterest();
   // Runs after the camera has moved for this frame and before anything is
   // drawn: an NPC the turn has brought into view gets its pose now.
   FrameProfile::add(FrameProfile::Amount::NpcAnimSyncOnRead,AnimationLod::takeSyncs());
-  // Nobody deferred in this frame's pass: every NPC consumed its pending time.
-  if(!AnimationLod::config().enabled || animationLodDeferred==0)
+  const bool persistent = owner.persistentSocietyEnabled();
+  const bool catchUp = animationLodDeferred!=0 || societyPoseWakePending || societyWalkOwnedCount!=0;
+  societyPoseWakePending = false;
+  if(!catchUp && !npcBodiesSuspended)
     return;
+  FrameProfile::Scope timing(FrameProfile::Zone::NpcAnimationCatchUp);
   AnimationLod::View view;
   if(!makeAnimationLodView(view))
     return;
+  if(npcBodiesSuspended) {
+    // A camera turn can bring a suspended body into view in the same frame.
+    // Restore the collision entry on this thread before the parallel pose pass.
+    refreshNpcCells();
+    orderNpcCandidates(npcBodyCandidates);
+    for(auto* npc:npcSpatialOrder)
+      if(!npc->farOpponent && npc->bodySuspended() && bodyNeedsSimulation(*npc,view,npc->restingBodySuspended()))
+        npc->resumeBody();
+    }
+  if(!catchUp)
+    return;
+  collectLatePoses(view,persistent);
+  FrameProfile::add(FrameProfile::Amount::NpcLatePoseCandidates,latePoses.size());
+  const auto needsPose = [&](const Npc& npc) {
+    if(npc.societyWalkOwned())
+      return view.visible(npc) || view.nearCamera(npc) || mustUpdateAnimation(npc,view) ||
+             !owner.societyHoldsAnimation(npc);
+    if(!npc.hasDeferredAnimation())
+      return false;
+    const bool societyWake = npc.hasSocietyAnimationDebt() &&
+                             (npc.needsLayerPoseUpdate() || !owner.societyHoldsAnimation(npc) || mustUpdateAnimation(npc,view));
+    return societyWake || view.visible(npc) || view.nearCamera(npc);
+    };
+#ifndef NDEBUG
+  for(const auto& npc:npcArr)
+    if(npc->societyWalkOwned())
+      continue;
+    if((!persistent || !npc->societyPoseSuspended) && needsPose(*npc))
+      assert(std::binary_search(latePoses.begin(),latePoses.end(),npc.get(),[](const Npc* a,const Npc* b) {
+        return a->societyDispatchIndex<b->societyDispatchIndex;
+        }));
+#endif
+  if(latePoses.empty())
+    return;
+  for(auto* npc:latePoses)
+    if(npc->societyWalkOwned() && needsPose(*npc))
+      npc->wakeSociety();
   std::atomic<uint64_t> caught{0};
   AnimationLod::beginPass();
-  Workers::parallelTasks(npcArr,[&](std::unique_ptr<Npc>& i){
-    if(!i->hasDeferredAnimation())
+  Workers::parallelTasks(latePoses,[&](Npc* npc) {
+    if(!needsPose(*npc))
       return;
-    if(!view.visible(*i) && !view.nearCamera(*i))
-      return;
-    i->updateAnimation(0);
+    npc->updateAnimation(0);
     caught.fetch_add(1,std::memory_order_relaxed);
     });
   AnimationLod::endPass();
@@ -1094,7 +1371,13 @@ void WorldObjects::detectNpcNear(const std::function<void(Npc&)>& f) {
 void WorldObjects::detectNpc(const float x, const float y, const float z,
                              const float r, const std::function<void(Npc&)>& f) {
   float maxDist=r*r;
+  const float reach=std::abs(r)+1.f; // Outward allowance for the float distance test.
   for(auto& i:npcArr) {
+    if(const auto* walk=i->walkInterval.get()) {
+      if(x+reach<walk->lo.x || x-reach>walk->hi.x || z+reach<walk->lo.z || z-reach>walk->hi.z ||
+         y+reach<walk->lo.y || y-reach>walk->hi.y)
+        continue;
+      }
     auto qDist = (i->position()-Vec3(x,y,z)).quadLength();
     if(qDist<maxDist)
       f(*i);
@@ -1223,6 +1506,8 @@ std::unique_ptr<Item> WorldObjects::takeItem(Item &it) {
       i = std::move(itemArr.back());
       itemArr.pop_back();
       items.del(ret.get());
+      unregisterItemEntity(*ret);
+      ret->setEntityId({});
       ret->setPhysicsDisable();
       if(ret->isPlacedItem()) {
         for(auto& source:placedItems)
@@ -1270,6 +1555,12 @@ Bullet& WorldObjects::shootBullet(const Item& itmId, const Vec3& pos, const Vec3
   return b;
   }
 
+bool WorldObjects::hasActiveProjectileFrom(const Npc& npc) const {
+  return std::any_of(bullets.begin(),bullets.end(),[&npc](const Bullet& bullet) {
+    return bullet.origin()==&npc && !bullet.isFinished();
+    });
+  }
+
 Item *WorldObjects::addItem(size_t itemInstance, std::string_view at) {
   Item* item = nullptr;
   Tempest::Vec3 pos;
@@ -1297,6 +1588,7 @@ Item* WorldObjects::addItem(size_t itemInstance, const Tempest::Vec3& pos, const
   auto* it=ptr.get();
   itemArr.emplace_back(std::move(ptr));
   items.add(itemArr.back().get());
+  registerItemEntity(*it);
 
   it->setPosition (pos.x, pos.y, pos.z);
   it->setDirection(dir.x, dir.y, dir.z);
@@ -1320,6 +1612,7 @@ Item* WorldObjects::addItemDyn(size_t itemInstance, const Tempest::Matrix4x4& po
   it->handle().owner = ownerNpc==size_t(-1) ? 0 : int32_t(ownerNpc);
   itemArr.emplace_back(std::move(ptr));
   items.add(itemArr.back().get());
+  registerItemEntity(*it);
 
   it->setObjMatrix(pos);
 
@@ -1328,6 +1621,8 @@ Item* WorldObjects::addItemDyn(size_t itemInstance, const Tempest::Matrix4x4& po
 
 void WorldObjects::addInteractive(Interactive* obj) {
   interactiveObj.add(obj);
+  if(obj!=nullptr)
+    registerInteractiveEntity(*obj);
   }
 
 void WorldObjects::addStatic(StaticObj* obj) {
@@ -1648,6 +1943,7 @@ void WorldObjects::emitPhysicsNoise(const PhysicsNoise& noise) {
   }
 
 void WorldObjects::resetPositionToTA() {
+  invalidateNpcOrder();
   for(auto& r:routines)
     r.curState = 0;
 
@@ -1657,8 +1953,10 @@ void WorldObjects::resetPositionToTA() {
   const bool keepBodies = Settings::physicsFlags().bodyTraces;
   std::vector<std::unique_ptr<Npc>> retired;
   for(auto& i:npcInvalid) {
-    if(i->handlePtr().use_count()<=1)
+    if(i->handlePtr().use_count()<=1) {
+      unregisterNpcEntity(*i);
       npcRemoved.push_back(std::move(i));
+      }
     else if(keepBodies && i->isDead())
       retired.push_back(std::move(i)); // retired earlier: it would only be retired again
     else

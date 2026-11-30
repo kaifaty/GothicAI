@@ -98,7 +98,8 @@ MeleeImpact::BackstabKind Npc::meleeBackstabKind(const Npc& attacker) const {
     return hit.first==&attacker && MeleeImpact::backstabRecentHit(owner.tickCount(),hit.second);
     });
   const bool combat = currentTarget==&attacker && (weaponState()!=WeaponState::NoWeapon || isAttack());
-  return MeleeImpact::backstabKind(MeleeImpact::backstabAngle(angle,angleDir(attacker.x-x,attacker.z-z)),
+  const auto dir = attacker.position()-position();
+  return MeleeImpact::backstabKind(MeleeImpact::backstabAngle(rotation(),angleDir(dir.x,dir.z)),
                                   attacker.talentSkill(TALENT_SNEAK),sleeping,isMeleeStunned(),
                                   recentHit || (combat && !sleeping));
   }

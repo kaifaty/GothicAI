@@ -42,6 +42,7 @@ ENV_KEYS = {
     "GOTHIC_TTS_FALLBACK": "tts.fallback",
     "GOTHIC_VOXCPM_URL": "tts.voxcpm_url",
     "GOTHIC_A2F_URL": "tts.a2f_url",
+    "OPENGOTHIC_MODS": "mods.dir",
     "OPENAI_API_KEY": "secrets.openai_api_key",
     "INWORLD_API_KEY": "secrets.inworld_api_key",
 }
@@ -212,11 +213,40 @@ class PathSettings(_Section):
     )
 
 
+class ModsSettings(_Section):
+    enabled: bool = Field(
+        True,
+        title="Включить моды",
+        description="Загружать моды Luau и их ассеты; выключено: чистая игра и --no-mods для сервера",
+    )
+    dir: Path | None = Field(
+        None,
+        title="Папка модов",
+        description="Каталог с модами (*/mod.json). Пусто: ~/.local/share/gothic-ai/mods",
+    )
+    disabled: list[str] = Field(
+        default_factory=list,
+        title="Отключённые моды",
+        description="ID модов, пропускаемых при запуске (OPENGOTHIC_MODS_DISABLED)",
+    )
+
+    @field_validator("disabled", mode="before")
+    @classmethod
+    def _parse_disabled(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            parts = [p.strip() for p in value.replace(";", ",").split(",")]
+            return sorted({p for p in parts if p})
+        if isinstance(value, list):
+            return sorted({str(p).strip() for p in value if str(p).strip()})
+        return value
+
+
 class Settings(_Section):
     game: GameSettings = Field(default_factory=GameSettings, title="Игра")
     llm: LlmSettings = Field(default_factory=LlmSettings, title="Мозг NPC")
     voice: VoiceSettings = Field(default_factory=VoiceSettings, title="Голос игрока")
     tts: TtsSettings = Field(default_factory=TtsSettings, title="Озвучка NPC")
+    mods: ModsSettings = Field(default_factory=ModsSettings, title="Моды")
     paths: PathSettings = Field(default_factory=PathSettings, title="Дополнительно")
 
 

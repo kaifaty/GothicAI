@@ -44,6 +44,7 @@ class SceneGlobals final {
       VF_HIZ_PRECISE = 0x400,
       VF_HIZ_VERIFY  = 0x800,
       VF_HIZ_HISTORY_REFERENCE = 0x1000,
+      VF_SPECULAR_AA = 0x2000,
       };
 
     static bool isShadowView(VisCamera v);
@@ -52,7 +53,7 @@ class SceneGlobals final {
                         float zNear, float zFar,
                         const Tempest::Matrix4x4 *sh);
     void setViewLwc(const Tempest::Matrix4x4& view, const Tempest::Matrix4x4& proj, const Tempest::Matrix4x4 *sh);
-    void setViewVsm(const Tempest::Matrix4x4& view, const Tempest::Matrix4x4& viewLwc);
+    void setViewVsm(const Tempest::Matrix4x4& view, const Tempest::Matrix4x4& viewLwc, Tempest::Point pageOrigin = {});
     // TAA: the sub-pixel shift J of the main projection (J*proj), taken by the next setViewProject/setViewLwc;
     // nullptr leaves the projection as it is
     void setJitter(const Tempest::Matrix4x4* jitter);
@@ -222,6 +223,8 @@ class SceneGlobals final {
       // the houses whose windows fade with their lamps (HouseLights::pack): three vectors a house
       Tempest::Vec4                   house[3*HouseLights::MaxHouses];
       alignas(16) uint32_t            grassGroundParts = 0;
+      uint32_t                        vsmPageOriginPad = 0;
+      Tempest::Point                  vsmPageOrigin    = {}; // mip-0 world-grid page origin (VsmSunGrid)
       };
 
     Tempest::UniformBuffer<UboGlobal> uboGlobalPf[Resources::MaxFramesInFlight][V_Count];

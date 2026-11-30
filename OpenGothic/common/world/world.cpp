@@ -49,8 +49,12 @@
 #include "physics/worldcollisionmesh.h"
 #include "world/movablevobs.h"
 #include "world/bullet.h"
+#include "world/animationlod.h"
+#include "world/societyprojection.h"
+#include "world/residentdistrict.h"
 
 namespace {
+
 
 std::string_view traceObjectName(std::string_view what, bool arrow = false) {
   if(arrow) {
@@ -325,6 +329,9 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
   }
 
 World::~World() {
+  wobj.releaseSocietyWalks();
+  if(societyProjection)
+    societyProjection->wakeAll(*this);
   }
 
 void World::updateLandscape(const Camera& camera) {
@@ -402,7 +409,149 @@ void World::postInit() {
   // game.rules()->inserNpc("Snapper",wmatrix->startPoint().name);
   }
 
+void World::startSocietyProjection(double clockRate) {
+  if(societyProjection)
+    societyProjection->wakeAll(*this);
+  societyProjection = SocietyProjection::start(*this,clockRate);
+  }
+
+void World::restoreSocietyProjection(double clockRate, Serialize& archive) {
+  if(societyProjection)
+    societyProjection->wakeAll(*this);
+  societyProjection = SocietyProjection::restore(*this,clockRate,archive);
+  }
+
+void World::saveSocietyProjection(Serialize& archive) {
+  if(societyProjection)
+    societyProjection->save(*this,archive);
+  }
+
+bool World::societyHoldsRoutine(const Npc& npc, std::string_view blocker) {
+  if(!societyProjection || !societyProjection->isPilot(npc))
+    return false;
+  const auto start = societyProjection->beginEligibility();
+  if(blocker.empty())
+    blocker = npc.societyRoutineBlocker(societyProjection->routineState(npc),societyProjection->isGroupPilot(),
+                                      societyProjection->wideGroupEnabled());
+  if(blocker.empty())
+    blocker = societyVisibilityBlocker(npc);
+  const bool hold = societyProjection->holdRoutine(npc,blocker);
+  societyProjection->endEligibility(start);
+  return hold;
+  }
+
+void World::retainDeferredSocietyRoutine(const Npc& npc) {
+  if(societyHoldsRoutineAfterTick(npc) && societyHoldsRoutine(npc,{}))
+    societyProjection->recordDeferred();
+  }
+
+bool World::societyHoldsRoutineAfterTick(const Npc& npc) const {
+  return societyProjection && societyProjection->holdsRoutineAfterTick(npc);
+  }
+
+bool World::societyEarlyTickEnabled() const {
+  return societyProjection && societyProjection->earlyTickEnabled();
+  }
+
+bool World::persistentSocietyEnabled() const {
+  return societyProjection && societyProjection->persistentEnabled();
+  }
+
+void World::sleepSocietyNpc(Npc& npc) {
+  if(npc.restingBodySuspended())
+    npc.resumeBody();
+  societyProjection->sleep(*this,npc);
+  }
+
+void World::wakeSocietyNpc(Npc& npc) {
+  if(societyProjection)
+    societyProjection->wake(*this,npc);
+  }
+
+void World::prepareSocietyTick(uint64_t dt) {
+  if(!persistentSocietyEnabled() || dt==0)
+    return;
+  wobj.noteNpcCadence(dt);
+  societyProjection->updateInterest(*this);
+  societyProjection->runDeadlines(*this,dt);
+  }
+
+void World::updateSocietyInterest() {
+  if(persistentSocietyEnabled())
+    societyProjection->updateInterest(*this);
+  }
+
+bool World::societyAnimationEnabled() const {
+  return societyProjection && societyProjection->animationEnabled();
+  }
+
+bool World::societyHoldsAnimation(const Npc& npc, uint64_t leadMs) const {
+  if(npc.societyWalkOwned()) {
+    const auto* hero = player();
+    return npc.societyPoseSuspended && npc.canPauseDistantPose(leadMs) && hero!=nullptr &&
+           (hero->position()-npc.position()).quadLength()>=SocietyProjection::FarDistance*SocietyProjection::FarDistance;
+    }
+  if(npc.societySleeping || !societyAnimationEnabled() || !societyProjection->holdsRoutineAfterTick(npc))
+    return false;
+  if(societyProjection->wideGroupEnabled() && npc.societyGestureNeedsPose(leadMs))
+    return false;
+  // Bench and player movement can move the hero after the world tick admitted the routine.
+  const auto* hero = player();
+  return hero!=nullptr &&
+         (hero->position()-npc.position()).quadLength()>=SocietyProjection::FarDistance*SocietyProjection::FarDistance;
+  }
+
+std::string_view World::societyVisibilityBlocker(const Npc& npc) const {
+  const auto* hero = player();
+  AnimationLod::View camera;
+  if(hero==nullptr)
+    return "no_hero";
+  if(!((hero->position()-npc.position()).quadLength()>=SocietyProjection::FarDistance*SocietyProjection::FarDistance))
+    return "hero_near";
+  if(persistentSocietyEnabled()) {
+    const auto* view = societyProjection->interestView();
+    return view!=nullptr ? societyVisibilityBlocker(npc,*view) : "no_camera";
+    }
+  if(!wobj.makeAnimationLodView(camera))
+    return "no_camera";
+  return societyVisibilityBlocker(npc,camera);
+  }
+
+std::string_view World::societyVisibilityBlocker(const Npc& npc, const AnimationLod::View& view) const {
+  const auto* hero = player();
+  if(hero==nullptr)
+    return "no_hero";
+  if((hero->position()-npc.position()).quadLength()<SocietyProjection::FarDistance*SocietyProjection::FarDistance)
+    return "hero_near";
+  const bool furniture = persistentSocietyEnabled() && npc.societyFurnitureHold();
+  if(wobj.mustUpdateAnimation(npc,view,furniture))
+    return "native_pose_needed";
+  if(view.visible(npc))
+    return "camera_visible";
+  return {};
+  }
+
+std::optional<bool> World::stepSocietyRoute(Npc& npc, const WayPoint* destination, uint64_t dt, float destDist) {
+  if(!societyProjection || !societyProjection->isRoutePilot(npc))
+    return {};
+  if(destination==nullptr && !societyProjection->holdingRoute())
+    return {};
+  return societyProjection->stepRoute(npc,destination,dt,destDist,societyVisibilityBlocker(npc));
+  }
+
+void World::recordSocietyRoutineExecution(bool skipped) {
+  societyProjection->recordExecution(skipped);
+  }
+
+void World::recordSocietyEarlyTick(const Npc& npc) {
+  societyProjection->recordEarlyTick(npc);
+  }
+
 void World::load(Serialize &fin) {
+  wobj.releaseSocietyWalks();
+  if(societyProjection)
+    societyProjection->wakeAll(*this);
+  societyProjection.reset();
   spellFields.clear();
   stuckArrows.clear();
   nextArrowTraceId = 1;
@@ -429,6 +578,7 @@ void World::load(Serialize &fin) {
   wdynamic->loadMovableVobs(fin);
   loadStuckArrows(fin);
   loadBloodStains(fin);
+  residents=ResidentDistrict::load(fin,*this);
   if(const char* env=std::getenv("OPENGOTHIC_PLACED_CENSUS_DIGEST"); env!=nullptr && std::string_view(env)=="1") {
     // Same moment for every run: the save is restored, no tick has run.
     // Two lines: Tempest truncates a log line at 255 bytes.
@@ -441,7 +591,12 @@ void World::load(Serialize &fin) {
   }
 
 void World::save(Serialize &fout) {
+  if(!wobj.walkEnds.empty())
+    Tempest::Log::i("Society walk: materializing ",wobj.walkEnds.size()," intervals for save");
+  wobj.releaseSocietyWalks();
   // The pose is saved with its solved bones: no NPC may still owe frames to the animation LOD.
+  if(persistentSocietyEnabled())
+    societyProjection->wakeAll(*this);
   wobj.syncDeferredAnimation();
   fout.setContext(this);
   fout.setEntry("worlds/",wname,"/world");
@@ -457,6 +612,8 @@ void World::save(Serialize &fout) {
   wobj.savePlacedItems(fout);
   saveBodyTraces(fout);
   saveBloodStains(fout);
+  if(residents)
+    residents->save(fout,*this);
   }
 
 uint32_t World::npcId(const Npc *ptr) const {
@@ -1032,6 +1189,58 @@ Item *World::itmById(uint32_t id) {
   return nullptr;
   }
 
+modkit::EntityId World::allocEntityId() {
+  if(auto* gen = GameHost::inst().sessionModIds(game))
+    return gen->allocEntity();
+  return fallbackModIds.allocEntity();
+  }
+
+void World::observeEntityId(modkit::EntityId id) {
+  if(auto* gen = GameHost::inst().sessionModIds(game))
+    gen->observeEntity(id); else
+    fallbackModIds.observeEntity(id);
+  }
+
+modkit::ItemUid World::allocItemUid() {
+  if(auto* gen = GameHost::inst().sessionModIds(game))
+    return gen->allocItem();
+  return fallbackModIds.allocItem();
+  }
+
+void World::observeItemUid(modkit::ItemUid uid) {
+  if(auto* gen = GameHost::inst().sessionModIds(game))
+    gen->observeItem(uid); else
+    fallbackModIds.observeItem(uid);
+  }
+
+modkit::ContentRegistry& World::contentRegistry() {
+  if(auto* reg = GameHost::inst().sessionContentRegistry(game))
+    return *reg;
+  return fallbackRegistry;
+  }
+
+const modkit::ContentRegistry& World::contentRegistry() const {
+  if(const auto* reg = GameHost::inst().sessionContentRegistry(game))
+    return *reg;
+  return fallbackRegistry;
+  }
+
+modkit::ModHost* World::modHost() {
+  return GameHost::inst().sessionModHost(game);
+  }
+
+const modkit::ModHost* World::modHost() const {
+  return GameHost::inst().sessionModHost(game);
+  }
+
+void World::syncModQuest(const modkit::QuestRuntimeState& quest, std::string_view newEntry) {
+  GameHost::inst().syncModQuest(game, quest, newEntry);
+  }
+
+bool World::setModNpcRoutine(Npc& npc, std::string_view routineName) {
+  return GameHost::inst().setModNpcRoutine(game, npc, routineName);
+  }
+
 void World::runEffect(Effect&& e) {
   wobj.runEffect(std::move(e));
   }
@@ -1121,7 +1330,10 @@ void World::updateAnimation(uint64_t dt) {
   }
 
 void World::catchUpAnimation() {
+  updateSocietyInterest();
   wobj.catchUpAnimation();
+  if(societyProjection)
+    societyProjection->writeProfile();
   }
 
 void World::resetPositionToTA() {
@@ -1231,6 +1443,15 @@ void World::tick(uint64_t dt) {
   static bool doTicks=true;
   if(!doTicks)
     return;
+  if(residents)
+    residents->tick(*this);
+  if(societyProjection) {
+    societyProjection->writeProfile();
+    if(!societyProjection->advance(*this)) {
+      societyProjection->wakeAll(*this);
+      societyProjection.reset();
+      }
+    }
   tickSpellFields(dt);
   { FrameProfile::Scope timing(FrameProfile::Zone::WorldLogic); wobj.tick(dt,dt); }
   { FrameProfile::Scope timing(FrameProfile::Zone::Prepare); wobj.prepareRagdolls(); }
@@ -1240,6 +1461,8 @@ void World::tick(uint64_t dt) {
   updateStuckArrows(dt);
   { FrameProfile::Scope timing(FrameProfile::Zone::Sync); wobj.syncRagdolls(); }
   sweepBodies();
+  if(societyProjection)
+    societyProjection->sample(*this);
   FrameProfile::Scope timing(FrameProfile::Zone::WorldMisc);
   if(auto pl = player(); pl!=nullptr && !BodyArena::frozenWorld())
     wsound.tick(*pl);
@@ -1251,6 +1474,14 @@ uint64_t World::tickCount() const {
   }
 
 void World::setDayTime(int32_t h, int32_t min) {
+  wobj.releaseSocietyWalks();
+  // The script sets the clock and repositions all native routines; the startup projection
+  // cannot follow that discontinuity from its captured world.
+  if(societyProjection) {
+    Tempest::Log::i("Society shadow stopped: native routine placement reset");
+    societyProjection->wakeAll(*this);
+    societyProjection.reset();
+    }
   gtime now     = GameHost::inst().sessionTime(game);
   auto  day     = now.day();
   gtime dayTime = now.timeInDay();
@@ -1722,6 +1953,10 @@ Bullet& World::shootArrow(const Item& itm, const Tempest::Vec3& pos, const Tempe
   return b;
   }
 
+bool World::hasActiveProjectileFrom(const Npc& npc) const {
+  return wobj.hasActiveProjectileFrom(npc);
+  }
+
 void World::sendPassivePerc(Npc &self, Npc &other, int32_t perc) {
   wobj.sendPassivePerc(self,other,nullptr,nullptr,perc);
   }
@@ -1842,8 +2077,8 @@ Sound World::addHitEffect(std::string_view src, std::string_view dst, std::strin
   return ret;
   }
 
-bool World::isInSfxRange(const Tempest::Vec3& pos) const {
-  return wsound.isInListenerRange(pos,WorldSound::talkRange);
+bool World::isInSfxRange(const Tempest::Vec3& pos,float margin) const {
+  return wsound.isInListenerRange(pos,WorldSound::talkRange+margin);
   }
 
 bool World::isInPfxRange(const Tempest::Vec3& p) const {
@@ -1961,7 +2196,7 @@ const WayPoint* World::findWayPoint(const Tempest::Vec3& pos, std::string_view n
     });
   }
 
-const WayPoint* World::findFreePoint(const Npc &npc, std::string_view name) const {
+const WayPoint* World::findFreePoint(const Npc &npc, std::string_view name, std::vector<const WayPoint*>* occupied) const {
   if(auto p = npc.currentWayPoint()){
     if(p->isFreePoint() && p->checkName(name)) {
       return p;
@@ -1969,12 +2204,13 @@ const WayPoint* World::findFreePoint(const Npc &npc, std::string_view name) cons
     }
 
   const auto pos = npc.centerPosition();
-  return wmatrix->findFreePoint(pos,name,[&npc](const WayPoint& wp) -> bool {
-    if(wp.isLocked())
+  return wmatrix->findFreePoint(pos,name,[&](const WayPoint& wp) {
+    if(wp.isLocked()) {
+      if(occupied)
+        occupied->push_back(&wp);
       return false;
-    if(!npc.canRayHitPoint(Tempest::Vec3(wp.pos.x,wp.pos.y+10,wp.pos.z)))
-      return false;
-    return true;
+      }
+    return npc.canRayHitPoint(Tempest::Vec3(wp.pos.x,wp.pos.y+10,wp.pos.z));
     });
   }
 
@@ -2047,8 +2283,13 @@ WayPath World::wayTo(const WayPoint& begin, const WayPoint& end) const {
   }
 
 const WayHeights::Profile& World::groundProfile(const Tempest::Vec3& from,const Tempest::Vec3& to,
-                                               float stepHeight,float slopeCos) const {
-  return wmatrix->groundProfile(from,to,stepHeight,slopeCos);
+                                               uint32_t guild) const {
+  const auto& values=rules().guildVal();
+  if(guild>=GuildRecord::count)
+    throw std::out_of_range("invalid ground profile guild");
+  const float step=values.step_height[guild]>0 ? float(values.step_height[guild]) : 50.f;
+  const float slope=std::clamp(std::sin((90.f-float(values.slide_angle[guild]))*(float(M_PI)/180.f)),0.f,1.f);
+  return wmatrix->groundProfile(from,to,step,slope);
   }
 
 WayPath World::wayTo(const Npc &npc, const WayPoint &end) const {
@@ -2144,8 +2385,8 @@ void World::probeMemory(std::string_view stage) const {
   if(wview) wview->probeMemory(stage);
   Tempest::Log::i("[loadprobe-owner] stage=",stage," name=waynet_cpu bytes=",wmatrix->probeCpuBytes());
   Tempest::Log::i("[loadprobe-owner] stage=",stage," name=vob_objects_cpu bytes=",wobj.probeVobBytes());
-  Tempest::Log::i("[loadprobe-owner] stage=",stage," name=script_vm_cpu bytes=",
-                 rules().scriptVmMemorySize());
+  Tempest::Log::i("[loadprobe-owner] stage=",stage," name=script_state_payload_cpu bytes=",
+                 rules().scriptStatePayloadSize());
   }
 
 void World::animationPfx(const Animation::MdsParticleEffect& p, MdlVisual& visual, bool inPfxRange) {

@@ -7,9 +7,12 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 
 #include "game/gamescript.h"
 #include "game/inventory.h"
+#include "modkit/contentregistry.h"
+#include "modkit/itemprops.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "physics/dynamicworld.h"
@@ -67,9 +70,8 @@ Npc* findNpc(World& world, std::string_view name, const Npc* near = nullptr) {
 std::string npcId(World& world, Npc& npc) {
   if(npc.isPlayer())
     return "PLAYER";
-  if(auto sym = world.script().findSymbol(npc.instanceSymbol()))
-    return sym->name();
-  return "?";
+  const auto name = world.script().storyNpcName(npc.instanceSymbol());
+  return name.empty() ? "?" : std::string(name);
   }
 
 std::string_view percName(PercType p) {
@@ -89,9 +91,8 @@ std::string_view percName(PercType p) {
   }
 
 std::string itemSymbol(World& world, size_t cls) {
-  if(auto sym = world.script().findSymbol(cls))
-    return sym->name();
-  return "?";
+  const auto name = world.script().storyItemName(uint32_t(cls));
+  return name.empty() ? "?" : std::string(name);
   }
 
 std::string itemName(const Inventory& inv, size_t cls) {
@@ -102,10 +103,7 @@ std::string itemName(const Inventory& inv, size_t cls) {
   }
 
 std::string scriptString(World& world, std::string_view name, std::string_view fallback) {
-  auto sym = world.script().findSymbol(name);
-  if(sym!=nullptr && sym->type()==daedalus::DaedalusDataType::STRING)
-    return sym->get_string();
-  return std::string(fallback);
+  return std::string(world.script().stringSymbol(name,fallback));
   }
 
 // "pos": [x,y,z], "points": [names]: the waypoint nearest to pos, of these points if given (a place: its
@@ -182,8 +180,8 @@ bool NpcController::attach(World& world, std::string_view symbolName, std::strin
   if(find(symbol)!=nullptr)
     return true;
 
-  const size_t id  = world.script().findSymbolIndex(symbol);
-  Npc*         npc = (id==size_t(-1)) ? nullptr : world.findNpcByInstance(id);
+  const auto id = world.script().storyNpcId(symbol);
+  Npc*       npc = id ? world.findNpcByInstance(*id) : nullptr;
   if(npc==nullptr) {
     err = "npc not found in current world: " + symbol;
     return false;
@@ -211,7 +209,7 @@ bool NpcController::attach(World& world, std::string_view symbolName, std::strin
   npc->setExternalControl(true);
 
   Controlled c;
-  c.instance = id;
+  c.instance = npc->instanceSymbol();
   c.symbol   = symbol;
   c.npc      = npc;
   npcs.push_back(std::move(c));
@@ -318,13 +316,12 @@ void NpcController::action(World& world, const rapidjson::Value& msg) {
 
   if(type=="debug_add_item") {
     // test helper: put an item into the npc's inventory (only with -devmode)
-    const auto   name = upper(str(args,"item"));
-    const size_t cls  = world.script().findSymbolIndex(name);
-    if(!CommandLine::inst().isDevMode() || cls==size_t(-1)) {
-      emitActionResult(id,symbol,"rejected",cls==size_t(-1) ? "unknown item" : "needs -devmode",-1);
+    const auto cls = world.script().findItemInstance(str(args,"item"));
+    if(!CommandLine::inst().isDevMode() || !cls) {
+      emitActionResult(id,symbol,"rejected",!cls ? "unknown item" : "needs -devmode",-1);
       return;
       }
-    c->npc->addItem(cls,size_t(std::max<int64_t>(1,integer(args,"count",1))));
+    c->npc->addItem(*cls,size_t(std::max<int64_t>(1,integer(args,"count",1))));
     c->nextSnapshot = 0;
     emitActionResult(id,symbol,"done","",-1);
     return;
@@ -450,8 +447,8 @@ bool NpcController::startAction(World& world, Controlled& c, Action& a, const ra
 
   if(a.type=="give_item") {
     const auto   name = upper(str(args,"item"));
-    const size_t cls  = world.script().findSymbolIndex(name);
-    const size_t have = cls==size_t(-1) ? 0 : npc.inventory().itemCount(cls);
+    const auto   cls  = world.script().findItemInstance(name);
+    const size_t have = cls ? npc.inventory().itemCount(*cls) : 0;
     if(have==0) {
       err = "npc has no item " + name;
       return false;
@@ -461,7 +458,7 @@ bool NpcController::startAction(World& world, Controlled& c, Action& a, const ra
       err = "unknown target npc";
       return false;
       }
-    a.item     = cls;
+    a.item     = *cls;
     a.count    = std::min(have,size_t(std::max<int64_t>(1,integer(args,"count",1))));
     a.toPlayer = target->isPlayer();
     a.target   = target->instanceSymbol();
@@ -478,13 +475,13 @@ bool NpcController::startAction(World& world, Controlled& c, Action& a, const ra
     // a thing lying about (v22): it walks up to the nearest of that kind and picks it up, as the scripts'
     // AI_GotoItem and AI_TakeItem do
     const auto   name = upper(str(args,"item"));
-    const size_t cls  = world.script().findSymbolIndex(name);
+    const auto   cls  = world.script().findItemInstance(name);
     Item*        it   = nullptr;
     float        best = TakeRange*TakeRange;
-    if(cls!=size_t(-1)) {
+    if(cls) {
       world.detectItem(npc.position(),TakeRange,[&](Item& i) {
         const float d = (i.position()-npc.position()).quadLength();
-        if(i.clsId()==cls && d<best) {
+        if(i.clsId()==*cls && d<best) {
           it   = &i;
           best = d;
           }
@@ -494,8 +491,8 @@ bool NpcController::startAction(World& world, Controlled& c, Action& a, const ra
       err = "no " + name + " lying nearby";
       return false;
       }
-    a.item     = cls;
-    a.count    = npc.inventory().itemCount(cls);  // what it had: it took the thing once it has more
+    a.item     = *cls;
+    a.count    = npc.inventory().itemCount(*cls);  // what it had: it took the thing once it has more
     a.deadline = 30000;
     npc.aiPush(AiQueue::aiGotoItem(*it));
     npc.aiPush(AiQueue::aiTakeItem(*it));
@@ -518,12 +515,12 @@ bool NpcController::startAction(World& world, Controlled& c, Action& a, const ra
         return true;
       for(auto& m:args[key.data()].GetArray()) {
         const auto   name = upper(str(m,"item"));
-        const size_t cls  = world.script().findSymbolIndex(name);
-        if(cls==size_t(-1)) {
+        const auto   cls  = world.script().findItemInstance(name);
+        if(!cls) {
           err = "unknown item " + name;
           return false;
           }
-        out.emplace_back(cls,size_t(std::max<int64_t>(1,integer(m,"count",1))));
+        out.emplace_back(*cls,size_t(std::max<int64_t>(1,integer(m,"count",1))));
         }
       return true;
       };
@@ -1052,6 +1049,15 @@ void NpcController::perception(World& world, Npc& self, Npc& other, Npc* victim,
   if(it==npcs.end())
     return;
 
+  if(perc==PERC_ASSESSTALK && other.isPlayer() && self.hasPerc(perc) &&
+     !self.haveOutput() && !self.isVoiceSounding() && !it->act && !it->follow && !it->scripted) {
+    // Let the native talk state start before the routine can take over again.
+    release(*it,false);
+    emitDetached(it->symbol,"native_dialog");
+    npcs.erase(it);
+    return;
+    }
+
   const uint64_t now = world.tickCount();
   const uint64_t key = (uint64_t(it->instance)<<40) ^ (uint64_t(other.instanceSymbol())<<8) ^ uint64_t(perc);
   auto& last = percThrottle[key];
@@ -1152,6 +1158,35 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
   if(auto wp = world.findWayPoint(pos))
     j.str("nearest_waypoint",wp->name); else
     j.null("nearest_waypoint");
+  auto writeModMeta = [&](const Item& item) {
+    const auto* arch = (item.clsId() <= std::numeric_limits<uint32_t>::max())
+                       ? world.contentRegistry().findItemByRuntimeId(uint32_t(item.clsId()))
+                       : nullptr;
+    const bool isModItem = item.clsId() >= modkit::ContentRegistry::ModItemIdBase;
+    const auto* p = item.props();
+    if(!isModItem && p == nullptr)
+      return;
+    if(arch != nullptr)
+      j.str("canonical_id", arch->id);
+    if(item.uid().valid())
+      j.integer("uid", int64_t(item.uid().raw));
+    if(p != nullptr && !p->empty()) {
+      j.object("props");
+      if(p->quality.has_value())       j.num("quality", double(*p->quality));
+      if(p->durability.has_value())    j.num("durability", double(*p->durability));
+      if(p->maxDurability.has_value()) j.num("max_durability", double(*p->maxDurability));
+      if(p->temperature.has_value())   j.num("temperature", double(*p->temperature));
+      if(p->unique)                    j.boolean("unique", true);
+      j.end();
+      }
+    if(arch != nullptr && !arch->aiTags.empty()) {
+      j.array("ai_tags");
+      for(const auto& tag : arch->aiTags)
+        j.item(tag);
+      j.endArray();
+      }
+    };
+
   j.array("inventory");
   size_t n = 0;
   for(auto it = npc.inventory().iterator(Inventory::T_Inventory); it.isValid() && n<InventoryLimit; ++it, ++n) {
@@ -1162,6 +1197,7 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
        .boolean("equipped",it.isEquipped());
     if(it->isMission())
       j.boolean("mission",true);  // v39: a mission item (ITEM_MISSION) never changes hands between npc's
+    writeModMeta(*it);
     j.end();
     }
   j.endArray();
@@ -1190,6 +1226,31 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
     equipment("armor", inv.currentArmor());
     equipment("melee", inv.currentMeleeWeapon());
     equipment("ranged",inv.currentRangedWeapon());
+    // v66: mod items & custom-property items carried by the hero so AI-NPCs know about crafted gear
+    bool hasModItems = false;
+    for(auto it = inv.iterator(Inventory::T_Inventory); it.isValid(); ++it) {
+      if(it->clsId() >= modkit::ContentRegistry::ModItemIdBase || it->props() != nullptr) {
+        hasModItems = true;
+        break;
+        }
+      }
+    if(hasModItems) {
+      j.array("mod_items");
+      size_t mn = 0;
+      for(auto it = inv.iterator(Inventory::T_Inventory); it.isValid() && mn<24; ++it) {
+        if(it->clsId() < modkit::ContentRegistry::ModItemIdBase && it->props() == nullptr)
+          continue;
+        ++mn;
+        j.object()
+           .str("item",itemSymbol(world,it->clsId()))
+           .str("name",TextCodec::toUtf8(it->displayName()))
+           .integer("count",int64_t(it.count()))
+           .boolean("equipped",it.isEquipped());
+        writeModMeta(*it);
+        j.end();
+        }
+      j.endArray();
+      }
     j.end();
     }
 

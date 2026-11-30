@@ -12,6 +12,7 @@
 #include "settings.h"
 #include "raytracingrule.h"
 #include "meshlevels.h"
+#include "treeboughdraw.h"
 
 #include "shader.h"
 #include "utils/string_frm.h"
@@ -457,6 +458,17 @@ void Shaders::compileShaders() noexcept {
   }
   }
 
+void Shaders::prepareOrderedProbes() {
+  if(!probeOrderRequests.isEmpty())
+    return;
+  const char* materialMaps = opts.doMaterialMaps ? "_orm" : "";
+  probeMakeHashOrdered   = computeShader("probe_make_hash_ordered.comp.sprv");
+  probeRelightOrdered    = computeShader("probe_relight_ordered.comp.sprv");
+  probeRelightNewOrdered = computeShader("probe_relight_new_ordered.comp.sprv");
+  probeLightingOrdered   = computeShader(string_frm("probe_lighting_ordered", materialMaps, ".comp.sprv"));
+  probeOrderRequests     = computeShader("probe_order_requests.comp.sprv");
+  }
+
 bool Shaders::isVsmSupported() {
   auto& gpu = Resources::device().properties();
   if(gpu.compute.maxInvocations>=1024 && gpu.render.maxClipCullDistances>=4 &&
@@ -499,6 +511,7 @@ bool Shaders::isGi2Supported() {
   }
 
 const RenderPipeline& Shaders::impostorPipeline(bool history, bool joint) const {
+  std::lock_guard<std::mutex> guard(pipelineSync);
   auto& pipeline = impostor[history][joint];
   if(pipeline.isEmpty()) {
     RenderState state;
@@ -541,6 +554,8 @@ const RenderPipeline* Shaders::materialPipeline(const Material& mat, DrawCommand
   // skins, morphs and particles are drawn as they were
   const bool twoSided = (mat.twoSided!=Material::TwoSided::Off && t==DrawCommands::Movable);
 
+  // the whole find-or-create under the lock: a concurrent caller must not see a half-built entry
+  std::lock_guard<std::mutex> guard(pipelineSync);
   for(auto& i:materials) {
     if(i.alpha==alpha && i.type==t && i.pipelineType==pt && i.bindless==bl && i.trivial==trivial &&
        i.twoSided==twoSided && i.bough==bough)
@@ -726,6 +741,8 @@ const RenderPipeline* Shaders::materialPipeline(const Material& mat, DrawCommand
     }
   const bool  history = historyFragment[0]!='\0';
   const char* historyGeometry = history && t!=DrawCommands::Pfx && bough!=Bough::Cards ? "_hist" : "";
+  if(pt==T_HistoryGBuffer && bough==Bough::Cards && TreeBough::coverageEnabled())
+    historyFragment = historyGeometry = "_coverage";
   const bool mapsMain = (pt==T_Main || history) && (alpha==Material::Solid || alpha==Material::AlphaTest);
   const bool mapsDepth = (pt==T_Depth || pt==T_Shadow) && alpha==Material::AlphaTest;
   const char* materialMaps = opts.doMaterialMaps && (mapsMain || mapsDepth) ? "_orm" : "";

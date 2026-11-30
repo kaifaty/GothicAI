@@ -6,6 +6,7 @@
 #include "graphics/grasscontact.h"
 #include "graphics/hizoccluders.h"
 #include "graphics/lampcontact.h"
+#include "graphics/specularaa.h"
 #include "settings.h"
 
 #include <algorithm>
@@ -151,9 +152,13 @@ void SceneGlobals::setViewLwc(const Tempest::Matrix4x4& view, const Tempest::Mat
     uboGlobalCpu.viewShadowLwc[i] = sh[i];
   }
 
-void SceneGlobals::setViewVsm(const Tempest::Matrix4x4& view, const Tempest::Matrix4x4& viewLwc) {
+void SceneGlobals::setViewVsm(const Tempest::Matrix4x4& view, const Tempest::Matrix4x4& viewLwc, Tempest::Point pageOrigin) {
+  static_assert(sizeof(Tempest::Point)==8, "std140: ivec2 is 8 bytes");
+  static_assert(offsetof(UboGlobal, vsmPageOrigin)==offsetof(UboGlobal, grassGroundParts)+8,
+                "std140: vsmPageOrigin shares the trailing 16-byte slot with grassGroundParts");
   uboGlobalCpu.viewVirtualShadow    = view;
   uboGlobalCpu.viewVirtualShadowLwc = viewLwc;
+  uboGlobalCpu.vsmPageOrigin        = pageOrigin;
 
   auto vsmMat = uboGlobalCpu.viewVirtualShadowLwc;
   vsmMat.mul(uboGlobalCpu.viewProjectLwcInv);
@@ -210,7 +215,8 @@ void SceneGlobals::setTaaFrame(bool taa, bool lampTaa, uint32_t frame) {
   uboGlobalCpu.viewFlags = (taa ? VF_TAA : 0) | (hairDebug ? VF_HAIR_DEBUG : 0) | (LampContact::enabled() ? VF_LAMP_CONTACT : 0) |
                            (ContactAo::enabled() ? VF_CONTACT_AO : 0) | (grassDrawn && GrassContact::enabled() ? VF_GRASS_CONTACT : 0) |
                            (CrownLight::mode()==CrownLight::Mask ? VF_CROWN_MASK : 0) |
-                           (HiZOccluders::skipCrowns() ? VF_HIZ_NO_CANOPY : 0) | (hizPrecise ? VF_HIZ_PRECISE : 0);
+                           (HiZOccluders::skipCrowns() ? VF_HIZ_NO_CANOPY : 0) | (hizPrecise ? VF_HIZ_PRECISE : 0) |
+                           (SpecularAa::enabled() ? VF_SPECULAR_AA : 0);
   }
 
 void SceneGlobals::setMotion(bool enabled, const Tempest::Matrix4x4& reprojectClip,

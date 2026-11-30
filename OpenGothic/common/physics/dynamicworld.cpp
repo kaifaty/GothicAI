@@ -25,6 +25,7 @@
 #include <unordered_map>
 #include <chrono>
 #include <stdexcept>
+#include <string_view>
 #include <cstdlib>
 
 #include "graphics/mesh/submesh/packedmesh.h"
@@ -36,6 +37,10 @@ const float DynamicWorld::worldHeight = 20000; //TODO: remove
 
 namespace {
 constexpr uint32_t waterMask     = 1u << DynamicWorld::C_Water;
+const bool npcPairBoundsFirst = [] {
+  const auto* value = std::getenv("OPENGOTHIC_NPC_PAIR_BOUNDS_FIRST");
+  return value!=nullptr && std::string_view(value)=="1";
+  }();
 
 
 DynamicWorld::RayLandResult toResult(const CollisionWorld::QueryResult& hit, const Tempest::Vec3& to) {
@@ -260,7 +265,7 @@ DynamicWorld::DynamicWorld(PhysicsHost* owner, const StaticCollision::Input& inp
     }
 
   world->setBBox(bbox[0],bbox[1]);
-  npcList   .reset(new NpcBodyList(*this));
+  npcList   .reset(new NpcBodyList(*this,npcPairBoundsFirst));
   bulletList.reset(new BulletsList(*this));
   bboxList  .reset(new BBoxList   (*this));
 
@@ -959,19 +964,20 @@ bool DynamicWorld::NpcBodyList::hiddenByReplay(const NpcBody& b) const {
   }
 
 bool DynamicWorld::NpcBodyList::hasCollision(const NpcBody& a, const NpcBody& b, Tempest::Vec3& normal, float& colDepth) const {
-    if((a.toNpc()!=nullptr && wrld.host->npcUsesSimplifiedMovement(*a.toNpc())) ||
-       (b.toNpc()!=nullptr && wrld.host->npcUsesSimplifiedMovement(*b.toNpc())))
-      return false;
-    const float objMaxRXZ = a.maxRXZ + b.maxRXZ;
-    const float objMaxRY  = a.maxRY  + b.maxRY;
-
-    if((Tempest::Vec2(a.pos.x,a.pos.z)-Tempest::Vec2(b.pos.x,b.pos.z)).quadLength() > objMaxRXZ*objMaxRXZ)
-      return false;
-
-    if(std::abs(a.pos.y-b.pos.y) > objMaxRY)
-      return false;
-
-    if(&a==&b)
+    if(a.walk || b.walk)
+      return false; // Confirmed graph movement is excluded by graphPair below.
+    const auto graphPair = [&] {
+      return (a.toNpc()!=nullptr && wrld.host->npcUsesSimplifiedMovement(*a.toNpc())) ||
+             (b.toNpc()!=nullptr && wrld.host->npcUsesSimplifiedMovement(*b.toNpc()));
+      };
+    const auto separated = [&] {
+      const float objMaxRXZ = a.maxRXZ + b.maxRXZ;
+      const float objMaxRY  = a.maxRY  + b.maxRY;
+      return (Tempest::Vec2(a.pos.x,a.pos.z)-Tempest::Vec2(b.pos.x,b.pos.z)).quadLength() > objMaxRXZ*objMaxRXZ ||
+             std::abs(a.pos.y-b.pos.y) > objMaxRY || &a==&b;
+      };
+    // Most pairs in the active body list are far apart. Reject them before asking the game about locomotion.
+    if(npcPairBoundsFirst ? (separated() || graphPair()) : (graphPair() || separated()))
       return false;
 
     const float acos = std::cos(a.angle), asin = std::sin(a.angle);
@@ -995,7 +1001,7 @@ bool DynamicWorld::NpcBodyList::hasCollision(const NpcBody& a, const NpcBody& b,
     return false;
     }
 
-bool DynamicWorld::hasCollision(const NpcItem& it, CollisionTest& out) {
+bool DynamicWorld::hasCollision(const NpcItem& it, CollisionTest& out, bool worldEmpty) {
   bool ret = false;
 
   out.normal = Tempest::Vec3();
@@ -1017,7 +1023,7 @@ bool DynamicWorld::hasCollision(const NpcItem& it, CollisionTest& out) {
           -Tempest::Vec3::dotProduct(out.bodyImpactVelocity-velocity*.001f,normal));
       };
     }
-  if(it.obj->shape!=nullptr && world->hasCollision(it.obj->shape.GetPtr(),it.obj->centerPosition(),out.normal,out.vob,contact)) {
+  if(!worldEmpty && it.obj->shape!=nullptr && world->hasCollision(it.obj->shape.GetPtr(),it.obj->centerPosition(),out.normal,out.vob,contact)) {
     out.landCol = true;
     ret = true;
     }

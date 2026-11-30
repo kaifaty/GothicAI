@@ -1,5 +1,7 @@
 #include "npc.h"
 
+#include "frameprofile.h"
+
 #include "game/bodycontroller.h"
 #include "game/gamerules.h"
 #include "world/objects/interactive.h"
@@ -89,8 +91,9 @@ bool Npc::implTurnAway(const Npc &oth, uint64_t dt) {
     return true;
 
   // turn npc's back to oth, so calculate direction from oth to npc
-  auto dx = x-oth.x;
-  auto dz = z-oth.z;
+  const auto at = oth.position();
+  auto dx = x-at.x;
+  auto dz = z-at.z;
   auto  gl   = guild();
   float step = float(owner.rules().guildVal().turn_speed[gl]);
   return rotateTo(dx,dz,step,AnimationSolver::TurnType::Std,dt);
@@ -129,18 +132,15 @@ bool Npc::implTurnToFai(const Npc& oth, uint64_t dt) {
   }
 
 bool Npc::implTurnTo(const Npc &oth, uint64_t dt) {
-  if(&oth==this)
-    return false;
-  auto dx = oth.x-x;
-  auto dz = oth.z-z;
-  return implTurnTo(dx,dz,AnimationSolver::TurnType::Std,dt);
+  return implTurnTo(oth,AnimationSolver::TurnType::Std,dt);
   }
 
 bool Npc::implTurnTo(const Npc& oth, AnimationSolver::TurnType anim, uint64_t dt) {
   if(&oth==this)
     return false;
-  auto dx = oth.x-x;
-  auto dz = oth.z-z;
+  const auto at = oth.position();
+  auto dx = at.x-x;
+  auto dz = at.z-z;
   return implTurnTo(dx,dz,anim,dt);
   }
 
@@ -167,7 +167,16 @@ bool Npc::implAiTick(uint64_t dt) {
   if(aiQueue.size()==0) {
     if(externalCtrl)
       return false;
+    if(monsterRestSleeping && owner.tickCount()<aiState.loopNextTime) {
+      FrameProfile::add(FrameProfile::Amount::NpcRestRoutineDeferred,1);
+      return false;
+      }
+    const bool deadline = monsterRestSleeping;
+    monsterRestSleeping = false;
     tickRoutine();
+    monsterRestSleeping = simTier()==NpcSimTier::Simplified && canSleepMonsterRest();
+    if(deadline)
+      FrameProfile::add(FrameProfile::Amount::NpcRestRoutineDeadline,1);
     if(aiQueue.size()>0)
       nextAiAction(aiQueue,dt);
     return false;
@@ -178,8 +187,12 @@ bool Npc::implAiTick(uint64_t dt) {
 
 void Npc::implAiWait(uint64_t dt) {
   auto w = owner.tickCount()+dt;
-  if(w>waitTime)
+  if(w>waitTime) {
+    const bool newWait = waitTime<=owner.tickCount();
     waitTime = w;
+    if(newWait)
+      owner.noteNpcCellChange(*this);
+    }
   }
 
 void Npc::implAniWait(uint64_t dt) {
@@ -256,8 +269,9 @@ bool Npc::implAiFlee(uint64_t dt) {
 
   auto anim = (go2.flag!=GT_No)?AnimationSolver::TurnType::None:AnimationSolver::TurnType::Std;
   if(wp==nullptr || oth.qDistTo(wp)<oth.qDistTo(*this)) {
-    auto  dx  = oth.x-x;
-    auto  dz  = oth.z-z;
+    const auto at = oth.position();
+    auto  dx  = at.x-x;
+    auto  dz  = at.z-z;
     if(implTurnTo(-dx,-dz,anim,dt))
       return (go2.flag==GT_Flee);
     } else {

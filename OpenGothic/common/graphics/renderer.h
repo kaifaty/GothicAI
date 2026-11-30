@@ -23,8 +23,7 @@ class Renderer final {
     ~Renderer();
 
     void onWorldChanged();
-    // Bench `deterministic on`: the next frame starts the TAA history over at jitter phase 0
-    // and the SSAO history over at phase 0 of its sample cycle
+    // Begin the fixed sequence of frames after a deterministic streaming wait.
     void resetTemporal();
     // bench `vsm sides 1|2|3|0`: the sides a lamp's cube face keeps (settings.vsmLampSides) instead of the setting
     static uint32_t benchVsmLampSides;
@@ -37,9 +36,19 @@ class Renderer final {
 
     void drawScene(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
                    bool sceneActive);
+    void prepareScene(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
+                      bool sceneActive);
+    void recordScene(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
+                     bool sceneActive);
     Tempest::ZBuffer& uiDepthBuffer();
     void draw(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
               WorldView& view, const Camera& camera);
+    // Pipeline split: prepareFrame mutates and publishes on the caller; recordFrame only records and may
+    // run on the recording thread while the caller simulates the next tick.
+    void prepareFrame(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
+                      WorldView& view, const Camera& camera);
+    void recordFrame(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
+                     WorldView& view, const Camera& camera);
 
     void dbgDraw(Tempest::Painter& painter);
 
@@ -48,6 +57,7 @@ class Renderer final {
                                     bool benchShot = false, Tempest::Pixmap* landscapeCoverage = nullptr);
 
   private:
+    void resetViewHistory();
     struct TreeOcclusionProbe {
       Tempest::StorageImage occluderDepth;
       Tempest::StorageImage mainDepth;
@@ -57,16 +67,33 @@ class Renderer final {
     uint32_t treeProbeIndex = 0;
     Tempest::StorageImage landscapeDepth;
     bool captureLandscapeDepth = false;
+    bool prepBloodReady = false;
+    bool prepShotNative = false;
+    bool prepInWater    = false;
     void captureTreeOcclusion(Tempest::Attachment& result, uint8_t fId, WorldView& view, const Camera& camera, bool verify);
     struct {
       Tempest::Attachment winners, earlyOwners, referenceOwners;
       Tempest::StorageImage pyramid, earlyDepth;
       Tempest::ZBuffer referenceDepth;
       HiZHistoryVerify verify;
+      BenchProbe::HistoryVerifyRequest request;
+      bool verifyFailed = false;
       bool valid = false;
       } treeHistory;
+    void prepareHistoryVerify();
     void drawTreeHistory(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, WorldView& view,
                          const BenchProbe::HistoryVerifyRequest& request);
+    struct {
+      Tempest::StorageImage finalPyramid;
+      Tempest::Matrix4x4 previousViewProject;
+      Tempest::ZBuffer referenceDepth;
+      Tempest::StorageBuffer proofDepth;
+      uint64_t frames = 0, proofStamp = 0;
+      size_t proofPixels = 0, proofPixelBytes = 0;
+      uint8_t proofSlot = 0;
+      bool valid = false, proved = false;
+      } boughHiZDiag;
+    void readBoughHiZDepth(uint8_t fId);
 
     enum Quality : uint8_t {
       None,
@@ -214,6 +241,7 @@ class Renderer final {
       float          taauDepthTol       = 0.01f; // OPENGOTHIC_TAAU_DEPTH_TOL: a history nearer by this share of the depth hid the point; 0: no test
       float          taauDepthClip      = 1.f;   // OPENGOTHIC_TAAU_DEPTH_CLIP: the weight a hidden point's history loses
       float          taauEdgeBox        = 1.f;   // OPENGOTHIC_TAAU_EDGE_BOX: 1: no wider box at another surface's edge
+      float          taauAntiFlicker    = 1.f;   // [INTERNAL] taauAntiFlicker / OPENGOTHIC_TAAU_ANTI_FLICKER: phase-scaled edge stability boost (0: off)
       bool           bloomEnabled       = true;
       // the glare of the bloom (bloom_down.frag): a pixel whose brightest channel is over bloomGlareTo whites of
       // the frame gives the chain 1 + bloomGlare times its light, from bloomGlareFrom on by a smooth step.
@@ -374,7 +402,7 @@ class Renderer final {
     // OPENGOTHIC_UPSCALE=taau: our own resolve (drawTaau), the history is taa.history at the swapchain's size
     struct {
       Tempest::Attachment       motion;              // MetalFX, RG16F: to where the point was a frame ago, input texture coordinates
-      Tempest::Attachment       boxMid, boxExt;      // our own, RGBA16F of the input's size (taau_prepare.frag): the colour box, the motion in the alphas
+      Tempest::Attachment       boxMid[2], boxExt[2];// our own, RGBA16F of the input's size (taau_prepare.frag), by taa.cur: colour box + motion in alpha
       Tempest::Attachment       depth[2];            // our own, RGBA16F, by taa.cur: 1 - depth and the motion of the frame for the next one's test
       Tempest::Attachment       flags;               // our own, RG8: what that test found (hidden, the edge)
       Tempest::StorageImage     output;              // MetalFX: linear HDR of the swapchain's size
@@ -411,7 +439,7 @@ class Renderer final {
       uint32_t                  frame    = 0;       // turns the samples relit in a frame
       uint64_t                  lastTick = 0;       // the world's tick of the last lighting, for the blend over time
       float                     frameTime = 0;      // smoothed world time of a frame, s: how many samples to relight
-      bool                      resetHistory = false; // another world: the probes start over, as on the first frame
+      bool                      resetHistory = false; // initialise the probe pool and its lighting on the next GI frame
       int64_t                   dayTime     = -1;  // the game's time of day (gtime, ms) of this frame, set by draw
       int64_t                   lastDayTime = -1;  // of the last lighting: a jump lights the probes anew
       // the counters of probe_stats (live probes, traced in the frame), read back a frame slot later (FrameProfile)

@@ -1,0 +1,15 @@
+{
+  "id": "ember_smithing",
+  "version": "1.0.0",
+  "sdk_api": "1.0.0",
+  "title": "Ember Smithing",
+  "description": "Ковка раскалённого клинка на наковальне, разогрев углём и усиленные искры горна",
+  "state_schema": 2,
+  "data": [
+    "data/items.json",
+    "data/recipes.json"
+  ],
+  "patches": [
+    "patches/balance.json"
+  ]
+}

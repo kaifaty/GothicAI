@@ -17,9 +17,12 @@
 #include "world/benchhooks.h"
 #include "settings.h"
 #include "game/gamehost.h"
+#include "modkit/modhost.h"
+#include "modkit/worldadapter.h"
 
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <mutex>
 
 using namespace Tempest;
@@ -393,6 +396,8 @@ bool Npc::tickMeleePosture(uint64_t dt) {
   }
 
 void Npc::takeDamage(Npc &other, const Bullet* b, bool ignoreDefence, float meleeScale, const MeleeBladeContact* contact) {
+  if(walkInterval)
+    wakeSociety();
   if(isDown())
     return;
   // Inside a dodge's window nothing passes: no damage, balance, reaction or perception
@@ -441,6 +446,8 @@ void Npc::takeDamage(Npc &other, const Bullet* b, bool ignoreDefence, float mele
   }
 
 void Npc::takeDamage(Npc& other, const Bullet* b, const VisualFx* vfx, int32_t splId) {
+  if(walkInterval)
+    wakeSociety();
   if(isDown())
     return;
   if(meleeDodgeEvades(other,"spell"))
@@ -458,6 +465,12 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const VisualFx* vfx, int32_t s
   }
 
 void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32_t splId, bool isSpell, float meleeScale, const MeleeBladeContact* contact) {
+  if(walkInterval)
+    wakeSociety();
+  if(other.walkInterval)
+    other.wakeSociety();
+  if(simTickState.idleParked)
+    owner.noteIdleNpcChange(*this);
   const int32_t traceHpBefore = attribute(ATR_HITPOINTS);
   const bool traceKnockdownBefore = meleeKnockdown;
   const auto traceAttackerAnimation = Bench::bodyTracing() ? other.visual.pose().animNames() : std::string();
@@ -513,6 +526,40 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
   const int32_t baseDamage = hitResult.value;
   if((contact!=nullptr || stunBonus!=1.f || backstabMult!=1.f || chargeMult!=1.f) && hitResult.hasHit && !hitResult.invincible)
     hitResult.value = int32_t(std::lround(float(hitResult.value)*meleeScale*stunBonus*backstabMult*chargeMult));
+  std::optional<modkit::DamageHookInput> modDmgIn;
+  auto* modHost = owner.modHost();
+  if(hitResult.hasHit && modHost != nullptr && (modHost->hasDamageHook() || modHost->hasCombatHitListener())) {
+    modkit::DamageHookInput in;
+    in.attacker       = other.entityId();
+    in.attackerSymbol = std::string(owner.npcSymbolName(&other));
+    in.victim         = entityId();
+    in.victimSymbol   = std::string(owner.npcSymbolName(this));
+    in.kind           = isSpell ? "spell" : (b == nullptr ? "melee" : "ranged");
+    in.spellId        = splId;
+    in.baseDamage     = hitResult.value;
+    in.critical       = hitResult.critical;
+    in.invincible     = hitResult.invincible;
+    if(!isSpell) {
+      if(const auto* w = other.inventory().activeWeapon()) {
+        in.weaponUid = w->uid();
+        if(w->clsId() <= std::numeric_limits<uint32_t>::max()) {
+          if(const auto* arch = owner.contentRegistry().findItemByRuntimeId(uint32_t(w->clsId())))
+            in.weaponId = arch->id;
+          }
+        if(const auto* p = w->props())
+          in.weaponProps = *p;
+        }
+      }
+    if(modHost->hasDamageHook()) {
+      modkit::RealWorldAdapter adapter(owner);
+      const auto modRes = modHost->evaluateDamageCalculate(adapter, in);
+      if(modRes.modified) {
+        hitResult.value    = modRes.damage;
+        hitResult.critical = modRes.critical;
+        }
+      }
+    modDmgIn = std::move(in);
+    }
   if(hitResult.hasHit && !hitResult.invincible) {
     const auto now = owner.tickCount();
     meleeRecentHits.erase(std::remove_if(meleeRecentHits.begin(),meleeRecentHits.end(),[&](const auto& hit) {
@@ -654,6 +701,11 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
   if(hitResult.hasHit && !isSpell && b==nullptr)
     applyMeleePosture(other,contact,false,postureBefore);
   traceDamage();
+  if(modDmgIn.has_value() && modHost != nullptr && modHost->hasCombatHitListener()) {
+    const int32_t applied = std::max<int32_t>(0, traceHpBefore - attribute(ATR_HITPOINTS));
+    modkit::RealWorldAdapter adapter(owner);
+    modHost->dispatchCombatHit(adapter, *modDmgIn, applied, hitResult.critical, isDead(), isUnconscious());
+    }
   }
 
 void Npc::hitReaction(const Npc& other, const Bullet* b, int32_t damage, bool stumble, const MeleeBladeContact* contact) {

@@ -1,0 +1,190 @@
+--!strict
+-- GothicAI Modkit SDK v1.0.0 (auto-generated from OpenGothic/common/modkit/sdkschema.h)
+
+export type EntityId = number
+export type ItemUid = number
+export type PropScalar = number | boolean | string
+
+export type ItemInstanceProps = {
+  quality: number?,
+  durability: number?,
+  max_durability: number?,
+  temperature: number?,
+  unique: boolean?,
+  custom: { [string]: PropScalar }?,
+}
+
+export type QuestStatus = "none" | "running" | "success" | "failed" | "obsolete"
+
+export type FactOptions = {
+  scope: ("global" | "npc" | "faction")?,
+  subject: string?,
+  tags: { string }?,
+}
+
+export type PanelTone = "normal" | "accent" | "muted" | "good" | "warn"
+
+export type PanelRow = {
+  label: string,
+  value: string?,
+  tone: PanelTone?,
+}
+
+export type PanelAction = {
+  id: string,
+  label: string,
+  enabled: boolean?,
+}
+
+export type PanelSpec = {
+  id: string,
+  title: string,
+  subtitle: string?,
+  rows: { PanelRow }?,
+  actions: { PanelAction }?,
+}
+
+export type ActiveWeaponInfo = {
+  item_id: string,
+  uid: ItemUid,
+  props: ItemInstanceProps?,
+}
+
+export type TxContext = {
+  consume_item: (self: TxContext, entity: EntityId, item_id: string, count: number, min_quality: number?, min_temperature: number?) -> boolean,
+  give_item: (self: TxContext, entity: EntityId, item_id: string, count: number, props: ItemInstanceProps?) -> boolean,
+  set_item_props: (self: TxContext, entity: EntityId, item_uid: ItemUid, props: ItemInstanceProps) -> boolean,
+  modify_gold: (self: TxContext, entity: EntityId, delta: number) -> boolean,
+  add_xp: (self: TxContext, entity: EntityId, amount: number) -> boolean,
+  modify_attr: (self: TxContext, entity: EntityId, attr: string, delta: number) -> boolean,
+  set_state: (self: TxContext, key: string, value: PropScalar) -> (),
+  once: (self: TxContext, key: string, fn: () -> ()) -> boolean,
+  emit_event: (self: TxContext, event_name: string, payload: { [string]: PropScalar }?) -> (),
+  toast: (self: TxContext, message: string) -> (),
+  quest_start: (self: TxContext, quest_id: string, title: string?, section: ("mission" | "note")?) -> boolean,
+  quest_entry: (self: TxContext, quest_id: string, entry: string) -> boolean,
+  quest_status: (self: TxContext, quest_id: string, status: "running" | "success" | "failed" | "obsolete") -> boolean,
+  modify_reputation: (self: TxContext, faction_id: string, delta: number) -> boolean,
+  set_routine: (self: TxContext, entity: EntityId, routine_name: string) -> boolean,
+  emit_fact: (self: TxContext, fact_id: string, text: string, opts: FactOptions?) -> boolean,
+  show_panel: (self: TxContext, spec: PanelSpec) -> boolean,
+  close_panel: (self: TxContext) -> boolean,
+}
+
+export type TradeQuoteCtx = {
+  buyer: EntityId,
+  seller: EntityId,
+  item_uid: ItemUid,
+  item_id: string,
+  base_price: number,
+  current_price: number,
+  is_buying: boolean,
+  props: ItemInstanceProps?,
+}
+
+export type ItemUseCtx = {
+  actor: EntityId,
+  item_uid: ItemUid,
+  item_id: string,
+  props: ItemInstanceProps?,
+}
+
+export type CraftHookCtx = {
+  actor: EntityId,
+  station: EntityId,
+  recipe_id: string,
+  station_scheme: string,
+}
+
+export type DialogHookCtx = {
+  dialog_id: string,
+  npc: EntityId,
+  npc_symbol: string,
+  player: EntityId,
+}
+
+export type DamageHookCtx = {
+  attacker: EntityId,
+  attacker_symbol: string,
+  victim: EntityId,
+  victim_symbol: string,
+  kind: "melee" | "ranged" | "spell",
+  weapon_id: string,
+  weapon_uid: ItemUid,
+  weapon_props: ItemInstanceProps?,
+  spell_id: number,
+  base_damage: number,
+  current_damage: number,
+  critical: boolean,
+  invincible: boolean,
+}
+
+export type SpellCastHookCtx = {
+  caster: EntityId,
+  caster_symbol: string,
+  target: EntityId,
+  target_symbol: string,
+  spell_id: number,
+  spell_item_id: string,
+  spell_item_uid: ItemUid,
+  is_scroll: boolean,
+  cast_level: number,
+  mana_cost: number,
+  damage_per_level: number,
+}
+
+export type LootRollCtx = {
+  victim: EntityId,
+  victim_symbol: string,
+  killer: EntityId,
+  killer_symbol: string,
+  is_monster: boolean,
+}
+
+export type TooltipHookCtx = {
+  actor: EntityId,
+  item_uid: ItemUid,
+  item_id: string,
+  props: ItemInstanceProps?,
+}
+
+declare events: {
+  on: (event_name: string, handler: (payload: { [string]: PropScalar }) -> ()) -> (),
+}
+
+declare hooks: {
+  register: (hook_name: "trade.quote" | "item.use" | "item.tooltip" | "recipe.can_craft" | "recipe.compute_props" | "loot.roll" | "dialog.can_show" | "damage.calculate" | "spell.cast", fn: (...any) -> ...any) -> (),
+}
+
+declare timers: {
+  after: (delay_ms: number, fn: () -> ()) -> number,
+}
+
+declare world: {
+  transaction: (fn: (tx: TxContext) -> ()) -> (boolean, string?),
+}
+
+declare state: {
+  get: (key: string) -> PropScalar?,
+  set: (key: string, value: PropScalar) -> (),
+}
+
+declare query: {
+  hero_id: () -> EntityId,
+  item_count: (entity: EntityId, item_id: string) -> number,
+  gold: (entity: EntityId) -> number,
+  attr: (entity: EntityId, attr_name: string) -> number,
+  item_props: (entity: EntityId, item_uid: ItemUid) -> ItemInstanceProps?,
+  quest_status: (quest_id: string) -> QuestStatus,
+  reputation: (faction_id: string) -> number,
+  has_fact: (fact_id: string) -> boolean,
+  npc_by_symbol: (symbol: string) -> EntityId?,
+  npc_symbol: (entity: EntityId) -> string,
+  item_id: (entity: EntityId, item_uid: ItemUid) -> string,
+  active_weapon: (entity: EntityId) -> ActiveWeaponInfo?,
+}
+
+declare log: {
+  info: (msg: string) -> (),
+  warn: (msg: string) -> (),
+}

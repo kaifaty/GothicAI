@@ -1,0 +1,19 @@
+# @headless
+# Load the archived farm checkpoint mid-edge (district v2, no body).
+goto NW_XARDAS_TOWER_VALLEY_091
+society meet 1000
+wait 100
+society resident 1000
+goto NW_BIGFARM_KITCHEN_OUT_01
+wait 33
+society body 1000
+cam follow 270 45 100
+shot encounter
+wait 667
+society body 1000
+character save district-body
+wait 2000
+society body 1000
+shot walking
+wait 43000
+society body 1000

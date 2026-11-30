@@ -27,7 +27,7 @@ layout(push_constant, std430) uniform UboPush {
 layout(binding = 0, std140) uniform UboScene    { SceneDesc   scene;         };
 // a cluster and the page entry its sphere touches (vsm_cull_meshlets.comp takes its meshlets): the cluster's id, the
 // entry's index and its bin above 16 bits (vsmSunBin, vsmLampBin), then the meshlets that pass, which the meshlets'
-// pass writes
+// pass writes, and the word offset of an optional whole L4 caster in instanceMem
 layout(binding = 1, std430) writeonly buffer Cnd { uvec4      candidates[];  };
 layout(binding = 2, std430) readonly buffer Mem { uint        instanceMem[]; };
 layout(binding = 3, std140) readonly buffer Bbo { Bucket      bucket[];      };
@@ -41,6 +41,7 @@ layout(binding = 9, r32ui)  uniform uimage2D dbg;
 
 shared uint pageListSize;
 shared uint pageList[VSM_MAX_PAGES];
+const uint FogCasterEntry = 1u << 31;
 
 shared uint vsmMipMask;
 
@@ -113,10 +114,10 @@ bool projectCluster(const Cluster cluster, out vec4 aabb, out float depthMax) {
   // return projectInstance(cluster, aabb, depthMax);
   }
 
-void listCandidate(uint clusterId, uint entry, uint bin) {
+void listCandidate(uint clusterId, uint entry, uint bin, uint sunCaster) {
   const uint at = atomicAdd(vsm.header.candidateCount, 1);
   if(at<push.candidateCap)
-    candidates[at] = uvec4(clusterId, entry | (bin << 16), 0, 0);
+    candidates[at] = uvec4(clusterId, entry | (bin << 16), 0, sunCaster);
   }
 
 
@@ -129,9 +130,7 @@ void makeMipMask(const vec4 aabb0) {
     ivec4 bbox = vsm.header.pageBbox[i];
     ivec2 sz   = bbox.zw-bbox.xy;
 
-    vec4  aabb = aabb0/(1u << i);
-    aabb = (aabb*0.5+0.5); // [0..1]
-    aabb = (aabb*VSM_PAGE_TBL_SIZE - bbox.xyxy);
+    vec4  aabb = vsmPageTableBox(aabb0, i, scene.vsmPageOrigin) - bbox.xyxy;
 
     if(aabb.z < 0 || sz.x <= aabb.x)
       continue;
@@ -144,6 +143,20 @@ void makeMipMask(const vec4 aabb0) {
     atomicOr(vsmMipMask, 1u<<i);
     }
   barrier();
+  }
+
+bool fogCasterEntry(const ivec3 page, const ivec2 size) {
+  // The sun's surface filter also reads adjacent virtual pages. Keep a full page guard
+  // around the entire merged entry for any receiver marked by the GBuffer.
+  const ivec2 first = max(page.xy-ivec2(1), ivec2(0));
+  const ivec2 end   = min(page.xy+size+ivec2(1), ivec2(VSM_PAGE_TBL_SIZE));
+  for(int y=first.y; y<end.y; ++y)
+    for(int x=first.x; x<end.x; ++x) {
+      const uint depth = imageLoad(pageTblDepth,ivec3(x,y,page.z)).r;
+      if((depth & VSM_FOG_ONLY_DEPTH_BIT)==0u)
+        return false;
+      }
+  return true;
   }
 
 void pullPages(uint mip) {
@@ -165,7 +178,7 @@ void pullPages(uint mip) {
       continue;
 
     const uint id = atomicAdd(pageListSize, 1);
-    pageList[id] = i;
+    pageList[id] = i | (vsmFogCasterMip(mip) && fogCasterEntry(page,sz) ? FogCasterEntry : 0u);
     }
   barrier();
   }
@@ -214,7 +227,7 @@ bool pageHiZTest(ivec4 iaabb, float depthMax, const ivec3 at, const ivec2 sz) {
   for(int x=iaabb.x; x<iaabb.z; ++x)
     for(int y=iaabb.y; y<iaabb.w; ++y) {
       const uint  p = imageLoad(pageTblDepth, ivec3(x,y,at.z)).x;
-      const float f = uintBitsToFloat(p);
+      const float f = uintBitsToFloat(p & ~VSM_FOG_ONLY_DEPTH_BIT);
 
       // if(p!=0xFFFFFFFF)
       //   return true;
@@ -246,14 +259,42 @@ void runCluster(const uint clusterId, const uint mip) {
   if(!projectCluster(cluster, aabb, depthMax))
     return;
 
-  aabb = vsmPageTableBox(aabb, mip);
+  uint sunCaster = 0u;
+  const uint shadowSunLod = 1u << 19; // DrawClusters::ShadowSunLod
+  const bool hasSunCaster = (cluster.shadowCommandId & shadowSunLod)!=0u;
+  const uint tail = (cluster.instanceId+1u)*16u; // SunCaster immediately after the 64-byte instance
+  const bool coarseMip = mip==7u || mip==8u;
+  if((mip==3u || coarseMip) && hasSunCaster) {
+    // Orthographic NDC per cm, independent of the tree's position and the page rectangle.
+    const float ndcPerCm = length(vec3(scene.viewProject[0].x, scene.viewProject[1].x, scene.viewProject[2].x));
+    const float scale = clusterLodScale(pullInstance(cluster.instanceId).mat);
+    const float texelsPerCm = ndcPerCm * (0.5*VSM_CLIPMAP_SIZE / float(1u << mip));
+    if(coarseMip && (uintBitsToFloat(instanceMem[tail+3u])*scale)*texelsPerCm<=1.0) {
+      if((instanceMem[tail+1u] & VSM_SUN_COARSE_SIDE)!=0u)
+        return; // the other side of the band submits the same tree whole
+      sunCaster = tail;
+      }
+    if(!coarseMip && instanceMem[tail+6u]!=0u && (uintBitsToFloat(instanceMem[tail+7u])*scale)*texelsPerCm<=1.0 &&
+       shadowCluster(cluster).firstMeshlet==instanceMem[tail+4u])
+      sunCaster = tail | VSM_SUN_LOD1;
+    }
+  if(mip<=6u) {
+    const uint midSun = bitfieldExtract(cluster.shadowCommandId, 20, 2); // TreeLevelBand::MidSun
+    if(midSun==3u)
+      return; // the owner submits the middle bands whole
+    if(midSun!=0u)
+      sunCaster = tail | (midSun==2u ? VSM_SUN_MASKED_L4 : 0u);
+    }
+
+  aabb = vsmPageTableBox(aabb, mip, scene.vsmPageOrigin);
 
   ivec4 iaabb = ivec4(ivec2(aabb.xy), ivec2(aabb.zw)+1);
   iaabb.xy = max(iaabb.xy, ivec2(0));
   iaabb.zw = min(iaabb.zw, ivec2(VSM_PAGE_TBL_SIZE));
 
   for(uint ix=0; ix<pageListSize; ++ix) {
-    const uint  i    = pageList[ix];
+    const uint  entry = pageList[ix];
+    const uint  i    = entry & ~FogCasterEntry;
     const uint  data = vsm.pageList[i];
 
     const ivec3 page = unpackVsmPageInfo(data);
@@ -279,7 +320,13 @@ void runCluster(const uint clusterId, const uint mip) {
       continue;
 #endif
 
-    listCandidate(clusterId, i, vsmSunBin(page, sz));
+    uint caster = sunCaster;
+    if(hasSunCaster && (entry & FogCasterEntry)!=0u) {
+      if((instanceMem[tail+1u] & VSM_SUN_COARSE_SIDE)!=0u)
+        continue; // the other side of the band submits the same tree whole
+      caster = tail;
+      }
+    listCandidate(clusterId, i, vsmSunBin(page, sz), caster);
     }
   }
 
@@ -304,7 +351,7 @@ void runClusterOmni(const uint clusterId) {
 
     // imageAtomicAdd(dbg, ivec2(0,1), cluster.meshletCount);
     // imageAtomicAdd(dbg, ivec2(page.x%64,1+page.x/64), cluster.meshletCount);
-    listCandidate(clusterId, i, vsmLampBin(distance(lx.pos, scene.camPos)));
+    listCandidate(clusterId, i, vsmLampBin(distance(lx.pos, scene.camPos)), 0u);
     }
   }
 

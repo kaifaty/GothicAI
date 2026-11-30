@@ -25,13 +25,17 @@ layout(push_constant, std430) uniform Push {
   float gamma;     // the variance box in sigmas
   float depthOff;  // 1/w of the view depth is in proportion to (1 - z) + depthOff (Taa::upscaleDepthOffset)
   float depthTol;  // a history nearer than the point by more than this share of its depth hid it; 0: no test
-  float pad0;
+  float boxDecay;  // temporal memory of the colour box on clean static texels (0: current 3x3 only)
+  float boxMotion; // input pixels a frame from which temporal box memory is dropped to 0
+  float pad0, pad1, pad2;
   } push;
 
 layout(binding = 0) uniform sampler2D depth;
-layout(binding = 1) uniform sampler2D motion;   // the objects' own motion (main.frag), same size as the depth
-layout(binding = 2) uniform sampler2D current;  // linear HDR, pre-exposed, same size
-layout(binding = 3) uniform sampler2D depthPrev; // outAux of the previous frame
+layout(binding = 1) uniform sampler2D motion;     // the objects' own motion (main.frag), same size as the depth
+layout(binding = 2) uniform sampler2D current;    // linear HDR, pre-exposed, same size
+layout(binding = 3) uniform sampler2D depthPrev;  // outAux of the previous frame
+layout(binding = 4) uniform sampler2D boxMidPrev; // outBoxMid of the previous frame
+layout(binding = 5) uniform sampler2D boxExtPrev; // outBoxExt of the previous frame
 
 layout(location = 0) out vec4 outBoxMid; // the box's centre, YCoCg; a: motion x
 layout(location = 1) out vec4 outBoxExt; // the box's half extent, YCoCg; a: motion y
@@ -132,8 +136,28 @@ void main() {
 
   const vec3  mean  = m1/9.0;
   const vec3  sigma = sqrt(max(m2/9.0 - mean*mean, vec3(0)));
-  const vec3  vMin  = max(mean - push.gamma*sigma, nMin);
-  const vec3  vMax  = min(mean + push.gamma*sigma, nMax);
+  vec3        vMin  = max(mean - push.gamma*sigma, nMin);
+  vec3        vMax  = min(mean + push.gamma*sigma, nMax);
+
+  // Temporal colour-box envelope on clean static texels: sub-texel needles that miss all 3x3 input taps on a
+  // jitter phase keep the previous frame's decayed bounds so history is not falsely reset, while motion,
+  // disocclusion and borrowed edges drop decay to 0 immediately.
+  if(push.boxDecay>0.0 && prev.w>0.0) {
+    const float speedIn   = length(mv*vec2(size));
+    const float stillPrep = (1.0 - clamp(speedIn/max(push.boxMotion, 1e-4), 0.0, 1.0))
+                           *(1.0 - max(hidden, max(borrowed, beside)));
+    const float decay     = push.boxDecay*stillPrep;
+    const vec2  hp        = ((vec2(pix) + 0.5)/vec2(size) + mv)*vec2(size) - 0.5;
+    if(decay>0.0 && all(greaterThanEqual(hp, vec2(-0.5))) && all(lessThan(hp, vec2(size) - 0.5))) {
+      const ivec2 hpI  = clamp(ivec2(floor(hp + 0.5)), ivec2(0), size - 1);
+      const vec3  pMid = texelFetch(boxMidPrev, hpI, 0).rgb;
+      const vec3  pExt = texelFetch(boxExtPrev, hpI, 0).rgb;
+      if(!any(isnan(pMid)) && !any(isnan(pExt))) {
+        vMin = min(vMin, mix(vMin, pMid - pExt, decay));
+        vMax = max(vMax, mix(vMax, pMid + pExt, decay));
+        }
+      }
+    }
 
   outBoxMid = vec4(0.5*(vMax + vMin), mv.x);
   outBoxExt = vec4(0.5*(vMax - vMin), mv.y);
