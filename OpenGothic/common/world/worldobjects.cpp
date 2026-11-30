@@ -1378,7 +1378,7 @@ void WorldObjects::detectNpc(const float x, const float y, const float z,
   float maxDist=r*r;
   const float reach=std::abs(r)+1.f; // Outward allowance for the float distance test.
   for(auto& i:npcArr) {
-    if(const auto* walk=i->walkInterval.get()) {
+    if(const auto* walk=i->walkInterval ? &*i->walkInterval : nullptr) {
       if(x+reach<walk->lo.x || x-reach>walk->hi.x || z+reach<walk->lo.z || z-reach>walk->hi.z ||
          y+reach<walk->lo.y || y-reach>walk->hi.y)
         continue;

@@ -222,14 +222,46 @@ namespace PhysicsContract {
     world.tick(0);
     clock.frame=walk.start;
     walker.setWalkCursor(&walk);
+    require(walker.isWalkFrozen(),"frozen walker must report isWalkFrozen() == true");
     ++clock.frame;
     require(walker.publishWalkIndex() && !walker.canHoldMovingPlacement(),
             "a frozen walker must update the sorted X record in its slot");
     ++clock.frame;
-    require(walker.publishWalkIndex() && walker.canHoldMovingPlacement(),
+    require(walker.publishWalkIndex() && walker.canHoldMovingPlacement() && !walker.isWalkFrozen(),
             "the next move from a tied X record must promote the body in native order");
     walker.setPosition(walk.hi);
     walker.setWalkCursor(nullptr);
+
+    // Incremental O(1) cursor cache must stay bit-for-bit identical to uncached replay across 20 steps.
+    NpcWalkCursor::Epoch longClock{100,0};
+    NpcWalkCursor cached, uncached;
+    cached.epoch=&longClock;
+    cached.start=100;
+    cached.slot=7;
+    cached.anchor={{10.f,20.f,30.f},45.f,0,1000};
+    cached.advance=[](const NpcWalkCursor&,const NpcWalkCursor::Pose& p,NpcWalkCursor::Step s) {
+      return NpcWalkCursor::Pose{p.position+Tempest::Vec3(0.37f,-0.11f,0.29f)*float(s.dt),
+                                 p.degrees+0.125f,s.dt,s.tick};
+      };
+    uncached=cached;
+    for(uint64_t step=1; step<=20; ++step) {
+      longClock.frame=100+step;
+      const uint64_t dt=33+(step%3==0 ? 1u : 0u);
+      longClock.steps[longClock.frame%NpcWalkCursor::Capacity]={dt,1000+step*33};
+      longClock.passed=5; // before slot 7 -> visibleFrame == 100+step-1
+      const auto beforeC=cached.read();
+      const auto beforeU=uncached.read();
+      require(beforeC.position==beforeU.position && beforeC.degrees==beforeU.degrees &&
+              beforeC.dt==beforeU.dt && beforeC.tick==beforeU.tick,
+              "cached before-slot read must match uncached replay bit-for-bit");
+      longClock.passed=8; // after slot 7 -> visibleFrame == 100+step
+      cached.advanceCache(longClock.frame);
+      const auto afterC=cached.read();
+      const auto afterU=uncached.read();
+      require(afterC.position==afterU.position && afterC.degrees==afterU.degrees &&
+              afterC.dt==afterU.dt && afterC.tick==afterU.tick,
+              "cached after-slot read must match uncached replay bit-for-bit");
+      }
     }
 
   void testNpcScalarWitness() {

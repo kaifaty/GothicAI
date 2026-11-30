@@ -124,6 +124,10 @@ bool DynamicWorld::NpcItem::canHoldMovingPlacement() const {
   return hasBody() && obj->frozen==size_t(-1) && obj->lastMove==owner->npcList->tick;
   }
 
+bool DynamicWorld::NpcItem::isWalkFrozen() const {
+  return hasBody() && obj->frozen!=size_t(-1);
+  }
+
 bool DynamicWorld::NpcItem::publishWalkIndex() {
   if(obj->frozen==size_t(-1))
     return false;

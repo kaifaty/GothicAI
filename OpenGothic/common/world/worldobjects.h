@@ -303,6 +303,7 @@ class WorldObjects final {
     uint64_t       animationLodDeferred = 0;
     std::vector<uint8_t> tailPlan; // per npcArr slot, AnimationTail::Step bits
     std::vector<uint64_t> nativeNpcMask;
+    std::vector<uint64_t> walkIntervalMask, walkFrozenMask;
     static constexpr size_t IdleAgeSlots = 2*NpcSimTick::MaxPeriodMs+1;
     std::array<std::vector<uint64_t>, NpcSimTick::MaxPeriodMs> idlePhase;
     std::array<std::vector<uint64_t>, IdleAgeSlots> idleAge;
@@ -396,6 +397,7 @@ class WorldObjects final {
     void                              stepNpc(Npc& npc, uint64_t dt, bool simplified);
     bool                              societyWalkOutsideInterest(const Npc& npc) const;
     void                              prepareSocietyWalk(bool frozen, uint64_t dt);
+    void                              advanceSkippedWalkers(size_t from, size_t to);
     void                              planWalkInterval(Npc& npc);
     void                              finishWalkInterval(Npc& npc);
     void                              clearWalkIntervals();
@@ -403,7 +405,7 @@ class WorldObjects final {
     NpcWalkCursor::Epoch              walkEpoch;
     uint64_t                          walkTick = 0;
     std::set<std::pair<uint64_t,Npc*>> walkEnds;
-    gtime                             walkWorldDeadline = gtime::endOfTime();
+    std::set<std::pair<gtime,Npc*>>    walkWorldEnds;
     std::optional<AnimationLod::View>  societyWalkView;
     uint64_t                          simTickClock = 0; // the sum of the dt the loop handed out (not dtPlayer)
     void                              updateNpcPolicies(const Npc* player, const Tempest::Vec3& position);
