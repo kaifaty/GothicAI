@@ -193,6 +193,8 @@ void DialogMenu::dialogCamera(Camera& camera) {
         }
 
       camera.setDialogDistance(l);
+      const auto speakerHead = (curentIsPl ? pl->cameraBone() : other->cameraBone()) + Vec3(0,52,0);
+      camera.setDialogFocus(speakerHead);
       camera.setSpin(PointF(0,a));
       if(camSide!=int(curentIsPl))
         camera.markCut();

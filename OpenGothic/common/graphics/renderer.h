@@ -13,6 +13,8 @@
 #include "blooddecals.h"
 #include "taa.h"
 #include "tonemapping.h"
+#include "grading.h"
+#include "dof.h"
 #include "reflections.h"
 #include "eyeadaptation.h"
 #include "hizhistoryverify.h"
@@ -39,6 +41,12 @@ class Renderer final {
     static int32_t  benchTonemapMode;
     // bench `reflections auto|rt|rt-only|ssr|sky|default`: override water reflections per shot (-1: setting)
     static int32_t  benchReflectionsMode;
+    // bench `grading off|natural|gothic|vivid|default`: override color grading profile per shot (-1: setting)
+    static int32_t  benchGradingMode;
+    // bench `dof off|dialog|on|default [focusCm] [strength]`: override dialogue DoF per shot (-1: setting)
+    static int32_t  benchDofMode;
+    static float    benchDofFocusCm;
+    static float    benchDofStrength;
 
     void drawScene(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
                    bool sceneActive);
@@ -167,7 +175,9 @@ class Renderer final {
     void drawLights       (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& view);
     void drawSky          (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& view);
     void drawAmbient      (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& view);
-    Tonemap::VideoSettings tonemapSettings() const;
+    Tonemap::VideoSettings tonemapSettings(Tempest::Size targetSize) const;
+    void drawDof          (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview,
+                           const Tempest::Texture2d& srcHdr, float rcasSharpness);
     void drawTonemapping  (Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void drawBloom        (Tempest::Encoder<Tempest::CommandBuffer>& cmd, bool fused = false);
     void drawCMAA2        (Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
@@ -276,6 +286,8 @@ class Renderer final {
       Tonemap::Mode  tonemapMode        = Tonemap::Mode::Agx;
       Tonemap::Look  agxLook            = Tonemap::AgxDefaultLook;
       bool           agxLookCustom      = false;
+      Grading::Mode  gradingMode        = Grading::Mode::Natural;
+      Dof::Mode      dofMode            = Dof::Mode::Dialog;
       Reflections::Mode reflectionsMode = Reflections::Mode::Auto;
 
       float          sunSize            = 0;
@@ -543,6 +555,22 @@ class Renderer final {
       bool                      lampArmed  = false; // the next drawLights counts
       bool                      lampCounted = false; // lampProbe holds a counted frame
       } vsm;
+
+    struct {
+      Tempest::Attachment       halfColor, halfCoc;
+      Tempest::Attachment       nearDilateA, nearDilateB;
+      Tempest::Attachment       farRaw, nearRaw;
+      Tempest::Attachment       farFill, nearFill;
+      Tempest::Attachment       output;
+      float                     blend           = 0.f;
+      float                     focusDistCm     = 180.f;
+      float                     strength        = 1.f;
+      uint64_t                  lastTick        = 0;
+      bool                      activeThisFrame = false;
+      } dof;
+
+    Grading::Params             prepGrading;
+    float                       prepIndoorWarmth = 0.f;
 
     Tempest::TextureFormat    shadowFormat  = Tempest::TextureFormat::Depth16;
     Tempest::TextureFormat    zBufferFormat = Tempest::TextureFormat::Depth16;

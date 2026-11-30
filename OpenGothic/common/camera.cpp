@@ -210,6 +210,8 @@ void Camera::setMode(const Camera::Mode m) {
     state.target = origin;
     inter.target = origin;
     }
+  if(m!=Mode::Dialog)
+    dlgFocusValid = false;
 
   camMod = m;
 
@@ -425,6 +427,17 @@ void Camera::setPosition(const Tempest::Vec3& pos) {
 
 void Camera::setDialogDistance(float d) {
   dlgRange = d;
+  }
+
+void Camera::setDialogFocus(const Tempest::Vec3& pos) {
+  dlgFocus      = pos;
+  dlgFocusValid = true;
+  }
+
+float Camera::dialogFocusDist() const {
+  const Vec3 target = (camMod==Dialog && dlgFocusValid) ? dlgFocus : inter.target;
+  const float dist  = (target - (origin + shake)).length();
+  return dist > 10.f ? dist : 180.f;
   }
 
 void Camera::onRotateMouse(const PointF& dpos) {

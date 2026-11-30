@@ -934,6 +934,28 @@ bool cameraCommand(const CameraContext& ctx,const std::string& line,const std::v
     else if(Reflections::parseMode(a[1], m))
       Renderer::benchReflectionsMode = int32_t(m);
     }
+  else if(c=="grading" && a.size()>1) {
+    // grading off|natural|gothic|vivid|default: switch color grading profile live for same-frame A/B shots
+    Grading::Mode m = Grading::Mode::Natural;
+    if(a[1]=="default")
+      Renderer::benchGradingMode = -1;
+    else if(Grading::parseMode(a[1], m))
+      Renderer::benchGradingMode = int32_t(m);
+    }
+  else if(c=="dof" && a.size()>1) {
+    // dof off|dialog|on|default [focusCm] [strength]: control dialogue DoF live for A/B shots
+    Dof::Mode m = Dof::Mode::Dialog;
+    if(a[1]=="default") {
+      Renderer::benchDofMode     = -1;
+      Renderer::benchDofFocusCm  = 0.f;
+      Renderer::benchDofStrength = 1.f;
+      }
+    else if(Dof::parseMode(a[1], m)) {
+      Renderer::benchDofMode     = int32_t(m);
+      Renderer::benchDofFocusCm  = a.size()>2 ? std::max(0.f, num(a, 2, 0.f)) : 0.f;
+      Renderer::benchDofStrength = a.size()>3 ? std::clamp(num(a, 3, 1.f), 0.1f, 2.5f) : 1.f;
+      }
+    }
   else if(c=="slowmo") {
     // slowmo <k>: the game runs k times slower than the video (1: normal); the game's sound is not recorded
     // while slowed (silence keeps the sound in step with the picture)

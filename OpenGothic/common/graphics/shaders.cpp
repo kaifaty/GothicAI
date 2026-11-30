@@ -270,6 +270,11 @@ void Shaders::compileShaders() noexcept {
   tonemappingUpscale = postEffect("triangle_uv", "tonemapping_up", RenderState::ZTestMode::Always);
   bloomDownKaris     = postEffect("triangle_uv", "bloom_down_karis", RenderState::ZTestMode::Always);
   bloomDown          = postEffect("triangle_uv", "bloom_down",       RenderState::ZTestMode::Always);
+  dofPrefilter       = postEffect("triangle_uv", "dof_prefilter",    RenderState::ZTestMode::Always);
+  dofDilate          = postEffect("triangle_uv", "dof_dilate",       RenderState::ZTestMode::Always);
+  dofBokeh           = postEffect("triangle_uv", "dof_bokeh",        RenderState::ZTestMode::Always);
+  dofFill            = postEffect("triangle_uv", "dof_fill",         RenderState::ZTestMode::Always);
+  dofComposite       = postEffect("triangle_uv", "dof_composite",    RenderState::ZTestMode::Always);
   {
     // up the chain onto the larger level (One, One); into the scene as scene*(1-k) + bloom*k (One, SrcAlpha)
     auto blended = [&](std::string_view fs, RenderState::BlendMode dst) {

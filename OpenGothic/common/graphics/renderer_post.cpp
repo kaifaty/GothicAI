@@ -92,6 +92,92 @@ void Renderer::drawSsaoView(Attachment& result, Encoder<CommandBuffer>& cmd) {
   cmd.draw(nullptr, 0, 3);
   }
 
+void Renderer::drawDof(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview,
+                       const Tempest::Texture2d& srcHdr, float rcasSharpness) {
+  const Size fullSz = srcHdr.size();
+  const Size halfSz = Size(std::max(fullSz.w/2, 1), std::max(fullSz.h/2, 1));
+  if(fullSz.w<=0 || fullSz.h<=0)
+    return;
+
+  auto& halfColor = usesAttachment(dof.halfColor,   TextureFormat::RGBA16F,     halfSz);
+  auto& halfCoc   = usesAttachment(dof.halfCoc,     TextureFormat::RG16F,       halfSz);
+  auto& dilA      = usesAttachment(dof.nearDilateA, TextureFormat::RG16F,       halfSz);
+  auto& dilB      = usesAttachment(dof.nearDilateB, TextureFormat::RG16F,       halfSz);
+  auto& farRaw    = usesAttachment(dof.farRaw,      TextureFormat::RGBA16F,     halfSz);
+  auto& nearRaw   = usesAttachment(dof.nearRaw,     TextureFormat::RGBA16F,     halfSz);
+  auto& farFill   = usesAttachment(dof.farFill,     TextureFormat::RGBA16F,     halfSz);
+  auto& nearFill  = usesAttachment(dof.nearFill,    TextureFormat::RGBA16F,     halfSz);
+  auto& outHdr    = usesAttachment(dof.output,      TextureFormat::R11G11B10UF, fullSz);
+
+  const auto& ubo = wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main];
+  const auto  p   = Dof::makeParams(dof.focusDistCm, uint32_t(fullSz.h), dof.blend, rcasSharpness, dof.strength);
+
+  // Pass 1: half-res 2x2 CoC & far-weighted HDR prefilter (blocks in-focus head bleed into backdrop).
+  cmd.setDebugMarker("DoF-prefilter");
+  cmd.setFramebuffer({{halfColor, Tempest::Discard, Tempest::Preserve},
+                      {halfCoc,   Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, ubo);
+  cmd.setBinding(1, srcHdr,  Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setPushData(p);
+  cmd.setPipeline(shaders.dofPrefilter);
+  cmd.draw(nullptr, 0, 3);
+
+  // Pass 2: separable near-CoC dilation (allows out-of-focus foreground shoulders to feather over sharp focus).
+  struct DilatePush {
+    int32_t dx = 0, dy = 0, radius = 3, pad0 = 0;
+    } dp;
+  dp.radius = std::clamp(int32_t(std::ceil(p.maxNearPx * 0.5f)), 1, 6);
+
+  cmd.setDebugMarker("DoF-dilate-H");
+  dp.dx = 1; dp.dy = 0;
+  cmd.setFramebuffer({{dilA, Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, halfCoc, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setPushData(dp);
+  cmd.setPipeline(shaders.dofDilate);
+  cmd.draw(nullptr, 0, 3);
+
+  cmd.setDebugMarker("DoF-dilate-V");
+  dp.dx = 0; dp.dy = 1;
+  cmd.setFramebuffer({{dilB, Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, dilA, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setPushData(dp);
+  cmd.setPipeline(shaders.dofDilate);
+  cmd.draw(nullptr, 0, 3);
+
+  // Pass 3: 37-tap 3-ring concentric bokeh gather (far & near separated).
+  cmd.setDebugMarker("DoF-bokeh");
+  cmd.setFramebuffer({{farRaw,  Tempest::Discard, Tempest::Preserve},
+                      {nearRaw, Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, halfColor, Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(1, halfCoc,   Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(2, dilB,      Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setPushData(p);
+  cmd.setPipeline(shaders.dofBokeh);
+  cmd.draw(nullptr, 0, 3);
+
+  // Pass 4: 3x3 tent flood-fill smoothing (eliminates any ring stepping on bright HDR bokeh highlights).
+  cmd.setDebugMarker("DoF-fill");
+  cmd.setFramebuffer({{farFill,  Tempest::Discard, Tempest::Preserve},
+                      {nearFill, Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, farRaw,  Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(1, nearRaw, Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setPipeline(shaders.dofFill);
+  cmd.draw(nullptr, 0, 3);
+
+  // Pass 5: full-res depth-exact composite with RCAS restricted strictly to the sharp in-focus region.
+  cmd.setDebugMarker("DoF-composite");
+  cmd.setFramebuffer({{outHdr, Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, ubo);
+  cmd.setBinding(1, srcHdr,   Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(2, zbuffer,  Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(3, farFill,  Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(4, nearFill, Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setPushData(p);
+  cmd.setPipeline(shaders.dofComposite);
+  cmd.draw(nullptr, 0, 3);
+  }
+
 void Renderer::drawBloom(Encoder<CommandBuffer>& cmd, bool fused) {
   if(!settings.bloomEnabled || bloomChain[0].isEmpty())
     return;
@@ -99,7 +185,9 @@ void Renderer::drawBloom(Encoder<CommandBuffer>& cmd, bool fused) {
   // down: the scene to half resolution (Karis-weighted), then each level to the next
   for(size_t i=0; i<bloomChain.size(); ++i) {
     cmd.setFramebuffer({{bloomChain[i], Tempest::Discard, Tempest::Preserve}});
-    if(i==0 && temporal.active && !temporal.taau)
+    if(i==0 && dof.activeThisFrame)
+      cmd.setBinding(0, dof.output, Sampler::bilinear(ClampMode::ClampToEdge));
+    else if(i==0 && temporal.active && !temporal.taau)
       cmd.setBinding(0, temporal.output, Sampler::bilinear(ClampMode::ClampToEdge));
     else if(i==0 && fused)
       cmd.setBinding(0, taa.history[taa.cur^1], Sampler::bilinear(ClampMode::ClampToEdge));
@@ -135,14 +223,14 @@ void Renderer::drawBloom(Encoder<CommandBuffer>& cmd, bool fused) {
     float levels   = 0;
     } push;
   push.levels = float(bloomChain.size());
-  cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}});
+  cmd.setFramebuffer({{dof.activeThisFrame ? dof.output : sceneLinear, Tempest::Preserve, Tempest::Preserve}});
   cmd.setBinding(0, bloomChain[0], Sampler::bilinear(ClampMode::ClampToEdge));
   cmd.setPushData(push);
   cmd.setPipeline(shaders.bloomMix);
   cmd.draw(nullptr, 0, 3);
   }
 
-Tonemap::VideoSettings Renderer::tonemapSettings() const {
+Tonemap::VideoSettings Renderer::tonemapSettings(Tempest::Size targetSize) const {
   Tonemap::VideoSettings p;
   p.brightness = (settings.zVidBrightness - 0.5f)*0.1f;
   p.contrast   = std::max(1.5f - settings.zVidContrast, 0.01f);
@@ -153,17 +241,27 @@ Tonemap::VideoSettings Renderer::tonemapSettings() const {
                         ? Tonemap::Mode(benchTonemapMode)
                         : settings.tonemapMode;
   const auto look = settings.agxLookCustom ? settings.agxLook : Tonemap::defaultLook(mode);
-  p.tonemapMode   = uint32_t(mode);
-  p.agxExposure   = look.exposure;
-  p.agxPower      = look.power;
-  p.agxSaturation = look.saturation;
+  p.tonemapMode     = uint32_t(mode);
+  p.agxExposure     = look.exposure;
+  p.agxPower        = look.power;
+  p.agxSaturation   = look.saturation;
+  p.gradeBalance    = prepGrading.balance;
+  p.gradeShadows    = prepGrading.shadows;
+  p.gradeHighlights = prepGrading.highlights;
+  p.gradeScreen     = {
+    targetSize.w > 0 ? 1.f / float(targetSize.w) : 0.f,
+    targetSize.h > 0 ? 1.f / float(targetSize.h) : 0.f,
+    prepIndoorWarmth,
+    dof.blend,
+    };
   return p;
   }
 
 void Renderer::drawTonemapping(Attachment& result, Encoder<CommandBuffer>& cmd, const WorldView& wview) {
-  const auto p = tonemapSettings();
+  const auto p = tonemapSettings(result.size());
+  const auto& srcHdr = dof.activeThisFrame ? dof.output : sceneLinear;
 
-  const bool native = (result.size()==sceneLinear.size());
+  const bool native = (result.size()==srcHdr.size());
   auto& pso = native ? shaders.tonemapping : shaders.tonemappingUpscale;
   cmd.setFramebuffer({ {result, Tempest::Discard, Tempest::Preserve} });
   cmd.setBinding(0, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
@@ -171,21 +269,22 @@ void Renderer::drawTonemapping(Attachment& result, Encoder<CommandBuffer>& cmd, 
   // Keep nearest sampling at native resolution.
   const auto sampler = native ? Sampler::nearest(ClampMode::ClampToEdge) :
                                 Sampler::bilinear(ClampMode::ClampToEdge);
-  cmd.setBinding(1, sceneLinear, sampler);
+  cmd.setBinding(1, srcHdr, sampler);
   cmd.setPushData(p);
   cmd.setPipeline(pso);
   cmd.draw(nullptr, 0, 3);
   }
 
 void Renderer::drawCMAA2(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview) {
+  const auto&    srcHdr          = dof.activeThisFrame ? dof.output : sceneLinear;
   auto&          pso             = shaders.cmaa2EdgeColor2x2Presets[::Settings::options().aaPreset];
   const IVec3    inputGroupSize  = pso.workGroupSize();
   const IVec3    outputGroupSize = inputGroupSize - IVec3(2, 2, 0);
-  const uint32_t groupCountX     = uint32_t((sceneLinear.w() + outputGroupSize.x * 2 - 1) / (outputGroupSize.x * 2));
-  const uint32_t groupCountY     = uint32_t((sceneLinear.h() + outputGroupSize.y * 2 - 1) / (outputGroupSize.y * 2));
+  const uint32_t groupCountX     = uint32_t((srcHdr.w() + outputGroupSize.x * 2 - 1) / (outputGroupSize.x * 2));
+  const uint32_t groupCountY     = uint32_t((srcHdr.h() + outputGroupSize.y * 2 - 1) / (outputGroupSize.y * 2));
 
   cmd.setFramebuffer({});
-  cmd.setBinding(0, sceneLinear, Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(0, srcHdr, Sampler::bilinear(ClampMode::ClampToEdge));
   cmd.setBinding(1, cmaa2.workingEdges);
   cmd.setBinding(2, cmaa2.shapeCandidates);
   cmd.setBinding(3, cmaa2.deferredBlendLocationList);
@@ -203,18 +302,18 @@ void Renderer::drawCMAA2(Tempest::Attachment& result, Tempest::Encoder<Tempest::
   cmd.dispatchIndirect(cmaa2.indirectBuffer, 0);
 
   // deferred color apply
-  const auto p = tonemapSettings();
+  const auto p = tonemapSettings(result.size());
 
   // CMAA2 writes pixels in sceneLinear coordinates: result must have the same size
   auto& psoTone = shaders.tonemapping;
   cmd.setFramebuffer({{result, Tempest::Discard, Tempest::Preserve}});
   cmd.setBinding(0, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, sceneLinear, Sampler::nearest());
+  cmd.setBinding(1, srcHdr, Sampler::nearest());
   cmd.setPushData(&p, sizeof(p));
   cmd.setPipeline(psoTone);
   cmd.draw(nullptr, 0, 3);
 
-  cmd.setBinding(0, sceneLinear);
+  cmd.setBinding(0, srcHdr);
   cmd.setBinding(1, cmaa2.workingEdges);
   cmd.setBinding(2, cmaa2.shapeCandidates);
   cmd.setBinding(3, cmaa2.deferredBlendLocationList);
@@ -438,18 +537,20 @@ void Renderer::drawTonemappingTaa(Attachment& result, Encoder<CommandBuffer>& cm
     float                  bloomLevels   = 1;
     float                  sharpness     = 0;
     } p;
-  p.settings    = tonemapSettings();
+  p.settings    = tonemapSettings(result.size());
   p.bloomLevels = float(bloomChain.size());
-  p.sharpness   = settings.taaSharpness;
+  // When dialogue DoF ran, dof_composite already applied RCAS strictly to in-focus pixels so bokeh stays smooth.
+  p.sharpness   = dof.activeThisFrame ? 0.f : settings.taaSharpness;
   // our own upscale comes here with the bloom off too: the frame itself stands in for it, with no share
   const bool bloom = settings.bloomEnabled && !bloomChain[0].isEmpty();
   if(!bloom)
     p.bloomStrength = 0;
 
+  const auto& srcHdr = dof.activeThisFrame ? dof.output : taa.history[taa.cur^1];
   cmd.setFramebuffer({ {result, Tempest::Discard, Tempest::Preserve} });
   cmd.setBinding(0, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, taa.history[taa.cur^1], Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(2, bloom ? bloomChain[0] : taa.history[taa.cur^1], Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(1, srcHdr, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, bloom ? bloomChain[0] : srcHdr, Sampler::bilinear(ClampMode::ClampToEdge));
   cmd.setPushData(p);
   cmd.setPipeline(shaders.tonemappingTaa);
   cmd.draw(nullptr, 0, 3);
@@ -462,12 +563,15 @@ void Renderer::drawTonemappingTemporal(Attachment& result, Encoder<CommandBuffer
     float                  bloomStrength = 0.05f; // as drawBloom's mix
     float                  bloomLevels   = 1;
     } p;
-  p.settings = tonemapSettings();
+  p.settings = tonemapSettings(result.size());
 
   const bool bloom = settings.bloomEnabled && !bloomChain[0].isEmpty();
   cmd.setFramebuffer({ {result, Tempest::Discard, Tempest::Preserve} });
   cmd.setBinding(0, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, temporal.output, Sampler::nearest(ClampMode::ClampToEdge));
+  if(dof.activeThisFrame)
+    cmd.setBinding(1, dof.output, Sampler::nearest(ClampMode::ClampToEdge));
+  else
+    cmd.setBinding(1, temporal.output, Sampler::nearest(ClampMode::ClampToEdge));
   if(bloom) {
     p.bloomLevels = float(bloomChain.size());
     cmd.setBinding(2, bloomChain[0], Sampler::bilinear(ClampMode::ClampToEdge));

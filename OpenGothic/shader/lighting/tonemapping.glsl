@@ -144,14 +144,53 @@ struct VideoSettings {
   float agxExposure;
   float agxPower;
   float agxSaturation;
+  vec4  gradeBalance;    // rgb: linear white balance/gain, a: vibrance
+  vec4  gradeShadows;    // rgb: shadow tint multiplier, a: shadow pivot luma
+  vec4  gradeHighlights; // rgb: highlight tint multiplier, a: vignette strength
+  vec4  gradeScreen;     // xy: invScreenRes, zw: reserved
   };
 
-vec3 gameTonemap(vec3 color, const VideoSettings s) {
+vec3 applyColorGradingPre(vec3 color, const VideoSettings s) {
+  color *= s.gradeBalance.rgb;
+
+  const float luma  = dot(color, vec3(0.2126, 0.7152, 0.0722));
+  const float pivot = max(s.gradeShadows.a, 0.01);
+  const float shW   = 1.0 - smoothstep(0.0, pivot, luma);
+  const float hiW   = smoothstep(pivot, pivot * 4.5, luma);
+  const vec3  tint  = mix(vec3(1.0), s.gradeShadows.rgb, shW) *
+                      mix(vec3(1.0), s.gradeHighlights.rgb, hiW);
+  color *= tint;
+
+  const float vib = s.gradeBalance.a;
+  if(vib != 0.0) {
+    const float mx  = max(color.r, max(color.g, color.b));
+    const float mn  = min(color.r, min(color.g, color.b));
+    const float sat = (mx > 1e-5) ? (mx - mn) / mx : 0.0;
+    const float l2  = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    const float fac = 1.0 + vib * (1.0 - sat);
+    color = max(vec3(l2) + (color - vec3(l2)) * fac, vec3(0.0));
+    }
+  return color;
+  }
+
+vec3 applyVignette(vec3 color, vec2 screenUv, float strength) {
+  if(strength <= 0.0)
+    return color;
+  const vec2  d  = (screenUv - vec2(0.5)) * 1.41421356;
+  const float r2 = dot(d, d);
+  const float v  = max(1.0 - strength * smoothstep(0.25, 1.35, r2), 0.0);
+  return color * v;
+  }
+
+vec3 gameTonemap(vec3 color, const VideoSettings s, vec2 screenUv) {
   color *= s.mulExposure;
 
   // Brightness & Contrast
   color = max(vec3(0), color + vec3(s.brightness));
   color = color * vec3(s.contrast);
+
+  // Scene-referred color grading (white balance, split-tone shadows/highlights, selective vibrance)
+  color = applyColorGradingPre(color, s);
 
   // Tonemapping
   if(s.tonemapMode==TonemapAgx || s.tonemapMode==TonemapAgxBase)
@@ -161,11 +200,18 @@ vec3 gameTonemap(vec3 color, const VideoSettings s) {
   else
     color = acesTonemap(color);
 
+  // Subtle optical vignette in linear display-referred space
+  color = applyVignette(color, screenUv, s.gradeHighlights.a);
+
   // Gamma
   //color = srgbEncode(color);
   color = pow(max(color, vec3(0.0)), vec3(s.gamma));
 
   return color;
+  }
+
+vec3 gameTonemap(vec3 color, const VideoSettings s) {
+  return gameTonemap(color, s, vec2(0.5));
   }
 
 #endif

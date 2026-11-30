@@ -39,6 +39,9 @@ void main() {
   if(outColors.a == 0)
     discard;
 
-  vec3 color = gameTonemap(outColors.rgb/outColors.a, push.settings);
+  const vec2 screenUv = (push.settings.gradeScreen.x > 0.0 && push.settings.gradeScreen.y > 0.0)
+                            ? (gl_FragCoord.xy * push.settings.gradeScreen.xy)
+                            : vec2(0.5);
+  vec3 color = gameTonemap(outColors.rgb/outColors.a, push.settings, screenUv);
   result = vec4(color, 1);
   }

@@ -410,6 +410,13 @@ add_shader(bloom_down_karis.frag     bloom/bloom_down.frag -DKARIS)
 add_shader(bloom_down.frag           bloom/bloom_down.frag)
 add_shader(bloom_up.frag             bloom/bloom_up.frag)
 add_shader(bloom_mix.frag            bloom/bloom_mix.frag)
+
+# Dialogue Depth of Field (graphics plan item 3)
+add_shader(dof_prefilter.frag        dof/dof_prefilter.frag)
+add_shader(dof_dilate.frag           dof/dof_dilate.frag)
+add_shader(dof_bokeh.frag            dof/dof_bokeh.frag)
+add_shader(dof_fill.frag             dof/dof_fill.frag)
+add_shader(dof_composite.frag        dof/dof_composite.frag)
 add_shader(tonemapping_up.frag       lighting/tonemapping.frag -DUPSCALE)
 # temporal upscale (graphics plan 1г): camera motion vectors, tonemapping with the bloom at the output resolution
 add_shader(motion_camera.frag        upscale/motion_camera.frag)
