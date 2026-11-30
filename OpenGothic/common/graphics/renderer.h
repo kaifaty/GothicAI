@@ -180,6 +180,7 @@ class Renderer final {
     void drawMotionCamera (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void drawTonemappingTemporal(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     bool useTemporalUpscale(Tempest::Size res, Tempest::Size fullRes) const;
+    void drawSurfaceReflections(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void drawReflections  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void drawUnderwater   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void drawFog          (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
@@ -320,13 +321,20 @@ class Renderer final {
     Tempest::Attachment       sceneHaze;   // the frame before the haze pass (drawHaze); made at the first haze in view
     Tempest::Attachment       sceneDepth;
     struct {
-      Tempest::Attachment     raw;         // Pass 1: smooth-plane water reflection rgb + rayT in alpha
+      Tempest::Attachment     raw;         // Pass 1: smooth-plane water reflection rgb + rayT in alpha (also reused by surfaceRefl before drawGWater)
       Tempest::Attachment     history[2];  // Pass 2: virtual-motion temporally accumulated smooth reflection
       Tempest::Attachment     mip[2];      // Pass 3: water-masked half-res and quarter-res mip pyramid
       uint8_t                 cur      = 0;
       bool                    valid    = false;
       int32_t                 lastMode = -1;
       } waterRefl;
+    struct {
+      Tempest::Attachment     history[2];  // Pass 2: temporally accumulated PBR surface reflections
+      uint8_t                 cur             = 0;
+      bool                    valid           = false;
+      bool                    activeThisFrame = false;
+      int32_t                 lastMode        = -1;
+      } surfaceRefl;
 
     Tempest::Attachment       gbufDiffuse;
     Tempest::Attachment       gbufNormal;

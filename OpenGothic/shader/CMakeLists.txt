@@ -431,6 +431,12 @@ add_shader(water_reflection_taa.frag     water/water_reflection_taa.frag)
 add_shader(water_reflection_down.frag    water/water_reflection_down.frag)
 add_shader(water_reflection_apply.frag   water/water_reflection_apply.frag)
 
+add_shader(surface_reflection.mesh         lighting/rt/surface_reflection.mesh)
+add_shader(surface_reflection_rt.frag      lighting/rt/surface_reflection_trace.frag -DRAY_QUERY -DRAY_QUERY_AT -DGI_PROBES)
+add_shader(surface_reflection_rt_nogi.frag lighting/rt/surface_reflection_trace.frag -DRAY_QUERY -DRAY_QUERY_AT)
+add_shader(surface_reflection_taa.frag     lighting/rt/surface_reflection_taa.frag)
+add_shader(surface_reflection_apply.frag   lighting/rt/surface_reflection_apply.frag)
+
 add_shader(underwater_t.frag         water/underwater.frag "")
 add_shader(underwater_s.frag         water/underwater.frag -DSCATTERING)
 

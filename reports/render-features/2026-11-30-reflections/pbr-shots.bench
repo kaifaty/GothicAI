@@ -1,0 +1,150 @@
+# Step 2 PBR reflections A/B capture (sky = legacy before | ssr = 2a L2 GI probes | rt = 2a+2b full PBR RT).
+# Run with OPENGOTHIC_CONTENT=$HOME/.local/share/gothic-ai/content WORLD=NEWWORLD.ZEN TEMPEST_WINDOW_SIZE=1920x1080
+seed 73013
+cheat god
+overlay off
+ui off
+cam lift off
+
+# 1. Market house basement window (glass roughness 0.22-0.35, noon)
+set time 12 0
+cam look -540.000
+goto pos 8970.000 940.000 4008.000
+cam world 397.271 -500.000 25.016893
+wait 34
+cam hold
+wait 800
+reflections sky
+wait 400
+shot pbr-window-day-sky
+wait 200
+reflections ssr
+wait 400
+shot pbr-window-day-gi
+wait 200
+reflections rt
+wait 500
+shot pbr-window-day-rt
+wait 200
+
+# 2. Market house iron chain inside shaded arcade (low skyVis, noon)
+cam look -540.000
+goto pos 8680.000 940.000 4120.000
+cam world 250.599 -500.000 118.610460
+wait 34
+cam hold
+wait 600
+reflections sky
+wait 400
+shot pbr-chain-arcade-sky
+wait 200
+reflections ssr
+wait 400
+shot pbr-chain-arcade-gi
+wait 200
+reflections rt
+wait 500
+shot pbr-chain-arcade-rt
+wait 200
+
+# 3. Smithy wood & iron (metal fittings, noon)
+cam look 45.000
+goto pos 4990 465 -746
+cam world 177.628 -210.836 21.865
+wait 34
+cam hold
+wait 600
+reflections sky
+wait 400
+shot pbr-smithy-iron-sky
+wait 200
+reflections ssr
+wait 400
+shot pbr-smithy-iron-gi
+wait 200
+reflections rt
+wait 500
+shot pbr-smithy-iron-rt
+wait 200
+
+# 4. Hero outfit metal buckle/bracer/studs outdoors (noon)
+set time 12 0
+goto NW_CITY_MERCHANT_TRADE_04
+wait 600
+watch player
+cam look 125
+cam follow 150 135 20
+wait 500
+reflections sky
+wait 400
+shot pbr-hero-day-sky
+wait 200
+reflections ssr
+wait 400
+shot pbr-hero-day-gi
+wait 200
+reflections rt
+wait 500
+shot pbr-hero-day-rt
+wait 200
+
+# 5. Hero outfit metal buckle/bracer/studs INDOORS at night (22:00, torchlit hut, skyVis = 0)
+set time 22 0
+goto NW_CITY_HABOUR_HUT_01_IN
+wait 800
+watch player
+cam look 125
+cam follow 150 135 20
+wait 600
+reflections sky
+wait 400
+shot pbr-hero-indoor-sky
+wait 200
+reflections ssr
+wait 400
+shot pbr-hero-indoor-gi
+wait 200
+reflections rt
+wait 500
+shot pbr-hero-indoor-rt
+wait 200
+
+# 6. Harbour glossy bucket/water-film & fish baskets (roughness 0.0-0.40, tests 2b traced RT!)
+set time 12 0
+goto pos -8075 -198 -5590
+cam look 30
+cam cut
+cam world 130 95 140
+wait 34
+cam hold
+wait 600
+reflections sky
+wait 400
+shot pbr-bucket-sky
+wait 200
+reflections ssr
+wait 400
+shot pbr-bucket-gi
+wait 200
+reflections rt
+wait 500
+shot pbr-bucket-rt
+wait 200
+
+# 7. Rough wood crate pile CONTROL (roughness >= 0.85, metallic = 0 -> must be 0.0% changed)
+set time 12 0
+goto pos 10529 -1618 -1654
+cam look 2000
+cam cut
+cam world 417 2188 125
+wait 34
+cam hold
+wait 600
+reflections sky
+wait 400
+shot pbr-wood-ctrl-sky
+wait 200
+reflections rt
+wait 500
+shot pbr-wood-ctrl-rt
+wait 200

@@ -85,6 +85,7 @@ class WorldView {
     void setLampNearKnee(float knee) { sGlobal.setLampNearKnee(knee); }
     void setVsmLampSides(uint32_t sides) { sGlobal.setVsmLampSides(sides); }
     void setVsmStudy(uint32_t bits) { sGlobal.setVsmStudy(bits); }
+    void setReflectionsFlags(bool probeSpecular, bool surfaceRefl) { sGlobal.setReflectionsFlags(probeSpecular, surfaceRefl); }
     void setWindEnabled(bool enabled, uint64_t period);
     void setFog(const Tempest::StorageImage& lut, const Tempest::StorageImage& lutMs);
     void setFogOcclusion(const Tempest::StorageImage* occlusion) { sGlobal.setFogOcclusion(occlusion); }

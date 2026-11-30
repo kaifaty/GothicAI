@@ -17,6 +17,17 @@ float materialSpecularWeight(float roughness, float metallic) {
   return mix(1.0 - smoothstep(0.5, 0.8, roughness), 1.0, metallic);
   }
 
+// Share of PBR environment specular handled by traced surface reflections (step 2b) vs L2 GI probes
+// (step 2a). Matches UE5 Lumen Reflections' physical roughness split: smooth glass, wet stone,
+// water-film surfaces and polished metal (roughness <= 0.30) take 100% traced RT reflections;
+// medium-rough brushed/weathered metals transition smoothly into noise-free directional L2 GI probes
+// over 0.30..0.45; rough dielectrics remain untouched (0.0) by materialSpecularWeight.
+float surfaceReflWeight(float roughness, float metallic) {
+  if(materialSpecularWeight(roughness, metallic) <= 0.0)
+    return 0.0;
+  return 1.0 - smoothstep(0.30, 0.45, roughness);
+  }
+
 vec3 materialSpecular(vec3 normal, vec3 view, vec3 light, vec3 f0, float roughness) {
   const float noL = max(dot(normal, light), 0.0);
   const float noV = max(dot(normal, view), 0.0);

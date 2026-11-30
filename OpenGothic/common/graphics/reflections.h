@@ -105,4 +105,20 @@ inline float ssrEdgeFade(float u, float v) {
   return smoothstep(0.0f, 0.08f, ex) * smoothstep(0.0f, 0.08f, ey);
   }
 
+// CPU mirror of materialSpecularWeight(roughness, metallic) in shader/lighting/material_brdf.glsl.
+inline float materialSpecularWeight(float roughness, float metallic) {
+  const float dielec = 1.0f - smoothstep(0.5f, 0.8f, roughness);
+  return dielec + (1.0f - dielec) * std::clamp(metallic, 0.0f, 1.0f);
+  }
+
+// CPU mirror of surfaceReflWeight(roughness, metallic) in shader/lighting/material_brdf.glsl:
+// 1.0 for smooth/glossy PBR (roughness <= 0.30: glass, wet stone, polished metal), smooth handoff to
+// directional L2 GI probes over 0.30..0.45 (matches UE5 Lumen Reflections cutoff, avoiding 1-spp blotches
+// on thin brushed metals), 0.0 for rough dielectrics excluded by materialSpecularWeight.
+inline float surfaceReflWeight(float roughness, float metallic) {
+  if(materialSpecularWeight(roughness, metallic) <= 0.0f)
+    return 0.0f;
+  return 1.0f - smoothstep(0.30f, 0.45f, roughness);
+  }
+
 } // namespace Reflections

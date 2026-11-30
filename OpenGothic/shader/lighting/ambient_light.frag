@@ -142,8 +142,10 @@ void main() {
     // The existing sky LUT has no roughness mips. Its diffuse convolution
     // supplies the broad lobe without another pass; split-sum attenuates it.
     const vec3 reflectedSky = mix(sharpSky, sky, orm.g*orm.g);
+    const float surfW = ((scene.viewFlags & VF_SURFACE_REFL)!=0u && !isGBufCrown(diff4.a) && !isGBufFoliage(diff4.a))
+                          ? surfaceReflWeight(orm.g, orm.b) : 0.0;
     color += reflectedSky * materialEnvBrdf(materialF0(linear, orm.b), orm.g, noV) *
-             materialSpecularWeight(orm.g, orm.b);
+             materialSpecularWeight(orm.g, orm.b) * (1.0 - surfW);
     if(isGBufCrown(diff4.a)) {
       // A tree's crown (crown_light.glsl): the same light from behind a leaf comes through it, and the shade of
       // the crown's depth takes its share of all of it

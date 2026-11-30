@@ -156,11 +156,16 @@ uint probeGridPosHash(ivec3 gridPos) {
   return (gridPos.x * 18397) + (gridPos.y * 20483) + (gridPos.z * 29303);
   }
 
+// fetch the 7 packed RGBA16F L2 SH texels of a probe once so callers can evaluate multiple directions
+void probeFetchSh(in sampler2D irradiance, uint id, out vec4 t[7]) {
+  for(int i=0; i<7; ++i)
+    t[i] = texelFetch(irradiance, probeIrrTexel(id, i), 0);
+  }
+
 // irradiance/pi of the probe for a normal: 7 reads
 vec3 probeReadIrradiance(in sampler2D irradiance, uint id, vec3 n) {
   vec4 t[7];
-  for(int i=0; i<7; ++i)
-    t[i] = texelFetch(irradiance, probeIrrTexel(id, i), 0);
+  probeFetchSh(irradiance, id, t);
   return probeShEval(t, n) * (1.0/probeStoreScale);
   }
 

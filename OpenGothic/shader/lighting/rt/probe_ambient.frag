@@ -47,6 +47,10 @@ bool err       = false;
 #if defined(MATERIAL_MAPS)
 bool ownMaterial = false;
 float skyVisibilitySum = 0.0;
+// directional L2 GI specular (step 2a): evaluated from the same 7 SH texels already fetched per probe
+bool probeSpecOn = false;
+vec3 reflDir     = vec3(0);
+vec3 reflSum     = vec3(0);
 // a leaf of a tree's crown (crown_light.glsl): the light of the same probes on a surface that faces away from the eye
 bool crownThrough = false;
 vec3 throughDir   = vec3(0);
@@ -118,13 +122,17 @@ void addProbe(vec3 wpos, uint probeId, uint bits, vec3 pixelPos, vec3 pixelNorm)
   if((bits & BAD_BIT)!=0)
     weight *= 0.00001;
 
-  colorSum.rgb += probeReadIrradiance(probesLighting, probeId, pixelNorm) * weight;
+  vec4 sh[7];
+  probeFetchSh(probesLighting, probeId, sh);
+  colorSum.rgb += probeShEval(sh, pixelNorm) * (1.0/probeStoreScale) * weight;
   colorSum.w   += weight;
 #if defined(MATERIAL_MAPS)
   if(ownMaterial)
     skyVisibilitySum += probeReadSkyVisibility(bits, pixelNorm) * weight;
+  if(probeSpecOn)
+    reflSum += probeShEval(sh, reflDir) * (1.0/probeStoreScale) * weight;
   if(crownThrough)
-    throughSum += probeReadIrradiance(probesLighting, probeId, throughDir) * weight;
+    throughSum += probeShEval(sh, throughDir) * (1.0/probeStoreScale) * weight;
 #endif
   }
 
@@ -196,11 +204,18 @@ void main() {
   const vec3  pos     = basePos + norm*probeCageBias;
 #if defined(MATERIAL_MAPS)
   const bool  crown   = ownMaterial && isGBufCrown(diff4.a);
+  const bool  foliage = ownMaterial && isGBufFoliage(diff4.a);
+  const vec3  viewDir = normalize(scene.camPos - basePos);
   float       through = 0.0;
-  if(crown && isGBufFoliage(diff4.a)) {
-    throughDir   = normalize(basePos - scene.camPos);
-    through      = crownSkyThrough(ormG.b, norm, -throughDir);
+  if(crown && foliage) {
+    throughDir   = -viewDir;
+    through      = crownSkyThrough(ormG.b, norm, viewDir);
     crownThrough = through>0.0;
+    }
+  if(ownMaterial && !isGBufEye(diff4.a) && !crown && !foliage &&
+     materialSpecularWeight(orm.g, orm.b)>0.0 && (scene.viewFlags & VF_PROBE_SPECULAR)!=0u) {
+    probeSpecOn = true;
+    reflDir     = reflect(-viewDir, norm);
     }
 #endif
 
@@ -213,6 +228,8 @@ void main() {
     colorSum.w   = 1;  // * Fd_Lambert is accounted in integration
 #if defined(MATERIAL_MAPS)
     skyVisibilitySum = 1.0;
+    if(probeSpecOn)
+      reflSum = probeReadIrradiance(probesLighting, 0, reflDir);
     if(crownThrough)
       throughSum = probeReadIrradiance(probesLighting, 0, throughDir);
 #endif
@@ -220,6 +237,8 @@ void main() {
     colorSum.rgb = colorSum.rgb/max(colorSum.w, minW);
 #if defined(MATERIAL_MAPS)
     skyVisibilitySum /= max(colorSum.w, minW);
+    if(probeSpecOn)
+      reflSum        /= max(colorSum.w, minW);
     throughSum       /= max(colorSum.w, minW);
 #endif
     }
@@ -258,15 +277,31 @@ void main() {
     } else
   if(ownMaterial) {
     color *= orm.r * (1.0 - orm.b);
-    const vec3 view = normalize(scene.camPos - basePos);
-    const float noV = max(dot(norm, view), 0.0);
-    const vec3 reflection = reflect(-view, norm);
-    const vec3 sharpSky = textureSkyLUT(skyViewLut, vec3(0,RPlanet,0), reflection, scene.sunDir) * scene.GSunIntensity;
-    // Probe zero contains unoccluded sky only, unlike the local GI radiance.
-    const vec3 sky = probeReadIrradiance(probesLighting, 0, norm);
-    const vec3 reflectedSky = mix(sharpSky, sky, orm.g*orm.g);
-    color += reflectedSky * materialEnvBrdf(materialF0(linear, orm.b), orm.g, noV) *
-             materialSpecularWeight(orm.g, orm.b) * clamp(skyVisibilitySum, 0.0, 1.0) * ao;
+    const float specW = materialSpecularWeight(orm.g, orm.b);
+    if(specW>0.0) {
+      const float surfW   = ((scene.viewFlags & VF_SURFACE_REFL)!=0u && !crown && !foliage)
+                              ? surfaceReflWeight(orm.g, orm.b) : 0.0;
+      const float envKeep = 1.0 - surfW;
+      if(envKeep>0.0) {
+        const float noV        = max(dot(norm, viewDir), 0.0);
+        const vec3  reflection = reflect(-viewDir, norm);
+        const vec3  sharpSky   = textureSkyLUT(skyViewLut, vec3(0,RPlanet,0), reflection, scene.sunDir) * scene.GSunIntensity;
+        const float skyVis     = clamp(skyVisibilitySum, 0.0, 1.0);
+        vec3        envLight;
+        if(probeSpecOn) {
+          // Local directional L2 GI probes supply indoor reflections and ground/wall bounce outdoors;
+          // smooth surfaces blend toward sharp sky LUT only above the horizon where sky is visible.
+          const float skyMix  = skyVis * smoothstep(0.0, 0.15, reflection.y);
+          const vec3 sharpEnv = mix(reflSum, sharpSky, skyMix);
+          envLight = mix(sharpEnv, reflSum, orm.g*orm.g);
+          } else {
+          // Legacy sky-only path (`reflections sky` control).
+          const vec3 sky = probeReadIrradiance(probesLighting, 0, norm);
+          envLight = mix(sharpSky, sky, orm.g*orm.g) * skyVis;
+          }
+        color += envLight * materialEnvBrdf(materialF0(linear, orm.b), orm.g, noV) * specW * envKeep * ao;
+        }
+      }
     // a tree's crown (crown_light.glsl): the light of the probes behind a leaf comes through it under the map's
     // occlusion, and the shade of the crown's depth takes its share of all of it
     if(through>0.0)
