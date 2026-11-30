@@ -1,14 +1,55 @@
 #include "modbridge.h"
 
+#include "gothic.h"
 #include "jsonwriter.h"
 #include "modkit/contentregistry.h"
 #include "modkit/modhost.h"
 #include "modkit/modnarrative.h"
 #include "world/world.h"
 
+#include <filesystem>
 #include <set>
 
 namespace ModBridge {
+
+void appendHelloWorldPack(JsonWriter& writer, const World* world) {
+  std::string gameId;
+  std::string aiPack;
+  std::error_code ec;
+
+  if(const auto* manifest = Gothic::inst().standaloneGameManifest()) {
+    gameId = manifest->id;
+    const auto& gameDir = Gothic::inst().standaloneGameDir();
+    if(!gameDir.empty()) {
+      const std::string rel = (manifest->game && !manifest->game->aiPack.empty())
+                                ? manifest->game->aiPack
+                                : std::string("ai");
+      std::filesystem::path candidate(rel);
+      if(candidate.is_relative())
+        candidate = gameDir / candidate;
+      if(std::filesystem::is_directory(candidate, ec) && !ec)
+        aiPack = candidate.lexically_normal().string();
+      ec.clear();
+      }
+    }
+
+  const modkit::ModHost* mh = (world != nullptr) ? world->modHost() : nullptr;
+  if(mh == nullptr) {
+    if(const auto* session = Gothic::inst().gameSession())
+      mh = &session->modHost();
+    }
+  if(gameId.empty() && mh != nullptr && !mh->activeGameId().empty())
+    gameId = std::string(mh->activeGameId());
+
+  writer.str("game_id", gameId)
+        .str("ai_pack", aiPack)
+        .array("ai_overlays");
+  if(mh != nullptr) {
+    for(const auto& dir : mh->aiOverlayDirs())
+      writer.item(dir.lexically_normal().string());
+    }
+  writer.endArray();
+  }
 
 std::string buildCatalogJson(const World& world) {
   const auto* mh = world.modHost();

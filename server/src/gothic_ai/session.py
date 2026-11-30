@@ -77,7 +77,7 @@ from .orders import Orders
 from .parley import Parley
 from .people_knowledge import PeopleKnowledge
 from .perception import PerceptionDesk
-from .persona import PersonaProvider, habits_of
+from .persona import PersonaProvider
 from .protocol import (
     Attached,
     Detached,
@@ -107,6 +107,7 @@ from .vanilla import VanillaQuests
 from .voice import AsrClient, AudioSource, VoiceInput
 from .whereabouts import Whereabouts
 from .witnesses import Witnesses
+from .worldpack import WorldPack, build_session_resources
 from .wrath import Wrath
 
 log = logging.getLogger("gothic_ai")
@@ -178,6 +179,7 @@ class ServerState:
         self.witnesses: Witnesses | None = None
         self.wrath: Wrath | None = None
         self.beasts: BeastDesk | None = None
+        self.world_pack: WorldPack | None = None
 
 
 @dataclass
@@ -201,6 +203,7 @@ class SessionEnv:
     tone_quick: LLMBackend | None
     source: AudioSource | None
     set_exit_code: Callable[[int], None]
+    world_pack: WorldPack | None = None
 
 
 def print_event(msg: GameMessage) -> None:
@@ -295,12 +298,18 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
     tts = env.tts
     decider = env.decider
     quick = env.quick
-    graph = env.graph
-    place_book = env.place_book
+    pack, graph, place_book, personas = build_session_resources(
+        env.world_pack,
+        link.hello,
+        game_dir=env.personas.game_dir,
+        default_graph=env.graph,
+        default_place_book=env.place_book,
+        default_personas=env.personas,
+    )
+    state.world_pack = pack
     journal = env.journal
     trace = env.trace
     done = env.done
-    personas = env.personas
     budget = env.budget
     tone_quick = env.tone_quick
     source = env.source
@@ -322,9 +331,11 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
     if not args.no_combat_barks or not args.no_mercy:
         state.combat_barks = CombatBarks(state.dialogue, hits=not args.no_combat_barks)
     # the bandits below Xardas's tower are freed of their scripted ambush: our models decide (story.py)
-    static = freed(graph.nodes.__contains__) if graph is not None else freed()
-    static = static if args.free_bandits else []
-    if graph is not None and not args.no_crimes:
+    if pack.is_gothic_default and args.free_bandits:
+        static = freed(graph.nodes.__contains__) if graph is not None else freed()
+    else:
+        static = []
+    if graph is not None and not args.no_crimes and pack.is_gothic_default:
         static += crime_law_ops(graph)
     state.story = StoryPatches(link, memory, static=static)
     # npc's we control: the body's instant reactions (behavioral model) and words for incidents
@@ -460,9 +471,10 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
             names=lambda npc: personas.cards[npc].name if npc in personas.cards else npc,
             cover=not args.no_cover,
             mercy=not args.no_mercy,
+            law_rules=pack.law,
         )
         state.dialogue.extensions.append(state.crimes)
-        if graph is not None:
+        if graph is not None and pack.is_gothic_default:
             state.crime_law = CrimeLawRuntime(link, state.crimes, graph, state.story)
         state.crime_memory = CrimeMemoryRuntime(link, state.crimes)
         state.crime_react = CrimeReact(
@@ -492,8 +504,12 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
     perception.remembered = state.sightings.targets
     state.talk.orders.last_seen = state.sightings.where_seen
     # where a place or someone is, as the npc knows it: `where` (docs/npc-tools.md М3)
-    # who and what is where, as each npc knows it from its dialogs (docs/npc-tools.md М4)
-    state.lore = lore.Lore.load(place_book, state.knowledge, link=link, desk=perception)
+    # who and what is where, as each npc knows it from its dialogs or WorldPack (docs/npc-tools.md М4)
+    state.lore = (
+        lore.Lore(pack.lore_data, place_book, state.knowledge, link=link, desk=perception)
+        if pack.lore_data is not None
+        else None
+    )
     if state.lore is not None:
         state.talk.known_names = {**state.lore.names, **state.talk.known_names}
         state.dialogue.extensions.append(state.lore)
@@ -562,7 +578,7 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
         state.dialogue.extensions.append(state.chests)
         state.deals.in_chests = state.chests.in_chests
     talk.on_talk_end.append(state.deals.end)
-    if args.wrath or args.scenario == "wrath":
+    if pack.is_gothic_default and (args.wrath or args.scenario == "wrath"):
         # insult Xardas enough and he raises you as a skeleton (on by default, --no-wrath turns it off)
         state.wrath = Wrath(link, state.dialogue, journal=journal)
         state.dialogue.extensions.append(state.wrath)
@@ -889,7 +905,7 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
             GameApplier(link, native_body=lambda npc: _native_combat_available(link, bodypilot, npc)),
             agenda_of=agenda_of,
             routine_of=link.routine,
-            habits_of=habits_of,
+            habits_of=personas.habits_of,
             view_of=perception.english,
             # each npc's character, from its card (characters.py)
             builder=SituationBuilder(traits=Traits(personas.cards), places=place_book),

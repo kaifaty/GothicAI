@@ -18,7 +18,8 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 # story_program), v24: choices in the director's dialogs (steps choice, clear_choices; debug choices, talk,
 # menu, menu_pick), v25: story_program.own (the scripts' program under the director's), v26: the director's
 # lines in the npc's voice (line_voice).
-PROTOCOL_VERSION = 67
+PROTOCOL_VERSION = 68
+WORLDPACK_PROTOCOL = 68  # hello.game_id, hello.ai_pack and hello.ai_overlays
 MODKIT_PROTOCOL = 66  # mod_catalog, mod_fact and mod item metadata in snapshot
 NOISE_PROTOCOL = 36  # npc_event noise and npc_act investigate
 TRACE_PROTOCOL = 37  # visible physical traces and game time on noise events
@@ -67,6 +68,9 @@ class Hello(_GameMessage):
     client: str
     codepage: str
     body_net: BodyNet | None = None
+    game_id: str = ""
+    ai_pack: str = ""
+    ai_overlays: list[str] = Field(default_factory=list)
 
 
 class BodyPolicy(_GameMessage):

@@ -24,6 +24,7 @@ from .protocol import Mood
 
 if TYPE_CHECKING:
     from .cast import Person
+    from .worldpack import WorldMeta, WorldPack
 
 log = logging.getLogger(__name__)
 
@@ -54,7 +55,7 @@ RULES = """Как отвечать:
 - Коротко: 1–3 предложения, не больше 40 слов.
 - Только русский язык. Без markdown, списков, эмодзи и описаний действий в звёздочках.
 - Никогда не выходи из роли и не говори, что ты ИИ, модель или персонаж игры.
-- Ты ничего не знаешь о реальном мире за пределами мира Готики;
+- Ты ничего не знаешь о реальном мире за пределами {world_boundary};
   на такие вопросы отвечай в образе, с недоумением.
 - Что ты знаешь о мире и своих делах, сказано в обстановке («Что ты знаешь»), подробности даст recall.
   Будущего ты не знаешь: что случится дальше и чем всё кончится, тебе неизвестно, даже если кажется, что
@@ -201,24 +202,44 @@ def person_parts(person: Person) -> list[str]:
     return parts
 
 
-def biography(npc: str, name: str, card: Card | None = None) -> str:
+def biography(
+    npc: str,
+    name: str,
+    card: Card | None = None,
+    *,
+    biographies: Mapping[str, str] | None = None,
+    resident_fallback: str = "житель острова Хоринис",
+) -> str:
     """Who the npc is, to it («Ты — …»): a hand-written biography, else its character card (characters.py),
     else its name."""
-    bio = BIOGRAPHIES.get(npc.upper())
+    bio_map = BIOGRAPHIES if biographies is None else biographies
+    bio = bio_map.get(npc.upper())
     if bio is not None:
         return bio
-    return f"{card.ru}\n{card.traits_ru()}" if card is not None else f"Ты — {name}, житель острова Хоринис."
+    return f"{card.ru}\n{card.traits_ru()}" if card is not None else f"Ты — {name}, {resident_fallback}."
 
 
 def render_instructions(
-    npc: str, name: str, sample_lines: list[str], card: Card | None = None, about: list[str] | None = None
+    npc: str,
+    name: str,
+    sample_lines: list[str],
+    card: Card | None = None,
+    about: list[str] | None = None,
+    *,
+    meta: WorldMeta | None = None,
+    biographies: Mapping[str, str] | None = None,
 ) -> str:
+    setting = meta.setting_ru if meta is not None else "в мире Gothic 2: Ночь Ворона (остров Хоринис)"
+    hero_intro = (
+        meta.hero_intro_ru if meta is not None else "С тобой говорит главный герой — безымянный герой."
+    )
+    resident = meta.resident_fallback_ru if meta is not None else "житель острова Хоринис"
+    boundary = meta.world_boundary_ru if meta is not None else "мира Готики"
     parts = [
-        f"Ты играешь персонажа по имени {name} в мире Gothic 2: Ночь Ворона (остров Хоринис). "
-        "С тобой говорит главный герой — безымянный герой.",
-        biography(npc, name, card),
+        f"Ты играешь персонажа по имени {name} {setting}. {hero_intro}",
+        biography(npc, name, card, biographies=biographies, resident_fallback=resident),
         *(about or []),
-        RULES.format(name=name),
+        RULES.format(name=name, world_boundary=boundary),
     ]
     if sample_lines:
         examples = "\n".join(f"- {line}" for line in sample_lines)
@@ -241,9 +262,24 @@ class PersonaProvider:
         game_dir: Path | None,
         cards: Mapping[str, Card] | None = None,
         people: Callable[[str], Person | None] = lambda npc: None,
+        *,
+        world_pack: WorldPack | None = None,
     ) -> None:
-        self.game_dir = game_dir
-        self.cards = characters.load() if cards is None else cards  # gamedata/characters.json
+        self.world_pack = world_pack
+        self.game_dir = game_dir if (world_pack is None or world_pack.read_original_lines) else None
+        if cards is not None:
+            self.cards = cards
+        elif world_pack is not None:
+            self.cards = world_pack.cards
+        else:
+            self.cards = characters.load()  # gamedata/characters.json
+        self._meta = world_pack.meta if world_pack is not None else None
+        self._biographies: Mapping[str, str] = (
+            world_pack.biographies if world_pack is not None else BIOGRAPHIES
+        )
+        self._voices: Mapping[str, str] = world_pack.voices if world_pack is not None else VOICES
+        self._traits: Mapping[str, str] = world_pack.traits if world_pack is not None else TRAITS
+        self._habits: Mapping[str, list[Habit]] = world_pack.habits if world_pack is not None else HABITS
         self.people = people  # the director's characters on this branch (cast.py), by id
         self._lines: dict[str, str] | None = None  # the game's dialog lines, read once (gamedata/ou.py)
         self._lines_read = False
@@ -251,6 +287,9 @@ class PersonaProvider:
         self._lines_warned = False
         self._lines_loading = False
         self._lines_lock = threading.Condition()
+
+    def habits_of(self, npc: str) -> list[Habit]:
+        return list(self._habits.get(npc.upper(), ()))
 
     def warm(self) -> None:
         """Read the game's lines ahead, in a thread of its own (cli.py): reading takes seconds, and the first
@@ -309,12 +348,19 @@ class PersonaProvider:
         """Who the npc is, for a prompt written for someone else (a scene of two, gossip.py). Its card speaks
         to it in the second person, hence the header."""
         npc = npc.upper()
+        resident = self._meta.resident_fallback_ru if self._meta is not None else "житель острова Хоринис"
         if (person := self.people(npc)) is not None:
             whom = "неё самой" if "woman" in person.voice.lower() else "него самого"
             return "\n".join(
                 [
                     f"Карточка {name} (написана для {whom}: «ты» — это {name}):",
-                    biography(npc, name, person.card(npc, name)),
+                    biography(
+                        npc,
+                        name,
+                        person.card(npc, name),
+                        biographies=self._biographies,
+                        resident_fallback=resident,
+                    ),
                 ]
                 + ([person.past] if person.past else [])
             )
@@ -324,7 +370,13 @@ class PersonaProvider:
         whom = "неё самой" if index in FEMALE_INDEXES else "него самого"
         parts = [
             f"Карточка {name} (написана для {whom}: «ты» — это {name}):",
-            biography(npc, name, self.cards.get(npc)),
+            biography(
+                npc,
+                name,
+                self.cards.get(npc),
+                biographies=self._biographies,
+                resident_fallback=resident,
+            ),
         ]
         if samples:
             parts.append(f"Так {name} говорит в игре:")
@@ -336,7 +388,7 @@ class PersonaProvider:
         woman's by the original actor (`index`)."""
         card = self.cards.get(npc)
         return (
-            VOICES.get(npc)
+            self._voices.get(npc)
             or getattr(card, "voice", "")
             or (FEMALE_VOICE if index in FEMALE_INDEXES else DEFAULT_VOICE)
         )
@@ -348,9 +400,16 @@ class PersonaProvider:
         return Persona(
             npc,
             name,
-            render_instructions(npc, name, list(samples), card),
+            render_instructions(
+                npc,
+                name,
+                list(samples),
+                card,
+                meta=self._meta,
+                biographies=self._biographies,
+            ),
             self._voice(npc, index),
-            TRAITS.get(npc) or (card.en if card else None),
+            self._traits.get(npc) or (card.en if card else None),
         )
 
     @cache  # noqa: B019 - one provider per server run; a character of another branch is another person
@@ -360,7 +419,15 @@ class PersonaProvider:
         return Persona(
             npc,
             name,
-            render_instructions(npc, name, [], person.card(npc, name), person_parts(person)),
+            render_instructions(
+                npc,
+                name,
+                [],
+                person.card(npc, name),
+                person_parts(person),
+                meta=self._meta,
+                biographies=self._biographies,
+            ),
             person.voice,
             person.en,
             voice_key(npc, person.voice),

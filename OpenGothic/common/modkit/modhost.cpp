@@ -975,6 +975,20 @@ bool ModHost::loadResolvedMods(const std::map<std::string, std::filesystem::path
   return true;
   }
 
+std::vector<std::filesystem::path> ModHost::aiOverlayDirs() const {
+  std::vector<std::filesystem::path> out;
+  std::error_code ec;
+  for(const auto& m : mods) {
+    if(!m->enabled || m->manifest.kind == ModKind::Game || m->rootDir.empty())
+      continue;
+    const auto aiDir = m->rootDir / "ai";
+    if(std::filesystem::is_directory(aiDir, ec) && !ec)
+      out.push_back(aiDir);
+    ec.clear();
+    }
+  return out;
+  }
+
 std::vector<ModStatus> ModHost::statuses() const {
   std::vector<ModStatus> out;
   out.reserve(mods.size());

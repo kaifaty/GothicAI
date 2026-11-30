@@ -22,6 +22,8 @@ from .mercy import fresh_surrender, fresh_yield
 from .people_knowledge import rumor_subject
 from .promise_breach import silence_facts
 from .protocol import DeedItem, DeedSnapshot, GameMessage, HeroDeed, NpcRoster, NpcViews, Session, Snapshot
+from .worldpack import Community as Community
+from .worldpack import LawRules, default_law_rules
 
 if TYPE_CHECKING:
     from .blame import Blame
@@ -53,20 +55,7 @@ PUBLIC_GUILDS = {-1, 0, 15}  # absent, GIL_NONE, GIL_PUBLIC
 TOUGH_GUILDS = {6, 7, 9, 13}  # GIL_DJG, GIL_SLD, GIL_BDT, GIL_PIR (C_NpcIsToughGuy)
 
 
-@dataclass(frozen=True)
-class Community:
-    name: str
-    helper: str
-    lawkeepers: tuple[str, ...]
-
-
-COMMUNITIES = {
-    "city": Community("город", "C_NPCBELONGSTOCITY", ("MIL_311_ANDRE", "PAL_200_HAGEN")),
-    "farm": Community("ферма", "C_NPCBELONGSTOFARM", ("SLD_800_LEE",)),
-    "monastery": Community("монастырь", "C_NPCBELONGSTOMONASTERY", ("KDF_504_PARLAN",)),
-    "oldcamp": Community("старый лагерь", "C_NPCBELONGSTOOLDCAMP", ("PAL_250_GAROND",)),
-    "bl": Community("бандиты", "C_NPCBELONGSTOBL", ()),
-}
+COMMUNITIES = default_law_rules().communities
 
 
 def _inventory(items: Iterable[DeedItem | Mapping[str, Any]]) -> Counter[str]:
@@ -115,9 +104,11 @@ class Crimes:
         names: Callable[[str], str] | None = None,
         cover: bool = True,
         mercy: bool = True,
+        law_rules: LawRules | None = None,
     ) -> None:
         self.link = link
         self.chronicle = chronicle
+        self.law_rules = law_rules or default_law_rules()
         self.graph = graph
         self.dialogue = dialogue
         self.places = places
@@ -412,9 +403,9 @@ class Crimes:
     def _person_community(self, npc: str) -> str | None:
         person = self.people.get(npc.upper(), {})
         guild = int(person.get("guild", -1))
-        if guild in {1, 2, 3} and "npctype" not in person:
+        if guild in self.law_rules.ambiguous_guilds() and "npctype" not in person:
             return None  # do not mistake an OldCamp member for a townsman before reading its type
-        return self.community(guild, int(person.get("npctype", 0)))
+        return self.community(guild, int(person.get("npctype", 0)), npc=npc)
 
     async def prepare(self, npc: str) -> None:
         npc = npc.upper()
@@ -637,7 +628,7 @@ class Crimes:
         return None
 
     def lawkeepers(self, community: str | None) -> tuple[str, ...]:
-        definition = COMMUNITIES.get(community or "")
+        definition = self.law_rules.communities.get(community or "")
         if definition is None:
             return ()
         if self.graph is None:
@@ -646,25 +637,22 @@ class Crimes:
         found = {node.npc for node in self.graph.nodes.values() if node.id.endswith("_PETZMASTER")}
         return tuple(npc for npc in definition.lawkeepers if npc in found)
 
-    def community(self, guild: int, npctype: int = 0) -> str | None:
-        """The vanilla community of a victim; a guild-only owner has ordinary NPCTYPE 0."""
+    def community(self, guild: int, npctype: int = 0, *, npc: str = "") -> str | None:
+        """The community of a victim; a guild-only owner has ordinary NPCTYPE 0."""
+        communities = self.law_rules.communities
         if self.graph is not None:
-            for key, definition in COMMUNITIES.items():
+            for key, definition in communities.items():
+                if not definition.helper:
+                    continue
                 function = self.graph.functions.get(definition.helper)
                 if function and function.get("lifted"):
                     if self._community_expr(function["body"], guild, npctype):
                         return key
             # Missing helpers in a partial graph do not make ordinary people stateless.
-        if guild in {1, 2, 3}:
-            fallback = "oldcamp" if npctype in {3, 4} else "city"
-        elif guild in {7, 8}:
-            fallback = "farm"
-        elif guild in {4, 5}:
-            fallback = "monastery"
-        else:
-            fallback = "bl" if npctype in {5, 7} else None
+        fallback = self.law_rules.match_community(guild, npctype, npc=npc)
         if fallback is not None and self.graph is not None:
-            function = self.graph.functions.get(COMMUNITIES[fallback].helper)
+            helper = communities[fallback].helper
+            function = self.graph.functions.get(helper) if helper else None
             if function and function.get("lifted"):
                 return None  # the actual DAT's helper rejected this vanilla fallback
         return fallback
@@ -778,7 +766,7 @@ class Crimes:
                     ):
                         return self._noncrime(deed.id)
                 victim = owner
-                community = self.community(guild, npctype)
+                community = self.community(guild, npctype, npc=owner)
                 kind = "theft"
             case "attack":
                 if not victim:
@@ -795,7 +783,7 @@ class Crimes:
                     or deed.victim_guild in TOUGH_GUILDS
                 ):
                     return self._noncrime(deed.id)
-                community = self.community(deed.victim_guild, deed.victim_npctype)
+                community = self.community(deed.victim_guild, deed.victim_npctype, npc=victim)
                 kind = "attack"
                 if betrayal:
                     extra["yield_broken"] = True
@@ -814,7 +802,7 @@ class Crimes:
                             candidate
                             for npc in deed.witnesses_metadata
                             if self._npc(npc.npc) in witnesses
-                            if (candidate := self.community(npc.guild, npc.npctype)) is not None
+                            if (candidate := self.community(npc.guild, npc.npctype, npc=npc.npc)) is not None
                         ),
                         None,
                     )
@@ -822,7 +810,7 @@ class Crimes:
                     return self._noncrime(deed.id)
                 else:
                     kind = "murder"
-                    community = self.community(deed.victim_guild, deed.victim_npctype)
+                    community = self.community(deed.victim_guild, deed.victim_npctype, npc=victim)
                     if self.mercy and fresh_surrender(
                         self.chronicle, victim, deed.day * 1440 + deed.hour * 60 + deed.minute,
                     ):
@@ -847,7 +835,7 @@ class Crimes:
                 if outcome is None or not victim:
                     return None
                 kind, owner = "theft", victim
-                community = self.community(deed.victim_guild, deed.victim_npctype)
+                community = self.community(deed.victim_guild, deed.victim_npctype, npc=victim)
                 extra = {"method": "pickpocket", "outcome": outcome}
                 gains = _inventory(deed.inventory_after) - _inventory(deed.inventory_before)
                 if outcome == "success":
