@@ -13,6 +13,9 @@ namespace modkit {
 
 using detail::popLuaError;
 using detail::pushItemProps;
+using detail::rawFieldBool;
+using detail::rawFieldNumber;
+using detail::rawFieldString;
 using detail::readLuaItemProps;
 using detail::runtimeFromUpvalue;
 
@@ -20,37 +23,21 @@ namespace {
 
 std::string readLuaStrField(lua_State* L, int tblIdx, const char* key) {
   std::string out;
-  lua_getfield(L, tblIdx, key);
-  if(lua_type(L, -1) == LUA_TSTRING) {
-    size_t l = 0;
-    const char* s = lua_tolstring(L, -1, &l);
-    out.assign(s, l);
-    }
-  lua_pop(L, 1);
+  rawFieldString(L, tblIdx, key, out);
   return out;
   }
 
 bool readLuaOptNumField(lua_State* L, int tblIdx, const char* key, double& out) {
-  lua_getfield(L, tblIdx, key);
-  const bool ok = (lua_type(L, -1) == LUA_TNUMBER);
-  if(ok)
-    out = lua_tonumber(L, -1);
-  lua_pop(L, 1);
-  return ok;
+  return rawFieldNumber(L, tblIdx, key, out);
   }
 
 bool readLuaOptBoolField(lua_State* L, int tblIdx, const char* key, bool& out) {
-  lua_getfield(L, tblIdx, key);
-  const bool ok = lua_isboolean(L, -1) != 0;
-  if(ok)
-    out = (lua_toboolean(L, -1) != 0);
-  lua_pop(L, 1);
-  return ok;
+  return rawFieldBool(L, tblIdx, key, out);
   }
 
 void parseOptionListFromLua(lua_State* L, int tblIdx, const char* fieldName,
                             std::vector<UiOptionItem>& out, size_t maxCount) {
-  lua_getfield(L, tblIdx, fieldName);
+  lua_rawgetfield(L, tblIdx, fieldName);
   if(lua_istable(L, -1)) {
     const int n = std::min(lua_objlen(L, -1), int(maxCount));
     for(int i = 1; i <= n; ++i) {
@@ -176,7 +163,7 @@ void parseUiNodeListFromLua(lua_State* L, int listIdx, std::vector<UiNode>& out,
           node.label = node.text.empty() ? node.id : node.text;
 
         if(depth + 1u < UiLimits::MaxDepth && budget > 0) {
-          lua_getfield(L, nIdx, "children");
+          lua_rawgetfield(L, nIdx, "children");
           if(lua_istable(L, -1))
             parseUiNodeListFromLua(L, -1, node.children, depth + 1u, budget);
           lua_pop(L, 1);
@@ -203,14 +190,14 @@ PanelSpec parsePanelSpecFromLua(lua_State* L, int idx) {
   if(readLuaOptNumField(L, absIdx, "height", numVal))
     spec.height = int32_t(std::lround(numVal));
 
-  lua_getfield(L, absIdx, "body");
+  lua_rawgetfield(L, absIdx, "body");
   if(lua_istable(L, -1)) {
     uint32_t budget = UiLimits::MaxPanelNodes;
     parseUiNodeListFromLua(L, -1, spec.body, 0, budget);
     }
   lua_pop(L, 1);
 
-  lua_getfield(L, absIdx, "rows");
+  lua_rawgetfield(L, absIdx, "rows");
   if(lua_istable(L, -1)) {
     const int n = std::min(lua_objlen(L, -1), 64);
     for(int i = 1; i <= n; ++i) {
@@ -231,7 +218,7 @@ PanelSpec parsePanelSpecFromLua(lua_State* L, int idx) {
     }
   lua_pop(L, 1);
 
-  lua_getfield(L, absIdx, "actions");
+  lua_rawgetfield(L, absIdx, "actions");
   if(lua_istable(L, -1)) {
     const int n = std::min(lua_objlen(L, -1), 16);
     for(int i = 1; i <= n; ++i) {
@@ -290,7 +277,7 @@ HudWidgetSpec parseHudSpecFromLua(lua_State* L, int idx, std::string_view ownerM
   if(readLuaOptBoolField(L, absIdx, "visible", vis))
     spec.visible = vis;
 
-  lua_getfield(L, absIdx, "body");
+  lua_rawgetfield(L, absIdx, "body");
   if(lua_istable(L, -1)) {
     uint32_t budget = UiLimits::MaxHudNodes;
     parseUiNodeListFromLua(L, -1, spec.body, 0, budget);
@@ -300,13 +287,6 @@ HudWidgetSpec parseHudSpecFromLua(lua_State* L, int idx, std::string_view ownerM
   sanitizeHudSpec(spec);
   return spec;
   }
-
-struct ReadOnlyGuard final {
-  bool& flag;
-  bool  prev;
-  explicit ReadOnlyGuard(bool& f) : flag(f), prev(f) { flag = true; }
-  ~ReadOnlyGuard() { flag = prev; }
-  };
 
 } // namespace
 
@@ -456,9 +436,18 @@ DamageHookResult ModHost::evaluateDamageCalculate(IWorldAdapter& world, const Da
   if(!hasDamageHook())
     return res;
 
-  auto* prevWorld = currentWorld;
-  currentWorld = &world;
-  ReadOnlyGuard roGuard(inReadOnlyHook);
+  detail::ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
+  detail::ScopeValue<bool>           roScope(inReadOnlyHook, true);
+
+  struct DamageCtx final {
+    const DamageHookInput* in          = nullptr;
+    int32_t                curDamage   = 0;
+    bool                   curCritical = false;
+    bool                   hasDamage   = false;
+    int32_t                outDamage   = 0;
+    bool                   hasCritical = false;
+    bool                   outCritical = false;
+    };
 
   for(auto& mod : mods) {
     if(!mod->enabled || mod->L == nullptr)
@@ -469,70 +458,67 @@ DamageHookResult ModHost::evaluateDamageCalculate(IWorldAdapter& world, const Da
     for(int fnRef : it->second) {
       if(!mod->enabled)
         break;
-      lua_State* L = mod->L;
-      lua_getref(L, fnRef);
-      lua_newtable(L);
-      lua_pushnumber(L, double(in.attacker.raw));                         lua_setfield(L, -2, "attacker");
-      lua_pushlstring(L, in.attackerSymbol.data(), in.attackerSymbol.size()); lua_setfield(L, -2, "attacker_symbol");
-      lua_pushnumber(L, double(in.victim.raw));                           lua_setfield(L, -2, "victim");
-      lua_pushlstring(L, in.victimSymbol.data(), in.victimSymbol.size()); lua_setfield(L, -2, "victim_symbol");
-      lua_pushlstring(L, in.kind.data(), in.kind.size());                 lua_setfield(L, -2, "kind");
-      lua_pushlstring(L, in.weaponId.data(), in.weaponId.size());         lua_setfield(L, -2, "weapon_id");
-      lua_pushnumber(L, double(in.weaponUid.raw));                        lua_setfield(L, -2, "weapon_uid");
-      if(in.weaponProps.has_value()) {
-        pushItemProps(L, *in.weaponProps);
-        lua_setfield(L, -2, "weapon_props");
-        }
-      lua_pushnumber(L, double(in.spellId));                              lua_setfield(L, -2, "spell_id");
-      lua_pushnumber(L, double(in.baseDamage));                           lua_setfield(L, -2, "base_damage");
-      lua_pushnumber(L, double(res.damage));                              lua_setfield(L, -2, "current_damage");
-      lua_pushboolean(L, res.critical ? 1 : 0);                           lua_setfield(L, -2, "critical");
-      lua_pushboolean(L, in.invincible ? 1 : 0);                          lua_setfield(L, -2, "invincible");
-
-      currentMod = mod.get();
-      int status = LUA_OK;
-      {
-        WatchdogGuard guard(watchdog, L, config.syncHookBudgetUs);
-        status = lua_pcall(L, 1, 1, 0);
-      }
-      currentMod = nullptr;
-
-      if(status != LUA_OK) {
-        recordFault(*mod, popLuaError(L));
-        continue;
-        }
-      mod->consecutiveFault = 0;
-
-      if(lua_isnumber(L, -1)) {
-        const double d = lua_tonumber(L, -1);
-        if(std::isfinite(d)) {
-          res.damage   = std::max<int32_t>(0, int32_t(std::lround(d)));
-          res.modified = true;
-          }
-        }
-      else if(lua_istable(L, -1)) {
-        lua_getfield(L, -1, "damage");
-        if(lua_isnumber(L, -1)) {
-          const double d = lua_tonumber(L, -1);
-          if(std::isfinite(d)) {
-            res.damage   = std::max<int32_t>(0, int32_t(std::lround(d)));
-            res.modified = true;
+      DamageCtx ctx{&in, res.damage, res.critical, false, 0, false, false};
+      const bool ok = invokeProtected(
+        *mod, fnRef, 1, config.syncHookBudgetUs,
+        [](lua_State* s, void* ud) -> int {
+          auto* c = static_cast<DamageCtx*>(ud);
+          const auto& d = *c->in;
+          lua_newtable(s);
+          lua_pushnumber(s, double(d.attacker.raw));                           lua_rawsetfield(s, -2, "attacker");
+          lua_pushlstring(s, d.attackerSymbol.data(), d.attackerSymbol.size()); lua_rawsetfield(s, -2, "attacker_symbol");
+          lua_pushnumber(s, double(d.victim.raw));                             lua_rawsetfield(s, -2, "victim");
+          lua_pushlstring(s, d.victimSymbol.data(), d.victimSymbol.size());     lua_rawsetfield(s, -2, "victim_symbol");
+          lua_pushlstring(s, d.kind.data(), d.kind.size());                     lua_rawsetfield(s, -2, "kind");
+          lua_pushlstring(s, d.weaponId.data(), d.weaponId.size());             lua_rawsetfield(s, -2, "weapon_id");
+          lua_pushnumber(s, double(d.weaponUid.raw));                           lua_rawsetfield(s, -2, "weapon_uid");
+          if(d.weaponProps.has_value()) {
+            pushItemProps(s, *d.weaponProps);
+            lua_rawsetfield(s, -2, "weapon_props");
             }
-          }
-        lua_pop(L, 1);
-
-        lua_getfield(L, -1, "critical");
-        if(lua_isboolean(L, -1)) {
-          res.critical = (lua_toboolean(L, -1) != 0);
+          lua_pushnumber(s, double(d.spellId));                                 lua_rawsetfield(s, -2, "spell_id");
+          lua_pushnumber(s, double(d.baseDamage));                              lua_rawsetfield(s, -2, "base_damage");
+          lua_pushnumber(s, double(c->curDamage));                              lua_rawsetfield(s, -2, "current_damage");
+          lua_pushboolean(s, c->curCritical ? 1 : 0);                           lua_rawsetfield(s, -2, "critical");
+          lua_pushboolean(s, d.invincible ? 1 : 0);                             lua_rawsetfield(s, -2, "invincible");
+          return 1;
+          },
+        [](lua_State* s, void* ud, int baseIdx) {
+          auto* c = static_cast<DamageCtx*>(ud);
+          if(lua_type(s, baseIdx) == LUA_TNUMBER) {
+            const double d = lua_tonumber(s, baseIdx);
+            if(std::isfinite(d)) {
+              c->outDamage = std::max<int32_t>(0, int32_t(std::lround(d)));
+              c->hasDamage = true;
+              }
+            }
+          else if(lua_istable(s, baseIdx)) {
+            double d = 0.0;
+            if(rawFieldNumber(s, baseIdx, "damage", d)) {
+              c->outDamage = std::max<int32_t>(0, int32_t(std::lround(d)));
+              c->hasDamage = true;
+              }
+            bool crit = false;
+            if(rawFieldBool(s, baseIdx, "critical", crit)) {
+              c->outCritical = crit;
+              c->hasCritical = true;
+              }
+            }
+          },
+        &ctx);
+      if(ok) {
+        if(ctx.hasDamage) {
+          res.damage   = ctx.outDamage;
           res.modified = true;
           }
-        lua_pop(L, 1);
+        if(ctx.hasCritical) {
+          res.critical = ctx.outCritical;
+          res.modified = true;
+          }
         }
-      lua_pop(L, 1);
       }
     }
 
-  currentWorld = prevWorld;
   return res;
   }
 
@@ -541,9 +527,17 @@ SpellCastHookResult ModHost::evaluateSpellCast(IWorldAdapter& world, const Spell
   if(!hasSpellCastHook())
     return res;
 
-  auto* prevWorld = currentWorld;
-  currentWorld = &world;
-  ReadOnlyGuard roGuard(inReadOnlyHook);
+  detail::ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
+  detail::ScopeValue<bool>           roScope(inReadOnlyHook, true);
+
+  struct SpellCastCtx final {
+    const SpellCastHookInput* in          = nullptr;
+    bool                      cancelled   = false;
+    bool                      hasScale    = false;
+    float                     damageScale = 1.f;
+    bool                      hasBonus    = false;
+    int32_t                   bonusDamage = 0;
+    };
 
   for(auto& mod : mods) {
     if(!mod->enabled || mod->L == nullptr || res.cancelled)
@@ -554,66 +548,62 @@ SpellCastHookResult ModHost::evaluateSpellCast(IWorldAdapter& world, const Spell
     for(int fnRef : it->second) {
       if(!mod->enabled || res.cancelled)
         break;
-      lua_State* L = mod->L;
-      lua_getref(L, fnRef);
-      lua_newtable(L);
-      lua_pushnumber(L, double(in.caster.raw));                           lua_setfield(L, -2, "caster");
-      lua_pushlstring(L, in.casterSymbol.data(), in.casterSymbol.size()); lua_setfield(L, -2, "caster_symbol");
-      lua_pushnumber(L, double(in.target.raw));                           lua_setfield(L, -2, "target");
-      lua_pushlstring(L, in.targetSymbol.data(), in.targetSymbol.size()); lua_setfield(L, -2, "target_symbol");
-      lua_pushnumber(L, double(in.spellId));                              lua_setfield(L, -2, "spell_id");
-      lua_pushlstring(L, in.spellItemId.data(), in.spellItemId.size());   lua_setfield(L, -2, "spell_item_id");
-      lua_pushnumber(L, double(in.spellItemUid.raw));                     lua_setfield(L, -2, "spell_item_uid");
-      lua_pushboolean(L, in.isScroll ? 1 : 0);                            lua_setfield(L, -2, "is_scroll");
-      lua_pushnumber(L, double(in.castLevel));                            lua_setfield(L, -2, "cast_level");
-      lua_pushnumber(L, double(in.manaCost));                             lua_setfield(L, -2, "mana_cost");
-      lua_pushnumber(L, double(in.damagePerLevel));                       lua_setfield(L, -2, "damage_per_level");
+      SpellCastCtx ctx{&in, false, false, 1.f, false, 0};
+      const bool ok = invokeProtected(
+        *mod, fnRef, 1, config.syncHookBudgetUs,
+        [](lua_State* s, void* ud) -> int {
+          auto* c = static_cast<SpellCastCtx*>(ud);
+          const auto& d = *c->in;
+          lua_newtable(s);
+          lua_pushnumber(s, double(d.caster.raw));                             lua_rawsetfield(s, -2, "caster");
+          lua_pushlstring(s, d.casterSymbol.data(), d.casterSymbol.size());     lua_rawsetfield(s, -2, "caster_symbol");
+          lua_pushnumber(s, double(d.target.raw));                             lua_rawsetfield(s, -2, "target");
+          lua_pushlstring(s, d.targetSymbol.data(), d.targetSymbol.size());     lua_rawsetfield(s, -2, "target_symbol");
+          lua_pushnumber(s, double(d.spellId));                                 lua_rawsetfield(s, -2, "spell_id");
+          lua_pushlstring(s, d.spellItemId.data(), d.spellItemId.size());       lua_rawsetfield(s, -2, "spell_item_id");
+          lua_pushnumber(s, double(d.spellItemUid.raw));                        lua_rawsetfield(s, -2, "spell_item_uid");
+          lua_pushboolean(s, d.isScroll ? 1 : 0);                               lua_rawsetfield(s, -2, "is_scroll");
+          lua_pushnumber(s, double(d.castLevel));                               lua_rawsetfield(s, -2, "cast_level");
+          lua_pushnumber(s, double(d.manaCost));                                lua_rawsetfield(s, -2, "mana_cost");
+          lua_pushnumber(s, double(d.damagePerLevel));                          lua_rawsetfield(s, -2, "damage_per_level");
+          return 1;
+          },
+        [](lua_State* s, void* ud, int baseIdx) {
+          auto* c = static_cast<SpellCastCtx*>(ud);
+          if(lua_type(s, baseIdx) == LUA_TBOOLEAN) {
+            if(lua_toboolean(s, baseIdx) == 0)
+              c->cancelled = true;
+            }
+          else if(lua_istable(s, baseIdx)) {
+            bool cancel = false;
+            if(rawFieldBool(s, baseIdx, "cancel", cancel) && cancel)
+              c->cancelled = true;
 
-      currentMod = mod.get();
-      int status = LUA_OK;
-      {
-        WatchdogGuard guard(watchdog, L, config.syncHookBudgetUs);
-        status = lua_pcall(L, 1, 1, 0);
-      }
-      currentMod = nullptr;
+            double sc = 0.0;
+            if(rawFieldNumber(s, baseIdx, "damage_scale", sc) && sc >= 0.0) {
+              c->damageScale = float(std::clamp(sc, 0.0, 10.0));
+              c->hasScale    = true;
+              }
 
-      if(status != LUA_OK) {
-        recordFault(*mod, popLuaError(L));
-        continue;
-        }
-      mod->consecutiveFault = 0;
-
-      if(lua_isboolean(L, -1)) {
-        if(lua_toboolean(L, -1) == 0)
+            double bd = 0.0;
+            if(rawFieldNumber(s, baseIdx, "bonus_damage", bd)) {
+              c->bonusDamage = int32_t(std::lround(bd));
+              c->hasBonus    = true;
+              }
+            }
+          },
+        &ctx);
+      if(ok) {
+        if(ctx.cancelled)
           res.cancelled = true;
+        if(ctx.hasScale)
+          res.damageScale *= ctx.damageScale;
+        if(ctx.hasBonus)
+          res.bonusDamage += ctx.bonusDamage;
         }
-      else if(lua_istable(L, -1)) {
-        lua_getfield(L, -1, "cancel");
-        if(lua_isboolean(L, -1) && lua_toboolean(L, -1) != 0)
-          res.cancelled = true;
-        lua_pop(L, 1);
-
-        lua_getfield(L, -1, "damage_scale");
-        if(lua_isnumber(L, -1)) {
-          const double sc = lua_tonumber(L, -1);
-          if(std::isfinite(sc) && sc >= 0.0)
-            res.damageScale *= float(std::clamp(sc, 0.0, 10.0));
-          }
-        lua_pop(L, 1);
-
-        lua_getfield(L, -1, "bonus_damage");
-        if(lua_isnumber(L, -1)) {
-          const double bd = lua_tonumber(L, -1);
-          if(std::isfinite(bd))
-            res.bonusDamage += int32_t(std::lround(bd));
-          }
-        lua_pop(L, 1);
-        }
-      lua_pop(L, 1);
       }
     }
 
-  currentWorld = prevWorld;
   return res;
   }
 
@@ -622,9 +612,14 @@ std::vector<LootDropEntry> ModHost::evaluateLootRoll(IWorldAdapter& world, const
   if(!hasLootRollHook())
     return out;
 
-  auto* prevWorld = currentWorld;
-  currentWorld = &world;
-  ReadOnlyGuard roGuard(inReadOnlyHook);
+  detail::ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
+  detail::ScopeValue<bool>           roScope(inReadOnlyHook, true);
+
+  struct LootRollCtx final {
+    const LootRollInput*       in       = nullptr;
+    const ContentRegistry*     registry = nullptr;
+    std::vector<LootDropEntry> entries;
+    };
 
   for(auto& mod : mods) {
     if(!mod->enabled || mod->L == nullptr)
@@ -635,71 +630,58 @@ std::vector<LootDropEntry> ModHost::evaluateLootRoll(IWorldAdapter& world, const
     for(int fnRef : it->second) {
       if(!mod->enabled)
         break;
-      lua_State* L = mod->L;
-      lua_getref(L, fnRef);
-      lua_newtable(L);
-      lua_pushnumber(L, double(in.victim.raw));                           lua_setfield(L, -2, "victim");
-      lua_pushlstring(L, in.victimSymbol.data(), in.victimSymbol.size()); lua_setfield(L, -2, "victim_symbol");
-      lua_pushnumber(L, double(in.killer.raw));                           lua_setfield(L, -2, "killer");
-      lua_pushlstring(L, in.killerSymbol.data(), in.killerSymbol.size()); lua_setfield(L, -2, "killer_symbol");
-      lua_pushboolean(L, in.isMonster ? 1 : 0);                           lua_setfield(L, -2, "is_monster");
+      LootRollCtx ctx{&in, activeRegistry, {}};
+      const bool ok = invokeProtected(
+        *mod, fnRef, 1, config.cpuBudgetUs,
+        [](lua_State* s, void* ud) -> int {
+          auto* c = static_cast<LootRollCtx*>(ud);
+          const auto& d = *c->in;
+          lua_newtable(s);
+          lua_pushnumber(s, double(d.victim.raw));                             lua_rawsetfield(s, -2, "victim");
+          lua_pushlstring(s, d.victimSymbol.data(), d.victimSymbol.size());     lua_rawsetfield(s, -2, "victim_symbol");
+          lua_pushnumber(s, double(d.killer.raw));                             lua_rawsetfield(s, -2, "killer");
+          lua_pushlstring(s, d.killerSymbol.data(), d.killerSymbol.size());     lua_rawsetfield(s, -2, "killer_symbol");
+          lua_pushboolean(s, d.isMonster ? 1 : 0);                              lua_rawsetfield(s, -2, "is_monster");
+          return 1;
+          },
+        [](lua_State* s, void* ud, int baseIdx) {
+          auto* c = static_cast<LootRollCtx*>(ud);
+          if(!lua_istable(s, baseIdx))
+            return;
+          const int n = std::min(lua_objlen(s, baseIdx), 16);
+          for(int i = 1; i <= n; ++i) {
+            lua_rawgeti(s, baseIdx, i);
+            if(lua_istable(s, -1)) {
+              const int eIdx = lua_gettop(s);
+              LootDropEntry entry;
+              rawFieldString(s, eIdx, "item", entry.itemId);
 
-      currentMod = mod.get();
-      int status = LUA_OK;
-      {
-        WatchdogGuard guard(watchdog, L, config.cpuBudgetUs);
-        status = lua_pcall(L, 1, 1, 0);
-      }
-      currentMod = nullptr;
+              double cnt = 0.0;
+              if(rawFieldNumber(s, eIdx, "count", cnt) && cnt >= 1.0)
+                entry.count = uint32_t(std::min(cnt, 999.0));
 
-      if(status != LUA_OK) {
-        recordFault(*mod, popLuaError(L));
-        continue;
-        }
-      mod->consecutiveFault = 0;
+              lua_rawgetfield(s, eIdx, "props");
+              if(lua_istable(s, -1)) {
+                ItemInstanceProps p;
+                readLuaItemProps(s, -1, p);
+                entry.props = std::move(p);
+                }
+              lua_pop(s, 1);
 
-      if(lua_istable(L, -1)) {
-        const int n = std::min(lua_objlen(L, -1), 16);
-        for(int i = 1; i <= n; ++i) {
-          lua_rawgeti(L, -1, i);
-          if(lua_istable(L, -1)) {
-            const int eIdx = lua_gettop(L);
-            LootDropEntry entry;
-            lua_getfield(L, eIdx, "item");
-            if(lua_isstring(L, -1)) {
-              size_t l = 0;
-              const char* s = lua_tolstring(L, -1, &l);
-              entry.itemId.assign(s, l);
+              if(!entry.itemId.empty() && c->registry != nullptr && c->registry->findItem(entry.itemId) != nullptr)
+                c->entries.push_back(std::move(entry));
               }
-            lua_pop(L, 1);
-
-            lua_getfield(L, eIdx, "count");
-            if(lua_isnumber(L, -1)) {
-              const double c = lua_tonumber(L, -1);
-              if(std::isfinite(c) && c >= 1.0)
-                entry.count = uint32_t(std::min(c, 999.0));
-              }
-            lua_pop(L, 1);
-
-            lua_getfield(L, eIdx, "props");
-            if(lua_istable(L, -1)) {
-              ItemInstanceProps p;
-              readLuaItemProps(L, -1, p);
-              entry.props = std::move(p);
-              }
-            lua_pop(L, 1);
-
-            if(!entry.itemId.empty() && activeRegistry != nullptr && activeRegistry->findItem(entry.itemId) != nullptr)
-              out.push_back(std::move(entry));
+            lua_pop(s, 1);
             }
-          lua_pop(L, 1);
-          }
+          },
+        &ctx);
+      if(ok) {
+        for(auto& e : ctx.entries)
+          out.push_back(std::move(e));
         }
-      lua_pop(L, 1);
       }
     }
 
-  currentWorld = prevWorld;
   return out;
   }
 
@@ -711,9 +693,16 @@ std::vector<TooltipRow> ModHost::evaluateItemTooltip(IWorldAdapter& world, Entit
   const std::string itemId = world.canonicalItemIdOf(actor, itemUid);
   const auto props         = world.itemProps(actor, itemUid);
 
-  auto* prevWorld = currentWorld;
-  currentWorld = &world;
-  ReadOnlyGuard roGuard(inReadOnlyHook);
+  detail::ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
+  detail::ScopeValue<bool>           roScope(inReadOnlyHook, true);
+
+  struct TooltipCtx final {
+    EntityId                                actor;
+    ItemUid                                 itemUid;
+    const std::string*                      itemId = nullptr;
+    const std::optional<ItemInstanceProps>* props  = nullptr;
+    std::vector<TooltipRow>                 rows;
+    };
 
   for(auto& mod : mods) {
     if(!mod->enabled || mod->L == nullptr)
@@ -724,65 +713,47 @@ std::vector<TooltipRow> ModHost::evaluateItemTooltip(IWorldAdapter& world, Entit
     for(int fnRef : it->second) {
       if(!mod->enabled)
         break;
-      lua_State* L = mod->L;
-      lua_getref(L, fnRef);
-      lua_newtable(L);
-      lua_pushnumber(L, double(actor.raw));                    lua_setfield(L, -2, "actor");
-      lua_pushnumber(L, double(itemUid.raw));                  lua_setfield(L, -2, "item_uid");
-      lua_pushlstring(L, itemId.data(), itemId.size());        lua_setfield(L, -2, "item_id");
-      if(props.has_value()) {
-        pushItemProps(L, *props);
-        lua_setfield(L, -2, "props");
-        }
-
-      currentMod = mod.get();
-      int status = LUA_OK;
-      {
-        WatchdogGuard guard(watchdog, L, config.syncHookBudgetUs);
-        status = lua_pcall(L, 1, 1, 0);
-      }
-      currentMod = nullptr;
-
-      if(status != LUA_OK) {
-        recordFault(*mod, popLuaError(L));
-        continue;
-        }
-      mod->consecutiveFault = 0;
-
-      if(lua_istable(L, -1)) {
-        const int n = std::min(lua_objlen(L, -1), 8);
-        for(int i = 1; i <= n; ++i) {
-          lua_rawgeti(L, -1, i);
-          if(lua_istable(L, -1)) {
-            const int rIdx = lua_gettop(L);
-            TooltipRow row;
-            lua_getfield(L, rIdx, "label");
-            if(lua_isstring(L, -1)) {
-              size_t l = 0;
-              const char* s = lua_tolstring(L, -1, &l);
-              row.label.assign(s, l);
-              }
-            lua_pop(L, 1);
-
-            lua_getfield(L, rIdx, "value");
-            if(lua_isstring(L, -1)) {
-              size_t l = 0;
-              const char* s = lua_tolstring(L, -1, &l);
-              row.value.assign(s, l);
-              }
-            lua_pop(L, 1);
-
-            if(!row.label.empty())
-              out.push_back(std::move(row));
+      TooltipCtx ctx{actor, itemUid, &itemId, &props, {}};
+      const bool ok = invokeProtected(
+        *mod, fnRef, 1, config.syncHookBudgetUs,
+        [](lua_State* s, void* ud) -> int {
+          auto* c = static_cast<TooltipCtx*>(ud);
+          lua_newtable(s);
+          lua_pushnumber(s, double(c->actor.raw));                  lua_rawsetfield(s, -2, "actor");
+          lua_pushnumber(s, double(c->itemUid.raw));                lua_rawsetfield(s, -2, "item_uid");
+          lua_pushlstring(s, c->itemId->data(), c->itemId->size()); lua_rawsetfield(s, -2, "item_id");
+          if(c->props->has_value()) {
+            pushItemProps(s, **c->props);
+            lua_rawsetfield(s, -2, "props");
             }
-          lua_pop(L, 1);
-          }
+          return 1;
+          },
+        [](lua_State* s, void* ud, int baseIdx) {
+          auto* c = static_cast<TooltipCtx*>(ud);
+          if(!lua_istable(s, baseIdx))
+            return;
+          const int n = std::min(lua_objlen(s, baseIdx), 8);
+          for(int i = 1; i <= n; ++i) {
+            lua_rawgeti(s, baseIdx, i);
+            if(lua_istable(s, -1)) {
+              const int rIdx = lua_gettop(s);
+              TooltipRow row;
+              rawFieldString(s, rIdx, "label", row.label);
+              rawFieldString(s, rIdx, "value", row.value);
+              if(!row.label.empty())
+                c->rows.push_back(std::move(row));
+              }
+            lua_pop(s, 1);
+            }
+          },
+        &ctx);
+      if(ok) {
+        for(auto& r : ctx.rows)
+          out.push_back(std::move(r));
         }
-      lua_pop(L, 1);
       }
     }
 
-  currentWorld = prevWorld;
   return out;
   }
 

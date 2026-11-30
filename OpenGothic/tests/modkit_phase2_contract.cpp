@@ -386,6 +386,172 @@ end)
   std::puts("PASS: Bounded allocator OOM isolation + mod timers");
   }
 
+void testProtectedArgPrepAndNonStringErrors() {
+  const auto tmpRoot = std::filesystem::temp_directory_path() / "gothic_modkit_phase2_protected";
+  std::error_code ec;
+  std::filesystem::remove_all(tmpRoot, ec);
+
+  writeFile(tmpRoot / "tight_mod" / "mod.json",
+            R"({"id":"tight_mod","version":"1.0.0","sdk_api":"1.0.0","data":["data/recipes.json"]})");
+  writeFile(tmpRoot / "tight_mod" / "data" / "recipes.json", R"({
+  "recipes": [
+    {
+      "id": "tight_mod:mt_blade",
+      "title": "MT Blade",
+      "station_scheme": "BSANVIL",
+      "ingredients": [{ "item": "gothic:itmiswordraw", "count": 1 }],
+      "outputs": [{ "item": "gothic:itmiswordraw", "count": 1 }]
+    },
+    {
+      "id": "tight_mod:blocked_blade",
+      "title": "Blocked Blade",
+      "station_scheme": "BSANVIL",
+      "ingredients": [{ "item": "gothic:itmiswordraw", "count": 1 }],
+      "outputs": [{ "item": "gothic:itmiswordraw", "count": 1 }]
+    }
+  ]
+})");
+  writeFile(tmpRoot / "tight_mod" / "scripts" / "main.luau", R"(
+events.on("test:payload", function(ev)
+  if type(ev.tag) == "string" then
+    state.set("last_ok", ev.tag)
+  end
+end)
+
+events.on("test:nonstring_err", function(_)
+  error({ code = 42 })
+end)
+
+hooks.register("trade.quote", function(ctx)
+  return ctx.current_price + 10
+end)
+
+hooks.register("recipe.can_craft", function(ctx)
+  if ctx.recipe_id == "tight_mod:blocked_blade" then
+    return false, { non_string = true }
+  end
+  return true
+end)
+
+hooks.register("recipe.compute_props", function(_ctx)
+  return setmetatable({ quality = 0.88 }, {
+    __index = function()
+      while true do end
+    end,
+  })
+end)
+)");
+
+  writeFile(tmpRoot / "sibling_mod" / "mod.json",
+            R"({"id":"sibling_mod","version":"1.0.0","sdk_api":"1.0.0","load_after":["tight_mod"]})");
+  writeFile(tmpRoot / "sibling_mod" / "scripts" / "main.luau", R"(
+events.on("test:payload", function(ev)
+  if type(ev.tag) == "string" then
+    state.set("sibling_tag", ev.tag)
+  end
+end)
+)");
+
+  modkit::ContentRegistry reg;
+  registerStockPlaceholders(reg);
+
+  modkit::ModHostConfig cfg;
+  cfg.memoryLimitBytes     = 1024u * 1024u; // 1 MiB cap per mod
+  cfg.cpuBudgetUs          = 5000u;
+  cfg.quarantineFaultLimit = 10;
+  modkit::ModHost host(cfg);
+
+  std::vector<std::string> warnings;
+  std::string err;
+  require(host.loadFromDirectory(tmpRoot, reg, warnings, err), "load protected-call test mods");
+
+  auto findStatus = [&](std::string_view id) -> modkit::ModStatus {
+    for(const auto& st : host.statuses())
+      if(st.id == id)
+        return st;
+    require(false, "missing mod status");
+    return {};
+    };
+
+  modkit::HeadlessWorldAdapter world(reg);
+  const auto hero   = world.addActor("PC_HERO", true);
+  const auto trader = world.addActor("TRADER", false);
+  const auto anvil  = world.addStation("BSANVIL");
+
+  // 1. OOM during emitEvent payload preparation must be isolated via recordFault (no exception escape).
+  modkit::ModEvent hugeEvt;
+  hugeEvt.name           = "test:payload";
+  hugeEvt.payload["tag"] = std::string("too_big");
+  hugeEvt.payload["blob"] = std::string(1536u * 1024u, 'X');
+  host.emitEvent(world, hugeEvt);
+
+  const auto stAfterEvOom = findStatus("tight_mod");
+  require(stAfterEvOom.faultCount == 1 && stAfterEvOom.enabled,
+          "OOM during emitEvent payload push must record exactly 1 fault without disabling mod");
+  require(stAfterEvOom.lastError.find("memory") != std::string::npos,
+          "OOM fault message must mention memory");
+
+  // Immediately following valid emitEvent must succeed and reset consecutive faults.
+  modkit::ModEvent okEvt;
+  okEvt.name           = "test:payload";
+  okEvt.payload["tag"] = std::string("recovered");
+  host.emitEvent(world, okEvt);
+  const auto recVal = host.stateStore().get("tight_mod", "last_ok");
+  require(recVal.has_value() && std::get<std::string>(*recVal) == "recovered",
+          "tight_mod must recover cleanly on next valid emitEvent after payload OOM");
+  const auto sibVal = host.stateStore().get("sibling_mod", "sibling_tag");
+  require(sibVal.has_value() && std::get<std::string>(*sibVal) == "recovered",
+          "sibling_mod must stay healthy after tight_mod payload OOM");
+
+  // 2. OOM during hook context preparation (trade.quote with huge item props) must be isolated.
+  modkit::ItemInstanceProps hugeProps;
+  hugeProps.custom["blob"] = std::string(1536u * 1024u, 'Y');
+  const auto hugeUid = world.giveItem(trader, "gothic:itmiswordraw", 1, hugeProps);
+  const int32_t oomQuote = host.evaluateTradeQuote(world, hero, trader, hugeUid, 100, true);
+  require(oomQuote == 100, "trade.quote must keep base price when context push hits OOM");
+  require(findStatus("tight_mod").faultCount == 2,
+          "trade.quote context OOM must record fault #2");
+
+  const auto smallUid = world.giveItem(trader, "gothic:itmiswordraw", 1, std::nullopt);
+  const int32_t okQuote = host.evaluateTradeQuote(world, hero, trader, smallUid, 100, true);
+  require(okQuote == 110, "next valid trade.quote call after OOM must succeed (100 -> 110)");
+
+  // 3. Non-string Luau error object must not crash popLuaError and next valid call must succeed.
+  modkit::ModEvent errEvt;
+  errEvt.name = "test:nonstring_err";
+  host.emitEvent(world, errEvt);
+  const auto stAfterNonStr = findStatus("tight_mod");
+  require(stAfterNonStr.faultCount == 3 && stAfterNonStr.lastError == "non-string Luau error",
+          "non-string error object must be handled safely");
+
+  okEvt.payload["tag"] = std::string("after_nonstring");
+  host.emitEvent(world, okEvt);
+  const auto afterVal = host.stateStore().get("tight_mod", "last_ok");
+  require(afterVal.has_value() && std::get<std::string>(*afterVal) == "after_nonstring",
+          "mod must continue working after non-string error");
+
+  // 4. Malicious __index on recipe.compute_props must not hang; non-string can_craft reason uses fallback.
+  world.giveItem(hero, "gothic:itmiswordraw", 2, std::nullopt);
+  std::string blockReason;
+  require(!host.canCraftRecipe(world, hero, anvil, "tight_mod:blocked_blade", blockReason),
+          "blocked_blade must be blocked by recipe.can_craft");
+  require(blockReason == "Blocked by recipe.can_craft",
+          "non-string can_craft reason must fall back safely");
+
+  const auto craftRes = host.craftRecipe(world, hero, anvil, "tight_mod:mt_blade");
+  require(craftRes.ok && craftRes.createdUids.size() == 1,
+          "craftRecipe with malicious __index metatable must complete without hanging");
+  const auto craftedProps = world.itemProps(hero, craftRes.createdUids.front());
+  require(craftedProps.has_value() && craftedProps->quality.has_value() &&
+          std::fabs(*craftedProps->quality - 0.88f) < 1e-4f,
+          "craftRecipe must read raw quality=0.88 without invoking __index");
+  require(findStatus("tight_mod").faultCount == 3,
+          "raw decoding of table with __index must not fault");
+
+  std::filesystem::remove_all(tmpRoot, ec);
+  std::puts("PASS: Protected argument prep OOM, non-string errors, and raw recipe result decoding");
+  }
+
 void testLiveWorldPhase2(const std::filesystem::path& caseDir) {
   require(caseDir.is_absolute(), "--world case directory must be absolute");
   const auto* game = std::getenv("GOTHIC_DIR");
@@ -544,6 +710,7 @@ int main(int argc, const char** argv) {
   testSchemaMigrationV1ToV2();
   testHotReloadPreservesState();
   testMemoryIsolationAndTimers();
+  testProtectedArgPrepAndNonStringErrors();
   if(argc == 3 && std::string_view(argv[1]) == "--world") {
     testLiveWorldPhase2(argv[2]);
     }

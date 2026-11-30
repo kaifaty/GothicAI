@@ -617,6 +617,86 @@ void testBuildWorldAndLiveStandaloneSession(const std::filesystem::path& tmpRoot
   std::cout << "PASS: buildWorldFromGlb (Jolt + Recast navmesh.bin) + live standalone GameSession\n";
   }
 
+void testV2ProtectedHooksAndMetamethods(const std::filesystem::path& tmpRoot) {
+  const auto modsDir = tmpRoot / "v2_protected_mods";
+  std::error_code ec;
+  std::filesystem::remove_all(modsDir, ec);
+  writeText(modsDir / "guard_mod" / "mod.json",
+            R"({"id":"guard_mod","version":"1.0.0","sdk_api":"^1.0","state_schema":1})");
+  writeText(modsDir / "guard_mod" / "scripts" / "main.luau", R"(
+hooks.register("combat.formula", function(ctx)
+  if ctx.kind == "hang_mt" then
+    return setmetatable({}, { __index = function() while true do end end })
+  elseif ctx.kind == "err_mt" then
+    return setmetatable({ damage = 77, critical = true }, { __index = function() error("escaped_combat") end })
+  end
+  return { damage = ctx.damage + 10 }
+end)
+
+hooks.register("level.up", function(ctx)
+  if ctx.new_level == 2 then
+    return setmetatable({}, { __index = function() while true do end end })
+  elseif ctx.new_level == 3 then
+    return setmetatable({ lp_gained = 15, hp_gained = 25 }, { __index = function() error("escaped_lvl") end })
+  end
+  return { lp_gained = 20 }
+end)
+)");
+
+  modkit::ContentRegistry reg;
+  modkit::ModHostConfig cfg;
+  cfg.memoryLimitBytes     = 1024u * 1024u;
+  cfg.syncHookBudgetUs     = 2000u;
+  cfg.quarantineFaultLimit = 10;
+  modkit::ModHost host(cfg);
+  std::vector<std::string> warnings;
+  std::string err;
+  CHECK(host.loadFromDirectory(modsDir, reg, warnings, err));
+
+  modkit::HeadlessWorldAdapter world(reg);
+  const auto hero   = world.addActor("PC_HERO", true);
+  const auto target = world.addActor("BDT_1", false);
+
+  modkit::CombatFormulaInput cf;
+  cf.attacker      = hero;
+  cf.victim        = target;
+  cf.defaultDamage = 30;
+
+  cf.kind = "hang_mt";
+  const auto cfHang = host.evaluateCombatFormula(world, cf);
+  CHECK(!cfHang.handled && cfHang.damage == 30 && !cfHang.critical);
+
+  cf.kind = "err_mt";
+  const auto cfErr = host.evaluateCombatFormula(world, cf);
+  CHECK(cfErr.handled && cfErr.damage == 77 && cfErr.critical);
+
+  cf.kind           = "normal";
+  cf.attackerSymbol = std::string(1536u * 1024u, 'A');
+  const auto cfOom = host.evaluateCombatFormula(world, cf);
+  CHECK(!cfOom.handled && cfOom.damage == 30);
+  CHECK(host.statuses().size() == 1 && host.statuses()[0].faultCount == 1);
+
+  cf.attackerSymbol = "PC_HERO";
+  const auto cfOk = host.evaluateCombatFormula(world, cf);
+  CHECK(cfOk.handled && cfOk.damage == 40);
+
+  modkit::LevelUpHookInput lu;
+  lu.entity   = hero;
+  lu.oldLevel = 1;
+  lu.newLevel = 2;
+  lu.lpGained = 10;
+  lu.hpGained = 12;
+  const auto luHang = host.evaluateLevelUp(world, lu);
+  CHECK(!luHang.modified && luHang.lpGained == 10 && luHang.hpGained == 12);
+
+  lu.newLevel = 3;
+  const auto luErr = host.evaluateLevelUp(world, lu);
+  CHECK(luErr.modified && luErr.lpGained == 15 && luErr.hpGained == 25);
+  CHECK(host.statuses().size() == 1 && host.statuses()[0].faultCount == 1);
+
+  std::cout << "PASS: V2 protected hooks (combat.formula & level.up OOM + malicious __index)\n";
+  }
+
 } // namespace
 
 int main() {
@@ -628,6 +708,7 @@ int main() {
     testV2SchemasAndValidation(tmpRoot);
     testHeadlessV2VerticalSlice(tmpRoot);
     testBuildWorldAndLiveStandaloneSession(tmpRoot);
+    testV2ProtectedHooksAndMetamethods(tmpRoot);
 
     std::error_code ec;
     std::filesystem::remove_all(tmpRoot, ec);

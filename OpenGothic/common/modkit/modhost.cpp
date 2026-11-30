@@ -46,7 +46,7 @@ void pushPayloadTable(lua_State* L, const std::map<std::string, ItemPropValue>& 
   lua_newtable(L);
   for(const auto& [k, v] : payload) {
     pushPropValue(L, v);
-    lua_setfield(L, -2, k.c_str());
+    lua_rawsetfield(L, -2, k.c_str());
     }
   }
 
@@ -169,6 +169,7 @@ void ModHost::closeModLua(ModRuntime& mod) {
     lua_close(mod.L);
     mod.L = nullptr;
     }
+  mod.trampolineRef = LUA_NOREF;
   mod.eventRefs.clear();
   mod.hookRefs.clear();
   mod.registeredPanels.clear();
@@ -189,6 +190,52 @@ void ModHost::recordFault(ModRuntime& mod, std::string_view err) {
                        std::to_string(mod.consecutiveFault) + " consecutive faults");
     rebuildFastFlags();
     }
+  }
+
+bool ModHost::invokeProtected(ModRuntime& mod, int fnRef, int nresults, uint32_t budgetUs,
+                              int (*pushArgs)(lua_State*, void*),
+                              void (*readResult)(lua_State*, void*, int),
+                              void* userData) {
+  lua_State* L = mod.L;
+  if(L == nullptr || mod.trampolineRef < 0)
+    return false;
+
+  const int savedTop = lua_gettop(L);
+  if(!lua_checkstack(L, 2)) {
+    lua_gc(L, LUA_GCCOLLECT, 0);
+    recordFault(mod, "not enough memory");
+    return false;
+    }
+
+  detail::ProtectedCall call;
+  call.fnRef      = fnRef;
+  call.nresults   = nresults;
+  call.pushArgs   = pushArgs;
+  call.readResult = readResult;
+  call.userData   = userData;
+
+  lua_getref(L, mod.trampolineRef);
+  lua_pushlightuserdata(L, &call);
+
+  detail::ScopeValue<ModRuntime*> modScope(currentMod, &mod);
+  int status = LUA_OK;
+  {
+    WatchdogGuard guard(watchdog, L, budgetUs);
+    status = lua_pcall(L, 1, 0, 0);
+  }
+
+  if(status != LUA_OK) {
+    const std::string err = popLuaError(L, status);
+    lua_settop(L, savedTop);
+    if(status == LUA_ERRMEM)
+      lua_gc(L, LUA_GCCOLLECT, 0);
+    recordFault(mod, err);
+    return false;
+    }
+
+  lua_settop(L, savedTop);
+  mod.consecutiveFault = 0;
+  return true;
   }
 
 void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
@@ -757,6 +804,10 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
     }, "world.transaction");
   lua_setfield(L, -2, "transaction");
   lua_setglobal(L, "world");
+
+  lua_pushcfunction(L, &detail::protectedTrampoline, "modhost.trampoline");
+  mod.trampolineRef = lua_ref(L, -1);
+  lua_pop(L, 1);
   }
 
 bool ModHost::loadFromDirectory(const std::filesystem::path& modsRoot,
@@ -912,7 +963,7 @@ bool ModHost::loadResolvedMods(const std::map<std::string, std::filesystem::path
       currentMod = nullptr;
 
       if(status != LUA_OK) {
-        error = "Init error in " + chunkName + ": " + popLuaError(rt->L);
+        error = "Init error in " + chunkName + ": " + popLuaError(rt->L, status);
         closeModLua(*rt);
         return false;
         }
@@ -1016,7 +1067,7 @@ bool ModHost::reloadScripts(std::string& report) {
 
     if(status != LUA_OK) {
       ++failed;
-      oss << fresh->manifest.id << ": " << popLuaError(fresh->L) << "\n";
+      oss << fresh->manifest.id << ": " << popLuaError(fresh->L, status) << "\n";
       closeModLua(*fresh);
       continue;
       }
@@ -1034,36 +1085,27 @@ bool ModHost::reloadScripts(std::string& report) {
 
 void ModHost::tick(IWorldAdapter& world, uint64_t dtMs) {
   simTimeMs += dtMs;
-  currentWorld = &world;
-  for(auto& mod : mods) {
-    if(!mod->enabled || mod->L == nullptr || mod->timers.empty())
-      continue;
-    std::vector<TimerEntry> due;
-    std::vector<TimerEntry> keep;
-    for(const auto& t : mod->timers) {
-      if(t.fireAtMs <= simTimeMs)
-        due.push_back(t); else
-        keep.push_back(t);
+  {
+    detail::ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
+    for(auto& mod : mods) {
+      if(!mod->enabled || mod->L == nullptr || mod->timers.empty())
+        continue;
+      std::vector<TimerEntry> due;
+      std::vector<TimerEntry> keep;
+      for(const auto& t : mod->timers) {
+        if(t.fireAtMs <= simTimeMs)
+          due.push_back(t); else
+          keep.push_back(t);
+        }
+      mod->timers = std::move(keep);
+      for(const auto& t : due) {
+        if(mod->enabled)
+          invokeProtected(*mod, t.fnRef, 0, config.cpuBudgetUs);
+        if(mod->L != nullptr)
+          lua_unref(mod->L, t.fnRef);
+        }
       }
-    mod->timers = std::move(keep);
-    for(const auto& t : due) {
-      if(!mod->enabled)
-        break;
-      lua_getref(mod->L, t.fnRef);
-      lua_unref(mod->L, t.fnRef);
-      currentMod = mod.get();
-      int status = LUA_OK;
-      {
-        WatchdogGuard guard(watchdog, mod->L, config.cpuBudgetUs);
-        status = lua_pcall(mod->L, 0, 0, 0);
-      }
-      currentMod = nullptr;
-      if(status != LUA_OK)
-        recordFault(*mod, popLuaError(mod->L)); else
-        mod->consecutiveFault = 0;
-      }
-    }
-  currentWorld = nullptr;
+  }
   tickV2(world, dtMs);
   }
 
@@ -1072,9 +1114,7 @@ void ModHost::emitEvent(IWorldAdapter& world, const ModEvent& evt, uint32_t dept
     logLines.push_back("[warn] event depth limit exceeded for '" + evt.name + "'");
     return;
     }
-  auto* prevWorld = currentWorld;
-  auto* prevMod   = currentMod;
-  currentWorld    = &world;
+  detail::ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
 
   for(auto& mod : mods) {
     if(!mod->enabled || mod->L == nullptr)
@@ -1086,23 +1126,16 @@ void ModHost::emitEvent(IWorldAdapter& world, const ModEvent& evt, uint32_t dept
     for(int fnRef : refs) {
       if(!mod->enabled)
         break;
-      lua_getref(mod->L, fnRef);
-      pushPayloadTable(mod->L, evt.payload);
-      currentMod = mod.get();
-      int status = LUA_OK;
-      {
-        WatchdogGuard guard(watchdog, mod->L, config.cpuBudgetUs);
-        status = lua_pcall(mod->L, 1, 0, 0);
-      }
-      currentMod = nullptr;
-      if(status != LUA_OK)
-        recordFault(*mod, popLuaError(mod->L)); else
-        mod->consecutiveFault = 0;
+      auto* payloadPtr = const_cast<std::map<std::string, ItemPropValue>*>(&evt.payload);
+      invokeProtected(
+        *mod, fnRef, 0, config.cpuBudgetUs,
+        [](lua_State* s, void* ud) -> int {
+          pushPayloadTable(s, *static_cast<const std::map<std::string, ItemPropValue>*>(ud));
+          return 1;
+          },
+        nullptr, payloadPtr);
       }
     }
-
-  currentWorld = prevWorld;
-  currentMod   = prevMod;
   }
 
 bool ModHost::canCraftRecipe(IWorldAdapter& world, EntityId crafter, EntityId station,
@@ -1133,8 +1166,15 @@ bool ModHost::canCraftRecipe(IWorldAdapter& world, EntityId crafter, EntityId st
     }
 
   // Invoke optional `recipe.can_craft` hooks.
-  auto* prevWorld = currentWorld;
-  currentWorld = &world;
+  detail::ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
+  struct CanCraftCtx final {
+    EntityId         crafter;
+    EntityId         station;
+    const RecipeDef* rec     = nullptr;
+    bool             allowed = true;
+    std::string      reason;
+    };
+
   for(auto& mod : mods) {
     if(!mod->enabled || mod->L == nullptr)
       continue;
@@ -1144,39 +1184,41 @@ bool ModHost::canCraftRecipe(IWorldAdapter& world, EntityId crafter, EntityId st
     if(it == mod->hookRefs.end())
       continue;
     for(int fnRef : it->second) {
-      lua_getref(mod->L, fnRef);
-      lua_newtable(mod->L);
-      lua_pushnumber(mod->L, double(crafter.raw));          lua_setfield(mod->L, -2, "actor");
-      lua_pushnumber(mod->L, double(station.raw));          lua_setfield(mod->L, -2, "station");
-      lua_pushlstring(mod->L, rec->id.data(), rec->id.size()); lua_setfield(mod->L, -2, "recipe_id");
-      lua_pushlstring(mod->L, rec->stationScheme.data(), rec->stationScheme.size());
-      lua_setfield(mod->L, -2, "station_scheme");
-
-      currentMod = mod.get();
-      int status = LUA_OK;
-      {
-        WatchdogGuard guard(watchdog, mod->L, config.cpuBudgetUs);
-        status = lua_pcall(mod->L, 1, 2, 0);
-      }
-      currentMod = nullptr;
-      if(status != LUA_OK) {
-        recordFault(*mod, popLuaError(mod->L));
-        continue;
-        }
-      mod->consecutiveFault = 0;
-      const bool allowed = lua_isnil(mod->L, -2) ? true : (lua_toboolean(mod->L, -2) != 0);
-      if(!allowed) {
-        if(lua_isstring(mod->L, -1))
-          reason = lua_tostring(mod->L, -1); else
-          reason = "Blocked by recipe.can_craft";
-        lua_pop(mod->L, 2);
-        currentWorld = prevWorld;
+      if(!mod->enabled)
+        break;
+      CanCraftCtx ctx{crafter, station, rec, true, {}};
+      const bool ok = invokeProtected(
+        *mod, fnRef, 2, config.cpuBudgetUs,
+        [](lua_State* s, void* ud) -> int {
+          auto* c = static_cast<CanCraftCtx*>(ud);
+          lua_newtable(s);
+          lua_pushnumber(s, double(c->crafter.raw));                      lua_rawsetfield(s, -2, "actor");
+          lua_pushnumber(s, double(c->station.raw));                      lua_rawsetfield(s, -2, "station");
+          lua_pushlstring(s, c->rec->id.data(), c->rec->id.size());       lua_rawsetfield(s, -2, "recipe_id");
+          lua_pushlstring(s, c->rec->stationScheme.data(), c->rec->stationScheme.size());
+          lua_rawsetfield(s, -2, "station_scheme");
+          return 1;
+          },
+        [](lua_State* s, void* ud, int baseIdx) {
+          auto* c = static_cast<CanCraftCtx*>(ud);
+          c->allowed = lua_isnil(s, baseIdx) ? true : (lua_toboolean(s, baseIdx) != 0);
+          if(!c->allowed) {
+            if(lua_type(s, baseIdx + 1) == LUA_TSTRING) {
+              size_t len = 0;
+              const char* msg = lua_tolstring(s, baseIdx + 1, &len);
+              c->reason.assign(msg, len);
+              } else {
+              c->reason = "Blocked by recipe.can_craft";
+              }
+            }
+          },
+        &ctx);
+      if(ok && !ctx.allowed) {
+        reason = std::move(ctx.reason);
         return false;
         }
-      lua_pop(mod->L, 2);
       }
     }
-  currentWorld = prevWorld;
   return true;
   }
 
@@ -1190,46 +1232,56 @@ CraftResult ModHost::craftRecipe(IWorldAdapter& world, EntityId crafter, EntityI
   std::optional<ItemInstanceProps> computedProps;
 
   // Evaluate `recipe.compute_props` hook on the recipe owner mod (or any registered hook).
-  auto* prevWorld = currentWorld;
-  currentWorld = &world;
-  for(auto& mod : mods) {
-    if(!mod->enabled || mod->L == nullptr)
-      continue;
-    if(mod->manifest.id != rec->ownerMod)
-      continue;
-    auto it = mod->hookRefs.find("recipe.compute_props");
-    if(it == mod->hookRefs.end())
-      continue;
-    for(int fnRef : it->second) {
-      lua_getref(mod->L, fnRef);
-      lua_newtable(mod->L);
-      lua_pushnumber(mod->L, double(crafter.raw));             lua_setfield(mod->L, -2, "actor");
-      lua_pushnumber(mod->L, double(station.raw));             lua_setfield(mod->L, -2, "station");
-      lua_pushlstring(mod->L, rec->id.data(), rec->id.size()); lua_setfield(mod->L, -2, "recipe_id");
-      lua_pushlstring(mod->L, rec->stationScheme.data(), rec->stationScheme.size());
-      lua_setfield(mod->L, -2, "station_scheme");
+  {
+    detail::ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
+    struct ComputePropsCtx final {
+      EntityId          crafter;
+      EntityId          station;
+      const RecipeDef*  rec      = nullptr;
+      bool              hasProps = false;
+      ItemInstanceProps props;
+      };
 
-      currentMod = mod.get();
-      int status = LUA_OK;
-      {
-        WatchdogGuard guard(watchdog, mod->L, config.cpuBudgetUs);
-        status = lua_pcall(mod->L, 1, 1, 0);
-      }
-      currentMod = nullptr;
-      if(status != LUA_OK) {
-        recordFault(*mod, popLuaError(mod->L));
+    for(auto& mod : mods) {
+      if(!mod->enabled || mod->L == nullptr)
         continue;
+      if(mod->manifest.id != rec->ownerMod)
+        continue;
+      auto it = mod->hookRefs.find("recipe.compute_props");
+      if(it == mod->hookRefs.end())
+        continue;
+      for(int fnRef : it->second) {
+        if(!mod->enabled)
+          break;
+        ComputePropsCtx ctx{crafter, station, rec, false, {}};
+        const bool ok = invokeProtected(
+          *mod, fnRef, 1, config.cpuBudgetUs,
+          [](lua_State* s, void* ud) -> int {
+            auto* c = static_cast<ComputePropsCtx*>(ud);
+            lua_newtable(s);
+            lua_pushnumber(s, double(c->crafter.raw));                      lua_rawsetfield(s, -2, "actor");
+            lua_pushnumber(s, double(c->station.raw));                      lua_rawsetfield(s, -2, "station");
+            lua_pushlstring(s, c->rec->id.data(), c->rec->id.size());       lua_rawsetfield(s, -2, "recipe_id");
+            lua_pushlstring(s, c->rec->stationScheme.data(), c->rec->stationScheme.size());
+            lua_rawsetfield(s, -2, "station_scheme");
+            return 1;
+            },
+          [](lua_State* s, void* ud, int baseIdx) {
+            auto* c = static_cast<ComputePropsCtx*>(ud);
+            if(lua_istable(s, baseIdx)) {
+              ItemInstanceProps p;
+              if(readLuaItemProps(s, baseIdx, p)) {
+                c->props    = std::move(p);
+                c->hasProps = true;
+                }
+              }
+            },
+          &ctx);
+        if(ok && ctx.hasProps)
+          computedProps = std::move(ctx.props);
         }
-      mod->consecutiveFault = 0;
-      if(lua_istable(mod->L, -1)) {
-        ItemInstanceProps p;
-        if(readLuaItemProps(mod->L, -1, p))
-          computedProps = std::move(p);
-        }
-      lua_pop(mod->L, 1);
       }
-    }
-  currentWorld = prevWorld;
+  }
 
   TxPlan plan(rec->ownerMod);
   for(const auto& ing : rec->ingredients)
@@ -1295,8 +1347,19 @@ int32_t ModHost::evaluateTradeQuote(IWorldAdapter& world, EntityId buyer, Entity
   const auto props         = world.itemProps(holder, itemUid);
 
   int32_t currentPrice = basePrice;
-  auto* prevWorld = currentWorld;
-  currentWorld = &world;
+  detail::ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
+  struct TradeQuoteCtx final {
+    EntityId                                buyer;
+    EntityId                                seller;
+    ItemUid                                 itemUid;
+    const std::string*                      itemId       = nullptr;
+    int32_t                                 basePrice    = 0;
+    int32_t                                 currentPrice = 0;
+    bool                                    isBuying     = false;
+    const std::optional<ItemInstanceProps>* props        = nullptr;
+    bool                                    hasQuoted    = false;
+    int32_t                                 quotedPrice  = 0;
+    };
 
   for(auto& mod : mods) {
     if(!mod->enabled || mod->L == nullptr)
@@ -1307,42 +1370,41 @@ int32_t ModHost::evaluateTradeQuote(IWorldAdapter& world, EntityId buyer, Entity
     for(int fnRef : it->second) {
       if(!mod->enabled)
         break;
-      lua_getref(mod->L, fnRef);
-      lua_newtable(mod->L);
-      lua_pushnumber(mod->L, double(buyer.raw));         lua_setfield(mod->L, -2, "buyer");
-      lua_pushnumber(mod->L, double(seller.raw));        lua_setfield(mod->L, -2, "seller");
-      lua_pushnumber(mod->L, double(itemUid.raw));       lua_setfield(mod->L, -2, "item_uid");
-      lua_pushlstring(mod->L, itemId.data(), itemId.size()); lua_setfield(mod->L, -2, "item_id");
-      lua_pushnumber(mod->L, double(basePrice));         lua_setfield(mod->L, -2, "base_price");
-      lua_pushnumber(mod->L, double(currentPrice));      lua_setfield(mod->L, -2, "current_price");
-      lua_pushboolean(mod->L, isBuying ? 1 : 0);         lua_setfield(mod->L, -2, "is_buying");
-      if(props.has_value()) {
-        pushItemProps(mod->L, *props);
-        lua_setfield(mod->L, -2, "props");
-        }
-
-      currentMod = mod.get();
-      int status = LUA_OK;
-      {
-        WatchdogGuard guard(watchdog, mod->L, config.cpuBudgetUs);
-        status = lua_pcall(mod->L, 1, 1, 0);
-      }
-      currentMod = nullptr;
-      if(status != LUA_OK) {
-        recordFault(*mod, popLuaError(mod->L));
-        continue;
-        }
-      mod->consecutiveFault = 0;
-      if(lua_isnumber(mod->L, -1)) {
-        const double quoted = lua_tonumber(mod->L, -1);
-        if(std::isfinite(quoted))
-          currentPrice = std::max<int32_t>(1, int32_t(std::lround(quoted)));
-        }
-      lua_pop(mod->L, 1);
+      TradeQuoteCtx ctx{buyer, seller, itemUid, &itemId, basePrice, currentPrice, isBuying, &props, false, 0};
+      const bool ok = invokeProtected(
+        *mod, fnRef, 1, config.cpuBudgetUs,
+        [](lua_State* s, void* ud) -> int {
+          auto* c = static_cast<TradeQuoteCtx*>(ud);
+          lua_newtable(s);
+          lua_pushnumber(s, double(c->buyer.raw));                   lua_rawsetfield(s, -2, "buyer");
+          lua_pushnumber(s, double(c->seller.raw));                  lua_rawsetfield(s, -2, "seller");
+          lua_pushnumber(s, double(c->itemUid.raw));                 lua_rawsetfield(s, -2, "item_uid");
+          lua_pushlstring(s, c->itemId->data(), c->itemId->size());  lua_rawsetfield(s, -2, "item_id");
+          lua_pushnumber(s, double(c->basePrice));                   lua_rawsetfield(s, -2, "base_price");
+          lua_pushnumber(s, double(c->currentPrice));                lua_rawsetfield(s, -2, "current_price");
+          lua_pushboolean(s, c->isBuying ? 1 : 0);                   lua_rawsetfield(s, -2, "is_buying");
+          if(c->props->has_value()) {
+            pushItemProps(s, **c->props);
+            lua_rawsetfield(s, -2, "props");
+            }
+          return 1;
+          },
+        [](lua_State* s, void* ud, int baseIdx) {
+          auto* c = static_cast<TradeQuoteCtx*>(ud);
+          if(lua_type(s, baseIdx) == LUA_TNUMBER) {
+            const double quoted = lua_tonumber(s, baseIdx);
+            if(std::isfinite(quoted)) {
+              c->quotedPrice = std::max<int32_t>(1, int32_t(std::lround(quoted)));
+              c->hasQuoted   = true;
+              }
+            }
+          },
+        &ctx);
+      if(ok && ctx.hasQuoted)
+        currentPrice = ctx.quotedPrice;
       }
     }
 
-  currentWorld = prevWorld;
   return currentPrice;
   }
 
@@ -1354,8 +1416,14 @@ bool ModHost::dispatchItemUse(IWorldAdapter& world, EntityId actor, ItemUid item
   const auto props         = world.itemProps(actor, itemUid);
 
   bool handled = false;
-  auto* prevWorld = currentWorld;
-  currentWorld = &world;
+  detail::ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
+  struct ItemUseCtx final {
+    EntityId                                actor;
+    ItemUid                                 itemUid;
+    const std::string*                      itemId  = nullptr;
+    const std::optional<ItemInstanceProps>* props   = nullptr;
+    bool                                    handled = false;
+    };
 
   for(auto& mod : mods) {
     if(!mod->enabled || mod->L == nullptr)
@@ -1366,35 +1434,32 @@ bool ModHost::dispatchItemUse(IWorldAdapter& world, EntityId actor, ItemUid item
     for(int fnRef : it->second) {
       if(!mod->enabled)
         break;
-      lua_getref(mod->L, fnRef);
-      lua_newtable(mod->L);
-      lua_pushnumber(mod->L, double(actor.raw));         lua_setfield(mod->L, -2, "actor");
-      lua_pushnumber(mod->L, double(itemUid.raw));       lua_setfield(mod->L, -2, "item_uid");
-      lua_pushlstring(mod->L, itemId.data(), itemId.size()); lua_setfield(mod->L, -2, "item_id");
-      if(props.has_value()) {
-        pushItemProps(mod->L, *props);
-        lua_setfield(mod->L, -2, "props");
-        }
-
-      currentMod = mod.get();
-      int status = LUA_OK;
-      {
-        WatchdogGuard guard(watchdog, mod->L, config.cpuBudgetUs);
-        status = lua_pcall(mod->L, 1, 1, 0);
-      }
-      currentMod = nullptr;
-      if(status != LUA_OK) {
-        recordFault(*mod, popLuaError(mod->L));
-        continue;
-        }
-      mod->consecutiveFault = 0;
-      if(lua_toboolean(mod->L, -1) != 0)
+      ItemUseCtx ctx{actor, itemUid, &itemId, &props, false};
+      const bool ok = invokeProtected(
+        *mod, fnRef, 1, config.cpuBudgetUs,
+        [](lua_State* s, void* ud) -> int {
+          auto* c = static_cast<ItemUseCtx*>(ud);
+          lua_newtable(s);
+          lua_pushnumber(s, double(c->actor.raw));                  lua_rawsetfield(s, -2, "actor");
+          lua_pushnumber(s, double(c->itemUid.raw));                lua_rawsetfield(s, -2, "item_uid");
+          lua_pushlstring(s, c->itemId->data(), c->itemId->size()); lua_rawsetfield(s, -2, "item_id");
+          if(c->props->has_value()) {
+            pushItemProps(s, **c->props);
+            lua_rawsetfield(s, -2, "props");
+            }
+          return 1;
+          },
+        [](lua_State* s, void* ud, int baseIdx) {
+          auto* c = static_cast<ItemUseCtx*>(ud);
+          if(lua_toboolean(s, baseIdx) != 0)
+            c->handled = true;
+          },
+        &ctx);
+      if(ok && ctx.handled)
         handled = true;
-      lua_pop(mod->L, 1);
       }
     }
 
-  currentWorld = prevWorld;
   return handled;
   }
 
@@ -1406,9 +1471,15 @@ void ModHost::collectDialogChoices(IWorldAdapter& world, EntityId npc, std::stri
   if(dialogs.empty())
     return;
 
-  auto* prevWorld = currentWorld;
-  currentWorld = &world;
+  detail::ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
   const EntityId playerId = world.heroId();
+  struct DialogShowCtx final {
+    const std::string* dialogId = nullptr;
+    EntityId           npc;
+    std::string_view   npcSymbol;
+    EntityId           playerId;
+    bool               hide     = false;
+    };
 
   for(const auto* dlg : dialogs) {
     if(dlg->important != important)
@@ -1428,28 +1499,26 @@ void ModHost::collectDialogChoices(IWorldAdapter& world, EntityId npc, std::stri
       for(int fnRef : it->second) {
         if(!mod->enabled || !visible)
           break;
-        lua_getref(mod->L, fnRef);
-        lua_newtable(mod->L);
-        lua_pushlstring(mod->L, dlg->id.data(), dlg->id.size()); lua_setfield(mod->L, -2, "dialog_id");
-        lua_pushnumber(mod->L, double(npc.raw));                 lua_setfield(mod->L, -2, "npc");
-        lua_pushlstring(mod->L, npcSymbol.data(), npcSymbol.size()); lua_setfield(mod->L, -2, "npc_symbol");
-        lua_pushnumber(mod->L, double(playerId.raw));            lua_setfield(mod->L, -2, "player");
-
-        currentMod = mod.get();
-        int status = LUA_OK;
-        {
-          WatchdogGuard guard(watchdog, mod->L, config.cpuBudgetUs);
-          status = lua_pcall(mod->L, 1, 1, 0);
-        }
-        currentMod = nullptr;
-        if(status != LUA_OK) {
-          recordFault(*mod, popLuaError(mod->L));
-          continue;
-          }
-        mod->consecutiveFault = 0;
-        if(lua_isboolean(mod->L, -1) && lua_toboolean(mod->L, -1) == 0)
+        DialogShowCtx ctx{&dlg->id, npc, npcSymbol, playerId, false};
+        const bool ok = invokeProtected(
+          *mod, fnRef, 1, config.cpuBudgetUs,
+          [](lua_State* s, void* ud) -> int {
+            auto* c = static_cast<DialogShowCtx*>(ud);
+            lua_newtable(s);
+            lua_pushlstring(s, c->dialogId->data(), c->dialogId->size()); lua_rawsetfield(s, -2, "dialog_id");
+            lua_pushnumber(s, double(c->npc.raw));                        lua_rawsetfield(s, -2, "npc");
+            lua_pushlstring(s, c->npcSymbol.data(), c->npcSymbol.size()); lua_rawsetfield(s, -2, "npc_symbol");
+            lua_pushnumber(s, double(c->playerId.raw));                   lua_rawsetfield(s, -2, "player");
+            return 1;
+            },
+          [](lua_State* s, void* ud, int baseIdx) {
+            auto* c = static_cast<DialogShowCtx*>(ud);
+            if(lua_type(s, baseIdx) == LUA_TBOOLEAN && lua_toboolean(s, baseIdx) == 0)
+              c->hide = true;
+            },
+          &ctx);
+        if(ok && ctx.hide)
           visible = false;
-        lua_pop(mod->L, 1);
         }
       }
 
@@ -1462,8 +1531,6 @@ void ModHost::collectDialogChoices(IWorldAdapter& world, EntityId npc, std::stri
       out.push_back(std::move(ch));
       }
     }
-
-  currentWorld = prevWorld;
   }
 
 bool ModHost::execDialog(IWorldAdapter& world, std::string_view dialogId,
@@ -1523,6 +1590,10 @@ bool ModHost::runMigrationIfNeeded(ModRuntime& mod, uint32_t savedSchema, std::s
   luaL_sandbox(L);
   luaL_sandboxthread(L);
 
+  lua_pushcfunction(L, &detail::protectedTrampoline, "modhost.migrate");
+  const int trampolineRef = lua_ref(L, -1);
+  lua_pop(L, 1);
+
   const std::string chunkName = "@" + mod.manifest.id + "/scripts/migrations.luau";
   if(luau_load(L, chunkName.c_str(), bytecode.data(), bytecode.size(), 0) != 0) {
     error = "Migration load error (" + mod.manifest.id + "): " + popLuaError(L);
@@ -1536,41 +1607,69 @@ bool ModHost::runMigrationIfNeeded(ModRuntime& mod, uint32_t savedSchema, std::s
     status = lua_pcall(L, 0, 0, 0);
   }
   if(status != LUA_OK) {
-    error = "Migration chunk error (" + mod.manifest.id + "): " + popLuaError(L);
+    error = "Migration chunk error (" + mod.manifest.id + "): " + popLuaError(L, status);
     lua_close(L);
     return false;
     }
 
-  lua_getglobal(L, "migrate");
-  if(!lua_isfunction(L, -1)) {
-    lua_pop(L, 1);
-    error = "scripts/migrations.luau for '" + mod.manifest.id + "' must define function migrate(from, to, state)";
-    lua_close(L);
-    return false;
-    }
-
-  lua_pushnumber(L, double(savedSchema));
-  lua_pushnumber(L, double(targetSchema));
+  struct MigrateCtx final {
+    uint32_t                                    savedSchema    = 0;
+    uint32_t                                    targetSchema   = 0;
+    const std::map<std::string, ItemPropValue>* input          = nullptr;
+    bool                                        missingMigrate = false;
+    bool                                        hasMigrated    = false;
+    std::map<std::string, ItemPropValue>        migrated;
+    };
   auto& bucket = state.mutableBucket(mod.manifest.id);
-  pushPayloadTable(L, bucket.values);
+  MigrateCtx ctx{savedSchema, targetSchema, &bucket.values, false, false, {}};
 
+  detail::ProtectedCall call;
+  call.fnRef    = LUA_NOREF;
+  call.nresults = 1;
+  call.userData = &ctx;
+  call.pushArgs = [](lua_State* s, void* ud) -> int {
+    auto* c = static_cast<MigrateCtx*>(ud);
+    lua_getglobal(s, "migrate");
+    if(!lua_isfunction(s, -1)) {
+      c->missingMigrate = true;
+      luaL_error(s, "missing migrate");
+      }
+    lua_pushnumber(s, double(c->savedSchema));
+    lua_pushnumber(s, double(c->targetSchema));
+    pushPayloadTable(s, *c->input);
+    return 3;
+    };
+  call.readResult = [](lua_State* s, void* ud, int baseIdx) {
+    auto* c = static_cast<MigrateCtx*>(ud);
+    if(lua_istable(s, baseIdx)) {
+      readPayloadTable(s, baseIdx, c->migrated);
+      c->hasMigrated = true;
+      }
+    };
+
+  if(!lua_checkstack(L, 2)) {
+    error = "Migration runtime error (" + mod.manifest.id + "): not enough memory";
+    lua_close(L);
+    return false;
+    }
+  lua_getref(L, trampolineRef);
+  lua_pushlightuserdata(L, &call);
   {
     WatchdogGuard guard(watchdog, L, config.initBudgetUs);
-    status = lua_pcall(L, 3, 1, 0);
+    status = lua_pcall(L, 1, 0, 0);
   }
   if(status != LUA_OK) {
-    error = "Migration runtime error (" + mod.manifest.id + "): " + popLuaError(L);
+    if(ctx.missingMigrate)
+      error = "scripts/migrations.luau for '" + mod.manifest.id + "' must define function migrate(from, to, state)";
+    else
+      error = "Migration runtime error (" + mod.manifest.id + "): " + popLuaError(L, status);
     lua_close(L);
     return false;
     }
 
-  if(lua_istable(L, -1)) {
-    std::map<std::string, ItemPropValue> migrated;
-    readPayloadTable(L, -1, migrated);
-    bucket.values = std::move(migrated);
-    }
+  if(ctx.hasMigrated)
+    bucket.values = std::move(ctx.migrated);
   bucket.schema = targetSchema;
-  lua_pop(L, 1);
   lua_close(L);
   return true;
   }
