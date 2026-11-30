@@ -975,6 +975,7 @@ void trackRecords(Tempest::Device& device, const Fixture& fixture) {
 #include "two_sided_render_test.h"
 #include "foliage_tree_test.h" // foliageTreeMaths, foliageTreeRecords
 #include "crown_light_test.h"
+#include "rt_texture_banks_test.h"
 #include "vsm_pair_cap_test.h" // vsmRecords
 #include "lights_bvh_test.h" // lightsBvhRecords
 
@@ -1245,12 +1246,9 @@ void textureResidency(Tempest::Device& device, const Fixture& fixture) {
   if(!blas.isEmpty()) {
     rayScene.setSlot(rayScene.allocSlot(),Tempest::Matrix4x4::mkIdentity(),blas,material,mesh,0,3,true);
     auto command=device.commandBuffer();
-    {
-    auto encoder=command.startEncoding(device);
-    rayScene.commit(encoder,0);
-    }
+    { auto encoder=command.startEncoding(device); rayScene.commit(encoder,0); }
     device.submit(command).wait();
-    require(!rayScene.tex.isEmpty() && !rayScene.refreshTextures(),
+    require(!rayScene.textures().isEmpty() && !rayScene.refreshTextures(0),
             "a built RT array must retain its current texture generation");
     }
 
@@ -1326,7 +1324,7 @@ void textureResidency(Tempest::Device& device, const Fixture& fixture) {
           "selective refresh must replace animation frames in place");
   }
   if(!blas.isEmpty())
-    require(rayScene.refreshTextures() && !rayScene.refreshTextures(),
+    require(rayScene.refreshTextures(0) && !rayScene.refreshTextures(0),
             "payload replacement must refresh RT descriptors once without rebuilding the TLAS");
   Resources::resetRecycled(1);
   require(Resources::textureStats().retiredBytes==fullBytes,
@@ -1353,7 +1351,7 @@ void textureResidency(Tempest::Device& device, const Fixture& fixture) {
   require(material==copy && bucket->mat==copy && commit(),
           "reload must keep identities while refreshing actual bindless descriptors");
   if(!blas.isEmpty())
-    require(rayScene.refreshTextures(),"reload must refresh retained RT texture identities");
+    require(rayScene.refreshTextures(0),"reload must refresh retained RT texture identities");
   Resources::textureDemand(material,Resources::TextureCategory::Landscape,false);
   setenv("OPENGOTHIC_TEXTURE_STREAMING","0",1);
   Resources::configureTextures();
@@ -1403,6 +1401,7 @@ void textureResidency(Tempest::Device& device, const Fixture& fixture) {
   Resources::updateTextures(&residency);
   require(lru.back().tex->w()==4 && Resources::textureStats().evicted==beforeSlice+16,
           "configuration refresh must apply the new budget without evicting an eligible texture below it");
+  rtTextureBanksTest(device,residency,lru[0],lru[1]);
   device.waitIdle();
   setenv("OPENGOTHIC_TEXTURE_STREAMING","1",1);
   unsetenv("OPENGOTHIC_TEXTURE_BUDGET_MB");

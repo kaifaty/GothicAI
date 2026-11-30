@@ -60,7 +60,7 @@ void Renderer::prepareFogSkyVis(Encoder<CommandBuffer>& cmd, WorldView& wview) {
   cmd.setBinding(1, fogSky.state);
   cmd.setBinding(6, scene.rtScene.tlas);
   cmd.setBinding(7, Sampler::bilinear());
-  cmd.setBinding(8, scene.rtScene.tex);
+  cmd.setBinding(8, scene.rtScene.textures());
   cmd.setBinding(9, scene.rtScene.vbo);
   cmd.setBinding(10,scene.rtScene.ibo);
   cmd.setBinding(11,scene.rtScene.rtDesc);
