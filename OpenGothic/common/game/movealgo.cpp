@@ -1518,7 +1518,7 @@ void MoveAlgo::onMoveFailed(const Tempest::Vec3& dp, const DynamicWorld::Collisi
     static const int probeMode = [] {
       const auto* env = std::getenv("OPENGOTHIC_NPC_SIDE_PROBE_BLOCKS");
       const std::string_view mode = env!=nullptr ? env : "";
-      return mode=="2" ? 2 : int(mode=="1");
+      return mode=="0" ? 0 : (mode=="1" ? 1 : 2);
       }();
     // emulate bouncing behaviour of original game
     Tempest::Vec3 corr;
