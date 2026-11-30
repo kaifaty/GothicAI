@@ -1,5 +1,5 @@
 --!strict
--- GothicAI Modkit SDK v1.2.0 (auto-generated from OpenGothic/common/modkit/sdkschema.h)
+-- GothicAI Modkit SDK v1.3.0 (auto-generated from OpenGothic/common/modkit/sdkschema.h)
 
 export type EntityId = number
 export type ItemUid = number
@@ -110,6 +110,13 @@ export type HudSpec = {
   title: string?,
   body: { UiNode },
   visible: boolean?,
+}
+
+export type RegisteredPanelSpec = {
+  id: string,
+  title: string,
+  description: string?,
+  category: string?,
 }
 
 export type ActiveWeaponInfo = {
@@ -257,4 +264,8 @@ declare query: {
 declare log: {
   info: (msg: string) -> (),
   warn: (msg: string) -> (),
+}
+
+declare ui: {
+  register_panel: (spec: RegisteredPanelSpec) -> boolean,
 }

@@ -122,6 +122,10 @@ class ModHost final {
                                     const ItemPropValue& value);
     void        dispatchOpenPanel(IWorldAdapter& world, std::string_view panelId, EntityId player);
 
+    // Mod-UI v1.3: panel registry (`ui.register_panel`) & built-in In-Game Mod Hub (`gothic:mod_hub`).
+    std::vector<RegisteredPanelDef> registeredPanels(bool onlyEnabled = true) const;
+    void                            openModHub(IWorldAdapter& world);
+
     // Persistence & state_schema migrations (v58 saves).
     ModStateStore&       stateStore() noexcept { return state; }
     const ModStateStore& stateStore() const noexcept { return state; }
@@ -179,7 +183,11 @@ class ModHost final {
     void closeModLua(ModRuntime& mod);
     void bindSdkGlobals(ModRuntime& mod, lua_State* L);
     void bindPhase4QueryGlobals(ModRuntime& mod, lua_State* L);
+    void bindUiGlobals(ModRuntime& mod, lua_State* L);
     void bindPhase4TxMethods(ModRuntime& mod, lua_State* L);
+    PanelSpec buildModHubPanel() const;
+    void      handleModHubAction(IWorldAdapter& world, std::string_view actionId);
+    void      handleModHubChange(IWorldAdapter& world, std::string_view controlId, const ItemPropValue& value);
     bool runMigrationIfNeeded(ModRuntime& mod, uint32_t savedSchema, std::string& error);
     void recordFault(ModRuntime& mod, std::string_view err);
     void rebuildFastFlags();
@@ -203,6 +211,15 @@ class ModHost final {
     uint64_t                                  simTimeMs   = 0;
     uint64_t                                  nextTimerId = 1;
     std::vector<std::string>                  logLines;
+
+    // Built-in In-Game Mod Hub (`gothic:mod_hub`) view state (non-persistent session state).
+    struct ModHubState final {
+      std::string activeTab     = "panels";
+      std::string panelSearch;
+      std::string selectedPanel;
+      std::string selectedMod;
+      std::string statusNote;
+      } hubState;
 
     // Active call context (main simulation thread only).
     IWorldAdapter*                            currentWorld   = nullptr;

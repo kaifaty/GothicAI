@@ -820,6 +820,10 @@ void ModHost::dispatchSpellCast(IWorldAdapter& world, const SpellCastHookInput& 
   }
 
 void ModHost::dispatchPanelAction(IWorldAdapter& world, std::string_view panelId, std::string_view actionId) {
+  if(panelId == "gothic:mod_hub") {
+    handleModHubAction(world, actionId);
+    return;
+    }
   ModEvent ev;
   ev.name = "modkit:panel_action";
   ev.payload.emplace("panel_id",  std::string(panelId));
@@ -831,6 +835,10 @@ void ModHost::dispatchPanelAction(IWorldAdapter& world, std::string_view panelId
 void ModHost::dispatchPanelChange(IWorldAdapter& world, std::string_view panelId,
                                   std::string_view controlId, std::string_view kind,
                                   const ItemPropValue& value) {
+  if(panelId == "gothic:mod_hub") {
+    handleModHubChange(world, controlId, value);
+    return;
+    }
   ModEvent ev;
   ev.name = "modkit:panel_change";
   ev.payload.emplace("panel_id",   std::string(panelId));

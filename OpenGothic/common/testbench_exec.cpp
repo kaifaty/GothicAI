@@ -388,6 +388,19 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
       pl.useItem(size_t(*rtId), 0, true);
       say("modui equip-mod " + a[2]);
       }
+    else if(sub=="hub-open") {
+      auto* mh = w.modHost();
+      if(mh == nullptr || !mh->hasMods()) {
+        arenaAbort("modui hub-open: modHost unavailable or no mods loaded");
+        return;
+        }
+      modkit::RealWorldAdapter adapter(w);
+      mh->openModHub(adapter);
+      const std::string st = ::Bench::craftingCommand ? ::Bench::craftingCommand("panel-status","") : "";
+      say("modui hub-open " + st);
+      if(st.find("active=1")==std::string::npos || st.find("id=gothic:mod_hub")==std::string::npos)
+        arenaAbort("modui hub-open: Mod Hub did not activate (" + st + ")");
+      }
     else if(sub=="panel-open" && a.size()>2) {
       auto* mh = w.modHost();
       if(mh == nullptr) {

@@ -87,6 +87,7 @@ Marvin::Marvin() {
     {"mod enable %s",              C_ModEnable},
     {"mod craft %s",               C_ModCraft},
     {"mod panel %s",               C_ModPanel},
+    {"mod hub",                    C_ModHub},
     // gdb-like commands
     {"p %v",                       C_PrintVar},
     // similar to "Marvin Helper" https://steamcommunity.com/sharedfiles/filedetails/?id=2847617433
@@ -440,6 +441,17 @@ bool Marvin::exec(std::string_view v) {
         }
       modkit::RealWorldAdapter adapter(*world);
       mh->dispatchOpenPanel(adapter, ret.argv[0], player->entityId());
+      return true;
+      }
+    case C_ModHub: {
+      World* world = Gothic::inst().world();
+      auto* mh = world ? world->modHost() : nullptr;
+      if(mh==nullptr || !mh->hasMods()) {
+        print("No mods loaded");
+        return false;
+        }
+      modkit::RealWorldAdapter adapter(*world);
+      mh->openModHub(adapter);
       return true;
       }
     case C_None:

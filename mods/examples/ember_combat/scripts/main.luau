@@ -501,6 +501,13 @@ events.on("modkit:item_crafted", function(payload)
   end)
 end)
 
+ui.register_panel({
+  id          = "ember_combat:smith_codex",
+  title       = "Forgemaster Codex",
+  description = "Live Ember Blade heat & durability telemetry, forge temperature tuning, blade inscription, and Smiths Guild codex.",
+  category    = "Combat",
+})
+
 events.on("modkit:open_panel", function(payload)
   if payload.panel_id ~= "ember_combat:smith_codex" then
     return

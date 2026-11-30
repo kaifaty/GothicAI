@@ -23,6 +23,7 @@ struct ModHost::ModRuntime final {
   std::string                             lastError;
   std::map<std::string, std::vector<int>> eventRefs;
   std::map<std::string, std::vector<int>> hookRefs;
+  std::vector<RegisteredPanelDef>         registeredPanels;
   std::vector<ModHost::TimerEntry>        timers;
   ModHost*                                host             = nullptr;
   };

@@ -1,4 +1,4 @@
-# Mod-UI v1.1/v1.2 declarative panel (tabs, cards, bars, badges, 3D item_preview, toggle, slider, input, list) + persistent HUD verification.
+# Mod-UI v1.1/v1.2/v1.3 verification: In-Game Mod Hub (Panels + Loaded Mods), Forgemaster Codex 3 tabs + 3D preview, and persistent HUD.
 # Run via: python3 scripts/check_modkit_ui.py
 # @timeout 180
 seed 42
@@ -16,7 +16,17 @@ wait 250
 modui craft-close
 modui equip-mod ember_smithing:ember_blade
 wait 250
-modui panel-open ember_combat:smith_codex
+modui hub-open
+wait 250
+shot mod_hub_panels
+wait 150
+modui panel-change hub_tab mods
+wait 250
+shot mod_hub_mods
+wait 150
+modui panel-change hub_tab panels
+modui panel-change panel_list ember_combat:smith_codex
+modui panel-action open_selected
 wait 550
 modui panel-status require-preview
 shot mod_panel_v11
