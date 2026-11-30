@@ -71,6 +71,10 @@ const uint L_ClusterLevelIndex = 10;
 const uint L_ClusterLevel = 11;
 #include "materials/cluster_lod.glsl"
 
+const uint L_ClusterShadowIndex = 12;
+const uint L_ClusterShadow      = 13;
+#include "materials/cluster_shadow.glsl"
+
 bool frustrumTest(const vec4 sphere) {
   if(sphere.w<0.f)
     return false;
@@ -247,9 +251,11 @@ void runCluster(const uint clusterId, const uint mip) {
   if(!clusterLodVisible(clusterId, cluster.instanceId, level))
     return;
 
+  const ShadowCluster sc = shadowClusterRecord(clusterId);
+
   if(frustrumTest(cluster.sphere)) {
     if(gl_GlobalInvocationID.y==0)
-      atomicAdd(vsm.header.counterV, shadowCluster(cluster).meshletCount);
+      atomicAdd(vsm.header.counterV, applyShadowCluster(cluster, sc).meshletCount);
     } else {
     // return;
     }
@@ -261,7 +267,7 @@ void runCluster(const uint clusterId, const uint mip) {
 
   uint sunCaster = 0u;
   const uint shadowSunLod = 1u << 19; // DrawClusters::ShadowSunLod
-  const bool hasSunCaster = (cluster.shadowCommandId & shadowSunLod)!=0u;
+  const bool hasSunCaster = (sc.commandId & shadowSunLod)!=0u;
   const uint tail = (cluster.instanceId+1u)*16u; // SunCaster immediately after the 64-byte instance
   const bool coarseMip = mip==7u || mip==8u;
   if((mip==3u || coarseMip) && hasSunCaster) {
@@ -275,11 +281,11 @@ void runCluster(const uint clusterId, const uint mip) {
       sunCaster = tail;
       }
     if(!coarseMip && instanceMem[tail+6u]!=0u && (uintBitsToFloat(instanceMem[tail+7u])*scale)*texelsPerCm<=1.0 &&
-       shadowCluster(cluster).firstMeshlet==instanceMem[tail+4u])
+       applyShadowCluster(cluster, sc).firstMeshlet==instanceMem[tail+4u])
       sunCaster = tail | VSM_SUN_LOD1;
     }
   if(mip<=6u) {
-    const uint midSun = bitfieldExtract(cluster.shadowCommandId, 20, 2); // TreeLevelBand::MidSun
+    const uint midSun = bitfieldExtract(sc.commandId, 20, 2); // TreeLevelBand::MidSun
     if(midSun==3u)
       return; // the owner submits the middle bands whole
     if(midSun!=0u)

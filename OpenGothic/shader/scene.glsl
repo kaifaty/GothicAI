@@ -131,17 +131,20 @@ struct Cluster {
   uint  firstMeshlet;
   int   meshletCount;
   uint  instanceId;
-  uint  shadowFirstMeshlet;
-  int   shadowMeshletCount;
-  uint  shadowCommandId;
-  uint  historyGeneration;
   };
 
-Cluster shadowCluster(Cluster cluster) {
-  if(cluster.shadowMeshletCount>0) {
-    cluster.firstMeshlet = cluster.shadowFirstMeshlet;
-    cluster.meshletCount = cluster.shadowMeshletCount;
-    cluster.bucketId_commandId = bitfieldInsert(cluster.bucketId_commandId, cluster.shadowCommandId, 0, 16);
+struct ShadowCluster {
+  uint  firstMeshlet;
+  int   meshletCount;
+  uint  commandId;
+  uint  padding;
+  };
+
+Cluster applyShadowCluster(Cluster cluster, ShadowCluster sc) {
+  if(sc.meshletCount>0) {
+    cluster.firstMeshlet = sc.firstMeshlet;
+    cluster.meshletCount = sc.meshletCount;
+    cluster.bucketId_commandId = bitfieldInsert(cluster.bucketId_commandId, sc.commandId, 0, 16);
     }
   return cluster;
   }

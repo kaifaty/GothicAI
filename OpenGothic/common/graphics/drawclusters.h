@@ -29,16 +29,31 @@ class DrawClusters {
       uint32_t      firstMeshlet = 0;
       uint32_t      meshletCount = 0;
       uint32_t      instanceId   = 0;
-      uint32_t      shadowFirstMeshlet = 0;
-      uint32_t      shadowMeshletCount = 0; // zero keeps the visual range and command
-      uint32_t      shadowCommandId    = 0;
-      uint32_t      historyGeneration  = 0;
       };
-    static_assert(sizeof(Cluster)==48);
+    static_assert(sizeof(Cluster)==32);
+
+    struct alignas(16) ShadowCluster final {
+      uint32_t firstMeshlet = 0;
+      uint32_t meshletCount = 0; // zero keeps the visual range and command
+      uint32_t commandId    = 0;
+      uint32_t padding      = 0;
+
+      bool empty() const { return firstMeshlet==0 && meshletCount==0 && commandId==0; }
+      bool operator==(const ShadowCluster& other) const = default;
+      };
+    static_assert(sizeof(ShadowCluster)==16);
 
     Cluster& operator[](size_t i) { return clusters[i]; }
+    const Cluster& operator[](size_t i) const { return clusters[i]; }
     size_t   size() const { return clusters.size(); }
     void     markClusters(size_t id, size_t count = 1);
+
+    ShadowCluster shadow(size_t id) const;
+    void          setShadow(size_t id, const ShadowCluster& sc);
+
+    uint32_t history(size_t id) const { return id<historyGenerations.size() ? historyGenerations[id] : 0u; }
+    void     setHistoryStatic(size_t id);
+    void     bumpHistory(size_t id);
 
     uint32_t alloc(const PackedMesh::Cluster* cluster, size_t firstMeshlet, size_t meshletCount, uint16_t bucketId,
                    uint16_t commandId, std::span<const PackedMesh::ClusterLevel> levels, uint32_t instanceId);
@@ -53,6 +68,10 @@ class DrawClusters {
     const Tempest::StorageBuffer& levelIndicesSsbo() const { return hasLevels() ? levelIndicesGpu : noLevelsGpu; }
     const Tempest::StorageBuffer& levelsSsbo() const { return hasLevels() ? levelsGpu : noLevelsGpu; }
     size_t   levelBufferBytes() const { return levelIndicesGpu.byteSize() + levelsGpu.byteSize(); }
+    bool     hasShadows() const { return !shadows.empty(); }
+    const Tempest::StorageBuffer& shadowIndicesSsbo() const { return hasShadows() ? shadowIndicesGpu : noShadowsGpu; }
+    const Tempest::StorageBuffer& shadowsSsbo() const { return hasShadows() ? shadowsGpu : noShadowsGpu; }
+    const Tempest::StorageBuffer& historySsbo() const { return !historyGpu.isEmpty() ? historyGpu : noShadowsGpu; }
 
   private:
     struct Range {
@@ -71,9 +90,13 @@ class DrawClusters {
       };
 
     void                           patchClusters(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
-    void                           commitLevels(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
+    void                           commitSideTables(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
+    template<class T>
+    void                           uploadRange(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Tempest::StorageBuffer& dst,
+                                               const std::vector<T>& src, Range& dirty, Tempest::StorageBuffer& staging);
     void                           allocLevels(size_t first, std::span<const PackedMesh::ClusterLevel> source);
     void                           freeLevels(uint32_t first, uint32_t count);
+    void                           freeShadows(uint32_t first, uint32_t count);
     size_t                         implAlloc(size_t count);
 
     std::vector<Cluster>           clusters;
@@ -90,8 +113,24 @@ class DrawClusters {
     Range                          dirtyLevelIndices {size_t(-1), 0};
     Range                          dirtyLevels {size_t(-1), 0};
     Tempest::StorageBuffer         levelIndicesGpu, levelsGpu, noLevelsGpu;
-    std::vector<uint32_t>          levelPatchScratch;
-    Tempest::StorageBuffer         levelPatch[Resources::MaxFramesInFlight][2];
+
+    // Indexed shadow overrides (firstMeshlet, meshletCount, commandId + flags) for
+    // clusters whose shadow range or flags differ from their visual range.
+    std::vector<uint32_t>          shadowIndices;
+    std::vector<ShadowCluster>     shadows;
+    std::vector<uint32_t>          freeShadowIds;
+    Range                          dirtyShadowIndices {size_t(-1), 0};
+    Range                          dirtyShadows {size_t(-1), 0};
+    Tempest::StorageBuffer         shadowIndicesGpu, shadowsGpu, noShadowsGpu;
+
+    // Per-cluster HiZ-history generation & HistoryStatic bit, bound only by the
+    // three HiZ-history shaders so ordinary visibility/VSM passes stay 32 B/cluster.
+    std::vector<uint32_t>          historyGenerations;
+    Range                          dirtyHistory {size_t(-1), 0};
+    Tempest::StorageBuffer         historyGpu;
+
+    std::vector<uint32_t>          sidePatchScratch;
+    Tempest::StorageBuffer         sidePatch[Resources::MaxFramesInFlight][5];
 
     ScratchPatch                   scratch;
 

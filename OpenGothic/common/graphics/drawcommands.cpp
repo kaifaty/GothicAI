@@ -487,9 +487,13 @@ void DrawCommands::visibilityPass(Encoder<CommandBuffer>& cmd, int pass, bool us
         pso = ordered ? &Shaders::inst().visibilityPassHistoryOrd : &Shaders::inst().visibilityPassHistory;
         cmd.setBinding(11, history.status);
         cmd.setBinding(12, history.commands);
+        cmd.setBinding(15, clusters.historySsbo());
         }
       } else if(viewport==SceneGlobals::V_HiZ) {
       pso = ordered ? &Shaders::inst().visibilityPassHiZCrOrd : &Shaders::inst().visibilityPassHiZCr;
+      } else {
+      cmd.setBinding(10, clusters.shadowIndicesSsbo());
+      cmd.setBinding(11, clusters.shadowsSsbo());
       }
 
     cmd.setBinding(T_Scene,    scene.uboGlobal[viewport]);
@@ -670,13 +674,15 @@ void DrawCommands::visibilityVsm(Encoder<CommandBuffer>& cmd, const StorageBuffe
   cmd.setBinding(9,          scene.vsmDbg);
   cmd.setBinding(10,         clusters.levelIndicesSsbo());
   cmd.setBinding(11,         clusters.levelsSsbo());
+  cmd.setBinding(12,         clusters.shadowIndicesSsbo());
+  cmd.setBinding(13,         clusters.shadowsSsbo());
   cmd.setPushData(&push, sizeof(push));
   cmd.setPipeline(shaders.vsmVisibilityPass);
   cmd.dispatchThreads(push.meshletCount, size_t(scene.vsmPageTbl->d() + 1));
 
   // the candidates' meshlets (vsm_cull_meshlets.comp): an object's by their spheres; the first pass counts them by
   // classes, the second writes the classes that fit under the cap. Scene, candidates, instances, buckets, draws,
-  // clusters and lights keep their slots
+  // clusters, lights and shadow side tables (12, 13) keep their slots
   struct CullPush { uint32_t pairCap; uint32_t emit; } cull = {cap, 0};
   cmd.setBinding(7, buckets.meshletSpheres());
   cmd.setBinding(8, *scene.vsmPageList);

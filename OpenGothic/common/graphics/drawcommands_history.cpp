@@ -128,6 +128,7 @@ void DrawCommands::classifyHistory(Encoder<CommandBuffer>& enc, const Texture2d&
   enc.setBinding(5, depth, Sampler::nearest());
   enc.setBinding(6, history.status);
   enc.setBinding(7, history.stats);
+  enc.setBinding(8, clusters.historySsbo());
   enc.setBinding(10, buckets.treeHiZBounds());
   enc.setPushData(push);
   enc.setPipeline(boughHistoryToken!=0 ? boughs->historyClassify() : Shaders::inst().hizHistoryClassify);
@@ -164,7 +165,7 @@ void DrawCommands::sampleHistory(Encoder<CommandBuffer>& enc, const Texture2d& w
   enc.setFramebuffer({});
   enc.setBinding(0, winners, Sampler::nearest());
   enc.setBinding(1, history.counts[1-history.readIndex]);
-  enc.setBinding(2, clusters.ssbo());
+  enc.setBinding(2, clusters.historySsbo());
   enc.setBinding(3, history.status);
   enc.setBinding(4, history.stats);
   enc.setPushData(push);

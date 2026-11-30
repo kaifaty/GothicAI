@@ -49,7 +49,7 @@ const int  VSM_STRIPE_PAGES = 8;
 const int  VSM_PAIR_BINS = VSM_LAMP_BINS + VSM_PAGE_MIPS*VSM_RING_BINS;
 const int  VSM_BIN_WORDS = (VSM_PAIR_BINS+31)/32;
 // Geometry statistics order: other, visual spruce GLB and coarse spruce GLB, for each sun mip then for all lamps.
-// In the diagnostic cull/pack variants only, the high bits of the intermediate entry carry Cluster.shadowCommandId's
+// In the diagnostic cull/pack variants only, the high bits of the intermediate entry carry ShadowCluster.commandId's
 // class (bits 16–17) and whether the probe selects a different GLB (bit 18). The raster payload carries just the entry.
 const uint VSM_GEOMETRY_CLASSES = 3u;
 const uint VSM_GEOMETRY_ROWS    = VSM_GEOMETRY_CLASSES*(VSM_PAGE_MIPS+1);
