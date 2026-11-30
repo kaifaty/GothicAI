@@ -31,6 +31,86 @@ using namespace Tempest;
 
 namespace {
 
+struct CombatHitEval {
+  DamageValue                            result{};
+  int32_t                                baseDamage = 0;
+  std::optional<modkit::DamageHookInput> modIn;
+  };
+
+bool computeNonlethalHit(const Npc& victim, const Npc& attacker, CollideMask bMask, bool isSpell, bool isRanged) {
+  return victim.isNonlethalFight(attacker) ||
+         (((!isSpell && !isRanged) || (bMask & COLL_DONTKILL)) && !victim.isSwim());
+  }
+
+CombatHitEval evaluateCombatHit(World& owner, Npc& attacker, Npc& victim, const Bullet* b,
+                                CollideMask bMask, int32_t splId, bool isSpell, bool isRanged,
+                                const Damage& dmg, bool applyScale, float damageScale, int critRoll) {
+  CombatHitEval out;
+  const bool useProvidedDamage = isSpell || (b == nullptr && isRanged);
+  out.result     = owner.rules().damageValue(attacker, victim, b, useProvidedDamage, dmg, bMask, critRoll);
+  out.baseDamage = out.result.value;
+  if(applyScale && out.result.hasHit && !out.result.invincible)
+    out.result.value = int32_t(std::lround(float(out.result.value) * damageScale));
+  auto* modHost = owner.modHost();
+  if(out.result.hasHit && modHost != nullptr && (modHost->hasDamageHook() || modHost->hasCombatHitListener())) {
+    modkit::DamageHookInput in;
+    in.attacker       = attacker.entityId();
+    in.attackerSymbol = std::string(owner.npcSymbolName(&attacker));
+    in.victim         = victim.entityId();
+    in.victimSymbol   = std::string(owner.npcSymbolName(&victim));
+    in.kind           = isSpell ? "spell" : (isRanged ? "ranged" : "melee");
+    in.spellId        = splId;
+    in.baseDamage     = out.result.value;
+    in.critical       = out.result.critical;
+    in.invincible     = out.result.invincible;
+    if(!isSpell) {
+      if(const auto* w = attacker.inventory().activeWeapon()) {
+        in.weaponUid = w->uid();
+        if(w->clsId() <= std::numeric_limits<uint32_t>::max()) {
+          if(const auto* arch = owner.contentRegistry().findItemByRuntimeId(uint32_t(w->clsId())))
+            in.weaponId = arch->id;
+          }
+        if(const auto* p = w->props())
+          in.weaponProps = *p;
+        }
+      }
+    if(modHost->hasDamageHook()) {
+      modkit::RealWorldAdapter adapter(owner);
+      const auto modRes = modHost->evaluateDamageCalculate(adapter, in);
+      if(modRes.modified) {
+        out.result.value    = modRes.damage;
+        out.result.critical = modRes.critical;
+        }
+      }
+    out.modIn = std::move(in);
+    }
+  return out;
+  }
+
+void emitCombatDamagePerc(World& owner, Npc& victim, Npc& attacker, CollideMask bMask,
+                          bool silent, std::shared_ptr<HeroDeed> heroAttack) {
+  if(bMask & (COLL_APPLYVICTIMSTATE | COLL_DOEVERYTHING)) {
+    owner.sendPassivePerc(victim, attacker, victim, PERC_ASSESSOTHERSDAMAGE, std::move(heroAttack));
+    if(victim.isUnconscious()) {
+      owner.sendPassivePerc(victim, attacker, victim, PERC_ASSESSDEFEAT);
+      }
+    else if(victim.isDead()) {
+      owner.sendPassivePerc(victim, attacker, victim, PERC_ASSESSMURDER);
+      }
+    else if(!silent && owner.rules().rand(2, &victim) == 0) {
+      victim.emitSoundSVM("SVM_%d_AARGH");
+      }
+    }
+  }
+
+void dispatchModCombatHit(World& owner, const CombatHitEval& eval, int32_t applied, bool dead, bool unconscious) {
+  auto* modHost = owner.modHost();
+  if(eval.modIn.has_value() && modHost != nullptr && modHost->hasCombatHitListener()) {
+    modkit::RealWorldAdapter adapter(owner);
+    modHost->dispatchCombatHit(adapter, *eval.modIn, applied, eval.result.critical, dead, unconscious);
+    }
+  }
+
 const char* meleeBeastSizeClass(float mass) {
   const auto size = MeleeImpact::beastSize(mass);
   return size==MeleeImpact::BeastSize::Small ? "small" :
@@ -488,10 +568,8 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
     lastHitType='B';
 
   Damage                   dmg={};
-  DamageValue              hitResult;
   SpellCategory            splCat     = SpellCategory::SPELL_BAD;
-  const bool               dontKill   = isNonlethalFight(other) ||
-                                       (((b==nullptr && splId==0) || (bMask & COLL_DONTKILL)) && (!isSwim()));
+  const bool               dontKill   = computeNonlethalHit(*this, other, bMask, isSpell, b!=nullptr);
   int32_t                  damageType = owner.rules().damageTypeMask(other);
 
   if(isSpell) {
@@ -522,44 +600,11 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
       }
     }
 
-  hitResult = owner.rules().damageValue(other,*this,b,isSpell,dmg,bMask);
-  const int32_t baseDamage = hitResult.value;
-  if((contact!=nullptr || stunBonus!=1.f || backstabMult!=1.f || chargeMult!=1.f) && hitResult.hasHit && !hitResult.invincible)
-    hitResult.value = int32_t(std::lround(float(hitResult.value)*meleeScale*stunBonus*backstabMult*chargeMult));
-  std::optional<modkit::DamageHookInput> modDmgIn;
-  auto* modHost = owner.modHost();
-  if(hitResult.hasHit && modHost != nullptr && (modHost->hasDamageHook() || modHost->hasCombatHitListener())) {
-    modkit::DamageHookInput in;
-    in.attacker       = other.entityId();
-    in.attackerSymbol = std::string(owner.npcSymbolName(&other));
-    in.victim         = entityId();
-    in.victimSymbol   = std::string(owner.npcSymbolName(this));
-    in.kind           = isSpell ? "spell" : (b == nullptr ? "melee" : "ranged");
-    in.spellId        = splId;
-    in.baseDamage     = hitResult.value;
-    in.critical       = hitResult.critical;
-    in.invincible     = hitResult.invincible;
-    if(!isSpell) {
-      if(const auto* w = other.inventory().activeWeapon()) {
-        in.weaponUid = w->uid();
-        if(w->clsId() <= std::numeric_limits<uint32_t>::max()) {
-          if(const auto* arch = owner.contentRegistry().findItemByRuntimeId(uint32_t(w->clsId())))
-            in.weaponId = arch->id;
-          }
-        if(const auto* p = w->props())
-          in.weaponProps = *p;
-        }
-      }
-    if(modHost->hasDamageHook()) {
-      modkit::RealWorldAdapter adapter(owner);
-      const auto modRes = modHost->evaluateDamageCalculate(adapter, in);
-      if(modRes.modified) {
-        hitResult.value    = modRes.damage;
-        hitResult.critical = modRes.critical;
-        }
-      }
-    modDmgIn = std::move(in);
-    }
+  const bool applyScale = contact!=nullptr || stunBonus!=1.f || backstabMult!=1.f || chargeMult!=1.f;
+  const auto hitEval    = evaluateCombatHit(owner, other, *this, b, bMask, splId, isSpell, b!=nullptr,
+                                            dmg, applyScale, meleeScale*stunBonus*backstabMult*chargeMult, -1);
+  const auto& hitResult = hitEval.result;
+  const int32_t baseDamage = hitEval.baseDamage;
   if(hitResult.hasHit && !hitResult.invincible) {
     const auto now = owner.tickCount();
     meleeRecentHits.erase(std::remove_if(meleeRecentHits.begin(),meleeRecentHits.end(),[&](const auto& hit) {
@@ -681,31 +726,40 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
       heroAttack.reset(); // native ASSESSOTHERSDAMAGE still runs, without changing our snapshot
       }
     currentOther = &other;
-    changeAttribute(ATR_HITPOINTS,-hitResult.value,dontKill);
-
-    if(bMask&(COLL_APPLYVICTIMSTATE|COLL_DOEVERYTHING)) {
-      owner.sendPassivePerc(*this,other,*this,PERC_ASSESSOTHERSDAMAGE,std::move(heroAttack));
-      if(isUnconscious()){
-        owner.sendPassivePerc(*this,other,*this,PERC_ASSESSDEFEAT);
-        }
-      else if(isDead()) {
-        owner.sendPassivePerc(*this,other,*this,PERC_ASSESSMURDER);
-        }
-      else {
-        if(owner.rules().rand(2,this)==0) {
-          emitSoundSVM("SVM_%d_AARGH");
-          }
-        }
-      }
+    changeAttribute(ATR_HITPOINTS, -hitResult.value, dontKill);
+    emitCombatDamagePerc(owner, *this, other, bMask, false, std::move(heroAttack));
     }
   if(hitResult.hasHit && !isSpell && b==nullptr)
     applyMeleePosture(other,contact,false,postureBefore);
   traceDamage();
-  if(modDmgIn.has_value() && modHost != nullptr && modHost->hasCombatHitListener()) {
-    const int32_t applied = std::max<int32_t>(0, traceHpBefore - attribute(ATR_HITPOINTS));
-    modkit::RealWorldAdapter adapter(owner);
-    modHost->dispatchCombatHit(adapter, *modDmgIn, applied, hitResult.critical, isDead(), isUnconscious());
+  const int32_t applied = std::max<int32_t>(0, traceHpBefore - attribute(ATR_HITPOINTS));
+  dispatchModCombatHit(owner, hitEval, applied, isDead(), isUnconscious());
+  }
+
+bool Npc::applyFarCombatHit(Npc& attacker, const Damage& damage, CollideMask mask, int32_t spellId,
+                            bool isSpell, bool isRanged, int critRoll,
+                            const std::function<void()>& onBeforeLethal) {
+  const auto hitEval = evaluateCombatHit(owner, attacker, *this, nullptr, mask, spellId,
+                                         isSpell, isRanged, damage, false, 1.f, critRoll);
+  if(!hitEval.result.hasHit || hitEval.result.invincible || hitEval.result.value<=0)
+    return false;
+  const int32_t hpBefore = attribute(ATR_HITPOINTS);
+  if(hitEval.result.value >= hpBefore - 1 && onBeforeLethal)
+    onBeforeLethal();
+  lastHit = &attacker;
+  setOther(&attacker);
+  if(isSpell && spellId>=0)
+    lastHitSpell = spellId;
+  const bool dontKill = computeNonlethalHit(*this, attacker, mask, isSpell, isRanged);
+  changeAttribute(ATR_HITPOINTS, -hitEval.result.value, dontKill, true);
+  emitCombatDamagePerc(owner, *this, attacker, mask, true, nullptr);
+  const int32_t applied = std::max<int32_t>(0, hpBefore - attribute(ATR_HITPOINTS));
+  if(applied>0) {
+    const char* kind = isSpell ? "spell" : (isRanged ? "ranged" : "melee");
+    GameHost::inst().emitCombatHit(*this, attacker, applied, kind);
     }
+  dispatchModCombatHit(owner, hitEval, applied, isDead(), isUnconscious());
+  return applied>0;
   }
 
 void Npc::hitReaction(const Npc& other, const Bullet* b, int32_t damage, bool stumble, const MeleeBladeContact* contact) {

@@ -3,7 +3,6 @@
 #include "game/archery.h"
 #include "game/bodycontroller.h"
 #include "game/bodyobservations.h"
-#include "game/gamehost.h"
 #include "game/gamerules.h"
 #include "game/npckeys.h"
 #include "game/serialize.h"
@@ -13,7 +12,6 @@
 #include "world/world.h"
 
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -35,38 +33,13 @@ bool enabled() {
 
 bool bow(WeaponState w) { return w==WeaponState::Bow || w==WeaponState::CBow; }
 
-// Pure single-projectile direct damage runes. Summons, freezes, AoE storms,
-// scrolls, charge-step spells and scripted effects still use the native executor.
+// Declarative spell admission via GameRules: pure single-target instant direct-damage runes only.
+// Summons, freezes, AoE storms, scrolls, charge-step spells and scripted states return 0 and stay native.
 int runeCost(Npc& npc) {
   auto* rune=npc.activeWeapon();
   if(!rune || !rune->isRune() || !rune->isSpellShoot())
     return 0;
-  const auto id=rune->spellId();
-  if(id<0)
-    return 0;
-  auto& rules=npc.world().rules();
-  struct DirectRune { const char* spell; const char* cost; };
-  static constexpr std::array<DirectRune,15> DirectRunes{{
-    {"SPL_FIREBOLT",        "SPL_COST_FIREBOLT"},
-    {"SPL_INSTANTFIREBALL", "SPL_COST_INSTANTFIREBALL"},
-    {"SPL_ICEBOLT",         "SPL_COST_ICEBOLT"},
-    {"SPL_ICELANCE",        "SPL_COST_ICELANCE"},
-    {"SPL_LIGHTNINGFLASH",  "SPL_COST_LIGHTNINGFLASH"},
-    {"SPL_ZAP",             "SPL_COST_ZAP"},
-    {"SPL_DEATHBOLT",       "SPL_COST_DEATHBOLT"},
-    {"SPL_DEATHBALL",       "SPL_COST_DEATHBALL"},
-    {"SPL_CONCUSSIONBOLT",  "SPL_COST_CONCUSSIONBOLT"},
-    {"SPL_PALHOLYBOLT",     "SPL_COST_PALHOLYBOLT"},
-    {"SPL_PALDESTROYEVIL",  "SPL_COST_PALDESTROYEVIL"},
-    {"SPL_DESTROYUNDEAD",   "SPL_COST_DESTROYUNDEAD"},
-    {"SPL_WATERFIST",       "SPL_COST_WATERFIST"},
-    {"SPL_ENERGYBALL",      "SPL_COST_ENERGYBALL"},
-    {"SPL_MASTEROFDISASTER","SPL_COST_MASTEROFDISASTER"},
-    }};
-  for(const auto& r:DirectRunes)
-    if(id==rules.intSymbol(r.spell,-1))
-      return rules.intSymbol(r.cost,0);
-  return 0;
+  return npc.world().rules().directRuneManaCost(rune->spellId());
   }
 
 int meleeTier(const Npc& npc) {
@@ -313,16 +286,17 @@ void WorldObjects::strikeFar(Npc& npc, uint64_t due) {
       }
     }
 
-  const char* kind=bow(w) ? "ranged" : missile ? "spell" : "melee";
   const auto roll=[&npc](int mod) {
     npc.farFightRandom=uint32_t(std::minstd_rand(npc.farFightRandom)());
     return int(npc.farFightRandom%uint32_t(mod));
     };
+  const bool isRanged=bow(w);
+  const bool isSpell=(w==WeaponState::Mage);
   Damage damage{};
   auto mask=COLL_DOEVERYTHING;
   int spell=-1;
   bool hit=true;
-  if(bow(w)) {
+  if(isRanged) {
     auto* weapon=npc.activeWeapon();
     if(!weapon || weapon->handle().munition<=0 || !npc.itemCount(size_t(weapon->handle().munition))) {
       stopFarFight(npc);
@@ -332,28 +306,31 @@ void WorldObjects::strikeFar(Npc& npc, uint64_t due) {
     const auto chance=rules.vanillaChance(npc.hitChance(w==WeaponState::Bow ? TALENT_BOW : TALENT_CROSSBOW),
                                           std::sqrt(dist2));
     npc.delItem(size_t(weapon->handle().munition),1);
-    hit=roll(100)<chance;
+    hit=roll(100)<chance && !rules.isFriendlyFire(npc,*target);
     }
-  else if(w==WeaponState::Mage) {
+  else if(isSpell) {
     const auto cost=runeCost(npc);
-    if(cost<=0 || npc.attribute(ATR_MANA)<cost) {
+    auto* rune=npc.activeWeapon();
+    if(!rune || cost<=0 || npc.attribute(ATR_MANA)<cost) {
       stopFarFight(npc);
       return;
       }
-    spell=npc.activeWeapon()->spellId();
-    npc.changeAttribute(ATR_MANA,-cost,false,true);
-    const auto& data=rules.spellDesc(spell);
-    mask=rules.canNpcCollideWithSpell(*target,&npc,spell);
-    for(size_t i=0;i<DamageType::NUM;++i)
-      if(data.damage_type&(1<<i))
-        damage[i]=data.damage_per_level;
-    hit=(mask&(COLL_APPLYDAMAGE|COLL_APPLYDOUBLEDAMAGE|COLL_APPLYHALVEDAMAGE|COLL_DOEVERYTHING))!=0;
+    spell=rune->spellId();
+    if(const auto castDmg=npc.commitFarSpellCast(target,*rune,cost)) {
+      damage=*castDmg;
+      mask=rules.canNpcCollideWithSpell(*target,&npc,spell);
+      hit=!rules.isFriendlyFire(npc,*target) &&
+          (mask&(COLL_APPLYDAMAGE|COLL_APPLYDOUBLEDAMAGE|COLL_APPLYHALVEDAMAGE|COLL_DOEVERYTHING))!=0;
+      }
+    else {
+      hit=false;
+      }
     }
   else {
     hit=roll(1000)<meleeHitPermille(npc,*target);
     }
-  // Publish the next deadline before damage callbacks: a script may take a
-  // fighter back or remove it. No projectile exists between abstract strikes.
+  // Publish the next deadline before damage callbacks: a script or mod hook may
+  // take a fighter back or remove it. No projectile exists between abstract strikes.
   if(!npc.farOpponent)
     return;
   ++simTiers.farStrikes;
@@ -362,23 +339,8 @@ void WorldObjects::strikeFar(Npc& npc, uint64_t due) {
   npc.farStrikeSlot=farStrikes.insert(std::move(node));
   if(!hit)
     return;
-  const auto result=rules.damageValue(npc,*target,nullptr,missile,damage,mask,missile ? -1 : roll(100));
-  if(!result.hasHit || result.invincible || result.value<=0)
-    return;
-  const auto hp=target->attribute(ATR_HITPOINTS);
-  if(result.value>=hp-1)
-    stopFarFight(npc);
-  target->lastHit=&npc;
-  target->setOther(&npc);
-  if(spell>=0)
-    target->lastHitSpell=spell;
-  target->changeAttribute(ATR_HITPOINTS,-result.value,!missile || (mask&COLL_DONTKILL) || target->isNonlethalFight(npc),true);
-  if(mask&(COLL_APPLYVICTIMSTATE|COLL_DOEVERYTHING)) {
-    owner.sendPassivePerc(*target,npc,*target,PERC_ASSESSOTHERSDAMAGE);
-    if(target->isDown())
-      owner.sendPassivePerc(*target,npc,*target,target->isDead() ? PERC_ASSESSMURDER : PERC_ASSESSDEFEAT);
-    }
-  GameHost::inst().emitCombatHit(*target,npc,hp-target->attribute(ATR_HITPOINTS),kind);
+  target->applyFarCombatHit(npc,damage,mask,spell,isSpell,isRanged,missile ? -1 : roll(100),
+                            [this,&npc] { stopFarFight(npc); });
   }
 
 void WorldObjects::tickFarFights(bool frozen) {

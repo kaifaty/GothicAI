@@ -1480,6 +1480,23 @@ void GameScript::raisePaladinZombie(Npc& npc) {
   body.aivar[32] = -1; // AIV_MM_RESTSTART = ONLYROUTINE
   }
 
+bool GameScript::hasScriptedMagicState(int32_t spellId) noexcept {
+  switch(spellId) {
+    case 32: // SPL_FEAR
+    case 33: // SPL_ICECUBE
+    case 34: // SPL_CHARGEZAP
+    case 39: // SPL_ICEWAVE
+    case 42: // SPL_FIRERAIN
+    case 71: // SPL_WHIRLWIND
+    case 81: // SPL_SWARM
+    case 82: // SPL_GREENTENTACLE
+    case 86: // SPL_SUCKENERGY
+      return true;
+    default:
+      return false;
+    }
+  }
+
 void GameScript::assessMagic(Npc& npc) {
   const auto self=std::static_pointer_cast<daedalus::INpc>(npc.handlePtr());
   if(npc_getlasthitspellcat(self)==SPELL_BAD)
@@ -1487,6 +1504,8 @@ void GameScript::assessMagic(Npc& npc) {
 
   constexpr int32_t fear=32, fireRain=42; // SPL_FEAR and SPL_FIRERAIN.
   const auto spell=npc_getlasthitspellid(self);
+  if(!hasScriptedMagicState(spell))
+    return;
   std::string_view next;
   switch(spell) {
     case 71: next="ZS_WHIRLWIND"; break;

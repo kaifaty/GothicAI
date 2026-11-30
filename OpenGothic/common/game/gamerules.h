@@ -99,6 +99,8 @@ class GameRules {
     virtual const SpellRecord& spellDesc(int32_t spellId) = 0;
     virtual const VisualFx* spellVfx(int32_t spellId) = 0;
     virtual PhysicalSpell physicalSpell(int32_t spellId) const = 0;
+    // Non-zero mana cost only for instant single-target direct-damage runes without special states/AoE/summons.
+    virtual int32_t directRuneManaCost(int32_t /*spellId*/) { return 0; }
     virtual int  invokeMana(Npc& npc, Npc* target, int mana) = 0;
     virtual int  invokeManaRelease(Npc& npc, Npc* target, int mana) = 0;
     virtual void invokeSpell(Npc& npc, Npc* target, Item& item) = 0;
