@@ -2,6 +2,8 @@
   "id": "guild_renown",
   "version": "1.0.0",
   "sdk_api": "1.0.0",
+  "title": "Guild Renown",
+  "description": "Репутация у кузнецов и торговые скидки после ковки Ember Blade",
   "state_schema": 1,
   "load_after": [
     "ember_smithing"

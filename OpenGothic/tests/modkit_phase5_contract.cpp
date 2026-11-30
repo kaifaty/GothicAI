@@ -137,6 +137,7 @@ void testMultiRootParticleContentStack(const std::filesystem::path& tmp) {
   Def::ParticleEffect baseFlame;
   baseFlame.pps_value = 5.0f;
   baseFlame.vis_alpha_func_s = "ADD";
+  baseFlame.use_emitters_for = 0;
   stock.push_back({1, "BASE_FLAME", baseFlame});
   ParticleContent::Catalog catalog(std::move(stock));
 
@@ -146,7 +147,7 @@ void testMultiRootParticleContentStack(const std::filesystem::path& tmp) {
     "format": 1,
     "effects": [
       {"name": "MOD_SPARK",  "base": "BASE_FLAME", "set": {"ppsValue": 10.0}},
-      {"name": "MOD_SHARED", "base": "BASE_FLAME", "set": {"ppsValue": 20.0}}
+      {"name": "MOD_SHARED", "base": "BASE_FLAME", "set": {"ppsValue": 20.0}, "land": "MOD_SPARK", "drag": 0.4}
     ]
   })");
   writeFile(rootB / "particles.d" / "01-b.json", R"({
@@ -158,13 +159,17 @@ void testMultiRootParticleContentStack(const std::filesystem::path& tmp) {
   })");
 
   const auto loaded = ParticleContent::load(catalog, std::vector<std::filesystem::path>{rootA, rootB});
-  require(loaded.errors.empty(), "multi-root ParticleContent::load must succeed without errors");
+  require(loaded.errors.empty(),
+          "multi-root ParticleContent::load must succeed without errors: " +
+              (loaded.errors.empty() ? std::string() : loaded.errors.front()));
   require(loaded.effects.count("MOD_SPARK") == 1 && loaded.effects.at("MOD_SPARK")->pps_value == 10.0f,
           "MOD_SPARK from rootA must load with ppsValue=10");
   require(loaded.effects.count("MOD_ASH") == 1 && loaded.effects.at("MOD_ASH")->pps_value == 15.0f,
           "MOD_ASH from rootB must inherit from MOD_SPARK in rootA");
   require(loaded.effects.count("MOD_SHARED") == 1 && loaded.effects.at("MOD_SHARED")->pps_value == 99.0f,
           "rootB must override MOD_SHARED from rootA (ppsValue=99)");
+  require(loaded.land.count("MOD_SHARED") == 0 && loaded.motions.count("MOD_SHARED") == 0,
+          "overriding MOD_SHARED from rootB must clear stale land/motions metadata from rootA");
 
   std::puts("PASS: Phase 5A multi-root ParticleContent::load cross-mod inheritance & override");
   }

@@ -22,7 +22,7 @@ from .settings import Config
 
 MODS_DIR = Path.home() / ".local" / "share" / "gothic-ai" / "mods"
 MOD_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
-SDK_API_RE = re.compile(r"^1\.\d+\.\d+$")
+SDK_API_RE = re.compile(r"^\^?1(?:\.\d+){1,2}$")
 # Kept in sync with scripts/gothic_mod.py (checked by launcher/core/tests/test_mods.py).
 FORBIDDEN_PACK_EXTS = frozenset({
     ".vdf", ".zen", ".dat", ".bik", ".sav", ".blend",
@@ -122,6 +122,17 @@ def _str_list(raw: Any, field_name: str, label: str) -> list[str]:
     return list(raw)
 
 
+def _dependencies_list(raw: Any, label: str) -> list[str]:
+    if raw is None:
+        return []
+    if isinstance(raw, dict):
+        keys = list(raw.keys())
+        if not all(isinstance(k, str) and k for k in keys):
+            raise ModError(f"{label}: ключи 'dependencies' должны быть непустыми строками")
+        return keys
+    return _str_list(raw, "dependencies", label)
+
+
 def _parse_manifest_dict(data: Any, label: str, mod_path: Path) -> _ParsedManifest:
     if not isinstance(data, dict):
         raise ModError(f"{label}: mod.json должен быть JSON-объектом")
@@ -133,7 +144,7 @@ def _parse_manifest_dict(data: Any, label: str, mod_path: Path) -> _ParsedManife
         raise ModError(f"{label}: отсутствует строка 'version'")
     sdk_api = data.get("sdk_api")
     if not isinstance(sdk_api, str) or not SDK_API_RE.fullmatch(sdk_api):
-        raise ModError(f"{label}: неподдерживаемый sdk_api {sdk_api!r} (требуется 1.x.y)")
+        raise ModError(f"{label}: неподдерживаемый sdk_api {sdk_api!r} (требуется 1.x или ^1.x)")
     title_raw = data.get("title") or data.get("name") or mod_id
     title = title_raw if isinstance(title_raw, str) and title_raw.strip() else mod_id
     desc_raw = data.get("description") or ""
@@ -144,7 +155,7 @@ def _parse_manifest_dict(data: Any, label: str, mod_path: Path) -> _ParsedManife
         sdk_api=sdk_api,
         title=title.strip(),
         description=description.strip(),
-        dependencies=_str_list(data.get("dependencies"), "dependencies", label),
+        dependencies=_dependencies_list(data.get("dependencies"), label),
         load_after=_str_list(data.get("load_after"), "load_after", label),
         conflicts=_str_list(data.get("conflicts"), "conflicts", label),
         path=mod_path,
@@ -214,6 +225,9 @@ def inspect_mods(
     indegree: dict[str, int] = {mid: 0 for mid in active_ids}
     edges: dict[str, set[str]] = {mid: set() for mid in active_ids}
     for mid in active_ids:
+        if "base_gothic" in active_ids and mid != "base_gothic" and mid not in edges["base_gothic"]:
+            edges["base_gothic"].add(mid)
+            indegree[mid] += 1
         m = discovered[mid]
         for target in (*m.dependencies, *m.load_after):
             if target in active_ids and target != mid and mid not in edges[target]:

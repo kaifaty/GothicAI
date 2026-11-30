@@ -837,7 +837,7 @@ bool ModHost::loadFromDirectory(const std::filesystem::path& modsRoot,
       currentMod = rt.get();
       int status = LUA_OK;
       {
-        WatchdogGuard guard(watchdog, rt->L, config.cpuBudgetUs);
+        WatchdogGuard guard(watchdog, rt->L, config.initBudgetUs);
         status = lua_pcall(rt->L, 0, 0, 0);
       }
       currentMod = nullptr;
@@ -940,7 +940,7 @@ bool ModHost::reloadScripts(std::string& report) {
     currentMod = fresh.get();
     int status = LUA_OK;
     {
-      WatchdogGuard guard(watchdog, fresh->L, config.cpuBudgetUs);
+      WatchdogGuard guard(watchdog, fresh->L, config.initBudgetUs);
       status = lua_pcall(fresh->L, 0, 0, 0);
     }
     currentMod = nullptr;
@@ -1462,7 +1462,7 @@ bool ModHost::runMigrationIfNeeded(ModRuntime& mod, uint32_t savedSchema, std::s
 
   int status = LUA_OK;
   {
-    WatchdogGuard guard(watchdog, L, config.cpuBudgetUs);
+    WatchdogGuard guard(watchdog, L, config.initBudgetUs);
     status = lua_pcall(L, 0, 0, 0);
   }
   if(status != LUA_OK) {
@@ -1485,7 +1485,7 @@ bool ModHost::runMigrationIfNeeded(ModRuntime& mod, uint32_t savedSchema, std::s
   pushPayloadTable(L, bucket.values);
 
   {
-    WatchdogGuard guard(watchdog, L, config.cpuBudgetUs);
+    WatchdogGuard guard(watchdog, L, config.initBudgetUs);
     status = lua_pcall(L, 3, 1, 0);
   }
   if(status != LUA_OK) {

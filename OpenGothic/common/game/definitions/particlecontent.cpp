@@ -442,6 +442,11 @@ Result load(const Catalog& catalog, const std::vector<fs::path>& contentRoots) {
       for(auto& [k, v] : pending) {
         rootEffects.insert(k);
         result.effects.insert_or_assign(k, std::move(v));
+        result.flipbooks.erase(k);
+        result.motions.erase(k);
+        result.with.erase(k);
+        result.land.erase(k);
+        result.nodes.erase(k);
         }
       for(auto& [k, v] : pendingFlipbooks) result.flipbooks.insert_or_assign(k, std::move(v));
       for(auto& [k, v] : pendingMotions)   result.motions.insert_or_assign(k, std::move(v));

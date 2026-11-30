@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from gothic_launcher import cli, mods
+from gothic_launcher import checks, cli, mods
 from gothic_launcher.commands import Layout, Ports, child_env, game, services
 from gothic_launcher.control import Control
 from gothic_launcher.mods import (
@@ -217,11 +217,15 @@ def test_settings_and_commands_wire_mods_env_and_no_mods(tmp_path: Path, monkeyp
     assert fresh.settings.mods.dir == mods_dir
 
 
-async def test_control_rpc_mods_lifecycle(tmp_path: Path) -> None:
+async def test_control_rpc_mods_lifecycle(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(checks, "CHATGPT_TOKENS", tmp_path / "chatgpt.json")
     mods_dir = tmp_path / "mods"
     config_dir = tmp_path / "cfg"
     config_dir.mkdir()
-    (config_dir / "settings.toml").write_text(f'[mods]\ndir = "{mods_dir.as_posix()}"\n', encoding="utf-8")
+    (config_dir / "settings.toml").write_text(
+        f'[mods]\ndir = "{mods_dir.as_posix()}"\n[paths]\ngame_home = "{(tmp_path / "game").as_posix()}"\n',
+        encoding="utf-8",
+    )
 
     window = Window()
     c = Control(
@@ -283,3 +287,26 @@ def test_cli_mods_subcommands(tmp_path: Path, monkeypatch, capsys) -> None:
     assert not (mods_dir / "demo_mod").exists()
     assert toggle_mod(Config.load(config_dir), "demo_mod", True) == []
     assert mods.effective_mods_dir(None) == mods.MODS_DIR
+
+
+def test_inspect_real_repo_example_mods_and_manifest_variants(tmp_path: Path) -> None:
+    examples_dir = Path(__file__).resolve().parents[3] / "mods/examples"
+    inv = inspect_mods(examples_dir)
+    assert inv.errors == []
+    assert set(inv.load_order) == {
+        "ember_smithing", "guild_renown", "faulty_listener", "forge_trial", "ember_combat",
+    }
+    assert inv.load_order.index("ember_smithing") < inv.load_order.index("forge_trial")
+    assert inv.load_order.index("forge_trial") < inv.load_order.index("ember_combat")
+    by_id = {m.id: m for m in inv.mods}
+    assert by_id["ember_smithing"].has_content is True
+    assert by_id["forge_trial"].sdk_api == "^1.0"
+
+    # Dict-style dependencies + base_gothic always-first ordering match C++ ContentRegistry.
+    custom = tmp_path / "custom"
+    _write_mod(custom, "zeta_mod", sdk_api="^1.0", dependencies={"alpha_dep": "^1.0"})
+    _write_mod(custom, "alpha_dep", sdk_api="1.0")
+    _write_mod(custom, "base_gothic", sdk_api="1.0.0")
+    inv2 = inspect_mods(custom)
+    assert inv2.errors == []
+    assert inv2.load_order == ["base_gothic", "alpha_dep", "zeta_mod"]
