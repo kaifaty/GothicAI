@@ -1,4 +1,4 @@
-# GothicAI Modkit SDK v1.4.0
+# GothicAI Modkit SDK v2.0.0
 
 Auto-generated from `OpenGothic/common/modkit/sdkschema.h`.
 
@@ -6,8 +6,8 @@ Auto-generated from `OpenGothic/common/modkit/sdkschema.h`.
 
 ```text
 <mod_id>/
-  mod.json                # manifest: id, version, sdk_api, state_schema, dependencies, load_after, conflicts, data, patches
-  data/*.json             # Data Stage Pass 1: items, recipes, quests, dialogs, factions (owned namespace only)
+  mod.json                # manifest: id, version, kind ("mod"|"game"), game?, sdk_api, state_schema, dependencies, load_after, conflicts, data, patches
+  data/*.json             # Data Stage Pass 1: items, recipes, quests, dialogs, factions + SDK v2.0 worlds, npcs, mobs, spells, rules
   patches/*.json          # Data Stage Pass 2: merge/add_ingredient/remove_ingredient patches
   scripts/main.luau       # Runtime hooks, event listeners, timers (sandboxed Luau)
   scripts/migrations.luau # Optional: migrate(from_schema, to_schema, state) -> state
@@ -45,9 +45,17 @@ Executes an atomic world mutation plan (`TxContext`). All checks run before comm
 - `tx:close_panel() -> boolean` — closes the active declarative mod panel
 - `tx:set_hud(spec: HudSpec) -> boolean` — creates or updates a non-interactive persistent HUD widget owned by the calling mod (anchored in one of 8 safe zones: `top_left`, `top_center`, `top_right`, `middle_left`, `middle_right`, `bottom_left`, `bottom_center`, `bottom_right`; max 24 nodes per widget, max 4 widgets per mod, max 12 total)
 - `tx:remove_hud(hud_id: string) -> boolean` — removes a persistent HUD widget owned by the calling mod
+- `tx:spawn_npc(archetype_id, pos_or_waypoint) -> boolean` — spawns an NPC archetype (`data/npcs.json` or stock symbol) at `{ x, y, z }` or waypoint name
+- `tx:despawn_npc(entity) -> boolean` — removes a non-hero NPC from the world
+- `tx:spawn_item(item_id, pos [, count]) -> boolean` — spawns a ground item stack at `{ x, y, z }`
+- `tx:teleport(entity, pos_or_waypoint [, yaw]) -> boolean` — moves an entity to `{ x, y, z }` or a named waypoint
+- `tx:set_time(hour [, minute]) -> boolean` — sets world time of day (`0..23`, `0..59`)
+- `tx:set_weather(weather) -> boolean` — sets weather preset (`"clear"`, `"rain"`, `"snow"`)
+- `tx:set_camera_mode(mode) -> boolean` — sets camera mode (`"normal"`, `"first_person"`, `"dialog"`, `"free"`)
+- `tx:play_sound(sound_name [, pos]) -> boolean` — plays a global or positional sound effect
 
 ### `events.on(event_name, handler)`
-Subscribes to engine events (`modkit:item_crafted`, `modkit:dialog_chosen`, `modkit:quest_changed`, `modkit:reputation_changed`, `modkit:fact_recorded`, `modkit:combat_hit`, `modkit:spell_cast`, `modkit:open_panel`, `modkit:panel_action`, `modkit:panel_change`) or custom mod events (`<mod_id>:<event>`). Interactive v1.2 controls emit `modkit:panel_change` with `{ panel_id, control_id, kind, value, player }`.
+Subscribes to engine events (`modkit:item_crafted`, `modkit:dialog_chosen`, `modkit:quest_changed`, `modkit:reputation_changed`, `modkit:fact_recorded`, `modkit:combat_hit`, `modkit:spell_cast`, `modkit:open_panel`, `modkit:panel_action`, `modkit:panel_change`, `modkit:world_loaded`, `modkit:zone_enter`, `modkit:zone_exit`, `modkit:npc_death`, `modkit:interact`, `modkit:level_up`, `modkit:tick`) or custom mod events (`<mod_id>:<event>`). Interactive v1.2 controls emit `modkit:panel_change` with `{ panel_id, control_id, kind, value, player }`.
 
 ### `hooks.register(hook_name, fn)`
 - `"trade.quote"`: `fn(ctx: TradeQuoteCtx) -> number?` — returns an adjusted price or `nil` to keep `ctx.current_price`.
@@ -57,6 +65,8 @@ Subscribes to engine events (`modkit:item_crafted`, `modkit:dialog_chosen`, `mod
 - `"recipe.compute_props"`: `fn(ctx: CraftHookCtx) -> ItemInstanceProps?` — returns per-instance properties for crafted output.
 - `"dialog.can_show"`: `fn(ctx: DialogHookCtx) -> boolean?` — return `false` to hide a mod dialog choice on an NPC.
 - `"damage.calculate"` *(read-only, <=0.25 ms)*: `fn(ctx: DamageHookCtx) -> number | { damage: number?, critical: boolean? }?` — adjusts synchronous combat hit damage (clamped `>= 0`).
+- `"combat.formula"` *(read-only, <=0.25 ms)*: `fn(ctx: CombatFormulaCtx) -> number | { damage: number?, critical: boolean? }?` — alternative Action-RPG combat damage formula used by `ModGameRules`.
+- `"level.up"` *(read-only, <=0.25 ms)*: `fn(ctx: LevelUpCtx) -> { lp_gained: number?, hp_gained: number? }?` — customizes level-up bonuses when XP crosses a `data/rules.json` threshold.
 - `"spell.cast"` *(read-only, <=0.25 ms)*: `fn(ctx: SpellCastHookCtx) -> boolean | { cancel: boolean?, damage_scale: number?, bonus_damage: number? }?` — cancels or scales spell casts.
 - `"loot.roll"` *(read-only)*: `fn(ctx: LootRollCtx) -> { { item: string, count: number, props: ItemInstanceProps? } }?` — spawns bonus loot items on NPC death.
 
@@ -64,7 +74,7 @@ Subscribes to engine events (`modkit:item_crafted`, `modkit:dialog_chosen`, `mod
 Reads/writes persistent scalar mod state saved under `mods/state/<mod_id>.json` in v58 saves.
 
 ### `query.*`
-Read-only queries: `query.hero_id()`, `query.item_count(entity, item_id)`, `query.gold(entity)`, `query.attr(entity, attr_name)`, `query.item_props(entity, item_uid)`, `query.item_id(entity, item_uid)`, `query.active_weapon(entity)`, `query.quest_status(quest_id)`, `query.reputation(faction_id)`, `query.has_fact(fact_id)`, `query.npc_by_symbol(symbol)`, `query.npc_symbol(entity)`.
+Read-only queries: `query.hero_id()`, `query.item_count(entity, item_id)`, `query.gold(entity)`, `query.attr(entity, attr_name)`, `query.item_props(entity, item_uid)`, `query.item_id(entity, item_uid)`, `query.active_weapon(entity)`, `query.quest_status(quest_id)`, `query.reputation(faction_id)`, `query.has_fact(fact_id)`, `query.npc_by_symbol(symbol)`, `query.npc_symbol(entity)`, `query.entity_pos(entity)`, `query.entities_in_radius(x, y, z, radius)`, `query.time_of_day()`, `query.world_id()`, `query.level(entity)`, `query.rules()`, `query.spell(id)`, `query.npc_archetype(id)`.
 
 ### `timers.after(delay_ms, fn)`
 Schedules a one-shot callback after `delay_ms` of game time.
@@ -85,4 +95,4 @@ When loading a save whose `state_schema` is lower than the active mod's `mod.jso
 
 - In-game hotkeys: `F11` or `Alt+M` opens the built-in **Mod Hub** (`gothic:mod_hub`) when mods are loaded.
 - In-game Marvin console: `mod list`, `mod reload`, `mod disable <id>`, `mod enable <id>`, `mod craft <recipe_id>`, `mod panel <panel_id>`, `mod hub`.
-- CLI: `python3 scripts/gothic_mod.py new|validate|test|sdk-export|pack`.
+- CLI: `python3 scripts/gothic_mod.py new|validate|check|test|build-world|sdk-export|pack|pack-catalog`.

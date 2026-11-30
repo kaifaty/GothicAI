@@ -5,6 +5,7 @@
 #include "modcombat.h"
 #include "modnarrative.h"
 #include "modstate.h"
+#include "modv2schemas.h"
 
 #include <cstdint>
 #include <map>
@@ -45,6 +46,17 @@ class IWorldAdapter {
     virtual uint64_t    gameTimeMs() const { return 0; }
     // Phase 4 combat / equipment queries.
     virtual std::optional<ActiveWeaponInfo> activeWeapon(EntityId entity) const { (void)entity; return std::nullopt; }
+    // SDK v2.0 spatial / world queries.
+    virtual std::optional<EntityPose> entityPos(EntityId entity) const { (void)entity; return std::nullopt; }
+    virtual std::vector<EntityId>     entitiesInRadius(Vec3f center, float radiusCm) const {
+      (void)center; (void)radiusCm; return {};
+      }
+    virtual TimeOfDay                 timeOfDay() const { return TimeOfDay{}; }
+    virtual std::string               worldId() const { return {}; }
+    virtual int32_t                   levelOf(EntityId entity) const { (void)entity; return 1; }
+    virtual bool                      setLevel(EntityId entity, int32_t newLevel, int32_t lpDelta, int32_t hpDelta) {
+      (void)entity; (void)newLevel; (void)lpDelta; (void)hpDelta; return false;
+      }
 
     // Mutations invoked exclusively during TxPlan::commit after full validation.
     virtual bool     consumeItem(EntityId entity, std::string_view canonicalItemId, uint32_t count,
@@ -71,6 +83,24 @@ class IWorldAdapter {
     virtual void     setHudWidget(const HudWidgetSpec& spec) { (void)spec; }
     virtual void     removeHudWidget(std::string_view id) { (void)id; }
     virtual void     clearModHud(std::string_view modId) { (void)modId; }
+    // SDK v2.0 world / actor / environment mutations.
+    virtual EntityId spawnNpc(std::string_view archetypeId, std::optional<Vec3f> pos, std::string_view waypoint) {
+      (void)archetypeId; (void)pos; (void)waypoint; return EntityId{};
+      }
+    virtual bool     despawnNpc(EntityId entity) { (void)entity; return false; }
+    virtual ItemUid  spawnItem(std::string_view canonicalItemId, Vec3f pos, uint32_t count) {
+      (void)canonicalItemId; (void)pos; (void)count; return ItemUid{};
+      }
+    virtual bool     teleportEntity(EntityId entity, std::optional<Vec3f> pos, std::string_view waypoint,
+                                    std::optional<float> yaw) {
+      (void)entity; (void)pos; (void)waypoint; (void)yaw; return false;
+      }
+    virtual bool     setTime(int32_t hour, int32_t minute) { (void)hour; (void)minute; return false; }
+    virtual bool     setWeather(std::string_view weather) { (void)weather; return false; }
+    virtual bool     setCameraMode(std::string_view mode) { (void)mode; return false; }
+    virtual bool     playSound(std::string_view soundName, std::optional<Vec3f> pos) {
+      (void)soundName; (void)pos; return false;
+      }
   };
 
 // Atomic transaction plan collected during `world.transaction(function(tx) ... end)`.
@@ -107,7 +137,19 @@ class TxPlan final {
     void addSetHud(HudWidgetSpec spec);
     void addRemoveHud(std::string hudId);
 
+    // SDK v2.0 world / actor / environment operations.
+    void addSpawnNpc(std::string archetypeId, std::optional<Vec3f> pos, std::string waypoint = {});
+    void addDespawnNpc(EntityId entity);
+    void addSpawnItem(std::string itemId, Vec3f pos, uint32_t count = 1);
+    void addTeleport(EntityId entity, std::optional<Vec3f> pos, std::string waypoint = {},
+                     std::optional<float> yaw = std::nullopt);
+    void addSetTime(int32_t hour, int32_t minute);
+    void addSetWeather(std::string weather);
+    void addSetCameraMode(std::string mode);
+    void addPlaySound(std::string soundName, std::optional<Vec3f> pos = std::nullopt);
+
     bool hasPendingOnceKey(std::string_view key) const;
+    std::vector<EntityId> xpTargets() const;
     const std::string& modId() const noexcept { return ownerMod; }
 
     bool validate(const IWorldAdapter& world, const ContentRegistry& registry,
@@ -139,6 +181,14 @@ class TxPlan final {
       ClosePanel,
       SetHud,
       RemoveHud,
+      SpawnNpc,
+      DespawnNpc,
+      SpawnItem,
+      Teleport,
+      SetTime,
+      SetWeather,
+      SetCameraMode,
+      PlaySound,
       };
 
     struct Op final {
@@ -149,6 +199,10 @@ class TxPlan final {
       std::string                      strB;
       uint32_t                         count = 0;
       int64_t                          delta = 0;
+      int32_t                          intA  = 0;
+      int32_t                          intB  = 0;
+      std::optional<Vec3f>             pos;
+      std::optional<float>             yaw;
       QuestSection                     questSection = QuestSection::Mission;
       QuestStatus                      questStatus  = QuestStatus::None;
       std::optional<float>             minQuality;

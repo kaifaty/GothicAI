@@ -518,3 +518,12 @@ async def test_control_rpc_and_cli_export_and_url_install(tmp_path: Path, monkey
     assert f"sha256={digest}" in out
     assert "Exported remote_mod@1.0.0" in out
     assert cli_out.read_bytes() == exported_path.read_bytes()
+
+
+def test_sdk_v2_manifest_accepted_by_launcher(tmp_path: Path) -> None:
+    mods_dir = tmp_path / "mods_v2"
+    _write_mod(mods_dir, "valoria_addon", version="0.1.0", sdk_api="^2.0", title="Valoria Addon")
+    _write_mod(mods_dir, "valoria_exact", version="0.1.0", sdk_api="2.0.0", title="Valoria Exact")
+    inv = inspect_mods(mods_dir)
+    assert inv.errors == []
+    assert sorted(inv.load_order) == ["valoria_addon", "valoria_exact"]

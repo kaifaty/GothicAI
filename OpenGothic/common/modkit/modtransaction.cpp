@@ -170,12 +170,86 @@ void TxPlan::addRemoveHud(std::string hudId) {
   ops.push_back(std::move(op));
   }
 
+void TxPlan::addSpawnNpc(std::string archetypeId, std::optional<Vec3f> pos, std::string waypoint) {
+  Op op;
+  op.kind = OpKind::SpawnNpc;
+  op.strA = std::move(archetypeId);
+  op.pos  = pos;
+  op.strB = std::move(waypoint);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addDespawnNpc(EntityId entity) {
+  Op op;
+  op.kind   = OpKind::DespawnNpc;
+  op.entity = entity;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addSpawnItem(std::string itemId, Vec3f pos, uint32_t count) {
+  Op op;
+  op.kind  = OpKind::SpawnItem;
+  op.strA  = std::move(itemId);
+  op.pos   = pos;
+  op.count = count;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addTeleport(EntityId entity, std::optional<Vec3f> pos, std::string waypoint, std::optional<float> yaw) {
+  Op op;
+  op.kind   = OpKind::Teleport;
+  op.entity = entity;
+  op.pos    = pos;
+  op.strA   = std::move(waypoint);
+  op.yaw    = yaw;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addSetTime(int32_t hour, int32_t minute) {
+  Op op;
+  op.kind = OpKind::SetTime;
+  op.intA = hour;
+  op.intB = minute;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addSetWeather(std::string weather) {
+  Op op;
+  op.kind = OpKind::SetWeather;
+  op.strA = std::move(weather);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addSetCameraMode(std::string mode) {
+  Op op;
+  op.kind = OpKind::SetCameraMode;
+  op.strA = std::move(mode);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addPlaySound(std::string soundName, std::optional<Vec3f> pos) {
+  Op op;
+  op.kind = OpKind::PlaySound;
+  op.strA = std::move(soundName);
+  op.pos  = pos;
+  ops.push_back(std::move(op));
+  }
+
 bool TxPlan::hasPendingOnceKey(std::string_view key) const {
   for(const auto& op : ops) {
     if(op.kind == OpKind::MarkOnce && op.strA == key)
       return true;
     }
   return false;
+  }
+
+std::vector<EntityId> TxPlan::xpTargets() const {
+  std::vector<EntityId> out;
+  for(const auto& op : ops) {
+    if(op.kind == OpKind::AddXp && op.delta > 0 && op.entity.valid())
+      out.push_back(op.entity);
+    }
+  return out;
   }
 
 bool TxPlan::validate(const IWorldAdapter& world, const ContentRegistry& registry,
@@ -368,6 +442,82 @@ bool TxPlan::validate(const IWorldAdapter& world, const ContentRegistry& registr
           }
         break;
         }
+      case OpKind::SpawnNpc: {
+        if(op.strA.empty()) {
+          error = "spawn_npc: archetype id cannot be empty";
+          return false;
+          }
+        if(!op.pos.has_value() && op.strB.empty()) {
+          error = "spawn_npc: requires position or waypoint";
+          return false;
+          }
+        break;
+        }
+      case OpKind::DespawnNpc: {
+        if(!world.entityExists(op.entity)) {
+          error = "despawn_npc: entity does not exist";
+          return false;
+          }
+        if(op.entity == world.heroId()) {
+          error = "despawn_npc: cannot despawn hero";
+          return false;
+          }
+        break;
+        }
+      case OpKind::SpawnItem: {
+        if(op.count == 0) {
+          error = "spawn_item: count must be > 0";
+          return false;
+          }
+        if(registry.findItem(op.strA) == nullptr) {
+          error = "spawn_item: unknown item '" + op.strA + "'";
+          return false;
+          }
+        if(!op.pos.has_value()) {
+          error = "spawn_item: position required";
+          return false;
+          }
+        break;
+        }
+      case OpKind::Teleport: {
+        if(!world.entityExists(op.entity)) {
+          error = "teleport: entity does not exist";
+          return false;
+          }
+        if(!op.pos.has_value() && op.strA.empty()) {
+          error = "teleport: requires position or waypoint";
+          return false;
+          }
+        break;
+        }
+      case OpKind::SetTime: {
+        if(op.intA < 0 || op.intA > 23 || op.intB < 0 || op.intB > 59) {
+          error = "set_time: hour must be 0..23 and minute 0..59";
+          return false;
+          }
+        break;
+        }
+      case OpKind::SetWeather: {
+        if(op.strA != "clear" && op.strA != "rain" && op.strA != "snow") {
+          error = "set_weather: expected 'clear', 'rain', or 'snow'";
+          return false;
+          }
+        break;
+        }
+      case OpKind::SetCameraMode: {
+        if(op.strA != "normal" && op.strA != "first_person" && op.strA != "dialog" && op.strA != "free") {
+          error = "set_camera_mode: expected 'normal', 'first_person', 'dialog', or 'free'";
+          return false;
+          }
+        break;
+        }
+      case OpKind::PlaySound: {
+        if(op.strA.empty()) {
+          error = "play_sound: sound name cannot be empty";
+          return false;
+          }
+        break;
+        }
       }
     }
   return true;
@@ -529,6 +679,60 @@ bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModSt
         }
       case OpKind::RemoveHud:
         world.removeHudWidget(op.strA);
+        break;
+      case OpKind::SpawnNpc: {
+        const EntityId spawned = world.spawnNpc(op.strA, op.pos, op.strB);
+        if(!spawned.valid()) {
+          error = "commit failed during spawn_npc '" + op.strA + "'";
+          return false;
+          }
+        outEvents.push_back(ModEvent{"modkit:npc_spawned", {
+          {"entity",    int64_t(spawned.raw)},
+          {"archetype", op.strA},
+          }});
+        break;
+        }
+      case OpKind::DespawnNpc:
+        if(!world.despawnNpc(op.entity)) {
+          error = "commit failed during despawn_npc";
+          return false;
+          }
+        break;
+      case OpKind::SpawnItem: {
+        const ItemUid uid = world.spawnItem(op.strA, *op.pos, op.count);
+        if(!uid.valid()) {
+          error = "commit failed during spawn_item '" + op.strA + "'";
+          return false;
+          }
+        outGivenUids.push_back(uid);
+        break;
+        }
+      case OpKind::Teleport:
+        if(!world.teleportEntity(op.entity, op.pos, op.strA, op.yaw)) {
+          error = "commit failed during teleport";
+          return false;
+          }
+        break;
+      case OpKind::SetTime:
+        if(!world.setTime(op.intA, op.intB)) {
+          error = "commit failed during set_time";
+          return false;
+          }
+        break;
+      case OpKind::SetWeather:
+        if(!world.setWeather(op.strA)) {
+          error = "commit failed during set_weather";
+          return false;
+          }
+        break;
+      case OpKind::SetCameraMode:
+        if(!world.setCameraMode(op.strA)) {
+          error = "commit failed during set_camera_mode";
+          return false;
+          }
+        break;
+      case OpKind::PlaySound:
+        world.playSound(op.strA, op.pos);
         break;
       }
     }

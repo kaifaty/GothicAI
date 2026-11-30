@@ -1,0 +1,252 @@
+#pragma once
+
+#include "entityid.h"
+
+#include <array>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace modkit {
+
+// SDK v2.0 declarative world, NPC, interactive mob, spell, and RPG rule schemas.
+// Loaded in Data Stage Pass 1 from `data/*.json` alongside items/recipes/quests/dialogs/factions.
+
+struct Vec3f final {
+  float x = 0.f;
+  float y = 0.f;
+  float z = 0.f;
+  };
+
+struct EntityPose final {
+  float x   = 0.f;
+  float y   = 0.f;
+  float z   = 0.f;
+  float yaw = 0.f; // degrees
+  };
+
+struct TimeOfDay final {
+  int32_t day    = 1;
+  int32_t hour   = 8;
+  int32_t minute = 0;
+  };
+
+// --- data/worlds.json ---
+
+struct WorldWaypointDef final {
+  std::string name;
+  Vec3f       pos{};
+  Vec3f       dir{0.f, 0.f, 1.f};
+  bool        freePoint = false;
+  };
+
+struct WorldZoneDef final {
+  std::string id;                // canonical "ns:zone" or short name
+  std::string name;
+  std::string shape = "box";     // "box" | "sphere"
+  Vec3f       center{};
+  Vec3f       halfExtents{200.f, 200.f, 200.f}; // cm for box
+  float       radius = 200.f;                   // cm for sphere
+  std::string onEnterEvent;                     // optional custom event name
+  std::string onExitEvent;
+  };
+
+struct WorldSpawnDef final {
+  std::string          npcId;    // canonical NPC archetype ID
+  std::string          waypoint; // optional named waypoint
+  std::optional<Vec3f> pos;      // optional explicit position (cm)
+  float                yaw   = 0.f;
+  uint32_t             count = 1;
+  };
+
+struct WorldMobPlacementDef final {
+  std::string mobId;             // canonical MobDef ID
+  Vec3f       pos{};
+  float       yaw = 0.f;
+  };
+
+struct WorldDef final {
+  std::string                       id;           // canonical "ns:world"
+  std::string                       worldFile;    // e.g. "meadow.zen"
+  std::string                       contentDir;   // e.g. "worlds/meadow"
+  std::string                       navmesh;      // e.g. "navmesh.bin"
+  std::string                       startWaypoint = "START";
+  std::optional<Vec3f>              startPoint;
+  std::string                       skyPreset = "day";     // "day" | "dusk" | "night" | "storm"
+  std::string                       weather   = "clear";   // "clear" | "rain" | "snow"
+  std::vector<WorldWaypointDef>     waypoints;
+  std::vector<WorldZoneDef>         zones;
+  std::vector<WorldSpawnDef>        spawns;
+  std::vector<WorldMobPlacementDef> mobs;
+  std::string                       ownerMod;
+  };
+
+// --- data/npcs.json ---
+
+struct NpcInventoryEntry final {
+  std::string itemId;
+  uint32_t    count = 1;
+  };
+
+struct NpcRoutineStep final {
+  int32_t     hour     = 8;
+  int32_t     minute   = 0;
+  std::string waypoint;
+  std::string activity = "stand"; // "stand" | "patrol" | "work" | "sleep" | "sit"
+  };
+
+struct NpcLootEntry final {
+  std::string itemId;
+  uint32_t    count  = 1;
+  float       chance = 1.f; // 0.0 .. 1.0
+  };
+
+struct NpcArchetypeDef final {
+  std::string                    id;           // canonical "ns:name"
+  uint32_t                       runtimeId = 0;
+  std::string                    name;
+  std::string                    model;        // optional .glb / mesh name
+  std::string                    skeleton;     // optional skeleton / rig name
+  uint32_t                       guild = 1;    // 1..7 humanoids, 8..15 monsters
+  std::string                    faction;      // optional canonical faction ID
+  int32_t                        level = 1;
+  std::map<std::string, int32_t> attrs{
+    {"hp", 100}, {"hp_max", 100}, {"mana", 50}, {"mana_max", 50}, {"str", 15}, {"dex", 15}
+    };
+  std::map<std::string, int32_t> protections;  // edge, blunt, point, fire, magic, fall
+  int32_t                        fightTactic = 0;
+  std::vector<std::string>       equipment;    // canonical item IDs
+  std::vector<NpcInventoryEntry> inventory;
+  std::vector<NpcRoutineStep>    routine;
+  std::vector<NpcLootEntry>      lootTable;
+  std::string                    aiPersona;
+  bool                           isMonster = false;
+  bool                           isBoss    = false;
+  std::string                    ownerMod;
+  };
+
+// --- data/mobs.json ---
+
+struct MobDef final {
+  std::string                    id;         // canonical "ns:name"
+  std::string                    name;
+  std::string                    scheme;     // e.g. "CHESTBIG", "BSANVIL", "BEDHIGH"
+  std::string                    visual;     // .glb / mesh name
+  bool                           locked = false;
+  std::string                    keyItem;    // optional canonical key item ID
+  std::string                    pickLockCombo;
+  std::vector<NpcInventoryEntry> loot;
+  std::string                    onUseEvent; // custom event emitted on interaction
+  std::string                    ownerMod;
+  };
+
+// --- data/spells.json ---
+
+struct SpellDef final {
+  std::string id;                      // canonical "ns:name"
+  int32_t     runtimeId      = 0;
+  std::string name;
+  std::string description;
+  int32_t     costMana       = 10;
+  int32_t     costStamina    = 0;
+  uint32_t    cooldownMs     = 0;
+  std::string targetMode     = "target"; // "self" | "target" | "cone" | "projectile" | "aoe"
+  float       projectileSpeed = 1200.f;
+  float       range          = 1500.f;
+  int32_t     damage         = 25;
+  std::string damageType     = "magic"; // "magic" | "fire" | "edge" | "blunt" | "point"
+  std::string vfx;
+  std::string sfx;
+  std::string onCastHook;
+  std::string ownerMod;
+  };
+
+// --- data/rules.json ---
+
+struct CombatRulesFlags final {
+  bool stamina  = true;
+  bool dodge    = true;
+  bool parry    = true;
+  bool posture  = true;
+  bool backstab = true;
+  bool charge   = true;
+  };
+
+struct RulesDef final {
+  std::string                    id;               // optional canonical "ns:rules"
+  std::map<std::string, int32_t> startAttrs{
+    {"hp", 100}, {"hp_max", 100}, {"mana", 50}, {"mana_max", 50}, {"str", 15}, {"dex", 15}
+    };
+  std::map<std::string, int32_t> maxAttrs{
+    {"hp", 2000}, {"hp_max", 2000}, {"mana", 1000}, {"mana_max", 1000}, {"str", 300}, {"dex", 300}
+    };
+  std::vector<int32_t>           xpThresholds;     // optional explicit XP needed per level (index 0 -> lvl 2)
+  int32_t                        xpBase     = 500; // fallback linear/quadratic curve: base * lvl + step * lvl*(lvl-1)/2
+  int32_t                        xpStep     = 250;
+  int32_t                        lpPerLevel = 10;
+  int32_t                        hpPerLevel = 12;
+  CombatRulesFlags               combat{};
+  float                          tradeMultiplier     = 0.3f;
+  float                          fallDamageThreshold = 1000.f;
+  std::string                    hudPreset           = "default"; // "default" | "minimal" | "custom"
+  std::string                    combatFormulaHook;
+  std::string                    levelUpHook;
+  std::string                    ownerMod;
+
+  int32_t xpRequiredForLevel(int32_t targetLevel) const noexcept {
+    if(targetLevel <= 1)
+      return 0;
+    const size_t idx = size_t(targetLevel - 2);
+    if(!xpThresholds.empty()) {
+      if(idx < xpThresholds.size())
+        return xpThresholds[idx];
+      const int32_t last = xpThresholds.back();
+      const int32_t extra = int32_t(idx - xpThresholds.size() + 1);
+      return last + extra * std::max<int32_t>(100, xpStep);
+      }
+    const int32_t n = targetLevel - 1;
+    return xpBase * n + (xpStep * n * (n - 1)) / 2;
+    }
+  };
+
+// --- SDK v2.0 synchronous hooks ---
+
+struct CombatFormulaInput final {
+  EntityId    attacker{};
+  std::string attackerSymbol;
+  EntityId    victim{};
+  std::string victimSymbol;
+  std::string kind = "melee"; // "melee" | "ranged" | "spell"
+  int32_t     attackerStrength  = 0;
+  int32_t     attackerDexterity = 0;
+  int32_t     weaponDamage      = 0;
+  int32_t     victimProtection  = 0;
+  int32_t     spellId           = 0;
+  int32_t     defaultDamage     = 0;
+  bool        critical          = false;
+  };
+
+struct CombatFormulaResult final {
+  int32_t damage   = 0;
+  bool    critical = false;
+  bool    handled  = false;
+  };
+
+struct LevelUpHookInput final {
+  EntityId entity{};
+  int32_t  oldLevel   = 1;
+  int32_t  newLevel   = 2;
+  int32_t  totalXp    = 0;
+  int32_t  lpGained   = 10;
+  int32_t  hpGained   = 12;
+  };
+
+struct LevelUpHookResult final {
+  int32_t lpGained = 10;
+  int32_t hpGained = 12;
+  bool    modified = false;
+  };
+
+} // namespace modkit

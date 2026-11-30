@@ -396,6 +396,7 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
     }, "query.npc_symbol");
   lua_setfield(L, -2, "npc_symbol");
   bindPhase4QueryGlobals(mod, L);
+  bindV2QueryGlobals(mod, L);
   lua_setglobal(L, "query");
 
   // log.info / log.warn
@@ -712,6 +713,7 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
       }, "emit_fact");
 
     host->bindPhase4TxMethods(*rt, s);
+    host->bindV2TxMethods(*rt, s);
 
     // Invoke callback: fn(tx). Propagate errors (and roll back plan) to outer pcall!
     lua_pushvalue(s, 1);
@@ -735,13 +737,16 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
       return 2;
       }
 
-    // Dispatch buffered events after commit (temporarily suspend currentMod/watchdog cleanly).
-    if(!queuedEvents.empty()) {
+    // Dispatch buffered events & check XP level-ups after commit (temporarily suspend currentMod/watchdog cleanly).
+    const auto xpEnts = plan.xpTargets();
+    if(!queuedEvents.empty() || !xpEnts.empty()) {
       auto* savedWorld = host->currentWorld;
       auto* savedMod   = host->currentMod;
       host->watchdog.disarm(s);
       for(const auto& ev : queuedEvents)
         host->emitEvent(*savedWorld, ev, 1);
+      for(const auto ent : xpEnts)
+        host->checkLevelUp(*savedWorld, ent);
       host->currentWorld = savedWorld;
       host->currentMod   = savedMod;
       host->watchdog.arm(s, host->config.cpuBudgetUs);
@@ -831,6 +836,14 @@ bool ModHost::loadResolvedMods(const std::map<std::string, std::filesystem::path
     for(const auto& rel : m.dataFiles) {
       std::string text;
       if(!readTextFile(dir / rel, text, error))
+        return false;
+      if(!registry.loadDataJson(m.id, text, error))
+        return false;
+      }
+    if(m.game && !m.game->rulesFile.empty() &&
+       std::find(m.dataFiles.begin(), m.dataFiles.end(), m.game->rulesFile) == m.dataFiles.end()) {
+      std::string text;
+      if(!readTextFile(dir / m.game->rulesFile, text, error))
         return false;
       if(!registry.loadDataJson(m.id, text, error))
         return false;
@@ -1051,6 +1064,7 @@ void ModHost::tick(IWorldAdapter& world, uint64_t dtMs) {
       }
     }
   currentWorld = nullptr;
+  tickV2(world, dtMs);
   }
 
 void ModHost::emitEvent(IWorldAdapter& world, const ModEvent& evt, uint32_t depth) {

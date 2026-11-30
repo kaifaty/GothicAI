@@ -15,6 +15,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -87,6 +88,8 @@ class ModHost final {
     bool hasTooltipHook()       const noexcept { return (fastFlags & FlagTooltipHook)       != 0; }
     bool hasCombatHitListener() const noexcept { return (fastFlags & FlagCombatHitListener) != 0; }
     bool hasSpellCastListener() const noexcept { return (fastFlags & FlagSpellCastListener) != 0; }
+    bool hasCombatFormulaHook() const noexcept { return (fastFlags & FlagCombatFormulaHook) != 0; }
+    bool hasLevelUpHook()       const noexcept { return (fastFlags & FlagLevelUpHook)       != 0; }
     bool hasHook(std::string_view hookName) const;
     bool hasEventListener(std::string_view eventName) const;
     const ContentRegistry*          registry() const noexcept { return activeRegistry; }
@@ -131,6 +134,17 @@ class ModHost final {
                                     std::string_view controlId, std::string_view kind,
                                     const ItemPropValue& value);
     void        dispatchOpenPanel(IWorldAdapter& world, std::string_view panelId, EntityId player);
+
+    // SDK v2.0 synchronous hooks (<= 0.25 ms read-only) & lifecycle/zone/level-up dispatchers.
+    CombatFormulaResult evaluateCombatFormula(IWorldAdapter& world, const CombatFormulaInput& in);
+    LevelUpHookResult   evaluateLevelUp(IWorldAdapter& world, const LevelUpHookInput& in);
+    void                dispatchWorldLoaded(IWorldAdapter& world);
+    size_t              populateWorldSpawns(IWorldAdapter& world);
+    void                dispatchNpcDeath(IWorldAdapter& world, EntityId victim, std::string_view victimSymbol,
+                                         EntityId killer, std::string_view killerSymbol);
+    void                dispatchInteract(IWorldAdapter& world, EntityId actor, std::string_view mobId,
+                                         std::string_view scheme, bool locked);
+    void                checkLevelUp(IWorldAdapter& world, EntityId entity);
 
     // Mod-UI v1.3/v1.4: panel/setting/hotkey registries (`ui.*`) & built-in In-Game Mod Hub (`gothic:mod_hub`).
     std::vector<RegisteredPanelDef>   registeredPanels(bool onlyEnabled = true) const;
@@ -204,8 +218,11 @@ class ModHost final {
     void closeModLua(ModRuntime& mod);
     void bindSdkGlobals(ModRuntime& mod, lua_State* L);
     void bindPhase4QueryGlobals(ModRuntime& mod, lua_State* L);
+    void bindV2QueryGlobals(ModRuntime& mod, lua_State* L);
     void bindUiGlobals(ModRuntime& mod, lua_State* L);
     void bindPhase4TxMethods(ModRuntime& mod, lua_State* L);
+    void bindV2TxMethods(ModRuntime& mod, lua_State* L);
+    void tickV2(IWorldAdapter& world, uint64_t dtMs);
     PanelSpec buildModHubPanel() const;
     void      handleModHubAction(IWorldAdapter& world, std::string_view actionId);
     void      handleModHubChange(IWorldAdapter& world, std::string_view controlId, const ItemPropValue& value);
@@ -220,6 +237,8 @@ class ModHost final {
       FlagTooltipHook       = 1u << 3,
       FlagCombatHitListener = 1u << 4,
       FlagSpellCastListener = 1u << 5,
+      FlagCombatFormulaHook = 1u << 6,
+      FlagLevelUpHook       = 1u << 7,
       };
 
     ModHostConfig                             config;
@@ -233,6 +252,7 @@ class ModHost final {
     uint64_t                                  simTimeMs   = 0;
     uint64_t                                  nextTimerId = 1;
     std::vector<std::string>                  logLines;
+    std::set<std::string>                     activeHeroZones;
 
     // Built-in In-Game Mod Hub (`gothic:mod_hub`) view state (non-persistent session state).
     struct ModHubState final {

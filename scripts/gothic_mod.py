@@ -7,7 +7,8 @@ Commands:
   check <mods_dir>                      Full check: manifests, content/ JSON, C++ runner & optional luau-analyze.
   test <mods_dir>                       Run headless vertical-slice test via gothic-mod-runner.
   inspect-save <save_path> [--json]     Inspect modkit sections inside a v58 .sav archive.
-  sdk-export <out_dir>                  Export SDK v1 Luau types & Markdown reference.
+  sdk-export <out_dir>                  Export SDK v2 Luau types & Markdown reference.
+  build-world <scene.glb> --out <dir>   Build a standalone world package from a Blender/glTF .glb scene.
   pack <mod_dir> <out_zip>              Package a validated mod directory into a deterministic .gmod/.zip archive.
   verify <archive> [--sha256 <hex>]     Validate a .gmod/.zip archive offline and verify optional SHA-256.
   pack-catalog <mods_dir> <out_dir>     Package all mods in a directory and write a catalog.json release index.
@@ -28,6 +29,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 MOD_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
+SDK_API_RE = re.compile(r"^\^?[12](?:\.\d+){1,2}$")
 CANONICAL_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}:[a-z0-9_./-]{1,128}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 MAX_ARCHIVE_UNCOMPRESSED_BYTES = 512 * 1024 * 1024
@@ -77,6 +79,12 @@ def validate_mod_dir_python(mod_dir: Path) -> list[str]:
     version = manifest.get("version")
     if not isinstance(version, str) or not version:
         errors.append(f"{manifest_path}: missing string 'version'")
+    sdk_api = manifest.get("sdk_api")
+    if sdk_api is not None and (not isinstance(sdk_api, str) or not SDK_API_RE.match(sdk_api)):
+        errors.append(f"{manifest_path}: invalid 'sdk_api' ({sdk_api!r}; expected 1.x or 2.x)")
+    kind = manifest.get("kind")
+    if kind is not None and kind not in ("mod", "game"):
+        errors.append(f"{manifest_path}: invalid 'kind' ({kind!r}; expected 'mod' or 'game')")
 
     for field in ("data", "patches"):
         files = manifest.get(field, [])
@@ -94,7 +102,7 @@ def validate_mod_dir_python(mod_dir: Path) -> list[str]:
                 errors.append(f"{target}: invalid JSON ({exc})")
                 continue
             if field == "data" and isinstance(payload, dict) and isinstance(mod_id, str):
-                for section in ("items", "recipes", "quests", "dialogs", "factions"):
+                for section in ("items", "recipes", "quests", "dialogs", "factions", "worlds", "npcs", "mobs", "spells"):
                     for entry in payload.get(section, []):
                         eid = entry.get("id") if isinstance(entry, dict) else None
                         if not isinstance(eid, str) or not CANONICAL_ID_RE.match(eid):
@@ -103,6 +111,8 @@ def validate_mod_dir_python(mod_dir: Path) -> list[str]:
                             errors.append(
                                 f"{target}: {section} id '{eid}' must belong to namespace '{mod_id}:'"
                             )
+                if "rules" in payload and not isinstance(payload["rules"], dict):
+                    errors.append(f"{target}: 'rules' must be an object")
 
     content_dir = mod_dir / "content"
     if content_dir.is_dir():
@@ -583,6 +593,61 @@ def cmd_pack_catalog(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_build_world(args: argparse.Namespace) -> int:
+    glb_path = Path(args.scene_glb).resolve()
+    if not glb_path.is_file():
+        print(f"Error: GLB file not found: {glb_path}", file=sys.stderr)
+        return 1
+    out_dir = Path(args.out).resolve()
+    worlds_json = Path(args.worlds_json).resolve() if args.worlds_json else None
+
+    runner = find_runner()
+    if runner is not None and not args.python_only:
+        cmd = [str(runner), "--build-world", str(glb_path), "--out", str(out_dir)]
+        if args.world_name:
+            cmd.extend(["--world-name", args.world_name])
+        if args.chunk_size != 6400:
+            cmd.extend(["--chunk-size", str(args.chunk_size)])
+        if args.no_navmesh:
+            cmd.append("--no-navmesh")
+        if worlds_json is not None:
+            cmd.extend(["--worlds-json", str(worlds_json)])
+        if args.mod_id:
+            cmd.extend(["--mod-id", args.mod_id])
+        if args.world_id:
+            cmd.extend(["--world-id", args.world_id])
+        proc = subprocess.run(cmd, check=False)
+        return proc.returncode
+
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    import gothic_world_builder
+
+    try:
+        summary = gothic_world_builder.build_world_python(
+            glb_path,
+            out_dir,
+            world_name=args.world_name,
+            chunk_size=args.chunk_size,
+            worlds_json_path=worlds_json,
+            mod_id=args.mod_id or "my_game",
+            world_id=args.world_id,
+        )
+    except Exception as exc:
+        print(f"ERROR: build-world failed: {exc}", file=sys.stderr)
+        return 1
+
+    print(
+        f"Built world {summary['world_name']} -> {out_dir} "
+        f"(tris={summary['triangles']}, chunks={summary['chunks']}, "
+        f"materials={summary['materials']}, waypoints={summary['waypoints']}, "
+        f"zones={summary['zones']}, spawns={summary['spawns']}, "
+        f"mobs={summary['mobs']}, lights={summary['lights']}, mode=python)"
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="gothic-mod", description="GothicAI Modkit CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -612,9 +677,21 @@ def main(argv: list[str] | None = None) -> int:
     p_save.add_argument("--json", action="store_true", help="Emit full structured JSON")
     p_save.set_defaults(func=cmd_inspect_save)
 
-    p_sdk = sub.add_parser("sdk-export", help="Export SDK v1 Luau types and docs")
+    p_sdk = sub.add_parser("sdk-export", help="Export SDK v2 Luau types and docs")
     p_sdk.add_argument("out_dir", help="Destination directory (e.g. sdk/v1)")
     p_sdk.set_defaults(func=cmd_sdk_export)
+
+    p_bw = sub.add_parser("build-world", help="Build a standalone world package from a Blender/glTF .glb scene")
+    p_bw.add_argument("scene_glb", help="Path to input .glb scene")
+    p_bw.add_argument("--out", required=True, help="Output world directory (e.g. content/worlds/VALLEY)")
+    p_bw.add_argument("--world-name", default=None, help="Override world name (default: <STEM>.ZEN)")
+    p_bw.add_argument("--chunk-size", type=int, default=6400, help="Chunk size in cm (default: 6400)")
+    p_bw.add_argument("--no-navmesh", action="store_true", help="Skip Recast/Detour navmesh.bin bake")
+    p_bw.add_argument("--worlds-json", default=None, help="Optional output path for generated data/worlds.json")
+    p_bw.add_argument("--mod-id", default="my_game", help="Mod namespace for generated worlds.json")
+    p_bw.add_argument("--world-id", default=None, help="Canonical world id for generated worlds.json")
+    p_bw.add_argument("--python-only", action="store_true", help="Use pure-Python builder instead of gothic-mod-runner")
+    p_bw.set_defaults(func=cmd_build_world)
 
     p_pack = sub.add_parser("pack", help="Package a mod directory into a deterministic .gmod/.zip archive")
     p_pack.add_argument("mod_dir", help="Single mod directory containing mod.json")

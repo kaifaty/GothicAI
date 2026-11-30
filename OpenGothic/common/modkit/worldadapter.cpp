@@ -1,8 +1,11 @@
 #include "worldadapter.h"
 
+#include "camera.h"
 #include "game/gamehost.h"
 #include "game/inventory.h"
 #include "game/rpgvocabulary.h"
+#include "gameservices.h"
+#include "sound/soundfx.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
@@ -10,6 +13,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <limits>
 
 namespace modkit {
@@ -312,6 +316,180 @@ void RealWorldAdapter::removeHudWidget(std::string_view id) {
 
 void RealWorldAdapter::clearModHud(std::string_view modId) {
   GameHost::inst().clearModHud(modId);
+  }
+
+std::optional<EntityPose> RealWorldAdapter::entityPos(EntityId entity) const {
+  if(const auto* npc = wrld.findNpcByEntityId(entity)) {
+    const auto p = npc->position();
+    return EntityPose{p.x, p.y, p.z, npc->rotation()};
+    }
+  if(const auto* it = wrld.findItemByEntityId(entity)) {
+    const auto p = it->position();
+    return EntityPose{p.x, p.y, p.z, 0.f};
+    }
+  if(const auto* mob = wrld.findInteractiveByEntityId(entity)) {
+    const auto p = mob->position();
+    return EntityPose{p.x, p.y, p.z, 0.f};
+    }
+  return std::nullopt;
+  }
+
+std::vector<EntityId> RealWorldAdapter::entitiesInRadius(Vec3f center, float radiusCm) const {
+  std::vector<EntityId> out;
+  if(radiusCm <= 0.f)
+    return out;
+  wrld.detectNpc(Tempest::Vec3{center.x, center.y, center.z}, radiusCm, [&](Npc& npc) {
+    out.push_back(npc.entityId());
+    });
+  return out;
+  }
+
+TimeOfDay RealWorldAdapter::timeOfDay() const {
+  const auto t = wrld.time();
+  return TimeOfDay{int32_t(t.day()), int32_t(t.hour()), int32_t(t.minute())};
+  }
+
+std::string RealWorldAdapter::worldId() const {
+  return std::string(wrld.name());
+  }
+
+int32_t RealWorldAdapter::levelOf(EntityId entity) const {
+  if(const auto* npc = wrld.findNpcByEntityId(entity))
+    return std::max<int32_t>(1, npc->level());
+  return 1;
+  }
+
+bool RealWorldAdapter::setLevel(EntityId entity, int32_t newLevel, int32_t lpDelta, int32_t hpDelta) {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr || newLevel < 1)
+    return false;
+  npc->handle().level = newLevel;
+  npc->handle().lp   += lpDelta;
+  if(hpDelta != 0) {
+    npc->changeAttribute(ATR_HITPOINTSMAX, hpDelta, false);
+    npc->changeAttribute(ATR_HITPOINTS, hpDelta, false);
+    }
+  return true;
+  }
+
+EntityId RealWorldAdapter::spawnNpc(std::string_view archetypeId, std::optional<Vec3f> pos, std::string_view waypoint) {
+  const size_t sym = wrld.rules().findSymbolIndex(archetypeId);
+  if(sym == size_t(-1))
+    return EntityId{};
+  Npc* spawned = nullptr;
+  if(pos.has_value())
+    spawned = wrld.addNpc(sym, Tempest::Vec3{pos->x, pos->y, pos->z});
+  else if(!waypoint.empty())
+    spawned = wrld.addNpc(sym, waypoint);
+  if(spawned == nullptr)
+    return EntityId{};
+
+  // Populate declarative equipment & inventory for SDK v2.0 NPC archetypes.
+  if(const auto* arch = wrld.contentRegistry().findNpc(archetypeId)) {
+    for(const auto& itemId : arch->equipment) {
+      if(auto rtId = wrld.contentRegistry().runtimeIdOfItem(itemId)) {
+        if(auto* it = spawned->addItem(*rtId, 1))
+          spawned->useItem(it->clsId(), Item::NSLOT, true);
+        }
+      }
+    for(const auto& inv : arch->inventory) {
+      if(auto rtId = wrld.contentRegistry().runtimeIdOfItem(inv.itemId))
+        spawned->addItem(*rtId, inv.count);
+      }
+    }
+  return spawned->entityId();
+  }
+
+bool RealWorldAdapter::despawnNpc(EntityId entity) {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr || npc->isPlayer())
+    return false;
+  wrld.removeNpc(*npc);
+  return true;
+  }
+
+ItemUid RealWorldAdapter::spawnItem(std::string_view canonicalItemId, Vec3f pos, uint32_t count) {
+  const auto rtId = wrld.contentRegistry().runtimeIdOfItem(canonicalItemId);
+  if(!rtId.has_value() || count == 0)
+    return ItemUid{};
+  auto* item = wrld.addItem(size_t(*rtId), Tempest::Vec3{pos.x, pos.y, pos.z});
+  if(item == nullptr)
+    return ItemUid{};
+  if(count > 1)
+    item->setCount(count);
+  return item->uid();
+  }
+
+bool RealWorldAdapter::teleportEntity(EntityId entity, std::optional<Vec3f> pos, std::string_view waypoint,
+                                      std::optional<float> yaw) {
+  auto* npc = wrld.findNpcByEntityId(entity);
+  if(npc == nullptr)
+    return false;
+  Tempest::Vec3 dst{};
+  if(pos.has_value()) {
+    dst = Tempest::Vec3{pos->x, pos->y, pos->z};
+    } else if(!waypoint.empty()) {
+    const auto* wp = wrld.findPoint(waypoint, true);
+    if(wp == nullptr)
+      return false;
+    dst = wp->groundPos;
+    } else {
+    return false;
+    }
+  npc->setPosition(dst);
+  if(yaw.has_value())
+    npc->setDirection(*yaw);
+  npc->updateTransform();
+  return true;
+  }
+
+bool RealWorldAdapter::setTime(int32_t hour, int32_t minute) {
+  wrld.setDayTime(hour, minute);
+  return true;
+  }
+
+bool RealWorldAdapter::setWeather(std::string_view weather) {
+  // Weather state is stored and accepted by the runtime (visual sky/precipitation hooks read it in R4).
+  return weather == "clear" || weather == "rain" || weather == "snow";
+  }
+
+bool RealWorldAdapter::setCameraMode(std::string_view mode) {
+  auto* cam = GameServices::inst().camera();
+  if(cam == nullptr)
+    return true; // Headless world has no active camera; accept cleanly.
+  if(mode == "normal") {
+    cam->setMarvinMode(Camera::M_Normal);
+    cam->setFirstPerson(false);
+    cam->setMode(Camera::Normal);
+    return true;
+    }
+  if(mode == "first_person") {
+    cam->setMarvinMode(Camera::M_Normal);
+    cam->setFirstPerson(true);
+    cam->setMode(Camera::FirstPerson);
+    return true;
+    }
+  if(mode == "dialog") {
+    cam->setMarvinMode(Camera::M_Normal);
+    cam->setMode(Camera::Dialog);
+    return true;
+    }
+  if(mode == "free") {
+    cam->setMarvinMode(Camera::M_Free);
+    return true;
+    }
+  return false;
+  }
+
+bool RealWorldAdapter::playSound(std::string_view soundName, std::optional<Vec3f> /*pos*/) {
+  if(soundName.empty())
+    return false;
+  if(auto* sfx = GameHost::inst().loadSoundFx(soundName)) {
+    const auto sample = sfx->selectSample();
+    if(sample.sound != nullptr)
+      GameHost::inst().emitGlobalSound(*sample.sound);
+    }
+  return true;
   }
 
 // --- HeadlessWorldAdapter ---
@@ -637,6 +815,137 @@ void HeadlessWorldAdapter::clearModHud(std::string_view modId) {
     else
       ++it;
     }
+  }
+
+std::optional<EntityPose> HeadlessWorldAdapter::entityPos(EntityId entity) const {
+  if(const auto* a = findActor(entity))
+    return a->pose;
+  return std::nullopt;
+  }
+
+std::vector<EntityId> HeadlessWorldAdapter::entitiesInRadius(Vec3f center, float radiusCm) const {
+  std::vector<EntityId> out;
+  if(radiusCm <= 0.f)
+    return out;
+  const float r2 = radiusCm * radiusCm;
+  for(const auto& [raw, a] : actors) {
+    (void)raw;
+    const float dx = a.pose.x - center.x;
+    const float dy = a.pose.y - center.y;
+    const float dz = a.pose.z - center.z;
+    if(dx * dx + dy * dy + dz * dz <= r2)
+      out.push_back(a.id);
+    }
+  return out;
+  }
+
+int32_t HeadlessWorldAdapter::levelOf(EntityId entity) const {
+  if(const auto* a = findActor(entity))
+    return a->level;
+  return 1;
+  }
+
+bool HeadlessWorldAdapter::setLevel(EntityId entity, int32_t newLevel, int32_t lpDelta, int32_t hpDelta) {
+  auto* a = findActor(entity);
+  if(a == nullptr || newLevel < 1)
+    return false;
+  a->level = newLevel;
+  a->lp   += lpDelta;
+  if(hpDelta != 0) {
+    a->attrs["hp_max"] += hpDelta;
+    a->attrs["hp"]     += hpDelta;
+    }
+  return true;
+  }
+
+EntityId HeadlessWorldAdapter::spawnNpc(std::string_view archetypeId, std::optional<Vec3f> pos, std::string_view waypoint) {
+  Vec3f p{};
+  if(pos.has_value()) {
+    p = *pos;
+    } else if(!waypoint.empty()) {
+    auto it = waypoints.find(std::string(waypoint));
+    if(it != waypoints.end())
+      p = it->second;
+    }
+  const EntityId id = addActor(std::string(archetypeId), false);
+  auto* a = findActor(id);
+  a->pose = EntityPose{p.x, p.y, p.z, 0.f};
+  if(const auto* arch = registry.findNpc(archetypeId)) {
+    a->level = arch->level;
+    for(const auto& [k, v] : arch->attrs)
+      a->attrs[k] = v;
+    for(const auto& eq : arch->equipment) {
+      if(registry.findItem(eq) != nullptr) {
+        const ItemUid uid = giveItem(id, eq, 1, std::nullopt);
+        if(uid.valid() && !a->equippedWeaponUid.valid())
+          a->equippedWeaponUid = uid;
+        }
+      }
+    for(const auto& inv : arch->inventory) {
+      if(registry.findItem(inv.itemId) != nullptr)
+        giveItem(id, inv.itemId, inv.count, std::nullopt);
+      }
+    }
+  return id;
+  }
+
+bool HeadlessWorldAdapter::despawnNpc(EntityId entity) {
+  if(entity == heroEnt)
+    return false;
+  return actors.erase(entity.raw) > 0;
+  }
+
+ItemUid HeadlessWorldAdapter::spawnItem(std::string_view canonicalItemId, Vec3f pos, uint32_t count) {
+  if(registry.findItem(canonicalItemId) == nullptr || count == 0)
+    return ItemUid{};
+  const ItemUid uid = ids.allocItem();
+  spawnedItems.push_back(GroundItem{uid, std::string(canonicalItemId), pos, count});
+  return uid;
+  }
+
+bool HeadlessWorldAdapter::teleportEntity(EntityId entity, std::optional<Vec3f> pos, std::string_view waypoint,
+                                          std::optional<float> yaw) {
+  auto* a = findActor(entity);
+  if(a == nullptr)
+    return false;
+  if(pos.has_value()) {
+    a->pose.x = pos->x;
+    a->pose.y = pos->y;
+    a->pose.z = pos->z;
+    } else if(!waypoint.empty()) {
+    auto it = waypoints.find(std::string(waypoint));
+    if(it == waypoints.end())
+      return false;
+    a->pose.x = it->second.x;
+    a->pose.y = it->second.y;
+    a->pose.z = it->second.z;
+    } else {
+    return false;
+    }
+  if(yaw.has_value())
+    a->pose.yaw = *yaw;
+  return true;
+  }
+
+bool HeadlessWorldAdapter::setTime(int32_t hour, int32_t minute) {
+  currentTime.hour   = std::clamp(hour, 0, 23);
+  currentTime.minute = std::clamp(minute, 0, 59);
+  return true;
+  }
+
+bool HeadlessWorldAdapter::setWeather(std::string_view weather) {
+  currentWeather = std::string(weather);
+  return true;
+  }
+
+bool HeadlessWorldAdapter::setCameraMode(std::string_view mode) {
+  currentCameraMode = std::string(mode);
+  return true;
+  }
+
+bool HeadlessWorldAdapter::playSound(std::string_view soundName, std::optional<Vec3f> /*pos*/) {
+  playedSounds.emplace_back(soundName);
+  return true;
   }
 
 } // namespace modkit

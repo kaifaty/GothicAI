@@ -987,9 +987,10 @@ add_custom_target(check-modkit-phase1
   COMMAND $<TARGET_FILE:gothic-modkit-phase1-contract>
   DEPENDS gothic-modkit-phase1-contract USES_TERMINAL)
 
-# Phase 2 modkit headless runner (SDK export, manifest/data/Luau validator, vertical-slice runner).
-add_executable(gothic-mod-runner EXCLUDE_FROM_ALL tools/mod_runner.cpp)
+# Phase 2/R2 modkit headless runner (SDK export, manifest/data/Luau validator, vertical-slice runner, build-world).
+add_executable(gothic-mod-runner EXCLUDE_FROM_ALL tools/mod_runner.cpp tools/mod_worldbuilder.cpp)
 target_link_libraries(gothic-mod-runner PRIVATE OpenGothic AiBridge)
+target_include_directories(gothic-mod-runner SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
 if(NOT MSVC)
   target_compile_options(gothic-mod-runner PRIVATE -Wall -Wconversion -Werror)
 endif()
@@ -1047,6 +1048,19 @@ endif()
 add_custom_target(check-standalone-game
   COMMAND $<TARGET_FILE:gothic-standalone-game-contract>
   DEPENDS gothic-standalone-game-contract USES_TERMINAL)
+
+# Phase R2 SDK v2.0 & build-world contract (5 schemas, v2 queries/tx/events/hooks, GLB->chunks/Jolt/Recast navmesh.bin, live --game).
+add_executable(gothic-modkit-v2-contract EXCLUDE_FROM_ALL tests/modkit_v2_contract.cpp tools/mod_worldbuilder.cpp)
+target_link_libraries(gothic-modkit-v2-contract PRIVATE OpenGothic)
+target_include_directories(gothic-modkit-v2-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(gothic-modkit-v2-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_compile_definitions(gothic-modkit-v2-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-v2-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-v2
+  COMMAND $<TARGET_FILE:gothic-modkit-v2-contract>
+  DEPENDS gothic-modkit-v2-contract USES_TERMINAL)
 
 # installation
 install(TARGETS Gothic2Notr DESTINATION bin)

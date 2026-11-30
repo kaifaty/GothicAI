@@ -180,6 +180,7 @@ WorldBaseResult tryStandaloneWorldData(WorldData::Data& world, asset::WorldMesh&
         0.5f * (mesh.bbox.min.z + mesh.bbox.max.z)
         };
       std::string startName = "START";
+      bool startInWaypoints = false;
       {
         std::ifstream f(dir / "world.json", std::ios::binary);
         if(f) {
@@ -194,16 +195,46 @@ WorldBaseResult tryStandaloneWorldData(WorldData::Data& world, asset::WorldMesh&
               }
             if(auto it = doc.FindMember("start_waypoint"); it != doc.MemberEnd() && it->value.IsString() && it->value.GetStringLength() > 0)
               startName.assign(it->value.GetString(), it->value.GetStringLength());
+            if(auto it = doc.FindMember("waypoints"); it != doc.MemberEnd() && it->value.IsArray()) {
+              for(const auto& wpVal : it->value.GetArray()) {
+                if(!wpVal.IsObject())
+                  continue;
+                auto nIt = wpVal.FindMember("name");
+                auto pIt = wpVal.FindMember("pos");
+                if(nIt == wpVal.MemberEnd() || !nIt->value.IsString() || nIt->value.GetStringLength() == 0 ||
+                   pIt == wpVal.MemberEnd() || !pIt->value.IsArray() || pIt->value.Size() != 3)
+                  continue;
+                const auto& pa = pIt->value.GetArray();
+                if(!pa[0].IsNumber() || !pa[1].IsNumber() || !pa[2].IsNumber())
+                  continue;
+                auto wp = std::make_shared<asset::WayPoint>();
+                wp->name     = std::string(nIt->value.GetString(), nIt->value.GetStringLength());
+                wp->position = asset::Vec3{float(pa[0].GetDouble()), float(pa[1].GetDouble()), float(pa[2].GetDouble())};
+                wp->direction = asset::Vec3{0.f, 0.f, 1.f};
+                if(auto dIt = wpVal.FindMember("dir"); dIt != wpVal.MemberEnd() && dIt->value.IsArray() && dIt->value.Size() == 3) {
+                  const auto& da = dIt->value.GetArray();
+                  if(da[0].IsNumber() && da[1].IsNumber() && da[2].IsNumber())
+                    wp->direction = asset::Vec3{float(da[0].GetDouble()), float(da[1].GetDouble()), float(da[2].GetDouble())};
+                  }
+                if(auto fpIt = wpVal.FindMember("free_point"); fpIt != wpVal.MemberEnd() && fpIt->value.IsBool())
+                  wp->free_point = fpIt->value.GetBool();
+                if(wp->name == startName)
+                  startInWaypoints = true;
+                data.waynet->points.push_back(std::move(wp));
+                }
+              }
             }
           }
       }
 
-      auto wp = std::make_shared<asset::WayPoint>();
-      wp->name       = startName;
-      wp->position   = startPos;
-      wp->direction  = asset::Vec3{0.f, 0.f, 1.f};
-      wp->free_point = true;
-      data.waynet->points.push_back(std::move(wp));
+      if(!startInWaypoints) {
+        auto wp = std::make_shared<asset::WayPoint>();
+        wp->name       = startName;
+        wp->position   = startPos;
+        wp->direction  = asset::Vec3{0.f, 0.f, 1.f};
+        wp->free_point = true;
+        data.waynet->points.push_back(std::move(wp));
+        }
 
       auto sp = std::make_shared<asset::VirtualObject>();
       sp->type     = asset::VirtualObjectType::zCVobStartpoint;

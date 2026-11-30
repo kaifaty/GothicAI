@@ -56,9 +56,12 @@ def test_example_mods_validate_static() -> None:
 def test_sdk_files_exist_and_match_version() -> None:
     luau_defs = (REPO_ROOT / "sdk" / "v1" / "gothic_sdk.d.luau").read_text(encoding="utf-8")
     md_ref = (REPO_ROOT / "sdk" / "v1" / "api-v1.md").read_text(encoding="utf-8")
-    assert "v1.4.0" in luau_defs
+    assert "v2.0.0" in luau_defs
     assert "register_setting" in luau_defs
     assert "register_hotkey" in luau_defs
+    assert "spawn_npc" in luau_defs
+    assert "combat.formula" in luau_defs
+    assert "level.up" in luau_defs
     assert "world.transaction" in md_ref
     assert "trade.quote" in luau_defs
 
@@ -209,3 +212,169 @@ def test_pack_catalog_exclude_merge_and_validate_community_catalog(tmp_path: Pat
     assert by_id["empty_game"]["kind"] == "game"
     assert by_id["empty_game"]["game"]["entry_world"] == "meadow.zen"
     assert by_id["ember_smithing"]["kind"] == "mod"
+
+
+def _write_test_scene_glb(path: Path) -> None:
+    import struct
+
+    positions = [
+        -10.0, 0.0, -10.0,
+         10.0, 0.0, -10.0,
+        -10.0, 0.0,  10.0,
+         10.0, 0.0,  10.0,
+    ]
+    normals = [0.0, 1.0, 0.0] * 4
+    uvs = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0]
+    indices = [0, 2, 1, 1, 2, 3]
+
+    pos_b = struct.pack(f"<{len(positions)}f", *positions)
+    nrm_b = struct.pack(f"<{len(normals)}f", *normals)
+    uv_b = struct.pack(f"<{len(uvs)}f", *uvs)
+    idx_b = struct.pack(f"<{len(indices)}I", *indices)
+    bin_data = pos_b + nrm_b + uv_b + idx_b
+
+    gltf = {
+        "asset": {"version": "2.0", "generator": "test_gothic_mod"},
+        "scene": 0,
+        "scenes": [{"nodes": [0, 1, 2, 3, 4, 5, 6, 7]}],
+        "nodes": [
+            {"name": "Ground", "mesh": 0},
+            {"name": "WP_START", "translation": [0.0, 0.5, 0.0]},
+            {"name": "WP_FORGE", "translation": [-4.0, 0.0, 3.0]},
+            {"name": "FP_GUARD", "translation": [2.0, 0.0, -2.0]},
+            {"name": "ZONE_SQUARE", "translation": [0.0, 1.0, 5.0], "scale": [3.0, 2.0, 3.0]},
+            {"name": "SPAWN_BLACKSMITH", "translation": [-3.0, 0.0, 3.0]},
+            {"name": "MOB_ANVIL", "translation": [-4.0, 0.0, 3.0]},
+            {"name": "LIGHT_LANTERN", "translation": [0.0, 3.0, 1.0], "scale": [5.0, 5.0, 5.0]},
+        ],
+        "meshes": [
+            {
+                "name": "Ground",
+                "primitives": [
+                    {
+                        "attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2},
+                        "indices": 3,
+                        "material": 0,
+                        "mode": 4,
+                    }
+                ],
+            }
+        ],
+        "materials": [{"name": "STONE_FLOOR", "pbrMetallicRoughness": {"baseColorFactor": [0.5, 0.5, 0.5, 1.0]}}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": len(pos_b), "target": 34962},
+            {"buffer": 0, "byteOffset": len(pos_b), "byteLength": len(nrm_b), "target": 34962},
+            {"buffer": 0, "byteOffset": len(pos_b) + len(nrm_b), "byteLength": len(uv_b), "target": 34962},
+            {"buffer": 0, "byteOffset": len(pos_b) + len(nrm_b) + len(uv_b), "byteLength": len(idx_b), "target": 34963},
+        ],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3", "min": [-10, 0, -10], "max": [10, 0, 10]},
+            {"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC3"},
+            {"bufferView": 2, "componentType": 5126, "count": 4, "type": "VEC2"},
+            {"bufferView": 3, "componentType": 5125, "count": 6, "type": "SCALAR"},
+        ],
+        "buffers": [{"byteLength": len(bin_data)}],
+    }
+    json_bytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
+    while len(json_bytes) % 4 != 0:
+        json_bytes += b" "
+    while len(bin_data) % 4 != 0:
+        bin_data += b"\x00"
+    total = 12 + 8 + len(json_bytes) + 8 + len(bin_data)
+    path.write_bytes(
+        struct.pack("<III", 0x46546C67, 2, total)
+        + struct.pack("<II", len(json_bytes), 0x4E4F534A)
+        + json_bytes
+        + struct.pack("<II", len(bin_data), 0x004E4942)
+        + bin_data
+    )
+
+
+def test_build_world_python_and_v2_data_validation(tmp_path: Path, capsys) -> None:
+    scene = tmp_path / "hamlet.glb"
+    _write_test_scene_glb(scene)
+
+    out_world = tmp_path / "my_rpg" / "content" / "worlds" / "HAMLET"
+    worlds_json = tmp_path / "my_rpg" / "data" / "worlds.json"
+    rc = gothic_mod.main(
+        [
+            "build-world",
+            str(scene),
+            "--out",
+            str(out_world),
+            "--worlds-json",
+            str(worlds_json),
+            "--mod-id",
+            "my_rpg",
+            "--python-only",
+        ]
+    )
+    assert rc == 0
+    capsys.readouterr()
+
+    manifest = json.loads((out_world / "world.json").read_text(encoding="utf-8"))
+    assert manifest["format"] == "gothic-world"
+    assert manifest["version"] == 2
+    assert manifest["triangles"] == 2
+    assert manifest["start_waypoint"] == "WP_START"
+    assert len(manifest["chunks"]) >= 1
+    assert (out_world / "unreferenced.bin").is_file()
+    for ch in manifest["chunks"]:
+        assert (out_world / ch).is_file()
+
+    wp_names = {w["name"] for w in manifest["waypoints"]}
+    assert {"WP_START", "WP_FORGE", "FP_GUARD"} == wp_names
+    assert any(w["name"] == "FP_GUARD" and w["free_point"] for w in manifest["waypoints"])
+    assert manifest["zones"][0]["id"] == "square"
+    assert manifest["spawns"][0]["archetype"] == "blacksmith"
+    assert manifest["mobs"][0]["mob"] == "anvil"
+    assert manifest["lights"][0]["name"] == "LIGHT_LANTERN"
+
+    # Build a full SDK v2.0 game mod using the generated worlds.json and validate it.
+    game_dir = tmp_path / "my_rpg"
+    (game_dir / "mod.json").write_text(
+        json.dumps(
+            {
+                "id": "my_rpg",
+                "version": "0.1.0",
+                "sdk_api": "^2.0",
+                "kind": "game",
+                "game": {"entry_world": "HAMLET.ZEN", "start_waypoint": "WP_START"},
+                "data": [
+                    "data/worlds.json",
+                    "data/npcs.json",
+                    "data/mobs.json",
+                    "data/spells.json",
+                    "data/rules.json",
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    (game_dir / "data" / "npcs.json").write_text(
+        json.dumps({"npcs": [{"id": "my_rpg:blacksmith", "name": "Smith"}]}),
+        encoding="utf-8",
+    )
+    (game_dir / "data" / "mobs.json").write_text(
+        json.dumps({"mobs": [{"id": "my_rpg:anvil", "name": "Anvil", "scheme": "BSANVIL"}]}),
+        encoding="utf-8",
+    )
+    (game_dir / "data" / "spells.json").write_text(
+        json.dumps({"spells": [{"id": "my_rpg:spark", "name": "Spark", "cost_mana": 5, "damage": 20}]}),
+        encoding="utf-8",
+    )
+    (game_dir / "data" / "rules.json").write_text(
+        json.dumps({"rules": {"lp_per_level": 10, "hp_per_level": 15}}),
+        encoding="utf-8",
+    )
+
+    assert gothic_mod.main(["validate", str(game_dir), "--python-only"]) == 0
+    capsys.readouterr()
+
+    # Namespace mismatch in SDK v2.0 section must fail validation.
+    (game_dir / "data" / "spells.json").write_text(
+        json.dumps({"spells": [{"id": "other_mod:spark", "name": "Bad"}]}),
+        encoding="utf-8",
+    )
+    assert gothic_mod.main(["validate", str(game_dir), "--python-only"]) != 0
+    capsys.readouterr()

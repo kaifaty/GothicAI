@@ -793,7 +793,7 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
         return false;
       }
     }
-  return true;
+  return loadV2DataJson(modId, jsonText, error);
   }
 
 bool ContentRegistry::applyPatchesJson(const std::string& modId, std::string_view jsonText,
@@ -952,12 +952,15 @@ bool ContentRegistry::freeze(std::string& error) {
       arch.record.count[5] = arch.record.value;
       }
     }
+  if(!validateV2Freeze(error))
+    return false;
   frozen = true;
   return true;
   }
 
 void ContentRegistry::clear() {
   frozen        = false;
+  clearV2();
   nextModItemId = ModItemIdBase;
   itemsById.clear();
   itemIdByRuntime.clear();

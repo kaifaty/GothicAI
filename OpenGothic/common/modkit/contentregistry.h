@@ -2,6 +2,7 @@
 
 #include "itemprops.h"
 #include "modnarrative.h"
+#include "modv2schemas.h"
 #include "world/records/itemrecord.h"
 
 #include <cstdint>
@@ -83,7 +84,9 @@ struct RecipeDef final {
 // Save files store `mods/manifest.json` with `registry_map` so saves survive mod load-order shifts.
 class ContentRegistry final {
   public:
-    static constexpr uint32_t ModItemIdBase = 0x10000000u;
+    static constexpr uint32_t ModItemIdBase  = 0x10000000u;
+    static constexpr uint32_t ModNpcIdBase   = 0x20000000u;
+    static constexpr int32_t  ModSpellIdBase = 1000;
     static constexpr int      ManifestFormat = 1;
 
     static bool isValidNamespace(std::string_view ns) noexcept;
@@ -112,6 +115,13 @@ class ContentRegistry final {
     bool registerDialog(DialogDef def, std::string& error);
     bool registerFaction(FactionDef def, std::string& error);
 
+    // SDK v2.0 Data Stage Pass 1: worlds, NPCs, interactive mobs, spells, and RPG rules.
+    bool registerWorld(WorldDef def, std::string& error);
+    bool registerNpc(NpcArchetypeDef def, std::string& error);
+    bool registerMob(MobDef def, std::string& error);
+    bool registerSpell(SpellDef def, std::string& error);
+    bool mergeRules(const RulesDef& def, std::string& error);
+
     // Data Stage Pass 1 JSON loader (`data/*.json`: {"items", "recipes", "quests", "dialogs", "factions"}).
     bool loadDataJson(const std::string& modId, std::string_view jsonText, std::string& error);
 
@@ -137,17 +147,37 @@ class ContentRegistry final {
     const FactionDef* findFaction(std::string_view canonicalId) const;
     std::vector<const DialogDef*> dialogsForNpc(std::string_view npcSymbol) const;
 
-    const std::map<std::string, ItemArchetype, std::less<>>& items()    const noexcept { return itemsById; }
-    const std::map<std::string, RecipeDef,     std::less<>>& recipes()  const noexcept { return recipesById; }
-    const std::map<std::string, QuestDef,      std::less<>>& quests()   const noexcept { return questsById; }
-    const std::map<std::string, DialogDef,     std::less<>>& dialogs()  const noexcept { return dialogsById; }
-    const std::map<std::string, FactionDef,    std::less<>>& factions() const noexcept { return factionsById; }
+    // SDK v2.0 read-only lookups.
+    const WorldDef*        findWorld(std::string_view canonicalId) const;
+    const WorldDef*        findWorldByFile(std::string_view worldFile) const;
+    const NpcArchetypeDef* findNpc(std::string_view canonicalId) const;
+    const NpcArchetypeDef* findNpcByRuntimeId(uint32_t runtimeId) const;
+    std::optional<uint32_t> runtimeIdOfNpc(std::string_view canonicalId) const;
+    const MobDef*          findMob(std::string_view canonicalId) const;
+    const SpellDef*        findSpell(std::string_view canonicalId) const;
+    const SpellDef*        findSpellByRuntimeId(int32_t runtimeId) const;
+    const RulesDef&        rules() const noexcept { return activeRulesDef; }
+    bool                   hasCustomRules() const noexcept { return hasRulesDef; }
+
+    const std::map<std::string, ItemArchetype,   std::less<>>& items()    const noexcept { return itemsById; }
+    const std::map<std::string, RecipeDef,       std::less<>>& recipes()  const noexcept { return recipesById; }
+    const std::map<std::string, QuestDef,        std::less<>>& quests()   const noexcept { return questsById; }
+    const std::map<std::string, DialogDef,       std::less<>>& dialogs()  const noexcept { return dialogsById; }
+    const std::map<std::string, FactionDef,      std::less<>>& factions() const noexcept { return factionsById; }
+    const std::map<std::string, WorldDef,        std::less<>>& worlds()   const noexcept { return worldsById; }
+    const std::map<std::string, NpcArchetypeDef, std::less<>>& npcs()     const noexcept { return npcsById; }
+    const std::map<std::string, MobDef,          std::less<>>& mobs()     const noexcept { return mobsById; }
+    const std::map<std::string, SpellDef,        std::less<>>& spells()   const noexcept { return spellsById; }
 
     size_t itemCount()    const noexcept { return itemsById.size(); }
     size_t recipeCount()  const noexcept { return recipesById.size(); }
     size_t questCount()   const noexcept { return questsById.size(); }
     size_t dialogCount()  const noexcept { return dialogsById.size(); }
     size_t factionCount() const noexcept { return factionsById.size(); }
+    size_t worldCount()   const noexcept { return worldsById.size(); }
+    size_t npcCount()     const noexcept { return npcsById.size(); }
+    size_t mobCount()     const noexcept { return mobsById.size(); }
+    size_t spellCount()   const noexcept { return spellsById.size(); }
 
     // Serializes active mod manifests and the canonical string->runtimeId map (`mods/manifest.json`).
     std::string serializeManifestJson(const std::vector<ModManifest>& activeMods,
@@ -162,15 +192,29 @@ class ContentRegistry final {
                         std::string& error) const;
 
   private:
-    bool frozen = false;
-    uint32_t nextModItemId = ModItemIdBase;
+    bool loadV2DataJson(const std::string& modId, std::string_view jsonText, std::string& error);
+    bool validateV2Freeze(std::string& error) const;
+    void clearV2();
 
-    std::map<std::string, ItemArchetype, std::less<>> itemsById;
-    std::unordered_map<uint32_t, std::string>         itemIdByRuntime;
-    std::map<std::string, RecipeDef, std::less<>>     recipesById;
-    std::map<std::string, QuestDef, std::less<>>      questsById;
-    std::map<std::string, DialogDef, std::less<>>     dialogsById;
-    std::map<std::string, FactionDef, std::less<>>    factionsById;
+    bool frozen = false;
+    uint32_t nextModItemId  = ModItemIdBase;
+    uint32_t nextModNpcId   = ModNpcIdBase;
+    int32_t  nextModSpellId = ModSpellIdBase;
+
+    std::map<std::string, ItemArchetype,   std::less<>> itemsById;
+    std::unordered_map<uint32_t, std::string>           itemIdByRuntime;
+    std::map<std::string, RecipeDef,       std::less<>> recipesById;
+    std::map<std::string, QuestDef,        std::less<>> questsById;
+    std::map<std::string, DialogDef,       std::less<>> dialogsById;
+    std::map<std::string, FactionDef,      std::less<>> factionsById;
+    std::map<std::string, WorldDef,        std::less<>> worldsById;
+    std::map<std::string, NpcArchetypeDef, std::less<>> npcsById;
+    std::unordered_map<uint32_t, std::string>           npcIdByRuntime;
+    std::map<std::string, MobDef,          std::less<>> mobsById;
+    std::map<std::string, SpellDef,        std::less<>> spellsById;
+    std::unordered_map<int32_t, std::string>            spellIdByRuntime;
+    RulesDef                                            activeRulesDef{};
+    bool                                                hasRulesDef = false;
     // Tracks last modifier per (targetId, field) to emit deterministic multi-mod conflict warnings.
     std::map<std::pair<std::string, std::string>, std::string> patchProvenance;
   };

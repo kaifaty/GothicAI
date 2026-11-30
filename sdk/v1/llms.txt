@@ -1,6 +1,6 @@
-# GothicAI Modding Guide for AI Agents & Mod Authors (SDK v1.4.0)
+# GothicAI Modding Guide for AI Agents & Mod Authors (SDK v2.0.0)
 
-> Self-contained specification for building, testing, and publishing **GothicAI** mods in Luau (`SDK v1.4.0`).
+> Self-contained specification for building, testing, and publishing **GothicAI** mods and standalone RPG games (`kind: "game"`) in Luau (`SDK v2.0.0`, backwards-compatible with `^1.x`).
 > Companion files in this repository:
 > - Type definitions (for `luau-analyze --defs=...`): `sdk/v1/gothic_sdk.d.luau`
 > - Auto-generated API reference: `sdk/v1/api-v1.md`
@@ -321,6 +321,18 @@ end)
 ---
 
 ## 6. CLI Verification, Packaging & GitHub Mod Store Publishing
+
+### Build a Standalone World from Blender (`.glb`) — SDK v2.0
+```bash
+python3 scripts/gothic_mod.py build-world ./valley.glb \
+  --out ./my_game/content/worlds/VALLEY \
+  --worlds-json ./my_game/data/worlds.json \
+  --mod-id my_game
+```
+`build-world` slices a right-handed Y-up glTF 2.0 `.glb` (metres) into 64 m `gothic-world` v2 chunks, verifies Jolt static collision, bakes Recast/Detour `navmesh.bin`, extracts marker nodes (`START`/`WP_START`, `WP_*`, `FP_*`, `ZONE_*`, `SPAWN_*`, `MOB_*`, `LIGHT_*`) into `world.json`, and emits an SDK v2.0 `data/worlds.json` entry.
+
+SDK v2.0 declarative data files (`data/`): `worlds.json`, `npcs.json`, `mobs.json`, `spells.json`, `rules.json` (plus v1 `items`, `recipes`, `quests`, `dialogs`, `factions`).
+SDK v2.0 Luau APIs: `query.{entity_pos,entities_in_radius,time_of_day,world_id,level,rules,spell,npc_archetype}`, `tx:{spawn_npc,despawn_npc,spawn_item,teleport,set_time,set_weather,set_camera_mode,play_sound}`, events `modkit:{world_loaded,zone_enter,zone_exit,npc_death,interact,level_up,tick}`, and read-only `<=0.25 ms` hooks `combat.formula` & `level.up` (see `sdk/v1/gothic_sdk.d.luau`).
 
 ### Validate & Test
 ```bash
