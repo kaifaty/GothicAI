@@ -236,6 +236,20 @@ class WorldObjects final {
     std::multimap<uint64_t,Npc*> farStrikes;
     std::optional<AnimationLod::View> farFightView;
     Tempest::Vec3 farFightHero;
+    struct FarIdleState;
+    struct FarIdleDeleter { void operator()(FarIdleState*) const; };
+    std::unique_ptr<FarIdleState, FarIdleDeleter> farIdle;
+    void destroyFarIdle();
+    bool farIdleEnabled() const;
+    const AnimationLod::View* farIdleInterestView() const;
+    void prepareFarIdle(uint64_t dt);
+    void updateFarIdleInterest();
+    bool tryFarIdle(Npc& npc);
+    void sleepFarIdle(Npc& npc);
+    void wakeFarIdle(Npc& npc);
+    void wakeAllFarIdle();
+    void scheduleFarIdle(uint32_t seq, uint64_t now);
+    void resumeFarIdlePose(Npc& npc, uint64_t poseClock);
     void invalidateNpcOrder();
     void refreshSocietyDispatch();
     void noteNpcCellChange(Npc& npc);
@@ -282,6 +296,7 @@ class WorldObjects final {
     std::unordered_set<Npc*> npcTierChanges, npcPolicyChanges, npcNearMembers, npcCombat, npcBodyCandidates;
     std::vector<Npc*> npcSpatialOrder;
     static bool npcSimulationFixtureActive();
+    static bool isFrozenWorld();
     void orderNpcCandidates(const std::unordered_set<Npc*>& candidates);
     void updateSocietyDispatch(Npc& npc);
     void refreshSocietyPoseDispatch();

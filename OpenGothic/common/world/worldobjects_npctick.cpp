@@ -260,7 +260,8 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
   const auto& cfg      = NpcSimTick::config();
   const bool  profiled = FrameProfile::enabled();
   const bool  societyEarly = owner.societyEarlyTickEnabled();
-  const bool  persistent = owner.persistentSocietyEnabled();
+  const bool  persistent = owner.persistentIdleEnabled();
+  const bool  farIdleActive = !frozen && farIdleEnabled();
   uint64_t simTicked = 0, simDeferred = 0, simNative = 0;
   uint64_t societySkipped = 0;
   size_t idleDeferred = 0;
@@ -343,6 +344,10 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
         ++societySkipped;
         if(persistent && owner.persistentSocietyEnabled())
           owner.sleepSocietyNpc(npc);
+        continue;
+        }
+      if(!societyEarly && farIdleActive && npc.processPolicy()==NpcProcessPolicy::AiFar2 && tryFarIdle(npc)) {
+        ++societySkipped;
         continue;
         }
       simTicked += simplified ? 1 : 0;

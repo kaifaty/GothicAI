@@ -1,0 +1,344 @@
+#include "worldobjects.h"
+
+#include "asset/activitydefinitions.h"
+#include "game/bodyobservations.h"
+#include "world/animationlod.h"
+#include "world/objects/npc.h"
+#include "world/societyprojection.h"
+#include "world/world.h"
+#include "worldchunkmanifest.h"
+
+#include <algorithm>
+#include <cstdlib>
+#include <map>
+#include <optional>
+#include <set>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace {
+bool farIdleFlagEnabled(bool simpleMove) {
+  static const int overrideMode = [] {
+    const char* v = std::getenv("OPENGOTHIC_FAR_IDLE");
+    if(v==nullptr || v[0]=='\0')
+      return -1;
+    return std::string_view(v)!="0" ? 1 : 0;
+    }();
+  if(overrideMode>=0)
+    return overrideMode!=0;
+  return NpcSimTiers::mode()!=NpcSimTiers::Mode::Full && simpleMove;
+  }
+}
+
+struct WorldObjects::FarIdleState final {
+  struct SleepingActor {
+    Npc*                      npc       = nullptr;
+    uint64_t                  entered   = 0;
+    uint64_t                  poseClock = 0;
+    uint64_t                  stepAt    = 0;
+    int64_t                   routineAt = 0;
+    std::pair<int32_t,int32_t> cell{};
+    };
+
+  struct Cell {
+    Tempest::Vec3         lo, hi;
+    std::vector<uint32_t> actors;
+    };
+
+  std::unordered_map<uint32_t, SleepingActor> sleeping;
+  std::map<std::pair<int32_t,int32_t>, Cell>  cells;
+  std::vector<uint32_t>                       interestWakes;
+  std::set<std::pair<uint64_t, uint32_t>>     deadlines;
+  std::set<std::pair<int64_t, uint32_t>>      routineDeadlines;
+  std::optional<AnimationLod::View>           view;
+  Tempest::Vec3                               viewHero{};
+  uint64_t                                    poseLead = 0;
+  };
+
+void WorldObjects::FarIdleDeleter::operator()(FarIdleState* state) const {
+  delete state;
+  }
+
+void WorldObjects::destroyFarIdle() {
+  if(farIdle) {
+    for(auto& [seq, record] : farIdle->sleeping) {
+      if(record.npc!=nullptr) {
+        record.npc->societySleeping = false;
+        record.npc->societyPoseSuspended = false;
+        }
+      }
+    farIdle.reset();
+    }
+  }
+
+bool WorldObjects::farIdleEnabled() const {
+  return farIdleFlagEnabled(Npc::simplifiedMovementEnabled()) && !owner.persistentSocietyEnabled();
+  }
+
+const AnimationLod::View* WorldObjects::farIdleInterestView() const {
+  return farIdle && farIdle->view ? &*farIdle->view : nullptr;
+  }
+
+void WorldObjects::scheduleFarIdle(uint32_t seq, uint64_t now) {
+  auto& record   = farIdle->sleeping.at(seq);
+  const auto& npc = *record.npc;
+  const auto* activity = npc.activityEvents.activity;
+  if(activity==nullptr) {
+    record.stepAt = now+1;
+    farIdle->deadlines.emplace(record.stepAt,seq);
+    return;
+    }
+  const auto* point = activity->point;
+  auto next = npc.aiState.loopNextTime;
+  if(point!=nullptr && point->timed() && npc.handlePtr()->aivar[19]==point->poseStage) {
+    auto gesture = npc.aiState.sTime + uint64_t(point->timerSeconds+1)*1000;
+    if(point->form!=ActivityDefinitions::PointActivity::Form::Guard)
+      gesture = std::max(gesture,npc.aiState.loopNextTime);
+    if(npc.societyPoseSuspended)
+      gesture = gesture>farIdle->poseLead ? gesture-farIdle->poseLead : 0;
+    next = std::min(next,gesture);
+    } else if(activity->mob!=nullptr && activity->mob->timer && npc.societyPoseSuspended) {
+    const auto threshold = npc.aiState.sTime + uint64_t(activity->mob->timer->timerSeconds+1)*1000;
+    const auto gesture = std::max(threshold,npc.aiState.loopNextTime);
+    const auto prepare = gesture>farIdle->poseLead ? gesture-farIdle->poseLead : 0;
+    next = std::min(next,prepare);
+    }
+  record.stepAt = std::max(next,now+1);
+  farIdle->deadlines.emplace(record.stepAt,seq);
+  }
+
+void WorldObjects::resumeFarIdlePose(Npc& npc, uint64_t poseClock) {
+  if(!npc.societyPoseSuspended)
+    return;
+  npc.societyPoseSuspended = false;
+  if(npcAnimationClock>poseClock) {
+    npc.deferSocietyAnimation(npcAnimationClock-poseClock);
+    societyPoseWakePending = true;
+    }
+  updateSocietyDispatch(npc);
+  }
+
+void WorldObjects::sleepFarIdle(Npc& npc) {
+  if(!farIdle)
+    farIdle.reset(new FarIdleState());
+  if(npc.societyWalkOwned())
+    npc.releaseSocietyWalk();
+  if(npc.restingBodySuspended())
+    npc.resumeBody();
+
+  const auto seq = npc.creationSeq();
+  auto& record = farIdle->sleeping[seq];
+  record.npc       = &npc;
+  record.entered   = simTickClock;
+  record.poseClock = npcAnimationClock;
+  record.routineAt = std::min(npc.aiState.eTime.toInt(),npc.activityEvents.deadline.toInt());
+  farIdle->routineDeadlines.emplace(record.routineAt,seq);
+
+  npc.societySleeping      = true;
+  npc.societyPoseSuspended = !npc.societyGestureNeedsPose(farIdle->poseLead);
+  updateSocietyDispatch(npc);
+
+  const auto position = npc.position();
+  const auto chunk    = ChunkId::fromPosition(position.x,position.z);
+  record.cell         = {chunk.x,chunk.z};
+  auto& cell          = farIdle->cells[record.cell];
+  Tempest::Vec3 lo, hi;
+  AnimationLod::View::bodyBounds(npc,lo,hi);
+  lo = Tempest::Vec3(std::min(lo.x,position.x),std::min(lo.y,position.y),std::min(lo.z,position.z));
+  hi = Tempest::Vec3(std::max(hi.x,position.x),std::max(hi.y,position.y),std::max(hi.z,position.z));
+  if(cell.actors.empty()) {
+    cell.lo = lo;
+    cell.hi = hi;
+    } else {
+    cell.lo = Tempest::Vec3(std::min(cell.lo.x,lo.x),std::min(cell.lo.y,lo.y),std::min(cell.lo.z,lo.z));
+    cell.hi = Tempest::Vec3(std::max(cell.hi.x,hi.x),std::max(cell.hi.y,hi.y),std::max(cell.hi.z,hi.z));
+    }
+  cell.actors.push_back(seq);
+
+  scheduleFarIdle(seq,owner.tickCount());
+  simTiers.farIdleSleeping = farIdle->sleeping.size();
+  ++simTiers.farIdleSleeps;
+  }
+
+void WorldObjects::wakeFarIdle(Npc& npc) {
+  if(!farIdle || !npc.societySleeping)
+    return;
+  const auto seq = npc.creationSeq();
+  const auto found = farIdle->sleeping.find(seq);
+  if(found==farIdle->sleeping.end())
+    return;
+
+  const auto record = found->second;
+  resumeFarIdlePose(npc,record.poseClock);
+  npc.societySleeping   = false;
+  npc.simTick().pending = 0;
+  // Dormant actors have no live tags or nutrition. Skip the idle interval on return.
+  npc.lastEventTime     = owner.tickCount();
+  npc.foodPoolTick      = owner.tickCount();
+  updateSocietyDispatch(npc);
+
+  if(record.stepAt!=0)
+    farIdle->deadlines.erase({record.stepAt,seq});
+  farIdle->routineDeadlines.erase({record.routineAt,seq});
+  auto cell = farIdle->cells.find(record.cell);
+  if(cell!=farIdle->cells.end()) {
+    std::erase(cell->second.actors,seq);
+    if(cell->second.actors.empty())
+      farIdle->cells.erase(cell);
+    }
+  farIdle->sleeping.erase(found);
+  simTiers.farIdleSleeping = farIdle->sleeping.size();
+  ++simTiers.farIdleWakes;
+  }
+
+void WorldObjects::wakeAllFarIdle() {
+  if(!farIdle || farIdle->sleeping.empty())
+    return;
+  std::vector<uint32_t> seqs;
+  seqs.reserve(farIdle->sleeping.size());
+  for(const auto& [seq, record] : farIdle->sleeping)
+    seqs.push_back(seq);
+  std::sort(seqs.begin(),seqs.end());
+  for(const auto seq : seqs) {
+    const auto found = farIdle->sleeping.find(seq);
+    if(found!=farIdle->sleeping.end() && found->second.npc!=nullptr)
+      wakeFarIdle(*found->second.npc);
+    }
+  }
+
+void WorldObjects::updateFarIdleInterest() {
+  if(!farIdleEnabled() || isFrozenWorld()) {
+    if(farIdle)
+      farIdle->view.reset();
+    wakeAllFarIdle();
+    return;
+    }
+  if(!farIdle)
+    farIdle.reset(new FarIdleState());
+  const auto* hero = owner.player();
+  AnimationLod::View next;
+  if(hero==nullptr || !makeAnimationLodView(next)) {
+    farIdle->view.reset();
+    wakeAllFarIdle();
+    return;
+    }
+  const auto at = hero->position();
+  const bool unchanged = farIdle->view && farIdle->view->sameView(next) && at==farIdle->viewHero;
+  if(unchanged)
+    return;
+  farIdle->view     = next;
+  farIdle->viewHero = at;
+  if(farIdle->sleeping.empty())
+    return;
+  constexpr float FarDistance = SocietyProjection::FarDistance;
+  farIdle->interestWakes.clear();
+  for(const auto& [key, cell] : farIdle->cells) {
+    const Tempest::Vec3 closest(std::clamp(at.x,cell.lo.x,cell.hi.x),
+                                std::clamp(at.y,cell.lo.y,cell.hi.y),
+                                std::clamp(at.z,cell.lo.z,cell.hi.z));
+    if((closest-at).quadLength()>=FarDistance*FarDistance && !next.couldSee(cell.lo,cell.hi))
+      continue;
+    for(const auto seq : cell.actors) {
+      const auto found = farIdle->sleeping.find(seq);
+      if(found!=farIdle->sleeping.end() && !owner.societyVisibilityBlocker(*found->second.npc,next).empty())
+        farIdle->interestWakes.push_back(seq);
+      }
+    }
+  std::sort(farIdle->interestWakes.begin(),farIdle->interestWakes.end());
+  for(const auto seq : farIdle->interestWakes) {
+    const auto found = farIdle->sleeping.find(seq);
+    if(found!=farIdle->sleeping.end() && found->second.npc!=nullptr)
+      wakeFarIdle(*found->second.npc);
+    }
+  }
+
+void WorldObjects::prepareFarIdle(uint64_t dt) {
+  if(dt==0)
+    return;
+  if(!farIdleEnabled() || isFrozenWorld()) {
+    wakeAllFarIdle();
+    return;
+    }
+  noteNpcCadence(dt);
+  updateFarIdleInterest();
+  if(!farIdle)
+    return;
+
+  const auto now     = owner.tickCount();
+  const auto gameNow = owner.time().toInt();
+  const auto lead    = 4*AnimationLod::config().rate*dt;
+  if(lead>farIdle->poseLead) {
+    farIdle->poseLead = lead;
+    for(auto& [seq, record] : farIdle->sleeping) {
+      if(record.stepAt!=0) {
+        farIdle->deadlines.erase({record.stepAt,seq});
+        record.stepAt = now;
+        farIdle->deadlines.emplace(now,seq);
+        }
+      }
+    }
+  if(farIdle->sleeping.empty())
+    return;
+
+  while(!farIdle->routineDeadlines.empty() && farIdle->routineDeadlines.begin()->first<=gameNow) {
+    const auto seq = farIdle->routineDeadlines.begin()->second;
+    const auto found = farIdle->sleeping.find(seq);
+    if(found!=farIdle->sleeping.end() && found->second.npc!=nullptr)
+      wakeFarIdle(*found->second.npc);
+    else
+      farIdle->routineDeadlines.erase(farIdle->routineDeadlines.begin());
+    }
+
+  while(!farIdle->deadlines.empty() && farIdle->deadlines.begin()->first<=now) {
+    const auto seq = farIdle->deadlines.begin()->second;
+    farIdle->deadlines.erase(farIdle->deadlines.begin());
+    const auto found = farIdle->sleeping.find(seq);
+    if(found==farIdle->sleeping.end() || found->second.npc==nullptr)
+      continue;
+    auto& record = found->second;
+    record.stepAt = 0;
+    auto& npc = *record.npc;
+    if(npc.societyPoseSuspended && npc.societyGestureNeedsPose(farIdle->poseLead))
+      resumeFarIdlePose(npc,record.poseClock);
+    const auto* activity = npc.activityEvents.activity;
+    if(activity==nullptr) {
+      wakeFarIdle(npc);
+      continue;
+      }
+    const bool loopDue = npc.aiState.loopNextTime<=now;
+    const auto* point  = activity->point;
+    const bool gestureDue = point!=nullptr ?
+                            point->timed() && (loopDue || point->form==ActivityDefinitions::PointActivity::Form::Guard) &&
+                            npc.pointGestureDue() :
+                            activity->mob!=nullptr && activity->mob->timer && loopDue && npc.mobGestureDue();
+    if(loopDue || gestureDue) {
+      const auto elapsed = societyDueStep(npc,record.entered);
+      if(elapsed>0) {
+        if(gestureDue) {
+          wakeFarIdle(npc);
+          // Only the ordinary cadence interval belongs to the native step.
+          npc.simTick().pending = elapsed-dt;
+          continue;
+          }
+        npc.aiState.loopNextTime = now + npc.perceptionTimeClampt();
+        }
+      }
+    scheduleFarIdle(seq,now);
+    }
+
+  simTiers.farIdleSleeping = farIdle->sleeping.size();
+  simTiers.farIdleSkipped += farIdle->sleeping.size();
+  }
+
+bool WorldObjects::tryFarIdle(Npc& npc) {
+  if(!farIdleEnabled() || !farIdle || !farIdle->view || npc.societySleeping || npc.walkInterval || npc.farOpponent)
+    return false;
+  if(BodyObservations::watchedCount()!=0 && BodyObservations::watched(npc))
+    return false;
+  if(!npc.trySocietyEarlyTick(true))
+    return false;
+  sleepFarIdle(npc);
+  ++simTiers.farIdleSkipped;
+  return true;
+  }

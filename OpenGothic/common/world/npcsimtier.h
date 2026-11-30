@@ -58,6 +58,8 @@ struct Stats {
   uint64_t societyWalkIndexSteps = 0;
   uint64_t societyWalkDeferred = 0;
   uint64_t societyWalkHolds = 0, societyWalkMaterializations = 0, societyWalkOwned = 0;
+  size_t   farIdleSleeping = 0;
+  uint64_t farIdleSleeps = 0, farIdleWakes = 0, farIdleSkipped = 0;
   Mode     mode = Mode::Auto;
 
   // Diagnostic only (OPENGOTHIC_FAR_CLASS_PROFILE): Simplified Npc::tick wall time and count,

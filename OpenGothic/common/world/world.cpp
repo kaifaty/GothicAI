@@ -332,6 +332,7 @@ World::~World() {
   wobj.releaseSocietyWalks();
   if(societyProjection)
     societyProjection->wakeAll(*this);
+  wobj.wakeAllFarIdle();
   }
 
 void World::updateLandscape(const Camera& camera) {
@@ -412,12 +413,14 @@ void World::postInit() {
 void World::startSocietyProjection(double clockRate) {
   if(societyProjection)
     societyProjection->wakeAll(*this);
+  wobj.wakeAllFarIdle();
   societyProjection = SocietyProjection::start(*this,clockRate);
   }
 
 void World::restoreSocietyProjection(double clockRate, Serialize& archive) {
   if(societyProjection)
     societyProjection->wakeAll(*this);
+  wobj.wakeAllFarIdle();
   societyProjection = SocietyProjection::restore(*this,clockRate,archive);
   }
 
@@ -457,6 +460,10 @@ bool World::persistentSocietyEnabled() const {
   return societyProjection && societyProjection->persistentEnabled();
   }
 
+bool World::persistentIdleEnabled() const {
+  return persistentSocietyEnabled() || wobj.farIdleEnabled();
+  }
+
 void World::sleepSocietyNpc(Npc& npc) {
   if(npc.societyWalkOwned())
     npc.releaseSocietyWalk();
@@ -468,19 +475,26 @@ void World::sleepSocietyNpc(Npc& npc) {
 void World::wakeSocietyNpc(Npc& npc) {
   if(societyProjection)
     societyProjection->wake(*this,npc);
+  wobj.wakeFarIdle(npc);
   }
 
 void World::prepareSocietyTick(uint64_t dt) {
-  if(!persistentSocietyEnabled() || dt==0)
+  if(dt==0)
     return;
-  wobj.noteNpcCadence(dt);
-  societyProjection->updateInterest(*this);
-  societyProjection->runDeadlines(*this,dt);
+  if(persistentSocietyEnabled()) {
+    wobj.noteNpcCadence(dt);
+    societyProjection->updateInterest(*this);
+    societyProjection->runDeadlines(*this,dt);
+    return;
+    }
+  wobj.prepareFarIdle(dt);
   }
 
 void World::updateSocietyInterest() {
   if(persistentSocietyEnabled())
     societyProjection->updateInterest(*this);
+  else
+    wobj.updateFarIdleInterest();
   }
 
 bool World::societyAnimationEnabled() const {
@@ -514,6 +528,8 @@ std::string_view World::societyVisibilityBlocker(const Npc& npc) const {
     const auto* view = societyProjection->interestView();
     return view!=nullptr ? societyVisibilityBlocker(npc,*view) : "no_camera";
     }
+  if(const auto* view = wobj.farIdleInterestView())
+    return societyVisibilityBlocker(npc,*view);
   if(!wobj.makeAnimationLodView(camera))
     return "no_camera";
   return societyVisibilityBlocker(npc,camera);
@@ -527,7 +543,7 @@ std::string_view World::societyVisibilityBlocker(const Npc& npc, const Animation
     return "hero_near";
   if(view.visible(npc))
     return "camera_visible";
-  const bool furniture = persistentSocietyEnabled() && npc.societyFurnitureHold();
+  const bool furniture = persistentIdleEnabled() && npc.societyFurnitureHold();
   if(wobj.mustUpdateAnimation(npc,view,furniture))
     return "native_pose_needed";
   return {};
@@ -553,6 +569,7 @@ void World::load(Serialize &fin) {
   wobj.releaseSocietyWalks();
   if(societyProjection)
     societyProjection->wakeAll(*this);
+  wobj.wakeAllFarIdle();
   societyProjection.reset();
   spellFields.clear();
   stuckArrows.clear();
@@ -599,6 +616,7 @@ void World::save(Serialize &fout) {
   // The pose is saved with its solved bones: no NPC may still owe frames to the animation LOD.
   if(persistentSocietyEnabled())
     societyProjection->wakeAll(*this);
+  wobj.wakeAllFarIdle();
   wobj.syncDeferredAnimation();
   fout.setContext(this);
   fout.setEntry("worlds/",wname,"/world");
@@ -1477,6 +1495,7 @@ uint64_t World::tickCount() const {
 
 void World::setDayTime(int32_t h, int32_t min) {
   wobj.releaseSocietyWalks();
+  wobj.wakeAllFarIdle();
   // The script sets the clock and repositions all native routines; the startup projection
   // cannot follow that discontinuity from its captured world.
   if(societyProjection) {
