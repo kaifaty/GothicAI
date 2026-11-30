@@ -47,8 +47,8 @@ int shadowLod(vec2 dx, vec2 dy) {
   return max(0, int(minLod + bias));
   }
 
-float shadowTexelFetch(vec2 page, int mip) {
-  return shadowTexelFetch(page, mip, pageTbl, pageData);
+float shadowTexelFetch(vec2 pagePos, int mip) {
+  return shadowTexelFetchPage(pagePos, mip, pageTbl, pageData);
   }
 
 float shadowTest(vec2 page, int mip, in float refZ) {
@@ -94,11 +94,13 @@ bool calcMipIndex(out vec3 pagePos, out int mip, const float z, const vec3 norma
 
   mip   = shadowLod((shPos1 - shPos0.xy)*VSM_CLIPMAP_SIZE,
                     (shPos2 - shPos0.xy)*VSM_CLIPMAP_SIZE);
-  mip   = vsmCalcMipIndex(shPos0.xy, mip);
+  mip   = vsmCalcMipIndexAligned(shPos0.xy, mip, scene.vsmPageOrigin);
+  if(mip>=VSM_PAGE_MIPS)
+    return false;
 
-  pagePos = vec3(shPos0.xy / (1 << mip), shPos0.z);
+  pagePos = vec3(vsmSunPagePos(shPos0.xy, mip, scene.vsmPageOrigin), shPos0.z);
 
-  return mip<VSM_PAGE_MIPS;
+  return true;
   }
 
 float shadowTest(float z, vec3 normal, out vec3 page, out int mip) {
@@ -148,7 +150,7 @@ void main() {
 #endif
 
 #if defined(DEBUG)
-  const ivec2 pageI = ivec2((page.xy*0.5+0.5)*VSM_PAGE_TBL_SIZE);
+  const ivec2 pageI = ivec2(page.xy);
   // int  mip   = 0;
   // vec3 color = directLight(page, mip, shPos0.z);
   vec3 color = debugColors[hash(uvec3(pageI,mip)) % debugColors.length()];

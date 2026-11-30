@@ -152,9 +152,13 @@ void SceneGlobals::setViewLwc(const Tempest::Matrix4x4& view, const Tempest::Mat
     uboGlobalCpu.viewShadowLwc[i] = sh[i];
   }
 
-void SceneGlobals::setViewVsm(const Tempest::Matrix4x4& view, const Tempest::Matrix4x4& viewLwc) {
+void SceneGlobals::setViewVsm(const Tempest::Matrix4x4& view, const Tempest::Matrix4x4& viewLwc, Tempest::Point pageOrigin) {
+  static_assert(sizeof(Tempest::Point)==8, "std140: ivec2 is 8 bytes");
+  static_assert(offsetof(UboGlobal, vsmPageOrigin)==offsetof(UboGlobal, grassGroundParts)+8,
+                "std140: vsmPageOrigin shares the trailing 16-byte slot with grassGroundParts");
   uboGlobalCpu.viewVirtualShadow    = view;
   uboGlobalCpu.viewVirtualShadowLwc = viewLwc;
+  uboGlobalCpu.vsmPageOrigin        = pageOrigin;
 
   auto vsmMat = uboGlobalCpu.viewVirtualShadowLwc;
   vsmMat.mul(uboGlobalCpu.viewProjectLwcInv);

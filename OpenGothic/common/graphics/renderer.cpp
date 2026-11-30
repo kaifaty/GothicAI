@@ -1138,8 +1138,14 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     drawShadowResolve(cmd, wview, buildGrassMask, grassStudy);
     }
 
-  cmd.setFramebuffer({{sceneLinear, Tempest::Discard, Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
-  drawShadowResolve(cmd, wview, useGrassMask, GrassContact::None);
+  // Below Camera::minShadowY (< 0), sky_exposure sets sunOcclusion=0 so direct_light writes vec4(0) everywhere.
+  const bool sunActive = wview.mainLight().dir().y > Camera::minShadowY;
+  if(sunActive) {
+    cmd.setFramebuffer({{sceneLinear, Tempest::Discard, Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
+    drawShadowResolve(cmd, wview, useGrassMask, GrassContact::None);
+    } else {
+    cmd.setFramebuffer({{sceneLinear, Vec4(), Tempest::Preserve}}, {zbuffer, Tempest::Readonly});
+    }
   drawAmbient(cmd, wview);
   drawLights(cmd, wview);
   drawSky(cmd, wview);

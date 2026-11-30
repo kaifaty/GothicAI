@@ -435,10 +435,12 @@ void vsmPairCapRecords(Tempest::Device& device) {
     item.setObjMatrix(transform);
     if(bark!=nullptr)
       bark->setObjMatrix(transform);
+    const Tempest::Vec3 camPos(0, 1000.f*scale, (6000.f + 2000.f*540.f/height)*scale);
     auto view = Tempest::Matrix4x4::mkIdentity();
-    view.translate(0,-1000.f*scale,-(6000.f + 2000.f*540.f/height)*scale);
+    view.translate(-camPos);
     const auto identity = Tempest::Matrix4x4::mkIdentity();
     const Tempest::Matrix4x4 shadows[] = {identity, identity};
+    mainScene.originLwc = camPos;
     mainScene.setViewProject(view, identity, 1.f, 100000.f, shadows);
     VisualObjects::benchShadowLevels = mode;
     trees.preFrameUpdate(0);
@@ -844,8 +846,142 @@ void vsmLayoutRecords(Tempest::Device& device) {
     }
   }
 
+// World-grid page-snapped sun VSM on the GPU: non-zero scene.vsmPageOrigin shifts vsmPageTableBox in
+// vsm_visibility_pass.comp and vsm_cull_meshlets.comp by vsmMipPageBias(mip, pageOrigin).
+void vsmGridAlignRecords(Tempest::Device& device) {
+  Resources resources(device);
+  Shaders   shaders;
+  shaders.waitCompiler();
+  if(!Shaders::isVsmSupported()) {
+    std::cout << "vsm grid align: skipped, no virtual shadow maps on this device\n";
+    return;
+    }
+
+  constexpr uint32_t Slots = 32;
+  struct Cluster {
+    float sphere[4];
+    uint32_t bucketId_commandId, firstMeshlet;
+    int32_t meshletCount;
+    uint32_t instanceId;
+    uint32_t shadowFirstMeshlet = 0;
+    int32_t shadowMeshletCount = 0;
+    uint32_t shadowCommandId = 0, padding = 0;
+    };
+  struct Cmd { uint32_t vertexCount, instanceCount, firstVertex, firstInstance, writeOffset; };
+  struct Light { float pos[3], range, color[3], cookie, sourceSize, nearLimit, padding[2]; };
+  struct Header {
+    uint32_t pageCount, meshletCount, counterM, counterV, pagePerMip[16];
+    int32_t  pageBbox[16][4];
+    uint32_t pageOmniCount, pageListCount, pagePlaced, omniTileOverflow, omniTileLightsMax, pairSpill;
+    uint32_t candidateCount, clusterPairs, admitBits[9], admitPrevBits[9], pairDemand[16+16*16];
+    };
+  const size_t headerSize = shaders.vsmClear.sizeofBuffer(0, 0);
+
+  // Use mip 1 (128 cm/page). At pageOrigin = (1, 0), vsmMipPageBias(1, {1, 0}) = (-0.5, 0.0):
+  // a world sphere at x = 32 cm (radius 25 cm, covering x in [7, 57] cm) maps to raw page [16.055, 16.445]
+  // (strictly inside page 16) when pageOrigin = (0,0), and to aligned page [15.555, 15.945] (strictly inside
+  // page 15, disjoint from page 16!) when pageOrigin = (1,0).
+  const auto sunEntry = [](uint32_t x, uint32_t y, uint32_t mip) {
+    return (x << 1) | (y << 9) | (mip << 17) | (1u << 24) | (1u << 28);
+    };
+  const uint32_t entries[2] = {sunEntry(15, 16, 1), sunEntry(16, 16, 1)};
+  const Cluster  cluster    = {{32.f, 64.f, 0.f, 25.f}, (0u << 16) | 0u, 0, 1, 0xFFFFFFFFu};
+  std::vector<uint32_t> bucket(36, 0);
+  bucket[32] = 0xFFFFFFFFu;
+  const float  instance[16] = {};
+  const float  spheres[4]   = {0, 0, 0, 1};
+  const Light  light        = {};
+  const uint32_t noLod[2]   = {};
+  const uint32_t lodRec[12] = {};
+
+  auto clusterBuf  = device.ssbo(&cluster, sizeof(cluster));
+  auto bucketBuf   = device.ssbo(bucket.data(), bucket.size()*sizeof(uint32_t));
+  auto instanceBuf = device.ssbo(instance, sizeof(instance));
+  auto sphereBuf   = device.ssbo(spheres, sizeof(spheres));
+  auto lightBuf    = device.ssbo(&light, sizeof(light));
+  auto lodIndices  = device.ssbo(noLod, sizeof(noLod));
+  auto lodRecords  = device.ssbo(lodRec, sizeof(lodRec));
+  auto candidates  = device.ssbo(Tempest::Uninitialized, size_t(Slots)*4*sizeof(uint32_t));
+  auto payloadSrc  = device.ssbo(Tempest::Uninitialized, size_t(Slots)*4*sizeof(uint32_t));
+  auto clearPages  = device.ssbo(Tempest::Uninitialized, shaders.vsmClear.sizeofBuffer(0, 16));
+  auto pageHiZ     = device.image3d(Tempest::TextureFormat::R32U, 32, 32, 16);
+  auto scratch     = device.image3d(Tempest::TextureFormat::R32U, 32, 32, 16);
+  auto dbg         = device.image2d(Tempest::TextureFormat::R32U, 1, 1);
+
+  const auto runWithOrigin = [&](Tempest::Point pageOrigin) {
+    SceneGlobals::UboGlobal ubo = {};
+    ubo.viewProject = Tempest::Matrix4x4::mkIdentity();
+    ubo.viewProject.scale(1.f/1024.f, 1.f/1024.f, 1.f/51200.f);
+    ubo.vsmPageOrigin = pageOrigin;
+    auto sceneUbo = device.ssbo(&ubo, sizeof(ubo));
+
+    std::vector<uint8_t> pages(shaders.vsmClear.sizeofBuffer(0, 16), 0);
+    Header hdr = {};
+    hdr.pageCount = 2;
+    std::memcpy(pages.data(), &hdr, sizeof(hdr));
+    std::memcpy(pages.data()+headerSize, entries, sizeof(entries));
+    auto pageBuf = device.ssbo(pages.data(), pages.size());
+    Cmd  cmd0    = {};
+    auto cmdBuf  = device.ssbo(&cmd0, sizeof(cmd0));
+
+    auto command = device.commandBuffer();
+    {
+    auto enc = command.startEncoding(device);
+    enc.setBinding(0, clearPages);
+    enc.setBinding(1, pageHiZ);
+    enc.setBinding(2, scratch);
+    enc.setPipeline(shaders.vsmClear);
+    enc.dispatchThreads(32, 32, 16);
+
+    struct Push {
+      uint32_t meshletCount, candidateCap, padding[2];
+      float lodPx, lodProjection, lodHeight;
+      uint32_t lodDebug;
+      float lodCamera[4], lodForwardAndGuard[4];
+      } push = {1u, Slots, {}, 0.f, 0.f, 0.f, 0, {}, {}};
+    enc.setBinding(0, sceneUbo);
+    enc.setBinding(1, candidates);
+    enc.setBinding(2, instanceBuf);
+    enc.setBinding(3, bucketBuf);
+    enc.setBinding(4, cmdBuf);
+    enc.setBinding(5, clusterBuf);
+    enc.setBinding(6, lightBuf);
+    enc.setBinding(7, pageHiZ);
+    enc.setBinding(8, pageBuf);
+    enc.setBinding(9, dbg);
+    enc.setBinding(10, lodIndices);
+    enc.setBinding(11, lodRecords);
+    enc.setPushData(&push, sizeof(push));
+    enc.setPipeline(shaders.vsmVisibilityPass);
+    enc.dispatchThreads(1, 17);
+
+    struct CullPush { uint32_t pairCap, emit; } cull = {Slots, 0};
+    enc.setBinding(7, sphereBuf);
+    enc.setBinding(9, payloadSrc);
+    enc.setPipeline(shaders.vsmCullMeshlets);
+    for(cull.emit=0; cull.emit<2; ++cull.emit) {
+      enc.setPushData(&cull, sizeof(cull));
+      enc.dispatch(1);
+      }
+    }
+    auto fence = device.submit(command);
+    fence.wait();
+
+    Header outHdr = {};
+    device.readBytes(pageBuf, &outHdr, sizeof(outHdr));
+    std::vector<uint32_t> outPayload(size_t(Slots)*4, 0);
+    device.readBytes(payloadSrc, outPayload.data(), outPayload.size()*sizeof(uint32_t));
+    require(outHdr.meshletCount==1, "aligned sphere must hit exactly one of the two adjacent mip-1 pages");
+    return outPayload[3]; // page entry index: 0 -> page 15, 1 -> page 16
+    };
+
+  require(runWithOrigin({0, 0}) == 1u, "pageOrigin (0,0) places x=[7,57] cm strictly in mip-1 page 16");
+  require(runWithOrigin({1, 0}) == 0u, "pageOrigin (1,0) biases mip-1 by -0.5 page into page 15");
+  }
+
 // the records of this header, one call of material_texture_test.cpp
 void vsmRecords(Tempest::Device& device) {
   vsmPairCapRecords(device);
   vsmLayoutRecords(device);
+  vsmGridAlignRecords(device);
   }

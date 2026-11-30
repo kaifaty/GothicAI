@@ -94,12 +94,12 @@ void flushCache() {
 
 void markPage(vec3 shPos0) {
 #if VSM_ENABLE_SUN
-  int   mip    = vsmCalcMipIndexFog2(shPos0.xy);
-  vec2  page   = shPos0.xy / (1 << mip);
-  if(any(greaterThan(abs(page), vec2(1))))
+  int   mip   = vsmCalcMipIndexFog2(shPos0.xy);
+  vec2  page  = vsmSunPagePos(shPos0.xy, mip, scene.vsmPageOrigin);
+  if(any(lessThan(page, vec2(0.0))) || any(greaterThanEqual(page, vec2(VSM_PAGE_TBL_SIZE))))
     return;
 
-  ivec2 pageI = ivec2((page*0.5+0.5)*VSM_PAGE_TBL_SIZE);
+  ivec2 pageI = ivec2(page);
   ivec3 at    = ivec3(pageI, mip);
   float z     = shPos0.z;
 
@@ -108,11 +108,11 @@ void markPage(vec3 shPos0) {
   }
 #else
 float shadowTexelFetch(vec2 shPos0) {
-  int   mip    = vsmCalcMipIndexFog2(shPos0.xy);
-  vec2  page   = shPos0.xy / (1 << mip);
-  if(any(greaterThan(abs(page), vec2(1))))
+  int   mip   = vsmCalcMipIndexFog2(shPos0.xy);
+  vec2  page  = vsmSunPagePos(shPos0.xy, mip, scene.vsmPageOrigin);
+  if(any(lessThan(page, vec2(0.0))) || any(greaterThanEqual(page, vec2(VSM_PAGE_TBL_SIZE))))
     return 0;
-  return shadowTexelFetch(page, mip, pageTbl, pageData);
+  return shadowTexelFetchPage(page, mip, pageTbl, pageData);
   }
 #endif
 

@@ -200,7 +200,8 @@ float sunShadow(const vec3 pos, const vec3 normal) {
     planeN = dot(planeN,planeN)>1e-12 ? normalize(planeN) : normal;
     if(dot(planeN, normal)<0)
       planeN = -planeN;
-    return vsmSunShadow(sh0.xyz/sh0.w, sh1.xy/sh1.w, sh2.xy/sh2.w, m, planeN, 0.25, vsmPageTbl, vsmPageAtlas);
+    return vsmSunShadow(sh0.xyz/sh0.w, sh1.xy/sh1.w, sh2.xy/sh2.w, m, planeN, 0.25,
+                        scene.vsmPageOrigin, vsmPageTbl, vsmPageAtlas);
     }
   return calcShadow(vec4(pos,1), 0, scene, textureSm0, textureSm1);
   }
