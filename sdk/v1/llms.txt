@@ -1,0 +1,363 @@
+# GothicAI Modding Guide for AI Agents & Mod Authors (SDK v1.4.0)
+
+> Self-contained specification for building, testing, and publishing **GothicAI** mods in Luau (`SDK v1.4.0`).
+> Companion files in this repository:
+> - Type definitions (for `luau-analyze --defs=...`): `sdk/v1/gothic_sdk.d.luau`
+> - Auto-generated API reference: `sdk/v1/api-v1.md`
+> - Working reference mods: `mods/examples/{ember_smithing,guild_renown,forge_trial,ember_combat}`
+> - Community store registry: `mods/community-catalog.json`
+
+## 1. Architecture & Hard Rules
+
+GothicAI mods require **zero C++ and zero Daedalus edits**. Each mod is a directory containing declarative JSON data, optional VFS visual assets, and sandboxed **Luau** scripts.
+
+### Strict Invariants (Do Not Violate)
+1. **Namespace ownership:** Every `id` your mod creates (items, recipes, quests, dialogs, factions, panels, HUDs, settings, hotkeys, custom events) MUST match `^[a-z][a-z0-9_]{0,63}:[a-z0-9_./-]{1,128}$` and start with `<mod_id>:`. The `gothic:` namespace is reserved for stock game entities.
+2. **Valid `mod_id`:** `^[a-z][a-z0-9_]{0,63}$` (lowercase ASCII, digits, underscore).
+3. **Never edit stock files:** Modify existing items or recipes from other mods only via Data Stage Pass 2 (`patches/*.json`) and declare the target mod in `dependencies` or `load_after`.
+4. **Atomic world writes only:** Mutate game state ONLY inside `world.transaction(function(tx) ... end)`. If any check fails or the callback errors/times out, the entire transaction rolls back.
+5. **Read-only synchronous hooks:** `damage.calculate`, `spell.cast`, and `item.tooltip` have a strict **0.25 ms** budget and are strictly read-only. NEVER call `world.transaction` or `state.set` inside them (doing so aborts and increments the mod's fault counter; 5 consecutive faults quarantine/disable the mod). Perform side effects (item cooling, durability wear, XP, state writes, toasts) in `events.on("modkit:combat_hit", ...)` or `events.on("modkit:spell_cast", ...)`.
+6. **Sandbox & budgets:** Each mod runs in an isolated `lua_State` (`luaL_sandbox` + `luaL_sandboxthread`). No file I/O, OS, `package`, `debug`, `loadfile`, or `dofile`. Limits: `8 MiB` RAM per mod, `50 ms` init/reload/migration, `2.0 ms` normal callback, `0.25 ms` sync hooks, max event nesting depth `8`.
+7. **Gothic bitmap font (CP1251) safety:** NEVER use UTF-8 em-dash `—` (`U+2014`), smart quotes, or emoji in in-game UI strings (`title`, `label`, `text`, `toast`, dialog lines, setting descriptions). They render as garbled glyphs. Always use plain ASCII `-` and standard ASCII/Cyrillic text.
+8. **Scalar `ModState`:** `state.set(key, value)` and `tx:set_state(key, value)` accept ONLY scalars (`number | boolean | string`). Flatten structured state into separate keys. Keys prefixed `cfg:` and `hotkey:` are reserved for `ui.register_setting` and `ui.register_hotkey`.
+9. **Idempotent hot reload (`mod reload`):** On reload, the engine closes the mod's `lua_State`, clears its panel/setting/hotkey registries, and re-executes `scripts/main.luau`. Register all `hooks.register`, `events.on`, and `ui.register_*` calls at top level.
+10. **Forbidden asset formats in `.gmod`:** Original Gothic proprietary files (`.vdf`, `.zen`, `.dat`, `.bik`, `.mrm`, `.mdm`, `.man`, `.mdh`, `.mms`, `.tex`, `.sgt`, `.dls`), `.sav`, and `.blend` are forbidden and rejected by `gothic-mod pack/verify`.
+
+---
+
+## 2. Directory Layout & Manifest (`mod.json`)
+
+```text
+<mod_id>/
+  mod.json                  # Required manifest
+  data/                     # Data Stage Pass 1: new items, recipes, quests, dialogs, factions
+    items.json
+    recipes.json
+    quests.json
+    dialogs.json
+  patches/                  # Data Stage Pass 2: merge / add_ingredient / remove_ingredient
+    balance.json
+  scripts/
+    main.luau               # Runtime hooks, events, timers, UI panels, HUD, settings, hotkeys
+    migrations.luau         # Optional: migrate(from_schema, to_schema, state) -> state
+  content/                  # Optional VFS overlay (modern formats: .glb, .dds, .png, materials.json, .wav, .ogg)
+```
+
+### `mod.json` Example
+
+```json
+{
+  "id": "my_mod",
+  "version": "1.0.0",
+  "sdk_api": "^1.4",
+  "title": "My Mod",
+  "description": "Short description shown in Launcher and In-Game Mod Hub.",
+  "author": "YourName",
+  "state_schema": 1,
+  "dependencies": [],
+  "load_after": [],
+  "conflicts": [],
+  "data": ["data/items.json", "data/recipes.json"],
+  "patches": ["patches/balance.json"]
+}
+```
+
+Load order is deterministic: topological sort by `dependencies` (hard requirement) and `load_after` (soft ordering if installed), tie-broken lexicographically by `id`.
+
+---
+
+## 3. Data Stage Schemas (Pass 1 & Pass 2)
+
+### `data/items.json`
+```json
+{
+  "items": [
+    {
+      "id": "my_mod:fire_tonic",
+      "name": "Fire Tonic",
+      "description": "Temporarily warms forged blades and restores mana.",
+      "visual": "ItPo_Mana_01.3DS",
+      "category": "potion",
+      "base_value": 120,
+      "stackable": true,
+      "ai_tags": ["potion", "fire", "alchemy"],
+      "default_props": {
+        "quality": 0.75,
+        "unique": false
+      }
+    }
+  ]
+}
+```
+Weapon items may also set `"category": "weapon_1h"` (or `"weapon_2h"`) and `"damage": { "edge": 45, "fire": 15 }` (damage keys: `edge`, `blunt`, `point`, `fire`, `magic`).
+
+### `data/recipes.json`
+```json
+{
+  "recipes": [
+    {
+      "id": "my_mod:brew_fire_tonic",
+      "title": "Brew Fire Tonic",
+      "station_scheme": "LAB",
+      "ingredients": [
+        { "item": "gothic:itpl_mana_herb_01", "count": 2 }
+      ],
+      "outputs": [
+        { "item": "my_mod:fire_tonic", "count": 1 }
+      ]
+    }
+  ]
+}
+```
+Common `station_scheme` values: `"BSANVIL"` (anvil), `"LAB"` (alchemy bench), `"STOVE"` (cooking stove), `"RUNE"` (rune table). Any recipe registered for a station automatically appears in the native `CraftingMenu` with a rotating 3D item preview.
+
+### `data/quests.json` & `data/dialogs.json`
+```json
+{
+  "quests": [
+    {
+      "id": "my_mod:first_brew",
+      "title": "The First Brew",
+      "section": "mission",
+      "summary": "Brew a Fire Tonic at an alchemy bench.",
+      "initial_entry": "I should find an alchemy bench and brew a Fire Tonic.",
+      "ai_tags": ["alchemy", "khorinis"]
+    }
+  ]
+}
+```
+```json
+{
+  "dialogs": [
+    {
+      "id": "my_mod:constantino_offer",
+      "npc": "VLK_417_CONSTANTINO",
+      "title": "Do you need help with a Fire Tonic?",
+      "nr": 5,
+      "important": false,
+      "permanent": false,
+      "requires_quest": "my_mod:first_brew",
+      "requires_quest_status": "none",
+      "lines": [
+        { "speaker": "hero", "text": "Can I brew a Fire Tonic for you?" },
+        { "speaker": "npc", "text": "Bring me one and I will pay well." }
+      ]
+    }
+  ]
+}
+```
+Mod dialogs work natively both with the AI server connected and with `GOTHIC_AI=0`.
+
+### `patches/*.json` (Data Stage Pass 2)
+```json
+{
+  "patches": [
+    {
+      "target": "ember_smithing:ember_blade",
+      "op": "merge",
+      "set": { "base_value": 500 }
+    }
+  ]
+}
+```
+Supported `op` values: `"merge"`, `"add_ingredient"`, `"remove_ingredient"`.
+
+---
+
+## 4. Luau Runtime API Quick Reference (`SDK v1.4.0`)
+
+### `world.transaction(fn)` -> `(boolean, string?)`
+Methods on `tx: TxContext`:
+- `tx:consume_item(entity, item_id, count [, min_quality [, min_temperature]]) -> boolean`
+- `tx:give_item(entity, item_id, count [, props]) -> boolean`
+- `tx:set_item_props(entity, item_uid, props) -> boolean`
+- `tx:modify_gold(entity, delta) -> boolean`
+- `tx:add_xp(entity, amount) -> boolean`
+- `tx:modify_attr(entity, attr, delta) -> boolean` (`"hp"`, `"hp_max"`, `"mana"`, `"mana_max"`, `"str"`, `"dex"`)
+- `tx:set_state(key, scalar)`
+- `tx:once(key, fn) -> boolean` (runs at most once per save; stored in `mods/once.json`)
+- `tx:emit_event(event_name, payload?)` (buffered until commit)
+- `tx:toast(message)` (buffered UI notification)
+- `tx:quest_start(quest_id [, title [, "mission" | "note"]]) -> boolean`
+- `tx:quest_entry(quest_id, text) -> boolean`
+- `tx:quest_status(quest_id, "running" | "success" | "failed" | "obsolete") -> boolean`
+- `tx:modify_reputation(faction_id, delta) -> boolean` (e.g. `"gothic:blacksmiths"`, `"gothic:citizens"`)
+- `tx:set_routine(entity, routine_name) -> boolean`
+- `tx:emit_fact(fact_id, text [, { scope = "global"|"npc"|"faction", subject?, tags? }]) -> boolean` (persists to `mods/facts.json` and projects `mod_fact` to AI-NPCs when `ai_bridge` is active)
+- `tx:show_panel(spec: PanelSpec) -> boolean` / `tx:close_panel() -> boolean`
+- `tx:set_hud(spec: HudSpec) -> boolean` / `tx:remove_hud(hud_id) -> boolean`
+
+### `query.*` (Read-only, safe everywhere)
+- `query.hero_id() -> EntityId`
+- `query.item_count(entity, item_id) -> number`
+- `query.gold(entity) -> number`
+- `query.attr(entity, attr_name) -> number`
+- `query.item_props(entity, item_uid) -> ItemInstanceProps?`
+- `query.item_id(entity, item_uid) -> string`
+- `query.active_weapon(entity) -> { item_id: string, uid: ItemUid, props: ItemInstanceProps? }?`
+- `query.quest_status(quest_id) -> "none" | "running" | "success" | "failed" | "obsolete"`
+- `query.reputation(faction_id) -> number`
+- `query.has_fact(fact_id) -> boolean`
+- `query.npc_by_symbol(symbol) -> EntityId?` / `query.npc_symbol(entity) -> string`
+
+### `hooks.register(name, fn)`
+| Hook | Budget / Mode | Return Value |
+|---|---|---|
+| `"damage.calculate"` | `0.25 ms` read-only | `number` or `{ damage?: number, critical?: boolean }` or `nil` |
+| `"spell.cast"` | `0.25 ms` read-only | `boolean` or `{ cancel?: boolean, damage_scale?: number, bonus_damage?: number }` or `nil` |
+| `"item.tooltip"` | `0.25 ms` read-only | `{ { label: string, value?: string } }` or `nil` |
+| `"loot.roll"` | read-only | `{ { item: string, count: number, props?: ItemInstanceProps } }` or `nil` |
+| `"trade.quote"` | `2.0 ms` | adjusted `number` price or `nil` |
+| `"item.use"` | `2.0 ms` | `true` to consume/handle and suppress stock use, `false`/`nil` for stock fallback |
+| `"recipe.can_craft"` | `2.0 ms` | `false, "reason"` to block crafting, or `true` |
+| `"recipe.compute_props"` | `2.0 ms` | `ItemInstanceProps` table for crafted item |
+| `"dialog.can_show"` | `2.0 ms` | `false` to hide a mod dialog choice |
+
+### Engine Events (`events.on(name, handler)`)
+`modkit:item_crafted`, `modkit:dialog_chosen`, `modkit:quest_changed`, `modkit:reputation_changed`, `modkit:fact_recorded`, `modkit:combat_hit`, `modkit:spell_cast`, `modkit:open_panel`, `modkit:panel_action`, `modkit:panel_change`, `modkit:setting_changed`, `modkit:hotkey`, plus custom `<mod_id>:<event>` events.
+
+### Timers, State & Migrations
+- `timers.after(delay_ms, fn)` — one-shot game-time callback.
+- `state.get(key)` / `state.set(key, scalar)` — persistent per-mod state saved in v58 saves (`mods/state/<mod_id>.json`).
+- `scripts/migrations.luau`: export `function migrate(from_schema, to_schema, st) ... return st end` whenever you bump `state_schema` in `mod.json`.
+
+---
+
+## 5. Mod-UI v1.4: Panels, HUD, Settings & Hotkeys
+
+### Mod Hub Integration (`F11` / `Alt+M`)
+Register panels, persistent settings, and rebindable hotkeys at the top level of `scripts/main.luau`:
+
+```lua
+ui.register_panel({
+  id = "my_mod:codex",
+  title = "Alchemy Codex",
+  description = "Tracks brews and active potion bonuses.",
+  category = "Alchemy",
+  icon_item = "my_mod:fire_tonic", -- live rotating 3D item preview in Mod Hub
+})
+
+ui.register_setting({
+  id = "show_hud",
+  label = "Show Alchemy HUD",
+  description = "Displays tonic status in the corner.",
+  kind = "toggle", -- "toggle" | "slider" | "choice"
+  default = true,
+})
+
+ui.register_hotkey({
+  id = "toggle_codex",
+  label = "Toggle Alchemy Codex",
+  default_key = "F7",
+  panel_id = "my_mod:codex", -- optional: auto-toggles this panel on keypress
+})
+```
+
+Read settings anytime with `ui.get_setting("show_hud")` and react to live edits via `events.on("modkit:setting_changed", function(payload) ... end)` (fields: `mod_id`, `setting_id`, `key`, `value`).
+
+**Allowed 24 conflict-free hotkeys:**
+`F6`, `F7`, `F8`, `F9`, `F10`, `Alt+1`..`Alt+9`, `Alt+G`, `Alt+H`, `Alt+J`, `Alt+K`, `Alt+L`, `Alt+N`, `Alt+P`, `Alt+R`, `Alt+U`, `Alt+Y`.
+
+### Declarative Panels (`tx:show_panel`) & HUD (`tx:set_hud`)
+- **Panel limits:** width `360..980`, height `240..680`, max `96` nodes, max tree depth `6`, `tabs` max `8` options, `list` max `48` items (`1..12` visible), `input` max `128` chars.
+- **17 `UiNode` types:**
+  - Layout/Display: `vstack`, `hstack`, `card`, `text`, `kv`, `bar`, `badge`, `button`, `item_preview`, `image`, `divider`, `spacer`.
+  - Interactive (emit `modkit:panel_change` with `{ panel_id, control_id, kind, value, player }`): `tabs`, `list`, `toggle`, `slider`, `input`.
+  - Tones: `"normal"`, `"accent"`, `"muted"`, `"good"`, `"warn"`.
+- **HUD limits:** width `120..420`, max `24` nodes/widget, max `4` widgets/mod, `12` total.
+- **8 HUD anchors:** `"top_left"`, `"top_center"`, `"top_right"`, `"middle_left"`, `"middle_right"`, `"bottom_left"`, `"bottom_center"`, `"bottom_right"`.
+- **Quotas for `ui.*`:** max `8` panels/mod (`48` total), `16` settings/mod (`96` total), `6` hotkeys/mod (`24` total).
+
+Minimal interactive panel handler pattern:
+```lua
+local function build_panel(player)
+  local show_hud = ui.get_setting("show_hud") ~= false
+  return {
+    id = "my_mod:codex",
+    title = "Alchemy Codex",
+    subtitle = "SDK v1.4",
+    width = 640,
+    height = 420,
+    body = {
+      {
+        type = "hstack",
+        gap = 12,
+        children = {
+          { type = "item_preview", item_id = "my_mod:fire_tonic", width = 140, height = 140, spin = true },
+          {
+            type = "vstack",
+            flex = 1,
+            gap = 6,
+            children = {
+              { type = "kv", label = "Gold", value = tostring(query.gold(player)), tone = "accent" },
+              { type = "toggle", id = "hud_on", label = "Show HUD", checked = show_hud },
+            },
+          },
+        },
+      },
+    },
+    actions = {
+      { id = "close", label = "Close" },
+    },
+  }
+end
+
+events.on("modkit:open_panel", function(p)
+  if p.panel_id ~= "my_mod:codex" then return end
+  world.transaction(function(tx)
+    tx:show_panel(build_panel(p.player or query.hero_id()))
+  end)
+end)
+
+events.on("modkit:panel_action", function(p)
+  if p.panel_id == "my_mod:codex" and p.action_id == "close" then
+    world.transaction(function(tx) tx:close_panel() end)
+  end
+end)
+```
+
+---
+
+## 6. CLI Verification, Packaging & GitHub Mod Store Publishing
+
+### Validate & Test
+```bash
+python3 scripts/gothic_mod.py new my_mod --dir ./mods_work
+python3 scripts/gothic_mod.py validate ./mods_work
+python3 scripts/gothic_mod.py check ./mods_work          # runs luau-analyze (if installed) + gothic-mod-runner
+python3 scripts/gothic_mod.py inspect-save path/to/save_slot_1.sav --json
+```
+
+### Package Deterministic `.gmod`
+```bash
+python3 scripts/gothic_mod.py pack ./mods_work/my_mod ./dist/my_mod-1.0.0.gmod
+python3 scripts/gothic_mod.py verify ./dist/my_mod-1.0.0.gmod
+```
+`pack` produces a bit-for-bit reproducible `.gmod` archive and prints its `sha256` and `size_bytes`.
+
+### Publish to the Official GitHub Mod Store (`kaifaty/GothicAI`)
+1. Upload `my_mod-1.0.0.gmod` to a public GitHub Release in your own repo (e.g. `https://github.com/<user>/<repo>/releases/download/v1.0.0/my_mod-1.0.0.gmod`).
+2. Open a Pull Request to `kaifaty/GothicAI` adding your entry to `mods/community-catalog.json`:
+   ```json
+   {
+     "id": "my_mod",
+     "version": "1.0.0",
+     "sdk_api": "^1.4",
+     "title": "My Mod",
+     "description": "One-sentence summary.",
+     "author": "YourName",
+     "tags": ["alchemy", "ui"],
+     "dependencies": [],
+     "load_after": [],
+     "conflicts": [],
+     "homepage": "https://github.com/<user>/<repo>",
+     "url": "https://github.com/<user>/<repo>/releases/download/v1.0.0/my_mod-1.0.0.gmod",
+     "sha256": "<64 lowercase hex chars>",
+     "size_bytes": 4096
+   }
+   ```
+3. Validate locally before pushing: `python3 scripts/gothic_mod.py validate-catalog mods/community-catalog.json`.
+4. Once merged to `main`, `.github/workflows/mods-catalog.yml` automatically publishes the updated `catalog.json` to the rolling `mods-catalog` release. Players install/update your mod and its dependencies in 1 click from **Launcher -> Mods -> Catalog (GitHub)** or via `gothic-launcher mods install-catalog my_mod`.
+
+### Host a Custom GitHub Mod Store
+Run `python3 scripts/gothic_mod.py pack-catalog <mods_dir> dist --base-url "https://github.com/<owner>/<repo>/releases/download/mods-catalog"`, upload `dist/*.gmod` and `dist/catalog.json` to a GitHub Release tagged `mods-catalog`, and point `mods.catalog_url` in the GothicAI Launcher to `github:<owner>/<repo>` (or `github:<owner>/<repo>@<tag>`).
