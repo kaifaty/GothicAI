@@ -64,7 +64,9 @@ def test_modkit_ui_bench_scenarios_exist() -> None:
     assert (
         v11.is_file()
         and "shot mod_hub_panels" in v11_txt
+        and "shot mod_hub_settings" in v11_txt
         and "shot mod_hub_mods" in v11_txt
+        and "modui hotkey F6" in v11_txt
         and "shot mod_panel_v11" in v11_txt
         and "shot mod_panel_v12_tuning" in v11_txt
         and "shot mod_panel_v12_list" in v11_txt

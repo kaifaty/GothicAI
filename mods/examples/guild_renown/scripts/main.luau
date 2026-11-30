@@ -27,6 +27,23 @@ ui.register_panel({
   title       = "Smiths Guild Ledger",
   description = "Track your smithing renown earned from forging Ember Blades and your active merchant trade discount (up to 25%).",
   category    = "Trade",
+  icon_item   = "base_gothic:itmi_gold",
+})
+
+ui.register_setting({
+  id          = "discount_alerts",
+  label       = "Merchant Discount Alerts",
+  description = "Announce renown trade discount changes after forging.",
+  kind        = "toggle",
+  default     = true,
+})
+
+ui.register_hotkey({
+  id          = "open_ledger",
+  label       = "Open Smiths Guild Ledger",
+  description = "Toggle the Smiths Guild Ledger panel directly in-game.",
+  default_key = "F7",
+  panel_id    = "guild_renown:ledger",
 })
 
 events.on("modkit:open_panel", function(payload)
