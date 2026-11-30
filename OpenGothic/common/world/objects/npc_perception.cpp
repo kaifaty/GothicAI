@@ -220,6 +220,8 @@ bool Npc::perceptionProcess(Npc &pl, Npc* victim, float quadDist, PercType perc,
       return true;  // taken over by an outside AI (ai_bridge); it may hand it back
       }
     trace("native_callback",true,true);
+    if(societySleeping)
+      wakeSociety();
     owner.rules().invokeState(this,&pl,victim,perception[perc].func);
     return true;
     }

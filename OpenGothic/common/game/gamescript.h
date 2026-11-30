@@ -294,6 +294,7 @@ class GameScript final : public GameRules {
     std::vector<std::string_view> eventActivityNames();
     void         runActivityGesture(Npc& npc, const ActivityEvents::Record& activity) override;
     bool         routineTimerDue(const Npc& npc, ScriptFn loop) const override;
+    std::optional<gtime> monsterRoutineWindowEnd(const Npc& npc, ScriptFn loop, gtime now) const override;
 
     // The scheduler checks these windows in order; the society export preserves that order.
     static constexpr const char* monsterScheduler = "ZS_MM_ALLSCHEDULER";

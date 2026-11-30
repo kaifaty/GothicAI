@@ -3,6 +3,7 @@
 #include "game/aistate.h"
 #include "game/damagetypes.h"
 #include "game/fighttactic.h"
+#include "game/gametime.h"
 #include "game/guildtraits.h"
 #include "game/aiouputpipe.h"
 #include "game/scripttypes.h"
@@ -65,6 +66,7 @@ class GameRules {
     virtual const ActivityEvents::Record* eventActivity(ScriptFn init) = 0;
     virtual void runActivityGesture(Npc& npc, const ActivityEvents::Record& activity) = 0;
     virtual bool routineTimerDue(const Npc&, ScriptFn) const { return true; }
+    virtual std::optional<gtime> monsterRoutineWindowEnd(const Npc&, ScriptFn, gtime) const { return {}; }
     virtual void invokeItem(Npc* npc, ScriptFn fn) = 0;
     virtual int  invokeCond(Npc& npc, std::string_view func) = 0;
     virtual void invokePickLock(Npc& npc, int success, int brokenOpen) = 0;

@@ -107,6 +107,7 @@ std::string Stats::probeFields() const {
          " far_fighters="+std::to_string(farFighters)+" far_strikes="+std::to_string(farStrikes)+
          " far_fight_ms_total="+std::to_string(farFightMs)+
          " far_idle_sleeping="+std::to_string(farIdleSleeping)+
+         " far_monster_sleeping="+std::to_string(farMonsterSleeping)+
          " far_idle_sleeps="+std::to_string(farIdleSleeps)+
          " far_idle_wakes="+std::to_string(farIdleWakes)+
          " far_idle_skipped="+std::to_string(farIdleSkipped);
