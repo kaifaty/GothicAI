@@ -407,10 +407,24 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
         return;
         }
       const std::string res = ::Bench::craftingCommand("panel-action", a[2]);
-      const std::string st  = ::Bench::craftingCommand("panel-status","");
+      const std::string st  = ::Bench::craftingCommand("status","");
       say("modui panel-action " + a[2] + " " + res + " " + st);
       if(res != "ok")
         arenaAbort("modui panel-action failed for " + a[2] + " (" + st + ")");
+      }
+    else if(sub=="panel-change" && a.size()>3) {
+      if(!::Bench::craftingCommand) {
+        arenaAbort("modui panel-change: no hook");
+        return;
+        }
+      std::string val = a[3];
+      for(size_t k = 4; k < a.size(); ++k)
+        val += " " + a[k];
+      const std::string res = ::Bench::craftingCommand("panel-change", a[2] + "=" + val);
+      const std::string st  = ::Bench::craftingCommand("panel-status","");
+      say("modui panel-change " + a[2] + "=" + val + " " + res + " " + st);
+      if(res != "ok")
+        arenaAbort("modui panel-change failed for " + a[2] + "=" + val + " (" + st + ")");
       }
     else if(sub=="panel-status") {
       const std::string st = ::Bench::craftingCommand ? ::Bench::craftingCommand("panel-status","") : "";

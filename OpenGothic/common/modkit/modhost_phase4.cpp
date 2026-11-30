@@ -48,6 +48,38 @@ bool readLuaOptBoolField(lua_State* L, int tblIdx, const char* key, bool& out) {
   return ok;
   }
 
+void parseOptionListFromLua(lua_State* L, int tblIdx, const char* fieldName,
+                            std::vector<UiOptionItem>& out, size_t maxCount) {
+  lua_getfield(L, tblIdx, fieldName);
+  if(lua_istable(L, -1)) {
+    const int n = std::min(lua_objlen(L, -1), int(maxCount));
+    for(int i = 1; i <= n; ++i) {
+      lua_rawgeti(L, -1, i);
+      if(lua_istable(L, -1)) {
+        const int oIdx = lua_gettop(L);
+        UiOptionItem item;
+        item.id    = readLuaStrField(L, oIdx, "id");
+        item.label = readLuaStrField(L, oIdx, "label");
+        item.value = readLuaStrField(L, oIdx, "value");
+        item.badge = readLuaStrField(L, oIdx, "badge");
+        const std::string tStr = readLuaStrField(L, oIdx, "tone");
+        if(!tStr.empty())
+          item.tone = parsePanelTone(tStr);
+        bool en = true;
+        if(readLuaOptBoolField(L, oIdx, "enabled", en))
+          item.enabled = en;
+        if(!item.id.empty()) {
+          if(item.label.empty())
+            item.label = item.id;
+          out.push_back(std::move(item));
+          }
+        }
+      lua_pop(L, 1);
+      }
+    }
+  lua_pop(L, 1);
+  }
+
 void parseUiNodeListFromLua(lua_State* L, int listIdx, std::vector<UiNode>& out,
                             uint32_t depth, uint32_t& budget) {
   if(depth >= UiLimits::MaxDepth || budget == 0 || !lua_istable(L, listIdx))
@@ -69,8 +101,11 @@ void parseUiNodeListFromLua(lua_State* L, int listIdx, std::vector<UiNode>& out,
         node.text    = readLuaStrField(L, nIdx, "text");
         node.label   = readLuaStrField(L, nIdx, "label");
         node.value   = readLuaStrField(L, nIdx, "value");
-        node.itemId  = readLuaStrField(L, nIdx, "item_id");
-        node.texture = readLuaStrField(L, nIdx, "texture");
+        node.itemId      = readLuaStrField(L, nIdx, "item_id");
+        node.texture     = readLuaStrField(L, nIdx, "texture");
+        node.selected    = readLuaStrField(L, nIdx, "selected");
+        node.unit        = readLuaStrField(L, nIdx, "unit");
+        node.placeholder = readLuaStrField(L, nIdx, "placeholder");
 
         const std::string toneStr = readLuaStrField(L, nIdx, "tone");
         if(!toneStr.empty())
@@ -91,6 +126,28 @@ void parseUiNodeListFromLua(lua_State* L, int listIdx, std::vector<UiNode>& out,
             } else if(readLuaOptNumField(L, nIdx, "progress", numVal)) {
             node.progress = float(numVal);
             }
+          } else if(kind == UiNodeKind::Slider) {
+          if(readLuaOptNumField(L, nIdx, "min", numVal))
+            node.minVal = float(numVal);
+          if(readLuaOptNumField(L, nIdx, "max", numVal))
+            node.maxVal = float(numVal);
+          if(readLuaOptNumField(L, nIdx, "step", numVal))
+            node.step = float(numVal);
+          if(readLuaOptNumField(L, nIdx, "value", numVal))
+            node.numValue = float(numVal);
+          else
+            node.numValue = node.minVal;
+          } else if(kind == UiNodeKind::Tabs) {
+          parseOptionListFromLua(L, nIdx, "options", node.options, UiLimits::MaxTabsOptions);
+          } else if(kind == UiNodeKind::List) {
+          parseOptionListFromLua(L, nIdx, "items", node.options, UiLimits::MaxListItems);
+          if(node.options.empty())
+            parseOptionListFromLua(L, nIdx, "options", node.options, UiLimits::MaxListItems);
+          if(readLuaOptNumField(L, nIdx, "max_visible", numVal))
+            node.maxVisible = int32_t(std::lround(numVal));
+          } else if(kind == UiNodeKind::Input) {
+          if(readLuaOptNumField(L, nIdx, "max_length", numVal))
+            node.maxLength = int32_t(std::lround(numVal));
           }
         if(readLuaOptNumField(L, nIdx, "flex", numVal))
           node.flex = float(numVal);
@@ -110,6 +167,8 @@ void parseUiNodeListFromLua(lua_State* L, int listIdx, std::vector<UiNode>& out,
           node.wrap = bVal;
         if(readLuaOptBoolField(L, nIdx, "enabled", bVal))
           node.enabled = bVal;
+        if(readLuaOptBoolField(L, nIdx, "checked", bVal))
+          node.checked = bVal;
         if(readLuaOptBoolField(L, nIdx, "spin", bVal))
           node.spin = bVal;
 
@@ -766,6 +825,19 @@ void ModHost::dispatchPanelAction(IWorldAdapter& world, std::string_view panelId
   ev.payload.emplace("panel_id",  std::string(panelId));
   ev.payload.emplace("action_id", std::string(actionId));
   ev.payload.emplace("player",    int64_t(world.heroId().raw));
+  emitEvent(world, ev, 0);
+  }
+
+void ModHost::dispatchPanelChange(IWorldAdapter& world, std::string_view panelId,
+                                  std::string_view controlId, std::string_view kind,
+                                  const ItemPropValue& value) {
+  ModEvent ev;
+  ev.name = "modkit:panel_change";
+  ev.payload.emplace("panel_id",   std::string(panelId));
+  ev.payload.emplace("control_id", std::string(controlId));
+  ev.payload.emplace("kind",       std::string(kind));
+  ev.payload.emplace("value",      value);
+  ev.payload.emplace("player",     int64_t(world.heroId().raw));
   emitEvent(world, ev, 0);
   }
 

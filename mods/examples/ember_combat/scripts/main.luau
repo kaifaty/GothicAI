@@ -159,10 +159,86 @@ local function is_hud_enabled()
   return v == true
 end
 
+local function get_target_temp()
+  local v = state.get("target_temp")
+  if type(v) == "number" and v >= 400 and v <= 800 then
+    return math.floor(v)
+  end
+  return 720
+end
+
+local function is_overcharge_enabled()
+  return state.get("overcharge") == true
+end
+
+local function get_blade_note()
+  local v = state.get("blade_note")
+  if type(v) == "string" then
+    return v
+  end
+  return ""
+end
+
+local CODEX_ENTRIES = {
+  {
+    id       = "ember_alloy",
+    label    = "Ember Alloy Forging",
+    badge    = "Core",
+    category = "Metallurgy",
+    heat     = "720 C",
+    tone     = "accent",
+    desc     = "Two bars of Raw Steel folded at Harad's anvil bind forge embers into the blade core. Keeping heat above 400 C ignites every melee strike with bonus fire damage.",
+  },
+  {
+    id       = "tempering",
+    label    = "Thermal Tempering",
+    badge    = "Combat",
+    category = "Maintenance",
+    heat     = "400-800 C",
+    tone     = "good",
+    desc     = "Each melee hit cools the Ember Blade by 20 C and wears durability by 1. Use Forge Tuning to set your target stoke temperature and reheat whenever heat drops.",
+  },
+  {
+    id       = "guild_rites",
+    label    = "Smiths Guild Rites",
+    badge    = "Guild",
+    category = "Faction",
+    heat     = "Rep 20+",
+    tone     = "normal",
+    desc     = "Forging Ember Blades raises your standing with the Smiths Guild. Reaching 20+ reputation grants +20% spell power and +5 bonus damage on single-target runes.",
+  },
+  {
+    id       = "scavenge_steel",
+    label    = "Battlefield Salvage",
+    badge    = "Loot",
+    category = "Tactics",
+    heat     = "Active",
+    tone     = "good",
+    desc     = "Foes felled with an equipped Ember Blade yield salvaged high-quality Raw Steel (85% quality), sustaining continuous forge work in the field.",
+  },
+  {
+    id       = "overcharge",
+    label    = "Ember Overcharge",
+    badge    = "Master",
+    category = "Technique",
+    heat     = "760 C+",
+    tone     = "warn",
+    desc     = "Pushing blade heat past 760 C yields +12 or higher fire bonus and guarantees critical ember flares on impact.",
+  },
+}
+
 local function build_codex_panel(player)
-  local rep   = query.reputation("gothic:blacksmiths")
-  local qstat = query.quest_status("forge_trial:trial_of_embers")
-  local w     = query.active_weapon(player)
+  local rep        = query.reputation("gothic:blacksmiths")
+  local qstat      = query.quest_status("forge_trial:trial_of_embers")
+  local w          = query.active_weapon(player)
+  local target_t   = get_target_temp()
+  local overcharge = is_overcharge_enabled()
+  local blade_note = get_blade_note()
+  local active_tab = state.get("active_tab")
+  if type(active_tab) ~= "string" or (active_tab ~= "telemetry" and active_tab ~= "forge_tune" and active_tab ~= "codex") then
+    active_tab = "telemetry"
+  end
+
   local blade_info = "None equipped"
   local can_reheat = false
   local temp       = 25
@@ -175,92 +251,236 @@ local function build_codex_panel(player)
     max_dur = math.floor((w.props ~= nil and w.props.max_durability) or 100)
     bonus   = compute_ember_bonus(w.props)
     blade_info = tostring(temp) .. " deg (+" .. tostring(bonus) .. " dmg)"
-    can_reheat = temp < 720
+    can_reheat = temp < target_t
   end
   local hud_on = is_hud_enabled()
+
+  local body = {
+    {
+      type     = "tabs",
+      id       = "active_tab",
+      selected = active_tab,
+      options  = {
+        { id = "telemetry",  label = "Telemetry" },
+        { id = "forge_tune", label = "Forge Tuning" },
+        { id = "codex",      label = "Codex Index", badge = tostring(#CODEX_ENTRIES) },
+      },
+    },
+  }
+
+  if active_tab == "telemetry" then
+    table.insert(body, {
+      type     = "hstack",
+      gap      = 12,
+      children = {
+        {
+          type     = "card",
+          title    = "Ember Blade Telemetry",
+          tone     = can_reheat and "warn" or "accent",
+          flex     = 1.7,
+          children = {
+            { type = "kv", label = "Equipped Status", value = blade_info, tone = can_reheat and "warn" or "good" },
+            {
+              type    = "bar",
+              label   = "Forge Heat",
+              current = temp,
+              max     = 800,
+              text    = tostring(temp) .. " / 800 C",
+              tone    = temp >= 400 and "accent" or "warn",
+            },
+            {
+              type    = "bar",
+              label   = "Blade Durability",
+              current = dur,
+              max     = max_dur,
+              text    = tostring(dur) .. " / " .. tostring(max_dur),
+              tone    = dur >= 50 and "good" or "warn",
+            },
+            {
+              type  = "badge",
+              text  = bonus > 0 and ("Active Bonus: +" .. tostring(bonus) .. " Fire") or "Stoke blade above 400 C for fire bonus",
+              tone  = bonus > 0 and "accent" or "muted",
+              align = "left",
+            },
+          },
+        },
+        {
+          type     = "vstack",
+          gap      = 8,
+          flex     = 0.8,
+          children = {
+            { type = "item_preview", item_id = "ember_smithing:ember_blade", size = 128, spin = true },
+            { type = "badge", text = hud_on and "HUD Active" or "HUD Hidden", tone = hud_on and "good" or "muted", align = "center" },
+            { type = "button", id = "toggle_hud", label = hud_on and "Hide HUD" or "Show HUD", enabled = true, tone = "accent" },
+          },
+        },
+      },
+    })
+    local guild_children = {
+      { type = "kv", label = "Trial of Embers", value = qstat, tone = qstat == "success" and "accent" or "normal" },
+      {
+        type    = "bar",
+        label   = "Guild Reputation",
+        current = math.max(0, rep),
+        max     = 100,
+        text    = tostring(rep) .. " / 100",
+        tone    = rep >= 20 and "good" or "normal",
+      },
+      { type = "divider" },
+      {
+        type = "text",
+        text = blade_note ~= ""
+            and ("Blade Inscription: " .. blade_note .. "  |  Target Stoke: " .. tostring(target_t) .. " C")
+            or "Hot Ember Blades deal bonus fire damage on melee hits and cool by 20 C per strike. Switch tabs above to tune forge heat or browse the Codex.",
+        tone = blade_note ~= "" and "accent" or "muted",
+        wrap = true,
+      },
+    }
+    table.insert(body, {
+      type     = "card",
+      title    = "Smiths Guild Standing",
+      tone     = rep >= 20 and "good" or "normal",
+      children = guild_children,
+    })
+  elseif active_tab == "forge_tune" then
+    local sim_bonus = compute_ember_bonus({ temperature = target_t, quality = 0.75 })
+    table.insert(body, {
+      type     = "card",
+      title    = "Forge Automation & Tuning",
+      tone     = "accent",
+      children = {
+        { type = "toggle", id = "auto_hud",     label = "Display Ember Forge HUD",    checked = hud_on },
+        { type = "toggle", id = "ember_sparks", label = "Overcharge Critical Strikes", checked = overcharge },
+        {
+          type  = "slider",
+          id    = "target_temp",
+          label = "Stoke Target Temperature",
+          min   = 400,
+          max   = 800,
+          step  = 20,
+          value = target_t,
+          unit  = " C",
+          tone  = "accent",
+        },
+        {
+          type        = "input",
+          id          = "blade_note",
+          label       = "Blade Inscription",
+          value       = blade_note,
+          placeholder = "Enter forge inscription...",
+          max_length  = 48,
+        },
+      },
+    })
+    table.insert(body, {
+      type     = "card",
+      title    = "Live Tuning Preview",
+      tone     = overcharge and "good" or "normal",
+      children = {
+        { type = "kv", label = "Projected Fire Bonus at Target", value = "+" .. tostring(sim_bonus) .. " fire", tone = "accent" },
+        { type = "kv", label = "Overcharge Mode", value = overcharge and "Armed (Guaranteed Flare)" or "Standard", tone = overcharge and "good" or "muted" },
+        {
+          type  = "badge",
+          text  = blade_note ~= "" and ("Engraved: " .. blade_note) or "No blade inscription set",
+          tone  = blade_note ~= "" and "accent" or "muted",
+          align = "left",
+        },
+      },
+    })
+  else
+    local search = state.get("codex_search")
+    if type(search) ~= "string" then
+      search = ""
+    end
+    local q = string.lower(search)
+    local filtered = {}
+    local selected_id = state.get("codex_entry")
+    if type(selected_id) ~= "string" then
+      selected_id = CODEX_ENTRIES[1].id
+    end
+    local chosen = nil
+    for _, entry in ipairs(CODEX_ENTRIES) do
+      if q == "" or string.find(string.lower(entry.label), q, 1, true) ~= nil
+         or string.find(string.lower(entry.desc), q, 1, true) ~= nil then
+        table.insert(filtered, {
+          id    = entry.id,
+          label = entry.label,
+          badge = entry.badge,
+          tone  = entry.tone,
+        })
+        if entry.id == selected_id then
+          chosen = entry
+        end
+      end
+    end
+    if chosen == nil and #filtered > 0 then
+      selected_id = filtered[1].id
+      for _, entry in ipairs(CODEX_ENTRIES) do
+        if entry.id == selected_id then
+          chosen = entry
+          break
+        end
+      end
+    end
+
+    table.insert(body, {
+      type        = "input",
+      id          = "codex_search",
+      label       = "Filter Codex Entries",
+      value       = search,
+      placeholder = "Type keyword (e.g. temper, guild, loot)...",
+      max_length  = 40,
+    })
+
+    local detail_children = {}
+    if chosen ~= nil then
+      detail_children = {
+        { type = "badge", text = chosen.category, tone = chosen.tone, align = "left" },
+        { type = "kv", label = "Requirement / Heat", value = chosen.heat, tone = chosen.tone },
+        { type = "divider" },
+        { type = "text", text = chosen.desc, tone = "normal", wrap = true },
+      }
+    else
+      detail_children = {
+        { type = "text", text = "No Codex entries match your search filter.", tone = "muted", wrap = true },
+      }
+    end
+
+    table.insert(body, {
+      type     = "hstack",
+      gap      = 12,
+      children = {
+        {
+          type        = "list",
+          id          = "codex_entry",
+          items       = filtered,
+          selected    = selected_id,
+          max_visible = 5,
+          flex        = 1.0,
+        },
+        {
+          type     = "card",
+          title    = chosen ~= nil and chosen.label or "Codex Entry",
+          tone     = chosen ~= nil and chosen.tone or "muted",
+          flex     = 1.35,
+          children = detail_children,
+        },
+      },
+    })
+  end
+
   return {
     id       = "ember_combat:smith_codex",
     title    = "Forgemaster Codex",
     subtitle = "Smiths Guild & Ember Blade Telemetry",
     width    = 780,
-    height   = 580,
+    height   = 635,
     rows     = {
       { label = "Smiths Guild Reputation", value = tostring(rep), tone = rep >= 20 and "good" or "normal" },
       { label = "Trial of Embers",         value = qstat,         tone = qstat == "success" and "accent" or "normal" },
       { label = "Active Ember Blade",      value = blade_info,    tone = can_reheat and "warn" or "good" },
     },
-    body     = {
-      {
-        type     = "hstack",
-        gap      = 12,
-        children = {
-          {
-            type     = "card",
-            title    = "Ember Blade Telemetry",
-            tone     = can_reheat and "warn" or "accent",
-            flex     = 1.7,
-            children = {
-              { type = "kv", label = "Equipped Status", value = blade_info, tone = can_reheat and "warn" or "good" },
-              {
-                type    = "bar",
-                label   = "Forge Heat",
-                current = temp,
-                max     = 800,
-                text    = tostring(temp) .. " / 800 C",
-                tone    = temp >= 400 and "accent" or "warn",
-              },
-              {
-                type    = "bar",
-                label   = "Blade Durability",
-                current = dur,
-                max     = max_dur,
-                text    = tostring(dur) .. " / " .. tostring(max_dur),
-                tone    = dur >= 50 and "good" or "warn",
-              },
-              {
-                type  = "badge",
-                text  = bonus > 0 and ("Active Bonus: +" .. tostring(bonus) .. " Fire") or "Stoke blade above 400 C for fire bonus",
-                tone  = bonus > 0 and "accent" or "muted",
-                align = "left",
-              },
-            },
-          },
-          {
-            type     = "vstack",
-            gap      = 8,
-            flex     = 0.8,
-            children = {
-              { type = "item_preview", item_id = "ember_smithing:ember_blade", size = 132, spin = true },
-              { type = "badge", text = hud_on and "HUD Active" or "HUD Hidden", tone = hud_on and "good" or "muted", align = "center" },
-              { type = "button", id = "toggle_hud", label = hud_on and "Hide HUD" or "Show HUD", enabled = true, tone = "accent" },
-            },
-          },
-        },
-      },
-      {
-        type     = "card",
-        title    = "Smiths Guild Standing",
-        tone     = rep >= 20 and "good" or "normal",
-        children = {
-          { type = "kv", label = "Trial of Embers", value = qstat, tone = qstat == "success" and "accent" or "normal" },
-          {
-            type    = "bar",
-            label   = "Guild Reputation",
-            current = math.max(0, rep),
-            max     = 100,
-            text    = tostring(rep) .. " / 100",
-            tone    = rep >= 20 and "good" or "normal",
-          },
-          { type = "divider" },
-          {
-            type = "text",
-            text = "Hot Ember Blades deal bonus fire damage on melee hits and cool by 20 C per strike. Stoke the blade here or forge anew at Harad's anvil.",
-            tone = "muted",
-            wrap = true,
-          },
-        },
-      },
-    },
+    body     = body,
     actions  = {
       { id = "reheat_blade", label = "Stoke Embers", enabled = can_reheat },
       { id = "close",        label = "Close",        enabled = true },
@@ -294,6 +514,41 @@ events.on("modkit:open_panel", function(payload)
   end)
 end)
 
+events.on("modkit:panel_change", function(payload)
+  if payload.panel_id ~= "ember_combat:smith_codex" then
+    return
+  end
+  local player = payload.player or query.hero_id()
+  local cid = payload.control_id
+  local val = payload.value
+
+  world.transaction(function(tx)
+    if cid == "active_tab" and type(val) == "string" then
+      tx:set_state("active_tab", val)
+    elseif cid == "auto_hud" and type(val) == "boolean" then
+      tx:set_state("hud_visible", val)
+      if val then
+        tx:set_hud(build_ember_hud(player))
+      else
+        tx:remove_hud("ember_combat:ember_hud")
+      end
+    elseif cid == "ember_sparks" and type(val) == "boolean" then
+      tx:set_state("overcharge", val)
+    elseif cid == "target_temp" and type(val) == "number" then
+      tx:set_state("target_temp", math.floor(val))
+    elseif cid == "blade_note" and type(val) == "string" then
+      tx:set_state("blade_note", val)
+    elseif cid == "codex_search" and type(val) == "string" then
+      tx:set_state("codex_search", val)
+    elseif cid == "codex_entry" and type(val) == "string" then
+      tx:set_state("codex_entry", val)
+    end
+  end)
+  world.transaction(function(tx)
+    tx:show_panel(build_codex_panel(player))
+  end)
+end)
+
 events.on("modkit:panel_action", function(payload)
   if payload.panel_id ~= "ember_combat:smith_codex" then
     return
@@ -323,6 +578,7 @@ events.on("modkit:panel_action", function(payload)
   if payload.action_id == "reheat_blade" then
     local player = payload.player or query.hero_id()
     local w = query.active_weapon(player)
+    local target_t = get_target_temp()
     if w ~= nil and w.item_id == "ember_smithing:ember_blade" then
       local cur = w.props or {}
       world.transaction(function(tx)
@@ -330,10 +586,10 @@ events.on("modkit:panel_action", function(payload)
           quality        = cur.quality or 0.75,
           durability     = cur.durability or 100,
           max_durability = cur.max_durability or 100,
-          temperature    = 720,
+          temperature    = target_t,
           unique         = true,
         })
-        tx:toast("Ember Blade stoked back to 720 deg")
+        tx:toast("Ember Blade stoked back to " .. tostring(target_t) .. " deg")
       end)
       world.transaction(function(tx)
         tx:show_panel(build_codex_panel(player))

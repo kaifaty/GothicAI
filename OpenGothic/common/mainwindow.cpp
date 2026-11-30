@@ -110,6 +110,12 @@ MainWindow::MainWindow(Device& device)
       }
     if(op=="panel-action")
       return modPanel.benchTriggerAction(arg) ? "ok" : "failed";
+    if(op=="panel-change") {
+      const size_t eq = arg.find('=');
+      if(eq == std::string_view::npos)
+        return "failed";
+      return modPanel.benchSetControl(arg.substr(0, eq), arg.substr(eq + 1)) ? "ok" : "failed";
+      }
     if(op=="panel-status")
       return modPanel.statusSummary();
     if(op=="panel-close") {

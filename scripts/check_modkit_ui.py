@@ -182,11 +182,17 @@ def main(argv: list[str] | None = None) -> int:
         raise AssertionError("Pass 3 bench.log missing active 'ember_combat:ember_hud@top_right' HUD widget")
 
     shot_panel = ui_v11_out / "mod_panel_v11.png"
+    shot_tuning = ui_v11_out / "mod_panel_v12_tuning.png"
+    shot_list = ui_v11_out / "mod_panel_v12_list.png"
     shot_hud = ui_v11_out / "mod_hud_v11.png"
     w5, h5, d5 = _png_info(shot_panel)
-    w6, h6, d6 = _png_info(shot_hud)
-    if d5 == d6:
-        raise AssertionError(f"Expected distinct panel & HUD screenshots, got identical digest {d5}")
+    w6, h6, d6 = _png_info(shot_tuning)
+    w7, h7, d7 = _png_info(shot_list)
+    w8, h8, d8 = _png_info(shot_hud)
+    if len({d5, d6, d7, d8}) < 4:
+        raise AssertionError(
+            f"Expected 4 visually distinct Mod-UI v1.1/v1.2 screenshots, got digests {d5}, {d6}, {d7}, {d8}"
+        )
 
     print("PASS: Modkit visual UI verification")
     print(f"  craft_ready:          {shot_ready} ({w1}x{h1}, sha256:{d1})")
@@ -194,7 +200,9 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  craft_empty:          {shot_empty} ({w3}x{h3}, sha256:{d3})")
     print(f"  save_mismatch_banner: {shot_mismatch} ({w4}x{h4}, sha256:{d4})")
     print(f"  mod_panel_v11:        {shot_panel} ({w5}x{h5}, sha256:{d5})")
-    print(f"  mod_hud_v11:          {shot_hud} ({w6}x{h6}, sha256:{d6})")
+    print(f"  mod_panel_v12_tuning: {shot_tuning} ({w6}x{h6}, sha256:{d6})")
+    print(f"  mod_panel_v12_list:   {shot_list} ({w7}x{h7}, sha256:{d7})")
+    print(f"  mod_hud_v11:          {shot_hud} ({w8}x{h8}, sha256:{d8})")
     return 0
 
 

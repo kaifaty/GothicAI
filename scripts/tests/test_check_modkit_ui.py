@@ -61,4 +61,10 @@ def test_modkit_ui_bench_scenarios_exist() -> None:
     assert craft.is_file() and "modui craft-open BSANVIL" in craft.read_text(encoding="utf-8")
     assert mismatch.is_file() and "shot save_mismatch_banner" in mismatch.read_text(encoding="utf-8")
     v11_txt = v11.read_text(encoding="utf-8")
-    assert v11.is_file() and "shot mod_panel_v11" in v11_txt and "shot mod_hud_v11" in v11_txt
+    assert (
+        v11.is_file()
+        and "shot mod_panel_v11" in v11_txt
+        and "shot mod_panel_v12_tuning" in v11_txt
+        and "shot mod_panel_v12_list" in v11_txt
+        and "shot mod_hud_v11" in v11_txt
+    )

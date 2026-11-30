@@ -177,7 +177,7 @@ void ModHudOverlay::paintEvent(PaintEvent& e) {
       }
 
     ModUiRenderer::PaintContext ctx{
-      p, scale, nullptr, nullptr, 0.f, nullptr, nullptr, {}, {}, true
+      p, scale, nullptr, nullptr, 0.f, nullptr, nullptr, nullptr, nullptr, {}, {}, {}, {}, {}, false, true
       };
     ModUiRenderer::paintList(ctx, cb.spec->body, innerX, cy, innerW, y, y + cb.boxH);
     };
