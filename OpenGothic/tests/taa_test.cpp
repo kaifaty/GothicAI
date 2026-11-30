@@ -3,6 +3,7 @@
 #include "graphics/taa.h"
 #include "graphics/specularaa.h"
 #include "graphics/tonemapping.h"
+#include "graphics/reflections.h"
 
 #include <Tempest/Matrix4x4>
 
@@ -592,6 +593,42 @@ void tonemapMath() {
   require(redAgx.x > 0.75f && redAgx.y < 0.35f, "AgX Punchy washed out midtone red");
   }
 
+// Water reflections (reflections.h / water_reflection.frag): mode parsing, capability fallback, 4-edge SSR fade
+void reflectionsMath() {
+  Reflections::Mode m = Reflections::Mode::Sky;
+  require(Reflections::parseMode("auto", m) && m==Reflections::Mode::Auto, "parse auto");
+  require(Reflections::parseMode("rt", m) && m==Reflections::Mode::Rt, "parse rt");
+  require(Reflections::parseMode("rt-only", m) && m==Reflections::Mode::Rt, "parse rt-only alias");
+  require(Reflections::parseMode("hybrid", m) && m==Reflections::Mode::Hybrid, "parse hybrid");
+  require(Reflections::parseMode("ssr", m) && m==Reflections::Mode::Ssr, "parse ssr");
+  require(Reflections::parseMode("sky", m) && m==Reflections::Mode::Sky, "parse sky");
+  require(Reflections::parseMode("0", m) && m==Reflections::Mode::Sky, "parse 0");
+  require(!Reflections::parseMode("bogus", m), "reject unknown reflections mode");
+
+  // Auto resolves to Rt on ray-query GPU with env mapping, Ssr without ray-query, Sky when env mapping disabled.
+  require(Reflections::resolveMode(Reflections::Mode::Auto, true,  true )==Reflections::Mode::Rt,  "auto + rq -> rt");
+  require(Reflections::resolveMode(Reflections::Mode::Auto, false, true )==Reflections::Mode::Ssr, "auto - rq -> ssr");
+  require(Reflections::resolveMode(Reflections::Mode::Auto, true,  false)==Reflections::Mode::Sky, "auto - env -> sky");
+  // Explicit Rt/Hybrid fall back cleanly to Ssr when GPU lacks ray query.
+  require(Reflections::resolveMode(Reflections::Mode::Rt,     false, false)==Reflections::Mode::Ssr, "rt - rq -> ssr");
+  require(Reflections::resolveMode(Reflections::Mode::Hybrid, true,  false)==Reflections::Mode::Hybrid, "hybrid + rq");
+  require(Reflections::resolveMode(Reflections::Mode::Hybrid, false, true )==Reflections::Mode::Ssr, "hybrid - rq -> ssr");
+  require(Reflections::resolveMode(Reflections::Mode::Ssr,    true,  false)==Reflections::Mode::Ssr, "explicit ssr");
+  require(Reflections::resolveMode(Reflections::Mode::Sky,    true,  true )==Reflections::Mode::Sky, "explicit sky");
+
+  // 4-edge SSR fade: 0 at all four borders, 1 across interior, symmetric in x and y.
+  require(Reflections::ssrEdgeFade(0.0f, 0.5f)==0.0f && Reflections::ssrEdgeFade(1.0f, 0.5f)==0.0f, "fade x borders");
+  require(Reflections::ssrEdgeFade(0.5f, 0.0f)==0.0f && Reflections::ssrEdgeFade(0.5f, 1.0f)==0.0f, "fade y borders");
+  require(Reflections::ssrEdgeFade(0.5f, 0.5f)==1.0f, "fade center is 1");
+  require(Reflections::ssrEdgeFade(0.10f, 0.90f)==1.0f, "fade inside 8% margin is 1");
+  const float fL = Reflections::ssrEdgeFade(0.04f, 0.5f);
+  const float fR = Reflections::ssrEdgeFade(0.96f, 0.5f);
+  const float fT = Reflections::ssrEdgeFade(0.5f, 0.04f);
+  const float fB = Reflections::ssrEdgeFade(0.5f, 0.96f);
+  require(fL > 0.4f && fL < 0.6f, "fade midpoint near 0.5");
+  require(std::abs(fL - fR)<1e-5f && std::abs(fL - fT)<1e-5f && std::abs(fT - fB)<1e-5f, "fade symmetric on all 4 edges");
+  }
+
 int main() {
   try {
     jitterSequence();
@@ -607,6 +644,7 @@ int main() {
     antiFlickerCap();
     specularAaMath();
     tonemapMath();
+    reflectionsMath();
     std::cout << "{\"test\":\"taa\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }

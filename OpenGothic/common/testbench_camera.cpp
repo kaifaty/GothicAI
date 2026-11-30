@@ -926,6 +926,14 @@ bool cameraCommand(const CameraContext& ctx,const std::string& line,const std::v
     else if(Tonemap::parseMode(a[1], m))
       Renderer::benchTonemapMode = int32_t(m);
     }
+  else if(c=="reflections" && a.size()>1) {
+    // reflections auto|rt|hybrid|ssr|sky|default: switch water reflection mode live for same-frame A/B shots
+    Reflections::Mode m = Reflections::Mode::Auto;
+    if(a[1]=="default")
+      Renderer::benchReflectionsMode = -1;
+    else if(Reflections::parseMode(a[1], m))
+      Renderer::benchReflectionsMode = int32_t(m);
+    }
   else if(c=="slowmo") {
     // slowmo <k>: the game runs k times slower than the video (1: normal); the game's sound is not recorded
     // while slowed (silence keeps the sound in step with the picture)

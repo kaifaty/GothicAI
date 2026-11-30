@@ -45,7 +45,8 @@ uint32_t Renderer::benchVsmLampSides = 0;
 uint32_t Renderer::benchVsmStudy     = 0;
 uint32_t Renderer::benchSsaoStudy    = 0;
 bool     Renderer::benchClusterLodMask = false;
-int32_t  Renderer::benchTonemapMode  = -1;
+int32_t  Renderer::benchTonemapMode     = -1;
+int32_t  Renderer::benchReflectionsMode = -1;
 
 Renderer::Renderer() {
   auto& device = Resources::device();
@@ -512,6 +513,20 @@ void Renderer::setupSettings() {
            settings.agxLookCustom ? " (custom look)" : "");
   }
 
+  // water reflections (graphics/reflections.h): [INTERNAL] reflections=auto|rt|rt-only|ssr|sky, OPENGOTHIC_REFLECTIONS wins
+  settings.reflectionsMode = Reflections::Mode::Auto;
+  {
+    const auto iniRefl = ::Settings::getS("INTERNAL", "reflections");
+    Reflections::parseMode(iniRefl, settings.reflectionsMode);
+    const char* envRefl = std::getenv("OPENGOTHIC_REFLECTIONS");
+    const bool  fromEnv = envRefl!=nullptr && *envRefl!='\0' && Reflections::parseMode(envRefl, settings.reflectionsMode);
+    const auto  resolved = Reflections::resolveMode(settings.reflectionsMode, Shaders::options().doRayQuery,
+                                                    settings.zEnvMappingEnabled);
+    Log::i("render: reflections = ", Reflections::modeName(resolved),
+           " (requested ", Reflections::modeName(settings.reflectionsMode),
+           fromEnv ? " by OPENGOTHIC_REFLECTIONS)" : " by [INTERNAL] reflections)");
+  }
+
   Log::i("render: ray query = ", int(Shaders::options().doRayQuery), ", meshlets = ", int(Shaders::options().doMeshShading),
          ", gi = ", int(settings.giMethod), ", aa = ", settings.aaEnabled ? int(::Settings::options().aaPreset) : 0,
          ", bloom = ", int(settings.bloomEnabled), ", glare = ", settings.bloomGlare, " from ", settings.bloomGlareFrom,
@@ -572,6 +587,7 @@ void Renderer::resetTemporal() {
 void Renderer::resetViewHistory() {
   taa.valid  = false;
   ssao.valid = false;
+  waterRefl.valid = false;
   camHistory.hasCur = false;
   treeHistory.valid = false;
   boughHiZDiag.valid = false;
@@ -619,6 +635,12 @@ bool Renderer::requiresRtScene() const {
     return true;
   if(!settings.vsmEnabled)
     return true;
+  if(Shaders::options().doRayQuery) {
+    const auto requested = benchReflectionsMode>=0 ? Reflections::Mode(benchReflectionsMode) : settings.reflectionsMode;
+    const auto resolved  = Reflections::resolveMode(requested, true, settings.zEnvMappingEnabled);
+    if(resolved==Reflections::Mode::Rt || resolved==Reflections::Mode::Hybrid)
+      return true;
+    }
   return false;
   }
 
@@ -779,6 +801,7 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
     taa.history[1] = Attachment();
     }
   taa.valid = false;
+  waterRefl.valid = false;
 
   if(settings.aaEnabled) {
     cmaa2.workingEdges               = device.image2d(TextureFormat::R8, (w + 1) / 2, h);
@@ -871,7 +894,8 @@ void Renderer::prepareScene(Attachment& result, Encoder<CommandBuffer>& cmd, uin
   if(sceneActive && wview!=nullptr && camera!=nullptr) {
     prepareFrame(result, cmd, fId, *wview, *camera);
     } else {
-    taa.valid = false; // a video or no world: the next world frame starts over
+    taa.valid = false;
+  waterRefl.valid = false; // a video or no world: the next world frame starts over
     boughHiZDiag.valid = false;
     }
   }
@@ -1432,22 +1456,138 @@ void Renderer::drawGWater(Encoder<CommandBuffer>& cmd, WorldView& view) {
 
 void Renderer::drawReflections(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
   FrameProfile::Scope timing(FrameProfile::Zone::EncodeWater);
-  auto& pso = settings.zEnvMappingEnabled ? shaders.waterReflectionSSR : shaders.waterReflection;
+  const auto  requested = (benchReflectionsMode>=0 && benchReflectionsMode<=int32_t(Reflections::Mode::Hybrid))
+                              ? Reflections::Mode(benchReflectionsMode)
+                              : settings.reflectionsMode;
+  const auto& scene     = wview.sceneGlobals();
+  const bool  hasRt     = Shaders::options().doRayQuery && !scene.rtScene.tlas.isEmpty();
+  const auto  mode      = Reflections::resolveMode(requested, hasRt, settings.zEnvMappingEnabled);
 
-  cmd.setDebugMarker("Reflections");
-  cmd.setBinding(0, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, sceneOpaque, Sampler::bilinear(ClampMode::ClampToEdge));
-  cmd.setBinding(2, gbufDiffuse, Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(3, gbufNormal,  Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(4, zbuffer,     Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(5, sceneDepth,  Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(6, sky.viewCldLut, sky.sampler);
-  cmd.setPipeline(pso);
+  const bool  wantRt    = (mode==Reflections::Mode::Rt || mode==Reflections::Mode::Hybrid);
+  const bool  useGi     = wantRt && settings.giMethod==GiMethod::Probes && Shaders::isGi1Supported() &&
+                          !lightsTree.bvh.isEmpty() && !gi.hashTable.isEmpty() &&
+                          !gi.probes.isEmpty() && !gi.probesLighting.isEmpty();
+  const bool  useRt     = wantRt && hasRt;
+
+  const RenderPipeline* pso = &shaders.waterReflection;
+  if(useGi)
+    pso = &shaders.waterReflectionRT;
+  else if(useRt)
+    pso = &shaders.waterReflectionRTNoGi;
+  else if(mode==Reflections::Mode::Ssr || wantRt)
+    pso = &shaders.waterReflectionSSR;
+
+  const Size sz = gbufDiffuse.size();
+  const bool resized = waterRefl.history[0].size()!=sz || waterRefl.history[1].size()!=sz;
+  auto& raw   = usesAttachment(waterRefl.raw,        TextureFormat::RGBA16F, sz);
+  auto& hist0 = usesAttachment(waterRefl.history[0], TextureFormat::RGBA16F, sz);
+  auto& hist1 = usesAttachment(waterRefl.history[1], TextureFormat::RGBA16F, sz);
+  auto& mip1  = usesAttachment(waterRefl.mip[0],     TextureFormat::RGBA16F, Size(std::max(sz.w/2, 1), std::max(sz.h/2, 1)));
+  auto& mip2  = usesAttachment(waterRefl.mip[1],     TextureFormat::RGBA16F, Size(std::max(sz.w/4, 1), std::max(sz.h/4, 1)));
+  (void)hist0; (void)hist1;
+
+  // Pass 1: coherent smooth-plane water reflection trace (1 ray/px + Halton jitter -> radiance.rgb, rayT).
+  cmd.setFramebuffer({{raw, Vec4(0,0,0,0), Tempest::Preserve}});
+  cmd.setDebugMarker("Reflections-trace");
+  cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1,  sceneOpaque, Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(2,  gbufDiffuse, Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(3,  gbufNormal,  Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(4,  zbuffer,     Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(5,  sceneDepth,  Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(12, sky.viewCldLut, sky.sampler);
+  if(useRt) {
+    Reflections::Push push = {};
+    push.flags = (mode==Reflections::Mode::Hybrid) ? Reflections::FlagUseSsr : 0u;
+    cmd.setPushData(push);
+    cmd.setBinding(6,  scene.rtScene.tlas);
+    cmd.setBinding(7,  Sampler::bilinear());
+    cmd.setBinding(8,  scene.rtScene.tex);
+    cmd.setBinding(9,  scene.rtScene.vbo);
+    cmd.setBinding(10, scene.rtScene.ibo);
+    cmd.setBinding(11, scene.rtScene.rtDesc);
+    cmd.setBinding(13, sky.irradianceLut);
+    if(useGi) {
+      cmd.setBinding(14, lightsTree.bvh);
+      cmd.setBinding(15, gi.hashTable);
+      cmd.setBinding(16, gi.probes);
+      cmd.setBinding(17, gi.probesLighting, Sampler::nearest());
+      }
+    }
+  cmd.setPipeline(*pso);
   if(Shaders::options().doMeshShading) {
-    cmd.dispatchMeshThreads(gbufDiffuse.size());
+    cmd.dispatchMeshThreads(sz);
     } else {
     cmd.draw(nullptr, 0, 3);
     }
+
+  // Pass 2: virtual-motion temporal accumulation on the smooth reflection plane.
+  struct TaaPush {
+    Matrix4x4 reproject;
+    uint32_t  reset     = 0;
+    float     maxWeight = 16.f;
+    } taaPush;
+  const bool resetHist = !waterRefl.valid || resized || !camHistory.continuous || waterRefl.lastMode!=int32_t(mode);
+  if(resetHist) {
+    taaPush.reproject = Matrix4x4::mkIdentity();
+    taaPush.reset     = 1;
+    } else {
+    taaPush.reproject = taa.active
+        ? (taa.valid ? taa.reproject : Matrix4x4::mkIdentity())
+        : Taa::reprojection(camHistory.cur, camHistory.prev, Matrix4x4::mkIdentity());
+    taaPush.reset     = (taa.active && !taa.valid) ? 1u : 0u;
+    }
+
+  auto& nextHist = waterRefl.history[waterRefl.cur];
+  auto& prevHist = waterRefl.history[waterRefl.cur^1];
+  cmd.setFramebuffer({{nextHist, Vec4(0,0,0,0), Tempest::Preserve}});
+  cmd.setDebugMarker("Reflections-taa");
+  cmd.setPushData(taaPush);
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, raw,         Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(2, gbufDiffuse, Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(3, prevHist,    Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(4, zbuffer,     Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setPipeline(shaders.waterReflectionTaa);
+  if(Shaders::options().doMeshShading) {
+    cmd.dispatchMeshThreads(sz);
+    } else {
+    cmd.draw(nullptr, 0, 3);
+    }
+
+  // Pass 3: water-masked 2-level mip pyramid (half and quarter res, zero dark-shoreline bleed).
+  cmd.setDebugMarker("Reflections-mip");
+  cmd.setFramebuffer({{mip1, Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, nextHist, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setPipeline(shaders.waterReflectionDown);
+  cmd.draw(nullptr, 0, 3);
+
+  cmd.setFramebuffer({{mip2, Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, mip1, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setPipeline(shaders.waterReflectionDown);
+  cmd.draw(nullptr, 0, 3);
+
+  // Pass 4: Gerstner wave perturbation + contact-lock + mip blend + Fresnel composite into sceneLinear.
+  cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}});
+  cmd.setDebugMarker("Reflections-apply");
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, nextHist,    Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(2, gbufDiffuse, Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(3, gbufNormal,  Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(4, zbuffer,     Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(5, raw,         Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(6, mip1,        Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(7, mip2,        Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setPipeline(shaders.waterReflectionApply);
+  if(Shaders::options().doMeshShading) {
+    cmd.dispatchMeshThreads(sz);
+    } else {
+    cmd.draw(nullptr, 0, 3);
+    }
+
+  waterRefl.cur     ^= 1;
+  waterRefl.valid    = true;
+  waterRefl.lastMode = int32_t(mode);
   }
 
 void Renderer::drawUnderwater(Encoder<CommandBuffer>& cmd, const WorldView& wview) {

@@ -422,9 +422,14 @@ add_shader(taau_prepare.frag         upscale/taau_prepare.frag)
 # the TAA frame at the internal resolution: the sharpening and the bloom in one pass with the tonemapping
 add_shader(tonemapping_taa.frag      lighting/tonemapping.frag -DBLOOM -DRCAS)
 
-add_shader(water_reflection.mesh     water/water_reflection.mesh)
-add_shader(water_reflection.frag     water/water_reflection.frag)
-add_shader(water_reflection_ssr.frag water/water_reflection.frag -DSSR)
+add_shader(water_reflection.mesh         water/water_reflection.mesh)
+add_shader(water_reflection.frag         water/water_reflection.frag)
+add_shader(water_reflection_ssr.frag     water/water_reflection.frag -DSSR)
+add_shader(water_reflection_rt.frag      water/water_reflection.frag -DSSR -DRAY_QUERY -DRAY_QUERY_AT -DGI_PROBES)
+add_shader(water_reflection_rt_nogi.frag water/water_reflection.frag -DSSR -DRAY_QUERY -DRAY_QUERY_AT)
+add_shader(water_reflection_taa.frag     water/water_reflection_taa.frag)
+add_shader(water_reflection_down.frag    water/water_reflection_down.frag)
+add_shader(water_reflection_apply.frag   water/water_reflection_apply.frag)
 
 add_shader(underwater_t.frag         water/underwater.frag "")
 add_shader(underwater_s.frag         water/underwater.frag -DSCATTERING)

@@ -13,6 +13,7 @@
 #include "blooddecals.h"
 #include "taa.h"
 #include "tonemapping.h"
+#include "reflections.h"
 #include "eyeadaptation.h"
 #include "hizhistoryverify.h"
 
@@ -36,6 +37,8 @@ class Renderer final {
     static bool     benchClusterLodMask;
     // bench `tonemap aces|agx|agx-base|neutral|default`: override display tonemapper per shot (-1: setting)
     static int32_t  benchTonemapMode;
+    // bench `reflections auto|rt|rt-only|ssr|sky|default`: override water reflections per shot (-1: setting)
+    static int32_t  benchReflectionsMode;
 
     void drawScene(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
                    bool sceneActive);
@@ -272,6 +275,7 @@ class Renderer final {
       Tonemap::Mode  tonemapMode        = Tonemap::Mode::Agx;
       Tonemap::Look  agxLook            = Tonemap::AgxDefaultLook;
       bool           agxLookCustom      = false;
+      Reflections::Mode reflectionsMode = Reflections::Mode::Auto;
 
       float          sunSize            = 0;
       float          moonSize           = 0;
@@ -315,6 +319,14 @@ class Renderer final {
     Tempest::Attachment       sceneOpaque;
     Tempest::Attachment       sceneHaze;   // the frame before the haze pass (drawHaze); made at the first haze in view
     Tempest::Attachment       sceneDepth;
+    struct {
+      Tempest::Attachment     raw;         // Pass 1: smooth-plane water reflection rgb + rayT in alpha
+      Tempest::Attachment     history[2];  // Pass 2: virtual-motion temporally accumulated smooth reflection
+      Tempest::Attachment     mip[2];      // Pass 3: water-masked half-res and quarter-res mip pyramid
+      uint8_t                 cur      = 0;
+      bool                    valid    = false;
+      int32_t                 lastMode = -1;
+      } waterRefl;
 
     Tempest::Attachment       gbufDiffuse;
     Tempest::Attachment       gbufNormal;
