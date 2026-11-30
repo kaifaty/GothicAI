@@ -136,7 +136,13 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
           ",\"materialized\":"+std::to_string(d.materializedCount())+
           ",\"dematerialized\":"+std::to_string(d.dematerializedCount())+
           ",\"migrations\":"+std::to_string(d.migrationCount())+
+          ",\"auto_departures\":"+std::to_string(d.autoDepartureCount())+
+          ",\"auto_returns\":"+std::to_string(d.autoReturnCount())+
+          ",\"migration_streams\":"+std::to_string(d.migrationStreamCount())+
           ",\"in_transit\":"+std::to_string(d.inTransitCount())+
+          ",\"border_ns\":"+std::to_string(publication.borderNs)+
+          ",\"max_border_ns\":"+std::to_string(publication.maxBorderNs)+
+          ",\"total_border_ns\":"+std::to_string(publication.totalBorderNs)+
           ",\"state_bytes\":"+std::to_string(mem.stateBytes)+",\"queue_bytes\":"+std::to_string(mem.queueBytes)+
           ",\"index_bytes\":"+std::to_string(mem.indexBytes)+",\"batch_bytes\":"+std::to_string(mem.batchBytes)+
           ",\"source_bytes\":"+std::to_string(mem.compressedSourceBytes)+
@@ -160,6 +166,27 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
     if(error!=std::errc{} || last!=end || !w.residentDistrict())
       throw std::runtime_error("society bodies needs an installed district and a numeric limit");
     w.residentDistrict()->setAutoBodyLimit(maxBodies);
+    return true;
+    }
+  if((a.size()==3 || a.size()==4 || a.size()==5) && a[1]=="migrate") {
+    if(!w.residentDistrict())
+      throw std::runtime_error("society migrate needs an installed district");
+    char* endRate = nullptr;
+    const double ratePerHour = std::strtod(a[2].c_str(),&endRate);
+    if(endRate==a[2].c_str() || *endRate!='\0' || ratePerHour<0.0)
+      throw std::runtime_error("society migrate needs a non-negative rate_per_hour");
+    uint32_t dwellMin = 60;
+    if(a.size()>=4) {
+      const auto end = a[3].data()+a[3].size();
+      const auto [last,error] = std::from_chars(a[3].data(),end,dwellMin);
+      if(error!=std::errc{} || last!=end)
+        throw std::runtime_error("society migrate needs numeric dwell_min");
+      }
+    const std::string_view prefix = a.size()==5 ? std::string_view(a[4]) : std::string_view{};
+    w.residentDistrict()->configureMigration(w,ratePerHour,dwellMin,dwellMin,prefix);
+    event("resident_migrate","\"rate_per_hour\":"+std::to_string(ratePerHour)+
+          ",\"dwell_min\":"+std::to_string(dwellMin)+
+          ",\"streams\":"+std::to_string(w.residentDistrict()->migrationStreamCount()));
     return true;
     }
   if((a.size()==4 || a.size()==5) && a[1]=="travel") {
