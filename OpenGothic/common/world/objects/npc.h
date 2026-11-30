@@ -1202,7 +1202,9 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                           societyAnimationDebt = false;
     bool                           societySleeping = false;
     bool                           societyPoseSuspended = false;
-    Npc*                           farOpponent = nullptr; // Held pair, independent of script target changes.
+    Npc*                           farOpponent = nullptr; // Held target in far-fight queue (directed, N-vs-M safe).
+    uint16_t                       farAttackers = 0;      // Active far-fight queue entries targeting this NPC.
+    bool                           farFightApplying = false;
     uint32_t                       farFightRandom = 0;
     std::multimap<uint64_t,Npc*>::iterator farStrikeSlot;
     bool                           societyWalkOwnedValue = false;
