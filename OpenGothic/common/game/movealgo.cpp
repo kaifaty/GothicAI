@@ -338,7 +338,11 @@ bool MoveAlgo::implTick(uint64_t dt, MvFlags moveFlg) {
     dp += assist;
     // A body at rest passes only its stance's root sway: it must not slide
     // down a walkable slope (the controller's static friction).
-    const bool standing = bs==BS_STAND && assist==Tempest::Vec3() && state!=Slide;
+    const auto ws = npc.weaponState();
+    const bool ranged = ws==WeaponState::Bow || ws==WeaponState::CBow;
+    const bool aimRest = !npc.visual.pose().aimWalk().isActive() &&
+                         (bs==BS_AIMNEAR || bs==BS_AIMFAR || (ranged && bs==BS_HIT));
+    const bool standing = (bs==BS_STAND || bs==BS_CASTING || aimRest) && assist==Tempest::Vec3() && state!=Slide;
     const auto assistOrigin = npc.position();
     const bool moved = tickCharacterVirtual(dt,wallStop(dp),standing,assist!=Tempest::Vec3());
     npc.noteMeleeStep(root,assist,npc.position()-assistOrigin,dt);

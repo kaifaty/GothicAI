@@ -622,7 +622,11 @@ bool Pose::updateFrame(const Animation::Sequence &s, BodyState bs, uint64_t sTim
       rootNow.seq    = &s;
       rootNow.origin = sOrigin;
       rootNow.shift  = Vec3();
-      if(smooth && i==0) {
+      if(BowDraw::isReloadAnim(s.name) && i==0) {
+        const float sway = 1.f-walk.blendWeight();
+        rootNow.shift = Vec3((smp.position.x-d.translate.x)*sway,0,(smp.position.z-d.translate.z)*sway);
+        }
+      else if(smooth && i==0) {
         // The body travels along the straight line between the root's keys (Animation::Sequence::translateXZ),
         // the legs are on the curve: the root of the pose is as far off the body as its curve is off that line,
         // or a planted foot would slide by it. A loop's keys of the next cycle are one travel further on
@@ -1153,6 +1157,8 @@ Tempest::Vec3 Pose::animMoveSpeed(uint64_t tickCount, uint64_t dt) const {
     auto& lx = lay[i];
     if(!lx.seq->data->hasMoveTr)
       continue;
+    if(BowDraw::isReloadAnim(lx.seq->name))
+      return steps;
     return lx.seq->speed(layerTime(lx,tickCount)-lx.sAnim,uint64_t(float(dt)*lx.speed)) + steps;
     }
   return steps;

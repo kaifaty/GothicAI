@@ -2,6 +2,7 @@
 #include "graphics/mesh/animmath.h"
 #include "graphics/mesh/footik.h"
 #include "graphics/mesh/ikmath.h"
+#include "graphics/mesh/pose.h"
 #include "graphics/mesh/skeleton.h"
 #include "asset/fromzenkit.h"
 
@@ -549,6 +550,70 @@ void testSettledStanceFloor(const Fixture& fixture) {
   FootIk::setProbing(wasProbing);
   }
 
+void testReloadRootStaysLocal(const Fixture& fixture) {
+  for(const char* name:{BowDraw::ReloadAnim,BowDraw::CBowReloadAnim}) {
+    Animation::Sequence reload;
+    reload.name    = name;
+    reload.layer   = 1;
+    reload.animCls = Animation::Transition;
+    reload.data    = std::make_shared<Animation::AnimData>();
+    auto& data     = *reload.data;
+    data.numFrames = 29;
+    data.fpsRate   = 25.f;
+    for(size_t bone=0; bone<fixture.base.size(); ++bone)
+      data.nodeIndex.push_back(uint32_t(bone));
+    for(size_t frame=0; frame<data.numFrames; ++frame) {
+      const float t    = float(frame)/float(data.numFrames-1);
+      const float sway = -13.f*std::sin(Pi*t) - 0.81f*t;
+      for(size_t bone=0; bone<fixture.base.size(); ++bone) {
+        auto sample = fixture.base[bone];
+        if(bone==Root)
+          sample.position.z = -7.66f + sway;
+        else if(bone==LeftThigh || bone==RightThigh)
+          sample.position.z -= sway; // feet stay planted in world space while BIP01 sways
+        data.samples.push_back(sample);
+        }
+      }
+    data.setupMoveTr();
+    require(data.hasMoveTr,"reload fixture must carry BIP01 root sway");
+
+    Pose            pose;
+    AnimationSolver solver;
+    pose.setSkeleton(&fixture.skeleton);
+    pose.setObjectMatrix(Matrix4x4::mkIdentity(),true);
+    require(pose.startAnim(solver,&reload,0,BS_AIMNEAR,Pose::Force,0),"reload fixture must start on Pose");
+    pose.update(0,true);
+    const float foot0Z = position(pose.transform()[LeftFoot]).z;
+    float minRootZ = 0.f;
+    for(uint64_t tick=0; tick<=1200; tick+=FrameMs) {
+      pose.update(tick,false);
+      near(pose.animMoveSpeed(tick,FrameMs),{},.0001f,
+           "standing bow/crossbow reload must not translate the physical root");
+      minRootZ = std::min(minRootZ,position(pose.transform()[Root]).z);
+      near(position(pose.transform()[LeftFoot]).z,foot0Z,.15f,
+           "planted feet must stay fixed while reload pelvis sway stays local");
+      }
+    require(minRootZ<-10.f,"local reload sway must preserve visible backward pelvis shift");
+
+    // Walking with AimWalk during reload must emit only AimWalk steps.
+    AimWalk::Input walkIn;
+    walkIn.active = true;
+    walkIn.legs   = &fixture.sequence;
+    walkIn.walk   = 1.f;
+    walkIn.dt     = FrameMs;
+    pose.startAnim(solver,&reload,0,BS_AIMNEAR,Pose::Force,2000);
+    for(uint64_t step=1; step<=10; ++step) {
+      const uint64_t tick = 2000 + step*FrameMs;
+      pose.update(tick,false);
+      pose.updateAimWalk(walkIn);
+      const Vec3 expected = pose.aimWalk().move(FrameMs);
+      require(expected.z>0.f,"AimWalk during reload must advance forward");
+      near(pose.animMoveSpeed(tick,FrameMs),expected,.0001f,
+           "reload root sway must not perturb AimWalk displacement");
+      }
+    }
+  }
+
 }
 
 int main() {
@@ -566,5 +631,6 @@ int main() {
   testIdleWithoutSequence(fixture);
   testInterruptedStopClock(fixture);
   testSettledStanceFloor(fixture);
+  testReloadRootStaysLocal(fixture);
   std::puts("aimwalk contracts passed");
   }

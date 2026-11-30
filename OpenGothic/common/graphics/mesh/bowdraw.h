@@ -4,6 +4,7 @@
 #include <Tempest/Vec>
 
 #include <cstdint>
+#include <string_view>
 #include <vector>
 
 class Skeleton;
@@ -22,7 +23,11 @@ class Skeleton;
 // Aim
 class BowDraw final {
   public:
-    static constexpr const char* ReloadAnim = "T_BOWRELOAD";
+    static constexpr const char* ReloadAnim     = "T_BOWRELOAD";
+    static constexpr const char* CBowReloadAnim = "T_CBOWRELOAD";
+    static bool isReloadAnim(std::string_view name) {
+      return name==ReloadAnim || name==CBowReloadAnim;
+      }
     // the reload from the quiver (reports/archery/2026-11-05-quiver-reload): own clips of that name (content, three
     // talent steps) play as ReloadAnim (Animation, OPENGOTHIC_QUIVERRELOAD; off: G2's). Their right arm and head
     // move over the aim: the hand to the quiver behind the right hip, the arrow out along its axis, onto the bow
