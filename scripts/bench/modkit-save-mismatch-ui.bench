@@ -1,0 +1,9 @@
+# Modkit v58 save mod-mismatch on-screen warning banner visual verification.
+# Run via: python3 scripts/check_modkit_ui.py (with ember_smithing disabled on the v58 save).
+# @timeout 180
+seed 42
+overlay off
+ui on
+wait 500
+shot save_mismatch_banner
+wait 200

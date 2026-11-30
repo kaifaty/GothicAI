@@ -1,11 +1,14 @@
 #pragma once
 
+#include <Tempest/CommandBuffer>
 #include <Tempest/Texture2d>
 #include <Tempest/Widget>
 
 #include <cstdint>
 #include <string>
 #include <vector>
+
+#include "graphics/inventoryrenderer.h"
 
 class Interactive;
 class KeyCodec;
@@ -21,8 +24,15 @@ class CraftingMenu : public Tempest::Widget {
 
     void open(Npc& player, Interactive& station);
     void close();
+    void onWorldChanged();
     bool isActive() const { return active; }
     void tick(uint64_t dt);
+    void draw(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
+
+    // Deterministic hooks for testbench visual/functional verification.
+    bool        benchCraftSelected();
+    uint32_t    previewDrawCount() const { return previewDraws; }
+    std::string statusSummary() const;
 
     void keyDownEvent   (Tempest::KeyEvent&   e) override;
     void keyRepeatEvent (Tempest::KeyEvent&   e) override;
@@ -72,6 +82,10 @@ class CraftingMenu : public Tempest::Widget {
 
     const KeyCodec&                      keycodec;
     const Tempest::Texture2d*            backTex  = nullptr;
+    const Tempest::Texture2d*            slotTex  = nullptr;
+    InventoryRenderer                    previewRenderer;
+    float                                previewSpinDeg = 0.f;
+    uint32_t                             previewDraws   = 0;
     Npc*                                 player   = nullptr;
     Interactive*                         station  = nullptr;
     std::string                          stationTitle;

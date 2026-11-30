@@ -33,10 +33,12 @@
 #include "graphics/mesh/flinch.h"
 #include "graphics/visualobjects.h"
 #include "physics/ragdoll_brace.h"
+#include "world/objects/interactive.h"
 #include "world/objects/npc.h"
 #include "world/objects/item.h"
 #include "world/world.h"
 #include "world/aiqueue.h"
+#include "modkit/worldadapter.h"
 #include "gothic.h"
 #include "marvin.h"
 #include "settings.h"
@@ -332,6 +334,60 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
     }
   else if(c=="ui") {
     bench.ui = !(a.size()>1 && a[1]=="off");
+    }
+  else if(c=="modui") {
+    const std::string sub = a.size()>1 ? a[1] : "";
+    if(sub=="craft-open") {
+      const std::string scheme = a.size()>2 ? a[2] : "BSANVIL";
+      Interactive* mob = w.availableMob(pl, scheme);
+      if(mob==nullptr) {
+        arenaAbort("modui craft-open: no available station for scheme " + scheme);
+        return;
+        }
+      GameHost::inst().openCraftingMenu(pl, *mob);
+      const std::string st = ::Bench::craftingCommand ? ::Bench::craftingCommand("status","") : "";
+      say("modui craft-open " + scheme + " " + st);
+      if(st.find("active=1")==std::string::npos)
+        arenaAbort("modui craft-open: CraftingMenu did not activate (" + st + ")");
+      }
+    else if(sub=="craft-exec") {
+      if(!::Bench::craftingCommand) {
+        arenaAbort("modui craft-exec: no crafting hook");
+        return;
+        }
+      const std::string res = ::Bench::craftingCommand("exec","");
+      const std::string st  = ::Bench::craftingCommand("status","");
+      say("modui craft-exec " + res + " " + st);
+      }
+    else if(sub=="craft-status") {
+      const std::string st = ::Bench::craftingCommand ? ::Bench::craftingCommand("status","") : "";
+      say("modui craft-status " + st);
+      if(a.size()>2 && a[2]=="require-preview" &&
+         (st.find("preview_draws=")==std::string::npos || st.find("preview_draws=0")!=std::string::npos))
+        arenaAbort("modui craft-status: expected 3D preview_draws > 0 (" + st + ")");
+      }
+    else if(sub=="craft-close") {
+      if(::Bench::craftingCommand)
+        ::Bench::craftingCommand("close","");
+      say("modui craft-close");
+      }
+    else if(sub=="save" && a.size()>2) {
+      const std::string fname = "save_slot_" + a[2] + ".sav";
+      Gothic::inst().save(fname, "modkit_ui_test");
+      say("modui save " + fname);
+      }
+    else if(sub=="assert-item" && a.size()>3) {
+      modkit::RealWorldAdapter adapter(w);
+      const size_t have = adapter.itemCount(pl.entityId(), a[2]);
+      const size_t want = size_t(std::max(0.f, num(a,3,0)));
+      say("modui assert-item " + a[2] + " have=" + std::to_string(have) + " want=" + std::to_string(want));
+      if(have != want)
+        arenaAbort("modui assert-item failed for " + a[2] + ": have=" + std::to_string(have) +
+                   " want=" + std::to_string(want));
+      }
+    else {
+      arenaAbort("modui: unknown subcommand: " + line);
+      }
     }
   else if(c=="anims") {
     // anims: what the watched one (or the hero) plays, its body state, weapon and target
