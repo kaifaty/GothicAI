@@ -227,6 +227,13 @@ class ModHost final {
     void      handleModHubAction(IWorldAdapter& world, std::string_view actionId);
     void      handleModHubChange(IWorldAdapter& world, std::string_view controlId, const ItemPropValue& value);
     bool runMigrationIfNeeded(ModRuntime& mod, uint32_t savedSchema, std::string& error);
+    bool invokeProtected(ModRuntime& mod,
+                         int fnRef,
+                         int nresults,
+                         uint32_t budgetUs,
+                         int (*pushArgs)(lua_State*, void*) = nullptr,
+                         void (*readResult)(lua_State*, void*, int) = nullptr,
+                         void* userData = nullptr);
     void recordFault(ModRuntime& mod, std::string_view err);
     void rebuildFastFlags();
 

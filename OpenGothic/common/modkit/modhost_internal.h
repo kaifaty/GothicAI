@@ -17,6 +17,7 @@ struct ModHost::ModRuntime final {
   std::filesystem::path                   rootDir;
   ModHost::AllocTracker                   alloc;
   lua_State*                              L                = nullptr;
+  int                                     trampolineRef    = LUA_NOREF;
   bool                                    enabled          = true;
   uint32_t                                faultCount       = 0;
   uint32_t                                consecutiveFault = 0;
@@ -80,32 +81,62 @@ inline void pushItemProps(lua_State* L, const ItemInstanceProps& p) {
   lua_newtable(L);
   if(p.quality.has_value()) {
     lua_pushnumber(L, double(*p.quality));
-    lua_setfield(L, -2, "quality");
+    lua_rawsetfield(L, -2, "quality");
     }
   if(p.durability.has_value()) {
     lua_pushnumber(L, double(*p.durability));
-    lua_setfield(L, -2, "durability");
+    lua_rawsetfield(L, -2, "durability");
     }
   if(p.maxDurability.has_value()) {
     lua_pushnumber(L, double(*p.maxDurability));
-    lua_setfield(L, -2, "max_durability");
+    lua_rawsetfield(L, -2, "max_durability");
     }
   if(p.temperature.has_value()) {
     lua_pushnumber(L, double(*p.temperature));
-    lua_setfield(L, -2, "temperature");
+    lua_rawsetfield(L, -2, "temperature");
     }
   if(p.unique) {
     lua_pushboolean(L, 1);
-    lua_setfield(L, -2, "unique");
+    lua_rawsetfield(L, -2, "unique");
     }
   if(!p.custom.empty()) {
     lua_newtable(L);
     for(const auto& [k, v] : p.custom) {
       pushPropValue(L, v);
-      lua_setfield(L, -2, k.c_str());
+      lua_rawsetfield(L, -2, k.c_str());
       }
-    lua_setfield(L, -2, "custom");
+    lua_rawsetfield(L, -2, "custom");
     }
+  }
+
+inline bool rawFieldNumber(lua_State* L, int tblIdx, const char* key, double& out) {
+  lua_rawgetfield(L, tblIdx, key);
+  const bool ok = (lua_type(L, -1) == LUA_TNUMBER);
+  if(ok)
+    out = lua_tonumber(L, -1);
+  lua_pop(L, 1);
+  return ok && std::isfinite(out);
+  }
+
+inline bool rawFieldBool(lua_State* L, int tblIdx, const char* key, bool& out) {
+  lua_rawgetfield(L, tblIdx, key);
+  const bool ok = (lua_type(L, -1) == LUA_TBOOLEAN);
+  if(ok)
+    out = (lua_toboolean(L, -1) != 0);
+  lua_pop(L, 1);
+  return ok;
+  }
+
+inline bool rawFieldString(lua_State* L, int tblIdx, const char* key, std::string& out) {
+  lua_rawgetfield(L, tblIdx, key);
+  const bool ok = (lua_type(L, -1) == LUA_TSTRING);
+  if(ok) {
+    size_t len = 0;
+    const char* s = lua_tolstring(L, -1, &len);
+    out.assign(s, len);
+    }
+  lua_pop(L, 1);
+  return ok;
   }
 
 inline bool readLuaItemProps(lua_State* L, int idx, ItemInstanceProps& out) {
@@ -113,32 +144,21 @@ inline bool readLuaItemProps(lua_State* L, int idx, ItemInstanceProps& out) {
     return false;
   const int absIdx = idx < 0 ? (lua_gettop(L) + idx + 1) : idx;
 
-  lua_getfield(L, absIdx, "quality");
-  if(lua_isnumber(L, -1))
-    out.quality = float(lua_tonumber(L, -1));
-  lua_pop(L, 1);
+  double num = 0.0;
+  if(rawFieldNumber(L, absIdx, "quality", num))
+    out.quality = float(num);
+  if(rawFieldNumber(L, absIdx, "durability", num))
+    out.durability = float(num);
+  if(rawFieldNumber(L, absIdx, "max_durability", num))
+    out.maxDurability = float(num);
+  if(rawFieldNumber(L, absIdx, "temperature", num))
+    out.temperature = float(num);
 
-  lua_getfield(L, absIdx, "durability");
-  if(lua_isnumber(L, -1))
-    out.durability = float(lua_tonumber(L, -1));
-  lua_pop(L, 1);
+  bool flag = false;
+  if(rawFieldBool(L, absIdx, "unique", flag))
+    out.unique = flag;
 
-  lua_getfield(L, absIdx, "max_durability");
-  if(lua_isnumber(L, -1))
-    out.maxDurability = float(lua_tonumber(L, -1));
-  lua_pop(L, 1);
-
-  lua_getfield(L, absIdx, "temperature");
-  if(lua_isnumber(L, -1))
-    out.temperature = float(lua_tonumber(L, -1));
-  lua_pop(L, 1);
-
-  lua_getfield(L, absIdx, "unique");
-  if(lua_isboolean(L, -1))
-    out.unique = (lua_toboolean(L, -1) != 0);
-  lua_pop(L, 1);
-
-  lua_getfield(L, absIdx, "custom");
+  lua_rawgetfield(L, absIdx, "custom");
   if(lua_istable(L, -1)) {
     const int customIdx = lua_gettop(L);
     lua_pushnil(L);
@@ -157,17 +177,54 @@ inline bool readLuaItemProps(lua_State* L, int idx, ItemInstanceProps& out) {
   return true;
   }
 
+struct ProtectedCall final {
+  int   fnRef                                = LUA_NOREF;
+  int   nresults                             = 0;
+  int (*pushArgs)(lua_State*, void*)         = nullptr;
+  void (*readResult)(lua_State*, void*, int) = nullptr;
+  void* userData                             = nullptr;
+  };
+
+inline int protectedTrampoline(lua_State* L) {
+  auto* call = static_cast<ProtectedCall*>(lua_touserdata(L, 1));
+  lua_pop(L, 1);
+  if(call->fnRef >= 0)
+    lua_getref(L, call->fnRef);
+  const int nargs = call->pushArgs ? call->pushArgs(L, call->userData) : 0;
+  lua_call(L, nargs, call->nresults);
+  if(call->readResult != nullptr && call->nresults > 0) {
+    const int baseIdx = lua_gettop(L) - call->nresults + 1;
+    call->readResult(L, call->userData, baseIdx);
+    }
+  return 0;
+  }
+
 inline ModHost::ModRuntime* runtimeFromUpvalue(lua_State* L) {
   return static_cast<ModHost::ModRuntime*>(lua_touserdata(L, lua_upvalueindex(1)));
   }
 
-inline std::string popLuaError(lua_State* L) {
-  size_t len = 0;
-  const char* msg = lua_tolstring(L, -1, &len);
-  std::string out = msg ? std::string(msg, len) : std::string("unknown Luau error");
+inline std::string popLuaError(lua_State* L, int status = LUA_ERRRUN) {
+  if(lua_gettop(L) == 0)
+    return status == LUA_ERRMEM ? std::string("not enough memory") : std::string("unknown Luau error");
+  std::string out;
+  if(lua_type(L, -1) == LUA_TSTRING) {
+    size_t len = 0;
+    const char* msg = lua_tolstring(L, -1, &len);
+    out = msg ? std::string(msg, len) : std::string("unknown Luau error");
+    } else {
+    out = status == LUA_ERRMEM ? std::string("not enough memory") : std::string("non-string Luau error");
+    }
   lua_pop(L, 1);
   return out;
   }
+
+template<class T>
+struct ScopeValue final {
+  T& slot;
+  T  prev;
+  ScopeValue(T& s, T next) : slot(s), prev(s) { slot = next; }
+  ~ScopeValue() { slot = prev; }
+  };
 
 } // namespace detail
 } // namespace modkit

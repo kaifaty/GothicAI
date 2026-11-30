@@ -264,6 +264,220 @@ end)
   std::filesystem::remove_all(tmpDir);
   }
 
+void testProtectedPhase4ArgsAndMetamethodResults() {
+  const auto tmpDir = std::filesystem::temp_directory_path() / "gothic_modkit_phase4_protected";
+  std::error_code ec;
+  std::filesystem::remove_all(tmpDir, ec);
+  const auto trickyDir = tmpDir / "a_tricky";
+  const auto cleanDir  = tmpDir / "b_clean";
+  std::filesystem::create_directories(trickyDir / "scripts");
+  std::filesystem::create_directories(cleanDir / "scripts");
+
+  {
+    std::ofstream f(trickyDir / "mod.json");
+    f << R"({"id":"a_tricky","version":"1.0.0","sdk_api":"^1.0","state_schema":1})";
+  }
+  {
+    std::ofstream f(trickyDir / "scripts" / "main.luau");
+    f << R"(
+hooks.register("damage.calculate", function(ctx)
+  if ctx.weapon_id == "hang_mt" then
+    return setmetatable({}, { __index = function() while true do end end })
+  elseif ctx.weapon_id == "err_mt" then
+    return setmetatable({ damage = 42 }, { __index = function() error("escaped_index") end })
+  elseif ctx.weapon_id == "bad_types" then
+    return { damage = "99", critical = "yes" }
+  elseif ctx.weapon_id == "nan_val" then
+    return { damage = 0 / 0 }
+  end
+  return { damage = ctx.current_damage + 5 }
+end)
+
+hooks.register("spell.cast", function(ctx)
+  if ctx.spell_id == 1 then
+    return setmetatable({}, { __index = function() while true do end end })
+  elseif ctx.spell_id == 2 then
+    return setmetatable({ bonus_damage = 11 }, { __index = function() error("escaped_spell") end })
+  end
+  return { damage_scale = 2.0 }
+end)
+
+hooks.register("loot.roll", function(ctx)
+  if ctx.victim_symbol == "HANG" then
+    return setmetatable({
+      setmetatable({ item = "gothic:itmiswordraw" }, { __index = function() while true do end end })
+    }, { __index = function() while true do end end })
+  elseif ctx.victim_symbol == "ERR" then
+    return {
+      setmetatable({
+        item = "gothic:itmiswordraw",
+        props = setmetatable({ quality = 0.5 }, { __index = function() error("escaped_props") end }),
+      }, { __index = function() error("escaped_loot") end })
+    }
+  end
+  return {}
+end)
+
+hooks.register("item.tooltip", function(_ctx)
+  return setmetatable({
+    setmetatable({ label = "Raw", value = "Steel" }, { __index = function() while true do end end })
+  }, { __index = function() error("escaped_tip") end })
+end)
+)";
+  }
+  {
+    std::ofstream f(cleanDir / "mod.json");
+    f << R"({"id":"b_clean","version":"1.0.0","sdk_api":"^1.0","state_schema":1,"load_after":["a_tricky"]})";
+  }
+  {
+    std::ofstream f(cleanDir / "scripts" / "main.luau");
+    f << R"(
+hooks.register("damage.calculate", function(ctx)
+  return ctx.current_damage + 3
+end)
+)";
+  }
+
+  modkit::ContentRegistry reg;
+  std::string err;
+  ItemRecord rawSteel{};
+  rawSteel.name  = "Raw Steel";
+  rawSteel.value = 30;
+  require(reg.registerStockItem("gothic:itmiswordraw", 1001, rawSteel, err), err);
+
+  modkit::ModHostConfig cfg;
+  cfg.memoryLimitBytes     = 1024u * 1024u; // 1 MiB cap per mod
+  cfg.syncHookBudgetUs     = 2000u;
+  cfg.cpuBudgetUs          = 5000u;
+  cfg.quarantineFaultLimit = 10;
+  modkit::ModHost host(cfg);
+  std::vector<std::string> warnings;
+  require(host.loadFromDirectory(tmpDir, reg, warnings, err), "load phase4 protected test mods: " + err);
+
+  auto faultCountOf = [&](std::string_view id) -> uint32_t {
+    for(const auto& st : host.statuses())
+      if(st.id == id)
+        return st.faultCount;
+    require(false, "missing mod status");
+    return 0;
+    };
+
+  modkit::HeadlessWorldAdapter world(reg);
+  const auto hero   = world.addActor("PC_HERO", true);
+  const auto target = world.addActor("BDT_1", false);
+
+  // 1. damage.calculate: malicious __index (infinite loop + error) and bad types
+  modkit::DamageHookInput dmgIn;
+  dmgIn.attacker       = hero;
+  dmgIn.attackerSymbol = "PC_HERO";
+  dmgIn.victim         = target;
+  dmgIn.victimSymbol   = "BDT_1";
+  dmgIn.kind           = "melee";
+  dmgIn.baseDamage     = 20;
+
+  dmgIn.weaponId = "hang_mt";
+  const auto t0 = std::chrono::steady_clock::now();
+  const auto dHang = host.evaluateDamageCalculate(world, dmgIn);
+  const auto dtHangUs = std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now() - t0).count();
+  require(dHang.damage == 23 && !dHang.critical && dtHangUs < 50000,
+          "damage.calculate hang_mt must not invoke __index (base 20 + b_clean 3 = 23)");
+
+  dmgIn.weaponId = "err_mt";
+  const auto dErr = host.evaluateDamageCalculate(world, dmgIn);
+  require(dErr.damage == 45 && !dErr.critical,
+          "damage.calculate err_mt must read raw damage=42 + b_clean 3 = 45 without invoking __index");
+
+  dmgIn.weaponId = "bad_types";
+  const auto dBad = host.evaluateDamageCalculate(world, dmgIn);
+  require(dBad.damage == 23 && !dBad.critical,
+          "damage.calculate must ignore non-number/non-boolean fields (strict lua_type)");
+
+  dmgIn.weaponId = "nan_val";
+  const auto dNan = host.evaluateDamageCalculate(world, dmgIn);
+  require(dNan.damage == 23, "damage.calculate must ignore NaN damage");
+  require(faultCountOf("a_tricky") == 0, "metamethod tables must not trigger faults under raw access");
+
+  // 2. damage.calculate: OOM during context preparation -> isolated, sibling runs, next call recovers
+  dmgIn.weaponId = std::string(1536u * 1024u, 'W');
+  const auto dOom = host.evaluateDamageCalculate(world, dmgIn);
+  require(dOom.damage == 20, "both mods fail on 1.5 MiB weapon_id (> 1 MiB cap) leaving baseDamage=20 intact");
+  require(faultCountOf("a_tricky") == 1 && faultCountOf("b_clean") == 1,
+          "OOM during damage.calculate arg prep must be recorded as fault on affected mods");
+
+  dmgIn.weaponId = "normal_sword";
+  const auto dOk = host.evaluateDamageCalculate(world, dmgIn);
+  require(dOk.damage == 28, "next valid damage.calculate after OOM must succeed (20 + 5 + 3 = 28)");
+
+  // 3. spell.cast: malicious __index + OOM during arg prep + recovery
+  modkit::SpellCastHookInput splIn;
+  splIn.caster       = hero;
+  splIn.casterSymbol = "PC_HERO";
+  splIn.spellId      = 1;
+  const auto sHang = host.evaluateSpellCast(world, splIn);
+  require(!sHang.cancelled && std::fabs(sHang.damageScale - 1.f) < 1e-4f && sHang.bonusDamage == 0,
+          "spell.cast infinite __index must leave defaults untouched");
+
+  splIn.spellId = 2;
+  const auto sErr = host.evaluateSpellCast(world, splIn);
+  require(!sErr.cancelled && sErr.bonusDamage == 11,
+          "spell.cast throwing __index must read raw bonus_damage=11 without throwing");
+
+  splIn.spellId     = 3;
+  splIn.spellItemId = std::string(1536u * 1024u, 'S');
+  const auto sOom = host.evaluateSpellCast(world, splIn);
+  require(!sOom.cancelled && std::fabs(sOom.damageScale - 1.f) < 1e-4f && sOom.bonusDamage == 0,
+          "spell.cast OOM during context prep must return defaults");
+  require(faultCountOf("a_tricky") == 2, "spell.cast OOM must record fault #2");
+
+  splIn.spellItemId = "gothic:itru_firebolt";
+  const auto sOk = host.evaluateSpellCast(world, splIn);
+  require(std::fabs(sOk.damageScale - 2.f) < 1e-4f, "next valid spell.cast after OOM must apply scale 2.0");
+
+  // 4. loot.roll: malicious __index (outer, entry, props) + OOM during arg prep
+  modkit::LootRollInput lootIn;
+  lootIn.victim       = target;
+  lootIn.killer       = hero;
+  lootIn.killerSymbol = "PC_HERO";
+  lootIn.isMonster    = true;
+
+  lootIn.victimSymbol = "HANG";
+  const auto lHang = host.evaluateLootRoll(world, lootIn);
+  require(lHang.size() == 1 && lHang[0].itemId == "gothic:itmiswordraw" && lHang[0].count == 1,
+          "loot.roll infinite __index must decode raw entry without hanging");
+
+  lootIn.victimSymbol = "ERR";
+  const auto lErr = host.evaluateLootRoll(world, lootIn);
+  require(lErr.size() == 1 && lErr[0].props.has_value() && lErr[0].props->quality.has_value() &&
+          std::fabs(*lErr[0].props->quality - 0.5f) < 1e-4f,
+          "loot.roll throwing __index must decode raw props without throwing");
+
+  lootIn.victimSymbol = std::string(1536u * 1024u, 'L');
+  const auto lOom = host.evaluateLootRoll(world, lootIn);
+  require(lOom.empty() && faultCountOf("a_tricky") == 3,
+          "loot.roll OOM during context prep must isolate cleanly and return empty");
+
+  // 5. item.tooltip: malicious __index + OOM via item props + recovery
+  const auto rawUid = world.giveItem(hero, "gothic:itmiswordraw", 1, std::nullopt);
+  const auto tipOk = host.evaluateItemTooltip(world, hero, rawUid);
+  require(tipOk.size() == 1 && tipOk[0].label == "Raw" && tipOk[0].value == "Steel",
+          "item.tooltip malicious __index must decode raw label/value without hanging or throwing");
+
+  modkit::ItemInstanceProps hugeProps;
+  hugeProps.custom["blob"] = std::string(1536u * 1024u, 'T');
+  const auto hugeTipUid = world.giveItem(hero, "gothic:itmiswordraw", 1, hugeProps);
+  const auto tipOom = host.evaluateItemTooltip(world, hero, hugeTipUid);
+  require(tipOom.empty() && faultCountOf("a_tricky") == 4,
+          "item.tooltip OOM during props push must isolate cleanly");
+
+  const auto tipRec = host.evaluateItemTooltip(world, hero, rawUid);
+  require(tipRec.size() == 1 && tipRec[0].label == "Raw",
+          "next valid item.tooltip after OOM must succeed");
+
+  std::filesystem::remove_all(tmpDir, ec);
+  std::puts("PASS: Phase 4 protected args/results (OOM + malicious __index across all 4 hooks)");
+  }
+
 void testLiveWorldPhase4(const char* gameDir) {
   setenv("GOTHIC_AI", "0", 1);
   const auto modsDir = (repoRoot() / "mods" / "examples").string();
@@ -440,6 +654,7 @@ void testLiveWorldPhase4(const char* gameDir) {
 int main(int argc, const char** argv) {
   testEmberCombatHeadless();
   testSyncHookIsolationAndMicrobench();
+  testProtectedPhase4ArgsAndMetamethodResults();
   if(argc == 3 && std::string_view(argv[1]) == "--world") {
     testLiveWorldPhase4(argv[2]);
     }
