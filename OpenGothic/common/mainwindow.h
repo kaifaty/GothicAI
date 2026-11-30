@@ -32,6 +32,7 @@
 #include "ui/gameframe.h"
 #include "ui/dialogmenu.h"
 #include "ui/craftingmenu.h"
+#include "ui/modhudoverlay.h"
 #include "ui/modpanelmenu.h"
 #include "ui/inventorymenu.h"
 #include "ui/chapterscreen.h"
@@ -188,6 +189,7 @@ class MainWindow : public Tempest::Window {
     VideoWidget               video;
     InventoryMenu             inventory;
     CraftingMenu              crafting;
+    ModHudOverlay             modHud;
     ModPanelMenu              modPanel;
     DialogMenu                dialogs;
     DocumentMenu              document;

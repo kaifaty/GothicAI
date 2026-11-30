@@ -38,6 +38,7 @@
 #include "world/objects/item.h"
 #include "world/world.h"
 #include "world/aiqueue.h"
+#include "modkit/modhost.h"
 #include "modkit/worldadapter.h"
 #include "gothic.h"
 #include "marvin.h"
@@ -370,6 +371,65 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
       if(::Bench::craftingCommand)
         ::Bench::craftingCommand("close","");
       say("modui craft-close");
+      }
+    else if(sub=="equip-mod" && a.size()>2) {
+      const auto rtId = w.contentRegistry().runtimeIdOfItem(a[2]);
+      if(!rtId.has_value()) {
+        arenaAbort("modui equip-mod: unknown canonical item " + a[2]);
+        return;
+        }
+      Item* it = pl.getItem(size_t(*rtId));
+      if(it == nullptr)
+        it = pl.addItem(size_t(*rtId), 1);
+      if(it == nullptr) {
+        arenaAbort("modui equip-mod: failed to obtain item " + a[2]);
+        return;
+        }
+      pl.useItem(size_t(*rtId), 0, true);
+      say("modui equip-mod " + a[2]);
+      }
+    else if(sub=="panel-open" && a.size()>2) {
+      auto* mh = w.modHost();
+      if(mh == nullptr) {
+        arenaAbort("modui panel-open: modHost unavailable");
+        return;
+        }
+      modkit::RealWorldAdapter adapter(w);
+      mh->dispatchOpenPanel(adapter, a[2], pl.entityId());
+      const std::string st = ::Bench::craftingCommand ? ::Bench::craftingCommand("panel-status","") : "";
+      say("modui panel-open " + a[2] + " " + st);
+      if(st.find("active=1")==std::string::npos)
+        arenaAbort("modui panel-open: ModPanelMenu did not activate (" + st + ")");
+      }
+    else if(sub=="panel-action" && a.size()>2) {
+      if(!::Bench::craftingCommand) {
+        arenaAbort("modui panel-action: no hook");
+        return;
+        }
+      const std::string res = ::Bench::craftingCommand("panel-action", a[2]);
+      const std::string st  = ::Bench::craftingCommand("panel-status","");
+      say("modui panel-action " + a[2] + " " + res + " " + st);
+      if(res != "ok")
+        arenaAbort("modui panel-action failed for " + a[2] + " (" + st + ")");
+      }
+    else if(sub=="panel-status") {
+      const std::string st = ::Bench::craftingCommand ? ::Bench::craftingCommand("panel-status","") : "";
+      say("modui panel-status " + st);
+      if(a.size()>2 && a[2]=="require-preview" &&
+         (st.find("preview_draws=")==std::string::npos || st.find("preview_draws=0")!=std::string::npos))
+        arenaAbort("modui panel-status: expected 3D preview_draws > 0 (" + st + ")");
+      }
+    else if(sub=="panel-close") {
+      if(::Bench::craftingCommand)
+        ::Bench::craftingCommand("panel-close","");
+      say("modui panel-close");
+      }
+    else if(sub=="hud-status") {
+      const std::string st = ::Bench::craftingCommand ? ::Bench::craftingCommand("hud-status","") : "";
+      say("modui hud-status " + st);
+      if(a.size()>2 && a[2]=="require-active" &&
+         (st.find("count=")==std::string::npos || st.find("count=0")!=std::string::npos))
+        arenaAbort("modui hud-status: expected active mod HUD widgets (" + st + ")");
       }
     else if(sub=="save" && a.size()>2) {
       const std::string fname = "save_slot_" + a[2] + ".sav";

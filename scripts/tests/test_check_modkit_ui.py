@@ -57,5 +57,8 @@ def test_modkit_ui_bench_scenarios_exist() -> None:
     root = Path(__file__).resolve().parents[2]
     craft = root / "scripts/bench/modkit-crafting-ui.bench"
     mismatch = root / "scripts/bench/modkit-save-mismatch-ui.bench"
+    v11 = root / "scripts/bench/modkit-ui-v11.bench"
     assert craft.is_file() and "modui craft-open BSANVIL" in craft.read_text(encoding="utf-8")
     assert mismatch.is_file() and "shot save_mismatch_banner" in mismatch.read_text(encoding="utf-8")
+    v11_txt = v11.read_text(encoding="utf-8")
+    assert v11.is_file() and "shot mod_panel_v11" in v11_txt and "shot mod_hud_v11" in v11_txt

@@ -387,6 +387,7 @@ bool Marvin::exec(std::string_view v) {
         return false;
         }
       Gothic::inst().onCloseModPanel();
+      Gothic::inst().onClearModHud("");
       std::string report;
       const bool ok = mh->reloadScripts(report);
       if(ok)
@@ -407,6 +408,8 @@ bool Marvin::exec(std::string_view v) {
         print("Unknown mod: " + std::string(ret.argv[0]));
         return false;
         }
+      if(!en)
+        Gothic::inst().onClearModHud(ret.argv[0]);
       print(std::string(ret.argv[0]) + (en ? ": enabled" : ": disabled"));
       return true;
       }

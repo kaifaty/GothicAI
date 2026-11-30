@@ -99,7 +99,7 @@ MainWindow::MainWindow(Device& device)
       rootMenu.setPlayer(*pl);
     clearInput();
     };
-  Bench::craftingCommand = [this](std::string_view op, std::string_view /*arg*/) -> std::string {
+  Bench::craftingCommand = [this](std::string_view op, std::string_view arg) -> std::string {
     if(op=="exec")
       return crafting.benchCraftSelected() ? "ok" : "failed";
     if(op=="status")
@@ -108,6 +108,16 @@ MainWindow::MainWindow(Device& device)
       crafting.close();
       return "ok";
       }
+    if(op=="panel-action")
+      return modPanel.benchTriggerAction(arg) ? "ok" : "failed";
+    if(op=="panel-status")
+      return modPanel.statusSummary();
+    if(op=="panel-close") {
+      modPanel.close();
+      return "ok";
+      }
+    if(op=="hud-status")
+      return modHud.statusSummary();
     return "unknown";
     };
 
@@ -195,6 +205,7 @@ MainWindow::~MainWindow() {
   device.waitIdle();
   takeWidget(&dialogs);
   takeWidget(&crafting);
+  takeWidget(&modHud);
   takeWidget(&modPanel);
   takeWidget(&inventory);
   takeWidget(&chapter);
@@ -219,6 +230,7 @@ float MainWindow::uiScale() const {
 
 void MainWindow::setupUi() {
   setLayout(new StackLayout());
+  addWidget(&modHud);
   addWidget(&document);
   addWidget(&dialogs);
   addWidget(&crafting);
@@ -246,6 +258,14 @@ void MainWindow::setupUi() {
   Gothic::inst().onOpenCrafting.bind(&crafting,&CraftingMenu::open);
   Gothic::inst().onShowModPanel.bind(&modPanel,&ModPanelMenu::show);
   Gothic::inst().onCloseModPanel.bind(&modPanel,&ModPanelMenu::close);
+  Gothic::inst().onSetModHud.bind(&modHud,&ModHudOverlay::setWidget);
+  Gothic::inst().onRemoveModHud.bind(&modHud,&ModHudOverlay::removeWidget);
+  Gothic::inst().onClearModHud.bind(&modHud,&ModHudOverlay::clearForMod);
+  modHud.setSuppressedCheck([this]() {
+    return crafting.isActive() || modPanel.isActive() || inventory.isActive() ||
+           dialogs.isActive() || document.isActive() || chapter.isActive() ||
+           video.isActive() || rootMenu.isActive();
+    });
   }
 
 void MainWindow::paintEvent(PaintEvent& event) {
@@ -1468,7 +1488,7 @@ Attachment MainWindow::screenshotWithUi(Attachment&& reuse) {
   CommandBuffer cmd;
   {
   auto enc = cmd.startEncoding(device);
-  drawGameFrame(renderer,img,enc,cmdId,uiMesh[cmdId],numMesh[cmdId],inventory,crafting,video);
+  drawGameFrame(renderer,img,enc,cmdId,uiMesh[cmdId],numMesh[cmdId],inventory,crafting,modPanel,video);
   }
   auto sync = device.submit(cmd);
   sync.wait();
@@ -1539,12 +1559,15 @@ void MainWindow::onStartLoading() {
   player   .clearInput();
   inventory.onWorldChanged();
   crafting .onWorldChanged();
+  modPanel .onWorldChanged();
+  modHud   .onWorldChanged();
   dialogs  .onWorldChanged();
   }
 
 void MainWindow::onWorldLoaded() {
   crafting.onWorldChanged();
-  modPanel.close();
+  modPanel.onWorldChanged();
+  modHud  .onWorldChanged();
   dMouse = Point();
   if(Bench::isActive())
     Log::i("[bench] drawable ",frameW(),"x",frameH());
@@ -1590,6 +1613,7 @@ void MainWindow::onWorldLoaded() {
 void MainWindow::onSessionExit() {
   crafting.close();
   modPanel.close();
+  modHud  .onWorldChanged();
   rootMenu.setMainMenu();
   }
 
@@ -1827,7 +1851,8 @@ void MainWindow::render(){
     const bool pipeFrame = CommandLine::renderPipelineEnabled() && !capture && wview!=nullptr && camera!=nullptr &&
                            Gothic::inst().checkLoading()==Gothic::LoadState::Idle &&
                            !video.isActive() && !Bench::filming() &&
-                           inventory.isOpen()==InventoryMenu::State::Closed && !crafting.isActive();
+                           inventory.isOpen()==InventoryMenu::State::Closed && !crafting.isActive() &&
+                           !(modPanel.isActive() && modPanel.hasPreview());
     if(pipeFrame && !recordTh.joinable())
       recordTh = std::thread(&MainWindow::recordLoop,this);
     if(pipeFrame) {
@@ -1853,7 +1878,7 @@ void MainWindow::render(){
       {
       FrameProfile::Scope timing(FrameProfile::Zone::Encode);
       auto enc = cmd.startEncoding(device);
-      drawGameFrame(renderer,frameImage(),enc,cmdId,uiMesh[cmdId],numMesh[cmdId],inventory,crafting,video);
+      drawGameFrame(renderer,frameImage(),enc,cmdId,uiMesh[cmdId],numMesh[cmdId],inventory,crafting,modPanel,video);
       }
       { FrameProfile::Scope timing(FrameProfile::Zone::Submit); sync = device.submit(cmd); }
       profile.flag(FrameProfile::Flag::SubmitCompleted);

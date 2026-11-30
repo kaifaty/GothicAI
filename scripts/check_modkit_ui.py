@@ -8,6 +8,10 @@ Runs two deterministic bench passes via `scripts/bench.sh`:
      asserts inventory counts (2x ember_blade, 0x itmiswordraw), and saves v58 `save_slot_7.sav`.
   2. `modkit-save-mismatch-ui.bench` loading that v58 save with `ember_smithing` disabled:
      verifies the `[modkit] save mod mismatch` log and captures `save_mismatch_banner.png`.
+  3. `modkit-ui-v11.bench` with `mods/examples` (excluding `faulty_listener`):
+     forges & equips Ember Blade, opens `ember_combat:smith_codex` (v1.1 declarative widget tree +
+     3D `item_preview`), captures `mod_panel_v11.png`, closes the panel, verifies persistent
+     `ember_combat:ember_hud@top_right`, and captures `mod_hud_v11.png`.
 
 Outputs screenshots and logs into `--out` (default: `.bench-out/modkit-ui`).
 """
@@ -78,6 +82,7 @@ def main(argv: list[str] | None = None) -> int:
     out_root = args.out.resolve()
     craft_out = out_root / "crafting"
     mismatch_out = out_root / "save-mismatch"
+    ui_v11_out = out_root / "ui-v11"
     mods_dir = ROOT / "mods/examples"
 
     # Pass 1: CraftingMenu 3D preview + craft flow + v58 save
@@ -156,11 +161,40 @@ def main(argv: list[str] | None = None) -> int:
     shot_mismatch = mismatch_out / "save_mismatch_banner.png"
     w4, h4, d4 = _png_info(shot_mismatch)
 
+    # Pass 3: Mod-UI v1.1 declarative panel (cards/bars/badges/3D item_preview) + persistent HUD overlay
+    _run_bench(
+        "modkit-ui-v11",
+        ui_v11_out,
+        {
+            "WORLD": "NEWWORLD.ZEN",
+            "OPENGOTHIC_MODS": str(mods_dir),
+            "OPENGOTHIC_MODS_DISABLED": "faulty_listener",
+        },
+        host=args.host,
+        window=args.window,
+        no_build=True,
+    )
+
+    v11_bench_log = (ui_v11_out / "bench.log").read_text(encoding="utf-8", errors="replace")
+    if _max_preview_draws(v11_bench_log) <= 0:
+        raise AssertionError(f"Pass 3 did not record ModPanelMenu 3D preview_draws > 0 in {ui_v11_out / 'bench.log'}")
+    if "ember_combat:ember_hud@top_right" not in v11_bench_log:
+        raise AssertionError("Pass 3 bench.log missing active 'ember_combat:ember_hud@top_right' HUD widget")
+
+    shot_panel = ui_v11_out / "mod_panel_v11.png"
+    shot_hud = ui_v11_out / "mod_hud_v11.png"
+    w5, h5, d5 = _png_info(shot_panel)
+    w6, h6, d6 = _png_info(shot_hud)
+    if d5 == d6:
+        raise AssertionError(f"Expected distinct panel & HUD screenshots, got identical digest {d5}")
+
     print("PASS: Modkit visual UI verification")
     print(f"  craft_ready:          {shot_ready} ({w1}x{h1}, sha256:{d1})")
     print(f"  craft_after_1:        {shot_after_1} ({w2}x{h2}, sha256:{d2})")
     print(f"  craft_empty:          {shot_empty} ({w3}x{h3}, sha256:{d3})")
     print(f"  save_mismatch_banner: {shot_mismatch} ({w4}x{h4}, sha256:{d4})")
+    print(f"  mod_panel_v11:        {shot_panel} ({w5}x{h5}, sha256:{d5})")
+    print(f"  mod_hud_v11:          {shot_hud} ({w6}x{h6}, sha256:{d6})")
     return 0
 
 

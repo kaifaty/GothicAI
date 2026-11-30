@@ -302,6 +302,18 @@ void RealWorldAdapter::closePanel() {
   GameHost::inst().closeModPanel();
   }
 
+void RealWorldAdapter::setHudWidget(const HudWidgetSpec& spec) {
+  GameHost::inst().setModHud(spec);
+  }
+
+void RealWorldAdapter::removeHudWidget(std::string_view id) {
+  GameHost::inst().removeModHud(id);
+  }
+
+void RealWorldAdapter::clearModHud(std::string_view modId) {
+  GameHost::inst().clearModHud(modId);
+  }
+
 // --- HeadlessWorldAdapter ---
 
 HeadlessWorldAdapter::HeadlessWorldAdapter(const ContentRegistry& reg) : registry(reg) {}
@@ -587,6 +599,44 @@ void HeadlessWorldAdapter::showPanel(const PanelSpec& spec) {
 void HeadlessWorldAdapter::closePanel() {
   currentPanel.reset();
   ++panelCloses;
+  }
+
+void HeadlessWorldAdapter::setHudWidget(const HudWidgetSpec& spec) {
+  if(!spec.visible) {
+    hudWidgets.erase(spec.id);
+    return;
+    }
+  const bool exists = hudWidgets.find(spec.id) != hudWidgets.end();
+  if(!exists) {
+    if(hudWidgets.size() >= UiLimits::MaxHudTotal)
+      return;
+    size_t perMod = 0;
+    for(const auto& [k, v] : hudWidgets) {
+      (void)k;
+      if(v.ownerMod == spec.ownerMod)
+        ++perMod;
+      }
+    if(perMod >= UiLimits::MaxHudPerMod)
+      return;
+    }
+  hudWidgets[spec.id] = spec;
+  }
+
+void HeadlessWorldAdapter::removeHudWidget(std::string_view id) {
+  hudWidgets.erase(std::string(id));
+  }
+
+void HeadlessWorldAdapter::clearModHud(std::string_view modId) {
+  if(modId.empty()) {
+    hudWidgets.clear();
+    return;
+    }
+  for(auto it = hudWidgets.begin(); it != hudWidgets.end(); ) {
+    if(it->second.ownerMod == modId)
+      it = hudWidgets.erase(it);
+    else
+      ++it;
+    }
   }
 
 } // namespace modkit

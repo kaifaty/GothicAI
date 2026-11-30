@@ -26,6 +26,7 @@ class IdGenerator;
 class ModHost;
 struct ModFact;
 struct PanelSpec;
+struct HudWidgetSpec;
 struct QuestRuntimeState;
 }
 
@@ -102,6 +103,9 @@ class GameHost {
     virtual void emitModCatalogChanged() {}
     virtual void showModPanel(const modkit::PanelSpec&) {}
     virtual void closeModPanel() {}
+    virtual void setModHud(const modkit::HudWidgetSpec&) {}
+    virtual void removeModHud(std::string_view) {}
+    virtual void clearModHud(std::string_view) {}
 
   protected:
     GameHost() { instance = this; }
