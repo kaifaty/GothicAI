@@ -151,3 +151,58 @@ def test_verify_and_pack_catalog_examples(tmp_path: Path, capsys) -> None:
         zf.writestr("evil/mod.json", json.dumps({"id": "evil", "version": "1.0.0"}))
         zf.writestr("../escape.txt", "nope")
     assert gothic_mod.main(["verify", str(evil)]) != 0
+
+
+def test_pack_catalog_exclude_merge_and_validate_community_catalog(tmp_path: Path, capsys) -> None:
+    # Repo community catalog must always be valid.
+    community = REPO_ROOT / "mods" / "community-catalog.json"
+    assert community.is_file()
+    assert gothic_mod.main(["validate-catalog", str(community)]) == 0
+    capsys.readouterr()
+
+    extra = tmp_path / "extra.json"
+    extra.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "mods": [
+                    {
+                        "id": "community_pack",
+                        "version": "1.0.0",
+                        "sdk_api": "^1.4",
+                        "title": "Community Pack",
+                        "url": "https://github.com/alice/community-pack/releases/download/v1.0.0/community_pack-1.0.0.gmod",
+                        "sha256": "a" * 64,
+                        "size_bytes": 4096,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    out_dir = tmp_path / "store"
+    assert (
+        gothic_mod.main(
+            [
+                "pack-catalog",
+                str(REPO_ROOT / "mods" / "examples"),
+                str(out_dir),
+                "--exclude",
+                "faulty_listener",
+                "--merge-catalog",
+                str(extra),
+                "--base-url",
+                "https://github.com/kaifaty/GothicAI/releases/download/mods-catalog",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+
+    cat_path = out_dir / "catalog.json"
+    assert gothic_mod.main(["validate-catalog", str(cat_path)]) == 0
+    cat = json.loads(cat_path.read_text(encoding="utf-8"))
+    ids = {m["id"] for m in cat["mods"]}
+    assert "faulty_listener" not in ids
+    assert {"ember_smithing", "guild_renown", "ember_combat", "forge_trial", "community_pack"} == ids

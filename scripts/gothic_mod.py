@@ -11,6 +11,7 @@ Commands:
   pack <mod_dir> <out_zip>              Package a validated mod directory into a deterministic .gmod/.zip archive.
   verify <archive> [--sha256 <hex>]     Validate a .gmod/.zip archive offline and verify optional SHA-256.
   pack-catalog <mods_dir> <out_dir>     Package all mods in a directory and write a catalog.json release index.
+  validate-catalog <catalog_json>       Validate a catalog.json or community-catalog.json file.
 """
 
 from __future__ import annotations
@@ -430,12 +431,76 @@ def cmd_verify(args: argparse.Namespace) -> int:
     return 0
 
 
+def validate_catalog_data(data: object, *, label: str = "catalog.json", require_url: bool = True) -> list[str]:
+    errors: list[str] = []
+    if not isinstance(data, dict):
+        return [f"{label}: root must be a JSON object"]
+    if data.get("schema_version") != 1:
+        errors.append(f"{label}: schema_version must be 1")
+    mods = data.get("mods")
+    if not isinstance(mods, list):
+        return [*errors, f"{label}: 'mods' must be a list"]
+
+    seen: set[str] = set()
+    for idx, entry in enumerate(mods):
+        prefix = f"{label}: mods[{idx}]"
+        if not isinstance(entry, dict):
+            errors.append(f"{prefix}: entry must be an object")
+            continue
+        mod_id = entry.get("id")
+        if not isinstance(mod_id, str) or not MOD_ID_RE.fullmatch(mod_id):
+            errors.append(f"{prefix}: invalid id {mod_id!r}")
+        elif mod_id in seen:
+            errors.append(f"{prefix}: duplicate mod id '{mod_id}'")
+        else:
+            seen.add(mod_id)
+        version = entry.get("version")
+        if not isinstance(version, str) or not version.strip():
+            errors.append(f"{prefix}: missing string 'version'")
+        url = entry.get("url")
+        if require_url or url is not None:
+            if not isinstance(url, str) or not url.startswith("https://") or len(url) <= len("https://"):
+                errors.append(f"{prefix}: 'url' must be a valid https:// URL ({url!r})")
+        sha = entry.get("sha256")
+        if not isinstance(sha, str) or not SHA256_RE.fullmatch(sha.strip().lower()):
+            errors.append(f"{prefix}: 'sha256' must be 64 lowercase hex chars")
+        for list_field in ("dependencies", "load_after", "conflicts", "tags"):
+            val = entry.get(list_field)
+            if val is not None and (not isinstance(val, list) or not all(isinstance(x, str) and x for x in val)):
+                errors.append(f"{prefix}: '{list_field}' must be a list of non-empty strings")
+    return errors
+
+
+def cmd_validate_catalog(args: argparse.Namespace) -> int:
+    path = Path(args.catalog_json).resolve()
+    if not path.is_file():
+        print(f"Error: catalog file not found: {path}", file=sys.stderr)
+        return 1
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        print(f"ERROR: {path}: invalid JSON ({exc})", file=sys.stderr)
+        return 1
+    errors = validate_catalog_data(data, label=path.name, require_url=not args.allow_missing_url)
+    if errors:
+        for err in errors:
+            print(f"ERROR: {err}", file=sys.stderr)
+        return 1
+    mods = data.get("mods", [])
+    print(f"Validated catalog {path.name} ({len(mods)} mod(s))")
+    return 0
+
+
 def cmd_pack_catalog(args: argparse.Namespace) -> int:
     mods_dir = Path(args.mods_dir).resolve()
     if not mods_dir.is_dir():
         print(f"Error: directory not found: {mods_dir}", file=sys.stderr)
         return 1
-    mod_dirs = sorted(p for p in mods_dir.iterdir() if p.is_dir() and (p / "mod.json").is_file())
+    excluded = {m.strip() for m in (args.exclude or []) if m and m.strip()}
+    mod_dirs = sorted(
+        p for p in mods_dir.iterdir()
+        if p.is_dir() and (p / "mod.json").is_file() and p.name not in excluded
+    )
     if not mod_dirs:
         print(f"Error: no mod.json found in {mods_dir}", file=sys.stderr)
         return 1
@@ -444,10 +509,13 @@ def cmd_pack_catalog(args: argparse.Namespace) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     base_url = (args.base_url or "").rstrip("/")
     entries: list[dict[str, object]] = []
+    seen_ids: set[str] = set()
     for mod_dir in mod_dirs:
         try:
             raw_manifest = json.loads((mod_dir / "mod.json").read_text(encoding="utf-8"))
             mod_id = str(raw_manifest.get("id", mod_dir.name))
+            if mod_id in excluded:
+                continue
             version = str(raw_manifest.get("version", "0.0.0")).strip()
             filename = f"{mod_id}-{version}.gmod"
             manifest, digest, size_bytes = _pack_mod_dir(mod_dir, out_dir / filename)
@@ -468,10 +536,35 @@ def cmd_pack_catalog(args: argparse.Namespace) -> int:
             "file": filename,
             "sha256": digest,
             "size_bytes": size_bytes,
+            "author": str(manifest.get("author") or "GothicAI"),
         }
         if base_url:
             entry["url"] = f"{base_url}/{filename}"
         entries.append(entry)
+        seen_ids.add(str(manifest["id"]))
+
+    for extra_path_str in (args.merge_catalog or []):
+        extra_path = Path(extra_path_str).resolve()
+        if not extra_path.is_file():
+            print(f"ERROR: merge catalog not found: {extra_path}", file=sys.stderr)
+            return 1
+        try:
+            extra_data = json.loads(extra_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            print(f"ERROR: {extra_path}: invalid JSON ({exc})", file=sys.stderr)
+            return 1
+        extra_errors = validate_catalog_data(extra_data, label=extra_path.name, require_url=True)
+        if extra_errors:
+            for err in extra_errors:
+                print(f"ERROR: {err}", file=sys.stderr)
+            return 1
+        for item in extra_data.get("mods", []):
+            cid = str(item["id"])
+            if cid in seen_ids:
+                print(f"ERROR: duplicate mod id '{cid}' while merging {extra_path.name}", file=sys.stderr)
+                return 1
+            seen_ids.add(cid)
+            entries.append(item)
 
     entries.sort(key=lambda item: str(item["id"]))
     catalog = {
@@ -532,7 +625,23 @@ def main(argv: list[str] | None = None) -> int:
     p_cat.add_argument("mods_dir", help="Directory containing mod folders")
     p_cat.add_argument("out_dir", help="Output directory for .gmod packages and catalog.json")
     p_cat.add_argument("--base-url", default="", help="Optional HTTPS base URL prefix for catalog entries")
+    p_cat.add_argument("--exclude", action="append", default=[], help="Mod ID/folder to exclude (repeatable)")
+    p_cat.add_argument(
+        "--merge-catalog",
+        action="append",
+        default=[],
+        help="Additional community catalog.json to validate and merge (repeatable)",
+    )
     p_cat.set_defaults(func=cmd_pack_catalog)
+
+    p_vcat = sub.add_parser("validate-catalog", help="Validate a catalog.json / community-catalog.json file")
+    p_vcat.add_argument("catalog_json", help="Path to catalog JSON file")
+    p_vcat.add_argument(
+        "--allow-missing-url",
+        action="store_true",
+        help="Allow entries without https:// url (e.g. offline catalog)",
+    )
+    p_vcat.set_defaults(func=cmd_validate_catalog)
 
     args = parser.parse_args(argv)
     return int(args.func(args))

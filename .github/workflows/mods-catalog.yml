@@ -1,0 +1,77 @@
+# Validates community catalog PRs and publishes deterministic .gmod packages + catalog.json
+# to the rolling `mods-catalog` GitHub Release (used by the launcher's GitHub Mod Store).
+name: Mods Catalog
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "mods/examples/**"
+      - "mods/community-catalog.json"
+      - "scripts/gothic_mod.py"
+      - ".github/workflows/mods-catalog.yml"
+  pull_request:
+    paths:
+      - "mods/examples/**"
+      - "mods/community-catalog.json"
+      - "scripts/gothic_mod.py"
+      - ".github/workflows/mods-catalog.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mods-catalog-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate community catalog
+        run: python3 scripts/gothic_mod.py validate-catalog mods/community-catalog.json
+      - name: Dry-run pack official mods and verify every .gmod
+        run: |
+          python3 scripts/gothic_mod.py pack-catalog mods/examples dist/mods \
+            --exclude faulty_listener \
+            --merge-catalog mods/community-catalog.json \
+            --base-url "https://github.com/${{ github.repository }}/releases/download/mods-catalog"
+          python3 scripts/gothic_mod.py validate-catalog dist/mods/catalog.json
+          for pkg in dist/mods/*.gmod; do
+            python3 scripts/gothic_mod.py verify "$pkg"
+          done
+
+  publish:
+    if: github.repository == 'kaifaty/GothicAI' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build official .gmod packages and merged catalog.json
+        run: |
+          python3 scripts/gothic_mod.py pack-catalog mods/examples dist/mods \
+            --exclude faulty_listener \
+            --merge-catalog mods/community-catalog.json \
+            --base-url "https://github.com/kaifaty/GothicAI/releases/download/mods-catalog"
+          python3 scripts/gothic_mod.py validate-catalog dist/mods/catalog.json
+      - name: Publish rolling mods-catalog GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view mods-catalog >/dev/null 2>&1; then
+            gh release upload mods-catalog dist/mods/*.gmod dist/mods/catalog.json --clobber
+          else
+            gh release create mods-catalog dist/mods/*.gmod dist/mods/catalog.json \
+              --title "GothicAI Mod Catalog" \
+              --notes "Deterministic .gmod packages and catalog.json index for the GothicAI Launcher GitHub Mod Store."
+          fi

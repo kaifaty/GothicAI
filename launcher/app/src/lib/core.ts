@@ -24,7 +24,7 @@ export type Settings = {
     voxcpm_url: string | null;
     loudness: number | "none" | null;
   };
-  mods: { enabled: boolean; dir: string | null; disabled: string[] };
+  mods: { enabled: boolean; dir: string | null; disabled: string[]; catalog_url: string | null };
   paths: { repo: string | null; uv: string | null; game_bin: string | null; game_home: string | null };
 };
 
@@ -58,6 +58,31 @@ export type ModExportResult = {
   path: string;
   sha256: string;
   size_bytes: number;
+};
+
+export type CatalogEntry = {
+  id: string;
+  version: string;
+  sdk_api: string;
+  title: string;
+  description: string;
+  dependencies: string[];
+  load_after: string[];
+  conflicts: string[];
+  url: string;
+  sha256: string;
+  size_bytes: number;
+  author: string;
+  tags: string[];
+  homepage: string;
+  installed_version: string | null;
+  status: "not_installed" | "installed" | "update_available";
+};
+
+export type CatalogView = {
+  source: string;
+  url: string;
+  mods: CatalogEntry[];
 };
 
 export type Health = { ok: boolean; service?: string; game?: boolean; providers?: { name: string; ok?: boolean }[] };
