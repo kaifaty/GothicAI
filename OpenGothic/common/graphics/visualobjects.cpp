@@ -475,12 +475,15 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     }
   if(type==DrawCommands::Static && FoliageTree::isTree(mat.foliage)) {
     for(uint32_t i=0; i<obj.clusterCount; ++i)
-      clustersMem[obj.clusterId+i].historyGeneration |= DrawClusters::HistoryStatic;
+      clustersMem.setHistoryStatic(obj.clusterId+i);
     }
   if(MeshLevels::vsmFrameStatsEnabled() &&
      std::ranges::any_of(mesh.sub, [](const auto& sub) { return FoliageTree::isTree(sub.material.foliage); })) {
-    for(uint32_t i=0; i<obj.clusterCount; ++i)
-      clustersMem[obj.clusterId+i].shadowCommandId |= DrawClusters::ShadowVisual;
+    for(uint32_t i=0; i<obj.clusterCount; ++i) {
+      auto sc = clustersMem.shadow(obj.clusterId+i);
+      sc.commandId |= DrawClusters::ShadowVisual;
+      clustersMem.setShadow(obj.clusterId+i, sc);
+      }
     }
 
   obj.textureCategory=staticDraw ? Resources::TextureCategory::Static : Resources::TextureCategory::Dynamic;
@@ -1266,38 +1269,40 @@ void VisualObjects::preFrameUpdateLevels() {
       FrameProfile::add(FrameProfile::Amount::LevelsComputed,1);
     }
     auto& c = clustersMem[obj.clusterId];
+    auto  sc = clustersMem.shadow(obj.clusterId);
     const auto command = level.impostor() ? obj.impostorShadowCmd : obj.cmdId;
     const bool separateShadow = shadowLevel!=level.glb;
-    uint32_t shadowCommand = separateShadow ? obj.cmdId : (c.shadowCommandId & 0xFFFFu);
+    uint32_t shadowCommand = separateShadow ? obj.cmdId : (sc.commandId & 0xFFFFu);
     shadowCommand |= sunFlags;
-    if(vsmStats && (c.shadowCommandId & (DrawClusters::ShadowVisual | DrawClusters::ShadowCoarse))!=0) {
+    if(vsmStats && (sc.commandId & (DrawClusters::ShadowVisual | DrawClusters::ShadowCoarse))!=0) {
       shadowCommand |= shadowCoarse ? DrawClusters::ShadowCoarse : DrawClusters::ShadowVisual;
       if(probeChanged)
         shadowCommand |= DrawClusters::ShadowProbeChanged;
       }
     if(level==obj.level && c.commandId==command && shadowLevel==obj.shadowLevel &&
-       c.shadowCommandId==shadowCommand)
+       sc.commandId==shadowCommand)
       continue;
     obj.level = level;
     obj.shadowLevel = shadowLevel;
     const auto range = drawnMeshlets(obj);
     if(c.commandId!=command || c.firstMeshlet!=range.first || c.meshletCount!=(obj.visible ? range.second : 0u)) {
-      constexpr auto typeMask = DrawClusters::HistoryStatic;
-      c.historyGeneration = (c.historyGeneration & typeMask) | ((c.historyGeneration+1) & ~typeMask);
+      clustersMem.bumpHistory(obj.clusterId);
+      c.commandId    = command;
+      c.firstMeshlet = range.first;
+      c.meshletCount = obj.visible ? range.second : 0u;
+      clustersMem.markClusters(obj.clusterId);
       }
-    c.commandId    = command;
-    c.firstMeshlet = range.first;
-    c.meshletCount = obj.visible ? range.second : 0u;
-    c.shadowCommandId = shadowCommand;
+    sc.commandId = shadowCommand;
     if(separateShadow) {
       const auto shadow = mesh->levelMeshlets(obj.iboOff, obj.iboLen, shadowLevel);
-      c.shadowFirstMeshlet = shadow.first;
-      c.shadowMeshletCount = shadow.second;
+      sc.firstMeshlet = shadow.first;
+      sc.meshletCount = shadow.second;
       // The regular command has room for the full GLB, even when the impostor command only reserves the last one.
       } else {
-      c.shadowMeshletCount = 0;
+      sc.firstMeshlet = 0;
+      sc.meshletCount = 0;
       }
-    clustersMem.markClusters(obj.clusterId);
+    clustersMem.setShadow(obj.clusterId, sc);
     }
   // the objects of the first submesh of their meshes: one an object with levels, a spruce of bark and boughs once
   FrameProfile::add(FrameProfile::Amount::MeshLevel0, count[0]);

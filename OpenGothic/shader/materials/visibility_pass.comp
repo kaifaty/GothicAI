@@ -64,6 +64,12 @@ const uint L_ClusterLevelIndex = 8;
 const uint L_ClusterLevel = 9;
 #include "materials/cluster_lod.glsl"
 
+#if !defined(MAIN_VIEW)
+const uint L_ClusterShadowIndex = 10;
+const uint L_ClusterShadow      = 11;
+#include "materials/cluster_shadow.glsl"
+#endif
+
 #if defined(TREE_BOUGH_LOD)
 #include "materials/tree_bough_visibility.glsl"
 #include "materials/tree_bough_dissolve.glsl"
@@ -77,8 +83,9 @@ bool boughWholeBox;
 layout(binding = 11, std430) writeonly buffer HiZDecisions { uint hizDecisions[]; };
 #endif
 #if defined(HIZ_HISTORY)
-layout(binding = 11, std430) writeonly buffer HistoryStatus { uint historyStatus[]; };
-layout(binding = 12, std430) readonly buffer HistoryCommands { uvec4 historyCmd[]; };
+layout(binding = 11, std430) writeonly buffer HistoryStatus   { uint  historyStatus[];  };
+layout(binding = 12, std430) readonly  buffer HistoryCommands { uvec4 historyCmd[];     };
+layout(binding = 15, std430) readonly  buffer ClusterHistory  { uint  clusterHistory[]; };
 #endif
 
 float hiZFetch(in sampler2D hiZ, in ivec2 ibbox[2]) {
@@ -370,7 +377,7 @@ void runCluster(const uint clusterId) {
 
 #if !defined(MAIN_VIEW)
   if((scene.viewFlags & VF_SHADOW)!=0u)
-    cluster = shadowCluster(cluster);
+    cluster = shadowCluster(clusterId, cluster);
 #endif
 
   const uint commandId  = cluster.bucketId_commandId & 0xFFFF;
@@ -401,14 +408,14 @@ void runCluster(const uint clusterId) {
   const uint debugLevel = historyDraw ? ((clusterId+1u) | (drawLevel<<24u)) : drawLevel;
 #if defined(TREE_BOUGH_LOD)
   if(historyDraw) {
-    uint status = 1u | ((cluster.historyGeneration & 0x80000000u)!=0u ? 32u : 0u);
+    uint status = 1u | ((clusterHistory[clusterId] & 0x80000000u)!=0u ? 32u : 0u);
     if(treeJoint)
       status |= 32u | 64u; // use the same late-only scheduling as the crown
     historyStatus[clusterId] = status;
     }
 #else
   if(historyDraw)
-    historyStatus[clusterId] = 1u | ((cluster.historyGeneration & 0x80000000u)!=0u ? 32u : 0u);
+    historyStatus[clusterId] = 1u | ((clusterHistory[clusterId] & 0x80000000u)!=0u ? 32u : 0u);
 #endif
 #elif defined(MAIN_VIEW) && !defined(LARGE)
   const uint debugLevel = push.lodDebug != 0u ? level : 0u;

@@ -658,10 +658,12 @@ class GpuVisibilityCut {
         require(pipelines[i].sizeofBuffer(5, 2)==2*sizeof(DrawClusters::Cluster),"visibility shader cluster stride");
         require(pipelines[i].sizeofBuffer(9, 1)==sizeof(PackedMesh::ClusterLevel),"visibility shader level record stride");
         }
+      require(pipelines[0].sizeofBuffer(11, 2)==2*sizeof(DrawClusters::ShadowCluster),"visibility shader shadow record stride");
 
       std::vector<DrawClusters::Cluster> clusters(meshlets.size()*std::max(size_t(1),instances.size()));
-      std::vector<uint32_t> order(clusters.size()), levelIndex(clusters.size());
+      std::vector<uint32_t> order(clusters.size()), levelIndex(clusters.size()), shadowIndex(clusters.size());
       std::vector<PackedMesh::ClusterLevel> levels;
+      std::vector<DrawClusters::ShadowCluster> shadows(1);
       levels.reserve(meshlets.size());
       std::iota(order.begin(),order.end(),0u);
       const auto sphere=[](const ClusterLod::Sphere& s) {
@@ -683,13 +685,12 @@ class GpuVisibilityCut {
         // A discrete tree in the same dispatch keeps its own shadow range and command.
         order.push_back(uint32_t(clusters.size()));
         levelIndex.push_back(0);
+        shadowIndex.push_back(1);
         auto& tree=clusters.emplace_back();
         tree.r=1.f;
         tree.firstMeshlet=meshletCount;
         tree.meshletCount=1;
-        tree.shadowFirstMeshlet=meshletCount+1;
-        tree.shadowMeshletCount=1;
-        tree.shadowCommandId=1;
+        shadows[0]={meshletCount+1,1,1,0};
         }
 
       // A zero view-project matrix makes the instance's box take the near-plane fallback.
@@ -709,6 +710,8 @@ class GpuVisibilityCut {
       orderBuf=device.ssbo(order);
       levelIndices=device.ssbo(levelIndex);
       records=device.ssbo(levels);
+      shadowIndices=device.ssbo(shadowIndex);
+      shadowRecords=device.ssbo(shadows);
       payload=device.ssbo(Tempest::Uninitialized,clusters.size()*sizeof(Payload));
       count=uint32_t(clusters.size());
       }
@@ -746,6 +749,10 @@ class GpuVisibilityCut {
           encoder.setBinding(7,hiZ);
           encoder.setBinding(8,levelIndices);
           encoder.setBinding(9,records);
+          if(pass==0) {
+            encoder.setBinding(10,shadowIndices);
+            encoder.setBinding(11,shadowRecords);
+            }
           if(pass==1)
             encoder.setBinding(10,dummy);
           encoder.setPipeline(pipelines[pass]);
@@ -784,7 +791,8 @@ class GpuVisibilityCut {
       };
     Tempest::Device& device;
     std::array<Tempest::ComputePipeline,3> pipelines;
-    Tempest::StorageBuffer scene,shadowScene,dummy,instanceBuf,indirect,clusterBuf,orderBuf,levelIndices,records,payload;
+    Tempest::StorageBuffer scene,shadowScene,dummy,instanceBuf,indirect,clusterBuf,orderBuf,levelIndices,records,
+                           shadowIndices,shadowRecords,payload;
     Tempest::Texture2d hiZ;
     uint32_t meshletCount=0;
     bool instanced=false;

@@ -41,9 +41,11 @@ uint32_t DrawClusters::alloc(const PackedMesh::Cluster* cx, size_t firstMeshlet,
     c.firstMeshlet = uint32_t(firstMeshlet + i);
     c.meshletCount = 1;
     c.instanceId   = instanceId;
-    c.historyGeneration = (clusters[ret+i].historyGeneration+1) & ~HistoryStatic;
-
     clusters[ret+i] = c;
+
+    historyGenerations[ret+i] = (historyGenerations[ret+i] + 1) & ~HistoryStatic;
+    dirtyHistory.begin = std::min(dirtyHistory.begin, ret+i);
+    dirtyHistory.end   = std::max(dirtyHistory.end,   ret+i+1);
     }
 
   clustersDurty.resize((clusters.size() + 32 - 1)/32);
@@ -55,7 +57,6 @@ uint32_t DrawClusters::alloc(const Bucket& bucket, size_t firstMeshlet, size_t m
   const auto ret = implAlloc(1);
 
   Cluster& c = clusters[ret];
-  c.historyGeneration = (c.historyGeneration+1) & ~HistoryStatic;
   if(bucket.staticMesh!=nullptr)
     c.r = bucket.staticMesh->drawn.rConservative + bucket.mat.waveMaxAmplitude +
           FoliageTree::travel(bucket.mat.foliage, bucket.staticMesh->bbox.bbox[0], bucket.staticMesh->bbox.bbox[1]); else
@@ -66,6 +67,10 @@ uint32_t DrawClusters::alloc(const Bucket& bucket, size_t firstMeshlet, size_t m
   c.meshletCount = uint32_t(meshletCount);
   c.instanceId   = uint32_t(-1);
 
+  historyGenerations[ret] = (historyGenerations[ret] + 1) & ~HistoryStatic;
+  dirtyHistory.begin = std::min(dirtyHistory.begin, ret);
+  dirtyHistory.end   = std::max(dirtyHistory.end,   ret+1);
+
   clustersDurty.resize((clusters.size() + 32 - 1)/32);
   markClusters(ret, 1);
   return uint32_t(ret);
@@ -73,12 +78,11 @@ uint32_t DrawClusters::alloc(const Bucket& bucket, size_t firstMeshlet, size_t m
 
 void DrawClusters::free(uint32_t id, uint32_t numCluster) {
   freeLevels(id, numCluster);
+  freeShadows(id, numCluster);
   for(size_t i=0; i<numCluster; ++i) {
     auto& c = clusters[id + i];
-    const auto generation = c.historyGeneration;
     c = Cluster();
     c.r = -1;
-    c.historyGeneration = generation;
     markClusters(id + i);
     }
 
@@ -101,7 +105,7 @@ void DrawClusters::free(uint32_t id, uint32_t numCluster) {
 
 bool DrawClusters::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   FrameProfile::Scope z(FrameProfile::Zone::ClustersCommit);
-  commitLevels(cmd, fId);
+  commitSideTables(cmd, fId);
   if(!clustersDurtyBit)
     return false;
   clustersDurtyBit = false;
@@ -121,6 +125,80 @@ bool DrawClusters::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   clustersGpu.updateAsync(clusters.data(),0,clusters.size()*sizeof(clusters[0]));
   std::fill(clustersDurty.begin(), clustersDurty.end(), 0x0);
   return true;
+  }
+
+DrawClusters::ShadowCluster DrawClusters::shadow(size_t id) const {
+  if(id>=shadowIndices.size())
+    return {};
+  const uint32_t idx = shadowIndices[id];
+  if(idx==0)
+    return {};
+  return shadows[idx-1];
+  }
+
+void DrawClusters::setShadow(size_t id, const ShadowCluster& sc) {
+  if(shadow(id)==sc)
+    return;
+  if(sc.empty()) {
+    if(id<shadowIndices.size() && shadowIndices[id]!=0) {
+      freeShadowIds.push_back(shadowIndices[id]-1);
+      shadowIndices[id] = 0;
+      dirtyShadowIndices.begin = std::min(dirtyShadowIndices.begin, id);
+      dirtyShadowIndices.end   = std::max(dirtyShadowIndices.end,   id+1);
+      }
+    return;
+    }
+  if(id>=shadowIndices.size())
+    shadowIndices.resize(((id+1)+1023) & ~size_t(1023));
+  uint32_t idx = shadowIndices[id];
+  if(idx==0) {
+    uint32_t slot = uint32_t(shadows.size());
+    if(freeShadowIds.empty()) {
+      shadows.push_back(sc);
+      } else {
+      slot = freeShadowIds.back();
+      freeShadowIds.pop_back();
+      shadows[slot] = sc;
+      }
+    shadowIndices[id] = slot+1;
+    dirtyShadowIndices.begin = std::min(dirtyShadowIndices.begin, id);
+    dirtyShadowIndices.end   = std::max(dirtyShadowIndices.end,   id+1);
+    dirtyShadows.begin       = std::min(dirtyShadows.begin,       size_t(slot));
+    dirtyShadows.end         = std::max(dirtyShadows.end,         size_t(slot)+1);
+    return;
+    }
+  const size_t slot = idx-1;
+  shadows[slot] = sc;
+  dirtyShadows.begin = std::min(dirtyShadows.begin, slot);
+  dirtyShadows.end   = std::max(dirtyShadows.end,   slot+1);
+  }
+
+void DrawClusters::freeShadows(uint32_t first, uint32_t count) {
+  const auto end = std::min(size_t(first)+count, shadowIndices.size());
+  for(size_t i=first; i<end; ++i) {
+    const auto id = shadowIndices[i];
+    if(id==0)
+      continue;
+    freeShadowIds.push_back(id-1);
+    shadowIndices[i] = 0;
+    dirtyShadowIndices.begin = std::min(dirtyShadowIndices.begin, i);
+    dirtyShadowIndices.end   = std::max(dirtyShadowIndices.end,   i+1);
+    }
+  }
+
+void DrawClusters::setHistoryStatic(size_t id) {
+  if((historyGenerations[id] & HistoryStatic)!=0)
+    return;
+  historyGenerations[id] |= HistoryStatic;
+  dirtyHistory.begin = std::min(dirtyHistory.begin, id);
+  dirtyHistory.end   = std::max(dirtyHistory.end,   id+1);
+  }
+
+void DrawClusters::bumpHistory(size_t id) {
+  const uint32_t gen = historyGenerations[id];
+  historyGenerations[id] = (gen & HistoryStatic) | ((gen+1) & ~HistoryStatic);
+  dirtyHistory.begin = std::min(dirtyHistory.begin, id);
+  dirtyHistory.end   = std::max(dirtyHistory.end,   id+1);
   }
 
 void DrawClusters::allocLevels(size_t first, std::span<const PackedMesh::ClusterLevel> source) {
@@ -162,7 +240,47 @@ void DrawClusters::freeLevels(uint32_t first, uint32_t count) {
     }
   }
 
-void DrawClusters::commitLevels(Encoder<CommandBuffer>& cmd, uint8_t fId) {
+template<class T>
+void DrawClusters::uploadRange(Encoder<CommandBuffer>& cmd, StorageBuffer& dst, const std::vector<T>& src,
+                               Range& dirty, StorageBuffer& staging) {
+  if(src.empty())
+    return;
+  auto& device = Resources::device();
+  if(dst.byteSize()<src.size()*sizeof(T)) {
+    Resources::recycle(std::move(dst));
+    dst = device.ssbo(Tempest::Uninitialized, ((src.size()+1023) & ~size_t(1023))*sizeof(T));
+    dst.updateAsync(src.data(), 0, src.size()*sizeof(T));
+    }
+  else if(dirty.begin<dirty.end) {
+    // Device memory can be CPU-visible on Vulkan. Apply changes on the GPU,
+    // after earlier frames have consumed the previous index/record pair.
+    constexpr size_t wordsPerBlock = 1024;
+    const size_t words = (dirty.end-dirty.begin)*sizeof(T)/sizeof(uint32_t);
+    const size_t dstWord = dirty.begin*sizeof(T)/sizeof(uint32_t);
+    const size_t blocks = (words+wordsPerBlock-1)/wordsPerBlock;
+    const size_t headerWords = blocks*3;
+    sidePatchScratch.resize(headerWords+words);
+    for(size_t i=0; i<blocks; ++i) {
+      const size_t offset = i*wordsPerBlock;
+      sidePatchScratch[i*3+0] = uint32_t(dstWord+offset);
+      sidePatchScratch[i*3+1] = uint32_t(headerWords+offset);
+      sidePatchScratch[i*3+2] = uint32_t(std::min(words-offset,wordsPerBlock));
+      }
+    std::memcpy(sidePatchScratch.data()+headerWords, src.data()+dirty.begin, words*sizeof(uint32_t));
+    if(staging.byteSize()<sidePatchScratch.size()*sizeof(uint32_t))
+      staging = device.ssbo(BufferHeap::Upload, sidePatchScratch);
+    else
+      staging.update(sidePatchScratch);
+    cmd.setFramebuffer({});
+    cmd.setBinding(0, dst);
+    cmd.setBinding(1, staging);
+    cmd.setPipeline(Shaders::inst().patch);
+    cmd.dispatch(blocks);
+    }
+  dirty = {size_t(-1), 0};
+  }
+
+void DrawClusters::commitSideTables(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   static_assert(sizeof(PackedMesh::ClusterLevel)==48);
   static_assert(offsetof(PackedMesh::ClusterLevel, errorCm)==32);
   auto& device = Resources::device();
@@ -170,44 +288,15 @@ void DrawClusters::commitLevels(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     const PackedMesh::ClusterLevel none {};
     noLevelsGpu = device.ssbo(&none, sizeof(none));
     }
-  const auto upload = [&]<class T>(StorageBuffer& dst, const std::vector<T>& src, Range& dirty, StorageBuffer& staging) {
-    if(src.empty())
-      return;
-    if(dst.byteSize()<src.size()*sizeof(T)) {
-      Resources::recycle(std::move(dst));
-      dst = device.ssbo(Tempest::Uninitialized, ((src.size()+1023) & ~size_t(1023))*sizeof(T));
-      dst.updateAsync(src.data(), 0, src.size()*sizeof(T));
-      }
-    else if(dirty.begin<dirty.end) {
-      // Device memory can be CPU-visible on Vulkan. Apply changes on the GPU,
-      // after earlier frames have consumed the previous index/record pair.
-      constexpr size_t wordsPerBlock = 1024;
-      const size_t words = (dirty.end-dirty.begin)*sizeof(T)/sizeof(uint32_t);
-      const size_t dstWord = dirty.begin*sizeof(T)/sizeof(uint32_t);
-      const size_t blocks = (words+wordsPerBlock-1)/wordsPerBlock;
-      const size_t headerWords = blocks*3;
-      levelPatchScratch.resize(headerWords+words);
-      for(size_t i=0; i<blocks; ++i) {
-        const size_t offset = i*wordsPerBlock;
-        levelPatchScratch[i*3+0] = uint32_t(dstWord+offset);
-        levelPatchScratch[i*3+1] = uint32_t(headerWords+offset);
-        levelPatchScratch[i*3+2] = uint32_t(std::min(words-offset,wordsPerBlock));
-        }
-      std::memcpy(levelPatchScratch.data()+headerWords, src.data()+dirty.begin, words*sizeof(uint32_t));
-      if(staging.byteSize()<levelPatchScratch.size()*sizeof(uint32_t))
-        staging = device.ssbo(BufferHeap::Upload, levelPatchScratch);
-      else
-        staging.update(levelPatchScratch);
-      cmd.setFramebuffer({});
-      cmd.setBinding(0, dst);
-      cmd.setBinding(1, staging);
-      cmd.setPipeline(Shaders::inst().patch);
-      cmd.dispatch(blocks);
-      }
-    dirty = {size_t(-1), 0};
-    };
-  upload(levelIndicesGpu, levelIndices, dirtyLevelIndices, levelPatch[fId][0]);
-  upload(levelsGpu, levels, dirtyLevels, levelPatch[fId][1]);
+  if(noShadowsGpu.isEmpty()) {
+    const ShadowCluster none {};
+    noShadowsGpu = device.ssbo(&none, sizeof(none));
+    }
+  uploadRange(cmd, levelIndicesGpu,    levelIndices,       dirtyLevelIndices,  sidePatch[fId][0]);
+  uploadRange(cmd, levelsGpu,          levels,             dirtyLevels,        sidePatch[fId][1]);
+  uploadRange(cmd, shadowIndicesGpu,   shadowIndices,      dirtyShadowIndices, sidePatch[fId][2]);
+  uploadRange(cmd, shadowsGpu,         shadows,            dirtyShadows,       sidePatch[fId][3]);
+  uploadRange(cmd, historyGpu,         historyGenerations, dirtyHistory,       sidePatch[fId][4]);
   }
 
 size_t DrawClusters::implAlloc(size_t count) {
@@ -233,6 +322,7 @@ size_t DrawClusters::implAlloc(size_t count) {
 
   size_t ret = clusters.size();
   clusters.resize(clusters.size() + count);
+  historyGenerations.resize(clusters.size(), 0);
   return ret;
   }
 
