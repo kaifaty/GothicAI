@@ -542,7 +542,7 @@ std::string_view World::societyVisibilityBlocker(const Npc& npc, const Animation
     return "hero_near";
   if(view.visible(npc))
     return "camera_visible";
-  const bool furniture = persistentIdleEnabled() && npc.societyFurnitureHold();
+  const bool furniture = persistentIdleEnabled() && (npc.societyFurnitureHold() || npc.isSettledSleep());
   if(wobj.mustUpdateAnimation(npc,view,furniture))
     return "native_pose_needed";
   return {};
