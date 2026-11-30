@@ -4,6 +4,7 @@
 #include <Tempest/Matrix4x4>
 #include <Tempest/Point>
 
+#include "graphics/vsmgrid.h"
 #include "records/definitions.h"
 
 class CameraTarget;
@@ -142,6 +143,7 @@ class Camera final {
     Tempest::Matrix4x4 viewProjLwc() const;
     Tempest::Matrix4x4 viewShadowLwc(const Tempest::Vec3& ldir, size_t layer) const;
 
+    VsmSunGrid::View   vsmSunView(const Tempest::Vec3& ldir) const;
     Tempest::Matrix4x4 viewShadowVsm(const Tempest::Vec3& ldir) const;
     Tempest::Matrix4x4 viewShadowVsmLwc(const Tempest::Vec3& ldir) const;
 
@@ -246,7 +248,6 @@ class Camera final {
     Tempest::Matrix4x4    mkRotation(const Tempest::Vec3& spin) const;
     Tempest::Matrix4x4    mkViewShadow(const Tempest::Vec3& cameraPos, float rotation,
                                        const Tempest::Matrix4x4& viewProj, const Tempest::Vec3& lightDir, size_t layer) const;
-    Tempest::Matrix4x4    mkViewShadowVsm(const Tempest::Vec3& cameraPos, const Tempest::Vec3& ldir) const;
 
     Tempest::Vec3         followTarget(Tempest::Vec3 pos,  Tempest::Vec3 dest, float dtF);
     Tempest::Vec3         followTrans (Tempest::Vec3 pos,  Tempest::Vec3 dest, float dtF, float velo);

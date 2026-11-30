@@ -241,7 +241,8 @@ void Renderer::prepareFog(Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview
     cmd.dispatchThreads(uint32_t(sky.fogLut3D.w()), uint32_t(sky.fogLut3D.h()));
     }
 
-  if(settings.vsmEnabled && !settings.pathTraceEnabled && sky.quality==VolumetricHQ) {
+  const bool sunActive = wview.mainLight().dir().y > Camera::minShadowY;
+  if(settings.vsmEnabled && !settings.pathTraceEnabled && sky.quality==VolumetricHQ && sunActive) {
     cmd.setFramebuffer({});
     cmd.setDebugMarker("VSM-epipolar-fog");
     cmd.setBinding(0, epipolar.epTrace);
@@ -263,7 +264,7 @@ void Renderer::prepareFog(Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview
     case VolumetricHQ: {
       auto& occlusionLut = usesImage2d(sky.occlusionLut, TextureFormat::R32U, effectResolution());
       cmd.setDebugMarker("Fog-occlusion");
-      if(settings.vsmEnabled && !settings.pathTraceEnabled) {
+      if(settings.vsmEnabled && !settings.pathTraceEnabled && sunActive) {
         cmd.setFramebuffer({});
         cmd.setBinding(0, occlusionLut);
         cmd.setBinding(1, epipolar.epTrace);
@@ -274,7 +275,7 @@ void Renderer::prepareFog(Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview
         cmd.dispatchThreads(occlusionLut.size());
         } else {
         // drawShadowMap cleared the map and drew nothing: the mask follows from the clear value alone
-        const bool emptyMap = !(wview.mainLight().dir().y > Camera::minShadowY);
+        const bool emptyMap = !sunActive;
         cmd.setFramebuffer({});
         cmd.setBinding(2, zbuffer, Sampler::nearest());
         cmd.setBinding(3, scene.uboGlobal[SceneGlobals::V_Main]);
@@ -291,7 +292,7 @@ void Renderer::prepareFog(Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview
 
 void Renderer::prepareEpipolar(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview) {
   const bool doVolumetricFog = sky.quality!=VolumetricLQ;
-  if(!doVolumetricFog || !settings.vsmEnabled)
+  if(!doVolumetricFog || !settings.vsmEnabled || !(wview.mainLight().dir().y > Camera::minShadowY))
     return;
 
   auto& scene  = wview.sceneGlobals();

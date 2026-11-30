@@ -709,7 +709,8 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
 
   sGlobal.setViewProject(camera.view(),camera.projective(),camera.zNear(),camera.zFar(),shadow);
   sGlobal.setViewLwc(camera.viewLwc(),camera.projective(),shadowLwc);
-  sGlobal.setViewVsm(camera.viewShadowVsm(ldir), camera.viewShadowVsmLwc(ldir));
+  const auto vsmSun = camera.vsmSunView(ldir);
+  sGlobal.setViewVsm(vsmSun.view, vsmSun.viewLwc, vsmSun.pageOrigin);
   sGlobal.originLwc = camera.originLwc();
   sGlobal.setUnderWater(camera.isInWater());
   sGlobal.setSky(gSky);

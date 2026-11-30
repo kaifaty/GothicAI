@@ -7,6 +7,7 @@
 #include <cstring>
 #include <string>
 
+#include "camera.h"
 #include "graphics/drawcommands.h"
 #include "frameprofile.h"
 
@@ -104,7 +105,8 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
   ++vsm.frameNo;
 
   static bool omniLights = true;
-  const bool doVirtualFog = sky.quality!=VolumetricLQ;
+  const bool sunActive    = wview.mainLight().dir().y > Camera::minShadowY;
+  const bool doVirtualFog = sunActive && sky.quality!=VolumetricLQ;
 
   auto& scene      = wview.sceneGlobals();
   auto& sceneUbo   = scene.uboGlobal[SceneGlobals::V_Main];
@@ -155,15 +157,17 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
     cmd.dispatchThreads(wview.lights().publishedCount());
     }
 
-  cmd.setBinding(0, sceneUbo);
-  cmd.setBinding(1, gbufDiffuse, Sampler::nearest());
-  cmd.setBinding(2, gbufNormal,  Sampler::nearest());
-  cmd.setBinding(3, zbuffer,     Sampler::nearest());
-  cmd.setBinding(4, pageTbl);
-  cmd.setBinding(5, pageHiZ);
-  cmd.setPushData(settings.vsmMipBias);
-  cmd.setPipeline(shaders.vsmMarkPages);
-  cmd.dispatchThreads(zbuffer.size());
+  if(sunActive) {
+    cmd.setBinding(0, sceneUbo);
+    cmd.setBinding(1, gbufDiffuse, Sampler::nearest());
+    cmd.setBinding(2, gbufNormal,  Sampler::nearest());
+    cmd.setBinding(3, zbuffer,     Sampler::nearest());
+    cmd.setBinding(4, pageTbl);
+    cmd.setBinding(5, pageHiZ);
+    cmd.setPushData(settings.vsmMipBias);
+    cmd.setPipeline(shaders.vsmMarkPages);
+    cmd.dispatchThreads(zbuffer.size());
+    }
 
   if(omniLights) {
     struct Push { Vec3 originLwc; float znear; float vsmMipBias; } push = {};
@@ -202,7 +206,7 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
     }
 
   cmd.setDebugMarker("VSM-pages-alloc");
-  if(true) {
+  if(sunActive) {
     // clump
     cmd.setBinding(0, pageList);
     cmd.setBinding(1, pageTbl);
@@ -224,9 +228,11 @@ void Renderer::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fI
   cmd.setPipeline(shaders.vsmAllocPages);
   cmd.dispatch(1);
 
-  // hor-merge
-  cmd.setPipeline(shaders.vsmMergePages);
-  cmd.dispatch(1);
+  // hor-merge (sun pages only)
+  if(sunActive) {
+    cmd.setPipeline(shaders.vsmMergePages);
+    cmd.dispatch(1);
+    }
 
   cmd.setDebugMarker("VSM-visibility");
   auto* geometryStats = settings.vsmStatsFrames ? &usesSsbo(vsm.geometryStats, sizeof(VsmGeometryCpu)) : nullptr;

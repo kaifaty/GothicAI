@@ -136,7 +136,7 @@ vec4 mapViewportOrtho(const uint data, vec4 pos, out float clipDistance[4]) {
   pos.xy /= float(1u << page.z);
 
   pos.xy = (pos.xy*0.5+0.5); // [0..1]
-  pos.xy = (pos.xy*VSM_PAGE_TBL_SIZE - page.xy);
+  pos.xy = (pos.xy*VSM_PAGE_TBL_SIZE + vsmMipPageBias(page.z, scene.vsmPageOrigin) - page.xy);
 
   {
     clipDistance[0] = 0   +pos.x;

@@ -130,9 +130,7 @@ void makeMipMask(const vec4 aabb0) {
     ivec4 bbox = vsm.header.pageBbox[i];
     ivec2 sz   = bbox.zw-bbox.xy;
 
-    vec4  aabb = aabb0/(1u << i);
-    aabb = (aabb*0.5+0.5); // [0..1]
-    aabb = (aabb*VSM_PAGE_TBL_SIZE - bbox.xyxy);
+    vec4  aabb = vsmPageTableBox(aabb0, i, scene.vsmPageOrigin) - bbox.xyxy;
 
     if(aabb.z < 0 || sz.x <= aabb.x)
       continue;
@@ -288,7 +286,7 @@ void runCluster(const uint clusterId, const uint mip) {
       sunCaster = tail | (midSun==2u ? VSM_SUN_MASKED_L4 : 0u);
     }
 
-  aabb = vsmPageTableBox(aabb, mip);
+  aabb = vsmPageTableBox(aabb, mip, scene.vsmPageOrigin);
 
   ivec4 iaabb = ivec4(ivec2(aabb.xy), ivec2(aabb.zw)+1);
   iaabb.xy = max(iaabb.xy, ivec2(0));

@@ -80,7 +80,7 @@ bool meshletInEntry(const vec4 local, const Instance obj, const float scale, con
   if(!vsmProjectSphere(scene.viewProject, sphere, aabb, depthMax))
     return false;
   const ivec3 page = unpackVsmPageInfo(data);
-  return vsmEntryOverlap(vsmPageTableBox(aabb, uint(page.z)), page, unpackVsmPageSize(data));
+  return vsmEntryOverlap(vsmPageTableBox(aabb, uint(page.z), scene.vsmPageOrigin), page, unpackVsmPageSize(data));
   }
 
 void cullCandidate(const uint c) {

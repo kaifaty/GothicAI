@@ -461,6 +461,10 @@ if(UNIX)
   add_executable(gothic-taa-test EXCLUDE_FROM_ALL tests/taa_test.cpp)
   target_link_libraries(gothic-taa-test PRIVATE OpenGothic AiBridge)
   target_compile_options(gothic-taa-test PRIVATE -Wall -Wconversion -Werror)
+  # World-grid page-snapped sun VSM (graphics/vsmgrid.h): LWC parity, page stillness, per-mip invariance; CPU only.
+  add_executable(gothic-vsm-grid-test EXCLUDE_FROM_ALL tests/vsm_grid_test.cpp)
+  target_link_libraries(gothic-vsm-grid-test PRIVATE OpenGothic AiBridge)
+  target_compile_options(gothic-vsm-grid-test PRIVATE -Wall -Wconversion -Werror)
   # Who gets ray tracing by default (graphics/raytracingrule): the device table and who decides over it; CPU only.
   add_executable(gothic-raytracing-rule-test EXCLUDE_FROM_ALL tests/raytracing_rule_test.cpp)
   target_link_libraries(gothic-raytracing-rule-test PRIVATE OpenGothic AiBridge)

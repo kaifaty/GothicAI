@@ -79,6 +79,8 @@ struct SceneDesc {
   // xyz the box's centre and w the cosine of its yaw; xyz its half size and w the sine; x the bedtime
   vec4  house[3*HOUSE_MAX];
   uint  grassGroundParts; // `grass ground <mask>` of the bench
+  uint  vsmPageOriginPad;
+  ivec2 vsmPageOrigin;    // VsmSunGrid: mip-0 world-grid page origin for per-mip sun page alignment
   };
 
 // bench `vsm study <bits>`: the shadow test on a mesh's facets (reports/render-features/2026-11-11-facet-shards)
