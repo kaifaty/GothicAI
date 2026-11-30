@@ -1,0 +1,218 @@
+# Архитектурный план: RPG-движок, где игра строится поверх модкита
+
+Дата: 2026-11-30 (`origin/main` после PR #1909)
+Статус: **архитектурный план (на согласовании)**
+Связанные документы: [Граница движка и Готики](../2026-11-10-engine-layers/README.md), [Пустой остров](../2026-11-13-empty-island/README.md), [Архитектура модкита](../2026-11-28-modkit-architecture/README.md), [Руководство по моддингу](../../../docs/modding.md), [GitHub Mod Store](../2026-11-30-github-mod-store/README.md).
+
+---
+
+## 1. Цель и рамки
+
+**Цель:** превратить стек `platform` + `rpg` + `modkit` + `server` в открытый **3D Action-RPG движок с ИИ-жителями** (ориентиры по жанру — *Gothic*, *The Witcher*, *Kingdom Come*), в котором:
+- движок поставляет общую платформу (рендер, стриминг мира, физика Jolt, навигация Detour, персонаж и боёвка, распорядки, песочница Luau, Mod-UI, сохранения, ИИ-мост);
+- **конкретная игра** (мир, NPC, квесты, диалоги, боевые формулы, магия/знаки, UI/HUD, лор и законы для ИИ-NPC) собирается и подключается как **пакет модов** (`kind = "game"` + обычные аддоны `kind = "mod"`), в том числе вообще **без установки и файлов Gothic II**;
+- сама *Gothic II: Ночь Ворона* становится одним из подключаемых игровых профилей (`base_gothic`) поверх того же каркаса.
+
+**Осознанно вне рамок:** мы **не** делаем универсальный движок для любых жанров (шутеры, стратегии, платформеры, изометрия). Контроллер от третьего лица, ближний/дальний бой, магия, инвентарь, крафт, распорядки NPC и ИИ-диалоги остаются нативными высокопроизводительными C++/Python-системами движка, а моды настраивают и расширяют их через данные (`JSON`) и песочницу `Luau`.
+
+---
+
+## 2. Где мы сейчас (аудит кода)
+
+По замерам [`scripts/engine_layers.py`](../../../scripts/engine_layers.py) и проверке исходников проект уже прошёл примерно **60–65% пути** к самостоятельной RPG-платформе:
+
+| Слой | Файлов | Строк | Связь с VM Daedalus | Связь с `gothic` | Что уже умеет |
+|---|---:|---:|---:|---:|---|
+| `platform` | 448 | 112 068 | **0** | **0** | Vulkan/Metal рендер, стриминг мира чанками 64 м, Jolt-физика, Detour navmesh, звук, открытые форматы (`.glb`, `.dds`, JSON). Доказано сборкой `engine-platform-link` и запуском `engine-island` под `strace` без файлов Готики. |
+| `rpg` | 285 | 81 479 | **0** | **30** (+23 `tools`) | `World`, `Npc`, `Item`, `Inventory`, `MoveAlgo`, `Melee`/`Bow`/`Dodge`/`Parry`/`Stamina`/`Posture`, `Society`, `ModHost` (Luau SDK v1.4), `ContentRegistry` (уже зарезервирован порядок `base_gothic first`), `RealWorldAdapter`, `ModUi`. Уже выделены чистые абстракции [`GameRules`](../../../OpenGothic/common/game/gamerules.h) и [`GameHost`](../../../OpenGothic/common/game/gamehost.h). |
+| `gothic` | 278 | 59 047 | 27 прямых / 89 всего | — | `GameScript` (реализация `GameRules` для G2), `GameSession`, `Gothic`, `MainWindow`, меню `ui/`, триггеры, DirectMusic. |
+| `bridge` + `server/` | 60 C++ + Python | — | — | 58 C++ | ИИ-жители уже читают мир почти полностью из модульных JSON в `server/src/gothic_ai/gamedata/` (`places.json`, `characters.json`, `lore.json`, `gates.json`, `quest_rewards.json`, `far_fight.json`, `svm_events.json`). Привязка к Готике — точечная (`COMMUNITIES`/`_GUARD_GUILDS` в `crimes.py`/`crime_law.py`, обязательность `story.json`/`ou.py` в части модулей). |
+
+### Точный список оставшихся зацепок
+
+1. **В `rpg` (`engine_layers.py`):**
+   - **30 включений `rpg → gothic`** (сосредоточены в `vob.cpp` — 13, `worldobjects.cpp` — 7, `world.cpp` — 5, `npc.cpp` — 4, и по 1 в `itemdefinitionresolve.h`, `playercontrol.cpp`, `serialize.cpp`): триггеры (`abstracttrigger.h`, `movetrigger.h`, `pfxcontroller.h`, `triggerworldstart.h`), камеры кат-сцен (`cscamera.h`), `globaleffects.h`, `gamemusic.h`, `inventorymenu.h`, `savegameheader.h`, `itemdefinitionruntime.h`.
+   - **23 включения `rpg → tools`**: тестовые/учебные зонды (`navdemos.h`, `bodyarena.h`, `bodytrajectory.h`, `npcdayjournal.h`, `navbench.h`), которые нужно инвертировать через интерфейс наблюдателя/хука.
+   - **3 чужих определения членов** в `common/daedalus/classes.cpp` (`NpcInstance::register_`, `ItemInstance::register_`, `DialogInstance::register_`).
+   - `GameSession` (`common/game/gamesession.h`) хранит конкретный `GameScript` вместо полиморфного `std::unique_ptr<GameRules>` и сам живёт в слое `gothic`.
+2. **Запуск без `GOTHIC_DIR`:** `Gothic` / `MainWindow` ждут базу Готики (шрифты CP1251, UI-текстуры, курсор, стартовый `.zen`/мир), а `island` — это отдельная минимальная программа поверх `platform` без `rpg` и `modkit`.
+3. **Пробелы Modkit SDK v1.4:** сейчас моды могут создавать предметы, рецепты, квесты, диалоги, фракции, UI-панели/HUD/настройки/хоткеи и хуки боя/магии/лута, но **не могут** декларативно задать:
+   - карту/мир (`worlds.json` + чанки `.glb` + зоны-триггеры + свет/погода);
+   - архетипы NPC и монстров (`npcs.json`: внешность/GLB, статы, инвентарь, гильдия, распорядок, боевая тактика);
+   - интерактивные объекты (`mobs.json`: станции, сундуки, двери, костры) и заклинания/знаки (`spells.json`);
+   - ролевые правила (`rules.json`: атрибуты, кривая уровней, пресет боёвки, раскладка базового HUD);
+   - спавн и перемещение сущностей из Luau (`tx:spawn_npc`, `tx:spawn_item`, `tx:teleport`, `events.on("modkit:zone_enter")`).
+4. **Пробел ИИ-сервера (`server/`):** нет абстракции подключаемого «пакета мира» (`WorldPack`), поэтому `places.json`, `characters.json`, `lore.json`, `COMMUNITIES` и `story.json` всегда читаются как Хоринис из Gothic II.
+
+---
+
+## 3. Как это решают другие и какие у них ловушки
+
+| Эталон | Как устроено | Главная ловушка | Наше решение |
+|---|---|---|---|
+| **Factorio** | Сама базовая игра — это мод `base`, лежащий поверх движка; Data Stage Pass 1/2 + заморозка реестра + детерминированный порядок загрузки | Сложность миграции, если движок с нуля писался под одну игру | У нас `ContentRegistry` уже двухпроходный и знает порядок `base_gothic first`; переносим правила постепенно через уже существующий `GameRules`. |
+| **OpenMW** | Общий движок + [Game Template](https://openmw.readthedocs.io/en/stable/reference/modding/openmw-game-template.html) (пустой остров без ассетов Morrowind) + Lua-песочница | «Независимость на бумаге»: при удалении файлов оригинала демо падало на скрытых ассетах (шрифты, иконки, дефолтные звуки) | Жёсткий гейт приёмки (как в `scripts/island.sh`): сборка `engine-rpg-link` + прогон standalone-демо в чистом окружении под `strace` с **нулевым** доступом к `GOTHIC_DIR` и `OPENGOTHIC_BASE`. |
+| **Skyrim / Creation Engine** | Total Conversion (`Enderal`) заменяет мастер-файл `.esm` целиком | Скрипты без жёстких лимитов ломают FPS и сейвы при удалении/обновлении модов | Изолированные `lua_State` (`8 МиБ`, watchdog `2.0 мс` / `0.25 мс`), транзакционный SDK, сейв v58+ с `registry_map` и `migrations.luau`. |
+| **REDengine (Witcher 3)** | Модульный экшен-бой (уклонение/перекат, парирование, знаки, алхимия, шкалы) + сценарные графы | Закрытый C++-монолит, сложный для моддеров | Базовая физика, анимация, парирование, уклонение и стамина уже в `rpg` на C++ (120 FPS), а параметры, знаки, алхимия, формулы и HUD настраиваются через `rules.json` + `Luau`. |
+
+---
+
+## 4. Целевая архитектура
+
+```text
+┌──────────────────────────────────────────────────────────────────────┐
+│  Пакеты игр и модов (`.gmod` или папки, единый GitHub Mod Store)     │
+│  ┌──────────────────────────────┐  ┌──────────────────────────────┐  │
+│  │  Профиль `base_gothic`       │  │  Своя RPG (`kind = "game"`)  │  │
+│  │  (база Gothic II + аддоны)   │  │  напр. `ashvale_demo`        │  │
+│  │  реализует `GothicRules`     │  │  0 файлов Готики, `ModRules` │  │
+│  └──────────────────────────────┘  └──────────────────────────────┘  │
+├──────────────────────────────────────────────────────────────────────┤
+│  Открытый пакет `engine-core` (CC0/MIT, поставляется с движком)      │
+│  • UTF-8 шрифт (без лимита CP1251) • базовый UI-скин и курсор        │
+│  • дефолтное небо/материал/звуки   • нейтральный риг (character-tool)│
+├──────────────────────────────────────────────────────────────────────┤
+│  Каркас RPG (`engine-rpg`, 0 зависимостей от `gothic` и `tools`)     │
+│  • `World`, `Npc`, `Item`, `MoveAlgo`, `Melee/Bow/Dodge/Parry`       │
+│  • `RpgSession` (владеет полиморфным `GameRules` + `ModHost`)        │
+│  • `ModGameRules` (чистая data+Luau реализация `GameRules`)          │
+│  • `Modkit SDK v2.0` (worlds, npcs, mobs, spells, rules, Mod-UI)     │
+├──────────────────────────────────────────────────────────────────────┤
+│  Платформа (`engine-platform`, уже 100% без Готики)                  │
+│  • Vulkan/Metal, чанки 64 м, Jolt, Detour, Audio, GLB/DDS            │
+└──────────────────────────────────────────────────────────────────────┘
+                     ↕ WebSocket (`ai_bridge`, опционально)
+┌──────────────────────────────────────────────────────────────────────┐
+│  ИИ-сервер (`server/`) + загружаемый `WorldPack` (`ai/*.json`)       │
+│  • по умолчанию: `gamedata/` (Хоринис)                               │
+│  • для `--game`: `<game_mod>/ai/{places,characters,lore,laws}.json`  │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+### Ключевые архитектурные принципы
+
+1. **Единый раннер, два режима правил (`GameRules`):**
+   - Режим Готики: `GothicRules` (бывший `GameScript`) читает базу Gothic II + накатывает поверх обычные моды (`kind = "mod"`). Ничего из текущего поведения Готики не ломается.
+   - Режим самостоятельной игры (`--game <mod_id>`): `ModGameRules` реализует `GameRules` напрямую поверх `ContentRegistry` + `rules.json` + `Luau` вообще без `daedalus/` и без `OPENGOTHIC_BASE`.
+2. **Вся физика, рендер и горячий цикл — в C++; вся логика игры — в JSON + Luau:**
+   - Движение, коллизии, трассировка ударов, парирование, уклонение, поиск пути Detour и стриминг мира остаются в C++ (`platform` + `rpg`), поэтому новые RPG сразу получают 120 FPS и всю физику/анимацию.
+   - Luau отвечает за контент, формулы урона/магии/прокачки, квесты, диалоги, спавн, триггеры, события мира, UI и HUD.
+3. **Настоящий UTF-8 шрифт в `engine-core`:**
+   - Самостоятельные игры не зависят от битовых шрифтов Gothic II (CP1251), снимая проблему с Unicode-глифами и языками.
+4. **Единая дистрибуция (GitHub Mod Store):**
+   - В `catalog.json` добавляется необязательное поле `"kind": "mod" | "game"` (по умолчанию `"mod"` — полная обратная совместимость). В лаунчере пользователь сможет установить целую новую RPG в 1 клик точно так же, как мод, и выбрать профиль игры перед запуском.
+
+---
+
+## 5. Поэтапная дорожная карта (Phase R0 – R4)
+
+Каждая фаза самодостаточна, проверяется автоматом и не ломает существующую Gothic II.
+
+### Phase R0 — Чистая библиотека `engine-rpg` (0 связей `rpg → gothic` и `rpg → tools`)
+
+**Задачи:**
+1. Закрыть 30 включений `rpg → gothic`:
+   - вынести базовые интерфейсы триггеров (`ITrigger`, `WorldTrigger`) и камер в `rpg` (или перенести чистые триггеры без Daedalus в `rpg`);
+   - пропустить `globaleffects`, `gamemusic`, `inventorymenu` и `savegameheader` через `GameHost` / `GameRules` (по образцу того, как уже сделано для `CraftingMenu` и `ModPanelMenu`);
+   - устранить 3 чужих определения `*_Instance::register_` из `daedalus/classes.cpp`.
+2. Закрыть 23 включения `rpg → tools`:
+   - заменить прямые `#include` на `navdemos.h`, `bodyarena.h`, `bodytrajectory.h`, `npcdayjournal.h`, `navbench.h` на лёгкий интерфейс `IRpgTelemetrySink` в `rpg` (стенды регистрируют свой sink на старте).
+3. Собрать `cmake/EngineRpg.cmake` и проверочную цель `engine-rpg-link` (по аналогии с `engine-platform-link`) + перевести `GameSession` на владение `std::unique_ptr<GameRules>`.
+
+**Приёмка R0:**
+- `python3 scripts/engine_layers.py` показывает **0** нарушений `rpg → gothic`, **0** нарушений `rpg → tools`, **0** чужих определений;
+- `engine-rpg-link` собирается и линкуется на Mac и Linux без единого `.o` из `gothic`, `import`, `tools`;
+- существующие контракты и e2e Gothic II полностью зелёные.
+
+### Phase R1 — Пакет `engine-core` и запуск `--game <mod_id>` без `GOTHIC_DIR`
+
+**Задачи:**
+1. Собрать минимальный открытый пакет `assets/engine-core/` (CC0/MIT, вес < 3 МБ или загрузка релизом):
+   - открытый UTF-8 шрифт (напр. *EB Garamond* / *PT Serif* + рендер глифов через Tempest/FreeType или предсобранный SDF/atlas с полным Latin+Cyrillic);
+   - базовые рамки меню, курсор, запасная текстура (вместо `DEFAULT.TGA` из базы Готики), минимальное небо и базовые UI-звуки.
+2. Расширить `mod.json` полем `"kind": "game" | "mod"` и секцией `"game": { "entry_world", "start_waypoint", "player_archetype", "rules", "ai_pack" }`.
+3. Реализовать базовый каркас `ModGameRules : public GameRules` и точку входа `--game <path_or_id>`:
+   - инициализирует `Resources` без `loadBase()` Готики (берёт `engine-core` + VFS-стек игры и её модов);
+   - поднимает стартовое меню (`New Game / Load / Mods / Settings / Quit`) на базе `ModPanelMenu` (без Daedalus `MENU_MAIN`);
+   - поддерживает сохранения v58+ с записью `game_id` в манифест сейва.
+
+**Приёмка R1:**
+- Запуск `Gothic2Notr --game <пустой_игровой_мод>` в чистом окружении под `strace` (без `GOTHIC_DIR` и `OPENGOTHIC_BASE`): открывается главное меню, загружается пустой тестовый мир, игрок может ходить/сохраняться/загружаться и открывать Mod Hub (`F11`).
+
+### Phase R2 — Modkit SDK v2.0: миры, NPC, монстры, объекты, заклинания и `rules.json`
+
+**Новые декларативные схемы (`data/`):**
+- `data/worlds.json`: ссылка на чанки мира (`content/worlds/<id>/world.json` + `chunks/*.glb`), navmesh, стартовая точка, пресеты неба/света/погоды, именованные waypoint/freepoint и объёмы-триггеры (`zones`).
+- `data/npcs.json`: архетипы людей и зверей (`id`, `name`, `model`/`glb` — совместимо с `character-tool` MPFB 2, `skeleton`, `attrs`, `protections`, `faction`, `fight_tactic`, `equipment`, `inventory`, `routine`, `loot_table`, `ai_persona`).
+- `data/mobs.json`: интерактивные объекты (`scheme`, `visual`, `locked`, `key_item`, `loot`, `on_use_event`).
+- `data/spells.json`: заклинания/знаки (`cost_mana`/`cost_stamina`, `cooldown_ms`, `target_mode`, `projectile_speed`, `damage`, `vfx`, `sfx`, `on_cast_hook`).
+- `data/rules.json`: параметры ролевой системы (стартовые/максимальные атрибуты, кривая XP/уровней, переключатели боёвки — `stamina`, `dodge`, `parry`, `posture`, `backstab`, `charge`, пресет стандартного HUD или делегирование на `ModHudOverlay`).
+
+**Новые примитивы Luau (`SDK v2.0`):**
+- Транзакции: `tx:spawn_npc`, `tx:despawn_npc`, `tx:spawn_item`, `tx:teleport`, `tx:set_time`, `tx:set_weather`, `tx:set_camera_mode`, `tx:play_sound`.
+- Запросы: `query.entity_pos`, `query.entities_in_radius`, `query.time_of_day`, `query.world_id`.
+- События: `modkit:world_loaded`, `modkit:zone_enter`, `modkit:zone_exit`, `modkit:npc_death`, `modkit:interact`, `modkit:level_up`.
+- Хуки: `combat.formula` (альтернатива формуле G2 с бюджетом `0.25 мс`), `level.up`.
+
+**Инструмент сборки мира (`scripts/gothic_mod.py`):**
+- Команда `gothic-mod build-world <scene.glb> --out <mod>/content/worlds/<id>`:
+  - читает `.glb` из Blender вместе с пустышками-маркерами (`WP_*`, `FP_*`, `ZONE_*`, `SPAWN_*`, `MOB_*`, `LIGHT_*`);
+  - режет геометрию на 64 м чанки (`writeWorldChunks`), строит кэш коллизии Jolt и navmesh Detour;
+  - генерирует `world.json` и шаблон `data/worlds.json`.
+
+**Приёмка R2:**
+- C++ контракты `gothic-modkit-v2-contract` (headless + live `--world` без Готики);
+- тест `gothic-mod build-world` на синтетическом `.glb` + валидация в `gothic-mod check`.
+
+### Phase R3 — ИИ-сервер без привязки к Хоринису (`WorldPack`)
+
+**Задачи:**
+1. Ввести в `server/src/gothic_ai/worldpack.py` загрузчик `WorldPack` с единой схемой:
+   - `places.json` (районы, точки, помещения, входы);
+   - `characters.json` (карточки NPC, характер, род занятий, отношения, голос);
+   - `lore.json` (факты мира, фракции, слухи);
+   - `communities.json` (общины, гильдии стражи, законники, сроки доносов и штрафы — выносит хардкод `COMMUNITIES` и `_GUARD_GUILDS` из `crimes.py`/`crime_law.py`);
+   - `story.json` — **опциональный** (если отсутствует, `server/` отключает патчи ванильных Daedalus-диалогов и работает чисто на `Chronicle` + `ModFacts` + `ModQuests` + `Director`).
+2. Профиль по умолчанию — текущий `server/src/gothic_ai/gamedata/` (100% обратная совместимость с Gothic II).
+3. Расширить приветствие протокола `hello` (через предварительную бронь номера в [`docs/protocol.md`](../../../docs/protocol.md#бронь-номера) отдельным маленьким PR): игра передаёт `game_id` и `ai_pack` (путь к папке `ai/` активной игры и оверлеям модов), сервер автоматически загружает этот `WorldPack`.
+
+**Приёмка R3:**
+- Python-тесты `server/tests/test_worldpack.py`: запуск сеанса `server/` на синтетическом 3-NPC `WorldPack` без `story.json` и без `OU.BIN` (диалог, память, преступление/свидетель, режиссёрский квест, откат сейва).
+
+### Phase R4 — Вертикальный срез «Своя мини-RPG без Готики» (`ashvale_demo`)
+
+**Зачем:** доказать всю архитектуру живой игрой, а не диаграммой (правило OpenMW).
+
+**Состав демо-игры `ashvale_demo` (`kind = "game"`, 100% открытые ассеты, 0 файлов Gothic II):**
+- **Локация:** небольшая долина/деревня (100×100 м, собрана через `gothic-mod build-world` из `.glb`): кузница, таверна, сторожевая башня, лесная опушка.
+- **Население (4 ИИ-NPC + 2 врага):** кузнец, трактирщик, стражник, охотник с распорядками дня и живыми ИИ-диалогами + 2 бандита/волка в лесу.
+- **Геймплей:**
+  - ближний бой с выносливостью, парированием, уклонением и лутом;
+  - 1 крафт на наковальне + 1 ведьмачий знак/зелье через `spells.json` и `rules.json`;
+  - 1 квест с двумя развязками (бой или договорённость голосом с ИИ-NPC);
+  - собственный минималистичный HUD, главное меню и интеграция в Mod Hub (`F11`).
+- **Дистрибуция:** упакована как обычный `.gmod` и устанавливается через лаунчер из GitHub Mod Store (фильтр **Игры / Моды**).
+
+**Приёмка R4:**
+- Прогон `ashvale_demo` на чистой машине / под `strace` без `GOTHIC_DIR` и без `OPENGOTHIC_BASE`: 0 обращений к файлам Gothic II;
+- автотест со скриншотами (главное меню, деревня с NPC, бой, крафт, диалог с ИИ-NPC, сохранение/загрузка v58+);
+- установка `ashvale_demo.gmod` через лаунчер и запуск в 1 клик.
+
+---
+
+## 6. Риски и ловушки
+
+| Риск | Почему опасен | Как снимаем |
+|---|---|---|
+| **Анимации и скелеты персонажей** | Сейчас скелеты и боевые клипы берутся из базы Готики (`HUMANS.MDS`). Без своего набора анимаций NPC в standalone-игре не смогут ходить и драться. | Стандартизируем открытый нейтральный риг на базе нашего [`character-tool`](../../../character-tool/README.md) (MPFB 2 + [`own-animations`](../../../.claude/skills/own-animations/SKILL.md)): один базовый открытый пакет анимаций (idle/walk/run/1h-attack/parry/dodge/talk/death) в `engine-core` сразу даёт анимации всем новым RPG. |
+| **Размывание границы `rpg` ↔ `gothic`** | Новые фичи Готики могут снова протащить `#include` из `gothic` в `rpg`. | В R0 включаем жёсткий гейт `engine-rpg-link` и проверку в CI (как уже сделано для `engine-platform-link` и `EnginePlatformMap.cmake`). |
+| **Слишком ранняя перепись всей Готики в мод** | Попытка сразу переписать 59k строк `gothic` в Luau заморозит проект на месяцы. | Идём обратным путём: оставляем `GothicRules` работать как есть, а `ModGameRules` строим чисто для новых игр (`ashvale_demo`), затем точечно переносим общие правила. |
+| **Раздувание бюджета кадра от Luau** | Если перенести физику или покадровый ИИ в Luau, FPS упадёт. | В Luau — только событийные хуки, формулы (`0.25 мс`), спавн, квесты и декларативный UI. Движение, коллизии, удары и навигация остаются в C++. |
+
+---
+
+## 7. Вопросы на решение перед стартом Phase R0
+
+1. **Единый скелет персонажей для standalone-игр:** закрепляем за `engine-core` наш открытый риг из `character-tool` (MPFB 2 + базовый набор открытых анимаций), чтобы новые RPG вообще не зависели от `HUMANS.MDS` Готики? *(Рекомендую: да.)*
+2. **Общий стор в лаунчере:** публикуем самостоятельные игры (`kind = "game"`) в том же GitHub Mod Store с переключением профиля запуска в лаунчере (`Gothic II` / установленные RPG-игры)? *(Рекомендую: да.)*
+3. **Порядок старта:** начинаем последовательно с **Phase R0** (`engine-rpg-link` + зачистка 30 связей `rpg → gothic` и 23 `rpg → tools` + полиморфный `GameRules` в `GameSession`), чтобы фундамент был защищён линкером с первого дня? *(Рекомендую: да.)*
