@@ -9,11 +9,11 @@ namespace modkit {
 // `gothic-mod-runner --export-sdk <dir>` emits `gothic_sdk.d.luau` and `api-v1.md`
 // from these definitions so C++ bindings, Luau types, and docs stay in lockstep.
 struct SdkSchema final {
-  static constexpr std::string_view ApiVersion = "1.2.0";
+  static constexpr std::string_view ApiVersion = "1.3.0";
 
   static std::string generateLuauDefinitions() {
     return R"(--!strict
--- GothicAI Modkit SDK v1.2.0 (auto-generated from OpenGothic/common/modkit/sdkschema.h)
+-- GothicAI Modkit SDK v1.3.0 (auto-generated from OpenGothic/common/modkit/sdkschema.h)
 
 export type EntityId = number
 export type ItemUid = number
@@ -124,6 +124,13 @@ export type HudSpec = {
   title: string?,
   body: { UiNode },
   visible: boolean?,
+}
+
+export type RegisteredPanelSpec = {
+  id: string,
+  title: string,
+  description: string?,
+  category: string?,
 }
 
 export type ActiveWeaponInfo = {
@@ -272,11 +279,15 @@ declare log: {
   info: (msg: string) -> (),
   warn: (msg: string) -> (),
 }
+
+declare ui: {
+  register_panel: (spec: RegisteredPanelSpec) -> boolean,
+}
 )";
     }
 
   static std::string generateMarkdownReference() {
-    return R"(# GothicAI Modkit SDK v1.2.0
+    return R"(# GothicAI Modkit SDK v1.3.0
 
 Auto-generated from `OpenGothic/common/modkit/sdkschema.h`.
 
@@ -347,12 +358,16 @@ Read-only queries: `query.hero_id()`, `query.item_count(entity, item_id)`, `quer
 ### `timers.after(delay_ms, fn)`
 Schedules a one-shot callback after `delay_ms` of game time.
 
+### `ui.register_panel(spec)`
+Registers a user-facing panel entry in the built-in **In-Game Mod Hub** (`F11` / `Alt+M`, up to `8` panels per mod / `48` total). Selecting the entry and pressing **Open Panel** emits `modkit:open_panel` with `{ panel_id, player }`.
+
 ### `scripts/migrations.luau`
 When loading a save whose `state_schema` is lower than the active mod's `mod.json` `state_schema`, `ModHost` invokes `migrate(from_schema, to_schema, state_table)` and persists the returned table.
 
 ## Console & CLI Commands
 
-- In-game Marvin console: `mod list`, `mod reload`, `mod disable <id>`, `mod enable <id>`, `mod craft <recipe_id>`, `mod panel <panel_id>`.
+- In-game hotkeys: `F11` or `Alt+M` opens the built-in **Mod Hub** (`gothic:mod_hub`) when mods are loaded.
+- In-game Marvin console: `mod list`, `mod reload`, `mod disable <id>`, `mod enable <id>`, `mod craft <recipe_id>`, `mod panel <panel_id>`, `mod hub`.
 - CLI: `python3 scripts/gothic_mod.py new|validate|test|sdk-export|pack`.
 )";
     }

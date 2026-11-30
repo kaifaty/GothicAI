@@ -28,6 +28,7 @@ class ModPanelMenu : public Tempest::Widget {
     void close();
     void onWorldChanged();
     bool isActive() const { return active; }
+    const std::string& activePanelId() const { return currentSpec.id; }
     bool hasPreview() const { return hasItemPreview; }
     void tick(uint64_t dt);
     void draw(Tempest::Encoder<Tempest::CommandBuffer>& cmd);

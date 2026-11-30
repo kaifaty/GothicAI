@@ -35,6 +35,8 @@
 
 #include "commandline.h"
 #include "gothic.h"
+#include "modkit/modhost.h"
+#include "modkit/worldadapter.h"
 #include "settings.h"
 #include "world/benchhooks.h"
 #include "frameprofile.h"
@@ -695,6 +697,27 @@ void MainWindow::keyDownEvent(KeyEvent &event) {
     if(event.isAccepted()){
       uiKeyUp=&video;
       return;
+      }
+    }
+
+  const bool isModHubKey = (event.key == Event::K_F11) ||
+                           (event.key == Event::K_M && (event.modifier & Event::M_Alt) == Event::M_Alt);
+  if(isModHubKey && !chapter.isActive() && !document.isActive() && !dialogs.isActive() &&
+     !crafting.isActive() && !inventory.isActive()) {
+    if(auto* world = Gothic::inst().world()) {
+      if(auto* mh = world->modHost(); mh != nullptr && mh->hasMods()) {
+        event.accept();
+        if(rootMenu.isActive())
+          rootMenu.closeAll();
+        if(modPanel.isActive() && modPanel.activePanelId() == "gothic:mod_hub") {
+          modPanel.close();
+          } else {
+          modkit::RealWorldAdapter adapter(*world);
+          mh->openModHub(adapter);
+          }
+        uiKeyUp = &modPanel;
+        return;
+        }
       }
     }
 

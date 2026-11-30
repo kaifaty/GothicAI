@@ -416,6 +416,8 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
   lua_setfield(L, -2, "warn");
   lua_setglobal(L, "log");
 
+  bindUiGlobals(mod, L);
+
   // world.transaction(function(tx) ... end) -> (ok, err?)
   lua_newtable(L);
   pushFn([](lua_State* s) -> int {

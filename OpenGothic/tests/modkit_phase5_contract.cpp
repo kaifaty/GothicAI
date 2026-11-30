@@ -610,6 +610,105 @@ end)
   std::puts("PASS: Mod-UI v1.2 interactive controls (tabs, list, toggle, slider, input) & panel_change");
   }
 
+void testModHubAndPanelRegistry(const std::filesystem::path& tmp) {
+  using namespace modkit;
+
+  const auto modsDir = tmp / "mod_hub_mods";
+  writeFile(modsDir / "alpha_mod" / "mod.json",
+            R"({"id":"alpha_mod","version":"1.2.0","sdk_api":"^1.3","state_schema":1})");
+  writeFile(modsDir / "alpha_mod" / "scripts" / "main.luau", R"LUA(
+local ok_short = ui.register_panel({
+  id = "forge_view",
+  title = "Alpha Forge",
+  description = "Alpha mod crafting telemetry",
+  category = "Crafting",
+})
+local ok_hijack = ui.register_panel({
+  id = "beta_mod:stolen",
+  title = "Stolen",
+})
+for i = 1, 10 do
+  ui.register_panel({ id = "extra_" .. tostring(i), title = "Extra " .. tostring(i) })
+end
+state.set("ok_short", ok_short)
+state.set("ok_hijack", ok_hijack)
+
+events.on("modkit:open_panel", function(p)
+  if p.panel_id == "alpha_mod:forge_view" then
+    world.transaction(function(tx)
+      tx:show_panel({
+        id = "alpha_mod:forge_view",
+        title = "Alpha Forge",
+        body = { { type = "text", text = "Opened from Mod Hub" } },
+      })
+      tx:set_hud({
+        id = "alpha_hud",
+        anchor = "top_right",
+        body = { { type = "text", text = "Alpha HUD" } },
+      })
+    end)
+  end
+end)
+)LUA");
+
+  writeFile(modsDir / "beta_mod" / "mod.json",
+            R"({"id":"beta_mod","version":"2.0.0","sdk_api":"^1.3","state_schema":1})");
+  writeFile(modsDir / "beta_mod" / "scripts" / "main.luau", R"LUA(
+ui.register_panel({
+  id = "beta_mod:codex",
+  title = "Beta Codex",
+  description = "Lore archive",
+  category = "Lore",
+})
+)LUA");
+
+  ContentRegistry reg;
+  std::vector<std::string> warnings;
+  std::string err;
+  ModHost host;
+  require(host.loadFromDirectory(modsDir, reg, warnings, err), "load mod_hub_mods: " + err);
+  HeadlessWorldAdapter world(reg);
+  world.addActor("HERO", true);
+
+  // 1. Panel registry caps & namespace enforcement.
+  const auto okShort  = host.stateStore().get("alpha_mod", "ok_short");
+  const auto okHijack = host.stateStore().get("alpha_mod", "ok_hijack");
+  require(okShort.has_value() && std::get<bool>(*okShort) == true, "short panel id must register");
+  require(okHijack.has_value() && std::get<bool>(*okHijack) == false, "cross-namespace panel id must fail");
+  const auto allPanels = host.registeredPanels(true);
+  require(allPanels.size() == UiLimits::MaxRegisteredPanelsPerMod + 1,
+          "alpha_mod must cap at MaxRegisteredPanelsPerMod (8) + 1 from beta_mod");
+  require(allPanels[0].id == "alpha_mod:forge_view", "first panel must qualify to alpha_mod:forge_view");
+
+  // 2. Open Mod Hub -> filter -> launch alpha_mod:forge_view via open_selected!
+  host.openModHub(world);
+  require(world.activePanel().has_value() && world.activePanel()->id == "gothic:mod_hub",
+          "openModHub must show gothic:mod_hub");
+  host.dispatchPanelChange(world, "gothic:mod_hub", "panel_search", "input", std::string("alpha forge"));
+  host.dispatchPanelAction(world, "gothic:mod_hub", "open_selected");
+  require(world.activePanel().has_value() && world.activePanel()->id == "alpha_mod:forge_view",
+          "open_selected from Mod Hub must launch alpha_mod:forge_view");
+  require(world.activeHuds().count("alpha_mod:alpha_hud") == 1,
+          "opening alpha_mod:forge_view must activate its HUD");
+
+  // 3. Switch to Loaded Mods tab -> disable alpha_mod -> hides its panels & clears its HUD.
+  host.openModHub(world);
+  host.dispatchPanelChange(world, "gothic:mod_hub", "hub_tab", "tabs", std::string("mods"));
+  host.dispatchPanelChange(world, "gothic:mod_hub", "mod_list", "list", std::string("alpha_mod"));
+  host.dispatchPanelAction(world, "gothic:mod_hub", "toggle_mod");
+  require(world.activeHuds().empty(), "disabling alpha_mod in Mod Hub must clear its HUD");
+  require(host.registeredPanels(true).size() == 1 && host.registeredPanels(true)[0].id == "beta_mod:codex",
+          "disabled mod's panels must be hidden from registeredPanels(onlyEnabled=true)");
+
+  // 4. Re-enable & reload scripts cleanly.
+  host.dispatchPanelAction(world, "gothic:mod_hub", "toggle_mod");
+  host.dispatchPanelAction(world, "gothic:mod_hub", "reload_scripts");
+  require(host.registeredPanels(true).size() == UiLimits::MaxRegisteredPanelsPerMod + 1,
+          "reload_scripts must cleanly rebuild registeredPanels without duplicates");
+
+  std::puts("PASS: In-Game Mod Hub & ui.register_panel registry (caps, namespace, launch, toggle, reload)");
+  }
+
 } // namespace
 
 int main() {
@@ -625,6 +724,7 @@ int main() {
   testCraftingStatsAndBatchCount();
   testModUiV11Contracts(tmp);
   testModUiV12InteractiveContracts(tmp);
+  testModHubAndPanelRegistry(tmp);
 
   std::filesystem::remove_all(tmp, ec);
   std::puts("ALL PHASE 5A MODKIT CONTRACT TESTS PASSED");

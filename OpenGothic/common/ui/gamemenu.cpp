@@ -630,6 +630,25 @@ void GameMenu::paintEvent(PaintEvent &e) {
     }
 
   if(owner.hasVersionLine()) {
+    if(Gothic::inst().isInGame()) {
+      if(auto* world = Gothic::inst().world()) {
+        if(auto* mh = world->modHost(); mh != nullptr && mh->hasMods()) {
+          const auto& fntHi = Resources::font(Resources::FontType::Hi, scale);
+          const std::string hint = "Mods Hub: F11 / Alt+M";
+          const int hw = fntHi.textSize(hint).w;
+          const int padX = int(10 * scale);
+          const int bh   = int(fntHi.pixelSize()) + int(10 * scale);
+          const int bw   = hw + padX * 2;
+          const int bx   = w() - bw - int(25 * scale);
+          const int by   = h() - int(25 * scale) - int(Resources::font(scale).pixelSize()) - bh - int(8 * scale);
+          p.setBrush(Brush(Color(0.08f, 0.06f, 0.04f, 0.80f), Painter::Alpha));
+          p.drawRect(bx, by, bw, bh);
+          p.setBrush(Brush(Color(0.86f, 0.66f, 0.28f, 0.90f), Painter::Alpha));
+          p.drawRect(bx, by, std::max(2, int(3 * scale)), bh);
+          fntHi.drawText(p, bx + padX, by + (bh + int(fntHi.pixelSize())) / 2 - int(1 * scale), hint);
+          }
+        }
+      }
     auto&       fnt   = Resources::font(scale);
     fnt.drawText(p, w()-fnt.textSize(appBuild).w-int(25*scale), h()-int(25*scale), appBuild);
     }

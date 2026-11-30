@@ -14,8 +14,10 @@ struct UiLimits final {
   static constexpr uint32_t MaxDepth           = 6;
   static constexpr uint32_t MaxPanelNodes      = 96;
   static constexpr uint32_t MaxHudNodes        = 24;
-  static constexpr uint32_t MaxHudPerMod       = 4;
-  static constexpr uint32_t MaxHudTotal        = 12;
+  static constexpr uint32_t MaxHudPerMod              = 4;
+  static constexpr uint32_t MaxHudTotal               = 12;
+  static constexpr size_t   MaxRegisteredPanelsPerMod = 8;
+  static constexpr size_t   MaxRegisteredPanelsTotal  = 48;
   static constexpr size_t   MaxTabsOptions     = 8;
   static constexpr size_t   MaxListItems       = 48;
   static constexpr int32_t  MaxInputLength     = 128;
@@ -156,6 +158,15 @@ struct HudWidgetSpec final {
   std::string         title;                     // optional compact header
   std::vector<UiNode> body;                      // declarative widget tree (non-interactive)
   bool                visible = true;
+  };
+
+// Mod-UI v1.3 user-facing panel entry registered via `ui.register_panel(spec)` for In-Game Mod Hub.
+struct RegisteredPanelDef final {
+  std::string id;          // canonical "mod:panel"
+  std::string ownerMod;
+  std::string title;       // UTF-8 display title
+  std::string description; // UTF-8 short summary
+  std::string category;    // optional category badge (e.g. "Combat", "Trade", "Settings")
   };
 
 inline PanelTone parsePanelTone(std::string_view s) noexcept {
