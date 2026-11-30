@@ -62,13 +62,15 @@ def run(name):
     directory = out / name
     directory.mkdir()
     log = directory / "runner.log"
-    env = dict(os.environ, SCENARIO=name, LLM="auto", ASR="fake", TTS="fake", LOG_DIR=str(directory),
+    env = dict(os.environ, SCENARIO=name, LLM="auto", LOG_DIR=str(directory),
                TIMEOUT=str(RUN[name]["timeout"]))
     env.pop("SAVE", None)
     if RUN[name]["save"]:
         env["SAVE"] = save
     for key, value in RUN[name].get("env", {}).items():
         env[key] = str(Path(value).expanduser()) if value.startswith("~/") else value
+    # Regression must not inherit a provider or paid opt-in from a shell or a scenario.
+    env.update(ASR="fake", TTS="fake", PAID_ASR="0", PAID_TTS="0")
     command = [str(root / "scripts/e2e.sh")]
     if host == "ryzen":
         env["RYZEN_WORKTREE"] = f"{worktree}-regression-{slot}"
