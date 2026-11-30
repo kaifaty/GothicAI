@@ -94,6 +94,7 @@ class ModHost final {
     bool hasEventListener(std::string_view eventName) const;
     const ContentRegistry*          registry() const noexcept { return activeRegistry; }
     const std::vector<ModManifest>& manifests() const noexcept { return orderedManifests; }
+    std::vector<std::filesystem::path> aiOverlayDirs() const;
     std::vector<ModStatus>          statuses() const;
     const std::vector<std::string>& logs() const noexcept { return logLines; }
     void                            clearLogs() { logLines.clear(); }

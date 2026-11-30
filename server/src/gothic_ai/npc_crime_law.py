@@ -11,11 +11,11 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from .chronicle import Chronicle, Fact
-from .crime_law import LAW_COMMUNITIES, REPORT_DELAYS, game_minutes
-from .crimes import COMMUNITIES
+from .crime_law import game_minutes
 from .game import GameError, GameLink
 from .npc_crimes import NpcCrimes
 from .protocol import GameMessage, Loading, NpcIdle, NpcRoster, NpcViews, Session
+from .worldpack import LawRules, default_law_rules
 
 if TYPE_CHECKING:
     from .npc_will import NpcWill
@@ -34,6 +34,14 @@ class NpcCrimeLaw:
         self._scheduled: asyncio.Task[Any] | None = None
         link.listeners.append(self._on_message)
         chronicle.on_fact.append(self._on_fact)
+
+    @property
+    def _rules(self) -> LawRules:
+        if self.npc_crimes.law is not None:
+            return self.npc_crimes.law.rules
+        if self.npc_crimes.crimes is not None:
+            return self.npc_crimes.crimes.law_rules
+        return default_law_rules()
 
     @property
     def enabled(self) -> bool:
@@ -59,7 +67,7 @@ class NpcCrimeLaw:
 
     def inform(self, crime: Fact, *, via: str, at: int) -> Fact | None:
         community = crime.get("community")
-        if not self.enabled or community not in LAW_COMMUNITIES:
+        if not self.enabled or community not in self._rules.law_communities:
             return None
         if any(f.get("id") == crime["id"] for f in self.known(community)):
             return None
@@ -79,20 +87,23 @@ class NpcCrimeLaw:
         law = self.npc_crimes.law
         if not self.enabled or law is None:
             return []
+        rules = self._rules
+        law_communities = rules.law_communities
+        delays = rules.report_delays
         crimes = {crime["id"]: crime for crime in self.npc_crimes.facts()}
         routes = []
         for seen in self.chronicle.facts("npc_crime_seen"):
             crime = crimes.get(seen.get("crime"))
-            if crime is None or crime.get("community") not in LAW_COMMUNITIES:
+            if crime is None or crime.get("community") not in law_communities:
                 continue
             npc, community = str(seen.get("npc") or "").upper(), crime["community"]
             at = game_minutes(crime)
-            if not npc or at is None or crime.get("kind") not in REPORT_DELAYS:
+            if not npc or at is None or crime.get("kind") not in delays:
                 continue
             guard = law.is_guard(npc, community)
             if not guard and law.community_of(npc) != community:
                 continue
-            due = at if guard else at + REPORT_DELAYS[crime["kind"]]
+            due = at if guard else at + delays[crime["kind"]]
             if due > now:
                 continue
             if not guard and any(
@@ -224,7 +235,7 @@ class NpcCrimeLaw:
                 if generation != self._generation:
                     return
             self.deliver(now)
-            for community in LAW_COMMUNITIES:
+            for community in self._rules.law_communities:
                 for crime in self.known(community):
                     if generation != self._generation:
                         return
@@ -280,8 +291,10 @@ class NpcCrimeLaw:
     def _guards(self, community: str) -> set[str]:
         # The world can contain thousands of ordinary people. Query missing NPCTYPE only for a
         # possible guard; membership still goes through CrimeLaw's exact community rule afterward.
-        guilds = {"city": {1, 2}, "oldcamp": {1, 2}, "farm": {7}, "monastery": {4}}[community]
-        candidates = set(COMMUNITIES[community].lawkeepers)
+        rules = self._rules
+        guilds = rules.guard_guilds(community)
+        spec = rules.communities.get(community)
+        candidates = set(spec.lawkeepers) if spec is not None else set()
         crimes = self.npc_crimes.crimes
         if crimes is not None:
             candidates.update(npc for npc, data in crimes.people.items() if data.get("guild") in guilds)

@@ -73,6 +73,7 @@ from .voice import (
     VoiceError,
     WavSource,
 )
+from .worldpack import WorldPack
 
 log = logging.getLogger("gothic_ai")
 
@@ -161,8 +162,13 @@ async def serve(args: argparse.Namespace) -> int:
     state = ServerState()
     llm = _backend(args)
     game_dir = Path(args.game_dir) if args.game_dir else None
-    personas = PersonaProvider(game_dir if game_dir and game_dir.is_dir() else None)
-    threading.Thread(target=personas.warm, name="original-lines", daemon=True).start()
+    world_pack = WorldPack.from_dir(Path(args.world_pack)) if getattr(args, "world_pack", None) else None
+    personas = PersonaProvider(
+        game_dir if game_dir and game_dir.is_dir() else None,
+        world_pack=world_pack,
+    )
+    if world_pack is None or world_pack.read_original_lines:
+        threading.Thread(target=personas.warm, name="original-lines", daemon=True).start()
     embed_at = None if args.no_embeddings else embed_url(args.embed_url, args.decider_url)
     embeddings = EmbedClient(embed_at) if embed_at else None
     memory = MemoryStore(args.memory_db, embeddings=embeddings)
@@ -195,12 +201,22 @@ async def serve(args: argparse.Namespace) -> int:
     )
     log.info("lines in a fight: %s", quick_at or "the conversational model")
     log.info("wolves hear the hero: %s", "off" if not args.beasts else f"tone by {quick_at or 'the rules'}")
-    graph = (
-        None
-        if args.no_director and args.no_knowledge and args.no_questlog and args.no_crimes and args.no_gates
-        else _story_graph(args, game_dir)
-    )
-    place_book = places.PlaceBook.load()
+    if world_pack is not None:
+        graph = storygraph.load(world_pack.story_graph_path) if world_pack.story_graph_path else None
+        place_book = places.PlaceBook(world_pack.places_data) if world_pack.places_data else None
+    else:
+        graph = (
+            None
+            if (
+                args.no_director
+                and args.no_knowledge
+                and args.no_questlog
+                and args.no_crimes
+                and args.no_gates
+            )
+            else _story_graph(args, game_dir)
+        )
+        place_book = places.PlaceBook.load()
     log.info("places: %s", f"{len(place_book.places)} named" if place_book else "no book, waypoints only")
     log.info(
         "story graph: %s; director %s, npc knowledge %s",
@@ -233,6 +249,7 @@ async def serve(args: argparse.Namespace) -> int:
         tone_quick=tone_quick,
         source=source,
         set_exit_code=set_exit_code,
+        world_pack=world_pack,
     )
 
     async def on_link(link: GameLink) -> None:
@@ -1236,6 +1253,10 @@ def main() -> None:
         "--no-knowledge", action="store_true", help="npc's do not know the world from the scripts (M6)"
     )
     p.add_argument("--story-graph", help="storygraph JSON (default: made from the game's scripts and cached)")
+    p.add_argument(
+        "--world-pack",
+        help="directory with standalone RPG WorldPack JSON files (places, characters, lore, communities)",
+    )
     p.add_argument(
         "--no-hold-threats",
         action="store_true",

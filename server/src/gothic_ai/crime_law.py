@@ -12,16 +12,21 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from .chronicle import Fact
-from .crimes import COMMUNITIES, Crimes
+from .crimes import Crimes
 from .npc_cheat import betrayed
 from .people_knowledge import rumor_subject
 from .promise_breach import broken_promises, silence_facts
+from .worldpack import DAY_MINUTES, LawRules, default_law_rules
 
-DAY_MINUTES = 24 * 60
-REPORT_DELAYS = {"theft": DAY_MINUTES, "sheep": DAY_MINUTES, "attack": DAY_MINUTES // 2, "murder": 120}
-LAW_COMMUNITIES = tuple(key for key, value in COMMUNITIES.items() if value.lawkeepers)
+_DEFAULT_RULES = default_law_rules()
+REPORT_DELAYS = dict(_DEFAULT_RULES.report_delays)
+LAW_COMMUNITIES = _DEFAULT_RULES.law_communities
 COUNTER_KINDS = {"theft": "THEFT", "attack": "ATTACK", "murder": "MURDER", "sheep": "SHEEPKILLER"}
-_GUARD_GUILDS = {"city": {1, 2}, "oldcamp": {1, 2}, "farm": {7}, "monastery": {4}}
+_GUARD_GUILDS = {
+    community: set(spec.guard_guilds)
+    for community, spec in _DEFAULT_RULES.communities.items()
+    if spec.lawkeepers
+}
 _TIMED_FACTS = {"died", "forgiven", "silenced", "deal", "rumor", "testimony"}
 
 
@@ -46,9 +51,10 @@ class LawDelivery:
 
 
 class CrimeLaw:
-    def __init__(self, crimes: Crimes) -> None:
+    def __init__(self, crimes: Crimes, *, rules: LawRules | None = None) -> None:
         self.crimes = crimes
         self.chronicle = crimes.chronicle
+        self.rules = rules or crimes.law_rules
         self._branch: str | None = None
         self._now: int | None = None
 
@@ -58,24 +64,24 @@ class CrimeLaw:
 
     def community_of(self, npc: str, metadata: Mapping[str, Any] | None = None) -> str | None:
         npc = npc.upper()
-        for community in LAW_COMMUNITIES:
-            if npc in COMMUNITIES[community].lawkeepers:
+        for community in self.rules.law_communities:
+            if npc in self.rules.communities[community].lawkeepers:
                 return community
         person = {**self.crimes.people.get(npc, {}), **(metadata or {})}
         guild = int(person.get("guild", -1))
-        if guild in {1, 2, 3} and "npctype" not in person:
+        if guild in self.rules.ambiguous_guilds() and "npctype" not in person:
             return None  # city and OldCamp cannot be distinguished from guild alone
-        return self.crimes.community(guild, int(person.get("npctype", 0)))
+        return self.crimes.community(guild, int(person.get("npctype", 0)), npc=npc)
 
     def is_guard(self, npc: str, community: str | None, metadata: Mapping[str, Any] | None = None) -> bool:
-        if community not in LAW_COMMUNITIES:
+        if community not in self.rules.law_communities:
             return False
         npc = npc.upper()
-        if npc in COMMUNITIES[community].lawkeepers:
+        if npc in self.rules.communities[community].lawkeepers:
             return True
         person = {**self.crimes.people.get(npc, {}), **(metadata or {})}
         return (
-            int(person.get("guild", -1)) in _GUARD_GUILDS[community]
+            int(person.get("guild", -1)) in self.rules.guard_guilds(community)
             and self.community_of(npc, person) == community
         )
 
@@ -101,16 +107,13 @@ class CrimeLaw:
 
     def debt(self, community: str) -> int:
         counters = self.counters(community)
-        total = sum(counters.values())
-        if total and total == counters["SHEEPKILLER"]:
-            return 100  # PETZMASTER's CRIME_SHEEPKILLER branch replaces the computed total
         surrendered = sum(bool(f.get("surrendered")) for f in self.unpaid(community))
-        return min(1000, 50 * total + (500 if counters["MURDER"] else 0) + 250 * surrendered)
+        return self.rules.fines.compute(counters, surrendered=surrendered)
 
     def inform(self, crime: str, *, via: str, how: str, at: int) -> Fact | None:
         """The common arrival path: delayed reports and an on-scene call teach law once."""
         deed = self.crimes.crime(crime)
-        if deed is None or (community := deed.get("community")) not in LAW_COMMUNITIES:
+        if deed is None or (community := deed.get("community")) not in self.rules.law_communities:
             return None
         if self.crimes.side(via, crime) is not None:
             return None
@@ -132,7 +135,7 @@ class CrimeLaw:
     ) -> list[Fact]:
         """Teach guards who heard the witness and deliver that call to their community law."""
         deed = self.crimes.crime(crime)
-        if deed is None or deed.get("community") not in LAW_COMMUNITIES:
+        if deed is None or deed.get("community") not in self.rules.law_communities:
             return []
         if self.crimes.side(via, crime) is not None:
             return []
@@ -214,7 +217,8 @@ class CrimeLaw:
         times = self._times(facts)
         crimes = {f["id"]: f for f in facts if f.get("fact") == "crime"}
         known = {(f.get("community"), f.get("crime")) for f in facts if f.get("fact") == "crime_known"}
-        paid = {community: self._absolved(community) for community in LAW_COMMUNITIES}
+        law_communities = self.rules.law_communities
+        paid = {community: self._absolved(community) for community in law_communities}
         reports: list[LawDelivery] = []
         routes: set[tuple[str, str, str, int]] = set()
         for index, fact in enumerate(facts):
@@ -230,7 +234,7 @@ class CrimeLaw:
                 entries += [(crime, fact.get("npc", "")) for crime in self.crimes.testimony_crimes(fact)]
             for crime_id, npc in entries:
                 crime = crimes.get(crime_id)
-                if crime is None or (community := crime.get("community")) not in LAW_COMMUNITIES:
+                if crime is None or (community := crime.get("community")) not in law_communities:
                     continue
                 npc = npc.upper()
                 if self.crimes.side(npc, crime_id) is not None:
@@ -243,7 +247,7 @@ class CrimeLaw:
                     if at is None:
                         continue
                     how: Literal["guard", "witness", "rumor"] = "guard" if guard else "witness"
-                    due = at if guard else at + REPORT_DELAYS[crime["kind"]]
+                    due = at if guard else at + self.rules.report_delays[crime["kind"]]
                 else:
                     if not guard or index not in times:
                         continue
@@ -292,8 +296,9 @@ class CrimeLaw:
         """Pay known cases, or grant LOC_ALL absolution to every extant case, including pending ones."""
         selected = set(crimes) if crimes is not None else None
         out = []
-        for target in LAW_COMMUNITIES if community is None else (community,):
-            if target not in LAW_COMMUNITIES:
+        law_communities = self.rules.law_communities
+        for target in law_communities if community is None else (community,):
+            if target not in law_communities:
                 continue
             candidates = (
                 self.crimes.facts() if community is None or selected is not None else self.unpaid(target)
@@ -324,13 +329,15 @@ class CrimeLaw:
             "forgiven": "пострадавший простил",
             "repaid": "пострадавшему возместили",
         }
-        for community in LAW_COMMUNITIES:
+        for community in self.rules.law_communities:
             known = self.known(community)
             routes = [r for r in reports if r.community == community and r.status in {"pending", "stopped"}]
             if not known and not routes:
                 continue
             unpaid = {f["id"] for f in self.unpaid(community)}
-            lines.append(f"Закон: {COMMUNITIES[community].name}; долг {self.debt(community)} золотых.")
+            lines.append(
+                f"Закон: {self.rules.communities[community].name}; долг {self.debt(community)} золотых."
+            )
             for crime in known:
                 settled = "; оплачено" if crime["id"] not in unpaid else ""
                 lines.append(f"  знает {crime['id']}: {self.crimes.describe(crime)}{settled}")

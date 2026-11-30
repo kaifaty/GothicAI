@@ -172,6 +172,7 @@ class GameLink:
         self._snapshot_waiters: dict[str, list[asyncio.Future[Snapshot]]] = {}
         self._routines: dict[str, asyncio.Future[RoutineInfo]] = {}
         self._world_ready = asyncio.Event()
+        self._prefetched: deque[str | bytes] = deque()
         self.hello: Hello | None = None
         self.world: str | None = None
         self.session: Session | None = None
@@ -206,18 +207,42 @@ class GameLink:
 
     # --- receiving --------------------------------------------------------------
 
+    async def peek_hello(self, timeout: float = 0.5) -> Hello | None:
+        """Read the initial ``hello`` frame before session setup; any other frame stays queued for ``run``."""
+        if self.hello is not None:
+            return self.hello
+        try:
+            raw = await asyncio.wait_for(self._conn.recv(), timeout)
+        except (TimeoutError, ConnectionClosed):
+            return None
+        try:
+            msg = parse_game_message(raw)
+        except ValidationError:
+            self._prefetched.append(raw)
+            return None
+        if isinstance(msg, Hello):
+            self._dispatch(msg)
+            return msg
+        self._prefetched.append(raw)
+        return None
+
+    def _consume_raw(self, raw: str | bytes) -> None:
+        try:
+            msg = parse_game_message(raw)
+        except ValidationError as err:
+            log.warning("unparsed message from game: %s (%s)", raw, err.errors()[0]["msg"])
+            return
+        raw_body_packet = None
+        if isinstance(msg, BodyObservations) and self.raw_body_listeners:
+            raw_body_packet = json.loads(raw)["packet"]
+        self._dispatch(msg, raw_body_packet=raw_body_packet)
+
     async def run(self) -> None:
         try:
+            while self._prefetched:
+                self._consume_raw(self._prefetched.popleft())
             async for raw in self._conn:
-                try:
-                    msg = parse_game_message(raw)
-                except ValidationError as err:
-                    log.warning("unparsed message from game: %s (%s)", raw, err.errors()[0]["msg"])
-                    continue
-                raw_body_packet = None
-                if isinstance(msg, BodyObservations) and self.raw_body_listeners:
-                    raw_body_packet = json.loads(raw)["packet"]
-                self._dispatch(msg, raw_body_packet=raw_body_packet)
+                self._consume_raw(raw)
         except ConnectionClosed:
             pass
         finally:
@@ -1173,9 +1198,12 @@ class GameServer:
             self.link = link
             self._link_changed.notify_all()
 
+        if self.on_link is not None:
+            await link.peek_hello(timeout=0.5)
         session = asyncio.create_task(self.on_link(link)) if self.on_link else None
         if session is not None:
             session.add_done_callback(_log_session_error)
+            await asyncio.sleep(0)  # let run_session register listeners before remaining frames arrive
         try:
             await link.run()
         finally:

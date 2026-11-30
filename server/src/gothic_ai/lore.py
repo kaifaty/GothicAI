@@ -364,9 +364,9 @@ class Lore:
             npc.upper(): [
                 Fact(
                     npc.upper(),
-                    f["dialog"],
+                    str(f.get("dialog") or ""),
                     f.get("place"),
-                    tuple(f.get("who", ())),
+                    tuple(str(w).upper() for w in f.get("who", ())),
                     f["ru"],
                     f.get("en", ""),
                 )
@@ -374,6 +374,18 @@ class Lore:
             ]
             for npc, items in data.get("npcs", {}).items()
         }
+        self.world_facts: list[Fact] = [
+            Fact(
+                "*",
+                str(f.get("dialog") or ""),
+                f.get("place"),
+                tuple(str(w).upper() for w in f.get("who", ())),
+                f["ru"],
+                f.get("en", ""),
+            )
+            for f in data.get("world_facts", ())
+            if isinstance(f, dict) and f.get("ru")
+        ]
         self.names: dict[str, str] = {k.upper(): str(v) for k, v in data.get("names", {}).items()}
 
     @classmethod
@@ -396,15 +408,18 @@ class Lore:
 
     def known(self, npc: str) -> list[Fact]:
         """Its facts it knows now (Knowledge's latest view of it): their dialogs told, or open for sure by
-        the story. Not one that waits for the hero to bring something: Cavalorn does not know the ornament
-        is with the paladins until the hero has got it from Hagen."""
+        the story, plus unconditional WorldPack facts (``dialog == ""``). Not one that waits for the hero to
+        bring something: Cavalorn does not know the ornament is with the paladins until the hero has got it
+        from Hagen."""
         npc = npc.upper()
-        facts = self.facts.get(npc, [])
-        view = self.knowledge.views.get(npc) if self.knowledge is not None else None
-        if not facts or view is None:
+        facts = [*self.facts.get(npc, []), *self.world_facts]
+        if not facts:
             return []
+        view = self.knowledge.views.get(npc) if self.knowledge is not None else None
+        if view is None:
+            return [f for f in facts if not f.dialog]
         dialogs = {t.node.id for t in view.told} | {t.node.id for t in view.open if t.sure}
-        return [f for f in facts if f.dialog in dialogs]
+        return [f for f in facts if not f.dialog or f.dialog in dialogs]
 
     def of_place(self, npc: str, place: str) -> list[Fact]:
         return [f for f in self.known(npc) if f.place == place]
@@ -441,7 +456,7 @@ class Lore:
             place = self.book.get(f.place) if self.book is not None and f.place else None
             if place is not None and here is not None:
                 d = self.book.distance(place, here) if self.book is not None else d
-            if any(w in seen for w in f.who):
+            if any(w in seen for w in f.who) or (not f.dialog and f.place is None and not f.who):
                 d = min(d, 0.0)
             if d <= SHOWN_CM:
                 shown.append((d, f))

@@ -46,7 +46,7 @@ using namespace Tempest;
 
 namespace {
 
-constexpr int         ProtocolVersion = 67;
+constexpr int         ProtocolVersion = 68;
 AiBridge*             activeBridge = nullptr;
 constexpr const char* SaveEntry       = "ai_bridge/session";  // own entry in save games
 constexpr const char* DefaultUrl      = "ws://127.0.0.1:47817";
@@ -355,12 +355,15 @@ void AiBridge::Impl::processInbound(World* world, Inbound& in) {
       connected = true;
       lastError.clear();
       Log::i("[ai] connected to ",url);
-      send(JsonWriter("hello")
-             .integer("protocol",ProtocolVersion)
+      {
+        JsonWriter hello("hello");
+        hello.integer("protocol",ProtocolVersion)
              .str("client","opengothic-ai-bridge")
              .str("codepage","cp1251")
-             .raw("body_net",BodyEnginePolicy::netStatusJson())
-             .finish());
+             .raw("body_net",BodyEnginePolicy::netStatusJson());
+        ModBridge::appendHelloWorldPack(hello,world);
+        send(hello.finish());
+      }
       session.reason = "connect";
       sendSession();
       refreshChronicle();

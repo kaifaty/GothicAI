@@ -10,7 +10,6 @@ import sys
 from typing import Any
 
 from . import programs
-from .crimes import COMMUNITIES
 from .game import GameError, GameLink, GameServer
 from .session import ServerState
 
@@ -213,7 +212,7 @@ class Console:
                         ):
                             print("  " + json.dumps(reaction, ensure_ascii=False))
                     print("communities:")
-                    for community in COMMUNITIES:
+                    for community in crimes.law_rules.communities:
                         print(f"  {community}: {', '.join(crimes.lawkeepers(community)) or '-'}")
                     if self.state.crime_law is not None:
                         await self.state.crime_law.tick()

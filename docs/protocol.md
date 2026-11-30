@@ -1,4 +1,4 @@
-# Протокол игра ↔ ИИ-сервер (v67)
+# Протокол игра ↔ ИИ-сервер (v68)
 
 ## Версии
 
@@ -15,7 +15,7 @@
 
 Брони:
 
-- `v68` — занято: `feat/phase-r3-worldpack`
+Нет.
 
 ### Что добавила каждая версия
 
@@ -88,6 +88,7 @@
 | v65 | `routine.event_activities` и проверка `start_activity.catalog_only` по загруженному каталогу | [Планировщик NPC](#планировщик-npc-v5) |
 | v66 | проекция модкита: `mod_catalog`, `mod_fact`, поля мод-предметов в `snapshot` (`player.mod_items`, `inventory[].canonical_id/uid/props/ai_tags`) | [Модкит](#модкит-v66) |
 | v67 | базовая цена за единицу в `snapshot.npc.inventory[].value` и `story_state.item_values` | [Сделки](#сделки-v10) |
+| v68 | выбор `WorldPack` в `hello`: `game_id`, `ai_pack`, `ai_overlays[]` для самостоятельных RPG-игр и аддон-оверлеев `<mod>/ai/` | [WorldPack](#worldpack-v68) |
 
 `ProtocolVersion` в мосту отставал от серверного номера на v22 и с v27 снова равен ему.
 
@@ -130,7 +131,7 @@ Native-защитник явно возвращается арбитром с `r
 
 | `type` | Поля | Когда |
 |---|---|---|
-| `hello` | `protocol`, `client`, `codepage`, `body_net` (v54) | сразу после подключения |
+| `hello` | `protocol`, `client`, `codepage`, `body_net` (v54), `game_id`, `ai_pack`, `ai_overlays` (v68) | сразу после подключения |
 | `session` | `branch`, `parent?`, `parent_seq?`, `reason` | ветка игры (см. «Сессии и память»): после `hello` (`reason:"connect"`), после новой игры (`new_game`) и загрузки сохранения (`load`), до `world_loaded` |
 | `world_loaded` | `world` | после подключения, загрузки и смены локации |
 | `loading` | — | перед загрузкой или сменой локации. Все NPC к этому моменту уже отпущены |
@@ -1454,3 +1455,13 @@ TTS-сервис запрашивает Inworld `timestampType: "WORD"`, `timest
 - `mod_catalog` (игра → сервер при `world_loaded`, подключении и `mod reload` / смене квеста или репутации): `mods[{id, version}]`, `items[{id, name, description, value, damage_total, ai_tags}]`, `recipes[{id, title, station_scheme, outputs}]`, `quests[{id, title, status, summary, entries}]`, `factions[{id, name, reputation}]`, `facts[{fact_id, mod, scope, subject, text, tags, t}]`.
 - `mod_fact` (игра → сервер при `tx:emit_fact`): `fact_id`, `mod`, `scope` (`"global"|"npc"|"faction"`), `subject`, `text`, `tags`, `t`. Сервер ветвит факты/квесты/репутацию по сохранениям (`session` / `saved`).
 - Поля в `snapshot`: опциональные `canonical_id`, `uid`, `props` (`quality`, `durability`, `max_durability`, `temperature`, `unique`) и `ai_tags` на предметах инвентаря, а также `player.mod_items` — мод-предметы и предметы с динамическими свойствами у героя.
+
+## WorldPack (v68)
+
+В сообщении `hello` мост передаёт контекст активной игры и ИИ-пакетов (`ai_bridge/modbridge.*` → `server/src/gothic_ai/worldpack.py`):
+
+- `game_id` — идентификатор самостоятельной игры из `mod.json` (`kind: "game"`), либо пустая строка для базовой Gothic II;
+- `ai_pack` — путь к каталогу `WorldPack` игры (`world.json`, `places.json`, `characters.json`, `lore.json`, `communities.json`, опциональный `story.json`), либо пустая строка;
+- `ai_overlays` — список каталогов `<mod>/ai/` подключённых аддон-модов в детерминированном порядке загрузки.
+
+Если `ai_pack` указан (или сервер запущен с `--world-pack <dir>`), сервер поднимает сессию поверх данных этого мира без допущений Хориниса, `OU.BIN` и обязательного `story.json` (патчи ванильного графа Daedalus отключаются, а диалоги, память, летопись, преступления/закон общин по `communities.json`, `mod_catalog`/`mod_fact` и откат по веткам сохранений продолжают работать). При пустых полях используется встроенный профиль Gothic II (`gamedata/`).
