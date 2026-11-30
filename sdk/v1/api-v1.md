@@ -1,4 +1,4 @@
-# GothicAI Modkit SDK v1.3.0
+# GothicAI Modkit SDK v1.4.0
 
 Auto-generated from `OpenGothic/common/modkit/sdkschema.h`.
 
@@ -70,7 +70,13 @@ Read-only queries: `query.hero_id()`, `query.item_count(entity, item_id)`, `quer
 Schedules a one-shot callback after `delay_ms` of game time.
 
 ### `ui.register_panel(spec)`
-Registers a user-facing panel entry in the built-in **In-Game Mod Hub** (`F11` / `Alt+M`, up to `8` panels per mod / `48` total). Selecting the entry and pressing **Open Panel** emits `modkit:open_panel` with `{ panel_id, player }`.
+Registers a user-facing panel entry in the built-in **In-Game Mod Hub** (`F11` / `Alt+M`, up to `8` panels per mod / `48` total). Optional `icon_item` renders a live rotating 3D item preview in the Mod Hub detail card. Selecting the entry and pressing **Open Panel** emits `modkit:open_panel` with `{ panel_id, player }`.
+
+### `ui.register_setting(spec)` & `ui.get_setting(id)`
+Registers a persistent per-mod setting (`toggle`, `slider`, or `choice`, up to `16` per mod / `96` total) stored in `ModState` (`cfg:<id>`) across v58 saves and hot reloads. Edited in the **Settings & Keys** tab of Mod Hub; changes emit `modkit:setting_changed` (`{ mod_id, setting_id, key, value }`).
+
+### `ui.register_hotkey(spec)`
+Registers a user-rebindable hotkey (`F6`–`F10`, `Alt+1`–`Alt+9`, or conflict-free `Alt+<letter>`, up to `6` per mod / `24` total) persisted in `ModState` (`hotkey:<id>`). Pressing the key emits `modkit:hotkey` (`{ hotkey_id, mod_id, key, player }`) and automatically toggles `panel_id` if provided.
 
 ### `scripts/migrations.luau`
 When loading a save whose `state_schema` is lower than the active mod's `mod.json` `state_schema`, `ModHost` invokes `migrate(from_schema, to_schema, state_table)` and persists the returned table.

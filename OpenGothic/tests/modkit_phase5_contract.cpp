@@ -709,6 +709,161 @@ ui.register_panel({
   std::puts("PASS: In-Game Mod Hub & ui.register_panel registry (caps, namespace, launch, toggle, reload)");
   }
 
+void testModSettingsHotkeysAndHubPreview(const std::filesystem::path& tmp) {
+  using namespace modkit;
+
+  const auto modsDir = tmp / "mod_v14_mods";
+  writeFile(modsDir / "mod_a" / "mod.json",
+            R"({"id":"mod_a","version":"1.0.0","sdk_api":"^1.4","state_schema":1})");
+  writeFile(modsDir / "mod_a" / "scripts" / "main.luau", R"LUA(
+ui.register_panel({
+  id          = "codex",
+  title       = "Mod A Codex",
+  description = "Panel with 3D item icon",
+  category    = "Combat",
+  icon_item   = "base_gothic:itmi_gold",
+})
+local ok_t = ui.register_setting({
+  id      = "enable_glow",
+  label   = "Enable Glow",
+  kind    = "toggle",
+  default = true,
+})
+local ok_s = ui.register_setting({
+  id      = "heat_cap",
+  label   = "Heat Cap",
+  kind    = "slider",
+  min     = 400,
+  max     = 800,
+  step    = 20,
+  default = 700,
+})
+local ok_c = ui.register_setting({
+  id      = "theme",
+  label   = "Theme",
+  kind    = "choice",
+  options = { "ember", "steel" },
+  default = "ember",
+})
+local ok_hk = ui.register_hotkey({
+  id          = "open_codex",
+  label       = "Open Mod A Codex",
+  default_key = "F6",
+  panel_id    = "codex",
+})
+state.set("reg_ok", ok_t and ok_s and ok_c and ok_hk)
+state.set("init_glow", ui.get_setting("enable_glow"))
+state.set("init_cap",  ui.get_setting("heat_cap"))
+
+events.on("modkit:setting_changed", function(p)
+  if p.mod_id == "mod_a" then
+    state.set("last_changed_key", p.key)
+  end
+end)
+
+events.on("modkit:hotkey", function(p)
+  if p.hotkey_id == "mod_a:open_codex" then
+    state.set("last_hotkey", p.key)
+  end
+end)
+
+events.on("modkit:open_panel", function(p)
+  if p.panel_id == "mod_a:codex" then
+    world.transaction(function(tx)
+      tx:show_panel({
+        id = "mod_a:codex",
+        title = "Mod A Codex",
+        body = { { type = "text", text = "Opened via hotkey" } },
+      })
+    end)
+  end
+end)
+)LUA");
+
+  writeFile(modsDir / "mod_b" / "mod.json",
+            R"({"id":"mod_b","version":"1.0.0","sdk_api":"^1.4","state_schema":1})");
+  writeFile(modsDir / "mod_b" / "scripts" / "main.luau", R"LUA(
+-- Intentionally requests same default_key "F6" as mod_a to verify collision protection.
+ui.register_hotkey({
+  id          = "quick_b",
+  label       = "Mod B Quick",
+  default_key = "F6",
+})
+)LUA");
+
+  ContentRegistry reg;
+  std::vector<std::string> warnings;
+  std::string err;
+  ModHost host;
+  require(host.loadFromDirectory(modsDir, reg, warnings, err), "load mod_v14_mods: " + err);
+  HeadlessWorldAdapter world(reg);
+  world.addActor("HERO", true);
+
+  // 1. Registration, defaults, and hotkey collision guard.
+  const auto regOk = host.stateStore().get("mod_a", "reg_ok");
+  require(regOk.has_value() && std::get<bool>(*regOk) == true, "all v1.4 registrations must succeed");
+  require(host.registeredSettings(true).size() == 3, "expected 3 settings");
+  require(host.registeredHotkeys(true).size() == 2, "expected 2 hotkeys");
+  require(host.hotkeyBinding("mod_a", "open_codex") == "F6", "mod_a must own F6");
+  require(host.hotkeyBinding("mod_b", "quick_b").empty(),
+          "mod_b must stay unbound on F6 collision with mod_a");
+
+  // 2. Mod Hub Panels tab contains 3D ItemPreview node for icon_item.
+  host.openModHub(world);
+  require(world.activePanel().has_value() && world.activePanel()->id == "gothic:mod_hub",
+          "Mod Hub must open");
+  bool foundPreview = false;
+  auto scanNodes = [&](auto&& self, const std::vector<UiNode>& list) -> void {
+    for(const auto& n : list) {
+      if(n.kind == UiNodeKind::ItemPreview && n.itemId == "base_gothic:itmi_gold")
+        foundPreview = true;
+      self(self, n.children);
+      }
+    };
+  scanNodes(scanNodes, world.activePanel()->body);
+  require(foundPreview, "Mod Hub detail card must include ItemPreview for icon_item");
+
+  // 3. Edit settings in Settings & Keys tab -> persists in ModState, emits setting_changed, survives reload.
+  host.dispatchPanelChange(world, "gothic:mod_hub", "hub_tab", "tabs", std::string("settings"));
+  host.dispatchPanelChange(world, "gothic:mod_hub", "cfg:enable_glow", "toggle", false);
+  host.dispatchPanelChange(world, "gothic:mod_hub", "cfg:heat_cap", "slider", 760.0);
+  const auto glowVal = host.settingValue("mod_a", "enable_glow");
+  const auto capVal  = host.settingValue("mod_a", "heat_cap");
+  require(glowVal.has_value() && std::get<bool>(*glowVal) == false, "toggle setting must persist");
+  require(capVal.has_value() && std::get<double>(*capVal) == 760.0, "slider setting must persist");
+  const auto lastChg = host.stateStore().get("mod_a", "last_changed_key");
+  require(lastChg.has_value() && std::get<std::string>(*lastChg) == "heat_cap",
+          "modkit:setting_changed must fire");
+
+  std::string reloadReport;
+  require(host.reloadScripts(reloadReport), "reloadScripts must succeed");
+  require(host.settingValue("mod_a", "enable_glow").has_value() &&
+          std::get<bool>(*host.settingValue("mod_a", "enable_glow")) == false,
+          "edited setting must survive reloadScripts");
+
+  // 4. Rebind hotkey via hk_cycle (skips occupied keys cleanly), fire dispatchHotkey to toggle panel, and reset_settings.
+  host.dispatchPanelAction(world, "gothic:mod_hub", "hk_cycle:open_codex");
+  require(host.hotkeyBinding("mod_a", "open_codex") == "F7", "cycling from F6 must bind F7");
+  world.closePanel();
+  require(host.dispatchHotkey(world, "F7", ""), "dispatchHotkey(F7) must open mod_a:codex");
+  require(world.activePanel().has_value() && world.activePanel()->id == "mod_a:codex",
+          "hotkey must open panel_id");
+  require(host.dispatchHotkey(world, "F7", "mod_a:codex"), "second F7 must toggle panel closed");
+  require(!world.activePanel().has_value(), "second F7 must close mod_a:codex");
+  const auto lastHk = host.stateStore().get("mod_a", "last_hotkey");
+  require(lastHk.has_value() && std::get<std::string>(*lastHk) == "F7", "modkit:hotkey must fire");
+
+  host.openModHub(world);
+  host.dispatchPanelChange(world, "gothic:mod_hub", "hub_tab", "tabs", std::string("settings"));
+  host.dispatchPanelAction(world, "gothic:mod_hub", "reset_settings");
+  require(std::get<bool>(*host.settingValue("mod_a", "enable_glow")) == true,
+          "reset_settings must restore default toggle");
+  require(host.hotkeyBinding("mod_a", "open_codex") == "F6",
+          "reset_settings must restore default hotkey F6");
+
+  std::puts("PASS: Mod-UI v1.4 settings, hotkeys (collision guard & toggle), and Mod Hub 3D preview");
+  }
+
 } // namespace
 
 int main() {
@@ -725,6 +880,7 @@ int main() {
   testModUiV11Contracts(tmp);
   testModUiV12InteractiveContracts(tmp);
   testModHubAndPanelRegistry(tmp);
+  testModSettingsHotkeysAndHubPreview(tmp);
 
   std::filesystem::remove_all(tmp, ec);
   std::puts("ALL PHASE 5A MODKIT CONTRACT TESTS PASSED");

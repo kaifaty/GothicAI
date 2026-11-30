@@ -1,5 +1,5 @@
 --!strict
--- GothicAI Modkit SDK v1.3.0 (auto-generated from OpenGothic/common/modkit/sdkschema.h)
+-- GothicAI Modkit SDK v1.4.0 (auto-generated from OpenGothic/common/modkit/sdkschema.h)
 
 export type EntityId = number
 export type ItemUid = number
@@ -117,6 +117,27 @@ export type RegisteredPanelSpec = {
   title: string,
   description: string?,
   category: string?,
+  icon_item: string?,
+}
+
+export type RegisteredSettingSpec = {
+  id: string,
+  label: string,
+  description: string?,
+  kind: "toggle" | "slider" | "choice",
+  default: boolean | number | string,
+  min: number?,
+  max: number?,
+  step: number?,
+  options: { UiOptionItem | string }?,
+}
+
+export type RegisteredHotkeySpec = {
+  id: string,
+  label: string,
+  description: string?,
+  default_key: string?,
+  panel_id: string?,
 }
 
 export type ActiveWeaponInfo = {
@@ -268,4 +289,7 @@ declare log: {
 
 declare ui: {
   register_panel: (spec: RegisteredPanelSpec) -> boolean,
+  register_setting: (spec: RegisteredSettingSpec) -> boolean,
+  get_setting: (id: string) -> boolean | number | string | nil,
+  register_hotkey: (spec: RegisteredHotkeySpec) -> boolean,
 }

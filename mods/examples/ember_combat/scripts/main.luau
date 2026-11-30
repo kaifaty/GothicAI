@@ -506,7 +506,53 @@ ui.register_panel({
   title       = "Forgemaster Codex",
   description = "Live Ember Blade heat & durability telemetry, forge temperature tuning, blade inscription, and Smiths Guild codex.",
   category    = "Combat",
+  icon_item   = "ember_smithing:ember_blade",
 })
+
+ui.register_setting({
+  id          = "auto_hud",
+  label       = "Show Ember Blade HUD",
+  description = "Display live blade heat and durability in the top-right corner.",
+  kind        = "toggle",
+  default     = true,
+})
+
+ui.register_setting({
+  id          = "forge_target",
+  label       = "Default Forge Target Heat (C)",
+  kind        = "slider",
+  min         = 400,
+  max         = 800,
+  step        = 20,
+  default     = 720,
+})
+
+ui.register_hotkey({
+  id          = "open_codex",
+  label       = "Open Forgemaster Codex",
+  description = "Toggle the Forgemaster Codex panel directly in-game.",
+  default_key = "F6",
+  panel_id    = "ember_combat:smith_codex",
+})
+
+events.on("modkit:setting_changed", function(payload)
+  if payload.mod_id ~= "ember_combat" then
+    return
+  end
+  local player = query.hero_id()
+  world.transaction(function(tx)
+    if payload.key == "auto_hud" and type(payload.value) == "boolean" then
+      tx:set_state("hud_visible", payload.value)
+      if payload.value then
+        tx:set_hud(build_ember_hud(player))
+      else
+        tx:remove_hud("ember_combat:ember_hud")
+      end
+    elseif payload.key == "forge_target" and type(payload.value) == "number" then
+      tx:set_state("target_temp", math.floor(payload.value))
+    end
+  end)
+end)
 
 events.on("modkit:open_panel", function(payload)
   if payload.panel_id ~= "ember_combat:smith_codex" then

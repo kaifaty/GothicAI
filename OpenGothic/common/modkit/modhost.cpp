@@ -171,6 +171,9 @@ void ModHost::closeModLua(ModRuntime& mod) {
     }
   mod.eventRefs.clear();
   mod.hookRefs.clear();
+  mod.registeredPanels.clear();
+  mod.registeredSettings.clear();
+  mod.registeredHotkeys.clear();
   mod.timers.clear();
   mod.alloc.liveBytes = 0;
   }

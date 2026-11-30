@@ -401,6 +401,20 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
       if(st.find("active=1")==std::string::npos || st.find("id=gothic:mod_hub")==std::string::npos)
         arenaAbort("modui hub-open: Mod Hub did not activate (" + st + ")");
       }
+    else if(sub=="hotkey" && a.size()>2) {
+      auto* mh = w.modHost();
+      if(mh == nullptr || !mh->hasMods()) {
+        arenaAbort("modui hotkey: modHost unavailable or no mods loaded");
+        return;
+        }
+      modkit::RealWorldAdapter adapter(w);
+      if(!mh->dispatchHotkey(adapter, a[2])) {
+        arenaAbort("modui hotkey: no enabled mod handled key " + a[2]);
+        return;
+        }
+      const std::string st = ::Bench::craftingCommand ? ::Bench::craftingCommand("panel-status","") : "";
+      say("modui hotkey " + a[2] + " " + st);
+      }
     else if(sub=="panel-open" && a.size()>2) {
       auto* mh = w.modHost();
       if(mh == nullptr) {

@@ -122,9 +122,15 @@ class ModHost final {
                                     const ItemPropValue& value);
     void        dispatchOpenPanel(IWorldAdapter& world, std::string_view panelId, EntityId player);
 
-    // Mod-UI v1.3: panel registry (`ui.register_panel`) & built-in In-Game Mod Hub (`gothic:mod_hub`).
-    std::vector<RegisteredPanelDef> registeredPanels(bool onlyEnabled = true) const;
-    void                            openModHub(IWorldAdapter& world);
+    // Mod-UI v1.3/v1.4: panel/setting/hotkey registries (`ui.*`) & built-in In-Game Mod Hub (`gothic:mod_hub`).
+    std::vector<RegisteredPanelDef>   registeredPanels(bool onlyEnabled = true) const;
+    std::vector<RegisteredSettingDef> registeredSettings(bool onlyEnabled = true) const;
+    std::vector<RegisteredHotkeyDef>  registeredHotkeys(bool onlyEnabled = true) const;
+    std::optional<ItemPropValue>      settingValue(std::string_view modId, std::string_view shortId) const;
+    std::string                       hotkeyBinding(std::string_view modId, std::string_view shortId) const;
+    bool                              dispatchHotkey(IWorldAdapter& world, std::string_view keyName,
+                                                     std::string_view activePanelId = {});
+    void                              openModHub(IWorldAdapter& world);
 
     // Persistence & state_schema migrations (v58 saves).
     ModStateStore&       stateStore() noexcept { return state; }
@@ -214,9 +220,10 @@ class ModHost final {
 
     // Built-in In-Game Mod Hub (`gothic:mod_hub`) view state (non-persistent session state).
     struct ModHubState final {
-      std::string activeTab     = "panels";
+      std::string activeTab          = "panels";
       std::string panelSearch;
       std::string selectedPanel;
+      std::string selectedSettingsMod;
       std::string selectedMod;
       std::string statusNote;
       } hubState;

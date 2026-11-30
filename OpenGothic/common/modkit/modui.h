@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -9,7 +10,7 @@
 
 namespace modkit {
 
-// Mod-UI v1.2 declarative widget tree and persistent HUD model (RPG layer, no Tempest dependency).
+// Mod-UI v1.4 declarative widget tree, persistent HUD, settings & hotkey registry (RPG layer, no Tempest dependency).
 struct UiLimits final {
   static constexpr uint32_t MaxDepth           = 6;
   static constexpr uint32_t MaxPanelNodes      = 96;
@@ -18,6 +19,10 @@ struct UiLimits final {
   static constexpr uint32_t MaxHudTotal               = 12;
   static constexpr size_t   MaxRegisteredPanelsPerMod = 8;
   static constexpr size_t   MaxRegisteredPanelsTotal  = 48;
+  static constexpr size_t   MaxSettingsPerMod         = 16;
+  static constexpr size_t   MaxSettingsTotal          = 96;
+  static constexpr size_t   MaxHotkeysPerMod          = 6;
+  static constexpr size_t   MaxHotkeysTotal           = 24;
   static constexpr size_t   MaxTabsOptions     = 8;
   static constexpr size_t   MaxListItems       = 48;
   static constexpr int32_t  MaxInputLength     = 128;
@@ -160,14 +165,63 @@ struct HudWidgetSpec final {
   bool                visible = true;
   };
 
-// Mod-UI v1.3 user-facing panel entry registered via `ui.register_panel(spec)` for In-Game Mod Hub.
+// Mod-UI v1.3/v1.4 user-facing panel entry registered via `ui.register_panel(spec)` for In-Game Mod Hub.
 struct RegisteredPanelDef final {
   std::string id;          // canonical "mod:panel"
   std::string ownerMod;
   std::string title;       // UTF-8 display title
   std::string description; // UTF-8 short summary
   std::string category;    // optional category badge (e.g. "Combat", "Trade", "Settings")
+  std::string iconItem;    // optional canonical item_id rendered as a spinning 3D preview in Mod Hub
   };
+
+enum class ModSettingKind : uint8_t {
+  Toggle = 0,
+  Slider = 1,
+  Choice = 2,
+  };
+
+// Mod-UI v1.4 declarative per-mod setting persisted in ModStateStore (`cfg:<shortId>`).
+struct RegisteredSettingDef final {
+  std::string               id;          // canonical "mod:key"
+  std::string               shortId;     // short key without namespace
+  std::string               ownerMod;
+  std::string               label;
+  std::string               description;
+  ModSettingKind            kind        = ModSettingKind::Toggle;
+  bool                      defaultBool = false;
+  double                    defaultNum  = 0.0;
+  std::string               defaultStr;
+  float                     minVal      = 0.f;
+  float                     maxVal      = 100.f;
+  float                     step        = 1.f;
+  std::vector<UiOptionItem> options;     // for Choice
+  };
+
+// Mod-UI v1.4 user-rebindable mod hotkey persisted in ModStateStore (`hotkey:<shortId>`).
+struct RegisteredHotkeyDef final {
+  std::string id;         // canonical "mod:hotkey"
+  std::string shortId;    // short key without namespace
+  std::string ownerMod;
+  std::string label;
+  std::string description;
+  std::string defaultKey; // normalized key from allowedModHotkeys() or empty
+  std::string panelId;    // optional canonical panel_id to toggle automatically
+  };
+
+// 24 conflict-free keys guaranteed not to collide with Gothic II gameplay, Marvin, voice (`T`), or Mod Hub (`F11`/`Alt+M`).
+inline constexpr std::array<std::string_view, 24> AllowedModHotkeys = {
+  "F6", "F7", "F8", "F9", "F10",
+  "Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+6", "Alt+7", "Alt+8", "Alt+9",
+  "Alt+G", "Alt+H", "Alt+J", "Alt+K", "Alt+L", "Alt+N", "Alt+P", "Alt+R", "Alt+U", "Alt+Y",
+  };
+
+inline bool isAllowedModHotkey(std::string_view key) noexcept {
+  for(const auto k : AllowedModHotkeys)
+    if(k == key)
+      return true;
+  return false;
+  }
 
 inline PanelTone parsePanelTone(std::string_view s) noexcept {
   if(s == "accent") return PanelTone::Accent;

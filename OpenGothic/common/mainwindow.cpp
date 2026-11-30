@@ -721,6 +721,59 @@ void MainWindow::keyDownEvent(KeyEvent &event) {
       }
     }
 
+  if(!rootMenu.isActive() && !chapter.isActive() && !document.isActive() && !dialogs.isActive() &&
+     !crafting.isActive() && !inventory.isActive()) {
+    std::string_view modHotkey;
+    const bool altOnly = (event.modifier & Event::M_Alt) == Event::M_Alt &&
+                         (event.modifier & (Event::M_Ctrl | Event::M_Command)) == 0;
+    if(event.modifier == Event::M_NoModifier) {
+      switch(event.key) {
+        case Event::K_F6:  modHotkey = "F6";  break;
+        case Event::K_F7:  modHotkey = "F7";  break;
+        case Event::K_F8:  modHotkey = "F8";  break;
+        case Event::K_F9:  modHotkey = "F9";  break;
+        case Event::K_F10: modHotkey = "F10"; break;
+        default: break;
+        }
+      } else if(altOnly) {
+      switch(event.key) {
+        case Event::K_1: modHotkey = "Alt+1"; break;
+        case Event::K_2: modHotkey = "Alt+2"; break;
+        case Event::K_3: modHotkey = "Alt+3"; break;
+        case Event::K_4: modHotkey = "Alt+4"; break;
+        case Event::K_5: modHotkey = "Alt+5"; break;
+        case Event::K_6: modHotkey = "Alt+6"; break;
+        case Event::K_7: modHotkey = "Alt+7"; break;
+        case Event::K_8: modHotkey = "Alt+8"; break;
+        case Event::K_9: modHotkey = "Alt+9"; break;
+        case Event::K_G: modHotkey = "Alt+G"; break;
+        case Event::K_H: modHotkey = "Alt+H"; break;
+        case Event::K_J: modHotkey = "Alt+J"; break;
+        case Event::K_K: modHotkey = "Alt+K"; break;
+        case Event::K_L: modHotkey = "Alt+L"; break;
+        case Event::K_N: modHotkey = "Alt+N"; break;
+        case Event::K_P: modHotkey = "Alt+P"; break;
+        case Event::K_R: modHotkey = "Alt+R"; break;
+        case Event::K_U: modHotkey = "Alt+U"; break;
+        case Event::K_Y: modHotkey = "Alt+Y"; break;
+        default: break;
+        }
+      }
+    if(!modHotkey.empty()) {
+      if(auto* world = Gothic::inst().world()) {
+        if(auto* mh = world->modHost(); mh != nullptr && mh->hasMods()) {
+          modkit::RealWorldAdapter adapter(*world);
+          const std::string_view curPanel = modPanel.isActive() ? std::string_view(modPanel.activePanelId()) : std::string_view{};
+          if(mh->dispatchHotkey(adapter, modHotkey, curPanel)) {
+            event.accept();
+            uiKeyUp = &modPanel;
+            return;
+            }
+          }
+        }
+      }
+    }
+
   if(rootMenu.isActive()) {
     event.accept();
     rootMenu.keyDownEvent(event);

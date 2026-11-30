@@ -182,20 +182,22 @@ def main(argv: list[str] | None = None) -> int:
         raise AssertionError("Pass 3 bench.log missing active 'ember_combat:ember_hud@top_right' HUD widget")
 
     shot_hub_panels = ui_v11_out / "mod_hub_panels.png"
+    shot_hub_settings = ui_v11_out / "mod_hub_settings.png"
     shot_hub_mods = ui_v11_out / "mod_hub_mods.png"
     shot_panel = ui_v11_out / "mod_panel_v11.png"
     shot_tuning = ui_v11_out / "mod_panel_v12_tuning.png"
     shot_list = ui_v11_out / "mod_panel_v12_list.png"
     shot_hud = ui_v11_out / "mod_hud_v11.png"
     wh1, hh1, dh1 = _png_info(shot_hub_panels)
+    whs, hhs, dhs = _png_info(shot_hub_settings)
     wh2, hh2, dh2 = _png_info(shot_hub_mods)
     w5, h5, d5 = _png_info(shot_panel)
     w6, h6, d6 = _png_info(shot_tuning)
     w7, h7, d7 = _png_info(shot_list)
     w8, h8, d8 = _png_info(shot_hud)
-    if len({dh1, dh2, d5, d6, d7, d8}) < 6:
+    if len({dh1, dhs, dh2, d5, d6, d7, d8}) < 7:
         raise AssertionError(
-            f"Expected 6 visually distinct Mod-UI Hub/v1.1/v1.2 screenshots, got digests {dh1}, {dh2}, {d5}, {d6}, {d7}, {d8}"
+            f"Expected 7 visually distinct Mod-UI Hub/v1.1-v1.4 screenshots, got digests {dh1}, {dhs}, {dh2}, {d5}, {d6}, {d7}, {d8}"
         )
 
     print("PASS: Modkit visual UI verification")
@@ -204,6 +206,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  craft_empty:          {shot_empty} ({w3}x{h3}, sha256:{d3})")
     print(f"  save_mismatch_banner: {shot_mismatch} ({w4}x{h4}, sha256:{d4})")
     print(f"  mod_hub_panels:       {shot_hub_panels} ({wh1}x{hh1}, sha256:{dh1})")
+    print(f"  mod_hub_settings:     {shot_hub_settings} ({whs}x{hhs}, sha256:{dhs})")
     print(f"  mod_hub_mods:         {shot_hub_mods} ({wh2}x{hh2}, sha256:{dh2})")
     print(f"  mod_panel_v11:        {shot_panel} ({w5}x{h5}, sha256:{d5})")
     print(f"  mod_panel_v12_tuning: {shot_tuning} ({w6}x{h6}, sha256:{d6})")
