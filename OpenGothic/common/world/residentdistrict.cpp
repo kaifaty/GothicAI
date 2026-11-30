@@ -372,8 +372,10 @@ void ResidentDistrict::initRegions(std::vector<LoadedRegionSpec> specs, bool dec
     regions.push_back(std::move(r));
     }
   totalResidents = offset;
-  if(!regions.empty())
+  if(!regions.empty()) {
     lastAdvanceNow = regions.front()->front->sim.s.now;
+    initCombat(int64_t(lastAdvanceNow)*1000);
+    }
 
   for(auto& r:regions) {
     const auto now = r->front->sim.s.now;
@@ -537,6 +539,8 @@ void ResidentDistrict::recomputeNextWake() {
     wake = std::min(wake,returnDue.begin()->first);
   if(!migrationDue.empty())
     wake = std::min(wake,migrationDue.begin()->first);
+  if(const auto cWake = nextCombatWakeSec())
+    wake = std::min(wake,*cWake);
   nextWake = wake;
   }
 
@@ -576,12 +580,6 @@ bool ResidentDistrict::isDeadResident(uint32_t globalId) const {
   return false;
   }
 
-Npc* ResidentDistrict::body(uint32_t id) const {
-  if(auto it = bodies.find(id); it!=bodies.end())
-    return it->second.npc;
-  return nullptr;
-  }
-
 void ResidentDistrict::forget(const Npc& npc) {
   auto it = bodyByNpc.find(&npc);
   if(it==bodyByNpc.end())
@@ -591,9 +589,10 @@ void ResidentDistrict::forget(const Npc& npc) {
   bodies.erase(id);
   }
 
-void ResidentDistrict::registerBody(uint32_t globalId, Npc* npc, uint64_t tickMs, bool pinned) {
+void ResidentDistrict::registerBody(uint32_t globalId, Npc* npc, uint64_t tickMs, bool pinned,
+                                    std::vector<std::pair<std::string,uint32_t>> baseItems) {
   if(npc!=nullptr) {
-    bodies[globalId] = {globalId,npc,tickMs,pinned};
+    bodies[globalId] = {globalId,npc,tickMs,pinned,std::move(baseItems)};
     bodyByNpc[npc]   = globalId;
     }
   if(globalId==selected)
@@ -629,6 +628,7 @@ void ResidentDistrict::advance(Society::Time now) {
     resyncMigrationStreams(now);
     if(hasDueBorderWork(now))
       flushBorders(now);
+    tickCombat(int64_t(now)*1000);
     lastAdvanceNow = now;
     recomputeNextWake();
     return;
@@ -815,6 +815,7 @@ void ResidentDistrict::advance(Society::Time now) {
 
   if(hasDueBorderWork(now))
     flushBorders(now);
+  tickCombat(int64_t(now)*1000);
 
   lastAdvanceNow = now;
   recomputeNextWake();
@@ -980,6 +981,15 @@ void ResidentDistrict::setAutoBodyLimit(size_t maxBodies) {
   }
 
 bool ResidentDistrict::materializeResident(World& owner, uint32_t globalId, bool pinned) {
+  if(combat) {
+    if(const auto encId = combat->encounters.owner(globalId))
+      return handoffEncounterToLive(owner,*encId,globalId,pinned);
+    }
+  return materializeResidentCore(owner,globalId,pinned,false,nullptr);
+  }
+
+bool ResidentDistrict::materializeResidentCore(World& owner, uint32_t globalId, bool pinned, bool ignoreRadius,
+                                               const std::array<float,2>* overrideXZ) {
   using Tempest::Vec3;
   if(bodies.contains(globalId) || isDeadResident(globalId))
     return false;
@@ -1000,18 +1010,24 @@ bool ResidentDistrict::materializeResident(World& owner, uint32_t globalId, bool
   if(!Society::npcPerson(sim,i))
     return false;
 
-  const bool moving = (sim.s.flags[i]&Society::Moving)!=0;
+  const bool moving = (overrideXZ==nullptr) && (sim.s.flags[i]&Society::Moving)!=0;
   if(pinned && !moving)
     return false;
 
   const auto hero = owner.player()->position();
   const auto sample = Society::location(sim,i,uint16_t(ms%1000));
-  if(std::hypot(sample.at[0]-hero.x,sample.at[2]-hero.z)>MaterializeRadius)
-    return false;
   const auto guild = Society::npcGuild(sim,i);
-  const Vec3 at(sample.at[0],support(owner,data,sample,guild),sample.at[2]);
-  if((at-hero).quadLength()>MaterializeRadius*MaterializeRadius)
-    return false;
+  Vec3 at(sample.at[0],support(owner,data,sample,guild),sample.at[2]);
+  if(overrideXZ!=nullptr) {
+    const float ox = (*overrideXZ)[0], oz = (*overrideXZ)[1];
+    const auto ray = owner.physic()->landRay(Vec3(ox,at.y+150.f,oz),500.f);
+    at = Vec3(ox,ray.hasCol ? ray.v.y : at.y,oz);
+    } else if(!ignoreRadius) {
+    if(std::hypot(sample.at[0]-hero.x,sample.at[2]-hero.z)>MaterializeRadius)
+      return false;
+    if((at-hero).quadLength()>MaterializeRadius*MaterializeRadius)
+      return false;
+    }
 
   const WayPoint* from = owner.findPoint(data.points.name[sample.from],false);
   const WayPoint* to   = owner.findPoint(data.points.name[sample.to],false);
@@ -1105,11 +1121,8 @@ bool ResidentDistrict::materializeResident(World& owner, uint32_t globalId, bool
     return false;
     }
 
-  if(auto ov = overrides.find(globalId); ov!=overrides.end() && ov->second.hp>=0) {
-    const int32_t delta = ov->second.hp-npc->attribute(ATR_HITPOINTS);
-    if(delta!=0)
-      npc->changeAttribute(ATR_HITPOINTS,delta,false);
-    }
+  std::vector<std::pair<std::string,uint32_t>> baseItems;
+  applyMaterializedOverrides(owner,globalId,*npc,baseItems);
 
   if(sim.s.state[i]!=Society::NoState) {
     Society::SimTime endSec = sim.s.stateEnd[i];
@@ -1127,9 +1140,11 @@ bool ResidentDistrict::materializeResident(World& owner, uint32_t globalId, bool
   if(moving) {
     npc->setWalkMode(WalkBit::WM_Walk);
     npc->aiPush(AiQueue::aiGoToPoint(*to));
+    } else if(overrideXZ==nullptr) {
+    bindPlaceReservation(owner,sim,data,i,*npc,false);
     }
   npc->updateTransform();
-  registerBody(globalId,npc,owner.tickCount(),pinned);
+  registerBody(globalId,npc,owner.tickCount(),pinned,std::move(baseItems));
   ++totalMaterialized;
   return true;
   }
@@ -1138,7 +1153,8 @@ void ResidentDistrict::dematerializeResident(World& owner, uint32_t globalId) {
   auto it = bodies.find(globalId);
   if(it==bodies.end())
     return;
-  Npc* npc = it->second.npc;
+  ActiveBody body = std::move(it->second);
+  Npc* npc = body.npc;
   bodies.erase(it);
   if(npc)
     bodyByNpc.erase(npc);
@@ -1147,12 +1163,16 @@ void ResidentDistrict::dematerializeResident(World& owner, uint32_t globalId) {
 
   const auto loc = currentLocate(globalId);
   const bool dead = npc->isDead();
-  const int32_t hp = npc->attribute(ATR_HITPOINTS);
-  const int32_t maxHp = npc->attribute(ATR_HITPOINTSMAX);
-  if(dead || hp<maxHp)
-    overrides[globalId] = {hp,dead};
+  recordDematerializedOverride(owner,globalId,body,*npc);
   if(dead)
     cancelJourney(globalId);
+
+  const WayPoint* activePt = npc->lockedWayPoint();
+  if(!activePt)
+    activePt = npc->currentWayPoint();
+  if(!activePt)
+    activePt = owner.findWayPoint(npc->position());
+  releasePlaceReservation(*npc);
 
   const Society::Time nowSec = owner.time().toInt()/1000;
   if(!loc.inTransit && loc.region && (loc.guest || loc.region->tpl->countOf(loc.slot)==1)) {
@@ -1165,8 +1185,8 @@ void ResidentDistrict::dematerializeResident(World& owner, uint32_t globalId) {
     if(tl.sim.s.now<nowSec)
       tl.advance(nowSec);
     uint32_t pointId = tl.sim.s.place[clock];
-    if(const auto* wp = owner.findWayPoint(npc->position())) {
-      if(const uint32_t found = r->tpl->findPointId(wp->name); found!=Society::NoPoint)
+    if(activePt) {
+      if(const uint32_t found = r->tpl->findPointId(activePt->name); found!=Society::NoPoint)
         pointId = found;
       }
     Society::syncActor(tl.sim,clock,{pointId,dead});
@@ -1194,6 +1214,7 @@ void ResidentDistrict::tick(World& owner) {
   const auto ms = owner.time().toInt();
   const Society::Time nowSec = ms/1000;
   advance(nowSec);
+  tickCombat(int64_t(ms));
   if(!owner.player())
     return;
 
@@ -1230,6 +1251,7 @@ void ResidentDistrict::tick(World& owner) {
     const auto hero = owner.player()->position();
     const uint64_t tickNow = owner.tickCount();
     std::vector<uint32_t> toReturn;
+    tryHandoffDistantFights(owner,toReturn);
     for(const auto& [id,b]:bodies) {
       if(b.pinned)
         continue;
@@ -1237,6 +1259,8 @@ void ResidentDistrict::tick(World& owner) {
         toReturn.push_back(id);
         continue;
         }
+      if(inCombat(id))
+        continue;
       if(tickNow<b.spawnedAtTick+MinBodyLifetimeMs)
         continue;
       const auto dist2 = (b.npc->position()-hero).quadLength();
@@ -1358,6 +1382,7 @@ ResidentDistrict::Resident ResidentDistrict::resident(const World& owner, uint32
   const auto nowMs = owner.time().toInt();
   const Society::Time nowSec = nowMs/1000;
   advance(nowSec);
+  tickCombat(int64_t(nowMs));
   const auto loc = currentLocate(id);
   const std::string_view regName = loc.region ? std::string_view(loc.region->name) : std::string_view{};
 
@@ -1371,7 +1396,7 @@ ResidentDistrict::Resident ResidentDistrict::resident(const World& owner, uint32
     const auto state = actor->currentState();
     return {std::move(key),regName,state.isValid() ? owner.rules().symbolName(state.ptr) : std::string_view{},
             wp ? std::string_view(wp->name) : std::string_view{},goal.name,{},{},0,0,0,0,
-            Society::NoObject,false,false,{p.x,p.y,p.z},{p.x,p.y,p.z}};
+            Society::NoObject,false,false,{p.x,p.y,p.z},{p.x,p.y,p.z},actor->attribute(ATR_HITPOINTS),actor->isAttack()};
     }
   if(id==selected && selectedTransferred)
     throw std::out_of_range("district resident has left the world");
@@ -1387,7 +1412,7 @@ ResidentDistrict::Resident ResidentDistrict::resident(const World& owner, uint32
               fromData.points.name[lk.fromPoint],toData.points.name[lk.toPoint],
               fromData.points.name[lk.fromPoint],toData.points.name[lk.toPoint],
               dep,itTr->second.arriveAt,dep,itTr->second.arriveAt,
-              Society::NoObject,false,true,pos,pos};
+              Society::NoObject,false,true,pos,pos,residentOverrideHp(id),false};
       }
     }
 
@@ -1406,14 +1431,16 @@ ResidentDistrict::Resident ResidentDistrict::resident(const World& owner, uint32
   const auto point = Society::location(sim,i,uint16_t(nowMs%1000));
   auto feet = point.at;
   feet[1] = support(owner,data,point,Society::npcGuild(sim,i));
+  const bool fighting = inCombat(id);
   const std::string_view stName = isDeadResident(id)
     ? std::string_view("DEAD")
-    : (s.state[i]==Society::NoState ? std::string_view{} : std::string_view(data.stateNames[s.state[i]]));
+    : (fighting ? std::string_view("COMBAT")
+                : (s.state[i]==Society::NoState ? std::string_view{} : std::string_view(data.stateNames[s.state[i]])));
   return {std::move(key),regName,stName,
           data.points.name[from],moving ? std::string_view(data.points.name[s.dest[i]]) : std::string_view{},
           data.points.name[point.from],data.points.name[point.to],s.stateStart[i],s.stateEnd[i],s.depart[i],s.arrive[i],
           sim.config.decisions ? s.routineTarget[i] : Society::NoObject, sim.config.decisions && s.routineWait[i],
-          false,point.at,feet};
+          false,point.at,feet,residentOverrideHp(id),fighting};
   }
 
 ResidentDistrict::MemoryStats ResidentDistrict::memoryStats() const {
@@ -1437,9 +1464,11 @@ ResidentDistrict::MemoryStats ResidentDistrict::memoryStats() const {
   }
 
 void ResidentDistrict::save(Serialize& out, const World& owner) {
-  const Society::Time nowSec = owner.time().toInt()/1000;
+  const int64_t nowMs = int64_t(owner.time().toInt());
+  const Society::Time nowSec = Society::Time(nowMs/1000);
   syncBgWave();
   advance(nowSec);
+  tickCombat(nowMs);
   syncBgWave();
   for(auto& r:regions) {
     if(r->front->sim.s.now<nowSec)
@@ -1447,18 +1476,13 @@ void ResidentDistrict::save(Serialize& out, const World& owner) {
     Society::drainEvents(r->front->sim);
     }
   out.setEntry("worlds/",owner.name(),"/resident-district");
-  out.write(CheckpointV7,decisions,uint32_t(templates.size()));
+  out.write(CheckpointV8,decisions,uint32_t(templates.size()));
   for(const auto& tpl:templates)
     out.write(tpl->rawSourceBytes,tpl->compressedSource);
   out.write(uint32_t(regions.size()));
   for(const auto& r:regions)
     out.write(uint32_t(r->templateIndex),r->name,r->prefix,r->seed,Society::serialize(r->front->sim));
-  out.write(uint32_t(autoMaxBodies),selected,selectedTransferred,uint32_t(bodies.size()));
-  for(const auto& [id,b]:bodies)
-    out.write(id,b.pinned,owner.npcId(b.npc));
-  out.write(uint32_t(overrides.size()));
-  for(const auto& [id,ov]:overrides)
-    out.write(id,ov.hp,ov.dead);
+  saveBodiesAndOverrides(out,owner);
 
   out.write(uint32_t(links.size()));
   for(const auto& lk:links)
@@ -1523,6 +1547,7 @@ void ResidentDistrict::save(Serialize& out, const World& owner) {
               uint64_t(st.intervalSec),uint64_t(st.dwellMinSec),uint64_t(st.dwellMaxSec),
               st.minHour,st.maxHour,st.maxAway,st.awayCount,uint64_t(st.nextAt),st.rngState);
     }
+  saveCombatState(out,nowMs);
   }
 
 std::unique_ptr<ResidentDistrict> ResidentDistrict::load(Serialize& in, World& owner) {
@@ -1530,7 +1555,7 @@ std::unique_ptr<ResidentDistrict> ResidentDistrict::load(Serialize& in, World& o
     return {};
   uint32_t version = 0;
   in.read(version);
-  if(version<1 || version>CheckpointV7)
+  if(version<1 || version>CheckpointV8)
     throw std::runtime_error("unsupported resident district checkpoint");
 
   if(version<CheckpointV4) {
@@ -1545,20 +1570,8 @@ std::unique_ptr<ResidentDistrict> ResidentDistrict::load(Serialize& in, World& o
     if(decides && config.empty())
       throw std::runtime_error("resident district checkpoint requires its Society config");
     auto district = std::make_unique<ResidentDistrict>(owner,std::move(source),config,checkpoint);
-    if(version==3) {
-      uint32_t id = 0, slot = 0;
-      bool claimed = false;
-      in.read(id,claimed,slot);
-      if(id!=Society::NoNpc)
-        district->selectWalker(id);
-      if(claimed) {
-        auto* npc = owner.npcById(slot);
-        if(id==Society::NoNpc || (slot!=Society::NoNpc && (!npc ||
-           owner.rules().symbolName(npc->instanceSymbol())!=district->residentInstanceId(id))))
-          throw std::runtime_error("invalid resident body in checkpoint");
-        district->registerBody(id,npc,owner.tickCount(),true);
-        }
-      }
+    if(version==3)
+      district->loadLegacyBody(in,owner);
     return district;
     }
 
@@ -1602,48 +1615,11 @@ std::unique_ptr<ResidentDistrict> ResidentDistrict::load(Serialize& in, World& o
 
   std::unique_ptr<ResidentDistrict> district(new ResidentDistrict(owner,std::move(tpls),std::move(specs),decides));
   if(version==CheckpointV4) {
-    uint32_t id = 0, slot = 0;
-    bool claimed = false;
-    in.read(id,claimed,slot);
-    if(id!=Society::NoNpc)
-      district->selectWalker(id);
-    if(claimed) {
-      auto* npc = owner.npcById(slot);
-      if(id==Society::NoNpc || (slot!=Society::NoNpc && (!npc ||
-         owner.rules().symbolName(npc->instanceSymbol())!=district->residentInstanceId(id))))
-        throw std::runtime_error("invalid resident body in checkpoint");
-      district->registerBody(id,npc,owner.tickCount(),true);
-      }
+    district->loadLegacyBody(in,owner);
     return district;
     }
 
-  uint32_t maxBodies = 0, sel = Society::NoNpc, bodyCount = 0;
-  bool selTransferred = false;
-  in.read(maxBodies,sel,selTransferred,bodyCount);
-  if(maxBodies>0 && district->autoMaxBodies==0)
-    district->autoMaxBodies = maxBodies;
-  if(sel!=Society::NoNpc)
-    district->selectWalker(sel);
-  district->selectedTransferred = selTransferred;
-  for(uint32_t k=0; k<bodyCount; ++k) {
-    uint32_t id = 0, slot = 0;
-    bool pinned = false;
-    in.read(id,pinned,slot);
-    auto* npc = owner.npcById(slot);
-    if(slot!=Society::NoNpc && (!npc ||
-       owner.rules().symbolName(npc->instanceSymbol())!=district->residentInstanceId(id)))
-      throw std::runtime_error("invalid resident body in checkpoint");
-    district->registerBody(id,npc,owner.tickCount(),pinned);
-    }
-  uint32_t ovCount = 0;
-  in.read(ovCount);
-  for(uint32_t k=0; k<ovCount; ++k) {
-    uint32_t id = 0;
-    int32_t hp = -1;
-    bool dead = false;
-    in.read(id,hp,dead);
-    district->overrides[id] = {hp,dead};
-    }
+  district->loadBodiesAndOverrides(in,owner,version);
 
   if(version>=CheckpointV6) {
     uint32_t linkCount = 0;
@@ -1739,6 +1715,8 @@ std::unique_ptr<ResidentDistrict> ResidentDistrict::load(Serialize& in, World& o
           throw std::runtime_error("invalid migration stream in v7 checkpoint");
         }
       }
+    if(version>=CheckpointV8)
+      district->loadCombatState(in);
     district->rebuildLinkIndex();
     district->rebuildBorderIndices();
     district->recomputeNextWake();

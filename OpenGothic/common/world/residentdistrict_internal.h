@@ -3,6 +3,7 @@
 #include "residentdistrict.h"
 
 #include "resources.h"
+#include "society/encounters.h"
 #include "world.h"
 #include "worldchunkmanifest.h"
 
@@ -31,6 +32,7 @@ constexpr uint32_t      NoGroup               = 0xFFFFFFFFu;
 constexpr uint32_t      CheckpointV4          = 4;
 constexpr uint32_t      CheckpointV6          = 6;
 constexpr uint32_t      CheckpointV7          = 7;
+constexpr uint32_t      CheckpointV8          = 8;
 constexpr size_t        BatchKeepLimit        = 64;
 constexpr float         MaterializeRadius     = 6000.f;
 constexpr float         DematerializeRadius   = 7500.f;
@@ -505,4 +507,20 @@ struct ResidentDistrict::BgWave {
   std::vector<std::future<void>>                 jobs;
   std::vector<Region*>                           active;
   std::vector<std::future<Region::PreparedBatch>> retiredPreps;
+  };
+
+struct ResidentDistrict::CombatState {
+  Society::Combat::Encounters        encounters;
+  Society::Combat::Millis            clockMs = 0;
+  uint32_t                           nextEncounterId = 1;
+  std::set<uint32_t>                 activeIds;
+  std::unordered_map<uint32_t,bool>  lethalByEnc;
+  size_t                             totalResolved = 0;
+  size_t                             totalEvents = 0;
+  size_t                             totalLiveToFar = 0;
+  size_t                             totalFarToLive = 0;
+  uint64_t                           lastCombatNs = 0;
+  uint64_t                           maxCombatNs = 0;
+
+  explicit CombatState(Society::Combat::Millis nowMs) : encounters(nowMs), clockMs(nowMs) {}
   };

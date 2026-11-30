@@ -140,6 +140,15 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
           ",\"auto_returns\":"+std::to_string(d.autoReturnCount())+
           ",\"migration_streams\":"+std::to_string(d.migrationStreamCount())+
           ",\"in_transit\":"+std::to_string(d.inTransitCount())+
+          ",\"reservations_bound\":"+std::to_string(d.reservationsBoundCount())+
+          ",\"overrides\":"+std::to_string(d.overrideCount())+
+          ",\"active_encounters\":"+std::to_string(d.activeEncounterCount())+
+          ",\"resolved_encounters\":"+std::to_string(d.resolvedEncounterCount())+
+          ",\"combat_events\":"+std::to_string(d.combatEventCount())+
+          ",\"live_to_far_combats\":"+std::to_string(d.liveToFarCombatCount())+
+          ",\"far_to_live_combats\":"+std::to_string(d.farToLiveCombatCount())+
+          ",\"combat_ns\":"+std::to_string(d.lastCombatNs())+
+          ",\"max_combat_ns\":"+std::to_string(d.maxCombatNs())+
           ",\"border_ns\":"+std::to_string(publication.borderNs)+
           ",\"max_border_ns\":"+std::to_string(publication.maxBorderNs)+
           ",\"total_border_ns\":"+std::to_string(publication.totalBorderNs)+
@@ -189,6 +198,43 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
           ",\"streams\":"+std::to_string(w.residentDistrict()->migrationStreamCount()));
     return true;
     }
+  if((a.size()==4 || a.size()==5) && a[1]=="fight") {
+    if(!w.residentDistrict())
+      throw std::runtime_error("society fight needs an installed district");
+    uint32_t idA=0, idB=0;
+    const auto [lA,eA]=std::from_chars(a[2].data(),a[2].data()+a[2].size(),idA);
+    const auto [lB,eB]=std::from_chars(a[3].data(),a[3].data()+a[3].size(),idB);
+    if(eA!=std::errc{} || lA!=a[2].data()+a[2].size() || eB!=std::errc{} || lB!=a[3].data()+a[3].size())
+      throw std::runtime_error("society fight needs two numeric resident ids");
+    const bool lethal = a.size()==5 && (a[4]=="lethal" || a[4]=="1" || a[4]=="true");
+    const bool ok = w.residentDistrict()->startEncounter(w,idA,idB,lethal);
+    event("resident_fight","\"a\":"+std::to_string(idA)+",\"b\":"+std::to_string(idB)+
+          ",\"lethal\":"+(lethal ? "true" : "false")+",\"ok\":"+(ok ? "true" : "false")+
+          ",\"active_encounters\":"+std::to_string(w.residentDistrict()->activeEncounterCount()));
+    return true;
+    }
+  if(a.size()==5 && a[1]=="item") {
+    if(!w.residentDistrict())
+      throw std::runtime_error("society item needs an installed district");
+    uint32_t id=0;
+    int32_t delta=0;
+    const auto [lId,eId]=std::from_chars(a[2].data(),a[2].data()+a[2].size(),id);
+    const auto [lD,eD]=std::from_chars(a[4].data(),a[4].data()+a[4].size(),delta);
+    if(eId!=std::errc{} || lId!=a[2].data()+a[2].size() || eD!=std::errc{} || lD!=a[4].data()+a[4].size())
+      throw std::runtime_error("society item needs numeric id, symbol, and signed delta");
+    const bool ok = w.residentDistrict()->modifyInventory(w,id,a[3],delta);
+    size_t liveCount = 0;
+    if(auto* npc = w.residentDistrict()->body(id)) {
+      const size_t cls = w.rules().findSymbolIndex(a[3]);
+      if(cls!=size_t(-1))
+        liveCount = npc->itemCount(cls);
+      }
+    event("resident_item","\"id\":"+std::to_string(id)+",\"symbol\":"+jsonStr(a[3])+
+          ",\"delta\":"+std::to_string(delta)+",\"ok\":"+(ok ? "true" : "false")+
+          ",\"live_count\":"+std::to_string(liveCount)+
+          ",\"override_delta\":"+std::to_string(w.residentDistrict()->itemDelta(id,a[3])));
+    return true;
+    }
   if((a.size()==4 || a.size()==5) && a[1]=="travel") {
     uint32_t id=0;
     const auto end=a[2].data()+a[2].size();
@@ -222,6 +268,10 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
       const auto goal=npc->navigationGoal();
       event("resident_body","\"key\":"+jsonStr(district.resident(w,id).key)+",\"slot\":"+std::to_string(w.npcId(npc))+
             ",\"world_ms\":"+std::to_string(w.time().toInt())+",\"native_npcs\":"+std::to_string(w.npcCount())+
+            ",\"hp\":"+std::to_string(npc->attribute(ATR_HITPOINTS))+
+            ",\"interactive\":"+(npc->interactive()!=nullptr ? "true" : "false")+
+            ",\"locked_fp\":"+(npc->lockedWayPoint()!=nullptr ? jsonStr(npc->lockedWayPoint()->name) : "null")+
+            ",\"is_attack\":"+(npc->isAttack() ? "true" : "false")+
             ",\"cm\":["+std::to_string(p.x)+","+std::to_string(p.y)+","+std::to_string(p.z)+"]"+
             ",\"floor_cm\":"+(floor.hasCol ? std::to_string(floor.v.y) : "null")+
             ",\"collision\":"+(npc->hasCollision() ? "true" : "false")+
@@ -240,6 +290,8 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
           ",\"edge_from\":"+jsonStr(resident.edgeFrom)+",\"edge_to\":"+jsonStr(resident.edgeTo)+
           ",\"routine_place\":"+(resident.routinePlace==Society::NoObject ? "null" : std::to_string(resident.routinePlace))+
           ",\"waiting\":"+(resident.waiting ? "true" : "false")+
+          ",\"hp\":"+std::to_string(resident.hp)+
+          ",\"in_combat\":"+(resident.inCombat ? "true" : "false")+
           ",\"feet\":["+std::to_string(resident.feet[0])+","+std::to_string(resident.feet[1])+","+std::to_string(resident.feet[2])+"]"+
           ",\"position\":["+std::to_string(resident.position[0])+","+std::to_string(resident.position[1])+","+
           std::to_string(resident.position[2])+"],\"native_npcs\":"+std::to_string(w.npcCount()));
