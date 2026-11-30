@@ -7,6 +7,7 @@ import {
   restartApp,
   showWindow,
   toMenuBar,
+  type CatalogView,
   type CoreMessage,
   type JournalEntry,
   type ModExportResult,
@@ -124,8 +125,10 @@ class Launcher {
   schema = $state<Schema | null>(null);
   providers = $state<Providers | null>(null);
   mods = $state<ModsInventory | null>(null);
+  catalog = $state<CatalogView | null>(null);
   checking = $state(false);
   modsBusy = $state(false);
+  catalogBusy = $state(false);
   lines = $state<Line[]>([]);
   coreDown = $state(false);
   /** The microphone check while it records: recent levels (0..1) and the text heard so far. */
@@ -205,6 +208,38 @@ class Launcher {
     }
   }
 
+  async refreshCatalog(url?: string): Promise<CatalogView> {
+    this.catalogBusy = true;
+    try {
+      const params: Record<string, unknown> = {};
+      if (url && url.trim()) params.url = url.trim();
+      this.catalog = await call<CatalogView>("mods.catalog", params);
+      return this.catalog;
+    } finally {
+      this.catalogBusy = false;
+    }
+  }
+
+  async installFromCatalog(id: string, url?: string): Promise<ModInfo[]> {
+    this.modsBusy = true;
+    this.catalogBusy = true;
+    try {
+      const params: Record<string, unknown> = { id };
+      if (url && url.trim()) params.url = url.trim();
+      const res = await call<{ installed: ModInfo[]; catalog: CatalogView; inventory: ModsInventory }>(
+        "mods.install_catalog",
+        params,
+      );
+      this.mods = res.inventory;
+      this.catalog = res.catalog;
+      await this.refresh();
+      return res.installed;
+    } finally {
+      this.modsBusy = false;
+      this.catalogBusy = false;
+    }
+  }
+
   async removeMod(id: string): Promise<void> {
     this.modsBusy = true;
     try {
@@ -234,7 +269,10 @@ class Launcher {
     try {
       this.state = await call<State>("settings.set", { key, value });
       this.error = null;
-      if (key.startsWith("mods.")) void this.refreshMods();
+      if (key.startsWith("mods.")) {
+        void this.refreshMods();
+        if (key === "mods.catalog_url" && this.catalog) void this.refreshCatalog();
+      }
     } catch (err) {
       this.error = String(err);
       throw err;

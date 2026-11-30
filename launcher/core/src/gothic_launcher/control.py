@@ -28,6 +28,8 @@ Methods (params in brackets):
     mods.toggle [id, enabled]          enable or disable one mod; returns updated mods inventory
     mods.install [path, sha256?]       validate & install a .gmod/.zip; returns installed & inventory
     mods.install_url [url, sha256?]    download an HTTPS .gmod/.zip, verify SHA-256 & install
+    mods.catalog [url?]                fetch GitHub/HTTPS catalog.json with install/update status
+    mods.install_catalog [id, url?]    resolve deps & install a mod from catalog.json with SHA-256
     mods.export [id, path]             export an installed mod to a deterministic .gmod archive
     mods.remove [id]                   remove an installed mod directory; returns updated mods inventory
     mods.ensure_dir                    ensure the configured mods directory exists; returns {"dir"}
@@ -62,6 +64,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from . import checks
+from .catalog import fetch_catalog, install_from_catalog
 from .commands import (
     GAME_HOME,
     LOG_ROOT,
@@ -177,6 +180,8 @@ class Control:
             "mods.toggle": self.mods_toggle,
             "mods.install": self.mods_install,
             "mods.install_url": self.mods_install_url,
+            "mods.catalog": self.mods_catalog,
+            "mods.install_catalog": self.mods_install_catalog,
             "mods.export": self.mods_export,
             "mods.remove": self.mods_remove,
             "mods.ensure_dir": self.mods_ensure_dir,
@@ -296,6 +301,26 @@ class Control:
             install_from_url, url, mods_dir, expected_sha256=sha256
         )
         return {"installed": installed.plain(), "sha256": digest, "inventory": await self.mods_list()}
+
+    async def mods_catalog(self, url: str | None = None) -> dict[str, Any]:
+        config = self._config()
+        mods_dir = effective_mods_dir(config.settings.mods.dir)
+        source = url if (url is not None and str(url).strip()) else config.settings.mods.catalog_url
+        view = await asyncio.to_thread(fetch_catalog, source, mods_dir, config.settings.mods.disabled)
+        return view.plain()
+
+    async def mods_install_catalog(self, id: str, url: str | None = None) -> dict[str, Any]:  # noqa: A002
+        config = self._config()
+        mods_dir = effective_mods_dir(config.settings.mods.dir)
+        source = url if (url is not None and str(url).strip()) else config.settings.mods.catalog_url
+        installed, view = await asyncio.to_thread(
+            install_from_catalog, source, id, mods_dir, config.settings.mods.disabled
+        )
+        return {
+            "installed": [m.plain() for m in installed],
+            "catalog": view.plain(),
+            "inventory": await self.mods_list(),
+        }
 
     async def mods_export(self, id: str, path: str) -> dict[str, Any]:  # noqa: A002
         config = self._config()

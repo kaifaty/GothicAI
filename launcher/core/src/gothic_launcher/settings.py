@@ -229,6 +229,11 @@ class ModsSettings(_Section):
         title="Отключённые моды",
         description="ID модов, пропускаемых при запуске (OPENGOTHIC_MODS_DISABLED)",
     )
+    catalog_url: str | None = Field(
+        None,
+        title="Каталог модов (GitHub)",
+        description="https:// ссылка на catalog.json или github:owner/repo. Пусто: официальный каталог GothicAI",
+    )
 
     @field_validator("disabled", mode="before")
     @classmethod

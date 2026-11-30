@@ -4,20 +4,84 @@
   import { openFolder } from "../lib/core";
   import { launcher } from "../lib/launcher.svelte";
 
+  let view = $state<"installed" | "catalog">("installed");
   let notice = $state<string | null>(null);
   let actionError = $state<string | null>(null);
   let confirmingRemove = $state<string | null>(null);
   let showUrlForm = $state(false);
   let modUrl = $state("");
   let modSha256 = $state("");
+  let catalogQuery = $state("");
+  let catalogError = $state<string | null>(null);
+  let installingId = $state<string | null>(null);
 
   const inventory = $derived(launcher.mods);
+  const catalog = $derived(launcher.catalog);
   const modsDir = $derived(inventory?.dir ?? launcher.state?.paths.mods ?? "");
   const masterEnabled = $derived(launcher.state?.settings.mods.enabled ?? true);
+
+  const filteredCatalog = $derived.by(() => {
+    const items = catalog?.mods ?? [];
+    const q = catalogQuery.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      (m) =>
+        m.title.toLowerCase().includes(q) ||
+        m.id.toLowerCase().includes(q) ||
+        m.description.toLowerCase().includes(q) ||
+        m.author.toLowerCase().includes(q) ||
+        m.tags.some((t) => t.toLowerCase().includes(q)),
+    );
+  });
 
   $effect(() => {
     if (!launcher.mods && !launcher.modsBusy) void launcher.refreshMods();
   });
+
+  function formatSize(bytes: number): string {
+    if (bytes <= 0) return "";
+    if (bytes < 1024) return `${bytes} Б`;
+    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} КиБ`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} МиБ`;
+  }
+
+  async function loadCatalog() {
+    catalogError = null;
+    try {
+      await launcher.refreshCatalog();
+    } catch (err) {
+      catalogError = String(err);
+    }
+  }
+
+  function openCatalogTab() {
+    view = "catalog";
+    actionError = null;
+    if (!launcher.catalog && !launcher.catalogBusy) {
+      void loadCatalog();
+    }
+  }
+
+  async function installCatalogMod(id: string) {
+    actionError = null;
+    catalogError = null;
+    notice = null;
+    installingId = id;
+    try {
+      const installed = await launcher.installFromCatalog(id);
+      if (installed.length === 1) {
+        const mod = installed[0];
+        notice = `Установлен из каталога: ${mod.title} (${mod.id} v${mod.version})`;
+      } else if (installed.length > 1) {
+        const names = installed.map((m) => `${m.id} v${m.version}`).join(", ");
+        notice = `Установлено с зависимостями (${installed.length}): ${names}`;
+      }
+    } catch (err) {
+      actionError = String(err);
+    } finally {
+      installingId = null;
+    }
+  }
 
   async function installArchive() {
     actionError = null;
@@ -118,65 +182,26 @@
 
 <Setting key="mods.enabled" kind="toggle" />
 
-<div class="toolbar">
-  <button class="btn btn-primary" onclick={installArchive} disabled={launcher.modsBusy}>Установить .gmod…</button>
+<div class="subtabs" role="tablist" aria-label="Разделы менеджера модов">
   <button
-    class="btn btn-ghost"
-    onclick={() => {
-      showUrlForm = !showUrlForm;
-      actionError = null;
-    }}
-    disabled={launcher.modsBusy}
+    class="subtab"
+    class:active={view === "installed"}
+    role="tab"
+    aria-selected={view === "installed"}
+    onclick={() => (view = "installed")}
   >
-    По URL…
+    Установленные {#if inventory}({inventory.mods.length}){/if}
   </button>
-  <button class="btn btn-ghost" onclick={() => void launcher.refreshMods()} disabled={launcher.modsBusy}>Обновить</button>
-  {#if modsDir}
-    <button class="link folder" onclick={() => void openModsFolder()} disabled={launcher.modsBusy}>Открыть папку модов</button>
-  {/if}
+  <button
+    class="subtab"
+    class:active={view === "catalog"}
+    role="tab"
+    aria-selected={view === "catalog"}
+    onclick={openCatalogTab}
+  >
+    Каталог (GitHub) {#if catalog}({catalog.mods.length}){/if}
+  </button>
 </div>
-
-{#if showUrlForm}
-  <form class="url-form panel" onsubmit={installFromUrl}>
-    <label class="field">
-      <span class="faint">HTTPS-ссылка на архив <span class="mono">.gmod</span> или <span class="mono">.zip</span></span>
-      <input
-        class="input mono"
-        type="url"
-        required
-        placeholder="https://github.com/.../releases/download/v1.0.0/my_mod-1.0.0.gmod"
-        bind:value={modUrl}
-        disabled={launcher.modsBusy}
-      />
-    </label>
-    <label class="field">
-      <span class="faint">Ожидаемый SHA-256 (необязательно)</span>
-      <input
-        class="input mono"
-        type="text"
-        placeholder="64 hex-символа для проверки целостности"
-        bind:value={modSha256}
-        disabled={launcher.modsBusy}
-      />
-    </label>
-    <div class="url-actions">
-      <button class="btn btn-primary small" type="submit" disabled={launcher.modsBusy || !modUrl.trim()}>
-        {launcher.modsBusy ? "Скачиваю…" : "Скачать и установить"}
-      </button>
-      <button
-        class="btn btn-ghost small"
-        type="button"
-        onclick={() => {
-          showUrlForm = false;
-          actionError = null;
-        }}
-        disabled={launcher.modsBusy}
-      >
-        Отмена
-      </button>
-    </div>
-  </form>
-{/if}
 
 {#if notice}
   <div class="banner ok" role="status">{notice}</div>
@@ -184,108 +209,293 @@
 {#if actionError}
   <div class="banner bad" role="alert">{actionError}</div>
 {/if}
-{#if inventory && inventory.errors.length > 0}
-  <div class="banner bad" role="alert">
-    <strong>Проблемы с модами:</strong>
-    <ul>
-      {#each inventory.errors as err (err)}
-        <li>{err}</li>
-      {/each}
-    </ul>
-  </div>
-{/if}
 
-{#if !inventory}
-  <p class="empty muted">Загрузка списка модов…</p>
-{:else if inventory.mods.length === 0}
-  <div class="empty panel">
-    <p>Установленных модов пока нет.</p>
-    <p class="faint">
-      Нажмите «Установить .gmod…» или распакуйте папки модов с <span class="mono">mod.json</span> в
-      <span class="mono selectable">{modsDir.replace(/^\/Users\/[^/]+/, "~")}</span>.
-    </p>
-  </div>
-{:else}
-  <div class="summary faint">
-    {#if masterEnabled}
-      Активно: {inventory.load_order.length} из {inventory.mods.length} (порядок загрузки; в игре <span class="mono">F11</span> / <span class="mono">Alt+M</span> открывает Mod Hub)
-    {:else}
-      Моды выключены: игра и сервер запустятся в чистом режиме (<span class="mono">--no-mods</span>)
+{#if view === "installed"}
+  <div class="toolbar">
+    <button class="btn btn-primary" onclick={installArchive} disabled={launcher.modsBusy}>Установить .gmod…</button>
+    <button
+      class="btn btn-ghost"
+      onclick={() => {
+        showUrlForm = !showUrlForm;
+        actionError = null;
+      }}
+      disabled={launcher.modsBusy}
+    >
+      По URL…
+    </button>
+    <button class="btn btn-ghost" onclick={() => void launcher.refreshMods()} disabled={launcher.modsBusy}>Обновить</button>
+    {#if modsDir}
+      <button class="link folder" onclick={() => void openModsFolder()} disabled={launcher.modsBusy}>Открыть папку модов</button>
     {/if}
   </div>
-  <ul class="list" class:dimmed={!masterEnabled}>
-    {#each inventory.mods as m (m.id)}
-      <li class="card panel" class:off={!m.enabled} class:broken={m.errors.length > 0}>
-        <div class="top">
-          <label class="toggle">
-            <input
-              type="checkbox"
-              checked={m.enabled}
-              disabled={launcher.modsBusy}
-              onchange={(e) => void toggle(m.id, e.currentTarget.checked)}
-            />
-            <span class="title">{m.title}</span>
-          </label>
-          <div class="badges">
-            {#if m.enabled && m.load_order !== null}
-              <span class="chip">#{m.load_order + 1}</span>
-            {:else if !m.enabled}
-              <span class="chip idle">выкл</span>
-            {:else}
-              <span class="chip bad">ошибка</span>
+
+  {#if showUrlForm}
+    <form class="url-form panel" onsubmit={installFromUrl}>
+      <label class="field">
+        <span class="faint">HTTPS-ссылка на архив <span class="mono">.gmod</span> или <span class="mono">.zip</span></span>
+        <input
+          class="input mono"
+          type="url"
+          required
+          placeholder="https://github.com/.../releases/download/v1.0.0/my_mod-1.0.0.gmod"
+          bind:value={modUrl}
+          disabled={launcher.modsBusy}
+        />
+      </label>
+      <label class="field">
+        <span class="faint">Ожидаемый SHA-256 (необязательно)</span>
+        <input
+          class="input mono"
+          type="text"
+          placeholder="64 hex-символа для проверки целостности"
+          bind:value={modSha256}
+          disabled={launcher.modsBusy}
+        />
+      </label>
+      <div class="url-actions">
+        <button class="btn btn-primary small" type="submit" disabled={launcher.modsBusy || !modUrl.trim()}>
+          {launcher.modsBusy ? "Скачиваю…" : "Скачать и установить"}
+        </button>
+        <button
+          class="btn btn-ghost small"
+          type="button"
+          onclick={() => {
+            showUrlForm = false;
+            actionError = null;
+          }}
+          disabled={launcher.modsBusy}
+        >
+          Отмена
+        </button>
+      </div>
+    </form>
+  {/if}
+
+  {#if inventory && inventory.errors.length > 0}
+    <div class="banner bad" role="alert">
+      <strong>Проблемы с модами:</strong>
+      <ul>
+        {#each inventory.errors as err (err)}
+          <li>{err}</li>
+        {/each}
+      </ul>
+    </div>
+  {/if}
+
+  {#if !inventory}
+    <p class="empty muted">Загрузка списка модов…</p>
+  {:else if inventory.mods.length === 0}
+    <div class="empty panel">
+      <p>Установленных модов пока нет.</p>
+      <p class="faint">
+        Откройте вкладку «Каталог (GitHub)», нажмите «Установить .gmod…» или распакуйте папки модов с
+        <span class="mono">mod.json</span> в
+        <span class="mono selectable">{modsDir.replace(/^\/Users\/[^/]+/, "~")}</span>.
+      </p>
+    </div>
+  {:else}
+    <div class="summary faint">
+      {#if masterEnabled}
+        Активно: {inventory.load_order.length} из {inventory.mods.length} (порядок загрузки; в игре <span class="mono">F11</span> / <span class="mono">Alt+M</span> открывает Mod Hub)
+      {:else}
+        Моды выключены: игра и сервер запустятся в чистом режиме (<span class="mono">--no-mods</span>)
+      {/if}
+    </div>
+    <ul class="list" class:dimmed={!masterEnabled}>
+      {#each inventory.mods as m (m.id)}
+        <li class="card panel" class:off={!m.enabled} class:broken={m.errors.length > 0}>
+          <div class="top">
+            <label class="toggle">
+              <input
+                type="checkbox"
+                checked={m.enabled}
+                disabled={launcher.modsBusy}
+                onchange={(e) => void toggle(m.id, e.currentTarget.checked)}
+              />
+              <span class="title">{m.title}</span>
+            </label>
+            <div class="badges">
+              {#if m.enabled && m.load_order !== null}
+                <span class="chip">#{m.load_order + 1}</span>
+              {:else if !m.enabled}
+                <span class="chip idle">выкл</span>
+              {:else}
+                <span class="chip bad">ошибка</span>
+              {/if}
+              {#if m.has_content}
+                <span class="chip warn">content</span>
+              {/if}
+            </div>
+          </div>
+          <div class="meta faint">
+            <span class="mono selectable">{m.id}</span>
+            <span class="mono">v{m.version}</span>
+            <span class="mono">SDK {m.sdk_api}</span>
+            {#if m.dependencies.length > 0}
+              <span>зависит от: <span class="mono">{m.dependencies.join(", ")}</span></span>
             {/if}
-            {#if m.has_content}
-              <span class="chip warn">content</span>
+            {#if m.conflicts.length > 0}
+              <span>конфликт: <span class="mono">{m.conflicts.join(", ")}</span></span>
             {/if}
           </div>
-        </div>
-        <div class="meta faint">
-          <span class="mono selectable">{m.id}</span>
-          <span class="mono">v{m.version}</span>
-          <span class="mono">SDK {m.sdk_api}</span>
-          {#if m.dependencies.length > 0}
-            <span>зависит от: <span class="mono">{m.dependencies.join(", ")}</span></span>
+          {#if m.description}
+            <p class="desc muted">{m.description}</p>
           {/if}
-          {#if m.conflicts.length > 0}
-            <span>конфликт: <span class="mono">{m.conflicts.join(", ")}</span></span>
+          {#if m.errors.length > 0}
+            <ul class="errors" role="alert">
+              {#each m.errors as err (err)}
+                <li>{err}</li>
+              {/each}
+            </ul>
           {/if}
-        </div>
-        {#if m.description}
-          <p class="desc muted">{m.description}</p>
-        {/if}
-        {#if m.errors.length > 0}
-          <ul class="errors" role="alert">
-            {#each m.errors as err (err)}
-              <li>{err}</li>
-            {/each}
-          </ul>
-        {/if}
-        <div class="actions">
-          {#if confirmingRemove === m.id}
-            <span class="faint">Удалить папку мода?</span>
-            <button class="btn btn-stop small" onclick={() => void remove(m.id)} disabled={launcher.modsBusy}>Да, удалить</button>
-            <button class="btn btn-ghost small" onclick={() => (confirmingRemove = null)} disabled={launcher.modsBusy}>Отмена</button>
-          {:else}
-            <button class="link" onclick={() => void exportModArchive(m.id, m.version)} disabled={launcher.modsBusy}>Экспорт .gmod</button>
-            <button class="link danger" onclick={() => (confirmingRemove = m.id)} disabled={launcher.modsBusy}>Удалить</button>
+          <div class="actions">
+            {#if confirmingRemove === m.id}
+              <span class="faint">Удалить папку мода?</span>
+              <button class="btn btn-stop small" onclick={() => void remove(m.id)} disabled={launcher.modsBusy}>Да, удалить</button>
+              <button class="btn btn-ghost small" onclick={() => (confirmingRemove = null)} disabled={launcher.modsBusy}>Отмена</button>
+            {:else}
+              <button class="link" onclick={() => void exportModArchive(m.id, m.version)} disabled={launcher.modsBusy}>Экспорт .gmod</button>
+              <button class="link danger" onclick={() => (confirmingRemove = m.id)} disabled={launcher.modsBusy}>Удалить</button>
+            {/if}
+          </div>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+
+  <div class="mods-dir">
+    <Setting key="mods.dir" kind="folder" clearable placeholder="~/.local/share/gothic-ai/mods" />
+  </div>
+{:else}
+  <div class="toolbar">
+    <input
+      class="input search"
+      type="search"
+      placeholder="Поиск модов по названию, id, автору…"
+      bind:value={catalogQuery}
+    />
+    <button class="btn btn-ghost" onclick={() => void loadCatalog()} disabled={launcher.catalogBusy}>
+      {launcher.catalogBusy ? "Загрузка…" : "Обновить каталог"}
+    </button>
+  </div>
+
+  {#if catalogError}
+    <div class="banner bad" role="alert">{catalogError}</div>
+  {/if}
+
+  {#if launcher.catalogBusy && !catalog}
+    <p class="empty muted">Загружаю каталог модов с GitHub…</p>
+  {:else if catalog && filteredCatalog.length === 0}
+    <div class="empty panel">
+      <p>{catalog.mods.length === 0 ? "В этом каталоге пока нет модов." : "Ничего не найдено по запросу."}</p>
+      <p class="faint">Источник: <span class="mono selectable">{catalog.source}</span></p>
+    </div>
+  {:else if catalog}
+    <div class="summary faint">
+      Источник: <span class="mono selectable">{catalog.source}</span> · проверка SHA-256 и автоустановка зависимостей
+    </div>
+    <ul class="list">
+      {#each filteredCatalog as item (item.id)}
+        <li class="card panel">
+          <div class="top">
+            <span class="title">{item.title}</span>
+            <div class="badges">
+              {#if item.status === "installed"}
+                <span class="chip ok">установлен</span>
+              {:else if item.status === "update_available"}
+                <span class="chip warn">обновление {item.installed_version} → {item.version}</span>
+              {/if}
+              {#if item.size_bytes > 0}
+                <span class="chip idle">{formatSize(item.size_bytes)}</span>
+              {/if}
+            </div>
+          </div>
+          <div class="meta faint">
+            <span class="mono selectable">{item.id}</span>
+            <span class="mono">v{item.version}</span>
+            <span class="mono">SDK {item.sdk_api}</span>
+            {#if item.author}
+              <span>от {item.author}</span>
+            {/if}
+            {#if item.dependencies.length > 0}
+              <span>зависит от: <span class="mono">{item.dependencies.join(", ")}</span></span>
+            {/if}
+          </div>
+          {#if item.description}
+            <p class="desc muted">{item.description}</p>
           {/if}
-        </div>
-      </li>
-    {/each}
-  </ul>
+          <div class="actions">
+            {#if item.status === "not_installed"}
+              <button
+                class="btn btn-primary small"
+                onclick={() => void installCatalogMod(item.id)}
+                disabled={launcher.modsBusy || launcher.catalogBusy}
+              >
+                {installingId === item.id ? "Устанавливаю…" : "Установить"}
+              </button>
+            {:else if item.status === "update_available"}
+              <button
+                class="btn btn-primary small"
+                onclick={() => void installCatalogMod(item.id)}
+                disabled={launcher.modsBusy || launcher.catalogBusy}
+              >
+                {installingId === item.id ? "Обновляю…" : `Обновить до v${item.version}`}
+              </button>
+            {:else}
+              <button
+                class="link"
+                onclick={() => void installCatalogMod(item.id)}
+                disabled={launcher.modsBusy || launcher.catalogBusy}
+              >
+                {installingId === item.id ? "Переустанавливаю…" : "Переустановить"}
+              </button>
+            {/if}
+          </div>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+
+  <div class="mods-dir">
+    <Setting key="mods.catalog_url" placeholder="github:kaifaty/GothicAI" mono />
+  </div>
 {/if}
 
-<div class="mods-dir">
-  <Setting key="mods.dir" kind="folder" clearable placeholder="~/.local/share/gothic-ai/mods" />
-</div>
-
 <style>
+  .subtabs {
+    display: flex;
+    gap: 8px;
+    padding-top: 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .subtab {
+    padding: 8px 14px;
+    background: none;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+    margin-bottom: -1px;
+  }
+  .subtab:hover {
+    color: var(--text);
+  }
+  .subtab.active {
+    color: var(--text);
+    font-weight: 700;
+    border-bottom-color: var(--ember);
+  }
   .toolbar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 10px 14px;
-    padding: 16px 0 12px;
+    padding: 14px 0 12px;
+  }
+  .search {
+    flex: 1 1 220px;
   }
   .folder {
     margin-left: auto;
@@ -318,7 +528,7 @@
     align-items: center;
   }
   .banner {
-    margin-bottom: 12px;
+    margin: 12px 0;
     padding: 10px 14px;
     border-radius: 6px;
     font-size: 14px;
