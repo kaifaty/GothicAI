@@ -734,14 +734,17 @@ void DynamicWorld::tick(uint64_t dt) {
   // NPC walking runs before native body integration. Finish only the motion
   // of an already accepted moving support against the integrated world.
   // onMove may thaw a frozen entry, so collect pointers before updating them.
-  std::vector<Npc*> riders;
-  for(const auto* records:{&npcList->body,&npcList->frozen})
-    for(const auto& record:*records)
-      if(record.body!=nullptr && record.body->virtualCharacter!=nullptr)
-        if(auto* npc=record.body->toNpc(); npc!=nullptr && !host->npcUsesSimplifiedMovement(*npc))
-          riders.push_back(npc);
-  for(auto* npc:riders)
-    host->finishNpcSupport(*npc,dt);
+  if(host!=nullptr && world->hasDynamicCharacterSupport()) {
+    std::vector<Npc*> riders;
+    for(const auto* records:{&npcList->body,&npcList->frozen})
+      for(const auto& record:*records)
+        if(record.body!=nullptr && record.body->virtualCharacter!=nullptr &&
+           record.body->virtualCharacter->hasDynamicSupport())
+          if(auto* npc=record.body->toNpc(); npc!=nullptr && !host->npcUsesSimplifiedMovement(*npc))
+            riders.push_back(npc);
+    for(auto* npc:riders)
+      host->finishNpcSupport(*npc,dt);
+    }
   }
 
 std::unique_ptr<Ragdoll> DynamicWorld::createRagdoll(const Skeleton& skeleton, const HitZones& zones,

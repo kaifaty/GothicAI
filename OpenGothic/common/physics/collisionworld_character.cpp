@@ -461,6 +461,17 @@ struct CollisionWorld::VirtualCharacter::Impl final : JPH::CharacterContactListe
   uint64_t groundNormalFallbacks = 0;
   JPH::BodyID ground;
   JPH::RMat44 groundTransform = JPH::RMat44::sIdentity();
+  bool groundDynamic = false;
+
+  void setGroundDynamic(bool on) {
+    if(groundDynamic==on)
+      return;
+    groundDynamic = on;
+    if(on)
+      ++world.impl->dynamicSupportCount;
+    else
+      --world.impl->dynamicSupportCount;
+    }
   };
 
 CollisionWorld::VirtualCharacter::VirtualCharacter(CollisionWorld& owner, float radius, float height,
@@ -486,6 +497,7 @@ CollisionWorld::VirtualCharacter::VirtualCharacter(CollisionWorld& owner, float 
   }
 
 CollisionWorld::VirtualCharacter::~VirtualCharacter() {
+  impl->setGroundDynamic(false);
   impl->wakeLeaning();
   auto& characters = impl->world.impl->virtualCharacters;
   characters.erase(std::remove(characters.begin(),characters.end(),this),characters.end());
@@ -502,6 +514,10 @@ void CollisionWorld::passCharacterOverlaps(const CollisionBody& body) {
       character->impl->passed.push_back(body.id);
   }
 
+bool CollisionWorld::hasDynamicCharacterSupport() const {
+  return impl->dynamicSupportCount!=0;
+  }
+
 std::unique_ptr<CollisionWorld::VirtualCharacter> CollisionWorld::createVirtualCharacter(
     float radius, float height, const Tempest::Vec3& feet) {
   return std::unique_ptr<VirtualCharacter>(new VirtualCharacter(*this,radius,height,feet));
@@ -513,6 +529,7 @@ void CollisionWorld::VirtualCharacter::setPosition(const Tempest::Vec3& feet) {
   impl->contactsDirty = true;
   impl->needsInitialUpdate = true;
   impl->ground = JPH::BodyID();
+  impl->setGroundDynamic(false);
   impl->limitedSteepFaces.clear();
   }
 
@@ -529,6 +546,10 @@ bool CollisionWorld::VirtualCharacter::diagnostics(CharacterVirtualDiagnostics& 
   out = *impl->diagnostic;
   out.groundNormalFallbacks = impl->groundNormalFallbacks;
   return true;
+  }
+
+bool CollisionWorld::VirtualCharacter::hasDynamicSupport() const {
+  return impl->groundDynamic;
   }
 
 CollisionWorld::CharacterMoveResult CollisionWorld::VirtualCharacter::move(
@@ -824,13 +845,18 @@ CollisionWorld::CharacterMoveResult CollisionWorld::VirtualCharacter::move(
     }
   const auto previousGround = state.ground;
   state.ground = character.GetGroundBodyID();
+  bool dynamicSupport = false;
   if(!state.ground.IsInvalid()) {
     JPH::BodyLockRead lock(world.system.GetBodyLockInterface(),state.ground);
-    if(lock.Succeeded())
+    if(lock.Succeeded()) {
       state.groundTransform = lock.GetBody().GetWorldTransform();
+      dynamicSupport = !lock.GetBody().IsStatic() &&
+                       character.GetGroundState()==JPH::CharacterBase::EGroundState::OnGround;
+      }
     else
       state.ground = JPH::BodyID();
     }
+  state.setGroundDynamic(dynamicSupport);
   recordCharacterObstacle(result,character,world.system,displacement);
   result.position = toCentimeters(JPH::Vec3(character.GetPosition()));
   // Jolt keeps its requested velocity after moving. Resolve the carried
@@ -888,8 +914,10 @@ CollisionWorld::CharacterMoveResult CollisionWorld::VirtualCharacter::carry(uint
   JPH::RMat44 transform;
   {
     JPH::BodyLockRead lock(world.system.GetBodyLockInterface(),state.ground);
-    if(!lock.SucceededAndIsInBroadPhase() || lock.GetBody().IsStatic())
+    if(!lock.SucceededAndIsInBroadPhase() || lock.GetBody().IsStatic()) {
+      state.setGroundDynamic(false);
       return result;
+      }
     transform = lock.GetBody().GetWorldTransform();
   }
   const auto position = character.GetPosition();
@@ -918,13 +946,18 @@ CollisionWorld::CharacterMoveResult CollisionWorld::VirtualCharacter::carry(uint
   character.SetLinearVelocity(velocity);
   character.UpdateGroundVelocity();
   state.ground = character.GetGroundBodyID();
+  bool dynamicSupport = false;
   if(!state.ground.IsInvalid()) {
     JPH::BodyLockRead lock(world.system.GetBodyLockInterface(),state.ground);
-    if(lock.SucceededAndIsInBroadPhase())
+    if(lock.SucceededAndIsInBroadPhase()) {
       state.groundTransform = lock.GetBody().GetWorldTransform();
+      dynamicSupport = !lock.GetBody().IsStatic() &&
+                       character.GetGroundState()==JPH::CharacterBase::EGroundState::OnGround;
+      }
     else
       state.ground = JPH::BodyID();
   }
+  state.setGroundDynamic(dynamicSupport);
   result.position = toCentimeters(JPH::Vec3(character.GetPosition()));
   result.velocity = toCentimeters(velocity);
   result.groundVelocity = toCentimeters(delta/seconds);

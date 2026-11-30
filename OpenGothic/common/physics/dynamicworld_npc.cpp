@@ -54,8 +54,10 @@ void DynamicWorld::NpcItem::setPosition(const Tempest::Vec3& pos, bool keepSuspe
     resumeBody();
     resetVirtual();
     implSetPosition(pos);
-    if(obj->walk && obj->walkPhysicsFrame==obj->walk->visibleFrame())
+    if(obj->walk && obj->walkPhysicsFrame==obj->walk->visibleFrame()) {
+      owner->npcList->syncFrozenX(*obj);
       return; // Materializing an already observed step is not another physical move.
+      }
     owner->npcList->onMove(*obj);
     //NOTE: not very usefull, but can create non-trivial cases, for spells
     // owner->bulletList->onMoveNpc(*obj,*owner->npcList);
@@ -304,26 +306,51 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
       float depth = 0;
       };
     std::vector<Obstacle> obstacles;
-    for(const auto* records:{&owner->npcList->body,&owner->npcList->frozen}) {
-      // A script teleport can change a frozen body's X before the next physics
-      // tick re-sorts that list, so use current poses for this broad phase.
-      for(const auto& record:*records) {
-        auto* other = record.body;
-        if(other==nullptr || other==obj || !other->enable || other->walk)
-          continue;
-        const float reachXZ = obj->maxRXZ+other->maxRXZ;
-        const float reachY = obj->maxRY+other->maxRY;
-        if(other->pos.x<std::min(initial.x,target.x)-reachXZ || other->pos.x>std::max(initial.x,target.x)+reachXZ ||
-           other->pos.z<std::min(initial.z,target.z)-reachXZ || other->pos.z>std::max(initial.z,target.z)+reachXZ ||
-           other->pos.y<std::min(initial.y,target.y)-reachY || other->pos.y>std::max(initial.y,target.y)+reachY)
-          continue;
-        Tempest::Vec3 normal;
-        float depth = 0;
-        owner->npcList->hasCollision(*obj,*other,normal,depth);
-        obstacles.push_back({other,depth});
-        }
+    const float loX = std::min(initial.x,target.x);
+    const float hiX = std::max(initial.x,target.x);
+    const float loZ = std::min(initial.z,target.z);
+    const float hiZ = std::max(initial.z,target.z);
+    const float loY = std::min(initial.y,target.y);
+    const float hiY = std::max(initial.y,target.y);
+    const float maxReachXZ = obj->maxRXZ+owner->npcList->maxRXZ;
+    const auto consider = [&](NpcBody* other) {
+      if(other==nullptr || other==obj || !other->enable || other->walk)
+        return;
+      const float reachXZ = obj->maxRXZ+other->maxRXZ;
+      const float reachY = obj->maxRY+other->maxRY;
+      if(other->pos.x<loX-reachXZ || other->pos.x>hiX+reachXZ ||
+         other->pos.z<loZ-reachXZ || other->pos.z>hiZ+reachXZ ||
+         other->pos.y<loY-reachY || other->pos.y>hiY+reachY)
+        return;
+      Tempest::Vec3 normal;
+      float depth = 0;
+      owner->npcList->hasCollision(*obj,*other,normal,depth);
+      obstacles.push_back({other,depth});
+      };
+    if(owner->npcList->cells) {
+      auto& slots = owner->npcList->querySlots;
+      owner->npcList->cells->candidatesBox(loX-maxReachXZ,hiX+maxReachXZ,loZ-maxReachXZ,hiZ+maxReachXZ,slots);
+      for(auto slot:slots)
+        consider(owner->npcList->body[slot].body);
+      } else {
+      for(const auto& record:owner->npcList->body)
+        consider(record.body);
+      }
+    const auto& frozen = owner->npcList->frozen;
+    if(owner->npcList->frozenSorted) {
+      auto l = std::lower_bound(frozen.begin(),frozen.end(),loX-maxReachXZ,
+                                [](const NpcBodyList::Record& b,float x) { return b.x<x; });
+      auto r = std::upper_bound(frozen.begin(),frozen.end(),hiX+maxReachXZ,
+                                [](float x,const NpcBodyList::Record& b) { return x<b.x; });
+      for(;l!=r;++l)
+        consider(l->body);
+      } else {
+      for(const auto& record:frozen)
+        consider(record.body);
       }
     const auto delta = target-initial;
+    if(obstacles.empty())
+      return initial+delta;
     const int count = std::max(1,int(std::ceil(delta.length()/std::max(obj->stepSz*0.5f,1.f))));
     auto accepted = initial;
     for(int i=1;i<=count;++i) {
@@ -371,8 +398,10 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
     return accepted;
     };
   bool requestClipped = false;
-  const auto requested = clipNpc(initial+displacement,requestClipped,
-                                 npcDiagnostic!=nullptr ? &npcDiagnostic->requestCollision : nullptr)-initial;
+  Tempest::Vec3 requested = displacement;
+  if(!carry)
+    requested = clipNpc(initial+displacement,requestClipped,
+                        npcDiagnostic!=nullptr ? &npcDiagnostic->requestCollision : nullptr)-initial;
   auto moved = carry ? obj->virtualCharacter->carry(dt) :
                        obj->virtualCharacter->move(requested,dt,stepHeight,maxSlope,mass,culprit,limitStairAdvance,standing);
   if(carry && !moved.supportMoved)

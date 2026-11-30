@@ -185,6 +185,7 @@ class CollisionWorld final {
         void setPosition(const Tempest::Vec3& feet);
         void setDiagnosticsEnabled(bool enabled);
         bool diagnostics(CharacterVirtualDiagnostics& out) const;
+        bool hasDynamicSupport() const;
 
       private:
         struct Impl;
@@ -196,6 +197,7 @@ class CollisionWorld final {
     std::unique_ptr<VirtualCharacter> createVirtualCharacter(float radius, float height, const Tempest::Vec3& feet);
     // A character a new body of debris appeared around passes that body until they separate.
     void passCharacterOverlaps(const CollisionBody& body);
+    bool hasDynamicCharacterSupport() const;
 
     void tick(uint64_t dt);
     // Stage-0 cost probe. All entry points require OPENGOTHIC_MELEE_BENCH.

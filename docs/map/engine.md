@@ -248,7 +248,7 @@
 
 ## Физика и модули движка
 
-Столкновения NPC: `physics/dynamicworld.cpp`, `physics/npccontactgrid.h`; `OPENGOTHIC_NPC_PAIR_BOUNDS_FIRST` (по умолчанию `1`, `=0` выключает) выбирает соседей активного тела по ячейкам X/Z и проверяет геометрию пары до режима ходьбы. [Замеры 10k](../../reports/engine/2026-11-27-mass-far-sim/README.md).
+Столкновения NPC: `physics/dynamicworld.cpp`, `physics/npccontactgrid.h`; `OPENGOTHIC_NPC_PAIR_BOUNDS_FIRST` (по умолчанию `1`, `=0` выключает) выбирает соседей активного тела по ячейкам X/Z и проверяет геометрию пары до режима ходьбы; `clipNpc` в `dynamicworld_npc.cpp` использует `NpcContactGrid::candidatesBox` и бинарный поиск по отсортированному `frozen`, `DynamicWorld::tick` пропускает `finishNpcSupport` без динамических опор (`CollisionWorld::hasDynamicCharacterSupport`). [Замеры 10k](../../reports/engine/2026-11-27-mass-far-sim/README.md), [устранение O(N²) в физике NPC](../../reports/engine/2026-11-27-mass-far-sim/npc-physics-o2.md).
 Боковые пробы NPC: `OPENGOTHIC_NPC_SIDE_PROBE_BLOCKS` (по умолчанию `2`, `=0` выключает, `=1` только пустые блоки) проверяет пустоту блока подшагов и перепроверяет подшаг отказа предыдущего угла. [Описание](../physics-character.md#как-работает-сейчас).
 
 Физика тонких клинков: `[GAME] item_deepest_contact=1` сохраняет глубину EPA только для `C_Item`; `placed-items-diagnose-{1644,6863}` и варианты `-control` проверяют 300 шагов ON/OFF, контракт — `gothic-physics-contract`. [Отчёт и офлайн-стенд](../../reports/physics/2026-10-31-thin-blades/README.md), [текущее поведение](../physics.md#как-работает-сейчас).

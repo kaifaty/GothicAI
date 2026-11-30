@@ -436,6 +436,7 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
   float stepMilliseconds = 0;
   float characterMilliseconds = 0;
   std::vector<VirtualCharacter*> virtualCharacters;
+  size_t dynamicSupportCount = 0;
   struct MeleeBlade {
     const Npc* owner=nullptr;
     JPH::BodyID body;
