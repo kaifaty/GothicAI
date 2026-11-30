@@ -143,6 +143,25 @@ sleep() { printf 'sleep %s\n' "$1" >> "$CALLS"; }
                     self.assertEqual(observed, ["pgrep", "sleep 5", "pgrep"] if platform == "Darwin" else [])
 
 
+class SpeechQuotaTests(unittest.TestCase):
+    def test_cloud_tts_requires_opt_in_before_starting_services(self):
+        providers = ("inworld", "inworld:model=inworld-tts-2",
+                     " \tinworld :model=inworld-tts-2", "openai", "codex:voice=spruce")
+        for provider in providers:
+            with self.subTest(provider=provider), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                uv = root / "uv"
+                uv.write_text('#!/bin/sh\ntouch "$LOG_DIR/uv-started"\nexit 90\n')
+                uv.chmod(0o755)
+                env = {"PATH": f"{root}:{os.environ['PATH']}", "SCENARIO": "tts", "TIMEOUT": "1",
+                       "SAVE": "", "LOG_DIR": temp, "ASR": "fake", "TTS": provider}
+                done = subprocess.run(["bash", str(SCRIPT)], check=False, env=env,
+                                      capture_output=True, text=True, timeout=5)
+                self.assertEqual(done.returncode, 2, done.stderr)
+                self.assertIn("use TTS=fake, or set PAID_TTS=1", done.stderr)
+                self.assertEqual(list(root.iterdir()), [uv])
+
+
 class SoakControlTests(unittest.TestCase):
     def test_off_and_default_auto_are_forwarded_and_removed_backend_is_rejected(self):
         source = SCRIPT.read_text()

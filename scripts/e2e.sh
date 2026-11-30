@@ -523,12 +523,22 @@ PORT="${PORT:-47827}"
 ASR_PORT="${ASR_PORT:-47829}"
 TTS_PORT="${TTS_PORT:-47840}"
 TTS="${TTS:-fake}"
-# Inworld bills every line. Tests check our code, not its voices: fake does that for free (voxcpm too, when its
-# GPU service is started again; it is stopped since 2026-10-27).
-if [[ ( "$TTS" == inworld || "$TTS" == inworld:* ) && "${PAID_TTS:-0}" != 1 ]]; then
-  echo "TTS=$TTS is paid Inworld; use TTS=fake, or set PAID_TTS=1 when a step needs its voices" >&2
-  exit 2
-fi
+# Normalize the provider name like gothic_tts.parse_spec before applying the quota check.
+TTS_PROVIDER="${TTS%%:*}"
+TTS_PROVIDER="${TTS_PROVIDER#"${TTS_PROVIDER%%[![:space:]]*}"}"
+TTS_PROVIDER="${TTS_PROVIDER%"${TTS_PROVIDER##*[![:space:]]}"}"
+case "$TTS_PROVIDER" in
+  fake|voxcpm) ;;
+  inworld|openai|codex)
+    if [[ "${PAID_TTS:-0}" != 1 ]]; then
+      echo "TTS=$TTS uses cloud quota; use TTS=fake, or set PAID_TTS=1 for a manual voice check" >&2
+      exit 2
+    fi
+    ;;
+  *) echo "Unknown test TTS provider: $TTS_PROVIDER (use fake, voxcpm, inworld, openai or codex)" >&2; exit 2 ;;
+esac
+# Use the same canonical name for the remaining checks and for service startup.
+TTS="$TTS_PROVIDER${TTS#"${TTS%%:*}"}"
 # Inworld writes its voice cache through one fixed .tmp file. Keep that write
 # inside this Ryzen run too; HOME still supplies credentials and read-only data.
 if [[ "${GQ_PROFILE:-}" == ryzen && ( "$TTS" == inworld || "$TTS" == inworld:* ) &&
