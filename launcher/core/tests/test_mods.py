@@ -310,3 +310,43 @@ def test_inspect_real_repo_example_mods_and_manifest_variants(tmp_path: Path) ->
     inv2 = inspect_mods(custom)
     assert inv2.errors == []
     assert inv2.load_order == ["base_gothic", "alpha_dep", "zeta_mod"]
+
+
+async def test_mods_dir_pointing_to_file_is_rejected_and_ensure_dir_creates(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr(checks, "CHATGPT_TOKENS", tmp_path / "chatgpt.json")
+    pkg = _pack_zip(
+        tmp_path / "ember.gmod",
+        {"ember_mod/mod.json": json.dumps({"id": "ember_mod", "version": "1.0.0", "sdk_api": "1.0.0"})},
+    )
+
+    # inspect_mods and install_archive produce friendly errors when mods_dir is a file.
+    inv_file = inspect_mods(pkg)
+    assert inv_file.mods == []
+    assert any("файл вместо каталога" in e for e in inv_file.errors)
+    with pytest.raises(ModError, match="файл вместо каталога"):
+        install_archive(pkg, pkg)
+
+    # Control RPC rejects setting mods.dir to a file and creates a missing directory via mods.ensure_dir.
+    mods_dir = tmp_path / "fresh_mods"
+    config_dir = tmp_path / "cfg"
+    config_dir.mkdir()
+    (config_dir / "settings.toml").write_text(
+        f'[mods]\ndir = "{mods_dir.as_posix()}"\n[paths]\ngame_home = "{(tmp_path / "game").as_posix()}"\n',
+        encoding="utf-8",
+    )
+    window = Window()
+    c = Control(
+        window, config_dir=config_dir, state_file=tmp_path / "launcher.json", log_root=tmp_path / "logs"
+    )
+
+    await c.handle({"id": 99, "method": "settings.set", "params": {"key": "mods.dir", "value": str(pkg)}})
+    err_reply = next(m for m in window.messages if m.get("id") == 99)
+    assert "каталогом, а не файлом" in err_reply["error"]
+    assert Config.load(config_dir).settings.mods.dir == mods_dir
+
+    assert not mods_dir.exists()
+    ensured = await call(c, "mods.ensure_dir")
+    assert Path(ensured["dir"]) == mods_dir
+    assert mods_dir.is_dir()

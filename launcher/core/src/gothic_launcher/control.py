@@ -28,6 +28,7 @@ Methods (params in brackets):
     mods.toggle [id, enabled]          enable or disable one mod; returns updated mods inventory
     mods.install [path]                validate & install a .gmod/.zip; returns installed & inventory
     mods.remove [id]                   remove an installed mod directory; returns updated mods inventory
+    mods.ensure_dir                    ensure the configured mods directory exists; returns {"dir"}
     update.start                       release the install lock, update via systemd; restart when finished
     report.create                      a zip of the latest session's logs, keys removed
 
@@ -75,7 +76,15 @@ from .commands import (
     services,
     tools,
 )
-from .mods import ModError, effective_mods_dir, inspect_mods, install_archive, remove_mod, toggle_mod
+from .mods import (
+    ModError,
+    effective_mods_dir,
+    ensure_mods_dir,
+    inspect_mods,
+    install_archive,
+    remove_mod,
+    toggle_mod,
+)
 from .settings import CONFIG_DIR, Config, Secrets, Settings
 from .state import STATE_DIR, AlreadyRunning, SessionFile
 from .supervisor import Event, NotReady, Supervisor, temporary
@@ -164,6 +173,7 @@ class Control:
             "mods.toggle": self.mods_toggle,
             "mods.install": self.mods_install,
             "mods.remove": self.mods_remove,
+            "mods.ensure_dir": self.mods_ensure_dir,
             "update.start": self.update_start,
             "report.create": self.report_create,
         }
@@ -237,6 +247,10 @@ class Control:
         config = self._config()
         if config.is_secret(key) and value == "":
             value = None  # an emptied key field removes the key
+        if key == "mods.dir" and value is not None:
+            candidate = Path(str(value)).expanduser()
+            if candidate.exists() and not candidate.is_dir():
+                raise RequestError(f"Папка модов должна быть каталогом, а не файлом: {candidate}")
         config.set(key, value)
         config.save()
         return await self.state()
@@ -276,6 +290,12 @@ class Control:
         if id in config.settings.mods.disabled:
             toggle_mod(config, id, True)
         return await self.mods_list()
+
+    async def mods_ensure_dir(self) -> dict[str, str]:
+        config = self._config()
+        mods_dir = effective_mods_dir(config.settings.mods.dir)
+        created = await asyncio.to_thread(ensure_mods_dir, mods_dir)
+        return {"dir": str(created)}
 
     # --- checks --------------------------------------------------------------------------------
 

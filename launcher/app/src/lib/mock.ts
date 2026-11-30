@@ -320,6 +320,8 @@ export function installMock(): void {
           state.settings.mods.disabled = state.settings.mods.disabled.filter((d) => d !== id);
           return buildMockInventory();
         }
+        case "mods.ensure_dir":
+          return { dir: state.paths.mods };
       }
       throw new Error(`mock: no ${method}`);
     },

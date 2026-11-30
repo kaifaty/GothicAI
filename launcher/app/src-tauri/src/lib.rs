@@ -102,15 +102,22 @@ fn reveal(path: String) -> Result<(), String> {
 /// Opens a folder in Finder.
 #[tauri::command]
 fn open_folder(path: String) -> Result<(), String> {
+    let target = std::path::Path::new(&path);
+    if target.exists() && !target.is_dir() {
+        return Err(format!("Путь указывает на файл, а не на папку: {path}"));
+    }
     #[cfg(target_os = "macos")]
     let opener = "/usr/bin/open";
     #[cfg(target_os = "linux")]
     let opener = "xdg-open";
-    Command::new(opener)
+    let status = Command::new(opener)
         .arg(&path)
         .status()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(format!("Не удалось открыть папку: {path}"));
+    }
+    Ok(())
 }
 
 fn show_main(app: &AppHandle) {
