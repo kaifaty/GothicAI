@@ -371,7 +371,7 @@ uint64_t Npc::pendingSimTick() const {
   }
 
 void Npc::wakeSociety() {
-  if(farOpponent)
+  if(farOpponent && !farFightApplying)
     owner.stopFarFight(*this);
   monsterRestSleeping = false;
   if(societyWalkOwnedValue && !societyWalkApplying)
@@ -777,7 +777,10 @@ Vec3 Npc::centerPosition() const {
 
 Vec3 Npc::collosionCenter() const {
   auto p = position();
-  p += physic.centerAsym();
+  if(physic.hasBody())
+    p += physic.centerAsym();
+  else
+    p.y += visual.pose().translateY();
   return p;
   }
 

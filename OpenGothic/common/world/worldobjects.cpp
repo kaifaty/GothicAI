@@ -94,8 +94,11 @@ WorldObjects::WorldObjects(World& owner):owner(owner){
   }
 
 WorldObjects::~WorldObjects() {
-  for(auto& [due,npc]:farStrikes)
+  for(auto& [due,npc]:farStrikes) {
+    if(npc->farOpponent)
+      npc->farOpponent->farAttackers = 0;
     npc->farOpponent=nullptr; // NPC destructors can wake their activity during world teardown.
+    }
   }
 
 void WorldObjects::load(Serialize &fin) {
@@ -977,6 +980,8 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
   }
 
 void WorldObjects::removeNpc(Npc& npc) {
+  if(npc.farOpponent || npc.farAttackers>0)
+    stopFarFight(npc);
   auto ptr = takeNpc(&npc);
   if(ptr==nullptr)
     return;
