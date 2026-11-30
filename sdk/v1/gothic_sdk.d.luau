@@ -1,9 +1,12 @@
 --!strict
--- GothicAI Modkit SDK v1.4.0 (auto-generated from OpenGothic/common/modkit/sdkschema.h)
+-- GothicAI Modkit SDK v2.0.0 (auto-generated from OpenGothic/common/modkit/sdkschema.h)
 
 export type EntityId = number
 export type ItemUid = number
 export type PropScalar = number | boolean | string
+export type Vec3 = { x: number, y: number, z: number }
+export type EntityPose = { x: number, y: number, z: number, yaw: number }
+export type TimeOfDay = { day: number, hour: number, minute: number }
 
 export type ItemInstanceProps = {
   quality: number?,
@@ -167,6 +170,14 @@ export type TxContext = {
   close_panel: (self: TxContext) -> boolean,
   set_hud: (self: TxContext, spec: HudSpec) -> boolean,
   remove_hud: (self: TxContext, hud_id: string) -> boolean,
+  spawn_npc: (self: TxContext, archetype_id: string, target: Vec3 | string) -> boolean,
+  despawn_npc: (self: TxContext, entity: EntityId) -> boolean,
+  spawn_item: (self: TxContext, item_id: string, pos: Vec3, count: number?) -> boolean,
+  teleport: (self: TxContext, entity: EntityId, target: Vec3 | string, yaw: number?) -> boolean,
+  set_time: (self: TxContext, hour: number, minute: number?) -> boolean,
+  set_weather: (self: TxContext, weather: "clear" | "rain" | "snow") -> boolean,
+  set_camera_mode: (self: TxContext, mode: "normal" | "first_person" | "dialog" | "free") -> boolean,
+  play_sound: (self: TxContext, sound_name: string, pos: Vec3?) -> boolean,
 }
 
 export type TradeQuoteCtx = {
@@ -246,12 +257,36 @@ export type TooltipHookCtx = {
   props: ItemInstanceProps?,
 }
 
+export type CombatFormulaCtx = {
+  attacker: EntityId,
+  attacker_symbol: string,
+  victim: EntityId,
+  victim_symbol: string,
+  kind: "melee" | "ranged" | "spell",
+  attacker_str: number,
+  attacker_dex: number,
+  weapon_damage: number,
+  victim_protection: number,
+  spell_id: number,
+  damage: number,
+  critical: boolean,
+}
+
+export type LevelUpCtx = {
+  entity: EntityId,
+  old_level: number,
+  new_level: number,
+  total_xp: number,
+  lp_gained: number,
+  hp_gained: number,
+}
+
 declare events: {
   on: (event_name: string, handler: (payload: { [string]: PropScalar }) -> ()) -> (),
 }
 
 declare hooks: {
-  register: (hook_name: "trade.quote" | "item.use" | "item.tooltip" | "recipe.can_craft" | "recipe.compute_props" | "loot.roll" | "dialog.can_show" | "damage.calculate" | "spell.cast", fn: (...any) -> ...any) -> (),
+  register: (hook_name: "trade.quote" | "item.use" | "item.tooltip" | "recipe.can_craft" | "recipe.compute_props" | "loot.roll" | "dialog.can_show" | "damage.calculate" | "spell.cast" | "combat.formula" | "level.up", fn: (...any) -> ...any) -> (),
 }
 
 declare timers: {
@@ -280,6 +315,14 @@ declare query: {
   npc_symbol: (entity: EntityId) -> string,
   item_id: (entity: EntityId, item_uid: ItemUid) -> string,
   active_weapon: (entity: EntityId) -> ActiveWeaponInfo?,
+  entity_pos: (entity: EntityId) -> EntityPose?,
+  entities_in_radius: (x: number | Vec3, y: number, z: number?, radius: number?) -> { EntityId },
+  time_of_day: () -> TimeOfDay,
+  world_id: () -> string,
+  level: (entity: EntityId) -> number,
+  rules: () -> { [string]: any },
+  spell: (id: string) -> { [string]: PropScalar }?,
+  npc_archetype: (id: string) -> { [string]: PropScalar }?,
 }
 
 declare log: {

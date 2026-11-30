@@ -1,0 +1,628 @@
+#include "contentregistry.h"
+
+#include <rapidjson/document.h>
+
+#include <algorithm>
+#include <cctype>
+#include <filesystem>
+
+namespace modkit {
+
+namespace {
+
+std::string strOf(const rapidjson::Value& obj, const char* key, std::string_view fallback = {}) {
+  if(auto it = obj.FindMember(key); it != obj.MemberEnd() && it->value.IsString())
+    return std::string(it->value.GetString(), it->value.GetStringLength());
+  return std::string(fallback);
+  }
+
+bool readVec3(const rapidjson::Value& val, Vec3f& out) {
+  if(val.IsArray() && val.Size() == 3 &&
+     val[0].IsNumber() && val[1].IsNumber() && val[2].IsNumber()) {
+    out = Vec3f{float(val[0].GetDouble()), float(val[1].GetDouble()), float(val[2].GetDouble())};
+    return true;
+    }
+  if(val.IsObject() &&
+     val.HasMember("x") && val["x"].IsNumber() &&
+     val.HasMember("y") && val["y"].IsNumber() &&
+     val.HasMember("z") && val["z"].IsNumber()) {
+    out = Vec3f{float(val["x"].GetDouble()), float(val["y"].GetDouble()), float(val["z"].GetDouble())};
+    return true;
+    }
+  return false;
+  }
+
+std::string lowerStem(std::string_view p) {
+  std::string s = std::filesystem::path(std::string(p)).stem().string();
+  for(auto& c : s)
+    c = char(std::tolower(static_cast<unsigned char>(c)));
+  return s;
+  }
+
+} // namespace
+
+bool ContentRegistry::registerWorld(WorldDef def, std::string& error) {
+  if(frozen) {
+    error = "ContentRegistry is frozen";
+    return false;
+    }
+  if(!isValidCanonicalId(def.id)) {
+    error = "Invalid world id: '" + def.id + "'";
+    return false;
+    }
+  if(!def.ownerMod.empty() && namespaceOf(def.id) != def.ownerMod) {
+    error = "World '" + def.id + "' must belong to mod namespace '" + def.ownerMod + ":'";
+    return false;
+    }
+  if(worldsById.find(def.id) != worldsById.end()) {
+    error = "Duplicate world id: '" + def.id + "'";
+    return false;
+    }
+  worldsById.emplace(def.id, std::move(def));
+  return true;
+  }
+
+bool ContentRegistry::registerNpc(NpcArchetypeDef def, std::string& error) {
+  if(frozen) {
+    error = "ContentRegistry is frozen";
+    return false;
+    }
+  if(!isValidCanonicalId(def.id)) {
+    error = "Invalid npc id: '" + def.id + "'";
+    return false;
+    }
+  if(!def.ownerMod.empty() && namespaceOf(def.id) != def.ownerMod) {
+    error = "NPC '" + def.id + "' must belong to mod namespace '" + def.ownerMod + ":'";
+    return false;
+    }
+  if(npcsById.find(def.id) != npcsById.end()) {
+    error = "Duplicate npc id: '" + def.id + "'";
+    return false;
+    }
+  const uint32_t rtId = nextModNpcId++;
+  def.runtimeId = rtId;
+  const std::string key = def.id;
+  npcsById.emplace(key, std::move(def));
+  npcIdByRuntime.emplace(rtId, key);
+  return true;
+  }
+
+bool ContentRegistry::registerMob(MobDef def, std::string& error) {
+  if(frozen) {
+    error = "ContentRegistry is frozen";
+    return false;
+    }
+  if(!isValidCanonicalId(def.id)) {
+    error = "Invalid mob id: '" + def.id + "'";
+    return false;
+    }
+  if(!def.ownerMod.empty() && namespaceOf(def.id) != def.ownerMod) {
+    error = "Mob '" + def.id + "' must belong to mod namespace '" + def.ownerMod + ":'";
+    return false;
+    }
+  if(mobsById.find(def.id) != mobsById.end()) {
+    error = "Duplicate mob id: '" + def.id + "'";
+    return false;
+    }
+  mobsById.emplace(def.id, std::move(def));
+  return true;
+  }
+
+bool ContentRegistry::registerSpell(SpellDef def, std::string& error) {
+  if(frozen) {
+    error = "ContentRegistry is frozen";
+    return false;
+    }
+  if(!isValidCanonicalId(def.id)) {
+    error = "Invalid spell id: '" + def.id + "'";
+    return false;
+    }
+  if(!def.ownerMod.empty() && namespaceOf(def.id) != def.ownerMod) {
+    error = "Spell '" + def.id + "' must belong to mod namespace '" + def.ownerMod + ":'";
+    return false;
+    }
+  if(spellsById.find(def.id) != spellsById.end()) {
+    error = "Duplicate spell id: '" + def.id + "'";
+    return false;
+    }
+  const int32_t rtId = nextModSpellId++;
+  def.runtimeId = rtId;
+  const std::string key = def.id;
+  spellsById.emplace(key, std::move(def));
+  spellIdByRuntime.emplace(rtId, key);
+  return true;
+  }
+
+bool ContentRegistry::mergeRules(const RulesDef& def, std::string& error) {
+  if(frozen) {
+    error = "ContentRegistry is frozen";
+    return false;
+    }
+  if(!def.id.empty() && !isValidCanonicalId(def.id)) {
+    error = "Invalid rules id: '" + def.id + "'";
+    return false;
+    }
+  if(!def.id.empty() && !def.ownerMod.empty() && namespaceOf(def.id) != def.ownerMod) {
+    error = "Rules '" + def.id + "' must belong to mod namespace '" + def.ownerMod + ":'";
+    return false;
+    }
+  activeRulesDef = def;
+  hasRulesDef    = true;
+  return true;
+  }
+
+const WorldDef* ContentRegistry::findWorld(std::string_view canonicalId) const {
+  auto it = worldsById.find(canonicalId);
+  return it != worldsById.end() ? &it->second : nullptr;
+  }
+
+const WorldDef* ContentRegistry::findWorldByFile(std::string_view worldFile) const {
+  if(worldFile.empty())
+    return nullptr;
+  if(const auto* direct = findWorld(worldFile))
+    return direct;
+  const std::string target = lowerStem(worldFile);
+  for(const auto& [id, w] : worldsById) {
+    if(!w.worldFile.empty() && lowerStem(w.worldFile) == target)
+      return &w;
+    if(!w.contentDir.empty() && lowerStem(w.contentDir) == target)
+      return &w;
+    }
+  return nullptr;
+  }
+
+const NpcArchetypeDef* ContentRegistry::findNpc(std::string_view canonicalId) const {
+  auto it = npcsById.find(canonicalId);
+  return it != npcsById.end() ? &it->second : nullptr;
+  }
+
+const NpcArchetypeDef* ContentRegistry::findNpcByRuntimeId(uint32_t runtimeId) const {
+  auto it = npcIdByRuntime.find(runtimeId);
+  if(it == npcIdByRuntime.end())
+    return nullptr;
+  return findNpc(it->second);
+  }
+
+std::optional<uint32_t> ContentRegistry::runtimeIdOfNpc(std::string_view canonicalId) const {
+  const auto* npc = findNpc(canonicalId);
+  if(npc == nullptr)
+    return std::nullopt;
+  return npc->runtimeId;
+  }
+
+const MobDef* ContentRegistry::findMob(std::string_view canonicalId) const {
+  auto it = mobsById.find(canonicalId);
+  return it != mobsById.end() ? &it->second : nullptr;
+  }
+
+const SpellDef* ContentRegistry::findSpell(std::string_view canonicalId) const {
+  auto it = spellsById.find(canonicalId);
+  return it != spellsById.end() ? &it->second : nullptr;
+  }
+
+const SpellDef* ContentRegistry::findSpellByRuntimeId(int32_t runtimeId) const {
+  auto it = spellIdByRuntime.find(runtimeId);
+  if(it == spellIdByRuntime.end())
+    return nullptr;
+  return findSpell(it->second);
+  }
+
+bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view jsonText, std::string& error) {
+  rapidjson::Document doc;
+  doc.Parse(jsonText.data(), jsonText.size());
+  if(doc.HasParseError() || !doc.IsObject()) {
+    error = "Invalid v2 data JSON for mod '" + modId + "'";
+    return false;
+    }
+
+  // --- worlds ---
+  if(auto wIt = doc.FindMember("worlds"); wIt != doc.MemberEnd()) {
+    if(!wIt->value.IsArray()) {
+      error = "Field 'worlds' must be an array";
+      return false;
+      }
+    for(const auto& wVal : wIt->value.GetArray()) {
+      if(!wVal.IsObject()) {
+        error = "World entry must be an object";
+        return false;
+        }
+      WorldDef def;
+      def.ownerMod      = modId;
+      def.id            = strOf(wVal, "id");
+      def.worldFile     = strOf(wVal, "world_file");
+      def.contentDir    = strOf(wVal, "content_dir");
+      def.navmesh       = strOf(wVal, "navmesh");
+      def.startWaypoint = strOf(wVal, "start_waypoint", "START");
+      def.skyPreset     = strOf(wVal, "sky_preset", "day");
+      def.weather       = strOf(wVal, "weather", "clear");
+      if(auto it = wVal.FindMember("start_point"); it != wVal.MemberEnd()) {
+        Vec3f sp{};
+        if(readVec3(it->value, sp))
+          def.startPoint = sp;
+        }
+      if(auto it = wVal.FindMember("waypoints"); it != wVal.MemberEnd() && it->value.IsArray()) {
+        for(const auto& wpVal : it->value.GetArray()) {
+          if(!wpVal.IsObject()) continue;
+          WorldWaypointDef wp;
+          wp.name = strOf(wpVal, "name");
+          if(auto p = wpVal.FindMember("pos"); p != wpVal.MemberEnd())
+            readVec3(p->value, wp.pos);
+          if(auto d = wpVal.FindMember("dir"); d != wpVal.MemberEnd())
+            readVec3(d->value, wp.dir);
+          if(auto fp = wpVal.FindMember("free_point"); fp != wpVal.MemberEnd() && fp->value.IsBool())
+            wp.freePoint = fp->value.GetBool();
+          if(!wp.name.empty())
+            def.waypoints.push_back(std::move(wp));
+          }
+        }
+      if(auto it = wVal.FindMember("zones"); it != wVal.MemberEnd() && it->value.IsArray()) {
+        for(const auto& zVal : it->value.GetArray()) {
+          if(!zVal.IsObject()) continue;
+          WorldZoneDef z;
+          z.id           = strOf(zVal, "id");
+          z.name         = strOf(zVal, "name", z.id);
+          z.shape        = strOf(zVal, "shape", "box");
+          z.onEnterEvent = strOf(zVal, "on_enter_event");
+          z.onExitEvent  = strOf(zVal, "on_exit_event");
+          if(auto c = zVal.FindMember("center"); c != zVal.MemberEnd())
+            readVec3(c->value, z.center);
+          if(auto h = zVal.FindMember("half_extents"); h != zVal.MemberEnd())
+            readVec3(h->value, z.halfExtents);
+          if(auto r = zVal.FindMember("radius"); r != zVal.MemberEnd() && r->value.IsNumber())
+            z.radius = float(r->value.GetDouble());
+          if(!z.id.empty())
+            def.zones.push_back(std::move(z));
+          }
+        }
+      if(auto it = wVal.FindMember("spawns"); it != wVal.MemberEnd() && it->value.IsArray()) {
+        for(const auto& sVal : it->value.GetArray()) {
+          if(!sVal.IsObject()) continue;
+          WorldSpawnDef sp;
+          sp.npcId    = strOf(sVal, "npc_id");
+          sp.waypoint = strOf(sVal, "waypoint");
+          if(auto p = sVal.FindMember("pos"); p != sVal.MemberEnd()) {
+            Vec3f v{};
+            if(readVec3(p->value, v))
+              sp.pos = v;
+            }
+          if(auto y = sVal.FindMember("yaw"); y != sVal.MemberEnd() && y->value.IsNumber())
+            sp.yaw = float(y->value.GetDouble());
+          if(auto c = sVal.FindMember("count"); c != sVal.MemberEnd() && c->value.IsUint())
+            sp.count = std::max(1u, c->value.GetUint());
+          if(!sp.npcId.empty())
+            def.spawns.push_back(std::move(sp));
+          }
+        }
+      if(auto it = wVal.FindMember("mobs"); it != wVal.MemberEnd() && it->value.IsArray()) {
+        for(const auto& mVal : it->value.GetArray()) {
+          if(!mVal.IsObject()) continue;
+          WorldMobPlacementDef mp;
+          mp.mobId = strOf(mVal, "mob_id");
+          if(auto p = mVal.FindMember("pos"); p != mVal.MemberEnd())
+            readVec3(p->value, mp.pos);
+          if(auto y = mVal.FindMember("yaw"); y != mVal.MemberEnd() && y->value.IsNumber())
+            mp.yaw = float(y->value.GetDouble());
+          if(!mp.mobId.empty())
+            def.mobs.push_back(std::move(mp));
+          }
+        }
+      if(!registerWorld(std::move(def), error))
+        return false;
+      }
+    }
+
+  // --- npcs ---
+  if(auto nIt = doc.FindMember("npcs"); nIt != doc.MemberEnd()) {
+    if(!nIt->value.IsArray()) {
+      error = "Field 'npcs' must be an array";
+      return false;
+      }
+    for(const auto& nVal : nIt->value.GetArray()) {
+      if(!nVal.IsObject()) {
+        error = "NPC entry must be an object";
+        return false;
+        }
+      NpcArchetypeDef def;
+      def.ownerMod  = modId;
+      def.id        = strOf(nVal, "id");
+      def.name      = strOf(nVal, "name", def.id);
+      def.model     = strOf(nVal, "model", strOf(nVal, "glb"));
+      def.skeleton  = strOf(nVal, "skeleton");
+      def.faction   = strOf(nVal, "faction");
+      def.aiPersona = strOf(nVal, "ai_persona");
+      if(auto it = nVal.FindMember("is_monster"); it != nVal.MemberEnd() && it->value.IsBool())
+        def.isMonster = it->value.GetBool();
+      if(auto it = nVal.FindMember("is_boss"); it != nVal.MemberEnd() && it->value.IsBool())
+        def.isBoss = it->value.GetBool();
+      if(auto it = nVal.FindMember("guild"); it != nVal.MemberEnd()) {
+        if(it->value.IsUint()) {
+          def.guild = it->value.GetUint();
+          if(def.guild >= 8) def.isMonster = true;
+          } else if(it->value.IsString()) {
+          const std::string_view g(it->value.GetString(), it->value.GetStringLength());
+          if(g == "monster" || g == "beast") {
+            def.guild     = 8;
+            def.isMonster = true;
+            } else {
+            def.guild = 1;
+            }
+          }
+        } else if(def.isMonster) {
+        def.guild = 8;
+        }
+      if(auto it = nVal.FindMember("level"); it != nVal.MemberEnd() && it->value.IsInt())
+        def.level = std::max(1, it->value.GetInt());
+      if(auto it = nVal.FindMember("fight_tactic"); it != nVal.MemberEnd() && it->value.IsInt())
+        def.fightTactic = it->value.GetInt();
+      if(auto it = nVal.FindMember("attrs"); it != nVal.MemberEnd() && it->value.IsObject()) {
+        for(auto m = it->value.MemberBegin(); m != it->value.MemberEnd(); ++m) {
+          if(m->value.IsInt())
+            def.attrs[std::string(m->name.GetString(), m->name.GetStringLength())] = m->value.GetInt();
+          }
+        if(def.attrs.count("hp") && !def.attrs.count("hp_max"))
+          def.attrs["hp_max"] = def.attrs["hp"];
+        if(def.attrs.count("mana") && !def.attrs.count("mana_max"))
+          def.attrs["mana_max"] = def.attrs["mana"];
+        }
+      if(auto it = nVal.FindMember("protections"); it != nVal.MemberEnd() && it->value.IsObject()) {
+        for(auto m = it->value.MemberBegin(); m != it->value.MemberEnd(); ++m) {
+          if(m->value.IsInt())
+            def.protections[std::string(m->name.GetString(), m->name.GetStringLength())] = m->value.GetInt();
+          }
+        }
+      if(auto it = nVal.FindMember("equipment"); it != nVal.MemberEnd() && it->value.IsArray()) {
+        for(const auto& eq : it->value.GetArray()) {
+          if(eq.IsString() && eq.GetStringLength() > 0)
+            def.equipment.emplace_back(eq.GetString(), eq.GetStringLength());
+          }
+        }
+      if(auto it = nVal.FindMember("inventory"); it != nVal.MemberEnd() && it->value.IsArray()) {
+        for(const auto& inv : it->value.GetArray()) {
+          if(!inv.IsObject()) continue;
+          NpcInventoryEntry e;
+          e.itemId = strOf(inv, "item_id", strOf(inv, "item"));
+          if(auto c = inv.FindMember("count"); c != inv.MemberEnd() && c->value.IsUint())
+            e.count = std::max(1u, c->value.GetUint());
+          if(!e.itemId.empty())
+            def.inventory.push_back(std::move(e));
+          }
+        }
+      if(auto it = nVal.FindMember("routine"); it != nVal.MemberEnd() && it->value.IsArray()) {
+        for(const auto& step : it->value.GetArray()) {
+          if(!step.IsObject()) continue;
+          NpcRoutineStep rs;
+          if(auto h = step.FindMember("hour"); h != step.MemberEnd() && h->value.IsInt())
+            rs.hour = h->value.GetInt();
+          if(auto mn = step.FindMember("minute"); mn != step.MemberEnd() && mn->value.IsInt())
+            rs.minute = mn->value.GetInt();
+          rs.waypoint = strOf(step, "waypoint");
+          rs.activity = strOf(step, "activity", "stand");
+          def.routine.push_back(std::move(rs));
+          }
+        }
+      if(auto it = nVal.FindMember("loot_table"); it != nVal.MemberEnd() && it->value.IsArray()) {
+        for(const auto& lt : it->value.GetArray()) {
+          if(!lt.IsObject()) continue;
+          NpcLootEntry le;
+          le.itemId = strOf(lt, "item_id", strOf(lt, "item"));
+          if(auto c = lt.FindMember("count"); c != lt.MemberEnd() && c->value.IsUint())
+            le.count = std::max(1u, c->value.GetUint());
+          if(auto ch = lt.FindMember("chance"); ch != lt.MemberEnd() && ch->value.IsNumber())
+            le.chance = std::clamp(float(ch->value.GetDouble()), 0.f, 1.f);
+          if(!le.itemId.empty())
+            def.lootTable.push_back(std::move(le));
+          }
+        }
+      if(!registerNpc(std::move(def), error))
+        return false;
+      }
+    }
+
+  // --- mobs ---
+  if(auto mIt = doc.FindMember("mobs"); mIt != doc.MemberEnd()) {
+    if(!mIt->value.IsArray()) {
+      error = "Field 'mobs' must be an array";
+      return false;
+      }
+    for(const auto& mVal : mIt->value.GetArray()) {
+      if(!mVal.IsObject()) {
+        error = "Mob entry must be an object";
+        return false;
+        }
+      MobDef def;
+      def.ownerMod      = modId;
+      def.id            = strOf(mVal, "id");
+      def.name          = strOf(mVal, "name", def.id);
+      def.scheme        = strOf(mVal, "scheme", "MOBINTER");
+      def.visual        = strOf(mVal, "visual");
+      def.keyItem       = strOf(mVal, "key_item");
+      def.pickLockCombo = strOf(mVal, "pick_lock_combo");
+      def.onUseEvent    = strOf(mVal, "on_use_event");
+      if(auto it = mVal.FindMember("locked"); it != mVal.MemberEnd() && it->value.IsBool())
+        def.locked = it->value.GetBool();
+      if(auto it = mVal.FindMember("loot"); it != mVal.MemberEnd() && it->value.IsArray()) {
+        for(const auto& lt : it->value.GetArray()) {
+          if(!lt.IsObject()) continue;
+          NpcInventoryEntry e;
+          e.itemId = strOf(lt, "item_id", strOf(lt, "item"));
+          if(auto c = lt.FindMember("count"); c != lt.MemberEnd() && c->value.IsUint())
+            e.count = std::max(1u, c->value.GetUint());
+          if(!e.itemId.empty())
+            def.loot.push_back(std::move(e));
+          }
+        }
+      if(!registerMob(std::move(def), error))
+        return false;
+      }
+    }
+
+  // --- spells ---
+  if(auto sIt = doc.FindMember("spells"); sIt != doc.MemberEnd()) {
+    if(!sIt->value.IsArray()) {
+      error = "Field 'spells' must be an array";
+      return false;
+      }
+    for(const auto& sVal : sIt->value.GetArray()) {
+      if(!sVal.IsObject()) {
+        error = "Spell entry must be an object";
+        return false;
+        }
+      SpellDef def;
+      def.ownerMod    = modId;
+      def.id          = strOf(sVal, "id");
+      def.name        = strOf(sVal, "name", def.id);
+      def.description = strOf(sVal, "description");
+      def.targetMode  = strOf(sVal, "target_mode", "target");
+      def.damageType  = strOf(sVal, "damage_type", "magic");
+      def.vfx         = strOf(sVal, "vfx");
+      def.sfx         = strOf(sVal, "sfx");
+      def.onCastHook  = strOf(sVal, "on_cast_hook");
+      if(auto it = sVal.FindMember("cost_mana"); it != sVal.MemberEnd() && it->value.IsInt())
+        def.costMana = std::max(0, it->value.GetInt());
+      if(auto it = sVal.FindMember("cost_stamina"); it != sVal.MemberEnd() && it->value.IsInt())
+        def.costStamina = std::max(0, it->value.GetInt());
+      if(auto it = sVal.FindMember("cooldown_ms"); it != sVal.MemberEnd() && it->value.IsUint())
+        def.cooldownMs = it->value.GetUint();
+      if(auto it = sVal.FindMember("projectile_speed"); it != sVal.MemberEnd() && it->value.IsNumber())
+        def.projectileSpeed = float(it->value.GetDouble());
+      if(auto it = sVal.FindMember("range"); it != sVal.MemberEnd() && it->value.IsNumber())
+        def.range = float(it->value.GetDouble());
+      if(auto it = sVal.FindMember("damage"); it != sVal.MemberEnd() && it->value.IsInt())
+        def.damage = it->value.GetInt();
+      if(!registerSpell(std::move(def), error))
+        return false;
+      }
+    }
+
+  // --- rules ---
+  if(auto rIt = doc.FindMember("rules"); rIt != doc.MemberEnd()) {
+    if(!rIt->value.IsObject()) {
+      error = "Field 'rules' must be an object";
+      return false;
+      }
+    const auto& rVal = rIt->value;
+    RulesDef def = hasRulesDef ? activeRulesDef : RulesDef{};
+    def.ownerMod = modId;
+    if(auto it = rVal.FindMember("id"); it != rVal.MemberEnd() && it->value.IsString())
+      def.id.assign(it->value.GetString(), it->value.GetStringLength());
+    if(auto it = rVal.FindMember("start_attrs"); it != rVal.MemberEnd() && it->value.IsObject()) {
+      for(auto m = it->value.MemberBegin(); m != it->value.MemberEnd(); ++m) {
+        if(m->value.IsInt())
+          def.startAttrs[std::string(m->name.GetString(), m->name.GetStringLength())] = m->value.GetInt();
+        }
+      }
+    if(auto it = rVal.FindMember("max_attrs"); it != rVal.MemberEnd() && it->value.IsObject()) {
+      for(auto m = it->value.MemberBegin(); m != it->value.MemberEnd(); ++m) {
+        if(m->value.IsInt())
+          def.maxAttrs[std::string(m->name.GetString(), m->name.GetStringLength())] = m->value.GetInt();
+        }
+      }
+    if(auto it = rVal.FindMember("xp_thresholds"); it != rVal.MemberEnd() && it->value.IsArray()) {
+      def.xpThresholds.clear();
+      for(const auto& x : it->value.GetArray()) {
+        if(x.IsInt() && x.GetInt() > 0)
+          def.xpThresholds.push_back(x.GetInt());
+        }
+      }
+    if(auto it = rVal.FindMember("xp_base"); it != rVal.MemberEnd() && it->value.IsInt())
+      def.xpBase = std::max(1, it->value.GetInt());
+    if(auto it = rVal.FindMember("xp_step"); it != rVal.MemberEnd() && it->value.IsInt())
+      def.xpStep = std::max(0, it->value.GetInt());
+    if(auto it = rVal.FindMember("lp_per_level"); it != rVal.MemberEnd() && it->value.IsInt())
+      def.lpPerLevel = std::max(0, it->value.GetInt());
+    if(auto it = rVal.FindMember("hp_per_level"); it != rVal.MemberEnd() && it->value.IsInt())
+      def.hpPerLevel = std::max(0, it->value.GetInt());
+    if(auto it = rVal.FindMember("combat"); it != rVal.MemberEnd() && it->value.IsObject()) {
+      const auto& c = it->value;
+      if(auto b = c.FindMember("stamina");  b != c.MemberEnd() && b->value.IsBool()) def.combat.stamina  = b->value.GetBool();
+      if(auto b = c.FindMember("dodge");    b != c.MemberEnd() && b->value.IsBool()) def.combat.dodge    = b->value.GetBool();
+      if(auto b = c.FindMember("parry");    b != c.MemberEnd() && b->value.IsBool()) def.combat.parry    = b->value.GetBool();
+      if(auto b = c.FindMember("posture");  b != c.MemberEnd() && b->value.IsBool()) def.combat.posture  = b->value.GetBool();
+      if(auto b = c.FindMember("backstab"); b != c.MemberEnd() && b->value.IsBool()) def.combat.backstab = b->value.GetBool();
+      if(auto b = c.FindMember("charge");   b != c.MemberEnd() && b->value.IsBool()) def.combat.charge   = b->value.GetBool();
+      }
+    if(auto it = rVal.FindMember("trade_multiplier"); it != rVal.MemberEnd() && it->value.IsNumber())
+      def.tradeMultiplier = std::clamp(float(it->value.GetDouble()), 0.01f, 10.f);
+    if(auto it = rVal.FindMember("fall_damage_threshold"); it != rVal.MemberEnd() && it->value.IsNumber())
+      def.fallDamageThreshold = std::max(100.f, float(it->value.GetDouble()));
+    if(auto it = rVal.FindMember("hud_preset"); it != rVal.MemberEnd() && it->value.IsString())
+      def.hudPreset.assign(it->value.GetString(), it->value.GetStringLength());
+    if(auto it = rVal.FindMember("combat_formula_hook"); it != rVal.MemberEnd() && it->value.IsString())
+      def.combatFormulaHook.assign(it->value.GetString(), it->value.GetStringLength());
+    if(auto it = rVal.FindMember("level_up_hook"); it != rVal.MemberEnd() && it->value.IsString())
+      def.levelUpHook.assign(it->value.GetString(), it->value.GetStringLength());
+    if(!mergeRules(def, error))
+      return false;
+    }
+
+  return true;
+  }
+
+bool ContentRegistry::validateV2Freeze(std::string& error) const {
+  for(const auto& [id, npc] : npcsById) {
+    if(!npc.faction.empty() && factionsById.find(npc.faction) == factionsById.end()) {
+      error = "NPC '" + id + "' references unknown faction '" + npc.faction + "'";
+      return false;
+      }
+    for(const auto& eq : npc.equipment) {
+      if(itemsById.find(eq) == itemsById.end()) {
+        error = "NPC '" + id + "' references unknown equipment item '" + eq + "'";
+        return false;
+        }
+      }
+    for(const auto& inv : npc.inventory) {
+      if(itemsById.find(inv.itemId) == itemsById.end()) {
+        error = "NPC '" + id + "' references unknown inventory item '" + inv.itemId + "'";
+        return false;
+        }
+      }
+    for(const auto& lt : npc.lootTable) {
+      if(itemsById.find(lt.itemId) == itemsById.end()) {
+        error = "NPC '" + id + "' references unknown loot item '" + lt.itemId + "'";
+        return false;
+        }
+      }
+    }
+  for(const auto& [id, mob] : mobsById) {
+    if(!mob.keyItem.empty() && itemsById.find(mob.keyItem) == itemsById.end()) {
+      error = "Mob '" + id + "' references unknown key_item '" + mob.keyItem + "'";
+      return false;
+      }
+    for(const auto& lt : mob.loot) {
+      if(itemsById.find(lt.itemId) == itemsById.end()) {
+        error = "Mob '" + id + "' references unknown loot item '" + lt.itemId + "'";
+        return false;
+        }
+      }
+    }
+  for(const auto& [id, w] : worldsById) {
+    for(const auto& sp : w.spawns) {
+      if(npcsById.find(sp.npcId) == npcsById.end()) {
+        error = "World '" + id + "' spawn references unknown NPC '" + sp.npcId + "'";
+        return false;
+        }
+      }
+    for(const auto& mp : w.mobs) {
+      if(mobsById.find(mp.mobId) == mobsById.end()) {
+        error = "World '" + id + "' placement references unknown mob '" + mp.mobId + "'";
+        return false;
+        }
+      }
+    }
+  return true;
+  }
+
+void ContentRegistry::clearV2() {
+  nextModNpcId   = ModNpcIdBase;
+  nextModSpellId = ModSpellIdBase;
+  worldsById.clear();
+  npcsById.clear();
+  npcIdByRuntime.clear();
+  mobsById.clear();
+  spellsById.clear();
+  spellIdByRuntime.clear();
+  activeRulesDef = RulesDef{};
+  hasRulesDef    = false;
+  }
+
+} // namespace modkit

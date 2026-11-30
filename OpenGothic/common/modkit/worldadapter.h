@@ -33,6 +33,12 @@ class RealWorldAdapter final : public IWorldAdapter {
     std::string npcSymbol(EntityId entity) const override;
     uint64_t    gameTimeMs() const override;
     std::optional<ActiveWeaponInfo> activeWeapon(EntityId entity) const override;
+    std::optional<EntityPose> entityPos(EntityId entity) const override;
+    std::vector<EntityId>     entitiesInRadius(Vec3f center, float radiusCm) const override;
+    TimeOfDay                 timeOfDay() const override;
+    std::string               worldId() const override;
+    int32_t                   levelOf(EntityId entity) const override;
+    bool                      setLevel(EntityId entity, int32_t newLevel, int32_t lpDelta, int32_t hpDelta) override;
 
     bool     consumeItem(EntityId entity, std::string_view canonicalItemId, uint32_t count,
                          std::optional<float> minQuality, std::optional<float> minTemperature) override;
@@ -54,6 +60,15 @@ class RealWorldAdapter final : public IWorldAdapter {
     void     setHudWidget(const HudWidgetSpec& spec) override;
     void     removeHudWidget(std::string_view id) override;
     void     clearModHud(std::string_view modId) override;
+    EntityId spawnNpc(std::string_view archetypeId, std::optional<Vec3f> pos, std::string_view waypoint) override;
+    bool     despawnNpc(EntityId entity) override;
+    ItemUid  spawnItem(std::string_view canonicalItemId, Vec3f pos, uint32_t count) override;
+    bool     teleportEntity(EntityId entity, std::optional<Vec3f> pos, std::string_view waypoint,
+                            std::optional<float> yaw) override;
+    bool     setTime(int32_t hour, int32_t minute) override;
+    bool     setWeather(std::string_view weather) override;
+    bool     setCameraMode(std::string_view mode) override;
+    bool     playSound(std::string_view soundName, std::optional<Vec3f> pos) override;
 
   private:
     World& wrld;
@@ -73,8 +88,11 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
       EntityId                    id{};
       std::string                 name;
       std::string                 routine;
-      int64_t                     gold = 0;
-      int32_t                     xp   = 0;
+      int64_t                     gold  = 0;
+      int32_t                     xp    = 0;
+      int32_t                     level = 1;
+      int32_t                     lp    = 0;
+      EntityPose                  pose{};
       std::map<std::string, int32_t> attrs{
         {"hp", 100}, {"hp_max", 100}, {"mana", 50}, {"mana_max", 50}, {"str", 30}, {"dex", 20}
         };
@@ -82,11 +100,20 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
       ItemUid                     equippedWeaponUid{};
       };
 
+    struct GroundItem final {
+      ItemUid     uid{};
+      std::string canonicalId;
+      Vec3f       pos{};
+      uint32_t    count = 1;
+      };
+
     explicit HeadlessWorldAdapter(const ContentRegistry& reg);
 
     EntityId addActor(std::string name, bool isHero = false);
     EntityId addStation(std::string scheme);
     void     setGameTimeMs(uint64_t ms) noexcept { currentTimeMs = ms; }
+    void     setWorldId(std::string id) { currentWorldId = std::move(id); }
+    void     addWaypoint(std::string name, Vec3f pos) { waypoints[std::move(name)] = pos; }
     bool     equipWeapon(EntityId entity, ItemUid uid);
 
     const Actor* findActor(EntityId id) const;
@@ -98,6 +125,10 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     const std::optional<PanelSpec>&   activePanel() const noexcept { return currentPanel; }
     uint32_t                          panelCloseCount() const noexcept { return panelCloses; }
     const std::map<std::string, HudWidgetSpec>& activeHuds() const noexcept { return hudWidgets; }
+    const std::vector<GroundItem>&    groundItems() const noexcept { return spawnedItems; }
+    const std::string&                weather() const noexcept { return currentWeather; }
+    const std::string&                cameraMode() const noexcept { return currentCameraMode; }
+    const std::vector<std::string>&   soundLog() const noexcept { return playedSounds; }
 
     EntityId heroId() const override { return heroEnt; }
     bool     entityExists(EntityId id) const override;
@@ -114,6 +145,12 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     std::string npcSymbol(EntityId entity) const override;
     uint64_t    gameTimeMs() const override { return currentTimeMs; }
     std::optional<ActiveWeaponInfo> activeWeapon(EntityId entity) const override;
+    std::optional<EntityPose> entityPos(EntityId entity) const override;
+    std::vector<EntityId>     entitiesInRadius(Vec3f center, float radiusCm) const override;
+    TimeOfDay                 timeOfDay() const override { return currentTime; }
+    std::string               worldId() const override { return currentWorldId; }
+    int32_t                   levelOf(EntityId entity) const override;
+    bool                      setLevel(EntityId entity, int32_t newLevel, int32_t lpDelta, int32_t hpDelta) override;
 
     bool     consumeItem(EntityId entity, std::string_view canonicalItemId, uint32_t count,
                          std::optional<float> minQuality, std::optional<float> minTemperature) override;
@@ -135,17 +172,33 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     void     setHudWidget(const HudWidgetSpec& spec) override;
     void     removeHudWidget(std::string_view id) override;
     void     clearModHud(std::string_view modId) override;
+    EntityId spawnNpc(std::string_view archetypeId, std::optional<Vec3f> pos, std::string_view waypoint) override;
+    bool     despawnNpc(EntityId entity) override;
+    ItemUid  spawnItem(std::string_view canonicalItemId, Vec3f pos, uint32_t count) override;
+    bool     teleportEntity(EntityId entity, std::optional<Vec3f> pos, std::string_view waypoint,
+                            std::optional<float> yaw) override;
+    bool     setTime(int32_t hour, int32_t minute) override;
+    bool     setWeather(std::string_view weather) override;
+    bool     setCameraMode(std::string_view mode) override;
+    bool     playSound(std::string_view soundName, std::optional<Vec3f> pos) override;
 
   private:
     const ContentRegistry&               registry;
     IdGenerator                          ids;
     EntityId                             heroEnt{};
     uint64_t                             currentTimeMs = 0;
+    TimeOfDay                            currentTime{1, 8, 0};
+    std::string                          currentWorldId    = "headless";
+    std::string                          currentWeather    = "clear";
+    std::string                          currentCameraMode = "normal";
+    std::map<std::string, Vec3f>         waypoints;
     std::map<uint64_t, Actor>            actors;
     std::map<uint64_t, std::string>      stations;
+    std::vector<GroundItem>              spawnedItems;
     std::vector<std::string>             toastLog;
     std::vector<DialogLineDef>           spokenLines;
     std::vector<ModFact>                 factLog;
+    std::vector<std::string>             playedSounds;
     uint32_t                             catalogChanges = 0;
     std::optional<PanelSpec>             currentPanel;
     uint32_t                             panelCloses    = 0;

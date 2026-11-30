@@ -327,6 +327,10 @@ void ModHost::rebuildFastFlags() {
       mask |= FlagCombatHitListener;
     if(mod->eventRefs.find("modkit:spell_cast") != mod->eventRefs.end())
       mask |= FlagSpellCastListener;
+    if(mod->hookRefs.find("combat.formula") != mod->hookRefs.end())
+      mask |= FlagCombatFormulaHook;
+    if(mod->hookRefs.find("level.up") != mod->hookRefs.end())
+      mask |= FlagLevelUpHook;
     }
   fastFlags = mask;
   }
@@ -784,23 +788,25 @@ std::vector<TooltipRow> ModHost::evaluateItemTooltip(IWorldAdapter& world, Entit
 
 void ModHost::dispatchCombatHit(IWorldAdapter& world, const DamageHookInput& in,
                                 int32_t appliedDamage, bool critical, bool killed, bool unconscious) {
-  if(!hasCombatHitListener())
-    return;
-  ModEvent ev;
-  ev.name = "modkit:combat_hit";
-  ev.payload.emplace("attacker",        int64_t(in.attacker.raw));
-  ev.payload.emplace("attacker_symbol", in.attackerSymbol);
-  ev.payload.emplace("victim",          int64_t(in.victim.raw));
-  ev.payload.emplace("victim_symbol",   in.victimSymbol);
-  ev.payload.emplace("kind",            in.kind);
-  ev.payload.emplace("weapon_id",       in.weaponId);
-  ev.payload.emplace("weapon_uid",      int64_t(in.weaponUid.raw));
-  ev.payload.emplace("spell_id",        int64_t(in.spellId));
-  ev.payload.emplace("damage",          int64_t(appliedDamage));
-  ev.payload.emplace("critical",        critical);
-  ev.payload.emplace("killed",          killed);
-  ev.payload.emplace("unconscious",     unconscious);
-  emitEvent(world, ev, 0);
+  if(hasCombatHitListener()) {
+    ModEvent ev;
+    ev.name = "modkit:combat_hit";
+    ev.payload.emplace("attacker",        int64_t(in.attacker.raw));
+    ev.payload.emplace("attacker_symbol", in.attackerSymbol);
+    ev.payload.emplace("victim",          int64_t(in.victim.raw));
+    ev.payload.emplace("victim_symbol",   in.victimSymbol);
+    ev.payload.emplace("kind",            in.kind);
+    ev.payload.emplace("weapon_id",       in.weaponId);
+    ev.payload.emplace("weapon_uid",      int64_t(in.weaponUid.raw));
+    ev.payload.emplace("spell_id",        int64_t(in.spellId));
+    ev.payload.emplace("damage",          int64_t(appliedDamage));
+    ev.payload.emplace("critical",        critical);
+    ev.payload.emplace("killed",          killed);
+    ev.payload.emplace("unconscious",     unconscious);
+    emitEvent(world, ev, 0);
+    }
+  if(killed)
+    dispatchNpcDeath(world, in.victim, in.victimSymbol, in.attacker, in.attackerSymbol);
   }
 
 void ModHost::dispatchSpellCast(IWorldAdapter& world, const SpellCastHookInput& in, bool cancelled) {

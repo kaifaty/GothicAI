@@ -26,7 +26,7 @@ from .settings import Config
 
 MODS_DIR = Path.home() / ".local" / "share" / "gothic-ai" / "mods"
 MOD_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
-SDK_API_RE = re.compile(r"^\^?1(?:\.\d+){1,2}$")
+SDK_API_RE = re.compile(r"^\^?[12](?:\.\d+){1,2}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 # Kept in sync with scripts/gothic_mod.py (checked by launcher/core/tests/test_mods.py).
 FORBIDDEN_PACK_EXTS = frozenset({

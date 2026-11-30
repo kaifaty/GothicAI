@@ -31,6 +31,9 @@ class ModGameRules final : public GameRules {
 
     void setContentRegistry(const ContentRegistry* reg) noexcept { registry = reg; }
     void setRemapCallback(std::function<uint32_t(uint32_t)> fn)  { config.remapSavedItemId = std::move(fn); }
+    void setCombatFormulaCallback(std::function<CombatFormulaResult(const CombatFormulaInput&)> fn) {
+      combatFormulaFn = std::move(fn);
+      }
 
     // Symbols and kinds.
     size_t           findSymbolIndex(std::string_view name) override;
@@ -98,6 +101,7 @@ class ModGameRules final : public GameRules {
     const SpellRecord& spellDesc(int32_t spellId) override;
     const VisualFx* spellVfx(int32_t spellId) override;
     PhysicalSpell physicalSpell(int32_t spellId) const override;
+    int32_t directRuneManaCost(int32_t spellId) override;
     int  invokeMana(Npc& npc, Npc* target, int mana) override;
     int  invokeManaRelease(Npc& npc, Npc* target, int mana) override;
     void invokeSpell(Npc& npc, Npc* target, Item& item) override;
@@ -165,7 +169,9 @@ class ModGameRules final : public GameRules {
     AiState     emptyState{};
     FightTactic defaultTactic{};
     SpellRecord emptySpell{};
+    std::unordered_map<int32_t, SpellRecord> spellCache;
     std::unique_ptr<AiOuputPipe> nullPipe;
+    std::function<CombatFormulaResult(const CombatFormulaInput&)> combatFormulaFn;
 
     std::mt19937 rng;
     std::unordered_map<std::string, size_t>     symbolToId;

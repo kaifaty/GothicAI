@@ -201,6 +201,12 @@ GameSession::GameSession(std::string file, std::unique_ptr<GameRules> customRule
     if(wrld->chunkResidency()==nullptr)
       LoadProbe::mark("stream_warm");
     }
+  if(modRuntime.hasMods() && wrld != nullptr) {
+    modkit::RealWorldAdapter adapter(*wrld);
+    if(Gothic::inst().isStandaloneGame())
+      modRuntime.populateWorldSpawns(adapter);
+    modRuntime.dispatchWorldLoaded(adapter);
+    }
   if(auto& fn = Gothic::inst().sessionStartFn)
     fn(nullptr);
   }
@@ -435,6 +441,12 @@ void GameSession::initMods() {
   if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
     mr->setContentRegistry(&modRegistry);
     mr->setRemapCallback([this](uint32_t savedId) { return remapSavedItemId(savedId); });
+    mr->setCombatFormulaCallback([this](const modkit::CombatFormulaInput& in) {
+      if(!modRuntime.hasCombatFormulaHook() || wrld == nullptr)
+        return modkit::CombatFormulaResult{};
+      modkit::RealWorldAdapter adapter(*wrld);
+      return modRuntime.evaluateCombatFormula(adapter, in);
+      });
     }
   for(const auto& w : warnings)
     Log::i("[modkit] warning: ", w);

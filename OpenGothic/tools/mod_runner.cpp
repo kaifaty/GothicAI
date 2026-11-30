@@ -2,6 +2,7 @@
 #include "modkit/modhost.h"
 #include "modkit/sdkschema.h"
 #include "modkit/worldadapter.h"
+#include "mod_worldbuilder.h"
 #include "savearchive.h"
 #include "game/serialize.h"
 
@@ -240,11 +241,67 @@ int runVerticalSlice(const std::filesystem::path& modsDir) {
   return 0;
   }
 
+int buildWorldCli(int argc, char** argv) {
+  modkit::WorldBuildOptions opts;
+  opts.glbPath = argv[2];
+  for(int i = 3; i < argc; ++i) {
+    const std::string_view arg = argv[i];
+    if(arg == "--out" && i + 1 < argc)
+      opts.outDir = argv[++i];
+    else if(arg == "--world-name" && i + 1 < argc)
+      opts.worldName = argv[++i];
+    else if(arg == "--chunk-size" && i + 1 < argc)
+      opts.chunkSize = std::stoi(argv[++i]);
+    else if(arg == "--no-navmesh")
+      opts.bakeNavmesh = false;
+    else if(arg == "--no-collision")
+      opts.verifyCollision = false;
+    else if(arg == "--worlds-json" && i + 1 < argc)
+      opts.worldsJsonPath = argv[++i];
+    else if(arg == "--mod-id" && i + 1 < argc)
+      opts.modId = argv[++i];
+    else if(arg == "--world-id" && i + 1 < argc)
+      opts.worldId = argv[++i];
+    else {
+      std::cerr << "Unknown or incomplete --build-world argument: " << arg << "\n";
+      return 1;
+      }
+    }
+  if(opts.outDir.empty()) {
+    std::cerr << "--build-world requires --out <dir>\n";
+    return 1;
+    }
+
+  const auto report = modkit::buildWorldFromGlb(opts);
+  if(!report.ok) {
+    std::cerr << "build-world FAILED: " << report.error << "\n";
+    return 1;
+    }
+  std::cout << "Built world " << report.worldName
+            << " -> " << opts.outDir.string()
+            << " (tris=" << report.triangles
+            << ", chunks=" << report.chunks
+            << ", materials=" << report.materials
+            << ", waypoints=" << report.waypoints.size()
+            << ", zones=" << report.zones.size()
+            << ", spawns=" << report.spawns.size()
+            << ", mobs=" << report.mobs.size()
+            << ", lights=" << report.lights.size();
+  if(report.collisionVerified)
+    std::cout << ", jolt_tris=" << report.collisionTriangles;
+  if(report.navmeshBaked)
+    std::cout << ", navmesh_tiles=" << report.navmeshTiles
+              << ", navmesh_polys=" << report.navmeshPolygons;
+  std::cout << ")\n";
+  return 0;
+  }
+
 void printUsage() {
   std::cout << "Usage:\n"
             << "  gothic-mod-runner --export-sdk <out_dir>\n"
             << "  gothic-mod-runner --validate <mods_dir>\n"
-            << "  gothic-mod-runner --run-vertical-slice <mods_dir>\n";
+            << "  gothic-mod-runner --run-vertical-slice <mods_dir>\n"
+            << "  gothic-mod-runner --build-world <scene.glb> --out <dir> [--world-name <name>] [--worlds-json <path> --mod-id <id>] [--no-navmesh]\n";
   }
 
 } // namespace
@@ -262,6 +319,8 @@ int main(int argc, char** argv) {
     return validateMods(target);
   if(cmd == "--run-vertical-slice")
     return runVerticalSlice(target);
+  if(cmd == "--build-world")
+    return buildWorldCli(argc, argv);
   printUsage();
   return 1;
   }
