@@ -964,9 +964,13 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
 
     bool      doAttack(Anim anim, BodyState bs);
     void      commitSpell();
+    std::optional<Damage> commitFarSpellCast(Npc* target, Item& rune, int32_t manaCost);
     // Confirmed npc_hit contacts bypass defence.
     void      takeDamage(Npc& other, const Bullet* b, bool ignoreDefence = false, float meleeScale = 1.f, const MeleeBladeContact* contact = nullptr);
     void      takeDamage(Npc& other, const Bullet* b, const VisualFx* vfx, int32_t splId);
+    bool      applyFarCombatHit(Npc& attacker, const Damage& damage, CollideMask mask, int32_t spellId,
+                                bool isSpell, bool isRanged, int critRoll,
+                                const std::function<void()>& onBeforeLethal = {});
     bool      isTargetableBySpell(TargetType t) const;
 
     void      emitSoundEffect(std::string_view sound, float range, bool freeSlot) override;

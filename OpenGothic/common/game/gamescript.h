@@ -231,6 +231,7 @@ class GameScript final : public GameRules {
     const SpellRecord&          spellDesc(int32_t splId) override;
     const VisualFx*             spellVfx (int32_t splId) override;
     PhysicalSpell              physicalSpell(int32_t splId) const override;
+    int32_t                     directRuneManaCost(int32_t splId) override;
 
     auto dialogChoices(std::shared_ptr<NpcRecord> self, std::shared_ptr<NpcRecord> npc, const std::vector<uint32_t> &except, bool includeImp) -> std::vector<DlgChoice> override;
     auto updateDialog (const GameScript::DlgChoice &dlg, Npc &player, Npc &npc) -> std::vector<GameScript::DlgChoice>;
@@ -427,6 +428,7 @@ class GameScript final : public GameRules {
     bool runStockSpellCast(Npc& caster, std::string_view function, int32_t level);
     bool runStockTeleportCast(const std::shared_ptr<daedalus::INpc>& actor, std::string_view function);
     void assessMagic(Npc& npc);
+    static bool hasScriptedMagicState(int32_t spellId) noexcept;
     void givePlayerXp(int32_t amount);
     bool monsterRoutineWindowActive(const Npc& npc, const MonsterRoutineWindow& window);
     void enableMonsterRoutinePerceptions(Npc& npc);

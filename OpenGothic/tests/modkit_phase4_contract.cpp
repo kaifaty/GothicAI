@@ -340,6 +340,76 @@ void testLiveWorldPhase4(const char* gameDir) {
           bladeAfterHit->durability.has_value() && std::fabs(*bladeAfterHit->durability - 99.f) < 0.1f,
           "live modkit:combat_hit must cool equipped Ember Blade to 700 deg and durability 99");
 
+  // 2b. Shared far-combat hit path -> identical damage.calculate + modkit:combat_hit (cools 700->680, dur 99->98)
+  const int32_t hpBeforeFar = harad->attribute(ATR_HITPOINTS);
+  const bool farHit = harad->applyFarCombatHit(*hero, {}, COLL_DOEVERYTHING, -1, false, false, 0);
+  require(farHit && harad->attribute(ATR_HITPOINTS) < hpBeforeFar,
+          "Npc::applyFarCombatHit must apply damage through the shared hit path");
+  const auto bladeAfterFar = adapter.itemProps(hero->entityId(), bladeUid);
+  require(bladeAfterFar.has_value() && bladeAfterFar->temperature.has_value() &&
+          std::fabs(*bladeAfterFar->temperature - 680.f) < 0.1f &&
+          bladeAfterFar->durability.has_value() && std::fabs(*bladeAfterFar->durability - 98.f) < 0.1f,
+          "applyFarCombatHit must trigger modkit:combat_hit (700->680 deg, dur 99->98)");
+
+  // 2c. Shared far spell cast hook (ember_combat scales 1.2x + 5 while Ember Blade is equipped)
+  const size_t fbSym = world->rules().findSymbolIndex("ITRU_INSTANTFIREBALL");
+  require(fbSym != size_t(-1), "ITRU_INSTANTFIREBALL must exist");
+  Item* fbRune = hero->addItem(fbSym, 1);
+  require(fbRune != nullptr, "failed to add ITRU_INSTANTFIREBALL");
+  hero->changeAttribute(ATR_MANAMAX, 100 - hero->attribute(ATR_MANAMAX), false);
+  hero->changeAttribute(ATR_MANA, 100 - hero->attribute(ATR_MANA), false);
+  const int32_t fbCost = world->rules().directRuneManaCost(fbRune->spellId());
+  require(fbCost > 0, "directRuneManaCost must admit ITRU_INSTANTFIREBALL declaratively");
+  const auto farSpellDmg = hero->commitFarSpellCast(harad, *fbRune, fbCost);
+  const auto& fbDesc = world->rules().spellDesc(fbRune->spellId());
+  const int32_t expectedScaled = int32_t(std::lround(float(fbDesc.damage_per_level) * 1.2f)) + 5;
+  int32_t matchedChannel = 0;
+  if(farSpellDmg.has_value()) {
+    for(size_t i = 0; i < DamageType::NUM; ++i)
+      if((fbDesc.damage_type & (1 << i)) != 0)
+        matchedChannel = farSpellDmg->val[i];
+    }
+  require(farSpellDmg.has_value() && matchedChannel == expectedScaled &&
+          hero->attribute(ATR_MANA) == 100 - fbCost,
+          "commitFarSpellCast must apply spell.cast hook (1.2x + 5) and spend mana (got dmg=" +
+          std::to_string(matchedChannel) + " expected=" + std::to_string(expectedScaled) +
+          " mana=" + std::to_string(hero->attribute(ATR_MANA)) + " expectedMana=" + std::to_string(100 - fbCost) + ")");
+
+  // 2d. Declarative spell admission: direct single-target damage runes admitted; AoE/CC/charge/summon/drain rejected
+  const char* admittedSpells[] = {
+    "SPL_FIREBOLT", "SPL_INSTANTFIREBALL", "SPL_ICEBOLT", "SPL_ICELANCE", "SPL_LIGHTNINGFLASH",
+    "SPL_ZAP", "SPL_DEATHBOLT", "SPL_DEATHBALL", "SPL_CONCUSSIONBOLT", "SPL_PALHOLYBOLT",
+    "SPL_PALDESTROYEVIL", "SPL_DESTROYUNDEAD", "SPL_WATERFIST", "SPL_ENERGYBALL", "SPL_MASTEROFDISASTER",
+    };
+  for(const char* name : admittedSpells) {
+    const int32_t sid = world->rules().intSymbol(name, -1);
+    const int32_t cost = sid >= 0 ? world->rules().directRuneManaCost(sid) : -1;
+    if(cost <= 0) {
+      const auto& d = world->rules().spellDesc(sid);
+      std::fprintf(stderr, "ADMIT_MISMATCH %s id=%d type=%d dmg=%d dmask=%d multi=%d tpm=%g algo=%d\n",
+                   name, sid, d.spell_type, d.damage_per_level, d.damage_type, d.is_multi_effect,
+                   double(d.time_per_mana), d.target_collect_algo);
+      }
+    require(cost > 0, std::string("declarative directRuneManaCost must admit ") + name);
+    }
+  const char* rejectedSpells[] = {
+    "SPL_ICECUBE", "SPL_ICEWAVE", "SPL_FIRERAIN", "SPL_FEAR", "SPL_WHIRLWIND", "SPL_WINDFIST",
+    "SPL_CHARGEFIREBALL", "SPL_CHARGEZAP", "SPL_PYROKINESIS", "SPL_SUMMONSKELETON", "SPL_SUMMONDEMON",
+    "SPL_LIGHTHEAL", "SPL_SLEEP", "SPL_SKULL", "SPL_SWARM", "SPL_SUCKENERGY", "SPL_GREENTENTACLE",
+    "SPL_MASSDEATH", "SPL_THUNDERSTORM", "SPL_TRFWOLF", "SPL_FIRESTORM", "SPL_SHRINK",
+    };
+  for(const char* name : rejectedSpells) {
+    const int32_t sid = world->rules().intSymbol(name, -1);
+    const int32_t cost = sid >= 0 ? world->rules().directRuneManaCost(sid) : -1;
+    if(cost != 0) {
+      const auto& d = world->rules().spellDesc(sid);
+      std::fprintf(stderr, "REJECT_MISMATCH %s id=%d cost=%d type=%d dmg=%d dmask=%d multi=%d tpm=%g algo=%d\n",
+                   name, sid, cost, d.spell_type, d.damage_per_level, d.damage_type, d.is_multi_effect,
+                   double(d.time_per_mana), d.target_collect_algo);
+      }
+    require(cost == 0, std::string("declarative directRuneManaCost must reject ") + name);
+    }
+
   // 3. Real Npc death -> loot.roll spawns bonus ItMiSwordraw (quality=0.85) into corpse inventory
   const size_t rawBeforeDeath = harad->inventory().itemCount(rawSteelSym);
   harad->changeAttribute(ATR_HITPOINTS, -10000, false);
