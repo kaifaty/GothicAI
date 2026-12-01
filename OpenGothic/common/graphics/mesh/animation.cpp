@@ -234,6 +234,14 @@ void Animation::setupIndex() {
        i.name=="T_2HRUN_2_2H"   || i.name=="T_CBOWRUN_2_CBOW" ||
        i.name=="T_MAGRUN_2_MAG" || i.name=="T_FISTRUN_2_FIST")
       i.next = "";
+    i.standingAnim = i.isIdle() ||
+                     i.name=="S_FISTRUN"  || i.name=="S_MAGRUN"  ||
+                     i.name=="S_1HRUN"    || i.name=="S_BOWRUN"  ||
+                     i.name=="S_2HRUN"    || i.name=="S_CBOWRUN" ||
+                     i.name=="S_RUN"      || i.name=="S_WALK"    ||
+                     i.name=="S_FISTWALK" || i.name=="S_MAGWALK" ||
+                     i.name=="S_1HWALK"   || i.name=="S_BOWWALK" ||
+                     i.name=="S_2HWALK"   || i.name=="S_CBOWWALK";
     }
 
   for(auto& i:sequences) {
