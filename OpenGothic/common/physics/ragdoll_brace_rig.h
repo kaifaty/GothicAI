@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ragdoll_brace.h"
+#include "graphics/mesh/skeletonprofile.h"
 
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
@@ -17,7 +18,7 @@ namespace RagdollBrace {
 
 class Rig final {
   public:
-    struct Joint final { std::string_view name; int parent = -1; };
+    struct Joint final { std::string_view name; int parent = -1; BoneRole role = BoneRole::Count; };
 
     // pose: world rotation of every native part in the brace pose (empty for Kind::None,
     // which only measures). age: the body's fade clock now. Pose targets outside their

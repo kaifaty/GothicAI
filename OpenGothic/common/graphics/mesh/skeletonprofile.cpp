@@ -255,7 +255,7 @@ SkeletonProfile SkeletonProfile::detect(const std::vector<std::string>& nodeName
     "bip01_l_hand", "hand_l", "lefthand", "left_hand", "l_hand",
     });
   pick(BoneRole::LeftFinger, {
-    "bip01_l_finger0", "index_01_l", "middle_01_l", "lefthandindex1", "left_index_proximal", "finger_l",
+    "bip01_l_finger0", "bip01_l_finger", "index_01_l", "middle_01_l", "lefthandindex1", "left_index_proximal", "finger_l",
     });
 
   // Right arm
@@ -272,7 +272,7 @@ SkeletonProfile SkeletonProfile::detect(const std::vector<std::string>& nodeName
     "bip01_r_hand", "hand_r", "righthand", "right_hand", "r_hand",
     });
   pick(BoneRole::RightFinger, {
-    "bip01_r_finger0", "index_01_r", "middle_01_r", "righthandindex1", "right_index_proximal", "finger_r",
+    "bip01_r_finger0", "bip01_r_finger", "index_01_r", "middle_01_r", "righthandindex1", "right_index_proximal", "finger_r",
     });
 
   // Legs (humanoid legs OR quadruped hind legs)
@@ -289,7 +289,7 @@ SkeletonProfile SkeletonProfile::detect(const std::vector<std::string>& nodeName
     "leg_bl_paw", "paw_bl", "hind_paw_l", "back_foot_l",
     });
   pick(BoneRole::LeftToe, {
-    "bip01_l_toe0", "ball_l", "lefttoebase", "lefttoes", "left_toes", "toe_l", "l_toe", "toe_bl",
+    "bip01_l_toe0", "bip01_l_toe", "ball_l", "lefttoebase", "lefttoes", "left_toes", "toe_l", "l_toe", "toe_bl",
     });
 
   pick(BoneRole::RightThigh, {
@@ -305,7 +305,7 @@ SkeletonProfile SkeletonProfile::detect(const std::vector<std::string>& nodeName
     "leg_br_paw", "paw_br", "hind_paw_r", "back_foot_r",
     });
   pick(BoneRole::RightToe, {
-    "bip01_r_toe0", "ball_r", "righttoebase", "righttoes", "right_toes", "toe_r", "r_toe", "toe_br",
+    "bip01_r_toe0", "bip01_r_toe", "ball_r", "righttoebase", "righttoes", "right_toes", "toe_r", "r_toe", "toe_br",
     });
 
   // Quadruped front legs: explicit front-leg names take precedence; fall back to upper/lower arms for BIP01 creatures.
