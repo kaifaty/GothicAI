@@ -154,6 +154,8 @@ void SceneGlobals::setViewLwc(const Tempest::Matrix4x4& view, const Tempest::Mat
 
 void SceneGlobals::setViewVsm(const Tempest::Matrix4x4& view, const Tempest::Matrix4x4& viewLwc, Tempest::Point pageOrigin) {
   static_assert(sizeof(Tempest::Point)==8, "std140: ivec2 is 8 bytes");
+  static_assert(offsetof(UboGlobal, viewFlags2)==offsetof(UboGlobal, grassGroundParts)+4,
+                "std140: viewFlags2 occupies the 4-byte slot between grassGroundParts and vsmPageOrigin");
   static_assert(offsetof(UboGlobal, vsmPageOrigin)==offsetof(UboGlobal, grassGroundParts)+8,
                 "std140: vsmPageOrigin shares the trailing 16-byte slot with grassGroundParts");
   uboGlobalCpu.viewVirtualShadow    = view;
@@ -264,6 +266,13 @@ void SceneGlobals::setReflectionsFlags(bool probeSpecular, bool surfaceRefl) {
     uboGlobalCpu.viewFlags |= VF_PROBE_SPECULAR;
   if(surfaceRefl)
     uboGlobalCpu.viewFlags |= VF_SURFACE_REFL;
+  }
+
+void SceneGlobals::setSkinSss(bool enabled) {
+  if(enabled)
+    uboGlobalCpu.viewFlags2 |=  VF2_SKIN_SSS;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_SKIN_SSS;
   }
 
 void SceneGlobals::setUnderWater(bool w) {

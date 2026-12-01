@@ -256,6 +256,13 @@ void Resources::indexMaterialMaps() {
       else
         maps.eye = eye->value.GetBool();
       }
+    // Human skin (reports/render-features/2026-12-01-skin-sss/README.md): Separable Screen-Space SSS + skin BRDF.
+    if(const auto skin = entry.value.FindMember("skin"); skin!=entry.value.MemberEnd()) {
+      if(!skin->value.IsBool())
+        valid = false;
+      else
+        maps.skin = skin->value.GetBool();
+      }
     // Both sides of an object's mesh (reports/engine/2026-11-16-modern-trees/two-sided.md): "same" keeps the vertex
     // normal on the side away from the winding, "flip" turns it to the eye; a card is then listed once
     if(const auto sides = entry.value.FindMember("two_sided"); sides!=entry.value.MemberEnd()) {
@@ -1467,6 +1474,7 @@ Resources::MaterialMaps Resources::loadMaterialMaps(std::string_view name) {
   ret.hair = files.hair;
   ret.strand = files.strand;
   ret.eye = files.eye;
+  ret.skin = files.skin;
   ret.foliage = files.foliage;
   ret.twoSided = files.twoSided;
   ret.grass = files.grass;

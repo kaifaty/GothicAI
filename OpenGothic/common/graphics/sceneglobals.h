@@ -47,6 +47,12 @@ class SceneGlobals final {
       VF_SPECULAR_AA = 0x2000,
       VF_PROBE_SPECULAR = 0x4000,
       VF_SURFACE_REFL = 0x8000,
+      // Bits 16..31 of viewFlags belong to Grass::PartViewMask (sceneglobals.cpp commitUbo); use ViewFlag2 below.
+      };
+
+    // UboGlobal::viewFlags2, as VF2_* in scene.glsl
+    enum ViewFlag2 : uint32_t {
+      VF2_SKIN_SSS = 0x1,
       };
 
     static bool isShadowView(VisCamera v);
@@ -84,6 +90,8 @@ class SceneGlobals final {
     void setVsmStudy(uint32_t bits);
     // PBR environment reflections: directional L2 GI probe specular (2a) and pre-TAA traced surface reflections (2b)
     void setReflectionsFlags(bool probeSpecular, bool surfaceRefl);
+    // Human skin subsurface scattering + dual-lobe sebum specular (graphics/skinsss.h)
+    void setSkinSss(bool enabled);
 
     void setTime(uint64_t time);
     void commitUbo(uint8_t fId);
@@ -227,7 +235,7 @@ class SceneGlobals final {
       // the houses whose windows fade with their lamps (HouseLights::pack): three vectors a house
       Tempest::Vec4                   house[3*HouseLights::MaxHouses];
       alignas(16) uint32_t            grassGroundParts = 0;
-      uint32_t                        vsmPageOriginPad = 0;
+      uint32_t                        viewFlags2       = 0; // VF2_* of scene.glsl (shares padding slot before vsmPageOrigin)
       Tempest::Point                  vsmPageOrigin    = {}; // mip-0 world-grid page origin (VsmSunGrid)
       };
 

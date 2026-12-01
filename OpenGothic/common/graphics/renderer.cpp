@@ -51,6 +51,9 @@ int32_t  Renderer::benchGradingMode     = -1;
 int32_t  Renderer::benchDofMode         = -1;
 float    Renderer::benchDofFocusCm      = 0.f;
 float    Renderer::benchDofStrength     = 1.f;
+int32_t  Renderer::benchSkinSss         = -1;
+float    Renderer::benchSkinSssWidthCm  = 2.6f;
+float    Renderer::benchSkinSssStrength = 1.f;
 
 Renderer::Renderer() {
   auto& device = Resources::device();
@@ -553,6 +556,18 @@ void Renderer::setupSettings() {
            fromEnv ? " by OPENGOTHIC_DOF" : " by [INTERNAL] dof");
   }
 
+  // human skin subsurface scattering (graphics/skinsss.h): [INTERNAL] skinSss=1 (0 turns off), OPENGOTHIC_SKIN_SSS wins
+  settings.skinSssEnabled = true;
+  {
+    const auto iniSss = ::Settings::getS("INTERNAL", "skinSss");
+    if(!iniSss.empty())
+      SkinSss::parseSwitch(iniSss, settings.skinSssEnabled);
+    const char* envSss = std::getenv("OPENGOTHIC_SKIN_SSS");
+    const bool  fromEnv = envSss!=nullptr && *envSss!='\0' && SkinSss::parseSwitch(envSss, settings.skinSssEnabled);
+    Log::i("render: skin sss = ", settings.skinSssEnabled ? "on" : "off",
+           fromEnv ? " by OPENGOTHIC_SKIN_SSS" : " by [INTERNAL] skinSss");
+  }
+
   Log::i("render: ray query = ", int(Shaders::options().doRayQuery), ", meshlets = ", int(Shaders::options().doMeshShading),
          ", gi = ", int(settings.giMethod), ", aa = ", settings.aaEnabled ? int(::Settings::options().aaPreset) : 0,
          ", bloom = ", int(settings.bloomEnabled), ", glare = ", settings.bloomGlare, " from ", settings.bloomGlareFrom,
@@ -1052,6 +1067,17 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
       surfaceRefl.valid = false;
     }
 
+  // Human skin subsurface scattering (Separable SSS + skin BRDF wrap & dual-lobe sebum specular).
+  // Uses gbufDiffuse.a (GBufSkinBits) + gbufNormal + zbuffer, so it works with or without MATERIAL_MAPS.
+  {
+    const bool sssOn = (benchSkinSss>=0) ? (benchSkinSss!=0) : settings.skinSssEnabled;
+    const bool active = sssOn && !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr;
+    wview.setSkinSss(active);
+    sss.activeThisFrame = active;
+    sss.widthCm         = (benchSkinSss>=0 && benchSkinSssWidthCm>0.1f) ? benchSkinSssWidthCm : 2.6f;
+    sss.strength        = (benchSkinSss>=0) ? benchSkinSssStrength : 1.f;
+    }
+
   static bool updFr = true;
   if(updFr){
     if(wview.mainLight().dir().y>Camera::minShadowY) {
@@ -1278,6 +1304,8 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   drawLights(cmd, wview);
   drawSky(cmd, wview);
   drawLightTreeDbg(sceneLinear, cmd, wview);
+  if(sss.activeThisFrame)
+    drawSkinSss(cmd, wview);
 
   stashSceneAux(cmd);
   if(surfaceRefl.activeThisFrame)

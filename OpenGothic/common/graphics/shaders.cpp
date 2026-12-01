@@ -275,6 +275,7 @@ void Shaders::compileShaders() noexcept {
   dofBokeh           = postEffect("triangle_uv", "dof_bokeh",        RenderState::ZTestMode::Always);
   dofFill            = postEffect("triangle_uv", "dof_fill",         RenderState::ZTestMode::Always);
   dofComposite       = postEffect("triangle_uv", "dof_composite",    RenderState::ZTestMode::Always);
+  sssBlur            = postEffect("triangle_uv", "sss_blur",         RenderState::ZTestMode::Always);
   {
     // up the chain onto the larger level (One, One); into the scene as scene*(1-k) + bloom*k (One, SrcAlpha)
     auto blended = [&](std::string_view fs, RenderState::BlendMode dst) {

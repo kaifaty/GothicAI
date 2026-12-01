@@ -631,6 +631,9 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     // An eyeball: the wet highlight and the lid's shade (OPENGOTHIC_EYE_SHADER=0: lit as any own material)
     if(i.mat.eye && (bx.flags & BK_MATERIAL_MAPS)!=0 && eyeShaderEnabled())
       bx.flags |= BK_EYE;
+    // Human skin: subsurface scattering + dual-lobe sebum specular (graphics/skinsss.h)
+    if(i.mat.skin && (bx.flags & (BK_HAIR | BK_EYE))==0)
+      bx.flags |= BK_SSS;
     if(i.mat.alpha==Material::Water)
       bx.flags |= BK_WATER;
     if(i.staticMesh!=nullptr && i.boughPage==nullptr && (i.mat.alpha==Material::Solid || i.mat.alpha==Material::AlphaTest) &&

@@ -5,6 +5,7 @@
 #include "graphics/tonemapping.h"
 #include "graphics/grading.h"
 #include "graphics/dof.h"
+#include "graphics/skinsss.h"
 #include "graphics/reflections.h"
 
 #include <Tempest/Matrix4x4>
@@ -724,6 +725,62 @@ void dofMath() {
   require(std::abs(p1440.maxFarPx / p.maxFarPx - (1440.f / 1080.f)) < 1e-4f, "DoF radius scales with height");
   }
 
+// Human skin Separable SSS (skinsss.h / sss_blur.frag): kernel energy conservation, chromatic scatter ordering,
+// symmetric pass early-out, and Gothic skin texture tagging.
+void skinSssMath() {
+  // 1. Kernel weight sums must equal 1.000 per RGB channel (exact energy conservation on uniform lighting).
+  Vec3 sum = {0.f, 0.f, 0.f};
+  for(size_t i=0; i<SkinSss::Kernel.size(); ++i) {
+    const float mult = (i==0) ? 1.f : 2.f;
+    sum.x += mult * SkinSss::Kernel[i].weight.x;
+    sum.y += mult * SkinSss::Kernel[i].weight.y;
+    sum.z += mult * SkinSss::Kernel[i].weight.z;
+    if(i>0)
+      require(SkinSss::Kernel[i].offset > SkinSss::Kernel[i-1].offset, "SSS tap offsets strictly increasing");
+    }
+  require(std::abs(sum.x - 1.f) < 1e-4f && std::abs(sum.y - 1.f) < 1e-4f && std::abs(sum.z - 1.f) < 1e-4f,
+          "SSS kernel must conserve energy per channel");
+
+  // 2. Physical hemoglobin chromatic ordering: blue stays sharpest at center (B > G > R), red scatters widest at outer taps (R > G > B).
+  require(SkinSss::Kernel[0].weight.z > SkinSss::Kernel[0].weight.y &&
+          SkinSss::Kernel[0].weight.y > SkinSss::Kernel[0].weight.x,
+          "center tap must preserve blue > green > red");
+  for(size_t i=2; i<SkinSss::Kernel.size(); ++i) {
+    require(SkinSss::Kernel[i].weight.x > SkinSss::Kernel[i].weight.y &&
+            SkinSss::Kernel[i].weight.y > SkinSss::Kernel[i].weight.z,
+            "outer taps must scatter red > green > blue");
+    }
+
+  // 3. Bit-identical pxHalfPerInvZ across Pass 0 (H) and Pass 1 (V) so early-out thresholds match identically.
+  const auto pH = SkinSss::makePush(0u, 1920u, 1080u, 1.732f, 2.6f, 1.f);
+  const auto pV = SkinSss::makePush(1u, 1920u, 1080u, 1.732f, 2.6f, 1.f);
+  require(pH.pxHalfPerInvZ == pV.pxHalfPerInvZ && pH.pxHalfPerInvZ > 1000.f,
+          "H and V passes must share bit-identical pixel span");
+  require(pH.passIndex==0u && pV.passIndex==1u && pH.minStepPx==pV.minStepPx, "pass indices and minStepPx match");
+  // Distant NPC (~40 m = 4000 cm) must fall below minStepPx (~0.30 < 0.35) and skip extra fetches.
+  require(pH.pxHalfPerInvZ / 4000.f < pH.minStepPx, "distant NPC early-out");
+  // Close-up portrait (100 cm) must have rich ~12 px half-span.
+  const float closePx = pH.pxHalfPerInvZ / 100.f;
+  require(closePx > 10.f && closePx < 15.f, "portrait scatter span in expected range: " + std::to_string(closePx));
+
+  // 4. Gothic skin texture auto-detection: matches heads and bare bodies, rejects armor/stone/wood/water.
+  require(SkinSss::isGothicSkinTexture("HUM_HEAD_V9_C0.TGA"), "hero head skin");
+  require(SkinSss::isGothicSkinTexture("hum_head_thief_v0_c1.tga"), "case-insensitive NPC head");
+  require(SkinSss::isGothicSkinTexture("textures/HUM_BODY_NAKED_V9_C0.TGA"), "bare body with path");
+  require(!SkinSss::isGothicSkinTexture("ARMOR_PAL_H.TGA"), "reject paladin armor");
+  require(!SkinSss::isGothicSkinTexture("NW_CITY_WALL_01.TGA"), "reject city wall");
+  require(!SkinSss::isGothicSkinTexture("HUM_HEAD.TGA"), "reject missing underscore");
+  require(!SkinSss::isGothicSkinTexture(""), "reject empty");
+
+  // 5. Switch parser.
+  bool on = false;
+  require(SkinSss::parseSwitch("on", on) && on, "parse on");
+  require(SkinSss::parseSwitch("1", on) && on, "parse 1");
+  require(SkinSss::parseSwitch("off", on) && !on, "parse off");
+  require(SkinSss::parseSwitch("0", on) && !on, "parse 0");
+  require(!SkinSss::parseSwitch("maybe", on), "reject invalid switch");
+  }
+
 int main() {
   try {
     jitterSequence();
@@ -742,6 +799,7 @@ int main() {
     reflectionsMath();
     gradingMath();
     dofMath();
+    skinSssMath();
     std::cout << "{\"test\":\"taa\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }

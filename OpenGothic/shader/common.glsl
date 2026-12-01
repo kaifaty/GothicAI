@@ -200,24 +200,29 @@ bool isGBufWater(float v) {
   return (x & (1 << 3))!=0;
   }
 
-// Hair cards (reports/content/2026-11-npc-hair): bit 4 of the hint bits. Such a pixel keeps the normal of the
-// hair's surface in gbufNormal and, in gbufOrm, r the strand's shade, g its number, b the direction of the strand
-// as an angle around that normal (hair has no metal), a = 1
-const int GBufHairBit = 1 << 4;
+// Hair cards (reports/content/2026-11-npc-hair): bit 4 of the hint bits (without bit 5). Such a pixel keeps the normal
+// of the hair's surface in gbufNormal and, in gbufOrm, r the strand's shade, g its number, b the direction of the
+// strand as an angle around that normal (hair has no metal), a = 1.
+// Eyeballs (reports/content/2026-11-hero-head/eye-shader.md): bit 5 of the hint bits (without bit 4).
+// Human skin (reports/render-features/2026-12-01-skin-sss/README.md): bits 4 and 5 together (hair and eyeball are
+// mutually exclusive; works for both custom PBR skin and original Gothic HUM_HEAD_/HUM_BODY_NAKED materials).
+const int GBufHairBit  = 1 << 4;
+const int GBufEyeBit   = 1 << 5;
+const int GBufSkinBits = GBufHairBit | GBufEyeBit;
 
 bool isGBufHair(float v) {
-  int x = int(v*255+0.5);
-  return (x & GBufHairBit)!=0;
+  int x = int(v*255.0 + 0.5);
+  return (x & GBufSkinBits)==GBufHairBit;
   }
 
-// Eyeballs (reports/content/2026-11-hero-head/eye-shader.md): bit 5 of the hint bits. Such a pixel keeps in gbufOrm
-// r the map's AO, g the roughness of the tear film, b how much the lids leave of the light (0 under the lid's edge,
-// 1 open; an eye has no metal), a = 1. The albedo is already darkened by the lid's shade (main.frag)
-const int GBufEyeBit = 1 << 5;
-
 bool isGBufEye(float v) {
-  int x = int(v*255+0.5);
-  return (x & GBufEyeBit)!=0;
+  int x = int(v*255.0 + 0.5);
+  return (x & GBufSkinBits)==GBufEyeBit;
+  }
+
+bool isGBufSkin(float v) {
+  int x = int(v*255.0 + 0.5);
+  return (x & GBufSkinBits)==GBufSkinBits;
   }
 
 // Leaves (reports/engine/2026-11-14-living-foliage): bit 6 of the hint bits. Such a pixel keeps in gbufOrm.b, in

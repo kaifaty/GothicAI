@@ -15,6 +15,7 @@
 #include "tonemapping.h"
 #include "grading.h"
 #include "dof.h"
+#include "skinsss.h"
 #include "reflections.h"
 #include "eyeadaptation.h"
 #include "hizhistoryverify.h"
@@ -47,6 +48,10 @@ class Renderer final {
     static int32_t  benchDofMode;
     static float    benchDofFocusCm;
     static float    benchDofStrength;
+    // bench `sss off|on|default [widthCm] [strength]`: override skin SSS per shot (-1: setting)
+    static int32_t  benchSkinSss;
+    static float    benchSkinSssWidthCm;
+    static float    benchSkinSssStrength;
 
     void drawScene(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
                    bool sceneActive);
@@ -178,6 +183,7 @@ class Renderer final {
     Tonemap::VideoSettings tonemapSettings(Tempest::Size targetSize) const;
     void drawDof          (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview,
                            const Tempest::Texture2d& srcHdr, float rcasSharpness);
+    void drawSkinSss      (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void drawTonemapping  (Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void drawBloom        (Tempest::Encoder<Tempest::CommandBuffer>& cmd, bool fused = false);
     void drawCMAA2        (Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
@@ -288,6 +294,7 @@ class Renderer final {
       bool           agxLookCustom      = false;
       Grading::Mode  gradingMode        = Grading::Mode::Natural;
       Dof::Mode      dofMode            = Dof::Mode::Dialog;
+      bool           skinSssEnabled     = true;
       Reflections::Mode reflectionsMode = Reflections::Mode::Auto;
 
       float          sunSize            = 0;
@@ -568,6 +575,13 @@ class Renderer final {
       uint64_t                  lastTick        = 0;
       bool                      activeThisFrame = false;
       } dof;
+
+    struct {
+      Tempest::Attachment       temp;
+      float                     widthCm         = 2.6f;
+      float                     strength        = 1.f;
+      bool                      activeThisFrame = false;
+      } sss;
 
     Grading::Params             prepGrading;
     float                       prepIndoorWarmth = 0.f;

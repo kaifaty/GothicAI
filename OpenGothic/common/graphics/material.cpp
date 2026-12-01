@@ -1,5 +1,6 @@
 #include "material.h"
 #include "graphics/eyeshader.h"
+#include "graphics/skinsss.h"
 
 #include "utils/parser.h"
 #include "resources.h"
@@ -95,6 +96,7 @@ Material::Material(const asset::Material& m, bool enableAlphaTest, bool requireA
     hair = maps.hair || maps.strand;
     strand = maps.strand;
     eye = maps.eye;
+    skin = (maps.skin || SkinSss::isGothicSkinTexture(m.texture)) && !hair && !eye;
     foliage = maps.foliage;
     twoSided = maps.twoSided;
     grass = maps.grass;
@@ -158,6 +160,7 @@ bool Material::operator ==(const Material& other) const {
          hair==other.hair &&
          strand==other.strand &&
          eye==other.eye &&
+         skin==other.skin &&
          foliage==other.foliage &&
          twoSided==other.twoSided &&
          grass==other.grass &&

@@ -1,0 +1,108 @@
+# Skin Subsurface Scattering (Separable SSS + Skin BRDF) close-up A/B verification (1920x1080).
+seed 73013
+cheat god
+overlay off
+ui off
+cam lift off
+grading natural
+dof off
+
+# 1. Market Square Noon (12:00) — Close-up 3/4 portrait (sunlit nose/cheek/brow shadow terminator + bare arms)
+set time 12 0
+goto NW_CITY_MERCHANT_TRADE_04
+wait 700
+watch player
+cam look 155
+cam follow 95 155 -28
+wait 500
+slowmo 20
+sss off
+wait 250
+shot sss-day-off
+wait 200
+sss on 2.6 1.0
+wait 250
+shot sss-day-on
+wait 200
+sss on 3.8 1.0
+wait 250
+shot sss-day-wide
+wait 200
+slowmo 1
+
+# 2. Market Side/Sunset Light (16:45) — Dramatic low-angle side/backlit face & ear rim
+set time 16 45
+goto NW_CITY_MERCHANT_TRADE_04
+wait 600
+watch player
+cam look 155
+cam follow 90 155 32
+wait 500
+slowmo 20
+sss off
+wait 250
+shot sss-side-off
+wait 200
+sss on 2.6 1.0
+wait 250
+shot sss-side-on
+wait 200
+slowmo 1
+
+# 3. Market Night (22:00) — Close-up under warm street lantern (sharp firelight terminator + painted eyes/beard check)
+set time 22 0
+goto NW_CITY_MERCHANT_TRADE_04
+wait 800
+watch player
+cam look 155
+cam follow 90 155 -22
+wait 500
+slowmo 20
+sss off
+wait 250
+shot sss-night-off
+wait 200
+sss on 2.6 1.0
+wait 250
+shot sss-night-on
+wait 200
+slowmo 1
+
+# 4. Closed Indoor Hut (22:00) — Dim warm candle/firelight interior close-up
+set time 22 0
+goto NW_CITY_HABOUR_HUT_01_IN
+wait 800
+watch player
+cam look 152
+cam follow 88 152 18
+wait 500
+slowmo 20
+sss off
+wait 250
+shot sss-indoor-off
+wait 200
+sss on 2.6 1.0
+wait 250
+shot sss-indoor-on
+wait 200
+slowmo 1
+
+# 5. Combined Dialogue Portrait (Market Day 12:00 + Dialogue DoF 1.0 + Skin SSS)
+set time 12 0
+goto NW_CITY_MERCHANT_TRADE_04
+wait 700
+watch player
+cam look 155
+cam follow 120 155 -18
+wait 500
+slowmo 20
+dof on 120 1.0
+sss off
+wait 250
+shot sss-dlg-off
+wait 200
+sss on 2.6 1.0
+wait 250
+shot sss-dlg-on
+wait 200
+quit

@@ -92,6 +92,42 @@ void Renderer::drawSsaoView(Attachment& result, Encoder<CommandBuffer>& cmd) {
   cmd.draw(nullptr, 0, 3);
   }
 
+void Renderer::drawSkinSss(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview) {
+  const Size sz = sceneLinear.size();
+  if(sz.w<=0 || sz.h<=0 || sss.strength<=0.001f)
+    return;
+
+  auto& tmp = usesAttachment(sss.temp, TextureFormat::R11G11B10UF, sz);
+  const auto& ubo = wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main];
+  const float projY = wview.sceneGlobals().verticalProjection();
+
+  // Pass 0 (Horizontal): demodulate skin albedo & blur irradiance horizontally into sss.temp (non-skin copies in 1 fetch).
+  const auto pH = SkinSss::makePush(0u, uint32_t(sz.w), uint32_t(sz.h), projY, sss.widthCm, sss.strength);
+  cmd.setDebugMarker("SkinSSS-H");
+  cmd.setFramebuffer({{tmp, Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, ubo);
+  cmd.setBinding(1, sceneLinear, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, gbufDiffuse, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(3, gbufNormal,  Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(4, zbuffer,     Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setPushData(pH);
+  cmd.setPipeline(shaders.sssBlur);
+  cmd.draw(nullptr, 0, 3);
+
+  // Pass 1 (Vertical): blur demodulated irradiance vertically & remodulate crisp native-res albedo back into sceneLinear.
+  const auto pV = SkinSss::makePush(1u, uint32_t(sz.w), uint32_t(sz.h), projY, sss.widthCm, sss.strength);
+  cmd.setDebugMarker("SkinSSS-V");
+  cmd.setFramebuffer({{sceneLinear, Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, ubo);
+  cmd.setBinding(1, tmp,         Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, gbufDiffuse, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(3, gbufNormal,  Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(4, zbuffer,     Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setPushData(pV);
+  cmd.setPipeline(shaders.sssBlur);
+  cmd.draw(nullptr, 0, 3);
+  }
+
 void Renderer::drawDof(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview,
                        const Tempest::Texture2d& srcHdr, float rcasSharpness) {
   const Size fullSz = srcHdr.size();
