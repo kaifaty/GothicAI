@@ -1,7 +1,7 @@
 # Спецификация: волосы нового поколения (уровень GTA 6, максимум оптимизаций)
 
-Дата: 2026-12-01 (база: `origin/main` `57a39fc30` + синхронизация с новыми стандартами головы/лица из `feat/skin-wrinkle-maps`).
-Статус: **принята 2026-12-01; далее Фаза H0**.
+Дата: 2026-12-01 (база: `origin/main` `f82360cf5`, включая `#1948` `feat/skin-wrinkle-maps`).
+Статус: **Фаза H0 реализована и проверена на Mac (Metal); далее проверка Ryzen (`island.sh` + Vulkan) и Фаза H1**.
 
 Связанные документы:
 - [Архитектурный план RPG-движка (стандарты скелета 255 костей, `BoneRole`, подход 2 лица)](../../engine/2026-11-30-standalone-rpg-engine/README.md#7-принятые-решения-2026-11-30-уточнены-2026-12-01)
@@ -376,4 +376,28 @@
    - **Почему:** общий G-буфер бесплатно сохраняет интеграцию со всеми проходами OpenGothic (VSM, сотни омни-ламп, GI-пробы, RT-отражения, туман, диалоговый DoF), работает одинаково на Vulkan и Metal (без 64-битных атомиков и без 300–600 МБ экранных OIT-буферов) и экономит ~1–2 месяца разработки.
    - **Запасной путь без переделки:** формат `GRM2`, `Skin Attachment` и `hair_sim.comp` полностью ортогональны способу растеризации. Если после H3 на клипах проезда 0,4–5 м на RTX всё ещё останется заметный шум/рябь тонких краёв, отдельный compute-растеризатор (уровня Frostbite/idTech) можно добавить позже как PC/Vulkan Ultra-режим поверх тех же буферов `GRM2`.
 3. **Эталонная длинная причёска для проверки физики (Фаза H2) — принято 2026-12-01:** добавляем одну эталонную длинную распущенную причёску NPC в `character-tool` / `ashvale_demo`, чтобы принимать Фазу H2 сразу на двух классах причёсок — коротком хвосте Безымянного и длинных локонах с коллизиями по плечам и спине.
-4. **Коллизии битов с `feat/skin-wrinkle-maps`:** в `modern-snake` `BK_WRINKLE` временно стоит на `0x8000000` (бит 27, который на `origin/main` уже занял `BK_PARALLAX`). Наша реализация `GRM2` не зависит от новых битов `BK_*` (использует `BK_HAIR | BK_STRAND`), поэтому ветки полностью независимы и не конфликтуют при слиянии.
+4. **Коллизии битов с `feat/skin-wrinkle-maps`:** `#1948` вмержен в `origin/main` (`f82360cf5`); наша реализация `GRM2` не занимает новых битов `BK_*` и G-буфера, работает поверх существующего `GBufHairBit` и изолирована от `emissiveMeshGlow`/`Skin SSS`/`Wrinkle Maps`.
+
+---
+
+## 7. Журнал реализации
+
+### Фаза H0 — реализована 2026-12-01 (macOS / Apple M1 Pro Metal проверена)
+
+**Что реализовано:**
+- **Формат и CPU-ядро (`platform`):** `OpenGothic/common/graphics/hair/{hairformat.h,hairformat.cpp,hairlod.h}` — бинарный формат `GRM2` (`16 Б/точку` в `fp16` относительно центра головы + `8 Б/прядь`, без VBO и IBO), прозрачный апгрейд `GRM1`, раздельные группы (`HairCrown`, `HairDynamic`, `HairShort`, `Beard`, `Stubble`, `Brows`), погрупповые пороги гашения, сегментный LOD (`stride 1|2|4` с сохранением кончика `k-1`), переключение на `Cap Mesh` (`8–11 м`), `HairLod::roughnessLod` и кодирование в `outOrm.a ∈ [0.55..0.99]`.
+- **GPU-пайплайн vertex-pulling (`platform`):** `OpenGothic/shader/hair/{hair_common.glsl,hair_strand.vert,hair_strand.frag,hair_shadow.vert,hair_shadow.frag}`, `OpenGothic/common/graphics/hair/{hairasset.*,hairrenderer.*}` — разделяемый `HairAsset` в `Resources::hairAssetCache`, `HairRenderer` в `WorldView` (с автоматическим управлением `Cap Mesh`, ранним z-test после `visuals.drawGBuffer`, разреженными тенями `drawShadow`, честными per-vertex motion vectors `outMotion` и мокрым потемнением).
+- **Свет и интеграция (`platform` + `rpg`):** `hairDecodeRoughness(orm.a)` в `common.glsl`, `hair_brdf.glsl`, `direct_light.frag`, `light.frag` (обратно-совместимо с `orm.a == 1.0 → 0.40`, изолировано от `emissiveMeshGlow`); подключение в `MdlVisual` через `BoneRole::Head` с выключателем `OPENGOTHIC_HAIR_V2=0`.
+- **Офлайн-инструмент:** `character-tool/src/character_tool/head/hair/groom_export.py` получил флаги `--v2` (нативный экспорт `GRM2`) и `--cap <cap.glb>`.
+
+**Проверки на macOS (Clang + Apple M1 Pro Metal):**
+- `gothic-groom-test`: **385/385** проверок пройдены (точность `fp16`/`oct16`, round-trip `GRM2`, апгрейд `GRM1`, бюджет `≤ 13 МБ` на 747k точек, полная матрица 2D-LOD и `orm.a`).
+- `gothic-hair-render-test`: **21/21** проверок пройдены без базы Готики на реальном `WorldView` + `Renderer` (Metal, `skin sss = on`, `rain wetness = on`, `parallax = on`, `taau`):
+  - `0.55 м`: `groups=3, strands=730, tris=18 962, cap=0, diff_vs_bg=38.63`;
+  - `2.0 м`: `groups=2` (`Stubble` погашена), `strands=194, tris=1 452` (**−13× треугольников**);
+  - `5.0 м`: `groups=1` (`Beard` погашена), `strands=71, tris=568` (**−33× треугольников**);
+  - `12.0 м`: `groups=0, strands=0, tris=0, cap=1` (`Cap Mesh` активен);
+  - `wetness=1.0` на `0.55 м`: `diff_vs_dry=14.09`;
+  - склейка 5 кадров проверена визуально (вне git: `.bench-out/hair-h0-mac/hair_render_strip.png`).
+- Слои и сборка: `engine-platform-link` (**25/25** `platform`), `engine-rpg-link` (**26/26** `platform`/`rpg`), `EngineLayerGuard` (**462 `platform` + 306 `rpg`**), `ZenKitGuard` (**561 TU**), `Gothic2Notr` — **0 ошибок/предупреждений**; `engine_layers.py check` (0 новых нарушений), `debt.py check` (0 роста горячих файлов), `py_compile groom_export.py` — чисто.
+- **Осталось для закрытия PR Фазы H0:** прогон на Ryzen (`gothic-hair-render-test` на Vulkan + обязательный для `platform` `scripts/island.sh` + замер `scripts/perf.sh face face-far`).

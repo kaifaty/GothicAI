@@ -33,6 +33,8 @@ def opt(name, default=None):
 
 HAIR, BEARD = opt('--hair'), opt('--beard'); KEEP = int(opt('--strands', 40000)); SEED = int(opt('--seed', 1))
 MATERIAL = opt('--material', 'OWN_HERO_HEAD_STRANDS.TGA'); RAMP = opt('--ramp')
+CAP_PATH = opt('--cap', ''); FORMAT_V2 = '--v2' in a
+if FORMAT_V2: a.remove('--v2')
 FRAME, UV, GR, OUT = a[:4]; rng = np.random.default_rng(SEED)
 FR = json.load(open(FRAME)); M = np.array(FR['matrix']); A, b = M[:, :3], M[:, 3]; SCALE = abs(np.linalg.det(A))**(1/3)   # cm in a metre of the head
 CUT = np.array(FR.get('cut', [0, 0, 1, -1e9]))                               # the head ends at this plane: no skin under it, so no hair
@@ -120,25 +122,75 @@ def octa(n):
     return np.clip(np.round((np.stack([x, y], 1)*0.5+0.5)*255), 0, 255).astype(np.uint32)
 
 
-# ---- the file
-out = [b'GRM1', struct.pack('<I', len(groups)), MATERIAL.encode().ljust(64, b'\0')]; total = 0; seen = []
-for p, r, t in groups:
-    n, k = p.shape[:2]; flat = p.reshape(-1, 3)
-    tan = np.gradient(p, axis=1); tan /= np.linalg.norm(tan, axis=2, keepdims=True)+1e-12
-    nrm, vis = shade(flat)
-    tflat = tan.reshape(-1, 3); nrm -= tflat*(nrm*tflat).sum(1, keepdims=True); nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)+1e-12
-    taper = np.clip((1-np.linspace(0, 1, k))/0.3, 0.35, 1.0)                 # thinner over the last third
-    hw = (r[:, None]*taper[None]*SCALE).reshape(-1)
-    en = nrm @ A.T; en /= np.linalg.norm(en, axis=1, keepdims=True); o = octa(en)
-    et = tflat @ A.T; et /= np.linalg.norm(et, axis=1, keepdims=True)
-    tb = np.clip(np.round((np.repeat(t, k)*0.5+0.5)*255), 0, 255).astype(np.uint32)
-    vb = np.clip(np.round(vis*255), 0, 255).astype(np.uint32)
-    rec = np.zeros(n*k, dtype=[('pos', '<f4', 3), ('tan', '<f4', 3), ('hw', '<f4'), ('bits', '<u4')])
-    rec['pos'] = flat @ A.T+b; rec['tan'] = et; rec['hw'] = hw; rec['bits'] = o[:, 0] | (o[:, 1] << 8) | (vb << 16) | (tb << 24)
-    ids = rng.integers(0, 256, n, dtype=np.uint8).tobytes()
-    out += [struct.pack('<II', k, n), rec.tobytes(), ids.ljust((n+3)//4*4, b'\0')]; total += n*k; seen.append(vis)
-    print('group: %6d strands of %2d points; visibility 10%% %.2f, median %.2f, 90%% %.2f' % (n, k, *np.percentile(vis, [10, 50, 90])))
-open(os.path.join(OUT, 'head.groom'), 'wb').write(b''.join(out))
+# ---- the file (GRM1 legacy or GRM2 compact 16 B/point + 8 B/strand)
+# GRM2 group kinds match HairGroupKind in OpenGothic/common/graphics/hair/hairformat.h
+KIND_FADE = {0: (8.0, 11.0), 1: (8.0, 11.0), 2: (6.5, 9.5), 3: (3.2, 4.5), 4: (1.2, 1.6), 5: (2.5, 3.5)}
+group_kinds = [0, 2] + ([3, 4] if BEARD else [])
+
+if FORMAT_V2:
+    # Compute global bbox in engine cm first so fp16 positions are centred on the head
+    all_eng = np.concatenate([(p.reshape(-1, 3) @ A.T + b) for p, _, _ in groups], axis=0)
+    bmin = all_eng.min(0).astype(np.float32); bmax = all_eng.max(0).astype(np.float32)
+    bctr = 0.5 * (bmin + bmax)
+    hdr = struct.pack('<4sIIIII3f3f64s128s', b'GRM2', 2, 0, len(groups), 0, 0,
+                      *bmin, *bmax,
+                      MATERIAL.encode()[:63].ljust(64, b'\0'),
+                      CAP_PATH.encode()[:127].ljust(128, b'\0'))
+    grp_hdrs = []; grp_blobs = []; total = 0; seen = []
+    for gi, (p, r, t) in enumerate(groups):
+        n, k = p.shape[:2]; flat = p.reshape(-1, 3)
+        tan = np.gradient(p, axis=1); tan /= np.linalg.norm(tan, axis=2, keepdims=True) + 1e-12
+        nrm, vis = shade(flat)
+        tflat = tan.reshape(-1, 3); nrm -= tflat * (nrm * tflat).sum(1, keepdims=True)
+        nrm /= np.linalg.norm(nrm, axis=1, keepdims=True) + 1e-12
+        taper = np.clip((1 - np.linspace(0, 1, k)) / 0.3, 0.35, 1.0)
+        hw = (r[:, None] * taper[None] * SCALE).reshape(-1).astype(np.float32)
+        eng_pos = (flat @ A.T + b).astype(np.float32)
+        rel_pos = eng_pos - bctr[None, :]
+        eng_str = eng_pos.reshape(n, k, 3)
+        mean_len = float(np.linalg.norm(np.diff(eng_str, axis=1), axis=2).sum(1).mean())
+        mean_w = float(2.0 * hw.mean())
+        en = nrm @ A.T; en /= np.linalg.norm(en, axis=1, keepdims=True); on = octa(en)
+        et = tflat @ A.T; et /= np.linalg.norm(et, axis=1, keepdims=True); ot = octa(et)
+        tb = np.clip(np.round((np.repeat(t, k) * 0.5 + 0.5) * 255), 0, 255).astype(np.uint32)
+        vb = np.clip(np.round(vis * 255), 0, 255).astype(np.uint32)
+        tip8 = np.tile(np.round(np.linspace(0, 255, k)).astype(np.uint32), n)
+        kind = group_kinds[gi] if gi < len(group_kinds) else 0
+        f0, f1 = KIND_FADE[kind]
+        xy_u16 = rel_pos[:, :2].astype('<f2').view('<u2')
+        zw_u16 = np.stack([rel_pos[:, 2], hw], axis=1).astype('<f2').view('<u2')
+        pts_rec = np.zeros(n * k, dtype=[('posXY', '<u4'), ('posZW', '<u4'), ('tanVis', '<u4'), ('nrmTint', '<u4')])
+        pts_rec['posXY']   = xy_u16[:, 0].astype(np.uint32) | (xy_u16[:, 1].astype(np.uint32) << 16)
+        pts_rec['posZW']   = zw_u16[:, 0].astype(np.uint32) | (zw_u16[:, 1].astype(np.uint32) << 16)
+        pts_rec['tanVis']  = ot[:, 0] | (ot[:, 1] << 8) | (vb << 16) | (tip8 << 24)
+        pts_rec['nrmTint'] = on[:, 0] | (on[:, 1] << 8) | (tb << 16) | (np.uint32(kind & 0x0F) << 24)
+        meta_rec = np.zeros(n, dtype=[('g0', '<u2'), ('g1', '<u2'), ('gw', 'u1'), ('rid', 'u1'), ('bv', 'u1'), ('cr', 'u1')])
+        meta_rec['rid'] = rng.integers(0, 256, n, dtype=np.uint8)
+        grp_hdrs.append(struct.pack('<BBHI4f', kind, 0, k, n, mean_w, max(mean_len, 0.1), f0, f1))
+        grp_blobs += [pts_rec.tobytes(), meta_rec.tobytes()]
+        total += n * k; seen.append(vis)
+        print('group[v2]: kind=%d %6d strands of %2d pts (len %.1f cm, w %.3f mm); vis 10%% %.2f, med %.2f, 90%% %.2f' % (
+            kind, n, k, mean_len, mean_w * 10.0, *np.percentile(vis, [10, 50, 90])))
+    open(os.path.join(OUT, 'head.groom'), 'wb').write(b''.join([hdr] + grp_hdrs + grp_blobs))
+else:
+    out = [b'GRM1', struct.pack('<I', len(groups)), MATERIAL.encode().ljust(64, b'\0')]; total = 0; seen = []
+    for p, r, t in groups:
+        n, k = p.shape[:2]; flat = p.reshape(-1, 3)
+        tan = np.gradient(p, axis=1); tan /= np.linalg.norm(tan, axis=2, keepdims=True)+1e-12
+        nrm, vis = shade(flat)
+        tflat = tan.reshape(-1, 3); nrm -= tflat*(nrm*tflat).sum(1, keepdims=True); nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)+1e-12
+        taper = np.clip((1-np.linspace(0, 1, k))/0.3, 0.35, 1.0)                 # thinner over the last third
+        hw = (r[:, None]*taper[None]*SCALE).reshape(-1)
+        en = nrm @ A.T; en /= np.linalg.norm(en, axis=1, keepdims=True); o = octa(en)
+        et = tflat @ A.T; et /= np.linalg.norm(et, axis=1, keepdims=True)
+        tb = np.clip(np.round((np.repeat(t, k)*0.5+0.5)*255), 0, 255).astype(np.uint32)
+        vb = np.clip(np.round(vis*255), 0, 255).astype(np.uint32)
+        rec = np.zeros(n*k, dtype=[('pos', '<f4', 3), ('tan', '<f4', 3), ('hw', '<f4'), ('bits', '<u4')])
+        rec['pos'] = flat @ A.T+b; rec['tan'] = et; rec['hw'] = hw; rec['bits'] = o[:, 0] | (o[:, 1] << 8) | (vb << 16) | (tb << 24)
+        ids = rng.integers(0, 256, n, dtype=np.uint8).tobytes()
+        out += [struct.pack('<II', k, n), rec.tobytes(), ids.ljust((n+3)//4*4, b'\0')]; total += n*k; seen.append(vis)
+        print('group: %6d strands of %2d points; visibility 10%% %.2f, median %.2f, 90%% %.2f' % (n, k, *np.percentile(vis, [10, 50, 90])))
+    open(os.path.join(OUT, 'head.groom'), 'wb').write(b''.join(out))
 
 # ---- the colour ramp: the concept's hair from shade over hair to the golden strands. groom_render.py has the same
 # stops darker: there they are the pigment of Cycles' hair, which light scattered inside the hair makes lighter;

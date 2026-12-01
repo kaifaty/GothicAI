@@ -83,6 +83,8 @@ class Shaders {
     Tempest::RenderPipeline  grass[2], grassCulled[2];      // indexed by whether the G-buffer writes history owners
     Tempest::ComputePipeline grassCull, grassCullFinish;
     Tempest::ComputePipeline grassContactMask;
+    // GRM2 vertex-pulling hair strands (reports/render-features/2026-12-01-hair-next-gen)
+    Tempest::RenderPipeline  hairStrand[2], hairShadow;
     Tempest::RenderPipeline  sun;
     Tempest::ComputePipeline cloudsLut, fogOcclusion, fogOcclusionEmpty;
     Tempest::ComputePipeline fogViewLut3d, fogViewLutSep;
@@ -203,6 +205,7 @@ class Shaders {
     Tempest::RenderPipeline  postEffect(std::string_view vs, std::string_view fs, Tempest::RenderState::ZTestMode ztest = Tempest::RenderState::ZTestMode::LEqual);
     Tempest::ComputePipeline computeShader(std::string_view name);
     void compileGrassShaders(bool historySupported);
+    void compileHairShaders(bool historySupported);
     Tempest::RenderPipeline  fogShader (std::string_view name);
     Tempest::RenderPipeline  inWaterShader   (std::string_view name, bool isScattering);
     Tempest::RenderPipeline  reflectionShader(std::string_view name, bool hasMeshlets, bool additive = false,

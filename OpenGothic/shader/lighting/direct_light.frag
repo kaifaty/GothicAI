@@ -374,7 +374,7 @@ void main(void) {
     const vec4 pos = worldPos(d);
     const vec3 view = normalize(scene.camPos - pos.xyz/pos.w);
     if(isHair)
-      luminance = hairBrdf(linear, decodeHairDir(normal, orm.b), view, scene.sunDir, orm.g, hairBacklit(dot(scene.sunDir,normal))) * illuminance * hairShade(orm.r); else
+      luminance = hairBrdf(linear, decodeHairDir(normal, orm.b), view, scene.sunDir, orm.g, hairBacklit(dot(scene.sunDir,normal)), hairDecodeRoughness(orm.a)) * illuminance * hairShade(orm.r); else
     if(isEye)
       luminance = eyeBrdf(linear, normal, view, scene.sunDir, orm.g) * illuminance; else
       luminance = materialBrdf(linear, normal, view, scene.sunDir, orm.rgb) * illuminance;

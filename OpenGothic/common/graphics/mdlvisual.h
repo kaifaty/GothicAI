@@ -22,6 +22,7 @@
 #include "graphics/mesh/renderrig.h"
 #include "game/rpgvocabulary.h"
 #include "meshobjects.h"
+#include "hair/hairrenderer.h"
 #include "effect.h"
 #include "itemview.h"
 
@@ -411,6 +412,7 @@ class MdlVisual final {
     MeshAttach                     head;
     ItemAttach                     sword, bow, shield;
     MeshAttach                     groom;                 // strands of an own head (characters.json "groom"), on the head's bone
+    Attach<HairRenderer::Item>     hairV2;                // GRM2 vertex-pulling strands (Phase H0) on BoneRole::Head
     LipSync                        mouth;
     TalkGestures                   gestures;
     const Animation::Sequence*     gestureSeq = nullptr;  // the gesture started last

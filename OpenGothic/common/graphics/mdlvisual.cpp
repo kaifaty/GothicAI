@@ -424,10 +424,21 @@ void MdlVisual::setVisualBody(Npc& npc, MeshObjects::Mesh &&h, MeshObjects::Mesh
           ? std::string_view(skeleton->nodes[skeleton->BIP01_HEAD].name)
           : std::string_view("BIP01 HEAD");
   bind(head,std::move(h),headBone);
-  // the strands of an own head: hair and beard as ribbons, rigid on the head's bone
-  const ProtoMesh* strands=!instance.empty() ? Resources::loadCharacterGroom(instance) : nullptr;
-  bind(groom,strands!=nullptr ? npc.world().addView(strands) : MeshObjects::Mesh(),headBone);
-  groom.view.setAsGhost(hnpcFlagGhost);
+  // the strands of an own head: GRM2/GRM1 vertex-pulling SSBO (Phase H0) or legacy GRM1 meshlets (OPENGOTHIC_HAIR_V2=0)
+  const HairAsset* hairAsset = (!instance.empty() && HairLodParams::v2Enabled())
+                                   ? Resources::loadCharacterHairAsset(instance)
+                                   : nullptr;
+  if(hairAsset!=nullptr && npc.world().view()!=nullptr) {
+    bind(groom,MeshObjects::Mesh(),headBone);
+    hairV2.view = npc.world().view()->addHair(hairAsset);
+    bind(hairV2,headBone);
+    hairV2.view.setAsGhost(hnpcFlagGhost);
+    } else {
+    hairV2.view.reset();
+    const ProtoMesh* strands=!instance.empty() ? Resources::loadCharacterGroom(instance) : nullptr;
+    bind(groom,strands!=nullptr ? npc.world().addView(strands) : MeshObjects::Mesh(),headBone);
+    groom.view.setAsGhost(hnpcFlagGhost);
+    }
   // a new view of the head: the face goes to it again (the anims go on)
   const auto* proto=head.view.protoMesh();
   face.setup(headMesh(),proto!=nullptr ? proto->face.get() : nullptr);
@@ -825,6 +836,7 @@ void MdlVisual::setNpcEffect(World& owner, Npc& npc, std::string_view s, NpcFlag
     view.setAsGhost(hnpcFlagGhost);
     head.view.setAsGhost(hnpcFlagGhost);
     groom.view.setAsGhost(hnpcFlagGhost);
+    hairV2.view.setAsGhost(hnpcFlagGhost);
     for(auto& i:attach)
       i.view.setAsGhost(hnpcFlagGhost);
     }
@@ -1524,6 +1536,7 @@ void MdlVisual::bind(Attach<View>& slot, std::string_view bone) {
 void MdlVisual::rebindAttaches(const Skeleton& to) {
   for(auto i:{&head,&groom})
     rebindAttaches(*i,to);
+  rebindAttaches(hairV2,to);
   for(auto i:{&sword,&bow,&ammunition,&stateItm})
     rebindAttaches(*i,to);
   for(auto& i:item)
@@ -1547,6 +1560,7 @@ void MdlVisual::rebindAttaches(Attach<View>& mesh, const Skeleton& to) {
 void MdlVisual::syncAttaches() {
   for(auto i:{&head,&groom})
     syncAttaches(*i);
+  syncAttaches(hairV2);
   // an item's effect goes with its mesh (graphics/itemview)
   for(auto i:{&sword,&shield,&bow,&ammunition,&stateItm})
     syncAttaches(*i);

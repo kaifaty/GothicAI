@@ -400,6 +400,13 @@ add_shader(grass_cull.comp           grass/grass_cull.comp)
 add_shader(grass_cull_stats.comp     grass/grass_cull.comp -DGRASS_CULL_STATS)
 add_shader(grass_cull_finish.comp    grass/grass_cull_finish.comp)
 
+# next-gen GRM2 vertex-pulling hair strands (reports/render-features/2026-12-01-hair-next-gen)
+add_shader(hair_strand.vert          hair/hair_strand.vert)
+add_shader(hair_strand.frag          hair/hair_strand.frag)
+add_shader(hair_strand_hist.frag     hair/hair_strand.frag -DHISTORY_OWNER)
+add_shader(hair_shadow.vert          hair/hair_shadow.vert)
+add_shader(hair_shadow.frag          hair/hair_shadow.frag)
+
 add_shader(irradiance.comp           lighting/irradiance.comp)
 add_shader(sky_exposure.comp         lighting/sky_exposure.comp)
 add_shader(eye_meter.comp            lighting/eye_meter.comp)
