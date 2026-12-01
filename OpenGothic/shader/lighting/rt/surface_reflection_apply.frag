@@ -30,6 +30,8 @@ void main() {
     discard;
 
   const vec4  diff4 = texelFetch(gbufDiffuse, fragCoord, 0);
+  if(isGBufSkin(diff4.a))
+    discard;
   const vec4  orm   = gbufOrmMaterial(texelFetch(gbufOrm, fragCoord, 0), diff4.a);
   if(orm.a <= 0.5)
     discard;

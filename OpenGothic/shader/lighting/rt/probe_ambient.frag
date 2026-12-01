@@ -15,8 +15,9 @@
 #include "lighting/purkinje_shift.glsl"
 #include "scene.glsl"
 #include "common.glsl"
-#if defined(MATERIAL_MAPS)
 #include "lighting/material_brdf.glsl"
+#include "lighting/skin_brdf.glsl"
+#if defined(MATERIAL_MAPS)
 #include "lighting/eye_brdf.glsl"
 #include "lighting/crown_light.glsl"
 #endif
@@ -200,18 +201,19 @@ void main() {
   // must be exactly same as in allocation !
   const int   lod     = probeGridLod(basePos, scene.camPos, scene.probeLodScale);
   const vec3  pos     = basePos + norm*probeCageBias;
+  const bool  isSkin  = (scene.viewFlags2 & VF2_SKIN_SSS)!=0u && isGBufSkin(diff4.a);
+  const vec3  viewDir = normalize(scene.camPos - basePos);
 #if defined(MATERIAL_MAPS)
   const bool  crown   = ownMaterial && isGBufCrown(diff4.a);
   const bool  foliage = ownMaterial && isGBufFoliage(diff4.a);
-  const vec3  viewDir = normalize(scene.camPos - basePos);
   float       through = 0.0;
   if(crown && foliage) {
     throughDir   = -viewDir;
     through      = crownSkyThrough(ormG.b, norm, viewDir);
     crownThrough = through>0.0;
     }
-  if(ownMaterial && !isGBufEye(diff4.a) && !crown && !foliage &&
-     materialSpecularWeight(orm.g, orm.b)>0.0 && (scene.viewFlags & VF_PROBE_SPECULAR)!=0u) {
+  if((ownMaterial || isSkin) && !isGBufEye(diff4.a) && !crown && !foliage &&
+     (isSkin || materialSpecularWeight(orm.g, orm.b)>0.0) && (scene.viewFlags & VF_PROBE_SPECULAR)!=0u) {
     probeSpecOn = true;
     reflDir     = reflect(-viewDir, norm);
     }
@@ -273,6 +275,12 @@ void main() {
     color += mix(sharpSky, sky, orm.g*orm.g) * materialEnvBrdf(vec3(EyeF0), orm.g, noV) * lid *
              clamp(skyVisibilitySum, 0.0, 1.0);
     } else
+  if(isSkin) {
+    if(ownMaterial)
+      color *= orm.r;
+    const vec3 envLight = probeSpecOn ? reflSum : colorSum.rgb;
+    color += skinEnvSpecular(linear, envLight, norm, viewDir, orm.g, ownMaterial) * ao;
+    } else
   if(ownMaterial) {
     color *= orm.r * (1.0 - orm.b);
     const float specW = materialSpecularWeight(orm.g, orm.b);
@@ -307,6 +315,9 @@ void main() {
     if(crown)
       color *= gbufCrownShade(ormG, diff4.a);
     }
+#else
+  if(isSkin)
+    color += skinEnvSpecular(linear, colorSum.rgb, norm, viewDir, 0.52, false) * ao;
 #endif
   color *= scene.exposure;
 #if defined(MATERIAL_MAPS)

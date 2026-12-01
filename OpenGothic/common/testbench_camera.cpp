@@ -956,6 +956,20 @@ bool cameraCommand(const CameraContext& ctx,const std::string& line,const std::v
       Renderer::benchDofStrength = a.size()>3 ? std::clamp(num(a, 3, 1.f), 0.1f, 2.5f) : 1.f;
       }
     }
+  else if(c=="sss" && a.size()>1) {
+    // sss off|on|default [widthCm] [strength]: control skin SSS live for same-frame A/B shots
+    bool on = true;
+    if(a[1]=="default") {
+      Renderer::benchSkinSss         = -1;
+      Renderer::benchSkinSssWidthCm  = 2.6f;
+      Renderer::benchSkinSssStrength = 1.f;
+      }
+    else if(SkinSss::parseSwitch(a[1], on)) {
+      Renderer::benchSkinSss         = on ? 1 : 0;
+      Renderer::benchSkinSssWidthCm  = a.size()>2 ? std::clamp(num(a, 2, 2.6f), 0.2f, 6.0f) : 2.6f;
+      Renderer::benchSkinSssStrength = a.size()>3 ? std::clamp(num(a, 3, 1.f), 0.f, 2.f) : 1.f;
+      }
+    }
   else if(c=="slowmo") {
     // slowmo <k>: the game runs k times slower than the video (1: normal); the game's sound is not recorded
     // while slowed (silence keeps the sound in step with the picture)

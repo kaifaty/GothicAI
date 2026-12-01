@@ -95,6 +95,7 @@ class Shaders {
     Tempest::RenderPipeline  reactiveView; // debug: the TAA reactive mask as the frame (OPENGOTHIC_TAA_REACTIVE_VIEW=1)
     Tempest::RenderPipeline  bloomDownKaris, bloomDown, bloomUp, bloomMix;
     Tempest::RenderPipeline  dofPrefilter, dofDilate, dofBokeh, dofFill, dofComposite;
+    Tempest::RenderPipeline  sssBlur;
 
     // AA
     Tempest::ComputePipeline cmaa2EdgeColor2x2Presets[uint32_t(AaPreset::PRESETS_COUNT)];

@@ -739,6 +739,13 @@ void mainGBuffer(vec4 t) {
     }
 #endif
 #endif
+#if (MESH_TYPE!=T_PFX)
+  if((bucket[bucketId].flags & BK_SSS)!=0u && (bucket[bucketId].flags & (BK_HAIR | BK_EYE))==0u) {
+    // Human skin (common.glsl, GBufSkinBits): works on both custom PBR skin and original HUM_HEAD_/HUM_BODY_NAKED,
+    // whether or not MATERIAL_MAPS is enabled.
+    outDiffuse.a = float(int(outDiffuse.a*255.0 + 0.5) | GBufSkinBits)/255.0;
+    }
+#endif
   // outNormal      = vec4(flatNormal()*0.5 + vec3(0.5), 1.0);
 #if DEBUG_DRAW
   outDiffuse.rgb *= debugColors[debugId%debugColors.length()];

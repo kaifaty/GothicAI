@@ -79,7 +79,7 @@ struct SceneDesc {
   // xyz the box's centre and w the cosine of its yaw; xyz its half size and w the sine; x the bedtime
   vec4  house[3*HOUSE_MAX];
   uint  grassGroundParts; // `grass ground <mask>` of the bench
-  uint  vsmPageOriginPad;
+  uint  viewFlags2;       // VF2_* below (viewFlags bits 16..31 belong to Grass::Part)
   ivec2 vsmPageOrigin;    // VsmSunGrid: mip-0 world-grid page origin for per-mip sun page alignment
   };
 
@@ -166,6 +166,9 @@ const uint VF_SURFACE_REFL = 0x8000; // pre-TAA traced PBR surface reflections r
 const uint VF_HIZ_NO_CANOPY = 0x100; // the occluder pass leaves the crowns of trees out, BK_CANOPY (graphics/hizoccluders.h)
 const uint VF_HAIR_DEBUG = 0x4; // hair pixels show the strand's direction as a colour instead of light (OPENGOTHIC_HAIR_DEBUG=1)
 
+// SceneDesc::viewFlags2 (viewFlags bits 16..31 are owned by Grass::PartViewMask)
+const uint VF2_SKIN_SSS = 0x1; // human skin subsurface scattering + dual-lobe sebum specular (skin_brdf.glsl, sss_blur.frag)
+
 const uint BK_SOLID = 0x1;
 const uint BK_SKIN  = 0x2;
 const uint BK_MORPH = 0x4;
@@ -192,6 +195,7 @@ const uint BK_TWO_SIDED_FLIP = 0x400000; // the side away from the winding is li
 const uint BK_CROWN = 0x800000; // a tree's crown: the openness of the vertex darkens it into the depth (lighting/crown_light.glsl)
 const uint BK_CANOPY = 0x1000000; // a tree's alpha-tested leaves: no occluder under VF_HIZ_NO_CANOPY (graphics/hizoccluders.h)
 const uint BK_OWN_MESH = 0x2000000; // coverage capture uses the indexed static replacements
+const uint BK_SSS = 0x4000000; // human skin: subsurface scattering bit into G-buffer (common.glsl, GBufSkinBits)
 
 // Strands in a shadow view: the first part of the list casts the shadow for all of it (the meshlets are dealt out
 // evenly, groommesh.cpp), each strand as wide as that part is small (strandShadowRibbon, vertex_process.glsl).

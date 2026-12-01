@@ -108,6 +108,7 @@ class Material final {
     bool                      hair             = false; // hair cards (materials.json): BK_HAIR
     bool                      strand           = false; // strands as ribbons (materials.json): BK_STRAND
     bool                      eye              = false; // an eyeball (materials.json): BK_EYE
+    bool                      skin             = false; // human skin (materials.json or HUM_HEAD_/HUM_BODY_NAKED): BK_SSS
     FoliageWind::Params       foliage;                 // leaves in the wind (materials.json): BK_FOLIAGE
     TwoSided                  twoSided         = TwoSided::Off; // both sides (materials.json): BK_TWO_SIDED, BK_TWO_SIDED_FLIP
     Grass::Params             grass;                   // a ground that grows grass (materials.json): BK_GRASS
