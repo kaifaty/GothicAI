@@ -64,8 +64,8 @@ float sampleCloudDensity(vec3 posM, float heightFrac, float isNight, vec4 cloudP
   const vec2  weatherUv = (posM.xz + windOff) / CloudWeatherTileM;
   const vec4  weather   = textureLod(weatherTex, weatherUv, 0.0);
 
-  // Fair weather leaves wide open sky windows; storms keep dramatic billow variation and silver breaks without saturating into a flat slab.
-  const float localCov  = clamp(mix(weather.r, 0.18 + weather.r * 0.82, storm), 0.0, 1.0);
+  // Fair weather leaves wide open sky windows; storms form cohesive Gothic storm banks with sculpted breaks.
+  const float localCov  = clamp(mix(weather.r, 0.26 + weather.r * 0.74, storm), 0.0, 1.0);
   const float nightTrim = mix(1.0, 0.78, isNight * (1.0 - storm));
   // Broaden cloud bases slightly so adjacent towers merge into realistic flat-bottomed cumulus ridges.
   const float baseMerge = (1.0 - heightFrac) * 0.14 * smoothstep(0.0, 0.12, heightFrac) * localCov;
@@ -91,13 +91,15 @@ float sampleCloudDensity(vec3 posM, float heightFrac, float isNight, vec4 cloudP
   if(d <= 0.001)
     return 0.0;
 
-  // High-frequency Worley erosion on cloud rims & storm undersides (skipped during empty-space probes & distant light steps).
+  // High-frequency 64^3 Worley erosion + turbulent curl-wisp perturbation on cloud rims & storm undersides.
   if(!cheap) {
     const vec3  detUvw = (posM + vec3(windOff.x * 1.15, heightFrac * 240.0, windOff.y * 1.15)) * CloudDetailScale;
-    const vec3  det    = textureLod(detailTex, detUvw, 0.0).rgb;
+    const vec4  det    = textureLod(detailTex, detUvw, 0.0);
     const float detFbm = det.r * 0.625 + det.g * 0.25 + det.b * 0.125;
-    const float detMod = mix(detFbm, 1.0 - detFbm, clamp(heightFrac * 3.0, 0.0, 1.0));
-    d = clamp(cloudRemap(d, detMod * 0.36, 1.0, 0.0, 1.0), 0.0, 1.0);
+    // Turbulent curl channel (det.a) organically ruffles rims and breaks up smooth silhouette blobs.
+    const float curl   = (det.a - 0.5) * mix(0.22, 0.30, storm) * smoothstep(0.06, 0.55, heightFrac);
+    const float detMod = clamp(mix(detFbm, 1.0 - detFbm, clamp(heightFrac * 3.0, 0.0, 1.0)) + curl, 0.0, 1.0);
+    d = clamp(cloudRemap(d, detMod * 0.38, 1.0, 0.0, 1.0), 0.0, 1.0);
     }
 
   // Height density profile: crisp flat base, calibrated optical thickness so storm rays sculpt 3D relief instead of saturating.
@@ -153,6 +155,7 @@ vec4 raymarchVolumetricClouds(vec3 camPosM, vec3 rayDir, vec3 sunDir, float isNi
                               vec4 cloudParams, vec4 cloudWind,
                               in sampler2D skyLUT, in sampler2D tLUT,
                               in sampler2D weatherTex, in sampler3D shapeTex, in sampler3D detailTex,
+                              in sampler2D cirrusTex,
                               float jitter, int maxSteps, int lightSteps) {
   if(cloudParams.w < 0.5)
     return vec4(0.0, 0.0, 0.0, 1.0);
@@ -201,10 +204,10 @@ vec4 raymarchVolumetricClouds(vec3 camPosM, vec3 rayDir, vec3 sunDir, float isNi
   const vec3  skyMid      = textureSkyLUT(skyLUT, planetRo, normalize(vec3(rayDir.x, 0.30, rayDir.z)), sunDir);
   const vec3  skyHorizon  = textureSkyLUT(skyLUT, planetRo, normalize(vec3(rayDir.x, max(rayDir.y, 0.01), rayDir.z)), sunDir);
   const float nightDim    = mix(1.0, 0.55, isNight * (1.0 - storm));
-  const vec3  ambientTop  = (skyZenith * 0.55 + skyMid * 0.45) * mix(1.12, 1.25, storm) * nightDim;
-  // Cloud undersides receive cooler slate bounce in storms; bright soft sky/ground bounce on sunny days
-  const vec3  groundTint  = mix(vec3(0.76, 0.78, 0.82), vec3(0.58, 0.62, 0.68), storm);
-  const vec3  ambientBot  = skyMid * groundTint * mix(0.86, 0.95, storm) * nightDim;
+  const vec3  ambientTop  = (skyZenith * 0.55 + skyMid * 0.45) * mix(1.12, 1.22, storm) * nightDim;
+  // Cloud undersides keep deep Gothic maritime blue-slate bounce in storms; soft bright bounce on sunny days
+  const vec3  groundTint  = mix(vec3(0.76, 0.78, 0.82), vec3(0.56, 0.64, 0.76), storm);
+  const vec3  ambientBot  = skyMid * groundTint * mix(0.86, 0.96, storm) * nightDim;
 
   // Adaptive step sizing across the intersected chord
   const float rayLen      = tEnd - tStart;
@@ -259,10 +262,10 @@ vec4 raymarchVolumetricClouds(vec3 camPosM, vec3 rayDir, vec3 sunDir, float isNi
       // Direct sunlight (4*pi phase normalisation -> crisp sunlit white tops over blue sky) + sky/ground ambient bounce.
       // Droplets scatter rather than absorb; storms carve slate-grey bellies against brighter silver breaks.
       const vec3  ambCol     = mix(ambientBot, ambientTop, smoothstep(0.0, 0.80, hFrac));
-      const float stormRelief = mix(1.0, mix(0.45, 1.65, exp(-lightTau * 0.25)), storm);
+      const float stormRelief = mix(1.0, mix(0.62, 1.48, exp(-lightTau * 0.24)), storm);
       const float ambOcc     = mix(0.58, 1.0, exp(-lightTau * 0.30)) * stormRelief;
-      const vec3  albedo     = mix(vec3(0.98), vec3(0.86, 0.89, 0.94), storm * (1.0 - hFrac * 0.45));
-      const vec3  S          = albedo * (directFlux * (ms * 10.5) + ambCol * (ambOcc * mix(0.72, 0.88, storm)));
+      const vec3  albedo     = mix(vec3(0.98), vec3(0.86, 0.90, 0.96), storm * (1.0 - hFrac * 0.45));
+      const vec3  S          = albedo * (directFlux * (ms * 10.5) + ambCol * (ambOcc * mix(0.72, 0.90, storm)));
 
       // Analytical energy-conserving segment integration (Hillaire 2016)
       const vec3  S_int  = S * (1.0 - stepTr);
@@ -279,14 +282,14 @@ vec4 raymarchVolumetricClouds(vec3 camPosM, vec3 rayDir, vec3 sunDir, float isNi
     t += dt;
     }
 
-  // High-altitude cirrus wisps above cumulus layer (1 cheap tap when sky gaps are visible)
+  // High-altitude crisp 1024^2 cirrus wisps above cumulus layer (1 cheap tap when sky gaps are visible)
   if(transmittance > 0.04 && rayDir.y > 0.04) {
     const vec2 hitCirrus = cloudIntersectShell(planetRo, rayDir, RPlanet + CirrusHeightM);
     if(hitCirrus.y > 0.0 && hitCirrus.y < CloudMaxDistM * 1.4) {
       const vec2  cPos   = camPosM.xz + rayDir.xz * hitCirrus.y + cloudWind.xy * 1.45;
-      const float cMask  = textureLod(weatherTex, cPos / (CloudWeatherTileM * 1.8), 0.0).a;
-      // Cirrus is delicate and brightest in clear/sunset skies, hidden under overcast storm
-      const float cAlpha = cMask * 0.22 * (1.0 - storm * 0.85) * smoothstep(0.04, 0.22, rayDir.y);
+      const float cMask  = textureLod(cirrusTex, cPos / (CloudWeatherTileM * 1.6), 0.0).r;
+      // Cirrus is crisp and delicate in clear/sunset skies, hidden under overcast storm
+      const float cAlpha = cMask * 0.26 * (1.0 - storm * 0.85) * smoothstep(0.04, 0.20, rayDir.y);
       if(cAlpha > 0.002) {
         const float cPhase = cloudDualPhase(cosTheta, 0.70);
         const vec3  cLight = directFlux * (cPhase * 9.5) + ambientTop * 0.60;

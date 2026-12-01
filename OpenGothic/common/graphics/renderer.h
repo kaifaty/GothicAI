@@ -437,7 +437,7 @@ class Renderer final {
       bool                   cloudNoiseInitialized = false;
       Tempest::Attachment    transLut, multiScatLut, viewLut, viewCldLut;
       Tempest::Attachment    volLight; // half-res volumetric point-light scattering buffer (lazy)
-      Tempest::StorageImage  cloudShape3D, cloudDetail3D, cloudWeather2D;
+      Tempest::StorageImage  cloudShape3D, cloudDetail3D, cloudWeather2D, cloudCirrus2D;
       Tempest::Attachment    cloudRaw, cloudHistory[2];
       uint8_t                cloudCur              = 0;
       uint32_t               cloudFrame            = 0;

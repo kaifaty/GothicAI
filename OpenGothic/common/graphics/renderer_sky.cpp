@@ -61,6 +61,7 @@ void Renderer::prepareSky(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldVi
     sky.cloudShape3D   = device.image3d(TextureFormat::RGBA8, 128, 128, 128);
     sky.cloudDetail3D  = device.image3d(TextureFormat::RGBA8, 32,  32,  32);
     sky.cloudWeather2D = device.image2d(TextureFormat::RGBA8, 256, 256);
+    sky.cloudCirrus2D  = device.image2d(TextureFormat::R8,   1024, 1024);
 
     cmd.setDebugMarker("Cloud-noise-gen");
     cmd.setFramebuffer({});
@@ -75,6 +76,10 @@ void Renderer::prepareSky(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldVi
     cmd.setBinding(0, sky.cloudWeather2D);
     cmd.setPipeline(shaders.cloudWeatherGen);
     cmd.dispatchThreads(256, 256);
+
+    cmd.setBinding(0, sky.cloudCirrus2D);
+    cmd.setPipeline(shaders.cloudCirrusGen);
+    cmd.dispatchThreads(1024, 1024);
     }
 
   if(!sky.lutIsInitialized) {
@@ -127,13 +132,15 @@ void Renderer::prepareSky(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldVi
   cmd.setBinding(5, *wview.sky().cloudsNight().lay[1], Sampler::trillinear());
   cmd.setBinding(6, sky.transLut, sky.sampler);
   if(sky.cloudNoiseInitialized) {
-    cmd.setBinding(7, sky.cloudWeather2D, Sampler::bilinear());
-    cmd.setBinding(8, sky.cloudShape3D,   Sampler::bilinear());
-    cmd.setBinding(9, sky.cloudDetail3D,  Sampler::bilinear());
+    cmd.setBinding(7,  sky.cloudWeather2D, Sampler::bilinear());
+    cmd.setBinding(8,  sky.cloudShape3D,   Sampler::bilinear());
+    cmd.setBinding(9,  sky.cloudDetail3D,  Sampler::bilinear());
+    cmd.setBinding(10, sky.cloudCirrus2D,  Sampler::bilinear());
     } else {
-    cmd.setBinding(7, Resources::fallbackBlack(),   Sampler::bilinear());
-    cmd.setBinding(8, Resources::fallbackImage3d(), Sampler::bilinear());
-    cmd.setBinding(9, Resources::fallbackImage3d(), Sampler::bilinear());
+    cmd.setBinding(7,  Resources::fallbackBlack(),   Sampler::bilinear());
+    cmd.setBinding(8,  Resources::fallbackImage3d(), Sampler::bilinear());
+    cmd.setBinding(9,  Resources::fallbackImage3d(), Sampler::bilinear());
+    cmd.setBinding(10, Resources::fallbackBlack(),   Sampler::bilinear());
     }
   cmd.setPushData(&sz, sizeof(sz));
   cmd.setPipeline(shaders.skyViewCldLut);
@@ -177,6 +184,7 @@ void Renderer::prepareClouds(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Worl
   cmd.setBinding(4, sky.cloudWeather2D, Sampler::bilinear());
   cmd.setBinding(5, sky.cloudShape3D,   Sampler::bilinear());
   cmd.setBinding(6, sky.cloudDetail3D,  Sampler::bilinear());
+  cmd.setBinding(7, sky.cloudCirrus2D,  Sampler::bilinear());
   cmd.setPushData(&push, sizeof(push));
   cmd.setPipeline(shaders.cloudMarch);
   cmd.draw(nullptr, 0, 3);
@@ -210,10 +218,13 @@ void Renderer::drawFog(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Worl
       cmd.setBinding(1, sky.fogLut3D, Sampler::bilinear(ClampMode::ClampToEdge));
       cmd.setBinding(2, zbuffer, Sampler::nearest()); // NOTE: wanna here depthFetch from gles2
       cmd.setBinding(3, scene.uboGlobal[SceneGlobals::V_Main]);
-      if(hasCloud)
+      if(hasCloud) {
         cmd.setBinding(6, sky.cloudHistory[sky.cloudCur^1], Sampler::nearest(ClampMode::ClampToEdge));
-      else
+        cmd.setBinding(7, sky.cloudWeather2D,               Sampler::bilinear());
+        } else {
         cmd.setBinding(6, Resources::fallbackBlack(), Sampler::nearest(ClampMode::ClampToEdge));
+        cmd.setBinding(7, Resources::fallbackBlack(), Sampler::bilinear());
+        }
       cmd.setPipeline(shaders.fog);
       break;
       }
@@ -223,10 +234,13 @@ void Renderer::drawFog(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Worl
       cmd.setBinding(2, zbuffer,        Sampler::nearest());
       cmd.setBinding(3, scene.uboGlobal[SceneGlobals::V_Main]);
       cmd.setBinding(4, sky.occlusionLut);
-      if(hasCloud)
+      if(hasCloud) {
         cmd.setBinding(6, sky.cloudHistory[sky.cloudCur^1], Sampler::nearest(ClampMode::ClampToEdge));
-      else
+        cmd.setBinding(7, sky.cloudWeather2D,               Sampler::bilinear());
+        } else {
         cmd.setBinding(6, Resources::fallbackBlack(), Sampler::nearest(ClampMode::ClampToEdge));
+        cmd.setBinding(7, Resources::fallbackBlack(), Sampler::bilinear());
+        }
       // under GI with the sky seen from the camera (renderer_fogsky.cpp); the pipeline as before elsewhere
       const bool skyVis = fogSkyActive() && !scene.rtScene.tlas.isEmpty();
       cmd.setPipeline(skyVis ? shaders.fog3dHQSky : shaders.fog3dHQ);

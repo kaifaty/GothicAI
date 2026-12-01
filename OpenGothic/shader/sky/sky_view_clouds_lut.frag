@@ -27,6 +27,7 @@ layout(binding  = 6) uniform sampler2D tLUT;
 layout(binding  = 7) uniform sampler2D weatherTex;
 layout(binding  = 8) uniform sampler3D shapeTex;
 layout(binding  = 9) uniform sampler3D detailTex;
+layout(binding  = 10) uniform sampler2D cirrusTex;
 
 layout(location = 0) out vec4 outColor;
 
@@ -76,7 +77,7 @@ void main() {
       const vec4  cld     = raymarchVolumetricClouds(camPosM, normalize(rayDir), scene.sunDir,
                                                      scene.isNight, scene.GSunIntensity,
                                                      scene.cloudParams, scene.cloudWind,
-                                                     skyLUT, tLUT, weatherTex, shapeTex, detailTex,
+                                                     skyLUT, tLUT, weatherTex, shapeTex, detailTex, cirrusTex,
                                                      jitter, 18, 3);
       sky   = sky * cld.a + cld.rgb;
       cldTr = cld.a;

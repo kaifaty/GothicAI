@@ -46,7 +46,7 @@ vec3 stormFogTint(vec3 c, float storm) {
   if(storm <= 0.001)
     return c;
   const float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  return mix(c, vec3(lum) * vec3(0.92, 0.96, 1.03), storm * 0.55) * mix(1.0, 0.65, storm);
+  return mix(c, vec3(lum) * vec3(0.88, 0.94, 1.06), storm * 0.22) * mix(1.0, 0.72, storm);
   }
 
 void raymarchScattering(vec3 pos, vec3 rayDir, vec3 sunDir, float tMax, float airEnd, int numScatteringSteps) {
@@ -55,8 +55,8 @@ void raymarchScattering(vec3 pos, vec3 rayDir, vec3 sunDir, float tMax, float ai
   const float phaseRayleigh = rayleighPhase(-cosTheta);
   const float baseClouds    = textureLod(cloudsLUT, vec2(scene.isNight,0), 0).a;
   const float storm         = scene.cloudParams.z * scene.cloudParams.w;
-  // Match sky_view_lut.frag storm haze so horizon mist transitions seamlessly into storm clouds.
-  const float clouds        = clamp(mix(baseClouds, max(baseClouds, 0.24), storm), 0.0, 0.50);
+  // Keep near/midground crisp and faithful to Gothic timber/stone contrast (no milky foreground veil in rain).
+  const float clouds        = clamp(mix(baseClouds, max(baseClouds, 0.06), storm), 0.0, 0.45);
 
   vec3  transmittance   = vec3(1.0);
 #if defined(SEPARABLE)

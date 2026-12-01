@@ -986,7 +986,15 @@ void volumetricCloudsMath() {
   require(shStorm >= 0.15f && shStorm < shClear, "storm cloud shadow darkens direct sun further");
   require(shLow > shClear, "low grazing sun fades cloud shadows smoothly");
 
-  // 5. Switch parser.
+  // 5. Volumetric cloud god-ray (crepuscular shaft) multiplier.
+  require(VolumetricClouds::cloudShaftFactor(0.95f, -0.05f, 0.3f) == 1.0f, "no cloud god-rays below horizon");
+  const float shaftLit   = VolumetricClouds::cloudShaftFactor(0.95f, 0.25f, 1.0f);
+  const float shaftShade = VolumetricClouds::cloudShaftFactor(0.95f, 0.25f, 0.30f);
+  const float shaftSide  = VolumetricClouds::cloudShaftFactor(0.0f,  0.25f, 1.0f);
+  require(shaftLit > 1.35f && shaftSide == 1.0f && shaftShade <= 0.31f,
+          "sun-aligned cloud gaps boost crepuscular shafts while shadowed columns stay dark");
+
+  // 6. Switch parser.
   bool on = false;
   require(VolumetricClouds::parseSwitch("on", on) && on && VolumetricClouds::parseSwitch("0", on) && !on,
           "clouds switch parser");
