@@ -22,10 +22,8 @@ bool MdlVisual::updateGaze(Npc& npc, uint64_t dt) {
     return false;
     }
 
-  const float a = npc.rotationRad();
   Gaze::Input in;
   in.dt      = dt;
-  in.forward = {std::cos(a), 0, std::sin(a)};
   in.talk    = {gestures.head().pitch, gestures.head().yaw, gestures.head().roll};
   // its hands gesture as it speaks: the head is not the gesture's (updateGestures)
   in.steady  = Gaze::holdsGestureHead() && npc.world().tickCount()<gestureHead;
@@ -35,6 +33,11 @@ bool MdlVisual::updateGaze(Npc& npc, uint64_t dt) {
   // the eyes of an own head look there too (updateEyes)
   lookSource = Gaze::isEnabled() ? in.source : Gaze::Source::None;
   lookAt     = in.target;
+  if(!npc.isPlayer() && &npc!=Gaze::probeNpc && in.source==Gaze::Source::None &&
+     !in.steady && in.talk.x==0.f && in.talk.y==0.f && in.talk.z==0.f && gaze.isIdle())
+    return false;
+  const float a = npc.rotationRad();
+  in.forward = {std::cos(a), 0, std::sin(a)};
   // thinking of an answer: the eyes go aside and up from the one it talks to (TalkGestures); with eyes of its
   // own the head goes only a part of the way
   if(const auto& as = gestures.eyesAside(); as.weight>0.f && in.source==Gaze::Source::Talk) {
@@ -75,16 +78,18 @@ bool MdlVisual::updateLean(Npc& npc, uint64_t dt) {
     }
 
   // on the ground, going somewhere; four legs turn and climb their own way (FootIk)
-  const float a  = npc.rotationRad();
   const auto  bs = npc.bodyStateMasked() & BS_MAX;
   Lean::Input in;
   in.dt       = dt;
-  in.position = npc.position();
-  in.forward  = {std::cos(a), 0, std::sin(a)};
   const bool ground = !npc.isDown() && !npc.isInAir() && !npc.isSwim() && !npc.isDive() && !npc.isSlide() &&
                       npc.interactive()==nullptr && !pose.footIk().isQuadruped();
   in.active   = (bs==(BS_WALK & BS_MAX) || bs==BS_RUN || bs==BS_SPRINT || bs==(BS_SNEAK & BS_MAX)) && ground;
   in.grounded = in.active || (bs==(BS_STAND & BS_MAX) && ground);
+  if(!in.active && !in.grounded && !lean.isActive() && !npc.isPlayer() && &npc!=Lean::probeNpc)
+    return false;
+  const float a  = npc.rotationRad();
+  in.position = npc.position();
+  in.forward  = {std::cos(a), 0, std::sin(a)};
   const bool changed = pose.updateLean(in);
   if(npc.isPlayer())
     lean.probe(Lean::playerProbe);
@@ -109,12 +114,19 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
   // drawing the bow at the target (a crossbow, a spell): where the shot leaves to, as World shoots it.
   // From where the bow is held in the stance, not from the hand: the turn moves the hand, the aim would
   // chase itself (straight down most of all)
-  const float a  = npc.rotationRad();
-  const auto  bs = npc.bodyStateMasked() & BS_MAX;
   const auto  ws = npc.weaponState();
   const Npc*  t  = npc.target();
   // aimed by hand (game/archery): at the crosshair, else at the target
   const bool  manual = npc.hasManualAim();
+  const bool  mayAim = (manual || ((t!=nullptr && t!=&npc) &&
+                                   (ws==WeaponState::Bow || ws==WeaponState::CBow || ws==WeaponState::Mage))) && !npc.isDown();
+  if(!mayAim && !npc.isPlayer() && &npc!=Aim::probeNpc &&
+     !pose.aimWalk().isActive() && !aim.isActive() && !pose.bowDrawIk().isActive() &&
+     pose.quiverHandIk().weight()<=0.f && quiverHand<=0.f && !stringByHand &&
+     npc.archer().stage()==Archer::Lowered)
+    return false;
+  const float a  = npc.rotationRad();
+  const auto  bs = npc.bodyStateMasked() & BS_MAX;
   Aim::Input in;
   in.dt      = dt;
   in.forward = {std::cos(a), 0, std::sin(a)};
@@ -320,6 +332,8 @@ bool MdlVisual::updateFlinch(Npc& npc, uint64_t dt) {
       Flinch::subjectProbe = Flinch::Probe();
     return false;
     }
+  if(!fl.isActive() && !npc.isPlayer() && &npc!=Flinch::probeNpc)
+    return false;
   const float a = npc.rotationRad();
   Flinch::Input in;
   in.dt       = dt;
@@ -359,6 +373,8 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
   Reach::Input in;
   in.dt     = dt;
   in.active = wall.hands && !wall.person && wall.normal!=Vec3();
+  if(!in.active && !rc.isActive() && !npc.isPlayer() && &npc!=Reach::probeNpc)
+    return false;
   if(in.active) {
     // a hand is free when it holds nothing: a weapon drawn, a torch, a thing in use take theirs
     const auto ws   = npc.weaponState();

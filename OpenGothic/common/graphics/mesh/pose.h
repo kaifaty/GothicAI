@@ -328,6 +328,7 @@ class Pose final {
     uint8_t                         hasEvents = 0;
     uint8_t                         isFlyCombined = 0;
     uint8_t                         hasTransitions = 0;
+    uint8_t                         hasPfx = 0;
     std::vector<std::pair<std::string,float>> speeds; // setAnimSpeed
     bool                            logicalInputEnabled=false;
     std::vector<LogicalInput>       logicalInputQueue;

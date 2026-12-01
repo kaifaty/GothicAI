@@ -255,6 +255,8 @@ class WorldObjects final {
     void invalidateNpcOrder();
     void refreshSocietyDispatch();
     void noteNpcCellChange(Npc& npc);
+    void noteInteractiveWake(Interactive& obj);
+    void noteInteractiveTickActive(Interactive& obj);
     void refreshNpcCells();
     void updateNpcCell(Npc& npc);
     void collectLatePoses(const AnimationLod::View& view, bool persistent);
@@ -296,7 +298,8 @@ class WorldObjects final {
     std::optional<std::pair<ChunkId,ChunkId>> npcTierFocus;
     std::optional<Tempest::Vec3> npcPolicyPosition;
     std::unordered_set<Npc*> npcTierChanges, npcPolicyChanges, npcNearMembers, npcCombat, npcBodyCandidates;
-    std::vector<Npc*> npcSpatialOrder;
+    std::vector<Npc*> npcSpatialOrder, npcBodyCandidatesOrder, animLodPinned;
+    bool npcBodyCandidatesDirty = true;
     static bool npcSimulationFixtureActive();
     static bool isFrozenWorld();
     void orderNpcCandidates(const std::unordered_set<Npc*>& candidates);
@@ -378,6 +381,11 @@ class WorldObjects final {
     std::vector<std::unique_ptr<Vob>>  rootVobs;
 
     SpaceIndex<Interactive>            interactiveObj;
+    std::mutex                         interactiveWakeLock;
+    std::vector<Interactive*>          activeTickInteractives;
+    std::vector<Interactive*>          activeAnimInteractives;
+    std::vector<Interactive*>          pendingWakeTick;
+    std::vector<Interactive*>          pendingWakeAnim;
     SpaceIndex<Item>                   items;
 
     std::vector<StaticObj*>            objStatic;

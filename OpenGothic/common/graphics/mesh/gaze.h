@@ -80,6 +80,7 @@ class Gaze final {
     void           setSkeleton(const Skeleton* sk);
     bool           isValid() const { return valid; }
     bool           isActive() const { return weight>0.f; }
+    bool           isIdle() const { return weight<=0.f && steadyW<=0.f && talk.x==0.f && talk.y==0.f && talk.z==0.f && !tracking; }
     uint32_t       shiftCount() const { return shifts; }  // the eyes went elsewhere: to a partner, away, a jump (a blink comes then)
 
     // Moves the smoothed state toward the input; true if the pose has to be rebuilt

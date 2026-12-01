@@ -267,11 +267,18 @@ void Interactive::setVisual(const asset::VirtualObject& vob) {
   setAnim(Interactive::Active); // setup default anim
   }
 
+void Interactive::wake() {
+  parked.store(false,std::memory_order_relaxed);
+  animStatic.store(false,std::memory_order_relaxed);
+  world.noteInteractiveWake(*this);
+  }
+
 void Interactive::updateAnimation(uint64_t dt) {
   if(animStatic.load(std::memory_order_relaxed))
     return;
   if(visual.updateAnimation(nullptr,this,world,dt,false)) {
     animChanged = true;
+    world.noteInteractiveTickActive(*this);
     return;
     }
   if(parked.load(std::memory_order_relaxed) && visual.isStaticIdle())

@@ -319,7 +319,27 @@ bool MdlVisual::bindBodyRig() {
   return true;
   }
 
+void MdlVisual::beginBodyPoseBatch() {
+  deferBodyPose = true;
+  bodyPoseDirty = false;
+  }
+
+void MdlVisual::endBodyPoseBatch(const Npc* npc) {
+  if(!deferBodyPose)
+    return;
+  deferBodyPose = false;
+  if(bodyPoseDirty) {
+    bodyPoseDirty = false;
+    FrameProfile::Scope timing(FrameProfile::Zone::PaletteCpu,FrameProfile::watchedActor(npc));
+    pushBodyPose();
+    }
+  }
+
 void MdlVisual::pushBodyPose() {
+  if(deferBodyPose) {
+    bodyPoseDirty = true;
+    return;
+    }
   const Matrix4x4* source = renderedPose.empty() ? skInst->transform() : renderedPose.data();
   if(bodyRig==nullptr) {
     view.setPose(pos,source);
@@ -1047,6 +1067,11 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
     const float halt = npc!=nullptr ? npc->wallReach().press : 0.f;
     pose.setHalt(halt>0.f ? solver.solveAnim(AnimationSolver::Idle,npc->weaponState(),npc->walkMode(),pose) : nullptr,halt);
   }
+  if(npc!=nullptr) {
+    pose.bowDrawIk().setTrackMetrics(npc->isPlayer());
+    pose.aimIk().setTrackMetrics(npc->isPlayer() || npc==Aim::probeNpc);
+    pose.footIk().setCaptureAnkles(!npc->usesSimplifiedMovement());
+    }
   const bool changed=[&] { FrameProfile::Scope timing(FrameProfile::Zone::PoseCpu,FrameProfile::watchedActor(npc));
     return pose.update(tickCount, force); }();
   if(npc!=nullptr && npc->isPlayer()) {
@@ -1082,8 +1107,12 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
     }
 
   if(changed || handsMoved) {
-    FrameProfile::Scope timing(FrameProfile::Zone::PaletteCpu,FrameProfile::watchedActor(npc));
-    pushBodyPose();
+    if(deferBodyPose) {
+      bodyPoseDirty = true;
+      } else {
+      FrameProfile::Scope timing(FrameProfile::Zone::PaletteCpu,FrameProfile::watchedActor(npc));
+      pushBodyPose();
+      }
     }
   return changed || handsMoved;
   }

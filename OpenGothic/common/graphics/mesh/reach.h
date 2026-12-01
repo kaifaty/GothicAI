@@ -70,6 +70,7 @@ class Reach final {
 
     void   setSkeleton(const Skeleton* sk);
     bool   isValid() const { return valid; }
+    bool   isActive() const { return arms[0].w>0.f || arms[1].w>0.f || arms[0].has || arms[1].has; }
     // the shoulder joint of an arm (0 left, 1 right) in a pose
     size_t upperBone(size_t arm) const { return arms[arm].upper; }
     // the arm is on its way to a surface or on it

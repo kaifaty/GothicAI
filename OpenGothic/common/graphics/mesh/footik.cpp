@@ -553,6 +553,8 @@ bool FootIk::update(const Input& in) {
 void FootIk::apply(Matrix4x4* tr, size_t numBones, float floor, const Vec3& bodyOffset, AimWalk* walk) {
   if(!valid)
     return;
+  if(!captureAnkles && weight<=0.f && length(bodyOffset)<=0.f && !probing && logLevel<2)
+    return;
   for(size_t i=0; i<numLegs; ++i) {
     auto& c = legs[i];
     if(c.thighTree.empty() || c.thighTree.back()>=numBones)

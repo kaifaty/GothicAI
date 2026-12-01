@@ -221,6 +221,8 @@ class MdlVisual final {
     float                          aimTrackError() const;
 
     bool                           isStanding() const;
+    void                           beginBodyPoseBatch();
+    void                           endBodyPoseBatch(const Npc* npc);
 
     bool                           hasAnim(AnimationSolver::Anim a, WeaponState st, WalkBit wlk) const;
     bool                           hasAnim(std::string_view scheme) const;
@@ -473,6 +475,8 @@ class MdlVisual final {
     std::vector<Tempest::Matrix4x4> renderedPose;
     std::vector<uint8_t>           renderedMask;
     const RenderRig*               bodyRig = nullptr;  // the body's render skeleton, its palette as last solved
+    bool                           deferBodyPose = false;
+    bool                           bodyPoseDirty = false;
     float                          rigHold = 0, rigWorld = 0;  // its arms (RenderRig::Hands), eased towards the npc's state
     RenderRig::Gait                rigGait, rigGaitNow;        // its legs' memory: as the last frame left it, as this one has it
     float                          rigStep = 0;                // seconds of this frame

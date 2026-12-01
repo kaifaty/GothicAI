@@ -1,5 +1,6 @@
 #include "worldobjects.h"
 
+#include <algorithm>
 #include "world/animationlod.h"
 #include "world/animationtail.h"
 #include "world/benchhooks.h"
@@ -85,11 +86,40 @@ void WorldObjects::updateAnimationTail(uint64_t dt, const Npc* player, bool skip
 
   if(!frozen) {
     FrameProfile::Scope interactive(FrameProfile::Zone::InteractiveAnimation);
+    bool added = false;
+    {
+      std::lock_guard guard(interactiveWakeLock);
+      if(!pendingWakeAnim.empty()) {
+        activeAnimInteractives.insert(activeAnimInteractives.end(),pendingWakeAnim.begin(),pendingWakeAnim.end());
+        pendingWakeAnim.clear();
+        added = true;
+        }
+      }
+    if(added && activeAnimInteractives.size()>1) {
+      std::sort(activeAnimInteractives.begin(),activeAnimInteractives.end(),[](const Interactive* a,const Interactive* b){
+        return a->interactiveOrderIndex<b->interactiveOrderIndex;
+        });
+      }
     AnimationLod::beginPass();
-    for(auto& i:interactiveObj)
+    const size_t n = activeAnimInteractives.size();
+    for(size_t idx=0; idx<n; ++idx) {
+      auto* i = activeAnimInteractives[idx];
       if(!i->isAnimStatic())
         i->updateAnimation(dt);
+      }
     AnimationLod::endPass();
+    size_t write = 0;
+    for(size_t idx=0; idx<activeAnimInteractives.size(); ++idx) {
+      auto* i = activeAnimInteractives[idx];
+      if(i->isAnimStatic()) {
+        i->inActiveAnim.store(false,std::memory_order_release);
+        if(!i->isAnimStatic() && !i->inActiveAnim.exchange(true,std::memory_order_acq_rel))
+          activeAnimInteractives[write++] = i;
+        continue;
+        }
+      activeAnimInteractives[write++] = i;
+      }
+    activeAnimInteractives.resize(write);
     }
 
   // Audit the previous prediction after the body has advanced, then consume

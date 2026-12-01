@@ -1219,7 +1219,10 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     gtime                          walkWorldDeadline = gtime::endOfTime();
     uint64_t                       societyWalkPoseClock = 0;
     uint32_t                       societyDispatchIndex = uint32_t(-1);
-    bool                           npcCellChangePending = false;
+    std::atomic<bool>              npcCellChangePending{false};
+    bool                           inNpcCellMembers = false;
+    bool                           cellDeferred = false;
+    Tempest::Vec3                  cellLo{}, cellHi{};
     bool                           animLodTargeted = false;
     uint32_t                       animLodSeed = 0;
     NpcSimTick::State              simTickState;

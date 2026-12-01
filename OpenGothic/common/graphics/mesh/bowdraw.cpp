@@ -421,6 +421,11 @@ void BowDraw::measureHead(const Matrix4x4* tr, size_t numBones) {
   }
 
 void BowDraw::apply(Matrix4x4* tr, size_t numBones) {
+  if(!trackMetrics && !active && !holding && !(align>0.f) && !(weight>0.f) && !(relBack*relFade>0.f)) {
+    ownStarted = false;
+    seen       = Vec3();
+    return;
+    }
   implApply(tr,numBones);
   measureHead(tr,numBones);
   measureReload(tr,numBones);

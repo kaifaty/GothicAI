@@ -169,6 +169,8 @@ class BowDraw final {
     // is in the tube; -1: none (the quiver's lift follows it)
     float          drawOut() const { return drawn; }
     bool           arrowInHand() const { return inHand; }
+    bool           isActive() const { return active || holding || align>0.f || weight>0.f || relBack*relFade>0.f || followT<FollowTime || kickK>0.f || settleK<1.f; }
+    void           setTrackMetrics(bool v) { trackMetrics = v; }
     static constexpr float TipDepth = 66.f;
 
     // Moves the smoothed state toward the input; true if the pose has to be rebuilt
@@ -302,4 +304,5 @@ class BowDraw final {
     float               travel = 0;
     float               miss   = 0;
     float               shown  = 1;  // the string drawn as shown, 0..1
+    bool                trackMetrics = true;
   };

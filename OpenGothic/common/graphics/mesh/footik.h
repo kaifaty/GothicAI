@@ -96,6 +96,7 @@ class FootIk final {
     void           setSkeleton(const Skeleton* sk);
     bool           isValid() const { return valid; }
     bool           isQuadruped() const { return valid && quadruped; }
+    void           setCaptureAnkles(bool v) { captureAnkles = v; }
 
     float          legScale() const { return scale; }
     auto           mkGroundInput(Input in, const DynamicWorld& physics, const Tempest::Matrix4x4& obj,
@@ -164,6 +165,7 @@ class FootIk final {
     float    dbgLimit   = 0;
     float    weight     = 0;
     bool     valid      = false;
+    bool     captureAnkles = true;
     uint64_t logTimer   = 0;
     uint64_t logTime    = 0;
   };
