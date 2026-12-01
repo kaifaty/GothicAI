@@ -32,6 +32,7 @@
 
 class StaticMesh;
 class ProtoMesh;
+struct GltfHeadMesh;
 class HairAsset;
 class Skeleton;
 class Animation;
@@ -308,9 +309,11 @@ class Resources final {
     static const ProtoMesh*          loadCharacterHead(std::string_view instance);
     // the strands of that head (characters.json "groom"), nullptr without them
     static const ProtoMesh*          loadCharacterGroom(std::string_view instance);
-    // shared GRM2/GRM1 SSBO hair asset (Phase H0, cached by path across NPCs)
-    static const HairAsset*          loadCharacterHairAsset(std::string_view instance);
-    static const HairAsset*          loadHairAsset(const std::filesystem::path& path);
+    // shared GRM2/GRM1 SSBO hair asset (Phase H0/H1, cached by path across NPCs)
+    static const HairAsset*          loadCharacterHairAsset(std::string_view instance,
+                                                            const GltfHeadMesh* headForAutoBind = nullptr);
+    static const HairAsset*          loadHairAsset(const std::filesystem::path& path,
+                                                   const GltfHeadMesh* headForAutoBind = nullptr);
     // All static visual readers share the selected base and content overrides.
     // colors: COLOR_0 of the own GLB for PackedMesh (gltfmeshcolor.h); left empty for a mesh without it
     static asset::StaticMesh loadVisualMesh(std::string_view name, bool* replaced = nullptr,

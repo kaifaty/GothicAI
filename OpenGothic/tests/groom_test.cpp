@@ -3,6 +3,7 @@
 
 #include "graphics/hair/hairformat.h"
 #include "graphics/hair/hairlod.h"
+#include "graphics/hair/hairskin.h"
 
 #include <cmath>
 #include <cstdint>
@@ -249,6 +250,177 @@ void testLod2DAndRoughness() {
     }
   }
 
+void testSkinAttachment(const TempDir& tmp) {
+  // 1. Barycentric uint8 packing always keeps bu + bv <= 255.
+  for(const auto& uv : std::vector<std::pair<float, float>>{{0.f, 0.f}, {1.f, 0.f}, {0.f, 1.f},
+                                                            {0.5f, 0.5f}, {0.501f, 0.501f}, {0.3333f, 0.6667f}}) {
+    uint8_t bu = 0, bv = 0;
+    HairSkin::packBaryUV(uv.first, uv.second, bu, bv);
+    require(uint32_t(bu) + uint32_t(bv) <= 255u, "packed baryU + baryV must never exceed 255");
+    }
+
+  // 2. Closest point on triangle across interior, edges, and vertices.
+  const Tempest::Vec3 a(0.f, 0.f, 0.f), b(4.f, 0.f, 0.f), c(0.f, 4.f, 0.f);
+  float w0 = 0.f, w1 = 0.f, w2 = 0.f;
+  {
+    const auto q = HairSkin::closestPointOnTriangle(Tempest::Vec3(1.f, 1.f, 2.f), a, b, c, w0, w1, w2);
+    require((q - Tempest::Vec3(1.f, 1.f, 0.f)).length() < 1e-5f, "interior projection onto triangle plane");
+    require(std::abs(w0 - 0.5f) < 1e-5f && std::abs(w1 - 0.25f) < 1e-5f && std::abs(w2 - 0.25f) < 1e-5f,
+            "interior barycentrics exact");
+  }
+  {
+    const auto q = HairSkin::closestPointOnTriangle(Tempest::Vec3(-2.f, -3.f, 1.f), a, b, c, w0, w1, w2);
+    require((q - a).length() < 1e-5f && w0 == 1.f && w1 == 0.f && w2 == 0.f, "closest vertex A");
+  }
+  {
+    const auto q = HairSkin::closestPointOnTriangle(Tempest::Vec3(3.f, 3.f, 0.f), a, b, c, w0, w1, w2);
+    require((q - Tempest::Vec3(2.f, 2.f, 0.f)).length() < 1e-5f && std::abs(w1 - 0.5f) < 1e-5f && std::abs(w2 - 0.5f) < 1e-5f,
+            "closest point on hypotenuse BC");
+  }
+
+  // 3. Identity at rest, pure translation, and 90-degree rotation of strand + tangent + normal.
+  {
+    const auto id = HairSkin::computeTriTransform(a, b, c, a, b, c);
+    Tempest::Vec3 p(1.f, 1.f, 3.f), tan(0.f, 0.f, 1.f), nrm(1.f, 0.f, 0.f);
+    const Tempest::Vec3 root(1.f, 1.f, 0.f);
+    HairSkin::applyCpu(id, 64, 64, root, p, tan, nrm);
+    require((p - Tempest::Vec3(1.f, 1.f, 3.f)).length() < 1e-5f, "rest skin transform must be bit-exact identity");
+    require((tan - Tempest::Vec3(0.f, 0.f, 1.f)).length() < 1e-5f, "rest tangent unchanged");
+  }
+  {
+    // Rotate triangle 90 deg around +Z and translate by (2, -5, 1).
+    const Tempest::Vec3 shift(2.f, -5.f, 1.f);
+    const Tempest::Vec3 a1 = Tempest::Vec3(0.f, 0.f, 0.f) + shift;
+    const Tempest::Vec3 b1 = Tempest::Vec3(0.f, 4.f, 0.f) + shift;
+    const Tempest::Vec3 c1 = Tempest::Vec3(-4.f, 0.f, 0.f) + shift;
+    const auto tri = HairSkin::computeTriTransform(a, b, c, a1, b1, c1);
+    const Tempest::Vec3 root(0.f, 0.f, 0.f);
+    Tempest::Vec3 tip(3.f, 0.f, 0.f), tan(1.f, 0.f, 0.f), nrm(0.f, 0.f, 1.f);
+    HairSkin::applyCpu(tri, 0, 0, root, tip, tan, nrm);
+    // Root translates by shift, (3,0,0) offset rotates 90 deg around +Z -> (0,3,0).
+    require((tip - (shift + Tempest::Vec3(0.f, 3.f, 0.f))).length() < 1e-4f, "90-deg skin rotation moves strand tip accurately");
+    require((tan - Tempest::Vec3(0.f, 1.f, 0.f)).length() < 1e-4f, "90-deg skin rotation rotates tangent");
+    require((nrm - Tempest::Vec3(0.f, 0.f, 1.f)).length() < 1e-4f, "90-deg skin rotation preserves normal");
+  }
+  {
+    // Degenerate collapsed triangle must not produce NaN.
+    const auto deg = HairSkin::computeTriTransform(a, b, c, a, a, a);
+    require(std::isfinite(deg.dA_qx.w) && std::isfinite(deg.dB_qy.w) && std::isfinite(deg.dC_qz.w),
+            "degenerate triangle produces finite identity quaternion");
+  }
+
+  // 4. bindToHeadMesh excludes eyes/teeth, compacts active triangles, leaves HairCrown Rigid, and GRM2 round-trips skinTris.
+  GltfHeadMesh head;
+  // Part 0 ("face"): vertices 0..3 form a 2-triangle chin quad on x=0, y in [-4..4], z in [-4..4].
+  head.mesh.positions = {
+    {0.f, -4.f, -4.f}, {0.f, 4.f, -4.f}, {0.f, 4.f, 4.f}, {0.f, -4.f, 4.f},
+    // Part 1 ("left_eye"): vertices 4..6 placed right on top of the chin to prove part exclusion.
+    {0.01f, -1.f, -1.f}, {0.01f, 1.f, -1.f}, {0.01f, 0.f, 1.f},
+    };
+  head.parts = {
+    {"face",     0, 4},
+    {"left_eye", 4, 3},
+    };
+  asset::SubMesh sub;
+  for(uint16_t i = 0; i < 7; ++i)
+    sub.wedges.push_back({{-1.f, 0.f, 0.f}, {0.f, 0.f}, i});
+  sub.triangles = {{{0, 1, 2}}, {{0, 2, 3}}, {{4, 5, 6}}};
+  head.mesh.sub_meshes.push_back(std::move(sub));
+
+  HairAssetCpu cpu;
+  cpu.sourceVersion = HairAssetCpu::Version2;
+  cpu.materialName  = "TEST_SKIN.TGA";
+  cpu.bboxMin       = Tempest::Vec3(-5.f, -10.f, -5.f);
+  cpu.bboxMax       = Tempest::Vec3( 5.f,  15.f,  5.f);
+  cpu.bboxCenter    = (cpu.bboxMin + cpu.bboxMax) * 0.5f;
+
+  auto addGroup = [&](HairGroupKind kind, uint32_t k, const std::vector<Tempest::Vec3>& roots) {
+    HairGroupDesc g;
+    g.kind            = kind;
+    g.attach          = HairAttachMode::Rigid;
+    g.firstStrand     = uint32_t(cpu.strands.size());
+    g.strandCount     = uint32_t(roots.size());
+    g.firstPoint      = uint32_t(cpu.points.size());
+    g.pointsPerStrand = k;
+    g.meanWidthCm     = 0.04f;
+    g.meanLengthCm    = 3.f;
+    HairAssetCpu::defaultFadeRange(kind, g.lodFadeStartM, g.lodFadeEndM);
+    cpu.groups.push_back(g);
+
+    const uint16_t tanOct = HairAssetCpu::packOct16(Tempest::Vec3(-1.f, 0.f, 0.f));
+    const uint16_t nrmOct = HairAssetCpu::packOct16(Tempest::Vec3(-1.f, 0.f, 0.f));
+    for(size_t s = 0; s < roots.size(); ++s) {
+      for(uint32_t j = 0; j < k; ++j) {
+        const float         t  = float(j) / float(k - 1u);
+        const Tempest::Vec3 lp = roots[s] + Tempest::Vec3(-2.5f * t, 0.f, 0.f) - cpu.bboxCenter;
+        HairPointGpu        pt;
+        pt.posXY   = HairAssetCpu::packHalf2x16(lp.x, lp.y);
+        pt.posZW   = HairAssetCpu::packHalf2x16(lp.z, 0.02f);
+        pt.tanVis  = uint32_t(tanOct) | (200u << 16u) | (uint32_t(t * 255.f) << 24u);
+        pt.nrmTint = uint32_t(nrmOct) | (128u << 16u) | ((uint32_t(kind) & 0x0Fu) << 24u);
+        cpu.points.push_back(pt);
+        }
+      HairStrandMetaGpu m;
+      m.randId = uint8_t((s * 37u) & 0xFFu);
+      cpu.strands.push_back(m);
+      }
+    };
+
+  // Group 0: HairCrown (should remain Rigid)
+  addGroup(HairGroupKind::HairCrown, 6, {Tempest::Vec3(0.f, 12.f, 0.f), Tempest::Vec3(0.f, 12.f, 1.f)});
+  // Group 1: Beard (3 roots on chin + 1 far outlier at x=8 cm)
+  addGroup(HairGroupKind::Beard, 4, {
+    Tempest::Vec3(0.02f, 0.f, 0.f),
+    Tempest::Vec3(0.0f,  2.f, -2.f),
+    Tempest::Vec3(-0.1f, -2.f, 2.f),
+    Tempest::Vec3(8.0f,  0.f, 0.f),
+    });
+
+  const uint32_t bound = HairSkin::bindToHeadMesh(cpu, head, 1.5f);
+  require(bound == 3u, "3 of 4 beard strands bind to face, outlier stays unbound");
+  require(cpu.groups[0].attach == HairAttachMode::Rigid, "HairCrown stays Rigid");
+  require(cpu.groups[1].attach == HairAttachMode::SkinAttached, "Beard becomes SkinAttached");
+  require(!cpu.skinTris.empty() && cpu.skinTris.size() <= 2u, "skinTris compacted to unique active face triangles");
+  for(const auto& st : cpu.skinTris)
+    require(st.v0 < 4u && st.v1 < 4u && st.v2 < 4u, "left_eye vertices must be excluded from skin attachment");
+  for(uint32_t s = 0; s < 3u; ++s) {
+    const auto& m = cpu.strands[cpu.groups[1].firstStrand + s];
+    require(m.guide0 < cpu.skinTris.size(), "bound beard strand points to valid active skin triangle");
+    require(uint32_t(m.guideWeight) + uint32_t(m.baryV) <= 255u, "bound strand baryUV sum <= 255");
+    }
+  require(cpu.strands[cpu.groups[1].firstStrand + 3u].guide0 == HairAssetCpu::UnboundSkinTri,
+          "far outlier strand marked UnboundSkinTri");
+
+  // Save and reload GRM2 (full and share=0.5) and verify skinTris persistence.
+  const auto grmPath = tmp.path / "skin_attached.groom";
+  HairAssetCpu::saveGrm2(grmPath, cpu);
+  const HairAssetCpu loaded = HairAssetCpu::load(grmPath, 1.f);
+  require(loaded.skinTris.size() == cpu.skinTris.size(), "GRM2 round-trip preserves skinTris count");
+  require(loaded.groups[1].attach == HairAttachMode::SkinAttached, "GRM2 round-trip preserves SkinAttached mode");
+  for(size_t i = 0; i < cpu.skinTris.size(); ++i)
+    require(loaded.skinTris[i].v0 == cpu.skinTris[i].v0 &&
+            loaded.skinTris[i].v1 == cpu.skinTris[i].v1 &&
+            loaded.skinTris[i].v2 == cpu.skinTris[i].v2, "skinTris vertex indices match after round-trip");
+
+  const HairAssetCpu half = HairAssetCpu::load(grmPath, 0.5f);
+  require(half.skinTris.size() == cpu.skinTris.size(), "share<1 load keeps full skinTris table valid");
+  for(uint32_t s = 0; s < half.groups[1].strandCount; ++s) {
+    const uint16_t ti = half.strands[half.groups[1].firstStrand + s].guide0;
+    require(ti == HairAssetCpu::UnboundSkinTri || ti < half.skinTris.size(), "share<1 strand triIdx valid");
+    }
+
+  // Evaluate FaceRig displacement through HairSkin::evaluate.
+  std::vector<Tempest::Vec3> restPos, currPos;
+  for(const auto& p : head.mesh.positions) {
+    restPos.emplace_back(p.x, p.y, p.z);
+    currPos.emplace_back(p.x, p.y - 3.f, p.z);
+    }
+  std::vector<HairSkinTriGpu> gpuTris;
+  require(HairSkin::evaluate(loaded.skinTris, restPos, currPos, gpuTris) == loaded.skinTris.size(),
+          "HairSkin::evaluate outputs one GPU record per active skin triangle");
+  require(std::abs(gpuTris[0].dA_qx.y + 3.f) < 1e-4f, "evaluated delta matches -3 cm jaw drop");
+  }
+
 } // namespace
 
 int main() {
@@ -260,6 +432,7 @@ int main() {
     testGrm1Upgrade(tmp);
     testMemoryBudget();
     testLod2DAndRoughness();
+    testSkinAttachment(tmp);
     std::cout << "{\"test\":\"groom\",\"passed\":true,\"assertions\":" << checks << "}\n";
     return 0;
     }

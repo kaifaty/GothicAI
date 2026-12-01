@@ -10,10 +10,11 @@
 #include <string>
 #include <vector>
 
+struct GltfHeadMesh;
 class ProtoMesh;
 
 // Shared read-only GPU hair asset (Phase H0: one VRAM copy per hairstyle, shared across any number of NPCs).
-// Holds compact 16 B/point and 8 B/strand SSBOs, color ramp texture, and optional LOD3 Cap Mesh.
+// Holds compact 16 B/point and 8 B/strand SSBOs, color ramp texture, optional LOD3 Cap Mesh, and Phase H1 skin triangles.
 class HairAsset final {
   public:
     HairAsset() = default;
@@ -26,7 +27,8 @@ class HairAsset final {
     static std::unique_ptr<HairAsset> load(const std::filesystem::path& path,
                                            float share = 1.f,
                                            const Tempest::Texture2d* rampOverride = nullptr,
-                                           std::unique_ptr<ProtoMesh> capOverride = nullptr);
+                                           std::unique_ptr<ProtoMesh> capOverride = nullptr,
+                                           const GltfHeadMesh* headForAutoBind = nullptr);
     static std::unique_ptr<HairAsset> fromCpu(const HairAssetCpu& cpu,
                                               const Tempest::Texture2d* ramp = nullptr,
                                               std::unique_ptr<ProtoMesh> cap = nullptr);
@@ -37,6 +39,8 @@ class HairAsset final {
     const ProtoMesh*                  capMesh()       const { return cap.get(); }
 
     const std::vector<HairGroupDesc>& groups()        const { return groupList; }
+    const std::vector<HairSkinTri>&   skinTris()      const { return skinTriList; }
+    bool                              hasSkinAttach() const { return !skinTriList.empty(); }
     const Tempest::Vec3&              bboxMin()       const { return boundsMin; }
     const Tempest::Vec3&              bboxMax()       const { return boundsMax; }
     const Tempest::Vec3&              bboxCenter()    const { return boundsCenter; }
@@ -53,6 +57,7 @@ class HairAsset final {
     const Tempest::Texture2d*  rampTex      = nullptr;
     std::unique_ptr<ProtoMesh> cap;
     std::vector<HairGroupDesc> groupList;
+    std::vector<HairSkinTri>   skinTriList;
     std::string                matName;
     Tempest::Vec3              boundsMin    = Tempest::Vec3(0);
     Tempest::Vec3              boundsMax    = Tempest::Vec3(0);

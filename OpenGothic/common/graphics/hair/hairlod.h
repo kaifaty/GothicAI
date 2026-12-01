@@ -35,6 +35,14 @@ struct HairLodParams final {
       }();
     return on;
     }
+
+  static bool skinAttachEnabled() {
+    static const bool on = [] {
+      const char* e = std::getenv("OPENGOTHIC_HAIR_SKIN_ATTACH");
+      return e == nullptr || std::atoi(e) != 0;
+      }();
+    return on;
+    }
   };
 
 struct HairGroupLod final {

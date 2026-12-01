@@ -33,7 +33,7 @@ def opt(name, default=None):
 
 HAIR, BEARD = opt('--hair'), opt('--beard'); KEEP = int(opt('--strands', 40000)); SEED = int(opt('--seed', 1))
 MATERIAL = opt('--material', 'OWN_HERO_HEAD_STRANDS.TGA'); RAMP = opt('--ramp')
-CAP_PATH = opt('--cap', ''); FORMAT_V2 = '--v2' in a
+CAP_PATH = opt('--cap', ''); HEAD_GLB = opt('--head', ''); FORMAT_V2 = '--v2' in a
 if FORMAT_V2: a.remove('--v2')
 FRAME, UV, GR, OUT = a[:4]; rng = np.random.default_rng(SEED)
 FR = json.load(open(FRAME)); M = np.array(FR['matrix']); A, b = M[:, :3], M[:, 3]; SCALE = abs(np.linalg.det(A))**(1/3)   # cm in a metre of the head
@@ -122,6 +122,147 @@ def octa(n):
     return np.clip(np.round((np.stack([x, y], 1)*0.5+0.5)*255), 0, 255).astype(np.uint32)
 
 
+def _glb_node_matrix(node):
+    if 'matrix' in node:
+        return np.array(node['matrix'], dtype=np.float64).reshape(4, 4).T
+    M = np.eye(4, dtype=np.float64)
+    if 'scale' in node:
+        M[:3, :3] *= np.array(node['scale'], dtype=np.float64)[None, :]
+    if 'rotation' in node:
+        qx, qy, qz, qw = [float(v) for v in node['rotation']]
+        R = np.array([
+            [1 - 2*(qy*qy + qz*qz), 2*(qx*qy - qz*qw),     2*(qx*qz + qy*qw)],
+            [2*(qx*qy + qz*qw),     1 - 2*(qx*qx + qz*qz), 2*(qy*qz - qx*qw)],
+            [2*(qx*qz - qy*qw),     2*(qy*qz + qx*qw),     1 - 2*(qx*qx + qy*qy)],
+        ], dtype=np.float64)
+        M[:3, :3] = R @ M[:3, :3]
+    if 'translation' in node:
+        M[:3, 3] = np.array(node['translation'], dtype=np.float64)
+    return M
+
+
+def _load_head_glb_logical(path):
+    """Load GltfHeadMesh logical vertices (engine cm) and skin triangles matching OpenGothic/common/gltfmesh.cpp."""
+    raw = open(path, 'rb').read()
+    jlen = struct.unpack_from('<I', raw, 12)[0]
+    gltf = json.loads(raw[20:20 + jlen].decode('utf-8'))
+    blen = struct.unpack_from('<I', raw, 20 + jlen)[0]
+    bin_buf = raw[28 + jlen:28 + jlen + blen]
+    views = gltf.get('bufferViews', [])
+    accs = gltf.get('accessors', [])
+    nodes = gltf.get('nodes', [])
+    meshes = gltf.get('meshes', [])
+    ctype = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
+    ncomp = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}
+
+    def read_acc(ai):
+        ac = accs[ai]; bv = views[ac['bufferView']]
+        dt = np.dtype(ctype[ac['componentType']]); nc = ncomp[ac['type']]
+        off = bv.get('byteOffset', 0) + ac.get('byteOffset', 0)
+        stride = bv.get('byteStride', dt.itemsize * nc)
+        cnt = ac['count']
+        if stride == dt.itemsize * nc:
+            arr = np.frombuffer(bin_buf, dtype=dt, count=cnt * nc, offset=off).reshape(cnt, nc)
+        else:
+            raw_b = np.frombuffer(bin_buf, dtype=np.uint8, count=cnt * stride, offset=off).reshape(cnt, stride)
+            arr = np.ascontiguousarray(raw_b[:, :dt.itemsize * nc]).view(dt).reshape(cnt, nc)
+        return arr.astype(np.float64) if dt == np.float32 else arr.astype(np.uint32)
+
+    parents = {c: i for i, n in enumerate(nodes) for c in n.get('children', [])}
+    world_m = {}
+
+    def get_world(ni):
+        if ni in world_m:
+            return world_m[ni]
+        loc = _glb_node_matrix(nodes[ni])
+        world_m[ni] = (get_world(parents[ni]) @ loc) if ni in parents else loc
+        return world_m[ni]
+
+    excluded = ('eye', 'cornea', 'pupil', 'iris', 'teeth', 'tooth', 'tongue', 'lash', 'gum', 'sclera')
+    scene = gltf['scenes'][gltf.get('scene', 0)]
+    pending = list(scene.get('nodes', []))
+    verts_list = []; tris_list = []; pos_base = 0
+    while pending:
+        ni = pending.pop()
+        nd = nodes[ni]
+        if 'mesh' in nd:
+            wm = get_world(ni); det = np.linalg.det(wm[:3, :3])
+            name_lo = nd.get('name', '').lower()
+            skip = any(tok in name_lo for tok in excluded)
+            for prim in meshes[nd['mesh']].get('primitives', []):
+                pos = read_acc(prim['attributes']['POSITION'])
+                w = pos @ wm[:3, :3].T + wm[:3, 3]
+                eng = np.column_stack([-100.0 * w[:, 0], 100.0 * w[:, 1], 100.0 * w[:, 2]])
+                verts_list.append(eng)
+                if not skip:
+                    idx = read_acc(prim['indices']).reshape(-1) if 'indices' in prim else np.arange(len(pos), dtype=np.uint32)
+                    tri = (idx.reshape(-1, 3) + pos_base).astype(np.uint32)
+                    if det < 0:
+                        tri = tri[:, [0, 2, 1]]
+                    tris_list.append(tri)
+                pos_base += len(pos)
+        for c in nd.get('children', []):
+            pending.append(c)
+    if not verts_list or not tris_list:
+        return np.zeros((0, 3)), np.zeros((0, 3), dtype=np.uint32)
+    return np.concatenate(verts_list, axis=0), np.concatenate(tris_list, axis=0)
+
+
+def _closest_pt_tri(p, a, b, c):
+    ab = b - a; ac = c - a; ap = p - a
+    d1 = np.dot(ab, ap); d2 = np.dot(ac, ap)
+    if d1 <= 0.0 and d2 <= 0.0: return a, 1.0, 0.0, 0.0
+    bp = p - b; d3 = np.dot(ab, bp); d4 = np.dot(ac, bp)
+    if d3 >= 0.0 and d4 <= d3: return b, 0.0, 1.0, 0.0
+    vc = d1*d4 - d3*d2
+    if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0:
+        v = d1 / max(d1 - d3, 1e-12); return a + ab*v, 1.0 - v, v, 0.0
+    cp = p - c; d5 = np.dot(ab, cp); d6 = np.dot(ac, cp)
+    if d6 >= 0.0 and d5 <= d6: return c, 0.0, 0.0, 1.0
+    vb = d5*d2 - d1*d6
+    if vb <= 0.0 and d2 >= 0.0 and d6 <= 0.0:
+        w = d2 / max(d2 - d6, 1e-12); return a + ac*w, 1.0 - w, 0.0, w
+    va = d3*d6 - d5*d4
+    if va <= 0.0 and (d4 - d3) >= 0.0 and (d5 - d6) >= 0.0:
+        w = (d4 - d3) / max((d4 - d3) + (d5 - d6), 1e-12); return b + (c - b)*w, 0.0, 1.0 - w, w
+    den = 1.0 / max(va + vb + vc, 1e-12); v = vb * den; w = vc * den
+    return a + ab*v + ac*w, max(0.0, 1.0 - v - w), v, w
+
+
+def _bind_skin_group(roots_cm, head_verts, head_tris, tri_tree, active_tris, active_map, max_dist_cm=1.5):
+    """Bind each strand root (cm) to its nearest skin triangle; returns (tri_idx u16, baryU u8, baryV u8, bound_count)."""
+    n = len(roots_cm); k_near = min(16, len(head_tris))
+    _, cand = tri_tree.query(roots_cm, k=k_near, workers=-1)
+    if k_near == 1:
+        cand = cand[:, None]
+    out_ti = np.full(n, 0xFFFF, dtype=np.uint16)
+    out_bu = np.zeros(n, dtype=np.uint8); out_bv = np.zeros(n, dtype=np.uint8)
+    max_d2 = max_dist_cm * max_dist_cm; bound = 0
+    for s in range(n):
+        rp = roots_cm[s]; best_d2 = max_d2; best_t = -1; best_u = 0.0; best_v = 0.0
+        for ti in cand[s]:
+            v0, v1, v2 = head_tris[ti]
+            q, _, w1, w2 = _closest_pt_tri(rp, head_verts[v0], head_verts[v1], head_verts[v2])
+            d2 = float(np.dot(q - rp, q - rp))
+            if d2 < best_d2:
+                best_d2 = d2; best_t = int(ti); best_u = w1; best_v = w2
+        if best_t >= 0:
+            key = tuple(int(v) for v in head_tris[best_t])
+            ai = active_map.get(key)
+            if ai is None:
+                if len(active_tris) >= 65534:
+                    continue
+                ai = len(active_tris); active_tris.append(key); active_map[key] = ai
+            bu = int(np.clip(round(best_u * 255.0), 0, 255))
+            bv = int(np.clip(round(best_v * 255.0), 0, 255))
+            if bu + bv > 255:
+                ex = bu + bv - 255
+                if bu >= bv: bu -= ex
+                else: bv -= ex
+            out_ti[s] = ai; out_bu[s] = bu; out_bv[s] = bv; bound += 1
+    return out_ti, out_bu, out_bv, bound
+
+
 # ---- the file (GRM1 legacy or GRM2 compact 16 B/point + 8 B/strand)
 # GRM2 group kinds match HairGroupKind in OpenGothic/common/graphics/hair/hairformat.h
 KIND_FADE = {0: (8.0, 11.0), 1: (8.0, 11.0), 2: (6.5, 9.5), 3: (3.2, 4.5), 4: (1.2, 1.6), 5: (2.5, 3.5)}
@@ -132,10 +273,12 @@ if FORMAT_V2:
     all_eng = np.concatenate([(p.reshape(-1, 3) @ A.T + b) for p, _, _ in groups], axis=0)
     bmin = all_eng.min(0).astype(np.float32); bmax = all_eng.max(0).astype(np.float32)
     bctr = 0.5 * (bmin + bmax)
-    hdr = struct.pack('<4sIIIII3f3f64s128s', b'GRM2', 2, 0, len(groups), 0, 0,
-                      *bmin, *bmax,
-                      MATERIAL.encode()[:63].ljust(64, b'\0'),
-                      CAP_PATH.encode()[:127].ljust(128, b'\0'))
+    head_verts, head_tris, tri_tree = None, None, None
+    if HEAD_GLB:
+        head_verts, head_tris = _load_head_glb_logical(HEAD_GLB)
+        if len(head_tris) > 0:
+            tri_tree = cKDTree(head_verts[head_tris].mean(axis=1))
+    active_tris = []; active_map = {}
     grp_hdrs = []; grp_blobs = []; total = 0; seen = []
     for gi, (p, r, t) in enumerate(groups):
         n, k = p.shape[:2]; flat = p.reshape(-1, 3)
@@ -166,12 +309,25 @@ if FORMAT_V2:
         pts_rec['nrmTint'] = on[:, 0] | (on[:, 1] << 8) | (tb << 16) | (np.uint32(kind & 0x0F) << 24)
         meta_rec = np.zeros(n, dtype=[('g0', '<u2'), ('g1', '<u2'), ('gw', 'u1'), ('rid', 'u1'), ('bv', 'u1'), ('cr', 'u1')])
         meta_rec['rid'] = rng.integers(0, 256, n, dtype=np.uint8)
-        grp_hdrs.append(struct.pack('<BBHI4f', kind, 0, k, n, mean_w, max(mean_len, 0.1), f0, f1))
+        attach = 0; bound = 0
+        if tri_tree is not None and kind in (3, 4, 5):
+            ti, bu, bv, bound = _bind_skin_group(eng_str[:, 0, :].astype(np.float64),
+                                                 head_verts, head_tris, tri_tree, active_tris, active_map)
+            if bound > 0:
+                attach = 1
+                meta_rec['g0'] = ti; meta_rec['g1'] = 0xFFFF
+                meta_rec['gw'] = bu; meta_rec['bv'] = bv
+        grp_hdrs.append(struct.pack('<BBHI4f', kind, attach, k, n, mean_w, max(mean_len, 0.1), f0, f1))
         grp_blobs += [pts_rec.tobytes(), meta_rec.tobytes()]
         total += n * k; seen.append(vis)
-        print('group[v2]: kind=%d %6d strands of %2d pts (len %.1f cm, w %.3f mm); vis 10%% %.2f, med %.2f, 90%% %.2f' % (
-            kind, n, k, mean_len, mean_w * 10.0, *np.percentile(vis, [10, 50, 90])))
-    open(os.path.join(OUT, 'head.groom'), 'wb').write(b''.join([hdr] + grp_hdrs + grp_blobs))
+        print('group[v2]: kind=%d attach=%d %6d strands of %2d pts (len %.1f cm, w %.3f mm, bound=%d); vis 10%% %.2f, med %.2f, 90%% %.2f' % (
+            kind, attach, n, k, mean_len, mean_w * 10.0, bound, *np.percentile(vis, [10, 50, 90])))
+    skin_blob = np.array(active_tris, dtype='<u4').tobytes() if active_tris else b''
+    hdr = struct.pack('<4sIIIII3f3f64s128s', b'GRM2', 2, 1 if active_tris else 0, len(groups), 0, len(active_tris),
+                      *bmin, *bmax,
+                      MATERIAL.encode()[:63].ljust(64, b'\0'),
+                      CAP_PATH.encode()[:127].ljust(128, b'\0'))
+    open(os.path.join(OUT, 'head.groom'), 'wb').write(b''.join([hdr] + grp_hdrs + grp_blobs + [skin_blob]))
 else:
     out = [b'GRM1', struct.pack('<I', len(groups)), MATERIAL.encode().ljust(64, b'\0')]; total = 0; seen = []
     for p, r, t in groups:

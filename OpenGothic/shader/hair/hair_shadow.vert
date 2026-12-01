@@ -20,6 +20,9 @@ layout(binding = 2, std430) readonly buffer HairMeta {
 layout(binding = 3, std430) readonly buffer HairInstances {
   HairInstanceGpu inst[];
   };
+layout(binding = 5, std430) readonly buffer HairSkinTris {
+  HairSkinTriGpu skinTris[];
+  };
 
 layout(push_constant, std430) uniform Push {
   uint  instanceId;
@@ -50,15 +53,32 @@ void main() {
   const uint  ptStep = seg + ((triVert == 1u || triVert == 4u || triVert == 5u) ? 1u : 0u);
   const float side   = (triVert == 2u || triVert == 3u || triVert == 5u) ? 1.0 : -1.0;
 
-  const uint rawPt    = min(ptStep * stride, k - 1u);
-  const uint pointIdx = push.firstPoint + localStrand * k + rawPt;
+  const uint rawPt     = min(ptStep * stride, k - 1u);
+  const uint rootIdx   = push.firstPoint + localStrand * k;
+  const uint pointIdx  = rootIdx + rawPt;
+  const uint strandIdx = push.firstStrand + localStrand;
 
   const HairInstanceGpu   hi = inst[push.instanceId];
   const HairPointUnpacked pt = hairUnpackPoint(pts[pointIdx], hi.bboxCenterWet.xyz);
 
-  const vec3  wPos  = (hi.currMat * vec4(pt.localPos, 1.0)).xyz;
+  vec3 localPos = pt.localPos;
+  vec3 localTan = pt.tangent;
+  vec3 localNrm = pt.normal;
+
+  const uint attachMode = (push.strideAndEffK >> 24u) & 0xFFu;
+  if(attachMode == 1u && hi.skinMeta.x != HairSkinInvalidOffset) {
+    const uvec2 stMeta = meta[strandIdx];
+    const uint  triIdx = hairMetaGuide0(stMeta);
+    if(triIdx < hi.skinMeta.z && triIdx != HairSkinUnboundTri) {
+      const vec3 rootRest = (rawPt == 0u) ? pt.localPos : hairUnpackPoint(pts[rootIdx], hi.bboxCenterWet.xyz).localPos;
+      hairApplySkinAttach(skinTris[hi.skinMeta.x + triIdx], hairMetaBaryUV(stMeta), rootRest,
+                          localPos, localTan, localNrm);
+      }
+    }
+
+  const vec3  wPos  = (hi.currMat * vec4(localPos, 1.0)).xyz;
   const mat3  rot   = mat3(hi.currMat);
-  const vec3  wTan  = normalize(rot * pt.tangent);
+  const vec3  wTan  = normalize(rot * localTan);
   const float scale = length(rot[0]);
 
   const float ribbonW = max(2.0 * pt.halfWidth * push.wider * scale, push.shadowWidthCm * scale);
