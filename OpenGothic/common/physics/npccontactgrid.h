@@ -38,10 +38,13 @@ class NpcContactGrid {
       }
 
     void candidates(float x, float z, float radius, std::vector<size_t>& out) const {
+      candidatesBox(x-radius,x+radius,z-radius,z+radius,out);
+      }
+
+    void candidatesBox(float loX, float hiX, float loZ, float hiZ, std::vector<size_t>& out) const {
       out.clear();
       // Include the boundary even when the pair distance rounds down at the radius.
-      const float r=radius+1.f;
-      const int x0=cell(x-r), x1=cell(x+r), z0=cell(z-r), z1=cell(z+r);
+      const int x0=cell(loX-1.f), x1=cell(hiX+1.f), z0=cell(loZ-1.f), z1=cell(hiZ+1.f);
       for(int iz=z0;iz<=z1;++iz)
         for(int ix=x0;ix<=x1;++ix)
           if(auto it=buckets.find(key(ix,iz));it!=buckets.end())

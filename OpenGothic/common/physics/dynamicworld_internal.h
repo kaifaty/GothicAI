@@ -387,6 +387,20 @@ struct DynamicWorld::NpcBodyList final {
     return false;
     }
 
+  void syncFrozenX(NpcBody& n) {
+    if(n.frozen==size_t(-1))
+      return;
+    auto& fr = frozen[n.frozen];
+    if(fr.x==n.pos.x)
+      return;
+    fr.x = n.pos.x;
+    if((n.frozen>0 && fr.x<frozen[n.frozen-1].x) ||
+       (n.frozen+1<frozen.size() && fr.x>frozen[n.frozen+1].x)) {
+      frozenSorted = false;
+      frozenDirty  = true;
+      }
+    }
+
   void onMove(NpcBody& n){
     if(n.frozen==size_t(-1)) {
       n.lastMove = tick;
@@ -397,12 +411,19 @@ struct DynamicWorld::NpcBodyList final {
     const float x  = fr.x;
     if((n.frozen==0 || frozen[n.frozen-1].x<x) &&
        (n.frozen+1==frozen.size() || x<frozen[n.frozen+1].x)) {
-      // still ordered
+      // still ordered (legacy check on previous x)
       fr.x = fr.body->pos.x;
+      if((n.frozen>0 && fr.x<frozen[n.frozen-1].x) ||
+         (n.frozen+1<frozen.size() && fr.x>frozen[n.frozen+1].x)) {
+        frozenSorted = false;
+        frozenDirty  = true;
+        }
       return;
       }
 
     fr.body = nullptr;
+    ++frozenTombstones;
+    frozenDirty = true;
 
     add(&n);
 
@@ -583,9 +604,8 @@ struct DynamicWorld::NpcBodyList final {
         }
       };
     if(!sorted && cells) {
-      std::vector<size_t> slots;
-      cells->candidates(n.pos.x,n.pos.z,maxRXZ+n.maxRXZ,slots);
-      for(auto i:slots)
+      cells->candidates(n.pos.x,n.pos.z,maxRXZ+n.maxRXZ,querySlots);
+      for(auto i:querySlots)
         test(arr[i]);
       } else {
       for(;l!=r;++l)
@@ -603,6 +623,8 @@ struct DynamicWorld::NpcBodyList final {
       });
     for(size_t i=0; i<frozen.size(); ++i)
       frozen[i].body->frozen = i;
+    frozenSorted = true;
+    frozenDirty  = false;
     }
 
   void tickAabbs() {
@@ -618,39 +640,50 @@ struct DynamicWorld::NpcBodyList final {
 
         b.x = b.body->pos.x;
         frozen.push_back(b);
+        frozenDirty = true;
         } else {
         ++i;
         }
       }
 
-    for(size_t i=0;i<frozen.size();) {
-      if(frozen[i].body==nullptr) {
-        frozen[i]=frozen.back();
-        frozen.pop_back();
+    if(frozenTombstones!=0) {
+      for(size_t i=0;i<frozen.size();) {
+        if(frozen[i].body==nullptr) {
+          frozen[i]=frozen.back();
+          frozen.pop_back();
+          frozenDirty = true;
+          }
+        else if(frozen[i].body->lastMove==tick){
+          frozen[i].body->frozen=size_t(-1);
+          add(frozen[i].body);
+          frozen[i]=frozen.back();
+          frozen.pop_back();
+          frozenDirty = true;
+          }
+        else {
+          ++i;
+          }
         }
-      else if(frozen[i].body->lastMove==tick){
-        frozen[i].body->frozen=size_t(-1);
-        add(frozen[i].body);
-        frozen[i]=frozen.back();
-        frozen.pop_back();
-        }
-      else {
-        ++i;
-        }
+      frozenTombstones = 0;
       }
 
-    adjustSort();
+    if(frozenDirty)
+      adjustSort();
     tick++;
     }
 
   DynamicWorld&         wrld;
   std::vector<Record>   body, frozen;
   std::unique_ptr<NpcContactGrid> cells;
+  mutable std::vector<size_t> querySlots;
 
   uint64_t              tick   = 0;
   float                 maxRXZ = 0;
   uint32_t              replaySeq = 0;
   float                 maxRY  = 0;
+  size_t                frozenTombstones = 0;
+  bool                  frozenSorted = true;
+  bool                  frozenDirty  = false;
   };
 
 struct DynamicWorld::BulletsList final {
