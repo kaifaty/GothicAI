@@ -1020,8 +1020,10 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
     durtyTranform = 0;
     }
 
+  visual.beginBodyPoseBatch();
   bool syncAtt = visual.updateAnimation(this,nullptr,owner,dt,force,frozen) || clearedPhysicalPose;
   if(frozen) {
+    visual.endBodyPoseBatch(this);
     if(living)
       livingNeedsRebuild = !living->moveKinematic(visual.pose().transform(),visual.pose().boneCount(),visual.transform(),
                                                 float(std::max<uint64_t>(dt,1))*0.001f);
@@ -1030,6 +1032,7 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
     return;
     }
   if(ragdoll) {
+    visual.endBodyPoseBatch(this);
     // the quiver of a body down or dead lies on the ground too (graphics/mesh/quiver)
     syncAtt |= visual.updateQuiver(*this,dt);
     if(syncAtt || force)
@@ -1056,6 +1059,7 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
   updateMeleeBenchBlade();
   if(living && living->reactionWeight()>0.f && living->getPose(arrowPhysicalPose))
     syncAtt |= visual.setPhysicalPose(arrowPhysicalPose,living->reactionBones(),living->reactionWeight());
+  visual.endBodyPoseBatch(this);
   syncAtt |= visual.updateQuiver(*this,dt);
   if(syncAtt)
     visual.syncAttaches();

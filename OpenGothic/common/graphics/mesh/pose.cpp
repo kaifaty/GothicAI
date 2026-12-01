@@ -249,6 +249,7 @@ void Pose::load(SaveArchive &fin, const AnimationSolver& solver) {
   hasEvents = 0;
   isFlyCombined = 0;
   hasTransitions = 0;
+  hasPfx = 0;
   for(auto& i:lay)
     onAddLayer(i);
   fin.read(headRotX,headRotY);
@@ -330,6 +331,7 @@ void Pose::setSkeleton(const Skeleton* sk) {
   for(const auto& layer:lay)
     recordLogicalInput(LogicalInput::Kind::LayerRemove,&layer,lastUpdate);
   lay.clear();
+  hasPfx = 0;
 
   if(skeleton!=nullptr)
     mkSkeleton(Matrix4x4::mkIdentity());
@@ -1050,6 +1052,8 @@ void Pose::onAddLayer(Pose::Layer& l, LogicalInput::Cause cause, uint64_t at) {
     isFlyCombined++;
   if(l.seq->animCls==Animation::Transition)
     hasTransitions++;
+  if(l.seq->data!=nullptr && !l.seq->data->pfx.empty())
+    hasPfx++;
   needToUpdate = true;
   pendingLayerPose = true;
   recordLogicalInput(LogicalInput::Kind::LayerSet,&l,at==uint64_t(-1) ? l.sOrigin : at,cause);
@@ -1065,6 +1069,8 @@ void Pose::onRemoveLayer(const Pose::Layer &l, LogicalInput::Cause cause, uint64
     hasTransitions--;
   if(l.seq->isFly())
     isFlyCombined--;
+  if(l.seq->data!=nullptr && !l.seq->data->pfx.empty() && hasPfx>0)
+    hasPfx--;
   // the layers under it take the bones back (AnimBlend sees the switch): even a still one
   needToUpdate = true;
   pendingLayerPose = true;
@@ -1118,6 +1124,8 @@ void Pose::processSfx(AnimationSound& mob, uint64_t tickCount) {
   }
 
 void Pose::processPfx(AnimationPfx& world, uint64_t tickCount) {
+  if(hasPfx==0)
+    return;
   for(auto& i:lay)
     i.seq->processPfx(layerTime(i,lastUpdate),i.sAnim,layerTime(i,tickCount),world);
   }

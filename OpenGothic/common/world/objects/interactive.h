@@ -144,10 +144,7 @@ class Interactive : public Vob, public AnimationSound, public AnimationInteracti
     void                autoDetachNpc();
     void                implChState(bool next);
     bool                checkUseConditions(Npc& npc);
-    void                wake() {
-      parked.store(false,std::memory_order_relaxed);
-      animStatic.store(false,std::memory_order_relaxed);
-      }
+    void                wake();
 
     auto                setAnim(Anim t) -> const Animation::Sequence*;
     bool                setAnim(Npc* npc, Anim dir);
@@ -200,8 +197,12 @@ class Interactive : public Vob, public AnimationSound, public AnimationInteracti
     std::atomic<bool>   parked{false};
     // Static idle visual (OPENGOTHIC_INTERACTIVE_LOD): parked object with no animated/PFX/SFX pose work.
     std::atomic<bool>   animStatic{false};
+    std::atomic<bool>   inActiveTick{false};
+    std::atomic<bool>   inActiveAnim{false};
+    uint32_t            interactiveOrderIndex = 0;
 
     std::vector<Pos>    attPos;
     ObjVisual           visual;
     modkit::EntityId    entId{};
+  friend class WorldObjects;
   };

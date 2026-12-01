@@ -14,20 +14,21 @@ void WorldObjects::invalidateNpcOrder() {
   npcCellsDirty = true;
   npcSortDirty = true;
   idleCadenceInvalid = true;
+  npcBodyCandidatesDirty = true;
   }
 
 void WorldObjects::noteNpcCellChange(Npc& npc) {
-  if(npcCellsDirty)
+  if(npcCellsDirty || !npc.inNpcCellMembers)
+    return;
+  if(npc.npcCellChangePending.exchange(true,std::memory_order_acq_rel))
     return;
   std::lock_guard guard(npcCellChangeLock);
-  if(npc.npcCellChangePending || !npcCellMembers.contains(&npc))
-    return;
-  npc.npcCellChangePending = true;
   npcCellChanges.push_back(&npc);
   }
 
 void WorldObjects::updateNpcCell(Npc& npc) {
-  npc.npcCellChangePending = false;
+  npc.npcCellChangePending.store(false,std::memory_order_relaxed);
+  npc.inNpcCellMembers = true;
   const auto position = npc.position();
   const auto chunk = ChunkId::fromPosition(position.x,position.z);
   const NpcCellKey key{chunk.x,chunk.z};
@@ -60,6 +61,7 @@ void WorldObjects::updateNpcCell(Npc& npc) {
       npcBodyCandidates.insert(&npc);
     else
       npcBodyCandidates.erase(&npc);
+    npcBodyCandidatesDirty = true;
     }
   const bool deferred = npc.hasDeferredAnimation() || npc.societyWalkOwned();
   Tempest::Vec3 lo = position, hi = position;
@@ -72,6 +74,9 @@ void WorldObjects::updateNpcCell(Npc& npc) {
     lo = {std::min(lo.x,position.x),std::min(lo.y,position.y),std::min(lo.z,position.z)};
     hi = {std::max(hi.x,position.x),std::max(hi.y,position.y),std::max(hi.z,position.z)};
     }
+  npc.cellDeferred = deferred;
+  npc.cellLo = lo;
+  npc.cellHi = hi;
   if(deferred && npc.hasSocietyAnimationDebt())
     societyPoseDebts.insert(&npc);
   else if(!previous || previous->deferred)
@@ -116,8 +121,13 @@ void WorldObjects::refreshNpcCells() {
     npcPolicyChanges.clear();
     npcCombat.clear();
     npcBodyCandidates.clear();
+    npcBodyCandidatesDirty = true;
     npcTiersRebuild = true;
     npcPoliciesRebuild = true;
+    for(auto& npc:npcArr) {
+      npc->inNpcCellMembers = false;
+      npc->npcCellChangePending.store(false,std::memory_order_relaxed);
+      }
     for(auto& npc:npcArr)
       updateNpcCell(*npc);
     npcCellsDirty = false;
@@ -142,16 +152,15 @@ void WorldObjects::collectLatePoses(const AnimationLod::View& view, bool persist
     if(cell.dirtyBounds) {
       bool first = true;
       for(auto* npc:cell.actors) {
-        const auto& member = npcCellMembers.at(npc);
-        if(!member.deferred)
+        if(!npc->cellDeferred)
           continue;
         if(first) {
-          cell.lo = member.lo;
-          cell.hi = member.hi;
+          cell.lo = npc->cellLo;
+          cell.hi = npc->cellHi;
           first = false;
           } else {
-          cell.lo = {std::min(cell.lo.x,member.lo.x),std::min(cell.lo.y,member.lo.y),std::min(cell.lo.z,member.lo.z)};
-          cell.hi = {std::max(cell.hi.x,member.hi.x),std::max(cell.hi.y,member.hi.y),std::max(cell.hi.z,member.hi.z)};
+          cell.lo = {std::min(cell.lo.x,npc->cellLo.x),std::min(cell.lo.y,npc->cellLo.y),std::min(cell.lo.z,npc->cellLo.z)};
+          cell.hi = {std::max(cell.hi.x,npc->cellHi.x),std::max(cell.hi.y,npc->cellHi.y),std::max(cell.hi.z,npc->cellHi.z)};
           }
         }
       }

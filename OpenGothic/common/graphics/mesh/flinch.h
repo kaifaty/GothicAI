@@ -71,6 +71,7 @@ class Flinch final {
 
     void           setSkeleton(const Skeleton* sk);
     bool           isValid() const { return valid; }
+    bool           isActive() const { return active(); }
 
     void           hit(const Hit& h, const Tempest::Vec3& forward);
     void           bump(const Bump& b, const Tempest::Vec3& forward);

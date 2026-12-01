@@ -22,6 +22,7 @@
 #include "world/triggers/abstracttrigger.h"
 #include "world/triggers/movetrigger.h"
 #include "world.h"
+#include "worldchunkmanifest.h"
 #include "residentdistrict.h"
 #include "utils/workers.h"
 #include "utils/dbgpainter.h"
@@ -619,14 +620,42 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
   {
   FrameProfile::Scope timing(FrameProfile::Zone::InteractiveTick);
   if(!frozen) {
-    uint64_t parked = 0;
-    for(auto& i:interactiveObj) {
-      if(i->isParked()) {
-        ++parked;
-        continue;
+    bool added = false;
+    {
+      std::lock_guard guard(interactiveWakeLock);
+      if(!pendingWakeTick.empty()) {
+        activeTickInteractives.insert(activeTickInteractives.end(),pendingWakeTick.begin(),pendingWakeTick.end());
+        pendingWakeTick.clear();
+        added = true;
         }
+      }
+    if(added && activeTickInteractives.size()>1) {
+      std::sort(activeTickInteractives.begin(),activeTickInteractives.end(),[](const Interactive* a,const Interactive* b){
+        return a->interactiveOrderIndex<b->interactiveOrderIndex;
+        });
+      }
+    uint64_t ticked = 0;
+    const size_t n = activeTickInteractives.size();
+    for(size_t idx=0; idx<n; ++idx) {
+      auto* i = activeTickInteractives[idx];
+      if(i->isParked())
+        continue;
+      ++ticked;
       i->tick(dt);
       }
+    size_t write = 0;
+    for(size_t idx=0; idx<activeTickInteractives.size(); ++idx) {
+      auto* i = activeTickInteractives[idx];
+      if(i->isParked()) {
+        i->inActiveTick.store(false,std::memory_order_release);
+        if(!i->isParked() && !i->inActiveTick.exchange(true,std::memory_order_acq_rel))
+          activeTickInteractives[write++] = i;
+        continue;
+        }
+      activeTickInteractives[write++] = i;
+      }
+    activeTickInteractives.resize(write);
+    const uint64_t parked = interactiveObj.size()>ticked ? uint64_t(interactiveObj.size())-ticked : 0;
     FrameProfile::add(FrameProfile::Amount::InteractiveParked,parked);
     }
   }
@@ -976,6 +1005,9 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
       npc.suspendRagdoll();
       npc.simTick().pending = npc.pendingSimTick();
       npc.simTick().idleParked = false;
+      npc.inNpcCellMembers = false;
+      npc.setAnimationLodTargeted(false);
+      std::erase(animLodPinned,&npc);
       invalidateNpcOrder();
       auto ret=std::move(npcArr[i]);
       npcArr.erase(npcArr.begin() + int32_t(i));
@@ -1102,14 +1134,22 @@ void WorldObjects::pinAnimationLodTargets() {
   // against every swing, and hit reactions read their bones. Only NPCs with a
   // drawn weapon and a target swing; there are few of them.
   constexpr float BladeReach = 400.f;
+  for(auto* npc:animLodPinned)
+    npc->setAnimationLodTargeted(false);
+  animLodPinned.clear();
+  auto markPinned = [&](Npc& n) {
+    if(!n.animLodTargeted) {
+      n.setAnimationLodTargeted(true);
+      animLodPinned.push_back(&n);
+      }
+    };
   fighters.clear();
   for(auto& npc:npcArr) {
-    npc->setAnimationLodTargeted(false);
     if(npc->farOpponent || npc->weaponState()==WeaponState::NoWeapon || npc->isDead())
       continue;
     if(auto* t = npc->target()) {
       t->wakeSociety();
-      t->setAnimationLodTargeted(true);
+      markPinned(*t);
       fighters.push_back(npc->position());
       } else if(npc->hasMeleeWindow()) {
       fighters.push_back(npc->position());
@@ -1117,15 +1157,29 @@ void WorldObjects::pinAnimationLodTargets() {
     }
   if(fighters.empty())
     return;
-  for(auto& npc:npcArr) {
-    const auto at = npc->position();
-    for(const auto& f:fighters)
-      if((at-f).quadLength()<BladeReach*BladeReach) {
-        npc->wakeSociety();
-        npc->setAnimationLodTargeted(true);
-        break;
+  refreshNpcCells();
+  refreshSocietyDispatch();
+  const size_t bystandersStart = animLodPinned.size();
+  for(const auto& f:fighters) {
+    const auto c0 = ChunkId::fromPosition(f.x-BladeReach,f.z-BladeReach);
+    const auto c1 = ChunkId::fromPosition(f.x+BladeReach,f.z+BladeReach);
+    for(int32_t cx=c0.x; cx<=c1.x; ++cx)
+      for(int32_t cz=c0.z; cz<=c1.z; ++cz) {
+        auto it = npcCells.find({cx,cz});
+        if(it==npcCells.end())
+          continue;
+        for(auto* npc:it->second.actors)
+          if((npc->position()-f).quadLength()<BladeReach*BladeReach)
+            markPinned(*npc);
         }
     }
+  if(animLodPinned.size()>bystandersStart+1) {
+    std::sort(animLodPinned.begin()+ptrdiff_t(bystandersStart),animLodPinned.end(),[](const Npc* a,const Npc* b){
+      return a->societyDispatchIndex<b->societyDispatchIndex;
+      });
+    }
+  for(size_t i=bystandersStart; i<animLodPinned.size(); ++i)
+    animLodPinned[i]->wakeSociety();
   }
 
 bool WorldObjects::mustUpdateAnimation(const Npc& npc, const AnimationLod::View& view, bool allowSettledFurniture) const {
@@ -1284,8 +1338,15 @@ void WorldObjects::catchUpAnimation() {
     // A camera turn can bring a suspended body into view in the same frame.
     // Restore the collision entry on this thread before the parallel pose pass.
     refreshNpcCells();
-    orderNpcCandidates(npcBodyCandidates);
-    for(auto* npc:npcSpatialOrder)
+    if(npcBodyCandidatesDirty || npcDispatchDirty) {
+      refreshSocietyDispatch();
+      npcBodyCandidatesOrder.assign(npcBodyCandidates.begin(),npcBodyCandidates.end());
+      std::sort(npcBodyCandidatesOrder.begin(),npcBodyCandidatesOrder.end(),[](const Npc* a,const Npc* b) {
+        return a->societyDispatchIndex<b->societyDispatchIndex;
+        });
+      npcBodyCandidatesDirty = false;
+      }
+    for(auto* npc:npcBodyCandidatesOrder)
       if(!npc->farOpponent && npc->bodySuspended() && bodyNeedsSimulation(*npc,view,npc->restingBodySuspended()))
         npc->resumeBody();
     }
@@ -1314,14 +1375,23 @@ void WorldObjects::catchUpAnimation() {
 #endif
   if(latePoses.empty())
     return;
-  for(auto* npc:latePoses)
-    if(npc->societyWalkOwned() && needsPose(*npc))
+  size_t write = 0;
+  for(auto* npc:latePoses) {
+    if(!needsPose(*npc))
+      continue;
+    if(npc->societyWalkOwned()) {
       npc->wakeSociety();
+      if(!needsPose(*npc))
+        continue;
+      }
+    latePoses[write++] = npc;
+    }
+  latePoses.resize(write);
+  if(latePoses.empty())
+    return;
   std::atomic<uint64_t> caught{0};
   AnimationLod::beginPass();
   Workers::parallelTasks(latePoses,[&](Npc* npc) {
-    if(!needsPose(*npc))
-      return;
     npc->updateAnimation(0);
     caught.fetch_add(1,std::memory_order_relaxed);
     });
@@ -1652,10 +1722,32 @@ Item* WorldObjects::addItemDyn(size_t itemInstance, const Tempest::Matrix4x4& po
   return it;
   }
 
+void WorldObjects::noteInteractiveWake(Interactive& obj) {
+  if(!obj.inActiveTick.exchange(true,std::memory_order_acq_rel)) {
+    std::lock_guard guard(interactiveWakeLock);
+    pendingWakeTick.push_back(&obj);
+    }
+  if(!obj.inActiveAnim.exchange(true,std::memory_order_acq_rel)) {
+    std::lock_guard guard(interactiveWakeLock);
+    pendingWakeAnim.push_back(&obj);
+    }
+  }
+
+void WorldObjects::noteInteractiveTickActive(Interactive& obj) {
+  if(!obj.inActiveTick.exchange(true,std::memory_order_acq_rel)) {
+    std::lock_guard guard(interactiveWakeLock);
+    pendingWakeTick.push_back(&obj);
+    }
+  }
+
 void WorldObjects::addInteractive(Interactive* obj) {
-  interactiveObj.add(obj);
   if(obj!=nullptr)
+    obj->interactiveOrderIndex = uint32_t(interactiveObj.size());
+  interactiveObj.add(obj);
+  if(obj!=nullptr) {
     registerInteractiveEntity(*obj);
+    noteInteractiveWake(*obj);
+    }
   }
 
 void WorldObjects::addStatic(StaticObj* obj) {
