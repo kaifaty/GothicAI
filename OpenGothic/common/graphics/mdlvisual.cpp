@@ -929,6 +929,7 @@ void MdlVisual::setHeadRotation(float dx, float dz) {
   skInst->setHeadRotation(dx,dz);
   syncAttaches(head);
   syncAttaches(groom);
+  syncAttaches(hairV2);
   }
 
 Vec2 MdlVisual::headRotation() const {
