@@ -691,7 +691,11 @@ def test_a_base_read_here_holds_off_the_engines_cleanup(tmp_path):
     directory.mkdir(parents=True)
     manifest = json.dumps({"format": "gothic-base-files", "version": 1, "files": []}).encode()
     (directory / "base-files.json").write_bytes(manifest)
-    binding = {"path": "base-files.json", "size": len(manifest), "sha256": hashlib.sha256(manifest).hexdigest()}
+    binding = {
+        "path": "base-files.json",
+        "size": len(manifest),
+        "sha256": hashlib.sha256(manifest).hexdigest(),
+    }
     (directory / "base.json").write_text(json.dumps({
         "format": "gothic-base", "version": 2, "fingerprint": fingerprint, "manifest": binding,
     }))

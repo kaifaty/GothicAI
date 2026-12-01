@@ -238,7 +238,10 @@ class ModsSettings(_Section):
     catalog_url: str | None = Field(
         None,
         title="Каталог модов (GitHub)",
-        description="https:// ссылка на catalog.json или github:owner/repo. Пусто: официальный каталог GothicAI",
+        description=(
+            "https:// ссылка на catalog.json или github:owner/repo. "
+            "Пусто: официальный каталог GothicAI"
+        ),
     )
 
     @field_validator("disabled", mode="before")
