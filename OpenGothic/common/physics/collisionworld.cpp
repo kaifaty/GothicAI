@@ -1208,7 +1208,7 @@ bool CollisionWorld::hasCollision(const JPH::Shape* shape, const Tempest::Vec3& 
   }
 
 void CollisionWorld::wakeItems() {
-  if(!itemWake || !itemWakeCallback)
+  if(!itemWake || !itemWakeCallback || impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody)==0)
     return;
   JPH::BodyIDVector active;
   impl->system.GetActiveBodies(JPH::EBodyType::RigidBody,active);
@@ -1514,7 +1514,8 @@ void CollisionWorld::tick(uint64_t dt) {
       // support available on the remaining substeps without waking the float.
       const bool waterSteps=buoyancy && impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody)>0 &&
                             (std::any_of(rigid.begin(),rigid.end(),[](const DynamicBody* body) { return body->inWater; }) ||
-                             std::any_of(ragdolls.begin(),ragdolls.end(),[](Ragdoll* rig) {
+                             std::any_of(ragdolls.begin(),ragdolls.end(),[this](Ragdoll* rig) {
+                               if(impl->meleeSubsteps==0 && rig->isKinematic()) return false;
                                const auto& parts=rig->buoyancyParts();
                                return std::any_of(parts.begin(),parts.end(),[](const auto& part) { return part.inWater; });
                                }));
@@ -1762,8 +1763,9 @@ void CollisionWorld::tick(uint64_t dt) {
       // that sleeping body to remain queryable so a native contact can wake it.
       // A sleeping water item also retains its native body, independently of
       // characters, so save/load, pickup and a buoyancy toggle remain physical.
-      disable = !native.IsActive() && !body->keepSleepingItem(toCentimeters(native.GetPosition())) &&
-                !(Settings::physicsFlags().placedItems && host->isPlacedItem(*item));
+      disable = !native.IsActive() &&
+                !(Settings::physicsFlags().placedItems && host->isPlacedItem(*item)) &&
+                !body->keepSleepingItem(toCentimeters(native.GetPosition()));
       }
     host->setPhysicsMatrix(*item,matrix);
     if(disable)
