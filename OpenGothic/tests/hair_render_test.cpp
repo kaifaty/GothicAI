@@ -489,13 +489,87 @@ void runTest(Tempest::Device& device, const Fixture& fixture, const std::filesys
     require(stCap.drawnStrands == 0 && stCap.drawnTriangles == 0, "0 strand triangles past 11 m");
     require(stCap.capActiveCount == 1 && item.capVisible(), "Cap Mesh must activate at 12.0 m");
 
-    // 6. Wetness darkening check at 0.55 m.
+    // 6. Phase H3 Wetness + Roof Shelter + Water Immersion live GPU contract at 0.55 m.
     camera.setPosition({-55.f, 0.f, 0.f});
-    item.setWetness(1.0f);
-    const auto shotWet = renderShot(device, renderer, view, camera, services, frame, step);
-    const float diffWet = centerDiff(shotClose, shotWet);
-    std::cout << "wet(0.55m): diff_vs_dry=" << diffWet << '\n';
-    require(diffWet >= 3.f, "wetness=1.0 must visibly darken/alter hair shading");
+    // 6a. Dry weather: zero shelter queries, zero wetness.
+    Renderer::benchRain    = -1.f;
+    Renderer::benchWetness = -1.f;
+    item.clearWetnessOverride();
+    item.setWaterImmersion(0.f);
+    const auto shotDryAuto = renderShot(device, renderer, view, camera, services, frame, step);
+    const auto stDryAuto   = view.hairRenderer()->stats();
+    require(stDryAuto.shelterQueries == 0 && stDryAuto.wetInstances == 0,
+            "dry weather performs 0 shelter queries and 0 wet hair updates");
+    require(item.effectiveWetness() == 0.f, "dry weather keeps hair wetness at 0");
+
+    // 6b. Heavy downpour under open sky (exposure = 1.0): hair saturates & visibly darkens/glistens.
+    float shelterExp = 1.f;
+    view.hairRenderer()->setShelter([&](const Tempest::Vec3&) { return shelterExp; });
+    Renderer::benchRain = 1.f;
+    const auto  shotRainOpen = renderShot(device, renderer, view, camera, services, frame, step);
+    const auto  stRainOpen   = view.hairRenderer()->stats();
+    const float diffRainOpen = centerDiff(shotDryAuto, shotRainOpen);
+    std::cout << "wet_rain_open(0.55m): w=" << item.effectiveWetness()
+              << " shelterQ=" << stRainOpen.shelterQueries
+              << " diff_vs_dry=" << diffRainOpen << '\n';
+    require(stRainOpen.shelterQueries > 0 && stRainOpen.wetInstances == 1,
+            "open-sky rain queries shelter and marks hair wet");
+    require(item.effectiveWetness() > 0.95f, "open-sky rain saturates hair wetness");
+    require(diffRainOpen >= 3.f, "open-sky rain visibly darkens and adds wet sheen");
+
+    // 6c. Heavy downpour under roof (exposure = 0.0): hair stays completely dry and matches dry frame.
+    shelterExp = 0.f;
+    const auto  shotRainRoof = renderShot(device, renderer, view, camera, services, frame, step);
+    const float diffRainRoof = centerDiff(shotDryAuto, shotRainRoof);
+    std::cout << "wet_rain_roof(0.55m): w=" << item.effectiveWetness()
+              << " diff_vs_dry=" << diffRainRoof << '\n';
+    require(item.effectiveWetness() == 0.f, "roof shelter keeps hair dry during heavy rain");
+    require(diffRainRoof < 3.0f, "sheltered hair under roof matches dry render");
+
+    // 6d. Diving under dry roof: water immersion soaks hair to 1.0, then exiting water starts drying.
+    Renderer::benchRain    = -1.f;
+    Renderer::benchWetness = -1.f;
+    item.setWaterImmersion(1.f);
+    Tempest::Pixmap shotWater;
+    for(int f = 0; f < 4; ++f) {
+      services.game.ticks += 200;
+      shotWater = renderShot(device, renderer, view, camera, services, frame, step);
+      }
+    const float wSubmerged = item.effectiveWetness();
+    const float diffWater  = centerDiff(shotDryAuto, shotWater);
+    item.setWaterImmersion(0.f);
+    services.game.ticks += 4000;
+    renderShot(device, renderer, view, camera, services, frame, step);
+    const float wAfterExit = item.effectiveWetness();
+    std::cout << "wet_water(0.55m): submerged=" << wSubmerged
+              << " afterExit=" << wAfterExit << " diff_vs_dry=" << diffWater << '\n';
+    require(wSubmerged >= 0.99f, "water immersion saturates hair even under roof in dry weather");
+    require(diffWater >= 3.f, "water-soaked hair visibly alters render");
+    require(wAfterExit < wSubmerged - 0.02f, "exiting water begins drying hair monotonically");
+
+    // 6e. 3.0 m TAA anti-braid temporal stability check (consecutive frames without TAA reset).
+    item.setWetness(0.f);
+    camera.setPosition({-300.f, 0.f, 0.f});
+    const auto shot3mA = renderShot(device, renderer, view, camera, services, frame, step);
+    {
+      const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+      Resources::resetRecycled(fId);
+      Resources::updateTextures(nullptr);
+      services.game.ticks += 16;
+      Tempest::CommandBuffer cmd;
+      {
+        auto enc = cmd.startEncoding(device);
+        renderer.draw(frame, enc, fId, view, camera);
+      }
+      device.submit(cmd).wait();
+    }
+    auto shot3mB = device.readPixels(frame);
+    if(shot3mB.format() != Tempest::TextureFormat::RGBA8)
+      shot3mB = Tempest::Pixmap(shot3mB, Tempest::TextureFormat::RGBA8);
+    const float jitter3m = centerDiff(shot3mA, shot3mB);
+    std::cout << "aa_3m(3.0m): frameDiff=" << jitter3m << '\n';
+    require(jitter3m < 3.5f, "3.0 m anti-braid hashed-alpha + roughness/strandId AA stays temporally stable");
+    camera.setPosition({-55.f, 0.f, 0.f});
 
     // 7. Phase H1 live GPU Skin Attachment check: jaw drop moves SkinAttached beard downward and returns cleanly.
     item.reset();
@@ -550,7 +624,7 @@ void runTest(Tempest::Device& device, const Fixture& fixture, const std::filesys
     if(!outDir.empty()) {
       std::filesystem::create_directories(outDir);
       saveStrip(outDir / "hair_render_strip.png",
-                {bg, shotClose, shotWet, shotMid, shotCap, shotSkinRest, shotSkinJaw});
+                {bg, shotDryAuto, shotRainOpen, shotRainRoof, shotWater, shot3mA, shotCap, shotSkinRest, shotSkinJaw});
       }
 
     // 8. Clean release.

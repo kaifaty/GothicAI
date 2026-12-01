@@ -4,6 +4,7 @@
 #include "hairlod.h"
 #include "hairphysics.h"
 #include "hairskin.h"
+#include "hairwetness.h"
 #include "graphics/visualobjects.h"
 #include "resources.h"
 
@@ -13,6 +14,7 @@
 #include <Tempest/StorageBuffer>
 
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 class SceneGlobals;
@@ -50,6 +52,9 @@ class HairRenderer final {
         void setVisible(bool visible);
         void setAsGhost(bool ghost);
         void setWetness(float wetness);
+        void clearWetnessOverride();
+        void setWaterImmersion(float immersion);
+        float effectiveWetness() const;
         void setRampOverride(const Tempest::Texture2d* ramp);
         void setSkinDeformation(const std::vector<Tempest::Vec3>& restPositions,
                                 const std::vector<Tempest::Vec3>& currPositions);
@@ -79,6 +84,8 @@ class HairRenderer final {
       size_t simTier0        = 0;
       size_t simTier1        = 0;
       size_t simTier2        = 0;
+      size_t shelterQueries  = 0;
+      size_t wetInstances    = 0;
       };
 
     HairRenderer(const SceneGlobals& scene, VisualObjects& visuals);
@@ -87,6 +94,8 @@ class HairRenderer final {
     Item         add(const HairAsset* asset, const Tempest::Texture2d* rampOverride = nullptr);
     void         setWindOverride(const Tempest::Vec3& windMs);
     void         clearWindOverride();
+    void         setShelter(std::function<float(const Tempest::Vec3& headPos)> open);
+    void         setWeatherWetness(const Wetness::State& state, bool instantOverride, float sunY);
     void         prepare(uint8_t fId);
     void         simulate(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     void         drawGBuffer(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, bool historyOwner);
@@ -155,6 +164,9 @@ class HairRenderer final {
       Tempest::Matrix4x4               currMat        = Tempest::Matrix4x4::mkIdentity();
       Tempest::Matrix4x4               prevMat        = Tempest::Matrix4x4::mkIdentity();
       float                            wetness        = 0.f;
+      bool                             manualWetness  = false;
+      float                            waterImmersion = 0.f;
+      HairWetness::State               wetState;
       std::vector<VisualObjects::Item> capItems;
       std::vector<HairSkinTriGpu>      skinCurr;
       std::vector<HairSkinTriGpu>      skinPrev;
@@ -170,6 +182,9 @@ class HairRenderer final {
     void setSlotVisible(uint32_t id, bool visible);
     void setSlotGhost(uint32_t id, bool ghost);
     void setSlotWetness(uint32_t id, float wetness);
+    void clearSlotWetnessOverride(uint32_t id);
+    void setSlotWaterImmersion(uint32_t id, float immersion);
+    float slotEffectiveWetness(uint32_t id) const;
     void setSlotRamp(uint32_t id, const Tempest::Texture2d* ramp);
     void setSlotSkinDeformation(uint32_t id,
                                 const std::vector<Tempest::Vec3>& restPositions,
@@ -191,6 +206,10 @@ class HairRenderer final {
     uint64_t                     lastTickMs         = 0;
     bool                         windOverrideActive = false;
     Tempest::Vec3                windOverrideMs     = Tempest::Vec3(0.f);
+    std::function<float(const Tempest::Vec3&)> shelter;
+    Wetness::State               weatherWet;
+    bool                         weatherInstant     = false;
+    float                        weatherSunY        = 0.f;
     std::vector<InstanceGpu>     instCpu;
     std::vector<HairSkinTriGpu>  skinCpu;
     std::vector<HairSimParamsGpu> simParamsCpu;

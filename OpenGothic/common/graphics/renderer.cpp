@@ -1143,6 +1143,8 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
       }
     wet.lastTick = tickCount;
     wet.timeMs   = tickCount;
+    wview.setHairWeatherWetness(wet.state, allowWet && (benchRain>=0.f || benchWetness>=0.f),
+                                wview.mainLight().dir().y);
     }
 
   // Projected PBR world decals (step D5): prepared before SurfaceRefl so hasActiveOrm() sees decal ORM.

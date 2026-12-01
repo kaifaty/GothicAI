@@ -86,6 +86,20 @@ void HairRenderer::Item::setWetness(float wetness) {
     owner->setSlotWetness(id, wetness);
   }
 
+void HairRenderer::Item::clearWetnessOverride() {
+  if(owner != nullptr)
+    owner->clearSlotWetnessOverride(id);
+  }
+
+void HairRenderer::Item::setWaterImmersion(float immersion) {
+  if(owner != nullptr)
+    owner->setSlotWaterImmersion(id, immersion);
+  }
+
+float HairRenderer::Item::effectiveWetness() const {
+  return owner != nullptr ? owner->slotEffectiveWetness(id) : 0.f;
+  }
+
 void HairRenderer::Item::setRampOverride(const Tempest::Texture2d* ramp) {
   if(owner != nullptr)
     owner->setSlotRamp(id, ramp);
@@ -142,6 +156,16 @@ void HairRenderer::clearWindOverride() {
   windOverrideMs     = Tempest::Vec3(0.f);
   }
 
+void HairRenderer::setShelter(std::function<float(const Tempest::Vec3& headPos)> open) {
+  shelter = std::move(open);
+  }
+
+void HairRenderer::setWeatherWetness(const Wetness::State& state, bool instantOverride, float sunY) {
+  weatherWet     = state;
+  weatherInstant = instantOverride;
+  weatherSunY    = sunY;
+  }
+
 HairRenderer::Item HairRenderer::add(const HairAsset* asset, const Tempest::Texture2d* rampOverride) {
   if(asset == nullptr)
     return Item();
@@ -170,6 +194,9 @@ HairRenderer::Item HairRenderer::add(const HairAsset* asset, const Tempest::Text
   s.currMat        = Tempest::Matrix4x4::mkIdentity();
   s.prevMat        = Tempest::Matrix4x4::mkIdentity();
   s.wetness        = 0.f;
+  s.manualWetness  = false;
+  s.waterImmersion = 0.f;
+  s.wetState       = HairWetness::State{};
   s.capItems.clear();
   s.skinCurr.clear();
   s.skinPrev.clear();
@@ -253,7 +280,26 @@ void HairRenderer::setSlotGhost(uint32_t id, bool ghost) {
 void HairRenderer::setSlotWetness(uint32_t id, float wetness) {
   if(id >= slots.size() || !slots[id].alive)
     return;
-  slots[id].wetness = std::clamp(wetness, 0.f, 1.f);
+  slots[id].manualWetness = true;
+  slots[id].wetness       = std::clamp(wetness, 0.f, 1.f);
+  }
+
+void HairRenderer::clearSlotWetnessOverride(uint32_t id) {
+  if(id >= slots.size() || !slots[id].alive)
+    return;
+  slots[id].manualWetness = false;
+  }
+
+void HairRenderer::setSlotWaterImmersion(uint32_t id, float immersion) {
+  if(id >= slots.size() || !slots[id].alive)
+    return;
+  slots[id].waterImmersion = std::clamp(immersion, 0.f, 1.f);
+  }
+
+float HairRenderer::slotEffectiveWetness(uint32_t id) const {
+  if(id >= slots.size() || !slots[id].alive)
+    return 0.f;
+  return slots[id].wetness;
   }
 
 void HairRenderer::setSlotRamp(uint32_t id, const Tempest::Texture2d* ramp) {
@@ -380,6 +426,24 @@ void HairRenderer::prepare(uint8_t fId) {
       }
     if(showCap)
       ++lastStats.capActiveCount;
+
+    // Phase H3: per-NPC wetness from global rain + overhead roof shelter + water immersion.
+    // Strictly 0 raycasts and fast exit in dry weather.
+    if(!s.manualWetness) {
+      if(!HairWetness::enabled()) {
+        s.wetness = 0.f;
+        } else {
+        if(HairWetness::needsShelterQuery(s.wetState, weatherWet, weatherInstant, cWorld)) {
+          const float exp = shelter ? std::clamp(shelter(cWorld), 0.f, 1.f) : 1.f;
+          HairWetness::recordShelter(s.wetState, exp, cWorld);
+          ++lastStats.shelterQueries;
+          }
+        const float wetDt = tickRewind ? 0.f : frameDtSec;
+        s.wetness = HairWetness::step(s.wetState, wetDt, weatherWet, weatherInstant, s.waterImmersion, weatherSunY);
+        }
+      }
+    if(s.wetness > 0.001f)
+      ++lastStats.wetInstances;
 
     // Phase H2: evaluate GPU guide physics tier, capsules, inertia, and WorldWind.
     s.simTier = HairPhysics::Tier2;

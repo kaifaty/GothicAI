@@ -1084,6 +1084,8 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
     pose.bowDrawIk().setTrackMetrics(npc->isPlayer());
     pose.aimIk().setTrackMetrics(npc->isPlayer() || npc==Aim::probeNpc);
     pose.footIk().setCaptureAnkles(!npc->usesSimplifiedMovement());
+    if(!hairV2.view.isEmpty())
+      hairV2.view.setWaterImmersion(npc->isDive() ? 1.f : (npc->isSwim() ? 0.9f : 0.f));
     }
   const bool changed=[&] { FrameProfile::Scope timing(FrameProfile::Zone::PoseCpu,FrameProfile::watchedActor(npc));
     return pose.update(tickCount, force); }();

@@ -117,6 +117,7 @@ class WorldView {
     void prepareGrassCpu(uint8_t frameId);
     void prepareHair    (uint8_t frameId);
     void simulateHair   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId);
+    void setHairWeatherWetness(const Wetness::State& state, bool instantOverride, float sunY);
     HairRenderer*       hairRenderer() const { return hair.get(); }
     HairRenderer::Item  addHair(const HairAsset* asset, const Tempest::Texture2d* rampOverride = nullptr);
     void drawGBuffer    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId, bool landscapeOnly,

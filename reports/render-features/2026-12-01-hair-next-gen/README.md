@@ -464,3 +464,39 @@
 - `gothic-groom-test`: **684/684** проверок пройдены.
 - `gothic-hair-physics-test`: **20/20** проверок пройдены (`reset=0`, `crosswind`: `tipShiftZ=+6.28 см`, `maxLenErrPct=0.000048 %`, `minCapClearCm=0.000`, `colCalm=159.24 -> colWind=150.24`; `torso_wind`: `minCapClearCm=−0.00141 см`; `teleport(10m)=0`; `T2_inst=0, T2_guides=0`).
 - `gothic-hair-render-test`: **31/31** проверок пройдены без регрессий; `engine-platform-link`, `engine-rpg-link` — ок.
+
+
+### Фаза H3 — Намокание (`Wetness` + укрытие + вода), мокрый блеск и антиалиасинг на 3 м — реализована 2026-12-02
+
+**Что реализовано:**
+- **Покадровое намокание волос NPC (`platform`):** `OpenGothic/common/graphics/hair/hairwetness.h`, `hairrenderer.{h,cpp}`, `worldview.{h,cpp}`, `renderer.cpp`, `mdlvisual.cpp`:
+  - связка `Renderer::wet` (`Wetness::State`, включая `[INTERNAL] rainWetness`, `OPENGOTHIC_RAIN_WETNESS`, стендовые `rain`/`wet` и `worldRainIntensity()`) с каждым инстансом `HairRenderer`;
+  - проверка укрытия над головой `HairRenderer::setShelter` (3 статических луча `DynamicWorld::rayStatic` вверх и со смещением 35 см для плавного перехода под карнизом, кэш `0,25 с` / `25 см`; в сухую погоду — **строго 0 лучей и 0,000 мс**);
+  - погружение в воду из `MdlVisual::updateAnimation` (`isDive() -> 1.0` за `0,25 с`, `isSwim() -> 0.9` за `1,5 с`), высыхание быстрее на открытом солнце (`45 с`) чем в тени/под крышей (`75 с`); выключатель `OPENGOTHIC_HAIR_WETNESS=0`.
+- **Мокрый Marschner/Karis и блеск под пасмурным небом/пробами:** `OpenGothic/shader/{common.glsl,lighting/hair_brdf.glsl,lighting/ambient_light.frag,lighting/rt/probe_ambient.frag}`:
+  - `hairWetHint(roughness)` (строго `0` для всех сухих волос и карточек `orm.a == 1.0`, `1` при `roughness = 0.22`);
+  - в `hair_brdf.glsl`: сглаживание наклона кутикулы (`×0,55`), усиление глянцевого блика `R` (`×1,35`) и затухание внутреннего `TRT` (`×0,60`) на мокрых волосах;
+  - в `ambient_light.frag` и `probe_ambient.frag`: скользящий мокрый блик водяной плёнки (`F0 = 0,032`) от неба на улице и от тёплых GI-проб в помещении (под дождём и при выходе из воды волосы блестят даже при скрытом облаками солнце; на сухих волосах 0 доп. расчётов).
+- **Устранение ряби «косичкой» на 3 м под TAA:** `OpenGothic/common/graphics/hair/hairlod.h`, `OpenGothic/shader/hair/{hair_common.glsl,hair_strand.vert,hair_strand.frag}`:
+  - 2D-сдвиг решётки `interleavedGradientNoise(gl_FragCoord.xy + ignShift)` на каждую прядь (разрывает диагональное биение IGN с параллельными 1-px лентами) + золотой шаг `taaFrame % 64` только при `VF_TAA != 0`;
+  - фильтр шероховатости по полному коэффициенту алиасинга `aliasRatio = max(wider, drawnW / hairW)` (работает и при `GROOM_LOD=0`, сохраняет чёткий блик у лица `aliasRatio <= 1.5` и плавно фильтрует `1,2–4 м`);
+  - дистанционное сжатие разброса `strandId` (`hairStrandIdFilter` → `0.5` на `3 м`), убирающее межпиксельную «зебру» от `HairShiftVary`;
+  - отладочные режимы `OPENGOTHIC_HAIR_DEBUG=2` (зоны Rigid/Skin/Sim) и `4` (карта намокания).
+
+**Проверки на macOS (Clang + Apple M1 Pro Metal):**
+- `gothic-groom-test`: **721/721** проверок пройдены (включая `HairWetness` сухо/ливень/крыша/вода/солнце и `HairLod::{roughnessLod,strandIdFilter,wetHintFromRoughness}`).
+- `gothic-hair-render-test`: **41/41** проверок пройдены на реальном `WorldView` + `Renderer` (Metal):
+  - сухо: `shelterQ=0`, `wetInstances=0`, `w=0`;
+  - ливень под небом: `w=1`, `shelterQ=1`, `diff_vs_dry=12.77`;
+  - ливень под крышей: `w=0`, `diff_vs_dry=1.30`;
+  - ныряние под крышей и выход: `submerged=1.0 -> afterExit=0.945`, `diff_vs_dry=12.70`;
+  - стабильность TAA на `3.0 м`: **`frameDiff=0.242`** (из 255);
+  - 9-кадровая склейка проверена визуально (вне git: `.bench-out/hair-h3-mac/hair_render_strip.png`).
+- `gothic-hair-physics-test`: **20/20**; `engine-platform-link` (**25/25**), `engine-rpg-link` (**26/26**), `ZenKitGuard` (566 TU), `Gothic2Notr`, `engine_layers.py check` (0 нарушений), `debt.py check` (0 роста долга) — чисто.
+- Живой e2e на Mac (`SCENARIO=load_rewind scripts/e2e.sh`): **4/4 `done`**.
+
+**Проверки на Ryzen (Linux GCC 15 + NVIDIA GeForce RTX 3080 Vulkan, `meshlets=1`, `ray query=1`, `gi=1`, `vsm=1`, `reflections=rt`, `skin sss=on`, `rain wetness=on`):**
+- `scripts/island.sh`: **`passed: true`**, `island_program` (**835/835**), **1 489** путей под `strace`, `forbidden_paths: []`, `failures: []`.
+- `gothic-groom-test`: **721/721** проверок пройдены.
+- `gothic-hair-render-test`: **41/41** проверок пройдены (`wet_rain_open`: `w=1, shelterQ=1, diff=12.63`; `wet_rain_roof`: `w=0, diff=1.15`; `wet_water`: `submerged=1 -> 0.945, diff=12.67`; `aa_3m`: **`frameDiff=0.148`**; `skin_jaw`: `+32.8 px`).
+- `gothic-hair-physics-test`: **20/20**; `engine-platform-link`, `engine-rpg-link` — ок.

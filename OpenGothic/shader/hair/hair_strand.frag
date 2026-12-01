@@ -16,10 +16,11 @@ layout(binding = 4) uniform sampler2D rampTex;
 
 layout(location = 0) in vec3 inNormal;
 layout(location = 1) in vec3 inTangent;
-layout(location = 2) in vec4 inStrand;     // x: tint (0..255), y: cover (0..1), z: vis (0..1), w: randId (0..1)
+layout(location = 2) in vec4 inStrand;     // x: tint (0..255), y: cover (0..1), z: vis (0..1), w: raw randId (0..1)
 layout(location = 3) in vec4 inParams;     // x: roughness, y: wetness, z: debugMode, w: stride
 layout(location = 4) in vec3 inPrevStatic;
 layout(location = 5) in vec3 inPrevDelta;
+layout(location = 6) in vec2 inAa;         // x: filtered randId for shift BRDF, y: attachMode (0|1|2)
 
 layout(location = 0) out vec4 outDiffuse;
 layout(location = 1) out uint outNormal;
@@ -33,10 +34,11 @@ void main() {
   const float cover  = inStrand.y;
   const float randId = inStrand.w;
 
-  // Hashed alpha under TAA: shift per-pixel IGN by the strand's stable randId + golden-ratio TAA frame
-  // so parallel sub-pixel strands do not beat against the screen pixel grid.
-  const float threshold = fract(interleavedGradientNoise(gl_FragCoord.xy) + randId * 0.75487766 +
-                                float(scene.taaFrame) * 0.61803399);
+  // Phase H3 anti-braid hashed alpha: shift the 2D IGN coordinates per strand (not just scalar phase)
+  // to break diagonal herringbone beating against parallel 1-px ribbons at 2..4 m, plus golden-ratio TAA step.
+  const vec2  ignShift  = vec2(fract(randId * 13.731), fract(randId * 29.417)) * 64.0;
+  const float taaStep   = ((scene.viewFlags & VF_TAA) != 0u) ? (float(scene.taaFrame % 64u) * 0.61803399) : 0.0;
+  const float threshold = max(fract(interleavedGradientNoise(gl_FragCoord.xy + ignShift) + taaStep), 0.5 / 255.0);
   if(cover <= threshold)
     discard;
 
@@ -56,16 +58,24 @@ void main() {
   const float dirLen2 = dot(dir, dir);
   const float angle   = dirLen2 > 1e-12 ? encodeHairAngle(nq, dir * inversesqrt(dirLen2)) : 0.0;
 
-  // Debug modes (OPENGOTHIC_HAIR_DEBUG): 3 shows 2D-LOD stride (green=1, yellow=2, red=4).
+  // Debug modes (OPENGOTHIC_HAIR_DEBUG):
+  //   2 = zones (Rigid blue, SkinAttached green, GuideSimulated orange)
+  //   3 = 2D-LOD stride (green=1, yellow=2, red=4)
+  //   4 = wetness heat-map (dry navy -> damp teal -> soaked cyan-white)
   const int dbg = int(inParams.z + 0.5);
-  if(dbg == 3) {
+  if(dbg == 2) {
+    const float m = inAa.y;
+    color = (m < 0.5) ? vec3(0.20, 0.45, 0.95) : ((m < 1.5) ? vec3(0.20, 0.85, 0.30) : vec3(0.95, 0.55, 0.15));
+    } else if(dbg == 3) {
     const float s = inParams.w;
     color = (s < 1.5) ? vec3(0.15, 0.85, 0.25) : ((s < 3.0) ? vec3(0.95, 0.80, 0.15) : vec3(0.95, 0.20, 0.15));
+    } else if(dbg == 4) {
+    color = mix(vec3(0.10, 0.15, 0.35), vec3(0.25, 0.90, 1.00), wetness);
     }
 
   outDiffuse = vec4(color, float(GBufHairBit) / 255.0);
   outOrm     = vec4(clamp(inStrand.z, 0.0, 1.0),
-                    randId,
+                    clamp(inAa.x, 0.0, 1.0),
                     angle,
                     hairEncodeOrmAlpha(inParams.x));
 #if defined(HISTORY_OWNER)
