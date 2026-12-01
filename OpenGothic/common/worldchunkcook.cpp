@@ -12,6 +12,8 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <map>
+#include <set>
 #include <unordered_map>
 #include <stdexcept>
 #include <thread>
@@ -218,11 +220,18 @@ class TextureInputIndex {
     std::unordered_map<std::string,DdsProbe>  probed;
   };
 
+std::array<uint32_t,3> normalizedPosBits(float x, float y, float z) {
+  const auto bits = [](float v) { return v==0.f ? 0u : std::bit_cast<uint32_t>(v); };
+  return {bits(x),bits(y),bits(z)};
+  }
+
 ChunkHierarchy buildHierarchy(std::span<const wcb::Position> positions, std::span<const wcb::Feature> features,
-                              std::span<const wcb::Triangle> triangles, std::span<const uint8_t> lockedMaterials) {
+                              std::span<const wcb::Triangle> triangles, std::span<const uint8_t> lockedMaterials,
+                              std::span<const wcb::ContactPin> contacts = {}) {
   ChunkHierarchy out;
   std::unordered_map<uint64_t,uint32_t> local;
   std::vector<ClusterLod::Vertex> vertices;
+  std::vector<uint32_t> posToVertex(positions.size(),Unset);
   std::vector<ClusterLod::Triangle> input;
   input.reserve(triangles.size());
   // Assign IDs in GLB corner order. The lookup table's order is never used.
@@ -241,12 +250,31 @@ ChunkHierarchy buildHierarchy(std::span<const wcb::Position> positions, std::spa
                             {feature.u,feature.v},rgba});
         out.vertices.push_back({p,f});
         }
+      if(posToVertex[p]==Unset)
+        posToVertex[p] = it->second;
       t.vertices[c] = it->second;
       }
     input.push_back(t);
     }
-  // The builder preserves open borders. Cooking never needs neighbouring cells.
-  out.graph = ClusterLod::build(vertices,input,std::vector<uint8_t>(vertices.size()));
+  std::vector<uint8_t> boundary(vertices.size());
+  std::vector<ClusterLod::Edge> pinnedEdges;
+  pinnedEdges.reserve(contacts.size());
+  for(const auto& pin:contacts) {
+    const auto va = pin.a<posToVertex.size() ? posToVertex[pin.a] : Unset;
+    if(va==Unset)
+      continue;
+    boundary[va] = 1;
+    if(pin.b!=wcb::None) {
+      const auto vb = pin.b<posToVertex.size() ? posToVertex[pin.b] : Unset;
+      if(vb!=Unset) {
+        boundary[vb] = 1;
+        pinnedEdges.push_back({va,vb});
+        }
+      }
+    }
+  // Open borders and two-sided sheet borders come from the GLB; contacts pin rare
+  // cross-chunk non-manifold interior contacts so mixed cuts cannot split them.
+  out.graph = ClusterLod::build(vertices,input,boundary,pinnedEdges);
   return out;
   }
 
@@ -315,6 +343,144 @@ ClusterLodMaterialInput clusterLodMaterialInput(const fs::path& worldDir, std::s
 
 std::vector<uint8_t> clusterLodLockedMaterials(const fs::path& worldDir, std::span<const asset::Material> materials) {
   return clusterLodMaterialInput(worldDir,materials).locked;
+  }
+
+WorldChunkContacts worldChunkContacts(const asset::WorldMesh& mesh, const ChunkTable& table) {
+  WorldChunkContacts out;
+  const auto lists = chunkTriangleLists(mesh,table);
+  out.cells.resize(lists.size());
+  out.vertexPositions.reserve(mesh.vertices.size());
+
+  std::map<std::array<uint32_t,3>,uint32_t> unique;
+  for(const auto& v:mesh.vertices) {
+    const auto bits = normalizedPosBits(v.x,v.y,v.z);
+    const auto [it,inserted] = unique.try_emplace(bits,uint32_t(out.positionBits.size()));
+    if(inserted)
+      out.positionBits.push_back(bits);
+    out.vertexPositions.push_back(it->second);
+    }
+
+  constexpr uint32_t Shared = Unset-1;
+  std::vector<uint32_t> owner(out.positionBits.size(),Unset);
+  for(size_t t=0;t<table.triangleChunks.size();++t) {
+    const uint32_t cell = table.triangleChunks[t];
+    for(size_t c=0;c<3;++c) {
+      const uint32_t p = out.vertexPositions[mesh.polygons.vertex_indices[t*3+c]];
+      if(owner[p]==Unset)
+        owner[p] = cell;
+      else if(owner[p]!=cell)
+        owner[p] = Shared;
+      }
+    }
+
+  struct EdgeCellUse {
+    size_t cell;
+    bool   interior;
+    };
+  std::map<ClusterLod::Edge,std::vector<EdgeCellUse>> sharedEdges;
+
+  for(size_t ci=0;ci<lists.size();++ci) {
+    std::map<ClusterLod::Edge,ClusterLod::EdgeIncidence> edges;
+    std::set<uint32_t> cellSharedPos;
+    for(const uint32_t tri:lists[ci]) {
+      const uint32_t p0 = out.vertexPositions[mesh.polygons.vertex_indices[size_t(tri)*3+0]];
+      const uint32_t p1 = out.vertexPositions[mesh.polygons.vertex_indices[size_t(tri)*3+1]];
+      const uint32_t p2 = out.vertexPositions[mesh.polygons.vertex_indices[size_t(tri)*3+2]];
+      for(const uint32_t p:{p0,p1,p2})
+        if(owner[p]==Shared)
+          cellSharedPos.insert(p);
+      if(p0==p1 || p1==p2 || p2==p0)
+        continue;
+      const auto face = ClusterLod::canonicalFace(p0,p1,p2);
+      const std::array<uint32_t,3> corners = {p0,p1,p2};
+      for(size_t j=0;j<3;++j) {
+        const uint32_t a = corners[j], b = corners[(j+1)%3];
+        edges[{std::min(a,b),std::max(a,b)}].add(a,b,face);
+        }
+      }
+    std::set<uint32_t> openPos;
+    for(const auto& [edge,state]:edges) {
+      const bool interior = state.isInterior();
+      if(!interior) {
+        openPos.insert(edge[0]);
+        openPos.insert(edge[1]);
+        }
+      if(owner[edge[0]]==Shared && owner[edge[1]]==Shared)
+        sharedEdges[edge].push_back({ci,interior});
+      }
+    for(const uint32_t p:cellSharedPos)
+      if(!openPos.contains(p))
+        out.cells[ci].positions.push_back(p);
+    }
+
+  for(const auto& [edge,uses]:sharedEdges) {
+    if(uses.size()<2)
+      continue;
+    for(const auto& use:uses)
+      if(use.interior)
+        out.cells[use.cell].edges.push_back(edge);
+    }
+
+  for(auto& cell:out.cells) {
+    if(cell.edges.empty())
+      continue;
+    std::sort(cell.edges.begin(),cell.edges.end());
+    cell.edges.erase(std::unique(cell.edges.begin(),cell.edges.end()),cell.edges.end());
+    std::set<uint32_t> covered;
+    for(const auto& edge:cell.edges) {
+      covered.insert(edge[0]);
+      covered.insert(edge[1]);
+      }
+    std::erase_if(cell.positions,[&](uint32_t p) { return covered.contains(p); });
+    }
+  return out;
+  }
+
+std::vector<wcb::ContactPin> WorldChunkContacts::localPins(size_t cell, std::span<const wcb::Position> positions) const {
+  if(cell>=cells.size())
+    return {};
+  const auto& c = cells[cell];
+  if(c.edges.empty() && c.positions.empty())
+    return {};
+
+  std::map<std::array<uint32_t,3>,uint32_t> needed;
+  for(const auto& edge:c.edges) {
+    needed.emplace(positionBits[edge[0]],edge[0]);
+    needed.emplace(positionBits[edge[1]],edge[1]);
+    }
+  for(const uint32_t p:c.positions)
+    needed.emplace(positionBits[p],p);
+
+  std::unordered_map<uint32_t,uint32_t> localOf;
+  localOf.reserve(needed.size());
+  for(size_t i=0;i<positions.size();++i) {
+    const auto it = needed.find(normalizedPosBits(positions[i].x,positions[i].y,positions[i].z));
+    if(it!=needed.end())
+      localOf.try_emplace(it->second,uint32_t(i));
+    }
+
+  std::vector<wcb::ContactPin> pins;
+  pins.reserve(c.edges.size()+c.positions.size());
+  std::set<uint32_t> covered;
+  for(const auto& edge:c.edges) {
+    const auto ia = localOf.find(edge[0]), ib = localOf.find(edge[1]);
+    if(ia==localOf.end() || ib==localOf.end() || ia->second==ib->second)
+      continue;
+    const uint32_t a = std::min(ia->second,ib->second), b = std::max(ia->second,ib->second);
+    pins.push_back({a,b});
+    covered.insert(a);
+    covered.insert(b);
+    }
+  for(const uint32_t p:c.positions) {
+    const auto it = localOf.find(p);
+    if(it!=localOf.end() && !covered.contains(it->second))
+      pins.push_back({it->second,wcb::None});
+    }
+  std::sort(pins.begin(),pins.end(),[](const wcb::ContactPin& x, const wcb::ContactPin& y) {
+    return x.a<y.a || (x.a==y.a && x.b<y.b);
+    });
+  pins.erase(std::unique(pins.begin(),pins.end()),pins.end());
+  return pins;
   }
 
 fs::path chunkGlbPath(const fs::path& dir, const fs::path& overrideDir, const std::string& file) {
@@ -518,6 +684,7 @@ CookedWorldStats cookWorldChunks(const fs::path& dir, const fs::path& overrideDi
      table.triangleSources.size()!=n || trace.orders.size()!=n || trace.corners.size()!=n*3)
     fail("the stitched mesh of "+dir.string()+" and its chunk table disagree");
   const auto lists = chunkTriangleLists(mesh,table);
+  const auto worldContacts = worldChunkContacts(mesh,table);
   TextureInputIndex textureIndex(dir);
 
   // Source triangles come first, in ascending order: the orders they skip are the missing ones.
@@ -654,7 +821,8 @@ CookedWorldStats cookWorldChunks(const fs::path& dir, const fs::path& overrideDi
     for(const auto id:materialIds)
       cellMaterials.push_back(mesh.materials[id]);
     const auto materialInput = textureIndex.evaluate(cellMaterials);
-    const auto hierarchy = buildHierarchy(data.positions,data.features,data.triangles,materialInput.locked);
+    data.contacts = worldContacts.localPins(cell,data.positions);
+    const auto hierarchy = buildHierarchy(data.positions,data.features,data.triangles,materialInput.locked,data.contacts);
     data.hierarchy = hierarchy.view();
     data.textureInput = materialInput.summary;
     const auto encoded = encodeCookedChunk(data);
@@ -663,6 +831,7 @@ CookedWorldStats cookWorldChunks(const fs::path& dir, const fs::path& overrideDi
     else
       ++stats.left;
     ++stats.cells;
+    stats.contactPins += data.contacts.size();
     stats.triangles += data.triangles.size();
     stats.glbBytes  += bytes.size();
     stats.wcbBytes  += encoded.size();
@@ -826,6 +995,7 @@ std::string verifyCookedWorld(const fs::path& dir, const fs::path& overrideDir, 
   ChunkTable expectedTable, actualTable;
   auto expected = readWorldChunks(dir,overrideDir,&expectedTable);
   const auto world = readCookedWorld(dir,overrideDir,outDir);
+  const auto expectedContacts = worldChunkContacts(expected,expectedTable);
   TextureInputIndex textureIndex(dir);
   for(size_t i=0;i<world.cells.size();++i) {
     const auto& chunk = world.cells[i];
@@ -855,7 +1025,13 @@ std::string verifyCookedWorld(const fs::path& dir, const fs::path& overrideDir, 
                  std::to_string(recorded.opaqueDdsCount)+" vs "+
                  std::to_string(materialInput.summary.opaqueDdsCount)+")";
           }
-        const auto fresh = buildHierarchy(source.positions(),source.features(),source.triangles(),materialInput.locked);
+        const auto cellContacts = expectedContacts.localPins(i,source.positions());
+        if(chunk.contacts().size()!=cellContacts.size() ||
+           !std::equal(chunk.contacts().begin(),chunk.contacts().end(),cellContacts.begin()))
+          return file+": cluster hierarchy cross-chunk contacts differ ("+std::to_string(chunk.contacts().size())+
+                 " vs "+std::to_string(cellContacts.size())+" pins)";
+        const auto fresh = buildHierarchy(source.positions(),source.features(),source.triangles(),
+                                          materialInput.locked,cellContacts);
         if(const auto* part = differentSection(chunk.hierarchy(),fresh.view()))
           return file+": cluster hierarchy "+part+" differ from a rebuild from the GLB";
         }

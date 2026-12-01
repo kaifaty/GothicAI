@@ -63,13 +63,14 @@ int cook(const Options& o) {
   const auto started = Clock::now();
   const auto stats = cookWorldChunks(o.world,o.content,o.out);
   std::printf("%s: %zu cells, %llu triangles cooked; %zu .wcb written, %zu left unchanged; index %s %s; "
-              "GLB %llu bytes, .wcb %llu bytes (%llu hierarchy), index %llu bytes; %s (%.1f s)\n",
+              "GLB %llu bytes, .wcb %llu bytes (%llu hierarchy), index %llu bytes; %s, %zu contact pins (%.1f s)\n",
               o.world.string().c_str(),stats.cells,static_cast<unsigned long long>(stats.triangles),stats.written,
               stats.left,cookedIndexPath(o.world,o.content,o.out).string().c_str(),
               stats.indexWritten ? "written" : "left unchanged",static_cast<unsigned long long>(stats.glbBytes),
               static_cast<unsigned long long>(stats.wcbBytes),static_cast<unsigned long long>(stats.hierarchyBytes),
               static_cast<unsigned long long>(stats.indexBytes),
               stats.textureIndexPresent ? "base textures.json" : "no base textures.json",
+              stats.contactPins,
               ms(started,Clock::now())/1000.0);
   std::printf("world cloth bundle %s %s: %zu surfaces, %llu triangles taken out of the cells, %llu bytes\n",
               cookedClothPath(o.world,o.content,o.out).string().c_str(),stats.clothWritten ? "written" : "left unchanged",
@@ -88,7 +89,7 @@ int verify(const Options& o) {
     }
   const auto manifest = readWorldChunkManifest(o.world);
   std::printf("%s: %zu cooked cells and the index assemble into readWorldChunks' mesh and chunk table; every GLB "
-              "matches its chunk's length and SHA-256; v%u hierarchy and texture input sections match rebuilt bytes; "
+              "matches its chunk's length and SHA-256; v%u hierarchy, texture input and contact sections match rebuilt bytes; "
               "the world cloth bundle equals a fresh island search (%.1f s)\n",
               o.world.string().c_str(),manifest.cells.size(),wcb::Version,ms(started,Clock::now())/1000.0);
   return 0;

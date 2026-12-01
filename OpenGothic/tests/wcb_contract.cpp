@@ -1241,15 +1241,16 @@ void hierarchyRoundTrip(const fs::path& root) {
   require(stats.textureIndexPresent,"cooking with base textures/textures.json must record index presence");
   const auto path=dir/"chunks/0_0.wcb";
   const auto bytes=fileBytes(path);
-  require(get32(bytes,4)==wcb::Version && get32(bytes,124)==11,"the cook must write v5 with eleven sections");
+  require(get32(bytes,4)==wcb::Version && get32(bytes,124)==12,"the cook must write v6 with twelve sections");
   const auto chunk=CookedChunk::open(bytes,path.string());
   const auto hierarchy=chunk.hierarchy();
   require(hierarchy.vertices.size()==3 && hierarchy.clusters.size()==1 && hierarchy.groups.size()==1 &&
           hierarchy.vertexIndices.size()==3 && hierarchy.indices.size()==3,"a single triangle's cooked hierarchy");
   require(chunk.hasTextureInput() && chunk.textureInput().flags==wcb::TextureIndexPresent &&
           chunk.textureInput().materialCount==1 && chunk.textureInput().lockedCount==0 &&
-          chunk.textureInput().opaqueDdsCount==1,"v5 must record the texture input summary");
-  require(verifyCookedWorld(dir,{},{},true).empty(),"the v5 hierarchy and texture input must match a fresh build");
+          chunk.textureInput().opaqueDdsCount==1 && chunk.contacts().empty(),
+          "v6 must record the texture input summary and empty contacts for an isolated cell");
+  require(verifyCookedWorld(dir,{},{},true).empty(),"the v6 hierarchy, texture input and contacts must match a fresh build");
   checkVisibilityCuts(chunk,path);
 
   // Texture input tracking: missing textures.json, recook without it, restoration, and DDS format change.
@@ -1287,10 +1288,11 @@ void hierarchyRoundTrip(const fs::path& root) {
   stats=cookWorldChunks(dir);
   require(stats.written==1 && fileBytes(path)==bytes,"restoring opaque.dds must reproduce the original v5 bytes");
 
-  constexpr size_t baseSections=5, oldHierarchySections=10, currentSections=11;
+  constexpr size_t baseSections=5, oldHierarchySections=10, v5Sections=11, currentSections=12;
   constexpr size_t hierarchyDirectory=(currentSections-baseSections)*wcb::EntrySize;
   constexpr size_t strings=wcb::HeaderSize+4*wcb::EntrySize, clusters=wcb::HeaderSize+5*wcb::EntrySize,
-                   indices=wcb::HeaderSize+7*wcb::EntrySize, textureInput=wcb::HeaderSize+10*wcb::EntrySize;
+                   indices=wcb::HeaderSize+7*wcb::EntrySize, textureInput=wcb::HeaderSize+10*wcb::EntrySize,
+                   contactsEntry=wcb::HeaderSize+11*wcb::EntrySize;
   auto changed=bytes;
   const auto firstIndex=size_t(get64(bytes,indices+16));
   // A cyclic permutation leaves the same triangle and is readable, but must fail a byte comparison.
@@ -1329,24 +1331,32 @@ void hierarchyRoundTrip(const fs::path& root) {
   expectThrows(readHierarchy,{"0_0.wcb","local indices","invalid cluster triangle range"},
                "a cluster triangle range past the local index section");
 
-  // The v3 and v4 layouts (10 sections) are still usable for level 0, even if their graph is unusable.
-  auto oldHierarchy=bytes;
-  const auto refsEntry=wcb::HeaderSize+9*wcb::EntrySize;
-  oldHierarchy.resize(size_t(get64(bytes,refsEntry+16)+get64(bytes,refsEntry+24)));
-  oldHierarchy.erase(oldHierarchy.begin()+textureInput,oldHierarchy.begin()+textureInput+wcb::EntrySize);
-  for(size_t i=0;i<oldHierarchySections;++i) {
-    const size_t at=wcb::HeaderSize+i*wcb::EntrySize+16;
-    put64(oldHierarchy,at,get64(oldHierarchy,at)-wcb::EntrySize);
-    }
-  put32(oldHierarchy,124,oldHierarchySections);
-  put64(oldHierarchy,16,oldHierarchy.size());
-  for(const uint32_t oldVer:{wcb::OldHierarchyVersion,4u}) {
-    put32(oldHierarchy,4,oldVer);
+  // The v3/v4 (10 sections) and v5 (11 sections) layouts are still usable for level 0.
+  const auto trimToVersion=[&](uint32_t oldVer, size_t keepSections) {
+    auto v=bytes;
+    const size_t lastEntry=wcb::HeaderSize+(keepSections-1)*wcb::EntrySize;
+    const size_t removedDir=(currentSections-keepSections)*wcb::EntrySize;
+    v.resize(size_t(get64(bytes,lastEntry+16)+get64(bytes,lastEntry+24)));
+    v.erase(v.begin()+std::ptrdiff_t(wcb::HeaderSize+keepSections*wcb::EntrySize),
+            v.begin()+std::ptrdiff_t(wcb::HeaderSize+currentSections*wcb::EntrySize));
+    for(size_t i=0;i<keepSections;++i) {
+      const size_t at=wcb::HeaderSize+i*wcb::EntrySize+16;
+      put64(v,at,get64(v,at)-removedDir);
+      }
+    put32(v,4,oldVer);
+    put32(v,124,uint32_t(keepSections));
+    put64(v,16,v.size());
+    return v;
+    };
+  for(const auto& [oldVer,keepSections]:{std::pair{wcb::OldHierarchyVersion,oldHierarchySections},
+                                         std::pair{4u,oldHierarchySections},
+                                         std::pair{5u,v5Sections}}) {
+    auto oldHierarchy=trimToVersion(oldVer,keepSections);
     gothicglb::writeFile(path,oldHierarchy.data(),oldHierarchy.size());
     const auto previous=CookedChunk::read(path,true);
     require(previous.version()==oldVer && previous.hierarchy().byteSize()==0 && !previous.hasTextureInput() &&
-            previous.byteSize()<oldHierarchy.size() && differingFields(chunk,previous).empty(),
-            "v3/v4 must read only the original positions, features, triangles and materials");
+            previous.contacts().empty() && previous.byteSize()<oldHierarchy.size() && differingFields(chunk,previous).empty(),
+            "v3/v4/v5 must read only the original positions, features, triangles and materials");
     }
 
   auto legacy=bytes;
@@ -1366,10 +1376,218 @@ void hierarchyRoundTrip(const fs::path& root) {
     const auto oldHierarchyView=old.hierarchy();
     require(old.version()==2 && oldHierarchyView.vertices.empty() && oldHierarchyView.clusters.empty() &&
             oldHierarchyView.groups.empty() && oldHierarchyView.vertexIndices.empty() && oldHierarchyView.indices.empty() &&
-            !old.hasTextureInput(),"the file reader must accept v2 without a hierarchy");
+            !old.hasTextureInput() && old.contacts().empty(),"the file reader must accept v2 without a hierarchy");
     require(differingFields(chunk,old).empty(),"v2 keeps the same positions, features, triangles and materials");
     }
-  std::puts("Cluster hierarchy: v5 round trip, texture input verification & recook, bad records rejected, v2/v3/v4 read as geometry");
+  (void)contactsEntry;
+  std::puts("Cluster hierarchy: v6 round trip, texture input verification & recook, bad records rejected, v2–v5 read as geometry");
+  }
+
+void crossChunkContactsRoundTrip(const fs::path& root) {
+  // Synthetic two-chunk world testing BOTH Class 1 (double-sided sheet crossing the chunk border)
+  // and Class 2 (3-face cross-chunk T-junction + single-vertex cross-chunk point contact).
+  const auto base=root/"contacts-base";
+  const auto dir=base/"worlds"/"CONTACTS";
+  const auto textures=base/"textures";
+  fs::create_directories(textures);
+  writeText(textures/"textures.json",R"({"textures":{"GROUND":"ground.dds"}})");
+  {
+    std::vector<uint8_t> dds(136);
+    std::copy_n("DDS ",4,dds.begin());
+    put32(dds,4,124);
+    put32(dds,12,4);
+    put32(dds,16,4);
+    put32(dds,76,32);
+    std::copy_n("DXT1",4,dds.begin()+84);
+    gothicglb::writeFile(textures/"ground.dds",dds.data(),dds.size());
+  }
+
+  asset::WorldMesh mesh;
+  asset::Material mat;
+  mat.name="GROUND";
+  mat.texture="ground.tga";
+  mat.color={255,255,255,255};
+  mesh.materials.push_back(mat);
+
+  const auto addVert=[&](float x, float y, float z) {
+    const uint32_t id=uint32_t(mesh.vertices.size());
+    mesh.vertices.push_back({x,y,z});
+    mesh.features.push_back({{x/6400.f,z/6400.f},0xFFFFFFFFu,{0.f,1.f,0.f}});
+    return id;
+    };
+  const auto addTri=[&](uint32_t a, uint32_t b, uint32_t c) {
+    auto& p=mesh.polygons;
+    p.vertex_indices.insert(p.vertex_indices.end(),{a,b,c});
+    p.feature_indices.insert(p.feature_indices.end(),{a,b,c});
+    p.material_indices.push_back(0);
+    p.lightmap_indices.push_back(-1);
+    p.flags.push_back({});
+    };
+
+  // 1. Chunk (0,0): 8x8 ground sheet inside x in [400, 6000], z in [400, 6000].
+  constexpr uint32_t N=8, S=N+1;
+  std::vector<uint32_t> grid(S*S);
+  for(uint32_t z=0;z<=N;++z)
+    for(uint32_t x=0;x<=N;++x)
+      grid[z*S+x]=addVert(400.f+float(x)*700.f,0.f,400.f+float(z)*700.f);
+  for(uint32_t z=0;z<N;++z)
+    for(uint32_t x=0;x<N;++x) {
+      const uint32_t a=grid[z*S+x], b=grid[(z+1)*S+x], c=grid[(z+1)*S+x+1], d=grid[z*S+x+1];
+      addTri(a,b,c);
+      addTri(a,c,d);
+      }
+  // 2. Chunk (1,0): long fin whose centroid is at x > 6400, attached to INTERIOR edge (v0, v1) of Chunk (0,0)
+  //    plus a long spike whose centroid is at x > 6400 touching INTERIOR vertex vPt of Chunk (0,0).
+  const uint32_t edgeV0=grid[4*S+6], edgeV1=grid[5*S+6]; // x=4600, z=3200..3900 (interior to (0,0))
+  const uint32_t far0=addVert(11000.f,500.f,3200.f), far1=addVert(11000.f,500.f,3900.f);
+  addTri(edgeV0,edgeV1,far0);
+  addTri(edgeV1,far1,far0);
+  const uint32_t pointV=grid[2*S+6]; // x=4600, z=1800 (interior to (0,0))
+  const uint32_t sp0=addVert(11000.f,400.f,1600.f), sp1=addVert(11000.f,400.f,2000.f);
+  addTri(pointV,sp0,sp1);
+
+  // 3. Double-sided sheet crossing the chunk boundary x = 6400 (at y = 1000, separate from ground).
+  std::vector<uint32_t> sheet(9*7);
+  for(uint32_t z=0;z<7;++z)
+    for(uint32_t x=0;x<9;++x)
+      sheet[z*9+x]=addVert(4400.f+float(x)*500.f,1000.f,400.f+float(z)*500.f); // x=4400..8400, seam at x=6400 (col 4)
+  for(uint32_t z=0;z<6;++z)
+    for(uint32_t x=0;x<8;++x) {
+      const uint32_t a=sheet[z*9+x], b=sheet[(z+1)*9+x], c=sheet[(z+1)*9+x+1], d=sheet[z*9+x+1];
+      addTri(a,b,c); addTri(a,c,b);
+      addTri(a,c,d); addTri(a,d,c);
+      }
+
+  writeWorldChunks(mesh,fixtureSource,dir);
+  const auto stats=cookWorldChunks(dir);
+  require(stats.cells==2 && stats.contactPins==2,
+          "two-chunk contact fixture must record exactly 2 pins (1 edge + 1 vertex) in cell 0_0, got "+
+          std::to_string(stats.contactPins));
+  require(verifyCookedWorld(dir,{},{},true).empty(),"v6 two-chunk contact world must verify cleanly");
+
+  const auto p0=dir/"chunks/0_0.wcb", p1=dir/"chunks/1_0.wcb";
+  const auto c0=CookedChunk::read(p0,true), c1=CookedChunk::read(p1,true);
+  require(c0.contacts().size()==2 && c1.contacts().empty(),
+          "only cell 0_0 (the interior side) should carry the 2 cross-chunk contact pins");
+  size_t edgePins=0, posPins=0;
+  for(const auto& pin:c0.contacts()) {
+    if(pin.b==wcb::None) ++posPins;
+    else ++edgePins;
+    }
+  require(edgePins==1 && posPins==1,"cell 0_0 must carry 1 edge pin and 1 isolated vertex pin");
+
+  // Compare ALL mixed LOD cuts across c0 and c1: every shared contact edge & vertex must survive!
+  using PosBits=std::array<uint32_t,3>;
+  using PosEdge=std::array<PosBits,2>;
+  const auto pBits=[](float x, float y, float z) {
+    const auto f=[](float v) { return v==0.f ? 0u : std::bit_cast<uint32_t>(v); };
+    return PosBits{f(x),f(y),f(z)};
+    };
+  struct CutMesh {
+    std::set<PosBits> verts;
+    std::map<PosEdge,std::pair<int,int>> edges;
+    };
+  const auto cutMesh=[&](const CookedChunk& ch, const std::vector<uint32_t>& cut) {
+    CutMesh out;
+    const auto h=ch.hierarchy();
+    const auto pos=ch.positions();
+    for(const uint32_t cid:cut) {
+      const auto& cl=h.clusters[cid];
+      for(uint32_t t=0;t<cl.triangleCount;++t) {
+        PosBits tri[3];
+        for(uint32_t k=0;k<3;++k) {
+          const uint8_t loc=h.indices[cl.indexOffset+t*3+k];
+          const uint32_t gv=h.vertexIndices[cl.vertexOffset+loc];
+          const auto& pt=pos[h.vertices[gv].position];
+          tri[k]=pBits(pt.x,pt.y,pt.z);
+          out.verts.insert(tri[k]);
+          }
+        for(uint32_t k=0;k<3;++k) {
+          const auto& a=tri[k], &b=tri[(k+1)%3];
+          if(a==b) continue;
+          const bool fwd=a<b;
+          auto& st=out.edges[fwd ? PosEdge{a,b} : PosEdge{b,a}];
+          ++st.first;
+          st.second+=fwd ? 1 : -1;
+          }
+        }
+      }
+    return out;
+    };
+  const auto gatherCuts=[](const CookedChunk& ch) {
+    const auto h=ch.hierarchy();
+    std::vector<std::vector<uint32_t>> cuts;
+    const auto add=[&](std::vector<uint32_t> cut) {
+      if(std::ranges::find(cuts,cut)==cuts.end())
+        cuts.push_back(std::move(cut));
+      };
+    const ClusterLod::View view{{6400.f,2000.f,3200.f},1080.f,1.6f};
+    add(visibilityCut(h,view,0.f));
+    add(visibilityCut(h,view,std::numeric_limits<float>::infinity()));
+    for(const auto& g:h.groups)
+      if(std::isfinite(g.errorCm))
+        add(visibilityCut(h,view,ClusterLod::projectError(g,view)));
+    return cuts;
+    };
+  const auto cuts0=gatherCuts(c0), cuts1=gatherCuts(c1);
+  require(cuts0.size()>=2 && cuts1.size()>=2,"both cooked cells must simplify across multiple cuts");
+  const auto l0_0=cutMesh(c0,cuts0.front()), l0_1=cutMesh(c1,cuts1.front());
+  std::set<PosBits> sharedVerts;
+  for(const auto& v:l0_0.verts)
+    if(l0_1.verts.contains(v))
+      sharedVerts.insert(v);
+  std::set<PosEdge> sharedEdges;
+  for(const auto& [e,_]:l0_0.edges)
+    if(l0_1.edges.contains(e))
+      sharedEdges.insert(e);
+  require(sharedVerts.size()>=10 && sharedEdges.size()>=7,
+          "two-chunk fixture must share T-junction edge, point contact and double-sided border edges");
+
+  for(const auto& cutA:cuts0) {
+    const auto mA=cutMesh(c0,cutA);
+    for(const auto& cutB:cuts1) {
+      const auto mB=cutMesh(c1,cutB);
+      for(const auto& v:sharedVerts)
+        require(mA.verts.contains(v) && mB.verts.contains(v),
+                "mixed cooked LOD cut lost a shared contact vertex between cell 0_0 and cell 1_0");
+      for(const auto& e:sharedEdges)
+        require(mA.edges.contains(e) && mA.edges.at(e)==l0_0.edges.at(e) &&
+                mB.edges.contains(e) && mB.edges.at(e)==l0_1.edges.at(e),
+                "mixed cooked LOD cut lost or altered a shared contact edge between cell 0_0 and cell 1_0");
+      }
+    }
+
+  // Reader and verifier rejections on section 12 (contacts).
+  const auto good0=fileBytes(p0);
+  const auto contactsOff=size_t(get64(good0,wcb::HeaderSize+11*wcb::EntrySize+16));
+  const auto read0=[&] { (void)CookedChunk::read(p0,true); };
+
+  // 1. Out-of-range position index.
+  auto bad=good0;
+  put32(bad,contactsOff,uint32_t(c0.positions().size()));
+  gothicglb::writeFile(p0,bad.data(),bad.size());
+  expectThrows(read0,{"0_0.wcb","contacts","invalid position indices"},"contact pin past positions");
+
+  // 2. Unsorted / duplicate contact pins (swap the two valid pins).
+  bad=good0;
+  std::memcpy(bad.data()+contactsOff,good0.data()+contactsOff+8,8);
+  std::memcpy(bad.data()+contactsOff+8,good0.data()+contactsOff,8);
+  gothicglb::writeFile(p0,bad.data(),bad.size());
+  expectThrows(read0,{"0_0.wcb","contacts","strictly sorted and unique"},"unsorted contact pins");
+
+  // 3. Valid but altered contact pin caught by verify-cooked-world.
+  bad=good0;
+  put32(bad,contactsOff,0u);
+  put32(bad,contactsOff+4,wcb::None);
+  gothicglb::writeFile(p0,bad.data(),bad.size());
+  (void)CookedChunk::read(p0,true);
+  const auto mismatch=verifyCookedWorld(dir,{},{},true);
+  require(mismatch.find("cross-chunk contacts differ")!=std::string::npos,
+          "verify-cooked-world must report altered cross-chunk contacts, got: "+mismatch);
+
+  gothicglb::writeFile(p0,good0.data(),good0.size());
+  require(verifyCookedWorld(dir,{},{},true).empty(),"restoring 0_0.wcb must pass verification again");
+  std::puts("Cross-chunk contacts: v6 two-chunk T-junction, point contact and two-sided sheet preserved across all mixed cuts");
   }
 
 void rejections(const fs::path& root) {
@@ -1635,6 +1853,7 @@ int main(int argc, char** argv) {
     chunkFixtures(temporary.path);
     editedOverride(temporary.path);
     hierarchyRoundTrip(temporary.path);
+    crossChunkContactsRoundTrip(temporary.path);
     rejections(temporary.path);
     indexRejections(temporary.path);
     manifestCases(temporary.path);

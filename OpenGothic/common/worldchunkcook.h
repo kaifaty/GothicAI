@@ -13,6 +13,7 @@
 #include "worldchunkindex.h"
 #include "worldchunksruntime.h"
 
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <span>
@@ -33,7 +34,7 @@ std::filesystem::path cookedIndexPath(const std::filesystem::path& dir, const st
                                       const std::filesystem::path& outDir = {});
 
 // One flag per material, suitable for ClusterLod::Triangle::locked, plus the canonical
-// texture input record stored in .wcb v5 and checked by verify-cooked-world. The ready base's
+// texture input record stored in .wcb v5+ and checked by verify-cooked-world. The ready base's
 // indexed original DDS headers distinguish textures the landscape renderer treats as opaque.
 struct ClusterLodMaterialInput {
   std::vector<uint8_t> locked;
@@ -44,6 +45,21 @@ ClusterLodMaterialInput clusterLodMaterialInput(const std::filesystem::path& wor
 std::vector<uint8_t> clusterLodLockedMaterials(const std::filesystem::path& worldDir,
                                               std::span<const asset::Material> materials);
 
+// Rare cross-chunk non-manifold contacts (interior edges or interior vertices shared with
+// another cell), stored in .wcb v6 so mixed LOD cuts across cells never split them.
+struct WorldChunkContacts {
+  struct Cell {
+    std::vector<ClusterLod::Edge> edges;     // canonical position-id pairs (a < b)
+    std::vector<uint32_t>         positions; // canonical position-ids not already covered by edges
+    };
+  std::vector<std::array<uint32_t,3>> positionBits;    // canonical position-id -> normalized float bits
+  std::vector<uint32_t>               vertexPositions; // parallel to mesh.vertices
+  std::vector<Cell>                   cells;           // parallel to table.entries
+
+  std::vector<wcb::ContactPin> localPins(size_t cell, std::span<const wcb::Position> positions) const;
+  };
+WorldChunkContacts worldChunkContacts(const asset::WorldMesh& mesh, const ChunkTable& table);
+
 struct CookedWorldStats {
   size_t   cells        = 0;
   size_t   written      = 0;     // cells whose .wcb was written
@@ -51,6 +67,7 @@ struct CookedWorldStats {
   bool     indexWritten = false;
   bool     clothWritten = false; // the world cloth bundle
   bool     textureIndexPresent = false; // base textures/textures.json was available during cooking
+  size_t   contactPins  = 0;     // cross-chunk non-manifold contact pins recorded across all cells
   uint64_t triangles    = 0;
   uint64_t glbBytes     = 0;     // of the GLBs read
   uint64_t wcbBytes     = 0;     // of every cell's .wcb, written or left

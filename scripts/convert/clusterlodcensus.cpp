@@ -102,7 +102,7 @@ Topology::Topology(const asset::WorldMesh& mesh, const ChunkTable& table) {
 
 std::pair<std::set<uint32_t>, size_t> Topology::inspectCell(const asset::WorldMesh& mesh,
                                                            std::span<const uint32_t> triangles, size_t chunk) {
-  std::map<Edge,int> edges;
+  std::map<Edge,ClusterLod::EdgeIncidence> edges;
   std::map<uint32_t,bool> shared;
   for(const auto triangle : triangles) {
     std::array<uint32_t,3> p;
@@ -112,19 +112,22 @@ std::pair<std::set<uint32_t>, size_t> Topology::inspectCell(const asset::WorldMe
       if(owners[p[corner]]==Shared)
         shared[p[corner]] |= sourceVertexOwners[vertex]==Shared;
       }
+    if(p[0]==p[1] || p[1]==p[2] || p[2]==p[0])
+      continue;
+    const auto face = ClusterLod::canonicalFace(p[0],p[1],p[2]);
     for(size_t corner=0; corner<3; ++corner) {
       const auto a = p[corner], b = p[(corner+1)%3];
-      if(a!=b)
-        edges[{std::min(a,b),std::max(a,b)}] += a<b ? 1 : -1;
+      edges[{std::min(a,b),std::max(a,b)}].add(a,b,face);
       }
     }
 
   std::set<uint32_t> open;
-  for(const auto& [edge,winding] : edges) {
-    if(winding!=0)
+  for(const auto& [edge,state] : edges) {
+    const bool isOpen = !state.isInterior();
+    if(isOpen)
       open.insert(edge.begin(),edge.end());
     if(owners[edge[0]]==Shared && owners[edge[1]]==Shared)
-      sharedEdges[edge].push_back({chunk,winding!=0});
+      sharedEdges[edge].push_back({chunk,isOpen});
     }
   size_t interior = 0;
   for(const auto& [p,sharedSourceVertex] : shared) {
@@ -250,14 +253,17 @@ struct Counts {
   };
 
 struct CellInput {
-  std::vector<ClusterLod::Vertex> vertices;
+  std::vector<ClusterLod::Vertex>   vertices;
   std::vector<ClusterLod::Triangle> triangles;
-  std::vector<uint32_t> positions;
+  std::vector<uint32_t>             positions;
+  std::vector<uint8_t>              boundary;
+  std::vector<ClusterLod::Edge>     pinnedEdges;
   };
 
 CellInput cellInput(const asset::WorldMesh& mesh, std::span<const uint32_t> sourceTriangles, const Topology& topology,
-                    std::span<const uint8_t> lockedMaterials) {
+                    std::span<const uint8_t> lockedMaterials, const WorldChunkContacts& contacts, size_t cell) {
   std::map<std::pair<uint32_t,uint32_t>,uint32_t> local;
+  std::map<uint32_t,uint32_t> firstVertexOfPos;
   CellInput input;
   input.triangles.reserve(sourceTriangles.size());
   for(const auto source : sourceTriangles) {
@@ -276,20 +282,35 @@ CellInput cellInput(const asset::WorldMesh& mesh, std::span<const uint32_t> sour
         input.vertices.push_back({{p.x,p.y,p.z},{feature.normal.x,feature.normal.y,feature.normal.z},
                                   {feature.texture.x,feature.texture.y},rgba});
         input.positions.push_back(topology.vertexPositions[v]);
+        firstVertexOfPos.try_emplace(contacts.vertexPositions[v],it->second);
         }
       tri.vertices[corner] = it->second;
       }
     input.triangles.push_back(tri);
+    }
+  input.boundary.resize(input.vertices.size());
+  for(const auto p : contacts.cells[cell].positions) {
+    const auto it = firstVertexOfPos.find(p);
+    if(it!=firstVertexOfPos.end())
+      input.boundary[it->second] = 1;
+    }
+  for(const auto& edge : contacts.cells[cell].edges) {
+    const auto ia = firstVertexOfPos.find(edge[0]), ib = firstVertexOfPos.find(edge[1]);
+    if(ia!=firstVertexOfPos.end() && ib!=firstVertexOfPos.end()) {
+      input.boundary[ia->second] = 1;
+      input.boundary[ib->second] = 1;
+      input.pinnedEdges.push_back({ia->second,ib->second});
+      }
     }
   return input;
   }
 
 Counts countCell(const CellInput& input, const std::set<uint32_t>& open, size_t sharedInterior,
                  std::vector<LevelErrors>& errors, ClusterLod::BuildStats& totals) {
-  const std::vector<uint8_t> boundary(input.vertices.size());
   ClusterLod::BuildStats stats;
   const auto started = std::chrono::steady_clock::now();
-  const auto graph = ClusterLod::buildWithStats(input.vertices,input.triangles,boundary,stats);
+  const auto graph = ClusterLod::buildWithStats(input.vertices,input.triangles,input.boundary,stats,
+                                                ClusterLod::CensusVariant::Normal,input.pinnedEdges);
   Counts counts;
   counts.buildMs = std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
   counts.bytes = graph.byteSize();
@@ -392,9 +413,11 @@ void writeRelaxations(std::ostream& out, std::span<const CellInput> cells, const
   for(const auto& [name,variant] : variants) {
     size_t top = 0;
     for(const auto& cell : cells) {
-      const std::vector<uint8_t> boundary(cell.vertices.size());
       ClusterLod::BuildStats stats;
-      ClusterLod::buildWithStats(cell.vertices,cell.triangles,boundary,stats,variant);
+      const bool dropContacts = variant==CensusVariant::NoBoundaries;
+      const std::vector<uint8_t> zeroBoundary(cell.vertices.size());
+      ClusterLod::buildWithStats(cell.vertices,cell.triangles,dropContacts ? zeroBoundary : cell.boundary,stats,variant,
+                                 dropContacts ? std::span<const ClusterLod::Edge>{} : std::span<const ClusterLod::Edge>(cell.pinnedEdges));
       top += std::accumulate(stats.stoppedTriangles.begin(),stats.stoppedTriangles.end(),size_t(0));
       }
     out << name << '\t' << top << '\t' << int64_t(total.top)-int64_t(top) << '\t' << fraction(top) << '\n';
@@ -408,6 +431,7 @@ void runClusterLodCensus(const std::filesystem::path& world, const std::filesyst
   const auto mesh = readWorldChunksGlb(world,{},table);
   const auto lockedMaterials = clusterLodLockedMaterials(world,mesh.materials);
   const auto lists = chunkTriangleLists(mesh,table);
+  const auto contacts = worldChunkContacts(mesh,table);
   Topology topology(mesh,table);
   std::vector<CellInput> inputs;
   inputs.reserve(lists.size());
@@ -416,10 +440,13 @@ void runClusterLodCensus(const std::filesystem::path& world, const std::filesyst
   Counts total;
   std::vector<LevelErrors> errors;
   ClusterLod::BuildStats stats;
+  size_t pinnedEdgesTotal = 0, pinnedPositionsTotal = 0;
   for(size_t i=0; i<lists.size(); ++i) {
     try {
       const auto [open,sharedInterior] = topology.inspectCell(mesh,lists[i],i);
-      inputs.push_back(cellInput(mesh,lists[i],topology,lockedMaterials));
+      pinnedEdgesTotal += contacts.cells[i].edges.size();
+      pinnedPositionsTotal += contacts.cells[i].positions.size();
+      inputs.push_back(cellInput(mesh,lists[i],topology,lockedMaterials,contacts,i));
       cells.push_back(countCell(inputs.back(),open,sharedInterior,errors,stats));
       }
     catch(const std::exception& error) {
@@ -446,6 +473,9 @@ void runClusterLodCensus(const std::filesystem::path& world, const std::filesyst
   for(size_t i=0; i<reasonNames.size(); ++i)
     out << reasonNames[i] << '\t' << stats.stoppedGroups[i] << '\t' << stats.stoppedTriangles[i] << '\n';
   topology.writeSharedInterior(out,table);
+  out << "\ncross_chunk_contact_pins\tcount\n"
+      << "pinned_edges\t" << pinnedEdgesTotal << '\n'
+      << "pinned_positions\t" << pinnedPositionsTotal << '\n';
   writeRelaxations(out,inputs,total);
 
   const auto report = out.str();

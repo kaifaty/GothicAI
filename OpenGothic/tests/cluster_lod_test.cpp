@@ -998,6 +998,227 @@ void checkFoliageDilation() {
           "foliage cut lost the trunk attachment");
   }
 
+struct CutTopology {
+  std::set<PositionBits>                verts;
+  std::map<Edge, std::pair<int, int>>   edges; // (count, balance)
+  };
+
+CutTopology extractCutTopology(const Graph& graph, const std::vector<uint32_t>& cut) {
+  CutTopology out;
+  const auto bits = [](const Point& p) {
+    const auto f = [](float v) { return v==0.f ? 0u : std::bit_cast<uint32_t>(v); };
+    return PositionBits{f(p[0]),f(p[1]),f(p[2])};
+    };
+  for(const uint32_t cid : cut) {
+    const auto& cl = graph.clusters[cid];
+    for(uint32_t t=0; t<cl.triangleCount; ++t) {
+      const auto ids = cutTriangle(graph,cl,t);
+      const std::array<PositionBits,3> p = {
+        bits(graph.vertices[ids[0]].position),
+        bits(graph.vertices[ids[1]].position),
+        bits(graph.vertices[ids[2]].position),
+        };
+      for(const auto& v : p)
+        out.verts.insert(v);
+      for(size_t k=0; k<3; ++k) {
+        const auto& a = p[k];
+        const auto& b = p[(k+1)%3];
+        if(a==b)
+          continue;
+        const bool fwd = a<b;
+        auto& st = out.edges[fwd ? Edge{a,b} : Edge{b,a}];
+        ++st.first;
+        st.second += fwd ? 1 : -1;
+        }
+      }
+    }
+  return out;
+  }
+
+std::vector<std::vector<uint32_t>> allDistinctCuts(const Graph& graph) {
+  std::vector<std::vector<uint32_t>> cuts;
+  const auto addCut = [&](std::vector<uint32_t> cut) {
+    if(std::ranges::find(cuts,cut)==cuts.end())
+      cuts.push_back(std::move(cut));
+    };
+  uint32_t maxLevel = 0;
+  for(const auto& cl : graph.clusters)
+    maxLevel = std::max(maxLevel,cl.level);
+  for(uint32_t level=0; level<=maxLevel; ++level) {
+    std::vector<uint32_t> cut;
+    for(uint32_t id=0; id<graph.clusters.size(); ++id) {
+      const auto& cl = graph.clusters[id];
+      if(cl.level==level || (cl.level<level && graph.groups[cl.parentGroup].errorCm==Infinity))
+        cut.push_back(id);
+      }
+    addCut(std::move(cut));
+    }
+  constexpr View views[] = {
+    {{-800.f,900.f,600.f},1080.f,1.6f},
+    {{2400.f,1100.f,1800.f},1440.f,1.496606f},
+    };
+  for(const auto& view : views) {
+    addCut(selectCut(graph,view,0.f));
+    addCut(selectCut(graph,view,Infinity));
+    for(const auto& group : graph.groups)
+      if(std::isfinite(group.errorCm))
+        addCut(selectCut(graph,view,projectError(group,view)));
+    }
+  return cuts;
+  }
+
+void checkDoubleSidedCrossChunkContact() {
+  // Two chunks of a two-sided sheet (front + back on every triangle). Front and back cancel
+  // net winding on every edge, so sheet-aware boundary detection must preserve the chunk seam.
+  const auto makeHalf = [](uint32_t x0, uint32_t x1) {
+    Fixture mesh{Model::Flat,{},{},{}};
+    const uint32_t nx = x1-x0+1, nz = 7;
+    for(uint32_t z=0; z<nz; ++z)
+      for(uint32_t x=x0; x<=x1; ++x)
+        mesh.vertices.push_back({{float(x)*CellCm,0.f,float(z)*CellCm},{0,1,0},{float(x)/6.f,float(z)/6.f},0xffffffffu});
+    mesh.boundary.assign(mesh.vertices.size(),0);
+    for(uint32_t z=0; z+1<nz; ++z)
+      for(uint32_t x=0; x+1<nx; ++x) {
+        const uint32_t a = z*nx+x, b = a+nx, c = a+nx+1, d = a+1;
+        mesh.triangles.push_back({{a,b,c},0});
+        mesh.triangles.push_back({{a,c,b},0});
+        mesh.triangles.push_back({{a,c,d},0});
+        mesh.triangles.push_back({{a,d,c},0});
+        }
+    return mesh;
+    };
+  const auto left = makeHalf(0,4), right = makeHalf(4,8);
+  const auto graphL = build(left.vertices,left.triangles,left.boundary);
+  const auto graphR = build(right.vertices,right.triangles,right.boundary);
+  const auto cutsL = allDistinctCuts(graphL), cutsR = allDistinctCuts(graphR);
+  require(cutsL.size()>=2 && cutsR.size()>=2,"two-sided sheet halves must still simplify their interiors");
+
+  const auto l0L = extractCutTopology(graphL,cutsL.front());
+  const auto l0R = extractCutTopology(graphR,cutsR.front());
+  std::set<Edge> sharedEdges;
+  for(const auto& [e,_] : l0L.edges)
+    if(l0R.edges.contains(e))
+      sharedEdges.insert(e);
+  require(sharedEdges.size()==6,"two-sided fixture must share 6 seam edges");
+
+  for(const auto& cutL : cutsL) {
+    const auto topL = extractCutTopology(graphL,cutL);
+    for(const auto& cutR : cutsR) {
+      const auto topR = extractCutTopology(graphR,cutR);
+      for(const auto& e : sharedEdges) {
+        const auto itL = topL.edges.find(e), itR = topR.edges.find(e);
+        require(itL!=topL.edges.end() && itL->second.first==2 && itL->second.second==0 &&
+                itR!=topR.edges.end() && itR->second.first==2 && itR->second.second==0,
+                "two-sided sheet lost or altered a shared chunk-border edge on a mixed cut");
+        }
+      }
+    }
+  }
+
+void checkIntraChunkNonManifoldEdge() {
+  // A 3-face non-manifold T-junction inside one chunk (cnt=3, w=+-1) must not collapse to cnt=1, w=+-1.
+  Fixture mesh{Model::Flat,{},{},{}};
+  addGround(mesh,0,8,0,8,0,0);
+  const uint32_t stride = 9;
+  const uint32_t v0 = 4*stride+3, v1 = 4*stride+4;
+  const uint32_t finA = uint32_t(mesh.vertices.size());
+  mesh.vertices.push_back({{mesh.vertices[v0].position[0],320.f,mesh.vertices[v0].position[2]},{0,0,1},{0,1},0xffffffffu});
+  mesh.vertices.push_back({{mesh.vertices[v1].position[0],320.f,mesh.vertices[v1].position[2]},{0,0,1},{1,1},0xffffffffu});
+  mesh.boundary.assign(mesh.vertices.size(),0);
+  mesh.triangles.push_back({{v0,v1,finA},0});
+  mesh.triangles.push_back({{v1,finA+1,finA},0});
+
+  const auto graph = build(mesh.vertices,mesh.triangles,mesh.boundary);
+  const auto cuts = allDistinctCuts(graph);
+  require(cuts.size()>=2,"intra-chunk non-manifold fixture must still simplify");
+  const auto bits = [](const Point& p) {
+    const auto f = [](float v) { return v==0.f ? 0u : std::bit_cast<uint32_t>(v); };
+    return PositionBits{f(p[0]),f(p[1]),f(p[2])};
+    };
+  const auto p0 = bits(mesh.vertices[v0].position), p1 = bits(mesh.vertices[v1].position);
+  const Edge junction = p0<p1 ? Edge{p0,p1} : Edge{p1,p0};
+  const auto l0 = extractCutTopology(graph,cuts.front());
+  require(l0.edges.at(junction).first==3,"fixture must have a 3-face non-manifold edge");
+  for(const auto& cut : cuts) {
+    const auto top = extractCutTopology(graph,cut);
+    const auto it = top.edges.find(junction);
+    require(it!=top.edges.end() && it->second==l0.edges.at(junction),
+            "intra-chunk 3-face non-manifold edge changed count or winding on a cut");
+    }
+  }
+
+void checkTwoChunkNonManifoldContact() {
+  // Chunk A: 8x8 manifold ground sheet.
+  // Chunk B: a wall whose bottom open edge attaches to an INTERIOR edge of Chunk A (3-face cross-chunk T-junction),
+  //          plus a separate fin whose tip touches an INTERIOR vertex of Chunk A (point contact).
+  Fixture chunkA{Model::Flat,{},{},{}};
+  addGround(chunkA,0,8,0,8,0,0);
+  chunkA.boundary.assign(chunkA.vertices.size(),0);
+  const uint32_t stride = 9;
+  const uint32_t edgeV0 = 4*stride+3, edgeV1 = 4*stride+4; // interior manifold edge of Chunk A
+  const uint32_t pointV = 2*stride+6;                      // interior vertex of Chunk A
+
+  Fixture chunkB{Model::Flat,{},{},{}};
+  // 5x5 wall in Chunk B whose bottom-center edge (edgeV0, edgeV1) attaches to Chunk A's interior edge.
+  const Point a0 = chunkA.vertices[edgeV0].position;
+  const Point a1 = chunkA.vertices[edgeV1].position;
+  const float dx = a1[0]-a0[0];
+  for(uint32_t y=0; y<=5; ++y)
+    for(uint32_t s=0; s<=5; ++s) {
+      const Point pos = {a0[0]+(float(s)-2.f)*dx, float(y)*CellCm, a0[2]};
+      chunkB.vertices.push_back({pos,{0,0,1},{float(s)/5.f,float(y)/5.f},0xffffffffu});
+      }
+  for(uint32_t y=0; y<5; ++y)
+    for(uint32_t s=0; s<5; ++s) {
+      const uint32_t v = y*6+s;
+      addQuad(chunkB,v,v+1,v+7,v+6,0);
+      }
+  // Point-contact fin touching pointV
+  const Point pt = chunkA.vertices[pointV].position;
+  const uint32_t tip = uint32_t(chunkB.vertices.size());
+  chunkB.vertices.push_back({pt,{1,0,0},{0,0},0xffffffffu});
+  chunkB.vertices.push_back({{pt[0],CellCm,pt[2]+CellCm},{1,0,0},{1,1},0xffffffffu});
+  chunkB.vertices.push_back({{pt[0],CellCm,pt[2]-CellCm},{1,0,0},{0,1},0xffffffffu});
+  chunkB.triangles.push_back({{tip,tip+1,tip+2},0});
+  chunkB.boundary.assign(chunkB.vertices.size(),0);
+
+  const auto bits = [](const Point& p) {
+    const auto f = [](float v) { return v==0.f ? 0u : std::bit_cast<uint32_t>(v); };
+    return PositionBits{f(p[0]),f(p[1]),f(p[2])};
+    };
+  const auto p0 = bits(a0), p1 = bits(a1), pTip = bits(pt);
+  const Edge contactEdge = p0<p1 ? Edge{p0,p1} : Edge{p1,p0};
+
+  // 1. Reproduce the failure without contact pins on Chunk A: simplification drops the interior contact.
+  const auto unpinnedA = build(chunkA.vertices,chunkA.triangles,chunkA.boundary);
+  const auto unpinnedTop = extractCutTopology(unpinnedA,selectCut(unpinnedA,{{},1080.f,1.6f},Infinity));
+  require(!unpinnedTop.edges.contains(contactEdge) || !unpinnedTop.verts.contains(pTip),
+          "synthetic two-chunk fixture did not reproduce the unpinned contact loss");
+
+  // 2. Pin the interior cross-chunk contact edge and point on Chunk A; Chunk B needs no extra pins.
+  auto pinnedBoundary = chunkA.boundary;
+  pinnedBoundary[pointV] = 1;
+  const std::array<ClusterLod::Edge,1> pinnedEdges = {{{edgeV0,edgeV1}}};
+  const auto graphA = build(chunkA.vertices,chunkA.triangles,pinnedBoundary,pinnedEdges);
+  const auto graphB = build(chunkB.vertices,chunkB.triangles,chunkB.boundary);
+  const auto cutsA = allDistinctCuts(graphA), cutsB = allDistinctCuts(graphB);
+  require(cutsA.size()>=2 && cutsB.size()>=2,"both chunks must simplify across multiple cuts");
+
+  for(const auto& cutA : cutsA) {
+    const auto topA = extractCutTopology(graphA,cutA);
+    for(const auto& cutB : cutsB) {
+      const auto topB = extractCutTopology(graphB,cutB);
+      const auto itA = topA.edges.find(contactEdge), itB = topB.edges.find(contactEdge);
+      require(itA!=topA.edges.end() && itA->second.first==2 && itA->second.second==0,
+              "Chunk A lost or tore the pinned cross-chunk T-junction edge on a mixed cut");
+      require(itB!=topB.edges.end() && itB->second.first==1 && std::abs(itB->second.second)==1,
+              "Chunk B lost its open side of the cross-chunk T-junction edge on a mixed cut");
+      require(topA.verts.contains(pTip) && topB.verts.contains(pTip),
+              "mixed cut detached the cross-chunk single-vertex point contact");
+      }
+    }
+  }
+
 }
 
 int main() {
@@ -1023,6 +1244,9 @@ int main() {
     checkDisappearingMaterial();
     checkAccumulatedContourDrift();
     checkFoliageDilation();
+    checkDoubleSidedCrossChunkContact();
+    checkIntraChunkNonManifoldEdge();
+    checkTwoChunkNonManifoldContact();
     const float nearError = attributeErrorWithDetachedFace(1024.f);
     const float farError = attributeErrorWithDetachedFace(8192.f);
     require(std::abs(nearError-farError)<=nearError*0.01f,"attribute error changed with the group's extent");
