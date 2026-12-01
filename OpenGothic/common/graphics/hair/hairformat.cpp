@@ -233,6 +233,8 @@ HairAssetCpu HairAssetCpu::load(const std::filesystem::path& path, float share) 
       throw std::runtime_error("invalid GRM2 group count");
     if(hdr.skinAttachCount > MaxSkinTris)
       throw std::runtime_error("invalid GRM2 skin attach triangle count");
+    if(hdr.guideCount > MaxGuides)
+      throw std::runtime_error("invalid GRM2 guide strand count");
 
     asset.sourceVersion  = Version2;
     asset.materialName   = readCString(hdr.materialName, sizeof(hdr.materialName));
@@ -296,6 +298,21 @@ HairAssetCpu HairAssetCpu::load(const std::filesystem::path& path, float share) 
     if(hdr.skinAttachCount > 0) {
       asset.skinTris.resize(hdr.skinAttachCount);
       readExact(in, asset.skinTris.data(), asset.skinTris.size());
+      }
+
+    if(hdr.guideCount > 0) {
+      asset.guides.resize(hdr.guideCount);
+      readExact(in, asset.guides.data(), asset.guides.size());
+      size_t totalGuidePts = 0;
+      for(const auto& gd : asset.guides) {
+        if(gd.pointCount < 2 || gd.pointCount > MaxGuidePoints)
+          throw std::runtime_error("invalid GRM2 guide point count");
+        if(gd.firstPoint != totalGuidePts)
+          throw std::runtime_error("non-contiguous GRM2 guide point layout");
+        totalGuidePts += gd.pointCount;
+        }
+      asset.guidePoints.resize(totalGuidePts);
+      readExact(in, asset.guidePoints.data(), asset.guidePoints.size());
       }
 
     return asset;
@@ -432,6 +449,8 @@ void HairAssetCpu::saveGrm2(const std::filesystem::path& path, const HairAssetCp
     throw std::runtime_error("GRM2 requires 1..16 groups");
   if(asset.skinTris.size() > MaxSkinTris)
     throw std::runtime_error("GRM2 skin triangle count exceeds uint16 index limit");
+  if(asset.guides.size() > MaxGuides)
+    throw std::runtime_error("GRM2 guide strand count exceeds limit");
 
   std::ofstream out(path, std::ios::binary);
   if(!out)
@@ -440,9 +459,9 @@ void HairAssetCpu::saveGrm2(const std::filesystem::path& path, const HairAssetCp
   Grm2Header hdr{};
   std::memcpy(hdr.magic, "GRM2", 4);
   hdr.version         = Version2;
-  hdr.flags           = asset.skinTris.empty() ? 0u : 1u;
+  hdr.flags           = (asset.skinTris.empty() ? 0u : 1u) | (asset.guides.empty() ? 0u : 2u);
   hdr.groupCount      = uint32_t(asset.groups.size());
-  hdr.guideCount      = 0;
+  hdr.guideCount      = uint32_t(asset.guides.size());
   hdr.skinAttachCount = uint32_t(asset.skinTris.size());
   hdr.bboxMin[0]      = asset.bboxMin.x;
   hdr.bboxMin[1]      = asset.bboxMin.y;
@@ -479,4 +498,16 @@ void HairAssetCpu::saveGrm2(const std::filesystem::path& path, const HairAssetCp
 
   if(!asset.skinTris.empty())
     writeExact(out, asset.skinTris.data(), asset.skinTris.size());
+  if(!asset.guides.empty()) {
+    size_t expectedPts = 0;
+    for(const auto& gd : asset.guides) {
+      if(gd.pointCount < 2 || gd.pointCount > MaxGuidePoints || gd.firstPoint != expectedPts)
+        throw std::runtime_error("invalid GRM2 guide descriptor layout");
+      expectedPts += gd.pointCount;
+      }
+    if(expectedPts != asset.guidePoints.size())
+      throw std::runtime_error("GRM2 guide point buffer size mismatch");
+    writeExact(out, asset.guides.data(), asset.guides.size());
+    writeExact(out, asset.guidePoints.data(), asset.guidePoints.size());
+    }
   }

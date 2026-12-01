@@ -23,6 +23,15 @@ layout(binding = 3, std430) readonly buffer HairInstances {
 layout(binding = 5, std430) readonly buffer HairSkinTris {
   HairSkinTriGpu skinTris[];
   };
+layout(binding = 6, std430) readonly buffer HairGuideDescs {
+  HairGuideDescGpu guideDescs[];
+  };
+layout(binding = 7, std430) readonly buffer HairGuideRest {
+  vec4 guideRest[];
+  };
+layout(binding = 8, std430) readonly buffer HairGuideState {
+  vec4 guideState[];
+  };
 
 layout(push_constant, std430) uniform Push {
   uint  instanceId;
@@ -73,6 +82,24 @@ void main() {
       const vec3 rootRest = (rawPt == 0u) ? pt.localPos : hairUnpackPoint(pts[rootIdx], hi.bboxCenterWet.xyz).localPos;
       hairApplySkinAttach(skinTris[hi.skinMeta.x + triIdx], hairMetaBaryUV(stMeta), rootRest,
                           localPos, localTan, localNrm);
+      }
+    } else if(attachMode == 2u && hi.guideMeta.x > 0u && hi.guideMeta.z < 2u) {
+    const uvec2 stMeta = meta[strandIdx];
+    const uint  g0     = hairMetaGuide0(stMeta);
+    const uint  g1     = hairMetaGuide1(stMeta);
+    if(g0 < hi.guideMeta.x) {
+      const HairGuideDescGpu gd0  = guideDescs[g0];
+      const uint             k0   = max(gd0.countAndGroup & 0xFFFFu, 2u);
+      const uint             j0   = min(rawPt, k0 - 1u);
+      const uint             idx0 = gd0.firstPoint + j0;
+      vec3                   d    = guideState[idx0].xyz - guideRest[idx0].xyz;
+      if(g1 < hi.guideMeta.x && g1 != g0) {
+        const HairGuideDescGpu gd1  = guideDescs[g1];
+        const uint             k1   = max(gd1.countAndGroup & 0xFFFFu, 2u);
+        const uint             idx1 = gd1.firstPoint + min(rawPt, k1 - 1u);
+        d = mix(d, guideState[idx1].xyz - guideRest[idx1].xyz, hairMetaGuideWeight(stMeta));
+        }
+      localPos += d;
       }
     }
 

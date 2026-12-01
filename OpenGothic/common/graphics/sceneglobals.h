@@ -134,6 +134,9 @@ class SceneGlobals final {
     const Tempest::Matrix4x4  viewProjectLwcInv() const;
 
     uint64_t                          tickCount = 0;
+    Tempest::Vec3                     worldWindVelocity() const {
+      return WorldWind::sample(tickCount, windPeriod, zWindEnabled, windScale);
+      }
     const Tempest::Texture2d*         shadowMap[2] = {};
 
     Tempest::Matrix4x4                view, proj;

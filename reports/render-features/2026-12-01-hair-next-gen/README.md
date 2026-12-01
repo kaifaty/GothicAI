@@ -432,3 +432,35 @@
 - `gothic-groom-test`: **423/423** проверок пройдены.
 - `gothic-hair-render-test`: **31/31** проверок пройдены (`skin_jaw`: `skinActive=1, skinTris=2, rowRest=117.71 -> rowJaw=146.76` (**+29,05 px**), `diff=4.97`; `skin_clear`: `skinActive=0, rowClear=118.14, diff_vs_rest=1.23`).
 - `engine-platform-link`, `engine-rpg-link`: пройдены.
+
+### Фаза H2 — GPU-физика Guide Strands (`hair_sim.comp`) + 6 капсул `BoneRole` + `WorldWind` — реализована 2026-12-02
+
+**Что реализовано:**
+- **Формат `GRM2` и модуль `HairPhysics` (`platform`):** `OpenGothic/common/graphics/hair/{hairformat.*,hairphysics.h,hairphysics.cpp,hairlod.h}`:
+  - обратно-совместимая секция направляющих `HairGuideDesc` (`16 Б`) + `HairGuideRestPoint` (`16 Б`, `k <= 16`) в `GRM2` (`guideCount` + флаг `bit 1`);
+  - `HairPhysics::generateGuides`: выбор направляющих методом farthest-point по корням, гладкое затухание жёсткости `(1 - t)^2.5`, привязка всех рендер-прядей к 2 ближайшим направляющим `(guide0, guide1, guideWeight, clumpRadius)`;
+  - `HairPhysics::buildCapsules`: 6 аналитических капсул (`Head`, `Neck`, `Chest`, `L/R Shoulder`, `Collar`) в локальном пространстве `BoneRole::Head` через `SkeletonProfile::find` (работает на `BIP01`, UE/MPFB, Mixamo, VRM) с учётом `collarPadCm`/`shoulderPadCm`;
+  - `HairPhysics::buildFrameParams`: локальная гравитация (`+35 %` на мокрых волосах), скорость ветра `WorldWind` (`SceneGlobals::worldWindVelocity()`), кламп линейной и угловой инерции (`1500 см/с²`, `10 рад/с`), `RESET` при старте, телепорте (`> 150 см` / `> 90°`), перемотке и пробуждении из Tier 2; тиринг Tier 0 (`< 6 м`, 4 шага) / Tier 1 (`6..15 м`, 2 шага) / Tier 2 (`> 15 м`, 0 диспатчей / 0 мс GPU); выключатель `OPENGOTHIC_HAIR_PHYSICS=0`.
+- **GPU Compute-солвер и рендер (`platform`):** `OpenGothic/shader/hair/{hair_sim.comp,hair_common.glsl,hair_strand.vert,hair_shadow.vert}`, `OpenGothic/common/graphics/hair/{hairasset.*,hairrenderer.*}`, `worldview.*`, `renderer.cpp`, `mdlvisual.cpp`:
+  - `hair_sim.comp`: 1 поток = 1 направляющая в регистрах (`k <= 16`, 0 shared memory, 0 барьеров), Verlet + относительное аэродинамическое сопротивление `k_drag · (v_air − v_hair)` с попрядной фазой порыва + XPBD локальное ограничение формы + FTL с точным восстановлением длины по касательной плоскости капсулы и вторым проходом на стыках капсул;
+  - персистентный 3-слайсовый SSBO `guideStateSsbo` (`currPos`, `prevSubstepPos`, `prevFramePos`) на инстанс NPC + общий per-frame `simParamsSsbo[fId]`;
+  - вызов `wview.simulateHair(cmd, fId)` в `Renderer::recordFrame` перед G-буфером и тенями; интерполяция дельт 2 направляющих, *wet clumping*, пересчёт касательной и точные `outMotion` в `hair_strand.vert` + синхронные тени в `hair_shadow.vert`;
+  - офлайн-запекание направляющих `--guides <N> [--tip-stiffness <v>]` в `character-tool/src/character_tool/head/hair/groom_export.py`.
+
+**Проверки на macOS (Clang + Apple M1 Pro Metal):**
+- `gothic-groom-test`: **684/684** проверок пройдены (включая `generateGuides`, round-trip `GRM2` с guides, 6 капсул `BIP01`, телепорт 10 м, `dt=0,2 с` кламп и Tier 0/1/2).
+- `gothic-hair-physics-test`: **20/20** проверок пройдены на реальном `WorldView` + `Renderer` (Metal, эталонная длинная причёска 128×16 / 30 см + 6 капсул `BoneRole`):
+  - кадр 0 `RESET`: `maxErrCm = 0.000`;
+  - боковой ветер `8 м/с +Z`: `tipShiftZ = +6.36 см`, **`maxLenErrPct = 0.000048 %`** (`< 0.1 %`), `minCapClearCm = 0.000`, сдвиг центроида на экране **−9.5 px** (`159.44 -> 149.93`);
+  - ветер `8 м/с +X` прямо в торс/плечи: `minCapClearCm = −0.00098 см` (`< 0.01 мм`, 0 видимых проникновений);
+  - скачок `dt = 0.2 с` и телепорт `10 м`: стабильно, `teleport maxErrCm = 0.000`;
+  - тиринг: `T0_inst=1`, `T1_inst=1`, `T2_inst=0, T2_guides=0` (0 диспатчей);
+  - 4-кадровая полоса проверена визуально (вне git: `.bench-out/hair-h2-mac/hair_physics_strip.png`).
+- `gothic-hair-render-test`: **31/31** пройдены без регрессий H0–H1; `engine-platform-link` (**25/25**), `engine-rpg-link` (**26/26**), `EngineLayerGuard` (469 `platform` + 306 `rpg`), `ZenKitGuard` (564 TU), `Gothic2Notr`, Python self-test `groom_export.py --guides` — чисто.
+- Живой e2e на Mac (`SCENARIO=load_rewind scripts/e2e.sh`): **4/4 `done`**, кэш базы не изменился.
+
+**Проверки на Ryzen (Linux GCC 15 + NVIDIA GeForce RTX 3080 Vulkan, `meshlets=1`, `ray query=1`, `gi=1`, `vsm=1`, `skin sss=on`, `tree HiZ history=1`):**
+- `scripts/island.sh`: **`passed: true`**, `island_program` (**835/835**), **1 488** путей под `strace`, `forbidden_paths: []`, `failures: []`.
+- `gothic-groom-test`: **684/684** проверок пройдены.
+- `gothic-hair-physics-test`: **20/20** проверок пройдены (`reset=0`, `crosswind`: `tipShiftZ=+6.28 см`, `maxLenErrPct=0.000048 %`, `minCapClearCm=0.000`, `colCalm=159.24 -> colWind=150.24`; `torso_wind`: `minCapClearCm=−0.00141 см`; `teleport(10m)=0`; `T2_inst=0, T2_guides=0`).
+- `gothic-hair-render-test`: **31/31** проверок пройдены без регрессий; `engine-platform-link`, `engine-rpg-link` — ок.

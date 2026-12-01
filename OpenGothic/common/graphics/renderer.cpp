@@ -1300,6 +1300,8 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   if(treeProbe==nullptr && !captureLandscapeDepth)
     wview.visibilityStats(cmd, fId);
     }
+  if(!captureLandscapeDepth)
+    wview.simulateHair(cmd, fId);
   if(history) {
     const bool rebuiltTextureBank = wview.drawBuckets().textureBankRebuilt();
     if(rebuiltTextureBank)

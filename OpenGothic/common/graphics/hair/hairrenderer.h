@@ -2,6 +2,7 @@
 
 #include "hairasset.h"
 #include "hairlod.h"
+#include "hairphysics.h"
 #include "hairskin.h"
 #include "graphics/visualobjects.h"
 #include "resources.h"
@@ -53,6 +54,10 @@ class HairRenderer final {
         void setSkinDeformation(const std::vector<Tempest::Vec3>& restPositions,
                                 const std::vector<Tempest::Vec3>& currPositions);
         void clearSkinDeformation();
+        bool hasGuides() const;
+        void setPhysicsCapsules(const HairCapsuleGpu* caps, uint32_t count);
+        void resetPhysics();
+        const Tempest::StorageBuffer* guideStateBuffer() const;
         bool capVisible() const;
 
       private:
@@ -69,13 +74,21 @@ class HairRenderer final {
       size_t capActiveCount  = 0;
       size_t skinActiveCount = 0;
       size_t skinTriangles   = 0;
+      size_t simInstances    = 0;
+      size_t simGuides       = 0;
+      size_t simTier0        = 0;
+      size_t simTier1        = 0;
+      size_t simTier2        = 0;
       };
 
     HairRenderer(const SceneGlobals& scene, VisualObjects& visuals);
     ~HairRenderer();
 
     Item         add(const HairAsset* asset, const Tempest::Texture2d* rampOverride = nullptr);
+    void         setWindOverride(const Tempest::Vec3& windMs);
+    void         clearWindOverride();
     void         prepare(uint8_t fId);
+    void         simulate(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     void         drawGBuffer(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, bool historyOwner);
     void         drawShadow (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, uint8_t layer);
     bool         empty() const { return activeCount == 0; }
@@ -89,12 +102,16 @@ class HairRenderer final {
       Tempest::Matrix4x4 prevMat;
       Tempest::Vec4      bboxCenterWet; // xyz = bboxCenterCm, w = wetness
       Tempest::Vec4      params;        // x = debugMode, y = baseRoughness
-      uint32_t           skinCurrOff  = InvalidSkinOffset;
-      uint32_t           skinPrevOff  = InvalidSkinOffset;
-      uint32_t           skinTriCount = 0;
-      uint32_t           skinFlags    = 0;
+      uint32_t           skinCurrOff   = InvalidSkinOffset;
+      uint32_t           skinPrevOff   = InvalidSkinOffset;
+      uint32_t           skinTriCount  = 0;
+      uint32_t           skinFlags     = 0;
+      uint32_t           guideCount    = 0;
+      uint32_t           totalGuidePts = 0;
+      uint32_t           simTier       = HairPhysics::Tier2;
+      uint32_t           guideFlags    = 0;
       };
-    static_assert(sizeof(InstanceGpu) == 176, "InstanceGpu must match HairInstanceGpu in hair_common.glsl");
+    static_assert(sizeof(InstanceGpu) == 192, "InstanceGpu must match HairInstanceGpu in hair_common.glsl");
 
     struct DrawPush final {
       uint32_t instanceId      = 0;
@@ -109,10 +126,18 @@ class HairRenderer final {
     static_assert(sizeof(DrawPush) == 32, "DrawPush must match Push in hair_strand.vert");
 
     struct DrawCall final {
-      const HairAsset*          asset       = nullptr;
-      const Tempest::Texture2d* ramp        = nullptr;
-      DrawPush                  push;
-      uint32_t                  vertexCount = 0;
+      const HairAsset*              asset       = nullptr;
+      const Tempest::Texture2d*     ramp        = nullptr;
+      const Tempest::StorageBuffer* guideState  = nullptr;
+      DrawPush                      push;
+      uint32_t                      vertexCount = 0;
+      };
+
+    struct SimDispatch final {
+      const HairAsset*        asset      = nullptr;
+      Tempest::StorageBuffer* guideState = nullptr;
+      uint32_t                guideCount = 0;
+      uint32_t                paramIdx   = 0;
       };
 
     struct Slot final {
@@ -124,6 +149,7 @@ class HairRenderer final {
       bool                             skinCurrActive = false;
       bool                             skinPrevActive = false;
       bool                             skinChanged    = false;
+      bool                             forceSimReset  = false;
       const HairAsset*                 asset          = nullptr;
       const Tempest::Texture2d*        rampOverride   = nullptr;
       Tempest::Matrix4x4               currMat        = Tempest::Matrix4x4::mkIdentity();
@@ -132,6 +158,11 @@ class HairRenderer final {
       std::vector<VisualObjects::Item> capItems;
       std::vector<HairSkinTriGpu>      skinCurr;
       std::vector<HairSkinTriGpu>      skinPrev;
+      Tempest::StorageBuffer           guideStateSsbo;
+      HairMotionState                  motion;
+      HairCapsuleGpu                   capsules[HairSimParamsGpu::MaxCapsules];
+      uint32_t                         capsuleCount   = 0;
+      uint32_t                         simTier        = HairPhysics::Tier2;
       };
 
     void freeSlot(uint32_t id);
@@ -144,6 +175,10 @@ class HairRenderer final {
                                 const std::vector<Tempest::Vec3>& restPositions,
                                 const std::vector<Tempest::Vec3>& currPositions);
     void clearSlotSkinDeformation(uint32_t id);
+    bool isSlotHasGuides(uint32_t id) const;
+    void setSlotCapsules(uint32_t id, const HairCapsuleGpu* caps, uint32_t count);
+    void resetSlotPhysics(uint32_t id);
+    const Tempest::StorageBuffer* slotGuideState(uint32_t id) const;
     bool isSlotCapVisible(uint32_t id) const;
 
     const SceneGlobals&    scene;
@@ -152,11 +187,19 @@ class HairRenderer final {
     std::vector<uint32_t>  freeIds;
     size_t                 activeCount = 0;
 
-    std::vector<InstanceGpu>    instCpu;
-    std::vector<HairSkinTriGpu> skinCpu;
-    std::vector<DrawCall>       gbufDraws;
-    std::vector<DrawCall>       shadowDraws;
-    Tempest::StorageBuffer      instSsbo[Resources::MaxFramesInFlight];
-    Tempest::StorageBuffer      skinSsbo[Resources::MaxFramesInFlight];
-    Stats                       lastStats;
+    bool                         hasLastTick        = false;
+    uint64_t                     lastTickMs         = 0;
+    bool                         windOverrideActive = false;
+    Tempest::Vec3                windOverrideMs     = Tempest::Vec3(0.f);
+    std::vector<InstanceGpu>     instCpu;
+    std::vector<HairSkinTriGpu>  skinCpu;
+    std::vector<HairSimParamsGpu> simParamsCpu;
+    std::vector<SimDispatch>     simDispatches;
+    std::vector<DrawCall>        gbufDraws;
+    std::vector<DrawCall>        shadowDraws;
+    Tempest::StorageBuffer       instSsbo[Resources::MaxFramesInFlight];
+    Tempest::StorageBuffer       skinSsbo[Resources::MaxFramesInFlight];
+    Tempest::StorageBuffer       simParamsSsbo[Resources::MaxFramesInFlight];
+    Tempest::StorageBuffer       dummyGuideStateSsbo;
+    Stats                        lastStats;
   };

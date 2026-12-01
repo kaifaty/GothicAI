@@ -57,6 +57,25 @@ struct HairSkinTri final {
   };
 static_assert(sizeof(HairSkinTri) == 12, "HairSkinTri must be 12 bytes");
 
+// Guide strand header for Phase H2 GPU XPBD/FTL physics (matches HairGuideDescGpu in hair_common.glsl).
+struct HairGuideDesc final {
+  uint32_t firstPoint     = 0;   // index into guidePoints
+  uint16_t pointCount     = 0;   // 2..16 (<= MaxGuidePoints)
+  uint16_t groupIndex     = 0;   // owning group index
+  float    stiffnessScale = 1.f; // per-guide shape stiffness scale
+  float    dampingScale   = 1.f; // per-guide damping scale
+  };
+static_assert(sizeof(HairGuideDesc) == 16, "HairGuideDesc must be 16 bytes");
+
+// Guide rest point in head local space (cm) + per-point stiffness [0..1] (matches vec4 guideRest[] in hair_sim.comp).
+struct HairGuideRestPoint final {
+  float x         = 0.f;
+  float y         = 0.f;
+  float z         = 0.f;
+  float stiffness = 1.f; // 1.0 at root (pinned), decays smoothly toward tip
+  };
+static_assert(sizeof(HairGuideRestPoint) == 16, "HairGuideRestPoint must be 16 bytes");
+
 struct HairGroupDesc final {
   HairGroupKind  kind            = HairGroupKind::HairCrown;
   HairAttachMode attach          = HairAttachMode::Rigid;
@@ -77,6 +96,9 @@ struct HairAssetCpu final {
   static constexpr uint32_t MaxPointsPerSt = 32;
   static constexpr uint32_t MaxSkinTris    = 65534u;
   static constexpr uint16_t UnboundSkinTri = 0xFFFFu;
+  static constexpr uint32_t MaxGuides      = 4096u;
+  static constexpr uint32_t MaxGuidePoints = 16u;
+  static constexpr uint16_t UnboundGuide   = 0xFFFFu;
 
   std::string                    materialName;
   std::string                    capMeshRelPath; // optional relative path to LOD3 cap GLB
@@ -86,14 +108,20 @@ struct HairAssetCpu final {
   float                          bboxRadius = 0.f;
   uint32_t                       sourceVersion = 0; // 1 for upgraded GRM1, 2 for native GRM2
 
-  std::vector<HairGroupDesc>     groups;
-  std::vector<HairPointGpu>      points;
-  std::vector<HairStrandMetaGpu> strands;
-  std::vector<HairSkinTri>       skinTris; // optional Phase H1 active face triangles
+  std::vector<HairGroupDesc>      groups;
+  std::vector<HairPointGpu>       points;
+  std::vector<HairStrandMetaGpu>  strands;
+  std::vector<HairSkinTri>        skinTris;    // optional Phase H1 active face triangles
+  std::vector<HairGuideDesc>      guides;      // optional Phase H2 physics guide descriptors
+  std::vector<HairGuideRestPoint> guidePoints; // optional Phase H2 guide rest points
 
   bool   hasSkinAttach() const { return !skinTris.empty(); }
+  bool   hasGuides()     const { return !guides.empty() && !guidePoints.empty(); }
   size_t gpuByteSize() const {
-    return points.size() * sizeof(HairPointGpu) + strands.size() * sizeof(HairStrandMetaGpu);
+    return points.size() * sizeof(HairPointGpu) +
+           strands.size() * sizeof(HairStrandMetaGpu) +
+           guides.size() * sizeof(HairGuideDesc) +
+           guidePoints.size() * sizeof(HairGuideRestPoint);
     }
 
   static HairAssetCpu load(const std::filesystem::path& path, float share = 1.f);

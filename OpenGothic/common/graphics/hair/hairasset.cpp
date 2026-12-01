@@ -28,6 +28,19 @@ std::unique_ptr<HairAsset> HairAsset::fromCpu(const HairAssetCpu& cpu,
 
   asset->pointsSsbo  = device.ssbo(cpu.points.data(),  cpu.points.size()  * sizeof(HairPointGpu));
   asset->strandsSsbo = device.ssbo(cpu.strands.data(), cpu.strands.size() * sizeof(HairStrandMetaGpu));
+  if(cpu.hasGuides()) {
+    asset->guideDescsSsbo     = device.ssbo(cpu.guides.data(),      cpu.guides.size()      * sizeof(HairGuideDesc));
+    asset->guideRestSsbo      = device.ssbo(cpu.guidePoints.data(), cpu.guidePoints.size() * sizeof(HairGuideRestPoint));
+    asset->guideCountVal      = uint32_t(cpu.guides.size());
+    asset->guidePointCountVal = uint32_t(cpu.guidePoints.size());
+    } else {
+    const HairGuideDesc      dummyDesc{};
+    const HairGuideRestPoint dummyPt{};
+    asset->guideDescsSsbo     = device.ssbo(&dummyDesc, sizeof(dummyDesc));
+    asset->guideRestSsbo      = device.ssbo(&dummyPt,   sizeof(dummyPt));
+    asset->guideCountVal      = 0;
+    asset->guidePointCountVal = 0;
+    }
   asset->rampTex     = ramp;
   if(asset->rampTex == nullptr && !cpu.materialName.empty()) {
     const auto maps = Resources::loadMaterialMaps(cpu.materialName);
