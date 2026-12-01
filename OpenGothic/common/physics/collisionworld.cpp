@@ -268,6 +268,10 @@ void CollisionWorld::CollisionBody::setObjMatrix(const Tempest::Matrix4x4& matri
     owner->impl->system.GetBodyInterface().SetShape(id,scaledShape.GetPtr(),false,JPH::EActivation::DontActivate);
     }
   owner->impl->system.GetBodyInterface().SetPositionAndRotationWhenChanged(id,transform.position,transform.rotation,JPH::EActivation::DontActivate);
+  if(categoryId==DynamicWorld::C_Item) {
+    itemRestValid = false;
+    owner->itemsRecoveryDirty = true;
+    }
   }
 
 void CollisionWorld::CollisionBody::restoreTransform(const Tempest::Matrix4x4& matrix, bool sleeping) {
@@ -319,6 +323,10 @@ void CollisionWorld::CollisionBody::setPosition(const Tempest::Vec3& position) {
     return;
     }
   owner->impl->system.GetBodyInterface().SetPosition(id,toMeters(position),JPH::EActivation::DontActivate);
+  if(categoryId==DynamicWorld::C_Item) {
+    itemRestValid = false;
+    owner->itemsRecoveryDirty = true;
+    }
   }
 
 void CollisionWorld::CollisionBody::retainForItemWake() {
@@ -594,6 +602,13 @@ std::unique_ptr<CollisionWorld::DynamicBody> CollisionWorld::addDynamicBody(JPH:
   auto result = std::unique_ptr<DynamicBody>(new DynamicBody(*this,std::move(shape),mass,category));
   addBody(*result,matrix,friction,false,false,mass,startSleeping);
   rigid.push_back(result.get());
+  if(category==DynamicWorld::C_Item) {
+    rigidItems.push_back(result.get());
+    itemsRecoveryDirty = true;
+    }
+  else if(DynamicWorld::isFragment(category)) {
+    rigidFragments.push_back(result.get());
+    }
   return result;
   }
 
@@ -687,6 +702,10 @@ void CollisionWorld::removeBody(CollisionBody& body) {
   body.id = JPH::BodyID();
   bodies.erase(std::remove(bodies.begin(),bodies.end(),&body),bodies.end());
   rigid.erase(std::remove(rigid.begin(),rigid.end(),&body),rigid.end());
+  if(body.categoryId==DynamicWorld::C_Item)
+    rigidItems.erase(std::remove(rigidItems.begin(),rigidItems.end(),&body),rigidItems.end());
+  else if(DynamicWorld::isFragment(body.categoryId))
+    rigidFragments.erase(std::remove(rigidFragments.begin(),rigidFragments.end(),&body),rigidFragments.end());
   }
 
 std::array<size_t,4> CollisionWorld::staticTriangles(const std::function<void(const StaticTriangle&)>& output,
@@ -1238,12 +1257,15 @@ void CollisionWorld::prepareItemSweeps() {
   itemSweeps.clear();
   itemSweepTraceBody=nullptr;
   itemSweepTraceIndex=size_t(-1);
-  if(!itemWake && itemTraceTarget==nullptr)
+  if(rigidItems.empty() || (!itemWake && itemTraceTarget==nullptr))
+    return;
+  if(itemTraceTarget==nullptr &&
+     impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody)==0 &&
+     ragdolls.empty() &&
+     !impl->hasShadowBlades.load(std::memory_order_acquire))
     return;
   // A contact or blade can activate a sleeper during this same step.
-  for(auto* body:rigid) {
-    if(body->category()!=DynamicWorld::C_Item)
-      continue;
+  for(auto* body:rigidItems) {
     const bool traced=itemTraceTarget!=nullptr && body->ptrType()==DynamicWorld::P_Item && body->payload()==itemTraceTarget;
     if(!itemWake && !traced)
       continue;
@@ -1368,9 +1390,12 @@ std::vector<CollisionWorld::ItemSolverContact> CollisionWorld::takeItemSolverCon
   }
 
 void CollisionWorld::recoverItems() {
-  for(auto* body:rigid) {
-    if(body->category()!=DynamicWorld::C_Item)
-      continue;
+  if(rigidItems.empty())
+    return;
+  if(!itemsRecoveryDirty && impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody)==0)
+    return;
+  bool anyActive = false;
+  for(auto* body:rigidItems) {
     bool recover=false;
     bool sleeping=false;
     Tempest::Vec3 failedPosition;
@@ -1386,16 +1411,25 @@ void CollisionWorld::recoverItems() {
       failedPosition=toCentimeters(p);
       }
     if(!recover) {
-      if(sleeping)
-        body->itemRestTransform=body->matrix();
+      if(sleeping) {
+        if(!body->itemRestValid) {
+          body->itemRestTransform=body->matrix();
+          body->itemRestValid=true;
+          }
+        } else {
+        body->itemRestValid=false;
+        anyActive=true;
+        }
       continue;
       }
+    body->itemRestValid=false;
     const bool finite=std::isfinite(failedPosition.x) && std::isfinite(failedPosition.y) && std::isfinite(failedPosition.z);
     Tempest::Log::i("[physics] item recovery trigger: body=",body->nativeId(),
                    " path=",finite?"underworld":"nonfinite"," position_cm=",failedPosition.x,",",
                    failedPosition.y,",",failedPosition.z," lower_limit_cm=",(bboxMin.GetY()-100.f)*100.f);
     recoverItem(*body,failedPosition);
     }
+  itemsRecoveryDirty = anyActive;
   }
 
 void CollisionWorld::recoverItem(CollisionBody& body, const Tempest::Vec3& failedPosition) {
@@ -1481,24 +1515,26 @@ void CollisionWorld::tick(uint64_t dt) {
       const bool dynamicRagdolls=std::any_of(ragdolls.begin(),ragdolls.end(),[](const Ragdoll* body) { return !body->isKinematic(); });
       constexpr int fragmentSteps=4;
       bool activeFragments=false;
-      auto& nativeBodies=impl->system.GetBodyInterface();
-      const float contactDistance=impl->system.GetPhysicsSettings().mSpeculativeContactDistance;
-      for(const auto* body:rigid) {
-        if(!DynamicWorld::isFragment(body->category()) || body->isSleeping())
-          continue;
-        activeFragments=true;
-        const auto* shape=body->shape();
-        const auto bounds=shape->GetLocalBounds();
-        // Local bounds are relative to the native centre of mass. In particular,
-        // a cut piece's source-visual origin is not its rotation centre.
-        const float radius=JPH::Vec3::sMax(bounds.mMin.Abs(),bounds.mMax.Abs()).Length();
-        const float travel=std::min(shape->GetInnerRadius()*.25f,contactDistance*.5f);
-        const float maxOmega=std::isfinite(radius) && radius>0.f && std::isfinite(travel) && travel>0.f
-                               ? float(fragmentSteps)*travel/(radius*step) : 0.f;
-        nativeBodies.SetMaxAngularVelocity(body->id,std::min(.25f*JPH::JPH_PI*60.f,maxOmega));
-        // Limit inherited motion before the contact solve as well as impulses
-        // generated during it. Jolt clamps again before integrating rotation.
-        nativeBodies.SetAngularVelocity(body->id,nativeBodies.GetAngularVelocity(body->id));
+      if(!rigidFragments.empty()) {
+        auto& nativeBodies=impl->system.GetBodyInterface();
+        const float contactDistance=impl->system.GetPhysicsSettings().mSpeculativeContactDistance;
+        for(const auto* body:rigidFragments) {
+          if(body->isSleeping())
+            continue;
+          activeFragments=true;
+          const auto* shape=body->shape();
+          const auto bounds=shape->GetLocalBounds();
+          // Local bounds are relative to the native centre of mass. In particular,
+          // a cut piece's source-visual origin is not its rotation centre.
+          const float radius=JPH::Vec3::sMax(bounds.mMin.Abs(),bounds.mMax.Abs()).Length();
+          const float travel=std::min(shape->GetInnerRadius()*.25f,contactDistance*.5f);
+          const float maxOmega=std::isfinite(radius) && radius>0.f && std::isfinite(travel) && travel>0.f
+                                 ? float(fragmentSteps)*travel/(radius*step) : 0.f;
+          nativeBodies.SetMaxAngularVelocity(body->id,std::min(.25f*JPH::JPH_PI*60.f,maxOmega));
+          // Limit inherited motion before the contact solve as well as impulses
+          // generated during it. Jolt clamps again before integrating rotation.
+          nativeBodies.SetAngularVelocity(body->id,nativeBodies.GetAngularVelocity(body->id));
+          }
         }
       // A capsule stopped by CCD otherwise compresses its connected limb while
       // the rest of the rig finishes the 1/60 s step. Two native collision steps
@@ -1538,6 +1574,8 @@ void CollisionWorld::tick(uint64_t dt) {
       if(listener) impl->system.RemoveStepListener(impl.get());
       impl->shadowStep={};
       impl->waterSteps=false;
+      if(!rigidItems.empty() && impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody)>0)
+        itemsRecoveryDirty = true;
       finishBuoyancy(step);
       for(auto* body:ragdolls) body->finishKinematicStep();
       impl->finishRagdollBirthStep();
@@ -1837,6 +1875,23 @@ std::vector<uint32_t> CollisionWorld::ragdollBirthGuardGroups(const Ragdoll& bod
   }
 
 size_t CollisionWorld::bodyCount() const { return impl->system.GetNumBodies(); }
+uint32_t CollisionWorld::activeRigidBodyCount() const {
+  return impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody);
+  }
+void CollisionWorld::visitActiveBodies(const std::function<void(CollisionBody&)>& f) const {
+  const uint32_t count = impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody);
+  if(count==0)
+    return;
+  const JPH::BodyID* ids = impl->system.GetActiveBodiesUnsafe(JPH::EBodyType::RigidBody);
+  const auto& bodiesNoLock = impl->system.GetBodyLockInterfaceNoLock();
+  for(uint32_t i=0; i<count; ++i) {
+    const auto* native = bodiesNoLock.TryGetBody(ids[i]);
+    if(native==nullptr)
+      continue;
+    if(auto* body = reinterpret_cast<CollisionBody*>(native->GetUserData()))
+      f(*body);
+    }
+  }
 JPH::Shape::Stats CollisionWorld::staticCollisionStats() const {
   JPH::Shape::Stats result(0,0);
   JPH::Shape::VisitedShapes visited;

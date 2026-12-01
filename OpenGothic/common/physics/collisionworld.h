@@ -134,6 +134,7 @@ class CollisionWorld final {
         Tempest::Matrix4x4  itemRestTransform;
         uint64_t            itemWakeUntilStep = 0;
         bool                itemRecovered = false;
+        bool                itemRestValid = false;
 
       friend class CollisionWorld;
       friend class DynamicBody;
@@ -351,6 +352,8 @@ class CollisionWorld final {
                                                const Tempest::Matrix4x4* worldPose, size_t numBones,
                                                const Tempest::Matrix4x4& objectMatrix);
     size_t bodyCount() const;
+    uint32_t activeRigidBodyCount() const;
+    void visitActiveBodies(const std::function<void(CollisionBody&)>& f) const;
     JPH::Shape::Stats staticCollisionStats() const;
     float stepMilliseconds() const;
     uint64_t rayCount() const;
@@ -412,6 +415,9 @@ class CollisionWorld final {
     std::unique_ptr<Impl> impl;
     std::vector<CollisionBody*> bodies;
     std::vector<DynamicBody*> rigid;
+    std::vector<DynamicBody*> rigidItems;
+    std::vector<DynamicBody*> rigidFragments;
+    bool itemsRecoveryDirty = true;
     std::vector<Ragdoll*> ragdolls;
     uint32_t nextRagdollGroup = 1;
     // Disjoint from ragdoll groups: a ragdoll's filter table drops equal IDs with another filter.

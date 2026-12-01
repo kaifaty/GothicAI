@@ -81,6 +81,7 @@ class WorldSound final {
     Sound   implAddSound(const SoundFx& s, const Tempest::Vec3& pos, float rangeMax);
     Sound   implAddSound(Tempest::SoundEffect&& s, const Tempest::Vec3& pos, float rangeMax);
     Sound   implAddSimulationSound(const Tempest::Sound& s, float volume, const Tempest::Vec3& pos, float rangeMax);
+    void    onSettingsChanged() { worldSoundsDirty = true; }
 
     GameSession&                            game;
     World&                                  owner;
@@ -98,6 +99,11 @@ class WorldSound final {
     std::vector<PEffect>                    effect;
     std::vector<PEffect>                    effect3d; // snd_play3d
     std::vector<WSound>                     worldEff;
+    std::vector<size_t>                     nearbyWorldEff;
+    Tempest::Vec3                           cachedEffPos = {-1000000,-1000000,-1000000};
+    bool                                    worldEffDirty = true;
+    bool                                    worldSoundsDirty = true;
+    bool                                    worldSoundsEnabled = true;
 
     std::mutex                              sync;
 

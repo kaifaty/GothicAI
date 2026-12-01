@@ -105,9 +105,13 @@ WorldSound::WorldSound(GameSession &game, World& owner)
   :game(game), owner(owner) {
   plPos = {-1000000,-1000000,-1000000};
   effect.reserve(256);
+  if(Settings::exists())
+    Settings::inst().onSettingsChanged.bind(this,&WorldSound::onSettingsChanged);
   }
 
 WorldSound::~WorldSound() {
+  if(Settings::exists())
+    Settings::inst().onSettingsChanged.ubind(this,&WorldSound::onSettingsChanged);
   }
 
 void WorldSound::setDefaultZone(const asset::VZoneMusic &vob) {
@@ -161,6 +165,7 @@ void WorldSound::addSound(const asset::VSound &vob) {
     }
 
   worldEff.emplace_back(std::move(s));
+  worldEffDirty = true;
   }
 
 Sound WorldSound::addDlgSound(std::string_view s, const Tempest::Vec3& pos, float range, uint64_t& timeLen,
@@ -251,11 +256,30 @@ void WorldSound::tick(Npc& player) {
 
   GameHost::inst().updateListenerPos(game,cx);
 
-  const bool worldSounds = Settings::getI("SOUND","worldSounds")!=0;
+  if(worldSoundsDirty) {
+    worldSoundsEnabled = Settings::getI("SOUND","worldSounds")!=0;
+    worldSoundsDirty = false;
+    }
+  const bool worldSounds = worldSoundsEnabled;
+  if(worldSounds) {
+    constexpr float margin = 500.f; // 5 m cache radius around listener
+    if(worldEffDirty || (plPos-cachedEffPos).quadLength()>margin*margin) {
+      cachedEffPos = plPos;
+      worldEffDirty = false;
+      nearbyWorldEff.clear();
+      for(size_t idx=0; idx<worldEff.size(); ++idx) {
+        const auto& i = worldEff[idx];
+        const float reach = i.sndRadius + 2000.f + margin;
+        if(!i.current.isEmpty() || (i.pos-cachedEffPos).quadLength()<reach*reach)
+          nearbyWorldEff.push_back(idx);
+        }
+      }
+    }
   unsigned loadsLeft = 2;
-  for(auto& i:worldEff) {
+  for(size_t idx:nearbyWorldEff) {
     if(!worldSounds)
       break;
+    auto& i = worldEff[idx];
 
     // Prefetch 20 m beyond the radius; playback still starts at radius + 8 m.
     const float preloadDist = i.sndRadius + 2000.f;
