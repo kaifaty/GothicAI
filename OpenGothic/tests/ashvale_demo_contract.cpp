@@ -17,6 +17,7 @@
 #include "game/serialize.h"
 #include "gothic.h"
 #include "gothicglb.h"
+#include "graphics/mesh/skeleton.h"
 #include "modkit/contentregistry.h"
 #include "modkit/modcontent.h"
 #include "modkit/modgamerules.h"
@@ -440,6 +441,38 @@ void testLiveStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& 
       if(!choices.empty()) {
         session->dialogExec(choices.front(), *hero, *vard);
         CHECK(session->modHost().stateStore().questStatus("ashvale_demo:ashen_road") == modkit::QuestStatus::Running);
+        }
+      }
+
+    // When staged with procedural skinned .glb rigs, verify real Skeleton + BoneRole + animations!
+    if(fs::is_regular_file(stagedGameDir / "content" / "meshes" / "ash_hero.glb")) {
+      const auto* heroSk = hero->visualSkeleton();
+      CHECK(heroSk != nullptr);
+      if(heroSk != nullptr) {
+        CHECK(heroSk->nodes.size() == 24);
+        CHECK(heroSk->findRole(BoneRole::Head) != size_t(-1));
+        CHECK(heroSk->findRole(BoneRole::RightHandSocket) != size_t(-1));
+        CHECK(heroSk->sequence("S_RUN") != nullptr);
+        CHECK(heroSk->sequence("S_RUNL") != nullptr);
+        CHECK(heroSk->sequence("S_WALKL") != nullptr);
+        CHECK(heroSk->sequence("T_1HATTACK") != nullptr);
+        }
+      const size_t wolfId = world->rules().findSymbolIndex("ashvale_demo:forest_wolf");
+      Npc* wolf = wolfId != size_t(-1) ? world->findNpcByInstance(wolfId) : nullptr;
+      CHECK(wolf != nullptr);
+      if(wolf != nullptr) {
+        const auto* wolfSk = wolf->visualSkeleton();
+        CHECK(wolfSk != nullptr);
+        if(wolfSk != nullptr) {
+          CHECK(wolfSk->nodes.size() == 20);
+          CHECK(wolfSk->findRole(BoneRole::Head) != size_t(-1));
+          CHECK(wolfSk->findRole(BoneRole::Jaw) != size_t(-1));
+          CHECK(wolfSk->findRole(BoneRole::Tail) != size_t(-1));
+          CHECK(wolfSk->skeletonProfile().hasHumanoidLegs());
+          CHECK(wolfSk->skeletonProfile().hasFrontLegs());
+          CHECK(wolfSk->sequence("S_RUN") != nullptr);
+          CHECK(wolfSk->sequence("S_RUNL") != nullptr);
+          }
         }
       }
     }

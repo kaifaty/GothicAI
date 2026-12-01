@@ -42,6 +42,7 @@
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/meshlevels.h"
 #include "graphics/mesh/facerig.h"
+#include "graphics/mesh/gltfskin.h"
 #include "graphics/mesh/renderrig.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/protomesh.h"
@@ -111,6 +112,8 @@ Resources::Resources() {
   initCensus();
   indexMeshOverrides();
   indexCharacterHeads();
+  if(isStandaloneMode())
+    indexContentModels();
   // Sound buffers remain CPU data: native sound selection consumes RNG and
   // dialogue uses their durations even when playback is disabled.
   fBuff.reserve(8*1024*1024);
@@ -139,6 +142,8 @@ Resources::Resources(Tempest::Device &device, Audio audio)
   indexMaterialMaps();
   indexMeshOverrides();
   indexCharacterHeads();
+  if(isStandaloneMode())
+    indexContentModels();
 
   {
   Pixmap pm(1,1,TextureFormat::RGBA8);
@@ -957,6 +962,24 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name) {
     return ret;
     }
 
+  if(FileExt::hasExt(name,"GLB")) {
+    auto key = name.substr(0,name.size()-4);
+    for(auto& c:key)
+      c = char(std::toupper(uint8_t(c)));
+    const auto it = meshOverrides.find(key);
+    if(it==meshOverrides.end())
+      return nullptr;
+    try {
+      auto [proto, anim] = loadGltfSkinnedProtoMesh(it->second.file, name, key);
+      animCache[name] = std::move(anim);
+      return std::move(proto);
+      }
+    catch(const std::exception& error) {
+      Log::e("meshes: unable to load skinned glTF \"",it->second.file.string(),"\": ",error.what());
+      return nullptr;
+      }
+    }
+
   if(FileExt::hasExt(name,"MDS")) {
     auto anim = Resources::loadAnimation(name);
     if(anim==nullptr)
@@ -1345,6 +1368,17 @@ const Skeleton* Resources::loadSkeleton(std::string_view name) {
   return s->skeleton.get();
   }
 
+bool Resources::isSkinnedGltfVisual(std::string_view name) {
+  if(inst==nullptr || !FileExt::hasExt(name,"GLB") || name.size()<=4)
+    return false;
+  std::string key(name.substr(0,name.size()-4));
+  for(auto& c:key)
+    c = char(std::toupper(uint8_t(c)));
+  std::lock_guard<std::recursive_mutex> g(inst->sync);
+  const auto it = inst->meshOverrides.find(key);
+  return it!=inst->meshOverrides.end() && isGltfSkinnedModel(it->second.file);
+  }
+
 const RenderRig* Resources::loadRenderRig(std::string_view name) {
   std::lock_guard<std::recursive_mutex> g(inst->sync);
   return inst->renderRigs ? inst->renderRigs->rig(name) : nullptr;
@@ -1438,8 +1472,14 @@ bool Resources::loadModelData(std::string_view name, asset::Model& out) {
 bool Resources::loadModelScriptData(std::string_view name, asset::ModelScript& out) {
   LoadProbe::Vobs::Scope probe("mesh_read");
   const auto file = baseModelFile(name);
-  if(file.empty())
+  if(file.empty()) {
+    const auto content = inst->contentModels.find(modelKey(name));
+    if(isStandaloneMode() && content!=inst->contentModels.end()) {
+      out = ModelData::readScript(content->second);
+      return true;
+      }
     return false;
+    }
   try {
     out = ModelData::readScript(file);
     }

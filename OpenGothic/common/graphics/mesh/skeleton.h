@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "animation.h"
+#include "skeletonprofile.h"
 
 class Skeleton final {
   public:
@@ -32,6 +33,8 @@ class Skeleton final {
     Tempest::Vec3                   bboxCol[2]={};
 
     size_t                          findNode(std::string_view name, size_t def=size_t(-1)) const;
+    size_t                          findRole(BoneRole role, size_t def=size_t(-1)) const;
+    const SkeletonProfile&          skeletonProfile() const { return profile; }
     size_t                          findRootNode() const;
 
     std::string_view                name() const { return fileName; }
@@ -46,6 +49,7 @@ class Skeleton final {
   private:
     std::string      fileName;
     const Animation* anim=nullptr;
+    SkeletonProfile  profile;
 
     void mkSkeleton();
     void mkSkeleton(const Tempest::Matrix4x4& mt,size_t parent);

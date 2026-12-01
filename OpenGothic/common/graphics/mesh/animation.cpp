@@ -96,6 +96,26 @@ Animation::Animation(asset::ModelScript& p, std::string_view name, const bool ig
   setupIndex();
   }
 
+Animation::Animation(asset::ModelScript& p, std::string_view, const std::vector<asset::ModelAnimation>& preloaded) {
+  ref = std::move(p.aliases);
+  for(auto& ani : p.animations) {
+    auto found = std::find_if(preloaded.begin(), preloaded.end(), [&](const asset::ModelAnimation& m) {
+      return m.name == ani.name;
+      });
+    if(found == preloaded.end())
+      continue;
+    sequences.emplace_back(ani, *found);
+    auto& seq = sequences.back();
+    seq.data->sfx = std::move(ani.sfx);
+    seq.data->gfx = std::move(ani.sfx_ground);
+    seq.data->events = std::move(ani.events);
+    seq.data->mmStartAni = std::move(ani.morph);
+    }
+  mesh = std::move(p.meshes);
+  meshDef = std::move(p.skeleton);
+  setupIndex();
+  }
+
 const Animation::Sequence* Animation::sequence(std::string_view name) const {
   if(name.empty())
     return nullptr;
@@ -242,6 +262,31 @@ Animation::Sequence::Sequence(const asset::MdsAnimation& hdr, std::string_view f
   data->firstFrame = uint32_t(hdr.first_frame);
   data->lastFrame  = uint32_t(hdr.last_frame);
 
+
+  name  = p.name;
+  layer = p.layer;
+
+  data->fpsRate   = p.fps;
+  data->numFrames = p.frame_count;
+  data->nodeIndex = p.node_indices;
+  data->samples   = p.samples;
+
+  data->setupMoveTr();
+  data->sparse = AnimSample::sparse(data->fpsRate,data->numFrames);
+  }
+
+Animation::Sequence::Sequence(const asset::MdsAnimation& hdr, const asset::ModelAnimation& p) {
+  data = std::make_shared<AnimData>();
+  askName    = hdr.name;
+  layer      = hdr.layer;
+  flags      = hdr.flags;
+  blendIn    = uint64_t(1000*hdr.blend_in);
+  blendOut   = uint64_t(1000*hdr.blend_out);
+  next       = hdr.next;
+  reverse    = hdr.direction != asset::AnimationDirection::FORWARD;
+
+  data->firstFrame = uint32_t(hdr.first_frame);
+  data->lastFrame  = uint32_t(hdr.last_frame);
 
   name  = p.name;
   layer = p.layer;

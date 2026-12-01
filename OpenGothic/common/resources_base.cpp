@@ -316,7 +316,7 @@ void Resources::indexContentModels() {
           Log::e("content models: invalid path for \"",key,"\" in \"",index.string(),"\"");
           continue;
           }
-        if((FileExt::hasExt(key,"MSB") || FileExt::hasExt(key,"MDS")) && baseModels.files.count(key)==0) {
+        if(!isStandaloneMode() && (FileExt::hasExt(key,"MSB") || FileExt::hasExt(key,"MDS")) && baseModels.files.count(key)==0) {
           Log::e("content models: warning: no base script for overlay \"",(folder/relative).string(),"\" (",key,")");
           continue;
           }
@@ -550,7 +550,7 @@ void Resources::setExtraContentDirs(std::vector<std::filesystem::path> dirs) {
       inst->indexHdTextures();
       inst->indexMaterialMaps();
       }
-    if(!inst->baseFingerprint.empty())
+    if(!inst->baseFingerprint.empty() || isStandaloneMode())
       inst->indexContentModels();
     }
   }

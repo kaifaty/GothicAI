@@ -318,6 +318,7 @@ class Resources final {
     static bool                      meshReplacementLoaded(std::string_view name, MeshReplacementSource* source = nullptr);
     static const PfxEmitterMesh*     loadEmiterMesh (std::string_view name);
     static const Skeleton*           loadSkeleton   (std::string_view name);
+    static bool                      isSkinnedGltfVisual(std::string_view name);
     // our render skeleton (models/render-rigs.json, graphics/mesh/renderrig.h): nullptr - none or broken
     static const RenderRig*          loadRenderRig  (std::string_view name);
     static const RenderRig*          renderRigOfMesh(std::string_view mesh);

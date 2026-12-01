@@ -75,12 +75,6 @@ void Lean::setSkeleton(const Skeleton* sk) {
     return;
 
   auto& nodes = sk->nodes;
-  auto  find  = [&](std::string_view name) {
-    for(size_t i=0; i<nodes.size(); ++i)
-      if(nodes[i].name==name)
-        return i;
-    return size_t(-1);
-    };
   auto  isUnder = [&](size_t id, size_t root) {
     for(size_t i=id; i<nodes.size(); i=nodes[i].parent)
       if(i==root)
@@ -93,11 +87,11 @@ void Lean::setSkeleton(const Skeleton* sk) {
         out.push_back(i);
     };
 
-  spine = find("BIP01 SPINE");
+  spine = sk->findRole(BoneRole::Spine);
   if(spine==size_t(-1))
-    spine = find("BIP01 SPINE1");
-  lfoot = find("BIP01 L FOOT");
-  rfoot = find("BIP01 R FOOT");
+    spine = sk->findRole(BoneRole::Spine1);
+  lfoot = sk->findRole(BoneRole::LeftFoot);
+  rfoot = sk->findRole(BoneRole::RightFoot);
   if(spine==size_t(-1) || lfoot==size_t(-1) || rfoot==size_t(-1))
     return;
   tree(spine,spineTree);

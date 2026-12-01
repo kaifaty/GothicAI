@@ -138,7 +138,7 @@ void Npc::dropTorch(bool burnout) {
 Tempest::Vec3 Npc::animMoveSpeed(uint64_t dt) const {
   if(!ragdoll && needsRagdollQuestReturn() && !visual.pose().isStanding())
     return {};
-  if(visual.visualSkeleton()==nullptr) {
+  auto kinematicSpeed = [&]() -> Tempest::Vec3 {
     const float sec = float(dt) * 0.001f;
     const bool  walking = bool(walkMode() & WalkBit::WM_Walk);
     switch(kinematicAnim) {
@@ -148,8 +148,13 @@ Tempest::Vec3 Npc::animMoveSpeed(uint64_t dt) const {
       case Anim::MoveR:    return Tempest::Vec3{ 220.f * sec, 0.f, 0.f};
       default:             return {};
       }
-    }
-  return visual.pose().animMoveSpeed(owner.tickCount(),dt);
+    };
+  if(visual.visualSkeleton()==nullptr)
+    return kinematicSpeed();
+  const auto speed = visual.pose().animMoveSpeed(owner.tickCount(),dt);
+  if(speed==Tempest::Vec3{} && !owner.hasScript())
+    return kinematicSpeed();
+  return speed;
   }
 
 void Npc::setVisual(const Skeleton* v) {
@@ -195,7 +200,7 @@ void Npc::setVisualBody(int32_t headTexNr, int32_t teethTexNr, int32_t bodyTexNr
 std::string Npc::bodyVisual() const {
   const std::string own = Resources::bodyOfVariant(body,vColor);
   const std::string& src = own.empty() ? body : own;
-  if(FileExt::hasExt(src,"3DS") || FileExt::hasExt(src,"MRM"))
+  if(FileExt::hasExt(src,"3DS") || FileExt::hasExt(src,"MRM") || FileExt::hasExt(src,"GLB"))
     return src;
   return FileExt::addExt(src,".ASC");
   }
@@ -453,10 +458,9 @@ const Animation::Sequence* Npc::setAnimAngGet(Anim a, uint8_t comb) {
     }
   if(currentInteract!=nullptr && (a==Anim::InteractOut || a==Anim::InteractToStand))
     syncDeferredAnimation();
-  if(visual.visualSkeleton()==nullptr) {
-    kinematicAnim = a;
+  kinematicAnim = a;
+  if(visual.visualSkeleton()==nullptr)
     return nullptr;
-    }
   const auto result = visual.startAnimAndGet(*this,a,comb,st,wlk);
   if(result!=nullptr && simTickState.idleParked)
     owner.noteIdleNpcChange(*this);
