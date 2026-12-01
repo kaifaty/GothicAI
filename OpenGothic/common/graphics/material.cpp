@@ -97,6 +97,7 @@ Material::Material(const asset::Material& m, bool enableAlphaTest, bool requireA
     strand = maps.strand;
     eye = maps.eye;
     skin = (maps.skin || SkinSss::isGothicSkinTexture(m.texture)) && !hair && !eye;
+    wrinkle = skin ? maps.wrinkle : Wrinkle();
     foliage = maps.foliage;
     twoSided = maps.twoSided;
     grass = maps.grass;
@@ -164,6 +165,7 @@ bool Material::operator ==(const Material& other) const {
          strand==other.strand &&
          eye==other.eye &&
          skin==other.skin &&
+         wrinkle==other.wrinkle &&
          parallax==other.parallax &&
          foliage==other.foliage &&
          twoSided==other.twoSided &&

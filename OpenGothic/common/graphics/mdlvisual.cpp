@@ -1865,9 +1865,13 @@ void MdlVisual::updateFace(Npc& npc) {
     const auto r = face.update(now);
     if(r!=FaceRig::Result::Same) {
       const auto start = std::chrono::steady_clock::now();
-      if(r==FaceRig::Result::Deformed)
-        head.view.setPartDeformation(face.deformation(),face.changed().first,face.changed().second); else
+      if(r==FaceRig::Result::Deformed) {
+        head.view.setPartDeformation(face.deformation(),face.changed().first,face.changed().second);
+        head.view.setWrinkles(face.wrinkleWeights());
+        } else {
         head.view.setDeformation({});
+        head.view.setWrinkles({});
+        }
       faceUploadUs = float(std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start).count());
       }
     }

@@ -98,6 +98,12 @@ const uint L_VsmLights  = L_Shadow1;
 #define MAT_MOTION 1
 #endif
 
+// Dynamic facial wrinkle weights (skin_wrinkle.glsl): packed 4x7-bit weights carried from main.vert to main.frag
+// on object/skinned/morph G-buffer passes with MATERIAL_MAPS (location 6, free below boughFadeIn at 7).
+#if defined(GBUFFER_MOTION) && defined(MATERIAL_MAPS) && !defined(TREE_BOUGH_CARDS)
+#define MAT_WRINKLE 1
+#endif
+
 // The main-view payload packs level + 1 above the 16-bit material bucket.
 #if (MESH_TYPE!=T_PFX) && !defined(DEPTH_ONLY)
 #define MAT_CLUSTER_LEVEL

@@ -216,6 +216,26 @@ void VisualObjects::Item::setDeformation(const Tempest::Vec4* vertices, size_t p
     }
   }
 
+void VisualObjects::Item::setWrinkles(const Tempest::Vec4& weights) {
+  if(owner==nullptr)
+    return;
+  auto& obj = owner->objects[id];
+  if(!obj.bucketId->mat.hasWrinkle())
+    return;
+  if(obj.type==DrawCommands::Landscape || obj.type==DrawCommands::Morph || obj.tree || obj.levelSub!=NoLevels)
+    return;
+  const uint32_t bits = SkinWrinkle::enabled() ? SkinWrinkle::packWeights(weights) : 0u;
+  if(obj.wrinkleBits==bits)
+    return;
+  obj.wrinkleBits = bits;
+  if(obj.type==DrawCommands::Animated) {
+    obj.objInstance.set(&bits, offsetof(InstanceDesc,deformPtr), sizeof(bits));
+    } else {
+    obj.animPtr = bits;
+    obj.objInstance.set(&bits, offsetof(InstanceDesc,animPtr), sizeof(bits));
+    }
+  }
+
 void VisualObjects::Item::setMMShape(std::string_view anim, uint32_t frame0, uint32_t frame1, float alpha, float intensity) {
   if(owner!=nullptr)
     owner->setMMShape(id, anim, frame0, frame1, alpha, intensity);
@@ -331,6 +351,8 @@ void VisualObjects::updateInstance(size_t id, Matrix4x4* pos) {
   // vertex (its own range) starts that much before its storage (uint arithmetic wraps on both sides).
   d.deformPtr = obj.objDeform.offsetId<uint32_t>() - obj.deformFirst*8u;
   d.deformCount = obj.deformCount==0 ? 0 : obj.deformFirst+obj.deformCount;
+  if(obj.type==DrawCommands::Animated && obj.deformCount==0)
+    d.deformPtr = obj.wrinkleBits;
   if(obj.bandCluster!=uint32_t(-1) && obj.deformCount==0) {
     // a static tree's level band: the deform slot, then the second instance of the coarser side
     d.deformPtr = obj.bandWord;

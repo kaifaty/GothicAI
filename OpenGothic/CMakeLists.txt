@@ -501,6 +501,14 @@ if(UNIX)
   target_link_libraries(gothic-platform-draw-test PRIVATE OpenGothic)
   target_include_directories(gothic-platform-draw-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
   target_compile_options(gothic-platform-draw-test PRIVATE -Wall -Wconversion -Werror)
+  # Dynamic facial wrinkle maps GPU contract (Metal / Vulkan, no Gothic base).
+  add_executable(gothic-skin-wrinkle-test EXCLUDE_FROM_ALL tests/skin_wrinkle_test.cpp)
+  target_link_libraries(gothic-skin-wrinkle-test PRIVATE OpenGothic)
+  target_include_directories(gothic-skin-wrinkle-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_compile_options(gothic-skin-wrinkle-test PRIVATE -Wall -Wconversion -Werror)
+  add_custom_target(check-skin-wrinkle
+    COMMAND $<TARGET_FILE:gothic-skin-wrinkle-test>
+    DEPENDS gothic-skin-wrinkle-test USES_TERMINAL)
 endif()
 
   # Plays N days of an export by the routine: the journal, the 5-minute marks and the time.

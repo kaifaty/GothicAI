@@ -200,6 +200,7 @@ const uint BK_OWN_MESH = 0x2000000; // coverage capture uses the indexed static 
 const uint BK_SSS = 0x4000000; // human skin: subsurface scattering bit into G-buffer (common.glsl, GBufSkinBits)
 const uint BK_PARALLAX = 0x8000000; // height-map POM enabled for this material (materials/parallax.glsl)
 const uint BK_PARALLAX_AO = 0x10000000; // POM reads height from ORM.r (AO) instead of ORM.a (DXT5 height)
+const uint BK_WRINKLE = 0x20000000; // dynamic facial wrinkle maps (materials/skin_wrinkle.glsl): reuses fringeTex/Scale/Top0/Top1
 
 // Strands in a shadow view: the first part of the list casts the shadow for all of it (the meshlets are dealt out
 // evenly, groommesh.cpp), each strand as wide as that part is small (strandShadowRibbon, vertex_process.glsl).
