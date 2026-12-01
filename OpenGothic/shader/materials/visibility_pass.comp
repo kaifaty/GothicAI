@@ -27,12 +27,7 @@ layout(push_constant, std430) uniform UboPush {
   int       meshletCount;
   float     znear;
   uint      ownMeshMask;
-  layout(offset = 16) float lodPx;
-  float     lodProjection;
-  float     lodHeight;
   uint      lodDebug;
-  vec4      lodCamera;
-  vec4      lodForwardAndGuard;
 #if defined(TREE_BOUGH_LOD)
   uint      boughToken;
 #endif
@@ -60,8 +55,7 @@ Instance pullInstance(uint i) {
   return ret;
   }
 
-const uint L_ClusterLevelIndex = 8;
-const uint L_ClusterLevel = 9;
+const uint L_ClusterCut = 8;
 #include "materials/cluster_lod.glsl"
 
 #if !defined(MAIN_VIEW)
@@ -313,7 +307,7 @@ void runCluster(const uint clusterId) {
 #endif
 
   uint level;
-  if(!clusterLodVisible(clusterId, cluster.instanceId, level))
+  if(!clusterLodVisible(clusterId, level))
     return;
 
 #if defined(MAIN_VIEW)

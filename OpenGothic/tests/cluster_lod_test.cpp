@@ -609,6 +609,16 @@ size_t checkFixture(Model model) {
                              std::to_string(leafTriangles)+" input triangles at the top, expected at most 25%");
   require(selectCut(graph,view,0.f)==leaves,"zero threshold must select exactly level zero");
   require(selectCut(graph,view,Infinity)==tops,"infinite threshold must select exactly the branch tops");
+  for(const View degenerate : {View{view.camera,0.f,view.verticalProjection},
+                               View{view.camera,-view.viewportHeight,view.verticalProjection},
+                               View{view.camera,view.viewportHeight,0.f}})
+    for(const float threshold : {1.f,8.f,Infinity})
+      require(selectCut(graph,degenerate,threshold)==leaves,
+              "degenerate viewport height or projection must fall back to level zero");
+  const View flipped{view.camera,view.viewportHeight,-view.verticalProjection};
+  for(const float threshold : {0.5f,1.f,4.f,8.f})
+    require(selectCut(graph,flipped,threshold)==selectCut(graph,view,threshold),
+            "negative vertical projection must match its positive magnitude");
   if(model==Model::FinishedBranch)
     require(std::ranges::any_of(tops,[&](uint32_t id){
       const auto& cluster = graph.clusters[id];
@@ -995,6 +1005,9 @@ int main() {
     const View view{{0,0,0},800.f,1.5f};
     require(std::abs(projectError({{{0,0,1500},100.f},5.f},view)-5.f/1400.f*600.f)<0.00001f,
             "pixel projection is missing the sphere, perspective or screen-height factor");
+    require(projectError({{{0,0,1500},100.f},5.f},View{{0,0,0},800.f,-1.5f})==
+            projectError({{{0,0,1500},100.f},5.f},view),
+            "negative vertical projection must use its absolute value");
     require(projectError({{{0,0,0},100.f},5.f},view)==3000.f,"pixel projection is missing the near-distance clamp");
     const View guarded{{0,0,0},800.f,1.5f,{0,0,1},1500.f,50.f};
     require(std::isinf(projectError({{{3000,0,1300},150.f},5.f},guarded)) &&

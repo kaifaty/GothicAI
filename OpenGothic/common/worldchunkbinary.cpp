@@ -37,6 +37,9 @@ static_assert(sizeof(ClusterLod::Cluster)==48 && offsetof(ClusterLod::Cluster,le
               offsetof(ClusterLod::Cluster,triangleCount)==44);
 static_assert(sizeof(ClusterLod::Group)==20 && offsetof(ClusterLod::Group,errorCm)==16);
 static_assert(sizeof(wcb::VertexRef)==8 && offsetof(wcb::VertexRef,feature)==4);
+static_assert(sizeof(wcb::TextureInput)==48 && offsetof(wcb::TextureInput,materialCount)==4 &&
+              offsetof(wcb::TextureInput,lockedCount)==8 && offsetof(wcb::TextureInput,opaqueDdsCount)==12 &&
+              offsetof(wcb::TextureInput,sha256)==16);
 
 constexpr char     magic[4]    = {'G','W','C','B'};
 constexpr uint32_t maxSections = 16;
@@ -44,10 +47,11 @@ constexpr char     what[]      = "cooked chunk";
 
 enum Section : uint32_t {
   Positions=1, Features=2, Triangles=3, Materials=4, Strings=5,
-  Clusters=6, Groups=7, Indices=8, VertexIndices=9, VertexRefs=10, SectionEnd=11
+  Clusters=6, Groups=7, Indices=8, VertexIndices=9, VertexRefs=10, TextureInput=11, SectionEnd=12
   };
-constexpr uint32_t baseSections = Strings;
-constexpr uint32_t currentSections = SectionEnd-1;
+constexpr uint32_t baseSections         = Strings;
+constexpr uint32_t oldHierarchySections = VertexRefs;
+constexpr uint32_t currentSections      = SectionEnd-1;
 
 constexpr wcb::SectionSpec specs[] = {
   {"positions",sizeof(wcb::Position)},
@@ -60,6 +64,7 @@ constexpr wcb::SectionSpec specs[] = {
   {"local indices",1},
   {"vertex indices",sizeof(uint32_t)},
   {"vertex refs",sizeof(wcb::VertexRef)},
+  {"texture input",sizeof(wcb::TextureInput)},
   };
 static_assert(std::size(specs)==currentSections);
 
@@ -289,11 +294,14 @@ void checkChunkPrologue(std::span<const uint8_t> bytes, uint64_t fileSize, const
 
 std::vector<wcb::SectionView> chunkDirectory(std::span<const uint8_t> bytes, uint64_t fileSize, const std::string& name) {
   const auto* b = bytes.data();
-  const bool hierarchyLayout = wcb::le32(b+4)>=wcb::OldHierarchyVersion;
+  const uint32_t version = wcb::le32(b+4);
+  const bool hierarchyLayout = version>=wcb::OldHierarchyVersion;
+  const uint32_t expectedSections = version==wcb::LegacyVersion ? baseSections :
+                                    version<wcb::Version ? oldHierarchySections : currentSections;
   const auto offset   = wcb::le64(b+128);
   if(hierarchyLayout && offset!=wcb::HeaderSize)
     wcb::reject(what,name,"directory","the hierarchy layout requires the directory immediately after the header");
-  const auto sectionSpecs = std::span<const wcb::SectionSpec>(specs,hierarchyLayout ? currentSections : baseSections);
+  const auto sectionSpecs = std::span<const wcb::SectionSpec>(specs,expectedSections);
   auto sections = wcb::readDirectoryImpl(bytes,fileSize,wcb::HeaderSize,wcb::le32(b+124),offset,sectionSpecs,what,name);
   if(hierarchyLayout) {
     uint64_t end = 0;
@@ -366,7 +374,7 @@ std::vector<uint8_t> encodeCookedChunk(const CookedChunkData& data, uint32_t ver
   w.out.reserve(wcb::HeaderSize+wcb::EntrySize*sectionCount+data.positions.size()*sizeof(wcb::Position)+
                 data.features.size()*sizeof(wcb::Feature)+data.triangles.size()*sizeof(wcb::Triangle)+
                 data.materials.size()*(sizeof(wcb::Material)+64)+wcb::SectionAlign*sectionCount+
-                (withHierarchy ? data.hierarchy.byteSize() : 0));
+                (withHierarchy ? data.hierarchy.byteSize()+sizeof(wcb::TextureInput) : 0));
   for(const auto c:magic)
     w.u8(uint8_t(c));
   w.u32(version);
@@ -452,6 +460,15 @@ std::vector<uint8_t> encodeCookedChunk(const CookedChunkData& data, uint32_t ver
         w.u32(ref.feature);
         }
       });
+    w.section(TextureInput,sizeof(wcb::TextureInput),1,"texture input",[&] {
+      const auto& ti = data.textureInput;
+      w.u32(ti.flags);
+      w.u32(ti.materialCount);
+      w.u32(ti.lockedCount);
+      w.u32(ti.opaqueDdsCount);
+      for(const auto b:ti.sha256)
+        w.u8(b);
+      });
     }
   w.put64(fileSizeAt,w.out.size());
   return std::move(w.out);
@@ -525,6 +542,19 @@ CookedChunk CookedChunk::openRecords(std::span<const uint8_t> bytes, const std::
     c.hierarchyView.vertexIndices = wcb::view<uint32_t>(bytes,sections[VertexIndices-1]);
     c.hierarchyView.indices       = wcb::view<uint8_t>(bytes,sections[Indices-1]);
     checkHierarchy(c,name);
+    const auto tiSpan = wcb::view<wcb::TextureInput>(bytes,sections[TextureInput-1]);
+    if(tiSpan.size()!=1)
+      wcb::reject(what,name,"texture input","expected 1 record, got "+std::to_string(tiSpan.size()));
+    const auto& ti = tiSpan.front();
+    if((ti.flags & ~wcb::TextureIndexPresent)!=0u)
+      wcb::reject(what,name,"texture input","unknown flags "+std::to_string(ti.flags));
+    if(ti.materialCount!=c.materialSpan.size())
+      wcb::reject(what,name,"texture input","material count "+std::to_string(ti.materialCount)+
+                  " disagrees with chunk's "+std::to_string(c.materialSpan.size()));
+    if(ti.lockedCount>ti.materialCount || ti.opaqueDdsCount>ti.materialCount-ti.lockedCount)
+      wcb::reject(what,name,"texture input","locked or opaque DDS count exceeds material count");
+    c.textureInputRecord = ti;
+    c.hasTextureInputRecord = true;
     }
   return c;
   }
@@ -564,7 +594,8 @@ CookedChunk CookedChunk::read(const std::filesystem::path& path, bool readHierar
     return openRecords(view,name,std::move(bytes),chunkDirectory(view,fileSize,name),readHierarchy);
     }
 
-  const size_t directoryEnd = wcb::HeaderSize + currentSections*wcb::EntrySize;
+  const uint32_t sectionCount = version<wcb::Version ? oldHierarchySections : currentSections;
+  const size_t directoryEnd = wcb::HeaderSize + size_t(sectionCount)*wcb::EntrySize;
   extend(std::min(fileSize,directoryEnd),"directory");
   const auto sections = chunkDirectory(*bytes,fileSize,name);
   const auto& strings = sections[Strings-1];

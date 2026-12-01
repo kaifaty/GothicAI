@@ -905,15 +905,16 @@ float projectError(const Group& group, const View& view) {
       return Infinity;
     }
   const float nearDistance = std::max(std::sqrt(x*x + y*y + z*z) - group.bounds.radius, 1.f);
-  return group.errorCm / nearDistance * (0.5f * view.verticalProjection * view.viewportHeight);
+  return group.errorCm / nearDistance * (0.5f * std::abs(view.verticalProjection) * view.viewportHeight);
   }
 
 std::vector<uint32_t> selectCut(const Graph& graph, const View& view, float thresholdPx) {
   Indices selected;
+  const bool degenerateView = !(view.viewportHeight > 0.f) || !(std::abs(view.verticalProjection) > 0.f);
   for(uint32_t i = 0; i < graph.clusters.size(); ++i) {
     const auto& cluster = graph.clusters[i];
     const auto& parent = graph.groups[cluster.parentGroup];
-    if(thresholdPx <= 0) {
+    if(degenerateView || !(thresholdPx > 0.f)) {
       if(cluster.refinedGroup == NoGroup)
         selected.push_back(i);
       continue;

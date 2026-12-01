@@ -17,12 +17,6 @@ const uint NumThreads = gl_WorkGroupSize.x*gl_WorkGroupSize.y*gl_WorkGroupSize.z
 layout(push_constant, std430) uniform UboPush {
   int  meshletCount;
   uint candidateCap;  // DrawCommands::vsmPairCap
-  layout(offset = 16) float lodPx;
-  float lodProjection;
-  float lodHeight;
-  uint lodDebug;
-  vec4 lodCamera;
-  vec4 lodForwardAndGuard;
   } push;
 layout(binding = 0, std140) uniform UboScene    { SceneDesc   scene;         };
 // a cluster and the page entry its sphere touches (vsm_cull_meshlets.comp takes its meshlets): the cluster's id, the
@@ -67,8 +61,7 @@ Instance pullInstance(uint i) {
   return ret;
   }
 
-const uint L_ClusterLevelIndex = 10;
-const uint L_ClusterLevel = 11;
+const uint L_ClusterCut = 10;
 #include "materials/cluster_lod.glsl"
 
 const uint L_ClusterShadowIndex = 12;
@@ -248,7 +241,7 @@ void runCluster(const uint clusterId, const uint mip) {
     return; // disabled or deleted
 
   uint level;
-  if(!clusterLodVisible(clusterId, cluster.instanceId, level))
+  if(!clusterLodVisible(clusterId, level))
     return;
 
   const ShadowCluster sc = shadowClusterRecord(clusterId);
@@ -343,7 +336,7 @@ void runClusterOmni(const uint clusterId) {
     return; // disabled, deleted or hidden
 
   uint level;
-  if(!clusterLodVisible(clusterId, cluster.instanceId, level))
+  if(!clusterLodVisible(clusterId, level))
     return;
 
   for(uint ix=0; ix<pageListSize; ++ix) {

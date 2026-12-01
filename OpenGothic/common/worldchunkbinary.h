@@ -17,7 +17,7 @@
 //
 //   offset size  header field
 //        0    4  magic "GWCB"
-//        4    4  version (4; version 2 has only sections 1–5)
+//        4    4  version (5; version 2 has only sections 1–5; v3 and v4 have sections 1–10)
 //        8    4  0x01020304 (byte order check)
 //       12    4  header size (144)
 //       16    8  file size
@@ -47,13 +47,15 @@
 //      8      1 indices    meshlet-local triangle indices u8
 //      9      4 vertex indices  meshlet-local vertex to graph vertex u32
 //     10      8 vertex refs     chunk position and feature indices u32
+//     11     48 texture input   flags, materialCount, lockedCount, opaqueDdsCount u32; canonical input SHA-256
 //
 // Positions, features and materials are in first use: the order in which the
 // GLB's triangles (by ordinal, then corner) first name them. A position or
 // feature is one per distinct source key and value, as readWorldChunks keys them.
-// In v3 and v4 the directory begins immediately after the header and sections 6–10
+// In v3–v5 the directory begins immediately after the header and sections 6–11
 // follow all of the base sections, so readers can leave their bytes on disk.
-// Version 4 uses the same layout and marks the hierarchy with preserved thin surfaces.
+// Version 5 keeps the v4 hierarchy and adds section 11 recording the base texture
+// input (textures.json presence and DDS headers) used to classify locked materials.
 // Cluster material IDs index section 4. Group IDs index section 7, or use
 // ClusterLod::NoGroup for a level-0 cluster's refined group. The cluster offsets
 // count records in sections 9 and 8, respectively. Graph vertices are unique
@@ -77,9 +79,9 @@
 
 namespace wcb {
 
-constexpr uint32_t Version       = 4;
-constexpr uint32_t OldHierarchyVersion = 3; // its geometry is still readable
-constexpr uint32_t LegacyVersion = 2;
+constexpr uint32_t Version             = 5;
+constexpr uint32_t OldHierarchyVersion = 3; // v3 and v4 geometry is still readable as level 0
+constexpr uint32_t LegacyVersion       = 2;
 constexpr uint32_t HeaderSize     = 144;
 constexpr uint32_t None           = 0xFFFFFFFFu; // no source key: geometry an edit added, or a material world.json lacks
 constexpr uint32_t Added          = 0xFFFFFFFFu; // Triangle::order of geometry an edit added
@@ -98,6 +100,20 @@ struct Feature {
 
 struct VertexRef {
   uint32_t position, feature;
+  };
+
+enum TextureInputFlag : uint32_t {
+  TextureIndexPresent = 1u, // base textures/textures.json was found and parsed
+  };
+
+struct TextureInput {
+  uint32_t flags          = 0; // TextureInputFlag bits
+  uint32_t materialCount  = 0; // chunk materials evaluated
+  uint32_t lockedCount    = 0; // chunk materials locked at level 0
+  uint32_t opaqueDdsCount = 0; // chunk materials unlocked via opaque DXT1 DDS header
+  uint8_t  sha256[32]     = {}; // SHA-256 of canonical texture input for this chunk's materials
+
+  bool operator==(const TextureInput&) const = default;
   };
 
 struct HierarchyView {
@@ -252,6 +268,7 @@ struct CookedChunkData {
   std::vector<wcb::Triangle>                      triangles;
   std::vector<std::pair<uint32_t,asset::Material>> materials; // source index or None, and record, in first use
   wcb::HierarchyView                              hierarchy;
+  wcb::TextureInput                               textureInput;
   };
 
 std::vector<uint8_t> encodeCookedChunk(const CookedChunkData& data, uint32_t version = wcb::Version);
@@ -275,6 +292,8 @@ class CookedChunk {
     std::span<const wcb::Triangle> triangles() const { return triangleSpan; }
     std::span<const wcb::Material> materials() const { return materialSpan; }
     wcb::HierarchyView             hierarchy() const { return hierarchyView; }
+    bool                           hasTextureInput() const { return hasTextureInputRecord; }
+    const wcb::TextureInput&       textureInput() const { return textureInputRecord; }
     std::string_view               string(const wcb::StringRef& ref) const;
     asset::Material                material(size_t i) const;
     size_t                         byteSize() const { return bytes.size(); }
@@ -295,6 +314,8 @@ class CookedChunk {
     std::span<const wcb::Material> materialSpan;
     std::span<const uint8_t>       stringSpan;
     wcb::HierarchyView             hierarchyView;
+    wcb::TextureInput              textureInputRecord {};
+    bool                           hasTextureInputRecord = false;
     uint32_t                       formatVersion = 0;
     uint32_t                       addedCount = 0;
   };

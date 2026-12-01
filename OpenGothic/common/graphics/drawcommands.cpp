@@ -32,10 +32,19 @@ struct LodPush {
   float    thresholdPx = 0;
   float    projection  = 0;
   float    height      = 0;
-  uint32_t debug       = 0;
   Vec4     camera;
   Vec4     forwardAndGuard;
   };
+
+uint32_t clusterLodDebug(bool hasLevels) {
+  if(!hasLevels)
+    return 0;
+  static const auto envLevels = [] {
+    const char* mode = std::getenv("OPENGOTHIC_CLUSTER_LOD");
+    return mode!=nullptr && std::string_view(mode)=="levels";
+    }();
+  return uint32_t(benchLodView==LodView::Levels || (benchLodView==LodView::Default && envLevels));
+  }
 
 LodPush clusterLodView(bool hasLevels, const SceneGlobals& scene) {
   if(!hasLevels)
@@ -52,18 +61,13 @@ LodPush clusterLodView(bool hasLevels, const SceneGlobals& scene) {
     Log::e("Invalid OPENGOTHIC_CLUSTER_LOD_PX; using 1 pixel");
     return 1.f;
     }();
-  static const auto envLevels = [] {
-    const char* mode = std::getenv("OPENGOTHIC_CLUSTER_LOD");
-    return mode!=nullptr && std::string_view(mode)=="levels";
-    }();
-  const bool debug = benchLodView==LodView::Levels || (benchLodView==LodView::Default && envLevels);
   const auto eye = scene.camPos();
   const float farDepth = scene.clipInfo().z;
   const auto& view = scene.view;
   // Convert four float epsilon of projected depth to a conservative view-space band at the far plane.
   const float guard = 4.f * std::numeric_limits<float>::epsilon() * farDepth * farDepth / std::max(scene.znear, 1.f);
-  return {benchLodView==LodView::Base ? 0.f : thresholdPx, scene.verticalProjection(),
-          float(scene.screenRes().y), uint32_t(debug), Vec4(eye.x, eye.y, eye.z, farDepth),
+  return {benchLodView==LodView::Base ? 0.f : thresholdPx, std::abs(scene.verticalProjection()),
+          float(scene.screenRes().y), Vec4(eye.x, eye.y, eye.z, farDepth),
           Vec4(view[0][2], view[1][2], view[2][2], guard)};
   }
 
@@ -140,6 +144,9 @@ DrawCommands::DrawCommands(VisualObjects& owner, DrawBuckets& buckets, DrawClust
   for(uint8_t v=0; v<SceneGlobals::V_Count; ++v) {
     views[v].viewport = SceneGlobals::VisCamera(v);
     }
+
+  const uint32_t allVisible = 1u;
+  noClusterCut = Resources::device().ssbo(&allVisible, sizeof(allVisible));
 
   if(vsmSupported) {
     Tempest::DispatchIndirectCommand cmd = {2000,1,1};
@@ -419,6 +426,33 @@ void DrawCommands::publish() {
   pubDirty = false;
   }
 
+void DrawCommands::selectClusterLodCut(Encoder<CommandBuffer>& cmd) {
+  if(!cur->hasLevels || cur->clusterCount==0)
+    return;
+  usesSsbo(clusterCut, cur->clusterCount*sizeof(uint32_t));
+  const LodPush lod = clusterLodView(true, scene);
+  struct CutPush {
+    uint32_t clusterCount;
+    float    lodPx, lodProjection, lodHeight;
+    Vec4     lodCamera;
+    Vec4     lodForwardAndGuard;
+    } cut = {uint32_t(cur->clusterCount), lod.thresholdPx, lod.projection, lod.height,
+             lod.camera, lod.forwardAndGuard};
+  static_assert(sizeof(CutPush)==48);
+  cmd.setBinding(0, clusters.ssbo());
+  cmd.setBinding(1, owner.instanceSsbo());
+  cmd.setBinding(2, clusters.levelIndicesSsbo());
+  cmd.setBinding(3, clusters.levelsSsbo());
+  cmd.setBinding(4, clusterCut);
+  cmd.setPushData(cut);
+  cmd.setPipeline(Shaders::inst().clusterLodCut);
+  cmd.dispatchThreads(cur->clusterCount);
+  }
+
+const StorageBuffer& DrawCommands::activeClusterCut() const {
+  return (cur->hasLevels && cur->clusterCount>0 && !clusterCut.isEmpty()) ? clusterCut : noClusterCut;
+  }
+
 void DrawCommands::visibilityPass(Encoder<CommandBuffer>& cmd, int pass, bool useHistory) {
   static bool freeze = false;
   if(freeze)
@@ -437,6 +471,7 @@ void DrawCommands::visibilityPass(Encoder<CommandBuffer>& cmd, int pass, bool us
       cmd.setPipeline(Shaders::inst().clusterInit);
       cmd.dispatchThreads(cur->cmd.size());
       }
+    selectClusterLodCut(cmd);
     }
 
   for(uint8_t v=0; v<SceneGlobals::V_Count; ++v) {
@@ -459,14 +494,14 @@ void DrawCommands::visibilityPass(Encoder<CommandBuffer>& cmd, int pass, bool us
       uint32_t firstMeshlet, meshletCount;
       float znear;
       uint32_t ownMeshMask;
-      alignas(16) LodPush lod;
+      uint32_t lodDebug;
       } push = {};
-    static_assert(offsetof(Push,lod)==16 && sizeof(Push)==64);
+    static_assert(sizeof(Push)==20);
     push.firstMeshlet = 0;
     push.meshletCount = uint32_t(cur->clusterCount);
     push.znear        = scene.znear;
     push.ownMeshMask  = uint32_t(scene.isLandscapeMask() && ownMeshMask);
-    push.lod          = clusterLodView(cur->hasLevels, scene);
+    push.lodDebug     = clusterLodDebug(cur->hasLevels);
 
     // bench `deterministic on`: one invocation appends the visible clusters in their published canonical order,
     // so the instance order of a draw (who wins equal depth, the order of blending) depends neither on how GPU threads
@@ -503,8 +538,7 @@ void DrawCommands::visibilityPass(Encoder<CommandBuffer>& cmd, int pass, bool us
     cmd.setBinding(T_Indirect, view.indirectCmd);
     cmd.setBinding(T_Clusters, clusters.ssbo());
     cmd.setBinding(T_HiZ,      *scene.hiZ);
-    cmd.setBinding(8,         clusters.levelIndicesSsbo());
-    cmd.setBinding(9,         clusters.levelsSsbo());
+    cmd.setBinding(8,          activeClusterCut());
     if(ordered)
       cmd.setBinding(T_Order,  orderSsbo);
     if(boughs && viewport==SceneGlobals::V_Main) {
@@ -524,6 +558,7 @@ void DrawCommands::visibilityPass(Encoder<CommandBuffer>& cmd, int pass, bool us
       Push     lod;
       uint32_t token;
       } boughPush = {push, 0u};
+    static_assert(offsetof(BoughPush,token)==20 && sizeof(BoughPush)==24);
     pso = &boughs->cull(cmd, viewport==SceneGlobals::V_HiZ, scene.isTreeOcclusionProbe(), useHistory, ordered, boughPush.token);
     cmd.setPushData(&boughPush, offsetof(BoughPush,token)+sizeof(boughPush.token));
     cmd.setPipeline(*pso);
@@ -655,12 +690,10 @@ void DrawCommands::visibilityVsm(Encoder<CommandBuffer>& cmd, const StorageBuffe
 
   struct Push {
     uint32_t meshletCount, candidateCap;
-    alignas(16) LodPush lod;
     } push = {};
-  static_assert(offsetof(Push,lod)==16 && sizeof(Push)==64);
+  static_assert(sizeof(Push)==8);
   push.meshletCount = uint32_t(cur->clusterCount);
   push.candidateCap = cap;
-  push.lod          = clusterLodView(cur->hasLevels, scene);
 
   cmd.setBinding(T_Scene,    scene.uboGlobal[SceneGlobals::V_Vsm]);
   cmd.setBinding(T_Payload,  vsmCandidates);
@@ -672,8 +705,7 @@ void DrawCommands::visibilityVsm(Encoder<CommandBuffer>& cmd, const StorageBuffe
   cmd.setBinding(T_HiZ,      *scene.vsmPageHiZ);
   cmd.setBinding(T_VsmPages, *scene.vsmPageList);
   cmd.setBinding(9,          scene.vsmDbg);
-  cmd.setBinding(10,         clusters.levelIndicesSsbo());
-  cmd.setBinding(11,         clusters.levelsSsbo());
+  cmd.setBinding(10,         activeClusterCut());
   cmd.setBinding(12,         clusters.shadowIndicesSsbo());
   cmd.setBinding(13,         clusters.shadowsSsbo());
   cmd.setPushData(&push, sizeof(push));
