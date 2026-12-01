@@ -163,7 +163,9 @@ class DrawCommands {
       };
 
     bool                     isViewEnabled(SceneGlobals::VisCamera v) const;
-    void prepareOrderedClusters();
+    void                     prepareOrderedClusters();
+    void                     selectClusterLodCut(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
+    const Tempest::StorageBuffer& activeClusterCut() const;
 
     void                     setBindings(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const DrawCmd& cx, SceneGlobals::VisCamera viewId);
     void                     sampleHistory(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::Texture2d& owners, uint32_t phase);
@@ -219,6 +221,8 @@ class DrawCommands {
     Tempest::StorageBuffer   treeOcclusionDecisions;
     Tempest::StorageBuffer   vsmIndirectCmd;
     Tempest::StorageBuffer   vsmCandidates; // vsm_visibility_pass.comp: a cluster and a page entry, for the meshlets' pass
+    // Shared per-frame cluster LOD cut (cluster_lod_cut.comp), read by HiZ, main, shadow and VSM visibility passes.
+    Tempest::StorageBuffer   clusterCut, noClusterCut;
 
     // the frame profile's counters of the main view (visibility_stats.comp): the GPU's sums, and per frame slot their
     // host-visible copy and whether it holds a frame not read yet

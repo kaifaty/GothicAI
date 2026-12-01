@@ -128,6 +128,7 @@ endfunction(add_history_frag_shaders)
 # cluster culling
 add_shader(cluster_init.comp            materials/cluster_init.comp)
 add_shader(cluster_patch.comp           materials/cluster_patch.comp)
+add_shader(cluster_lod_cut.comp         materials/cluster_lod_cut.comp)
 add_shader(visibility_pass.comp         materials/visibility_pass.comp)
 add_shader(visibility_pass_hiz.comp     materials/visibility_pass.comp -DMAIN_VIEW -DHIZ)
 add_shader(visibility_pass_hiz_cr.comp  materials/visibility_pass.comp -DMAIN_VIEW -DHIZ -DLARGE)

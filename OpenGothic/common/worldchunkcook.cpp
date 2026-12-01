@@ -51,33 +51,172 @@ struct ChunkHierarchy {
     }
   };
 
-bool opaqueDds(const fs::path& path) {
+struct DdsProbe {
+  bool                    opaque    = false;
+  bool                    hasHeader = false;
+  uint64_t                fileSize  = 0;
+  std::array<uint8_t,128> header    = {};
+  };
+
+DdsProbe probeDds(const fs::path& path) {
+  DdsProbe out;
   std::ifstream file(path,std::ios::binary|std::ios::ate);
-  std::array<uint8_t,128> header;
+  if(!file)
+    return out;
   const auto size = file.tellg();
-  if(size<std::streamoff(header.size()))
-    return false;
+  if(size<0)
+    return out;
+  out.fileSize = uint64_t(size);
+  if(size<std::streamoff(out.header.size()))
+    return out;
   file.seekg(0);
-  if(!file.read(reinterpret_cast<char*>(header.data()),std::streamsize(header.size())))
-    return false;
-  const auto u32 = [&](size_t offset) { return wcb::le32(header.data()+offset); };
+  if(!file.read(reinterpret_cast<char*>(out.header.data()),std::streamsize(out.header.size())))
+    return out;
+  out.hasHeader = true;
+  const auto u32 = [&](size_t offset) { return wcb::le32(out.header.data()+offset); };
   const auto width=u32(16), height=u32(12), mips=std::max(1u,u32(28));
   // Match the renderer's accepted 2D DXT1 format and validate the advertised
   // mip chain by file length, without loading its texel payload.
-  if(std::memcmp(header.data(),"DDS ",4)!=0 || u32(4)!=124 || u32(76)!=32 ||
+  if(std::memcmp(out.header.data(),"DDS ",4)!=0 || u32(4)!=124 || u32(76)!=32 ||
      width==0 || height==0 || u32(24)>1 || (u32(112)&(0xfe00u|0x200000u))!=0 ||
-     std::memcmp(header.data()+84,"DXT1",4)!=0 || mips>uint32_t(std::bit_width(std::max(width,height))))
-    return false;
-  uintmax_t available = uintmax_t(size)-header.size();
+     std::memcmp(out.header.data()+84,"DXT1",4)!=0 || mips>uint32_t(std::bit_width(std::max(width,height))))
+    return out;
+  uintmax_t available = uintmax_t(size)-out.header.size();
   for(uint32_t mip=0; mip<mips; ++mip) {
     const uint64_t blocksX=(uint64_t(std::max(1u,width>>mip))+3)/4;
     const uint64_t blocksY=(uint64_t(std::max(1u,height>>mip))+3)/4;
     if(blocksX>available/8/blocksY)
-      return false;
+      return out;
     available -= blocksX*blocksY*8;
     }
-  return true;
+  out.opaque = true;
+  return out;
   }
+
+class TextureInputIndex {
+  public:
+    explicit TextureInputIndex(const fs::path& worldDir) {
+      std::error_code error;
+      const auto world = fs::canonical(worldDir,error);
+      folder = error ? fs::path() : world.parent_path().parent_path()/"textures";
+      if(!folder.empty()) {
+        std::ifstream file(folder/"textures.json",std::ios::binary);
+        if(file) {
+          const std::string json{std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
+          index.Parse<rapidjson::kParseValidateEncodingFlag>(json.data(),json.size());
+          }
+        }
+      textures = !index.HasParseError() && index.IsObject() && index.HasMember("textures") &&
+                 index["textures"].IsObject() ? &index["textures"] : nullptr;
+      }
+
+    bool indexPresent() const { return textures!=nullptr; }
+
+    ClusterLodMaterialInput evaluate(std::span<const asset::Material> materials) {
+      enum Status : uint8_t {
+        NoTextureOpaque  = 0,
+        MaterialLocked   = 1,
+        NonTgaTexture    = 2,
+        IndexMissing     = 3,
+        NotInIndex       = 4,
+        DdsNotOpaque     = 5,
+        DdsOpaque        = 6,
+        };
+      ClusterLodMaterialInput out;
+      out.locked.reserve(materials.size());
+      out.summary.flags = indexPresent() ? wcb::TextureIndexPresent : 0u;
+      out.summary.materialCount = wcb::count32(materials.size(),"materials");
+
+      wcb::Writer digest;
+      static constexpr char tag[] = "gothic-wcb-texture-input-v1";
+      digest.out.insert(digest.out.end(),tag,tag+sizeof(tag));
+      digest.u8(uint8_t(indexPresent()));
+      digest.u32(out.summary.materialCount);
+
+      const auto writeStr = [&](std::string_view text) {
+        digest.u32(wcb::count32(text.size(),"texture input string"));
+        digest.out.insert(digest.out.end(),text.begin(),text.end());
+        };
+
+      for(const auto& material : materials) {
+        bool locked = true;
+        uint8_t status = MaterialLocked;
+        std::string key;
+        std::string ddsName;
+        DdsProbe dds;
+
+        const auto alpha = material.alpha_func;
+        if(material.dont_collapse || material.group==asset::MaterialGroup::WATER || material.color.a!=255 ||
+           material.wave_mode!=asset::WaveMode::NONE ||
+           (alpha!=asset::AlphaFunction::DEFAULT && alpha!=asset::AlphaFunction::NONE && alpha!=asset::AlphaFunction::BLEND)) {
+          locked = true;
+          status = MaterialLocked;
+          }
+        else if(material.texture.empty()) {
+          locked = (alpha==asset::AlphaFunction::BLEND);
+          status = locked ? MaterialLocked : NoTextureOpaque;
+          }
+        else if(!FileExt::hasExt(material.texture,"TGA")) {
+          locked = true;
+          status = NonTgaTexture;
+          }
+        else if(textures==nullptr) {
+          locked = true;
+          status = IndexMissing;
+          }
+        else {
+          key = material.texture.substr(0,material.texture.size()-4);
+          for(char& c : key)
+            c = char(std::toupper(static_cast<unsigned char>(c)));
+          const auto member = textures->FindMember(rapidjson::StringRef(key.data(),rapidjson::SizeType(key.size())));
+          if(member==textures->MemberEnd() || !member->value.IsString()) {
+            locked = true;
+            status = NotInIndex;
+            }
+          else {
+            const std::string path(member->value.GetString(),member->value.GetStringLength());
+            if(!FileExt::hasExt(path,"DDS") || path.find_first_of("/\\:")!=std::string::npos || path.find('\0')!=std::string::npos) {
+              locked = true;
+              status = NotInIndex;
+              }
+            else {
+              ddsName = path;
+              const auto [cached,inserted] = probed.try_emplace(key);
+              if(inserted)
+                cached->second = probeDds(folder/path);
+              dds = cached->second;
+              locked = !dds.opaque;
+              status = dds.opaque ? DdsOpaque : DdsNotOpaque;
+              if(dds.opaque)
+                ++out.summary.opaqueDdsCount;
+              }
+            }
+          }
+
+        out.locked.push_back(uint8_t(locked));
+        if(locked)
+          ++out.summary.lockedCount;
+        digest.u8(uint8_t(locked));
+        digest.u8(status);
+        writeStr(key);
+        writeStr(ddsName);
+        digest.u8(uint8_t(dds.hasHeader));
+        digest.u64(dds.fileSize);
+        if(dds.hasHeader)
+          digest.out.insert(digest.out.end(),dds.header.begin(),dds.header.end());
+        }
+
+      const auto sha = sha256Bytes(digest.out);
+      std::copy(sha.begin(),sha.end(),out.summary.sha256);
+      return out;
+      }
+
+  private:
+    fs::path                                  folder;
+    rapidjson::Document                       index;
+    const rapidjson::Value*                   textures = nullptr;
+    std::unordered_map<std::string,DdsProbe>  probed;
+  };
 
 ChunkHierarchy buildHierarchy(std::span<const wcb::Position> positions, std::span<const wcb::Feature> features,
                               std::span<const wcb::Triangle> triangles, std::span<const uint8_t> lockedMaterials) {
@@ -169,53 +308,13 @@ wci::Range exceptions(std::vector<wci::Exception>& out, const std::vector<uint32
 
 }
 
+ClusterLodMaterialInput clusterLodMaterialInput(const fs::path& worldDir, std::span<const asset::Material> materials) {
+  TextureInputIndex index(worldDir);
+  return index.evaluate(materials);
+  }
+
 std::vector<uint8_t> clusterLodLockedMaterials(const fs::path& worldDir, std::span<const asset::Material> materials) {
-  std::error_code error;
-  const auto world = fs::canonical(worldDir,error);
-  const auto folder = error ? fs::path() : world.parent_path().parent_path()/"textures";
-  rapidjson::Document index;
-  if(!folder.empty()) {
-    std::ifstream file(folder/"textures.json",std::ios::binary);
-    if(file) {
-      const std::string json{std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
-      index.Parse<rapidjson::kParseValidateEncodingFlag>(json.data(),json.size());
-      }
-    }
-  const auto* textures = !index.HasParseError() && index.IsObject() && index.HasMember("textures") &&
-                         index["textures"].IsObject() ? &index["textures"] : nullptr;
-
-  std::unordered_map<std::string,bool> opaque;
-  const auto isOpaque = [&](const asset::Material& material) {
-    const auto alpha = material.alpha_func;
-    if(material.dont_collapse || material.group==asset::MaterialGroup::WATER || material.color.a!=255 ||
-       material.wave_mode!=asset::WaveMode::NONE ||
-       (alpha!=asset::AlphaFunction::DEFAULT && alpha!=asset::AlphaFunction::NONE && alpha!=asset::AlphaFunction::BLEND))
-      return false;
-    if(material.texture.empty())
-      return alpha!=asset::AlphaFunction::BLEND;
-    if(textures==nullptr || !FileExt::hasExt(material.texture,"TGA"))
-      return false;
-    std::string key=material.texture.substr(0,material.texture.size()-4);
-    for(char& c:key)
-      c = char(std::toupper(static_cast<unsigned char>(c)));
-    const auto [cached,inserted] = opaque.try_emplace(key,false);
-    if(!inserted)
-      return cached->second;
-    const auto member = textures->FindMember(rapidjson::StringRef(key.data(),rapidjson::SizeType(key.size())));
-    if(member==textures->MemberEnd() || !member->value.IsString())
-      return false;
-    const std::string path(member->value.GetString(),member->value.GetStringLength());
-    if(!FileExt::hasExt(path,"DDS") || path.find_first_of("/\\:")!=std::string::npos || path.find('\0')!=std::string::npos)
-      return false;
-    cached->second = opaqueDds(folder/path);
-    return cached->second;
-    };
-
-  std::vector<uint8_t> locked;
-  locked.reserve(materials.size());
-  for(const auto& material : materials)
-    locked.push_back(uint8_t(!isOpaque(material)));
-  return locked;
+  return clusterLodMaterialInput(worldDir,materials).locked;
   }
 
 fs::path chunkGlbPath(const fs::path& dir, const fs::path& overrideDir, const std::string& file) {
@@ -419,7 +518,7 @@ CookedWorldStats cookWorldChunks(const fs::path& dir, const fs::path& overrideDi
      table.triangleSources.size()!=n || trace.orders.size()!=n || trace.corners.size()!=n*3)
     fail("the stitched mesh of "+dir.string()+" and its chunk table disagree");
   const auto lists = chunkTriangleLists(mesh,table);
-  const auto lockedMaterials = clusterLodLockedMaterials(dir,mesh.materials);
+  TextureInputIndex textureIndex(dir);
 
   // Source triangles come first, in ascending order: the orders they skip are the missing ones.
   CookedIndexData index;
@@ -442,6 +541,7 @@ CookedWorldStats cookWorldChunks(const fs::path& dir, const fs::path& overrideDi
                         materialLocal(mesh.materials.size(),Unset);
   uint32_t addedNext = sourceTriangles;
   CookedWorldStats stats;
+  stats.textureIndexPresent = textureIndex.indexPresent();
   for(size_t cell=0;cell<table.entries.size();++cell) {
     const auto& entry = table.entries[cell];
     const auto& ranks = lists[cell];
@@ -549,12 +649,14 @@ CookedWorldStats cookWorldChunks(const fs::path& dir, const fs::path& overrideDi
     index.cells.push_back(ic);
     addedNext += added;
 
-    std::vector<uint8_t> lockedLocal;
-    lockedLocal.reserve(materialIds.size());
+    std::vector<asset::Material> cellMaterials;
+    cellMaterials.reserve(materialIds.size());
     for(const auto id:materialIds)
-      lockedLocal.push_back(lockedMaterials[id]);
-    const auto hierarchy = buildHierarchy(data.positions,data.features,data.triangles,lockedLocal);
+      cellMaterials.push_back(mesh.materials[id]);
+    const auto materialInput = textureIndex.evaluate(cellMaterials);
+    const auto hierarchy = buildHierarchy(data.positions,data.features,data.triangles,materialInput.locked);
     data.hierarchy = hierarchy.view();
+    data.textureInput = materialInput.summary;
     const auto encoded = encodeCookedChunk(data);
     if(writeCookedFile(cookedChunkPath(dir,overrideDir,entry.file,outDir),encoded,removeIndex))
       ++stats.written;
@@ -724,7 +826,7 @@ std::string verifyCookedWorld(const fs::path& dir, const fs::path& overrideDir, 
   ChunkTable expectedTable, actualTable;
   auto expected = readWorldChunks(dir,overrideDir,&expectedTable);
   const auto world = readCookedWorld(dir,overrideDir,outDir);
-  const auto lockedMaterials = clusterLodLockedMaterials(dir,expected.materials);
+  TextureInputIndex textureIndex(dir);
   for(size_t i=0;i<world.cells.size();++i) {
     const auto& chunk = world.cells[i];
     const auto& file = world.manifest.cells[i].drawFile();
@@ -732,14 +834,28 @@ std::string verifyCookedWorld(const fs::path& dir, const fs::path& overrideDir, 
     if(chunk.version()==wcb::Version) {
       try {
         const auto source = recoverIndexedChunk(glb,world.index,i,world.manifest.materials);
-        std::vector<uint8_t> lockedLocal;
-        lockedLocal.reserve(source.materials().size());
+        std::vector<asset::Material> cellMaterials;
+        cellMaterials.reserve(source.materials().size());
         const auto exceptions = world.index.materialExceptions(i);
         for(size_t m=0; m<source.materials().size(); ++m) {
           const auto id = CookedIndex::resolve(exceptions,uint32_t(m),source.materials()[m].source);
-          lockedLocal.push_back(lockedMaterials.at(id));
+          cellMaterials.push_back(expected.materials.at(id));
           }
-        const auto fresh = buildHierarchy(source.positions(),source.features(),source.triangles(),lockedLocal);
+        const auto materialInput = textureIndex.evaluate(cellMaterials);
+        const auto& recorded = chunk.textureInput();
+        if(recorded!=materialInput.summary) {
+          const bool wasPresent = (recorded.flags & wcb::TextureIndexPresent)!=0u;
+          const bool nowPresent = (materialInput.summary.flags & wcb::TextureIndexPresent)!=0u;
+          if(wasPresent!=nowPresent)
+            return file+": cluster hierarchy texture input differs: cooked "+
+                   (wasPresent ? "with" : "without")+" base textures.json, now "+
+                   (nowPresent ? "available" : "unavailable");
+          return file+": cluster hierarchy texture input differs (locked "+std::to_string(recorded.lockedCount)+
+                 " vs "+std::to_string(materialInput.summary.lockedCount)+", opaque DDS "+
+                 std::to_string(recorded.opaqueDdsCount)+" vs "+
+                 std::to_string(materialInput.summary.opaqueDdsCount)+")";
+          }
+        const auto fresh = buildHierarchy(source.positions(),source.features(),source.triangles(),materialInput.locked);
         if(const auto* part = differentSection(chunk.hierarchy(),fresh.view()))
           return file+": cluster hierarchy "+part+" differ from a rebuild from the GLB";
         }

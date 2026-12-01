@@ -113,7 +113,7 @@ class Shaders {
     Tempest::ComputePipeline hizHistoryPot, hizHistoryMip, hizHistoryClassify, hizHistoryCompact, hizHistorySample, hizHistoryVerify;
 
     // Cluster
-    Tempest::ComputePipeline clusterInit, clusterPatch;
+    Tempest::ComputePipeline clusterInit, clusterPatch, clusterLodCut;
     Tempest::ComputePipeline visibilityPassSh, visibilityPassHiZ, visibilityPassHiZCr;
     Tempest::ComputePipeline visibilityPassShOrd, visibilityPassHiZOrd, visibilityPassHiZCrOrd;
     Tempest::ComputePipeline visibilityPassHiZProbe, visibilityPassHiZProbeOrd;

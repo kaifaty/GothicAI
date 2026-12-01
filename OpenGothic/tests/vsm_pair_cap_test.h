@@ -648,10 +648,12 @@ void vsmLayoutRecords(Tempest::Device& device) {
   auto lightBuf    = device.ssbo(&light, sizeof(light));
   auto instanceBuf = device.ssbo(instance.data(), instance.size()*sizeof(float));
   auto sphereBuf   = device.ssbo(spheres.data(), spheres.size()*sizeof(float));
-  const uint32_t noLod[1] = {};        // the cluster has no levels of the cluster hierarchy (cluster_lod.glsl)
-  const uint32_t lodRecord[12] = {};
-  auto lodIndices  = device.ssbo(noLod, sizeof(noLod));
-  auto lodRecords  = device.ssbo(lodRecord, sizeof(lodRecord));
+  const uint32_t noCut[1] = {1u};      // no cluster hierarchy: every cluster stays visible (cluster_lod.glsl)
+  const uint32_t noShadow[1] = {};
+  const uint32_t shadowRecord[4] = {};
+  auto cutBuf      = device.ssbo(noCut, sizeof(noCut));
+  auto shadowIdx   = device.ssbo(noShadow, sizeof(noShadow));
+  auto shadowRec   = device.ssbo(shadowRecord, sizeof(shadowRecord));
 
   // a frame of renderer_vsm.cpp from the marks to the entries and, with a cap, the meshlets' pass under it. `words` is
   // the buffer of the header and the entries: its admitBits are the bins the frame before drew (vsm_clear.comp moves
@@ -708,12 +710,9 @@ void vsmLayoutRecords(Tempest::Device& device) {
 
     if(cap>0) {
       struct Push {
-        uint32_t meshletCount, candidateCap, padding[2];
-        float lodPx, lodProjection, lodHeight;
-        uint32_t lodDebug;
-        float lodCamera[4], lodForwardAndGuard[4];
-        } push = {1, cap, {}, 0.f, 0.f, 0.f, 0, {}, {}};
-      static_assert(sizeof(Push)==64);
+        uint32_t meshletCount, candidateCap;
+        } push = {1, cap};
+      static_assert(sizeof(Push)==8);
       enc.setBinding(0, sceneUbo);
       enc.setBinding(1, candidates);
       enc.setBinding(2, instanceBuf);
@@ -724,10 +723,9 @@ void vsmLayoutRecords(Tempest::Device& device) {
       enc.setBinding(7, pageHiZ);
       enc.setBinding(8, pages);
       enc.setBinding(9, dbg);
-      enc.setBinding(10, lodIndices);
-      enc.setBinding(11, lodRecords);
-      enc.setBinding(12, lodIndices);
-      enc.setBinding(13, lodRecords);
+      enc.setBinding(10, cutBuf);
+      enc.setBinding(12, shadowIdx);
+      enc.setBinding(13, shadowRec);
       enc.setPushData(&push, sizeof(push));
       enc.setPipeline(shaders.vsmVisibilityPass);
       enc.dispatchThreads(1, 17);

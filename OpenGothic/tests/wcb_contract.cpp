@@ -609,7 +609,9 @@ uint64_t get64(const std::vector<uint8_t>& bytes, size_t at) {
 // uses both transition records before any frustum or occlusion test.
 std::vector<uint32_t> visibilityCut(wcb::HierarchyView hierarchy, const ClusterLod::View& view, float thresholdPx) {
   constexpr float infinity=std::numeric_limits<float>::infinity();
-  const float projectionScale=0.5f*view.verticalProjection*view.viewportHeight;
+  const float projection=std::abs(view.verticalProjection);
+  const bool degenerateView=!(view.viewportHeight>0.f) || !(projection>0.f);
+  const float projectionScale=0.5f*projection*view.viewportHeight;
   const auto errorPx=[&](const ClusterLod::Group& transition) {
     const auto& center=transition.bounds.center;
     const float x=center[0]-view.camera[0], y=center[1]-view.camera[1], z=center[2]-view.camera[2];
@@ -628,7 +630,7 @@ std::vector<uint32_t> visibilityCut(wcb::HierarchyView hierarchy, const ClusterL
     const auto& parent=hierarchy.groups[cluster.parentGroup];
     const bool leaf=cluster.level==0;
     const bool terminal=parent.errorCm==infinity;
-    if(thresholdPx<=0.f ? leaf : thresholdPx==infinity ? terminal :
+    if(degenerateView || !(thresholdPx>0.f) ? leaf : thresholdPx==infinity ? terminal :
        (leaf || errorPx(hierarchy.groups[cluster.refinedGroup])<=thresholdPx) &&
        (terminal || errorPx(parent)>thresholdPx))
       selected.push_back(i);
@@ -636,8 +638,9 @@ std::vector<uint32_t> visibilityCut(wcb::HierarchyView hierarchy, const ClusterL
   return selected;
   }
 
-// Drive the same three visibility pipelines as a deterministic game frame
-// without a window. A permissive frustum and an empty HiZ isolate the cut.
+// Drive cluster_lod_cut.comp once per cut and then the same three visibility
+// pipelines as a deterministic game frame without a window. A permissive frustum
+// and an empty HiZ isolate the cut.
 class GpuVisibilityCut {
   public:
     struct Instance {
@@ -650,13 +653,18 @@ class GpuVisibilityCut {
     GpuVisibilityCut(Tempest::Device& device, std::span<const ClusterLod::Cluster> meshlets,
                      std::span<const ClusterLod::Group> groups, std::span<const Instance> instances = {})
       : device(device), meshletCount(uint32_t(meshlets.size())), instanced(!instances.empty()) {
+      {
+        const auto code=GothicShader::get("cluster_lod_cut.comp.sprv");
+        cutPipeline=device.pipeline(device.shader(code.data,code.len));
+        require(cutPipeline.sizeofBuffer(0, 2)==2*sizeof(DrawClusters::Cluster),"cut shader cluster stride");
+        require(cutPipeline.sizeofBuffer(3, 1)==sizeof(PackedMesh::ClusterLevel),"cut shader level record stride");
+      }
       constexpr const char* names[] = {"visibility_pass_ordered.comp.sprv", "visibility_pass_hiz_ordered.comp.sprv",
                                        "visibility_pass_hiz_cr_ordered.comp.sprv"};
       for(size_t i=0;i<pipelines.size();++i) {
         const auto code=GothicShader::get(names[i]);
         pipelines[i]=device.pipeline(device.shader(code.data,code.len));
         require(pipelines[i].sizeofBuffer(5, 2)==2*sizeof(DrawClusters::Cluster),"visibility shader cluster stride");
-        require(pipelines[i].sizeofBuffer(9, 1)==sizeof(PackedMesh::ClusterLevel),"visibility shader level record stride");
         }
       require(pipelines[0].sizeofBuffer(11, 2)==2*sizeof(DrawClusters::ShadowCluster),"visibility shader shadow record stride");
 
@@ -665,6 +673,7 @@ class GpuVisibilityCut {
       std::vector<PackedMesh::ClusterLevel> levels;
       std::vector<DrawClusters::ShadowCluster> shadows(1);
       levels.reserve(meshlets.size());
+      meshletLevels.reserve(meshlets.size());
       std::iota(order.begin(),order.end(),0u);
       const auto sphere=[](const ClusterLod::Sphere& s) {
         return Tempest::Vec4{s.center[0],s.center[1],s.center[2],s.radius};
@@ -673,6 +682,7 @@ class GpuVisibilityCut {
         const auto& parent=groups[cluster.parentGroup];
         const auto own=cluster.level==0 ? ClusterLod::Group{} : groups[cluster.refinedGroup];
         levels.push_back({sphere(own.bounds),sphere(parent.bounds),own.errorCm,parent.errorCm,cluster.level,1});
+        meshletLevels.push_back(cluster.level);
         }
       for(size_t i=0;i<clusters.size();++i) {
         clusters[i].r=1.f;
@@ -710,26 +720,64 @@ class GpuVisibilityCut {
       orderBuf=device.ssbo(order);
       levelIndices=device.ssbo(levelIndex);
       records=device.ssbo(levels);
+      cutBuf=device.ssbo(Tempest::Uninitialized,clusters.size()*sizeof(uint32_t));
       shadowIndices=device.ssbo(shadowIndex);
       shadowRecords=device.ssbo(shadows);
       payload=device.ssbo(Tempest::Uninitialized,clusters.size()*sizeof(Payload));
       count=uint32_t(clusters.size());
       }
 
-    void compare(const ClusterLod::View& view, float thresholdPx, const std::vector<uint32_t>& expected) {
+    void compare(const ClusterLod::View& view, float thresholdPx, const std::vector<uint32_t>& expected,
+                 bool debugLevels = false) {
+      struct CutPush {
+        uint32_t clusterCount;
+        float    lodPx, lodProjection, lodHeight;
+        float    lodCamera[4];
+        float    lodForwardAndGuard[4];
+        };
+      static_assert(sizeof(CutPush)==48);
+      const CutPush cutPush={count,thresholdPx,view.verticalProjection,view.viewportHeight,
+                             {view.camera[0],view.camera[1],view.camera[2],view.farDepth},
+                             {view.forward[0],view.forward[1],view.forward[2],view.farGuard}};
+      {
+        auto command=device.commandBuffer();
+        {
+          auto encoder=command.startEncoding(device);
+          encoder.setBinding(0,clusterBuf);
+          encoder.setBinding(1,instanced ? instanceBuf : dummy);
+          encoder.setBinding(2,levelIndices);
+          encoder.setBinding(3,records);
+          encoder.setBinding(4,cutBuf);
+          encoder.setPipeline(cutPipeline);
+          encoder.setPushData(cutPush);
+          encoder.dispatchThreads(count);
+        }
+        device.submit(command).wait();
+      }
+      verifyViews(expected,"at "+std::to_string(thresholdPx)+" px",debugLevels);
+      }
+
+    // Proves shadow, main and HiZ read the shared cut buffer without recomputing LOD.
+    void verifySharedCutOverride(const std::vector<uint32_t>& chosen) {
+      std::vector<uint32_t> words(count,0u);
+      for(const uint32_t index:chosen)
+        words.at(index)=meshletLevels[index%meshletCount]+2u;
+      if(instanced)
+        words.back()=1u;
+      cutBuf.update(words.data(),0,words.size()*sizeof(uint32_t));
+      verifyViews(chosen,"from shared cut override",true);
+      }
+
+  private:
+    void verifyViews(const std::vector<uint32_t>& expected, const std::string& context, bool debugLevels) {
       struct Push {
         uint32_t firstMeshlet, meshletCount;
-        float znear;
-        uint32_t pad;
-        float lodPx, lodProjection, lodHeight;
+        float    znear;
+        uint32_t ownMeshMask;
         uint32_t lodDebug;
-        float lodCamera[4];
-        float lodForwardAndGuard[4];
         };
-      static_assert(sizeof(Push)==64);
-      const Push push={0,count,1.f,0,thresholdPx,view.verticalProjection,view.viewportHeight,0,
-                       {view.camera[0],view.camera[1],view.camera[2],view.farDepth},
-                       {view.forward[0],view.forward[1],view.forward[2],view.farGuard}};
+      static_assert(sizeof(Push)==20);
+      const Push push={0,count,1.f,0,uint32_t(debugLevels)};
       for(size_t pass=0;pass<pipelines.size();++pass) {
         const bool shadow=pass==0;
         const bool separateShadow=instanced && shadow;
@@ -747,8 +795,7 @@ class GpuVisibilityCut {
           encoder.setBinding(5,clusterBuf);
           encoder.setBinding(6,orderBuf);
           encoder.setBinding(7,hiZ);
-          encoder.setBinding(8,levelIndices);
-          encoder.setBinding(9,records);
+          encoder.setBinding(8,cutBuf);
           if(pass==0) {
             encoder.setBinding(10,shadowIndices);
             encoder.setBinding(11,shadowRecords);
@@ -763,7 +810,7 @@ class GpuVisibilityCut {
         device.readBytes(indirect,draws,sizeof(draws));
         constexpr const char* names[] = {"shadow", "main", "HiZ"};
         const auto label=std::string("GPU ")+names[pass]+(instanced ? " instanced" : "")+
-                         " visibility at "+std::to_string(thresholdPx)+" px";
+                         " visibility "+context;
         const size_t visualCount=expected.size()+(instanced && !shadow ? 1u : 0u);
         require(draws[0].instanceCount==visualCount && draws[1].instanceCount==(separateShadow ? 1u : 0u),
                 label+": wrong meshlet count in the visual or separate shadow command");
@@ -772,15 +819,16 @@ class GpuVisibilityCut {
           continue;
         device.readBytes(payload,visible.data(),visible.size()*sizeof(Payload));
         require(std::ranges::equal(std::span(visible).first(expected.size()),expected,[&](const Payload& value, uint32_t index) {
-          return value.instance==instanceId(index) && value.meshlet==index%meshletCount;
-          }),label+": instance or cluster IDs differ from selectCut");
+          const uint32_t expectedFlags=(debugLevels && pass==1) ? (meshletLevels[index%meshletCount]+1u) : 0u;
+          return value.instance==instanceId(index) && value.meshlet==index%meshletCount && value.flags==expectedFlags;
+          }),label+": instance, cluster IDs or debug levels differ from selectCut");
         if(instanced)
-          require(visible.back().instance==0 && visible.back().meshlet==meshletCount+(separateShadow ? 1u : 0u),
+          require(visible.back().instance==0 && visible.back().meshlet==meshletCount+(separateShadow ? 1u : 0u) &&
+                  visible.back().flags==0u,
                   label+": the tree did not use the meshlet range for its view");
         }
       }
 
-  private:
     uint32_t instanceId(uint32_t index) const { return instanced ? index/meshletCount : 0xFFFFFFFFu; }
 
     struct Indirect {
@@ -790,10 +838,12 @@ class GpuVisibilityCut {
       uint32_t instance,meshlet,bucket,flags;
       };
     Tempest::Device& device;
+    Tempest::ComputePipeline cutPipeline;
     std::array<Tempest::ComputePipeline,3> pipelines;
     Tempest::StorageBuffer scene,shadowScene,dummy,instanceBuf,indirect,clusterBuf,orderBuf,levelIndices,records,
-                           shadowIndices,shadowRecords,payload;
+                           cutBuf,shadowIndices,shadowRecords,payload;
     Tempest::Texture2d hiZ;
+    std::vector<uint32_t> meshletLevels;
     uint32_t meshletCount=0;
     bool instanced=false;
     uint32_t count=0;
@@ -1124,9 +1174,24 @@ void checkInstancedVisibilityCuts(Tempest::Device& device) {
     };
   ClusterLod::View view={{},1440.f,1.496606f};
   for(float threshold:{0.f,1.f,1.75f,8.f,infinity})
-    gpu.compare(view,threshold,expectedCut(view,threshold));
+    gpu.compare(view,threshold,expectedCut(view,threshold),threshold==1.75f);
   require(expectedCut(view,1.75f)==std::vector<uint32_t>{0,1,5},
           "the two instances must select different levels at the same threshold");
+
+  // Fallback path (height <= 0 or projection == 0) must draw only level 0, never overlapping levels.
+  const std::vector<uint32_t> leavesOnly={0,1,3,4};
+  for(const ClusterLod::View degenerate:{ClusterLod::View{{},0.f,1.496606f},
+                                         ClusterLod::View{{},-1440.f,1.496606f},
+                                         ClusterLod::View{{},1440.f,0.f}})
+    for(float threshold:{1.f,8.f,infinity})
+      gpu.compare(degenerate,threshold,leavesOnly);
+
+  // Negative vertical projection (flipped Y) must match its positive magnitude rather than collapsing to coarse LOD.
+  const ClusterLod::View flippedView={{},1440.f,-1.496606f};
+  gpu.compare(flippedView,1.75f,std::vector<uint32_t>{0,1,5},true);
+
+  // All views must read the shared per-frame cut buffer directly.
+  gpu.verifySharedCutOverride({2,3,4});
 
   view.forward={0.f,0.f,1.f};
   view.farGuard=2.f;
@@ -1137,7 +1202,7 @@ void checkInstancedVisibilityCuts(Tempest::Device& device) {
   gpu.compare(view,1.f,expectedCut(view,1.f));
   view.farDepth+=2.f;
   gpu.compare(view,1.f,expectedCut(view,1.f));
-  std::puts("GPU instanced visibility cut: 7 comparisons per pipeline (main, HiZ and shadow) on two instances and a tree with a separate shadow range and command");
+  std::puts("GPU instanced visibility cut: shared cut buffer, L0 fallback on degenerate view, abs projection, and 7 comparisons per pipeline (main, HiZ and shadow)");
   }
 
 void hierarchyRoundTrip(const fs::path& root) {
@@ -1145,8 +1210,7 @@ void hierarchyRoundTrip(const fs::path& root) {
   const auto dir=base/"worlds"/"CONTRACT";
   const auto textures=base/"textures";
   fs::create_directories(textures);
-  writeText(textures/"textures.json",R"({"textures":{"OPAQUE":"opaque.dds","MASKED":"masked.dds"}})");
-  for(const auto& [name,fourcc,size]:{std::tuple{"opaque.dds","DXT1",136u},std::tuple{"masked.dds","DXT3",144u}}) {
+  const auto writeDds=[&](const char* name, const char* fourcc, uint32_t size) {
     std::vector<uint8_t> dds(size);
     std::copy_n("DDS ",4,dds.begin());
     put32(dds,4,124);
@@ -1155,8 +1219,14 @@ void hierarchyRoundTrip(const fs::path& root) {
     put32(dds,76,32);
     std::copy_n(fourcc,4,dds.begin()+84);
     gothicglb::writeFile(textures/name,dds.data(),dds.size());
-    }
-  writeWorldChunks(selectionMesh(),fixtureSource,dir);
+    };
+  writeText(textures/"textures.json",R"({"textures":{"OPAQUE":"opaque.dds","MASKED":"masked.dds"}})");
+  writeDds("opaque.dds","DXT1",136u);
+  writeDds("masked.dds","DXT3",144u);
+  auto texturedMesh=selectionMesh();
+  texturedMesh.materials.front().color.a=255;
+  texturedMesh.materials.front().texture="opaque.tga";
+  writeWorldChunks(texturedMesh,fixtureSource,dir);
   std::vector<asset::Material> materials(4);
   for(auto& material:materials)
     material.color.a=255;
@@ -1167,20 +1237,60 @@ void hierarchyRoundTrip(const fs::path& root) {
   materials[3].dont_collapse=true;
   require(clusterLodLockedMaterials(dir,materials)==std::vector<uint8_t>{0,1,1,1},
           "the texture index must distinguish opaque, alpha-tested, missing and explicitly locked materials");
-  cookWorldChunks(dir);
+  auto stats=cookWorldChunks(dir);
+  require(stats.textureIndexPresent,"cooking with base textures/textures.json must record index presence");
   const auto path=dir/"chunks/0_0.wcb";
   const auto bytes=fileBytes(path);
-  require(get32(bytes,4)==wcb::Version && get32(bytes,124)==10,"the cook must write v4 with ten sections");
+  require(get32(bytes,4)==wcb::Version && get32(bytes,124)==11,"the cook must write v5 with eleven sections");
   const auto chunk=CookedChunk::open(bytes,path.string());
   const auto hierarchy=chunk.hierarchy();
   require(hierarchy.vertices.size()==3 && hierarchy.clusters.size()==1 && hierarchy.groups.size()==1 &&
           hierarchy.vertexIndices.size()==3 && hierarchy.indices.size()==3,"a single triangle's cooked hierarchy");
-  require(verifyCookedWorld(dir,{},{},true).empty(),"the v4 hierarchy must match a fresh build");
+  require(chunk.hasTextureInput() && chunk.textureInput().flags==wcb::TextureIndexPresent &&
+          chunk.textureInput().materialCount==1 && chunk.textureInput().lockedCount==0 &&
+          chunk.textureInput().opaqueDdsCount==1,"v5 must record the texture input summary");
+  require(verifyCookedWorld(dir,{},{},true).empty(),"the v5 hierarchy and texture input must match a fresh build");
   checkVisibilityCuts(chunk,path);
 
-  constexpr size_t baseSections=5, hierarchyDirectory=baseSections*wcb::EntrySize;
+  // Texture input tracking: missing textures.json, recook without it, restoration, and DDS format change.
+  fs::rename(textures/"textures.json",textures/"textures.json.bak");
+  const auto missingTextures=verifyCookedWorld(dir,{},{},true);
+  require(missingTextures.find("cooked with base textures.json, now unavailable")!=std::string::npos,
+          "verify-cooked-world must report when base textures.json disappears, got: "+missingTextures);
+  stats=cookWorldChunks(dir);
+  require(stats.written==1 && !stats.textureIndexPresent,"cooking without textures.json must rewrite the chunk");
+  {
+    const auto withoutIndex=CookedChunk::read(path,true);
+    require(withoutIndex.hasTextureInput() && withoutIndex.textureInput().flags==0u &&
+            withoutIndex.textureInput().lockedCount==1 && withoutIndex.textureInput().opaqueDdsCount==0,
+            "a chunk cooked without textures.json must record missing index and locked material");
+    require(verifyCookedWorld(dir,{},{},true).empty(),"verify-cooked-world must pass while textures.json stays absent");
+  }
+  fs::rename(textures/"textures.json.bak",textures/"textures.json");
+  const auto restoredTextures=verifyCookedWorld(dir,{},{},true);
+  require(restoredTextures.find("cooked without base textures.json, now available")!=std::string::npos,
+          "verify-cooked-world must reject a chunk cooked without textures.json once textures return, got: "+restoredTextures);
+  stats=cookWorldChunks(dir);
+  require(stats.written==1 && stats.textureIndexPresent,"restoring textures.json must trigger recook");
+  require(verifyCookedWorld(dir,{},{},true).empty(),"restored textures must verify after recook");
+
+  writeDds("opaque.dds","DXT3",144u);
+  const auto changedDds=verifyCookedWorld(dir,{},{},true);
+  require(changedDds.find("texture input differs")!=std::string::npos &&
+          changedDds.find("locked 0 vs 1")!=std::string::npos &&
+          changedDds.find("opaque DDS 1 vs 0")!=std::string::npos,
+          "verify-cooked-world must catch a DDS header change, got: "+changedDds);
+  stats=cookWorldChunks(dir);
+  require(stats.written==1,"changing a DDS header must trigger recook");
+  require(verifyCookedWorld(dir,{},{},true).empty(),"recooked chunk with DXT3 must verify");
+  writeDds("opaque.dds","DXT1",136u);
+  stats=cookWorldChunks(dir);
+  require(stats.written==1 && fileBytes(path)==bytes,"restoring opaque.dds must reproduce the original v5 bytes");
+
+  constexpr size_t baseSections=5, oldHierarchySections=10, currentSections=11;
+  constexpr size_t hierarchyDirectory=(currentSections-baseSections)*wcb::EntrySize;
   constexpr size_t strings=wcb::HeaderSize+4*wcb::EntrySize, clusters=wcb::HeaderSize+5*wcb::EntrySize,
-                   indices=wcb::HeaderSize+7*wcb::EntrySize;
+                   indices=wcb::HeaderSize+7*wcb::EntrySize, textureInput=wcb::HeaderSize+10*wcb::EntrySize;
   auto changed=bytes;
   const auto firstIndex=size_t(get64(bytes,indices+16));
   // A cyclic permutation leaves the same triangle and is readable, but must fail a byte comparison.
@@ -1194,6 +1304,20 @@ void hierarchyRoundTrip(const fs::path& root) {
 
   const auto readHierarchy=[&] { (void)CookedChunk::read(path,true); };
   changed=bytes;
+  const auto tiAt=size_t(get64(bytes,textureInput+16));
+  put32(changed,tiAt,2u); // unknown flag bit
+  gothicglb::writeFile(path,changed.data(),changed.size());
+  expectThrows(readHierarchy,{"0_0.wcb","texture input","unknown flags"},"unknown texture input flag");
+  changed=bytes;
+  put32(changed,tiAt+4,2u); // wrong material count
+  gothicglb::writeFile(path,changed.data(),changed.size());
+  expectThrows(readHierarchy,{"0_0.wcb","texture input","material count"},"wrong texture input material count");
+  changed=bytes;
+  put32(changed,tiAt+8,2u); // lockedCount > materialCount
+  gothicglb::writeFile(path,changed.data(),changed.size());
+  expectThrows(readHierarchy,{"0_0.wcb","texture input","exceeds material count"},"locked count past material count");
+
+  changed=bytes;
   changed[firstIndex]=uint8_t(hierarchy.clusters.front().vertexCount);
   gothicglb::writeFile(path,changed.data(),changed.size());
   expectThrows(readHierarchy,{"0_0.wcb","local indices","meshlet-local vertex index out of range"},
@@ -1205,13 +1329,25 @@ void hierarchyRoundTrip(const fs::path& root) {
   expectThrows(readHierarchy,{"0_0.wcb","local indices","invalid cluster triangle range"},
                "a cluster triangle range past the local index section");
 
-  // The v3 layout is still usable for level 0, even if its graph is unusable.
-  put32(changed,4,wcb::OldHierarchyVersion);
-  gothicglb::writeFile(path,changed.data(),changed.size());
-  const auto previous=CookedChunk::read(path,true);
-  require(previous.version()==wcb::OldHierarchyVersion && previous.hierarchy().byteSize()==0 &&
-          previous.byteSize()<changed.size() && differingFields(chunk,previous).empty(),
-          "v3 must read only the original positions, features, triangles and materials");
+  // The v3 and v4 layouts (10 sections) are still usable for level 0, even if their graph is unusable.
+  auto oldHierarchy=bytes;
+  const auto refsEntry=wcb::HeaderSize+9*wcb::EntrySize;
+  oldHierarchy.resize(size_t(get64(bytes,refsEntry+16)+get64(bytes,refsEntry+24)));
+  oldHierarchy.erase(oldHierarchy.begin()+textureInput,oldHierarchy.begin()+textureInput+wcb::EntrySize);
+  for(size_t i=0;i<oldHierarchySections;++i) {
+    const size_t at=wcb::HeaderSize+i*wcb::EntrySize+16;
+    put64(oldHierarchy,at,get64(oldHierarchy,at)-wcb::EntrySize);
+    }
+  put32(oldHierarchy,124,oldHierarchySections);
+  put64(oldHierarchy,16,oldHierarchy.size());
+  for(const uint32_t oldVer:{wcb::OldHierarchyVersion,4u}) {
+    put32(oldHierarchy,4,oldVer);
+    gothicglb::writeFile(path,oldHierarchy.data(),oldHierarchy.size());
+    const auto previous=CookedChunk::read(path,true);
+    require(previous.version()==oldVer && previous.hierarchy().byteSize()==0 && !previous.hasTextureInput() &&
+            previous.byteSize()<oldHierarchy.size() && differingFields(chunk,previous).empty(),
+            "v3/v4 must read only the original positions, features, triangles and materials");
+    }
 
   auto legacy=bytes;
   legacy.resize(size_t(get64(bytes,strings+16)+get64(bytes,strings+24)));
@@ -1227,13 +1363,13 @@ void hierarchyRoundTrip(const fs::path& root) {
   gothicglb::writeFile(path,legacy.data(),legacy.size());
   for(const bool wantHierarchy:{true,false}) {
     const auto old=CookedChunk::read(path,wantHierarchy);
-    const auto oldHierarchy=old.hierarchy();
-    require(old.version()==2 && oldHierarchy.vertices.empty() && oldHierarchy.clusters.empty() &&
-            oldHierarchy.groups.empty() && oldHierarchy.vertexIndices.empty() && oldHierarchy.indices.empty(),
-            "the file reader must accept v2 without a hierarchy");
+    const auto oldHierarchyView=old.hierarchy();
+    require(old.version()==2 && oldHierarchyView.vertices.empty() && oldHierarchyView.clusters.empty() &&
+            oldHierarchyView.groups.empty() && oldHierarchyView.vertexIndices.empty() && oldHierarchyView.indices.empty() &&
+            !old.hasTextureInput(),"the file reader must accept v2 without a hierarchy");
     require(differingFields(chunk,old).empty(),"v2 keeps the same positions, features, triangles and materials");
     }
-  std::puts("Cluster hierarchy: v4 round trip and byte verification, bad indices rejected, v2 and v3 read as geometry");
+  std::puts("Cluster hierarchy: v5 round trip, texture input verification & recook, bad records rejected, v2/v3/v4 read as geometry");
   }
 
 void rejections(const fs::path& root) {

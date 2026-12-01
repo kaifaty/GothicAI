@@ -32,8 +32,15 @@ std::filesystem::path cookedChunkPath(const std::filesystem::path& dir, const st
 std::filesystem::path cookedIndexPath(const std::filesystem::path& dir, const std::filesystem::path& overrideDir,
                                       const std::filesystem::path& outDir = {});
 
-// One flag per material, suitable for ClusterLod::Triangle::locked. The ready base's
+// One flag per material, suitable for ClusterLod::Triangle::locked, plus the canonical
+// texture input record stored in .wcb v5 and checked by verify-cooked-world. The ready base's
 // indexed original DDS headers distinguish textures the landscape renderer treats as opaque.
+struct ClusterLodMaterialInput {
+  std::vector<uint8_t> locked;
+  wcb::TextureInput    summary;
+  };
+ClusterLodMaterialInput clusterLodMaterialInput(const std::filesystem::path& worldDir,
+                                                std::span<const asset::Material> materials);
 std::vector<uint8_t> clusterLodLockedMaterials(const std::filesystem::path& worldDir,
                                               std::span<const asset::Material> materials);
 
@@ -43,6 +50,7 @@ struct CookedWorldStats {
   size_t   left         = 0;     // cells whose .wcb on disk already held the bytes: not rewritten
   bool     indexWritten = false;
   bool     clothWritten = false; // the world cloth bundle
+  bool     textureIndexPresent = false; // base textures/textures.json was available during cooking
   uint64_t triangles    = 0;
   uint64_t glbBytes     = 0;     // of the GLBs read
   uint64_t wcbBytes     = 0;     // of every cell's .wcb, written or left
