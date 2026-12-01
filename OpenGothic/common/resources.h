@@ -157,6 +157,7 @@ class Resources final {
       bool                     strand = false; // strands as ribbons: the albedo is the hair's colour ramp
       bool                     eye = false; // an eyeball: wet highlight, the lid's shade (reports/content/2026-11-hero-head/eye-shader.md)
       bool                     skin = false; // human skin: subsurface scattering + dual-lobe sebum specular (graphics/skinsss.h)
+      Material::Wrinkle        wrinkle;      // "wrinkle": dynamic facial wrinkle maps driven by FaceRig::wrinkleWeights (graphics/skinwrinkle.h)
       FoliageWind::Params      foliage; // "foliage": leaves in the wind, the sun through them (graphics/foliagewind.h)
       Material::TwoSided       twoSided = Material::TwoSided::Off; // "two_sided": both sides of an object's mesh
       Grass::Params            grass;   // "grass": the ground grows grass (graphics/grass/grassparams.h)
@@ -738,6 +739,9 @@ class Resources final {
       bool        strand = false;
       bool        eye = false;
       bool        skin = false;
+      bool        skinExplicit = false;
+      std::string wrinkleMask, wrinkleNormal, wrinkleOrm;
+      SkinWrinkle::Params wrinkle; // `on` with the field; maps loaded with the record
       FoliageWind::Params foliage; // `on` with the field
       Material::TwoSided twoSided = Material::TwoSided::Off;
       Grass::Params grass;         // `on` with the field

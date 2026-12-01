@@ -95,6 +95,23 @@ layout(location = 3) out flat uint vsmMipIdOut;
 layout(location = 3) out flat uint vsmMipIdOut[];
 #endif
 
+#if defined(MAT_WRINKLE)
+#if defined(GL_VERTEX_SHADER)
+layout(location = 6) out flat uint wrinkleOut;
+#else
+layout(location = 6) out flat uint wrinkleOut[];
+#endif
+uint instanceWrinkles(uint instanceId, uint bucketId) {
+#if (MESH_TYPE==T_OBJ)
+  return (bucket[bucketId].flags & BK_WRINKLE)!=0u ? instanceMem[instanceId*16u+13u] : 0u;
+#elif (MESH_TYPE==T_SKINING)
+  return (bucket[bucketId].flags & BK_WRINKLE)!=0u ? instanceMem[instanceId*16u+14u] : 0u;
+#else
+  return 0u;
+#endif
+  }
+#endif
+
 #if defined(VIRTUAL_SHADOW)
 uint shadowPageId = 0;
 #endif
@@ -322,6 +339,9 @@ void vertexShader(const uvec4 task, const uint materialRef) {
 #if defined(MAT_VARYINGS)
   bucketIdOut = materialRef;
 #endif
+#if defined(MAT_WRINKLE)
+  wrinkleOut  = instanceWrinkles(instanceId, bucketId);
+#endif
   Varyings var;
   uint idx = processPrimitive(meshletId, bucketId, laneID)[gl_VertexIndex%3];
   vec4 pos = processVertex(var, instanceId, meshletId, bucketId, idx);
@@ -357,6 +377,9 @@ void meshShader(const uvec4 task, const uint materialRef) {
   if(laneID<vertCount) {
 #if defined(MAT_VARYINGS)
     bucketIdOut[laneID] = materialRef;
+#endif
+#if defined(MAT_WRINKLE)
+    wrinkleOut[laneID]  = instanceWrinkles(instanceId, bucketId);
 #endif
     vec4 pos = processVertex(var, instanceId, meshletId, bucketId, laneID);
     gl_MeshVerticesEXT[laneID].gl_Position = pos;

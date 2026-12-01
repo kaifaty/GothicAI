@@ -27,6 +27,7 @@
 // (AnimSample) takes the clip's speed from the curve; the gestures the bench names (TalkGestures::setPicks).
 // CPU only: no device, no game data.
 #include "graphics/eyeshader.h"
+#include "graphics/skinwrinkle.h"
 #include "graphics/mesh/animblend.h"
 #include "graphics/mesh/eyeblink.h"
 #include "graphics/mesh/gaze.h"
@@ -2905,6 +2906,101 @@ void correctiveAndWrinkleCases() {
     }
   }
 
+void skinWrinkleShaderMathCases() {
+  using namespace SkinWrinkle;
+
+  // 1. 4x7-bit packing invariants: top 4 bits always 0 (never collide with BoughJointTag / CanopyVertexNormal).
+  const uint32_t zeroBits = packWeights({0.f, 0.f, 0.f, 0.f});
+  require(zeroBits==0u, "zero wrinkle weights pack to 0");
+  const uint32_t fullBits = packWeights({1.f, 1.f, 1.f, 1.f});
+  require((fullBits & ReservedMask)==0u, "full wrinkle weights leave top 4 bits clear");
+  const auto fullOut = unpackWeights(fullBits);
+  require(close(fullOut.x,1.f) && close(fullOut.y,1.f) && close(fullOut.z,1.f) && close(fullOut.w,1.f),
+          "full wrinkle weights roundtrip to exact 1.0");
+
+  // Out-of-range / NaN inputs clamp safely to [0..1] and keep top 4 bits clear.
+  const uint32_t clampedBits = packWeights({-2.f, 5.f, std::numeric_limits<float>::quiet_NaN(), 0.5f});
+  require((clampedBits & ReservedMask)==0u, "clamped/NaN wrinkle weights leave top 4 bits clear");
+  const auto clampedOut = unpackWeights(clampedBits);
+  require(close(clampedOut.x,0.f) && close(clampedOut.y,1.f) && close(clampedOut.z,0.f) &&
+          std::abs(clampedOut.w-0.5f)<0.005f, "clamped/NaN wrinkle weights unpack accurately");
+
+  // Arbitrary 4-channel weights roundtrip within 0.5/127 (~0.004).
+  const Tempest::Vec4 sample(0.56f, 0.91f, 0.23f, 0.77f);
+  const uint32_t sampleBits = packWeights(sample);
+  require((sampleBits & ReservedMask)==0u, "sample wrinkle weights leave top 4 bits clear");
+  const auto sampleOut = unpackWeights(sampleBits);
+  require(std::abs(sampleOut.x-sample.x)<0.005f && std::abs(sampleOut.y-sample.y)<0.005f &&
+          std::abs(sampleOut.z-sample.z)<0.005f && std::abs(sampleOut.w-sample.w)<0.005f,
+          "arbitrary 4-zone wrinkle weights roundtrip within 0.005");
+
+  // 2. Effective zone weight: disjoint RGBA mask channels select their own weight independently.
+  require(close(effectiveWeight({1,0,0,0}, sample, 1.f), sample.x), "mask R selects zone 0");
+  require(close(effectiveWeight({0,1,0,0}, sample, 1.f), sample.y), "mask G selects zone 1");
+  require(close(effectiveWeight({0,0,1,0}, sample, 1.f), sample.z), "mask B selects zone 2");
+  require(close(effectiveWeight({0,0,0,1}, sample, 1.f), sample.w), "mask A selects zone 3");
+  require(close(effectiveWeight({0,1,0,0}, sample, 2.f), 1.f), "strength scales and clamps to 1");
+
+  // 3. RNM normal blending math (Barré-Brisebois & Hill 2012).
+  const Tempest::Vec3 baseN = normalizeSafe({0.25f, -0.15f, 0.956f});
+  const Tempest::Vec3 wrN   = normalizeSafe({0.60f,  0.30f, 0.742f});
+  const auto nAt0 = blendWrinkleNormal(baseN, wrN, 0.f);
+  require(close(nAt0.x,baseN.x) && close(nAt0.y,baseN.y) && close(nAt0.z,baseN.z),
+          "w=0 is exact identity on base normal");
+  const auto nNoBase = blendWrinkleNormal({0.f, 0.f, 1.f}, wrN, 1.f);
+  require(close(nNoBase.x,wrN.x) && close(nNoBase.y,wrN.y) && close(nNoBase.z,wrN.z),
+          "flat base normal + w=1 reproduces wrinkle normal exactly");
+  const auto nFlatWrinkle = blendWrinkleNormal(baseN, {0.f, 0.f, 1.f}, 1.f);
+  require(close(nFlatWrinkle.x,baseN.x) && close(nFlatWrinkle.y,baseN.y) && close(nFlatWrinkle.z,baseN.z),
+          "flat wrinkle normal preserves base skin pores");
+  const auto nHalf = blendWrinkleNormal(baseN, wrN, 0.5f);
+  const auto nFull = blendWrinkleNormal(baseN, wrN, 1.f);
+  const float lenHalf = std::sqrt(nHalf.x*nHalf.x + nHalf.y*nHalf.y + nHalf.z*nHalf.z);
+  const float lenFull = std::sqrt(nFull.x*nFull.x + nFull.y*nFull.y + nFull.z*nFull.z);
+  require(close(lenHalf,1.f) && close(lenFull,1.f), "RNM blended normals are unit length");
+  require(nFull.x>nHalf.x && nHalf.x>baseN.x && nFull.y>nHalf.y && nHalf.y>baseN.y,
+          "RNM tilts base normal monotonically along wrinkle slope");
+
+  // 4. Cavity micro-occlusion & roughness modulation.
+  const auto cFlat = applyCavity(0.9f, 0.45f, {0.f, 0.f, 1.f}, 1.f, 0.2f, false);
+  require(close(cFlat.ao,0.9f) && close(cFlat.albedoMul,1.f), "flat wrinkle normal applies zero synthetic cavity");
+  const auto cCrease = applyCavity(0.9f, 0.45f, wrN, 1.f, 0.2f, false);
+  require(cCrease.ao<0.9f && cCrease.ao>0.7f && cCrease.albedoMul<1.f && cCrease.albedoMul>0.9f,
+          "sloped wrinkle applies bounded synthetic cavity darkening");
+  const auto cOrm = applyCavity(0.9f, 0.45f, wrN, 0.5f, 0.2f, true, 0.5f, 0.65f);
+  require(close(cOrm.ao,0.675f) && close(cOrm.roughness,0.55f) && close(cOrm.albedoMul,0.95f),
+          "wrinkle ORM blends crease AO, roughness, and cavity albedo");
+
+  // 5. Switch toggle preserves state cleanly.
+  const bool prevEnabled = enabled();
+  setEnabled(false);
+  require(!enabled(), "SkinWrinkle::setEnabled(false) disables");
+  setEnabled(true);
+  require(enabled(), "SkinWrinkle::setEnabled(true) enables");
+  setEnabled(prevEnabled);
+
+  // 6. Strict materials.json "wrinkle" parameter validation.
+  auto parseObj = [](const char* json, Params& out) {
+    rapidjson::Document d;
+    d.Parse(json);
+    return !d.HasParseError() && parseParams(d, out);
+    };
+  Params p;
+  require(parseObj(R"({"mask":"m.dds","normal":"n.dds"})", p) &&
+          p.on && close(p.strength, DefaultStrength) && close(p.cavity, DefaultCavity),
+          "minimal wrinkle record parses with defaults");
+  require(parseObj(R"({"mask":"m.dds","normal":"n.dds","orm":"o.dds","strength":1.5,"cavity":0.3})", p) &&
+          close(p.strength, 1.5f) && close(p.cavity, 0.3f),
+          "full wrinkle record parses custom strength and cavity");
+  require(!parseObj(R"({"mask":"m.dds"})", p), "missing normal rejected");
+  require(!parseObj(R"({"normal":"n.dds"})", p), "missing mask rejected");
+  require(!parseObj(R"({"mask":"m.dds","normal":"n.dds","strength":0})", p), "zero strength rejected");
+  require(!parseObj(R"({"mask":"m.dds","normal":"n.dds","strength":2.5})", p), "strength > 2 rejected");
+  require(!parseObj(R"({"mask":"m.dds","normal":"n.dds","cavity":-0.1})", p), "negative cavity rejected");
+  require(!parseObj(R"({"mask":"m.dds","normal":"n.dds","cavity":0.8})", p), "cavity > 0.5 rejected");
+  require(!parseObj(R"({"mask":"m.dds","normal":"n.dds","unknown":1})", p), "unknown key rejected");
+  }
+
 int main() {
   try {
     const auto head    = makeHead();
@@ -2932,6 +3028,7 @@ int main() {
     smoothSwitchCases();
     gesturePickCases();
     correctiveAndWrinkleCases();
+    skinWrinkleShaderMathCases();
     }
   catch(const std::exception& e) {
     std::cerr << "facerig test: FAIL: " << e.what() << " (after " << assertions << " checks)\n";

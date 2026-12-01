@@ -12,6 +12,7 @@
 #include "graphics/grass/grassparams.h"
 #include "graphics/grass/grasstrack.h"
 #include "graphics/parallax.h"
+#include "graphics/skinwrinkle.h"
 #include "graphics/windowglow.h"
 
 class Material final {
@@ -87,6 +88,17 @@ class Material final {
       static bool all(const Maps& m) { return m[0]!=nullptr && m[1]!=nullptr && m[2]!=nullptr; }
       };
 
+    // materials.json "wrinkle": dynamic facial wrinkle normal/cavity layer driven by FaceRig::wrinkleWeights()
+    // (reports/render-features/2026-12-01-skin-wrinkles/README.md, shader/materials/skin_wrinkle.glsl).
+    struct Wrinkle final {
+      const Tempest::Texture2d* mask   = nullptr; // RGBA zone mask (linear UNORM: R/G/B/A -> wrinkleWeights.xyzw)
+      const Tempest::Texture2d* normal = nullptr; // tangent-space wrinkle normal map (DXT5nm)
+      const Tempest::Texture2d* orm    = nullptr; // optional crease AO (R) and wrinkle roughness (G)
+      SkinWrinkle::Params       params;
+      bool  operator==(const Wrinkle&) const = default;
+      bool  present() const { return params.on && mask!=nullptr && normal!=nullptr; }
+      };
+
     const Tempest::Texture2d* tex=nullptr;
     const Tempest::Texture2d* normal=nullptr;
     const Tempest::Texture2d* orm=nullptr;
@@ -110,6 +122,7 @@ class Material final {
     bool                      strand           = false; // strands as ribbons (materials.json): BK_STRAND
     bool                      eye              = false; // an eyeball (materials.json): BK_EYE
     bool                      skin             = false; // human skin (materials.json or HUM_HEAD_/HUM_BODY_NAKED): BK_SSS
+    Wrinkle                   wrinkle;                 // dynamic skin wrinkle maps (materials.json): BK_WRINKLE
     FoliageWind::Params       foliage;                 // leaves in the wind (materials.json): BK_FOLIAGE
     TwoSided                  twoSided         = TwoSided::Off; // both sides (materials.json): BK_TWO_SIDED, BK_TWO_SIDED_FLIP
     Grass::Params             grass;                   // a ground that grows grass (materials.json): BK_GRASS
@@ -129,6 +142,11 @@ class Material final {
     float projectionUvScale()    const;
     // the layer drawn over the projection (BK_FRINGE): it needs the projection and all three of its maps
     bool hasFringe()             const { return projectionUvScale()>0 && fringe.present(); }
+    // dynamic facial wrinkle maps (BK_WRINKLE): skin only, shares fringeTex bindless slot (mutually exclusive with projection/grass/layers)
+    bool hasWrinkle()            const {
+      return materialMaps && skin && !hair && !eye && !strand && projectionTile<=0 &&
+             !grass.on && !layers.present() && !layers.hasTrack() && wrinkle.present();
+      }
     // UV units per metre the shader samples at, from the mesh's (TexelDensity): uv*uvScale, or by world position;
     // a morph mesh is drawn by its UV
     float textureUvPerMetre(float meshUvPerMetre, bool morph = false) const;

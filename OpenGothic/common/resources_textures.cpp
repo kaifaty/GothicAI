@@ -260,8 +260,10 @@ void Resources::indexMaterialMaps() {
     if(const auto skin = entry.value.FindMember("skin"); skin!=entry.value.MemberEnd()) {
       if(!skin->value.IsBool())
         valid = false;
-      else
+      else {
         maps.skin = skin->value.GetBool();
+        maps.skinExplicit = true;
+        }
       }
     // Height-map Parallax Occlusion Mapping (step D4, reports/render-features/2026-12-01-wet-pom/README.md):
     // `"parallax": 0.03`, `"parallax": true`, or `"parallax": {"scale": 0.03, "source": "alpha"|"ao"}`.
@@ -484,6 +486,20 @@ void Resources::indexMaterialMaps() {
          !triple("crust","albedo","normal","orm",maps.crust) || !triple("loose","albedo","normal","orm",maps.loose) ||
          !triple("ribbon","tint","normal","mask",maps.ribbon))
         valid = false;
+      }
+    // Dynamic facial wrinkle maps (reports/render-features/2026-12-01-skin-wrinkles/README.md):
+    // shares Bucket::fringeTex, so incompatible with projection/grass/verge/track/antitile and non-skin flags.
+    if(const auto wrinkle = entry.value.FindMember("wrinkle"); wrinkle!=entry.value.MemberEnd()) {
+      const auto& value = wrinkle->value;
+      const bool conflict = maps.hair || maps.strand || maps.eye || (maps.skinExplicit && !maps.skin) ||
+                            maps.projectionTile>0 || maps.grass.on || maps.verge.on || maps.track.on ||
+                            maps.antitile!=Material::Antitile::Off || maps.parallax.enabled();
+      if(conflict || !SkinWrinkle::parseParams(value,maps.wrinkle) ||
+         !pathIn(value,"mask",maps.wrinkleMask) || !pathIn(value,"normal",maps.wrinkleNormal) ||
+         !pathIn(value,"orm",maps.wrinkleOrm))
+        valid = false;
+      else
+        maps.skin = true;
       }
     if(maps.grass.on || maps.verge.on || maps.track.on)
       maps.grassOnly = entry.value.MemberCount()==rapidjson::SizeType(entry.value.HasMember("grass")) +
@@ -1012,8 +1028,9 @@ void Resources::implTextureDemand(const Material& material, TextureCategory cate
   // the fringe's maps are asked at the density of its material: finer than the layer's own tile needs, never coarser.
   // The maps of the ground's two layers (Material::layers) as well: of the meadow and of the road with its verge
   const auto& ground=material.layers;
-  std::array<const Texture2d*,24> maps={material.tex,material.normal,material.orm,
+  std::array<const Texture2d*,27> maps={material.tex,material.normal,material.orm,
                                         material.fringe.albedo,material.fringe.normal,material.fringe.orm,
+                                        material.wrinkle.mask,material.wrinkle.normal,material.wrinkle.orm,
                                         ground.sward[0],ground.sward[1],ground.sward[2],
                                         ground.earth[0],ground.earth[1],ground.earth[2],
                                         ground.border[0],ground.border[1],ground.border[2],
@@ -1521,6 +1538,16 @@ Resources::MaterialMaps Resources::loadMaterialMaps(std::string_view name) {
   ret.eye = files.eye;
   ret.skin = files.skin;
   ret.parallax = files.parallax;
+  if(files.wrinkle.on) {
+    ret.wrinkle.params = files.wrinkle;
+    ret.wrinkle.mask   = inst->implLoadMaterialTexture(files.wrinkleMask,TextureKind::Orm);
+    ret.wrinkle.normal = inst->implLoadMaterialTexture(files.wrinkleNormal,TextureKind::Normal);
+    ret.wrinkle.orm    = inst->implLoadMaterialTexture(files.wrinkleOrm,TextureKind::Orm);
+    if(!ret.wrinkle.present()) {
+      Log::e("materials: \"",name,"\": a wrinkle map does not load, drawn without wrinkles");
+      ret.wrinkle = {};
+      }
+    }
   ret.foliage = files.foliage;
   ret.twoSided = files.twoSided;
   ret.grass = files.grass;

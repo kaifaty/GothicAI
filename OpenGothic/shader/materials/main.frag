@@ -61,6 +61,9 @@ layout(location = 10) in flat uvec2 boughBandIn;
 #if defined(VIRTUAL_SHADOW)
 layout(location = 3) in flat uint vsmMipId;
 #endif
+#if defined(MAT_WRINKLE)
+layout(location = 6) in flat uint wrinkleIn;
+#endif
 
 #if DEBUG_DRAW
 layout(location = DEBUG_DRAW_LOC) in flat uint debugId;
@@ -248,6 +251,9 @@ vec4 dbgLambert() {
 #include "material_projection.glsl"
 #if defined(GBUFFER) && !defined(HISTORY_DEPTH)
 #include "parallax.glsl"
+#endif
+#if defined(GBUFFER) && defined(MAT_WRINKLE)
+#include "skin_wrinkle.glsl"
 #endif
 
 // Mikkelsen, Practical Real-Time Hex-Tiling (JCGT 2022), section 2:
@@ -618,14 +624,27 @@ void mainGBuffer(vec4 t) {
     } else if(maps.proj.on) {
     projectionMaps(maps.proj, tId, outNormal, outOrm.rgb);
     } else {
-    if(GBUF_HAS_NORMAL) {
-      vec4 nm = textureGrad(sampler2D(textureNormal[tId], samplerMain), uv, duvdx*scene.mipGradScale, duvdy*scene.mipGradScale);
-      outNormal = encodeNormal(mappedNormal(normal, dpdx, dpdy, duvdx, duvdy, nm));
-      }
     if((bucket[bucketId].flags & BK_ORM)!=0)
       outOrm.rgb = textureGrad(sampler2D(textureOrm[tId], samplerMain), uv, duvdx*scene.mipGradScale, duvdy*scene.mipGradScale).rgb;
     if(maps.pomHeight < 0.999)
       outOrm.r *= mix(0.76, 1.0, smoothstep(0.0, 0.42, maps.pomHeight));
+    vec3 tangentNormal = vec3(0.0, 0.0, 1.0);
+    bool applyMappedNormal = false;
+    if(GBUF_HAS_NORMAL) {
+      vec4 nm = textureGrad(sampler2D(textureNormal[tId], samplerMain), uv, duvdx*scene.mipGradScale, duvdy*scene.mipGradScale);
+      vec2 xy = nm.ag * 2.0 - 1.0; // DXT5nm: X in alpha, Y in green (linear).
+      tangentNormal = vec3(xy, sqrt(max(0.0, 1.0 - dot(xy,xy))));
+      applyMappedNormal = true;
+      }
+#if defined(MAT_WRINKLE)
+    if((bucket[bucketId].flags & BK_WRINKLE)!=0u && wrinkleIn!=0u) {
+      if(applySkinWrinkle(bucket[bucketId], wrinkleIn, uv, duvdx*scene.mipGradScale, duvdy*scene.mipGradScale,
+                          tangentNormal, outDiffuse.rgb, outOrm.rgb))
+        applyMappedNormal = true;
+      }
+#endif
+    if(applyMappedNormal)
+      outNormal = encodeNormal(mappedNormal(normal, dpdx, dpdy, duvdx, duvdy, tangentNormal));
     }
   if((scene.viewFlags & VF_SPECULAR_AA)!=0u && outOrm.a>0.5 && (bucket[bucketId].flags & (BK_HAIR | BK_EYE))==0u) {
     // Normal-variance specular AA (specular_aa.glsl): suppresses highlight shimmer from rapid normal variation

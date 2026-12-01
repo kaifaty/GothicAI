@@ -111,6 +111,11 @@ void MeshObjects::Mesh::setPartDeformation(const std::vector<Tempest::Vec4>& ver
     }
   }
 
+void MeshObjects::Mesh::setWrinkles(const Tempest::Vec4& weights) {
+  for(size_t i=0;i<subCount;++i)
+    sub[i].setWrinkles(weights);
+  }
+
 void MeshObjects::Mesh::startMMAnim(std::string_view anim, float intensity, uint64_t timeUntil, bool freeOnly) {
   for(size_t i=0;i<subCount;++i)
     sub[i].startMMAnim(anim,intensity,timeUntil,freeOnly);

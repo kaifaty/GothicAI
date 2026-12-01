@@ -68,6 +68,8 @@ class VisualObjects final {
       // With the same range as before only the vertices [changedFirst, changedEnd) of the mesh are written.
       void     setDeformation(const Tempest::Vec4* vertices, size_t count, uint32_t first,
                               uint32_t changedFirst, uint32_t changedEnd);
+      // Dynamic facial wrinkle-zone weights [0..1]^4 from FaceRig::wrinkleWeights() (graphics/skinwrinkle.h).
+      void     setWrinkles(const Tempest::Vec4& weights);
       // the packed vertices of the mesh this object draws: [first, end)
       std::pair<uint32_t,uint32_t> vertexRange() const;
       void     startMMAnim (std::string_view anim, float intensity, uint64_t timeUntil, bool freeOnly = false);
@@ -199,6 +201,7 @@ class VisualObjects final {
       InstanceStorage::Id objDeform;
       uint32_t            deformCount = 0;
       uint32_t            deformFirst = 0;  // the packed vertex objDeform starts at
+      uint32_t            wrinkleBits = 0;  // packed 4x7-bit wrinkle weights (SkinWrinkle::packWeights)
 
       DrawCommands::Type  type      = DrawCommands::Type::Landscape;
       uint32_t            iboOff    = 0;
