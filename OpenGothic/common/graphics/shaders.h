@@ -51,6 +51,12 @@ class Shaders {
     Tempest::RenderPipeline  lightsVsmProbe; // OPENGOTHIC_VSM_LAMP and OPENGOTHIC_VSM_STATS: lamp filter study
     Tempest::RenderPipeline  directLight,  directLightSh, directLightRq;
     Tempest::RenderPipeline  ambientLight, ambientLightSsao, ambientLightSurf;
+    // ORM-enabled lighting pipelines used when rain wetness creates a transient wet.orm on vanilla/HD textures (!doMaterialMaps).
+    Tempest::RenderPipeline  directLightWet, directLightShWet, directLightRqWet, vsmDirectLightWet;
+    Tempest::RenderPipeline  lightsWet, lightsRqWet, lightsVsmWet, lightsVsmHardWet;
+    Tempest::RenderPipeline  ambientLightWet, ambientLightSsaoWet, probeAmbientWet;
+    // Deferred rain wetness & puddle G-buffer pass (Stage 3)
+    Tempest::RenderPipeline  wetSurface, wetSurfaceRT;
 
     Tempest::ComputePipeline copyBuf;
     Tempest::ComputePipeline copyImg;

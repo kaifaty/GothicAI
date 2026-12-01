@@ -16,6 +16,8 @@
 #include "grading.h"
 #include "dof.h"
 #include "skinsss.h"
+#include "wetness.h"
+#include "parallax.h"
 #include "reflections.h"
 #include "eyeadaptation.h"
 #include "hizhistoryverify.h"
@@ -52,6 +54,11 @@ class Renderer final {
     static int32_t  benchSkinSss;
     static float    benchSkinSssWidthCm;
     static float    benchSkinSssStrength;
+    // bench `rain <0..1|off|light|heavy|default>`, `wet <0..1|off|light|heavy|default>`, `pom on|off|default [scaleMul]`
+    static float    benchRain;
+    static float    benchWetness;
+    static int32_t  benchParallax;
+    static float    benchParallaxScaleMul;
 
     void drawScene(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
                    bool sceneActive);
@@ -184,6 +191,11 @@ class Renderer final {
     void drawDof          (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview,
                            const Tempest::Texture2d& srcHdr, float rcasSharpness);
     void drawSkinSss      (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
+    void drawWetSurfaces  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
+    const Tempest::Attachment& activeGbufDiffuse() const { return wet.activeThisFrame ? wet.diffuse : gbufDiffuse; }
+    const Tempest::Attachment& activeGbufNormal()  const { return wet.activeThisFrame ? wet.normal  : gbufNormal;  }
+    const Tempest::Attachment& activeGbufOrm()     const { return wet.activeThisFrame ? wet.orm     : gbufOrm;     }
+    bool                       hasActiveOrm()      const { return Shaders::options().doMaterialMaps || wet.activeThisFrame; }
     void drawTonemapping  (Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void drawBloom        (Tempest::Encoder<Tempest::CommandBuffer>& cmd, bool fused = false);
     void drawCMAA2        (Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
@@ -295,6 +307,8 @@ class Renderer final {
       Grading::Mode  gradingMode        = Grading::Mode::Natural;
       Dof::Mode      dofMode            = Dof::Mode::Dialog;
       bool           skinSssEnabled     = true;
+      bool           rainWetnessEnabled = true;
+      bool           parallaxEnabled    = true;
       Reflections::Mode reflectionsMode = Reflections::Mode::Auto;
 
       float          sunSize            = 0;
@@ -582,6 +596,14 @@ class Renderer final {
       float                     strength        = 1.f;
       bool                      activeThisFrame = false;
       } sss;
+
+    struct {
+      Tempest::Attachment       diffuse, normal, orm; // lazy-allocated only when wet (0 VRAM when dry)
+      Wetness::State            state;
+      uint64_t                  lastTick        = 0;
+      uint64_t                  timeMs          = 0;
+      bool                      activeThisFrame = false;
+      } wet;
 
     Grading::Params             prepGrading;
     float                       prepIndoorWarmth = 0.f;

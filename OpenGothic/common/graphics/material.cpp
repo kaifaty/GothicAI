@@ -102,6 +102,9 @@ Material::Material(const asset::Material& m, bool enableAlphaTest, bool requireA
     grass = maps.grass;
     layers = maps.layers;
     window = emissive>0.f ? maps.window : WindowGlow::Params();
+    parallax = (maps.orm!=nullptr && !hair && !eye && !skin && maps.antitile==Material::Antitile::Off &&
+                maps.projectionTile<=0.f && (maps.parallax.source!=Parallax::Source::Alpha || emissive<=0.f))
+                   ? maps.parallax : Parallax::Params();
     // OPENGOTHIC_EYE_SHADER=0: the eye as before the eye shader, Lambert of its colour; its roughness map is the
     // eye shader's
     if(eye && !eyeShaderEnabled())
@@ -161,6 +164,7 @@ bool Material::operator ==(const Material& other) const {
          strand==other.strand &&
          eye==other.eye &&
          skin==other.skin &&
+         parallax==other.parallax &&
          foliage==other.foliage &&
          twoSided==other.twoSided &&
          grass==other.grass &&

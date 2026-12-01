@@ -152,7 +152,8 @@ Marvin::Marvin() {
     {"toggle wayboxes",            C_Invalid},
     {"toggle waynet",              C_Invalid},
     {"version",                    C_Invalid},
-    {"zstartrain",                 C_Invalid},
+    {"zstartrain",                 C_StartRain},
+    {"zstoprain",                  C_StopRain},
     {"zstartsnow",                 C_Invalid},
     {"ztimer multiplyer %f",       C_TimeMultiplyer},
     {"ztimer realtime",            C_TimeRealtime},
@@ -465,6 +466,22 @@ bool Marvin::exec(std::string_view v) {
         pl->changeAttribute(ATR_HITPOINTS,pl->attribute(ATR_HITPOINTSMAX),false);
         }
       return true;
+      }
+    case C_StartRain: {
+      if(auto w = Gothic::inst().world()) {
+        w->setRain(1.f);
+        print("rain: on");
+        return true;
+        }
+      return false;
+      }
+    case C_StopRain: {
+      if(auto w = Gothic::inst().world()) {
+        w->setRain(0.f);
+        print("rain: off");
+        return true;
+        }
+      return false;
       }
     case C_CheatGod: {
       auto& fnt = Resources::font(1.0);

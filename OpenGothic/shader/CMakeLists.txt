@@ -419,6 +419,10 @@ add_shader(dof_bokeh.frag            dof/dof_bokeh.frag)
 add_shader(dof_fill.frag             dof/dof_fill.frag)
 add_shader(dof_composite.frag        dof/dof_composite.frag)
 add_shader(sss_blur.frag             sss/sss_blur.frag)
+
+# Rain wet surfaces, puddles & roof shelter occlusion (Stage 3)
+add_shader(wet_surface.frag          lighting/wet_surface.frag)
+add_shader(wet_surface_rt.frag       lighting/wet_surface.frag -DRAY_QUERY --target-env spirv1.4)
 add_shader(tonemapping_up.frag       lighting/tonemapping.frag -DUPSCALE)
 # temporal upscale (graphics plan 1г): camera motion vectors, tonemapping with the bloom at the output resolution
 add_shader(motion_camera.frag        upscale/motion_camera.frag)

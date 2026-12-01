@@ -634,6 +634,14 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     // Human skin: subsurface scattering + dual-lobe sebum specular (graphics/skinsss.h)
     if(i.mat.skin && (bx.flags & (BK_HAIR | BK_EYE))==0)
       bx.flags |= BK_SSS;
+    // Height-map POM (graphics/parallax.h, step D4): static/world opaque meshes with ORM map.
+    if(i.staticMesh!=nullptr && i.mat.parallax.enabled() && (bx.flags & BK_ORM)!=0 &&
+       (bx.flags & (BK_ANTITILE | BK_PROJECTION | BK_HAIR | BK_EYE | BK_SSS))==0) {
+      bx.flags |= BK_PARALLAX;
+      if(i.mat.parallax.source==Parallax::Source::Ao)
+        bx.flags |= BK_PARALLAX_AO;
+      bx.parallaxScale = i.mat.parallax.scale;
+      }
     if(i.mat.alpha==Material::Water)
       bx.flags |= BK_WATER;
     if(i.staticMesh!=nullptr && i.boughPage==nullptr && (i.mat.alpha==Material::Solid || i.mat.alpha==Material::AlphaTest) &&

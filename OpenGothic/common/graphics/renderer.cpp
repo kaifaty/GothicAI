@@ -54,6 +54,10 @@ float    Renderer::benchDofStrength     = 1.f;
 int32_t  Renderer::benchSkinSss         = -1;
 float    Renderer::benchSkinSssWidthCm  = 2.6f;
 float    Renderer::benchSkinSssStrength = 1.f;
+float    Renderer::benchRain            = -1.f;
+float    Renderer::benchWetness         = -1.f;
+int32_t  Renderer::benchParallax        = -1;
+float    Renderer::benchParallaxScaleMul = 1.f;
 
 Renderer::Renderer() {
   auto& device = Resources::device();
@@ -568,6 +572,30 @@ void Renderer::setupSettings() {
            fromEnv ? " by OPENGOTHIC_SKIN_SSS" : " by [INTERNAL] skinSss");
   }
 
+  // rain wet surfaces & puddles (graphics/wetness.h): [INTERNAL] rainWetness=1 (0 turns off), OPENGOTHIC_RAIN_WETNESS wins
+  settings.rainWetnessEnabled = true;
+  {
+    const auto iniWet = ::Settings::getS("INTERNAL", "rainWetness");
+    if(!iniWet.empty())
+      Wetness::parseSwitch(iniWet, settings.rainWetnessEnabled);
+    const char* envWet = std::getenv("OPENGOTHIC_RAIN_WETNESS");
+    const bool  fromEnv = envWet!=nullptr && *envWet!='\0' && Wetness::parseSwitch(envWet, settings.rainWetnessEnabled);
+    Log::i("render: rain wetness = ", settings.rainWetnessEnabled ? "on" : "off",
+           fromEnv ? " by OPENGOTHIC_RAIN_WETNESS" : " by [INTERNAL] rainWetness");
+  }
+
+  // height-map parallax occlusion mapping (graphics/parallax.h, step D4): [INTERNAL] parallax=1, OPENGOTHIC_PARALLAX wins
+  settings.parallaxEnabled = true;
+  {
+    const auto iniPom = ::Settings::getS("INTERNAL", "parallax");
+    if(!iniPom.empty())
+      Parallax::parseSwitch(iniPom, settings.parallaxEnabled);
+    const char* envPom = std::getenv("OPENGOTHIC_PARALLAX");
+    const bool  fromEnv = envPom!=nullptr && *envPom!='\0' && Parallax::parseSwitch(envPom, settings.parallaxEnabled);
+    Log::i("render: parallax = ", settings.parallaxEnabled ? "on" : "off",
+           fromEnv ? " by OPENGOTHIC_PARALLAX" : " by [INTERNAL] parallax");
+  }
+
   Log::i("render: ray query = ", int(Shaders::options().doRayQuery), ", meshlets = ", int(Shaders::options().doMeshShading),
          ", gi = ", int(settings.giMethod), ", aa = ", settings.aaEnabled ? int(::Settings::options().aaPreset) : 0,
          ", bloom = ", int(settings.bloomEnabled), ", glare = ", settings.bloomGlare, " from ", settings.bloomGlareFrom,
@@ -609,6 +637,8 @@ void Renderer::onWorldChanged() {
   treeHistory.valid   = false;
   boughHiZDiag.valid  = false;
   gi.resetHistory      = true;
+  wet.state            = Wetness::State{};
+  wet.lastTick         = 0;
   resetSkyFog();
   }
 
@@ -891,6 +921,9 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
   gbufNormal    = device.attachment(TextureFormat::R32U, w,h);
   if(Shaders::options().doMaterialMaps)
     gbufOrm = device.attachment(TextureFormat::RGBA8, w,h);
+  wet.diffuse = Attachment();
+  wet.normal  = Attachment();
+  wet.orm     = Attachment();
   // RG16F is a required colour attachment format in Vulkan and Metal; the wider one only where a device lacks it
   const bool rg16f = device.properties().hasAttachFormat(TextureFormat::RG16F);
   gbufMotion    = device.attachment(rg16f ? TextureFormat::RG16F : TextureFormat::RGBA16F, w,h);
@@ -1051,16 +1084,46 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
   wview.setVsmLampSides(!Shaders::options().doMeshShading ? 1u : (benchVsmLampSides!=0 ? benchVsmLampSides : settings.vsmLampSides));
 
   wview.setVsmStudy(benchVsmStudy);
+  // Rain wetness & puddle state (0.000 ms GPU when dry; runs deferred WetSurfaces pass when wetness > 0.001).
+  {
+    const bool allowWet = settings.rainWetnessEnabled && !captureLandscapeDepth && !settings.pathTraceEnabled &&
+                          treeProbe==nullptr;
+    if(!allowWet) {
+      wet.state           = Wetness::State{};
+      wet.activeThisFrame = false;
+      } else if(benchRain>=0.f || benchWetness>=0.f) {
+      const float r = benchRain>=0.f ? benchRain : GameServices::inst().worldRainIntensity();
+      wet.state           = Wetness::makeInstant(r, benchWetness);
+      wet.activeThisFrame = wet.state.wetness > 0.001f;
+      } else {
+      const float targetRain = GameServices::inst().worldRainIntensity();
+      const float dtSec      = (wet.lastTick==0 || tickCount<wet.lastTick)
+                                   ? 0.f
+                                   : std::min(float(tickCount - wet.lastTick) * 0.001f, 1.f);
+      Wetness::step(wet.state, dtSec, targetRain, wview.mainLight().dir().y);
+      wet.activeThisFrame = wet.state.wetness > 0.001f;
+      }
+    wet.lastTick = tickCount;
+    wet.timeMs   = tickCount;
+    }
+
+  // Height-map Parallax Occlusion Mapping (step D4): toggled live via VF2_PARALLAX & pomParams.x.
+  {
+    const bool  pomOn    = (benchParallax>=0) ? (benchParallax!=0) : settings.parallaxEnabled;
+    const float pomScale = (benchParallax>=0) ? benchParallaxScaleMul : 1.f;
+    wview.setParallax(pomOn && !captureLandscapeDepth, pomScale);
+    }
+
   {
     const auto requestedRefl = (benchReflectionsMode>=0 && benchReflectionsMode<=int32_t(Reflections::Mode::Hybrid))
                                  ? Reflections::Mode(benchReflectionsMode)
                                  : settings.reflectionsMode;
     const bool hasRt         = Shaders::options().doRayQuery && !wview.sceneGlobals().rtScene.tlas.isEmpty();
+    const bool hasOrm        = hasActiveOrm();
     const auto reflMode      = Reflections::resolveMode(requestedRefl, hasRt, settings.zEnvMappingEnabled);
-    const bool probeSpecular = (reflMode!=Reflections::Mode::Sky) && settings.giMethod==GiMethod::Probes &&
-                               Shaders::options().doMaterialMaps;
+    const bool probeSpecular = (reflMode!=Reflections::Mode::Sky) && settings.giMethod==GiMethod::Probes && hasOrm;
     const bool surfaceReflOn = (reflMode==Reflections::Mode::Rt || reflMode==Reflections::Mode::Hybrid) &&
-                               hasRt && Shaders::options().doMaterialMaps && !captureLandscapeDepth;
+                               hasRt && hasOrm && !captureLandscapeDepth;
     wview.setReflectionsFlags(probeSpecular, surfaceReflOn);
     surfaceRefl.activeThisFrame = surfaceReflOn;
     if(!surfaceReflOn)
@@ -1251,6 +1314,8 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   if(bloodReady)
     blood.draw(cmd, fId, wview.sceneGlobals(), gbufDiffuse, Shaders::options().doMaterialMaps ? &gbufOrm : nullptr,
                gbufNormal, zbuffer);
+  if(wet.activeThisFrame)
+    drawWetSurfaces(cmd, wview);
   const auto grassStudy = taa.shot && Shaders::options().doMaterialMaps ? GrassContact::study() : GrassContact::None;
   const bool grassRay = Shaders::options().doMaterialMaps && wview.sceneGlobals().grassContactActive();
   const bool useGrassMask = grassRay && GrassContact::maskEnabled();
@@ -1587,7 +1652,7 @@ void Renderer::drawSurfaceReflections(Encoder<CommandBuffer>& cmd, const WorldVi
   const auto& scene     = wview.sceneGlobals();
   const bool  hasRt     = Shaders::options().doRayQuery && !scene.rtScene.tlas.isEmpty();
   const auto  mode      = Reflections::resolveMode(requested, hasRt, settings.zEnvMappingEnabled);
-  if(!hasRt || !Shaders::options().doMaterialMaps ||
+  if(!hasRt || !hasActiveOrm() ||
      (mode!=Reflections::Mode::Rt && mode!=Reflections::Mode::Hybrid)) {
     surfaceRefl.valid = false;
     return;
@@ -1598,7 +1663,10 @@ void Renderer::drawSurfaceReflections(Encoder<CommandBuffer>& cmd, const WorldVi
                      !gi.probes.isEmpty() && !gi.probesLighting.isEmpty();
   const RenderPipeline& tracePso = useGi ? shaders.surfaceReflectionRT : shaders.surfaceReflectionRTNoGi;
 
-  const Size sz      = gbufDiffuse.size();
+  const auto& gDiff  = activeGbufDiffuse();
+  const auto& gNorm  = activeGbufNormal();
+  const auto& gOrm   = activeGbufOrm();
+  const Size  sz     = gDiff.size();
   const bool resized = surfaceRefl.history[0].size()!=sz || surfaceRefl.history[1].size()!=sz;
   // Reuse waterRefl.raw as transient Pass-1 target: drawReflections clears it later after drawGWater.
   auto& raw   = usesAttachment(waterRefl.raw,          TextureFormat::RGBA16F, sz);
@@ -1614,9 +1682,9 @@ void Renderer::drawSurfaceReflections(Encoder<CommandBuffer>& cmd, const WorldVi
   cmd.setPushData(push);
   cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Main]);
   cmd.setBinding(1,  sceneOpaque, Sampler::bilinear(ClampMode::ClampToEdge));
-  cmd.setBinding(2,  gbufDiffuse, Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(3,  gbufOrm,     Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(4,  gbufNormal,  Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(2,  gDiff,       Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(3,  gOrm,        Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(4,  gNorm,       Sampler::nearest (ClampMode::ClampToEdge));
   cmd.setBinding(5,  zbuffer,     Sampler::nearest (ClampMode::ClampToEdge));
   cmd.setBinding(6,  scene.rtScene.tlas);
   cmd.setBinding(7,  Sampler::bilinear());
@@ -1663,9 +1731,9 @@ void Renderer::drawSurfaceReflections(Encoder<CommandBuffer>& cmd, const WorldVi
   cmd.setPushData(taaPush);
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
   cmd.setBinding(1, raw,         Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(2, gbufDiffuse, Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(3, gbufOrm,     Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(4, gbufNormal,  Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(2, gDiff,       Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(3, gOrm,        Sampler::nearest (ClampMode::ClampToEdge));
+  cmd.setBinding(4, gNorm,       Sampler::nearest (ClampMode::ClampToEdge));
   cmd.setBinding(5, zbuffer,     Sampler::nearest (ClampMode::ClampToEdge));
   cmd.setBinding(6, prevHist,    Sampler::bilinear(ClampMode::ClampToEdge));
   cmd.setBinding(7, gbufMotion,  Sampler::nearest (ClampMode::ClampToEdge));
@@ -1680,9 +1748,9 @@ void Renderer::drawSurfaceReflections(Encoder<CommandBuffer>& cmd, const WorldVi
   cmd.setDebugMarker("SurfaceRefl-apply");
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
   cmd.setBinding(1, nextHist,    Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(2, gbufDiffuse, Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(3, gbufOrm,     Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(4, gbufNormal,  Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, gDiff,       Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(3, gOrm,        Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(4, gNorm,       Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setBinding(5, zbuffer,     Sampler::nearest(ClampMode::ClampToEdge));
   if(ContactAo::enabled() && !ssao.ssaoBlur.isEmpty())
     cmd.setBinding(6, ssao.ssaoBlur, Sampler::nearest(ClampMode::ClampToEdge));
@@ -1864,22 +1932,27 @@ void Renderer::drawShadowResolve(Encoder<CommandBuffer>& cmd, const WorldView& w
     return;
 
   auto& scene = wview.sceneGlobals();
+  const bool useOrm = hasActiveOrm();
+  const bool wetOrm = wet.activeThisFrame && !Shaders::options().doMaterialMaps;
   cmd.setDebugMarker(settings.vsmEnabled ? "DirectSunLight-VSM" : "DirectSunLight");
 
   struct Push { Vec3 originLwc; float vsmMipBias; uint32_t grassContactStudy; uint32_t useGrassContactMask; };
   const Push push = {scene.originLwc, settings.vsmMipBias, grassContactStudy, useGrassContactMask ? 1u : 0u};
   cmd.setPushData(&push, sizeof(push));
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, gbufDiffuse, Sampler::nearest());
-  cmd.setBinding(2, gbufNormal,  Sampler::nearest());
-  cmd.setBinding(3, zbuffer,     Sampler::nearest());
-  if(Shaders::options().doMaterialMaps) {
-    cmd.setBinding(12, gbufOrm, Sampler::nearest());
-    cmd.setBinding(13, useGrassContactMask ? grassContactMask : Resources::fallbackImage(), Sampler::nearest());
+  cmd.setBinding(1, activeGbufDiffuse(), Sampler::nearest());
+  cmd.setBinding(2, activeGbufNormal(),  Sampler::nearest());
+  cmd.setBinding(3, zbuffer,             Sampler::nearest());
+  if(useOrm) {
+    cmd.setBinding(12, activeGbufOrm(), Sampler::nearest());
+    cmd.setBinding(13, (Shaders::options().doMaterialMaps && useGrassContactMask) ? grassContactMask : Resources::fallbackImage(), Sampler::nearest());
     }
+  const RenderPipeline* pso = shadow.directLightPso;
   if(shadow.directLightPso==&shaders.vsmDirectLight) {
     cmd.setBinding(4, vsm.pageTbl);
     cmd.setBinding(6, vsm.pageData);
+    if(wetOrm)
+      pso = &shaders.vsmDirectLightWet;
     }
   else if(shadow.directLightPso==&shaders.directLightRq) {
     for(size_t r=0; r<Resources::ShadowLayers; ++r) {
@@ -1893,6 +1966,8 @@ void Renderer::drawShadowResolve(Encoder<CommandBuffer>& cmd, const WorldView& w
     cmd.setBinding(9, scene.rtScene.vbo);
     cmd.setBinding(10,scene.rtScene.ibo);
     cmd.setBinding(11,scene.rtScene.rtDesc);
+    if(wetOrm)
+      pso = &shaders.directLightRqWet;
     }
   else {
     for(size_t r=0; r<Resources::ShadowLayers; ++r) {
@@ -1900,9 +1975,11 @@ void Renderer::drawShadowResolve(Encoder<CommandBuffer>& cmd, const WorldView& w
         continue;
       cmd.setBinding(4+r, shadowMap[r], Resources::shadowSampler());
       }
+    if(wetOrm)
+      pso = (shadow.directLightPso==&shaders.directLightSh) ? &shaders.directLightShWet : &shaders.directLightWet;
     }
 
-  cmd.setPipeline(*shadow.directLightPso);
+  cmd.setPipeline(*pso);
   cmd.draw(nullptr, 0, 3);
   }
 
@@ -1912,21 +1989,30 @@ void Renderer::drawLights(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
     return;
 
   auto& scene   = wview.sceneGlobals();
+  const bool useOrm = hasActiveOrm();
+  const bool wetOrm = wet.activeThisFrame && !Shaders::options().doMaterialMaps;
   cmd.setDebugMarker("Point lights");
 
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, gbufDiffuse, Sampler::nearest());
-  cmd.setBinding(2, gbufNormal,  Sampler::nearest());
-  cmd.setBinding(3, zbuffer,     Sampler::nearest());
+  cmd.setBinding(1, activeGbufDiffuse(), Sampler::nearest());
+  cmd.setBinding(2, activeGbufNormal(),  Sampler::nearest());
+  cmd.setBinding(3, zbuffer,             Sampler::nearest());
   cmd.setBinding(4, wview.lights().lightsSsbo());
-  if(Shaders::options().doMaterialMaps)
-    cmd.setBinding(12, gbufOrm, Sampler::nearest());
+  if(useOrm)
+    cmd.setBinding(12, activeGbufOrm(), Sampler::nearest());
   for(size_t i=0; i<LightGroup::MaxCookies; ++i)
     cmd.setBinding(13+i, wview.lights().publishedCookie(i), Sampler::bilinear()); // u is the azimuth: it wraps
+  const RenderPipeline* pso = lights.directLightPso;
   if(lights.directLightPso==&shaders.lightsVsm || lights.directLightPso==&shaders.lightsVsmHard ||
      lights.directLightPso==&shaders.lightsVsmProbe) {
     cmd.setBinding(5, vsm.pageTblOmni);
     cmd.setBinding(6, vsm.pageData, Sampler::nearest(ClampMode::ClampToEdge)); // textureGather inside a face block
+    if(wetOrm) {
+      if(lights.directLightPso==&shaders.lightsVsmHard)
+        pso = &shaders.lightsVsmHardWet;
+      else if(lights.directLightPso==&shaders.lightsVsm)
+        pso = &shaders.lightsVsmWet;
+      }
     }
   if(lights.directLightPso==&shaders.lightsRq) {
     cmd.setBinding(6, scene.rtScene.tlas);
@@ -1935,7 +2021,11 @@ void Renderer::drawLights(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
     cmd.setBinding(9, scene.rtScene.vbo);
     cmd.setBinding(10,scene.rtScene.ibo);
     cmd.setBinding(11,scene.rtScene.rtDesc);
+    if(wetOrm)
+      pso = &shaders.lightsRqWet;
     }
+  if(wetOrm && lights.directLightPso==&shaders.lights)
+    pso = &shaders.lightsWet;
 
   auto& ibo  = Resources::cubeIbo();
   struct Push {
@@ -1957,7 +2047,7 @@ void Renderer::drawLights(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
   if(lights.directLightPso==&shaders.lightsVsmProbe)
     cmd.setPushData(&push, sizeof(push)); else
     cmd.setPushData(&push.originLwc, sizeof(push.originLwc));
-  cmd.setPipeline(*lights.directLightPso);
+  cmd.setPipeline(*pso);
   cmd.draw(nullptr,ibo, 0,ibo.size(), 0,wview.lights().publishedCount());
   }
 

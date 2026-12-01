@@ -271,6 +271,7 @@ class Gothic final : public GameServices, public GameHost {
     const Def::SoundEffect& soundEffect(std::string_view name) const override;
     int64_t worldTime() const override;
     uint64_t worldTickCount() const override;
+    float worldRainIntensity() const override;
     DynamicWorld* physicsWorld() const override;
 
   private:

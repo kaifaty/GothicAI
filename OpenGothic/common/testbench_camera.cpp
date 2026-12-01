@@ -970,6 +970,34 @@ bool cameraCommand(const CameraContext& ctx,const std::string& line,const std::v
       Renderer::benchSkinSssStrength = a.size()>3 ? std::clamp(num(a, 3, 1.f), 0.f, 2.f) : 1.f;
       }
     }
+  else if(c=="rain" && a.size()>1) {
+    // rain <0..1|off|light|heavy|default>: live rain intensity & wetness override for A/B bench shots
+    float lvl = 0.f;
+    if(a[1]=="default")
+      Renderer::benchRain = -1.f;
+    else if(Wetness::parseLevel(a[1], lvl))
+      Renderer::benchRain = lvl;
+    }
+  else if(c=="wet" && a.size()>1) {
+    // wet <0..1|off|light|heavy|default>: direct surface wetness override (e.g. `rain 0` + `wet 1` for still puddles)
+    float lvl = 0.f;
+    if(a[1]=="default")
+      Renderer::benchWetness = -1.f;
+    else if(Wetness::parseLevel(a[1], lvl))
+      Renderer::benchWetness = lvl;
+    }
+  else if(c=="pom" && a.size()>1) {
+    // pom off|on|default [scaleMul]: live height-map POM toggle & scale multiplier for A/B bench shots
+    bool on = true;
+    if(a[1]=="default") {
+      Renderer::benchParallax         = -1;
+      Renderer::benchParallaxScaleMul = 1.f;
+      }
+    else if(Parallax::parseSwitch(a[1], on)) {
+      Renderer::benchParallax         = on ? 1 : 0;
+      Renderer::benchParallaxScaleMul = a.size()>2 ? std::clamp(num(a, 2, 1.f), 0.f, 4.f) : 1.f;
+      }
+    }
   else if(c=="slowmo") {
     // slowmo <k>: the game runs k times slower than the video (1: normal); the game's sound is not recorded
     // while slowed (silence keeps the sound in step with the picture)

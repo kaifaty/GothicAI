@@ -263,6 +263,51 @@ void Resources::indexMaterialMaps() {
       else
         maps.skin = skin->value.GetBool();
       }
+    // Height-map Parallax Occlusion Mapping (step D4, reports/render-features/2026-12-01-wet-pom/README.md):
+    // `"parallax": 0.03`, `"parallax": true`, or `"parallax": {"scale": 0.03, "source": "alpha"|"ao"}`.
+    // Height lives in ORM.a (DXT5, mutually exclusive with emissive) or optionally ORM.r (AO).
+    if(const auto parallax = entry.value.FindMember("parallax"); parallax!=entry.value.MemberEnd()) {
+      Parallax::Params p;
+      bool ok = true;
+      if(parallax->value.IsBool()) {
+        p.scale = parallax->value.GetBool() ? Parallax::DefaultScale : 0.f;
+        } else if(parallax->value.IsNumber()) {
+        const double v = parallax->value.GetDouble();
+        if(!std::isfinite(v) || v<0.0 || v>double(Parallax::MaxScale))
+          ok = false;
+        else
+          p.scale = float(v);
+        } else if(parallax->value.IsObject()) {
+        p.scale = Parallax::DefaultScale;
+        if(const auto s = parallax->value.FindMember("scale"); s!=parallax->value.MemberEnd()) {
+          if(!s->value.IsNumber() || !std::isfinite(s->value.GetDouble()) ||
+             s->value.GetDouble()<0.0 || s->value.GetDouble()>double(Parallax::MaxScale))
+            ok = false;
+          else
+            p.scale = float(s->value.GetDouble());
+          }
+        if(const auto src = parallax->value.FindMember("source"); src!=parallax->value.MemberEnd()) {
+          if(!src->value.IsString()) {
+            ok = false;
+            } else {
+            const std::string_view sv(src->value.GetString(), src->value.GetStringLength());
+            if(sv=="alpha" || sv=="orm_a")
+              p.source = Parallax::Source::Alpha;
+            else if(sv=="ao" || sv=="orm_r")
+              p.source = Parallax::Source::Ao;
+            else
+              ok = false;
+            }
+          }
+        } else {
+        ok = false;
+        }
+      if(!ok || (p.scale>0.f && maps.orm.empty()) ||
+         (p.scale>0.f && p.source==Parallax::Source::Alpha && maps.emissive>0.f))
+        valid = false;
+      else
+        maps.parallax = p;
+      }
     // Both sides of an object's mesh (reports/engine/2026-11-16-modern-trees/two-sided.md): "same" keeps the vertex
     // normal on the side away from the winding, "flip" turns it to the eye; a card is then listed once
     if(const auto sides = entry.value.FindMember("two_sided"); sides!=entry.value.MemberEnd()) {
@@ -1475,6 +1520,7 @@ Resources::MaterialMaps Resources::loadMaterialMaps(std::string_view name) {
   ret.strand = files.strand;
   ret.eye = files.eye;
   ret.skin = files.skin;
+  ret.parallax = files.parallax;
   ret.foliage = files.foliage;
   ret.twoSided = files.twoSided;
   ret.grass = files.grass;

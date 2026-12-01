@@ -39,6 +39,8 @@ class Marvin {
       // game
       C_ToggleDesktop,
       C_ToggleTime,
+      C_StartRain,
+      C_StopRain,
       C_TimeMultiplyer,
       C_TimeRealtime,
       // npc

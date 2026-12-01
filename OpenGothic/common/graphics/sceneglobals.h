@@ -54,6 +54,7 @@ class SceneGlobals final {
     // UboGlobal::viewFlags2, as VF2_* in scene.glsl
     enum ViewFlag2 : uint32_t {
       VF2_SKIN_SSS = 0x1,
+      VF2_PARALLAX = 0x2,
       };
 
     static bool isShadowView(VisCamera v);
@@ -93,6 +94,8 @@ class SceneGlobals final {
     void setReflectionsFlags(bool probeSpecular, bool surfaceRefl);
     // Human skin subsurface scattering + dual-lobe sebum specular (graphics/skinsss.h)
     void setSkinSss(bool enabled);
+    // Height-map Parallax Occlusion Mapping (graphics/parallax.h, step D4)
+    void setParallax(bool enabled, float scaleMul = 1.f);
 
     void setTime(uint64_t time);
     void commitUbo(uint8_t fId);
@@ -238,6 +241,7 @@ class SceneGlobals final {
       alignas(16) uint32_t            grassGroundParts = 0;
       uint32_t                        viewFlags2       = 0; // VF2_* of scene.glsl (shares padding slot before vsmPageOrigin)
       Tempest::Point                  vsmPageOrigin    = {}; // mip-0 world-grid page origin (VsmSunGrid)
+      Tempest::Vec4                   pomParams        = {1.f, 0.f, 0.f, 0.f}; // x: POM scale multiplier
       };
 
     Tempest::UniformBuffer<UboGlobal> uboGlobalPf[Resources::MaxFramesInFlight][V_Count];
