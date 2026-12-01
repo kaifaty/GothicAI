@@ -65,7 +65,9 @@ auto GameScript::createNpc(Npc& owner, size_t instance, std::string_view waypoin
   npc->user_ptr = &owner;
   npc->id = int32_t(instance & 0x7FFFFFFF);
   npc->wp = std::string(waypoint);
-  kind = npc->symbol_index();
+  // Expose the instance symbol before running the script constructor so Mdl_SetVisualBody
+  // can resolve custom character heads and GRM2 hair during new-game NPC creation.
+  kind = (instance!=size_t(-1) && instance<=UINT32_MAX) ? uint32_t(instance) : npc->symbol_index();
   if(instance!=size_t(-1))
     initializeInstanceNpc(npc,instance);
   kind = npc->symbol_index();
