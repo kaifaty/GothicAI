@@ -284,6 +284,15 @@ void SceneGlobals::setParallax(bool enabled, float scaleMul) {
   uboGlobalCpu.pomParams.x = std::clamp(scaleMul, 0.f, 4.f);
   }
 
+void SceneGlobals::setClouds(const Tempest::Vec4& params, const Tempest::Vec4& wind) {
+  static_assert(offsetof(UboGlobal, cloudParams)==offsetof(UboGlobal, pomParams)+16,
+                "std140: vec4 cloudParams follows pomParams at 16-byte alignment");
+  static_assert(offsetof(UboGlobal, cloudWind)==offsetof(UboGlobal, cloudParams)+16,
+                "std140: vec4 cloudWind follows cloudParams at 16-byte alignment");
+  uboGlobalCpu.cloudParams = params;
+  uboGlobalCpu.cloudWind   = wind;
+  }
+
 void SceneGlobals::setUnderWater(bool w) {
   uboGlobalCpu.underWater = w ? 1 : 0;
   }

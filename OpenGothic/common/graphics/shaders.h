@@ -92,6 +92,8 @@ class Shaders {
     Tempest::ComputePipeline hairSim;
     Tempest::RenderPipeline  sun;
     Tempest::ComputePipeline cloudsLut, fogOcclusion, fogOcclusionEmpty;
+    Tempest::ComputePipeline cloudShapeGen, cloudDetailGen, cloudWeatherGen;
+    Tempest::RenderPipeline  cloudMarch, cloudResolve;
     Tempest::ComputePipeline fogViewLut3d, fogViewLutSep;
     Tempest::ComputePipeline skyExposure;
     Tempest::ComputePipeline eyeMeter;

@@ -42,11 +42,21 @@ float tStep(int i, int steps) {
   return t;
   }
 
+vec3 stormFogTint(vec3 c, float storm) {
+  if(storm <= 0.001)
+    return c;
+  const float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  return mix(c, vec3(lum) * vec3(0.92, 0.96, 1.03), storm * 0.55) * mix(1.0, 0.65, storm);
+  }
+
 void raymarchScattering(vec3 pos, vec3 rayDir, vec3 sunDir, float tMax, float airEnd, int numScatteringSteps) {
   const float cosTheta      = dot(rayDir, sunDir);
   const float phaseMie      = miePhase(cosTheta);
   const float phaseRayleigh = rayleighPhase(-cosTheta);
-  const float clouds        = textureLod(cloudsLUT, vec2(scene.isNight,0), 0).a;
+  const float baseClouds    = textureLod(cloudsLUT, vec2(scene.isNight,0), 0).a;
+  const float storm         = scene.cloudParams.z * scene.cloudParams.w;
+  // Match sky_view_lut.frag storm haze so horizon mist transitions seamlessly into storm clouds.
+  const float clouds        = clamp(mix(baseClouds, max(baseClouds, 0.24), storm), 0.0, 0.50);
 
   vec3  transmittance   = vec3(1.0);
 #if defined(SEPARABLE)
@@ -101,9 +111,9 @@ void raymarchScattering(vec3 pos, vec3 rayDir, vec3 sunDir, float tMax, float ai
     transmittance  *= transmittanceSmp;
 
 #if defined(SEPARABLE)
-    store(ivec3(gl_GlobalInvocationID.xy,i), scatteredDir, scatteredMs, transmittance);
+    store(ivec3(gl_GlobalInvocationID.xy,i), stormFogTint(scatteredDir, storm), stormFogTint(scatteredMs, storm), transmittance);
 #else
-    store(ivec3(gl_GlobalInvocationID.xy,i), scatteredLight, transmittance);
+    store(ivec3(gl_GlobalInvocationID.xy,i), stormFogTint(scatteredLight, storm), transmittance);
 #endif
     }
   }

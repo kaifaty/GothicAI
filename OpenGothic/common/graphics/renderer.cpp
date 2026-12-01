@@ -60,6 +60,8 @@ int32_t  Renderer::benchParallax        = -1;
 float    Renderer::benchParallaxScaleMul = 1.f;
 int32_t  Renderer::benchVolumetricLights = -1;
 float    Renderer::benchVolumetricScale  = 1.f;
+int32_t  Renderer::benchVolumetricClouds = -1;
+float    Renderer::benchCloudCoverage    = -1.f;
 
 Renderer::Renderer() {
   auto& device = Resources::device();
@@ -610,6 +612,18 @@ void Renderer::setupSettings() {
            fromEnv ? " by OPENGOTHIC_VOLUMETRIC_LIGHTS" : " by [INTERNAL] volumetricLights");
   }
 
+  // volumetric 3D clouds, ground shadows & storm sky (graphics/volumetricclouds.h): [INTERNAL] volumetricClouds=1
+  settings.volumetricCloudsEnabled = true;
+  {
+    const auto iniCld = ::Settings::getS("INTERNAL", "volumetricClouds");
+    if(!iniCld.empty())
+      VolumetricClouds::parseSwitch(iniCld, settings.volumetricCloudsEnabled);
+    const char* envCld = std::getenv("OPENGOTHIC_VOLUMETRIC_CLOUDS");
+    const bool  fromEnv = envCld!=nullptr && *envCld!='\0' && VolumetricClouds::parseSwitch(envCld, settings.volumetricCloudsEnabled);
+    Log::i("render: volumetric clouds = ", settings.volumetricCloudsEnabled ? "on" : "off",
+           fromEnv ? " by OPENGOTHIC_VOLUMETRIC_CLOUDS" : " by [INTERNAL] volumetricClouds");
+  }
+
   Log::i("render: ray query = ", int(Shaders::options().doRayQuery), ", meshlets = ", int(Shaders::options().doMeshShading),
          ", gi = ", int(settings.giMethod), ", aa = ", settings.aaEnabled ? int(::Settings::options().aaPreset) : 0,
          ", bloom = ", int(settings.bloomEnabled), ", glare = ", settings.bloomGlare, " from ", settings.bloomGlareFrom,
@@ -674,6 +688,9 @@ void Renderer::resetViewHistory() {
   ssao.valid = false;
   waterRefl.valid   = false;
   surfaceRefl.valid = false;
+  sky.cloudValid    = false;
+  sky.cloudFrame    = 0;
+  sky.cloudCur      = 0;
   camHistory.hasCur = false;
   treeHistory.valid = false;
   boughHiZDiag.valid = false;
@@ -940,6 +957,10 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
   wet.orm     = Attachment();
   sky.volLight = Attachment();
   worldDecals.resetAttachments();
+  sky.cloudRaw        = Attachment();
+  sky.cloudHistory[0] = Attachment();
+  sky.cloudHistory[1] = Attachment();
+  sky.cloudValid      = false;
   // RG16F is a required colour attachment format in Vulkan and Metal; the wider one only where a device lacks it
   const bool rg16f = device.properties().hasAttachFormat(TextureFormat::RG16F);
   gbufMotion    = device.attachment(rg16f ? TextureFormat::RG16F : TextureFormat::RGBA16F, w,h);
@@ -989,6 +1010,7 @@ void Renderer::prepareScene(Attachment& result, Encoder<CommandBuffer>& cmd, uin
     taa.valid = false;
   waterRefl.valid   = false;
   surfaceRefl.valid = false; // a video or no world: the next world frame starts over
+    sky.cloudValid    = false;
     boughHiZDiag.valid = false;
     }
   }
@@ -1134,6 +1156,30 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
     const bool  pomOn    = (benchParallax>=0) ? (benchParallax!=0) : settings.parallaxEnabled;
     const float pomScale = (benchParallax>=0) ? benchParallaxScaleMul : 1.f;
     wview.setParallax(pomOn && !captureLandscapeDepth, pomScale);
+    }
+
+  // Volumetric 3D clouds, ground cloud shadows & rain/storm sky (Stage 6 / B8).
+  {
+    const bool  cloudsOn  = (benchVolumetricClouds>=0) ? (benchVolumetricClouds!=0) : settings.volumetricCloudsEnabled;
+    const bool  allowCld  = cloudsOn && !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr;
+    const float rainLevel = benchRain>=0.f ? benchRain : GameServices::inst().worldRainIntensity();
+    const float covOver   = (benchVolumetricClouds>=0) ? benchCloudCoverage : -1.f;
+    const auto  cp        = VolumetricClouds::evaluate(allowCld, rainLevel, wet.state.wetness, covOver, tickCount);
+    wview.setClouds(cp.cloudParams, cp.cloudWind);
+    if(allowCld) {
+      if(sky.lastCloudCoverage>=0.f &&
+         (std::abs(cp.cloudParams.x - sky.lastCloudCoverage) > 0.04f ||
+          std::abs(cp.cloudParams.z - sky.lastCloudStorm)    > 0.04f)) {
+        sky.cloudValid = false;
+        }
+      sky.lastCloudCoverage = cp.cloudParams.x;
+      sky.lastCloudStorm    = cp.cloudParams.z;
+      } else {
+      sky.cloudValid        = false;
+      sky.lastCloudCoverage = -1.f;
+      sky.lastCloudStorm    = -1.f;
+      }
+    sky.cloudsActiveThisFrame = allowCld;
     }
 
   {
@@ -1375,6 +1421,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   { FrameProfile::Scope z(FrameProfile::Zone::LightingPrep);
   prepareFogSkyVis(cmd, wview);
   prepareFog (cmd, wview);
+  prepareClouds(cmd, wview);
   prepareGi  (cmd, fId, wview);
   prepareSurfels(cmd, wview);
     }
@@ -1980,6 +2027,10 @@ void Renderer::drawShadowResolve(Encoder<CommandBuffer>& cmd, const WorldView& w
     cmd.setBinding(12, activeGbufOrm(), Sampler::nearest());
     cmd.setBinding(13, (Shaders::options().doMaterialMaps && useGrassContactMask) ? grassContactMask : Resources::fallbackImage(), Sampler::nearest());
     }
+  if(!sky.cloudWeather2D.isEmpty())
+    cmd.setBinding(14, sky.cloudWeather2D, Sampler::bilinear());
+  else
+    cmd.setBinding(14, Resources::fallbackBlack(), Sampler::bilinear());
   const RenderPipeline* pso = shadow.directLightPso;
   if(shadow.directLightPso==&shaders.vsmDirectLight) {
     cmd.setBinding(4, vsm.pageTbl);

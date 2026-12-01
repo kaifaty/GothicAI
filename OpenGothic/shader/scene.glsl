@@ -82,6 +82,8 @@ struct SceneDesc {
   uint  viewFlags2;       // VF2_* below (viewFlags bits 16..31 belong to Grass::Part)
   ivec2 vsmPageOrigin;    // VsmSunGrid: mip-0 world-grid page origin for per-mip sun page alignment
   vec4  pomParams;        // x: POM scale multiplier (default 1.0, bench `pom on <scaleMul>`), yzw: reserved
+  vec4  cloudParams;      // x: coverage [0..1], y: sigma_t (1/m), z: stormFactor [0..1], w: enabled (1 or 0)
+  vec4  cloudWind;        // xy: world-space cloud scroll offset (meters), z: baseHeightM, w: topHeightM
   };
 
 // bench `vsm study <bits>`: the shadow test on a mesh's facets (reports/render-features/2026-11-11-facet-shards)

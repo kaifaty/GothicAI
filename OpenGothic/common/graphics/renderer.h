@@ -20,6 +20,7 @@
 #include "wetness.h"
 #include "parallax.h"
 #include "volumetriclights.h"
+#include "volumetricclouds.h"
 #include "reflections.h"
 #include "eyeadaptation.h"
 #include "hizhistoryverify.h"
@@ -64,6 +65,9 @@ class Renderer final {
     // bench `volfog off|on|default [densityMul]`: live volumetric point lights override (-1: setting)
     static int32_t  benchVolumetricLights;
     static float    benchVolumetricScale;
+    // bench `clouds off|on|default [coverage]`: live volumetric 3D clouds override (-1: setting / auto)
+    static int32_t  benchVolumetricClouds;
+    static float    benchCloudCoverage;
 
     void drawScene(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
                    bool sceneActive);
@@ -155,6 +159,7 @@ class Renderer final {
     void resetSkyFog();
 
     void prepareSky       (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
+    void prepareClouds    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
     void prepareSSAO      (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
     void prepareFog       (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
     void prepareIrradiance(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview);
@@ -327,6 +332,7 @@ class Renderer final {
       bool           rainWetnessEnabled      = true;
       bool           parallaxEnabled         = true;
       bool           volumetricLightsEnabled = true;
+      bool           volumetricCloudsEnabled = true;
       Reflections::Mode reflectionsMode = Reflections::Mode::Auto;
 
       float          sunSize            = 0;
@@ -415,8 +421,17 @@ class Renderer final {
       Tempest::Sampler       sampler = Tempest::Sampler::bilinear();
 
       bool                   lutIsInitialized = false;
+      bool                   cloudNoiseInitialized = false;
       Tempest::Attachment    transLut, multiScatLut, viewLut, viewCldLut;
       Tempest::Attachment    volLight; // half-res volumetric point-light scattering buffer (lazy)
+      Tempest::StorageImage  cloudShape3D, cloudDetail3D, cloudWeather2D;
+      Tempest::Attachment    cloudRaw, cloudHistory[2];
+      uint8_t                cloudCur              = 0;
+      uint32_t               cloudFrame            = 0;
+      bool                   cloudValid            = false;
+      bool                   cloudsActiveThisFrame = false;
+      float                  lastCloudCoverage     = -1.f;
+      float                  lastCloudStorm        = -1.f;
       Tempest::StorageImage  cloudsLut, fogLut3D, fogLut3DMs;
       Tempest::StorageImage  occlusionLut, irradianceLut;
       } sky;

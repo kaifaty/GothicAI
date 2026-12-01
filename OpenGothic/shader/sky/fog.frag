@@ -24,6 +24,7 @@ layout(location = 0) out vec4 outColor;
 #else
 layout(binding = 0) uniform sampler3D fogLut;
 layout(binding = 1) uniform sampler3D fogLutMs;
+layout(binding = 6) uniform sampler2D cloudTex;
 #endif
 
 layout(binding = 2) uniform sampler2D depth;
@@ -222,6 +223,28 @@ vec4 fog(vec2 uv, float z) {
 #endif
 
 #if !defined(GL_COMPUTE_SHADER)
+float sampleCloudSkyTrans(vec2 uv) {
+  const ivec2 sz   = textureSize(cloudTex, 0);
+  const vec2  fpos = uv * vec2(sz) - 0.5;
+  const ivec2 p0   = ivec2(floor(fpos));
+  const vec2  fr   = clamp(fpos - vec2(p0), vec2(0.0), vec2(1.0));
+  const ivec2 maxC = sz - ivec2(1);
+
+  const float a00 = texelFetch(cloudTex, clamp(p0 + ivec2(0, 0), ivec2(0), maxC), 0).a;
+  const float a10 = texelFetch(cloudTex, clamp(p0 + ivec2(1, 0), ivec2(0), maxC), 0).a;
+  const float a01 = texelFetch(cloudTex, clamp(p0 + ivec2(0, 1), ivec2(0), maxC), 0).a;
+  const float a11 = texelFetch(cloudTex, clamp(p0 + ivec2(1, 1), ivec2(0), maxC), 0).a;
+
+  const float w00 = (a00 >= 0.0) ? (1.0 - fr.x) * (1.0 - fr.y) : 0.0;
+  const float w10 = (a10 >= 0.0) ? (      fr.x) * (1.0 - fr.y) : 0.0;
+  const float w01 = (a01 >= 0.0) ? (1.0 - fr.x) * (      fr.y) : 0.0;
+  const float w11 = (a11 >= 0.0) ? (      fr.x) * (      fr.y) : 0.0;
+  const float ws  = w00 + w10 + w01 + w11;
+  if(ws <= 1e-5)
+    return 1.0;
+  return clamp((a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11) / ws, 0.0, 1.0);
+  }
+
 void main_frag() {
   const ivec2 size = textureSize(depth,0);
   inPos = vec2(gl_FragCoord.xy)/vec2(size);
@@ -239,6 +262,10 @@ void main_frag() {
 
   vec3  lum = val.rgb;// - maxVal;
   float tr  = isSky ? 1 : val.a;
+  if(isSky && scene.cloudParams.w > 0.5) {
+    // Match sky.frag: background sky had maxFog*cld.a subtracted; opaque clouds keep their physical radiance.
+    lum *= sampleCloudSkyTrans(uv);
+    }
 
   lum *= scene.GSunIntensity;
   lum *= scene.exposure;

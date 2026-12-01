@@ -1010,6 +1010,18 @@ bool cameraCommand(const CameraContext& ctx,const std::string& line,const std::v
       Renderer::benchVolumetricScale  = a.size()>2 ? std::clamp(num(a, 2, 1.f), 0.f, 6.f) : 1.f;
       }
     }
+  else if(c=="clouds" && a.size()>1) {
+    // clouds off|on|default [coverage]: live volumetric 3D clouds toggle & optional coverage override [0..1]
+    bool on = true;
+    if(a[1]=="default") {
+      Renderer::benchVolumetricClouds = -1;
+      Renderer::benchCloudCoverage    = -1.f;
+      }
+    else if(VolumetricClouds::parseSwitch(a[1], on)) {
+      Renderer::benchVolumetricClouds = on ? 1 : 0;
+      Renderer::benchCloudCoverage    = a.size()>2 ? std::clamp(num(a, 2, -1.f), 0.f, 1.f) : -1.f;
+      }
+    }
   else if(c=="slowmo") {
     // slowmo <k>: the game runs k times slower than the video (1: normal); the game's sound is not recorded
     // while slowed (silence keeps the sound in step with the picture)

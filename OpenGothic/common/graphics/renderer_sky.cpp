@@ -55,6 +55,28 @@ void Renderer::prepareSky(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldVi
   auto& scene   = wview.sceneGlobals();
 
   cmd.setDebugMarker("Sky LUT");
+  if(!sky.cloudNoiseInitialized && !shaders.cloudShapeGen.isEmpty()) {
+    sky.cloudNoiseInitialized = true;
+    auto& device = Resources::device();
+    sky.cloudShape3D   = device.image3d(TextureFormat::RGBA8, 128, 128, 128);
+    sky.cloudDetail3D  = device.image3d(TextureFormat::RGBA8, 32,  32,  32);
+    sky.cloudWeather2D = device.image2d(TextureFormat::RGBA8, 256, 256);
+
+    cmd.setDebugMarker("Cloud-noise-gen");
+    cmd.setFramebuffer({});
+    cmd.setBinding(0, sky.cloudShape3D);
+    cmd.setPipeline(shaders.cloudShapeGen);
+    cmd.dispatchThreads(128, 128, 128);
+
+    cmd.setBinding(0, sky.cloudDetail3D);
+    cmd.setPipeline(shaders.cloudDetailGen);
+    cmd.dispatchThreads(32, 32, 32);
+
+    cmd.setBinding(0, sky.cloudWeather2D);
+    cmd.setPipeline(shaders.cloudWeatherGen);
+    cmd.dispatchThreads(256, 256);
+    }
+
   if(!sky.lutIsInitialized) {
     sky.lutIsInitialized = true;
 
@@ -103,14 +125,84 @@ void Renderer::prepareSky(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldVi
   cmd.setBinding(3, *wview.sky().cloudsDay()  .lay[1], Sampler::trillinear());
   cmd.setBinding(4, *wview.sky().cloudsNight().lay[0], Sampler::trillinear());
   cmd.setBinding(5, *wview.sky().cloudsNight().lay[1], Sampler::trillinear());
+  cmd.setBinding(6, sky.transLut, sky.sampler);
+  if(sky.cloudNoiseInitialized) {
+    cmd.setBinding(7, sky.cloudWeather2D, Sampler::bilinear());
+    cmd.setBinding(8, sky.cloudShape3D,   Sampler::bilinear());
+    cmd.setBinding(9, sky.cloudDetail3D,  Sampler::bilinear());
+    } else {
+    cmd.setBinding(7, Resources::fallbackBlack(),   Sampler::bilinear());
+    cmd.setBinding(8, Resources::fallbackImage3d(), Sampler::bilinear());
+    cmd.setBinding(9, Resources::fallbackImage3d(), Sampler::bilinear());
+    }
   cmd.setPushData(&sz, sizeof(sz));
   cmd.setPipeline(shaders.skyViewCldLut);
   cmd.draw(nullptr, 0, 3);
   }
 
+void Renderer::prepareClouds(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview) {
+  if(!sky.cloudsActiveThisFrame || !sky.cloudNoiseInitialized ||
+     shaders.cloudMarch.isEmpty() || shaders.cloudResolve.isEmpty()) {
+    sky.cloudValid = false;
+    return;
+    }
+
+  auto& scene = wview.sceneGlobals();
+  const uint32_t hw = std::max(1u, uint32_t(zbuffer.w() + 1) / 2u);
+  const uint32_t hh = std::max(1u, uint32_t(zbuffer.h() + 1) / 2u);
+
+  const bool resized = sky.cloudHistory[0].w()!=int(hw) || sky.cloudHistory[0].h()!=int(hh) ||
+                       sky.cloudHistory[1].w()!=int(hw) || sky.cloudHistory[1].h()!=int(hh);
+  auto& raw   = usesAttachment(sky.cloudRaw,        TextureFormat::RGBA16F, hw, hh);
+  auto& hist0 = usesAttachment(sky.cloudHistory[0], TextureFormat::RGBA16F, hw, hh);
+  auto& hist1 = usesAttachment(sky.cloudHistory[1], TextureFormat::RGBA16F, hw, hh);
+  (void)hist0; (void)hist1;
+
+  struct CloudPush {
+    int32_t  halfW = 1;
+    int32_t  halfH = 1;
+    uint32_t frame = 0;
+    uint32_t reset = 0;
+    };
+  const bool resetHist = !sky.cloudValid || resized || !camHistory.continuous;
+  const CloudPush push = {int32_t(hw), int32_t(hh), sky.cloudFrame, resetHist ? 1u : 0u};
+
+  // Pass 1: direct half-res volumetric cloud raymarch (early-skips geometry-occluded 2x2 depth blocks).
+  cmd.setFramebuffer({{raw, Tempest::Discard, Tempest::Preserve}});
+  cmd.setDebugMarker("Clouds-march");
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, sky.transLut,       sky.sampler);
+  cmd.setBinding(2, sky.viewLut,        sky.sampler);
+  cmd.setBinding(3, zbuffer,            Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(4, sky.cloudWeather2D, Sampler::bilinear());
+  cmd.setBinding(5, sky.cloudShape3D,   Sampler::bilinear());
+  cmd.setBinding(6, sky.cloudDetail3D,  Sampler::bilinear());
+  cmd.setPushData(&push, sizeof(push));
+  cmd.setPipeline(shaders.cloudMarch);
+  cmd.draw(nullptr, 0, 3);
+
+  // Pass 2: half-res temporal reprojection & valid-sky neighborhood clamp into ping-pong history.
+  auto& nextHist = sky.cloudHistory[sky.cloudCur];
+  auto& prevHist = sky.cloudHistory[sky.cloudCur^1];
+  cmd.setFramebuffer({{nextHist, Tempest::Discard, Tempest::Preserve}});
+  cmd.setDebugMarker("Clouds-resolve");
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, raw,      Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, prevHist, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(3, zbuffer,  Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setPushData(&push, sizeof(push));
+  cmd.setPipeline(shaders.cloudResolve);
+  cmd.draw(nullptr, 0, 3);
+
+  sky.cloudCur   ^= 1;
+  sky.cloudFrame += 1;
+  sky.cloudValid  = true;
+  }
+
 void Renderer::drawFog(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview) {
   auto& scene = wview.sceneGlobals();
 
+  const bool hasCloud = sky.cloudsActiveThisFrame && sky.cloudValid && !sky.cloudHistory[sky.cloudCur^1].isEmpty();
   switch(sky.quality) {
     case None:
     case VolumetricLQ: {
@@ -118,6 +210,10 @@ void Renderer::drawFog(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Worl
       cmd.setBinding(1, sky.fogLut3D, Sampler::bilinear(ClampMode::ClampToEdge));
       cmd.setBinding(2, zbuffer, Sampler::nearest()); // NOTE: wanna here depthFetch from gles2
       cmd.setBinding(3, scene.uboGlobal[SceneGlobals::V_Main]);
+      if(hasCloud)
+        cmd.setBinding(6, sky.cloudHistory[sky.cloudCur^1], Sampler::nearest(ClampMode::ClampToEdge));
+      else
+        cmd.setBinding(6, Resources::fallbackBlack(), Sampler::nearest(ClampMode::ClampToEdge));
       cmd.setPipeline(shaders.fog);
       break;
       }
@@ -127,6 +223,10 @@ void Renderer::drawFog(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Worl
       cmd.setBinding(2, zbuffer,        Sampler::nearest());
       cmd.setBinding(3, scene.uboGlobal[SceneGlobals::V_Main]);
       cmd.setBinding(4, sky.occlusionLut);
+      if(hasCloud)
+        cmd.setBinding(6, sky.cloudHistory[sky.cloudCur^1], Sampler::nearest(ClampMode::ClampToEdge));
+      else
+        cmd.setBinding(6, Resources::fallbackBlack(), Sampler::nearest(ClampMode::ClampToEdge));
       // under GI with the sky seen from the camera (renderer_fogsky.cpp); the pipeline as before elsewhere
       const bool skyVis = fogSkyActive() && !scene.rtScene.tlas.isEmpty();
       cmd.setPipeline(skyVis ? shaders.fog3dHQSky : shaders.fog3dHQ);
@@ -198,6 +298,7 @@ void Renderer::drawSunMoon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const 
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
   cmd.setBinding(1, isSun ? wview.sky().sunImage() : wview.sky().moonImage());
   cmd.setBinding(2, sky.transLut, sky.sampler);
+  cmd.setBinding(3, sky.viewCldLut, sky.sampler);
   cmd.setPushData(push);
   cmd.setPipeline(shaders.sun);
   cmd.draw(nullptr, 0, 6);
@@ -219,6 +320,10 @@ void Renderer::drawSky(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
   cmd.setBinding(7, *wview.sky().cloudsDay()  .lay[1], Sampler::trillinear());
   cmd.setBinding(8, *wview.sky().cloudsNight().lay[0], Sampler::trillinear());
   cmd.setBinding(9, *wview.sky().cloudsNight().lay[1], Sampler::trillinear());
+  if(sky.cloudsActiveThisFrame && sky.cloudValid && !sky.cloudHistory[sky.cloudCur^1].isEmpty())
+    cmd.setBinding(10, sky.cloudHistory[sky.cloudCur^1], Sampler::nearest(ClampMode::ClampToEdge));
+  else
+    cmd.setBinding(10, Resources::fallbackBlack(), Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setPipeline(skyShader);
   cmd.draw(nullptr, 0, 3);
   }

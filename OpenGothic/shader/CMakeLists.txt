@@ -480,6 +480,11 @@ add_shader(sky_view_lut.frag         sky/sky_view_lut.frag)
 add_shader(sky_view_clouds_lut.frag  sky/sky_view_clouds_lut.frag)
 
 add_shader(clouds_lut.comp           sky/clouds_lut.comp)
+add_shader(cloud_shape_gen.comp      sky/cloud_noise_gen.comp -DGEN_SHAPE)
+add_shader(cloud_detail_gen.comp     sky/cloud_noise_gen.comp -DGEN_DETAIL)
+add_shader(cloud_weather_gen.comp    sky/cloud_noise_gen.comp -DGEN_WEATHER)
+add_shader(cloud_march.frag          sky/cloud_march.frag)
+add_shader(cloud_resolve.frag        sky/cloud_resolve.frag)
 add_shader(fog_view_lut.comp         sky/fog_view_lut.comp -DSUN_SCATTERING -DMULTI_SCATTERING)
 add_shader(fog_view_lut_sep.comp     sky/fog_view_lut.comp -DSUN_SCATTERING -DMULTI_SCATTERING -DSEPARABLE)
 
