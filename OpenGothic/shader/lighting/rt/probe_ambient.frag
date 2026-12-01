@@ -80,13 +80,11 @@ Probe mkZeroProbe() {
 
 Probe readProbe(const ivec3 gridPos, const vec3 wpos, out uint id) {
   const uint h       = probeGridPosHash(gridPos) % hashTable.length();
+  const uint count   = min(probeHeader.count, uint(probe.length()));
   uint       probeId = hashTable[h];
 
   [[loop]]
-  for(int i=0; i<8; ++i) {
-    if(probeId>=probeHeader.count)
-      return mkZeroProbe();
-
+  for(uint i=0; i<count && probeId<count; ++i) {
     const Probe p = probe[probeId];
     if((p.bits & UNUSED_BIT)!=0)
       err = true;

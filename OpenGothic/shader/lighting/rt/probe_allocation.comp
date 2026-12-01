@@ -46,14 +46,13 @@ uint allocProbe() {
   }
 
 bool reuseProbe(const uint h, vec3 pos, int lod) {
-  // the chain of the bucket (probe_aux.comp, hashmapInsert): a probe behind another one in its bucket was taken
-  // for missing, voted for again and traced anew every frame
-  uint probeId = hashTable[h];
+  // the chain of the bucket (probe_aux.comp, hashmapInsert): walk the whole chain so no live probe is missed
+  // regardless of insertion order
+  const uint count   = min(probeHeader.count, uint(probe.length()));
+  uint       probeId = hashTable[h];
 
   [[loop]]
-  for(int i=0; i<8; ++i) {
-    if(probeId>=probeHeader.count)
-      return false;
+  for(uint i=0; i<count && probeId<count; ++i) {
     const Probe p = probe[probeId];
     if((p.bits & TRACED_BIT)!=0 && probeIsSame(p.pos, pos, lod)) {
       // many pixels share a corner: one atomic per probe and frame is enough. The stamp of its use keeps it alive

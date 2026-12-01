@@ -44,7 +44,7 @@ shared uint ageShared[probeAgeBuckets];
 
 void hashmapInsert(const uint probeId) {
   const vec3 gridPos = probe[probeId].pos/probeGridStep;
-  const uint h       = probeGridPosHash(ivec3(gridPos)) % hashTable.length();
+  const uint h       = probeGridPosHash(ivec3(round(gridPos))) % hashTable.length();
 
   uint pNext = atomicExchange(hashTable[h], probeId);
   probe[probeId].pNext = pNext;

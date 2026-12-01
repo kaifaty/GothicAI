@@ -978,6 +978,7 @@ void trackRecords(Tempest::Device& device, const Fixture& fixture) {
 #include "rt_texture_banks_test.h"
 #include "vsm_pair_cap_test.h" // vsmRecords
 #include "lights_bvh_test.h" // lightsBvhRecords
+#include "gi_probe_hash_test.h" // giProbeHashRecords
 
 // graphics/foliagewind.h: the processor's copy of the rule of shader/materials/foliage_wind.glsl
 void foliageWindMaths() {
@@ -3261,7 +3262,8 @@ int main(int argc, char** argv) {
   try {
     const bool crownOnly = argc==2 && std::string_view(argv[1])=="--crown-light";
     const bool sidesOnly = (argc==2 || argc==3) && std::string_view(argv[1])=="--two-sided";
-    if(!crownOnly && !sidesOnly) {
+    const bool giHashOnly = argc==2 && std::string_view(argv[1])=="--gi-probe-hash";
+    if(!crownOnly && !sidesOnly && !giHashOnly) {
       ddsMipTails();
       textureLevelMaths();
       textureFlowMaths();
@@ -3278,6 +3280,11 @@ int main(int argc, char** argv) {
     CommandLine commandLine(0,nullptr);
     Tempest::VulkanApi api;
     Tempest::Device device(api);
+    if(giHashOnly) {
+      giProbeHashRecords(device);
+      std::cout << "{\"test\":\"gi_probe_hash\",\"passed\":true,\"assertions\":" << assertions << "}\n";
+      return 0;
+      }
     if(sidesOnly) {
       twoSidedRecords(device,fixture,argc==3 ? argv[2] : nullptr);
       std::cout << "{\"test\":\"two_sided\",\"passed\":true,\"assertions\":" << assertions << "}\n";
@@ -3299,6 +3306,7 @@ int main(int argc, char** argv) {
     crownLightPixels(device,fixture);
     vsmRecords(device);
     lightsBvhRecords(device);
+    giProbeHashRecords(device);
     grassRecords(device,fixture);
     groundRecords(device,fixture);
     trackRecords(device,fixture);
