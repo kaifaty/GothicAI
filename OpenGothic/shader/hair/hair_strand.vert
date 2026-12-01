@@ -24,6 +24,15 @@ layout(binding = 3, std430) readonly buffer HairInstances {
 layout(binding = 5, std430) readonly buffer HairSkinTris {
   HairSkinTriGpu skinTris[];
   };
+layout(binding = 6, std430) readonly buffer HairGuideDescs {
+  HairGuideDescGpu guideDescs[];
+  };
+layout(binding = 7, std430) readonly buffer HairGuideRest {
+  vec4 guideRest[];
+  };
+layout(binding = 8, std430) readonly buffer HairGuideState {
+  vec4 guideState[];
+  };
 
 layout(push_constant, std430) uniform Push {
   uint  instanceId;
@@ -88,6 +97,50 @@ void main() {
         hairApplySkinAttach(skinTris[hi.skinMeta.x + triIdx], baryUV, rootRest, localPos, localTan, localNrm);
       if(scene.motionVectors != 0u && hi.skinMeta.y != HairSkinInvalidOffset)
         hairApplySkinPos(skinTris[hi.skinMeta.y + triIdx], baryUV, rootRest, localPosPrev);
+      }
+    } else if(attachMode == 2u && hi.guideMeta.x > 0u && hi.guideMeta.z < 2u) {
+    const uint g0 = hairMetaGuide0(stMeta);
+    const uint g1 = hairMetaGuide1(stMeta);
+    if(g0 < hi.guideMeta.x) {
+      const uint             totalGPts = hi.guideMeta.y;
+      const HairGuideDescGpu gd0       = guideDescs[g0];
+      const uint             k0        = max(gd0.countAndGroup & 0xFFFFu, 2u);
+      const uint             j0        = min(rawPt, k0 - 1u);
+      const uint             idx0      = gd0.firstPoint + j0;
+      const vec3             r0        = guideRest[idx0].xyz;
+      const vec3             c0        = guideState[idx0].xyz;
+      vec3                   delta     = c0 - r0;
+      vec3                   deltaPrev = guideState[2u * totalGPts + idx0].xyz - r0;
+
+      if(g1 < hi.guideMeta.x && g1 != g0) {
+        const float            gw   = hairMetaGuideWeight(stMeta);
+        const HairGuideDescGpu gd1  = guideDescs[g1];
+        const uint             k1   = max(gd1.countAndGroup & 0xFFFFu, 2u);
+        const uint             idx1 = gd1.firstPoint + min(rawPt, k1 - 1u);
+        const vec3             r1   = guideRest[idx1].xyz;
+        delta     = mix(delta,     guideState[idx1].xyz - r1, gw);
+        deltaPrev = mix(deltaPrev, guideState[2u * totalGPts + idx1].xyz - r1, gw);
+        }
+
+      localPos     += delta;
+      localPosPrev += deltaPrev;
+
+      // Wet clumping: pull mobile points gently toward primary guide axis (spec section 4.4).
+      const float wetClump = clamp(hi.bboxCenterWet.w, 0.0, 1.0) * 0.35 * pt.tipWeight;
+      if(wetClump > 0.001) {
+        localPos     = mix(localPos,     c0, wetClump);
+        localPosPrev = mix(localPosPrev, guideState[2u * totalGPts + idx0].xyz, wetClump);
+        }
+
+      // Align strand tangent to deflected guide segment so Marschner highlights track motion.
+      const uint jA = (j0 > 0u) ? (j0 - 1u) : 0u;
+      const uint jB = min(j0 + 1u, k0 - 1u);
+      if(jB > jA) {
+        const vec3 gTan = guideState[gd0.firstPoint + jB].xyz - guideState[gd0.firstPoint + jA].xyz;
+        const float gl  = length(gTan);
+        if(gl > 1e-4)
+          localTan = gTan / gl;
+        }
       }
     }
 

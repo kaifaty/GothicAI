@@ -87,8 +87,9 @@ class Shaders {
     Tempest::RenderPipeline  grass[2], grassCulled[2];      // indexed by whether the G-buffer writes history owners
     Tempest::ComputePipeline grassCull, grassCullFinish;
     Tempest::ComputePipeline grassContactMask;
-    // GRM2 vertex-pulling hair strands (reports/render-features/2026-12-01-hair-next-gen)
+    // GRM2 vertex-pulling hair strands & Phase H2 guide physics (reports/render-features/2026-12-01-hair-next-gen)
     Tempest::RenderPipeline  hairStrand[2], hairShadow;
+    Tempest::ComputePipeline hairSim;
     Tempest::RenderPipeline  sun;
     Tempest::ComputePipeline cloudsLut, fogOcclusion, fogOcclusionEmpty;
     Tempest::ComputePipeline fogViewLut3d, fogViewLutSep;

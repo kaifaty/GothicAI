@@ -115,6 +115,7 @@ class WorldView {
                          const Tempest::Texture2d& hiZ, float depthRoundoff = 0.f);
     void prepareGrassCpu(uint8_t frameId);
     void prepareHair    (uint8_t frameId);
+    void simulateHair   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId);
     HairRenderer*       hairRenderer() const { return hair.get(); }
     HairRenderer::Item  addHair(const HairAsset* asset, const Tempest::Texture2d* rampOverride = nullptr);
     void drawGBuffer    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId, bool landscapeOnly,

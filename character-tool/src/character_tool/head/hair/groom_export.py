@@ -33,7 +33,8 @@ def opt(name, default=None):
 
 HAIR, BEARD = opt('--hair'), opt('--beard'); KEEP = int(opt('--strands', 40000)); SEED = int(opt('--seed', 1))
 MATERIAL = opt('--material', 'OWN_HERO_HEAD_STRANDS.TGA'); RAMP = opt('--ramp')
-CAP_PATH = opt('--cap', ''); HEAD_GLB = opt('--head', ''); FORMAT_V2 = '--v2' in a
+CAP_PATH = opt('--cap', ''); HEAD_GLB = opt('--head', ''); GUIDES = int(opt('--guides', 0))
+TIP_STIFF = float(opt('--tip-stiffness', 0.08)); FORMAT_V2 = '--v2' in a
 if FORMAT_V2: a.remove('--v2')
 FRAME, UV, GR, OUT = a[:4]; rng = np.random.default_rng(SEED)
 FR = json.load(open(FRAME)); M = np.array(FR['matrix']); A, b = M[:, :3], M[:, 3]; SCALE = abs(np.linalg.det(A))**(1/3)   # cm in a metre of the head
@@ -263,6 +264,44 @@ def _bind_skin_group(roots_cm, head_verts, head_tris, tri_tree, active_tris, act
     return out_ti, out_bu, out_bv, bound
 
 
+def _build_guides_group(eng_str, num_guides, tip_stiff, group_idx, guide_descs, guide_pts):
+    """Select well-spread guide strands via farthest-point root sampling and bind all render strands."""
+    n, k = eng_str.shape[:2]; kg = min(k, 16)
+    ng = min(n, num_guides, 4096 - len(guide_descs))
+    if ng <= 0 or kg < 2:
+        return None
+    roots = eng_str[:, 0, :].astype(np.float64)
+    picked = []; min_d2 = np.full(n, np.inf, dtype=np.float64); nxt = 0
+    for _ in range(ng):
+        picked.append(nxt)
+        d2 = np.sum((roots - roots[nxt]) ** 2, axis=1)
+        min_d2 = np.minimum(min_d2, d2)
+        nxt = int(np.argmax(min_d2))
+    base_g = len(guide_descs)
+    g_roots = roots[picked]
+    pt_idx = np.clip(np.round(np.linspace(0, k - 1, kg)).astype(int), 0, k - 1)
+    t_vals = np.linspace(0.0, 1.0, kg)
+    stiff = np.where(np.arange(kg) == 0, 1.0, tip_stiff + (1.0 - tip_stiff) * (1.0 - t_vals) ** 2.5).astype(np.float32)
+    for gi_loc, src_s in enumerate(picked):
+        first_pt = len(guide_pts)
+        guide_descs.append(struct.pack('<IHHff', first_pt, kg, group_idx, 1.0, 1.0))
+        pts_g = eng_str[src_s, pt_idx, :].astype(np.float32)
+        for j in range(kg):
+            guide_pts.append((float(pts_g[j, 0]), float(pts_g[j, 1]), float(pts_g[j, 2]), float(stiff[j])))
+    gtree = cKDTree(g_roots)
+    k_q = min(2, ng)
+    dists, idxs = gtree.query(roots, k=k_q, workers=-1)
+    if k_q == 1:
+        dists = dists[:, None]; idxs = idxs[:, None]
+    g0 = (base_g + idxs[:, 0]).astype(np.uint16)
+    g1 = (base_g + (idxs[:, 1] if k_q > 1 else idxs[:, 0])).astype(np.uint16)
+    d0 = dists[:, 0]; d1 = dists[:, 1] if k_q > 1 else dists[:, 0]
+    w1 = np.where((k_q > 1) & (d0 > 1e-4) & (d0 + d1 > 1e-4), np.clip(d0 / np.maximum(d0 + d1, 1e-6), 0.0, 0.5), 0.0)
+    gw = np.clip(np.round(w1 * 255.0), 0, 255).astype(np.uint8)
+    cr = np.clip(np.round(d0 * 100.0), 0, 255).astype(np.uint8)
+    return g0, g1, gw, cr, ng
+
+
 # ---- the file (GRM1 legacy or GRM2 compact 16 B/point + 8 B/strand)
 # GRM2 group kinds match HairGroupKind in OpenGothic/common/graphics/hair/hairformat.h
 KIND_FADE = {0: (8.0, 11.0), 1: (8.0, 11.0), 2: (6.5, 9.5), 3: (3.2, 4.5), 4: (1.2, 1.6), 5: (2.5, 3.5)}
@@ -279,6 +318,7 @@ if FORMAT_V2:
         if len(head_tris) > 0:
             tri_tree = cKDTree(head_verts[head_tris].mean(axis=1))
     active_tris = []; active_map = {}
+    guide_descs = []; guide_pts = []
     grp_hdrs = []; grp_blobs = []; total = 0; seen = []
     for gi, (p, r, t) in enumerate(groups):
         n, k = p.shape[:2]; flat = p.reshape(-1, 3)
@@ -299,6 +339,8 @@ if FORMAT_V2:
         vb = np.clip(np.round(vis * 255), 0, 255).astype(np.uint32)
         tip8 = np.tile(np.round(np.linspace(0, 255, k)).astype(np.uint32), n)
         kind = group_kinds[gi] if gi < len(group_kinds) else 0
+        if GUIDES > 0 and gi == 0 and kind == 0:
+            kind = 1
         f0, f1 = KIND_FADE[kind]
         xy_u16 = rel_pos[:, :2].astype('<f2').view('<u2')
         zw_u16 = np.stack([rel_pos[:, 2], hw], axis=1).astype('<f2').view('<u2')
@@ -317,17 +359,25 @@ if FORMAT_V2:
                 attach = 1
                 meta_rec['g0'] = ti; meta_rec['g1'] = 0xFFFF
                 meta_rec['gw'] = bu; meta_rec['bv'] = bv
+        elif GUIDES > 0 and kind == 1:
+            res = _build_guides_group(eng_str, GUIDES, TIP_STIFF, gi, guide_descs, guide_pts)
+            if res is not None:
+                g0, g1, gw, cr, ng = res
+                attach = 2; bound = ng
+                meta_rec['g0'] = g0; meta_rec['g1'] = g1; meta_rec['gw'] = gw; meta_rec['cr'] = cr
         grp_hdrs.append(struct.pack('<BBHI4f', kind, attach, k, n, mean_w, max(mean_len, 0.1), f0, f1))
         grp_blobs += [pts_rec.tobytes(), meta_rec.tobytes()]
         total += n * k; seen.append(vis)
         print('group[v2]: kind=%d attach=%d %6d strands of %2d pts (len %.1f cm, w %.3f mm, bound=%d); vis 10%% %.2f, med %.2f, 90%% %.2f' % (
             kind, attach, n, k, mean_len, mean_w * 10.0, bound, *np.percentile(vis, [10, 50, 90])))
     skin_blob = np.array(active_tris, dtype='<u4').tobytes() if active_tris else b''
-    hdr = struct.pack('<4sIIIII3f3f64s128s', b'GRM2', 2, 1 if active_tris else 0, len(groups), 0, len(active_tris),
+    guide_blob = (b''.join(guide_descs) + np.array(guide_pts, dtype='<f4').tobytes()) if guide_descs else b''
+    flags = (1 if active_tris else 0) | (2 if guide_descs else 0)
+    hdr = struct.pack('<4sIIIII3f3f64s128s', b'GRM2', 2, flags, len(groups), len(guide_descs), len(active_tris),
                       *bmin, *bmax,
                       MATERIAL.encode()[:63].ljust(64, b'\0'),
                       CAP_PATH.encode()[:127].ljust(128, b'\0'))
-    open(os.path.join(OUT, 'head.groom'), 'wb').write(b''.join([hdr] + grp_hdrs + grp_blobs + [skin_blob]))
+    open(os.path.join(OUT, 'head.groom'), 'wb').write(b''.join([hdr] + grp_hdrs + grp_blobs + [skin_blob, guide_blob]))
 else:
     out = [b'GRM1', struct.pack('<I', len(groups)), MATERIAL.encode().ljust(64, b'\0')]; total = 0; seen = []
     for p, r, t in groups:

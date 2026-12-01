@@ -865,6 +865,11 @@ void WorldView::prepareHair(uint8_t fId) {
     hair->prepare(fId);
   }
 
+void WorldView::simulateHair(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId) {
+  if(hair)
+    hair->simulate(cmd, fId);
+  }
+
 HairRenderer::Item WorldView::addHair(const HairAsset* asset, const Tempest::Texture2d* rampOverride) {
   return hair ? hair->add(asset, rampOverride) : HairRenderer::Item();
   }

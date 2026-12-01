@@ -51,6 +51,11 @@ void Shaders::compileHairShaders(bool historySupported) {
     const auto fs     = device.shader(fsBlob.data, fsBlob.len);
     hairShadow        = device.pipeline(Tempest::Triangles, state, vs, fs);
   }
+  {
+    const auto csBlob = GothicShader::get("hair_sim.comp.sprv");
+    const auto cs     = device.shader(csBlob.data, csBlob.len);
+    hairSim           = device.pipeline(cs);
+  }
   }
 
 void HairRenderer::Item::reset() {
@@ -97,15 +102,45 @@ void HairRenderer::Item::clearSkinDeformation() {
     owner->clearSlotSkinDeformation(id);
   }
 
+bool HairRenderer::Item::hasGuides() const {
+  return owner != nullptr && owner->isSlotHasGuides(id);
+  }
+
+void HairRenderer::Item::setPhysicsCapsules(const HairCapsuleGpu* caps, uint32_t count) {
+  if(owner != nullptr)
+    owner->setSlotCapsules(id, caps, count);
+  }
+
+void HairRenderer::Item::resetPhysics() {
+  if(owner != nullptr)
+    owner->resetSlotPhysics(id);
+  }
+
+const Tempest::StorageBuffer* HairRenderer::Item::guideStateBuffer() const {
+  return owner != nullptr ? owner->slotGuideState(id) : nullptr;
+  }
+
 bool HairRenderer::Item::capVisible() const {
   return owner != nullptr && owner->isSlotCapVisible(id);
   }
 
 HairRenderer::HairRenderer(const SceneGlobals& scene, VisualObjects& visuals)
   : scene(scene), visuals(visuals) {
+  const Tempest::Vec4 zero(0.f);
+  dummyGuideStateSsbo = Resources::device().ssbo(&zero, sizeof(zero));
   }
 
 HairRenderer::~HairRenderer() = default;
+
+void HairRenderer::setWindOverride(const Tempest::Vec3& windMs) {
+  windOverrideActive = true;
+  windOverrideMs     = windMs;
+  }
+
+void HairRenderer::clearWindOverride() {
+  windOverrideActive = false;
+  windOverrideMs     = Tempest::Vec3(0.f);
+  }
 
 HairRenderer::Item HairRenderer::add(const HairAsset* asset, const Tempest::Texture2d* rampOverride) {
   if(asset == nullptr)
@@ -129,6 +164,7 @@ HairRenderer::Item HairRenderer::add(const HairAsset* asset, const Tempest::Text
   s.skinCurrActive = false;
   s.skinPrevActive = false;
   s.skinChanged    = false;
+  s.forceSimReset  = true;
   s.asset          = asset;
   s.rampOverride   = rampOverride;
   s.currMat        = Tempest::Matrix4x4::mkIdentity();
@@ -137,6 +173,16 @@ HairRenderer::Item HairRenderer::add(const HairAsset* asset, const Tempest::Text
   s.capItems.clear();
   s.skinCurr.clear();
   s.skinPrev.clear();
+  s.motion         = HairMotionState{};
+  s.capsuleCount   = 0;
+  s.simTier        = HairPhysics::Tier2;
+  if(asset->hasGuides()) {
+    const size_t stateBytes = size_t(asset->guidePointCount()) * 3u * sizeof(Tempest::Vec4);
+    if(s.guideStateSsbo.byteSize() < stateBytes) {
+      Resources::recycle(std::move(s.guideStateSsbo));
+      s.guideStateSsbo = Resources::device().ssbo(Tempest::BufferHeap::Device, Tempest::Uninitialized, stateBytes);
+      }
+    }
 
   if(const ProtoMesh* cap = asset->capMesh()) {
     for(const auto& att : cap->attach) {
@@ -163,6 +209,10 @@ void HairRenderer::freeSlot(uint32_t id) {
   slots[id].capItems.clear();
   slots[id].skinCurr.clear();
   slots[id].skinPrev.clear();
+  if(!slots[id].guideStateSsbo.isEmpty())
+    Resources::recycle(std::move(slots[id].guideStateSsbo));
+  slots[id].capsuleCount = 0;
+  slots[id].motion       = HairMotionState{};
   freeIds.push_back(id);
   if(activeCount > 0)
     --activeCount;
@@ -236,6 +286,34 @@ void HairRenderer::clearSlotSkinDeformation(uint32_t id) {
   s.skinChanged    = true;
   }
 
+bool HairRenderer::isSlotHasGuides(uint32_t id) const {
+  if(id >= slots.size() || !slots[id].alive || slots[id].asset == nullptr)
+    return false;
+  return slots[id].asset->hasGuides();
+  }
+
+void HairRenderer::setSlotCapsules(uint32_t id, const HairCapsuleGpu* caps, uint32_t count) {
+  if(id >= slots.size() || !slots[id].alive)
+    return;
+  Slot& s = slots[id];
+  const uint32_t n = (caps != nullptr) ? std::min(count, HairSimParamsGpu::MaxCapsules) : 0u;
+  s.capsuleCount = n;
+  for(uint32_t i = 0; i < n; ++i)
+    s.capsules[i] = caps[i];
+  }
+
+void HairRenderer::resetSlotPhysics(uint32_t id) {
+  if(id >= slots.size() || !slots[id].alive)
+    return;
+  slots[id].forceSimReset = true;
+  }
+
+const Tempest::StorageBuffer* HairRenderer::slotGuideState(uint32_t id) const {
+  if(id >= slots.size() || !slots[id].alive || slots[id].guideStateSsbo.isEmpty())
+    return nullptr;
+  return &slots[id].guideStateSsbo;
+  }
+
 bool HairRenderer::isSlotCapVisible(uint32_t id) const {
   if(id >= slots.size() || !slots[id].alive)
     return false;
@@ -245,9 +323,20 @@ bool HairRenderer::isSlotCapVisible(uint32_t id) const {
 void HairRenderer::prepare(uint8_t fId) {
   instCpu.clear();
   skinCpu.clear();
+  simParamsCpu.clear();
+  simDispatches.clear();
   gbufDraws.clear();
   shadowDraws.clear();
   lastStats = Stats{};
+
+  const uint64_t nowTick    = scene.tickCount;
+  const bool     tickPaused = hasLastTick && (nowTick == lastTickMs);
+  const bool     tickRewind = hasLastTick && (nowTick < lastTickMs);
+  const float    frameDtSec = (hasLastTick && nowTick > lastTickMs)
+                                  ? float(nowTick - lastTickMs) * 0.001f
+                                  : (1.f / 60.f);
+  hasLastTick = true;
+  lastTickMs  = nowTick;
 
   if(activeCount == 0)
     return;
@@ -257,12 +346,14 @@ void HairRenderer::prepare(uint8_t fId) {
 #else
   const bool isMetal = false;
 #endif
-  const HairLodParams lodParams = HairLodParams::defaults(isMetal);
-  const bool          skinOn    = HairLodParams::skinAttachEnabled();
-  const float         py        = std::abs(scene.proj.at(1, 1));
-  const float         resY      = float(scene.screenRes().y);
-  const Tempest::Vec3 camPos    = scene.camPos();
-  const int           dbgMode   = hairDebugMode();
+  const HairLodParams lodParams   = HairLodParams::defaults(isMetal);
+  const bool          skinOn      = HairLodParams::skinAttachEnabled();
+  const bool          physOn      = HairLodParams::physicsEnabled();
+  const Tempest::Vec3 worldWindMs = windOverrideActive ? windOverrideMs : scene.worldWindVelocity();
+  const float         py          = std::abs(scene.proj.at(1, 1));
+  const float         resY        = float(scene.screenRes().y);
+  const Tempest::Vec3 camPos      = scene.camPos();
+  const int           dbgMode     = hairDebugMode();
 
   for(Slot& s : slots) {
     if(!s.alive || !s.visible || s.ghost || s.asset == nullptr)
@@ -290,21 +381,59 @@ void HairRenderer::prepare(uint8_t fId) {
     if(showCap)
       ++lastStats.capActiveCount;
 
+    // Phase H2: evaluate GPU guide physics tier, capsules, inertia, and WorldWind.
+    s.simTier = HairPhysics::Tier2;
+    if(physOn && asset.hasGuides() && !s.guideStateSsbo.isEmpty()) {
+      const bool mustReset = s.forceSimReset || tickRewind || !s.motion.initialized;
+      if(tickPaused && !mustReset) {
+        s.simTier = HairPhysics::evaluateTier(distM);
+        } else {
+        HairCapsuleGpu        fallbackCap = HairPhysics::defaultHeadCapsule(asset.bboxCenter());
+        const HairCapsuleGpu* caps        = s.capsuleCount > 0 ? s.capsules : &fallbackCap;
+        const uint32_t        capCount    = s.capsuleCount > 0 ? s.capsuleCount : 1u;
+        HairSimParamsGpu      simP;
+        uint32_t              tier        = HairPhysics::Tier2;
+        if(HairPhysics::buildFrameParams(s.motion, s.currMat, frameDtSec, distM, s.wetness, worldWindMs,
+                                         asset.guideCount(), asset.guidePointCount(), caps, capCount,
+                                         mustReset, simP, tier)) {
+          const uint32_t pIdx = uint32_t(simParamsCpu.size());
+          simParamsCpu.push_back(simP);
+          simDispatches.push_back(SimDispatch{&asset, &s.guideStateSsbo, asset.guideCount(), pIdx});
+          ++lastStats.simInstances;
+          lastStats.simGuides += asset.guideCount();
+          }
+        s.simTier       = tier;
+        s.forceSimReset = false;
+        }
+      if(s.simTier == HairPhysics::Tier0)
+        ++lastStats.simTier0;
+      else if(s.simTier == HairPhysics::Tier1)
+        ++lastStats.simTier1;
+      else
+        ++lastStats.simTier2;
+      }
+
     const uint32_t gpuInstId = uint32_t(instCpu.size());
     bool           emitted   = false;
+    const Tempest::StorageBuffer* slotGuideBuf = !s.guideStateSsbo.isEmpty() ? &s.guideStateSsbo : &dummyGuideStateSsbo;
 
     for(const HairGroupDesc& grp : asset.groups()) {
       const HairGroupLod lod = HairLod::evaluateGroup(grp, distM, scale, pixelAtHeadCm, lodParams);
       if(lod.activeStrands == 0)
         continue;
 
-      const uint32_t attachBits = (skinOn && asset.hasSkinAttach() && grp.attach == HairAttachMode::SkinAttached)
-                                      ? (uint32_t(HairAttachMode::SkinAttached) << 24u)
-                                      : 0u;
+      uint32_t attachBits = 0u;
+      if(skinOn && asset.hasSkinAttach() && grp.attach == HairAttachMode::SkinAttached)
+        attachBits = uint32_t(HairAttachMode::SkinAttached) << 24u;
+      else if(physOn && asset.hasGuides() && s.simTier < HairPhysics::Tier2 &&
+              grp.attach == HairAttachMode::GuideSimulated)
+        attachBits = uint32_t(HairAttachMode::GuideSimulated) << 24u;
+
       emitted = true;
       DrawCall dc;
       dc.asset                = &asset;
       dc.ramp                 = s.rampOverride != nullptr ? s.rampOverride : &asset.rampTexture();
+      dc.guideState           = slotGuideBuf;
       dc.push.instanceId      = gpuInstId;
       dc.push.firstStrand     = grp.firstStrand;
       dc.push.firstPoint      = grp.firstPoint;
@@ -342,6 +471,10 @@ void HairRenderer::prepare(uint8_t fId) {
       ig.skinCurrOff   = InvalidSkinOffset;
       ig.skinPrevOff   = InvalidSkinOffset;
       ig.skinTriCount  = uint32_t(asset.skinTris().size());
+      ig.guideCount    = asset.guideCount();
+      ig.totalGuidePts = asset.guidePointCount();
+      ig.simTier       = s.simTier;
+      ig.guideFlags    = 0u;
 
       if(skinOn && asset.hasSkinAttach()) {
         if(s.skinCurrActive && s.skinPrevActive && !s.skinChanged && !s.skinCurr.empty()) {
@@ -384,10 +517,20 @@ void HairRenderer::prepare(uint8_t fId) {
     s.hasPrevMat = true;
     }
 
+  auto& device = Resources::device();
+  if(!simParamsCpu.empty()) {
+    auto&        pbuf   = simParamsSsbo[fId];
+    const size_t pbytes = simParamsCpu.size() * sizeof(HairSimParamsGpu);
+    if(pbuf.byteSize() < pbytes) {
+      Resources::recycle(std::move(pbuf));
+      pbuf = device.ssbo(Tempest::BufferHeap::Upload, Tempest::Uninitialized, std::max<size_t>(pbytes * 2, 4096));
+      }
+    pbuf.update(simParamsCpu.data(), 0, pbytes);
+    }
+
   if(!instCpu.empty()) {
-    auto&        device = Resources::device();
-    auto&        buf    = instSsbo[fId];
-    const size_t bytes  = instCpu.size() * sizeof(InstanceGpu);
+    auto&        buf   = instSsbo[fId];
+    const size_t bytes = instCpu.size() * sizeof(InstanceGpu);
     if(buf.byteSize() < bytes) {
       Resources::recycle(std::move(buf));
       buf = device.ssbo(Tempest::BufferHeap::Upload, Tempest::Uninitialized, std::max<size_t>(bytes * 2, 4096));
@@ -406,6 +549,31 @@ void HairRenderer::prepare(uint8_t fId) {
     }
   }
 
+void HairRenderer::simulate(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId) {
+  if(simDispatches.empty())
+    return;
+
+  const auto& shaders = Shaders::inst();
+  if(shaders.hairSim.isEmpty())
+    return;
+
+  struct SimPush {
+    uint32_t paramIdx = 0;
+    };
+
+  cmd.setFramebuffer({});
+  cmd.setPipeline(shaders.hairSim);
+  cmd.setBinding(3, simParamsSsbo[fId]);
+  for(const SimDispatch& sd : simDispatches) {
+    cmd.setBinding(0, sd.asset->guideDescsBuffer());
+    cmd.setBinding(1, sd.asset->guideRestBuffer());
+    cmd.setBinding(2, *sd.guideState);
+    SimPush push{sd.paramIdx};
+    cmd.setPushData(push);
+    cmd.dispatch((sd.guideCount + 63u) / 64u, 1u, 1u);
+    }
+  }
+
 void HairRenderer::drawGBuffer(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, bool historyOwner) {
   if(gbufDraws.empty() || !Shaders::options().doMaterialMaps)
     return;
@@ -420,17 +588,24 @@ void HairRenderer::drawGBuffer(Tempest::Encoder<Tempest::CommandBuffer>& cmd, ui
   cmd.setBinding(3, instSsbo[fId]);
   cmd.setBinding(5, skinSsbo[fId]);
 
-  const HairAsset*          boundAsset = nullptr;
-  const Tempest::Texture2d* boundRamp  = nullptr;
+  const HairAsset*              boundAsset = nullptr;
+  const Tempest::Texture2d*     boundRamp  = nullptr;
+  const Tempest::StorageBuffer* boundGuide = nullptr;
   for(const DrawCall& dc : gbufDraws) {
     if(boundAsset != dc.asset) {
       cmd.setBinding(1, dc.asset->pointsBuffer());
       cmd.setBinding(2, dc.asset->strandsBuffer());
+      cmd.setBinding(6, dc.asset->guideDescsBuffer());
+      cmd.setBinding(7, dc.asset->guideRestBuffer());
       boundAsset = dc.asset;
       }
     if(boundRamp != dc.ramp) {
       cmd.setBinding(4, *dc.ramp, Tempest::Sampler::bilinear(Tempest::ClampMode::ClampToEdge));
       boundRamp = dc.ramp;
+      }
+    if(boundGuide != dc.guideState) {
+      cmd.setBinding(8, *dc.guideState);
+      boundGuide = dc.guideState;
       }
     cmd.setPushData(dc.push);
     cmd.draw(nullptr, 0, dc.vertexCount);
@@ -451,12 +626,19 @@ void HairRenderer::drawShadow(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uin
   cmd.setBinding(3, instSsbo[fId]);
   cmd.setBinding(5, skinSsbo[fId]);
 
-  const HairAsset* boundAsset = nullptr;
+  const HairAsset*              boundAsset = nullptr;
+  const Tempest::StorageBuffer* boundGuide = nullptr;
   for(const DrawCall& dc : shadowDraws) {
     if(boundAsset != dc.asset) {
       cmd.setBinding(1, dc.asset->pointsBuffer());
       cmd.setBinding(2, dc.asset->strandsBuffer());
+      cmd.setBinding(6, dc.asset->guideDescsBuffer());
+      cmd.setBinding(7, dc.asset->guideRestBuffer());
       boundAsset = dc.asset;
+      }
+    if(boundGuide != dc.guideState) {
+      cmd.setBinding(8, *dc.guideState);
+      boundGuide = dc.guideState;
       }
     cmd.setPushData(dc.push);
     cmd.draw(nullptr, 0, dc.vertexCount);

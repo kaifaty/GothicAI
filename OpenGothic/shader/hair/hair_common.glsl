@@ -10,6 +10,14 @@ struct HairInstanceGpu {
   vec4  bboxCenterWet; // xyz: asset bbox center (cm), w: wetness [0..1]
   vec4  params;        // x: debugMode, y: baseRoughness, z: reserved, w: reserved
   uvec4 skinMeta;      // x: skinCurrOffset (or 0xFFFFFFFF), y: skinPrevOffset (or 0xFFFFFFFF), z: skinTriCount, w: flags
+  uvec4 guideMeta;     // x: guideCount, y: totalGuidePts, z: tier (0|1|2), w: guideStateOffset (0 in per-inst buffer)
+  };
+
+struct HairGuideDescGpu {
+  uint  firstPoint;
+  uint  countAndGroup; // low 16: pointCount, high 16: groupIndex
+  float stiffnessScale;
+  float dampingScale;
   };
 
 struct HairSkinTriGpu {
@@ -59,6 +67,14 @@ HairPointUnpacked hairUnpackPoint(uvec4 raw, vec3 bboxCenter) {
 // Unpacks HairStrandMetaGpu (8 bytes -> uvec2)
 uint hairMetaGuide0(uvec2 meta) {
   return meta.x & 0xFFFFu;
+  }
+
+uint hairMetaGuide1(uvec2 meta) {
+  return (meta.x >> 16u) & 0xFFFFu;
+  }
+
+float hairMetaGuideWeight(uvec2 meta) {
+  return float(meta.y & 0xFFu) / 255.0;
   }
 
 vec2 hairMetaBaryUV(uvec2 meta) {

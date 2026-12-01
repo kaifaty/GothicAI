@@ -3,6 +3,7 @@
 
 #include "graphics/hair/hairformat.h"
 #include "graphics/hair/hairlod.h"
+#include "graphics/hair/hairphysics.h"
 #include "graphics/hair/hairskin.h"
 
 #include <cmath>
@@ -421,6 +422,121 @@ void testSkinAttachment(const TempDir& tmp) {
   require(std::abs(gpuTris[0].dA_qx.y + 3.f) < 1e-4f, "evaluated delta matches -3 cm jaw drop");
   }
 
+void testGuidePhysicsCpu(const TempDir& tmp) {
+  // 1. Guide generation + GRM2 round-trip for HairDynamic long loose hair.
+  HairAssetCpu cpu;
+  cpu.sourceVersion = HairAssetCpu::Version2;
+  cpu.materialName  = "TEST_PHYS.TGA";
+  cpu.bboxMin       = Tempest::Vec3(-15.f, -35.f, -15.f);
+  cpu.bboxMax       = Tempest::Vec3( 15.f,  15.f,  15.f);
+  cpu.bboxCenter    = (cpu.bboxMin + cpu.bboxMax) * 0.5f;
+
+  constexpr uint32_t Strands = 120;
+  constexpr uint32_t K       = 16;
+  HairGroupDesc g;
+  g.kind            = HairGroupKind::HairDynamic;
+  g.attach          = HairAttachMode::Rigid;
+  g.firstStrand     = 0;
+  g.strandCount     = Strands;
+  g.firstPoint      = 0;
+  g.pointsPerStrand = K;
+  g.meanWidthCm     = 0.04f;
+  g.meanLengthCm    = 30.f;
+  HairAssetCpu::defaultFadeRange(g.kind, g.lodFadeStartM, g.lodFadeEndM);
+  cpu.groups.push_back(g);
+
+  const uint16_t tanOct = HairAssetCpu::packOct16(Tempest::Vec3(0.f, -1.f, 0.f));
+  const uint16_t nrmOct = HairAssetCpu::packOct16(Tempest::Vec3(0.f, 0.f, 1.f));
+  for(uint32_t s = 0; s < Strands; ++s) {
+    const float ang = float(s) * 6.283185f / float(Strands);
+    const float rx  = std::cos(ang) * 9.f;
+    const float rz  = std::sin(ang) * 9.f;
+    for(uint32_t j = 0; j < K; ++j) {
+      const float         t  = float(j) / float(K - 1u);
+      const Tempest::Vec3 lp = Tempest::Vec3(rx, 8.f - 30.f * t, rz) - cpu.bboxCenter;
+      HairPointGpu        pt;
+      pt.posXY   = HairAssetCpu::packHalf2x16(lp.x, lp.y);
+      pt.posZW   = HairAssetCpu::packHalf2x16(lp.z, 0.02f);
+      pt.tanVis  = uint32_t(tanOct) | (210u << 16u) | (uint32_t(t * 255.f) << 24u);
+      pt.nrmTint = uint32_t(nrmOct) | (128u << 16u) | ((uint32_t(g.kind) & 0x0Fu) << 24u);
+      cpu.points.push_back(pt);
+      }
+    HairStrandMetaGpu m;
+    m.randId = uint8_t((s * 29u) & 0xFFu);
+    cpu.strands.push_back(m);
+    }
+
+  const uint32_t nGuides = HairPhysics::generateGuides(cpu, 24u, 0.08f);
+  require(nGuides == 24u, "generateGuides creates requested 24 guide strands");
+  require(cpu.groups[0].attach == HairAttachMode::GuideSimulated, "HairDynamic becomes GuideSimulated");
+  require(cpu.guidePoints.size() == size_t(24u * K), "guidePoints stores all 24*16 rest points");
+  require(cpu.guidePoints[0].stiffness == 1.f && cpu.guidePoints[K - 1].stiffness < 0.10f,
+          "guide stiffness is 1.0 at root and decays cleanly toward tip");
+  for(uint32_t s = 0; s < Strands; ++s) {
+    require(cpu.strands[s].guide0 < nGuides && cpu.strands[s].guide1 < nGuides, "render strand bound to valid guides");
+    require(cpu.strands[s].guideWeight <= 128u, "secondary guide weight <= 0.5");
+    }
+
+  // Round-trip save/load GRM2 with guides.
+  const auto grmPath = tmp.path / "guided.groom";
+  HairAssetCpu::saveGrm2(grmPath, cpu);
+  const HairAssetCpu loaded = HairAssetCpu::load(grmPath, 1.f);
+  require(loaded.hasGuides() && loaded.guides.size() == 24u && loaded.guidePoints.size() == size_t(24u * K),
+          "GRM2 round-trip preserves guide descriptors and rest points");
+  require(loaded.groups[0].attach == HairAttachMode::GuideSimulated, "GRM2 round-trip preserves GuideSimulated mode");
+
+  // 2. 6 analytical BoneRole capsules on a humanoid SkeletonProfile.
+  const std::vector<std::string> boneNames = {
+    "BIP01", "BIP01 PELVIS", "BIP01 SPINE1", "BIP01 SPINE2", "BIP01 NECK", "BIP01 HEAD",
+    "BIP01 L CLAVICLE", "BIP01 L UPPERARM", "BIP01 R CLAVICLE", "BIP01 R UPPERARM"
+    };
+  const SkeletonProfile prof = SkeletonProfile::detect(boneNames);
+  const std::vector<Tempest::Vec3> bonePos = {
+    {0, 0, 0}, {0, 95, 0}, {0, 118, 0}, {0, 138, 0}, {0, 152, 0}, {0, 165, 0},
+    {-8, 146, 0}, {-20, 142, 0}, {8, 146, 0}, {20, 142, 0}
+    };
+  auto boneMat = [&](size_t id) {
+    auto m = Tempest::Matrix4x4::mkIdentity();
+    if(id < bonePos.size())
+      m.translate(bonePos[id]);
+    return m;
+    };
+  HairCapsuleGpu caps[HairSimParamsGpu::MaxCapsules];
+  const uint32_t nCaps = HairPhysics::buildCapsules(prof, boneMat, boneMat(5), Tempest::Vec3(0.f, 2.f, 0.f), 1.5f, 1.f, caps);
+  require(nCaps == 6u, "buildCapsules generates all 6 humanoid capsules (Head, Neck, Chest, L/R Shoulder, Collar)");
+  require(caps[2].aRadius.w >= 15.f, "chest capsule incorporates collarPadCm");
+
+  // 3. Tiering, dt clamp, inertia clamp, teleport reset, and Tier 2 wake reset.
+  require(HairPhysics::evaluateTier(2.f) == HairPhysics::Tier0 && HairPhysics::substepsForTier(0) == 4u, "Tier 0 < 6 m");
+  require(HairPhysics::evaluateTier(10.f) == HairPhysics::Tier1 && HairPhysics::substepsForTier(1) == 2u, "Tier 1 6..15 m");
+  require(HairPhysics::evaluateTier(20.f) == HairPhysics::Tier2 && HairPhysics::substepsForTier(2) == 0u, "Tier 2 > 15 m");
+
+  HairMotionState ms;
+  HairSimParamsGpu sp;
+  uint32_t tier = 99;
+  const auto m0 = Tempest::Matrix4x4::mkIdentity();
+  require(HairPhysics::buildFrameParams(ms, m0, 0.2f, 2.f, 0.f, Tempest::Vec3(0, 0, 5), 24, 24 * K, caps, nCaps, false, sp, tier),
+          "first Tier 0 frame schedules compute dispatch");
+  require((sp.flags & HairSimParamsGpu::FlagReset) != 0u, "first frame sets RESET flag");
+  require(sp.gravityAndDt.w <= HairPhysics::MaxFrameDtSec / 4.f + 1e-6f, "dt=0.2s clamped to MaxFrameDtSec");
+  require(sp.windAndTime.z > 400.f, "5 m/s world wind converts to positive +Z local drag acceleration");
+
+  // Teleport 10 m -> RESET flag.
+  auto mJump = Tempest::Matrix4x4::mkIdentity();
+  mJump.translate(Tempest::Vec3(1000.f, 0.f, 0.f));
+  require(HairPhysics::buildFrameParams(ms, mJump, 1.f / 60.f, 2.f, 0.f, Tempest::Vec3(0), 24, 24 * K, caps, nCaps, false, sp, tier),
+          "teleport frame dispatches reset");
+  require((sp.flags & HairSimParamsGpu::FlagReset) != 0u, "10 m teleport triggers RESET");
+
+  // Tier 2 -> sleep (returns false), then wake -> RESET.
+  require(!HairPhysics::buildFrameParams(ms, mJump, 1.f / 60.f, 20.f, 0.f, Tempest::Vec3(0), 24, 24 * K, caps, nCaps, false, sp, tier),
+          "Tier 2 (>15 m) skips simulation (0 ms GPU)");
+  require(tier == HairPhysics::Tier2, "reported tier is Tier 2");
+  require(HairPhysics::buildFrameParams(ms, mJump, 1.f / 60.f, 2.f, 0.f, Tempest::Vec3(0), 24, 24 * K, caps, nCaps, false, sp, tier),
+          "returning from Tier 2 wakes simulation");
+  require((sp.flags & HairSimParamsGpu::FlagReset) != 0u, "wake from Tier 2 triggers RESET");
+  }
+
 } // namespace
 
 int main() {
@@ -433,6 +549,7 @@ int main() {
     testMemoryBudget();
     testLod2DAndRoughness();
     testSkinAttachment(tmp);
+    testGuidePhysicsCpu(tmp);
     std::cout << "{\"test\":\"groom\",\"passed\":true,\"assertions\":" << checks << "}\n";
     return 0;
     }

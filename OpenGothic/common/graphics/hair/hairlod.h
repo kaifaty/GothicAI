@@ -43,6 +43,14 @@ struct HairLodParams final {
       }();
     return on;
     }
+
+  static bool physicsEnabled() {
+    static const bool on = [] {
+      const char* e = std::getenv("OPENGOTHIC_HAIR_PHYSICS");
+      return e == nullptr || std::atoi(e) != 0;
+      }();
+    return on;
+    }
   };
 
 struct HairGroupLod final {

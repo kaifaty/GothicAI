@@ -1591,6 +1591,15 @@ void MdlVisual::syncAttaches() {
   for(auto i:{&head,&groom})
     syncAttaches(*i);
   syncAttaches(hairV2);
+  if(!hairV2.view.isEmpty() && hairV2.view.hasGuides() && skeleton!=nullptr && skInst!=nullptr) {
+    const auto headMat = hairV2.boneId<skInst->boneCount() ? attachMatrix(hairV2.boneId) : pos;
+    HairCapsuleGpu caps[HairSimParamsGpu::MaxCapsules];
+    const uint32_t nCaps = HairPhysics::buildCapsules(
+        skeleton->skeletonProfile(),
+        [&](size_t id) { return id<skInst->boneCount() ? renderedBone(id) : pos; },
+        headMat, Tempest::Vec3(0.f, 2.f, 0.f), 0.f, 0.f, caps);
+    hairV2.view.setPhysicsCapsules(caps, nCaps);
+    }
   // an item's effect goes with its mesh (graphics/itemview)
   for(auto i:{&sword,&shield,&bow,&ammunition,&stateItm})
     syncAttaches(*i);
