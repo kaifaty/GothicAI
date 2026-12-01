@@ -32,11 +32,14 @@ namespace CollisionWorldInternal {
   constexpr JPH::BroadPhaseLayer staticLayer(0);
   constexpr JPH::BroadPhaseLayer dynamicLayer(1);
   constexpr JPH::BroadPhaseLayer sensorLayer(2);
+  constexpr JPH::BroadPhaseLayer livingLayer(3);
 
   struct LayerInterface final : JPH::BroadPhaseLayerInterface {
-    JPH::uint GetNumBroadPhaseLayers() const override { return 3; }
+    JPH::uint GetNumBroadPhaseLayers() const override { return 4; }
     JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer layer) const override {
-      if(layer==DynamicWorld::C_Item || layer==DynamicWorld::C_Ragdoll || layer==DynamicWorld::C_LivingBody || layer==DynamicWorld::C_ActiveBody || layer==DynamicWorld::C_MovableVob || DynamicWorld::isFragment(layer))
+      if(layer==DynamicWorld::C_LivingBody)
+        return livingLayer;
+      if(layer==DynamicWorld::C_Item || layer==DynamicWorld::C_Ragdoll || layer==DynamicWorld::C_ActiveBody || layer==DynamicWorld::C_MovableVob || DynamicWorld::isFragment(layer))
         return dynamicLayer;
       if(layer==DynamicWorld::C_Water || layer==DynamicWorld::C_Ghost || layer==DynamicWorld::C_MovableQuery || layer==DynamicWorld::C_SmallVobQuery)
         return sensorLayer;
@@ -46,7 +49,7 @@ namespace CollisionWorldInternal {
       }
 #if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
     const char* GetBroadPhaseLayerName(JPH::BroadPhaseLayer layer) const override {
-      return layer==staticLayer ? "World" : layer==dynamicLayer ? "Items" : "Sensors";
+      return layer==staticLayer ? "World" : layer==dynamicLayer ? "Items" : layer==livingLayer ? "Living" : "Sensors";
       }
 #endif
     };
@@ -82,6 +85,8 @@ namespace CollisionWorldInternal {
         return broad==dynamicLayer;
       if(layer==DynamicWorld::C_MovableQuery || layer==DynamicWorld::C_SmallVobQuery)
         return false;
+      if(broad==livingLayer)
+        return layer==DynamicWorld::C_Item || layer==DynamicWorld::C_Ragdoll || layer==DynamicWorld::C_MovableVob;
       return layer==DynamicWorld::C_Item || layer==DynamicWorld::C_Ragdoll || layer==DynamicWorld::C_ActiveBody || layer==DynamicWorld::C_MovableVob || DynamicWorld::isFragment(layer) ||
              (layer!=DynamicWorld::C_Null && broad==dynamicLayer);
       }
@@ -101,15 +106,18 @@ namespace CollisionWorldInternal {
     explicit QueryBroadPhaseFilter(uint32_t mask):mask(mask) {}
     bool ShouldCollide(JPH::BroadPhaseLayer layer) const override {
       constexpr uint32_t itemMask = (1u<<DynamicWorld::C_Item)|(1u<<DynamicWorld::C_Ragdoll)|
-                                    (1u<<DynamicWorld::C_LivingBody)|(1u<<DynamicWorld::C_ActiveBody)|(1u<<DynamicWorld::C_MovableVob)|
+                                    (1u<<DynamicWorld::C_ActiveBody)|(1u<<DynamicWorld::C_MovableVob)|
                                     DynamicWorld::fragmentMask;
       constexpr uint32_t sensorMask = (1u<<DynamicWorld::C_Water)|(1u<<DynamicWorld::C_Ghost)|
                                       (1u<<DynamicWorld::C_MovableQuery)|(1u<<DynamicWorld::C_SmallVobQuery);
+      constexpr uint32_t livingMask = (1u<<DynamicWorld::C_LivingBody);
       if(layer==dynamicLayer)
         return (mask & itemMask)!=0;
       if(layer==sensorLayer)
         return (mask & sensorMask)!=0;
-      return layer==staticLayer && (mask & ~(itemMask|sensorMask))!=0;
+      if(layer==livingLayer)
+        return (mask & livingMask)!=0;
+      return layer==staticLayer && (mask & ~(itemMask|sensorMask|livingMask))!=0;
       }
     const uint32_t mask;
     };

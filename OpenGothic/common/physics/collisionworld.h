@@ -31,7 +31,7 @@ struct MeleeBodyCapsule;
 struct MeleeShadowBody;
 struct MeleeBladeContact;
 class PhysicsHost;
-namespace JPH { class PhysicsSystem; class GroupFilter; }
+namespace JPH { class PhysicsSystem; class GroupFilter; class JobSystem; }
 namespace RagdollBrace { struct Contacts; }
 
 class CollisionWorld final {
@@ -135,6 +135,7 @@ class CollisionWorld final {
         uint64_t            itemWakeUntilStep = 0;
         bool                itemRecovered = false;
         bool                itemRestValid = false;
+        bool                itemSyncedSleeping = false;
 
       friend class CollisionWorld;
       friend class DynamicBody;
@@ -386,7 +387,7 @@ class CollisionWorld final {
                  bool movable, bool sensor, float mass, bool startSleeping = false);
     void removeBody(CollisionBody& body);
     struct BuoyancyBody;
-    template<class F> void forEachBuoyancyBody(F&& callback) const;
+    template<class F> void forEachBuoyancyBody(F&& callback, bool skipKinematic = false) const;
     void restoreRagdollBuoyancy(Ragdoll& rig);
     void prepareBuoyancy(std::vector<PhysicsNoise>& splashes);
     void applyBuoyancyStep(float seconds);
@@ -403,6 +404,7 @@ class CollisionWorld final {
     void fillMaterial(QueryResult& result, const JPH::Shape& shape, JPH::SubShapeID subShape) const;
     void fillRagdoll(QueryResult& result, JPH::BodyID body) const;
     JPH::PhysicsSystem& physicsSystem();
+    JPH::JobSystem& jobSystem();
     friend class ClothContractDriver;
     friend class RagdollBraceContract;
     // A braced rig's touches (collisionworld_brace.cpp); null stops them. Main thread, outside Update.
@@ -417,7 +419,9 @@ class CollisionWorld final {
     std::vector<DynamicBody*> rigid;
     std::vector<DynamicBody*> rigidItems;
     std::vector<DynamicBody*> rigidFragments;
+    std::vector<JPH::BodyID> itemSyncIds;
     bool itemsRecoveryDirty = true;
+    bool anyBuoyancyWet = false;
     std::vector<Ragdoll*> ragdolls;
     uint32_t nextRagdollGroup = 1;
     // Disjoint from ragdoll groups: a ragdoll's filter table drops equal IDs with another filter.

@@ -1291,17 +1291,7 @@ bool Pose::isStanding() const {
     }
   if(base==nullptr || base->animCls==Animation::Transition)
     return false;
-  auto& s = *base;
-  if(s.isIdle())
-    return true;
-  // check common idle animations
-  return s.name=="S_FISTRUN"  || s.name=="S_MAGRUN"  ||
-         s.name=="S_1HRUN"    || s.name=="S_BOWRUN"  ||
-         s.name=="S_2HRUN"    || s.name=="S_CBOWRUN" ||
-         s.name=="S_RUN"      || s.name=="S_WALK"    ||
-         s.name=="S_FISTWALK" || s.name=="S_MAGWALK" ||
-         s.name=="S_1HWALK"   || s.name=="S_BOWWALK" ||
-         s.name=="S_2HWALK"   || s.name=="S_CBOWWALK";
+  return base->standingAnim;
   }
 
 bool Pose::isUsingItemInHand() const {

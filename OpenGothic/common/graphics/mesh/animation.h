@@ -147,8 +147,9 @@ class Animation final {
       uint64_t                               blendIn   = 0;
       uint64_t                               blendOut  = 0;
       AnimClass                              animCls   = Transition;
-      bool                                   reverse   = false;
-      bool                                   ownReload = false; // the reload from the quiver (BowDraw::QuiverReloadAnim)
+      bool                                   reverse      = false;
+      bool                                   ownReload    = false; // the reload from the quiver (BowDraw::QuiverReloadAnim)
+      bool                                   standingAnim = false;
 
       std::string                            next;
       const Sequence*                        nextPtr = nullptr;

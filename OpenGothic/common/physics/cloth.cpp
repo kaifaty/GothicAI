@@ -3,6 +3,7 @@
 #include "dynamicworld.h"
 #include "frameprofile.h"
 
+#include <Jolt/Core/JobSystem.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/SoftBody/SoftBodyCreationSettings.h>
@@ -228,6 +229,127 @@ struct Cloth::Impl : JPH::SoftBodyContactListener {
         } else it=instances.erase(it);
       }
     }
+
+  void prepareBody(Instance::Impl& body, float seconds) {
+    if(body.body.IsInvalid() || !body.stepPending) return;
+    body.contacts.clear();
+    JPH::BodyLockWrite lock(system().GetBodyLockInterface(),body.body);
+    if(!lock.Succeeded()) return;
+    auto& motion=*static_cast<JPH::SoftBodyMotionProperties*>(lock.GetBody().GetMotionProperties());
+    // Cloth has its own fixed 30 Hz clock. Ragdoll/fragment collision steps
+    // neither add work here nor change the cloth's XPBD timestep.
+    motion.SetNumIterations(body.substeps);
+    if(body.supportRadiusCm>0.f) {
+      body.supportPrevious.resize(motion.GetVertices().size());
+      for(size_t i=0;i<body.supportPrevious.size();++i)
+        body.supportPrevious[i]=motion.GetVertex(uint32_t(i)).mPosition;
+      }
+    const auto w=body.exposed ? CollisionWorld::toMeters(wind*100.f*currentWindScale) : JPH::Vec3::sZero();
+    for(auto& vertex:motion.GetVertices()) {
+      if(vertex.mInvMass==0.f) { vertex.mVelocity=JPH::Vec3::sZero(); continue; }
+      // Aerodynamic drag gives a bounded, gradual response to gusts. Native
+      // damping remains active in calm weather to settle hanging cloth.
+      vertex.mVelocity=limited(vertex.mVelocity+(w-vertex.mVelocity)*(.8f*seconds));
+      }
+    motion.CustomUpdate(seconds,lock.GetBody(),system());
+    ++body.simulationSteps;
+    }
+
+  void finishBody(Instance::Impl& body) {
+    if(body.body.IsInvalid()) { body.maxSpeed=0; return; }
+    if(!body.stepPending) return;
+    JPH::BodyLockWrite lock(system().GetBodyLockInterface(),body.body);
+    if(!lock.Succeeded()) return;
+    auto& native=lock.GetBody();
+    auto& motion=*static_cast<JPH::SoftBodyMotionProperties*>(native.GetMotionProperties());
+    if(body.supportRadiusCm>0.f) {
+      const auto from=CollisionWorld::toMeters(project(body.matrix,body.supportFrom)-body.translation());
+      const auto to=CollisionWorld::toMeters(project(body.matrix,body.supportTo)-body.translation());
+      const auto x=project(body.matrix,{1,0,0})-body.translation();
+      const auto y=project(body.matrix,{0,1,0})-body.translation();
+      const auto z=project(body.matrix,{0,0,1})-body.translation();
+      const float radius=(body.supportRadiusCm+.5f)*.01f*std::max({x.length(),y.length(),z.length()});
+      const auto axis=to-from;
+      const float halfHeight=axis.Length()*.5f;
+      const auto inverseRotation=JPH::Quat::sFromTo(JPH::Vec3::sAxisY(),axis.NormalizedOr(JPH::Vec3::sAxisY())).Conjugated();
+      const auto midpoint=(from+to)*.5f;
+      for(size_t i=0;i<motion.GetVertices().size();++i) {
+        auto& vertex=motion.GetVertex(uint32_t(i));
+        if(vertex.mInvMass==0.f) continue;
+        const auto previous=i<body.supportPrevious.size() ? body.supportPrevious[i] : vertex.mPreviousPosition;
+        const auto sweep=vertex.mPosition-previous;
+        const float fraction=JPH::RayCapsule(inverseRotation*(previous-midpoint),inverseRotation*sweep,halfHeight,radius);
+        if(fraction>0.f && fraction<1.f) {
+          const auto contact=previous+sweep*fraction;
+          const auto normal=(contact-closestOnSegment(contact,from,to)).NormalizedOr(JPH::Vec3::sAxisZ());
+          const float inward=(vertex.mPosition-contact).Dot(normal);
+          if(inward<0.f) vertex.mPosition-=normal*inward;
+          const float incoming=vertex.mVelocity.Dot(normal);
+          if(incoming<0.f) vertex.mVelocity-=normal*incoming;
+          }
+        const auto center=closestOnSegment(vertex.mPosition,from,to);
+        auto delta=vertex.mPosition-center;
+        const float distanceSq=delta.LengthSq();
+        if(distanceSq>=radius*radius) continue;
+        const auto oldDelta=previous-closestOnSegment(previous,from,to);
+        const auto normal=distanceSq>1.e-12f ? delta/std::sqrt(distanceSq) : oldDelta.NormalizedOr(JPH::Vec3::sAxisZ());
+        vertex.mPosition=center+normal*radius;
+        const float incoming=vertex.mVelocity.Dot(normal);
+        if(incoming<0.f) vertex.mVelocity-=normal*incoming;
+        }
+      }
+    body.maxSpeed=0;
+    body.maxSpeedVertex=uint32_t(-1);
+    body.maxSpeedContact=false;
+    body.maxSpeedContactBody=JPH::BodyID();
+    body.maxSpeedContactNormal=Tempest::Vec3();
+    body.contactCount=body.contacts.size();
+    bool invalid=false;
+    for(size_t i=0;i<motion.GetVertices().size();++i) {
+      const auto& vertex=motion.GetVertex(uint32_t(i));
+      const float speed=vertex.mVelocity.Length()*100.f;
+      invalid|=!std::isfinite(speed) || vertex.mPosition.IsNaN() || (vertex.mPosition-body.rest[i]).LengthSq()>10000.f;
+      if(std::isfinite(speed) && speed>body.maxSpeed) {
+        body.maxSpeed=speed;
+        body.maxSpeedVertex=uint32_t(i);
+        }
+      if(body.pinned[i]) body.maxAnchorError=std::max(body.maxAnchorError,(vertex.mPosition-body.rest[i]).Length()*100.f);
+      }
+    if(body.maxSpeedVertex!=uint32_t(-1)) {
+      const auto& vertex=motion.GetVertex(body.maxSpeedVertex);
+      const auto transform=native.GetCenterOfMassTransform();
+      body.maxSpeedSource=project(body.inverse,body.translation()+CollisionWorld::toCentimeters(body.rest[body.maxSpeedVertex]));
+      body.maxSpeedWorld=CollisionWorld::toCentimeters(JPH::Vec3(transform*vertex.mPosition));
+      for(const auto& contact:body.contacts)
+        if(contact.vertex==body.maxSpeedVertex) {
+          body.maxSpeedContact=true;
+          body.maxSpeedContactBody=contact.body;
+          body.maxSpeedContactNormal=contact.normal;
+          break;
+          }
+      }
+    if(body.maxSpeed>body.maxSpeedEver) {
+      body.maxSpeedEver=body.maxSpeed;
+      body.maxSpeedEverVertex=body.maxSpeedVertex;
+      body.maxSpeedEverSource=body.maxSpeedSource;
+      body.maxSpeedEverWorld=body.maxSpeedWorld;
+      body.maxSpeedEverContact=body.maxSpeedContact;
+      body.maxSpeedEverContactNormal=body.maxSpeedContactNormal;
+      body.maxSpeedEverContactBody=body.maxSpeedContactBody;
+      }
+    if(invalid) {
+      // Recover on the next main-thread frame by removing the native body.
+      // No unchecked vertex ever reaches the renderer.
+      ++body.recoveryCount;
+      body.recover=true;
+      body.simulated=body.source;
+      return;
+      }
+    for(size_t i=0;i<body.source.size();++i) {
+      const auto world=CollisionWorld::toCentimeters(JPH::Vec3(native.GetCenterOfMassTransform()*motion.GetVertex(body.mapping[i]).mPosition));
+      body.simulated[i]=project(body.inverse,world);
+      }
+    }
   };
 
 Cloth::Instance::Instance(std::unique_ptr<Impl> impl):impl(std::move(impl)) {}
@@ -383,125 +505,12 @@ void Cloth::prepareFrame(uint64_t dt) {
 void Cloth::prepareStep(float seconds,uint32_t nativeCollisionSteps) {
   (void)nativeCollisionSteps;
   impl->each([&](Instance::Impl& body) {
-    if(body.body.IsInvalid() || !body.stepPending) return;
-    body.contacts.clear();
-    JPH::BodyLockWrite lock(impl->system().GetBodyLockInterface(),body.body);
-    if(!lock.Succeeded()) return;
-    auto& motion=*static_cast<JPH::SoftBodyMotionProperties*>(lock.GetBody().GetMotionProperties());
-    // Cloth has its own fixed 30 Hz clock. Ragdoll/fragment collision steps
-    // neither add work here nor change the cloth's XPBD timestep.
-    motion.SetNumIterations(body.substeps);
-    if(body.supportRadiusCm>0.f) {
-      body.supportPrevious.resize(motion.GetVertices().size());
-      for(size_t i=0;i<body.supportPrevious.size();++i)
-        body.supportPrevious[i]=motion.GetVertex(uint32_t(i)).mPosition;
-      }
-    const auto wind=body.exposed ? CollisionWorld::toMeters(impl->wind*100.f*impl->currentWindScale) : JPH::Vec3::sZero();
-    for(auto& vertex:motion.GetVertices()) {
-      if(vertex.mInvMass==0.f) { vertex.mVelocity=JPH::Vec3::sZero(); continue; }
-      // Aerodynamic drag gives a bounded, gradual response to gusts. Native
-      // damping remains active in calm weather to settle hanging cloth.
-      vertex.mVelocity=limited(vertex.mVelocity+(wind-vertex.mVelocity)*(.8f*seconds));
-      }
-    motion.CustomUpdate(seconds,lock.GetBody(),impl->system());
-    ++body.simulationSteps;
+    impl->prepareBody(body,seconds);
     });
   }
 void Cloth::finishStep() {
   impl->each([&](Instance::Impl& body) {
-    if(body.body.IsInvalid()) { body.maxSpeed=0; return; }
-    if(!body.stepPending) return;
-    JPH::BodyLockWrite lock(impl->system().GetBodyLockInterface(),body.body);
-    if(!lock.Succeeded()) return;
-    auto& native=lock.GetBody();
-    auto& motion=*static_cast<JPH::SoftBodyMotionProperties*>(native.GetMotionProperties());
-    if(body.supportRadiusCm>0.f) {
-      const auto from=CollisionWorld::toMeters(project(body.matrix,body.supportFrom)-body.translation());
-      const auto to=CollisionWorld::toMeters(project(body.matrix,body.supportTo)-body.translation());
-      const auto x=project(body.matrix,{1,0,0})-body.translation();
-      const auto y=project(body.matrix,{0,1,0})-body.translation();
-      const auto z=project(body.matrix,{0,0,1})-body.translation();
-      const float radius=(body.supportRadiusCm+.5f)*.01f*std::max({x.length(),y.length(),z.length()});
-      const auto axis=to-from;
-      const float halfHeight=axis.Length()*.5f;
-      const auto inverseRotation=JPH::Quat::sFromTo(JPH::Vec3::sAxisY(),axis.NormalizedOr(JPH::Vec3::sAxisY())).Conjugated();
-      const auto midpoint=(from+to)*.5f;
-      for(size_t i=0;i<motion.GetVertices().size();++i) {
-        auto& vertex=motion.GetVertex(uint32_t(i));
-        if(vertex.mInvMass==0.f) continue;
-        const auto previous=i<body.supportPrevious.size() ? body.supportPrevious[i] : vertex.mPreviousPosition;
-        const auto sweep=vertex.mPosition-previous;
-        const float fraction=JPH::RayCapsule(inverseRotation*(previous-midpoint),inverseRotation*sweep,halfHeight,radius);
-        if(fraction>0.f && fraction<1.f) {
-          const auto contact=previous+sweep*fraction;
-          const auto normal=(contact-closestOnSegment(contact,from,to)).NormalizedOr(JPH::Vec3::sAxisZ());
-          const float inward=(vertex.mPosition-contact).Dot(normal);
-          if(inward<0.f) vertex.mPosition-=normal*inward;
-          const float incoming=vertex.mVelocity.Dot(normal);
-          if(incoming<0.f) vertex.mVelocity-=normal*incoming;
-          }
-        const auto center=closestOnSegment(vertex.mPosition,from,to);
-        auto delta=vertex.mPosition-center;
-        const float distanceSq=delta.LengthSq();
-        if(distanceSq>=radius*radius) continue;
-        const auto oldDelta=previous-closestOnSegment(previous,from,to);
-        const auto normal=distanceSq>1.e-12f ? delta/std::sqrt(distanceSq) : oldDelta.NormalizedOr(JPH::Vec3::sAxisZ());
-        vertex.mPosition=center+normal*radius;
-        const float incoming=vertex.mVelocity.Dot(normal);
-        if(incoming<0.f) vertex.mVelocity-=normal*incoming;
-        }
-      }
-    body.maxSpeed=0;
-    body.maxSpeedVertex=uint32_t(-1);
-    body.maxSpeedContact=false;
-    body.maxSpeedContactBody=JPH::BodyID();
-    body.maxSpeedContactNormal=Tempest::Vec3();
-    body.contactCount=body.contacts.size();
-    bool invalid=false;
-    for(size_t i=0;i<motion.GetVertices().size();++i) {
-      const auto& vertex=motion.GetVertex(uint32_t(i));
-      const float speed=vertex.mVelocity.Length()*100.f;
-      invalid|=!std::isfinite(speed) || vertex.mPosition.IsNaN() || (vertex.mPosition-body.rest[i]).LengthSq()>10000.f;
-      if(std::isfinite(speed) && speed>body.maxSpeed) {
-        body.maxSpeed=speed;
-        body.maxSpeedVertex=uint32_t(i);
-        }
-      if(body.pinned[i]) body.maxAnchorError=std::max(body.maxAnchorError,(vertex.mPosition-body.rest[i]).Length()*100.f);
-      }
-    if(body.maxSpeedVertex!=uint32_t(-1)) {
-      const auto& vertex=motion.GetVertex(body.maxSpeedVertex);
-      const auto transform=native.GetCenterOfMassTransform();
-      body.maxSpeedSource=project(body.inverse,body.translation()+CollisionWorld::toCentimeters(body.rest[body.maxSpeedVertex]));
-      body.maxSpeedWorld=CollisionWorld::toCentimeters(JPH::Vec3(transform*vertex.mPosition));
-      for(const auto& contact:body.contacts)
-        if(contact.vertex==body.maxSpeedVertex) {
-          body.maxSpeedContact=true;
-          body.maxSpeedContactBody=contact.body;
-          body.maxSpeedContactNormal=contact.normal;
-          break;
-          }
-      }
-    if(body.maxSpeed>body.maxSpeedEver) {
-      body.maxSpeedEver=body.maxSpeed;
-      body.maxSpeedEverVertex=body.maxSpeedVertex;
-      body.maxSpeedEverSource=body.maxSpeedSource;
-      body.maxSpeedEverWorld=body.maxSpeedWorld;
-      body.maxSpeedEverContact=body.maxSpeedContact;
-      body.maxSpeedEverContactNormal=body.maxSpeedContactNormal;
-      body.maxSpeedEverContactBody=body.maxSpeedContactBody;
-      }
-    if(invalid) {
-      // Recover on the next main-thread frame by removing the native body.
-      // No unchecked vertex ever reaches the renderer.
-      ++body.recoveryCount;
-      body.recover=true;
-      body.simulated=body.source;
-      return;
-      }
-    for(size_t i=0;i<body.source.size();++i) {
-      const auto world=CollisionWorld::toCentimeters(JPH::Vec3(native.GetCenterOfMassTransform()*motion.GetVertex(body.mapping[i]).mPosition));
-      body.simulated[i]=project(body.inverse,world);
-      }
+    impl->finishBody(body);
     });
   }
 void Cloth::finishFrame() {
@@ -512,18 +521,52 @@ void Cloth::finishFrame() {
     // interpolation phase so returning to the camera resumes the last pose.
     if(body.visible && !body.body.IsInvalid()) body.accumulated+=impl->frameSeconds;
     });
+  std::vector<std::shared_ptr<Instance>> pending;
   for(int iteration=0;iteration<2;++iteration) {
-    bool any=false;
-    impl->each([&](Instance::Impl& body) {
-      body.stepPending=body.visible && !body.body.IsInvalid() && body.accumulated+1.e-9>=step;
-      if(!body.stepPending) return;
-      body.accumulated=std::max(0.0,body.accumulated-step);
-      body.previous=body.simulated;
-      any=true;
-      });
-    if(!any) break;
-    prepareStep(float(step));
-    finishStep();
+    pending.clear();
+    for(auto it=impl->instances.begin();it!=impl->instances.end();) {
+      auto instance=it->lock();
+      if(!instance) {
+        it=impl->instances.erase(it);
+        continue;
+        }
+      auto& body=*instance->impl;
+      if(body.body.IsInvalid()) {
+        body.stepPending=false;
+        body.maxSpeed=0;
+        ++it;
+        continue;
+        }
+      body.stepPending=body.visible && body.accumulated+1.e-9>=step;
+      if(body.stepPending) {
+        body.accumulated=std::max(0.0,body.accumulated-step);
+        body.previous=body.simulated;
+        pending.push_back(std::move(instance));
+        }
+      ++it;
+      }
+    if(pending.empty()) break;
+    auto& jobs=impl->world.jobSystem();
+    if(pending.size()>=2 && jobs.GetMaxConcurrency()>1) {
+      auto* barrier=jobs.CreateBarrier();
+      std::vector<JPH::JobHandle> handles;
+      handles.reserve(pending.size());
+      for(const auto& instance:pending) {
+        auto* body=instance->impl.get();
+        handles.push_back(jobs.CreateJob("ClothStep",JPH::Color::sCyan,[this,body]() {
+          impl->prepareBody(*body,float(step));
+          impl->finishBody(*body);
+          }));
+        }
+      barrier->AddJobs(handles.data(),JPH::uint(handles.size()));
+      jobs.WaitForJobs(barrier);
+      jobs.DestroyBarrier(barrier);
+      } else {
+      for(const auto& instance:pending) {
+        impl->prepareBody(*instance->impl,float(step));
+        impl->finishBody(*instance->impl);
+        }
+      }
     }
   impl->each([&](Instance::Impl& body) {
     if(body.accumulated>=step) body.accumulated=std::fmod(body.accumulated,step);

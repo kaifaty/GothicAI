@@ -220,8 +220,8 @@ bool Npc::recoverRagdoll(bool force) {
   return true;
   }
 
-void Npc::updateRagdollQuestAnchor() {
-  if(usesSimplifiedMovement())
+void Npc::updateRagdollQuestAnchor(bool checkedNotSimplified) {
+  if(!checkedNotSimplified && usesSimplifiedMovement())
     return;
   // Training (OPENGOTHIC_FREEZE_WORLD): NPCs outside the arena stand still, so their anchors
   // keep the value sampled before the arena; resampling all of them costs two rays each.
@@ -310,6 +310,25 @@ bool Npc::recoverSpellThrow() {
 void Npc::prepareRagdoll() {
   if(usesSimplifiedMovement())
     return;
+  prepareRagdollImpl();
+  }
+
+void Npc::prepareRagdollAndLiving() {
+  if(simTier()==NpcSimTier::Simplified) {
+    if(usesSimplifiedMovement()) {
+      if(living)
+        living.reset();
+      return;
+      }
+    prepareRagdollImpl();
+    prepareLivingBody();
+    return;
+    }
+  prepareRagdollImpl();
+  prepareLivingBodyImpl();
+  }
+
+void Npc::prepareRagdollImpl() {
   if(simTier()==NpcSimTier::Simplified && !ragdoll && !ragdollDormant && !isDown() && !isInAir() &&
      !ragdollQuestReturn.armed && !ragdollQuestSpellThrow && arrowImpacts.empty() && !meleeKnockdown)
     return;
@@ -336,7 +355,7 @@ void Npc::prepareRagdoll() {
       ragdollQuestReturn.armed = false;
       }
     }
-  updateRagdollQuestAnchor();
+  updateRagdollQuestAnchor(true);
   if(meleeKnockdown)
     return;
   const bool enabled = Settings::physicsFlags().ragdoll;
@@ -417,6 +436,10 @@ void Npc::prepareLivingBody() {
     living.reset();
     return;
     }
+  prepareLivingBodyImpl();
+  }
+
+void Npc::prepareLivingBodyImpl() {
   const auto benchMode = meleeBenchMode();
   const bool benchRig = benchMode==MeleeBenchMode::Full || benchMode==MeleeBenchMode::Chain || benchMode==MeleeBenchMode::Blade;
   if(!benchRig && simTier()==NpcSimTier::Simplified && !living && !spellFrozen() && !livingWasFrozen &&

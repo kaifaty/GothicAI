@@ -778,6 +778,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     const Tempest::Vec3& ragdollQuestReturnFrom() const { return ragdollQuestFrom; }
     void      prepareRagdoll();
     void      prepareLivingBody();
+    void      prepareRagdollAndLiving();
     void      refreshMeleeFighter();
     bool      isMeleeFighter() const;
     void      syncRagdoll();
@@ -1159,7 +1160,9 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void               releaseRagdoll(bool blend);
     bool               recoverRagdoll(bool force = false);
     bool               createRagdoll();
-    void               updateRagdollQuestAnchor();
+    void               updateRagdollQuestAnchor(bool checkedNotSimplified = false);
+    void               prepareRagdollImpl();
+    void               prepareLivingBodyImpl();
     void               checkRagdollQuestHazard();
     bool               needsRagdollQuestReturn() const;
     bool               recoverSpellThrow();

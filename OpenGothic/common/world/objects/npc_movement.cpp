@@ -42,11 +42,12 @@ bool Npc::nativeMobsiApproach() const {
   }
 
 bool Npc::nativeMobsiTransition() const {
+  if(interactive()!=nullptr)
+    return false;
   const auto& pose=visual.pose();
   // Match MoveAlgo's native ToStand ownership, including a loaded pose whose
   // transient virtual-mob flag was reset. Walking transitions stay graph-owned.
-  return interactive()==nullptr && !pose.isStanding() &&
-         (pose.hasState(BS_MOBINTERACT) || pose.hasState(BS_CLIMB));
+  return (pose.hasState(BS_MOBINTERACT) || pose.hasState(BS_CLIMB)) && !pose.isStanding();
   }
 
 bool Npc::nativeCombatMovement() const {

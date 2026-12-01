@@ -270,6 +270,7 @@ void CollisionWorld::CollisionBody::setObjMatrix(const Tempest::Matrix4x4& matri
   owner->impl->system.GetBodyInterface().SetPositionAndRotationWhenChanged(id,transform.position,transform.rotation,JPH::EActivation::DontActivate);
   if(categoryId==DynamicWorld::C_Item) {
     itemRestValid = false;
+    itemSyncedSleeping = false;
     owner->itemsRecoveryDirty = true;
     }
   }
@@ -325,6 +326,7 @@ void CollisionWorld::CollisionBody::setPosition(const Tempest::Vec3& position) {
   owner->impl->system.GetBodyInterface().SetPosition(id,toMeters(position),JPH::EActivation::DontActivate);
   if(categoryId==DynamicWorld::C_Item) {
     itemRestValid = false;
+    itemSyncedSleeping = false;
     owner->itemsRecoveryDirty = true;
     }
   }
@@ -530,6 +532,7 @@ bool CollisionWorld::CollisionBody::addImpulse(const Tempest::Vec3& impulseNs, N
   noiseCulpritUntilStep=owner->impl->simulationStep+300;
   noiseCulpritResolver=&noiseCulpritNpc;
   setTraceCulprit(culprit);
+  itemSyncedSleeping=false;
   return true;
   }
 
@@ -539,6 +542,7 @@ bool CollisionWorld::CollisionBody::addImpulseAtPoint(const Tempest::Vec3& impul
   }
 
 void CollisionWorld::CollisionBody::setVelocity(const Tempest::Vec3& linear, const Tempest::Vec3& angular) {
+  itemSyncedSleeping=false;
   owner->impl->system.GetBodyInterface().SetLinearAndAngularVelocity(id,toMeters(linear),JPH::Vec3(angular.x,angular.y,angular.z));
   }
 
@@ -1452,6 +1456,7 @@ void CollisionWorld::recoverItem(CollisionBody& body, const Tempest::Vec3& faile
   body.inWater=false;
   body.waterRestTime=0;
   body.itemRecovered=true;
+  body.itemSyncedSleeping=false;
   const auto* item=body.ptrType()==DynamicWorld::P_Item ? static_cast<const Item*>(body.payload()) : nullptr;
   const auto identity=item!=nullptr && host->isPlacedItem(*item) ? " zen_id="+std::to_string(host->placedItemZenId(*item)) : std::string();
   Tempest::Log::i("[physics] item recovered: body=",body.nativeId()," from=",failedPosition.x,",",
@@ -1512,7 +1517,7 @@ void CollisionWorld::tick(uint64_t dt) {
         }
       prepareBuoyancy(splashes);
       for(auto* body:ragdolls) body->prepareKinematicStep(step);
-      const bool dynamicRagdolls=std::any_of(ragdolls.begin(),ragdolls.end(),[](const Ragdoll* body) { return !body->isKinematic(); });
+      const bool dynamicRagdolls=std::any_of(ragdolls.begin(),ragdolls.end(),[](const Ragdoll* body) { return !body->isKinematic() && !body->isSleeping(); });
       constexpr int fragmentSteps=4;
       bool activeFragments=false;
       if(!rigidFragments.empty()) {
@@ -1548,13 +1553,7 @@ void CollisionWorld::tick(uint64_t dt) {
       // Sleeping fragments leave the previous simulation cost intact.
       // A dry neighbour may wake a sleeping float during Update. Keep water
       // support available on the remaining substeps without waking the float.
-      const bool waterSteps=buoyancy && impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody)>0 &&
-                            (std::any_of(rigid.begin(),rigid.end(),[](const DynamicBody* body) { return body->inWater; }) ||
-                             std::any_of(ragdolls.begin(),ragdolls.end(),[this](Ragdoll* rig) {
-                               if(impl->meleeSubsteps==0 && rig->isKinematic()) return false;
-                               const auto& parts=rig->buoyancyParts();
-                               return std::any_of(parts.begin(),parts.end(),[](const auto& part) { return part.inWater; });
-                               }));
+      const bool waterSteps=buoyancy && anyBuoyancyWet && impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody)>0;
       // The same fixed step can contain four fragment collision steps or two
       // rig steps. Support must be applied before each of them, just like
       // gravity, or still floats acquire a persistent integration velocity.
@@ -1765,52 +1764,61 @@ void CollisionWorld::tick(uint64_t dt) {
       }
     }
 
-  std::vector<JPH::BodyID> active;
   recoverItems();
-  active.reserve(rigid.size());
-  for(auto* body:rigid)
-    active.push_back(body->id);
-  for(auto id:active) {
-    Item* item = nullptr;
-    Tempest::Matrix4x4 matrix;
-    bool disable = false;
-    {
-      JPH::BodyLockRead lock(impl->system.GetBodyLockInterface(),id);
-      if(!lock.Succeeded())
-        continue;
-      const auto& native = lock.GetBody();
-      auto* body = reinterpret_cast<CollisionBody*>(native.GetUserData());
-      if(body==nullptr || body->pointerType!=DynamicWorld::P_Item || body->pointer==nullptr)
-        continue;
-      item = reinterpret_cast<Item*>(body->pointer);
-      auto transform = native.GetWorldTransform();
-      float m[16];
-      for(JPH::uint c=0;c<4;++c) {
-        auto column = transform.GetColumn4(c);
-        const float factor = c<3 ? body->scale[c] : 1.f;
-        m[c*4+0] = column.GetX()*factor;
-        m[c*4+1] = column.GetY()*factor;
-        m[c*4+2] = column.GetZ()*factor;
-        m[c*4+3] = column.GetW();
+  if(!rigidItems.empty()) {
+    itemSyncIds.clear();
+    itemSyncIds.reserve(rigidItems.size());
+    for(auto* body:rigidItems)
+      itemSyncIds.push_back(body->id);
+    for(auto id:itemSyncIds) {
+      Item* item = nullptr;
+      Tempest::Matrix4x4 matrix;
+      bool syncMatrix = false;
+      bool disable = false;
+      {
+        JPH::BodyLockRead lock(impl->system.GetBodyLockInterface(),id);
+        if(!lock.Succeeded())
+          continue;
+        const auto& native = lock.GetBody();
+        auto* body = reinterpret_cast<CollisionBody*>(native.GetUserData());
+        if(body==nullptr || body->pointerType!=DynamicWorld::P_Item || body->pointer==nullptr)
+          continue;
+        item = reinterpret_cast<Item*>(body->pointer);
+        const bool isActive = native.IsActive();
+        // Legacy items lose their body at rest. A nearby virtual character needs
+        // that sleeping body to remain queryable so a native contact can wake it.
+        // A sleeping water item also retains its native body, independently of
+        // characters, so save/load, pickup and a buoyancy toggle remain physical.
+        disable = !isActive &&
+                  !(Settings::physicsFlags().placedItems && host->isPlacedItem(*item)) &&
+                  !body->keepSleepingItem(toCentimeters(native.GetPosition()));
+        syncMatrix = isActive || body->itemRecovered || !body->itemSyncedSleeping || disable;
+        if(syncMatrix) {
+          auto transform = native.GetWorldTransform();
+          float m[16];
+          for(JPH::uint c=0;c<4;++c) {
+            auto column = transform.GetColumn4(c);
+            const float factor = c<3 ? body->scale[c] : 1.f;
+            m[c*4+0] = column.GetX()*factor;
+            m[c*4+1] = column.GetY()*factor;
+            m[c*4+2] = column.GetZ()*factor;
+            m[c*4+3] = column.GetW();
+            }
+          m[12] *= 100.f;
+          m[13] *= 100.f;
+          m[14] *= 100.f;
+          matrix.setData(m);
+          body->itemSyncedSleeping = !isActive;
+          }
         }
-      m[12] *= 100.f;
-      m[13] *= 100.f;
-      m[14] *= 100.f;
-      matrix.setData(m);
-      // Legacy items lose their body at rest. A nearby virtual character needs
-      // that sleeping body to remain queryable so a native contact can wake it.
-      // A sleeping water item also retains its native body, independently of
-      // characters, so save/load, pickup and a buoyancy toggle remain physical.
-      disable = !native.IsActive() &&
-                !(Settings::physicsFlags().placedItems && host->isPlacedItem(*item)) &&
-                !body->keepSleepingItem(toCentimeters(native.GetPosition()));
+      if(syncMatrix)
+        host->setPhysicsMatrix(*item,matrix);
+      if(disable)
+        host->setPhysicsDisable(*item);
       }
-    host->setPhysicsMatrix(*item,matrix);
-    if(disable)
-      host->setPhysicsDisable(*item);
+    for(auto* body:rigidItems)
+      body->itemRecovered=false;
     }
-  for(auto* body:rigid)
-    body->itemRecovered=false;
   impl->stepMilliseconds=std::chrono::duration<float,std::milli>(std::chrono::steady_clock::now()-started).count()+impl->characterMilliseconds-impl->meleeDiagnosticMs;
   if(!impl->meleeOutput.empty()) {
     auto& sample=impl->meleeSample;
@@ -1852,6 +1860,7 @@ std::unique_ptr<Ragdoll> CollisionWorld::createKinematicBody(const Skeleton& ske
   }
 
 JPH::PhysicsSystem& CollisionWorld::physicsSystem() { return impl->system; }
+JPH::JobSystem& CollisionWorld::jobSystem() { return impl->jobs; }
 
 uint32_t CollisionWorld::registerRagdoll(Ragdoll& body) {
   // Zero is the default group of ordinary world bodies.
