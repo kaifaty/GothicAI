@@ -17,7 +17,7 @@
 //
 //   offset size  header field
 //        0    4  magic "GWCB"
-//        4    4  version (5; version 2 has only sections 1–5; v3 and v4 have sections 1–10)
+//        4    4  version (6; v2 has sections 1–5; v3–v4 have 1–10; v5 has 1–11)
 //        8    4  0x01020304 (byte order check)
 //       12    4  header size (144)
 //       16    8  file size
@@ -48,14 +48,18 @@
 //      9      4 vertex indices  meshlet-local vertex to graph vertex u32
 //     10      8 vertex refs     chunk position and feature indices u32
 //     11     48 texture input   flags, materialCount, lockedCount, opaqueDdsCount u32; canonical input SHA-256
+//     12      8 contacts        sorted cross-chunk non-manifold pins: (position, None) or (posA < posB) u32 x2
 //
 // Positions, features and materials are in first use: the order in which the
 // GLB's triangles (by ordinal, then corner) first name them. A position or
 // feature is one per distinct source key and value, as readWorldChunks keys them.
-// In v3–v5 the directory begins immediately after the header and sections 6–11
+// In v3–v6 the directory begins immediately after the header and sections 6–12
 // follow all of the base sections, so readers can leave their bytes on disk.
 // Version 5 keeps the v4 hierarchy and adds section 11 recording the base texture
 // input (textures.json presence and DDS headers) used to classify locked materials.
+// Version 6 adds sheet/non-manifold boundaries and section 12 recording rare
+// cross-chunk non-manifold contact pins (edges and isolated vertices) so mixed
+// cuts cannot split them.
 // Cluster material IDs index section 4. Group IDs index section 7, or use
 // ClusterLod::NoGroup for a level-0 cluster's refined group. The cluster offsets
 // count records in sections 9 and 8, respectively. Graph vertices are unique
@@ -79,8 +83,8 @@
 
 namespace wcb {
 
-constexpr uint32_t Version             = 5;
-constexpr uint32_t OldHierarchyVersion = 3; // v3 and v4 geometry is still readable as level 0
+constexpr uint32_t Version             = 6;
+constexpr uint32_t OldHierarchyVersion = 3; // v3–v5 geometry is still readable as level 0
 constexpr uint32_t LegacyVersion       = 2;
 constexpr uint32_t HeaderSize     = 144;
 constexpr uint32_t None           = 0xFFFFFFFFu; // no source key: geometry an edit added, or a material world.json lacks
@@ -114,6 +118,15 @@ struct TextureInput {
   uint8_t  sha256[32]     = {}; // SHA-256 of canonical texture input for this chunk's materials
 
   bool operator==(const TextureInput&) const = default;
+  };
+
+// Canonical cross-chunk non-manifold contact pin into section 1 (positions):
+// either an isolated interior vertex (a, None) or an interior edge (a < b).
+struct ContactPin {
+  uint32_t a = 0;
+  uint32_t b = None;
+
+  bool operator==(const ContactPin&) const = default;
   };
 
 struct HierarchyView {
@@ -269,6 +282,7 @@ struct CookedChunkData {
   std::vector<std::pair<uint32_t,asset::Material>> materials; // source index or None, and record, in first use
   wcb::HierarchyView                              hierarchy;
   wcb::TextureInput                               textureInput;
+  std::vector<wcb::ContactPin>                    contacts;
   };
 
 std::vector<uint8_t> encodeCookedChunk(const CookedChunkData& data, uint32_t version = wcb::Version);
@@ -294,6 +308,7 @@ class CookedChunk {
     wcb::HierarchyView             hierarchy() const { return hierarchyView; }
     bool                           hasTextureInput() const { return hasTextureInputRecord; }
     const wcb::TextureInput&       textureInput() const { return textureInputRecord; }
+    std::span<const wcb::ContactPin> contacts() const { return contactSpan; }
     std::string_view               string(const wcb::StringRef& ref) const;
     asset::Material                material(size_t i) const;
     size_t                         byteSize() const { return bytes.size(); }
@@ -315,6 +330,7 @@ class CookedChunk {
     std::span<const uint8_t>       stringSpan;
     wcb::HierarchyView             hierarchyView;
     wcb::TextureInput              textureInputRecord {};
+    std::span<const wcb::ContactPin> contactSpan;
     bool                           hasTextureInputRecord = false;
     uint32_t                       formatVersion = 0;
     uint32_t                       addedCount = 0;
