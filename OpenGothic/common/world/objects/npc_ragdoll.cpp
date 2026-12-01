@@ -7,6 +7,8 @@
 #include <stdexcept>
 
 #include "world/simhooks.h"
+#include "graphics/mesh/animationsolver.h"
+#include "graphics/mesh/pose.h"
 #include "graphics/mesh/skeleton.h"
 #include "physics/collisionworld.h"
 #include "world/bullet.h"
@@ -187,12 +189,49 @@ bool Npc::recoverRagdoll(bool force) {
     }
 
   // Rebase the animated frame while the physical overlay still holds the shown pose.
-  const auto physicalRoot = ragdoll->rootTransform();
-  const float fx = physicalRoot.at(2,0), fz = physicalRoot.at(2,2);
-  if(returnToAnchor)
+  const char* wounded = onBack ? "S_WOUNDEDB" : "S_WOUNDED";
+  if(returnToAnchor) {
     angle = ragdollQuestReturn.angle;
-  else if(fx*fx+fz*fz>1e-6f)
-    angle = 90.f-std::atan2(fx,fz)*180.f/float(M_PI);
+    } else {
+    Vec3 bodyAxisXZ;
+    if(ragdoll->lyingAxisXZ(bodyAxisXZ)) {
+      // Align the get-up clip's lying pelvis->chest axis with the physical body's real
+      // horizontal orientation on the ground so the character never twists through the floor.
+      Vec3 clipAxisXZ(0.f,0.f,onBack ? -1.f : 1.f);
+      if(const auto* sk = visual.visualSkeleton()) {
+        if(const auto* seq = sk->sequence(wounded); seq!=nullptr && seq->data!=nullptr) {
+          const size_t pelvisBone = sk->findRole(BoneRole::Pelvis);
+          size_t upperBone = sk->findRole(BoneRole::Chest);
+          if(upperBone==SkeletonProfile::Invalid) upperBone = sk->findRole(BoneRole::Spine1);
+          if(upperBone==SkeletonProfile::Invalid) upperBone = sk->findRole(BoneRole::Spine);
+          if(upperBone==SkeletonProfile::Invalid) upperBone = sk->findRole(BoneRole::Head);
+          if(pelvisBone<sk->nodes.size() && upperBone<sk->nodes.size()) {
+            Pose sampled;
+            sampled.setSkeleton(sk);
+            AnimationSolver solver;
+            solver.setSkeleton(sk);
+            if(sampled.startAnim(solver,seq,0,BS_NONE,Pose::Force,0)) {
+              Matrix4x4 pMat, uMat;
+              if(sampled.animRelative(seq->name,0.f,size_t(-1),pelvisBone,pMat) &&
+                 sampled.animRelative(seq->name,0.f,size_t(-1),upperBone,uMat)) {
+                const float cx = uMat.at(3,0)-pMat.at(3,0);
+                const float cz = uMat.at(3,2)-pMat.at(3,2);
+                const float clen = std::hypot(cx,cz);
+                if(clen>5.f)
+                  clipAxisXZ = Vec3(cx/clen,0.f,cz/clen);
+                }
+              }
+            }
+          }
+        }
+      angle = Ragdoll::recoveryYawDeg(bodyAxisXZ,clipAxisXZ);
+      } else {
+      const auto physicalRoot = ragdoll->rootTransform();
+      const float fx = physicalRoot.at(2,0), fz = physicalRoot.at(2,2);
+      if(fx*fx+fz*fz>1e-6f)
+        angle = 90.f-std::atan2(fx,fz)*180.f/float(M_PI);
+      }
+    }
   setViewPosition(at);
   physic.setPosition(at);
   ragdollObjectMatrix.identity();
@@ -201,7 +240,6 @@ bool Npc::recoverRagdoll(bool force) {
   ragdollObjectMatrix.scale(sz[0],sz[1],sz[2]);
   visual.setObjMatrix(ragdollObjectMatrix,false);
   visual.pose().stopAllAnim();
-  const char* wounded = onBack ? "S_WOUNDEDB" : "S_WOUNDED";
   if(visual.startAnimAndGet(*this,wounded,calcAniComb(),meleeKnockdown ? BS_LIE : BS_UNCONSCIOUS)==nullptr) {
     // Creatures without wounded poses retain the standard idle fallback.
     visual.startAnimAndGet("S_RUN",owner.tickCount(),true);

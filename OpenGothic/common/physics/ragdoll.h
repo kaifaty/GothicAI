@@ -104,6 +104,11 @@ class Ragdoll final {
     size_t boneCount() const;
     // Actual native mass in kilograms: speciesMass * absdet(object scale).
     float mass() const;
+    // Per-part diagnostics: actual native mass (kg), canonical parent index (-1 for root),
+    // and subtree-scaled nominal motor torque limit (N*m).
+    float partMassKg(size_t partIndex) const;
+    int   partParent(size_t partIndex) const;
+    float nominalTorqueNm(size_t partIndex) const;
     const std::vector<size_t>& boneIndices() const;
     // Ancestors have no bodies; their shown frame is carried by a native child.
     const std::vector<size_t>& poseIndices() const;
@@ -112,6 +117,11 @@ class Ragdoll final {
     bool getPose(std::vector<Tempest::Matrix4x4>& worldBones) const;
     Tempest::Matrix4x4 pelvisTransform() const;
     Tempest::Matrix4x4 rootTransform() const;
+    // Horizontal world-space torso axis (pelvis -> chest/head) of a lying body, normalized in XZ.
+    bool lyingAxisXZ(Tempest::Vec3& outXZ) const;
+    static float recoveryYawDeg(const Tempest::Vec3& bodyAxisXZ, const Tempest::Vec3& clipAxisXZ);
+    static bool  activeRagdollV2();
+    static void  setActiveRagdollV2(bool enabled);
     bool isSleeping() const;
     bool settled() const;
     bool onBack() const;

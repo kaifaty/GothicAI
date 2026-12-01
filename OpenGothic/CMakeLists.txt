@@ -948,6 +948,11 @@ endif()
     DEPENDS gothic-cloth-contract gothic-clothgeometry-contract gothic-worldcloth-contract USES_TERMINAL)
   add_executable(gothic-ragdoll-contract EXCLUDE_FROM_ALL tests/physics_ragdoll_contract.cpp tests/physics_ragdoll_brace_contract.cpp)
   target_link_libraries(gothic-ragdoll-contract PRIVATE OpenGothic AiBridge gothic-base-import)
+  add_executable(gothic-ragdoll-v2-contract EXCLUDE_FROM_ALL tests/physics_ragdoll_v2_contract.cpp)
+  target_link_libraries(gothic-ragdoll-v2-contract PRIVATE OpenGothic AiBridge gothic-base-import)
+  add_custom_target(check-ragdoll-v2
+    COMMAND $<TARGET_FILE:gothic-ragdoll-v2-contract>
+    DEPENDS gothic-ragdoll-v2-contract USES_TERMINAL)
   add_executable(gothic-bump-contract EXCLUDE_FROM_ALL tests/bump_contract.cpp common/game/bumpsignal.cpp)
   target_include_directories(gothic-bump-contract PRIVATE
     common lib/Tempest/Engine/include lib/Tempest/Engine)
