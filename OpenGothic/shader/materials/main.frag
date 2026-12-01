@@ -19,6 +19,9 @@
 #endif
 #endif
 #include "water/gerstner_wave.glsl"
+#if defined(WATER)
+#include "water/water_shore.glsl"
+#endif
 #include "lighting/shadow_sampling.glsl"
 #include "lighting/tonemapping.glsl"
 #include "lighting/material_brdf.glsl"
@@ -1002,38 +1005,48 @@ void mainGhost(vec4 t) {
 #endif
 
 #if defined(WATER)
-vec4 underWaterColorDepth(vec3 normal) {
+struct WaterDepthSample {
+  vec3  back;      // refracted opaque background radiance
+  vec3  origBack;  // unrefracted opaque background radiance at fragCoord
+  vec3  bedPos;    // reconstructed 3D world position of the seabed/shore behind water
+  float rayDepth;  // optical ray travel length in water (cm)
+  float vertDepth; // vertical water column thickness shInp.pos.y - bedPos.y (cm)
+  };
+
+WaterDepthSample underWaterColorDepth(vec3 normal, float refractScale) {
   const vec2  fragCoord = (gl_FragCoord.xy*scene.screenResInv)*2.0-vec2(1.0);
-  const float ior       = IorWater;
-  //return vec4(0);
-
-  const vec3  camPos = scene.camPos;
-  const vec3  view   = normalize(shInp.pos - camPos);
-  const vec3  refr   = refract(view, normal, ior);
-
-  vec3        back   = texelFetch(sceneColor,   ivec2(gl_FragCoord.xy), 0).rgb;
-  const float depth  = texelFetch(gbufferDepth, ivec2(gl_FragCoord.xy), 0).r;
+  const vec3  origBack  = texelFetch(sceneColor,   ivec2(gl_FragCoord.xy), 0).rgb;
+  const float depth     = texelFetch(gbufferDepth, ivec2(gl_FragCoord.xy), 0).r;
 
   const float ground = unproject(depth);
   const float water  = unproject(gl_FragCoord.z);
   float       dist   = (ground-water);
 
-  const vec2 p2 = (gl_FragCoord.xy*scene.screenResInv) + normal.xz * min(dist*0.01,1.0) * 0.1;
-
+  vec3  back   = origBack;
+  vec2  p2     = (gl_FragCoord.xy*scene.screenResInv) + normal.xz * min(max(dist, 0.0)*0.01, 1.0) * (0.1 * refractScale);
   float depth2 = textureLod(gbufferDepth, p2, 0).r;
+  vec2  ndcBed = fragCoord;
   if(depth2>gl_FragCoord.z) {
     back   = textureLod(sceneColor, p2, 0).rgb;
-    const float ground2 = unproject(depth2);
-    dist = (ground2-water);
+    ndcBed = p2 * 2.0 - vec2(1.0);
     } else {
     depth2 = depth;
     }
 
-  vec4 fragPos1 = scene.viewProjectInv*vec4(fragCoord,depth2,1.0);
+  vec4 fragPos1 = scene.viewProjectInv*vec4(ndcBed, depth2, 1.0);
   fragPos1.xyz /= fragPos1.w;
 
-  //return vec4(back,length(fragPos1.xyz - fragPos0.xyz));
-  return vec4(back,length(fragPos1.xyz - shInp.pos.xyz));
+  // Also check unrefracted seabed depth so shore contact distance never jumps across a refracted edge.
+  vec4 origPos4 = scene.viewProjectInv*vec4(fragCoord, depth, 1.0);
+  origPos4.xyz /= origPos4.w;
+
+  WaterDepthSample s;
+  s.back      = back;
+  s.origBack  = origBack;
+  s.bedPos    = fragPos1.xyz;
+  s.rayDepth  = min(length(fragPos1.xyz - shInp.pos.xyz), length(origPos4.xyz - shInp.pos.xyz));
+  s.vertDepth = max(min(shInp.pos.y - fragPos1.y, shInp.pos.y - origPos4.y), 0.0);
+  return s;
   }
 
 vec3 waterScatter(vec3 back, vec3 normal, float len) {
@@ -1046,7 +1059,9 @@ vec3 waterScatter(vec3 back, vec3 normal, float len) {
   return (back + scatter*scene.exposure)*transmittance;
   }
 
-vec4 waterShading(vec4 t, const vec3 normal) {
+vec4 waterShading(vec4 t, const vec3 normal, float shadow, float minLength, float waveAmp,
+                  bool shoreOn, out float outReflMask) {
+  outReflMask = 1.0;
   const bool underWater = (scene.underWater!=0);
 
   const float ior = underWater ? IorAir : IorWater;
@@ -1055,7 +1070,6 @@ vec4 waterShading(vec4 t, const vec3 normal) {
   camPos.xyz /= camPos.w;
 
   const vec3  view   = normalize(shInp.pos - camPos.xyz);
-  const vec3  refr   = refract(view, normal, ior);
         vec3  refl   = reflect(view, normal);
 
   const float f      = fresnel(refl,normal,ior);
@@ -1065,9 +1079,34 @@ vec4 waterShading(vec4 t, const vec3 normal) {
     return vec4(back.rgb * (1.0-f),1);
     }
 
-  const vec4 back  = underWaterColorDepth(normal);
-  const vec3 color = waterScatter(back.rgb, normal, back.a) * (1.0-f);
-  // color = waterColor(color,normal) * WaterAlbedo ;
+  // First evaluate unrefracted depth when shoreline is active so refraction damps smoothly at shore contact.
+  float refractScale = 1.0;
+  if(shoreOn) {
+    const float d0 = texelFetch(gbufferDepth, ivec2(gl_FragCoord.xy), 0).r;
+    const vec2  fc = (gl_FragCoord.xy*scene.screenResInv)*2.0-vec2(1.0);
+    vec4 p0 = scene.viewProjectInv*vec4(fc, d0, 1.0);
+    p0.xyz /= p0.w;
+    const float c0 = min(length(p0.xyz - shInp.pos.xyz), max(shInp.pos.y - p0.y, 0.0));
+    refractScale = smoothstep(0.0, 18.0, c0);
+    }
+
+  const WaterDepthSample ds = underWaterColorDepth(normal, refractScale);
+  vec3 bedColor = ds.back;
+  if(shoreOn) {
+    const float camDist = length(shInp.pos - camPos.xyz);
+    bedColor = applyWaterCaustics(bedColor, ds.bedPos, ds.vertDepth, camDist, minLength, shadow);
+    }
+
+  vec3 color = waterScatter(bedColor, normal, ds.rayDepth) * (1.0-f);
+  if(shoreOn) {
+    const float       camDist = length(shInp.pos - camPos.xyz);
+    const ShoreResult sh      = evalWaterShore(shInp.pos, normal, ds.rayDepth, ds.vertDepth,
+                                               camDist, minLength, waveAmp, shadow);
+    color += sh.shallowTint * (1.0 - f);
+    color  = mix(ds.origBack, color, sh.softEdge);
+    color  = mix(color, sh.foamColor, sh.foamCover);
+    outReflMask = sh.softEdge * (1.0 - sh.foamCover * 0.92);
+    }
   return vec4(color,1);
   }
 
@@ -1077,25 +1116,41 @@ void mainWater(vec4 t) {
   const float turbidityDepth   = bucket[bucketId].turbidityDepth;
   // Water in a pot (it has a turbidity) ripples at the pot's scale: the sea's waves, 25 times smaller and slower.
   const float rippleScale      = turbidity>0.0 ? 25.0 : 1.0;
+  const float waveAmp          = waveAmplitude(waveMaxAmplitude);
 
   vec3 lx = dFdx(shInp.pos), ly = dFdy(shInp.pos);
   float minLength = max(length(lx),length(ly));
 
-  Wave wx = wave(shInp.pos*rippleScale, minLength*rippleScale, waveIterationsHigh, waveAmplitude(waveMaxAmplitude));
+  Wave wx = wave(shInp.pos*rippleScale, minLength*rippleScale, waveIterationsHigh, waveAmp);
 
   if(gl_FrontFacing) {
     // BROKEN: water mesh is two sided
     wx.normal = -wx.normal;
     }
 
-  outColor = waterShading(t,wx.normal);
-  const float shadow = scene.underWater==0 ? sunShadow(shInp.pos, normalize(shInp.normal)) : 0.0;
+  const bool  shoreOn = ((scene.viewFlags2 & VF2_WATER_SHORE) != 0u) && (turbidity <= 0.0) && (scene.underWater == 0);
+  const float shadow  = scene.underWater==0 ? sunShadow(shInp.pos, normalize(shInp.normal)) : 0.0;
+
+  if(shoreOn) {
+    // Calm Gerstner wave ripples smoothly as water shoals right against the shoreline.
+    const float d0 = texelFetch(gbufferDepth, ivec2(gl_FragCoord.xy), 0).r;
+    const vec2  fc = (gl_FragCoord.xy*scene.screenResInv)*2.0-vec2(1.0);
+    vec4 p0 = scene.viewProjectInv*vec4(fc, d0, 1.0);
+    p0.xyz /= p0.w;
+    const float c0    = min(length(p0.xyz - shInp.pos.xyz), max(shInp.pos.y - p0.y, 0.0));
+    const float calm  = smoothstep(0.0, 36.0, c0);
+    const float sgn   = wx.normal.y < 0.0 ? -1.0 : 1.0;
+    wx.normal = normalize(mix(vec3(0.0, sgn, 0.0), wx.normal, mix(0.25, 1.0, calm)));
+    }
+
+  float reflMask = 1.0;
+  outColor = waterShading(t, wx.normal, shadow, minLength, waveAmp, shoreOn, reflMask);
   if(turbidity>0.0) {
     // Water in a pot clouded with ash and fat, or a stew: the material's colour, lit like a surface, over the clear water.
     // With a depth (cm) the cloud thickens with the liquid it is seen through (Beer-Lambert): a stew is clearer at the wall.
     float cloud = turbidity;
     if(turbidityDepth>0.0)
-      cloud *= 1.0 - exp(-underWaterColorDepth(wx.normal).a/turbidityDepth);
+      cloud *= 1.0 - exp(-underWaterColorDepth(wx.normal, 1.0).rayDepth/turbidityDepth);
     const vec3  n   = normalize(shInp.normal);
     const vec3  sun = scene.sunColor * clamp(dot(scene.sunDir,n), 0.0, 1.0) * shadow * Fd_Lambert; // as direct_light.frag
     const vec3  amb = scene.ambient + (n.y*0.25+0.75) * NightAmbient * Fd_Lambert; // x2 below stands for the sky irradiance
@@ -1107,9 +1162,9 @@ void mainWater(vec4 t) {
     const vec3 view = normalize(scene.camPos - shInp.pos);
     const vec3 n    = wx.normal.y<0.0 ? -wx.normal : wx.normal;
     const vec3 spec = materialSpecular(n, view, scene.sunDir, vec3(WaterF0), turbidity>0.0 ? PotWaterRoughness : WaterRoughness);
-    outColor.rgb += spec * scene.sunColor * max(dot(n, scene.sunDir), 0.0) * shadow * scene.exposure;
+    outColor.rgb += spec * scene.sunColor * max(dot(n, scene.sunDir), 0.0) * shadow * scene.exposure * reflMask;
     }
-  outDiffuse.rgb = t.rgb;
+  outDiffuse.rgb = shoreOn ? vec3(reflMask, t.gb) : t.rgb;
   outDiffuse.a   = encodeHintBits();
   outNormal      = encodeNormal(wx.normal);
   }

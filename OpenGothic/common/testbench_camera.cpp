@@ -1022,6 +1022,14 @@ bool cameraCommand(const CameraContext& ctx,const std::string& line,const std::v
       Renderer::benchCloudCoverage    = a.size()>2 ? std::clamp(num(a, 2, -1.f), 0.f, 1.f) : -1.f;
       }
     }
+  else if(c=="shore" && a.size()>1) {
+    // shore off|on|default: live water shoreline foam, caustics & wet shore band toggle for A/B bench shots
+    bool on = true;
+    if(a[1]=="default")
+      Renderer::benchWaterShore = -1;
+    else if(WaterShore::parseSwitch(a[1], on))
+      Renderer::benchWaterShore = on ? 1 : 0;
+    }
   else if(c=="slowmo") {
     // slowmo <k>: the game runs k times slower than the video (1: normal); the game's sound is not recorded
     // while slowed (silence keeps the sound in step with the picture)

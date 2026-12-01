@@ -53,8 +53,9 @@ class SceneGlobals final {
 
     // UboGlobal::viewFlags2, as VF2_* in scene.glsl
     enum ViewFlag2 : uint32_t {
-      VF2_SKIN_SSS = 0x1,
-      VF2_PARALLAX = 0x2,
+      VF2_SKIN_SSS    = 0x1,
+      VF2_PARALLAX    = 0x2,
+      VF2_WATER_SHORE = 0x4,
       };
 
     static bool isShadowView(VisCamera v);
@@ -96,6 +97,8 @@ class SceneGlobals final {
     void setSkinSss(bool enabled);
     // Height-map Parallax Occlusion Mapping (graphics/parallax.h, step D4)
     void setParallax(bool enabled, float scaleMul = 1.f);
+    // Water shoreline foam, soft edge, underwater caustics & wet shore band (graphics/watershore.h, Stage 6 / B8)
+    void setWaterShore(bool enabled);
     // Volumetric 3D clouds, ground cloud shadows & storm sky (graphics/volumetricclouds.h, Stage 6 / B8)
     void setClouds(const Tempest::Vec4& params, const Tempest::Vec4& wind);
 

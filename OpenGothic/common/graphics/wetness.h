@@ -12,8 +12,9 @@
 // bench `rain <0..1|off|default>` and `wet <0..1|off|default>`; Marvin `zstartrain`/`zstoprain`.
 namespace Wetness {
 
-constexpr uint32_t FlagHasOrm = 1u << 0;
-constexpr uint32_t FlagHasRt  = 1u << 1;
+constexpr uint32_t FlagHasOrm   = 1u << 0;
+constexpr uint32_t FlagHasRt    = 1u << 1;
+constexpr uint32_t FlagHasShore = 1u << 2;
 
 // Physical time constants for rain soaking and post-rain drying (seconds).
 constexpr float AccumRatePerSec     = 1.f / 25.f; // 0 -> 1 in ~25 s of full rain
@@ -34,9 +35,9 @@ struct Push {
   float    rippleIntensity = 0.f;
   float    timeSec         = 0.f;
   uint32_t flags           = 0u;
-  float    pad0            = 0.f;
-  float    pad1            = 0.f;
-  float    pad2            = 0.f;
+  float    shoreOriginX    = 0.f;
+  float    shoreOriginZ    = 0.f;
+  float    shoreInvExtent  = 0.f;
   };
 static_assert(sizeof(Push)==32, "Wetness::Push must be 32 bytes to match GLSL push constant layout");
 
@@ -88,14 +89,19 @@ inline State makeInstant(float rain, float wetOverride = -1.f) {
   return st;
   }
 
-inline Push makePush(const State& st, uint64_t tickMs, bool hasOrm, bool hasRt) {
+inline Push makePush(const State& st, uint64_t tickMs, bool hasOrm, bool hasRt,
+                     bool hasShore = false, float shoreOriginX = 0.f, float shoreOriginZ = 0.f,
+                     float shoreInvExtent = 0.f) {
   Push p;
   p.wetness         = std::clamp(st.wetness, 0.f, 1.f);
   p.puddleLevel     = std::clamp(st.puddleLevel, 0.f, 1.f);
   p.rippleIntensity = std::clamp(st.rippleIntensity, 0.f, 1.f);
   // Wrap cleanly every 3600 s so sin/cos ripple phase stays crisp in float32.
   p.timeSec         = float(tickMs % 3600000ull) * 0.001f;
-  p.flags           = (hasOrm ? FlagHasOrm : 0u) | (hasRt ? FlagHasRt : 0u);
+  p.flags           = (hasOrm ? FlagHasOrm : 0u) | (hasRt ? FlagHasRt : 0u) | (hasShore ? FlagHasShore : 0u);
+  p.shoreOriginX    = shoreOriginX;
+  p.shoreOriginZ    = shoreOriginZ;
+  p.shoreInvExtent  = shoreInvExtent;
   return p;
   }
 

@@ -25,8 +25,10 @@ layout(push_constant, std140) uniform WetPush {
   float puddleLevel;
   float rippleIntensity;
   float timeSec;
-  uint  flags; // bit 0: has input gbufOrm, bit 1: has RT TLAS
-  float pad0, pad1, pad2;
+  uint  flags; // bit 0: has input gbufOrm, bit 1: has RT TLAS, bit 2: has waterShoreMap
+  float shoreOriginX;
+  float shoreOriginZ;
+  float shoreInvExtent;
   } push;
 
 layout(binding = 0, std140) uniform UboScene {
@@ -36,10 +38,47 @@ layout(binding = 1) uniform sampler2D  gbufDiffuse;
 layout(binding = 2) uniform usampler2D gbufNormal;
 layout(binding = 3) uniform sampler2D  gbufOrm;
 layout(binding = 4) uniform sampler2D  zbuffer;
+layout(binding = 5) uniform sampler2D  waterShoreMap; // 128x128 RG32F: R = waterY (cm), G = XZ dist to water (cm)
 // When RAY_QUERY is defined, bindings 6..11 belong to rt_common.glsl (topLevelAS at binding 6).
 
-const uint WetFlagHasOrm = 1u << 0;
-const uint WetFlagHasRt  = 1u << 1;
+const uint WetFlagHasOrm   = 1u << 0;
+const uint WetFlagHasRt    = 1u << 1;
+const uint WetFlagHasShore = 1u << 2;
+
+// Validity-weighted 4-tap bilinear lookup in waterShoreMap (RG32F nearest) so empty sentinel texels (-1e5)
+// never corrupt the local water elevation along the outer 4 m border.
+bool sampleWaterShore(vec2 worldXZ, out float outWaterY, out float outDistCm) {
+  const vec2 uv = (worldXZ - vec2(push.shoreOriginX, push.shoreOriginZ)) * push.shoreInvExtent;
+  if(uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0)
+    return false;
+  const ivec2 sz = textureSize(waterShoreMap, 0);
+  const vec2  fc = uv * vec2(sz) - vec2(0.5);
+  const ivec2 p0 = clamp(ivec2(floor(fc)), ivec2(0), sz - ivec2(1));
+  const ivec2 p1 = clamp(p0 + ivec2(1),    ivec2(0), sz - ivec2(1));
+  const vec2  f  = clamp(fc - vec2(p0), vec2(0.0), vec2(1.0));
+
+  const vec2 s00 = texelFetch(waterShoreMap, ivec2(p0.x, p0.y), 0).rg;
+  const vec2 s10 = texelFetch(waterShoreMap, ivec2(p1.x, p0.y), 0).rg;
+  const vec2 s01 = texelFetch(waterShoreMap, ivec2(p0.x, p1.y), 0).rg;
+  const vec2 s11 = texelFetch(waterShoreMap, ivec2(p1.x, p1.y), 0).rg;
+
+  const float w00 = (s00.y < 399.0) ? ((1.0 - f.x) * (1.0 - f.y)) : 0.0;
+  const float w10 = (s10.y < 399.0) ? (       f.x  * (1.0 - f.y)) : 0.0;
+  const float w01 = (s01.y < 399.0) ? ((1.0 - f.x) *        f.y ) : 0.0;
+  const float w11 = (s11.y < 399.0) ? (       f.x  *        f.y ) : 0.0;
+  const float wSum = w00 + w10 + w01 + w11;
+  if(wSum <= 0.001)
+    return false;
+
+  outWaterY = (s00.x * w00 + s10.x * w10 + s01.x * w01 + s11.x * w11) / wSum;
+  // Blend distance across all 4 taps (clamped to 400 cm for out-of-range taps) so edges stay smooth.
+  const float d00 = min(s00.y, 400.0);
+  const float d10 = min(s10.y, 400.0);
+  const float d01 = min(s01.y, 400.0);
+  const float d11 = min(s11.y, 400.0);
+  outDistCm = mix(mix(d00, d10, f.x), mix(d01, d11, f.x), f.y);
+  return outDistCm < 360.0;
+  }
 
 vec3 unprojectPx(ivec2 px, float d) {
   const vec2 uv  = (vec2(px) + vec2(0.5)) * scene.screenResInv;
@@ -142,7 +181,9 @@ void main() {
   outNormal  = nRaw;
   outOrm     = ormIn;
 
-  if(push.wetness <= 0.001)
+  const bool hasRain  = push.wetness > 0.001;
+  const bool hasShore = (push.flags & WetFlagHasShore) != 0u;
+  if(!hasRain && !hasShore)
     return;
 
   const float depth = texelFetch(zbuffer, px, 0).r;
@@ -169,53 +210,76 @@ void main() {
   const vec3  shadeN  = normalFetch(gbufNormal, px);
   const vec3  geomN   = reconstructGeomNormal(px, res, worldP, linZ, viewV, shadeN);
 
-  // Downward-facing undersides/ceilings stay dry.
-  const float upFacing = smoothstep(-0.18, 0.12, geomN.y);
-  if(upFacing <= 0.001)
-    return;
-
-  // Fade wetness gently in the far horizon (65-110 m) to avoid tracing unnecessary sky-horizon rays.
+  // Fade wetness gently in the far horizon (65-110 m).
   const float farFade = 1.0 - smoothstep(6500.0, 11000.0, camDist);
   if(farFade <= 0.001)
     return;
 
-  // Per-pixel roof / overhang / indoor shelter check.
-  const float skyExposure = computeRainExposure(worldP, geomN, px);
-  if(skyExposure <= 0.001)
-    return;
+  // 0. Shoreline capillary & wave-splash wet band on dry shore/rocks/quay walls above local waterY.
+  float shoreWet = 0.0;
+  if(hasShore) {
+    float waterY = 0.0, distCm = 0.0;
+    if(sampleWaterShore(worldP.xz, waterY, distCm)) {
+      const float aboveY = worldP.y - waterY;
+      if(aboveY > -420.0 && aboveY < 105.0) {
+        const float nLo   = wetValueNoise(worldP.xz * 0.011 + vec2(3.7, -8.1));
+        const float nHi   = wetValueNoise(worldP.xz * 0.036 - vec2(5.2, 2.4));
+        const float sN    = nLo * 0.65 + nHi * 0.35;
+        const float tide  = sin(push.timeSec * 1.45 + sN * 4.5) * 4.5;
+        const float bandH = 56.0 + 38.0 * sN + tide; // organic 56..94 cm wavy waterline
+        const float vertW = smoothstep(-400.0, -5.0, aboveY) * (1.0 - smoothstep(10.0, bandH, aboveY));
+        const float horzW = 1.0 - smoothstep(125.0, 340.0, distCm);
+        const float faceW = smoothstep(-0.45, -0.05, geomN.y);
+        shoreWet = vertW * horzW * faceW * farFade;
+        }
+      }
+    }
 
   const bool  ownMat   = hasOrm && ormIn.a > 0.5;
   const float baseAo   = ownMat ? ormIn.r : 1.0;
   const float baseR    = ownMat ? ormIn.g : 0.86;
   const float baseMet  = ownMat ? ormIn.b : 0.0;
 
-  // Local wetness scaled by sky shelter, upward exposure & distance.
-  // Vertical walls get slightly less soaking (~0.72x) than open horizontal stone (1.0x), plus vertical rain streaks.
-  const float slopeFactor = mix(0.68, 1.0, smoothstep(0.05, 0.70, geomN.y));
-  const float streaks     = wetWallStreaks(worldP, geomN, push.timeSec, push.rippleIntensity);
-  const float localWet    = clamp(push.wetness * skyExposure * upFacing * farFade * (slopeFactor + 0.28 * streaks), 0.0, 1.0);
+  // Rain wetness + standing puddles (completely skipped in dry weather -> 0 RT rays when only shore is active).
+  float localWet = 0.0;
+  float streaks  = 0.0;
+  float puddle   = 0.0;
+  if(hasRain) {
+    const float upFacing = smoothstep(-0.18, 0.12, geomN.y);
+    if(upFacing > 0.001) {
+      const float skyExposure = computeRainExposure(worldP, geomN, px);
+      if(skyExposure > 0.001) {
+        const float slopeFactor = mix(0.68, 1.0, smoothstep(0.05, 0.70, geomN.y));
+        streaks  = wetWallStreaks(worldP, geomN, push.timeSec, push.rippleIntensity);
+        localWet = clamp(push.wetness * skyExposure * upFacing * farFade * (slopeFactor + 0.28 * streaks), 0.0, 1.0);
 
-  // Standing puddles on upward-facing solid ground (crevices & mortar joints flood before cobblestone crowns).
-  const float luma   = dot(diff.rgb, vec3(0.2126, 0.7152, 0.0722));
-  float       puddle = wetPuddleMask(worldP, geomN, baseAo, luma, push.puddleLevel * skyExposure * farFade) *
-                       (1.0 - baseMet);
+        const float luma = dot(diff.rgb, vec3(0.2126, 0.7152, 0.0722));
+        puddle = wetPuddleMask(worldP, geomN, baseAo, luma, push.puddleLevel * skyExposure * farFade) *
+                 (1.0 - baseMet);
 #if defined(RAY_QUERY)
-  if(puddle > 0.01 && isElevatedPropOrCanopy(worldP))
-    puddle = 0.0;
+        if(puddle > 0.01 && isElevatedPropOrCanopy(worldP))
+          puddle = 0.0;
 #endif
+        }
+      }
+    }
 
-  // 1. Porous albedo darkening (deeper in soaked puddles & capillary rim; preserves hue & deepens wet stone chroma).
-  const float darkStrength = clamp(max(localWet * 0.85, puddle * 1.15), 0.0, 1.0);
+  const float combWet = max(localWet, shoreWet);
+  if(combWet <= 0.001 && puddle <= 0.001)
+    return;
+
+  // 1. Porous albedo darkening (deeper in soaked puddles & wave-washed shoreline; deepens wet stone chroma).
+  const float darkStrength = clamp(max(max(localWet * 0.85, shoreWet * 0.96), puddle * 1.15), 0.0, 1.0);
   outDiffuse.rgb = wetPorousAlbedo(diff.rgb, baseR, baseMet, darkStrength);
 
   // 2. Roughness drop:
-  //    - Damp non-puddle surfaces (walls, wet cobble crowns, wooden barrels/crates) stay in 0.46..0.54,
-  //      giving realistic GGX sun/lantern sheen + GI probe specular WITHOUT triggering mirror RT SurfaceRefl
-  //      (which starts below 0.45 and would make wet barrels/wood look lacquered/plastic).
-  //    - Standing puddles use a crisp physical water meniscus (smoothstep 0.18..0.48) snapping to roughness 0.022
-  //      so lantern & building reflections stay razor-sharp without blurry intermediate orange plastic halos.
-  const float dampTarget   = mix(0.54, 0.46, streaks * 0.55 + 0.45 * localWet);
-  const float dampRough    = mix(baseR, min(baseR, dampTarget), localWet * 0.88);
+  //    - Rain damp stays in 0.46..0.54; wave-washed shoreline glosses down to 0.22..0.34 right above waterline;
+  //    - Standing rain puddles snap to 0.022 mirror meniscus.
+  const float rainTarget   = mix(0.54, 0.46, streaks * 0.55 + 0.45 * localWet);
+  const float rainRough    = mix(baseR, min(baseR, rainTarget), localWet * 0.88);
+  const float shoreTarget  = mix(0.44, 0.18, smoothstep(0.28, 0.88, shoreWet));
+  const float shoreRough   = mix(baseR, min(baseR, shoreTarget), shoreWet * 0.92);
+  const float dampRough    = min(rainRough, shoreRough);
   const float waterSurface = smoothstep(0.18, 0.48, puddle);
   const float puddleRough  = 0.022;
   const float finalRough   = clamp(mix(dampRough, puddleRough, waterSurface), 0.022, 1.0);
@@ -230,5 +294,5 @@ void main() {
   outNormal = encodeNormal(finalN);
 
   // 4. Write ORM (mark orm.a = 1.0 on wet pixels so PBR GGX & RT SurfaceRefl engage even without materials.json).
-  outOrm = vec4(baseAo, finalRough, baseMet, (ownMat || localWet > 0.04 || puddle > 0.02) ? 1.0 : 0.0);
+  outOrm = vec4(baseAo, finalRough, baseMet, (ownMat || combWet > 0.04 || puddle > 0.02) ? 1.0 : 0.0);
   }

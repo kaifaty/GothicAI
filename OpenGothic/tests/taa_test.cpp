@@ -10,6 +10,7 @@
 #include "graphics/parallax.h"
 #include "graphics/volumetriclights.h"
 #include "graphics/volumetricclouds.h"
+#include "graphics/watershore.h"
 #include "graphics/reflections.h"
 
 #include <Tempest/Matrix4x4>
@@ -991,6 +992,69 @@ void volumetricCloudsMath() {
   require(!VolumetricClouds::parseSwitch("stormy", on), "reject invalid clouds switch");
   }
 
+void waterShoreMath() {
+  // 1. Switch parser & precedence.
+  bool on = false;
+  require(WaterShore::parseSwitch("on", on) && on, "shore switch on");
+  require(WaterShore::parseSwitch("0", on) && !on, "shore switch 0");
+  require(!WaterShore::parseSwitch("tidal", on), "reject invalid shore switch");
+  require(WaterShore::resolveEnabled(true, 0) == false, "bench 0 overrides ini");
+  require(WaterShore::resolveEnabled(false, 1) == true, "bench 1 overrides ini");
+
+  // 2. Wetness::Push layout with shoreline parameters (must stay 32 bytes).
+  static_assert(sizeof(Wetness::Push) == 32, "Wetness::Push stays 32 bytes");
+  const auto p = Wetness::makePush(Wetness::State{}, 12345u, true, false, true, -6400.f, -6400.f, 1.f / 12800.f);
+  require((p.flags & Wetness::FlagHasShore) != 0u, "shore flag packed in Wetness::Push");
+  require(std::abs(p.shoreOriginX + 6400.f) < 1e-3f && std::abs(p.shoreInvExtent - 1.f / 12800.f) < 1e-7f,
+          "shore origin & invExtent packed");
+
+  // 3. Exact 2D point-to-triangle distance & sloped water elevation interpolation.
+  const auto sea = WaterShore::makeTri({0.f, -200.f, 0.f}, {1000.f, -200.f, 0.f}, {0.f, -200.f, 1000.f});
+  float wy = 0.f;
+  require(WaterShore::pointToTriDist2D(200.f, 200.f, sea, wy) == 0.f && std::abs(wy + 200.f) < 1e-3f,
+          "inside sea triangle -> dist 0 and exact Y");
+  const float dOut = WaterShore::pointToTriDist2D(-150.f, 200.f, sea, wy);
+  require(std::abs(dOut - 150.f) < 1e-3f && std::abs(wy + 200.f) < 1e-3f,
+          "outside sea edge -> exact Euclidean distance and edge Y");
+
+  // Sloping river triangle from y=500 at x=0 down to y=400 at x=1000.
+  const auto river = WaterShore::makeTri({0.f, 500.f, 0.f}, {1000.f, 400.f, 0.f}, {0.f, 500.f, 400.f});
+  require(WaterShore::pointToTriDist2D(500.f, 100.f, river, wy) == 0.f && std::abs(wy - 450.f) < 1e-2f,
+          "sloped river interpolates exact barycentric waterY");
+
+  // 4. World-grid origin snapping (stillness across sub-cell camera moves).
+  float ox0 = 0.f, oz0 = 0.f, ox1 = 0.f, oz1 = 0.f;
+  WaterShore::snapOrigin(120.f, -340.f, ox0, oz0);
+  WaterShore::snapOrigin(185.f, -310.f, ox1, oz1);
+  require(ox0 == ox1 && oz0 == oz1, "sub-meter camera move keeps exact snapped shore grid origin");
+
+  // 5. Rasterizer: empty -> false; sea + upland pond -> distinct exact elevations & sentinel isolation.
+  std::vector<float> rg;
+  require(!WaterShore::rasterize({}, 0.f, 0.f, rg), "empty triangle list yields inactive shore grid");
+
+  const auto pond = WaterShore::makeTri({4000.f, 1200.f, 4000.f}, {5000.f, 1200.f, 4000.f}, {4000.f, 1200.f, 5000.f});
+  require(WaterShore::rasterize({sea, pond}, -1000.f, -1000.f, rg), "sea + upland pond rasterizes");
+  require(rg.size() == size_t(WaterShore::GridSize) * size_t(WaterShore::GridSize) * 2u, "RG32F grid size");
+
+  auto sampleCell = [&](float wx, float wz) -> std::pair<float, float> {
+    const int ix = int(std::floor((wx - (-1000.f)) / WaterShore::CellSizeCm));
+    const int iz = int(std::floor((wz - (-1000.f)) / WaterShore::CellSizeCm));
+    const size_t idx = (size_t(iz) * size_t(WaterShore::GridSize) + size_t(ix)) * 2u;
+    return {rg[idx], rg[idx + 1u]};
+    };
+
+  const auto cSeaIn   = sampleCell(250.f, 250.f);
+  const auto cSeaEdge = sampleCell(-150.f, 250.f);
+  const auto cPondIn  = sampleCell(4250.f, 4250.f);
+  const auto cInland  = sampleCell(2500.f, 2500.f);
+  require(cSeaIn.second == 0.f && std::abs(cSeaIn.first + 200.f) < 1e-3f, "sea interior texel");
+  require(cSeaEdge.second > 100.f && cSeaEdge.second < 200.f && std::abs(cSeaEdge.first + 200.f) < 1e-3f,
+          "shore texel 1.5 m outside sea records waterY and exact dist");
+  require(cPondIn.second == 0.f && std::abs(cPondIn.first - 1200.f) < 1e-3f,
+          "upland pond keeps independent +1200 cm elevation");
+  require(cInland.second >= WaterShore::EmptyDistCm * 0.5f, "far inland texel stays sentinel empty");
+  }
+
 int main() {
   try {
     jitterSequence();
@@ -1014,6 +1078,7 @@ int main() {
     parallaxMath();
     volumetricLightsMath();
     volumetricCloudsMath();
+    waterShoreMath();
     std::cout << "{\"test\":\"taa\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }

@@ -15,6 +15,7 @@
 #include "lightgroup.h"
 #include "houselamps.h"
 #include "worlddecaldata.h"
+#include "watershore.h"
 #include "sceneglobals.h"
 #include "visualobjects.h"
 
@@ -156,6 +157,9 @@ class WorldView {
     // Projected PBR world decals loaded from content/worlds/<WORLD>/decals.d/*.json (step D5).
     const std::vector<WorldDecalData::Decal>& worldDecals() const { return decals; }
     void                setWorldDecals(std::vector<WorldDecalData::Decal> list);
+    // Water shoreline height/proximity map for wet shore band & shore effects (Stage 6 / B8).
+    WaterShore&         waterShore()       { return shore; }
+    const WaterShore&   waterShore() const { return shore; }
     const DrawClusters& clusters() const;
     const DrawBuckets&  drawBuckets() const;
 
@@ -166,6 +170,7 @@ class WorldView {
     LightGroup    gLights;
     HouseLamps    houses;
     std::vector<WorldDecalData::Decal> decals;
+    WaterShore    shore;
     VisualObjects visuals;
 
     MeshObjects   objGroup;
