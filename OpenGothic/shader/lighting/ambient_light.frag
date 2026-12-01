@@ -105,9 +105,23 @@ void main() {
   const vec4 ormG = texelFetch(gbufOrm, fragCoord, 0);
   const vec4 orm  = gbufOrmMaterial(ormG, diff4.a);
   if(orm.a>0.5 && isGBufHair(diff4.a)) {
-    // Hair cards: the ORM channels are the hair's own (no metal, no map AO); the sky and the ambient light it as a
-    // matte surface of the hair's colour, the highlights belong to the sun and the lamps
-    color = linear * (scene.ambient + skyIrradiance(norm)*0.8 + (norm.y*0.25+0.75) * NightAmbient * Fd_Lambert) * hairShade(orm.r);
+    // Hair cards and GRM2 strands: matte in dry ambient light; wet GRM2 hair adds grazing water-film sky sheen
+    // so hair visibly glistens even under overcast storm clouds when direct sunlight is dimmed.
+    const vec3  sky   = skyIrradiance(norm);
+    const float shade = hairShade(orm.r);
+    color = linear * (scene.ambient + sky*0.8 + (norm.y*0.25+0.75) * NightAmbient * Fd_Lambert) * shade;
+    const float wetR  = hairDecodeRoughness(orm.a);
+    const float wetH  = hairWetHint(wetR);
+    if(wetH > 0.001) {
+      const float z        = texelFetch(gbufferDepth, fragCoord, 0).r;
+      const vec4  pos      = scene.viewProjectInv * vec4(uv*2.0 - 1.0, z, 1.0);
+      const vec3  view     = normalize(scene.camPos - pos.xyz/pos.w);
+      const float noV      = max(dot(norm, view), 0.0);
+      const vec3  refl     = reflect(-view, norm);
+      const vec3  sharpSky = textureSkyLUT(skyViewLut, vec3(0,RPlanet,0), refl, scene.sunDir) * scene.GSunIntensity;
+      const vec3  wetEnv   = mix(sharpSky, sky, wetR*wetR);
+      color += wetEnv * materialEnvBrdf(vec3(0.032), wetR, noV) * (wetH * 0.65 * shade);
+      }
     } else
   if(orm.a>0.5 && isGBufEye(diff4.a)) {
     // An eyeball (eye_brdf.glsl): the lids' shade takes all of the ambient light and of the sky's reflection - a

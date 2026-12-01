@@ -583,6 +583,22 @@ WorldView::WorldView(std::pair<Vec3,Vec3> bounds, std::string_view skyPreset)
     hit = r.v + r.n*2.f;
     return true;
     });
+  // Overhead roof/eave shelter check for per-NPC hair wetness (Phase H3): 3 static upward rays
+  // (straight up + 2 slight offsets for smooth transitions under porch eaves), 0 rays in dry weather.
+  hair->setShelter([](const Vec3& headPos) {
+    const auto* physics = GameServices::inst().physicsWorld();
+    if(physics==nullptr)
+      return 1.f;
+    const Vec3 from = headPos + Vec3(0.f, 15.f, 0.f);
+    int open = 0;
+    if(!physics->rayStatic(from, from + Vec3(0.f,  3000.f, 0.f)).hasCol)
+      ++open;
+    if(!physics->rayStatic(from, from + Vec3(35.f, 3000.f, 0.f)).hasCol)
+      ++open;
+    if(!physics->rayStatic(from, from + Vec3(0.f,  3000.f, 35.f)).hasCol)
+      ++open;
+    return float(open) / 3.f;
+    });
   sGlobal.setHouses(houses.houses());
   if(!decals.empty())
     Log::i("decals: ", decals.size(), " entries");
@@ -868,6 +884,11 @@ void WorldView::prepareHair(uint8_t fId) {
 void WorldView::simulateHair(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId) {
   if(hair)
     hair->simulate(cmd, fId);
+  }
+
+void WorldView::setHairWeatherWetness(const Wetness::State& state, bool instantOverride, float sunY) {
+  if(hair)
+    hair->setWeatherWetness(state, instantOverride, sunY);
   }
 
 HairRenderer::Item WorldView::addHair(const HairAsset* asset, const Tempest::Texture2d* rampOverride) {

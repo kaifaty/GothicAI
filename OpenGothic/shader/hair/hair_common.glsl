@@ -116,11 +116,21 @@ void hairApplySkinPos(HairSkinTriGpu tri, vec2 baryUV, vec3 rootRest, inout vec3
   localPos = rootRest + anchorDelta + hairQuatRotate(q, localPos - rootRest);
   }
 
-// LOD roughness filtering (matches HairLod::roughnessLod in hairlod.h):
-// widens highlights smoothly as merged LOD ribbons grow wider, preventing straw streaks at 1.2..3 m.
-float hairRoughnessLod(float baseRoughness, float wider, float wetness) {
-  const float r = mix(baseRoughness, 0.22, clamp(wetness, 0.0, 1.0));
-  return clamp(r + 0.09 * log2(max(wider, 1.0)), 0.20, 0.72);
+// LOD + sub-pixel AA roughness filtering (matches HairLod::roughnessLod in hairlod.h):
+// keeps close-up (aliasRatio <= 1.5) crisp, then smoothly widens highlights as ribbons merge or become sub-pixel.
+float hairRoughnessLod(float baseRoughness, float aliasRatio, float wetness) {
+  const float wet    = clamp(wetness, 0.0, 1.0);
+  const float r      = mix(baseRoughness, 0.22, wet);
+  const float excess = max(aliasRatio / 1.5, 1.0);
+  const float slope  = 0.09 - 0.025 * wet;
+  return clamp(r + slope * log2(excess), 0.20, 0.72);
+  }
+
+// Distance attenuation of per-strand cuticle shift variance (matches HairLod::strandIdFilter in hairlod.h):
+// eliminates 3 m zebra/braid aliasing between adjacent sub-pixel ribbons while preserving close-up glint variety.
+float hairStrandIdFilter(float randId, float aliasRatio) {
+  const float t = clamp((aliasRatio - 2.0) / 8.0, 0.0, 1.0);
+  return mix(randId, 0.5, t * 0.85);
   }
 
 // Encodes effective roughness into G-buffer ORM.a in [0.55, 0.99] so orm.a > 0.5 holds and legacy orm.a == 1.0

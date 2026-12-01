@@ -49,7 +49,8 @@ vec3 hairBrdf(vec3 albedo, vec3 strand, vec3 view, vec3 light, float strandId, f
   const float cosHalfPhi = sqrt(clamp(0.5 + 0.5*cosPhi, 0.0, 1.0));
 
   const float nPrime = 1.19/cosThetaD + 0.36*cosThetaD;
-  const float shift  = HairShift + (strandId - 0.5)*2.0*HairShiftVary;
+  const float wetH   = hairWetHint(roughness);
+  const float shift  = (HairShift + (strandId - 0.5)*2.0*HairShiftVary) * mix(1.0, 0.55, wetH);
   const float r2     = roughness*roughness;
 
   vec3 s = vec3(0);
@@ -60,7 +61,7 @@ vec3 hairBrdf(vec3 albedo, vec3 strand, vec3 view, vec3 light, float strandId, f
     const float mp = hairLobe(r2*sqrt(2.0)*max(cosHalfPhi, 1e-3), sinThetaL + sinThetaV - sh);
     const float np = 0.25*cosHalfPhi;
     const float fp = hairFresnel(sqrt(clamp(0.5 + 0.5*voL, 0.0, 1.0)));
-    s += vec3(mp*np*fp * mix(1.0, backlit, clamp(-voL, 0.0, 1.0)));
+    s += vec3(mp*np*fp * mix(1.0, backlit, clamp(-voL, 0.0, 1.0)) * mix(1.0, 1.35, wetH));
   }
   { // TT
     const float mp = hairLobe(r2*0.5, sinThetaL + sinThetaV - shift);
@@ -78,7 +79,7 @@ vec3 hairBrdf(vec3 albedo, vec3 strand, vec3 view, vec3 light, float strandId, f
     const float fp = (1.0-f)*(1.0-f)*f;
     const vec3  tp = pow(pigment, vec3(0.8/cosThetaD));
     const float np = exp(17.0*cosPhi - 16.78);
-    s += mp*np*fp*tp;
+    s += mp*np*fp*tp * mix(1.0, 0.60, wetH);
   }
   { // light scattered between the hairs: Kajiya-Kay's diffuse, softened, round the fibre as the eye sees it
     const float kajiya = 1.0 - abs(sinThetaL);

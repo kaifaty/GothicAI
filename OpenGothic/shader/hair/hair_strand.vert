@@ -47,10 +47,11 @@ layout(push_constant, std430) uniform Push {
 
 layout(location = 0) out vec3 outNormal;     // world hairstyle surface normal
 layout(location = 1) out vec3 outTangent;    // world strand direction, root to tip
-layout(location = 2) out vec4 outStrand;     // x: tint (0..255), y: cover (0..1), z: vis (0..1), w: randId (0..1)
+layout(location = 2) out vec4 outStrand;     // x: tint (0..255), y: cover (0..1), z: vis (0..1), w: raw randId (0..1)
 layout(location = 3) out vec4 outParams;     // x: roughness, y: wetness, z: debugMode, w: stride
 layout(location = 4) out vec3 outPrevStatic;
 layout(location = 5) out vec3 outPrevDelta;
+layout(location = 6) out vec2 outAa;         // x: filtered randId for shift BRDF, y: attachMode (0|1|2)
 
 out gl_PerVertex {
   vec4 gl_Position;
@@ -182,12 +183,16 @@ void main() {
     outPrevDelta  = vec3(0.0);
     }
 
-  const float wetness = hi.bboxCenterWet.w;
-  const float baseR   = hi.params.y > 0.0 ? hi.params.y : 0.40;
-  const float effR    = hairRoughnessLod(baseR, push.wider, wetness);
+  const float wetness    = hi.bboxCenterWet.w;
+  const float baseR      = hi.params.y > 0.0 ? hi.params.y : 0.40;
+  // Combine LOD widening and sub-pixel expansion so 3 m aliasing is filtered even when GROOM_LOD=0.
+  const float aliasRatio = max(push.wider, drawnW / max(hairW, 1e-4));
+  const float effR       = hairRoughnessLod(baseR, aliasRatio, wetness);
+  const float effRandId  = hairStrandIdFilter(randId, aliasRatio);
 
   outNormal  = wNorm;
   outTangent = wTan;
   outStrand  = vec4(pt.tint, cover, pt.vis, randId);
   outParams  = vec4(effR, wetness, hi.params.x, float(stride));
+  outAa      = vec2(effRandId, float(attachMode));
   }

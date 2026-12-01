@@ -5,6 +5,7 @@
 #include "graphics/hair/hairlod.h"
 #include "graphics/hair/hairphysics.h"
 #include "graphics/hair/hairskin.h"
+#include "graphics/hair/hairwetness.h"
 
 #include <cmath>
 #include <cstdint>
@@ -537,6 +538,83 @@ void testGuidePhysicsCpu(const TempDir& tmp) {
   require((sp.flags & HairSimParamsGpu::FlagReset) != 0u, "wake from Tier 2 triggers RESET");
   }
 
+void testWetnessAndAntiAliasing() {
+  // 1. Dry weather: zero shelter queries, zero wetness.
+  HairWetness::State st;
+  Wetness::State     dryWet;
+  const Tempest::Vec3 headA(0.f, 160.f, 0.f);
+  require(!HairWetness::needsShelterQuery(st, dryWet, false, headA),
+          "dry weather must not trigger overhead shelter raycasts");
+  require(HairWetness::step(st, 1.f, dryWet, false, 0.f, 0.5f) == 0.f,
+          "dry weather keeps hair completely dry");
+
+  // 2. Active rain under open sky: soaks monotonically and caches shelter queries.
+  const Wetness::State heavyRain = Wetness::makeInstant(1.f);
+  require(HairWetness::needsShelterQuery(st, heavyRain, false, headA),
+          "rain triggers initial shelter query");
+  HairWetness::recordShelter(st, 1.f, headA);
+  require(!HairWetness::needsShelterQuery(st, heavyRain, false, headA),
+          "fresh shelter sample is cached within 0.25 s and 25 cm");
+  require(HairWetness::needsShelterQuery(st, heavyRain, false, headA + Tempest::Vec3(30.f, 0.f, 0.f)),
+          "moving > 25 cm invalidates shelter cache");
+
+  float prevW = 0.f;
+  for(int i = 0; i < 20; ++i) {
+    const float w = HairWetness::step(st, 1.f, heavyRain, false, 0.f, 0.f);
+    require(w >= prevW, "open-sky rain wetness increases monotonically");
+    prevW = w;
+    }
+  require(st.wetness > 0.90f, "20 s of full open-sky downpour saturates hair > 0.90");
+
+  // 3. Stepping under a roof (exposure=0) during heavy rain dries hair gradually (or keeps it dry instantly).
+  HairWetness::recordShelter(st, 0.f, headA);
+  const float beforeRoof = st.wetness;
+  for(int i = 0; i < 15; ++i)
+    HairWetness::step(st, 1.f, heavyRain, false, 0.f, 0.f);
+  require(st.wetness < beforeRoof - 0.10f, "stepping under roof during rain dries hair");
+
+  HairWetness::State stInst;
+  HairWetness::recordShelter(stInst, 0.f, headA);
+  require(HairWetness::step(stInst, 0.f, heavyRain, true, 0.f, 0.f) == 0.f,
+          "instant bench rain under roof keeps hair strictly dry");
+  HairWetness::recordShelter(stInst, 1.f, headA);
+  require(HairWetness::step(stInst, 0.f, heavyRain, true, 0.f, 0.f) > 0.95f,
+          "instant bench rain under open sky saturates hair immediately");
+
+  // 4. Water immersion (diving/swimming) soaks rapidly even in dry weather under a roof,
+  //    and dries faster in direct open sunlight than in shade/indoors.
+  HairWetness::State stWater;
+  HairWetness::recordShelter(stWater, 0.f, headA);
+  HairWetness::step(stWater, 0.5f, dryWet, false, 1.f, 0.f);
+  require(stWater.wetness >= 0.999f, "diving saturates hair to 1.0 within 0.5 s");
+
+  HairWetness::State stSun = stWater;
+  HairWetness::recordShelter(stSun, 1.f, headA);
+  HairWetness::State stShade = stWater;
+  HairWetness::recordShelter(stShade, 0.f, headA);
+  for(int i = 0; i < 20; ++i) {
+    HairWetness::step(stSun,   1.f, dryWet, false, 0.f, 0.6f);
+    HairWetness::step(stShade, 1.f, dryWet, false, 0.f, 0.6f);
+    }
+  require(stSun.wetness < stShade.wetness - 0.10f, "direct open sunlight dries hair faster than roof shade");
+
+  // 5. Phase H3 roughness/wetHint & 3 m strandId AA filter invariants.
+  require(HairLod::wetHintFromRoughness(HairLod::BaseRoughness) == 0.f,
+          "dry BaseRoughness (0.40) has strictly 0 wetHint");
+  require(HairLod::wetHintFromRoughness(HairLod::WetRoughness) > 0.99f,
+          "wet roughness (0.22) produces full wetHint=1.0");
+  require(std::abs(HairLod::roughnessLod(1.5f, 0.f) - HairLod::BaseRoughness) < 1e-5f,
+          "close-up aliasRatio <= 1.5 preserves crisp BaseRoughness");
+  require(HairLod::roughnessLod(12.f, 0.f) > 0.65f,
+          "3 m sub-pixel aliasRatio=12 widens dry roughness smoothly");
+  const float idNearLo = HairLod::strandIdFilter(0.0f, 1.5f);
+  const float idNearHi = HairLod::strandIdFilter(1.0f, 1.5f);
+  const float idFarLo  = HairLod::strandIdFilter(0.0f, 12.0f);
+  const float idFarHi  = HairLod::strandIdFilter(1.0f, 12.0f);
+  require(idNearLo == 0.f && idNearHi == 1.f, "close-up preserves full strandId glint variety");
+  require((idFarHi - idFarLo) < 0.20f, "3 m AA filter compresses strandId shift variance to prevent braid moire");
+  }
+
 } // namespace
 
 int main() {
@@ -550,6 +628,7 @@ int main() {
     testLod2DAndRoughness();
     testSkinAttachment(tmp);
     testGuidePhysicsCpu(tmp);
+    testWetnessAndAntiAliasing();
     std::cout << "{\"test\":\"groom\",\"passed\":true,\"assertions\":" << checks << "}\n";
     return 0;
     }

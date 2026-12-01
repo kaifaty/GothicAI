@@ -146,10 +146,26 @@ class HairLod final {
       return (distM - fadeStartM) / (fadeEndM - fadeStartM);
       }
 
-    // LOD roughness filtering (matches hair_common.glsl / hair_brdf.glsl): widens highlight as ribbons grow wider.
-    static float roughnessLod(float wider, float wetness = 0.f, float baseRoughness = BaseRoughness) {
-      const float r = baseRoughness + (WetRoughness - baseRoughness) * std::clamp(wetness, 0.f, 1.f);
-      return std::clamp(r + 0.09f * std::log2(std::max(wider, 1.f)), MinRoughness, MaxRoughness);
+    // LOD + sub-pixel AA roughness filtering (matches hair_common.glsl / hair_brdf.glsl):
+    // keeps close-up (<0.7 m, aliasRatio <= 1.5) crisp, then smoothly widens highlights as ribbons
+    // merge or become sub-pixel (1.2..4 m), eliminating straw streaks and 3 m braid aliasing.
+    static float roughnessLod(float aliasRatio, float wetness = 0.f, float baseRoughness = BaseRoughness) {
+      const float wet    = std::clamp(wetness, 0.f, 1.f);
+      const float r      = baseRoughness + (WetRoughness - baseRoughness) * wet;
+      const float excess = std::max(aliasRatio / 1.5f, 1.f);
+      const float slope  = 0.09f - 0.025f * wet;
+      return std::clamp(r + slope * std::log2(excess), MinRoughness, MaxRoughness);
+      }
+
+    // Distance attenuation of per-strand cuticle shift variance (orm.g -> 0.5) to prevent 3 m zebra/braid aliasing.
+    static float strandIdFilter(float randId, float aliasRatio) {
+      const float t = std::clamp((aliasRatio - 2.f) / 8.f, 0.f, 1.f);
+      return randId + (0.5f - randId) * (t * 0.85f);
+      }
+
+    // Smooth wet-film hint [0..1] derived from decoded roughness (matches common.glsl hairWetHint).
+    static float wetHintFromRoughness(float roughness) {
+      return std::clamp((0.38f - roughness) / (0.38f - WetRoughness), 0.f, 1.f);
       }
 
     // Encodes effective hair roughness into G-buffer ORM.a in [0.55, 0.99], preserving orm.a > 0.5 and

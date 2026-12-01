@@ -272,6 +272,12 @@ float hairDecodeRoughness(float ormA) {
   return mix(0.20, 0.72, clamp((ormA - 0.55)/(0.99 - 0.55), 0.0, 1.0));
   }
 
+// Smooth wet-film hint [0..1] derived from GRM2 hair roughness (dry >= 0.38 -> 0, wet 0.22 -> 1).
+// Strictly 0 for legacy hair cards / GRM1 (orm.a == 1.0 -> 0.40) and all dry hair.
+float hairWetHint(float roughness) {
+  return clamp((0.38 - roughness)/(0.38 - 0.22), 0.0, 1.0);
+  }
+
 float packHiZ(float z) {
   // return z;
   return (z-0.95)*20.0;
