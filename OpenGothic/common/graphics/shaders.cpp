@@ -161,8 +161,10 @@ void Shaders::compileShaders() noexcept {
   impostorPipeline(false, false);
   if(historySupported)
     impostorPipeline(true, false);
-  if(opts.doMaterialMaps)
+  if(opts.doMaterialMaps) {
     compileGrassShaders(historySupported);
+    compileHairShaders(historySupported);
+    }
 
   directLight      = postEffect(string_frm("direct_light", materialMaps),    RenderState::ZTestMode::NoEqual);
   directLightSh    = postEffect(string_frm("direct_light_sh", materialMaps), RenderState::ZTestMode::NoEqual);

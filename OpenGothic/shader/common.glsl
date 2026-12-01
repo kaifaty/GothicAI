@@ -84,8 +84,10 @@ vec3 emberColour(float share) {
 // The glow of an own mesh by the raw G-buffer ORM of its pixel (main.frag mainGBuffer): its own luminance under the
 // exposure, as a flame's. Every pass of the ambient light adds it after the exposure - ambient_light.frag and the
 // probes' probe_ambient.frag; a pass without it leaves the embers as dark as their albedo
+bool isGBufHair(float v);
+
 vec3 emissiveMeshGlow(vec4 orm, float hint, float sunIntensity, float exposure) {
-  if(orm.a<=0.5 || orm.a>=0.999 || isGBufCrown(hint))
+  if(orm.a<=0.5 || orm.a>=0.999 || isGBufCrown(hint) || isGBufHair(hint))
     return vec3(0);
   const float share = (1.0 - orm.a)/EmissiveOrmCode;
   const float gain  = min(EmissiveSunRatio * sunIntensity * exposure, EmissiveMaxGain);
@@ -260,6 +262,14 @@ const float EyeLidFar = 0.7;
 // of it arrives still
 float hairShade(float reach) {
   return 0.22 + 0.78*reach;
+  }
+
+// Decodes per-pixel hair roughness from G-buffer ORM.a (reports/render-features/2026-12-01-hair-next-gen):
+// legacy orm.a >= 0.995 (hair cards and GRM1) keeps the exact default 0.40; GRM2 encodes [0.20..0.72] into [0.55..0.99].
+float hairDecodeRoughness(float ormA) {
+  if(ormA>=0.995)
+    return 0.40;
+  return mix(0.20, 0.72, clamp((ormA - 0.55)/(0.99 - 0.55), 0.0, 1.0));
   }
 
 float packHiZ(float z) {

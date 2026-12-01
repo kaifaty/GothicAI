@@ -552,7 +552,8 @@ WorldView::WorldView(const PackedMesh& wmesh, std::string_view skyPreset)
 WorldView::WorldView(std::pair<Vec3,Vec3> bounds, std::string_view skyPreset)
     : aabb(bounds), gSky(skyPreset), gLights(sGlobal), houses(Resources::worldOverrideDir(skyPreset)),
     visuals(sGlobal,bounds), objGroup(visuals), pfxGroup(*this,sGlobal,visuals),
-    worldContent(Resources::worldOverrideDir(skyPreset)) {
+    worldContent(Resources::worldOverrideDir(skyPreset)),
+    hair(std::make_unique<HairRenderer>(sGlobal,visuals)) {
   pfxGroup.resetTicks();
   // how open a fire's place is to the wind (particles.d "wind"): none under a roof within 30 m, a third behind a
   // wall within 6 m upwind. Static geometry only; without a physics world every place is open
@@ -590,6 +591,7 @@ WorldView::~WorldView() {
   // cmd buffers must not be in use
   Resources::device().waitIdle();
   streaming.reset();
+  hair.reset();
   grass.reset();
   vobStreaming.reset();
   }
@@ -836,6 +838,8 @@ void WorldView::drawHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
 
 void WorldView::drawShadow(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId, uint8_t layer) {
   visuals.drawShadow(cmd,layer);
+  if(hair)
+    hair->drawShadow(cmd,fId,layer);
   pfxGroup.drawShadow(cmd,fId,layer);
   }
 
@@ -846,6 +850,15 @@ void WorldView::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
 void WorldView::prepareGrassCpu(uint8_t fId) {
   if(grass)
     grass->prepare(fId);
+  }
+
+void WorldView::prepareHair(uint8_t fId) {
+  if(hair)
+    hair->prepare(fId);
+  }
+
+HairRenderer::Item WorldView::addHair(const HairAsset* asset, const Tempest::Texture2d* rampOverride) {
+  return hair ? hair->add(asset, rampOverride) : HairRenderer::Item();
   }
 
 void WorldView::prepareGrass(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId, const Texture2d& hiZ, float depthRoundoff) {
@@ -864,6 +877,11 @@ void WorldView::drawGBuffer(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId, b
     cmd.setDebugMarker("GBuffer");
     }
   visuals.drawGBuffer(cmd, fId, history);
+  if(hair && !landscapeOnly && !hair->empty()) {
+    cmd.setDebugMarker("Hair");
+    hair->drawGBuffer(cmd, fId, history!=DrawCommands::HistoryDraw::Off);
+    cmd.setDebugMarker("GBuffer");
+    }
   if(!landscapeOnly)
     pfxGroup.drawGBuffer(cmd, fId, history!=DrawCommands::HistoryDraw::Off);
   }

@@ -35,7 +35,7 @@ float hairFresnel(float cosTheta) {
 // albedo - linear; strand - the hair's direction, root to tip; view, light - towards the eye and the light;
 // strandId - 0..1, the strand's number from the hair map; backlit - how much of the light from behind gets through.
 // Returns the radiance per unit of the light's irradiance: the cosine is inside
-vec3 hairBrdf(vec3 albedo, vec3 strand, vec3 view, vec3 light, float strandId, float backlit) {
+vec3 hairBrdf(vec3 albedo, vec3 strand, vec3 view, vec3 light, float strandId, float backlit, float roughness) {
   const vec3  n         = -strand; // Karis' frame: along the hair, towards the root
   const vec3  pigment   = albedo*albedo;
   const float voL       = dot(view, light);
@@ -50,7 +50,7 @@ vec3 hairBrdf(vec3 albedo, vec3 strand, vec3 view, vec3 light, float strandId, f
 
   const float nPrime = 1.19/cosThetaD + 0.36*cosThetaD;
   const float shift  = HairShift + (strandId - 0.5)*2.0*HairShiftVary;
-  const float r2     = HairRoughness*HairRoughness;
+  const float r2     = roughness*roughness;
 
   vec3 s = vec3(0);
   { // R
@@ -87,6 +87,10 @@ vec3 hairBrdf(vec3 albedo, vec3 strand, vec3 view, vec3 light, float strandId, f
     s += albedo * (Fd_Lambert*HairScatter*mix(wrap, kajiya, 0.33));
   }
   return max(s, vec3(0));
+  }
+
+vec3 hairBrdf(vec3 albedo, vec3 strand, vec3 view, vec3 light, float strandId, float backlit) {
+  return hairBrdf(albedo, strand, view, light, strandId, backlit, HairRoughness);
   }
 
 // How much of a light reaches hair whose surface normal makes this cosine with it. Light cannot come out of the

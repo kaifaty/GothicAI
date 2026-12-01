@@ -509,6 +509,20 @@ if(UNIX)
   add_custom_target(check-skin-wrinkle
     COMMAND $<TARGET_FILE:gothic-skin-wrinkle-test>
     DEPENDS gothic-skin-wrinkle-test USES_TERMINAL)
+  # Next-gen GRM2 hair CPU format/LOD contract and live GPU contract (Metal / Vulkan, no Gothic base).
+  add_executable(gothic-groom-test EXCLUDE_FROM_ALL tests/groom_test.cpp common/graphics/hair/hairformat.cpp)
+  target_include_directories(gothic-groom-test PRIVATE common lib/Tempest/Engine/include lib/Tempest/Engine)
+  target_compile_options(gothic-groom-test PRIVATE -Wall -Wconversion -Werror)
+  add_custom_target(check-groom
+    COMMAND $<TARGET_FILE:gothic-groom-test>
+    DEPENDS gothic-groom-test USES_TERMINAL)
+  add_executable(gothic-hair-render-test EXCLUDE_FROM_ALL tests/hair_render_test.cpp)
+  target_link_libraries(gothic-hair-render-test PRIVATE OpenGothic)
+  target_include_directories(gothic-hair-render-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_compile_options(gothic-hair-render-test PRIVATE -Wall -Wconversion -Werror)
+  add_custom_target(check-hair-render
+    COMMAND $<TARGET_FILE:gothic-hair-render-test>
+    DEPENDS gothic-hair-render-test USES_TERMINAL)
 endif()
 
   # Plays N days of an export by the routine: the journal, the 5-minute marks and the time.

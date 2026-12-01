@@ -1171,8 +1171,10 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
   // Prep, ahead of the recording: the blood and grass CPU lists are built here, so recording only reads them
   // (BloodDecals::draw, GrassField::draw). The guards keep the frames that never drew them (path trace, landscape
   // depth capture, tree probe) from preparing them.
-  if(!captureLandscapeDepth && !settings.pathTraceEnabled)
+  if(!captureLandscapeDepth && !settings.pathTraceEnabled) {
     wview.prepareGrassCpu(fId);
+    wview.prepareHair(fId);
+    }
   const auto* bloodWorld = GameServices::inst().bloodDecalSource();
   const bool bloodReady = !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr &&
                           bloodWorld!=nullptr &&

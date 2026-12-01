@@ -7,6 +7,7 @@
 
 #include "graphics/mesh/landscape.h"
 #include "graphics/meshobjects.h"
+#include "graphics/hair/hairrenderer.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/pfx/pfxobjects.h"
 #include "graphics/sky/sky.h"
@@ -112,6 +113,9 @@ class WorldView {
     void prepareGrass   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId,
                          const Tempest::Texture2d& hiZ, float depthRoundoff = 0.f);
     void prepareGrassCpu(uint8_t frameId);
+    void prepareHair    (uint8_t frameId);
+    HairRenderer*       hairRenderer() const { return hair.get(); }
+    HairRenderer::Item  addHair(const HairAsset* asset, const Tempest::Texture2d* rampOverride = nullptr);
     void drawGBuffer    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId, bool landscapeOnly,
                          DrawCommands::HistoryDraw history = DrawCommands::HistoryDraw::Off);
     void drawWater      (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
@@ -162,6 +166,7 @@ class WorldView {
     std::unique_ptr<Landscape> originalCloth;
     std::filesystem::path       worldContent; // of the content's world: the ground it gives to the grass
     std::unique_ptr<GrassField> grass; // before `streaming`: the packing gives it the chunks
+    std::unique_ptr<HairRenderer> hair;
     struct LandscapeStreaming;
     std::unique_ptr<LandscapeStreaming> streaming;
     struct VobStreaming;

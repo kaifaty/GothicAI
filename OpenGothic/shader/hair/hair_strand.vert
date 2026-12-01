@@ -1,0 +1,117 @@
+#version 450
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_GOOGLE_include_directive : enable
+
+#include "scene.glsl"
+#include "common.glsl"
+#include "hair/hair_common.glsl"
+
+// Vertex-pulling SSBO strand ribbons (Phase H0: reports/render-features/2026-12-01-hair-next-gen/README.md).
+// Zero vertex buffer, zero index buffer, zero meshlet overhead; identical path on Vulkan and Metal.
+
+layout(binding = 0, std140) uniform UboScene {
+  SceneDesc scene;
+  };
+layout(binding = 1, std430) readonly buffer HairPoints {
+  uvec4 pts[];
+  };
+layout(binding = 2, std430) readonly buffer HairMeta {
+  uvec2 meta[];
+  };
+layout(binding = 3, std430) readonly buffer HairInstances {
+  HairInstanceGpu inst[];
+  };
+
+layout(push_constant, std430) uniform Push {
+  uint  instanceId;
+  uint  firstStrand;
+  uint  firstPoint;
+  uint  pointsPerStrand;
+  uint  strideAndEffK; // bits 0..7: stride (1|2|4), bits 8..15: effectiveK, bits 16..23: kind
+  float wider;
+  float fadeAlpha;
+  float shadowWidthCm;
+  } push;
+
+layout(location = 0) out vec3 outNormal;     // world hairstyle surface normal
+layout(location = 1) out vec3 outTangent;    // world strand direction, root to tip
+layout(location = 2) out vec4 outStrand;     // x: tint (0..255), y: cover (0..1), z: vis (0..1), w: randId (0..1)
+layout(location = 3) out vec4 outParams;     // x: roughness, y: wetness, z: debugMode, w: stride
+layout(location = 4) out vec3 outPrevStatic;
+layout(location = 5) out vec3 outPrevDelta;
+
+out gl_PerVertex {
+  vec4 gl_Position;
+  };
+
+void main() {
+  const uint stride = max(push.strideAndEffK & 0xFFu, 1u);
+  const uint effK   = max((push.strideAndEffK >> 8u) & 0xFFu, 2u);
+  const uint k      = max(push.pointsPerStrand, 2u);
+
+  // 2 triangles (6 vertices) per ribbon segment; no index buffer needed.
+  const uint vertsPerStrand = (effK - 1u) * 6u;
+  const uint localStrand    = uint(gl_VertexIndex) / vertsPerStrand;
+  const uint vInStrand      = uint(gl_VertexIndex) - localStrand * vertsPerStrand;
+  const uint seg            = vInStrand / 6u;
+  const uint triVert        = vInStrand - seg * 6u;
+
+  const uint  ptStep = seg + ((triVert == 1u || triVert == 4u || triVert == 5u) ? 1u : 0u);
+  const float side   = (triVert == 2u || triVert == 3u || triVert == 5u) ? 1.0 : -1.0;
+
+  // Always preserve the exact tip (k - 1) regardless of stride.
+  const uint rawPt     = min(ptStep * stride, k - 1u);
+  const uint pointIdx  = push.firstPoint + localStrand * k + rawPt;
+  const uint strandIdx = push.firstStrand + localStrand;
+
+  const HairInstanceGpu   hi = inst[push.instanceId];
+  const HairPointUnpacked pt = hairUnpackPoint(pts[pointIdx], hi.bboxCenterWet.xyz);
+  const float             randId = hairMetaRandId(meta[strandIdx]);
+
+  const vec3 wPos     = (hi.currMat * vec4(pt.localPos, 1.0)).xyz;
+  const vec3 prevWPos = (hi.prevMat * vec4(pt.localPos, 1.0)).xyz;
+
+  const mat3 rot     = mat3(hi.currMat);
+  const vec3 wTan    = normalize(rot * pt.tangent);
+  const vec3 wNorm   = normalize(rot * pt.normal);
+  const float scale  = length(rot[0]);
+
+  const vec3  toEye = scene.camPos - wPos;
+  const float dist  = max(length(toEye), 1e-3);
+  const vec3  eyeV  = toEye / dist;
+
+  // Ribbon is never thinner than 1 pixel on screen; actual hair share becomes hashed-alpha coverage.
+  const float py       = abs(scene.project[1][1]);
+  const float pxWorld  = (py > 1e-5) ? (2.0 * dist * scene.screenResInv.y / py) : 0.05;
+  const float hairW    = 2.0 * pt.halfWidth * push.wider * scale;
+  const float drawnW   = max(hairW, pxWorld);
+  const float cover    = clamp(hairW / drawnW, 0.0, 1.0) * push.fadeAlpha;
+
+  vec3  across = cross(wTan, eyeV);
+  float aLen   = length(across);
+  vec3  offset = vec3(0.0);
+  if(aLen > 1e-4)
+    offset = across * (side * 0.5 * drawnW / aLen);
+
+  const vec3 finalPos = wPos + offset;
+  const vec4 clip     = scene.viewProject * vec4(finalPos, 1.0);
+  gl_Position = clip;
+
+  if(scene.motionVectors != 0u) {
+    const vec3 prevPos = prevWPos + offset;
+    outPrevStatic = (scene.reprojectClip * clip).xyw;
+    outPrevDelta  = (scene.viewProjectPrev * vec4(prevPos - finalPos, 0.0)).xyw;
+    } else {
+    outPrevStatic = vec3(0.0, 0.0, 1.0);
+    outPrevDelta  = vec3(0.0);
+    }
+
+  const float wetness = hi.bboxCenterWet.w;
+  const float baseR   = hi.params.y > 0.0 ? hi.params.y : 0.40;
+  const float effR    = hairRoughnessLod(baseR, push.wider, wetness);
+
+  outNormal  = wNorm;
+  outTangent = wTan;
+  outStrand  = vec4(pt.tint, cover, pt.vis, randId);
+  outParams  = vec4(effR, wetness, hi.params.x, float(stride));
+  }
