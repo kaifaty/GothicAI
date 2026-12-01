@@ -36,6 +36,7 @@ class GameServices {
 
     virtual int64_t worldTime() const = 0;
     virtual uint64_t worldTickCount() const = 0;
+    virtual float worldRainIntensity() const { return 0.f; }
     virtual DynamicWorld* physicsWorld() const = 0;
 
     virtual const VisualFx* loadVisualFx(std::string_view name) = 0;

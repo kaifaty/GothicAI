@@ -81,6 +81,7 @@ struct SceneDesc {
   uint  grassGroundParts; // `grass ground <mask>` of the bench
   uint  viewFlags2;       // VF2_* below (viewFlags bits 16..31 belong to Grass::Part)
   ivec2 vsmPageOrigin;    // VsmSunGrid: mip-0 world-grid page origin for per-mip sun page alignment
+  vec4  pomParams;        // x: POM scale multiplier (default 1.0, bench `pom on <scaleMul>`), yzw: reserved
   };
 
 // bench `vsm study <bits>`: the shadow test on a mesh's facets (reports/render-features/2026-11-11-facet-shards)
@@ -168,6 +169,7 @@ const uint VF_HAIR_DEBUG = 0x4; // hair pixels show the strand's direction as a 
 
 // SceneDesc::viewFlags2 (viewFlags bits 16..31 are owned by Grass::PartViewMask)
 const uint VF2_SKIN_SSS = 0x1; // human skin subsurface scattering + dual-lobe sebum specular (skin_brdf.glsl, sss_blur.frag)
+const uint VF2_PARALLAX = 0x2; // height-map Parallax Occlusion Mapping (materials/parallax.glsl, step D4)
 
 const uint BK_SOLID = 0x1;
 const uint BK_SKIN  = 0x2;
@@ -196,6 +198,8 @@ const uint BK_CROWN = 0x800000; // a tree's crown: the openness of the vertex da
 const uint BK_CANOPY = 0x1000000; // a tree's alpha-tested leaves: no occluder under VF_HIZ_NO_CANOPY (graphics/hizoccluders.h)
 const uint BK_OWN_MESH = 0x2000000; // coverage capture uses the indexed static replacements
 const uint BK_SSS = 0x4000000; // human skin: subsurface scattering bit into G-buffer (common.glsl, GBufSkinBits)
+const uint BK_PARALLAX = 0x8000000; // height-map POM enabled for this material (materials/parallax.glsl)
+const uint BK_PARALLAX_AO = 0x10000000; // POM reads height from ORM.r (AO) instead of ORM.a (DXT5 height)
 
 // Strands in a shadow view: the first part of the list casts the shadow for all of it (the meshlets are dealt out
 // evenly, groommesh.cpp), each strand as wide as that part is small (strandShadowRibbon, vertex_process.glsl).
@@ -240,6 +244,7 @@ struct Bucket {
                         // +i; VSM_NO_SPHERES (0xFFFFFFFF) for none (vsm_cull_meshlets.comp)
   uint  treeHiZFirst;   // range of rest boxes for the tree's material and visual GLB (materials/tree_hiz_bounds.glsl)
   uint  treeHiZCount;
+  float parallaxScale;  // BK_PARALLAX: normalized UV depth scale (0.015..0.045), occupies the 144-byte stride tail
   };
 
 #endif

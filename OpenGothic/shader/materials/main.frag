@@ -246,6 +246,9 @@ vec4 dbgLambert() {
 #if defined(MATERIAL_MAPS) && defined(MAT_UV) && (MESH_TYPE!=T_PFX) && !defined(WATER)
 #define ANTITILE_MATERIAL 1
 #include "material_projection.glsl"
+#if defined(GBUFFER) && !defined(HISTORY_DEPTH)
+#include "parallax.glsl"
+#endif
 
 // Mikkelsen, Practical Real-Time Hex-Tiling (JCGT 2022), section 2:
 // https://jcgt.org/published/0011/03/05/
@@ -261,6 +264,7 @@ struct MaterialSampling {
   vec2 duvdx, duvdy;
 #if defined(GBUFFER)
   vec3 dpdx, dpdy;
+  float pomHeight;
 #endif
   AntitileCell a, b, c;
   vec3 weights;
@@ -431,6 +435,18 @@ vec4 diffuseTex() {
 #endif
 
 #if defined(ANTITILE_MATERIAL)
+#if defined(GBUFFER) && !defined(HISTORY_DEPTH)
+  maps.pomHeight = 1.0;
+  if((scene.viewFlags2 & VF2_PARALLAX)!=0u &&
+     (bucket[bucketId].flags & (BK_PARALLAX | BK_ORM))==(BK_PARALLAX | BK_ORM) &&
+     !maps.antitile && !maps.proj.on) {
+    const float pomScale = bucket[bucketId].parallaxScale * scene.pomParams.x;
+    const bool  useAo    = (bucket[bucketId].flags & BK_PARALLAX_AO)!=0u;
+    uv = parallaxDisplaceUv(tId, uv, maps.duvdx, maps.duvdy, shInp.pos, sideNormal(),
+                            maps.dpdx, maps.dpdy, pomScale, useAo, maps.pomHeight);
+    maps.uv = uv;
+    }
+#endif
   vec4 tex;
   if(maps.antitile)
     tex = antitileDiffuse(maps, tId);
@@ -442,6 +458,11 @@ vec4 diffuseTex() {
     tex = textureGrad(sampler2D(textureMain[tId], samplerMain), uv,
                       maps.duvdx*scene.mipGradScale, maps.duvdy*scene.mipGradScale);
     }
+#endif
+#if defined(GBUFFER) && !defined(HISTORY_DEPTH)
+  else if(maps.pomHeight < 0.999)
+    tex = textureGrad(sampler2D(textureMain[tId], samplerMain), uv,
+                      maps.duvdx*scene.mipGradScale, maps.duvdy*scene.mipGradScale);
 #endif
   else
     // The material flag is uniform within the primitive (flat bucketId).
@@ -548,7 +569,7 @@ void mainGBuffer(vec4 t) {
   // The record bit distinguishes own materials even if their ORM equals the
   // defaults, or if the record only replaces albedo. Legacy pixels stay zero.
   outOrm.a = (bucket[bucketId].flags & BK_MATERIAL_MAPS)!=0 ? 1.0 : 0.0;
-  const vec2 uv = shInp.uv * bucket[bucketId].uvScale;
+  const vec2 uv = maps.uv;
   vec3 dpdx = maps.dpdx, dpdy = maps.dpdy;
   vec2 duvdx = maps.duvdx, duvdy = maps.duvdy;
 #if defined(BINDLESS)
@@ -603,6 +624,8 @@ void mainGBuffer(vec4 t) {
       }
     if((bucket[bucketId].flags & BK_ORM)!=0)
       outOrm.rgb = textureGrad(sampler2D(textureOrm[tId], samplerMain), uv, duvdx*scene.mipGradScale, duvdy*scene.mipGradScale).rgb;
+    if(maps.pomHeight < 0.999)
+      outOrm.r *= mix(0.76, 1.0, smoothstep(0.0, 0.42, maps.pomHeight));
     }
   if((scene.viewFlags & VF_SPECULAR_AA)!=0u && outOrm.a>0.5 && (bucket[bucketId].flags & (BK_HAIR | BK_EYE))==0u) {
     // Normal-variance specular AA (specular_aa.glsl): suppresses highlight shimmer from rapid normal variation

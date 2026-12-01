@@ -11,6 +11,7 @@
 #include "graphics/grass/grassground.h"
 #include "graphics/grass/grassparams.h"
 #include "graphics/grass/grasstrack.h"
+#include "graphics/parallax.h"
 #include "graphics/windowglow.h"
 
 class Material final {
@@ -114,6 +115,7 @@ class Material final {
     Grass::Params             grass;                   // a ground that grows grass (materials.json): BK_GRASS
     Layers                    layers;                  // its own two layers, or a verge's (materials.json): BK_GROUND, BK_VERGE
     WindowGlow::Params        window;                  // the glow is a window's (materials.json): BK_WINDOW
+    Parallax::Params          parallax;                // height-map POM (materials.json): BK_PARALLAX, step D4
     float                     envMapping       = 0;
 
     bool operator == (const Material& other) const;

@@ -162,6 +162,7 @@ class Resources final {
       Grass::Params            grass;   // "grass": the ground grows grass (graphics/grass/grassparams.h)
       Material::Layers         layers;  // "ground", "verge", "track": the layers by world position, loaded (graphics/grass/)
       WindowGlow::Params       window;  // "window": the glow is a window's, lit of an evening (graphics/windowglow.h)
+      Parallax::Params         parallax; // "parallax": height-map POM (graphics/parallax.h, step D4)
       bool                     present = false; // the material is drawn by its record; not for a record of `grass`, `ground`, `verge`, `track` alone
       bool                     hasAlbedo = false;
       };
@@ -740,6 +741,7 @@ class Resources final {
       Material::TwoSided twoSided = Material::TwoSided::Off;
       Grass::Params grass;         // `on` with the field
       WindowGlow::Params window;   // `on` with the field
+      Parallax::Params   parallax; // "parallax": height-map POM (scale > 0)
       bool        grassOnly = false; // nothing but `grass`, `ground`, `verge`, `track`: the ground keeps the texture it has without a record
       Grass::Ground ground;        // `on` with the field: the six maps below
       std::string swardAlbedo, swardNormal, swardOrm, earthAlbedo, earthNormal, earthOrm;

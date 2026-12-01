@@ -6,6 +6,8 @@
 #include "graphics/grading.h"
 #include "graphics/dof.h"
 #include "graphics/skinsss.h"
+#include "graphics/wetness.h"
+#include "graphics/parallax.h"
 #include "graphics/reflections.h"
 
 #include <Tempest/Matrix4x4>
@@ -781,6 +783,82 @@ void skinSssMath() {
   require(!SkinSss::parseSwitch("maybe", on), "reject invalid switch");
   }
 
+// Rain wetness, puddle dynamics & push layout (wetness.h / wet_surface.frag).
+void wetnessMath() {
+  // 1. Accumulation in rain & post-rain drying (faster in direct sun than shade).
+  Wetness::State st;
+  require(st.wetness == 0.f && st.puddleLevel == 0.f && st.rippleIntensity == 0.f, "initial state is dry");
+  for(int i=0; i<30; ++i)
+    Wetness::step(st, 1.f, 1.f, 0.f);
+  require(st.wetness > 0.99f && st.puddleLevel > 0.99f && st.rippleIntensity > 0.99f,
+          "30s heavy rain reaches full soak, puddles & ripples");
+
+  // Stop rain: ripples stop immediately while still mirror puddles linger and dry gradually.
+  Wetness::State shade = st, sun = st;
+  Wetness::step(shade, 1.f, 0.f, 0.f);
+  Wetness::step(sun,   1.f, 0.f, 0.6f);
+  require(shade.rippleIntensity == 0.f && shade.puddleLevel > 0.95f,
+          "post-rain puddles remain calm mirrors without ripples");
+  require(sun.wetness < shade.wetness, "direct sunlight dries faster than shade");
+
+  for(int i=0; i<100; ++i)
+    Wetness::step(shade, 1.f, 0.f, 0.f);
+  require(shade.wetness == 0.f && shade.puddleLevel == 0.f, "dries back to 0 after ~90s");
+
+  // 2. Puddles lag behind initial dampness (light drizzle dampens without flooding).
+  const auto damp = Wetness::makeInstant(0.f, 0.20f);
+  require(damp.wetness == 0.20f && damp.puddleLevel == 0.f, "light dampness produces zero standing puddles");
+  const auto stillPuddles = Wetness::makeInstant(0.f, 1.f);
+  require(stillPuddles.puddleLevel == 1.f && stillPuddles.rippleIntensity == 0.f,
+          "rain=0 wet=1 creates calm mirror puddles");
+  const auto storm = Wetness::makeInstant(1.f);
+  require(storm.wetness == 1.f && storm.puddleLevel == 1.f && storm.rippleIntensity == 1.f,
+          "instant storm reaches full wetness, puddles & ripples");
+
+  // 3. Push constant packing & time wrap.
+  const auto push = Wetness::makePush(storm, 3601250ull, true, true);
+  require(std::abs(push.timeSec - 1.25f) < 1e-4f, "time wraps cleanly at 3600 s");
+  require(push.flags == (Wetness::FlagHasOrm | Wetness::FlagHasRt), "push flags match");
+
+  // 4. Switch & level parsers.
+  bool on = false;
+  require(Wetness::parseSwitch("on", on) && on && Wetness::parseSwitch("0", on) && !on, "wet switch parser");
+  float lvl = -1.f;
+  require(Wetness::parseLevel("off", lvl) && lvl == 0.f, "parse off");
+  require(Wetness::parseLevel("light", lvl) && std::abs(lvl - 0.45f) < 1e-4f, "parse light");
+  require(Wetness::parseLevel("heavy", lvl) && lvl == 1.f, "parse heavy");
+  require(Wetness::parseLevel("0.65", lvl) && std::abs(lvl - 0.65f) < 1e-4f, "parse numeric");
+  require(Wetness::parseLevel("2.5", lvl) && lvl == 1.f, "clamp > 1");
+  require(!Wetness::parseLevel("bogus", lvl), "reject invalid level");
+  }
+
+// Height-map Parallax Occlusion Mapping (parallax.h / parallax.glsl, step D4).
+void parallaxMath() {
+  // 1. Distance & grazing-angle fade.
+  require(Parallax::fadeWeight(200.f, 0.8f) == 1.f, "close head-on surface gets full POM");
+  require(Parallax::fadeWeight(2000.f, 0.8f) == 0.f, "far surface >16m skips POM cleanly");
+  require(Parallax::fadeWeight(300.f, 0.05f) == 0.f, "grazing angle <0.08 skips POM to prevent silhouette swim");
+  const float midFade = Parallax::fadeWeight(1200.f, 0.8f);
+  require(midFade > 0.4f && midFade < 0.6f, "mid-range distance fade is smooth");
+
+  // 2. Adaptive step count increases at oblique angles and stays bounded in [MinSteps, MaxSteps].
+  const int stepsHeadOn  = Parallax::stepCount(1.f);
+  const int stepsOblique = Parallax::stepCount(0.15f);
+  require(stepsHeadOn == Parallax::MinSteps, "head-on uses minimum steps");
+  require(stepsOblique > stepsHeadOn && stepsOblique <= Parallax::MaxSteps,
+          "oblique angle increases step count within bounds");
+  require(Parallax::stepCount(0.f) == Parallax::MaxSteps, "grazing uses max steps");
+
+  // 3. Switch & params helpers.
+  Parallax::Params p;
+  require(!p.enabled(), "default parallax params disabled");
+  p.scale = Parallax::DefaultScale;
+  require(p.enabled(), "positive scale enables parallax");
+  bool on = false;
+  require(Parallax::parseSwitch("on", on) && on && Parallax::parseSwitch("off", on) && !on, "pom switch parser");
+  require(!Parallax::parseSwitch("invalid", on), "reject invalid pom switch");
+  }
+
 int main() {
   try {
     jitterSequence();
@@ -800,6 +878,8 @@ int main() {
     gradingMath();
     dofMath();
     skinSssMath();
+    wetnessMath();
+    parallaxMath();
     std::cout << "{\"test\":\"taa\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }

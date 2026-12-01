@@ -275,6 +275,15 @@ void SceneGlobals::setSkinSss(bool enabled) {
     uboGlobalCpu.viewFlags2 &= ~VF2_SKIN_SSS;
   }
 
+void SceneGlobals::setParallax(bool enabled, float scaleMul) {
+  static_assert(offsetof(UboGlobal, pomParams)%16==0, "std140: vec4 pomParams starts at 16 bytes");
+  if(enabled)
+    uboGlobalCpu.viewFlags2 |=  VF2_PARALLAX;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_PARALLAX;
+  uboGlobalCpu.pomParams.x = std::clamp(scaleMul, 0.f, 4.f);
+  }
+
 void SceneGlobals::setUnderWater(bool w) {
   uboGlobalCpu.underWater = w ? 1 : 0;
   }

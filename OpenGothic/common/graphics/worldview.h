@@ -87,6 +87,7 @@ class WorldView {
     void setVsmStudy(uint32_t bits) { sGlobal.setVsmStudy(bits); }
     void setReflectionsFlags(bool probeSpecular, bool surfaceRefl) { sGlobal.setReflectionsFlags(probeSpecular, surfaceRefl); }
     void setSkinSss(bool enabled) { sGlobal.setSkinSss(enabled); }
+    void setParallax(bool enabled, float scaleMul = 1.f) { sGlobal.setParallax(enabled, scaleMul); }
     void setWindEnabled(bool enabled, uint64_t period);
     void setFog(const Tempest::StorageImage& lut, const Tempest::StorageImage& lutMs);
     void setFogOcclusion(const Tempest::StorageImage* occlusion) { sGlobal.setFogOcclusion(occlusion); }

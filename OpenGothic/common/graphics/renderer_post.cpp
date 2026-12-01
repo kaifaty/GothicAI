@@ -92,6 +92,42 @@ void Renderer::drawSsaoView(Attachment& result, Encoder<CommandBuffer>& cmd) {
   cmd.draw(nullptr, 0, 3);
   }
 
+void Renderer::drawWetSurfaces(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview) {
+  const Size sz = gbufDiffuse.size();
+  if(sz.w<=0 || sz.h<=0 || wet.state.wetness<=0.001f)
+    return;
+
+  auto& outDiff = usesAttachment(wet.diffuse, TextureFormat::RGBA8, sz);
+  auto& outNorm = usesAttachment(wet.normal,  TextureFormat::R32U,  sz);
+  auto& outOrm  = usesAttachment(wet.orm,     TextureFormat::RGBA8, sz);
+
+  const auto& scene  = wview.sceneGlobals();
+  const bool  hasOrm = Shaders::options().doMaterialMaps && !gbufOrm.isEmpty();
+  const bool  hasRt  = Shaders::options().doRayQuery && !scene.rtScene.tlas.isEmpty();
+  const auto  push   = Wetness::makePush(wet.state, wet.timeMs, hasOrm, hasRt);
+
+  cmd.setDebugMarker("WetSurfaces");
+  cmd.setFramebuffer({{outDiff, Tempest::Discard, Tempest::Preserve},
+                      {outNorm, Tempest::Discard, Tempest::Preserve},
+                      {outOrm,  Tempest::Discard, Tempest::Preserve}});
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, gbufDiffuse, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, gbufNormal,  Sampler::nearest(ClampMode::ClampToEdge));
+  if(hasOrm)
+    cmd.setBinding(3, gbufOrm, Sampler::nearest(ClampMode::ClampToEdge));
+  else
+    cmd.setBinding(3, Resources::fallbackBlack(), Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(4, zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
+  if(hasRt) {
+    cmd.setBinding(6, scene.rtScene.tlas);
+    cmd.setPipeline(shaders.wetSurfaceRT);
+    } else {
+    cmd.setPipeline(shaders.wetSurface);
+    }
+  cmd.setPushData(push);
+  cmd.draw(nullptr, 0, 3);
+  }
+
 void Renderer::drawSkinSss(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview) {
   const Size sz = sceneLinear.size();
   if(sz.w<=0 || sz.h<=0 || sss.strength<=0.001f)
@@ -106,10 +142,10 @@ void Renderer::drawSkinSss(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const 
   cmd.setDebugMarker("SkinSSS-H");
   cmd.setFramebuffer({{tmp, Tempest::Discard, Tempest::Preserve}});
   cmd.setBinding(0, ubo);
-  cmd.setBinding(1, sceneLinear, Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(2, gbufDiffuse, Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(3, gbufNormal,  Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(4, zbuffer,     Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(1, sceneLinear,         Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, activeGbufDiffuse(), Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(3, activeGbufNormal(),  Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(4, zbuffer,             Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setPushData(pH);
   cmd.setPipeline(shaders.sssBlur);
   cmd.draw(nullptr, 0, 3);
@@ -119,10 +155,10 @@ void Renderer::drawSkinSss(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const 
   cmd.setDebugMarker("SkinSSS-V");
   cmd.setFramebuffer({{sceneLinear, Tempest::Discard, Tempest::Preserve}});
   cmd.setBinding(0, ubo);
-  cmd.setBinding(1, tmp,         Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(2, gbufDiffuse, Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(3, gbufNormal,  Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(4, zbuffer,     Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(1, tmp,                 Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, activeGbufDiffuse(), Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(3, activeGbufNormal(),  Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(4, zbuffer,             Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setPushData(pV);
   cmd.setPipeline(shaders.sssBlur);
   cmd.draw(nullptr, 0, 3);

@@ -171,6 +171,18 @@ void Shaders::compileShaders() noexcept {
   ambientLight       = ambientLightShader(string_frm("ambient_light", materialMaps));
   ambientLightSsao   = ambientLightShader(string_frm("ambient_light_ssao", materialMaps));
   ambientLightSurf   = ambientLightShader(string_frm("ambient_light_surf", materialMaps));
+  if(!opts.doMaterialMaps) {
+    directLightWet   = postEffect("direct_light_orm",    RenderState::ZTestMode::NoEqual);
+    directLightShWet = postEffect("direct_light_sh_orm", RenderState::ZTestMode::NoEqual);
+    if(opts.doRayQuery && device.properties().descriptors.nonUniformIndexing)
+      directLightRqWet = postEffect("direct_light_rq_orm", RenderState::ZTestMode::NoEqual);
+    ambientLightWet     = ambientLightShader("ambient_light_orm");
+    ambientLightSsaoWet = ambientLightShader("ambient_light_ssao_orm");
+    }
+
+  wetSurface = postEffect("wet_surface", RenderState::ZTestMode::Always);
+  if(opts.doRayQuery)
+    wetSurfaceRT = postEffect("wet_surface_rt", RenderState::ZTestMode::Always);
 
   irradiance         = computeShader("irradiance.comp.sprv");
   cloudsLut          = computeShader("clouds_lut.comp.sprv");
@@ -203,13 +215,11 @@ void Shaders::compileShaders() noexcept {
     waterReflectionRTNoGi = reflectionShader("water_reflection_rt_nogi.frag.sprv", opts.doMeshShading, false);
     if(isGi1Supported())
       waterReflectionRT   = reflectionShader("water_reflection_rt.frag.sprv",      opts.doMeshShading, false);
-    if(opts.doMaterialMaps) {
-      surfaceReflectionRTNoGi = reflectionShader("surface_reflection_rt_nogi.frag.sprv", opts.doMeshShading, false, "surface_reflection.mesh.sprv");
-      surfaceReflectionTaa    = reflectionShader("surface_reflection_taa.frag.sprv",     opts.doMeshShading, false, "surface_reflection.mesh.sprv");
-      surfaceReflectionApply  = reflectionShader("surface_reflection_apply.frag.sprv",   opts.doMeshShading, true,  "surface_reflection.mesh.sprv");
-      if(isGi1Supported())
-        surfaceReflectionRT   = reflectionShader("surface_reflection_rt.frag.sprv",      opts.doMeshShading, false, "surface_reflection.mesh.sprv");
-      }
+    surfaceReflectionRTNoGi = reflectionShader("surface_reflection_rt_nogi.frag.sprv", opts.doMeshShading, false, "surface_reflection.mesh.sprv");
+    surfaceReflectionTaa    = reflectionShader("surface_reflection_taa.frag.sprv",     opts.doMeshShading, false, "surface_reflection.mesh.sprv");
+    surfaceReflectionApply  = reflectionShader("surface_reflection_apply.frag.sprv",   opts.doMeshShading, true,  "surface_reflection.mesh.sprv");
+    if(isGi1Supported())
+      surfaceReflectionRT   = reflectionShader("surface_reflection_rt.frag.sprv",      opts.doMeshShading, false, "surface_reflection.mesh.sprv");
     }
 
   {
@@ -261,6 +271,24 @@ void Shaders::compileShaders() noexcept {
     sh      = GothicShader::get(string_frm("light_vsm_probe", materialMaps, ".frag.sprv"));
     fsLight = device.shader(sh.data,sh.len);
     lightsVsmProbe = device.pipeline(Triangles, state, vsLight, fsLight);
+    }
+  if(!opts.doMaterialMaps) {
+    sh        = GothicShader::get("light_orm.frag.sprv");
+    fsLight   = device.shader(sh.data,sh.len);
+    lightsWet = device.pipeline(Triangles, state, vsLight, fsLight);
+    if(opts.doRtScene) {
+      sh          = GothicShader::get(opts.doRayQuery ? "light_rq_at_orm.frag.sprv" : "light_rq_orm.frag.sprv");
+      fsLight     = device.shader(sh.data,sh.len);
+      lightsRqWet = device.pipeline(Triangles, state, vsLight, fsLight);
+      }
+    if(Shaders::isVsmSupported()) {
+      sh            = GothicShader::get("light_vsm_orm.frag.sprv");
+      fsLight       = device.shader(sh.data,sh.len);
+      lightsVsmWet  = device.pipeline(Triangles, state, vsLight, fsLight);
+      sh            = GothicShader::get("light_vsm_hard_orm.frag.sprv");
+      fsLight       = device.shader(sh.data,sh.len);
+      lightsVsmHardWet = device.pipeline(Triangles, state, vsLight, fsLight);
+      }
     }
   }
 
@@ -373,7 +401,7 @@ void Shaders::compileShaders() noexcept {
     fogSkyVis      = computeShader("fog_sky_vis.comp.sprv");
     probeRelight   = computeShader("probe_relight.comp.sprv");
     probeRelightNew= computeShader("probe_relight_new.comp.sprv");
-    probeLighting  = computeShader(string_frm("probe_lighting", materialMaps, ".comp.sprv"));
+    probeLighting  = computeShader("probe_lighting_orm.comp.sprv");
     probeStats     = computeShader("probe_stats.comp.sprv");
 
     state.setBlendSource  (RenderState::BlendMode::One);
@@ -385,6 +413,11 @@ void Shaders::compileShaders() noexcept {
     sh = GothicShader::get(string_frm("probe_ambient", materialMaps, ".frag.sprv"));
     fs = device.shader(sh.data,sh.len);
     probeAmbient = device.pipeline(Triangles,state,vs,fs);
+    if(!opts.doMaterialMaps) {
+      sh = GothicShader::get("probe_ambient_orm.frag.sprv");
+      fs = device.shader(sh.data,sh.len);
+      probeAmbientWet = device.pipeline(Triangles,state,vs,fs);
+      }
     }
 
   if(isGi2Supported()) {
@@ -462,6 +495,8 @@ void Shaders::compileShaders() noexcept {
     vsmFogShadow       = computeShader("vsm_fog_shadow.comp.sprv");
 
     vsmDirectLight     = postEffect(string_frm("direct_light_vsm", materialMaps), RenderState::ZTestMode::NoEqual);
+    if(!opts.doMaterialMaps)
+      vsmDirectLightWet = postEffect("direct_light_vsm_orm", RenderState::ZTestMode::NoEqual);
     vsmDbg             = postEffect("vsm_dbg", RenderState::ZTestMode::Always);
     vsmRendering       = computeShader("vsm_rendering.comp.sprv");
     }
@@ -482,11 +517,10 @@ void Shaders::compileShaders() noexcept {
 void Shaders::prepareOrderedProbes() {
   if(!probeOrderRequests.isEmpty())
     return;
-  const char* materialMaps = opts.doMaterialMaps ? "_orm" : "";
   probeMakeHashOrdered   = computeShader("probe_make_hash_ordered.comp.sprv");
   probeRelightOrdered    = computeShader("probe_relight_ordered.comp.sprv");
   probeRelightNewOrdered = computeShader("probe_relight_new_ordered.comp.sprv");
-  probeLightingOrdered   = computeShader(string_frm("probe_lighting_ordered", materialMaps, ".comp.sprv"));
+  probeLightingOrdered   = computeShader("probe_lighting_ordered_orm.comp.sprv");
   probeOrderRequests     = computeShader("probe_order_requests.comp.sprv");
   }
 

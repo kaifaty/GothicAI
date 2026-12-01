@@ -196,6 +196,9 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     uint32_t             addBloodStain(BloodStains::Stain stain); // its id; 0: blood is off
     const std::vector<BloodStains::Stain>& bloodStains() const override;
     int64_t bloodTime() const override { return time().toInt(); }
+    float                rainIntensity() const { return weatherRain; }
+    bool                 isRaining() const { return weatherRain > 0.01f; }
+    void                 setRain(float intensity) { weatherRain = std::clamp(intensity, 0.f, 1.f); }
     bool                 bodyInWorld(uint32_t bodyTraceId) const;  // a dead NPC with this body trace id
     bool                 bodyTraceInWorld(uint32_t bodyTraceId) const; // ... and it is reported as a body trace
     std::string          bloodTraceId(uint32_t stainId) const;     // "<world>:blood:<n>"
@@ -451,6 +454,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     mutable bool                         storyNpcTypesRead = false;
     std::vector<BloodStains::Stain>      blood;
     uint32_t                             nextBloodStainId = 1;
+    float                                weatherRain      = 0.f;
     void                                 sweepBodies();
     void                                 sweepBodiesAt(int64_t now);
     void                                 sweepBloodStains();

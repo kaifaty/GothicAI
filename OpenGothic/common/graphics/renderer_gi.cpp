@@ -851,12 +851,14 @@ void Renderer::drawAmbient(Encoder<CommandBuffer>& cmd, const WorldView& view) {
   if(!enable)
     return;
 
+  const bool useOrm = hasActiveOrm();
+  const bool wetOrm = wet.activeThisFrame && !Shaders::options().doMaterialMaps;
   cmd.setDebugMarker("AmbientLight");
   cmd.setBinding(0, view.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, gbufDiffuse, Sampler::nearest());
-  cmd.setBinding(2, gbufNormal,  Sampler::nearest());
-  if(Shaders::options().doMaterialMaps) {
-    cmd.setBinding(12, gbufOrm, Sampler::nearest());
+  cmd.setBinding(1, activeGbufDiffuse(), Sampler::nearest());
+  cmd.setBinding(2, activeGbufNormal(),  Sampler::nearest());
+  if(useOrm) {
+    cmd.setBinding(12, activeGbufOrm(), Sampler::nearest());
     cmd.setBinding(13, sky.viewLut, sky.sampler);
     cmd.setBinding(14, zbuffer, Sampler::nearest());
     }
@@ -874,16 +876,16 @@ void Renderer::drawAmbient(Encoder<CommandBuffer>& cmd, const WorldView& view) {
     cmd.setBinding(5, gi.hashTable);
     cmd.setBinding(6, gi.probes);
     cmd.setBinding(7, gi.probesLighting, Sampler::nearest());
-    cmd.setPipeline(shaders.probeAmbient);
+    cmd.setPipeline(wetOrm ? shaders.probeAmbientWet : shaders.probeAmbient);
     }
   else if(settings.zCloudShadowScale) {
     cmd.setBinding(3, sky.irradianceLut);
     cmd.setBinding(4, ssao.ssaoBlur, Sampler::nearest(ClampMode::ClampToEdge));
-    cmd.setPipeline(shaders.ambientLightSsao);
+    cmd.setPipeline(wetOrm ? shaders.ambientLightSsaoWet : shaders.ambientLightSsao);
     }
   else {
     cmd.setBinding(3, sky.irradianceLut);
-    cmd.setPipeline(shaders.ambientLight);
+    cmd.setPipeline(wetOrm ? shaders.ambientLightWet : shaders.ambientLight);
     }
   cmd.draw(nullptr, 0, 3);
   }

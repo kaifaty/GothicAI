@@ -1075,6 +1075,11 @@ uint64_t Gothic::worldTickCount() const {
   return w!=nullptr ? w->tickCount() : uint64_t();
   }
 
+float Gothic::worldRainIntensity() const {
+  const auto* w = world();
+  return w!=nullptr ? w->rainIntensity() : 0.f;
+  }
+
 DynamicWorld* Gothic::physicsWorld() const {
   const auto* w = world();
   return w!=nullptr ? w->physic() : nullptr;
