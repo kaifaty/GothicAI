@@ -302,13 +302,18 @@ void AiBridge::Impl::onTick(uint64_t /*dt*/) {
     }
 
   if(world!=nullptr) {
-    ctrl.tick(*world);
-    beasts.tick(*world);  // its reports go nowhere without the server; the console drives it then
-    triggers.tick(*world);  // the director's story goes on without the server too
+    const bool hasScript = world->hasScript();
+    if(hasScript) {
+      ctrl.tick(*world);
+      beasts.tick(*world);  // its reports go nowhere without the server; the console drives it then
+      triggers.tick(*world);  // the director's story goes on without the server too
+      }
     if(connected) {
-      observer.tick(*world);
-      view.tick(*world);
-      story.tick(*world);
+      if(hasScript) {
+        observer.tick(*world);
+        view.tick(*world);
+        story.tick(*world);
+        }
       // Samples are taken by SimulationStep after world/player/animation updates. This bridge
       // callback precedes those updates, so transport sends the previous completed sample here.
       // A slow socket leaves rows in the bounded builder queue: its counters expose overflow.
@@ -334,8 +339,10 @@ void AiBridge::Impl::onTick(uint64_t /*dt*/) {
     tickDeal(*world);
     tickListener(*world);
     tickAddressed(*world);
-    necro.tick(*world);
-    fate.tick(*world,necro.active());
+    if(hasScript) {
+      necro.tick(*world);
+      fate.tick(*world,necro.active());
+      }
     }
   ensureChat();
   chat->setHidden(necro.hidesChat());
@@ -496,6 +503,8 @@ void AiBridge::Impl::onModFact(const modkit::ModFact& fact) {
 void AiBridge::Impl::skipIntro(World& world) {
   // -nointro (autotests): the important dialogs of those around the hero at the start count as told, as
   // `debug skip_important` does: Xardas does not stop him for his first talk (and the addon's intro video)
+  if(!world.hasScript())
+    return;
   Npc* pl = world.player();
   if(pl==nullptr)
     return;
@@ -1737,6 +1746,8 @@ void AiBridge::Impl::tickDeal(World& world) {
   chat->markMissing([&](const ChatOverlay::DealLine& l) {
     if(l.item.empty())
       return false;  // not a thing given now: a lie forgiven, a debt to pay later
+    if(!world.hasScript())
+      return false;
     const auto id = world.script().findItemInstance(l.item);
     return !id || pl->itemCount(*id) < size_t(std::max(0,l.count));
     });

@@ -34,6 +34,9 @@ class ModGameRules final : public GameRules {
     void setCombatFormulaCallback(std::function<CombatFormulaResult(const CombatFormulaInput&)> fn) {
       combatFormulaFn = std::move(fn);
       }
+    void setDialogChoicesCallback(std::function<std::vector<DlgChoice>(Npc&, Npc&, bool)> fn) {
+      dialogChoicesFn = std::move(fn);
+      }
 
     // Symbols and kinds.
     size_t           findSymbolIndex(std::string_view name) override;
@@ -172,6 +175,7 @@ class ModGameRules final : public GameRules {
     std::unordered_map<int32_t, SpellRecord> spellCache;
     std::unique_ptr<AiOuputPipe> nullPipe;
     std::function<CombatFormulaResult(const CombatFormulaInput&)> combatFormulaFn;
+    std::function<std::vector<DlgChoice>(Npc&, Npc&, bool)>       dialogChoicesFn;
 
     std::mt19937 rng;
     std::unordered_map<std::string, size_t>     symbolToId;

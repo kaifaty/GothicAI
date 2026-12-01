@@ -3,6 +3,7 @@
     {
       "id": "ashvale_demo:hero",
       "name": "Странник",
+      "model": "ash_hero.glb",
       "guild": 2,
       "level": 1,
       "faction": "ashvale_demo:villagers",
@@ -25,6 +26,7 @@
     {
       "id": "ashvale_demo:bran",
       "name": "Бран",
+      "model": "ash_bran.glb",
       "guild": 2,
       "level": 5,
       "faction": "ashvale_demo:villagers",
@@ -52,6 +54,7 @@
     {
       "id": "ashvale_demo:mira",
       "name": "Мира",
+      "model": "ash_mira.glb",
       "guild": 2,
       "level": 3,
       "faction": "ashvale_demo:villagers",
@@ -77,6 +80,7 @@
     {
       "id": "ashvale_demo:vard",
       "name": "Вард",
+      "model": "ash_vard.glb",
       "guild": 1,
       "level": 7,
       "faction": "ashvale_demo:villagers",
@@ -104,6 +108,7 @@
     {
       "id": "ashvale_demo:kale",
       "name": "Кейл",
+      "model": "ash_kale.glb",
       "guild": 2,
       "level": 4,
       "faction": "ashvale_demo:villagers",
@@ -131,6 +136,7 @@
     {
       "id": "ashvale_demo:forest_wolf",
       "name": "Пепельный волк",
+      "model": "ash_wolf.glb",
       "guild": 8,
       "level": 3,
       "is_monster": true,
@@ -149,6 +155,7 @@
     {
       "id": "ashvale_demo:raider_scout",
       "name": "Лазутчик с перевала",
+      "model": "ash_raider.glb",
       "guild": 3,
       "level": 5,
       "faction": "ashvale_demo:raiders",

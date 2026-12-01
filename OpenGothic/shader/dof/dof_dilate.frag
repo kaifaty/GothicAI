@@ -12,7 +12,7 @@ layout(push_constant, std140) uniform Push {
 layout(binding = 0) uniform sampler2D cocSrc;
 
 layout(location = 0) in  vec2 uv;
-layout(location = 0) out float outNearCoc;
+layout(location = 0) out vec2 outNearCoc;
 
 void main() {
   const ivec2 size = textureSize(cocSrc, 0);
@@ -24,5 +24,5 @@ void main() {
     const ivec2 p = clamp(px + push.dir * i, ivec2(0), size - ivec2(1));
     minNear = min(minNear, texelFetch(cocSrc, p, 0).r);
     }
-  outNearCoc = minNear;
+  outNearCoc = vec2(minNear, 0.0);
   }

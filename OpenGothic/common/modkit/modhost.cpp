@@ -1481,7 +1481,12 @@ void ModHost::collectDialogChoices(IWorldAdapter& world, EntityId npc, std::stri
                                    bool important, std::vector<ModDialogChoice>& out) {
   if(activeRegistry == nullptr || npcSymbol.empty())
     return;
-  const auto dialogs = activeRegistry->dialogsForNpc(npcSymbol);
+  auto dialogs = activeRegistry->dialogsForNpc(npcSymbol);
+  if(const auto* arch = activeRegistry->findNpc(npcSymbol);
+     arch != nullptr && !arch->aiPersona.empty() && arch->aiPersona != npcSymbol) {
+    auto byPersona = activeRegistry->dialogsForNpc(arch->aiPersona);
+    dialogs.insert(dialogs.end(), byPersona.begin(), byPersona.end());
+    }
   if(dialogs.empty())
     return;
 

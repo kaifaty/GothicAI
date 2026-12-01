@@ -194,7 +194,10 @@ void Npc::setVisualBody(int32_t headTexNr, int32_t teethTexNr, int32_t bodyTexNr
 // ("bodies" of models/render-rigs.json): the hero's clothes are a variant of the naked body all men have.
 std::string Npc::bodyVisual() const {
   const std::string own = Resources::bodyOfVariant(body,vColor);
-  return FileExt::addExt(own.empty() ? body : own,".ASC");
+  const std::string& src = own.empty() ? body : own;
+  if(FileExt::hasExt(src,"3DS") || FileExt::hasExt(src,"MRM"))
+    return src;
+  return FileExt::addExt(src,".ASC");
   }
 
 void Npc::updateArmor() {

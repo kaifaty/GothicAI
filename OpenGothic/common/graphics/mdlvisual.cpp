@@ -539,7 +539,17 @@ void MdlVisual::fitHitZones() {
 
 void MdlVisual::setSlotAttachment(MeshObjects::Mesh&& itm, std::string_view bone) {
   addTextureOwner(itm);
-  if(bone.empty() || skeleton==nullptr)
+  if(skeleton==nullptr) {
+    if(itm.isEmpty())
+      return;
+    MeshAttach slt;
+    slt.boneId = size_t(-1);
+    slt.view   = std::move(itm);
+    attach.push_back(std::move(slt));
+    syncAttaches();
+    return;
+    }
+  if(bone.empty())
     return;
 
   size_t id = skeleton->findNode(bone);
@@ -854,7 +864,7 @@ void MdlVisual::setObjMatrix(const Tempest::Matrix4x4 &m, bool syncAttach) {
   pos = m;
   skInst->setObjectMatrix(m,syncAttach);
   pushBodyPose();
-  if(syncAttach)
+  if(syncAttach || skeleton==nullptr)
     syncAttaches();
   }
 
@@ -1177,7 +1187,7 @@ float MdlVisual::animTime(std::string_view name) const {
   }
 
 Vec3 MdlVisual::mapHeadBone() const {
-  if(skeleton->BIP01_HEAD==size_t(-1))
+  if(skeleton==nullptr || skeleton->BIP01_HEAD==size_t(-1))
     return {pos.at(3,0), pos.at(3,1)+180, pos.at(3,2)};
   return mapBone(skeleton->BIP01_HEAD);
   }
@@ -1192,6 +1202,8 @@ bool MdlVisual::eyesInHead(Vec3& at) const {
   }
 
 Vec3 MdlVisual::mapEyes() const {
+  if(skeleton==nullptr)
+    return mapHeadBone();
   const size_t bone = skeleton->BIP01_HEAD;
   if(bone==size_t(-1) || bone>=skInst->boneCount())
     return mapHeadBone();
@@ -1440,7 +1452,7 @@ void MdlVisual::interrupt() {
 Tempest::Vec3 MdlVisual::displayPosition() const {
   if(skeleton!=nullptr)
     return {0,skeleton->colisionHeight()*1.6f,0};
-  return {0.f,0.f,0.f};
+  return {0.f,190.f,0.f};
   }
 
 float MdlVisual::viewDirection() const {

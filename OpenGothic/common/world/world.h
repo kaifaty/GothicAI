@@ -256,6 +256,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     GlobalEffects*       globalFx() const { return globFx.get();   }
 
     GameScript&          script()   const;
+    bool                 hasScript() const;
     GameRules&           rules()    const { return *gameRules; }
     const GuildTraits&   guildTraits() const { return guildKinds; }
     GameSession&         gameSession() const { return game; }
@@ -382,6 +383,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
 
     void                 addTrigger    (AbstractTrigger* trigger);
     void                 addInteractive(Interactive* inter);
+    void                 addRootVob(const std::shared_ptr<asset::VirtualObject>& vob, bool startup);
     void                 addStartPoint (const Tempest::Vec3& pos, const Tempest::Vec3& dir, std::string_view name);
     void                 addFreePoint  (const Tempest::Vec3& pos, const Tempest::Vec3& dir, std::string_view name);
     void                 addSound      (const asset::VirtualObject& vob);

@@ -50,8 +50,9 @@ std::string elideText(const GthFont& fnt, std::string_view text, int maxW) {
     return std::string(ell);
   std::string out(text);
   while(!out.empty() && fnt.textSize(out).w + ellW > maxW) {
-    out.pop_back();
     while(!out.empty() && (uint8_t(out.back()) & 0xC0u) == 0x80u)
+      out.pop_back();
+    if(!out.empty())
       out.pop_back();
     }
   out += ell;
