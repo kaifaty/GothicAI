@@ -4,13 +4,8 @@
 #include "common.glsl"
 
 // The grass system (reports/engine/2026-11-14-grass-system): a blade under the sun's shadow map.
-
-// A blade's pixel (grass.frag) and the far ground of a meadow (grass_ground.glsl) carry the leaf's mark without
-// the mark of the alpha test; a card of leaves is cut by alpha and carries both
-bool isGBufGrass(float hint) {
-  const int x = int(hint*255.0 + 0.5);
-  return (x & (GBufFoliageBit | (1 << 2)))==GBufFoliageBit;
-  }
+// A blade's pixel (grass.frag) carries GBufGrassBits (GBufFoliageBit | GBufWindowBit, common.glsl), distinct from
+// both alpha-tested and opaque `foliage` materials and from far meadow ground (grass_ground.glsl).
 
 // A blade is thinner than the shadow's filter and turns its width to the eye, so its own plane (geomNormal, from
 // the depth buffer) stands upright while its normal is three quarters the ground's. The filter carries the

@@ -26,15 +26,34 @@ const float EmissiveMeshPeak  = 0.6;
 const float EmissiveOrmCode   = 0.49;
 // Glowing charcoal by its share of heat: dull red where a block glows through (about 700 C) to orange deep in a crack
 // (about 1000 C). Albedo as the colour went white at a peak of 4 (r3) and read as lamp-lit orange paint below it (r5).
-// A window lit of an evening (materials/window_glow.glsl): bit 7 of the hint bits next to the glow's share in the ORM
-// alpha. Its light is a candle's off the walls of the room behind, not the heat of embers; the albedo stays
+// A window lit of an evening (materials/window_glow.glsl): bit 7 of the hint bits (without bit 6) next to the
+// glow's share in the ORM alpha. Its light is a candle's off the walls of the room behind, not the heat of embers;
+// the albedo stays.
+// Leaves (reports/engine/2026-11-14-living-foliage): bit 6 of the hint bits. Such a pixel keeps in gbufOrm.b, in
+// place of metal (a leaf has none), the share of the sun it lets through; r, g and a = 1 as any own material. The
+// sun reads it (direct_light.frag, lighting/foliage_light.glsl); every other reader of metal takes gbufOrmMaterial.
+// Grass blades (reports/engine/2026-11-14-grass-system, issue #1362): bits 6 and 7 together (window and foliage are
+// mutually exclusive in materials.json and DrawBuckets). Separates blades (grass.frag) from opaque `foliage`
+// materials and from far meadow ground (grass_ground.glsl, which carries GBufFoliageBit alone for translucency).
+const int   GBufFoliageBit = 1 << 6;
 const int   GBufWindowBit  = 1 << 7;
+const int   GBufGrassBits  = GBufFoliageBit | GBufWindowBit;
 const vec3  WindowColour   = vec3(1.0, 0.45, 0.10);
 const float WindowMeshPeak = 0.17;
 
 bool isGBufWindow(float v) {
-  int x = int(v*255+0.5);
-  return (x & GBufWindowBit)!=0;
+  int x = int(v*255.0 + 0.5);
+  return (x & GBufGrassBits)==GBufWindowBit;
+  }
+
+bool isGBufFoliage(float v) {
+  int x = int(v*255.0 + 0.5);
+  return (x & GBufFoliageBit)!=0;
+  }
+
+bool isGBufGrass(float v) {
+  int x = int(v*255.0 + 0.5);
+  return (x & GBufGrassBits)==GBufGrassBits;
   }
 
 // A tree's crown (lighting/crown_light.glsl): bit 0 of the hint bits. Such a pixel keeps the shade of the crown at
@@ -225,17 +244,7 @@ bool isGBufSkin(float v) {
   return (x & GBufSkinBits)==GBufSkinBits;
   }
 
-// Leaves (reports/engine/2026-11-14-living-foliage): bit 6 of the hint bits. Such a pixel keeps in gbufOrm.b, in
-// place of metal (a leaf has none), the share of the sun it lets through; r, g and a = 1 as any own material. The
-// sun reads it (direct_light.frag, lighting/foliage_light.glsl); every other reader of metal takes gbufOrmMaterial
-const int GBufFoliageBit = 1 << 6;
-
-bool isGBufFoliage(float v) {
-  int x = int(v*255+0.5);
-  return (x & GBufFoliageBit)!=0;
-  }
-
-// gbufOrm as the material's AO, roughness and metal: a leaf has no metal
+// gbufOrm as the material's AO, roughness and metal: a leaf has no metal (GBufFoliageBit above)
 vec4 gbufOrmMaterial(vec4 orm, float hint) {
   if(orm.a>0.5 && isGBufFoliage(hint))
     orm.b = 0.0;
