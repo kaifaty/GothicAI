@@ -14,11 +14,11 @@ namespace VolumetricLights {
 // Half-res instanced light volumes with Kulla-Fajardo equi-angular sampling,
 // per-step RT/VSM shadow visibility (zero wall leaks) and full-res depth-bilateral upsample.
 
-constexpr float DefaultDensity      = 0.014f; // base night scattering sigma_s (1/m)
-constexpr float DefaultMieG         = 0.60f;  // forward Mie anisotropy (0..0.85)
-constexpr float DefaultKnee         = 0.26f;  // soft HDR luminance knee (prevents milky 23-torch buildup)
-constexpr float DefaultMaxLum       = 0.62f;  // asymptotic HDR volumetric ceiling
-constexpr float RefRadiusCm         = 600.f;  // physical 1/d^2 reference radius (prevents R^2 blowup on ambient fill lights)
+constexpr float DefaultDensity      = 0.0115f; // base night scattering sigma_s (1/m)
+constexpr float DefaultMieG         = 0.74f;   // crisp forward Mie aureole around flames (0..0.85)
+constexpr float DefaultKnee         = 0.32f;   // soft HDR luminance knee (rich warm core, zero milky buildup)
+constexpr float DefaultMaxLum       = 0.75f;   // asymptotic HDR volumetric ceiling
+constexpr float RefRadiusCm         = 600.f;   // physical 1/d^2 reference radius (prevents R^2 blowup on huge lights)
 constexpr float MinActiveDensity    = 0.0005f;
 
 struct MarchPush {
@@ -59,31 +59,34 @@ inline float computeDensity(float sunDirY, float fogSkyVis, float rainIntensity,
   const float indoor  = 1.f - smoothstep(0.10f, 0.58f, fogSkyVis);
   const float wetAir  = std::clamp(std::max(rainIntensity, wetness * 0.65f), 0.f, 1.f);
 
-  // Clear noon open sky keeps a tiny 0.05x floor; night outdoors reaches 1.0x; indoors stay subtle (0.42x)
-  // so multi-torch rooms keep deep stone shadow contrast without turning dusty.
-  const float baseEnv = std::max(0.05f, std::max(night * 1.00f, indoor * 0.42f));
-  // Rain boosts outdoor mist strongly (~2.45x in downpour); indoor air barely changes when raining outside.
+  // Clear noon open sky keeps a tiny 0.04x floor; night outdoors reaches 1.0x; interiors reach 0.72x
+  // (safe and crisp because static invisible 2002 bounce-fill zCVobLights are filtered out by volScale = 0).
+  const float baseEnv = std::max(0.04f, std::max(night * 1.00f, indoor * 0.72f));
+  // Rain boosts outdoor mist strongly (~2.65x in downpour); indoor air barely changes when raining outside.
   const float outdoor = 1.f - indoor * 0.85f;
-  const float mistMul = 1.f + wetAir * 1.45f * outdoor;
+  const float mistMul = 1.f + wetAir * 1.65f * outdoor;
 
   return std::clamp(DefaultDensity * baseEnv * mistMul * std::clamp(scaleMul, 0.f, 6.f), 0.f, 0.12f);
   }
 
-// Attenuates Gothic's large-radius desaturated/cool bounce-fill lights (R > 6.5 m) while keeping full
-// volumetric weight on real torches, candles, lanterns, warm bonfires/braziers, and vivid magic lights.
-inline float sourceWeight(float r, float g, float b, float radiusCm) {
-  const float maxC       = std::max(r, std::max(g, b));
-  const float minC       = std::min(r, std::min(g, b));
-  const float sat        = (maxC > 1e-4f) ? (maxC - minC) / maxC : 0.f;
-  const float huge       = smoothstep(650.f, 1050.f, radiusCm);
-  const float warmFire   = smoothstep(1.08f, 1.45f, r / std::max(b, 0.02f)) * smoothstep(0.28f, 0.55f, sat);
-  const float vividMagic = smoothstep(0.62f, 0.85f, sat);
-  const float keep       = std::max(warmFire, vividMagic * 0.55f);
-  return 1.f + (0.10f + (1.f - 0.10f) * keep - 1.f) * huge;
+// Classifies a world zCVobLight for volumetric scattering (LightGroup::add):
+// - Real flickering/animated fires, lanterns (cookie/flicker), hearths with PFX children -> 1.0
+// - Vivid static magic crystals/portals (high saturation & luminance) -> 0.75
+// - Invisible static 2002 room bounce-fill lights (e.g. DARKBLUE, [72,88,91], [244,236,208]) -> 0.0
+inline float vobLightVolScale(bool isStatic, bool hasAni, bool hasCookie, bool hasFlicker, bool hasFireChild,
+                              float r, float g, float b) {
+  if(!isStatic || hasAni || hasCookie || hasFlicker || hasFireChild)
+    return 1.f;
+  const float maxC = std::max(r, std::max(g, b));
+  const float minC = std::min(r, std::min(g, b));
+  const float sat  = (maxC > 1e-4f) ? (maxC - minC) / maxC : 0.f;
+  if(sat >= 0.58f && maxC >= 0.45f)
+    return 0.75f;
+  return 0.f;
   }
 
 // Dual-lobe Henyey-Greenstein phase function (mirrors light_vol.frag).
-// Integrates to 1.0 over the full 4*pi sphere.
+// Integrates to 1.0 over the full 4*pi sphere (80% forward Mie aureole + 20% isotropic air haze).
 inline float dualPhase(float cosTheta, float g = DefaultMieG) {
   constexpr float Inv4Pi = 1.f / (4.f * 3.14159265358979323846f);
   const float c = std::clamp(cosTheta, -1.f, 1.f);
@@ -91,7 +94,7 @@ inline float dualPhase(float cosTheta, float g = DefaultMieG) {
   const float g2 = gc * gc;
   const float denom = std::max(1.f + g2 - 2.f * gc * c, 1e-4f);
   const float hg = (1.f - g2) * Inv4Pi / (denom * std::sqrt(denom));
-  return 0.65f * hg + 0.35f * Inv4Pi;
+  return 0.80f * hg + 0.20f * Inv4Pi;
   }
 
 // Equi-angular integral of 1 / (D^2 + (t - tClosest)^2) over [t0, t1] equals (thetaB - thetaA) / D.

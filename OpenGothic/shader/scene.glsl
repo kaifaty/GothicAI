@@ -99,8 +99,8 @@ struct LightSource {
   float cookie; // 0: none; else the light mask's slot (integer part) and the light's yaw in turns (fraction)
   float sourceSize; // cm: the flame's size, which sets the soft edge of its shadow (VSM, light.frag)
   float nearLimit;  // the lamp's own limit of the light near it in place of scene.lampNearKnee; 0: the common one
-  float padding1;
-  float padding2;
+  float volScale;   // volumetric fog weight (0 skips static 2002 ambient-fill lights, 1 real fire/lamp/magic)
+  float volOffsetY; // cm Y-shift from light.pos to the visual flame (e.g. +85 cm on base FIRETREE_LAMP)
   };
 
 struct MorphDesc {

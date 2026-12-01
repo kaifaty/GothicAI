@@ -869,18 +869,24 @@ void volumetricLightsMath() {
   const float indoorDay = VolumetricLights::computeDensity(0.85f, 0.0f, 0.0f, 0.0f);
   const float indoorRain = VolumetricLights::computeDensity(0.85f, 0.0f, 1.0f, 1.0f);
   require(noonDry < nightDry * 0.10f, "clear noon density stays near-zero vs night mist");
-  require(nightDry > 0.01f && nightDry < 0.025f, "night harbour mist density in physical range");
-  require(nightRain > nightDry * 2.0f, "rain strongly boosts outdoor volumetric mist");
-  require(indoorDay > noonDry * 5.0f && indoorDay < nightDry * 0.6f, "indoor smoke stays subtle and visible at noon");
+  require(nightDry > 0.008f && nightDry < 0.025f, "night harbour mist density in physical range");
+  require(nightRain > nightDry * 2.2f, "rain strongly boosts outdoor volumetric mist");
+  require(indoorDay > noonDry * 10.0f && indoorDay < nightDry, "indoor smoke stays visible for real torches");
   require(std::abs(indoorRain - indoorDay) < indoorDay * 0.25f, "rain outside barely changes indoor air");
 
-  // 1b. Source weight preserves torches/lanterns/bonfires/vivid magic and attenuates huge ambient bounce-fill lights.
-  require(VolumetricLights::sourceWeight(1.0f, 0.55f, 0.20f, 550.f) == 1.0f, "wall torch keeps full weight");
-  require(VolumetricLights::sourceWeight(1.0f, 0.45f, 0.12f, 1200.f) > 0.95f, "large warm bonfire keeps full weight");
-  require(VolumetricLights::sourceWeight(0.55f, 0.62f, 0.78f, 1500.f) < 0.20f,
-          "huge cool-grey room bounce filler strongly attenuated");
-  require(VolumetricLights::sourceWeight(0.10f, 0.40f, 1.00f, 1200.f) > 0.50f,
-          "vivid magic light keeps atmospheric glow");
+  // 1b. Static 2002 ambient bounce-fill lights are excluded while real flames, lanterns, hearths, and vivid magic glow.
+  require(VolumetricLights::vobLightVolScale(false, true, false, false, false, 0.83f, 0.50f, 0.24f) == 1.0f,
+          "flickering wall torch keeps full volumetric weight");
+  require(VolumetricLights::vobLightVolScale(true, false, true, false, false, 1.0f, 0.59f, 0.28f) == 1.0f,
+          "remastered cookie lantern keeps full weight");
+  require(VolumetricLights::vobLightVolScale(true, false, false, false, true, 0.9f, 0.5f, 0.2f) == 1.0f,
+          "hearth with PFX fire child keeps full weight");
+  require(VolumetricLights::vobLightVolScale(true, false, false, false, false, 72.f/255.f, 88.f/255.f, 91.f/255.f) == 0.0f,
+          "Xardas static cool-grey bounce filler excluded");
+  require(VolumetricLights::vobLightVolScale(true, false, false, false, false, 244.f/255.f, 236.f/255.f, 208.f/255.f) == 0.0f,
+          "DEMONTOWER_LIGHT_02 static pale ceiling filler excluded");
+  require(VolumetricLights::vobLightVolScale(true, false, false, false, false, 0.10f, 0.35f, 0.95f) == 0.75f,
+          "vivid static magic crystal keeps volumetric glow");
 
   // 2. Dual-lobe Henyey-Greenstein phase function: forward peak > backward, integrates to 1 over 4*pi.
   const float pFwd = VolumetricLights::dualPhase( 1.0f);

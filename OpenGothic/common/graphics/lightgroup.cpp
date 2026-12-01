@@ -11,6 +11,7 @@
 
 #include "graphics/shaders.h"
 #include "graphics/sceneglobals.h"
+#include "graphics/volumetriclights.h"
 #include "utils/string_frm.h"
 #include "utils/dbgpainter.h"
 #include "worlddata.h"
@@ -133,6 +134,26 @@ void LightGroup::Light::setYaw(float yaw) {
   owner->markAsDurty(id);
   }
 
+void LightGroup::Light::setVolScale(float scale) {
+  if(owner==nullptr)
+    return;
+  auto& ssbo = owner->lightSourceData[id];
+  if(ssbo.volScale==scale)
+    return;
+  ssbo.volScale = scale;
+  owner->markAsDurty(id);
+  }
+
+void LightGroup::Light::setVolOffsetY(float offsetCm) {
+  if(owner==nullptr)
+    return;
+  auto& ssbo = owner->lightSourceData[id];
+  if(ssbo.volOffsetY==offsetCm)
+    return;
+  ssbo.volOffsetY = offsetCm;
+  owner->markAsDurty(id);
+  }
+
 uint64_t LightGroup::Light::effectPrefferedTime() const {
   if(owner==nullptr)
     return 0;
@@ -177,9 +198,11 @@ LightGroup::Light LightGroup::add(const asset::LightPreset& vob) {
   auto   lx = Light(*this, id);
 
   auto& ssbo = lightSourceData[lx.id];
-  ssbo.pos   = l.position();
-  ssbo.range = l.isEnabled() ? clampRange(l.range()) : 0;
-  ssbo.color = l.color();
+  ssbo.pos        = l.position();
+  ssbo.range      = l.isEnabled() ? clampRange(l.range()) : 0;
+  ssbo.color      = l.color();
+  ssbo.volScale   = 1.f;
+  ssbo.volOffsetY = 0.f;
 
   auto& data = lightSourceDesc[lx.id];
   data = std::move(l);
@@ -205,11 +228,13 @@ LightGroup::Light LightGroup::add(const asset::VLight& vob) {
     markAsDurtyNoSync(l.id);
     }
   float jitterCm = 0, swayHz = 0;
+  bool hasFlicker = false;
   if(const auto* flicker = VobLayer::flicker(vob, &jitterCm, &swayHz)) {
     // the brightness of a lamp follows its emitter's flame signal (vobs.d "flicker_from")
     std::lock_guard<std::mutex> guard(sync);
     lightSourceDesc[l.id].setFlicker(*flicker, jitterCm, swayHz);
     animatedLights.insert(l.id);
+    hasFlicker = true;
     }
   if(!vob.cookie.empty()) {
     std::lock_guard<std::mutex> guard(sync);
@@ -217,6 +242,18 @@ LightGroup::Light LightGroup::add(const asset::VLight& vob) {
       lightSourceData[l.id].cookie = float(slot);
       markAsDurtyNoSync(l.id);
       }
+    }
+  bool hasFireChild = false;
+  for(const auto& c : vob.children)
+    hasFireChild |= (c!=nullptr && c->visual!=nullptr && c->visual->type==asset::VisualType::PARTICLE_EFFECT);
+  const bool hasAni = !vob.color_animation_list.empty() || !vob.range_animation_scale.empty();
+  const float vScale = VolumetricLights::vobLightVolScale(
+      vob.is_static, hasAni, !vob.cookie.empty(), hasFlicker, hasFireChild,
+      vob.color.r / 255.f, vob.color.g / 255.f, vob.color.b / 255.f);
+  if(vScale != 1.f) {
+    std::lock_guard<std::mutex> guard(sync);
+    lightSourceData[l.id].volScale = vScale;
+    markAsDurtyNoSync(l.id);
     }
   return l;
   }
@@ -414,6 +451,8 @@ void LightGroup::tick(uint64_t time) {
     ssbo.cookie = dst.cookie;
     ssbo.sourceSize = dst.sourceSize;
     ssbo.nearLimit  = dst.nearLimit;
+    ssbo.volScale   = dst.volScale;
+    ssbo.volOffsetY = dst.volOffsetY;
 
     if(std::memcmp(&dst, &ssbo, sizeof(ssbo))==0)
       continue;

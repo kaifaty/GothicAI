@@ -15,6 +15,13 @@ VobLight::VobLight(Vob* parent, World& world, const asset::VLight& vob, Flags fl
   light = world.addLight(vob);
   const auto offset = VobLayer::lightOffset(vob);
   lightOffset = Tempest::Vec3(offset[0],offset[1],offset[2]);
+  // Base fire trees (e.g. FIRETREE_LAMP.ZEN) place the illumination point light ~85 cm below the flame
+  // parent so cobbles lit brighter in 2002; anchor volumetric scattering to the actual flame above it.
+  if(parent!=nullptr) {
+    const float dy = -(localTransform().at(3,1) + lightOffset.y);
+    if(dy > 15.f && dy < 140.f)
+      light.setVolOffsetY(dy);
+    }
   if(!vob.is_static && !vob.on) {
     light.setEnabled(false);
     return;

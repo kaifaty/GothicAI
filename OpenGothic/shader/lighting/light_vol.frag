@@ -72,13 +72,14 @@ float cookieMask(vec3 dir) {
   return 1.0;
   }
 
-// Dual-lobe Henyey-Greenstein phase function (integrates to 1.0 over 4*pi).
+// Dual-lobe Henyey-Greenstein phase function (integrates to 1.0 over 4*pi):
+// crisp 80% forward Mie aureole around the flame + 20% isotropic air haze (avoids muddy wall veil).
 float dualPhase(float cosTheta, float g) {
   const float inv4Pi = 1.0 / (4.0 * M_PI);
   const float g2     = g * g;
   const float denom  = max(1.0 + g2 - 2.0 * g * cosTheta, 1e-4);
   const float hg     = (1.0 - g2) * inv4Pi / (denom * sqrt(denom));
-  return 0.65 * hg + 0.35 * inv4Pi;
+  return 0.80 * hg + 0.20 * inv4Pi;
   }
 
 #if defined(VIRTUAL_SHADOW)
@@ -113,27 +114,20 @@ void main() {
   if(max(color.r, max(color.g, color.b)) <= 1e-4)
     discard;
 
-  // Compute live atmospheric scattering density sigma_s (1/m) directly from GPU scene.fogSkyVis
-  // (no CPU readback): clear noon stays crisp (0.05x), interiors stay subtle (0.42x) so multi-torch
-  // rooms preserve deep stone shadows, night outdoors reaches 1.0x, and rain boosts outdoor mist up to ~2.45x.
-  const float indoor  = 1.0 - smoothstep(0.10, 0.58, scene.fogSkyVis);
-  const float baseEnv = max(0.05, max(push.nightMix, indoor * 0.42));
-  const float outdoor = 1.0 - indoor * 0.85;
-  const float mistMul = 1.0 + push.wetAir * 1.45 * outdoor;
-  const float density = clamp(push.baseScale * baseEnv * mistMul, 0.0, 0.12);
-  if(density <= 5e-4)
+  // Skip static invisible 2002 room bounce-fill lights (volScale == 0 set in LightGroup::add).
+  const float volScale = lights[lightId].volScale;
+  if(volScale <= 1e-4)
     discard;
 
-  // Attenuate Gothic's invisible large-radius cool/desaturated ambient bounce-fill lights (R > 6.5 m)
-  // while keeping full volumetric presence on candles, torches, lanterns, warm bonfires/braziers, and vivid magic.
-  const float maxC       = max(color.r, max(color.g, color.b));
-  const float minC       = min(color.r, min(color.g, color.b));
-  const float sat        = (maxC > 1e-4) ? (maxC - minC) / maxC : 0.0;
-  const float huge       = smoothstep(650.0, 1050.0, R);
-  const float warmFire   = smoothstep(1.08, 1.45, color.r / max(color.b, 0.02)) * smoothstep(0.28, 0.55, sat);
-  const float vividMagic = smoothstep(0.62, 0.85, sat);
-  const float srcWeight  = mix(1.0, mix(0.10, 1.0, max(warmFire, vividMagic * 0.55)), huge);
-  if(density * srcWeight <= 5e-4)
+  // Compute live atmospheric scattering density sigma_s (1/m) directly from GPU scene.fogSkyVis
+  // (no CPU readback): clear noon stays crisp (0.04x), interiors reach 0.72x for real flickering torches,
+  // night outdoors reaches 1.0x, and rain boosts outdoor mist up to ~2.65x.
+  const float indoor  = 1.0 - smoothstep(0.10, 0.58, scene.fogSkyVis);
+  const float baseEnv = max(0.04, max(push.nightMix, indoor * 0.72));
+  const float outdoor = 1.0 - indoor * 0.85;
+  const float mistMul = 1.0 + push.wetAir * 1.65 * outdoor;
+  const float density = clamp(push.baseScale * baseEnv * mistMul, 0.0, 0.12);
+  if(density * volScale <= 5e-4)
     discard;
 
 #if defined(VIRTUAL_SHADOW)
@@ -162,8 +156,12 @@ void main() {
   const vec3  rayDir  = rayVec / rayLen;
   const float hitT    = (depth >= 0.999995) ? 100000.0 : rayLen;
 
-  // Analytical ray-sphere intersection with (cenPosition.xyz, R).
-  const vec3  oc   = scene.camPos - cenPosition.xyz;
+  // Anchor volumetric center to the actual visual flame (e.g. +85 cm above pole light on base FIRETREE_LAMP).
+  const float volOffY = lights[lightId].volOffsetY;
+  const vec3  volPos  = cenPosition.xyz + vec3(0.0, volOffY, 0.0);
+
+  // Analytical ray-sphere intersection with (volPos, R).
+  const vec3  oc   = scene.camPos - volPos;
   const float b    = dot(oc, rayDir);
   const float c    = dot(oc, oc) - R * R;
   const float disc = b * b - c;
@@ -176,15 +174,15 @@ void main() {
   if(tExit <= tEnter + 1.0)
     discard;
 
-  // Distance fade beyond 55-95 m so distant horizon lanterns don't waste shadow rays.
+  // Distance fade beyond 55-95 m so distant horizon lanterns don't waste shadow work.
   const float lightCamDist = length(oc);
   const float farFade      = 1.0 - smoothstep(5500.0, 9500.0, lightCamDist);
   if(farFade <= 0.001)
     discard;
 
 #if !defined(RAY_QUERY) && !defined(VIRTUAL_SHADOW)
-  // Unshadowed fallback (e.g. Metal without VSM): reject lights whose center sits behind an opaque wall.
-  const vec4 lClip = scene.viewProject * vec4(cenPosition.xyz, 1.0);
+  // Unshadowed fallback (e.g. Metal without VSM): reject lights whose flame sits behind an opaque wall.
+  const vec4 lClip = scene.viewProject * vec4(volPos, 1.0);
   if(lClip.w > 1.0) {
     const vec2 lUv = (lClip.xy / lClip.w) * 0.5 + vec2(0.5);
     if(all(greaterThanEqual(lUv, vec2(0.0))) && all(lessThanEqual(lUv, vec2(1.0)))) {
@@ -197,11 +195,11 @@ void main() {
     }
 #endif
 
-  // Equi-angular importance sampling (Kulla & Fajardo 2012):
-  // cancels the 1/d^2 point-light singularity with a soft physical core radius so lamps read as natural
-  // glowing mist cones rather than hard pinpoint orbs.
+  // Equi-angular importance sampling (Kulla & Fajardo 2012) around the actual visual flame volPos:
+  // tighter physical core (30 cm) produces a luminous golden aureole around the flame cage rather than
+  // a wide muddy haze over dark stone walls.
   const float srcCm    = max(lights[lightId].sourceSize, 6.0);
-  const float coreCm   = max(44.0, srcCm * 3.0);
+  const float coreCm   = max(30.0, srcCm * 2.4);
   const float tClosest = -b;
   const float perpSq   = max(dot(oc, oc) - tClosest * tClosest, 0.0);
   const float D        = sqrt(perpSq + coreCm * coreCm);
@@ -212,14 +210,16 @@ void main() {
     discard;
 
   const float jitter   = interleavedGradientNoise(gl_FragCoord.xy + 5.588238 * float(scene.taaFrame & 63u));
-  const float nearCut  = clamp(max(34.0, srcCm * 1.35), 34.0, R * 0.28);
+  const float nearCut  = clamp(max(36.0, srcCm * 1.4), 36.0, R * 0.28);
+  const float vsmCut   = (volOffY > 15.0) ? max(nearCut, 65.0) : nearCut;
   const float refR     = min(R, 600.0);
   const float refR2    = refR * refR;
   const float invR     = 1.0 / R;
   const float core2    = coreCm * coreCm;
-  const float volLimit = (nearLimit > 0.0) ? min(nearLimit, 16.0)
-                       : ((scene.lampNearKnee > 0.0) ? min(scene.lampNearKnee, 16.0) : 16.0);
+  const float volLimit = (nearLimit > 0.0) ? min(nearLimit, 20.0)
+                       : ((scene.lampNearKnee > 0.0) ? min(scene.lampNearKnee, 20.0) : 20.0);
   const float volKnee  = 0.4 * volLimit;
+  const float rainSpread = push.wetAir * outdoor * 0.70;
 
   float accum = 0.0;
 
@@ -228,7 +228,7 @@ void main() {
     const float theta = thetaA + u * dTheta;
     const float t     = clamp(tClosest + D * tan(theta), tEnter, tExit);
     const vec3  sPos  = scene.camPos + rayDir * t;
-    const vec3  ldir  = sPos - cenPosition.xyz;
+    const vec3  ldir  = sPos - volPos;
     const float d2    = dot(ldir, ldir);
     const float dist  = sqrt(d2);
     if(dist >= R)
@@ -247,8 +247,8 @@ void main() {
         vis = 0.0;
       }
 #elif defined(VIRTUAL_SHADOW)
-    if(dist > nearCut)
-      vis = vsmOmniVis(ldir, R, atlasInv, indoor);
+    if(dist > vsmCut)
+      vis = vsmOmniVis(sPos - cenPosition.xyz, R, atlasInv, indoor);
 #endif
     if(vis <= 0.0)
       continue;
@@ -259,10 +259,11 @@ void main() {
     if(vis <= 0.0)
       continue;
 
-    // Physical inverse-square anchored to refR <= 6 m (never blows up as R^2 on large ambient fill lights)
-    // with smooth (1 - d/R)^2 radial taper so shadows & dark stone walls keep crisp contrast.
-    const float edge = max(1.0 - dist * invR, 0.0);
-    float att = (refR2 / max(d2 + core2, 1.0)) * (edge * edge);
+    // Tight cubic falloff (1 - d/R)^3 in dry air / interiors keeps dark walls crisp and contrasty;
+    // opens smoothly toward (1 - d/R)^2 in heavy rain so wet mist envelopes streetlamps.
+    const float edge   = max(1.0 - dist * invR, 0.0);
+    const float radial = edge * edge * mix(edge, 1.0, rainSpread);
+    float att = (refR2 / max(d2 + core2, 1.0)) * radial;
     if(att > volKnee)
       att = volKnee + (volLimit - volKnee) * (1.0 - exp(-(att - volKnee) / (volLimit - volKnee)));
 
@@ -270,12 +271,12 @@ void main() {
     const float dtOff = t - tClosest;
     const float dtM   = ((dTheta / float(VolSteps)) * (D * D + dtOff * dtOff) / D) * 0.01;
 
-    // Forward scattering peaks when light-to-sample points toward camera (-rayDir).
+    // Forward Mie aureole peaks when light-to-sample points toward camera (-rayDir).
     const float cosTheta = dot(dirFromLight, -rayDir);
     const float phase    = dualPhase(cosTheta, push.mieG);
 
     // Subtle ground/harbour mist gradient + Beer-Lambert extinction along light->sample->camera path.
-    const float heightMod = mix(1.12, 0.85, smoothstep(-100.0, 2200.0, sPos.y));
+    const float heightMod = mix(1.10, 0.88, smoothstep(-100.0, 2200.0, sPos.y));
     const float ext       = exp(-density * 1.15 * (t + dist) * 0.01);
 
     accum += att * phase * vis * heightMod * ext * dtM;
@@ -288,7 +289,9 @@ void main() {
   accum *= 0.65;
 #endif
 
-  // Scale matches light.frag HDR radiance units (color * light * max(1, exposure) * 0.25).
-  const vec3 radiance = color * (accum * density * srcWeight * farFade * max(1.0, scene.exposure) * 0.25);
+  // Preserve warm golden chroma through AgX so halos read as luminous firelight instead of dusty brown haze.
+  const float cLum     = dot(color, vec3(0.2126, 0.7152, 0.0722));
+  const vec3  volColor = max(mix(vec3(cLum), color, 1.18), vec3(0.0));
+  const vec3  radiance = volColor * (accum * density * volScale * farFade * max(1.0, scene.exposure) * 0.25);
   outColor = vec4(max(radiance, vec3(0.0)), 0.0);
   }
