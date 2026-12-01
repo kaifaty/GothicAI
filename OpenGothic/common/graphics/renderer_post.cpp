@@ -94,7 +94,8 @@ void Renderer::drawSsaoView(Attachment& result, Encoder<CommandBuffer>& cmd) {
 
 void Renderer::drawWetSurfaces(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview) {
   const Size sz = gbufDiffuse.size();
-  if(sz.w<=0 || sz.h<=0 || wet.state.wetness<=0.001f)
+  const bool shoreOn = wview.waterShore().active();
+  if(sz.w<=0 || sz.h<=0 || (wet.state.wetness<=0.001f && !shoreOn))
     return;
 
   auto& outDiff = usesAttachment(wet.diffuse, TextureFormat::RGBA8, sz);
@@ -107,7 +108,9 @@ void Renderer::drawWetSurfaces(Tempest::Encoder<Tempest::CommandBuffer>& cmd, co
   const auto& srcNorm  = decOn ? worldDecals.outNormal()  : gbufNormal;
   const bool  hasOrm   = decOn || (Shaders::options().doMaterialMaps && !gbufOrm.isEmpty());
   const bool  hasRt    = Shaders::options().doRayQuery && !scene.rtScene.tlas.isEmpty();
-  const auto  push     = Wetness::makePush(wet.state, wet.timeMs, hasOrm, hasRt);
+  const auto& sp       = wview.waterShore().params();
+  const auto  push     = Wetness::makePush(wet.state, wet.timeMs, hasOrm, hasRt,
+                                           shoreOn, sp.originX, sp.originZ, sp.invExtent);
 
   cmd.setDebugMarker("WetSurfaces");
   cmd.setFramebuffer({{outDiff, Tempest::Discard, Tempest::Preserve},
@@ -121,6 +124,10 @@ void Renderer::drawWetSurfaces(Tempest::Encoder<Tempest::CommandBuffer>& cmd, co
   else
     cmd.setBinding(3, Resources::fallbackBlack(), Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setBinding(4, zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
+  if(shoreOn)
+    cmd.setBinding(5, wview.waterShore().texture(), Sampler::nearest(ClampMode::ClampToEdge));
+  else
+    cmd.setBinding(5, Resources::fallbackBlack(), Sampler::nearest(ClampMode::ClampToEdge));
   if(hasRt) {
     cmd.setBinding(6, scene.rtScene.tlas);
     cmd.setPipeline(shaders.wetSurfaceRT);

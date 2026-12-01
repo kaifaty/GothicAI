@@ -170,8 +170,9 @@ const uint VF_HIZ_NO_CANOPY = 0x100; // the occluder pass leaves the crowns of t
 const uint VF_HAIR_DEBUG = 0x4; // hair pixels show the strand's direction as a colour instead of light (OPENGOTHIC_HAIR_DEBUG=1)
 
 // SceneDesc::viewFlags2 (viewFlags bits 16..31 are owned by Grass::PartViewMask)
-const uint VF2_SKIN_SSS = 0x1; // human skin subsurface scattering + dual-lobe sebum specular (skin_brdf.glsl, sss_blur.frag)
-const uint VF2_PARALLAX = 0x2; // height-map Parallax Occlusion Mapping (materials/parallax.glsl, step D4)
+const uint VF2_SKIN_SSS    = 0x1; // human skin subsurface scattering + dual-lobe sebum specular (skin_brdf.glsl, sss_blur.frag)
+const uint VF2_PARALLAX    = 0x2; // height-map Parallax Occlusion Mapping (materials/parallax.glsl, step D4)
+const uint VF2_WATER_SHORE = 0x4; // shoreline foam, soft edge, underwater caustics & wet shore band (water/water_shore.glsl)
 
 const uint BK_SOLID = 0x1;
 const uint BK_SKIN  = 0x2;

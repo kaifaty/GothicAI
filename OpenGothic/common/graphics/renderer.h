@@ -68,6 +68,8 @@ class Renderer final {
     // bench `clouds off|on|default [coverage]`: live volumetric 3D clouds override (-1: setting / auto)
     static int32_t  benchVolumetricClouds;
     static float    benchCloudCoverage;
+    // bench `shore off|on|default`: live water shoreline foam, caustics & wet shore band override (-1: setting)
+    static int32_t  benchWaterShore;
 
     void drawScene(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
                    bool sceneActive);
@@ -333,6 +335,7 @@ class Renderer final {
       bool           parallaxEnabled         = true;
       bool           volumetricLightsEnabled = true;
       bool           volumetricCloudsEnabled = true;
+      bool           waterShoreEnabled       = true;
       Reflections::Mode reflectionsMode = Reflections::Mode::Auto;
 
       float          sunSize            = 0;

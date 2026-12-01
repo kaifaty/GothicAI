@@ -62,6 +62,7 @@ int32_t  Renderer::benchVolumetricLights = -1;
 float    Renderer::benchVolumetricScale  = 1.f;
 int32_t  Renderer::benchVolumetricClouds = -1;
 float    Renderer::benchCloudCoverage    = -1.f;
+int32_t  Renderer::benchWaterShore       = -1;
 
 Renderer::Renderer() {
   auto& device = Resources::device();
@@ -624,6 +625,19 @@ void Renderer::setupSettings() {
            fromEnv ? " by OPENGOTHIC_VOLUMETRIC_CLOUDS" : " by [INTERNAL] volumetricClouds");
   }
 
+  // water shoreline foam, caustics & wet shore band (graphics/watershore.h): [INTERNAL] waterShore=1
+  settings.waterShoreEnabled = true;
+  {
+    const auto iniShore = ::Settings::getS("INTERNAL", "waterShore");
+    if(!iniShore.empty())
+      WaterShore::parseSwitch(iniShore, settings.waterShoreEnabled);
+    const int envShore = WaterShore::envOverride();
+    if(envShore>=0)
+      settings.waterShoreEnabled = envShore!=0;
+    Log::i("render: water shore = ", settings.waterShoreEnabled ? "on" : "off",
+           envShore>=0 ? " by OPENGOTHIC_WATER_SHORE" : " by [INTERNAL] waterShore");
+  }
+
   Log::i("render: ray query = ", int(Shaders::options().doRayQuery), ", meshlets = ", int(Shaders::options().doMeshShading),
          ", gi = ", int(settings.giMethod), ", aa = ", settings.aaEnabled ? int(::Settings::options().aaPreset) : 0,
          ", bloom = ", int(settings.bloomEnabled), ", glare = ", settings.bloomGlare, " from ", settings.bloomGlareFrom,
@@ -1152,6 +1166,16 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
     worldDecals.prepare(fId, wview.worldDecals(), camera.listenerPosition().pos);
   else
     worldDecals.setInactive();
+
+  // Water shoreline foam, caustics & wet shore band (Stage 6 / B8): before SurfaceRefl so hasActiveOrm() sees shore ORM.
+  {
+    const bool allowShore = WaterShore::resolveEnabled(settings.waterShoreEnabled, benchWaterShore) &&
+                            !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr;
+    wview.sceneGlobals().setWaterShore(allowShore);
+    wview.waterShore().update(camera.listenerPosition().pos, allowShore);
+    if(wview.waterShore().active())
+      wet.activeThisFrame = true;
+    }
 
   // Height-map Parallax Occlusion Mapping (step D4): toggled live via VF2_PARALLAX & pomParams.x.
   {
