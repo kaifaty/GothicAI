@@ -17,10 +17,10 @@ void WorldObjects::invalidateNpcOrder() {
   }
 
 void WorldObjects::noteNpcCellChange(Npc& npc) {
-  if(npcCellsDirty || !npcCellMembers.contains(&npc))
+  if(npcCellsDirty)
     return;
   std::lock_guard guard(npcCellChangeLock);
-  if(npc.npcCellChangePending)
+  if(npc.npcCellChangePending || !npcCellMembers.contains(&npc))
     return;
   npc.npcCellChangePending = true;
   npcCellChanges.push_back(&npc);

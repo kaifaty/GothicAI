@@ -31,42 +31,50 @@ bool Npc::implSetPosition(const Tempest::Vec3& pos, bool keepBodySuspended) {
   const float ix=pos.x, iy=pos.y, iz=pos.z;
   if(x==ix && y==iy && z==iz)
     return false;
-  wakeSociety();
+  if(farOpponent || monsterRestSleeping || societyWalkOwnedValue || restingBody ||
+     simTickState.idleParked || simTickState.walkScheduled || societySleeping)
+    wakeSociety();
   const auto displacement = position()-pos;
-  const bool liveTeleport = !isDown() && !ragdoll && displacement.length()>300.f;
-  const auto* skeleton = visual.visualSkeleton();
-  std::optional<Ragdoll::State> movedBody, movedDormant;
-  auto relocate = [&](Ragdoll::State& state) {
-    // A disabled body's origin can differ from the legacy animated origin.
-    const Vec3 at(float(double(ix)+(double(state.rootTransform.at(3,0))-double(x))),
-                  float(double(iy)+(double(state.rootTransform.at(3,1))-double(y))),
-                  float(double(iz)+(double(state.rootTransform.at(3,2))-double(z))));
-    return skeleton!=nullptr && Ragdoll::relocateState(*skeleton,state,at);
-    };
-  if(ragdoll) {
-    movedBody = ragdoll->state();
-    if(!relocate(*movedBody))
-      return false;
+  const bool liveTeleport = !isDown() && !ragdoll && displacement.quadLength()>300.f*300.f;
+  bool syncMovedBody = false;
+  if(ragdoll || ragdollDormant) {
+    const auto* skeleton = visual.visualSkeleton();
+    std::optional<Ragdoll::State> movedBody, movedDormant;
+    auto relocate = [&](Ragdoll::State& state) {
+      // A disabled body's origin can differ from the legacy animated origin.
+      const Vec3 at(float(double(ix)+(double(state.rootTransform.at(3,0))-double(x))),
+                    float(double(iy)+(double(state.rootTransform.at(3,1))-double(y))),
+                    float(double(iz)+(double(state.rootTransform.at(3,2))-double(z))));
+      return skeleton!=nullptr && Ragdoll::relocateState(*skeleton,state,at);
+      };
+    if(ragdoll) {
+      movedBody = ragdoll->state();
+      if(!relocate(*movedBody))
+        return false;
+      }
+    if(ragdollDormant) {
+      movedDormant = *ragdollDormant;
+      if(!relocate(*movedDormant))
+        return false;
+      }
+    if(movedBody) {
+      if(!ragdoll->restore(*movedBody))
+        return false;
+      ragdollObjectMatrix = ragdoll->rootTransform();
+      syncMovedBody = true;
+      }
+    if(movedDormant)
+      ragdollDormant = std::move(movedDormant);
     }
-  if(ragdollDormant) {
-    movedDormant = *ragdollDormant;
-    if(!relocate(*movedDormant))
-      return false;
-    }
-  if(movedBody) {
-    if(!ragdoll->restore(*movedBody))
-      return false;
-    ragdollObjectMatrix = ragdoll->rootTransform();
-    }
-  if(movedDormant)
-    ragdollDormant = std::move(movedDormant);
   x = ix;
   y = iy;
   z = iz;
   owner.noteNpcCellChange(*this);
   visual.setTextureOwner(Vec3(x,y,z),!isPlayer());
-  resetCharacterVisualHeight();
-  if(!isPlayer() && (isHuman() || Settings::physicsFlags().monsterCharacterVirtual))
+  if(characterVisualYOffset!=0 || characterVisualHasSample || !characterVisualSteps.empty())
+    resetCharacterVisualHeight();
+  if(!isPlayer() && mvAlgo.characterVirtualActive() &&
+     (isHuman() || Settings::physicsFlags().monsterCharacterVirtual))
     mvAlgo.resetCharacterVirtual();
   if(liveTeleport) {
     // Recreate at the destination instead of sweeping a kinematic body through
@@ -91,7 +99,7 @@ bool Npc::implSetPosition(const Tempest::Vec3& pos, bool keepBodySuspended) {
     attachToPoint(nullptr);
     wakeActivity(ActivityEvents::Detached);
     }
-  if(movedBody)
+  if(syncMovedBody)
     syncRagdoll();
   return true;
   }
@@ -130,6 +138,8 @@ void Npc::setDirection(const Tempest::Vec3& pos) {
   }
 
 void Npc::setDirection(float rotation) {
+  if(!walkInterval && angle==rotation)
+    return;
   if(walkInterval || angle!=rotation)
     wakeSociety();
   durtyTranform |= TR_Rot;

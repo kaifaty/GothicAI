@@ -347,13 +347,20 @@ void Npc::applyMeleeParry(Npc& attacker, const MeleeBladeContact* contact) {
 
 void Npc::tickMeleeStamina() {
   if(!hasStamina()) {
-    meleeStamina = {};
+    if(meleeStamina.initialized || meleeStamina.current!=0.f || meleeStamina.exhausted)
+      meleeStamina = {};
+    return;
+    }
+  const float    max = staminaMax();
+  const uint64_t now = owner.tickCount();
+  if(meleeStamina.initialized && !meleeStamina.exhausted && meleeStamina.current==max) {
+    meleeStamina.lastUpdate = now;
     return;
     }
   const bool exhausted = meleeStamina.exhausted;
-  MeleeStamina::recover(meleeStamina,staminaMax(),owner.tickCount(),hasState(BS_PARADE) || isMeleeCharging());
+  MeleeStamina::recover(meleeStamina,max,now,hasState(BS_PARADE) || isMeleeCharging());
   if(exhausted && !meleeStamina.exhausted && Bench::bodyTracing())
-    Bench::bodyEvent(*this,currentTarget,"stamina_recovered",owner.tickCount(),
+    Bench::bodyEvent(*this,currentTarget,"stamina_recovered",now,
                         "\"after\":" + std::to_string(stamina()));
   }
 

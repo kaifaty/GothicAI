@@ -325,7 +325,7 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
     const bool nativeMobsi=tier==NpcSimTier::Simplified && npc.nativeMobsiApproach();
     const bool graphFallback=npc.graphMovementFallback();
     const bool simplified=tier==NpcSimTier::Simplified;
-    if(simplified && profiled && !npc.usesSimplifiedMovement())
+    if(simplified && profiled && (nativeCombat || nativeMobsi || graphFallback || !npc.usesSimplifiedMovement()))
       ++simNative;
     // Whether this NPC may wait is read from its own state now; one that stops qualifying ticks in this frame.
     auto&          state = npc.simTick();

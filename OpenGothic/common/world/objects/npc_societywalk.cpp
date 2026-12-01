@@ -99,19 +99,30 @@ void Npc::stepSocietyWalk(uint64_t dt) {
   updateSimpleMovement();
   NpcLogicalState::Tick logicalTick(*this,dt);
   foodPoolTick = owner.tickCount();
-  tickMeleeParry();
+  if(meleeStunUntil!=0 || meleeParadeTiming || meleeParadeOrigin || weaponState()!=WeaponState::NoWeapon)
+    tickMeleeParry();
   tickMeleeStamina();
   meleeShadowSuspended = false;
   headInput.reset();
-  tickMeleePosture(dt);
+  if(meleeKnockdown || meleePosture.value!=0.f || meleePosture.lastHitMs!=0)
+    tickMeleePosture(dt);
   tickAnimationTags();
-  tickPeeStream();
-  visual.updateMouth(*this,dt);
-  visual.updateGestures(*this,dt);
-  visual.updateBlink(*this,dt);
-  if(visual.hasGaze())
+  if(peeStream)
+    tickPeeStream();
+  if(aiPolicy<=NpcProcessPolicy::AiNormal || speechLeft()!=0 || visual.needsFarFaceTick(*this,owner.tickCount())) {
+    visual.updateMouth(*this,dt);
+    visual.updateGestures(*this,dt);
+    if(aiPolicy<=NpcProcessPolicy::AiNormal || this==EyeBlink::probeNpc)
+      visual.updateBlink(*this,dt);
+    }
+  if(aiPolicy==NpcProcessPolicy::AiFar2) {
+    if(attention.target()!=nullptr)
+      attention.clear();
+    } else if(owner.tickCount()>=attention.nextCheckTime() && visual.hasGaze()) {
     attention.tick(*this,owner);
-  archAi.tick(*this,dt);
+    }
+  if(!archAi.idle())
+    archAi.tick(*this,dt);
   if(aniWaitTime==logicalBody.nativeWaitEnd)
     logicalBody.waitReleased(owner.tickCount());
   if(visual.hasGaze())

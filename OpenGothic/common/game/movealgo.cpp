@@ -282,7 +282,9 @@ bool MoveAlgo::implTick(uint64_t dt, MvFlags moveFlg) {
   const auto bs = npc.bodyStateMasked();
   const bool liftOff = bs==BS_JUMP && npc.isFlyAnim();
   const bool virtualEnabled = useCharacterVirtual();
-  const bool virtualWalking = characterVirtualReady();
+  const bool virtualWalking = virtualEnabled && npc.interactive()==nullptr && !npc.spellFrozen() &&
+                              !npcVirtualMobTransition && !npc.isDown() && npc.physic.isEnabled() &&
+                              !canFlyOverWater() && (flags==Run || flags==Slide || flags==InWater) && !liftOff;
   if(!virtualWalking) {
     if(virtualMovementActive && flags==Run && liftOff)
       virtualJumpVelocity = virtualGroundVelocity*0.001f;
@@ -438,7 +440,7 @@ bool MoveAlgo::implTick(uint64_t dt, MvFlags moveFlg) {
 
   bool  gValid  = false;
   auto  ground  = dropRay  (pos, gValid);
-  auto  normal  = normalRay(pos);
+  auto  normal  = cache.n;
   auto  water   = waterRay (pos);
   float dY      = pos.y-ground;
 
@@ -934,6 +936,10 @@ void MoveAlgo::carryCharacterVirtual(uint64_t dt) {
 void MoveAlgo::takeRagdollControl() {
   // Native bodies replace this movement state machine, including airborne/climbing state.
   // Its stale InAir gate must not block queued script actions after the body settles.
+  if(flags==Run && !virtualMovementActive && fallCount==0.f &&
+     fallSpeed==Tempest::Vec3() && virtualJumpVelocity==Tempest::Vec3() &&
+     virtualGroundVelocity==Tempest::Vec3())
+    return;
   clearSpeed();
   npc.physic.resetVirtual();
   virtualMovementActive = false;

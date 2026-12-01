@@ -1149,10 +1149,14 @@ void Npc::tick(uint64_t dt) {
     return;
     }
   tickAnimationTags();
-  tickPeeStream();
-  visual.updateMouth(*this,dt);
-  visual.updateGestures(*this,dt);
-  visual.updateBlink(*this,dt);
+  if(peeStream)
+    tickPeeStream();
+  if(aiPolicy<=NpcProcessPolicy::AiNormal || speechLeft()!=0 || visual.needsFarFaceTick(*this,owner.tickCount())) {
+    visual.updateMouth(*this,dt);
+    visual.updateGestures(*this,dt);
+    if(aiPolicy<=NpcProcessPolicy::AiNormal || this==EyeBlink::probeNpc)
+      visual.updateBlink(*this,dt);
+    }
 
   if(visual.visualSkeleton()!=nullptr && !visual.pose().hasAnim())
     setAnim(AnimationSolver::Idle);
@@ -1200,11 +1204,15 @@ void Npc::tick(uint64_t dt) {
               hnpc->attribute[ATR_REGENERATEMANA],dt);
     }
 
-  if(visual.hasGaze())
+  if(aiPolicy==NpcProcessPolicy::AiFar2) {
+    if(attention.target()!=nullptr)
+      attention.clear();
+    } else if(owner.tickCount()>=attention.nextCheckTime() && visual.hasGaze()) {
     attention.tick(*this,owner);
+    }
 
   // an archer aiming by hand draws, holds and reloads through the fight AI's waits (game/archerai)
-  if(!isPlayer())
+  if(!isPlayer() && !archAi.idle())
     archAi.tick(*this,dt);
 
   if(BodyController::tick(*this,dt))
@@ -1235,11 +1243,12 @@ void Npc::tick(uint64_t dt) {
     physicsNoiseUntil = 0;
     }
 
-  if(tickPhysicsInvestigation(dt))
+  if(physicsInvestigationUntil!=0 && tickPhysicsInvestigation(dt))
     return;
 
   // Ahead of the walk and the queue, which keep the routine tick out (world/activityevents.h).
-  tickActivityDeadline();
+  if(activityEvents.activity!=nullptr)
+    tickActivityDeadline();
 
   if(aniWaitTime<owner.tickCount() && aniWaitTime==logicalBody.nativeWaitEnd)
     logicalBody.waitReleased(owner.tickCount());
