@@ -102,12 +102,11 @@ void vsmPairCapRecords(Tempest::Device& device) {
   auto instanceBuf = device.ssbo(instance.data(), instance.size()*sizeof(float));
   auto sphereBuf   = device.ssbo(spheres.data(), spheres.size()*sizeof(float));
   auto lightBuf    = device.ssbo(&light, sizeof(light));
-  const uint32_t noLod[2] = {};
-  const uint32_t lodRecord[12] = {};
+  const uint32_t noCut[1] = {1u}; // no cluster hierarchy: every cluster stays visible (cluster_lod.glsl)
+  const uint32_t noShadowIndex[2] = {};
   const DrawClusters::ShadowCluster noShadow = {};
-  auto lodIndices    = device.ssbo(noLod, sizeof(noLod));
-  auto lodRecords    = device.ssbo(lodRecord, sizeof(lodRecord));
-  auto shadowIndices = device.ssbo(noLod, sizeof(noLod));
+  auto cutBuf        = device.ssbo(noCut, sizeof(noCut));
+  auto shadowIndices = device.ssbo(noShadowIndex, sizeof(noShadowIndex));
   auto shadowRecords = device.ssbo(&noShadow, sizeof(noShadow));
   auto candidates  = device.ssbo(Tempest::Uninitialized, size_t(Slots)*4*sizeof(uint32_t));
   auto payloadDst  = device.ssbo(Tempest::Uninitialized, size_t(Slots)*4*sizeof(uint32_t));
@@ -169,12 +168,9 @@ void vsmPairCapRecords(Tempest::Device& device) {
         }
 
       struct Push {
-        uint32_t meshletCount, candidateCap, padding[2];
-        float lodPx, lodProjection, lodHeight;
-        uint32_t lodDebug;
-        float lodCamera[4], lodForwardAndGuard[4];
-        } push = {trees!=nullptr ? uint32_t(trees->clusters().size()) : 2u, cap, {}, 0.f, 0.f, 0.f, 0, {}, {}};
-      static_assert(sizeof(Push)==64);
+        uint32_t meshletCount, candidateCap;
+        } push = {trees!=nullptr ? uint32_t(trees->clusters().size()) : 2u, cap};
+      static_assert(sizeof(Push)==8);
       enc.setBinding(0, sceneUbo);
       enc.setBinding(1, candidates);
       enc.setBinding(2, trees!=nullptr ? trees->instanceSsbo() : instanceBuf);
@@ -185,8 +181,7 @@ void vsmPairCapRecords(Tempest::Device& device) {
       enc.setBinding(7, pageHiZ);
       enc.setBinding(8, pageBuf);
       enc.setBinding(9, dbg);
-      enc.setBinding(10, lodIndices);
-      enc.setBinding(11, lodRecords);
+      enc.setBinding(10, cutBuf);
       enc.setBinding(12, trees!=nullptr ? trees->clusters().shadowIndicesSsbo() : shadowIndices);
       enc.setBinding(13, trees!=nullptr ? trees->clusters().shadowsSsbo() : shadowRecords);
       enc.setPushData(&push, sizeof(push));
@@ -335,7 +330,7 @@ void vsmPairCapRecords(Tempest::Device& device) {
           pairsOf(shadow, 0, 0)==ids({5, 6}) && pairsOf(shadow, 0, 1)==ids({2, 5, 6}) &&
           pairsOf(shadow, 0, 2)==ids({2, 5, 6}) && pairsOf(shadow, 0, 3)==ids({2, 5, 6}),
           ("sun and lamp entries must cull and pack only the selected shadow meshlets"+demand(shadow)).c_str());
-  shadowIndices.update(noLod, 0, sizeof(noLod));
+  shadowIndices.update(noShadowIndex, 0, sizeof(noShadowIndex));
   shadowRecords.update(&noShadow, 0, sizeof(noShadow));
   }
 
@@ -893,17 +888,19 @@ void vsmGridAlignRecords(Tempest::Device& device) {
   bucket[32] = 0xFFFFFFFFu;
   const float  instance[16] = {};
   const float  spheres[4]   = {0, 0, 0, 1};
-  const Light  light        = {};
-  const uint32_t noLod[2]   = {};
-  const uint32_t lodRec[12] = {};
+  const Light  light           = {};
+  const uint32_t noCut[1]      = {1u};
+  const uint32_t noShadowIdx[2] = {};
+  const DrawClusters::ShadowCluster noShadow = {};
 
   auto clusterBuf  = device.ssbo(&cluster, sizeof(cluster));
   auto bucketBuf   = device.ssbo(bucket.data(), bucket.size()*sizeof(uint32_t));
   auto instanceBuf = device.ssbo(instance, sizeof(instance));
   auto sphereBuf   = device.ssbo(spheres, sizeof(spheres));
   auto lightBuf    = device.ssbo(&light, sizeof(light));
-  auto lodIndices  = device.ssbo(noLod, sizeof(noLod));
-  auto lodRecords  = device.ssbo(lodRec, sizeof(lodRec));
+  auto cutBuf      = device.ssbo(noCut, sizeof(noCut));
+  auto shadowIdx   = device.ssbo(noShadowIdx, sizeof(noShadowIdx));
+  auto shadowRec   = device.ssbo(&noShadow, sizeof(noShadow));
   auto candidates  = device.ssbo(Tempest::Uninitialized, size_t(Slots)*4*sizeof(uint32_t));
   auto payloadSrc  = device.ssbo(Tempest::Uninitialized, size_t(Slots)*4*sizeof(uint32_t));
   auto clearPages  = device.ssbo(Tempest::Uninitialized, shaders.vsmClear.sizeofBuffer(0, 16));
@@ -937,11 +934,9 @@ void vsmGridAlignRecords(Tempest::Device& device) {
     enc.dispatchThreads(32, 32, 16);
 
     struct Push {
-      uint32_t meshletCount, candidateCap, padding[2];
-      float lodPx, lodProjection, lodHeight;
-      uint32_t lodDebug;
-      float lodCamera[4], lodForwardAndGuard[4];
-      } push = {1u, Slots, {}, 0.f, 0.f, 0.f, 0, {}, {}};
+      uint32_t meshletCount, candidateCap;
+      } push = {1u, Slots};
+    static_assert(sizeof(Push)==8);
     enc.setBinding(0, sceneUbo);
     enc.setBinding(1, candidates);
     enc.setBinding(2, instanceBuf);
@@ -952,10 +947,9 @@ void vsmGridAlignRecords(Tempest::Device& device) {
     enc.setBinding(7, pageHiZ);
     enc.setBinding(8, pageBuf);
     enc.setBinding(9, dbg);
-    enc.setBinding(10, lodIndices);
-    enc.setBinding(11, lodRecords);
-    enc.setBinding(12, lodIndices);
-    enc.setBinding(13, lodRecords);
+    enc.setBinding(10, cutBuf);
+    enc.setBinding(12, shadowIdx);
+    enc.setBinding(13, shadowRec);
     enc.setPushData(&push, sizeof(push));
     enc.setPipeline(shaders.vsmVisibilityPass);
     enc.dispatchThreads(1, 17);
