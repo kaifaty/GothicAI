@@ -206,7 +206,7 @@ void WorldObjects::planWalkInterval(Npc& npc) {
                                 distance*std::sin(std::min(turn,90.f)*float(M_PI)/360.f),240.f});
   const auto rate = speed+round/float(minimum);
   auto duration = uint64_t(std::clamp((radius-round-1.f)/rate,0.f,float(minimum*NpcWalkCursor::Capacity)));
-  if(npc.visual.hasGaze()) {
+  if(npc.processPolicy()!=NpcProcessPolicy::AiFar2 && npc.visual.hasGaze()) {
     const auto check = npc.attention.nextCheckTime();
     if(check<=walkTick)
       return;

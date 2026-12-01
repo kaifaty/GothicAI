@@ -61,9 +61,23 @@ bool Npc::hasNativeCombatActivity() const {
      meleeKnockdown || isMeleeStunned() || visual.pose().isAttackAnim())
     return true;
   const std::string_view state=aiState.hint;
-  return state=="ZS_ATTACK" || state=="ZS_MM_ATTACK" || state=="ZS_FLEE" ||
-         state=="ZS_FLEETOWP" || state=="ZS_MAGICFLEE" || state=="ZS_MM_FLEE" ||
-         state=="ZS_MM_THREATENENEMY" || state=="ZS_MM_EATBODY" || state=="ZS_WATCHFIGHT";
+  if(state.size()<7 || state[0]!='Z' || state[1]!='S' || state[2]!='_')
+    return false;
+  switch(state[3]) {
+    case 'A':
+      return state=="ZS_ATTACK";
+    case 'F':
+      return state=="ZS_FLEE" || state=="ZS_FLEETOWP";
+    case 'M':
+      if(state.size()>=7 && state[4]=='M' && state[5]=='_' && state[6]=='R')
+        return false;
+      return state=="ZS_MM_ATTACK" || state=="ZS_MAGICFLEE" || state=="ZS_MM_FLEE" ||
+             state=="ZS_MM_THREATENENEMY" || state=="ZS_MM_EATBODY";
+    case 'W':
+      return state=="ZS_WATCHFIGHT";
+    default:
+      return false;
+    }
   }
 
 bool Npc::canDeferIdleMonsterTick() const {
@@ -135,9 +149,12 @@ float Npc::simplifiedMoveSpeed(WalkBit mode) const {
   const auto displacement = sequence->speed(0,duration);
   float playback = 1.f;
   const auto& pose = visual.pose();
-  for(const auto& [name,speed]:pose.logicalDefaultSpeeds())
-    if(name==sequence->name)
-      playback = speed;
+  const auto& defaultSpeeds = pose.logicalDefaultSpeeds();
+  if(!defaultSpeeds.empty()) {
+    for(const auto& [name,speed]:defaultSpeeds)
+      if(name==sequence->name)
+        playback = speed;
+    }
   for(size_t i=0;i<pose.logicalLayerCount();++i) {
     const auto layer = pose.logicalLayer(i);
     if(layer.sequence==sequence)
@@ -650,12 +667,26 @@ bool Npc::implSimpleGoTo(uint64_t dt, float destDist) {
 
 bool Npc::advanceSimpleEdge(uint64_t dt, const Vec3& target) {
   const auto direction = target-position();
-  if(go2.flag!=GT_Flee && implTurnTo(direction.x,direction.z,AnimationSolver::TurnType::Std,dt)) {
-    simpleMovement.body = BS_STAND;
-    visual.stopWalkAnim(*this);
-    if(!visual.pose().hasAnim())
-      setAnim(Anim::Idle);
-    return true;
+  if(go2.flag!=GT_Flee) {
+    if(direction.x==0.f && direction.z==0.f) {
+      setAnimRotate(0);
+      } else if(isRotationAllowed()) {
+      const float step        = float(owner.rules().guildVal().turn_speed[guild()])*(float(dt)/1000.f);
+      const float targetAngle = angleDir(direction.x,direction.z);
+      const float delta       = std::remainder(targetAngle-angle,360.f);
+      setAnimRotate(0);
+      if(std::abs(delta)<=step*2.f) {
+        if(angle!=targetAngle)
+          setDirection(targetAngle);
+        } else {
+        setDirection(angle+std::clamp(delta,-step,step));
+        simpleMovement.body = BS_STAND;
+        visual.stopWalkAnim(*this);
+        if(!visual.pose().hasAnim())
+          setAnim(Anim::Idle);
+        return true;
+        }
+      }
     }
   const float travel = simplifiedMoveSpeed()*float(dt);
   implSetPosition(WayHeights::advanceEdge(position(),simpleMovement.edgeFrom,target,travel,simpleMovement.ground,go2.wp==nullptr),true);
