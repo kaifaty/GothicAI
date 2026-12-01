@@ -293,6 +293,37 @@ void Shaders::compileShaders() noexcept {
       lightsVsmHardWet = device.pipeline(Triangles, state, vsLight, fsLight);
       }
     }
+
+  // Volumetric point lights (half-res instanced spheres with additive blend + full-res bilateral apply)
+  {
+    RenderState vstate = state;
+    vstate.setZTestMode(RenderState::ZTestMode::Always);
+    sh       = GothicShader::get("light_vol.frag.sprv");
+    fsLight  = device.shader(sh.data, sh.len);
+    lightVol = device.pipeline(Triangles, vstate, vsLight, fsLight);
+    if(Shaders::isVsmSupported()) {
+      sh          = GothicShader::get("light_vol_vsm.frag.sprv");
+      fsLight     = device.shader(sh.data, sh.len);
+      lightVolVsm = device.pipeline(Triangles, vstate, vsLight, fsLight);
+      }
+    if(opts.doRayQuery) {
+      sh         = GothicShader::get("light_vol_rt.frag.sprv");
+      fsLight    = device.shader(sh.data, sh.len);
+      lightVolRt = device.pipeline(Triangles, vstate, vsLight, fsLight);
+      }
+
+    RenderState astate;
+    astate.setCullFaceMode (RenderState::CullMode::NoCull);
+    astate.setBlendSource  (RenderState::BlendMode::One);
+    astate.setBlendDest    (RenderState::BlendMode::One);
+    astate.setZTestMode    (RenderState::ZTestMode::Always);
+    astate.setZWriteEnabled(false);
+    auto vsh      = GothicShader::get("triangle.vert.sprv");
+    auto fsh      = GothicShader::get("light_vol_apply.frag.sprv");
+    lightVolApply = device.pipeline(Triangles, astate,
+                                    device.shader(vsh.data, vsh.len),
+                                    device.shader(fsh.data, fsh.len));
+    }
   }
 
   tonemapping        = postEffect("triangle_uv", "tonemapping",    RenderState::ZTestMode::Always);

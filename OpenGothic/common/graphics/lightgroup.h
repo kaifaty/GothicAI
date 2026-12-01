@@ -36,6 +36,9 @@ class LightGroup final {
         void     setKeysOnce(bool once);
         // the yaw of the light's own axes (radians round world Y): its light mask turns with it
         void     setYaw(float yaw);
+        // volumetric fog controls (packed into LightSsbo tail without changing the 48-byte stride)
+        void     setVolScale(float scale);
+        void     setVolOffsetY(float offsetCm);
 
         uint64_t effectPrefferedTime() const;
 
@@ -92,7 +95,8 @@ class LightGroup final {
       float         cookie = 0; // scene.glsl LightSource
       float         sourceSize = 6;  // cm, VobLayer::DefaultLightSourceCm
       float         nearLimit  = 0;  // the lamp's own limit of the light near it (vobs.d "near"), 0: the common one
-      float         padding[2] = {};
+      float         volScale   = 1;  // volumetric scattering weight (0 skips static ambient-fill lights)
+      float         volOffsetY = 0;  // cm Y-shift from light.pos to the visual flame (e.g. +85 cm on FIRETREE_LAMP)
       };
 
     struct VsmSsbo {

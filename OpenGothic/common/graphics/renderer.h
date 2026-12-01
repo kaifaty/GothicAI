@@ -18,6 +18,7 @@
 #include "skinsss.h"
 #include "wetness.h"
 #include "parallax.h"
+#include "volumetriclights.h"
 #include "reflections.h"
 #include "eyeadaptation.h"
 #include "hizhistoryverify.h"
@@ -59,6 +60,9 @@ class Renderer final {
     static float    benchWetness;
     static int32_t  benchParallax;
     static float    benchParallaxScaleMul;
+    // bench `volfog off|on|default [densityMul]`: live volumetric point lights override (-1: setting)
+    static int32_t  benchVolumetricLights;
+    static float    benchVolumetricScale;
 
     void drawScene(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
                    bool sceneActive);
@@ -185,6 +189,7 @@ class Renderer final {
     void drawShadowResolve(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& view,
                            bool useGrassContactMask, uint32_t grassContactStudy);
     void drawLights       (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& view);
+    void drawLightFog     (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& view);
     void drawSky          (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& view);
     void drawAmbient      (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& view);
     Tonemap::VideoSettings tonemapSettings(Tempest::Size targetSize) const;
@@ -307,8 +312,9 @@ class Renderer final {
       Grading::Mode  gradingMode        = Grading::Mode::Natural;
       Dof::Mode      dofMode            = Dof::Mode::Dialog;
       bool           skinSssEnabled     = true;
-      bool           rainWetnessEnabled = true;
-      bool           parallaxEnabled    = true;
+      bool           rainWetnessEnabled      = true;
+      bool           parallaxEnabled         = true;
+      bool           volumetricLightsEnabled = true;
       Reflections::Mode reflectionsMode = Reflections::Mode::Auto;
 
       float          sunSize            = 0;
@@ -398,6 +404,7 @@ class Renderer final {
 
       bool                   lutIsInitialized = false;
       Tempest::Attachment    transLut, multiScatLut, viewLut, viewCldLut;
+      Tempest::Attachment    volLight; // half-res volumetric point-light scattering buffer (lazy)
       Tempest::StorageImage  cloudsLut, fogLut3D, fogLut3DMs;
       Tempest::StorageImage  occlusionLut, irradianceLut;
       } sky;

@@ -57,6 +57,8 @@ class Shaders {
     Tempest::RenderPipeline  ambientLightWet, ambientLightSsaoWet, probeAmbientWet;
     // Deferred rain wetness & puddle G-buffer pass (Stage 3)
     Tempest::RenderPipeline  wetSurface, wetSurfaceRT;
+    // Volumetric point lights in fog (Stage 2 / item 1)
+    Tempest::RenderPipeline  lightVol, lightVolVsm, lightVolRt, lightVolApply;
 
     Tempest::ComputePipeline copyBuf;
     Tempest::ComputePipeline copyImg;

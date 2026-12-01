@@ -8,6 +8,7 @@
 #include "graphics/skinsss.h"
 #include "graphics/wetness.h"
 #include "graphics/parallax.h"
+#include "graphics/volumetriclights.h"
 #include "graphics/reflections.h"
 
 #include <Tempest/Matrix4x4>
@@ -859,6 +860,74 @@ void parallaxMath() {
   require(!Parallax::parseSwitch("invalid", on), "reject invalid pom switch");
   }
 
+// Volumetric point lights in fog (volumetriclights.h / light_vol.frag / light_vol_apply.frag).
+void volumetricLightsMath() {
+  // 1. Atmospheric density across day, night, indoors, and rain.
+  const float noonDry   = VolumetricLights::computeDensity(0.85f, 1.0f, 0.0f, 0.0f);
+  const float nightDry  = VolumetricLights::computeDensity(-0.25f, 1.0f, 0.0f, 0.0f);
+  const float nightRain = VolumetricLights::computeDensity(-0.25f, 1.0f, 1.0f, 1.0f);
+  const float indoorDay = VolumetricLights::computeDensity(0.85f, 0.0f, 0.0f, 0.0f);
+  const float indoorRain = VolumetricLights::computeDensity(0.85f, 0.0f, 1.0f, 1.0f);
+  require(noonDry < nightDry * 0.10f, "clear noon density stays near-zero vs night mist");
+  require(nightDry > 0.008f && nightDry < 0.025f, "night harbour mist density in physical range");
+  require(nightRain > nightDry * 2.2f, "rain strongly boosts outdoor volumetric mist");
+  require(indoorDay > noonDry * 10.0f && indoorDay < nightDry, "indoor smoke stays visible for real torches");
+  require(std::abs(indoorRain - indoorDay) < indoorDay * 0.25f, "rain outside barely changes indoor air");
+
+  // 1b. Static 2002 ambient bounce-fill lights are excluded while real flames, lanterns, hearths, and vivid magic glow.
+  require(VolumetricLights::vobLightVolScale(false, true, false, false, false, 0.83f, 0.50f, 0.24f) == 1.0f,
+          "flickering wall torch keeps full volumetric weight");
+  require(VolumetricLights::vobLightVolScale(true, false, true, false, false, 1.0f, 0.59f, 0.28f) == 1.0f,
+          "remastered cookie lantern keeps full weight");
+  require(VolumetricLights::vobLightVolScale(true, false, false, false, true, 0.9f, 0.5f, 0.2f) == 1.0f,
+          "hearth with PFX fire child keeps full weight");
+  require(VolumetricLights::vobLightVolScale(true, false, false, false, false, 72.f/255.f, 88.f/255.f, 91.f/255.f) == 0.0f,
+          "Xardas static cool-grey bounce filler excluded");
+  require(VolumetricLights::vobLightVolScale(true, false, false, false, false, 244.f/255.f, 236.f/255.f, 208.f/255.f) == 0.0f,
+          "DEMONTOWER_LIGHT_02 static pale ceiling filler excluded");
+  require(VolumetricLights::vobLightVolScale(true, false, false, false, false, 0.10f, 0.35f, 0.95f) == 0.75f,
+          "vivid static magic crystal keeps volumetric glow");
+
+  // 2. Dual-lobe Henyey-Greenstein phase function: forward peak > backward, integrates to 1 over 4*pi.
+  const float pFwd = VolumetricLights::dualPhase( 1.0f);
+  const float p90  = VolumetricLights::dualPhase( 0.0f);
+  const float pBwd = VolumetricLights::dualPhase(-1.0f);
+  require(pFwd > p90 * 3.0f && p90 > pBwd, "forward Mie lobe dominates backward scattering");
+  double sphereIntegral = 0.0;
+  constexpr int N = 2000;
+  for(int i = 0; i < N; ++i) {
+    const double mu = -1.0 + (2.0 * (i + 0.5)) / N;
+    sphereIntegral += double(VolumetricLights::dualPhase(float(mu))) * (2.0 * 3.14159265358979323846) * (2.0 / N);
+    }
+  require(std::abs(sphereIntegral - 1.0) < 0.01, "dual-lobe phase function normalized over 4*pi sphere");
+
+  // 3. Equi-angular integral matches numerical quadrature of 1 / (D^2 + (t - tC)^2).
+  const float D = 0.8f, tC = 4.0f, t0 = 1.0f, t1 = 7.5f;
+  const float analytic = VolumetricLights::equiAngularIntegral(t0, t1, tC, D);
+  double numeric = 0.0;
+  for(int i = 0; i < 4000; ++i) {
+    const double t = t0 + (t1 - t0) * (i + 0.5) / 4000.0;
+    numeric += (t1 - t0) / 4000.0 / (double(D) * D + (t - tC) * (t - tC));
+    }
+  require(std::abs(double(analytic) - numeric) < 1e-3, "equi-angular integral matches quadrature");
+  require(VolumetricLights::equiAngularIntegral(5.f, 2.f, 3.f, 1.f) == 0.f, "empty segment gives 0");
+
+  // 4. Energy knee preserves low values and caps extreme overlapping torches cleanly at/below maxLum.
+  require(VolumetricLights::compressLuminance(0.15f) == 0.15f, "below knee untouched");
+  const float mid  = VolumetricLights::compressLuminance(1.0f);
+  const float high = VolumetricLights::compressLuminance(10.0f);
+  require(mid > VolumetricLights::DefaultKnee && mid < VolumetricLights::DefaultMaxLum,
+          "overlapping torches smoothly compressed below maxLum");
+  require(high >= mid && high <= VolumetricLights::DefaultMaxLum,
+          "extreme overlapping torches asymptotically capped at maxLum");
+
+  // 5. Switch parser.
+  bool on = false;
+  require(VolumetricLights::parseSwitch("on", on) && on && VolumetricLights::parseSwitch("0", on) && !on,
+          "volfog switch parser");
+  require(!VolumetricLights::parseSwitch("maybe", on), "reject invalid volfog switch");
+  }
+
 int main() {
   try {
     jitterSequence();
@@ -880,6 +949,7 @@ int main() {
     skinSssMath();
     wetnessMath();
     parallaxMath();
+    volumetricLightsMath();
     std::cout << "{\"test\":\"taa\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }
