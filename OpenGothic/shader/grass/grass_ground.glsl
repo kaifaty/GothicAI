@@ -79,6 +79,8 @@ void grassGround(uint bits, vec3 pos, vec3 normal, float sward, inout vec4 diffu
     orm.r     = mix(orm.r, GrassFarAo, k);
     orm.g     = mix(orm.g, GrassRoughness, far);
     orm.b     = grassPackedThrough(bits)*k;
+    // Only GBufFoliageBit (translucency), not GBufGrassBits: far meadow ground keeps its own receiver plane and
+    // lies beyond the blade contact-shadow range.
     diffuse.a = float(int(diffuse.a*255.0 + 0.5) | GBufFoliageBit)/255.0;
     }
   diffuse.rgb = min(diffuse.rgb*tint, vec3(1.0));

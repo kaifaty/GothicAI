@@ -975,6 +975,7 @@ void trackRecords(Tempest::Device& device, const Fixture& fixture) {
 #include "two_sided_render_test.h"
 #include "foliage_tree_test.h" // foliageTreeMaths, foliageTreeRecords
 #include "crown_light_test.h"
+#include "grass_hint_test.h"
 #include "rt_texture_banks_test.h"
 #include "vsm_pair_cap_test.h" // vsmRecords
 #include "lights_bvh_test.h" // lightsBvhRecords
@@ -3261,9 +3262,10 @@ void textureBudgetLevels(Tempest::Device& device, const Fixture& fixture) {
 int main(int argc, char** argv) {
   try {
     const bool crownOnly = argc==2 && std::string_view(argv[1])=="--crown-light";
+    const bool grassHintOnly = argc==2 && std::string_view(argv[1])=="--grass-hint";
     const bool sidesOnly = (argc==2 || argc==3) && std::string_view(argv[1])=="--two-sided";
     const bool giHashOnly = argc==2 && std::string_view(argv[1])=="--gi-probe-hash";
-    if(!crownOnly && !sidesOnly && !giHashOnly) {
+    if(!crownOnly && !grassHintOnly && !sidesOnly && !giHashOnly) {
       ddsMipTails();
       textureLevelMaths();
       textureFlowMaths();
@@ -3296,6 +3298,11 @@ int main(int argc, char** argv) {
       std::cout << "{\"test\":\"crown_light\",\"passed\":true,\"assertions\":" << assertions << "}\n";
       return 0;
       }
+    if(grassHintOnly) {
+      grassHintPixels(device,fixture);
+      std::cout << "{\"test\":\"grass_hint\",\"passed\":true,\"assertions\":" << assertions << "}\n";
+      return 0;
+      }
     replacements(device,fixture);
     census(fixture);
     emptyTable(device,fixture);
@@ -3304,6 +3311,7 @@ int main(int argc, char** argv) {
     foliageRecords(device,fixture);
     foliageTreeRecords(device,fixture);
     crownLightPixels(device,fixture);
+    grassHintPixels(device,fixture);
     vsmRecords(device);
     lightsBvhRecords(device);
     giProbeHashRecords(device);

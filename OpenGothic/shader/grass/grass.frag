@@ -8,9 +8,9 @@
 #define GRASS_EAR_PIXEL 1
 #include "grass/grass_ear.glsl"
 
-// A blade's pixel in the G-buffer (reports/engine/2026-11-14-grass-system): as a leaf's (GBufFoliageBit, the
-// share of the sun through it in the channel of metal), an own material by its mark. Needs the material maps'
-// attachment: without it there is no grass.
+// A blade's pixel in the G-buffer (reports/engine/2026-11-14-grass-system): GBufGrassBits (GBufFoliageBit plus
+// GBufWindowBit, common.glsl — translucency in the channel of metal, and distinct from opaque `foliage`), an own
+// material by its mark. Needs the material maps' attachment: without it there is no grass.
 
 layout(binding = 0, std140) uniform UboScene {
   SceneDesc scene;
@@ -58,7 +58,7 @@ void main() {
     ao      = 1.0;
     through = 0.0;
     }
-  outDiffuse = vec4(color, float(GBufFoliageBit)/255.0);
+  outDiffuse = vec4(color, float(GBufGrassBits)/255.0);
   outNormal  = (scene.viewFlags & VF_TREE_OCCLUSION_PROBE)!=0u ? 0u : encodeNormal(normalize(inNormal));
   outOrm     = vec4(ao, GrassRoughness, through, 1.0);
 #if defined(HISTORY_OWNER)
