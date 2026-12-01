@@ -357,6 +357,14 @@ bool MoveAlgo::implTick(uint64_t dt, MvFlags moveFlg) {
   if(state==Jump || (state==Run && liftOff))
     dp += virtualJumpVelocity*float(dt);
 
+  if(state==Run && dp==Tempest::Vec3() && movementTrace==nullptr &&
+     !npc.isPlayer() && !npc.bodySuspended() && !npc.societyWalkOwned() &&
+     npc.physic.position()==pos0 &&
+     std::fabs(cache.x-pos0.x)<=eps && std::fabs(cache.y-pos0.y)<=eps && std::fabs(cache.z-pos0.z)<=eps &&
+     std::fabs(cacheW.x-pos0.x)<=eps && std::fabs(cacheW.y-pos0.y)<=eps && std::fabs(cacheW.z-pos0.z)<=eps &&
+     pos0.y==cache.v.y)
+    return false;
+
   DynamicWorld::CollisionTest info;
   const bool moved=tryMove(dp,info);
   if(preserveMovementImpulse(impulseGeneration,state,"legacy"))

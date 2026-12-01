@@ -1023,7 +1023,11 @@ void Npc::tickRegen(int32_t& v, const int32_t max, const int32_t chg, const uint
   }
 
 void Npc::tickAnimationTags() {
-  if(Settings::physicsFlags().meleeBladeShadow || Settings::physicsFlags().meleePhysicsHits || (meleeShadow && meleeShadow->window))
+  const auto ws = weaponState();
+  if((meleeShadow && meleeShadow->window) ||
+     (!meleeShadowSuspended && isHuman() && !isDown() && !meleeKnockdown &&
+      (ws==WeaponState::Fist || ws==WeaponState::W1H || ws==WeaponState::W2H) &&
+      (Settings::physicsFlags().meleeBladeShadow || Settings::physicsFlags().meleePhysicsHits)))
     syncMeleeShadowSwing();
   Animation::EvCount ev;
   if(itemUse.item!=0 && !hasItemUseAnimation())
@@ -1085,17 +1089,25 @@ void Npc::tick(uint64_t dt) {
     bloodPoolDone = true;
     BloodSpawn::onDead(owner,*this);
     }
-  tickBodyImpact();
-  tickFoodPool();
-  tickMeleeParry();
+  if(ragdoll || bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight)
+    tickBodyImpact();
+  if(foodPool.remaining!=0)
+    tickFoodPool();
+  else
+    foodPoolTick = owner.tickCount();
+  if(meleeStunUntil!=0 || meleeParadeTiming || meleeParadeOrigin ||
+     (isHuman() && !isDown() && !meleeKnockdown && weaponState()!=WeaponState::NoWeapon))
+    tickMeleeParry();
   tickMeleeStamina();
-  tickMeleeCharge();
-  tickMeleeAiSpecial();
+  if(meleeChargePhase!=ChargePhase::None)
+    tickMeleeCharge();
+  if(meleeAiSpecial!=MeleeAi::Special::None)
+    tickMeleeAiSpecial();
   // Only NPCs inserted in the live world are ticked. A restored NPC starts
   // with fresh shadow geometry, never a sweep from its former holding point.
   meleeShadowSuspended = false;
   headInput.reset();
-  if(tickMeleePosture(dt))
+  if((meleeKnockdown || meleePosture.value!=0.f || meleePosture.lastHitMs!=0) && tickMeleePosture(dt))
     return;
   if(nonlethalTarget!=size_t(-1) && owner.tickCount()>nonlethalUntil) {
     auto* other = owner.findNpcByInstance(nonlethalTarget);
