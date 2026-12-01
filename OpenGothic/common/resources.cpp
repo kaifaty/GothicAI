@@ -459,7 +459,8 @@ const ProtoMesh* Resources::loadCharacterGroom(std::string_view instance) {
   return entry.groomMesh.get();
   }
 
-const HairAsset* Resources::loadHairAsset(const std::filesystem::path& path) {
+const HairAsset* Resources::loadHairAsset(const std::filesystem::path& path,
+                                          const GltfHeadMesh* headForAutoBind) {
   if(path.empty())
     return nullptr;
   const std::string key = path.lexically_normal().generic_string();
@@ -470,7 +471,7 @@ const HairAsset* Resources::loadHairAsset(const std::filesystem::path& path) {
   try {
     const char* env   = std::getenv("OPENGOTHIC_GROOM_SHARE");
     const float share = env != nullptr ? float(std::atof(env)) : 1.f;
-    auto asset = HairAsset::load(path, share > 0.f ? share : 1.f);
+    auto asset = HairAsset::load(path, share > 0.f ? share : 1.f, nullptr, nullptr, headForAutoBind);
     Log::i("hair: loaded GRM", asset->sourceVersion(), " \"", path.filename().string(), "\": ",
            asset->totalStrands(), " strands, ", asset->totalPoints(), " points, ",
            asset->gpuByteSize() / (1024u * 1024u), ".", (asset->gpuByteSize() % (1024u * 1024u)) * 10u / (1024u * 1024u), " MB VRAM");
@@ -485,7 +486,8 @@ const HairAsset* Resources::loadHairAsset(const std::filesystem::path& path) {
     }
   }
 
-const HairAsset* Resources::loadCharacterHairAsset(std::string_view instance) {
+const HairAsset* Resources::loadCharacterHairAsset(std::string_view instance,
+                                                   const GltfHeadMesh* headForAutoBind) {
   if(!CommandLine::inst().doHeroHead())
     return nullptr;
   std::string key(instance);
@@ -499,7 +501,7 @@ const HairAsset* Resources::loadCharacterHairAsset(std::string_view instance) {
       return nullptr;
     path = it->second.groom;
   }
-  return loadHairAsset(path);
+  return loadHairAsset(path, headForAutoBind);
   }
 
 const ProtoMesh* Resources::loadCharacterHead(std::string_view instance) {

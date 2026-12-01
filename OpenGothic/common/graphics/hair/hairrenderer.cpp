@@ -86,6 +86,17 @@ void HairRenderer::Item::setRampOverride(const Tempest::Texture2d* ramp) {
     owner->setSlotRamp(id, ramp);
   }
 
+void HairRenderer::Item::setSkinDeformation(const std::vector<Tempest::Vec3>& restPositions,
+                                            const std::vector<Tempest::Vec3>& currPositions) {
+  if(owner != nullptr)
+    owner->setSlotSkinDeformation(id, restPositions, currPositions);
+  }
+
+void HairRenderer::Item::clearSkinDeformation() {
+  if(owner != nullptr)
+    owner->clearSlotSkinDeformation(id);
+  }
+
 bool HairRenderer::Item::capVisible() const {
   return owner != nullptr && owner->isSlotCapVisible(id);
   }
@@ -109,18 +120,23 @@ HairRenderer::Item HairRenderer::add(const HairAsset* asset, const Tempest::Text
     slots.emplace_back();
     }
 
-  Slot& s        = slots[id];
-  s.alive        = true;
-  s.visible      = true;
-  s.ghost        = false;
-  s.hasPrevMat   = false;
-  s.capActive    = false;
-  s.asset        = asset;
-  s.rampOverride = rampOverride;
-  s.currMat      = Tempest::Matrix4x4::mkIdentity();
-  s.prevMat      = Tempest::Matrix4x4::mkIdentity();
-  s.wetness      = 0.f;
+  Slot& s          = slots[id];
+  s.alive          = true;
+  s.visible        = true;
+  s.ghost          = false;
+  s.hasPrevMat     = false;
+  s.capActive      = false;
+  s.skinCurrActive = false;
+  s.skinPrevActive = false;
+  s.skinChanged    = false;
+  s.asset          = asset;
+  s.rampOverride   = rampOverride;
+  s.currMat        = Tempest::Matrix4x4::mkIdentity();
+  s.prevMat        = Tempest::Matrix4x4::mkIdentity();
+  s.wetness        = 0.f;
   s.capItems.clear();
+  s.skinCurr.clear();
+  s.skinPrev.clear();
 
   if(const ProtoMesh* cap = asset->capMesh()) {
     for(const auto& att : cap->attach) {
@@ -139,9 +155,14 @@ HairRenderer::Item HairRenderer::add(const HairAsset* asset, const Tempest::Text
 void HairRenderer::freeSlot(uint32_t id) {
   if(id >= slots.size() || !slots[id].alive)
     return;
-  slots[id].alive = false;
-  slots[id].asset = nullptr;
+  slots[id].alive          = false;
+  slots[id].asset          = nullptr;
+  slots[id].skinCurrActive = false;
+  slots[id].skinPrevActive = false;
+  slots[id].skinChanged    = false;
   slots[id].capItems.clear();
+  slots[id].skinCurr.clear();
+  slots[id].skinPrev.clear();
   freeIds.push_back(id);
   if(activeCount > 0)
     --activeCount;
@@ -191,6 +212,30 @@ void HairRenderer::setSlotRamp(uint32_t id, const Tempest::Texture2d* ramp) {
   slots[id].rampOverride = ramp;
   }
 
+void HairRenderer::setSlotSkinDeformation(uint32_t id,
+                                          const std::vector<Tempest::Vec3>& restPositions,
+                                          const std::vector<Tempest::Vec3>& currPositions) {
+  if(id >= slots.size() || !slots[id].alive)
+    return;
+  Slot& s = slots[id];
+  if(s.asset == nullptr || !s.asset->hasSkinAttach() || !HairLodParams::skinAttachEnabled())
+    return;
+  HairSkin::evaluate(s.asset->skinTris(), restPositions, currPositions, s.skinCurr);
+  s.skinCurrActive = !s.skinCurr.empty();
+  s.skinChanged    = true;
+  }
+
+void HairRenderer::clearSlotSkinDeformation(uint32_t id) {
+  if(id >= slots.size() || !slots[id].alive)
+    return;
+  Slot& s = slots[id];
+  if(!s.skinCurrActive)
+    return;
+  s.skinCurrActive = false;
+  s.skinCurr.clear();
+  s.skinChanged    = true;
+  }
+
 bool HairRenderer::isSlotCapVisible(uint32_t id) const {
   if(id >= slots.size() || !slots[id].alive)
     return false;
@@ -199,6 +244,7 @@ bool HairRenderer::isSlotCapVisible(uint32_t id) const {
 
 void HairRenderer::prepare(uint8_t fId) {
   instCpu.clear();
+  skinCpu.clear();
   gbufDraws.clear();
   shadowDraws.clear();
   lastStats = Stats{};
@@ -212,6 +258,7 @@ void HairRenderer::prepare(uint8_t fId) {
   const bool isMetal = false;
 #endif
   const HairLodParams lodParams = HairLodParams::defaults(isMetal);
+  const bool          skinOn    = HairLodParams::skinAttachEnabled();
   const float         py        = std::abs(scene.proj.at(1, 1));
   const float         resY      = float(scene.screenRes().y);
   const Tempest::Vec3 camPos    = scene.camPos();
@@ -251,6 +298,9 @@ void HairRenderer::prepare(uint8_t fId) {
       if(lod.activeStrands == 0)
         continue;
 
+      const uint32_t attachBits = (skinOn && asset.hasSkinAttach() && grp.attach == HairAttachMode::SkinAttached)
+                                      ? (uint32_t(HairAttachMode::SkinAttached) << 24u)
+                                      : 0u;
       emitted = true;
       DrawCall dc;
       dc.asset                = &asset;
@@ -260,7 +310,7 @@ void HairRenderer::prepare(uint8_t fId) {
       dc.push.firstPoint      = grp.firstPoint;
       dc.push.pointsPerStrand = grp.pointsPerStrand;
       dc.push.strideAndEffK   = (lod.stride & 0xFFu) | ((lod.effectivePoints & 0xFFu) << 8u) |
-                                ((uint32_t(grp.kind) & 0xFFu) << 16u);
+                                ((uint32_t(grp.kind) & 0xFFu) << 16u) | attachBits;
       dc.push.wider           = lod.wider;
       dc.push.fadeAlpha       = lod.fadeAlpha;
       dc.push.shadowWidthCm   = 0.f;
@@ -274,7 +324,7 @@ void HairRenderer::prepare(uint8_t fId) {
       if(lod.shadowStrands > 0) {
         DrawCall sc = dc;
         sc.push.strideAndEffK = (lod.shadowStride & 0xFFu) | ((lod.shadowPoints & 0xFFu) << 8u) |
-                                ((uint32_t(grp.kind) & 0xFFu) << 16u);
+                                ((uint32_t(grp.kind) & 0xFFu) << 16u) | attachBits;
         sc.push.wider         = float(grp.strandCount) / float(lod.shadowStrands);
         sc.push.shadowWidthCm = 0.20f;
         sc.vertexCount        = lod.shadowStrands * (lod.shadowPoints - 1u) * 6u;
@@ -289,8 +339,45 @@ void HairRenderer::prepare(uint8_t fId) {
       ig.prevMat       = s.hasPrevMat ? s.prevMat : s.currMat;
       ig.bboxCenterWet = Tempest::Vec4(asset.bboxCenter().x, asset.bboxCenter().y, asset.bboxCenter().z, s.wetness);
       ig.params        = Tempest::Vec4(float(dbgMode), HairLod::BaseRoughness, 0.f, 0.f);
+      ig.skinCurrOff   = InvalidSkinOffset;
+      ig.skinPrevOff   = InvalidSkinOffset;
+      ig.skinTriCount  = uint32_t(asset.skinTris().size());
+
+      if(skinOn && asset.hasSkinAttach()) {
+        if(s.skinCurrActive && s.skinPrevActive && !s.skinChanged && !s.skinCurr.empty()) {
+          const uint32_t off = uint32_t(skinCpu.size());
+          skinCpu.insert(skinCpu.end(), s.skinCurr.begin(), s.skinCurr.end());
+          ig.skinCurrOff = off;
+          ig.skinPrevOff = off;
+          ++lastStats.skinActiveCount;
+          lastStats.skinTriangles += s.skinCurr.size();
+          } else {
+          if(s.skinCurrActive && !s.skinCurr.empty()) {
+            ig.skinCurrOff = uint32_t(skinCpu.size());
+            skinCpu.insert(skinCpu.end(), s.skinCurr.begin(), s.skinCurr.end());
+            ++lastStats.skinActiveCount;
+            lastStats.skinTriangles += s.skinCurr.size();
+            }
+          if(s.skinPrevActive && !s.skinPrev.empty()) {
+            ig.skinPrevOff = uint32_t(skinCpu.size());
+            skinCpu.insert(skinCpu.end(), s.skinPrev.begin(), s.skinPrev.end());
+            }
+          }
+        }
+
       instCpu.push_back(ig);
       ++lastStats.activeInstances;
+      }
+
+    if(s.skinChanged) {
+      if(s.skinCurrActive) {
+        s.skinPrev       = s.skinCurr;
+        s.skinPrevActive = true;
+        } else {
+        s.skinPrev.clear();
+        s.skinPrevActive = false;
+        }
+      s.skinChanged = false;
       }
 
     s.prevMat    = s.currMat;
@@ -306,6 +393,16 @@ void HairRenderer::prepare(uint8_t fId) {
       buf = device.ssbo(Tempest::BufferHeap::Upload, Tempest::Uninitialized, std::max<size_t>(bytes * 2, 4096));
       }
     buf.update(instCpu.data(), 0, bytes);
+
+    if(skinCpu.empty())
+      skinCpu.push_back(HairSkinTriGpu{});
+    auto&        sbuf   = skinSsbo[fId];
+    const size_t sbytes = skinCpu.size() * sizeof(HairSkinTriGpu);
+    if(sbuf.byteSize() < sbytes) {
+      Resources::recycle(std::move(sbuf));
+      sbuf = device.ssbo(Tempest::BufferHeap::Upload, Tempest::Uninitialized, std::max<size_t>(sbytes * 2, 4096));
+      }
+    sbuf.update(skinCpu.data(), 0, sbytes);
     }
   }
 
@@ -321,6 +418,7 @@ void HairRenderer::drawGBuffer(Tempest::Encoder<Tempest::CommandBuffer>& cmd, ui
   cmd.setPipeline(pso);
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
   cmd.setBinding(3, instSsbo[fId]);
+  cmd.setBinding(5, skinSsbo[fId]);
 
   const HairAsset*          boundAsset = nullptr;
   const Tempest::Texture2d* boundRamp  = nullptr;
@@ -351,6 +449,7 @@ void HairRenderer::drawShadow(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uin
   cmd.setPipeline(shaders.hairShadow);
   cmd.setBinding(0, scene.uboGlobal[view]);
   cmd.setBinding(3, instSsbo[fId]);
+  cmd.setBinding(5, skinSsbo[fId]);
 
   const HairAsset* boundAsset = nullptr;
   for(const DrawCall& dc : shadowDraws) {

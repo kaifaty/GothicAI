@@ -48,6 +48,15 @@ struct HairStrandMetaGpu final {
   };
 static_assert(sizeof(HairStrandMetaGpu) == 8, "HairStrandMetaGpu must be 8 bytes for SSBO layout");
 
+// Active face triangle referenced by SkinAttached strands (Phase H1).
+// Vertex indices address GltfHeadMesh::mesh.positions (logical vertices deformed by FaceRig).
+struct HairSkinTri final {
+  uint32_t v0 = 0;
+  uint32_t v1 = 0;
+  uint32_t v2 = 0;
+  };
+static_assert(sizeof(HairSkinTri) == 12, "HairSkinTri must be 12 bytes");
+
 struct HairGroupDesc final {
   HairGroupKind  kind            = HairGroupKind::HairCrown;
   HairAttachMode attach          = HairAttachMode::Rigid;
@@ -66,6 +75,8 @@ struct HairAssetCpu final {
   static constexpr uint32_t MaxGroups      = 16;
   static constexpr uint32_t MaxStrands     = (1u << 22);
   static constexpr uint32_t MaxPointsPerSt = 32;
+  static constexpr uint32_t MaxSkinTris    = 65534u;
+  static constexpr uint16_t UnboundSkinTri = 0xFFFFu;
 
   std::string                    materialName;
   std::string                    capMeshRelPath; // optional relative path to LOD3 cap GLB
@@ -78,7 +89,9 @@ struct HairAssetCpu final {
   std::vector<HairGroupDesc>     groups;
   std::vector<HairPointGpu>      points;
   std::vector<HairStrandMetaGpu> strands;
+  std::vector<HairSkinTri>       skinTris; // optional Phase H1 active face triangles
 
+  bool   hasSkinAttach() const { return !skinTris.empty(); }
   size_t gpuByteSize() const {
     return points.size() * sizeof(HairPointGpu) + strands.size() * sizeof(HairStrandMetaGpu);
     }

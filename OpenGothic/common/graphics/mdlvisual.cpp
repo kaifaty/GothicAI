@@ -444,9 +444,10 @@ void MdlVisual::setVisualBody(Npc& npc, MeshObjects::Mesh &&h, MeshObjects::Mesh
           ? std::string_view(skeleton->nodes[skeleton->BIP01_HEAD].name)
           : std::string_view("BIP01 HEAD");
   bind(head,std::move(h),headBone);
-  // the strands of an own head: GRM2/GRM1 vertex-pulling SSBO (Phase H0) or legacy GRM1 meshlets (OPENGOTHIC_HAIR_V2=0)
+  // the strands of an own head: GRM2/GRM1 vertex-pulling SSBO (Phase H0/H1) or legacy GRM1 meshlets (OPENGOTHIC_HAIR_V2=0)
+  const auto* proto = head.view.protoMesh();
   const HairAsset* hairAsset = (!instance.empty() && HairLodParams::v2Enabled())
-                                   ? Resources::loadCharacterHairAsset(instance)
+                                   ? Resources::loadCharacterHairAsset(instance, proto != nullptr ? proto->head.get() : nullptr)
                                    : nullptr;
   if(hairAsset!=nullptr && npc.world().view()!=nullptr) {
     bind(groom,MeshObjects::Mesh(),headBone);
@@ -460,7 +461,6 @@ void MdlVisual::setVisualBody(Npc& npc, MeshObjects::Mesh &&h, MeshObjects::Mesh
     groom.view.setAsGhost(hnpcFlagGhost);
     }
   // a new view of the head: the face goes to it again (the anims go on)
-  const auto* proto=head.view.protoMesh();
   face.setup(headMesh(),proto!=nullptr ? proto->face.get() : nullptr);
   // the jumps of the eyes repeat for the same npc (the test bench)
   eyes.setup(face.eyes(),uint32_t(npc.instanceSymbol()));
@@ -1912,9 +1912,11 @@ void MdlVisual::updateFace(Npc& npc) {
       if(r==FaceRig::Result::Deformed) {
         head.view.setPartDeformation(face.deformation(),face.changed().first,face.changed().second);
         head.view.setWrinkles(face.wrinkleWeights());
+        hairV2.view.setSkinDeformation(face.restPositions(),face.logicalPositions());
         } else {
         head.view.setDeformation({});
         head.view.setWrinkles({});
+        hairV2.view.clearSkinDeformation();
         }
       faceUploadUs = float(std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start).count());
       }

@@ -407,3 +407,28 @@
 - `gothic-groom-test`: **385/385** проверок пройдены.
 - `gothic-hair-render-test`: **21/21** проверок пройдены (`0.55 м`: `groups=3, strands=1 121, tris=29 756, cap=0, diff=38.42`; `2.0 м`: `groups=2, strands=296, tris=4 304` — **−6,9×**; `5.0 м`: `groups=1, strands=100, tris=800` — **−37,2×**; `12.0 м`: `0` трианг. + `Cap Mesh`; `wetness=1.0`: `diff_vs_dry=13.47`).
 - `engine-platform-link`, `engine-rpg-link`: пройдены.
+
+### Фаза H1 — Skin Attachment (борода/щетина/брови привязаны к `FaceRig`) — реализована 2026-12-01
+
+**Что реализовано:**
+- **Формат `GRM2` и модуль `HairSkin` (`platform`):** `OpenGothic/common/graphics/hair/{hairformat.*,hairskin.h,hairskin.cpp,hairlod.h}`:
+  - секция активных треугольников `skinTris` (`HairSkinTri`: `v0, v1, v2` в логических вершинах `GltfHeadMesh::mesh.positions`, обратно-совместимая загрузка `GRM2` при `skinAttachCount == 0` и сохранение при `share < 1.0`);
+  - привязка к ближайшему треугольнику кожи (`HairSkin::bindToHeadMesh` с 3D-сеткой 1 см, точным алгоритмом Эриксона `closestPointOnTriangle`, исключением частей глаз/зубов/языка/ресниц и компактификацией уникальных треугольников);
+  - покадровая оценка `HairSkin::computeTriTransform` / `HairSkin::evaluate` в `HairSkinTriGpu` (`48 Б/треуг.`, `dA/dB/dC` + канонический кватернион поворота ортонормированного базиса `F1 · F0ᵀ` с `qw >= 0`, битово-точная идентичность в покое).
+- **GPU-пайплайн и тени (`platform`):** `OpenGothic/shader/hair/{hair_common.glsl,hair_strand.vert,hair_shadow.vert}`, `OpenGothic/common/graphics/hair/{hairasset.*,hairrenderer.*}`:
+  - динамический SSBO `skinSsbo[fId]` (binding 5) с 4-состоячной логикой `skinCurr`/`skinPrev` (0 Б загрузки в покое, 1× загрузка при удержании мимики, точный переход `prev -> curr` для TAA motion vectors и возврат к покою);
+  - применение `hairApplySkinAttach` в `hair_strand.vert` (позиция, касательная, нормаль и `localPosPrev` для `outMotion`) и в `hair_shadow.vert` (синхронные тени бороды/усов);
+  - выключатель `OPENGOTHIC_HAIR_SKIN_ATTACH=0` для A/B-проверки.
+- **Интеграция с `FaceRig` и экспортёр:** `FaceRig::{logicalPositions,restPositions}` (`common/graphics/mesh/facerig.h`), автопривязка старых `GRM1` при загрузке в `Resources::loadCharacterHairAsset` / `HairAsset::load`, синхронизация в `MdlVisual::updateFace`, офлайн-запекание `--head <head.glb>` в `character-tool/src/character_tool/head/hair/groom_export.py`.
+
+**Проверки на macOS (Clang + Apple M1 Pro Metal):**
+- `gothic-groom-test`: **423/423** проверок пройдены (включая `packBaryUV`, `closestPointOnTriangle`, 90°-поворот + перенос + вырожденный треугольник, исключение `left_eye`, `GRM2` round-trip с `skinTris` при `share=1.0` и `0.5`, `HairSkin::evaluate`).
+- `gothic-hair-render-test`: **31/31** проверок пройдены на реальном `WorldView` + `Renderer` (Metal): при опускании челюсти на `−10 см` по `Y` (при неподвижной кости головы) `skinActive=1, skinTris=2`, центроид бороды сместился вниз на **+27,0 px** (`rowRest=119.97 -> rowJaw=147.00`, `diff=6.19`), после `clearSkinDeformation()` `skinActive=0` и возврат к покою (`rowClear=119.71`, `diff_vs_rest=2.10`); склейка 7 кадров проверена визуально (вне git: `.bench-out/hair-h1-mac/hair_render_strip.png`).
+- `engine-platform-link` (**25/25**), `engine-rpg-link` (**26/26**), `EngineLayerGuard`, `ZenKitGuard`, `Gothic2Notr`, `engine_layers.py check` (0 нарушений), `debt.py check` (0 роста горячих файлов), Python self-test помощников `groom_export.py` — пройдены.
+- Живой e2e на Mac (`SCENARIO=load_rewind scripts/e2e.sh`): **4/4 `done`**, кэш базы не изменился.
+
+**Проверки на Ryzen (Linux GCC 15 + NVIDIA GeForce RTX 3080 Vulkan, `meshlets=1`, `ray query=1`, `gi=1`, `vsm=1`, `skin sss=on`, `tree HiZ history=1`):**
+- `scripts/island.sh`: **`passed: true`**, `island_program` (**835/835**), **1 488** путей под `strace`, `forbidden_paths: []`, `failures: []`.
+- `gothic-groom-test`: **423/423** проверок пройдены.
+- `gothic-hair-render-test`: **31/31** проверок пройдены (`skin_jaw`: `skinActive=1, skinTris=2, rowRest=117.71 -> rowJaw=146.76` (**+29,05 px**), `diff=4.97`; `skin_clear`: `skinActive=0, rowClear=118.14, diff_vs_rest=1.23`).
+- `engine-platform-link`, `engine-rpg-link`: пройдены.

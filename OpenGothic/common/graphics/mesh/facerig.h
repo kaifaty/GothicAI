@@ -323,7 +323,9 @@ class FaceRig final {
     Result update(uint64_t now);
     const std::vector<float>&         weights()        const { return applied; }
     Tempest::Vec4                     wrinkleWeights() const { return wrinkles; }
-    const std::vector<Tempest::Vec4>& deformation()    const { return deform; }
+    const std::vector<Tempest::Vec4>& deformation()      const { return deform; }
+    const std::vector<Tempest::Vec3>& logicalPositions() const { return pos; }
+    const std::vector<Tempest::Vec3>& restPositions()    const { return basePos; }
     // the drawn vertices [first, end) the last Deformed changed; the whole head after a rest or a new view
     std::pair<uint32_t,uint32_t>      changed()     const { return {changedFirst,changedEnd}; }
     void   probe(Probe& p, uint64_t now) const;

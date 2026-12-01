@@ -231,6 +231,8 @@ HairAssetCpu HairAssetCpu::load(const std::filesystem::path& path, float share) 
       throw std::runtime_error("unsupported GRM2 version");
     if(hdr.groupCount == 0 || hdr.groupCount > MaxGroups)
       throw std::runtime_error("invalid GRM2 group count");
+    if(hdr.skinAttachCount > MaxSkinTris)
+      throw std::runtime_error("invalid GRM2 skin attach triangle count");
 
     asset.sourceVersion  = Version2;
     asset.materialName   = readCString(hdr.materialName, sizeof(hdr.materialName));
@@ -289,6 +291,11 @@ HairAssetCpu HairAssetCpu::load(const std::filesystem::path& path, float share) 
       readExact(in, asset.strands.data() + grp.firstStrand, grp.strandCount);
       if(dg.strandCount > grp.strandCount)
         in.seekg(std::streamoff((dg.strandCount - grp.strandCount) * sizeof(HairStrandMetaGpu)), std::ios::cur);
+      }
+
+    if(hdr.skinAttachCount > 0) {
+      asset.skinTris.resize(hdr.skinAttachCount);
+      readExact(in, asset.skinTris.data(), asset.skinTris.size());
       }
 
     return asset;
@@ -423,6 +430,8 @@ HairAssetCpu HairAssetCpu::load(const std::filesystem::path& path, float share) 
 void HairAssetCpu::saveGrm2(const std::filesystem::path& path, const HairAssetCpu& asset) {
   if(asset.groups.empty() || asset.groups.size() > MaxGroups)
     throw std::runtime_error("GRM2 requires 1..16 groups");
+  if(asset.skinTris.size() > MaxSkinTris)
+    throw std::runtime_error("GRM2 skin triangle count exceeds uint16 index limit");
 
   std::ofstream out(path, std::ios::binary);
   if(!out)
@@ -431,10 +440,10 @@ void HairAssetCpu::saveGrm2(const std::filesystem::path& path, const HairAssetCp
   Grm2Header hdr{};
   std::memcpy(hdr.magic, "GRM2", 4);
   hdr.version         = Version2;
-  hdr.flags           = 0;
+  hdr.flags           = asset.skinTris.empty() ? 0u : 1u;
   hdr.groupCount      = uint32_t(asset.groups.size());
   hdr.guideCount      = 0;
-  hdr.skinAttachCount = 0;
+  hdr.skinAttachCount = uint32_t(asset.skinTris.size());
   hdr.bboxMin[0]      = asset.bboxMin.x;
   hdr.bboxMin[1]      = asset.bboxMin.y;
   hdr.bboxMin[2]      = asset.bboxMin.z;
@@ -467,4 +476,7 @@ void HairAssetCpu::saveGrm2(const std::filesystem::path& path, const HairAssetCp
     writeExact(out, asset.points.data() + grp.firstPoint, ptCount);
     writeExact(out, asset.strands.data() + grp.firstStrand, grp.strandCount);
     }
+
+  if(!asset.skinTris.empty())
+    writeExact(out, asset.skinTris.data(), asset.skinTris.size());
   }

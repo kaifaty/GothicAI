@@ -5,11 +5,21 @@
 // Must match OpenGothic/common/graphics/hair/hairformat.h and hairlod.h.
 
 struct HairInstanceGpu {
-  mat4 currMat;       // head world transform this frame (cm)
-  mat4 prevMat;       // head world transform previous frame (cm)
-  vec4 bboxCenterWet; // xyz: asset bbox center (cm), w: wetness [0..1]
-  vec4 params;        // x: debugMode, y: baseRoughness, z: reserved, w: reserved
+  mat4  currMat;       // head world transform this frame (cm)
+  mat4  prevMat;       // head world transform previous frame (cm)
+  vec4  bboxCenterWet; // xyz: asset bbox center (cm), w: wetness [0..1]
+  vec4  params;        // x: debugMode, y: baseRoughness, z: reserved, w: reserved
+  uvec4 skinMeta;      // x: skinCurrOffset (or 0xFFFFFFFF), y: skinPrevOffset (or 0xFFFFFFFF), z: skinTriCount, w: flags
   };
+
+struct HairSkinTriGpu {
+  vec4 dA_qx; // xyz: pos[v0] - rest[v0] (cm), w: rotQuat.x (canonical qw >= 0)
+  vec4 dB_qy; // xyz: pos[v1] - rest[v1] (cm), w: rotQuat.y
+  vec4 dC_qz; // xyz: pos[v2] - rest[v2] (cm), w: rotQuat.z
+  };
+
+const uint HairSkinInvalidOffset = 0xFFFFFFFFu;
+const uint HairSkinUnboundTri    = 0xFFFFu;
 
 struct HairPointUnpacked {
   vec3  localPos;   // cm, head local frame
@@ -47,8 +57,47 @@ HairPointUnpacked hairUnpackPoint(uvec4 raw, vec3 bboxCenter) {
   }
 
 // Unpacks HairStrandMetaGpu (8 bytes -> uvec2)
+uint hairMetaGuide0(uvec2 meta) {
+  return meta.x & 0xFFFFu;
+  }
+
+vec2 hairMetaBaryUV(uvec2 meta) {
+  return vec2(float(meta.y & 0xFFu), float((meta.y >> 16u) & 0xFFu)) / 255.0;
+  }
+
 float hairMetaRandId(uvec2 meta) {
   return float((meta.y >> 8u) & 0xFFu) / 255.0;
+  }
+
+vec3 hairQuatRotate(vec4 q, vec3 v) {
+  const vec3 t = 2.0 * cross(q.xyz, v);
+  return v + q.w * t + cross(q.xyz, t);
+  }
+
+// Applies Phase H1 Skin Attachment (exact barycentric translation + orthonormal triangle frame rotation).
+void hairApplySkinAttach(HairSkinTriGpu tri, vec2 baryUV, vec3 rootRest,
+                         inout vec3 localPos, inout vec3 localTan, inout vec3 localNrm) {
+  const float w1 = baryUV.x;
+  const float w2 = baryUV.y;
+  const float w0 = max(0.0, 1.0 - w1 - w2);
+  const vec3  anchorDelta = w0 * tri.dA_qx.xyz + w1 * tri.dB_qy.xyz + w2 * tri.dC_qz.xyz;
+  const vec3  qxyz = vec3(tri.dA_qx.w, tri.dB_qy.w, tri.dC_qz.w);
+  const float qw   = sqrt(max(0.0, 1.0 - dot(qxyz, qxyz)));
+  const vec4  q    = vec4(qxyz, qw);
+  localPos = rootRest + anchorDelta + hairQuatRotate(q, localPos - rootRest);
+  localTan = hairQuatRotate(q, localTan);
+  localNrm = hairQuatRotate(q, localNrm);
+  }
+
+void hairApplySkinPos(HairSkinTriGpu tri, vec2 baryUV, vec3 rootRest, inout vec3 localPos) {
+  const float w1 = baryUV.x;
+  const float w2 = baryUV.y;
+  const float w0 = max(0.0, 1.0 - w1 - w2);
+  const vec3  anchorDelta = w0 * tri.dA_qx.xyz + w1 * tri.dB_qy.xyz + w2 * tri.dC_qz.xyz;
+  const vec3  qxyz = vec3(tri.dA_qx.w, tri.dB_qy.w, tri.dC_qz.w);
+  const float qw   = sqrt(max(0.0, 1.0 - dot(qxyz, qxyz)));
+  const vec4  q    = vec4(qxyz, qw);
+  localPos = rootRest + anchorDelta + hairQuatRotate(q, localPos - rootRest);
   }
 
 // LOD roughness filtering (matches HairLod::roughnessLod in hairlod.h):

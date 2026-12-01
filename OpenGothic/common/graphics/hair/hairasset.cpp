@@ -1,4 +1,5 @@
 #include "hairasset.h"
+#include "hairskin.h"
 
 #include "gltfmesh.h"
 #include "graphics/mesh/protomesh.h"
@@ -34,6 +35,7 @@ std::unique_ptr<HairAsset> HairAsset::fromCpu(const HairAssetCpu& cpu,
     }
   asset->cap          = std::move(cap);
   asset->groupList    = cpu.groups;
+  asset->skinTriList  = cpu.skinTris;
   asset->matName      = cpu.materialName;
   asset->boundsMin    = cpu.bboxMin;
   asset->boundsMax    = cpu.bboxMax;
@@ -49,8 +51,14 @@ std::unique_ptr<HairAsset> HairAsset::fromCpu(const HairAssetCpu& cpu,
 std::unique_ptr<HairAsset> HairAsset::load(const std::filesystem::path& path,
                                            float share,
                                            const Tempest::Texture2d* rampOverride,
-                                           std::unique_ptr<ProtoMesh> capOverride) {
+                                           std::unique_ptr<ProtoMesh> capOverride,
+                                           const GltfHeadMesh* headForAutoBind) {
   HairAssetCpu cpu = HairAssetCpu::load(path, share);
+  if(!cpu.hasSkinAttach() && headForAutoBind != nullptr) {
+    const uint32_t bound = HairSkin::bindToHeadMesh(cpu, *headForAutoBind);
+    if(bound > 0)
+      Tempest::Log::i("hair: auto-bound ", bound, " facial strands to ", cpu.skinTris.size(), " face triangles");
+    }
 
   std::unique_ptr<ProtoMesh> cap = std::move(capOverride);
   if(cap == nullptr && !cpu.capMeshRelPath.empty()) {
