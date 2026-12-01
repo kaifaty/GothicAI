@@ -78,7 +78,7 @@ local function refresh_hud(tx)
   tx:set_hud({
     id     = HUD_ID,
     anchor = "top_right",
-    width  = 290,
+    width  = 350,
     title  = "Эшвейл — " .. zoneName,
     body   = {
       { type = "kv", label = "Цель", value = current_objective(), tone = "accent" },
@@ -101,8 +101,8 @@ local function show_codex(tx)
     id       = CODEX_ID,
     title    = "Кодекс долины Эшвейл",
     subtitle = "Standalone Action-RPG (Modkit SDK v2.0 + WorldPack)",
-    width    = 580,
-    height   = 420,
+    width    = 740,
+    height   = 650,
     body     = {
       {
         type     = "card",

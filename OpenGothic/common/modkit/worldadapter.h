@@ -205,4 +205,7 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     std::map<std::string, HudWidgetSpec> hudWidgets;
   };
 
+// Instantiate standalone data/worlds.json interactive mobs (anvils, chests, hearths, signs) into World.
+size_t spawnStandaloneWorldMobs(World& world, bool startup);
+
 } // namespace modkit

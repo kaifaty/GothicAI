@@ -26,6 +26,7 @@
 #include "resources.h"
 #include "tools/mod_worldbuilder.h"
 #include "ui/standalonemenu.h"
+#include "world/objects/interactive.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 
@@ -418,10 +419,29 @@ void testLiveStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& 
     CHECK(z1.has_value() && std::get<std::string>(*z1) == "village_square");
 
     // Enter Bran's Forge zone -> modkit:zone_enter fires!
-    hero->setPosition(-1400.f, 100.f, 600.f);
+    hero->setPosition(-1280.f, 50.f, 560.f);
     session->tick(16);
     auto z2 = session->modHost().stateStore().get("ashvale_demo", "last_zone_enter");
     CHECK(z2.has_value() && std::get<std::string>(*z2) == "bran_forge");
+
+    // Live standalone interactive mobs (BSANVIL) & native dialogChoices/dialogExec (Guard Vard)!
+    Interactive* anvil = world->availableMob(*hero, "BSANVIL");
+    CHECK(anvil != nullptr);
+    if(anvil != nullptr) {
+      CHECK(anvil->modMobId() == "ashvale_demo:forge_anvil");
+      CHECK(anvil->schemeName() == "BSANVIL");
+      }
+    const size_t vardId = world->rules().findSymbolIndex("ashvale_demo:vard");
+    Npc* vard = vardId != size_t(-1) ? world->findNpcByInstance(vardId) : nullptr;
+    CHECK(vard != nullptr);
+    if(vard != nullptr) {
+      const auto choices = vard->dialogChoices(*hero, {}, false);
+      CHECK(!choices.empty());
+      if(!choices.empty()) {
+        session->dialogExec(choices.front(), *hero, *vard);
+        CHECK(session->modHost().stateStore().questStatus("ashvale_demo:ashen_road") == modkit::QuestStatus::Running);
+        }
+      }
     }
 
   // Save v58 archive to memory, verify game_id == "ashvale_demo", reload & verify state persisted.

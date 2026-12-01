@@ -162,7 +162,7 @@ bool dialogCommand(const DialogContext& ctx,const std::string& line,const std::v
   else if(c=="choose") {
     // choose <n>: runs the n-th dialog choice (from 1, as listed) of the watched npc, as if the player picked it
     Npc&       n   = ctx.subjectOf(pl);
-    auto       chs = w.script().dialogChoices(pl.handlePtr(),n.handlePtr(),{},false);
+    auto       chs = n.dialogChoices(pl,{},false);
     std::sort(chs.begin(),chs.end(),[](const GameScript::DlgChoice& l, const GameScript::DlgChoice& r){ return l.sort<r.sort; });
     const size_t i = size_t(num(a,1,1));
     if(i<1 || i>chs.size()) {

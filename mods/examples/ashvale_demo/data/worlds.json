@@ -5,14 +5,14 @@
       "world_file": "ASHVALE.ZEN",
       "content_dir": "content/worlds/ASHVALE",
       "start_waypoint": "WP_ASH_START",
-      "start_point": [0, 50, -1800],
+      "start_point": [0, 50, -1500],
       "navmesh": "navmesh.bin",
       "waypoints": [
-        { "name": "WP_ASH_START",  "pos": [0, 50, -1800],     "dir": [0, 0, 1],  "free_point": false },
+        { "name": "WP_ASH_START",  "pos": [0, 50, -1500],     "dir": [0, 0, 1],  "free_point": false },
         { "name": "WP_ASH_SQUARE", "pos": [0, 50, 0],         "dir": [0, 0, 1],  "free_point": false },
-        { "name": "WP_ASH_FORGE",  "pos": [-1400, 50, 600],   "dir": [1, 0, 0],  "free_point": false },
-        { "name": "WP_ASH_INN",    "pos": [1400, 50, 500],    "dir": [-1, 0, 0], "free_point": false },
-        { "name": "WP_ASH_TOWER",  "pos": [200, 50, 1900],    "dir": [0, 0, -1], "free_point": false },
+        { "name": "WP_ASH_FORGE",  "pos": [-1280, 50, 560],   "dir": [1, 0, 0],  "free_point": false },
+        { "name": "WP_ASH_INN",    "pos": [900, 50, 500],     "dir": [-1, 0, 0], "free_point": false },
+        { "name": "WP_ASH_TOWER",  "pos": [120, 50, 1520],    "dir": [0, 0, -1], "free_point": false },
         { "name": "WP_ASH_FOREST", "pos": [-1600, 50, 3200],  "dir": [0, 0, 1],  "free_point": false },
         { "name": "WP_ASH_CAMP",   "pos": [1800, 50, 3500],   "dir": [-1, 0, -1],"free_point": false },
         { "name": "FP_ASH_GUARD",  "pos": [250, 50, 400],     "dir": [0, 0, -1], "free_point": true },
@@ -48,17 +48,17 @@
         }
       ],
       "spawns": [
-        { "npc_id": "ashvale_demo:bran",         "waypoint": "WP_ASH_FORGE",  "pos": [-1400, 50, 600],  "yaw": 90,  "count": 1 },
-        { "npc_id": "ashvale_demo:mira",         "waypoint": "WP_ASH_INN",    "pos": [1400, 50, 500],   "yaw": 270, "count": 1 },
-        { "npc_id": "ashvale_demo:vard",         "waypoint": "WP_ASH_TOWER",  "pos": [200, 50, 1900],   "yaw": 180, "count": 1 },
+        { "npc_id": "ashvale_demo:bran",         "waypoint": "WP_ASH_FORGE",  "pos": [-1280, 50, 560],  "yaw": 90,  "count": 1 },
+        { "npc_id": "ashvale_demo:mira",         "waypoint": "WP_ASH_INN",    "pos": [900, 50, 500],    "yaw": 270, "count": 1 },
+        { "npc_id": "ashvale_demo:vard",         "waypoint": "WP_ASH_TOWER",  "pos": [120, 50, 1520],   "yaw": 180, "count": 1 },
         { "npc_id": "ashvale_demo:kale",         "waypoint": "WP_ASH_FOREST", "pos": [-1600, 50, 3200], "yaw": 45,  "count": 1 },
         { "npc_id": "ashvale_demo:forest_wolf",  "waypoint": "WP_ASH_FOREST", "pos": [-900, 50, 3600],  "yaw": 180, "count": 1 },
         { "npc_id": "ashvale_demo:raider_scout", "waypoint": "WP_ASH_CAMP",   "pos": [1800, 50, 3500],  "yaw": 225, "count": 1 }
       ],
       "mobs": [
         { "mob_id": "ashvale_demo:forge_anvil",      "pos": [-1500, 0, 550],  "yaw": 90 },
-        { "mob_id": "ashvale_demo:inn_hearth",       "pos": [1550, 0, 520],   "yaw": 270 },
-        { "mob_id": "ashvale_demo:watchtower_chest", "pos": [420, 0, 1850],   "yaw": 180 },
+        { "mob_id": "ashvale_demo:inn_hearth",       "pos": [940, 0, 760],    "yaw": 270 },
+        { "mob_id": "ashvale_demo:watchtower_chest", "pos": [480, 0, 1620],   "yaw": 180 },
         { "mob_id": "ashvale_demo:valley_signpost",  "pos": [120, 0, -1100],  "yaw": 0 }
       ]
     }

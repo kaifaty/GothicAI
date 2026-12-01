@@ -243,7 +243,7 @@ StoryRuntime::~StoryRuntime() = default;
 
 GameScript* StoryRuntime::script() const {
   World* w = Gothic::inst().world();
-  return w!=nullptr ? &w->script() : nullptr;
+  return (w!=nullptr && w->hasScript()) ? &w->script() : nullptr;
   }
 
 void StoryRuntime::clear() {

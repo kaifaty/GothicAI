@@ -76,6 +76,7 @@ class Interactive : public Vob, public AnimationSound, public AnimationInteracti
     bool                needToLockpick(const Npc& pl) const;
     // ai_bridge (npc chests): the name in the world, whether it is locked now, and the key's instance
     std::string_view    vobNameStr() const { return vobName; }
+    std::string_view    modMobId() const;
     bool                isLocked() const { return locked && !isLockCracked; }
     std::string_view    keyName() const { return keyInstance; }
     std::string_view    startItems() const { return startContents; }  // "ItMi_Gold:29,ItRw_Arrow:15"

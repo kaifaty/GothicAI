@@ -948,4 +948,79 @@ bool HeadlessWorldAdapter::playSound(std::string_view soundName, std::optional<V
   return true;
   }
 
+size_t spawnStandaloneWorldMobs(World& world, bool startup) {
+  const auto& reg = world.contentRegistry();
+  const auto* wdef = reg.findWorldByFile(world.name());
+  if(wdef == nullptr || wdef->mobs.empty())
+    return 0;
+
+  auto toVisual3ds = [](std::string vis) -> std::string {
+    if(vis.size() > 4) {
+      std::string ext = vis.substr(vis.size() - 4);
+      for(auto& c : ext) c = char(std::tolower(uint8_t(c)));
+      if(ext == ".glb")
+        vis = vis.substr(0, vis.size() - 4) + ".3DS";
+      }
+    return vis;
+    };
+
+  size_t count = 0;
+  uint32_t nextVobId = 0x72000000u;
+  for(const auto& mp : wdef->mobs) {
+    const auto* mdef = reg.findMob(mp.mobId);
+    if(mdef == nullptr)
+      continue;
+
+    const bool isChest = (mdef->scheme == "CHEST" || !mdef->loot.empty());
+    std::shared_ptr<asset::VInteractiveObject> vob;
+    if(isChest) {
+      auto c = std::make_shared<asset::VContainer>();
+      c->type        = asset::VirtualObjectType::oCMobContainer;
+      c->locked      = mdef->locked;
+      c->key         = mdef->keyItem;
+      c->pick_string = mdef->pickLockCombo;
+      std::string contents;
+      for(const auto& l : mdef->loot) {
+        if(l.itemId.empty() || l.count == 0)
+          continue;
+        if(!contents.empty())
+          contents.push_back(',');
+        contents += l.itemId;
+        if(l.count > 1)
+          contents += ":" + std::to_string(l.count);
+        }
+      c->contents = std::move(contents);
+      vob = std::move(c);
+      } else {
+      vob = std::make_shared<asset::VInteractiveObject>();
+      vob->type = asset::VirtualObjectType::oCMobInter;
+      }
+
+    vob->id          = nextVobId++;
+    vob->vob_name    = mdef->id;
+    vob->name        = mdef->name;
+    vob->position    = asset::Vec3{mp.pos.x, mp.pos.y, mp.pos.z};
+    const float rad  = mp.yaw * (3.14159265358979323846f / 180.f);
+    const float cs   = std::cos(rad);
+    const float sn   = std::sin(rad);
+    vob->rotation    = asset::Mat3{cs, 0.f, sn, 0.f, 1.f, 0.f, -sn, 0.f, cs};
+    vob->show_visual = true;
+    vob->cd_static   = false;
+    vob->cd_dynamic  = false;
+    vob->state_count = 1;
+    vob->rewind      = false;
+    vob->bbox = asset::Aabb{
+      asset::Vec3{mp.pos.x - 80.f, mp.pos.y,         mp.pos.z - 80.f},
+      asset::Vec3{mp.pos.x + 80.f, mp.pos.y + 140.f, mp.pos.z + 80.f}
+      };
+    vob->visual = std::make_shared<asset::Visual>();
+    vob->visual->name = toVisual3ds(mdef->visual);
+    vob->visual->type = asset::VisualType::MESH;
+
+    world.addRootVob(vob, startup);
+    ++count;
+    }
+  return count;
+  }
+
 } // namespace modkit

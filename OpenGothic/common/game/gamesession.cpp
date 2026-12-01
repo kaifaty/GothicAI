@@ -447,6 +447,23 @@ void GameSession::initMods() {
       modkit::RealWorldAdapter adapter(*wrld);
       return modRuntime.evaluateCombatFormula(adapter, in);
       });
+    mr->setDialogChoicesCallback([this](Npc&, Npc& npc, bool important) {
+      std::vector<DlgChoice> out;
+      if(!modRuntime.hasMods() || wrld == nullptr)
+        return out;
+      modkit::RealWorldAdapter adapter(*wrld);
+      std::vector<modkit::ModDialogChoice> modChoices;
+      modRuntime.collectDialogChoices(adapter, npc.entityId(), wrld->npcSymbolName(&npc), important, modChoices);
+      out.reserve(modChoices.size());
+      for(auto& mc : modChoices) {
+        DlgChoice ch;
+        ch.title    = std::move(mc.title);
+        ch.sort     = mc.nr;
+        ch.external = "modkit:" + mc.dialogId;
+        out.emplace_back(std::move(ch));
+        }
+      return out;
+      });
     }
   for(const auto& w : warnings)
     Log::i("[modkit] warning: ", w);
@@ -722,8 +739,22 @@ std::vector<GameScript::DlgChoice> GameSession::updateDialog(const GameScript::D
   }
 
 void GameSession::dialogExec(const GameScript::DlgChoice &dlg, Npc& player, Npc& npc) {
-  if(!vm)
+  if(!vm) {
+    if(wrld != nullptr && dlg.handle == nullptr) {
+      if(&player != &npc)
+        player.stopAnim("");
+      if(dlg.external.rfind("modkit:", 0) == 0) {
+        modkit::RealWorldAdapter adapter(*wrld);
+        modRuntime.execDialog(adapter, std::string_view(dlg.external).substr(7),
+                              player.entityId(), npc.entityId(), wrld->npcSymbolName(&npc));
+        }
+      else if(Gothic::inst().dialogExtraExecFn) {
+        Gothic::inst().dialogExtraExecFn(dlg, player, npc);
+        }
+      Gothic::inst().onDialogChosen(dlg, player, npc);
+      }
     return;
+    }
   return vm->exec(dlg,player,npc);
   }
 

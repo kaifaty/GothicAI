@@ -95,7 +95,15 @@ Interactive::Interactive(Vob* parent, World &world, const asset::VMovableObject&
     }
 
   setVisual(vob);
-  mdlVisual = vob.visual->name;
+  mdlVisual = vob.visual ? vob.visual->name : std::string();
+
+  if(attPos.empty() && !vobName.empty() && world.contentRegistry().findMob(vobName) != nullptr) {
+    Pos defPos;
+    defPos.name   = "ZS_POS0";
+    defPos.nodeId = size_t(-1);
+    defPos.pos.identity();
+    attPos.push_back(std::move(defPos));
+    }
 
   if(isLadder() && !mdlVisual.empty()) {
     // NOTE: there must be else way to determinate steps count, but for now - we parse filename
@@ -510,6 +518,10 @@ Tempest::Vec3 Interactive::displayPosition() const {
   }
 
 std::string_view Interactive::displayName() const {
+  if(!vobName.empty()) {
+    if(const auto* mdef = world.contentRegistry().findMob(vobName); mdef != nullptr && !mdef->name.empty())
+      return mdef->name;
+    }
   if(focName.empty())
     return "";
 
@@ -585,10 +597,22 @@ void Interactive::emitSoundEffect(std::string_view sound, float range, bool free
   }
 
 std::string_view Interactive::schemeName() const {
-  if(auto mesh = visual.protoMesh())
+  if(!vobName.empty()) {
+    if(const auto* mdef = world.contentRegistry().findMob(vobName); mdef != nullptr && !mdef->scheme.empty())
+      return mdef->scheme;
+    }
+  if(auto mesh = visual.protoMesh(); mesh != nullptr && !mesh->scheme.empty())
     return mesh->scheme;
   Tempest::Log::i("unable to recognize mobsi{",focName,", ",mdlVisual,"}");
   return "";
+  }
+
+std::string_view Interactive::modMobId() const {
+  if(!vobName.empty()) {
+    if(const auto* mdef = world.contentRegistry().findMob(vobName))
+      return mdef->id;
+    }
+  return {};
   }
 
 std::string_view Interactive::posSchemeName() const {

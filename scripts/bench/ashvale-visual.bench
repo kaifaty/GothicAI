@@ -1,0 +1,75 @@
+# Ashvale Demo RPG — live Metal/Vulkan visual & interactive verification bench (0 Gothic II files).
+# Run via: python3 scripts/check_ashvale_visual.py
+seed 42
+overlay off
+ui on
+wait 400
+modui hud-status require-active
+shot 01_spawn_south_road
+wait 150
+
+# Elevated valley panorama (South Road -> Village Square -> Bran's Forge -> Inn -> Watchtower -> Forest)
+cam at 0 1850 -2750 0 160 1100
+wait 250
+shot 02_valley_overview
+wait 150
+
+# Bran's Forge (west side, x=-1400, z=600) with blacksmith Bran, anvil, glowing hearth
+cam at -780 280 -120 -1480 130 580
+wait 250
+shot 03_bran_forge
+wait 150
+
+# Ashen Hearth Inn (east side, x=+1400, z=500) with Mira & outdoor hearth brazier
+cam at 420 280 50 1120 140 580
+wait 250
+shot 04_ashen_hearth_inn
+wait 150
+
+# Watchtower & Guard Vard (north square, x=+120, z=1520) with supply chest & battlements
+cam at -420 340 820 240 240 1750
+wait 250
+shot 05_watchtower_north
+wait 150
+
+# Return to player camera, open Codex panel (F7)
+cam game
+wait 200
+modui hotkey F7
+wait 300
+shot 06_codex_panel
+wait 150
+modui panel-action close
+wait 200
+
+# Open Mod Hub (F11)
+modui hub-open
+wait 300
+shot 07_mod_hub
+wait 150
+modui panel-action close
+wait 200
+
+# Teleport hero to Bran's Forge Anvil, open CraftingMenu (BSANVIL), capture shot
+goto WP_ASH_FORGE
+wait 250
+cam at -920 220 120 -1420 110 560
+wait 200
+modui craft-open BSANVIL
+wait 300
+shot 08_crafting_anvil
+wait 150
+modui craft-close
+wait 200
+
+# Teleport hero to Guard Vard at Watchtower and open native DialogMenu
+goto WP_ASH_TOWER
+wait 250
+near ashvale_demo:vard 180
+wait 200
+cam at 380 210 1120 120 130 1520
+wait 200
+dialog ashvale_demo:vard
+wait 350
+shot 09_dialog_vard
+wait 150

@@ -15,6 +15,8 @@
 #include "gameservices.h"
 #include "game/gamehost.h"
 #include "game/rpgvocabulary.h"
+#include "modkit/modhost.h"
+#include "modkit/worldadapter.h"
 namespace {
 // the crosshair of the manual aim
 constexpr float MaxSpread   = 6.f*float(M_PI)/180.f; // wide open: the bow being raised, reloaded
@@ -482,6 +484,23 @@ bool PlayerControl::interact(Interactive &it) {
     return true;
   if(!canInteract())
     return false;
+  if(const auto mobId = it.modMobId(); !mobId.empty()) {
+    if(auto* mh = w->modHost(); mh != nullptr && mh->hasMods()) {
+      modkit::RealWorldAdapter adapter(*w);
+      mh->dispatchInteract(adapter, pl->entityId(), mobId, it.schemeName(), it.isLocked());
+      }
+    const auto scheme = it.schemeName();
+    if(!scheme.empty() && !w->contentRegistry().recipesForStation(scheme).empty()) {
+      GameHost::inst().openCraftingMenu(*pl, it);
+      return true;
+      }
+    if(it.isContainer()) {
+      if(inv==nullptr)
+        return false;
+      return GameHost::inst().openInventory(*pl, it);
+      }
+    return true;
+    }
   if(it.isContainer()){
     if(inv==nullptr)
       return false;

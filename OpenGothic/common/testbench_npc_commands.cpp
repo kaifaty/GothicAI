@@ -257,7 +257,8 @@ bool npcCommandsCommand(const NpcCommandsContext& context,const std::string& lin
     // The live suite's adjacent seeds exceed the exact integer range of float.
     const uint32_t s = live!=nullptr && std::string_view(live)=="1" ?
                        uint32_t(std::stoul(a.at(1))) : uint32_t(num(a,1,1));
-    w.script().setSeed(s);
+    if(w.hasScript())
+      w.script().setSeed(s);
     context.scenarioSeed = s;
     context.lcg = s*2654435761u + 1u;
     context.monsterCharacterSeed=s;

@@ -46,6 +46,13 @@ void Npc::startDialog(Npc& pl) {
   if(pl.isDown() || pl.isInAir() || isPlayer())
     return;
   stopPhysicsInvestigation(false);
+  if(!owner.hasScript()) {
+    if(!dialogChoices(pl, {}, true).empty()) {
+      setOther(&pl);
+      aiPush(AiQueue::aiProcessInfo(pl));
+      }
+    return;
+    }
   if(perceptionProcess(pl,nullptr,0,PERC_ASSESSTALK))
     setOther(&pl);
   }
@@ -443,7 +450,9 @@ uint64_t Npc::percNextTime() const {
   }
 
 bool Npc::canSeeNpc(const Npc &oth, bool freeLos) const {
-  const auto mid = oth.physic.center();
+  auto mid = oth.physic.center();
+  if(oth.visual.visualSkeleton()==nullptr && mid==Vec3())
+    mid = oth.position() + Vec3(0, 100.f, 0);
   if(canRayHitPoint(mid,freeLos)) {
     // mid of dead npc may endedup inside a wall; extra check for physical center
     return true;

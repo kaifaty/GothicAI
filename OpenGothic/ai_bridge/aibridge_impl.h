@@ -23,6 +23,8 @@
 #include "game/gamescript.h"
 #include "gothic.h"
 #include "linelibrary.h"
+#include "modkit/contentregistry.h"
+#include "modkit/modhost.h"
 #include "necromancy.h"
 #include "npccontroller.h"
 #include "npcobserver.h"
@@ -49,13 +51,29 @@
 namespace {
 
 std::string npcSymbol(World& world, Npc& npc) {
-  return std::string(world.script().storyNpcName(npc.instanceSymbol()));
+  if(world.hasScript())
+    return std::string(world.script().storyNpcName(npc.instanceSymbol()));
+  if(const auto* mh = world.modHost()) {
+    if(const auto* reg = mh->registry()) {
+      if(const auto* def = reg->findNpcByRuntimeId(uint32_t(npc.instanceSymbol())))
+        return def->aiPersona.empty() ? def->id : def->aiPersona;
+      }
+    }
+  return npc.isPlayer() ? std::string("PC_HERO") : std::string();
   }
 
 // An NPC of the world by its instance name.
 Npc* npcBySymbol(World& world, std::string_view symbol) {
-  const auto id = world.script().storyNpcId(symbol);
-  return id ? world.findNpcByInstance(*id) : nullptr;
+  if(world.hasScript()) {
+    const auto id = world.script().storyNpcId(symbol);
+    return id ? world.findNpcByInstance(*id) : nullptr;
+    }
+  for(uint32_t i = 0; i < world.npcCount(); ++i) {
+    Npc* n = world.npcById(i);
+    if(n != nullptr && npcSymbol(world, *n) == symbol)
+      return n;
+    }
+  return nullptr;
   }
 
 }

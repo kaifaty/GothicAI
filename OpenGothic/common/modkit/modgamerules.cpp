@@ -267,8 +267,55 @@ auto ModGameRules::createNpc(Npc& owner, size_t instance, std::string_view waypo
   return rec;
   }
 
-uint32_t ModGameRules::initializeInstanceNpc(const std::shared_ptr<NpcRecord>&, size_t instance) {
-  return (instance == size_t(-1)) ? 0u : uint32_t(instance);
+uint32_t ModGameRules::initializeInstanceNpc(const std::shared_ptr<NpcRecord>& rec, size_t instance) {
+  const uint32_t kind = (instance == size_t(-1)) ? 0u : uint32_t(instance);
+  if(registry == nullptr || !rec)
+    return kind;
+  Npc* npc = findNpc(rec.get());
+  if(npc == nullptr)
+    return kind;
+
+  const NpcArchetypeDef* arch = nullptr;
+  if(instance == kPlayerSymbolId)
+    arch = registry->findNpc(config.playerArchetype);
+  else if(instance >= ContentRegistry::ModNpcIdBase)
+    arch = registry->findNpcByRuntimeId(uint32_t(instance));
+  if(arch == nullptr)
+    return kind;
+
+  const std::string& visSource = !arch->model.empty() ? arch->model : arch->skeleton;
+  if(!visSource.empty()) {
+    std::string vis = visSource;
+    std::string ext;
+    if(vis.size() > 4) {
+      ext = vis.substr(vis.size() - 4);
+      for(auto& c : ext) c = char(std::tolower(uint8_t(c)));
+      }
+    if(ext == ".glb") {
+      vis = vis.substr(0, vis.size() - 4) + ".3DS";
+      ext = ".3ds";
+      }
+    if(ext == ".3ds" || ext == ".mrm") {
+      npc->setVisualBody(0, 0, 0, 0, vis, "");
+      } else {
+      npc->setVisual(vis);
+      }
+    }
+
+  for(const auto& itemId : arch->equipment) {
+    if(auto rtId = registry->runtimeIdOfItem(itemId)) {
+      if(npc->itemCount(*rtId) == 0)
+        npc->addItem(*rtId, 1);
+      npc->useItem(*rtId, Item::NSLOT, true);
+      }
+    }
+  for(const auto& entry : arch->inventory) {
+    if(entry.count == 0)
+      continue;
+    if(auto rtId = registry->runtimeIdOfItem(entry.itemId))
+      npc->addItem(*rtId, entry.count);
+    }
+  return kind;
   }
 
 auto ModGameRules::loadNpc(Serialize& fin, Npc* owner, uint32_t& kind) -> std::shared_ptr<NpcRecord> {
@@ -484,10 +531,30 @@ std::string_view ModGameRules::spellCastAnim(Npc&, Item&) { return {}; }
 int ModGameRules::whirlwindDuration() { return 0; }
 
 AiOuputPipe* ModGameRules::openAiOuput() { return nullPipe.get(); }
-AiOuputPipe* ModGameRules::openDlgOuput(Npc&, Npc&) { return nullPipe.get(); }
+AiOuputPipe* ModGameRules::openDlgOuput(Npc& player, Npc& npc) {
+  AiOuputPipe* pipe = player.isPlayer()
+                          ? GameHost::inst().openDlgOuput(player, npc)
+                          : GameHost::inst().openDlgOuput(npc, player);
+  return pipe != nullptr ? pipe : nullPipe.get();
+  }
 
-auto ModGameRules::dialogChoices(std::shared_ptr<NpcRecord>, std::shared_ptr<NpcRecord>,
-                                 const std::vector<uint32_t>&, bool) -> std::vector<DlgChoice> {
+auto ModGameRules::dialogChoices(std::shared_ptr<NpcRecord> self, std::shared_ptr<NpcRecord> npc,
+                                 const std::vector<uint32_t>&, bool includeImp) -> std::vector<DlgChoice> {
+  if(!dialogChoicesFn || !self || !npc)
+    return {};
+  Npc* plObj  = findNpc(self.get());
+  Npc* npcObj = findNpc(npc.get());
+  if(plObj == nullptr || npcObj == nullptr)
+    return {};
+  for(int important = includeImp ? 1 : 0; important >= 0; --important) {
+    auto choices = dialogChoicesFn(*plObj, *npcObj, important != 0);
+    if(!choices.empty()) {
+      std::sort(choices.begin(), choices.end(), [](const DlgChoice& a, const DlgChoice& b) {
+        return a.sort < b.sort;
+        });
+      return choices;
+      }
+    }
   return {};
   }
 

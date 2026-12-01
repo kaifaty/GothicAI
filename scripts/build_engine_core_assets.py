@@ -9,8 +9,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -72,7 +72,7 @@ def build_font_atlas(out_dir: Path, font_path: Path, px_size: int = 18) -> None:
 
     for cp in codepoints():
         ch = chr(cp)
-        adv = max(1, int(round(font.getlength(ch))))
+        adv = max(1, round(font.getlength(ch)))
         bbox = draw.textbbox((0, 0), ch, font=font)
         gw = max(adv, bbox[2] - min(0, bbox[0])) + 2
         if x + gw + pad >= atlas_w:
@@ -124,8 +124,8 @@ def _hash2(x: int, y: int, seed: int) -> float:
 def _tile_noise(u: float, v: float, freq: int, seed: int) -> float:
     fx = u * freq
     fy = v * freq
-    ix = int(math.floor(fx))
-    iy = int(math.floor(fy))
+    ix = math.floor(fx)
+    iy = math.floor(fy)
     tx = fx - ix
     ty = fy - iy
     sx = tx * tx * (3.0 - 2.0 * tx)
@@ -228,6 +228,41 @@ def build_ui_textures(tex_dir: Path) -> None:
     make_bar("BAR_HEALTH.PNG", 256, 16, (178, 38, 34, 255))
     make_bar("BAR_MANA.PNG", 256, 16, (44, 96, 186, 255))
     make_bar("BAR_MISC.PNG", 256, 16, (186, 142, 44, 255))
+
+    # 5. Additional standard UI frames & neutral material fallback (zero missing textures in standalone mode).
+    def make_panel_tex(name: str, pw: int, ph: int, fill: tuple[int, int, int, int],
+                       rim: tuple[int, int, int, int], inner: tuple[int, int, int, int]) -> None:
+        img = Image.new("RGBA", (pw, ph), fill)
+        d = ImageDraw.Draw(img)
+        d.rectangle([0, 0, pw - 1, ph - 1], outline=rim, width=2)
+        if pw > 8 and ph > 8:
+            d.rectangle([3, 3, pw - 4, ph - 4], outline=inner, width=1)
+        img.save(tex_dir / name, optimize=True)
+
+    make_panel_tex("DLG_CHOICE.PNG", 512, 192, (16, 18, 22, 228), (138, 108, 56, 255), (68, 54, 34, 210))
+    make_panel_tex("DLG_AMBIENT.PNG", 512, 112, (14, 16, 20, 212), (120, 94, 48, 245), (56, 46, 30, 190))
+    make_panel_tex("INV_BACK.PNG", 256, 256, (16, 18, 22, 232), (114, 90, 50, 255), (56, 46, 32, 200))
+    make_panel_tex("INV_SLOT_HIGHLIGHTED.PNG", 64, 64, (44, 36, 24, 230), (212, 164, 72, 255), (144, 110, 48, 220))
+    make_panel_tex("INV_SLOT_EQUIPPED.PNG", 64, 64, (28, 40, 30, 230), (116, 178, 96, 255), (64, 104, 54, 210))
+    make_panel_tex("CONSOLE.PNG", 256, 128, (12, 14, 18, 224), (92, 76, 46, 235), (42, 36, 26, 180))
+    make_panel_tex("FOCUS_HIGHLIGHT.PNG", 128, 32, (20, 22, 26, 185), (196, 152, 68, 235), (96, 74, 36, 160))
+    make_panel_tex("U.PNG", 64, 64, (24, 26, 30, 210), (108, 86, 48, 225), (50, 42, 28, 180))
+
+    # LOADING.PNG — reuse the twilight startscreen backdrop with a warm horizon glow.
+    bg.save(tex_dir / "LOADING.PNG", optimize=True)
+
+    # DEFAULT.PNG — subtle neutral stone-plaster fallback (never ugly checkerboard).
+    dn = 64
+    dimg = Image.new("RGBA", (dn, dn), (168, 164, 156, 255))
+    dpx = dimg.load()
+    for y in range(dn):
+        for x in range(dn):
+            n = (_fbm(x / dn, y / dn, 4, 3, 55) - 0.5) * 26.0
+            r = int(max(0, min(255, 166 + n)))
+            g = int(max(0, min(255, 162 + n)))
+            b = int(max(0, min(255, 154 + n)))
+            dpx[x, y] = (r, g, b, 255)
+    dimg.save(tex_dir / "DEFAULT.PNG", optimize=True)
 
 
 def build_sky_textures(tex_dir: Path) -> None:

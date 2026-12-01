@@ -47,6 +47,7 @@
 #include "physics/worldcloth.h"
 #include "physics/worldcollisionmesh.h"
 #include "world/movablevobs.h"
+#include "modkit/worldadapter.h"
 #include "world/bullet.h"
 #include "world/animationlod.h"
 #include "world/societyprojection.h"
@@ -288,6 +289,8 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
     Resources::TextureLoadScope textureLoadScope{bool(residency)};
     for(auto& vob:world.vobs)
       wobj.addRoot(vob,startup);
+    if(Resources::isStandaloneMode())
+      modkit::spawnStandaloneWorldMobs(*this,startup);
     }
     probeVobsMs=probe.stop();
     }
@@ -2127,6 +2130,10 @@ void World::addInteractive(Interactive* inter) {
   wobj.addInteractive(inter);
   }
 
+void World::addRootVob(const std::shared_ptr<asset::VirtualObject>& vob, bool startup) {
+  wobj.addRoot(vob, startup);
+  }
+
 void World::addStartPoint(const Tempest::Vec3& pos, const Tempest::Vec3& dir, std::string_view name) {
   wmatrix->addStartPoint(pos,dir,name);
   }
@@ -2354,6 +2361,10 @@ WayPath World::wayTo(const Npc &npc, const WayPoint &end) const {
 
 GameScript& World::script() const {
   return *GameHost::inst().sessionScript(game);
+  }
+
+bool World::hasScript() const {
+  return GameHost::inst().sessionScript(game) != nullptr;
   }
 
 void World::assignRoomToGuild(std::string_view r, int32_t guildId) {
