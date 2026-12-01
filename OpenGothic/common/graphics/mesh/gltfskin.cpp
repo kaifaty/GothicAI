@@ -441,52 +441,113 @@ const cgltf_accessor* findAttribute(const cgltf_primitive& prim, cgltf_attribute
   return result;
   }
 
-void addDefaultAliases(asset::ModelScript& script) {
-  std::unordered_set<std::string> present;
-  for(const auto& a : script.animations)
-    present.insert(a.name);
-  for(const auto& al : script.aliases)
-    present.insert(al.name);
+} // namespace
 
-  auto tryAlias = [&](std::string_view target, std::string_view aliasName, bool loop, asset::AnimationFlags flags) {
-    if(present.count(std::string(target)) == 0 || present.count(std::string(aliasName)) != 0)
+void addDefaultGltfAliases(asset::ModelScript& script) {
+  // Map every clip or alias name -> its real backing clip in script.animations (required by Animation::setupIndex,
+  // which resolves alias targets against Sequence::askName of real animations rather than chained aliases).
+  std::unordered_map<std::string, std::string> backingClip;
+  for(const auto& a : script.animations)
+    backingClip[a.name] = a.name;
+  for(const auto& al : script.aliases) {
+    auto it = backingClip.find(al.alias);
+    backingClip[al.name] = (it != backingClip.end()) ? it->second : al.alias;
+    }
+
+  auto tryAlias = [&](std::string_view target, std::string_view aliasName, bool loop, asset::AnimationFlags flags,
+                      std::string_view nextOverride = {}) {
+    auto it = backingClip.find(std::string(target));
+    if(it == backingClip.end() || backingClip.count(std::string(aliasName)) != 0)
       return;
+    const std::string resolvedTarget = it->second;
     asset::MdsAnimationAlias al{};
     al.name      = std::string(aliasName);
-    al.alias     = std::string(target);
+    al.alias     = resolvedTarget;
     al.layer     = 1;
-    al.next      = loop ? std::string(aliasName) : "S_RUN";
+    al.next      = !nextOverride.empty() ? std::string(nextOverride) : (loop ? std::string(aliasName) : "S_RUN");
     al.blend_in  = 0.1f;
     al.blend_out = 0.1f;
     al.flags     = flags;
     al.direction = asset::AnimationDirection::FORWARD;
     script.aliases.push_back(std::move(al));
-    present.insert(std::string(aliasName));
+    backingClip[std::string(aliasName)] = resolvedTarget;
     };
 
-  // Bridge generic DCC clip names (Idle / Walk / Run / Attack) into Gothic's AnimationSolver state names.
-  tryAlias("IDLE",   "S_RUN",      true,  asset::AnimationFlags::IDLE);
-  tryAlias("WALK",   "S_WALKL",    true,  asset::AnimationFlags::MOVE);
-  tryAlias("RUN",    "S_RUNL",     true,  asset::AnimationFlags::MOVE);
-  tryAlias("ATTACK", "T_1HATTACK", false, asset::AnimationFlags::NONE);
+  // Bridge generic DCC clip names (Idle / Walk / Run / Attack / Parry / Dodge / Death / Hit / Jump / Fall)
+  // into Gothic's AnimationSolver state names.
+  tryAlias("IDLE",   "S_RUN",         true,  asset::AnimationFlags::IDLE);
+  tryAlias("WALK",   "S_WALKL",       true,  asset::AnimationFlags::MOVE);
+  tryAlias("RUN",    "S_RUNL",        true,  asset::AnimationFlags::MOVE);
+  tryAlias("ATTACK", "S_1HATTACK",    false, asset::AnimationFlags::NONE, "");
+  tryAlias("ATTACK", "T_1HATTACK",    false, asset::AnimationFlags::NONE);
+  tryAlias("PARRY",  "T_1HPARADE_0",  false, asset::AnimationFlags::NONE);
+  tryAlias("BLOCK",  "T_1HPARADE_0",  false, asset::AnimationFlags::NONE);
+  tryAlias("DODGE",  "T_1HJUMPB",     false, asset::AnimationFlags::MOVE);
+  tryAlias("HIT",    "T_STUMBLE",     false, asset::AnimationFlags::NONE);
+  tryAlias("DEATH",  "T_DEAD",        false, asset::AnimationFlags::NONE, "S_DEAD");
+  tryAlias("DEAD",   "S_DEAD",        true,  asset::AnimationFlags::IDLE);
+  tryAlias("JUMP",   "S_JUMP",        false, asset::AnimationFlags::MOVE);
+  tryAlias("FALL",   "S_FALLDN",      true,  asset::AnimationFlags::FLY);
 
-  // Ensure stance & locomotion fallbacks exist for weapon modes and walk/run transitions.
+  // Stance & locomotion fallbacks for weapon modes (NoWeapon / Fist / 1H / 2H) and walk/run transitions.
   tryAlias("S_RUN",      "S_FISTRUN",   true,  asset::AnimationFlags::IDLE);
   tryAlias("S_RUN",      "S_1HRUN",     true,  asset::AnimationFlags::IDLE);
   tryAlias("S_RUN",      "S_2HRUN",     true,  asset::AnimationFlags::IDLE);
   tryAlias("S_RUN",      "S_WALK",      true,  asset::AnimationFlags::IDLE);
   tryAlias("S_RUN",      "S_FISTWALK",  true,  asset::AnimationFlags::IDLE);
   tryAlias("S_RUN",      "S_1HWALK",    true,  asset::AnimationFlags::IDLE);
+  tryAlias("S_RUN",      "S_2HWALK",    true,  asset::AnimationFlags::IDLE);
   tryAlias("S_RUNL",     "S_FISTRUNL",  true,  asset::AnimationFlags::MOVE);
   tryAlias("S_RUNL",     "S_1HRUNL",    true,  asset::AnimationFlags::MOVE);
   tryAlias("S_RUNL",     "S_2HRUNL",    true,  asset::AnimationFlags::MOVE);
   tryAlias("S_WALKL",    "S_FISTWALKL", true,  asset::AnimationFlags::MOVE);
   tryAlias("S_WALKL",    "S_1HWALKL",   true,  asset::AnimationFlags::MOVE);
+  tryAlias("S_WALKL",    "S_2HWALKL",   true,  asset::AnimationFlags::MOVE);
   tryAlias("S_RUNL",     "S_WALKL",     true,  asset::AnimationFlags::MOVE);
-  tryAlias("T_1HATTACK", "T_FISTATTACK",false, asset::AnimationFlags::NONE);
-  }
 
-} // namespace
+  // Melee attacks across 1H / 2H / Fist & moving attack fallbacks.
+  tryAlias("S_1HATTACK",  "T_1HATTACK",      false, asset::AnimationFlags::NONE);
+  tryAlias("T_1HATTACK",  "S_1HATTACK",      false, asset::AnimationFlags::NONE, "");
+  tryAlias("S_1HATTACK",  "S_FISTATTACK",    false, asset::AnimationFlags::NONE, "");
+  tryAlias("T_1HATTACK",  "T_FISTATTACK",    false, asset::AnimationFlags::NONE);
+  tryAlias("S_1HATTACK",  "S_2HATTACK",      false, asset::AnimationFlags::NONE, "");
+  tryAlias("T_1HATTACK",  "T_2HATTACK",      false, asset::AnimationFlags::NONE);
+  tryAlias("S_1HATTACK",  "T_1HATTACKMOVE",  false, asset::AnimationFlags::MOVE);
+  tryAlias("S_1HATTACK",  "T_2HATTACKMOVE",  false, asset::AnimationFlags::MOVE);
+  tryAlias("S_1HATTACK",  "T_FISTATTACKMOVE",false, asset::AnimationFlags::MOVE);
+  tryAlias("T_1HATTACKL", "T_2HATTACKL",     false, asset::AnimationFlags::NONE);
+  tryAlias("T_1HATTACKR", "T_2HATTACKR",     false, asset::AnimationFlags::NONE);
+
+  // Parry variants across 1H / 2H / Fist.
+  tryAlias("T_1HPARADE_0", "T_1HPARADE_0_A2", false, asset::AnimationFlags::NONE);
+  tryAlias("T_1HPARADE_0", "T_1HPARADE_0_A3", false, asset::AnimationFlags::NONE);
+  tryAlias("T_1HPARADE_0", "T_2HPARADE_0",    false, asset::AnimationFlags::NONE);
+  tryAlias("T_1HPARADE_0", "T_FISTPARADE_0",  false, asset::AnimationFlags::NONE);
+
+  // Jump-back & directional melee dodges across 1H / 2H / Fist + strafe fallbacks.
+  tryAlias("T_1HJUMPB", "T_JUMPB",           false, asset::AnimationFlags::MOVE);
+  tryAlias("T_1HJUMPB", "T_2HJUMPB",         false, asset::AnimationFlags::MOVE);
+  tryAlias("T_1HJUMPB", "T_FISTPARADEJUMPB", false, asset::AnimationFlags::MOVE);
+  tryAlias("T_1HJUMPB", "T_1HDASHB",         false, asset::AnimationFlags::MOVE);
+  tryAlias("T_1HJUMPB", "T_2HDASHB",         false, asset::AnimationFlags::MOVE);
+  tryAlias("T_1HJUMPB", "T_FISTDASHB",       false, asset::AnimationFlags::MOVE);
+  tryAlias("T_1HDASHL", "T_2HDASHL",         false, asset::AnimationFlags::MOVE);
+  tryAlias("T_1HDASHL", "T_FISTDASHL",       false, asset::AnimationFlags::MOVE);
+  tryAlias("T_1HDASHL", "T_RUNSTRAFEL",      false, asset::AnimationFlags::MOVE);
+  tryAlias("T_1HDASHL", "T_1HRUNSTRAFEL",    false, asset::AnimationFlags::MOVE);
+  tryAlias("T_1HDASHR", "T_2HDASHR",         false, asset::AnimationFlags::MOVE);
+  tryAlias("T_1HDASHR", "T_FISTDASHR",       false, asset::AnimationFlags::MOVE);
+  tryAlias("T_1HDASHR", "T_RUNSTRAFER",      false, asset::AnimationFlags::MOVE);
+  tryAlias("T_1HDASHR", "T_1HRUNSTRAFER",    false, asset::AnimationFlags::MOVE);
+  tryAlias("T_1HDASHF", "T_2HDASHF",         false, asset::AnimationFlags::MOVE);
+  tryAlias("T_1HDASHF", "T_FISTDASHF",       false, asset::AnimationFlags::MOVE);
+
+  // Hit stagger & death fallbacks.
+  tryAlias("T_STUMBLE",  "T_STUMBLEB", false, asset::AnimationFlags::NONE);
+  tryAlias("T_STUMBLEB", "T_STUMBLE",  false, asset::AnimationFlags::NONE);
+  tryAlias("T_DEAD",     "T_DEADB",    false, asset::AnimationFlags::NONE, "S_DEAD");
+  tryAlias("S_DEAD",     "S_DEADB",    true,  asset::AnimationFlags::IDLE);
+  }
 
 bool isGltfSkinnedModel(const std::filesystem::path& path) {
   try {
@@ -962,9 +1023,10 @@ GltfSkinnedModel loadGltfSkinnedModel(const std::filesystem::path& path, std::ve
     hdr.direction = asset::AnimationDirection::FORWARD;
     out.script.animations.push_back(std::move(hdr));
     out.animations.push_back(std::move(man));
+    out.synthesizedIdleOnly = true;
     }
 
-  addDefaultAliases(out.script);
+  addDefaultGltfAliases(out.script);
 
   if(source != nullptr)
     *source = std::move(bytes);
@@ -972,12 +1034,20 @@ GltfSkinnedModel loadGltfSkinnedModel(const std::filesystem::path& path, std::ve
   }
 
 std::pair<std::unique_ptr<ProtoMesh>, std::unique_ptr<Animation>>
+buildGltfSkinnedProtoMesh(GltfSkinnedModel&& loaded,
+                          std::string_view visualName,
+                          std::string_view key) {
+  addDefaultGltfAliases(loaded.script);
+  auto anim  = std::make_unique<Animation>(loaded.script, key, loaded.animations);
+  auto sk    = std::make_unique<Skeleton>(loaded.hierarchy, anim.get(), visualName);
+  auto proto = std::make_unique<ProtoMesh>(loaded.hierarchy, loaded.mesh, std::move(sk), visualName, true);
+  return {std::move(proto), std::move(anim)};
+  }
+
+std::pair<std::unique_ptr<ProtoMesh>, std::unique_ptr<Animation>>
 loadGltfSkinnedProtoMesh(const std::filesystem::path& path,
                          std::string_view visualName,
                          std::string_view key) {
   auto loaded = loadGltfSkinnedModel(path);
-  auto anim   = std::make_unique<Animation>(loaded.script, key, loaded.animations);
-  auto sk     = std::make_unique<Skeleton>(loaded.hierarchy, anim.get(), visualName);
-  auto proto  = std::make_unique<ProtoMesh>(loaded.hierarchy, loaded.mesh, std::move(sk), visualName, true);
-  return {std::move(proto), std::move(anim)};
+  return buildGltfSkinnedProtoMesh(std::move(loaded), visualName, key);
   }
