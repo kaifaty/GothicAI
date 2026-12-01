@@ -1,0 +1,167 @@
+# Color Grading 4-profile A/B verification + Dialogue DoF A/B verification (1920x1080).
+seed 73013
+cheat god
+overlay off
+ui off
+cam lift off
+dof off
+
+# 1. Khorinis Market Square — Noon (12:00)
+set time 12 0
+goto NW_CITY_MERCHANT_TRADE_04
+wait 700
+watch player
+cam look 115
+cam follow 240 135 20
+wait 500
+grading off
+wait 250
+shot grade-market-day-off
+wait 200
+grading natural
+wait 250
+shot grade-market-day-natural
+wait 200
+grading gothic
+wait 250
+shot grade-market-day-gothic
+wait 200
+grading vivid
+wait 250
+shot grade-market-day-vivid
+wait 200
+
+# 2. Khorinis Harbour — Golden Hour (17:45)
+set time 17 45
+goto NW_CITY_HABOUR_SHIP_01
+wait 700
+watch player
+cam look 115
+cam follow 260 140 25
+wait 500
+grading off
+wait 250
+shot grade-harbour-sunset-off
+wait 200
+grading natural
+wait 250
+shot grade-harbour-sunset-natural
+wait 200
+grading gothic
+wait 250
+shot grade-harbour-sunset-gothic
+wait 200
+grading vivid
+wait 250
+shot grade-harbour-sunset-vivid
+wait 200
+
+# 3. Khorinis Market — Night with Torches & Lit Windows (22:00)
+set time 22 0
+goto NW_CITY_MERCHANT_TRADE_04
+wait 800
+watch player
+cam look 115
+cam follow 260 135 20
+wait 500
+grading off
+wait 250
+shot grade-market-night-off
+wait 200
+grading natural
+wait 250
+shot grade-market-night-natural
+wait 200
+grading gothic
+wait 250
+shot grade-market-night-gothic
+wait 200
+grading vivid
+wait 250
+shot grade-market-night-vivid
+wait 200
+
+# 4. Closed Indoor Hut — Night with Torches (22:00, scene.fogSkyVis -> 0)
+set time 22 0
+goto NW_CITY_HABOUR_HUT_01_IN
+wait 800
+watch player
+cam look 110
+cam follow 190 120 20
+wait 500
+grading off
+wait 250
+shot grade-indoor-night-off
+wait 200
+grading natural
+wait 250
+shot grade-indoor-night-natural
+wait 200
+grading gothic
+wait 250
+shot grade-indoor-night-gothic
+wait 200
+grading vivid
+wait 250
+shot grade-indoor-night-vivid
+wait 200
+
+# 5. Dialogue DoF A/B — Market Day Portrait (12:00, focus 155 cm)
+set time 12 0
+grading natural
+goto NW_CITY_MERCHANT_TRADE_04
+wait 700
+watch player
+cam look 155
+cam follow 155 150 5
+wait 500
+dof off
+wait 250
+shot dof-market-day-off
+wait 200
+dof on 155 1.0
+wait 250
+shot dof-market-day-on
+wait 200
+dof on 155 1.5
+wait 250
+shot dof-market-day-strong
+wait 200
+
+# 6. Dialogue DoF A/B — Night Torches & Windows Bokeh (22:00, focus 155 cm)
+set time 22 0
+goto NW_CITY_MERCHANT_TRADE_04
+wait 800
+watch player
+cam look 155
+cam follow 155 150 5
+wait 500
+dof off
+wait 250
+shot dof-market-night-off
+wait 200
+dof on 155 1.0
+wait 250
+shot dof-market-night-on
+wait 200
+dof on 155 1.5
+wait 250
+shot dof-market-night-strong
+wait 200
+
+# 7. Dialogue DoF A/B — Indoor Hut Night (22:00, focus 145 cm)
+set time 22 0
+goto NW_CITY_HABOUR_HUT_01_IN
+wait 800
+watch player
+cam look 155
+cam follow 145 150 5
+wait 500
+dof off
+wait 250
+shot dof-indoor-night-off
+wait 200
+dof on 145 1.0
+wait 250
+shot dof-indoor-night-on
+wait 200

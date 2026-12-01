@@ -3,6 +3,8 @@
 #include "graphics/taa.h"
 #include "graphics/specularaa.h"
 #include "graphics/tonemapping.h"
+#include "graphics/grading.h"
+#include "graphics/dof.h"
 #include "graphics/reflections.h"
 
 #include <Tempest/Matrix4x4>
@@ -648,6 +650,80 @@ void reflectionsMath() {
     }
   }
 
+// Dynamic color grading (grading.h / tonemapping.glsl)
+void gradingMath() {
+  Grading::Mode m = Grading::Mode::Natural;
+  require(Grading::parseMode("off", m) && m==Grading::Mode::Off, "parse grading off");
+  require(Grading::parseMode("natural", m) && m==Grading::Mode::Natural, "parse grading natural");
+  require(Grading::parseMode("gothic", m) && m==Grading::Mode::Gothic, "parse grading gothic");
+  require(Grading::parseMode("vivid", m) && m==Grading::Mode::Vivid, "parse grading vivid");
+  require(!Grading::parseMode("unknown", m), "reject unknown grading mode");
+
+  // Mode::Off and underwater produce exact identity (zero tint, zero vibrance, zero vignette).
+  const auto offP = Grading::evaluate(Grading::Mode::Off, 0.5f, 1.f, false, 1.f);
+  require(offP.balance.x==1.f && offP.balance.y==1.f && offP.balance.z==1.f && offP.balance.w==0.f, "off balance identity");
+  require(offP.shadows.x==1.f && offP.shadows.y==1.f && offP.shadows.z==1.f, "off shadows identity");
+  require(offP.highlights.x==1.f && offP.highlights.y==1.f && offP.highlights.z==1.f && offP.highlights.w==0.f, "off highlights identity");
+  const auto uwP = Grading::evaluate(Grading::Mode::Gothic, 0.1f, 0.2f, true, 1.f);
+  require(uwP.balance.w==0.f && uwP.highlights.w==0.f && uwP.balance.x==1.f, "underwater grading neutral");
+
+  // Natural profile: golden hour is warmer than night, indoor is warmer than outdoor night, dialogue increases vignette.
+  const auto dayN    = Grading::evaluate(Grading::Mode::Natural,  0.65f, 1.f, false, 0.f);
+  const auto goldenN = Grading::evaluate(Grading::Mode::Natural,  0.08f, 1.f, false, 0.f);
+  const auto nightN  = Grading::evaluate(Grading::Mode::Natural, -0.35f, 1.f, false, 0.f);
+  const auto indoorN = Grading::evaluate(Grading::Mode::Natural, -0.35f, 0.f, false, 0.f);
+  const auto dlgN    = Grading::evaluate(Grading::Mode::Natural,  0.65f, 1.f, false, 1.f);
+  require(goldenN.balance.x > nightN.balance.x && goldenN.balance.z < nightN.balance.z, "golden hour warmer than night");
+  require(indoorN.balance.x > nightN.balance.x && indoorN.balance.z < nightN.balance.z, "indoor warmer than outdoor night");
+  require(dlgN.highlights.w > dayN.highlights.w + 0.05f, "dialogue adds subtle vignette emphasis");
+
+  // Vignette darkens corners smoothly and leaves screen center untouched.
+  Tonemap::VideoSettings s;
+  s.gradeHighlights.w = 0.20f;
+  const Vec3 center = Tonemap::gameTonemap({0.5f, 0.5f, 0.5f}, s, {0.5f, 0.5f});
+  const Vec3 corner = Tonemap::gameTonemap({0.5f, 0.5f, 0.5f}, s, {0.0f, 0.0f});
+  Tonemap::VideoSettings s0;
+  const Vec3 center0 = Tonemap::gameTonemap({0.5f, 0.5f, 0.5f}, s0, {0.5f, 0.5f});
+  require(std::abs(center.x - center0.x)<1e-6f, "vignette must leave center untouched");
+  require(corner.x < center.x && corner.x > center.x * 0.75f, "vignette darkens corners subtly");
+  }
+
+// Dialogue Depth of Field CoC math (dof.h / dof_common.glsl)
+void dofMath() {
+  Dof::Mode m = Dof::Mode::Dialog;
+  require(Dof::parseMode("off", m) && m==Dof::Mode::Off, "parse dof off");
+  require(Dof::parseMode("dialog", m) && m==Dof::Mode::Dialog, "parse dof dialog");
+  require(Dof::parseMode("on", m) && m==Dof::Mode::On, "parse dof on");
+  require(!Dof::parseMode("bogus", m), "reject unknown dof mode");
+
+  const auto p = Dof::makeParams(180.f, 1080u, 1.f, 0.75f, 1.f);
+  require(p.deadZoneCm >= 36.f && p.maxFarPx > 10.f && p.maxNearPx > 5.f, "1080p dialogue DoF defaults");
+
+  // Dead zone around speaker head (focusDist +- deadZone) must return exact 0 CoC.
+  require(Dof::evalSignedCoC(180.f, p)==0.f, "exact focus plane CoC == 0");
+  require(Dof::evalSignedCoC(180.f - p.deadZoneCm * 0.9f, p)==0.f, "near edge of dead zone CoC == 0");
+  require(Dof::evalSignedCoC(180.f + p.deadZoneCm * 0.9f, p)==0.f, "far edge of dead zone CoC == 0");
+
+  // Far background CoC is positive, monotonic in depth, and bounded by maxFarPx.
+  float prevFar = 0.f;
+  for(float z : {230.f, 300.f, 450.f, 800.f, 2000.f, 50000.f}) {
+    const float c = Dof::evalSignedCoC(z, p);
+    require(c > 0.f && c <= p.maxFarPx + 1e-5f && c >= prevFar - 1e-6f, "far CoC positive & monotonic");
+    prevFar = c;
+    }
+  require(std::abs(prevFar - p.maxFarPx)<1e-3f, "far CoC reaches maxFarPx at distant background");
+
+  // Near foreground CoC is negative and bounded by -maxNearPx.
+  const float nearShoulder = Dof::evalSignedCoC(90.f, p);
+  const float nearClose    = Dof::evalSignedCoC(30.f, p);
+  require(nearShoulder < 0.f && nearClose <= nearShoulder && nearClose >= -p.maxNearPx - 1e-5f,
+          "near CoC negative & clamped");
+
+  // Resolution scaling: 1440p bokeh pixel radius scales cleanly by 1440/1080 = 1.333x.
+  const auto p1440 = Dof::makeParams(180.f, 1440u, 1.f, 0.75f, 1.f);
+  require(std::abs(p1440.maxFarPx / p.maxFarPx - (1440.f / 1080.f)) < 1e-4f, "DoF radius scales with height");
+  }
+
 int main() {
   try {
     jitterSequence();
@@ -664,6 +740,8 @@ int main() {
     specularAaMath();
     tonemapMath();
     reflectionsMath();
+    gradingMath();
+    dofMath();
     std::cout << "{\"test\":\"taa\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }

@@ -86,6 +86,7 @@ class Camera final {
     bool isFree() const;
     bool isInWater() const;
     bool isCutscene() const;
+    bool isDialog() const { return camMod==Dialog; }
 
     void setToggleEnable(bool e);
     bool isToggleEnabled() const;
@@ -131,6 +132,8 @@ class Camera final {
     void               setAngles(const Tempest::PointF& pos);
     void               setPosition(const Tempest::Vec3& pos);
     void               setDialogDistance(float d);
+    void               setDialogFocus(const Tempest::Vec3& pos);
+    float              dialogFocusDist() const;
 
     void               onRotateMouse(const Tempest::PointF& dpos);
 
@@ -188,7 +191,9 @@ class Camera final {
 
     float                 targetVelo = 0;
 
-    float                 dlgRange   = 0;
+    float                 dlgRange      = 0;
+    Tempest::Vec3         dlgFocus      = {};
+    bool                  dlgFocusValid = false;
 
     Tempest::Matrix4x4    proj;
     float                 nearClip = 10.f;

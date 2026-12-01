@@ -47,6 +47,10 @@ uint32_t Renderer::benchSsaoStudy    = 0;
 bool     Renderer::benchClusterLodMask = false;
 int32_t  Renderer::benchTonemapMode     = -1;
 int32_t  Renderer::benchReflectionsMode = -1;
+int32_t  Renderer::benchGradingMode     = -1;
+int32_t  Renderer::benchDofMode         = -1;
+float    Renderer::benchDofFocusCm      = 0.f;
+float    Renderer::benchDofStrength     = 1.f;
 
 Renderer::Renderer() {
   auto& device = Resources::device();
@@ -525,6 +529,28 @@ void Renderer::setupSettings() {
     Log::i("render: reflections = ", Reflections::modeName(resolved),
            " (requested ", Reflections::modeName(settings.reflectionsMode),
            fromEnv ? " by OPENGOTHIC_REFLECTIONS)" : " by [INTERNAL] reflections)");
+  }
+
+  // color grading (graphics/grading.h): [INTERNAL] grading=natural|gothic|vivid|off, OPENGOTHIC_GRADING wins
+  settings.gradingMode = Grading::Mode::Natural;
+  {
+    const auto iniGr = ::Settings::getS("INTERNAL", "grading");
+    Grading::parseMode(iniGr, settings.gradingMode);
+    const char* envGr = std::getenv("OPENGOTHIC_GRADING");
+    const bool  fromEnv = envGr!=nullptr && *envGr!='\0' && Grading::parseMode(envGr, settings.gradingMode);
+    Log::i("render: grading = ", Grading::modeName(settings.gradingMode),
+           fromEnv ? " by OPENGOTHIC_GRADING" : " by [INTERNAL] grading");
+  }
+
+  // dialogue depth of field (graphics/dof.h): [INTERNAL] dof=dialog|off|on, OPENGOTHIC_DOF wins
+  settings.dofMode = Dof::Mode::Dialog;
+  {
+    const auto iniDof = ::Settings::getS("INTERNAL", "dof");
+    Dof::parseMode(iniDof, settings.dofMode);
+    const char* envDof = std::getenv("OPENGOTHIC_DOF");
+    const bool  fromEnv = envDof!=nullptr && *envDof!='\0' && Dof::parseMode(envDof, settings.dofMode);
+    Log::i("render: dof = ", Dof::modeName(settings.dofMode),
+           fromEnv ? " by OPENGOTHIC_DOF" : " by [INTERNAL] dof");
   }
 
   Log::i("render: ray query = ", int(Shaders::options().doRayQuery), ", meshlets = ", int(Shaders::options().doMeshShading),
@@ -1065,6 +1091,49 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
   prepBloodReady = bloodReady;
   prepShotNative = shotNative;
   prepInWater    = camera.isInWater();
+
+  // Dialogue Depth of Field state (0.000 ms during normal gameplay; smooth 0.25 s fade on enter/exit).
+  {
+    const auto dofMode = (benchDofMode>=0 && benchDofMode<=int32_t(Dof::Mode::On))
+                             ? Dof::Mode(benchDofMode)
+                             : settings.dofMode;
+    const bool wantDof = !prepInWater && !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr &&
+                         (dofMode==Dof::Mode::On || (dofMode==Dof::Mode::Dialog && camera.isDialog()));
+    const float targetBlend = wantDof ? 1.f : 0.f;
+    if(benchDofMode>=0 || dof.lastTick==0 || tickCount<dof.lastTick) {
+      dof.blend = targetBlend;
+      } else {
+      const float dtSec = std::min(float(tickCount - dof.lastTick) * 0.001f, 0.1f);
+      const float step  = dtSec / 0.25f;
+      if(dof.blend < targetBlend)
+        dof.blend = std::min(targetBlend, dof.blend + step);
+      else if(dof.blend > targetBlend)
+        dof.blend = std::max(targetBlend, dof.blend - step);
+      }
+    dof.lastTick        = tickCount;
+    dof.focusDistCm     = (benchDofMode>=0 && benchDofFocusCm > 10.f) ? benchDofFocusCm : camera.dialogFocusDist();
+    dof.strength        = (benchDofMode>=0) ? benchDofStrength : 1.f;
+    dof.activeThisFrame = (dof.blend > 0.002f);
+    }
+
+  // Color grading evaluated on CPU from sun elevation + underwater + dialogue blend; GPU tonemapping.frag
+  // blends smoothly toward warm indoor balance via live scene.fogSkyVis.
+  {
+    const auto gMode = (benchGradingMode>=0 && benchGradingMode<=int32_t(Grading::Mode::Vivid))
+                           ? Grading::Mode(benchGradingMode)
+                           : settings.gradingMode;
+    const float sunY = wview.mainLight().dir().y;
+    prepGrading = Grading::evaluate(gMode, sunY, 1.f, prepInWater, dof.blend);
+    if(gMode==Grading::Mode::Off || prepInWater)
+      prepIndoorWarmth = 0.f;
+    else if(gMode==Grading::Mode::Gothic)
+      prepIndoorWarmth = 0.06f;
+    else if(gMode==Grading::Mode::Vivid)
+      prepIndoorWarmth = 0.05f;
+    else
+      prepIndoorWarmth = 0.04f;
+    }
+
   prepareHistoryVerify();
   }
 
@@ -1271,14 +1340,18 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
 
   if(temporal.active) {
     // the frame of the swapchain's size from here on: bloom and tonemapping read temporal.output, or the history
-    // of our own resolve
+    // of our own resolve (or dof.output when dialogue DoF is active)
     if(temporal.taau) {
       drawTaau(cmd);
+      if(dof.activeThisFrame)
+        drawDof(cmd, wview, textureCast<const Texture2d&>(taa.history[taa.cur^1]), settings.taaSharpness);
       drawBloom(cmd, true);
       cmd.setDebugMarker("Tonemapping");
       drawTonemappingTaa(result, cmd, wview);
       } else {
       drawTemporalUpscale(cmd);
+      if(dof.activeThisFrame)
+        drawDof(cmd, wview, textureCast<const Texture2d&>(temporal.output), 0.f);
       drawBloom(cmd);
       cmd.setDebugMarker("Tonemapping");
       drawTonemappingTemporal(result, cmd, wview);
@@ -1297,6 +1370,11 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
                      tonemapTarget.size()==sceneLinear.size();
   if(taa.active)
     drawTaa(cmd, fused);
+  if(dof.activeThisFrame) {
+    const auto& srcHdr = fused ? textureCast<const Texture2d&>(taa.history[taa.cur^1])
+                               : textureCast<const Texture2d&>(sceneLinear);
+    drawDof(cmd, wview, srcHdr, fused ? settings.taaSharpness : 0.f);
+    }
   drawBloom(cmd, fused);
 
   if(fused) {

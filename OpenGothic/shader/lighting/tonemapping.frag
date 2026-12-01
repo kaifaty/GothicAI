@@ -128,7 +128,18 @@ void main() {
     // color += vec3(shift.r, 0, shift.b);
   }
 
-  color    = gameTonemap(color, push.settings);
+  const vec2 screenUv = (push.settings.gradeScreen.x > 0.0 && push.settings.gradeScreen.y > 0.0)
+                            ? (gl_FragCoord.xy * push.settings.gradeScreen.xy)
+                            : uv;
+  VideoSettings vs = push.settings;
+  const float indoorAmt = (1.0 - clamp(scene.fogSkyVis, 0.0, 1.0)) * 0.85;
+  if(indoorAmt > 0.001 && vs.gradeScreen.z > 0.0) {
+    const float w = vs.gradeScreen.z;
+    vs.gradeBalance.rgb    = mix(vs.gradeBalance.rgb,    vec3(1.0 + w, 1.0, 1.0 - w * 1.25), indoorAmt);
+    vs.gradeShadows.rgb    = mix(vs.gradeShadows.rgb,    vec3(1.0 - w * 0.8, 1.0 - w * 0.3, 1.0 + w * 0.7), indoorAmt);
+    vs.gradeHighlights.rgb = mix(vs.gradeHighlights.rgb, vec3(1.0 + w, 1.0, 1.0 - w * 1.4), indoorAmt);
+    }
+  color    = gameTonemap(color, vs, screenUv);
   color   += dither(gl_FragCoord.xy, TONEMAP_DITHER_TARGET_BITS); 
   outColor = vec4(color, 1.0);
   }

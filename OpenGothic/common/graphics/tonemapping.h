@@ -1,5 +1,7 @@
 #pragma once
 
+#include "grading.h"
+
 #include <Tempest/Vec>
 #include <algorithm>
 #include <cmath>
@@ -32,18 +34,22 @@ struct Look {
 constexpr Look AgxDefaultLook = {1.75f, 1.22f, 1.25f};
 constexpr Look AgxBaseLook    = {1.50f, 1.00f, 1.00f};
 
-// Matches VideoSettings in OpenGothic/shader/lighting/tonemapping.glsl (32 bytes, std140-aligned).
+// Matches VideoSettings in OpenGothic/shader/lighting/tonemapping.glsl (96 bytes, std140-aligned).
 struct VideoSettings {
-  float    brightness    = 0.f;
-  float    contrast      = 1.f;
-  float    gamma         = 1.f / 2.2f;
-  float    mulExposure   = 1.f;
-  uint32_t tonemapMode   = uint32_t(Mode::Agx);
-  float    agxExposure   = AgxDefaultLook.exposure;
-  float    agxPower      = AgxDefaultLook.power;
-  float    agxSaturation = AgxDefaultLook.saturation;
+  float         brightness      = 0.f;
+  float         contrast        = 1.f;
+  float         gamma           = 1.f / 2.2f;
+  float         mulExposure     = 1.f;
+  uint32_t      tonemapMode     = uint32_t(Mode::Agx);
+  float         agxExposure     = AgxDefaultLook.exposure;
+  float         agxPower        = AgxDefaultLook.power;
+  float         agxSaturation   = AgxDefaultLook.saturation;
+  Tempest::Vec4 gradeBalance    = {1.f, 1.f, 1.f, 0.f};   // rgb: white balance/gain, a: vibrance
+  Tempest::Vec4 gradeShadows    = {1.f, 1.f, 1.f, 0.22f}; // rgb: shadow tint, a: shadow pivot luma
+  Tempest::Vec4 gradeHighlights = {1.f, 1.f, 1.f, 0.f};   // rgb: highlight tint, a: vignette strength
+  Tempest::Vec4 gradeScreen     = {0.f, 0.f, 0.f, 0.f};   // xy: invScreenRes, zw: reserved
   };
-static_assert(sizeof(VideoSettings) == 32);
+static_assert(sizeof(VideoSettings) == 96);
 
 inline Look defaultLook(Mode m) {
   switch(m) {
@@ -203,18 +209,60 @@ inline Tempest::Vec3 pbrNeutralTonemap(Tempest::Vec3 color) {
     };
   }
 
-inline Tempest::Vec3 gameTonemap(Tempest::Vec3 color, const VideoSettings& s) {
+inline Tempest::Vec3 applyColorGradingPre(Tempest::Vec3 color, const VideoSettings& s) {
+  color = {color.x * s.gradeBalance.x, color.y * s.gradeBalance.y, color.z * s.gradeBalance.z};
+  const float luma  = 0.2126f*color.x + 0.7152f*color.y + 0.0722f*color.z;
+  const float pivot = std::max(s.gradeShadows.w, 0.01f);
+  const float shW   = 1.f - Grading::smoothstep(0.f, pivot, luma);
+  const float hiW   = Grading::smoothstep(pivot, pivot * 4.5f, luma);
+  auto tintC = [](float sh, float hi, float sw, float hw) {
+    return (1.f + (sh - 1.f)*sw) * (1.f + (hi - 1.f)*hw);
+    };
+  color = {
+    color.x * tintC(s.gradeShadows.x, s.gradeHighlights.x, shW, hiW),
+    color.y * tintC(s.gradeShadows.y, s.gradeHighlights.y, shW, hiW),
+    color.z * tintC(s.gradeShadows.z, s.gradeHighlights.z, shW, hiW),
+    };
+  const float vib = s.gradeBalance.w;
+  if(vib!=0.f) {
+    const float mx  = std::max({color.x, color.y, color.z});
+    const float mn  = std::min({color.x, color.y, color.z});
+    const float sat = mx>1e-5f ? (mx - mn)/mx : 0.f;
+    const float l2  = 0.2126f*color.x + 0.7152f*color.y + 0.0722f*color.z;
+    const float fac = 1.f + vib*(1.f - sat);
+    color = {
+      std::max(l2 + (color.x - l2)*fac, 0.f),
+      std::max(l2 + (color.y - l2)*fac, 0.f),
+      std::max(l2 + (color.z - l2)*fac, 0.f),
+      };
+    }
+  return color;
+  }
+
+inline Tempest::Vec3 applyVignette(Tempest::Vec3 color, Tempest::Vec2 uv, float strength) {
+  if(strength<=0.f)
+    return color;
+  const float dx = (uv.x - 0.5f) * 1.41421356f;
+  const float dy = (uv.y - 0.5f) * 1.41421356f;
+  const float r2 = dx*dx + dy*dy;
+  const float v  = std::max(1.f - strength * Grading::smoothstep(0.25f, 1.35f, r2), 0.f);
+  return {color.x * v, color.y * v, color.z * v};
+  }
+
+inline Tempest::Vec3 gameTonemap(Tempest::Vec3 color, const VideoSettings& s, Tempest::Vec2 screenUv = {0.5f, 0.5f}) {
   color = {
     std::max(0.f, color.x*s.mulExposure + s.brightness) * s.contrast,
     std::max(0.f, color.y*s.mulExposure + s.brightness) * s.contrast,
     std::max(0.f, color.z*s.mulExposure + s.brightness) * s.contrast,
     };
+  color = applyColorGradingPre(color, s);
   if(s.tonemapMode==uint32_t(Mode::Agx) || s.tonemapMode==uint32_t(Mode::AgxBase))
     color = agxTonemap(color, s.agxExposure, s.agxPower, s.agxSaturation);
   else if(s.tonemapMode==uint32_t(Mode::PbrNeutral))
     color = pbrNeutralTonemap(color);
   else
     color = acesTonemap(color);
+  color = applyVignette(color, screenUv, s.gradeHighlights.w);
   return {
     std::pow(std::max(color.x, 0.f), s.gamma),
     std::pow(std::max(color.y, 0.f), s.gamma),
