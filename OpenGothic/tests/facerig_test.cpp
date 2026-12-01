@@ -2797,6 +2797,114 @@ void headNodCases() {
   TalkGestures::setParam("Nod",0);
   }
 
+void correctiveAndWrinkleCases() {
+  GltfHeadMesh head = makeHead();
+  head.targets.push_back({"mouthClose",             {{0,{0,1,0},{}}}});
+  head.targets.push_back({"corr_jawOpen_mouthClose",{{3,{0,2,0},{}}}});
+  head.targets.push_back({"corr_smile_squint",      {{3,{2,0,0},{}}}});
+  const size_t tJaw   = 0;
+  const size_t tClose = head.targets.size()-3;
+  const size_t tCorr1 = head.targets.size()-2;
+  const size_t tCorr2 = head.targets.size()-1;
+
+  const char* json = R"({
+    "version": 1,
+    "mouth": ["mouth", "jaw", "viseme_"],
+    "anims": {
+      "S_COMBO": {
+        "layer": 1, "blend_in_ms": 0, "blend_out_ms": 0, "duration_ms": 1000, "frame_ms": 100,
+        "frames": [{"jawOpen": 0.8, "mouthClose": 0.5, "mouthSmileLeft": 0.8, "eyeSquintLeft": 0.6, "browDown": 0.9, "browUpLeft": 0.7}]
+      },
+      "S_SINGLE": {
+        "layer": 1, "blend_in_ms": 0, "blend_out_ms": 0, "duration_ms": 1000, "frame_ms": 100,
+        "frames": [{"jawOpen": 0.8}]
+      }
+    },
+    "correctives": [
+      {"target": "corr_jawOpen_mouthClose", "drivers": ["jawOpen", "mouthClose"], "mode": "mul", "weight": 1.0},
+      {"target": "corr_smile_squint", "drivers": ["mouthSmileLeft", "eyeSquintLeft"], "mode": "min", "weight": 1.5, "threshold": 0.2}
+    ],
+    "wrinkle_zones": [
+      {"name": "forehead",   "drivers": {"browUpLeft": 0.8, "browUpRight": 0.8}},
+      {"name": "glabella",   "drivers": {"browDown": 1.2}},
+      {"name": "eyes",       "drivers": {"eyeSquintLeft": 0.75}},
+      {"name": "nasolabial", "drivers": {"mouthSmileLeft": 0.5, "mouthSmileRight": 0.5}}
+    ]
+  })";
+
+  const auto profile = FaceProfile::parse(json,head);
+  require(profile->correctives.size()==2 && profile->wrinkleZones.size()==4,
+          "correctives and wrinkle_zones parsed");
+
+  FaceRig rig;
+  rig.setup(&head,profile.get());
+  rig.startAnim("S_SINGLE",1.f,1000,0);
+  require(rig.update(0)==FaceRig::Result::Deformed,"single driver deforms");
+  require(close(rig.weights()[tJaw],0.8f) && close(rig.weights()[tClose],0.f) && close(rig.weights()[tCorr1],0.f),
+          "mul corrective stays 0 when one driver is inactive");
+  require(close(rig.wrinkleWeights().x,0.f) && close(rig.wrinkleWeights().y,0.f),
+          "wrinkles stay 0 when wrinkle drivers are inactive");
+
+  rig.startAnim("S_COMBO",1.f,2000,100);
+  require(rig.update(100)==FaceRig::Result::Deformed,"combo deforms");
+  require(close(rig.weights()[tCorr1],0.4f),"mul corrective: 0.8 * 0.5 == 0.4");
+  require(close(rig.weights()[tCorr2],0.75f),"min corrective with threshold: (0.6-0.2)/0.8 * 1.5 == 0.75");
+
+  const auto wr = rig.wrinkleWeights();
+  require(close(wr.x,0.56f),"forehead wrinkle: 0.7 * 0.8 == 0.56");
+  require(close(wr.y,1.0f), "glabella wrinkle clamped to 1.0: 0.9 * 1.2 -> 1.0");
+  require(close(wr.z,0.45f),"eyes wrinkle: 0.6 * 0.75 == 0.45");
+  require(close(wr.w,0.40f),"nasolabial wrinkle: 0.8 * 0.5 == 0.40");
+
+  FaceRig::Probe p;
+  rig.probe(p,100);
+  require(close(p.wrinkles.x,wr.x) && close(p.wrinkles.y,wr.y) &&
+          close(p.wrinkles.z,wr.z) && close(p.wrinkles.w,wr.w),
+          "probe exposes wrinkle weights");
+
+  // Rest resets wrinkles to zero.
+  require(rig.update(3000)==FaceRig::Result::Rest,"returns to rest");
+  const auto wr0 = rig.wrinkleWeights();
+  require(close(wr0.x,0.f) && close(wr0.y,0.f) && close(wr0.z,0.f) && close(wr0.w,0.f),
+          "rest clears wrinkle weights");
+
+  // Validation rejections.
+  const std::vector<std::pair<const char*,const char*>> bad = {
+    {R"({"version":1,"mouth":["mouth"],"anims":{"A":{"layer":0,"blend_in_ms":0,"blend_out_ms":0,"duration_ms":100,"frame_ms":100,"frames":[{"jawOpen":1}]}},
+         "correctives":[{"target":"corr_jawOpen_mouthClose","drivers":["jawOpen"]}]})",
+     "at least 2 targets"},
+    {R"({"version":1,"mouth":["mouth"],"anims":{"A":{"layer":0,"blend_in_ms":0,"blend_out_ms":0,"duration_ms":100,"frame_ms":100,"frames":[{"jawOpen":1}]}},
+         "correctives":[{"target":"jawOpen","drivers":["jawOpen","mouthClose"]}]})",
+     "cannot drive itself"},
+    {R"({"version":1,"mouth":["mouth"],"anims":{"A":{"layer":0,"blend_in_ms":0,"blend_out_ms":0,"duration_ms":100,"frame_ms":100,"frames":[{"jawOpen":1}]}},
+         "correctives":[{"target":"corr_jawOpen_mouthClose","drivers":["jawOpen","mouthClose"],"mode":"sum"}]})",
+     "mode must be"},
+    {R"({"version":1,"mouth":["mouth"],"anims":{"A":{"layer":0,"blend_in_ms":0,"blend_out_ms":0,"duration_ms":100,"frame_ms":100,"frames":[{"jawOpen":1}]}},
+         "correctives":[{"target":"corr_jawOpen_mouthClose","drivers":["jawOpen","mouthClose"],"threshold":1.0}]})",
+     "threshold must be"},
+    {R"({"version":1,"mouth":["mouth"],"anims":{"A":{"layer":0,"blend_in_ms":0,"blend_out_ms":0,"duration_ms":100,"frame_ms":100,"frames":[{"jawOpen":1}]}},
+         "wrinkle_zones":[{"name":"a","drivers":{"jawOpen":1}},{"name":"b","drivers":{"jawOpen":1}},{"name":"c","drivers":{"jawOpen":1}},{"name":"d","drivers":{"jawOpen":1}},{"name":"e","drivers":{"jawOpen":1}}]})",
+     "at most 4 zones"},
+    {R"({"version":1,"mouth":["mouth"],"anims":{"A":{"layer":0,"blend_in_ms":0,"blend_out_ms":0,"duration_ms":100,"frame_ms":100,"frames":[{"jawOpen":1}]}},
+         "wrinkle_zones":[{"name":"a","drivers":{"jawOpen":1}},{"name":"a","drivers":{"browDown":1}}]})",
+     "duplicate zone"},
+    {R"({"version":1,"mouth":["mouth"],"anims":{"A":{"layer":0,"blend_in_ms":0,"blend_out_ms":0,"duration_ms":100,"frame_ms":100,"frames":[{"jawOpen":1}]}},
+         "wrinkle_zones":[{"name":"a","drivers":{"jawOpen":0}}]})",
+     "weight must be > 0"},
+    };
+  for(const auto& [src,expect]:bad) {
+    bool threw = false;
+    try {
+      (void)FaceProfile::parse(src,head);
+      }
+    catch(const std::runtime_error& e) {
+      threw = std::string_view(e.what()).find(expect)!=std::string_view::npos;
+      require(threw,std::string("unexpected rejection: ")+e.what()+" (wanted "+expect+")");
+      }
+    require(threw,std::string("expected rejection: ")+expect);
+    }
+  }
+
 int main() {
   try {
     const auto head    = makeHead();
@@ -2823,6 +2931,7 @@ int main() {
     easeOutCases();
     smoothSwitchCases();
     gesturePickCases();
+    correctiveAndWrinkleCases();
     }
   catch(const std::exception& e) {
     std::cerr << "facerig test: FAIL: " << e.what() << " (after " << assertions << " checks)\n";

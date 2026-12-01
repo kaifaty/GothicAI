@@ -1023,7 +1023,8 @@ int main() {
     const std::map<std::string,std::string> broken = {
       {"BAD_BONE",   "bone \"knee_l\" is not in skeleton \"LEG.MDH\""},
       {"BAD_SOURCE", "source \"BIP01 R THIGH\" is not in skeleton \"SRC.MDH\""},
-      {"BAD_BIG",    "97 bones in \"BIG.MDH\", more than 96"},
+      {"BAD_BIG",    std::to_string(Resources::MAX_NUM_SKELETAL_NODES+1)+" bones in \"BIG.MDH\", more than "+
+                     std::to_string(Resources::MAX_NUM_SKELETAL_NODES)},
       {"BAD_RECORD", "no skeleton record \"NONE.MDH\""},
       {"BAD_TWIST",  "the twist bone \"fore\" has children"},
       {"BAD_RHYTHM", "the arm \"upper\" has no source"},
@@ -1090,6 +1091,37 @@ int main() {
     messages.clear();
     index.read(std::filesystem::temp_directory_path()/"gothic-render-rig-test-none"/"render-rigs.json");
     require(messages.empty() && index.size()==0 && index.rig("LEG")==nullptr,"no file - no rigs and no messages");
+
+    // (g) full 255-bone skeleton (UE5 Manny + twists + sockets + cape) builds and solves cleanly
+    static_assert(Resources::MAX_NUM_SKELETAL_NODES == 255);
+    {
+      std::vector<Joint> maxJoints;
+      maxJoints.reserve(Resources::MAX_NUM_SKELETAL_NODES);
+      maxJoints.push_back({"pelvis", -1, {0, 100, 0}});
+      for(int i=1; i<int(Resources::MAX_NUM_SKELETAL_NODES); ++i)
+        maxJoints.push_back({"b"+std::to_string(i), i-1, {0, 100.f+float(i), 0}});
+      const Skel maxSkel(maxJoints);
+
+      RenderRigSpec maxSpec;
+      maxSpec.name       = "MAX_255";
+      maxSpec.skeleton   = "MAX_255.MDH";
+      maxSpec.source     = "SRC.MDH";
+      maxSpec.rootBone   = "pelvis";
+      maxSpec.rootSource = "BIP01 PELVIS";
+      maxSpec.bones.push_back({"pelvis", "BIP01 PELVIS", IkMath::Quat()});
+      for(int i=1; i<int(Resources::MAX_NUM_SKELETAL_NODES); ++i)
+        maxSpec.bones.push_back({"b"+std::to_string(i), "", IkMath::Quat()});
+      auto maxRig = RenderRig::build(maxSpec, maxSkel.hierarchy(), source.hierarchy());
+      require(maxRig!=nullptr && maxRig->bones()==Resources::MAX_NUM_SKELETAL_NODES,
+              "255-bone rig must build cleanly");
+
+      std::vector<Matrix4x4> outMax(Resources::MAX_NUM_SKELETAL_NODES);
+      require(maxRig->solve(source.world.data(), source.world.size(), outMax.data()),
+              "255-bone rig must solve");
+      const Vec3 tip = position(outMax[Resources::MAX_NUM_SKELETAL_NODES - 1]);
+      require(distance(tip, Vec3(0.f, 100.f + float(Resources::MAX_NUM_SKELETAL_NODES - 1), 0.f)) <= 1e-2,
+              "255-bone rig last bone position matches bind chain");
+    }
 
     std::cout << "render rig test: " << assertions << " assertions passed (worst repeat " << worst << ", "
               << reached << " legs reached, " << stretched << " stretched)\n";

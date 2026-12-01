@@ -211,11 +211,18 @@
 
 ---
 
-## 7. Принятые решения (2026-11-30)
+## 7. Принятые решения (2026-11-30, уточнены 2026-12-01)
 
-1. **Единый скелет персонажей для standalone-игр:** принят открытый риг из [`character-tool`](../../../character-tool/README.md) (MPFB 2 + базовые открытые анимации) как стандарт `engine-core`.
-2. **Единый стор и лаунчер:** самостоятельные игры (`kind = "game"`) публикуются в том же GitHub Mod Store с переключением профиля запуска в лаунчере.
-3. **Порядок:** последовательный старт с **Phase R0**.
+1. **Трёхслойная архитектура скелетов и лимит 255 костей (уточнено 2026-12-01 после исследования скелетов):**
+   - **Движок (`platform`/`rpg`):** не привязывается жёстко к именам MPFB 2; стандарт движка — слой ролей **`SkeletonProfile` / `BoneRole`** (по модели VRM 1.0 / Godot `SkeletonProfileHumanoid`: 15 обязательных + опциональные роли) + нативная загрузка **`glTF 2.0 skins + animations`**. Это сохраняет 100% совместимость с `BIP01` (Gothic II, P30, Ragdoll), открывает движок для любых внешних `.glb` (Blender, Quaternius, Mixamo, UE, VRM) и покрывает не-гуманоидов (звери, орки, монстры).
+   - **Лимит палитры скелета:** поднят с `96` до **`255` костей** (`Resources::MAX_NUM_SKELETAL_NODES = 255`, естественный потолок `uint8_t boneId[4]` в `VertexA` без изменения формата вершин/GPU SSBO и с сохранением обратной совместимости сейвов `ragdollsave`). Снимает потолок для UE5 Manny (~89 костей + гнёзда/плащи), SOMA + twist и сложных монстров.
+   - **Дефолтный гуманоид `engine-core` и реалистичные люди:** каноническая UE4/MPFB-совместимая иерархия (53 базовых + 12 twist = 65 костей, A-поза, `root` на земле, выпрямленный позвоночник и ровное колено). Для реалистичных NPC, одежды и голов остаётся MPFB 2 + [`character-tool`](../../../character-tool/README.md) (CC0); для базового набора анимаций `engine-core` — CC0 Quaternius UAL 2 + Kimodo SOMA → канонический гуманоид.
+2. **Лицевая анимация — подход 2: ARKit 52 + Combo Correctives + Wrinkle Maps (принято 2026-12-01):**
+   - Голова остаётся отдельным мешем (`GltfHeadMesh` + `FaceRig`, **0 костей из лимита скелета тела**, нативная совместимость с Audio2Face v3.0 и LAM Audio2Expression).
+   - Поверх 52 базовых форм ARKit добавляются **комбинационные корректирующие формы** (`correctives`: `mul`/`min`, `weight`, `threshold`, устраняют линейную ломку губ в комбинациях `jawOpen + mouthClose/Pucker/Smile`) и **динамические каналы морщин кожи** (`wrinkle_zones`: до 4 каналов в `Tempest::Vec4` — лоб, межбровье, глаза, носогубки — для смешивания wrinkle-карт нормалей в шейдере кожи).
+   - Для зверей и монстров в standalone-играх достаточно 2–6 обычных костей челюсти/глаз внутри их скелета (в пределах 255 костей).
+3. **Единый стор и лаунчер:** самостоятельные игры (`kind = "game"`) публикуются в том же GitHub Mod Store с переключением профиля запуска в лаунчере.
+4. **Порядок:** последовательный старт с **Phase R0** (R0–R4 и шаг 1 R5 выполнены; далее R5 — `255` костей + `FaceRig` correctives/wrinkle channels → `glTF 2.0 skins/animations` + `BoneRole` → шейдер wrinkle maps).
 
 ---
 
@@ -276,3 +283,12 @@
     - macOS Clang + Apple Metal: `python3 scripts/check_ashvale_visual.py` (полный цикл со свежим стейджингом: **9/9 кадров `ALL PASSED`, детерминированные SHA-256**, визуальный осмотр всех кадров), `gothic-standalone-game-contract` (**ALL PASSED**), `gothic-modkit-v2-contract` (**ALL PASSED**), `gothic-ashvale-demo-contract` (**ALL PASSED**), `engine-platform-link` (25 объектов), `engine-rpg-link` (26 объектов), `EngineLayerGuard`, `ZenKitGuard`, живой e2e Gothic II `SCENARIO=load_rewind` (**4/4 `done`**).
     - Ryzen Linux GCC 15 (`scripts/gq quick`): полная сборка `Gothic2Notr` + `engine-platform-link` + `engine-rpg-link` + `gothic-ashvale-demo-contract`, прогон `gothic-ashvale-demo-contract` под `env -i HOME=<empty> strace -f -e trace=file` (**`ALL PASSED`, 738 системных вызовов, `forbidden=0`**).
     - Python и гарды: `launcher/core/tests/{test_catalog,test_mods}.py` (17/17), `scripts/tests/{test_body_live_bench_contract,test_check,test_debt,test_engine_layer_guard,test_engine_layers,test_gothic_mod}.py` (175/175), `engine_layers.py check` (0 новых нарушений), `debt.py check` (0 роста), `large_files.py check` (0 нарушений).
+- **2026-12-01 — Phase R5 шаг 2 выполнен (лимит 255 костей скелета + `FaceRig` `correctives`/`wrinkle_zones` + фиксация 3-слойной архитектуры скелетов и подхода 2 по лицу):**
+  - Поднят предел скелета `Resources::MAX_NUM_SKELETAL_NODES` с `96` до **`255`** ([`resources.h`](../../../OpenGothic/common/resources.h), [`materials_common.glsl`](../../../OpenGothic/shader/materials/materials_common.glsl)): задействован естественный потолок `uint8_t boneId[4]` в `VertexA` без изменения формата вершин, SSBO `instanceMem` и обратной совместимости сейвов `ragdollsave`.
+  - В [`FaceProfile`/`FaceRig`](../../../OpenGothic/common/graphics/mesh/facerig.h) реализована первая часть подхода 2 для мимики: опциональный раздел `correctives` (combo-формы `mul`/`min` с `weight` и `threshold`, применяемые после базового сложения/клампа ARKit-слоёв) и опциональный раздел `wrinkle_zones` (до 4 нормализованных каналов интенсивности морщин в `Tempest::Vec4`, доступных через `FaceRig::wrinkleWeights()` и `FaceRig::Probe::wrinkles` с обнулением в покое).
+  - Зафиксированы архитектурные решения в разделе 7, [`reports/engine/2026-11-modern-skeleton/README.md`](../2026-11-modern-skeleton/README.md) и [`docs/own-content-characters.md`](../../../docs/own-content-characters.md).
+  - Расширены тесты [`facerig_test.cpp`](../../../OpenGothic/tests/facerig_test.cpp) (`correctiveAndWrinkleCases`) и [`render_rig_test.cpp`](../../../OpenGothic/tests/render_rig_test.cpp) (построение и `solve` полного 255-костного рига + отказ на 256 костях).
+  - Проверки приёмки:
+    - macOS Clang + Apple Metal: `gothic-facerig-test` (**1 762 checks passed**), `gothic-render-rig-test` (**35 233 assertions passed**), `gothic-ragdoll-save-contract` (**passed**), `engine-platform-link`, `engine-rpg-link`, `Gothic2Notr`, `scripts/check_ashvale_visual.py` (**9/9 `ALL PASSED`**), живой e2e Gothic II `SCENARIO=load_rewind` (**4/4 `done`**).
+    - Ryzen Linux GCC 15 (`scripts/gq quick` + `scripts/island.sh`): `scripts/island.sh` (**`passed: true`, 835 проверок, 1 488 путей под `strace`, `forbidden_paths: []`**), `engine-platform-link` (25), `engine-rpg-link` (26), `gothic-facerig-test` (**1 762 passed**), `gothic-render-rig-test` (**35 220 passed**), `gothic-ragdoll-save-contract` (**passed**).
+    - Гарды: `debt.py check` (0 роста), `large_files.py check` (0 нарушений), `engine_layers.py check` (0 новых нарушений).
