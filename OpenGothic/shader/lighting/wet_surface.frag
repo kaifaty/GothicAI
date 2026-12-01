@@ -83,10 +83,13 @@ vec3 reconstructGeomNormal(ivec2 px, ivec2 res, vec3 pC, float linZ, vec3 viewV,
   }
 
 #if defined(RAY_QUERY)
+// Trace strictly against CM_Opaque (solid roofs, walls, ceilings, archways, market stall roofs/awnings, crates):
+// CM_Transparent holds alpha-tested tree leaf billboards & bushes which gl_RayFlagsOpaqueEXT would turn into
+// solid rectangular rain-shadow blocks on streets underneath trees.
 bool raySkyOpen(vec3 origin, vec3 dir) {
   const uint flags = gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT;
   rayQueryEXT rq;
-  rayQueryInitializeEXT(rq, topLevelAS, flags, CM_Opaque | CM_Transparent, origin, 2.0, dir, 4500.0);
+  rayQueryInitializeEXT(rq, topLevelAS, flags, CM_Opaque, origin, 2.0, dir, 4500.0);
   while(rayQueryProceedEXT(rq)) {}
   return rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT;
   }
@@ -99,29 +102,27 @@ bool isElevatedPropOrCanopy(vec3 worldPos) {
     return false;
   const uint flags = gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT;
   rayQueryEXT rq;
-  rayQueryInitializeEXT(rq, topLevelAS, flags, CM_Opaque | CM_Transparent,
+  rayQueryInitializeEXT(rq, topLevelAS, flags, CM_Opaque,
                         worldPos - vec3(0.0, 10.0, 0.0), 2.0, vec3(0.0, -1.0, 0.0), 340.0);
   while(rayQueryProceedEXT(rq)) {}
   return rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionNoneEXT;
   }
 
-// 2-tap vertical rain-shelter occlusion against TLAS: guarantees 100% dry floors inside houses, caves,
-// under roofs, bridges & market stalls, with a natural ~20 cm soft rain-drip band along roof eaves.
+// 2-tap world-warped vertical rain-shelter occlusion against solid CM_Opaque geometry:
+// guarantees 100% dry interiors/under-roofs with an organic wind-warped drip eave and zero warp divergence.
 float computeRainExposure(vec3 worldPos, vec3 geomN, ivec2 px) {
   if((push.flags & WetFlagHasRt) == 0u)
     return smoothstep(0.05, 0.35, scene.fogSkyVis);
 
-  const vec3 origin = worldPos + geomN * 6.0;
-  // Slightly tilted center ray (2 deg) avoids grazing perfectly coplanar vertical wall edges.
-  const vec3 dir0   = normalize(vec3(0.018, 1.0, -0.014));
-  const bool open0  = raySkyOpen(origin, dir0);
+  const vec2  posM  = worldPos.xz * 0.01;
+  const vec2  warp  = (vec2(wetValueNoise(posM * 1.85 + vec2(3.1, -5.7)),
+                            wetValueNoise(posM * 1.85 + vec2(-7.4, 9.2))) - vec2(0.5)) * 28.0;
+  const vec3  base  = worldPos + geomN * 6.0 + vec3(warp.x, 0.0, warp.y);
+  const vec3  dir0  = normalize(vec3(0.016, 1.0, -0.013));
 
-  // Second ray offset in a small world-space drip ring (~18 cm) softens roof-eave drip boundaries cleanly.
-  const float ang   = interleavedGradientNoise(vec2(px) + 5.588238 * float(scene.taaFrame & 31u)) * (2.0 * M_PI);
-  const vec3  off   = vec3(cos(ang), 0.0, sin(ang)) * 18.0;
-  const bool  open1 = raySkyOpen(origin + off, dir0);
-
-  return (open0 ? 0.5 : 0.0) + (open1 ? 0.5 : 0.0);
+  const bool  o0 = raySkyOpen(base + vec3( 16.0, 0.0,  16.0), dir0);
+  const bool  o1 = raySkyOpen(base + vec3(-16.0, 0.0, -16.0), dir0);
+  return (o0 ? 0.5 : 0.0) + (o1 ? 0.5 : 0.0);
   }
 #else
 float computeRainExposure(vec3 worldPos, vec3 geomN, ivec2 px) {
@@ -204,25 +205,30 @@ void main() {
 #endif
 
   // 1. Porous albedo darkening (deeper in soaked puddles & capillary rim; preserves hue & deepens wet stone chroma).
-  const float darkStrength = clamp(max(localWet * 0.95, puddle * 1.25), 0.0, 1.0);
+  const float darkStrength = clamp(max(localWet * 0.85, puddle * 1.15), 0.0, 1.0);
   outDiffuse.rgb = wetPorousAlbedo(diff.rgb, baseR, baseMet, darkStrength);
 
-  // 2. Roughness drop: damp surfaces -> 0.30..0.46 (natural wet sheen without plastic cloth awnings),
-  //    standing puddles -> 0.025 (crisp mirror RT SurfaceRefl reflections of Khorinis buildings, sky & lanterns).
-  const float dampTarget  = mix(0.46, 0.30, streaks * 0.55 + 0.45 * localWet);
-  const float dampRough   = mix(baseR, min(baseR, dampTarget), localWet * 0.88);
-  const float puddleRough = 0.025;
-  const float finalRough  = clamp(mix(dampRough, puddleRough, puddle), 0.025, 1.0);
+  // 2. Roughness drop:
+  //    - Damp non-puddle surfaces (walls, wet cobble crowns, wooden barrels/crates) stay in 0.46..0.54,
+  //      giving realistic GGX sun/lantern sheen + GI probe specular WITHOUT triggering mirror RT SurfaceRefl
+  //      (which starts below 0.45 and would make wet barrels/wood look lacquered/plastic).
+  //    - Standing puddles use a crisp physical water meniscus (smoothstep 0.18..0.48) snapping to roughness 0.022
+  //      so lantern & building reflections stay razor-sharp without blurry intermediate orange plastic halos.
+  const float dampTarget   = mix(0.54, 0.46, streaks * 0.55 + 0.45 * localWet);
+  const float dampRough    = mix(baseR, min(baseR, dampTarget), localWet * 0.88);
+  const float waterSurface = smoothstep(0.18, 0.48, puddle);
+  const float puddleRough  = 0.022;
+  const float finalRough   = clamp(mix(dampRough, puddleRough, waterSurface), 0.022, 1.0);
 
   // 3. Normal flattening in puddles + animated concentric raindrop ripples.
   vec3 finalN = shadeN;
-  if(puddle > 0.01) {
+  if(puddle > 0.05) {
     const vec2 rippleGrad = wetRainRipples(worldP.xz, push.timeSec, push.rippleIntensity, camDist);
     const vec3 puddleN    = normalize(vec3(rippleGrad.x, 1.0, rippleGrad.y));
-    finalN = normalize(mix(shadeN, puddleN, smoothstep(0.0, 0.85, puddle) * 0.96));
+    finalN = normalize(mix(shadeN, puddleN, smoothstep(0.14, 0.46, puddle) * 0.98));
     }
   outNormal = encodeNormal(finalN);
 
-  // 4. Write ORM (mark orm.a = 1.0 on wet pixels so SurfaceRefl & PBR GGX engage even without materials.json).
+  // 4. Write ORM (mark orm.a = 1.0 on wet pixels so PBR GGX & RT SurfaceRefl engage even without materials.json).
   outOrm = vec4(baseAo, finalRough, baseMet, (ownMat || localWet > 0.04 || puddle > 0.02) ? 1.0 : 0.0);
   }
