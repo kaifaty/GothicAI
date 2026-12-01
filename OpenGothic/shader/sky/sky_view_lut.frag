@@ -24,7 +24,9 @@ vec3 raymarchScattering(vec3 pos, vec3 rayDir, vec3 sunDir, float tMax) {
 
   const float phaseMie      = miePhase(cosTheta);
   const float phaseRayleigh = rayleighPhase(-cosTheta);
-  const float clouds        = textureLod(cloudsLUT, vec2(scene.isNight,0), 0).a;
+  const float baseClouds    = textureLod(cloudsLUT, vec2(scene.isNight,0), 0).a;
+  const float storm         = scene.cloudParams.z * scene.cloudParams.w;
+  const float clouds        = clamp(mix(baseClouds, max(baseClouds, 0.24), storm), 0.0, 0.50);
 
   vec3  scatteredLight = vec3(0.0);
   vec3  transmittance  = vec3(1.0);
@@ -90,6 +92,12 @@ void main() {
   float tMax        = (groundDist < 0.0) ? atmoDist : groundDist;
 
   vec3  sun  = raymarchScattering(viewPos, rayDir, sunDir, tMax);
+  const float storm = scene.cloudParams.z * scene.cloudParams.w;
+  if(storm > 0.001) {
+    // Overcast storm deck filters and cools atmospheric sky scattering so horizon mist matches storm clouds.
+    const float sunLum = dot(sun, vec3(0.2126, 0.7152, 0.0722));
+    sun = mix(sun, vec3(sunLum) * vec3(0.92, 0.96, 1.03), storm * 0.55) * mix(1.0, 0.65, storm);
+    }
   vec3  moon = raymarchScattering(viewPos, rayDir, normalize(vec3(-1,1,0)), tMax) * scene.isNight * (moonInt);
   outColor = finiteOrZero(vec4(sun+moon, 1.0));
   }

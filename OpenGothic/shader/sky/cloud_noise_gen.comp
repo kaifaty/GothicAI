@@ -1,0 +1,216 @@
+#version 450
+
+#extension GL_EXT_control_flow_attributes : enable
+#extension GL_GOOGLE_include_directive    : enable
+
+// One-time procedural tileable noise generator for volumetric 3D clouds
+// (reports/render-features/2026-12-01-volumetric-clouds/README.md).
+// Compiled into three compute shaders:
+//   -DGEN_SHAPE   : 128x128x128 RGBA8 (R: Perlin-Worley base shape, GBA: 3 Worley FBM octaves)
+//   -DGEN_DETAIL  : 32x32x32    RGBA8 (RGB: 3 high-frequency Worley octaves for edge erosion)
+//   -DGEN_WEATHER : 256x256     RGBA8 (R: macro coverage, G: cloud type, B: soft ground-shadow density, A: cirrus)
+
+#if defined(GEN_WEATHER)
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(binding = 0, rgba8) uniform writeonly image2D outTex;
+#else
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(binding = 0, rgba8) uniform writeonly image3D outTex;
+#endif
+
+float remap(float v, float lo0, float hi0, float lo1, float hi1) {
+  return lo1 + (v - lo0) * (hi1 - lo1) / max(hi0 - lo0, 1e-5);
+  }
+
+vec3 hash33(vec3 p) {
+  p = vec3(dot(p, vec3(127.1, 311.7,  74.7)),
+           dot(p, vec3(269.5, 183.3, 246.1)),
+           dot(p, vec3(113.5, 271.9, 124.6)));
+  return fract(sin(p) * 43758.5453123);
+  }
+
+vec2 hash22(vec2 p) {
+  p = vec2(dot(p, vec2(127.1, 311.7)),
+           dot(p, vec2(269.5, 183.3)));
+  return fract(sin(p) * 43758.5453123);
+  }
+
+// Periodic 3D gradient Perlin noise in [0..1]
+float perlin3D(vec3 uvw, float period) {
+  vec3 p  = uvw * period;
+  vec3 i0 = floor(p);
+  vec3 f  = fract(p);
+  vec3 u  = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+  float n000 = dot(hash33(mod(i0 + vec3(0,0,0), period)) * 2.0 - 1.0, f - vec3(0,0,0));
+  float n100 = dot(hash33(mod(i0 + vec3(1,0,0), period)) * 2.0 - 1.0, f - vec3(1,0,0));
+  float n010 = dot(hash33(mod(i0 + vec3(0,1,0), period)) * 2.0 - 1.0, f - vec3(0,1,0));
+  float n110 = dot(hash33(mod(i0 + vec3(1,1,0), period)) * 2.0 - 1.0, f - vec3(1,1,0));
+  float n001 = dot(hash33(mod(i0 + vec3(0,0,1), period)) * 2.0 - 1.0, f - vec3(0,0,1));
+  float n101 = dot(hash33(mod(i0 + vec3(1,0,1), period)) * 2.0 - 1.0, f - vec3(1,0,1));
+  float n011 = dot(hash33(mod(i0 + vec3(0,1,1), period)) * 2.0 - 1.0, f - vec3(0,1,1));
+  float n111 = dot(hash33(mod(i0 + vec3(1,1,1), period)) * 2.0 - 1.0, f - vec3(1,1,1));
+
+  float nx00 = mix(n000, n100, u.x);
+  float nx10 = mix(n010, n110, u.x);
+  float nx01 = mix(n001, n101, u.x);
+  float nx11 = mix(n011, n111, u.x);
+  float nxy0 = mix(nx00, nx10, u.y);
+  float nxy1 = mix(nx01, nx11, u.y);
+  return clamp(mix(nxy0, nxy1, u.z) * 0.5 + 0.5, 0.0, 1.0);
+  }
+
+float perlinFbm3D(vec3 uvw, float baseFreq, int octaves) {
+  float sum  = 0.0;
+  float amp  = 0.5;
+  float norm = 0.0;
+  float freq = baseFreq;
+  for(int i = 0; i < octaves; ++i) {
+    sum  += amp * perlin3D(uvw, freq);
+    norm += amp;
+    freq *= 2.0;
+    amp  *= 0.5;
+    }
+  return sum / norm;
+  }
+
+// Periodic 3D inverted Worley cellular noise in [0..1] (1 at cell centers -> puffy cumulus billows)
+float worley3D(vec3 uvw, float period) {
+  vec3  p     = uvw * period;
+  vec3  cell  = floor(p);
+  vec3  frac  = fract(p);
+  float minD2 = 10.0;
+
+  for(int z = -1; z <= 1; ++z) {
+    for(int y = -1; y <= 1; ++y) {
+      for(int x = -1; x <= 1; ++x) {
+        vec3 nb  = vec3(float(x), float(y), float(z));
+        vec3 cid = mod(cell + nb, period);
+        vec3 rnd = hash33(cid);
+        vec3 d   = nb + rnd - frac;
+        minD2    = min(minD2, dot(d, d));
+        }
+      }
+    }
+  return clamp(1.0 - sqrt(minD2), 0.0, 1.0);
+  }
+
+float worleyFbm3D(vec3 uvw, float freq) {
+  float w0 = worley3D(uvw, freq);
+  float w1 = worley3D(uvw, freq * 2.0);
+  float w2 = worley3D(uvw, freq * 4.0);
+  return w0 * 0.625 + w1 * 0.25 + w2 * 0.125;
+  }
+
+// Periodic 2D Perlin noise in [0..1]
+float perlin2D(vec2 uv, float period) {
+  vec2 p  = uv * period;
+  vec2 i0 = floor(p);
+  vec2 f  = fract(p);
+  vec2 u  = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+  float n00 = dot(hash22(mod(i0 + vec2(0,0), period)) * 2.0 - 1.0, f - vec2(0,0));
+  float n10 = dot(hash22(mod(i0 + vec2(1,0), period)) * 2.0 - 1.0, f - vec2(1,0));
+  float n01 = dot(hash22(mod(i0 + vec2(0,1), period)) * 2.0 - 1.0, f - vec2(0,1));
+  float n11 = dot(hash22(mod(i0 + vec2(1,1), period)) * 2.0 - 1.0, f - vec2(1,1));
+  return clamp(mix(mix(n00, n10, u.x), mix(n01, n11, u.x), u.y) * 0.5 + 0.5, 0.0, 1.0);
+  }
+
+float worley2D(vec2 uv, float period) {
+  vec2  p     = uv * period;
+  vec2  cell  = floor(p);
+  vec2  frac  = fract(p);
+  float minD2 = 10.0;
+  for(int y = -1; y <= 1; ++y) {
+    for(int x = -1; x <= 1; ++x) {
+      vec2 nb  = vec2(float(x), float(y));
+      vec2 cid = mod(cell + nb, period);
+      vec2 rnd = hash22(cid);
+      vec2 d   = nb + rnd - frac;
+      minD2    = min(minD2, dot(d, d));
+      }
+    }
+  return clamp(1.0 - sqrt(minD2), 0.0, 1.0);
+  }
+
+float perlinFbm2D(vec2 uv, float baseFreq, int octaves) {
+  float sum  = 0.0;
+  float amp  = 0.5;
+  float norm = 0.0;
+  float freq = baseFreq;
+  for(int i = 0; i < octaves; ++i) {
+    sum  += amp * perlin2D(uv, freq);
+    norm += amp;
+    freq *= 2.0;
+    amp  *= 0.5;
+    }
+  return sum / norm;
+  }
+
+void main() {
+#if defined(GEN_SHAPE)
+  const ivec3 sz  = imageSize(outTex);
+  const ivec3 gid = ivec3(gl_GlobalInvocationID.xyz);
+  if(any(greaterThanEqual(gid, sz)))
+    return;
+
+  const vec3  uvw = (vec3(gid) + 0.5) / vec3(sz);
+  // Broad low-frequency Perlin drives connected organic cloud banks (no uniform popcorn dots);
+  // Worley octaves sculpt billowy cumulus domes and rims.
+  const float p   = perlinFbm3D(uvw, 2.0, 4);
+  const float w0  = worley3D(uvw, 4.0);
+  const float w1  = worley3D(uvw, 8.0);
+  const float w2  = worley3D(uvw, 16.0);
+  const float wf  = w0 * 0.625 + w1 * 0.25 + w2 * 0.125;
+  const float pw  = clamp(remap(p * 0.74 + wf * 0.26, 0.24, 0.78, 0.0, 1.0), 0.0, 1.0);
+
+  imageStore(outTex, gid, vec4(pw, w0, w1, w2));
+
+#elif defined(GEN_DETAIL)
+  const ivec3 sz  = imageSize(outTex);
+  const ivec3 gid = ivec3(gl_GlobalInvocationID.xyz);
+  if(any(greaterThanEqual(gid, sz)))
+    return;
+
+  const vec3  uvw = (vec3(gid) + 0.5) / vec3(sz);
+  const float w0  = worleyFbm3D(uvw, 4.0);
+  const float w1  = worleyFbm3D(uvw, 8.0);
+  const float w2  = worleyFbm3D(uvw, 16.0);
+
+  imageStore(outTex, gid, vec4(w0, w1, w2, 1.0));
+
+#elif defined(GEN_WEATHER)
+  const ivec2 sz  = imageSize(outTex);
+  const ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+  if(any(greaterThanEqual(gid, sz)))
+    return;
+
+  const vec2 uv = (vec2(gid) + 0.5) / vec2(sz);
+
+  // Macro cloud field: domain-warped low-frequency Perlin forms wide, organic cumulus banks (2-5 km)
+  // separated by broad clean blue-sky expanses — zero uniform popcorn pattern.
+  const vec2  mWarp   = vec2(perlinFbm2D(uv + vec2(0.17, 0.43), 2.0, 3),
+                             perlinFbm2D(uv + vec2(0.61, 0.29), 2.0, 3)) * 0.10;
+  const vec2  wUv     = fract(uv + mWarp);
+  const float macroP  = perlinFbm2D(wUv, 2.0, 4);
+  const float subP    = perlinFbm2D(fract(uv * vec2(1.0, 1.0) + vec2(0.31, 0.17)), 4.0, 3);
+  const float covBase = clamp(remap(macroP * 0.72 + subP * 0.28, 0.28, 0.74, 0.0, 1.0), 0.0, 1.0);
+
+  // Cloud type: 0.25 = wide stratocumulus decks, 0.6 = cumulus mediocris, 0.95 = towering cumulus
+  const float typeNoise = perlinFbm2D(uv + vec2(0.37, 0.71), 2.0, 3);
+  const float cloudType = clamp(remap(typeNoise, 0.25, 0.75, 0.25, 0.95), 0.0, 1.0);
+
+  // Soft 2D density profile synced with macro coverage for ground cloud shadows
+  const float detail2d  = perlinFbm2D(uv + vec2(0.13, 0.41), 5.0, 3);
+  const float shadowMap = clamp(covBase * 0.74 + detail2d * 0.26, 0.0, 1.0);
+
+  // High-altitude cirrus wisps (domain-warped anisotropic streaks)
+  const vec2  warp     = vec2(perlinFbm2D(uv + vec2(0.21, 0.53), 4.0, 3),
+                              perlinFbm2D(uv + vec2(0.67, 0.19), 4.0, 3)) * 0.09;
+  const vec2  cirrusUv = vec2(uv.x * 2.0 + warp.x, uv.y * 5.0 + warp.y);
+  const float c0       = perlinFbm2D(fract(cirrusUv), 4.0, 4);
+  const float cirrus   = smoothstep(0.54, 0.80, c0);
+
+  imageStore(outTex, gid, vec4(covBase, cloudType, shadowMap, cirrus));
+#endif
+  }

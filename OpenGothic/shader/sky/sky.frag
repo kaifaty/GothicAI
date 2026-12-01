@@ -23,6 +23,7 @@ layout(binding = 6) uniform sampler2D textureDayL0;
 layout(binding = 7) uniform sampler2D textureDayL1;
 layout(binding = 8) uniform sampler2D textureNightL0;
 layout(binding = 9) uniform sampler2D textureNightL1;
+layout(binding = 10) uniform sampler2D cloudTex;
 
 layout(location = 0) out vec4 outColor;
 
@@ -95,6 +96,43 @@ vec3 applyClouds(vec3 skyColor) {
                      textureDayL1,textureDayL0, textureNightL1,textureNightL0);
   }
 
+vec4 sampleValidCloud(vec2 uv) {
+  const ivec2 sz   = textureSize(cloudTex, 0);
+  const vec2  fpos = uv * vec2(sz) - 0.5;
+  const ivec2 p0   = ivec2(floor(fpos));
+  const vec2  fr   = clamp(fpos - vec2(p0), vec2(0.0), vec2(1.0));
+  const ivec2 maxC = sz - ivec2(1);
+
+  const vec4 s00 = texelFetch(cloudTex, clamp(p0 + ivec2(0, 0), ivec2(0), maxC), 0);
+  const vec4 s10 = texelFetch(cloudTex, clamp(p0 + ivec2(1, 0), ivec2(0), maxC), 0);
+  const vec4 s01 = texelFetch(cloudTex, clamp(p0 + ivec2(0, 1), ivec2(0), maxC), 0);
+  const vec4 s11 = texelFetch(cloudTex, clamp(p0 + ivec2(1, 1), ivec2(0), maxC), 0);
+
+  const float w00 = (s00.a >= 0.0) ? (1.0 - fr.x) * (1.0 - fr.y) : 0.0;
+  const float w10 = (s10.a >= 0.0) ? (      fr.x) * (1.0 - fr.y) : 0.0;
+  const float w01 = (s01.a >= 0.0) ? (1.0 - fr.x) * (      fr.y) : 0.0;
+  const float w11 = (s11.a >= 0.0) ? (      fr.x) * (      fr.y) : 0.0;
+  const float ws  = w00 + w10 + w01 + w11;
+  if(ws <= 1e-5)
+    return vec4(0.0, 0.0, 0.0, 1.0);
+  return (s00 * w00 + s10 * w10 + s01 * w01 + s11 * w11) / ws;
+  }
+
+vec3 sampleNightStars(vec3 viewDir) {
+  if(scene.isNight <= 0.001 || viewDir.y <= 0.0)
+    return vec3(0.0);
+  const vec3 plPos    = vec3(0, RPlanet + scene.plPosY, 0);
+  const float L       = rayIntersect(plPos, viewDir, RClouds);
+  if(L <= 0.0)
+    return vec3(0.0);
+  const vec3 cloudsAt = normalize((plPos + viewDir * L) * 0.01);
+  const vec2 texc     = 2000.0 * vec2(atan(cloudsAt.z, cloudsAt.y), atan(cloudsAt.x, cloudsAt.y));
+  const vec4 starTex  = texture(textureNightL0, texc * 0.6 + vec2(0.5));
+  const vec3 starRgb  = srgbDecode(starTex.rgb) * 0.000016;
+  const float horiz   = smoothstep(0.02, 0.22, viewDir.y);
+  return starRgb * starTex.a * scene.isNight * horiz;
+  }
+
 void main() {
   const vec2 uv     = gl_FragCoord.xy*scene.screenResInv;
   const vec3 view   = viewVec();
@@ -106,10 +144,22 @@ void main() {
   maxFog += textureLod(fogLutMs, vec3(uv, textureSize(fogLut,0).z-1), 0).rgb;
 #endif
   // Sky
-  vec3  lum = sky(uv, sunDir) - maxFog;
-  float tr  = 1.0;
-  // Clouds
-  lum = applyClouds(lum);
+  vec3  lum;
+  float tr = 1.0;
+  if(scene.cloudParams.w > 0.5) {
+    const vec2 inPos   = (2.0 * gl_FragCoord.xy) * scene.screenResInv - 1.0;
+    const vec3 viewDir = normalize(inverse(vec3(inPos, 1.0)));
+    const vec3 skyCol  = sky(uv, sunDir);
+    const vec4 cld     = sampleValidCloud(uv);
+    const vec3 stars   = sampleNightStars(viewDir);
+    // Subtract maxFog only from background sky (fog.frag scales sky fog by cld.a),
+    // preventing per-channel clamping in R11G11B10UF on dark cumulus bellies and storm clouds.
+    const vec3 skyBase = max(skyCol - maxFog, vec3(0.0));
+    lum = (skyBase + stars) * cld.a + cld.rgb;
+    } else {
+    lum = sky(uv, sunDir) - maxFog;
+    lum = applyClouds(lum);
+    }
   lum = lum * scene.GSunIntensity;
 
   lum *= scene.exposure;

@@ -9,6 +9,7 @@
 #include "graphics/wetness.h"
 #include "graphics/parallax.h"
 #include "graphics/volumetriclights.h"
+#include "graphics/volumetricclouds.h"
 #include "graphics/reflections.h"
 
 #include <Tempest/Matrix4x4>
@@ -928,6 +929,68 @@ void volumetricLightsMath() {
   require(!VolumetricLights::parseSwitch("maybe", on), "reject invalid volfog switch");
   }
 
+void volumetricCloudsMath() {
+  // 1. Disabled vs fair weather vs heavy rain storm evaluation.
+  const auto off   = VolumetricClouds::evaluate(false, 1.0f, 1.0f, -1.0f, 12000);
+  const auto clear = VolumetricClouds::evaluate(true,  0.0f, 0.0f, -1.0f, 12000);
+  const auto storm = VolumetricClouds::evaluate(true,  1.0f, 1.0f, -1.0f, 12000);
+  require(off.cloudParams.w == 0.0f && off.cloudParams.z == 0.0f, "disabled clouds emit zero enabled flag");
+  require(clear.cloudParams.w == 1.0f && storm.cloudParams.w == 1.0f, "enabled clouds set enabled flag");
+  require(storm.cloudParams.x > clear.cloudParams.x + 0.35f, "storm raises cloud coverage strongly");
+  require(storm.cloudParams.y > clear.cloudParams.y * 1.4f, "storm increases cloud extinction density");
+  require(storm.cloudWind.z < clear.cloudWind.z - 200.f, "storm lowers cloud base altitude");
+  require(storm.cloudWind.w == VolumetricClouds::TopHeightM, "cloud top stays fixed");
+
+  // Explicit coverage override and residual post-rain wetness.
+  const auto dense = VolumetricClouds::evaluate(true, 0.0f, 0.0f, 0.85f, 5000);
+  require(std::abs(dense.cloudParams.x - 0.85f) < 1e-4f, "coverage override honoured exactly");
+  require(dense.cloudParams.z > 0.2f, "overcast coverage override softens sky toward overcast");
+  const auto damp = VolumetricClouds::evaluate(true, 0.0f, 1.0f, -1.0f, 5000);
+  require(damp.cloudParams.z > 0.3f && damp.cloudParams.z < 0.6f, "post-rain wetness decays storm clouds smoothly");
+
+  // Wind wrap preserves float32 precision over many hours on exact tile multiples.
+  const auto longRun = VolumetricClouds::evaluate(true, 0.0f, 0.0f, -1.0f, 100000000ull);
+  require(longRun.cloudWind.x >= 0.f && longRun.cloudWind.x < VolumetricClouds::WindWrapM, "wind X wraps cleanly");
+  require(longRun.cloudWind.y >= 0.f && longRun.cloudWind.y < VolumetricClouds::WindWrapM, "wind Z wraps cleanly");
+
+  // 2. Dual-lobe HG phase function: strong silver-lining peak and 4*pi normalization.
+  const float pFwd = VolumetricClouds::dualPhase( 1.0f);
+  const float p90  = VolumetricClouds::dualPhase( 0.0f);
+  const float pBwd = VolumetricClouds::dualPhase(-1.0f);
+  require(pFwd > p90 * 8.0f && pBwd > p90 * 0.5f, "dual-lobe HG gives crisp forward silver lining and back scatter");
+  double sphereInt = 0.0;
+  constexpr int N = 2000;
+  for(int i = 0; i < N; ++i) {
+    const double mu = -1.0 + (2.0 * (i + 0.5)) / N;
+    sphereInt += double(VolumetricClouds::dualPhase(float(mu))) * (2.0 * 3.14159265358979323846) * (2.0 / N);
+    }
+  require(std::abs(sphereInt - 1.0) < 0.015, "cloud dual-lobe phase integrates to 1 over 4*pi sphere");
+
+  // 3. 3-octave multi-scattering is brighter than single-scattering at optical depth 2.5 and decays monotonically.
+  const float ms0   = VolumetricClouds::multiScatterLight(0.0f, 0.5f);
+  const float msMid = VolumetricClouds::multiScatterLight(2.5f, 0.5f);
+  const float msHi  = VolumetricClouds::multiScatterLight(8.0f, 0.5f);
+  const float singleMid = std::exp(-2.5f) * VolumetricClouds::dualPhase(0.5f);
+  require(ms0 > msMid && msMid > msHi && msHi > 0.0f, "multi-scattering decays monotonically with optical depth");
+  require(msMid > singleMid * 1.8f, "multi-scattering lifts thick cloud interiors above dark single-scattering");
+
+  // 4. Ground cloud shadow attenuation bounds, storm floor, and low-sun fade.
+  require(VolumetricClouds::cloudShadowAttenuation(2.0f, 0.0f, -0.1f) == 1.0f, "no cloud shadow below horizon");
+  require(VolumetricClouds::cloudShadowAttenuation(0.0f, 0.0f,  0.7f) == 1.0f, "clear sky leaves 100% sunlight");
+  const float shClear = VolumetricClouds::cloudShadowAttenuation(2.5f, 0.0f, 0.7f);
+  const float shStorm = VolumetricClouds::cloudShadowAttenuation(2.5f, 1.0f, 0.7f);
+  const float shLow   = VolumetricClouds::cloudShadowAttenuation(2.5f, 0.0f, 0.05f);
+  require(shClear >= 0.29f && shClear < 0.45f, "clear cumulus ground shadow stays readable without going pitch black");
+  require(shStorm >= 0.15f && shStorm < shClear, "storm cloud shadow darkens direct sun further");
+  require(shLow > shClear, "low grazing sun fades cloud shadows smoothly");
+
+  // 5. Switch parser.
+  bool on = false;
+  require(VolumetricClouds::parseSwitch("on", on) && on && VolumetricClouds::parseSwitch("0", on) && !on,
+          "clouds switch parser");
+  require(!VolumetricClouds::parseSwitch("stormy", on), "reject invalid clouds switch");
+  }
+
 int main() {
   try {
     jitterSequence();
@@ -950,6 +1013,7 @@ int main() {
     wetnessMath();
     parallaxMath();
     volumetricLightsMath();
+    volumetricCloudsMath();
     std::cout << "{\"test\":\"taa\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }

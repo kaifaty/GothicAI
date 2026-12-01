@@ -191,6 +191,11 @@ void Shaders::compileShaders() noexcept {
 
   irradiance         = computeShader("irradiance.comp.sprv");
   cloudsLut          = computeShader("clouds_lut.comp.sprv");
+  cloudShapeGen      = computeShader("cloud_shape_gen.comp.sprv");
+  cloudDetailGen     = computeShader("cloud_detail_gen.comp.sprv");
+  cloudWeatherGen    = computeShader("cloud_weather_gen.comp.sprv");
+  cloudMarch         = postEffect("cloud_march",   RenderState::ZTestMode::Always);
+  cloudResolve       = postEffect("cloud_resolve", RenderState::ZTestMode::Always);
   skyTransmittance   = postEffect("sky_transmittance");
   skyMultiScattering = postEffect("sky_multi_scattering");
   skyViewLut         = postEffect("sky_view_lut");

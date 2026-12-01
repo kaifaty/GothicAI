@@ -13,6 +13,7 @@
 #include "lighting/purkinje_shift.glsl"
 #include "scene.glsl"
 #include "common.glsl"
+#include "sky/cloud_shadow.glsl"
 #include "grass/grass_light.glsl"
 #include "lighting/material_brdf.glsl"
 #include "lighting/skin_brdf.glsl"
@@ -45,6 +46,7 @@ layout(binding = 3) uniform sampler2D  depth;
 layout(binding = 12) uniform sampler2D gbufOrm;
 layout(binding = 13) uniform usampler2D grassContactMask;
 #endif
+layout(binding = 14) uniform sampler2D cloudWeatherTex;
 
 #if defined(SHADOW_MAP)
 layout(binding = 4) uniform sampler2D textureSm0;
@@ -240,6 +242,10 @@ float shadowFactor(const float depth, const vec3 normal, float light) {
       light *= calcRayShadow(wpos, normal, depth);
       }
 #endif
+
+  if(light>0.001 && scene.cloudParams.w>0.5) {
+    light *= evalCloudShadow(wpos + push.originLwc, scene.sunDir, scene.cloudParams, scene.cloudWind, cloudWeatherTex);
+    }
 
   return light;
   }
