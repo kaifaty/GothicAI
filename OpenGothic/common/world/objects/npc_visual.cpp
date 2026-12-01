@@ -222,8 +222,10 @@ void Npc::updateArmor() {
   }
 
 void Npc::updateQuiver() {
-  Quiver::State st;
   const Item*   bow = invent.currentRangedWeapon();
+  if(bow==nullptr && !visual.quiver().state().on)
+    return;
+  Quiver::State st;
   st.on = Quiver::enabled() && bow!=nullptr && (bow->mainFlag() & ITM_CAT_FF) && !bow->isCrossbow() &&
           visual.bodyProto()!=nullptr && visual.visualSkeleton()!=nullptr;
   if(st.on) {
