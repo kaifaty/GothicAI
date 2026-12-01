@@ -1,7 +1,7 @@
 # Спецификация: волосы нового поколения (уровень GTA 6, максимум оптимизаций)
 
 Дата: 2026-12-01 (база: `origin/main` `f82360cf5`, включая `#1948` `feat/skin-wrinkle-maps`).
-Статус: **Фаза H0 реализована и проверена на Mac (Metal); далее проверка Ryzen (`island.sh` + Vulkan) и Фаза H1**.
+Статус: **Фаза H0 реализована и проверена на Mac (Metal) и Ryzen (Linux Vulkan + `island.sh`); далее Фаза H1**.
 
 Связанные документы:
 - [Архитектурный план RPG-движка (стандарты скелета 255 костей, `BoneRole`, подход 2 лица)](../../engine/2026-11-30-standalone-rpg-engine/README.md#7-принятые-решения-2026-11-30-уточнены-2026-12-01)
@@ -399,5 +399,11 @@
   - `12.0 м`: `groups=0, strands=0, tris=0, cap=1` (`Cap Mesh` активен);
   - `wetness=1.0` на `0.55 м`: `diff_vs_dry=14.09`;
   - склейка 5 кадров проверена визуально (вне git: `.bench-out/hair-h0-mac/hair_render_strip.png`).
-- Слои и сборка: `engine-platform-link` (**25/25** `platform`), `engine-rpg-link` (**26/26** `platform`/`rpg`), `EngineLayerGuard` (**462 `platform` + 306 `rpg`**), `ZenKitGuard` (**561 TU**), `Gothic2Notr` — **0 ошибок/предупреждений**; `engine_layers.py check` (0 новых нарушений), `debt.py check` (0 роста горячих файлов), `py_compile groom_export.py` — чисто.
-- **Осталось для закрытия PR Фазы H0:** прогон на Ryzen (`gothic-hair-render-test` на Vulkan + обязательный для `platform` `scripts/island.sh` + замер `scripts/perf.sh face face-far`).
+- Слои и сборка: `engine-platform-link` (**25/25** `platform`), `engine-rpg-link` (**26/26** `platform`/`rpg`), `EngineLayerGuard` (**462 `platform` + 306 `rpg`**), `ZenKitGuard` (**561 TU**), `Gothic2Notr` — **0 ошибок/предупреждений**; `scripts/check.py run` (**36/36**), `engine_layers.py check` (0 новых нарушений), `debt.py check` (0 роста горячих файлов), `py_compile groom_export.py` — чисто.
+- Живой e2e на Mac (`SCENARIO=load_rewind scripts/e2e.sh`): **4/4 `done`**, кэш базы не изменился.
+
+**Проверки на Ryzen (Linux GCC 15 + NVIDIA GeForce RTX 3080 Vulkan, `meshlets=1`, `ray query=1`, `gi=1`, `vsm=1`, `skin sss=on`, `tree HiZ history=1`):**
+- `scripts/island.sh`: **`passed: true`**, `island_program` (**835/835** проверок), **1 488** путей под `strace`, `forbidden_paths: []`, `failures: []`.
+- `gothic-groom-test`: **385/385** проверок пройдены.
+- `gothic-hair-render-test`: **21/21** проверок пройдены (`0.55 м`: `groups=3, strands=1 121, tris=29 756, cap=0, diff=38.42`; `2.0 м`: `groups=2, strands=296, tris=4 304` — **−6,9×**; `5.0 м`: `groups=1, strands=100, tris=800` — **−37,2×**; `12.0 м`: `0` трианг. + `Cap Mesh`; `wetness=1.0`: `diff_vs_dry=13.47`).
+- `engine-platform-link`, `engine-rpg-link`: пройдены.
