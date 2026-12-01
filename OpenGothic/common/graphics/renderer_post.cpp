@@ -101,20 +101,23 @@ void Renderer::drawWetSurfaces(Tempest::Encoder<Tempest::CommandBuffer>& cmd, co
   auto& outNorm = usesAttachment(wet.normal,  TextureFormat::R32U,  sz);
   auto& outOrm  = usesAttachment(wet.orm,     TextureFormat::RGBA8, sz);
 
-  const auto& scene  = wview.sceneGlobals();
-  const bool  hasOrm = Shaders::options().doMaterialMaps && !gbufOrm.isEmpty();
-  const bool  hasRt  = Shaders::options().doRayQuery && !scene.rtScene.tlas.isEmpty();
-  const auto  push   = Wetness::makePush(wet.state, wet.timeMs, hasOrm, hasRt);
+  const auto& scene    = wview.sceneGlobals();
+  const bool  decOn    = worldDecals.activeThisFrame();
+  const auto& srcDiff  = decOn ? worldDecals.outDiffuse() : gbufDiffuse;
+  const auto& srcNorm  = decOn ? worldDecals.outNormal()  : gbufNormal;
+  const bool  hasOrm   = decOn || (Shaders::options().doMaterialMaps && !gbufOrm.isEmpty());
+  const bool  hasRt    = Shaders::options().doRayQuery && !scene.rtScene.tlas.isEmpty();
+  const auto  push     = Wetness::makePush(wet.state, wet.timeMs, hasOrm, hasRt);
 
   cmd.setDebugMarker("WetSurfaces");
   cmd.setFramebuffer({{outDiff, Tempest::Discard, Tempest::Preserve},
                       {outNorm, Tempest::Discard, Tempest::Preserve},
                       {outOrm,  Tempest::Discard, Tempest::Preserve}});
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, gbufDiffuse, Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(2, gbufNormal,  Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(1, srcDiff, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, srcNorm, Sampler::nearest(ClampMode::ClampToEdge));
   if(hasOrm)
-    cmd.setBinding(3, gbufOrm, Sampler::nearest(ClampMode::ClampToEdge));
+    cmd.setBinding(3, decOn ? worldDecals.outOrm() : gbufOrm, Sampler::nearest(ClampMode::ClampToEdge));
   else
     cmd.setBinding(3, Resources::fallbackBlack(), Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setBinding(4, zbuffer, Sampler::nearest(ClampMode::ClampToEdge));

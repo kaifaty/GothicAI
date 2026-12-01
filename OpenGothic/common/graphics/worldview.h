@@ -14,6 +14,7 @@
 #include "lightsource.h"
 #include "lightgroup.h"
 #include "houselamps.h"
+#include "worlddecaldata.h"
 #include "sceneglobals.h"
 #include "visualobjects.h"
 
@@ -149,6 +150,9 @@ class WorldView {
     const LightGroup&   lights() const { return gLights; }
     // the lamps of the world's houses, which go out before the house's bedtime (graphics/houselamps.h)
     HouseLamps&         houseLamps() { return houses; }
+    // Projected PBR world decals loaded from content/worlds/<WORLD>/decals.d/*.json (step D5).
+    const std::vector<WorldDecalData::Decal>& worldDecals() const { return decals; }
+    void                setWorldDecals(std::vector<WorldDecalData::Decal> list);
     const DrawClusters& clusters() const;
     const DrawBuckets&  drawBuckets() const;
 
@@ -158,6 +162,7 @@ class WorldView {
     Sky           gSky;
     LightGroup    gLights;
     HouseLamps    houses;
+    std::vector<WorldDecalData::Decal> decals;
     VisualObjects visuals;
 
     MeshObjects   objGroup;

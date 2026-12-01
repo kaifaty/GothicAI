@@ -1603,6 +1603,60 @@ Resources::MaterialMaps Resources::loadMaterialMaps(std::string_view name) {
   return ret;
   }
 
+const Texture2d* Resources::loadDecalTexture(std::string_view relPath, bool isNormal, bool isOrm, bool& outDxt5nm) {
+  outDxt5nm = false;
+  if(inst==nullptr || isHeadless() || relPath.empty())
+    return nullptr;
+  std::error_code ec;
+  std::filesystem::path resolved;
+  const auto roots = contentDirs();
+  for(const auto& root : roots) {
+    if(root.empty())
+      continue;
+    for(const char* sub : {"decals", "materials"}) {
+      const auto cand = root / sub / relPath;
+      if(std::filesystem::is_regular_file(cand, ec)) {
+        resolved = cand;
+        break;
+        }
+      }
+    if(!resolved.empty())
+      break;
+    }
+  if(resolved.empty()) {
+    Log::e("decals: texture not found \"", relPath, "\"");
+    return nullptr;
+    }
+  std::string ext = resolved.extension().string();
+  for(char& c : ext)
+    c = char(std::tolower(static_cast<unsigned char>(c)));
+  std::lock_guard<std::recursive_mutex> g(inst->sync);
+  if(ext==".dds") {
+    const auto kind = isNormal ? TextureKind::Normal : (isOrm ? TextureKind::Orm : TextureKind::Color);
+    const auto* tex = inst->implLoadMaterialTexture(resolved.string(), kind);
+    outDxt5nm = isNormal && tex!=nullptr;
+    return tex;
+    }
+  const std::string key = "decal_img:" + resolved.string();
+  if(auto it = inst->materialTextureCache.find(key); it!=inst->materialTextureCache.end())
+    return it->second.get();
+  std::unique_ptr<Texture2d> texture;
+  try {
+    Pixmap pm(resolved.string().c_str());
+    if(!pm.isEmpty()) {
+      if(pm.format()!=TextureFormat::RGBA8)
+        pm = Pixmap(pm, TextureFormat::RGBA8);
+      texture = std::make_unique<Texture2d>(device().texture(pm, true));
+      }
+    }
+  catch(...) {
+    Log::e("decals: unable to load image \"", resolved.generic_string(), "\"");
+    }
+  const auto* ret = texture.get();
+  inst->materialTextureCache.emplace(key, std::move(texture));
+  return ret;
+  }
+
 Grass::Params Resources::grassParams(std::string_view name) {
   if(isHeadless() || name.empty())
     return {};

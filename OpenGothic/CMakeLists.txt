@@ -509,6 +509,14 @@ if(UNIX)
   add_custom_target(check-skin-wrinkle
     COMMAND $<TARGET_FILE:gothic-skin-wrinkle-test>
     DEPENDS gothic-skin-wrinkle-test USES_TERMINAL)
+  # Projected PBR world decals (Step D5) CPU + GPU contract (Metal / Vulkan, no Gothic base).
+  add_executable(gothic-world-decals-test EXCLUDE_FROM_ALL tests/world_decals_test.cpp)
+  target_link_libraries(gothic-world-decals-test PRIVATE OpenGothic)
+  target_include_directories(gothic-world-decals-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_compile_options(gothic-world-decals-test PRIVATE -Wall -Wconversion -Werror)
+  add_custom_target(check-world-decals
+    COMMAND $<TARGET_FILE:gothic-world-decals-test>
+    DEPENDS gothic-world-decals-test USES_TERMINAL)
   # Next-gen GRM2 hair CPU format/LOD/skin contract and live GPU contract (Metal / Vulkan, no Gothic base).
   add_executable(gothic-groom-test EXCLUDE_FROM_ALL tests/groom_test.cpp common/graphics/hair/hairformat.cpp common/graphics/hair/hairskin.cpp)
   target_include_directories(gothic-groom-test PRIVATE common lib/Tempest/Engine/include lib/Tempest/Engine)

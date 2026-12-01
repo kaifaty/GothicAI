@@ -82,6 +82,8 @@ class Shaders {
 
     // Blood on the GBuffer (physics stage 8, step 4c): albedo RGB, and roughness with material maps
     Tempest::RenderPipeline  bloodDecal, bloodDecalAlbedo; // with and without the ORM target
+    // Projected PBR world decals (world detail plan step D5): DBuffer box pass + G-buffer composite
+    Tempest::RenderPipeline  worldDecal, worldDecalApply;
     Tempest::RenderPipeline  grass[2], grassCulled[2];      // indexed by whether the G-buffer writes history owners
     Tempest::ComputePipeline grassCull, grassCullFinish;
     Tempest::ComputePipeline grassContactMask;
@@ -214,6 +216,7 @@ class Shaders {
                                               std::string_view meshShader = "water_reflection.mesh.sprv");
     Tempest::RenderPipeline  ambientLightShader(std::string_view name);
     Tempest::RenderPipeline bloodDecalShader(bool materialMaps);
+    Tempest::RenderPipeline worldDecalShader();
 
     Options         opts;
     static Shaders* instance;

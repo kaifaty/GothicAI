@@ -11,6 +11,7 @@
 #include "worldview.h"
 #include "shaders.h"
 #include "blooddecals.h"
+#include "worlddecals.h"
 #include "taa.h"
 #include "tonemapping.h"
 #include "grading.h"
@@ -197,10 +198,21 @@ class Renderer final {
                            const Tempest::Texture2d& srcHdr, float rcasSharpness);
     void drawSkinSss      (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void drawWetSurfaces  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
-    const Tempest::Attachment& activeGbufDiffuse() const { return wet.activeThisFrame ? wet.diffuse : gbufDiffuse; }
-    const Tempest::Attachment& activeGbufNormal()  const { return wet.activeThisFrame ? wet.normal  : gbufNormal;  }
-    const Tempest::Attachment& activeGbufOrm()     const { return wet.activeThisFrame ? wet.orm     : gbufOrm;     }
-    bool                       hasActiveOrm()      const { return Shaders::options().doMaterialMaps || wet.activeThisFrame; }
+    const Tempest::Attachment& activeGbufDiffuse() const {
+      return wet.activeThisFrame ? wet.diffuse : (worldDecals.activeThisFrame() ? worldDecals.outDiffuse() : gbufDiffuse);
+      }
+    const Tempest::Attachment& activeGbufNormal()  const {
+      return wet.activeThisFrame ? wet.normal  : (worldDecals.activeThisFrame() ? worldDecals.outNormal()  : gbufNormal);
+      }
+    const Tempest::Attachment& activeGbufOrm()     const {
+      return wet.activeThisFrame ? wet.orm     : (worldDecals.activeThisFrame() ? worldDecals.outOrm()     : gbufOrm);
+      }
+    bool                       hasActiveOrm()      const {
+      return Shaders::options().doMaterialMaps || wet.activeThisFrame || worldDecals.activeThisFrame();
+      }
+    bool                       hasSynthesizedOrm() const {
+      return (wet.activeThisFrame || worldDecals.activeThisFrame()) && !Shaders::options().doMaterialMaps;
+      }
     void drawTonemapping  (Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void drawBloom        (Tempest::Encoder<Tempest::CommandBuffer>& cmd, bool fused = false);
     void drawCMAA2        (Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
@@ -620,4 +632,5 @@ class Renderer final {
 
     Shaders&                  shaders = Shaders::inst(false);
     BloodDecals               blood;
+    WorldDecals               worldDecals;
   };

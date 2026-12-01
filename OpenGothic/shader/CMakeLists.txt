@@ -390,6 +390,11 @@ add_shader(blood_decal.vert          blood/blood_decal.vert)
 add_shader(blood_decal.frag          blood/blood_decal.frag)
 add_shader(blood_decal_orm.frag      blood/blood_decal.frag -DMATERIAL_MAPS)
 
+# projected PBR world decals (world detail plan step D5): DBuffer box pass + G-buffer composite
+add_shader(world_decal.vert          decals/world_decal.vert)
+add_shader(world_decal.frag          decals/world_decal.frag)
+add_shader(world_decal_apply.frag    decals/world_decal_apply.frag)
+
 # grass round the camera (reports/engine/2026-11-14-grass-system): blades into the G-buffer with material maps
 add_shader(grass.vert                grass/grass.vert)
 add_shader(grass_cull.vert           grass/grass.vert -DGRASS_GPU_CULL)
