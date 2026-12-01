@@ -268,6 +268,10 @@ struct DynamicWorld::WorldBodies {
   std::unique_ptr<CollisionWorld::CollisionBody> water;
   std::unique_ptr<CollisionWorld::CollisionBody> originalCloth;
   WaterGrid                                     waterGrid;
+  bool                                          windSettingsDirty = true;
+  uint64_t                                      windPeriodMs = 0;
+  bool                                          windEnabled = false;
+  void onSettingsChanged() { windSettingsDirty = true; }
   };
 
 DynamicWorld::DynamicWorld(PhysicsHost* owner, const asset::WorldMesh& worldMesh, const asset::WorldMesh* originalCloth)
@@ -348,6 +352,8 @@ DynamicWorld::DynamicWorld(PhysicsHost* owner, const StaticCollision::Input& inp
   bboxList  .reset(new BBoxList   (*this));
 
   if(owner!=nullptr) {
+    if(Settings::exists())
+      Settings::inst().onSettingsChanged.bind(bodies.get(),&WorldBodies::onSettingsChanged);
     world->setItemWakeCallback([owner](const Tempest::Vec3& min,const Tempest::Vec3& max,size_t budget) {
       return owner->wakeItems(min,max,budget);
       });
@@ -358,6 +364,8 @@ DynamicWorld::DynamicWorld(PhysicsHost* owner, const StaticCollision::Input& inp
   }
 
 DynamicWorld::~DynamicWorld(){
+  if(bodies!=nullptr && Settings::exists())
+    Settings::inst().onSettingsChanged.ubind(bodies.get(),&WorldBodies::onSettingsChanged);
   for(auto* body:movableVobs->bodies)
     body->movableOwner = nullptr;
   }
@@ -792,11 +800,14 @@ std::vector<DynamicWorld::RagdollSupport> DynamicWorld::ragdollSupports(const Ra
 void DynamicWorld::tick(uint64_t dt) {
   if(host!=nullptr) {
     world->setBodyImpactEnabled(Settings::physicsFlags().bodyImpactDamage);
-    const float cycle=Settings::getF("ENGINE","zWindCycleTime")+
-                      Settings::getF("ENGINE","zWindCycleTimeVar");
-    const uint64_t period=std::isfinite(cycle) && cycle>0.f ? uint64_t(cycle*1000.f) : 0;
-    clothWorld->setWind(WorldWind::sample(host->tickCount(),period,
-                                        Settings::getI("ENGINE","zWindEnabled")!=0));
+    if(bodies->windSettingsDirty) {
+      const float cycle=Settings::getF("ENGINE","zWindCycleTime")+
+                        Settings::getF("ENGINE","zWindCycleTimeVar");
+      bodies->windPeriodMs=std::isfinite(cycle) && cycle>0.f ? uint64_t(cycle*1000.f) : 0;
+      bodies->windEnabled=Settings::getI("ENGINE","zWindEnabled")!=0;
+      bodies->windSettingsDirty=false;
+      }
+    clothWorld->setWind(WorldWind::sample(host->tickCount(),bodies->windPeriodMs,bodies->windEnabled));
     }
   npcList   ->tickAabbs();
   bulletList->tick(dt);
@@ -805,13 +816,39 @@ void DynamicWorld::tick(uint64_t dt) {
   if(itemTrace && itemTrace->enabled) itemTrace->sample(*world,false);
   {
     FrameProfile::Scope timing(FrameProfile::Zone::Destruction);
-    for(auto* obj:movableVobs->bodies)
-      if(movableVobs->enabled || obj->className=="fence" || obj->pose->broken) {
-        if(obj->pendingBreak) breakMovableVob(*obj); else if(obj->pose->broken) breakRemnants(*obj);
-        syncMovableVob(*obj);
-        cleanupFragments(*obj);
-        syncFragments(*obj);
+    if(world->activeRigidBodyCount()!=0) {
+      world->visitActiveBodies([&](CollisionWorld::CollisionBody& body) {
+        if(body.ptrType()==P_MovableVob && body.payload()!=nullptr) {
+          auto* obj = static_cast<BodyData*>(body.payload());
+          if(obj->movableOwner==movableVobs.get())
+            movableVobs->track(*obj);
+          }
+        });
+      }
+    auto& tracked = movableVobs->tracked;
+    if(!tracked.empty()) {
+      if(tracked.size()>1) {
+        std::sort(tracked.begin(),tracked.end(),[](const BodyData* a, const BodyData* b) {
+          return a->movableOrderIndex < b->movableOrderIndex;
+          });
         }
+      for(size_t i=0; i<tracked.size(); ) {
+        auto* obj = tracked[i];
+        if(movableVobs->enabled || obj->className=="fence" || obj->pose->broken) {
+          if(obj->pendingBreak) breakMovableVob(*obj); else if(obj->pose->broken) breakRemnants(*obj);
+          syncMovableVob(*obj);
+          cleanupFragments(*obj);
+          syncFragments(*obj);
+          }
+        if(!obj->pendingBreak && !obj->pose->broken && obj->wasSleeping && obj->fragments.empty()) {
+          obj->inTracked = false;
+          tracked[i] = tracked.back();
+          tracked.pop_back();
+          } else {
+          ++i;
+          }
+        }
+      }
     }
   // NPC walking runs before native body integration. Finish only the motion
   // of an already accepted moving support against the integrated world.

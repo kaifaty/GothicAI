@@ -421,6 +421,7 @@ void DynamicWorld::loadDestructionVobs(SaveArchive& fin) {
           // A break struck just before saving happens on the next tick, with its blow.
           if(pending && obj->body!=nullptr) {
             obj->pendingBreak=true;
+            movableVobs->track(*obj);
             obj->breakHit=FractureHit(pendingHit);
             obj->breakPoint=pendingPoint;
             obj->breakDirection=pendingDirection;
@@ -463,6 +464,7 @@ void DynamicWorld::loadDestructionVobs(SaveArchive& fin) {
         obj->current=matrix;
         obj->pose->transform=matrix;
         obj->pose->broken=true;
+        movableVobs->track(*obj);
         obj->health=0.f;
         obj->pendingBreak=false;
         obj->trace=obj->tilted=false;

@@ -1060,6 +1060,11 @@ void WorldObjects::prepareRagdolls() {
   for(auto& npc:npcArr) {
     if(npc->farOpponent || npc->societySleeping)
       continue;
+    if(npc->usesSimplifiedMovement()) {
+      if(npc->livingBody()!=nullptr)
+        npc->prepareLivingBody();
+      continue;
+      }
     npc->prepareRagdoll();
     npc->prepareLivingBody();
     }
@@ -1067,7 +1072,7 @@ void WorldObjects::prepareRagdolls() {
 
 void WorldObjects::syncRagdolls() {
   for(auto& npc:npcArr)
-    if(!npc->farOpponent)
+    if(!npc->farOpponent && npc->hasRagdoll())
       npc->syncRagdoll();
   }
 

@@ -121,6 +121,8 @@ struct DynamicWorld::MovableVobs {
     };
   std::unordered_map<std::string,std::shared_ptr<Shape>> shapes;
   std::vector<BodyData*> bodies;
+  std::vector<BodyData*> tracked;
+  uint64_t nextOrderIndex = 1;
   std::vector<MovableVobContacts> census;
   const FractureMotion fractureMotion = FractureMotion::load();
   const FractureBonds fractureBonds = FractureBonds::load();
@@ -129,17 +131,22 @@ struct DynamicWorld::MovableVobs {
   bool enabled = true;
   bool furniturePartsEnabled = true;
   bool destructionEnabled = true;
+  void track(BodyData& obj);
+  void untrack(BodyData& obj);
   };
 
 struct DynamicWorld::BodyData {
   ~BodyData() {
     if(movableOwner!=nullptr) {
+      movableOwner->untrack(*this);
       auto& bodies = movableOwner->bodies;
       bodies.erase(std::remove(bodies.begin(),bodies.end(),this),bodies.end());
       }
     }
   std::unique_ptr<CollisionWorld::CollisionBody> body;
   MovableVobs* movableOwner = nullptr;
+  uint64_t movableOrderIndex = 0;
+  bool inTracked = false;
   std::shared_ptr<MovableVobs::Shape> movableShape;
   std::vector<std::unique_ptr<CollisionWorld::CollisionBody>> query;
   Tempest::Matrix4x4 origin, current;
@@ -179,6 +186,20 @@ struct DynamicWorld::BodyData {
   uint32_t fragmentCollisionGroup = 0;
   std::function<void(bool,const std::vector<Tempest::Matrix4x4>&)> fractureCallback;
   };
+
+inline void DynamicWorld::MovableVobs::track(BodyData& obj) {
+  if(obj.inTracked)
+    return;
+  obj.inTracked = true;
+  tracked.push_back(&obj);
+  }
+
+inline void DynamicWorld::MovableVobs::untrack(BodyData& obj) {
+  if(!obj.inTracked)
+    return;
+  obj.inTracked = false;
+  tracked.erase(std::remove(tracked.begin(),tracked.end(),&obj),tracked.end());
+  }
 
 struct DynamicWorld::BBoxShape {
   std::unique_ptr<CollisionWorld::CollisionBody> body;

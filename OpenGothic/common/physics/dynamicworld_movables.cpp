@@ -133,6 +133,7 @@ DynamicWorld::Item DynamicWorld::addMovableVob(const ProtoMesh& proto, std::stri
   if((movableVobs->enabled || className=="fence") && obj->body==nullptr)
     return {};
   obj->movableOwner = movableVobs.get();
+  obj->movableOrderIndex = movableVobs->nextOrderIndex++;
   movableVobs->bodies.push_back(obj.get());
   return Item(this,obj.release());
   }
@@ -432,6 +433,7 @@ bool DynamicWorld::meleeStrike(BodyData& obj,const Tempest::Vec3& direction,cons
   obj.health=std::max(0.f,obj.health-damage);
   if(obj.health>.001f) return true;
   obj.pendingBreak=true;
+  movableVobs->track(obj);
   obj.traceTime=traceTime;
   obj.traceCulprit=obj.body->traceCulprit();
   obj.breakImpulse=impulse;
@@ -560,6 +562,8 @@ void DynamicWorld::loadMovableVobs(SaveArchive& fin) {
         // even when the restored body is asleep and will never take a step.
         obj->wasSleeping = false;
         syncMovableVob(*obj);
+        if(!obj->wasSleeping)
+          movableVobs->track(*obj);
         break;
         }
       }
@@ -769,6 +773,7 @@ void DynamicWorld::damageMovableVob(BodyData& obj,float impulse,const Tempest::V
   obj.health=std::max(0.f,obj.health-damage);
   if(obj.health>.001f) return;
   obj.pendingBreak=true;
+  movableVobs->track(obj);
   obj.traceTime=traceTime;
   obj.traceCulprit=impactCulprit.empty() ? obj.body->traceCulprit() : impactCulprit;
   obj.breakImpulse=impulse;
