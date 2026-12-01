@@ -920,11 +920,12 @@ def _pack_skinned_glb(
         "skins": [{"joints": list(range(num_bones)), "inverseBindMatrices": a_ibm, "skeleton": 0}],
         "meshes": [{"name": "CharacterMesh", "primitives": primitives}],
         "materials": materials,
-        "animations": gltf_anims,
         "accessors": accessors,
         "bufferViews": buffer_views,
         "buffers": [{"byteLength": len(bin_buf)}],
     }
+    if gltf_anims:
+        gltf["animations"] = gltf_anims
 
     json_bytes = json.dumps(gltf, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
     while len(json_bytes) % 4 != 0:
@@ -1029,101 +1030,9 @@ def _write_humanoid_glb(out_glb: Path, cloth_mat: str, accent_mat: str, prop: st
         cloth.add_skinned_box(0.0, 1.66, -0.04, 0.30, 0.24, 0.30, B_HEAD)   # Ranger hood
         accent.add_skinned_box(0.0, 1.12, -0.18, 0.42, 0.50, 0.12, B_SP2)   # Scout pack
 
-    # Procedural glTF animations: S_RUN (breathing idle), S_WALKL (walk), S_RUNL (run), T_1HATTACK (swing).
-    idle_t = [0.0, 0.5, 1.0, 1.5, 2.0]
-    idle_tracks = [
-        (B_PELVIS, "translation", idle_t, [
-            (0.0, 0.880, 0.0), (0.0, 0.892, 0.0), (0.0, 0.880, 0.0), (0.0, 0.868, 0.0), (0.0, 0.880, 0.0),
-        ]),
-        (B_SP2, "rotation", idle_t, [
-            _quat_euler(0.02, 0.0, 0.0), _quat_euler(-0.04, 0.02, 0.0), _quat_euler(0.02, 0.0, 0.0),
-            _quat_euler(0.05, -0.02, 0.0), _quat_euler(0.02, 0.0, 0.0),
-        ]),
-        (B_HEAD, "rotation", idle_t, [
-            _quat_euler(0.0, 0.0, 0.0), _quat_euler(-0.03, 0.08, 0.0), _quat_euler(0.0, 0.0, 0.0),
-            _quat_euler(0.02, -0.08, 0.0), _quat_euler(0.0, 0.0, 0.0),
-        ]),
-        (B_UARM_L, "rotation", idle_t, [
-            _quat_euler(0.06, 0.0, -0.10), _quat_euler(0.02, 0.0, -0.14), _quat_euler(0.06, 0.0, -0.10),
-            _quat_euler(0.10, 0.0, -0.08), _quat_euler(0.06, 0.0, -0.10),
-        ]),
-        (B_LARM_L, "rotation", idle_t, [
-            _quat_euler(-0.18, 0.0, 0.0), _quat_euler(-0.22, 0.0, 0.0), _quat_euler(-0.18, 0.0, 0.0),
-            _quat_euler(-0.15, 0.0, 0.0), _quat_euler(-0.18, 0.0, 0.0),
-        ]),
-        (B_UARM_R, "rotation", idle_t, [
-            _quat_euler(0.06, 0.0, 0.10), _quat_euler(0.02, 0.0, 0.14), _quat_euler(0.06, 0.0, 0.10),
-            _quat_euler(0.10, 0.0, 0.08), _quat_euler(0.06, 0.0, 0.10),
-        ]),
-        (B_LARM_R, "rotation", idle_t, [
-            _quat_euler(-0.20, 0.0, 0.0), _quat_euler(-0.24, 0.0, 0.0), _quat_euler(-0.20, 0.0, 0.0),
-            _quat_euler(-0.16, 0.0, 0.0), _quat_euler(-0.20, 0.0, 0.0),
-        ]),
-    ]
-
-    def _locomotion_tracks(dur: float, stride_z: float, leg_amp: float, knee_amp: float, arm_amp: float, lean: float):
-        ts = [dur * k / 4.0 for k in range(5)]
-        return [
-            (B_ROOT, "translation", ts, [(0.0, 0.0, stride_z * k / 4.0) for k in range(5)]),
-            (B_PELVIS, "translation", ts, [
-                (0.0, 0.87, 0.0), (0.0, 0.90, 0.0), (0.0, 0.87, 0.0), (0.0, 0.90, 0.0), (0.0, 0.87, 0.0),
-            ]),
-            (B_SP1, "rotation", ts, [
-                _quat_euler(lean,  0.06, 0.0), _quat_euler(lean, 0.0, 0.0),
-                _quat_euler(lean, -0.06, 0.0), _quat_euler(lean, 0.0, 0.0), _quat_euler(lean, 0.06, 0.0),
-            ]),
-            (B_THIGH_L, "rotation", ts, [
-                _quat_euler(-leg_amp, 0, 0), _quat_euler(0.0, 0, 0),
-                _quat_euler( leg_amp, 0, 0), _quat_euler(0.0, 0, 0), _quat_euler(-leg_amp, 0, 0),
-            ]),
-            (B_CALF_L, "rotation", ts, [
-                _quat_euler(0.10, 0, 0), _quat_euler(knee_amp, 0, 0),
-                _quat_euler(0.15, 0, 0), _quat_euler(0.05, 0, 0), _quat_euler(0.10, 0, 0),
-            ]),
-            (B_THIGH_R, "rotation", ts, [
-                _quat_euler( leg_amp, 0, 0), _quat_euler(0.0, 0, 0),
-                _quat_euler(-leg_amp, 0, 0), _quat_euler(0.0, 0, 0), _quat_euler( leg_amp, 0, 0),
-            ]),
-            (B_CALF_R, "rotation", ts, [
-                _quat_euler(0.15, 0, 0), _quat_euler(0.05, 0, 0),
-                _quat_euler(0.10, 0, 0), _quat_euler(knee_amp, 0, 0), _quat_euler(0.15, 0, 0),
-            ]),
-            (B_UARM_L, "rotation", ts, [
-                _quat_euler( arm_amp, 0, -0.10), _quat_euler(0.0, 0, -0.10),
-                _quat_euler(-arm_amp, 0, -0.10), _quat_euler(0.0, 0, -0.10), _quat_euler( arm_amp, 0, -0.10),
-            ]),
-            (B_LARM_L, "rotation", ts, [_quat_euler(-0.35, 0, 0)] * 5),
-            (B_UARM_R, "rotation", ts, [
-                _quat_euler(-arm_amp, 0, 0.10), _quat_euler(0.0, 0, 0.10),
-                _quat_euler( arm_amp, 0, 0.10), _quat_euler(0.0, 0, 0.10), _quat_euler(-arm_amp, 0, 0.10),
-            ]),
-            (B_LARM_R, "rotation", ts, [_quat_euler(-0.35, 0, 0)] * 5),
-        ]
-
-    atk_t = [0.0, 0.18, 0.36, 0.52, 0.65]
-    atk_tracks = [
-        (B_SP2, "rotation", atk_t, [
-            _quat_euler(0.0, 0.0, 0.0), _quat_euler(-0.08, -0.35, 0.0),
-            _quat_euler(0.14, 0.38, 0.0), _quat_euler(0.08, 0.20, 0.0), _quat_euler(0.0, 0.0, 0.0),
-        ]),
-        (B_UARM_R, "rotation", atk_t, [
-            _quat_euler(-0.10, 0.0, 0.10), _quat_euler(-1.65, -0.20, 0.35),
-            _quat_euler(-0.30, 0.40, -0.25), _quat_euler(-0.20, 0.15, 0.05), _quat_euler(-0.10, 0.0, 0.10),
-        ]),
-        (B_LARM_R, "rotation", atk_t, [
-            _quat_euler(-0.20, 0.0, 0.0), _quat_euler(-0.65, 0.0, 0.0),
-            _quat_euler(-0.15, 0.0, 0.0), _quat_euler(-0.25, 0.0, 0.0), _quat_euler(-0.20, 0.0, 0.0),
-        ]),
-    ]
-
-    clips = [
-        ("S_RUN", idle_tracks),
-        ("S_WALKL", _locomotion_tracks(1.00, 1.38, 0.38, 0.55, 0.32, 0.05)),
-        ("S_RUNL", _locomotion_tracks(0.72, 2.48, 0.68, 0.95, 0.62, 0.14)),
-        ("T_1HATTACK", atk_tracks),
-    ]
-
-    _pack_skinned_glb(out_glb, mats, [cloth, skin, accent, metal], bones, clips)
+    # Humanoid clips (idle, walk, run, jump, fall, 1H combat, parry, dodges, stumbles, death, dialog gestures)
+    # are inherited and retargeted automatically from assets/engine-core/animations/humanoid_base.json via BoneRole.
+    _pack_skinned_glb(out_glb, mats, [cloth, skin, accent, metal], bones, [])
 
 
 def _write_wolf_glb(out_glb: Path) -> None:

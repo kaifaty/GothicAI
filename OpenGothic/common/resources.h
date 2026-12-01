@@ -43,6 +43,7 @@ class GthFont;
 class ContentCensus;
 struct ChunkTable;
 class ChunkResidency;
+struct GltfAnimationLibrary;
 
 namespace asset { struct WorldMesh; }
 
@@ -782,6 +783,9 @@ class Resources final {
       std::vector<std::pair<std::filesystem::path,float>> levels;
       MeshImpostor impostor;
       std::filesystem::path hierarchy;
+      // Optional "animations" from meshes.json: relative .json/.glb library paths, or useDefaultAnimations=false.
+      std::vector<std::filesystem::path> animations;
+      bool useDefaultAnimations = true;
       };
     // A level of detail of an own static mesh, its submeshes in the order of the mesh's (PackedMesh::addLevel)
     struct MeshLevel {
@@ -816,6 +820,9 @@ class Resources final {
     std::unordered_map<DecalK,std::unique_ptr<ProtoMesh>,Hash>        decalMeshCache;
     std::unordered_map<std::string,std::unique_ptr<Skeleton>>         skeletonCache;
     std::unordered_map<std::string,std::unique_ptr<Animation>>        animCache;
+    std::unordered_map<std::string,std::unique_ptr<GltfAnimationLibrary>> animLibCache;
+    const GltfAnimationLibrary*                                       implLoadAnimationLibrary(const std::filesystem::path& path);
+    std::filesystem::path                                             defaultHumanoidAnimLibrary() const;
     std::unordered_map<BindK,std::unique_ptr<AttachBinder>,Hash>      bindCache;
     std::unordered_map<std::string,std::unique_ptr<PfxEmitterMesh>>   emiMeshCache;
     std::unordered_map<std::string,std::unique_ptr<VobTree>>          zenCache;

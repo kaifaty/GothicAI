@@ -2,6 +2,7 @@
 #include "graphics/mesh/animation.h"
 #include "graphics/mesh/animationsolver.h"
 #include "graphics/mesh/animmath.h"
+#include "graphics/mesh/animretarget.h"
 #include "graphics/mesh/footik.h"
 #include "graphics/mesh/gaze.h"
 #include "graphics/mesh/gltfskin.h"
@@ -101,6 +102,7 @@ void testSkeletonProfiles() {
     CHECK(p.find(BoneRole::BowSocket)       == 29);
     CHECK(p.hasHumanoidLegs());
     CHECK(p.hasFrontLegs());
+    CHECK(p.isHumanoid());
   }
 
   // 2. Canonical UE/MPFB 2 game_engine naming
@@ -192,6 +194,7 @@ void testSkeletonProfiles() {
     CHECK(p.find(BoneRole::FrontRightPaw)   == 19);
     CHECK(p.hasHumanoidLegs());
     CHECK(p.hasFrontLegs());
+    CHECK(!p.isHumanoid());
 
     p.applyOverrides({{"head", "custom_skull"}}, names);
     CHECK(p.find(BoneRole::Head) == 20);
@@ -476,6 +479,345 @@ void testIkSystemsOnModernSkeletons() {
   std::cout << "PASS: FootIk, Gaze, Lean, HitZones activate cleanly on UE/MPFB skeleton via BoneRole\n";
   }
 
+fs::path writeAnimOnlyGlb(const fs::path& path, const Quat4& armRot) {
+  // Animation-only glTF 2.0 (.glb) with ZERO meshes and ZERO skins:
+  // Minimal UE-named bone hierarchy + 1 animation clip "Parry".
+  const std::vector<float> times = {0.0f, 0.4f};
+  const std::vector<float> rots  = {
+    0.0f, 0.0f, 0.0f, 1.0f,
+    armRot.x, armRot.y, armRot.z, armRot.w,
+    };
+
+  gothicglb::GlbBuilder glb;
+  const size_t aT = glb.accessor(times, 5126, "SCALAR", 1, false, 0, ",\"min\":[0],\"max\":[0.4]");
+  const size_t aQ = glb.accessor(rots,  5126, "VEC4",   4, false, 0);
+
+  const std::string json =
+    "{\"asset\":{\"version\":\"2.0\",\"generator\":\"gltf_skin_test_anim_only\"},"
+    "\"scene\":0,\"scenes\":[{\"nodes\":[0]}],"
+    "\"nodes\":["
+      "{\"name\":\"root\",\"translation\":[0,0,0],\"children\":[1]},"
+      "{\"name\":\"pelvis\",\"translation\":[0,0.88,0],\"children\":[2]},"
+      "{\"name\":\"spine_01\",\"translation\":[0,0.46,0],\"children\":[3,4]},"
+      "{\"name\":\"head\",\"translation\":[0,0.20,0]},"
+      "{\"name\":\"upperarm_r\",\"translation\":[-0.28,-0.04,0],\"children\":[5]},"
+      "{\"name\":\"lowerarm_r\",\"translation\":[-0.04,-0.26,0],\"children\":[6]},"
+      "{\"name\":\"hand_r\",\"translation\":[-0.01,-0.24,0.02]}"
+    "],"
+    "\"animations\":[{"
+      "\"name\":\"Parry\","
+      "\"samplers\":[{\"input\":" + std::to_string(aT) + ",\"output\":" + std::to_string(aQ) + ",\"interpolation\":\"LINEAR\"}],"
+      "\"channels\":[{\"sampler\":0,\"target\":{\"node\":4,\"path\":\"rotation\"}}]"
+    "}],"
+    "\"accessors\":" + glb.accessorsJson() + ","
+    "\"bufferViews\":" + glb.viewsJson() + ","
+    "\"buffers\":[{\"byteLength\":" + std::to_string(glb.bin.size()) + "}]}";
+
+  const auto bytes = glb.finish(json);
+  gothicglb::writeFile(path, bytes.data(), bytes.size());
+  return path;
+  }
+
+Tempest::Matrix4x4 worldBoneAtFrame(const asset::ModelHierarchy& h,
+                                    const asset::ModelAnimation& clip,
+                                    uint32_t frame,
+                                    size_t targetNode) {
+  std::vector<Tempest::Matrix4x4> local(h.nodes.size());
+  for(size_t i = 0; i < h.nodes.size(); ++i)
+    local[i] = Tempest::Matrix4x4(reinterpret_cast<const float*>(&h.nodes[i].transform));
+
+  const size_t nNodes = clip.node_indices.size();
+  const size_t base   = size_t(frame) * nNodes;
+  for(size_t k = 0; k < nNodes; ++k) {
+    const uint32_t idx = clip.node_indices[k];
+    if(idx < local.size() && base + k < clip.samples.size())
+      local[idx] = mkMatrix(clip.samples[base + k]);
+    }
+
+  std::vector<Tempest::Matrix4x4> world(h.nodes.size());
+  std::vector<bool> done(h.nodes.size(), false);
+  auto compute = [&](auto&& self, size_t idx) -> const Tempest::Matrix4x4& {
+    if(done[idx])
+      return world[idx];
+    const int16_t p = h.nodes[idx].parent_index;
+    if(p >= 0 && size_t(p) < h.nodes.size()) {
+      world[idx] = self(self, size_t(p));
+      world[idx].mul(local[idx]);
+      } else {
+      world[idx] = local[idx];
+      }
+    done[idx] = true;
+    return world[idx];
+    };
+  return compute(compute, targetNode);
+  }
+
+void testAnimRetargetEngine(const fs::path& tmpDir) {
+  const fs::path repoRoot{MODKIT_REPO_ROOT};
+  const fs::path baseLibPath = repoRoot / "assets" / "engine-core" / "animations" / "humanoid_base.json";
+  CHECK(fs::is_regular_file(baseLibPath));
+
+  // 1. Load real engine-core humanoid_base.json library and verify contents & combat events.
+  const auto lib = AnimRetarget::loadLibrary(baseLibPath);
+  CHECK(lib.hierarchy.nodes.size() == 24);
+  CHECK(lib.profile.isHumanoid());
+  CHECK(lib.clips.size() >= 19);
+  CHECK(lib.headers.size() == lib.clips.size());
+
+  auto findClipIndex = [&](std::string_view name) -> size_t {
+    for(size_t i = 0; i < lib.clips.size(); ++i)
+      if(lib.clips[i].name == name)
+        return i;
+    return size_t(-1);
+    };
+  const size_t idxIdle    = findClipIndex("S_RUN");
+  const size_t idxRunL    = findClipIndex("S_RUNL");
+  const size_t idxAtk     = findClipIndex("S_1HATTACK");
+  const size_t idxParade  = findClipIndex("T_1HPARADE_0");
+  const size_t idxDead    = findClipIndex("T_DEAD");
+  const size_t idxGest01  = findClipIndex("T_DIALOGGESTURE_01");
+  CHECK(idxIdle   != size_t(-1));
+  CHECK(idxRunL   != size_t(-1));
+  CHECK(idxAtk    != size_t(-1));
+  CHECK(idxParade != size_t(-1));
+  CHECK(idxDead   != size_t(-1));
+  CHECK(idxGest01 != size_t(-1));
+  CHECK(lib.headers[idxGest01].layer == 2u);
+  CHECK(!lib.headers[idxAtk].events.empty());
+  CHECK(!lib.headers[idxParade].events.empty());
+
+  // 2. Identity preservation: retargeting onto the identical hierarchy reproduces exact matrices (< 1e-4).
+  {
+    const auto retAtk = AnimRetarget::retargetClip(lib, idxAtk, lib.hierarchy, lib.profile);
+    CHECK(retAtk.has_value());
+    if(retAtk.has_value()) {
+      CHECK(retAtk->frame_count == lib.clips[idxAtk].frame_count);
+      CHECK(retAtk->node_indices == lib.clips[idxAtk].node_indices);
+      const uint32_t midFrame = retAtk->frame_count / 2;
+      for(size_t k = 0; k < retAtk->node_indices.size(); ++k) {
+        const auto mSrc = mkMatrix(lib.clips[idxAtk].samples[size_t(midFrame) * retAtk->node_indices.size() + k]);
+        const auto mDst = mkMatrix(retAtk->samples[size_t(midFrame) * retAtk->node_indices.size() + k]);
+        for(int col = 0; col < 4; ++col)
+          for(int row = 0; row < 4; ++row)
+            CHECK(nearF(mSrc.at(col, row), mDst.at(col, row), 1e-4f));
+        }
+      }
+  }
+
+  // 3. Cross-skeleton retargeting: Mixamo 0.80x shorter rootless rig with 2 spines & 90° rolled local arm axes!
+  {
+    asset::ModelHierarchy mixamo{};
+    auto makeNode = [&](const char* name, int16_t parent, float tx, float ty, float tz,
+                        float rx = 0.f, float ry = 0.f, float rz = 0.f) {
+      asset::ModelHierarchyNode n{};
+      n.name = name;
+      n.parent_index = parent;
+      const auto q = quatFromEuler(rx, ry, rz);
+      const auto m = gltfTrMatrix(tx, ty, tz, q);
+      for(unsigned c = 0; c < 4; ++c)
+        n.transform.columns[c] = asset::Vec4(m[c * 4 + 0], m[c * 4 + 1], m[c * 4 + 2], m[c * 4 + 3]);
+      mixamo.nodes.push_back(std::move(n));
+      };
+    const float sc = 0.80f;
+    // OpenGothic cm space: Left = -X, Right = +X, Up = +Y, Forward = +Z.
+    makeNode("mixamorig:Hips",          -1,   0.f,      88.f * sc, 0.f); // 0
+    makeNode("mixamorig:Spine",          0,   0.f,      14.f * sc, 0.f); // 1
+    makeNode("mixamorig:Spine1",         1,   0.f,      32.f * sc, 0.f); // 2 (maps to Chest; spine_02 skipped!)
+    makeNode("mixamorig:Neck",           2,   0.f,       8.f * sc, 0.f); // 3
+    makeNode("mixamorig:Head",           3,   0.f,      12.f * sc, 0.f); // 4
+    // Roll LeftArm & RightArm by +90° / -90° around local Y to prove local axis independence!
+    makeNode("mixamorig:LeftArm",        2, -28.f * sc, -4.f * sc, 0.f, 0.f,  1.5707963f, 0.f); // 5
+    makeNode("mixamorig:LeftForeArm",    5,   0.f,     -26.f * sc, 0.f);                         // 6
+    makeNode("mixamorig:LeftHand",       6,   0.f,     -24.f * sc, 0.f);                         // 7
+    makeNode("mixamorig:RightArm",       2,  28.f * sc, -4.f * sc, 0.f, 0.f, -1.5707963f, 0.f); // 8
+    makeNode("mixamorig:RightForeArm",   8,   0.f,     -26.f * sc, 0.f);                         // 9
+    makeNode("mixamorig:RightHand",      9,   0.f,     -24.f * sc, 0.f);                         // 10
+    makeNode("mixamorig:LeftUpLeg",      0, -14.f * sc, -4.f * sc, 0.f);                         // 11
+    makeNode("mixamorig:LeftLeg",       11,   0.f,     -40.f * sc, 0.f);                         // 12
+    makeNode("mixamorig:LeftFoot",      12,   0.f,     -38.f * sc, 0.f);                         // 13
+    makeNode("mixamorig:RightUpLeg",     0,  14.f * sc, -4.f * sc, 0.f);                         // 14
+    makeNode("mixamorig:RightLeg",      14,   0.f,     -40.f * sc, 0.f);                         // 15
+    makeNode("mixamorig:RightFoot",     15,   0.f,     -38.f * sc, 0.f);                         // 16
+
+    std::vector<std::string> names;
+    std::vector<size_t> parents;
+    for(const auto& n : mixamo.nodes) {
+      names.push_back(n.name);
+      parents.push_back(n.parent_index < 0 ? SkeletonProfile::Invalid : size_t(n.parent_index));
+      }
+    const auto mixProfile = SkeletonProfile::detect(names, parents);
+    CHECK(mixProfile.isHumanoid());
+
+    // 3a. Run loop: root/pelvis Z travel scales cleanly by 0.80x (248 * 0.80 = 198.4 cm) and limb lengths stay exact.
+    const auto retRun = AnimRetarget::retargetClip(lib, idxRunL, mixamo, mixProfile);
+    CHECK(retRun.has_value());
+    if(retRun.has_value()) {
+      const uint32_t lastF = retRun->frame_count - 1;
+      const auto hips0 = worldBoneAtFrame(mixamo, *retRun, 0, 0);
+      const auto hipsN = worldBoneAtFrame(mixamo, *retRun, lastF, 0);
+      const float travelZ = hipsN.at(3, 2) - hips0.at(3, 2);
+      CHECK(nearF(travelZ, 248.f * sc, 1.5f));
+      // Verify thigh->calf length is preserved to < 0.01 cm (zero limb stretching!).
+      const auto thighW = worldBoneAtFrame(mixamo, *retRun, lastF / 2, 11);
+      const auto calfW  = worldBoneAtFrame(mixamo, *retRun, lastF / 2, 12);
+      const float limbLen = std::sqrt(
+          (calfW.at(3,0) - thighW.at(3,0)) * (calfW.at(3,0) - thighW.at(3,0)) +
+          (calfW.at(3,1) - thighW.at(3,1)) * (calfW.at(3,1) - thighW.at(3,1)) +
+          (calfW.at(3,2) - thighW.at(3,2)) * (calfW.at(3,2) - thighW.at(3,2)));
+      CHECK(nearF(limbLen, 40.f * sc, 1e-2f));
+      }
+
+    // 3b. Death drop: pelvis drops proportionally (16 cm * 0.80 = 12.8 cm) without sinking underground.
+    const auto retDead = AnimRetarget::retargetClip(lib, idxDead, mixamo, mixProfile);
+    CHECK(retDead.has_value());
+    if(retDead.has_value()) {
+      const auto hipsEnd = worldBoneAtFrame(mixamo, *retDead, retDead->frame_count - 1, 0);
+      CHECK(nearF(hipsEnd.at(3, 1), 16.f * sc, 0.5f));
+      }
+
+    // 3c. Attack strike: verify world-space RightArm bone direction matches source despite 90° local roll + skipped spine_02!
+    const auto retAtk = AnimRetarget::retargetClip(lib, idxAtk, mixamo, mixProfile);
+    CHECK(retAtk.has_value());
+    if(retAtk.has_value()) {
+      const uint32_t strikeF = 10;
+      const auto srcArm = worldBoneAtFrame(lib.hierarchy, lib.clips[idxAtk], strikeF, 12); // upperarm_r
+      const auto srcEll = worldBoneAtFrame(lib.hierarchy, lib.clips[idxAtk], strikeF, 13); // lowerarm_r
+      const auto dstArm = worldBoneAtFrame(mixamo, *retAtk, strikeF, 8);                   // RightArm
+      const auto dstEll = worldBoneAtFrame(mixamo, *retAtk, strikeF, 9);                   // RightForeArm
+      auto unitDir = [](const Tempest::Matrix4x4& a, const Tempest::Matrix4x4& b) {
+        const float dx = b.at(3,0) - a.at(3,0);
+        const float dy = b.at(3,1) - a.at(3,1);
+        const float dz = b.at(3,2) - a.at(3,2);
+        const float l = std::sqrt(dx*dx + dy*dy + dz*dz);
+        return std::array<float, 3>{dx/l, dy/l, dz/l};
+        };
+      const auto sDir = unitDir(srcArm, srcEll);
+      const auto dDir = unitDir(dstArm, dstEll);
+      const float cosAng = sDir[0]*dDir[0] + sDir[1]*dDir[1] + sDir[2]*dDir[2];
+      CHECK(cosAng > 0.999f); // world arm direction matches to < 2.5°!
+      }
+
+    // 3d. Layer 2 dialog gesture must NOT include Hips (0) or legs (11..16).
+    const auto retGest = AnimRetarget::retargetClip(lib, idxGest01, mixamo, mixProfile);
+    CHECK(retGest.has_value());
+    if(retGest.has_value()) {
+      CHECK(retGest->layer == 2u);
+      for(uint32_t idx : retGest->node_indices) {
+        CHECK(idx != 0u);
+        CHECK(idx < 11u);
+        }
+      }
+  }
+
+  // 4. T-pose target <- vertical-arm source rest-pose alignment: arms rotate down instead of sticking out horizontally.
+  {
+    asset::ModelHierarchy tpose{};
+    auto addN = [&](const char* name, int16_t parent, float x, float y, float z) {
+      asset::ModelHierarchyNode n{};
+      n.name = name;
+      n.parent_index = parent;
+      n.transform[0][0] = 1; n.transform[1][1] = 1; n.transform[2][2] = 1; n.transform[3][3] = 1;
+      n.transform[3][0] = x; n.transform[3][1] = y; n.transform[3][2] = z;
+      tpose.nodes.push_back(std::move(n));
+      };
+    addN("root",        -1,   0,   0, 0); // 0
+    addN("pelvis",       0,   0,  88, 0); // 1
+    addN("spine_01",     1,   0,  46, 0); // 2
+    addN("head",         2,   0,  20, 0); // 3
+    // T-pose arms extend horizontally along -X (left) and +X (right)!
+    addN("upperarm_l",   2, -18,   0, 0); // 4
+    addN("lowerarm_l",   4, -28,   0, 0); // 5
+    addN("hand_l",       5, -24,   0, 0); // 6
+    addN("upperarm_r",   2,  18,   0, 0); // 7
+    addN("lowerarm_r",   7,  28,   0, 0); // 8
+    addN("hand_r",       8,  24,   0, 0); // 9
+    addN("thigh_l",      1, -14,  -4, 0); // 10
+    addN("calf_l",      10,   0, -40, 0); // 11
+    addN("foot_l",      11,   0, -38, 0); // 12
+    addN("thigh_r",      1,  14,  -4, 0); // 13
+    addN("calf_r",      13,   0, -40, 0); // 14
+    addN("foot_r",      14,   0, -38, 0); // 15
+
+    std::vector<std::string> names;
+    std::vector<size_t> parents;
+    for(const auto& n : tpose.nodes) {
+      names.push_back(n.name);
+      parents.push_back(n.parent_index < 0 ? SkeletonProfile::Invalid : size_t(n.parent_index));
+      }
+    const auto tpProfile = SkeletonProfile::detect(names, parents);
+    CHECK(tpProfile.isHumanoid());
+
+    const auto retIdle = AnimRetarget::retargetClip(lib, idxIdle, tpose, tpProfile);
+    CHECK(retIdle.has_value());
+    if(retIdle.has_value()) {
+      const auto shL = worldBoneAtFrame(tpose, *retIdle, 0, 4);
+      const auto elL = worldBoneAtFrame(tpose, *retIdle, 0, 5);
+      // In T-pose bind, elbow was at same Y as shoulder; after rest-pose alignment, elbow hangs down (elL.y < shL.y - 20 cm)!
+      CHECK(elL.at(3, 1) < shL.at(3, 1) - 20.f);
+      }
+  }
+
+  // 5. Animation-only GLB library + mergeLibrary + synthesizedIdleOnly replacement + OPENGOTHIC_ANIM_RETARGET=0 switch.
+  {
+    const fs::path animGlb = writeAnimOnlyGlb(tmpDir / "parry_only.glb", quatFromEuler(-1.1f, 0.3f, 0.0f));
+    const auto glbLib = AnimRetarget::loadLibrary(animGlb);
+    CHECK(glbLib.clips.size() == 1);
+    CHECK(glbLib.clips[0].name == "PARRY");
+
+    GltfSkinnedModel target;
+    target.hierarchy = lib.hierarchy;
+    target.synthesizedIdleOnly = true;
+    asset::MdsAnimation dummyHdr{};
+    dummyHdr.name = "S_RUN";
+    dummyHdr.next = "S_RUN";
+    asset::ModelAnimation dummyAnim{};
+    dummyAnim.name = "S_RUN";
+    dummyAnim.frame_count = 1;
+    dummyAnim.node_count  = 1;
+    dummyAnim.node_indices = {0u};
+    dummyAnim.samples.resize(1);
+    target.script.animations.push_back(dummyHdr);
+    target.animations.push_back(dummyAnim);
+
+    // Switch off -> mergeLibrary is a no-op.
+    AnimRetarget::setEnabled(false);
+    CHECK(AnimRetarget::mergeLibrary(target, glbLib) == 0);
+    AnimRetarget::setEnabled(true);
+
+    // Merge animation-only GLB first, then full engine-core humanoid_base.json.
+    CHECK(AnimRetarget::mergeLibrary(target, glbLib) == 1);
+    CHECK(target.synthesizedIdleOnly); // PARRY didn't replace dummy S_RUN yet
+    CHECK(AnimRetarget::mergeLibrary(target, lib) == lib.clips.size());
+    CHECK(!target.synthesizedIdleOnly); // real S_RUN replaced dummy without wiping PARRY!
+
+    Animation anim(target.script, "RETARGETED_HERO", target.animations);
+    CHECK(anim.sequence("PARRY") != nullptr);
+    CHECK(anim.sequence("S_RUN") != nullptr && anim.sequence("S_RUN")->data->numFrames > 1);
+    CHECK(anim.sequence("S_1HATTACK") != nullptr && anim.sequence("S_1HATTACK")->isAttackAnim());
+    CHECK(anim.sequence("T_1HPARADE_0") != nullptr && !anim.sequence("T_1HPARADE_0")->data->defWindow.empty());
+    CHECK(anim.sequence("T_1HDASHL") != nullptr);
+    CHECK(anim.sequence("T_DEAD") != nullptr && anim.sequence("S_DEAD") != nullptr);
+    CHECK(anim.sequence("T_DIALOGGESTURE_01") != nullptr && anim.sequence("T_DIALOGGESTURE_01")->layer == 2u);
+  }
+
+  // 6. Strict error rejection on malformed animation library JSON.
+  {
+    const fs::path badJson = tmpDir / "bad_anims.json";
+    const char* badText = "{\"format\":99,\"skeleton\":[],\"clips\":[]}";
+    gothicglb::writeFile(badJson, badText, std::strlen(badText));
+    bool threw = false;
+    try {
+      (void)AnimRetarget::loadLibrary(badJson);
+      }
+    catch(const std::exception&) {
+      threw = true;
+      }
+    CHECK(threw);
+  }
+
+  std::cout << "PASS: BoneRole animation retargeting (identity, Mixamo 0.8x rolled axes, T->A alignment, anim-only GLB, engine-core)\n";
+  }
+
 } // namespace
 
 int main() {
@@ -488,6 +830,7 @@ int main() {
     testSkeletonProfiles();
     testGltfSkinLoaderAndMath(tmpDir);
     testIkSystemsOnModernSkeletons();
+    testAnimRetargetEngine(tmpDir);
     }
   catch(const std::exception& ex) {
     std::fprintf(stderr, "UNHANDLED EXCEPTION: %s\n", ex.what());

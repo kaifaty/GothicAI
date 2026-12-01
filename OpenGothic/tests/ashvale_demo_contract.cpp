@@ -444,18 +444,34 @@ void testLiveStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& 
         }
       }
 
-    // When staged with procedural skinned .glb rigs, verify real Skeleton + BoneRole + animations!
+    // When staged with procedural skinned .glb rigs, verify real Skeleton + BoneRole + retargeted engine-core animations!
     if(fs::is_regular_file(stagedGameDir / "content" / "meshes" / "ash_hero.glb")) {
       const auto* heroSk = hero->visualSkeleton();
       CHECK(heroSk != nullptr);
       if(heroSk != nullptr) {
         CHECK(heroSk->nodes.size() == 24);
+        CHECK(heroSk->skeletonProfile().isHumanoid());
         CHECK(heroSk->findRole(BoneRole::Head) != size_t(-1));
         CHECK(heroSk->findRole(BoneRole::RightHandSocket) != size_t(-1));
-        CHECK(heroSk->sequence("S_RUN") != nullptr);
+        // Core locomotion + full RPG repertoire inherited from assets/engine-core/animations/humanoid_base.json
+        CHECK(heroSk->sequence("S_RUN") != nullptr && heroSk->sequence("S_RUN")->data->numFrames > 1);
         CHECK(heroSk->sequence("S_RUNL") != nullptr);
         CHECK(heroSk->sequence("S_WALKL") != nullptr);
+        CHECK(heroSk->sequence("S_JUMP") != nullptr);
+        CHECK(heroSk->sequence("S_FALLDN") != nullptr);
+        CHECK(heroSk->sequence("S_1HATTACK") != nullptr && heroSk->sequence("S_1HATTACK")->isAttackAnim());
         CHECK(heroSk->sequence("T_1HATTACK") != nullptr);
+        CHECK(heroSk->sequence("T_1HATTACKL") != nullptr);
+        CHECK(heroSk->sequence("T_1HATTACKR") != nullptr);
+        CHECK(heroSk->sequence("T_1HPARADE_0") != nullptr && !heroSk->sequence("T_1HPARADE_0")->data->defWindow.empty());
+        CHECK(heroSk->sequence("T_1HJUMPB") != nullptr);
+        CHECK(heroSk->sequence("T_1HDASHL") != nullptr);
+        CHECK(heroSk->sequence("T_1HDASHR") != nullptr);
+        CHECK(heroSk->sequence("T_1HDASHF") != nullptr);
+        CHECK(heroSk->sequence("T_STUMBLE") != nullptr);
+        CHECK(heroSk->sequence("T_DEAD") != nullptr && heroSk->sequence("S_DEAD") != nullptr);
+        CHECK(heroSk->sequence("T_DIALOGGESTURE_01") != nullptr && heroSk->sequence("T_DIALOGGESTURE_01")->layer == 2u);
+        CHECK(heroSk->sequence("T_DIALOGGESTURE_02") != nullptr && heroSk->sequence("T_DIALOGGESTURE_02")->layer == 2u);
         }
       const size_t wolfId = world->rules().findSymbolIndex("ashvale_demo:forest_wolf");
       Npc* wolf = wolfId != size_t(-1) ? world->findNpcByInstance(wolfId) : nullptr;
@@ -465,6 +481,7 @@ void testLiveStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& 
         CHECK(wolfSk != nullptr);
         if(wolfSk != nullptr) {
           CHECK(wolfSk->nodes.size() == 20);
+          CHECK(!wolfSk->skeletonProfile().isHumanoid());
           CHECK(wolfSk->findRole(BoneRole::Head) != size_t(-1));
           CHECK(wolfSk->findRole(BoneRole::Jaw) != size_t(-1));
           CHECK(wolfSk->findRole(BoneRole::Tail) != size_t(-1));
@@ -472,6 +489,9 @@ void testLiveStandaloneSessionAndSave(const fs::path& repoRoot, const fs::path& 
           CHECK(wolfSk->skeletonProfile().hasFrontLegs());
           CHECK(wolfSk->sequence("S_RUN") != nullptr);
           CHECK(wolfSk->sequence("S_RUNL") != nullptr);
+          // Quadrupeds must never inherit humanoid engine-core clips!
+          CHECK(wolfSk->sequence("T_1HPARADE_0") == nullptr);
+          CHECK(wolfSk->sequence("T_DIALOGGESTURE_01") == nullptr);
           }
         }
       }

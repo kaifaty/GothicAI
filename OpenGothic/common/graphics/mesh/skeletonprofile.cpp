@@ -145,6 +145,16 @@ bool SkeletonProfile::hasFrontLegs() const {
          find(BoneRole::FrontRightPaw)   != Invalid;
   }
 
+bool SkeletonProfile::isHumanoid() const {
+  return find(BoneRole::Pelvis)        != Invalid &&
+         find(BoneRole::Head)          != Invalid &&
+         hasHumanoidLegs() &&
+         find(BoneRole::LeftUpperArm)  != Invalid &&
+         find(BoneRole::LeftLowerArm)  != Invalid &&
+         find(BoneRole::RightUpperArm) != Invalid &&
+         find(BoneRole::RightLowerArm) != Invalid;
+  }
+
 std::string_view SkeletonProfile::roleName(BoneRole role) {
   for(const auto& entry : RoleNames)
     if(entry.role == role)

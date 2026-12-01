@@ -1101,6 +1101,7 @@ add_custom_target(check-ashvale-demo
 add_executable(gothic-gltf-skin-test EXCLUDE_FROM_ALL tests/gltf_skin_test.cpp)
 target_link_libraries(gothic-gltf-skin-test PRIVATE engine-platform)
 target_include_directories(gothic-gltf-skin-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_compile_definitions(gothic-gltf-skin-test PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
 if(NOT MSVC)
   target_compile_options(gothic-gltf-skin-test PRIVATE -Wall -Wconversion -Werror)
 endif()

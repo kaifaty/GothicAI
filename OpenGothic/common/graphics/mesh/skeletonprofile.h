@@ -86,6 +86,7 @@ class SkeletonProfile final {
 
     bool   hasHumanoidLegs() const;
     bool   hasFrontLegs() const;
+    bool   isHumanoid() const;
 
     static std::string_view        roleName(BoneRole role);
     static std::optional<BoneRole> roleFromName(std::string_view name);

@@ -5,6 +5,7 @@
 #include "gamebasecontent.h"
 #include "worlddata.h"
 #include "graphics/meshlevels.h"
+#include "graphics/mesh/animretarget.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/mesh/renderrig.h"
 #include "utils/fileext.h"
@@ -541,6 +542,7 @@ void Resources::setExtraContentDirs(std::vector<std::filesystem::path> dirs) {
   if(inst!=nullptr) {
     inst->meshOverrides.clear();
     inst->characterHeads.clear();
+    inst->animLibCache.clear();
     inst->indexMeshOverrides();
     inst->indexCharacterHeads();
     if(inst->dev!=nullptr) {
@@ -798,6 +800,26 @@ void Resources::indexMeshOverrides() {
       else
         Log::e("meshes: invalid hierarchy path for \"",key,"\"");
       }
+    if(entry.value.HasMember("animations")) {
+      const auto& animField = entry.value["animations"];
+      auto addAnimPath = [&](const rapidjson::Value& item) {
+        const auto ap = item.IsString() ? std::string(item.GetString(), item.GetStringLength()) : std::string();
+        if(contentPath(ap,"JSON") || contentPath(ap,"GLB"))
+          mesh.animations.push_back((root/ap).lexically_normal());
+        else
+          Log::e("meshes: invalid animations path for \"",key,"\"");
+        };
+      if(animField.IsBool()) {
+        mesh.useDefaultAnimations = animField.GetBool();
+        } else if(animField.IsString()) {
+        addAnimPath(animField);
+        } else if(animField.IsArray()) {
+        for(rapidjson::SizeType ai = 0; ai < animField.Size(); ++ai)
+          addAnimPath(animField[ai]);
+        } else {
+        Log::e("meshes: invalid animations field for \"",key,"\"");
+        }
+      }
     if(entry.value.HasMember("levels")) {
       mesh.hasLevels = true;
       std::string error;
@@ -871,4 +893,37 @@ void Resources::indexCharacterHeads() {
       head.groom=std::move(groom);
       }
     }
+  }
+
+const GltfAnimationLibrary* Resources::implLoadAnimationLibrary(const std::filesystem::path& path) {
+  std::lock_guard<std::recursive_mutex> guard(sync);
+  const std::string key = path.lexically_normal().generic_string();
+  if(auto it = animLibCache.find(key); it != animLibCache.end())
+    return it->second.get();
+  try {
+    auto lib = std::make_unique<GltfAnimationLibrary>(AnimRetarget::loadLibrary(path));
+    const auto* ptr = lib.get();
+    animLibCache.emplace(key, std::move(lib));
+    Log::i("animations: loaded ", ptr->clips.size(), " clips from \"", path.string(), "\"");
+    return ptr;
+    }
+  catch(const std::exception& error) {
+    Log::e("animations: unable to load library \"", path.string(), "\": ", error.what());
+    animLibCache.emplace(key, nullptr);
+    return nullptr;
+    }
+  }
+
+std::filesystem::path Resources::defaultHumanoidAnimLibrary() const {
+  std::error_code ec;
+  const auto dirs = contentDirs();
+  for(auto it = dirs.rbegin(); it != dirs.rend(); ++it) {
+    const auto glbPath = (*it) / "animations" / "humanoid_base.glb";
+    if(std::filesystem::is_regular_file(glbPath, ec))
+      return glbPath;
+    const auto jsonPath = (*it) / "animations" / "humanoid_base.json";
+    if(std::filesystem::is_regular_file(jsonPath, ec))
+      return jsonPath;
+    }
+  return {};
   }

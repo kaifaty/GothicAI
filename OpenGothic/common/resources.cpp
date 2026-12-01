@@ -42,6 +42,7 @@
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/meshlevels.h"
 #include "graphics/mesh/facerig.h"
+#include "graphics/mesh/animretarget.h"
 #include "graphics/mesh/gltfskin.h"
 #include "graphics/mesh/renderrig.h"
 #include "graphics/mesh/skeleton.h"
@@ -1014,7 +1015,32 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name) {
     if(it==meshOverrides.end())
       return nullptr;
     try {
-      auto [proto, anim] = loadGltfSkinnedProtoMesh(it->second.file, name, key);
+      auto loaded = loadGltfSkinnedModel(it->second.file);
+      if(AnimRetarget::enabled()) {
+        for(const auto& libPath : it->second.animations) {
+          if(const auto* lib = implLoadAnimationLibrary(libPath))
+            AnimRetarget::mergeLibrary(loaded, *lib);
+          }
+        if(it->second.useDefaultAnimations) {
+          std::vector<std::string> nodeNames;
+          std::vector<size_t>      nodeParents;
+          nodeNames.reserve(loaded.hierarchy.nodes.size());
+          nodeParents.reserve(loaded.hierarchy.nodes.size());
+          for(const auto& n : loaded.hierarchy.nodes) {
+            nodeNames.push_back(n.name);
+            nodeParents.push_back(n.parent_index < 0 ? SkeletonProfile::Invalid : size_t(n.parent_index));
+            }
+          const auto profile = SkeletonProfile::detect(nodeNames, nodeParents);
+          if(profile.isHumanoid()) {
+            const auto defPath = defaultHumanoidAnimLibrary();
+            if(!defPath.empty()) {
+              if(const auto* lib = implLoadAnimationLibrary(defPath))
+                AnimRetarget::mergeLibrary(loaded, *lib);
+              }
+            }
+          }
+        }
+      auto [proto, anim] = buildGltfSkinnedProtoMesh(std::move(loaded), name, key);
       animCache[name] = std::move(anim);
       return std::move(proto);
       }
