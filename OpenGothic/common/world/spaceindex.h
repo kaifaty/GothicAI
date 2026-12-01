@@ -13,9 +13,10 @@ class Vob;
 
 class BaseSpaceIndex {
   public:
-    void   clear();
-    size_t size() const { return arr.size(); }
-    void   invalidate();
+    void     clear();
+    size_t   size() const { return arr.size(); }
+    uint64_t version() const { return ver; }
+    void     invalidate();
 
   protected:
     BaseSpaceIndex() = default;
@@ -24,6 +25,7 @@ class BaseSpaceIndex {
     bool               hasObject(const Vob* v) const;
 
     void               find(const Tempest::Vec3& p, float R, const void* ctx, void (*func)(const void*, Vob*));
+    void               findStatic(const Tempest::Vec3& p, float R, const void* ctx, void (*func)(const void*, Vob*));
     template<class Func>
     void               parallelFor(Func f);
     Vob**              data() { return arr.data(); }
@@ -33,6 +35,7 @@ class BaseSpaceIndex {
     std::vector<Vob*>  arr;
     std::vector<Vob*>  index;
     std::vector<Vob*>  dynamic;
+    uint64_t           ver = 1;
 
     void               buildIndex();
     void               buildIndex(Vob** v, size_t cnt, uint8_t depth);
@@ -72,6 +75,14 @@ class SpaceIndex final : public BaseSpaceIndex {
     template<class Func>
     void find(const Tempest::Vec3& p, float R, const Func& f) {
       return BaseSpaceIndex::find(p,R,&f,[](const void* ctx, Vob* v){
+        auto& f = *reinterpret_cast<const Func*>(ctx);
+        f(*reinterpret_cast<T*>(v));
+        });
+      }
+
+    template<class Func>
+    void findStatic(const Tempest::Vec3& p, float R, const Func& f) {
+      return BaseSpaceIndex::findStatic(p,R,&f,[](const void* ctx, Vob* v){
         auto& f = *reinterpret_cast<const Func*>(ctx);
         f(*reinterpret_cast<T*>(v));
         });

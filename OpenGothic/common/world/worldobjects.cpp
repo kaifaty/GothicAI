@@ -1415,6 +1415,18 @@ void WorldObjects::detectItem(const float x, const float y, const float z,
     f(*item);
   }
 
+void WorldObjects::enableCharacterItems(const Vec3& center, float r, bool skipPlaced) {
+  const float maxDist = r*r;
+  characterItemsScratch.clear();
+  items.findStatic(center,r,[&](Item& item) {
+    if(!item.isDynamic() && !(skipPlaced && item.isPlacedItem()) &&
+       (item.position()-center).quadLength()<maxDist)
+      characterItemsScratch.push_back(&item);
+    });
+  for(auto* item:characterItemsScratch)
+    item->setPhysicsEnable(owner);
+  }
+
 void WorldObjects::detectMover(const std::function<void(MoveTrigger&)>& f) {
   for(auto* trigger:triggers)
     if(auto* mover = dynamic_cast<MoveTrigger*>(trigger))

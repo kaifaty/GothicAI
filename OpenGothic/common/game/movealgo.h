@@ -211,10 +211,14 @@ class MoveAlgo final {
 
     // Controller contacts are transient: the saved origin and movement state stay unchanged.
     bool                virtualMovementActive = false;
+    bool                virtualBodyOwned = false;
     bool                npcVirtualInRange = false;
     bool                npcVirtualMobTransition = false;
     Tempest::Vec3       virtualGroundVelocity = {}; // cm/s
     Tempest::Vec3       virtualJumpVelocity = {};   // cm/ms, inherited during jump root motion
+    uint64_t            itemEnableVersion = 0;
+    bool                itemEnableSkipPlaced = false;
+    Tempest::Vec3       itemEnableOrigin = {};
     BumpSignal::State    bumpSignal;
     ReachSignal::State   reachSignal;
     WallReach            reach;

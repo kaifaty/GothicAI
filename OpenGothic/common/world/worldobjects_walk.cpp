@@ -45,7 +45,7 @@ void WorldObjects::updateNpcCell(Npc& npc) {
     // Ordinary movement cannot make an already far NPC near. Explicit policy
     // changes and any jump still request the exact distance re-evaluation.
     const bool farMove = previous->policy==NpcProcessPolicy::AiFar2 && policy==previous->policy &&
-                         step.length()<300.f && !npc.isPlayer();
+                         step.quadLength()<300.f*300.f && !npc.isPlayer();
     if(!farMove)
       npcPolicyChanges.insert(&npc);
     }
@@ -74,15 +74,15 @@ void WorldObjects::updateNpcCell(Npc& npc) {
     }
   if(deferred && npc.hasSocietyAnimationDebt())
     societyPoseDebts.insert(&npc);
-  else
+  else if(!previous || previous->deferred)
     societyPoseDebts.erase(&npc);
 
   const NpcCellMember next{key,position,lo,hi,override,policy,deferred,combat,bodyCandidate};
   if(previous) {
     auto& member = existing->second;
-    auto& cell   = npcCells.at(member.key);
     if(member.key==key) {
       if(member.deferred!=deferred || (deferred && (member.lo!=lo || member.hi!=hi))) {
+        auto& cell = npcCells.at(member.key);
         cell.deferred -= size_t(member.deferred);
         cell.deferred += size_t(deferred);
         cell.dirtyBounds = true;
@@ -90,6 +90,7 @@ void WorldObjects::updateNpcCell(Npc& npc) {
       member = next;
       return;
       }
+    auto& cell = npcCells.at(member.key);
     std::erase(cell.actors,&npc);
     cell.deferred -= size_t(member.deferred);
     cell.dirtyBounds = true;

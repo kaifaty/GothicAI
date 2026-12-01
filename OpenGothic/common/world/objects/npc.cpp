@@ -1032,12 +1032,25 @@ void Npc::tickAnimationTags() {
       (ws==WeaponState::Fist || ws==WeaponState::W1H || ws==WeaponState::W2H) &&
       (Settings::physicsFlags().meleeBladeShadow || Settings::physicsFlags().meleePhysicsHits)))
     syncMeleeShadowSwing();
-  Animation::EvCount ev;
   if(itemUse.item!=0 && !hasItemUseAnimation())
     interruptItemUse("animation interrupted");
+  const bool poseHasEvents = visual.pose().hasAnimEvents();
+  if(!poseHasEvents) {
+    lastEventTime = owner.tickCount();
+    if(visual.pose().hasAnimTransitions())
+      visual.processLayers(owner);
+    if(!visual.npcEffectUnchanged(hnpc->effect,bool(hnpc->flags & NpcFlag::GHOST)))
+      visual.setNpcEffect(owner,*this,hnpc->effect,hnpc->flags);
+    if(itemUse.item!=0 && !hasItemUseAnimation())
+      finishItemUseEffect("animation end");
+    return;
+    }
+  Animation::EvCount ev;
   const bool hasEvents = visual.processEvents(owner,lastEventTime,ev,&logicalBody);
-  visual.processLayers(owner);
-  visual.setNpcEffect(owner,*this,hnpc->effect,hnpc->flags);
+  if(visual.pose().hasAnimTransitions())
+    visual.processLayers(owner);
+  if(!visual.npcEffectUnchanged(hnpc->effect,bool(hnpc->flags & NpcFlag::GHOST)))
+    visual.setNpcEffect(owner,*this,hnpc->effect,hnpc->flags);
   if(itemUse.item!=0 && !hasItemUseAnimation()) {
     tickTimedEvt(ev);
     ev.timed.clear();

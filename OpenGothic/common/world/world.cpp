@@ -2304,6 +2304,10 @@ void World::detectItem(const Tempest::Vec3& p, const float r, const std::functio
   wobj.detectItem(p.x,p.y,p.z,r,f);
   }
 
+void World::enableCharacterItems(const Tempest::Vec3& p, float r, bool skipPlaced) {
+  wobj.enableCharacterItems(p,r,skipPlaced);
+  }
+
 WayPath World::wayTo(const WayPoint& begin, const WayPoint& end) const {
   const auto* first = &begin;
   return wmatrix->wayTo(&first,1,begin.position(),end);

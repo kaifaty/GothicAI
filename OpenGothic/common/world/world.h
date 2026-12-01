@@ -244,6 +244,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 detectNpcNear(std::function<void(Npc&)> f);
     void                 detectNpc (const Tempest::Vec3& p, const float r, const std::function<void(Npc&)>& f);
     void                 detectItem(const Tempest::Vec3& p, const float r, const std::function<void(Item&)>& f);
+    uint64_t             itemsVersion() const { return wobj.itemsVersion(); }
+    void                 enableCharacterItems(const Tempest::Vec3& p, float r, bool skipPlaced);
 
     WayPath              wayTo(const Npc& pos,const WayPoint& end) const;
     WayPath              wayTo(const WayPoint& begin, const WayPoint& end) const;
