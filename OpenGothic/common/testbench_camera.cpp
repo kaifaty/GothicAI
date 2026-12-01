@@ -998,6 +998,18 @@ bool cameraCommand(const CameraContext& ctx,const std::string& line,const std::v
       Renderer::benchParallaxScaleMul = a.size()>2 ? std::clamp(num(a, 2, 1.f), 0.f, 4.f) : 1.f;
       }
     }
+  else if(c=="volfog" && a.size()>1) {
+    // volfog off|on|default [densityMul]: live volumetric point-light fog toggle & multiplier for A/B bench shots
+    bool on = true;
+    if(a[1]=="default") {
+      Renderer::benchVolumetricLights = -1;
+      Renderer::benchVolumetricScale  = 1.f;
+      }
+    else if(VolumetricLights::parseSwitch(a[1], on)) {
+      Renderer::benchVolumetricLights = on ? 1 : 0;
+      Renderer::benchVolumetricScale  = a.size()>2 ? std::clamp(num(a, 2, 1.f), 0.f, 6.f) : 1.f;
+      }
+    }
   else if(c=="slowmo") {
     // slowmo <k>: the game runs k times slower than the video (1: normal); the game's sound is not recorded
     // while slowed (silence keeps the sound in step with the picture)

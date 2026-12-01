@@ -341,3 +341,84 @@ void Renderer::prepareExposure(Encoder<CommandBuffer>& cmd, WorldView& wview) {
   cmd.setPipeline(shaders.skyExposure);
   cmd.dispatch(1);
   }
+
+void Renderer::drawLightFog(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
+  const bool enabled = (benchVolumetricLights >= 0) ? (benchVolumetricLights != 0) : settings.volumetricLightsEnabled;
+  if(!enabled || captureLandscapeDepth || settings.pathTraceEnabled)
+    return;
+
+  const size_t lightCount = wview.lights().publishedCount();
+  if(lightCount == 0 || shaders.lightVolApply.isEmpty())
+    return;
+
+  const float scaleMul = (benchVolumetricLights >= 0) ? benchVolumetricScale : 1.f;
+  if(scaleMul <= 1e-4f)
+    return;
+
+  auto& scene = wview.sceneGlobals();
+  // Prefer VSM omni shadow maps when active (L2-cached 1-tap lookup + instant hidden-room culling via pageTblOmni);
+  // fall back to hardware ray query when VSM is off, or depth-only fallback on Metal/non-RT.
+  const bool useVsm = settings.vsmEnabled && !shaders.lightVolVsm.isEmpty();
+  const bool useRt  = !useVsm && Shaders::options().doRayQuery && !scene.rtScene.tlas.isEmpty() && !shaders.lightVolRt.isEmpty();
+
+  const RenderPipeline* marchPso = useVsm ? &shaders.lightVolVsm
+                                 : useRt  ? &shaders.lightVolRt
+                                          : &shaders.lightVol;
+  if(marchPso->isEmpty())
+    return;
+
+  // Quarter-res volumetric scattering buffer (e.g. 640x360 at 1440p) paired with full-res depth-guided
+  // joint-bilateral upsample in light_vol_apply.frag: 4x faster march with razor-sharp full-res silhouettes.
+  const uint32_t vw = std::max(1u, uint32_t(zbuffer.w() + 3) / 4u);
+  const uint32_t vh = std::max(1u, uint32_t(zbuffer.h() + 3) / 4u);
+  if(sky.volLight.w() != int(vw) || sky.volLight.h() != int(vh)) {
+    Resources::recycle(std::move(sky.volLight));
+    sky.volLight = Resources::device().attachment(TextureFormat::RGBA16F, vw, vh);
+    }
+
+  const float sunY     = wview.sky().sunLight().dir().y;
+  const float nightMix = 1.f - VolumetricLights::smoothstep(-0.04f, 0.24f, sunY);
+  const float wetAir   = std::clamp(std::max(wet.state.rainIntensity, wet.state.wetness * 0.65f), 0.f, 1.f);
+
+  VolumetricLights::MarchPush mpush;
+  mpush.originLwc = scene.originLwc;
+  mpush.baseScale = VolumetricLights::DefaultDensity * scaleMul;
+  mpush.mieG      = VolumetricLights::DefaultMieG;
+  mpush.nightMix  = nightMix;
+  mpush.wetAir    = wetAir;
+  mpush.flags     = (useRt ? VolumetricLights::FlagHasRt : 0u) |
+                    (useVsm ? VolumetricLights::FlagHasVsm : 0u);
+
+  // Pass 1: Quarter-res additive equi-angular raymarch over frustum-culled point-light volumes.
+  cmd.setFramebuffer({{sky.volLight, Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve}});
+  cmd.setDebugMarker("LightFog-march");
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(3, zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(4, wview.lights().lightsSsbo());
+  if(useRt) {
+    cmd.setBinding(6, scene.rtScene.tlas);
+    } else if(useVsm) {
+    cmd.setBinding(5, vsm.pageTblOmni);
+    cmd.setBinding(6, vsm.pageData, Sampler::nearest(ClampMode::ClampToEdge));
+    }
+  for(size_t i = 0; i < LightGroup::MaxCookies; ++i)
+    cmd.setBinding(13 + i, wview.lights().publishedCookie(i), Sampler::bilinear());
+  cmd.setPushData(&mpush, sizeof(mpush));
+  cmd.setPipeline(*marchPso);
+  auto& ibo = Resources::cubeIbo();
+  cmd.draw(nullptr, ibo, 0, ibo.size(), 0, lightCount);
+
+  // Pass 2: Full-res depth-aware 3x3 joint-bilateral upsample + energy knee into sceneLinear.
+  VolumetricLights::ApplyPush apush;
+  apush.knee   = VolumetricLights::DefaultKnee;
+  apush.maxLum = VolumetricLights::DefaultMaxLum;
+  apush.gain   = 1.f;
+  cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}});
+  cmd.setDebugMarker("LightFog-apply");
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, sky.volLight, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(2, zbuffer,      Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setPushData(&apush, sizeof(apush));
+  cmd.setPipeline(shaders.lightVolApply);
+  cmd.draw(nullptr, 0, 3);
+  }

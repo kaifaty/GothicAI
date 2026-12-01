@@ -58,6 +58,8 @@ float    Renderer::benchRain            = -1.f;
 float    Renderer::benchWetness         = -1.f;
 int32_t  Renderer::benchParallax        = -1;
 float    Renderer::benchParallaxScaleMul = 1.f;
+int32_t  Renderer::benchVolumetricLights = -1;
+float    Renderer::benchVolumetricScale  = 1.f;
 
 Renderer::Renderer() {
   auto& device = Resources::device();
@@ -596,6 +598,18 @@ void Renderer::setupSettings() {
            fromEnv ? " by OPENGOTHIC_PARALLAX" : " by [INTERNAL] parallax");
   }
 
+  // volumetric point lights in fog (graphics/volumetriclights.h): [INTERNAL] volumetricLights=1, OPENGOTHIC_VOLUMETRIC_LIGHTS wins
+  settings.volumetricLightsEnabled = true;
+  {
+    const auto iniVol = ::Settings::getS("INTERNAL", "volumetricLights");
+    if(!iniVol.empty())
+      VolumetricLights::parseSwitch(iniVol, settings.volumetricLightsEnabled);
+    const char* envVol = std::getenv("OPENGOTHIC_VOLUMETRIC_LIGHTS");
+    const bool  fromEnv = envVol!=nullptr && *envVol!='\0' && VolumetricLights::parseSwitch(envVol, settings.volumetricLightsEnabled);
+    Log::i("render: volumetric lights = ", settings.volumetricLightsEnabled ? "on" : "off",
+           fromEnv ? " by OPENGOTHIC_VOLUMETRIC_LIGHTS" : " by [INTERNAL] volumetricLights");
+  }
+
   Log::i("render: ray query = ", int(Shaders::options().doRayQuery), ", meshlets = ", int(Shaders::options().doMeshShading),
          ", gi = ", int(settings.giMethod), ", aa = ", settings.aaEnabled ? int(::Settings::options().aaPreset) : 0,
          ", bloom = ", int(settings.bloomEnabled), ", glare = ", settings.bloomGlare, " from ", settings.bloomGlareFrom,
@@ -924,6 +938,7 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
   wet.diffuse = Attachment();
   wet.normal  = Attachment();
   wet.orm     = Attachment();
+  sky.volLight = Attachment();
   // RG16F is a required colour attachment format in Vulkan and Metal; the wider one only where a device lacks it
   const bool rg16f = device.properties().hasAttachFormat(TextureFormat::RG16F);
   gbufMotion    = device.attachment(rg16f ? TextureFormat::RG16F : TextureFormat::RGBA16F, w,h);
@@ -1402,6 +1417,10 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   // the eye's meter after the opaque surfaces and the fog, before the translucent ones, particles and water: no fire or
   // effect in the measure (renderer_eye.cpp, step-2-shade.md «Замер по правилам индустрии»)
   drawEyeMeter(cmd, fId, wview);
+  if(!prepInWater) {
+    FrameProfile::Scope volTiming(FrameProfile::Zone::EncodePost);
+    drawLightFog(cmd, wview);
+    }
 
   FrameProfile::Scope translucentTiming(FrameProfile::Zone::EncodeWater);
   // the TAA reactive mask is the second attachment: each translucent pipeline writes it under its own blend
