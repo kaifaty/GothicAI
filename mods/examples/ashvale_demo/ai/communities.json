@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "world": "ASHVALE",
+  "report_delays": {
+    "theft": 60,
+    "sheep": 60,
+    "attack": 30,
+    "murder": 15
+  },
+  "fines": {
+    "per_crime": 75,
+    "murder_bonus": 400,
+    "surrender_bonus": 150,
+    "sheep_only": 80,
+    "cap": 900
+  },
+  "communities": {
+    "ashvale": {
+      "name": "Эшвейл",
+      "lawkeepers": ["ASH_VARD"],
+      "guilds": [1, 2],
+      "guard_guilds": [1],
+      "members": ["ASH_BRAN", "ASH_MIRA", "ASH_VARD", "ASH_KALE"]
+    }
+  }
+}

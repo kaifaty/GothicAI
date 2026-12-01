@@ -1,0 +1,38 @@
+{
+  "mobs": [
+    {
+      "id": "ashvale_demo:forge_anvil",
+      "name": "Наковальня Брана",
+      "scheme": "BSANVIL",
+      "visual": "anvil.glb",
+      "on_use_event": "ashvale_demo:anvil_used"
+    },
+    {
+      "id": "ashvale_demo:inn_hearth",
+      "name": "Пепельный очаг",
+      "scheme": "BSFIRE",
+      "visual": "hearth.glb",
+      "on_use_event": "ashvale_demo:hearth_used"
+    },
+    {
+      "id": "ashvale_demo:watchtower_chest",
+      "name": "Сундук сторожевой башни",
+      "scheme": "CHEST",
+      "visual": "chest.glb",
+      "locked": false,
+      "on_use_event": "ashvale_demo:chest_opened",
+      "loot": [
+        { "item_id": "ashvale_demo:iron_ingot", "count": 2 },
+        { "item_id": "ashvale_demo:ash_charcoal", "count": 2 },
+        { "item_id": "ashvale_demo:ember_herb", "count": 2 }
+      ]
+    },
+    {
+      "id": "ashvale_demo:valley_signpost",
+      "name": "Дорожный указатель Эшвейла",
+      "scheme": "SIGN",
+      "visual": "signpost.glb",
+      "on_use_event": "ashvale_demo:signpost_read"
+    }
+  ]
+}

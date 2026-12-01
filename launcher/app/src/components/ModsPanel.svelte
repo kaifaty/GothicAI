@@ -12,19 +12,26 @@
   let modUrl = $state("");
   let modSha256 = $state("");
   let catalogQuery = $state("");
+  let catalogKind = $state<"all" | "game" | "mod">("all");
   let catalogError = $state<string | null>(null);
   let installingId = $state<string | null>(null);
 
   const inventory = $derived(launcher.mods);
+  const installedGames = $derived(inventory?.games ?? []);
+  const activeGameProfile = $derived(launcher.state?.settings.game.profile ?? null);
   const catalog = $derived(launcher.catalog);
   const modsDir = $derived(inventory?.dir ?? launcher.state?.paths.mods ?? "");
   const masterEnabled = $derived(launcher.state?.settings.mods.enabled ?? true);
 
   const filteredCatalog = $derived.by(() => {
     const items = catalog?.mods ?? [];
+    const byKind =
+      catalogKind === "all"
+        ? items
+        : items.filter((m) => (m.kind ?? "mod") === catalogKind);
     const q = catalogQuery.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter(
+    if (!q) return byKind;
+    return byKind.filter(
       (m) =>
         m.title.toLowerCase().includes(q) ||
         m.id.toLowerCase().includes(q) ||
@@ -33,6 +40,19 @@
         m.tags.some((t) => t.toLowerCase().includes(q)),
     );
   });
+
+  async function selectGameProfile(id: string | null) {
+    actionError = null;
+    notice = null;
+    try {
+      await launcher.set("game.profile", id);
+      notice = id
+        ? `Выбрана автономная игра «${id}» — нажмите «Играть» для запуска без Gothic II`
+        : "Возвращён профиль по умолчанию: Gothic II";
+    } catch (err) {
+      actionError = String(err);
+    }
+  }
 
   $effect(() => {
     if (!launcher.mods && !launcher.modsBusy) void launcher.refreshMods();
@@ -282,9 +302,68 @@
     </div>
   {/if}
 
+  {#if inventory && installedGames.length > 0}
+    <div class="section-head">
+      <strong>Автономные игры ({installedGames.length})</strong>
+      {#if activeGameProfile}
+        <button class="link" onclick={() => void selectGameProfile(null)} disabled={launcher.modsBusy}>
+          Вернуться к Gothic II
+        </button>
+      {/if}
+    </div>
+    <ul class="list games-list">
+      {#each installedGames as g (g.id)}
+        {@const isActive = activeGameProfile === g.id}
+        <li class="card panel" class:active-game={isActive}>
+          <div class="top">
+            <span class="title">{g.title}</span>
+            <div class="badges">
+              <span class="chip accent">Игра</span>
+              {#if isActive}
+                <span class="chip ok">активна</span>
+              {/if}
+            </div>
+          </div>
+          <div class="meta faint">
+            <span class="mono selectable">{g.id}</span>
+            <span class="mono">v{g.version}</span>
+            <span class="mono">SDK {g.sdk_api}</span>
+          </div>
+          {#if g.description}
+            <p class="desc muted">{g.description}</p>
+          {/if}
+          <div class="actions">
+            {#if isActive}
+              <button class="btn btn-ghost small" onclick={() => void selectGameProfile(null)} disabled={launcher.modsBusy}>
+                Вернуться к Gothic II
+              </button>
+            {:else}
+              <button class="btn btn-primary small" onclick={() => void selectGameProfile(g.id)} disabled={launcher.modsBusy}>
+                Выбрать игрой
+              </button>
+            {/if}
+            {#if confirmingRemove === g.id}
+              <span class="faint">Удалить игру?</span>
+              <button class="btn btn-stop small" onclick={() => void remove(g.id)} disabled={launcher.modsBusy}>Да, удалить</button>
+              <button class="btn btn-ghost small" onclick={() => (confirmingRemove = null)} disabled={launcher.modsBusy}>Отмена</button>
+            {:else}
+              <button class="link" onclick={() => void exportModArchive(g.id, g.version)} disabled={launcher.modsBusy}>Экспорт .gmod</button>
+              <button class="link danger" onclick={() => (confirmingRemove = g.id)} disabled={launcher.modsBusy}>Удалить</button>
+            {/if}
+          </div>
+        </li>
+      {/each}
+    </ul>
+  {:else if activeGameProfile}
+    <div class="banner ok" role="status">
+      Активный игровой профиль: <span class="mono">{activeGameProfile}</span>
+      <button class="link" onclick={() => void selectGameProfile(null)}>Вернуться к Gothic II</button>
+    </div>
+  {/if}
+
   {#if !inventory}
     <p class="empty muted">Загрузка списка модов…</p>
-  {:else if inventory.mods.length === 0}
+  {:else if inventory.mods.length === 0 && installedGames.length === 0}
     <div class="empty panel">
       <p>Установленных модов пока нет.</p>
       <p class="faint">
@@ -293,7 +372,7 @@
         <span class="mono selectable">{modsDir.replace(/^\/Users\/[^/]+/, "~")}</span>.
       </p>
     </div>
-  {:else}
+  {:else if inventory.mods.length > 0}
     <div class="summary faint">
       {#if masterEnabled}
         Активно: {inventory.load_order.length} из {inventory.mods.length} (порядок загрузки; в игре <span class="mono">F11</span> / <span class="mono">Alt+M</span> открывает Mod Hub)
@@ -371,9 +450,35 @@
     <input
       class="input search"
       type="search"
-      placeholder="Поиск модов по названию, id, автору…"
+      placeholder="Поиск игр и модов по названию, id, автору…"
       bind:value={catalogQuery}
     />
+    <div class="kind-filter" role="group" aria-label="Фильтр типа пакетов">
+      <button
+        class="pill"
+        class:active={catalogKind === "all"}
+        type="button"
+        onclick={() => (catalogKind = "all")}
+      >
+        Все
+      </button>
+      <button
+        class="pill"
+        class:active={catalogKind === "game"}
+        type="button"
+        onclick={() => (catalogKind = "game")}
+      >
+        Игры
+      </button>
+      <button
+        class="pill"
+        class:active={catalogKind === "mod"}
+        type="button"
+        onclick={() => (catalogKind = "mod")}
+      >
+        Моды
+      </button>
+    </div>
     <button class="btn btn-ghost" onclick={() => void loadCatalog()} disabled={launcher.catalogBusy}>
       {launcher.catalogBusy ? "Загрузка…" : "Обновить каталог"}
     </button>
@@ -400,6 +505,9 @@
           <div class="top">
             <span class="title">{item.title}</span>
             <div class="badges">
+              {#if item.kind === "game"}
+                <span class="chip accent">Игра</span>
+              {/if}
               {#if item.status === "installed"}
                 <span class="chip ok">установлен</span>
               {:else if item.status === "update_available"}
@@ -442,6 +550,15 @@
                 {installingId === item.id ? "Обновляю…" : `Обновить до v${item.version}`}
               </button>
             {:else}
+              {#if item.kind === "game"}
+                <button
+                  class="btn btn-primary small"
+                  onclick={() => void selectGameProfile(item.id)}
+                  disabled={launcher.modsBusy || activeGameProfile === item.id}
+                >
+                  {activeGameProfile === item.id ? "Активная игра" : "Выбрать игрой"}
+                </button>
+              {/if}
               <button
                 class="link"
                 onclick={() => void installCatalogMod(item.id)}
@@ -496,6 +613,49 @@
   }
   .search {
     flex: 1 1 220px;
+  }
+  .kind-filter {
+    display: inline-flex;
+    gap: 4px;
+    padding: 2px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--bg);
+  }
+  .pill {
+    padding: 4px 10px;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .pill:hover {
+    color: var(--text);
+  }
+  .pill.active {
+    background: var(--ember);
+    color: #fff;
+    font-weight: 600;
+  }
+  .section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 6px 0 8px;
+    font-size: 14px;
+  }
+  .games-list {
+    margin-bottom: 14px;
+  }
+  .active-game {
+    border-color: var(--ember);
+  }
+  .chip.accent {
+    background: rgba(212, 108, 44, 0.18);
+    color: var(--ember);
   }
   .folder {
     margin-left: auto;

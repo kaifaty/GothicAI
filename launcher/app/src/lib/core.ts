@@ -8,7 +8,7 @@ export type Part = { enabled: boolean; providers: Check[] };
 export type Providers = { brain: Part; voice: Part; speech: Part };
 
 export type Settings = {
-  game: { dir: string | null; dev_mode: boolean; chat_scale: number | null };
+  game: { dir: string | null; profile?: string | null; dev_mode: boolean; chat_scale: number | null };
   llm: { backend: string; model: string | null; base_url: string | null; reasoning_effort: string };
   voice: {
     enabled: boolean;
@@ -32,6 +32,7 @@ export type ModInfo = {
   id: string;
   version: string;
   sdk_api: string;
+  kind?: "mod" | "game";
   title: string;
   description: string;
   dependencies: string[];
@@ -48,6 +49,7 @@ export type ModsInventory = {
   dir: string;
   enabled: boolean;
   mods: ModInfo[];
+  games?: ModInfo[];
   load_order: string[];
   errors: string[];
 };
@@ -64,6 +66,7 @@ export type CatalogEntry = {
   id: string;
   version: string;
   sdk_api: string;
+  kind?: "mod" | "game";
   title: string;
   description: string;
   dependencies: string[];

@@ -180,6 +180,73 @@ def has_installed_mods(mods_dir: Path | None) -> bool:
         return False
 
 
+def installed_games(mods_dir: Path) -> list[ModInfo]:
+    """Return every installed standalone RPG package (`kind == 'game'`) in `mods_dir`."""
+    inv = inspect_mods(mods_dir, include_games=True)
+    games = [m for m in inv.mods if m.kind == "game"]
+    games.sort(key=lambda m: (m.title.lower(), m.id))
+    return games
+
+
+def resolve_game_profile(
+    profile: str | None,
+    mods_dir: Path,
+    repo: Path | None = None,
+) -> tuple[Path, ModInfo] | None:
+    """Resolve `game.profile` to a standalone game directory `(path, ModInfo)`.
+
+    Returns `None` when `profile` is empty or `'gothic2'` (use Gothic II).
+    Accepts an installed game id in `mods_dir`, a direct filesystem path containing
+    `mod.json` (`kind == 'game'`), or an example game under `<repo>/mods/examples/<id>`.
+    """
+    if profile is None:
+        return None
+    raw = profile.strip()
+    if not raw or raw.lower() == "gothic2":
+        return None
+
+    direct = Path(raw).expanduser()
+    if direct.is_dir() and (direct / "mod.json").is_file():
+        try:
+            data = json.loads((direct / "mod.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError) as err:
+            raise ModError(f"Не удалось прочитать {direct / 'mod.json'}: {err}") from None
+        parsed = _parse_manifest_dict(data, direct.name, direct)
+        if parsed.kind != "game":
+            raise ModError(f"Пакет '{parsed.id}' в {direct} является модом, а не автономной игрой (kind != 'game')")
+        info = ModInfo(
+            id=parsed.id,
+            version=parsed.version,
+            sdk_api=parsed.sdk_api,
+            kind=parsed.kind,
+            title=parsed.title,
+            description=parsed.description,
+            dependencies=parsed.dependencies,
+            load_after=parsed.load_after,
+            conflicts=parsed.conflicts,
+            enabled=True,
+            load_order=0,
+            has_content=parsed.has_content,
+            path=str(direct.resolve()),
+            errors=[],
+        )
+        return direct.resolve(), info
+
+    for g in installed_games(mods_dir):
+        if g.id == raw:
+            return Path(g.path), g
+
+    if repo is not None:
+        example_dir = repo / "mods" / "examples" / raw
+        if example_dir.is_dir() and (example_dir / "mod.json").is_file():
+            return resolve_game_profile(str(example_dir), mods_dir, repo=None)
+
+    raise ModError(
+        f"Автономная игра '{raw}' не найдена в {mods_dir}. "
+        "Установите её из «Каталога (GitHub)» или сбросьте game.profile для запуска Gothic II."
+    )
+
+
 def _str_list(raw: Any, field_name: str, label: str) -> list[str]:
     if raw is None:
         return []
@@ -549,7 +616,7 @@ def install_archive(
         if backup.exists():
             shutil.rmtree(backup, ignore_errors=True)
 
-    inventory = inspect_mods(mods_dir)
+    inventory = inspect_mods(mods_dir, include_games=(parsed.kind == "game"))
     installed = next((m for m in inventory.mods if m.id == parsed.id), None)
     if installed is None:
         raise ModError(f"Мод '{parsed.id}' установлен, но не прошёл повторную проверку")

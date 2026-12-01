@@ -25,7 +25,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import base
-from .mods import effective_mods_dir, has_installed_mods
+from .mods import ModError, effective_mods_dir, has_installed_mods, resolve_game_profile
 from .settings import CONFIG_DIR, Config
 
 GAME_HOME = Path.home() / ".local" / "share" / "gothic-ai" / "game"
@@ -80,6 +80,8 @@ MANAGED_ENV = (
     "OPENGOTHIC_BODY_NET",
     "OPENGOTHIC_MODS",
     "OPENGOTHIC_MODS_DISABLED",
+    "OPENGOTHIC_GAME",
+    "OPENGOTHIC_ENGINE_CORE",
 )
 FOREIGN_ENV = ("VIRTUAL_ENV",)  # the launcher's own venv: `uv run` of a service would warn and ignore it
 SAVE_RE = re.compile(r"save_slot_(\d+)\.sav")
@@ -116,6 +118,9 @@ class Layout:
     game_env: dict[str, str] = field(default_factory=dict)
     convex_parts_cache: Path | None = None  # offline furniture collision (OPENGOTHIC_CONVEX_PARTS)
     mods_dir: Path | None = None  # installed Luau/content mods (OPENGOTHIC_MODS)
+    standalone_game: Path | None = None  # standalone RPG package (--game <dir>)
+    standalone_game_id: str | None = None
+    world_pack: Path | None = None  # standalone AI WorldPack (--world-pack <dir>)
 
 
 @dataclass(frozen=True)
@@ -181,9 +186,41 @@ def find_layout(config: Config) -> Layout:
     game_bin = paths.game_bin or default_game_bin(repo)
     if not os.access(game_bin, os.X_OK):
         problems.append(f"the game is not built: no {game_bin} (see README, «Сборка и запуск»)")
+    mods_root = effective_mods_dir(config.settings.mods.dir)
+    standalone_game: Path | None = None
+    standalone_game_id: str | None = None
+    world_pack: Path | None = None
     game_dir = config.settings.game.dir
-    game_env = {}
-    if game_dir is None:
+    game_env: dict[str, str] = {}
+
+    profile = config.settings.game.profile
+    if profile and profile.strip() and profile.strip().lower() != "gothic2":
+        try:
+            resolved = resolve_game_profile(profile, mods_root, repo if repo != Path() else None)
+        except ModError as err:
+            problems.append(str(err))
+            resolved = None
+        if resolved is not None:
+            standalone_game, info = resolved
+            standalone_game_id = info.id
+            game_dir = standalone_game
+            engine_core = repo / "assets" / "engine-core"
+            if engine_core.is_dir():
+                game_env["OPENGOTHIC_ENGINE_CORE"] = str(engine_core)
+            try:
+                manifest = json.loads((standalone_game / "mod.json").read_text(encoding="utf-8"))
+                game_meta = manifest.get("game") if isinstance(manifest, dict) else None
+                ai_rel = (
+                    game_meta.get("ai_pack")
+                    if isinstance(game_meta, dict) and isinstance(game_meta.get("ai_pack"), str)
+                    else "ai"
+                )
+            except (OSError, ValueError):
+                ai_rel = "ai"
+            candidate_pack = standalone_game / ai_rel
+            if candidate_pack.is_dir():
+                world_pack = candidate_pack
+    elif game_dir is None:
         problems.append("game folder is not set: gothic-launcher config set game.dir '/path/to/Gothic II'")
         game_dir = Path()
     else:
@@ -214,17 +251,19 @@ def find_layout(config: Config) -> Layout:
                 problems.append(f"select an installed Gothic II folder once: {error}")
     if problems:
         raise LaunchError("\n".join(problems))
-    hd = HD_TEXTURES if HD_TEXTURES.is_dir() else None
-    fracture = FRACTURE_CACHE if FRACTURE_CACHE.is_dir() else None
-    convex_parts = CONVEX_PARTS_CACHE if CONVEX_PARTS_CACHE.is_dir() else None
-    content = PLAY_CONTENT if sys.platform == "linux" else None
-    mods_root = effective_mods_dir(config.settings.mods.dir)
+    if standalone_game is not None:
+        hd = fracture = convex_parts = content = None
+    else:
+        hd = HD_TEXTURES if HD_TEXTURES.is_dir() else None
+        fracture = FRACTURE_CACHE if FRACTURE_CACHE.is_dir() else None
+        convex_parts = CONVEX_PARTS_CACHE if CONVEX_PARTS_CACHE.is_dir() else None
+        content = PLAY_CONTENT if sys.platform == "linux" else None
     mods_dir = mods_root if config.settings.mods.enabled and has_installed_mods(mods_root) else None
     return Layout(
         repo,
         uv,
         game_bin,
-        game_dir,
+        game_dir if game_dir is not None else Path(),
         paths.game_home or GAME_HOME,
         hd,
         fracture,
@@ -232,6 +271,9 @@ def find_layout(config: Config) -> Layout:
         game_env,
         convex_parts,
         mods_dir,
+        standalone_game,
+        standalone_game_id,
+        world_pack,
     )
 
 
@@ -396,9 +438,13 @@ def services(config: Config, layout: Layout, ports: Ports, cwd: Path) -> list[Pr
     backend = "off" if s.llm.backend == "fake" else s.llm.backend
     server_args = [
         "--port", str(ports.server), "--no-console", "--journal",
-        "--game-dir", str(layout.game_dir),
-        "--llm", backend, "--reasoning-effort", s.llm.reasoning_effort,
-    ]  # fmt: skip
+    ]
+    if layout.standalone_game is not None:
+        if layout.world_pack is not None:
+            server_args += ["--world-pack", str(layout.world_pack)]
+    else:
+        server_args += ["--game-dir", str(layout.game_dir)]
+    server_args += ["--llm", backend, "--reasoning-effort", s.llm.reasoning_effort]
     server_args += _opt("--model", s.llm.model) + _opt("--base-url", s.llm.base_url)
     server_args += _opt("--decider-url", s.llm.decider_url) + _opt("--quick-url", s.llm.quick_url)
     server_args += _opt("--embed-url", s.llm.embed_url)
@@ -434,8 +480,9 @@ def services(config: Config, layout: Layout, ports: Ports, cwd: Path) -> list[Pr
         if keys.inworld_api_key:
             env["INWORLD_API_KEY"] = keys.inworld_api_key
         argv = ["--port", str(ports.tts), "--provider", s.tts.provider, "--fallback", s.tts.fallback]
-        argv += ["--game-dir", str(layout.game_dir)]
-        if not s.tts.original_voices:
+        if layout.standalone_game is None:
+            argv += ["--game-dir", str(layout.game_dir)]
+        if layout.standalone_game is not None or not s.tts.original_voices:
             argv.append("--no-original-voices")
         if s.tts.loudness is not None:
             level = s.tts.loudness if isinstance(s.tts.loudness, str) else f"{s.tts.loudness:g}"
@@ -461,7 +508,10 @@ def services(config: Config, layout: Layout, ports: Ports, cwd: Path) -> list[Pr
 def game(config: Config, layout: Layout, ports: Ports, save: str | None = None, new: bool = False) -> Proc:
     """`save`: slot to load (`save_slot_<save>.sav` in the game home); `new`: start a new game at once."""
     s = config.settings.game
-    argv = [str(layout.game_bin), "-g", str(layout.game_dir)]
+    if layout.standalone_game is not None:
+        argv = [str(layout.game_bin), "--game", str(layout.standalone_game)]
+    else:
+        argv = [str(layout.game_bin), "-g", str(layout.game_dir)]
     if save is not None:
         argv += ["-save", save]
     elif new:
@@ -471,10 +521,12 @@ def game(config: Config, layout: Layout, ports: Ports, save: str | None = None, 
     env = {
         **layout.game_env,
         "GOTHIC_AI_URL": f"ws://127.0.0.1:{ports.server}",
-        **texture_env(layout),
-        **fracture_env(layout),
-        **convex_parts_env(layout),
-        **content_env(layout),
+        **({} if layout.standalone_game is not None else {
+            **texture_env(layout),
+            **fracture_env(layout),
+            **convex_parts_env(layout),
+            **content_env(layout),
+        }),
         **mods_env(config, layout),
     }
     if s.chat_scale is not None:
@@ -488,8 +540,10 @@ def preparation(
     game_bin: Path, game_dir: Path, cwd: Path, env: dict[str, str] | None = None
 ) -> Proc | None:
     """Prepare content with the adjacent converter when the game has one."""
+    if (game_dir / "mod.json").is_file():
+        return None  # standalone RPG package (kind="game") needs no Gothic II base conversion
     inherited = child_env(env or {})
-    if inherited.get("OPENGOTHIC_BASE"):
+    if inherited.get("OPENGOTHIC_BASE") or inherited.get("OPENGOTHIC_ENGINE_CORE"):
         return None
     # Services read the game's current pointer before the engine starts. Resolve
     # the prepared Ryzen fingerprints to publish it, without an installation import.

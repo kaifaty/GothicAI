@@ -18,6 +18,19 @@
       "description": "Gothic II с аддоном «Ночь Ворона» и русской локализацией",
       "title": "Папка игры"
      },
+     "profile": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "description": "Пусто: Gothic II; id или путь автономной игры (kind: 'game'), например ashvale_demo",
+      "title": "Игровой профиль"
+     },
      "dev_mode": {
       "default": false,
       "description": "Консоль Marvin (F2) и отладочные команды ИИ",

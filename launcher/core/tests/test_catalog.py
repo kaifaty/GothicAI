@@ -312,3 +312,84 @@ async def test_control_rpc_and_cli_catalog(tmp_path: Path, monkeypatch, capsys) 
     out = capsys.readouterr().out
     assert '"id": "store_demo"' in out
     assert "Installed store_demo@1.0.0" in out
+
+
+async def test_catalog_game_kind_install_and_control_games_list(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(checks, "CHATGPT_TOKENS", tmp_path / "chatgpt.json")
+    mods_dir = tmp_path / "mods"
+    config_dir = tmp_path / "cfg"
+    config_dir.mkdir()
+    (config_dir / "settings.toml").write_text(
+        f'[mods]\ndir = "{mods_dir.as_posix()}"\ncatalog_url = "github:kaifaty/GothicAI"\n'
+        f'[paths]\ngame_home = "{(tmp_path / "game").as_posix()}"\n',
+        encoding="utf-8",
+    )
+
+    game_buf = io.BytesIO()
+    with zipfile.ZipFile(game_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(
+            "ashvale_demo/mod.json",
+            json.dumps(
+                {
+                    "id": "ashvale_demo",
+                    "version": "1.0.0",
+                    "kind": "game",
+                    "sdk_api": "^2.0",
+                    "title": "Долина Эшвейл",
+                    "game": {"entry_world": "ASHVALE.ZEN", "ai_pack": "ai"},
+                }
+            ),
+        )
+        zf.writestr("ashvale_demo/ai/world.json", json.dumps({"id": "ashvale_demo", "title": "Долина Эшвейл"}))
+    game_bytes = game_buf.getvalue()
+    game_sha = hashlib.sha256(game_bytes).hexdigest()
+
+    cat_payload = json.dumps(
+        {
+            "schema_version": 1,
+            "mods": [
+                {
+                    "id": "ashvale_demo",
+                    "version": "1.0.0",
+                    "sdk_api": "^2.0",
+                    "kind": "game",
+                    "title": "Долина Эшвейл",
+                    "url": "https://example.invalid/ashvale_demo-1.0.0.gmod",
+                    "sha256": game_sha,
+                    "size_bytes": len(game_bytes),
+                }
+            ],
+        }
+    ).encode("utf-8")
+    routes = {
+        DEFAULT_CATALOG_URL: cat_payload,
+        "https://example.invalid/ashvale_demo-1.0.0.gmod": game_bytes,
+    }
+    monkeypatch.setattr(catalog.urllib.request, "urlopen", lambda req, timeout=30.0: _FakeResp(routes[req.full_url]))
+    from gothic_launcher import mods as mods_mod
+    monkeypatch.setattr(mods_mod.urllib.request, "urlopen", lambda req, timeout=30.0: _FakeResp(routes[req.full_url]))
+
+    window = Window()
+    c = Control(
+        window, config_dir=config_dir, state_file=tmp_path / "launcher.json", log_root=tmp_path / "logs"
+    )
+    listed = await call(c, "mods.catalog")
+    assert listed["mods"][0]["id"] == "ashvale_demo"
+    assert listed["mods"][0]["kind"] == "game"
+    assert listed["mods"][0]["status"] == "not_installed"
+
+    inst = await call(c, "mods.install_catalog", id="ashvale_demo")
+    assert [m["id"] for m in inst["installed"]] == ["ashvale_demo"]
+    assert inst["installed"][0]["kind"] == "game"
+    assert inst["catalog"]["mods"][0]["status"] == "installed"
+    assert [g["id"] for g in inst["inventory"]["games"]] == ["ashvale_demo"]
+    assert inst["inventory"]["mods"] == []
+
+    st = await call(c, "settings.set", key="game.profile", value="ashvale_demo")
+    assert st["settings"]["game"]["profile"] == "ashvale_demo"
+
+    # Removing the active standalone game resets game.profile back to None.
+    after_rm = await call(c, "mods.remove", id="ashvale_demo")
+    assert after_rm["games"] == []
+    assert Config.load(config_dir).settings.game.profile is None
+

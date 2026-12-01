@@ -54,6 +54,7 @@ class CatalogEntry:
     url: str
     sha256: str
     size_bytes: int
+    kind: Literal["mod", "game"] = "mod"
     author: str = ""
     tags: list[str] = field(default_factory=list)
     homepage: str = ""
@@ -65,6 +66,7 @@ class CatalogEntry:
             "id": self.id,
             "version": self.version,
             "sdk_api": self.sdk_api,
+            "kind": self.kind,
             "title": self.title,
             "description": self.description,
             "dependencies": list(self.dependencies),
@@ -165,6 +167,11 @@ def _parse_catalog_payload(
         if not SDK_API_RE.fullmatch(sdk_api):
             raise ModError(f"{mod_id}: неподдерживаемый sdk_api {sdk_api!r}")
 
+        kind_raw = item.get("kind", "mod")
+        if kind_raw not in ("mod", "game"):
+            raise ModError(f"{mod_id}: поле 'kind' должно быть 'mod' или 'game'")
+        kind: Literal["mod", "game"] = "game" if kind_raw == "game" else "mod"
+
         pkg_url = item.get("url")
         if not isinstance(pkg_url, str) or not pkg_url.strip():
             raise ModError(f"{mod_id}: отсутствует https:// ссылка 'url'")
@@ -199,6 +206,7 @@ def _parse_catalog_payload(
                 id=mod_id,
                 version=version,
                 sdk_api=sdk_api,
+                kind=kind,
                 title=title,
                 description=desc.strip(),
                 dependencies=_str_list(item.get("dependencies"), "dependencies", mod_id),
@@ -265,7 +273,7 @@ def fetch_catalog(
                 raise ModError(f"Файл каталога превышает лимит ({max_bytes // (1024 * 1024)} МБ)")
             chunks.append(chunk)
 
-    inv = inspect_mods(mods_dir, disabled)
+    inv = inspect_mods(mods_dir, disabled, include_games=True)
     installed_versions = {m.id: m.version for m in inv.mods}
     return _parse_catalog_payload(b"".join(chunks), source_label, url, installed_versions)
 
@@ -316,7 +324,7 @@ def install_from_catalog(
     _opener: Callable[..., Any] | None = None,
 ) -> tuple[list[ModInfo], CatalogView]:
     catalog = fetch_catalog(source, mods_dir, disabled, timeout_s=min(timeout_s, 15.0), _opener=_opener)
-    inv = inspect_mods(mods_dir, disabled)
+    inv = inspect_mods(mods_dir, disabled, include_games=True)
     installed_ids = {m.id for m in inv.mods}
     plan = resolve_catalog_install_plan(catalog, mod_id, installed_ids)
 
@@ -331,7 +339,7 @@ def install_from_catalog(
         )
         installed_list.append(info)
 
-    refreshed_inv = inspect_mods(mods_dir, disabled)
+    refreshed_inv = inspect_mods(mods_dir, disabled, include_games=True)
     installed_versions = {m.id: m.version for m in refreshed_inv.mods}
     refreshed_entries = []
     for entry in catalog.mods:
@@ -344,6 +352,7 @@ def install_from_catalog(
                 id=entry.id,
                 version=entry.version,
                 sdk_api=entry.sdk_api,
+                kind=entry.kind,
                 title=entry.title,
                 description=entry.description,
                 dependencies=entry.dependencies,

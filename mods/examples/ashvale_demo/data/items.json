@@ -1,0 +1,87 @@
+{
+  "items": [
+    {
+      "id": "ashvale_demo:iron_ingot",
+      "name": "Железный слиток",
+      "description": "Плотный слиток рудного железа из штолен Эшвейла.",
+      "category": "misc",
+      "value": 25,
+      "stackable": true,
+      "ai_tags": ["metal", "crafting", "smithing"]
+    },
+    {
+      "id": "ashvale_demo:ash_charcoal",
+      "name": "Пепельный уголь",
+      "description": "Жаркий древесный уголь из старых рощ, держит ровное пламя в горне.",
+      "category": "misc",
+      "value": 15,
+      "stackable": true,
+      "ai_tags": ["fuel", "crafting", "smithing"]
+    },
+    {
+      "id": "ashvale_demo:ember_herb",
+      "name": "Жароцвет",
+      "description": "Огненный стебель с опушки леса; усиливает закалку стали и зелья.",
+      "category": "misc",
+      "value": 30,
+      "stackable": true,
+      "ai_tags": ["herb", "alchemy", "crafting"]
+    },
+    {
+      "id": "ashvale_demo:rusty_blade",
+      "name": "Дорожный клинок",
+      "description": "Потрёпанный стальной меч путника.",
+      "category": "weapon_1h",
+      "value": 60,
+      "damage": 24,
+      "range": 95,
+      "stackable": false,
+      "ai_tags": ["weapon", "sword", "starter"]
+    },
+    {
+      "id": "ashvale_demo:ember_sword",
+      "name": "Клинок Пепла",
+      "description": "Выкованный в кузнице Брана меч, закалённый соком жароцвета.",
+      "category": "weapon_1h",
+      "value": 240,
+      "damage": 48,
+      "range": 105,
+      "stackable": false,
+      "default_props": {
+        "quality": 0.9,
+        "durability": 120.0,
+        "max_durability": 120.0,
+        "temperature": 420.0,
+        "unique": true
+      },
+      "ai_tags": ["weapon", "sword", "crafted", "ember"]
+    },
+    {
+      "id": "ashvale_demo:vitality_elixir",
+      "name": "Эликсир бодрости",
+      "description": "Отвар Миры на жароцвете: быстро восстанавливает здоровье и силы.",
+      "category": "potion",
+      "value": 45,
+      "stackable": true,
+      "ai_tags": ["potion", "healing", "alchemy"]
+    },
+    {
+      "id": "ashvale_demo:wolf_pelt",
+      "name": "Шкура лесного волка",
+      "description": "Густой серый мех хищника с северной опушки.",
+      "category": "misc",
+      "value": 40,
+      "stackable": true,
+      "ai_tags": ["trophy", "hunting", "loot"]
+    },
+    {
+      "id": "ashvale_demo:bandit_token",
+      "name": "Знак Пепельной шайки",
+      "description": "Медная бляха разбойников северного тракта — доказательство боя или договора.",
+      "category": "misc",
+      "value": 50,
+      "stackable": true,
+      "ai_tags": ["quest", "raider", "proof"]
+    }
+  ]
+}

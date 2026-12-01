@@ -1,0 +1,102 @@
+{
+  "dialogs": [
+    {
+      "id": "ashvale_demo:vard_offer",
+      "npc": "ASH_VARD",
+      "title": "Что происходит на северном тракте?",
+      "nr": 10,
+      "important": false,
+      "permanent": false,
+      "requires_quest": "ashvale_demo:ashen_road",
+      "requires_quest_status": "none",
+      "lines": [
+        {
+          "speaker": "hero",
+          "text": "В долине неспокойно. Что стряслось на северном тракте?"
+        },
+        {
+          "speaker": "npc",
+          "text": "С перевала спустились лазутчики, а с ними к опушке вышли пепельные волки. Поговори с Браном у кузницы, если нужен крепкий клинок, или с Кейлом у леса — он знает их повадки."
+        }
+      ]
+    },
+    {
+      "id": "ashvale_demo:bran_forge_advice",
+      "npc": "ASH_BRAN",
+      "title": "Как выковать Клинок Углей?",
+      "nr": 10,
+      "important": false,
+      "permanent": false,
+      "requires_quest": "ashvale_demo:ashen_road",
+      "requires_quest_status": "running",
+      "lines": [
+        {
+          "speaker": "hero",
+          "text": "Вард сказал, ты поможешь выковать оружие для северной опушки."
+        },
+        {
+          "speaker": "npc",
+          "text": "Возьми два железных слитка, два мешка пепельного угля и пучок тлеющей травы. В сундуке у сторожевой башни есть запас. Вставай к моей наковальне — сталь сама подскажет, когда бить."
+        }
+      ]
+    },
+    {
+      "id": "ashvale_demo:mira_rumors",
+      "npc": "ASH_MIRA",
+      "title": "Какие новости в Эшвейле?",
+      "nr": 10,
+      "important": false,
+      "permanent": true,
+      "lines": [
+        {
+          "speaker": "hero",
+          "text": "Что слышно в долине, Мира?"
+        },
+        {
+          "speaker": "npc",
+          "text": "Обозы стоят уже неделю. Если решишь дело на опушке — хоть мечом, хоть словом — в «Пепельном очаге» тебе всегда найдётся тёплый кров и эликсир в дорогу."
+        }
+      ]
+    },
+    {
+      "id": "ashvale_demo:kale_peaceful_accord",
+      "npc": "ASH_KALE",
+      "title": "Давай заключим перемирие с людьми с перевала.",
+      "nr": 5,
+      "important": false,
+      "permanent": false,
+      "requires_quest": "ashvale_demo:ashen_road",
+      "requires_quest_status": "running",
+      "lines": [
+        {
+          "speaker": "hero",
+          "text": "Кейл, если лазутчики голодают на перевале, мы можем предложить им уголь и провизию в обмен на открытый тракт."
+        },
+        {
+          "speaker": "npc",
+          "text": "Мудрое решение. Я передам им знак Эшвейла и отведу их от опушки до заката. Вард сначала нахмурится, но деревня вздохнёт спокойно."
+        }
+      ]
+    },
+    {
+      "id": "ashvale_demo:vard_combat_turnin",
+      "npc": "ASH_VARD",
+      "title": "Северный тракт расчищен. Вот знак лазутчика.",
+      "nr": 4,
+      "important": false,
+      "permanent": false,
+      "requires_quest": "ashvale_demo:ashen_road",
+      "requires_quest_status": "running",
+      "lines": [
+        {
+          "speaker": "hero",
+          "text": "Лазутчик с перевала больше не угрожает деревне. Вот его жетон."
+        },
+        {
+          "speaker": "npc",
+          "text": "Отличная работа, странник! Теперь караваны снова пройдут через долину Эшвейл."
+        }
+      ]
+    }
+  ]
+}
