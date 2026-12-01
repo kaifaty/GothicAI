@@ -1075,6 +1075,17 @@ add_custom_target(check-ashvale-demo
   COMMAND $<TARGET_FILE:gothic-ashvale-demo-contract>
   DEPENDS gothic-ashvale-demo-contract USES_TERMINAL)
 
+# Native glTF 2.0 skins + animations & BoneRole / SkeletonProfile unit tests.
+add_executable(gothic-gltf-skin-test EXCLUDE_FROM_ALL tests/gltf_skin_test.cpp)
+target_link_libraries(gothic-gltf-skin-test PRIVATE engine-platform)
+target_include_directories(gothic-gltf-skin-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+if(NOT MSVC)
+  target_compile_options(gothic-gltf-skin-test PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-gltf-skin
+  COMMAND $<TARGET_FILE:gothic-gltf-skin-test>
+  DEPENDS gothic-gltf-skin-test USES_TERMINAL)
+
 # installation
 install(TARGETS Gothic2Notr DESTINATION bin)
 install(FILES "$<TARGET_FILE_DIR:Gothic2Notr>/native-catalog-version.txt" DESTINATION bin)

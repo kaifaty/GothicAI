@@ -197,20 +197,14 @@ void FootIk::setSkeleton(const Skeleton* sk) {
   if(sk==nullptr)
     return;
 
-  static const std::string_view names[MaxLegs][4] = {
-    {"BIP01 L THIGH",    "BIP01 L CALF",    "BIP01 L FOOT", "BIP01 L TOE0"   },
-    {"BIP01 R THIGH",    "BIP01 R CALF",    "BIP01 R FOOT", "BIP01 R TOE0"   },
-    {"BIP01 L UPPERARM", "BIP01 L FOREARM", "BIP01 L HAND", "BIP01 L FINGER0"},
-    {"BIP01 R UPPERARM", "BIP01 R FOREARM", "BIP01 R HAND", "BIP01 R FINGER0"},
+  static constexpr BoneRole roles[MaxLegs][4] = {
+    {BoneRole::LeftThigh,       BoneRole::LeftCalf,       BoneRole::LeftFoot,     BoneRole::LeftToe      },
+    {BoneRole::RightThigh,      BoneRole::RightCalf,      BoneRole::RightFoot,    BoneRole::RightToe     },
+    {BoneRole::FrontLeftUpper,  BoneRole::FrontLeftLower, BoneRole::FrontLeftPaw, BoneRole::FrontLeftToe },
+    {BoneRole::FrontRightUpper, BoneRole::FrontRightLower,BoneRole::FrontRightPaw,BoneRole::FrontRightToe},
     };
 
   auto& nodes = sk->nodes;
-  auto  find  = [&](std::string_view name) {
-    for(size_t i=0; i<nodes.size(); ++i)
-      if(nodes[i].name==name)
-        return i;
-    return size_t(-1);
-    };
   auto  isUnder = [&](size_t id, size_t root) {
     for(size_t i=id; i<nodes.size(); i=nodes[i].parent)
       if(i==root)
@@ -222,10 +216,10 @@ void FootIk::setSkeleton(const Skeleton* sk) {
     Chain& c = legs[l];
     c.front    = l>=FrontLeft;
     c.bendSign = c.front ? -1.f : 1.f;
-    c.thigh    = find(names[l][0]);
-    c.calf     = find(names[l][1]);
-    c.foot     = find(names[l][2]);
-    c.toe      = find(names[l][3]);
+    c.thigh    = sk->findRole(roles[l][0]);
+    c.calf     = sk->findRole(roles[l][1]);
+    c.foot     = sk->findRole(roles[l][2]);
+    c.toe      = sk->findRole(roles[l][3]);
     if(c.thigh==size_t(-1) || c.calf==size_t(-1) || c.foot==size_t(-1))
       return false;
     if(!isUnder(c.calf,c.thigh) || !isUnder(c.foot,c.calf))

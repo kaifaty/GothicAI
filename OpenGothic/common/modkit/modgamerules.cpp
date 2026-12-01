@@ -2,6 +2,7 @@
 
 #include "game/gamehost.h"
 #include "game/serialize.h"
+#include "resources.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
 
@@ -292,10 +293,17 @@ uint32_t ModGameRules::initializeInstanceNpc(const std::shared_ptr<NpcRecord>& r
       for(auto& c : ext) c = char(std::tolower(uint8_t(c)));
       }
     if(ext == ".glb") {
-      vis = vis.substr(0, vis.size() - 4) + ".3DS";
-      ext = ".3ds";
+      for(auto& c : vis) c = char(std::toupper(uint8_t(c)));
+      if(Resources::isSkinnedGltfVisual(vis)) {
+        npc->setVisual(vis);
+        npc->setVisualBody(0, 0, 0, 0, vis, "");
+        npc->setAnim(Npc::Anim::Idle);
+        } else {
+        vis = vis.substr(0, vis.size() - 4) + ".3DS";
+        npc->setVisualBody(0, 0, 0, 0, vis, "");
+        }
       }
-    if(ext == ".3ds" || ext == ".mrm") {
+    else if(ext == ".3ds" || ext == ".mrm") {
       npc->setVisualBody(0, 0, 0, 0, vis, "");
       } else {
       npc->setVisual(vis);

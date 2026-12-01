@@ -121,12 +121,6 @@ void Gaze::setSkeleton(const Skeleton* sk) {
     return;
 
   auto& nodes = sk->nodes;
-  auto  find  = [&](std::string_view name) {
-    for(size_t i=0; i<nodes.size(); ++i)
-      if(nodes[i].name==name)
-        return i;
-    return size_t(-1);
-    };
   auto  isUnder = [&](size_t id, size_t root) {
     for(size_t i=id; i<nodes.size(); i=nodes[i].parent)
       if(i==root)
@@ -139,11 +133,13 @@ void Gaze::setSkeleton(const Skeleton* sk) {
         out.push_back(i);
     };
 
-  lthigh = find("BIP01 L THIGH");
-  rthigh = find("BIP01 R THIGH");
-  head  = find("BIP01 HEAD");
-  chest = find("BIP01 SPINE2");
-  waist = find("BIP01 SPINE1");
+  lthigh = sk->findRole(BoneRole::LeftThigh);
+  rthigh = sk->findRole(BoneRole::RightThigh);
+  head   = sk->findRole(BoneRole::Head);
+  chest  = sk->findRole(BoneRole::Chest);
+  waist  = sk->findRole(BoneRole::Spine1);
+  if(waist==chest)
+    waist = size_t(-1);
   if(head==size_t(-1))
     return;
   if(chest!=size_t(-1) && !isUnder(head,chest))

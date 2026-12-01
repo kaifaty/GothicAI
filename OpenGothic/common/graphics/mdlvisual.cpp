@@ -419,10 +419,14 @@ void MdlVisual::setVisualBody(Npc& npc, MeshObjects::Mesh &&h, MeshObjects::Mesh
   if(!instance.empty())
     if(const auto* own=Resources::loadCharacterHead(instance))
       h=npc.world().addView(own);
-  bind(head,std::move(h),"BIP01 HEAD");
+  const std::string_view headBone =
+      (skeleton!=nullptr && skeleton->BIP01_HEAD<skeleton->nodes.size())
+          ? std::string_view(skeleton->nodes[skeleton->BIP01_HEAD].name)
+          : std::string_view("BIP01 HEAD");
+  bind(head,std::move(h),headBone);
   // the strands of an own head: hair and beard as ribbons, rigid on the head's bone
   const ProtoMesh* strands=!instance.empty() ? Resources::loadCharacterGroom(instance) : nullptr;
-  bind(groom,strands!=nullptr ? npc.world().addView(strands) : MeshObjects::Mesh(),"BIP01 HEAD");
+  bind(groom,strands!=nullptr ? npc.world().addView(strands) : MeshObjects::Mesh(),headBone);
   groom.view.setAsGhost(hnpcFlagGhost);
   // a new view of the head: the face goes to it again (the anims go on)
   const auto* proto=head.view.protoMesh();
@@ -533,7 +537,7 @@ void MdlVisual::fitHitZones() {
         shape.push_back({nullptr,skeleton->findNode(p->attach[i].name),&p->attachPoints[i]});
     }
   if(auto p = head.view.protoMesh(); p!=nullptr && skeleton!=nullptr)
-    shape.push_back({nullptr,skeleton->findNode("BIP01 HEAD"),&p->points});
+    shape.push_back({nullptr,skeleton->BIP01_HEAD,&p->points});
   hitZones.fit(shape);
   }
 
@@ -1458,7 +1462,7 @@ Tempest::Vec3 MdlVisual::displayPosition() const {
 float MdlVisual::viewDirection() const {
   auto p = pos;
   if(nullptr!=skeleton) {
-    size_t nodeId = skeleton->findNode("BIP01");
+    size_t nodeId = skeleton->findRole(BoneRole::Root);
     if(nodeId!=size_t(-1))
       p = pose().bone(nodeId);
     }

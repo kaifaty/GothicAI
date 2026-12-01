@@ -691,76 +691,556 @@ def _ashvale_markers() -> list[dict[str, Any]]:
     ]
 
 
+def _quat_euler(rx: float = 0.0, ry: float = 0.0, rz: float = 0.0) -> tuple[float, float, float, float]:
+    """Euler angles (radians, XYZ order) -> unit glTF quaternion (x, y, z, w)."""
+    cx, sx = math.cos(rx * 0.5), math.sin(rx * 0.5)
+    cy, sy = math.cos(ry * 0.5), math.sin(ry * 0.5)
+    cz, sz = math.cos(rz * 0.5), math.sin(rz * 0.5)
+    x = sx * cy * cz + cx * sy * sz
+    y = cx * sy * cz - sx * cy * sz
+    z = cx * cy * sz + sx * sy * cz
+    w = cx * cy * cz - sx * sy * sz
+    n = math.sqrt(x * x + y * y + z * z + w * w)
+    return (x / n, y / n, z / n, w / n)
+
+
+@dataclass
+class _SkinnedMeshBuilder(_MeshBuilder):
+    joints: list[tuple[int, int, int, int]] = field(default_factory=list)
+    weights: list[tuple[float, float, float, float]] = field(default_factory=list)
+
+    def add_skinned_box(
+        self,
+        cx: float,
+        cy: float,
+        cz: float,
+        sx: float,
+        sy: float,
+        sz: float,
+        bone: int,
+        bone2: int = 0,
+        w2: float = 0.0,
+    ) -> None:
+        start = len(self.positions)
+        self.add_box(cx, cy, cz, sx, sy, sz)
+        w1 = max(0.0, 1.0 - w2)
+        j = (bone, bone2 if w2 > 0.0 else 0, 0, 0)
+        w = (w1, w2 if w2 > 0.0 else 0.0, 0.0, 0.0)
+        count = len(self.positions) - start
+        self.joints.extend([j] * count)
+        self.weights.extend([w] * count)
+
+
+def _pack_skinned_glb(
+    out_glb: Path,
+    materials: list[dict[str, Any]],
+    meshes: list[_SkinnedMeshBuilder],
+    bones: list[tuple[str, int, tuple[float, float, float]]],
+    clips: list[tuple[str, list[tuple[int, str, list[float], list[tuple[float, ...]]]]]],
+) -> Path:
+    """Pack a glTF 2.0 (.glb) with a single skin, multi-material primitives, and embedded animations."""
+    bin_buf = bytearray()
+    buffer_views: list[dict[str, Any]] = []
+    accessors: list[dict[str, Any]] = []
+
+    def _append_view(data: bytes, target: int | None = None) -> int:
+        while len(bin_buf) % 4 != 0:
+            bin_buf.append(0)
+        offset = len(bin_buf)
+        bin_buf.extend(data)
+        view: dict[str, Any] = {
+            "buffer": 0,
+            "byteOffset": offset,
+            "byteLength": len(data),
+        }
+        if target is not None:
+            view["target"] = target
+        buffer_views.append(view)
+        return len(buffer_views) - 1
+
+    # 1. Skeleton nodes & inverse bind matrices (pure translations in bind pose).
+    num_bones = len(bones)
+    children_map: list[list[int]] = [[] for _ in range(num_bones)]
+    world_pos: list[tuple[float, float, float]] = [(0.0, 0.0, 0.0)] * num_bones
+    nodes: list[dict[str, Any]] = []
+    for idx, (bname, parent, (lx, ly, lz)) in enumerate(bones):
+        if parent >= 0:
+            children_map[parent].append(idx)
+            px, py, pz = world_pos[parent]
+            world_pos[idx] = (px + lx, py + ly, pz + lz)
+        else:
+            world_pos[idx] = (lx, ly, lz)
+    for idx, (bname, _parent, (lx, ly, lz)) in enumerate(bones):
+        node: dict[str, Any] = {
+            "name": bname,
+            "translation": [round(lx, 5), round(ly, 5), round(lz, 5)],
+        }
+        if children_map[idx]:
+            node["children"] = children_map[idx]
+        nodes.append(node)
+
+    ibm_bytes = bytearray()
+    for wx, wy, wz in world_pos:
+        ibm_bytes.extend(
+            struct.pack(
+                "<16f",
+                1.0, 0.0, 0.0, 0.0,
+                0.0, 1.0, 0.0, 0.0,
+                0.0, 0.0, 1.0, 0.0,
+                -wx, -wy, -wz, 1.0,
+            )
+        )
+    v_ibm = _append_view(bytes(ibm_bytes))
+    a_ibm = len(accessors)
+    accessors.append({
+        "bufferView": v_ibm,
+        "componentType": 5126,
+        "count": num_bones,
+        "type": "MAT4",
+    })
+
+    # 2. Skinned mesh primitives.
+    primitives: list[dict[str, Any]] = []
+    for mb in meshes:
+        if not mb.indices:
+            continue
+        pos_bytes = bytearray()
+        min_v = [float("inf"), float("inf"), float("inf")]
+        max_v = [float("-inf"), float("-inf"), float("-inf")]
+        for x, y, z in mb.positions:
+            pos_bytes.extend(struct.pack("<fff", x, y, z))
+            min_v[0], min_v[1], min_v[2] = min(min_v[0], x), min(min_v[1], y), min(min_v[2], z)
+            max_v[0], max_v[1], max_v[2] = max(max_v[0], x), max(max_v[1], y), max(max_v[2], z)
+        nrm_bytes = bytearray()
+        for nx, ny, nz in mb.normals:
+            nrm_bytes.extend(struct.pack("<fff", nx, ny, nz))
+        uv_bytes = bytearray()
+        for u, v in mb.uvs:
+            uv_bytes.extend(struct.pack("<ff", u, v))
+        jnt_bytes = bytearray()
+        for j0, j1, j2, j3 in mb.joints:
+            jnt_bytes.extend(struct.pack("<BBBB", j0, j1, j2, j3))
+        wgt_bytes = bytearray()
+        for w0, w1, w2, w3 in mb.weights:
+            wgt_bytes.extend(struct.pack("<ffff", w0, w1, w2, w3))
+        idx_bytes = bytearray()
+        for i in mb.indices:
+            idx_bytes.extend(struct.pack("<I", i))
+
+        v_pos = _append_view(bytes(pos_bytes), 34962)
+        v_nrm = _append_view(bytes(nrm_bytes), 34962)
+        v_uv = _append_view(bytes(uv_bytes), 34962)
+        v_jnt = _append_view(bytes(jnt_bytes), 34962)
+        v_wgt = _append_view(bytes(wgt_bytes), 34962)
+        v_idx = _append_view(bytes(idx_bytes), 34963)
+
+        a_pos = len(accessors)
+        accessors.append({
+            "bufferView": v_pos, "componentType": 5126, "count": len(mb.positions), "type": "VEC3",
+            "min": [round(v, 4) for v in min_v], "max": [round(v, 4) for v in max_v],
+        })
+        a_nrm = len(accessors)
+        accessors.append({"bufferView": v_nrm, "componentType": 5126, "count": len(mb.normals), "type": "VEC3"})
+        a_uv = len(accessors)
+        accessors.append({"bufferView": v_uv, "componentType": 5126, "count": len(mb.uvs), "type": "VEC2"})
+        a_jnt = len(accessors)
+        accessors.append({"bufferView": v_jnt, "componentType": 5121, "count": len(mb.joints), "type": "VEC4"})
+        a_wgt = len(accessors)
+        accessors.append({"bufferView": v_wgt, "componentType": 5126, "count": len(mb.weights), "type": "VEC4"})
+        a_idx = len(accessors)
+        accessors.append({"bufferView": v_idx, "componentType": 5125, "count": len(mb.indices), "type": "SCALAR"})
+
+        primitives.append({
+            "attributes": {
+                "POSITION": a_pos,
+                "NORMAL": a_nrm,
+                "TEXCOORD_0": a_uv,
+                "JOINTS_0": a_jnt,
+                "WEIGHTS_0": a_wgt,
+            },
+            "indices": a_idx,
+            "material": mb.material_index,
+            "mode": 4,
+        })
+
+    mesh_node_idx = len(nodes)
+    nodes.append({"name": "CharacterMesh", "mesh": 0, "skin": 0})
+
+    # 3. Embedded glTF animations.
+    gltf_anims: list[dict[str, Any]] = []
+    for clip_name, tracks in clips:
+        samplers: list[dict[str, Any]] = []
+        channels: list[dict[str, Any]] = []
+        for bone_idx, path, times, values in tracks:
+            t_bytes = bytearray()
+            for t in times:
+                t_bytes.extend(struct.pack("<f", t))
+            v_t = _append_view(bytes(t_bytes))
+            a_t = len(accessors)
+            accessors.append({
+                "bufferView": v_t,
+                "componentType": 5126,
+                "count": len(times),
+                "type": "SCALAR",
+                "min": [round(min(times), 5)],
+                "max": [round(max(times), 5)],
+            })
+
+            val_bytes = bytearray()
+            if path == "translation":
+                for vx, vy, vz in values:
+                    val_bytes.extend(struct.pack("<fff", vx, vy, vz))
+                vtype = "VEC3"
+            else:
+                for qx, qy, qz, qw in values:
+                    val_bytes.extend(struct.pack("<ffff", qx, qy, qz, qw))
+                vtype = "VEC4"
+            v_val = _append_view(bytes(val_bytes))
+            a_val = len(accessors)
+            accessors.append({
+                "bufferView": v_val,
+                "componentType": 5126,
+                "count": len(values),
+                "type": vtype,
+            })
+
+            s_idx = len(samplers)
+            samplers.append({"input": a_t, "output": a_val, "interpolation": "LINEAR"})
+            channels.append({"sampler": s_idx, "target": {"node": bone_idx, "path": path}})
+        gltf_anims.append({"name": clip_name, "samplers": samplers, "channels": channels})
+
+    while len(bin_buf) % 4 != 0:
+        bin_buf.append(0)
+
+    gltf: dict[str, Any] = {
+        "asset": {"version": "2.0", "generator": "build_ashvale_world.py"},
+        "scene": 0,
+        "scenes": [{"nodes": [0, mesh_node_idx]}],
+        "nodes": nodes,
+        "skins": [{"joints": list(range(num_bones)), "inverseBindMatrices": a_ibm, "skeleton": 0}],
+        "meshes": [{"name": "CharacterMesh", "primitives": primitives}],
+        "materials": materials,
+        "animations": gltf_anims,
+        "accessors": accessors,
+        "bufferViews": buffer_views,
+        "buffers": [{"byteLength": len(bin_buf)}],
+    }
+
+    json_bytes = json.dumps(gltf, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    while len(json_bytes) % 4 != 0:
+        json_bytes += b" "
+
+    total_len = 12 + 8 + len(json_bytes) + 8 + len(bin_buf)
+    header = struct.pack("<III", GLB_MAGIC, 2, total_len)
+    c_json = struct.pack("<II", len(json_bytes), CHUNK_JSON) + json_bytes
+    c_bin = struct.pack("<II", len(bin_buf), CHUNK_BIN) + bytes(bin_buf)
+
+    out_glb.parent.mkdir(parents=True, exist_ok=True)
+    out_glb.write_bytes(header + c_json + c_bin)
+    return out_glb
+
+
 def _write_humanoid_glb(out_glb: Path, cloth_mat: str, accent_mat: str, prop: str = "blade") -> None:
-    """Build a stylized low-poly medieval RPG character .glb (1.78 m tall, Y=0 ground)."""
+    """Build a skinned, animated low-poly medieval RPG character .glb (UE/MPFB bone names, 1.78 m tall)."""
     mats = [
         {"name": cloth_mat, "alphaMode": "OPAQUE"},
         {"name": "ASH_SKIN", "alphaMode": "OPAQUE"},
         {"name": accent_mat, "alphaMode": "OPAQUE"},
         {"name": "ASH_METAL", "alphaMode": "OPAQUE"},
     ]
-    cloth = _MeshBuilder("Cloth", 0, tile_m=0.8)
-    skin = _MeshBuilder("Skin", 1, tile_m=0.5)
-    accent = _MeshBuilder("Accent", 2, tile_m=0.8)
-    metal = _MeshBuilder("Metal", 3, tile_m=0.6)
+    cloth = _SkinnedMeshBuilder("Cloth", 0, tile_m=0.8)
+    skin = _SkinnedMeshBuilder("Skin", 1, tile_m=0.5)
+    accent = _SkinnedMeshBuilder("Accent", 2, tile_m=0.8)
+    metal = _SkinnedMeshBuilder("Metal", 3, tile_m=0.6)
 
-    # Boots & legs
-    accent.add_box(-0.14, 0.22, 0.0, 0.16, 0.44, 0.20)
-    accent.add_box(0.14, 0.22, 0.0, 0.16, 0.44, 0.20)
-    cloth.add_box(-0.14, 0.62, 0.0, 0.17, 0.38, 0.19)
-    cloth.add_box(0.14, 0.62, 0.0, 0.17, 0.38, 0.19)
-    # Tunic / armor torso + belt + shoulder pads
-    cloth.add_box(0.0, 1.08, 0.0, 0.50, 0.58, 0.28)
-    accent.add_box(0.0, 0.84, 0.0, 0.53, 0.10, 0.31)
-    accent.add_box(-0.30, 1.30, 0.0, 0.18, 0.16, 0.26)
-    accent.add_box(0.30, 1.30, 0.0, 0.18, 0.16, 0.26)
-    # Arms & hands
-    cloth.add_box(-0.33, 1.04, 0.0, 0.13, 0.40, 0.14)
-    cloth.add_box(0.33, 1.04, 0.0, 0.13, 0.40, 0.14)
-    skin.add_box(-0.33, 0.80, 0.02, 0.10, 0.12, 0.10)
-    skin.add_box(0.33, 0.80, 0.02, 0.10, 0.12, 0.10)
-    # Neck, head, hair/helm
-    skin.add_box(0.0, 1.42, 0.0, 0.14, 0.10, 0.14)
-    skin.add_box(0.0, 1.58, 0.02, 0.24, 0.26, 0.25)
-    accent.add_box(0.0, 1.72, 0.0, 0.27, 0.10, 0.28)
-    # Cloak or backpack/sword silhouette
+    # Canonical UE/MPFB game_engine humanoid bone hierarchy (glTF +X = character Left, -X = Right, +Z = Forward).
+    bones: list[tuple[str, int, tuple[float, float, float]]] = [
+        ("root",         -1, ( 0.00,  0.00,  0.00)),  # 0
+        ("pelvis",        0, ( 0.00,  0.88,  0.00)),  # 1
+        ("spine_01",      1, ( 0.00,  0.14,  0.00)),  # 2
+        ("spine_02",      2, ( 0.00,  0.16,  0.00)),  # 3
+        ("spine_03",      3, ( 0.00,  0.16,  0.00)),  # 4
+        ("neck_01",       4, ( 0.00,  0.08,  0.00)),  # 5
+        ("head",          5, ( 0.00,  0.12,  0.00)),  # 6
+        ("clavicle_l",    4, ( 0.10,  0.00,  0.00)),  # 7
+        ("upperarm_l",    7, ( 0.18, -0.04,  0.00)),  # 8
+        ("lowerarm_l",    8, ( 0.04, -0.26,  0.00)),  # 9
+        ("hand_l",        9, ( 0.01, -0.24,  0.02)),  # 10
+        ("clavicle_r",    4, (-0.10,  0.00,  0.00)),  # 11
+        ("upperarm_r",   11, (-0.18, -0.04,  0.00)),  # 12
+        ("lowerarm_r",   12, (-0.04, -0.26,  0.00)),  # 13
+        ("hand_r",       13, (-0.01, -0.24,  0.02)),  # 14
+        ("ZS_RIGHTHAND", 14, ( 0.00, -0.04,  0.04)),  # 15
+        ("thigh_l",       1, ( 0.14, -0.04,  0.00)),  # 16
+        ("calf_l",       16, ( 0.00, -0.40,  0.00)),  # 17
+        ("foot_l",       17, ( 0.00, -0.38,  0.00)),  # 18
+        ("ball_l",       18, ( 0.00, -0.06,  0.10)),  # 19
+        ("thigh_r",       1, (-0.14, -0.04,  0.00)),  # 20
+        ("calf_r",       20, ( 0.00, -0.40,  0.00)),  # 21
+        ("foot_r",       21, ( 0.00, -0.38,  0.00)),  # 22
+        ("ball_r",       22, ( 0.00, -0.06,  0.10)),  # 23
+    ]
+    B_ROOT, B_PELVIS, B_SP1, B_SP2, B_SP3, B_NECK, B_HEAD = 0, 1, 2, 3, 4, 5, 6
+    B_CLAV_L, B_UARM_L, B_LARM_L, B_HAND_L = 7, 8, 9, 10
+    B_CLAV_R, B_UARM_R, B_LARM_R, B_HAND_R = 11, 12, 13, 14
+    B_THIGH_L, B_CALF_L, B_FOOT_L = 16, 17, 18
+    B_THIGH_R, B_CALF_R, B_FOOT_R = 20, 21, 22
+
+    # Boots, calves, thighs (Left = +X, Right = -X in glTF).
+    accent.add_skinned_box( 0.14, 0.05, 0.04, 0.16, 0.10, 0.24, B_FOOT_L)
+    accent.add_skinned_box(-0.14, 0.05, 0.04, 0.16, 0.10, 0.24, B_FOOT_R)
+    accent.add_skinned_box( 0.14, 0.26, 0.00, 0.15, 0.36, 0.18, B_CALF_L)
+    accent.add_skinned_box(-0.14, 0.26, 0.00, 0.15, 0.36, 0.18, B_CALF_R)
+    cloth.add_skinned_box( 0.14, 0.64, 0.00, 0.17, 0.40, 0.19, B_THIGH_L)
+    cloth.add_skinned_box(-0.14, 0.64, 0.00, 0.17, 0.40, 0.19, B_THIGH_R)
+
+    # Pelvis, belt, lower & upper torso, pauldrons.
+    accent.add_skinned_box(0.0, 0.86, 0.0, 0.52, 0.12, 0.30, B_PELVIS)
+    cloth.add_skinned_box(0.0, 1.02, 0.0, 0.48, 0.24, 0.27, B_SP1)
+    cloth.add_skinned_box(0.0, 1.24, 0.0, 0.52, 0.28, 0.29, B_SP3, B_SP2, 0.35)
+    accent.add_skinned_box( 0.30, 1.32, 0.0, 0.18, 0.15, 0.25, B_CLAV_L)
+    accent.add_skinned_box(-0.30, 1.32, 0.0, 0.18, 0.15, 0.25, B_CLAV_R)
+
+    # Upper arms, forearms, hands.
+    cloth.add_skinned_box( 0.31, 1.18, 0.00, 0.13, 0.24, 0.14, B_UARM_L)
+    cloth.add_skinned_box(-0.31, 1.18, 0.00, 0.13, 0.24, 0.14, B_UARM_R)
+    cloth.add_skinned_box( 0.33, 0.94, 0.01, 0.11, 0.22, 0.12, B_LARM_L)
+    cloth.add_skinned_box(-0.33, 0.94, 0.01, 0.11, 0.22, 0.12, B_LARM_R)
+    skin.add_skinned_box( 0.33, 0.80, 0.03, 0.10, 0.12, 0.10, B_HAND_L)
+    skin.add_skinned_box(-0.33, 0.80, 0.03, 0.10, 0.12, 0.10, B_HAND_R)
+
+    # Neck, head, hair/cap.
+    skin.add_skinned_box(0.0, 1.43, 0.00, 0.14, 0.10, 0.14, B_NECK)
+    skin.add_skinned_box(0.0, 1.58, 0.02, 0.24, 0.26, 0.25, B_HEAD)
+    accent.add_skinned_box(0.0, 1.72, 0.00, 0.27, 0.10, 0.28, B_HEAD)
+
+    # Role-distinct props bound cleanly to their parent bones.
     if prop == "blade":
-        metal.add_box(-0.26, 0.92, -0.18, 0.06, 0.88, 0.04)  # Sword slung on back
-        accent.add_box(0.0, 1.05, -0.17, 0.44, 0.62, 0.06)   # Cloak
+        metal.add_skinned_box( 0.22, 1.00, -0.18, 0.06, 0.88, 0.04, B_SP3)  # Sword slung on back
+        accent.add_skinned_box(0.0, 1.06, -0.17, 0.44, 0.58, 0.06, B_SP2)   # Cloak
     elif prop == "hammer":
-        accent.add_box(0.0, 0.88, 0.15, 0.44, 0.56, 0.05)    # Blacksmith apron
-        metal.add_box(0.35, 0.72, 0.16, 0.12, 0.14, 0.24)    # Hammer head
+        accent.add_skinned_box(0.0, 0.92, 0.15, 0.44, 0.52, 0.05, B_SP1)    # Blacksmith apron
+        metal.add_skinned_box(-0.35, 0.74, 0.16, 0.12, 0.14, 0.24, B_HAND_R) # Hammer in right hand
     elif prop == "guard":
-        metal.add_box(0.0, 1.12, 0.0, 0.54, 0.46, 0.31)      # Cuirass
-        metal.add_box(0.0, 1.72, 0.01, 0.28, 0.14, 0.29)     # Steel helm
-        metal.add_box(0.36, 1.15, 0.08, 0.05, 1.45, 0.05)    # Halberd/spear
+        metal.add_skinned_box(0.0, 1.14, 0.00, 0.54, 0.44, 0.31, B_SP3)     # Cuirass
+        metal.add_skinned_box(0.0, 1.72, 0.01, 0.28, 0.14, 0.29, B_HEAD)    # Steel helm
+        metal.add_skinned_box(-0.36, 1.15, 0.08, 0.05, 1.45, 0.05, B_HAND_R)# Halberd/spear in right hand
     elif prop == "hood":
-        cloth.add_box(0.0, 1.66, -0.04, 0.30, 0.24, 0.30)    # Ranger hood
-        accent.add_box(0.0, 1.08, -0.18, 0.42, 0.52, 0.12)   # Scout pack
+        cloth.add_skinned_box(0.0, 1.66, -0.04, 0.30, 0.24, 0.30, B_HEAD)   # Ranger hood
+        accent.add_skinned_box(0.0, 1.12, -0.18, 0.42, 0.50, 0.12, B_SP2)   # Scout pack
 
-    _pack_glb(out_glb, mats, [cloth, skin, accent, metal])
+    # Procedural glTF animations: S_RUN (breathing idle), S_WALKL (walk), S_RUNL (run), T_1HATTACK (swing).
+    idle_t = [0.0, 0.5, 1.0, 1.5, 2.0]
+    idle_tracks = [
+        (B_PELVIS, "translation", idle_t, [
+            (0.0, 0.880, 0.0), (0.0, 0.892, 0.0), (0.0, 0.880, 0.0), (0.0, 0.868, 0.0), (0.0, 0.880, 0.0),
+        ]),
+        (B_SP2, "rotation", idle_t, [
+            _quat_euler(0.02, 0.0, 0.0), _quat_euler(-0.04, 0.02, 0.0), _quat_euler(0.02, 0.0, 0.0),
+            _quat_euler(0.05, -0.02, 0.0), _quat_euler(0.02, 0.0, 0.0),
+        ]),
+        (B_HEAD, "rotation", idle_t, [
+            _quat_euler(0.0, 0.0, 0.0), _quat_euler(-0.03, 0.08, 0.0), _quat_euler(0.0, 0.0, 0.0),
+            _quat_euler(0.02, -0.08, 0.0), _quat_euler(0.0, 0.0, 0.0),
+        ]),
+        (B_UARM_L, "rotation", idle_t, [
+            _quat_euler(0.06, 0.0, -0.10), _quat_euler(0.02, 0.0, -0.14), _quat_euler(0.06, 0.0, -0.10),
+            _quat_euler(0.10, 0.0, -0.08), _quat_euler(0.06, 0.0, -0.10),
+        ]),
+        (B_LARM_L, "rotation", idle_t, [
+            _quat_euler(-0.18, 0.0, 0.0), _quat_euler(-0.22, 0.0, 0.0), _quat_euler(-0.18, 0.0, 0.0),
+            _quat_euler(-0.15, 0.0, 0.0), _quat_euler(-0.18, 0.0, 0.0),
+        ]),
+        (B_UARM_R, "rotation", idle_t, [
+            _quat_euler(0.06, 0.0, 0.10), _quat_euler(0.02, 0.0, 0.14), _quat_euler(0.06, 0.0, 0.10),
+            _quat_euler(0.10, 0.0, 0.08), _quat_euler(0.06, 0.0, 0.10),
+        ]),
+        (B_LARM_R, "rotation", idle_t, [
+            _quat_euler(-0.20, 0.0, 0.0), _quat_euler(-0.24, 0.0, 0.0), _quat_euler(-0.20, 0.0, 0.0),
+            _quat_euler(-0.16, 0.0, 0.0), _quat_euler(-0.20, 0.0, 0.0),
+        ]),
+    ]
+
+    def _locomotion_tracks(dur: float, stride_z: float, leg_amp: float, knee_amp: float, arm_amp: float, lean: float):
+        ts = [dur * k / 4.0 for k in range(5)]
+        return [
+            (B_ROOT, "translation", ts, [(0.0, 0.0, stride_z * k / 4.0) for k in range(5)]),
+            (B_PELVIS, "translation", ts, [
+                (0.0, 0.87, 0.0), (0.0, 0.90, 0.0), (0.0, 0.87, 0.0), (0.0, 0.90, 0.0), (0.0, 0.87, 0.0),
+            ]),
+            (B_SP1, "rotation", ts, [
+                _quat_euler(lean,  0.06, 0.0), _quat_euler(lean, 0.0, 0.0),
+                _quat_euler(lean, -0.06, 0.0), _quat_euler(lean, 0.0, 0.0), _quat_euler(lean, 0.06, 0.0),
+            ]),
+            (B_THIGH_L, "rotation", ts, [
+                _quat_euler(-leg_amp, 0, 0), _quat_euler(0.0, 0, 0),
+                _quat_euler( leg_amp, 0, 0), _quat_euler(0.0, 0, 0), _quat_euler(-leg_amp, 0, 0),
+            ]),
+            (B_CALF_L, "rotation", ts, [
+                _quat_euler(0.10, 0, 0), _quat_euler(knee_amp, 0, 0),
+                _quat_euler(0.15, 0, 0), _quat_euler(0.05, 0, 0), _quat_euler(0.10, 0, 0),
+            ]),
+            (B_THIGH_R, "rotation", ts, [
+                _quat_euler( leg_amp, 0, 0), _quat_euler(0.0, 0, 0),
+                _quat_euler(-leg_amp, 0, 0), _quat_euler(0.0, 0, 0), _quat_euler( leg_amp, 0, 0),
+            ]),
+            (B_CALF_R, "rotation", ts, [
+                _quat_euler(0.15, 0, 0), _quat_euler(0.05, 0, 0),
+                _quat_euler(0.10, 0, 0), _quat_euler(knee_amp, 0, 0), _quat_euler(0.15, 0, 0),
+            ]),
+            (B_UARM_L, "rotation", ts, [
+                _quat_euler( arm_amp, 0, -0.10), _quat_euler(0.0, 0, -0.10),
+                _quat_euler(-arm_amp, 0, -0.10), _quat_euler(0.0, 0, -0.10), _quat_euler( arm_amp, 0, -0.10),
+            ]),
+            (B_LARM_L, "rotation", ts, [_quat_euler(-0.35, 0, 0)] * 5),
+            (B_UARM_R, "rotation", ts, [
+                _quat_euler(-arm_amp, 0, 0.10), _quat_euler(0.0, 0, 0.10),
+                _quat_euler( arm_amp, 0, 0.10), _quat_euler(0.0, 0, 0.10), _quat_euler(-arm_amp, 0, 0.10),
+            ]),
+            (B_LARM_R, "rotation", ts, [_quat_euler(-0.35, 0, 0)] * 5),
+        ]
+
+    atk_t = [0.0, 0.18, 0.36, 0.52, 0.65]
+    atk_tracks = [
+        (B_SP2, "rotation", atk_t, [
+            _quat_euler(0.0, 0.0, 0.0), _quat_euler(-0.08, -0.35, 0.0),
+            _quat_euler(0.14, 0.38, 0.0), _quat_euler(0.08, 0.20, 0.0), _quat_euler(0.0, 0.0, 0.0),
+        ]),
+        (B_UARM_R, "rotation", atk_t, [
+            _quat_euler(-0.10, 0.0, 0.10), _quat_euler(-1.65, -0.20, 0.35),
+            _quat_euler(-0.30, 0.40, -0.25), _quat_euler(-0.20, 0.15, 0.05), _quat_euler(-0.10, 0.0, 0.10),
+        ]),
+        (B_LARM_R, "rotation", atk_t, [
+            _quat_euler(-0.20, 0.0, 0.0), _quat_euler(-0.65, 0.0, 0.0),
+            _quat_euler(-0.15, 0.0, 0.0), _quat_euler(-0.25, 0.0, 0.0), _quat_euler(-0.20, 0.0, 0.0),
+        ]),
+    ]
+
+    clips = [
+        ("S_RUN", idle_tracks),
+        ("S_WALKL", _locomotion_tracks(1.00, 1.38, 0.38, 0.55, 0.32, 0.05)),
+        ("S_RUNL", _locomotion_tracks(0.72, 2.48, 0.68, 0.95, 0.62, 0.14)),
+        ("T_1HATTACK", atk_tracks),
+    ]
+
+    _pack_skinned_glb(out_glb, mats, [cloth, skin, accent, metal], bones, clips)
 
 
 def _write_wolf_glb(out_glb: Path) -> None:
-    """Build a stylized quadruped Ash Wolf .glb (Y=0 ground)."""
+    """Build a skinned, animated quadruped Ash Wolf .glb (20 bones, Y=0 ground)."""
     mats = [
         {"name": "ASH_NPC_WOLF", "alphaMode": "OPAQUE"},
         {"name": "ASH_ROCKS", "alphaMode": "OPAQUE"},
     ]
-    fur = _MeshBuilder("WolfFur", 0, tile_m=0.6)
-    dark = _MeshBuilder("WolfAccent", 1, tile_m=0.5)
+    fur = _SkinnedMeshBuilder("WolfFur", 0, tile_m=0.6)
+    dark = _SkinnedMeshBuilder("WolfAccent", 1, tile_m=0.5)
 
-    # Torso, chest, neck, head, snout, ears, tail, 4 legs
-    fur.add_box(0.0, 0.58, 0.0, 0.38, 0.34, 0.96)
-    fur.add_box(0.0, 0.72, 0.52, 0.28, 0.26, 0.30)
-    dark.add_box(0.0, 0.68, 0.72, 0.16, 0.14, 0.22)  # Snout
-    dark.add_box(-0.10, 0.89, 0.48, 0.07, 0.12, 0.06)
-    dark.add_box(0.10, 0.89, 0.48, 0.07, 0.12, 0.06)
-    fur.add_box(0.0, 0.64, -0.62, 0.10, 0.12, 0.38)  # Tail
-    for lx, lz in [(-0.14, 0.34), (0.14, 0.34), (-0.14, -0.34), (0.14, -0.34)]:
-        fur.add_box(lx, 0.24, lz, 0.11, 0.48, 0.11)
+    bones: list[tuple[str, int, tuple[float, float, float]]] = [
+        ("root",         -1, ( 0.00,  0.00,  0.00)),  # 0
+        ("pelvis",        0, ( 0.00,  0.54, -0.22)),  # 1
+        ("spine_01",      1, ( 0.00,  0.04,  0.24)),  # 2
+        ("spine_02",      2, ( 0.00,  0.02,  0.26)),  # 3
+        ("neck",          3, ( 0.00,  0.08,  0.16)),  # 4
+        ("head",          4, ( 0.00,  0.06,  0.14)),  # 5
+        ("jaw",           5, ( 0.00, -0.06,  0.12)),  # 6
+        ("tail_01",       1, ( 0.00,  0.06, -0.22)),  # 7
+        ("leg_bl_upper",  1, ( 0.14, -0.06, -0.10)),  # 8
+        ("leg_bl_lower",  8, ( 0.00, -0.24,  0.00)),  # 9
+        ("leg_bl_paw",    9, ( 0.00, -0.22,  0.02)),  # 10
+        ("leg_br_upper",  1, (-0.14, -0.06, -0.10)),  # 11
+        ("leg_br_lower", 11, ( 0.00, -0.24,  0.00)),  # 12
+        ("leg_br_paw",   12, ( 0.00, -0.22,  0.02)),  # 13
+        ("leg_fl_upper",  3, ( 0.14, -0.10,  0.06)),  # 14
+        ("leg_fl_lower", 14, ( 0.00, -0.24,  0.00)),  # 15
+        ("leg_fl_paw",   15, ( 0.00, -0.24,  0.02)),  # 16
+        ("leg_fr_upper",  3, (-0.14, -0.10,  0.06)),  # 17
+        ("leg_fr_lower", 17, ( 0.00, -0.24,  0.00)),  # 18
+        ("leg_fr_paw",   18, ( 0.00, -0.24,  0.02)),  # 19
+    ]
+    B_ROOT, B_PELVIS, B_SP1, B_SP2, B_NECK, B_HEAD, B_JAW, B_TAIL = 0, 1, 2, 3, 4, 5, 6, 7
+    B_BLU, B_BLL, B_BLP = 8, 9, 10
+    B_BRU, B_BRL, B_BRP = 11, 12, 13
+    B_FLU, B_FLL, B_FLP = 14, 15, 16
+    B_FRU, B_FRL, B_FRP = 17, 18, 19
 
-    _pack_glb(out_glb, mats, [fur, dark])
+    # Torso segments, neck, head, snout/jaw, ears, tail.
+    fur.add_skinned_box(0.0, 0.56, -0.24, 0.36, 0.32, 0.42, B_PELVIS)
+    fur.add_skinned_box(0.0, 0.58,  0.06, 0.38, 0.34, 0.36, B_SP1)
+    fur.add_skinned_box(0.0, 0.60,  0.32, 0.40, 0.35, 0.32, B_SP2)
+    fur.add_skinned_box(0.0, 0.68,  0.46, 0.24, 0.24, 0.20, B_NECK)
+    fur.add_skinned_box(0.0, 0.74,  0.58, 0.26, 0.22, 0.26, B_HEAD)
+    dark.add_skinned_box(0.0, 0.72, 0.76, 0.15, 0.09, 0.20, B_HEAD)  # Upper snout
+    dark.add_skinned_box(0.0, 0.65, 0.74, 0.13, 0.06, 0.18, B_JAW)   # Lower jaw
+    dark.add_skinned_box( 0.10, 0.89, 0.52, 0.07, 0.12, 0.06, B_HEAD)
+    dark.add_skinned_box(-0.10, 0.89, 0.52, 0.07, 0.12, 0.06, B_HEAD)
+    fur.add_skinned_box(0.0, 0.62, -0.60, 0.10, 0.11, 0.38, B_TAIL)
+
+    # 4 legs split into upper/lower/paw.
+    for x, z, bu, bl, bp in [
+        ( 0.14, -0.32, B_BLU, B_BLL, B_BLP),
+        (-0.14, -0.32, B_BRU, B_BRL, B_BRP),
+        ( 0.14,  0.34, B_FLU, B_FLL, B_FLP),
+        (-0.14,  0.34, B_FRU, B_FRL, B_FRP),
+    ]:
+        fur.add_skinned_box(x, 0.38, z, 0.12, 0.24, 0.13, bu)
+        fur.add_skinned_box(x, 0.16, z, 0.10, 0.22, 0.10, bl)
+        dark.add_skinned_box(x, 0.04, z + 0.03, 0.11, 0.08, 0.14, bp)
+
+    idle_t = [0.0, 0.45, 0.90, 1.35, 1.80]
+    idle_tracks = [
+        (B_SP2, "rotation", idle_t, [
+            _quat_euler(0.0, 0.0, 0.0), _quat_euler(-0.04, 0.0, 0.0), _quat_euler(0.0, 0.0, 0.0),
+            _quat_euler(0.03, 0.0, 0.0), _quat_euler(0.0, 0.0, 0.0),
+        ]),
+        (B_TAIL, "rotation", idle_t, [
+            _quat_euler(-0.12, -0.25, 0.0), _quat_euler(-0.08, 0.25, 0.0), _quat_euler(-0.12, -0.25, 0.0),
+            _quat_euler(-0.08, 0.25, 0.0), _quat_euler(-0.12, -0.25, 0.0),
+        ]),
+        (B_JAW, "rotation", idle_t, [
+            _quat_euler(0.04, 0.0, 0.0), _quat_euler(0.18, 0.0, 0.0), _quat_euler(0.04, 0.0, 0.0),
+            _quat_euler(0.16, 0.0, 0.0), _quat_euler(0.04, 0.0, 0.0),
+        ]),
+        (B_HEAD, "rotation", idle_t, [
+            _quat_euler(0.0, 0.0, 0.0), _quat_euler(-0.04, 0.14, 0.0), _quat_euler(0.0, 0.0, 0.0),
+            _quat_euler(0.03, -0.14, 0.0), _quat_euler(0.0, 0.0, 0.0),
+        ]),
+    ]
+
+    run_t = [0.0, 0.15, 0.30, 0.45, 0.60]
+    run_tracks = [
+        (B_ROOT, "translation", run_t, [(0.0, 0.0, 2.40 * k / 4.0) for k in range(5)]),
+        (B_SP1, "rotation", run_t, [
+            _quat_euler(0.18, 0, 0), _quat_euler(0.0, 0, 0), _quat_euler(-0.18, 0, 0),
+            _quat_euler(0.0, 0, 0), _quat_euler(0.18, 0, 0),
+        ]),
+        (B_FLU, "rotation", run_t, [
+            _quat_euler(-0.65, 0, 0), _quat_euler(0.0, 0, 0), _quat_euler(0.55, 0, 0),
+            _quat_euler(0.0, 0, 0), _quat_euler(-0.65, 0, 0),
+        ]),
+        (B_FRU, "rotation", run_t, [
+            _quat_euler(-0.50, 0, 0), _quat_euler(0.15, 0, 0), _quat_euler(0.60, 0, 0),
+            _quat_euler(-0.10, 0, 0), _quat_euler(-0.50, 0, 0),
+        ]),
+        (B_BLU, "rotation", run_t, [
+            _quat_euler(0.60, 0, 0), _quat_euler(0.0, 0, 0), _quat_euler(-0.60, 0, 0),
+            _quat_euler(0.0, 0, 0), _quat_euler(0.60, 0, 0),
+        ]),
+        (B_BRU, "rotation", run_t, [
+            _quat_euler(0.50, 0, 0), _quat_euler(-0.15, 0, 0), _quat_euler(-0.55, 0, 0),
+            _quat_euler(0.10, 0, 0), _quat_euler(0.50, 0, 0),
+        ]),
+        (B_TAIL, "rotation", run_t, [
+            _quat_euler(-0.20, 0.0, 0.0), _quat_euler(-0.05, 0.0, 0.0), _quat_euler(-0.20, 0.0, 0.0),
+            _quat_euler(-0.05, 0.0, 0.0), _quat_euler(-0.20, 0.0, 0.0),
+        ]),
+    ]
+
+    clips = [
+        ("S_RUN", idle_tracks),
+        ("S_RUNL", run_tracks),
+    ]
+
+    _pack_skinned_glb(out_glb, mats, [fur, dark], bones, clips)
 
 
 def _write_mob_glbs(mesh_dir: Path) -> dict[str, dict[str, str]]:

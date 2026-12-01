@@ -50,7 +50,16 @@ Skeleton::Skeleton(const asset::ModelHierarchy& src, const Animation* anim, std:
     if(i.parent==size_t(-1)) {
       i.tr.translate(rootTr);
       }
-  BIP01_HEAD = findNode("BIP01 HEAD");
+  std::vector<std::string> nodeNames;
+  std::vector<size_t>      nodeParents;
+  nodeNames.reserve(nodes.size());
+  nodeParents.reserve(nodes.size());
+  for(const auto& n:nodes) {
+    nodeNames.push_back(n.name);
+    nodeParents.push_back(n.parent);
+    }
+  profile    = SkeletonProfile::detect(nodeNames, nodeParents);
+  BIP01_HEAD = findRole(BoneRole::Head);
   mkSkeleton();
   if(LoadProbe::enabled()) LoadProbe::Startup::Scope::bytes(LoadProbe::Startup::Skeleton,probeCpuBytes());
   }
@@ -62,6 +71,10 @@ size_t Skeleton::findNode(std::string_view name, size_t def) const {
     if(nodes[i].name==name)
       return i;
   return def;
+  }
+
+size_t Skeleton::findRole(BoneRole role, size_t def) const {
+  return profile.find(role, def);
   }
 
 size_t Skeleton::findRootNode() const {

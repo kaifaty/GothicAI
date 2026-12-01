@@ -107,6 +107,7 @@ class Animation final {
     struct Sequence final {
       Sequence()=default;
       Sequence(const asset::MdsAnimation& hdr, std::string_view name);
+      Sequence(const asset::MdsAnimation& hdr, const asset::ModelAnimation& preloaded);
 
       bool                                   isRotate() const { return bool(flags & asset::AnimationFlags::ROTATE); }
       bool                                   isMove()   const { return bool(flags & asset::AnimationFlags::MOVE);   }
@@ -160,6 +161,7 @@ class Animation final {
 
 
     Animation(asset::ModelScript &p, std::string_view name, bool ignoreErrChunks);
+    Animation(asset::ModelScript &p, std::string_view name, const std::vector<asset::ModelAnimation>& preloaded);
 
     const Sequence*    sequence(std::string_view name) const;
     const Sequence*    sequenceAsc(std::string_view name) const;
