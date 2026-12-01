@@ -4,6 +4,9 @@
 #include "npccontroller.h"
 #include "storyworld.h"
 #include "storygraph/exprjson.h"
+#include "asset/activitydefinitions.h"
+#include "world/activityevents.h"
+#include "world/mobreservations.h"
 #include "world/npcactivityprobe.h"
 #include "game/definitions/basescripts.h"
 #include "game/definitions/menurecord.h"
@@ -50,6 +53,7 @@
 #include <map>
 #include <optional>
 #include <random>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -99,6 +103,7 @@ struct NpcDefinitionContract {
     }
   static int& outputOrder(GameScript& script) { return script.aiOutOrderId; }
   static AiQueue& queue(Npc& npc) { return npc.aiQueue; }
+  static bool walking(const Npc& npc) { return !npc.go2.empty(); }
   static const auto& transferVariables(const GameScript& script) { return script.inventoryTransferVariables; }
   static ScriptVars::Object& alias(GameScript& script, std::string_view name) { return script.storyActorSlot(name); }
   };
@@ -199,17 +204,30 @@ class ActivityCalls final : public NpcActivityProbe {
       const auto it=phases.find({&npc,std::string(name)});
       return it!=phases.end() ? it->second : 0;
       }
+    size_t uses(const Npc& npc) const {
+      const auto it=useCount.find(&npc);
+      return it!=useCount.end() ? it->second : 0;
+      }
+    size_t mobLookups(const Npc& npc) const {
+      const auto it=lookups.find(&npc);
+      return it!=lookups.end() ? it->second : 0;
+      }
 
   private:
     void phaseBegin(const Npc* npc, std::string_view name) override { ++phases[{npc,std::string(name)}]; }
     void phaseEnd(int) override {}
     void random(const Npc*,uint32_t,uint32_t,bool) override {}
-    void queued(const Npc*,const AiQueue::AiAction&) override {}
+    void queued(const Npc* npc,const AiQueue::AiAction& action) override {
+      if(action.act==AI_UseMob) ++useCount[npc];
+      }
     void point(const Npc&,const WayPoint*,const WayPoint*) override {}
     void mob(const Npc&,const Interactive&,bool) override {}
+    void mobLookup(const Npc& npc,std::string_view) override { ++lookups[&npc]; }
 
     NpcActivityProbe* previous;
     std::map<std::pair<const Npc*,std::string>,size_t> phases;
+    std::map<const Npc*,size_t> useCount;
+    std::map<const Npc*,size_t> lookups;
   };
 
 void nativeNpcInventoryContract(Gothic& gothic, const std::filesystem::path& caseDir) {
@@ -572,6 +590,8 @@ auto savedBehaviorQueue(const World& world, Npc& npc) {
     }
   return result;
   }
+
+#include "native_activity_events_contract.h"
 
 void savedHumanRoutines(Gothic& gothic, const std::filesystem::path& savePath) {
   using Contract=NpcDefinitionContract;
@@ -1400,6 +1420,7 @@ void nativeNpcBehaviorContract(Gothic& gothic, const std::filesystem::path& case
   savedHumanRoutines(gothic,caseDir/"routines.sav");
   farIdleMonster(gothic);
   distantRestBodies(gothic);
+  nativeActivityEventsContract(gothic,caseDir);
   }
 
 void bennetOreContract(const std::filesystem::path& caseDir) {
@@ -3241,6 +3262,7 @@ int main(int argc, const char** argv) {
       constexpr std::pair<std::string_view,WorldContract> cases[]={
         {"--chapter-ship",nativeChapterShipContract},
         {"--npc-behavior",nativeNpcBehaviorContract},
+        {"--activity-events",nativeActivityEventsContract},
         {"--npc-inventory",nativeNpcInventoryContract},
         {"--spells",nativeSpellContract},
         };
@@ -3251,7 +3273,7 @@ int main(int argc, const char** argv) {
           }
         }
       }
-    std::fputs("Usage: gothic-native-story-contract [--cavalorn|--chapter-ship|--npc-behavior|--npc-inventory|--spells] /absolute/case-directory\n",stderr);
+    std::fputs("Usage: gothic-native-story-contract [--cavalorn|--chapter-ship|--npc-behavior|--activity-events|--npc-inventory|--spells] /absolute/case-directory\n",stderr);
     return EXIT_FAILURE;
     }
   catch(const std::exception& error) {

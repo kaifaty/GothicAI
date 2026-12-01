@@ -1406,18 +1406,25 @@ void activityDefinitions(const fs::path& dir) {
   const auto routines=definitions/"routines.json",file=definitions/"activities.json";
   NpcSnapshot::writeRoutines(program,routines);
   const auto counts=NpcSnapshot::writeActivities(program,file,routines);
-  check(counts.total==5 && counts.captured==3,"activity corpus: three template states captured, ZS_SMITH_SWAPPED and ZS_TEST refused");
+  check(counts.total==10 && counts.captured==8,
+        "activity corpus: all seven D4.2a states and ZS_TEST_ROAST captured, ZS_SMITH_SWAPPED and ZS_TEST refused");
   check(NpcSnapshot::verifyActivities(program,file,routines)==0,"every activity verifies from disk against a fresh VM");
   const auto library=ActivityDefinitions::read(base,program.sha256);
-  const auto& anvil=library.activities.at("ZS_SMITH_ANVIL");
-  check(anvil.perceptions=="PERCEPTION_SET_NORMAL" && anvil.walkMode==1 &&
-        anvil.approach==ActivityDefinitions::Approach::NearestWaypoint && anvil.scheme=="BSANVIL" &&
-        anvil.busyBodyState==32784 && anvil.useState==1 && anvil.leaveState==-1 && anvil.loopResult==0,
-        "the anvil record holds the parameters its script passes");
+  for(const auto& [state,scheme,approach,distance]:{
+      std::tuple{"ZS_SMITH_ANVIL","BSANVIL",ActivityDefinitions::Approach::NearestWaypoint,0},
+      std::tuple{"ZS_SMITH_COOL","BSCOOL",ActivityDefinitions::Approach::NearestWaypoint,0},
+      std::tuple{"ZS_SMITH_FIRE","BSFIRE",ActivityDefinitions::Approach::NearestWaypoint,0},
+      std::tuple{"ZS_SMITH_SHARP","BSSHARP",ActivityDefinitions::Approach::NearestWaypoint,0},
+      std::tuple{"ZS_READ_BOOKSTAND","BOOK",ActivityDefinitions::Approach::NearestWaypoint,0},
+      std::tuple{"ZS_STOMP_HERB","HERB",ActivityDefinitions::Approach::NearestWaypoint,0},
+      std::tuple{"ZS_SMOKE_WATERPIPE","SMOKE",ActivityDefinitions::Approach::Distance,500}}) {
+    const auto& record=library.activities.at(state);
+    check(record.perceptions=="PERCEPTION_SET_NORMAL" && record.walkMode==1 &&
+          record.approach==approach && record.approachDistance==distance && record.scheme==scheme &&
+          record.busyBodyState==32784 && record.useState==1 && record.leaveState==-1 && record.loopResult==0,
+          std::string(state)+" holds the exact parameters its script passes");
+    }
   check(library.activities.at("ZS_TEST_ROAST").scheme=="BARBQ","the same template captures another object");
-  const auto& pipe=library.activities.at("ZS_SMOKE_WATERPIPE");
-  check(pipe.scheme=="SMOKE" && pipe.approach==ActivityDefinitions::Approach::Distance && pipe.approachDistance==500,
-        "the distance approach is captured with its threshold");
   check(library.uncaptured.at("ZS_TEST").starts_with("missing_phase: ZS_TEST_LOOP"),"a state without Loop keeps its reason");
   check(library.uncaptured.at("ZS_SMITH_SWAPPED").starts_with("template_mismatch: ZS_SMITH_SWAPPED with ") &&
         library.uncaptured.at("ZS_SMITH_SWAPPED").find("call 2 VM AI_SETWALKMODE(self,1), template NPC_GETLOOKATTARGET")!=std::string::npos,

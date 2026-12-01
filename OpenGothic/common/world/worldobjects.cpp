@@ -7,6 +7,7 @@
 #include "resources.h"
 #include "game/herodeed.h"
 #include "world/simhooks.h"
+#include "world/npcactivityprobe.h"
 #include "physics/physicsnoise.h"
 #include "game/bodyobservations.h"
 #include "world/objects/itemtorchburning.h"
@@ -1813,6 +1814,9 @@ void WorldObjects::drawVobBoxNpcNear(DbgPainter& p) const {
   }
 
 Interactive *WorldObjects::availableMob(const Npc &pl, std::string_view dest) {
+  if(auto* probe = NpcActivityProbe::instance)
+    probe->mobLookup(pl,dest);
+
   const float  dist = MOBSI_SEARCH_DISTANCE;
   Interactive* ret  = nullptr;
 

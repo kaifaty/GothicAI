@@ -19,6 +19,7 @@ class NpcActivityProbe {
     virtual void queued(const Npc* npc, const AiQueue::AiAction& action) = 0;
     virtual void point(const Npc& npc, const WayPoint* from, const WayPoint* to) = 0;
     virtual void mob(const Npc& npc, const Interactive& object, bool occupied) = 0;
+    virtual void mobLookup(const Npc&, std::string_view) {}
     virtual void activityTransition(const Npc&, uint16_t, ActivityEvents::Stage) {}
     virtual void physicsNoise(const Npc&, const Npc*, bool) {}
 
