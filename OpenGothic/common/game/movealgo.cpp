@@ -288,7 +288,10 @@ bool MoveAlgo::implTick(uint64_t dt, MvFlags moveFlg) {
   if(!virtualWalking) {
     if(virtualMovementActive && flags==Run && liftOff)
       virtualJumpVelocity = virtualGroundVelocity*0.001f;
-    npc.physic.resetVirtual();
+    if(virtualBodyOwned) {
+      npc.physic.resetVirtual();
+      virtualBodyOwned = false;
+      }
     virtualMovementActive = false;
     virtualGroundVelocity = {};
     }
@@ -359,13 +362,33 @@ bool MoveAlgo::implTick(uint64_t dt, MvFlags moveFlg) {
   if(state==Jump || (state==Run && liftOff))
     dp += virtualJumpVelocity*float(dt);
 
-  if(state==Run && dp==Tempest::Vec3() && movementTrace==nullptr &&
-     !npc.isPlayer() && !npc.bodySuspended() && !npc.societyWalkOwned() &&
-     npc.physic.position()==pos0 &&
-     std::fabs(cache.x-pos0.x)<=eps && std::fabs(cache.y-pos0.y)<=eps && std::fabs(cache.z-pos0.z)<=eps &&
-     std::fabs(cacheW.x-pos0.x)<=eps && std::fabs(cacheW.y-pos0.y)<=eps && std::fabs(cacheW.z-pos0.z)<=eps &&
-     pos0.y==cache.v.y)
-    return false;
+  if(state==Run && !dead && !virtualEnabled && !liftOff &&
+     movementTrace==nullptr && !npc.isPlayer() && !npc.bodySuspended() &&
+     !npc.societyWalkOwned() && !npc.ragdollQuestReturnState().armed &&
+     npc.physic.hasBody()) {
+    const auto pos1    = pos0 + dp;
+    const auto physPos = npc.physic.position();
+    constexpr float skipEps = 2.f; // DynamicWorld::NpcItem::tryMove legacy MC_Skip threshold
+    if(std::fabs(pos1.x-physPos.x)<skipEps && std::fabs(pos1.y-physPos.y)<skipEps && std::fabs(pos1.z-physPos.z)<skipEps &&
+       std::fabs(cache.x-pos1.x)<=eps && std::fabs(cache.y-pos1.y)<=eps && std::fabs(cache.z-pos1.z)<=eps &&
+       std::fabs(cacheW.x-pos1.x)<=eps && std::fabs(cacheW.y-pos1.y)<=eps && std::fabs(cacheW.z-pos1.z)<=eps &&
+       cache.hasCol && !std::isfinite(cacheW.wdepth) && !canFlyOverWater()) {
+      const float ground = cache.v.y;
+      if(dp==Tempest::Vec3() && pos0.y==ground)
+        return false;
+      const float dY = pos1.y - ground;
+      const float slideBegin = std::min(slideAngle(), 1.f);
+      const float slideEnd   = slideAngle2();
+      if(!(pos1.y>ground && dY>=stepHeight()) &&
+         !(slideEnd<cache.n.y && cache.n.y<slideBegin) &&
+         (pos1.y==ground || std::fabs(ground-physPos.y)<skipEps)) {
+        const Tempest::Vec3 finalPos(pos1.x, ground, pos1.z);
+        if(finalPos!=pos0)
+          npc.setViewPosition(finalPos);
+        return true;
+        }
+      }
+    }
 
   DynamicWorld::CollisionTest info;
   const bool moved=tryMove(dp,info);
@@ -741,19 +764,19 @@ bool MoveAlgo::useCharacterVirtual() {
 bool MoveAlgo::tickCharacterVirtual(uint64_t dt, const Tempest::Vec3& displacement, bool standing, bool meleeStep) {
   const auto origin = npc.position();
   auto& world = npc.world();
-  std::vector<Item*> nearbyItems;
-  world.detectItem(origin,DynamicWorld::characterItemRange,[&](Item& item) {
-    if(!item.isDynamic() && !(Settings::physicsFlags().placedItems && item.isPlacedItem()))
-      nearbyItems.push_back(&item);
-    });
-  // Creating a native body invalidates the item query index. Finish detection first,
-  // and preserve existing bodies with their current mass, sleep state and velocity.
-  for(auto* item:nearbyItems)
-    item->setPhysicsEnable(world);
+  const bool skipPlaced = Settings::physicsFlags().placedItems;
+  const uint64_t itemsVer = world.itemsVersion();
+  if(itemEnableVersion!=itemsVer || itemEnableSkipPlaced!=skipPlaced || itemEnableOrigin!=origin) {
+    world.enableCharacterItems(origin,DynamicWorld::characterItemRange,skipPlaced);
+    itemEnableVersion = world.itemsVersion();
+    itemEnableSkipPlaced = skipPlaced;
+    itemEnableOrigin = origin;
+    }
   const float maxSlope = std::acos(std::clamp(slideAngle(),0.f,1.f));
   const auto impulseGeneration=movementImpulseGeneration;
   const auto previousState=flags;
   const bool limitStairAdvance = !npc.isPlayer() && !npc.isHuman();
+  virtualBodyOwned = true;
   const auto moved = npc.physic.moveVirtual(displacement,dt,stepHeight(),maxSlope,npc.physicsMass(),&npc,
                                            limitStairAdvance,limitStairAdvance,standing);
   if(preserveMovementImpulse(impulseGeneration,previousState,"virtual"))
@@ -915,7 +938,10 @@ void MoveAlgo::clearSpeed() {
   }
 
 void MoveAlgo::resetCharacterVirtual(bool mobTransition) {
-  npc.physic.resetVirtual();
+  if(virtualBodyOwned) {
+    npc.physic.resetVirtual();
+    virtualBodyOwned = false;
+    }
   virtualMovementActive = false;
   virtualGroundVelocity = {};
   virtualJumpVelocity = {};
@@ -936,12 +962,15 @@ void MoveAlgo::carryCharacterVirtual(uint64_t dt) {
 void MoveAlgo::takeRagdollControl() {
   // Native bodies replace this movement state machine, including airborne/climbing state.
   // Its stale InAir gate must not block queued script actions after the body settles.
-  if(flags==Run && !virtualMovementActive && fallCount==0.f &&
+  if(flags==Run && !virtualMovementActive && !virtualBodyOwned && fallCount==0.f &&
      fallSpeed==Tempest::Vec3() && virtualJumpVelocity==Tempest::Vec3() &&
      virtualGroundVelocity==Tempest::Vec3())
     return;
   clearSpeed();
-  npc.physic.resetVirtual();
+  if(virtualBodyOwned) {
+    npc.physic.resetVirtual();
+    virtualBodyOwned = false;
+    }
   virtualMovementActive = false;
   virtualGroundVelocity = {};
   flags = Run;
@@ -1023,6 +1052,8 @@ void MoveAlgo::applyRotation(Tempest::Vec3& out, const Tempest::Vec3& dpos, floa
 
 Tempest::Vec3 MoveAlgo::animMoveSpeed(uint64_t dt) const {
   auto dp = npc.animMoveSpeed(dt);
+  if(dp==Tempest::Vec3())
+    return dp;
   Tempest::Vec3 ret;
   applyRotation(ret,dp);
   return ret;

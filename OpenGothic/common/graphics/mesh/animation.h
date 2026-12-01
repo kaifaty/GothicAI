@@ -37,6 +37,10 @@ class Animation final {
       asset::MdsFightMode weaponCh = asset::MdsFightMode::INVALID;
       std::vector<EvTimed> timed;
       std::vector<EvMorph> morph;
+      bool any() const {
+        return def_opt_frame!=0 || groundSounds!=0 || weaponCh!=asset::MdsFightMode::INVALID ||
+               !timed.empty() || !morph.empty();
+        }
       };
 
     // Sequence-local event clock for the logical NPC body. Times are relative

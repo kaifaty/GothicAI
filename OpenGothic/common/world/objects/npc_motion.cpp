@@ -105,12 +105,15 @@ bool Npc::implSetPosition(const Tempest::Vec3& pos, bool keepBodySuspended) {
   }
 
 void Npc::setViewPosition(const Tempest::Vec3& pos) {
+  const bool moved = (pos.x!=x || pos.y!=y || pos.z!=z);
   if(walkInterval)
     wakeSociety();
-  if(isPlayer() && pos!=position())
-    owner.clearWalkIntervals();
-  if(pos!=position()) {
-    wakeSociety();
+  if(moved) {
+    if(isPlayer())
+      owner.clearWalkIntervals();
+    if(farOpponent || monsterRestSleeping || societyWalkOwnedValue || restingBody ||
+       simTickState.idleParked || simTickState.walkScheduled || societySleeping)
+      wakeSociety();
     owner.noteNpcCellChange(*this);
     }
   // Routine legacy alignment must not move the frozen physical pose. Explicit

@@ -136,6 +136,8 @@ class WorldObjects final {
     void           detectNpcNear(const std::function<void(Npc&)>& f);
     void           detectNpc (const float x, const float y, const float z, const float r, const std::function<void(Npc&)>&  f);
     void           detectItem(const float x, const float y, const float z, const float r, const std::function<void(Item&)>& f);
+    uint64_t       itemsVersion() const { return items.version(); }
+    void           enableCharacterItems(const Tempest::Vec3& center, float r, bool skipPlaced);
 
     uint32_t       npcId(const Npc *ptr) const;
     Npc*           findNpcByEntityId(modkit::EntityId id) const;
@@ -339,6 +341,7 @@ class WorldObjects final {
     std::array<NpcCadenceStep, 68> npcCadence;
     size_t npcCadenceEnd = 0, npcCadenceCount = 0;
     std::vector<Tempest::Vec3> fighters;
+    std::vector<Item*> characterItemsScratch;
     friend struct WorldDataContract;
     friend struct NpcDefinitionContract;
     void           saveItemPhysics(Serialize& fout) const;

@@ -183,6 +183,9 @@ class MdlVisual final {
     bool                           updateGaze(Npc& npc, uint64_t dt);
     void                           processLayers  (World& world);
     bool                           processEvents(World& world, uint64_t &barrier, Animation::EvCount &ev, NpcLogicalState* logic=nullptr);
+    bool                           npcEffectUnchanged(std::string_view s, bool ghost) const {
+      return hnpcVisualName==s && hnpcFlagGhost==ghost;
+      }
     auto                           mapBone(const size_t boneId) const -> Tempest::Vec3;
     auto                           mapWeaponBone() const -> Tempest::Vec3;
     auto                           mapHeadBone() const -> Tempest::Vec3;

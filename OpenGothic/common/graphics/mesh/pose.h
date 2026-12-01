@@ -73,6 +73,8 @@ class Pose final {
 
     void               processLayers(AnimationSolver &solver, uint64_t tickCount);
     bool               processEvents(uint64_t& barrier, uint64_t now, Animation::EvCount &ev, const LogicEventObserver* logic=nullptr) const;
+    bool               hasAnimEvents() const { return hasEvents!=0; }
+    bool               hasAnimTransitions() const { return hasTransitions!=0; }
 
     Tempest::Vec3      animMoveSpeed(uint64_t tickCount, uint64_t dt) const;
     void               processSfx(AnimationGroundSound &npc, uint64_t tickCount, uint64_t notBefore=0);
