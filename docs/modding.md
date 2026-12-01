@@ -82,7 +82,7 @@ python3 scripts/gothic_mod.py check ./my_mods
 - **`sdk_api`**: версия SDK (`"1.0.0"`, `"^1.4"`). Несовместимая мажорная версия отклоняется при загрузке.
 - **Детерминированный порядок загрузки:** топологическая сортировка по `dependencies` (жёсткая зависимость) и `load_after` (мягкая, если мод установлен), при равенстве — лексикографически по `id`. Циклы и активные `conflicts` отклоняются.
 - **`state_schema`**: целое число `>= 1`. Если в сохранении v58 версия меньше текущей, движок вызовет `migrate(from_schema, to_schema, state)` из `scripts/migrations.luau`.
-- **`kind`** *(опционально)*: `"mod"` (по умолчанию — аддон поверх игры) или `"game"` (самостоятельная RPG, запускаемая флагом `--game <папка_или_id>` без файлов Gothic II). Для `kind: "game"` обязателен объект `"game": { "entry_world": "meadow.zen", "title": "...", "start_waypoint": "START", "player_archetype": "PC_HERO" }`, а в сохранениях v58+ записывается `"game_id"`. Пример — [`mods/examples/empty_game/`](../mods/examples/empty_game/README.md).
+- **`kind`** *(опционально)*: `"mod"` (по умолчанию — аддон поверх игры) или `"game"` (самостоятельная RPG, запускаемая флагом `--game <папка_или_id>` без файлов Gothic II). Для `kind: "game"` обязателен объект `"game": { "entry_world": "ASHVALE.ZEN", "title": "...", "start_waypoint": "WP_ASH_START", "player_archetype": "ashvale_demo:hero", "ai_pack": "ai" }`, а в сохранениях v58+ записывается `"game_id"`. Примеры — [`mods/examples/empty_game/`](../mods/examples/empty_game/README.md) и полноценный вертикальный срез [`mods/examples/ashvale_demo/`](../mods/examples/ashvale_demo/README.md).
 
 ---
 

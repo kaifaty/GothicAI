@@ -1,0 +1,173 @@
+{
+  "npcs": [
+    {
+      "id": "ashvale_demo:hero",
+      "name": "Странник",
+      "guild": 2,
+      "level": 1,
+      "faction": "ashvale_demo:villagers",
+      "attrs": {
+        "hp": 120,
+        "hp_max": 120,
+        "mana": 50,
+        "mana_max": 50,
+        "str": 18,
+        "dex": 14
+      },
+      "equipment": [
+        "ashvale_demo:rusty_blade"
+      ],
+      "inventory": [
+        { "item_id": "ashvale_demo:vitality_elixir", "count": 2 },
+        { "item_id": "ashvale_demo:iron_ingot", "count": 1 }
+      ]
+    },
+    {
+      "id": "ashvale_demo:bran",
+      "name": "Бран",
+      "guild": 2,
+      "level": 5,
+      "faction": "ashvale_demo:villagers",
+      "ai_persona": "ASH_BRAN",
+      "attrs": {
+        "hp": 240,
+        "hp_max": 240,
+        "mana": 20,
+        "mana_max": 20,
+        "str": 48,
+        "dex": 20
+      },
+      "equipment": [
+        "ashvale_demo:ember_sword"
+      ],
+      "inventory": [
+        { "item_id": "ashvale_demo:iron_ingot", "count": 3 },
+        { "item_id": "ashvale_demo:ash_charcoal", "count": 3 }
+      ],
+      "routine": [
+        { "hour": 6, "minute": 0, "waypoint": "WP_ASH_FORGE", "activity": "smith" },
+        { "hour": 20, "minute": 0, "waypoint": "WP_ASH_INN", "activity": "sit" }
+      ]
+    },
+    {
+      "id": "ashvale_demo:mira",
+      "name": "Мира",
+      "guild": 2,
+      "level": 3,
+      "faction": "ashvale_demo:villagers",
+      "ai_persona": "ASH_MIRA",
+      "attrs": {
+        "hp": 160,
+        "hp_max": 160,
+        "mana": 30,
+        "mana_max": 30,
+        "str": 18,
+        "dex": 22
+      },
+      "inventory": [
+        { "item_id": "ashvale_demo:vitality_elixir", "count": 4 },
+        { "item_id": "ashvale_demo:ash_charcoal", "count": 2 },
+        { "item_id": "ashvale_demo:ember_herb", "count": 3 }
+      ],
+      "routine": [
+        { "hour": 7, "minute": 0, "waypoint": "WP_ASH_INN", "activity": "tend" },
+        { "hour": 23, "minute": 0, "waypoint": "WP_ASH_INN", "activity": "sleep" }
+      ]
+    },
+    {
+      "id": "ashvale_demo:vard",
+      "name": "Вард",
+      "guild": 1,
+      "level": 7,
+      "faction": "ashvale_demo:villagers",
+      "ai_persona": "ASH_VARD",
+      "attrs": {
+        "hp": 310,
+        "hp_max": 310,
+        "mana": 25,
+        "mana_max": 25,
+        "str": 55,
+        "dex": 34
+      },
+      "equipment": [
+        "ashvale_demo:ember_sword"
+      ],
+      "inventory": [
+        { "item_id": "ashvale_demo:vitality_elixir", "count": 2 }
+      ],
+      "routine": [
+        { "hour": 6, "minute": 0, "waypoint": "WP_ASH_TOWER", "activity": "guard" },
+        { "hour": 13, "minute": 0, "waypoint": "WP_ASH_SQUARE", "activity": "patrol" },
+        { "hour": 21, "minute": 0, "waypoint": "WP_ASH_INN", "activity": "sit" }
+      ]
+    },
+    {
+      "id": "ashvale_demo:kale",
+      "name": "Кейл",
+      "guild": 2,
+      "level": 4,
+      "faction": "ashvale_demo:villagers",
+      "ai_persona": "ASH_KALE",
+      "attrs": {
+        "hp": 190,
+        "hp_max": 190,
+        "mana": 45,
+        "mana_max": 45,
+        "str": 28,
+        "dex": 42
+      },
+      "equipment": [
+        "ashvale_demo:rusty_blade"
+      ],
+      "inventory": [
+        { "item_id": "ashvale_demo:ember_herb", "count": 4 },
+        { "item_id": "ashvale_demo:wolf_pelt", "count": 1 }
+      ],
+      "routine": [
+        { "hour": 6, "minute": 0, "waypoint": "WP_ASH_FOREST", "activity": "scout" },
+        { "hour": 19, "minute": 0, "waypoint": "WP_ASH_SQUARE", "activity": "stand" }
+      ]
+    },
+    {
+      "id": "ashvale_demo:forest_wolf",
+      "name": "Пепельный волк",
+      "guild": 8,
+      "level": 3,
+      "is_monster": true,
+      "attrs": {
+        "hp": 110,
+        "hp_max": 110,
+        "mana": 0,
+        "mana_max": 0,
+        "str": 26,
+        "dex": 32
+      },
+      "loot_table": [
+        { "item_id": "ashvale_demo:wolf_pelt", "count": 1, "chance": 1.0 }
+      ]
+    },
+    {
+      "id": "ashvale_demo:raider_scout",
+      "name": "Лазутчик с перевала",
+      "guild": 3,
+      "level": 5,
+      "faction": "ashvale_demo:raiders",
+      "is_monster": false,
+      "attrs": {
+        "hp": 185,
+        "hp_max": 185,
+        "mana": 15,
+        "mana_max": 15,
+        "str": 36,
+        "dex": 30
+      },
+      "equipment": [
+        "ashvale_demo:rusty_blade"
+      ],
+      "loot_table": [
+        { "item_id": "ashvale_demo:bandit_token", "count": 1, "chance": 1.0 },
+        { "item_id": "ashvale_demo:iron_ingot", "count": 1, "chance": 1.0 }
+      ]
+    }
+  ]
+}

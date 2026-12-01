@@ -592,3 +592,60 @@ def test_preparation_requires_an_executable_converter(tmp_path, monkeypatch, exi
         preparation(tmp_path / "Gothic2Notr", tmp_path, tmp_path)
     assert str(converter) in str(error.value)
     assert "scripts/build-engine.sh" in str(error.value)
+
+
+@posix_only
+def test_standalone_game_profile_layout_and_commands(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    (repo / "server").mkdir(parents=True)
+    (repo / "server" / "pyproject.toml").write_text("[project]\nname='gothic-ai'\n")
+    (repo / "assets" / "engine-core").mkdir(parents=True)
+    uv = tmp_path / "uv"
+    uv.write_text("#!/bin/sh\nexit 0\n")
+    uv.chmod(0o755)
+    game_bin = tmp_path / "Gothic2Notr"
+    game_bin.write_text("#!/bin/sh\nexit 0\n")
+    game_bin.chmod(0o755)
+
+    mods_dir = tmp_path / "mods"
+    ash = mods_dir / "ashvale_demo"
+    (ash / "ai").mkdir(parents=True)
+    (ash / "mod.json").write_text(
+        '{"id":"ashvale_demo","version":"1.0.0","kind":"game","sdk_api":"^2.0",'
+        '"title":"Долина Эшвейл","game":{"entry_world":"ASHVALE.ZEN","ai_pack":"ai"}}',
+        encoding="utf-8",
+    )
+    (ash / "ai" / "world.json").write_text('{"id":"ashvale_demo","title":"Долина Эшвейл"}', encoding="utf-8")
+
+    cfg = Config.load(tmp_path / "cfg")
+    cfg.settings.paths.repo = repo
+    cfg.settings.paths.uv = uv
+    cfg.settings.paths.game_bin = game_bin
+    cfg.settings.paths.game_home = tmp_path / "home"
+    cfg.settings.mods.dir = mods_dir
+    cfg.settings.game.dir = None  # zero Gothic II directory configured!
+    cfg.settings.game.profile = "ashvale_demo"
+
+    layout = find_layout(cfg)
+    assert layout.standalone_game == ash.resolve()
+    assert layout.standalone_game_id == "ashvale_demo"
+    assert layout.world_pack == (ash / "ai").resolve()
+    assert layout.game_env["OPENGOTHIC_ENGINE_CORE"] == str(repo / "assets" / "engine-core")
+    assert layout.hd_textures is None and layout.fracture_cache is None
+
+    g = game(cfg, layout, PORTS)
+    assert g.argv == [str(game_bin), "--game", str(ash.resolve())]
+    assert "-g" not in g.argv
+    assert g.env["OPENGOTHIC_ENGINE_CORE"] == str(repo / "assets" / "engine-core")
+
+    procs = by_name(services(cfg, layout, PORTS, tmp_path))
+    srv_argv = procs["server"].argv
+    assert "--world-pack" in srv_argv
+    assert srv_argv[srv_argv.index("--world-pack") + 1] == str((ash / "ai").resolve())
+    assert "--game-dir" not in srv_argv
+    tts_argv = procs["tts"].argv
+    assert "--game-dir" not in tts_argv
+    assert "--no-original-voices" in tts_argv
+
+    assert preparation(layout.game_bin, layout.game_dir, tmp_path, g.env) is None
+

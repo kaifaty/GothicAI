@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "world": "ASHVALE.ZEN",
+  "names": {
+    "ASH_BRAN": "Бран",
+    "ASH_MIRA": "Мира",
+    "ASH_VARD": "Вард",
+    "ASH_KALE": "Кейл"
+  },
+  "world_facts": [
+    {
+      "place": null,
+      "who": [],
+      "ru": "Северный тракт из долины Эшвейл неделю перекрыт лазутчиками с горного перевала и стаей пепельных волков.",
+      "en": "The north road out of Ashvale has been blocked for a week by mountain pass scouts and ash wolves."
+    },
+    {
+      "place": "ASH_TOWER",
+      "who": ["ASH_VARD"],
+      "ru": "В сундуке у сторожевой башни хранится резерв железных слитков, пепельного угля и тлеющей травы.",
+      "en": "A reserve of iron ingots, ash charcoal, and ember herbs is stored in the watchtower chest."
+    }
+  ],
+  "npcs": {
+    "ASH_BRAN": [
+      {
+        "place": "ASH_FORGE",
+        "who": ["ASH_MIRA"],
+        "ru": "Уголь для горна Бран обычно берёт у Миры из погреба трактира «Пепельный очаг».",
+        "en": "Bran normally gets charcoal for his forge from Mira's cellar."
+      }
+    ],
+    "ASH_MIRA": [
+      {
+        "place": "ASH_INN",
+        "who": ["ASH_VARD"],
+        "ru": "Вард каждый вечер заходит в «Пепельный очаг» узнать новости и проверить порядок.",
+        "en": "Vard stops by the Ashen Hearth every evening to check the village mood."
+      }
+    ],
+    "ASH_VARD": [
+      {
+        "place": "ASH_TOWER",
+        "who": ["ASH_KALE"],
+        "ru": "Вард спорит с Кейлом: начальник стражи хочет выбить лазутчиков силой, а следопыт настаивает на переговорах.",
+        "en": "Vard disagrees with Kale: the captain favors force, while the scout wants parley."
+      }
+    ],
+    "ASH_KALE": [
+      {
+        "place": "ASH_FOREST",
+        "who": ["ASH_BRAN"],
+        "ru": "Кейл собирает тлеющую траву на северной опушке и иногда приносит её Брану и Мире.",
+        "en": "Kale gathers ember herbs near the north edge for Bran and Mira."
+      }
+    ]
+  }
+}

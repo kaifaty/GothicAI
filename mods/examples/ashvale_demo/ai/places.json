@@ -1,0 +1,78 @@
+{
+  "version": 2,
+  "world": "ASHVALE.ZEN",
+  "places": [
+    {
+      "id": "ASH_START",
+      "ru": "южный въезд в Эшвейл",
+      "where_ru": "у южного въезда в Эшвейл",
+      "en": "Ashvale South Road",
+      "where_en": "at the south road into Ashvale",
+      "center": [0.0, 50.0, -1800.0],
+      "kind": "road",
+      "waypoints": ["WP_ASH_START"]
+    },
+    {
+      "id": "ASH_SQUARE",
+      "ru": "площадь Эшвейла",
+      "where_ru": "на площади Эшвейла",
+      "en": "Ashvale Square",
+      "where_en": "at Ashvale Square",
+      "center": [0.0, 50.0, 0.0],
+      "kind": "street",
+      "waypoints": ["WP_ASH_SQUARE", "FP_ASH_GUARD"]
+    },
+    {
+      "id": "ASH_FORGE",
+      "ru": "кузница Брана",
+      "where_ru": "у кузницы Брана",
+      "en": "Bran's Forge",
+      "where_en": "at Bran's Forge",
+      "center": [-1400.0, 50.0, 600.0],
+      "kind": "house",
+      "inside": true,
+      "waypoints": ["WP_ASH_FORGE"]
+    },
+    {
+      "id": "ASH_INN",
+      "ru": "трактир «Пепельный очаг»",
+      "where_ru": "в трактире «Пепельный очаг»",
+      "en": "Ashen Hearth Inn",
+      "where_en": "in the Ashen Hearth Inn",
+      "center": [1400.0, 50.0, 500.0],
+      "kind": "house",
+      "inside": true,
+      "waypoints": ["WP_ASH_INN"]
+    },
+    {
+      "id": "ASH_TOWER",
+      "ru": "сторожевая башня Эшвейла",
+      "where_ru": "у сторожевой башни Эшвейла",
+      "en": "Ashvale Watchtower",
+      "where_en": "at the Ashvale Watchtower",
+      "center": [200.0, 50.0, 1900.0],
+      "kind": "tower",
+      "waypoints": ["WP_ASH_TOWER"]
+    },
+    {
+      "id": "ASH_FOREST",
+      "ru": "северная опушка",
+      "where_ru": "на северной опушке",
+      "en": "North Forest Edge",
+      "where_en": "at the north forest edge",
+      "center": [-1600.0, 50.0, 3200.0],
+      "kind": "wild",
+      "waypoints": ["WP_ASH_FOREST", "FP_ASH_SCOUT"]
+    },
+    {
+      "id": "ASH_CAMP",
+      "ru": "стоянка лазутчиков",
+      "where_ru": "у стоянки лазутчиков на северо-восточном гребне",
+      "en": "Raider Lookout",
+      "where_en": "at the raider lookout",
+      "center": [1800.0, 50.0, 3500.0],
+      "kind": "wild",
+      "waypoints": ["WP_ASH_CAMP"]
+    }
+  ]
+}

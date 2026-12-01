@@ -1,0 +1,66 @@
+{
+  "worlds": [
+    {
+      "id": "ashvale_demo:valley",
+      "world_file": "ASHVALE.ZEN",
+      "content_dir": "content/worlds/ASHVALE",
+      "start_waypoint": "WP_ASH_START",
+      "start_point": [0, 50, -1800],
+      "navmesh": "navmesh.bin",
+      "waypoints": [
+        { "name": "WP_ASH_START",  "pos": [0, 50, -1800],     "dir": [0, 0, 1],  "free_point": false },
+        { "name": "WP_ASH_SQUARE", "pos": [0, 50, 0],         "dir": [0, 0, 1],  "free_point": false },
+        { "name": "WP_ASH_FORGE",  "pos": [-1400, 50, 600],   "dir": [1, 0, 0],  "free_point": false },
+        { "name": "WP_ASH_INN",    "pos": [1400, 50, 500],    "dir": [-1, 0, 0], "free_point": false },
+        { "name": "WP_ASH_TOWER",  "pos": [200, 50, 1900],    "dir": [0, 0, -1], "free_point": false },
+        { "name": "WP_ASH_FOREST", "pos": [-1600, 50, 3200],  "dir": [0, 0, 1],  "free_point": false },
+        { "name": "WP_ASH_CAMP",   "pos": [1800, 50, 3500],   "dir": [-1, 0, -1],"free_point": false },
+        { "name": "FP_ASH_GUARD",  "pos": [250, 50, 400],     "dir": [0, 0, -1], "free_point": true },
+        { "name": "FP_ASH_SCOUT",  "pos": [-1200, 50, 2900],  "dir": [0, 0, 1],  "free_point": true }
+      ],
+      "zones": [
+        {
+          "id": "village_square",
+          "name": "Площадь Эшвейла",
+          "shape": "box",
+          "center": [0, 150, 200],
+          "half_extents": [1100, 400, 1100],
+          "on_enter_event": "ashvale_demo:entered_square",
+          "on_exit_event": "ashvale_demo:exited_square"
+        },
+        {
+          "id": "bran_forge",
+          "name": "Кузница Брана",
+          "shape": "box",
+          "center": [-1400, 150, 600],
+          "half_extents": [550, 350, 550],
+          "on_enter_event": "ashvale_demo:entered_forge",
+          "on_exit_event": "ashvale_demo:exited_forge"
+        },
+        {
+          "id": "forest_edge",
+          "name": "Северная опушка",
+          "shape": "sphere",
+          "center": [0, 100, 3400],
+          "radius": 2400,
+          "on_enter_event": "ashvale_demo:entered_forest",
+          "on_exit_event": "ashvale_demo:exited_forest"
+        }
+      ],
+      "spawns": [
+        { "npc_id": "ashvale_demo:bran",         "waypoint": "WP_ASH_FORGE",  "pos": [-1400, 50, 600],  "yaw": 90,  "count": 1 },
+        { "npc_id": "ashvale_demo:mira",         "waypoint": "WP_ASH_INN",    "pos": [1400, 50, 500],   "yaw": 270, "count": 1 },
+        { "npc_id": "ashvale_demo:vard",         "waypoint": "WP_ASH_TOWER",  "pos": [200, 50, 1900],   "yaw": 180, "count": 1 },
+        { "npc_id": "ashvale_demo:kale",         "waypoint": "WP_ASH_FOREST", "pos": [-1600, 50, 3200], "yaw": 45,  "count": 1 },
+        { "npc_id": "ashvale_demo:forest_wolf",  "waypoint": "WP_ASH_FOREST", "pos": [-900, 50, 3600],  "yaw": 180, "count": 1 },
+        { "npc_id": "ashvale_demo:raider_scout", "waypoint": "WP_ASH_CAMP",   "pos": [1800, 50, 3500],  "yaw": 225, "count": 1 }
+      ],
+      "mobs": [
+        { "mob_id": "ashvale_demo:forge_anvil",      "pos": [-1500, 0, 550],  "yaw": 90 },
+        { "mob_id": "ashvale_demo:inn_hearth",       "pos": [1550, 0, 520],   "yaw": 270 },
+        { "mob_id": "ashvale_demo:watchtower_chest", "pos": [420, 0, 1850],   "yaw": 180 },
+        { "mob_id": "ashvale_demo:valley_signpost",  "pos": [120, 0, -1100],  "yaw": 0 }
+      ]
+    }
+  ]
+}

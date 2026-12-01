@@ -1,0 +1,20 @@
+{
+  "spells": [
+    {
+      "id": "ashvale_demo:igni_spark",
+      "name": "Знак Искры",
+      "description": "Короткий веер обжигающих искр перед собой, сбивающий стойку и поджигающий цель.",
+      "cost_mana": 12,
+      "cost_stamina": 15,
+      "cooldown_ms": 3500,
+      "target_mode": "cone",
+      "projectile_speed": 0.0,
+      "range": 450.0,
+      "damage": 32,
+      "damage_type": "fire",
+      "vfx": "SPELLFX_FIREBOLT",
+      "sfx": "SFX_FIRE_SPARK",
+      "on_cast_hook": "spell.cast"
+    }
+  ]
+}

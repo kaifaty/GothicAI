@@ -26,6 +26,7 @@ SECRETS_FILE = "secrets.toml"
 # variables of the repository's `.env` (see .env.example) and the settings they become
 ENV_KEYS = {
     "GOTHIC_DIR": "game.dir",
+    "OPENGOTHIC_GAME": "game.profile",
     "GOTHIC_AI_CHAT_SCALE": "game.chat_scale",
     "GOTHIC_AI_LLM": "llm.backend",
     "GOTHIC_DECIDER_URL": "llm.decider_url",
@@ -60,6 +61,11 @@ class GameSettings(_Section):
     dir: Path | None = Field(
         None, title="Папка игры",
         description="Каталог настроек с готовой базой; для первого импорта — установленная Gothic II",
+    )
+    profile: str | None = Field(
+        None,
+        title="Игровой профиль",
+        description="Пусто: Gothic II; id или путь автономной игры (kind: 'game'), например ashvale_demo",
     )
     dev_mode: bool = Field(
         False, title="Режим разработчика", description="Консоль Marvin (F2) и отладочные команды ИИ"

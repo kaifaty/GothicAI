@@ -1062,6 +1062,19 @@ add_custom_target(check-modkit-v2
   COMMAND $<TARGET_FILE:gothic-modkit-v2-contract>
   DEPENDS gothic-modkit-v2-contract USES_TERMINAL)
 
+# Phase R4 playable standalone vertical-slice contract (ashvale_demo: 0 Gothic II files, navmesh, both endings, v58 save).
+add_executable(gothic-ashvale-demo-contract EXCLUDE_FROM_ALL tests/ashvale_demo_contract.cpp tools/mod_worldbuilder.cpp)
+target_link_libraries(gothic-ashvale-demo-contract PRIVATE OpenGothic)
+target_include_directories(gothic-ashvale-demo-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(gothic-ashvale-demo-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_compile_definitions(gothic-ashvale-demo-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-ashvale-demo-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-ashvale-demo
+  COMMAND $<TARGET_FILE:gothic-ashvale-demo-contract>
+  DEPENDS gothic-ashvale-demo-contract USES_TERMINAL)
+
 # installation
 install(TARGETS Gothic2Notr DESTINATION bin)
 install(FILES "$<TARGET_FILE_DIR:Gothic2Notr>/native-catalog-version.txt" DESTINATION bin)

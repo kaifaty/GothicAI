@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import json
-import zipfile
 import sys
+import zipfile
 from pathlib import Path
 
 SCRIPTS_DIR = Path(__file__).resolve().parent.parent
@@ -208,7 +208,7 @@ def test_pack_catalog_exclude_merge_and_validate_community_catalog(tmp_path: Pat
     cat = json.loads(cat_path.read_text(encoding="utf-8"))
     by_id = {m["id"]: m for m in cat["mods"]}
     assert "faulty_listener" not in by_id
-    assert {"ember_smithing", "guild_renown", "ember_combat", "forge_trial", "empty_game", "community_pack"} == set(by_id)
+    assert {"ember_smithing", "guild_renown", "ember_combat", "forge_trial", "empty_game", "ashvale_demo", "community_pack"} == set(by_id)
     assert by_id["empty_game"]["kind"] == "game"
     assert by_id["empty_game"]["game"]["entry_world"] == "meadow.zen"
     assert by_id["ember_smithing"]["kind"] == "mod"
@@ -378,3 +378,49 @@ def test_build_world_python_and_v2_data_validation(tmp_path: Path, capsys) -> No
     )
     assert gothic_mod.main(["validate", str(game_dir), "--python-only"]) != 0
     capsys.readouterr()
+
+
+def test_build_ashvale_world_and_catalog_game_kind(tmp_path: Path, capsys) -> None:
+    import build_ashvale_world
+
+    stage_dir = tmp_path / "stage"
+    dist_dir = tmp_path / "dist"
+    build_ashvale_world.stage_catalog_sources(stage_dir, python_only=True)
+
+    assert (stage_dir / "ashvale_demo" / "content" / "worlds" / "ASHVALE" / "world.json").is_file()
+    assert gothic_mod.main(["validate", str(stage_dir / "ashvale_demo"), "--python-only"]) == 0
+    capsys.readouterr()
+
+    rc = gothic_mod.main(
+        [
+            "pack-catalog",
+            str(stage_dir),
+            str(dist_dir),
+            "--exclude",
+            "faulty_listener",
+            "--exclude",
+            "empty_game",
+            "--base-url",
+            "https://example.invalid/mods",
+        ]
+    )
+    assert rc == 0
+    capsys.readouterr()
+
+    cat = json.loads((dist_dir / "catalog.json").read_text(encoding="utf-8"))
+    by_id = {m["id"]: m for m in cat["mods"]}
+    assert "ashvale_demo" in by_id
+    assert by_id["ashvale_demo"]["kind"] == "game"
+    assert by_id["ember_smithing"]["kind"] == "mod"
+    assert gothic_mod.main(["validate-catalog", str(dist_dir / "catalog.json")]) == 0
+
+    gmod = dist_dir / "ashvale_demo-1.0.0.gmod"
+    assert gmod.is_file()
+    assert gothic_mod.main(["verify", str(gmod)]) == 0
+    with zipfile.ZipFile(gmod) as zf:
+        names = set(zf.namelist())
+    assert "ashvale_demo/mod.json" in names
+    assert "ashvale_demo/content/worlds/ASHVALE/world.json" in names
+    assert "ashvale_demo/ai/world.json" in names
+    assert "ashvale_demo/scripts/main.luau" in names
+

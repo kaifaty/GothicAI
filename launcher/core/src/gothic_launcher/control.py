@@ -89,6 +89,7 @@ from .mods import (
     inspect_mods,
     install_archive,
     install_from_url,
+    installed_games,
     remove_mod,
     toggle_mod,
 )
@@ -234,7 +235,7 @@ class Control:
         save = latest_save(game_home)
         save_file = game_home / f"save_slot_{save}.sav" if save is not None else None
         return {
-            "configured": config.settings.game.dir is not None and not problems,
+            "configured": (config.settings.game.dir is not None or bool(config.settings.game.profile)) and not problems,
             "problems": problems,
             "settings": config.settings.model_dump(mode="json"),
             "secrets": {name: bool(value) for name, value in config.secrets.model_dump().items()},
@@ -281,7 +282,10 @@ class Control:
         inv = await asyncio.to_thread(
             inspect_mods, mods_dir, config.settings.mods.disabled, master_enabled=config.settings.mods.enabled
         )
-        return inv.plain()
+        games = await asyncio.to_thread(installed_games, mods_dir)
+        payload = inv.plain()
+        payload["games"] = [g.plain() for g in games]
+        return payload
 
     async def mods_toggle(self, id: str, enabled: bool) -> dict[str, Any]:  # noqa: A002
         config = self._config()
@@ -334,6 +338,9 @@ class Control:
         await asyncio.to_thread(remove_mod, id, mods_dir)
         if id in config.settings.mods.disabled:
             toggle_mod(config, id, True)
+        if config.settings.game.profile == id:
+            config.settings.game.profile = None
+            config.save()
         return await self.mods_list()
 
     async def mods_ensure_dir(self) -> dict[str, str]:

@@ -83,6 +83,8 @@ def up(args: argparse.Namespace) -> int:
 
 def _up(args: argparse.Namespace, session: SessionFile) -> int:
     config = _config()
+    if getattr(args, "game", None):
+        config.settings.game.profile = args.game
     if args.smoke:
         _smoke_settings(config)
     if args.no_voice:
@@ -628,6 +630,10 @@ def main() -> None:
     which.add_argument("--no-game", action="store_true", help="only the services, on their default ports")
     p.add_argument("-v", "--verbose", action="store_true", help="show the output of every process")
     p.add_argument("--no-voice", action="store_true", help="disable microphone input for this run")
+    p.add_argument(
+        "--game",
+        help="standalone RPG id or directory (kind: 'game', e.g. ashvale_demo) to launch instead of Gothic II",
+    )
     p.add_argument(
         "--smoke", action="store_true", help="test with fake LLM, without voice, TTS or remote models"
     )

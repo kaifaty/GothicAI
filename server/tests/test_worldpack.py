@@ -750,3 +750,48 @@ async def test_full_session_with_standalone_worldpack_dialogue_modfact_and_rewin
         await asyncio.gather(serve_task, return_exceptions=True)
         memory.close()
         assert exit_codes == []
+
+
+def test_real_ashvale_demo_worldpack_loads_cleanly() -> None:
+    """Verify the repo's real mods/examples/ashvale_demo/ai/ WorldPack has 0 Gothic/Khorinis leaks."""
+    repo_root = Path(__file__).resolve().parents[2]
+    ai_dir = repo_root / "mods" / "examples" / "ashvale_demo" / "ai"
+    assert ai_dir.is_dir()
+
+    pack = WorldPack.from_dir(ai_dir, game_id="ashvale_demo")
+    assert pack.meta.game_id == "ashvale_demo"
+    assert not pack.is_gothic_default
+    assert not pack.read_original_lines
+    assert pack.story_graph_path is None
+
+    assert set(pack.cards) == {"ASH_BRAN", "ASH_MIRA", "ASH_VARD", "ASH_KALE"}
+    assert pack.law.law_communities == ("ashvale",)
+    assert pack.law.communities["ashvale"].lawkeepers == ("ASH_VARD",)
+    assert pack.law.match_community(guild=1, npc="ASH_VARD") == "ashvale"
+    assert pack.law.match_community(guild=2, npc="ASH_KALE") == "ashvale"
+
+    places = PlaceBook(pack.places_data or {})
+    assert places.of("WP_ASH_FORGE") is not None
+    assert places.of("WP_ASH_FOREST") is not None
+
+    lore = Lore(pack.lore_data or {}, places, knowledge=None)
+    for npc in ("ASH_BRAN", "ASH_MIRA", "ASH_VARD", "ASH_KALE"):
+        facts = lore.known(npc)
+        assert len(facts) >= 2
+        joined = " ".join(f.ru for f in facts)
+        assert "Хоринис" not in joined
+        assert "Готик" not in joined
+
+    personas = PersonaProvider(None, world_pack=pack)
+    for npc, display in (
+        ("ASH_BRAN", "Бран"),
+        ("ASH_MIRA", "Мира"),
+        ("ASH_VARD", "Вард"),
+        ("ASH_KALE", "Кейл"),
+    ):
+        persona = personas.get(npc, display)
+        assert "Эшвейл" in persona.instructions
+        assert "Хоринис" not in persona.instructions
+        assert "Готик" not in persona.instructions
+
+
