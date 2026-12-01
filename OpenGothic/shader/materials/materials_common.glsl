@@ -25,7 +25,7 @@
 const uint DEBUG_DRAW_LOC = 20;
 #endif
 
-const uint MAX_NUM_SKELETAL_NODES = 96;
+const uint MAX_NUM_SKELETAL_NODES = 255;
 const uint MAX_MORPH_LAYERS       = 4;
 const uint MaxVert                = 64;
 const uint MaxPrim                = 64;
