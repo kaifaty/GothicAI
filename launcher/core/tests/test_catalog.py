@@ -77,7 +77,9 @@ def test_fetch_catalog_validates_and_marks_statuses(tmp_path: Path) -> None:
     for mid, ver in (("mod_base", "1.0.0"), ("mod_old", "0.9.0")):
         d = mods_dir / mid
         d.mkdir(parents=True)
-        (d / "mod.json").write_text(json.dumps({"id": mid, "version": ver, "sdk_api": "^1.4"}), encoding="utf-8")
+        (d / "mod.json").write_text(
+            json.dumps({"id": mid, "version": ver, "sdk_api": "^1.4"}), encoding="utf-8"
+        )
 
     payload = json.dumps(
         {
@@ -115,7 +117,9 @@ def test_fetch_catalog_validates_and_marks_statuses(tmp_path: Path) -> None:
         }
     ).encode("utf-8")
 
-    view = fetch_catalog("github:kaifaty/GothicAI", mods_dir, _opener=lambda _req, timeout=15.0: _FakeResp(payload))
+    view = fetch_catalog(
+        "github:kaifaty/GothicAI", mods_dir, _opener=lambda _req, timeout=15.0: _FakeResp(payload)
+    )
     by_id = {m.id: m for m in view.mods}
     assert by_id["mod_base"].status == "installed"
     assert by_id["mod_old"].status == "update_available"
@@ -282,9 +286,13 @@ async def test_control_rpc_and_cli_catalog(tmp_path: Path, monkeypatch, capsys) 
         DEFAULT_CATALOG_URL: cat_payload,
         "https://example.invalid/store_demo-1.0.0.gmod": mod_bytes,
     }
-    monkeypatch.setattr(catalog.urllib.request, "urlopen", lambda req, timeout=30.0: _FakeResp(routes[req.full_url]))
+    monkeypatch.setattr(
+        catalog.urllib.request, "urlopen", lambda req, timeout=30.0: _FakeResp(routes[req.full_url])
+    )
     from gothic_launcher import mods as mods_mod
-    monkeypatch.setattr(mods_mod.urllib.request, "urlopen", lambda req, timeout=30.0: _FakeResp(routes[req.full_url]))
+    monkeypatch.setattr(
+        mods_mod.urllib.request, "urlopen", lambda req, timeout=30.0: _FakeResp(routes[req.full_url])
+    )
 
     window = Window()
     c = Control(
@@ -340,7 +348,10 @@ async def test_catalog_game_kind_install_and_control_games_list(tmp_path: Path, 
                 }
             ),
         )
-        zf.writestr("ashvale_demo/ai/world.json", json.dumps({"id": "ashvale_demo", "title": "Долина Эшвейл"}))
+        zf.writestr(
+            "ashvale_demo/ai/world.json",
+            json.dumps({"id": "ashvale_demo", "title": "Долина Эшвейл"}),
+        )
     game_bytes = game_buf.getvalue()
     game_sha = hashlib.sha256(game_bytes).hexdigest()
 
@@ -365,9 +376,13 @@ async def test_catalog_game_kind_install_and_control_games_list(tmp_path: Path, 
         DEFAULT_CATALOG_URL: cat_payload,
         "https://example.invalid/ashvale_demo-1.0.0.gmod": game_bytes,
     }
-    monkeypatch.setattr(catalog.urllib.request, "urlopen", lambda req, timeout=30.0: _FakeResp(routes[req.full_url]))
+    monkeypatch.setattr(
+        catalog.urllib.request, "urlopen", lambda req, timeout=30.0: _FakeResp(routes[req.full_url])
+    )
     from gothic_launcher import mods as mods_mod
-    monkeypatch.setattr(mods_mod.urllib.request, "urlopen", lambda req, timeout=30.0: _FakeResp(routes[req.full_url]))
+    monkeypatch.setattr(
+        mods_mod.urllib.request, "urlopen", lambda req, timeout=30.0: _FakeResp(routes[req.full_url])
+    )
 
     window = Window()
     c = Control(

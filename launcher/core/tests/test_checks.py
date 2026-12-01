@@ -42,9 +42,13 @@ def _ready_base(tmp_path, monkeypatch, text="Привет, герой!", explici
         files["storygraph/story.json"] = b"{}"
         files["definitions/native-catalog.json"] = b'{"format":"gothic-native-base-catalog","version":7}'
         metadata["native_script_base"] = {
-            "version": 3, "catalog_version": 7, "source_fingerprint": "a" * 64, "source_manifest_sha256": "b" * 64,
+            "version": 3,
+            "catalog_version": 7,
+            "source_fingerprint": "a" * 64,
+            "source_manifest_sha256": "b" * 64,
         }
-        fingerprint = hashlib.sha256(f"native-script-base-v3\ncatalog-v7\n{'a' * 64}\n{'b' * 64}".encode()).hexdigest()
+        fingerprint_source = f"native-script-base-v3\ncatalog-v7\n{'a' * 64}\n{'b' * 64}".encode()
+        fingerprint = hashlib.sha256(fingerprint_source).hexdigest()
     for name, raw in files.items():
         path = directory / name
         path.parent.mkdir(parents=True, exist_ok=True)

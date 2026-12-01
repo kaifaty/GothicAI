@@ -301,7 +301,8 @@ def resolve_catalog_install_plan(
         entry = by_id.get(cur_id)
         if entry is None:
             raise ModError(
-                f"Мод '{mod_id}' требует отсутствующую зависимость '{cur_id}', которой нет ни локально, ни в каталоге"
+                f"Мод '{mod_id}' требует отсутствующую зависимость '{cur_id}', "
+                "которой нет ни локально, ни в каталоге"
             )
         visiting.add(cur_id)
         for dep in entry.dependencies:
@@ -345,7 +346,9 @@ def install_from_catalog(
     for entry in catalog.mods:
         inst_ver = installed_versions.get(entry.id)
         st: CatalogStatus = (
-            "not_installed" if inst_ver is None else ("installed" if inst_ver == entry.version else "update_available")
+            "not_installed"
+            if inst_ver is None
+            else ("installed" if inst_ver == entry.version else "update_available")
         )
         refreshed_entries.append(
             CatalogEntry(

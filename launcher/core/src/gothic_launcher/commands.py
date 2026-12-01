@@ -386,7 +386,11 @@ def prepared_game_environment(
     """Keep the game and its services on the same prepared native base."""
     def verify(selected: base.Base) -> None:
         marker = selected.native_profile
-        required = ("definitions/native-catalog.json", "storygraph/story.json", "outputunits/outputunits.json")
+        required = (
+            "definitions/native-catalog.json",
+            "storygraph/story.json",
+            "outputunits/outputunits.json",
+        )
         if (
             not isinstance(marker, dict)
             or marker.get("version") != 3
@@ -404,8 +408,13 @@ def prepared_game_environment(
         except (OSError, ValueError) as error:
             raise RuntimeError(f"missing game catalog version in {version_file}") from error
         if version != expected:
-            raise RuntimeError(f"base {selected.path}: native catalog version is {version}, game requires {expected}")
-        source = f"native-script-base-v3\ncatalog-v{version}\n{marker['source_fingerprint']}\n{marker['source_manifest_sha256']}"
+            raise RuntimeError(
+                f"base {selected.path}: native catalog version is {version}, game requires {expected}"
+            )
+        source = (
+            f"native-script-base-v3\ncatalog-v{version}\n"
+            f"{marker['source_fingerprint']}\n{marker['source_manifest_sha256']}"
+        )
         if hashlib.sha256(source.encode()).hexdigest() != selected.fingerprint:
             raise RuntimeError(f"base {selected.path}: native profile fingerprint differs")
         catalog = selected.json(required[0])
@@ -413,7 +422,8 @@ def prepared_game_environment(
                 or catalog.get("version") != version):
             raise RuntimeError(f"base {selected.path}: native catalog version differs")
 
-    with base.resolve(game_dir, verify_native=verify, environ=child_env({**base_cache_env(), **(env or {})})) as selected:
+    environ = child_env({**base_cache_env(), **(env or {})})
+    with base.resolve(game_dir, verify_native=verify, environ=environ) as selected:
         return {"OPENGOTHIC_BASE": str(selected.path)}
 
 
@@ -474,7 +484,8 @@ def services(config: Config, layout: Layout, ports: Ports, cwd: Path) -> list[Pr
         server_args.append("--no-voice")
 
     if s.tts.enabled:
-        env = {**openai_key, **storygraph_env(layout)}  # the original voices read prepared output units through it
+        # the original voices read prepared output units through it
+        env = {**openai_key, **storygraph_env(layout)}
         if s.tts.voxcpm_url:
             env["GOTHIC_VOXCPM_URL"] = s.tts.voxcpm_url
         if keys.inworld_api_key:

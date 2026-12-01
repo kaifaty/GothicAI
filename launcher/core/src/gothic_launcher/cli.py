@@ -5,7 +5,9 @@
     gothic-launcher up --no-game        only the services, on their usual ports, until Ctrl-C
     gothic-launcher login               sign in to ChatGPT (once)
     gothic-launcher config show | set KEY [VALUE] | unset KEY | import-env [FILE]
-    gothic-launcher mods list [--json] | catalog [--url URL] [--json] | install-catalog ID [--url URL] | enable ID | disable ID | install ARCHIVE_OR_URL [--sha256 HEX] | export ID OUT | remove ID
+    gothic-launcher mods list [--json] | catalog [--url URL] [--json] | install-catalog ID [--url URL]
+                         enable ID | disable ID | install ARCHIVE_OR_URL [--sha256 HEX]
+                         export ID OUT | remove ID
     gothic-launcher setup [--game-dir DIR] [--change-key]    first run: game folder, remote-only
                                         profile, Inworld key (hidden input), ChatGPT sign-in
     gothic-launcher setup --check       what is still missing before `up`, in plain Russian
@@ -461,7 +463,10 @@ def mods_cmd(args: argparse.Namespace) -> int:
                 print(f"Installed {installed.id}@{installed.version} -> {installed.path}")
         case "export":
             res = export_mod(args.mod_id, mods_dir, Path(args.out_zip))
-            print(f"Exported {res.id}@{res.version} -> {res.path} (sha256={res.sha256}, {res.size_bytes} bytes)")
+            print(
+                f"Exported {res.id}@{res.version} -> {res.path} "
+                f"(sha256={res.sha256}, {res.size_bytes} bytes)"
+            )
         case "catalog":
             source = args.url if args.url else config.settings.mods.catalog_url
             view = fetch_catalog(source, mods_dir, config.settings.mods.disabled)
@@ -475,7 +480,11 @@ def mods_cmd(args: argparse.Namespace) -> int:
                 tag = (
                     "installed"
                     if m.status == "installed"
-                    else (f"update {m.installed_version}->{m.version}" if m.status == "update_available" else "new")
+                    else (
+                        f"update {m.installed_version}->{m.version}"
+                        if m.status == "update_available"
+                        else "new"
+                    )
                 )
                 deps = f" [deps: {', '.join(m.dependencies)}]" if m.dependencies else ""
                 print(f"  [{tag}] {m.id}@{m.version} — {m.title}{deps}")
@@ -632,7 +641,10 @@ def main() -> None:
     p.add_argument("--no-voice", action="store_true", help="disable microphone input for this run")
     p.add_argument(
         "--game",
-        help="standalone RPG id or directory (kind: 'game', e.g. ashvale_demo) to launch instead of Gothic II",
+        help=(
+            "standalone RPG id or directory (kind: 'game', e.g. ashvale_demo) "
+            "to launch instead of Gothic II"
+        ),
     )
     p.add_argument(
         "--smoke", action="store_true", help="test with fake LLM, without voice, TTS or remote models"
@@ -681,7 +693,9 @@ def main() -> None:
     m_en.add_argument("mod_id")
     m_dis = mod_actions.add_parser("disable", help="disable a mod")
     m_dis.add_argument("mod_id")
-    m_inst = mod_actions.add_parser("install", help="install a .gmod/.zip archive from a local path or https:// URL")
+    m_inst = mod_actions.add_parser(
+        "install", help="install a .gmod/.zip archive from a local path or https:// URL"
+    )
     m_inst.add_argument("archive", help="local .gmod/.zip file path or https:// URL")
     m_inst.add_argument("--sha256", default=None, help="optional expected SHA-256 hex digest")
     m_exp = mod_actions.add_parser("export", help="export an installed mod to a deterministic .gmod archive")
@@ -690,7 +704,9 @@ def main() -> None:
     m_cat = mod_actions.add_parser("catalog", help="list mods from a GitHub/HTTPS catalog.json")
     m_cat.add_argument("--url", default=None, help="override catalog URL or github:owner/repo")
     m_cat.add_argument("--json", action="store_true", help="emit JSON catalog")
-    m_icat = mod_actions.add_parser("install-catalog", help="install a mod and its dependencies from catalog.json")
+    m_icat = mod_actions.add_parser(
+        "install-catalog", help="install a mod and its dependencies from catalog.json"
+    )
     m_icat.add_argument("mod_id")
     m_icat.add_argument("--url", default=None, help="override catalog URL or github:owner/repo")
     m_rm = mod_actions.add_parser("remove", help="remove an installed mod")

@@ -234,8 +234,11 @@ class Control:
             self._state_layout = problems, game_home
         save = latest_save(game_home)
         save_file = game_home / f"save_slot_{save}.sav" if save is not None else None
+        configured = (
+            config.settings.game.dir is not None or bool(config.settings.game.profile)
+        ) and not problems
         return {
-            "configured": (config.settings.game.dir is not None or bool(config.settings.game.profile)) and not problems,
+            "configured": configured,
             "problems": problems,
             "settings": config.settings.model_dump(mode="json"),
             "secrets": {name: bool(value) for name, value in config.secrets.model_dump().items()},
@@ -255,14 +258,18 @@ class Control:
     async def schema(self) -> dict[str, Any]:
         return {"settings": Settings.model_json_schema(), "secrets": Secrets.model_json_schema()}
 
+    @staticmethod
+    def _validate_mods_dir(raw: str) -> None:
+        candidate = Path(raw).expanduser()
+        if candidate.exists() and not candidate.is_dir():
+            raise RequestError(f"Папка модов должна быть каталогом, а не файлом: {candidate}")
+
     async def settings_set(self, key: str, value: Any = None) -> dict[str, Any]:
         config = self._config()
         if config.is_secret(key) and value == "":
             value = None  # an emptied key field removes the key
         if key == "mods.dir" and value is not None:
-            candidate = Path(str(value)).expanduser()
-            if candidate.exists() and not candidate.is_dir():
-                raise RequestError(f"Папка модов должна быть каталогом, а не файлом: {candidate}")
+            await asyncio.to_thread(self._validate_mods_dir, str(value))
         config.set(key, value)
         config.save()
         return await self.state()

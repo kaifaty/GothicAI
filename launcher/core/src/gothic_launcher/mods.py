@@ -213,7 +213,9 @@ def resolve_game_profile(
             raise ModError(f"Не удалось прочитать {direct / 'mod.json'}: {err}") from None
         parsed = _parse_manifest_dict(data, direct.name, direct)
         if parsed.kind != "game":
-            raise ModError(f"Пакет '{parsed.id}' в {direct} является модом, а не автономной игрой (kind != 'game')")
+            raise ModError(
+                f"Пакет '{parsed.id}' в {direct} является модом, а не автономной игрой (kind != 'game')"
+            )
         info = ModInfo(
             id=parsed.id,
             version=parsed.version,
@@ -381,7 +383,12 @@ def inspect_mods(
         if primary_game is not None and mid != primary_game and mid not in edges[primary_game]:
             edges[primary_game].add(mid)
             indegree[mid] += 1
-        if "base_gothic" in active_ids and mid != "base_gothic" and mid != primary_game and mid not in edges["base_gothic"]:
+        if (
+            "base_gothic" in active_ids
+            and mid != "base_gothic"
+            and mid != primary_game
+            and mid not in edges["base_gothic"]
+        ):
             edges["base_gothic"].add(mid)
             indegree[mid] += 1
         m = discovered[mid]
@@ -497,7 +504,10 @@ def _read_and_validate_archive(
     expected = normalize_sha256(expected_sha256)
     digest = sha256_file(archive_path)
     if expected is not None and digest != expected:
-        raise ModError(f"Несовпадение SHA-256 для '{archive_path.name}': ожидалось {expected[:16]}…, получено {digest[:16]}…")
+        raise ModError(
+            f"Несовпадение SHA-256 для '{archive_path.name}': "
+            f"ожидалось {expected[:16]}…, получено {digest[:16]}…"
+        )
     size_bytes = archive_path.stat().st_size
 
     try:
