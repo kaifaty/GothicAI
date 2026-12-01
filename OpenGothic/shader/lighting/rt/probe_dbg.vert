@@ -61,7 +61,15 @@ void main() {
   instanceIndex = probeId;
 
   const vec3 gridPos = probe[probeId].pos/probeGridStep;
-  const uint h       = probeGridPosHash(ivec3(gridPos)) % hashTable.length();
-  const uint cursor  = hashTable[h];
-  isHashed = (cursor==probeId) ? 1 : 0;
+  const uint h       = probeGridPosHash(ivec3(round(gridPos))) % hashTable.length();
+  const uint count   = min(probeHeader.count, uint(probe.length()));
+  uint       cursor  = hashTable[h];
+  isHashed = 0;
+  for(uint i=0; i<count && cursor<count; ++i) {
+    if(cursor==probeId) {
+      isHashed = 1;
+      break;
+      }
+    cursor = probe[cursor].pNext;
+    }
   }
