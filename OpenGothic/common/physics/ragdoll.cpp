@@ -1592,8 +1592,22 @@ void Ragdoll::finishKinematicStep() {
   auto& interface=impl->world->physicsSystem().GetBodyInterface();
   // MoveKinematic sets velocities rather than a persistent destination. Stop
   // once the fixed step reaches it, including when no new animation arrives.
-  for(size_t i:impl->moving)
-    interface.SetLinearAndAngularVelocity(impl->native->GetBodyID(int(i)),JPH::Vec3::sZero(),JPH::Vec3::sZero());
+  // Deactivate stopped kinematic bones so idle substeps hit Jolt's zero-active fast path.
+  JPH::BodyID toDeactivate[64];
+  int deactivateCount = 0;
+  for(size_t i:impl->moving) {
+    const auto id=impl->native->GetBodyID(int(i));
+    interface.SetLinearAndAngularVelocity(id,JPH::Vec3::sZero(),JPH::Vec3::sZero());
+    if(!impl->activeParts[i] && !impl->dirty[i]) {
+      toDeactivate[deactivateCount++]=id;
+      if(deactivateCount==64) {
+        interface.DeactivateBodies(toDeactivate,deactivateCount);
+        deactivateCount=0;
+        }
+      }
+    }
+  if(deactivateCount>0)
+    interface.DeactivateBodies(toDeactivate,deactivateCount);
   impl->moving.clear();
   if(!impl->benchActive && !impl->reactionBones.empty()) {
     // The native rig may remain displaced against an obstacle; its visible

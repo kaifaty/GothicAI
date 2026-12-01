@@ -151,8 +151,10 @@ bool CollisionWorld::buoyancyEnabled() const { return buoyancy; }
 void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
   if(!buoyancy || !waterSurface) return;
   FrameProfile::Scope timing(FrameProfile::Zone::Water);
+  const bool anyActive = impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody)>0;
   forEachBuoyancyBody([&](BuoyancyBody& target) {
-    if(target.initialized && !impl->system.GetBodyInterface().IsActive(target.id)) return;
+    if(target.rig!=nullptr && impl->meleeSubsteps==0 && target.rig->isKinematic()) return;
+    if(target.initialized && (!anyActive || !impl->system.GetBodyInterface().IsActive(target.id))) return;
     // Never hold a native body lock while querying the world: rayCast obtains
     // its own locks, including for overlapping sensors.
     Tempest::Vec3 center;
@@ -161,6 +163,7 @@ void CollisionWorld::prepareBuoyancy(std::vector<PhysicsNoise>& splashes) {
       JPH::BodyLockRead lock(impl->system.GetBodyLockInterface(),target.id);
       if(!lock.Succeeded()) return;
       const auto& body=lock.GetBody();
+      if(!body.IsDynamic()) return;
       const auto* shape=target.shape!=nullptr ? target.shape : body.GetShape();
       const auto bounds=shape->GetWorldSpaceBounds(body.GetCenterOfMassTransform(),JPH::Vec3::sOne());
       bottom=bounds.mMin.GetY()*100.f;
@@ -262,7 +265,7 @@ void CollisionWorld::applyBuoyancyStep(float seconds) {
   }
 
 void CollisionWorld::finishBuoyancy(float seconds) {
-  if(!buoyancy) return;
+  if(!buoyancy || impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody)==0) return;
   FrameProfile::Scope timing(FrameProfile::Zone::Water);
   forEachBuoyancyBody([&](BuoyancyBody& target) {
     if(!target.inWater) return;
