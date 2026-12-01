@@ -852,7 +852,7 @@ void Renderer::drawAmbient(Encoder<CommandBuffer>& cmd, const WorldView& view) {
     return;
 
   const bool useOrm = hasActiveOrm();
-  const bool wetOrm = wet.activeThisFrame && !Shaders::options().doMaterialMaps;
+  const bool wetOrm = hasSynthesizedOrm();
   cmd.setDebugMarker("AmbientLight");
   cmd.setBinding(0, view.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
   cmd.setBinding(1, activeGbufDiffuse(), Sampler::nearest());

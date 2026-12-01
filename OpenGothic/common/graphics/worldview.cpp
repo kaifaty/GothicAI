@@ -551,6 +551,7 @@ WorldView::WorldView(const PackedMesh& wmesh, std::string_view skyPreset)
 
 WorldView::WorldView(std::pair<Vec3,Vec3> bounds, std::string_view skyPreset)
     : aabb(bounds), gSky(skyPreset), gLights(sGlobal), houses(Resources::worldOverrideDir(skyPreset)),
+    decals(WorldDecalData::loadWorldDecals(Resources::worldOverrideDirs(skyPreset))),
     visuals(sGlobal,bounds), objGroup(visuals), pfxGroup(*this,sGlobal,visuals),
     worldContent(Resources::worldOverrideDir(skyPreset)),
     hair(std::make_unique<HairRenderer>(sGlobal,visuals)) {
@@ -583,8 +584,15 @@ WorldView::WorldView(std::pair<Vec3,Vec3> bounds, std::string_view skyPreset)
     return true;
     });
   sGlobal.setHouses(houses.houses());
+  if(!decals.empty())
+    Log::i("decals: ", decals.size(), " entries");
   // A scene without a single lamp still binds the (empty) light buffer: VSM visibility reads it unconditionally
   sGlobal.lights = &gLights.lightsSsbo();
+  }
+
+void WorldView::setWorldDecals(std::vector<WorldDecalData::Decal> list) {
+  WorldDecalData::sortDecals(list);
+  decals = std::move(list);
   }
 
 WorldView::~WorldView() {

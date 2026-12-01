@@ -1250,6 +1250,87 @@ def write_ashvale_scene_glb(out_glb: Path) -> Path:
     return _pack_glb(out_glb, materials, meshes, markers=markers, textures=textures, images=images)
 
 
+def write_ashvale_decals(out_world: Path) -> Path:
+    """Write atmospheric Step D5 projected PBR world decals for Ashvale village."""
+    decals_dir = out_world / "decals.d"
+    decals_dir.mkdir(parents=True, exist_ok=True)
+    doc = {
+        "version": 1,
+        "decals": [
+            {
+                "id": "forge_floor_soot",
+                "preset": "soot",
+                "pos": [-1520.0, 4.0, 600.0],
+                "normal": [0.0, 1.0, 0.0],
+                "size": [190.0, 40.0, 190.0],
+                "opacity": 0.78,
+                "sort_order": 0,
+            },
+            {
+                "id": "forge_chimney_soot",
+                "preset": "soot",
+                "pos": [-1604.0, 145.0, 600.0],
+                "normal": [1.0, 0.0, 0.0],
+                "dir": [0.0, 0.0, 1.0],
+                "size": [110.0, 35.0, 95.0],
+                "opacity": 0.72,
+                "sort_order": 1,
+            },
+            {
+                "id": "square_center_wear",
+                "preset": "wear",
+                "pos": [0.0, 4.0, 180.0],
+                "normal": [0.0, 1.0, 0.0],
+                "dir": [0.0, 0.0, 1.0],
+                "size": [220.0, 35.0, 140.0],
+                "opacity": 0.55,
+                "sort_order": 2,
+            },
+            {
+                "id": "square_edge_puddle",
+                "preset": "puddle",
+                "pos": [-460.0, 4.0, 420.0],
+                "normal": [0.0, 1.0, 0.0],
+                "size": [125.0, 30.0, 105.0],
+                "opacity": 0.85,
+                "sort_order": 5,
+            },
+            {
+                "id": "inn_wall_damp",
+                "preset": "damp",
+                "pos": [1030.0, 52.0, 500.0],
+                "normal": [-1.0, 0.0, 0.0],
+                "dir": [0.0, 0.0, 1.0],
+                "size": [210.0, 35.0, 55.0],
+                "opacity": 0.75,
+                "sort_order": 6,
+            },
+            {
+                "id": "watchtower_base_moss",
+                "preset": "moss",
+                "pos": [200.0, 55.0, 1670.0],
+                "normal": [0.0, 0.0, -1.0],
+                "dir": [1.0, 0.0, 0.0],
+                "size": [180.0, 40.0, 75.0],
+                "opacity": 0.80,
+                "sort_order": 8,
+            },
+            {
+                "id": "watchtower_ground_grime",
+                "preset": "grime",
+                "pos": [200.0, 4.0, 1590.0],
+                "normal": [0.0, 1.0, 0.0],
+                "size": [200.0, 35.0, 130.0],
+                "opacity": 0.70,
+                "sort_order": 9,
+            },
+        ],
+    }
+    path = decals_dir / "ashvale.json"
+    path.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
 def build_ashvale_world(out_world: Path, *, python_only: bool = False) -> Path:
     """Generate Ashvale .glb into a temp dir and compile it into `out_world`."""
     with tempfile.TemporaryDirectory(prefix="ashvale-glb-") as tmp:
@@ -1270,6 +1351,7 @@ def build_ashvale_world(out_world: Path, *, python_only: bool = False) -> Path:
         if python_only:
             cmd.append("--python-only")
         subprocess.run(cmd, check=True)
+    write_ashvale_decals(out_world)
     return out_world
 
 

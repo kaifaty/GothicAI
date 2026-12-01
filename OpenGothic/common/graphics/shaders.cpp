@@ -158,6 +158,8 @@ void Shaders::compileShaders() noexcept {
 
   bloodDecal       = bloodDecalShader(opts.doMaterialMaps);
   bloodDecalAlbedo = bloodDecalShader(false);
+  worldDecal       = worldDecalShader();
+  worldDecalApply  = postEffect("world_decal_apply", RenderState::ZTestMode::Always);
   impostorPipeline(false, false);
   if(historySupported)
     impostorPipeline(true, false);
@@ -956,6 +958,24 @@ RenderPipeline Shaders::bloodDecalShader(bool materialMaps) {
   auto vs = device.shader(sh.data,sh.len);
 
   sh      = GothicShader::get(materialMaps ? "blood_decal_orm.frag.sprv" : "blood_decal.frag.sprv");
+  auto fs = device.shader(sh.data,sh.len);
+  return device.pipeline(Triangles,state,vs,fs);
+  }
+
+RenderPipeline Shaders::worldDecalShader() {
+  auto& device = Resources::device();
+
+  RenderState state;
+  state.setZTestMode    (RenderState::ZTestMode::Always);
+  state.setZWriteEnabled(false);
+  state.setCullFaceMode (RenderState::CullMode::Back);
+  state.setBlendSource  (RenderState::BlendMode::One);
+  state.setBlendDest    (RenderState::BlendMode::OneMinusSrcAlpha);
+
+  auto sh = GothicShader::get("world_decal.vert.sprv");
+  auto vs = device.shader(sh.data,sh.len);
+
+  sh      = GothicShader::get("world_decal.frag.sprv");
   auto fs = device.shader(sh.data,sh.len);
   return device.pipeline(Triangles,state,vs,fs);
   }

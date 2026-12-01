@@ -939,6 +939,7 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
   wet.normal  = Attachment();
   wet.orm     = Attachment();
   sky.volLight = Attachment();
+  worldDecals.resetAttachments();
   // RG16F is a required colour attachment format in Vulkan and Metal; the wider one only where a device lacks it
   const bool rg16f = device.properties().hasAttachFormat(TextureFormat::RG16F);
   gbufMotion    = device.attachment(rg16f ? TextureFormat::RG16F : TextureFormat::RGBA16F, w,h);
@@ -1121,6 +1122,12 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
     wet.lastTick = tickCount;
     wet.timeMs   = tickCount;
     }
+
+  // Projected PBR world decals (step D5): prepared before SurfaceRefl so hasActiveOrm() sees decal ORM.
+  if(!captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr)
+    worldDecals.prepare(fId, wview.worldDecals(), camera.listenerPosition().pos);
+  else
+    worldDecals.setInactive();
 
   // Height-map Parallax Occlusion Mapping (step D4): toggled live via VF2_PARALLAX & pomParams.x.
   {
@@ -1331,6 +1338,9 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   if(bloodReady)
     blood.draw(cmd, fId, wview.sceneGlobals(), gbufDiffuse, Shaders::options().doMaterialMaps ? &gbufOrm : nullptr,
                gbufNormal, zbuffer);
+  if(worldDecals.activeThisFrame())
+    worldDecals.draw(cmd, fId, wview.sceneGlobals(), gbufDiffuse, gbufNormal,
+                     Shaders::options().doMaterialMaps ? &gbufOrm : nullptr, zbuffer);
   if(wet.activeThisFrame)
     drawWetSurfaces(cmd, wview);
   const auto grassStudy = taa.shot && Shaders::options().doMaterialMaps ? GrassContact::study() : GrassContact::None;
@@ -1954,7 +1964,7 @@ void Renderer::drawShadowResolve(Encoder<CommandBuffer>& cmd, const WorldView& w
 
   auto& scene = wview.sceneGlobals();
   const bool useOrm = hasActiveOrm();
-  const bool wetOrm = wet.activeThisFrame && !Shaders::options().doMaterialMaps;
+  const bool wetOrm = hasSynthesizedOrm();
   cmd.setDebugMarker(settings.vsmEnabled ? "DirectSunLight-VSM" : "DirectSunLight");
 
   struct Push { Vec3 originLwc; float vsmMipBias; uint32_t grassContactStudy; uint32_t useGrassContactMask; };
@@ -2011,7 +2021,7 @@ void Renderer::drawLights(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
 
   auto& scene   = wview.sceneGlobals();
   const bool useOrm = hasActiveOrm();
-  const bool wetOrm = wet.activeThisFrame && !Shaders::options().doMaterialMaps;
+  const bool wetOrm = hasSynthesizedOrm();
   cmd.setDebugMarker("Point lights");
 
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
