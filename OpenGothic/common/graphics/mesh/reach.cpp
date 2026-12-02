@@ -119,6 +119,14 @@ void Reach::setSkeleton(const Skeleton* sk) {
   if(chest < nodes.size())
     tree(chest, chestTree);
 
+  spine = findBone(BoneRole::Spine, "BIP01 SPINE");
+  if(spine == size_t(-1))
+    spine = findBone(BoneRole::Spine1, "BIP01 SPINE1");
+  if(spine == size_t(-1))
+    spine = chest;
+  if(spine < nodes.size())
+    tree(spine, spineTree);
+
   feet[0] = findBone(BoneRole::LeftFoot,  "BIP01 L FOOT");
   feet[1] = findBone(BoneRole::RightFoot, "BIP01 R FOOT");
 
@@ -262,14 +270,35 @@ bool Reach::update(const Input& in) {
     return false;
   const Form& f = form();
   const bool wasAny = isActive();
+  const float wasCombatPull = combatPullW;
   v2Mode = in.v2;
   toward = in.toward;
   facing = in.facing;
+
+  // Combat-stance wall clearance (1H/2H/Bow/CBow): smooth pull-back near wall, 0 ms instant drop on attack/parade/dodge.
+  if(in.v2 && in.combatStance != CombatStance::None && !in.combatBusy) {
+    combatStance = in.combatStance;
+    const float goal = std::clamp(in.combatWall, 0.f, 1.f);
+    const float step = float(in.dt) / (goal > combatPullW ? V2CombatPullInMs : V2CombatPullOutMs);
+    combatPullW = std::clamp(combatPullW + std::clamp(goal - combatPullW, -step, step), 0.f, 1.f);
+    } else {
+    combatStance = in.combatStance;
+    combatPullW  = 0.f;
+    arms[0].combatPullDeg = 0.f;
+    arms[1].combatPullDeg = 0.f;
+    }
+  const bool combatChanged = (wasCombatPull > 0.f) || (combatPullW > 0.f);
 
   std::array<bool, 2> want = {
     in.active && in.free[0] && in.target[0].found,
     in.active && in.free[1] && in.target[1].found,
     };
+  if(in.v2 && in.active && in.waist)
+    waistMode = true;
+  else if(!in.active && arms[0].w <= 0.f && arms[1].w <= 0.f)
+    waistMode = false;
+  else if(!in.v2)
+    waistMode = false;
 
   if(in.v2) {
     // Reset one-shot release lock only once the player backs away / leaves the obstacle.
@@ -403,6 +432,7 @@ bool Reach::update(const Input& in) {
   if(!isActive()) {
     leadArm       = -1;
     leadElapsedMs = 0.f;
+    waistMode     = false;
     if(!in.stopping && !in.active)
       entrySpeed = 0.f;
     pelvisDropCm  = 0.f;
@@ -410,7 +440,7 @@ bool Reach::update(const Input& in) {
     torsoYawDeg   = 0.f;
     torsoPitchDeg = 0.f;
     }
-  return any || brakeActive;
+  return any || brakeActive || combatChanged;
   }
 
 void Reach::applyPelvisBrakeV2(Matrix4x4* tr, size_t numBones) {
@@ -419,7 +449,33 @@ void Reach::applyPelvisBrakeV2(Matrix4x4* tr, size_t numBones) {
   if(!v2Mode || pelvis >= numBones || !legs[0].valid || !legs[1].valid)
     return;
   const float absorb = brakeAbsorbFactor();
-  if(absorb <= 1.e-3f)
+  const float w0 = arms[0].has ? smooth(arms[0].w) : 0.f;
+  const float w1 = arms[1].has ? smooth(arms[1].w) : 0.f;
+  const float wMax = std::max(w0, w1);
+
+  float waistDrop = 0.f;
+  if(waistMode && wMax > Eps) {
+    // Compute exact gentle knee-flex drop needed so shoulders reach 75..85 cm tabletops cleanly (gap <= 1 cm).
+    for(size_t i = 0; i < 2; ++i) {
+      const auto& a = arms[i];
+      if(!a.has || a.w <= 0.f || a.normal.y < 0.7f || a.upper >= numBones)
+        continue;
+      const float wi = smooth(a.w);
+      const Vec3 sh = position(tr[a.upper]);
+      const Vec3 tz = flat(toward);
+      const Vec3 wristGuess = a.point + a.normal * PalmThick - (length(tz) > Eps ? tz * Palm : Vec3());
+      const float horiz = std::max(0.f, std::hypot(wristGuess.x - sh.x, wristGuess.z - sh.z) - 9.f * wi);
+      const float reachLim = a.length * 0.94f;
+      const float maxDy = std::sqrt(std::max(0.f, reachLim * reachLim - horiz * horiz));
+      // Account for ~1.2 cm spine-lean drop + ~2.5 cm clavicle depression before arm IK.
+      const float curDy = (sh.y - wristGuess.y) - 3.5f * wi;
+      if(curDy > maxDy)
+        waistDrop = std::max(waistDrop, (curDy - maxDy) * wi);
+      }
+    waistDrop = std::clamp(waistDrop, 0.f, V2WaistDropMaxCm);
+    }
+
+  if(absorb <= 1.e-3f && waistDrop <= 0.05f)
     return;
   const Vec3 tz = flat(toward);
   if(length(tz) < Eps)
@@ -428,8 +484,8 @@ void Reach::applyPelvisBrakeV2(Matrix4x4* tr, size_t numBones) {
     if(legs[s].thigh >= numBones || legs[s].calf >= numBones || legs[s].foot >= numBones)
       return;
 
-  float dropY  = 4.5f * absorb;
-  float backCm = 5.5f * absorb;
+  float dropY  = std::max(4.5f * absorb, waistDrop);
+  float backCm = waistMode ? 0.f : (5.5f * absorb);
 
   // Record exact FootIk-planted foot positions, orientations, and knee forward poles before shifting pelvis.
   Vec3 footPos[2];
@@ -492,10 +548,13 @@ void Reach::applyTorsoV2(Matrix4x4* tr, size_t numBones) {
   const float w1 = arms[1].has ? smooth(arms[1].w) : 0.f;
   const float wMax = std::max(w0, w1);
   const float bPitch = brakePitchDeg();
-  if(wMax <= Eps && std::abs(bPitch) <= 0.05f)
+  const float cPull  = smooth(combatPullW);
+  if(wMax <= Eps && std::abs(bPitch) <= 0.05f && cPull <= Eps)
     return;
 
-  const Vec3 tz = flat(toward);
+  Vec3 tz = flat(toward);
+  if(length(tz) < Eps)
+    tz = flat(facing);
   if(length(tz) < Eps)
     return;
 
@@ -514,22 +573,110 @@ void Reach::applyTorsoV2(Matrix4x4* tr, size_t numBones) {
       yawDeg = std::clamp(-(bias * 7.5f + (1.f - std::abs(bias)) * leadBias * 7.5f) * wMax, -8.f, 8.f);
       }
     }
+  if(cPull > Eps && combatStance == CombatStance::W1H && wMax <= Eps) {
+    // Open the right weapon shoulder slightly away from the wall in 1H stance.
+    yawDeg = std::clamp(yawDeg + 4.5f * cPull, -8.f, 8.f);
+    }
 
-  // Pitch: gentle braced lean while cushioning + Wall-Stop v2 momentum brake (rebounds cleanly to 0 deg Idle).
-  const float basePitch = 2.5f * wMax;
-  const float pitchDeg  = std::clamp(basePitch + bPitch, -3.f, 12.f);
+  // Pitch:
+  // - Waist obstacle (tabletop): 12..16 deg forward lean from lower spine so palms rest cleanly on 75..85 cm tops.
+  // - Combat stance near wall: upright correction (cancels S_1HRUN forward lean so head doesn't enter wall).
+  // - Standard vertical wall: gentle braced lean + Wall-Stop v2 momentum brake.
+  float pitchDeg = 0.f;
+  const bool useWaistSpine = waistMode && wMax > Eps && spine < numBones;
+  if(useWaistSpine) {
+    const float waistPitch = V2WaistPitchDeg * wMax + std::max(0.f, bPitch) * 0.20f;
+    pitchDeg = std::clamp(waistPitch, 0.f, V2WaistPitchMax);
+    } else {
+    float combatPitch = 0.f;
+    if(cPull > Eps) {
+      if(combatStance == CombatStance::W1H)
+        combatPitch = V2Combat1HUpright * cPull;
+      else if(combatStance == CombatStance::W2H)
+        combatPitch = -6.f * cPull;
+      else if(combatStance == CombatStance::Bow || combatStance == CombatStance::CBow)
+        combatPitch = -5.f * cPull;
+      }
+    const float fwdScale  = 1.f - cPull;
+    const float basePitch = 2.5f * wMax * fwdScale;
+    const float brakeAdd  = bPitch * fwdScale;
+    pitchDeg = std::clamp(basePitch + brakeAdd + combatPitch, -12.f, 12.f);
+    }
 
-  const Vec3 pivot = position(tr[chest]);
-  const Vec3 pitchAxis = normalize(cross(Up, tz));
+  const size_t pivotBone = useWaistSpine ? spine : chest;
+  const auto&  pivotTree = useWaistSpine ? spineTree : chestTree;
+  const Vec3   pivot     = position(tr[pivotBone]);
+  const Vec3   pitchAxis = normalize(cross(Up, tz));
   Mat3 rot = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
   if(std::abs(yawDeg) > 0.05f)
     rot = mul(axisAngle(Up, yawDeg * Deg), rot);
   if(std::abs(pitchDeg) > 0.05f && length(pitchAxis) > Eps)
     rot = mul(axisAngle(pitchAxis, pitchDeg * Deg), rot);
 
-  rotateAbout(tr, chestTree, rot, pivot);
+  rotateAbout(tr, pivotTree, rot, pivot);
   torsoYawDeg   = yawDeg;
   torsoPitchDeg = pitchDeg;
+  }
+
+void Reach::applyCombatPullbackV2(Matrix4x4* tr, size_t numBones) {
+  arms[0].combatPullDeg = 0.f;
+  arms[1].combatPullDeg = 0.f;
+  if(!v2Mode || combatStance == CombatStance::None)
+    return;
+  const float k = smooth(combatPullW);
+  if(k <= Eps)
+    return;
+  Vec3 tz = flat(toward);
+  if(length(tz) < Eps)
+    tz = flat(facing);
+  if(length(tz) < Eps)
+    return;
+
+  std::array<bool, 2> pullArm = {false, false};
+  if(combatStance == CombatStance::W1H)
+    pullArm = {false, true};
+  else if(combatStance == CombatStance::W2H || combatStance == CombatStance::Bow || combatStance == CombatStance::CBow)
+    pullArm = {true, true};
+
+  for(size_t i = 0; i < 2; ++i) {
+    if(!pullArm[i])
+      continue;
+    auto& a = arms[i];
+    if((a.w > 0.f && a.has) || a.upper >= numBones || a.fore >= numBones || a.hand >= numBones)
+      continue;
+
+    const Vec3 shPos  = position(tr[a.upper]);
+    const Vec3 elbPos = position(tr[a.fore]);
+    const Vec3 uDir   = normalize(elbPos - shPos);
+    const Vec3 uWant  = normalize(uDir - tz * 0.65f);
+    const Vec3 uAxis  = cross(uDir, uWant);
+    const float uLen  = length(uAxis);
+    float appliedDeg  = 0.f;
+    if(length(uDir) > Eps && uLen > Eps) {
+      const float deg = std::min(angleDeg(uDir, uWant), V2CombatPullDeg) * k;
+      if(deg > 0.05f) {
+        rotateAbout(tr, a.upperTree, axisAngle(uAxis * (1.f / uLen), deg * Deg), shPos);
+        appliedDeg = deg;
+        }
+      }
+
+    // Fold forearm up & inward toward chest so blades/bows stay behind the wall plane.
+    const Vec3 elbNow  = position(tr[a.fore]);
+    const Vec3 handNow = position(tr[a.hand]);
+    const Vec3 fDir    = normalize(handNow - elbNow);
+    Vec3 inward;
+    if(chest < numBones)
+      inward = flat(position(tr[chest]) - elbNow);
+    const Vec3 fWant = normalize(fDir - tz * 0.55f + Up * 0.45f + inward * 0.35f);
+    const Vec3 fAxis = cross(fDir, fWant);
+    const float fLen = length(fAxis);
+    if(length(fDir) > Eps && fLen > Eps) {
+      const float fDeg = std::min(angleDeg(fDir, fWant), V2CombatFoldDeg) * k;
+      if(fDeg > 0.05f)
+        rotateAbout(tr, a.foreTree, axisAngle(fAxis * (1.f / fLen), fDeg * Deg), elbNow);
+      }
+    a.combatPullDeg = appliedDeg;
+    }
   }
 
 void Reach::apply(Matrix4x4* tr, size_t numBones) {
@@ -538,6 +685,7 @@ void Reach::apply(Matrix4x4* tr, size_t numBones) {
   if(v2Mode) {
     applyPelvisBrakeV2(tr, numBones);
     applyTorsoV2(tr, numBones);
+    applyCombatPullbackV2(tr, numBones);
     }
   for(size_t i = 0; i < 2; ++i)
     if(arms[i].w > 0.f && arms[i].has)
@@ -550,9 +698,9 @@ void Reach::applyArm(size_t idx, Arm& a, const Arm& other, Matrix4x4* tr, size_t
     return;
   const Form& f        = form();
   const float k        = smooth(a.w);
-  const float guardLim = v2Mode ? V2Guard : f.guard;
-  const float wristLim = v2Mode ? V2WristMax : f.wrist;
   const Vec3  n        = a.normal;
+  const float guardLim = (v2Mode && waistMode && n.y >= 0.7f) ? V2WaistGuard : (v2Mode ? V2Guard : f.guard);
+  const float wristLim = v2Mode ? V2WristMax : f.wrist;
 
   a.clavicleDeg     = 0.f;
   a.forearmTwistDeg = 0.f;
@@ -718,6 +866,8 @@ void Reach::probe(Probe& p) const {
   p.pelvisDropCm  = pelvisDropCm;
   p.pelvisBackCm  = pelvisBackCm;
   p.leadArm       = leadArm;
+  p.waistActive   = waistMode && (arms[0].w > 0.f || arms[1].w > 0.f);
+  p.combatPullW   = combatPullW;
   for(size_t i = 0; i < 2; ++i) {
     const auto& a = arms[i];
     p.weight[i]          = a.w;
@@ -728,5 +878,6 @@ void Reach::probe(Probe& p) const {
     p.wrist[i]           = a.w > 0.f ? a.wrist : 0.f;
     p.forearmTwistDeg[i] = a.w > 0.f ? a.forearmTwistDeg : 0.f;
     p.clavicleDeg[i]     = a.w > 0.f ? a.clavicleDeg : 0.f;
+    p.combatPullDeg[i]   = combatPullW > 0.f ? a.combatPullDeg : 0.f;
     }
   }

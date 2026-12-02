@@ -36,6 +36,8 @@ class MoveAlgo final {
       bool          flat      = false;  // what holds is a wall that stands flat to both sides of the body
       bool          plant     = false;  // the body is still or on its way: a palm's point is kept in the world
       bool          stop      = false;  // the wall stop holds the hero: his move asks only the way into the wall
+      bool          waist     = false;  // waist-high obstacle (60..105 cm table/rail) with horizontal top
+      float         waistHeight = 0;    // cm top surface height above feet (60..105)
       float         avgSpeed  = 0;      // cm/s forward over the last 300 ms (Reach v2 / Wall-Stop v2)
       float         radius    = 0;      // cm capsule radius
       uint64_t      tick      = 0;

@@ -6,6 +6,7 @@
 #include "asset/modeltypes.h"
 #include "ikmath.h"
 
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -141,11 +142,11 @@ class RenderRig final {
 
     // where the arms put the wrists (render-rigs.json, arms), 0..1 each: the game's state, eased by the caller
     struct Hands final {
-      float hold  = 0;  // two hands on one thing: a 2H weapon, a bow, a crossbow, a spell
-      float world = 0;  // the hands on the world: a ladder, a workbench, a chest
+      float                hold  = 0;          // two hands on one thing: a 2H weapon, a bow, a crossbow, a spell
+      std::array<float, 2> world = {0.f, 0.f}; // left, right hand on the world: ladder, workbench, chest, reach, vault
       // a palm flat on something (graphics/mesh/reach): the fingers under that hand go from the fist the rig holds
       // them in to the rig's own bind pose, the open hand; the left arm's and the right one's (by source_hand)
-      float openLeft = 0, openRight = 0;
+      float                openLeft = 0, openRight = 0;
       };
 
     // what the legs keep between solves (render-rigs.json, root: heel): one per body, reset (valid = false) when the
@@ -244,6 +245,7 @@ class RenderRig final {
     struct Arm final {
       size_t        upper = None, lower = None, hand = None, sourceHand = None;
       size_t        holds = None;        // the arm whose hand this one holds on to
+      bool          left  = false;       // true for left arm (indexes Hands::world[0] vs [1])
       Tempest::Vec3 back;                // the elbow's way on a straight arm: the model's back in the upper's frame
       float         soft = 0, length = 0;
       };

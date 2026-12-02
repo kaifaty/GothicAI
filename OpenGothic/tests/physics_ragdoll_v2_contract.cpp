@@ -1746,6 +1746,146 @@ void testStage5DefaultV2EnabledAndPreGetupTransition() {
   require(!rig->preGetupActive(), "addImpulse must cancel active Pre-Getup");
   }
 
+void testReachV2WaistTabletopPlacementAndLean() {
+  // Stage 1 (Step 3 tails): waist-high tabletops (75..85 cm) trigger 12..16 deg forward torso pitch
+  // and adaptive knee-flex pelvis drop so palms land squarely on the tabletop (gap <= 1 cm) with feet pinned.
+  for(const bool useMpfb : {false, true}) {
+    Skeleton sk(asset::fromZenKit(useMpfb ? mpfbWithTwistHierarchy() : fullGothicHumanHierarchy()),
+                nullptr, useMpfb ? "MPFB_WAIST.GLB" : "HUMANS.MDS");
+    Reach rc;
+    rc.setSkeleton(&sk);
+    require(rc.isValid(), "Reach must initialize for waist tabletop test");
+
+    const auto obj   = at(0, 0, 0);
+    const auto base  = makeWorldPose(sk, obj);
+    const Tempest::Vec3 shL   = positionOf(base[rc.upperBone(0)]);
+    const Tempest::Vec3 shR   = positionOf(base[rc.upperBone(1)]);
+    const Tempest::Vec3 footL = positionOf(base[rc.footBone(0)]);
+    const Tempest::Vec3 footR = positionOf(base[rc.footBone(1)]);
+
+    // 80 cm high horizontal tabletop 24 cm ahead of body center.
+    Reach::Input in;
+    in.dt            = 20;
+    in.active        = true;
+    in.v2            = true;
+    in.waist         = true;
+    in.waistHeight   = 80.f;
+    in.toward        = {0.f, 0.f, 1.f};
+    in.facing        = {0.f, 0.f, 1.f};
+    in.approachSpeed = 320.f;
+    in.leadArmHint   = 1;
+    in.free          = {true, true};
+    in.target[0]     = {true, true, {shL.x + 2.f, 80.f, shL.z + 24.f}, {0.f, 1.f, 0.f}};
+    in.target[1]     = {true, true, {shR.x - 2.f, 80.f, shR.z + 24.f}, {0.f, 1.f, 0.f}};
+
+    std::vector<Tempest::Matrix4x4> pose;
+    float maxFootDrift = 0.f;
+    for(int i = 0; i < 16; ++i) {
+      rc.update(in);
+      pose = base;
+      rc.apply(pose.data(), pose.size());
+      const float dL = (positionOf(pose[rc.footBone(0)]) - footL).length();
+      const float dR = (positionOf(pose[rc.footBone(1)]) - footR).length();
+      maxFootDrift = std::max({maxFootDrift, dL, dR});
+      }
+    require(poseIsFinite(pose), "waist tabletop pose must stay finite");
+    Reach::Probe pr;
+    rc.probe(pr);
+    std::printf("[traversal-stage1] Waist tabletop [%s]: pitch=%.2f deg drop=%.2f cm gap=(%.2f,%.2f) cm wrist=(%.1f,%.1f) footDrift=%.3f cm\n",
+                useMpfb ? "MPFB" : "Gothic", double(pr.torsoPitchDeg), double(pr.pelvisDropCm),
+                double(pr.gap[0]), double(pr.gap[1]), double(pr.wrist[0]), double(pr.wrist[1]), double(maxFootDrift));
+    require(pr.waistActive, "waist tabletop reach must report waistActive");
+    require(pr.torsoPitchDeg >= 12.0f && pr.torsoPitchDeg <= 16.0f,
+            "waist tabletop reach must lean torso forward 12..16 deg");
+    require(pr.planted[0] && pr.planted[1], "both palms must plant on the 80 cm tabletop");
+    require(std::abs(pr.gap[0]) <= 1.0f && std::abs(pr.gap[1]) <= 1.0f,
+            "tabletop palm gap must stay <= 1.0 cm");
+    require(pr.wrist[0] <= 55.5f && pr.wrist[1] <= 55.5f,
+            "tabletop wrist extension must stay <= 55 deg");
+    require(maxFootDrift < 0.25f, "waist knee-flex drop must keep both feet pinned to floor");
+    }
+  }
+
+void testReachV2CombatWallClearanceAndZeroDelayRelease() {
+  // Stage 1 (Step 3 tails): combat stances (1H/2H/Bow/CBow) near a wall pull weapon arm(s) back 15..25 deg
+  // toward chest, keep 1H torso upright (head clear of wall), and release with 0 ms delay on combatBusy.
+  Skeleton sk(asset::fromZenKit(fullGothicHumanHierarchy()), nullptr, "HUMANS.MDS");
+  const auto obj  = at(0, 0, 0);
+  const auto base = makeWorldPose(sk, obj);
+  const size_t headBone  = sk.findRole(BoneRole::Head);
+  const size_t lHandBone = sk.findRole(BoneRole::LeftHand);
+  const size_t rHandBone = sk.findRole(BoneRole::RightHand);
+
+  const struct {
+    Reach::CombatStance stance;
+    const char*         label;
+    bool                expectLeftPull;
+    bool                expectRightPull;
+    } cases[] = {
+      {Reach::CombatStance::W1H,  "1H",   false, true},
+      {Reach::CombatStance::W2H,  "2H",   true,  true},
+      {Reach::CombatStance::Bow,  "Bow",  true,  true},
+      {Reach::CombatStance::CBow, "CBow", true,  true},
+    };
+
+  for(const auto& c : cases) {
+    Reach rc;
+    rc.setSkeleton(&sk);
+    require(rc.isValid(), "Reach must initialize for combat clearance test");
+
+    Reach::Input in;
+    in.dt           = 20;
+    in.active       = false;
+    in.v2           = true;
+    in.toward       = {0.f, 0.f, 1.f};
+    in.facing       = {0.f, 0.f, 1.f};
+    in.combatStance = c.stance;
+    in.combatBusy   = false;
+    in.combatWall   = 1.0f;
+
+    std::vector<Tempest::Matrix4x4> pose;
+    for(int i = 0; i < 12; ++i) {
+      rc.update(in);
+      pose = base;
+      rc.apply(pose.data(), pose.size());
+      }
+    require(poseIsFinite(pose), "combat pull-back pose must stay finite");
+    Reach::Probe pr;
+    rc.probe(pr);
+    const float headDz  = positionOf(pose[headBone]).z  - positionOf(base[headBone]).z;
+    const float lHandDz = positionOf(pose[lHandBone]).z - positionOf(base[lHandBone]).z;
+    const float rHandDz = positionOf(pose[rHandBone]).z - positionOf(base[rHandBone]).z;
+    std::printf("[traversal-stage1] Combat %s: pullW=%.2f deg=(%.1f,%.1f) pitch=%.1f headDz=%.1f handDz=(%.1f,%.1f)\n",
+                c.label, double(pr.combatPullW), double(pr.combatPullDeg[0]), double(pr.combatPullDeg[1]),
+                double(pr.torsoPitchDeg), double(headDz), double(lHandDz), double(rHandDz));
+    require(pr.combatPullW > 0.99f, "combat pull-back must reach full weight near wall");
+    if(c.expectLeftPull)
+      require(pr.combatPullDeg[0] >= 15.f && pr.combatPullDeg[0] <= 25.f && lHandDz < -5.f,
+              "left weapon arm must pull back 15..25 deg away from wall");
+    else
+      require(pr.combatPullDeg[0] == 0.f, "1H left free arm must not be pulled back");
+    if(c.expectRightPull)
+      require(pr.combatPullDeg[1] >= 15.f && pr.combatPullDeg[1] <= 25.f && rHandDz < -5.f,
+              "right weapon arm must pull back 15..25 deg away from wall");
+    if(c.stance == Reach::CombatStance::W1H)
+      require(pr.torsoPitchDeg <= -6.f && headDz < -1.5f,
+              "1H wall clearance must pitch torso upright so head moves back away from wall");
+
+    // 0 ms instant release on attack/parade/dodge start: FIRST single tick with combatBusy = true.
+    in.combatBusy = true;
+    in.dt         = 17;
+    rc.update(in);
+    pose = base;
+    rc.apply(pose.data(), pose.size());
+    rc.probe(pr);
+    require(pr.combatPullW == 0.f && pr.combatPullDeg[0] == 0.f && pr.combatPullDeg[1] == 0.f,
+            "combatBusy must zero pull-back in 0 ms (first tick)");
+    for(size_t b = 0; b < pose.size(); ++b)
+      require((positionOf(pose[b]) - positionOf(base[b])).length() < 1.e-4f,
+              "combatBusy must leave animation pose completely untouched on the first attack/parade/dodge tick");
+    }
+  }
+
 } // namespace
 
 int main() {
@@ -1779,7 +1919,9 @@ int main() {
     testFallV2WallContactPrediction();
     testAnatomicalJointAxesAndLimitsAllRigs();
     testNoBrokenJointsDuringHardFallsAndDrops();
-    std::puts("Active Ragdoll v2 Stage 1+2+3+4+ROM contracts passed");
+    testReachV2WaistTabletopPlacementAndLean();
+    testReachV2CombatWallClearanceAndZeroDelayRelease();
+    std::puts("Active Ragdoll v2 Stage 1+2+3+4+ROM + Traversal Stage 1 contracts passed");
     return EXIT_SUCCESS;
     } catch(const std::exception& error) {
       std::fprintf(stderr, "FAIL: [v2] exception: %s\n", error.what());

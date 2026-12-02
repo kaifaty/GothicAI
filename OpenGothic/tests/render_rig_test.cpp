@@ -982,7 +982,7 @@ int main() {
         for(size_t i=0; i<body.joints.size(); ++i)
           require(maxDiff(o[i],p[i])<=1e-4,"without hands the arms are as the other bones"+at);
 
-        require(armsRig->solve(w.data(),w.size(),o.data(),RenderRig::Hands{0,1}),"world hands are solved"+at);
+        require(armsRig->solve(w.data(),w.size(),o.data(),RenderRig::Hands{0,{1,1}}),"world hands are solved"+at);
         for(const auto& [u,lo,h,g]:std::vector<std::array<size_t,4>>{{ul,ll,hl,gL},{ur,lr,hr,gR}}) {
           require(std::abs(distance(position(o[lo]),position(o[u]))-l1)<=1e-3 &&
                   std::abs(distance(position(o[h]),position(o[lo]))-l2)<=1e-3,"the arm keeps its lengths"+at);
@@ -993,17 +993,28 @@ int main() {
           require(maxDiff(linearOnly(o[h]),linearOnly(p[h]))<=1e-4,"the hand keeps its turn"+at);
           }
         require(distance(position(o[fl]),apply(o[hl],position(body.local[fl])))<=1e-3,"the finger follows the solved hand"+at);
+        // per-arm world IK: left arm only leaves right arm on FK; right arm only leaves left arm on FK
+        require(armsRig->solve(w.data(),w.size(),o.data(),RenderRig::Hands{0,{1,0}}),"left-only world hand is solved"+at);
+        for(size_t i:{ur,lr,hr})
+          require(maxDiff(o[i],p[i])<=1e-4,"world[0]=1,world[1]=0: right arm stays FK"+at);
+        if(distance(position(w[gL]),position(o[ul]))<l1+l2-0.5)
+          require(distance(position(o[hl]),position(w[gL]))<=0.01,"world[0]=1: left wrist on Gothic's"+at);
+        require(armsRig->solve(w.data(),w.size(),o.data(),RenderRig::Hands{0,{0,1}}),"right-only world hand is solved"+at);
+        for(size_t i:{ul,ll,hl})
+          require(maxDiff(o[i],p[i])<=1e-4,"world[0]=0,world[1]=1: left arm stays FK"+at);
+        if(distance(position(w[gR]),position(o[ur]))<l1+l2-0.5)
+          require(distance(position(o[hr]),position(w[gR]))<=0.01,"world[1]=1: right wrist on Gothic's"+at);
         // a palm laid flat (Hands::openLeft): the finger lies in the hand as in the bind pose, whatever its source does
         // (through a quaternion in floats: a fifth of a degree of room);
         // the right hand's weight does not open the left one
-        require(armsRig->solve(w.data(),w.size(),o.data(),RenderRig::Hands{0,1,1,0}),"an open hand is solved"+at);
+        require(armsRig->solve(w.data(),w.size(),o.data(),RenderRig::Hands{0,{1,1},1,0}),"an open hand is solved"+at);
         const double openTurn = turnAngle(relative(o[hl],o[fl]),relative(body.world[hl],body.world[fl]));
         require(openTurn<=0.2,"open: the finger as in the bind pose's hand"+at+": "+std::to_string(openTurn));
-        require(armsRig->solve(w.data(),w.size(),o.data(),RenderRig::Hands{0,1,0,1}) &&
+        require(armsRig->solve(w.data(),w.size(),o.data(),RenderRig::Hands{0,{1,1},0,1}) &&
                 plainRig->solve(w.data(),w.size(),p.data()),"the other hand's weight is solved"+at);
         require(maxDiff(linearOnly(o[fl]),linearOnly(p[fl]))<=1e-4,"open right: the left finger as the other bones"+at);
 
-        require(armsRig->solve(w.data(),w.size(),o.data(),RenderRig::Hands{1,0}),"held hands are solved"+at);
+        require(armsRig->solve(w.data(),w.size(),o.data(),RenderRig::Hands{1,{0,0}}),"held hands are solved"+at);
         for(size_t i:{ur,lr,hr})
           require(maxDiff(o[i],p[i])<=1e-4,"hold: the right arm as the other bones"+at);
         // the left wrist in the right hand's frame, ours turned back to Gothic's axes, against Gothic's

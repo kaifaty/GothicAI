@@ -575,6 +575,8 @@ std::unique_ptr<RenderRig> RenderRig::build(const RenderRigSpec& spec, const ass
       arm.lower      = rigNode(a.lower,"bone");
       arm.hand       = rigNode(a.hand,"bone");
       arm.sourceHand = sourceNode(a.sourceHand);
+      arm.left       = src.findRole(BoneRole::LeftHand)==arm.sourceHand ||
+                       src.nodes[arm.sourceHand].name.find(" L ")!=std::string::npos;
       if(r->bone[arm.lower].parent!=arm.upper || r->bone[arm.hand].parent!=arm.lower)
         error(where+"not a chain "+a.upper+" -> "+a.lower+" -> "+a.hand);
       for(const size_t i:{arm.upper,arm.lower,arm.hand})
@@ -1114,7 +1116,7 @@ void RenderRig::solveArm(const Arm& a, const Matrix4x4* source, Matrix4x4* out, 
   using IkMath::normalize;
   out[a.lower] = place(a.lower,source,out);
   const float hold  = a.holds!=None ? std::clamp(hands.hold,0.f,1.f) : 0.f;
-  const float world = std::clamp(hands.world,0.f,1.f);
+  const float world = std::clamp(hands.world[a.left ? 0 : 1],0.f,1.f);
   if(!(hold>0) && !(world>0)) {
     out[a.hand] = place(a.hand,source,out);
     return;

@@ -145,11 +145,16 @@ void MoveAlgo::tickReachSignal(uint64_t dt, const Vec3& origin, const Vec3& disp
   input.avgSpeed = bump.avgSpeed;
   input.radius   = npc.physic.capsuleRadius();
   Vec3 ahead;
+  bool aheadChestHit = false;
+  float aheadChestDist = 0.f;
+  bool aheadLowHit = false;
+  float aheadLowDist = 0.f;
+  Vec3 aheadLowPoint;
   if(ReachSignal::wantsProbe(input)) {
-    // the look ahead along the move, at the chest and at the hip: what stands there, not a floor and not a person
+    // the look ahead along the move, at chest (130), hip (90) and waist (70): what stands there, not a floor or person
     const Vec3  dir = Vec3(displacement.x,0,displacement.z)/length;
     const float far = ReachSignal::probeLength(input.avgSpeed,input.radius,v2);
-    for(const float height : {130.f,90.f}) {
+    for(const float height : {130.f,90.f,80.f,ReachSignal::WaistRayY}) {
       const Vec3 from = moved.position+Vec3(0,height,0);
       const auto ray  = npc.world().physic()->navigationRay(from,from+dir*far,npc.livingBody());
       if(!ray.hasCol || std::abs(ray.normal.y)>0.5f)
@@ -159,6 +164,16 @@ void MoveAlgo::tickReachSignal(uint64_t dt, const Vec3& origin, const Vec3& disp
         continue;
       const Vec3  normal   = Vec3::normalize(Vec3(ray.normal.x,0,ray.normal.z));
       const float distance = (ray.point-from).length();
+      if(height>=120.f) {
+        if(!aheadChestHit || distance<aheadChestDist) {
+          aheadChestHit  = true;
+          aheadChestDist = distance;
+          }
+        } else if(!aheadLowHit || distance<aheadLowDist) {
+        aheadLowHit   = true;
+        aheadLowDist  = distance;
+        aheadLowPoint = ray.point;
+        }
       if(input.ahead && distance>=input.distance)
         continue;
       input.ahead    = true;
@@ -183,6 +198,58 @@ void MoveAlgo::tickReachSignal(uint64_t dt, const Vec3& origin, const Vec3& disp
     reach.normal = ahead;
   else if(input.obstacle && input.eligible)
     reach.normal = Vec3::normalize(Vec3(moved.obstacleNormal.x,0,moved.obstacleNormal.z));
+
+  // Waist-high obstacle detection (tables/counters 60..105 cm with horizontal top surface, chest level clear).
+  reach.waist       = false;
+  reach.waistHeight = 0.f;
+  if(input.enabled && input.eligible && !reach.person && reach.normal!=Vec3() && (signal.warn || signal.hands || input.obstacle)) {
+    using Hit = DynamicWorld::NavigationHit;
+    auto probeWaistTop = [&](const Vec3& edgePt, const Vec3& intoDir) {
+      const Vec3 topFrom(edgePt.x + intoDir.x*12.f, moved.position.y + ReachSignal::WaistMaxY + 20.f, edgePt.z + intoDir.z*12.f);
+      const Vec3 topTo  (topFrom.x, moved.position.y + ReachSignal::WaistMinY - 10.f, topFrom.z);
+      const auto topRay = npc.world().physic()->navigationRay(topFrom,topTo,npc.livingBody());
+      ReachSignal::WaistProbe wp;
+      wp.lowHit     = true;
+      wp.chestHit   = false;
+      wp.topHit     = topRay.hasCol && (topRay.kind==Hit::World || topRay.kind==Hit::StaticVob || topRay.kind==Hit::MovableVob);
+      wp.topHeight  = wp.topHit ? (topRay.point.y - moved.position.y) : 0.f;
+      wp.topNormalY = wp.topHit ? topRay.normal.y : 0.f;
+      if(ReachSignal::isWaistObstacle(wp)) {
+        reach.waist       = true;
+        reach.waistHeight = wp.topHeight;
+        }
+      };
+
+    if(signal.warn && aheadLowHit && (!aheadChestHit || aheadChestDist>aheadLowDist+25.f)) {
+      probeWaistTop(aheadLowPoint, reach.normal*-1.f);
+      } else if(input.obstacle) {
+      const Vec3  into  = reach.normal*-1.f;
+      const float check = input.radius + 45.f;
+      const Vec3  fromChest = moved.position + Vec3(0,130.f,0);
+      const auto  chestRay  = npc.world().physic()->navigationRay(fromChest,fromChest+into*check,npc.livingBody());
+      const bool  chestOk   = chestRay.hasCol && std::abs(chestRay.normal.y)<=0.5f &&
+                              (chestRay.kind==Hit::World || chestRay.kind==Hit::StaticVob || chestRay.kind==Hit::MovableVob);
+      bool  lowOk = false;
+      float lowDist = 0.f;
+      Vec3  lowPt;
+      for(const float h : {ReachSignal::WaistRayY, 80.f, 90.f}) {
+        const Vec3 fromLow = moved.position + Vec3(0,h,0);
+        const auto lowRay  = npc.world().physic()->navigationRay(fromLow,fromLow+into*check,npc.livingBody());
+        if(!lowRay.hasCol || std::abs(lowRay.normal.y)>0.5f)
+          continue;
+        if(lowRay.kind!=Hit::World && lowRay.kind!=Hit::StaticVob && lowRay.kind!=Hit::MovableVob)
+          continue;
+        const float d = (lowRay.point-fromLow).length();
+        if(!lowOk || d<lowDist) {
+          lowOk   = true;
+          lowDist = d;
+          lowPt   = lowRay.point;
+          }
+        }
+      if(lowOk && (!chestOk || (chestRay.point-fromChest).length()>lowDist+25.f))
+        probeWaistTop(lowPt, into);
+      }
+    }
   // the wall stop: is what holds the hero a wall that stands flat to both sides of the body?
   reach.flat = false;
   if(Settings::physicsFlags().wallStop && npc.isPlayer() && input.eligible && input.obstacle &&

@@ -34,6 +34,17 @@ class Reach final {
     static constexpr float V2ReleaseMs    = 200.f; // ms after wall-stop impact when hands release back to Idle
     static constexpr float V2BrakeTotalMs = 460.f; // ms full pelvis/torso absorb + rebound cycle
     static constexpr float V2BrushMaxMs   = 420.f; // ms max duration of an angled sliding brush touch
+    static constexpr float V2WaistPitchDeg   = 14.f;  // degrees forward torso lean on waist obstacles (spec 12-16 deg)
+    static constexpr float V2WaistPitchMax   = 16.f;  // degrees upper bound for waist lean
+    static constexpr float V2WaistGuard      = MaxReach; // allow full downward reach onto 75-85 cm tabletops
+    static constexpr float V2WaistDropMaxCm  = 14.f;  // cm max knee-flex pelvis drop so palms reach 75-85 cm tables
+    static constexpr float V2CombatPullInMs  = 140.f; // ms smooth pull-back when approaching wall in combat stance
+    static constexpr float V2CombatPullOutMs = 180.f; // ms smooth release when leaving wall
+    static constexpr float V2CombatPullDeg   = 20.f;  // degrees upper-arm pull-back toward chest (spec 15-25 deg)
+    static constexpr float V2CombatFoldDeg   = 22.f;  // degrees forearm fold toward chest
+    static constexpr float V2Combat1HUpright = -9.f;  // degrees upright torso correction in 1H near wall
+
+    enum class CombatStance : uint8_t { None = 0, W1H, W2H, Bow, CBow };
 
     // What the look is tuned by (the bench's reach-form)
     struct Form final {
@@ -67,6 +78,11 @@ class Reach final {
       Tempest::Vec3         facing;                // horizontal unit character facing (v2 approach-angle asymmetry)
       float                 approachSpeed = 0.f;   // cm/s forward speed (v2 slow-walk 1-hand vs run momentum brake)
       bool                  stopping      = false; // wall_stop / press engaged (v2 phased torso momentum brake)
+      bool                  waist         = false; // waist-high obstacle (60..105 cm table/rail)
+      float                 waistHeight   = 0.f;   // cm tabletop height above feet
+      CombatStance          combatStance  = CombatStance::None;
+      bool                  combatBusy    = false; // attack/parade/dodge active: 0 ms instant release
+      float                 combatWall    = 0.f;   // 0..1 wall proximity/press weight for combat pull-back
       int                   nearArm       = -1;    // 0 left, 1 right closer to wall (-1 auto)
       int                   leadArmHint   = -1;    // 0 left, 1 right leading hand (-1 auto)
       std::array<bool,2>    free          = {};    // left, right
@@ -91,6 +107,9 @@ class Reach final {
       float                pelvisDropCm    = 0.f;   // cm center-of-mass drop during wall-stop absorb (v2)
       float                pelvisBackCm    = 0.f;   // cm pelvis cushion shift away from wall (v2)
       int                  leadArm         = -1;    // active leading arm in v2 (0 left, 1 right)
+      bool                 waistActive     = false; // waist/tabletop reach mode active
+      float                combatPullW     = 0.f;   // 0..1 active combat weapon pull-back weight
+      std::array<float,2>  combatPullDeg   = {};    // degrees applied to weapon-holding arm(s)
       };
     static Probe        playerProbe;
     static const void*  probeNpc;
@@ -100,7 +119,7 @@ class Reach final {
     bool   isValid() const { return valid; }
     bool   isActive() const {
       return arms[0].w>0.f || arms[1].w>0.f || arms[0].has || arms[1].has ||
-             (v2Mode && brakeMs>=0.f && brakeMs<=V2BrakeTotalMs);
+             combatPullW>0.f || (v2Mode && brakeMs>=0.f && brakeMs<=V2BrakeTotalMs);
       }
     // the shoulder joint of an arm (0 left, 1 right) in a pose
     size_t upperBone(size_t arm) const { return arms[arm].upper; }
@@ -142,7 +161,7 @@ class Reach final {
       Tempest::Vec3       point, normal, plantedAt;
 
       float               gap = 0, slip = 0, elbow = 0, wrist = 0, curlWas = 0, curlNow = 0;
-      float               forearmTwistDeg = 0, clavicleDeg = 0;
+      float               forearmTwistDeg = 0, clavicleDeg = 0, combatPullDeg = 0;
       };
 
     struct Leg final {
@@ -154,15 +173,19 @@ class Reach final {
 
     void  applyPelvisBrakeV2(Tempest::Matrix4x4* tr, size_t numBones);
     void  applyTorsoV2(Tempest::Matrix4x4* tr, size_t numBones);
+    void  applyCombatPullbackV2(Tempest::Matrix4x4* tr, size_t numBones);
     void  applyArm(size_t idx, Arm& a, const Arm& other, Tempest::Matrix4x4* tr, size_t numBones);
     float brakePitchDeg() const;
     float brakeAbsorbFactor() const;
 
     bool                 valid = false;
     bool                 v2Mode = false;
+    bool                 waistMode = false;
     size_t               pelvis = size_t(-1);
     std::vector<size_t>  pelvisTree;
     std::array<Leg,2>    legs;
+    size_t               spine = size_t(-1);
+    std::vector<size_t>  spineTree;
     size_t               chest = size_t(-1);
     std::vector<size_t>  chestTree;
     std::array<size_t,2> feet = {size_t(-1), size_t(-1)};
@@ -180,4 +203,6 @@ class Reach final {
     float                pelvisBackCm  = 0.f;
     float                torsoYawDeg   = 0.f;
     float                torsoPitchDeg = 0.f;
+    CombatStance         combatStance  = CombatStance::None;
+    float                combatPullW   = 0.f;
   };

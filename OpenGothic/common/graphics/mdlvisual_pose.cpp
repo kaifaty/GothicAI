@@ -1,9 +1,11 @@
 #include "mdlvisual.h"
 #include "mdlvisual_internal.h"
 
+#include "game/reachsignal.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/protomesh.h"
 #include "physics/ragdoll.h"
+#include "settings.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 
@@ -397,6 +399,7 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
   const auto wall = npc.wallReach();
   const bool v2   = Ragdoll::activeRagdollV2();
   const float yaw = npc.rotationRad();
+  const auto ws   = npc.weaponState();
   Reach::Input in;
   in.dt            = dt;
   in.active        = wall.hands && !wall.person && wall.normal!=Vec3();
@@ -404,11 +407,57 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
   in.facing        = {std::cos(yaw), 0.f, std::sin(yaw)};
   in.approachSpeed = wall.avgSpeed;
   in.stopping      = wall.stop || wall.press>=0.5f;
-  if(!in.active && !rc.isActive() && !npc.isPlayer() && &npc!=Reach::probeNpc)
+  in.waist         = wall.waist;
+  in.waistHeight   = wall.waistHeight;
+
+  // Combat-stance wall clearance (1H/2H/Bow/CBow): pull weapon arm(s) back toward chest near walls,
+  // releasing with 0 ms delay the moment an attack, parry or dodge begins.
+  if(v2 && Settings::physicsFlags().wallReach && npc.isHuman()) {
+    switch(ws) {
+      case WeaponState::W1H:  in.combatStance = Reach::CombatStance::W1H;  break;
+      case WeaponState::W2H:  in.combatStance = Reach::CombatStance::W2H;  break;
+      case WeaponState::Bow:  in.combatStance = Reach::CombatStance::Bow;  break;
+      case WeaponState::CBow: in.combatStance = Reach::CombatStance::CBow; break;
+      default:                in.combatStance = Reach::CombatStance::None; break;
+      }
+    if(in.combatStance!=Reach::CombatStance::None) {
+      const bool busy = npc.isAttackAnim() || npc.hasState(BS_HIT) || npc.hasState(BS_PARADE) ||
+                        npc.isMeleeDodging() || npc.isMeleeDodgeRoll() ||
+                        npc.isLie() || npc.isDown() || npc.isMeleeKnockedDown() ||
+                        npc.hasRagdoll() || npc.isInAir() || npc.isSwim() || npc.isDive() ||
+                        npc.interactive()!=nullptr || npc.isTalk();
+      in.combatBusy = busy;
+      if(!busy) {
+        using Hit = DynamicWorld::NavigationHit;
+        float clearance = 80.f;
+        if(in.combatStance==Reach::CombatStance::W2H)
+          clearance = 105.f;
+        else if(in.combatStance==Reach::CombatStance::Bow || in.combatStance==Reach::CombatStance::CBow)
+          clearance = 85.f;
+        float prox = 0.f;
+        Vec3  wallInto = wall.normal!=Vec3() ? wall.normal*-1.f : in.facing;
+        const Vec3 chestFrom = npc.position() + Vec3(0,125.f,0);
+        const auto ray = npc.world().physic()->navigationRay(chestFrom,chestFrom+in.facing*clearance,npc.livingBody());
+        if(ray.hasCol && std::abs(ray.normal.y)<=0.5f &&
+           (ray.kind==Hit::World || ray.kind==Hit::StaticVob || ray.kind==Hit::MovableVob) &&
+           Vec3::dotProduct(ray.normal,in.facing)<-0.25f) {
+          const float dist = (ray.point-chestFrom).length();
+          prox = std::clamp((clearance - dist)/(clearance*0.45f),0.f,1.f);
+          if(wall.normal==Vec3())
+            wallInto = Vec3::normalize(Vec3(-ray.normal.x,0,-ray.normal.z));
+          }
+        const float pressW = (!wall.person && wall.press>0.25f) ? std::clamp((wall.press-0.25f)/0.50f,0.f,1.f) : 0.f;
+        in.combatWall = std::max(prox,pressW);
+        if(in.combatWall>0.f && in.toward==Vec3())
+          in.toward = wallInto;
+        }
+      }
+    }
+
+  if(!in.active && in.combatWall<=0.f && !rc.isActive() && !npc.isPlayer() && &npc!=Reach::probeNpc)
     return false;
   if(in.active) {
     // a hand is free when it holds nothing: a weapon drawn, a torch, a thing in use take theirs
-    const auto ws   = npc.weaponState();
     const bool none = ws==WeaponState::W2H || ws==WeaponState::Bow || ws==WeaponState::CBow || ws==WeaponState::Mage ||
                       npc.interactive()!=nullptr || npc.isTalk() || pose.isUsingItemInHand();
     in.free[0] = !none && !isUsingTorch();
@@ -437,12 +486,37 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
         }
       }
     const int leadIdx = rc.activeLeadArm()>=0 ? rc.activeLeadArm() : (in.leadArmHint>=0 ? in.leadArmHint : 1);
+    const float feetY = npc.position().y;
     for(size_t i=0; i<2; ++i) {
       if(!in.free[i])
         continue;
       Vec3 out = sh[i]-sh[1-i];
       out = Vec3::normalize(Vec3(out.x,0,out.z));
       const float side = v2 ? Reach::V2Side : Reach::form().side;
+      // Waist obstacle (60..105 cm table/counter): probe downward onto the horizontal tabletop ahead of each shoulder.
+      if(v2 && wall.waist) {
+        const float edgeProbeY = feetY + std::clamp(wall.waistHeight - 8.f, ReachSignal::WaistMinY, ReachSignal::WaistMaxY - 5.f);
+        const Vec3  edgeFrom(sh[i].x + out.x*side, edgeProbeY, sh[i].z + out.z*side);
+        const float edgeFar = wall.warn ? warnFar : arm*1.15f;
+        const auto  edgeRay = npc.world().physic()->navigationRay(edgeFrom,edgeFrom+in.toward*edgeFar,npc.livingBody());
+        Vec3 topBase = edgeFrom + in.toward*(wall.radius + 16.f);
+        if(edgeRay.hasCol && (edgeRay.kind==Hit::World || edgeRay.kind==Hit::StaticVob || edgeRay.kind==Hit::MovableVob))
+          topBase = edgeRay.point + in.toward*14.f;
+        const Vec3 topFrom(topBase.x, feetY + ReachSignal::WaistMaxY + 25.f, topBase.z);
+        const Vec3 topTo  (topBase.x, feetY + ReachSignal::WaistMinY - 10.f, topBase.z);
+        const auto topRay = npc.world().physic()->navigationRay(topFrom,topTo,npc.livingBody());
+        if(topRay.hasCol && (topRay.kind==Hit::World || topRay.kind==Hit::StaticVob || topRay.kind==Hit::MovableVob) &&
+           topRay.normal.y>=ReachSignal::WaistTopNy) {
+          const float h = topRay.point.y - feetY;
+          if(h>=ReachSignal::WaistMinY && h<=ReachSignal::WaistMaxY) {
+            in.target[i].found  = true;
+            in.target[i].fixed  = topRay.kind!=Hit::MovableVob && wall.plant;
+            in.target[i].point  = topRay.point;
+            in.target[i].normal = Vec3::normalize(topRay.normal);
+            continue;
+            }
+          }
+        }
       // v2 places palms at natural chest level (-14 cm) with +-4/-5 cm asymmetry between lead and trailing hand.
       const float rise = v2 ? (Reach::V2Rise + (int(i)==leadIdx ? 4.f : -5.f)) : Reach::form().rise;
       const Vec3  from = sh[i] + out*side + Vec3(0,rise,0);
