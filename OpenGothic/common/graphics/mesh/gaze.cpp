@@ -181,6 +181,21 @@ void Gaze::setSkeleton(const Skeleton* sk) {
   valid = true;
   }
 
+void Gaze::clear() {
+  source    = Source::None;
+  tracking  = false;
+  weight    = 0.f;
+  yaw       = 0.f;
+  pitch     = 0.f;
+  yawGoal   = 0.f;
+  pitchGoal = 0.f;
+  lastGoal  = 0.f;
+  steadyW   = 0.f;
+  talk      = {};
+  for(float& p : parts)
+    p = 0.f;
+  }
+
 bool Gaze::update(const Input& in) {
   if(!valid)
     return false;

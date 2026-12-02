@@ -1116,7 +1116,7 @@ FootIk::Input mkFootIkInput(const FootIk& ik, const Npc& npc, World& world, cons
 
   const uint32_t bs = npc.bodyStateMasked() & BS_MAX;
   if(bs==(BS_JUMP & BS_MAX) || bs==(BS_FALL & BS_MAX) || bs==(BS_SWIM & BS_MAX) ||
-     bs==(BS_DIVE & BS_MAX) || bs==(BS_CLIMB & BS_MAX)) {
+     bs==(BS_DIVE & BS_MAX) || bs==(BS_CLIMB & BS_MAX) || bs==(BS_LIE & BS_MAX)) {
     in.hardOff = true;
     return in;
     }

@@ -31,8 +31,12 @@ bool MdlVisual::updateGaze(Npc& npc, uint64_t dt) {
     // its hands gesture as it speaks: the head is not the gesture's (updateGestures)
     in.steady = Gaze::holdsGestureHead() && npc.world().tickCount()<talkState->gestureHead;
     }
-  // a blow throws the head around: the gaze lets go while one stumbles
-  if(!npc.isDown() && (npc.bodyStateMasked() & BS_MAX)!=BS_STUMBLE)
+  // a blow throws the head around and lying down / getting up (BS_LIE) flips the torso horizontally:
+  // never apply upright gaze yaw on top of a lying body or during a stumble.
+  const auto bodyState = npc.bodyStateMasked() & BS_MAX;
+  if(npc.isDown() || bodyState==BS_LIE)
+    gaze.clear();
+  else if(bodyState!=BS_STUMBLE)
     in.source = npc.gazeTarget(in.target);
   // the eyes of an own head look there too (updateEyes)
   if(faceState) {

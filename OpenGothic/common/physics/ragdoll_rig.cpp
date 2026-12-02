@@ -379,6 +379,7 @@ bool buildHumanoidJoint(JPH::SwingTwistConstraintSettings& joint,
 
   // The bone runs to the child that continues its chain; an end part continues its parent.
   JPH::Vec3 bone = (here - par.bind.GetTranslation()).NormalizedOr(axes.up);
+  bool hasChainChild = false;
   for(const auto& child : parts) {
     if(child.parent == int(partIndex) &&
        child.role != BoneRole::LeftClavicle && child.role != BoneRole::RightClavicle &&
@@ -387,6 +388,7 @@ bool buildHumanoidJoint(JPH::SwingTwistConstraintSettings& joint,
       const auto d = child.bind.GetTranslation() - here;
       if(d.LengthSq() > 1.e-8f) {
         bone = d.Normalized();
+        hasChainChild = true;
         break;
         }
       }
@@ -398,25 +400,32 @@ bool buildHumanoidJoint(JPH::SwingTwistConstraintSettings& joint,
   switch(src.role) {
     case BoneRole::LeftThigh:
     case BoneRole::RightThigh:
-      anatomicalCone(joint, bone, -axes.up, axes.forward, lateral, -lateral, {-15, 110, -20, 40, -40, 30});
+      anatomicalCone(joint, bone, -axes.up, axes.forward, lateral, -lateral, {-12, 105, -15, 38, -30, 25});
       return true;
     case BoneRole::LeftFoot:
-    case BoneRole::RightFoot:
-      anatomicalCone(joint, bone, bone, axes.up, lateral, lateral, {-45, 35, -15, 15, -15, 25});
+    case BoneRole::RightFoot: {
+      // When Toe is merged into Foot (v2 17-part rig), Foot has no child in `parts`, so
+      // `here - par` points straight down (-axes.up) and would be collinear with `axes.up`!
+      // Always orient the foot axis along forward whenever no toe child exists or it is vertical.
+      const JPH::Vec3 footBone = (!hasChainChild || std::abs(bone.Dot(axes.up)) > 0.85f) ? axes.forward : bone;
+      anatomicalCone(joint, footBone, footBone, axes.up, lateral, lateral, {-38, 18, -12, 12, -10, 10});
       return true;
+      }
     case BoneRole::LeftToe:
     case BoneRole::RightToe:
-      anatomicalCone(joint, bone, bone, axes.up, lateral, lateral, {-25, 45, -10, 10, -5, 5});
+      anatomicalCone(joint, bone, bone, axes.up, lateral, lateral, {-20, 35, -10, 10, -5, 5});
       return true;
     case BoneRole::Spine:
     case BoneRole::Spine1:
     case BoneRole::Chest:
     case BoneRole::UpperChest:
-      anatomicalCone(joint, bone, bone, axes.forward, axes.left, axes.left, {-8, 25, -10, 10, -12, 12});
+      anatomicalCone(joint, bone, bone, axes.forward, axes.left, axes.left, {-8, 22, -10, 10, -12, 12});
       return true;
     case BoneRole::Neck:
+      anatomicalCone(joint, bone, bone, axes.forward, axes.left, axes.left, {-18, 28, -14, 14, -22, 22});
+      return true;
     case BoneRole::Head:
-      anatomicalCone(joint, bone, bone, axes.forward, axes.left, axes.left, {-25, 30, -20, 20, -35, 35});
+      anatomicalCone(joint, bone, bone, axes.forward, axes.left, axes.left, {-18, 28, -12, 12, -26, 26});
       return true;
     case BoneRole::LeftClavicle:
     case BoneRole::RightClavicle:
@@ -424,15 +433,18 @@ bool buildHumanoidJoint(JPH::SwingTwistConstraintSettings& joint,
       return true;
     case BoneRole::LeftUpperArm:
     case BoneRole::RightUpperArm:
-      anatomicalCone(joint, bone, -axes.up, axes.forward, lateral, -lateral, {-40, 135, -30, 120, -70, 70});
+      anatomicalCone(joint, bone, -axes.up, axes.forward, lateral, -lateral, {-45, 130, -25, 115, -60, 60});
       return true;
     case BoneRole::LeftHand:
-    case BoneRole::RightHand:
-      anatomicalCone(joint, bone, bone, axes.forward, axes.up, axes.up, {-45, 45, -45, 45, -80, 80});
+    case BoneRole::RightHand: {
+      // Wrist flexion/deviation only; pronation/supination lives in the forearm, not an +-80 deg wrist twist.
+      const JPH::Vec3 handSide = std::abs(bone.Dot(axes.up)) > 0.85f ? lateral : axes.up;
+      anatomicalCone(joint, bone, bone, axes.forward, handSide, handSide, {-50, 50, -20, 25, -15, 15});
       return true;
+      }
     case BoneRole::LeftFinger:
     case BoneRole::RightFinger:
-      anatomicalCone(joint, bone, bone, axes.forward, axes.up, axes.up, {-30, 30, -30, 30, -10, 10});
+      anatomicalCone(joint, bone, bone, axes.forward, axes.up, axes.up, {-30, 30, -20, 20, -10, 10});
       return true;
     default:
       return false;

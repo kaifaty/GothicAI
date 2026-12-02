@@ -1,5 +1,6 @@
 #include "asset/fromzenkit.h"
 #include "graphics/mesh/flinch.h"
+#include "graphics/mesh/gaze.h"
 #include "graphics/mesh/hitzones.h"
 #include "graphics/mesh/reach.h"
 #include "graphics/mesh/skeleton.h"
@@ -7,8 +8,10 @@
 #include "physics/dynamicworld.h"
 #include "physics/ragdoll.h"
 #include "physics/ragdoll_fall.h"
+#include "physics/ragdoll_rig.h"
 
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <zenkit/ModelHierarchy.hh>
 
 #include <algorithm>
@@ -1529,6 +1532,155 @@ void testFallV2WallContactPrediction() {
   require(sawPredicted && sawArmTouch, "wall-throw FallController must predict wall/ground and brace with arms");
   }
 
+void testAnatomicalJointAxesAndLimitsAllRigs() {
+  // Verify that on v2 merged humanoid rigs (Gothic, Mixamo, MPFB where Toe/Finger/Jaw are merged
+  // into Foot/Hand/Head), every joint builds orthonormal non-degenerate axes and realistic human ROM:
+  // Foot axis stays along forward (not collinear -up), Hand twist <= 15 deg, Neck+Head twist <= 48 deg.
+  const struct {
+    zenkit::ModelHierarchy hier;
+    const char*            name;
+    } cases[] = {
+      {fullGothicHumanHierarchy(), "HUMANS.MDS"},
+      {mixamoHumanHierarchy(),     "MIXAMO_ROM.GLB"},
+      {mpfbHumanHierarchy(),       "MPFB_ROM.GLB"},
+    };
+  constexpr float radToDeg = 180.f / Pi;
+  for(const auto& c : cases) {
+    Skeleton sk(asset::fromZenKit(c.hier), nullptr, c.name);
+    const auto roles = RagdollRig::classifyBones(sk);
+    const auto axes  = RagdollRig::computeBodyAxes(sk, roles);
+    require(axes.valid, "humanoid BodyAxes must be valid");
+
+    // Build merged v2 PartMeta table (mirrors Ragdoll::Impl::schema).
+    std::vector<RagdollRig::PartMeta> meta;
+    std::vector<int> boneToPart(sk.nodes.size(), -1);
+    for(size_t b = 0; b < sk.nodes.size(); ++b) {
+      size_t host = size_t(-1);
+      if(roles[b] == BoneRole::Count || roles[b] == BoneRole::Root)
+        continue;
+      if(RagdollRig::shouldMergeBoneV2(sk, roles, b, host))
+        continue;
+      RagdollRig::PartMeta pm;
+      pm.role = roles[b];
+      const auto* m = sk.tr[b].data();
+      pm.bind = JPH::Mat44(JPH::Vec4(m[0], m[1], m[2], 0), JPH::Vec4(m[4], m[5], m[6], 0),
+                           JPH::Vec4(m[8], m[9], m[10], 0), JPH::Vec4(m[12] * .01f, m[13] * .01f, m[14] * .01f, 1));
+      boneToPart[b] = int(meta.size());
+      meta.push_back(pm);
+      }
+    for(size_t b = 0; b < sk.nodes.size(); ++b) {
+      if(boneToPart[b] < 0)
+        continue;
+      size_t p = sk.nodes[b].parent;
+      while(p < sk.nodes.size() && boneToPart[p] < 0)
+        p = sk.nodes[p].parent;
+      meta[size_t(boneToPart[b])].parent = p < sk.nodes.size() ? boneToPart[p] : -1;
+      }
+
+    bool checkedFoot = false, checkedHand = false, checkedNeck = false, checkedHead = false;
+    for(size_t i = 0; i < meta.size(); ++i) {
+      if(meta[i].parent < 0)
+        continue;
+      JPH::SwingTwistConstraintSettings joint;
+      if(!RagdollRig::buildHumanoidJoint(joint, i, meta, axes))
+        continue;
+      require(std::abs(joint.mTwistAxis1.Dot(joint.mPlaneAxis1)) < 1.e-4f, "twistAxis1 and planeAxis1 must be orthogonal");
+      require(std::abs(joint.mTwistAxis2.Dot(joint.mPlaneAxis2)) < 1.e-4f, "twistAxis2 and planeAxis2 must be orthogonal");
+
+      const float maxTwistDeg = std::max(std::abs(joint.mTwistMinAngle), std::abs(joint.mTwistMaxAngle)) * radToDeg;
+      if(meta[i].role == BoneRole::LeftFoot || meta[i].role == BoneRole::RightFoot) {
+        checkedFoot = true;
+        // Foot axis must stay horizontal-forward (NOT -axes.up collinear with axes.up!).
+        require(std::abs(joint.mTwistAxis2.Dot(axes.forward)) > 0.90f, "Foot twist axis must align with forward even with merged Toe");
+        require(std::abs(joint.mPlaneAxis2.Dot(axes.up)) > 0.90f,      "Foot plane axis must align with up for sagittal flexion");
+        require(maxTwistDeg <= 10.5f, "Foot axial twist limit must stay <= 10 deg");
+        require(joint.mPlaneHalfConeAngle * radToDeg <= 29.f, "Foot sagittal half-cone must stay <= 28 deg");
+        }
+      if(meta[i].role == BoneRole::LeftHand || meta[i].role == BoneRole::RightHand) {
+        checkedHand = true;
+        require(maxTwistDeg <= 15.5f, "Hand wrist twist limit must stay <= 15 deg");
+        }
+      if(meta[i].role == BoneRole::Neck) {
+        checkedNeck = true;
+        require(maxTwistDeg <= 22.5f, "Neck twist limit must stay <= 22 deg");
+        }
+      if(meta[i].role == BoneRole::Head) {
+        checkedHead = true;
+        require(maxTwistDeg <= 26.5f, "Head twist limit must stay <= 26 deg");
+        }
+      }
+    require(checkedFoot && checkedHand && checkedNeck && checkedHead,
+            "All rigs must validate Foot, Hand, Neck, and Head anatomical joints");
+    }
+
+  // Gaze::clear() must immediately release any prior look yaw/weight (prevents 180 deg neck twist in BS_LIE).
+  Skeleton sk(asset::fromZenKit(fullGothicHumanHierarchy()), nullptr, "HUMANS.MDS");
+  Gaze gaze;
+  gaze.setSkeleton(&sk);
+  require(gaze.isValid(), "Gaze must initialize on Gothic humanoid");
+  Gaze::Input in;
+  in.active  = true;
+  in.source  = Gaze::Source::Attention;
+  in.forward = {0.f, 0.f, 1.f};
+  in.target  = {120.f, 150.f, 80.f};
+  in.dt      = 100;
+  gaze.update(in);
+  require(!gaze.isIdle() && gaze.isActive(), "Gaze must become active when tracking a target");
+  gaze.clear();
+  require(gaze.isIdle() && !gaze.isActive(), "Gaze::clear() must zero gaze weight and tracking immediately");
+  }
+
+void testNoBrokenJointsDuringHardFallsAndDrops() {
+  // Across front, back, side falls and a 2.5 m drop onto flat stone, Jolt's tightened anatomical cones
+  // and 10/8 dynamic solver iterations must keep every joint within strict angular tolerance.
+  V2Guard v2(true);
+  Skeleton sk(asset::fromZenKit(fullGothicHumanHierarchy()), nullptr, "HUMANS.MDS");
+  HitZones zones;
+  zones.setSkeleton(&sk);
+
+  const struct {
+    const char*        label;
+    float              startYCm;
+    Tempest::Vec3      throwDir;
+    float              throwNs;
+    RagdollBrace::Kind kind;
+    } scenarios[] = {
+      {"front",    8.f,   {0.f, 0.f,  1.f}, 60.f, RagdollBrace::Kind::Front},
+      {"back",     8.f,   {0.f, 0.f, -1.f}, 60.f, RagdollBrace::Kind::Back},
+      {"side",     8.f,   {1.f, 0.f,  0.f}, 60.f, RagdollBrace::Kind::Right},
+      {"drop2.5m", 250.f, {0.f, 0.f,  1.f}, 30.f, RagdollBrace::Kind::Front},
+    };
+
+  for(const auto& sc : scenarios) {
+    CollisionWorld world;
+    auto floor = addFlatFloor(world);
+    const auto obj  = at(0, sc.startYCm, 0);
+    const auto pose = makeWorldPose(sk, obj);
+    auto rig = world.createRagdoll(sk, zones, pose.data(), pose.size(), obj);
+    require(rig && rig->valid(), "ROM-audit ragdoll must build");
+    rig->knockOff(sc.throwDir, sc.throwNs);
+    require(rig->braceProcedural(sc.kind), "ROM-audit procedural brace must start");
+
+    float peakErr = 0.f;
+    float settledErr = 0.f;
+    std::string worstName;
+    for(int step = 0; step < 120; ++step) {
+      world.tick(17);
+      const auto jp = rig->jointLimitProbe();
+      if(jp.maxViolationDeg > peakErr) {
+        peakErr   = jp.maxViolationDeg;
+        worstName = std::string(jp.worstPart);
+        }
+      if(step >= 90)
+        settledErr = std::max(settledErr, jp.maxViolationDeg);
+      }
+    std::printf("[v2-rom] %s: peakViolation=%.2f deg (%s) settled=%.2f deg\n",
+                sc.label, double(peakErr), worstName.c_str(), double(settledErr));
+    require(peakErr < 10.0f,    "No joint may severely break its anatomical cone during impact (< 10 deg)");
+    require(settledErr < 4.5f,  "All joints must settle cleanly inside their anatomical limits (< 4.5 deg)");
+    }
+  }
+
 } // namespace
 
 int main() {
@@ -1559,7 +1711,9 @@ int main() {
     testFallV2WorksOnMixamoAndMpfbWithoutClips();
     testFallV2EndBraceEarlyDeathTransition();
     testFallV2WallContactPrediction();
-    std::puts("Active Ragdoll v2 Stage 1+2+3+4 contracts passed");
+    testAnatomicalJointAxesAndLimitsAllRigs();
+    testNoBrokenJointsDuringHardFallsAndDrops();
+    std::puts("Active Ragdoll v2 Stage 1+2+3+4+ROM contracts passed");
     return EXIT_SUCCESS;
     } catch(const std::exception& error) {
       std::fprintf(stderr, "FAIL: [v2] exception: %s\n", error.what());

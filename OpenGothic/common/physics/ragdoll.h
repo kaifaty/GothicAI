@@ -166,7 +166,12 @@ class Ragdoll final {
                const RagdollBrace::Profile& profile, const Tempest::Matrix4x4* landPose = nullptr);
     bool braceProcedural(RagdollBrace::Kind kind);
     bool braceReport(RagdollBrace::Report& report) const;
+    struct JointLimitProbe final {
+      float            maxViolationDeg = 0.f;
+      std::string_view worstPart;
+      };
     FallProbe fallProbe() const;
+    JointLimitProbe jointLimitProbe() const;
     void endBrace();
     std::vector<RagdollBrace::MotorProbe> motorProbes() const;
     State state() const;

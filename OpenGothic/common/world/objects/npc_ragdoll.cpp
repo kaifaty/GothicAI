@@ -136,6 +136,7 @@ bool Npc::createRagdoll() {
     }
   pendingSpellImpulse = {};
   spellImpulseCulprit.reset();
+  visual.pose().gazeIk().clear();
   ragdollStartTick = owner.tickCount();
   physic.setEnable(false);
   mvAlgo.takeRagdollControl();
@@ -239,6 +240,7 @@ bool Npc::recoverRagdoll(bool force) {
   ragdollObjectMatrix.rotateOY(90-angle);
   ragdollObjectMatrix.scale(sz[0],sz[1],sz[2]);
   visual.setObjMatrix(ragdollObjectMatrix,false);
+  visual.pose().gazeIk().clear();
   visual.pose().stopAllAnim();
   if(visual.startAnimAndGet(*this,wounded,calcAniComb(),meleeKnockdown ? BS_LIE : BS_UNCONSCIOUS)==nullptr) {
     // Creatures without wounded poses retain the standard idle fallback.
