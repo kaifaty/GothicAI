@@ -13,6 +13,7 @@
 #include "graphics/grass/grasstrack.h"
 #include "graphics/parallax.h"
 #include "graphics/skinwrinkle.h"
+#include "graphics/waterfalls.h"
 #include "graphics/windowglow.h"
 
 class Material final {
@@ -130,6 +131,7 @@ class Material final {
     WindowGlow::Params        window;                  // the glow is a window's (materials.json): BK_WINDOW
     Parallax::Params          parallax;                // height-map POM (materials.json): BK_PARALLAX, step D4
     uint32_t                  landscapeMeta    = 0;    // packed LandscapeBlend::packMeta (landscape opaque natural surfaces only)
+    Waterfalls::Kind          waterfallKind    = Waterfalls::Kind::None;
     float                     envMapping       = 0;
 
     bool operator == (const Material& other) const;
@@ -155,7 +157,9 @@ class Material final {
     bool hasUvAnimation()        const { return texAniMapDirPeriod!=Tempest::Point(0); }
     // the weight of the TAA reactive mask of a translucent mesh (graphics plan 1v): 1 when its texture changes by
     // itself (frames or scrolling UV: waterfalls, a barrier, a mesh flame), 0 for still glass and cobwebs
-    float taaReactive()          const { return hasFrameAnimation() || hasUvAnimation() ? 1.f : 0.f; }
+    float taaReactive()          const { return hasFrameAnimation() || hasUvAnimation() || waterfallKind!=Waterfalls::Kind::None ? 1.f : 0.f; }
+    bool isWaterfallBody()       const { return waterfallKind==Waterfalls::Kind::Body; }
+    bool isWaterfallFoam()       const { return waterfallKind==Waterfalls::Kind::HitSurface || waterfallKind==Waterfalls::Kind::StoneSplash; }
     bool isTesselated()          const { return isTesselated(alpha);                   }
     bool isForwardShading()      const { return isForwardShading(alpha);               }
     bool isSceneInfoRequired()   const { return isSceneInfoRequired(alpha);            }

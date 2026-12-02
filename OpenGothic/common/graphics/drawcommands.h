@@ -143,8 +143,10 @@ class DrawCommands {
       L_FringeMain   = 23, // the fringe's maps without bindless (material_projection.glsl); with it, in the arrays
       L_FringeNormal = 24,
       L_FringeOrm    = 25,
-      L_GrassBorder   = 26, // the meadows' borders with a verge, bindless only (shader/grass/grass_border.glsl)
-      L_LandscapeSeam = 27, // natural terrain 3D seam grid, bindless landscape G-buffer (shader/materials/landscape_blend.glsl)
+      L_GrassBorder    = 26, // the meadows' borders with a verge, bindless only (shader/grass/grass_border.glsl)
+      L_LandscapeSeam  = 27, // natural terrain 3D seam grid, bindless landscape G-buffer (shader/materials/landscape_blend.glsl)
+      L_WaterfallFluid = 28, // 1024x1024 GPU-generated curl-advected fluid filament & normal map
+      L_WaterfallFoam  = 29, // 1024x1024 GPU-generated lacy spider-web bubble foam & normal map
       L_VsmPages   = L_Shadow0,
       L_Lights     = L_Shadow1,
       };

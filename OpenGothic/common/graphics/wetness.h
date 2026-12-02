@@ -28,7 +28,7 @@ struct State {
   float rippleIntensity = 0.f; // 0..1 animated concentric ripple amplitude on puddles
   };
 
-// Push constant layout shared verbatim with shader/lighting/wet_surface.frag (32 bytes, std140/std430).
+// Push constant layout shared verbatim with shader/lighting/wet_surface.frag (64 bytes, std140/std430).
 struct Push {
   float    wetness         = 0.f;
   float    puddleLevel     = 0.f;
@@ -38,8 +38,10 @@ struct Push {
   float    shoreOriginX    = 0.f;
   float    shoreOriginZ    = 0.f;
   float    shoreInvExtent  = 0.f;
+  float    sprayBottom[4]  = {}; // xyz: nearest waterfall plunge base (cm), w: spray radius (cm; 0 = none)
+  float    sprayTop[4]     = {}; // xyz: nearest waterfall crest top (cm), w: spray wetness strength [0..1]
   };
-static_assert(sizeof(Push)==32, "Wetness::Push must be 32 bytes to match GLSL push constant layout");
+static_assert(sizeof(Push)==64, "Wetness::Push must be 64 bytes to match GLSL push constant layout");
 
 inline float smoothstep(float edge0, float edge1, float x) {
   const float t = std::clamp((x - edge0) / (edge1 - edge0), 0.f, 1.f);
@@ -110,7 +112,8 @@ inline State makeInstant(float rain, float wetOverride = -1.f) {
 
 inline Push makePush(const State& st, uint64_t tickMs, bool hasOrm, bool hasRt,
                      bool hasShore = false, float shoreOriginX = 0.f, float shoreOriginZ = 0.f,
-                     float shoreInvExtent = 0.f) {
+                     float shoreInvExtent = 0.f,
+                     const float* sprayBottom4 = nullptr, const float* sprayTop4 = nullptr) {
   Push p;
   p.wetness         = std::clamp(st.wetness, 0.f, 1.f);
   p.puddleLevel     = std::clamp(st.puddleLevel, 0.f, 1.f);
@@ -121,6 +124,12 @@ inline Push makePush(const State& st, uint64_t tickMs, bool hasOrm, bool hasRt,
   p.shoreOriginX    = shoreOriginX;
   p.shoreOriginZ    = shoreOriginZ;
   p.shoreInvExtent  = shoreInvExtent;
+  if(sprayBottom4!=nullptr && sprayTop4!=nullptr) {
+    for(int i=0; i<4; ++i) {
+      p.sprayBottom[i] = sprayBottom4[i];
+      p.sprayTop[i]    = sprayTop4[i];
+      }
+    }
   return p;
   }
 

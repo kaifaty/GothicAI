@@ -29,6 +29,8 @@ layout(push_constant, std140) uniform WetPush {
   float shoreOriginX;
   float shoreOriginZ;
   float shoreInvExtent;
+  vec4  sprayBottom; // xyz: nearest waterfall plunge base (cm), w: spray radius (cm; 0 = inactive)
+  vec4  sprayTop;    // xyz: nearest waterfall crest top (cm), w: spray wetness strength [0..1]
   } push;
 
 layout(binding = 0, std140) uniform UboScene {
@@ -207,7 +209,8 @@ void main() {
 
   const bool hasRain  = push.wetness > 0.001;
   const bool hasShore = (push.flags & WetFlagHasShore) != 0u;
-  if(!hasRain && !hasShore)
+  const bool hasSpray = push.sprayBottom.w > 1.0 && push.sprayTop.w > 0.001;
+  if(!hasRain && !hasShore && !hasSpray)
     return;
 
   const float depth = texelFetch(zbuffer, px, 0).r;
@@ -256,6 +259,25 @@ void main() {
         const float faceW = smoothstep(-0.45, -0.05, geomN.y);
         shoreWet = vertW * horzW * faceW * farFade;
         }
+      }
+    }
+
+  // 0b. Waterfall spray-drenched cliff/rock/moss wetness capsule (active even in dry sunny weather).
+  if(hasSpray) {
+    const vec3  ab  = push.sprayTop.xyz - push.sprayBottom.xyz;
+    const float ab2 = max(dot(ab, ab), 1.0);
+    const float s   = clamp(dot(worldP - push.sprayBottom.xyz, ab) / ab2, 0.0, 1.0);
+    const vec3  cl  = push.sprayBottom.xyz + ab * s;
+    const float d   = length(worldP - cl);
+    const float rad = push.sprayBottom.w;
+    if(d < rad * 1.18) {
+      const float nSpray = wetValueNoise(worldP.xz * 0.009 + vec2(worldP.y * 0.006, 2.3));
+      const float wRad   = rad * (0.82 + 0.34 * nSpray);
+      const float fall   = 1.0 - smoothstep(wRad * 0.25, wRad, d);
+      // Plunge pool base gets slightly stronger soaking than high upper cliff rim.
+      const float hBias  = mix(1.0, 0.72, s);
+      const float sprayW = fall * hBias * push.sprayTop.w * farFade;
+      shoreWet = max(shoreWet, sprayW * 0.90);
       }
     }
 

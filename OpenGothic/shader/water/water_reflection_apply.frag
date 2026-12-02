@@ -159,7 +159,7 @@ void main() {
     }
 
   const vec3  reflColor = samplePyramid(sampleUv, mip, center.rgb);
-  // When VF2_WATER_SHORE is enabled, mainWater packs reflMask = softEdge * (1 - foamCover * 0.92) in gbufDiffuse.r.
-  const float reflMask  = ((scene.viewFlags2 & VF2_WATER_SHORE) != 0u) ? diff.r : 1.0;
+  // When VF2_WATER_SHORE or VF2_WATERFALLS is enabled, mainWater packs reflMask in gbufDiffuse.r.
+  const float reflMask  = ((scene.viewFlags2 & (VF2_WATER_SHORE | VF2_WATERFALLS)) != 0u) ? diff.r : 1.0;
   outColor = vec4(max(reflColor, vec3(0.0)) * WaterAlbedo * (f * reflMask), 0.0);
   }

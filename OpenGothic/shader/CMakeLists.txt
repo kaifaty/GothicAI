@@ -479,6 +479,13 @@ add_shader(surface_reflection_apply.frag   lighting/rt/surface_reflection_apply.
 
 add_shader(underwater_t.frag         water/underwater.frag "")
 add_shader(underwater_s.frag         water/underwater.frag -DSCATTERING)
+add_shader(waterfall_mist.vert       water/waterfall_mist.vert)
+add_shader(waterfall_mist.frag       water/waterfall_mist.frag)
+add_shader(waterfall_tex_gen.comp    water/waterfall_tex_gen.comp)
+add_shader(waterfall_sim.comp        water/waterfall_sim.comp)
+add_shader(waterfall_sim_rt.comp     water/waterfall_sim.comp -DRAY_QUERY --target-env spirv1.4)
+add_shader(waterfall_particles.vert  water/waterfall_particles.vert)
+add_shader(waterfall_particles.frag  water/waterfall_particles.frag)
 
 # Based on Scalable and Production Ready Sky and Atmosphere
 # https://sebh.github.io/publications/egsr2020.pdf

@@ -102,6 +102,8 @@ class Shaders {
     Tempest::ComputePipeline eyeMeter;
 
     Tempest::RenderPipeline  underwaterT, underwaterS;
+    Tempest::ComputePipeline waterfallTexGen, waterfallSim, waterfallSimRt;
+    Tempest::RenderPipeline  waterfallMist, waterfallParticles;
     Tempest::RenderPipeline  waterReflection, waterReflectionSSR;
     Tempest::RenderPipeline  waterReflectionRT, waterReflectionRTNoGi;
     Tempest::RenderPipeline  waterReflectionTaa, waterReflectionDown, waterReflectionApply;
@@ -198,9 +200,10 @@ class Shaders {
       DrawCommands::Type      type         = DrawCommands::Static;
       PipelineType            pipelineType = PipelineType::T_Main;
       bool                    bindless     = false;
-      bool                    trivial      = false;
-      bool                    twoSided     = false;
-      Bough                   bough        = Bough::None;
+      bool                    trivial        = false;
+      bool                    twoSided       = false;
+      bool                    waterfallDepth = false;
+      Bough                   bough          = Bough::None;
       };
 
     mutable Tempest::RenderPipeline impostor[2][2];
