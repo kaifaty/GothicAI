@@ -532,3 +532,37 @@
 - `gothic-groom-test`: **724/724** проверок пройдены.
 - `gothic-hair-render-test`: **42/42** проверок пройдены (`close 0.55m`: `2200/2200` / `52 000` трис; `mid 2.0m`: `325` / `4 420`; `far 5.0m`: `100` / `800`; `cap 12.0m`: `0` + `cap=1`; `wet_rain_open diff=13.38`; `wet_rain_roof meanDiff_vs_open=12.86, meanDiff_vs_forced_dry=0.256`; `wet_water diff=13.32`; `aa_3m frameDiff=0.169`; `skin_jaw`: `+32.3 px`, `skin_clear diff=1.17`).
 - `gothic-hair-physics-test`: **20/20** (`crosswind tipShiftZ=+6.28 см`, `maxLenErrPct=0.000048 %`, `minCapClearCm=0`, `torso_wind=-0.00141 см`, `teleport=0`, `T2=0`); `engine-platform-link`, `engine-rpg-link` — ок.
+
+### Фаза H3.6 — Forward Log-Transmittance WBOIT, фиксация скальпа в физике и грум Варианта A — реализована 2026-12-02
+
+После детального зума живых 1080p-кадров с новым грумом (утверждённый пользователем **Вариант A** — приподнятая классическая зачёсанная назад шевелюра с естественным низким хвостом) выявлены и устранены 3 коренных дефекта:
+1. **Пиксельная россыпь («точки») на хвосте и силуэте:** G-буферная хешированная альфа (`discard`) при толщине волоска `0,078 мм` (`cover = 0,02..0,14` против `0,65 мм` пикселя TAAU) отбрасывала `86–98 %` фрагментов, а скачок глубины `0,45 м ↔ 5 м` на контуре сбрасывал историю TAAU каждый кадр.
+2. **Проваливание макушки внутрь черепа под дождём:** точки скальпа имели жёсткость `0,86..0,96` (гравитация втягивала их на ~1,5 см внутрь черепа), а straight-chord `wetClump` стягивал мокрые корни по хорде сквозь выпуклый свод черепа; плюс центр сферы коллизии головы уезжал вниз из-за свисающего хвоста.
+3. **Просвечивающаяся полоса лба в анфас:** корни сидели на `−1,2 мм` под черепом, хорда сегментов ныряла под кривизну лба, а при скользящем угле оптическая толщина первых миллиметров корней пропускала светлую кожу черепа.
+
+**Что реализовано:**
+- **Forward Log-Transmittance WBOIT (`platform`):** `OpenGothic/shader/hair/{hair_oit.frag,hair_oit_resolve.frag,hair_strand.vert,hair_common.glsl}`, `OpenGothic/shader/CMakeLists.txt`, `OpenGothic/common/graphics/{shaders.h,renderer.*,renderer_post.cpp,worldview.*,hair/hairrenderer.*}`:
+  - двухпроходный forward-проход после тумана и до `drawEyeMeter` / `drawTranslucent` / `drawTaau`: накопление в `hairOit.accum` (`RGBA16F`) и оптическую толщину `hairOit.tau` (`RG16F`, `tau = -log(1 - alpha)`) с единым аддитивным `BlendMode::One, One` (работает идентично на Metal и Vulkan без правок Tempest и без `discard`), затем полноэкранный композит `hair_oit_resolve.frag` поверх `sceneLinear` с точным произведением `reveal = exp(-tau)`;
+  - прямое физическое освещение волосков в `hair_oit.frag`: Marschner/Karis `hairBrdf` + хроматический Dual Scattering (`hairMultiScatterTint` с глубиной теней `0.22`) + солнечные тени (`hair_oit_vsm.frag` с `-DVIRTUAL_SHADOW` на Vulkan и каскадные `calcShadow` с `Resources::shadowSampler()` на Metal) + небо + сухой кератиновый (`F0 = 0,044`) и мокрый (`F0 = 0,032`) блеск + до 4 ближайших точечных ламп (`HairInstanceGpu::lightPosR/lightCol`) + оптическое уплотнение прикорневой зоны `tauScale` (`2.25 → 1.28`) и весовой приоритет передних прядей `exp(-relZ * 18)`;
+  - выключатель `OPENGOTHIC_HAIR_OIT=0` для A/B-сравнения с G-буферным откатом (`hair_strand.frag`), где также добавлен тонкий сухой кератиновый блеск неба/GI (`ambient_light.frag`, `probe_ambient.frag`).
+- **Фиксация скальпа и капсулы головы в физике (`platform`):**
+  - `hair_sim.comp`: жёсткое закрепление точек скальпа (`stiff >= 0.99`) к `rest` во всех фазах Verlet / капсул / FTL;
+  - `hair_strand.vert`: `wetClump` масштабируется подвижностью `mobile = clamp((1 - guideRest.w) * 2.5, 0, 1)`, поэтому мокрые корни на куполе черепа никогда не стягиваются внутрь;
+  - `hairphysics.cpp`: центр капсулы черепа удерживается на своде (`std::max(headBboxCenter.y, pHead.y + 2.f)`) даже при длинном хвосте.
+- **Офлайн-пресет Варианта A (`character-tool`):** `character-tool/src/character_tool/head/hair/{groom.py,groom_export.py}`:
+  - `--style natural-classic` (приподнятый силуэт Варианта A, зазор лба `rad3[:, 0] = ri + 0.6 мм` + `RISE = 0.0055`, конусный 135-мм хвост с собранными кончиками и тонкой тёмной обвязкой, поинтовая жёсткость `stiff = 1.0` на скальпе и `0.80 → 0.08` в хвосте);
+  - `--palette ash-brown`, `--max-wide` и экспорт поинтовой жёсткости `stiff` из `groom.npz` в направляющие `GRM2`.
+
+**Проверки на macOS (Clang + Apple M1 Pro Metal):**
+- `gothic-groom-test`: **724/724** проверок пройдены.
+- `gothic-hair-render-test` (WBOIT ON): **42/42** проверок (`close 0.55m`: `2142/2200` / `50 168` трис; `wet_rain_open diff=9.06`; `wet_rain_roof meanDiff_vs_open=9.01, meanDiff_vs_forced_dry=0.209`; `wet_water diff=8.94`; `aa_3m frameDiff=0.181`; `skin_jaw +29.0 px, skin_clear diff=1.07`).
+- `gothic-hair-render-test` (`OPENGOTHIC_HAIR_OIT=0`): **42/42** проверок (`aa_3m frameDiff=0.195`, `wet_rain_open diff=14.64`).
+- `gothic-hair-physics-test`: **20/20**; `engine-platform-link` (**25/25**), `engine-rpg-link` (**26/26**), `EngineLayerGuard` (480 `platform` + 306 `rpg`), `ZenKitGuard` (568 TU), `Gothic2Notr`, `scripts/check.py run` (12/12), `engine_layers.py check` (0 нарушений), `debt.py check` (0 роста долга) — чисто.
+- Живая пересъёмка в Хоринисе 1080p (`hero-head-variant-a`, `75 530` прядей / `16,4 МБ` `GRM2`, вне git: `.bench-out/hair-wboit-v3/`, склейки `zoom-ponytail-before-after.jpg`, `zoom-forehead-before-after.jpg`, `compare-concept-vs-ingame.jpg`, клип `08-dry-orbit.mp4`): 0 пиксельных точек на хвосте, полностью закрытая линия лба в анфас, 0 проваливаний в череп под дождём.
+
+**Проверки на Ryzen (Linux GCC 15 + NVIDIA GeForce RTX 3080 Vulkan, `meshlets=1`, `ray query=1`, `gi=1`, `vsm=1`, `reflections=rt`, `skin sss=on`, `rain wetness=on`):**
+- `scripts/island.sh`: **`passed: true`**, `island_program` (**835/835**), **1 488** путей под `strace`, `forbidden_paths: []`, `failures: []`.
+- `gothic-groom-test`: **724/724** проверок пройдены.
+- `gothic-hair-render-test` (WBOIT ON + VSM `hair_oit_vsm.frag`): **42/42** проверок (`close 0.55m`: `2200/2200` / `52 000` трис, `diff=28.87`; `wet_rain_open diff=8.95`; `wet_rain_roof meanDiff_vs_open=8.24, meanDiff_vs_forced_dry=0.316`; `wet_water diff=8.98`; `aa_3m frameDiff=0.150`; `skin_jaw +32.8 px, skin_clear diff=0.585`).
+- `gothic-hair-render-test` (`OPENGOTHIC_HAIR_OIT=0`): **42/42** проверок (`aa_3m frameDiff=0.173`, `wet_rain_open diff=13.29`, `skin_jaw +32.4 px`).
+- `gothic-hair-physics-test`: **20/20** (`crosswind tipShiftZ=+6.28 см`, `maxLenErrPct=0.000048 %`, `minCapClearCm=0`, `torso_wind=-0.00141 см`, `teleport=0`, `T2=0`); `engine-platform-link` (**25/25**), `engine-rpg-link` (**26/26**) — ок.

@@ -8,9 +8,11 @@ struct HairInstanceGpu {
   mat4  currMat;       // head world transform this frame (cm)
   mat4  prevMat;       // head world transform previous frame (cm)
   vec4  bboxCenterWet; // xyz: asset bbox center (cm), w: wetness [0..1]
-  vec4  params;        // x: debugMode, y: baseRoughness, z: reserved, w: reserved
+  vec4  params;        // x: debugMode, y: baseRoughness, z: headDistM, w: localLightCount
   uvec4 skinMeta;      // x: skinCurrOffset (or 0xFFFFFFFF), y: skinPrevOffset (or 0xFFFFFFFF), z: skinTriCount, w: flags
   uvec4 guideMeta;     // x: guideCount, y: totalGuidePts, z: tier (0|1|2), w: guideStateOffset (0 in per-inst buffer)
+  vec4  lightPosR[4];  // xyz: nearest local light world pos (cm), w: range (cm, <= 0 unused)
+  vec4  lightCol[4];   // rgb: light color, w: 0
   };
 
 struct HairGuideDescGpu {

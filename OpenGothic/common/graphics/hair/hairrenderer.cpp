@@ -45,6 +45,34 @@ void Shaders::compileHairShaders(bool historySupported) {
       }
   }
   {
+    const auto vsBlob = GothicShader::get("hair_oit.vert.sprv");
+    const auto fsBlob = GothicShader::get("hair_oit.frag.sprv");
+    const auto vs     = device.shader(vsBlob.data, vsBlob.len);
+    const auto fs     = device.shader(fsBlob.data, fsBlob.len);
+    Tempest::RenderState oitState;
+    oitState.setCullFaceMode(Tempest::RenderState::CullMode::NoCull);
+    oitState.setZTestMode(Tempest::RenderState::ZTestMode::LEqual);
+    oitState.setZWriteEnabled(false);
+    oitState.setBlendSource(Tempest::RenderState::BlendMode::One);
+    oitState.setBlendDest  (Tempest::RenderState::BlendMode::One);
+    hairOitAccum[0] = device.pipeline(Tempest::Triangles, oitState, vs, fs);
+    const auto fsVsmBlob = GothicShader::get("hair_oit_vsm.frag.sprv");
+    const auto fsVsm     = device.shader(fsVsmBlob.data, fsVsmBlob.len);
+    hairOitAccum[1] = device.pipeline(Tempest::Triangles, oitState, vs, fsVsm);
+
+    const auto vsTriBlob = GothicShader::get("triangle.vert.sprv");
+    const auto fsResBlob = GothicShader::get("hair_oit_resolve.frag.sprv");
+    const auto vsTri     = device.shader(vsTriBlob.data, vsTriBlob.len);
+    const auto fsRes     = device.shader(fsResBlob.data, fsResBlob.len);
+    Tempest::RenderState resState;
+    resState.setCullFaceMode(Tempest::RenderState::CullMode::NoCull);
+    resState.setZTestMode(Tempest::RenderState::ZTestMode::Always);
+    resState.setZWriteEnabled(false);
+    resState.setBlendSource(Tempest::RenderState::BlendMode::One);
+    resState.setBlendDest  (Tempest::RenderState::BlendMode::OneMinusSrcAlpha);
+    hairOitResolve = device.pipeline(Tempest::Triangles, resState, vsTri, fsRes);
+  }
+  {
     const auto vsBlob = GothicShader::get("hair_shadow.vert.sprv");
     const auto fsBlob = GothicShader::get("hair_shadow.frag.sprv");
     const auto vs     = device.shader(vsBlob.data, vsBlob.len);
@@ -138,13 +166,22 @@ bool HairRenderer::Item::capVisible() const {
   return owner != nullptr && owner->isSlotCapVisible(id);
   }
 
-HairRenderer::HairRenderer(const SceneGlobals& scene, VisualObjects& visuals)
-  : scene(scene), visuals(visuals) {
+HairRenderer::HairRenderer(const SceneGlobals& scene, VisualObjects& visuals, const LightGroup* lights)
+  : scene(scene), visuals(visuals), lights(lights) {
   const Tempest::Vec4 zero(0.f);
   dummyGuideStateSsbo = Resources::device().ssbo(&zero, sizeof(zero));
   }
 
 HairRenderer::~HairRenderer() = default;
+
+bool HairRenderer::oitEnabled() {
+  const char* e = std::getenv("OPENGOTHIC_HAIR_OIT");
+  return e == nullptr || std::atoi(e) != 0;
+  }
+
+bool HairRenderer::hasOitDraws() const {
+  return oitEnabled() && !gbufDraws.empty() && Shaders::options().doMaterialMaps;
+  }
 
 void HairRenderer::setWindOverride(const Tempest::Vec3& windMs) {
   windOverrideActive = true;
@@ -531,7 +568,28 @@ void HairRenderer::prepare(uint8_t fId) {
       ig.currMat       = s.currMat;
       ig.prevMat       = s.hasPrevMat ? s.prevMat : s.currMat;
       ig.bboxCenterWet = Tempest::Vec4(asset.bboxCenter().x, asset.bboxCenter().y, asset.bboxCenter().z, s.wetness);
-      ig.params        = Tempest::Vec4(float(dbgMode), HairLod::BaseRoughness, 0.f, 0.f);
+      uint32_t localLightCount = 0;
+      if(lights != nullptr) {
+        nearLightsBuf.clear();
+        lights->nearLights(cWorld, 1200.f, nearLightsBuf);
+        if(nearLightsBuf.size() > 4) {
+          std::partial_sort(nearLightsBuf.begin(), nearLightsBuf.begin() + 4, nearLightsBuf.end(),
+                            [&](const LightGroup::Near& a, const LightGroup::Near& b) {
+                              const float da = (a.pos - cWorld).quadLength();
+                              const float db = (b.pos - cWorld).quadLength();
+                              const float sa = (a.color.x + a.color.y + a.color.z) / std::max(da, 100.f);
+                              const float sb = (b.color.x + b.color.y + b.color.z) / std::max(db, 100.f);
+                              return sa > sb;
+                              });
+          }
+        localLightCount = uint32_t(std::min<size_t>(nearLightsBuf.size(), 4u));
+        for(uint32_t li = 0; li < localLightCount; ++li) {
+          const auto& nl   = nearLightsBuf[li];
+          ig.lightPosR[li] = Tempest::Vec4(nl.pos.x, nl.pos.y, nl.pos.z, nl.range);
+          ig.lightCol[li]  = Tempest::Vec4(nl.color.x, nl.color.y, nl.color.z, 0.f);
+          }
+        }
+      ig.params        = Tempest::Vec4(float(dbgMode), HairLod::BaseRoughness, distM, float(localLightCount));
       ig.skinCurrOff   = InvalidSkinOffset;
       ig.skinPrevOff   = InvalidSkinOffset;
       ig.skinTriCount  = uint32_t(asset.skinTris().size());
@@ -639,7 +697,7 @@ void HairRenderer::simulate(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8
   }
 
 void HairRenderer::drawGBuffer(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, bool historyOwner) {
-  if(gbufDraws.empty() || !Shaders::options().doMaterialMaps)
+  if(oitEnabled() || gbufDraws.empty() || !Shaders::options().doMaterialMaps)
     return;
 
   const auto& shaders = Shaders::inst();
@@ -674,6 +732,71 @@ void HairRenderer::drawGBuffer(Tempest::Encoder<Tempest::CommandBuffer>& cmd, ui
     cmd.setPushData(dc.push);
     cmd.draw(nullptr, 0, dc.vertexCount);
     }
+  }
+
+void HairRenderer::drawOitAccum(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
+                                const Tempest::StorageImage& skyIrradiance,
+                                const Tempest::Attachment& skyViewLut,
+                                const Tempest::Sampler& skySampler) {
+  if(!hasOitDraws())
+    return;
+
+  const auto& shaders = Shaders::inst();
+  const bool  useVsm  = scene.vsmEnabled && scene.vsmPageTbl != nullptr && scene.vsmPageData != nullptr;
+  const auto& pso     = shaders.hairOitAccum[useVsm ? 1 : 0];
+  if(pso.isEmpty())
+    return;
+
+  const auto& sm0 = scene.shadowMap[0] != nullptr ? *scene.shadowMap[0] : Resources::fallbackBlack();
+  const auto& sm1 = scene.shadowMap[1] != nullptr ? *scene.shadowMap[1] : Resources::fallbackBlack();
+
+  cmd.setPipeline(pso);
+  cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(3,  instSsbo[fId]);
+  cmd.setBinding(5,  skinSsbo[fId]);
+  cmd.setBinding(9,  skyIrradiance);
+  cmd.setBinding(10, skyViewLut, skySampler);
+  cmd.setBinding(11, sm0, Resources::shadowSampler());
+  cmd.setBinding(12, sm1, Resources::shadowSampler());
+  if(useVsm) {
+    cmd.setBinding(13, *scene.vsmPageTbl);
+    cmd.setBinding(14, *scene.vsmPageData);
+    }
+
+  const HairAsset*              boundAsset = nullptr;
+  const Tempest::Texture2d*     boundRamp  = nullptr;
+  const Tempest::StorageBuffer* boundGuide = nullptr;
+  for(const DrawCall& dc : gbufDraws) {
+    if(boundAsset != dc.asset) {
+      cmd.setBinding(1, dc.asset->pointsBuffer());
+      cmd.setBinding(2, dc.asset->strandsBuffer());
+      cmd.setBinding(6, dc.asset->guideDescsBuffer());
+      cmd.setBinding(7, dc.asset->guideRestBuffer());
+      boundAsset = dc.asset;
+      }
+    if(boundRamp != dc.ramp) {
+      cmd.setBinding(4, *dc.ramp, Tempest::Sampler::bilinear(Tempest::ClampMode::ClampToEdge));
+      boundRamp = dc.ramp;
+      }
+    if(boundGuide != dc.guideState) {
+      cmd.setBinding(8, *dc.guideState);
+      boundGuide = dc.guideState;
+      }
+    cmd.setPushData(dc.push);
+    cmd.draw(nullptr, 0, dc.vertexCount);
+    }
+  }
+
+void HairRenderer::drawOitResolve(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                                  const Tempest::Attachment& accum,
+                                  const Tempest::Attachment& tau) {
+  const auto& shaders = Shaders::inst();
+  if(shaders.hairOitResolve.isEmpty())
+    return;
+  cmd.setPipeline(shaders.hairOitResolve);
+  cmd.setBinding(0, accum, Tempest::Sampler::nearest(Tempest::ClampMode::ClampToEdge));
+  cmd.setBinding(1, tau,   Tempest::Sampler::nearest(Tempest::ClampMode::ClampToEdge));
+  cmd.draw(nullptr, 0, 3);
   }
 
 void HairRenderer::drawShadow(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, uint8_t layer) {

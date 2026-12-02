@@ -1502,6 +1502,8 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     cmd.setDebugMarker("Fog");
     drawFog(cmd, wview);
     }
+  if(wview.hasOitHair())
+    drawHairOit(cmd, wview, fId);
   // the eye's meter after the opaque surfaces and the fog, before the translucent ones, particles and water: no fire or
   // effect in the measure (renderer_eye.cpp, step-2-shade.md «Замер по правилам индустрии»)
   drawEyeMeter(cmd, fId, wview);

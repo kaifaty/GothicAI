@@ -557,7 +557,7 @@ WorldView::WorldView(std::pair<Vec3,Vec3> bounds, std::string_view skyPreset)
     decals(WorldDecalData::loadWorldDecals(Resources::worldOverrideDirs(skyPreset))),
     visuals(sGlobal,bounds), objGroup(visuals), pfxGroup(*this,sGlobal,visuals),
     worldContent(Resources::worldOverrideDir(skyPreset)),
-    hair(std::make_unique<HairRenderer>(sGlobal,visuals)) {
+    hair(std::make_unique<HairRenderer>(sGlobal,visuals,&gLights)) {
   pfxGroup.resetTicks();
   // how open a fire's place is to the wind (particles.d "wind"): none under a roof within 30 m, a third behind a
   // wall within 6 m upwind. Static geometry only; without a physics world every place is open
@@ -887,6 +887,18 @@ void WorldView::prepareHair(uint8_t fId) {
 void WorldView::simulateHair(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId) {
   if(hair)
     hair->simulate(cmd, fId);
+  }
+
+bool WorldView::hasOitHair() const {
+  return hair && hair->hasOitDraws();
+  }
+
+void WorldView::drawHairOit(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId,
+                            const Tempest::StorageImage& skyIrradiance,
+                            const Tempest::Attachment& skyViewLut,
+                            const Tempest::Sampler& skySampler) const {
+  if(hair)
+    hair->drawOitAccum(cmd, fId, skyIrradiance, skyViewLut, skySampler);
   }
 
 void WorldView::setHairWeatherWetness(const Wetness::State& state, bool instantOverride, float sunY) {

@@ -49,8 +49,13 @@ layout(location = 0) out vec3 outNormal;     // world hairstyle surface normal
 layout(location = 1) out vec3 outTangent;    // world strand direction, root to tip
 layout(location = 2) out vec4 outStrand;     // x: tint (0..255), y: cover (0..1), z: vis (0..1), w: raw randId (0..1)
 layout(location = 3) out vec4 outParams;     // x: roughness, y: wetness, z: debugMode, w: stride
+#if defined(HAIR_OIT)
+layout(location = 4) out vec4      outWorldRelZ; // xyz: worldPos (cm), w: relDistM (distM - headDistM)
+layout(location = 5) flat out uint outInstId;
+#else
 layout(location = 4) out vec3 outPrevStatic;
 layout(location = 5) out vec3 outPrevDelta;
+#endif
 layout(location = 6) out vec4 outAa;         // x: filtered randId, y: attachMode (0|1|2), z: cross (-1..1), w: tipWeight (0..1)
 
 out gl_PerVertex {
@@ -126,8 +131,10 @@ void main() {
       localPos     += delta;
       localPosPrev += deltaPrev;
 
-      // Wet clumping: pull mobile points gently toward primary guide axis (spec section 4.4).
-      const float wetClump = clamp(hi.bboxCenterWet.w, 0.0, 1.0) * 0.35 * pt.tipWeight;
+      // Wet clumping: pull ONLY mobile (non-scalp-pinned) points toward primary guide axis so wet crown hair
+      // never cuts along a straight chord inside the convex skull dome.
+      const float mobile   = clamp((1.0 - guideRest[idx0].w) * 2.5, 0.0, 1.0);
+      const float wetClump = clamp(hi.bboxCenterWet.w, 0.0, 1.0) * 0.35 * pt.tipWeight * mobile;
       if(wetClump > 0.001) {
         localPos     = mix(localPos,     c0, wetClump);
         localPosPrev = mix(localPosPrev, guideState[2u * totalGPts + idx0].xyz, wetClump);
@@ -158,20 +165,20 @@ void main() {
   const vec3  eyeV  = toEye / dist;
 
   // Ribbon is never thinner than 1 pixel on screen; actual hair share becomes hashed-alpha coverage.
-  // Root/tip width taper and soft root emergence eliminate blunt "broom-bristle" stumps at the hairline.
+  // Root/tip width taper and tight follicle emergence eliminate blunt stumps without thinning the forehead hairline.
   const uint  kind      = (push.strideAndEffK >> 16u) & 0xFFu;
   const bool  isStubble = (kind == 4u);
-  const float rootW     = isStubble ? mix(0.85, 1.0, smoothstep(0.0, 0.35, pt.tipWeight))
-                                    : mix(0.68, 1.0, smoothstep(0.0, 0.09, pt.tipWeight));
-  const float tipW      = mix(1.0, 0.42, smoothstep(0.72, 1.0, pt.tipWeight));
+  const float rootW     = isStubble ? mix(0.88, 1.0, smoothstep(0.0, 0.25, pt.tipWeight))
+                                    : mix(0.94, 1.0, smoothstep(0.0, 0.025, pt.tipWeight));
+  const float tipW      = mix(1.0, 0.45, smoothstep(0.76, 1.0, pt.tipWeight));
   const float py        = abs(scene.project[1][1]);
   const float pxWorld   = (py > 1e-5) ? (2.0 * dist * scene.screenResInv.y / py) : 0.05;
   const float hairW     = 2.0 * pt.halfWidth * push.wider * scale * rootW * tipW;
   // Compensate for the cylindrical cross-section coverage integral (~0.84) so hair never looks thinner/balder.
   const float drawnW    = max(hairW * 1.15, pxWorld * 1.08);
-  const float rootAlpha = isStubble ? mix(0.78, 1.0, smoothstep(0.0, 0.35, pt.tipWeight))
-                                    : mix(0.38, 1.0, smoothstep(0.0, 0.10, pt.tipWeight));
-  const float tipAlpha  = mix(1.0, 0.48, smoothstep(0.84, 1.0, pt.tipWeight));
+  const float rootAlpha = isStubble ? mix(0.82, 1.0, smoothstep(0.0, 0.25, pt.tipWeight))
+                                    : mix(0.92, 1.0, smoothstep(0.0, 0.018, pt.tipWeight));
+  const float tipAlpha  = mix(1.0, 0.68, smoothstep(0.88, 1.0, pt.tipWeight));
   const float cover     = clamp((hairW * 1.18) / drawnW, 0.0, 1.0) * push.fadeAlpha * rootAlpha * tipAlpha;
 
   vec3  across    = cross(wTan, eyeV);
@@ -187,6 +194,10 @@ void main() {
   const vec4 clip     = scene.viewProject * vec4(finalPos, 1.0);
   gl_Position = clip;
 
+#if defined(HAIR_OIT)
+  outWorldRelZ = vec4(finalPos, dist * 0.01 - hi.params.z);
+  outInstId    = push.instanceId;
+#else
   if(scene.motionVectors != 0u) {
     const vec3 prevPos = prevWPos + offset;
     outPrevStatic = (scene.reprojectClip * clip).xyw;
@@ -195,6 +206,7 @@ void main() {
     outPrevStatic = vec3(0.0, 0.0, 1.0);
     outPrevDelta  = vec3(0.0);
     }
+#endif
 
   const float wetness    = hi.bboxCenterWet.w;
   const float baseR      = hi.params.y > 0.0 ? hi.params.y : 0.40;
@@ -211,6 +223,10 @@ void main() {
   outNormal  = shadeNorm;
   outTangent = wTan;
   outStrand  = vec4(pt.tint, cover, pt.vis, randId);
+#if defined(HAIR_OIT)
+  outParams  = vec4(effR, wetness, hi.params.x, float(stride) + float(kind) * 16.0);
+#else
   outParams  = vec4(effR, wetness, hi.params.x, float(stride));
+#endif
   outAa      = vec4(effRandId, float(attachMode), side, pt.tipWeight);
   }

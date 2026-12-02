@@ -49,7 +49,7 @@ void main() {
   vec3 color = textureLod(rampTex, vec2(uRamp, 0.5), 0.0).rgb;
 
   // Subtle natural root-to-tip melanin/scalp grounding so hairline blends organically into forehead skin.
-  color *= mix(0.78, 1.0, smoothstep(0.0, 0.22, inAa.w));
+  color *= mix(0.84, 1.0, smoothstep(0.0, 0.12, inAa.w));
 
   // Wet hair darkening in sRGB G-buffer encoding (matches wetPorousAlbedo curve).
   const float wetness = clamp(inParams.y, 0.0, 1.0);

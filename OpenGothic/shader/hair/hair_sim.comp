@@ -140,6 +140,13 @@ void main() {
 
     // 1. Verlet integration + relative aerodynamic wind drag + XPBD local shape constraint
     for(uint j = 1u; j < k; ++j) {
+      // Scalp-pinned points (stiff >= 0.99, e.g. crown hair ahead of a ponytail tie) stay strictly anchored
+      // so gravity/wind never sinks crown hair inside the skull mesh.
+      if(stiff[j] >= 0.99) {
+        p[j]     = rest[j];
+        pPrev[j] = rest[j];
+        continue;
+        }
       const vec3  vel     = (p[j] - pPrev[j]) * subVelKeep;
       const vec3  velCmS  = vel * invSubDt;
       const float flutter = 0.85 + 0.25 * sin(tStep * 3.1 + float(gid) * 1.618034 + float(j) * 0.45);
@@ -158,6 +165,8 @@ void main() {
 
     // 2. Analytical capsule collisions (with velocity sliding)
     for(uint j = 1u; j < k; ++j) {
+      if(stiff[j] >= 0.99)
+        continue;
       for(uint c = 0u; c < capCount; ++c)
         p[j] = projectOutsideCapsule(p[j], pPrev[j], sim.capsules[c], true);
       }
@@ -166,6 +175,11 @@ void main() {
     p[0]     = rest[0];
     pPrev[0] = rest[0];
     for(uint j = 1u; j < k; ++j) {
+      if(stiff[j] >= 0.99) {
+        p[j]     = rest[j];
+        pPrev[j] = rest[j];
+        continue;
+        }
       const vec3  dir = p[j] - p[j - 1u];
       const float d   = length(dir);
       if(d > 1e-5 && restLen[j] > 1e-5) {

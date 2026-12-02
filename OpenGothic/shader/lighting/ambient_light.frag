@@ -105,23 +105,25 @@ void main() {
   const vec4 ormG = texelFetch(gbufOrm, fragCoord, 0);
   const vec4 orm  = gbufOrmMaterial(ormG, diff4.a);
   if(orm.a>0.5 && isGBufHair(diff4.a)) {
-    // Hair cards and GRM2 strands: chromatic Dual-Scattering self-shadowing keeps shadowed hair warm & rich
-    // (like Cycles) instead of dark gray cracks; wet GRM2 hair adds grazing water-film sky sheen.
+    // Hair cards and GRM2 strands: chromatic Dual-Scattering self-shadowing keeps shadowed hair rich and deep
+    // instead of chalky clay; subtle keratin sky sheen on dry hair (IOR 1.55) + crisp water-film sheen when wet.
     const vec3  sky   = skyIrradiance(norm);
     const vec3  ms    = hairMultiScatterTint(linear, orm.r);
     color = linear * (scene.ambient + sky*0.8 + (norm.y*0.25+0.75) * NightAmbient * Fd_Lambert) * ms;
-    const float wetR  = hairDecodeRoughness(orm.a);
-    const float wetH  = hairWetHint(wetR);
-    if(wetH > 0.001) {
-      const float z        = texelFetch(gbufferDepth, fragCoord, 0).r;
-      const vec4  pos      = scene.viewProjectInv * vec4(uv*2.0 - 1.0, z, 1.0);
-      const vec3  view     = normalize(scene.camPos - pos.xyz/pos.w);
-      const float noV      = max(dot(norm, view), 0.0);
-      const vec3  refl     = reflect(-view, norm);
-      const vec3  sharpSky = textureSkyLUT(skyViewLut, vec3(0,RPlanet,0), refl, scene.sunDir) * scene.GSunIntensity;
-      const vec3  wetEnv   = mix(sharpSky, sky, wetR*wetR);
-      color += wetEnv * materialEnvBrdf(vec3(0.032), wetR, noV) * (wetH * 0.65 * hairShade(orm.r));
-      }
+    const float hairR = hairDecodeRoughness(orm.a);
+    const float wetH  = hairWetHint(hairR);
+    const float rOcc  = mix(0.12, 1.0, orm.r * orm.r);
+    const float z     = texelFetch(gbufferDepth, fragCoord, 0).r;
+    const vec4  pos   = scene.viewProjectInv * vec4(uv*2.0 - 1.0, z, 1.0);
+    const vec3  view  = normalize(scene.camPos - pos.xyz/pos.w);
+    const float noV   = max(dot(norm, view), 0.0);
+    const vec3  refl  = reflect(-view, norm);
+    const float dryR  = clamp(hairR * 1.15, 0.36, 0.72);
+    const float envR  = mix(dryR, hairR, wetH);
+    const vec3  sharpSky = textureSkyLUT(skyViewLut, vec3(0,RPlanet,0), refl, scene.sunDir) * scene.GSunIntensity;
+    const vec3  envCol   = mix(sharpSky, sky, envR*envR);
+    const float envGain  = mix(0.24 * rOcc, 0.65 * hairShade(orm.r), wetH);
+    color += envCol * materialEnvBrdf(vec3(mix(0.042, 0.032, wetH)), envR, noV) * envGain;
     } else
   if(orm.a>0.5 && isGBufEye(diff4.a)) {
     // An eyeball (eye_brdf.glsl): the lids' shade takes all of the ambient light and of the sky's reflection - a

@@ -212,6 +212,7 @@ class Renderer final {
     void drawMotionBlur   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview,
                            const Tempest::Texture2d& srcHdr, float rcasSharpness);
     void drawSkinSss      (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
+    void drawHairOit      (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview, uint8_t fId);
     void drawWetSurfaces  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     const Tempest::Attachment& activeGbufDiffuse() const {
       return wet.activeThisFrame ? wet.diffuse : (worldDecals.activeThisFrame() ? worldDecals.outDiffuse() : gbufDiffuse);
@@ -656,6 +657,10 @@ class Renderer final {
       float                     strength        = 1.f;
       bool                      activeThisFrame = false;
       } sss;
+
+    struct {
+      Tempest::Attachment       accum, tau; // lazy-allocated only when OIT hair draws exist (0 VRAM otherwise)
+      } hairOit;
 
     struct {
       Tempest::Attachment       diffuse, normal, orm; // lazy-allocated only when wet (0 VRAM when dry)

@@ -271,7 +271,7 @@ vec3 hairMultiScatterTint(vec3 linearAlbedo, float reach) {
   const float r      = clamp(reach, 0.0, 1.0);
   const float luma   = max(dot(linearAlbedo, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
   const vec3  chroma = clamp(linearAlbedo / luma, vec3(0.35), vec3(1.65));
-  const vec3  deep   = clamp(0.30 * mix(vec3(1.0), chroma, 0.65), vec3(0.18), vec3(0.50));
+  const vec3  deep   = clamp(0.22 * mix(vec3(1.0), chroma, 0.70), vec3(0.12), vec3(0.42));
   return mix(deep, vec3(1.0), r);
   }
 

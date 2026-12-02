@@ -5,13 +5,16 @@
 #include "hairphysics.h"
 #include "hairskin.h"
 #include "hairwetness.h"
+#include "graphics/lightgroup.h"
 #include "graphics/visualobjects.h"
 #include "resources.h"
 
+#include <Tempest/Attachment>
 #include <Tempest/CommandBuffer>
 #include <Tempest/Encoder>
 #include <Tempest/Matrix4x4>
 #include <Tempest/StorageBuffer>
+#include <Tempest/StorageImage>
 
 #include <cstdint>
 #include <functional>
@@ -88,8 +91,11 @@ class HairRenderer final {
       size_t wetInstances    = 0;
       };
 
-    HairRenderer(const SceneGlobals& scene, VisualObjects& visuals);
+    HairRenderer(const SceneGlobals& scene, VisualObjects& visuals, const LightGroup* lights = nullptr);
     ~HairRenderer();
+
+    static bool  oitEnabled();
+    bool         hasOitDraws() const;
 
     Item         add(const HairAsset* asset, const Tempest::Texture2d* rampOverride = nullptr);
     void         setWindOverride(const Tempest::Vec3& windMs);
@@ -99,6 +105,13 @@ class HairRenderer final {
     void         prepare(uint8_t fId);
     void         simulate(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     void         drawGBuffer(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, bool historyOwner);
+    void         drawOitAccum(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
+                              const Tempest::StorageImage& skyIrradiance,
+                              const Tempest::Attachment& skyViewLut,
+                              const Tempest::Sampler& skySampler);
+    static void  drawOitResolve(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                                const Tempest::Attachment& accum,
+                                const Tempest::Attachment& tau);
     void         drawShadow (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, uint8_t layer);
     bool         empty() const { return activeCount == 0; }
     const Stats& stats() const { return lastStats; }
@@ -110,7 +123,7 @@ class HairRenderer final {
       Tempest::Matrix4x4 currMat;
       Tempest::Matrix4x4 prevMat;
       Tempest::Vec4      bboxCenterWet; // xyz = bboxCenterCm, w = wetness
-      Tempest::Vec4      params;        // x = debugMode, y = baseRoughness
+      Tempest::Vec4      params;        // x = debugMode, y = baseRoughness, z = headDistM, w = localLightCount
       uint32_t           skinCurrOff   = InvalidSkinOffset;
       uint32_t           skinPrevOff   = InvalidSkinOffset;
       uint32_t           skinTriCount  = 0;
@@ -119,8 +132,10 @@ class HairRenderer final {
       uint32_t           totalGuidePts = 0;
       uint32_t           simTier       = HairPhysics::Tier2;
       uint32_t           guideFlags    = 0;
+      Tempest::Vec4      lightPosR[4];  // xyz = pos (cm), w = range (cm, <= 0 unused)
+      Tempest::Vec4      lightCol[4];   // rgb = color, w = 0
       };
-    static_assert(sizeof(InstanceGpu) == 192, "InstanceGpu must match HairInstanceGpu in hair_common.glsl");
+    static_assert(sizeof(InstanceGpu) == 320, "InstanceGpu must match HairInstanceGpu in hair_common.glsl");
 
     struct DrawPush final {
       uint32_t instanceId      = 0;
@@ -198,6 +213,8 @@ class HairRenderer final {
 
     const SceneGlobals&    scene;
     VisualObjects&         visuals;
+    const LightGroup*      lights = nullptr;
+    std::vector<LightGroup::Near> nearLightsBuf;
     std::vector<Slot>      slots;
     std::vector<uint32_t>  freeIds;
     size_t                 activeCount = 0;

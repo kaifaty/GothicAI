@@ -266,18 +266,20 @@ void main() {
 #if defined(MATERIAL_MAPS)
   if(orm.a>0.5 && isGBufHair(diff4.a)) {
     color *= hairMultiScatterTint(linear, orm.r);
-    const float wetR = hairDecodeRoughness(orm.a);
-    const float wetH = hairWetHint(wetR);
-    if(wetH > 0.001) {
-      const float noV        = max(dot(norm, viewDir), 0.0);
-      const vec3  reflection = reflect(-viewDir, norm);
-      const vec3  sharpSky   = textureSkyLUT(skyViewLut, vec3(0,RPlanet,0), reflection, scene.sunDir) * scene.GSunIntensity;
-      const float skyVis     = clamp(skyVisibilitySum, 0.0, 1.0);
-      const vec3  envBase    = probeReadIrradiance(probesLighting, 0, reflection);
-      const vec3  wetEnv     = mix(mix(envBase, sharpSky, skyVis * smoothstep(0.0, 0.15, reflection.y)),
-                                   colorSum.rgb, wetR*wetR);
-      color += wetEnv * materialEnvBrdf(vec3(0.032), wetR, noV) * (wetH * 0.65 * hairShade(orm.r) * ao);
-      }
+    const float hairR      = hairDecodeRoughness(orm.a);
+    const float wetH       = hairWetHint(hairR);
+    const float rOcc       = mix(0.12, 1.0, orm.r * orm.r);
+    const float noV        = max(dot(norm, viewDir), 0.0);
+    const vec3  reflection = reflect(-viewDir, norm);
+    const float dryR       = clamp(hairR * 1.15, 0.36, 0.72);
+    const float envR       = mix(dryR, hairR, wetH);
+    const vec3  sharpSky   = textureSkyLUT(skyViewLut, vec3(0,RPlanet,0), reflection, scene.sunDir) * scene.GSunIntensity;
+    const float skyVis     = clamp(skyVisibilitySum, 0.0, 1.0);
+    const vec3  envBase    = probeReadIrradiance(probesLighting, 0, reflection);
+    const vec3  envCol     = mix(mix(envBase, sharpSky, skyVis * smoothstep(0.0, 0.15, reflection.y)),
+                                 colorSum.rgb, envR*envR);
+    const float envGain    = mix(0.22 * rOcc, 0.65 * hairShade(orm.r), wetH) * ao;
+    color += envCol * materialEnvBrdf(vec3(mix(0.042, 0.032, wetH)), envR, noV) * envGain;
     } else
   if(ownMaterial && isGBufEye(diff4.a)) {
     // an eyeball (eye_brdf.glsl): the lids' shade takes the light of the probes and the sky's reflection in full
