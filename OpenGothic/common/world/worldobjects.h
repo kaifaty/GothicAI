@@ -27,6 +27,10 @@
 #include "animationlod.h"
 #include "mobreservations.h"
 #include "npcspatialtable.h"
+#include "simeventbus.h"
+#include "simscheduler.h"
+#include "statuseffects.h"
+#include "utils/deadlineheap.h"
 
 class Npc;
 class Item;
@@ -225,6 +229,12 @@ class WorldObjects final {
     void           emitPhysicsNoise(const PhysicsNoise& noise);
 
     void           resetPositionToTA();
+    WorldScheduler&           scheduler()       { return simScheduler; }
+    const WorldScheduler&     scheduler() const { return simScheduler; }
+    SimEventBus&              events()          { return eventBus; }
+    const SimEventBus&        events()    const { return eventBus; }
+    StatusEffectSystem&       statuses()        { return statusEffects; }
+    const StatusEffectSystem& statuses()  const { return statusEffects; }
 
   private:
     friend class World;
@@ -240,7 +250,8 @@ class WorldObjects final {
     bool tryFarFight(Npc& npc);
     void holdFarFighter(Npc& npc, Npc& target, uint64_t due);
     void strikeFar(Npc& npc, uint64_t due);
-    std::multimap<uint64_t,Npc*> farStrikes;
+    IndexedDeadlineHeap<uint64_t,Npc*,uint64_t> farStrikes;
+    uint64_t                                    farStrikeSeq = 1;
     std::optional<AnimationLod::View> farFightView;
     Tempest::Vec3 farFightHero;
     struct FarIdleState;
@@ -408,6 +419,13 @@ class WorldObjects final {
     PlacedCensusLoad                  placedCensus;
     size_t                            placedCreatedThisFrame = 0;
     std::list<MobStates>               routines;
+    gtime                              nextMobRoutineAt    = gtime(0,0);
+    gtime                              lastMobRoutineCheck = gtime(0,0);
+    bool                               mobRoutinesDirty    = true;
+    void                               tickMobRoutines();
+    SimEventBus                        eventBus;
+    WorldScheduler                     simScheduler;
+    StatusEffectSystem                 statusEffects{simScheduler, eventBus};
 
     std::list<Bullet>                  bullets;
     std::vector<EffectState>           effects;
@@ -453,8 +471,8 @@ class WorldObjects final {
     void                              releaseSocietyWalks();
     NpcWalkCursor::Epoch              walkEpoch;
     uint64_t                          walkTick = 0;
-    std::set<std::pair<uint64_t,Npc*>> walkEnds;
-    std::set<std::pair<gtime,Npc*>>    walkWorldEnds;
+    IndexedDeadlineHeap<uint64_t,Npc*,uintptr_t> walkEnds;
+    IndexedDeadlineHeap<gtime,Npc*,uintptr_t>    walkWorldEnds;
     std::optional<AnimationLod::View>  societyWalkView;
     uint64_t                          simTickClock = 0; // the sum of the dt the loop handed out (not dtPlayer)
     void                              updateNpcPolicies(const Npc* player, const Tempest::Vec3& position);

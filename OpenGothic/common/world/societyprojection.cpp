@@ -531,7 +531,10 @@ void SocietyProjection::schedule(uint32_t actor, uint64_t now) {
     next = std::min(next,prepare);
     }
   record.stepAt = std::max(next,now+1);
-  deadlines.emplace(record.stepAt,actor);
+  if(record.stepHandle!=IndexedDeadlineHeap<uint64_t,uint32_t,uint32_t>::InvalidHandle)
+    deadlines.update(record.stepHandle,record.stepAt);
+  else
+    record.stepHandle = deadlines.push(record.stepAt,actor,actor);
   }
 
 void SocietyProjection::sleep(World& world, Npc& npc) {
@@ -541,8 +544,9 @@ void SocietyProjection::sleep(World& world, Npc& npc) {
   record.npc = &npc;
   record.entered = world.wobj.simTickClock;
   record.poseClock = world.wobj.npcAnimationClock;
+  record.stepHandle = IndexedDeadlineHeap<uint64_t,uint32_t,uint32_t>::InvalidHandle;
   record.routineAt = std::min(npc.aiState.eTime.toInt(),npc.activityEvents.deadline.toInt());
-  routineDeadlines.emplace(record.routineAt,actor);
+  record.routineHandle = routineDeadlines.push(record.routineAt,actor,actor);
   npc.societySleeping = true;
   npc.societyPoseSuspended = !npc.societyGestureNeedsPose(poseLead);
   world.wobj.updateSocietyDispatch(npc);
@@ -597,9 +601,10 @@ void SocietyProjection::wake(World& world, Npc& npc) {
   world.wobj.updateSocietyDispatch(npc);
   if(record.committed)
     heldGroup.push_back({actor,heldPoints[actor]});
-  if(record.stepAt!=0)
-    deadlines.erase({record.stepAt,actor});
-  routineDeadlines.erase({record.routineAt,actor});
+  if(record.stepHandle!=IndexedDeadlineHeap<uint64_t,uint32_t,uint32_t>::InvalidHandle)
+    deadlines.erase(record.stepHandle);
+  if(record.routineHandle!=IndexedDeadlineHeap<int64_t,uint32_t,uint32_t>::InvalidHandle)
+    routineDeadlines.erase(record.routineHandle);
   auto cell = cells.find(record.cell);
   if(cell!=cells.end()) {
     std::erase(cell->second.actors,actor);
@@ -628,20 +633,19 @@ void SocietyProjection::runDeadlines(World& world, uint64_t dt) {
     poseLead = lead;
     for(uint32_t actor=0; actor<sleeping.size(); ++actor) {
       auto& record = sleeping[actor];
-      if(record.npc!=nullptr && record.stepAt!=0) {
-        deadlines.erase({record.stepAt,actor});
+      if(record.npc!=nullptr && record.stepHandle!=IndexedDeadlineHeap<uint64_t,uint32_t,uint32_t>::InvalidHandle) {
         record.stepAt = now;
-        deadlines.emplace(now,actor);
+        deadlines.update(record.stepHandle,now);
         }
       }
     }
-  while(!routineDeadlines.empty() && routineDeadlines.begin()->first<=gameNow)
-    wake(world,*sleeping[routineDeadlines.begin()->second].npc);
-  while(!deadlines.empty() && deadlines.begin()->first<=now) {
-    const auto actor = deadlines.begin()->second;
-    deadlines.erase(deadlines.begin());
+  while(!routineDeadlines.empty() && routineDeadlines.topTime()<=gameNow)
+    wake(world,*sleeping[routineDeadlines.top().payload].npc);
+  while(!deadlines.empty() && deadlines.topTime()<=now) {
+    const auto actor = deadlines.pop().payload;
     auto& record = sleeping[actor];
     record.stepAt = 0;
+    record.stepHandle = IndexedDeadlineHeap<uint64_t,uint32_t,uint32_t>::InvalidHandle;
     auto& npc = *record.npc;
     if(npc.societyPoseSuspended && npc.societyGestureNeedsPose(poseLead))
       resumePose(world,npc);

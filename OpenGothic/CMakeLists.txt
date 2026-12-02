@@ -441,6 +441,15 @@ if(UNIX)
   add_executable(gothic-anim-tail-test EXCLUDE_FROM_ALL tests/anim_tail_test.cpp common/world/animationtail.cpp)
   target_include_directories(gothic-anim-tail-test PRIVATE common)
   target_compile_options(gothic-anim-tail-test PRIVATE -Wall -Wconversion -Werror)
+  # IndexedDeadlineHeap + WorldScheduler parity & 100k/1M scale benchmark; no game data.
+  add_executable(gothic-scheduler-contract EXCLUDE_FROM_ALL tests/scheduler_contract.cpp common/world/simscheduler.cpp)
+  target_include_directories(gothic-scheduler-contract PRIVATE common)
+  target_compile_options(gothic-scheduler-contract PRIVATE -Wall -Wconversion -Werror)
+  # SimEventBus + sparse StatusEffectSystem contract & 100k-NPC scale test; no game data.
+  add_executable(gothic-mechanics-contract EXCLUDE_FROM_ALL tests/mechanics_contract.cpp
+    common/world/simscheduler.cpp common/world/simeventbus.cpp common/world/statuseffects.cpp)
+  target_include_directories(gothic-mechanics-contract PRIVATE common)
+  target_compile_options(gothic-mechanics-contract PRIVATE -Wall -Wconversion -Werror)
   if(OPENGOTHIC_ENABLE_FRAME_PROFILE)
     # Standalone recorder capacity and late-callback checks; no engine or game data.
     add_executable(gothic-frame-profile-test EXCLUDE_FROM_ALL tests/frame_profile_test.cpp common/frameprofile.cpp)

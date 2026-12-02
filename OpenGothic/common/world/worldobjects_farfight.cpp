@@ -146,7 +146,7 @@ void WorldObjects::holdFarFighter(Npc& npc, Npc& target, uint64_t due) {
   npc.physic.suspendBody();
   npc.farOpponent=&target;
   ++target.farAttackers;
-  npc.farStrikeSlot=farStrikes.emplace(due,&npc);
+  npc.farStrikeHandle=farStrikes.push(due,&npc,farStrikeSeq++);
   simTiers.farFighters=farStrikes.size();
   noteNpcCellChange(npc);
   noteNpcCombat(npc);
@@ -178,7 +178,8 @@ void WorldObjects::stopFarFight(Npc& root, std::vector<Npc*>* woken) {
     Npc* cur=queue[head];
     if(cur->farOpponent) {
       Npc* target=cur->farOpponent;
-      farStrikes.erase(cur->farStrikeSlot);
+      farStrikes.erase(cur->farStrikeHandle);
+      cur->farStrikeHandle=IndexedDeadlineHeap<uint64_t,Npc*,uint64_t>::InvalidHandle;
       cur->farOpponent=nullptr;
       if(target->farAttackers>0)
         --target->farAttackers;
@@ -194,12 +195,18 @@ void WorldObjects::stopFarFight(Npc& root, std::vector<Npc*>* woken) {
         queue.push_back(target);
       }
     if(cur->farAttackers>0) {
-      std::vector<Npc*> attackers;
-      for(const auto& [due,f]:farStrikes)
-        if(f->farOpponent==cur)
-          attackers.push_back(f);
-      for(Npc* att:attackers)
-        queue.push_back(att);
+      struct Att { uint64_t due, tie; Npc* npc; };
+      std::vector<Att> attackers;
+      for(const auto& e:farStrikes.entries())
+        if(e.payload->farOpponent==cur)
+          attackers.push_back({e.due,e.tie,e.payload});
+      if(attackers.size()>1) {
+        std::sort(attackers.begin(),attackers.end(),[](const Att& a,const Att& b){
+          return a.due!=b.due ? a.due<b.due : a.tie<b.tie;
+          });
+        }
+      for(const auto& att:attackers)
+        queue.push_back(att.npc);
       }
     }
   simTiers.farFighters=farStrikes.size();
@@ -210,7 +217,7 @@ void WorldObjects::updateFarFightInterest() {
   const auto* hero=owner.player();
   if(!hero || !makeAnimationLodView(view)) {
     while(!farStrikes.empty())
-      stopFarFight(*farStrikes.begin()->second);
+      stopFarFight(*farStrikes.top().payload);
     farFightView.reset();
     return;
     }
@@ -218,14 +225,22 @@ void WorldObjects::updateFarFightInterest() {
     return;
   farFightView=view;
   farFightHero=hero->position();
-  std::vector<Npc*> wake;
-  for(const auto& [due,npc]:farStrikes)
+  struct Wake { uint64_t due, tie; Npc* npc; };
+  std::vector<Wake> wake;
+  for(const auto& e:farStrikes.entries()) {
+    Npc* npc = e.payload;
     if(!farFightOutside(*npc) || (npc->farOpponent && !farFightOutside(*npc->farOpponent)))
-      wake.push_back(npc);
+      wake.push_back({e.due,e.tie,npc});
+    }
+  if(wake.size()>1) {
+    std::sort(wake.begin(),wake.end(),[](const Wake& a,const Wake& b){
+      return a.due!=b.due ? a.due<b.due : a.tie<b.tie;
+      });
+    }
   std::vector<Npc*> woken;
-  for(auto* npc:wake)
-    if(npc->farOpponent)
-      stopFarFight(*npc,&woken);
+  for(const auto& item:wake)
+    if(item.npc->farOpponent)
+      stopFarFight(*item.npc,&woken);
   for(auto* npc:woken)
     npc->updateAnimation(0,true);
   }
@@ -285,9 +300,7 @@ void WorldObjects::strikeFar(Npc& npc, uint64_t due) {
       npc.implSetPosition(floor.v,true);
       npc.farFightApplying=false;
       noteNpcCellChange(npc);
-      auto node=farStrikes.extract(npc.farStrikeSlot);
-      node.key()=due+stepMs;
-      npc.farStrikeSlot=farStrikes.insert(std::move(node));
+      farStrikes.update(npc.farStrikeHandle,due+stepMs,farStrikeSeq++);
       return;
       }
     }
@@ -340,9 +353,7 @@ void WorldObjects::strikeFar(Npc& npc, uint64_t due) {
   if(!npc.farOpponent)
     return;
   ++simTiers.farStrikes;
-  auto node=farStrikes.extract(npc.farStrikeSlot);
-  node.key()=due+interval(npc);
-  npc.farStrikeSlot=farStrikes.insert(std::move(node));
+  farStrikes.update(npc.farStrikeHandle,due+interval(npc),farStrikeSeq++);
   if(!hit)
     return;
   target->applyFarCombatHit(npc,damage,mask,spell,isSpell,isRanged,missile ? -1 : roll(100),
@@ -354,7 +365,7 @@ void WorldObjects::tickFarFights(bool frozen) {
     return;
   if(frozen || (npcCombat.empty() && farStrikes.empty())) {
     while(!farStrikes.empty())
-      stopFarFight(*farStrikes.begin()->second);
+      stopFarFight(*farStrikes.top().payload);
     farFightView.reset();
     return;
     }
@@ -363,9 +374,9 @@ void WorldObjects::tickFarFights(bool frozen) {
   const auto begin=profile ? Clock::now() : Clock::time_point{};
   updateFarFightInterest();
   const auto now=owner.tickCount();
-  while(!farStrikes.empty() && farStrikes.begin()->first<=now) {
-    auto [due,npc]=*farStrikes.begin();
-    strikeFar(*npc,due);
+  while(!farStrikes.empty() && farStrikes.topTime()<=now) {
+    const auto top=farStrikes.top();
+    strikeFar(*top.payload,top.due);
     }
   if(profile)
     simTiers.farFightMs+=std::chrono::duration<double,std::milli>(Clock::now()-begin).count();
@@ -375,9 +386,15 @@ void WorldObjects::saveFarFights(Serialize& out) {
   if(farStrikes.empty())
     return;
   out.setEntry("worlds/",out.worldName(),"/far-strikes");
-  out.write(uint16_t(3),uint32_t(farStrikes.size()));
-  for(auto [due,npc]:farStrikes)
-    out.write(npc,npc->farOpponent,due>owner.tickCount() ? due-owner.tickCount() : uint64_t(0),npc->farFightRandom);
+  auto ordered=farStrikes.entries();
+  std::sort(ordered.begin(),ordered.end(),[](const auto& a,const auto& b){
+    return a.due!=b.due ? a.due<b.due : a.tie<b.tie;
+    });
+  out.write(uint16_t(3),uint32_t(ordered.size()));
+  for(const auto& e:ordered) {
+    Npc* npc=e.payload;
+    out.write(npc,npc->farOpponent,e.due>owner.tickCount() ? e.due-owner.tickCount() : uint64_t(0),npc->farFightRandom);
+    }
   }
 
 void WorldObjects::loadFarFights(Serialize& in) {
@@ -408,8 +425,8 @@ void WorldObjects::loadFarFights(Serialize& in) {
     holdFarFighter(*npc,*target,std::max<uint64_t>(1,owner.tickCount()+due));
     }
   if(version==2) {
-    for(const auto& [due,npc]:farStrikes)
-      if(!npc->farOpponent || npc->farOpponent->farOpponent!=npc)
+    for(const auto& e:farStrikes.entries())
+      if(!e.payload->farOpponent || e.payload->farOpponent->farOpponent!=e.payload)
         throw std::runtime_error("Missing far fight opponent");
     }
   }

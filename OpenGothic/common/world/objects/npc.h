@@ -188,6 +188,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void       setSimTierOverride(std::optional<NpcSimTier> t);
     auto       simTierOverride() const -> std::optional<NpcSimTier> { return simTierOverrideValue; }
 
+    bool       hasStatusEffects() const noexcept { return hasStatusEffectsFlag; }
+    void       setHasStatusEffects(bool hasAny) noexcept { hasStatusEffectsFlag = hasAny; }
     bool       isPlayer() const;
     void       setWalkMode(WalkBit m);
     WalkBit    walkMode() const;
@@ -1280,10 +1282,11 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     uint16_t                       farAttackers = 0;      // Active far-fight queue entries targeting this NPC.
     bool                           farFightApplying = false;
     uint32_t                       farFightRandom = 0;
-    std::multimap<uint64_t,Npc*>::iterator farStrikeSlot;
+    uint32_t                       farStrikeHandle = ~uint32_t(0);
     bool                           societyWalkOwnedValue = false, societyWalkApplying = false;
     std::unique_ptr<NpcWalkCursor> walkInterval;
-    gtime                          walkWorldDeadline = gtime::endOfTime();
+    uint32_t                       walkEndHandle = ~uint32_t(0);
+    uint32_t                       walkWorldEndHandle = ~uint32_t(0);
     uint64_t                       societyWalkPoseClock = 0;
     uint32_t                       societyDispatchIndex = uint32_t(-1);
     std::atomic<bool>              npcCellChangePending{false};
@@ -1296,6 +1299,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                           inNpcNearMembers = false;
     bool                           inActiveRagdolls = false;
     bool                           inActiveMeleeWindows = false;
+    bool                           hasStatusEffectsFlag = false;
     int32_t                        npcCellKeyX = 0, npcCellKeyZ = 0;
     Tempest::Vec3                  npcCellPosition{};
     std::optional<NpcSimTier>      npcCellTierOverride;

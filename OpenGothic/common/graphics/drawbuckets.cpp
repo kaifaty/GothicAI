@@ -670,6 +670,10 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
       }
     if(i.mat.alpha==Material::Water)
       bx.flags |= BK_WATER;
+    if(i.mat.isWaterfallBody())
+      bx.flags |= BK_WATERFALL;
+    else if(i.mat.isWaterfallFoam())
+      bx.flags |= BK_WATERFALL_FOAM;
     if(i.staticMesh!=nullptr && i.boughPage==nullptr && (i.mat.alpha==Material::Solid || i.mat.alpha==Material::AlphaTest) &&
        (bx.flags & (BK_MORPH|BK_STRAND|BK_GRASS|BK_VERGE|BK_TRACK))==0 && FoliageTree::isTree(i.mat.foliage)) {
       const auto bounds = i.staticMesh->treeHiZBounds();

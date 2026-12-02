@@ -1070,6 +1070,8 @@ Tempest::Vec3 MoveAlgo::animMoveSpeed(uint64_t dt) const {
   auto dp = npc.animMoveSpeed(dt);
   if(dp==Tempest::Vec3())
     return dp;
+  if(npc.hasStatusEffects())
+    dp *= npc.world().statuses().modifiers(&npc).moveSpeedScale;
   Tempest::Vec3 ret;
   applyRotation(ret,dp);
   return ret;

@@ -22,6 +22,9 @@
 #if defined(WATER)
 #include "water/water_shore.glsl"
 #endif
+#if defined(FORWARD) && (MESH_TYPE!=T_PFX)
+#include "water/waterfall.glsl"
+#endif
 #include "lighting/shadow_sampling.glsl"
 #include "lighting/tonemapping.glsl"
 #include "lighting/material_brdf.glsl"
@@ -872,6 +875,30 @@ float reactiveWeight() {
 
 #if defined(FORWARD)
 void mainForward(vec4 t) {
+#if (MESH_TYPE!=T_PFX)
+  if((scene.viewFlags2 & VF2_WATERFALLS) != 0u) {
+    const uint bFlags = bucket[bucketId].flags;
+    if((bFlags & (BK_WATERFALL | BK_WATERFALL_FOAM)) != 0u) {
+      const float shadow = sunShadow(shInp.pos, normalize(shInp.normal));
+      const vec4  fog    = fogOwnDepth();
+      float react = 0.70;
+      if((bFlags & BK_WATERFALL) != 0u) {
+        outColor = evalWaterfallCurtain(t, shInp.pos, shInp.normal, shInp.uv, shadow, fog, react);
+        } else {
+#if defined(FLAT_NORMAL)
+        const bool isDecal = false;
+#else
+        const bool isDecal = true;
+#endif
+        outColor = evalWaterfallFoam(t, shInp.pos, shInp.normal, shInp.uv, shadow, fog, isDecal, react);
+        }
+#if defined(TAA_REACTIVE)
+      outReactive = vec4(react, 0, 0, outColor.a);
+#endif
+      return;
+      }
+    }
+#endif
   vec3  color = t.rgb;
   float alpha = t.a;
 
@@ -1141,7 +1168,9 @@ void mainWater(vec4 t) {
     }
 
   const bool  shoreOn = ((scene.viewFlags2 & VF2_WATER_SHORE) != 0u) && (turbidity <= 0.0) && (scene.underWater == 0);
+  const bool  wfOn    = ((scene.viewFlags2 & VF2_WATERFALLS)  != 0u) && (turbidity <= 0.0) && (scene.underWater == 0);
   const float shadow  = scene.underWater==0 ? sunShadow(shInp.pos, normalize(shInp.normal)) : 0.0;
+  const float camDist = length(shInp.pos - scene.camPos);
 
   if(shoreOn) {
     // Calm Gerstner wave ripples smoothly as water shoals right against the shoreline.
@@ -1154,9 +1183,16 @@ void mainWater(vec4 t) {
     const float sgn   = wx.normal.y < 0.0 ? -1.0 : 1.0;
     wx.normal = normalize(mix(vec3(0.0, sgn, 0.0), wx.normal, mix(0.25, 1.0, calm)));
     }
+  if(wfOn) {
+    // Radiating turbulent plunge waves shatter mirror-still reflections near waterfall impact pools.
+    evalWaterfallPlungeWaves(shInp.pos, camDist, minLength, wx.normal);
+    }
 
   float reflMask = 1.0;
   outColor = waterShading(t, wx.normal, shadow, minLength, waveAmp, shoreOn, reflMask);
+  if(wfOn) {
+    applyWaterfallPlungeFoam(shInp.pos, wx.normal, camDist, minLength, shadow, outColor.rgb, reflMask);
+    }
   if(turbidity>0.0) {
     // Water in a pot clouded with ash and fat, or a stew: the material's colour, lit like a surface, over the clear water.
     // With a depth (cm) the cloud thickens with the liquid it is seen through (Beer-Lambert): a stew is clearer at the wall.
@@ -1176,7 +1212,7 @@ void mainWater(vec4 t) {
     const vec3 spec = materialSpecular(n, view, scene.sunDir, vec3(WaterF0), turbidity>0.0 ? PotWaterRoughness : WaterRoughness);
     outColor.rgb += spec * scene.sunColor * max(dot(n, scene.sunDir), 0.0) * shadow * scene.exposure * reflMask;
     }
-  outDiffuse.rgb = shoreOn ? vec3(reflMask, t.gb) : t.rgb;
+  outDiffuse.rgb = (shoreOn || wfOn) ? vec3(reflMask, t.gb) : t.rgb;
   outDiffuse.a   = encodeHintBits();
   outNormal      = encodeNormal(wx.normal);
   }

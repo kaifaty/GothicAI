@@ -304,6 +304,19 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
   vec3 pos  = obj.mat*vec4(v.pos,1.0) + dpos;
 #else
   vec3 pos  = v.pos;
+#if (MESH_TYPE==T_LANDSCAPE) && defined(FORWARD)
+  if((scene.viewFlags2 & VF2_WATERFALLS)!=0u && (bucket[bucketId].flags & BK_WATERFALL)!=0u) {
+    const float tW   = float(scene.tickCount32 % 3600000u) * 0.001;
+    const float uS   = sin(clamp(v.uv.x, 0.0, 1.0) * M_PI);
+    const float vert = 1.0 - smoothstep(0.42, 0.85, abs(normal.y));
+    const float hLen = length(normal.xz);
+    const vec3  outN = (hLen > 0.05) ? vec3(-normal.x / hLen, 0.0, -normal.z / hLen) : vec3(0.0);
+    const float w1   = 0.5 + 0.5 * sin(pos.y * 0.017 + tW * 5.2 + (pos.x + pos.z) * 0.011);
+    const float w2   = 0.5 + 0.5 * sin(pos.y * 0.031 + tW * 7.8 - (pos.x - pos.z) * 0.016);
+    // Displace strictly OUTWARD (>= 0) so the water curtain swells with heavy surges and never sinks into cliff rock!
+    pos += outN * ((w1 * 11.0 + w2 * 5.0) * uS * vert);
+    }
+#endif
 #endif
 
 #if defined(MAT_UV)

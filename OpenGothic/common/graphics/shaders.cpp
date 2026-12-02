@@ -219,6 +219,29 @@ void Shaders::compileShaders() noexcept {
 
   underwaterT          = inWaterShader("underwater_t", false);
   underwaterS          = inWaterShader("underwater_s", true);
+  waterfallTexGen      = computeShader("waterfall_tex_gen.comp.sprv");
+  waterfallSim         = computeShader("waterfall_sim.comp.sprv");
+  if(opts.doRayQuery)
+    waterfallSimRt     = computeShader("waterfall_sim_rt.comp.sprv");
+  {
+    RenderState state;
+    state.setCullFaceMode(RenderState::CullMode::NoCull);
+    state.setZTestMode   (RenderState::ZTestMode::LEqual);
+    state.setZWriteEnabled(false);
+    state.setBlendSource  (RenderState::BlendMode::SrcAlpha);
+    state.setBlendDest    (RenderState::BlendMode::OneMinusSrcAlpha);
+    auto sh = GothicShader::get("waterfall_mist.vert.sprv");
+    auto vs = device.shader(sh.data, sh.len);
+    sh = GothicShader::get("waterfall_mist.frag.sprv");
+    auto fs = device.shader(sh.data, sh.len);
+    waterfallMist = device.pipeline(Triangles, state, vs, fs);
+
+    sh = GothicShader::get("waterfall_particles.vert.sprv");
+    auto pvs = device.shader(sh.data, sh.len);
+    sh = GothicShader::get("waterfall_particles.frag.sprv");
+    auto pfs = device.shader(sh.data, sh.len);
+    waterfallParticles = device.pipeline(Triangles, state, pvs, pfs);
+  }
   waterReflection      = reflectionShader("water_reflection.frag.sprv",       opts.doMeshShading, false);
   waterReflectionSSR   = reflectionShader("water_reflection_ssr.frag.sprv",   opts.doMeshShading, false);
   waterReflectionTaa   = reflectionShader("water_reflection_taa.frag.sprv",   opts.doMeshShading, false);
@@ -656,12 +679,15 @@ const RenderPipeline* Shaders::materialPipeline(const Material& mat, DrawCommand
   // materials.json "two_sided": an object's mesh without culling in every pass, the same shaders. The world mesh,
   // skins, morphs and particles are drawn as they were
   const bool twoSided = (mat.twoSided!=Material::TwoSided::Off && t==DrawCommands::Movable);
+  // Waterfall curtains write depth (with discard outside ragged edges) so Gothic's overlapping self-intersecting
+  // 2002 waterfall polygons never double-blend into diagonal shards and TAA reprojects at the waterfall's true depth.
+  const bool waterfallDepth = (alpha==Material::Transparent && mat.isWaterfallBody() && pt==T_Main);
 
   // the whole find-or-create under the lock: a concurrent caller must not see a half-built entry
   std::lock_guard<std::mutex> guard(pipelineSync);
   for(auto& i:materials) {
     if(i.alpha==alpha && i.type==t && i.pipelineType==pt && i.bindless==bl && i.trivial==trivial &&
-       i.twoSided==twoSided && i.bough==bough)
+       i.twoSided==twoSided && i.waterfallDepth==waterfallDepth && i.bough==bough)
       return &i.pipeline;
     }
 
@@ -700,7 +726,7 @@ const RenderPipeline* Shaders::materialPipeline(const Material& mat, DrawCommand
     case Material::Transparent:
       state.setBlendSource  (RenderState::BlendMode::SrcAlpha); // premultiply in shader
       state.setBlendDest    (RenderState::BlendMode::OneMinusSrcAlpha);
-      state.setZWriteEnabled(false);
+      state.setZWriteEnabled(waterfallDepth);
       break;
     case Material::AdditiveLight:
       state.setBlendSource  (RenderState::BlendMode::SrcAlpha);
@@ -856,9 +882,10 @@ const RenderPipeline* Shaders::materialPipeline(const Material& mat, DrawCommand
   b.type         = t;
   b.pipelineType = pt;
   b.bindless     = bl;
-  b.trivial      = trivial;
-  b.twoSided     = twoSided;
-  b.bough        = bough;
+  b.trivial        = trivial;
+  b.twoSided       = twoSided;
+  b.waterfallDepth = waterfallDepth;
+  b.bough          = bough;
 
   auto& device = Resources::device();
   if(mat.isTesselated() && device.properties().tesselationShader && t==DrawCommands::Landscape && true) {

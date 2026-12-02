@@ -293,6 +293,10 @@ Npc::Npc(World &owner, size_t instance, std::string_view waypoint, NpcProcessPol
   }
 
 Npc::~Npc(){
+  if(hasStatusEffectsFlag)
+    owner.statuses().forget(this);
+  if(owner.events().hasLifecycleListeners())
+    owner.events().emitLifecycle({this,SimEventBus::LifecycleKind::Destroyed,owner.tickCount()});
   if(physic.hasBody())
     physic.setWalkCursor(nullptr);
   if(startupFloorPendingValue)

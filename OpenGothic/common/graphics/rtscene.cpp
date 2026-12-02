@@ -213,7 +213,7 @@ RtScene::~RtScene() {
 bool RtScene::isSupported(const Material& mat, Category cat) {
   if(cat!=RtScene::Landscape && cat!=RtScene::Static)
     return false; // not supported
-  if(mat.alpha!=Material::Solid && mat.alpha!=Material::AlphaTest && mat.alpha!=Material::Water)
+  if(mat.alpha!=Material::Solid && mat.alpha!=Material::AlphaTest && mat.alpha!=Material::Water && !mat.isWaterfallBody())
     return false; // not supported
   return true;
   }
@@ -339,13 +339,13 @@ void RtScene::setSlot(uint32_t slot, const Matrix4x4& pos, const AccelerationStr
   RtInstance ix;
   ix.mat   = pos;
   ix.blas  = &blas;
-  ix.flags = instanceFlags(mat.alpha, mat.twoSided);
+  ix.flags = instanceFlags(mat.isWaterfallBody() ? Material::Solid : mat.alpha, mat.twoSided);
 
   if(!visible)
     ix.mask = 0;
   else if(mat.alpha==Material::Solid)
     ix.mask = CullMask::CM_Opaque;
-  else if(mat.alpha==Material::AlphaTest)
+  else if(mat.alpha==Material::AlphaTest || mat.isWaterfallBody())
     ix.mask = CullMask::CM_Transparent;
   else if(mat.alpha==Material::Water)
     ix.mask = CullMask::CM_Water;

@@ -86,6 +86,8 @@ struct SceneDesc {
   vec4  cloudWind;        // xy: world-space cloud scroll offset (meters), z: baseHeightM, w: topHeightM
   vec4  grassBender;      // xyz: hero world position (cm), w: parting radius (cm, 0 off)
   vec4  grassBenderPrev;  // previous frame hero position for exact TAA/motion-blur vectors
+  vec4  waterfallPlunge[4];    // xyz: active waterfall plunge center (cm), w: plunge radius (cm, 0 = unused)
+  vec4  waterfallPlungeDir[4]; // xz: horizontal outward flow dir, y: height scale [0.5..1.5], w: active weight [0..1]
   };
 
 // bench `vsm study <bits>`: the shadow test on a mesh's facets (reports/render-features/2026-11-11-facet-shards)
@@ -177,6 +179,7 @@ const uint VF2_PARALLAX        = 0x2;  // height-map Parallax Occlusion Mapping 
 const uint VF2_WATER_SHORE     = 0x4;  // shoreline foam, soft edge, underwater caustics & wet shore band (water/water_shore.glsl)
 const uint VF2_LANDSCAPE_BLEND = 0x8;  // automatic landscape seam height-blending & world-projected ground (materials/landscape_blend.glsl)
 const uint VF2_LANDSCAPE_CLIFF = 0x10; // steep-cliff biplanar world projection, macro variation & x4 Vista anti-tiling
+const uint VF2_WATERFALLS      = 0x20; // procedural PBR waterfalls, plunge-pool foam, mist & wet spray zone (water/waterfall.glsl)
 
 const uint BK_SOLID = 0x1;
 const uint BK_SKIN  = 0x2;
@@ -208,6 +211,8 @@ const uint BK_SSS = 0x4000000; // human skin: subsurface scattering bit into G-b
 const uint BK_PARALLAX = 0x8000000; // height-map POM enabled for this material (materials/parallax.glsl)
 const uint BK_PARALLAX_AO = 0x10000000; // POM reads height from ORM.r (AO) instead of ORM.a (DXT5 height)
 const uint BK_WRINKLE = 0x20000000; // dynamic facial wrinkle maps (materials/skin_wrinkle.glsl): reuses fringeTex/Scale/Top0/Top1
+const uint BK_WATERFALL = 0x40000000; // falling waterfall curtain (water/waterfall.glsl, mainForward)
+const uint BK_WATERFALL_FOAM = 0x80000000; // waterfall plunge-pool collar & rock splash decals (water/waterfall.glsl)
 
 // Strands in a shadow view: the first part of the list casts the shadow for all of it (the meshlets are dealt out
 // evenly, groommesh.cpp), each strand as wide as that part is small (strandShadowRibbon, vertex_process.glsl).

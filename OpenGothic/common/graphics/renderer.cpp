@@ -66,6 +66,7 @@ float    Renderer::benchVolumetricScale  = 1.f;
 int32_t  Renderer::benchVolumetricClouds = -1;
 float    Renderer::benchCloudCoverage    = -1.f;
 int32_t  Renderer::benchWaterShore       = -1;
+int32_t  Renderer::benchWaterfalls       = -1;
 
 Renderer::Renderer() {
   auto& device = Resources::device();
@@ -647,6 +648,7 @@ void Renderer::setupSettings() {
            envShore>=0 ? " by OPENGOTHIC_WATER_SHORE" : " by [INTERNAL] waterShore");
   }
   setupMotionBlurSettings();
+  setupWaterfallsSettings();
 
   Log::i("render: ray query = ", int(Shaders::options().doRayQuery), ", meshlets = ", int(Shaders::options().doMeshShading),
          ", gi = ", int(settings.giMethod), ", aa = ", settings.aaEnabled ? int(::Settings::options().aaPreset) : 0,
@@ -1186,6 +1188,13 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
     wview.waterShore().update(camera.listenerPosition().pos, allowShore);
     if(wview.waterShore().active())
       wet.activeThisFrame = true;
+
+    const bool allowWf = Waterfalls::resolveEnabled(settings.waterfallsEnabled, benchWaterfalls) &&
+                         !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr;
+    wview.waterfalls().update(fId, camera.listenerPosition().pos, allowWf);
+    wview.sceneGlobals().setWaterfalls(allowWf, wview.waterfalls().plungeZones(), wview.waterfalls().plungeDirs());
+    if(wview.waterfalls().hasSpray())
+      wet.activeThisFrame = true;
     }
   prepareLandscapeBlend(wview);
 
@@ -1356,6 +1365,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   if(!captureLandscapeDepth) {
     FrameProfile::Scope z(FrameProfile::Zone::SkyPrepare);
     prepareSky(cmd, wview);
+    prepareWaterfalls(cmd, wview, wview.sceneGlobals().tickCount);
     }
 
   // The SSAO depth sampler copies every texel when its output is full size.
@@ -1537,6 +1547,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
                      {zbuffer, Tempest::Preserve, Tempest::Preserve});
   cmd.setDebugMarker("Translucent");
   wview.drawTranslucent(cmd, fId);
+  drawWaterfallMist(cmd, wview);
   drawHaze(cmd, fId, wview);
   translucentTiming.finish();
 

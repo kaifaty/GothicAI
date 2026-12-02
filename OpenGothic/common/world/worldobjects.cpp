@@ -93,22 +93,57 @@ WorldObjects::SearchOpt::SearchOpt(float rangeMin, float rangeMax, float azi, Ta
 
 WorldObjects::WorldObjects(World& owner):owner(owner){
   npcNear.reserve(512);
+  statusEffects.setFlagSink([](Npc* npc, bool hasAny) {
+    if(npc!=nullptr)
+      npc->setHasStatusEffects(hasAny);
+    });
+  statusEffects.setTickSink([](Npc* npc, int32_t hpDelta, int32_t manaDelta, Npc*) {
+    if(npc==nullptr || npc->isDead())
+      return;
+    if(hpDelta!=0) {
+      if(hpDelta>0) {
+        const int32_t cur = npc->attribute(ATR_HITPOINTS);
+        const int32_t max = npc->attribute(ATR_HITPOINTSMAX);
+        if(cur<max)
+          npc->changeAttribute(ATR_HITPOINTS,std::min(hpDelta,max-cur),false);
+        } else {
+        npc->changeAttribute(ATR_HITPOINTS,hpDelta,false);
+        }
+      }
+    if(manaDelta!=0) {
+      if(manaDelta>0) {
+        const int32_t cur = npc->attribute(ATR_MANA);
+        const int32_t max = npc->attribute(ATR_MANAMAX);
+        if(cur<max)
+          npc->changeAttribute(ATR_MANA,std::min(manaDelta,max-cur),false);
+        } else {
+        npc->changeAttribute(ATR_MANA,manaDelta,false);
+        }
+      }
+    });
   }
 
 WorldObjects::~WorldObjects() {
+  statusEffects.clear();
+  simScheduler.clear();
+  eventBus.clear();
   destroyFarIdle();
-  for(auto& [due,npc]:farStrikes) {
+  for(const auto& entry:farStrikes.entries()) {
+    Npc* npc = entry.payload;
     if(npc->farOpponent)
       npc->farOpponent->farAttackers = 0;
     npc->farOpponent=nullptr; // NPC destructors can wake their activity during world teardown.
+    npc->farStrikeHandle=IndexedDeadlineHeap<uint64_t,Npc*,uint64_t>::InvalidHandle;
     }
   }
 
 void WorldObjects::load(Serialize &fin) {
+  statusEffects.clear();
+  simScheduler.clear();
   wakeAllFarIdle();
   destroyFarIdle();
   while(!farStrikes.empty())
-    stopFarFight(*farStrikes.begin()->second);
+    stopFarFight(*farStrikes.top().payload);
   farFightView.reset();
   {
   uint16_t v = 0;
@@ -175,6 +210,7 @@ void WorldObjects::load(Serialize &fin) {
   routines.resize(sz);
   for(auto& i:routines)
     i.load(fin);
+  mobRoutinesDirty = true;
 
   loadEntityIds(fin);
 
@@ -670,13 +706,9 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
   FrameProfile::add(FrameProfile::Amount::NpcLogicBodySamples,logic.bodySamples-logicBefore[10]);
   FrameProfile::add(FrameProfile::Amount::NpcLogicWeaponSamples,logic.weaponSamples-logicBefore[11]);
 
-  for(auto& i:routines) {
-    auto s = i.stateByTime(owner.time());
-    if(s!=i.curState) {
-      setMobState(i.scheme,s);
-      i.curState = s;
-      }
-    }
+  tickMobRoutines();
+  simScheduler.advanceSim(owner.tickCount());
+  simScheduler.advanceGameTime(owner.time().toInt());
 
   {
   FrameProfile::Scope timing(FrameProfile::Zone::CollisionZones);
@@ -2002,10 +2034,53 @@ Interactive *WorldObjects::availableMob(const Npc &pl, std::string_view dest) {
   return ret;
   }
 
+void WorldObjects::tickMobRoutines() {
+  if(routines.empty())
+    return;
+  const gtime now = owner.time();
+  if(!mobRoutinesDirty && !(now<lastMobRoutineCheck) && now<nextMobRoutineAt)
+    return;
+  lastMobRoutineCheck = now;
+  mobRoutinesDirty    = false;
+
+  const gtime   tod        = now.timeInDay();
+  const int64_t day        = now.day();
+  gtime         nextChange = gtime::endOfTime();
+
+  for(auto& i:routines) {
+    const auto s = i.stateByTime(now);
+    if(s!=i.curState) {
+      setMobState(i.scheme,s);
+      i.curState = s;
+      }
+    if(i.routines.empty())
+      continue;
+    gtime earliest = i.routines.front().time;
+    bool  hasLater = false;
+    gtime nextToday = gtime::endOfTime();
+    for(const auto& r:i.routines) {
+      if(r.time<earliest)
+        earliest = r.time;
+      if(tod<r.time && r.time<nextToday) {
+        nextToday = r.time;
+        hasLater  = true;
+        }
+      }
+    gtime candidate(hasLater ? day : day+1, 0, 0);
+    const int64_t offset = (hasLater ? nextToday : earliest).toInt();
+    if(offset>0)
+      candidate.addMilis(uint64_t(offset));
+    if(candidate<nextChange)
+      nextChange = candidate;
+    }
+  nextMobRoutineAt = nextChange;
+  }
+
 void WorldObjects::setMobRoutine(gtime time, std::string_view scheme, int32_t state) {
   MobRoutine r;
   r.time  = time;
   r.state = state;
+  mobRoutinesDirty = true;
 
   for(auto& i:routines) {
     if(i.scheme==scheme) {
