@@ -162,6 +162,8 @@ void PlayerControl::onKeyPressed(KeyCodec::Action a, Tempest::KeyEvent::KeyType 
     }
   if(a==Action::Dodge)
     return;
+  if(pl!=nullptr && a==Action::Jump && Settings::physicsFlags().traversal)
+    pl->bufferTraversalJump();
 
   if(pl!=nullptr) {
     if(a==Action::Weapon) {
@@ -879,6 +881,11 @@ void PlayerControl::implMove(uint64_t dt) {
     return;
     }
 
+  if(pl.isTraversalActive()) {
+    runAngleDest = 0;
+    return;
+    }
+
   if(pl.interactive()!=nullptr) {
     runAngleDest = 0;
     implMoveMobsi(pl,dt);
@@ -1130,6 +1137,15 @@ void PlayerControl::implMove(uint64_t dt) {
       }
     }
 
+
+  if(Settings::physicsFlags().traversal && pl.hasBufferedTraversalJump() &&
+     !pl.isInWater() && !pl.isSwim() && !pl.isDive() && bs!=BS_CLIMB &&
+     !pl.isInAir() && !pl.isFalling() && !pl.isSlide() &&
+     !pl.isAttackAnim() && !pl.isCasting() && !(bs==BS_JUMP && pl.isFlyAnim())) {
+    const bool running = this->wantsToMoveForward() && !pl.isStanding();
+    if((running || ctrl[Action::Jump]) && pl.tryStartTraversal(running))
+      return;
+    }
 
   if(ctrl[Action::Jump]) {
     if(pl.bodyStateMasked()==BS_JUMP) {

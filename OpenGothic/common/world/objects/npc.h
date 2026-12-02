@@ -219,6 +219,11 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void       suspendLogicalBodyState();
     void       tickAnimationTags();
     bool       startClimb(JumpStatus jump);
+    void       bufferTraversalJump() { mvAlgo.bufferTraversalJump(); }
+    bool       hasBufferedTraversalJump() const { return mvAlgo.hasBufferedTraversalJump(); }
+    bool       tryStartTraversal(bool running) { return mvAlgo.tryStartTraversal(running); }
+    bool       isTraversalActive() const { return mvAlgo.isTraversalActive(); }
+    TraversalSignal::HandTargets traversalHandTargets() const { return mvAlgo.traversalHandTargets(); }
 
     auto       world() -> World&;
     auto       world() const -> const World&;

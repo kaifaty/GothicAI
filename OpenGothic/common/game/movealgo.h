@@ -12,6 +12,7 @@
 #include "graphics/mesh/animationsolver.h"
 #include "bumpsignal.h"
 #include "reachsignal.h"
+#include "traversalsignal.h"
 
 class Npc;
 class World;
@@ -100,6 +101,12 @@ class MoveAlgo final {
 
     bool    startClimb(JumpStatus ani);
     void    startDive();
+    void    bufferTraversalJump();
+    bool    hasBufferedTraversalJump() const;
+    bool    tryStartTraversal(bool running);
+    bool    isTraversalActive() const { return traversal.active; }
+    TraversalSignal::HandTargets traversalHandTargets() const;
+    void    cancelTraversal();
 
     bool    isFalling() const;
     bool    isSlide()   const;
@@ -164,6 +171,7 @@ class MoveAlgo final {
 
     void    tickMobsi (uint64_t dt);
     void    tickClimb (uint64_t dt);
+    void    tickTraversal(uint64_t dt);
     void    tickJumpup(uint64_t dt);
     bool    implTick  (uint64_t dt, MvFlags fai);
     bool    tickCharacterVirtual(uint64_t dt, const Tempest::Vec3& displacement, bool standing = false,
@@ -264,6 +272,17 @@ class MoveAlgo final {
     Tempest::Vec3       climbPos0={};
     float               climbHeight=0.f;
     uint8_t             jmp=0;
+
+    struct TraversalState final {
+      TraversalSignal::JumpBuffer  jumpBuffer;
+      TraversalSignal::Plan        plan;
+      TraversalSignal::HandTargets hands;
+      bool                         active      = false;
+      bool                         hangStarted = false;
+      uint64_t                     elapsedMs   = 0;
+      uint32_t                     lastRays    = 0;
+      };
+    TraversalState      traversal;
 
     uint64_t            diveStart  = 0;
     uint64_t            lastBounce = 0;

@@ -249,6 +249,7 @@ void Npc::resetNavigationEpisode() {
   meleePosture.reset();
   meleeKnockdown = false;
   highFallRagdoll = false;
+  mvAlgo.cancelTraversal();
   meleeGetupForced = false;
   meleeFallTick = meleeRiseTick = 0;
   meleeSlowSince = 0;

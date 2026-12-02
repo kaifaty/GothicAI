@@ -43,6 +43,8 @@ class Reach final {
     static constexpr float V2CombatPullDeg   = 20.f;  // degrees upper-arm pull-back toward chest (spec 15-25 deg)
     static constexpr float V2CombatFoldDeg   = 22.f;  // degrees forearm fold toward chest
     static constexpr float V2Combat1HUpright = -9.f;  // degrees upright torso correction in 1H near wall
+    static constexpr float V2ExternalInMs    = 70.f;  // ms fast hand contact ramp for traversal ledge support
+    static constexpr float V2ExternalOutMs   = 100.f; // ms fast release ramp after traversal hand push-off
 
     enum class CombatStance : uint8_t { None = 0, W1H, W2H, Bow, CBow };
 
@@ -80,6 +82,7 @@ class Reach final {
       bool                  stopping      = false; // wall_stop / press engaged (v2 phased torso momentum brake)
       bool                  waist         = false; // waist-high obstacle (60..105 cm table/rail)
       float                 waistHeight   = 0.f;   // cm tabletop height above feet
+      bool                  external      = false; // caller-driven world hand targets (traversal FrontLedge)
       CombatStance          combatStance  = CombatStance::None;
       bool                  combatBusy    = false; // attack/parade/dodge active: 0 ms instant release
       float                 combatWall    = 0.f;   // 0..1 wall proximity/press weight for combat pull-back
@@ -181,6 +184,7 @@ class Reach final {
     bool                 valid = false;
     bool                 v2Mode = false;
     bool                 waistMode = false;
+    bool                 externalMode = false;
     size_t               pelvis = size_t(-1);
     std::vector<size_t>  pelvisTree;
     std::array<Leg,2>    legs;

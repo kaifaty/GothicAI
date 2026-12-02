@@ -168,6 +168,7 @@ bool worldCommand(const WorldContext& context,const std::string& line,const std:
       {"wall_reach",&Settings::PhysicsFlags::wallReach},
       {"wall_stop",&Settings::PhysicsFlags::wallStop},
       {"high_fall_ragdoll",&Settings::PhysicsFlags::highFallRagdoll},
+      {"traversal",&Settings::PhysicsFlags::traversal},
       {"furniture_parts",&Settings::PhysicsFlags::furnitureParts},
       {"placed_items",&Settings::PhysicsFlags::placedItems},
       {"cloth",&Settings::PhysicsFlags::cloth}

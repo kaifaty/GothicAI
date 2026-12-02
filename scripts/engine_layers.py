@@ -166,6 +166,7 @@ LAYER_RULES: list[tuple[str, str]] = [
     # Pure impact math and transform validation, independent of game objects.
     ("common/game/meleeimpact", "platform"),
     ("common/game/physicssave", "platform"),
+    ("common/game/traversalsignal", "platform"),
     ("common/game/*", "rpg"),
     # Pure chunk residency and lookahead logic, independent of game objects.
     ("common/world/chunkresidency", "platform"),

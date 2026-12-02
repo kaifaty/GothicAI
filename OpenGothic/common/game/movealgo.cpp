@@ -201,6 +201,10 @@ void MoveAlgo::tickJumpup(uint64_t dt) {
   }
 
 void MoveAlgo::tickClimb(uint64_t dt) {
+  if(traversal.active) {
+    tickTraversal(dt);
+    return;
+    }
   if(npc.bodyStateMasked()!=BS_CLIMB) {
     //NOTE: climb allows npc to violate collision detection, need to readjust
     npc.owner.rules().fixNpcPosition(npc, 0, 0);
@@ -964,6 +968,7 @@ void MoveAlgo::carryCharacterVirtual(uint64_t dt) {
   }
 
 void MoveAlgo::takeRagdollControl() {
+  cancelTraversal();
   // Native bodies replace this movement state machine, including airborne/climbing state.
   // Its stale InAir gate must not block queued script actions after the body settles.
   if(flags==Run && !virtualMovementActive && !virtualBodyOwned && fallCount==0.f &&
@@ -981,6 +986,7 @@ void MoveAlgo::takeRagdollControl() {
   }
 
 void MoveAlgo::enterWaterSwim(float waterY) {
+  cancelTraversal();
   clearSpeed();
   if(virtualBodyOwned) {
     npc.physic.resetVirtual();

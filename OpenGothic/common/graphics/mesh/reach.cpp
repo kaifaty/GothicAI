@@ -293,14 +293,19 @@ bool Reach::update(const Input& in) {
     in.active && in.free[0] && in.target[0].found,
     in.active && in.free[1] && in.target[1].found,
     };
-  if(in.v2 && in.active && in.waist)
-    waistMode = true;
+  if(in.active && in.external)
+    externalMode = true;
   else if(!in.active && arms[0].w <= 0.f && arms[1].w <= 0.f)
+    externalMode = false;
+
+  if(in.v2 && in.active && in.waist && !in.external)
+    waistMode = true;
+  else if((!in.active || in.external) && arms[0].w <= 0.f && arms[1].w <= 0.f)
     waistMode = false;
   else if(!in.v2)
     waistMode = false;
 
-  if(in.v2) {
+  if(in.v2 && !in.external) {
     // Reset one-shot release lock only once the player backs away / leaves the obstacle.
     if(!in.active && !in.stopping) {
       brakeReleased = false;
@@ -415,7 +420,9 @@ bool Reach::update(const Input& in) {
       a.fixed = t.fixed;
       a.has   = true;
       }
-    const float step = float(in.dt) / std::max(want[i] ? f.in : f.out, 1.f);
+    const float inMs  = externalMode ? V2ExternalInMs  : f.in;
+    const float outMs = externalMode ? V2ExternalOutMs : f.out;
+    const float step = float(in.dt) / std::max(want[i] ? inMs : outMs, 1.f);
     a.w = std::clamp(a.w + std::clamp((want[i] ? 1.f : 0.f) - a.w, -step, step), 0.f, 1.f);
     if(!(a.w > 0.f)) {
       a.has             = false;
@@ -428,11 +435,12 @@ bool Reach::update(const Input& in) {
     any |= was || a.w > 0.f;
     }
 
-  const bool brakeActive = in.v2 && brakeMs >= 0.f && brakeMs <= V2BrakeTotalMs;
+  const bool brakeActive = in.v2 && !externalMode && brakeMs >= 0.f && brakeMs <= V2BrakeTotalMs;
   if(!isActive()) {
     leadArm       = -1;
     leadElapsedMs = 0.f;
     waistMode     = false;
+    externalMode  = false;
     if(!in.stopping && !in.active)
       entrySpeed = 0.f;
     pelvisDropCm  = 0.f;
@@ -446,7 +454,7 @@ bool Reach::update(const Input& in) {
 void Reach::applyPelvisBrakeV2(Matrix4x4* tr, size_t numBones) {
   pelvisDropCm = 0.f;
   pelvisBackCm = 0.f;
-  if(!v2Mode || pelvis >= numBones || !legs[0].valid || !legs[1].valid)
+  if(!v2Mode || externalMode || pelvis >= numBones || !legs[0].valid || !legs[1].valid)
     return;
   const float absorb = brakeAbsorbFactor();
   const float w0 = arms[0].has ? smooth(arms[0].w) : 0.f;
@@ -542,7 +550,7 @@ void Reach::applyPelvisBrakeV2(Matrix4x4* tr, size_t numBones) {
 void Reach::applyTorsoV2(Matrix4x4* tr, size_t numBones) {
   torsoYawDeg   = 0.f;
   torsoPitchDeg = 0.f;
-  if(!v2Mode || chest >= numBones)
+  if(!v2Mode || externalMode || chest >= numBones)
     return;
   const float w0 = arms[0].has ? smooth(arms[0].w) : 0.f;
   const float w1 = arms[1].has ? smooth(arms[1].w) : 0.f;
@@ -699,7 +707,7 @@ void Reach::applyArm(size_t idx, Arm& a, const Arm& other, Matrix4x4* tr, size_t
   const Form& f        = form();
   const float k        = smooth(a.w);
   const Vec3  n        = a.normal;
-  const float guardLim = (v2Mode && waistMode && n.y >= 0.7f) ? V2WaistGuard : (v2Mode ? V2Guard : f.guard);
+  const float guardLim = (v2Mode && (externalMode || (waistMode && n.y >= 0.7f))) ? V2WaistGuard : (v2Mode ? V2Guard : f.guard);
   const float wristLim = v2Mode ? V2WristMax : f.wrist;
 
   a.clavicleDeg     = 0.f;
