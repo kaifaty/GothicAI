@@ -306,8 +306,8 @@ void SceneGlobals::setLandscapeBlend(bool seamEnabled, bool cliffEnabled) {
 void SceneGlobals::setWaterfalls(bool enabled,
                                  const std::array<Tempest::Vec4, 4>& plunges,
                                  const std::array<Tempest::Vec4, 4>& plungeDirs) {
-  static_assert(offsetof(UboGlobal, waterfallPlunge)==offsetof(UboGlobal, cloudWind)+16,
-                "std140: vec4 waterfallPlunge[4] follows cloudWind at 16-byte alignment");
+  static_assert(offsetof(UboGlobal, waterfallPlunge)==offsetof(UboGlobal, grassBenderPrev)+16,
+                "std140: vec4 waterfallPlunge[4] follows grassBenderPrev at 16-byte alignment");
   static_assert(offsetof(UboGlobal, waterfallPlungeDir)==offsetof(UboGlobal, waterfallPlunge)+64,
                 "std140: vec4 waterfallPlungeDir[4] follows waterfallPlunge at 16-byte alignment");
   if(enabled)

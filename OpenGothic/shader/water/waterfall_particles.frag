@@ -128,51 +128,53 @@ void main() {
     const float rMask  = 1.0 - smoothstep(0.06, 0.94, rEllip + (texMod - 0.5) * 0.46);
     const float core   = smoothstep(0.20, 0.76, texMod + rMask * 0.32) * rMask;
 
-    // Velocity-based aeration: slow water at crest is more translucent, fast water & splashes are crisp white.
-    const float aer    = clamp((kind == 1) ? 0.82 : smoothstep(1.8, 11.5, speedM), 0.22, 1.0);
-    alpha = clamp(core * lifeEnv * baseOp * mix(0.55, 1.0, aer) * touch * waterFade * nearF * farF, 0.0, 0.68);
+    // Velocity-based aeration: slow water at crest is more translucent, fast water & splashes are heavy dense white.
+    const float aer    = clamp((kind == 1) ? 0.88 : smoothstep(1.2, 9.5, speedM), 0.34, 1.0);
+    alpha = clamp(core * lifeEnv * baseOp * mix(0.66, 1.0, aer) * touch * waterFade * nearF * farF, 0.0, 0.82);
     if(alpha <= 0.003)
       discard;
 
-    // Build crisp 3D perturbed normal on the streak for realistic directional lighting & GGX sun sparkles!
+    // Build crisp 3D perturbed normal + heavy volumetric top-to-bottom shading so bills feel weighty, not flat!
     const vec3 upAxis    = normalize(inBasis.xyz);
     const vec3 rightAxis = normalize(cross(toCam, upAxis));
-    const vec3 pNorm     = normalize(toCam * 0.72 + rightAxis * (centered.x * 0.45 + n2.x * 0.55)
-                                     + upAxis * (centered.y * 0.25 + n2.y * 0.55));
-    const float softSh   = mix(0.32, 1.0, sunSh);
-    const float ndl      = clamp((dot(pNorm, scene.sunDir) + 0.45) / 1.45, 0.0, 1.0);
-    const vec3  sunLit   = scene.sunColor * (ndl * 0.88 + phase * 0.55) * softSh * sunElev * Fd_Lambert;
+    const vec3 pNorm     = normalize(toCam * 0.68 + rightAxis * (centered.x * 0.48 + n2.x * 0.58)
+                                     + upAxis * (centered.y * 0.30 + n2.y * 0.58));
+    const float softSh   = mix(0.38, 1.0, sunSh);
+    const float ndl      = clamp((dot(pNorm, scene.sunDir) + 0.40) / 1.40, 0.0, 1.0);
+    const float volRel   = clamp(0.54 + centered.y * 0.30 + n2.y * 0.34 + n2.x * 0.16, 0.16, 1.22);
+    const vec3  massCol  = mix(vec3(0.66, 0.71, 0.76), vec3(1.12, 1.11, 1.09), volRel);
+    const vec3  sunLit   = scene.sunColor * (ndl * 0.94 + phase * 0.55) * softSh * sunElev * Fd_Lambert;
     // Sparkling micro-droplet GGX sun glints!
     const float rough    = mix(0.06, 0.34, aer * 0.65);
     const vec3  spec     = materialSpecular(pNorm, toCam, scene.sunDir, vec3(0.025), rough);
-    const vec3  glint    = spec * scene.sunColor * max(dot(pNorm, scene.sunDir), 0.0) * softSh * sunElev * 0.85;
+    const vec3  glint    = spec * scene.sunColor * max(dot(pNorm, scene.sunDir), 0.0) * softSh * sunElev * 0.95;
 
-    // Neutral photographic whitewater (no cyan paint!).
-    color = (vec3(0.93, 0.95, 0.97) * (sunLit + ambBase) + glint) * scene.exposure;
-    react = 0.72;
+    // Neutral photographic whitewater with sculpted 3D weight (zero cyan paint!).
+    color = (vec3(0.94, 0.96, 0.98) * massCol * (sunLit + ambBase) + glint) * scene.exposure;
+    react = 0.74;
     } else if(kind == 2) {
-    // Kind 2: Boiling 3D plunge cauldron using 1024^2 lacy foam texture + 3D relief normal.
-    const float lifeEnv   = smoothstep(0.0, 0.16, age) * (1.0 - smoothstep(0.52, 1.0, age));
-    const float waterFade = smoothstep(-22.0, 22.0, inWorldPos.y - waterY);
+    // Kind 2: Dense sculpted low-lying plunge boil using 1024^2 lacy foam texture + deep 3D relief shading.
+    const float lifeEnv   = smoothstep(0.0, 0.14, age) * (1.0 - smoothstep(0.52, 1.0, age));
+    const float waterFade = smoothstep(-20.0, 18.0, inWorldPos.y - waterY);
 
-    const vec2 fUv   = inUv * 0.55 + seedOff + vec2(0.0, -age * 0.18);
+    const vec2 fUv   = inUv * 0.58 + seedOff + vec2(0.0, -age * 0.18);
     const vec4 fSamp = texture(wfFoamTex, fUv);
-    const vec4 fHi   = texture(wfFluidTex, inUv * 0.48 + seedOff * 1.3 + vec2(age * 0.10, -age * 0.24));
+    const vec4 fHi   = texture(wfFluidTex, inUv * 0.50 + seedOff * 1.3 + vec2(age * 0.10, -age * 0.24));
     const float froth = fSamp.g * 0.56 + fSamp.r * 0.24 + fHi.g * 0.20;
     const float rMask = 1.0 - smoothstep(0.08, 0.94, rad + (froth - 0.5) * 0.48);
-    const float shape = smoothstep(0.24, 0.74, froth + rMask * 0.25) * rMask;
+    const float shape = smoothstep(0.26, 0.68, froth + rMask * 0.24) * rMask;
 
-    alpha = clamp(shape * lifeEnv * baseOp * touch * waterFade * nearF * farF, 0.0, 0.28);
+    alpha = clamp(shape * lifeEnv * baseOp * touch * waterFade * nearF * farF, 0.0, 0.50);
     if(alpha <= 0.003)
       discard;
 
-    const float softSh = mix(0.35, 1.0, sunSh);
+    const float softSh = mix(0.40, 1.0, sunSh);
     const vec2  n2     = fSamp.ba * 2.0 - vec2(1.0);
-    const float topLit = clamp(0.50 + centered.y * 0.38 + n2.y * 0.28, 0.0, 1.0);
-    const vec3  shade  = mix(vec3(0.76, 0.80, 0.84), vec3(1.08, 1.08, 1.06), topLit);
-    const vec3  sunLit = scene.sunColor * (0.58 + 0.90 * phase) * softSh * sunElev * Fd_Lambert;
-    color = vec3(0.93, 0.95, 0.97) * shade * (sunLit + ambBase) * scene.exposure;
-    react = 0.58;
+    const float topLit = clamp(0.48 + centered.y * 0.44 + n2.y * 0.34, 0.0, 1.0);
+    const vec3  shade  = mix(vec3(0.62, 0.67, 0.73), vec3(1.14, 1.13, 1.10), topLit);
+    const vec3  sunLit = scene.sunColor * (0.64 + 0.92 * phase) * softSh * sunElev * Fd_Lambert;
+    color = vec3(0.94, 0.96, 0.98) * shade * (sunLit + ambBase) * scene.exposure;
+    react = 0.64;
     } else {
     // Kind 3: Buoyant wispy sunlit volumetric mist (delicate & atmospheric, zero opaque fog balls).
     const float lifeEnv   = smoothstep(0.0, 0.24, age) * (1.0 - smoothstep(0.45, 1.0, age));

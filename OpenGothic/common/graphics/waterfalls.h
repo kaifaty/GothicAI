@@ -48,11 +48,12 @@ static_assert(sizeof(MistQuad)==64, "Waterfalls::MistQuad must be 64 bytes to ma
 // Individual physical water chute inside a waterfall basin (extracted strictly from Body triangles,
 // separating twin streams across rock pillars and eliminating HitSurface horizontal offset).
 struct Chute {
-  Tempest::Vec3 baseCenter  = {}; // bottom of this Body stream at plunge waterline (cm)
-  Tempest::Vec3 topCenter   = {}; // cliff crest of this Body stream (cm)
-  Tempest::Vec3 outDir      = {0.f, 0.f, 1.f}; // horizontal outward normal away from cliff
-  float         halfWidthCm = 120.f; // true stream half-width (no dry rock margin)
-  float         heightCm    = 600.f;
+  Tempest::Vec3 baseCenter     = {}; // bottom of this Body stream at plunge waterline (cm)
+  Tempest::Vec3 topCenter      = {}; // cliff crest of this Body stream (cm)
+  Tempest::Vec3 outDir         = {0.f, 0.f, 1.f}; // horizontal outward normal away from cliff
+  float         halfWidthCm    = 120.f; // lower-body stream half-width (no dry rock margin)
+  float         topHalfWidthCm = 100.f; // upper-crest half-width (stays strictly inside narrow top cliff gap)
+  float         heightCm       = 600.f;
   };
 
 // Clustered waterfall basin extracted automatically from world geometry.

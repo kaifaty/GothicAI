@@ -387,41 +387,59 @@ std::vector<Waterfalls::Basin> WaterfallSystem::buildBasins(const std::vector<Wa
             }
           }
 
-        // Measure exact cross-stream width across triangle vertex AABB corners (not just centroids!).
+        // Measure exact cross-stream width across triangle vertex AABB corners (both full chute & upper crest separately
+        // so spawning at a narrow top rock cleft NEVER places particles inside flanking boulders!).
         const float cTanX = -cOz;
         const float cTanZ =  cOx;
+        const float cTopHalfY = cMinY + cSpanY * 0.55f;
+        const float cBotHalfY = cMinY + cSpanY * 0.45f;
         float cMinL =  std::numeric_limits<float>::infinity();
         float cMaxL = -std::numeric_limits<float>::infinity();
-        auto measPt = [&](float px, float pz) {
+        float tMinL =  std::numeric_limits<float>::infinity();
+        float tMaxL = -std::numeric_limits<float>::infinity();
+        float bMinL =  std::numeric_limits<float>::infinity();
+        float bMaxL = -std::numeric_limits<float>::infinity();
+        auto measPt = [&](float px, float pz, float& lo, float& hi) {
           const float lat = (px - midX) * cTanX + (pz - midZ) * cTanZ;
-          cMinL = std::min(cMinL, lat);
-          cMaxL = std::max(cMaxL, lat);
+          lo = std::min(lo, lat);
+          hi = std::max(hi, lat);
+          };
+        auto measSample = [&](const TriSample& s, float& lo, float& hi) {
+          if(s.maxX > s.minX || s.maxZ > s.minZ) {
+            measPt(s.minX, s.minZ, lo, hi);
+            measPt(s.maxX, s.minZ, lo, hi);
+            measPt(s.minX, s.maxZ, lo, hi);
+            measPt(s.maxX, s.maxZ, lo, hi);
+            } else {
+            measPt(s.center.x, s.center.z, lo, hi);
+            }
           };
         for(size_t a = 0; a < bodyIdx.size(); ++a) {
           if(chuteId[a] != ch)
             continue;
           const auto& s = samples[bodyIdx[a]];
-          if(s.maxX > s.minX || s.maxZ > s.minZ) {
-            measPt(s.minX, s.minZ);
-            measPt(s.maxX, s.minZ);
-            measPt(s.minX, s.maxZ);
-            measPt(s.maxX, s.maxZ);
-            } else {
-            measPt(s.center.x, s.center.z);
-            }
+          measSample(s, cMinL, cMaxL);
+          if(s.center.y >= cTopHalfY)
+            measSample(s, tMinL, tMaxL);
+          if(s.center.y <= cBotHalfY)
+            measSample(s, bMinL, bMaxL);
           }
 
-        // Center top/base horizontally on the measured stream midpoint along cTan!
-        const float latMid = (std::isfinite(cMinL) && std::isfinite(cMaxL)) ? 0.5f * (cMinL + cMaxL) : 0.f;
-        const float rawHalfW = (std::isfinite(cMinL) && std::isfinite(cMaxL)) ? 0.5f * (cMaxL - cMinL) : 110.f;
+        const float latMid    = (std::isfinite(cMinL) && std::isfinite(cMaxL)) ? 0.5f * (cMinL + cMaxL) : 0.f;
+        const float rawHalfW  = (std::isfinite(cMinL) && std::isfinite(cMaxL)) ? 0.5f * (cMaxL - cMinL) : 110.f;
+        const float topLatMid = (std::isfinite(tMinL) && std::isfinite(tMaxL)) ? 0.5f * (tMinL + tMaxL) : latMid;
+        const float topRawHW  = (std::isfinite(tMinL) && std::isfinite(tMaxL)) ? 0.5f * (tMaxL - tMinL) : rawHalfW;
+        const float botLatMid = (std::isfinite(bMinL) && std::isfinite(bMaxL)) ? 0.5f * (bMinL + bMaxL) : latMid;
+        const float botRawHW  = (std::isfinite(bMinL) && std::isfinite(bMaxL)) ? 0.5f * (bMaxL - bMinL) : rawHalfW;
 
         Chute chute;
-        chute.baseCenter  = {cBx + cTanX * latMid * 0.5f, minY, cBz + cTanZ * latMid * 0.5f};
-        chute.topCenter   = {cTx + cTanX * latMid * 0.5f, std::max(maxY, minY + 150.f), cTz + cTanZ * latMid * 0.5f};
-        chute.outDir      = {cOx, 0.f, cOz};
-        chute.heightCm    = std::max(maxY - minY, 150.f);
-        // Stay strictly within 85% of real water stream vertex width -> zero stray streaks on dry flanking boulders!
-        chute.halfWidthCm = std::clamp(rawHalfW * 0.85f, 65.f, 340.f);
+        chute.baseCenter     = {cBx + cTanX * botLatMid * 0.5f, minY, cBz + cTanZ * botLatMid * 0.5f};
+        chute.topCenter      = {cTx + cTanX * topLatMid * 0.5f, std::max(maxY, minY + 150.f), cTz + cTanZ * topLatMid * 0.5f};
+        chute.outDir         = {cOx, 0.f, cOz};
+        chute.heightCm       = std::max(maxY - minY, 150.f);
+        chute.halfWidthCm    = std::clamp(std::max(botRawHW, rawHalfW * 0.85f) * 0.84f, 60.f, 340.f);
+        // Crest width stays strictly inside 74% of the upper-half cleft width so particles never spawn inside flanking boulders!
+        chute.topHalfWidthCm = std::clamp(topRawHW * 0.74f, 45.f, chute.halfWidthCm);
         b.chutes.push_back(chute);
         }
       }
@@ -554,28 +572,30 @@ void WaterfallSystem::buildEmitters(const std::vector<Waterfalls::Basin>& basins
     Tempest::Vec3 topCenter;
     Tempest::Vec3 baseCenter;
     Tempest::Vec3 outDir;
-    float         halfWidthCm = 110.f;
-    float         heightCm    = 600.f;
-    float         dist2       = 0.f;
+    float         topHalfWidthCm  = 95.f;
+    float         baseHalfWidthCm = 110.f;
+    float         heightCm        = 600.f;
+    float         dist2           = 0.f;
     };
   std::vector<Entry> active;
   constexpr float maxD2 = ActiveDistCm * ActiveDistCm;
   auto pushChute = [&](const Tempest::Vec3& topC, const Tempest::Vec3& baseC, const Tempest::Vec3& outD,
-                       float hw, float hCm) {
+                       float topHw, float baseHw, float hCm) {
     const Tempest::Vec3 mid = (baseC + topC) * 0.5f;
     const float dx = mid.x - camPos.x;
     const float dy = mid.y - camPos.y;
     const float dz = mid.z - camPos.z;
     const float d2 = dx * dx + dy * dy + dz * dz;
     if(d2 <= maxD2)
-      active.push_back({topC, baseC, outD, hw, hCm, d2});
+      active.push_back({topC, baseC, outD, topHw, baseHw, hCm, d2});
     };
   for(const auto& b : basins) {
     if(!b.chutes.empty()) {
       for(const auto& ch : b.chutes)
-        pushChute(ch.topCenter, ch.baseCenter, ch.outDir, ch.halfWidthCm, ch.heightCm);
+        pushChute(ch.topCenter, ch.baseCenter, ch.outDir, ch.topHalfWidthCm, ch.halfWidthCm, ch.heightCm);
       } else {
-      pushChute(b.topCenter, b.baseCenter, b.outDir, std::clamp(b.halfWidthCm - 120.f, 65.f, 460.f), b.heightCm);
+      const float baseHw = std::clamp(b.halfWidthCm - 120.f, 65.f, 460.f);
+      pushChute(b.topCenter, b.baseCenter, b.outDir, std::clamp(baseHw * 0.78f, 45.f, baseHw), baseHw, b.heightCm);
       }
     }
   if(active.empty())
@@ -586,7 +606,8 @@ void WaterfallSystem::buildEmitters(const std::vector<Waterfalls::Basin>& basins
   outEmitters.reserve(n);
   for(size_t i = 0; i < n; ++i) {
     const auto& ch = active[i];
-    const float streamHalfW = std::clamp(ch.halfWidthCm, 55.f, 360.f);
+    const float baseHalfW = std::clamp(ch.baseHalfWidthCm, 55.f, 360.f);
+    const float topHalfW  = std::clamp(ch.topHalfWidthCm,  45.f, baseHalfW);
     const float tanX = -ch.outDir.z;
     const float tanZ =  ch.outDir.x;
     const uint32_t bHash = uint32_t(std::abs(int(ch.baseCenter.x))) * 73856093u ^
@@ -596,15 +617,15 @@ void WaterfallSystem::buildEmitters(const std::vector<Waterfalls::Basin>& basins
     e.topCenterWidth[0] = ch.topCenter.x;
     e.topCenterWidth[1] = ch.topCenter.y;
     e.topCenterWidth[2] = ch.topCenter.z;
-    e.topCenterWidth[3] = streamHalfW;
+    e.topCenterWidth[3] = topHalfW;  // narrow crest half-width (stays cleanly inside top cliff gap!)
     e.baseCenterH[0]    = ch.baseCenter.x;
     e.baseCenterH[1]    = ch.baseCenter.y;
     e.baseCenterH[2]    = ch.baseCenter.z;
     e.baseCenterH[3]    = std::max(ch.heightCm, 250.f);
     e.outDirWeight[0]   = ch.outDir.x;
-    e.outDirWeight[1]   = 0.f;
+    e.outDirWeight[1]   = baseHalfW; // lower plunge-zone half-width (zero extra struct bytes!)
     e.outDirWeight[2]   = ch.outDir.z;
-    e.outDirWeight[3]   = std::clamp((streamHalfW * ch.heightCm) / (120.f * 1200.f), 0.35f, 4.0f);
+    e.outDirWeight[3]   = std::clamp((baseHalfW * ch.heightCm) / (120.f * 1200.f), 0.35f, 4.0f);
     e.tanDirSeed[0]     = tanX;
     e.tanDirSeed[1]     = 0.f;
     e.tanDirSeed[2]     = tanZ;

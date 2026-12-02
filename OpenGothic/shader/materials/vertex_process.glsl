@@ -311,9 +311,10 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
     const float vert = 1.0 - smoothstep(0.42, 0.85, abs(normal.y));
     const float hLen = length(normal.xz);
     const vec3  outN = (hLen > 0.05) ? vec3(-normal.x / hLen, 0.0, -normal.z / hLen) : vec3(0.0);
-    const float w1   = sin(pos.y * 0.017 + tW * 5.2 + (pos.x + pos.z) * 0.011);
-    const float w2   = sin(pos.y * 0.031 + tW * 7.8 - (pos.x - pos.z) * 0.016);
-    pos += outN * ((w1 * 9.5 + w2 * 4.5) * uS * vert);
+    const float w1   = 0.5 + 0.5 * sin(pos.y * 0.017 + tW * 5.2 + (pos.x + pos.z) * 0.011);
+    const float w2   = 0.5 + 0.5 * sin(pos.y * 0.031 + tW * 7.8 - (pos.x - pos.z) * 0.016);
+    // Displace strictly OUTWARD (>= 0) so the water curtain swells with heavy surges and never sinks into cliff rock!
+    pos += outN * ((w1 * 11.0 + w2 * 5.0) * uS * vert);
     }
 #endif
 #endif

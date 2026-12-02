@@ -1381,8 +1381,9 @@ void waterfallsMath() {
   WaterfallSystem::buildEmitters(basins, {30800.f, 4500.f, -21500.f}, emitters);
   require(emitters.size() == 2u, "nearby twin streams produce 2 GPU physics emitter spans");
   require(emitters[0].topCenterWidth[1] >= 6200.f && emitters[0].baseCenterH[3] >= 2000.f &&
-          emitters[0].topCenterWidth[3] >= 65.f && emitters[0].outDirWeight[2] > 0.95f,
-          "emitter span preserves crest topY, fall height, clamped stream width & outward dir");
+          emitters[0].topCenterWidth[3] >= 65.f && emitters[0].outDirWeight[1] >= emitters[0].topCenterWidth[3] &&
+          emitters[0].outDirWeight[2] > 0.95f,
+          "emitter span preserves crest topY, fall height, separate top/base widths & outward dir");
   WaterfallSystem::buildEmitters(basins, {0.f, 0.f, 0.f}, emitters);
   require(emitters.empty(), "far camera produces zero GPU physics emitters (0.000 ms)");
 

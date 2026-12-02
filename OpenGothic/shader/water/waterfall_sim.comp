@@ -87,12 +87,12 @@ uint pickEmitter(inout uint rng) {
   return cnt - 1u;
   }
 
-// Balanced physical budget: rich 3D falling streams + crisp droplets, NO opaque smoke wall at the foot!
+// Balanced physical budget: heavy 3D water surges + crisp droplets + dense low boil (zero smoke wall!).
 uint homeKind(uint id) {
   const uint m = id % 100u;
-  if(m < 62u) return 0u; // 62%: falling 3D water plumes & velocity-stretched liquid streaks
-  if(m < 86u) return 1u; // 24%: sparkling ballistic plunge & ledge splash droplets
-  if(m < 95u) return 2u; //  9%: tight frothy waterline impact bursts (never a fog ball!)
+  if(m < 58u) return 0u; // 58%: heavy 3D tumbling water billows & velocity-stretched liquid streaks
+  if(m < 80u) return 1u; // 22%: sparkling ballistic plunge & ledge splash droplets
+  if(m < 95u) return 2u; // 15%: dense sculpted low-lying waterline boil churn
   return 3u;             //  5%: ultra-delicate sunlit atmospheric mist haze
   }
 
@@ -100,72 +100,122 @@ WfParticle spawnParticle(uint id, uint role, inout uint rng, bool prewarm) {
   const uint eIdx = pickEmitter(rng);
   const EmitterSpan e = emitters[eIdx];
 
-  const vec3  topC    = e.topCenterWidth.xyz;
-  const float halfW   = max(e.topCenterWidth.w, 55.0);
-  const vec3  baseC   = e.baseCenterH.xyz;
-  const float height  = max(e.baseCenterH.w, 250.0);
-  const vec3  outDir  = normalize(vec3(e.outDirWeight.x, 0.0, e.outDirWeight.z) + vec3(1e-5, 0.0, 0.0));
-  const vec3  tanDir  = normalize(vec3(e.tanDirSeed.x,   0.0, e.tanDirSeed.z)   + vec3(0.0, 0.0, 1e-5));
-  const float waterY  = baseC.y;
+  const vec3  topC      = e.topCenterWidth.xyz;
+  const float topHalfW  = max(e.topCenterWidth.w, 45.0);
+  const vec3  baseC     = e.baseCenterH.xyz;
+  const float height    = max(e.baseCenterH.w, 250.0);
+  const float baseHalfW = max(e.outDirWeight.y, topHalfW);
+  const vec3  outDir    = normalize(vec3(e.outDirWeight.x, 0.0, e.outDirWeight.z) + vec3(1e-5, 0.0, 0.0));
+  const vec3  tanDir    = normalize(vec3(e.tanDirSeed.x,   0.0, e.tanDirSeed.z)   + vec3(0.0, 0.0, 1e-5));
+  const float waterY    = baseC.y;
 
-  // Non-uniform lateral discharge: natural surging channels (stays strictly within real stream width!).
+  // Non-uniform lateral discharge concentrated toward the heavy core of the stream.
   float uLat = (rand01(rng) + rand01(rng) - 1.0);
-  const float chute = sin(uLat * 8.5 + e.tanDirSeed.w * 2.3) * 0.12;
-  uLat = clamp(uLat + chute, -0.92, 0.92);
-  const float latOff = uLat * halfW;
+  const float chute = sin(uLat * 8.5 + e.tanDirSeed.w * 2.3) * 0.10;
+  uLat = clamp(uLat + chute, -0.88, 0.88);
+  const float topLatOff  = uLat * topHalfW;
+  const float baseLatOff = uLat * baseHalfW;
 
-  // Exact 3D horizontal displacement vector from top crest to plunge base (handles BOTH vertical & sloped falls!).
-  const vec3  horizDelta = vec3(baseC.x - topC.x, 0.0, baseC.z - topC.z);
+  // Exact 3D horizontal displacement from top crest slot to fanned lower plunge slot!
+  const vec3  horizDelta = vec3((baseC.x + tanDir.x * baseLatOff) - (topC.x + tanDir.x * topLatOff), 0.0,
+                                (baseC.z + tanDir.z * baseLatOff) - (topC.z + tanDir.z * topLatOff));
   const float tFallEst   = sqrt(2.0 * height / GravityCm);
-  // Ballistic horizontal velocity tracks the real waterfall spine to the centimeter + gentle outward arch (24 cm/s)!
-  const vec3  spineVelXZ = horizDelta / max(tFallEst, 0.40) + outDir * 24.0;
+  const vec3  spineVelXZ = horizDelta / max(tFallEst, 0.40) + outDir * 28.0;
 
   WfParticle p;
   const float seed = rand01(rng) * 100.0;
 
   if(role == 0u) {
-    // Kind 0: Falling 3D water plumes & crisp velocity-stretched liquid streaks hugging the real stream spine.
+    // Kind 0: Heavy tumbling 3D water billows (50%) + crisp velocity-stretched liquid streaks (50%).
     const float edgeFrac = abs(uLat);
-    // Small forward offset (18..40 cm) keeps trajectories cleanly in front of the curtain without drifting onto dry rock,
-    // and yStart below the crest lip (-55..-110 cm) guarantees stretched quads NEVER poke above the grass rim!
-    const float fwdStart = 18.0 + 22.0 * rand01(rng);
-    const float yStart   = -55.0 - 55.0 * rand01(rng);
-    vec3 pos = topC + tanDir * (latOff * 0.90) + outDir * fwdStart + vec3(0.0, yStart, 0.0);
+    // Start slightly higher (-28..-72 cm) for a fuller crest lip while staying cleanly below top grass!
+    const float fwdStart = 20.0 + 26.0 * rand01(rng);
+    const float yStart   = -28.0 - 44.0 * rand01(rng);
+    const vec3  crestCenter = topC + outDir * 44.0 + vec3(0.0, yStart, 0.0);
+    vec3 pos = topC + tanDir * topLatOff + outDir * fwdStart + vec3(0.0, yStart, 0.0);
+
+#if defined(RAY_QUERY)
+    // Ironclad spawn rock-clearance check: never spawn inside or behind flanking cliff boulders!
+    {
+      const vec3 toPos = pos - crestCenter;
+      const float dLen = length(toPos);
+      if(dLen > 8.0) {
+        rayQueryEXT rqS;
+        rayQueryInitializeEXT(rqS, topLevelAS, gl_RayFlagsOpaqueEXT, CM_Opaque, crestCenter, 2.0, toPos / dLen, dLen + 14.0);
+        while(rayQueryProceedEXT(rqS)) {}
+        if(rayQueryGetIntersectionTypeEXT(rqS, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+          const float tHit = rayQueryGetIntersectionTEXT(rqS, true);
+          pos = crestCenter + (toPos / dLen) * max(tHit - 20.0, 0.0);
+          }
+        }
+      // Also verify no overhanging front rock hides pos (probe backward from 90 cm in front of the stream).
+      const vec3 frontProbe = pos + outDir * 90.0;
+      rayQueryEXT rqF;
+      rayQueryInitializeEXT(rqF, topLevelAS, gl_RayFlagsOpaqueEXT, CM_Opaque, frontProbe, 2.0, -outDir, 86.0);
+      while(rayQueryProceedEXT(rqF)) {}
+      if(rayQueryGetIntersectionTypeEXT(rqF, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+        pos = crestCenter;
+        }
+    }
+#endif
+
+    const vec3 posStart = pos;
     vec3 vel = spineVelXZ * (0.90 + 0.22 * rand01(rng))
-             + tanDir * ((rand01(rng) - 0.5) * 32.0)
-             + vec3(0.0, -55.0 - 80.0 * rand01(rng), 0.0);
-    // Generous maxLife guarantees EVERY falling stream reaches all the way down into the plunge pool!
+             + tanDir * ((rand01(rng) - 0.5) * 26.0)
+             + vec3(0.0, -60.0 - 85.0 * rand01(rng), 0.0);
     const float maxLife = tFallEst * 1.55 + 0.65;
     float age = 0.0;
+    float hits = 0.0;
 
     if(prewarm) {
       age = rand01(rng) * (tFallEst * 0.98);
       pos += vel * age + vec3(0.0, -0.5 * GravityCm * age * age, 0.0);
       vel.y -= GravityCm * age;
       const vec3 curl = wfCurlField(pos * 0.01, push.timeSec + seed * 0.1);
-      pos += (outDir * abs(curl.z) * 16.0 + tanDir * curl.x * 16.0) * (age / max(tFallEst, 0.5));
-      pos.y = max(pos.y, waterY + 10.0);
+      pos += (outDir * abs(curl.z) * 18.0 + tanDir * curl.x * 14.0) * (age / max(tFallEst, 0.5));
+      pos.y = max(pos.y, waterY + 12.0);
+#if defined(RAY_QUERY)
+      // Prewarm chord check against CM_Opaque rocks so Frame 1 NEVER puts particles inside cliff rock!
+      const vec3 chord = pos - posStart;
+      const float cLen = length(chord);
+      if(cLen > 12.0) {
+        rayQueryEXT rqP;
+        rayQueryInitializeEXT(rqP, topLevelAS, gl_RayFlagsOpaqueEXT, CM_Opaque, posStart, 2.0, chord / cLen, cLen + 12.0);
+        while(rayQueryProceedEXT(rqP)) {}
+        if(rayQueryGetIntersectionTypeEXT(rqP, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+          if(!rayQueryGetIntersectionFrontFaceEXT(rqP, true)) {
+            pos = posStart;
+            age = 0.0;
+            } else {
+            const float tHit = rayQueryGetIntersectionTEXT(rqP, true);
+            pos  = posStart + (chord / cLen) * max(tHit - 16.0, 0.0);
+            vel  = outDir * 175.0 + vec3(0.0, -max(abs(vel.y) * 0.55, 160.0), 0.0);
+            hits = 1.0;
+            }
+          }
+        }
+#endif
       }
 
-    // Crisp slender photographic water streaks (75%) + lighter tumbling plumes (25%) — zero cotton blocks!
-    const bool isStreak = (rand01(rng) < 0.75);
-    const float rad     = isStreak ? (8.0 + 13.0 * rand01(rng)) : (20.0 + 22.0 * rand01(rng));
-    const float alpha   = isStreak ? (0.30 + 0.22 * (1.0 - edgeFrac * 0.35)) : (0.18 + 0.14 * (1.0 - edgeFrac * 0.45));
-    const float stretch = isStreak ? (1.60 + 1.15 * rand01(rng)) : (1.05 + 0.45 * rand01(rng));
+    // 50% heavy sculptural falling water billows + 50% dense stretched liquid filaments -> real visual weight!
+    const bool isStreak = (rand01(rng) < 0.50);
+    const float rad     = isStreak ? (10.0 + 13.0 * rand01(rng)) : (24.0 + 24.0 * rand01(rng));
+    const float alpha   = isStreak ? (0.44 + 0.24 * (1.0 - edgeFrac * 0.35)) : (0.40 + 0.24 * (1.0 - edgeFrac * 0.40));
+    const float stretch = isStreak ? (1.70 + 1.05 * rand01(rng)) : (1.25 + 0.60 * rand01(rng));
 
     p.posAge  = vec4(pos, age);
     p.velLife = vec4(vel, maxLife);
     p.params  = vec4(rad, seed, 0.0, waterY);
-    p.extra   = vec4(float(eIdx), alpha, stretch, 0.0);
+    p.extra   = vec4(float(eIdx), alpha, stretch, hits);
     } else if(role == 1u) {
     // Kind 1: Crisp sparkling ballistic splash droplets arcing up & outward from the impact waterline.
-    const float ang = (rand01(rng) - 0.5) * 2.4;
+    const float ang = (rand01(rng) - 0.5) * 2.3;
     const vec3  radDir = normalize(outDir * cos(ang) + tanDir * sin(ang));
-    vec3 pos = baseC + tanDir * (latOff * 0.90) + outDir * (30.0 + 75.0 * rand01(rng)) + vec3(0.0, 10.0 + 22.0 * rand01(rng), 0.0);
-    const float hScale = clamp(height / 1400.0, 0.65, 1.30);
-    vec3 vel = radDir * ((140.0 + 280.0 * rand01(rng)) * hScale)
-             + vec3(0.0, (220.0 + 340.0 * rand01(rng)) * hScale, 0.0);
-    const float maxLife = 0.42 + 0.58 * rand01(rng);
+    vec3 pos = baseC + tanDir * (baseLatOff * 0.88) + outDir * (32.0 + 80.0 * rand01(rng)) + vec3(0.0, 12.0 + 26.0 * rand01(rng), 0.0);
+    const float hScale = clamp(height / 1400.0, 0.65, 1.35);
+    vec3 vel = radDir * ((150.0 + 295.0 * rand01(rng)) * hScale)
+             + vec3(0.0, (240.0 + 360.0 * rand01(rng)) * hScale, 0.0);
+    const float maxLife = 0.44 + 0.60 * rand01(rng);
     float age = 0.0;
     if(prewarm) {
       age = rand01(rng) * maxLife * 0.85;
@@ -175,36 +225,36 @@ WfParticle spawnParticle(uint id, uint role, inout uint rng, bool prewarm) {
       }
     p.posAge  = vec4(pos, age);
     p.velLife = vec4(vel, maxLife);
-    p.params  = vec4(6.0 + 11.0 * rand01(rng), seed, 1.0, waterY);
-    p.extra   = vec4(float(eIdx), 0.44 + 0.24 * rand01(rng), 1.35 + 0.85 * rand01(rng), 1.0);
+    p.params  = vec4(7.0 + 11.0 * rand01(rng), seed, 1.0, waterY);
+    p.extra   = vec4(float(eIdx), 0.52 + 0.24 * rand01(rng), 1.35 + 0.85 * rand01(rng), 1.0);
     } else if(role == 2u) {
-    // Kind 2: Tight, low-lying frothy waterline plunge bursts (dissolves seam cleanly without obscuring pool!).
+    // Kind 2: Dense, sculpted low-lying frothy waterline boil (heavy impact churn without obscuring the lake!).
     const float ang = (rand01(rng) - 0.5) * 2.1;
     const vec3  radDir = normalize(outDir * cos(ang) + tanDir * sin(ang));
-    vec3 pos = baseC + tanDir * (latOff * 0.95) + outDir * (18.0 + 65.0 * rand01(rng)) + vec3(0.0, -8.0 + 18.0 * rand01(rng), 0.0);
-    const float hScale = clamp(height / 1500.0, 0.65, 1.20);
-    vec3 vel = radDir * ((55.0 + 115.0 * rand01(rng)) * hScale)
-             + vec3(0.0, (48.0 + 88.0 * rand01(rng)) * hScale, 0.0);
-    const float maxLife = 0.60 + 0.70 * rand01(rng);
+    vec3 pos = baseC + tanDir * (baseLatOff * 0.92) + outDir * (16.0 + 68.0 * rand01(rng)) + vec3(0.0, -4.0 + 24.0 * rand01(rng), 0.0);
+    const float hScale = clamp(height / 1500.0, 0.65, 1.25);
+    vec3 vel = radDir * ((60.0 + 125.0 * rand01(rng)) * hScale)
+             + vec3(0.0, (44.0 + 82.0 * rand01(rng)) * hScale, 0.0);
+    const float maxLife = 0.58 + 0.66 * rand01(rng);
     float age = 0.0;
     if(prewarm) {
       age = rand01(rng) * maxLife * 0.88;
-      pos += vel * age * exp(-0.65 * age);
-      pos.y = max(pos.y, waterY - 10.0);
+      pos += vel * age * exp(-0.70 * age);
+      pos.y = max(pos.y, waterY - 6.0);
       }
     p.posAge  = vec4(pos, age);
     p.velLife = vec4(vel, maxLife);
-    p.params  = vec4((34.0 + 38.0 * rand01(rng)) * hScale, seed, 2.0, waterY);
-    p.extra   = vec4(float(eIdx), 0.14 + 0.10 * rand01(rng), 1.0, 0.0);
+    p.params  = vec4((36.0 + 34.0 * rand01(rng)) * hScale, seed, 2.0, waterY);
+    p.extra   = vec4(float(eIdx), 0.34 + 0.18 * rand01(rng), 1.0, 0.0);
     } else {
     // Kind 3: Ultra-delicate sunlit atmospheric mist drifting gently across the plunge pool.
     const float spread = (rand01(rng) - 0.5) * 2.8;
     const vec3  radDir = normalize(outDir * cos(spread) + tanDir * sin(spread));
     const float hScale = clamp(height / 1500.0, 0.65, 1.30);
-    vec3 pos = baseC + tanDir * (latOff * 1.45) + outDir * (80.0 + 260.0 * rand01(rng))
-             + vec3(0.0, 22.0 + 125.0 * rand01(rng), 0.0);
+    vec3 pos = baseC + tanDir * (baseLatOff * 1.40) + outDir * (80.0 + 250.0 * rand01(rng))
+             + vec3(0.0, 24.0 + 120.0 * rand01(rng), 0.0);
     vec3 vel = radDir * ((45.0 + 95.0 * rand01(rng)) * hScale)
-             + vec3(0.0, (24.0 + 58.0 * rand01(rng)) * hScale, 0.0);
+             + vec3(0.0, (24.0 + 56.0 * rand01(rng)) * hScale, 0.0);
     const float maxLife = 2.6 + 2.8 * rand01(rng);
     float age = 0.0;
     if(prewarm) {
@@ -213,7 +263,7 @@ WfParticle spawnParticle(uint id, uint role, inout uint rng, bool prewarm) {
       }
     p.posAge  = vec4(pos, age);
     p.velLife = vec4(vel, maxLife);
-    p.params  = vec4((125.0 + 145.0 * rand01(rng)) * hScale, seed, 3.0, waterY);
+    p.params  = vec4((125.0 + 140.0 * rand01(rng)) * hScale, seed, 3.0, waterY);
     p.extra   = vec4(float(eIdx), 0.045 + 0.035 * rand01(rng), 1.0, 0.0);
     }
   return p;
@@ -271,33 +321,37 @@ void main() {
     bool collidedRock = false;
 
 #if defined(RAY_QUERY)
-    // Hardware rayQuery collision against solid CM_Opaque rock ledges mid-cliff (skip top 0.30s lip clearance!).
-    if(stepLen > 1.0 && p.extra.w < 0.5 && pos.y > waterY + 45.0 && age > 0.30) {
+    // Ironclad continuous hardware rayQuery collision against solid CM_Opaque rocks (from age > 0.03s, up to 3 bounces!).
+    // If a particle ever hits a back-face (it somehow entered solid rock), IMMEDIATELY respawn it cleanly in the stream!
+    if(stepLen > 0.5 && pos.y > waterY + 30.0 && age > 0.03) {
       const vec3 rayDir = stepVec / stepLen;
       rayQueryEXT rq;
       const uint flags = gl_RayFlagsOpaqueEXT;
-      rayQueryInitializeEXT(rq, topLevelAS, flags, CM_Opaque, pos, 0.5, rayDir, stepLen + 10.0);
+      rayQueryInitializeEXT(rq, topLevelAS, flags, CM_Opaque, pos - rayDir * 4.0, 0.5, rayDir, stepLen + 20.0);
       while(rayQueryProceedEXT(rq)) {}
       if(rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+        if(!rayQueryGetIntersectionFrontFaceEXT(rq, true) || p.extra.w >= 2.5) {
+          particles[id] = spawnParticle(id, hKind, rng, false);
+          return;
+          }
         const float tHit = rayQueryGetIntersectionTEXT(rq, true);
-        pos += rayDir * max(tHit - 10.0, 0.0);
-        // Deflect outward off protruding cliff ledge: 55% continue gliding down in front, 45% burst into droplets!
-        const float kick = clamp(spd * 0.40, 130.0, 390.0);
-        if(rand01(rng) < 0.45) {
-          vel = outDir * (kick * (0.75 + 0.55 * rand01(rng)))
-              + tanDir * ((rand01(rng) - 0.5) * kick * 1.15)
-              + vec3(0.0, kick * (0.28 + 0.42 * rand01(rng)), 0.0);
+        pos += rayDir * max(tHit - 18.0, 0.0) + outDir * 8.0;
+        // Deflect cleanly outward off protruding cliff ledge: 42% burst into sparkling droplets, 58% surge over rock!
+        const float kick = clamp(spd * 0.42, 140.0, 410.0);
+        if(rand01(rng) < 0.42) {
+          vel = outDir * (kick * (0.80 + 0.55 * rand01(rng)))
+              + tanDir * ((rand01(rng) - 0.5) * kick * 0.95)
+              + vec3(0.0, kick * (0.30 + 0.42 * rand01(rng)), 0.0);
           kind = 1u;
-          p.params.x = clamp(p.params.x * 0.55, 6.0, 16.0);
-          p.extra.y  = 0.50;
+          p.params.x = clamp(p.params.x * 0.50, 7.0, 16.0);
+          p.extra.y  = 0.56;
           p.extra.z  = 1.45;
           p.extra.w  = 1.0;
           age        = 0.0;
-          maxL       = 0.32 + 0.42 * rand01(rng);
+          maxL       = 0.34 + 0.44 * rand01(rng);
           } else {
-          // Glides outward over the rock lip and keeps falling as an energetic outer plume!
-          vel = outDir * (kick * 0.72) + tanDir * ((rand01(rng) - 0.5) * 65.0) + vec3(0.0, -spd * 0.58, 0.0);
-          p.extra.w = 1.0;
+          vel = outDir * (kick * 0.85) + tanDir * ((rand01(rng) - 0.5) * 45.0) + vec3(0.0, -spd * 0.55, 0.0);
+          p.extra.w += 1.0;
           }
         collidedRock = true;
         }
@@ -308,30 +362,30 @@ void main() {
       pos += stepVec;
       if(pos.y <= waterY) {
         pos.y = waterY + 6.0;
-        const float ang = (rand01(rng) - 0.5) * 2.5;
+        const float ang = (rand01(rng) - 0.5) * 2.4;
         const vec3  radDir = normalize(outDir * cos(ang) + tanDir * sin(ang));
-        const float impSpd = clamp(spd * 0.34, 140.0, 410.0);
-        if(rand01(rng) < 0.78) {
+        const float impSpd = clamp(spd * 0.36, 150.0, 420.0);
+        if(rand01(rng) < 0.65) {
           // Ballistic sparkling droplet rebound!
           kind = 1u;
           vel  = radDir * (impSpd * (0.55 + 0.65 * rand01(rng)))
-               + vec3(0.0, impSpd * (0.75 + 0.75 * rand01(rng)), 0.0);
-          p.params.x = 6.0 + 11.0 * rand01(rng);
-          p.extra.y  = 0.48;
+               + vec3(0.0, impSpd * (0.78 + 0.78 * rand01(rng)), 0.0);
+          p.params.x = 7.0 + 11.0 * rand01(rng);
+          p.extra.y  = 0.56;
           p.extra.z  = 1.45;
           p.extra.w  = 1.0;
           age        = 0.0;
-          maxL       = 0.36 + 0.48 * rand01(rng);
+          maxL       = 0.38 + 0.50 * rand01(rng);
           } else {
-          // Tight frothy waterline burst (small & airy, never an opaque smoke wall)
+          // Dense sculpted low-lying waterline boil churn!
           kind = 2u;
-          vel  = radDir * (55.0 + 105.0 * rand01(rng)) + vec3(0.0, 50.0 + 85.0 * rand01(rng), 0.0);
-          p.params.x = 32.0 + 36.0 * rand01(rng);
-          p.extra.y  = 0.16;
+          vel  = radDir * (60.0 + 115.0 * rand01(rng)) + vec3(0.0, 44.0 + 82.0 * rand01(rng), 0.0);
+          p.params.x = 36.0 + 34.0 * rand01(rng);
+          p.extra.y  = 0.36;
           p.extra.z  = 1.0;
           p.extra.w  = 1.0;
           age        = 0.0;
-          maxL       = 0.55 + 0.65 * rand01(rng);
+          maxL       = 0.56 + 0.64 * rand01(rng);
           }
         }
       }
@@ -339,7 +393,31 @@ void main() {
     vel.y -= GravityCm * dt;
     vel   *= exp(-1.05 * dt);
     vel   += curl * 55.0 * dt;
-    pos   += vel * dt;
+    const vec3 dStep = vel * dt;
+    const float dLen = length(dStep);
+#if defined(RAY_QUERY)
+    if(dLen > 0.5) {
+      const vec3 dDir = dStep / dLen;
+      rayQueryEXT rqD;
+      rayQueryInitializeEXT(rqD, topLevelAS, gl_RayFlagsOpaqueEXT, CM_Opaque, pos, 0.5, dDir, dLen + 10.0);
+      while(rayQueryProceedEXT(rqD)) {}
+      if(rayQueryGetIntersectionTypeEXT(rqD, true) != gl_RayQueryCommittedIntersectionNoneEXT) {
+        if(!rayQueryGetIntersectionFrontFaceEXT(rqD, true)) {
+          particles[id] = spawnParticle(id, hKind, rng, false);
+          return;
+          }
+        const float tHit = rayQueryGetIntersectionTEXT(rqD, true);
+        pos += dDir * max(tHit - 10.0, 0.0) + outDir * 6.0;
+        vel  = outDir * (length(vel) * 0.35) + vec3(0.0, 45.0, 0.0);
+        } else {
+        pos += dStep;
+        }
+      } else {
+      pos += dStep;
+      }
+#else
+    pos += dStep;
+#endif
     if(pos.y < waterY - 12.0 && vel.y < 0.0) {
       particles[id] = spawnParticle(id, hKind, rng, false);
       return;

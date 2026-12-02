@@ -70,8 +70,13 @@ vec4 wfSampleSlice(vec2 uvWorldM, float fallDistM, float t, float sliceIdx, floa
   // Per-slice spatial decorrelation so depth layers never stack identically.
   const vec2 slOff = vec2(sliceIdx * 0.317, sliceIdx * 0.543);
 
+  // Large-scale surging water billows (~4.8 m) so tons of heavy water pulse downward instead of a flat thin sheet!
+  const vec2 uvSurge = vec2(uvWorldM.x * 0.11, flowA * 0.56) + slOff * 0.65;
+  const vec4 sSurge  = texture(waterfallFluidTex, uvSurge);
+  const vec2 nSurge  = sSurge.ba * 2.0 - vec2(1.0);
+
   // Bold surging water chutes & plumes (~3.0 m horizontal tile -> zero sand-grain aliasing at 20-40 m!).
-  const vec2 uvA = vec2(uvWorldM.x * 0.20, flowA) + slOff;
+  const vec2 uvA = vec2(uvWorldM.x * 0.20, flowA) + slOff + nSurge * 0.04;
   const vec4 sA  = texture(waterfallFluidTex, uvA);
 
   // Secondary shearing filaments warped organically by primary normal.
@@ -84,13 +89,14 @@ vec4 wfSampleSlice(vec2 uvWorldM, float fallDistM, float t, float sliceIdx, floa
   const vec2 uvF = vec2(uvWorldM.x * 0.30, flowA * 1.15) + slOff * 0.9 + nA * 0.035;
   const vec4 sF  = texture(waterfallFoamTex, uvF);
 
-  const vec3 nComb = wfBlendRnm(normalize(vec3(nA * 0.90, 1.0)), normalize(vec3(nB * 0.72, 1.0)));
+  const vec3 nMacro = wfBlendRnm(normalize(vec3(nSurge * 1.15, 1.0)), normalize(vec3(nA * 0.95, 1.0)));
+  const vec3 nComb  = wfBlendRnm(nMacro, normalize(vec3(nB * 0.72, 1.0)));
 
-  const float filament = clamp(sA.r * 0.58 + sB.r * 0.42, 0.0, 1.0);
-  // High-contrast surging whitewater ropes separated by dark glossy refractive liquid troughs!
-  const float rawAer   = sA.g * 0.48 + sB.g * 0.30 + sF.g * 0.22;
-  const float foamLo   = mix(0.46, 0.24, breakup);
-  const float foamHi   = mix(0.84, 0.66, breakup);
+  const float filament = clamp(sA.r * 0.48 + sB.r * 0.34 + sSurge.r * 0.18, 0.0, 1.0);
+  // Heavy pulsating whitewater surges separated by deep glossy dark-water troughs!
+  const float rawAer   = sSurge.g * 0.32 + sA.g * 0.34 + sB.g * 0.18 + sF.g * 0.16;
+  const float foamLo   = mix(0.46, 0.26, breakup);
+  const float foamHi   = mix(0.84, 0.68, breakup);
   const float foam     = smoothstep(foamLo, foamHi, rawAer + filament * 0.18);
   return vec4(foam, filament, nComb.x, nComb.y);
   }
@@ -183,6 +189,7 @@ vec4 evalWaterfallCurtain(vec4 texSample, vec3 worldPos, vec3 rawNormal, vec2 ra
   float accNormW    = 0.001;
   float edgeBreak   = 0.0;
 
+  const float coreMass = smoothstep(0.05, 0.28, uEdge) * smoothstep(0.02, 0.24, fallFrac);
   const float sliceDepths[4] = float[4](0.00, 0.28, 0.62, 1.00);
   for(int k = 0; k < 4; ++k) {
     const float dM   = sliceDepths[k] * maxVolM;
@@ -195,14 +202,16 @@ vec4 evalWaterfallCurtain(vec4 texSample, vec3 worldPos, vec3 rawNormal, vec2 ra
     if(k == 0)
       edgeBreak = fK * 0.55 + filK * 0.45;
 
-    // Outer slices carry crisp sunlit highlights; deeper slices are physically self-shadowed by outer water!
-    // Balanced opacity: bright plunging whitewater ropes + dark glossy refractive troughs between them!
-    const float selfShadow = exp(-accFoamMass * 1.45) * mix(1.0, 0.48, float(k) * 0.333);
-    const float sliceOp    = clamp(fK * (k == 0 ? 0.54 : 0.38), 0.0, 0.78);
+    // High-contrast sculptural whitewater surges over dense deep water (ZERO milky washout!).
+    // Foam opacity stays strictly driven by real aerated surges fK so deep troughs remain crisp, dark & glossy,
+    // while dense bulk water behind them gives true multi-ton weight!
+    const float selfShadow = exp(-accFoamMass * 2.05) * mix(1.0, 0.34, float(k) * 0.333);
+    const float baseOp     = (k == 0) ? 0.68 : 0.48;
+    const float sliceOp    = clamp(fK * baseOp, 0.0, 0.86);
     const float contrib    = T_trans * sliceOp;
 
     accFoamLit  += contrib * selfShadow;
-    accFoamAmb  += contrib * mix(1.0, 0.62, float(k) * 0.333);
+    accFoamAmb  += contrib * mix(1.0, 0.50, float(k) * 0.333);
     accFoamMass += contrib;
     accFilMass   = max(accFilMass, filK * (1.0 - float(k) * 0.18));
     T_trans     *= (1.0 - sliceOp);
@@ -213,44 +222,54 @@ vec4 evalWaterfallCurtain(vec4 texSample, vec3 worldPos, vec3 rawNormal, vec2 ra
     }
 
   const vec3 tanN  = normalize(accNorm / accNormW);
-  const vec3 flowN = normalize(geomN + T * (tanN.x * 0.62) + B * (tanN.y * 0.48));
+  const vec3 flowN = normalize(geomN + T * (tanN.x * 0.78) + B * (tanN.y * 0.66));
 
   // Organic ragged lateral border breakup (tight enough never to punch holes through multi-strip UV seams!).
   const float ragged   = (edgeBreak - 0.48) * 0.18;
   const float edgeMask = smoothstep(0.005, 0.15, uEdge + ragged);
-  const float alpha    = clamp(edgeMask * rockFade * mix(0.76, 0.99, accFoamMass), 0.0, 0.99);
+  const float alpha    = clamp(edgeMask * rockFade * mix(0.86, 1.0, max(accFoamMass, coreMass * 0.85)), 0.0, 1.0);
   if(alpha <= 0.025)
     discard;
 
   // Clean screen-space optical refraction of the real dark wet cliff behind the waterfall.
   const vec3  nView   = (scene.viewProject * vec4(flowN - geomN, 0.0)).xyz;
-  const float refrAmt = 0.034 * smoothstep(0.0, 45.0, thickCm) * (1.0 - accFoamMass * 0.55) * edgeMask;
+  const float refrAmt = 0.038 * smoothstep(0.0, 45.0, thickCm) * (1.0 - accFoamMass * 0.55) * edgeMask;
   vec2  refrUv = clamp(screenUv + nView.xy * refrAmt, vec2(0.002), vec2(0.998));
   const float refrZ = linearDepth(textureLod(gbufferDepth, refrUv, 0).r, scene.clipInfo);
   if(refrZ < ownZ)
     refrUv = screenUv;
   const vec3 bgColor = textureLod(sceneColor, refrUv, 0).rgb;
 
-  // Honest physical Beer-Lambert transmittance of clear falling water (mostly colorless, subtle depth absorption).
-  // ZERO painted cyan-teal diffuse albedo!
-  const float pathM      = clamp(min(thickCm, 90.0) * 0.01, 0.08, 0.90);
-  const vec3  clearTrans = exp(-vec3(0.42, 0.18, 0.14) * pathM);
-  const vec3  refracted  = bgColor * clearTrans;
+  // Honest physical Beer-Lambert transmittance + deep bulk water body in thick core troughs:
+  // edges stay glassy refractive over wet rock, while the thick core carries dense dark churning water mass
+  // underneath crisp bright whitewater billows (no milky flat washout, no painted cyan!).
+  const float pathM      = clamp(min(thickCm, 120.0) * 0.01 + coreMass * 0.75, 0.10, 1.65);
+  const vec3  clearTrans = exp(-vec3(0.58, 0.34, 0.28) * pathM);
 
-  // Physical lighting: real VSM shadow + volumetric self-shadowing + neutral sky ambient (no cartoon blue paint!).
-  const float softShadow = mix(0.32, 1.0, shadow);
+  // Sculpted 3D volumetric lighting: bright sunlit crests on protruding water billows + deep cool shadows
+  // under each surge (gives heavy physical mass!) while softening sharp rock VSM shadow triangles inside thick foam.
+  const float softShadow = mix(0.42, 1.0, shadow);
   const float sunElev    = smoothstep(-0.02, 0.22, scene.sunDir.y);
   const vec3  smoothN    = normalize(mix(geomN, vec3(sOut.x * 0.72, 0.48, sOut.z * 0.72), 0.45));
-  const float ndlWrap    = clamp((dot(smoothN, scene.sunDir) + 0.52) / 1.52, 0.0, 1.0);
+  const float ndlBase    = clamp((dot(smoothN, scene.sunDir) + 0.50) / 1.50, 0.0, 1.0);
+  const float ndlBillow  = clamp((dot(flowN,   scene.sunDir) + 0.30) / 1.30, 0.0, 1.0);
+  const float ndlWrap    = mix(ndlBase, ndlBillow, 0.62);
+  const float crestRel   = clamp(0.52 + tanN.y * 0.56 + tanN.x * 0.24, 0.14, 1.26);
+  const vec3  massShade  = mix(vec3(0.60, 0.65, 0.71), vec3(1.15, 1.14, 1.11), crestRel);
 
   const vec3  nightAmb   = scene.ambient * 0.80 + NightAmbient * 0.068;
   const vec3  dayAmb     = scene.ambient * 1.18 + NightAmbient * 0.06;
   const vec3  ambBase    = mix(nightAmb, dayAmb, sunElev);
 
-  // Neutral-white aerated Mie scattering shaded by volumetric front-to-back self-shadowing.
-  const vec3  foamAlbedo = vec3(0.93, 0.95, 0.97);
-  const vec3  foamSun    = scene.sunColor * ndlWrap * softShadow * Fd_Lambert * accFoamLit;
-  const vec3  foamAmb    = ambBase * accFoamAmb;
+  // Deep internal bulk-water scatter inside dark troughs between whitewater surges (gives solid 3D weight!).
+  const vec3  bulkScatter = vec3(0.18, 0.22, 0.25) * (ambBase + scene.sunColor * ndlWrap * softShadow * Fd_Lambert * 0.42)
+                          * scene.exposure * (1.0 - clearTrans);
+  const vec3  refracted   = bgColor * clearTrans + bulkScatter * coreMass;
+
+  // Neutral-white aerated Mie scattering with heavy 3D surge relief & front-to-back self-shadowing.
+  const vec3  foamAlbedo = vec3(0.95, 0.97, 0.99) * massShade;
+  const vec3  foamSun    = scene.sunColor * ndlWrap * softShadow * Fd_Lambert * accFoamLit * 1.18;
+  const vec3  foamAmb    = ambBase * accFoamAmb * 1.06;
   const vec3  foamColor  = foamAlbedo * (foamSun + foamAmb) * scene.exposure;
 
   // Subtle backlit forward-scattering glow when looking toward the sun through thin falling spray.
