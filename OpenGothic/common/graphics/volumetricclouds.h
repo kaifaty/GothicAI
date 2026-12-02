@@ -144,6 +144,17 @@ inline float cloudShadowAttenuation(float cloudColumnDensity, float stormFactor,
   return 1.f + (rawTrans - 1.f) * lowFade;
   }
 
+// Volumetric cloud god-ray (crepuscular shaft) multiplier (mirrors evalCloudShaftFactor in fog.frag).
+inline float cloudShaftFactor(float cosTheta, float sunDirY, float cloudVis) {
+  if(sunDirY <= 0.01f)
+    return 1.f;
+  const float vis        = std::clamp(cloudVis, 0.f, 1.f);
+  const float c          = std::max(std::clamp(cosTheta, -1.f, 1.f), 0.f);
+  const float sunAlign   = (c * c) * (c * c) * smoothstep(0.01f, 0.18f, sunDirY);
+  const float shaftBoost = 1.f + sunAlign * 0.55f * smoothstep(0.45f, 0.95f, vis);
+  return vis * shaftBoost;
+  }
+
 inline bool parseSwitch(std::string_view raw, bool& out) {
   if(raw == "1" || raw == "on" || raw == "true" || raw == "yes") {
     out = true;

@@ -5,14 +5,18 @@
 
 // One-time procedural tileable noise generator for volumetric 3D clouds
 // (reports/render-features/2026-12-01-volumetric-clouds/README.md).
-// Compiled into three compute shaders:
+// Compiled into four compute shaders:
 //   -DGEN_SHAPE   : 128x128x128 RGBA8 (R: Perlin-Worley base shape, GBA: 3 Worley FBM octaves)
-//   -DGEN_DETAIL  : 32x32x32    RGBA8 (RGB: 3 high-frequency Worley octaves for edge erosion)
-//   -DGEN_WEATHER : 256x256     RGBA8 (R: macro coverage, G: cloud type, B: soft ground-shadow density, A: cirrus)
+//   -DGEN_DETAIL  : 32x32x32    RGBA8 (RGB: 3 high-frequency Worley octaves, A: turbulent curl/wisp noise; L1-cache resident)
+//   -DGEN_WEATHER : 256x256     RGBA8 (R: macro coverage, G: cloud type, B: soft ground-shadow density, A: cirrus fallback)
+//   -DGEN_CIRRUS  : 1024x1024   R8    (R: crisp anisotropic wind-sheared high-altitude cirrus filaments)
 
 #if defined(GEN_WEATHER)
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(binding = 0, rgba8) uniform writeonly image2D outTex;
+#elif defined(GEN_CIRRUS)
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(binding = 0, r8)    uniform writeonly image2D outTex;
 #else
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
 layout(binding = 0, rgba8) uniform writeonly image3D outTex;
@@ -172,12 +176,35 @@ void main() {
   if(any(greaterThanEqual(gid, sz)))
     return;
 
-  const vec3  uvw = (vec3(gid) + 0.5) / vec3(sz);
-  const float w0  = worleyFbm3D(uvw, 4.0);
-  const float w1  = worleyFbm3D(uvw, 8.0);
-  const float w2  = worleyFbm3D(uvw, 16.0);
+  const vec3  uvw  = (vec3(gid) + 0.5) / vec3(sz);
+  const float w0   = worleyFbm3D(uvw, 4.0);
+  const float w1   = worleyFbm3D(uvw, 8.0);
+  const float w2   = worleyFbm3D(uvw, 16.0);
+  // 3D turbulent curl/wisp channel used to organically ruffle cumulus domes and storm fringes
+  const float curl = perlinFbm3D(uvw + vec3(0.31, 0.17, 0.53), 4.0, 3);
 
-  imageStore(outTex, gid, vec4(w0, w1, w2, 1.0));
+  imageStore(outTex, gid, vec4(w0, w1, w2, curl));
+
+#elif defined(GEN_CIRRUS)
+  const ivec2 sz  = imageSize(outTex);
+  const ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+  if(any(greaterThanEqual(gid, sz)))
+    return;
+
+  const vec2 uv = (vec2(gid) + 0.5) / vec2(sz);
+  // Crisp anisotropic wind-sheared cirrus filaments (multi-octave domain-warped streaks + fine feathery wisps)
+  const vec2  macroWarp = vec2(perlinFbm2D(uv + vec2(0.11, 0.37), 3.0, 3),
+                               perlinFbm2D(uv + vec2(0.59, 0.23), 3.0, 3)) * 0.14;
+  const vec2  fineWarp  = vec2(perlinFbm2D(uv + vec2(0.41, 0.79), 9.0, 3),
+                               perlinFbm2D(uv + vec2(0.83, 0.13), 9.0, 3)) * 0.035;
+  const vec2  streakUv  = fract(vec2(uv.x * 2.0 + macroWarp.x + fineWarp.x,
+                                     uv.y * 8.0 + macroWarp.y * 2.2 + fineWarp.y * 2.5));
+  const float broad     = perlinFbm2D(streakUv, 4.0, 5);
+  const float hair      = perlinFbm2D(fract(vec2(streakUv.x * 2.0, streakUv.y * 3.0) + vec2(0.19, 0.61)), 8.0, 4);
+  const float mask      = perlinFbm2D(fract(uv + macroWarp * 0.6), 2.0, 3);
+  const float wispy     = smoothstep(0.48, 0.80, broad * 0.68 + hair * 0.32) * smoothstep(0.34, 0.72, mask);
+
+  imageStore(outTex, gid, vec4(wispy, 0.0, 0.0, 1.0));
 
 #elif defined(GEN_WEATHER)
   const ivec2 sz  = imageSize(outTex);

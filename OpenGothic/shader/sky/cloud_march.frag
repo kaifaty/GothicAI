@@ -19,6 +19,7 @@ layout(binding = 3) uniform sampler2D zbuffer;
 layout(binding = 4) uniform sampler2D weatherTex;
 layout(binding = 5) uniform sampler3D shapeTex;
 layout(binding = 6) uniform sampler3D detailTex;
+layout(binding = 7) uniform sampler2D cirrusTex;
 
 layout(push_constant, std140) uniform Push {
   ivec2 halfRes;
@@ -61,7 +62,7 @@ void main() {
   const vec3 camPosM = vec3(scene.camPos.x * 0.01, scene.plPosY, scene.camPos.z * 0.01);
   const vec4 res     = raymarchVolumetricClouds(camPosM, view, scene.sunDir, scene.isNight, scene.GSunIntensity,
                                                 scene.cloudParams, scene.cloudWind,
-                                                skyLUT, tLUT, weatherTex, shapeTex, detailTex,
+                                                skyLUT, tLUT, weatherTex, shapeTex, detailTex, cirrusTex,
                                                 jitter, 32, 4);
   outCloud = finiteOrZero(res);
   }
