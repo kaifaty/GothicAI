@@ -1623,8 +1623,10 @@ void MdlVisual::syncAttaches() {
     i.view.setObjMatrix(pos);
     // i.view.setTarget(targetPos);
     }
-  pfx.view.setObjMatrix(pos);
-  hnpcVisual.view.setObjMatrix(pos);
+  if(!pfx.view.isEmpty())
+    pfx.view.setObjMatrix(pos);
+  if(!hnpcVisual.view.isEmpty())
+    hnpcVisual.view.setObjMatrix(pos);
   if(torch.view!=nullptr) {
     auto& pose = *skInst;
     auto  p    = pos;

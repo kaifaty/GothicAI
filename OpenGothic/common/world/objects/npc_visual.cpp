@@ -998,6 +998,8 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
 
   updateCharacterVisualHeight();
 
+  visual.beginBodyPoseBatch();
+  visual.pose().beginSkeletonBatch();
   if(durtyTranform || walkInterval) {
     const auto ground = groundNormal();
     if(lastGroundNormal!=ground) {
@@ -1020,9 +1022,12 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
     durtyTranform = 0;
     }
 
-  visual.beginBodyPoseBatch();
-  bool syncAtt = visual.updateAnimation(this,nullptr,owner,dt,force,frozen) || clearedPhysicalPose;
+  bool syncAtt = clearedPhysicalPose;
+  if(!frozen && !ragdoll)
+    syncAtt |= visual.updateLean(*this,dt);
+  syncAtt |= visual.updateAnimation(this,nullptr,owner,dt,force,frozen);
   if(frozen) {
+    visual.pose().endSkeletonBatch();
     visual.endBodyPoseBatch(this);
     if(living)
       livingNeedsRebuild = !living->moveKinematic(visual.pose().transform(),visual.pose().boneCount(),visual.transform(),
@@ -1032,6 +1037,7 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
     return;
     }
   if(ragdoll) {
+    visual.pose().endSkeletonBatch();
     visual.endBodyPoseBatch(this);
     // the quiver of a body down or dead lies on the ground too (graphics/mesh/quiver)
     syncAtt |= visual.updateQuiver(*this,dt);
@@ -1039,7 +1045,6 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
       visual.syncAttaches();
     return;
     }
-  syncAtt |= visual.updateLean(*this,dt);
   // Headless body training can keep foot IK on the watched arena actors only: nobody
   // looks at the rest of the world there, and their foot IK is ~30% of a serial tick.
   static const bool footIkWatchedOnly = [] {
@@ -1052,6 +1057,7 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
   syncAtt |= visual.updateGaze(*this,dt);
   syncAtt |= visual.updateFlinch(*this,dt);
   syncAtt |= visual.updateReach(*this,dt);
+  visual.pose().endSkeletonBatch();
   syncAtt |= updateLyingVisualHeight();
   if(living)
     livingNeedsRebuild = !living->moveKinematic(visual.pose().transform(),visual.pose().boneCount(),visual.transform(),

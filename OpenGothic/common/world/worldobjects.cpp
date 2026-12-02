@@ -1,5 +1,6 @@
 #include "loadprobe.h"
 #include "worldobjects.h"
+#include "animationtail.h"
 #include "game/serialize.h"
 #include "game/physicssave.h"
 #include "physics/placedcensuscache.h"
@@ -1082,6 +1083,7 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
       npc.inNpcBodyCandidates = false;
       npc.inNpcNearMembers = false;
       npc.npcCellPtr = nullptr;
+      npc.npcPassCellChange = false;
       npc.setAnimationLodTargeted(false);
       std::erase(animLodPinned,&npc);
       invalidateNpcOrder();
@@ -1328,7 +1330,7 @@ void WorldObjects::updateAnimation(uint64_t dt) {
     if(i->restingBodySuspended()) {
       i->deferDistantAnimation(dt,now);
       deferred.fetch_add(1,std::memory_order_relaxed);
-      plan = i->animationTailPlan(true,keepShadow);
+      plan = uint8_t(i->animationTailPlan(true,keepShadow) | (i->npcPassCellChange ? AnimationTail::CellChange : 0));
       return;
       }
     const bool society = societyLod && i->processPolicy()==NpcProcessPolicy::AiFar2 &&
@@ -1356,7 +1358,7 @@ void WorldObjects::updateAnimation(uint64_t dt) {
         }
       // The same bones the shadow loop would pose this body from in place.
       i->prepareMeleeShadowBody();
-      plan = i->animationTailPlan(false,keepShadow);
+      plan = uint8_t(i->animationTailPlan(false,keepShadow) | (i->npcPassCellChange ? AnimationTail::CellChange : 0));
       return;
       }
     if(animationProbe) {
@@ -1371,13 +1373,35 @@ void WorldObjects::updateAnimation(uint64_t dt) {
       }
     // The melee shadow loop below publishes this body unless its bones move first.
     i->prepareMeleeShadowBody();
-    plan = i->animationTailPlan(false,keepShadow);
+    plan = uint8_t(i->animationTailPlan(false,keepShadow) | (i->npcPassCellChange ? AnimationTail::CellChange : 0));
     };
+  inAnimPass = true;
+  anyPassCellChanges.store(false,std::memory_order_relaxed);
   if(persistent) {
     refreshSocietyPoseDispatch();
     Workers::parallelTasks(nativePoseIndices,[&](size_t i) { updateNpc(npcArr[i]); });
     } else {
     Workers::parallelTasks(npcArr,updateNpc);
+    }
+  inAnimPass = false;
+  if(anyPassCellChanges.load(std::memory_order_relaxed)) {
+    if(persistent) {
+      for(size_t idx:nativePoseIndices) {
+        if(tailPlan[idx]&AnimationTail::CellChange) {
+          auto* npc = npcArr[idx].get();
+          npc->npcPassCellChange = false;
+          npcCellChanges.push_back(npc);
+          }
+        }
+      } else {
+      for(size_t idx=0; idx<tailPlan.size(); ++idx) {
+        if(tailPlan[idx]&AnimationTail::CellChange) {
+          auto* npc = npcArr[idx].get();
+          npc->npcPassCellChange = false;
+          npcCellChanges.push_back(npc);
+          }
+        }
+      }
     }
   AnimationLod::endPass();
   npcPass.finish();
@@ -1461,10 +1485,21 @@ void WorldObjects::catchUpAnimation() {
     return;
   std::atomic<uint64_t> caught{0};
   AnimationLod::beginPass();
+  inAnimPass = true;
+  anyPassCellChanges.store(false,std::memory_order_relaxed);
   Workers::parallelTasks(latePoses,[&](Npc* npc) {
     npc->updateAnimation(0);
     caught.fetch_add(1,std::memory_order_relaxed);
     });
+  inAnimPass = false;
+  if(anyPassCellChanges.load(std::memory_order_relaxed)) {
+    for(auto* npc:latePoses) {
+      if(npc->npcPassCellChange) {
+        npc->npcPassCellChange = false;
+        npcCellChanges.push_back(npc);
+        }
+      }
+    }
   AnimationLod::endPass();
   FrameProfile::add(FrameProfile::Amount::NpcAnimCatchUp,caught.load(std::memory_order_relaxed));
   }
