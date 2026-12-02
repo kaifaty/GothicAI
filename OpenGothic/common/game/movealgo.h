@@ -35,6 +35,8 @@ class MoveAlgo final {
       bool          flat      = false;  // what holds is a wall that stands flat to both sides of the body
       bool          plant     = false;  // the body is still or on its way: a palm's point is kept in the world
       bool          stop      = false;  // the wall stop holds the hero: his move asks only the way into the wall
+      float         avgSpeed  = 0;      // cm/s forward over the last 300 ms (Reach v2 / Wall-Stop v2)
+      float         radius    = 0;      // cm capsule radius
       uint64_t      tick      = 0;
       };
     WallReach wallReach(uint64_t now) const;

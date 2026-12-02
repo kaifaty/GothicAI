@@ -8,20 +8,24 @@
 // `press` - the body is held by it while it still asks to move, the legs stand instead of running in place.
 // Read-only movement observations as BumpSignal's; the state is transient and never serialized.
 namespace ReachSignal {
-  constexpr float ProbeSpeed = 200.f;  // cm/s forward over the last 300 ms: slower bodies do not look ahead
-  constexpr float WarnTime   = 0.25f;  // s to the contact: the hands start
-  constexpr float KeepTime   = 0.35f;  // s: a warning given holds on up to here
-  constexpr float WarnSpeed  = 200.f;  // cm/s of closing: the bump's own threshold of an answer
-  constexpr float KeepSpeed  = 150.f;
-  constexpr float PressFrom  = 0.55f;  // of the asked move not gone, any way: a wall met at 45 degrees leaves 0.7 of
-  constexpr float PressFull  = 0.85f;  // it as a slide (no stand), one met at 10 degrees 0.17
-  constexpr float PressTime  = 150.f;  // ms the stand comes and goes in
-  constexpr float HandsFrom  = 0.3f;   // of the press asked: the hands stay on what holds the body
-  constexpr uint64_t GraceTime = 150;  // ms after a warning the hands stay out whatever the press
+  constexpr float ProbeSpeed  = 200.f;  // cm/s forward over the last 300 ms: slower bodies do not look ahead
+  constexpr float WarnTime    = 0.25f;  // s to the contact: the hands start
+  constexpr float KeepTime    = 0.35f;  // s: a warning given holds on up to here
+  constexpr float WarnTimeV2  = 0.20f;  // s to contact in Reach v2 (~60-85 cm on run, no early zombie arms)
+  constexpr float KeepTimeV2  = 0.28f;  // s hold-on horizon in Reach v2
+  constexpr float WarnSpeed   = 200.f;  // cm/s of closing: the bump's own threshold of an answer
+  constexpr float KeepSpeed   = 150.f;
+  constexpr float PressFrom   = 0.55f;  // of the asked move not gone, any way: a wall met at 45 degrees leaves 0.7 of
+  constexpr float PressFull   = 0.85f;  // it as a slide (no stand), one met at 10 degrees 0.17
+  constexpr float PressTime   = 150.f;  // ms the stand comes and goes in
+  constexpr float PressTimeV2 = 220.f;  // ms smoother halt blend in Wall-Stop v2 while momentum brake absorbs impact
+  constexpr float HandsFrom   = 0.3f;   // of the press asked: the hands stay on what holds the body
+  constexpr uint64_t GraceTime = 150;   // ms after a warning the hands stay out whatever the press
 
   struct Input final {
     uint64_t dtMs     = 0;
     bool     enabled  = true;
+    bool     v2       = false; // Active Ragdoll v2 Stage 3 timing
     bool     eligible = false; // on the ground, a human, no fight move: BumpSignal's gates
     bool     moving   = false; // a move along the ground was asked
     bool     obstacle = false; // the move met something that is not the floor
@@ -74,6 +78,6 @@ namespace ReachSignal {
 
   bool   wantsProbe (const Input& input);
   // cm from the body's axis: the capsule and the way of the warning time, with the room the hold-on needs
-  float  probeLength(float avgSpeed, float radius);
+  float  probeLength(float avgSpeed, float radius, bool v2 = false);
   Result update     (State& state, const Input& input);
   }

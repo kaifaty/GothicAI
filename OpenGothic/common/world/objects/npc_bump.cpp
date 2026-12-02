@@ -1,6 +1,7 @@
 #include "npc.h"
 
 #include "game/bumpsignal.h"
+#include "physics/ragdoll.h"
 #include "world/objects/sound.h"
 #include "world/world.h"
 
@@ -36,7 +37,8 @@ void Npc::bumpReaction(const BumpHit& hit) {
   // near the hero the living rig takes the push on its motors too, as it takes a blow: the arms sway
   const Vec3 thrown = (hit.kind==BumpHit::Kind::Waist || braced) ? hit.normal*-1.f : hit.normal;
   queueBumpChain(thrown,hit.strength,hit.kind==BumpHit::Kind::Waist ? 0.45f : 0.75f);
-  visual.bump(*this,bump);
+  if(!(braced && Ragdoll::activeRagdollV2()))
+    visual.bump(*this,bump);
 
   // one dull thud, as loud as the bump is hard
   const Vec3 feet = position();

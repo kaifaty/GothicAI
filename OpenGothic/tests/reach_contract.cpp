@@ -190,6 +190,22 @@ int main() {
     // the move asks away from the wall
     check(!ReachSignal::stops(true,true,-1.f),"no_stop_away");
   }
+  // Active Ragdoll v2 Stage 3 timing: tighter warning horizon (0.20 s) and smoother halt blend (220 ms)
+  {
+    ReachSignal::State state;
+    auto at230ms = wallAt(35.f + 332.f*0.23f);
+    at230ms.v2 = true;
+    check(!ReachSignal::update(state,at230ms).warn,"v2_no_early_warn_at_230ms");
+    auto at180ms = wallAt(35.f + 332.f*0.18f);
+    at180ms.v2 = true;
+    check(ReachSignal::update(state,at180ms).warn,"v2_warns_at_180ms");
+    check(near(ReachSignal::probeLength(332.f,35.f,true),35.f+332.f*ReachSignal::KeepTimeV2),"v2_probe_length");
+    auto heldV2 = held(1.f);
+    heldV2.v2 = true;
+    const float p150 = pressAfter(heldV2,15);
+    check(p150>0.60f && p150<0.75f,"v2_press_smoother_at_150ms");
+    check(near(pressAfter(heldV2,22),1.f),"v2_press_full_220ms");
+  }
   if(failures!=0)
     return EXIT_FAILURE;
   std::puts("reach contract passed");
