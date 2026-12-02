@@ -85,7 +85,7 @@ class MdlVisual final {
     // the arrow (the bolt) has left: not shown in the hand till the next one is placed (the slot is kept:
     // the shot leaves from there)
     void                           dropAmmo();
-    bool                           hasAmmoShown() const { return !ammunition.view.isEmpty(); }
+    bool                           hasAmmoShown() const { return !ammunition.isEmpty(); }
     void                           setSlotItem   (ItemView&& itm,  std::string_view bone);
     void                           setStateItem  (ItemView&& itm,  std::string_view bone);
     void                           clearSlotItem (std::string_view bone);
@@ -317,6 +317,13 @@ class MdlVisual final {
       View             view;
       std::string_view bone;
       };
+    struct LazyItemAttach {
+      size_t                    boneId=size_t(-1);
+      std::unique_ptr<ItemView> view;
+      std::string_view          bone;
+
+      bool isEmpty() const { return !view || view->isEmpty(); }
+      };
     using MeshAttach = Attach<MeshObjects::Mesh>;
     // an item on the body: a released view (clearVisualBody) keeps the item, setVisualBody restores it
     using ItemAttach = Attach<ItemView>;
@@ -351,7 +358,7 @@ class MdlVisual final {
     // the rig's solved from them when the body has one
     void pushBodyPose();
     // the body's own bone matrices for the effects that emit from its skin: the rig's palette, nullptr - the pose's
-    const std::vector<Tempest::Matrix4x4>* bodySkin() const { return bodyRig!=nullptr ? &rigPalette : nullptr; }
+    const std::vector<Tempest::Matrix4x4>* bodySkin() const;
     // where a thing on a Gothic node is drawn: the rig's socket over its palette (the head, the hands), else the node
     Tempest::Matrix4x4 attachMatrix(size_t node) const;
     // the skin's matrices from Gothic's world ones bones[n]: the rig's solved into rig, else bones; count - their count
@@ -361,23 +368,29 @@ class MdlVisual final {
 
     void bind(MeshAttach& slot, MeshObjects::Mesh&&   itm, std::string_view bone);
     void bind(ItemAttach& slot, ItemView&&            itm, std::string_view bone);
+    void bind(LazyItemAttach& slot, ItemView&&        itm, std::string_view bone);
+    void bind(LazyItemAttach& slot, std::string_view bone);
     void bind(PfxAttach&  slot, Effect&& itm, std::string_view bone);
 
     template<class View>
     void bind(Attach<View>& slot, std::string_view bone);
     template<class View>
     void syncAttaches(Attach<View>& mesh);
+    void syncAttaches(LazyItemAttach& mesh);
 
     template<class View>
     void rebindAttaches(Attach<View>& mesh, const Skeleton& to);
+    void rebindAttaches(LazyItemAttach& mesh, const Skeleton& to);
     void rebindAttaches(const Skeleton& to);
-    std::vector<Tempest::Vec3> carriedPoints(const ItemAttach& att, std::string_view slot) const;
+    std::vector<Tempest::Vec3> carriedPoints(const LazyItemAttach& att, std::string_view slot) const;
     struct QuiverState;
     struct TalkState;
     struct FaceState;
+    struct GroomRigState;
     QuiverState&               ensureQuiver();
     TalkState&                 ensureTalk();
     FaceState&                 ensureFace();
+    GroomRigState&             ensureGroomRig();
     void                       lookForGround(const Npc& npc, const Tempest::Vec3& hip, const Tempest::Vec3& mid,
                                              const Tempest::Vec3& bottom);
     void setupGestures();
@@ -416,13 +429,12 @@ class MdlVisual final {
     void                           refreshBounds();
 
     MeshAttach                     head;
-    ItemAttach                     sword, bow, shield;
-    MeshAttach                     groom;                 // strands of an own head (characters.json "groom"), on the head's bone
-    Attach<HairRenderer::Item>     hairV2;                // GRM2 vertex-pulling strands (Phase H0) on BoneRole::Head
+    LazyItemAttach                 sword, bow, shield;
+    std::unique_ptr<GroomRigState> groomRig;              // own-head groom/hairV2 and render-rig palette/gait
     std::unique_ptr<TalkState>     talkState;
     std::unique_ptr<FaceState>     faceState;
     static constexpr uint64_t      ManualLeakMs = 2000;   // a leak started by hand: the line it makes, ms
-    ItemAttach                     ammunition, stateItm;
+    LazyItemAttach                 ammunition, stateItm;
     std::vector<ItemAttach>        item;
     std::vector<MeshAttach>        attach;
     std::vector<ArrowPin>          stuckArrows;
@@ -453,9 +465,7 @@ class MdlVisual final {
     bool                           deferBodyPose = false;
     bool                           bodyPoseDirty = false;
     float                          rigHold = 0, rigWorld = 0;  // its arms (RenderRig::Hands), eased towards the npc's state
-    RenderRig::Gait                rigGait, rigGaitNow;        // its legs' memory: as the last frame left it, as this one has it
     float                          rigStep = 0;                // seconds of this frame
-    std::vector<Tempest::Matrix4x4> rigPalette;
     friend bool TestBench::ragdollBodyDrawable(const Npc& npc);
     friend struct MeshGltfTest;
     friend struct NpcDefinitionContract;

@@ -244,7 +244,7 @@ void Npc::meleeStunLook(const Npc& by) {
   if(arm>=visual.pose().boneCount())
     arm = visual.pose().findNode("BIP01 R FOREARM");
   if(arm<visual.pose().boneCount())
-    arrowImpacts.push_back({arm,visual.mapBone(arm),impulse,0.55f,by.handlePtr(),true,2.f});
+    ensureRagdollState().arrowImpacts.push_back({arm,visual.mapBone(arm),impulse,0.55f,by.handlePtr(),true,2.f});
   size_t chest = size_t(-1);
   if(posture) {
     chest = sk!=nullptr ? sk->findRole(BoneRole::Chest) : size_t(-1);
@@ -252,7 +252,7 @@ void Npc::meleeStunLook(const Npc& by) {
       chest = visual.pose().findNode("BIP01 SPINE2");
     }
   if(chest<visual.pose().boneCount())
-    arrowImpacts.push_back({chest,visual.mapBone(chest),Vec3::normalize(away)*(momentum*0.3f),0.5f,by.handlePtr(),true,1.5f});
+    ensureRagdollState().arrowImpacts.push_back({chest,visual.mapBone(chest),Vec3::normalize(away)*(momentum*0.3f),0.5f,by.handlePtr(),true,1.5f});
   }
 
 void Npc::tickMeleeStunLook() {

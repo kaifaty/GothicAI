@@ -37,7 +37,7 @@ bool Npc::implSetPosition(const Tempest::Vec3& pos, bool keepBodySuspended) {
   const auto displacement = position()-pos;
   const bool liveTeleport = !isDown() && !ragdoll && displacement.quadLength()>300.f*300.f;
   bool syncMovedBody = false;
-  if(ragdoll || ragdollDormant) {
+  if(ragdoll || hasRagdollDormant()) {
     const auto* skeleton = visual.visualSkeleton();
     std::optional<Ragdoll::State> movedBody, movedDormant;
     auto relocate = [&](Ragdoll::State& state) {
@@ -52,19 +52,19 @@ bool Npc::implSetPosition(const Tempest::Vec3& pos, bool keepBodySuspended) {
       if(!relocate(*movedBody))
         return false;
       }
-    if(ragdollDormant) {
-      movedDormant = *ragdollDormant;
+    if(hasRagdollDormant()) {
+      movedDormant = *ragdollState->dormant;
       if(!relocate(*movedDormant))
         return false;
       }
     if(movedBody) {
       if(!ragdoll->restore(*movedBody))
         return false;
-      ragdollObjectMatrix = ragdoll->rootTransform();
+      ensureRagdollState().objectMatrix = ragdoll->rootTransform();
       syncMovedBody = true;
       }
     if(movedDormant)
-      ragdollDormant = std::move(movedDormant);
+      ensureRagdollState().dormant = std::move(movedDormant);
     }
   x = ix;
   y = iy;
@@ -80,7 +80,7 @@ bool Npc::implSetPosition(const Tempest::Vec3& pos, bool keepBodySuspended) {
     // Recreate at the destination instead of sweeping a kinematic body through
     // every item between a scripted teleport's endpoints.
     living.reset();
-    arrowImpacts.clear();
+    clearArrowImpacts();
     // Large scripted relocations start a new history; normal movement samples
     // must retain the last supported position when the NPC steps off an edge.
     ragdollQuestReturn = {};
@@ -243,7 +243,7 @@ void Npc::resetNavigationEpisode() {
   clearState(true);
   hnpc->attribute[ATR_HITPOINTS] = hnpc->attribute[ATR_HITPOINTSMAX];
   releaseRagdoll(false);
-  ragdollDormant.reset();
+  clearRagdollDormant();
   ragdollLegacyDown = ragdollRecovering = ragdollHasLastPosition = false;
   meleePosture.reset();
   meleeKnockdown = false;
@@ -261,7 +261,7 @@ void Npc::resetNavigationEpisode() {
   bodyImpactLaunchCulprit.reset();
   bodyImpactPendingCulprit.reset();
   bodyImpactSpellFlight=false;
-  arrowImpacts.clear();
+  clearArrowImpacts();
   pendingSpellImpulse = {};
   spellImpulseCulprit.reset();
   visual.clearPhysicalPose();

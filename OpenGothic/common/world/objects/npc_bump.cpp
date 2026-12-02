@@ -83,7 +83,7 @@ bool Npc::queueBumpChain(const Vec3& thrown, float strength, float height) {
   // a body's push is broad and slow beside a blade's: a small impulse, the motors keep most of their hold
   const float s = std::clamp(strength,0.f,1.f);
   const float impScale = v2 ? (3.5f + 5.5f*s) : (2.f + 4.f*s);
-  arrowImpacts.push_back({bone,at,d*impScale,0.3f+0.25f*s,{},false,2.f});
+  ensureRagdollState().arrowImpacts.push_back({bone,at,d*impScale,0.3f+0.25f*s,{},false,2.f});
   return true;
   }
 

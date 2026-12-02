@@ -137,7 +137,7 @@ std::string MdlVisual::bladePath(std::string_view name, float length) const {
 std::string MdlVisual::bowDump() const {
   // points of the bow and the bow hand in the frame of the arrow: x along it from the slot it sits in
   // (forward), y up across it, z to the side
-  auto proto = bow.view.protoMesh();
+  auto proto = bow.view ? bow.view->protoMesh() : nullptr;
   if(proto==nullptr || skeleton==nullptr || bow.boneId>=skInst->boneCount())
     return "bow: none";
   const size_t aSlot = skeleton->findNode("ZS_RIGHTHAND");
@@ -206,7 +206,7 @@ std::string MdlVisual::bowDump() const {
     const auto& m = skInst->bone(ammunition.boneId);
     const Vec3  d = Vec3::normalize(Vec3(-m.at(0,0),-m.at(0,1),-m.at(0,2)));
     std::snprintf(buf,sizeof(buf),"  ammo in %s%s, along %.3f %.3f %.3f (the arrow frame)\n",std::string(ammunition.bone).c_str(),
-                  ammunition.view.isEmpty() ? " (not shown)" : "",double(Vec3::dotProduct(d,ax)),double(Vec3::dotProduct(d,up)),
+                  ammunition.isEmpty() ? " (not shown)" : "",double(Vec3::dotProduct(d,ax)),double(Vec3::dotProduct(d,up)),
                   double(Vec3::dotProduct(d,sd)));
     out += buf;
     put("ammo",Vec3(m.at(3,0),m.at(3,1),m.at(3,2)));

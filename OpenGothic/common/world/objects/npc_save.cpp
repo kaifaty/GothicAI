@@ -77,7 +77,8 @@ void Npc::save(Serialize &fout, size_t id, std::string_view directory) {
   RagdollSave::Snapshot state;
   state.legacyDown = !meleeKnockdown && (ragdollLegacyDown || ragdollRecovering);
   if(!meleeKnockdown)
-    state.body = ragdoll ? std::optional<Ragdoll::State>(ragdoll->state()) : ragdollDormant;
+    state.body = ragdoll ? std::optional<Ragdoll::State>(ragdoll->state())
+                         : (ragdollState ? ragdollState->dormant : std::optional<Ragdoll::State>());
   RagdollSave::save(fout,state);
   if(!meleeKnockdown) {
     fout.setEntry("worlds/",fout.worldName(),directory,id,"/ragdoll-recovery");
@@ -138,7 +139,7 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
   meleeFallTick = meleeRiseTick = 0;
   meleeSlowSince = 0;
   releaseRagdoll(false);
-  ragdollDormant.reset();
+  clearRagdollDormant();
   ragdollRecovering = false;
   ragdollHasLastPosition = false;
   ragdollLastVelocity = {};
@@ -258,17 +259,17 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
     if(RagdollSave::load(fin,state)) {
       ragdollLegacyDown = state.legacyDown;
       if(state.body && isDown())
-        ragdollDormant = std::move(state.body);
+        ensureRagdollState().dormant = std::move(state.body);
       if(fin.setEntry("worlds/",fin.worldName(),directory,id,"/ragdoll-recovery")) {
         try {
           visual.pose().loadRagdollRecovery(fin);
-          ragdollRecovering = !ragdollDormant && visual.pose().isRagdollBlending();
+          ragdollRecovering = !hasRagdollDormant() && visual.pose().isRagdollBlending();
           } catch(const std::exception& e) {
           visual.pose().clearRagdollPose();
           Log::e("ragdoll recovery load: ",e.what());
           }
         }
-      if(ragdollDormant && Settings::physicsFlags().ragdoll)
+      if(hasRagdollDormant() && Settings::physicsFlags().ragdoll)
         prepareRagdoll();
       else if(visual.pose().isRagdollBlending())
         updateAnimation(0,true); // Optional recovery must be visible before the first loaded frame.

@@ -115,7 +115,7 @@ struct MeshGltfTest {
     visual.mesh.proto=proto;
     visual.mesh.worldItem=worldItem;
     if(worldItem)
-      visual.mesh.item=ItemView(proto,material,MeshObjects::Mesh());
+      visual.mesh.item=std::make_unique<ItemView>(proto,material,MeshObjects::Mesh());
     if(!worldItem) {
       visual.mesh.windMode=asset::AnimationType::WIND;
       visual.mesh.windStrength=.5f;
@@ -127,7 +127,7 @@ struct MeshGltfTest {
     }
 
   static const MeshObjects::Mesh& meshView(const ObjVisual& visual) {
-    return visual.mesh.worldItem ? visual.mesh.item.view() : visual.mesh.view;
+    return (visual.mesh.worldItem && visual.mesh.item) ? visual.mesh.item->view() : visual.mesh.view;
     }
   static bool drawable(const ObjVisual& visual) { return !meshView(visual).isEmpty(); }
   static Tempest::Matrix4x4 matrix(const ObjVisual& visual) { return meshView(visual).node(0).position(); }
@@ -136,30 +136,30 @@ struct MeshGltfTest {
   static void attachModel(ObjVisual& visual, WorldView& view, const ProtoMesh* proto, const Tempest::Vec3& position) {
     visual.setType(ObjVisual::M_Mdl);
     visual.mdl.proto=proto;
-    visual.mdl.view.setYTranslationEnable(false);
-    visual.mdl.view.setVisual(proto->skeleton.get());
+    visual.mdl.view->setYTranslationEnable(false);
+    visual.mdl.view->setVisual(proto->skeleton.get());
     auto matrix=Tempest::Matrix4x4::mkIdentity();
     matrix.translate(position);
     visual.setObjMatrix(matrix);
-    visual.mdl.view.setTextureOwner(position,true);
-    visual.mdl.view.clearVisualBody();
+    visual.mdl.view->setTextureOwner(position,true);
+    visual.mdl.view->clearVisualBody();
     view.addVob(visual,ChunkId::fromPosition(position.x,position.z));
     }
 
-  static Pose& modelPose(ObjVisual& visual) { return visual.mdl.view.pose(); }
-  static bool modelDrawable(const ObjVisual& visual) { return !visual.mdl.view.view.isEmpty(); }
-  static Tempest::Matrix4x4 modelMatrix(const ObjVisual& visual) { return visual.mdl.view.view.node(0).position(); }
-  static bool modelSlotDrawable(const ObjVisual& visual) { return !visual.mdl.view.item.at(0).view.isEmpty(); }
-  static Tempest::Matrix4x4 modelSlotMatrix(const ObjVisual& visual) { return visual.mdl.view.item.at(0).view.view().node(0).position(); }
-  static const Tempest::Texture2d* modelSlotTexture(const ObjVisual& visual) { return visual.mdl.view.item.at(0).view.view().node(0).material().tex; }
-  static const ProtoMesh* modelSlotProto(const ObjVisual& visual) { return visual.mdl.view.item.at(0).view.protoMesh(); }
+  static Pose& modelPose(ObjVisual& visual) { return visual.mdl.view->pose(); }
+  static bool modelDrawable(const ObjVisual& visual) { return !visual.mdl.view->view.isEmpty(); }
+  static Tempest::Matrix4x4 modelMatrix(const ObjVisual& visual) { return visual.mdl.view->view.node(0).position(); }
+  static bool modelSlotDrawable(const ObjVisual& visual) { return !visual.mdl.view->item.at(0).view.isEmpty(); }
+  static Tempest::Matrix4x4 modelSlotMatrix(const ObjVisual& visual) { return visual.mdl.view->item.at(0).view.view().node(0).position(); }
+  static const Tempest::Texture2d* modelSlotTexture(const ObjVisual& visual) { return visual.mdl.view->item.at(0).view.view().node(0).material().tex; }
+  static const ProtoMesh* modelSlotProto(const ObjVisual& visual) { return visual.mdl.view->item.at(0).view.protoMesh(); }
   // a slot item with no item behind it (graphics/itemview)
   static ItemView slotItem(MeshObjects::Mesh&& mesh, int32_t material) {
     const auto* proto = mesh.protoMesh();
     return ItemView(proto,material,std::move(mesh));
     }
   static bool startModelAnimation(ObjVisual& visual, const Animation::Sequence& sequence) {
-    return visual.mdl.view.pose().startAnim(visual.mdl.view.solver,&sequence,0,BS_NONE,Pose::Force,0);
+    return visual.mdl.view->pose().startAnim(visual.mdl.view->solver,&sequence,0,BS_NONE,Pose::Force,0);
     }
   };
 

@@ -54,6 +54,13 @@ struct MdlVisual::FaceState final {
   float                             faceUploadUs = 0;
   };
 
+struct MdlVisual::GroomRigState final {
+  MeshAttach                      groom;
+  Attach<HairRenderer::Item>      hairV2;
+  RenderRig::Gait                 rigGait, rigGaitNow;
+  std::vector<Tempest::Matrix4x4> rigPalette;
+  };
+
 namespace MdlVisualInternal {
 
 bool inverseBasis(const Tempest::Matrix4x4& m, double inverse[3][3]);
