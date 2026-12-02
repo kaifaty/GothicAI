@@ -66,12 +66,27 @@ namespace ReachSignal {
   constexpr float FlatStep   = 10.f;   // cm the wall may come nearer or go further between the looks: planks, beams
   constexpr float FlatRoom   = 25.f;   // cm past the capsule the wall may be at the furthest look
 
+  // Waist-high obstacle (tables, counters, low rails: 60..105 cm above feet with horizontal top surface).
+  constexpr float WaistRayY  = 70.f;   // cm forward ray height for waist obstacles
+  constexpr float WaistMinY  = 60.f;   // cm minimum top surface height above feet (above step_height)
+  constexpr float WaistMaxY  = 105.f;  // cm maximum top surface height above feet (jumplow_height)
+  constexpr float WaistTopNy = 0.7f;   // minimum upward normal Y for a tabletop surface
+
+  struct WaistProbe final {
+    bool  lowHit     = false; // forward ray at 70..90 cm hit a non-floor obstacle
+    bool  chestHit   = false; // forward ray at 130 cm hit an obstacle at comparable depth (full wall)
+    bool  topHit     = false; // downward ray behind front edge hit a top surface
+    float topHeight  = 0.f;   // cm top surface height above feet
+    float topNormalY = 0.f;   // upward normal Y of top surface
+    };
+
   struct WallLook final {
     bool  hit    = false; // a wall of the world or of a house, not a door, a thing or a body
     float facing = 0;     // cosine between its normal and the normal of what holds the body
     float gap    = 0;     // cm from the body's line to it
     };
 
+  bool   isWaistObstacle(const WaistProbe& probe);
   bool   flatWall   (const WallLook* looks, size_t count, float radius);
   // `into`: cosine between the asked move and the way into the wall
   bool   stops      (bool stopping, bool flat, float into);

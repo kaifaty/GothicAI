@@ -372,9 +372,14 @@ void MdlVisual::pushBodyPose() {
   // the legs' memory: every push of a frame is one step from what the last frame left (rigGait), so pushing twice
   // in a frame - the place first, the pose after - does not step twice
   RenderRig::Gait gait = gr.rigGait;
-  const bool solved = bodyRig->solve(source,skInst->boneCount(),gr.rigPalette.data(),RenderRig::Hands{rigHold,std::max(rigWorld,skInst->reachIk().weight()),
-                                                                                       skInst->reachIk().openHandWeight(0),skInst->reachIk().openHandWeight(1)},
-                                     &gait,rigStep);
+  const auto& rc = skInst->reachIk();
+  const RenderRig::Hands rigHands{
+    rigHold,
+    {std::max(rigWorld, rc.weight(0)), std::max(rigWorld, rc.weight(1))},
+    rc.openHandWeight(0),
+    rc.openHandWeight(1)
+    };
+  const bool solved = bodyRig->solve(source,skInst->boneCount(),gr.rigPalette.data(),rigHands,&gait,rigStep);
   if(solved)
     gr.rigGaitNow = gait;
   if(!solved) {
@@ -397,8 +402,14 @@ const Matrix4x4* MdlVisual::skinOf(const Matrix4x4* bones, size_t n, std::vector
   if(bodyRig!=nullptr) {
     rig.resize(bodyRig->bones());
     // without the legs' memory: these poses are not the drawn one (the bind pose, a pose asked for a fit)
-    if(bodyRig->solve(bones,n,rig.data(),RenderRig::Hands{rigHold,std::max(rigWorld,skInst->reachIk().weight()),
-                                               skInst->reachIk().openHandWeight(0),skInst->reachIk().openHandWeight(1)})) {
+    const auto& rc = skInst->reachIk();
+    const RenderRig::Hands rigHands{
+      rigHold,
+      {std::max(rigWorld, rc.weight(0)), std::max(rigWorld, rc.weight(1))},
+      rc.openHandWeight(0),
+      rc.openHandWeight(1)
+      };
+    if(bodyRig->solve(bones,n,rig.data(),rigHands)) {
       count = rig.size();
       return rig.data();
       }

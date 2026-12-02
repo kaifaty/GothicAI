@@ -2,6 +2,12 @@
 
 #include <algorithm>
 
+bool ReachSignal::isWaistObstacle(const WaistProbe& probe) {
+  return probe.lowHit && !probe.chestHit && probe.topHit &&
+         probe.topHeight>=WaistMinY && probe.topHeight<=WaistMaxY &&
+         probe.topNormalY>=WaistTopNy;
+  }
+
 bool ReachSignal::flatWall(const WallLook* looks, size_t count, float radius) {
   if(count==0)
     return false;

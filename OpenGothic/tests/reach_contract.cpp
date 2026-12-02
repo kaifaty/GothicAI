@@ -206,6 +206,19 @@ int main() {
     check(p150>0.60f && p150<0.75f,"v2_press_smoother_at_150ms");
     check(near(pressAfter(heldV2,22),1.f),"v2_press_full_220ms");
   }
+  // Waist-high obstacle classification (tables / counters 60..105 cm with horizontal top surface)
+  {
+    using WP = ReachSignal::WaistProbe;
+    check(ReachSignal::isWaistObstacle(WP{true, false, true, 80.f, 1.0f}),   "waist_table_80cm");
+    check(ReachSignal::isWaistObstacle(WP{true, false, true, 60.f, 0.75f}),  "waist_min_60cm");
+    check(ReachSignal::isWaistObstacle(WP{true, false, true, 105.f, 0.95f}), "waist_max_105cm");
+    check(!ReachSignal::isWaistObstacle(WP{true, false, true, 55.f, 1.0f}),  "waist_reject_step_below_60cm");
+    check(!ReachSignal::isWaistObstacle(WP{true, false, true, 115.f, 1.0f}), "waist_reject_above_105cm");
+    check(!ReachSignal::isWaistObstacle(WP{true, true,  true, 80.f, 1.0f}),  "waist_reject_full_wall");
+    check(!ReachSignal::isWaistObstacle(WP{true, false, true, 80.f, 0.5f}),  "waist_reject_steep_slope");
+    check(!ReachSignal::isWaistObstacle(WP{true, false, false, 80.f, 1.0f}), "waist_reject_no_top");
+    check(!ReachSignal::isWaistObstacle(WP{false, false, true, 80.f, 1.0f}), "waist_reject_no_low_hit");
+  }
   if(failures!=0)
     return EXIT_FAILURE;
   std::puts("reach contract passed");
