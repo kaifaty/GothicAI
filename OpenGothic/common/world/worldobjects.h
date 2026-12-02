@@ -248,9 +248,10 @@ class WorldObjects final {
     void destroyFarIdle();
     bool farIdleEnabled() const;
     const AnimationLod::View* farIdleInterestView() const;
+    uint64_t farIdleViewGeneration() const;
     void prepareFarIdle(uint64_t dt);
     void updateFarIdleInterest();
-    bool tryFarIdle(Npc& npc);
+    bool tryFarIdle(Npc& npc, bool enabledChecked = false);
     void sleepFarIdle(Npc& npc, std::optional<gtime> monsterWindowEnd = {}, uint64_t nativeThresholdMs = 0);
     void wakeFarIdle(Npc& npc);
     void wakeAllFarIdle();

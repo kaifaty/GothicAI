@@ -266,7 +266,7 @@ void Npc::TransformBack::save(Serialize& fout) {
     }
 
 Npc::Npc(World &owner, size_t instance, std::string_view waypoint, NpcProcessPolicy aiPolicy)
-  :owner(owner),aiPolicy(aiPolicy),mvAlgo(*this) {
+  :owner(owner),aiPolicy(aiPolicy),useAiStateStatusCache(owner.rules().usesAiStateStatus()),mvAlgo(*this) {
   static std::atomic<uint32_t> creationCounter{0};
   creationSeqValue = ++creationCounter;
   animLodSeed    = AnimationLod::nextSeed();
@@ -693,10 +693,6 @@ World& Npc::world() {
 
 const World& Npc::world() const {
   return owner;
-  }
-
-Vec3 Npc::position() const {
-  return walkInterval ? walkInterval->read().position : Vec3{x,y,z};
   }
 
 Matrix4x4 Npc::transform() const {
@@ -1303,10 +1299,13 @@ void Npc::tick(uint64_t dt) {
   if(!isDown()) {
     if(visual.hasGaze()) {
       // the gaze turns the head and the body (gazeTarget): the old turn of the head goes back
-      implHeadBack(dt);
+      if(visual.pose().headRotation()!=Vec2())
+        implHeadBack(dt);
       } else {
-      implLookAtNpc(dt);
-      implLookAtWp(dt);
+      if(currentLookAtNpc!=nullptr)
+        implLookAtNpc(dt);
+      if(currentLookAt!=nullptr)
+        implLookAtWp(dt);
       }
 
     if(implAttack(dt))
@@ -1607,6 +1606,7 @@ bool Npc::hasStateFlag(BodyState flg) const {
 void Npc::AiState::setHint(const char* h) {
   hint = h!=nullptr ? h : "";
   const std::string_view state = hint;
+  hintKind     = HintKind::Other;
   hintCombat   = false;
   hintFrozen   = false;
   hintWhirling = false;
@@ -1615,13 +1615,43 @@ void Npc::AiState::setHint(const char* h) {
       case 'A':
         hintCombat = (state=="ZS_ATTACK");
         break;
+      case 'B':
+        if(state=="ZS_BANDIT")
+          hintKind = HintKind::Bandit;
+        break;
       case 'F':
         hintCombat = (state=="ZS_FLEE" || state=="ZS_FLEETOWP");
         break;
+      case 'G':
+        if(state=="ZS_GOLEMDOWN")
+          hintKind = HintKind::GolemDown;
+        else if(state=="ZS_GUARD_PASSAGE")
+          hintKind = HintKind::GuardPassage;
+        break;
       case 'M':
-        if(!(state.size()>=7 && state[4]=='M' && state[5]=='_' && state[6]=='R'))
+        if(state.size()>=7 && state[4]=='M' && state[5]=='_' && state[6]=='R') {
+          if(state=="ZS_MM_RTN_ROAM")
+            hintKind = HintKind::MmRoam;
+          else if(state=="ZS_MM_RTN_WUSEL")
+            hintKind = HintKind::MmWusel;
+          else if(state=="ZS_MM_RTN_REST")
+            hintKind = HintKind::MmRest;
+          else if(state=="ZS_MM_RTN_EATGROUND")
+            hintKind = HintKind::MmEatGround;
+          else if(state=="ZS_MM_RTN_SLEEP")
+            hintKind = HintKind::MmSleep;
+          else if(state=="ZS_MM_RTN_ORCSIT")
+            hintKind = HintKind::MmOrcSit;
+          } else {
           hintCombat = (state=="ZS_MM_ATTACK" || state=="ZS_MAGICFLEE" || state=="ZS_MM_FLEE" ||
                         state=="ZS_MM_THREATENENEMY" || state=="ZS_MM_EATBODY");
+          }
+        break;
+      case 'S':
+        if(state=="ZS_SLEEP" || state=="ZS_SLEEP_DEEP")
+          hintKind = HintKind::Sleep;
+        else if(state=="ZS_SMALLTALK")
+          hintKind = HintKind::Smalltalk;
         break;
       case 'W':
         hintCombat = (state=="ZS_WATCHFIGHT");
@@ -1711,7 +1741,25 @@ bool Npc::isEnemy(const Npc &other) const {
   return owner.rules().personAttitude(*this,other)==ATT_HOSTILE;
   }
 
-bool Npc::isDead() const {
+void Npc::refreshAiStateStatus() {
+  if(!useAiStateStatusCache)
+    return;
+  auto& rules = owner.rules();
+  aiState.stateDead        = rules.isDead(*this);
+  aiState.stateUnconscious = rules.isUnconscious(*this);
+  aiState.stateTalk        = rules.isTalk(*this);
+  aiState.stateAttack      = rules.isAttack(*this);
+  }
+
+void Npc::noteFarIdleVisible() {
+  if(const auto gen = owner.farIdleViewGeneration(); gen!=0) {
+    farIdleVisibleGen    = gen;
+    farIdleVisiblePos    = position();
+    farIdleVisibleBounds = visual.boundsVersion();
+    }
+  }
+
+bool Npc::implIsDead() const {
   return owner.rules().isDead(*this);
   }
 
@@ -1719,19 +1767,15 @@ bool Npc::isLie() const {
   return bodyStateMasked()==BS_LIE;
   }
 
-bool Npc::isUnconscious() const {
+bool Npc::implIsUnconscious() const {
   return owner.rules().isUnconscious(*this);
   }
 
-bool Npc::isDown() const {
-  return isUnconscious() || isDead();
-  }
-
-bool Npc::isAttack() const {
+bool Npc::implIsAttack() const {
   return owner.rules().isAttack(*this);
   }
 
-bool Npc::isTalk() const {
+bool Npc::implIsTalk() const {
   return owner.rules().isTalk(*this);
   }
 

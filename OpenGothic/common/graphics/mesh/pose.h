@@ -112,7 +112,7 @@ class Pose final {
     size_t             findNode(std::string_view b) const;
 
     void               setHeadRotation(float dx, float dz);
-    Tempest::Vec2      headRotation() const;
+    Tempest::Vec2      headRotation() const { return {headRotX,headRotY}; }
     FootIk&            footIk() { return ik; }
     const FootIk&      footIk() const { return ik; }
     bool               updateFootIk(const FootIk::Input& in);

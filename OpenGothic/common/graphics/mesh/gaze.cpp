@@ -43,11 +43,6 @@ constexpr float MaxFaceDown  = 0.8f;      // the face looks further down or up (
 constexpr float Snap         = 0.002f;
 constexpr float ShiftJump    = 15.f*Deg;  // the target moved this far in one update: the eyes jump
 
-bool enabled = []() {
-  const char* v = std::getenv("OPENGOTHIC_GAZE");
-  return v==nullptr || v[0]!='0';
-  }();
-
 bool gestureHead = []() {
   const char* v = std::getenv("OPENGOTHIC_GESTURE_HEAD");
   return v==nullptr || v[0]!='0';
@@ -93,16 +88,17 @@ float yawBetween(const Vec3& a, const Vec3& b) {
 
 }
 
+bool Gaze::enabledFlag = []() {
+  const char* v = std::getenv("OPENGOTHIC_GAZE");
+  return v==nullptr || v[0]!='0';
+  }();
+
 Gaze::Probe Gaze::playerProbe;
 Gaze::Probe Gaze::subjectProbe;
 const void* Gaze::probeNpc = nullptr;
 
-bool Gaze::isEnabled() {
-  return enabled;
-  }
-
 void Gaze::setEnabled(bool e) {
-  enabled = e;
+  enabledFlag = e;
   Log::i("gaze: ", e ? "on" : "off");
   }
 
@@ -191,8 +187,8 @@ bool Gaze::update(const Input& in) {
 
   const float dt      = float(in.dt)/1000.f;
   bool        changed = false;
-  bool        on      = in.active && enabled;
-  const bool  hold    = in.steady && enabled;
+  bool        on      = in.active && enabledFlag;
+  const bool  hold    = in.steady && enabledFlag;
   headOnly = in.headOnly;
   if(in.talk.x!=talk.x || in.talk.y!=talk.y || in.talk.z!=talk.z) {
     talk    = in.talk;

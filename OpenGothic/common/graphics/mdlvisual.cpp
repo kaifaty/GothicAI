@@ -198,6 +198,7 @@ void MdlVisual::setVisual(const Skeleton *v) {
     rebindAttaches(*v);
   solver.setSkeleton(v);
   skInst->setSkeleton(v);
+  gazeValid = skInst->gazeIk().isValid();
 
   skeleton = v;
   const bool rigChanged = bindBodyRig();
@@ -1135,10 +1136,6 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
   return changed || handsMoved;
   }
 
-bool MdlVisual::hasGaze() const {
-  return Gaze::isEnabled() && skInst->gazeIk().isValid();
-  }
-
 bool MdlVisual::hasQuadrupedIk() const {
   return FootIk::isEnabled() && skInst->footIk().isQuadruped();
   }
@@ -1537,6 +1534,7 @@ void MdlVisual::refreshBounds() {
   if(!head.view.isEmpty())
     b.assign(b,head.view.bounds());
   cachedBounds = b;
+  ++cachedBoundsVersion;
   }
 
 void MdlVisual::bind(MeshAttach& slot, MeshObjects::Mesh&& itm, std::string_view bone) {

@@ -82,6 +82,7 @@ bool Npc::startState(ScriptFn id, std::string_view wp, gtime endTime, bool noFin
   aiState.eTime        = endTime;
   aiState.loopNextTime = owner.tickCount();
   aiState.setHint(st.name());
+  refreshAiStateStatus();
   if(hasRestingBodyActivity())
     owner.noteNpcCellChange(*this);
   if(bodyTraceRecord.id!=0 && !bodyTraceEntered && isDead())
@@ -114,6 +115,7 @@ void Npc::finishState(bool noFinalize, uint16_t reason) {
     }
   const bool mightStopResting = hasRestingBodyActivity();
   aiState = AiState();
+  refreshAiStateStatus();
   if(mightStopResting)
     owner.noteNpcCellChange(*this);
   }
@@ -320,8 +322,12 @@ bool Npc::trySocietyEarlyTick(bool standalone) {
       return false;
     if(!societyRoutineBlocker(aiState.hint,true,true).empty())
       return false;
-    if(!owner.societyVisibilityBlocker(*this).empty())
+    const auto vis = owner.societyVisibilityBlocker(*this);
+    if(!vis.empty()) {
+      if(vis=="camera_visible")
+        noteFarIdleVisible();
       return false;
+      }
     } else if(!owner.societyHoldsRoutine(*this,{})) {
     return false;
     }
@@ -346,37 +352,45 @@ bool Npc::tryFarNativeIdle(uint64_t& nextActionMs) {
      weaponState()!=WeaponState::NoWeapon || !outputPipe->isFinished())
     return false;
 
-  const std::string_view state = aiState.hint;
+  using HintKind = AiState::HintKind;
+  if(aiState.hintKind!=HintKind::Sleep && aiState.hintKind!=HintKind::Bandit &&
+     aiState.hintKind!=HintKind::GuardPassage && aiState.hintKind!=HintKind::Smalltalk)
+    return false;
+
   const auto body = bodyStateMasked();
   bool settled = false;
   bool sleepBed = false;
   nextActionMs = std::numeric_limits<uint64_t>::max();
-  if(state=="ZS_SLEEP" || state=="ZS_SLEEP_DEEP") {
-    sleepBed = isSettledSleep();
-    settled  = sleepBed;
-    }
-  else if(state=="ZS_BANDIT") {
-    if(currentInteract==nullptr && hnpc->aivar[19]==0) {
-      if(body==BS_SIT) {
-        settled = true;
+  switch(aiState.hintKind) {
+    case HintKind::Sleep:
+      sleepBed = isSettledSleep();
+      settled  = sleepBed;
+      break;
+    case HintKind::Bandit:
+      if(currentInteract==nullptr && hnpc->aivar[19]==0) {
+        if(body==BS_SIT) {
+          settled = true;
+          }
+        else if(body==BS_STAND || isStanding() || (body==BS_NONE && !isFalling() && visual.pose().isInAnim("S_HGUARD"))) {
+          settled = true;
+          nextActionMs = 6000;
+          }
         }
-      else if(body==BS_STAND || isStanding() || (body==BS_NONE && !isFalling() && visual.pose().isInAnim("S_HGUARD"))) {
+      break;
+    case HintKind::GuardPassage:
+      if(currentInteract==nullptr && (body==BS_STAND || isStanding())) {
         settled = true;
-        nextActionMs = 6000;
+        nextActionMs = 3000;
         }
-      }
-    }
-  else if(state=="ZS_GUARD_PASSAGE") {
-    if(currentInteract==nullptr && (body==BS_STAND || isStanding())) {
-      settled = true;
-      nextActionMs = 3000;
-      }
-    }
-  else if(state=="ZS_SMALLTALK") {
-    if(currentInteract==nullptr && isOnFreePoint("SMALLTALK") && (body==BS_STAND || isStanding())) {
-      settled = true;
-      nextActionMs = 8000;
-      }
+      break;
+    case HintKind::Smalltalk:
+      if(currentInteract==nullptr && isOnFreePoint("SMALLTALK") && (body==BS_STAND || isStanding())) {
+        settled = true;
+        nextActionMs = 8000;
+        }
+      break;
+    default:
+      break;
     }
   if(!settled)
     return false;
@@ -416,8 +430,12 @@ bool Npc::tryFarNativeIdle(uint64_t& nextActionMs) {
   if(!(gameNow<aiState.eTime))
     return false;
 
-  if(!owner.societyVisibilityBlocker(*this).empty())
+  const auto vis = owner.societyVisibilityBlocker(*this);
+  if(!vis.empty()) {
+    if(vis=="camera_visible")
+      noteFarIdleVisible();
     return false;
+    }
 
   if(loopDue)
     aiState.loopNextTime = now + perceptionTimeClampt();
@@ -435,22 +453,39 @@ bool Npc::tryFarMonsterSleep(gtime& windowEnd) {
      isDead() || isDown() || isInAir() || hasNativeCombatActivity() || !outputPipe->isFinished())
     return false;
 
-  const std::string_view state = aiState.hint;
+  using HintKind = AiState::HintKind;
+  if(aiState.hintKind!=HintKind::MmRoam && aiState.hintKind!=HintKind::MmWusel &&
+     aiState.hintKind!=HintKind::MmRest && aiState.hintKind!=HintKind::MmEatGround &&
+     aiState.hintKind!=HintKind::MmSleep && aiState.hintKind!=HintKind::MmOrcSit &&
+     aiState.hintKind!=HintKind::GolemDown)
+    return false;
+
   const auto body = bodyStateMasked();
   bool settled = false;
-  const bool dormantGolem = state=="ZS_GOLEMDOWN";
-  if(state=="ZS_MM_RTN_ROAM" || state=="ZS_MM_RTN_WUSEL")
-    settled = isStanding();
-  else if(state=="ZS_MM_RTN_REST")
-    settled = hnpc->aivar[19]==0 && isStanding();
-  else if(state=="ZS_MM_RTN_EATGROUND")
-    settled = isStanding() || visual.pose().isInAnim("S_EAT");
-  else if(state=="ZS_MM_RTN_SLEEP")
-    settled = body==BS_LIE && visual.pose().isInAnim("S_SLEEP");
-  else if(state=="ZS_MM_RTN_ORCSIT")
-    settled = hnpc->aivar[19]==0 && body==BS_SIT;
-  else if(dormantGolem)
-    settled = hnpc->aivar[19]==0;
+  const bool dormantGolem = aiState.hintKind==HintKind::GolemDown;
+  switch(aiState.hintKind) {
+    case HintKind::MmRoam:
+    case HintKind::MmWusel:
+      settled = isStanding();
+      break;
+    case HintKind::MmRest:
+      settled = hnpc->aivar[19]==0 && isStanding();
+      break;
+    case HintKind::MmEatGround:
+      settled = isStanding() || visual.pose().isInAnim("S_EAT");
+      break;
+    case HintKind::MmSleep:
+      settled = body==BS_LIE && visual.pose().isInAnim("S_SLEEP");
+      break;
+    case HintKind::MmOrcSit:
+      settled = hnpc->aivar[19]==0 && body==BS_SIT;
+      break;
+    case HintKind::GolemDown:
+      settled = hnpc->aivar[19]==0;
+      break;
+    default:
+      break;
+    }
   if(!settled)
     return false;
 
@@ -482,8 +517,12 @@ bool Npc::tryFarMonsterSleep(gtime& windowEnd) {
   if(!end || !(gameNow<*end) || !(gameNow<aiState.eTime))
     return false;
 
-  if(!owner.societyVisibilityBlocker(*this).empty())
+  const auto vis = owner.societyVisibilityBlocker(*this);
+  if(!vis.empty()) {
+    if(vis=="camera_visible")
+      noteFarIdleVisible();
     return false;
+    }
 
   lastEventTime = now;
   foodPoolTick  = now;

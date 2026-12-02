@@ -143,7 +143,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void       setRunAngle  (float angle);
 
     auto       transform()  const -> Tempest::Matrix4x4 override;
-    auto       position()   const -> Tempest::Vec3;
+    auto       position()   const -> Tempest::Vec3 { return walkInterval ? walkInterval->read().position : Tempest::Vec3{x,y,z}; }
     auto       cameraBone(bool isFirstPerson = false) const -> Tempest::Vec3;
     auto       cameraMatrix(bool isFirstPerson = false) const -> Tempest::Matrix4x4;
     auto       cameraTargetBone() const -> Tempest::Vec3 override { return cameraBone(); }
@@ -191,7 +191,10 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool       isPlayer() const;
     void       setWalkMode(WalkBit m);
     WalkBit    walkMode() const;
-    bool       usesSimplifiedMovement() const;
+    bool       usesSimplifiedMovement() const {
+      return simTierValue==NpcSimTier::Simplified && !simpleMovement.nativeFallback &&
+             aiPolicy!=NpcProcessPolicy::Player && implUsesSimplifiedMovement();
+      }
     bool       canDeferIdleMonsterTick() const;
     bool       graphMovementFallback() const { return simpleMovement.nativeFallback; }
     bool       nativeCombatMovement() const;
@@ -466,7 +469,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     float     staminaMax() const;
     float     staminaFraction() const;
     bool      isStaminaExhausted() const;
-    bool      isMeleeStunned() const;
+    bool      isMeleeStunned() const { return meleeStunUntil!=0 && implIsMeleeStunned(); }
     bool      meleeStunSecondBeat() const { return meleeStunBeat; }
     void      startMeleeStun(Npc& by, std::string_view reason);
     void      endMeleeAiSpecial();
@@ -570,10 +573,10 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool        isBenchStill() const { return benchStill; }
 
     bool      isEnemy(const Npc& other) const;
-    bool      isDead() const;
+    bool      isDead() const { return useAiStateStatusCache ? aiState.stateDead : implIsDead(); }
     bool      isLie() const;
-    bool      isUnconscious() const;
-    bool      isDown() const;
+    bool      isUnconscious() const { return useAiStateStatusCache ? aiState.stateUnconscious : implIsUnconscious(); }
+    bool      isDown() const { return useAiStateStatusCache ? (aiState.stateUnconscious || aiState.stateDead) : (implIsUnconscious() || implIsDead()); }
     bool      isMeleeKnockedDown() const { return meleeKnockdown; }
     struct BodyImpactWindow final {
       uint64_t until = 0;
@@ -602,8 +605,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     static bool canAccumulateMeleePosture(bool enabled, bool blocked, bool knockedDown, bool down) {
       return enabled && !blocked && !knockedDown && !down;
       }
-    bool      isAttack() const;
-    bool      isTalk() const;
+    bool      isAttack() const { return useAiStateStatusCache ? aiState.stateAttack : implIsAttack(); }
+    bool      isTalk() const { return useAiStateStatusCache ? aiState.stateTalk : implIsTalk(); }
     // whom this npc talks or listens to, for a while: it looks at them (gaze)
     void      setTalkPartner(Npc* other, uint64_t ms);
     Npc*      talkPartner() const;
@@ -995,6 +998,20 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       };
 
     struct AiState final {
+      enum class HintKind : uint8_t {
+        Other,
+        MmRoam,
+        MmWusel,
+        MmRest,
+        MmEatGround,
+        MmSleep,
+        MmOrcSit,
+        GolemDown,
+        Sleep,
+        Bandit,
+        GuardPassage,
+        Smalltalk,
+        };
       ScriptFn funcIni;
       ScriptFn funcLoop;
       ScriptFn funcEnd;
@@ -1003,9 +1020,14 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       bool     started =false;
       uint64_t loopNextTime=0;
       const char* hint="";
+      HintKind hintKind     =HintKind::Other;
       bool     hintCombat   =false;
       bool     hintFrozen   =false;
       bool     hintWhirling =false;
+      bool     stateDead        =false;
+      bool     stateUnconscious =false;
+      bool     stateTalk        =false;
+      bool     stateAttack      =false;
       void     setHint(const char* h);
       };
 
@@ -1097,6 +1119,15 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool      implAiFlee(uint64_t dt);
 
     bool      setGoToLadder();
+
+    bool      implUsesSimplifiedMovement() const;
+    bool      implIsMeleeStunned() const;
+    bool      implIsDead() const;
+    bool      implIsUnconscious() const;
+    bool      implIsAttack() const;
+    bool      implIsTalk() const;
+    void      refreshAiStateStatus();
+    void      noteFarIdleVisible();
 
     bool      isPlayerEnabledState(const ::AiState& st) const;
     void      tickRoutine();
@@ -1216,6 +1247,9 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                           societyAnimationDebt = false;
     bool                           societySleeping = false;
     bool                           societyPoseSuspended = false;
+    uint64_t                       farIdleVisibleGen = 0;
+    Tempest::Vec3                  farIdleVisiblePos{};
+    uint32_t                       farIdleVisibleBounds = 0;
     Npc*                           farOpponent = nullptr; // Held target in far-fight queue (directed, N-vs-M safe).
     uint16_t                       farAttackers = 0;      // Active far-fight queue entries targeting this NPC.
     bool                           farFightApplying = false;
@@ -1510,6 +1544,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     Tempest::Vec3                  loadedFpPosition;
     std::optional<NpcSimTier>       simTierOverrideValue; // bench-only, not serialized
     NpcLogicalState                logicalBody;
+    bool                           useAiStateStatusCache=false;
     AiState                        aiState;
     ActivityEvents::State          activityEvents; // transient, not serialized
     bool                           activityCommands=false; // transient: the commands queued now are the activity's

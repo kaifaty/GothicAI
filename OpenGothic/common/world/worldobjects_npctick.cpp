@@ -346,7 +346,7 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
           owner.sleepSocietyNpc(npc);
         continue;
         }
-      if(!societyEarly && farIdleActive && npc.processPolicy()==NpcProcessPolicy::AiFar2 && tryFarIdle(npc)) {
+      if(!societyEarly && farIdleActive && npc.processPolicy()==NpcProcessPolicy::AiFar2 && tryFarIdle(npc,true)) {
         ++societySkipped;
         continue;
         }

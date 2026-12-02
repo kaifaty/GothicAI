@@ -269,6 +269,7 @@ class GameScript final : public GameRules {
     bool isUnconscious(const Npc &pl) override;
     bool isTalk       (const Npc &pl) override;
     bool isAttack     (const Npc &pl) const override;
+    bool usesAiStateStatus() const override { return true; }
     // the npc's important dialogs count as told to the player: it will not stop him to talk (test helper)
     void skipImportantInfos(Npc& npc, Npc& pl);
 

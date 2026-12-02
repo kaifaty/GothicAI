@@ -288,6 +288,7 @@ class Gothic final : public GameServices, public GameHost {
     GameRules* sessionRules(GameSession& session) override;
     GameScript* sessionScript(GameSession& session) override;
     uint64_t sessionTickCount(GameSession& session) const override;
+    const uint64_t* sessionTickCountPtr(GameSession& session) const override;
     gtime sessionTime(GameSession& session) const override;
     void setSessionTime(GameSession& session, gtime time) override;
     void changeWorld(GameSession& session, std::string_view world, std::string_view waypoint) override;

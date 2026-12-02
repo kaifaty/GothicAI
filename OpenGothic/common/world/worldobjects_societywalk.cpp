@@ -64,12 +64,21 @@ void WorldObjects::prepareSocietyWalk(bool frozen, uint64_t dt) {
     const bool changed = !societyWalkView || !societyWalkView->sameView(view);
     societyWalkView = view;
     if(changed) {
+      const auto* hero = owner.player();
+      const auto  heroPos = hero!=nullptr ? hero->position() : Tempest::Vec3{};
       for(auto it=walkEnds.begin(); it!=walkEnds.end();) {
         auto& npc = *it++->second;
         Tempest::Vec3 lo,hi;
         AnimationLod::View::bodyBounds(npc,lo,hi);
-        const auto pos=npc.position();
-        if(!societyWalkOutsideInterest(npc) || owner.isInSfxRange(npc.walkInterval->anchor.position,250.f) ||
+        const auto pos = npc.position();
+        bool outside = false;
+        if(hero!=nullptr && !mustUpdateAnimation(npc,view)) {
+          const auto delta = npc.go2.wp->groundPos-pos;
+          const Tempest::Vec3 segLo = lo+Tempest::Vec3(std::min(delta.x,0.f),std::min(delta.y,0.f),std::min(delta.z,0.f));
+          const Tempest::Vec3 segHi = hi+Tempest::Vec3(std::max(delta.x,0.f),std::max(delta.y,0.f),std::max(delta.z,0.f));
+          outside = outsideHeroRange(heroPos,segLo,segHi) && !view.couldSee(segLo,segHi);
+          }
+        if(!outside || owner.isInSfxRange(npc.walkInterval->anchor.position,250.f) ||
            view.couldSee(lo+(npc.walkInterval->lo-pos),hi+(npc.walkInterval->hi-pos)))
           npc.releaseSocietyWalk();
         }

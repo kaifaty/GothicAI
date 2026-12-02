@@ -70,7 +70,7 @@ class Gaze final {
       Tempest::Vec3 target   = {};
       };
 
-    static bool    isEnabled();
+    static bool    isEnabled() { return enabledFlag; }
     static void    setEnabled(bool e);
     // the head of one whose hands gesture is held against the gesture's animation, and a gesture whose voice is over
     // is stopped at ease (OPENGOTHIC_GESTURE_HEAD=0: the head goes with the gesture and the gesture is cut, as before)
@@ -93,6 +93,7 @@ class Gaze final {
     static const void* probeNpc;
 
   private:
+    static bool         enabledFlag;
     size_t              waist = size_t(-1), chest = size_t(-1), head = size_t(-1);
     size_t              lthigh = size_t(-1), rthigh = size_t(-1);
     std::vector<size_t> waistTree, chestTree, headTree;

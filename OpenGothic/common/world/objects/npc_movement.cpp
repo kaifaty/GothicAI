@@ -26,9 +26,8 @@ bool Npc::simplifiedMovementEnabled() {
   return enabled;
   }
 
-bool Npc::usesSimplifiedMovement() const {
-  return simplifiedMovementEnabled() && !simpleMovement.nativeFallback &&
-         simTier()==NpcSimTier::Simplified && !isPlayer() &&
+bool Npc::implUsesSimplifiedMovement() const {
+  return simplifiedMovementEnabled() &&
          !nativeCombatMovement() && !nativeMobsiApproach() && !nativeMobsiTransition();
   }
 
