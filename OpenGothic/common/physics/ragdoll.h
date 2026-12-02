@@ -150,10 +150,23 @@ class Ragdoll final {
     // has its muscles; Kind::None with no pose only measures the fall. endBrace returns the
     // motors to the ordinary fade from the next step. Optional landPose is the same
     // model's landing frame, indexed by the same skeleton and sampled at its first frame.
+    struct FallProbe final {
+      bool  active         = false;
+      bool  predictedHit   = false;
+      float timeToHit      = -1.f;
+      bool  armTouched[2]  = {false, false};
+      float armHz[2]       = {0.f, 0.f};
+      float armDamping[2]  = {0.f, 0.f};
+      float armTorqueNm[2] = {0.f, 0.f};
+      bool  chinTuckActive = false;
+      float headImpactMS   = -1.f;
+      };
     RagdollBrace::Kind braceKind(const Tempest::Vec3& throwDirection) const;
     bool brace(RagdollBrace::Kind kind, const Tempest::Matrix4x4* modelPose, size_t numBones,
                const RagdollBrace::Profile& profile, const Tempest::Matrix4x4* landPose = nullptr);
+    bool braceProcedural(RagdollBrace::Kind kind);
     bool braceReport(RagdollBrace::Report& report) const;
+    FallProbe fallProbe() const;
     void endBrace();
     std::vector<RagdollBrace::MotorProbe> motorProbes() const;
     State state() const;
