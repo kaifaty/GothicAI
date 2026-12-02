@@ -311,8 +311,15 @@ void ModHost::rebuildFastFlags() {
       mask |= FlagCombatFormulaHook;
     if(mod->hookRefs.find("level.up") != mod->hookRefs.end())
       mask |= FlagLevelUpHook;
+    if(mod->eventRefs.find("status.changed") != mod->eventRefs.end())
+      mask |= FlagStatusChangedListener;
+    if(mod->eventRefs.find("sim.damage") != mod->eventRefs.end())
+      mask |= FlagSimDamageListener;
+    if(mod->eventRefs.find("sim.npc_lifecycle") != mod->eventRefs.end())
+      mask |= FlagNpcLifecycleListener;
     }
   fastFlags = mask;
+  ++bindingsVersion;
   }
 
 bool ModHost::hasHook(std::string_view hookName) const {

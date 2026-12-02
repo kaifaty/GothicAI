@@ -202,6 +202,7 @@ GameSession::GameSession(std::string file, std::unique_ptr<GameRules> customRule
       LoadProbe::mark("stream_warm");
     }
   if(modRuntime.hasMods() && wrld != nullptr) {
+    wrld->syncModBindings();
     modkit::RealWorldAdapter adapter(*wrld);
     if(Gothic::inst().isStandaloneGame())
       modRuntime.populateWorldSpawns(adapter);
@@ -591,6 +592,7 @@ void GameSession::tick(uint64_t dt) {
     activeRules->tick(dt);
   wrld->tick(dt);
   if(modRuntime.hasMods() && wrld!=nullptr) {
+    wrld->syncModBindingsIfNeeded();
     modkit::RealWorldAdapter adapter(*wrld);
     modRuntime.tick(adapter, dt);
     }

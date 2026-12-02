@@ -235,6 +235,8 @@ class WorldObjects final {
     const SimEventBus&        events()    const { return eventBus; }
     StatusEffectSystem&       statuses()        { return statusEffects; }
     const StatusEffectSystem& statuses()  const { return statusEffects; }
+    void                      syncModBindings();
+    void                      syncModBindingsIfNeeded();
 
   private:
     friend class World;
@@ -426,6 +428,12 @@ class WorldObjects final {
     SimEventBus                        eventBus;
     WorldScheduler                     simScheduler;
     StatusEffectSystem                 statusEffects{simScheduler, eventBus};
+    SimEventBus::Subscription          modStatusSub{};
+    SimEventBus::Subscription          modDamageSub{};
+    SimEventBus::Subscription          modLifecycleSub{};
+    uint64_t                           syncedModBindingsVersion = 0;
+    void                               saveStatusEffects(Serialize& fout) const;
+    void                               loadStatusEffects(Serialize& fin);
 
     std::list<Bullet>                  bullets;
     std::vector<EffectState>           effects;

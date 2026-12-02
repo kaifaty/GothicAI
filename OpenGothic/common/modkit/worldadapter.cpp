@@ -494,7 +494,9 @@ bool RealWorldAdapter::playSound(std::string_view soundName, std::optional<Vec3f
 
 // --- HeadlessWorldAdapter ---
 
-HeadlessWorldAdapter::HeadlessWorldAdapter(const ContentRegistry& reg) : registry(reg) {}
+HeadlessWorldAdapter::HeadlessWorldAdapter(const ContentRegistry& reg) : registry(reg) {
+  initStatusRuntime();
+  }
 
 EntityId HeadlessWorldAdapter::addActor(std::string name, bool isHero) {
   Actor a;
@@ -503,7 +505,9 @@ EntityId HeadlessWorldAdapter::addActor(std::string name, bool isHero) {
   if(isHero)
     heroEnt = a.id;
   const EntityId res = a.id;
-  actors.emplace(res.raw, std::move(a));
+  auto [it, inserted] = actors.emplace(res.raw, std::move(a));
+  if(inserted)
+    npcPtrToEntity.emplace(reinterpret_cast<const Npc*>(&it->second), res);
   return res;
   }
 
@@ -892,7 +896,12 @@ EntityId HeadlessWorldAdapter::spawnNpc(std::string_view archetypeId, std::optio
 bool HeadlessWorldAdapter::despawnNpc(EntityId entity) {
   if(entity == heroEnt)
     return false;
-  return actors.erase(entity.raw) > 0;
+  auto it = actors.find(entity.raw);
+  if(it == actors.end())
+    return false;
+  forgetActorStatus(&it->second);
+  actors.erase(it);
+  return true;
   }
 
 ItemUid HeadlessWorldAdapter::spawnItem(std::string_view canonicalItemId, Vec3f pos, uint32_t count) {

@@ -88,8 +88,12 @@ class ModHost final {
     bool hasTooltipHook()       const noexcept { return (fastFlags & FlagTooltipHook)       != 0; }
     bool hasCombatHitListener() const noexcept { return (fastFlags & FlagCombatHitListener) != 0; }
     bool hasSpellCastListener() const noexcept { return (fastFlags & FlagSpellCastListener) != 0; }
-    bool hasCombatFormulaHook() const noexcept { return (fastFlags & FlagCombatFormulaHook) != 0; }
-    bool hasLevelUpHook()       const noexcept { return (fastFlags & FlagLevelUpHook)       != 0; }
+    bool hasCombatFormulaHook()    const noexcept { return (fastFlags & FlagCombatFormulaHook)    != 0; }
+    bool hasLevelUpHook()          const noexcept { return (fastFlags & FlagLevelUpHook)          != 0; }
+    bool hasStatusChangedListener() const noexcept { return (fastFlags & FlagStatusChangedListener) != 0; }
+    bool hasSimDamageListener()    const noexcept { return (fastFlags & FlagSimDamageListener)    != 0; }
+    bool hasNpcLifecycleListener() const noexcept { return (fastFlags & FlagNpcLifecycleListener) != 0; }
+    uint64_t bindingsRevision()    const noexcept { return bindingsVersion; }
     bool hasHook(std::string_view hookName) const;
     bool hasEventListener(std::string_view eventName) const;
     const ContentRegistry*          registry() const noexcept { return activeRegistry; }
@@ -146,6 +150,16 @@ class ModHost final {
     void                dispatchInteract(IWorldAdapter& world, EntityId actor, std::string_view mobId,
                                          std::string_view scheme, bool locked);
     void                checkLevelUp(IWorldAdapter& world, EntityId entity);
+
+    // StatusEffectSystem + SimEventBus bridge.
+    void                syncStatusDefs(IWorldAdapter& world) const;
+    void                dispatchStatusChanged(IWorldAdapter& world, EntityId target, EntityId source,
+                                              std::string_view statusId, uint32_t tagMask,
+                                              uint16_t stacks, uint8_t kind, uint64_t tick);
+    void                dispatchSimDamage(IWorldAdapter& world, EntityId victim, EntityId attacker,
+                                          int32_t amount, int32_t spellId,
+                                          bool critical, bool killed, bool unconscious, uint64_t tick);
+    void                dispatchNpcLifecycle(IWorldAdapter& world, EntityId npc, uint8_t kind, uint64_t tick);
 
     // Mod-UI v1.3/v1.4: panel/setting/hotkey registries (`ui.*`) & built-in In-Game Mod Hub (`gothic:mod_hub`).
     std::vector<RegisteredPanelDef>   registeredPanels(bool onlyEnabled = true) const;
@@ -220,6 +234,7 @@ class ModHost final {
     void bindSdkGlobals(ModRuntime& mod, lua_State* L);
     void bindPhase4QueryGlobals(ModRuntime& mod, lua_State* L);
     void bindV2QueryGlobals(ModRuntime& mod, lua_State* L);
+    void bindStatusGlobals(ModRuntime& mod, lua_State* L);
     void bindUiGlobals(ModRuntime& mod, lua_State* L);
     void bindPhase4TxMethods(ModRuntime& mod, lua_State* L);
     void bindV2TxMethods(ModRuntime& mod, lua_State* L);
@@ -245,8 +260,11 @@ class ModHost final {
       FlagTooltipHook       = 1u << 3,
       FlagCombatHitListener = 1u << 4,
       FlagSpellCastListener = 1u << 5,
-      FlagCombatFormulaHook = 1u << 6,
-      FlagLevelUpHook       = 1u << 7,
+      FlagCombatFormulaHook     = 1u << 6,
+      FlagLevelUpHook           = 1u << 7,
+      FlagStatusChangedListener = 1u << 8,
+      FlagSimDamageListener     = 1u << 9,
+      FlagNpcLifecycleListener  = 1u << 10,
       };
 
     ModHostConfig                             config;
@@ -256,8 +274,10 @@ class ModHost final {
     std::vector<std::unique_ptr<ModRuntime>>  mods;
     ModStateStore                             state;
     Watchdog                                  watchdog;
-    uint32_t                                  fastFlags   = 0;
-    uint64_t                                  simTimeMs   = 0;
+    uint32_t                                  fastFlags       = 0;
+    uint64_t                                  bindingsVersion = 0;
+    uint32_t                                  activeEventDepth = 0;
+    uint64_t                                  simTimeMs       = 0;
     uint64_t                                  nextTimerId = 1;
     std::vector<std::string>                  logLines;
     std::set<std::string>                     activeHeroZones;

@@ -3,15 +3,21 @@
 #include "contentregistry.h"
 #include "entityid.h"
 #include "modtransaction.h"
+#include "world/simeventbus.h"
+#include "world/simscheduler.h"
+#include "world/statuseffects.h"
 
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 class World;
 
 namespace modkit {
+
+class ModHost;
 
 // Real engine adapter bridging IWorldAdapter to OpenGothic's World/Npc/Inventory/Item (RPG layer).
 class RealWorldAdapter final : public IWorldAdapter {
@@ -70,6 +76,18 @@ class RealWorldAdapter final : public IWorldAdapter {
     bool     setCameraMode(std::string_view mode) override;
     bool     playSound(std::string_view soundName, std::optional<Vec3f> pos) override;
 
+    bool             registerStatusDef(const StatusSpec& spec) override;
+    uint8_t          applyStatus(EntityId target, std::string_view statusId,
+                                 EntityId source = EntityId{},
+                                 uint64_t durationOverrideMs = 0,
+                                 float magnitudeOverride = -1.f) override;
+    bool             removeStatus(EntityId target, std::string_view statusId) override;
+    size_t           dispelStatusByTag(EntityId target, uint32_t tagMask) override;
+    bool             hasStatus(EntityId target, std::string_view statusId) const override;
+    bool             hasStatusTag(EntityId target, uint32_t tagMask) const override;
+    uint16_t         statusStacks(EntityId target, std::string_view statusId) const override;
+    StatusModSummary statusModifiers(EntityId target) const override;
+
   private:
     World& wrld;
   };
@@ -108,6 +126,7 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
       };
 
     explicit HeadlessWorldAdapter(const ContentRegistry& reg);
+    ~HeadlessWorldAdapter() override;
 
     EntityId addActor(std::string name, bool isHero = false);
     EntityId addStation(std::string scheme);
@@ -182,7 +201,30 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     bool     setCameraMode(std::string_view mode) override;
     bool     playSound(std::string_view soundName, std::optional<Vec3f> pos) override;
 
+    bool             registerStatusDef(const StatusSpec& spec) override;
+    uint8_t          applyStatus(EntityId target, std::string_view statusId,
+                                 EntityId source = EntityId{},
+                                 uint64_t durationOverrideMs = 0,
+                                 float magnitudeOverride = -1.f) override;
+    bool             removeStatus(EntityId target, std::string_view statusId) override;
+    size_t           dispelStatusByTag(EntityId target, uint32_t tagMask) override;
+    bool             hasStatus(EntityId target, std::string_view statusId) const override;
+    bool             hasStatusTag(EntityId target, uint32_t tagMask) const override;
+    uint16_t         statusStacks(EntityId target, std::string_view statusId) const override;
+    StatusModSummary statusModifiers(EntityId target) const override;
+    void             advanceWorldSim(uint64_t dtMs) override;
+
+    SimEventBus&        simEventBus() noexcept { return simEvents; }
+    WorldScheduler&     worldScheduler() noexcept { return simScheduler; }
+    StatusEffectSystem& statusEffects() noexcept { return statusSystem; }
+    Npc*                npcHandleFor(EntityId entity) const noexcept;
+    EntityId            entityIdFor(const Npc* handle) const noexcept;
+    void                bindModHost(ModHost& host);
+
   private:
+    void initStatusRuntime();
+    void forgetActorStatus(const Actor* actor);
+
     const ContentRegistry&               registry;
     IdGenerator                          ids;
     EntityId                             heroEnt{};
@@ -193,6 +235,7 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     std::string                          currentCameraMode = "normal";
     std::map<std::string, Vec3f>         waypoints;
     std::map<uint64_t, Actor>            actors;
+    std::unordered_map<const Npc*, EntityId> npcPtrToEntity;
     std::map<uint64_t, std::string>      stations;
     std::vector<GroundItem>              spawnedItems;
     std::vector<std::string>             toastLog;
@@ -203,6 +246,13 @@ class HeadlessWorldAdapter final : public IWorldAdapter {
     std::optional<PanelSpec>             currentPanel;
     uint32_t                             panelCloses    = 0;
     std::map<std::string, HudWidgetSpec> hudWidgets;
+    // Destroyed before `actors` / `npcPtrToEntity` during teardown.
+    SimEventBus                          simEvents;
+    WorldScheduler                       simScheduler;
+    StatusEffectSystem                   statusSystem{simScheduler, simEvents};
+    SimEventBus::Subscription            modStatusSub{};
+    SimEventBus::Subscription            modDamageSub{};
+    SimEventBus::Subscription            modLifecycleSub{};
   };
 
 // Instantiate standalone data/worlds.json interactive mobs (anvils, chests, hearths, signs) into World.
