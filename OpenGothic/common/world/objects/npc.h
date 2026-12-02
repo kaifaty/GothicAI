@@ -588,6 +588,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool      isUnconscious() const { return useAiStateStatusCache ? aiState.stateUnconscious : implIsUnconscious(); }
     bool      isDown() const { return useAiStateStatusCache ? (aiState.stateUnconscious || aiState.stateDead) : (implIsUnconscious() || implIsDead()); }
     bool      isMeleeKnockedDown() const { return meleeKnockdown; }
+    bool      isHighFallRagdoll() const { return highFallRagdoll; }
+    bool      isLiveRagdollFall() const { return meleeKnockdown || highFallRagdoll; }
     struct BodyImpactWindow final {
       uint64_t until = 0;
       float speed = 0; // centimetres per millisecond, as damageFall expects
@@ -1190,6 +1192,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32_t splId, bool isSpell, float meleeScale = 1.f, const MeleeBladeContact* contact = nullptr);
     void      hitReaction(const Npc& other, const Bullet* b, int32_t damage, bool stumble, const MeleeBladeContact* contact = nullptr);
     void      takeFallDamage(const Tempest::Vec3& fallSpeed);
+    bool      tryStartHighFallRagdoll(const Tempest::Vec3& fallSpeed, float heightCm);
+    bool      tickHighFallRagdoll(uint64_t dt);
     void      takeDrownDamage();
 
     void      dropTorch(bool burnout = false);
@@ -1212,7 +1216,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool               updateLyingVisualHeight();
     void               releaseRagdoll(bool blend);
     bool               recoverRagdoll(bool force = false);
-    bool               createRagdoll();
+    bool               createRagdoll(const Tempest::Vec3* overrideVelocityCmS = nullptr);
     void               updateRagdollQuestAnchor(bool checkedNotSimplified = false);
     void               prepareRagdollImpl();
     void               prepareLivingBodyImpl();
@@ -1374,6 +1378,18 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       float stiffness = 1.f;
       };
     struct RagdollRuntimeState final {
+      struct HighFall final {
+        Tempest::Vec3 entrySpeed   = {};
+        float         entryY       = 0.f;
+        float         entryPelvisY = 0.f;
+        Tempest::Vec3 savePosition = {};
+        uint64_t      startTick    = 0;
+        uint64_t      landTick     = 0;
+        uint64_t      riseTick     = 0;
+        uint64_t      slowSince    = 0;
+        bool          landed       = false;
+        bool          getupForced  = false;
+        };
       ArrowPhysicsProbe               arrowPhysics;
       ArrowPhysicsProbe               meleeReaction;
       std::vector<ArrowImpact>        arrowImpacts;
@@ -1381,6 +1397,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       std::optional<Ragdoll::State>   dormant;
       std::vector<Tempest::Matrix4x4> ragdollPose;
       Tempest::Matrix4x4              objectMatrix;
+      HighFall                        highFall;
       };
     RagdollRuntimeState&           ensureRagdollState();
     bool                           hasRagdollDormant() const { return ragdollState && ragdollState->dormant.has_value(); }
@@ -1496,6 +1513,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       };
     std::unique_ptr<MeleeParadeTiming> meleeParadeTiming; // native AI only, transient
     bool                          meleeKnockdown = false;
+    bool                          highFallRagdoll = false;
     bool                          meleeDownStrike = false; // the chop from above at one lying is playing
     bool                          meleeGetupForced = false;
     uint64_t                      meleeFallTick = 0, meleeRiseTick = 0;

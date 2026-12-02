@@ -484,7 +484,7 @@ void Npc::endManualAim(bool idle) {
       in.raised = false;
       ranged->arch.tick(in,Archery::stats(*this,currentRangedWeapon()));
       const auto ws = weaponState();
-      if(idle && !isDown() && !meleeKnockdown && (ws==WeaponState::Bow || ws==WeaponState::CBow))
+      if(idle && !isDown() && !isLiveRagdollFall() && (ws==WeaponState::Bow || ws==WeaponState::CBow))
         setAnim(Anim::Idle);
       }
     }

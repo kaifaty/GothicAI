@@ -1886,6 +1886,98 @@ void testReachV2CombatWallClearanceAndZeroDelayRelease() {
     }
   }
 
+void testTraversalStage2HighFallRagdollAndOutcomes() {
+  // Stage 2: High-fall (> 5 m) spawns dynamic ragdoll with carried fall velocity, keeps procedural
+  // RagdollFall active across long mid-air drops (6 m survivable + 15 m lethal), runs Pre-Getup
+  // cleanly on survival, and transitions cleanly into staggered death fade on lethal landing.
+  V2Guard v2(true);
+  Skeleton sk(asset::fromZenKit(fullGothicHumanHierarchy()), nullptr, "HUMANS.MDS");
+  HitZones zones;
+  zones.setSkeleton(&sk);
+
+  // Case A: 6 m survivable high fall (entered at 5 m fallen with v_y = -990.5 cm/s, 1.0 m above floor).
+  for(const bool backFall : {false, true}) {
+    CollisionWorld world;
+    auto floor = addFlatFloor(world);
+    const auto obj  = at(0, 100.f, 0);
+    const auto pose = makeWorldPose(sk, obj);
+    const Tempest::Vec3 vInit = {0.f, -990.5f, backFall ? -80.f : 80.f};
+    auto rig = world.createRagdoll(sk, zones, pose.data(), pose.size(), obj, vInit);
+    require(rig && rig->valid(), "6 m high-fall ragdoll must build");
+    require(rig->braceProcedural(backFall ? RagdollBrace::Kind::Back : RagdollBrace::Kind::Front),
+            "6 m high-fall procedural brace must activate");
+
+    bool sawImpact = false;
+    bool sawChinTuck = false;
+    bool sawPred = false;
+    for(int step = 0; step < 150; ++step) {
+      world.tick(17);
+      const auto fp = rig->fallProbe();
+      if(fp.predictedHit)
+        sawPred = true;
+      if(fp.chinTuckActive)
+        sawChinTuck = true;
+      if(rig->takeImpactSpeed() > 0.f)
+        sawImpact = true;
+      }
+
+    std::vector<Tempest::Matrix4x4> outPose(sk.nodes.size(), Tempest::Matrix4x4::mkIdentity());
+    require(rig->getPose(outPose) && poseIsFinite(outPose), "6 m high-fall settled pose must stay finite");
+    RagdollBrace::Report rep;
+    require(rig->braceReport(rep), "6 m high-fall brace report must be valid");
+    std::printf("[traversal-stage2] 6m %s fall: impact=%d pred=%d chinTuck=%d handMs=(%.0f,%.0f) torsoMs=%.0f headImpact=%.2f m/s\n",
+                backFall ? "back" : "front", int(sawImpact), int(sawPred), int(sawChinTuck),
+                double(rep.handMs[0]), double(rep.handMs[1]), double(rep.torsoMs), double(rep.headImpact));
+    require(sawImpact, "6 m high fall must register ground impact");
+    require(sawPred, "6 m high fall must run ballistic floor prediction");
+    if(backFall)
+      require(sawChinTuck, "6 m back high fall must engage Chin Tuck");
+
+    // Stage 5 Pre-Getup (0.18 s) after surviving the 6 m fall.
+    const auto standPose = makeWorldPose(sk, at(0, 0, 0));
+    require(rig->startPreGetup(standPose.data(), standPose.size(), 0.18f),
+            "survived 6 m high fall must accept startPreGetup");
+    for(int step = 0; step < 14; ++step)
+      world.tick(17);
+    require(rig->preGetupReady(), "survived 6 m high fall must finish 0.18 s Pre-Getup");
+    require(rig->getPose(outPose) && poseIsFinite(outPose), "Pre-Getup pose after 6 m fall must stay finite");
+    }
+
+  // Case B: 15 m lethal high fall (entered at 5 m fallen, 10 m remaining = ~0.75 s free fall).
+  {
+    CollisionWorld world;
+    auto floor = addFlatFloor(world);
+    const auto obj  = at(0, 1000.f, 0);
+    const auto pose = makeWorldPose(sk, obj);
+    auto rig = world.createRagdoll(sk, zones, pose.data(), pose.size(), obj, {0.f, -990.5f, 60.f});
+    require(rig && rig->valid(), "15 m lethal high-fall ragdoll must build");
+    require(rig->braceProcedural(RagdollBrace::Kind::Front), "15 m high-fall procedural brace must activate");
+
+    bool activeAtMidAir = false;
+    bool landed = false;
+    float landTimeS = 0.f;
+    for(int step = 0; step < 180; ++step) {
+      world.tick(17);
+      const float tS = float(step + 1) * 0.017f;
+      if(step == 34) // ~0.60 s mid-air free-fall before impact (~0.75 s)
+        activeAtMidAir = rig->fallProbe().active;
+      if(!landed && rig->takeImpactSpeed() > 0.f) {
+        landed = true;
+        landTimeS = tS;
+        // Lethal damageFall -> onNoHealth(true, HS_Dead) -> endBrace() starts staggered death fade.
+        rig->endBrace();
+        }
+      }
+    std::vector<Tempest::Matrix4x4> outPose(sk.nodes.size(), Tempest::Matrix4x4::mkIdentity());
+    require(rig->getPose(outPose) && poseIsFinite(outPose), "15 m lethal fall corpse pose must stay finite");
+    std::printf("[traversal-stage2] 15m lethal fall: activeAt0.6s=%d landed=%d landT=%.2fs finalFallActive=%d\n",
+                int(activeAtMidAir), int(landed), double(landTimeS), int(rig->fallProbe().active));
+    require(activeAtMidAir, "15 m high fall must keep RagdollFall active across mid-air free-fall (>0.6 s)");
+    require(landed && landTimeS >= 0.65f, "15 m high fall must land after free-fall duration");
+    require(!rig->fallProbe().active, "endBrace() on lethal landing must finish death fade cleanly");
+    }
+  }
+
 } // namespace
 
 int main() {
@@ -1921,7 +2013,8 @@ int main() {
     testNoBrokenJointsDuringHardFallsAndDrops();
     testReachV2WaistTabletopPlacementAndLean();
     testReachV2CombatWallClearanceAndZeroDelayRelease();
-    std::puts("Active Ragdoll v2 Stage 1+2+3+4+ROM + Traversal Stage 1 contracts passed");
+    testTraversalStage2HighFallRagdollAndOutcomes();
+    std::puts("Active Ragdoll v2 Stage 1+2+3+4+ROM + Traversal Stage 1+2 contracts passed");
     return EXIT_SUCCESS;
     } catch(const std::exception& error) {
       std::fprintf(stderr, "FAIL: [v2] exception: %s\n", error.what());

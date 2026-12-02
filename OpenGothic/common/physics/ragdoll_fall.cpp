@@ -634,9 +634,12 @@ float RagdollFall::armTorqueFactor(size_t s) const {
     const float u = std::clamp((age - armAt[s]) / 0.35f, 0.f, 1.f);
     return rampIn * (1.f - smoothStep(u));
     }
-  // Safety timeout if body never touches with hands within 0.75 s -> yield over 0.35 s.
-  if(age > 0.75f) {
-    const float u = std::clamp((age - 0.75f) / 0.35f, 0.f, 1.f);
+  // Keep arms actively reaching during sustained mid-air free-fall (e.g. 15 m cliff),
+  // only timing out once no-touch grounded/slow time exceeds 0.75 s (or 4 s void cap).
+  if(inFreeFall)
+    return rampIn;
+  if(noTouchTime > 0.75f) {
+    const float u = std::clamp((noTouchTime - 0.75f) / 0.35f, 0.f, 1.f);
     return rampIn * (1.f - smoothStep(u));
     }
   return rampIn;
@@ -644,11 +647,20 @@ float RagdollFall::armTorqueFactor(size_t s) const {
 
 float RagdollFall::neckTorqueFactor() const {
   const float rampIn = smoothStep(age / 0.08f);
-  // Hold chin tuck through the full pelvis->upper-back roll (+0.35 s after first torso touch), capped at 1.00 s.
-  const float releaseStart = torsoAt >= 0.f ? std::min(torsoAt + 0.35f, 1.00f) : 1.00f;
-  if(age <= releaseStart)
+  // Hold chin tuck through the full pelvis->upper-back roll (+0.35 s after first torso touch),
+  // and throughout mid-air high-fall free-fall until landing.
+  if(torsoAt >= 0.f) {
+    const float releaseStart = torsoAt + 0.35f;
+    if(age <= releaseStart)
+      return rampIn;
+    const float u = std::clamp((age - releaseStart) / 0.35f, 0.f, 1.f);
+    return rampIn * (1.f - smoothStep(u));
+    }
+  if(inFreeFall)
     return rampIn;
-  const float u = std::clamp((age - releaseStart) / 0.35f, 0.f, 1.f);
+  if(noTouchTime <= 1.00f)
+    return rampIn;
+  const float u = std::clamp((noTouchTime - 1.00f) / 0.35f, 0.f, 1.f);
   return rampIn * (1.f - smoothStep(u));
   }
 
@@ -661,10 +673,18 @@ float RagdollFall::legTorqueFactor() const {
   }
 
 float RagdollFall::spineTorqueFactor() const {
-  const float releaseStart = torsoAt >= 0.f ? std::min(torsoAt + 0.30f, 0.85f) : 0.85f;
-  if(age <= releaseStart)
+  if(torsoAt >= 0.f) {
+    const float releaseStart = torsoAt + 0.30f;
+    if(age <= releaseStart)
+      return 1.f;
+    const float u = std::clamp((age - releaseStart) / 0.35f, 0.f, 1.f);
+    return 1.f - smoothStep(u);
+    }
+  if(inFreeFall)
     return 1.f;
-  const float u = std::clamp((age - releaseStart) / 0.35f, 0.f, 1.f);
+  if(noTouchTime <= 0.85f)
+    return 1.f;
+  const float u = std::clamp((noTouchTime - 0.85f) / 0.35f, 0.f, 1.f);
   return 1.f - smoothStep(u);
   }
 
@@ -674,6 +694,11 @@ void RagdollFall::update(float deltaSeconds,
                          const JPH::Ragdoll& native,
                          const JPH::BodyInterface& bodies) {
   age += deltaSeconds;
+  const JPH::Vec3 pv = bodies.GetLinearVelocity(native.GetBodyID(pelvisIdx));
+  // Only sustained high-fall free-fall (> ~2 m drop, v_y < -6 m/s; standing falls stay > -4.5 m/s).
+  inFreeFall = (torsoAt < 0.f && armAt[0] < 0.f && armAt[1] < 0.f && pv.GetY() < -6.0f && age < 4.0f);
+  if(!inFreeFall)
+    noTouchTime += deltaSeconds;
   predictContact(deltaSeconds, world, owner, native, bodies);
   solveArmTargets(native, bodies);
   solveNeckAndSpineTargets(native, bodies);

@@ -104,6 +104,7 @@ class Marvin {
       C_ToggleBumpReactions,
       C_ToggleWallReach,
       C_ToggleWallStop,
+      C_ToggleHighFallRagdoll,
       C_ToggleFurnitureParts,
       C_TogglePhysicsNoise,
       C_ToggleDestruction,

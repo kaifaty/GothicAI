@@ -58,7 +58,7 @@ bool Npc::nativeCombatMovement() const {
 bool Npc::hasNativeCombatActivity() const {
   return aiState.hintCombat || currentTarget!=nullptr || go2.nativeCombatTarget!=nullptr ||
          fghAlgo.hasInstructions() || go2.flag==GT_Flee || go2.flag==GT_Enemy || go2.flag==GT_EnemyG ||
-         meleeKnockdown || isMeleeStunned() || visual.pose().isAttackAnim();
+         isLiveRagdollFall() || isMeleeStunned() || visual.pose().isAttackAnim();
   }
 
 bool Npc::canDeferIdleMonsterTick() const {

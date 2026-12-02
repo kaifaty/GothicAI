@@ -77,7 +77,7 @@ void MoveAlgo::tickBumpSignal(uint64_t dt, const Vec3& origin, const Vec3& displ
   input.dodging = npc.isMeleeDodging();
   input.rolling = npc.isMeleeDodgeRoll();
   input.meleeStep = meleeStep;
-  input.down = npc.isLie() || npc.isDown() || npc.isMeleeKnockedDown();
+  input.down = npc.isLie() || npc.isDown() || npc.isLiveRagdollFall();
   input.ragdoll = npc.hasRagdoll();
   input.interactive = npc.interactive()!=nullptr;
   if(!bumpSignal)

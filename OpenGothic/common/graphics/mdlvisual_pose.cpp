@@ -423,7 +423,7 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
     if(in.combatStance!=Reach::CombatStance::None) {
       const bool busy = npc.isAttackAnim() || npc.hasState(BS_HIT) || npc.hasState(BS_PARADE) ||
                         npc.isMeleeDodging() || npc.isMeleeDodgeRoll() ||
-                        npc.isLie() || npc.isDown() || npc.isMeleeKnockedDown() ||
+                        npc.isLie() || npc.isDown() || npc.isLiveRagdollFall() ||
                         npc.hasRagdoll() || npc.isInAir() || npc.isSwim() || npc.isDive() ||
                         npc.interactive()!=nullptr || npc.isTalk();
       in.combatBusy = busy;

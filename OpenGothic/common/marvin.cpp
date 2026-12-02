@@ -213,6 +213,7 @@ Marvin::Marvin() {
     {"toggle bump_reactions",     C_ToggleBumpReactions},
     {"toggle wall_reach",         C_ToggleWallReach},
     {"toggle wall_stop",          C_ToggleWallStop},
+    {"toggle high_fall_ragdoll",  C_ToggleHighFallRagdoll},
     {"toggle furniture_parts",    C_ToggleFurnitureParts},
     {"toggle physics_noise",      C_TogglePhysicsNoise},
     {"toggle destruction",        C_ToggleDestruction},
@@ -812,6 +813,9 @@ bool Marvin::exec(std::string_view v) {
       return true;
     case C_ToggleWallStop:
       Settings::setI("GAME","wall_stop",Settings::getI("GAME","wall_stop")==0 ? 1 : 0);
+      return true;
+    case C_ToggleHighFallRagdoll:
+      Settings::setI("GAME","high_fall_ragdoll",Settings::getI("GAME","high_fall_ragdoll")==0 ? 1 : 0);
       return true;
     case C_ToggleFurnitureParts:
       Settings::setI("GAME","furniture_parts",Settings::getI("GAME","furniture_parts")==0 ? 1 : 0);

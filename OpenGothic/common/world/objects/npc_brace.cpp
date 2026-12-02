@@ -34,7 +34,11 @@ void Npc::startRagdollBrace(const Vec3& thrown) {
       ragdoll->brace(RagdollBrace::Kind::None,nullptr,0,RagdollBrace::profile());
     return;
     }
-  const auto kind = ragdoll->braceKind(thrown);
+  auto kind = ragdoll->braceKind(thrown);
+  if(kind==RagdollBrace::Kind::None && highFallRagdoll) {
+    const float yaw = rotationRad();
+    kind = ragdoll->braceKind({std::cos(yaw),0.f,std::sin(yaw)});
+    }
   if(Ragdoll::activeRagdollV2()) {
     // Active Ragdoll v2 Stage 4: procedural FallController works for any humanoid without S_BRACE_* clips.
     if(kind!=RagdollBrace::Kind::None)

@@ -292,7 +292,7 @@ bool Npc::trySocietyEarlyTick(bool standalone) {
      currentLookAt!=nullptr || currentLookAtNpc!=nullptr ||
      itemUse.item!=0 || foodPool.remaining!=0 || castLevel!=CS_NoCast || peeStream ||
      physicsNoiseUntil!=0 || physicsInvestigationUntil!=0 ||
-     bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight || meleeKnockdown ||
+     bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight || isLiveRagdollFall() ||
      meleePosture.value!=0.f || isMeleeStunned() || meleeChargePhase!=ChargePhase::None ||
      meleeAiSpecial!=MeleeAi::Special::None)
     return false;
@@ -408,7 +408,7 @@ bool Npc::tryFarNativeIdle(uint64_t& nextActionMs) {
      currentLookAt!=nullptr || currentLookAtNpc!=nullptr ||
      itemUse.item!=0 || foodPool.remaining!=0 || castLevel!=CS_NoCast || peeStream ||
      physicsNoiseUntil!=0 || physicsInvestigationUntil!=0 ||
-     bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight || meleeKnockdown ||
+     bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight || isLiveRagdollFall() ||
      meleePosture.value!=0.f || isMeleeStunned() || meleeChargePhase!=ChargePhase::None ||
      meleeAiSpecial!=MeleeAi::Special::None)
     return false;
@@ -496,7 +496,7 @@ bool Npc::tryFarMonsterSleep(gtime& windowEnd) {
      currentLookAt!=nullptr || currentLookAtNpc!=nullptr ||
      itemUse.item!=0 || foodPool.remaining!=0 || castLevel!=CS_NoCast || peeStream ||
      physicsNoiseUntil!=0 || physicsInvestigationUntil!=0 ||
-     bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight || meleeKnockdown ||
+     bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight || isLiveRagdollFall() ||
      meleePosture.value!=0.f || isMeleeStunned() || meleeChargePhase!=ChargePhase::None ||
      meleeAiSpecial!=MeleeAi::Special::None)
     return false;

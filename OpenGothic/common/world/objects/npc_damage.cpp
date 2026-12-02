@@ -182,7 +182,7 @@ bool Npc::meleeDestructionBlow(MeleeDestructionBlow& blow) const {
   }
 
 void Npc::commitDamage() {
-  if(meleeKnockdown)
+  if(isLiveRagdollFall())
     return;
   auto* shadow = meleeShadow && meleeShadow->window ? meleeShadow.get() : nullptr;
   MeleeDestructionBlow blow;
@@ -364,7 +364,7 @@ void Npc::applyMeleePosture(Npc& attacker, const MeleeBladeContact* contact, boo
   const bool heavyOnStaggered = !beast && stunned &&
       stagger && meleeStunReason=="posture" && heavy!=MeleeImpact::HeavyHit::None;
   bool knocked = false, staggered = false;
-  const bool eligible = canAccumulateMeleePosture(true,blocked,meleeKnockdown,isDown()) &&
+  const bool eligible = canAccumulateMeleePosture(true,blocked,isLiveRagdollFall(),isDown()) &&
                         (!beast || MeleeImpact::beastCanAccumulatePosture(physicsMass()));
   const bool full = eligible && (!stagger || !stunned) &&
                     meleePosture.hit(impulse.length(),physicsMass(),owner.tickCount(),thresholdScale);
@@ -689,7 +689,7 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
     return;
     }
 
-  if(hitResult.hasHit && !benchStill && !meleeKnockdown) {
+  if(hitResult.hasHit && !benchStill && !isLiveRagdollFall()) {
     if(superArmor && hasMeleeBeastPoise() && Bench::bodyTracing())
       Bench::bodyEvent(*this,&other,"super_armor",owner.tickCount(),
                           "\"active\":true"+meleeBeastFields(physicsMass()));
@@ -924,7 +924,7 @@ void Npc::applyBodyImpact() {
   }
 
 void Npc::tickBodyImpact() {
-  if(ragdoll) {
+  if(ragdoll && !highFallRagdoll) {
     const float speed=ragdoll->takeImpactSpeed();
     if(speed>0.f) {
       auto* culprit=ragdoll->impactCulprit();

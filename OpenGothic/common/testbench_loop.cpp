@@ -402,9 +402,10 @@ void run(World& w, Npc& pl, PlayerControl& ctrl) {
       const auto& quest=npc->ragdollQuestReturnState();
       const bool guardedReturn=quest.armed && quest.hazards!=0;
       const bool ready=bench.ragdoll.waitRagdollState=="knockdown" ? npc->isMeleeKnockedDown() :
+                       bench.ragdoll.waitRagdollState=="highfall" ? npc->isHighFallRagdoll() :
                        bench.ragdoll.waitRagdollState=="sleep" ? body!=nullptr && body->isSleeping() :
                        bench.ragdoll.waitRagdollState=="recovery" ? npc->isRagdollBlending() :
-                       body==nullptr && !npc->isDown() && !npc->isMeleeKnockedDown() && !npc->isRagdollBlending() &&
+                       body==nullptr && !npc->isDown() && !npc->isLiveRagdollFall() && !npc->isRagdollBlending() &&
                        (!guardedReturn || (npc->isStanding() && !quest.armed));
       if(!ready && bench.time<bench.ragdoll.waitRagdollEnd)
         return;

@@ -577,6 +577,7 @@ void Npc::onNoHealth(bool death, HitSound sndMask) {
   endMeleeStun("death");
   meleeParadeOrigin.reset();
   meleeKnockdown = false;
+  highFallRagdoll = false;
   meleeSlowSince = 0;
   meleePosture.reset();
   living.reset();
@@ -1049,7 +1050,7 @@ void Npc::tickRegen(int32_t& v, const int32_t max, const int32_t chg, const uint
 void Npc::tickAnimationTags() {
   const auto ws = weaponState();
   if((meleeShadow && meleeShadow->window) ||
-     (!meleeShadowSuspended && isHuman() && !isDown() && !meleeKnockdown &&
+     (!meleeShadowSuspended && isHuman() && !isDown() && !isLiveRagdollFall() &&
       (ws==WeaponState::Fist || ws==WeaponState::W1H || ws==WeaponState::W2H) &&
       (Settings::physicsFlags().meleeBladeShadow || Settings::physicsFlags().meleePhysicsHits)))
     syncMeleeShadowSwing();
@@ -1133,7 +1134,7 @@ void Npc::tick(uint64_t dt) {
   else
     foodPoolTick = owner.tickCount();
   if(meleeStunUntil!=0 || meleeParadeTiming || meleeParadeOrigin ||
-     (isHuman() && !isDown() && !meleeKnockdown && weaponState()!=WeaponState::NoWeapon))
+     (isHuman() && !isDown() && !isLiveRagdollFall() && weaponState()!=WeaponState::NoWeapon))
     tickMeleeParry();
   tickMeleeStamina();
   if(meleeChargePhase!=ChargePhase::None)
@@ -1145,6 +1146,8 @@ void Npc::tick(uint64_t dt) {
   meleeShadowSuspended = false;
   headInput.reset();
   if((meleeKnockdown || meleePosture.value!=0.f || meleePosture.lastHitMs!=0) && tickMeleePosture(dt))
+    return;
+  if(highFallRagdoll && tickHighFallRagdoll(dt))
     return;
   if(nonlethalTarget!=size_t(-1) && owner.tickCount()>nonlethalUntil) {
     auto* other = owner.findNpcByInstance(nonlethalTarget);

@@ -130,7 +130,7 @@ void PlayerControl::onKeyPressed(KeyCodec::Action a, Tempest::KeyEvent::KeyType 
 
   if(w!=nullptr && w->isCutsceneLock())
     return;
-  if(pl!=nullptr && pl->isMeleeKnockedDown() && (c==nullptr || !c->isFree())) {
+  if(pl!=nullptr && pl->isLiveRagdollFall() && (c==nullptr || !c->isFree())) {
     clearInput();
     return;
     }
@@ -320,7 +320,7 @@ void PlayerControl::onKeyReleased(KeyCodec::Action a, KeyCodec::Mapping mapping)
 
   auto w  = GameServices::inst().world();
   auto pl = w ? w->player() : nullptr;
-  if(pl!=nullptr && pl->isMeleeKnockedDown()) {
+  if(pl!=nullptr && pl->isLiveRagdollFall()) {
     clearInput();
     return;
     }
@@ -416,7 +416,7 @@ void PlayerControl::drawVobRay(DbgPainter& p) const {
 
 void PlayerControl::tickFocus() {
   auto w = GameServices::inst().world();
-  if(auto pl = w!=nullptr ? w->player() : nullptr; pl!=nullptr && pl->isMeleeKnockedDown()) {
+  if(auto pl = w!=nullptr ? w->player() : nullptr; pl!=nullptr && pl->isLiveRagdollFall()) {
     clearFocus();
     return;
     }
@@ -480,7 +480,7 @@ bool PlayerControl::interact(Interactive &it) {
   if(w==nullptr || w->player()==nullptr)
     return false;
   auto pl = w->player();
-  if(pl->isDown() || pl->isMeleeKnockedDown())
+  if(pl->isDown() || pl->isLiveRagdollFall())
     return true;
   if(!canInteract())
     return false;
@@ -516,11 +516,11 @@ bool PlayerControl::interact(Npc &other) {
   if(w==nullptr || w->player()==nullptr)
     return false;
   auto pl = w->player();
-  if(pl->isDown() || pl->isMeleeKnockedDown())
+  if(pl->isDown() || pl->isLiveRagdollFall())
     return true;
   if(!canInteract())
     return false;
-  if(other.isMeleeKnockedDown())
+  if(other.isLiveRagdollFall())
     return true;
   auto state = pl->bodyStateMasked();
   if(other.isDown()) {
@@ -545,7 +545,7 @@ bool PlayerControl::interact(Item &item) {
   auto pl = w->player();
   if(item.isTorchBurn() && pl->isUsingTorch())
     return false;
-  if(pl->isDown() || pl->isMeleeKnockedDown())
+  if(pl->isDown() || pl->isLiveRagdollFall())
     return true;
   if(!canInteract())
     return false;
@@ -617,7 +617,7 @@ bool PlayerControl::canInteract() const {
   if(w==nullptr || w->player()==nullptr)
     return false;
   auto pl = w->player();
-  if(pl->spellFrozen() || pl->isMeleeKnockedDown() || pl->weaponState()!=WeaponState::NoWeapon || pl->isAiBusy())
+  if(pl->spellFrozen() || pl->isLiveRagdollFall() || pl->weaponState()!=WeaponState::NoWeapon || pl->isAiBusy())
     return false;
   return true;
   }
@@ -701,7 +701,7 @@ Focus PlayerControl::findFocus(const Focus* prev) const {
   auto c = GameServices::inst().camera();
   if(w==nullptr)
     return Focus();
-  if(w->player()!=nullptr && (w->player()->isDown() || w->player()->isMeleeKnockedDown()))
+  if(w->player()!=nullptr && (w->player()->isDown() || w->player()->isLiveRagdollFall()))
     return Focus();
   if(c!=nullptr && c->isCutscene())
     return Focus();
@@ -790,7 +790,7 @@ bool PlayerControl::tickMove(uint64_t dt) {
     return true;
     }
 
-  if(pl->isMeleeKnockedDown()) {
+  if(pl->isLiveRagdollFall()) {
     clearInput();
     rotMouse = rotMouseY = 0;
     runAngleDest = 0;

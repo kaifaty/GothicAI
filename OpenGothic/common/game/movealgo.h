@@ -90,6 +90,7 @@ class MoveAlgo final {
     void    resetCharacterVirtual(bool mobTransition=false);
     void    carryCharacterVirtual(uint64_t dt);
     void    takeRagdollControl();
+    void    enterWaterSwim(float waterY);
     bool    accessDamFly(float dx, float dz, char hitType);
     bool    addSpellImpulse(const Tempest::Vec3& impulseNs, float massKg, bool reaction);
     Tempest::Vec3 spellVelocity() const { return fallSpeed*1000.f; } // cm/s

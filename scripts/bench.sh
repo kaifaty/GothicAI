@@ -41,6 +41,7 @@
 #      BUMP_REACTIONS optional initial GAME bump_reactions setting (0 or 1): controller bump signal and reaction
 #      WALL_REACH optional initial GAME wall_reach setting (0 or 1): hands to the wall ahead, the stand when pressed
 #      RAGDOLL_BRACE optional initial GAME ragdoll_brace setting (0 or 1): the protective fall of a knockdown
+#      HIGH_FALL_RAGDOLL optional initial GAME high_fall_ragdoll setting (0 or 1): >5 m human fall into RagdollFall
 #      FURNITURE_PARTS optional initial GAME furniture_parts setting (0 or 1)
 #      ARROW_STICKING optional initial GAME arrow_sticking setting (0 or 1), before world loading
 #      PHYSICS_NOISE optional initial GAME physics_noise setting (0 or 1), before world loading
@@ -310,7 +311,7 @@ musicVolume=${MUSIC:-0}
 musicEnabled=$([[ "${MUSIC:-0}" == 0 || "${MUSIC:-0}" == 0.0 ]] && echo 0 || echo 1)
 worldSounds=${WORLD_SOUNDS:-1}
 EOF
-if [[ -n "${MOVABLE_VOBS:-}${ITEM_HULLS:-}${ITEM_DEEPEST_CONTACT:-}${RAGDOLL_BIRTH_GUARD:-}${RAGDOLL_BRACE:-}${BUMP_REACTIONS:-}${WALL_REACH:-}${WALL_STOP:-}${FURNITURE_PARTS:-}${ARROW_STICKING:-}${PHYSICS_NOISE:-}${DESTRUCTION:-}${BUOYANCY:-}${CLOTH:-}${ITEM_WAKE:-}${PLACED_ITEMS:-}${BODY_IMPACT_DAMAGE:-}${BODY_TRACES:-}${BLOOD:-}${STATIC_COLLISION_SPLIT:-}${CHARACTER_VIRTUAL:-}${NPC_CHARACTER_VIRTUAL:-}${MONSTER_CHARACTER_VIRTUAL:-}${MELEE_BLADE_SHADOW:-}${MELEE_PHYSICS_HITS:-}${MELEE_POSTURE:-}${MELEE_REACTIONS:-}${MELEE_DOWN_TACTICS:-}${MELEE_HITSTOP:-}${MELEE_STAMINA:-}${MELEE_PARRY:-}${MELEE_PARRY_AI:-}${MELEE_AI_DODGE:-}${MELEE_AI_CHARGE:-}${MELEE_STAGGER:-}${MELEE_BEAST_POISE:-}${MELEE_BACKSTAB:-}${MELEE_DODGE:-}${MELEE_CHARGE:-}${MELEE_HEAL_INTERRUPT:-}${MELEE_USE_IN_HAND:-}${FOOD_OVER_TIME:-}" ]]; then
+if [[ -n "${MOVABLE_VOBS:-}${ITEM_HULLS:-}${ITEM_DEEPEST_CONTACT:-}${RAGDOLL_BIRTH_GUARD:-}${RAGDOLL_BRACE:-}${HIGH_FALL_RAGDOLL:-}${BUMP_REACTIONS:-}${WALL_REACH:-}${WALL_STOP:-}${FURNITURE_PARTS:-}${ARROW_STICKING:-}${PHYSICS_NOISE:-}${DESTRUCTION:-}${BUOYANCY:-}${CLOTH:-}${ITEM_WAKE:-}${PLACED_ITEMS:-}${BODY_IMPACT_DAMAGE:-}${BODY_TRACES:-}${BLOOD:-}${STATIC_COLLISION_SPLIT:-}${CHARACTER_VIRTUAL:-}${NPC_CHARACTER_VIRTUAL:-}${MONSTER_CHARACTER_VIRTUAL:-}${MELEE_BLADE_SHADOW:-}${MELEE_PHYSICS_HITS:-}${MELEE_POSTURE:-}${MELEE_REACTIONS:-}${MELEE_DOWN_TACTICS:-}${MELEE_HITSTOP:-}${MELEE_STAMINA:-}${MELEE_PARRY:-}${MELEE_PARRY_AI:-}${MELEE_AI_DODGE:-}${MELEE_AI_CHARGE:-}${MELEE_STAGGER:-}${MELEE_BEAST_POISE:-}${MELEE_BACKSTAB:-}${MELEE_DODGE:-}${MELEE_CHARGE:-}${MELEE_HEAL_INTERRUPT:-}${MELEE_USE_IN_HAND:-}${FOOD_OVER_TIME:-}" ]]; then
   printf '\n[GAME]\n' >>"$RUN/Gothic.ini"
   if [[ -n "${MOVABLE_VOBS:-}" ]]; then
     [[ "$MOVABLE_VOBS" == 0 || "$MOVABLE_VOBS" == 1 ]] || { echo "MOVABLE_VOBS must be 0 or 1" >&2; exit 2; }
@@ -331,6 +332,10 @@ if [[ -n "${MOVABLE_VOBS:-}${ITEM_HULLS:-}${ITEM_DEEPEST_CONTACT:-}${RAGDOLL_BIR
   if [[ -n "${RAGDOLL_BRACE:-}" ]]; then
     [[ "$RAGDOLL_BRACE" == 0 || "$RAGDOLL_BRACE" == 1 ]] || { echo "RAGDOLL_BRACE must be 0 or 1" >&2; exit 2; }
     printf 'ragdoll_brace=%s\n' "$RAGDOLL_BRACE" >>"$RUN/Gothic.ini"
+  fi
+  if [[ -n "${HIGH_FALL_RAGDOLL:-}" ]]; then
+    [[ "$HIGH_FALL_RAGDOLL" == 0 || "$HIGH_FALL_RAGDOLL" == 1 ]] || { echo "HIGH_FALL_RAGDOLL must be 0 or 1" >&2; exit 2; }
+    printf 'high_fall_ragdoll=%s\n' "$HIGH_FALL_RAGDOLL" >>"$RUN/Gothic.ini"
   fi
   if [[ -n "${BUMP_REACTIONS:-}" ]]; then
     [[ "$BUMP_REACTIONS" == 0 || "$BUMP_REACTIONS" == 1 ]] || { echo "BUMP_REACTIONS must be 0 or 1" >&2; exit 2; }
