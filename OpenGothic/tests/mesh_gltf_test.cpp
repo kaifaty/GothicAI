@@ -18,6 +18,7 @@
 #include "graphics/mesh/pose.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/worldview.h"
+#include "graphics/mdlvisual_internal.h"
 #include "graphics/objvisual.h"
 #include "world/chunkresidency.h"
 #include "graphics/landscapestart.h"
@@ -100,7 +101,10 @@ struct MeshGltfTest {
   static MdlVisual& visual(Npc& npc) { return npc.visual; }
   static MeshObjects::Mesh& head(Npc& npc) { return npc.visual.head.view; }
   static size_t headBone(const Npc& npc) { return npc.visual.head.boneId; }
-  static const FaceRig& face(Npc& npc) { return npc.visual.face; }
+  static const FaceRig& face(Npc& npc) {
+    static const FaceRig empty;
+    return npc.visual.faceState ? npc.visual.faceState->face : empty;
+    }
   static void refreshBody(Npc& npc) {
     npc.setVisualBody(npc.vHead,npc.vTeeth,npc.vColor,npc.bdColor,npc.body,npc.head);
     npc.updateTransform();

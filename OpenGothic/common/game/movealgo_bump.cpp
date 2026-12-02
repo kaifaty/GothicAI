@@ -80,7 +80,9 @@ void MoveAlgo::tickBumpSignal(uint64_t dt, const Vec3& origin, const Vec3& displ
   input.down = npc.isLie() || npc.isDown() || npc.isMeleeKnockedDown();
   input.ragdoll = npc.hasRagdoll();
   input.interactive = npc.interactive()!=nullptr;
-  const auto signal = BumpSignal::update(bumpSignal,input);
+  if(!bumpSignal)
+    bumpSignal = std::make_unique<BumpSignal::State>();
+  const auto signal = BumpSignal::update(*bumpSignal,input);
   tickReachSignal(dt,origin,displacement,moved,signal);
   if(!flag.bumpReactions || !signal.contactStarted)
     return;

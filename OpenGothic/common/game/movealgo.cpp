@@ -93,7 +93,7 @@ MoveAlgo::MoveAlgo(Npc& unit)
 
 void MoveAlgo::load(Serialize &fin) {
   resetCharacterVirtual();
-  bumpSignal = {};
+  bumpSignal.reset();
   reachSignal = {};
   reach = {};
   npcVirtualInRange = false;

@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 
 #include "graphics/effect.h"
 #include "graphics/meshobjects.h"
@@ -44,11 +45,11 @@ class ItemView final {
     static Census census(const World& world);
 
     bool                     isEmpty() const { return mesh.isEmpty(); }
-    bool                     hasEffect() const { return effect.handle()!=nullptr; }
+    bool                     hasEffect() const { return effect!=nullptr && effect->handle()!=nullptr; }
     // its particles are being born (the effect active)
-    bool                     isEmitting() const { return hasEffect() && effect.isEmitting(); }
+    bool                     isEmitting() const { return hasEffect() && effect->isEmitting(); }
     // the mesh the effect's particles are born on (its own one), nullptr: no effect
-    const MeshObjects::Mesh* effectMesh() const { return hasEffect() ? effect.emitterMesh() : nullptr; }
+    const MeshObjects::Mesh* effectMesh() const { return hasEffect() ? effect->emitterMesh() : nullptr; }
     // where the effect's emitter is now; false: no effect
     bool                     effectPosition(Tempest::Vec3& out) const;
     MeshObjects::Mesh&       view()       { return mesh; }
@@ -61,7 +62,7 @@ class ItemView final {
     void                     setLevel(int32_t level);
     int32_t                  level() const { return keyLevel; }
     // the key the effect plays now, nullptr: its base or no effect
-    const VisualFx::Key*     effectKey() const { return hasEffect() ? effect.currentKey() : nullptr; }
+    const VisualFx::Key*     effectKey() const { return hasEffect() ? effect->currentKey() : nullptr; }
     // the effect goes ms of the world's time from now (World::tickCount), the mesh stays; tick() drops it then and
     // restore() does not bring it back. A stuck arrow's: Gothic's arrow fades in 20 s
     void                     fadeEffectIn(uint64_t ms);
@@ -92,7 +93,7 @@ class ItemView final {
     uint64_t                 fadeAt   = 0;
     Tempest::Matrix4x4       pos      = Tempest::Matrix4x4::mkIdentity();
     MeshObjects::Mesh        mesh;
-    Effect                   effect;
+    std::unique_ptr<Effect>  effect;
 
   friend struct ItemViewTest;
   friend struct MeshGltfTest;

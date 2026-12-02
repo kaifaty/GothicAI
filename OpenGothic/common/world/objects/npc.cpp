@@ -292,6 +292,8 @@ Npc::Npc(World &owner, size_t instance, std::string_view waypoint, NpcProcessPol
   }
 
 Npc::~Npc(){
+  if(physic.hasBody())
+    physic.setWalkCursor(nullptr);
   if(startupFloorPendingValue)
     owner.rules().startupFloorForget(*this);
   endMeleeAiSpecial();
@@ -835,8 +837,8 @@ Tempest::Vec3 Npc::fightDistanceTo(const Npc& tg) const {
   }
 
 uint8_t Npc::calcAniComb() const {
-  if(manualAim)
-    return Pose::calcAniComb(manualPoint-position(),angle);
+  if(ranged && ranged->manualAim)
+    return Pose::calcAniComb(ranged->manualPoint-position(),angle);
   if(currentTarget==nullptr)
     return 0;
   auto dpos = currentTarget->position() - position();
@@ -1235,8 +1237,8 @@ void Npc::tick(uint64_t dt) {
     }
 
   // an archer aiming by hand draws, holds and reloads through the fight AI's waits (game/archerai)
-  if(!isPlayer() && !archAi.idle())
-    archAi.tick(*this,dt);
+  if(!isPlayer() && ranged && !ranged->archAi.idle())
+    ranged->archAi.tick(*this,dt);
 
   if(BodyController::tick(*this,dt))
     return;

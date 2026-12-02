@@ -416,13 +416,22 @@ float Npc::animProgress(std::string_view name) const {
   return visual.pose().animProgress(name,owner.tickCount());
   }
 
+Npc::RangedState& Npc::ensureRanged() {
+  if(!ranged)
+    ranged = std::make_unique<RangedState>();
+  return *ranged;
+  }
+
 void Npc::setManualAim(bool on, const Tempest::Vec3& point, const Tempest::Vec2& sway, const Tempest::Vec2& tremor,
                        const Tempest::Vec3& shake) {
-  manualAim    = on;
-  manualPoint  = point;
-  manualSway   = on ? sway   : Tempest::Vec2();
-  manualTremor = on ? tremor : Tempest::Vec2();
-  manualShake  = on ? shake  : Tempest::Vec3();
+  if(!on && !ranged)
+    return;
+  auto& r = ensureRanged();
+  r.manualAim    = on;
+  r.manualPoint  = point;
+  r.manualSway   = on ? sway   : Tempest::Vec2();
+  r.manualTremor = on ? tremor : Tempest::Vec2();
+  r.manualShake  = on ? shake  : Tempest::Vec3();
   }
 
 bool Npc::isAimSteady() const {
@@ -435,46 +444,49 @@ bool Npc::arrowRay(Tempest::Vec3& pos, Tempest::Vec3& dir) const {
   }
 
 bool Npc::tickManualAim(const Tempest::Vec3& at, Archer::Input in, const Archery::Stats& st) {
+  auto& r = ensureRanged();
   // how far the aim turned since the last frame, from the eyes: a turn shakes it (the angle by atan2: acos
   // of a dot near 1 turns the floats' noise into a turn of 0.03 deg a frame)
   const Tempest::Vec3 eye = position() + Tempest::Vec3(0,165,0);
   const Tempest::Vec3 dir = Tempest::Vec3::normalize(at-eye);
-  in.turn    = arch.isRaised() ? std::atan2(Tempest::Vec3::crossProduct(dir,aimDirPrev).length(),Tempest::Vec3::dotProduct(dir,aimDirPrev)) : 0.f;
-  aimDirPrev = dir;
+  in.turn      = r.arch.isRaised() ? std::atan2(Tempest::Vec3::crossProduct(dir,r.aimDirPrev).length(),Tempest::Vec3::dotProduct(dir,r.aimDirPrev)) : 0.f;
+  r.aimDirPrev = dir;
   // the next arrow as fast as the hands are (dexterity; a crossbow: strength); set when it changes (the
   // test bench may set its own)
-  if(st.reload!=reloadTempo) {
+  if(st.reload!=r.reloadTempo) {
     setAnimSpeed(Archery::reloadAnim(st.crossbow),st.reload);
-    reloadTempo = st.reload;
+    r.reloadTempo = st.reload;
     }
   in.raised = true;
   in.ready  = isAimSteady();
   in.reload = animProgress(Archery::reloadAnim(st.crossbow))>=0.f;
   in.loaded = isBowLoaded();
   bool shot = false;
-  if(arch.tick(in,st)) {
-    const float f = arch.draw();
+  if(r.arch.tick(in,st)) {
+    const float f = r.arch.draw();
     shot = releaseArrow(f,st);
-    arch.onShot(shot);
+    r.arch.onShot(shot);
     // how hard the bow kicks as it is seen (graphics/mesh/bowdraw): drawn this far, this heavy
     if(shot)
-      arch.setRelease(st.crossbow ? 0.f : Archery::releaseKick(f,st.need),Archery::releaseSettle(st.strength));
+      r.arch.setRelease(st.crossbow ? 0.f : Archery::releaseKick(f,st.need),Archery::releaseSettle(st.strength));
     }
-  setManualAim(true,at,arch.sway(),arch.tremor(),arch.shake());
+  setManualAim(true,at,r.arch.sway(),r.arch.tremor(),r.arch.shake());
   return shot;
   }
 
 void Npc::endManualAim(bool idle) {
   setAnimSpeed(Archery::BowReload,1);
   setAnimSpeed(Archery::CBowReload,1);
-  reloadTempo = 1;
-  if(arch.isRaised()) {
-    Archer::Input in;
-    in.raised = false;
-    arch.tick(in,Archery::stats(*this,currentRangedWeapon()));
-    const auto ws = weaponState();
-    if(idle && !isDown() && !meleeKnockdown && (ws==WeaponState::Bow || ws==WeaponState::CBow))
-      setAnim(Anim::Idle);
+  if(ranged) {
+    ranged->reloadTempo = 1;
+    if(ranged->arch.isRaised()) {
+      Archer::Input in;
+      in.raised = false;
+      ranged->arch.tick(in,Archery::stats(*this,currentRangedWeapon()));
+      const auto ws = weaponState();
+      if(idle && !isDown() && !meleeKnockdown && (ws==WeaponState::Bow || ws==WeaponState::CBow))
+        setAnim(Anim::Idle);
+      }
     }
   setManualAim(false);
   setAimStance(0,0,0,0);
