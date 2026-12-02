@@ -77,6 +77,7 @@ class GameRules {
     virtual bool isUnconscious(const Npc& npc) = 0;
     virtual bool isTalk(const Npc& npc) = 0;
     virtual bool isAttack(const Npc& npc) const = 0;
+    virtual bool usesAiStateStatus() const { return false; }
     virtual ScriptFn playerPercAssessMagic() = 0;
     virtual const PerDist& percRanges() const = 0;
     virtual bool usesNativeQuietSound(ScriptFn) const { return false; }

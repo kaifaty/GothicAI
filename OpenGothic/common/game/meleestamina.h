@@ -9,6 +9,8 @@ namespace MeleeStamina {
     float    current = 0;
     uint64_t lastSpend = 0;
     uint64_t lastUpdate = 0;
+    int32_t  cachedStrength = -1;
+    float    cachedMax = 0;
     bool     exhausted = false;
     bool     initialized = false;
     };

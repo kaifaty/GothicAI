@@ -373,6 +373,7 @@ void Npc::loadAiState(Serialize& fin) {
   fin.read(aiPrevState);
 
   aiState.setHint(aiState.funcIni.isValid() ? owner.rules().aiState(aiState.funcIni).name() : "");
+  refreshAiStateStatus();
 
   aiQueue.load(fin,owner);
   aiQueueOverlay.load(fin,owner);

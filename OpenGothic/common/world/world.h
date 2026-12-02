@@ -106,6 +106,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     bool                 societyHoldsAnimation(const Npc& npc, uint64_t leadMs=0) const;
     std::string_view     societyVisibilityBlocker(const Npc& npc) const;
     std::string_view     societyVisibilityBlocker(const Npc& npc, const AnimationLod::View& view) const;
+    uint64_t             farIdleViewGeneration() const { return wobj.farIdleViewGeneration(); }
     void                 recordSocietyRoutineExecution(bool skipped);
     void                 recordSocietyEarlyTick(const Npc& npc);
     void                 sleepSocietyNpc(Npc& npc);
@@ -307,7 +308,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
 
     void                 scaleTime(uint64_t& dt);
     void                 tick(uint64_t dt);
-    uint64_t             tickCount() const override;
+    uint64_t             tickCount() const override { return tickCountPtr!=nullptr ? *tickCountPtr : implTickCount(); }
     void                 setDayTime(int32_t h,int32_t min);
     gtime                time() const;
 
@@ -413,8 +414,10 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     const FocusRecord& searchPolicy(const Npc& pl, TargetCollect& collAlgo, TargetType& collType, WorldObjects::SearchFlg& opt) const;
     std::string                           wname;
     GameSession&                          game;
+    const uint64_t*                       tickCountPtr = nullptr;
     GameRules* const                      gameRules;
     const GuildTraits&                    guildKinds;
+    uint64_t                              implTickCount() const;
 
     std::unique_ptr<WayMatrix>            wmatrix;
     ChunkTable                            chunks;

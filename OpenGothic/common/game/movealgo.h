@@ -194,6 +194,18 @@ class MoveAlgo final {
     struct CacheWater : DynamicWorld::RayWaterResult {
       float x=0, y=0, z=std::numeric_limits<float>::infinity();
       };
+    struct GuildCache {
+      uint32_t guild          = uint32_t(-1);
+      float    stepHeight     = 50.f;
+      float    slideAngle     = 0.f;
+      float    slideAngle2    = 0.f;
+      float    maxSlope       = 0.f;
+      float    waterKnee      = 0.f;
+      float    waterChest     = 0.f;
+      float    falldownHeight = 0.f;
+      bool     flyOverWater   = false;
+      };
+    const GuildCache& guildMetrics() const;
 
     Npc&                npc;
     MovementTrace*      movementTrace = nullptr;
@@ -202,6 +214,7 @@ class MoveAlgo final {
     uint64_t            movementImpulseGeneration = 0;
     mutable CacheLand   cache;
     mutable CacheWater  cacheW;
+    mutable GuildCache  guildCache;
 
     std::string_view    portal;
     std::string_view    formerPortal;

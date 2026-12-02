@@ -74,6 +74,7 @@ class GameSession final {
     void         setTime(gtime t);
     void         tick(uint64_t dt);
     uint64_t     tickCount() const { return ticks; }
+    const uint64_t* tickCountPtr() const { return &ticks; }
 
     void         setTimeMultiplyer(float t);
     // Game seconds per second of world time at time multiplier 1 (14.5): the society export's clock.

@@ -154,9 +154,10 @@ bool Npc::hasMeleeSuperArmor() const {
   return false;
   }
 
-bool Npc::isMeleeStunned() const {
-  const bool enabled = meleeStunReason=="posture" ? Settings::physicsFlags().meleeStagger && (isHuman() || hasMeleeBeastPoise()) : Settings::physicsFlags().meleeParry;
-  return enabled && owner.tickCount()<meleeStunUntil;
+bool Npc::implIsMeleeStunned() const {
+  if(owner.tickCount()>=meleeStunUntil)
+    return false;
+  return meleeStunReason=="posture" ? Settings::physicsFlags().meleeStagger && (isHuman() || hasMeleeBeastPoise()) : Settings::physicsFlags().meleeParry;
   }
 
 bool Npc::allowMeleeStunAction(std::string_view action) {
@@ -364,7 +365,12 @@ void Npc::tickMeleeStamina() {
       meleeStamina = {};
     return;
     }
-  const float    max = staminaMax();
+  const int32_t str = hnpc->attribute[ATR_STRENGTH];
+  if(meleeStamina.cachedStrength!=str) {
+    meleeStamina.cachedStrength = str;
+    meleeStamina.cachedMax      = MeleeStamina::maximum(str);
+    }
+  const float    max = meleeStamina.cachedMax;
   const uint64_t now = owner.tickCount();
   if(meleeStamina.initialized && !meleeStamina.exhausted && meleeStamina.current==max) {
     meleeStamina.lastUpdate = now;

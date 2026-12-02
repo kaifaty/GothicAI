@@ -96,6 +96,10 @@ const AnimationLod::View* WorldObjects::farIdleInterestView() const {
   return farIdle && farIdle->view ? &*farIdle->view : nullptr;
   }
 
+uint64_t WorldObjects::farIdleViewGeneration() const {
+  return farIdle && farIdle->view ? farIdle->viewGeneration : 0;
+  }
+
 void WorldObjects::scheduleFarIdle(uint32_t seq, uint64_t now) {
   auto& record   = farIdle->sleeping.at(seq);
   const auto& npc = *record.npc;
@@ -405,9 +409,14 @@ void WorldObjects::prepareFarIdle(uint64_t dt) {
   simTiers.farIdleSkipped += farIdle->sleeping.size();
   }
 
-bool WorldObjects::tryFarIdle(Npc& npc) {
-  if(!farIdleEnabled() || !farIdle || !farIdle->view || npc.societySleeping || npc.walkInterval || npc.farOpponent ||
-     npc.currentTarget!=nullptr || !npc.go2.empty())
+bool WorldObjects::tryFarIdle(Npc& npc, bool enabledChecked) {
+  if((!enabledChecked && !farIdleEnabled()) || !farIdle || !farIdle->view || npc.societySleeping || npc.walkInterval ||
+     npc.farOpponent || npc.currentTarget!=nullptr || !npc.go2.empty() ||
+     !npc.aiState.started || npc.aiQueue.size()!=0 || npc.aiQueueOverlay.size()!=0 ||
+     npc.externalCtrl || npc.isDead())
+    return false;
+  const auto now = owner.tickCount();
+  if(npc.waitTime>=now || npc.aniWaitTime>=now || npc.outWaitTime>now)
     return false;
   const auto* hero = owner.player();
   if(hero==nullptr)
@@ -415,6 +424,10 @@ bool WorldObjects::tryFarIdle(Npc& npc) {
   const auto pos = npc.position();
   constexpr float FarDistance = SocietyProjection::FarDistance;
   if((hero->position()-pos).quadLength()<FarDistance*FarDistance)
+    return false;
+  if(npc.farIdleVisibleGen==farIdle->viewGeneration &&
+     npc.farIdleVisiblePos==pos &&
+     npc.farIdleVisibleBounds==npc.visual.boundsVersion())
     return false;
   if(BodyObservations::watchedCount()!=0 && BodyObservations::watched(npc))
     return false;

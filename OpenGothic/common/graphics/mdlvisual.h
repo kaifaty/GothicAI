@@ -174,7 +174,7 @@ class MdlVisual final {
                                                     bool pausePose=false);
     bool                           updateFootIk(Npc& npc, World& world, uint64_t dt, bool alignedToGround);
     bool                           hasQuadrupedIk() const;
-    bool                           hasGaze() const;
+    bool                           hasGaze() const { return Gaze::isEnabled() && gazeValid; }
     bool                           updateLean(Npc& npc, uint64_t dt);
     bool                           updateAim(Npc& npc, uint64_t dt);
     bool                           updateFlinch(Npc& npc, uint64_t dt);
@@ -299,6 +299,7 @@ class MdlVisual final {
     uint16_t                       comboLength() const;
 
     const Bounds&                  bounds() const { return cachedBounds; }
+    uint32_t                       boundsVersion() const { return cachedBoundsVersion; }
 
   private:
     // the bow's morph that holds it drawn as the aim animation does (G2)
@@ -410,6 +411,8 @@ class MdlVisual final {
     bool                          textureOwnerKnown = false, textureOwnerSpatial = false;
     MeshObjects::Mesh              view;
     Bounds                         cachedBounds;
+    uint32_t                       cachedBoundsVersion = 0;
+    bool                           gazeValid = false;
     bool                           bodyDetached = false;
     void                           refreshBounds();
 

@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
 #include <limits>
@@ -772,12 +773,13 @@ bool MoveAlgo::tickCharacterVirtual(uint64_t dt, const Tempest::Vec3& displaceme
     itemEnableSkipPlaced = skipPlaced;
     itemEnableOrigin = origin;
     }
-  const float maxSlope = std::acos(std::clamp(slideAngle(),0.f,1.f));
+  const auto& gm = guildMetrics();
+  const float maxSlope = gm.maxSlope;
   const auto impulseGeneration=movementImpulseGeneration;
   const auto previousState=flags;
   const bool limitStairAdvance = !npc.isPlayer() && !npc.isHuman();
   virtualBodyOwned = true;
-  const auto moved = npc.physic.moveVirtual(displacement,dt,stepHeight(),maxSlope,npc.physicsMass(),&npc,
+  const auto moved = npc.physic.moveVirtual(displacement,dt,gm.stepHeight,maxSlope,npc.physicsMass(),&npc,
                                            limitStairAdvance,limitStairAdvance,standing);
   if(preserveMovementImpulse(impulseGeneration,previousState,"virtual"))
     return true;
@@ -1127,12 +1129,28 @@ bool MoveAlgo::testSlide(const Tempest::Vec3& pos, const Tempest::Vec3& norm, Dy
   return true;
   }
 
+const MoveAlgo::GuildCache& MoveAlgo::guildMetrics() const {
+  const auto gl = npc.guild();
+  if(guildCache.guild!=gl) {
+    const auto& g = npc.world().rules().guildVal();
+    constexpr float k = float(M_PI)/180.f;
+    const float stp = float(g.step_height[gl]);
+    guildCache.guild          = gl;
+    guildCache.stepHeight     = stp>0.f ? stp : 50.f;
+    guildCache.slideAngle     = std::sin((90.f-float(g.slide_angle[gl]))*k);
+    guildCache.slideAngle2    = std::sin(float(g.slide_angle2[gl])*k);
+    guildCache.maxSlope       = std::acos(std::clamp(guildCache.slideAngle,0.f,1.f));
+    guildCache.waterKnee      = float(g.water_depth_knee[gl]);
+    guildCache.waterChest     = float(g.water_depth_chest[gl]);
+    guildCache.falldownHeight = float(g.falldown_height[gl]);
+    guildCache.flyOverWater   = g.water_depth_chest[gl]==flyOverWaterHint &&
+                                g.water_depth_knee [gl]==flyOverWaterHint;
+    }
+  return guildCache;
+  }
+
 float MoveAlgo::stepHeight() const {
-  auto gl = npc.guild();
-  auto v  = float(npc.world().rules().guildVal().step_height[gl]);
-  if(v>0.f)
-    return v;
-  return 50;
+  return guildMetrics().stepHeight;
   }
 
 bool MoveAlgo::isEdgeMoveBlocked(const Tempest::Vec3& modelDirection) const {
@@ -1239,37 +1257,27 @@ float MoveAlgo::edgeMoveFraction(const Tempest::Vec3& from, const Tempest::Vec3&
   }
 
 float MoveAlgo::slideAngle() const {
-  auto  gl = npc.guild();
-  float k  = float(M_PI)/180.f;
-  return std::sin((90.f-float(npc.world().rules().guildVal().slide_angle[gl]))*k);
+  return guildMetrics().slideAngle;
   }
 
 float MoveAlgo::slideAngle2() const {
-  auto  gl = npc.guild();
-  float k  = float(M_PI)/180.f;
-  return std::sin(float(npc.world().rules().guildVal().slide_angle2[gl])*k);
+  return guildMetrics().slideAngle2;
   }
 
 float MoveAlgo::waterDepthKnee() const {
-  auto gl = npc.guild();
-  return float(npc.world().rules().guildVal().water_depth_knee[gl]);
+  return guildMetrics().waterKnee;
   }
 
 float MoveAlgo::waterDepthChest() const {
-  auto gl = npc.guild();
-  return float(npc.world().rules().guildVal().water_depth_chest[gl]);
+  return guildMetrics().waterChest;
   }
 
 float MoveAlgo::falldownHeight() const {
-  auto gl = npc.guild();
-  return float(npc.world().rules().guildVal().falldown_height[gl]);
+  return guildMetrics().falldownHeight;
   }
 
 bool MoveAlgo::canFlyOverWater() const {
-  auto  gl = npc.guild();
-  auto& g  = npc.world().rules().guildVal();
-  return g.water_depth_chest[gl]==flyOverWaterHint &&
-         g.water_depth_knee [gl]==flyOverWaterHint;
+  return guildMetrics().flyOverWater;
   }
 
 bool MoveAlgo::canFallByGravity() const {
@@ -1570,17 +1578,30 @@ void MoveAlgo::onMoveFailed(const Tempest::Vec3& dp, const DynamicWorld::Collisi
       return mode=="0" ? 0 : (mode=="1" ? 1 : 2);
       }();
     // emulate bouncing behaviour of original game
+    struct SideAngle final {
+      float angle, c, s;
+      };
+    static const std::array<SideAngle,14> sideAngles = [] {
+      std::array<SideAngle,14> arr{};
+      size_t idx = 0;
+      for(int i=5; i<=35; i+=5) {
+        for(float angle:{float(i),-float(i)}) {
+          const float rot = float(angle*M_PI)/180.f;
+          arr[idx++] = {angle,std::cos(rot),std::sin(rot)};
+          }
+        }
+      return arr;
+      }();
     Tempest::Vec3 corr;
     int blockedStep = 0;
-    for(int i=5; i<=35; i+=5) {
-      for(float angle:{float(i),-float(i)}) {
-        applyRotation(corr,dp,float(angle*M_PI)/180.f);
-        DynamicWorld::CollisionTest probe;
-        if(probeMode==2 ? npc.physic.testSideMove(corr,blockedStep) : npc.physic.testMove(corr,probe,probeMode==1)) {
-          if(forward)
-            npc.setDirection(npc.rotation()+angle);
-          return;
-          }
+    for(const auto& sa:sideAngles) {
+      corr.x = (dp.x*sa.c-dp.z*sa.s);
+      corr.z = (dp.x*sa.s+dp.z*sa.c);
+      DynamicWorld::CollisionTest probe;
+      if(probeMode==2 ? npc.physic.testSideMove(corr,blockedStep) : npc.physic.testMove(corr,probe,probeMode==1)) {
+        if(forward)
+          npc.setDirection(npc.rotation()+sa.angle);
+        return;
         }
       }
     }

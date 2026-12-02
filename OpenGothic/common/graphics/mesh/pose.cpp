@@ -1586,10 +1586,6 @@ void Pose::setHeadRotation(float dx, float dz) {
   headRotY = dz;
   }
 
-Vec2 Pose::headRotation() const {
-  return Vec2(headRotX,headRotY);
-  }
-
 bool Pose::updateGaze(const Gaze::Input& in) {
   if(!gaze.update(in))
     return false;

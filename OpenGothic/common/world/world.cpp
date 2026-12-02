@@ -136,7 +136,7 @@ const char* materialTag(asset::MaterialGroup src) {
   }
 
 World::World(GameSession& game, GameRules& rules, std::string_view file, bool startup, std::function<void(int)> loadProgress)
-  :wname(std::move(file)), game(game), gameRules(&rules), guildKinds(rules.guildTraits()), wsound(game,*this), wobj(*this) {
+  :wname(std::move(file)), game(game), tickCountPtr(GameHost::inst().sessionTickCountPtr(game)), gameRules(&rules), guildKinds(rules.guildTraits()), wsound(game,*this), wobj(*this) {
   const auto loadStarted = std::chrono::steady_clock::now();
   Resources::configureTextures(Settings::getS("GAME","texture_budget_mb"),Settings::getS("GAME","texture_far_skip_mips"),
                                Settings::getS("GAME","texture_target_mb"),Settings::getS("GAME","texture_screen_mips"),
@@ -1491,7 +1491,7 @@ void World::tick(uint64_t dt) {
   globFx->tick(dt);
   }
 
-uint64_t World::tickCount() const {
+uint64_t World::implTickCount() const {
   return GameHost::inst().sessionTickCount(game);
   }
 

@@ -241,7 +241,7 @@ class DynamicWorld final {
         NpcBody*            obj    = nullptr;
 
         auto  implTryMove    (const Tempest::Vec3& to, const Tempest::Vec3& pos0, CollisionTest& out, bool groupWorldQueries=false,
-                              int* blockedStep=nullptr) -> DynamicWorld::MoveCode;
+                              int* blockedStep=nullptr, bool stopOnFirstHit=false) -> DynamicWorld::MoveCode;
         void  implSetPosition(const Tempest::Vec3& pos);
         VirtualMoveResult implMoveVirtual(const Tempest::Vec3& displacement, uint64_t dt,
                                          float stepHeight, float maxSlope, float mass, Npc* culprit, bool carry,

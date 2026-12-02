@@ -591,7 +591,7 @@ struct DynamicWorld::NpcBodyList final {
     if(disable)
       return false;
 
-    const NpcBody* pn = dynamic_cast<const NpcBody*>(obj.obj);
+    const NpcBody* pn = obj.obj;
     if(pn==nullptr)
       return false;
 
@@ -693,10 +693,16 @@ struct DynamicWorld::NpcBodyList final {
     tick++;
     }
 
+  struct ClipObstacle final {
+    NpcBody* body  = nullptr;
+    float    depth = 0.f;
+    };
+
   DynamicWorld&         wrld;
   std::vector<Record>   body, frozen;
   std::unique_ptr<NpcContactGrid> cells;
   mutable std::vector<size_t> querySlots;
+  std::vector<ClipObstacle>   clipObstacles;
 
   uint64_t              tick   = 0;
   float                 maxRXZ = 0;
