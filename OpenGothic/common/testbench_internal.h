@@ -1738,6 +1738,8 @@ bool waterFilmCommand(WaterFilmContext ctx,const std::vector<std::string>& a,Wor
 bool foliageCommand(const std::vector<std::string>& a,World& w); // testbench_foliage.cpp: waits by the world's wind
 bool grassCommand(const std::vector<std::string>& a,World& w);   // testbench_grass.cpp: the ring's wait and counts
 bool gpuPfxCommand(const std::vector<std::string>& a,World& w);  // testbench_gpupfx.cpp: GPU particle pool controls
+bool clothGpuCommand(const std::vector<std::string>& a,World& w); // testbench_clothgpu.cpp: GPU XPBD cloth controls
+void tickClothGpu(World& w);
 
 bool waterOwns(Water& state,const DynamicWorld::WaterBodySnapshot& body);
 void waterFields(Water& state,const WaterContext& context,World& world);
