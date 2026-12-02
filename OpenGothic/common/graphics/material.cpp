@@ -47,7 +47,12 @@ Material::Material(const asset::Material& m, bool enableAlphaTest, bool requireA
 
   alpha = loadAlphaFunc(sourceAlphaFunc,sourceMaterialGroup,sourceColorAlpha,tex,alphaTestEnabled,alphaTestRequired);
   classifiedAlpha = alpha;
-  if(alpha==Water && m.name=="OWODWFALL_WATERFALL_01") {
+  waterfallKind = Waterfalls::classify(m.name, m.texture);
+  if(waterfallKind==Waterfalls::Kind::Body) {
+    // Render waterfall curtains through the forward translucent PBR pass (refraction, soft edges, VSM shadow & mist)
+    // instead of opaque solid cards or horizontal ocean Gerstner waves.
+    alpha = Transparent;
+    } else if(alpha==Water && m.name=="OWODWFALL_WATERFALL_01") {
     // NOTE: waterfall heuristics
     alpha = Solid;
     }
@@ -123,6 +128,7 @@ Material::Material(const asset::VisualDecal& decal)
 
   alpha        = loadAlphaFunc(sourceAlphaFunc, sourceMaterialGroup, sourceColorAlpha, tex, alphaTestEnabled);
   classifiedAlpha = alpha;
+  waterfallKind = Waterfalls::classify(decal.name, decal.name);
   alphaWeight  = float(decal.alpha_weight)/255.f;
   }
 
@@ -168,6 +174,7 @@ bool Material::operator ==(const Material& other) const {
          wrinkle==other.wrinkle &&
          parallax==other.parallax &&
          landscapeMeta==other.landscapeMeta &&
+         waterfallKind==other.waterfallKind &&
          foliage==other.foliage &&
          twoSided==other.twoSided &&
          grass==other.grass &&

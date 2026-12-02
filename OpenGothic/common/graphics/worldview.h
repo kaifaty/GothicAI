@@ -18,6 +18,7 @@
 #include "worlddecaldata.h"
 #include "watershore.h"
 #include "landscapeseamfield.h"
+#include "waterfalls.h"
 #include "sceneglobals.h"
 #include "visualobjects.h"
 
@@ -173,6 +174,9 @@ class WorldView {
     // Water shoreline height/proximity map for wet shore band & shore effects (Stage 6 / B8).
     WaterShore&         waterShore()       { return shore; }
     const WaterShore&   waterShore() const { return shore; }
+    // Procedural waterfalls, plunge-pool mist emitters & wet spray zone.
+    WaterfallSystem&       waterfalls()       { return waterfallSys; }
+    const WaterfallSystem& waterfalls() const { return waterfallSys; }
     const DrawClusters& clusters() const;
     const DrawBuckets&  drawBuckets() const;
 
@@ -183,9 +187,10 @@ class WorldView {
     LightGroup    gLights;
     HouseLamps    houses;
     std::vector<WorldDecalData::Decal> decals;
-    WaterShore    shore;
+    WaterShore         shore;
     LandscapeSeamField landscapeSeams;
-    VisualObjects visuals;
+    WaterfallSystem    waterfallSys;
+    VisualObjects      visuals;
 
     MeshObjects   objGroup;
     PfxObjects    pfxGroup;

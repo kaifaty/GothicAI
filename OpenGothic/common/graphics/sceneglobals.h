@@ -58,6 +58,7 @@ class SceneGlobals final {
       VF2_WATER_SHORE     = 0x4,
       VF2_LANDSCAPE_BLEND = 0x8,
       VF2_LANDSCAPE_CLIFF = 0x10,
+      VF2_WATERFALLS      = 0x20,
       };
 
     static bool isShadowView(VisCamera v);
@@ -103,6 +104,10 @@ class SceneGlobals final {
     void setWaterShore(bool enabled);
     // Landscape seam height-blending & steep-cliff biplanar projection (graphics/landscapeblend.h, step B3)
     void setLandscapeBlend(bool seamEnabled, bool cliffEnabled);
+    // Procedural PBR waterfalls, plunge-pool foam, mist & wet spray zone (graphics/waterfalls.h)
+    void setWaterfalls(bool enabled,
+                       const std::array<Tempest::Vec4, 4>& plunges = {},
+                       const std::array<Tempest::Vec4, 4>& plungeDirs = {});
     // Volumetric 3D clouds, ground cloud shadows & storm sky (graphics/volumetricclouds.h, Stage 6 / B8)
     void setClouds(const Tempest::Vec4& params, const Tempest::Vec4& wind);
     // Interactive hero grass parting (graphics/grass/grassauto.h, shader/grass/grass.vert)
@@ -263,6 +268,8 @@ class SceneGlobals final {
       Tempest::Vec4                   cloudWind        = {0.f, 0.f, 1400.f, 3800.f}; // xy: wind offset (m), z: baseH, w: topH
       Tempest::Vec4                   grassBender      = {0.f, 0.f, 0.f, 0.f}; // xyz: hero pos cm, w: bend radius cm (0 off)
       Tempest::Vec4                   grassBenderPrev  = {0.f, 0.f, 0.f, 0.f}; // previous frame for motion vectors
+      Tempest::Vec4                   waterfallPlunge[4]    = {}; // xyz: plunge center (cm), w: radius (cm, 0 = unused)
+      Tempest::Vec4                   waterfallPlungeDir[4] = {}; // xz: outward dir, y: height scale, w: active weight
       };
 
     Tempest::UniformBuffer<UboGlobal> uboGlobalPf[Resources::MaxFramesInFlight][V_Count];

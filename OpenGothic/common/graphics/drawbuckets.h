@@ -130,6 +130,8 @@ class DrawBuckets {
       BK_PARALLAX = 0x8000000,
       BK_PARALLAX_AO = 0x10000000,
       BK_WRINKLE = 0x20000000,
+      BK_WATERFALL = 0x40000000,
+      BK_WATERFALL_FOAM = 0x80000000,
       };
 
     struct BucketGpu final {

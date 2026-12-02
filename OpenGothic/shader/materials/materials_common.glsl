@@ -208,7 +208,7 @@ layout(binding = L_FogOcc, r32ui)    uniform readonly uimage2D fogOcclusion;
 #define SOFT_PARTICLE 1
 #endif
 
-#if defined(GL_FRAGMENT_SHADER) && (defined(WATER) || defined(GHOST))
+#if defined(GL_FRAGMENT_SHADER) && (defined(WATER) || defined(GHOST) || (defined(FORWARD) && (MESH_TYPE!=T_PFX)))
 layout(binding = L_SceneClr)         uniform sampler2D sceneColor;
 layout(binding = L_GDepth  )         uniform sampler2D gbufferDepth;
 #elif defined(SOFT_PARTICLE)

@@ -256,7 +256,7 @@ void DrawCommands::setBindings(Tempest::Encoder<CommandBuffer>& cmd, const DrawC
     cmd.setBinding(L_Morph,    bx.morph);
     }
 
-  if(v==SceneGlobals::V_Main && cx.isSceneInfoRequired()) {
+  if(v==SceneGlobals::V_Main && (cx.isSceneInfoRequired() || cx.alpha==Material::Transparent)) {
     cmd.setBinding(L_SceneClr, *scene.sceneColor, Sampler::bilinear(ClampMode::MirroredRepeat));
     cmd.setBinding(L_GDepth,   *scene.sceneDepth, Sampler::nearest (ClampMode::MirroredRepeat));
     }

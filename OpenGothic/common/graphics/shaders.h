@@ -102,6 +102,7 @@ class Shaders {
     Tempest::ComputePipeline eyeMeter;
 
     Tempest::RenderPipeline  underwaterT, underwaterS;
+    Tempest::RenderPipeline  waterfallMist;
     Tempest::RenderPipeline  waterReflection, waterReflectionSSR;
     Tempest::RenderPipeline  waterReflectionRT, waterReflectionRTNoGi;
     Tempest::RenderPipeline  waterReflectionTaa, waterReflectionDown, waterReflectionApply;

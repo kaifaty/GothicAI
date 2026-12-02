@@ -303,6 +303,23 @@ void SceneGlobals::setLandscapeBlend(bool seamEnabled, bool cliffEnabled) {
     uboGlobalCpu.viewFlags2 &= ~VF2_LANDSCAPE_CLIFF;
   }
 
+void SceneGlobals::setWaterfalls(bool enabled,
+                                 const std::array<Tempest::Vec4, 4>& plunges,
+                                 const std::array<Tempest::Vec4, 4>& plungeDirs) {
+  static_assert(offsetof(UboGlobal, waterfallPlunge)==offsetof(UboGlobal, cloudWind)+16,
+                "std140: vec4 waterfallPlunge[4] follows cloudWind at 16-byte alignment");
+  static_assert(offsetof(UboGlobal, waterfallPlungeDir)==offsetof(UboGlobal, waterfallPlunge)+64,
+                "std140: vec4 waterfallPlungeDir[4] follows waterfallPlunge at 16-byte alignment");
+  if(enabled)
+    uboGlobalCpu.viewFlags2 |=  VF2_WATERFALLS;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_WATERFALLS;
+  for(size_t i = 0; i < 4; ++i) {
+    uboGlobalCpu.waterfallPlunge[i]    = enabled ? plunges[i]    : Tempest::Vec4{};
+    uboGlobalCpu.waterfallPlungeDir[i] = enabled ? plungeDirs[i] : Tempest::Vec4{};
+    }
+  }
+
 void SceneGlobals::setClouds(const Tempest::Vec4& params, const Tempest::Vec4& wind) {
   static_assert(offsetof(UboGlobal, cloudParams)==offsetof(UboGlobal, pomParams)+16,
                 "std140: vec4 cloudParams follows pomParams at 16-byte alignment");

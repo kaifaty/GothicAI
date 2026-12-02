@@ -218,6 +218,19 @@ void Shaders::compileShaders() noexcept {
 
   underwaterT          = inWaterShader("underwater_t", false);
   underwaterS          = inWaterShader("underwater_s", true);
+  {
+    RenderState state;
+    state.setCullFaceMode(RenderState::CullMode::NoCull);
+    state.setZTestMode   (RenderState::ZTestMode::LEqual);
+    state.setZWriteEnabled(false);
+    state.setBlendSource  (RenderState::BlendMode::SrcAlpha);
+    state.setBlendDest    (RenderState::BlendMode::OneMinusSrcAlpha);
+    auto sh = GothicShader::get("waterfall_mist.vert.sprv");
+    auto vs = device.shader(sh.data, sh.len);
+    sh = GothicShader::get("waterfall_mist.frag.sprv");
+    auto fs = device.shader(sh.data, sh.len);
+    waterfallMist = device.pipeline(Triangles, state, vs, fs);
+  }
   waterReflection      = reflectionShader("water_reflection.frag.sprv",       opts.doMeshShading, false);
   waterReflectionSSR   = reflectionShader("water_reflection_ssr.frag.sprv",   opts.doMeshShading, false);
   waterReflectionTaa   = reflectionShader("water_reflection_taa.frag.sprv",   opts.doMeshShading, false);

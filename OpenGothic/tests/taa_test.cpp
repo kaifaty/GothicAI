@@ -13,6 +13,7 @@
 #include "graphics/volumetricclouds.h"
 #include "graphics/watershore.h"
 #include "graphics/landscapeblend.h"
+#include "graphics/waterfalls.h"
 #include "graphics/reflections.h"
 
 #include <Tempest/Matrix4x4>
@@ -1044,7 +1045,7 @@ void waterShoreMath() {
   require(WaterShore::resolveEnabled(false, 1) == true, "bench 1 overrides ini");
 
   // 2. Wetness::Push layout with shoreline parameters (must stay 32 bytes).
-  static_assert(sizeof(Wetness::Push) == 32, "Wetness::Push stays 32 bytes");
+  static_assert(sizeof(Wetness::Push) == 64, "Wetness::Push is 64 bytes (base + shore + waterfall spray capsule)");
   const auto p = Wetness::makePush(Wetness::State{}, 12345u, true, false, true, -6400.f, -6400.f, 1.f / 12800.f);
   require((p.flags & Wetness::FlagHasShore) != 0u, "shore flag packed in Wetness::Push");
   require(std::abs(p.shoreOriginX + 6400.f) < 1e-3f && std::abs(p.shoreInvExtent - 1.f / 12800.f) < 1e-7f,
@@ -1302,6 +1303,86 @@ void landscapeBlendMath() {
           "triple-junction tie-break is deterministic");
   }
 
+// Procedural PBR waterfalls, basin clustering, mist quad synthesis & wet spray capsule (waterfalls.h/.cpp).
+void waterfallsMath() {
+  // 1. Material/texture classification across Gothic II worlds (body, hit-surface, rock splash, collision skip).
+  require(Waterfalls::classify("OWODWFALL_WATERFALL_01", "OWODWFALL_A0.TGA") == Waterfalls::Kind::Body,
+          "Xardas waterfall classified as Body");
+  require(Waterfalls::classify("NW_NATURE_LAKE01_WATERFALL_01", "OWODWFALL_A0.TGA") == Waterfalls::Kind::Body,
+          "Lake waterfall classified as Body");
+  require(Waterfalls::classify("OWODWFALL_A0", "OWODWFALL_A0.TGA") == Waterfalls::Kind::Body,
+          "OldWorld/Addon waterfall classified as Body");
+  require(Waterfalls::classify("OWODWFALL_A0_COLLISION", "OWODWFALL_A0.TGA") == Waterfalls::Kind::None,
+          "collision waterfall mesh excluded");
+  require(Waterfalls::classify("OWODWFALL_HITSURFACE_A0", "OWODWFALL_HITSURFACE_A0.TGA") == Waterfalls::Kind::HitSurface,
+          "plunge-pool collar classified as HitSurface");
+  require(Waterfalls::classify("OWODWFALL_STONE_A0.TGA", "OWODWFALL_STONE_A0.TGA") == Waterfalls::Kind::StoneSplash,
+          "rock splash decal classified as StoneSplash");
+  require(Waterfalls::classify("NW_MISC_WATERFALL_SURROUNDING_01", "NW_MISC_WATERFALL_SURROUNDING_01.TGA") == Waterfalls::Kind::None,
+          "cliff rock texture around waterfall stays solid rock");
+  require(Waterfalls::classify("NW_MISC_WATERFALL_MOSS_01", "NW_MISC_WATERFALL_MOSS_01.TGA") == Waterfalls::Kind::None,
+          "moss around waterfall stays solid");
+
+  // 2. Switch & override resolution.
+  bool on = false;
+  require(Waterfalls::parseSwitch("on", on) && on, "waterfall switch on");
+  require(Waterfalls::parseSwitch("0", on) && !on, "waterfall switch 0");
+  require(!Waterfalls::parseSwitch("cascade", on), "reject invalid waterfall switch");
+  require(Waterfalls::resolveEnabled(true, 0) == false, "bench 0 overrides ini");
+  require(Waterfalls::resolveEnabled(false, 1) == true, "bench 1 overrides ini");
+
+  // 3. Basin clustering separates twin streams across a rock pillar and distant falls cleanly.
+  std::vector<Waterfalls::TriSample> samples;
+  // Left stream (Gothic CW normal points into cliff -Z, so outward flow is +Z).
+  samples.push_back({{30400.f, 5200.f, -23750.f}, {0.f, 0.05f, -0.998f}, 4000.f, 6300.f, 50000.f, Waterfalls::Kind::Body});
+  samples.push_back({{30400.f, 4080.f, -23600.f}, {0.f, 0.12f, -0.992f}, 3980.f, 4220.f, 20000.f, Waterfalls::Kind::HitSurface});
+  // Right stream 8 m aside (separate mist/ring emitter, merged into one wet-rock spray capsule).
+  samples.push_back({{31200.f, 5100.f, -23750.f}, {0.f, 0.08f, -0.996f}, 4000.f, 6200.f, 50000.f, Waterfalls::Kind::Body});
+  samples.push_back({{31200.f, 4080.f, -23600.f}, {0.f, 0.10f, -0.995f}, 3980.f, 4220.f, 20000.f, Waterfalls::Kind::HitSurface});
+  // Separate waterfall 150 m away.
+  samples.push_back({{45000.f, 3500.f, -27000.f}, {-0.8f, 0.1f, -0.59f}, 2700.f, 5300.f, 40000.f, Waterfalls::Kind::Body});
+
+  const auto basins = WaterfallSystem::buildBasins(samples);
+  require(basins.size() == 3u, "twin streams + distant waterfall produce 3 distinct basins");
+  require(basins[0].baseCenter.y <= 4000.f && basins[0].topCenter.y >= 6200.f,
+          "basin 0 preserves plunge base Y and cliff top Y");
+  require(basins[0].outDir.z > 0.95f, "basin 0 outward normal points away from cliff (+Z)");
+
+  // 4. Mist & plunge-pool quad synthesis: active nearby (all 5 3D layers across twin streams), zero far away.
+  std::vector<Waterfalls::MistQuad> quads;
+  WaterfallSystem::buildMistQuads(basins, {30800.f, 4500.f, -21500.f}, quads);
+  require(!quads.empty() && quads.size() <= WaterfallSystem::MaxQuads, "nearby waterfall generates mist & ring quads");
+  int rings = 0, mist = 0, spray = 0, boil = 0, veils = 0;
+  for(const auto& q : quads) {
+    if(q.mode == 0u) ++mist;
+    else if(q.mode == 1u) ++rings;
+    else if(q.mode == 2u) ++spray;
+    else if(q.mode == 3u) ++boil;
+    else if(q.mode == 4u) ++veils;
+    }
+  require(rings >= 4 && mist >= 20 && spray >= 18 && boil >= 18 && veils >= 16,
+          "twin streams each spawn plunge collars, boiling cauldron, cascade veils, ballistic spray, and airy mist");
+
+  WaterfallSystem::buildMistQuads(basins, {0.f, 0.f, 0.f}, quads);
+  require(quads.empty(), "far away camera spawns zero mist quads (0.000 ms)");
+
+  // 5. Nearest plunge zones feed lake wave turbulence & aerated foam trails in mainWater.
+  std::array<Tempest::Vec4, WaterfallSystem::MaxPlunges> plunges = {}, pDirs = {};
+  WaterfallSystem::nearestPlunges(basins, {30800.f, 4500.f, -21500.f}, plunges, pDirs);
+  require(plunges[0].w >= 240.f && plunges[1].w >= 240.f && plunges[2].w == 0.f,
+          "nearby twin waterfall fills exactly 2 active lake plunge zones");
+  require(pDirs[0].z > 0.9f && pDirs[0].w > 0.9f, "plunge flow direction & active weight match outward flow");
+  WaterfallSystem::nearestPlunges(basins, {0.f, 0.f, 0.f}, plunges, pDirs);
+  require(plunges[0].w == 0.f, "distant camera zeroes lake plunge zones (0.000 ms)");
+
+  // 6. Nearest wet spray capsule merges sibling twin streams into one cohesive wet cliff zone.
+  const auto nearCap = WaterfallSystem::nearestSprayCapsule(basins, {30800.f, 4500.f, -21500.f});
+  require(nearCap.bottom[3] >= 900.f && nearCap.top[3] > 0.9f, "nearby twin waterfall activates wide wet spray capsule");
+  require(std::abs(nearCap.bottom[0] - 30800.f) < 50.f, "twin spray capsule centers between both streams");
+  const auto farCap  = WaterfallSystem::nearestSprayCapsule(basins, {0.f, 0.f, 0.f});
+  require(farCap.bottom[3] == 0.f && farCap.top[3] == 0.f, "distant camera disables wet spray capsule");
+  }
+
 int main() {
   try {
     jitterSequence();
@@ -1328,6 +1409,7 @@ int main() {
     waterShoreMath();
     motionBlurMath();
     landscapeBlendMath();
+    waterfallsMath();
     std::cout << "{\"test\":\"taa\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }

@@ -151,7 +151,8 @@ void Renderer::drawSsaoView(Attachment& result, Encoder<CommandBuffer>& cmd) {
 void Renderer::drawWetSurfaces(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview) {
   const Size sz = gbufDiffuse.size();
   const bool shoreOn = wview.waterShore().active();
-  if(sz.w<=0 || sz.h<=0 || (wet.state.wetness<=0.001f && !shoreOn))
+  const bool sprayOn = wview.waterfalls().hasSpray();
+  if(sz.w<=0 || sz.h<=0 || (wet.state.wetness<=0.001f && !shoreOn && !sprayOn))
     return;
 
   auto& outDiff = usesAttachment(wet.diffuse, TextureFormat::RGBA8, sz);
@@ -165,8 +166,11 @@ void Renderer::drawWetSurfaces(Tempest::Encoder<Tempest::CommandBuffer>& cmd, co
   const bool  hasOrm   = decOn || (Shaders::options().doMaterialMaps && !gbufOrm.isEmpty());
   const bool  hasRt    = Shaders::options().doRayQuery && !scene.rtScene.tlas.isEmpty();
   const auto& sp       = wview.waterShore().params();
+  const auto& sc       = wview.waterfalls().sprayCapsule();
   const auto  push     = Wetness::makePush(wet.state, wet.timeMs, hasOrm, hasRt,
-                                           shoreOn, sp.originX, sp.originZ, sp.invExtent);
+                                           shoreOn, sp.originX, sp.originZ, sp.invExtent,
+                                           sprayOn ? sc.bottom : nullptr,
+                                           sprayOn ? sc.top    : nullptr);
 
   cmd.setDebugMarker("WetSurfaces");
   cmd.setFramebuffer({{outDiff, Tempest::Discard, Tempest::Preserve},
@@ -192,6 +196,40 @@ void Renderer::drawWetSurfaces(Tempest::Encoder<Tempest::CommandBuffer>& cmd, co
     }
   cmd.setPushData(push);
   cmd.draw(nullptr, 0, 3);
+  }
+
+void Renderer::setupWaterfallsSettings() {
+  settings.waterfallsEnabled = true;
+  const auto iniWf = ::Settings::getS("INTERNAL", "waterfalls");
+  if(!iniWf.empty())
+    Waterfalls::parseSwitch(iniWf, settings.waterfallsEnabled);
+  const int envWf = Waterfalls::envOverride();
+  if(envWf>=0)
+    settings.waterfallsEnabled = envWf!=0;
+  Log::i("render: waterfalls = ", settings.waterfallsEnabled ? "on" : "off",
+         envWf>=0 ? " by OPENGOTHIC_WATERFALLS" : " by [INTERNAL] waterfalls");
+  }
+
+void Renderer::drawWaterfallMist(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview) {
+  const auto& wf = wview.waterfalls();
+  if(!wf.hasMist() || shaders.waterfallMist.isEmpty())
+    return;
+  const auto& scene = wview.sceneGlobals();
+  if(scene.sceneDepth==nullptr || scene.fogLut==nullptr || scene.fogLutMs==nullptr ||
+     scene.shadowMap[0]==nullptr || scene.shadowMap[1]==nullptr)
+    return;
+
+  cmd.setDebugMarker("WaterfallMist");
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, wf.quadBuffer());
+  cmd.setBinding(2, *scene.sceneDepth,  Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(3, *scene.shadowMap[0], Resources::shadowSampler());
+  cmd.setBinding(4, *scene.shadowMap[1], Resources::shadowSampler());
+  DrawCommands::bindSunVsm(cmd, scene, 5, 6);
+  cmd.setBinding(7, *scene.fogLut,      Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(8, *scene.fogLutMs,    Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setPipeline(shaders.waterfallMist);
+  cmd.draw(nullptr, 0, 6, 0, wf.quadCount());
   }
 
 void Renderer::drawSkinSss(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview) {
