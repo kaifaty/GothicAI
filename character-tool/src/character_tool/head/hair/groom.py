@@ -187,11 +187,8 @@ def roots(n, test):
     return out[:n]
 N_SHORT = N//16 if NATURAL else N//25              # soft hairline & temple baby hairs (hugging the sweep, zero spiky bristles)
 if NATURAL:
-    # Extra front-hairline fullness: sample 25% of long hairs biased toward the front forehead & upper temples
-    # so looking straight from the front has lush, continuous coverage with zero receding/thin forehead look.
-    sp_root_grid = C + dirs * r_in[..., None]
-    front_zone = (sp_root_grid[..., 1] < C[1] - 0.020) & (sp_root_grid[..., 2] > C[2] - 0.010)
-    front_zone_f = ndimage.gaussian_filter(front_zone.astype(np.float32), 1.5, mode=('nearest', 'wrap'))
+    # Extra hairline fullness: bias 20% of long strands near the outer hairline band so front/temple views
+    # stay lush and continuous with zero thin forehead look.
     n_front = N // 5
     g0 = np.vstack([
         roots(N - n_front, lambda v: v > 0),
