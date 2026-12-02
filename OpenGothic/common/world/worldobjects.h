@@ -27,7 +27,9 @@
 #include "animationlod.h"
 #include "mobreservations.h"
 #include "npcspatialtable.h"
+#include "simeventbus.h"
 #include "simscheduler.h"
+#include "statuseffects.h"
 #include "utils/deadlineheap.h"
 
 class Npc;
@@ -227,8 +229,12 @@ class WorldObjects final {
     void           emitPhysicsNoise(const PhysicsNoise& noise);
 
     void           resetPositionToTA();
-    WorldScheduler&       scheduler()       { return simScheduler; }
-    const WorldScheduler& scheduler() const { return simScheduler; }
+    WorldScheduler&           scheduler()       { return simScheduler; }
+    const WorldScheduler&     scheduler() const { return simScheduler; }
+    SimEventBus&              events()          { return eventBus; }
+    const SimEventBus&        events()    const { return eventBus; }
+    StatusEffectSystem&       statuses()        { return statusEffects; }
+    const StatusEffectSystem& statuses()  const { return statusEffects; }
 
   private:
     friend class World;
@@ -417,7 +423,9 @@ class WorldObjects final {
     gtime                              lastMobRoutineCheck = gtime(0,0);
     bool                               mobRoutinesDirty    = true;
     void                               tickMobRoutines();
+    SimEventBus                        eventBus;
     WorldScheduler                     simScheduler;
+    StatusEffectSystem                 statusEffects{simScheduler, eventBus};
 
     std::list<Bullet>                  bullets;
     std::vector<EffectState>           effects;

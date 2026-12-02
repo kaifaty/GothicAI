@@ -376,8 +376,9 @@ void Npc::tickMeleeStamina() {
     meleeStamina.lastUpdate = now;
     return;
     }
-  const bool exhausted = meleeStamina.exhausted;
-  MeleeStamina::recover(meleeStamina,max,now,hasState(BS_PARADE) || isMeleeCharging());
+  const bool  exhausted  = meleeStamina.exhausted;
+  const float regenScale = hasStatusEffects() ? owner.statuses().modifiers(this).staminaRegenScale : 1.f;
+  MeleeStamina::recover(meleeStamina,max,now,hasState(BS_PARADE) || isMeleeCharging(),regenScale);
   if(exhausted && !meleeStamina.exhausted && Bench::bodyTracing())
     Bench::bodyEvent(*this,currentTarget,"stamina_recovered",now,
                         "\"after\":" + std::to_string(stamina()));
