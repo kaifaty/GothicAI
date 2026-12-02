@@ -555,6 +555,11 @@ float emberBreath(vec3 pos) {
 #include "grass/grass_track.glsl"
 #endif
 
+#if defined(GBUFFER) && defined(FLAT_NORMAL) && !defined(HISTORY_DEPTH) && defined(MAT_UV)
+#define LANDSCAPE_BLEND_PASS 1
+#include "landscape_blend.glsl"
+#endif
+
 #if defined(ANTITILE_MATERIAL)
 void mainGBuffer(vec4 t, MaterialSampling maps
 #if defined(GRASS_PAINT_PROBE)
@@ -572,6 +577,10 @@ void mainGBuffer(vec4 t) {
   outDiffuse.rgb = t.rgb;
   const vec3 normal = sideNormal();
   outNormal      = encodeNormal(normal);
+#if defined(LANDSCAPE_BLEND_PASS) && !defined(ANTITILE_MATERIAL)
+  applyLandscapeBlend(bucketId, shInp.pos, normal, dFdx(shInp.pos), dFdy(shInp.pos),
+                      shInp.uv, dFdx(shInp.uv), dFdy(shInp.uv), outDiffuse, outNormal);
+#endif
 #if defined(MATERIAL_MAPS)
   outOrm = vec4(1,1,0,0);
 #if (MESH_TYPE!=T_PFX)
@@ -649,6 +658,9 @@ void mainGBuffer(vec4 t) {
     if(applyMappedNormal)
       outNormal = encodeNormal(mappedNormal(normal, dpdx, dpdy, duvdx, duvdy, tangentNormal));
     }
+#if defined(LANDSCAPE_BLEND_PASS)
+  applyLandscapeBlend(bucketId, shInp.pos, normal, dpdx, dpdy, uv, duvdx, duvdy, outDiffuse, outNormal, outOrm);
+#endif
   if((scene.viewFlags & VF_SPECULAR_AA)!=0u && outOrm.a>0.5 && (bucket[bucketId].flags & (BK_HAIR | BK_EYE))==0u) {
     // Normal-variance specular AA (specular_aa.glsl): suppresses highlight shimmer from rapid normal variation
     // across geometric edges and normal maps without blurring albedo. Hair uses outOrm.g for strand ID; eye
@@ -1334,6 +1346,10 @@ void main() {
       sward = grassOwnLayers(material, shInp.pos, shInp.normal, maps.dpdx, maps.dpdy, layer, strip);
     grassOwnGround(material, sward, layer, strip, shInp.uv*material.uvScale, maps.duvdx, maps.duvdy,
                    shInp.pos, shInp.normal, maps.dpdx, maps.dpdy, outDiffuse, outNormal, outOrm);
+#if defined(LANDSCAPE_BLEND_PASS)
+    applyLandscapeBlendAfterGrass(bucketId, shInp.pos, sideNormal(), maps.dpdx, maps.dpdy,
+                                  shInp.uv*material.uvScale, maps.duvdx, maps.duvdy, outDiffuse, outNormal, outOrm);
+#endif
     }
 #else
   const float sward = -1.0;

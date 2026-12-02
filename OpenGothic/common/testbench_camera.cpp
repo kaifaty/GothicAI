@@ -1045,6 +1045,14 @@ bool cameraCommand(const CameraContext& ctx,const std::string& line,const std::v
     else if(WaterShore::parseSwitch(a[1], on))
       Renderer::benchWaterShore = on ? 1 : 0;
     }
+  else if(c=="landscapeblend" && a.size()>1) {
+    // landscapeblend off|cliff|seam|on|default: live landscape height-blend & cliff projection toggle
+    LandscapeBlend::Mode mode = LandscapeBlend::Mode::Full;
+    if(a[1]=="default")
+      Renderer::benchLandscapeBlend = -1;
+    else if(LandscapeBlend::parseMode(a[1], mode))
+      Renderer::benchLandscapeBlend = int32_t(mode);
+    }
   else if(c=="slowmo") {
     // slowmo <k>: the game runs k times slower than the video (1: normal); the game's sound is not recorded
     // while slowed (silence keeps the sound in step with the picture)

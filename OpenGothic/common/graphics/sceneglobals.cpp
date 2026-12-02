@@ -47,7 +47,8 @@ SceneGlobals::SceneGlobals() {
   vsmDbg      = device.image2d(Tempest::TextureFormat::R32U, 64, 64);
 
   const uint32_t noBorder[4] = {};
-  grassBorderNone = device.ssbo(noBorder,sizeof(noBorder));
+  grassBorderNone    = device.ssbo(noBorder,sizeof(noBorder));
+  landscapeSeamsNone = device.ssbo(noBorder,sizeof(noBorder));
 
   for(uint8_t lay=0; lay<V_Count; ++lay) {
     uboGlobal[lay] = device.ssbo(nullptr,sizeof(UboGlobal));
@@ -289,6 +290,17 @@ void SceneGlobals::setWaterShore(bool enabled) {
     uboGlobalCpu.viewFlags2 |=  VF2_WATER_SHORE;
   else
     uboGlobalCpu.viewFlags2 &= ~VF2_WATER_SHORE;
+  }
+
+void SceneGlobals::setLandscapeBlend(bool seamEnabled, bool cliffEnabled) {
+  if(seamEnabled)
+    uboGlobalCpu.viewFlags2 |=  VF2_LANDSCAPE_BLEND;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_LANDSCAPE_BLEND;
+  if(cliffEnabled)
+    uboGlobalCpu.viewFlags2 |=  VF2_LANDSCAPE_CLIFF;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_LANDSCAPE_CLIFF;
   }
 
 void SceneGlobals::setClouds(const Tempest::Vec4& params, const Tempest::Vec4& wind) {

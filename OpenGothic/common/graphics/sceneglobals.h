@@ -53,9 +53,11 @@ class SceneGlobals final {
 
     // UboGlobal::viewFlags2, as VF2_* in scene.glsl
     enum ViewFlag2 : uint32_t {
-      VF2_SKIN_SSS    = 0x1,
-      VF2_PARALLAX    = 0x2,
-      VF2_WATER_SHORE = 0x4,
+      VF2_SKIN_SSS        = 0x1,
+      VF2_PARALLAX        = 0x2,
+      VF2_WATER_SHORE     = 0x4,
+      VF2_LANDSCAPE_BLEND = 0x8,
+      VF2_LANDSCAPE_CLIFF = 0x10,
       };
 
     static bool isShadowView(VisCamera v);
@@ -99,6 +101,8 @@ class SceneGlobals final {
     void setParallax(bool enabled, float scaleMul = 1.f);
     // Water shoreline foam, soft edge, underwater caustics & wet shore band (graphics/watershore.h, Stage 6 / B8)
     void setWaterShore(bool enabled);
+    // Landscape seam height-blending & steep-cliff biplanar projection (graphics/landscapeblend.h, step B3)
+    void setLandscapeBlend(bool seamEnabled, bool cliffEnabled);
     // Volumetric 3D clouds, ground cloud shadows & storm sky (graphics/volumetricclouds.h, Stage 6 / B8)
     void setClouds(const Tempest::Vec4& params, const Tempest::Vec4& wind);
 
@@ -169,6 +173,9 @@ class SceneGlobals final {
     // that says there is none
     const Tempest::StorageBuffer*     grassBorder   = nullptr;
     Tempest::StorageBuffer            grassBorderNone;
+    // natural landscape material seam 3D spatial grid (LandscapeSeamField, shader/materials/landscape_blend.glsl)
+    const Tempest::StorageBuffer*     landscapeSeams = nullptr;
+    Tempest::StorageBuffer            landscapeSeamsNone;
 
     const Tempest::Texture2d*         vsmPageData   = nullptr;
     const Tempest::StorageImage*      vsmPageTbl    = nullptr;

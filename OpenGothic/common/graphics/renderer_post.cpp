@@ -11,6 +11,7 @@ using namespace Tempest;
 
 int32_t Renderer::benchMotionBlur         = -1;
 float   Renderer::benchMotionBlurStrength = 1.f;
+int32_t Renderer::benchLandscapeBlend     = -1;
 
 void Renderer::prepareTaa(WorldView& wview, const Camera& camera) {
   // the path tracer accumulates its own frames, with a camera that stands still
@@ -68,6 +69,25 @@ void Renderer::setupMotionBlurSettings() {
   Log::i("render: motion blur = ", MotionBlur::modeName(settings.motionBlurMode),
          " (strength ", settings.motionBlurStrength, ")",
          fromEnv ? " by OPENGOTHIC_MOTION_BLUR" : " by [INTERNAL] motionBlur");
+
+  // landscape seam height-blending & steep-cliff biplanar projection (graphics/landscapeblend.h)
+  settings.landscapeBlendMode = LandscapeBlend::Mode::Full;
+  const auto iniLb = ::Settings::getS("INTERNAL", "landscapeBlend");
+  if(!iniLb.empty())
+    LandscapeBlend::parseMode(iniLb, settings.landscapeBlendMode);
+  const int envLb = LandscapeBlend::envOverride();
+  if(envLb>=0)
+    settings.landscapeBlendMode = static_cast<LandscapeBlend::Mode>(envLb);
+  static const char* const lbNames[] = {"off","cliff","seam","on"};
+  Log::i("render: landscape blend = ", lbNames[uint8_t(settings.landscapeBlendMode) & 3u],
+         envLb>=0 ? " by OPENGOTHIC_LANDSCAPE_BLEND" : " by [INTERNAL] landscapeBlend");
+  }
+
+void Renderer::prepareLandscapeBlend(WorldView& wview) {
+  const auto mode = LandscapeBlend::resolveMode(settings.landscapeBlendMode, benchLandscapeBlend);
+  const bool allow = !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr;
+  wview.sceneGlobals().setLandscapeBlend(allow && LandscapeBlend::seamEnabled(mode),
+                                         allow && LandscapeBlend::cliffEnabled(mode));
   }
 
 void Renderer::prepareMotionBlur(uint64_t tickCount) {

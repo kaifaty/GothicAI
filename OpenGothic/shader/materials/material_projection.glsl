@@ -224,6 +224,22 @@ vec4 projectionAlbedo(in Projection p, uint tId) {
   vec4 c = textureGrad(sampler2D(textureMain[texId], samplerMain), p.uv0, p.dx0, p.dy0);
   if(p.w1>0.0)
     c = mix(c, textureGrad(sampler2D(textureMain[texId], samplerMain), p.uv1, p.dx1, p.dy1), p.w1);
+#if defined(GBUFFER) && (MESH_TYPE!=T_PFX)
+  // B3 Task 3: distance x4 Vista anti-tiling + continuous macro variation without breaking horizontal rock strata.
+  if((scene.viewFlags2 & VF2_LANDSCAPE_CLIFF)!=0u) {
+    const float vistaW = smoothstep(1800.0, 5200.0, length(shInp.pos - scene.camPos))*0.45;
+    if(vistaW>0.004) {
+      const vec4 cFar = textureGrad(sampler2D(textureMain[texId], samplerMain), p.uv0*0.25, p.dx0*0.25, p.dy0*0.25);
+      c.rgb = mix(c.rgb, cFar.rgb, vistaW);
+      }
+    const vec2  mp   = shInp.pos.xz + vec2(shInp.pos.y*0.35, -shInp.pos.y*0.35);
+    const float nL   = fringeNoise(mp*(1.0/2600.0));
+    const float nM   = fringeNoise(mp*(1.0/850.0) + vec2(37.1, 19.7));
+    const float nH   = fringeNoise(mp*(1.0/1700.0) + vec2(-13.4, 51.2));
+    const float tone = 1.0 + 0.095*(0.68*nL + 0.32*nM);
+    c.rgb *= vec3(tone*(1.0 + 0.024*nH), tone, tone*(1.0 - 0.024*nH));
+    }
+#endif
   return c;
   }
 

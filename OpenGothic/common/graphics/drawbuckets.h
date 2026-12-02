@@ -165,9 +165,13 @@ class DrawBuckets {
       uint32_t       meshletSpheres   = MeshletSpheres::None; // its mesh's first sphere in meshletSpheres()
       uint32_t       treeHiZFirst     = 0;   // range of rest boxes in treeHiZBounds()
       uint32_t       treeHiZCount     = 0;
-      float          parallaxScale    = 0.f; // BK_PARALLAX: UV height scale (replaces 4-byte 16B stride tail)
+      float          parallaxScale    = 0.f; // BK_PARALLAX: UV height scale
+      uint32_t       landscapeMeta    = 0;   // LandscapeBlend::packMeta (natural landscape surfaces only)
+      uint32_t       landscapePad0    = 0;   // 16-byte std140 stride padding (scalar fields avoid Metal bug)
+      uint32_t       landscapePad1    = 0;
+      uint32_t       landscapePad2    = 0;
       };
-    static_assert(sizeof(BucketGpu)==144); // GPU array stride of Bucket in scene.glsl
+    static_assert(sizeof(BucketGpu)==160); // GPU array stride of Bucket in scene.glsl
 
     struct BufferArrays {
       Tempest::DescriptorArray vbo;

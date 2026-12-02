@@ -16,6 +16,7 @@
 #include "houselamps.h"
 #include "worlddecaldata.h"
 #include "watershore.h"
+#include "landscapeseamfield.h"
 #include "sceneglobals.h"
 #include "visualobjects.h"
 
@@ -176,6 +177,7 @@ class WorldView {
     HouseLamps    houses;
     std::vector<WorldDecalData::Decal> decals;
     WaterShore    shore;
+    LandscapeSeamField landscapeSeams;
     VisualObjects visuals;
 
     MeshObjects   objGroup;

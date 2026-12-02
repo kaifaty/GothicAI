@@ -12,6 +12,7 @@
 #include "graphics/volumetriclights.h"
 #include "graphics/volumetricclouds.h"
 #include "graphics/watershore.h"
+#include "graphics/landscapeblend.h"
 #include "graphics/reflections.h"
 
 #include <Tempest/Matrix4x4>
@@ -1189,6 +1190,118 @@ void motionBlurMath() {
   require(wPanEdge > 2.f, "co-moving depth silhouette stays continuous without hard step cutoff");
   }
 
+void landscapeBlendMath() {
+  using namespace LandscapeBlend;
+  // 1. Mode parsing & resolution
+  Mode m = Mode::Off;
+  require(parseMode("1", m) && m == Mode::Full, "lb parse 1 -> Full");
+  require(parseMode("on", m) && m == Mode::Full, "lb parse on -> Full");
+  require(parseMode("0", m) && m == Mode::Off, "lb parse 0 -> Off");
+  require(parseMode("off", m) && m == Mode::Off, "lb parse off -> Off");
+  require(parseMode("cliff", m) && m == Mode::CliffOnly, "lb parse cliff -> CliffOnly");
+  require(parseMode("seam", m) && m == Mode::SeamOnly, "lb parse seam -> SeamOnly");
+  require(!parseMode("bogus", m), "lb rejects invalid mode");
+  require(resolveMode(Mode::Full, -1) == Mode::Full, "lb unset bench keeps ini");
+  require(resolveMode(Mode::Full, int(Mode::Off)) == Mode::Off, "lb bench overrides ini");
+  require(cliffEnabled(Mode::Full) && seamEnabled(Mode::Full), "lb Full enables both");
+  require(cliffEnabled(Mode::CliffOnly) && !seamEnabled(Mode::CliffOnly), "lb CliffOnly enables cliff only");
+  require(!cliffEnabled(Mode::SeamOnly) && seamEnabled(Mode::SeamOnly), "lb SeamOnly enables seam only");
+  require(!cliffEnabled(Mode::Off) && !seamEnabled(Mode::Off), "lb Off disables both");
+
+  // 2. Material classifier: natural terrain vs strict architecture/water/vegetation exclusions
+  const auto earth = asset::MaterialGroup::EARTH;
+  const auto stone = asset::MaterialGroup::STONE;
+  const auto water = asset::MaterialGroup::WATER;
+  require(classify("NW_NATURE_STEIN_03.TGA", stone)       == Class::Rock,      "STEIN_03 -> Rock");
+  require(classify("NW_NATURE_STEIN_07", stone)           == Class::Rock,      "STEIN_07 -> Rock");
+  require(classify("NW_NATURE_DARKWOOD_FELS_01", stone)   == Class::Rock,      "DARKWOOD_FELS -> Rock");
+  require(classify("S:TROLLCAVE04_CAVEWALL_01", stone)    == Class::Rock,      "cave room CAVEWALL -> Rock");
+  require(classify("OW_SURFACE_MOUNTAIN_01", stone)       == Class::Rock,      "MOUNTAIN -> Rock");
+  require(classify("NW_NATURE_STEIN_02.TGA", stone)       == Class::RockStrip,     "STEIN_02 -> RockStrip");
+  require(classify("NW_NATURE_STEIN_04", stone)           == Class::RockStripBoth, "STEIN_04 -> RockStripBoth");
+  require(classify("NW_NATURE_PATH_06.TGA", earth)        == Class::Path,      "PATH_06 -> Path");
+  require(classify("NW_NATURE_ACKER_01", earth)           == Class::Path,      "ACKER plowed field -> Path");
+  require(classify("NW_NATURE_SEESTRAND_01", earth)       == Class::Path,      "SEESTRAND -> Path");
+  require(classify("NW_NATURE_WALDBODEN_03.TGA", earth)   == Class::Ground,    "WALDBODEN_03 -> Ground");
+  require(classify("NW_NATURE_DARKWOOD_BODEN_01", earth)  == Class::Ground,    "DARKWOOD_BODEN -> Ground");
+  require(classify("NW_NATURE_GRASS_01", earth)           == Class::Ground,    "GRASS_01 -> Ground");
+  require(classify("NW_NATURE_SAND_01", earth)            == Class::Ground,    "SAND_01 -> Ground");
+
+  // Man-made architecture, cobbles, interiors, water, vegetation MUST be untouched (Class::None).
+  require(classify("NW_CITY_PFLASTER_01", stone)          == Class::None, "city cobbles -> None");
+  require(classify("NW_CITY_STONEWALL_02", stone)         == Class::None, "city wall -> None");
+  require(classify("NW_NATURE_OLDSTONEPATH_01", stone)    == Class::None, "old stone path -> None");
+  require(classify("NW_HARBOUR_PLANK_01", earth)          == Class::None, "harbour planks -> None");
+  require(classify("NW_MONASTERY_WALL_01", stone)         == Class::None, "monastery wall -> None");
+  require(classify("S:CITYHAUS01_STEIN_03", stone)        == Class::None, "house interior room -> None");
+  require(classify("NW_BRIDGE_STONE_01", stone)           == Class::None, "stone bridge -> None");
+  require(classify("NW_NATURE_TREE_04", earth)            == Class::None, "tree canopy -> None");
+  require(classify("NW_NATURE_WATER_01", water)           == Class::None, "water -> None");
+  require(classify("NW_NATURE_STEIN_03", water)           == Class::None, "water group -> None");
+
+  // 3. Deterministic tile periods & metadata packing roundtrip
+  require(tilePeriodCm(Class::Rock, "NW_NATURE_STEIN_07") == 1150u, "distant mountain 11.5m");
+  require(tilePeriodCm(Class::Rock, "NW_NATURE_STEIN_03") == 520u,  "near cliff 5.2m");
+  require(tilePeriodCm(Class::Rock, "CAVEWALL_01")        == 420u,  "cavewall 4.2m");
+  require(tilePeriodCm(Class::Ground, "NW_NATURE_WALDBODEN_03") == 400u, "meadow 4.0m");
+  const uint32_t meta = packMeta(Class::Rock, 137u, 520u);
+  require(unpackClass(meta) == Class::Rock && unpackMatKey(meta) == 137u && unpackTileCm(meta) == 520u,
+          "packMeta roundtrip");
+  require(packMeta(Class::None, 137u, 520u) == 0u, "None packs to 0");
+
+  // 4. Height-blend exact endpoint preservation & symmetry
+  for(float hA : {0.f, 0.25f, 0.5f, 0.85f, 1.f}) {
+    for(float hB : {0.f, 0.25f, 0.5f, 0.85f, 1.f}) {
+      require(heightBlendWeight(hA, hB, 0.f) == 0.f, "w=0 always gives exact 0");
+      require(heightBlendWeight(hA, hB, 1.f) == 1.f, "w=1 always gives exact 1");
+      for(float w : {0.1f, 0.25f, 0.5f, 0.75f, 0.9f}) {
+        const float fwd = heightBlendWeight(hA, hB, w);
+        const float rev = heightBlendWeight(hB, hA, 1.f - w);
+        require(std::abs((fwd + rev) - 1.f) < 1e-5f, "heightBlendWeight exact symmetry");
+        }
+      }
+    }
+  require(heightBlendWeight(0.2f, 0.9f, 0.5f) > 0.95f, "raised B dominates at w=0.5");
+  require(heightBlendWeight(0.9f, 0.2f, 0.5f) < 0.05f, "raised A dominates at w=0.5");
+  require(std::abs(heightBlendWeight(0.5f, 0.5f, 0.5f) - 0.5f) < 1e-5f, "equal heights give 0.5 at w=0.5");
+
+  // 5. 3D seam grid packing & nearestSeam query (symmetric, asymmetric, negative wrap, 3D Y isolation, tie-break)
+  const auto emptyGrid = packSeamGrid({});
+  require(!nearestSeam(emptyGrid, Vec3(0, 0, 0), 1u, Class::Ground).found, "empty grid returns not found");
+
+  std::vector<SeamSeg> segs;
+  // Symmetric Ground(mat 1, bucket 10) <-> Rock(mat 2, bucket 20) along X=[-200..200], Y=100, Z=0
+  segs.push_back({-200.f, 100.f, 0.f, 200.f, 100.f, 0.f, 10u, 20u, 1u, 2u, Class::Ground, Class::Rock});
+  // Asymmetric Ground(mat 1, bucket 10) <-> Path(mat 3, bucket 30) along negative coords X=[-12500..-12100], Y=0, Z=-8000
+  segs.push_back({-12500.f, 0.f, -8000.f, -12100.f, 0.f, -8000.f, 10u, 30u, 1u, 3u, Class::Ground, Class::Path});
+  // Triple junction at (500, 0, 500): Path(mat 3) touches both Ground(mat 4) and Rock(mat 2)
+  segs.push_back({500.f, 0.f, 500.f, 700.f, 0.f, 500.f, 30u, 40u, 3u, 4u, Class::Path, Class::Ground});
+  segs.push_back({500.f, 0.f, 500.f, 500.f, 0.f, 700.f, 30u, 20u, 3u, 2u, Class::Path, Class::Rock});
+
+  const auto grid = packSeamGrid(segs);
+  // Query Ground side 40 cm from Ground<->Rock seam
+  const auto hG = nearestSeam(grid, Vec3(0.f, 100.f, 40.f), 1u, Class::Ground);
+  require(hG.found && hG.symmetric && hG.otherBucket == 20u && hG.otherCls == Class::Rock &&
+          std::abs(hG.distCm - 40.f) < 0.01f, "Ground finds symmetric Rock seam");
+  // Query Rock side 40 cm from Ground<->Rock seam
+  const auto hR = nearestSeam(grid, Vec3(0.f, 100.f, -40.f), 2u, Class::Rock);
+  require(hR.found && hR.symmetric && hR.otherBucket == 10u && hR.otherCls == Class::Ground &&
+          std::abs(hR.distCm - 40.f) < 0.01f, "Rock finds symmetric Ground seam");
+  // 3D Y isolation: 5 m above the seam (same XZ!) must NOT match within 160 cm
+  const auto hAbove = nearestSeam(grid, Vec3(0.f, 600.f, 0.f), 1u, Class::Ground);
+  require(!hAbove.found, "3D Y separation prevents cliff/bridge bleed");
+  // Negative-coordinate asymmetric Path <-> Ground seam: Path finds Ground, Ground skips Path
+  const auto hPath = nearestSeam(grid, Vec3(-12300.f, 0.f, -7965.f), 3u, Class::Path);
+  require(hPath.found && !hPath.symmetric && hPath.otherBucket == 10u && hPath.otherCls == Class::Ground &&
+          std::abs(hPath.distCm - 35.f) < 0.01f, "Path finds asymmetric Ground seam in negative coords");
+  const auto hGroundSkip = nearestSeam(grid, Vec3(-12300.f, 0.f, -8035.f), 1u, Class::Ground);
+  require(!hGroundSkip.found, "Ground skips asymmetric Path seam");
+  // Deterministic triple-junction tie-break (prefers smaller matKey = 2 over 4 at equal dist=0)
+  const auto hTriple = nearestSeam(grid, Vec3(500.f, 0.f, 500.f), 3u, Class::Path);
+  require(hTriple.found && hTriple.otherMatKey == 2u && hTriple.otherBucket == 20u,
+          "triple-junction tie-break is deterministic");
+  }
+
 int main() {
   try {
     jitterSequence();
@@ -1214,6 +1327,7 @@ int main() {
     volumetricCloudsMath();
     waterShoreMath();
     motionBlurMath();
+    landscapeBlendMath();
     std::cout << "{\"test\":\"taa\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }

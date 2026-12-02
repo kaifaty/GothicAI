@@ -677,6 +677,9 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
       bx.treeHiZCount = uint32_t(bounds.size());
       treeBounds.insert(treeBounds.end(),bounds.begin(),bounds.end());
       }
+    if(i.staticMesh!=nullptr && i.mat.landscapeMeta!=0u && i.mat.isSolid() &&
+       (bx.flags & (BK_MORPH|BK_ANTITILE|BK_PROJECTION|BK_FRINGE|BK_PARALLAX|BK_HAIR|BK_EYE|BK_SSS|BK_FOLIAGE|BK_WINDOW))==0)
+      bx.landscapeMeta = i.mat.landscapeMeta;
     bucket.push_back(bx);
     }
 

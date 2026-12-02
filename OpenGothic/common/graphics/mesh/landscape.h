@@ -8,18 +8,22 @@
 #include "graphics/mesh/submesh/staticmesh.h"
 
 class PackedMesh;
+class LandscapeSeamField;
+struct ChunkId;
 
 class Landscape final {
   public:
-    Landscape(VisualObjects& visual, const PackedMesh& wmesh);
-    Landscape(VisualObjects& visual, const PackedMesh& wmesh, LandscapePages& pages, const Tempest::Vec3& texturePosition);
+    Landscape(VisualObjects& visual, const PackedMesh& wmesh, LandscapeSeamField* seams = nullptr);
+    Landscape(VisualObjects& visual, const PackedMesh& wmesh, LandscapePages& pages, const Tempest::Vec3& texturePosition,
+              LandscapeSeamField* seams = nullptr, const ChunkId* chunkId = nullptr);
     ~Landscape();
 
     void setVisible(bool visible);
     size_t levelRecordCount() const { return levelRecords; }
 
   private:
-    void init(const PackedMesh& packed, bool wholeWorld, const Tempest::Vec3* texturePosition = nullptr);
+    void init(const PackedMesh& packed, bool wholeWorld, const Tempest::Vec3* texturePosition = nullptr,
+              LandscapeSeamField* seams = nullptr, const ChunkId* chunkId = nullptr);
     using Item = VisualObjects::Item;
 
     struct Block {
