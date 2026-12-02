@@ -259,11 +259,11 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
   const float arDraw = ar!=nullptr ? ar->draw() : 0.f;
   bd.draw   = std::max(0.f,arDraw - (arStage==Archer::Drawing || arStage==Archer::Held ?
                                      npc.manualAimShake().z/std::max(bd.span,1.f) : 0.f));
-  bd.arrow  = !ammunition.view.isEmpty() && ammunition.bone=="ZS_RIGHTHAND";
+  bd.arrow  = !ammunition.isEmpty() && ammunition.bone=="ZS_RIGHTHAND";
   bd.cant   = npc.aimCant();
   bd.kick   = ar!=nullptr ? ar->releaseKick() : 0.f;
   bd.settle = ar!=nullptr ? ar->releaseSettle() : 0.f;
-  if(auto p = bow.view.protoMesh()) {
+  if(auto p = bow.view ? bow.view->protoMesh() : nullptr) {
     bool high = false, straight = false;
     for(auto& m:p->morph) {
       if(m.name==BowHeld) {
@@ -319,19 +319,23 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
   const float string = pose.bowDrawIk().string();
   const float held   = pose.bowDrawIk().aligned();
   if(string>=0.f) {
-    bow.view.view().setMMShape(BowHeld,0,0,0,string*(1.f-held));
-    bow.view.view().setMMShape(BowDraw::StringDrawn,0,0,0,string*held);
+    if(bow.view) {
+      bow.view->view().setMMShape(BowHeld,0,0,0,string*(1.f-held));
+      bow.view->view().setMMShape(BowDraw::StringDrawn,0,0,0,string*held);
+      }
     stringByHand = true;
     }
   else if(stringByHand) {
     // let go: the string goes (the shot: it trembles at once, the animation's release is late), else the
     // animation's morphs from here
-    bow.view.view().startMMAnim(BowHeld,0,0);
-    bow.view.view().startMMAnim(BowDraw::StringDrawn,0,0);
-    if(pose.bowDrawIk().loosed()) {
-      // as hard as the shot: a heavy bow drawn fully rings, a light one drawn short less
-      bow.view.view().startMMAnim(held>0.5f ? BowDraw::StringLoose : BowLoose,BowDraw::looseIntensity(bd.kick),uint64_t(-1));
-      looseAt = npc.world().tickCount();
+    if(bow.view) {
+      bow.view->view().startMMAnim(BowHeld,0,0);
+      bow.view->view().startMMAnim(BowDraw::StringDrawn,0,0);
+      if(pose.bowDrawIk().loosed()) {
+        // as hard as the shot: a heavy bow drawn fully rings, a light one drawn short less
+        bow.view->view().startMMAnim(held>0.5f ? BowDraw::StringLoose : BowLoose,BowDraw::looseIntensity(bd.kick),uint64_t(-1));
+        looseAt = npc.world().tickCount();
+        }
       }
     stringByHand = false;
     }
@@ -471,7 +475,7 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
 
 float MdlVisual::bowSpan() const {
   // how far the string goes from rest to held drawn: the string's middle moves the most
-  if(auto p = bow.view.protoMesh())
+  if(auto p = bow.view ? bow.view->protoMesh() : nullptr)
     for(auto& m:p->morph)
       if(m.name==BowHeld)
         return m.peak;
@@ -494,7 +498,10 @@ bool MdlVisual::arrowRay(Vec3& p, Vec3& d) const {
   }
 
 bool MdlVisual::aimAttachmentBounds(bool ammo, Matrix4x4& matrix, Vec3 (&bounds)[2]) const {
-  const auto& mesh = ammo ? ammunition.view.view() : bow.view.view();
+  const auto* itemView = ammo ? ammunition.view.get() : bow.view.get();
+  if(itemView==nullptr)
+    return false;
+  const auto& mesh = itemView->view();
   const auto* proto = mesh.protoMesh();
   if(mesh.isEmpty() || proto==nullptr)
     return false;

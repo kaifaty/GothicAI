@@ -75,6 +75,12 @@ bool Npc::addSpellImpulse(const Vec3& impulseNs, bool reaction, Npc* culprit) {
   return true;
   }
 
+Npc::RagdollRuntimeState& Npc::ensureRagdollState() {
+  if(!ragdollState)
+    ragdollState = std::make_unique<RagdollRuntimeState>();
+  return *ragdollState;
+  }
+
 void Npc::suspendRagdoll() {
   // Removed/invalid NPCs can survive until world unload and still receive a
   // transform update at deadPoint. Keep that update out of shadow physics.
@@ -84,12 +90,12 @@ void Npc::suspendRagdoll() {
   pendingSpellImpulse = {};
   spellImpulseCulprit.reset();
   living.reset();
-  arrowImpacts.clear();
+  clearArrowImpacts();
   ragdollHasLastPosition = false;
   ragdollLastVelocity = {};
   const bool hadBody = ragdoll!=nullptr;
   if(hadBody)
-    ragdollDormant = ragdoll->state();
+    ensureRagdollState().dormant = ragdoll->state();
   releaseRagdoll(false);
   if(hadBody)
     physic.setEnable(false);
@@ -120,11 +126,11 @@ bool Npc::createRagdoll() {
                                           visual.pose().boneCount(),visual.transform(),velocity);
   if(!body || !body->valid())
     return false;
-  if(ragdollDormant && !body->restore(*ragdollDormant)) {
-    ragdollDormant.reset();
+  if(hasRagdollDormant() && !body->restore(*ragdollState->dormant)) {
+    clearRagdollDormant();
     return false;
     }
-  ragdollDormant.reset();
+  clearRagdollDormant();
   ragdoll = std::move(body);
   ragdoll->setNpc(this);
   if(const auto culprit = spellImpulseCulprit.lock())
@@ -154,7 +160,8 @@ void Npc::releaseRagdoll(bool blend) {
       Log::i("[ragdoll] released actor=",displayName()," hero=",isPlayer()," parts=",ragdoll->partCount()," dead=",isDead());
   visual.pose().clearRagdollPose(blend,owner.tickCount());
   ragdoll.reset();
-  ragdollPose.clear();
+  if(ragdollState)
+    ragdollState->ragdollPose.clear();
   if(hadBody && hnpc)
     physic.setEnable(!isDead());
   }
@@ -235,11 +242,12 @@ bool Npc::recoverRagdoll(bool force) {
     }
   setViewPosition(at);
   physic.setPosition(at);
-  ragdollObjectMatrix.identity();
-  ragdollObjectMatrix.translate(x,y,z);
-  ragdollObjectMatrix.rotateOY(90-angle);
-  ragdollObjectMatrix.scale(sz[0],sz[1],sz[2]);
-  visual.setObjMatrix(ragdollObjectMatrix,false);
+  auto& objMat = ensureRagdollState().objectMatrix;
+  objMat.identity();
+  objMat.translate(x,y,z);
+  objMat.rotateOY(90-angle);
+  objMat.scale(sz[0],sz[1],sz[2]);
+  visual.setObjMatrix(objMat,false);
   visual.pose().gazeIk().clear();
   visual.pose().stopAllAnim();
   if(visual.startAnimAndGet(*this,wounded,calcAniComb(),meleeKnockdown ? BS_LIE : BS_UNCONSCIOUS)==nullptr) {
@@ -249,7 +257,7 @@ bool Npc::recoverRagdoll(bool force) {
   finishRagdollBrace("getup");
   // Do not interpolate a world-space corpse pose across the whole ravine.
   releaseRagdoll(!returnToAnchor);
-  ragdollDormant.reset();
+  clearRagdollDormant();
   if(!returnToAnchor)
     ragdollQuestReturn.armed = false;
   ragdollRecovering = true;
@@ -338,7 +346,7 @@ bool Npc::recoverSpellThrow() {
   setViewPosition(at);
   physic.setPosition(at);
   living.reset();
-  arrowImpacts.clear();
+  clearArrowImpacts();
   mvAlgo.takeRagdollControl();
   ragdollHasLastPosition = false;
   ragdollLastVelocity = {};
@@ -369,8 +377,8 @@ void Npc::prepareRagdollAndLiving() {
   }
 
 void Npc::prepareRagdollImpl() {
-  if(simTier()==NpcSimTier::Simplified && !ragdoll && !ragdollDormant && !isDown() && !isInAir() &&
-     !ragdollQuestReturn.armed && !ragdollQuestSpellThrow && arrowImpacts.empty() && !meleeKnockdown)
+  if(simTier()==NpcSimTier::Simplified && !ragdoll && !hasRagdollDormant() && !isDown() && !isInAir() &&
+     !ragdollQuestReturn.armed && !ragdollQuestSpellThrow && !hasArrowImpacts() && !meleeKnockdown)
     return;
   if(!isDown() || !Settings::physicsFlags().spellPhysics)
     pendingSpellImpulse = {};
@@ -379,7 +387,7 @@ void Npc::prepareRagdollImpl() {
   if(!Settings::physicsFlags().arrowSticking)
     visual.clearStuckArrows();
   if(!Settings::physicsFlags().arrowPhysics)
-    arrowImpacts.clear();
+    clearArrowImpacts();
   if(!ragdollQuestSpellThrow && !ragdoll && !isDown() &&
      ragdollQuestReturn.armed && ragdollQuestReturn.hazards!=0) {
     if(!needsRagdollQuestReturn()) {
@@ -401,13 +409,13 @@ void Npc::prepareRagdollImpl() {
   const bool enabled = Settings::physicsFlags().ragdoll;
   if(!enabled) {
     if(isDown())
-      arrowImpacts.clear();
+      clearArrowImpacts();
     if(ragdollHasLastPosition) {
       ragdollHasLastPosition = false;
       ragdollLastVelocity = {};
       }
     if(ragdoll) {
-      ragdollDormant = ragdoll->state();
+      ensureRagdollState().dormant = ragdoll->state();
       // Legacy fall alignment expects the actor origin at the floor. Rebase while
       // the overlay still holds the shown world pose, keeping the dormant body fixed.
       const auto pelvis = ragdoll->pelvisTransform();
@@ -424,9 +432,9 @@ void Npc::prepareRagdollImpl() {
       durtyTranform = TR_Pos|TR_Rot|TR_Scale;
       }
     if(!isDown()) {
-      if(ragdollDormant)
+      if(hasRagdollDormant())
         physic.setEnable(true);
-      ragdollDormant.reset();
+      clearRagdollDormant();
       ragdollLegacyDown = false;
       ragdollRecovering = false;
       }
@@ -434,7 +442,7 @@ void Npc::prepareRagdollImpl() {
     }
   if(!isDown()) {
     ragdollLegacyDown = false;
-    ragdollDormant.reset();
+    clearRagdollDormant();
     if(ragdoll)
       recoverRagdoll();
     else {
@@ -457,16 +465,16 @@ void Npc::prepareRagdollImpl() {
     ragdollHasLastPosition = true;
     return;
     }
-  if(ragdoll || ragdollLegacyDown || (ragdollRecovering && !ragdollDormant)) {
+  if(ragdoll || ragdollLegacyDown || (ragdollRecovering && !hasRagdollDormant())) {
     if(ragdoll)
       dispatchArrowPhysics(*ragdoll);
     else
-      arrowImpacts.clear();
+      clearArrowImpacts();
     return;
     }
   if(!createRagdoll()) {
     ragdollLegacyDown = true;
-    arrowImpacts.clear();
+    clearArrowImpacts();
     Log::e("ragdoll: unsupported skeleton or body state for ",displayName());
     }
   }
@@ -483,7 +491,7 @@ void Npc::prepareLivingBodyImpl() {
   const auto benchMode = meleeBenchMode();
   const bool benchRig = benchMode==MeleeBenchMode::Full || benchMode==MeleeBenchMode::Chain || benchMode==MeleeBenchMode::Blade;
   if(!benchRig && simTier()==NpcSimTier::Simplified && !living && !spellFrozen() && !livingWasFrozen &&
-     arrowImpacts.empty() && !isMeleeFighter() && !SimHooks::navDemosFullSimulation(*this))
+     !hasArrowImpacts() && !isMeleeFighter() && !SimHooks::navDemosFullSimulation(*this))
     return;
   if(currentInteract!=nullptr)
     livingWasInteracting = true;
@@ -507,7 +515,7 @@ void Npc::prepareLivingBodyImpl() {
     livingRetryTick = 0;
     livingNeedsRebuild = false;
     livingWasFrozen = frozen;
-    arrowImpacts.clear();
+    clearArrowImpacts();
     }
   const auto* hero = owner.player();
   // Fighters and population actors retain the same rig as actors near the hero.
@@ -518,11 +526,11 @@ void Npc::prepareLivingBodyImpl() {
     living.reset();
     livingRetryTick = 0;
     livingNeedsRebuild = false;
-    arrowImpacts.clear();
+    clearArrowImpacts();
     return;
     }
   if(frozen)
-    arrowImpacts.clear();
+    clearArrowImpacts();
   if(livingNeedsRebuild || (!benchRig && living && !living->isKinematic() &&
                             !Settings::physicsFlags().arrowPhysics && !Settings::physicsFlags().meleeReactions)) {
     living.reset();
@@ -534,13 +542,13 @@ void Npc::prepareLivingBodyImpl() {
     return;
     }
   if(owner.tickCount()<livingRetryTick) {
-    arrowImpacts.clear();
+    clearArrowImpacts();
     return;
     }
   const auto* skeleton = visual.visualSkeleton();
   if(skeleton==nullptr || !visual.hitZoneShape().isValid()) {
     if(benchRig) throw std::runtime_error("Melee benchmark requires a skeleton with fitted HitZones");
-    arrowImpacts.clear();
+    clearArrowImpacts();
     return;
     }
   // Only birth needs a forced solve. Subsequent targets come from the normal
@@ -564,7 +572,7 @@ void Npc::prepareLivingBodyImpl() {
   if(living && !frozen)
     dispatchArrowPhysics(*living);
   else
-    arrowImpacts.clear();
+    clearArrowImpacts();
   }
 
 bool Npc::stickArrow(ItemView&& arrow, size_t bone, const Matrix4x4& worldMatrix,
@@ -610,39 +618,46 @@ void Npc::queueArrowPhysics(const Bullet& bullet) {
   const float momentum = std::clamp(0.08f*speed*10.f,0.2f,12.f);
   const float strength = std::clamp(momentum/8.f,0.1f,1.f);
   const Vec3 impulse = direction*(momentum/speed);
-  arrowImpacts.push_back({bone,point,impulse,strength,
-                           bullet.origin()!=nullptr ? bullet.origin()->handlePtr() : std::weak_ptr<NpcRecord>()});
-  arrowPhysics.bone = bone;
-  arrowPhysics.point = point;
-  arrowPhysics.impulseNs = impulse;
-  arrowPhysics.strength = strength;
-  ++arrowPhysics.hits;
+  auto& rs = ensureRagdollState();
+  rs.arrowImpacts.push_back({bone,point,impulse,strength,
+                             bullet.origin()!=nullptr ? bullet.origin()->handlePtr() : std::weak_ptr<NpcRecord>()});
+  rs.arrowPhysics.bone = bone;
+  rs.arrowPhysics.point = point;
+  rs.arrowPhysics.impulseNs = impulse;
+  rs.arrowPhysics.strength = strength;
+  ++rs.arrowPhysics.hits;
   }
 
 void Npc::dispatchArrowPhysics(Ragdoll& body) {
-  for(const auto& hit:arrowImpacts) {
+  if(!ragdollState || ragdollState->arrowImpacts.empty())
+    return;
+  auto& rs = *ragdollState;
+  for(const auto& hit:rs.arrowImpacts) {
     const auto culprit = hit.culprit.lock();
     if(body.queueHit(hit.bone,hit.point,hit.impulseNs,hit.strength,owner.rules().findNpc(culprit.get()),
                      hit.stiffness)) {
-      auto& probe = hit.melee ? meleeReaction : arrowPhysics;
+      auto& probe = hit.melee ? rs.meleeReaction : rs.arrowPhysics;
       ++probe.applied;
       if(&body==ragdoll.get())
         ++probe.corpseImpulses;
       }
     }
-  arrowImpacts.clear();
+  rs.arrowImpacts.clear();
   }
 
 void Npc::syncRagdoll() {
+  if(!ragdoll)
+    return;
+  auto& rs = ensureRagdollState();
   const bool hasPose=[&] { FrameProfile::Scope timing(FrameProfile::Zone::NativeExport,FrameProfile::watchedActor(this));
-    return ragdoll && ragdoll->getPose(ragdollPose); }();
+    return ragdoll->getPose(rs.ragdollPose); }();
   if(!hasPose)
     return;
-  ragdollObjectMatrix = ragdoll->rootTransform();
-  setViewPosition({ragdollObjectMatrix.at(3,0),ragdollObjectMatrix.at(3,1),ragdollObjectMatrix.at(3,2)});
+  rs.objectMatrix = ragdoll->rootTransform();
+  setViewPosition({rs.objectMatrix.at(3,0),rs.objectMatrix.at(3,1),rs.objectMatrix.at(3,2)});
   checkRagdollQuestHazard();
   physic.setPosition(position());
-  visual.pose().setRagdollPose(visual.visualSkeleton(),ragdollPose,ragdoll->poseIndices());
+  visual.pose().setRagdollPose(visual.visualSkeleton(),rs.ragdollPose,ragdoll->poseIndices());
   durtyTranform = TR_Pos|TR_Rot|TR_Scale;
   { FrameProfile::Scope timing(FrameProfile::Zone::ForcedSyncAnimation,FrameProfile::watchedActor(this)); updateAnimation(0,true); }
   }

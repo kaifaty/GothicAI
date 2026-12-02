@@ -578,7 +578,7 @@ void Npc::onNoHealth(bool death, HitSound sndMask) {
     ragdollQuestReturn.armed = !death && !isPlayer() && isHuman() &&
         Settings::physicsFlags().questGuard && ragdollQuestReturn.hasAnchor;
     ragdollQuestReturn.hazards = ragdollQuestReturn.armed ? hazards : 0;
-    ragdollDormant.reset();
+    clearRagdollDormant();
     }
   ragdollLegacyDown = false;
   ragdollRecovering = false;

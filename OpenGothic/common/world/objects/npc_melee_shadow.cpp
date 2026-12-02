@@ -605,23 +605,31 @@ bool Npc::wantsMeleeShadowBody() const {
   return true;
   }
 
+Npc::MeleeShadowState& Npc::ensureMeleeShadowState() {
+  if(!meleeShadowState)
+    meleeShadowState = std::make_unique<MeleeShadowState>();
+  return *meleeShadowState;
+  }
+
 void Npc::prepareMeleeShadowBody() {
   if(wantsMeleeShadowBody())
     poseMeleeShadowBody();
   }
 
 bool Npc::meleeShadowPoseCurrent(uint32_t& scale, uint64_t& shape) const {
-  const auto& cached = meleeShadowPose;
   const auto& pose = visual.pose();
   const auto& matrix = visual.transform();
   // The scale exactly as MdlVisual::hitZonesPosed computes it.
   scale = std::bit_cast<uint32_t>(Vec3(matrix.at(0,0),matrix.at(0,1),matrix.at(0,2)).length());
   shape = visual.hitZoneShape().revision();
+  if(!meleeShadowState)
+    return false;
+  const auto& cached = meleeShadowState->pose;
   return cached.pose==&pose && cached.bones==pose.revision() && cached.shape==shape && cached.scale==scale;
   }
 
 void Npc::poseMeleeShadowBody() {
-  auto& cached = meleeShadowPose;
+  auto& cached = ensureMeleeShadowState().pose;
   const auto& pose = visual.pose();
   uint32_t scale = 0;
   uint64_t shape = 0;
@@ -691,9 +699,10 @@ void Npc::updateMeleeShadow() {
   // Usually posed already by the parallel animation pass; reposed here when
   // that pass skipped this NPC or something moved its bones since.
   poseMeleeShadowBody();
-  const auto& zones = meleeShadowPose.zones;
-  owner.physic()->updateShadowBody(this,meleeShadowPose.body,&meleeShadowPose.slot);
-  meleeShadowPose.published = meleeShadowPose.body.serial;
+  auto& cachedPose = ensureMeleeShadowState().pose;
+  const auto& zones = cachedPose.zones;
+  owner.physic()->updateShadowBody(this,cachedPose.body,&cachedPose.slot);
+  cachedPose.published = cachedPose.body.serial;
   meleeShadowBody = true;
   checkMeleeShadowBody(*this,owner);
   if(Bench::bodyTracing() && isHuman() && currentTarget!=nullptr && owner.npcId(currentTarget)!=uint32_t(-1)) {
@@ -815,7 +824,7 @@ void Npc::updateMeleeShadow() {
                                     Vec3(std::cos(rotationRad()),0,std::sin(rotationRad())),weapon);
   if(GameHost::inst().doMeleeBladeDraw()) {
     const double now = double(owner.tickCount());
-    meleeShadowDrawPose   = blade;
+    ensureMeleeShadowState().drawPose = blade;
     meleeShadowDrawActive = now>=activeBegin && now<activeEnd;
     }
   }
@@ -1089,31 +1098,34 @@ void Npc::meleeHitStop(Npc& target, const MeleeBladeContact& hit, float multipli
   }
 
 void Npc::noteMeleeShadowMarks(const std::vector<MeleeBladeContact>& contacts) {
-  if(!GameHost::inst().doMeleeBladeDraw())
+  if(!GameHost::inst().doMeleeBladeDraw() || contacts.empty())
     return;
+  auto& marks = ensureMeleeShadowState().marks;
   const uint64_t now = owner.tickCount();
   for(const auto& hit:contacts) {
     std::string label = hit.world ? std::string("world") : std::string(HitZones::name(HitZones::Zone(hit.zone)));
     if(!hit.world)
       label += " " + std::to_string(int(hit.speedCmS)) + "cm/s";
-    meleeShadowMarks.push_back({hit.point,now,hit.world,std::move(label)});
+    marks.push_back({hit.point,now,hit.world,std::move(label)});
     }
   constexpr size_t maxMarks = 16;
-  if(meleeShadowMarks.size()>maxMarks)
-    meleeShadowMarks.erase(meleeShadowMarks.begin(),meleeShadowMarks.end()-maxMarks);
+  if(marks.size()>maxMarks)
+    marks.erase(marks.begin(),marks.end()-maxMarks);
   }
 
 void Npc::drawMeleeShadow(DbgPainter& p, uint64_t now) const {
+  if(!meleeShadowState)
+    return;
   constexpr uint64_t markLifetime = 3000;
   if(meleeShadow && meleeShadow->window) {
     // Yellow while the blade can hit, grey before and after the active window.
     p.setPen(meleeShadowDrawActive ? Tempest::Color(1,1,0) : Tempest::Color(0.6f,0.6f,0.6f));
-    for(const auto& segment:meleeShadowDrawPose) {
+    for(const auto& segment:meleeShadowState->drawPose) {
       p.drawLine(segment.from,segment.to);
       p.drawPoint(segment.to,3);
       }
     }
-  for(const auto& mark:meleeShadowMarks) {
+  for(const auto& mark:meleeShadowState->marks) {
     if(now>mark.time+markLifetime)
       continue;
     // Red: a body part was hit; blue: the world stopped the swing.
@@ -1130,7 +1142,8 @@ void Npc::clearMeleeShadow() {
   if(meleeShadowBody && owner.physic()!=nullptr) {
     owner.physic()->removeShadowBody(this);
     meleeShadowBody = false;
-    meleeShadowPose.published = 0;
+    if(meleeShadowState)
+      meleeShadowState->pose.published = 0;
     }
   }
 
@@ -1140,7 +1153,8 @@ void Npc::finishMeleeShadowSwing(bool remove, bool discard) {
   auto& shadow = *meleeShadow;
   auto contacts = owner.physic()->takeShadowBladeContacts(this);
   noteMeleeShadowMarks(contacts);
-  meleeShadowDrawPose.clear();
+  if(meleeShadowState)
+    meleeShadowState->drawPose.clear();
   meleeShadowDrawActive = false;
   for(const auto& hit:contacts)
     shadow.contacts.push_back({hit,meleeShadowWho(hit.npc),meleeShadowBone(hit)});

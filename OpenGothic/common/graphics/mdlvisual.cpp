@@ -272,10 +272,20 @@ const Matrix4x4& MdlVisual::renderedBone(size_t bone) const {
   return skInst->bone(bone);
   }
 
+MdlVisual::GroomRigState& MdlVisual::ensureGroomRig() {
+  if(!groomRig)
+    groomRig = std::make_unique<GroomRigState>();
+  return *groomRig;
+  }
+
+const std::vector<Tempest::Matrix4x4>* MdlVisual::bodySkin() const {
+  return (bodyRig!=nullptr && groomRig) ? &groomRig->rigPalette : nullptr;
+  }
+
 const Matrix4x4* MdlVisual::skinPalette(size_t& count) const {
-  if(bodyRig!=nullptr) {
-    count = rigPalette.size();
-    return rigPalette.data();
+  if(bodyRig!=nullptr && groomRig) {
+    count = groomRig->rigPalette.size();
+    return groomRig->rigPalette.data();
     }
   count = skInst->boneCount();
   return renderedPose.empty() ? skInst->transform() : renderedPose.data();
@@ -309,10 +319,18 @@ bool MdlVisual::bindBodyRig() {
       Log::e("render rig ",rig->name(),": body \"",proto->fname,"\" ",why);
     rig = nullptr;
     }
-  if(bodyRig!=rig)
-    rigGait = rigGaitNow = RenderRig::Gait();
+  if(rig!=nullptr) {
+    auto& gr = ensureGroomRig();
+    if(bodyRig!=rig)
+      gr.rigGait = gr.rigGaitNow = RenderRig::Gait();
+    gr.rigPalette.resize(rig->bones());
+    }
+  else if(groomRig) {
+    if(bodyRig!=rig)
+      groomRig->rigGait = groomRig->rigGaitNow = RenderRig::Gait();
+    groomRig->rigPalette.clear();
+    }
   bodyRig = rig;
-  rigPalette.resize(rig!=nullptr ? rig->bones() : 0);
   view.setSkeleton(rig!=nullptr ? &rig->skeleton() : skeleton);
   if(bodyRig==was)
     return false;
@@ -350,26 +368,27 @@ void MdlVisual::pushBodyPose() {
     view.setPose(pos,source);
     return;
     }
+  auto& gr = *groomRig;
   // the legs' memory: every push of a frame is one step from what the last frame left (rigGait), so pushing twice
   // in a frame - the place first, the pose after - does not step twice
-  RenderRig::Gait gait = rigGait;
-  const bool solved = bodyRig->solve(source,skInst->boneCount(),rigPalette.data(),RenderRig::Hands{rigHold,std::max(rigWorld,skInst->reachIk().weight()),
+  RenderRig::Gait gait = gr.rigGait;
+  const bool solved = bodyRig->solve(source,skInst->boneCount(),gr.rigPalette.data(),RenderRig::Hands{rigHold,std::max(rigWorld,skInst->reachIk().weight()),
                                                                                        skInst->reachIk().openHandWeight(0),skInst->reachIk().openHandWeight(1)},
                                      &gait,rigStep);
   if(solved)
-    rigGaitNow = gait;
+    gr.rigGaitNow = gait;
   if(!solved) {
     // the Gothic pose is not there yet: the rig's bind pose where the body stands
     const auto& bind = bodyRig->skeleton().tr;
-    for(size_t i=0; i<rigPalette.size() && i<bind.size(); ++i)
-      rigPalette[i] = pos*bind[i];
+    for(size_t i=0; i<gr.rigPalette.size() && i<bind.size(); ++i)
+      gr.rigPalette[i] = pos*bind[i];
     }
-  view.setPose(pos,rigPalette.data());
+  view.setPose(pos,gr.rigPalette.data());
   }
 
 Matrix4x4 MdlVisual::attachMatrix(size_t node) const {
   Matrix4x4 m;
-  if(bodyRig!=nullptr && bodyRig->socket(node,rigPalette.data(),m))
+  if(bodyRig!=nullptr && groomRig && bodyRig->socket(node,groomRig->rigPalette.data(),m))
     return m;
   return renderedBone(node);
   }
@@ -457,15 +476,19 @@ void MdlVisual::setVisualBody(Npc& npc, MeshObjects::Mesh &&h, MeshObjects::Mesh
                                    ? Resources::loadCharacterHairAsset(instance, proto != nullptr ? proto->head.get() : nullptr)
                                    : nullptr;
   if(hairAsset!=nullptr && npc.world().view()!=nullptr) {
-    bind(groom,MeshObjects::Mesh(),headBone);
-    hairV2.view = npc.world().view()->addHair(hairAsset);
-    bind(hairV2,headBone);
-    hairV2.view.setAsGhost(hnpcFlagGhost);
+    auto& gr = ensureGroomRig();
+    bind(gr.groom,MeshObjects::Mesh(),headBone);
+    gr.hairV2.view = npc.world().view()->addHair(hairAsset);
+    bind(gr.hairV2,headBone);
+    gr.hairV2.view.setAsGhost(hnpcFlagGhost);
     } else {
-    hairV2.view.reset();
     const ProtoMesh* strands=!instance.empty() ? Resources::loadCharacterGroom(instance) : nullptr;
-    bind(groom,strands!=nullptr ? npc.world().addView(strands) : MeshObjects::Mesh(),headBone);
-    groom.view.setAsGhost(hnpcFlagGhost);
+    if(groomRig || strands!=nullptr) {
+      auto& gr = ensureGroomRig();
+      gr.hairV2.view.reset();
+      bind(gr.groom,strands!=nullptr ? npc.world().addView(strands) : MeshObjects::Mesh(),headBone);
+      gr.groom.view.setAsGhost(hnpcFlagGhost);
+      }
     }
   // a new view of the head: the face goes to it again (the anims go on)
   const auto* hm = headMesh();
@@ -636,7 +659,7 @@ void MdlVisual::setAmmoItem(ItemView&& a, std::string_view bone) {
   }
 
 void MdlVisual::dropAmmo() {
-  ammunition.view = ItemView();
+  ammunition.view.reset();
   }
 
 void MdlVisual::setMagicWeapon(Effect&& spell, World& owner) {
@@ -745,8 +768,8 @@ bool MdlVisual::setFightMode(asset::MdsFightMode mode) {
   }
 
 void MdlVisual::dropWeapon(Npc& npc) {
-  ItemAttach* att  = &sword;
-  auto&       pose = *skInst;
+  auto* att  = &sword;
+  auto& pose = *skInst;
 
   if(fgtMode!=WeaponState::W1H && fgtMode!=WeaponState::W2H &&
      fgtMode!=WeaponState::Bow && fgtMode!=WeaponState::CBow)
@@ -771,7 +794,7 @@ void MdlVisual::dropWeapon(Npc& npc) {
   }
 
 void MdlVisual::dropShield(Npc& npc) {
-  ItemAttach* att  = &sword;
+  auto* att  = &sword;
   auto&       pose = *skInst;
 
   if(fgtMode!=WeaponState::W1H && fgtMode!=WeaponState::W2H)
@@ -875,8 +898,10 @@ void MdlVisual::setNpcEffect(World& owner, Npc& npc, std::string_view s, NpcFlag
     hnpcFlagGhost=nextGhost;
     view.setAsGhost(hnpcFlagGhost);
     head.view.setAsGhost(hnpcFlagGhost);
-    groom.view.setAsGhost(hnpcFlagGhost);
-    hairV2.view.setAsGhost(hnpcFlagGhost);
+    if(groomRig) {
+      groomRig->groom.view.setAsGhost(hnpcFlagGhost);
+      groomRig->hairV2.view.setAsGhost(hnpcFlagGhost);
+      }
     for(auto& i:attach)
       i.view.setAsGhost(hnpcFlagGhost);
     }
@@ -939,10 +964,12 @@ float MdlVisual::setTextureOwner(const Vec3& position, bool spatial) {
   textureOwnerPosition=position;
   textureOwnerLast=position;
   float reach=view.setTextureOwner(position,spatial);
-  for(auto* slot:{&head,&groom})
-    reach=std::min(reach,slot->view.setTextureOwner(position,spatial));
+  reach=std::min(reach,head.view.setTextureOwner(position,spatial));
+  if(groomRig)
+    reach=std::min(reach,groomRig->groom.view.setTextureOwner(position,spatial));
   for(auto* slot:{&sword,&shield,&bow,&ammunition,&stateItm})
-    reach=std::min(reach,slot->view.setTextureOwner(position,spatial));
+    if(slot->view)
+      reach=std::min(reach,slot->view->setTextureOwner(position,spatial));
   for(auto& slot:item)
     reach=std::min(reach,slot.view.setTextureOwner(position,spatial));
   for(auto& slot:attach)
@@ -969,8 +996,10 @@ bool MdlVisual::minSkinnedVertex(float fatness,Vec3& point) const {
 void MdlVisual::setHeadRotation(float dx, float dz) {
   skInst->setHeadRotation(dx,dz);
   syncAttaches(head);
-  syncAttaches(groom);
-  syncAttaches(hairV2);
+  if(groomRig) {
+    syncAttaches(groomRig->groom);
+    syncAttaches(groomRig->hairV2);
+    }
   }
 
 Vec2 MdlVisual::headRotation() const {
@@ -1036,7 +1065,7 @@ bool MdlVisual::canPauseAnimation() const {
      isUsingTorch() || !stuckArrows.empty())
     return false;
   for(const auto* part:{&sword,&shield,&bow,&ammunition,&stateItm})
-    if(part->view.hasEffect())
+    if(part->view && part->view->hasEffect())
       return false;
   for(const auto& part:item)
     if(part.view.hasEffect())
@@ -1084,7 +1113,8 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
       }
     }
   for(auto* i:{&sword,&shield,&bow,&ammunition,&stateItm})
-    i->view.tick(dt);
+    if(i->view)
+      i->view->tick(dt);
   for(auto& i:item)
     i.view.tick(dt);
   // a stuck arrow's effect fades, the arrow stays
@@ -1106,8 +1136,8 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
     pose.bowDrawIk().setTrackMetrics(npc->isPlayer());
     pose.aimIk().setTrackMetrics(npc->isPlayer() || npc==Aim::probeNpc);
     pose.footIk().setCaptureAnkles(!npc->usesSimplifiedMovement());
-    if(!hairV2.view.isEmpty())
-      hairV2.view.setWaterImmersion(npc->isDive() ? 1.f : (npc->isSwim() ? 0.9f : 0.f));
+    if(groomRig && !groomRig->hairV2.view.isEmpty())
+      groomRig->hairV2.view.setWaterImmersion(npc->isDive() ? 1.f : (npc->isSwim() ? 0.9f : 0.f));
     }
   const bool changed=[&] { FrameProfile::Scope timing(FrameProfile::Zone::PoseCpu,FrameProfile::watchedActor(npc));
     return pose.update(tickCount, force); }();
@@ -1124,8 +1154,8 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
   // the render rig's arms: one thing in both hands (a 2H weapon, a bow, a crossbow, a spell) - the left hand holds on
   // to the right as Gothic's does; at a mob (a ladder, a workbench) - the hands go onto Gothic's
   // the render rig's legs: this frame steps from what the last one left
-  if(bodyRig!=nullptr) {
-    rigGait = rigGaitNow;
+  if(bodyRig!=nullptr && groomRig) {
+    groomRig->rigGait = groomRig->rigGaitNow;
     rigStep = float(dt)/1000.f;
     }
   bool handsMoved = false;
@@ -1574,6 +1604,24 @@ void MdlVisual::bind(ItemAttach& slot, ItemView&& itm, std::string_view bone) {
   slot.bone   = bone;
   }
 
+void MdlVisual::bind(LazyItemAttach& slot, ItemView&& itm, std::string_view bone) {
+  slot.boneId = skeleton==nullptr ? size_t(-1) : skeleton->findNode(bone);
+  if(itm.isEmpty()) {
+    slot.view.reset();
+    } else {
+    if(!slot.view)
+      slot.view = std::make_unique<ItemView>(std::move(itm)); else
+      *slot.view = std::move(itm);
+    addTextureOwner(*slot.view);
+    }
+  slot.bone   = bone;
+  }
+
+void MdlVisual::bind(LazyItemAttach& slot, std::string_view bone) {
+  slot.boneId = skeleton==nullptr ? size_t(-1) : skeleton->findNode(bone);
+  slot.bone   = bone;
+  }
+
 void MdlVisual::bind(PfxAttach& slot, Effect&& itm, std::string_view bone) {
   slot.boneId = skeleton==nullptr ? size_t(-1) : skeleton->findNode(bone);
   slot.view   = std::move(itm);
@@ -1589,9 +1637,11 @@ void MdlVisual::bind(Attach<View>& slot, std::string_view bone) {
   }
 
 void MdlVisual::rebindAttaches(const Skeleton& to) {
-  for(auto i:{&head,&groom})
-    rebindAttaches(*i,to);
-  rebindAttaches(hairV2,to);
+  rebindAttaches(head,to);
+  if(groomRig) {
+    rebindAttaches(groomRig->groom,to);
+    rebindAttaches(groomRig->hairV2,to);
+    }
   for(auto i:{&sword,&bow,&ammunition,&stateItm})
     rebindAttaches(*i,to);
   for(auto& i:item)
@@ -1615,18 +1665,26 @@ void MdlVisual::rebindAttaches(Attach<View>& mesh, const Skeleton& to) {
     mesh.boneId = to.findNode(mesh.bone);
   }
 
+void MdlVisual::rebindAttaches(LazyItemAttach& mesh, const Skeleton& to) {
+  if(mesh.bone.empty())
+    mesh.boneId = size_t(-1); else
+    mesh.boneId = to.findNode(mesh.bone);
+  }
+
 void MdlVisual::syncAttaches() {
-  for(auto i:{&head,&groom})
-    syncAttaches(*i);
-  syncAttaches(hairV2);
-  if(!hairV2.view.isEmpty() && hairV2.view.hasGuides() && skeleton!=nullptr && skInst!=nullptr) {
-    const auto headMat = hairV2.boneId<skInst->boneCount() ? attachMatrix(hairV2.boneId) : pos;
-    HairCapsuleGpu caps[HairSimParamsGpu::MaxCapsules];
-    const uint32_t nCaps = HairPhysics::buildCapsules(
-        skeleton->skeletonProfile(),
-        [&](size_t id) { return id<skInst->boneCount() ? renderedBone(id) : pos; },
-        headMat, Tempest::Vec3(0.f, 2.f, 0.f), 0.f, 0.f, caps);
-    hairV2.view.setPhysicsCapsules(caps, nCaps);
+  syncAttaches(head);
+  if(groomRig) {
+    syncAttaches(groomRig->groom);
+    syncAttaches(groomRig->hairV2);
+    if(!groomRig->hairV2.view.isEmpty() && groomRig->hairV2.view.hasGuides() && skeleton!=nullptr && skInst!=nullptr) {
+      const auto headMat = groomRig->hairV2.boneId<skInst->boneCount() ? attachMatrix(groomRig->hairV2.boneId) : pos;
+      HairCapsuleGpu caps[HairSimParamsGpu::MaxCapsules];
+      const uint32_t nCaps = HairPhysics::buildCapsules(
+          skeleton->skeletonProfile(),
+          [&](size_t id) { return id<skInst->boneCount() ? renderedBone(id) : pos; },
+          headMat, Tempest::Vec3(0.f, 2.f, 0.f), 0.f, 0.f, caps);
+      groomRig->hairV2.view.setPhysicsCapsules(caps, nCaps);
+      }
     }
   // an item's effect goes with its mesh (graphics/itemview)
   for(auto i:{&sword,&shield,&bow,&ammunition,&stateItm})
@@ -1680,6 +1738,16 @@ void MdlVisual::syncAttaches(Attach<View>& att) {
   if(att.boneId<pose.boneCount())
     p = attachMatrix(att.boneId);
   att.view.setObjMatrix(p);
+  }
+
+void MdlVisual::syncAttaches(LazyItemAttach& att) {
+  if(!att.view || att.view->isEmpty())
+    return;
+  auto& pose = *skInst;
+  auto  p    = pos;
+  if(att.boneId<pose.boneCount())
+    p = attachMatrix(att.boneId);
+  att.view->setObjMatrix(p);
   }
 
 const Animation::Sequence* MdlVisual::startAnimItem(Npc &npc, std::string_view scheme, int state) {
@@ -2016,11 +2084,13 @@ void MdlVisual::updateFace(Npc& npc) {
       if(r==FaceRig::Result::Deformed) {
         head.view.setPartDeformation(fs.face.deformation(),fs.face.changed().first,fs.face.changed().second);
         head.view.setWrinkles(fs.face.wrinkleWeights());
-        hairV2.view.setSkinDeformation(fs.face.restPositions(),fs.face.logicalPositions());
+        if(groomRig)
+          groomRig->hairV2.view.setSkinDeformation(fs.face.restPositions(),fs.face.logicalPositions());
         } else {
         head.view.setDeformation({});
         head.view.setWrinkles({});
-        hairV2.view.clearSkinDeformation();
+        if(groomRig)
+          groomRig->hairV2.view.clearSkinDeformation();
         }
       fs.faceUploadUs = float(std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start).count());
       }
@@ -2038,13 +2108,19 @@ void MdlVisual::updateFace(Npc& npc) {
   }
 
 void MdlVisual::startMMAnim(Npc& npc, std::string_view anim, std::string_view bone) {
-  const std::pair<MeshObjects::Mesh*,std::string_view> mesh[] = {{&head.view,head.bone},{&sword.view.view(),sword.bone},
-    {&shield.view.view(),shield.bone},{&bow.view.view(),bow.bone},{&ammunition.view.view(),ammunition.bone},
-    {&stateItm.view.view(),stateItm.bone}};
+  auto* bowMesh = bow.view ? &bow.view->view() : nullptr;
+  const std::pair<MeshObjects::Mesh*,std::string_view> mesh[] = {
+    {&head.view,head.bone},
+    {sword.view ? &sword.view->view() : nullptr,sword.bone},
+    {shield.view ? &shield.view->view() : nullptr,shield.bone},
+    {bowMesh,bow.bone},
+    {ammunition.view ? &ammunition.view->view() : nullptr,ammunition.bone},
+    {stateItm.view ? &stateItm.view->view() : nullptr,stateItm.bone},
+    };
   for(auto& [view,at]:mesh) {
-    if(at!=bone && !bone.empty())
+    if(view==nullptr || (at!=bone && !bone.empty()))
       continue;
-    const bool isBow = view==&bow.view.view();
+    const bool isBow = view==bowMesh;
     // the string drawn by hand: the animation does not draw it; held by hand, the bow lets it go straight
     if(isBow && skInst->bowDrawIk().string()>=0.f)
       continue;

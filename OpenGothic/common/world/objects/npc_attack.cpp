@@ -237,7 +237,7 @@ bool Npc::implAttack(uint64_t dt, bool bodyOverride, FightAlgo::Action bodyActio
         mvAlgo.tick(dt,MoveAlgo::FaiMove);
         };
       if(!meleeParadeTiming)
-        meleeParadeTiming = MeleeParadeTiming{currentTarget,nullptr,0,now};
+        meleeParadeTiming = std::make_unique<MeleeParadeTiming>(MeleeParadeTiming{currentTarget,nullptr,0,now});
       const auto held = now-meleeParadeTiming->began;
       if(held>=1000) {
         skip("timeout");
@@ -273,7 +273,7 @@ bool Npc::implAttack(uint64_t dt, bool bodyOverride, FightAlgo::Action bodyActio
         const double u = (double(owner.rules().rand(1u<<24,this))+.5)/double(1u<<24);
         const double v = (double(owner.rules().rand(1u<<24,this))+.5)/double(1u<<24);
         const float error = MeleeParry::timingSigmaMs(talent)*float(std::sqrt(-2.*std::log(u))*std::cos(2.*M_PI*v));
-        meleeParadeTiming = MeleeParadeTiming{currentTarget,swing->sequence,swing->origin,began,swing->contact,error};
+        *meleeParadeTiming = MeleeParadeTiming{currentTarget,swing->sequence,swing->origin,began,swing->contact,error};
         if(Bench::bodyTracing()) {
           const auto start = MeleeParry::paradeStartMs(now,swing->contact,talent,error,meleeParryLeadMs());
           Bench::bodyEvent(*this,currentTarget,"parade_timed",now,
@@ -515,7 +515,7 @@ bool Npc::implAttack(uint64_t dt, bool bodyOverride, FightAlgo::Action bodyActio
           if(!move)
             move = back;
           if(move)
-            meleeAiDodgeTiming = MeleeAiDodgeTiming{currentTarget,nullptr,0,now,0,0,*move};
+            meleeAiDodgeTiming = std::make_unique<MeleeAiDodgeTiming>(MeleeAiDodgeTiming{currentTarget,nullptr,0,now,0,0,*move});
           }
         }
       // With no usable clip execute the original jump back below, including its price.

@@ -774,9 +774,15 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       float strength = 0;
       uint32_t hits = 0, applied = 0, corpseImpulses = 0;
       };
-    const ArrowPhysicsProbe& arrowPhysicsProbe() const { return arrowPhysics; }
+    const ArrowPhysicsProbe& arrowPhysicsProbe() const {
+      static const ArrowPhysicsProbe empty;
+      return ragdollState ? ragdollState->arrowPhysics : empty;
+      }
     // the last blade or fist blow handed to the living rig
-    const ArrowPhysicsProbe& meleeReactionProbe() const { return meleeReaction; }
+    const ArrowPhysicsProbe& meleeReactionProbe() const {
+      static const ArrowPhysicsProbe empty;
+      return ragdollState ? ragdollState->meleeReaction : empty;
+      }
     const Tempest::Matrix4x4& animationBone(size_t bone) const { return visual.pose().bone(bone); }
     const Tempest::Matrix4x4& renderedBone(size_t bone) const { return visual.renderedBone(bone); }
     using ArrowPinProbe = MdlVisual::ArrowPinProbe;
@@ -1219,12 +1225,16 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
 
     World&                         owner;
     // Debug trace cache only: neither serialized nor used by native AI/animation decisions.
-    std::string                    bodyTraceState, bodyTraceGate;
-    uint64_t                       bodyTraceSampleTime = 0;
+    struct BodyTraceDiagState final {
+      std::string              bodyTraceState, bodyTraceGate;
+      uint64_t                 bodyTraceSampleTime = 0;
+      uint64_t                 visibilityDiagnosticGeneration = 0, visibilityDiagnosticCount = 0;
+      std::array<uint64_t,2>   visibilityDiagnosticTime = {};
+      std::array<std::string,2> visibilityDiagnosticKey;
+      };
+    BodyTraceDiagState&            ensureBodyTraceDiag();
+    std::unique_ptr<BodyTraceDiagState> bodyTraceDiag;
     bool                           bodyTraceMovementActive = false;
-    uint64_t                       visibilityDiagnosticGeneration=0, visibilityDiagnosticCount=0;
-    std::array<uint64_t,2>          visibilityDiagnosticTime={};
-    std::array<std::string,2>       visibilityDiagnosticKey;
     // main props
     std::shared_ptr<NpcRecord>      hnpc={};
     uint32_t                       npcInstanceSymbol=uint32_t(-1);
@@ -1323,20 +1333,24 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       size_t                       slot  = size_t(-1); // in the published bodies, a hint
       uint64_t                     published = 0; // the serial this NPC published last; only it publishes its body
       };
-    MeleeShadowPose               meleeShadowPose;
-    bool          wantsMeleeShadowBody() const;
-    bool          meleeShadowPoseCurrent(uint32_t& scale, uint64_t& shape) const;
-    bool          meleeShadowSettled() const;
-    void          poseMeleeShadowBody();
     struct MeleeShadowMark final {
       Tempest::Vec3 point;
       uint64_t      time  = 0;
       bool          world = false;
       std::string   label;
       };
-    std::vector<MeleeBladeSegment> meleeShadowDrawPose;
+    struct MeleeShadowState final {
+      MeleeShadowPose                pose;
+      std::vector<MeleeBladeSegment> drawPose;
+      std::vector<MeleeShadowMark>   marks;
+      };
+    MeleeShadowState&              ensureMeleeShadowState();
+    std::unique_ptr<MeleeShadowState> meleeShadowState;
+    bool          wantsMeleeShadowBody() const;
+    bool          meleeShadowPoseCurrent(uint32_t& scale, uint64_t& shape) const;
+    bool          meleeShadowSettled() const;
+    void          poseMeleeShadowBody();
     bool                          meleeShadowDrawActive = false;
-    std::vector<MeleeShadowMark>  meleeShadowMarks;
     void          noteMeleeShadowMarks(const std::vector<MeleeBladeContact>& contacts);
     void syncMeleeShadowSwing();
     void cacheMeleeShadowWindows(const Animation::Sequence* sequence, float length, bool normalY) const;
@@ -1347,8 +1361,6 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void noteMeleeStep(const Tempest::Vec3& root, const Tempest::Vec3& offered, const Tempest::Vec3& moved, uint64_t dt);
     auto meleeStep(uint64_t dt) -> Tempest::Vec3;
     void clearMeleeShadow();
-    ArrowPhysicsProbe             arrowPhysics;
-    ArrowPhysicsProbe             meleeReaction;
     struct ArrowImpact {
       size_t bone;
       Tempest::Vec3 point, impulseNs;
@@ -1357,7 +1369,21 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       bool melee = false;
       float stiffness = 1.f;
       };
-    std::vector<ArrowImpact>       arrowImpacts;
+    struct RagdollRuntimeState final {
+      ArrowPhysicsProbe               arrowPhysics;
+      ArrowPhysicsProbe               meleeReaction;
+      std::vector<ArrowImpact>        arrowImpacts;
+      std::vector<Tempest::Matrix4x4> arrowPhysicalPose;
+      std::optional<Ragdoll::State>   dormant;
+      std::vector<Tempest::Matrix4x4> ragdollPose;
+      Tempest::Matrix4x4              objectMatrix;
+      };
+    RagdollRuntimeState&           ensureRagdollState();
+    bool                           hasRagdollDormant() const { return ragdollState && ragdollState->dormant.has_value(); }
+    bool                           hasArrowImpacts() const { return ragdollState && !ragdollState->arrowImpacts.empty(); }
+    void                           clearArrowImpacts() { if(ragdollState) ragdollState->arrowImpacts.clear(); }
+    void                           clearRagdollDormant() { if(ragdollState) ragdollState->dormant.reset(); }
+    std::unique_ptr<RagdollRuntimeState> ragdollState;
     Tempest::Vec3                  pendingSpellImpulse = {};
     std::weak_ptr<NpcRecord>     spellImpulseCulprit;
     BodyImpactWindow              bodyImpactWindow;
@@ -1366,11 +1392,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                          bodyImpactSpellFlight = false;
     void                          applyBodyImpact();
     void                          tickBodyImpact();
-    std::vector<Tempest::Matrix4x4> arrowPhysicalPose;
     std::unique_ptr<Ragdoll>       ragdoll;
-    std::optional<Ragdoll::State>  ragdollDormant;
-    std::vector<Tempest::Matrix4x4> ragdollPose;
-    Tempest::Matrix4x4             ragdollObjectMatrix;
     Tempest::Vec3                  ragdollLastPosition;
     Tempest::Vec3                  ragdollLastVelocity;
     uint64_t                      ragdollLastTick = 0;
@@ -1447,7 +1469,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       float errorMs = 0;
       MeleeDodge::Move move;
       };
-    std::optional<MeleeAiDodgeTiming> meleeAiDodgeTiming;
+    std::unique_ptr<MeleeAiDodgeTiming> meleeAiDodgeTiming;
     MeleeAi::DodgeStreak            meleeAiDodgeStreak;
     MeleeAi::SpecialSlot           meleeAiSpecialSlot; // held by an attacker of this NPC
     std::weak_ptr<NpcRecord>    meleeAiSpecialTarget;
@@ -1468,7 +1490,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       uint64_t                   origin = 0, began = 0, contact = 0;
       float                      errorMs = 0;
       };
-    std::optional<MeleeParadeTiming> meleeParadeTiming; // native AI only, transient
+    std::unique_ptr<MeleeParadeTiming> meleeParadeTiming; // native AI only, transient
     bool                          meleeKnockdown = false;
     bool                          meleeDownStrike = false; // the chop from above at one lying is playing
     bool                          meleeGetupForced = false;

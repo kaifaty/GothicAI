@@ -161,9 +161,9 @@ void Npc::setVisual(const Skeleton* v) {
   wakeSociety();
   if(visual.visualSkeleton()!=v) {
     living.reset();
-    arrowImpacts.clear();
+    clearArrowImpacts();
     releaseRagdoll(false);
-    ragdollDormant.reset();
+    clearRagdollDormant();
     ragdollRecovering = false;
     ragdollLegacyDown = false;
     ragdollHasLastPosition = false;
@@ -350,9 +350,9 @@ void Npc::setScale(float x, float y, float z) {
   if(sz[0]!=x || sz[1]!=y || sz[2]!=z) {
     wakeSociety();
     living.reset();
-    arrowImpacts.clear();
+    clearArrowImpacts();
     releaseRagdoll(false);
-    ragdollDormant.reset();
+    clearRagdollDormant();
     ragdollLegacyDown = false;
     ragdollHasLastPosition = false;
     ragdollLastVelocity = {};
@@ -764,8 +764,8 @@ Vec3 Npc::groundNormal() const {
   }
 
 Matrix4x4 Npc::mkPositionMatrix() const {
-  if(ragdoll)
-    return ragdollObjectMatrix;
+  if(ragdoll && ragdollState)
+    return ragdollState->objectMatrix;
   const auto ground = groundNormal();
   const bool align  = isAlignedToGround();
 
@@ -1063,8 +1063,11 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
     livingNeedsRebuild = !living->moveKinematic(visual.pose().transform(),visual.pose().boneCount(),visual.transform(),
                                               float(std::max<uint64_t>(dt,1))*0.001f);
   updateMeleeBenchBlade();
-  if(living && living->reactionWeight()>0.f && living->getPose(arrowPhysicalPose))
-    syncAtt |= visual.setPhysicalPose(arrowPhysicalPose,living->reactionBones(),living->reactionWeight());
+  if(living && living->reactionWeight()>0.f) {
+    auto& pose = ensureRagdollState().arrowPhysicalPose;
+    if(living->getPose(pose))
+      syncAtt |= visual.setPhysicalPose(pose,living->reactionBones(),living->reactionWeight());
+    }
   visual.endBodyPoseBatch(this);
   syncAtt |= visual.updateQuiver(*this,dt);
   if(syncAtt)

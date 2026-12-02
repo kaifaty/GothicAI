@@ -844,12 +844,13 @@ bool Npc::queueMeleeReaction(const Npc& other, const Vec3& at, const MeleeBladeC
   const Vec3  impulse  = d*(momentum*transfer);
   // twice the arrow's spring keeps up with the stumble's fast swing of the arms
   constexpr float stiffness = 2.f;
-  arrowImpacts.push_back({bone,at,impulse,strength,other.handlePtr(),true,stiffness});
-  meleeReaction.bone      = bone;
-  meleeReaction.point     = at;
-  meleeReaction.impulseNs = impulse;
-  meleeReaction.strength  = strength;
-  ++meleeReaction.hits;
+  auto& rs = ensureRagdollState();
+  rs.arrowImpacts.push_back({bone,at,impulse,strength,other.handlePtr(),true,stiffness});
+  rs.meleeReaction.bone      = bone;
+  rs.meleeReaction.point     = at;
+  rs.meleeReaction.impulseNs = impulse;
+  rs.meleeReaction.strength  = strength;
+  ++rs.meleeReaction.hits;
   if(Bench::isActive()) {
     const auto who = Bench::who(this);
     char buf[200];
