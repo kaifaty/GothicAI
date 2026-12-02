@@ -37,8 +37,8 @@ WayMatrix::WayMatrix(World &world, const asset::WayNet& dat)
   stk[1].reserve(256);
   }
 
-const WayHeights::Profile& WayMatrix::groundProfile(const Tempest::Vec3& from,const Tempest::Vec3& to,
-                                                   float stepHeight,float slopeCos) {
+const WayHeights::Profile* WayMatrix::tryGroundProfile(const Tempest::Vec3& from,const Tempest::Vec3& to,
+                                                       float stepHeight,float slopeCos,std::string* error) {
   if(heightCache==nullptr) {
     std::filesystem::path cacheRoot;
     if(!Resources::isStandaloneMode()) {
@@ -51,7 +51,15 @@ const WayHeights::Profile& WayMatrix::groundProfile(const Tempest::Vec3& from,co
        std::filesystem::path(world.name()).stem().string(),inputs.contentFingerprint,
        uint32_t(flags.cloth)|(uint32_t(flags.movableVobs)<<1)});
     }
-  return heightCache->profile(from,to,stepHeight,slopeCos,*world.physic());
+  return heightCache->tryProfile(from,to,stepHeight,slopeCos,*world.physic(),error);
+  }
+
+const WayHeights::Profile& WayMatrix::groundProfile(const Tempest::Vec3& from,const Tempest::Vec3& to,
+                                                   float stepHeight,float slopeCos) {
+  std::string error;
+  if(const auto* found=tryGroundProfile(from,to,stepHeight,slopeCos,&error))
+    return *found;
+  throw std::runtime_error(error);
   }
 
 void WayMatrix::buildIndex() {

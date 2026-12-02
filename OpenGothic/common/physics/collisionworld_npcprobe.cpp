@@ -27,7 +27,8 @@ bool CollisionWorld::capsuleBlockEmpty(const JPH::Shape& shape, const Tempest::V
       }
     const JPH::AABox& bounds;
     } candidates(bounds);
-  impl->system.GetNarrowPhaseQuery().CollectTransformedShapes(bounds,candidates,QueryBroadPhaseFilter(npcContactLayers),
-                                                              QueryLayerFilter(npcContactLayers));
+  const auto& narrow = impl->readOnlyQueries ? impl->system.GetNarrowPhaseQueryNoLock() : impl->system.GetNarrowPhaseQuery();
+  narrow.CollectTransformedShapes(bounds,candidates,QueryBroadPhaseFilter(npcContactLayers),
+                                  QueryLayerFilter(npcContactLayers));
   return !candidates.ShouldEarlyOut();
   }

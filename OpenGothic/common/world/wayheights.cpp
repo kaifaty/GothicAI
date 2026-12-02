@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
+#include <optional>
 #include <random>
 #include <stdexcept>
 
@@ -129,16 +130,28 @@ Tempest::Vec3 WayHeights::advanceEdge(const Tempest::Vec3& at,const Tempest::Vec
   return at;
   }
 
-const WayHeights::Profile& WayHeights::profile(const Tempest::Vec3& from,const Tempest::Vec3& to,
-                                             float stepHeight,float slopeCos,const DynamicWorld& physics) {
+const WayHeights::Profile* WayHeights::tryProfile(const Tempest::Vec3& from,const Tempest::Vec3& to,
+                                                  float stepHeight,float slopeCos,const DynamicWorld& physics,
+                                                  std::string* error) {
   if(!profilesRead)
     readProfiles();
   const ProfileKey key={std::bit_cast<uint32_t>(from.x),std::bit_cast<uint32_t>(from.y),std::bit_cast<uint32_t>(from.z),
                         std::bit_cast<uint32_t>(to.x),std::bit_cast<uint32_t>(to.y),std::bit_cast<uint32_t>(to.z),
                         std::bit_cast<uint32_t>(stepHeight),std::bit_cast<uint32_t>(slopeCos)};
   if(const auto found=profiles.find(key);found!=profiles.end())
-    return found->second;
-  const auto support=[&](const Tempest::Vec3& at,float previousY) {
+    return &found->second;
+  if(const auto failed=failedProfiles.find(key);failed!=failedProfiles.end()) {
+    if(error!=nullptr)
+      *error=failed->second;
+    return nullptr;
+    }
+  const auto fail=[&](std::string message) -> const Profile* {
+    auto [it,_]=failedProfiles.emplace(key,std::move(message));
+    if(error!=nullptr)
+      *error=it->second;
+    return nullptr;
+    };
+  const auto support=[&](const Tempest::Vec3& at,float previousY) -> std::optional<Profile::Sample> {
     auto begin=Tempest::Vec3(at.x,previousY+stepHeight+1.f,at.z);
     const auto end=Tempest::Vec3(at.x,previousY-stepHeight-1.f,at.z);
     // Search only the native step band around the preceding supported floor.
@@ -155,10 +168,7 @@ const WayHeights::Profile& WayHeights::profile(const Tempest::Vec3& from,const T
         return Profile::Sample{{at.x,hit.v.y,at.z},hit.n};
       begin=hit.v-Tempest::Vec3(0,.1f,0);
       }
-    throw std::runtime_error("Simplified movement has no continuous ground support at "+
-                             std::to_string(at.x)+","+std::to_string(previousY)+","+std::to_string(at.z)+
-                             " on segment "+std::to_string(from.x)+","+std::to_string(from.y)+","+std::to_string(from.z)+
-                             " -> "+std::to_string(to.x)+","+std::to_string(to.y)+","+std::to_string(to.z));
+    return std::nullopt;
     };
   Profile result;
   result.from=from;
@@ -172,29 +182,50 @@ const WayHeights::Profile& WayHeights::profile(const Tempest::Vec3& from,const T
   float height=to.y;
   for(size_t i=0;i<count;++i) {
     const auto at=to-direction*(float(i)*result.spacing);
-    auto sample=support(at,height);
-    height=sample.position.y;
-    result.samples.push_back(sample);
+    const auto sample=support(at,height);
+    if(!sample) {
+      return fail("Simplified movement has no continuous ground support at "+
+                  std::to_string(at.x)+","+std::to_string(height)+","+std::to_string(at.z)+
+                  " on segment "+std::to_string(from.x)+","+std::to_string(from.y)+","+std::to_string(from.z)+
+                  " -> "+std::to_string(to.x)+","+std::to_string(to.y)+","+std::to_string(to.z));
+      }
+    height=sample->position.y;
+    result.samples.push_back(*sample);
     }
   const auto first=support(from,height);
+  if(!first) {
+    return fail("Simplified movement has no continuous ground support at "+
+                std::to_string(from.x)+","+std::to_string(height)+","+std::to_string(from.z)+
+                " on segment "+std::to_string(from.x)+","+std::to_string(from.y)+","+std::to_string(from.z)+
+                " -> "+std::to_string(to.x)+","+std::to_string(to.y)+","+std::to_string(to.z));
+    }
   auto source=from;
   const auto contact=physics.rayStatic(from+Tempest::Vec3(0,1,0),from-Tempest::Vec3(0,1,0));
   if(contact.hasCol && contact.n.y<slopeCos) {
     // Native spawn grounding can hit a furniture side. Only that invalid
     // foot uses the connected floor; a valid saved/current Y stays exact.
-    source.y=first.position.y;
+    source.y=first->position.y;
     }
-  else if(std::abs(height-from.y)>stepHeight+1.f)
-    throw std::runtime_error("Simplified ground profile reaches a different floor at "+
-                             std::to_string(from.x)+","+std::to_string(from.y)+","+std::to_string(from.z)+
-                             " from target "+std::to_string(to.x)+","+std::to_string(to.y)+","+std::to_string(to.z)+
-                             "; support height "+std::to_string(first.position.y)+"; source contact normal "+
-                             (contact.hasCol ? std::to_string(contact.n.x)+","+std::to_string(contact.n.y)+","+
-                                               std::to_string(contact.n.z) : "none"));
+  else if(std::abs(height-from.y)>stepHeight+1.f) {
+    return fail("Simplified ground profile reaches a different floor at "+
+                std::to_string(from.x)+","+std::to_string(from.y)+","+std::to_string(from.z)+
+                " from target "+std::to_string(to.x)+","+std::to_string(to.y)+","+std::to_string(to.z)+
+                "; support height "+std::to_string(first->position.y)+"; source contact normal "+
+                (contact.hasCol ? std::to_string(contact.n.x)+","+std::to_string(contact.n.y)+","+
+                                  std::to_string(contact.n.z) : "none"));
+    }
   // Keep a valid source Y so a cold-cache load preserves its partial interval.
-  result.samples.push_back({source,first.normal});
+  result.samples.push_back({source,first->normal});
   profilesDirty=true;
-  return profiles.emplace(key,std::move(result)).first->second;
+  return &profiles.emplace(key,std::move(result)).first->second;
+  }
+
+const WayHeights::Profile& WayHeights::profile(const Tempest::Vec3& from,const Tempest::Vec3& to,
+                                             float stepHeight,float slopeCos,const DynamicWorld& physics) {
+  std::string error;
+  if(const auto* found=tryProfile(from,to,stepHeight,slopeCos,physics,&error))
+    return *found;
+  throw std::runtime_error(error);
   }
 
 void WayHeights::readProfiles() {

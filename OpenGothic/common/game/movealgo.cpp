@@ -161,7 +161,7 @@ bool MoveAlgo::tryMove(const Tempest::Vec3& dp, DynamicWorld::CollisionTest& out
     out.bodyImpactVelocity=fallSpeed;
     out.bodyImpactSpeed=0;
     }
-  const bool accepted = npc.tryMove(dp,out);
+  const bool accepted = npc.tryMove(dp,out,movePrefetch!=nullptr ? &movePrefetch->world : nullptr);
   if(out.trackBodyImpact && out.bodyImpactSpeed>0.f)
     npc.recordBodyImpact(out.bodyImpactSpeed,npc.bodyImpactCulprit(),"spell_capsule");
   if(movementTrace!=nullptr)
@@ -1681,9 +1681,14 @@ void MoveAlgo::onGravityFailed(const DynamicWorld::CollisionTest& info, uint64_t
 
 float MoveAlgo::waterRay(const Tempest::Vec3& pos) const {
   if(std::fabs(cacheW.x-pos.x)>eps || std::fabs(cacheW.y-pos.y)>eps || std::fabs(cacheW.z-pos.z)>eps) {
-    // const float threshold = canFlyOverWater() ? -stepHeight() : -0.1f;
-    const auto  spos      = pos; //Tempest::Vec3(pos.x, pos.y+threshold, pos.z);
-    static_cast<DynamicWorld::RayWaterResult&>(cacheW) = npc.world().physic()->waterRay(spos, stepHeight());
+    const float stp = stepHeight();
+    if(movePrefetch!=nullptr && movePrefetch->hasWater &&
+       movePrefetch->epoch==npc.world().physic()->geometryEpoch() &&
+       movePrefetch->waterPos==pos && movePrefetch->waterStepHeight==stp) {
+      static_cast<DynamicWorld::RayWaterResult&>(cacheW) = movePrefetch->water;
+      } else {
+      static_cast<DynamicWorld::RayWaterResult&>(cacheW) = npc.world().physic()->waterRay(pos, stp);
+      }
     cacheW.x = pos.x;
     cacheW.y = pos.y;
     cacheW.z = pos.z;
@@ -1697,12 +1702,135 @@ void MoveAlgo::rayMain(const Tempest::Vec3& pos) const {
     float dy        = threshold+100;  // 1 meter extra offset
     if(fallSpeed.y<0 || false)
       dy = 0; // whole world
-    const auto  spos = Tempest::Vec3(pos.x, pos.y+threshold, pos.z);
-    static_cast<DynamicWorld::RayLandResult&>(cache) = npc.world().physic()->landRay(spos,dy);
+    if(movePrefetch!=nullptr && movePrefetch->hasLand &&
+       movePrefetch->epoch==npc.world().physic()->geometryEpoch() &&
+       movePrefetch->landPos==pos && movePrefetch->landDy==dy) {
+      static_cast<DynamicWorld::RayLandResult&>(cache) = movePrefetch->land;
+      } else {
+      const auto  spos = Tempest::Vec3(pos.x, pos.y+threshold, pos.z);
+      static_cast<DynamicWorld::RayLandResult&>(cache) = npc.world().physic()->landRay(spos,dy);
+      }
     cache.x = pos.x;
     cache.y = pos.y;
     cache.z = pos.z;
     }
+  }
+
+bool MoveAlgo::prefetchMoveQueries(uint64_t dt, MovePrefetch& out) const {
+  out.world.valid = false;
+  out.hasLand = false;
+  out.hasWater = false;
+  if(flags!=Run || npc.isPlayer() || npc.usesSimplifiedMovement() ||
+     npc.isDown() || npc.bodySuspended() || npc.interactive()!=nullptr ||
+     npc.spellFrozen() || npc.spellWhirling() || npc.isMeleeStunned() ||
+     npc.isMeleeCharging() || !npc.physic.hasBody() || !npc.physic.isEnabled())
+    return false;
+  const auto* hero = npc.world().player();
+  const bool human = npc.isHuman();
+  const bool cvEnabled = human ? Settings::physicsFlags().npcCharacterVirtual :
+                                 Settings::physicsFlags().monsterCharacterVirtual &&
+                                 Settings::physicsFlags().allowsMonsterCharacterVirtual(false,canFlyOverWater());
+  if(SimHooks::navDemosForceCharacterVirtual(npc) && human)
+    return false;
+  if(MeleeFighter::keepPhysics(cvEnabled,hero!=nullptr,npc.isMeleeFighter(),npcVirtualInRange,
+                               hero!=nullptr ? npc.qDistTo(*hero) : 0.f))
+    return false;
+  const auto* physic = npc.world().physic();
+  if(physic==nullptr)
+    return false;
+
+  const auto pos0 = npc.position();
+  float predAngle = npc.rotation();
+  const uint64_t now = npc.world().tickCount();
+  const bool waitMove = npc.waitTime>=now || npc.aniWaitTime>=now || npc.outWaitTime>now;
+  if(!waitMove && npc.go2.flag!=Npc::GT_No && npc.go2.flag!=Npc::GT_Flee && checkLastBounce()) {
+    if(npc.isRotationAllowed()) {
+      const auto target = npc.go2.target();
+      const auto dpos = target - pos0;
+      if(dpos.x!=0.f || dpos.z!=0.f) {
+        const float step = float(npc.world().rules().guildVal().turn_speed[npc.guild()])*(float(dt)/1000.f);
+        const float a = Npc::angleDir(dpos.x,dpos.z);
+        const float da = a - predAngle;
+        const double rad = double(da)*M_PI/180.0;
+        if(std::cos(rad)<=0.0)
+          return false; // rotateTo calls stopWalkAnim while turning around
+        if(float(std::abs(int(da)%360))<=(step*2.f)) {
+          predAngle = a;
+          } else {
+          const auto sgn = std::sin(rad);
+          if(sgn!=0.0) {
+            const int rot = (sgn<0.0) ? +1 : -1;
+            predAngle = predAngle - float(rot)*step;
+            }
+          }
+        }
+      }
+    }
+
+  auto dp = npc.animMoveSpeed(dt);
+  if(dp!=Tempest::Vec3()) {
+    Tempest::Vec3 rotated;
+    rotated.y = dp.y;
+    const float rot = float(predAngle*M_PI)/180.f + float(M_PI/2);
+    applyRotation(rotated,dp,rot);
+    rotated.x *= -mulSpeed;
+    rotated.z *= -mulSpeed;
+    dp = rotated;
+    }
+  if(!waitMove) {
+    const auto clampGo2 = [&](const Tempest::Vec3& to) {
+      const auto d = to - pos0;
+      const float qLen = d.x*d.x + d.z*d.z;
+      const float qSpeed = dp.x*dp.x + dp.z*dp.z;
+      if(qSpeed>0.01f) {
+        const float k = std::sqrt(std::min(qLen,qSpeed)/qSpeed);
+        dp.x *= k;
+        dp.z *= k;
+        }
+      };
+    if(npc.go2.npc)
+      clampGo2(npc.go2.npc->position());
+    else if(npc.go2.wp)
+      clampGo2(npc.go2.wp->position());
+    else if(npc.go2.flag!=Npc::GT_No)
+      clampGo2(npc.go2.pos);
+    }
+
+  const auto pos1 = pos0 + dp;
+  const bool needLand = std::fabs(cache.x-pos1.x)>eps || std::fabs(cache.y-pos1.y)>eps || std::fabs(cache.z-pos1.z)>eps;
+  const bool needWater = std::fabs(cacheW.x-pos1.x)>eps || std::fabs(cacheW.y-pos1.y)>eps || std::fabs(cacheW.z-pos1.z)>eps;
+  if(dp==Tempest::Vec3() && !needLand && !needWater)
+    return false;
+  const auto physPos = npc.physic.position();
+  const bool skipMove = std::fabs(pos1.x-physPos.x)<2.f && std::fabs(pos1.y-physPos.y)<2.f && std::fabs(pos1.z-physPos.z)<2.f;
+  if(skipMove && !needLand && !needWater)
+    return false;
+
+  const uint64_t epoch = physic->geometryEpoch();
+  out.epoch = epoch;
+
+  if(!skipMove)
+    npc.physic.prefetchMove(pos1,out.world);
+
+  if(!out.world.valid || out.world.worldClear) {
+    if(needLand) {
+      const float threshold = npc.physic.groundOffset() + 1.f;
+      const float dy = fallSpeed.y<0 ? 0.f : threshold+100.f;
+      const Tempest::Vec3 spos(pos1.x,pos1.y+threshold,pos1.z);
+      out.land = physic->landRay(spos,dy);
+      out.landPos = pos1;
+      out.landDy = dy;
+      out.hasLand = true;
+      }
+    if(needWater) {
+      const float stp = stepHeight();
+      out.water = physic->waterRay(pos1,stp);
+      out.waterPos = pos1;
+      out.waterStepHeight = stp;
+      out.hasWater = true;
+      }
+    }
+  return out.world.valid || out.hasLand || out.hasWater;
   }
 
 float MoveAlgo::dropRay(const Tempest::Vec3& pos, bool &hasCol) const {

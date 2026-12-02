@@ -2294,6 +2294,7 @@ bool Ragdoll::restore(const State& state) {
   impl->native->RemoveFromPhysicsSystem();
   impl->native=replacement;
   impl->native->AddToPhysicsSystem(JPH::EActivation::DontActivate);
+  impl->world->bumpGeometryEpoch();
   // A restored body carries no muscles: the saved state is all there is.
   impl->fadeAge=-1.f;
   impl->fadeTargets.clear();

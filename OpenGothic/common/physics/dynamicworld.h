@@ -207,7 +207,21 @@ class DynamicWorld final {
         bool  testMove(const Tempest::Vec3& to, const Tempest::Vec3& from, CollisionTest& out, bool groupWorldQueries=false);
         // Boolean-only trial. Share the failed substep only within one side-angle search.
         bool  testSideMove(const Tempest::Vec3& to, int& blockedStep);
-        auto  tryMove (const Tempest::Vec3& to, CollisionTest& out) -> DynamicWorld::MoveCode;
+        struct MoveWorldPrefetch {
+          uint64_t      epoch = 0;
+          Tempest::Vec3 from{};
+          Tempest::Vec3 to{};
+          int           count = 0;
+          int           firstWorldHitStep = 0;
+          Tempest::Vec3 hitNormal{};
+          Interactive*  hitVob = nullptr;
+          bool          valid = false;
+          bool          worldClear = false;
+          bool          hasHitAtStep = false;
+          };
+        // Thread-safe read-only static-world pre-query for tryMove(to, out).
+        void  prefetchMove(const Tempest::Vec3& to, MoveWorldPrefetch& out) const;
+        auto  tryMove (const Tempest::Vec3& to, CollisionTest& out, const MoveWorldPrefetch* prefetch = nullptr) -> DynamicWorld::MoveCode;
         bool  hasFloorBelow(const Tempest::Vec3& feet) const;
 
         struct VirtualMoveResult {
@@ -241,7 +255,8 @@ class DynamicWorld final {
         NpcBody*            obj    = nullptr;
 
         auto  implTryMove    (const Tempest::Vec3& to, const Tempest::Vec3& pos0, CollisionTest& out, bool groupWorldQueries=false,
-                              int* blockedStep=nullptr, bool stopOnFirstHit=false) -> DynamicWorld::MoveCode;
+                              int* blockedStep=nullptr, bool stopOnFirstHit=false,
+                              const MoveWorldPrefetch* prefetch=nullptr) -> DynamicWorld::MoveCode;
         void  implSetPosition(const Tempest::Vec3& pos);
         VirtualMoveResult implMoveVirtual(const Tempest::Vec3& displacement, uint64_t dt,
                                          float stepHeight, float maxSlope, float mass, Npc* culprit, bool carry,
@@ -540,6 +555,13 @@ class DynamicWorld final {
     const Cloth&   cloth() const;
     void           setClothEnabled(bool enabled);
     bool           clothEnabled() const;
+    uint64_t       geometryEpoch() const;
+    void           setReadOnlyQueries(bool enabled);
+    struct ReadOnlyQueryScope final {
+      DynamicWorld* world = nullptr;
+      explicit ReadOnlyQueryScope(DynamicWorld* w):world(w) { if(world!=nullptr) world->setReadOnlyQueries(true); }
+      ~ReadOnlyQueryScope() { if(world!=nullptr) world->setReadOnlyQueries(false); }
+      };
     // Called after the complete authored vob tree has installed its collisions.
     void           finalizeMovableVobs();
     double         movableVobValidationMilliseconds() const;

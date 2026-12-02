@@ -202,7 +202,60 @@ bool DynamicWorld::NpcItem::testSideMove(const Tempest::Vec3& to, int& blockedSt
   return code==MoveCode::MC_OK;
   }
 
-DynamicWorld::MoveCode DynamicWorld::NpcItem::tryMove(const Tempest::Vec3& to, CollisionTest& out) {
+void DynamicWorld::NpcItem::prefetchMove(const Tempest::Vec3& to, MoveWorldPrefetch& out) const {
+  out.valid = false;
+  if(!hasBody() || obj->shape==nullptr)
+    return;
+  const auto initial = obj->pos;
+  const auto dp = to - initial;
+  if(isNpcMoveSkipped(dp))
+    return;
+  const float r = obj->stepSz;
+  int count = 1;
+  if((dp.x*dp.x+dp.z*dp.z)>r*r || dp.y>obj->h*0.5f) {
+    const int countXZ = int(std::ceil(std::sqrt(dp.x*dp.x+dp.z*dp.z)/r));
+    const int countY  = int(std::ceil(std::abs(dp.y)/(obj->h*0.5f)));
+    count = std::max(countXZ,countY);
+    }
+  const float padd = obj->groundOffset();
+  const auto centerAt = [&](int i) {
+    const auto p = initial + dp*(float(i)/float(count));
+    return Tempest::Vec3(p.x,p.y+padd,p.z);
+    };
+  out.epoch = owner->geometryEpoch();
+  out.from = initial;
+  out.to = to;
+  out.count = count;
+  out.firstWorldHitStep = 0;
+  out.hitNormal = {};
+  out.hitVob = nullptr;
+  out.worldClear = false;
+  out.hasHitAtStep = false;
+  if(count>4 && owner->world->capsuleBlockEmpty(*obj->shape,centerAt(1),centerAt(count))) {
+    out.valid = true;
+    out.worldClear = true;
+    return;
+    }
+  if(count<=8) {
+    CollisionWorld::CapsuleContact noContact;
+    for(int i=1; i<=count; ++i) {
+      Tempest::Vec3 normal;
+      Interactive* vob = nullptr;
+      if(owner->world->hasCollision(obj->shape.GetPtr(),centerAt(i),normal,vob,noContact)) {
+        out.valid = true;
+        out.firstWorldHitStep = i;
+        out.hitNormal = normal;
+        out.hitVob = vob;
+        out.hasHitAtStep = true;
+        return;
+        }
+      }
+    out.valid = true;
+    out.worldClear = true;
+    }
+  }
+
+DynamicWorld::MoveCode DynamicWorld::NpcItem::tryMove(const Tempest::Vec3& to, CollisionTest& out, const MoveWorldPrefetch* prefetch) {
   if(!obj)
     return MoveCode::MC_Fail;
 
@@ -215,7 +268,7 @@ DynamicWorld::MoveCode DynamicWorld::NpcItem::tryMove(const Tempest::Vec3& to, C
     return MoveCode::MC_Skip;
     }
 
-  auto code = implTryMove(to,obj->pos,out);
+  auto code = implTryMove(to,obj->pos,out,false,nullptr,false,prefetch);
   switch(code) {
     case MoveCode::MC_Fail:
     case MoveCode::MC_Skip:
@@ -493,7 +546,8 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
   }
 
 DynamicWorld::MoveCode DynamicWorld::NpcItem::implTryMove(const Tempest::Vec3& to, const Tempest::Vec3& pos0, CollisionTest& out,
-                                                          bool groupWorldQueries, int* blockedStep, bool stopOnFirstHit) {
+                                                          bool groupWorldQueries, int* blockedStep, bool stopOnFirstHit,
+                                                          const MoveWorldPrefetch* prefetch) {
   const auto initial = pos0; // avoid self-reference
 
   auto r       = obj->stepSz;
@@ -506,6 +560,11 @@ DynamicWorld::MoveCode DynamicWorld::NpcItem::implTryMove(const Tempest::Vec3& t
 
     count = std::max(countXZ,countY);
     }
+
+  const bool usePrefetch = prefetch!=nullptr && prefetch->valid &&
+                           prefetch->epoch==owner->geometryEpoch() &&
+                           prefetch->from==initial && prefetch->to==to &&
+                           prefetch->count==count && !out.trackBodyImpact && !stopOnFirstHit;
 
   float skipNpc    = 0;
   bool  skipLnd    = false;
@@ -584,7 +643,22 @@ DynamicWorld::MoveCode DynamicWorld::NpcItem::implTryMove(const Tempest::Vec3& t
         worldEmpty = owner->world->capsuleBlockEmpty(*obj->shape,obj->centerPosition(),endCenter);
         }
       }
-    if(!owner->hasCollision(*this,out,worldEmpty))
+    bool hit = false;
+    if(usePrefetch && (prefetch->worldClear || (prefetch->hasHitAtStep && i<=prefetch->firstWorldHitStep))) {
+      if(prefetch->worldClear || i<prefetch->firstWorldHitStep) {
+        hit = owner->hasCollision(*this,out,true);
+        } else {
+        out.normal = Tempest::Vec3();
+        owner->npcList->hasCollision(*this,out.normal,out.npc,out.npcCol);
+        out.normal = Tempest::Vec3::normalize(prefetch->hitNormal);
+        out.vob = prefetch->hitVob;
+        out.landCol = true;
+        hit = true;
+        }
+      } else {
+      hit = owner->hasCollision(*this,out,worldEmpty);
+      }
+    if(!hit)
       continue;
 
     if((skipNpc>=out.npcCol) && (!out.landCol || skipLnd))

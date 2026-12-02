@@ -53,6 +53,9 @@ public:
 	/// Must be called after UpdateFinalize to allow modifications to the broadphase
 	virtual void		UnlockModifications()												{ /* Optionally overridden by implementation */ }
 
+	/// Bypass per-query shared locks while the caller guarantees no concurrent broadphase mutations.
+	virtual void		SetReadOnlyQueries([[maybe_unused]] bool inReadOnly)				{ /* Optionally overridden by implementation */ }
+
 	/// Handle used during adding bodies to the broadphase
 	using AddState = void *;
 

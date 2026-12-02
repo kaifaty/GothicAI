@@ -265,6 +265,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     WayPath              wayTo(const WayPoint& begin, const WayPoint& end) const;
     const WayHeights::Profile& groundProfile(const Tempest::Vec3& from,const Tempest::Vec3& to,
                                              uint32_t guild) const;
+    const WayHeights::Profile* tryGroundProfile(const Tempest::Vec3& from,const Tempest::Vec3& to,
+                                                uint32_t guild,std::string* error=nullptr) const;
 
     WorldView*           view()     const { return wview.get();    }
     WorldSound*          sound()          { return &wsound;        }
