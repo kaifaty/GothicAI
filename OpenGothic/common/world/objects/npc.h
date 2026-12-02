@@ -756,10 +756,12 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
 
     bool      testMove(const Tempest::Vec3& pos);
     bool      tryMove(const Tempest::Vec3& dp);
-    bool      tryMove     (const Tempest::Vec3& dp, DynamicWorld::CollisionTest& out);
+    bool      tryMove     (const Tempest::Vec3& dp, DynamicWorld::CollisionTest& out,
+                           const DynamicWorld::NpcItem::MoveWorldPrefetch* prefetch = nullptr);
     bool      tryTranslate(const Tempest::Vec3& to);
     bool      tryTranslate(const Tempest::Vec3&         to,
-                           DynamicWorld::CollisionTest& out);
+                           DynamicWorld::CollisionTest& out,
+                           const DynamicWorld::NpcItem::MoveWorldPrefetch* prefetch = nullptr);
 
     JumpStatus tryJump();
     bool      hasCollision() const { return physic.hasCollision(); }

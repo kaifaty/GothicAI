@@ -43,6 +43,9 @@ class WayHeights final {
       };
     const Profile& profile(const Tempest::Vec3& from, const Tempest::Vec3& to,
                            float stepHeight, float slopeCos, const DynamicWorld& physics);
+    const Profile* tryProfile(const Tempest::Vec3& from, const Tempest::Vec3& to,
+                              float stepHeight, float slopeCos, const DynamicWorld& physics,
+                              std::string* error = nullptr);
     static Tempest::Vec3 advanceEdge(const Tempest::Vec3& at,const Tempest::Vec3& from,const Tempest::Vec3& target,
                                      float travel,const Profile* ground,bool terminal);
 
@@ -62,5 +65,6 @@ class WayHeights final {
     std::filesystem::path profileFile;
     std::string profileIdentity;
     std::map<ProfileKey,Profile> profiles;
+    std::map<ProfileKey,std::string> failedProfiles;
     bool profilesRead = false, profilesDirty = false;
   };

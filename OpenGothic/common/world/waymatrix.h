@@ -51,6 +51,8 @@ class WayMatrix final {
     WayPath         wayTo(const WayPoint** begin, size_t beginSz, const Tempest::Vec3 exactBegin, const WayPoint& end) const;
     const WayHeights::Profile& groundProfile(const Tempest::Vec3& from,const Tempest::Vec3& to,
                                              float stepHeight,float slopeCos);
+    const WayHeights::Profile* tryGroundProfile(const Tempest::Vec3& from,const Tempest::Vec3& to,
+                                                float stepHeight,float slopeCos,std::string* error=nullptr);
 
   private:
     friend struct WorldDataContract;

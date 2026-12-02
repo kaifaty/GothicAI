@@ -359,6 +359,9 @@ class CollisionWorld final {
     float stepMilliseconds() const;
     uint64_t rayCount() const;
     uint64_t simulationStep() const;
+    uint64_t geometryEpoch() const;
+    void     bumpGeometryEpoch();
+    void     setReadOnlyQueries(bool enabled);
 
     struct StaticTriangle {
       Tempest::Vec3 vertices[3]; // world metres, including the native shape's scale

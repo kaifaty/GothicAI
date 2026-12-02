@@ -437,6 +437,8 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
   std::vector<Impact> impacts;
   std::vector<NoiseImpact> noises;
   uint64_t simulationStep = 0;
+  uint64_t geometryEpoch = 1;
+  bool     readOnlyQueries = false;
   bool emitImpacts = false;
   bool noiseEnabled = true,emitNoise = false;
   std::atomic<uint64_t> rayCount {0};

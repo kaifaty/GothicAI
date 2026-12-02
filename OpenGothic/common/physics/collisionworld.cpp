@@ -268,6 +268,7 @@ void CollisionWorld::CollisionBody::setObjMatrix(const Tempest::Matrix4x4& matri
     owner->impl->system.GetBodyInterface().SetShape(id,scaledShape.GetPtr(),false,JPH::EActivation::DontActivate);
     }
   owner->impl->system.GetBodyInterface().SetPositionAndRotationWhenChanged(id,transform.position,transform.rotation,JPH::EActivation::DontActivate);
+  owner->bumpGeometryEpoch();
   if(categoryId==DynamicWorld::C_Item) {
     itemRestValid = false;
     itemSyncedSleeping = false;
@@ -324,6 +325,7 @@ void CollisionWorld::CollisionBody::setPosition(const Tempest::Vec3& position) {
     return;
     }
   owner->impl->system.GetBodyInterface().SetPosition(id,toMeters(position),JPH::EActivation::DontActivate);
+  owner->bumpGeometryEpoch();
   if(categoryId==DynamicWorld::C_Item) {
     itemRestValid = false;
     itemSyncedSleeping = false;
@@ -346,6 +348,7 @@ void CollisionWorld::CollisionBody::setScale(const Tempest::Vec3& value) {
   scaledShape = std::move(result);
   if(buoyancyBaseShape!=nullptr) buoyancyShape=::scaledShape(buoyancyBaseShape.GetPtr(),scale);
   owner->impl->system.GetBodyInterface().SetShape(id,scaledShape.GetPtr(),false,JPH::EActivation::DontActivate);
+  owner->bumpGeometryEpoch();
   }
 
 void CollisionWorld::CollisionBody::setShape(JPH::ShapeRefC shape) {
@@ -353,6 +356,7 @@ void CollisionWorld::CollisionBody::setShape(JPH::ShapeRefC shape) {
   baseShape = std::move(shape);
   scaledShape = std::move(result);
   owner->impl->system.GetBodyInterface().SetShape(id,scaledShape.GetPtr(),false,JPH::EActivation::DontActivate);
+  owner->bumpGeometryEpoch();
   }
 
 void CollisionWorld::CollisionBody::setPayload(void* payload, int type) {
@@ -585,6 +589,7 @@ void CollisionWorld::addBody(CollisionBody& body, const Tempest::Matrix4x4& matr
   body.id = native->GetID();
   interface.AddBody(body.id,type==JPH::EMotionType::Dynamic && !startSleeping ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
   bodies.push_back(&body);
+  bumpGeometryEpoch();
   }
 
 std::unique_ptr<CollisionWorld::CollisionBody> CollisionWorld::addCollisionBody(JPH::ShapeRefC shape, const Tempest::Matrix4x4& matrix,
@@ -710,6 +715,7 @@ void CollisionWorld::removeBody(CollisionBody& body) {
     rigidItems.erase(std::remove(rigidItems.begin(),rigidItems.end(),&body),rigidItems.end());
   else if(DynamicWorld::isFragment(body.categoryId))
     rigidFragments.erase(std::remove(rigidFragments.begin(),rigidFragments.end(),&body),rigidFragments.end());
+  bumpGeometryEpoch();
   }
 
 std::array<size_t,4> CollisionWorld::staticTriangles(const std::function<void(const StaticTriangle&)>& output,
@@ -806,7 +812,13 @@ CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, c
                                                     bool backfaces, std::vector<QueryResult>* all,
                                                     const std::vector<const CollisionBody*>* excluded,
                                                     const Ragdoll* excludedRig) const {
-  impl->rayCount.fetch_add(1,std::memory_order_relaxed);
+  const bool noLock = impl->readOnlyQueries;
+  if(!noLock)
+    impl->rayCount.fetch_add(1,std::memory_order_relaxed);
+  const auto& narrow = noLock ? impl->system.GetNarrowPhaseQueryNoLock() : impl->system.GetNarrowPhaseQuery();
+  const JPH::BodyLockInterface& lockIface = noLock
+      ? static_cast<const JPH::BodyLockInterface&>(impl->system.GetBodyLockInterfaceNoLock())
+      : static_cast<const JPH::BodyLockInterface&>(impl->system.GetBodyLockInterface());
   QueryResult result;
   if(all!=nullptr)
     all->clear();
@@ -842,7 +854,7 @@ CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, c
     } edge;
   auto convert = [&](const JPH::RayCastResult& hit, bool inspectEdge=false) {
     QueryResult value;
-    JPH::BodyLockRead lock(impl->system.GetBodyLockInterface(),hit.mBodyID);
+    JPH::BodyLockRead lock(lockIface,hit.mBodyID);
     if(!lock.Succeeded())
       return value;
     const auto& body = lock.GetBody();
@@ -905,7 +917,7 @@ CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, c
     };
   if(all!=nullptr) {
     JPH::AllHitCollisionCollector<JPH::CastRayCollector> collector;
-    impl->system.GetNarrowPhaseQuery().CastRay(ray,settings,collector,broadFilter,filter,bodyFilter);
+    narrow.CastRay(ray,settings,collector,broadFilter,filter,bodyFilter);
     collector.Sort();
     for(const auto& hit:collector.mHits) {
       auto value = convert(hit);
@@ -917,7 +929,7 @@ CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, c
     }
   else {
     JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> collector;
-    impl->system.GetNarrowPhaseQuery().CastRay(ray,settings,collector,broadFilter,filter,bodyFilter);
+    narrow.CastRay(ray,settings,collector,broadFilter,filter,bodyFilter);
     if(collector.HadHit()) {
       result = convert(collector.mHit,true);
       if(edge.mesh!=nullptr) {
@@ -981,14 +993,19 @@ CollisionWorld::QueryResult CollisionWorld::raySweep(const Tempest::Vec3& from, 
   SweepCollector collector(direction);
   QueryLayerFilter filter(mask);
   QueryBroadPhaseFilter broadFilter(mask);
-  impl->system.GetNarrowPhaseQuery().CastShape(cast,settings,JPH::RVec3::sZero(),collector,broadFilter,filter);
+  const bool noLock = impl->readOnlyQueries;
+  const auto& narrow = noLock ? impl->system.GetNarrowPhaseQueryNoLock() : impl->system.GetNarrowPhaseQuery();
+  const JPH::BodyLockInterface& lockIface = noLock
+      ? static_cast<const JPH::BodyLockInterface&>(impl->system.GetBodyLockInterfaceNoLock())
+      : static_cast<const JPH::BodyLockInterface&>(impl->system.GetBodyLockInterface());
+  narrow.CastShape(cast,settings,JPH::RVec3::sZero(),collector,broadFilter,filter);
   if(!collector.HadHit())
     return result;
   const auto& hit = collector.hit;
   auto delta = end-hit.mContactPointOn2;
   delta.SetY(0.f);
   const bool fallback = delta.LengthSq()>=0.00001f;
-  JPH::BodyLockRead lock(impl->system.GetBodyLockInterface(),hit.mBodyID2);
+  JPH::BodyLockRead lock(lockIface,hit.mBodyID2);
   if(!lock.Succeeded())
     return result;
   const auto& body = lock.GetBody();
@@ -1159,15 +1176,20 @@ bool CollisionWorld::hasCollision(const JPH::Shape* shape, const Tempest::Vec3& 
   JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> collector;
   QueryLayerFilter filter(npcContactLayers);
   QueryBroadPhaseFilter broadFilter(npcContactLayers);
+  const bool noLock = impl->readOnlyQueries;
+  const auto& narrow = noLock ? impl->system.GetNarrowPhaseQueryNoLock() : impl->system.GetNarrowPhaseQuery();
+  const JPH::BodyLockInterface& lockIface = noLock
+      ? static_cast<const JPH::BodyLockInterface&>(impl->system.GetBodyLockInterfaceNoLock())
+      : static_cast<const JPH::BodyLockInterface&>(impl->system.GetBodyLockInterface());
   const auto position = toMeters(center);
-  impl->system.GetNarrowPhaseQuery().CollideShape(shape,JPH::Vec3::sOne(),JPH::RMat44::sTranslation(position),
-                                               settings,position,collector,broadFilter,filter);
+  narrow.CollideShape(shape,JPH::Vec3::sOne(),JPH::RMat44::sTranslation(position),
+                      settings,position,collector,broadFilter,filter);
   auto sum = JPH::Vec3::sZero();
   bool hasSourceWitnessNormal = false;
   size_t count = 0;
   Interactive* hitVob = nullptr;
   for(const auto& hit:collector.mHits) {
-    JPH::BodyLockRead lock(impl->system.GetBodyLockInterface(),hit.mBodyID2);
+    JPH::BodyLockRead lock(lockIface,hit.mBodyID2);
     if(!lock.Succeeded())
       continue;
     const auto& native = lock.GetBody();
@@ -1830,6 +1852,7 @@ void CollisionWorld::tick(uint64_t dt) {
     }
   impl->characterMilliseconds = 0;
   impl->lastRayCount=impl->rayCount.exchange(0,std::memory_order_relaxed);
+  bumpGeometryEpoch();
   }
 
 std::unique_ptr<Ragdoll> CollisionWorld::createRagdoll(const Skeleton& skeleton, const HitZones& zones,
@@ -1869,6 +1892,7 @@ uint32_t CollisionWorld::registerRagdoll(Ragdoll& body) {
   const auto group=nextRagdollGroup++;
   if(impl->birthGuardEnabled && !body.isKinematic())
     impl->birthGuards.emplace(group,Impl::BirthGuard{&body,true,{}});
+  bumpGeometryEpoch();
   return group;
   }
 
@@ -1876,6 +1900,7 @@ void CollisionWorld::unregisterRagdoll(Ragdoll& body) {
   for(auto it=impl->birthGuards.begin();it!=impl->birthGuards.end();++it)
     if(it->second.body==&body) { impl->birthGuards.erase(it);break; }
   ragdolls.erase(std::remove(ragdolls.begin(),ragdolls.end(),&body),ragdolls.end());
+  bumpGeometryEpoch();
   }
 
 std::vector<uint32_t> CollisionWorld::ragdollBirthGuardGroups(const Ragdoll& body) const {
@@ -1919,6 +1944,12 @@ JPH::Shape::Stats CollisionWorld::staticCollisionStats() const {
 float CollisionWorld::stepMilliseconds() const { return impl->stepMilliseconds; }
 uint64_t CollisionWorld::rayCount() const { return impl->lastRayCount; }
 uint64_t CollisionWorld::simulationStep() const { return impl->simulationStep; }
+uint64_t CollisionWorld::geometryEpoch() const { return impl->geometryEpoch; }
+void CollisionWorld::bumpGeometryEpoch() { ++impl->geometryEpoch; }
+void CollisionWorld::setReadOnlyQueries(bool enabled) {
+  impl->readOnlyQueries = enabled;
+  impl->system.SetReadOnlyQueries(enabled);
+  }
 
 void CollisionWorld::setItemWakeEnabled(bool enabled) { itemWake=enabled; }
 

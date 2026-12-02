@@ -142,6 +142,22 @@ class MoveAlgo final {
     // Read-only support query along a world-space direction, without the movement guard's margin.
     EdgeProbe edgeAhead(const Tempest::Vec3& direction, float range) const;
 
+    struct MovePrefetch {
+      uint64_t                                 epoch = 0;
+      DynamicWorld::NpcItem::MoveWorldPrefetch world;
+      Tempest::Vec3                            landPos{};
+      float                                    landDy = 0.f;
+      DynamicWorld::RayLandResult              land;
+      bool                                     hasLand = false;
+      Tempest::Vec3                            waterPos{};
+      float                                    waterStepHeight = 0.f;
+      DynamicWorld::RayWaterResult             water;
+      bool                                     hasWater = false;
+      };
+    // Thread-safe read-only pre-query of static Jolt collision, landRay and waterRay.
+    bool    prefetchMoveQueries(uint64_t dt, MovePrefetch& out) const;
+    void    setMovePrefetch(const MovePrefetch* p) { movePrefetch = p; }
+
   private:
     // Opt-in native movement observation, scoped to one tick; absent outside a body trace.
     struct MovementTrace;
@@ -212,6 +228,7 @@ class MoveAlgo final {
     const GuildCache& guildMetrics() const;
 
     Npc&                npc;
+    const MovePrefetch* movePrefetch = nullptr;
     MovementTrace*      movementTrace = nullptr;
     uint64_t            movementTraceSerial = 0;
     // Transient: projectile callbacks may accept a new impulse during a move.

@@ -429,8 +429,9 @@ bool Npc::tryMove(const Vec3& dp) {
   return tryMove(dp, out);
   }
 
-bool Npc::tryMove(const Vec3& dp, DynamicWorld::CollisionTest& out) {
-  return tryTranslate(position()+dp,out);
+bool Npc::tryMove(const Vec3& dp, DynamicWorld::CollisionTest& out,
+                  const DynamicWorld::NpcItem::MoveWorldPrefetch* prefetch) {
+  return tryTranslate(position()+dp,out,prefetch);
   }
 
 bool Npc::tryTranslate(const Vec3& to) {
@@ -438,10 +439,11 @@ bool Npc::tryTranslate(const Vec3& to) {
   return tryTranslate(to,out);
   }
 
-bool Npc::tryTranslate(const Vec3& to, DynamicWorld::CollisionTest& out) {
+bool Npc::tryTranslate(const Vec3& to, DynamicWorld::CollisionTest& out,
+                       const DynamicWorld::NpcItem::MoveWorldPrefetch* prefetch) {
   if(walkInterval)
     wakeSociety();
-  switch(physic.tryMove(to, out)) {
+  switch(physic.tryMove(to, out, prefetch)) {
     case DynamicWorld::MoveCode::MC_Fail:
       return false;
     case DynamicWorld::MoveCode::MC_Partial:
