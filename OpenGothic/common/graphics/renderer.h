@@ -17,6 +17,7 @@
 #include "grading.h"
 #include "dof.h"
 #include "motionblur.h"
+#include "landscapeblend.h"
 #include "skinsss.h"
 #include "wetness.h"
 #include "parallax.h"
@@ -74,6 +75,8 @@ class Renderer final {
     // bench `motionblur off|object|on|default [strength]`: live motion blur mode override (-1: setting, 0: off, 1: object, 2: full)
     static int32_t  benchMotionBlur;
     static float    benchMotionBlurStrength;
+    // bench `landscapeblend off|cliff|seam|on|default`: live landscape height-blend & cliff projection override (-1: setting)
+    static int32_t  benchLandscapeBlend;
 
     void drawScene(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
                    bool sceneActive);
@@ -209,6 +212,7 @@ class Renderer final {
                            const Tempest::Texture2d& srcHdr, float rcasSharpness);
     void setupMotionBlurSettings();
     void prepareMotionBlur(uint64_t tickCount);
+    void prepareLandscapeBlend(WorldView& wview);
     void drawMotionBlur   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview,
                            const Tempest::Texture2d& srcHdr, float rcasSharpness);
     void drawSkinSss      (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
@@ -347,6 +351,7 @@ class Renderer final {
       bool           volumetricLightsEnabled = true;
       bool           volumetricCloudsEnabled = true;
       bool           waterShoreEnabled       = true;
+      LandscapeBlend::Mode landscapeBlendMode = LandscapeBlend::Mode::Full;
       Reflections::Mode reflectionsMode = Reflections::Mode::Auto;
 
       float          sunSize            = 0;

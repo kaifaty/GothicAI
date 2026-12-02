@@ -322,6 +322,12 @@ std::pair<uint32_t, uint32_t> VisualObjects::Item::meshSlice() const {
   return std::make_pair(obj.iboOff, obj.iboLen);
   }
 
+uint16_t VisualObjects::Item::bucketId() const {
+  if(owner==nullptr)
+    return 0xFFFFu;
+  return owner->objects[id].bucketId.toInt();
+  }
+
 
 VisualObjects::VisualObjects(const SceneGlobals& scene, const std::pair<Vec3, Vec3>& bbox)
     : scene(scene), drawCmd(*this, bucketsMem, clustersMem, scene) {

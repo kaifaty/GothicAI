@@ -1178,6 +1178,7 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
     if(wview.waterShore().active())
       wet.activeThisFrame = true;
     }
+  prepareLandscapeBlend(wview);
 
   // Height-map Parallax Occlusion Mapping (step D4): toggled live via VF2_PARALLAX & pomParams.x.
   {

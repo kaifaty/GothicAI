@@ -129,6 +129,7 @@ class Material final {
     Layers                    layers;                  // its own two layers, or a verge's (materials.json): BK_GROUND, BK_VERGE
     WindowGlow::Params        window;                  // the glow is a window's (materials.json): BK_WINDOW
     Parallax::Params          parallax;                // height-map POM (materials.json): BK_PARALLAX, step D4
+    uint32_t                  landscapeMeta    = 0;    // packed LandscapeBlend::packMeta (landscape opaque natural surfaces only)
     float                     envMapping       = 0;
 
     bool operator == (const Material& other) const;

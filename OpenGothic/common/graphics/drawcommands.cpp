@@ -237,6 +237,10 @@ void DrawCommands::setBindings(Tempest::Encoder<CommandBuffer>& cmd, const DrawC
       }
     }
 
+  if(v==SceneGlobals::V_Main && cx.isBindless() && cx.type==Landscape &&
+     (cx.alpha==Material::Solid || cx.alpha==Material::AlphaTest))
+    cmd.setBinding(L_LandscapeSeam, scene.landscapeSeams!=nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
+
   if(v==SceneGlobals::V_Main && cx.isShadowmapRequired()) {
     cmd.setBinding(L_Shadow0, *scene.shadowMap[0], Resources::shadowSampler());
     cmd.setBinding(L_Shadow1, *scene.shadowMap[1], Resources::shadowSampler());

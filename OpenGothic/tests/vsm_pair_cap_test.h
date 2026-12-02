@@ -49,7 +49,7 @@ void vsmPairCapRecords(Tempest::Device& device) {
   require(sizeof(DrawClusters::ShadowCluster)*2==shaders.vsmCullMeshlets.sizeofBuffer(13, 2),
           "the test's ShadowCluster follows scene.glsl");
   require(sizeof(Light)==shaders.vsmCullMeshlets.sizeofBuffer(6, 1), "the test's LightSource follows scene.glsl");
-  require(shaders.vsmCullMeshlets.sizeofBuffer(3, 1)==144, "Bucket of scene.glsl is DrawBuckets::BucketGpu's 144 bytes");
+  require(shaders.vsmCullMeshlets.sizeofBuffer(3, 1)==160, "Bucket of scene.glsl is DrawBuckets::BucketGpu's 160 bytes");
 
   // the sun's view scales x and y by 1/1024 per cm, as the game's does: vsm_cull.glsl takes a sphere's centre through the
   // view and its radius by that scale (smWidthInv). Mip 0's page (16,16) is then x and y of 0..64, mip 1's of 0..128,

@@ -170,9 +170,11 @@ const uint VF_HIZ_NO_CANOPY = 0x100; // the occluder pass leaves the crowns of t
 const uint VF_HAIR_DEBUG = 0x4; // hair pixels show the strand's direction as a colour instead of light (OPENGOTHIC_HAIR_DEBUG=1)
 
 // SceneDesc::viewFlags2 (viewFlags bits 16..31 are owned by Grass::PartViewMask)
-const uint VF2_SKIN_SSS    = 0x1; // human skin subsurface scattering + dual-lobe sebum specular (skin_brdf.glsl, sss_blur.frag)
-const uint VF2_PARALLAX    = 0x2; // height-map Parallax Occlusion Mapping (materials/parallax.glsl, step D4)
-const uint VF2_WATER_SHORE = 0x4; // shoreline foam, soft edge, underwater caustics & wet shore band (water/water_shore.glsl)
+const uint VF2_SKIN_SSS        = 0x1;  // human skin subsurface scattering + dual-lobe sebum specular (skin_brdf.glsl, sss_blur.frag)
+const uint VF2_PARALLAX        = 0x2;  // height-map Parallax Occlusion Mapping (materials/parallax.glsl, step D4)
+const uint VF2_WATER_SHORE     = 0x4;  // shoreline foam, soft edge, underwater caustics & wet shore band (water/water_shore.glsl)
+const uint VF2_LANDSCAPE_BLEND = 0x8;  // automatic landscape seam height-blending & world-projected ground (materials/landscape_blend.glsl)
+const uint VF2_LANDSCAPE_CLIFF = 0x10; // steep-cliff biplanar world projection, macro variation & x4 Vista anti-tiling
 
 const uint BK_SOLID = 0x1;
 const uint BK_SKIN  = 0x2;
@@ -248,7 +250,11 @@ struct Bucket {
                         // +i; VSM_NO_SPHERES (0xFFFFFFFF) for none (vsm_cull_meshlets.comp)
   uint  treeHiZFirst;   // range of rest boxes for the tree's material and visual GLB (materials/tree_hiz_bounds.glsl)
   uint  treeHiZCount;
-  float parallaxScale;  // BK_PARALLAX: normalized UV depth scale (0.015..0.045), occupies the 144-byte stride tail
+  float parallaxScale;  // BK_PARALLAX: normalized UV depth scale (0.015..0.045)
+  uint  landscapeMeta;  // packed LandscapeBlend::packMeta (class | matKey<<3 | tileCm<<16), 0 for non-natural surfaces
+  uint  landscapePad0;  // 16-byte std140 stride padding (sizeof(Bucket) == 160; scalar fields avoid Metal array bug)
+  uint  landscapePad1;
+  uint  landscapePad2;
   };
 
 #endif

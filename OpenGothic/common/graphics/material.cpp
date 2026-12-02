@@ -167,6 +167,7 @@ bool Material::operator ==(const Material& other) const {
          skin==other.skin &&
          wrinkle==other.wrinkle &&
          parallax==other.parallax &&
+         landscapeMeta==other.landscapeMeta &&
          foliage==other.foliage &&
          twoSided==other.twoSided &&
          grass==other.grass &&

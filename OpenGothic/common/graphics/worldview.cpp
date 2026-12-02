@@ -246,6 +246,7 @@ struct WorldView::LandscapeStreaming {
         if(this->view.grass)
           this->view.grass->dropChunk(id);
         this->view.shore.dropChunk(id);
+        this->view.landscapeSeams.dropChunk(id);
         }
       else if(next==ChunkResidency::State::Near && !chunk.gpu) {
         // Build Near synchronously, including teleports. Invalidate any
@@ -435,7 +436,7 @@ struct WorldView::LandscapeStreaming {
     const auto id=residency.table().entries[i].id;
     const Vec3 texturePosition((float(id.x)+0.5f)*ChunkId::Size,0,(float(id.z)+0.5f)*ChunkId::Size);
     Resources::TextureLoadScope textureLoadScope(true);
-    chunks[i].gpu=std::make_unique<Landscape>(view.visuals,packed,pages,texturePosition);
+    chunks[i].gpu=std::make_unique<Landscape>(view.visuals,packed,pages,texturePosition,&view.landscapeSeams,&id);
     chunks[i].meshlets=packed.meshletBounds.size();
     chunks[i].legacyMeshlets=packed.clusterLevels.empty() ? packed.meshletBounds.size() : packed.legacyLandscapeMeshlets;
     const auto ms=std::chrono::duration<double,std::milli>(ChunkResidency::Clock::now()-t).count();
@@ -548,7 +549,7 @@ struct WorldView::LandscapeStreaming {
 
 WorldView::WorldView(const PackedMesh& wmesh, std::string_view skyPreset)
     : WorldView(wmesh.bbox(),skyPreset) {
-  land=std::make_unique<Landscape>(visuals,wmesh);
+  land=std::make_unique<Landscape>(visuals,wmesh,&landscapeSeams);
   shore.addPackedMesh(wmesh);
   }
 
@@ -618,6 +619,7 @@ WorldView::~WorldView() {
   // cmd buffers must not be in use
   Resources::device().waitIdle();
   streaming.reset();
+  landscapeSeams.clear(&sGlobal);
   hair.reset();
   grass.reset();
   vobStreaming.reset();
@@ -756,6 +758,7 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
     FrameProfile::Scope z(FrameProfile::Zone::GrassUpdate);
     grass->update();
     }
+  landscapeSeams.commit(sGlobal);
   { FrameProfile::Scope z(FrameProfile::Zone::CommitUbo); sGlobal.commitUbo(fId); }
 
   {

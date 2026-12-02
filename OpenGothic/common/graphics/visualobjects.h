@@ -82,6 +82,7 @@ class VisualObjects final {
       Tempest::Matrix4x4 position() const;
       const StaticMesh*  mesh()     const;
       std::pair<uint32_t,uint32_t> meshSlice() const;
+      uint16_t           bucketId() const;
 
       private:
       VisualObjects* owner = nullptr;
