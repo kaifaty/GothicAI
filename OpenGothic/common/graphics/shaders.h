@@ -93,6 +93,9 @@ class Shaders {
     // GPU compute particle & micro-debris pool (docs/physics-fx-architecture.md, Stage 1)
     Tempest::ComputePipeline gpuPfxInit, gpuPfxPrepare, gpuPfxEmit, gpuPfxSim, gpuPfxFinalize;
     Tempest::RenderPipeline  gpuPfxDrawAdd, gpuPfxDrawAlpha;
+    // GPU XPBD compute cloth solver & renderer (docs/physics-fx-architecture.md, Stage 2)
+    Tempest::ComputePipeline clothGpuSim;
+    Tempest::RenderPipeline  clothGpuDraw[4], clothGpuShadow; // [doMaterialMaps*2 + historyOwner]
     Tempest::RenderPipeline  sun;
     Tempest::ComputePipeline cloudsLut, fogOcclusion, fogOcclusionEmpty;
     Tempest::ComputePipeline cloudShapeGen, cloudDetailGen, cloudWeatherGen, cloudCirrusGen;
@@ -221,6 +224,7 @@ class Shaders {
     void compileGrassShaders(bool historySupported);
     void compileHairShaders(bool historySupported);
     void compileGpuParticlesShaders();
+    void compileClothGpuShaders(bool historySupported);
     Tempest::RenderPipeline  fogShader (std::string_view name);
     Tempest::RenderPipeline  inWaterShader   (std::string_view name, bool isScattering);
     Tempest::RenderPipeline  reflectionShader(std::string_view name, bool hasMeshlets, bool additive = false,

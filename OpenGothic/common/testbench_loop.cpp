@@ -842,6 +842,7 @@ bool TestBench::tick(uint64_t dt, PlayerControl& ctrl) {
   furniturePerformanceSample(bench.furnitureParts,*world,dt);
   tickRoute(*player,dt);
   run(*world,*player,ctrl);
+  tickClothGpu(*world);
   renderSound(dt);
   if(bench.done)
     return false;

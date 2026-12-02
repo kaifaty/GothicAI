@@ -1,0 +1,307 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "scene.glsl"
+#include "materials/foliage_wind.glsl"
+#include "cloth/cloth_gpu_common.glsl"
+
+// Stage 2 GPU XPBD Cloth Solver (docs/physics-fx-architecture.md).
+// 1 workgroup (128 threads) = 1 cloth piece (up to 16x16 = 256 vertices in shared memory).
+// Identical execution on Vulkan (RTX) and Apple Metal (M1 Pro).
+
+layout(local_size_x = 128) in;
+
+layout(binding = 0, std140) uniform UboScene {
+  SceneDesc scene;
+  };
+layout(binding = 1, std430) readonly buffer ClothInstances {
+  ClothInstanceGpu instances[];
+  };
+layout(binding = 2, std430) readonly buffer ActiveList {
+  uint activeIds[];
+  };
+layout(binding = 3, std430) buffer ClothState {
+  // 3 contiguous slices of length totalCapacityVerts (ClothGpuMaxVerts):
+  //   [0 .. N-1]     : currPos.xyz, w = invMass
+  //   [N .. 2N-1]    : prevSubPos.xyz
+  //   [2N .. 3N-1]   : prevFramePos.xyz (exact motion vectors for TAAU & Motion Blur)
+  vec4 state[];
+  };
+
+layout(push_constant, std430) uniform Push {
+  float dt;
+  float timeSec;
+  uint  activeCount;
+  uint  maxVerts;
+  } push;
+
+shared vec3  sPos[256];
+shared vec3  sPrev[256];
+shared float sInvM[256];
+
+void solveEdge(uint a, uint b, float restLen, float alpha) {
+  const float wa = sInvM[a];
+  const float wb = sInvM[b];
+  const float wSum = wa + wb;
+  if(wSum <= 0.0)
+    return;
+  const vec3  d   = sPos[b] - sPos[a];
+  const float len = length(d);
+  if(len < 1e-5)
+    return;
+  const float C    = len - restLen;
+  const float corr = C / (wSum + alpha);
+  const vec3  dp   = (d / len) * corr;
+  if(wa > 0.0)
+    sPos[a] += dp * wa;
+  if(wb > 0.0)
+    sPos[b] -= dp * wb;
+  }
+
+void main() {
+  const uint wg = gl_WorkGroupID.x;
+  if(wg >= push.activeCount)
+    return;
+
+  const uint             instId = activeIds[wg];
+  const ClothInstanceGpu inst   = instances[instId];
+  const uint             cols   = clamp(inst.grid.x, 2u, ClothGpuMaxGridSide);
+  const uint             rows   = clamp(inst.grid.y, 2u, ClothGpuMaxGridSide);
+  const uint             vCount = cols * rows;
+  const uint             base   = inst.grid.z;
+  const uint             maxV   = push.maxVerts;
+  if(base + vCount > maxV)
+    return;
+
+  const uint  pinMode   = inst.grid.w & 0xFFu;
+  const uint  flags     = (inst.grid.w >> 8u) & 0xFFu;
+  const bool  doReset   = (flags & ClothFlagReset) != 0u;
+  const bool  hasFloor  = (flags & ClothFlagHasFloor) != 0u;
+  const float lodBlend  = clamp(inst.windFade.z, 0.0, 1.0);
+  const float frost     = clamp(inst.windFade.w, 0.0, 1.0);
+  const float seedF     = float(inst.capInfo.y & 0xFFFFu) * (1.0 / 65536.0);
+  const uint  tid       = gl_LocalInvocationID.x;
+
+  // Compute WorldWind + travelling gust front once per cloth origin
+  const vec3  anchorPos = inst.anchorMat[3].xyz;
+  const vec3  frontLoc  = foliageFrontAt(anchorPos.z, scene.foliageFront.xy, scene.foliageFrontK,
+                                         scene.foliageWind, scene.foliageSwing);
+  const float baseWind  = max(140.0, sqrt(max(frontLoc.x, 0.0)) * 565.0) * scene.foliageWind.w;
+  const vec3  windDir   = (scene.foliageWind.w > 0.0)
+                            ? normalize(vec3(scene.foliageWind.x, 0.0, scene.foliageWind.y) + vec3(1e-5, 0.0, 0.0))
+                            : vec3(0.0, 0.0, 1.0);
+  const float windSpeed = baseWind * inst.windFade.x;
+
+  // Step 1: Load or reset vertex state into shared memory; snapshot prevFramePos for TAAU/MotionBlur
+  for(uint v = tid; v < vCount; v += 128u) {
+    const uint  r      = v / cols;
+    const uint  c      = v - r * cols;
+    const vec3  rLocal = clothRestLocal(c, r, cols, rows, inst.dims, pinMode);
+    const vec3  rWorld = (inst.anchorMat * vec4(rLocal, 1.0)).xyz;
+    const bool  pinned = clothIsPinned(c, r, cols, rows, pinMode);
+    const float invM   = pinned ? 0.0 : 1.0;
+
+    if(doReset) {
+      sPos[v]  = rWorld;
+      sPrev[v] = rWorld;
+      sInvM[v] = invM;
+      state[2u * maxV + base + v] = vec4(rWorld, 0.0);
+      } else {
+      const vec3 cur = state[base + v].xyz;
+      state[2u * maxV + base + v] = vec4(cur, 0.0);
+      sPos[v]  = pinned ? rWorld : cur;
+      sPrev[v] = pinned ? rWorld : state[maxV + base + v].xyz;
+      sInvM[v] = invM;
+      }
+    }
+  barrier();
+
+  // Far-distance fast path (lodBlend == 0): smooth analytical cloth wave, zero XPBD iterations
+  if(lodBlend <= 0.001) {
+    for(uint v = tid; v < vCount; v += 128u) {
+      const uint r      = v / cols;
+      const uint c      = v - r * cols;
+      const vec3 rWorld = (inst.anchorMat * vec4(clothRestLocal(c, r, cols, rows, inst.dims, pinMode), 1.0)).xyz;
+      const vec3 p      = clothAnalyticPos(rWorld, c, r, cols, rows, pinMode, push.timeSec, windDir, windSpeed, seedF);
+      state[base + v]        = vec4(p, sInvM[v]);
+      state[maxV + base + v] = vec4(p, 0.0);
+      }
+    return;
+    }
+
+  const float dt        = clamp(push.dt, 0.0, 0.033);
+  const uint  substeps  = (dt > 1e-5) ? 4u : 0u;
+  const float subDt     = (substeps > 0u) ? (dt / float(substeps)) : 0.0;
+  const float invSubDt2 = (subDt > 1e-5) ? (1.0 / (subDt * subDt)) : 0.0;
+
+  // Frost increases bending stiffness (readiness for Stage 3 ElementalField/EnvField)
+  const float alphaStruct = inst.physics.x * invSubDt2;
+  const float alphaShear  = (inst.physics.x * 4.0) * invSubDt2;
+  const float alphaBend   = inst.physics.y * mix(1.0, 0.05, frost) * invSubDt2;
+  const float damp        = pow(clamp(1.0 - inst.physics.z, 0.05, 0.999), 1.0 / 4.0);
+  const float aeroK       = inst.physics.w;
+  const float flutterK    = inst.windFade.y * (1.0 - 0.85 * frost);
+  const uint  capCount    = min(inst.capInfo.x, ClothGpuMaxCapsules);
+  const float floorY      = inst.dims.w + 2.5;
+
+  // Precompute local rest spacing for structural, shear and bending edges
+  const float restDy = inst.dims.z / float(max(rows - 1u, 1u));
+
+  for(uint step = 0u; step < substeps; ++step) {
+    const float tStep = push.timeSec + float(step) * subDt;
+
+    // 1. Predict positions with gravity + normal-projected wind aerodynamics + high-freq edge flutter
+    for(uint v = tid; v < vCount; v += 128u) {
+      if(sInvM[v] <= 0.0)
+        continue;
+      const uint r = v / cols;
+      const uint c = v - r * cols;
+      const vec3 p = sPos[v];
+
+      // Approximate local surface normal from neighbors in shared memory
+      const uint cL = (c > 0u) ? (c - 1u) : c;
+      const uint cR = (c + 1u < cols) ? (c + 1u) : c;
+      const uint rU = (r > 0u) ? (r - 1u) : r;
+      const uint rD = (r + 1u < rows) ? (r + 1u) : r;
+      vec3 n = cross(sPos[r * cols + cR] - sPos[r * cols + cL],
+                     sPos[rD * cols + c] - sPos[rU * cols + c]);
+      const float nLen = length(n);
+      n = (nLen > 1e-4) ? (n / nLen) : windDir;
+
+      const vec3 vel = (p - sPrev[v]) / subDt;
+
+      // Travelling flutter eddy along cloth so flags & capes ripple organically
+      const float ph1 = tStep * 7.8 - dot(p.xz, windDir.xz) * 0.032 + seedF * 6.2831853;
+      const float ph2 = tStep * 12.6 + p.y * 0.045 - seedF * 11.7;
+      const vec3  eddy = vec3(sin(ph1) * 0.65 + cos(ph2) * 0.35,
+                              cos(ph1 * 0.85) * 0.30,
+                              cos(ph1) * 0.65 - sin(ph2) * 0.35) * (175.0 * flutterK);
+
+      const vec3  airVel    = windDir * windSpeed + eddy;
+      const vec3  vRel      = airVel - vel;
+      const float vRelMag   = min(length(vRel), 900.0);
+      const float vDotN     = dot(vRel, n);
+      const float aeroScale = (0.35 + vRelMag * 0.0055) * aeroK;
+      const vec3  fAero     = (n * vDotN * 1.45 + vRel * 0.35) * aeroScale;
+      const vec3  acc       = vec3(0.0, -980.0, 0.0) + fAero;
+
+      const vec3  nextP  = p + (p - sPrev[v]) * damp + acc * (subDt * subDt);
+      sPrev[v] = p;
+      sPos[v]  = nextP;
+      }
+    barrier();
+
+    // 2. Red-black XPBD Structural Horizontal
+    for(uint parity = 0u; parity < 2u; ++parity) {
+      for(uint v = tid; v < vCount; v += 128u) {
+        const uint r = v / cols;
+        const uint c = v - r * cols;
+        if((c & 1u) == parity && c + 1u < cols) {
+          const float vFrac = float(r) / float(max(rows - 1u, 1u));
+          const float wRow  = (pinMode == ClothPinLeft) ? inst.dims.z
+                                                        : mix(inst.dims.x, inst.dims.y, vFrac);
+          const float dx    = wRow / float(max(cols - 1u, 1u));
+          solveEdge(v, v + 1u, dx, alphaStruct);
+          }
+        }
+      barrier();
+      }
+
+    // 3. Red-black XPBD Structural Vertical
+    for(uint parity = 0u; parity < 2u; ++parity) {
+      for(uint v = tid; v < vCount; v += 128u) {
+        const uint r = v / cols;
+        const uint c = v - r * cols;
+        if((r & 1u) == parity && r + 1u < rows) {
+          const float dy = (pinMode == ClothPinLeft) ? (inst.dims.x / float(max(rows - 1u, 1u))) : restDy;
+          solveEdge(v, v + cols, dy, alphaStruct);
+          }
+        }
+      barrier();
+      }
+
+    // 4. Red-black XPBD Shear Diagonals (prevents accordion collapse)
+    for(uint parity = 0u; parity < 2u; ++parity) {
+      for(uint v = tid; v < vCount; v += 128u) {
+        const uint r = v / cols;
+        const uint c = v - r * cols;
+        if((r & 1u) == parity && r + 1u < rows && c + 1u < cols) {
+          const vec3 a0 = clothRestLocal(c,      r,      cols, rows, inst.dims, pinMode);
+          const vec3 b0 = clothRestLocal(c + 1u, r + 1u, cols, rows, inst.dims, pinMode);
+          solveEdge(v, v + cols + 1u, length(b0 - a0), alphaShear);
+          }
+        }
+      barrier();
+      }
+    for(uint parity = 0u; parity < 2u; ++parity) {
+      for(uint v = tid; v < vCount; v += 128u) {
+        const uint r = v / cols;
+        const uint c = v - r * cols;
+        if((r & 1u) == parity && r + 1u < rows && c > 0u) {
+          const vec3 a0 = clothRestLocal(c,      r,      cols, rows, inst.dims, pinMode);
+          const vec3 b0 = clothRestLocal(c - 1u, r + 1u, cols, rows, inst.dims, pinMode);
+          solveEdge(v, v + cols - 1u, length(b0 - a0), alphaShear);
+          }
+        }
+      barrier();
+      }
+
+    // 5. Red-black XPBD Bending (2-hop horizontal & vertical — controls fold softness & frost stiffness)
+    for(uint parity = 0u; parity < 2u; ++parity) {
+      for(uint v = tid; v < vCount; v += 128u) {
+        const uint r = v / cols;
+        const uint c = v - r * cols;
+        if(((c >> 1u) & 1u) == parity && c + 2u < cols) {
+          const vec3 a0 = clothRestLocal(c,      r, cols, rows, inst.dims, pinMode);
+          const vec3 b0 = clothRestLocal(c + 2u, r, cols, rows, inst.dims, pinMode);
+          solveEdge(v, v + 2u, length(b0 - a0), alphaBend);
+          }
+        }
+      barrier();
+      }
+    for(uint parity = 0u; parity < 2u; ++parity) {
+      for(uint v = tid; v < vCount; v += 128u) {
+        const uint r = v / cols;
+        const uint c = v - r * cols;
+        if(((r >> 1u) & 1u) == parity && r + 2u < rows) {
+          const vec3 a0 = clothRestLocal(c, r,      cols, rows, inst.dims, pinMode);
+          const vec3 b0 = clothRestLocal(c, r + 2u, cols, rows, inst.dims, pinMode);
+          solveEdge(v, v + 2u * cols, length(b0 - a0), alphaBend);
+          }
+        }
+      barrier();
+      }
+
+    // 6. Analytical skeleton / pole capsules + ground plane collisions
+    for(uint v = tid; v < vCount; v += 128u) {
+      if(sInvM[v] <= 0.0)
+        continue;
+      vec3 p     = sPos[v];
+      vec3 pPrev = sPrev[v];
+      for(uint k = 0u; k < capCount; ++k)
+        p = clothProjectCapsule(p, pPrev, inst.capsules[k]);
+      if(hasFloor && p.y < floorY) {
+        p.y = floorY;
+        const vec3 vel = p - pPrev;
+        pPrev = p - vec3(vel.x * 0.72, 0.0, vel.z * 0.72);
+        }
+      sPos[v]  = p;
+      sPrev[v] = pPrev;
+      }
+    barrier();
+    }
+
+  // Write final simulated state back to global SSBO (with seamless far-LOD blend in 55..75 m band)
+  for(uint v = tid; v < vCount; v += 128u) {
+    vec3 outP = sPos[v];
+    if(lodBlend < 0.999) {
+      const uint r      = v / cols;
+      const uint c      = v - r * cols;
+      const vec3 rWorld = (inst.anchorMat * vec4(clothRestLocal(c, r, cols, rows, inst.dims, pinMode), 1.0)).xyz;
+      const vec3 aPos   = clothAnalyticPos(rWorld, c, r, cols, rows, pinMode, push.timeSec, windDir, windSpeed, seedF);
+      outP = mix(aPos, outP, lodBlend);
+      }
+    state[base + v]        = vec4(outP, sInvM[v]);
+    state[maxV + base + v] = vec4(sPrev[v], 0.0);
+    }
+  }

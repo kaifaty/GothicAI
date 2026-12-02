@@ -179,6 +179,7 @@ void Settings::load(std::u16string_view systemIni, std::u16string_view userIni) 
   defaults->set("INTERNAL",     "grassAuto", 1); // graphics/grass/grassauto.h: world-wide biome grass
   defaults->set("INTERNAL",     "grassBend", 1); // graphics/grass/grassauto.h: hero grass parting
   defaults->set("INTERNAL",     "gpuParticles", 1); // graphics/pfx/gpuparticles.h: GPU compute particle & micro-debris pool
+  defaults->set("INTERNAL",     "clothGpu", 1);     // graphics/clothgpu.h: GPU XPBD compute cloth solver & renderer
   defaults->set("INTERNAL",     "taaSharpness", 0.75f);
   defaults->set("INTERNAL",     "taauAntiFlicker", 1.f); // contrast-aware phase-scaled history weight boost (0: off)
   defaults->set("INTERNAL",     "specularAa", 1); // graphics/specularaa.h: normal-variance specular AA (0: off)

@@ -562,6 +562,7 @@ WorldView::WorldView(std::pair<Vec3,Vec3> bounds, std::string_view skyPreset)
     visuals(sGlobal,bounds), objGroup(visuals), pfxGroup(*this,sGlobal,visuals),
     worldContent(Resources::worldOverrideDir(skyPreset)),
     hair(std::make_unique<HairRenderer>(sGlobal,visuals,&gLights)),
+    clothGpu(std::make_unique<ClothGpu>(sGlobal)),
     gpuPfx(std::make_unique<GpuParticles>(sGlobal)) {
   pfxGroup.resetTicks();
   // how open a fire's place is to the wind (particles.d "wind"): none under a roof within 30 m, a third behind a
@@ -625,6 +626,7 @@ WorldView::~WorldView() {
   streaming.reset();
   landscapeSeams.clear(&sGlobal);
   hair.reset();
+  clothGpu.reset();
   grass.reset();
   vobStreaming.reset();
   }
@@ -756,6 +758,8 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
   // the same wind as the cloth's and the vegetation's, m/s -> cm/ms
   pfxGroup.setWind(WorldWind::sample(tickCount, sGlobal.windPeriod, sGlobal.zWindEnabled, sGlobal.windScale)*0.1f);
   pfxGroup.tick(tickCount);
+  if(clothGpu)
+    clothGpu->tick(tickCount);
   if(gpuPfx)
     gpuPfx->tick(tickCount);
   { FrameProfile::Scope z(FrameProfile::Zone::LightsTick); gLights.tick(tickCount); }
@@ -876,6 +880,8 @@ void WorldView::drawShadow(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId, ui
   visuals.drawShadow(cmd,layer);
   if(hair)
     hair->drawShadow(cmd,fId,layer);
+  if(clothGpu && !clothGpu->empty())
+    clothGpu->drawShadow(cmd,fId,layer);
   pfxGroup.drawShadow(cmd,fId,layer);
   }
 
@@ -896,6 +902,11 @@ void WorldView::prepareHair(uint8_t fId) {
 void WorldView::simulateHair(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId) {
   if(hair)
     hair->simulate(cmd, fId);
+  }
+
+void WorldView::simulateClothGpu(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId) {
+  if(clothGpu)
+    clothGpu->simulate(cmd, fId);
   }
 
 void WorldView::simulateGpuParticles(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId) {
@@ -958,6 +969,11 @@ void WorldView::drawGBuffer(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId, b
   if(hair && !landscapeOnly && !hair->empty()) {
     cmd.setDebugMarker("Hair");
     hair->drawGBuffer(cmd, fId, history!=DrawCommands::HistoryDraw::Off);
+    cmd.setDebugMarker("GBuffer");
+    }
+  if(clothGpu && !landscapeOnly && !clothGpu->empty()) {
+    cmd.setDebugMarker("ClothGpu");
+    clothGpu->drawGBuffer(cmd, fId, history!=DrawCommands::HistoryDraw::Off);
     cmd.setDebugMarker("GBuffer");
     }
   if(!landscapeOnly)

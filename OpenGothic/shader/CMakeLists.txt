@@ -670,6 +670,16 @@ add_shader(gpu_particles_finalize.comp particles/gpu_particles_finalize.comp)
 add_shader(gpu_particles.vert          particles/gpu_particles.vert)
 add_shader(gpu_particles.frag          particles/gpu_particles.frag)
 
+# GPU XPBD cloth solver & renderer (docs/physics-fx-architecture.md, Stage 2)
+add_shader(cloth_gpu_sim.comp          cloth/cloth_gpu_sim.comp)
+add_shader(cloth_gpu.vert              cloth/cloth_gpu.vert)
+add_shader(cloth_gpu.frag              cloth/cloth_gpu.frag)
+add_shader(cloth_gpu_hist.frag         cloth/cloth_gpu.frag -DHISTORY_OWNER)
+add_shader(cloth_gpu_orm.frag          cloth/cloth_gpu.frag -DMATERIAL_MAPS)
+add_shader(cloth_gpu_orm_hist.frag     cloth/cloth_gpu.frag -DMATERIAL_MAPS -DHISTORY_OWNER)
+add_shader(cloth_gpu_shadow.vert       cloth/cloth_gpu_shadow.vert)
+add_shader(cloth_gpu_shadow.frag       cloth/cloth_gpu_shadow.frag)
+
 add_custom_command(
   OUTPUT     ${HEADER} ${CPP}
   DEPENDS    ${OPENGOTHIC_SHADERS_SPRV}

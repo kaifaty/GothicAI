@@ -10,6 +10,7 @@
 #include "graphics/hair/hairrenderer.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/pfx/pfxobjects.h"
+#include "graphics/clothgpu.h"
 #include "graphics/pfx/gpuparticles.h"
 #include "graphics/sky/sky.h"
 #include "lightsource.h"
@@ -122,6 +123,8 @@ class WorldView {
     void prepareGrassCpu(uint8_t frameId);
     void prepareHair    (uint8_t frameId);
     void simulateHair   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId);
+    void simulateClothGpu(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId);
+    ClothGpu*           clothGpuRenderer() const { return clothGpu.get(); }
     void simulateGpuParticles(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId);
     GpuParticles*       gpuParticles() const { return gpuPfx.get(); }
     void                emitGpuParticles(const GpuPfx::SpawnParams& params);
@@ -199,6 +202,7 @@ class WorldView {
     std::filesystem::path       worldContent; // of the content's world: the ground it gives to the grass
     std::unique_ptr<GrassField> grass; // before `streaming`: the packing gives it the chunks
     std::unique_ptr<HairRenderer> hair;
+    std::unique_ptr<ClothGpu>     clothGpu;
     std::unique_ptr<GpuParticles> gpuPfx;
     struct LandscapeStreaming;
     std::unique_ptr<LandscapeStreaming> streaming;
