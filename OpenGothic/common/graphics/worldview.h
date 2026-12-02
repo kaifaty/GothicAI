@@ -93,6 +93,7 @@ class WorldView {
     void setSkinSss(bool enabled) { sGlobal.setSkinSss(enabled); }
     void setParallax(bool enabled, float scaleMul = 1.f) { sGlobal.setParallax(enabled, scaleMul); }
     void setClouds(const Tempest::Vec4& params, const Tempest::Vec4& wind) { sGlobal.setClouds(params, wind); }
+    void setGrassBender(const Tempest::Vec3& pos, float radiusCm) { sGlobal.setGrassBender(pos, radiusCm); }
     void setWindEnabled(bool enabled, uint64_t period);
     void setFog(const Tempest::StorageImage& lut, const Tempest::StorageImage& lutMs);
     void setFogOcclusion(const Tempest::StorageImage* occlusion) { sGlobal.setFogOcclusion(occlusion); }

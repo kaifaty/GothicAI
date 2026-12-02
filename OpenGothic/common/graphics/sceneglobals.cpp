@@ -312,6 +312,22 @@ void SceneGlobals::setClouds(const Tempest::Vec4& params, const Tempest::Vec4& w
   uboGlobalCpu.cloudWind   = wind;
   }
 
+void SceneGlobals::setGrassBender(const Tempest::Vec3& pos, float radiusCm) {
+  static_assert(offsetof(UboGlobal, grassBender)==offsetof(UboGlobal, cloudWind)+16,
+                "std140: vec4 grassBender follows cloudWind at 16-byte alignment");
+  static_assert(offsetof(UboGlobal, grassBenderPrev)==offsetof(UboGlobal, grassBender)+16,
+                "std140: vec4 grassBenderPrev follows grassBender at 16-byte alignment");
+  const Tempest::Vec4 next(pos.x, pos.y, pos.z, radiusCm);
+  const float dx = pos.x - uboGlobalCpu.grassBender.x;
+  const float dy = pos.y - uboGlobalCpu.grassBender.y;
+  const float dz = pos.z - uboGlobalCpu.grassBender.z;
+  const bool continuous = grassBenderValid && radiusCm>0.f && uboGlobalCpu.grassBender.w>0.f &&
+                          (dx*dx + dy*dy + dz*dz) < (400.f*400.f);
+  uboGlobalCpu.grassBenderPrev = continuous ? uboGlobalCpu.grassBender : next;
+  uboGlobalCpu.grassBender     = next;
+  grassBenderValid             = (radiusCm > 0.f);
+  }
+
 void SceneGlobals::setUnderWater(bool w) {
   uboGlobalCpu.underWater = w ? 1 : 0;
   }

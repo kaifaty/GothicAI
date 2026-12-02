@@ -84,6 +84,8 @@ struct SceneDesc {
   vec4  pomParams;        // x: POM scale multiplier (default 1.0, bench `pom on <scaleMul>`), yzw: reserved
   vec4  cloudParams;      // x: coverage [0..1], y: sigma_t (1/m), z: stormFactor [0..1], w: enabled (1 or 0)
   vec4  cloudWind;        // xy: world-space cloud scroll offset (meters), z: baseHeightM, w: topHeightM
+  vec4  grassBender;      // xyz: hero world position (cm), w: parting radius (cm, 0 off)
+  vec4  grassBenderPrev;  // previous frame hero position for exact TAA/motion-blur vectors
   };
 
 // bench `vsm study <bits>`: the shadow test on a mesh's facets (reports/render-features/2026-11-11-facet-shards)

@@ -19,6 +19,7 @@
 #include "graphics/visualfx.h"
 #include "graphics/pfx/pfxobjects.h"
 #include "graphics/clothvisual.h"
+#include "graphics/grass/grassauto.h"
 #include "graphics/grass/grassfield.h"
 #include "world/objects/globalfx.h"
 #include "world/objects/npc.h"
@@ -339,6 +340,12 @@ World::~World() {
 
 void World::updateLandscape(const Camera& camera) {
   Resources::setTextureView(float(camera.viewportHeight()),camera.fovY());
+  if(wview) {
+    if(npcPlayer!=nullptr && Grass::bendEnabled())
+      wview->setGrassBender(npcPlayer->position(), Grass::BendRadiusCm);
+    else
+      wview->setGrassBender(Tempest::Vec3(), 0.f);
+    }
   if(!residency || !npcPlayer) {
     if(textureLoadingPending && npcPlayer) {
       Resources::finishTextureLoading();

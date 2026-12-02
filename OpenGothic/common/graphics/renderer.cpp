@@ -21,6 +21,7 @@
 
 #include "graphics/foliagewind.h"
 #include "graphics/grasscontact.h"
+#include "graphics/grass/grassauto.h"
 #include "graphics/grass/grassparams.h"
 #include "graphics/meshlevels.h"
 #include "camera.h"
@@ -360,11 +361,15 @@ void Renderer::setupSettings() {
   // OPENGOTHIC_GRASS=0|1|2|ground (test benches) overrides it. Read where the buckets are filled and by WorldView
   {
     Grass::setSwitch(::Settings::getI("INTERNAL","grass"));
+    Grass::setAutoSwitch(::Settings::getI("INTERNAL","grassAuto")!=0,
+                         ::Settings::getI("INTERNAL","grassBend")!=0);
     static int logged = -1;
     const auto sw = Grass::enabled();
-    if(logged!=int(sw.mode)*2+int(sw.blades)) {
-      logged = int(sw.mode)*2+int(sw.blades);
-      Log::i("render: grass = ", int(sw.mode), (sw.blades || sw.mode==Grass::Off) ? "" : " (the ground only)");
+    const int  code = int(sw.mode)*8 + int(sw.blades)*4 + int(Grass::autoEnabled())*2 + int(Grass::bendEnabled());
+    if(logged!=code) {
+      logged = code;
+      Log::i("render: grass = ", int(sw.mode), (sw.blades || sw.mode==Grass::Off) ? "" : " (the ground only)",
+             ", auto = ", int(Grass::autoEnabled()), ", bend = ", int(Grass::bendEnabled()));
       }
   }
   // SSAO over frames (reports/engine/2026-11-08-ssao-temporal), on by default: OPENGOTHIC_SSAO_HISTORY=0 traces the
