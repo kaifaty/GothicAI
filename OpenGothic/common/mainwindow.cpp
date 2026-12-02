@@ -1947,8 +1947,11 @@ void MainWindow::render(){
         profile.flag(FrameProfile::Flag::CaptureReadCompleted);
         }
       Bench::capture(pm,Gothic::interfaceScale(this));
-      if(Bench::filming() && !tex.isEmpty()) {
-        // nobody watches the window: the captured frame is the frame (the GPU is idle after the capture)
+      if(!tex.isEmpty()) {
+        // The capture draw already rendered this tick and advanced temporal history (camera, TAA/TAAU
+        // previous depth/motion, and wview.postFrameupdate). Falling through to draw the same tick a
+        // second time produces a zero-motion frame that wipes previous motion vectors and double-blends
+        // moving silhouettes as static into temporal history.
         Resources::resetRecycled(cmdId);
         cmdId = (cmdId+1u)%Resources::MaxFramesInFlight;
         profile.outcome(FrameProfile::Outcome::Capture);

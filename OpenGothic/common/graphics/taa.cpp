@@ -190,8 +190,13 @@ float Taa::upscaleMoveConf(float share, float wMax) {
   return wMax*s/(1.f - s);
   }
 
-float Taa::upscaleConfInMotion(float conf, float moveConf, float move) {
-  return conf + (moveConf - conf)*std::clamp(move, 0.f, 1.f);
+float Taa::upscaleConfInMotion(float conf, float moveConf, float move, float hidden) {
+  const float moving = conf + (moveConf - conf)*std::clamp(move, 0.f, 1.f);
+  return moving + (1.f - moving)*std::clamp(hidden, 0.f, 1.f);
+  }
+
+float Taa::upscaleDepthSlope(float invWNear, float invWFar) {
+  return std::clamp(invWNear/std::max(invWFar, 1e-12f) - 1.f, 0.f, 0.25f);
   }
 
 float Taa::upscaleHistSharp(float sharp, uint32_t inW, uint32_t outW) {

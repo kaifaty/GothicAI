@@ -223,7 +223,10 @@ void main() {
   const float wCap       = temporalWeightCap(push.wMax, push.wBoost, contrast,
                                              push.antiFlickerLo, push.antiFlickerHi,
                                              move, push.moveWeight);
-  const float confM      = mix(conf, push.moveConf, move);
+  // Disoccluded pixels already bicubically upscaled `cur` (kE >= hidden); lift sample confidence with
+  // `hidden` so off-centre 2x TAAU pixels (where exp(-6*d^2) ~ 1e-5) replace the uncovered occluder
+  // immediately instead of preserving ~94% of the old head/sword history.
+  const float confM      = mix(mix(conf, push.moveConf, move), 1.0, hidden);
 
   outHistory = temporalAccumulate(cur, hist, histY, histA,
                                   confM, push.wMax, wCap, moved,

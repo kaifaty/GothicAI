@@ -79,7 +79,10 @@ namespace Taa {
   // A history in motion is an average of enlarged frames, which the samples at the pixels' centres should replace
   // soon after a stop: it keeps no more than the resolve's `moveWeight`, and `upscaleMoveConf` is taken against that
   float              upscaleMoveConf(float share, float wMax);
-  float              upscaleConfInMotion(float conf, float moveConf, float move);
+  float              upscaleConfInMotion(float conf, float moveConf, float move, float hidden = 0.f);
+  // Bounded surface-slope tolerance for the depth disocclusion test (taau_prepare.frag): caps depth jumps across
+  // foliage/sky silhouettes at 0.25 so a far background texel in 3x3 never blinds foreground disocclusion.
+  float              upscaleDepthSlope(float invWNear, float invWFar);
   // The history's cubic in full motion (Keys' -a) by the enlargement: `sharp` from 2 times by the width, Catmull-Rom's
   // 0.5 up to 1.5 times, where the enlarged frame brings more of the detail itself and deeper lobes overdo it
   // (cobbles under a walking camera at 67 %: 1.13 of the full resolution's sharpness with 0.75, 1.01 with 0.5)
