@@ -19,9 +19,11 @@ void WorldObjects::refreshSocietyDispatch() {
   nativeNpcMask.assign(words,0);
   walkIntervalMask.assign(words,0);
   walkFrozenMask.assign(words,0);
+  npcSpatial.resize(npcArr.size());
   for(size_t i=0; i<npcArr.size(); ++i) {
     auto& npc = *npcArr[i];
     npc.societyDispatchIndex = uint32_t(i);
+    npcSpatial.set(i,npc.position(),npc.instanceSymbol(),bool(npc.walkInterval));
     const uint64_t bit = uint64_t(1)<<(i%64);
     if(!npc.societySleeping && !npc.walkInterval && !npc.farOpponent)
       nativeNpcMask[i/64] |= bit;
@@ -40,6 +42,8 @@ void WorldObjects::updateSocietyDispatch(Npc& npc) {
     noteNpcCellChange(npc);
   if(!npcDispatchDirty) {
     const auto i = npc.societyDispatchIndex;
+    if(i<npcSpatial.size())
+      npcSpatial.updatePosition(i,npc.position(),bool(npc.walkInterval));
     const auto word = i/64;
     const auto bit = uint64_t(1)<<(i%64);
     if(npc.societySleeping || npc.walkInterval || npc.farOpponent)

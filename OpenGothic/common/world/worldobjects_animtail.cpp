@@ -34,7 +34,7 @@ void WorldObjects::updateAnimationTail(uint64_t dt, const Npc* player, bool skip
       if(!npc.farOpponent) run(npc,planned);
       },[&](Npc& npc) {
       if(!npc.farOpponent) check(npc);
-      });
+      },tailAnyStep.load(std::memory_order_relaxed));
     };
   uint64_t shadows = 0, logical = 0;
 

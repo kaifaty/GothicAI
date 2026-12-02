@@ -239,6 +239,7 @@ void Npc::TransformBack::undo(Npc& self) {
 
     self.owner.rules().restoreNpc(self.hnpc,hnpc,self);
     self.npcInstanceSymbol = npcInstanceSymbol;
+    self.owner.noteNpcInstanceChange(self);
     self.hnpc->exp      = exp;
     self.hnpc->exp_next = exp_next;
     self.hnpc->lp       = lp;
@@ -298,6 +299,14 @@ Npc::~Npc(){
     owner.rules().startupFloorForget(*this);
   endMeleeAiSpecial();
   clearMeleeShadow();
+  if(inActiveMeleeWindows)
+    owner.noteNpcMeleeWindow(*this,false);
+  if(inActiveRagdolls)
+    owner.noteNpcRagdoll(*this,false);
+  if(inNpcCombat) {
+    currentTarget = nullptr;
+    owner.noteNpcCombat(*this);
+    }
   if(std::getenv("OPENGOTHIC_MELEE_BENCH")!=nullptr && owner.physic()!=nullptr)
     owner.physic()->removeMeleeBlade(this);
   NpcKeys::forget(this);
@@ -1383,6 +1392,7 @@ void Npc::setTarget(Npc *t) {
     }
   currentTarget = t;
   owner.noteNpcCellChange(*this);
+  owner.noteNpcCombat(*this);
   if(!go2.empty() && !isPlayer())
     clearGoTo();
   }
@@ -1535,6 +1545,7 @@ bool Npc::transformInto(size_t instance) {
   visual.clearOverlays();
 
   npcInstanceSymbol = owner.rules().initializeInstanceNpc(hnpc, instance);
+  owner.noteNpcInstanceChange(*this);
   hnpc->level = transformSpl->hnpc->level;
   return true;
   }

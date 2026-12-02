@@ -1079,13 +1079,20 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
       npc.inNpcCellMembers = false;
       npc.cellDeferred = false;
       npc.inSocietyPoseDebts = false;
-      npc.inNpcCombat = false;
+      if(npc.inNpcCombat) {
+        npcCombat.erase(&npc);
+        npc.inNpcCombat = false;
+        }
       npc.inNpcBodyCandidates = false;
       npc.inNpcNearMembers = false;
       npc.npcCellPtr = nullptr;
       npc.npcPassCellChange = false;
       npc.setAnimationLodTargeted(false);
       std::erase(animLodPinned,&npc);
+      noteNpcRagdoll(npc,false);
+      noteNpcMeleeWindow(npc,false);
+      if(heroCache==&npc)
+        heroCache = nullptr;
       invalidateNpcOrder();
       auto ret=std::move(npcArr[i]);
       npcArr.erase(npcArr.begin() + int32_t(i));
@@ -1166,20 +1173,6 @@ bool WorldObjects::execTriggerEvent(const TriggerEvent& e) {
   return emitted;
   }
 
-void WorldObjects::prepareRagdolls() {
-  for(auto& npc:npcArr) {
-    if(npc->farOpponent || npc->societySleeping)
-      continue;
-    npc->prepareRagdollAndLiving();
-    }
-  }
-
-void WorldObjects::syncRagdolls() {
-  for(auto& npc:npcArr)
-    if(!npc->farOpponent && npc->hasRagdoll())
-      npc->syncRagdoll();
-  }
-
 static bool animationProbed(const Npc& npc) {
   // Test-bench probes sample this NPC's solved pose every frame.
   const void* p = &npc;
@@ -1199,59 +1192,6 @@ bool WorldObjects::makeAnimationLodView(AnimationLod::View& view) const {
     }
   view.make(camera->viewProj(),camera->originLwc(),sun);
   return true;
-  }
-
-void WorldObjects::pinAnimationLodTargets() {
-  // A blade's victims and bystanders: their melee shadow bodies are queried
-  // against every swing, and hit reactions read their bones. Only NPCs with a
-  // drawn weapon and a target swing; there are few of them.
-  constexpr float BladeReach = 400.f;
-  for(auto* npc:animLodPinned)
-    npc->setAnimationLodTargeted(false);
-  animLodPinned.clear();
-  auto markPinned = [&](Npc& n) {
-    if(!n.animLodTargeted) {
-      n.setAnimationLodTargeted(true);
-      animLodPinned.push_back(&n);
-      }
-    };
-  fighters.clear();
-  for(auto& npc:npcArr) {
-    if(npc->farOpponent || npc->weaponState()==WeaponState::NoWeapon || npc->isDead())
-      continue;
-    if(auto* t = npc->target()) {
-      t->wakeSociety();
-      markPinned(*t);
-      fighters.push_back(npc->position());
-      } else if(npc->hasMeleeWindow()) {
-      fighters.push_back(npc->position());
-      }
-    }
-  if(fighters.empty())
-    return;
-  refreshNpcCells();
-  refreshSocietyDispatch();
-  const size_t bystandersStart = animLodPinned.size();
-  for(const auto& f:fighters) {
-    const auto c0 = ChunkId::fromPosition(f.x-BladeReach,f.z-BladeReach);
-    const auto c1 = ChunkId::fromPosition(f.x+BladeReach,f.z+BladeReach);
-    for(int32_t cx=c0.x; cx<=c1.x; ++cx)
-      for(int32_t cz=c0.z; cz<=c1.z; ++cz) {
-        auto it = npcCells.find({cx,cz});
-        if(it==npcCells.end())
-          continue;
-        for(auto* npc:it->second.actors)
-          if((npc->position()-f).quadLength()<BladeReach*BladeReach)
-            markPinned(*npc);
-        }
-    }
-  if(animLodPinned.size()>bystandersStart+1) {
-    std::sort(animLodPinned.begin()+ptrdiff_t(bystandersStart),animLodPinned.end(),[](const Npc* a,const Npc* b){
-      return a->societyDispatchIndex<b->societyDispatchIndex;
-      });
-    }
-  for(size_t i=bystandersStart; i<animLodPinned.size(); ++i)
-    animLodPinned[i]->wakeSociety();
   }
 
 bool WorldObjects::mustUpdateAnimation(const Npc& npc, const AnimationLod::View& view, bool allowSettledFurniture) const {
@@ -1315,22 +1255,28 @@ void WorldObjects::updateAnimation(uint64_t dt) {
   // What the steps after the pass have to do for each NPC (world/animationtail.h); the pass
   // decides it at the end of its work on that NPC, the skipped ones included.
   tailPlan.assign(npcArr.size(),0);
+  tailAnyStep.store(0,std::memory_order_relaxed);
   std::atomic<uint64_t> deferred{0};
   std::atomic<uint64_t> societyDeferred{0};
   FrameProfile::Scope npcPass(FrameProfile::Zone::AnimationNpcPass);
   AnimationLod::beginPass();
+  const auto recordPlan = [&](uint8_t& slot, uint8_t value) {
+    slot = value;
+    if(value!=0 && (tailAnyStep.load(std::memory_order_relaxed)&value)!=value)
+      tailAnyStep.fetch_or(value,std::memory_order_relaxed);
+    };
   const auto updateNpc = [&](std::unique_ptr<Npc>& i){
     if(i->farOpponent)
       return;
     auto& plan = tailPlan[size_t(&i-npcArr.data())];
     if(animationPassSkips(*i,pl,skipFar,frozen)) {
-      plan = i->animationTailPlan(true,keepShadow);
+      recordPlan(plan,i->animationTailPlan(true,keepShadow));
       return;
       }
     if(i->restingBodySuspended()) {
       i->deferDistantAnimation(dt,now);
       deferred.fetch_add(1,std::memory_order_relaxed);
-      plan = uint8_t(i->animationTailPlan(true,keepShadow) | (i->npcPassCellChange ? AnimationTail::CellChange : 0));
+      recordPlan(plan,uint8_t(i->animationTailPlan(true,keepShadow) | (i->npcPassCellChange ? AnimationTail::CellChange : 0)));
       return;
       }
     const bool society = societyLod && i->processPolicy()==NpcProcessPolicy::AiFar2 &&
@@ -1358,7 +1304,7 @@ void WorldObjects::updateAnimation(uint64_t dt) {
         }
       // The same bones the shadow loop would pose this body from in place.
       i->prepareMeleeShadowBody();
-      plan = uint8_t(i->animationTailPlan(false,keepShadow) | (i->npcPassCellChange ? AnimationTail::CellChange : 0));
+      recordPlan(plan,uint8_t(i->animationTailPlan(false,keepShadow) | (i->npcPassCellChange ? AnimationTail::CellChange : 0)));
       return;
       }
     if(animationProbe) {
@@ -1373,7 +1319,7 @@ void WorldObjects::updateAnimation(uint64_t dt) {
       }
     // The melee shadow loop below publishes this body unless its bones move first.
     i->prepareMeleeShadowBody();
-    plan = uint8_t(i->animationTailPlan(false,keepShadow) | (i->npcPassCellChange ? AnimationTail::CellChange : 0));
+    recordPlan(plan,uint8_t(i->animationTailPlan(false,keepShadow) | (i->npcPassCellChange ? AnimationTail::CellChange : 0)));
     };
   inAnimPass = true;
   anyPassCellChanges.store(false,std::memory_order_relaxed);
@@ -1385,22 +1331,21 @@ void WorldObjects::updateAnimation(uint64_t dt) {
     }
   inAnimPass = false;
   if(anyPassCellChanges.load(std::memory_order_relaxed)) {
+    const auto drainPassCellChange = [&](size_t idx) {
+      if(tailPlan[idx]&AnimationTail::CellChange) {
+        auto* npc = npcArr[idx].get();
+        npc->npcPassCellChange = false;
+        if(!npcDispatchDirty && idx<npcSpatial.size())
+          npcSpatial.updatePosition(idx,npc->position(),bool(npc->walkInterval));
+        npcCellChanges.push_back(npc);
+        }
+      };
     if(persistent) {
-      for(size_t idx:nativePoseIndices) {
-        if(tailPlan[idx]&AnimationTail::CellChange) {
-          auto* npc = npcArr[idx].get();
-          npc->npcPassCellChange = false;
-          npcCellChanges.push_back(npc);
-          }
-        }
+      for(size_t idx:nativePoseIndices)
+        drainPassCellChange(idx);
       } else {
-      for(size_t idx=0; idx<tailPlan.size(); ++idx) {
-        if(tailPlan[idx]&AnimationTail::CellChange) {
-          auto* npc = npcArr[idx].get();
-          npc->npcPassCellChange = false;
-          npcCellChanges.push_back(npc);
-          }
-        }
+      for(size_t idx=0; idx<tailPlan.size(); ++idx)
+        drainPassCellChange(idx);
       }
     }
   AnimationLod::endPass();
@@ -1511,12 +1456,16 @@ void WorldObjects::syncDeferredAnimation() {
   }
 
 bool WorldObjects::isTargeted(Npc& dst) {
-  std::atomic_flag flg = ATOMIC_FLAG_INIT;
-  Workers::parallelFor(npcArr,[&dst,&flg](std::unique_ptr<Npc>& i) {
+  if(!npcPoliciesRebuild) {
+    for(auto* npc:npcNear)
+      if(isTargetedBy(*npc,dst))
+        return true;
+    return false;
+    }
+  for(auto& i:npcArr)
     if(isTargetedBy(*i,dst))
-      flg.test_and_set();
-    });
-  return flg.test_and_set();
+      return true;
+  return false;
   }
 
 bool WorldObjects::isTargetedBy(Npc& npc, Npc& dst) {
@@ -1530,14 +1479,23 @@ bool WorldObjects::isTargetedBy(Npc& npc, Npc& dst) {
   }
 
 Npc *WorldObjects::findHero() {
+  if(heroCache!=nullptr && heroCache->processPolicy()==NpcProcessPolicy::Player)
+    return heroCache;
+  heroCache = nullptr;
   for(auto& i:npcArr){
-    if(i->processPolicy()==NpcProcessPolicy::Player)
-      return i.get();
+    if(i->processPolicy()==NpcProcessPolicy::Player) {
+      heroCache = i.get();
+      return heroCache;
+      }
     }
   return nullptr;
   }
 
 Npc *WorldObjects::findNpcByInstance(size_t instance, size_t n) {
+  if(!npcDispatchDirty && npcSpatial.size()==npcArr.size() && instance<=size_t(uint32_t(-1))) {
+    const size_t idx = npcSpatial.findByInstance(uint32_t(instance),n);
+    return idx<npcArr.size() ? npcArr[idx].get() : nullptr;
+    }
   for(auto& i:npcArr) {
     if(i->instanceSymbol()==instance) {
       if(n==0)
@@ -1562,22 +1520,6 @@ Item* WorldObjects::findItemByInstance(size_t instance, size_t n) {
 void WorldObjects::detectNpcNear(const std::function<void(Npc&)>& f) {
   for(auto& i:npcNear)
     f(*i);
-  }
-
-void WorldObjects::detectNpc(const float x, const float y, const float z,
-                             const float r, const std::function<void(Npc&)>& f) {
-  float maxDist=r*r;
-  const float reach=std::abs(r)+1.f; // Outward allowance for the float distance test.
-  for(auto& i:npcArr) {
-    if(const auto* walk=i->walkInterval ? &*i->walkInterval : nullptr) {
-      if(x+reach<walk->lo.x || x-reach>walk->hi.x || z+reach<walk->lo.z || z-reach>walk->hi.z ||
-         y+reach<walk->lo.y || y-reach>walk->hi.y)
-        continue;
-      }
-    auto qDist = (i->position()-Vec3(x,y,z)).quadLength();
-    if(qDist<maxDist)
-      f(*i);
-    }
   }
 
 void WorldObjects::detectItem(const float x, const float y, const float z,

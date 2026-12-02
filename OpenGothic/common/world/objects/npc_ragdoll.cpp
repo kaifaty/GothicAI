@@ -132,6 +132,7 @@ bool Npc::createRagdoll() {
     }
   clearRagdollDormant();
   ragdoll = std::move(body);
+  owner.noteNpcRagdoll(*this,true);
   ragdoll->setNpc(this);
   if(const auto culprit = spellImpulseCulprit.lock())
     ragdoll->setNoiseCulprit(owner.rules().findNpc(culprit.get()));
@@ -160,6 +161,7 @@ void Npc::releaseRagdoll(bool blend) {
       Log::i("[ragdoll] released actor=",displayName()," hero=",isPlayer()," parts=",ragdoll->partCount()," dead=",isDead());
   visual.pose().clearRagdollPose(blend,owner.tickCount());
   ragdoll.reset();
+  owner.noteNpcRagdoll(*this,false);
   if(ragdollState)
     ragdollState->ragdollPose.clear();
   if(hadBody && hnpc)

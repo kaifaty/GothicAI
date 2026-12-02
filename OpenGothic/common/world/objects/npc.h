@@ -1288,6 +1288,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                           inNpcCombat = false;
     bool                           inNpcBodyCandidates = false;
     bool                           inNpcNearMembers = false;
+    bool                           inActiveRagdolls = false;
+    bool                           inActiveMeleeWindows = false;
     int32_t                        npcCellKeyX = 0, npcCellKeyZ = 0;
     Tempest::Vec3                  npcCellPosition{};
     std::optional<NpcSimTier>      npcCellTierOverride;

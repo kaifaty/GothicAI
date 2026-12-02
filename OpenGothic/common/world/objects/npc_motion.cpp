@@ -114,13 +114,14 @@ void Npc::setViewPosition(const Tempest::Vec3& pos) {
     if(farOpponent || monsterRestSleeping || societyWalkOwnedValue || restingBody ||
        simTickState.idleParked || simTickState.walkScheduled || societySleeping)
       wakeSociety();
-    owner.noteNpcCellChange(*this);
     }
   // Routine legacy alignment must not move the frozen physical pose. Explicit
   // teleports use setPosition and translate the dormant state there.
   x = pos.x;
   y = pos.y;
   z = pos.z;
+  if(moved)
+    owner.noteNpcCellChange(*this);
   visual.setTextureOwner(pos,!isPlayer());
   durtyTranform |= TR_Pos;
   }
@@ -273,6 +274,7 @@ void Npc::resetNavigationEpisode() {
   std::construct_at(&mvAlgo,*this);
   currentTarget = nearestEnemy = currentOther = currentVictim = lastHit = nullptr;
   owner.noteNpcCellChange(*this);
+  owner.noteNpcCombat(*this);
   outWaitTime = aiOutputBarrier = physicsNoiseUntil = 0;
   castLevel = CS_NoCast;
   currentSpellCast = size_t(-1);
