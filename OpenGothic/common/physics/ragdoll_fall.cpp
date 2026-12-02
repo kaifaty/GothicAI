@@ -563,34 +563,34 @@ void RagdollFall::solveNeckAndSpineTargets(const JPH::Ragdoll& native, const JPH
   float neckYawRad   = 0.f;
   float spineCurlRad = 0.f;
   if(backFaceDot > 0.20f || braceKind == RagdollBrace::Kind::Back) {
-    // Falling onto back (ukemi): tuck chin tightly toward chest (+52 deg across neck+head)
-    // and round both Spine (+18 deg) and Chest (+20 deg) into a rocking C-curve.
+    // Falling onto back (ukemi): tuck chin tightly toward chest (+52 deg across neck+head,
+    // staying inside Neck +28 deg / Head +28 deg flexion cones) and round Spine + Chest.
     neckPitchRad = 52.f * DegToRad;
     spineCurlRad = 18.f * DegToRad;
     chinTuckOn   = neckTorqueFactor() > 0.05f;
     } else if(backFaceDot < -0.20f || braceKind == RagdollBrace::Kind::Front) {
-    // Falling face-down: lift head cleanly away from ground (-30 deg extension) + 32 deg look-away yaw.
-    neckPitchRad = -30.f * DegToRad;
-    neckYawRad   = (sideFaceDot >= 0.f ? 32.f : -32.f) * DegToRad;
-    spineCurlRad = -10.f * DegToRad;
+    // Falling face-down: lift head cleanly away from ground (-28 deg extension) + 28 deg look-away yaw.
+    neckPitchRad = -28.f * DegToRad;
+    neckYawRad   = (sideFaceDot >= 0.f ? 28.f : -28.f) * DegToRad;
+    spineCurlRad = -8.f * DegToRad;
     chinTuckOn   = neckTorqueFactor() > 0.05f;
     } else {
-    // Side fall: slight chin tuck (+20 deg) and look-away yaw (25 deg) away from ground.
+    // Side fall: slight chin tuck (+20 deg) and look-away yaw (22 deg) away from ground.
     neckPitchRad = 20.f * DegToRad;
-    neckYawRad   = (sideFaceDot >= 0.f ? 25.f : -25.f) * DegToRad;
+    neckYawRad   = (sideFaceDot >= 0.f ? 22.f : -22.f) * DegToRad;
     chinTuckOn   = neckTorqueFactor() > 0.05f;
     }
 
   const float ramp = smoothStep(age / 0.14f);
   if(neckIdx >= 0) {
-    const float share = headIdx >= 0 ? 0.55f : 1.0f;
+    const float share = headIdx >= 0 ? 0.48f : 1.0f;
     const JPH::Quat pitchQ = JPH::Quat::sRotation(neckLeftLocal, neckPitchRad * share * ramp);
     const JPH::Quat yawQ   = JPH::Quat::sRotation(neckUpLocal,   neckYawRad   * share * ramp);
     parts[size_t(neckIdx)].targetRel = (yawQ * pitchQ * parts[size_t(neckIdx)].birthRel).Normalized();
     parts[size_t(neckIdx)].hasTarget = true;
     }
   if(headIdx >= 0) {
-    const float share = neckIdx >= 0 ? 0.45f : 1.0f;
+    const float share = neckIdx >= 0 ? 0.52f : 1.0f;
     const JPH::Quat pitchQ = JPH::Quat::sRotation(headLeftLocal, neckPitchRad * share * ramp);
     const JPH::Quat yawQ   = JPH::Quat::sRotation(headUpLocal,   neckYawRad   * share * ramp);
     parts[size_t(headIdx)].targetRel = (yawQ * pitchQ * parts[size_t(headIdx)].birthRel).Normalized();

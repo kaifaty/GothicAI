@@ -529,8 +529,8 @@ struct Ragdoll::Impl final {
     const float totalMass=schema.totalMass;
     const auto& axes=schema.axes;
     const bool v2Humanoid=schema.v2 && schema.humanoid;
-    const JPH::uint velSteps=v2Humanoid ? 8u : 12u;
-    const JPH::uint posSteps=v2Humanoid ? 6u : 10u;
+    const JPH::uint velSteps=v2Humanoid ? 10u : 12u;
+    const JPH::uint posSteps=v2Humanoid ? 8u : 10u;
     const auto meta=partMeta(schema);
     std::vector<JPH::Mat44> bind;
     for(size_t partIdx=0;partIdx<schema.parts.size();++partIdx) {
@@ -2024,6 +2024,46 @@ Ragdoll::FallProbe Ragdoll::fallProbe() const {
   out.active=p.active; out.predictedHit=p.predictedHit; out.timeToHit=p.timeToHit;
   out.chinTuckActive=p.chinTuckActive; out.headImpactMS=p.headImpactMS;
   for(size_t s=0;s<2;++s) { out.armTouched[s]=p.armTouched[s]; out.armHz[s]=p.armHz[s]; out.armDamping[s]=p.armDamping[s]; out.armTorqueNm[s]=p.armTorqueNm[s]; }
+  return out;
+  }
+
+Ragdoll::JointLimitProbe Ragdoll::jointLimitProbe() const {
+  JointLimitProbe out;
+  if(!valid() || impl->kinematic) return out;
+  const auto& bodies=impl->world->physicsSystem().GetBodyInterface();
+  const auto* settings=impl->native->GetRagdollSettings();
+  constexpr float radToDeg=180.f/pi;
+  for(size_t i=0;i<impl->rig->parts.size();++i) {
+    const int cIdx=settings->GetConstraintIndexForBodyIndex(int(i));
+    const int pIdx=impl->rig->parts[i].parent;
+    if(cIdx<0 || pIdx<0) continue;
+    const auto* j=static_cast<const JPH::SwingTwistConstraint*>(impl->native->GetConstraint(cIdx));
+    const auto r1=bodies.GetRotation(impl->native->GetBodyID(pIdx)).Normalized();
+    const auto r2=bodies.GetRotation(impl->native->GetBodyID(int(i))).Normalized();
+    JPH::Quat q=((r1*j->GetConstraintToBody1()).Conjugated()*(r2*j->GetConstraintToBody2())).Normalized();
+    if(q.GetW()<0.f) q=-q;
+    JPH::Quat qSwing, qTwist;
+    q.GetSwingTwist(qSwing,qTwist);
+    if(qSwing.GetW()<0.f) qSwing=-qSwing;
+    if(qTwist.GetW()<0.f) qTwist=-qTwist;
+    const float twist=2.f*std::atan2(qTwist.GetX(),qTwist.GetW());
+    float err=std::max(0.f,std::max(j->GetTwistMinAngle()-twist,twist-j->GetTwistMaxAngle()));
+    const float nLim=j->GetNormalHalfConeAngle(), pLim=j->GetPlaneHalfConeAngle();
+    if(nLim<=1.e-4f && pLim<=1.e-4f) {
+      err=std::max(err,2.f*std::acos(std::clamp(qSwing.GetW(),0.f,1.f)));
+      } else {
+      // In Jolt SwingTwistConstraint::UpdateLimits: Swing Y is bounded by mPlaneHalfConeAngle,
+      // and Swing Z is bounded by mNormalHalfConeAngle.
+      const float sy=2.f*std::atan2(qSwing.GetY(),qSwing.GetW());
+      const float sz=2.f*std::atan2(qSwing.GetZ(),qSwing.GetW());
+      const float u=pLim>1.e-4f ? sy/pLim : 0.f;
+      const float v=nLim>1.e-4f ? sz/nLim : 0.f;
+      const float r=std::hypot(u,v);
+      if(r>1.f) err=std::max(err,(r-1.f)/r*std::hypot(sy,sz));
+      }
+    const float errDeg=err*radToDeg;
+    if(errDeg>out.maxViolationDeg) { out.maxViolationDeg=errDeg; out.worstPart=impl->rig->parts[i].name; }
+    }
   return out;
   }
 
