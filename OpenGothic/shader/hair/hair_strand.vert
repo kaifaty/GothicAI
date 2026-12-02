@@ -51,7 +51,7 @@ layout(location = 2) out vec4 outStrand;     // x: tint (0..255), y: cover (0..1
 layout(location = 3) out vec4 outParams;     // x: roughness, y: wetness, z: debugMode, w: stride
 layout(location = 4) out vec3 outPrevStatic;
 layout(location = 5) out vec3 outPrevDelta;
-layout(location = 6) out vec2 outAa;         // x: filtered randId for shift BRDF, y: attachMode (0|1|2)
+layout(location = 6) out vec4 outAa;         // x: filtered randId, y: attachMode (0|1|2), z: cross (-1..1), w: tipWeight (0..1)
 
 out gl_PerVertex {
   vec4 gl_Position;
@@ -158,17 +158,30 @@ void main() {
   const vec3  eyeV  = toEye / dist;
 
   // Ribbon is never thinner than 1 pixel on screen; actual hair share becomes hashed-alpha coverage.
-  const float py       = abs(scene.project[1][1]);
-  const float pxWorld  = (py > 1e-5) ? (2.0 * dist * scene.screenResInv.y / py) : 0.05;
-  const float hairW    = 2.0 * pt.halfWidth * push.wider * scale;
-  const float drawnW   = max(hairW, pxWorld);
-  const float cover    = clamp(hairW / drawnW, 0.0, 1.0) * push.fadeAlpha;
+  // Root/tip width taper and soft root emergence eliminate blunt "broom-bristle" stumps at the hairline.
+  const uint  kind      = (push.strideAndEffK >> 16u) & 0xFFu;
+  const bool  isStubble = (kind == 4u);
+  const float rootW     = isStubble ? mix(0.85, 1.0, smoothstep(0.0, 0.35, pt.tipWeight))
+                                    : mix(0.68, 1.0, smoothstep(0.0, 0.09, pt.tipWeight));
+  const float tipW      = mix(1.0, 0.42, smoothstep(0.72, 1.0, pt.tipWeight));
+  const float py        = abs(scene.project[1][1]);
+  const float pxWorld   = (py > 1e-5) ? (2.0 * dist * scene.screenResInv.y / py) : 0.05;
+  const float hairW     = 2.0 * pt.halfWidth * push.wider * scale * rootW * tipW;
+  // Compensate for the cylindrical cross-section coverage integral (~0.84) so hair never looks thinner/balder.
+  const float drawnW    = max(hairW * 1.15, pxWorld * 1.08);
+  const float rootAlpha = isStubble ? mix(0.78, 1.0, smoothstep(0.0, 0.35, pt.tipWeight))
+                                    : mix(0.38, 1.0, smoothstep(0.0, 0.10, pt.tipWeight));
+  const float tipAlpha  = mix(1.0, 0.48, smoothstep(0.84, 1.0, pt.tipWeight));
+  const float cover     = clamp((hairW * 1.18) / drawnW, 0.0, 1.0) * push.fadeAlpha * rootAlpha * tipAlpha;
 
-  vec3  across = cross(wTan, eyeV);
-  float aLen   = length(across);
-  vec3  offset = vec3(0.0);
-  if(aLen > 1e-4)
-    offset = across * (side * 0.5 * drawnW / aLen);
+  vec3  across    = cross(wTan, eyeV);
+  float aLen      = length(across);
+  vec3  acrossDir = vec3(0.0);
+  vec3  offset    = vec3(0.0);
+  if(aLen > 1e-4) {
+    acrossDir = across / aLen;
+    offset    = acrossDir * (side * 0.5 * drawnW);
+    }
 
   const vec3 finalPos = wPos + offset;
   const vec4 clip     = scene.viewProject * vec4(finalPos, 1.0);
@@ -190,9 +203,14 @@ void main() {
   const float effR       = hairRoughnessLod(baseR, aliasRatio, wetness);
   const float effRandId  = hairStrandIdFilter(randId, aliasRatio);
 
-  outNormal  = wNorm;
+  // Micro-cylinder normal wrap across ribbon width gives individual locks 3D roundness up close,
+  // smoothly fading back to the macro hairstyle normal at 3 m to avoid distance aliasing.
+  const float cylTilt   = 0.26 * (1.0 - clamp((aliasRatio - 1.5) / 4.5, 0.0, 1.0));
+  const vec3  shadeNorm = normalize(wNorm + acrossDir * (side * cylTilt));
+
+  outNormal  = shadeNorm;
   outTangent = wTan;
   outStrand  = vec4(pt.tint, cover, pt.vis, randId);
   outParams  = vec4(effR, wetness, hi.params.x, float(stride));
-  outAa      = vec2(effRandId, float(attachMode));
+  outAa      = vec4(effRandId, float(attachMode), side, pt.tipWeight);
   }

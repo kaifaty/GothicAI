@@ -265,6 +265,7 @@ void main() {
   color *= luminance * ao;
 #if defined(MATERIAL_MAPS)
   if(orm.a>0.5 && isGBufHair(diff4.a)) {
+    color *= hairMultiScatterTint(linear, orm.r);
     const float wetR = hairDecodeRoughness(orm.a);
     const float wetH = hairWetHint(wetR);
     if(wetH > 0.001) {

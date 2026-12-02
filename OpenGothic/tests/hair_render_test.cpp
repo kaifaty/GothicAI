@@ -234,8 +234,9 @@ struct Fixture {
     setenv("OPENGOTHIC_BASE",       (root / "base").c_str(),       1);
     setenv("OPENGOTHIC_BASE_CACHE", (root / "base-cache").c_str(), 1);
     setenv("OPENGOTHIC_BASE_STORE", (root / "base-store").c_str(), 1);
-    setenv("OPENGOTHIC_CONTENT",    (root / "content").c_str(),    1);
-    setenv("OPENGOTHIC_TEXTURES",   (root / "textures").c_str(),   1);
+    setenv("OPENGOTHIC_CONTENT",           (root / "content").c_str(),    1);
+    setenv("OPENGOTHIC_TEXTURES",          (root / "textures").c_str(),   1);
+    setenv("OPENGOTHIC_VOLUMETRIC_CLOUDS", "0",                           1);
 
     // Warm golden-brown hair ramp (distinct against blue sky / dark backdrop).
     writeDxt5Dds(root / "content/materials/hair/ramp.dds", 256, 8, [](uint32_t bx, uint32_t) {
@@ -304,6 +305,26 @@ float centerDiff(const Tempest::Pixmap& a, const Tempest::Pixmap& b) {
       ++cnt;
       }
   return cnt > 0 ? float(sum / double(cnt * 3u)) : 0.f;
+  }
+
+// Mean RGB difference across the center region (insensitive to 6-frame TAA hashed-alpha phase jitter,
+// while directly measuring real shading/darkening shifts).
+float centerMeanDiff(const Tempest::Pixmap& a, const Tempest::Pixmap& b) {
+  const auto* pa = reinterpret_cast<const uint8_t*>(a.data());
+  const auto* pb = reinterpret_cast<const uint8_t*>(b.data());
+  double dr = 0.0, dg = 0.0, db = 0.0;
+  size_t cnt = 0;
+  for(uint32_t y = FrameH / 4; y < (FrameH * 3) / 4; ++y)
+    for(uint32_t x = FrameW / 4; x < (FrameW * 3) / 4; ++x) {
+      const size_t off = (size_t(y) * a.w() + x) * 4u;
+      dr += double(pa[off + 0]) - double(pb[off + 0]);
+      dg += double(pa[off + 1]) - double(pb[off + 1]);
+      db += double(pa[off + 2]) - double(pb[off + 2]);
+      ++cnt;
+      }
+  if(cnt == 0)
+    return 0.f;
+  return float((std::abs(dr) + std::abs(dg) + std::abs(db)) / double(cnt * 3u));
   }
 
 // Computes the average screen row (0 = top, FrameH-1 = bottom) of pixels differing significantly from background.
@@ -517,14 +538,23 @@ void runTest(Tempest::Device& device, const Fixture& fixture, const std::filesys
     require(item.effectiveWetness() > 0.95f, "open-sky rain saturates hair wetness");
     require(diffRainOpen >= 3.f, "open-sky rain visibly darkens and adds wet sheen");
 
-    // 6c. Heavy downpour under roof (exposure = 0.0): hair stays completely dry and matches dry frame.
+    // 6c. Heavy downpour under roof (exposure = 0.0): hair stays completely dry and matches explicit dry hair
+    // under the exact same storm sky (mean RGB shift isolates real shading from 6-frame TAA hashed-alpha phase).
     shelterExp = 0.f;
-    const auto  shotRainRoof = renderShot(device, renderer, view, camera, services, frame, step);
-    const float diffRainRoof = centerDiff(shotDryAuto, shotRainRoof);
+    const uint64_t roofTick       = services.game.ticks;
+    const auto     shotRainRoof   = renderShot(device, renderer, view, camera, services, frame, step);
+    const float    diffOpenVsRoof = centerMeanDiff(shotRainOpen, shotRainRoof);
+    services.game.ticks = roofTick;
+    item.setWetness(0.f);
+    const auto     shotRainForcedDry = renderShot(device, renderer, view, camera, services, frame, step);
+    const float    diffRoofVsDry     = centerMeanDiff(shotRainForcedDry, shotRainRoof);
+    item.clearWetnessOverride();
     std::cout << "wet_rain_roof(0.55m): w=" << item.effectiveWetness()
-              << " diff_vs_dry=" << diffRainRoof << '\n';
+              << " meanDiff_vs_open=" << diffOpenVsRoof
+              << " meanDiff_vs_forced_dry=" << diffRoofVsDry << '\n';
     require(item.effectiveWetness() == 0.f, "roof shelter keeps hair dry during heavy rain");
-    require(diffRainRoof < 3.0f, "sheltered hair under roof matches dry render");
+    require(diffOpenVsRoof >= 3.f, "sheltered hair under roof visibly differs from rain-soaked hair");
+    require(diffRoofVsDry < 2.0f, "sheltered hair under roof matches dry hair under the same storm sky");
 
     // 6d. Diving under dry roof: water immersion soaks hair to 1.0, then exiting water starts drying.
     Renderer::benchRain    = -1.f;

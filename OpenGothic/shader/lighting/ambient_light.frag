@@ -105,11 +105,11 @@ void main() {
   const vec4 ormG = texelFetch(gbufOrm, fragCoord, 0);
   const vec4 orm  = gbufOrmMaterial(ormG, diff4.a);
   if(orm.a>0.5 && isGBufHair(diff4.a)) {
-    // Hair cards and GRM2 strands: matte in dry ambient light; wet GRM2 hair adds grazing water-film sky sheen
-    // so hair visibly glistens even under overcast storm clouds when direct sunlight is dimmed.
+    // Hair cards and GRM2 strands: chromatic Dual-Scattering self-shadowing keeps shadowed hair warm & rich
+    // (like Cycles) instead of dark gray cracks; wet GRM2 hair adds grazing water-film sky sheen.
     const vec3  sky   = skyIrradiance(norm);
-    const float shade = hairShade(orm.r);
-    color = linear * (scene.ambient + sky*0.8 + (norm.y*0.25+0.75) * NightAmbient * Fd_Lambert) * shade;
+    const vec3  ms    = hairMultiScatterTint(linear, orm.r);
+    color = linear * (scene.ambient + sky*0.8 + (norm.y*0.25+0.75) * NightAmbient * Fd_Lambert) * ms;
     const float wetR  = hairDecodeRoughness(orm.a);
     const float wetH  = hairWetHint(wetR);
     if(wetH > 0.001) {
@@ -120,7 +120,7 @@ void main() {
       const vec3  refl     = reflect(-view, norm);
       const vec3  sharpSky = textureSkyLUT(skyViewLut, vec3(0,RPlanet,0), refl, scene.sunDir) * scene.GSunIntensity;
       const vec3  wetEnv   = mix(sharpSky, sky, wetR*wetR);
-      color += wetEnv * materialEnvBrdf(vec3(0.032), wetR, noV) * (wetH * 0.65 * shade);
+      color += wetEnv * materialEnvBrdf(vec3(0.032), wetR, noV) * (wetH * 0.65 * hairShade(orm.r));
       }
     } else
   if(orm.a>0.5 && isGBufEye(diff4.a)) {

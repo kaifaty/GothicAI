@@ -20,7 +20,7 @@ layout(location = 2) in vec4 inStrand;     // x: tint (0..255), y: cover (0..1),
 layout(location = 3) in vec4 inParams;     // x: roughness, y: wetness, z: debugMode, w: stride
 layout(location = 4) in vec3 inPrevStatic;
 layout(location = 5) in vec3 inPrevDelta;
-layout(location = 6) in vec2 inAa;         // x: filtered randId for shift BRDF, y: attachMode (0|1|2)
+layout(location = 6) in vec4 inAa;         // x: filtered randId, y: attachMode (0|1|2), z: cross (-1..1), w: tipWeight (0..1)
 
 layout(location = 0) out vec4 outDiffuse;
 layout(location = 1) out uint outNormal;
@@ -31,8 +31,11 @@ layout(location = 4) out uint outHistoryOwner;
 #endif
 
 void main() {
-  const float cover  = inStrand.y;
-  const float randId = inStrand.w;
+  const float c2       = clamp(inAa.z * inAa.z, 0.0, 1.0);
+  // Cylindrical fiber cross-section coverage: full opacity at core, feathery soft edges under TAA.
+  const float cylProf  = sqrt(max(1.0 - 0.80 * c2, 0.0));
+  const float cover    = inStrand.y * cylProf;
+  const float randId   = inStrand.w;
 
   // Phase H3 anti-braid hashed alpha: shift the 2D IGN coordinates per strand (not just scalar phase)
   // to break diagonal herringbone beating against parallel 1-px ribbons at 2..4 m, plus golden-ratio TAA step.
@@ -44,6 +47,9 @@ void main() {
 
   const float uRamp = (clamp(inStrand.x, 0.0, 255.0) + 0.5) / 256.0;
   vec3 color = textureLod(rampTex, vec2(uRamp, 0.5), 0.0).rgb;
+
+  // Subtle natural root-to-tip melanin/scalp grounding so hairline blends organically into forehead skin.
+  color *= mix(0.78, 1.0, smoothstep(0.0, 0.22, inAa.w));
 
   // Wet hair darkening in sRGB G-buffer encoding (matches wetPorousAlbedo curve).
   const float wetness = clamp(inParams.y, 0.0, 1.0);

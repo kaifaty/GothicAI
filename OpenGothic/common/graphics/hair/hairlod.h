@@ -22,7 +22,7 @@ struct HairLodParams final {
   static HairLodParams defaults(bool isMetal) {
     HairLodParams p;
     p.metalProfile  = isMetal;
-    p.targetMergePx = isMetal ? 0.8f : 0.5f;
+    p.targetMergePx = isMetal ? 0.65f : 0.5f;
     if(const char* e = std::getenv("OPENGOTHIC_GROOM_LOD"))
       p.targetMergePx = std::max(0.f, float(std::atof(e)));
     return p;
@@ -116,7 +116,14 @@ class HairLod final {
 
       float share = 1.f;
       if(params.targetMergePx > 0.f && pixelAtHeadCm > 1e-6f && g.meanWidthCm > 0.f) {
-        const float raw = (g.meanWidthCm * worldScale) / (params.targetMergePx * pixelAtHeadCm);
+        // Close-up portrait quality floor (< 1.8 m): keep individual hairs fine & dense near the face
+        // instead of merging into thick noodles, while preserving full crowd LOD past 1.8 m.
+        const float nearBlend  = std::clamp((distM - 0.5f) / 1.3f, 0.f, 1.f);
+        float       effMergePx = params.targetMergePx * (0.30f + 0.70f * nearBlend);
+        // Facial hair (beard, stubble, brows) has finer width and few points per strand; preserve density up close.
+        if(g.kind == HairGroupKind::Beard || g.kind == HairGroupKind::Stubble || g.kind == HairGroupKind::Brows)
+          effMergePx *= 0.55f;
+        const float raw = (g.meanWidthCm * worldScale) / (std::max(effMergePx, 1e-4f) * pixelAtHeadCm);
         share = quantizeShare(raw, params.minShare);
         }
 

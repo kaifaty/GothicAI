@@ -300,7 +300,7 @@
 ### Выключатели и отладка
 - `OPENGOTHIC_HAIR_V2=0` — временный откат на прежний путь `GRM1` (на период миграции, до удаления `GRM1`).
 - `OPENGOTHIC_HAIR_PHYSICS=0` — выключение GPU-физики (для парных замеров и клипов «статика | физика»).
-- `OPENGOTHIC_GROOM_LOD=<px>` — целевая ширина слияния прядей на экране (по умолчанию `0.5` на Vulkan, `0.8` на Metal; `0` — отключить LOD).
+- `OPENGOTHIC_GROOM_LOD=<px>` — целевая ширина слияния прядей на экране (по умолчанию `0.5` на Vulkan, `0.65` на Metal; `0` — отключить LOD).
 - `OPENGOTHIC_HAIR_DEBUG=1|2|3|4`:
   - `1` — направление прядей цветом (как сейчас);
   - `2` — зоны (`Rigid` синий, `SkinAttached` зелёный, `Simulated` оранжевый + отрисовка самих guide strands);
@@ -500,3 +500,35 @@
 - `gothic-groom-test`: **721/721** проверок пройдены.
 - `gothic-hair-render-test`: **41/41** проверок пройдены (`wet_rain_open`: `w=1, shelterQ=1, diff=12.63`; `wet_rain_roof`: `w=0, diff=1.15`; `wet_water`: `submerged=1 -> 0.945, diff=12.67`; `aa_3m`: **`frameDiff=0.148`**; `skin_jaw`: `+32.8 px`).
 - `gothic-hair-physics-test`: **20/20**; `engine-platform-link`, `engine-rpg-link` — ок.
+
+### Фаза H3.5 — Проход визуального качества (плотность у лица, цилиндрический профиль, конус корня/кончика, Dual Scattering) — реализована 2026-12-02
+
+После просмотра первых живых 1080p-кадров в Хоринисе на Metal TAAU выявлены 3 причины «редкого и жёсткого» вида волос на портретной дистанции (`0,4–1,2 м`):
+1. Внутренняя высота TAAU на Mac (`959 px` вместо `1918 px`) вместе с порогом слияния `targetMergePx = 0.8` выбрасывала `76–87 %` прядей даже в `0,4–0,7 м` и раздувала оставшиеся в `4–7×` («макароны» и точки щетины).
+2. Линейное самозатенение `hairShade(reach) = 0.22 + 0.78 * reach` красило промежутки между прядями в холодный серо-чёрный цвет вместо тёплого пигментного многократного рассеяния (как в Cycles).
+3. Плоское прямоугольное покрытие ленты (`cover = 1.0` до самого края) и необрезанный корень давали жёсткую «щёточную» линию роста.
+
+**Что реализовано:**
+- **Портретный порог плотности 2D-LOD (`platform`):** `OpenGothic/common/graphics/hair/hairlod.h`:
+  - базовый `targetMergePx` на Metal снижен с `0.8` до `0.65` (на Vulkan сохранён `0.5`);
+  - вблизи лица (`distM < 1,8 м`) действует плавное ужесточение порога слияния (`nearBlend = clamp((distM - 0.5) / 1.3, 0, 1)`, `effMergePx = targetMergePx * (0.30 + 0.70 * nearBlend)`) и дополнительный множитель `×0,55` для лицевых волос (`Beard`/`Stubble`/`Brows`): на портрете (`0,4–0,6 м`) даже на Metal TAAU рисуются `85–100 %` прядей (`wider ≈ 1.0`), а дальше `2,0 м` полностью сохраняется прежнее сжатие толпы.
+- **Цилиндрический профиль, сужение корня/кончика и мягкое вхождение в кожу:** `OpenGothic/shader/hair/{hair_strand.vert,hair_strand.frag}`:
+  - `outAa`/`inAa` расширен до `vec4(effRandId, attachMode, side, tipWeight)`;
+  - геометрическое сужение у корня (`0.68..1.0` на первых `9 %` длины, `0.85..1.0` для щетины) и кончика (`1.0..0.42` на последних `28 %`), плюс мягкое растворение покрытия на выходе из кожи (`rootAlpha: 0.38..1.0`, для щетины `0.78..1.0`) и кончике (`tipAlpha: 1.0..0.48`);
+  - цилиндрический профиль сечения с сохранением массы (`hairW * 1.18` в вершинном шейдере + `cylProf = sqrt(max(1.0 - 0.80 * c2, 0.0))` во фрагментном), лёгкий микроцилиндрический наклон нормали по ширине ленты (`cylTilt = 0.26`, затухает к `3 м`) и плавное притемнение у самого скальпа (`mix(0.78, 1.0, smoothstep(0.0, 0.22, tipWeight))`).
+- **Хроматический Dual Scattering:** `OpenGothic/shader/common.glsl`, `shader/lighting/{hair_brdf.glsl,direct_light.frag,light.frag,ambient_light.frag,rt/probe_ambient.frag}`:
+  - `hairMultiScatterTint(linearAlbedo, reach)` заменяет серое линейное затенение тёплым пигментно-насыщенным многократным рассеянием в глубине причёски (энергетически безопасно от чёрных до седых волос);
+  - 8-аргументный `hairBrdf(..., roughness, reach)` разделяет окклюзию внешнего блика кутикулы `R` (`mix(0.10, 1.0, reach²)`, убирает «белую перхоть» в щелях) и тёплое внутреннее `TT`/`TRT`/многократное заполнение; то же для неба и GI-проб в `ambient_light.frag` и `probe_ambient.frag`.
+- **Детерминизм тестов при `volumetricClouds`:** `OpenGothic/tests/hair_render_test.cpp` фиксирует `OPENGOTHIC_VOLUMETRIC_CLOUDS=0` в `Fixture` и проверяет `wet_rain_roof` по `centerMeanDiff`, чтобы плывущие штормовые облака не смещали фон тестового патча.
+
+**Проверки на macOS (Clang + Apple M1 Pro Metal):**
+- `gothic-groom-test`: **724/724** проверок пройдены (включая 3 новые проверки портретного порога плотности Metal против сжатия на `2,5 м`).
+- `gothic-hair-render-test`: **42/42** проверок пройдены (`close 0.55m`: `2142/2200` прядей / `50 168` трис; `mid 2.0m`: `212` / `1 524` (−33×); `far 5.0m`: `71` / `568` (−88×); `cap 12.0m`: `0` трис + `cap=1`; `wet_rain_open diff=14.96`; `wet_rain_roof meanDiff_vs_open=12.69, meanDiff_vs_forced_dry=0.13`; `aa_3m frameDiff=0.200`; `skin_jaw`: `+27.9 px`, `skin_clear diff=1.68`).
+- `gothic-hair-physics-test`: **20/20**; `engine-platform-link` (**25/25**), `engine-rpg-link` (**26/26**), `EngineLayerGuard` (480 `platform` + 306 `rpg`), `ZenKitGuard` (568 TU), `Gothic2Notr` — чисто.
+- Живая пересъёмка в Хоринисе 1080p (`hero-head-3a-mark3`, `58 650` прядей / `11,8 МБ` VRAM, 10 кадров + клип 144 кадра, вне git: `.bench-out/hair-h35-khorinis/`, склейки «Было | Стало»: `compare-front-before-after.png`, `compare-back-before-after.png`): мягкая линия роста и виски, плотная щетина и усы без «точек», исчезли чёрные контуры между прядями на затылке, тёплое многократное рассеяние, чёткий мокрый блеск под дождём, 0 ряби на 3 м.
+
+**Проверки на Ryzen (Linux GCC 15 + NVIDIA GeForce RTX 3080 Vulkan, `meshlets=1`, `ray query=1`, `gi=1`, `vsm=1`, `reflections=rt`, `volumetricClouds=on`):**
+- `scripts/island.sh`: **`passed: true`**, `island_program` (**835/835**), **1 489** путей под `strace`, `forbidden_paths: []`, `failures: []`.
+- `gothic-groom-test`: **724/724** проверок пройдены.
+- `gothic-hair-render-test`: **42/42** проверок пройдены (`close 0.55m`: `2200/2200` / `52 000` трис; `mid 2.0m`: `325` / `4 420`; `far 5.0m`: `100` / `800`; `cap 12.0m`: `0` + `cap=1`; `wet_rain_open diff=13.38`; `wet_rain_roof meanDiff_vs_open=12.86, meanDiff_vs_forced_dry=0.256`; `wet_water diff=13.32`; `aa_3m frameDiff=0.169`; `skin_jaw`: `+32.3 px`, `skin_clear diff=1.17`).
+- `gothic-hair-physics-test`: **20/20** (`crosswind tipShiftZ=+6.28 см`, `maxLenErrPct=0.000048 %`, `minCapClearCm=0`, `torso_wind=-0.00141 см`, `teleport=0`, `T2=0`); `engine-platform-link`, `engine-rpg-link` — ок.
