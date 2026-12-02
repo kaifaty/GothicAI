@@ -34,7 +34,13 @@ void Npc::startRagdollBrace(const Vec3& thrown) {
       ragdoll->brace(RagdollBrace::Kind::None,nullptr,0,RagdollBrace::profile());
     return;
     }
-  const auto  kind     = ragdoll->braceKind(thrown);
+  const auto kind = ragdoll->braceKind(thrown);
+  if(Ragdoll::activeRagdollV2()) {
+    // Active Ragdoll v2 Stage 4: procedural FallController works for any humanoid without S_BRACE_* clips.
+    if(kind!=RagdollBrace::Kind::None)
+      ragdoll->braceProcedural(kind);
+    return;
+    }
   const auto* skeleton = visual.visualSkeleton();
   const auto* seq      = kind!=RagdollBrace::Kind::None && skeleton!=nullptr ? skeleton->sequence(RagdollBrace::clipName(kind)) : nullptr;
   // A model without the clip keeps the ordinary fall, silently: no log line per knockdown.

@@ -2,6 +2,7 @@
 
 #include "collisionworld.h"
 #include "ragdoll_brace_rig.h"
+#include "ragdoll_fall.h"
 #include "ragdoll_live_pd.h"
 #include "ragdoll_rig.h"
 #include "dynamicworld.h"
@@ -982,34 +983,41 @@ struct Ragdoll::Impl final {
       const int parent=rig->parts[i].parent;
       if(index<0 || parent<0) continue;
       auto* joint=static_cast<JPH::SwingTwistConstraint*>(native->GetConstraint(index));
-      float hold=0,fade=1;
-      fadeTiming(rig->parts[i],knockedOff,hold,fade);
-      // a living stance carries the body: thrown, the legs bear it while the trunk tips
-      const float strength=knockedOff ? fadeStrength(rig->parts[i]) : 1.f;
-      const float t=std::clamp((fadeAge-hold)/fade,0.f,1.f);
-      const float weight=1.f-t*t*(3.f-2.f*t);
-      // The living reaction's strength: enough to keep a limb's shape for an
-      // instant, too weak to carry the body, so the knees buckle under it.
+      float torque=0.f, hz=6.f, damping=1.f;
       const float partMass=settings->mParts[i].mMassPropertiesOverride.mMass;
       const float baseTorque=rig->v2 ? rig->parts[i].nominalTorque*objTorqueScale : partMass*8.f;
-      float torque=baseTorque*weight*strength, hz=6.f;
+      if(rig->v2 && !knockedOff && !fall) {
+        float dur=0.25f, tScale=0.5f;
+        RagdollFall::deathFadeParams(rig->parts[i].role,dur,tScale,hz,damping);
+        const float t=std::clamp(fadeAge/std::max(dur,1.e-3f),0.f,1.f);
+        torque=baseTorque*tScale*(1.f-t*t*(3.f-2.f*t));
+        }
+      else {
+        float hold=0,fade=1;
+        fadeTiming(rig->parts[i],knockedOff,hold,fade);
+        const float strength=knockedOff ? fadeStrength(rig->parts[i]) : 1.f;
+        const float t=std::clamp((fadeAge-hold)/fade,0.f,1.f);
+        torque=baseTorque*(1.f-t*t*(3.f-2.f*t))*strength;
+        }
       auto target=fadeTargets[size_t(parent)].Conjugated()*fadeTargets[i];
-      if(brace) brace->drive(i,partMass,target,torque,hz); // a protective fall leads to its pose
+      if(fall) fall->drive(i,objTorqueScale,target,torque,hz,damping);
+      else if(brace) brace->drive(i,partMass,target,torque,hz);
       joint->SetTargetOrientationBS(target);
       if(torque<=0.f) {
         joint->SetSwingMotorState(JPH::EMotorState::Off);
         joint->SetTwistMotorState(JPH::EMotorState::Off);
+        if(rig->v2) joint->SetMaxFrictionTorque(std::max(joint->GetMaxFrictionTorque(),0.04f*baseTorque));
         continue;
         }
       active=true;
       for(auto* motor:{&joint->GetSwingMotorSettings(),&joint->GetTwistMotorSettings()}) {
-        motor->mSpringSettings=JPH::SpringSettings(JPH::ESpringMode::FrequencyAndDamping,hz,1.f);
+        motor->mSpringSettings=JPH::SpringSettings(JPH::ESpringMode::FrequencyAndDamping,hz,damping);
         motor->SetTorqueLimit(torque);
         }
       joint->SetSwingMotorState(JPH::EMotorState::Position);
       joint->SetTwistMotorState(JPH::EMotorState::Position);
       }
-    if(!active && !brace) {
+    if(!active && !brace && !fall) {
       fadeAge=-1.f;
       fadeTargets.clear();
       }
@@ -1060,6 +1068,7 @@ struct Ragdoll::Impl final {
   std::unique_ptr<BirthBench> birthBench;
   std::vector<JPH::Quat> fadeTargets;
   std::unique_ptr<RagdollBrace::Rig> brace;
+  std::unique_ptr<RagdollFall> fall;
   RagdollLivePd livePd;
   std::vector<JPH::Mat44> targets, scratch;
   std::vector<bool> dirty;
@@ -1685,7 +1694,8 @@ void Ragdoll::prepareKinematicStep(float deltaSeconds, float targetFraction) {
     impl->hits.clear();
     }
   if(!impl->kinematic) {
-    if(impl->brace) impl->brace->advance(deltaSeconds);
+    if(impl->fall) impl->fall->update(deltaSeconds,*impl->world,*this,*impl->native,impl->world->physicsSystem().GetBodyInterface());
+    else if(impl->brace) impl->brace->advance(deltaSeconds);
     impl->stepFade(deltaSeconds);
     return;
     }
@@ -1717,7 +1727,8 @@ void Ragdoll::prepareKinematicStep(float deltaSeconds, float targetFraction) {
   }
 
 void Ragdoll::finishKinematicStep() {
-  if(valid() && impl->brace) impl->brace->afterStep(*impl->native,impl->world->physicsSystem().GetBodyInterface());
+  if(valid() && impl->fall) impl->fall->afterStep(*impl->native,impl->world->physicsSystem().GetBodyInterface());
+  else if(valid() && impl->brace) impl->brace->afterStep(*impl->native,impl->world->physicsSystem().GetBodyInterface());
   if(!valid() || !impl->kinematic) return;
   auto& interface=impl->world->physicsSystem().GetBodyInterface();
   // MoveKinematic sets velocities rather than a persistent destination. Stop
@@ -1942,11 +1953,8 @@ void Ragdoll::knockOff(const Tempest::Vec3& direction, float impulseNs, Npc* cul
   const auto* settings=impl->native->GetRagdollSettings();
   for(size_t i=0;i<partCount();++i) {
     const auto& part=impl->rig->parts[i];
-    float share=1.f;
-    if(Impl::partIsLeg(part))
-      share=0.f; else
-    if(Impl::partIsPelvis(part))
-      share=.4f;
+    float share=impl->rig->v2 ? RagdollFall::knockOffShare(part.role)
+                              : (Impl::partIsLeg(part) ? 0.f : Impl::partIsPelvis(part) ? .4f : 1.f);
     if(share<=0.f) continue;
     const float partMass=settings->mParts[i].mMassPropertiesOverride.mMass;
     interface.AddImpulse(impl->native->GetBodyID(int(i)),JPH::Vec3(d.x,0.f,d.z)*(speed*share*partMass));
@@ -1985,14 +1993,45 @@ bool Ragdoll::brace(RagdollBrace::Kind kind, const Tempest::Matrix4x4* modelPose
   return true;
   }
 
+bool Ragdoll::braceProcedural(RagdollBrace::Kind kind) {
+  if(!valid() || impl->kinematic || impl->fadeAge<0.f || impl->brace || impl->fall || !impl->rig->axes.valid) return false;
+  std::vector<RagdollFall::PartInfo> parts;
+  parts.reserve(impl->rig->parts.size());
+  for(const auto& p:impl->rig->parts) parts.push_back({p.name,p.role,p.parent,p.nominalTorque});
+  const auto& bodies=impl->world->physicsSystem().GetBodyInterface();
+  const auto fwd=impl->object.rigid.Multiply3x3(impl->rig->axes.forward);
+  const auto up =impl->object.rigid.Multiply3x3(impl->rig->axes.up);
+  impl->fall=RagdollFall::create(kind,*impl->native,bodies,parts,fwd,up,impl->fadeAge);
+  if(!impl->fall) return false;
+  impl->world->trackBraceContacts(impl->group,&impl->fall->contacts());
+  if(kind!=RagdollBrace::Kind::None) {
+    impl->fall->update(0.f,*impl->world,*this,*impl->native,bodies);
+    impl->stepFade(0.f);
+    }
+  return true;
+  }
+
 bool Ragdoll::braceReport(RagdollBrace::Report& report) const {
-  if(impl->brace) report=impl->brace->report();
-  return bool(impl->brace);
+  if(impl->fall) { report=impl->fall->report(); return true; }
+  if(impl->brace) { report=impl->brace->report(); return true; }
+  return false;
+  }
+
+Ragdoll::FallProbe Ragdoll::fallProbe() const {
+  FallProbe out;
+  if(!impl->fall) return out;
+  const auto p=impl->fall->probe();
+  out.active=p.active; out.predictedHit=p.predictedHit; out.timeToHit=p.timeToHit;
+  out.chinTuckActive=p.chinTuckActive; out.headImpactMS=p.headImpactMS;
+  for(size_t s=0;s<2;++s) { out.armTouched[s]=p.armTouched[s]; out.armHz[s]=p.armHz[s]; out.armDamping[s]=p.armDamping[s]; out.armTorqueNm[s]=p.armTorqueNm[s]; }
+  return out;
   }
 
 void Ragdoll::endBrace() {
-  if(impl->brace && impl->world!=nullptr) impl->world->trackBraceContacts(impl->group,nullptr);
-  impl->brace.reset();
+  const bool hadFall=bool(impl->fall);
+  if((impl->brace || hadFall) && impl->world!=nullptr) impl->world->trackBraceContacts(impl->group,nullptr);
+  impl->brace.reset(); impl->fall.reset();
+  if(hadFall && valid() && !impl->kinematic && impl->rig->v2) { impl->knockedOff=false; impl->startFade(impl->world->physicsSystem()); }
   }
 
 std::vector<RagdollBrace::MotorProbe> Ragdoll::motorProbes() const {

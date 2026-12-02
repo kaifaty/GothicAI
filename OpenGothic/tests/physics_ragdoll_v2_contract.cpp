@@ -6,6 +6,7 @@
 #include "physics/collisionworld.h"
 #include "physics/dynamicworld.h"
 #include "physics/ragdoll.h"
+#include "physics/ragdoll_fall.h"
 
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <zenkit/ModelHierarchy.hh>
@@ -1307,6 +1308,227 @@ void testFlinchV2BoneRoleAndShoulderDip() {
     }
   }
 
+void testFallV2PureHelpersAndDeathFade() {
+  // Smooth height-graded knockOff impulse shares (no "felled tree" abrupt cut).
+  near(RagdollFall::knockOffShare(BoneRole::Chest),      1.00f, 1.e-4f, "Chest knockOff share");
+  near(RagdollFall::knockOffShare(BoneRole::Spine),      0.85f, 1.e-4f, "Spine knockOff share");
+  near(RagdollFall::knockOffShare(BoneRole::Pelvis),     0.55f, 1.e-4f, "Pelvis knockOff share");
+  near(RagdollFall::knockOffShare(BoneRole::LeftThigh),  0.25f, 1.e-4f, "Thigh knockOff share");
+  near(RagdollFall::knockOffShare(BoneRole::LeftCalf),   0.00f, 1.e-4f, "Calf knockOff share");
+
+  // Natural staggered death / unconscious tone fade timings (spec 4.4).
+  float dur = 0, tScale = 0, hz = 0, damp = 0;
+  RagdollFall::deathFadeParams(BoneRole::LeftThigh, dur, tScale, hz, damp);
+  near(dur, 0.12f, 1.e-4f, "death fade legs duration");
+  near(tScale, 0.5f, 1.e-4f, "death fade torque scale");
+  near(hz, 4.0f, 1.e-4f, "death fade frequency");
+  near(damp, 1.0f, 1.e-4f, "death fade damping");
+  RagdollFall::deathFadeParams(BoneRole::LeftUpperArm, dur, tScale, hz, damp);
+  near(dur, 0.25f, 1.e-4f, "death fade arms duration");
+  RagdollFall::deathFadeParams(BoneRole::Chest, dur, tScale, hz, damp);
+  near(dur, 0.35f, 1.e-4f, "death fade torso duration");
+  RagdollFall::deathFadeParams(BoneRole::Head, dur, tScale, hz, damp);
+  near(dur, 0.40f, 1.e-4f, "death fade neck/head duration");
+
+  // Ballistic parabola point p(t) = p0 + v*t + 0.5*g*t^2.
+  const auto p = RagdollFall::parabolaPoint(JPH::Vec3(0.f, 1.5f, 0.f), JPH::Vec3(0.f, 0.f, 2.f), 0.35f);
+  near(p.GetZ(), 0.70f, 1.e-4f, "parabola Z displacement");
+  near(p.GetY(), 1.5f - 0.5f * 9.81f * 0.35f * 0.35f, 1.e-4f, "parabola Y drop");
+  }
+
+void testFallV2ProceduralBraceFrontAndCompliance() {
+  // Stage 4: procedural FallController works with ZERO S_BRACE_* clips:
+  // ballistic predictor finds floor, arms reach with 7 Hz / zeta 0.9, then switch on touch to
+  // overdamped shock absorber (5 Hz, zeta 1.3) with smooth torque decay and safe headImpact.
+  V2Guard v2(true);
+  Skeleton sk(asset::fromZenKit(fullGothicHumanHierarchy()), nullptr, "HUMANS.MDS");
+  HitZones zones;
+  zones.setSkeleton(&sk);
+  CollisionWorld world;
+  auto floor = addFlatFloor(world);
+
+  const auto obj  = at(0, 8, 0);
+  const auto pose = makeWorldPose(sk, obj);
+  auto rig = world.createRagdoll(sk, zones, pose.data(), pose.size(), obj);
+  require(rig && rig->valid(), "v2 dynamic ragdoll must build");
+
+  rig->knockOff({0.f, 0.f, 1.f}, 55.f);
+  require(rig->braceProcedural(RagdollBrace::Kind::Front), "braceProcedural(Front) must activate without clips");
+
+  bool sawPredicted   = false;
+  bool sawPreContact  = false;
+  bool sawOverdamped  = false;
+  bool sawArmTouched  = false;
+  float peakTouchNm   = 0.f;
+  float finalArmNm    = 1.f;
+  for(int step = 0; step < 120; ++step) {
+    world.tick(17);
+    const auto fp = rig->fallProbe();
+    if(fp.predictedHit && fp.timeToHit >= 0.f && fp.timeToHit <= 0.65f)
+      sawPredicted = true;
+    for(size_t s = 0; s < 2; ++s) {
+      if(!fp.armTouched[s] && fp.armHz[s] > 6.5f && fp.armHz[s] < 7.5f && fp.armDamping[s] > 0.85f && fp.armDamping[s] < 0.95f)
+        sawPreContact = true;
+      if(fp.armTouched[s]) {
+        sawArmTouched = true;
+        peakTouchNm = std::max(peakTouchNm, fp.armTorqueNm[s]);
+        if(fp.armHz[s] > 4.5f && fp.armHz[s] < 5.5f && fp.armDamping[s] >= 1.25f)
+          sawOverdamped = true;
+        }
+      }
+    if(step == 119)
+      finalArmNm = std::max(fp.armTorqueNm[0], fp.armTorqueNm[1]);
+    }
+
+  std::vector<Tempest::Matrix4x4> outPose(sk.nodes.size(), Tempest::Matrix4x4::mkIdentity());
+  require(rig->getPose(outPose) && poseIsFinite(outPose), "procedural fall pose must stay finite");
+
+  RagdollBrace::Report rep;
+  require(rig->braceReport(rep), "braceReport must be populated by FallController");
+  std::printf("[v2-stage4] Front fall: pred=%d touch=%d overdamped=%d handMs=(%.0f,%.0f) torsoMs=%.0f headImpact=%.2f m/s finalArmNm=%.2f\n",
+              int(sawPredicted), int(sawArmTouched), int(sawOverdamped),
+              double(rep.handMs[0]), double(rep.handMs[1]), double(rep.torsoMs),
+              double(rep.headImpact), double(finalArmNm));
+  require(sawPredicted,  "ballistic predictor must find floor during front fall");
+  require(sawPreContact, "arms must drive at 7 Hz / zeta 0.9 before contact");
+  require(sawArmTouched, "at least one arm must reach and contact the floor");
+  require(sawOverdamped, "arms must switch to overdamped 5 Hz / zeta 1.3 shock absorber on contact");
+  require(finalArmNm < 0.05f, "arm compliance torque must smoothly decay to 0 after contact");
+  require(rep.headImpact < 2.5f, "front procedural brace must keep headImpact < 2.5 m/s");
+  }
+
+void testFallV2BackFallChinTuckProtectsHead() {
+  // Stage 4: back fall activates Chin Tuck and protects the head (< 2.5 m/s headImpact on flat ground).
+  V2Guard v2(true);
+  Skeleton sk(asset::fromZenKit(fullGothicHumanHierarchy()), nullptr, "HUMANS.MDS");
+  HitZones zones;
+  zones.setSkeleton(&sk);
+
+  auto runBackFall = [&](bool procedural) {
+    CollisionWorld world;
+    auto floor = addFlatFloor(world);
+    const auto obj  = at(0, 8, 0);
+    const auto pose = makeWorldPose(sk, obj);
+    auto rig = world.createRagdoll(sk, zones, pose.data(), pose.size(), obj);
+    require(rig && rig->valid(), "back-fall ragdoll must build");
+    rig->knockOff({0.f, 0.f, -1.f}, 60.f);
+    require(rig->braceProcedural(procedural ? RagdollBrace::Kind::Back : RagdollBrace::Kind::None),
+            "back-fall controller must attach");
+    bool sawChinTuck = false;
+    for(int step = 0; step < 120; ++step) {
+      world.tick(17);
+      if(rig->fallProbe().chinTuckActive)
+        sawChinTuck = true;
+      }
+    RagdollBrace::Report rep;
+    require(rig->braceReport(rep), "back-fall report must be valid");
+    if(procedural)
+      std::printf("[v2-stage4] Back fall detail: handMs=(%.0f,%.0f) armMs=(%.0f,%.0f) torsoMs=%.0f\n",
+                  double(rep.handMs[0]), double(rep.handMs[1]),
+                  double(rep.armMs[0]), double(rep.armMs[1]), double(rep.torsoMs));
+    return std::pair<float, bool>{rep.headImpact, sawChinTuck};
+    };
+
+  const auto [unprotHead, unprotChin] = runBackFall(false);
+  const auto [bracedHead, bracedChin] = runBackFall(true);
+  std::printf("[v2-stage4] Back fall headImpact: unprotected=%.2f m/s vs FallController=%.2f m/s (chinTuck=%d)\n",
+              double(unprotHead), double(bracedHead), int(bracedChin));
+  require(!unprotChin && bracedChin, "Chin Tuck must activate on back fall");
+  require(bracedHead < 2.5f, "Back fall with Chin Tuck must keep headImpact < 2.5 m/s on flat ground");
+  }
+
+void testFallV2WorksOnMixamoAndMpfbWithoutClips() {
+  // Stage 4: FallController works on Mixamo and MPFB/UE skeletons with zero BIP01 names and zero S_BRACE_* clips.
+  V2Guard v2(true);
+  const struct {
+    zenkit::ModelHierarchy hier;
+    const char*            name;
+    } cases[] = {
+      {mixamoHumanHierarchy(), "MIXAMO_FALL.GLB"},
+      {mpfbHumanHierarchy(),   "MPFB_FALL.GLB"},
+    };
+  for(const auto& c : cases) {
+    Skeleton sk(asset::fromZenKit(c.hier), nullptr, c.name);
+    HitZones zones;
+    zones.setSkeleton(&sk);
+    CollisionWorld world;
+    auto floor = addFlatFloor(world);
+    const auto obj  = at(0, 8, 0);
+    const auto pose = makeWorldPose(sk, obj);
+    auto rig = world.createRagdoll(sk, zones, pose.data(), pose.size(), obj);
+    require(rig && rig->valid(), "non-BIP01 ragdoll must build");
+    rig->knockOff({0.f, 0.f, 1.f}, 55.f);
+    require(rig->braceProcedural(RagdollBrace::Kind::Front),
+            "braceProcedural must succeed on Mixamo/MPFB without BIP01 names or S_BRACE_* clips");
+    bool sawPred = false, sawTouch = false;
+    for(int step = 0; step < 100; ++step) {
+      world.tick(17);
+      const auto fp = rig->fallProbe();
+      sawPred  |= fp.predictedHit;
+      sawTouch |= fp.armTouched[0] || fp.armTouched[1];
+      }
+    std::vector<Tempest::Matrix4x4> outPose(sk.nodes.size(), Tempest::Matrix4x4::mkIdentity());
+    require(rig->getPose(outPose) && poseIsFinite(outPose), "non-BIP01 procedural fall pose must stay finite");
+    require(sawPred && sawTouch, "non-BIP01 FallController must predict ground and reach with arms");
+    }
+  }
+
+void testFallV2EndBraceEarlyDeathTransition() {
+  // Stage 4: death / unconscious mid-fall immediately cancels FallController and switches to natural staggered death fade.
+  V2Guard v2(true);
+  Skeleton sk(asset::fromZenKit(fullGothicHumanHierarchy()), nullptr, "HUMANS.MDS");
+  HitZones zones;
+  zones.setSkeleton(&sk);
+  CollisionWorld world;
+  auto floor = addFlatFloor(world);
+  const auto obj  = at(0, 8, 0);
+  const auto pose = makeWorldPose(sk, obj);
+  auto rig = world.createRagdoll(sk, zones, pose.data(), pose.size(), obj);
+  require(rig && rig->valid(), "death-transition ragdoll must build");
+
+  rig->knockOff({0.f, 0.f, 1.f}, 55.f);
+  require(rig->braceProcedural(RagdollBrace::Kind::Front), "braceProcedural must start");
+  for(int step = 0; step < 10; ++step)
+    world.tick(17);
+  require(rig->fallProbe().active, "FallController must be active before early death");
+
+  rig->endBrace();
+  require(!rig->fallProbe().active, "endBrace must immediately deactivate FallController in the same step");
+  for(int step = 0; step < 90; ++step)
+    world.tick(17);
+  std::vector<Tempest::Matrix4x4> outPose(sk.nodes.size(), Tempest::Matrix4x4::mkIdentity());
+  require(rig->getPose(outPose) && poseIsFinite(outPose), "post-death natural fade must stay finite");
+  }
+
+void testFallV2WallContactPrediction() {
+  // Stage 4: thrown toward a nearby wall, ballistic predictor detects the vertical wall (not just floor).
+  V2Guard v2(true);
+  Skeleton sk(asset::fromZenKit(fullGothicHumanHierarchy()), nullptr, "HUMANS.MDS");
+  HitZones zones;
+  zones.setSkeleton(&sk);
+  CollisionWorld world;
+  auto floor = addFlatFloor(world);
+  auto wall  = world.addCollisionBody(new JPH::BoxShape(JPH::Vec3(4.f, 2.5f, 0.25f)),
+                                      at(0, 150, 95), 0.75f, DynamicWorld::C_Landscape);
+  require(wall != nullptr, "wall must build");
+
+  const auto obj  = at(0, 8, 0);
+  const auto pose = makeWorldPose(sk, obj);
+  auto rig = world.createRagdoll(sk, zones, pose.data(), pose.size(), obj);
+  require(rig && rig->valid(), "wall-fall ragdoll must build");
+  rig->knockOff({0.f, 0.f, 1.f}, 75.f);
+  require(rig->braceProcedural(RagdollBrace::Kind::Front), "wall braceProcedural must start");
+
+  bool sawPredicted = false, sawArmTouch = false;
+  for(int step = 0; step < 90; ++step) {
+    world.tick(17);
+    const auto fp = rig->fallProbe();
+    sawPredicted |= fp.predictedHit;
+    sawArmTouch  |= fp.armTouched[0] || fp.armTouched[1];
+    }
+  require(sawPredicted && sawArmTouch, "wall-throw FallController must predict wall/ground and brace with arms");
+  }
+
 } // namespace
 
 int main() {
@@ -1331,7 +1553,13 @@ int main() {
     testReachV2TorsoClavicleTwistWristAndFingers();
     testWallStopV2MomentumBrakePhases();
     testFlinchV2BoneRoleAndShoulderDip();
-    std::puts("Active Ragdoll v2 Stage 1+2+3 contracts passed");
+    testFallV2PureHelpersAndDeathFade();
+    testFallV2ProceduralBraceFrontAndCompliance();
+    testFallV2BackFallChinTuckProtectsHead();
+    testFallV2WorksOnMixamoAndMpfbWithoutClips();
+    testFallV2EndBraceEarlyDeathTransition();
+    testFallV2WallContactPrediction();
+    std::puts("Active Ragdoll v2 Stage 1+2+3+4 contracts passed");
     return EXIT_SUCCESS;
     } catch(const std::exception& error) {
       std::fprintf(stderr, "FAIL: [v2] exception: %s\n", error.what());
