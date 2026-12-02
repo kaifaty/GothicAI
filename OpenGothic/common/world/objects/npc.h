@@ -188,6 +188,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void       setSimTierOverride(std::optional<NpcSimTier> t);
     auto       simTierOverride() const -> std::optional<NpcSimTier> { return simTierOverrideValue; }
 
+    bool       hasStatusEffects() const noexcept { return hasStatusEffectsFlag; }
+    void       setHasStatusEffects(bool hasAny) noexcept { hasStatusEffectsFlag = hasAny; }
     bool       isPlayer() const;
     void       setWalkMode(WalkBit m);
     WalkBit    walkMode() const;
@@ -1297,6 +1299,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                           inNpcNearMembers = false;
     bool                           inActiveRagdolls = false;
     bool                           inActiveMeleeWindows = false;
+    bool                           hasStatusEffectsFlag = false;
     int32_t                        npcCellKeyX = 0, npcCellKeyZ = 0;
     Tempest::Vec3                  npcCellPosition{};
     std::optional<NpcSimTier>      npcCellTierOverride;

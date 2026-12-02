@@ -52,6 +52,19 @@ CombatHitEval evaluateCombatHit(World& owner, Npc& attacker, Npc& victim, const 
   out.baseDamage = out.result.value;
   if(applyScale && out.result.hasHit && !out.result.invincible)
     out.result.value = int32_t(std::lround(float(out.result.value) * damageScale));
+  if(out.result.hasHit && !out.result.invincible && (attacker.hasStatusEffects() || victim.hasStatusEffects())) {
+    float   statusScale = 1.f;
+    int32_t statusArmor = 0;
+    if(attacker.hasStatusEffects())
+      statusScale *= owner.statuses().modifiers(&attacker).damageOutgoingScale;
+    if(victim.hasStatusEffects()) {
+      const auto& vm = owner.statuses().modifiers(&victim);
+      statusScale *= vm.damageIncomingScale;
+      statusArmor  = vm.armorFlat;
+      }
+    const int32_t adjusted = int32_t(std::lround(float(out.result.value) * statusScale)) - statusArmor;
+    out.result.value = std::max<int32_t>(adjusted, 0);
+    }
   auto* modHost = owner.modHost();
   if(out.result.hasHit && modHost != nullptr && (modHost->hasDamageHook() || modHost->hasCombatHitListener())) {
     modkit::DamageHookInput in;
@@ -104,12 +117,17 @@ void emitCombatDamagePerc(World& owner, Npc& victim, Npc& attacker, CollideMask 
     }
   }
 
-void dispatchModCombatHit(World& owner, const CombatHitEval& eval, int32_t applied, bool dead, bool unconscious) {
+void dispatchModCombatHit(World& owner, Npc& victim, Npc& attacker, int32_t splId,
+                          const CombatHitEval& eval, int32_t applied, bool dead, bool unconscious) {
   auto* modHost = owner.modHost();
   if(eval.modIn.has_value() && modHost != nullptr && modHost->hasCombatHitListener()) {
     modkit::RealWorldAdapter adapter(owner);
     modHost->dispatchCombatHit(adapter, *eval.modIn, applied, eval.result.critical, dead, unconscious);
     }
+  if(owner.events().hasDamageListeners())
+    owner.events().emitDamage({&victim,&attacker,applied,splId,eval.result.critical,dead,unconscious,owner.tickCount()});
+  if((dead || unconscious) && owner.events().hasLifecycleListeners())
+    owner.events().emitLifecycle({&victim,dead ? SimEventBus::LifecycleKind::Died : SimEventBus::LifecycleKind::Unconscious,owner.tickCount()});
   }
 
 const char* meleeBeastSizeClass(float mass) {
@@ -734,7 +752,7 @@ void Npc::takeDamage(Npc& other, const Bullet* b, const CollideMask bMask, int32
     applyMeleePosture(other,contact,false,postureBefore);
   traceDamage();
   const int32_t applied = std::max<int32_t>(0, traceHpBefore - attribute(ATR_HITPOINTS));
-  dispatchModCombatHit(owner, hitEval, applied, isDead(), isUnconscious());
+  dispatchModCombatHit(owner, *this, other, splId, hitEval, applied, isDead(), isUnconscious());
   }
 
 bool Npc::applyFarCombatHit(Npc& attacker, const Damage& damage, CollideMask mask, int32_t spellId,
@@ -759,7 +777,7 @@ bool Npc::applyFarCombatHit(Npc& attacker, const Damage& damage, CollideMask mas
     const char* kind = isSpell ? "spell" : (isRanged ? "ranged" : "melee");
     GameHost::inst().emitCombatHit(*this, attacker, applied, kind);
     }
-  dispatchModCombatHit(owner, hitEval, applied, isDead(), isUnconscious());
+  dispatchModCombatHit(owner, *this, attacker, spellId, hitEval, applied, isDead(), isUnconscious());
   return applied>0;
   }
 

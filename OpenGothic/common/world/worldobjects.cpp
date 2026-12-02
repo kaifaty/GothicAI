@@ -93,9 +93,40 @@ WorldObjects::SearchOpt::SearchOpt(float rangeMin, float rangeMax, float azi, Ta
 
 WorldObjects::WorldObjects(World& owner):owner(owner){
   npcNear.reserve(512);
+  statusEffects.setFlagSink([](Npc* npc, bool hasAny) {
+    if(npc!=nullptr)
+      npc->setHasStatusEffects(hasAny);
+    });
+  statusEffects.setTickSink([](Npc* npc, int32_t hpDelta, int32_t manaDelta, Npc*) {
+    if(npc==nullptr || npc->isDead())
+      return;
+    if(hpDelta!=0) {
+      if(hpDelta>0) {
+        const int32_t cur = npc->attribute(ATR_HITPOINTS);
+        const int32_t max = npc->attribute(ATR_HITPOINTSMAX);
+        if(cur<max)
+          npc->changeAttribute(ATR_HITPOINTS,std::min(hpDelta,max-cur),false);
+        } else {
+        npc->changeAttribute(ATR_HITPOINTS,hpDelta,false);
+        }
+      }
+    if(manaDelta!=0) {
+      if(manaDelta>0) {
+        const int32_t cur = npc->attribute(ATR_MANA);
+        const int32_t max = npc->attribute(ATR_MANAMAX);
+        if(cur<max)
+          npc->changeAttribute(ATR_MANA,std::min(manaDelta,max-cur),false);
+        } else {
+        npc->changeAttribute(ATR_MANA,manaDelta,false);
+        }
+      }
+    });
   }
 
 WorldObjects::~WorldObjects() {
+  statusEffects.clear();
+  simScheduler.clear();
+  eventBus.clear();
   destroyFarIdle();
   for(const auto& entry:farStrikes.entries()) {
     Npc* npc = entry.payload;
@@ -107,6 +138,7 @@ WorldObjects::~WorldObjects() {
   }
 
 void WorldObjects::load(Serialize &fin) {
+  statusEffects.clear();
   simScheduler.clear();
   wakeAllFarIdle();
   destroyFarIdle();
