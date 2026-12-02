@@ -444,6 +444,10 @@ void ClothGpu::simulate(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   cmd.setBinding(1, instUpload[fId]);
   cmd.setBinding(2, activeUpload[fId]);
   cmd.setBinding(3, stateSsbo);
+  if(scene.envFieldTex != nullptr && !scene.envFieldTex->isEmpty())
+    cmd.setBinding(4, *scene.envFieldTex, Sampler::bilinear(ClampMode::ClampToEdge));
+  else
+    cmd.setBinding(4, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
   cmd.setPushData(push);
   cmd.dispatch(cpuActiveIds.size(), 1u, 1u);
 
@@ -477,6 +481,10 @@ void ClothGpu::drawGBuffer(Encoder<CommandBuffer>& cmd, uint8_t fId, bool histor
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
   cmd.setBinding(1, instUpload[fId]);
   cmd.setBinding(2, stateSsbo);
+  if(scene.envFieldTex != nullptr && !scene.envFieldTex->isEmpty())
+    cmd.setBinding(3, *scene.envFieldTex, Sampler::bilinear(ClampMode::ClampToEdge));
+  else
+    cmd.setBinding(3, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
 
   for(const DrawEntry& d : activeDraws) {
     const DrawPush push = {d.instId, ClothGpuCfg::MaxVerts};

@@ -8,6 +8,7 @@
 #include "scene.glsl"
 #include "common.glsl"
 #include "lighting/wetness.glsl"
+#include "common/env_field.glsl"
 #if defined(RAY_QUERY)
 #include "lighting/rt/rt_common.glsl"
 #endif
@@ -42,6 +43,7 @@ layout(binding = 3) uniform sampler2D  gbufOrm;
 layout(binding = 4) uniform sampler2D  zbuffer;
 layout(binding = 5) uniform sampler2D  waterShoreMap; // 128x128 RG32F: R = waterY (cm), G = XZ dist to water (cm)
 // When RAY_QUERY is defined, bindings 6..11 belong to rt_common.glsl (topLevelAS at binding 6).
+layout(binding = 12) uniform sampler2D envFieldMap;   // 128x128 RGBA8: R=fireHeat, G=burn, B=frost, A=updraft
 
 const uint WetFlagHasOrm   = 1u << 0;
 const uint WetFlagHasRt    = 1u << 1;
@@ -210,7 +212,8 @@ void main() {
   const bool hasRain  = push.wetness > 0.001;
   const bool hasShore = (push.flags & WetFlagHasShore) != 0u;
   const bool hasSpray = push.sprayBottom.w > 1.0 && push.sprayTop.w > 0.001;
-  if(!hasRain && !hasShore && !hasSpray)
+  const bool hasEnvOn = scene.envField.w > 0.0;
+  if(!hasRain && !hasShore && !hasSpray && !hasEnvOn)
     return;
 
   const float depth = texelFetch(zbuffer, px, 0).r;
@@ -317,35 +320,54 @@ void main() {
       }
     }
 
+  vec4 env = vec4(0.0);
+  if(scene.envField.w > 0.0) {
+    env = sampleEnvFieldLod(envFieldMap, scene.envField, worldP.xz);
+    if(env.r > 0.05) {
+      localWet *= (1.0 - env.r * 0.85);
+      puddle   *= (1.0 - env.r * 0.95);
+      }
+    }
+
   const float combWet = max(localWet, shoreWet);
-  if(combWet <= 0.001 && puddle <= 0.001)
+  const bool  hasEnv  = max(max(env.r, env.g), env.b) > 0.004;
+  if(combWet <= 0.001 && puddle <= 0.001 && !hasEnv)
     return;
 
-  // 1. Porous albedo darkening (deeper in soaked puddles & wave-washed shoreline; deepens wet stone chroma).
-  const float darkStrength = clamp(max(max(localWet * 0.85, shoreWet * 0.96), puddle * 1.15), 0.0, 1.0);
-  outDiffuse.rgb = wetPorousAlbedo(diff.rgb, baseR, baseMet, darkStrength);
-
-  // 2. Roughness drop:
-  //    - Rain damp stays in 0.46..0.54; wave-washed shoreline glosses down to 0.22..0.34 right above waterline;
-  //    - Standing rain puddles snap to crisp mirror meniscus nearby, softening slightly at far grazing angles.
-  const float rainTarget   = mix(0.54, 0.46, streaks * 0.55 + 0.45 * localWet);
-  const float rainRough    = mix(baseR, min(baseR, rainTarget), localWet * 0.88);
-  const float shoreTarget  = mix(0.44, 0.18, smoothstep(0.28, 0.88, shoreWet));
-  const float shoreRough   = mix(baseR, min(baseR, shoreTarget), shoreWet * 0.92);
-  const float dampRough    = min(rainRough, shoreRough);
-  const float waterSurface = smoothstep(0.18, 0.48, puddle);
-  const float puddleRough  = wetPuddleRoughness(camDist, viewV.y);
-  const float finalRough   = clamp(mix(dampRough, puddleRough, waterSurface), 0.022, 1.0);
-
-  // 3. Normal flattening in puddles + animated concentric raindrop ripples.
   vec3 finalN = shadeN;
-  if(puddle > 0.05) {
-    const vec2 rippleGrad = wetRainRipples(worldP.xz, push.timeSec, push.rippleIntensity, camDist);
-    const vec3 puddleN    = normalize(vec3(rippleGrad.x, 1.0, rippleGrad.y));
-    finalN = normalize(mix(shadeN, puddleN, smoothstep(0.14, 0.46, puddle) * 0.98));
-    }
-  outNormal = encodeNormal(finalN);
+  if(combWet > 0.001 || puddle > 0.001) {
+    // 1. Porous albedo darkening (deeper in soaked puddles & wave-washed shoreline; deepens wet stone chroma).
+    const float darkStrength = clamp(max(max(localWet * 0.85, shoreWet * 0.96), puddle * 1.15), 0.0, 1.0);
+    outDiffuse.rgb = wetPorousAlbedo(diff.rgb, baseR, baseMet, darkStrength);
 
-  // 4. Write ORM (mark orm.a = 1.0 on wet pixels so PBR GGX & RT SurfaceRefl engage even without materials.json).
-  outOrm = vec4(baseAo, finalRough, baseMet, (ownMat || combWet > 0.04 || puddle > 0.02) ? 1.0 : 0.0);
+    // 2. Roughness drop:
+    //    - Rain damp stays in 0.46..0.54; wave-washed shoreline glosses down to 0.22..0.34 right above waterline;
+    //    - Standing rain puddles snap to crisp mirror meniscus nearby, softening slightly at far grazing angles.
+    const float rainTarget   = mix(0.54, 0.46, streaks * 0.55 + 0.45 * localWet);
+    const float rainRough    = mix(baseR, min(baseR, rainTarget), localWet * 0.88);
+    const float shoreTarget  = mix(0.44, 0.18, smoothstep(0.28, 0.88, shoreWet));
+    const float shoreRough   = mix(baseR, min(baseR, shoreTarget), shoreWet * 0.92);
+    const float dampRough    = min(rainRough, shoreRough);
+    const float waterSurface = smoothstep(0.18, 0.48, puddle);
+    const float puddleRough  = wetPuddleRoughness(camDist, viewV.y);
+    const float finalRough   = clamp(mix(dampRough, puddleRough, waterSurface), 0.022, 1.0);
+
+    // 3. Normal flattening in puddles + animated concentric raindrop ripples.
+    if(puddle > 0.05) {
+      const vec2 rippleGrad = wetRainRipples(worldP.xz, push.timeSec, push.rippleIntensity, camDist);
+      const vec3 puddleN    = normalize(vec3(rippleGrad.x, 1.0, rippleGrad.y));
+      finalN = normalize(mix(shadeN, puddleN, smoothstep(0.14, 0.46, puddle) * 0.98));
+      }
+    outNormal = encodeNormal(finalN);
+
+    // 4. Write ORM (mark orm.a = 1.0 on wet pixels so PBR GGX & RT SurfaceRefl engage even without materials.json).
+    outOrm = vec4(baseAo, finalRough, baseMet, (ownMat || combWet > 0.04 || puddle > 0.02) ? 1.0 : 0.0);
+    }
+
+  if(hasEnv) {
+#if defined(RAY_QUERY)
+    if(!isElevatedPropOrCanopy(worldP))
+#endif
+      applyEnvSurface(worldP, geomN, finalN, push.timeSec, env, combWet, outDiffuse, outNormal, outOrm);
+    }
   }

@@ -4,6 +4,7 @@
 #include "scene.glsl"
 #include "materials/foliage_wind.glsl"
 #include "cloth/cloth_gpu_common.glsl"
+#include "common/env_field.glsl"
 
 // Stage 2 GPU XPBD Cloth Solver (docs/physics-fx-architecture.md).
 // 1 workgroup (128 threads) = 1 cloth piece (up to 16x16 = 256 vertices in shared memory).
@@ -27,6 +28,7 @@ layout(binding = 3, std430) buffer ClothState {
   //   [2N .. 3N-1]   : prevFramePos.xyz (exact motion vectors for TAAU & Motion Blur)
   vec4 state[];
   };
+layout(binding = 4) uniform sampler2D envFieldMap;
 
 layout(push_constant, std430) uniform Push {
   float dt;
@@ -78,12 +80,12 @@ void main() {
   const bool  doReset   = (flags & ClothFlagReset) != 0u;
   const bool  hasFloor  = (flags & ClothFlagHasFloor) != 0u;
   const float lodBlend  = clamp(inst.windFade.z, 0.0, 1.0);
-  const float frost     = clamp(inst.windFade.w, 0.0, 1.0);
+  const vec3  anchorPos = inst.anchorMat[3].xyz;
+  const vec4  envCloth  = sampleEnvFieldLod(envFieldMap, scene.envField, anchorPos.xz);
+  const float frost     = max(clamp(inst.windFade.w, 0.0, 1.0), envCloth.b);
+  const float envUp     = envCloth.a * 620.0;
   const float seedF     = float(inst.capInfo.y & 0xFFFFu) * (1.0 / 65536.0);
   const uint  tid       = gl_LocalInvocationID.x;
-
-  // Compute WorldWind + travelling gust front once per cloth origin
-  const vec3  anchorPos = inst.anchorMat[3].xyz;
   const vec3  frontLoc  = foliageFrontAt(anchorPos.z, scene.foliageFront.xy, scene.foliageFrontK,
                                          scene.foliageWind, scene.foliageSwing);
   const float baseWind  = max(140.0, sqrt(max(frontLoc.x, 0.0)) * 565.0) * scene.foliageWind.w;
@@ -183,7 +185,7 @@ void main() {
       const float vDotN     = dot(vRel, n);
       const float aeroScale = (0.35 + vRelMag * 0.0055) * aeroK;
       const vec3  fAero     = (n * vDotN * 1.45 + vRel * 0.35) * aeroScale;
-      const vec3  acc       = vec3(0.0, -980.0, 0.0) + fAero;
+      const vec3  acc       = vec3(0.0, -980.0 + envUp, 0.0) + fAero;
 
       const vec3  nextP  = p + (p - sPrev[v]) * damp + acc * (subDt * subDt);
       sPrev[v] = p;

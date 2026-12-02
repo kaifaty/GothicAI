@@ -11,6 +11,7 @@
 #include "graphics/mesh/protomesh.h"
 #include "graphics/pfx/pfxobjects.h"
 #include "graphics/clothgpu.h"
+#include "graphics/envfield.h"
 #include "graphics/pfx/gpuparticles.h"
 #include "graphics/sky/sky.h"
 #include "lightsource.h"
@@ -177,6 +178,11 @@ class WorldView {
     // Water shoreline height/proximity map for wet shore band & shore effects (Stage 6 / B8).
     WaterShore&         waterShore()       { return shore; }
     const WaterShore&   waterShore() const { return shore; }
+    // Stage 3 ElementalField (CPU fire/ice/water) + EnvField (GPU clipmap)
+    ElementalField&       elementalField()       { return elemField; }
+    const ElementalField& elementalField() const { return elemField; }
+    EnvField&             envField()             { return envMap; }
+    const EnvField&       envField() const       { return envMap; }
     // Procedural waterfalls, plunge-pool mist emitters & wet spray zone.
     WaterfallSystem&       waterfalls()       { return waterfallSys; }
     const WaterfallSystem& waterfalls() const { return waterfallSys; }
@@ -191,6 +197,9 @@ class WorldView {
     HouseLamps    houses;
     std::vector<WorldDecalData::Decal> decals;
     WaterShore         shore;
+    ElementalField     elemField;
+    EnvField           envMap;
+    uint64_t           elemLastTick = 0u;
     LandscapeSeamField landscapeSeams;
     WaterfallSystem    waterfallSys;
     VisualObjects      visuals;

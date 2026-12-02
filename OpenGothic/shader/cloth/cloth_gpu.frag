@@ -4,6 +4,7 @@
 
 #include "scene.glsl"
 #include "common.glsl"
+#include "common/env_field.glsl"
 
 // G-buffer pixel shader for ClothGpu (supports all 4 G-buffer attachment layouts: MATERIAL_MAPS x HISTORY_OWNER).
 // Procedural woven cloth micro-texture, woven trim border, two-sided normal flip, grazing fabric sheen & exact motion vectors.
@@ -11,6 +12,7 @@
 layout(binding = 0, std140) uniform UboScene {
   SceneDesc scene;
   };
+layout(binding = 3) uniform sampler2D envFieldMap;
 
 layout(location = 0) in vec3      inNormal;
 layout(location = 1) in vec2      inUv;
@@ -53,10 +55,14 @@ void main() {
 
   vec3 albedo = mix(inColorMain.rgb, inColorTrim.rgb, trimBand * 0.85) * weave * hemWear;
 
-  // Frost readiness (Stage 3 ElementalField)
-  const float frost = clamp(inSeedFrost.y, 0.0, 1.0);
+  // Stage 3 ElementalField / EnvField live response on cloth (frost crust + scorched hem + ember edge)
+  const vec4  env   = sampleEnvFieldLod(envFieldMap, scene.envField, inWorldPos.xz);
+  const float frost = max(clamp(inSeedFrost.y, 0.0, 1.0), env.b);
+  const float burn  = max(clamp(inColorTrim.a, 0.0, 1.0), env.g * smoothstep(0.25, 1.0, inUv.y));
+  if(burn > 0.005)
+    albedo = mix(albedo, vec3(0.05, 0.04, 0.035), burn * 0.85);
   if(frost > 0.001)
-    albedo = mix(albedo, vec3(0.76, 0.86, 0.95), frost * 0.65);
+    albedo = mix(albedo, vec3(0.76, 0.86, 0.95), frost * 0.72);
 
   // Two-sided normal flip toward camera (invariant across Vulkan/Metal viewport Y-flip and mirrored anchors)
   const vec3 vDir = normalize(scene.camPos - inWorldPos);

@@ -24,6 +24,7 @@ layout(location = 3) in vec3 inPrevStatic;
 layout(location = 4) in vec3 inPrevDelta;
 layout(location = 5) in vec3 inRoot;      // on a ground with its own layers: the sward under the root
 layout(location = 6) in vec4 inEar;       // a stalk's ear seen close (grassEarCard)
+layout(location = 7) in vec4 inEnv;       // EnvField: r=fireHeat, g=burn, b=frost, a=updraft
 
 layout(location = 0) out vec4 outDiffuse;
 layout(location = 1) out uint outNormal;
@@ -53,6 +54,25 @@ void main() {
   color         = min(color*(earShade*(1.0 + inShade.w*t)), vec3(1.0));
   float ao      = (partsOff & GrassPartRootAo)!=0u ? 1.0 : mix(GrassRootAo, 1.0, tone);
   float through = inShade.y;
+  float rough = GrassRoughness;
+  float ormA  = 1.0;
+  // Stage 3 EnvField response on grass blades: charred stubble + ember tips on fire, crisp white-blue frost on freeze
+  if(inEnv.g > 0.01 || inEnv.r > 0.01) {
+    color    = mix(color, vec3(0.04, 0.035, 0.03), clamp(inEnv.g * 0.92, 0.0, 0.92));
+    through *= (1.0 - inEnv.g * 0.9);
+    rough    = mix(rough, 0.95, inEnv.g);
+    const float tipEmber = clamp(inEnv.r * smoothstep(0.35, 1.0, t), 0.0, 1.0);
+    if(tipEmber > 0.08) {
+      color = mix(color, emberColour(tipEmber), tipEmber * 0.75);
+      ormA  = clamp(1.0 - EmissiveOrmCode * tipEmber, 0.51, 0.995);
+      }
+    }
+  if(inEnv.b > 0.01) {
+    const float frostTip = clamp(inEnv.b * (0.55 + 0.55 * t), 0.0, 1.0);
+    color    = mix(color, vec3(0.78, 0.88, 0.98), frostTip * 0.82);
+    rough    = mix(rough, 0.22, frostTip * 0.85);
+    through *= (1.0 - frostTip * 0.65);
+    }
   if((partsOff & GrassPartPaint)!=0u) {
     color   = vec3(1,0,0);
     ao      = 1.0;
@@ -60,7 +80,7 @@ void main() {
     }
   outDiffuse = vec4(color, float(GBufGrassBits)/255.0);
   outNormal  = (scene.viewFlags & VF_TREE_OCCLUSION_PROBE)!=0u ? 0u : encodeNormal(normalize(inNormal));
-  outOrm     = vec4(ao, GrassRoughness, through, 1.0);
+  outOrm     = vec4(ao, rough, through, ormA);
 #if defined(HISTORY_OWNER)
   outHistoryOwner = 0u;
 #endif

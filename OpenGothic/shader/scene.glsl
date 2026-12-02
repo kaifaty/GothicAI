@@ -88,6 +88,7 @@ struct SceneDesc {
   vec4  grassBenderPrev;  // previous frame hero position for exact TAA/motion-blur vectors
   vec4  waterfallPlunge[4];    // xyz: active waterfall plunge center (cm), w: plunge radius (cm, 0 = unused)
   vec4  waterfallPlungeDir[4]; // xz: horizontal outward flow dir, y: height scale [0.5..1.5], w: active weight [0..1]
+  vec4  envField;              // xy: world clipmap origin XZ (cm), z: 1/extent (1/12800), w: active (0 or 1)
   };
 
 // bench `vsm study <bits>`: the shadow test on a mesh's facets (reports/render-features/2026-11-11-facet-shards)

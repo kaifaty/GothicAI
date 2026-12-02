@@ -492,6 +492,10 @@ if(UNIX)
   add_executable(gothic-clothgpu-test EXCLUDE_FROM_ALL tests/cloth_gpu_test.cpp)
   target_link_libraries(gothic-clothgpu-test PRIVATE OpenGothic AiBridge)
   target_compile_options(gothic-clothgpu-test PRIVATE -Wall -Wconversion -Werror)
+  # Stage 3 ElementalField + EnvField contract (physics/elementalfield.h, graphics/envfield.h): wind-driven fire spread, ice melt/steam, wet-boosted freeze, water extinguish, zero idle cost, clipmap rasterize, switches; CPU only.
+  add_executable(gothic-elemental-test EXCLUDE_FROM_ALL tests/elemental_field_test.cpp)
+  target_link_libraries(gothic-elemental-test PRIVATE OpenGothic AiBridge)
+  target_compile_options(gothic-elemental-test PRIVATE -Wall -Wconversion -Werror)
   # Windows that glow at night (graphics/windowglow.h) and the house they go out with (graphics/houselights.h); CPU only.
   add_executable(gothic-window-glow-test EXCLUDE_FROM_ALL tests/window_glow_test.cpp)
   target_link_libraries(gothic-window-glow-test PRIVATE OpenGothic AiBridge)

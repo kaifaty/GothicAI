@@ -1740,6 +1740,7 @@ bool grassCommand(const std::vector<std::string>& a,World& w);   // testbench_gr
 bool gpuPfxCommand(const std::vector<std::string>& a,World& w);  // testbench_gpupfx.cpp: GPU particle pool controls
 bool clothGpuCommand(const std::vector<std::string>& a,World& w); // testbench_clothgpu.cpp: GPU XPBD cloth controls
 void tickClothGpu(World& w);
+bool elementalCommand(const std::vector<std::string>& a,World& w); // testbench_elemental.cpp: Stage 3 ElementalField + EnvField controls
 
 bool waterOwns(Water& state,const DynamicWorld::WaterBodySnapshot& body);
 void waterFields(Water& state,const WaterContext& context,World& world);

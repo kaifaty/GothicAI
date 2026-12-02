@@ -21,6 +21,7 @@
 #include "water/gerstner_wave.glsl"
 #if defined(WATER)
 #include "water/water_shore.glsl"
+#include "common/env_field.glsl"
 #endif
 #if defined(FORWARD) && (MESH_TYPE!=T_PFX)
 #include "water/waterfall.glsl"
@@ -1193,6 +1194,12 @@ void mainWater(vec4 t) {
   if(wfOn) {
     applyWaterfallPlungeFoam(shInp.pos, wx.normal, camDist, minLength, shadow, outColor.rgb, reflMask);
     }
+  const bool envIceOn = (scene.envField.w > 0.0) && (turbidity <= 0.0) && (scene.underWater == 0);
+  if(envIceOn) {
+    const vec4 wEnv = sampleEnvFieldLod(envFieldMap, scene.envField, shInp.pos.xz);
+    applyWaterIceCrust(shInp.pos, scene.sunDir, scene.sunColor, scene.ambient, scene.exposure,
+                       shadow, wEnv.b, wx.normal, outColor.rgb, reflMask);
+    }
   if(turbidity>0.0) {
     // Water in a pot clouded with ash and fat, or a stew: the material's colour, lit like a surface, over the clear water.
     // With a depth (cm) the cloud thickens with the liquid it is seen through (Beer-Lambert): a stew is clearer at the wall.
@@ -1212,7 +1219,7 @@ void mainWater(vec4 t) {
     const vec3 spec = materialSpecular(n, view, scene.sunDir, vec3(WaterF0), turbidity>0.0 ? PotWaterRoughness : WaterRoughness);
     outColor.rgb += spec * scene.sunColor * max(dot(n, scene.sunDir), 0.0) * shadow * scene.exposure * reflMask;
     }
-  outDiffuse.rgb = (shoreOn || wfOn) ? vec3(reflMask, t.gb) : t.rgb;
+  outDiffuse.rgb = (shoreOn || wfOn || envIceOn) ? vec3(reflMask, t.gb) : t.rgb;
   outDiffuse.a   = encodeHintBits();
   outNormal      = encodeNormal(wx.normal);
   }

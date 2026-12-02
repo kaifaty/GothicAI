@@ -376,6 +376,7 @@ void Renderer::setupSettings() {
       }
     GpuPfx::setSwitch(::Settings::getI("INTERNAL","gpuParticles")!=0);
     ClothGpuCfg::setSwitch(::Settings::getI("INTERNAL","clothGpu")!=0);
+    ElementalCfg::setSwitch(::Settings::getI("INTERNAL","elementalField")!=0);
   }
   // SSAO over frames (reports/engine/2026-11-08-ssao-temporal), on by default: OPENGOTHIC_SSAO_HISTORY=0 traces the
   // whole set of 32 every frame and keeps no history (the same look, at the former cost)
@@ -1194,6 +1195,9 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
     wview.waterfalls().update(fId, camera.listenerPosition().pos, allowWf);
     wview.sceneGlobals().setWaterfalls(allowWf, wview.waterfalls().plungeZones(), wview.waterfalls().plungeDirs());
     if(wview.waterfalls().hasSpray())
+      wet.activeThisFrame = true;
+    wview.elementalField().setGlobalRain(wet.state.wetness);
+    if(wview.envField().active())
       wet.activeThisFrame = true;
     }
   prepareLandscapeBlend(wview);

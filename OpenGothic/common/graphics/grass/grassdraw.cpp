@@ -213,6 +213,10 @@ void GrassField::draw(Encoder<CommandBuffer>& cmd, uint8_t fId, bool historyOwne
     cmd.setBinding(4, cull ? cullGpu[fId].compact : spanGpu[fId]);
     if(cull)
       cmd.setBinding(5, cullGpu[fId].windows);
+    if(scene.envFieldTex!=nullptr && !scene.envFieldTex->isEmpty())
+      cmd.setBinding(6, *scene.envFieldTex, Sampler::bilinear(ClampMode::ClampToEdge));
+    else
+      cmd.setBinding(6, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
     const Cell* cellBound = nullptr;
     size_t      slotBound = size_t(-1);
     for(size_t i=0; i<draws.size(); ++i) {
