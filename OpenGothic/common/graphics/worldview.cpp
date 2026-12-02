@@ -558,7 +558,8 @@ WorldView::WorldView(std::pair<Vec3,Vec3> bounds, std::string_view skyPreset)
     decals(WorldDecalData::loadWorldDecals(Resources::worldOverrideDirs(skyPreset))),
     visuals(sGlobal,bounds), objGroup(visuals), pfxGroup(*this,sGlobal,visuals),
     worldContent(Resources::worldOverrideDir(skyPreset)),
-    hair(std::make_unique<HairRenderer>(sGlobal,visuals,&gLights)) {
+    hair(std::make_unique<HairRenderer>(sGlobal,visuals,&gLights)),
+    gpuPfx(std::make_unique<GpuParticles>(sGlobal)) {
   pfxGroup.resetTicks();
   // how open a fire's place is to the wind (particles.d "wind"): none under a roof within 30 m, a third behind a
   // wall within 6 m upwind. Static geometry only; without a physics world every place is open
@@ -752,6 +753,8 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
   // the same wind as the cloth's and the vegetation's, m/s -> cm/ms
   pfxGroup.setWind(WorldWind::sample(tickCount, sGlobal.windPeriod, sGlobal.zWindEnabled, sGlobal.windScale)*0.1f);
   pfxGroup.tick(tickCount);
+  if(gpuPfx)
+    gpuPfx->tick(tickCount);
   { FrameProfile::Scope z(FrameProfile::Zone::LightsTick); gLights.tick(tickCount); }
   sGlobal.setTime(tickCount);
   if(grass) {
@@ -892,6 +895,26 @@ void WorldView::simulateHair(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId) 
     hair->simulate(cmd, fId);
   }
 
+void WorldView::simulateGpuParticles(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId) {
+  if(gpuPfx)
+    gpuPfx->simulate(cmd, fId);
+  }
+
+void WorldView::emitGpuParticles(const GpuPfx::SpawnParams& params) {
+  if(gpuPfx)
+    gpuPfx->emit(params);
+  }
+
+void WorldView::emitBreakDebris(const Tempest::Vec3& pos, asset::MaterialGroup surface, float impulse) {
+  if(gpuPfx)
+    gpuPfx->emitBreakDebris(pos, surface, impulse);
+  }
+
+void WorldView::emitFireGpuSparks(const Tempest::Vec3& pos, float rateScale, float dtSec, uint32_t emitterId) {
+  if(gpuPfx)
+    gpuPfx->emitFireSparks(pos, rateScale, dtSec, emitterId);
+  }
+
 bool WorldView::hasOitHair() const {
   return hair && hair->hasOitDraws();
   }
@@ -962,6 +985,8 @@ void WorldView::drawHaze(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId) {
 void WorldView::drawTranslucent(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId) {
   visuals.drawTranslucent(cmd);
   pfxGroup.drawTranslucent(cmd, fId);
+  if(gpuPfx)
+    gpuPfx->drawTranslucent(cmd, fId);
   }
 
 MeshObjects::Mesh WorldView::addView(std::string_view visual, int32_t headTex, int32_t teethTex, int32_t bodyColor) {

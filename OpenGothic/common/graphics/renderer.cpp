@@ -23,6 +23,7 @@
 #include "graphics/grasscontact.h"
 #include "graphics/grass/grassauto.h"
 #include "graphics/grass/grassparams.h"
+#include "graphics/pfx/gpuparticles.h"
 #include "graphics/meshlevels.h"
 #include "camera.h"
 #include "frameprofile.h"
@@ -371,6 +372,7 @@ void Renderer::setupSettings() {
       Log::i("render: grass = ", int(sw.mode), (sw.blades || sw.mode==Grass::Off) ? "" : " (the ground only)",
              ", auto = ", int(Grass::autoEnabled()), ", bend = ", int(Grass::bendEnabled()));
       }
+    GpuPfx::setSwitch(::Settings::getI("INTERNAL","gpuParticles")!=0);
   }
   // SSAO over frames (reports/engine/2026-11-08-ssao-temporal), on by default: OPENGOTHIC_SSAO_HISTORY=0 traces the
   // whole set of 32 every frame and keeps no history (the same look, at the former cost)
@@ -1519,6 +1521,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     }
 
   FrameProfile::Scope translucentTiming(FrameProfile::Zone::EncodeWater);
+  wview.simulateGpuParticles(cmd, fId);
   // the TAA reactive mask is the second attachment: each translucent pipeline writes it under its own blend
   // (main.frag, graphics plan 1v), the TAA resolve reads it. An empty pass of its own clears it, and the translucent
   // pass loads and stores it as the scene colour: cleared by the translucent pass itself, it made a tiled GPU (Apple)

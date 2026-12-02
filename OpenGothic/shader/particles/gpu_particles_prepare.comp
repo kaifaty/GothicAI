@@ -1,0 +1,39 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "particles/gpu_particles_common.glsl"
+
+layout(local_size_x = 1) in;
+
+layout(binding = 0, std430) buffer Counters {
+  GpuPfxCounters ctr;
+  };
+
+layout(push_constant, std430) uniform Push {
+  uint requestedSpawns;
+  uint capacity;
+  } push;
+
+void main() {
+  const uint avail   = min(ctr.deadCount, push.capacity);
+  const uint aliveIn = min(ctr.aliveCountIn, push.capacity);
+  const uint space   = push.capacity - aliveIn;
+  const uint granted = min(push.requestedSpawns, min(avail, space));
+
+  ctr.deadCount      = avail - granted;
+  ctr.emitGranted    = granted;
+  ctr.emitDeadBase   = ctr.deadCount;
+  ctr.emitAliveBase  = aliveIn;
+  ctr.aliveCountIn   = aliveIn + granted;
+  ctr.aliveCountOut  = 0u;
+  ctr.drawCountAdd   = 0u;
+  ctr.drawCountAlpha = 0u;
+
+  ctr.emitDispatchX  = (granted + 63u) / 64u;
+  ctr.emitDispatchY  = 1u;
+  ctr.emitDispatchZ  = 1u;
+
+  ctr.simDispatchX   = (ctr.aliveCountIn + 63u) / 64u;
+  ctr.simDispatchY   = 1u;
+  ctr.simDispatchZ   = 1u;
+  }

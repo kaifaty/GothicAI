@@ -1,0 +1,169 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "scene.glsl"
+#include "common.glsl"
+#include "materials/foliage_wind.glsl"
+#include "particles/gpu_particles_common.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(binding = 0, std140) uniform UboScene {
+  SceneDesc scene;
+  };
+layout(binding = 1, std430) buffer Pool {
+  ParticleGpu pool[];
+  };
+layout(binding = 2, std430) readonly buffer AliveIn {
+  uint aliveIn[];
+  };
+layout(binding = 3, std430) writeonly buffer AliveOut {
+  uint aliveOut[];
+  };
+layout(binding = 4, std430) writeonly buffer DeadList {
+  uint deadList[];
+  };
+layout(binding = 5, std430) writeonly buffer DrawAdd {
+  uint drawAdd[];
+  };
+layout(binding = 6, std430) writeonly buffer DrawAlpha {
+  uint drawAlpha[];
+  };
+layout(binding = 7, std430) buffer Counters {
+  GpuPfxCounters ctr;
+  };
+layout(binding = 8) uniform sampler2D  sceneDepth;
+layout(binding = 9) uniform usampler2D gbufNormal;
+
+layout(push_constant, std430) uniform Push {
+  float dt;
+  float timeSec;
+  uint  capacity;
+  uint  flags; // bit 0: depth+normal collisions enabled
+  } push;
+
+bool inFrustum(vec3 p, float radius) {
+  for(int i = 0; i < 6; ++i) {
+    if(dot(scene.frustrum[i].xyz, p) + scene.frustrum[i].w < -radius)
+      return false;
+    }
+  return true;
+  }
+
+void main() {
+  const uint gid = gl_GlobalInvocationID.x;
+  if(gid >= ctr.aliveCountIn)
+    return;
+
+  const uint slot = aliveIn[gid];
+  if(slot >= push.capacity)
+    return;
+
+  ParticleGpu p = pool[slot];
+  float life = p.posLife.w - push.dt;
+  if(life <= 0.0) {
+    const uint dIdx = atomicAdd(ctr.deadCount, 1u);
+    if(dIdx < push.capacity)
+      deadList[dIdx] = slot;
+    return;
+    }
+
+  const uint packed = floatBitsToUint(p.meta.w);
+  const uint kind   = packed & 0xFFu;
+  const uint flags  = (packed >> 8u) & 0xFFu;
+  const GpuPfxProfile prof = gpuPfxProfile(kind);
+
+  const float dt      = clamp(push.dt, 0.0, 0.05);
+  const vec3  prevPos = p.posLife.xyz;
+  vec3        pos     = prevPos;
+  vec3        vel     = p.velMaxLife.xyz;
+  const float sz      = p.meta.x;
+  float       angle   = p.meta.y;
+  float       angVel  = p.meta.z;
+
+  // WorldWind + travelling gust front (foliageFrontAt), matching GrassField and living foliage.
+  const vec3  frontLoc  = foliageFrontAt(pos.z, scene.foliageFront.xy, scene.foliageFrontK,
+                                         scene.foliageWind, scene.foliageSwing);
+  const float windSpeed = sqrt(max(frontLoc.x, 0.0)) * 565.0 * scene.foliageWind.w;
+  const vec3  airVel    = vec3(scene.foliageWind.x, 0.0, scene.foliageWind.y) * (windSpeed * prof.windGain);
+
+  // Exact exponential drag integration (stable at any drag and dt) with divergence-free curl-noise.
+  const vec3  curlA  = gpuPfxCurl(pos, push.timeSec, prof.curlStrength, prof.curlWave, prof.curlDrift);
+  const vec3  acc    = vec3(0.0, prof.gravity, 0.0) + curlA;
+  const vec3  velRel = vel - airVel;
+  const float dh     = prof.drag * dt;
+  float e, f1, f2;
+  if(dh < 1e-2) {
+    e  = 1.0 - dh + 0.5 * dh * dh - (dh * dh * dh) / 6.0;
+    f1 = dt * (1.0 - 0.5 * dh + (dh * dh) / 6.0);
+    f2 = dt * dt * (0.5 - dh / 6.0);
+    } else {
+    e  = exp(-dh);
+    f1 = (1.0 - e) / prof.drag;
+    f2 = (dt - f1) / prof.drag;
+    }
+
+  pos += airVel * dt + velRel * f1 + acc * f2;
+  vel  = airVel + velRel * e + acc * f1;
+  angle += angVel * dt;
+
+  // Screen-space depth + G-buffer normal collisions (thin contact shell prevents "air wall" hits behind foreground props).
+  if((push.flags & 1u) != 0u && (flags & GpuPfxFlagBounce) != 0u && dt > 0.0) {
+    const vec4 clip = scene.viewProject * vec4(pos, 1.0);
+    if(clip.w > 1.0) {
+      const vec3 ndc = clip.xyz / clip.w;
+      const vec2 uv  = ndc.xy * 0.5 + 0.5;
+      if(all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0))) && ndc.z > 0.0 && ndc.z < 0.9999) {
+        const ivec2 depthSize = textureSize(sceneDepth, 0);
+        const ivec2 px        = clamp(ivec2(uv * vec2(depthSize)), ivec2(0), depthSize - ivec2(1));
+        const float sceneD    = texelFetch(sceneDepth, px, 0).r;
+        if(sceneD > 0.0 && sceneD < 0.99999) {
+          const float partZ = linearDepth(ndc.z,  scene.clipInfo);
+          const float surfZ = linearDepth(sceneD, scene.clipInfo);
+          const float pen   = partZ - surfZ;
+          const float thick = clamp(length(vel) * dt + sz + 14.0, 18.0, 60.0);
+          if(pen > 0.0 && pen < thick) {
+            const vec3 rawN = normalFetch(gbufNormal, px);
+            if(dot(rawN, rawN) > 0.25) {
+              const vec3  n  = normalize(rawN);
+              const float vn = dot(vel, n);
+              if(vn < 0.0) {
+                const vec3 vN = n * vn;
+                const vec3 vT = vel - vN;
+                vel    = vT * (1.0 - prof.friction) - vN * prof.restitution;
+                pos    = prevPos + n * max(sz * 0.35, 1.2);
+                angVel *= 0.65;
+                if(kind == GpuPfxKindSnow)
+                  life = min(life, 0.14);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+  p.posLife    = vec4(pos, life);
+  p.velMaxLife = vec4(vel, p.velMaxLife.w);
+  p.meta.y     = angle;
+  p.meta.z     = angVel;
+  pool[slot]   = p;
+
+  const uint outIdx = atomicAdd(ctr.aliveCountOut, 1u);
+  if(outIdx < push.capacity)
+    aliveOut[outIdx] = slot;
+
+  // Frustum cull before appending to indirect draw lists
+  const float cullR = max(sz * 4.0, 45.0);
+  if(inFrustum(pos, cullR)) {
+    if((flags & GpuPfxFlagAdditive) != 0u) {
+      const uint di = atomicAdd(ctr.drawCountAdd, 1u);
+      if(di < push.capacity)
+        drawAdd[di] = slot;
+      } else {
+      const uint di = atomicAdd(ctr.drawCountAlpha, 1u);
+      if(di < push.capacity)
+        drawAlpha[di] = slot;
+      }
+    }
+  }

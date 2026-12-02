@@ -10,6 +10,7 @@
 #include "graphics/hair/hairrenderer.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/pfx/pfxobjects.h"
+#include "graphics/pfx/gpuparticles.h"
 #include "graphics/sky/sky.h"
 #include "lightsource.h"
 #include "lightgroup.h"
@@ -120,6 +121,11 @@ class WorldView {
     void prepareGrassCpu(uint8_t frameId);
     void prepareHair    (uint8_t frameId);
     void simulateHair   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId);
+    void simulateGpuParticles(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId);
+    GpuParticles*       gpuParticles() const { return gpuPfx.get(); }
+    void                emitGpuParticles(const GpuPfx::SpawnParams& params);
+    void                emitBreakDebris (const Tempest::Vec3& pos, asset::MaterialGroup surface, float impulse);
+    void                emitFireGpuSparks(const Tempest::Vec3& pos, float rateScale, float dtSec, uint32_t emitterId);
     bool hasOitHair     () const;
     void drawHairOit    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId,
                          const Tempest::StorageImage& skyIrradiance,
@@ -188,6 +194,7 @@ class WorldView {
     std::filesystem::path       worldContent; // of the content's world: the ground it gives to the grass
     std::unique_ptr<GrassField> grass; // before `streaming`: the packing gives it the chunks
     std::unique_ptr<HairRenderer> hair;
+    std::unique_ptr<GpuParticles> gpuPfx;
     struct LandscapeStreaming;
     std::unique_ptr<LandscapeStreaming> streaming;
     struct VobStreaming;

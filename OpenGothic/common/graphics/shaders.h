@@ -90,6 +90,9 @@ class Shaders {
     // GRM2 vertex-pulling hair strands & Phase H2 guide physics (reports/render-features/2026-12-01-hair-next-gen)
     Tempest::RenderPipeline  hairStrand[2], hairOitAccum[2], hairOitResolve, hairShadow;
     Tempest::ComputePipeline hairSim;
+    // GPU compute particle & micro-debris pool (docs/physics-fx-architecture.md, Stage 1)
+    Tempest::ComputePipeline gpuPfxInit, gpuPfxPrepare, gpuPfxEmit, gpuPfxSim, gpuPfxFinalize;
+    Tempest::RenderPipeline  gpuPfxDrawAdd, gpuPfxDrawAlpha;
     Tempest::RenderPipeline  sun;
     Tempest::ComputePipeline cloudsLut, fogOcclusion, fogOcclusionEmpty;
     Tempest::ComputePipeline cloudShapeGen, cloudDetailGen, cloudWeatherGen, cloudCirrusGen;
@@ -214,6 +217,7 @@ class Shaders {
     Tempest::ComputePipeline computeShader(std::string_view name);
     void compileGrassShaders(bool historySupported);
     void compileHairShaders(bool historySupported);
+    void compileGpuParticlesShaders();
     Tempest::RenderPipeline  fogShader (std::string_view name);
     Tempest::RenderPipeline  inWaterShader   (std::string_view name, bool isScattering);
     Tempest::RenderPipeline  reflectionShader(std::string_view name, bool hasMeshlets, bool additive = false,

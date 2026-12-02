@@ -654,6 +654,15 @@ add_shader(vsm_fog_mark_pages.comp   virtual_shadow/vsm_fog_shadow.comp -DPAGES)
 
 add_shader(vsm_rendering.comp        virtual_shadow/vsm_rendering.comp)
 
+# GPU particle pool (docs/physics-fx-architecture.md, Stage 1)
+add_shader(gpu_particles_init.comp     particles/gpu_particles_init.comp)
+add_shader(gpu_particles_prepare.comp  particles/gpu_particles_prepare.comp)
+add_shader(gpu_particles_emit.comp     particles/gpu_particles_emit.comp)
+add_shader(gpu_particles_sim.comp      particles/gpu_particles_sim.comp)
+add_shader(gpu_particles_finalize.comp particles/gpu_particles_finalize.comp)
+add_shader(gpu_particles.vert          particles/gpu_particles.vert)
+add_shader(gpu_particles.frag          particles/gpu_particles.frag)
+
 add_custom_command(
   OUTPUT     ${HEADER} ${CPP}
   DEPENDS    ${OPENGOTHIC_SHADERS_SPRV}
