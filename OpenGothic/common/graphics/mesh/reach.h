@@ -12,31 +12,41 @@
 
 class Skeleton;
 
-// The free hands to an obstacle (reports/physics/2026-11-15-reach-wall): a body about to run into a wall puts
-// them out, the palms come to stand on it, the elbows fold as the body arrives; pressed into it, the body stays
-// propped on them. Over the animation, after every other pass: the arm bent by two bones, the palm turned flat to
-// the surface, the fingers opened. Where the surface is, the caller's rays say; here the point is held in the world
-// once the palm is on it, so that the palm stands and does not slide.
+// The free hands to an obstacle (reports/physics/2026-11-15-reach-wall,
+// Active Ragdoll v2 Stage 3: reports/physics/2026-12-02-active-ragdoll-v2):
+// a body about to run into a wall puts them out, the palms come to stand on it,
+// the elbows fold as the body arrives; pressed into it, the body stays propped on them.
+// Over the animation, after every other pass: BoneRole-driven torso/clavicle coupling,
+// two-bone arm IK, 50/50 forearm-wrist twist split (v2), physiological wrist limit and natural fingers.
 class Reach final {
   public:
-    static constexpr float Palm      = 8.f;   // cm from the wrist along the fingers to the palm's middle
-    static constexpr float PalmThick = 2.5f;  // cm from the surface to the wrist's bone
-    static constexpr float MaxReach  = 0.98f; // of the arm's length at most
+    static constexpr float Palm         = 8.f;   // cm from the wrist along the fingers to the palm's middle
+    static constexpr float PalmThick    = 2.5f;  // cm from the surface to the wrist's bone
+    static constexpr float MaxReach     = 0.98f; // of the arm's length at most
+    static constexpr float V2Guard      = 0.78f; // ~102 deg pre-contact elbow bend (spec 95-120 deg)
+    static constexpr float V2WristMax   = 55.f;  // degrees max wrist extension in v2
+    static constexpr float V2Rise       = -14.f; // cm below shoulder (chest level)
+    static constexpr float V2Side       = 4.f;   // cm outward from shoulder
+    static constexpr float V2LeadDelay  = 70.f;  // ms trailing hand delay on head-on run
+    static constexpr float V2FingerCurl = 18.f;  // degrees natural finger bend (not a flat shovel)
 
     // What the look is tuned by (the bench's reach-form)
     struct Form final {
-      float guard   = 0.90f; // of the arm's length: how far the hand goes out before the palm is on the surface
-      float in      = 180.f; // ms the hands come in
-      float out     = 220.f; // ms they go back to the animation
-      float follow  = 60.f;  // ms: a surface that moves is followed this softly
-      float wrist   = 75.f;  // degrees the hand bends back against the forearm at most
-      float lean    = 20.f;  // degrees the fingers lean inwards off straight up
-      float elbow   = 0.6f;  // how far the elbow goes out beside down (0: straight down)
-      float side    = 12.f;  // cm the palm's point is out of the shoulder, sideways
-      float rise    = 4.f;   // cm it is above the shoulder
-      float palmFlip = 0.f;  // 1: the palm is the other side of the hand (the bone's frame is not what the bind says)
+      float guard    = 0.90f; // of the arm's length: how far the hand goes out before the palm is on the surface
+      float in       = 180.f; // ms the hands come in
+      float out      = 220.f; // ms they go back to the animation
+      float follow   = 60.f;  // ms: a surface that moves is followed this softly
+      float wrist    = 75.f;  // degrees the hand bends back against the forearm at most
+      float lean     = 20.f;  // degrees the fingers lean inwards off straight up
+      float elbow    = 0.6f;  // how far the elbow goes out beside down (0: straight down)
+      float side     = 12.f;  // cm the palm's point is out of the shoulder, sideways
+      float rise     = 4.f;   // cm it is above the shoulder
+      float palmFlip = 0.f;   // 1: the palm is the other side of the hand (the bone's frame is not what the bind says)
       };
     static Form& form();
+
+    // Warning ray length from shoulder to obstacle: bounded in v2 (~60-95 cm) vs 260 cm in v1.
+    static float warnRayLength(float avgSpeed, float radius, float armLength, bool v2);
 
     struct Target final {
       bool          found = false;
@@ -45,24 +55,35 @@ class Reach final {
       };
 
     struct Input final {
-      uint64_t              dt     = 0;
-      bool                  active = false;  // the hands are wanted
-      Tempest::Vec3         toward;          // along the ground, into the obstacle
-      std::array<bool,2>    free   = {};     // left, right
-      std::array<Target,2>  target = {};
+      uint64_t              dt            = 0;
+      bool                  active        = false; // the hands are wanted
+      bool                  v2            = false; // Active Ragdoll v2 Stage 3 (asymmetry, clavicle/chest, 50/50 twist, brake)
+      Tempest::Vec3         toward;                // along the ground, into the obstacle
+      Tempest::Vec3         facing;                // horizontal unit character facing (v2 approach-angle asymmetry)
+      float                 approachSpeed = 0.f;   // cm/s forward speed (v2 slow-walk 1-hand vs run momentum brake)
+      bool                  stopping      = false; // wall_stop / press engaged (v2 phased torso momentum brake)
+      int                   nearArm       = -1;    // 0 left, 1 right closer to wall (-1 auto)
+      int                   leadArmHint   = -1;    // 0 left, 1 right leading hand (-1 auto)
+      std::array<bool,2>    free          = {};    // left, right
+      std::array<Target,2>  target        = {};
       };
 
-    // State for the test bench
+    // State for the test bench and contracts
     struct Probe final {
-      bool                 valid = false;
-      std::array<float,2>  weight  = {};        // 0..1
-      std::array<bool,2>   planted = {};        // the palm stands on its point
-      std::array<float,2>  gap     = {};        // cm from the surface to the palm's skin: 0 on it, < 0 in it
-      std::array<float,2>  slip    = {};        // cm the palm's middle is off the point it was planted on
-      std::array<float,2>  elbow   = {};        // degrees between the upper arm and the forearm (180: straight)
-      std::array<float,2>  wrist   = {};        // degrees the fingers are off the forearm's line
-      float                armLength = 0;       // cm, shoulder to the palm's middle
-      std::array<float,2>  curl    = {};        // degrees the finger bone is bent off the bind pose: before, after (left)
+      bool                 valid           = false;
+      std::array<float,2>  weight          = {};    // 0..1
+      std::array<bool,2>   planted         = {};    // the palm stands on its point
+      std::array<float,2>  gap             = {};    // cm from the surface to the palm's skin: 0 on it, < 0 in it
+      std::array<float,2>  slip            = {};    // cm the palm's middle is off the point it was planted on
+      std::array<float,2>  elbow           = {};    // degrees between the upper arm and the forearm (180: straight)
+      std::array<float,2>  wrist           = {};    // degrees the fingers are off the forearm's line
+      float                armLength       = 0;     // cm, shoulder to the palm's middle
+      std::array<float,2>  curl            = {};    // degrees the finger bone is bent off the bind pose: before, after (left)
+      std::array<float,2>  forearmTwistDeg = {};    // degrees of axial pronation/supination distributed to forearm (v2)
+      std::array<float,2>  clavicleDeg     = {};    // degrees clavicle protracted/elevated (v2)
+      float                torsoYawDeg     = 0.f;   // degrees upper torso turned toward wall (v2)
+      float                torsoPitchDeg   = 0.f;   // degrees upper torso pitched by weight/momentum brake (v2)
+      int                  leadArm         = -1;    // active leading arm in v2 (0 left, 1 right)
       };
     static Probe        playerProbe;
     static const void*  probeNpc;
@@ -73,6 +94,11 @@ class Reach final {
     bool   isActive() const { return arms[0].w>0.f || arms[1].w>0.f || arms[0].has || arms[1].has; }
     // the shoulder joint of an arm (0 left, 1 right) in a pose
     size_t upperBone(size_t arm) const { return arms[arm].upper; }
+    size_t clavicleBone(size_t arm) const { return arms[arm].clavicle; }
+    size_t foreTwistBone(size_t arm) const { return arms[arm].foreTwist; }
+    size_t chestBone() const { return chest; }
+    size_t footBone(size_t side) const { return feet[side]; }
+    int    activeLeadArm() const { return leadArm; }
     // the arm is on its way to a surface or on it
     bool   isOut(size_t arm) const { return arms[arm].has; }
     // cm, shoulder to the palm's middle (the bind pose)
@@ -86,12 +112,15 @@ class Reach final {
     float  weight() const;
     // one arm's (0 left, 1 right): the render rig opens that hand by it
     float  weight(size_t arm) const;
+    // RenderRig hand-opening weight: in v2 leaves slight natural finger curl instead of a stiff flat shovel.
+    float  openHandWeight(size_t arm) const;
     void   probe(Probe& p) const;
 
   private:
     struct Arm final {
-      size_t              upper = size_t(-1), fore = size_t(-1), hand = size_t(-1), finger = size_t(-1);
-      std::vector<size_t> upperTree, foreTree, handTree, fingerTree;
+      size_t              clavicle = size_t(-1), upper = size_t(-1), fore = size_t(-1),
+                          foreTwist = size_t(-1), hand = size_t(-1), finger = size_t(-1);
+      std::vector<size_t> clavicleTree, upperTree, foreTree, foreTwistTree, handTree, fingerTree;
       Tempest::Vec3       fingersLocal, palmLocal;   // in the hand bone's frame
       IkMath::Mat3        fingerBind = {};           // R_hand_bind^T * R_finger_bind
       float               length = 0;                // shoulder to wrist, the bind pose
@@ -103,11 +132,27 @@ class Reach final {
       Tempest::Vec3       point, normal, plantedAt;
 
       float               gap = 0, slip = 0, elbow = 0, wrist = 0, curlWas = 0, curlNow = 0;
+      float               forearmTwistDeg = 0, clavicleDeg = 0;
       };
 
-    void applyArm(Arm& a, const Arm& other, Tempest::Matrix4x4* tr, size_t numBones);
+    void applyTorsoV2(Tempest::Matrix4x4* tr, size_t numBones);
+    void applyArm(size_t idx, Arm& a, const Arm& other, Tempest::Matrix4x4* tr, size_t numBones);
+    float brakePitchDeg() const;
 
-    bool                valid = false;
-    std::array<Arm,2>   arms;
-    Tempest::Vec3       toward;
+    bool                 valid = false;
+    bool                 v2Mode = false;
+    size_t               chest = size_t(-1);
+    std::vector<size_t>  chestTree;
+    std::array<size_t,2> feet = {size_t(-1), size_t(-1)};
+    std::array<Arm,2>    arms;
+    Tempest::Vec3        toward;
+    Tempest::Vec3        facing;
+    int                  leadArm       = -1;
+    float                leadElapsedMs = 0.f;
+    float                entrySpeed    = 0.f;
+    bool                 wasStopping   = false;
+    float                brakeMs       = -1.f;
+    float                brakeStrength = 0.f;
+    float                torsoYawDeg   = 0.f;
+    float                torsoPitchDeg = 0.f;
   };

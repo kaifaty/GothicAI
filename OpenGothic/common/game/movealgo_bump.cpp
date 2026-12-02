@@ -1,6 +1,7 @@
 #include "movealgo.h"
 
 #include "game/gamerules.h"
+#include "physics/ragdoll.h"
 #include "settings.h"
 #include "world/objects/npc.h"
 #include "world/objects/npc_melee.h"
@@ -129,9 +130,11 @@ void MoveAlgo::tickReachSignal(uint64_t dt, const Vec3& origin, const Vec3& disp
     reach = {};
     }
   const float length = std::hypot(displacement.x,displacement.z);
+  const bool v2 = Ragdoll::activeRagdollV2();
   ReachSignal::Input input;
   input.dtMs     = dt;
   input.enabled  = Settings::physicsFlags().wallReach;
+  input.v2       = v2;
   input.eligible = bump.eligible;
   input.moving   = length>0;
   input.obstacle = moved.obstacleNormal!=Vec3();
@@ -143,7 +146,7 @@ void MoveAlgo::tickReachSignal(uint64_t dt, const Vec3& origin, const Vec3& disp
   if(ReachSignal::wantsProbe(input)) {
     // the look ahead along the move, at the chest and at the hip: what stands there, not a floor and not a person
     const Vec3  dir = Vec3(displacement.x,0,displacement.z)/length;
-    const float far = ReachSignal::probeLength(input.avgSpeed,input.radius);
+    const float far = ReachSignal::probeLength(input.avgSpeed,input.radius,v2);
     for(const float height : {130.f,90.f}) {
       const Vec3 from = moved.position+Vec3(0,height,0);
       const auto ray  = npc.world().physic()->navigationRay(from,from+dir*far,npc.livingBody());
@@ -171,6 +174,8 @@ void MoveAlgo::tickReachSignal(uint64_t dt, const Vec3& origin, const Vec3& disp
   reach.plant     = signal.plant;
   reach.timeToHit = signal.timeToHit;
   reach.person    = moved.obstacleNpc!=nullptr;
+  reach.avgSpeed  = input.avgSpeed;
+  reach.radius    = input.radius;
   reach.tick      = now;
   if(signal.warn)
     reach.normal = ahead;

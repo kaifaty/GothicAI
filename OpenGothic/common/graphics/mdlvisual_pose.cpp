@@ -3,6 +3,7 @@
 
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/protomesh.h"
+#include "physics/ragdoll.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 
@@ -370,9 +371,15 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
     return false;
     }
   const auto wall = npc.wallReach();
+  const bool v2   = Ragdoll::activeRagdollV2();
+  const float yaw = npc.rotationRad();
   Reach::Input in;
-  in.dt     = dt;
-  in.active = wall.hands && !wall.person && wall.normal!=Vec3();
+  in.dt            = dt;
+  in.active        = wall.hands && !wall.person && wall.normal!=Vec3();
+  in.v2            = v2;
+  in.facing        = {std::cos(yaw), 0.f, std::sin(yaw)};
+  in.approachSpeed = wall.avgSpeed;
+  in.stopping      = wall.stop || wall.press>=0.5f;
   if(!in.active && !rc.isActive() && !npc.isPlayer() && &npc!=Reach::probeNpc)
     return false;
   if(in.active) {
@@ -391,15 +398,29 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
                            Vec3::normalize(in.toward*0.866f + down*0.5f),
                            Vec3::normalize(in.toward*0.574f + down*0.819f)};
     // straight on the wall may still be a run away; down, onto a table's top, only what is in reach
-    const float far[3] = {wall.warn ? 260.f : arm*1.15f, arm*1.15f, arm*1.15f};
-    const Vec3  sh[2]  = {IkMath::position(pose.bone(rc.upperBone(0))),IkMath::position(pose.bone(rc.upperBone(1)))};
+    const float warnFar = Reach::warnRayLength(wall.avgSpeed, wall.radius, arm, v2);
+    const float far[3]  = {wall.warn ? warnFar : arm*1.15f, arm*1.15f, arm*1.15f};
+    const Vec3  sh[2]   = {IkMath::position(pose.bone(rc.upperBone(0))),IkMath::position(pose.bone(rc.upperBone(1)))};
+    if(v2) {
+      // Closer shoulder along `toward` (into wall) picks the wall-side arm for >15 deg approaches.
+      in.nearArm = Vec3::dotProduct(sh[0]-sh[1], in.toward)>=0.f ? 0 : 1;
+      // Leading hand opposite to the forward foot in the current stride.
+      if(rc.footBone(0)<pose.boneCount() && rc.footBone(1)<pose.boneCount()) {
+        const Vec3 f0 = IkMath::position(pose.bone(rc.footBone(0)));
+        const Vec3 f1 = IkMath::position(pose.bone(rc.footBone(1)));
+        in.leadArmHint = Vec3::dotProduct(f0-f1, in.facing)>=0.f ? 1 : 0;
+        }
+      }
+    const int leadIdx = rc.activeLeadArm()>=0 ? rc.activeLeadArm() : (in.leadArmHint>=0 ? in.leadArmHint : 1);
     for(size_t i=0; i<2; ++i) {
       if(!in.free[i])
         continue;
       Vec3 out = sh[i]-sh[1-i];
       out = Vec3::normalize(Vec3(out.x,0,out.z));
-      // wider than the shoulders and a little above them: seen from behind too
-      const Vec3 from = sh[i] + out*Reach::form().side + Vec3(0,Reach::form().rise,0);
+      const float side = v2 ? Reach::V2Side : Reach::form().side;
+      // v2 places palms at natural chest level (-14 cm) with +-4/-5 cm asymmetry between lead and trailing hand.
+      const float rise = v2 ? (Reach::V2Rise + (int(i)==leadIdx ? 4.f : -5.f)) : Reach::form().rise;
+      const Vec3  from = sh[i] + out*side + Vec3(0,rise,0);
       for(size_t r=0; r<3; ++r) {
         const auto ray = npc.world().physic()->navigationRay(from,from+dirs[r]*far[r],npc.livingBody());
         if(!ray.hasCol || (ray.kind!=Hit::World && ray.kind!=Hit::StaticVob && ray.kind!=Hit::MovableVob))

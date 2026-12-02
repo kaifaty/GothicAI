@@ -1,5 +1,6 @@
 #include "asset/fromzenkit.h"
 #include "graphics/mesh/hitzones.h"
+#include "graphics/mesh/reach.h"
 #include "graphics/mesh/skeleton.h"
 #include "physics/collisionworld.h"
 #include "physics/dynamicworld.h"
@@ -937,6 +938,306 @@ void testLivePdFourFightersCpuBudget() {
   require(p95 < 10.0, "4-fighter LivePD step p95 must stay well within frame budget");
   }
 
+// MPFB/UE hierarchy extended with clavicles and native forearm twist bones (zero BIP01 names).
+zenkit::ModelHierarchy mpfbWithTwistHierarchy() {
+  static const BoneDef bones[] = {
+    {"root",              -1, {0,   0,  0}}, // 0
+    {"pelvis",             0, {0,  95,  0}}, // 1
+    {"spine_01",           1, {0,  14,  0}}, // 2
+    {"spine_02",           2, {0,  15,  0}}, // 3
+    {"spine_03",           3, {0,  16,  0}}, // 4
+    {"neck_01",            4, {0,  14,  0}}, // 5
+    {"head",               5, {0,  12,  0}}, // 6
+    {"clavicle_l",         4, {8,   4,  0}}, // 7
+    {"upperarm_l",         7, {12, -2,  0}}, // 8
+    {"lowerarm_l",         8, {26,  0,  0}}, // 9
+    {"lowerarm_twist_01_l",9, {12,  0,  0}}, // 10
+    {"hand_l",             9, {24,  0,  0}}, // 11
+    {"index_01_l",        11, {9,   0,  0}}, // 12
+    {"clavicle_r",         4, {-8,  4,  0}}, // 13
+    {"upperarm_r",        13, {-12,-2,  0}}, // 14
+    {"lowerarm_r",        14, {-26, 0,  0}}, // 15
+    {"lowerarm_twist_01_r",15,{-12, 0,  0}}, // 16
+    {"hand_r",            15, {-24, 0,  0}}, // 17
+    {"index_01_r",        17, {-9,  0,  0}}, // 18
+    {"thigh_l",            1, {11, -7,  0}}, // 19
+    {"calf_l",            19, {0, -42,  0}}, // 20
+    {"foot_l",            20, {0, -40,  0}}, // 21
+    {"thigh_r",            1, {-11,-7,  0}}, // 22
+    {"calf_r",            22, {0, -42,  0}}, // 23
+    {"foot_r",            23, {0, -40,  0}}, // 24
+    };
+  return buildHierarchy(bones, std::size(bones));
+  }
+
+void testReachV2BoneRoleAndTwistDiscovery() {
+  // Reach must resolve clavicles, chest, arms and optional forearm twist bones via BoneRole
+  // on Gothic BIP01, Mixamo and MPFB/UE without BIP01 string hardcoding.
+  const struct {
+    zenkit::ModelHierarchy hier;
+    const char*            name;
+    bool                   expectTwist;
+    } cases[] = {
+      {fullGothicHumanHierarchy(), "HUMANS.MDS",      false},
+      {mixamoHumanHierarchy(),     "MIXAMO_REACH.GLB", false},
+      {mpfbWithTwistHierarchy(),   "MPFB_REACH.GLB",   true},
+    };
+  for(const auto& c : cases) {
+    Skeleton sk(asset::fromZenKit(c.hier), nullptr, c.name);
+    Reach rc;
+    rc.setSkeleton(&sk);
+    require(rc.isValid(), "Reach must initialize cleanly via BoneRole on Gothic/Mixamo/MPFB");
+    require(rc.chestBone() < sk.nodes.size(), "Reach must resolve upper chest bone");
+    require(rc.clavicleBone(0) < sk.nodes.size() && rc.clavicleBone(1) < sk.nodes.size(),
+            "Reach must resolve both clavicles");
+    require(rc.armLength() > 40.f && rc.armLength() < 90.f, "Reach armLength must be anatomical");
+    if(c.expectTwist)
+      require(rc.foreTwistBone(0) < sk.nodes.size() && rc.foreTwistBone(1) < sk.nodes.size(),
+              "Reach must detect native MPFB forearm twist bones");
+    }
+  }
+
+void testReachV2WarnDistanceAndBentGuardElbow() {
+  // Warning distance in v2 must stay bounded (~60-95 cm), never stretching arms from 260 cm.
+  const float warnV1 = Reach::warnRayLength(332.f, 8.f, 60.f, false);
+  const float warnV2 = Reach::warnRayLength(332.f, 8.f, 60.f, true);
+  near(warnV1, 260.f, 1.e-3f, "v1 warn ray keeps legacy 260 cm");
+  require(warnV2 >= 42.f && warnV2 <= 85.f, "v2 warn ray must be bounded to ~0.70..1.35 x armLength");
+
+  Skeleton sk(asset::fromZenKit(fullGothicHumanHierarchy()), nullptr, "HUMANS.MDS");
+  Reach rc;
+  rc.setSkeleton(&sk);
+  require(rc.isValid(), "Reach must build");
+
+  const auto obj  = at(0, 0, 0);
+  const auto base = makeWorldPose(sk, obj);
+  const Tempest::Vec3 shL = positionOf(base[rc.upperBone(0)]);
+  const Tempest::Vec3 shR = positionOf(base[rc.upperBone(1)]);
+
+  // Wall 85 cm ahead (pre-contact guard approach): elbow must bend into 95-120 deg, not straight zombie stick.
+  Reach::Input in;
+  in.dt            = 20;
+  in.active        = true;
+  in.v2            = true;
+  in.toward        = {0.f, 0.f, 1.f};
+  in.facing        = {0.f, 0.f, 1.f};
+  in.approachSpeed = 332.f;
+  in.leadArmHint   = 1;
+  in.free          = {true, true};
+  in.target[0]     = {true, true, {shL.x + 4.f, shL.y - 19.f, shL.z + 85.f}, {0.f, 0.f, -1.f}};
+  in.target[1]     = {true, true, {shR.x - 4.f, shR.y - 10.f, shR.z + 85.f}, {0.f, 0.f, -1.f}};
+
+  std::vector<Tempest::Matrix4x4> pose;
+  for(int i = 0; i < 15; ++i) {
+    rc.update(in);
+    pose = base;
+    rc.apply(pose.data(), pose.size());
+    }
+  Reach::Probe pr;
+  rc.probe(pr);
+  require(pr.elbow[1] >= 90.f && pr.elbow[1] <= 122.f,
+          "v2 pre-contact guard elbow must be naturally bent (~95-120 deg), not a straight stick");
+  }
+
+void testReachV2AsymmetryAngleWalkAndStagger() {
+  Skeleton sk(asset::fromZenKit(fullGothicHumanHierarchy()), nullptr, "HUMANS.MDS");
+  const auto obj  = at(0, 0, 0);
+  const auto base = makeWorldPose(sk, obj);
+
+  auto makeInput = [&](const Reach& rc, Tempest::Vec3 facing, float speed, int nearArm, int leadHint) {
+    const Tempest::Vec3 shL = positionOf(base[rc.upperBone(0)]);
+    const Tempest::Vec3 shR = positionOf(base[rc.upperBone(1)]);
+    Reach::Input in;
+    in.dt            = 20;
+    in.active        = true;
+    in.v2            = true;
+    in.toward        = {0.f, 0.f, 1.f};
+    in.facing        = facing;
+    in.approachSpeed = speed;
+    in.nearArm       = nearArm;
+    in.leadArmHint   = leadHint;
+    in.free          = {true, true};
+    in.target[0]     = {true, true, {shL.x + 4.f, shL.y - 14.f, shL.z + 32.f}, {0.f, 0.f, -1.f}};
+    in.target[1]     = {true, true, {shR.x - 4.f, shR.y - 14.f, shR.z + 32.f}, {0.f, 0.f, -1.f}};
+    return in;
+    };
+
+  // 1) Angled approach (30 deg): ONLY the near wall-side arm (left = 0) activates.
+  {
+    Reach rc;
+    rc.setSkeleton(&sk);
+    const float rad = 30.f * (Pi / 180.f);
+    auto in = makeInput(rc, {std::sin(rad), 0.f, std::cos(rad)}, 320.f, 0, 1);
+    for(int i = 0; i < 15; ++i) {
+      rc.update(in);
+      auto pose = base;
+      rc.apply(pose.data(), pose.size());
+      }
+    Reach::Probe pr;
+    rc.probe(pr);
+    require(pr.weight[0] > 0.9f && pr.weight[1] == 0.f,
+            "angled approach (>15 deg) must activate only the near wall-side hand");
+    }
+
+  // 2) Slow walk (<150 cm/s) head-on: ONLY the leading hand activates.
+  {
+    Reach rc;
+    rc.setSkeleton(&sk);
+    auto in = makeInput(rc, {0.f, 0.f, 1.f}, 120.f, 0, 1);
+    for(int i = 0; i < 15; ++i) {
+      rc.update(in);
+      auto pose = base;
+      rc.apply(pose.data(), pose.size());
+      }
+    Reach::Probe pr;
+    rc.probe(pr);
+    require(pr.weight[1] > 0.9f && pr.weight[0] == 0.f,
+            "slow walk (<150 cm/s) must use single-hand chest touch");
+    }
+
+  // 3) Head-on run (332 cm/s): leading hand starts immediately, trailing hand staggers by 70 ms.
+  {
+    Reach rc;
+    rc.setSkeleton(&sk);
+    auto in = makeInput(rc, {0.f, 0.f, 1.f}, 332.f, 0, 1);
+    for(int i = 0; i < 3; ++i) // 60 ms < 70 ms delay
+      rc.update(in);
+    Reach::Probe early;
+    rc.probe(early);
+    require(early.weight[1] > 0.2f && early.weight[0] == 0.f,
+            "head-on run must lead with leading arm while trailing arm waits 70 ms");
+    for(int i = 0; i < 15; ++i) {
+      rc.update(in);
+      auto pose = base;
+      rc.apply(pose.data(), pose.size());
+      }
+    Reach::Probe full;
+    rc.probe(full);
+    require(full.weight[1] > 0.95f && full.weight[0] > 0.95f && full.planted[0] && full.planted[1],
+            "head-on run must plant both hands after the 70 ms stagger");
+    }
+  }
+
+void testReachV2TorsoClavicleTwistWristAndFingers() {
+  // Verify clavicle protraction, torso coupling, 50/50 forearm twist, wrist <= 55 deg, natural fingers
+  // and RenderRig openHandWeight on both Gothic BIP01 and MPFB (with native twist bone).
+  for(const bool useMpfb : {false, true}) {
+    Skeleton sk(asset::fromZenKit(useMpfb ? mpfbWithTwistHierarchy() : fullGothicHumanHierarchy()),
+                nullptr, useMpfb ? "MPFB_TWIST.GLB" : "HUMANS.MDS");
+    Reach rc;
+    rc.setSkeleton(&sk);
+    require(rc.isValid(), "Reach must initialize");
+
+    const auto obj  = at(0, 0, 0);
+    const auto base = makeWorldPose(sk, obj);
+    const Tempest::Vec3 shL = positionOf(base[rc.upperBone(0)]);
+    const Tempest::Vec3 shR = positionOf(base[rc.upperBone(1)]);
+
+    Reach::Input in;
+    in.dt            = 20;
+    in.active        = true;
+    in.v2            = true;
+    in.toward        = {0.f, 0.f, 1.f};
+    in.facing        = {0.f, 0.f, 1.f};
+    in.approachSpeed = 332.f;
+    in.leadArmHint   = 1;
+    in.free          = {true, true};
+    // Chest-level asymmetric targets ~30 cm in front of shoulders.
+    in.target[0]     = {true, true, {shL.x + 4.f, shL.y - 19.f, shL.z + 30.f}, {0.f, 0.f, -1.f}};
+    in.target[1]     = {true, true, {shR.x - 4.f, shR.y - 10.f, shR.z + 30.f}, {0.f, 0.f, -1.f}};
+
+    std::vector<Tempest::Matrix4x4> pose;
+    for(int i = 0; i < 16; ++i) {
+      rc.update(in);
+      pose = base;
+      rc.apply(pose.data(), pose.size());
+      }
+    require(poseIsFinite(pose), "Reach v2 pose must stay finite");
+
+    Reach::Probe pr;
+    rc.probe(pr);
+    std::printf("[v2-stage3] Reach v2 [%s]: torso=(yaw=%.2f, pitch=%.2f) clav=(%.2f,%.2f) twist=(%.1f,%.1f) wrist=(%.1f,%.1f) gap=(%.2f,%.2f) curl=%.1f\n",
+                useMpfb ? "MPFB" : "Gothic",
+                double(pr.torsoYawDeg), double(pr.torsoPitchDeg),
+                double(pr.clavicleDeg[0]), double(pr.clavicleDeg[1]),
+                double(pr.forearmTwistDeg[0]), double(pr.forearmTwistDeg[1]),
+                double(pr.wrist[0]), double(pr.wrist[1]),
+                double(pr.gap[0]), double(pr.gap[1]), double(pr.curl[1]));
+    require(std::abs(pr.torsoYawDeg) > 1.0f && std::abs(pr.torsoYawDeg) <= 8.1f,
+            "v2 upper torso must turn gently toward wall (<= 8 deg)");
+    require(pr.torsoPitchDeg > 1.5f && pr.torsoPitchDeg <= 6.1f,
+            "v2 upper torso must pitch gently into wall");
+    require(pr.clavicleDeg[0] > 0.5f && pr.clavicleDeg[0] <= 12.1f &&
+            pr.clavicleDeg[1] > 0.5f && pr.clavicleDeg[1] <= 12.1f,
+            "v2 clavicles must share shoulder protraction (<= 12 deg)");
+    require(pr.wrist[0] <= 55.5f && pr.wrist[1] <= 55.5f,
+            "v2 wrist extension must stay <= 55 deg");
+    require(pr.forearmTwistDeg[0] > 5.f && pr.forearmTwistDeg[1] > 5.f,
+            "v2 must distribute axial pronation/supination twist onto forearm (50/50)");
+    require(std::abs(pr.gap[0]) < 1.5f && std::abs(pr.gap[1]) < 1.5f,
+            "v2 palm gap must remain accurate on wall after forearm twist");
+    require(pr.curl[1] >= 12.f && pr.curl[1] <= 24.f,
+            "v2 fingers must keep natural ~18 deg curl instead of flat shovel");
+    near(rc.openHandWeight(1), 0.65f * rc.weight(1), 1.e-3f,
+         "RenderRig openHandWeight must retain slight finger curl in v2");
+    }
+  }
+
+void testWallStopV2MomentumBrakePhases() {
+  // Wall-Stop v2: entering stop from a run (>180 cm/s) absorbs forward momentum (8-12 deg pitch at ~180 ms),
+  // then rebounds smoothly (-3..-5 deg off peak) into a braced stance instead of frozen 0 deg Idle.
+  Skeleton sk(asset::fromZenKit(fullGothicHumanHierarchy()), nullptr, "HUMANS.MDS");
+  Reach rc;
+  rc.setSkeleton(&sk);
+  const auto obj  = at(0, 0, 0);
+  const auto base = makeWorldPose(sk, obj);
+  const Tempest::Vec3 shL = positionOf(base[rc.upperBone(0)]);
+  const Tempest::Vec3 shR = positionOf(base[rc.upperBone(1)]);
+
+  Reach::Input in;
+  in.dt            = 20;
+  in.active        = true;
+  in.v2            = true;
+  in.toward        = {0.f, 0.f, 1.f};
+  in.facing        = {0.f, 0.f, 1.f};
+  in.approachSpeed = 332.f;
+  in.stopping      = false;
+  in.leadArmHint   = 1;
+  in.free          = {true, true};
+  in.target[0]     = {true, true, {shL.x + 4.f, shL.y - 19.f, shL.z + 30.f}, {0.f, 0.f, -1.f}};
+  in.target[1]     = {true, true, {shR.x - 4.f, shR.y - 10.f, shR.z + 30.f}, {0.f, 0.f, -1.f}};
+
+  // Approach for 160 ms so hands are up before wall_stop triggers.
+  for(int i = 0; i < 8; ++i) {
+    rc.update(in);
+    auto pose = base;
+    rc.apply(pose.data(), pose.size());
+    }
+
+  // Trigger wall_stop: simulate speed decaying to 0 over 400 ms.
+  in.stopping = true;
+  float peakPitch = 0.f;
+  float settledPitch = 0.f;
+  for(int i = 0; i < 22; ++i) {
+    in.approachSpeed = std::max(0.f, 332.f - float(i) * 30.f);
+    rc.update(in);
+    auto pose = base;
+    rc.apply(pose.data(), pose.size());
+    Reach::Probe pr;
+    rc.probe(pr);
+    if(i <= 10)
+      peakPitch = std::max(peakPitch, pr.torsoPitchDeg);
+    if(i == 21)
+      settledPitch = pr.torsoPitchDeg;
+    }
+  std::printf("[v2-stage3] Wall-Stop v2 momentum brake: peakPitch=%.2f deg -> settledPitch=%.2f deg\n",
+              double(peakPitch), double(settledPitch));
+  require(peakPitch >= 9.0f && peakPitch <= 12.1f,
+          "Wall-Stop v2 phase 1 must absorb run momentum into 9-12 deg forward torso pitch");
+  require(peakPitch - settledPitch >= 5.0f && settledPitch >= 2.5f && settledPitch <= 4.5f,
+          "Wall-Stop v2 phase 2 must rebound smoothly into braced stance (~3.5 deg), not frozen 0 deg Idle");
+  }
+
 } // namespace
 
 int main() {
@@ -955,7 +1256,12 @@ int main() {
     testLivePdStabilityAt30HzAnd60Hz();
     testLivePdObstacleSafetyTimeout();
     testLivePdFourFightersCpuBudget();
-    std::puts("Active Ragdoll v2 Stage 1+2 contracts passed");
+    testReachV2BoneRoleAndTwistDiscovery();
+    testReachV2WarnDistanceAndBentGuardElbow();
+    testReachV2AsymmetryAngleWalkAndStagger();
+    testReachV2TorsoClavicleTwistWristAndFingers();
+    testWallStopV2MomentumBrakePhases();
+    std::puts("Active Ragdoll v2 Stage 1+2+3 contracts passed");
     return EXIT_SUCCESS;
     } catch(const std::exception& error) {
       std::fprintf(stderr, "FAIL: [v2] exception: %s\n", error.what());

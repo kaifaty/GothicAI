@@ -23,8 +23,8 @@ bool ReachSignal::wantsProbe(const Input& input) {
   return input.enabled && input.eligible && input.moving && !input.contact && input.avgSpeed>=ProbeSpeed;
   }
 
-float ReachSignal::probeLength(float avgSpeed, float radius) {
-  return radius + avgSpeed*KeepTime;
+float ReachSignal::probeLength(float avgSpeed, float radius, bool v2) {
+  return radius + avgSpeed*(v2 ? KeepTimeV2 : KeepTime);
   }
 
 ReachSignal::Result ReachSignal::update(State& state, const Input& input) {
@@ -41,7 +41,8 @@ ReachSignal::Result ReachSignal::update(State& state, const Input& input) {
     const float k = std::clamp((1.f-input.moved-PressFrom)/(PressFull-PressFrom),0.f,1.f);
     goal = k*k*(3.f-2.f*k);
     }
-  const float step = float(input.dtMs)/PressTime;
+  const float pressMs = input.v2 ? PressTimeV2 : PressTime;
+  const float step = float(input.dtMs)/pressMs;
   state.press += std::clamp(goal-state.press,-step,step);
   state.press  = std::clamp(state.press,0.f,1.f);
   result.press = state.press;
@@ -52,8 +53,10 @@ ReachSignal::Result ReachSignal::update(State& state, const Input& input) {
     result.closing   = input.avgSpeed*input.cosine;
     // the capsule meets a slanted wall before its axis' ray does
     result.timeToHit = std::max(0.f,(input.distance*input.cosine-input.radius)/std::max(result.closing,1.f));
-    warn = state.warn ? (result.closing>=KeepSpeed && result.timeToHit<=KeepTime)
-                      : (result.closing>=WarnSpeed && result.timeToHit<=WarnTime);
+    const float warnT = input.v2 ? WarnTimeV2 : WarnTime;
+    const float keepT = input.v2 ? KeepTimeV2 : KeepTime;
+    warn = state.warn ? (result.closing>=KeepSpeed && result.timeToHit<=keepT)
+                      : (result.closing>=WarnSpeed && result.timeToHit<=warnT);
     }
   state.warn   = warn;
   result.warn  = warn;

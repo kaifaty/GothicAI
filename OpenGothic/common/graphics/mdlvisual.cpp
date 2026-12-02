@@ -349,7 +349,7 @@ void MdlVisual::pushBodyPose() {
   // in a frame - the place first, the pose after - does not step twice
   RenderRig::Gait gait = rigGait;
   const bool solved = bodyRig->solve(source,skInst->boneCount(),rigPalette.data(),RenderRig::Hands{rigHold,std::max(rigWorld,skInst->reachIk().weight()),
-                                                                                       skInst->reachIk().weight(0),skInst->reachIk().weight(1)},
+                                                                                       skInst->reachIk().openHandWeight(0),skInst->reachIk().openHandWeight(1)},
                                      &gait,rigStep);
   if(solved)
     rigGaitNow = gait;
@@ -374,7 +374,7 @@ const Matrix4x4* MdlVisual::skinOf(const Matrix4x4* bones, size_t n, std::vector
     rig.resize(bodyRig->bones());
     // without the legs' memory: these poses are not the drawn one (the bind pose, a pose asked for a fit)
     if(bodyRig->solve(bones,n,rig.data(),RenderRig::Hands{rigHold,std::max(rigWorld,skInst->reachIk().weight()),
-                                               skInst->reachIk().weight(0),skInst->reachIk().weight(1)})) {
+                                               skInst->reachIk().openHandWeight(0),skInst->reachIk().openHandWeight(1)})) {
       count = rig.size();
       return rig.data();
       }
