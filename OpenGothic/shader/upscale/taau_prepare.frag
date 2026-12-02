@@ -106,19 +106,23 @@ void main() {
   // Only a surface that moved otherwise than this point has uncovered it: one that keeps its place beside the
   // point (a post against a wall, the camera still) is nearer in one frame's texel and not in the next's by the
   // jitter alone, so the previous frame's motion there has to differ from this texel's
-  float hidden = 0.0, beside = 0.0;
+  float hidden = 0.0, beside = 0.0, prevMoved = 0.0;
   if(push.depthTol>0.0 && prev.w>0.0) {
     const float iwNear = (1.0 - z)    + push.depthOff;
     const float iwFar  = (1.0 - zFar) + push.depthOff;
     const float iwExp  = max(iwNear/prev.w, 1e-12);
     const bool  dyn    = any(notEqual(texelFetch(motion, at, 0).xy, vec2(0)));
-    const float slope  = iwNear/max(iwFar, 1e-12) - 1.0;
+    // Cap continuous-surface slope tolerance so depth jumps across foliage/sky silhouettes never blind disocclusion.
+    const float slope  = min(iwNear/max(iwFar, 1e-12) - 1.0, 0.25);
     const float tol    = (dyn ? max(push.depthTol, DynTol) : push.depthTol) + slope;
     const float tolW   = tol + slope;
     const vec2  hp     = ((vec2(pix) + 0.5)/vec2(size) + mv)*vec2(size) - 0.5;
     const vec4  sW     = texelFetch(depthPrev, clamp(ivec2(floor(hp + 0.5)), ivec2(0), size-1), 0);
-    beside = clamp(length((sW.ba - mv)*vec2(size))/BorrowPx, 0.0, 1.0)
-            *clamp(((sW.r + push.depthOff)/iwExp - 1.0 - tolW)/max(tolW, 1e-6), 0.0, 1.0);
+    // If a differently-moving object occupied or bordered this texel on the previous frame, drop temporal box
+    // memory and static soft-clipping even when its 3x3 colour bled into boxPrev without covering the centre pixel.
+    prevMoved = clamp(length((sW.ba - mv)*vec2(size))/BorrowPx, 0.0, 1.0);
+    beside    = prevMoved
+               *clamp(((sW.r + push.depthOff)/iwExp - 1.0 - tolW)/max(tolW, 1e-6), 0.0, 1.0);
     if(beside>0.0) {
       const ivec2 h0 = ivec2(floor(hp));
       const vec2  hf = hp - vec2(h0);
@@ -141,11 +145,12 @@ void main() {
 
   // Temporal colour-box envelope on clean static texels: sub-texel needles that miss all 3x3 input taps on a
   // jitter phase keep the previous frame's decayed bounds so history is not falsely reset, while motion,
-  // disocclusion and borrowed edges drop decay to 0 immediately.
+  // disocclusion, borrowed edges and pixels just vacated by a moving object drop decay to 0 immediately.
+  const float edgeFlag = max(borrowed, max(beside, prevMoved));
   if(push.boxDecay>0.0 && prev.w>0.0) {
     const float speedIn   = length(mv*vec2(size));
     const float stillPrep = (1.0 - clamp(speedIn/max(push.boxMotion, 1e-4), 0.0, 1.0))
-                           *(1.0 - max(hidden, max(borrowed, beside)));
+                           *(1.0 - max(hidden, edgeFlag));
     const float decay     = push.boxDecay*stillPrep;
     const vec2  hp        = ((vec2(pix) + 0.5)/vec2(size) + mv)*vec2(size) - 0.5;
     if(decay>0.0 && all(greaterThanEqual(hp, vec2(-0.5))) && all(lessThan(hp, vec2(size) - 0.5))) {
@@ -162,5 +167,5 @@ void main() {
   outBoxMid = vec4(0.5*(vMax + vMin), mv.x);
   outBoxExt = vec4(0.5*(vMax - vMin), mv.y);
   outAux    = vec4(1.0 - z, 1.0 - texelFetch(depth, pix, 0).r, mv);
-  outFlags  = vec2(hidden, max(borrowed, beside));
+  outFlags  = vec2(hidden, edgeFlag);
   }

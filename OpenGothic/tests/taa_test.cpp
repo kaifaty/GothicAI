@@ -468,6 +468,24 @@ void upscaleDepth() {
   require(Taa::upscaleHidden(e, invW(360.f), tol)==1.f, "a surface 10 % nearer does not hide");
   const float half = Taa::upscaleHidden(e, e*1.03f, tol);
   require(half>0.4f && half<0.6f, "between one and two tolerances: " + std::to_string(half));
+
+  // Foliage/sky silhouette slope cap: a 15 m tree next to sky must not blind disocclusion of a 3 m bandit.
+  const float treeIw   = invW(1500.f);
+  const float skyIw    = invW(100000.f);
+  const float banditIw = invW(300.f);
+  const float slopeCap = Taa::upscaleDepthSlope(treeIw, skyIw);
+  require(slopeCap <= 0.25f + 1e-6f, "sky gap slope capped at 0.25, got " + std::to_string(slopeCap));
+  require(Taa::upscaleHidden(treeIw, banditIw, 0.01f + slopeCap) == 1.f,
+          "3 m character disoccluding 15 m foliage against sky triggers full hidden=1");
+
+  // Off-centre 2x TAAU pixel (conf ~ 1e-5) uncovered by a moving occluder (move=0, hidden=1) must lift
+  // sample confidence to 1.0 so the newly uncovered background replaces the occluder in 1 frame.
+  const float offCentreConf = Taa::upscaleConfidence({0.5f, 0.5f}, 2.f, 2.f, 6.f);
+  require(offCentreConf < 1e-4f, "2x TAAU corner pixel has tiny still confidence");
+  const float disoccConf = Taa::upscaleConfInMotion(offCentreConf, 0.25f, 0.f, 1.f);
+  require(std::abs(disoccConf - 1.f) < 1e-6f, "hidden=1 lifts confidence to 1.0");
+  const float newShare = disoccConf / (disoccConf + 0.f + 1e-4f);
+  require(newShare > 0.999f, "disoccluded static background replaces occluder >99.9% in 1 frame");
   }
 
 // the resolve's blend with the reactive mask (graphics plan 1v): the mask 0 changes nothing, a spark under it keeps
