@@ -113,7 +113,7 @@ bool activeRagdollV2() {
   if(val >= 0)
     return val != 0;
   const char* env = std::getenv("OPENGOTHIC_ACTIVE_RAGDOLL_V2");
-  const bool enabled = env != nullptr && env[0] != 0 && std::string_view(env) != "0";
+  const bool enabled = env == nullptr || env[0] == 0 || std::string_view(env) != "0";
   int expected = -1;
   v2Override.compare_exchange_strong(expected, enabled ? 1 : 0, std::memory_order_relaxed);
   return v2Override.load(std::memory_order_relaxed) != 0;
