@@ -131,6 +131,48 @@ class IndexedDeadlineHeap final {
 
     const std::vector<Entry>& entries() const noexcept { return heap; }
 
+    // Visits up to `limit` entries with `entry.due <= now` (pruning subtrees with `due > now`).
+    // O(1) when no entry is due; O(limit) work without mutating the heap or allocating for small limits.
+    template<class Fn>
+    void forEachDue(const Time& now, size_t limit, Fn&& fn) const {
+      if(heap.empty() || limit==0 || now<heap.front().due)
+        return;
+      uint32_t stackBuf[128];
+      size_t   sp = 0;
+      std::vector<uint32_t> overflow;
+      stackBuf[sp++] = 0;
+      size_t visited = 0;
+      const uint32_t n = uint32_t(heap.size());
+      while(sp>0 || !overflow.empty()) {
+        uint32_t idx = 0;
+        if(!overflow.empty()) {
+          idx = overflow.back();
+          overflow.pop_back();
+          } else {
+          idx = stackBuf[--sp];
+          }
+        const auto& e = heap[idx];
+        if(now<e.due)
+          continue;
+        fn(e);
+        if(++visited>=limit)
+          return;
+        const uint32_t first = idx*Arity + 1;
+        if(first<n) {
+          const uint32_t end = first+Arity<n ? first+Arity : n;
+          for(uint32_t c=end; c>first; ) {
+            --c;
+            if(!(now<heap[c].due)) {
+              if(sp<128)
+                stackBuf[sp++] = c;
+              else
+                overflow.push_back(c);
+              }
+            }
+          }
+        }
+      }
+
     size_t memoryBytes() const noexcept {
       return heap.capacity()*sizeof(Entry) +
              posByHandle.capacity()*sizeof(uint32_t) +

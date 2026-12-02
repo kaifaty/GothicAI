@@ -278,6 +278,13 @@ void ResidentDistrict::applyMaterializedOverrides(World& owner, uint32_t globalI
         npc.delItem(cls,rem);
       }
     }
+  if(!ov->second.statuses.empty()) {
+    const uint64_t nowMs   = owner.tickCount();
+    const uint64_t elapsed = nowMs>ov->second.statusSavedAtMs ? (nowMs - ov->second.statusSavedAtMs) : uint64_t(0);
+    owner.statuses().fastForwardAndRestore(&npc,ov->second.statuses,elapsed,nowMs);
+    ov->second.statuses.clear();
+    ov->second.statusSavedAtMs = 0;
+    }
   }
 
 void ResidentDistrict::recordDematerializedOverride(const World& owner, uint32_t globalId,
@@ -287,11 +294,16 @@ void ResidentDistrict::recordDematerializedOverride(const World& owner, uint32_t
   const int32_t maxHp = npc.attribute(ATR_HITPOINTSMAX);
   const auto curItems = snapshotInventory(owner,npc);
   auto delta          = diffInventory(body.baseItems,curItems);
-  if(dead || hp<maxHp || !delta.empty()) {
+  std::vector<StatusEffectSystem::SavedInstance> savedStatuses;
+  if(!dead && npc.hasStatusEffects())
+    savedStatuses = owner.statuses().snapshotFor(&npc,owner.tickCount());
+  if(dead || hp<maxHp || !delta.empty() || !savedStatuses.empty()) {
     auto& ov = overrides[globalId];
-    ov.hp             = hp;
-    ov.dead           = dead;
-    ov.inventoryDelta = std::move(delta);
+    ov.hp              = hp;
+    ov.dead            = dead;
+    ov.inventoryDelta  = std::move(delta);
+    ov.statusSavedAtMs = savedStatuses.empty() ? uint64_t(0) : owner.tickCount();
+    ov.statuses        = std::move(savedStatuses);
     } else {
     overrides.erase(globalId);
     }
@@ -658,7 +670,7 @@ void ResidentDistrict::tryHandoffDistantFights(World& owner, std::vector<uint32_
     }
   }
 
-void ResidentDistrict::saveBodiesAndOverrides(Serialize& out, const World& owner) const {
+void ResidentDistrict::saveBodiesAndOverrides(Serialize& out, const World& owner, uint32_t version) const {
   out.write(uint32_t(autoMaxBodies),selected,selectedTransferred,uint32_t(bodies.size()));
   std::vector<uint32_t> sortedIds;
   sortedIds.reserve(bodies.size());
@@ -683,6 +695,11 @@ void ResidentDistrict::saveBodiesAndOverrides(Serialize& out, const World& owner
     out.write(id,ov.hp,ov.dead,uint32_t(ov.inventoryDelta.size()));
     for(const auto& [sym,delta]:ov.inventoryDelta)
       out.write(sym,delta);
+    if(version>=CheckpointV9) {
+      out.write(ov.statusSavedAtMs,uint32_t(ov.statuses.size()));
+      for(const auto& st:ov.statuses)
+        out.write(st.statusId,st.stacks,st.magnitude,st.remainingMs,st.nextTickInMs);
+      }
     }
   }
 
@@ -731,7 +748,17 @@ void ResidentDistrict::loadBodiesAndOverrides(Serialize& in, World& owner, uint3
       for(uint32_t m=0; m<dCount; ++m)
         in.read(invDelta[m].first,invDelta[m].second);
       }
-    overrides[id] = {hp,dead,std::move(invDelta)};
+    uint64_t statusSavedAtMs = 0;
+    std::vector<StatusEffectSystem::SavedInstance> statuses;
+    if(version>=CheckpointV9) {
+      uint32_t sCount = 0;
+      in.read(statusSavedAtMs,sCount);
+      statuses.resize(sCount);
+      for(uint32_t m=0; m<sCount; ++m)
+        in.read(statuses[m].statusId,statuses[m].stacks,statuses[m].magnitude,
+                statuses[m].remainingMs,statuses[m].nextTickInMs);
+      }
+    overrides[id] = {hp,dead,std::move(invDelta),statusSavedAtMs,std::move(statuses)};
     }
   }
 

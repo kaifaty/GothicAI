@@ -363,6 +363,87 @@ void testSnapshotAndRestore() {
   require(sysB.hasStatus(hero, "blessing"), "permanent blessing never expires");
   }
 
+void testOffScreenFastForward() {
+  WorldScheduler     sched;
+  SimEventBus        bus;
+  StatusEffectSystem sys(sched, bus);
+
+  StatusDef poison;
+  poison.id             = "poison";
+  poison.tags           = StatusTag::Debuff | StatusTag::Poison | StatusTag::DoT;
+  poison.stackPolicy    = StatusStackPolicy::Stack;
+  poison.maxStacks      = 5;
+  poison.durationMs     = 5000;
+  poison.tickIntervalMs = 1000;
+  poison.modifiers.hpTickDelta = -4;
+  sys.registerDef(poison);
+
+  StatusDef aura;
+  aura.id                  = "aura";
+  aura.tags                = StatusTag::Buff;
+  aura.durationMs          = 0; // permanent
+  aura.modifiers.armorFlat = 12;
+  sys.registerDef(aura);
+
+  Npc* residentA = fakeNpc(10);
+  Npc* residentB = fakeNpc(11);
+  sys.apply(residentA, "poison", 1000);
+  sys.apply(residentA, "poison", 1200); // 2 stacks, expires at 6200, ticks at 2200, 3200, 4200, 5200
+  sys.apply(residentA, "aura", 1200);
+  sys.apply(residentB, "aura", 1200);   // unrelated NPC to verify snapshotFor isolates residentA
+
+  sched.advanceSim(2500);
+  const auto saved = sys.snapshotFor(residentA, 2500);
+  require(saved.size() == 2, "snapshotFor must capture only residentA's 2 statuses");
+
+  // Simulate dematerialize: forget residentA.
+  sys.forget(residentA);
+  require(!sys.hasStatus(residentA, "poison") && !sys.hasStatus(residentA, "aura"), "forgotten resident has no statuses");
+  require(sys.hasStatus(residentB, "aura"), "residentB untouched");
+
+  // Case 1: Rematerialize after 2000 ms off-screen (at sim clock 4500).
+  // Poison had remaining=3700, nextTickIn=700 -> ticks at +700 and +1700 (2 ticks * 2 stacks * -4 = -16 HP),
+  // remaining=1700, next tick in 700 ms (at 5200), expires at 6200.
+  int32_t hpDeltaAccum = 0;
+  uint64_t liveTicks   = 0;
+  sys.setTickSink([&](Npc* n, int32_t hp, int32_t, Npc*) {
+    if(n == residentA) {
+      hpDeltaAccum += hp;
+      ++liveTicks;
+      }
+    });
+
+  auto ff1 = sys.fastForwardAndRestore(residentA, saved, 2000, 4500);
+  require(ff1.restored == 2 && ff1.expired == 0 && ff1.ticksApplied == 2, "partial fast-forward counts");
+  require(hpDeltaAccum == -16, "partial fast-forward applied exact -16 HP");
+  require(sys.stacks(residentA, "poison") == 2 && sys.hasStatus(residentA, "aura"), "both statuses active");
+
+  // Verify live timer resumes at exact phase: no tick at 5199, tick at 5200 (-8 HP), expiry at 6200.
+  sched.advanceSim(5199);
+  require(hpDeltaAccum == -16, "no premature tick before 5200");
+  sched.advanceSim(5200);
+  require(hpDeltaAccum == -24, "live resumed tick at 5200 (-8 HP)");
+  sched.advanceSim(6200);
+  require(!sys.hasStatus(residentA, "poison"), "resumed poison expired at 6200");
+  require(sys.hasStatus(residentA, "aura"), "permanent aura survives");
+
+  // Case 2: Rematerialize after 10000 ms off-screen (poison fully expired off-screen).
+  // Remaining=3700, nextTickIn=700 -> ticks strictly before expiry: +700, +1700, +2700 = 3 ticks (-24 HP).
+  sys.forget(residentA);
+  hpDeltaAccum = 0;
+  auto savedWithUnknown = saved;
+  StatusEffectSystem::SavedInstance unknown;
+  unknown.statusId = "removed_mod:hex";
+  unknown.remainingMs = 9999;
+  savedWithUnknown.push_back(unknown);
+
+  auto ff2 = sys.fastForwardAndRestore(residentA, savedWithUnknown, 10000, 12500);
+  require(ff2.restored == 1 && ff2.expired == 1 && ff2.ticksApplied == 3, "expired fast-forward counts");
+  require(hpDeltaAccum == -24, "expired DOT applied exact 3 off-screen ticks (-24 HP)");
+  require(!sys.hasStatus(residentA, "poison"), "expired poison not restored");
+  require(sys.hasStatus(residentA, "aura") && sys.modifiers(residentA).armorFlat == 12, "permanent aura restored");
+  }
+
 } // namespace
 
 int main() {
@@ -371,6 +452,7 @@ int main() {
     testStatusStackingAndElements();
     testScale100kUnaffectedPlus1kActive();
     testSnapshotAndRestore();
+    testOffScreenFastForward();
     std::printf("Mechanics contracts passed\n");
     return 0;
     }

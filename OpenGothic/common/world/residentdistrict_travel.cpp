@@ -62,23 +62,32 @@ void ResidentDistrict::updateBorderDue(uint32_t residentId, Society::Time dueAt)
   auto it = activeJourneys.find(residentId);
   if(it==activeJourneys.end())
     return;
-  if(it->second.borderDueAt!=std::numeric_limits<Society::Time>::max())
-    borderDue.erase({it->second.borderDueAt,residentId});
-  it->second.borderDueAt = dueAt;
-  if(dueAt!=std::numeric_limits<Society::Time>::max())
-    borderDue.emplace(dueAt,residentId);
+  auto& plan = it->second;
+  plan.borderDueAt = dueAt;
+  if(dueAt==std::numeric_limits<Society::Time>::max()) {
+    if(plan.borderDueHandle!=DueHeap::InvalidHandle) {
+      borderDue.erase(plan.borderDueHandle);
+      plan.borderDueHandle = DueHeap::InvalidHandle;
+      }
+    return;
+    }
+  if(plan.borderDueHandle!=DueHeap::InvalidHandle)
+    borderDue.update(plan.borderDueHandle,dueAt,residentId);
+  else
+    plan.borderDueHandle = borderDue.push(dueAt,residentId,residentId);
   }
 
 void ResidentDistrict::cancelJourney(uint32_t residentId) {
   uint32_t streamIdx = Society::NoNpc;
   if(auto it = activeJourneys.find(residentId); it!=activeJourneys.end()) {
-    if(it->second.borderDueAt!=std::numeric_limits<Society::Time>::max())
-      borderDue.erase({it->second.borderDueAt,residentId});
+    if(it->second.borderDueHandle!=DueHeap::InvalidHandle)
+      borderDue.erase(it->second.borderDueHandle);
     streamIdx = it->second.streamIndex;
     activeJourneys.erase(it);
     }
   if(auto it = pendingReturns.find(residentId); it!=pendingReturns.end()) {
-    returnDue.erase({it->second.returnAt,residentId});
+    if(it->second.returnDueHandle!=DueHeap::InvalidHandle)
+      returnDue.erase(it->second.returnDueHandle);
     if(streamIdx==Society::NoNpc)
       streamIdx = it->second.streamIndex;
     pendingReturns.erase(it);
@@ -92,10 +101,11 @@ void ResidentDistrict::rebuildBorderIndices() {
   transitDue.clear();
   returnDue.clear();
   migrationDue.clear();
-  for(const auto& [id,tr]:inTransitById)
-    transitDue.emplace(tr.arriveAt,id);
+  for(auto& [id,tr]:inTransitById)
+    tr.transitDueHandle = transitDue.push(tr.arriveAt,id,id);
   for(auto& [id,plan]:activeJourneys) {
-    plan.borderDueAt = std::numeric_limits<Society::Time>::max();
+    plan.borderDueAt     = std::numeric_limits<Society::Time>::max();
+    plan.borderDueHandle = DueHeap::InvalidHandle;
     if(bodies.contains(id))
       continue;
     const auto loc = currentLocate(id);
@@ -105,24 +115,26 @@ void ResidentDistrict::rebuildBorderIndices() {
     const Society::Time due = (sim.s.flags[loc.slot]&Society::Moving)!=0
       ? Society::Time(sim.s.arrive[loc.slot])
       : sim.s.now;
-    plan.borderDueAt = due;
-    borderDue.emplace(due,id);
+    plan.borderDueAt     = due;
+    plan.borderDueHandle = borderDue.push(due,id,id);
     }
-  for(const auto& [id,ret]:pendingReturns)
-    returnDue.emplace(ret.returnAt,id);
-  for(uint32_t si=0; si<streams.size(); ++si)
+  for(auto& [id,ret]:pendingReturns)
+    ret.returnDueHandle = returnDue.push(ret.returnAt,id,id);
+  for(uint32_t si=0; si<streams.size(); ++si) {
+    streams[si].migrationDueHandle = DueHeap::InvalidHandle;
     if(streams[si].nextAt!=std::numeric_limits<Society::Time>::max())
-      migrationDue.emplace(streams[si].nextAt,si);
+      streams[si].migrationDueHandle = migrationDue.push(streams[si].nextAt,si,si);
+    }
   }
 
 bool ResidentDistrict::hasDueBorderWork(Society::Time now) const {
-  if(!migrationDue.empty() && migrationDue.begin()->first<=now)
+  if(!migrationDue.empty() && migrationDue.topTime()<=now)
     return true;
-  if(!returnDue.empty() && returnDue.begin()->first<=now)
+  if(!returnDue.empty() && returnDue.topTime()<=now)
     return true;
-  if(!borderDue.empty() && borderDue.begin()->first<=now)
+  if(!borderDue.empty() && borderDue.topTime()<=now)
     return true;
-  if(!transitDue.empty() && transitDue.begin()->first<=now)
+  if(!transitDue.empty() && transitDue.topTime()<=now)
     return true;
   return false;
   }
@@ -133,12 +145,13 @@ void ResidentDistrict::resyncMigrationStreams(Society::Time now) {
   migrationDue.clear();
   for(uint32_t si=0; si<streams.size(); ++si) {
     auto& st = streams[si];
+    st.migrationDueHandle = DueHeap::InvalidHandle;
     if(st.nextAt<now) {
       const Society::Time offset = 1+Society::Time(nextRng(st.rngState)%uint64_t(std::max<Society::Time>(1,st.intervalSec)));
       st.nextAt = nextWindowStart(now+offset,st.minHour,st.maxHour);
       }
     if(st.nextAt!=std::numeric_limits<Society::Time>::max())
-      migrationDue.emplace(st.nextAt,si);
+      st.migrationDueHandle = migrationDue.push(st.nextAt,si,si);
     }
   }
 
@@ -151,40 +164,24 @@ void ResidentDistrict::collectBorderDueRegions(Society::Time now, std::vector<ui
     if(regIdx<outFlags.size())
       outFlags[regIdx] = 1;
     };
-  size_t n = 0;
-  for(const auto& [dueAt,residentId]:borderDue) {
-    if(dueAt>now || n>=16)
-      break;
-    const auto loc = currentLocate(residentId);
+  borderDue.forEachDue(now,16,[&](const DueHeap::Entry& e) {
+    const auto loc = currentLocate(e.payload);
     if(!loc.inTransit)
       mark(loc.regionIndex);
-    ++n;
-    }
-  n = 0;
-  for(const auto& [arrAt,residentId]:transitDue) {
-    if(arrAt>now || n>=16)
-      break;
-    if(auto it = inTransitById.find(residentId); it!=inTransitById.end())
+    });
+  transitDue.forEachDue(now,16,[&](const DueHeap::Entry& e) {
+    if(auto it = inTransitById.find(e.payload); it!=inTransitById.end())
       mark(links[it->second.linkIndex].toRegion);
-    ++n;
-    }
-  n = 0;
-  for(const auto& [retAt,residentId]:returnDue) {
-    if(retAt>now || n>=16)
-      break;
-    const auto loc = currentLocate(residentId);
+    });
+  returnDue.forEachDue(now,16,[&](const DueHeap::Entry& e) {
+    const auto loc = currentLocate(e.payload);
     if(!loc.inTransit)
       mark(loc.regionIndex);
-    ++n;
-    }
-  n = 0;
-  for(const auto& [depAt,sIdx]:migrationDue) {
-    if(depAt>now || n>=8)
-      break;
-    if(sIdx<streams.size())
-      mark(streams[sIdx].fromRegion);
-    ++n;
-    }
+    });
+  migrationDue.forEachDue(now,8,[&](const DueHeap::Entry& e) {
+    if(e.payload<streams.size())
+      mark(streams[e.payload].fromRegion);
+    });
   }
 
 std::vector<uint32_t> ResidentDistrict::shortestLinkPath(uint32_t fromRegion, uint32_t toRegion) const {
@@ -260,7 +257,8 @@ bool ResidentDistrict::startTravelInternal(uint32_t id, uint32_t targetRegIdx, u
 
   // Clear any pending autonomous return if a new journey is starting.
   if(auto itRet = pendingReturns.find(id); itRet!=pendingReturns.end()) {
-    returnDue.erase({itRet->second.returnAt,id});
+    if(itRet->second.returnDueHandle!=DueHeap::InvalidHandle)
+      returnDue.erase(itRet->second.returnDueHandle);
     if(streamIdx==Society::NoNpc && itRet->second.streamIndex<streams.size() &&
        streams[itRet->second.streamIndex].awayCount>0)
       --streams[itRet->second.streamIndex].awayCount;
@@ -269,8 +267,10 @@ bool ResidentDistrict::startTravelInternal(uint32_t id, uint32_t targetRegIdx, u
 
   // Clear any previous borderDue entry before replacing the journey plan.
   if(auto itOld = activeJourneys.find(id); itOld!=activeJourneys.end()) {
-    if(itOld->second.borderDueAt!=std::numeric_limits<Society::Time>::max())
-      borderDue.erase({itOld->second.borderDueAt,id});
+    if(itOld->second.borderDueHandle!=DueHeap::InvalidHandle) {
+      borderDue.erase(itOld->second.borderDueHandle);
+      itOld->second.borderDueHandle = DueHeap::InvalidHandle;
+      }
     itOld->second.borderDueAt = std::numeric_limits<Society::Time>::max();
     }
 
@@ -428,7 +428,7 @@ void ResidentDistrict::initMigrationStreams(const std::vector<RawMigrationRule>&
 
       const uint32_t streamIdx = uint32_t(streams.size());
       streams.push_back(std::move(st));
-      migrationDue.emplace(streams.back().nextAt,streamIdx);
+      streams.back().migrationDueHandle = migrationDue.push(streams.back().nextAt,streamIdx,streamIdx);
       }
     }
   }
@@ -460,11 +460,15 @@ void ResidentDistrict::tickMigrations(Society::Time now) {
   std::vector<uint32_t> dueReturns;
   std::vector<std::pair<Society::Time,uint32_t>> deferredReturns;
   constexpr size_t MaxReturnsPerTick = 8;
-  while(!returnDue.empty() && returnDue.begin()->first<=now && dueReturns.size()<MaxReturnsPerTick) {
-    const auto [retAt,residentId] = *returnDue.begin();
-    returnDue.erase(returnDue.begin());
+  while(!returnDue.empty() && returnDue.topTime()<=now && dueReturns.size()<MaxReturnsPerTick) {
+    const auto popped     = returnDue.pop();
+    const auto retAt      = popped.due;
+    const auto residentId = popped.payload;
     auto it = pendingReturns.find(residentId);
-    if(it==pendingReturns.end() || it->second.returnAt!=retAt)
+    if(it==pendingReturns.end())
+      continue;
+    it->second.returnDueHandle = DueHeap::InvalidHandle;
+    if(it->second.returnAt!=retAt)
       continue;
     const auto loc = currentLocate(residentId);
     if(!loc.inTransit && loc.region && loc.region->inBgStep) {
@@ -473,8 +477,10 @@ void ResidentDistrict::tickMigrations(Society::Time now) {
       }
     dueReturns.push_back(residentId);
     }
-  for(const auto& item:deferredReturns)
-    returnDue.emplace(item);
+  for(const auto& item:deferredReturns) {
+    if(auto it = pendingReturns.find(item.second); it!=pendingReturns.end())
+      it->second.returnDueHandle = returnDue.push(item.first,item.second,item.second);
+    }
 
   for(uint32_t residentId:dueReturns) {
     auto it = pendingReturns.find(residentId);
@@ -489,8 +495,8 @@ void ResidentDistrict::tickMigrations(Society::Time now) {
       }
     if(bodies.contains(residentId)) {
       // Keep live body near player undisturbed; retry after 60 game seconds.
-      it->second.returnAt = now+60;
-      returnDue.emplace(it->second.returnAt,residentId);
+      it->second.returnAt        = now+60;
+      it->second.returnDueHandle = returnDue.push(it->second.returnAt,residentId,residentId);
       continue;
       }
     const auto loc = currentLocate(residentId);
@@ -499,8 +505,8 @@ void ResidentDistrict::tickMigrations(Society::Time now) {
       continue;
       }
     if(loc.region && loc.region->inMassPrepWindow(now,regions.size())) {
-      it->second.returnAt = loc.region->due+1+Society::Time(residentId%60u);
-      returnDue.emplace(it->second.returnAt,residentId);
+      it->second.returnAt        = loc.region->due+1+Society::Time(residentId%60u);
+      it->second.returnDueHandle = returnDue.push(it->second.returnAt,residentId,residentId);
       continue;
       }
     auto [homeR,homeLocal] = homeLocate(residentId);
@@ -522,19 +528,21 @@ void ResidentDistrict::tickMigrations(Society::Time now) {
   constexpr size_t MaxStreamFiresPerTick = 4;
   size_t fired = 0;
   std::vector<std::pair<Society::Time,uint32_t>> deferredStreams;
-  while(!migrationDue.empty() && migrationDue.begin()->first<=now && fired<MaxStreamFiresPerTick) {
-    const auto [dueAt,sIdx] = *migrationDue.begin();
-    migrationDue.erase(migrationDue.begin());
+  while(!migrationDue.empty() && migrationDue.topTime()<=now && fired<MaxStreamFiresPerTick) {
+    const auto popped = migrationDue.pop();
+    const auto dueAt  = popped.due;
+    const auto sIdx   = popped.payload;
     if(sIdx>=streams.size())
       continue;
     auto& st = streams[sIdx];
+    st.migrationDueHandle = DueHeap::InvalidHandle;
     if(st.nextAt!=dueAt)
       continue;
 
     const Society::Time activeAt = nextWindowStart(now,st.minHour,st.maxHour);
     if(activeAt>now) {
-      st.nextAt = activeAt+Society::Time(nextRng(st.rngState)%uint64_t(std::max<Society::Time>(1,st.intervalSec)));
-      migrationDue.emplace(st.nextAt,sIdx);
+      st.nextAt             = activeAt+Society::Time(nextRng(st.rngState)%uint64_t(std::max<Society::Time>(1,st.intervalSec)));
+      st.migrationDueHandle = migrationDue.push(st.nextAt,sIdx,sIdx);
       continue;
       }
 
@@ -546,8 +554,8 @@ void ResidentDistrict::tickMigrations(Society::Time now) {
       continue;
       }
     if(fromR.inMassPrepWindow(now,regions.size())) {
-      st.nextAt = fromR.due+1+Society::Time(nextRng(st.rngState)%uint64_t(std::max<Society::Time>(60,st.intervalSec)));
-      migrationDue.emplace(st.nextAt,sIdx);
+      st.nextAt             = fromR.due+1+Society::Time(nextRng(st.rngState)%uint64_t(std::max<Society::Time>(60,st.intervalSec)));
+      st.migrationDueHandle = migrationDue.push(st.nextAt,sIdx,sIdx);
       continue;
       }
 
@@ -604,11 +612,13 @@ void ResidentDistrict::tickMigrations(Society::Time now) {
       }
 
     const Society::Time nextStep = jitterInterval(st.intervalSec,st.rngState);
-    st.nextAt = nextWindowStart(now+nextStep,st.minHour,st.maxHour);
-    migrationDue.emplace(st.nextAt,sIdx);
+    st.nextAt             = nextWindowStart(now+nextStep,st.minHour,st.maxHour);
+    st.migrationDueHandle = migrationDue.push(st.nextAt,sIdx,sIdx);
     }
-  for(const auto& item:deferredStreams)
-    migrationDue.emplace(item);
+  for(const auto& item:deferredStreams) {
+    if(item.second<streams.size())
+      streams[item.second].migrationDueHandle = migrationDue.push(item.first,item.second,item.second);
+    }
   }
 
 void ResidentDistrict::flushBorders(Society::Time now) {
@@ -654,14 +664,19 @@ void ResidentDistrict::flushBorders(Society::Time now) {
     std::vector<uint32_t> finished;
     std::vector<std::pair<uint32_t,Society::Time>> reschedules;
     std::vector<std::pair<Society::Time,uint32_t>> deferredBorders;
-    while(!borderDue.empty() && borderDue.begin()->first<=now) {
-      const auto [dueAt,residentId] = *borderDue.begin();
+    while(!borderDue.empty() && borderDue.topTime()<=now) {
+      const auto& frontEntry = borderDue.top();
+      const auto dueAt      = frontEntry.due;
+      const auto residentId = frontEntry.payload;
       auto itPlan = activeJourneys.find(residentId);
       const bool isAuto = (itPlan!=activeJourneys.end() && itPlan->second.streamIndex!=Society::NoNpc);
       if(isAuto && autoOps>=MaxAutoOpsPerTick)
         break;
-      borderDue.erase(borderDue.begin());
-      if(itPlan==activeJourneys.end() || itPlan->second.borderDueAt!=dueAt)
+      borderDue.pop();
+      if(itPlan==activeJourneys.end())
+        continue;
+      itPlan->second.borderDueHandle = DueHeap::InvalidHandle;
+      if(itPlan->second.borderDueAt!=dueAt)
         continue;
       const auto loc = currentLocate(residentId);
       if(isAuto && !loc.inTransit && loc.region && loc.region->inBgStep) {
@@ -712,8 +727,10 @@ void ResidentDistrict::flushBorders(Society::Time now) {
         }
       }
 
-    for(const auto& item:deferredBorders)
-      borderDue.emplace(item);
+    for(const auto& item:deferredBorders) {
+      if(auto itPlan = activeJourneys.find(item.second); itPlan!=activeJourneys.end())
+        itPlan->second.borderDueHandle = borderDue.push(item.first,item.second,item.second);
+      }
 
     for(const auto& [id,nextDue]:reschedules)
       updateBorderDue(id,nextDue);
@@ -730,8 +747,10 @@ void ResidentDistrict::flushBorders(Society::Time now) {
       const auto loc = currentLocate(id);
       if(loc.regionIndex!=homeR->regionIndex && dwellSec>0) {
         const Society::Time retAt = now+dwellSec;
-        pendingReturns[id] = {retAt,streamIdx};
-        returnDue.emplace(retAt,id);
+        if(auto itOld = pendingReturns.find(id); itOld!=pendingReturns.end() && itOld->second.returnDueHandle!=DueHeap::InvalidHandle)
+          returnDue.erase(itOld->second.returnDueHandle);
+        const uint32_t rh = returnDue.push(retAt,id,id);
+        pendingReturns[id] = {retAt,streamIdx,rh};
         } else if(loc.regionIndex==homeR->regionIndex && streamIdx<streams.size() && streams[streamIdx].awayCount>0) {
         --streams[streamIdx].awayCount;
         }
@@ -757,8 +776,10 @@ void ResidentDistrict::flushBorders(Society::Time now) {
       const auto& lk = links[dep.linkIndex];
       const Society::Time arriveAt = dep.tCross+lk.transitSec;
       migrated[dep.residentId] = {lk.toRegion,Society::NoNpc,true};
-      inTransitById[dep.residentId] = {arriveAt,dep.residentId,dep.linkIndex,std::move(tv)};
-      transitDue.emplace(arriveAt,dep.residentId);
+      if(auto itOld = inTransitById.find(dep.residentId); itOld!=inTransitById.end() && itOld->second.transitDueHandle!=DueHeap::InvalidHandle)
+        transitDue.erase(itOld->second.transitDueHandle);
+      const uint32_t th = transitDue.push(arriveAt,dep.residentId,dep.residentId);
+      inTransitById[dep.residentId] = {arriveAt,dep.residentId,dep.linkIndex,std::move(tv),th};
       if(auto it = activeJourneys.find(dep.residentId); it!=activeJourneys.end())
         ++it->second.nextHop;
       progressed = true;
@@ -767,15 +788,20 @@ void ResidentDistrict::flushBorders(Society::Time now) {
     // Phase B: Pop ONLY in-transit travelers whose arriveAt <= now.
     std::vector<uint32_t> arrivingIds;
     std::vector<std::pair<Society::Time,uint32_t>> deferredTransits;
-    while(!transitDue.empty() && transitDue.begin()->first<=now) {
-      const auto [arrAt,residentId] = *transitDue.begin();
+    while(!transitDue.empty() && transitDue.topTime()<=now) {
+      const auto& frontEntry = transitDue.top();
+      const auto arrAt      = frontEntry.due;
+      const auto residentId = frontEntry.payload;
       const auto itPlanCheck = activeJourneys.find(residentId);
       const bool autonomous = (itPlanCheck!=activeJourneys.end() && itPlanCheck->second.streamIndex!=Society::NoNpc);
       if(autonomous && autoOps>=MaxAutoOpsPerTick)
         break;
-      transitDue.erase(transitDue.begin());
+      transitDue.pop();
       auto itTr = inTransitById.find(residentId);
-      if(itTr==inTransitById.end() || itTr->second.arriveAt!=arrAt)
+      if(itTr==inTransitById.end())
+        continue;
+      itTr->second.transitDueHandle = DueHeap::InvalidHandle;
+      if(itTr->second.arriveAt!=arrAt)
         continue;
       const auto& lk = links[itTr->second.linkIndex];
       if(autonomous && regions[lk.toRegion]->inBgStep) {
@@ -785,16 +811,18 @@ void ResidentDistrict::flushBorders(Society::Time now) {
         continue;
         }
       if(autonomous && regions[lk.toRegion]->inMassPrepWindow(now,regions.size())) {
-        itTr->second.arriveAt = regions[lk.toRegion]->due+1+Society::Time(residentId%60u);
-        transitDue.emplace(itTr->second.arriveAt,residentId);
+        itTr->second.arriveAt         = regions[lk.toRegion]->due+1+Society::Time(residentId%60u);
+        itTr->second.transitDueHandle = transitDue.push(itTr->second.arriveAt,residentId,residentId);
         continue;
         }
       arrivingIds.push_back(residentId);
       if(autonomous)
         ++autoOps;
       }
-    for(const auto& item:deferredTransits)
-      transitDue.emplace(item);
+    for(const auto& item:deferredTransits) {
+      if(auto itTr = inTransitById.find(item.second); itTr!=inTransitById.end())
+        itTr->second.transitDueHandle = transitDue.push(item.first,item.second,item.second);
+      }
 
     if(!arrivingIds.empty()) {
       for(uint32_t residentId:arrivingIds) {
@@ -854,8 +882,10 @@ void ResidentDistrict::flushBorders(Society::Time now) {
             activeJourneys.erase(itPlan);
             if(!isHome && dwellSec>0) {
               const Society::Time retAt = now+dwellSec;
-              pendingReturns[entry.residentId] = {retAt,streamIdx};
-              returnDue.emplace(retAt,entry.residentId);
+              if(auto itOld = pendingReturns.find(entry.residentId); itOld!=pendingReturns.end() && itOld->second.returnDueHandle!=DueHeap::InvalidHandle)
+                returnDue.erase(itOld->second.returnDueHandle);
+              const uint32_t rh = returnDue.push(retAt,entry.residentId,entry.residentId);
+              pendingReturns[entry.residentId] = {retAt,streamIdx,rh};
               } else if(isHome && streamIdx<streams.size() && streams[streamIdx].awayCount>0) {
               --streams[streamIdx].awayCount;
               }
