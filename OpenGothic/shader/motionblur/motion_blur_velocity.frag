@@ -13,6 +13,10 @@ layout(push_constant, std430) uniform Push {
   float outH;
   float halfShutterScale;
   float maxRadiusPx;
+  float cameraWeight;
+  float pad0;
+  float pad1;
+  float pad2;
   } push;
 
 layout(binding = 0) uniform sampler2D depthTex;
@@ -32,9 +36,18 @@ void main() {
     return;
     }
 
-  const vec2 mvCam   = (prev.xy / prev.w - ndc) * 0.5;
-  const vec2 mvObj   = texelFetch(motionTex, pix, 0).xy;
-  const vec2 mvTotal = mvCam + mvObj;
+  const vec2 mvCam    = (prev.xy / prev.w - ndc) * 0.5;
+  const vec2 mvObj    = texelFetch(motionTex, pix, 0).xy;
+  const vec2 mvScreen = mvCam + mvObj;
+  vec2       mvTotal  = mvScreen;
+  if(push.cameraWeight < 0.999) {
+    // Per-object only: static world (mvObj == 0) and camera-tracked foreground (mvScreen == 0) stay sharp,
+    // while moving characters/weapons blur along their true on-screen trajectory capped by |mvObj|.
+    const float lenScr = length(mvScreen);
+    const float lenObj = length(mvObj);
+    const vec2  mvOnly = (lenScr > 1e-6) ? mvScreen * min(1.0, lenObj / lenScr) : vec2(0.0);
+    mvTotal = mix(mvOnly, mvScreen, push.cameraWeight);
+    }
 
   vec2 halfVelPx = mvTotal * vec2(push.outW, push.outH) * push.halfShutterScale;
 

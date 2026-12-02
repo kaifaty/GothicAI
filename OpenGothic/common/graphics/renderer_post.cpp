@@ -56,25 +56,25 @@ void Renderer::prepareMotion(WorldView& wview) {
   }
 
 void Renderer::setupMotionBlurSettings() {
-  // camera + per-object motion blur (graphics/motionblur.h): [INTERNAL] motionBlur=1|0|<strength>, OPENGOTHIC_MOTION_BLUR wins
-  settings.motionBlurEnabled  = true;
+  // camera + per-object motion blur (graphics/motionblur.h): [INTERNAL] motionBlur=off|object|on|<strength>, OPENGOTHIC_MOTION_BLUR wins
+  settings.motionBlurMode     = MotionBlur::Mode::Full;
   settings.motionBlurStrength = 1.f;
   const auto iniMb = ::Settings::getS("INTERNAL", "motionBlur");
   if(!iniMb.empty())
-    MotionBlur::parseSwitch(iniMb, settings.motionBlurEnabled, settings.motionBlurStrength);
+    MotionBlur::parseSwitch(iniMb, settings.motionBlurMode, settings.motionBlurStrength);
   const char* envMb   = std::getenv("OPENGOTHIC_MOTION_BLUR");
   const bool  fromEnv = envMb!=nullptr && *envMb!='\0' &&
-                        MotionBlur::parseSwitch(envMb, settings.motionBlurEnabled, settings.motionBlurStrength);
-  Log::i("render: motion blur = ", settings.motionBlurEnabled ? "on" : "off",
+                        MotionBlur::parseSwitch(envMb, settings.motionBlurMode, settings.motionBlurStrength);
+  Log::i("render: motion blur = ", MotionBlur::modeName(settings.motionBlurMode),
          " (strength ", settings.motionBlurStrength, ")",
          fromEnv ? " by OPENGOTHIC_MOTION_BLUR" : " by [INTERNAL] motionBlur");
   }
 
 void Renderer::prepareMotionBlur(uint64_t tickCount) {
-  const bool  mbEnabled  = (benchMotionBlur>=0) ? (benchMotionBlur!=0) : settings.motionBlurEnabled;
+  const auto  mbMode     = (benchMotionBlur>=0) ? MotionBlur::Mode(benchMotionBlur) : settings.motionBlurMode;
   const float mbStrength = (benchMotionBlur>=0) ? benchMotionBlurStrength : settings.motionBlurStrength;
   // Skip cleanly on cuts, teleports, first frame, and probe/pathtrace passes (0.000 ms GPU, 0 B lazy VRAM).
-  const bool  allowMb    = mbEnabled && mbStrength>0.001f && camHistory.continuous &&
+  const bool  allowMb    = mbMode!=MotionBlur::Mode::Off && mbStrength>0.001f && camHistory.continuous &&
                            !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr &&
                            !zbuffer.isEmpty() && !gbufMotion.isEmpty();
   float dtSec = MotionBlur::TargetFrameTimeSec;
@@ -82,6 +82,7 @@ void Renderer::prepareMotionBlur(uint64_t tickCount) {
     dtSec = std::min(float(tickCount - motionBlur.lastTick) * 0.001f, 0.1f);
   motionBlur.lastTick         = tickCount;
   motionBlur.halfShutterScale = allowMb ? MotionBlur::evaluateHalfShutterScale(dtSec, mbStrength) : 0.f;
+  motionBlur.cameraWeight     = MotionBlur::cameraWeight(mbMode);
   motionBlur.activeThisFrame  = allowMb && motionBlur.halfShutterScale>0.0001f;
   }
 
@@ -323,6 +324,7 @@ void Renderer::drawMotionBlur(Tempest::Encoder<Tempest::CommandBuffer>& cmd, con
     vp.outH             = float(fullSz.h);
     vp.halfShutterScale = motionBlur.halfShutterScale;
     vp.maxRadiusPx      = maxRad;
+    vp.cameraWeight     = motionBlur.cameraWeight;
     cmd.setDebugMarker("MotionBlur-velocity");
     cmd.setFramebuffer({{velTex, Tempest::Discard, Tempest::Preserve}});
     cmd.setBinding(0, zbuffer,    Sampler::nearest(ClampMode::ClampToEdge));

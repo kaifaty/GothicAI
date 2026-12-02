@@ -1097,19 +1097,44 @@ void waterShoreMath() {
   }
 
 void motionBlurMath() {
-  // 1. Switch and strength parsing (INI / env / bench).
-  bool  on  = false;
-  float str = 0.f;
-  require(MotionBlur::parseSwitch("on", on, str) && on && std::abs(str - 1.f) < 1e-6f, "mb on");
-  require(MotionBlur::parseSwitch("1", on, str) && on && std::abs(str - 1.f) < 1e-6f, "mb 1");
-  require(MotionBlur::parseSwitch("off", on, str) && !on && str == 0.f, "mb off");
-  require(MotionBlur::parseSwitch("0", on, str) && !on && str == 0.f, "mb 0");
-  require(MotionBlur::parseSwitch("0.5", on, str) && on && std::abs(str - 0.5f) < 1e-6f, "mb float 0.5");
-  require(MotionBlur::parseSwitch("1.75", on, str) && on && std::abs(str - 1.75f) < 1e-6f, "mb float 1.75");
-  require(MotionBlur::parseSwitch("0.0", on, str) && !on && str == 0.f, "mb 0.0 disables");
-  require(MotionBlur::parseSwitch("5.0", on, str) && on && std::abs(str - 2.5f) < 1e-6f, "mb upper clamp 2.5");
-  require(!MotionBlur::parseSwitch("bogus", on, str), "mb invalid string rejected");
-  require(!MotionBlur::parseSwitch("-1", on, str), "mb negative rejected");
+  // 1. Switch, mode, and strength parsing (INI / env / bench).
+  MotionBlur::Mode mode = MotionBlur::Mode::Off;
+  float            str  = 0.f;
+  require(MotionBlur::parseSwitch("on", mode, str) && mode == MotionBlur::Mode::Full && std::abs(str - 1.f) < 1e-6f, "mb on");
+  require(MotionBlur::parseSwitch("1", mode, str) && mode == MotionBlur::Mode::Full && std::abs(str - 1.f) < 1e-6f, "mb 1");
+  require(MotionBlur::parseSwitch("full", mode, str) && mode == MotionBlur::Mode::Full && std::abs(str - 1.f) < 1e-6f, "mb full");
+  require(MotionBlur::parseSwitch("object", mode, str) && mode == MotionBlur::Mode::Object && std::abs(str - 1.f) < 1e-6f, "mb object");
+  require(MotionBlur::parseSwitch("per-object", mode, str) && mode == MotionBlur::Mode::Object && std::abs(str - 1.f) < 1e-6f, "mb per-object");
+  require(MotionBlur::parseSwitch("off", mode, str) && mode == MotionBlur::Mode::Off && str == 0.f, "mb off");
+  require(MotionBlur::parseSwitch("0", mode, str) && mode == MotionBlur::Mode::Off && str == 0.f, "mb 0");
+  require(MotionBlur::parseSwitch("0.5", mode, str) && mode == MotionBlur::Mode::Full && std::abs(str - 0.5f) < 1e-6f, "mb float 0.5");
+  require(MotionBlur::parseSwitch("1.75", mode, str) && mode == MotionBlur::Mode::Full && std::abs(str - 1.75f) < 1e-6f, "mb float 1.75");
+  require(MotionBlur::parseSwitch("0.0", mode, str) && mode == MotionBlur::Mode::Off && str == 0.f, "mb 0.0 disables");
+  require(MotionBlur::parseSwitch("5.0", mode, str) && mode == MotionBlur::Mode::Full && std::abs(str - 2.5f) < 1e-6f, "mb upper clamp 2.5");
+  require(!MotionBlur::parseSwitch("bogus", mode, str), "mb invalid string rejected");
+  require(!MotionBlur::parseSwitch("-1", mode, str), "mb negative rejected");
+  require(MotionBlur::cameraWeight(MotionBlur::Mode::Full) == 1.f, "mb full cameraWeight=1");
+  require(MotionBlur::cameraWeight(MotionBlur::Mode::Object) == 0.f, "mb object cameraWeight=0");
+  require(MotionBlur::cameraWeight(MotionBlur::Mode::Off) == 0.f, "mb off cameraWeight=0");
+
+  // 1b. Per-Object Only velocity combination (Galilean invariance + zero mouse-flick smear).
+  const auto vStaticPan = MotionBlur::combineVelocity({40.f, 0.f}, {0.f, 0.f}, 0.f);
+  require(std::hypot(vStaticPan.x, vStaticPan.y) == 0.f, "object mode: static world stays sharp on camera pan");
+  const auto vSwordStillCam = MotionBlur::combineVelocity({0.f, 0.f}, {35.f, -10.f}, 0.f);
+  require(std::abs(vSwordStillCam.x - 35.f) < 1e-4f && std::abs(vSwordStillCam.y + 10.f) < 1e-4f,
+          "object mode: melee sword with still camera keeps full velocity");
+  const auto vTrackedTorso = MotionBlur::combineVelocity({10.f, 0.f}, {-10.f, 0.f}, 0.f);
+  require(std::hypot(vTrackedTorso.x, vTrackedTorso.y) < 1e-5f,
+          "object mode: 3rd-person tracked hero torso stays sharp (Galilean invariance)");
+  const auto vSwingingFoot = MotionBlur::combineVelocity({10.f, 0.f}, {-18.f, 0.f}, 0.f);
+  require(std::abs(vSwingingFoot.x + 8.f) < 1e-4f && std::abs(vSwingingFoot.y) < 1e-4f,
+          "object mode: 3rd-person swinging foot blurs by true on-screen speed (-8 px)");
+  const auto vSlowNpcFlick = MotionBlur::combineVelocity({40.f, 0.f}, {1.f, 0.f}, 0.f);
+  require(std::abs(std::hypot(vSlowNpcFlick.x, vSlowNpcFlick.y) - 1.f) < 1e-4f,
+          "object mode: slow NPC during 40 px mouse flick capped to its own 1 px speed");
+  const auto vFullMode = MotionBlur::combineVelocity({12.f, -3.f}, {-4.f, 7.f}, 1.f);
+  require(std::abs(vFullMode.x - 8.f) < 1e-5f && std::abs(vFullMode.y - 4.f) < 1e-5f,
+          "full mode: exact sum mvCam + mvObj");
 
   // 2. Resolution-invariant max radius, tile size, and tile grid rounding.
   require(std::abs(MotionBlur::maxRadiusPx(720)  - 13.f) < 1e-5f, "mb radius 720p");
