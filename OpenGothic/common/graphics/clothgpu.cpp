@@ -71,46 +71,45 @@ void Shaders::compileClothGpuShaders(bool historySupported) {
   }
 
 void ClothGpu::Item::reset() {
-  if(owner != nullptr) {
-    owner->freeSlot(id);
-    owner = nullptr;
-    id    = 0u;
-    }
+  if(auto* o = liveOwner())
+    o->freeSlot(id);
+  ownerGuard.reset();
+  id = 0u;
   }
 
 void ClothGpu::Item::setAnchor(const Matrix4x4& mat) {
-  if(owner != nullptr)
-    owner->setSlotAnchor(id, mat);
+  if(auto* o = liveOwner())
+    o->setSlotAnchor(id, mat);
   }
 
 void ClothGpu::Item::setCapsules(const ClothGpuCfg::CapsuleGpu* caps, uint32_t count) {
-  if(owner != nullptr)
-    owner->setSlotCapsules(id, caps, count);
+  if(auto* o = liveOwner())
+    o->setSlotCapsules(id, caps, count);
   }
 
 void ClothGpu::Item::setFloorY(float y, bool hasFloor) {
-  if(owner != nullptr)
-    owner->setSlotFloorY(id, y, hasFloor);
+  if(auto* o = liveOwner())
+    o->setSlotFloorY(id, y, hasFloor);
   }
 
 void ClothGpu::Item::setFrostBurn(float frost, float burn) {
-  if(owner != nullptr)
-    owner->setSlotFrostBurn(id, frost, burn);
+  if(auto* o = liveOwner())
+    o->setSlotFrostBurn(id, frost, burn);
   }
 
 void ClothGpu::Item::setVisible(bool visible) {
-  if(owner != nullptr)
-    owner->setSlotVisible(id, visible);
+  if(auto* o = liveOwner())
+    o->setSlotVisible(id, visible);
   }
 
 void ClothGpu::Item::setColors(const Vec4& mainColor, const Vec4& trimColor) {
-  if(owner != nullptr)
-    owner->setSlotColors(id, mainColor, trimColor);
+  if(auto* o = liveOwner())
+    o->setSlotColors(id, mainColor, trimColor);
   }
 
 void ClothGpu::Item::forceReset() {
-  if(owner != nullptr)
-    owner->forceSlotReset(id);
+  if(auto* o = liveOwner())
+    o->forceSlotReset(id);
   }
 
 ClothGpu::ClothGpu(const SceneGlobals& scene) : scene(scene) {
@@ -118,6 +117,8 @@ ClothGpu::ClothGpu(const SceneGlobals& scene) : scene(scene) {
   }
 
 ClothGpu::~ClothGpu() {
+  if(selfGuard)
+    *selfGuard = nullptr;
   if(!buffersReady)
     return;
   Resources::recycle(std::move(stateSsbo));
@@ -210,7 +211,7 @@ ClothGpu::Item ClothGpu::add(const ClothGpuCfg::ClothDesc& desc, const Matrix4x4
   s.prevAnchor   = {anchor.at(3, 0), anchor.at(3, 1), anchor.at(3, 2)};
   ++aliveCount;
   lastStats.slotCount = aliveCount;
-  return Item(this, id);
+  return Item(selfGuard, id);
   }
 
 void ClothGpu::freeSlot(uint32_t id) {

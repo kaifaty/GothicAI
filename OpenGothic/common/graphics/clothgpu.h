@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <memory>
 #include <mutex>
 #include <string_view>
 #include <vector>
@@ -310,17 +311,15 @@ class ClothGpu final {
     class Item final {
       public:
         Item() = default;
-        Item(Item&& other) noexcept : owner(other.owner), id(other.id) {
-          other.owner = nullptr;
-          other.id    = 0u;
+        Item(Item&& other) noexcept : ownerGuard(std::move(other.ownerGuard)), id(other.id) {
+          other.id = 0u;
           }
         Item& operator=(Item&& other) noexcept {
           if(this != &other) {
             reset();
-            owner       = other.owner;
-            id          = other.id;
-            other.owner = nullptr;
-            other.id    = 0u;
+            ownerGuard = std::move(other.ownerGuard);
+            id         = other.id;
+            other.id   = 0u;
             }
           return *this;
           }
@@ -329,7 +328,7 @@ class ClothGpu final {
         Item(const Item&) = delete;
         Item& operator=(const Item&) = delete;
 
-        bool isEmpty() const { return owner == nullptr; }
+        bool isEmpty() const { return !ownerGuard || *ownerGuard == nullptr; }
         void reset();
         void setAnchor(const Tempest::Matrix4x4& mat);
         void setCapsules(const ClothGpuCfg::CapsuleGpu* caps, uint32_t count);
@@ -340,9 +339,10 @@ class ClothGpu final {
         void forceReset();
 
       private:
-        Item(ClothGpu* owner, uint32_t id) : owner(owner), id(id) {}
-        ClothGpu* owner = nullptr;
-        uint32_t  id    = 0u;
+        Item(std::shared_ptr<ClothGpu*> guard, uint32_t id) : ownerGuard(std::move(guard)), id(id) {}
+        ClothGpu* liveOwner() const { return ownerGuard ? *ownerGuard : nullptr; }
+        std::shared_ptr<ClothGpu*> ownerGuard;
+        uint32_t                   id = 0u;
         friend class ClothGpu;
       };
 
@@ -413,6 +413,7 @@ class ClothGpu final {
     void     forceSlotReset(uint32_t id);
 
     const SceneGlobals& scene;
+    std::shared_ptr<ClothGpu*> selfGuard = std::make_shared<ClothGpu*>(this);
 
     mutable std::mutex       sync;
     std::vector<Slot>        slots;
