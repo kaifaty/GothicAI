@@ -637,6 +637,7 @@ void Renderer::setupSettings() {
     Log::i("render: water shore = ", settings.waterShoreEnabled ? "on" : "off",
            envShore>=0 ? " by OPENGOTHIC_WATER_SHORE" : " by [INTERNAL] waterShore");
   }
+  setupMotionBlurSettings();
 
   Log::i("render: ray query = ", int(Shaders::options().doRayQuery), ", meshlets = ", int(Shaders::options().doMeshShading),
          ", gi = ", int(settings.giMethod), ", aa = ", settings.aaEnabled ? int(::Settings::options().aaPreset) : 0,
@@ -681,6 +682,7 @@ void Renderer::onWorldChanged() {
   gi.resetHistory      = true;
   wet.state            = Wetness::State{};
   wet.lastTick         = 0;
+  motionBlur.lastTick  = 0;
   resetSkyFog();
   }
 
@@ -1300,6 +1302,7 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
     dof.strength        = (benchDofMode>=0) ? benchDofStrength : 1.f;
     dof.activeThisFrame = (dof.blend > 0.002f);
     }
+  prepareMotionBlur(tickCount);
 
   // Color grading evaluated on CPU from sun elevation + underwater + dialogue blend; GPU tonemapping.frag
   // blends smoothly toward warm indoor balance via live scene.fogSkyVis.
@@ -1544,6 +1547,9 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
       drawTaau(cmd);
       if(dof.activeThisFrame)
         drawDof(cmd, wview, textureCast<const Texture2d&>(taa.history[taa.cur^1]), settings.taaSharpness);
+      if(motionBlur.activeThisFrame)
+        drawMotionBlur(cmd, wview, textureCast<const Texture2d&>(dof.activeThisFrame ? dof.output : taa.history[taa.cur^1]),
+                       dof.activeThisFrame ? 0.f : settings.taaSharpness);
       drawBloom(cmd, true);
       cmd.setDebugMarker("Tonemapping");
       drawTonemappingTaa(result, cmd, wview);
@@ -1551,6 +1557,10 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
       drawTemporalUpscale(cmd);
       if(dof.activeThisFrame)
         drawDof(cmd, wview, textureCast<const Texture2d&>(temporal.output), 0.f);
+      if(motionBlur.activeThisFrame)
+        drawMotionBlur(cmd, wview,
+                       dof.activeThisFrame ? textureCast<const Texture2d&>(dof.output)
+                                           : textureCast<const Texture2d&>(temporal.output), 0.f);
       drawBloom(cmd);
       cmd.setDebugMarker("Tonemapping");
       drawTonemappingTemporal(result, cmd, wview);
@@ -1573,6 +1583,13 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     const auto& srcHdr = fused ? textureCast<const Texture2d&>(taa.history[taa.cur^1])
                                : textureCast<const Texture2d&>(sceneLinear);
     drawDof(cmd, wview, srcHdr, fused ? settings.taaSharpness : 0.f);
+    }
+  if(motionBlur.activeThisFrame) {
+    const auto& srcHdr = dof.activeThisFrame
+                             ? textureCast<const Texture2d&>(dof.output)
+                             : (fused ? textureCast<const Texture2d&>(taa.history[taa.cur^1])
+                                      : textureCast<const Texture2d&>(sceneLinear));
+    drawMotionBlur(cmd, wview, srcHdr, (fused && !dof.activeThisFrame) ? settings.taaSharpness : 0.f);
     }
   drawBloom(cmd, fused);
 

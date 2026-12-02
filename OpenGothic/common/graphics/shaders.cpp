@@ -344,6 +344,10 @@ void Shaders::compileShaders() noexcept {
   dofBokeh           = postEffect("triangle_uv", "dof_bokeh",        RenderState::ZTestMode::Always);
   dofFill            = postEffect("triangle_uv", "dof_fill",         RenderState::ZTestMode::Always);
   dofComposite       = postEffect("triangle_uv", "dof_composite",    RenderState::ZTestMode::Always);
+  motionBlurVelocity    = postEffect("motion_blur_velocity",     RenderState::ZTestMode::Always);
+  motionBlurTileMax     = postEffect("motion_blur_tile_max",     RenderState::ZTestMode::Always);
+  motionBlurNeighborMax = postEffect("motion_blur_neighbor_max", RenderState::ZTestMode::Always);
+  motionBlurGather      = postEffect("triangle_uv", "motion_blur_gather", RenderState::ZTestMode::Always);
   sssBlur            = postEffect("triangle_uv", "sss_blur",         RenderState::ZTestMode::Always);
   {
     // up the chain onto the larger level (One, One); into the scene as scene*(1-k) + bloom*k (One, SrcAlpha)
