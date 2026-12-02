@@ -12,6 +12,7 @@
 
 void WorldObjects::invalidateNpcOrder() {
   clearWalkIntervals();
+  ++npcOrderGeneration;
   heroCache = nullptr;
   npcDispatchDirty = true;
   npcCellsDirty = true;

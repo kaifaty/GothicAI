@@ -883,6 +883,14 @@ DynamicWorld::PhysicsStats DynamicWorld::physicsStats() const {
   return {world->stepMilliseconds(),world->bodyCount(),world->rayCount()};
   }
 
+uint64_t DynamicWorld::geometryEpoch() const {
+  return world->geometryEpoch();
+  }
+
+void DynamicWorld::setReadOnlyQueries(bool enabled) {
+  world->setReadOnlyQueries(enabled);
+  }
+
 DynamicWorld::BodyDigest DynamicWorld::bodyDigest() const {
   auto native=world->bodyDigest();
   Sha256 owners;

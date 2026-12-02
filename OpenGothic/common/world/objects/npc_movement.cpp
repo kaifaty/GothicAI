@@ -626,19 +626,25 @@ bool Npc::implSimpleGoTo(uint64_t dt, float destDist) {
       // Its ground endpoint also comes from the waynet, without a tick ray.
       target.y = near->groundPos.y;
       }
-    try {
-      if(go2.wp!=nullptr) {
-        // Bake once on segment admission. The profile follows the real support
-        // between these endpoints; its target-anchored grid survives save/load.
-        const float distance=std::hypot(target.x-x,target.z-z);
-        simpleMovement.ground=distance>0.f ? &owner.groundProfile(position(),target,guild()) : nullptr;
-        }
-      else if(simpleMovement.ground==nullptr) {
-        simpleMovement.ground=&owner.groundProfile(position(),position(),guild());
+    std::string groundError;
+    bool groundOk = true;
+    if(go2.wp!=nullptr) {
+      // Bake once on segment admission. The profile follows the real support
+      // between these endpoints; its target-anchored grid survives save/load.
+      const float distance=std::hypot(target.x-x,target.z-z);
+      if(distance>0.f) {
+        simpleMovement.ground=owner.tryGroundProfile(position(),target,guild(),&groundError);
+        groundOk=simpleMovement.ground!=nullptr;
+        } else {
+        simpleMovement.ground=nullptr;
         }
       }
-    catch(const std::runtime_error& error) {
-      fallbackSimpleMovement(error.what(),true);
+    else if(simpleMovement.ground==nullptr) {
+      simpleMovement.ground=owner.tryGroundProfile(position(),position(),guild(),&groundError);
+      groundOk=simpleMovement.ground!=nullptr;
+      }
+    if(!groundOk) {
+      fallbackSimpleMovement(groundError,true);
       return implGoTo(dt,destDist);
       }
     }

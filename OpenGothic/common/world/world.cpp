@@ -2320,14 +2320,22 @@ WayPath World::wayTo(const WayPoint& begin, const WayPoint& end) const {
   return wmatrix->wayTo(&first,1,begin.position(),end);
   }
 
-const WayHeights::Profile& World::groundProfile(const Tempest::Vec3& from,const Tempest::Vec3& to,
-                                               uint32_t guild) const {
+const WayHeights::Profile* World::tryGroundProfile(const Tempest::Vec3& from,const Tempest::Vec3& to,
+                                                   uint32_t guild,std::string* error) const {
   const auto& values=rules().guildVal();
   if(guild>=GuildRecord::count)
     throw std::out_of_range("invalid ground profile guild");
   const float step=values.step_height[guild]>0 ? float(values.step_height[guild]) : 50.f;
   const float slope=std::clamp(std::sin((90.f-float(values.slide_angle[guild]))*(float(M_PI)/180.f)),0.f,1.f);
-  return wmatrix->groundProfile(from,to,step,slope);
+  return wmatrix->tryGroundProfile(from,to,step,slope,error);
+  }
+
+const WayHeights::Profile& World::groundProfile(const Tempest::Vec3& from,const Tempest::Vec3& to,
+                                               uint32_t guild) const {
+  std::string error;
+  if(const auto* found=tryGroundProfile(from,to,guild,&error))
+    return *found;
+  throw std::runtime_error(error);
   }
 
 WayPath World::wayTo(const Npc &npc, const WayPoint &end) const {

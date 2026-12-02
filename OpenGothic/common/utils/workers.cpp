@@ -268,7 +268,12 @@ void Workers::execWork(uint32_t& minElts) {
   std::unique_lock<std::mutex> lck(sync);
   workTbd = int32_t(taskCount);
   }
-  workWait.notify_all();
+  if(taskCount>=MAX_THREADS) {
+    workWait.notify_all();
+    } else {
+    for(uint32_t i=0; i<taskCount; ++i)
+      workWait.notify_one();
+    }
 
   uint32_t cnt = 0;
   if(workSet==nullptr) {

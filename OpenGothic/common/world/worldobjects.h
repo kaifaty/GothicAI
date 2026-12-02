@@ -437,6 +437,11 @@ class WorldObjects final {
     static bool                       keepsNearPolicy(const Npc& npc);
     void                              updateSimTiers(bool beforeTick);
     // worldobjects_npctick.cpp: the Npc::tick loop; far NPCs at the rate of world/npcsimtick.h
+    struct MovePrefetchStorage;
+    struct MovePrefetchDeleter { void operator()(MovePrefetchStorage*) const; };
+    std::unique_ptr<MovePrefetchStorage, MovePrefetchDeleter> movePrefetch;
+    uint64_t                          npcOrderGeneration = 0;
+    void                              prefetchNpcMovement(uint64_t dt, uint64_t previous, const Npc* pl, bool frozen);
     void                              tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool freeCam, bool frozen);
     void                              stepNpc(Npc& npc, uint64_t dt, bool simplified);
     bool                              societyWalkOutsideInterest(const Npc& npc) const;

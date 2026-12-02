@@ -3,6 +3,8 @@
 
 #include "game/bodycontroller.h"
 #include "game/bodyobservations.h"
+#include "game/movealgo.h"
+#include "utils/workers.h"
 #include "world/npcsimtick.h"
 #include "world/objects/npc.h"
 #include "frameprofile.h"
@@ -10,7 +12,112 @@
 #include <bit>
 #include <cassert>
 #include <chrono>
+#include <cstdlib>
 #include <optional>
+
+struct WorldObjects::MovePrefetchStorage final {
+  struct Task {
+    uint32_t npcIdx = 0;
+    uint64_t dt = 0;
+    };
+  std::vector<Task>                   tasks;
+  std::vector<MoveAlgo::MovePrefetch> slots;
+  std::vector<uint32_t>               slotByNpc;
+  uint64_t                            orderGen = 0;
+  bool                                active = false;
+  };
+
+void WorldObjects::MovePrefetchDeleter::operator()(MovePrefetchStorage* ptr) const {
+  delete ptr;
+  }
+
+void WorldObjects::prefetchNpcMovement(uint64_t dt, uint64_t previous, const Npc* pl, bool frozen) {
+  static const size_t minTasks = []() -> size_t {
+    const char* v = std::getenv("OPENGOTHIC_PARALLEL_MOVE");
+    if(v==nullptr || v[0]=='\0')
+      return 256;
+    if(v[0]=='0')
+      return 0;
+    char* end = nullptr;
+    const unsigned long parsed = std::strtoul(v,&end,10);
+    if(end==v || *end!='\0' || parsed<=1)
+      return 256;
+    return std::max<size_t>(16,size_t(parsed));
+    }();
+  if(minTasks==0 || frozen || Workers::serialExecution() || npcArr.size()<minTasks) {
+    if(movePrefetch)
+      movePrefetch->active = false;
+    return;
+    }
+  if(!movePrefetch)
+    movePrefetch.reset(new MovePrefetchStorage());
+  auto& storage = *movePrefetch;
+  if(storage.active) {
+    for(const auto& t:storage.tasks)
+      if(t.npcIdx<storage.slotByNpc.size())
+        storage.slotByNpc[t.npcIdx] = uint32_t(-1);
+    storage.active = false;
+    }
+  storage.tasks.clear();
+
+  refreshSocietyDispatch();
+  const auto& cfg = NpcSimTick::config();
+  const bool useIdle = idlePeriod!=0 && !idleCadenceInvalid;
+  const size_t words = nativeNpcMask.size();
+  for(size_t word=0; word<words; ++word) {
+    uint64_t bits = nativeNpcMask[word];
+    if(useIdle)
+      bits &= (~idleParked[word] | idleReady[word] | idleUrgent[word].load(std::memory_order_relaxed));
+    while(bits!=0) {
+      const size_t idx = word*64 + size_t(std::countr_zero(bits));
+      bits &= bits-1;
+      auto& npc = *npcArr[idx];
+      if((npc.go2.empty() && npc.target()==nullptr) || &npc==pl ||
+         npc.societyPoseSuspended || npc.interactive()!=nullptr ||
+         npc.mvAlgo.state()!=MoveAlgo::Run || !npc.physic.hasBody() || !npc.physic.isEnabled() ||
+         npc.bodySuspended() || npc.isDown() || npc.usesSimplifiedMovement())
+        continue;
+      if(npc.target()!=nullptr && farFightView)
+        continue;
+      const auto& st = npc.simTick();
+      const uint64_t owed = (st.idleParked ? (previous-st.lastIdleTick) : st.pending) + dt;
+      if(npc.simTier()==NpcSimTier::Simplified &&
+         !NpcSimTick::due(simTickClock,dt,owed,NpcSimTick::phase(npc,cfg.periodMs),cfg.periodMs) &&
+         NpcSimTick::qualifies(npc,cfg.scope))
+        continue;
+      storage.tasks.push_back({uint32_t(idx),owed});
+      }
+    }
+  const size_t n = storage.tasks.size();
+  const size_t maxW = std::max<size_t>(1,Workers::maxThreads());
+  if(n<minTasks || maxW<=1)
+    return;
+  const size_t capW = maxW>1 ? maxW-1 : 1;
+  const size_t numWorkers = std::min<size_t>(capW,n/24);
+  if(numWorkers<=1)
+    return;
+  if(storage.slotByNpc.size()<npcArr.size())
+    storage.slotByNpc.resize(npcArr.size(),uint32_t(-1));
+  storage.slots.resize(n);
+  for(size_t k=0; k<n; ++k)
+    storage.slotByNpc[storage.tasks[k].npcIdx] = uint32_t(k);
+  storage.orderGen = npcOrderGeneration;
+  storage.active = true;
+  DynamicWorld::ReadOnlyQueryScope readOnly(owner.physic());
+  std::atomic<size_t> next{0};
+  Workers::parallelTasks(numWorkers,[&](size_t) {
+    for(;;) {
+      const size_t begin = next.fetch_add(4,std::memory_order_relaxed);
+      if(begin>=n)
+        break;
+      const size_t end = std::min(begin+4,n);
+      for(size_t k=begin; k<end; ++k) {
+        const auto& t = storage.tasks[k];
+        npcArr[t.npcIdx]->mvAlgo.prefetchMoveQueries(t.dt,storage.slots[k]);
+        }
+      }
+    });
+  }
 
 void WorldObjects::refreshSocietyDispatch() {
   if(!npcDispatchDirty)
@@ -278,6 +385,7 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
   {
     FrameProfile::Scope prepare(FrameProfile::Zone::NpcPreTick);
     prepareIdleNpcCadence(dt,period);
+    prefetchNpcMovement(dt,previous,pl,frozen);
   }
   // One clock read per run of consecutive NPCs of the same tier keeps the cost
   // proportional to tier changes along the array, not to the NPC count.
@@ -355,7 +463,19 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
         continue;
         }
       simTicked += simplified ? 1 : 0;
+      const size_t curIdx = i-1;
+      const MoveAlgo::MovePrefetch* pref = nullptr;
+      if(movePrefetch && movePrefetch->active && movePrefetch->orderGen==npcOrderGeneration &&
+         curIdx<movePrefetch->slotByNpc.size()) {
+        const uint32_t slot = movePrefetch->slotByNpc[curIdx];
+        if(slot!=uint32_t(-1))
+          pref = &movePrefetch->slots[slot];
+        }
+      if(pref!=nullptr)
+        npc.mvAlgo.setMovePrefetch(pref);
       stepNpc(npc,owed,simplified);
+      if(pref!=nullptr)
+        npc.mvAlgo.setMovePrefetch(nullptr);
       }
     if(idlePeriod!=0 && !idleCadenceInvalid && dt<idlePeriod && &npc!=pl && tier==NpcSimTier::Simplified &&
        (state.walkScheduled || npc.weaponState()==WeaponState::Fist) &&

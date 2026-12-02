@@ -27,6 +27,7 @@ public:
 	virtual	UpdateState		UpdatePrepare() override;
 	virtual void			UpdateFinalize(const UpdateState &inUpdateState) override;
 	virtual void			UnlockModifications() override;
+	virtual void			SetReadOnlyQueries(bool inReadOnly) override					{ mReadOnlyQueries = inReadOnly; }
 	virtual AddState		AddBodiesPrepare(BodyID *ioBodies, int inNumber) override;
 	virtual void			AddBodiesFinalize(BodyID *ioBodies, int inNumber, AddState inAddState) override;
 	virtual void			AddBodiesAbort(BodyID *ioBodies, int inNumber, AddState inAddState) override;
@@ -103,6 +104,9 @@ private:
 
 	/// This is the next tree to update in UpdatePrepare()
 	uint32					mNextLayerToUpdate = 0;
+
+	/// True during caller-guaranteed read-only parallel query windows (no concurrent broadphase writes)
+	bool					mReadOnlyQueries = false;
 };
 
 JPH_NAMESPACE_END

@@ -124,6 +124,9 @@ public:
 	const NarrowPhaseQuery &	GetNarrowPhaseQuery() const									{ return mNarrowPhaseQueryLocking; }
 	const NarrowPhaseQuery &	GetNarrowPhaseQueryNoLock() const							{ return mNarrowPhaseQueryNoLock; } ///< Version that does not lock the bodies, use with great care!
 
+	/// Caller guarantees no concurrent physics/broadphase mutations while enabled; bypasses broadphase query shared locks.
+	void						SetReadOnlyQueries(bool inReadOnly)							{ if (mBroadPhase != nullptr) mBroadPhase->SetReadOnlyQueries(inReadOnly); }
+
 	/// Add constraint to the world
 	void						AddConstraint(Constraint *inConstraint)						{ mConstraintManager.Add(&inConstraint, 1); }
 
