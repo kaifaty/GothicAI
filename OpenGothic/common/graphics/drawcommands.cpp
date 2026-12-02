@@ -271,6 +271,10 @@ void DrawCommands::setBindings(Tempest::Encoder<CommandBuffer>& cmd, const DrawC
       cmd.setBinding(L_WaterfallFoam, *scene.waterfallFoam, Sampler::bilinear());
     else
       cmd.setBinding(L_WaterfallFoam, Resources::fallbackTexture(), Sampler::bilinear());
+    if(scene.envFieldTex!=nullptr && !scene.envFieldTex->isEmpty())
+      cmd.setBinding(L_EnvField, *scene.envFieldTex, Sampler::bilinear(ClampMode::ClampToEdge));
+    else
+      cmd.setBinding(L_EnvField, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
     }
 
   if(v==SceneGlobals::V_Main && Material::isFogRequired(cx.alpha)) {

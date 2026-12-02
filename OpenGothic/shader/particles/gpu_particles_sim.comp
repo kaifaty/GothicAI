@@ -5,6 +5,7 @@
 #include "common.glsl"
 #include "materials/foliage_wind.glsl"
 #include "particles/gpu_particles_common.glsl"
+#include "common/env_field.glsl"
 
 layout(local_size_x = 64) in;
 
@@ -34,6 +35,7 @@ layout(binding = 7, std430) buffer Counters {
   };
 layout(binding = 8) uniform sampler2D  sceneDepth;
 layout(binding = 9) uniform usampler2D gbufNormal;
+layout(binding = 10) uniform sampler2D envFieldMap;
 
 layout(push_constant, std430) uniform Push {
   float dt;
@@ -87,9 +89,10 @@ void main() {
   const float windSpeed = sqrt(max(frontLoc.x, 0.0)) * 565.0 * scene.foliageWind.w;
   const vec3  airVel    = vec3(scene.foliageWind.x, 0.0, scene.foliageWind.y) * (windSpeed * prof.windGain);
 
-  // Exact exponential drag integration (stable at any drag and dt) with divergence-free curl-noise.
+  // Exact exponential drag integration (stable at any drag and dt) with divergence-free curl-noise + EnvField thermal updraft.
+  const vec4  env    = sampleEnvFieldLod(envFieldMap, scene.envField, pos.xz);
   const vec3  curlA  = gpuPfxCurl(pos, push.timeSec, prof.curlStrength, prof.curlWave, prof.curlDrift);
-  const vec3  acc    = vec3(0.0, prof.gravity, 0.0) + curlA;
+  const vec3  acc    = vec3(0.0, prof.gravity + env.a * 580.0, 0.0) + curlA;
   const vec3  velRel = vel - airVel;
   const float dh     = prof.drag * dt;
   float e, f1, f2;

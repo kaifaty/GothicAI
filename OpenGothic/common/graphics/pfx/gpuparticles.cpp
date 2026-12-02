@@ -370,6 +370,10 @@ void GpuParticles::simulate(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   cmd.setBinding(7, counters);
   cmd.setBinding(8, *scene.sceneDepth,  Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setBinding(9, *scene.gbufNormals, Sampler::nearest(ClampMode::ClampToEdge));
+  if(scene.envFieldTex != nullptr && !scene.envFieldTex->isEmpty())
+    cmd.setBinding(10, *scene.envFieldTex, Sampler::bilinear(ClampMode::ClampToEdge));
+  else
+    cmd.setBinding(10, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
   cmd.setPushData(simPush);
   cmd.dispatchIndirect(counters, GpuPfx::OffsetSimDispatch);
 

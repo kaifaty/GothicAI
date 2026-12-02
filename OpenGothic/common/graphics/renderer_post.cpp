@@ -152,7 +152,8 @@ void Renderer::drawWetSurfaces(Tempest::Encoder<Tempest::CommandBuffer>& cmd, co
   const Size sz = gbufDiffuse.size();
   const bool shoreOn = wview.waterShore().active();
   const bool sprayOn = wview.waterfalls().hasSpray();
-  if(sz.w<=0 || sz.h<=0 || (wet.state.wetness<=0.001f && !shoreOn && !sprayOn))
+  const bool envOn   = wview.envField().active();
+  if(sz.w<=0 || sz.h<=0 || (wet.state.wetness<=0.001f && !shoreOn && !sprayOn && !envOn))
     return;
 
   auto& outDiff = usesAttachment(wet.diffuse, TextureFormat::RGBA8, sz);
@@ -188,6 +189,10 @@ void Renderer::drawWetSurfaces(Tempest::Encoder<Tempest::CommandBuffer>& cmd, co
     cmd.setBinding(5, wview.waterShore().texture(), Sampler::nearest(ClampMode::ClampToEdge));
   else
     cmd.setBinding(5, Resources::fallbackBlack(), Sampler::nearest(ClampMode::ClampToEdge));
+  if(envOn)
+    cmd.setBinding(12, wview.envField().texture(), Sampler::bilinear(ClampMode::ClampToEdge));
+  else
+    cmd.setBinding(12, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
   if(hasRt) {
     cmd.setBinding(6, scene.rtScene.tlas);
     cmd.setPipeline(shaders.wetSurfaceRT);

@@ -756,8 +756,43 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
 
   pfxGroup.setViewerPos(camera.originLwc());
   // the same wind as the cloth's and the vegetation's, m/s -> cm/ms
-  pfxGroup.setWind(WorldWind::sample(tickCount, sGlobal.windPeriod, sGlobal.zWindEnabled, sGlobal.windScale)*0.1f);
+  const auto windMs = WorldWind::sample(tickCount, sGlobal.windPeriod, sGlobal.zWindEnabled, sGlobal.windScale);
+  pfxGroup.setWind(windMs*0.1f);
   pfxGroup.tick(tickCount);
+  // Stage 3 ElementalField CPU step + GPU EnvField clipmap + GpuParticles VFX feed (0 ms when empty)
+  {
+    const float elemDt = (elemLastTick > 0u && tickCount >= elemLastTick)
+                           ? std::clamp(float(tickCount - elemLastTick) * 0.001f, 0.f, 0.05f) : 0.f;
+    elemLastTick = tickCount;
+    if(!elemField.empty()) {
+      std::vector<ElementalField::VfxEvent> vfx;
+      elemField.tick(elemDt, windMs, gpuPfx ? &vfx : nullptr);
+      if(gpuPfx) {
+        for(const auto& ev : vfx) {
+          if(ev.kind == ElementalField::VfxEvent::Kind::FireSparks) {
+            auto sp = GpuPfx::preset(GpuPfx::Kind::Sparks, ev.pos + Vec3(0.f, 18.f, 0.f), 6u);
+            sp.radius = 42.f; sp.speedMin = 90.f; sp.speedMax = 240.f;
+            gpuPfx->emit(sp);
+            auto em = GpuPfx::preset(GpuPfx::Kind::Embers, ev.pos + Vec3(0.f, 12.f, 0.f), 3u);
+            em.radius = 45.f;
+            gpuPfx->emit(em);
+            } else if(ev.kind == ElementalField::VfxEvent::Kind::Steam) {
+            auto st = GpuPfx::preset(GpuPfx::Kind::Steam, ev.pos + Vec3(0.f, 16.f, 0.f), 5u);
+            st.radius = 48.f; st.sizeMin = 18.f; st.sizeMax = 34.f;
+            gpuPfx->emit(st);
+            } else {
+            auto sn = GpuPfx::preset(GpuPfx::Kind::Snow, ev.pos + Vec3(0.f, 55.f, 0.f), 4u);
+            sn.radius = 55.f; sn.speedMin = 15.f; sn.speedMax = 45.f;
+            gpuPfx->emit(sn);
+            }
+          }
+        }
+      }
+    envMap.update(elemField, camera.originLwc());
+    const auto& ep = envMap.params();
+    sGlobal.setEnvField(envMap.active() ? Vec4(ep.originX, ep.originZ, ep.invExtent, 1.f) : Vec4(),
+                        envMap.active() ? &envMap.texture() : nullptr);
+  }
   if(clothGpu)
     clothGpu->tick(tickCount);
   if(gpuPfx)

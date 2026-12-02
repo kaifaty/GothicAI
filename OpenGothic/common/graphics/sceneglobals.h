@@ -112,6 +112,8 @@ class SceneGlobals final {
     void setClouds(const Tempest::Vec4& params, const Tempest::Vec4& wind);
     // Interactive hero grass parting (graphics/grass/grassauto.h, shader/grass/grass.vert)
     void setGrassBender(const Tempest::Vec3& pos, float radiusCm);
+    // Stage 3 ElementalField / EnvField GPU clipmap (graphics/envfield.h, shader/common/env_field.glsl)
+    void setEnvField(const Tempest::Vec4& params, const Tempest::Texture2d* tex);
 
     void setTime(uint64_t time);
     void commitUbo(uint8_t fId);
@@ -177,6 +179,8 @@ class SceneGlobals final {
     // 1024x1024 GPU-generated curl-advected fluid filament & lacy spider-web foam maps (waterfall_tex_gen.comp)
     const Tempest::StorageImage*      waterfallFluid = nullptr;
     const Tempest::StorageImage*      waterfallFoam  = nullptr;
+    // 128x128 RGBA8 ElementalField clipmap (fireHeat, burn, frost, updraft; graphics/envfield.h)
+    const Tempest::Texture2d*         envFieldTex    = nullptr;
 
     const Tempest::StorageBuffer*     lights        = nullptr;
     // the meadows' borders with a verge (GrassField, shader/grass/grass_border.glsl); without a field the buffer
@@ -273,6 +277,7 @@ class SceneGlobals final {
       Tempest::Vec4                   grassBenderPrev  = {0.f, 0.f, 0.f, 0.f}; // previous frame for motion vectors
       Tempest::Vec4                   waterfallPlunge[4]    = {}; // xyz: plunge center (cm), w: radius (cm, 0 = unused)
       Tempest::Vec4                   waterfallPlungeDir[4] = {}; // xz: outward dir, y: height scale, w: active weight
+      Tempest::Vec4                   envField              = {}; // xy: clipmap origin XZ (cm), z: 1/extent, w: active 0|1
       };
 
     Tempest::UniformBuffer<UboGlobal> uboGlobalPf[Resources::MaxFramesInFlight][V_Count];

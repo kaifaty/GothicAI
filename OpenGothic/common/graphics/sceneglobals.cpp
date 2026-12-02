@@ -345,6 +345,13 @@ void SceneGlobals::setGrassBender(const Tempest::Vec3& pos, float radiusCm) {
   grassBenderValid             = (radiusCm > 0.f);
   }
 
+void SceneGlobals::setEnvField(const Tempest::Vec4& params, const Tempest::Texture2d* tex) {
+  static_assert(offsetof(UboGlobal, envField)==offsetof(UboGlobal, waterfallPlungeDir)+64,
+                "std140: vec4 envField follows waterfallPlungeDir at 16-byte alignment");
+  uboGlobalCpu.envField = params;
+  envFieldTex           = tex;
+  }
+
 void SceneGlobals::setUnderWater(bool w) {
   uboGlobalCpu.underWater = w ? 1 : 0;
   }

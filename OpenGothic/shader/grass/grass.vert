@@ -6,6 +6,7 @@
 #include "common.glsl"
 #include "materials/foliage_wind.glsl"
 #include "grass/grass_common.glsl"
+#include "common/env_field.glsl"
 
 // A blade of grass (reports/engine/2026-11-14-grass-system): a tapering strip of up to four links of one length,
 // made here from 16 bytes of the cell's buffer (Grass::Blade, common/graphics/grass/grassplace.h) and the vertex's
@@ -26,6 +27,7 @@ layout(binding = 5, std430) readonly buffer Windows { uvec2 windows[]; };
 // the frame's table of the draws' spans
 layout(binding = 4, std430) readonly buffer Spans { uint span[]; };
 #endif
+layout(binding = 6) uniform sampler2D envFieldMap;
 
 layout(push_constant, std430) uniform Push {
   vec4  origin;       // cm: the corner of the cell less its margin, its lowest root in y
@@ -50,6 +52,7 @@ layout(location = 3) out vec3 outPrevStatic; // as Varyings of materials_common.
 layout(location = 4) out vec3 outPrevDelta;
 layout(location = 5) out vec3 outRoot;       // on a ground with its own layers: the sward under the root
 layout(location = 6) out vec4 outEar;        // a stalk's ear (grassEarCard): cm across, the share of its length, how close, its length
+layout(location = 7) out vec4 outEnv;        // EnvField: r=fireHeat, g=burn, b=frost, a=updraft
 
 out gl_PerVertex {
   vec4 gl_Position;
@@ -149,6 +152,7 @@ void hideBlade() {
   outPrevDelta  = vec3(0);
   outRoot       = vec3(0);
   outEar        = vec4(0);
+  outEnv        = vec4(0);
   }
 
 void main() {
@@ -209,7 +213,7 @@ void main() {
 
   const vec4  ring = grassBladeRing(push.shape, scene.grassRing);
   const float d    = distance(root, scene.camPos);
-  const float height = grassBladeHeight(b, ear, rank, ring, d);
+  float       height = grassBladeHeight(b, ear, rank, ring, d);
   const uint  partsOff = grassPartsOff(ring.w);
 #if !defined(GRASS_GPU_CULL)
   if(!grassBladeGrown(height, ring, partsOff)) {
@@ -235,9 +239,13 @@ void main() {
   const vec2  s1    = normalize(eye*(dot(s0,eye)*0.3) + perp*((sp>=0.0 ? 1.0 : -1.0)*max(abs(sp),0.35)));
   vec3        sideV = vec3(s1.x, 0.0, s1.y);
 
-  const float still = 1.0 - smoothstep(GrassStillFrom, GrassStillTo, d);
+  const vec4  env   = sampleEnvFieldLod(envFieldMap, scene.envField, root.xz);
+  // Burned grass shrivels to scorched stubble; frozen grass stiffens against the wind
+  height           *= mix(1.0, 0.28, env.g);
+  const float still = (1.0 - smoothstep(GrassStillFrom, GrassStillTo, d)) * (1.0 - 0.90 * env.b);
   const vec3  loc   = foliageFrontAt(root.z, scene.foliageFront.xy, scene.foliageFrontK, scene.foliageWind, scene.foliageSwing);
-  const Tilt  tilt  = bladeTilt(fwd, lean0, height, tuft, rank, still, scene.foliageWind, scene.foliagePhase,
+  const vec4  windE = vec4(scene.foliageWind.xy, scene.foliageWind.z * (1.0 - 0.85 * env.b), scene.foliageWind.w);
+  const Tilt  tilt  = bladeTilt(fwd, lean0, height, tuft, rank, still, windE, scene.foliagePhase,
                                 scene.foliageSwing, loc, root, scene.grassBender);
   // a stalk with an ear: its own nodes and widths, the ear hangs over by the blade's three bits
   const float droop = mix(GrassEarDroopMin, GrassEarDroopMax, float((b.w >> 24) & 0xFu)/7.0);
@@ -270,7 +278,8 @@ void main() {
     // where the previous frame's wind had the vertex; what depends on the camera is this frame's in both
     const vec3 locP  = foliageFrontAt(root.z, scene.foliageFront.zw, scene.foliageFrontK, scene.foliageWindPrev,
                                       scene.foliageSwingPrev);
-    const Tilt tiltP = bladeTilt(fwd, lean0, height, tuft, rank, still, scene.foliageWindPrev, scene.foliagePhasePrev,
+    const vec4 windEP = vec4(scene.foliageWindPrev.xy, scene.foliageWindPrev.z * (1.0 - 0.85 * env.b), scene.foliageWindPrev.w);
+    const Tilt tiltP = bladeTilt(fwd, lean0, height, tuft, rank, still, windEP, scene.foliagePhasePrev,
                                  scene.foliageSwingPrev, locP, root, scene.grassBenderPrev);
     const vec3 prev  = root + (ear ? grassEarPoint(tiltP, fwd, droop, k, n, top, height) : bladePoint(tiltP, k, n, height)) + off;
     outPrevStatic = (scene.reprojectClip*clip).xyw;
@@ -289,6 +298,7 @@ void main() {
   outColor = vec4(textureLod(ground, uv, max(float(textureQueryLevels(ground)) - 6.0, 0.0)).rgb, ear ? 2.0 : (own ? 1.0 : 0.0));
   outRoot  = own ? textureLod(sward, root.xz*push.swardK, max(float(textureQueryLevels(sward)) - 6.0, 0.0)).rgb : outColor.rgb;
   outShade = vec4(t, push.translucency, dry, GrassLeanSheen*min(lean/(0.5*GrassLeanMaxTan), 1.0));
+  outEnv   = env;
 
   // Three quarters the ground's normal, a quarter the blade's own, rounded across it; the lean turns it against
   // the wind, as the faces of the blades that lie over turn up: grass under a gust differs in tone from grass

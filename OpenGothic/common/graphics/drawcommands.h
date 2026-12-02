@@ -147,6 +147,7 @@ class DrawCommands {
       L_LandscapeSeam  = 27, // natural terrain 3D seam grid, bindless landscape G-buffer (shader/materials/landscape_blend.glsl)
       L_WaterfallFluid = 28, // 1024x1024 GPU-generated curl-advected fluid filament & normal map
       L_WaterfallFoam  = 29, // 1024x1024 GPU-generated lacy spider-web bubble foam & normal map
+      L_EnvField       = 26, // 128x128 RGBA8 ElementalField clipmap (WATER/FORWARD only; disjoint with GBUFFER-only L_GrassBorder)
       L_VsmPages   = L_Shadow0,
       L_Lights     = L_Shadow1,
       };
