@@ -220,3 +220,40 @@
 - Визуальная приёмка (1080p RTX 3080): сравнения `v2 | v3`, `v3 | v3.1`, `OFF | v3.1`, крупный план, чаша удара, ночь `23:00`, второй водопад `NEWWORLD`, контроль гавани и два живых 1080p MP4-клипа (`xardas_live.mp4`, `second_live.mp4`).
 - `scripts/island.sh`: **пройден** (`island_program` 835 проверок + `strace`).
 - `scripts/debt.py check`, `scripts/engine_layers.py check`, `scripts/check.py run --all`: пройдены без замечаний.
+
+---
+
+## 7. Доработка v4 — Blender Mantaflow FLIP 6-Way флипбуки с Optical Flow (2026-12-02)
+
+Исследование и расчёты — в [`flip-6way-research.md`](flip-6way-research.md).
+
+### Что реализовано
+1. **Офлайн-конвейер симуляции и упаковки (вне git хранятся только 6 готовых `.dds`):**
+   - [`scripts/content/water/waterfall_flip_sim.py`](../../../scripts/content/water/waterfall_flip_sim.py): две физические симуляции **Blender 5.2 Mantaflow FLIP** (жидкость `res=80`, `2×` mesh + вторичные частицы Spray/Foam) с 2-проходным рендером Cycles Metal по 6 ортогональным направлениям света (`pos`: `+X/+Y/+Z + alpha`, `neg`: `-X/-Y/-Z + specular mask`, `nrm`: view-space нормали):
+     - `surge` — пульсирующие падающие валы и брызги с обтеканием каменных уступов;
+     - `boil` — кипящая чаша удара струи о поверхность озера.
+   - [`scripts/content/water/waterfall_flip_atlas.py`](../../../scripts/content/water/waterfall_flip_atlas.py): поиск оптимального окна бесшовной петли, кроссфейд, единая экспозиция по всем 6 осям света, органическое растворение кромок (`--top-crop 0.06 --top-fade 0.26 --sides 0.14` для `surge`), расчёт циклического `cv2.DISOpticalFlow` и упаковка в 6 линейных DXT5-атласов `2048×2048` (`8×8 = 64` кадра `256×256`): `wf_surge_{pos,neg,mv}.dds` и `wf_boil_{pos,neg,mv}.dds`.
+   - [`scripts/content/water/waterfall_flip_content.py`](../../../scripts/content/water/waterfall_flip_content.py): установка 6 атласов в `<CONTENT_DIR>/materials/own-waterfall/`, в staging-набор (`--set`) или в установленный контент (`--install`).
+2. **Интеграция в движок (слой `platform`, с тихим побитовым откатом на v3.1 при отсутствии атласов):**
+   - `Resources::loadOptionalLinearTexture` (`common/resources.h`, `common/resources_textures.cpp`): тихо грузит опциональные линейные DXT5 (`TextureKind::Orm`, без sRGB и DXT5nm-свиззла) из `materials/own-waterfall/`, возвращая `nullptr` без ошибок на чистых сборках / CI / `island.sh`.
+   - `Waterfalls::FlipbookPush` (16 Б, `std430`), `evalSixWay`, `flipbookCellUv`, `flipbookEnvOverride`, `resolveFlipbookEnabled` (`common/graphics/waterfalls.{h,cpp}`): бюджет `WaterfallSystem::FlipbookParticles = 4096` (на 33 % меньше частиц против `6144` в v3.1), автоматический сброс симуляции при переключении режима в `Renderer::prepareWaterfalls`, привязка 6 текстур `binding = 11..16` в `Renderer::drawWaterfallMist` (`renderer_post.cpp`).
+   - `shader/water/waterfall_particles.{vert,frag}`: двунаправленный Optical Flow warp с зажимом строго внутри ячейки `[0,5/256 .. 255,5/256]` (ноль просачивания соседей), точное 6-стороннее объёмное освещение солнцем (с VSM-тенью и физическим просветом `-Z` back-SSS), направленное небо/отскок от озера (`+Y / -Y`), зеркальные GGX-блики по запечённым нормалям Cycles `mv.ba` и мягкая органическая эллиптическая огибающая для `Kind 0` (`wfSurge`), `Kind 2` (`wfBoil`, зум на кипящий гребень `v = 0.30..0.86`) и `Kind 3` (туман); баллистические капли `Kind 1` оставлены на тонком скоростном пути капель.
+   - **Управление:** `[INTERNAL] waterfallFlipbook=1|0` (по умолчанию `1`), `OPENGOTHIC_WATERFALL_FLIPBOOK=0|1`, команда стенда `waterfall flipbook on|off|default`.
+
+### Визуальный разбор (1080p RTX 3080, 2 круга)
+- **Круг 1 → Круг 2:** в 1-м круге обнаружились «щётки» в чаше удара (потому что `Kind 1` капли использовали широкий многоструйный `wfSurge`) и читаемые кромки отдельных карточек на крупном плане `Kind 0`. Во 2-м круге `Kind 1` возвращён на тонкие искрящиеся капли, `Kind 0`/`Kind 2` получили мягкую органическую эллиптическую маску и зум `wfBoil` на активный кипящий гребень — прямоугольные кромки исчезли полностью, водопад Ксардаса и второй водопад `NEWWORLD` получили натуральную зернистую массу, глубокое объёмное самозатенение и живую 6-стороннюю игру света. Ночью (`23:00`) свет остаётся естественным лунным без неонового свечения.
+
+### Производительность v4 (2560×1440, RTX 3080, `quiet` exclusive, `OPENGOTHIC_GPU_PASSES=1`)
+
+| Сцена (2560×1440, RT+GI+VSM+Clouds+Shore+MotionBlur) | Кадры `n` | GPU p50 | GPU p95 | Дельта к `wf-off` |
+|---|---:|---:|---:|---:|
+| **Водопад Ксардаса — `waterfall off`** | `400` | **6,192 мс** (~162 FPS) | `6,619 мс` | `—` |
+| **Водопад Ксардаса — v3.1 процедурный (`flipbook off`, 6 144 ч.)** | `266` | **9,687 мс** (~103 FPS) | `10,272 мс` | `+3,495 мс` |
+| **Водопад Ксардаса — v4 Blender FLIP 6-Way (`flipbook on`, 4 096 ч.)** | `267` | **9,569 мс** (~105 FPS) | `10,400 мс` | **`+3,377 мс` (`−0,118 мс` быстрее v3.1!)** |
+| **Гавань (>140 м от водопадов, контроль)** | `341` | **6,384 мс** (~157 FPS) | `6,738 мс` | **0,000 мс** |
+
+### Проверки v4
+- `gothic-taa-test` (`waterfallsMath` + `FlipbookPush` 16 Б + `evalSixWay` + `flipbookCellUv`): **13 180 проверок**, пройдено на **macOS (Metal)** и **Linux (Vulkan RTX 3080)**.
+- `scripts/island.sh`: **пройден** (`island_program` **835 проверок**, `1 495` путей `strace`, `0` запрещённых путей, чистый откат без атласов).
+- 1080p A/B (`v3.1 | v4`) на Ксардасе (общий план, крупный план, чаша удара, ночь `23:00`), второй водопад `NEWWORLD` и два живых 1080p MP4-клипа (`xardas_live.mp4`, `second_live.mp4`, по 135 кадров).
+- `scripts/debt.py check`, `scripts/engine_layers.py check`, `scripts/check.py run --all` (16 pytest): пройдены без замечаний.

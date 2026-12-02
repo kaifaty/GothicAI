@@ -1657,6 +1657,49 @@ const Texture2d* Resources::loadDecalTexture(std::string_view relPath, bool isNo
   return ret;
   }
 
+const Texture2d* Resources::loadOptionalLinearTexture(std::string_view relPath) {
+  if(inst==nullptr || isHeadless() || relPath.empty())
+    return nullptr;
+  std::error_code ec;
+  std::filesystem::path resolved;
+  const auto roots = contentDirs();
+  for(const auto& root : roots) {
+    if(root.empty())
+      continue;
+    const auto cand = root / "materials" / relPath;
+    if(std::filesystem::is_regular_file(cand, ec)) {
+      resolved = cand;
+      break;
+      }
+    }
+  if(resolved.empty())
+    return nullptr;
+  std::string ext = resolved.extension().string();
+  for(char& c : ext)
+    c = char(std::tolower(static_cast<unsigned char>(c)));
+  std::lock_guard<std::recursive_mutex> g(inst->sync);
+  if(ext==".dds")
+    return inst->implLoadMaterialTexture(resolved.string(), TextureKind::Orm);
+  const std::string key = "opt_lin_img:" + resolved.string();
+  if(auto it = inst->materialTextureCache.find(key); it!=inst->materialTextureCache.end())
+    return it->second.get();
+  std::unique_ptr<Texture2d> texture;
+  try {
+    Pixmap pm(resolved.string().c_str());
+    if(!pm.isEmpty()) {
+      if(pm.format()!=TextureFormat::RGBA8)
+        pm = Pixmap(pm, TextureFormat::RGBA8);
+      texture = std::make_unique<Texture2d>(device().texture(pm, true));
+      }
+    }
+  catch(...) {
+    Log::e("materials: unable to load linear texture \"", resolved.generic_string(), "\"");
+    }
+  const auto* ret = texture.get();
+  inst->materialTextureCache.emplace(key, std::move(texture));
+  return ret;
+  }
+
 Grass::Params Resources::grassParams(std::string_view name) {
   if(isHeadless() || name.empty())
     return {};

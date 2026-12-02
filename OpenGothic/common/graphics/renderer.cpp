@@ -67,6 +67,7 @@ int32_t  Renderer::benchVolumetricClouds = -1;
 float    Renderer::benchCloudCoverage    = -1.f;
 int32_t  Renderer::benchWaterShore       = -1;
 int32_t  Renderer::benchWaterfalls       = -1;
+int32_t  Renderer::benchWaterfallFlipbook = -1;
 
 Renderer::Renderer() {
   auto& device = Resources::device();

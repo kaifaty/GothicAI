@@ -213,6 +213,16 @@ void Renderer::setupWaterfallsSettings() {
     settings.waterfallsEnabled = envWf!=0;
   Log::i("render: waterfalls = ", settings.waterfallsEnabled ? "on" : "off",
          envWf>=0 ? " by OPENGOTHIC_WATERFALLS" : " by [INTERNAL] waterfalls");
+
+  settings.waterfallFlipbook = true;
+  const auto iniFb = ::Settings::getS("INTERNAL", "waterfallFlipbook");
+  if(!iniFb.empty())
+    Waterfalls::parseSwitch(iniFb, settings.waterfallFlipbook);
+  const int envFb = Waterfalls::flipbookEnvOverride();
+  if(envFb>=0)
+    settings.waterfallFlipbook = envFb!=0;
+  Log::i("render: waterfallFlipbook = ", settings.waterfallFlipbook ? "on" : "off",
+         envFb>=0 ? " by OPENGOTHIC_WATERFALL_FLIPBOOK" : " by [INTERNAL] waterfallFlipbook");
   }
 
 void Renderer::prepareWaterfalls(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview, uint64_t tickCount) {
@@ -239,6 +249,21 @@ void Renderer::prepareWaterfalls(Tempest::Encoder<Tempest::CommandBuffer>& cmd, 
     cmd.dispatchThreads(1024, 1024);
     }
 
+  if(!wfRes.flipbookLoaded) {
+    wfRes.flipbookLoaded = true;
+    wfRes.surgePos = Resources::loadOptionalLinearTexture("own-waterfall/wf_surge_pos.dds");
+    wfRes.surgeNeg = Resources::loadOptionalLinearTexture("own-waterfall/wf_surge_neg.dds");
+    wfRes.surgeMv  = Resources::loadOptionalLinearTexture("own-waterfall/wf_surge_mv.dds");
+    wfRes.boilPos  = Resources::loadOptionalLinearTexture("own-waterfall/wf_boil_pos.dds");
+    wfRes.boilNeg  = Resources::loadOptionalLinearTexture("own-waterfall/wf_boil_neg.dds");
+    wfRes.boilMv   = Resources::loadOptionalLinearTexture("own-waterfall/wf_boil_mv.dds");
+    wfRes.flipbookReady = (wfRes.surgePos!=nullptr && wfRes.surgeNeg!=nullptr && wfRes.surgeMv!=nullptr &&
+                           wfRes.boilPos!=nullptr  && wfRes.boilNeg!=nullptr  && wfRes.boilMv!=nullptr);
+    Log::i("render: waterfall 6-way FLIP atlases = ",
+           wfRes.flipbookReady ? "loaded (own-waterfall/wf_{surge,boil}_{pos,neg,mv}.dds)"
+                               : "absent (procedural v3.1 fallback)");
+    }
+
   if(wfRes.texReady) {
     scene.waterfallFluid = &wfRes.fluidTex;
     scene.waterfallFoam  = &wfRes.foamTex;
@@ -250,8 +275,14 @@ void Renderer::prepareWaterfalls(Tempest::Encoder<Tempest::CommandBuffer>& cmd, 
     return;
     }
 
-  const bool  forceReset = wf.consumeSimReset() || wfRes.lastSimTick == 0 || tickCount < wfRes.lastSimTick ||
-                           (tickCount - wfRes.lastSimTick) > 2500u;
+  const bool flipbookActive = wfRes.flipbookReady &&
+                              Waterfalls::resolveFlipbookEnabled(settings.waterfallFlipbook, benchWaterfallFlipbook);
+  const bool modeFlipped    = (flipbookActive != wfRes.lastFlipbookActive);
+  wfRes.lastFlipbookActive  = flipbookActive;
+  const uint32_t simCount   = flipbookActive ? WaterfallSystem::FlipbookParticles : wf.particleCount();
+
+  const bool  forceReset = wf.consumeSimReset() || modeFlipped || wfRes.lastSimTick == 0 ||
+                           tickCount < wfRes.lastSimTick || (tickCount - wfRes.lastSimTick) > 2500u;
   const float dtSec      = forceReset ? 0.f : std::clamp(float(tickCount - wfRes.lastSimTick) * 0.001f, 0.f, 0.04f);
   wfRes.lastSimTick      = tickCount;
   ++wfRes.frameIdx;
@@ -260,7 +291,7 @@ void Renderer::prepareWaterfalls(Tempest::Encoder<Tempest::CommandBuffer>& cmd, 
   push.dt            = dtSec;
   push.timeSec       = float(tickCount % 3600000u) * 0.001f;
   push.emitterCount  = wf.emitterCount();
-  push.particleCount = wf.particleCount();
+  push.particleCount = simCount;
   push.reset         = forceReset ? 1u : 0u;
   push.frameIndex    = wfRes.frameIdx;
 
@@ -277,7 +308,7 @@ void Renderer::prepareWaterfalls(Tempest::Encoder<Tempest::CommandBuffer>& cmd, 
     cmd.setPushData(&push, sizeof(push));
     cmd.setPipeline(shaders.waterfallSim);
     }
-  cmd.dispatchThreads(wf.particleCount());
+  cmd.dispatchThreads(simCount);
   }
 
 void Renderer::drawWaterfallMist(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview) {
@@ -289,6 +320,18 @@ void Renderer::drawWaterfallMist(Tempest::Encoder<Tempest::CommandBuffer>& cmd, 
      scene.shadowMap[0]==nullptr || scene.shadowMap[1]==nullptr)
     return;
 
+  const bool flipbookActive = wfRes.flipbookReady &&
+                              Waterfalls::resolveFlipbookEnabled(settings.waterfallFlipbook, benchWaterfallFlipbook);
+  const uint32_t drawCount  = flipbookActive ? WaterfallSystem::FlipbookParticles : wf.particleCount();
+  Waterfalls::FlipbookPush fpush;
+  fpush.enabled = flipbookActive ? 1u : 0u;
+  fpush.mvScale = 24.f / 256.f;
+  fpush.cols    = 8u;
+  fpush.rows    = 8u;
+
+  const auto& fb = Resources::fallbackBlack();
+  const auto  clampLin = Sampler::bilinear(ClampMode::ClampToEdge);
+
   cmd.setDebugMarker("WaterfallMist");
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
   cmd.setBinding(1, wf.particleBuffer());
@@ -296,12 +339,19 @@ void Renderer::drawWaterfallMist(Tempest::Encoder<Tempest::CommandBuffer>& cmd, 
   cmd.setBinding(3, *scene.shadowMap[0], Resources::shadowSampler());
   cmd.setBinding(4, *scene.shadowMap[1], Resources::shadowSampler());
   DrawCommands::bindSunVsm(cmd, scene, 5, 6);
-  cmd.setBinding(7, *scene.fogLut,      Sampler::bilinear(ClampMode::ClampToEdge));
-  cmd.setBinding(8, *scene.fogLutMs,    Sampler::bilinear(ClampMode::ClampToEdge));
+  cmd.setBinding(7, *scene.fogLut,      clampLin);
+  cmd.setBinding(8, *scene.fogLutMs,    clampLin);
   cmd.setBinding(9, wfRes.fluidTex,     Sampler::bilinear());
   cmd.setBinding(10, wfRes.foamTex,     Sampler::bilinear());
+  cmd.setBinding(11, wfRes.surgePos ? *wfRes.surgePos : fb, clampLin);
+  cmd.setBinding(12, wfRes.surgeNeg ? *wfRes.surgeNeg : fb, clampLin);
+  cmd.setBinding(13, wfRes.surgeMv  ? *wfRes.surgeMv  : fb, clampLin);
+  cmd.setBinding(14, wfRes.boilPos  ? *wfRes.boilPos  : fb, clampLin);
+  cmd.setBinding(15, wfRes.boilNeg  ? *wfRes.boilNeg  : fb, clampLin);
+  cmd.setBinding(16, wfRes.boilMv   ? *wfRes.boilMv   : fb, clampLin);
+  cmd.setPushData(&fpush, sizeof(fpush));
   cmd.setPipeline(shaders.waterfallParticles);
-  cmd.draw(nullptr, 0, 6, 0, wf.particleCount());
+  cmd.draw(nullptr, 0, 6, 0, drawCount);
   }
 
 void Renderer::drawSkinSss(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview) {

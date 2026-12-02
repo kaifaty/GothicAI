@@ -72,8 +72,9 @@ class Renderer final {
     static float    benchCloudCoverage;
     // bench `shore off|on|default`: live water shoreline foam, caustics & wet shore band override (-1: setting)
     static int32_t  benchWaterShore;
-    // bench `waterfall off|on|default`: live procedural waterfalls, plunge-pool foam, mist & wet spray zone (-1: setting)
+    // bench `waterfall off|on|default`, `waterfall flipbook off|on|default` (-1: setting)
     static int32_t  benchWaterfalls;
+    static int32_t  benchWaterfallFlipbook;
     // bench `motionblur off|object|on|default [strength]`: live motion blur mode override (-1: setting, 0: off, 1: object, 2: full)
     static int32_t  benchMotionBlur;
     static float    benchMotionBlurStrength;
@@ -358,6 +359,7 @@ class Renderer final {
       bool           waterShoreEnabled       = true;
       LandscapeBlend::Mode landscapeBlendMode = LandscapeBlend::Mode::Full;
       bool           waterfallsEnabled       = true;
+      bool           waterfallFlipbook       = true;
       Reflections::Mode reflectionsMode = Reflections::Mode::Auto;
 
       float          sunSize            = 0;
@@ -682,11 +684,20 @@ class Renderer final {
       } wet;
 
     struct {
-      bool                      texReady    = false;
+      bool                      texReady           = false;
       Tempest::StorageImage     fluidTex; // 1024x1024 RGBA8 curl-advected fluid filaments & normals
       Tempest::StorageImage     foamTex;  // 1024x1024 RGBA8 lacy spider-web bubble foam & normals
-      uint64_t                  lastSimTick = 0;
-      uint32_t                  frameIdx    = 0;
+      bool                      flipbookLoaded     = false;
+      bool                      flipbookReady      = false;
+      bool                      lastFlipbookActive = false;
+      const Tempest::Texture2d* surgePos           = nullptr;
+      const Tempest::Texture2d* surgeNeg           = nullptr;
+      const Tempest::Texture2d* surgeMv            = nullptr;
+      const Tempest::Texture2d* boilPos            = nullptr;
+      const Tempest::Texture2d* boilNeg            = nullptr;
+      const Tempest::Texture2d* boilMv             = nullptr;
+      uint64_t                  lastSimTick        = 0;
+      uint32_t                  frameIdx           = 0;
       } wfRes;
 
     Grading::Params             prepGrading;

@@ -174,6 +174,8 @@ class Resources final {
     static const Tempest::Texture2d* loadMaterialAlbedo(std::string_view name);
     // Loads a custom PBR decal texture (.dds/.png/.tga) relative to content/decals/ or content/materials/.
     static const Tempest::Texture2d* loadDecalTexture(std::string_view relPath, bool isNormal, bool isOrm, bool& outDxt5nm);
+    // Quietly loads an optional linear RGBA texture (.dds/.png/.tga) relative to content/materials/; nullptr if absent.
+    static const Tempest::Texture2d* loadOptionalLinearTexture(std::string_view relPath);
     // The `grass` field of the texture's record, no texture loaded; off without one
     static Grass::Params             grassParams(std::string_view name);
     // The meadow's ground of the record, no texture loaded: `ground` on with its field (and `grass`); `verge` on
