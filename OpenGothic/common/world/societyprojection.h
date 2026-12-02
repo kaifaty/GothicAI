@@ -2,6 +2,7 @@
 
 #include "societypolicy.h"
 #include "society/society.h"
+#include "utils/deadlineheap.h"
 #include "world/animationlod.h"
 
 #include <chrono>
@@ -76,6 +77,8 @@ class SocietyProjection final {
       uint64_t poseClock = 0;
       uint64_t stepAt = 0;
       int64_t routineAt = 0;
+      uint32_t stepHandle = IndexedDeadlineHeap<uint64_t,uint32_t,uint32_t>::InvalidHandle;
+      uint32_t routineHandle = IndexedDeadlineHeap<int64_t,uint32_t,uint32_t>::InvalidHandle;
       std::pair<int32_t,int32_t> cell;
       bool committed = false;
       };
@@ -103,8 +106,8 @@ class SocietyProjection final {
     std::vector<SleepingActor> sleeping;
     std::map<std::pair<int32_t,int32_t>, Cell> cells;
     std::vector<uint32_t> interestWakes;
-    std::set<std::pair<uint64_t,uint32_t>> deadlines;
-    std::set<std::pair<int64_t,uint32_t>> routineDeadlines;
+    IndexedDeadlineHeap<uint64_t,uint32_t,uint32_t> deadlines;
+    IndexedDeadlineHeap<int64_t,uint32_t,uint32_t>  routineDeadlines;
     std::optional<AnimationLod::View> view;
     Tempest::Vec3 viewHero;
     size_t sleepingCount = 0;
