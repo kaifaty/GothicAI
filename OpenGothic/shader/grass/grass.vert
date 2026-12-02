@@ -62,13 +62,30 @@ struct Tilt {
   vec2 lean; // of b: the wind's lean alone
   };
 
+// Interactive radial parting around the hero's feet (graphics/grass/grassauto.h).
+vec2 bladeBend(vec3 root, vec4 bender) {
+  if(bender.w<=0.0)
+    return vec2(0.0);
+  const vec3 d = root - bender.xyz;
+  if(abs(d.y)>130.0)
+    return vec2(0.0);
+  const float r2 = dot(d.xz, d.xz);
+  const float R  = bender.w;
+  if(r2>=R*R)
+    return vec2(0.0);
+  const float dist    = sqrt(r2);
+  const float falloff = 1.0 - smoothstep(14.0, R, dist);
+  const vec2  dir     = dist>1.0 ? d.xz/dist : vec2(1.0, 0.0);
+  return dir*(falloff*1.95);
+  }
+
 // loc: the lean's pressure, the swing's share and the flutter's pressure of the place (foliageFrontAt)
 Tilt bladeTilt(vec2 fwd, float lean0, float height, float tuft, float own, float still,
-               vec4 wind, vec4 phase, vec4 swingOf, vec3 loc, vec3 root) {
+               vec4 wind, vec4 phase, vec4 swingOf, vec3 loc, vec3 root, vec4 bender) {
   Tilt r;
   const float rest = tan(lean0);
   r.a    = fwd*(rest*0.35);
-  r.b    = fwd*(rest*0.9);
+  r.b    = fwd*(rest*0.9) + bladeBend(root, bender);
   r.lean = vec2(0);
   if(wind.w<=0.0 || push.wind<=0.0)
     return r;
@@ -221,7 +238,7 @@ void main() {
   const float still = 1.0 - smoothstep(GrassStillFrom, GrassStillTo, d);
   const vec3  loc   = foliageFrontAt(root.z, scene.foliageFront.xy, scene.foliageFrontK, scene.foliageWind, scene.foliageSwing);
   const Tilt  tilt  = bladeTilt(fwd, lean0, height, tuft, rank, still, scene.foliageWind, scene.foliagePhase,
-                                scene.foliageSwing, loc, root);
+                                scene.foliageSwing, loc, root, scene.grassBender);
   // a stalk with an ear: its own nodes and widths, the ear hangs over by the blade's three bits
   const float droop = mix(GrassEarDroopMin, GrassEarDroopMax, float((b.w >> 24) & 0xFu)/7.0);
   vec3        dir   = bladeDir(tilt, t);
@@ -254,7 +271,7 @@ void main() {
     const vec3 locP  = foliageFrontAt(root.z, scene.foliageFront.zw, scene.foliageFrontK, scene.foliageWindPrev,
                                       scene.foliageSwingPrev);
     const Tilt tiltP = bladeTilt(fwd, lean0, height, tuft, rank, still, scene.foliageWindPrev, scene.foliagePhasePrev,
-                                 scene.foliageSwingPrev, locP, root);
+                                 scene.foliageSwingPrev, locP, root, scene.grassBenderPrev);
     const vec3 prev  = root + (ear ? grassEarPoint(tiltP, fwd, droop, k, n, top, height) : bladePoint(tiltP, k, n, height)) + off;
     outPrevStatic = (scene.reprojectClip*clip).xyw;
     outPrevDelta  = (scene.viewProjectPrev*vec4(prev - pos,0.0)).xyw;

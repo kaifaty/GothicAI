@@ -175,6 +175,8 @@ void Settings::load(std::u16string_view systemIni, std::u16string_view userIni) 
   // the grass round the camera (graphics/grass/grassparams.h): 0 off, 1 a smaller and thinner ring, 2 the whole;
   // OPENGOTHIC_GRASS overrides it
   defaults->set("INTERNAL",     "grass", 2);
+  defaults->set("INTERNAL",     "grassAuto", 1); // graphics/grass/grassauto.h: world-wide biome grass
+  defaults->set("INTERNAL",     "grassBend", 1); // graphics/grass/grassauto.h: hero grass parting
   defaults->set("INTERNAL",     "taaSharpness", 0.75f);
   defaults->set("INTERNAL",     "taauAntiFlicker", 1.f); // contrast-aware phase-scaled history weight boost (0: off)
   defaults->set("INTERNAL",     "specularAa", 1); // graphics/specularaa.h: normal-variance specular AA (0: off)

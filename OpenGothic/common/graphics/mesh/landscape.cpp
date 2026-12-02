@@ -4,6 +4,7 @@
 #include <cstddef>
 
 #include "graphics/mesh/submesh/packedmesh.h"
+#include "graphics/grass/grassauto.h"
 #include "graphics/landscapeseamfield.h"
 #include "graphics/shaders.h"
 
@@ -59,6 +60,12 @@ void Landscape::init(const PackedMesh& packed, bool wholeWorld, const Vec3* text
         const uint16_t tileCm = LandscapeBlend::tilePeriodCm(lsCls, sub.material.texture);
         material.landscapeMeta = LandscapeBlend::packMeta(lsCls, lsMatKey, tileCm);
         }
+      }
+
+    if(!material.grass.on && Grass::autoEnabled() && material.isSolid() && !material.isAlphaTestRequired() &&
+       !material.hasFrameAnimation() && !material.hasUvAnimation() && material.waveMaxAmplitude==0.f &&
+       material.emissive<=0.f && !material.hasProjection() && !material.foliage.on && !material.window.on) {
+      material.grass = Grass::autoParams(sub.material);
       }
 
     const auto levels = hierarchy ? std::span(packed.clusterLevels).subspan(id,sub.iboLength/PackedMesh::MaxInd) :

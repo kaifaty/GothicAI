@@ -5,6 +5,7 @@
 // and the processor's mirror of the wind's travelling front against the scene's wind. CPU only: no device, no game
 // data.
 #include "graphics/foliagefront.h"
+#include "graphics/grass/grassauto.h"
 #include "graphics/grass/grassdiag.h"
 #include "graphics/grass/grassfield.h"
 #include "graphics/grass/grasspack.h"
@@ -1256,6 +1257,100 @@ void plots() {
   require(fromDir.grass.size()==2, "the files of grass.d are read, a broken one among them is passed by");
   }
 
+void autoBiomes() {
+  using Grass::Biome;
+  // Positive biomes across NEWWORLD, OLDWORLD, ADDONWORLD
+  for(const char* tex : {"NW_NATURE_SWEETGRASS_01.TGA", "NW_NATURE_WALDBODEN_03.TGA",
+                         "OWODFLGRASSMI.TGA", "OWODFLGRASSLI.TGA", "OWODPAIGRASSMI.TGA",
+                         "NW_SEQ_GROUND_01_XL.TGA", "NW_SEQ_GROUND_02_XL.TGA"})
+    require(Grass::classifyBiome(tex)==Biome::Meadow, std::string("expected Meadow: ")+tex);
+
+  for(const char* tex : {"NW_NATURE_DARKWOOD_BODEN_01.TGA", "NW_NATURE_DARKWOOD_BODEN_VAR_02.TGA",
+                         "NW_NATURE_DARKWOOD_BODEN_ROOT_01.TGA", "NW_NATURE_DARKWOOD_TREE_QUAD_01.TGA",
+                         "NW_NATURE_WBODEN_VAR_02.TGA", "NW_NATURE_WBODEN_VAR_03.TGA",
+                         "OW_FOREST_FORESTGROUND_00.TGA"})
+    require(Grass::classifyBiome(tex)==Biome::Forest, std::string("expected Forest: ")+tex);
+
+  for(const char* tex : {"NW_NATURE_WALDBODEN_TRANS_01.TGA", "NW_NATURE_WALDBODEN_TRANS_ACKER_01.TGA",
+                         "NW_NATURE_TRANS_KIES_WALDBODEN_01.TGA", "NW_NATURE_SEESTRAND_TRANS_BODEN_01.TGA",
+                         "NW_NATURE_PATH_5_TO_GROUND_TRANS.TGA", "NW_NATURE_PATH_TO_DARKW_TRANS.TGA",
+                         "NW_NATURE_TRANS_PATH_07_TO_DARKW_06.TGA", "OW_FOREST_TRANS_01.TGA",
+                         "NW_SEQ_NATURE_GROUNDTRANS_05_XL.TGA"})
+    require(Grass::classifyBiome(tex)==Biome::Transition, std::string("expected Transition: ")+tex);
+
+  for(const char* tex : {"NW_SEQ_NATURE_SWAMPGROUND_01_XL.TGA", "PCODFLSWAMP01.TGA"})
+    require(Grass::classifyBiome(tex)==Biome::Swamp, std::string("expected Swamp: ")+tex);
+
+  for(const char* tex : {"OW_SURFACE_GRASSSTONES_02.TGA", "OW_SURFACE_GRASSSTONES_06.TGA",
+                         "OW_SURFACE_DRYGROUND_01.TGA", "OW_SURFACE_DRYGROUND_01A.TGA",
+                         "OW_SURFACE_PATHGREENSTONES_01.TGA", "OWODWAGRASSMISLOP.TGA",
+                         "NW_SEQ_GROUND_04_XL.TGA"})
+    require(Grass::classifyBiome(tex)==Biome::Dry, std::string("expected Dry: ")+tex);
+
+  // Strict exclusions: roads, plowed fields, sand, gravel, burned, rocks, city, monastery, decals, vegetation, caves
+  for(const char* tex : {"", "NW_NATURE_PATH_06.TGA", "NW_NATURE_PATH_02.TGA", "NW_NATURE_DARKWOOD_PATH_06.TGA",
+                         "NW_NATURE_DARKWOOD_PATH_07.TGA", "NW_SEQ_GRASSPATH_01_XL.TGA", "NW_SEQ_GRAVELPATH_01.TGA",
+                         "NW_NATURE_ACKER_01.TGA", "NW_NATURE_ACKER_02.TGA",
+                         "NW_NATURE_KIES_01.TGA", "NW_NATURE_SEESAND_01.TGA", "NW_NATURE_SEESTRAND_01.TGA",
+                         "NW_NATURE_SEEBODEN_01.TGA", "NW_NATURE_GREATSEA_SAND_03.TGA",
+                         "NW_NATURE_SMALL_STREAM_GROUND_01.TGA", "NW_SEQ_NATURE_WHITESAND_01.TGA",
+                         "NW_NATURE_WALDBODEN_BURNED_01.TGA", "NW_NATURE_WALDBODEN_TRANS_BURNED_01.TGA",
+                         "NW_NATURE_STEIN_02.TGA", "NW_NATURE_STEIN_03.TGA", "NW_NATURE_DARKWOOD_FELS_01.TGA",
+                         "NW_NATURE_GRASS_DECAL_01.TGA", "NW_MISC_GRASS_SPITZEN_01.TGA",
+                         "NW_NATURE_TREE_04.TGA", "NW_NATURE_BRANCH_01.TGA", "NW_NATURE_BARK_04.TGA",
+                         "NW_CITY_HAFENKAI_BODEN_01.TGA", "NW_MONASTERY_GROUND_04.TGA",
+                         "NW_MISC_OLDSTONEPATH_01.TGA", "NW_MISC_WATERFALL_MOSS_01.TGA",
+                         "OW_ICEDRAGON_SNOW_03.TGA", "OW_ICEDRAGON_GROUND_01.TGA",
+                         "OW_FIREDRAGON_GROUND_01.TGA", "OW_SURFACE_WASTELAND_04.TGA",
+                         "OWODWAGRASSDAMOUNTAINCLOSE.TGA", "NW_DRAGONISLAND_GROUND_01.TGA",
+                         "OWN_CROP_STAND.TGA", "GROUND_NONE.TGA", "UNLISTED.TGA"})
+    require(Grass::classifyBiome(tex)==Biome::None, std::string("expected None: ")+tex);
+
+  // Interior/cave room copies must never grow outdoor grass even when reusing earth textures
+  require(Grass::isExcludedRoom("S:TROLLCAVE04_NW_NATURE_WALDBODEN_03"), "cave room excluded");
+  require(Grass::isExcludedRoom("S:GRPCAVE05_NW_NATURE_DARKWOOD_BODEN_01"), "cave room excluded");
+  require(Grass::isExcludedRoom("S:HAUS01_NW_NATURE_SWEETGRASS_01"), "house room excluded");
+  require(Grass::isExcludedRoom("S:ADDADANOS03_NW_SEQ_GROUND_02_XL"), "temple room excluded");
+  require(!Grass::isExcludedRoom("NW_NATURE_DARKWOOD_BODEN_01"), "outdoor material not excluded");
+  require(Grass::classifyBiome("NW_NATURE_DARKWOOD_BODEN_01.TGA", "S:TROLLCAVE04_NW_NATURE_DARKWOOD_BODEN_01")==Biome::None,
+          "cave copy of darkwood floor must not grow grass");
+  require(Grass::classifyBiome("NW_NATURE_SWEETGRASS_01.TGA", "", asset::MaterialGroup::WATER)==Biome::None,
+          "water group must not grow grass");
+
+  // Biome profiles produce valid packable Grass::Params, and non-solid/animated materials are skipped
+  for(Biome b : {Biome::Meadow, Biome::Forest, Biome::Transition, Biome::Swamp, Biome::Dry}) {
+    const auto p = Grass::biomeParams(b);
+    require(p.on && p.density>0.f && p.density<=Grass::MaxDensity && p.height>=5.f && p.height<=Grass::MaxHeight &&
+            Grass::pack(p)!=0u, "biome profile must be valid and packable");
+    }
+  require(!Grass::biomeParams(Biome::None).on, "None biome must be off");
+
+  asset::Material m;
+  m.texture            = "NW_NATURE_DARKWOOD_BODEN_01.TGA";
+  m.group              = asset::MaterialGroup::EARTH;
+  m.wave_max_amplitude = 1589.f; // leftover Spacer value with wave_mode==NONE must be ignored
+  require(Grass::autoParams(m).on, "solid outdoor darkwood floor gets auto grass");
+  m.alpha_func = asset::AlphaFunction::BLEND;
+  require(!Grass::autoParams(m).on, "alpha-blended material skipped");
+  m.alpha_func = asset::AlphaFunction::NONE;
+  m.wave_mode  = asset::WaveMode::GROUND;
+  require(!Grass::autoParams(m).on, "wavy material skipped");
+  m.wave_mode        = asset::WaveMode::NONE;
+  m.texture_anim_fps = 4.f;
+  require(!Grass::autoParams(m).on, "animated material skipped");
+
+  // Switch & bench override checks
+  Grass::setAutoSwitch(false, false);
+  require(!Grass::autoEnabled() && !Grass::bendEnabled(), "switches reflect false");
+  Grass::setBenchBend(1);
+  require(Grass::bendEnabled(), "bench bend on overrides ini");
+  Grass::setBenchBend(0);
+  require(!Grass::bendEnabled(), "bench bend off overrides ini");
+  Grass::setBenchBend(-1);
+  Grass::setAutoSwitch(true, true);
+  require(Grass::autoEnabled() && Grass::bendEnabled(), "switches restored to true");
+  }
+
 }
 
 int main() {
@@ -1279,6 +1374,7 @@ int main() {
     placementKept();
     placementEar();
     plots();
+    autoBiomes();
     windFront();
     assertions += grassCoverTests();
     std::cout << "{\"test\":\"grass\",\"passed\":true,\"assertions\":" << assertions << "}\n";

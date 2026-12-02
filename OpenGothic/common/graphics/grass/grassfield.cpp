@@ -8,6 +8,7 @@
 #include <cmath>
 #include <string>
 
+#include "graphics/grass/grassauto.h"
 #include "graphics/grass/grassdiag.h"
 #include "graphics/sceneglobals.h"
 #include "graphics/shaders.h"
@@ -98,10 +99,18 @@ uint16_t GrassField::slotOf(const asset::Material& m) {
   std::string name = m.texture;
   for(auto& c:name)
     c = char(std::toupper(static_cast<unsigned char>(c)));
+  auto params = Resources::grassParams(name);
+  const bool explicitRec = params.on;
+  if(!explicitRec) {
+    if(!Grass::autoEnabled() || Grass::isExcludedRoom(m.name))
+      return uint16_t(-1);
+    params = Grass::autoParams(m);
+    if(!params.on)
+      return uint16_t(-1);
+    }
   if(const auto it = slotByTexture.find(name); it!=slotByTexture.end())
     return it->second;
-  auto params = Resources::grassParams(name);
-  if(params.on && layers) {
+  if(explicitRec && layers) {
     // the ground's own layers: the sward lies by the cover's rule, a blade takes its colour from the sward's map
     if(const auto g = Resources::groundParams(name); g.ground.on) {
       params.cover = true;

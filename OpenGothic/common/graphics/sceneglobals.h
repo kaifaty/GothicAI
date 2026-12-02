@@ -105,6 +105,8 @@ class SceneGlobals final {
     void setLandscapeBlend(bool seamEnabled, bool cliffEnabled);
     // Volumetric 3D clouds, ground cloud shadows & storm sky (graphics/volumetricclouds.h, Stage 6 / B8)
     void setClouds(const Tempest::Vec4& params, const Tempest::Vec4& wind);
+    // Interactive hero grass parting (graphics/grass/grassauto.h, shader/grass/grass.vert)
+    void setGrassBender(const Tempest::Vec3& pos, float radiusCm);
 
     void setTime(uint64_t time);
     void commitUbo(uint8_t fId);
@@ -259,6 +261,8 @@ class SceneGlobals final {
       Tempest::Vec4                   pomParams        = {1.f, 0.f, 0.f, 0.f}; // x: POM scale multiplier
       Tempest::Vec4                   cloudParams      = {0.46f, 0.048f, 0.f, 0.f}; // x: coverage, y: sigma_t, z: storm, w: enabled
       Tempest::Vec4                   cloudWind        = {0.f, 0.f, 1400.f, 3800.f}; // xy: wind offset (m), z: baseH, w: topH
+      Tempest::Vec4                   grassBender      = {0.f, 0.f, 0.f, 0.f}; // xyz: hero pos cm, w: bend radius cm (0 off)
+      Tempest::Vec4                   grassBenderPrev  = {0.f, 0.f, 0.f, 0.f}; // previous frame for motion vectors
       };
 
     Tempest::UniformBuffer<UboGlobal> uboGlobalPf[Resources::MaxFramesInFlight][V_Count];
@@ -268,6 +272,7 @@ class SceneGlobals final {
 
     bool                              zWindEnabled = false;
     bool                              grassDrawn   = false; // setGrassDrawn
+    bool                              grassBenderValid = false;
     bool                              landscapeMask = false;
     bool                              legacyWind = true;
     float                             windScale = 1.f;
