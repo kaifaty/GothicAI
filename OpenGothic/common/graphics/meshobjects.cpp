@@ -142,13 +142,15 @@ VisualObjects::MorphSample MeshObjects::Mesh::morphSample(std::string_view anim,
   return {};
   }
 
-Bounds MeshObjects::Mesh::bounds() const {
-  if(nodesCount()==0)
-    return Bounds();
+void MeshObjects::Mesh::updateBounds() {
+  if(nodesCount()==0) {
+    cachedBounds = Bounds();
+    return;
+    }
   auto b = node(0).bounds();
   for(size_t i=1; i<nodesCount(); ++i)
     b.assign(b,node(i).bounds());
-  return b;
+  cachedBounds = b;
   }
 
 const PfxEmitterMesh* MeshObjects::Mesh::toMeshEmitter() const {
@@ -179,6 +181,7 @@ MeshObjects::Mesh::Mesh(MeshObjects& owner, const StaticMesh& mesh, int32_t vers
       n.position.identity();
       cpuSub.push_back(std::move(n));
       }
+    updateBounds();
     return;
     }
   sub.reset(new Item[mesh.sub.size()]);
@@ -193,6 +196,7 @@ MeshObjects::Mesh::Mesh(MeshObjects& owner, const StaticMesh& mesh, int32_t vers
     sub[subCount] = std::move(it);
     ++subCount;
     }
+  updateBounds();
   }
 
 MeshObjects::Mesh::Mesh(MeshObjects& owner, const StaticMesh& mesh,
@@ -209,6 +213,7 @@ MeshObjects::Mesh::Mesh(MeshObjects& owner, const StaticMesh& mesh,
       n.position.identity();
       cpuSub.push_back(std::move(n));
       }
+    updateBounds();
     return;
     }
   sub.reset(new Item[mesh.sub.size()]);
@@ -220,6 +225,7 @@ MeshObjects::Mesh::Mesh(MeshObjects& owner, const StaticMesh& mesh,
     sub[subCount] = std::move(it);
     ++subCount;
     }
+  updateBounds();
   }
 
 MeshObjects::Mesh::Mesh(MeshObjects& owner, const ProtoMesh& mesh,
@@ -249,6 +255,7 @@ MeshObjects::Mesh::Mesh(MeshObjects& owner, const ProtoMesh& mesh,
         n.position.identity();
         cpuSub.push_back(std::move(n));
         }
+    updateBounds();
     return;
     }
   const size_t skinnedCount = mesh.skinedNodesCount();
@@ -287,6 +294,7 @@ MeshObjects::Mesh::Mesh(MeshObjects& owner, const ProtoMesh& mesh,
       }
     }
 
+  updateBounds();
   if(mesh.morph.size()>0)
     startMMAnim(mesh.morph[0].name,1,uint64_t(-1));
   }
@@ -304,6 +312,7 @@ MeshObjects::Mesh &MeshObjects::Mesh::operator =(MeshObjects::Mesh &&other) {
   std::swap(textureOwnerSpatial, other.textureOwnerSpatial);
   std::swap(textureOwnerAnchor, other.textureOwnerAnchor);
   std::swap(textureOwnerReach, other.textureOwnerReach);
+  std::swap(cachedBounds, other.cachedBounds);
   return *this;
   }
 

@@ -59,20 +59,9 @@ struct WorldObjects::FarIdleState final {
     std::vector<uint32_t> actors;
     };
 
-  struct VisCache {
-    uint64_t      viewGen = 0;
-    uint32_t      seq     = 0;
-    Tempest::Vec3 pos{};
-    float         rot     = 0.f;
-    float         midY    = 0.f;
-    float         radius  = 0.f;
-    bool          visible = false;
-    };
-
   std::unordered_map<uint32_t, SleepingActor> sleeping;
   std::map<std::pair<int32_t,int32_t>, Cell>  cells;
   std::vector<uint32_t>                       interestWakes;
-  std::vector<VisCache>                       visCache;
   std::set<std::pair<uint64_t, uint32_t>>     deadlines;
   std::set<std::pair<int64_t, uint32_t>>      routineDeadlines;
   std::optional<AnimationLod::View>           view;
@@ -429,29 +418,11 @@ bool WorldObjects::tryFarIdle(Npc& npc) {
     return false;
   if(BodyObservations::watchedCount()!=0 && BodyObservations::watched(npc))
     return false;
-  const auto  idx  = npc.societyDispatchIndex;
-  const auto  seq  = npc.creationSeq();
-  const auto  rot  = npc.rotation();
-  const auto& bnd  = npc.bounds();
-  const float midY = bnd.bbox[0].y + bnd.bbox[1].y;
-  const float rad  = bnd.rConservative;
-  bool visible = false;
-  bool cached  = false;
-  if(idx<farIdle->visCache.size()) {
-    const auto& vc = farIdle->visCache[idx];
-    if(vc.viewGen==farIdle->viewGeneration && vc.seq==seq && vc.pos==pos &&
-       vc.rot==rot && vc.midY==midY && vc.radius==rad) {
-      visible = vc.visible;
-      cached  = true;
-      }
-    }
-  if(!cached) {
-    visible = farIdle->view->visible(npc);
-    if(idx>=farIdle->visCache.size())
-      farIdle->visCache.resize(std::max(npcArr.size(),size_t(idx)+1));
-    farIdle->visCache[idx] = {farIdle->viewGeneration,seq,pos,rot,midY,rad,visible};
-    }
-  if(visible)
+  // Each candidate path runs its own cheap readiness gates before checking
+  // societyVisibilityBlocker (which tests farIdle->view->visible(npc) unless
+  // persistent society is active). Check view visibility eagerly only in the
+  // persistent-society case so >99% ineligible calls never touch the frustum.
+  if(owner.persistentSocietyEnabled() && farIdle->view->visible(npc))
     return false;
   if(npc.isMonster()) {
     gtime windowEnd;

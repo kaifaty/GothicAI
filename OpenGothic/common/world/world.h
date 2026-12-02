@@ -247,6 +247,10 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     const WayPoint&      deadPoint() const;
 
     void                 detectNpcNear(std::function<void(Npc&)> f);
+    const std::vector<Npc*>& npcNearList() const { return wobj.npcNearList(); }
+    void                 onPlacedItemPhysicsEnabled(Item& item) { wobj.onPlacedItemPhysicsEnabled(item); }
+    void                 onPlacedItemPhysicsDisabled(Item& item) { wobj.onPlacedItemPhysicsDisabled(item); }
+    void                 invalidatePlacedItemCells() { wobj.invalidatePlacedItemCells(); }
     void                 detectNpc (const Tempest::Vec3& p, const float r, const std::function<void(Npc&)>& f);
     void                 detectItem(const Tempest::Vec3& p, const float r, const std::function<void(Item&)>& f);
     uint64_t             itemsVersion() const { return wobj.itemsVersion(); }

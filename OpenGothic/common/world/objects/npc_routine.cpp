@@ -81,7 +81,7 @@ bool Npc::startState(ScriptFn id, std::string_view wp, gtime endTime, bool noFin
   aiState.sTime        = owner.tickCount();
   aiState.eTime        = endTime;
   aiState.loopNextTime = owner.tickCount();
-  aiState.hint         = st.name();
+  aiState.setHint(st.name());
   if(hasRestingBodyActivity())
     owner.noteNpcCellChange(*this);
   if(bodyTraceRecord.id!=0 && !bodyTraceEntered && isDead())

@@ -148,6 +148,7 @@ class Item : public Vob {
     uint8_t                        itSlot   = NSLOT;
     uint32_t                       placedZenId = uint32_t(-1);
     bool                           placedAllowed = true;
+    bool                           inPlacedDynamic = false;
 
     modkit::ItemUid                itemUid{};
     modkit::EntityId               entId{};

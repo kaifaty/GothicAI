@@ -117,6 +117,9 @@ void WorldObjects::load(Serialize &fin) {
   }
   for(auto& source:placedItems)
     source.item=nullptr;
+  placedDynamicItems.clear();
+  placedItemCells.clear();
+  placedItemCellsDirty = true;
   itemArr.clear();
   items.clear();
   npcByEntityId.clear();
@@ -427,6 +430,7 @@ void WorldObjects::finalizePlacedItems() {
           }
     owner.invalidateVobIndex();
     }
+  placedItemCellsDirty=true;
   placedValidationMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
   Tempest::Log::i("placed item geometry: ",placedItems.size()," candidates, ",allowed,
                  " allowed, ",placedValidationMs," ms");
@@ -450,17 +454,31 @@ WorldObjects::PhysicsDigest WorldObjects::physicsDigest() const {
   return result;
   }
 
-void WorldObjects::tickPlacedItems() {
-  placedCreatedThisFrame=0;
-  if(!Settings::physicsFlags().placedItems)
+static int64_t packPlacedCell(int32_t cx, int32_t cz) {
+  return (int64_t(cx)<<32) | uint32_t(cz);
+  }
+
+void WorldObjects::onPlacedItemPhysicsEnabled(Item& item) {
+  if(!item.isPlacedItem() || item.inPlacedDynamic)
     return;
-  const auto* hero=owner.player();
-  if(hero==nullptr)
+  item.inPlacedDynamic = true;
+  placedDynamicItems.push_back(&item);
+  }
+
+void WorldObjects::onPlacedItemPhysicsDisabled(Item& item) {
+  if(!item.inPlacedDynamic)
     return;
-  constexpr float enterSquared=2000.f*2000.f, leaveSquared=2200.f*2200.f;
-  constexpr size_t creationBudget=4;
-  for(auto& source:placedItems) {
-    auto* item=source.item;
+  item.inPlacedDynamic = false;
+  std::erase(placedDynamicItems,&item);
+  placedItemCellsDirty = true;
+  }
+
+void WorldObjects::rebuildPlacedItemCells() {
+  constexpr float cellSize = 2200.f;
+  placedItemCells.clear();
+  for(size_t i=0; i<placedItems.size(); ++i) {
+    auto& source = placedItems[i];
+    auto* item = source.item;
     if(item==nullptr)
       continue;
     if(!source.validation.enabled) {
@@ -468,14 +486,65 @@ void WorldObjects::tickPlacedItems() {
         item->setPhysicsDisable();
       continue;
       }
-    const float distance=(item->position()-hero->position()).quadLength();
-    if(item->isDynamic()) {
-      if(distance>leaveSquared && item->physicsSleeping())
-        item->setPhysicsDisable();
+    const auto pos = item->position();
+    const int32_t cx = int32_t(std::floor(pos.x/cellSize));
+    const int32_t cz = int32_t(std::floor(pos.z/cellSize));
+    placedItemCells[packPlacedCell(cx,cz)].push_back({item,pos,uint32_t(i)});
+    }
+  placedItemCellsDirty = false;
+  }
+
+void WorldObjects::tickPlacedItems() {
+  placedCreatedThisFrame=0;
+  if(!Settings::physicsFlags().placedItems)
+    return;
+  const auto* hero=owner.player();
+  if(hero==nullptr)
+    return;
+  if(placedItemCellsDirty)
+    rebuildPlacedItemCells();
+  constexpr float cellSize=2200.f;
+  constexpr float enterSquared=2000.f*2000.f, leaveSquared=2200.f*2200.f;
+  constexpr size_t creationBudget=4;
+  const auto heroPos=hero->position();
+  for(size_t i=placedDynamicItems.size(); i-->0;) {
+    auto* item=placedDynamicItems[i];
+    if(!item->isDynamic()) {
+      item->inPlacedDynamic=false;
+      placedDynamicItems.erase(placedDynamicItems.begin()+ptrdiff_t(i));
+      continue;
       }
-    else if(distance<enterSquared && placedCreatedThisFrame<creationBudget) {
-      placedCreatedThisFrame+=item->wakePhysics() ? 1 : 0;
+    if(!item->placedAllowed) {
+      item->setPhysicsDisable();
+      continue;
       }
+    const float distance=(item->position()-heroPos).quadLength();
+    if(distance>leaveSquared && item->physicsSleeping())
+      item->setPhysicsDisable();
+    }
+  if(placedItemCellsDirty)
+    rebuildPlacedItemCells();
+  placedWakeScratch.clear();
+  const int32_t hcx=int32_t(std::floor(heroPos.x/cellSize));
+  const int32_t hcz=int32_t(std::floor(heroPos.z/cellSize));
+  for(int32_t dx=-1; dx<=1; ++dx)
+    for(int32_t dz=-1; dz<=1; ++dz) {
+      const auto it=placedItemCells.find(packPlacedCell(hcx+dx,hcz+dz));
+      if(it==placedItemCells.end())
+        continue;
+      for(const auto& entry:it->second) {
+        if((entry.pos-heroPos).quadLength()<enterSquared && !entry.item->isDynamic())
+          placedWakeScratch.emplace_back(entry.order,entry.item);
+        }
+      }
+  if(placedWakeScratch.size()>1)
+    std::sort(placedWakeScratch.begin(),placedWakeScratch.end(),
+              [](const auto& a, const auto& b) { return a.first<b.first; });
+  for(const auto& [order,item]:placedWakeScratch) {
+    (void)order;
+    if(placedCreatedThisFrame>=creationBudget)
+      break;
+    placedCreatedThisFrame+=item->wakePhysics() ? 1 : 0;
     }
   }
 
@@ -548,6 +617,7 @@ void WorldObjects::loadPlacedItems(Serialize& fin) {
       throw std::runtime_error("Unknown placed item save identity");
     linkPlacedItem(*source,*itemArr[index]);
     }
+  placedItemCellsDirty=true;
   }
 
 // Keep the training/arena dependencies in this translation unit, as for the animation tail.
@@ -1006,6 +1076,12 @@ std::unique_ptr<Npc> WorldObjects::takeNpc(const Npc* ptr) {
       npc.simTick().pending = npc.pendingSimTick();
       npc.simTick().idleParked = false;
       npc.inNpcCellMembers = false;
+      npc.cellDeferred = false;
+      npc.inSocietyPoseDebts = false;
+      npc.inNpcCombat = false;
+      npc.inNpcBodyCandidates = false;
+      npc.inNpcNearMembers = false;
+      npc.npcCellPtr = nullptr;
       npc.setAnimationLodTargeted(false);
       std::erase(animLodPinned,&npc);
       invalidateNpcOrder();
@@ -1614,6 +1690,7 @@ std::unique_ptr<Item> WorldObjects::takeItem(Item &it) {
             }
         ret->placedZenId=uint32_t(-1);
         ret->placedAllowed=true;
+        placedItemCellsDirty=true;
         }
       onItemRemoved(*ret);
       return ret;

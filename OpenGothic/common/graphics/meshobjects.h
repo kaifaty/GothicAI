@@ -93,13 +93,14 @@ class MeshObjects final {
         size_t nodesCount() const { return subCount+cpuSub.size(); }
         Node   node(size_t i) const { return cpuOnly ? Node(&cpuSub[i]) : Node(&sub[i]); }
 
-        Bounds bounds() const;
+        const Bounds& bounds() const { return cachedBounds; }
         const ProtoMesh* protoMesh() const { return proto; }
 
         const PfxEmitterMesh* toMeshEmitter() const;
 
       private:
         void implSetObjMatrix(const Tempest::Matrix4x4& mt, const Tempest::Matrix4x4* tr);
+        void updateBounds();
 
         std::unique_ptr<Item[]> sub;
         size_t                  subCount=0;
@@ -114,6 +115,7 @@ class MeshObjects final {
         bool                    textureOwnerKnown = false, textureOwnerSpatial = false;
         Tempest::Vec3           textureOwnerAnchor;
         float                   textureOwnerReach = 0;
+        Bounds                  cachedBounds;
         std::vector<CpuNode>     cpuSub;
         friend bool TestBench::ragdollBodyDrawable(const Npc& npc);
       };

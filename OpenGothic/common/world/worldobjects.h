@@ -134,6 +134,10 @@ class WorldObjects final {
     Npc*           findNpcByInstance(size_t instance, size_t n = 0);
     Item*          findItemByInstance(size_t instance, size_t n = 0);
     void           detectNpcNear(const std::function<void(Npc&)>& f);
+    const std::vector<Npc*>& npcNearList() const { return npcNear; }
+    void           onPlacedItemPhysicsEnabled(Item& item);
+    void           onPlacedItemPhysicsDisabled(Item& item);
+    void           invalidatePlacedItemCells() { placedItemCellsDirty = true; }
     void           detectNpc (const float x, const float y, const float z, const float r, const std::function<void(Npc&)>&  f);
     void           detectItem(const float x, const float y, const float z, const float r, const std::function<void(Item&)>& f);
     uint64_t       itemsVersion() const { return items.version(); }
@@ -264,15 +268,6 @@ class WorldObjects final {
 
     static constexpr float NpcNearPolicyRadius = 3000.f;
     using NpcCellKey = std::pair<int32_t,int32_t>;
-    struct NpcCellMember {
-      NpcCellKey    key{};
-      Tempest::Vec3 position{}, lo{}, hi{};
-      std::optional<NpcSimTier> tierOverride;
-      NpcProcessPolicy policy = NpcProcessPolicy::AiFar2;
-      bool          deferred = false;
-      bool          combat = false;
-      bool          bodyCandidate = false;
-      };
     struct NpcCell {
       std::vector<Npc*> actors;
       Tempest::Vec3 lo{}, hi{};
@@ -283,7 +278,6 @@ class WorldObjects final {
       std::optional<std::array<NpcSimTier,2>> tiers;
       };
     std::map<NpcCellKey,NpcCell> npcCells;
-    std::unordered_map<Npc*,NpcCellMember> npcCellMembers;
     std::unordered_set<Npc*> societyPoseDebts;
     std::mutex npcCellChangeLock;
     std::vector<Npc*> npcCellChanges, latePoses;
@@ -391,6 +385,16 @@ class WorldObjects final {
     std::vector<StaticObj*>            objStatic;
     std::vector<std::unique_ptr<Item>> itemArr;
     std::vector<PlacedItem>            placedItems;
+    struct PlacedCellItem {
+      Item*         item = nullptr;
+      Tempest::Vec3 pos{};
+      uint32_t      order = 0;
+      };
+    std::vector<Item*>                 placedDynamicItems;
+    std::unordered_map<int64_t,std::vector<PlacedCellItem>> placedItemCells;
+    std::vector<std::pair<uint32_t,Item*>> placedWakeScratch;
+    bool                               placedItemCellsDirty = true;
+    void                               rebuildPlacedItemCells();
     double                            placedValidationMs = 0;
     PlacedCensusLoad                  placedCensus;
     size_t                            placedCreatedThisFrame = 0;

@@ -403,6 +403,7 @@ void MdlVisual::setVisualBody(WorldView& owner, MeshObjects::Mesh&& body) {
       if(!slot.hasNode)
         setSlotAttachment(owner.addAtachView(slot,0),slot.name);
   view=std::move(body);
+  refreshBounds();
   bodyDetached=false;
   addTextureOwner(view);
   bindBodyRig();
@@ -416,6 +417,7 @@ void MdlVisual::setVisualBody(WorldView& owner, MeshObjects::Mesh&& body) {
 
 void MdlVisual::clearVisualBody() {
   view={};
+  refreshBounds();
   bindBodyRig();  // no body, no rig: the effects on its skin let go of the palette
   attach.clear();
   for(auto& slot:item)
@@ -525,6 +527,7 @@ void MdlVisual::implSetBody(Npc* npc, World& world, MeshObjects::Mesh&& body, co
     syncAttaches();
     }
   view = std::move(body);
+  refreshBounds();
   addTextureOwner(view);
   view.setAsGhost(hnpcFlagGhost);
   view.setFatness(npc==nullptr ? 0 : npc->fatness());
@@ -1529,11 +1532,11 @@ uint16_t MdlVisual::comboLength() const {
   return skInst->comboLength();
   }
 
-Bounds MdlVisual::bounds() const {
+void MdlVisual::refreshBounds() {
   auto b = view.bounds();
   if(!head.view.isEmpty())
     b.assign(b,head.view.bounds());
-  return b;
+  cachedBounds = b;
   }
 
 void MdlVisual::bind(MeshAttach& slot, MeshObjects::Mesh&& itm, std::string_view bone) {
@@ -1541,6 +1544,8 @@ void MdlVisual::bind(MeshAttach& slot, MeshObjects::Mesh&& itm, std::string_view
   slot.view   = std::move(itm);
   addTextureOwner(slot.view);
   slot.bone   = bone;
+  if(&slot==&head)
+    refreshBounds();
   // sync?
   }
 

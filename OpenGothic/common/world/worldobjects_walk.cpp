@@ -28,39 +28,41 @@ void WorldObjects::noteNpcCellChange(Npc& npc) {
 
 void WorldObjects::updateNpcCell(Npc& npc) {
   npc.npcCellChangePending.store(false,std::memory_order_relaxed);
+  const bool hasPrevious = npc.inNpcCellMembers;
   npc.inNpcCellMembers = true;
   const auto position = npc.position();
   const auto chunk = ChunkId::fromPosition(position.x,position.z);
   const NpcCellKey key{chunk.x,chunk.z};
-  const auto existing = npcCellMembers.find(&npc);
-  const auto* previous = existing!=npcCellMembers.end() ? &existing->second : nullptr;
+  const NpcCellKey prevKey{npc.npcCellKeyX,npc.npcCellKeyZ};
   const auto override = npc.simTierOverride();
   const auto policy = npc.processPolicy();
   const bool combat = !npc.farOpponent && npc.target()!=nullptr;
   const bool bodyCandidate = !npc.farOpponent && (npc.hasCampfireActivity() || npc.bodySuspended() ||
       (AnimationLod::config().enabled && NpcSimTiers::mode()==NpcSimTiers::Mode::Auto && npc.hasRestingBodyActivity()));
-  if(!previous || previous->key!=key || previous->tierOverride!=override)
+  if(!hasPrevious || prevKey!=key || npc.npcCellTierOverride!=override)
     npcTierChanges.insert(&npc);
-  if(previous && (previous->position!=position || previous->policy!=policy)) {
-    const auto step=position-previous->position;
+  if(hasPrevious && (npc.npcCellPosition!=position || npc.npcCellPolicy!=policy)) {
+    const auto step=position-npc.npcCellPosition;
     // Ordinary movement cannot make an already far NPC near. Explicit policy
     // changes and any jump still request the exact distance re-evaluation.
-    const bool farMove = previous->policy==NpcProcessPolicy::AiFar2 && policy==previous->policy &&
+    const bool farMove = npc.npcCellPolicy==NpcProcessPolicy::AiFar2 && policy==npc.npcCellPolicy &&
                          step.quadLength()<300.f*300.f && !npc.isPlayer();
     if(!farMove)
       npcPolicyChanges.insert(&npc);
     }
-  if(!previous || previous->combat!=combat) {
+  if(combat!=npc.inNpcCombat) {
     if(combat)
       npcCombat.insert(&npc);
     else
       npcCombat.erase(&npc);
+    npc.inNpcCombat = combat;
     }
-  if(!previous || previous->bodyCandidate!=bodyCandidate) {
+  if(bodyCandidate!=npc.inNpcBodyCandidates) {
     if(bodyCandidate)
       npcBodyCandidates.insert(&npc);
     else
       npcBodyCandidates.erase(&npc);
+    npc.inNpcBodyCandidates = bodyCandidate;
     npcBodyCandidatesDirty = true;
     }
   const bool deferred = npc.hasDeferredAnimation() || npc.societyWalkOwned();
@@ -74,40 +76,51 @@ void WorldObjects::updateNpcCell(Npc& npc) {
     lo = {std::min(lo.x,position.x),std::min(lo.y,position.y),std::min(lo.z,position.z)};
     hi = {std::max(hi.x,position.x),std::max(hi.y,position.y),std::max(hi.z,position.z)};
     }
+  const bool prevDeferred = npc.cellDeferred;
+  const auto prevLo = npc.cellLo;
+  const auto prevHi = npc.cellHi;
   npc.cellDeferred = deferred;
   npc.cellLo = lo;
   npc.cellHi = hi;
-  if(deferred && npc.hasSocietyAnimationDebt())
-    societyPoseDebts.insert(&npc);
-  else if(!previous || previous->deferred)
-    societyPoseDebts.erase(&npc);
+  const bool wantDebt = deferred && npc.hasSocietyAnimationDebt();
+  if(wantDebt!=npc.inSocietyPoseDebts) {
+    if(wantDebt)
+      societyPoseDebts.insert(&npc);
+    else
+      societyPoseDebts.erase(&npc);
+    npc.inSocietyPoseDebts = wantDebt;
+    }
 
-  const NpcCellMember next{key,position,lo,hi,override,policy,deferred,combat,bodyCandidate};
-  if(previous) {
-    auto& member = existing->second;
-    if(member.key==key) {
-      if(member.deferred!=deferred || (deferred && (member.lo!=lo || member.hi!=hi))) {
-        auto& cell = npcCells.at(member.key);
-        cell.deferred -= size_t(member.deferred);
-        cell.deferred += size_t(deferred);
-        cell.dirtyBounds = true;
+  if(hasPrevious) {
+    auto* prevCell = static_cast<NpcCell*>(npc.npcCellPtr);
+    if(prevKey==key) {
+      if(prevDeferred!=deferred || (deferred && (prevLo!=lo || prevHi!=hi))) {
+        prevCell->deferred -= size_t(prevDeferred);
+        prevCell->deferred += size_t(deferred);
+        prevCell->dirtyBounds = true;
         }
-      member = next;
+      npc.npcCellPosition = position;
+      npc.npcCellTierOverride = override;
+      npc.npcCellPolicy = policy;
       return;
       }
-    auto& cell = npcCells.at(member.key);
-    std::erase(cell.actors,&npc);
-    cell.deferred -= size_t(member.deferred);
-    cell.dirtyBounds = true;
-    if(cell.actors.empty())
-      npcCells.erase(member.key);
+    std::erase(prevCell->actors,&npc);
+    prevCell->deferred -= size_t(prevDeferred);
+    prevCell->dirtyBounds = true;
+    if(prevCell->actors.empty())
+      npcCells.erase(prevKey);
     }
 
   auto& cell = npcCells[key];
   cell.actors.push_back(&npc);
   cell.deferred += size_t(deferred);
   cell.dirtyBounds = true;
-  npcCellMembers.insert_or_assign(&npc,next);
+  npc.npcCellKeyX = key.first;
+  npc.npcCellKeyZ = key.second;
+  npc.npcCellPosition = position;
+  npc.npcCellTierOverride = override;
+  npc.npcCellPolicy = policy;
+  npc.npcCellPtr = &cell;
   }
 
 void WorldObjects::refreshNpcCells() {
@@ -115,7 +128,6 @@ void WorldObjects::refreshNpcCells() {
   if(npcCellsDirty) {
     npcCellChanges.clear();
     npcCells.clear();
-    npcCellMembers.clear();
     societyPoseDebts.clear();
     npcTierChanges.clear();
     npcPolicyChanges.clear();
@@ -126,6 +138,11 @@ void WorldObjects::refreshNpcCells() {
     npcPoliciesRebuild = true;
     for(auto& npc:npcArr) {
       npc->inNpcCellMembers = false;
+      npc->cellDeferred = false;
+      npc->inSocietyPoseDebts = false;
+      npc->inNpcCombat = false;
+      npc->inNpcBodyCandidates = false;
+      npc->npcCellPtr = nullptr;
       npc->npcCellChangePending.store(false,std::memory_order_relaxed);
       }
     for(auto& npc:npcArr)
@@ -260,8 +277,8 @@ void WorldObjects::updateSimTiers(bool beforeTick) {
   bool hasBodyView = false;
   for(auto* ptr:npcSpatialOrder) {
     auto& npc = *ptr;
-    const auto key = npcCellMembers.at(&npc).key;
-    auto& cell = npcCells.at(key);
+    const NpcCellKey key{npc.npcCellKeyX,npc.npcCellKeyZ};
+    auto& cell = *static_cast<NpcCell*>(npc.npcCellPtr);
     if(!cell.tiers)
       cell.tiers = cellTiers(key);
     const bool hero = (&npc==pl || npc.isPlayer());
@@ -283,7 +300,7 @@ void WorldObjects::updateSimTiers(bool beforeTick) {
       continue;
     if(beforeTick && npc.target()!=nullptr)
       npc.refreshMeleeFighter();
-    if(!npcBodyCandidates.contains(&npc))
+    if(!npc.inNpcBodyCandidates)
       continue;
     bool suspend = false;
     bool resting = false;
@@ -334,8 +351,11 @@ void WorldObjects::updateNpcPolicies(const Npc* player, const Tempest::Vec3& pos
   refreshNpcCells();
   const bool fixture = npcSimulationFixtureActive();
   bool nearChanged = npcPoliciesRebuild;
-  if(npcPoliciesRebuild)
+  if(npcPoliciesRebuild) {
     npcNearMembers.clear();
+    for(auto& npc:npcArr)
+      npc->inNpcNearMembers = false;
+    }
   if(npcPoliciesRebuild || fixture || npcPolicyFixture || player!=npcPolicyHero) {
     npcSpatialOrder.clear();
     for(auto& npc:npcArr)
@@ -368,11 +388,19 @@ void WorldObjects::updateNpcPolicies(const Npc* player, const Tempest::Vec3& pos
   for(auto* npc:npcSpatialOrder) {
     const float dist = (npc->position()-position).quadLength();
     if(dist<NpcNearPolicyRadius*NpcNearPolicyRadius || (fixture && keepsNearPolicy(*npc))) {
-      nearChanged |= npcNearMembers.insert(npc).second;
+      if(!npc->inNpcNearMembers) {
+        npc->inNpcNearMembers = true;
+        npcNearMembers.insert(npc);
+        nearChanged = true;
+        }
       if(npc!=player)
         npc->setProcessPolicy(NpcProcessPolicy::AiNormal);
       } else {
-      nearChanged |= npcNearMembers.erase(npc)!=0;
+      if(npc->inNpcNearMembers) {
+        npc->inNpcNearMembers = false;
+        npcNearMembers.erase(npc);
+        nearChanged = true;
+        }
       npc->setProcessPolicy(dist<6000.f*6000.f ? NpcProcessPolicy::AiFar : NpcProcessPolicy::AiFar2);
       }
     }
