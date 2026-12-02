@@ -342,10 +342,7 @@ void release(Sim& sim, uint32_t npc) {
     throw std::logic_error("society core: a reservation is released twice");
   --h;
   const auto target=targetOf(OptionType(s.actType[npc]),s.actObject[npc],s.actPoint[npc]);
-  auto i=sim.places.chosen.find(target);
-  i->second.erase(npc);
-  if(i->second.empty())
-    sim.places.chosen.erase(i);
+  sim.places.removeChosen(target,npc);
   changedPlace(sim,target);
   s.actSeq[npc]   = 0;
   s.actKind[npc]  = NoKind;
@@ -424,15 +421,7 @@ void refill(Sim& sim, uint32_t freed, uint32_t except) {
     return;
   uint32_t cursor=0;
   for(;;) {
-    uint32_t first=NoNpc;
-    for(const auto& slot:sim.places.available) {
-      const auto& q=sim.places.waiters.at(slot);
-      auto i=q.lower_bound(cursor);
-      if(i!=q.end() && *i==except)
-        ++i;
-      if(i!=q.end())
-        first=std::min(first,*i);
-      }
+    const uint32_t first=sim.places.findFirstAvailableWaiter(cursor,except);
     if(first==NoNpc)
       return;
     routinePlace(sim,first);
@@ -457,7 +446,7 @@ void startChosen(Sim& sim, uint32_t npc, const Option& o) {
   const uint32_t freed = releaseRoutine(sim,npc);
   ++holders(s,o.type,o.object,o.point);
   const auto target=targetOf(o.type,o.object,o.point);
-  sim.places.chosen[target].insert(npc);
+  sim.places.addChosen(target,npc);
   changedPlace(sim,target);
   refill(sim,freed,npc);
   const bool walking = moving(s,npc);
@@ -892,8 +881,8 @@ void onRecheck(Sim& sim, uint32_t npc) {
 // place. Evict the first such NPC by index, even when its reservation began later.
 bool evict(Sim& sim, uint32_t target) {
   auto& s = sim.s;
-  if(auto i=sim.places.chosen.find(target); i!=sim.places.chosen.end()) {
-    const auto j=*i->second.begin();
+  const uint32_t j = sim.places.firstChosen(target);
+  if(j!=NoNpc) {
     const uint8_t held = s.deferred[j];
     if(s.actBegin[j]<0)
       emitOption(sim,EventKind::ActionFailed,j,uint8_t(FailReason::Evicted)); else
