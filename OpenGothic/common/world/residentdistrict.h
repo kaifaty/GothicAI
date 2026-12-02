@@ -1,6 +1,8 @@
 #pragma once
 
 #include "society/society.h"
+#include "utils/deadlineheap.h"
+#include "world/statuseffects.h"
 
 #include <array>
 #include <atomic>
@@ -142,9 +144,11 @@ class ResidentDistrict final {
       };
 
     struct ResidentOverride {
-      int32_t hp = -1;
-      bool    dead = false;
+      int32_t  hp = -1;
+      bool     dead = false;
       std::vector<std::pair<std::string,int32_t>> inventoryDelta;
+      uint64_t statusSavedAtMs = 0;
+      std::vector<StatusEffectSystem::SavedInstance> statuses;
       };
 
     struct LoadedRegionSpec {
@@ -177,42 +181,48 @@ class ResidentDistrict final {
       bool     inTransit   = false;
       };
 
+    using DueHeap = IndexedDeadlineHeap<Society::Time,uint32_t,uint32_t>;
+
     struct JourneyPlan {
-      uint32_t              targetRegion   = 0;
-      uint32_t              targetPoint    = Society::NoPoint;
+      uint32_t              targetRegion    = 0;
+      uint32_t              targetPoint     = Society::NoPoint;
       std::vector<uint32_t> linkPath;
-      uint32_t              nextHop        = 0;
-      Society::Time         returnDwellSec = 0;
-      uint32_t              streamIndex    = Society::NoNpc;
-      Society::Time         borderDueAt    = std::numeric_limits<Society::Time>::max();
+      uint32_t              nextHop         = 0;
+      Society::Time         returnDwellSec  = 0;
+      uint32_t              streamIndex     = Society::NoNpc;
+      Society::Time         borderDueAt     = std::numeric_limits<Society::Time>::max();
+      uint32_t              borderDueHandle = DueHeap::InvalidHandle;
       };
 
     struct TransitEntry {
-      Society::Time     arriveAt   = 0;
-      uint32_t          residentId = Society::NoNpc;
-      uint32_t          linkIndex  = 0;
+      Society::Time     arriveAt         = 0;
+      uint32_t          residentId       = Society::NoNpc;
+      uint32_t          linkIndex        = 0;
       Society::Traveler traveler;
+      uint32_t          transitDueHandle = DueHeap::InvalidHandle;
       };
 
     struct MigrationStream {
-      uint32_t      fromRegion   = 0;
-      uint32_t      targetRegion = Society::NoNpc; // NoNpc = deterministic outgoing neighbor
-      uint32_t      targetPoint  = Society::NoPoint;
+      uint32_t      fromRegion         = 0;
+      uint32_t      targetRegion       = Society::NoNpc; // NoNpc = deterministic outgoing neighbor
+      uint32_t      targetPoint        = Society::NoPoint;
       std::string   prefix;
-      Society::Time intervalSec  = 60;
-      Society::Time dwellMinSec  = 0;
-      Society::Time dwellMaxSec  = 0;
-      uint8_t       minHour      = 0;
-      uint8_t       maxHour      = 24;
-      uint32_t      maxAway      = 0;
-      uint32_t      awayCount    = 0;
-      Society::Time nextAt       = std::numeric_limits<Society::Time>::max();
-      uint64_t      rngState     = 0;
+      Society::Time intervalSec        = 60;
+      Society::Time dwellMinSec        = 0;
+      Society::Time dwellMaxSec        = 0;
+      uint8_t       minHour            = 0;
+      uint8_t       maxHour            = 24;
+      uint32_t      maxAway            = 0;
+      uint32_t      awayCount          = 0;
+      Society::Time nextAt             = std::numeric_limits<Society::Time>::max();
+      uint64_t      rngState           = 0;
+      uint32_t      migrationDueHandle = DueHeap::InvalidHandle;
       };
 
     struct ReturnEntry {
-      Society::Time returnAt    = 0;
-      uint32_t      streamIndex = Society::NoNpc;
+      Society::Time returnAt        = 0;
+      uint32_t      streamIndex     = Society::NoNpc;
+      uint32_t      returnDueHandle = DueHeap::InvalidHandle;
       };
 
     struct RawMigrationRule {
@@ -280,7 +290,7 @@ class ResidentDistrict final {
     void recordDematerializedOverride(const World& owner, uint32_t globalId, const ActiveBody& body, Npc& npc);
     bool handoffEncounterToLive(World& owner, uint32_t encId, uint32_t triggerId, bool pinned);
     void tryHandoffDistantFights(World& owner, std::vector<uint32_t>& outDematerialize);
-    void saveBodiesAndOverrides(Serialize& out, const World& owner) const;
+    void saveBodiesAndOverrides(Serialize& out, const World& owner, uint32_t version) const;
     void loadBodiesAndOverrides(Serialize& in, World& owner, uint32_t version);
     void loadLegacyBody(Serialize& in, World& owner);
     void saveCombatState(Serialize& out, int64_t nowMs) const;
@@ -317,11 +327,11 @@ class ResidentDistrict final {
     std::unordered_map<uint32_t,ResidentOverride>     overrides;
     std::unordered_map<uint32_t,MigratedLoc>          migrated;
     std::unordered_map<uint32_t,JourneyPlan>          activeJourneys;
-    std::set<std::pair<Society::Time,uint32_t>>       borderDue;
+    DueHeap                                           borderDue;
     std::unordered_map<uint32_t,TransitEntry>         inTransitById;
-    std::set<std::pair<Society::Time,uint32_t>>       transitDue;
+    DueHeap                                           transitDue;
     std::unordered_map<uint32_t,ReturnEntry>          pendingReturns;
-    std::set<std::pair<Society::Time,uint32_t>>       returnDue;
+    DueHeap                                           returnDue;
     std::vector<MigrationStream>                      streams;
-    std::set<std::pair<Society::Time,uint32_t>>       migrationDue;
+    DueHeap                                           migrationDue;
   };

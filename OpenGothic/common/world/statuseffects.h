@@ -119,8 +119,17 @@ class StatusEffectSystem final {
       uint64_t    nextTickInMs = 0; // 0 = use def->tickIntervalMs
       };
 
+    struct FastForwardResult final {
+      size_t   restored     = 0;
+      size_t   expired      = 0;
+      uint64_t ticksApplied = 0;
+      };
+
     std::vector<SavedInstance> snapshot(uint64_t nowSimMs) const;
+    std::vector<SavedInstance> snapshotFor(const Npc* target, uint64_t nowSimMs) const;
     bool                       restore(const SavedInstance& rec, uint64_t nowSimMs);
+    FastForwardResult          fastForwardAndRestore(Npc* target, const std::vector<SavedInstance>& saved,
+                                                     uint64_t elapsedMs, uint64_t nowSimMs);
 
   private:
     struct ActiveInstance final {

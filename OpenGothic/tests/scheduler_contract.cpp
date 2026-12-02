@@ -311,12 +311,52 @@ void benchmarkScale(size_t count, size_t updates) {
               setTotal/std::max(0.01,heapTotal), setEstMiB/std::max(0.01,heapMiB));
   }
 
+void testForEachDue() {
+  IndexedDeadlineHeap<uint64_t, uint32_t, uint32_t> heap;
+  size_t emptyCount = 0;
+  heap.forEachDue(100, 16, [&](const auto&) { ++emptyCount; });
+  require(emptyCount == 0, "empty heap forEachDue must visit 0");
+
+  std::mt19937 rng(73106u);
+  std::set<uint32_t> expectedDue;
+  constexpr uint64_t Cutoff = 500;
+  for(uint32_t i = 0; i < 5000; ++i) {
+    const uint64_t due = rng() % 5000u;
+    heap.push(due, i, i);
+    if(due <= Cutoff)
+      expectedDue.insert(i);
+    }
+
+  size_t earlyCount = 0;
+  heap.forEachDue(0, 16, [&](const auto& e) {
+    require(e.due == 0, "forEachDue(0) must only visit due==0");
+    ++earlyCount;
+    });
+
+  // Unlimited visit must match exact set of all entries with due <= Cutoff.
+  std::set<uint32_t> gotAll;
+  heap.forEachDue(Cutoff, 10000, [&](const auto& e) {
+    require(e.due <= Cutoff, "forEachDue visited entry with due > Cutoff");
+    require(gotAll.insert(e.payload).second, "forEachDue visited duplicate entry");
+    });
+  require(gotAll == expectedDue, "forEachDue full set mismatch vs reference");
+
+  // Limited visit must stop at exact limit and only emit due <= Cutoff.
+  size_t limited = 0;
+  heap.forEachDue(Cutoff, 16, [&](const auto& e) {
+    require(e.due <= Cutoff, "limited forEachDue visited due > Cutoff");
+    ++limited;
+    });
+  require(limited == std::min<size_t>(16, expectedDue.size()), "limited forEachDue count mismatch");
+  }
+
 } // namespace
 
 int main() {
   try {
     testParityVsSet();
     testParityVsMultimap();
+    testForEachDue();
     testWorldScheduler();
     benchmarkScale(100000, 100000);
     benchmarkScale(1000000, 100000);

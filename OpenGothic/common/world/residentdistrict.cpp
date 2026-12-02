@@ -532,13 +532,13 @@ void ResidentDistrict::recomputeNextWake() {
       }
     }
   if(!transitDue.empty())
-    wake = std::min(wake,transitDue.begin()->first);
+    wake = std::min(wake,transitDue.topTime());
   if(!borderDue.empty())
-    wake = std::min(wake,borderDue.begin()->first);
+    wake = std::min(wake,borderDue.topTime());
   if(!returnDue.empty())
-    wake = std::min(wake,returnDue.begin()->first);
+    wake = std::min(wake,returnDue.topTime());
   if(!migrationDue.empty())
-    wake = std::min(wake,migrationDue.begin()->first);
+    wake = std::min(wake,migrationDue.topTime());
   if(const auto cWake = nextCombatWakeSec())
     wake = std::min(wake,*cWake);
   nextWake = wake;
@@ -1476,13 +1476,21 @@ void ResidentDistrict::save(Serialize& out, const World& owner) {
     Society::drainEvents(r->front->sim);
     }
   out.setEntry("worlds/",owner.name(),"/resident-district");
-  out.write(CheckpointV8,decisions,uint32_t(templates.size()));
+  bool hasStatusOverrides = false;
+  for(const auto& [_,ov]:overrides) {
+    if(!ov.statuses.empty()) {
+      hasStatusOverrides = true;
+      break;
+      }
+    }
+  const uint32_t checkpointVer = hasStatusOverrides ? CheckpointV9 : CheckpointV8;
+  out.write(checkpointVer,decisions,uint32_t(templates.size()));
   for(const auto& tpl:templates)
     out.write(tpl->rawSourceBytes,tpl->compressedSource);
   out.write(uint32_t(regions.size()));
   for(const auto& r:regions)
     out.write(uint32_t(r->templateIndex),r->name,r->prefix,r->seed,Society::serialize(r->front->sim));
-  saveBodiesAndOverrides(out,owner);
+  saveBodiesAndOverrides(out,owner,checkpointVer);
 
   out.write(uint32_t(links.size()));
   for(const auto& lk:links)
@@ -1555,7 +1563,7 @@ std::unique_ptr<ResidentDistrict> ResidentDistrict::load(Serialize& in, World& o
     return {};
   uint32_t version = 0;
   in.read(version);
-  if(version<1 || version>CheckpointV8)
+  if(version<1 || version>CheckpointV9)
     throw std::runtime_error("unsupported resident district checkpoint");
 
   if(version<CheckpointV4) {

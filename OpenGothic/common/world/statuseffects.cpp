@@ -392,6 +392,30 @@ std::vector<StatusEffectSystem::SavedInstance> StatusEffectSystem::snapshot(uint
   return out;
   }
 
+std::vector<StatusEffectSystem::SavedInstance> StatusEffectSystem::snapshotFor(const Npc* target, uint64_t nowSimMs) const {
+  std::vector<SavedInstance> out;
+  if(target==nullptr)
+    return out;
+  auto it = actors.find(const_cast<Npc*>(target));
+  if(it==actors.end() || it->second.instances.empty())
+    return out;
+  out.reserve(it->second.instances.size());
+  for(const auto& inst:it->second.instances) {
+    SavedInstance s;
+    s.target    = const_cast<Npc*>(target);
+    s.source    = inst.source;
+    s.statusId  = inst.def->id;
+    s.stacks    = inst.stacks;
+    s.magnitude = inst.magnitude;
+    if(inst.expiresAtMs>0)
+      s.remainingMs = inst.expiresAtMs>nowSimMs ? (inst.expiresAtMs - nowSimMs) : uint64_t(1);
+    if(inst.def->tickIntervalMs>0 && inst.nextTickAtMs>0)
+      s.nextTickInMs = inst.nextTickAtMs>nowSimMs ? (inst.nextTickAtMs - nowSimMs) : uint64_t(1);
+    out.push_back(std::move(s));
+    }
+  return out;
+  }
+
 bool StatusEffectSystem::restore(const SavedInstance& rec, uint64_t nowSimMs) {
   if(rec.target==nullptr || rec.statusId.empty())
     return false;
@@ -411,4 +435,71 @@ bool StatusEffectSystem::restore(const SavedInstance& rec, uint64_t nowSimMs) {
   scheduleInstanceTimers(rec.target,state.instances.back(),nowSimMs,duration,rec.nextTickInMs);
   recomputeActor(rec.target,state);
   return true;
+  }
+
+StatusEffectSystem::FastForwardResult StatusEffectSystem::fastForwardAndRestore(
+    Npc* target, const std::vector<SavedInstance>& saved, uint64_t elapsedMs, uint64_t nowSimMs) {
+  FastForwardResult res;
+  if(target==nullptr || saved.empty())
+    return res;
+
+  constexpr int64_t ClampLo = -1000000000ll;
+  constexpr int64_t ClampHi =  1000000000ll;
+
+  for(const auto& rec:saved) {
+    if(rec.statusId.empty())
+      continue;
+    const StatusDef* def = findDef(rec.statusId);
+    if(def==nullptr)
+      continue;
+
+    const uint16_t clampedStacks = std::clamp<uint16_t>(rec.stacks,uint16_t(1),def->maxStacks);
+    const bool     timed         = rec.remainingMs>0;
+    const bool     expired       = timed && elapsedMs>=rec.remainingMs;
+    const uint64_t interval      = def->tickIntervalMs;
+    const uint64_t firstDelay    = rec.nextTickInMs>0 ? rec.nextTickInMs : interval;
+
+    uint64_t ticksFired = 0;
+    if(interval>0 && elapsedMs>0) {
+      // Matches live WorldScheduler ordering: expiration fires before a tick scheduled at the exact same ms.
+      const uint64_t tickLimit = expired ? (rec.remainingMs - 1u) : elapsedMs;
+      if(tickLimit>=firstDelay)
+        ticksFired = 1u + (tickLimit - firstDelay)/interval;
+      }
+
+    if(ticksFired>0) {
+      res.ticksApplied += ticksFired;
+      if(tickSink) {
+        const int64_t hpPerTick   = int64_t(def->modifiers.hpTickDelta) * int64_t(clampedStacks);
+        const int64_t manaPerTick = int64_t(def->modifiers.manaTickDelta) * int64_t(clampedStacks);
+        const uint64_t safeTicks  = std::min<uint64_t>(ticksFired,1000000u);
+        const int32_t hpTotal     = int32_t(std::clamp<int64_t>(hpPerTick * int64_t(safeTicks),ClampLo,ClampHi));
+        const int32_t manaTotal   = int32_t(std::clamp<int64_t>(manaPerTick * int64_t(safeTicks),ClampLo,ClampHi));
+        if(hpTotal!=0 || manaTotal!=0)
+          tickSink(target,hpTotal,manaTotal,nullptr);
+        }
+      }
+
+    if(expired) {
+      ++res.expired;
+      continue;
+      }
+
+    SavedInstance adj = rec;
+    adj.target      = target;
+    adj.source      = nullptr; // Off-screen source pointer may no longer exist.
+    adj.stacks      = clampedStacks;
+    adj.remainingMs = timed ? (rec.remainingMs - elapsedMs) : uint64_t(0);
+    if(interval>0) {
+      // Exact phase: next tick occurs at firstDelay + ticksFired * interval relative to savedAt.
+      const uint64_t nextAtRel = firstDelay + ticksFired * interval;
+      adj.nextTickInMs = nextAtRel>elapsedMs ? (nextAtRel - elapsedMs) : uint64_t(1);
+      } else {
+      adj.nextTickInMs = 0;
+      }
+
+    if(restore(adj,nowSimMs))
+      ++res.restored;
+    }
+  return res;
   }

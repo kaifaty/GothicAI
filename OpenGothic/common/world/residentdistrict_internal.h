@@ -33,6 +33,7 @@ constexpr uint32_t      CheckpointV4          = 4;
 constexpr uint32_t      CheckpointV6          = 6;
 constexpr uint32_t      CheckpointV7          = 7;
 constexpr uint32_t      CheckpointV8          = 8;
+constexpr uint32_t      CheckpointV9          = 9;
 constexpr size_t        BatchKeepLimit        = 64;
 constexpr float         MaterializeRadius     = 6000.f;
 constexpr float         DematerializeRadius   = 7500.f;
