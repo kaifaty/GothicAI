@@ -623,6 +623,14 @@ void PfxBucket::implTickCommon(uint64_t dt, const Vec3& viewPos) {
 
     const auto dp     = emitter.pos-viewPos;
     const bool nearby = (dp.quadLength()<PfxObjects::viewRage*PfxObjects::viewRage);
+    if(emitter.st==S_Active && nearby && dt>0 &&
+       decl.visMaterial.alpha==Material::AdditiveLight &&
+       dp.quadLength()<3200.f*3200.f && GpuPfx::isFireEmitterName(decl.dbgName)) {
+      const float rateScale = std::max(0.5f, decl.ppsValue * 0.08f);
+      const uint32_t eid    = uint32_t(size_t(&emitter-impl.data())) ^
+                              uint32_t(reinterpret_cast<uintptr_t>(this) >> 4u);
+      parent.world.emitFireGpuSparks(emitter.pos, rateScale, float(dt)*0.001f, eid);
+      }
 
     if(emitter.next==nullptr && decl.ppsCreateEm!=nullptr && emitter.waitforNext<dt && emitter.st==S_Active) {
       emitter.next.reset(new PfxSlot(parent,decl.ppsCreateEm));

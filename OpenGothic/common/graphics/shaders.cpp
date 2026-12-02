@@ -167,6 +167,7 @@ void Shaders::compileShaders() noexcept {
     compileGrassShaders(historySupported);
     compileHairShaders(historySupported);
     }
+  compileGpuParticlesShaders();
 
   directLight      = postEffect(string_frm("direct_light", materialMaps),    RenderState::ZTestMode::NoEqual);
   directLightSh    = postEffect(string_frm("direct_light_sh", materialMaps), RenderState::ZTestMode::NoEqual);

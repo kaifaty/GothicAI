@@ -475,6 +475,10 @@ if(UNIX)
   target_link_libraries(gothic-grass-test PRIVATE OpenGothic AiBridge)
   target_include_directories(gothic-grass-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include ${PROJECT_SOURCE_DIR}/shader)
   target_compile_options(gothic-grass-test PRIVATE -Wall -Wconversion -Werror)
+  # Stage 1 GPU particle pool contract (graphics/pfx/gpuparticles.h): layouts, quota planner, presets, fire/debris classifiers, switches; CPU only.
+  add_executable(gothic-gpuparticles-test EXCLUDE_FROM_ALL tests/gpu_particles_test.cpp)
+  target_link_libraries(gothic-gpuparticles-test PRIVATE OpenGothic AiBridge)
+  target_compile_options(gothic-gpuparticles-test PRIVATE -Wall -Wconversion -Werror)
   # Windows that glow at night (graphics/windowglow.h) and the house they go out with (graphics/houselights.h); CPU only.
   add_executable(gothic-window-glow-test EXCLUDE_FROM_ALL tests/window_glow_test.cpp)
   target_link_libraries(gothic-window-glow-test PRIVATE OpenGothic AiBridge)

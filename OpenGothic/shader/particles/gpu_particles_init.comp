@@ -1,0 +1,48 @@
+#version 450
+#extension GL_GOOGLE_include_directive : enable
+
+#include "particles/gpu_particles_common.glsl"
+
+layout(local_size_x = 64) in;
+
+layout(binding = 0, std430) writeonly buffer DeadList {
+  uint deadList[];
+  };
+layout(binding = 1, std430) buffer Counters {
+  GpuPfxCounters ctr;
+  };
+
+layout(push_constant, std430) uniform Push {
+  uint capacity;
+  } push;
+
+void main() {
+  const uint gid = gl_GlobalInvocationID.x;
+  if(gid < push.capacity)
+    deadList[gid] = push.capacity - 1u - gid;
+
+  if(gid == 0u) {
+    ctr.deadCount       = push.capacity;
+    ctr.aliveCountIn    = 0u;
+    ctr.aliveCountOut   = 0u;
+    ctr.drawCountAdd    = 0u;
+    ctr.drawCountAlpha  = 0u;
+    ctr.emitGranted     = 0u;
+    ctr.emitDeadBase    = 0u;
+    ctr.emitAliveBase   = 0u;
+    ctr.emitDispatchX   = 0u;
+    ctr.emitDispatchY   = 1u;
+    ctr.emitDispatchZ   = 1u;
+    ctr.simDispatchX    = 0u;
+    ctr.simDispatchY    = 1u;
+    ctr.simDispatchZ    = 1u;
+    ctr.drawAddVerts    = 6u;
+    ctr.drawAddInst     = 0u;
+    ctr.drawAddFirstV   = 0u;
+    ctr.drawAddFirstI   = 0u;
+    ctr.drawAlphaVerts  = 6u;
+    ctr.drawAlphaInst   = 0u;
+    ctr.drawAlphaFirstV = 0u;
+    ctr.drawAlphaFirstI = 0u;
+    }
+  }

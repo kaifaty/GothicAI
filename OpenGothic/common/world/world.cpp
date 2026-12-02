@@ -2071,6 +2071,8 @@ void World::emitPhysicsNoise(const PhysicsNoise& noise) {
   sound.play();
   if(Bench::isActive() || Bench::isPhysicsNoiseDebug())
     Bench::physicsNoise(noise,name,!sound.isEmpty());
+  if(wview!=nullptr && noise.what.size()>=6 && noise.what.compare(noise.what.size()-6, 6, " break")==0)
+    wview->emitBreakDebris(noise.position, noise.surface, noise.impulse);
   wobj.emitPhysicsNoise(noise);
   }
 
