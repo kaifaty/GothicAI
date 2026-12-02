@@ -175,6 +175,7 @@ void ModHost::closeModLua(ModRuntime& mod) {
   mod.registeredPanels.clear();
   mod.registeredSettings.clear();
   mod.registeredHotkeys.clear();
+  mod.registeredStatuses.clear();
   mod.timers.clear();
   mod.alloc.liveBytes = 0;
   }
@@ -255,6 +256,8 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
     const int ref = lua_ref(s, -1);
     lua_pop(s, 1);
     rt->eventRefs[std::string(name, len)].push_back(ref);
+    if(rt->host->currentWorld != nullptr)
+      rt->host->rebuildFastFlags();
     return 0;
     }, "events.on");
   lua_setfield(L, -2, "on");
@@ -445,6 +448,7 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
   bindPhase4QueryGlobals(mod, L);
   bindV2QueryGlobals(mod, L);
   lua_setglobal(L, "query");
+  bindStatusGlobals(mod, L);
 
   // log.info / log.warn
   lua_newtable(L);
@@ -1099,6 +1103,7 @@ bool ModHost::reloadScripts(std::string& report) {
 
 void ModHost::tick(IWorldAdapter& world, uint64_t dtMs) {
   simTimeMs += dtMs;
+  world.advanceWorldSim(dtMs);
   {
     detail::ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
     for(auto& mod : mods) {

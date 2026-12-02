@@ -249,6 +249,120 @@ void testScale100kUnaffectedPlus1kActive() {
               static_cast<unsigned long long>(ticksFired), applyMs, simMs, simMs*1000.0/620.0);
   }
 
+void testSnapshotAndRestore() {
+  WorldScheduler     schedA;
+  SimEventBus        busA;
+  StatusEffectSystem sysA(schedA, busA);
+
+  auto makePoison = []() {
+    StatusDef def;
+    def.id             = "poison";
+    def.tags           = StatusTag::Debuff | StatusTag::Poison | StatusTag::DoT;
+    def.stackPolicy    = StatusStackPolicy::Stack;
+    def.maxStacks      = 5;
+    def.durationMs     = 5000;
+    def.tickIntervalMs = 1000;
+    def.magnitude      = 1.0f;
+    def.modifiers.hpTickDelta    = -4;
+    def.modifiers.moveSpeedScale = 0.9f;
+    return def;
+    };
+  auto makeAura = []() {
+    StatusDef def;
+    def.id             = "blessing";
+    def.tags           = StatusTag::Buff | StatusTag::Magic;
+    def.stackPolicy    = StatusStackPolicy::Refresh;
+    def.durationMs     = 0; // permanent
+    def.modifiers.armorFlat = 15;
+    return def;
+    };
+
+  sysA.registerDef(makePoison());
+  sysA.registerDef(makeAura());
+
+  Npc* hero = fakeNpc(1);
+  Npc* foe  = fakeNpc(2);
+  require(sysA.apply(hero, "poison", 1000, foe, 0, 1.5f) == StatusEffectSystem::ApplyResult::Applied,
+          "initial poison apply");
+  require(sysA.apply(hero, "poison", 1200, foe, 0, 1.5f) == StatusEffectSystem::ApplyResult::Stacked,
+          "second poison stack");
+  require(sysA.apply(hero, "blessing", 1200) == StatusEffectSystem::ApplyResult::Applied,
+          "permanent blessing apply");
+
+  // Advance to 2500 ms: poison expires at 1200 + 5000 = 6200 (remaining = 3700),
+  // next tick after 2200 is at 3200 (nextTickInMs = 700).
+  schedA.advanceSim(2500);
+  const auto snap = sysA.snapshot(2500);
+  require(snap.size() == 2, "expected 2 active status instances in snapshot");
+
+  const StatusEffectSystem::SavedInstance* poisonRec = nullptr;
+  const StatusEffectSystem::SavedInstance* auraRec   = nullptr;
+  for(const auto& rec : snap) {
+    if(rec.statusId == "poison")
+      poisonRec = &rec;
+    else if(rec.statusId == "blessing")
+      auraRec = &rec;
+    }
+  require(poisonRec != nullptr && auraRec != nullptr, "both statuses present in snapshot");
+  require(poisonRec->target == hero && poisonRec->source == foe, "target/source preserved");
+  require(poisonRec->stacks == 2, "stacks=2 preserved");
+  require(std::fabs(poisonRec->magnitude - 1.5f) < 1e-4f, "magnitude preserved");
+  require(poisonRec->remainingMs == 3700, "exact remainingMs preserved");
+  require(poisonRec->nextTickInMs == 700, "exact nextTickInMs phase preserved");
+  require(auraRec->remainingMs == 0 && auraRec->nextTickInMs == 0, "permanent status remaining=0");
+
+  // Restore into a fresh StatusEffectSystem at a different base sim clock (10000 ms).
+  WorldScheduler     schedB;
+  SimEventBus        busB;
+  StatusEffectSystem sysB(schedB, busB);
+  sysB.registerDef(makePoison());
+  sysB.registerDef(makeAura());
+
+  bool flagSet = false;
+  sysB.setFlagSink([&](Npc* n, bool hasAny) {
+    if(n == hero)
+      flagSet = hasAny;
+    });
+  std::vector<std::pair<uint64_t, int32_t>> tickLog;
+  uint64_t simClock = 10000;
+  sysB.setTickSink([&](Npc* n, int32_t hpDelta, int32_t, Npc* src) {
+    require(n == hero && src == foe, "restored tick carries target & source");
+    tickLog.emplace_back(simClock, hpDelta);
+    });
+
+  for(const auto& rec : snap)
+    require(sysB.restore(rec, simClock), "restore known status should succeed");
+
+  // Unknown status ID must skip gracefully without crashing or affecting state.
+  StatusEffectSystem::SavedInstance unknown;
+  unknown.target      = hero;
+  unknown.statusId    = "removed_mod:curse";
+  unknown.remainingMs = 1000;
+  require(!sysB.restore(unknown, simClock), "unknown status id must return false");
+
+  require(flagSet, "flagSink must be raised on restore");
+  require(sysB.stacks(hero, "poison") == 2, "restored poison stacks == 2");
+  require(sysB.hasStatus(hero, "blessing"), "restored blessing active");
+  require(sysB.modifiers(hero).armorFlat == 15, "restored armorFlat == 15");
+
+  // Advance step-by-step to check exact tick timing: 10700, 11700, 12700, 13700 (expiry at 13700).
+  simClock = 10699; schedB.advanceSim(simClock);
+  require(tickLog.empty(), "no tick before 10700");
+  simClock = 10700; schedB.advanceSim(simClock);
+  require(tickLog.size() == 1 && tickLog[0].second == -8, "first restored tick at +700ms with 2x(-4)=-8");
+  simClock = 11700; schedB.advanceSim(simClock);
+  require(tickLog.size() == 2, "second restored tick at +1700ms");
+  simClock = 12700; schedB.advanceSim(simClock);
+  require(tickLog.size() == 3, "third restored tick at +2700ms");
+  simClock = 13700; schedB.advanceSim(simClock);
+  require(!sysB.hasStatus(hero, "poison"), "poison expired at 10000+3700=13700");
+  require(sysB.hasStatus(hero, "blessing"), "permanent blessing still active after poison expiry");
+  require(flagSet, "flagSink stays true while blessing remains");
+
+  simClock = 500000; schedB.advanceSim(simClock);
+  require(sysB.hasStatus(hero, "blessing"), "permanent blessing never expires");
+  }
+
 } // namespace
 
 int main() {
@@ -256,6 +370,7 @@ int main() {
     testEventBus();
     testStatusStackingAndElements();
     testScale100kUnaffectedPlus1kActive();
+    testSnapshotAndRestore();
     std::printf("Mechanics contracts passed\n");
     return 0;
     }

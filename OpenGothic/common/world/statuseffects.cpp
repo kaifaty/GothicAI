@@ -44,7 +44,8 @@ void StatusEffectSystem::cancelInstanceTimers(ActiveInstance& inst) {
     }
   }
 
-void StatusEffectSystem::scheduleInstanceTimers(Npc* target, ActiveInstance& inst, uint64_t nowSimMs, uint64_t durationMs) {
+void StatusEffectSystem::scheduleInstanceTimers(Npc* target, ActiveInstance& inst, uint64_t nowSimMs,
+                                                uint64_t durationMs, uint64_t firstTickDelayMs) {
   cancelInstanceTimers(inst);
   const uint64_t id = inst.instanceId;
   if(durationMs>0) {
@@ -56,10 +57,14 @@ void StatusEffectSystem::scheduleInstanceTimers(Npc* target, ActiveInstance& ins
     inst.expiresAtMs = 0;
     }
   if(inst.def->tickIntervalMs>0) {
-    const uint64_t interval = inst.def->tickIntervalMs;
-    inst.tickHandle = scheduler.scheduleAt(nowSimMs + interval,[this,target,id] {
+    const uint64_t interval   = inst.def->tickIntervalMs;
+    const uint64_t firstDelay = firstTickDelayMs>0 ? firstTickDelayMs : interval;
+    inst.nextTickAtMs = nowSimMs + firstDelay;
+    inst.tickHandle = scheduler.scheduleAt(inst.nextTickAtMs,[this,target,id] {
       handleTick(target,id);
       },interval);
+    } else {
+    inst.nextTickAtMs = 0;
     }
   }
 
@@ -273,11 +278,15 @@ void StatusEffectSystem::handleTick(Npc* target, uint64_t instanceId) {
   const StatusDef* def    = nullptr;
   Npc*             source = nullptr;
   uint16_t         stacks = 0;
-  for(const auto& inst:it->second.instances) {
+  uint64_t         firedAt = 0;
+  for(auto& inst:it->second.instances) {
     if(inst.instanceId==instanceId) {
-      def    = inst.def;
-      source = inst.source;
-      stacks = inst.stacks;
+      def     = inst.def;
+      source  = inst.source;
+      stacks  = inst.stacks;
+      firedAt = inst.nextTickAtMs;
+      if(def->tickIntervalMs>0)
+        inst.nextTickAtMs += def->tickIntervalMs;
       break;
       }
     }
@@ -287,7 +296,7 @@ void StatusEffectSystem::handleTick(Npc* target, uint64_t instanceId) {
   const int32_t manaDelta = def->modifiers.manaTickDelta * int32_t(stacks);
   if((hpDelta!=0 || manaDelta!=0) && tickSink)
     tickSink(target,hpDelta,manaDelta,source);
-  emitStatus(target,source,*def,stacks,SimEventBus::StatusChangeKind::Ticked,0);
+  emitStatus(target,source,*def,stacks,SimEventBus::StatusChangeKind::Ticked,firedAt);
   if(def->onTick)
     def->onTick(target,stacks,source);
   }
@@ -349,4 +358,57 @@ uint16_t StatusEffectSystem::stacks(const Npc* target, std::string_view id) cons
 const StatusModifiers& StatusEffectSystem::modifiers(const Npc* target) const noexcept {
   auto it = actors.find(const_cast<Npc*>(target));
   return it!=actors.end() ? it->second.cached : IdentityModifiers;
+  }
+
+std::vector<StatusEffectSystem::SavedInstance> StatusEffectSystem::snapshot(uint64_t nowSimMs) const {
+  struct Ordered {
+    uint64_t      instanceId = 0;
+    SavedInstance saved;
+    };
+  std::vector<Ordered> ordered;
+  ordered.reserve(totalInstances);
+  for(const auto& [target, state]:actors) {
+    for(const auto& inst:state.instances) {
+      SavedInstance s;
+      s.target    = target;
+      s.source    = inst.source;
+      s.statusId  = inst.def->id;
+      s.stacks    = inst.stacks;
+      s.magnitude = inst.magnitude;
+      if(inst.expiresAtMs>0)
+        s.remainingMs = inst.expiresAtMs>nowSimMs ? (inst.expiresAtMs - nowSimMs) : uint64_t(1);
+      if(inst.def->tickIntervalMs>0 && inst.nextTickAtMs>0)
+        s.nextTickInMs = inst.nextTickAtMs>nowSimMs ? (inst.nextTickAtMs - nowSimMs) : uint64_t(1);
+      ordered.push_back(Ordered{inst.instanceId,std::move(s)});
+      }
+    }
+  std::sort(ordered.begin(),ordered.end(),[](const Ordered& a, const Ordered& b) {
+    return a.instanceId<b.instanceId;
+    });
+  std::vector<SavedInstance> out;
+  out.reserve(ordered.size());
+  for(auto& o:ordered)
+    out.push_back(std::move(o.saved));
+  return out;
+  }
+
+bool StatusEffectSystem::restore(const SavedInstance& rec, uint64_t nowSimMs) {
+  if(rec.target==nullptr || rec.statusId.empty())
+    return false;
+  const StatusDef* def = findDef(rec.statusId);
+  if(def==nullptr)
+    return false;
+  ActiveInstance inst{};
+  inst.instanceId = nextInstanceId++;
+  inst.def        = def;
+  inst.source     = rec.source;
+  inst.stacks     = std::clamp<uint16_t>(rec.stacks,uint16_t(1),def->maxStacks);
+  inst.magnitude  = rec.magnitude;
+  auto& state     = actors[rec.target];
+  state.instances.push_back(inst);
+  ++totalInstances;
+  const uint64_t duration = rec.remainingMs>0 ? rec.remainingMs : (def->durationMs>0 ? uint64_t(1) : uint64_t(0));
+  scheduleInstanceTimers(rec.target,state.instances.back(),nowSimMs,duration,rec.nextTickInMs);
+  recomputeActor(rec.target,state);
+  return true;
   }

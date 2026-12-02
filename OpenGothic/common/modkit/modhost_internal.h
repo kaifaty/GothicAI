@@ -27,6 +27,7 @@ struct ModHost::ModRuntime final {
   std::vector<RegisteredPanelDef>         registeredPanels;
   std::vector<RegisteredSettingDef>       registeredSettings;
   std::vector<RegisteredHotkeyDef>        registeredHotkeys;
+  std::vector<StatusSpec>                 registeredStatuses;
   std::vector<ModHost::TimerEntry>        timers;
   ModHost*                                host             = nullptr;
   };

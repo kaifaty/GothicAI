@@ -323,6 +323,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     const SimEventBus&        events()    const { return wobj.events(); }
     StatusEffectSystem&       statuses()        { return wobj.statuses(); }
     const StatusEffectSystem& statuses()  const { return wobj.statuses(); }
+    void                      syncModBindings() { wobj.syncModBindings(); }
+    void                      syncModBindingsIfNeeded() { wobj.syncModBindingsIfNeeded(); }
 
     Focus                validateFocus(const Focus& def);
     Focus                findFocus(const Npc& pl, const Focus &def);

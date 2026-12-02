@@ -219,6 +219,7 @@ void WorldObjects::load(Serialize &fin) {
   for(auto& i:npcArr)
     i->postValidate();
   loadFarFights(fin);
+  loadStatusEffects(fin);
   }
 
 void WorldObjects::save(Serialize &fout) {
@@ -252,6 +253,7 @@ void WorldObjects::save(Serialize &fout) {
     i.save(fout);
 
   saveEntityIds(fout);
+  saveStatusEffects(fout);
   }
 
 void WorldObjects::saveItemPhysics(Serialize& fout) const {

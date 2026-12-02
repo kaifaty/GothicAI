@@ -109,6 +109,19 @@ class StatusEffectSystem final {
     size_t   activeActorCount()    const noexcept { return actors.size(); }
     size_t   activeInstanceCount() const noexcept { return totalInstances; }
 
+    struct SavedInstance final {
+      Npc*        target       = nullptr;
+      Npc*        source       = nullptr;
+      std::string statusId;
+      uint16_t    stacks       = 1;
+      float       magnitude    = 1.f;
+      uint64_t    remainingMs  = 0; // 0 = permanent
+      uint64_t    nextTickInMs = 0; // 0 = use def->tickIntervalMs
+      };
+
+    std::vector<SavedInstance> snapshot(uint64_t nowSimMs) const;
+    bool                       restore(const SavedInstance& rec, uint64_t nowSimMs);
+
   private:
     struct ActiveInstance final {
       uint64_t               instanceId   = 0;
@@ -117,6 +130,7 @@ class StatusEffectSystem final {
       uint16_t               stacks       = 1;
       float                  magnitude    = 1.f;
       uint64_t               expiresAtMs  = 0;
+      uint64_t               nextTickAtMs = 0;
       WorldScheduler::Handle expireHandle{};
       WorldScheduler::Handle tickHandle{};
       };
@@ -127,7 +141,8 @@ class StatusEffectSystem final {
       uint32_t                    combinedTags = 0;
       };
 
-    void scheduleInstanceTimers(Npc* target, ActiveInstance& inst, uint64_t nowSimMs, uint64_t durationMs);
+    void scheduleInstanceTimers(Npc* target, ActiveInstance& inst, uint64_t nowSimMs,
+                                uint64_t durationMs, uint64_t firstTickDelayMs = 0);
     void cancelInstanceTimers(ActiveInstance& inst);
     void handleTick(Npc* target, uint64_t instanceId);
     void handleExpire(Npc* target, uint64_t instanceId);

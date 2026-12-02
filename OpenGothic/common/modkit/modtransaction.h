@@ -23,6 +23,35 @@ struct ModEvent final {
   std::map<std::string, ItemPropValue> payload;
   };
 
+// Data-only status effect specification bridged between Luau mods (`status.register`)
+// and World's sparse event-driven StatusEffectSystem.
+struct StatusSpec final {
+  std::string id;
+  uint32_t    tags                = 0;
+  uint32_t    dispelsTags         = 0;
+  uint32_t    blockedByTags       = 0;
+  uint8_t     stackPolicy         = 0; // 0=Refresh, 1=Stack, 2=ReplaceStrongest, 3=Independent
+  uint16_t    maxStacks           = 1;
+  uint64_t    durationMs          = 0; // 0 = permanent until removed/dispelled
+  uint64_t    tickIntervalMs      = 0; // 0 = no periodic tick
+  float       magnitude           = 1.f;
+  float       damageOutgoingScale = 1.f;
+  float       damageIncomingScale = 1.f;
+  float       moveSpeedScale      = 1.f;
+  float       staminaRegenScale   = 1.f;
+  int32_t     armorFlat           = 0;
+  int32_t     hpTickDelta         = 0;
+  int32_t     manaTickDelta       = 0;
+  };
+
+struct StatusModSummary final {
+  float   damageOutgoingScale = 1.f;
+  float   damageIncomingScale = 1.f;
+  float   moveSpeedScale      = 1.f;
+  float   staminaRegenScale   = 1.f;
+  int32_t armorFlat           = 0;
+  };
+
 // Abstract world interface implemented by both RealWorldAdapter (Gothic2Notr)
 // and HeadlessWorldAdapter (gothic-mod-runner / unit tests).
 class IWorldAdapter {
@@ -101,6 +130,35 @@ class IWorldAdapter {
     virtual bool     playSound(std::string_view soundName, std::optional<Vec3f> pos) {
       (void)soundName; (void)pos; return false;
       }
+
+    // Event-driven status effect system queries & mutations (backed by WorldScheduler + SimEventBus).
+    virtual bool             registerStatusDef(const StatusSpec& spec) { (void)spec; return false; }
+    virtual uint8_t          applyStatus(EntityId target, std::string_view statusId,
+                                         EntityId source = EntityId{},
+                                         uint64_t durationOverrideMs = 0,
+                                         float magnitudeOverride = -1.f) {
+      (void)target; (void)statusId; (void)source; (void)durationOverrideMs; (void)magnitudeOverride;
+      return 6; // StatusEffectSystem::ApplyResult::InvalidTarget
+      }
+    virtual bool             removeStatus(EntityId target, std::string_view statusId) {
+      (void)target; (void)statusId; return false;
+      }
+    virtual size_t           dispelStatusByTag(EntityId target, uint32_t tagMask) {
+      (void)target; (void)tagMask; return 0;
+      }
+    virtual bool             hasStatus(EntityId target, std::string_view statusId) const {
+      (void)target; (void)statusId; return false;
+      }
+    virtual bool             hasStatusTag(EntityId target, uint32_t tagMask) const {
+      (void)target; (void)tagMask; return false;
+      }
+    virtual uint16_t         statusStacks(EntityId target, std::string_view statusId) const {
+      (void)target; (void)statusId; return 0;
+      }
+    virtual StatusModSummary statusModifiers(EntityId target) const {
+      (void)target; return StatusModSummary{};
+      }
+    virtual void             advanceWorldSim(uint64_t dtMs) { (void)dtMs; }
   };
 
 // Atomic transaction plan collected during `world.transaction(function(tx) ... end)`.

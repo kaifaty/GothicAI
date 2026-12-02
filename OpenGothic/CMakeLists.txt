@@ -1136,6 +1136,17 @@ add_custom_target(check-modkit-v2
   COMMAND $<TARGET_FILE:gothic-modkit-v2-contract>
   DEPENDS gothic-modkit-v2-contract USES_TERMINAL)
 
+# Track 3C Luau status.* API + SimEventBus bridge contract (0 Gothic II files).
+add_executable(gothic-modkit-status-contract EXCLUDE_FROM_ALL tests/modkit_status_contract.cpp)
+target_link_libraries(gothic-modkit-status-contract PRIVATE OpenGothic)
+target_include_directories(gothic-modkit-status-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-status-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-status
+  COMMAND $<TARGET_FILE:gothic-modkit-status-contract>
+  DEPENDS gothic-modkit-status-contract USES_TERMINAL)
+
 # Phase R4 playable standalone vertical-slice contract (ashvale_demo: 0 Gothic II files, navmesh, both endings, v58 save).
 add_executable(gothic-ashvale-demo-contract EXCLUDE_FROM_ALL tests/ashvale_demo_contract.cpp tools/mod_worldbuilder.cpp)
 target_link_libraries(gothic-ashvale-demo-contract PRIVATE OpenGothic)
