@@ -6,10 +6,13 @@
 #include "frameprofile.h"
 
 #include <algorithm>
+#include <bit>
 #include <cassert>
+#include <cmath>
 
 void WorldObjects::invalidateNpcOrder() {
   clearWalkIntervals();
+  heroCache = nullptr;
   npcDispatchDirty = true;
   npcCellsDirty = true;
   npcSortDirty = true;
@@ -18,6 +21,8 @@ void WorldObjects::invalidateNpcOrder() {
   }
 
 void WorldObjects::noteNpcCellChange(Npc& npc) {
+  if(!inAnimPass && !npcDispatchDirty && npc.societyDispatchIndex<npcSpatial.size())
+    npcSpatial.updatePosition(npc.societyDispatchIndex,npc.position(),bool(npc.walkInterval));
   if(npcCellsDirty || !npc.inNpcCellMembers)
     return;
   if(npc.npcCellChangePending.exchange(true,std::memory_order_acq_rel))
@@ -428,4 +433,206 @@ void WorldObjects::updateNpcPolicies(const Npc* player, const Tempest::Vec3& pos
     }
   assert(near==npcNear.size());
 #endif
+  }
+
+void WorldObjects::noteNpcRagdoll(Npc& npc, bool active) {
+  if(active==npc.inActiveRagdolls)
+    return;
+  npc.inActiveRagdolls = active;
+  if(active)
+    activeRagdolls.push_back(&npc);
+  else
+    std::erase(activeRagdolls,&npc);
+  }
+
+void WorldObjects::noteNpcMeleeWindow(Npc& npc, bool active) {
+  if(active==npc.inActiveMeleeWindows)
+    return;
+  npc.inActiveMeleeWindows = active;
+  if(active)
+    activeMeleeWindows.push_back(&npc);
+  else
+    std::erase(activeMeleeWindows,&npc);
+  }
+
+void WorldObjects::noteNpcInstanceChange(Npc& npc) {
+  if(!npcDispatchDirty && npc.societyDispatchIndex<npcSpatial.size())
+    npcSpatial.updateInstance(npc.societyDispatchIndex,npc.instanceSymbol());
+  }
+
+void WorldObjects::noteNpcCombat(Npc& npc) {
+  if(npcCellsDirty)
+    return;
+  const bool combat = !npc.farOpponent && npc.target()!=nullptr;
+  if(combat==npc.inNpcCombat)
+    return;
+  if(combat)
+    npcCombat.insert(&npc);
+  else
+    npcCombat.erase(&npc);
+  npc.inNpcCombat = combat;
+  }
+
+void WorldObjects::prepareRagdolls() {
+  refreshSocietyDispatch();
+  for(size_t word=0; word<nativeNpcMask.size(); ++word) {
+    uint64_t bits = nativeNpcMask[word];
+    while(bits!=0) {
+      const auto idx = word*64 + size_t(std::countr_zero(bits));
+      bits &= bits-1;
+      npcArr[idx]->prepareRagdollAndLiving();
+      }
+    }
+  }
+
+void WorldObjects::syncRagdolls() {
+  if(activeRagdolls.empty())
+    return;
+  if(activeRagdolls.size()>1) {
+    refreshSocietyDispatch();
+    std::sort(activeRagdolls.begin(),activeRagdolls.end(),[](const Npc* a,const Npc* b) {
+      return a->societyDispatchIndex<b->societyDispatchIndex;
+      });
+    }
+  const auto snapshot = activeRagdolls;
+  for(auto* npc:snapshot)
+    if(!npc->farOpponent && npc->hasRagdoll())
+      npc->syncRagdoll();
+  }
+
+void WorldObjects::pinAnimationLodTargets() {
+  // A blade's victims and bystanders: their melee shadow bodies are queried
+  // against every swing, and hit reactions read their bones. Only NPCs with a
+  // drawn weapon and a target swing; there are few of them.
+  constexpr float BladeReach = 400.f;
+  for(auto* npc:animLodPinned)
+    npc->setAnimationLodTargeted(false);
+  animLodPinned.clear();
+  if(npcCellsDirty)
+    refreshNpcCells();
+  if(npcCombat.empty() && activeMeleeWindows.empty())
+    return;
+  refreshSocietyDispatch();
+  npcSpatialOrder.assign(npcCombat.begin(),npcCombat.end());
+  for(auto* npc:activeMeleeWindows)
+    if(!npc->inNpcCombat)
+      npcSpatialOrder.push_back(npc);
+  if(npcSpatialOrder.size()>1) {
+    std::sort(npcSpatialOrder.begin(),npcSpatialOrder.end(),[](const Npc* a,const Npc* b) {
+      return a->societyDispatchIndex<b->societyDispatchIndex;
+      });
+    }
+  auto markPinned = [&](Npc& n) {
+    if(!n.animLodTargeted) {
+      n.setAnimationLodTargeted(true);
+      animLodPinned.push_back(&n);
+      }
+    };
+  fighters.clear();
+  for(auto* npc:npcSpatialOrder) {
+    if(npc->farOpponent || npc->weaponState()==WeaponState::NoWeapon || npc->isDead())
+      continue;
+    if(auto* t = npc->target()) {
+      t->wakeSociety();
+      markPinned(*t);
+      fighters.push_back(npc->position());
+      } else if(npc->hasMeleeWindow()) {
+      fighters.push_back(npc->position());
+      }
+    }
+  if(fighters.empty())
+    return;
+  refreshNpcCells();
+  refreshSocietyDispatch();
+  const size_t bystandersStart = animLodPinned.size();
+  for(const auto& f:fighters) {
+    const auto c0 = ChunkId::fromPosition(f.x-BladeReach,f.z-BladeReach);
+    const auto c1 = ChunkId::fromPosition(f.x+BladeReach,f.z+BladeReach);
+    for(int32_t cx=c0.x; cx<=c1.x; ++cx)
+      for(int32_t cz=c0.z; cz<=c1.z; ++cz) {
+        auto it = npcCells.find({cx,cz});
+        if(it==npcCells.end())
+          continue;
+        for(auto* npc:it->second.actors)
+          if((npc->position()-f).quadLength()<BladeReach*BladeReach)
+            markPinned(*npc);
+        }
+    }
+  if(animLodPinned.size()>bystandersStart+1) {
+    std::sort(animLodPinned.begin()+ptrdiff_t(bystandersStart),animLodPinned.end(),[](const Npc* a,const Npc* b){
+      return a->societyDispatchIndex<b->societyDispatchIndex;
+      });
+    }
+  for(size_t i=bystandersStart; i<animLodPinned.size(); ++i)
+    animLodPinned[i]->wakeSociety();
+  }
+
+void WorldObjects::detectNpc(const float x, const float y, const float z,
+                             const float r, const std::function<void(Npc&)>& f) {
+  const float maxDist = r*r;
+  if(!(maxDist>0.f) || npcArr.empty())
+    return;
+  const Tempest::Vec3 center(x,y,z);
+  const float reach = std::abs(r)+1.f; // Outward allowance for the float distance test.
+  if(!npcDispatchDirty && npcSpatial.size()==npcArr.size()) {
+    // Up to 4K NPCs, a flat 16-byte-per-NPC scan stays in L1/L2 cache with zero
+    // cell-map lookups, heap allocations, or sorting, and preserves npcArr order.
+    if(npcArr.size()<=4096 || reach>=25600.f || inAnimPass) {
+      const size_t n = npcSpatial.size();
+      const auto* pos = npcSpatial.pos.data();
+      for(size_t i=0; i<n; ++i) {
+        const auto& e = pos[i];
+        if(e.walkInterval==0) {
+          if((Tempest::Vec3{e.x,e.y,e.z}-center).quadLength()<maxDist)
+            f(*npcArr[i]);
+          continue;
+          }
+        auto& npc = *npcArr[i];
+        if(const auto* walk=npc.walkInterval ? &*npc.walkInterval : nullptr) {
+          if(x+reach<walk->lo.x || x-reach>walk->hi.x || z+reach<walk->lo.z || z-reach>walk->hi.z ||
+             y+reach<walk->lo.y || y-reach>walk->hi.y)
+            continue;
+          }
+        if((npc.position()-center).quadLength()<maxDist)
+          f(npc);
+        }
+      return;
+      }
+    refreshNpcCells();
+    std::vector<Npc*> hits;
+    const auto c0 = ChunkId::fromPosition(x-reach,z-reach);
+    const auto c1 = ChunkId::fromPosition(x+reach,z+reach);
+    for(int32_t cx=c0.x; cx<=c1.x; ++cx)
+      for(int32_t cz=c0.z; cz<=c1.z; ++cz) {
+        const auto it = npcCells.find({cx,cz});
+        if(it==npcCells.end())
+          continue;
+        for(auto* npc:it->second.actors) {
+          if(const auto* walk=npc->walkInterval ? &*npc->walkInterval : nullptr) {
+            if(x+reach<walk->lo.x || x-reach>walk->hi.x || z+reach<walk->lo.z || z-reach>walk->hi.z ||
+               y+reach<walk->lo.y || y-reach>walk->hi.y)
+              continue;
+            }
+          if((npc->position()-center).quadLength()<maxDist)
+            hits.push_back(npc);
+          }
+        }
+    if(hits.size()>1) {
+      std::sort(hits.begin(),hits.end(),[](const Npc* a,const Npc* b) {
+        return a->societyDispatchIndex<b->societyDispatchIndex;
+        });
+      }
+    for(auto* npc:hits)
+      f(*npc);
+    return;
+    }
+  for(auto& i:npcArr) {
+    if(const auto* walk=i->walkInterval ? &*i->walkInterval : nullptr) {
+      if(x+reach<walk->lo.x || x-reach>walk->hi.x || z+reach<walk->lo.z || z-reach>walk->hi.z ||
+         y+reach<walk->lo.y || y-reach>walk->hi.y)
+        continue;
+      }
+    if((i->position()-center).quadLength()<maxDist)
+      f(*i);
+    }
   }

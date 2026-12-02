@@ -156,6 +156,8 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
   owner.rules().bindNpc(hnpc);
 
   fin.read(x,y,z,angle,sz);
+  owner.noteNpcCellChange(*this);
+  owner.noteNpcInstanceChange(*this);
   loadedFpPosition = position();
   loadedFpReferences = true;
   resetCharacterVisualHeight();

@@ -149,6 +149,7 @@ void WorldObjects::holdFarFighter(Npc& npc, Npc& target, uint64_t due) {
   npc.farStrikeSlot=farStrikes.emplace(due,&npc);
   simTiers.farFighters=farStrikes.size();
   noteNpcCellChange(npc);
+  noteNpcCombat(npc);
   updateSocietyDispatch(npc);
   }
 
@@ -185,6 +186,7 @@ void WorldObjects::stopFarFight(Npc& root, std::vector<Npc*>* woken) {
       cur->lastEventTime=owner.tickCount();
       cur->resumeBody();
       noteNpcCellChange(*cur);
+      noteNpcCombat(*cur);
       updateSocietyDispatch(*cur);
       if(woken)
         woken->push_back(cur);

@@ -178,7 +178,7 @@ void WorldObjects::finishWalkInterval(Npc& npc) {
 void WorldObjects::planWalkInterval(Npc& npc) {
   // Admit only after a short step has established a steady moving loop. A
   // turn, vertex, attention check, cell crossing or cadence hole stays native.
-  if(npcDispatchDirty || !npc.physic.hasBody() ||
+  if(npcDispatchDirty || !npc.physic.hasBody() || npc.living!=nullptr ||
      walkEpoch.steps[walkEpoch.frame%NpcWalkCursor::Capacity].dt<NpcSimTick::config().periodMs ||
      !npc.simpleMovement.body || *npc.simpleMovement.body==BS_STAND || !npc.isRotationAllowed() ||
      !npc.archerAiIdle() || npc.speechLeft()!=0 || npc.visual.needsFarFaceTick(npc,walkTick) ||

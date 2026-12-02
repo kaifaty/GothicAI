@@ -517,6 +517,7 @@ void Npc::syncMeleeShadowSwing() {
     return;
     }
   shadow.window = selected;
+  owner.noteNpcMeleeWindow(*this,true);
   ++shadow.id;
   shadow.start = attack->start;
   shadow.origin = attack->origin;
@@ -1315,4 +1316,5 @@ void Npc::finishMeleeShadowSwing(bool remove, bool discard) {
   Bench::npcDuelSwingEnd(*this,shadow.physicsHits ? shadow.outcome : shadow.legacyResult);
   shadow.contacts.clear();
   shadow.window.reset();
+  owner.noteNpcMeleeWindow(*this,false);
   }

@@ -132,6 +132,10 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     bool                 persistentIdleEnabled() const;
     void                 prepareSocietyTick(uint64_t dt);
     void                 noteNpcCellChange(Npc& npc) { wobj.noteNpcCellChange(npc); }
+    void                 noteNpcRagdoll(Npc& npc, bool active) { wobj.noteNpcRagdoll(npc,active); }
+    void                 noteNpcMeleeWindow(Npc& npc, bool active) { wobj.noteNpcMeleeWindow(npc,active); }
+    void                 noteNpcInstanceChange(Npc& npc) { wobj.noteNpcInstanceChange(npc); }
+    void                 noteNpcCombat(Npc& npc) { wobj.noteNpcCombat(npc); }
     void                 noteInteractiveWake(Interactive& obj) { wobj.noteInteractiveWake(obj); }
     void                 noteInteractiveTickActive(Interactive& obj) { wobj.noteInteractiveTickActive(obj); }
     void                 stopFarFight(Npc& npc) { wobj.stopFarFight(npc); }

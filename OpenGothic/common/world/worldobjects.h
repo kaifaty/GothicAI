@@ -26,6 +26,7 @@
 #include "npcsimtick.h"
 #include "animationlod.h"
 #include "mobreservations.h"
+#include "npcspatialtable.h"
 
 class Npc;
 class Item;
@@ -260,6 +261,10 @@ class WorldObjects final {
     void invalidateNpcOrder();
     void refreshSocietyDispatch();
     void noteNpcCellChange(Npc& npc);
+    void noteNpcRagdoll(Npc& npc, bool active);
+    void noteNpcMeleeWindow(Npc& npc, bool active);
+    void noteNpcInstanceChange(Npc& npc);
+    void noteNpcCombat(Npc& npc);
     void noteInteractiveWake(Interactive& obj);
     void noteInteractiveTickActive(Interactive& obj);
     void refreshNpcCells();
@@ -319,6 +324,7 @@ class WorldObjects final {
     uint32_t       animationLodFrame = 0;
     uint64_t       animationLodDeferred = 0;
     std::vector<uint8_t> tailPlan; // per npcArr slot, AnimationTail::Step bits
+    alignas(64) std::atomic<uint8_t> tailAnyStep{0};
     std::vector<uint64_t> nativeNpcMask;
     std::vector<uint64_t> walkIntervalMask, walkFrozenMask;
     static constexpr size_t IdleAgeSlots = 2*NpcSimTick::MaxPeriodMs+1;
@@ -405,6 +411,11 @@ class WorldObjects final {
 
     std::list<Bullet>                  bullets;
     std::vector<EffectState>           effects;
+
+    NpcSpatialTable                    npcSpatial;
+    std::vector<Npc*>                  activeRagdolls;
+    std::vector<Npc*>                  activeMeleeWindows;
+    Npc*                               heroCache = nullptr;
 
     std::vector<std::unique_ptr<Npc>>  npcArr;
     std::vector<std::unique_ptr<Npc>>  npcInvalid; // dead or invalid TA
