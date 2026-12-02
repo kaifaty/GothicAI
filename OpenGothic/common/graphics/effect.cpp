@@ -212,6 +212,8 @@ void Effect::setOrigin(Npc* npc) {
   }
 
 void Effect::setObjMatrix(const Tempest::Matrix4x4& mt) {
+  if(isEmpty())
+    return;
   syncAttaches(mt);
   }
 

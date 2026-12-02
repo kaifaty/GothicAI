@@ -37,6 +37,7 @@ bool MdlVisual::updateGaze(Npc& npc, uint64_t dt) {
   if(!npc.isPlayer() && &npc!=Gaze::probeNpc && in.source==Gaze::Source::None &&
      !in.steady && in.talk.x==0.f && in.talk.y==0.f && in.talk.z==0.f && gaze.isIdle())
     return false;
+  pose.flushSkeleton();
   const float a = npc.rotationRad();
   in.forward = {std::cos(a), 0, std::sin(a)};
   // thinking of an answer: the eyes go aside and up from the one it talks to (TalkGestures); with eyes of its
@@ -126,6 +127,7 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
      pose.quiverHandIk().weight()<=0.f && quiverHand<=0.f && !stringByHand &&
      npc.archer().stage()==Archer::Lowered)
     return false;
+  pose.flushSkeleton();
   const float a  = npc.rotationRad();
   const auto  bs = npc.bodyStateMasked() & BS_MAX;
   Aim::Input in;
@@ -266,6 +268,7 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
     bd.hasString = high && straight;
     }
   if(quiv.isShown() && skeleton!=nullptr && quiv.bone()<skInst->boneCount()) {
+    pose.flushSkeleton();
     // the quiver as it hung last (the reload's hand is led to it), relative to the pelvis
     const size_t sp = quiv.spineBone()<skInst->boneCount() ? quiv.spineBone() : quiv.bone();
     auto pelvisInv = renderedBone(quiv.bone());
@@ -284,6 +287,7 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
   {
     QuiverHand::Input qh;
     if(quiverHand>0.f && quiv.isShown() && skeleton!=nullptr && quiv.bone()<skInst->boneCount()) {
+      pose.flushSkeleton();
       const size_t sp = quiv.spineBone()<skInst->boneCount() ? quiv.spineBone() : quiv.bone();
       auto pelvisInv = renderedBone(quiv.bone());
       pelvisInv.inverse();
@@ -400,6 +404,7 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
     // straight on the wall may still be a run away; down, onto a table's top, only what is in reach
     const float warnFar = Reach::warnRayLength(wall.avgSpeed, wall.radius, arm, v2);
     const float far[3]  = {wall.warn ? warnFar : arm*1.15f, arm*1.15f, arm*1.15f};
+    pose.flushSkeleton();
     const Vec3  sh[2]   = {IkMath::position(pose.bone(rc.upperBone(0))),IkMath::position(pose.bone(rc.upperBone(1)))};
     if(v2) {
       // Closer shoulder along `toward` (into wall) picks the wall-side arm for >15 deg approaches.

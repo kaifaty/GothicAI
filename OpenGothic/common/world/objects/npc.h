@@ -1227,6 +1227,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     uint64_t                       societyWalkPoseClock = 0;
     uint32_t                       societyDispatchIndex = uint32_t(-1);
     std::atomic<bool>              npcCellChangePending{false};
+    bool                           npcPassCellChange = false;
     bool                           inNpcCellMembers = false;
     bool                           cellDeferred = false;
     bool                           inSocietyPoseDebts = false;

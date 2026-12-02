@@ -30,6 +30,7 @@ class Effect final {
     ~Effect();
 
     Effect&  operator = (Effect&&) = default;
+    bool     isEmpty() const { return root==nullptr && next==nullptr && ownPfx==nullptr && pfx.isEmpty() && sfx.isEmpty(); }
     bool     is(const VisualFx& vfx) const;
     const VisualFx* handle() const { return root; }
     // the mesh its particles are born on (setMesh), where it is now (its last matrix), where its particles are emitted

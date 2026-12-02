@@ -22,6 +22,11 @@ void WorldObjects::noteNpcCellChange(Npc& npc) {
     return;
   if(npc.npcCellChangePending.exchange(true,std::memory_order_acq_rel))
     return;
+  if(inAnimPass) {
+    npc.npcPassCellChange = true;
+    anyPassCellChanges.store(true,std::memory_order_relaxed);
+    return;
+    }
   std::lock_guard guard(npcCellChangeLock);
   npcCellChanges.push_back(&npc);
   }
@@ -143,6 +148,7 @@ void WorldObjects::refreshNpcCells() {
       npc->inNpcCombat = false;
       npc->inNpcBodyCandidates = false;
       npc->npcCellPtr = nullptr;
+      npc->npcPassCellChange = false;
       npc->npcCellChangePending.store(false,std::memory_order_relaxed);
       }
     for(auto& npc:npcArr)

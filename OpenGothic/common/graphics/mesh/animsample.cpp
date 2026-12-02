@@ -117,6 +117,15 @@ AnimSample::Keys AnimSample::keys(uint64_t ms, float fpsRate, size_t count, bool
 
 AnimSample::Sample AnimSample::mix(const Sample* before, const Sample& a, const Sample& b, const Sample* after, float t) {
   Sample r;
+  if(t==0.f) {
+    r.position = a.position;
+    const Vec<4> qa  = vec(a.rotation);
+    const float  len = std::sqrt(qa.dot(qa));
+    if(len>1e-6f)
+      r.rotation = asset::Quat(qa.v[0]/len,qa.v[1]/len,qa.v[2]/len,qa.v[3]/len); else
+      r.rotation = a.rotation;
+    return r;
+    }
 
   const Vec<3> pa = vec(a.position), pb = vec(b.position);
   Vec<3> in, out;

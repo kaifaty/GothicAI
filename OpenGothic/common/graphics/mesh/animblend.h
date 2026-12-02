@@ -89,7 +89,14 @@ class AnimBlend final {
     void           drive(size_t bone, const Animation::Sequence& seq, uint64_t sAnim,
                          const Sample& a, const Sample& b, float fpsRate,
                          const Sample* before=nullptr, const Sample* after=nullptr, float t=0, bool smooth=false) {
-      auto& d  = cur[bone];
+      auto& d = cur[bone];
+      const auto& p = drv[bone];
+      if(d.seq==&seq && d.sAnim==sAnim && p.seq==&seq && p.sAnim==sAnim && !externalDriven)
+        return;
+      if(d.seq==nullptr)
+        ++drivenCount;
+      if(p.seq!=&seq || p.sAnim!=sAnim)
+        dirtyDrivers = true;
       d.seq    = &seq;
       d.sAnim  = sAnim;
       d.in     = seq.blendIn;
@@ -169,19 +176,28 @@ class AnimBlend final {
     void           prepare(size_t bone, const Sample& target, const Sample& shown, float dtShown, float dtNow);
     void           begin(uint64_t now);
 
-    std::vector<Driver> cur;    // this frame
-    std::vector<Driver> drv;    // the frame before
-    std::vector<Offset> off;
-    std::vector<Sample> last;   // shown at lastTime
-    std::vector<Switch> pend;   // switches of this frame
-    std::vector<Sample> external;
-    std::vector<Sample> externalPrevious;
-    uint64_t            externalPreviousTime = 0;
-    uint64_t            outTime  = 0;  // when the current out was made
-    uint64_t            lastTime = 0;
-    uint32_t            started  = 0;
-    bool                log      = false;
-    bool                weaponBody = false;
+    struct PrevDriver final {
+      const Animation::Sequence* seq   = nullptr;
+      uint64_t                   sAnim = 0;
+      uint64_t                   out   = 0;
+      };
+
+    std::vector<Driver>     cur;    // this frame
+    std::vector<PrevDriver> drv;    // the frame before
+    std::vector<Offset>     off;
+    std::vector<Sample>     last;   // shown at lastTime
+    std::vector<Switch>     pend;   // switches of this frame
+    std::vector<Sample>     external;
+    std::vector<Sample>     externalPrevious;
+    uint64_t                externalPreviousTime = 0;
+    uint64_t                outTime  = 0;  // when the current out was made
+    uint64_t                lastTime = 0;
+    uint32_t                started  = 0;
+    uint32_t                activeOffsets = 0;
+    uint32_t                drivenCount   = 0;
+    bool                    dirtyDrivers  = false;
+    bool                    log      = false;
+    bool                    weaponBody = false;
     const Animation::Sequence* easeSeq = nullptr;  // stopped at ease since the last apply
     float               lastBlend = 0;
     bool                externalDriven = false;

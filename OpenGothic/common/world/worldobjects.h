@@ -281,6 +281,8 @@ class WorldObjects final {
     std::unordered_set<Npc*> societyPoseDebts;
     std::mutex npcCellChangeLock;
     std::vector<Npc*> npcCellChanges, latePoses;
+    bool inAnimPass = false;
+    std::atomic<bool> anyPassCellChanges{false};
     std::optional<AnimationLod::View> latePoseView;
     uint64_t latePoseViewRevision = 0;
     bool npcCellsDirty = true, npcSortDirty = true;

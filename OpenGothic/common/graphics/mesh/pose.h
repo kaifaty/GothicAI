@@ -64,6 +64,9 @@ class Pose final {
     void               stopAllAnim();
 
     void               setObjectMatrix(const Tempest::Matrix4x4& obj, bool sync);
+    void               beginSkeletonBatch() { deferSkeleton = true; skeletonDirty = false; }
+    void               flushSkeleton();
+    void               endSkeletonBatch();
     bool               update(uint64_t tickCount, bool force);
     bool               needsLayerPoseUpdate() const { return pendingLayerPose || blendingLayerPose; }
     bool               needsPoseUpdate() const { return lastUpdate==0 || needToUpdate || pendingLayerPose || blendingLayerPose; }
@@ -325,6 +328,8 @@ class Pose final {
     bool                            needToUpdate = true;
     bool                            pendingLayerPose = false;
     bool                            blendingLayerPose = false;
+    bool                            deferSkeleton = false;
+    bool                            skeletonDirty = false;
     uint8_t                         hasEvents = 0;
     uint8_t                         isFlyCombined = 0;
     uint8_t                         hasTransitions = 0;

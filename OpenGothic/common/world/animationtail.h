@@ -19,11 +19,12 @@
 namespace AnimationTail {
 
 enum Step : uint8_t {
-  Face     = 1, // MdlVisual::updateFace: an own head's face, or the eye probe's subject
-  Shadow   = 2, // Npc::updateMeleeShadow
-  Contacts = 4, // Npc::resolveMeleeContacts: an open melee window
-  Logic    = 8, // Npc::syncLogicalBodyState
-  All      = Face|Shadow|Contacts|Logic,
+  Face       = 1,  // MdlVisual::updateFace: an own head's face, or the eye probe's subject
+  Shadow     = 2,  // Npc::updateMeleeShadow
+  Contacts   = 4,  // Npc::resolveMeleeContacts: an open melee window
+  Logic      = 8,  // Npc::syncLogicalBodyState
+  CellChange = 16, // WorldObjects::noteNpcCellChange recorded lock-free during the parallel pass
+  All        = Face|Shadow|Contacts|Logic,
   };
 
 namespace Detail {
