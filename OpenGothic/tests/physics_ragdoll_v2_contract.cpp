@@ -1,4 +1,5 @@
 #include "asset/fromzenkit.h"
+#include "graphics/mesh/flinch.h"
 #include "graphics/mesh/hitzones.h"
 #include "graphics/mesh/reach.h"
 #include "graphics/mesh/skeleton.h"
@@ -1079,7 +1080,7 @@ void testReachV2AsymmetryAngleWalkAndStagger() {
             "angled approach (>15 deg) must activate only the near wall-side hand");
     }
 
-  // 2) Slow walk (<150 cm/s) head-on: ONLY the leading hand activates.
+  // 2) Slow walk (<170 cm/s) head-on: calm walk-up stop, hands stay down naturally (no zombie reach).
   {
     Reach rc;
     rc.setSkeleton(&sk);
@@ -1091,11 +1092,27 @@ void testReachV2AsymmetryAngleWalkAndStagger() {
       }
     Reach::Probe pr;
     rc.probe(pr);
-    require(pr.weight[1] > 0.9f && pr.weight[0] == 0.f,
-            "slow walk (<150 cm/s) must use single-hand chest touch");
+    require(pr.weight[0] == 0.f && pr.weight[1] == 0.f,
+            "slow walk (<170 cm/s) must keep hands calmly down without reaching for wall");
     }
 
-  // 3) Head-on run (332 cm/s): leading hand starts immediately, trailing hand staggers by 70 ms.
+  // 2b) Moderate run (200 cm/s) head-on: ONLY the leading hand cushions.
+  {
+    Reach rc;
+    rc.setSkeleton(&sk);
+    auto in = makeInput(rc, {0.f, 0.f, 1.f}, 200.f, 0, 1);
+    for(int i = 0; i < 15; ++i) {
+      rc.update(in);
+      auto pose = base;
+      rc.apply(pose.data(), pose.size());
+      }
+    Reach::Probe pr;
+    rc.probe(pr);
+    require(pr.weight[1] > 0.9f && pr.weight[0] == 0.f,
+            "moderate run (170..240 cm/s) must use single leading hand cushion");
+    }
+
+  // 3) Full head-on sprint (332 cm/s): leading hand starts immediately, trailing hand staggers by 70 ms.
   {
     Reach rc;
     rc.setSkeleton(&sk);
@@ -1184,15 +1201,18 @@ void testReachV2TorsoClavicleTwistWristAndFingers() {
   }
 
 void testWallStopV2MomentumBrakePhases() {
-  // Wall-Stop v2: entering stop from a run (>180 cm/s) absorbs forward momentum (8-12 deg pitch at ~180 ms),
-  // then rebounds smoothly (-3..-5 deg off peak) into a braced stance instead of frozen 0 deg Idle.
+  // AAA Wall-Stop v2: entering stop from a run (>=170 cm/s) absorbs forward momentum via pelvis drop + cushion
+  // shift back (with feet locked to floor via 2-bone leg IK) and forward torso pitch, then automatically releases
+  // hands and rebounds cleanly back into calm 0 deg Idle even while the player keeps holding W.
   Skeleton sk(asset::fromZenKit(fullGothicHumanHierarchy()), nullptr, "HUMANS.MDS");
   Reach rc;
   rc.setSkeleton(&sk);
   const auto obj  = at(0, 0, 0);
   const auto base = makeWorldPose(sk, obj);
-  const Tempest::Vec3 shL = positionOf(base[rc.upperBone(0)]);
-  const Tempest::Vec3 shR = positionOf(base[rc.upperBone(1)]);
+  const Tempest::Vec3 shL   = positionOf(base[rc.upperBone(0)]);
+  const Tempest::Vec3 shR   = positionOf(base[rc.upperBone(1)]);
+  const Tempest::Vec3 footL = positionOf(base[rc.footBone(0)]);
+  const Tempest::Vec3 footR = positionOf(base[rc.footBone(1)]);
 
   Reach::Input in;
   in.dt            = 20;
@@ -1214,28 +1234,77 @@ void testWallStopV2MomentumBrakePhases() {
     rc.apply(pose.data(), pose.size());
     }
 
-  // Trigger wall_stop: simulate speed decaying to 0 over 400 ms.
+  // Trigger wall_stop and KEEP holding W (in.active = true, in.stopping = true) for 600 ms.
   in.stopping = true;
-  float peakPitch = 0.f;
-  float settledPitch = 0.f;
-  for(int i = 0; i < 22; ++i) {
+  float peakPitch = 0.f, peakDrop = 0.f, peakBack = 0.f, maxFootDrift = 0.f;
+  float settledPitch = 0.f, settledWeight = 1.f;
+  for(int i = 0; i < 30; ++i) {
     in.approachSpeed = std::max(0.f, 332.f - float(i) * 30.f);
     rc.update(in);
     auto pose = base;
     rc.apply(pose.data(), pose.size());
+    const float dL = (positionOf(pose[rc.footBone(0)]) - footL).length();
+    const float dR = (positionOf(pose[rc.footBone(1)]) - footR).length();
+    maxFootDrift = std::max({maxFootDrift, dL, dR});
     Reach::Probe pr;
     rc.probe(pr);
-    if(i <= 10)
+    if(i <= 10) {
       peakPitch = std::max(peakPitch, pr.torsoPitchDeg);
-    if(i == 21)
-      settledPitch = pr.torsoPitchDeg;
+      peakDrop  = std::max(peakDrop,  pr.pelvisDropCm);
+      peakBack  = std::max(peakBack,  pr.pelvisBackCm);
+      }
+    if(i == 29) {
+      settledPitch  = pr.torsoPitchDeg;
+      settledWeight = std::max(pr.weight[0], pr.weight[1]);
+      }
     }
-  std::printf("[v2-stage3] Wall-Stop v2 momentum brake: peakPitch=%.2f deg -> settledPitch=%.2f deg\n",
-              double(peakPitch), double(settledPitch));
+  std::printf("[v2-stage3] AAA Wall-Stop: peakPitch=%.2f deg pelvis=(drop=%.2f cm, back=%.2f cm) footDrift=%.3f cm -> settled=(pitch=%.2f, w=%.2f)\n",
+              double(peakPitch), double(peakDrop), double(peakBack), double(maxFootDrift),
+              double(settledPitch), double(settledWeight));
   require(peakPitch >= 9.0f && peakPitch <= 12.1f,
-          "Wall-Stop v2 phase 1 must absorb run momentum into 9-12 deg forward torso pitch");
-  require(peakPitch - settledPitch >= 5.0f && settledPitch >= 2.5f && settledPitch <= 4.5f,
-          "Wall-Stop v2 phase 2 must rebound smoothly into braced stance (~3.5 deg), not frozen 0 deg Idle");
+          "AAA Wall-Stop phase 1 must absorb run momentum into 9-12 deg forward torso pitch");
+  require(peakDrop >= 3.5f && peakDrop <= 5.0f && peakBack >= 2.0f,
+          "AAA Wall-Stop phase 1 must drop pelvis and cushion back away from wall");
+  require(maxFootDrift < 0.25f,
+          "AAA Wall-Stop pelvis absorb must keep both feet pinned to the ground via 2-bone leg IK");
+  require(settledWeight < 0.01f && std::abs(settledPitch) < 0.1f,
+          "AAA Wall-Stop must release hands and settle into calm 0 deg Idle even while W stays held");
+  }
+
+void testFlinchV2BoneRoleAndShoulderDip() {
+  // Flinch must resolve Spine/Chest/Head via BoneRole on Gothic, Mixamo and MPFB (no BIP01 hardcoding),
+  // and Bump::ShoulderDip must produce a compact shoulder turn instead of a stiff backward concrete bounce.
+  const struct {
+    zenkit::ModelHierarchy hier;
+    const char*            name;
+    } cases[] = {
+      {fullGothicHumanHierarchy(), "HUMANS.MDS"},
+      {mixamoHumanHierarchy(),     "MIXAMO_FLINCH.GLB"},
+      {mpfbWithTwistHierarchy(),   "MPFB_FLINCH.GLB"},
+    };
+  for(const auto& c : cases) {
+    Skeleton sk(asset::fromZenKit(c.hier), nullptr, c.name);
+    Flinch fl;
+    fl.setSkeleton(&sk);
+    require(fl.isValid(), "Flinch must initialize via BoneRole on Gothic/Mixamo/MPFB");
+
+    Flinch::Bump dip;
+    dip.kind     = Flinch::Bump::ShoulderDip;
+    dip.normal   = {0.f, 0.f, -1.f};
+    dip.strength = 0.85f;
+    fl.bump(dip, {0.f, 0.f, 1.f});
+
+    float peakTwist = 0.f, peakPitch = 0.f;
+    for(int i = 0; i < 12; ++i) {
+      fl.update({{0.f, 0.f, 1.f}, false, 20});
+      Flinch::Probe pr;
+      fl.probe(pr);
+      peakTwist = std::max(peakTwist, std::abs(pr.bumpTwist));
+      peakPitch = std::max(peakPitch, std::abs(pr.bumpPitch));
+      }
+    require(peakTwist >= 5.0f && peakPitch <= 9.0f,
+            "ShoulderDip must favor crisp shoulder twist over large backward trunk pitch");
+    }
   }
 
 } // namespace
@@ -1261,6 +1330,7 @@ int main() {
     testReachV2AsymmetryAngleWalkAndStagger();
     testReachV2TorsoClavicleTwistWristAndFingers();
     testWallStopV2MomentumBrakePhases();
+    testFlinchV2BoneRoleAndShoulderDip();
     std::puts("Active Ragdoll v2 Stage 1+2+3 contracts passed");
     return EXIT_SUCCESS;
     } catch(const std::exception& error) {

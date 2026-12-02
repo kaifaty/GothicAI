@@ -105,6 +105,10 @@ void Reach::setSkeleton(const Skeleton* sk) {
         out.push_back(i);
     };
 
+  pelvis = findBone(BoneRole::Pelvis, "BIP01 PELVIS");
+  if(pelvis < nodes.size())
+    tree(pelvis, pelvisTree);
+
   chest = findBone(BoneRole::Chest, "BIP01 SPINE2");
   if(chest == size_t(-1))
     chest = findBone(BoneRole::UpperChest, "");
@@ -117,6 +121,30 @@ void Reach::setSkeleton(const Skeleton* sk) {
 
   feet[0] = findBone(BoneRole::LeftFoot,  "BIP01 L FOOT");
   feet[1] = findBone(BoneRole::RightFoot, "BIP01 R FOOT");
+
+  struct LegRoles final {
+    BoneRole         thigh, calf, foot;
+    std::string_view fThigh, fCalf, fFoot;
+    };
+  static constexpr LegRoles legSpec[2] = {
+    {BoneRole::LeftThigh,  BoneRole::LeftCalf,  BoneRole::LeftFoot,  "BIP01 L THIGH", "BIP01 L CALF", "BIP01 L FOOT"},
+    {BoneRole::RightThigh, BoneRole::RightCalf, BoneRole::RightFoot, "BIP01 R THIGH", "BIP01 R CALF", "BIP01 R FOOT"},
+    };
+  for(size_t s = 0; s < 2; ++s) {
+    auto& leg = legs[s];
+    leg.thigh = findBone(legSpec[s].thigh, legSpec[s].fThigh);
+    leg.calf  = findBone(legSpec[s].calf,  legSpec[s].fCalf);
+    leg.foot  = findBone(legSpec[s].foot,  legSpec[s].fFoot);
+    if(pelvis < nodes.size() && leg.thigh < nodes.size() && leg.calf < nodes.size() && leg.foot < nodes.size() &&
+       isUnder(leg.thigh, pelvis) && isUnder(leg.calf, leg.thigh) && isUnder(leg.foot, leg.calf)) {
+      tree(leg.thigh, leg.thighTree);
+      tree(leg.calf,  leg.calfTree);
+      tree(leg.foot,  leg.footTree);
+      leg.length = length(position(sk->tr[leg.calf]) - position(sk->tr[leg.thigh])) +
+                   length(position(sk->tr[leg.foot]) - position(sk->tr[leg.calf]));
+      leg.valid  = leg.length > 10.f;
+      }
+    }
 
   struct ArmRoles final {
     BoneRole         clavicle, upper, fore, hand, finger;
@@ -197,19 +225,33 @@ float Reach::armLength() const {
   return valid ? std::min(arms[0].length, arms[1].length) + Palm : 0.f;
   }
 
+float Reach::brakeAbsorbFactor() const {
+  if(!v2Mode || brakeMs < 0.f || brakeStrength <= 0.f)
+    return 0.f;
+  // Phase 1 (0..160 ms): smooth center-of-mass absorption into flexed knees and pelvis cushion.
+  if(brakeMs <= 160.f)
+    return brakeStrength * std::sin(0.5f * Pi * (brakeMs / 160.f));
+  // Phase 2 (160..440 ms): smooth elastic return back into calm standing Idle.
+  if(brakeMs < 440.f) {
+    const float u = (brakeMs - 160.f) / 280.f;
+    return brakeStrength * (1.f - smooth(u));
+    }
+  return 0.f;
+  }
+
 float Reach::brakePitchDeg() const {
   if(!v2Mode || brakeMs < 0.f || brakeStrength <= 0.f)
     return 0.f;
-  // Phase 1 (0..180 ms): forward momentum absorption into planted hands (up to +9 deg over base hold pitch).
-  if(brakeMs <= 180.f) {
-    const float t = brakeMs / 180.f;
-    return 9.0f * brakeStrength * std::sin(0.5f * Pi * t);
+  // Phase 1 (0..160 ms): forward momentum absorption into chest/hands (up to +9.5 deg).
+  if(brakeMs <= 160.f) {
+    const float t = brakeMs / 160.f;
+    return 9.5f * brakeStrength * std::sin(0.5f * Pi * t);
     }
-  // Phase 2 (180..380 ms): smooth elastic rebound (-2..3 deg dip) into braced stance.
-  if(brakeMs < 380.f) {
-    const float u = (brakeMs - 180.f) / 200.f;
-    const float drop = 9.0f * (1.f - smooth(u));
-    const float dip  = -2.0f * std::sin(Pi * u);
+  // Phase 2 (160..440 ms): smooth rebound with subtle elastic settle (-1.5 deg dip) back to 0 deg Idle.
+  if(brakeMs < 440.f) {
+    const float u    = (brakeMs - 160.f) / 280.f;
+    const float drop = 9.5f * (1.f - smooth(u));
+    const float dip  = -1.5f * std::sin(Pi * u);
     return brakeStrength * (drop + dip);
     }
   return 0.f;
@@ -230,26 +272,64 @@ bool Reach::update(const Input& in) {
     };
 
   if(in.v2) {
-    if(want[0] || want[1]) {
-      if(!wasAny) {
+    // Reset one-shot release lock only once the player backs away / leaves the obstacle.
+    if(!in.active && !in.stopping) {
+      brakeReleased = false;
+      brakeMs       = -1.f;
+      brakeStrength = 0.f;
+      }
+
+    // Track entry speed while approaching (before stop decelerates the capsule).
+    if(in.active || in.stopping) {
+      if(!wasAny && !wasStopping) {
         entrySpeed    = in.approachSpeed;
         leadElapsedMs = 0.f;
         } else if(!in.stopping) {
         entrySpeed = std::max(entrySpeed, in.approachSpeed);
         }
+      }
+
+    // Trigger one-shot AAA wall-stop absorb + rebound cycle when stopping from a run.
+    if(in.stopping && !wasStopping && !brakeReleased) {
+      const float spd = std::max(entrySpeed, in.approachSpeed);
+      if(spd >= V2RunMinSpeed) {
+        brakeMs       = 0.f;
+        brakeStrength = std::clamp((spd - 160.f) / 180.f, 0.35f, 1.f);
+        } else {
+        // Calm walk-up stop: stay in Idle without raising hands.
+        brakeReleased = true;
+        }
+      }
+    if(brakeMs >= 0.f) {
+      brakeMs += float(in.dt);
+      // After brief impact cushion (200 ms), release hands naturally back into calm Idle even if W stays held.
+      if(brakeMs >= V2ReleaseMs)
+        brakeReleased = true;
+      }
+    wasStopping = in.stopping;
+
+    if(brakeReleased || entrySpeed < V2RunMinSpeed) {
+      // Never glue hands to a wall on slow walks or after the brief stop cushion completes.
+      want = {false, false};
+      } else if(want[0] || want[1]) {
       const Vec3 fz = flat(in.facing);
       const Vec3 tz = flat(in.toward);
       const float approachDeg = (length(fz) > Eps && length(tz) > Eps) ? angleDeg(fz, tz) : 0.f;
 
       if(approachDeg > 15.f) {
-        // Angled approach (> 15 deg): only the wall-side arm reaches; the far arm stays natural.
-        int nearIdx = (in.nearArm == 0 || in.nearArm == 1) ? in.nearArm : -1;
-        if(nearIdx < 0)
-          nearIdx = want[0] && !want[1] ? 0 : (want[1] && !want[0] ? 1 : (leadArm >= 0 ? leadArm : 0));
-        leadArm = nearIdx;
-        want[size_t(1 - nearIdx)] = false;
+        // Angled brush (> 15 deg): only the wall-side arm cushions briefly, then releases cleanly.
+        if(!in.stopping && leadElapsedMs >= V2BrushMaxMs) {
+          brakeReleased = true;
+          want = {false, false};
+          } else {
+          int nearIdx = (in.nearArm == 0 || in.nearArm == 1) ? in.nearArm : -1;
+          if(nearIdx < 0)
+            nearIdx = want[0] && !want[1] ? 0 : (want[1] && !want[0] ? 1 : (leadArm >= 0 ? leadArm : 0));
+          leadArm = nearIdx;
+          want[size_t(1 - nearIdx)] = false;
+          }
         } else {
-        // Head-on (<= 15 deg): lock leading hand on entry (from step phase hint if provided).
+        // Head-on run (<= 15 deg): lock leading hand on entry (from step phase hint if provided).
         if(leadArm < 0 || !want[size_t(leadArm)]) {
           if((in.leadArmHint == 0 || in.leadArmHint == 1) && want[size_t(in.leadArmHint)])
             leadArm = in.leadArmHint;
@@ -261,38 +341,26 @@ bool Reach::update(const Input& in) {
             leadArm = 1;
           }
         const size_t trail = size_t(1 - leadArm);
-        if(entrySpeed < 150.f) {
-          // Slow walk: relaxed single-hand chest touch, no dramatic two-hand slam.
+        if(entrySpeed < V2TwoHandSpeed) {
+          // Moderate run: single leading hand cushion.
           want[trail] = false;
           } else if(want[trail] && !arms[trail].has && arms[trail].w <= 0.f && leadElapsedMs < V2LeadDelay) {
-          // Head-on run: stagger trailing hand by 70 ms so arms don't shoot out like mirrored robots.
+          // Full head-on sprint: stagger trailing hand by 70 ms so arms don't shoot out like mirrored robots.
           want[trail] = false;
           }
         }
       leadElapsedMs += float(in.dt);
       }
-
-    // Phased momentum brake on wall_stop from a run (> 180 cm/s).
-    if(in.stopping && !wasStopping) {
-      const float spd = std::max(entrySpeed, in.approachSpeed);
-      if(spd > 180.f) {
-        brakeMs       = 0.f;
-        brakeStrength = std::clamp((spd - 180.f) / 160.f, 0.f, 1.f);
-        }
-      } else if(!in.stopping && !in.active) {
-      brakeMs       = -1.f;
-      brakeStrength = 0.f;
-      }
-    if(brakeMs >= 0.f)
-      brakeMs += float(in.dt);
-    wasStopping = in.stopping;
     } else {
     leadArm       = -1;
     leadElapsedMs = 0.f;
     entrySpeed    = 0.f;
     wasStopping   = false;
+    brakeReleased = false;
     brakeMs       = -1.f;
     brakeStrength = 0.f;
+    pelvisDropCm  = 0.f;
+    pelvisBackCm  = 0.f;
     torsoYawDeg   = 0.f;
     torsoPitchDeg = 0.f;
     }
@@ -331,18 +399,88 @@ bool Reach::update(const Input& in) {
     any |= was || a.w > 0.f;
     }
 
+  const bool brakeActive = in.v2 && brakeMs >= 0.f && brakeMs <= V2BrakeTotalMs;
   if(!isActive()) {
     leadArm       = -1;
     leadElapsedMs = 0.f;
-    entrySpeed    = 0.f;
+    if(!in.stopping && !in.active)
+      entrySpeed = 0.f;
+    pelvisDropCm  = 0.f;
+    pelvisBackCm  = 0.f;
     torsoYawDeg   = 0.f;
     torsoPitchDeg = 0.f;
-    if(!in.stopping) {
-      brakeMs       = -1.f;
-      brakeStrength = 0.f;
+    }
+  return any || brakeActive;
+  }
+
+void Reach::applyPelvisBrakeV2(Matrix4x4* tr, size_t numBones) {
+  pelvisDropCm = 0.f;
+  pelvisBackCm = 0.f;
+  if(!v2Mode || pelvis >= numBones || !legs[0].valid || !legs[1].valid)
+    return;
+  const float absorb = brakeAbsorbFactor();
+  if(absorb <= 1.e-3f)
+    return;
+  const Vec3 tz = flat(toward);
+  if(length(tz) < Eps)
+    return;
+  for(size_t s = 0; s < 2; ++s)
+    if(legs[s].thigh >= numBones || legs[s].calf >= numBones || legs[s].foot >= numBones)
+      return;
+
+  float dropY  = 4.5f * absorb;
+  float backCm = 5.5f * absorb;
+
+  // Record exact FootIk-planted foot positions, orientations, and knee forward poles before shifting pelvis.
+  Vec3 footPos[2];
+  Mat3 footRot[2];
+  Vec3 kneePole[2];
+  const Vec3 fwdFallback = length(flat(facing)) > Eps ? flat(facing) : tz;
+  for(size_t s = 0; s < 2; ++s) {
+    const auto& leg = legs[s];
+    const Vec3  hip = position(tr[leg.thigh]);
+    const Vec3  kn  = position(tr[leg.calf]);
+    footPos[s]      = position(tr[leg.foot]);
+    footRot[s]      = rotationOf(tr[leg.foot]);
+    const Vec3 legLine = normalize(footPos[s] - hip);
+    const Vec3 knOff   = (kn - hip) - legLine * dot(kn - hip, legLine);
+    kneePole[s] = length(knOff) > 1.5f ? normalize(knOff) : fwdFallback;
+    }
+
+  // Clamp backward cushion shift if either leg would overstretch beyond 99.5% length.
+  for(size_t s = 0; s < 2; ++s) {
+    const Vec3 hipNow   = position(tr[legs[s].thigh]);
+    const Vec3 hipAfter = hipNow + Vec3(0.f, -dropY, 0.f) - tz * backCm;
+    const float maxDist = legs[s].length * 0.995f;
+    if(length(footPos[s] - hipAfter) > maxDist) {
+      backCm *= 0.5f;
+      const Vec3 hipHalf = hipNow + Vec3(0.f, -dropY, 0.f) - tz * backCm;
+      if(length(footPos[s] - hipHalf) > maxDist)
+        backCm = 0.f;
       }
     }
-  return any || (in.v2 && brakeMs >= 0.f && brakeMs <= 400.f);
+
+  const Vec3 delta = Vec3(0.f, -dropY, 0.f) - tz * backCm;
+  for(size_t b : pelvisTree) {
+    if(b < numBones) {
+      tr[b].set(3, 0, tr[b].at(3, 0) + delta.x);
+      tr[b].set(3, 1, tr[b].at(3, 1) + delta.y);
+      tr[b].set(3, 2, tr[b].at(3, 2) + delta.z);
+      }
+    }
+
+  // Re-pin both feet to their exact floor positions and orientations via 2-bone leg IK.
+  for(size_t s = 0; s < 2; ++s) {
+    const auto& leg = legs[s];
+    TwoBone tb;
+    if(twoBone(tr, leg.thigh, leg.calf, leg.foot, leg.thighTree, leg.calfTree,
+               footPos[s], kneePole[s], 0.999f, 0.f, tb)) {
+      const Mat3 curFoot = rotationOf(tr[leg.foot]);
+      rotateAbout(tr, leg.footTree, mul(footRot[s], transpose(curFoot)), position(tr[leg.foot]));
+      }
+    }
+  pelvisDropCm = dropY;
+  pelvisBackCm = backCm;
   }
 
 void Reach::applyTorsoV2(Matrix4x4* tr, size_t numBones) {
@@ -353,27 +491,23 @@ void Reach::applyTorsoV2(Matrix4x4* tr, size_t numBones) {
   const float w0 = arms[0].has ? smooth(arms[0].w) : 0.f;
   const float w1 = arms[1].has ? smooth(arms[1].w) : 0.f;
   const float wMax = std::max(w0, w1);
-  if(wMax <= Eps)
+  const float bPitch = brakePitchDeg();
+  if(wMax <= Eps && std::abs(bPitch) <= 0.05f)
     return;
 
   const Vec3 tz = flat(toward);
   if(length(tz) < Eps)
     return;
 
-  // Yaw: gently turn upper torso toward the active/leading hand (up to 8 deg for 1-hand, ~4 deg contrapposto).
+  // Yaw: gently turn upper torso toward the active/leading hand (up to 7.5 deg for 1-hand, ~3.4 deg contrapposto).
   float yawDeg = 0.f;
-  if(w0 > Eps || w1 > Eps) {
+  if(wMax > Eps) {
     const Vec3 sh0 = position(tr[arms[0].upper]);
     const Vec3 sh1 = position(tr[arms[1].upper]);
-    // Axis pointing from right shoulder toward left shoulder gives local left direction.
     const Vec3 leftDir = flat(sh0 - sh1);
     const Vec3 fwdDir  = normalize(cross(leftDir, Up));
     if(length(leftDir) > Eps && length(fwdDir) > Eps) {
-      // Positive yaw around Up rotates fwdDir toward leftDir? Check cross(Up, fwdDir) = leftDir?
-      // Actually: if leftDir = (1,0,0), Up = (0,1,0), cross(leftDir, Up) = (0,0,1) = fwdDir.
-      // Right-hand rotation around +Up takes (0,0,1) toward (1,0,0) = +leftDir!
-      // So rotating by -yaw around Up brings left shoulder forward toward fwdDir, +yaw brings right shoulder forward.
-      const float bias = (w0 - w1); // +1 left only, -1 right only, 0 both
+      const float bias = (w0 - w1);
       float leadBias = 0.f;
       if(leadArm == 0) leadBias = 0.45f;
       else if(leadArm == 1) leadBias = -0.45f;
@@ -381,12 +515,11 @@ void Reach::applyTorsoV2(Matrix4x4* tr, size_t numBones) {
       }
     }
 
-  // Pitch: gentle braced lean into the wall (up to 3.5 deg) + Wall-Stop v2 momentum brake (up to +9 deg -> ~12 deg total).
-  const float basePitch = (entrySpeed >= 150.f ? 3.5f : 2.0f) * wMax;
-  const float pitchDeg  = std::clamp(basePitch + brakePitchDeg(), -4.f, 12.f);
+  // Pitch: gentle braced lean while cushioning + Wall-Stop v2 momentum brake (rebounds cleanly to 0 deg Idle).
+  const float basePitch = 2.5f * wMax;
+  const float pitchDeg  = std::clamp(basePitch + bPitch, -3.f, 12.f);
 
   const Vec3 pivot = position(tr[chest]);
-  // Right-hand pitch axis for leaning forward along `tz`: cross(Up, tz) rotates +Up toward +tz.
   const Vec3 pitchAxis = normalize(cross(Up, tz));
   Mat3 rot = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
   if(std::abs(yawDeg) > 0.05f)
@@ -402,8 +535,10 @@ void Reach::applyTorsoV2(Matrix4x4* tr, size_t numBones) {
 void Reach::apply(Matrix4x4* tr, size_t numBones) {
   if(!valid)
     return;
-  if(v2Mode)
+  if(v2Mode) {
+    applyPelvisBrakeV2(tr, numBones);
     applyTorsoV2(tr, numBones);
+    }
   for(size_t i = 0; i < 2; ++i)
     if(arms[i].w > 0.f && arms[i].has)
       applyArm(i, arms[i], arms[1 - i], tr, numBones);
@@ -580,6 +715,8 @@ void Reach::probe(Probe& p) const {
   p.curl          = {arms[0].curlWas, arms[0].curlNow};
   p.torsoYawDeg   = torsoYawDeg;
   p.torsoPitchDeg = torsoPitchDeg;
+  p.pelvisDropCm  = pelvisDropCm;
+  p.pelvisBackCm  = pelvisBackCm;
   p.leadArm       = leadArm;
   for(size_t i = 0; i < 2; ++i) {
     const auto& a = arms[i];
