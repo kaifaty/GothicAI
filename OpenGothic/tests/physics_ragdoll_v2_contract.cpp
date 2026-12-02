@@ -9,6 +9,7 @@
 #include <zenkit/ModelHierarchy.hh>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -509,6 +510,433 @@ void testV2QuadrupedNotTreatedAsHumanoid() {
   require(v2Parts == v1Parts, "quadruped with BIP01 names must keep identical part count in v2");
   }
 
+float matrixAngleDeg(const Tempest::Matrix4x4& a, const Tempest::Matrix4x4& b) {
+  // Trace of R_a^T * R_b for rigid upper-3x3 rotation frames.
+  double trace = 0.0;
+  for(int c = 0; c < 3; ++c)
+    for(int r = 0; r < 3; ++r)
+      trace += double(a.at(c, r)) * double(b.at(c, r));
+  const double cosAngle = std::clamp((trace - 1.0) * 0.5, -1.0, 1.0);
+  return float(std::acos(cosAngle) * (180.0 / double(Pi)));
+  }
+
+bool poseIsFinite(const std::vector<Tempest::Matrix4x4>& pose) {
+  for(const auto& m : pose)
+    for(int i = 0; i < 16; ++i)
+      if(!std::isfinite(m.data()[i]))
+        return false;
+  return true;
+  }
+
+bool hasBone(const std::vector<size_t>& bones, size_t bone) {
+  return std::find(bones.begin(), bones.end(), bone) != bones.end();
+  }
+
+size_t partIndexForBone(const Ragdoll& body, size_t bone) {
+  const auto& idx = body.boneIndices();
+  for(size_t i = 0; i < idx.size(); ++i)
+    if(idx[i] == bone)
+      return i;
+  return size_t(-1);
+  }
+
+void testLivePdUpperBodyActivationAndToneGradient() {
+  V2Guard on(true);
+  for(const bool useMixamo : {false, true}) {
+    Skeleton sk(asset::fromZenKit(useMixamo ? mixamoHumanHierarchy() : fullGothicHumanHierarchy()),
+                nullptr, useMixamo ? "MIXAMO_LIVEPD.GLB" : "HUMANS.MDS");
+    HitZones zones;
+    zones.setSkeleton(&sk);
+    CollisionWorld world;
+    auto floor = addFlatFloor(world);
+    const auto obj  = at(0, 0, 0);
+    const auto pose = makeWorldPose(sk, obj);
+    auto living = world.createKinematicBody(sk, zones, pose.data(), pose.size(), obj);
+    require(living && living->valid() && living->partCount() == 17, "LivePD living rig must have 17 parts");
+
+    const size_t pelvis   = sk.findRole(BoneRole::Pelvis);
+    const size_t spine    = sk.findRole(BoneRole::Spine);
+    const size_t chest    = sk.findRole(BoneRole::Chest);
+    const size_t neck     = sk.findRole(BoneRole::Neck);
+    const size_t head     = sk.findRole(BoneRole::Head);
+    const size_t lArm     = sk.findRole(BoneRole::LeftUpperArm);
+    const size_t lForearm = sk.findRole(BoneRole::LeftLowerArm);
+    const size_t rArm     = sk.findRole(BoneRole::RightUpperArm);
+    const size_t lThigh   = sk.findRole(BoneRole::LeftThigh);
+    const size_t rThigh   = sk.findRole(BoneRole::RightThigh);
+
+    const Tempest::Vec3 hitPt = positionOf(pose[lArm]);
+    require(living->queueHit(lArm, hitPt, {0.f, 0.f, -8.f}, 0.85f, nullptr, 1.0f),
+            "LivePD shoulder arrow hit must queue");
+    world.tick(17);
+
+    // Connected upper-body activation: spine, chest, neck, head, both arms active; pelvis & legs kinematic.
+    const auto& active = living->reactionBones();
+    require(hasBone(active, spine) && hasBone(active, chest) && hasBone(active, neck) &&
+            hasBone(active, head) && hasBone(active, lArm) && hasBone(active, lForearm) &&
+            hasBone(active, rArm),
+            "LivePD shoulder hit must activate connected upper-body group");
+    require(!hasBone(active, pelvis) && !hasBone(active, lThigh) && !hasBone(active, rThigh),
+            "LivePD must keep pelvis and legs kinematic");
+    near(living->reactionWeight(), 1.0f, 1.e-4f, "LivePD active render weight must be 1.0 (no smoothstep bleed)");
+
+    // Tone gradient by graph hop distance & matching gravity compensation.
+    const auto pr = living->livePdProbe();
+    require(pr.active, "LivePD probe must report active");
+    const size_t pLArm = partIndexForBone(*living, lArm);
+    const size_t pLFrm = partIndexForBone(*living, lForearm);
+    const size_t pRArm = partIndexForBone(*living, rArm);
+    require(pLArm < pr.tones.size() && pLFrm < pr.tones.size() && pRArm < pr.tones.size(),
+            "LivePD probe must expose tones for all parts");
+    require(pr.tones[pLArm] + 0.10f < pr.tones[pLFrm],
+            "struck bone (d=0) must start softer than immediate neighbor (d=1)");
+    require(pr.tones[pLFrm] + 0.10f < pr.tones[pRArm],
+            "immediate neighbor (d=1) must start softer than distant bone (d>=2)");
+    near(pr.gravityFactors[pLArm], 1.f - 0.85f * pr.tones[pLArm], 0.02f,
+         "gravity compensation on struck arm must follow 1 - 0.85*tone");
+    near(pr.gravityFactors[pRArm], 1.f - 0.85f * pr.tones[pRArm], 0.02f,
+         "gravity compensation on far arm must follow 1 - 0.85*tone");
+
+    // Step forward: verify chest twist + head whiplash, weight stays 1.0, then physical convergence.
+    float maxChestDeg = 0.f, maxHeadDeg = 0.f, maxRHandDropCm = 0.f;
+    const size_t rHand = sk.findRole(BoneRole::RightHand);
+    const float baseRHandY = positionOf(pose[rHand]).y;
+    bool convergedEarly = false;
+    std::vector<Tempest::Matrix4x4> phys;
+    for(int step = 0; step < 90; ++step) {
+      require(living->moveKinematic(pose.data(), pose.size(), obj, 1.f / 60.f),
+              "moveKinematic must succeed during LivePD");
+      world.tick(17);
+      require(living->getPose(phys) && poseIsFinite(phys), "LivePD pose must stay finite");
+      maxChestDeg = std::max(maxChestDeg, matrixAngleDeg(pose[chest], phys[chest]));
+      maxHeadDeg  = std::max(maxHeadDeg,  matrixAngleDeg(pose[head],  phys[head]));
+      maxRHandDropCm = std::max(maxRHandDropCm, baseRHandY - positionOf(phys[rHand]).y);
+      if(living->isKinematic()) {
+        convergedEarly = (step < 58); // must converge physically before 1.0 s safety timeout
+        break;
+        }
+      if(step < 55)
+        near(living->reactionWeight(), 1.0f, 1.e-4f, "LivePD must keep weight=1.0 until physical convergence");
+      }
+    std::printf("[v2-stage2] shoulder hit [%s]: maxChest=%.2f deg maxHead=%.2f deg maxRHandDrop=%.2f cm converged=%d\n",
+                useMixamo ? "Mixamo" : "Gothic", double(maxChestDeg), double(maxHeadDeg),
+                double(maxRHandDropCm), int(living->livePdProbe().converged));
+    require(maxChestDeg > 2.0f, "shoulder hit must induce visible torso twist (> 2.0 deg)");
+    require(maxHeadDeg  > (useMixamo ? 1.5f : 2.5f), "shoulder hit must induce visible head whiplash");
+    require(maxRHandDropCm < 8.f, "far arm must not droop heavily under gravity");
+    const auto endPr = living->livePdProbe();
+    if(!(convergedEarly && endPr.converged && living->isKinematic() && living->reactionWeight() == 0.f && living->reactionBones().empty())) {
+      std::fprintf(stderr, "DIAG [%s]: convergedEarly=%d converged=%d kin=%d w=%.3f age=%.3f maxErr=%.2f deg maxW=%.3f rad/s maxChest=%.2f maxHead=%.2f\n",
+                   useMixamo ? "Mixamo" : "Gothic", int(convergedEarly), int(endPr.converged),
+                   int(living->isKinematic()), double(living->reactionWeight()), double(endPr.age),
+                   double(endPr.maxBoneErrorDeg), double(endPr.maxOmegaErrRadS),
+                   double(maxChestDeg), double(maxHeadDeg));
+      require(false, "LivePD must physically converge and return cleanly to kinematic before safety timeout");
+      }
+    }
+  }
+
+void testLivePdChestHitWhiplashAndMeleeStiffness() {
+  V2Guard on(true);
+  Skeleton sk(asset::fromZenKit(fullGothicHumanHierarchy()), nullptr, "HUMANS.MDS");
+  HitZones zones;
+  zones.setSkeleton(&sk);
+  CollisionWorld world;
+  auto floor = addFlatFloor(world);
+  const auto obj  = at(0, 0, 0);
+  const auto pose = makeWorldPose(sk, obj);
+  auto living = world.createKinematicBody(sk, zones, pose.data(), pose.size(), obj);
+  require(living && living->valid(), "living rig must build");
+
+  const size_t chest = sk.findRole(BoneRole::Chest);
+  const size_t head  = sk.findRole(BoneRole::Head);
+  const size_t rArm  = sk.findRole(BoneRole::RightUpperArm);
+  // Diagonal 2H slash across upper-left chest with melee stiffness = 2.0.
+  const Tempest::Vec3 hitPt = positionOf(pose[chest]) + Tempest::Vec3(10.f, 8.f, 0.f);
+  require(living->queueHit(chest, hitPt, {2.f, 0.f, -10.f}, 0.70f, nullptr, 2.0f),
+          "2H melee chest hit must queue");
+  world.tick(17);
+
+  const auto pr = living->livePdProbe();
+  const size_t pRArm = partIndexForBone(*living, rArm);
+  require(pr.tones[pRArm] >= 0.25f, "Risk #1: armed arm tone must stay >= 0.25 during melee hit");
+
+  float maxHeadDeg = 0.f, maxChestDeg = 0.f;
+  std::vector<Tempest::Matrix4x4> phys;
+  for(int step = 0; step < 75 && !living->isKinematic(); ++step) {
+    living->moveKinematic(pose.data(), pose.size(), obj, 1.f / 60.f);
+    world.tick(17);
+    require(living->getPose(phys) && poseIsFinite(phys), "2H hit pose must stay finite");
+    maxChestDeg = std::max(maxChestDeg, matrixAngleDeg(pose[chest], phys[chest]));
+    maxHeadDeg  = std::max(maxHeadDeg,  matrixAngleDeg(pose[head],  phys[head]));
+    }
+  std::printf("[v2-stage2] 2H chest hit: maxChest=%.2f deg maxHead=%.2f deg converged=%d\n",
+              double(maxChestDeg), double(maxHeadDeg), int(living->livePdProbe().converged));
+  require(maxHeadDeg > 3.5f, "2H chest hit must produce visible head whiplash (> 3.5 deg)");
+  require(living->isKinematic(), "2H chest hit must converge back to kinematic");
+  }
+
+void testLivePdComboSeriesAndLegHit() {
+  V2Guard on(true);
+  Skeleton sk(asset::fromZenKit(fullGothicHumanHierarchy()), nullptr, "HUMANS.MDS");
+  HitZones zones;
+  zones.setSkeleton(&sk);
+  CollisionWorld world;
+  auto floor = addFlatFloor(world);
+  const auto obj  = at(0, 0, 0);
+  const auto pose = makeWorldPose(sk, obj);
+  auto living = world.createKinematicBody(sk, zones, pose.data(), pose.size(), obj);
+  require(living && living->valid(), "living rig must build");
+
+  const size_t lArm  = sk.findRole(BoneRole::LeftUpperArm);
+  const size_t chest = sk.findRole(BoneRole::Chest);
+  const size_t rArm  = sk.findRole(BoneRole::RightUpperArm);
+  const size_t lCalf = sk.findRole(BoneRole::LeftCalf);
+
+  // Rapid 3-hit combo across shoulder, chest, and opposite arm.
+  require(living->queueHit(lArm,  positionOf(pose[lArm]),  {0.f, 0.f, -5.f}, 0.6f, nullptr, 1.5f), "combo hit 1");
+  for(int s = 0; s < 7; ++s) { living->moveKinematic(pose.data(), pose.size(), obj, 1.f / 60.f); world.tick(17); }
+  require(living->queueHit(chest, positionOf(pose[chest]), {0.f, 0.f, -7.f}, 0.7f, nullptr, 2.0f), "combo hit 2");
+  for(int s = 0; s < 7; ++s) { living->moveKinematic(pose.data(), pose.size(), obj, 1.f / 60.f); world.tick(17); }
+  require(living->queueHit(rArm,  positionOf(pose[rArm]),  {-3.f, 0.f, -5.f}, 0.65f, nullptr, 1.8f), "combo hit 3");
+
+  std::vector<Tempest::Matrix4x4> phys;
+  for(int s = 0; s < 85 && !living->isKinematic(); ++s) {
+    living->moveKinematic(pose.data(), pose.size(), obj, 1.f / 60.f);
+    world.tick(17);
+    require(living->getPose(phys) && poseIsFinite(phys), "combo pose must stay finite");
+    }
+  require(living->isKinematic(), "3-hit combo must converge back to kinematic");
+
+  // Leg hit: activates struck leg chain while keeping pelvis kinematic.
+  require(living->queueHit(lCalf, positionOf(pose[lCalf]), {0.f, 0.f, -5.f}, 0.7f, nullptr, 1.0f), "leg hit");
+  world.tick(17);
+  require(hasBone(living->reactionBones(), lCalf), "leg hit must activate struck calf");
+  require(!hasBone(living->reactionBones(), sk.findRole(BoneRole::Pelvis)), "leg hit must keep pelvis kinematic");
+  for(int s = 0; s < 85 && !living->isKinematic(); ++s) {
+    living->moveKinematic(pose.data(), pose.size(), obj, 1.f / 60.f);
+    world.tick(17);
+    }
+  require(living->isKinematic(), "leg hit must converge back to kinematic");
+  }
+
+void testLivePdVelocityFeedforwardTracking() {
+  V2Guard on(true);
+  Skeleton sk(asset::fromZenKit(fullGothicHumanHierarchy()), nullptr, "HUMANS.MDS");
+  HitZones zones;
+  zones.setSkeleton(&sk);
+  CollisionWorld world;
+  auto floor = addFlatFloor(world);
+  const auto obj = at(0, 0, 0);
+
+  const size_t rArm = sk.findRole(BoneRole::RightUpperArm);
+  auto makeSwingingPose = [&](float angleDeg) {
+    std::vector<Tempest::Matrix4x4> out(sk.nodes.size());
+    for(size_t i = 0; i < sk.nodes.size(); ++i) {
+      Tempest::Matrix4x4 local = sk.nodes[i].tr;
+      if(i == rArm)
+        local.rotateOY(angleDeg);
+      const size_t p = sk.nodes[i].parent;
+      out[i] = (p < sk.nodes.size() ? out[p] : obj) * local;
+      }
+    return out;
+    };
+
+  const float omegaDegS = 180.f; // ~3.14 rad/s fast sword swing
+  const float dt = 1.f / 60.f;
+  auto pose0 = makeSwingingPose(0.f);
+  auto living = world.createKinematicBody(sk, zones, pose0.data(), pose0.size(), obj);
+  require(living && living->valid(), "living rig must build");
+
+  // Prime target velocity with 3 kinematic steps before hit.
+  float angleDeg = 0.f;
+  for(int i = 0; i < 3; ++i) {
+    angleDeg += omegaDegS * dt;
+    auto p = makeSwingingPose(angleDeg);
+    require(living->moveKinematic(p.data(), p.size(), obj, dt), "prime moveKinematic");
+    world.tick(17);
+    }
+
+  // Light tap during a fast arm swing: angular velocity feedforward must let the arm keep up tightly.
+  auto hitPose = makeSwingingPose(angleDeg);
+  require(living->queueHit(rArm, positionOf(hitPose[rArm]), {0.f, 0.f, -2.f}, 0.25f, nullptr, 1.5f),
+          "swinging hit must queue");
+  float lateErrDeg = 999.f;
+  std::vector<Tempest::Matrix4x4> phys;
+  for(int s = 0; s < 45; ++s) {
+    angleDeg += omegaDegS * dt;
+    auto p = makeSwingingPose(angleDeg);
+    require(living->moveKinematic(p.data(), p.size(), obj, dt), "swinging moveKinematic");
+    world.tick(17);
+    if(living->isKinematic()) {
+      lateErrDeg = 0.f;
+      break;
+      }
+    require(living->getPose(phys) && poseIsFinite(phys), "swinging pose must stay finite");
+    if(s >= 22)
+      lateErrDeg = std::min(lateErrDeg, matrixAngleDeg(p[rArm], phys[rArm]));
+    }
+  require(lateErrDeg < 4.5f, "velocity feedforward must track fast 180 deg/s arm swing with < 4.5 deg lag");
+  }
+
+void testLivePdStabilityAt30HzAnd60Hz() {
+  // Risk #3 (spec §7): World-Space PD AddTorque + gravity compensation must remain strictly
+  // stable without explosion or NaN at both dt = 1/30 s (33 ms) and dt = 1/60 s (17 ms).
+  V2Guard on(true);
+  for(const uint64_t stepMs : {uint64_t(17), uint64_t(33)}) {
+    Skeleton sk(asset::fromZenKit(fullGothicHumanHierarchy()), nullptr, "HUMANS.MDS");
+    HitZones zones;
+    zones.setSkeleton(&sk);
+    CollisionWorld world;
+    auto floor = addFlatFloor(world);
+    const auto obj  = at(0, 0, 0);
+    const auto pose = makeWorldPose(sk, obj);
+    auto living = world.createKinematicBody(sk, zones, pose.data(), pose.size(), obj);
+    require(living && living->valid(), "stability living rig must build");
+
+    const size_t chest = sk.findRole(BoneRole::Chest);
+    const size_t head  = sk.findRole(BoneRole::Head);
+    require(living->queueHit(chest, positionOf(pose[chest]) + Tempest::Vec3(8.f, 0.f, 0.f),
+                             {0.f, 0.f, -12.f}, 1.0f, nullptr, 2.0f),
+            "heavy chest hit for stability test");
+    require(living->queueHit(head, positionOf(pose[head]),
+                             {4.f, 0.f, -5.f}, 0.9f, nullptr, 1.5f),
+            "heavy head hit for stability test");
+
+    std::vector<Tempest::Matrix4x4> phys;
+    const float dtSec = float(stepMs) * 0.001f;
+    const int maxSteps = int(1.3f / dtSec);
+    for(int s = 0; s < maxSteps; ++s) {
+      living->moveKinematic(pose.data(), pose.size(), obj, dtSec);
+      world.tick(stepMs);
+      require(living->getPose(phys) && poseIsFinite(phys), "stability test pose must never produce NaN");
+      const auto pr = living->livePdProbe();
+      require(std::isfinite(pr.maxBoneErrorDeg) && std::isfinite(pr.maxOmegaErrRadS),
+              "stability probe metrics must stay finite");
+      require(pr.maxOmegaErrRadS < 45.f, "World-Space PD must not oscillate/explode at 30 Hz or 60 Hz");
+      if(living->isKinematic())
+        break;
+      }
+    require(living->isKinematic(), "stability test must settle cleanly at both 30 Hz and 60 Hz");
+    }
+  }
+
+void testLivePdObstacleSafetyTimeout() {
+  // When an active limb is pinned against a wall so it cannot converge, LivePD must hold
+  // weight = 1.0 until 1.0 s, then perform the 80 ms settle ramp and return to kinematic.
+  V2Guard on(true);
+  Skeleton sk(asset::fromZenKit(fullGothicHumanHierarchy()), nullptr, "HUMANS.MDS");
+  HitZones zones;
+  zones.setSkeleton(&sk);
+  CollisionWorld world;
+  auto floor = addFlatFloor(world);
+
+  const auto obj  = at(0, 0, 0);
+  const auto pose = makeWorldPose(sk, obj);
+  const size_t lHand = sk.findRole(BoneRole::LeftHand);
+  const size_t lArm  = sk.findRole(BoneRole::LeftUpperArm);
+  const Tempest::Vec3 handPos = positionOf(pose[lHand]);
+
+  // Place a solid static wall right behind the left arm, then command the target pose inside the wall.
+  auto wallShape = new JPH::BoxShape(JPH::Vec3(0.4f, 1.5f, 0.25f));
+  auto wall = world.addCollisionBody(wallShape, at(handPos.x, 100.f, handPos.z - 35.f),
+                                     0.75f, DynamicWorld::C_Landscape);
+  require(wall != nullptr, "obstacle wall must build");
+
+  auto living = world.createKinematicBody(sk, zones, pose.data(), pose.size(), obj);
+  require(living && living->valid(), "obstacle living rig must build");
+
+  // Push left arm backward into the wall while commanding target pose behind the wall.
+  std::vector<Tempest::Matrix4x4> blockedPose = pose;
+  auto rotBack = Tempest::Matrix4x4::mkIdentity();
+  rotBack.rotateOY(75.f);
+  for(size_t i = 0; i < sk.nodes.size(); ++i) {
+    Tempest::Matrix4x4 local = sk.nodes[i].tr;
+    if(i == lArm)
+      local.rotateOY(75.f);
+    const size_t p = sk.nodes[i].parent;
+    blockedPose[i] = (p < sk.nodes.size() ? blockedPose[p] : obj) * local;
+    }
+
+  require(living->queueHit(lArm, positionOf(pose[lArm]), {0.f, 0.f, -8.f}, 0.9f, nullptr, 1.0f),
+          "obstacle hit must queue");
+  bool sawFullWeightNearOneSec = false;
+  bool sawMidSettleRamp = false;
+  for(int s = 0; s < 80; ++s) {
+    living->moveKinematic(blockedPose.data(), blockedPose.size(), obj, 1.f / 60.f);
+    world.tick(17);
+    const float tSec = float(s + 1) / 60.f;
+    const float w = living->reactionWeight();
+    if(tSec >= 0.85f && tSec <= 0.96f && !living->isKinematic() && std::abs(w - 1.f) < 1.e-3f)
+      sawFullWeightNearOneSec = true;
+    if(tSec >= 1.01f && tSec <= 1.12f && w > 0.05f && w < 0.95f)
+      sawMidSettleRamp = true;
+    if(living->isKinematic())
+      break;
+    }
+  require(sawFullWeightNearOneSec, "blocked limb must hold full render weight = 1.0 until ~1.0 s timeout");
+  require(sawMidSettleRamp, "safety timeout must apply smooth 80 ms settle ramp");
+  require(living->isKinematic() && living->reactionWeight() == 0.f,
+          "blocked limb must finish cleanly after safety timeout + 80 ms settle");
+  }
+
+void testLivePdFourFightersCpuBudget() {
+  // Spec §5: 4 active humanoid fighters in combat on 60 Hz steps should stay <= 1.5 ms p95 on M1 Pro/Ryzen.
+  V2Guard on(true);
+  Skeleton sk(asset::fromZenKit(fullGothicHumanHierarchy()), nullptr, "HUMANS.MDS");
+  HitZones zones;
+  zones.setSkeleton(&sk);
+  CollisionWorld world;
+  auto floor = addFlatFloor(world);
+
+  constexpr size_t NumFighters = 4;
+  std::vector<std::unique_ptr<Ragdoll>> fighters;
+  std::vector<Tempest::Matrix4x4> objs(NumFighters);
+  std::vector<std::vector<Tempest::Matrix4x4>> poses(NumFighters);
+  for(size_t i = 0; i < NumFighters; ++i) {
+    objs[i] = at(float(i) * 180.f, 0.f, 0.f);
+    poses[i] = makeWorldPose(sk, objs[i]);
+    auto body = world.createKinematicBody(sk, zones, poses[i].data(), poses[i].size(), objs[i]);
+    require(body && body->valid() && body->partCount() == 17, "fighter rig must build");
+    fighters.push_back(std::move(body));
+    }
+
+  const size_t hitBones[] = {
+    sk.findRole(BoneRole::Chest),
+    sk.findRole(BoneRole::LeftUpperArm),
+    sk.findRole(BoneRole::RightUpperArm),
+    sk.findRole(BoneRole::Head),
+    };
+
+  std::vector<double> stepMs;
+  stepMs.reserve(180);
+  for(int step = 0; step < 180; ++step) {
+    if(step % 15 == 0) {
+      for(size_t f = 0; f < NumFighters; ++f) {
+        const size_t bone = hitBones[(step / 15 + f) % 4];
+        fighters[f]->queueHit(bone, positionOf(poses[f][bone]), {2.f, 0.f, -7.f}, 0.75f, nullptr, 1.8f);
+        }
+      }
+    for(size_t f = 0; f < NumFighters; ++f)
+      fighters[f]->moveKinematic(poses[f].data(), poses[f].size(), objs[f], 1.f / 60.f);
+
+    const auto t0 = std::chrono::steady_clock::now();
+    world.tick(17);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    stepMs.push_back(ms);
+    }
+
+  std::sort(stepMs.begin(), stepMs.end());
+  const double p50 = stepMs[stepMs.size() / 2];
+  const double p95 = stepMs[size_t(stepMs.size() * 95 / 100)];
+  double sum = 0.0;
+  for(double v : stepMs) sum += v;
+  const double mean = sum / double(stepMs.size());
+  std::printf("[v2-stage2] 4-fighter LivePD CPU (180 ticks @ 60Hz): p50=%.3f ms p95=%.3f ms mean=%.3f ms\n",
+              p50, p95, mean);
+  require(p95 < 10.0, "4-fighter LivePD step p95 must stay well within frame budget");
+  }
+
 } // namespace
 
 int main() {
@@ -520,10 +948,17 @@ int main() {
     testV2BraceCompatibilityOnGothicAndMixamo();
     testV2QuadrupedNotTreatedAsHumanoid();
     testRecoveryYawMatchesLyingBody();
-    std::puts("Active Ragdoll v2 Stage 1 contracts passed");
+    testLivePdUpperBodyActivationAndToneGradient();
+    testLivePdChestHitWhiplashAndMeleeStiffness();
+    testLivePdComboSeriesAndLegHit();
+    testLivePdVelocityFeedforwardTracking();
+    testLivePdStabilityAt30HzAnd60Hz();
+    testLivePdObstacleSafetyTimeout();
+    testLivePdFourFightersCpuBudget();
+    std::puts("Active Ragdoll v2 Stage 1+2 contracts passed");
     return EXIT_SUCCESS;
     } catch(const std::exception& error) {
-      std::fprintf(stderr, "FAIL: [v2-stage1] exception: %s\n", error.what());
+      std::fprintf(stderr, "FAIL: [v2] exception: %s\n", error.what());
       return EXIT_FAILURE;
       }
   }

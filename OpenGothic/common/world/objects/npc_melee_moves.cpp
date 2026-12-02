@@ -8,6 +8,8 @@
 #include "game/bodycontroller.h"
 #include "game/meleeparry.h"
 #include "game/meleecharge.h"
+#include "graphics/mesh/skeleton.h"
+#include "physics/ragdoll.h"
 #include "world/objects/item.h"
 #include "world/world.h"
 #include "world/benchhooks.h"
@@ -222,21 +224,32 @@ void Npc::meleeStunLook(const Npc& by) {
   meleeStunBeat = !posture;
   if(auto seq = setAnimAngGet(Anim::StumbleB))
     visual.setLayerSpeed(seq,staggerSpeed,owner.tickCount());
-  Flinch::Hit hit;
-  hit.dir      = away;
-  hit.height   = posture ? 0.55f : 0.85f;
-  hit.twist    = posture ? 0.25f : 0.4f; // the weapon hand goes back first and turns the trunk after it
-  hit.strength = posture ? 0.85f : 0.6f;
-  flinch(hit);
-  if(!Settings::physicsFlags().meleeReactions || !living)
+  const bool physicalStun = Settings::physicsFlags().meleeReactions && living;
+  if(!physicalStun || !Ragdoll::activeRagdollV2()) {
+    Flinch::Hit hit;
+    hit.dir      = away;
+    hit.height   = posture ? 0.55f : 0.85f;
+    hit.twist    = posture ? 0.25f : 0.4f; // the weapon hand goes back first and turns the trunk after it
+    hit.strength = posture ? 0.85f : 0.6f;
+    flinch(hit);
+    }
+  if(!physicalStun)
     return;
   const auto  ws       = weaponState();
   const float momentum = ws==WeaponState::W2H ? 30.f : (ws==WeaponState::W1H ? 22.f : 12.f);
   const Vec3  impulse  = Vec3::normalize(away+Vec3(0,0.3f,0))*(momentum*0.25f);
-  const size_t arm = visual.pose().findNode("BIP01 R FOREARM");
+  const auto* sk       = visual.visualSkeleton();
+  size_t arm = sk!=nullptr ? sk->findRole(BoneRole::RightLowerArm) : size_t(-1);
+  if(arm>=visual.pose().boneCount())
+    arm = visual.pose().findNode("BIP01 R FOREARM");
   if(arm<visual.pose().boneCount())
     arrowImpacts.push_back({arm,visual.mapBone(arm),impulse,0.55f,by.handlePtr(),true,2.f});
-  const size_t chest = posture ? visual.pose().findNode("BIP01 SPINE2") : size_t(-1);
+  size_t chest = size_t(-1);
+  if(posture) {
+    chest = sk!=nullptr ? sk->findRole(BoneRole::Chest) : size_t(-1);
+    if(chest>=visual.pose().boneCount())
+      chest = visual.pose().findNode("BIP01 SPINE2");
+    }
   if(chest<visual.pose().boneCount())
     arrowImpacts.push_back({chest,visual.mapBone(chest),Vec3::normalize(away)*(momentum*0.3f),0.5f,by.handlePtr(),true,1.5f});
   }

@@ -2,6 +2,7 @@
 
 #include "collisionworld.h"
 #include "ragdoll_brace_rig.h"
+#include "ragdoll_live_pd.h"
 #include "ragdoll_rig.h"
 #include "dynamicworld.h"
 #include "physicshost.h"
@@ -832,6 +833,12 @@ struct Ragdoll::Impl final {
     }
 
   size_t startReaction(size_t hitPart, JPH::Vec3Arg point, float strength, float stiffness, JPH::PhysicsSystem& system) {
+    if(!benchActive && livePd.enabled()) {
+      const size_t resolved=livePd.startHit(hitPart,point,strength,stiffness,*native,activeParts,reactionBones,system);
+      if(resolved!=noBone)
+        reactionWeight=livePd.renderWeight();
+      return resolved;
+      }
     auto& interface=system.GetBodyInterface();
     if(hitPart==0) {
       // The gameplay root is never dynamic. A living pelvis transfers its hit
@@ -879,6 +886,10 @@ struct Ragdoll::Impl final {
     }
 
   void driveMotors() {
+    if(!benchActive && livePd.enabled() && livePd.isActive()) {
+      livePd.driveStep(stepSeconds,torqueScaleByObject(),targets,activeParts,*native,world->physicsSystem());
+      return;
+      }
     // Same body-relative orientation convention as DriveToPoseUsingMotors;
     // the already decomposed animation targets avoid another SkeletonPose solve.
     const float recovery=benchActive ? 1.f : std::clamp(reactionAge/.35f,0.f,1.f);
@@ -920,10 +931,12 @@ struct Ragdoll::Impl final {
       interface.SetMotionType(id,JPH::EMotionType::Kinematic,JPH::EActivation::DontActivate);
       interface.SetObjectLayer(id,DynamicWorld::C_LivingBody);
       interface.SetMotionQuality(id,JPH::EMotionQuality::Discrete);
+      interface.SetGravityFactor(id,0.f);
       interface.SetPositionAndRotation(id,targets[i].GetTranslation(),targets[i].GetQuaternion(),JPH::EActivation::DontActivate);
       interface.SetLinearAndAngularVelocity(id,JPH::Vec3::sZero(),JPH::Vec3::sZero());
       activeParts[i]=false;
       }
+    livePd.resetReaction();
     reactionBones.clear();
     reactionStrength=reactionWeight=reactionAge=0.f;
     reactionStiffness=1.f;
@@ -1047,6 +1060,7 @@ struct Ragdoll::Impl final {
   std::unique_ptr<BirthBench> birthBench;
   std::vector<JPH::Quat> fadeTargets;
   std::unique_ptr<RagdollBrace::Rig> brace;
+  RagdollLivePd livePd;
   std::vector<JPH::Mat44> targets, scratch;
   std::vector<bool> dirty;
   std::vector<size_t> changed, moving;
@@ -1238,10 +1252,32 @@ Ragdoll::Ragdoll(CollisionWorld& world, const Skeleton& skeleton, const HitZones
       interface.SetMotionType(id,JPH::EMotionType::Kinematic,JPH::EActivation::DontActivate);
       interface.SetObjectLayer(id,DynamicWorld::C_LivingBody);
       interface.SetMotionQuality(id,JPH::EMotionQuality::Discrete);
+      interface.SetGravityFactor(id,0.f);
       }
     for(size_t i=0;i<impl->native->GetConstraintCount();++i)
       impl->native->GetConstraint(int(i))->SetEnabled(false);
     impl->motorReady=true;
+    if(impl->rig->humanoid) {
+      const size_t n=impl->rig->parts.size();
+      std::vector<float> subMass(n,0.f);
+      for(size_t i=0;i<n;++i)
+        subMass[i]=std::max(1.e-3f,impl->motorSource->mParts[i].mMassPropertiesOverride.mMass);
+      for(size_t i=n;i-->1;) {
+        const int p=impl->rig->parts[i].parent;
+        if(p>=0 && size_t(p)<n)
+          subMass[size_t(p)]+=subMass[i];
+        }
+      std::vector<RagdollLivePd::PartInfo> info;
+      info.reserve(n);
+      for(size_t i=0;i<n;++i) {
+        const auto& p=impl->rig->parts[i];
+        const float partKg=std::max(1.e-3f,impl->motorSource->mParts[i].mMassPropertiesOverride.mMass);
+        const float cap=RagdollRig::isHeadRole(p.role) ? 1.2f : 1.75f;
+        const float chainScale=std::clamp(std::sqrt(subMass[i]/partKg),1.f,cap);
+        info.push_back({p.bone,p.role,p.parent,p.nominalTorque,chainScale});
+        }
+      impl->livePd.init(std::move(info),impl->targets);
+      }
     }
   impl->initialObject=objectMatrix;
   impl->initialPelvis=JPH::Vec3(world.physicsSystem().GetBodyInterface().GetPosition(impl->native->GetBodyID(0)));
@@ -1442,6 +1478,21 @@ float Ragdoll::reactionWeight() const { return impl->reactionWeight; }
 
 const std::vector<size_t>& Ragdoll::reactionBones() const { return impl->reactionBones; }
 
+Ragdoll::LivePdProbe Ragdoll::livePdProbe() const {
+  LivePdProbe out;
+  if(!valid() || !impl->livePd.enabled())
+    return out;
+  const auto p=impl->livePd.probe(impl->activeParts,impl->native.GetPtr(),&impl->world->physicsSystem());
+  out.active=p.active;
+  out.converged=p.converged;
+  out.age=p.age;
+  out.maxBoneErrorDeg=p.maxBoneErrorDeg;
+  out.maxOmegaErrRadS=p.maxOmegaErrRadS;
+  out.tones=p.tones;
+  out.gravityFactors=p.gravityFactors;
+  return out;
+  }
+
 bool Ragdoll::configureBench(BenchMode mode, BenchPelvis pelvis) {
   const char* flag=std::getenv("OPENGOTHIC_MELEE_BENCH");
   const bool benchHumanoid=partCount()==24 || (impl->rig!=nullptr && impl->rig->v2 && impl->rig->humanoid);
@@ -1610,6 +1661,8 @@ bool Ragdoll::moveKinematic(const Tempest::Matrix4x4* worldPose, size_t numBones
     ancestor.referenceTransform=frame;
     impl->ancestorCorrections[i]=impl->targets[part].InversedRotationTranslation()*affineMeters(frame);
     }
+  if(impl->livePd.enabled())
+    impl->livePd.updateTargets(impl->targets,deltaSeconds);
   impl->initialObject=objectMatrix;
   return true;
   }
@@ -1687,13 +1740,21 @@ void Ragdoll::finishKinematicStep() {
     interface.DeactivateBodies(toDeactivate,deactivateCount);
   impl->moving.clear();
   if(!impl->benchActive && !impl->reactionBones.empty()) {
-    // The native rig may remain displaced against an obstacle; its visible
-    // influence fades out before the bounded return to the ordinary kin pose.
-    constexpr float hold=.12f, duration=1.1f;
-    impl->reactionAge+=impl->stepSeconds;
-    const float t=std::clamp((impl->reactionAge-hold)/(duration-hold),0.f,1.f);
-    impl->reactionWeight=impl->reactionStrength*(1.f-t*t*(3.f-2.f*t));
-    if(impl->reactionAge>=duration) impl->endReaction(impl->world->physicsSystem());
+    if(impl->livePd.enabled() && impl->livePd.isActive()) {
+      const bool done=impl->livePd.afterStep(impl->stepSeconds,impl->targets,impl->activeParts,
+                                             *impl->native,impl->world->physicsSystem());
+      impl->reactionWeight=impl->livePd.renderWeight();
+      if(done) impl->endReaction(impl->world->physicsSystem());
+      }
+    else {
+      // The native rig may remain displaced against an obstacle; its visible
+      // influence fades out before the bounded return to the ordinary kin pose.
+      constexpr float hold=.12f, duration=1.1f;
+      impl->reactionAge+=impl->stepSeconds;
+      const float t=std::clamp((impl->reactionAge-hold)/(duration-hold),0.f,1.f);
+      impl->reactionWeight=impl->reactionStrength*(1.f-t*t*(3.f-2.f*t));
+      if(impl->reactionAge>=duration) impl->endReaction(impl->world->physicsSystem());
+      }
     }
   }
 

@@ -12,6 +12,7 @@
 #include "game/bodycontroller.h"
 #include "game/meleeparry.h"
 #include "game/meleecharge.h"
+#include "physics/ragdoll.h"
 #include "world/objects/item.h"
 #include "world/world.h"
 #include "world/benchhooks.h"
@@ -801,8 +802,17 @@ void Npc::hitReaction(const Npc& other, const Bullet* b, int32_t damage, bool st
   hit.strength = std::clamp(0.35f + 2.5f*float(std::max(damage,0))/float(hpMax), 0.35f, 1.f);
   if(stumble)
     hit.strength *= 0.6f; // the stumble throws the body already
-  if(b==nullptr && queueMeleeReaction(other,at,contact))
-    hit.strength *= 0.5f; // the struck chain gives way physically, the fake bend only follows
+  if(b==nullptr) {
+    if(queueMeleeReaction(other,at,contact)) {
+      if(Ragdoll::activeRagdollV2())
+        return; // LivePD drives the full upper-body physical reaction without fake Flinch double-bend
+      hit.strength *= 0.5f; // the struck chain gives way physically, the fake bend only follows
+      }
+    }
+  else if(!b->isSpell() && Ragdoll::activeRagdollV2() &&
+          Settings::physicsFlags().arrowPhysics && living && isHuman()) {
+    return; // LivePD drives the physical arrow impact on the living rig
+    }
   flinch(hit);
   }
 
@@ -828,8 +838,9 @@ bool Npc::queueMeleeReaction(const Npc& other, const Vec3& at, const MeleeBladeC
   // the blade cuts on and the stance takes the rest: the chain gets a part of the momentum.
   // The stumble already throws the body, so the motors keep most of their hold: a weak
   // chain loses the authored swing of the arms and hangs like a rope
-  constexpr float transfer = 0.15f;
-  const float strength = 0.55f*std::clamp(momentum/40.f,0.25f,1.f);
+  const bool  v2       = Ragdoll::activeRagdollV2();
+  const float transfer = v2 ? 0.25f : 0.15f;
+  const float strength = (v2 ? 0.70f : 0.55f)*std::clamp(momentum/40.f,0.25f,1.f);
   const Vec3  impulse  = d*(momentum*transfer);
   // twice the arrow's spring keeps up with the stumble's fast swing of the arms
   constexpr float stiffness = 2.f;

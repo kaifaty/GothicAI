@@ -83,6 +83,16 @@ class Ragdoll final {
     float takeImpactSpeed();
     float reactionWeight() const;
     const std::vector<size_t>& reactionBones() const;
+    struct LivePdProbe final {
+      bool  active          = false;
+      bool  converged       = false;
+      float age             = 0.f;
+      float maxBoneErrorDeg = 0.f;
+      float maxOmegaErrRadS = 0.f;
+      std::vector<float> tones;
+      std::vector<float> gravityFactors;
+      };
+    LivePdProbe livePdProbe() const;
     enum class BenchMode : uint8_t { Full, Chain };
     enum class BenchPelvis : uint8_t { Kinematic, Dynamic };
     struct BenchStats final {
