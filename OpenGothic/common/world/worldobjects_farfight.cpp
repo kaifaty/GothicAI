@@ -117,7 +117,7 @@ bool WorldObjects::canTargetFar(const Npc& target) const {
 bool WorldObjects::canFightFar(Npc& npc, Npc& other) const {
   if(!farFightOutside(npc) || npc.isPlayer() || npc.externalCtrl || npc.isDown() || npc.isImmortal() || !npc.isAttack() ||
      npc.currentInteract || npc.mvAlgo.state()!=MoveAlgo::Run || npc.spellFrozen() || npc.spellWhirling() ||
-     npc.meleeKnockdown || npc.isMeleeStunned() || npc.hasMeleeWindow() || npc.isAttackAnim() ||
+     npc.isLiveRagdollFall() || npc.isMeleeStunned() || npc.hasMeleeWindow() || npc.isAttackAnim() ||
      npc.castLevel!=Npc::CS_NoCast || BodyController::owns(npc) || BodyObservations::watched(npc) ||
      NpcKeys::enabled(npc) || keepsFullSimulation(npc) || hasActiveProjectileFrom(npc))
     return false;

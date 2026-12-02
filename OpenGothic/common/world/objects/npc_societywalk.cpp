@@ -33,7 +33,7 @@ bool Npc::societyWalkReady() const {
      currentLookAt!=nullptr || currentLookAtNpc!=nullptr || itemUse.item!=0 || foodPool.remaining!=0 ||
      castLevel!=CS_NoCast || peeStream || spellFrozen() || spellWhirling() ||
      physicsNoiseUntil!=0 || physicsInvestigationUntil!=0 || nonlethalTarget!=size_t(-1) ||
-     bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight || meleeKnockdown ||
+     bodyImpactWindow.speed!=0.f || bodyImpactSpellFlight || isLiveRagdollFall() ||
      meleePosture.value!=0.f || meleeStunUntil!=0 || meleeParadeOrigin ||
      meleeChargePhase!=ChargePhase::None || meleeAiSpecial!=MeleeAi::Special::None ||
      BodyController::owns(*this) || NpcKeys::enabled(*this) || bodySuspended())

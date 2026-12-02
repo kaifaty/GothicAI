@@ -605,6 +605,8 @@ bool MoveAlgo::implTick(uint64_t dt, MvFlags moveFlg) {
       float height   = 0.5f*std::abs(gravity)*fallTime*fallTime;
 
       if(height>h0) {
+        if(npc.tryStartHighFallRagdoll(fallSpeed,height))
+          return true;
         npc.setAnim(AnimationSolver::FallDeep);
         npc.setAnimRotate(0);
         setState(Falling);
@@ -976,6 +978,18 @@ void MoveAlgo::takeRagdollControl() {
   virtualMovementActive = false;
   virtualGroundVelocity = {};
   flags = Run;
+  }
+
+void MoveAlgo::enterWaterSwim(float waterY) {
+  clearSpeed();
+  if(virtualBodyOwned) {
+    npc.physic.resetVirtual();
+    virtualBodyOwned = false;
+    }
+  virtualMovementActive = false;
+  virtualGroundVelocity = {};
+  setState(Swim);
+  emitWaterSplash(waterY);
   }
 
 bool MoveAlgo::addSpellImpulse(const Tempest::Vec3& impulseNs, float massKg, bool reaction) {

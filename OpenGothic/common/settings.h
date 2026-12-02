@@ -65,6 +65,7 @@ class Settings final {
       bool bumpReactions = true;
       bool wallReach = true;
       bool wallStop = true;
+      bool highFallRagdoll = true;
 
       bool allowsMonsterCharacterVirtual(bool down, bool flying) const {
         return monsterCharacterVirtual && !down && !flying;

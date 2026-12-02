@@ -28,8 +28,10 @@ void Npc::save(Serialize &fout, size_t id, std::string_view directory) {
   fout.setEntry("worlds/",fout.worldName(),directory,id,"/data");
   fout.write(npcInstanceSymbol,*hnpc);
   fout.write(body,head,vHead,vTeeth,bdColor,vColor,bdFatness);
-  if(meleeKnockdown)
-    fout.write(meleeSavePosition.x,meleeSavePosition.y,meleeSavePosition.z,angle,sz);
+  const bool transientFall = isLiveRagdollFall();
+  const Vec3 transientPos  = highFallRagdoll && ragdollState ? ragdollState->highFall.savePosition : meleeSavePosition;
+  if(transientFall)
+    fout.write(transientPos.x,transientPos.y,transientPos.z,angle,sz);
   else
     fout.write(x,y,z,angle,sz);
   fout.write(wlkMode,trGuild,talentsSk,talentsVl,refuseTalkMilis);
@@ -62,7 +64,7 @@ void Npc::save(Serialize &fout, size_t id, std::string_view directory) {
   fout.write(invTorch);
   fout.write(isUsingTorch());
 
-  Vec3 phyPos = meleeKnockdown ? meleeSavePosition : physic.position();
+  Vec3 phyPos = transientFall ? transientPos : physic.position();
   fout.write(phyPos);
 
   fout.setEntry("worlds/",fout.worldName(),directory,id,"/visual");
@@ -75,18 +77,18 @@ void Npc::save(Serialize &fout, size_t id, std::string_view directory) {
   // Optional independent entry: the old NPC/visual byte layouts remain readable.
   fout.setEntry("worlds/",fout.worldName(),directory,id,"/ragdoll");
   RagdollSave::Snapshot state;
-  state.legacyDown = !meleeKnockdown && (ragdollLegacyDown || ragdollRecovering);
-  if(!meleeKnockdown)
+  state.legacyDown = !transientFall && (ragdollLegacyDown || ragdollRecovering);
+  if(!transientFall)
     state.body = ragdoll ? std::optional<Ragdoll::State>(ragdoll->state())
                          : (ragdollState ? ragdollState->dormant : std::optional<Ragdoll::State>());
   RagdollSave::save(fout,state);
-  if(!meleeKnockdown) {
+  if(!transientFall) {
     fout.setEntry("worlds/",fout.worldName(),directory,id,"/ragdoll-recovery");
     visual.pose().saveRagdollRecovery(fout);
     }
   fout.setEntry("worlds/",fout.worldName(),directory,id,"/ragdoll-quest-return");
   auto savedReturn = ragdollQuestReturn;
-  if(meleeKnockdown) {
+  if(transientFall) {
     savedReturn.armed = false;
     savedReturn.hazards = 0;
     }
@@ -135,6 +137,7 @@ void Npc::load(Serialize &fin, size_t id, std::string_view directory) {
   meleeChargeReleased = false;
   meleePosture.reset();
   meleeKnockdown = false;
+  highFallRagdoll = false;
   meleeGetupForced = false;
   meleeFallTick = meleeRiseTick = 0;
   meleeSlowSince = 0;

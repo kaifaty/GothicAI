@@ -176,6 +176,8 @@ class RagdollFall final {
     JPH::Vec3 touchFlexAxisLocal[2] = {JPH::Vec3::sAxisY(), JPH::Vec3::sAxisY()};
     float torsoAt          = -1.f;
     float headAt           = -1.f;
+    bool  inFreeFall       = false;
+    float noTouchTime      = 0.f;
     bool  chinTuckOn       = false;
     float lastArmHz[2]     = {0.f, 0.f};
     float lastArmDamp[2]   = {0.f, 0.f};

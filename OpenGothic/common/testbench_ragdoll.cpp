@@ -268,6 +268,7 @@ void ragdollSessionArchive(const std::vector<std::string>& args, World& world, N
     ",\"dead\":"+(npc->isDead() ? "true" : "false")+
     ",\"unconscious\":"+(npc->isUnconscious() ? "true" : "false")+
     ",\"melee_knockdown\":"+(npc->isMeleeKnockedDown() ? "true" : "false")+
+    ",\"high_fall\":"+(npc->isHighFallRagdoll() ? "true" : "false")+
     ",\"recovering\":"+(npc->isRagdollBlending() ? "true" : "false")+
     ",\"hp\":"+std::to_string(npc->attribute(ATR_HITPOINTS))+
     ",\"inventory\":"+ragdollInventory(*npc,world)+

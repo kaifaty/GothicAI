@@ -723,7 +723,7 @@ bool Npc::canFinish(Npc& oth) {
 bool Npc::doAttack(Anim anim, BodyState bs) {
   if(isMeleeCharging())
     return false;
-  if(meleeKnockdown)
+  if(isLiveRagdollFall())
     return false;
   if(!allowMeleeStunAction(bs==BS_PARADE ? "parade" : "attack"))
     return false;
@@ -786,7 +786,7 @@ void Npc::fistShoot() {
   }
 
 bool Npc::blockFist() {
-  if(meleeKnockdown)
+  if(isLiveRagdollFall())
     return false;
   auto weaponSt=weaponState();
   if(weaponSt!=WeaponState::Fist)

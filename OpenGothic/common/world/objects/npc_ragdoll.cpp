@@ -7,6 +7,9 @@
 #include <stdexcept>
 
 #include "world/simhooks.h"
+#include "world/benchhooks.h"
+#include "game/bodyimpact.h"
+#include "game/gamerules.h"
 #include "graphics/mesh/animationsolver.h"
 #include "graphics/mesh/pose.h"
 #include "graphics/mesh/skeleton.h"
@@ -101,7 +104,7 @@ void Npc::suspendRagdoll() {
     physic.setEnable(false);
   }
 
-bool Npc::createRagdoll() {
+bool Npc::createRagdoll(const Vec3* overrideVelocityCmS) {
   if(usesSimplifiedMovement())
     return false;
   const auto* skeleton = visual.visualSkeleton();
@@ -109,18 +112,27 @@ bool Npc::createRagdoll() {
     return false;
   updateAnimation(0,true);
   Vec3 velocity;
-  const auto now = owner.tickCount();
-  if(ragdollHasLastPosition && now>=ragdollLastTick && now-ragdollLastTick<=250) {
-    // A hit before this NPC's tick, or immediately after the world tick, leaves its root at
-    // the last live sample. Carry that sample's velocity instead of treating it as a stop.
-    velocity = ragdollLastVelocity;
-    const auto delta = position()-ragdollLastPosition;
-    if(now>ragdollLastTick && delta.length()>0.f)
-      velocity = delta*(1000.f/float(now-ragdollLastTick));
+  if(overrideVelocityCmS!=nullptr) {
+    velocity = *overrideVelocityCmS;
     const float speed = velocity.length();
     if(!std::isfinite(speed))
-      velocity = {}; else if(speed>3000.f)
-      velocity *= 3000.f/speed;
+      velocity = {};
+    else if(speed>5000.f)
+      velocity *= 5000.f/speed;
+    } else {
+    const auto now = owner.tickCount();
+    if(ragdollHasLastPosition && now>=ragdollLastTick && now-ragdollLastTick<=250) {
+      // A hit before this NPC's tick, or immediately after the world tick, leaves its root at
+      // the last live sample. Carry that sample's velocity instead of treating it as a stop.
+      velocity = ragdollLastVelocity;
+      const auto delta = position()-ragdollLastPosition;
+      if(now>ragdollLastTick && delta.length()>0.f)
+        velocity = delta*(1000.f/float(now-ragdollLastTick));
+      const float speed = velocity.length();
+      if(!std::isfinite(speed))
+        velocity = {}; else if(speed>3000.f)
+        velocity *= 3000.f/speed;
+      }
     }
   auto body = owner.physic()->createRagdoll(*skeleton,visual.hitZoneShape(),visual.pose().transform(),
                                           visual.pose().boneCount(),visual.transform(),velocity);
@@ -190,7 +202,7 @@ bool Npc::recoverRagdoll(bool force) {
     at.y = floor.v.y;
   // A timed live get-up must not release the body into a ravine before the
   // usual ten-metre hazard has had time to arm the quest return.
-  if(meleeKnockdown && !floor.hasCol && ragdollQuestReturn.armed &&
+  if(isLiveRagdollFall() && !floor.hasCol && ragdollQuestReturn.armed &&
      ragdollQuestReturn.hasAnchor && Settings::physicsFlags().questGuard && !isPlayer()) {
     ragdollQuestReturn.hazards |= RagdollSave::QuestReturn::fell;
     returnToAnchor = true;
@@ -276,7 +288,7 @@ bool Npc::recoverRagdoll(bool force) {
   visual.setObjMatrix(objMat,false);
   visual.pose().gazeIk().clear();
   visual.pose().stopAllAnim();
-  if(visual.startAnimAndGet(*this,wounded,calcAniComb(),meleeKnockdown ? BS_LIE : BS_UNCONSCIOUS)==nullptr) {
+  if(visual.startAnimAndGet(*this,wounded,calcAniComb(),isLiveRagdollFall() ? BS_LIE : BS_UNCONSCIOUS)==nullptr) {
     // Creatures without wounded poses retain the standard idle fallback.
     visual.startAnimAndGet("S_RUN",owner.tickCount(),true);
     }
@@ -404,7 +416,7 @@ void Npc::prepareRagdollAndLiving() {
 
 void Npc::prepareRagdollImpl() {
   if(simTier()==NpcSimTier::Simplified && !ragdoll && !hasRagdollDormant() && !isDown() && !isInAir() &&
-     !ragdollQuestReturn.armed && !ragdollQuestSpellThrow && !hasArrowImpacts() && !meleeKnockdown)
+     !ragdollQuestReturn.armed && !ragdollQuestSpellThrow && !hasArrowImpacts() && !isLiveRagdollFall())
     return;
   if(!isDown() || !Settings::physicsFlags().spellPhysics)
     pendingSpellImpulse = {};
@@ -430,7 +442,7 @@ void Npc::prepareRagdollImpl() {
       }
     }
   updateRagdollQuestAnchor(true);
-  if(meleeKnockdown)
+  if(isLiveRagdollFall())
     return;
   const bool enabled = Settings::physicsFlags().ragdoll;
   if(!enabled) {
@@ -686,4 +698,218 @@ void Npc::syncRagdoll() {
   visual.pose().setRagdollPose(visual.visualSkeleton(),rs.ragdollPose,ragdoll->poseIndices());
   durtyTranform = TR_Pos|TR_Rot|TR_Scale;
   { FrameProfile::Scope timing(FrameProfile::Zone::ForcedSyncAnimation,FrameProfile::watchedActor(this)); updateAnimation(0,true); }
+  }
+
+bool Npc::tryStartHighFallRagdoll(const Vec3& fallSpeedCmMs, float heightCm) {
+  const auto& flags = Settings::physicsFlags();
+  if(!BodyImpact::highFallShouldEnter(flags.highFallRagdoll,flags.ragdoll,isHuman(),
+                                      !isDead() && !isDown() && !isUnconscious(),
+                                      physic.isEnabled(),!usesSimplifiedMovement(),
+                                      heightCm,mvAlgo.falldownHeight()))
+    return false;
+  if(ragdoll || meleeKnockdown || highFallRagdoll || spellFrozen() || spellWhirling() || interactive()!=nullptr)
+    return false;
+
+  // Capture entry kinematics by value before any cleanup/createRagdoll zeroes mvAlgo.fallSpeed.
+  const Vec3 entryPos   = position();
+  const Vec3 entrySpeed = fallSpeedCmMs;
+  const Vec3 velCmS     = entrySpeed * 1000.f;
+
+  interruptItemUse("high_fall");
+  setInteraction(nullptr,true);
+  attachToPoint(nullptr);
+  updateRagdollQuestAnchor();
+  const auto hazards = ragdollQuestReturn.armed ? ragdollQuestReturn.hazards : uint8_t(0);
+  ragdollQuestReturn.armed = !isPlayer() && flags.questGuard && ragdollQuestReturn.hasAnchor;
+  ragdollQuestReturn.hazards = ragdollQuestReturn.armed ? hazards : 0;
+  living.reset();
+  finishMeleeShadowSwing(true);
+
+  if(!createRagdoll(&velCmS))
+    return false;
+
+  auto& hf        = ensureRagdollState().highFall;
+  hf              = {};
+  hf.entrySpeed   = entrySpeed;
+  hf.entryY       = entryPos.y;
+  hf.entryPelvisY = ragdoll->pelvisTransform().at(3,1);
+  hf.savePosition = entryPos;
+  hf.startTick    = owner.tickCount();
+  highFallRagdoll = true;
+  endMeleeStun("high_fall");
+  meleeParadeOrigin.reset();
+  // Keep an ordinary live animation underneath so a save mid-fall loads cleanly.
+  visual.pose().stopAllAnim();
+  setAnim(Anim::Idle);
+
+  Vec3 dir(entrySpeed.x,0.f,entrySpeed.z);
+  if(dir.length()<0.05f) {
+    const float yaw = rotationRad();
+    dir = {std::cos(yaw),0.f,std::sin(yaw)};
+    }
+  startRagdollBrace(dir);
+
+  if(Bench::isActive()) {
+    const auto who = Bench::who(this);
+    char buf[224];
+    std::snprintf(buf,sizeof(buf),
+                  "high_fall_start %.*s: entry_h_cm %.1f entry_y %.1f vy_cm_s %.1f",
+                  int(who.size()),who.data(),double(heightCm),double(entryPos.y),double(velCmS.y));
+    Bench::note(buf);
+    }
+  return true;
+  }
+
+bool Npc::tickHighFallRagdoll(uint64_t dt) {
+  if(!highFallRagdoll)
+    return false;
+  if(isDead() || isUnconscious()) {
+    highFallRagdoll = false;
+    return false;
+    }
+  const auto now = owner.tickCount();
+  lastEventTime = now;
+  visual.processLayers(owner);
+  auto& hf = ensureRagdollState().highFall;
+  const bool enabled = Settings::physicsFlags().highFallRagdoll && Settings::physicsFlags().ragdoll;
+
+  if(ragdoll) {
+    // Always drain impact speed while high-fall owns landing damage so body_impact_damage never double-fires.
+    const float impactSpeed = ragdoll->takeImpactSpeed();
+    const auto  pelvis      = ragdoll->pelvisTransform();
+    const Vec3  pelvisPos(pelvis.at(3,0),pelvis.at(3,1),pelvis.at(3,2));
+    const auto  water       = owner.physic()->waterRay(pelvisPos,120.f);
+    const auto  floor       = owner.physic()->landRay(pelvisPos+Vec3(0,80,0),260.f);
+    const float chest       = mvAlgo.waterDepthChest();
+    const bool  deepWater   = water.hasCol && pelvisPos.y<=water.wdepth+20.f &&
+                              (!floor.hasCol || floor.v.y+chest<=water.wdepth+0.01f);
+
+    if(!hf.landed && deepWater && hasSwimAnimations()) {
+      checkRagdollQuestHazard();
+      if(needsRagdollQuestReturn()) {
+        recoverRagdoll(true);
+        } else {
+        const float groundY = floor.hasCol ? floor.v.y : (water.wdepth-chest-50.f);
+        const float swimY   = std::max(water.wdepth-chest,groundY);
+        finishRagdollBrace("water");
+        releaseRagdoll(false);
+        highFallRagdoll   = false;
+        ragdollRecovering = false;
+        bodyImpactSpellFlight = false;
+        setViewPosition({pelvisPos.x,swimY,pelvisPos.z});
+        physic.setPosition({pelvisPos.x,swimY,pelvisPos.z});
+        visual.setObjMatrix(mkPositionMatrix(),false);
+        mvAlgo.enterWaterSwim(water.wdepth);
+        durtyTranform = TR_Pos|TR_Rot|TR_Scale;
+        if(Bench::isActive()) {
+          const auto who = Bench::who(this);
+          char buf[192];
+          std::snprintf(buf,sizeof(buf),"high_fall_water %.*s: water_y %.1f swim_y %.1f",
+                        int(who.size()),who.data(),double(water.wdepth),double(swimY));
+          Bench::note(buf);
+          }
+        return false;
+        }
+      }
+
+    if(!hf.landed && ragdoll) {
+      checkRagdollQuestHazard();
+      if(needsRagdollQuestReturn()) {
+        bodyImpactSpellFlight = false;
+        hf.landed   = true;
+        hf.landTick = now;
+        recoverRagdoll(true);
+        } else {
+        RagdollBrace::Report rep;
+        const bool hasRep     = ragdoll->braceReport(rep);
+        const bool braceTouch = hasRep && (rep.torsoMs>=0.f || rep.handMs[0]>=0.f || rep.handMs[1]>=0.f ||
+                                           rep.armMs[0]>=0.f || rep.armMs[1]>=0.f);
+        bool nearGroundArrested = false;
+        if(now>=hf.startTick+120 && floor.hasCol && (pelvisPos.y-floor.v.y)<120.f) {
+          const auto st = ragdoll->state();
+          if(!st.parts.empty() && st.parts[0].linearVelocityMeters.y>-2.5f)
+            nearGroundArrested = true;
+          }
+        if(impactSpeed>0.f || braceTouch || nearGroundArrested || ragdoll->settled() || ragdoll->isSleeping() ||
+           now>=hf.startTick+5000) {
+          hf.landed   = true;
+          hf.landTick = now;
+          const float landY = floor.hasCol
+              ? floor.v.y
+              : (hf.entryY - std::max(0.f,hf.entryPelvisY-pelvisPos.y-75.f));
+          const float vanillaSpeed = BodyImpact::highFallVanillaSpeed(
+              hf.entrySpeed.x,hf.entrySpeed.y,hf.entrySpeed.z,
+              hf.entryY,landY,DynamicWorld::gravity);
+          const auto    dmg      = owner.rules().damageFall(*this,vanillaSpeed);
+          const int32_t hpBefore = attribute(ATR_HITPOINTS);
+          if(bodyImpactSpellFlight) {
+            bodyImpactSpellFlight = false;
+            if(auto* culprit = bodyImpactCulprit(); culprit!=nullptr && dmg.hasHit && dmg.value>=hpBefore) {
+              lastHit      = culprit;
+              currentOther = culprit;
+              }
+            }
+          if(dmg.hasHit && hpBefore>dmg.value) {
+            emitSoundSVM("SVM_%d_AARGH");
+            clearState(true);
+            }
+          if(dmg.hasHit)
+            changeAttribute(ATR_HITPOINTS,-dmg.value,false);
+          if(Bench::isActive()) {
+            const auto who = Bench::who(this);
+            char buf[256];
+            std::snprintf(buf,sizeof(buf),
+                          "high_fall_land %.*s: entry_y %.1f land_y %.1f speed_cm_s %.1f dmg %d hp %d->%d dead %d head_m_s %.2f",
+                          int(who.size()),who.data(),double(hf.entryY),double(landY),
+                          double(vanillaSpeed*1000.f),dmg.hasHit ? dmg.value : 0,
+                          hpBefore,attribute(ATR_HITPOINTS),int(isDead()),
+                          double(hasRep ? rep.headImpact : -1.f));
+            Bench::note(buf);
+            }
+          if(isDead() || isUnconscious()) {
+            highFallRagdoll = false;
+            return false;
+            }
+          }
+        }
+      }
+
+    if(ragdoll && hf.landed && (now>=hf.landTick+550 || !enabled)) {
+      if(!recoverRagdoll()) {
+        bool rested = false;
+        if(enabled) {
+          const auto state = ragdoll->state();
+          const bool slow = std::all_of(state.parts.begin(),state.parts.end(),[](const auto& part) {
+            return part.linearVelocityMeters.quadLength()<=.04f && part.angularVelocity.quadLength()<=.25f;
+            });
+          if(!slow)
+            hf.slowSince = 0;
+          else if(hf.slowSince==0)
+            hf.slowSince = now;
+          rested = hf.slowSince!=0 && now-hf.slowSince>=300;
+          }
+        if(rested || now>=hf.landTick+2500 || !enabled)
+          hf.getupForced = recoverRagdoll(true) && enabled && !rested;
+        }
+      }
+    }
+
+  if(!ragdoll) {
+    if(hf.riseTick==0 && setAnim(Anim::Idle))
+      hf.riseTick = now;
+    if(hf.riseTick!=0 && !visual.pose().hasAnim())
+      setAnim(Anim::Idle);
+    const bool getupTimedOut = hf.riseTick!=0 && now-hf.riseTick>=6000 && !visual.pose().isStanding();
+    if(visual.pose().isStanding() || !enabled || getupTimedOut) {
+      if(!visual.pose().isStanding()) {
+        visual.pose().stopAllAnim();
+        setAnim(Anim::Idle);
+        }
+      highFallRagdoll   = false;
+      ragdollRecovering = false;
+      return false;
+      }
+    mvAlgo.tick(dt,MoveAlgo::WaitMove);
+    }
+  return true;
   }

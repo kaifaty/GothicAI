@@ -28,7 +28,7 @@ bool Npc::meleeShadowSettled() const {
     return false;
   // syncMeleeShadowSwing's first branch, with no window to finish; an armed human looks for an attack.
   const auto mode = weaponState();
-  return !isHuman() || isDown() || meleeKnockdown ||
+  return !isHuman() || isDown() || isLiveRagdollFall() ||
          (mode!=WeaponState::Fist && mode!=WeaponState::W1H && mode!=WeaponState::W2H);
   }
 

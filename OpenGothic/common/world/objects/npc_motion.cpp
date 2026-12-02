@@ -248,6 +248,7 @@ void Npc::resetNavigationEpisode() {
   ragdollLegacyDown = ragdollRecovering = ragdollHasLastPosition = false;
   meleePosture.reset();
   meleeKnockdown = false;
+  highFallRagdoll = false;
   meleeGetupForced = false;
   meleeFallTick = meleeRiseTick = 0;
   meleeSlowSince = 0;
