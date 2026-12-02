@@ -154,12 +154,37 @@ bool MdlVisual::stuckArrowProbe(size_t index, ArrowPinProbe& out) const {
   return true;
   }
 
+MdlVisual::QuiverState& MdlVisual::ensureQuiver() {
+  if(!quiverState)
+    quiverState = std::make_unique<QuiverState>();
+  return *quiverState;
+  }
+
+const Quiver& MdlVisual::quiver() const {
+  static const Quiver empty;
+  return quiverState ? quiverState->quiv : empty;
+  }
+
+void MdlVisual::setQuiverTaken(int n) {
+  if(n==0 && !quiverState)
+    return;
+  ensureQuiver().quiv.setTaken(n);
+  }
+
+float MdlVisual::quiverCostUs() const { return quiverState ? quiverState->stepUs : 0.f; }
+float MdlVisual::quiverCpu() const { return quiverState ? quiverState->cpuUs : 0.f; }
+int MdlVisual::quiverRayCount() const { return quiverState ? quiverState->rays : 0; }
+float MdlVisual::quiverRayCost() const { return quiverState ? quiverState->rayUs : 0.f; }
+float MdlVisual::quiverClearance() const { return quiverState ? quiverState->clear : 0.f; }
+
 void MdlVisual::setQuiver(const Quiver::State& st, MeshObjects::Mesh&& body, std::vector<MeshObjects::Mesh>&& arrows,
                           std::vector<Tempest::Matrix4x4>&& arrowLocal) {
   if(!st.on || skeleton==nullptr) {
     clearQuiver();
     return;
     }
+  auto& qs = ensureQuiver();
+  auto& quiv = qs.quiv;
   // the fit is the armour's and the skeleton's: a new count of arrows keeps it (and the swing)
   Quiver::Fit fit = quiv.fit();
   std::vector<size_t>  near    = quiv.near();
@@ -187,7 +212,7 @@ void MdlVisual::setQuiver(const Quiver::State& st, MeshObjects::Mesh&& body, std
     for(auto id:aboveB)
       if(std::find(above.begin(),above.end(),id)==above.end())
         above.push_back(id);
-    quiverGround = QuiverGround();
+    qs.ground = QuiverState::Ground();
     }
   quiv.set(st,fit,std::move(body),std::move(arrows),std::move(arrowLocal));
   quiv.setNear(std::move(near),std::move(nearLeg));
@@ -198,7 +223,7 @@ void MdlVisual::setQuiver(const Quiver::State& st, MeshObjects::Mesh&& body, std
   }
 
 void MdlVisual::clearQuiver() {
-  quiv.clear();
+  quiverState.reset();
   }
 
 void MdlVisual::quiverPoints(bool bind, std::vector<Quiver::SkinPoint>& out) const {
@@ -267,6 +292,10 @@ static double threadCpuUs(bool on) {
   }
 
 bool MdlVisual::updateQuiver(const Npc& npc, uint64_t dt) {
+  if(!quiverState)
+    return false;
+  auto& qs = *quiverState;
+  auto& quiv = qs.quiv;
   if(!quiv.isShown() || skeleton==nullptr || quiv.bone()>=skInst->boneCount())
     return false;
   // the place on the belt (reports/archery/2026-11-12-quiver-to-hand): by the side while the bow is drawn. The right
@@ -284,17 +313,17 @@ bool MdlVisual::updateQuiver(const Npc& npc, uint64_t dt) {
     if(sheathP<0.f)
       sheathP = npc.animProgress("T_BOWRUN_2_BOW");
     float s = quiv.slideNow();
-    quiverHand = 0;
+    qs.hand = 0;
     if(drawP>=0.f) {
       s = std::max(s,win(drawP,Quiver::DrawSlideFrom,Quiver::DrawSlideTo));
       if(s<1.f || drawP<Quiver::DrawSlideTo+Quiver::HandShare)
-        quiverHand = win(drawP,Quiver::DrawSlideFrom-Quiver::HandShare,Quiver::DrawSlideFrom)*
-                     (1.f-win(drawP,Quiver::DrawSlideTo,Quiver::DrawSlideTo+Quiver::HandShare));
+        qs.hand = win(drawP,Quiver::DrawSlideFrom-Quiver::HandShare,Quiver::DrawSlideFrom)*
+                  (1.f-win(drawP,Quiver::DrawSlideTo,Quiver::DrawSlideTo+Quiver::HandShare));
       }
     else if(sheathP>=0.f) {
       s = std::min(s,1.f-win(sheathP,Quiver::SheathSlideFrom,Quiver::SheathSlideTo));
-      quiverHand = win(sheathP,Quiver::SheathSlideFrom-Quiver::HandShare,Quiver::SheathSlideFrom)*
-                   (1.f-win(sheathP,Quiver::SheathSlideTo,Quiver::SheathSlideTo+Quiver::HandShare));
+      qs.hand = win(sheathP,Quiver::SheathSlideFrom-Quiver::HandShare,Quiver::SheathSlideFrom)*
+                (1.f-win(sheathP,Quiver::SheathSlideTo,Quiver::SheathSlideTo+Quiver::HandShare));
       }
     else {
       const float target = npc.weaponState()==WeaponState::Bow ? 1.f : 0.f;
@@ -314,8 +343,8 @@ bool MdlVisual::updateQuiver(const Npc& npc, uint64_t dt) {
   const bool   cpuOn = Quiver::measureGround; // once: the bench may turn it on meanwhile
   const double cpu0  = threadCpuUs(cpuOn);
   const auto   t0   = std::chrono::steady_clock::now();
-  quiverRays  = 0;
-  quiverRayUs = 0;
+  qs.rays  = 0;
+  qs.rayUs = 0;
   const auto&  sk   = *skeleton;
   const size_t n    = std::min(sk.tr.size(),skInst->boneCount());
   const size_t spineBone = quiv.spineBone()<n ? quiv.spineBone() : quiv.bone();
@@ -329,27 +358,27 @@ bool MdlVisual::updateQuiver(const Npc& npc, uint64_t dt) {
     const float lowest = quiv.lowest(pelvisNow,renderedBone(spineBone),&mid,&bottom);
     const Vec3  hip    = {pelvisNow.at(3,0),pelvisNow.at(3,1),pelvisNow.at(3,2)};
     float       floorY = at.y;
-    const bool  cached = quiverGround.valid &&
-                         std::hypot(hip.x-quiverGround.at.x,hip.z-quiverGround.at.z)<100.f;
-    if(cached && quiverGround.plane.on)
-      floorY = std::max(floorY,quiverGround.plane.at.y);
-    quiverClear = lowest-floorY;
-    quiverNear  = quiverClear<(quiverNear ? Quiver::GroundFar : Quiver::GroundNear);
-    if(quiverNear) {
-      if(!cached || std::hypot(hip.x-quiverGround.at.x,hip.z-quiverGround.at.z)>Quiver::GroundResample ||
-         std::abs(hip.y-quiverGround.at.y)>Quiver::GroundResample ||
-         std::hypot(bottom.x-quiverGround.bottom.x,bottom.z-quiverGround.bottom.z)>Quiver::GroundResample)
+    const bool  cached = qs.ground.valid &&
+                         std::hypot(hip.x-qs.ground.at.x,hip.z-qs.ground.at.z)<100.f;
+    if(cached && qs.ground.plane.on)
+      floorY = std::max(floorY,qs.ground.plane.at.y);
+    qs.clear = lowest-floorY;
+    qs.near  = qs.clear<(qs.near ? Quiver::GroundFar : Quiver::GroundNear);
+    if(qs.near) {
+      if(!cached || std::hypot(hip.x-qs.ground.at.x,hip.z-qs.ground.at.z)>Quiver::GroundResample ||
+         std::abs(hip.y-qs.ground.at.y)>Quiver::GroundResample ||
+         std::hypot(bottom.x-qs.ground.bottom.x,bottom.z-qs.ground.bottom.z)>Quiver::GroundResample)
         {
         const auto r0 = std::chrono::steady_clock::now();
         lookForGround(npc,hip,mid,bottom);
-        quiverRayUs = float(std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-r0).count());
+        qs.rayUs = float(std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-r0).count());
         }
-      ground = quiverGround.plane;
+      ground = qs.ground.plane;
       }
   }
   if(ground.on && quiv.restsOnGround(pelvisNow)) {
-    quiverStepUs = float(std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-t0).count());
-    quiverCpuUs  = float(threadCpuUs(cpuOn)-cpu0);
+    qs.stepUs = float(std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-t0).count());
+    qs.cpuUs  = float(threadCpuUs(cpuOn)-cpu0);
     return false;
     }
   // the right leg and arm: the hit zones' capsules, fitted to the worn armour
@@ -493,18 +522,19 @@ bool MdlVisual::updateQuiver(const Npc& npc, uint64_t dt) {
     }
   const size_t spine = spineBone;
   quiv.step(bones[quiv.bone()],bones[spine],obs,float(dt)*0.001f,ground,lift);
-  quiverStepUs = float(std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-t0).count());
-  quiverCpuUs  = float(threadCpuUs(cpuOn)-cpu0);
+  qs.stepUs = float(std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-t0).count());
+  qs.cpuUs  = float(threadCpuUs(cpuOn)-cpu0);
   return true;
   }
 
 void MdlVisual::lookForGround(const Npc& npc, const Vec3& hip, const Vec3& mid, const Vec3& bottom) {
   // rays down round the pelvis (three, 30 cm off) and under the tube (its middle and bottom now): a plane fitted
   // to where they hit, raised to the highest of them so no hit is over it; fewer than three: level at the highest
-  quiverGround        = QuiverGround();
-  quiverGround.valid  = true;
-  quiverGround.at     = hip;
-  quiverGround.bottom = bottom;
+  auto& qs = ensureQuiver();
+  qs.ground        = QuiverState::Ground();
+  qs.ground.valid  = true;
+  qs.ground.at     = hip;
+  qs.ground.bottom = bottom;
   const auto* phys = npc.world().physic();
   if(phys==nullptr)
     return;
@@ -518,7 +548,7 @@ void MdlVisual::lookForGround(const Npc& npc, const Vec3& hip, const Vec3& mid, 
   from[3] = mid;
   from[4] = bottom;
   for(auto& p:from) {
-    ++quiverRays;
+    ++qs.rays;
     const float top = std::max(p.y,hip.y);
     const auto  r   = phys->rayStatic(Vec3(p.x,top+60.f,p.z),Vec3(p.x,top-150.f,p.z));
     if(r.hasCol)
@@ -526,7 +556,7 @@ void MdlVisual::lookForGround(const Npc& npc, const Vec3& hip, const Vec3& mid, 
     }
   if(hits==0)
     return;
-  auto& g = quiverGround.plane;
+  auto& g = qs.ground.plane;
   g.on = true;
   g.n  = {0,1,0};
   g.at = hit[0];
@@ -587,8 +617,9 @@ std::vector<Vec3> MdlVisual::carriedPoints(const ItemAttach& att, std::string_vi
   }
 
 Quiver::Probe MdlVisual::quiverProbe() const {
-  if(!quiv.isShown() || skeleton==nullptr || quiv.bone()>=skInst->boneCount())
+  if(!quiverState || !quiverState->quiv.isShown() || skeleton==nullptr || quiverState->quiv.bone()>=skInst->boneCount())
     return {};
+  const auto& quiv = quiverState->quiv;
   std::vector<Quiver::SkinPoint> posed;
   quiverPoints(false,posed);
   std::vector<bool> leftSide(skeleton->nodes.size(),false), trunk(skeleton->nodes.size(),false);
@@ -608,8 +639,9 @@ Quiver::Probe MdlVisual::quiverProbe() const {
   }
 
 std::vector<Tempest::Vec3> MdlVisual::quiverSurface(int rings, int around) const {
-  if(!quiv.isShown() || skeleton==nullptr || quiv.bone()>=skInst->boneCount())
+  if(!quiverState || !quiverState->quiv.isShown() || skeleton==nullptr || quiverState->quiv.bone()>=skInst->boneCount())
     return {};
+  const auto& quiv = quiverState->quiv;
   const size_t spine = quiv.spineBone()<skInst->boneCount() ? quiv.spineBone() : quiv.bone();
   return quiv.surface(renderedBone(quiv.bone()),renderedBone(spine),rings,around);
   }

@@ -153,10 +153,9 @@ void WorldObjects::clearWalkIntervals() {
   }
 
 void WorldObjects::finishWalkInterval(Npc& npc) {
-  const auto cursor = *npc.walkInterval;
-  npc.walkInterval.reset();
-  const auto sample = cursor.read();
-  walkEnds.erase({cursor.until,&npc});
+  auto cursor = std::move(npc.walkInterval);
+  const auto sample = cursor->read();
+  walkEnds.erase({cursor->until,&npc});
   if(npc.walkWorldDeadline!=gtime::endOfTime()) {
     walkWorldEnds.erase({npc.walkWorldDeadline,&npc});
     npc.walkWorldDeadline = gtime::endOfTime();
@@ -182,7 +181,7 @@ void WorldObjects::planWalkInterval(Npc& npc) {
   if(npcDispatchDirty || !npc.physic.hasBody() ||
      walkEpoch.steps[walkEpoch.frame%NpcWalkCursor::Capacity].dt<NpcSimTick::config().periodMs ||
      !npc.simpleMovement.body || *npc.simpleMovement.body==BS_STAND || !npc.isRotationAllowed() ||
-     !npc.archAi.idle() || npc.speechLeft()!=0 || npc.visual.needsFarFaceTick(npc,walkTick) ||
+     !npc.archerAiIdle() || npc.speechLeft()!=0 || npc.visual.needsFarFaceTick(npc,walkTick) ||
      npc.currentTarget || npc.logicalBody.actionWait ||
      npc.visual.headRotation()!=Tempest::Vec2() || (npc.hasStamina() && npc.stamina()!=npc.staminaMax()) ||
      BodyController::hasOwners() || BodyObservations::watchedCount()!=0)
@@ -264,8 +263,8 @@ void WorldObjects::planWalkInterval(Npc& npc) {
   npc.walkWorldDeadline = worldDeadline;
   if(worldDeadline!=gtime::endOfTime())
     walkWorldEnds.emplace(worldDeadline,&npc);
-  npc.walkInterval.emplace(cursor);
-  npc.physic.setWalkCursor(&*npc.walkInterval);
+  npc.walkInterval = std::make_unique<NpcWalkCursor>(cursor);
+  npc.physic.setWalkCursor(npc.walkInterval.get());
   walkEnds.emplace(cursor.until,&npc);
   if(!npc.simTick().walkIntervalSeen) {
     npc.simTick().walkIntervalSeen = true;

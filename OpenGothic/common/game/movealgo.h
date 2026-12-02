@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <limits>
+#include <memory>
 
 #include "asset/material.h"
 
@@ -234,7 +235,7 @@ class MoveAlgo final {
     uint64_t            itemEnableVersion = 0;
     bool                itemEnableSkipPlaced = false;
     Tempest::Vec3       itemEnableOrigin = {};
-    BumpSignal::State    bumpSignal;
+    std::unique_ptr<BumpSignal::State> bumpSignal;
     ReachSignal::State   reachSignal;
     WallReach            reach;
     bool                 wallStopping = false;

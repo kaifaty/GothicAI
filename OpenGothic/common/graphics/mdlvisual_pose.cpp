@@ -17,7 +17,8 @@ bool MdlVisual::updateGaze(Npc& npc, uint64_t dt) {
   Pose& pose = *skInst;
   auto& gaze = pose.gazeIk();
   if(!gaze.isValid()) {
-    lookSource = Gaze::Source::None;
+    if(faceState)
+      faceState->lookSource = Gaze::Source::None;
     if(&npc==Gaze::probeNpc)
       Gaze::subjectProbe = Gaze::Probe();
     return false;
@@ -25,15 +26,19 @@ bool MdlVisual::updateGaze(Npc& npc, uint64_t dt) {
 
   Gaze::Input in;
   in.dt      = dt;
-  in.talk    = {gestures.head().pitch, gestures.head().yaw, gestures.head().roll};
-  // its hands gesture as it speaks: the head is not the gesture's (updateGestures)
-  in.steady  = Gaze::holdsGestureHead() && npc.world().tickCount()<gestureHead;
+  if(talkState) {
+    in.talk   = {talkState->gestures.head().pitch, talkState->gestures.head().yaw, talkState->gestures.head().roll};
+    // its hands gesture as it speaks: the head is not the gesture's (updateGestures)
+    in.steady = Gaze::holdsGestureHead() && npc.world().tickCount()<talkState->gestureHead;
+    }
   // a blow throws the head around: the gaze lets go while one stumbles
   if(!npc.isDown() && (npc.bodyStateMasked() & BS_MAX)!=BS_STUMBLE)
     in.source = npc.gazeTarget(in.target);
   // the eyes of an own head look there too (updateEyes)
-  lookSource = Gaze::isEnabled() ? in.source : Gaze::Source::None;
-  lookAt     = in.target;
+  if(faceState) {
+    faceState->lookSource = Gaze::isEnabled() ? in.source : Gaze::Source::None;
+    faceState->lookAt     = in.target;
+    }
   if(!npc.isPlayer() && &npc!=Gaze::probeNpc && in.source==Gaze::Source::None &&
      !in.steady && in.talk.x==0.f && in.talk.y==0.f && in.talk.z==0.f && gaze.isIdle())
     return false;
@@ -42,13 +47,16 @@ bool MdlVisual::updateGaze(Npc& npc, uint64_t dt) {
   in.forward = {std::cos(a), 0, std::sin(a)};
   // thinking of an answer: the eyes go aside and up from the one it talks to (TalkGestures); with eyes of its
   // own the head goes only a part of the way
-  if(const auto& as = gestures.eyesAside(); as.weight>0.f && in.source==Gaze::Source::Talk) {
-    const float k = as.weight*(eyes.isActive() ? EyeAsideHead : 1.f);
-    in.target = asidePoint(npc.mapHeadBone(),in.target,as.yaw*k,as.pitch*k);
+  const bool eyesActive = faceState && faceState->eyes.isActive();
+  if(talkState) {
+    if(const auto& as = talkState->gestures.eyesAside(); as.weight>0.f && in.source==Gaze::Source::Talk) {
+      const float k = as.weight*(eyesActive ? EyeAsideHead : 1.f);
+      in.target = asidePoint(npc.mapHeadBone(),in.target,as.yaw*k,as.pitch*k);
+      }
     }
   // an own head with eyes turns so that its face points at the target from its eyes, not from the bone 11 cm below
   // them (a point above the eyes would raise the head past it); the heads of the original aim from the bone
-  in.eyes = eyes.isActive() && eyesInHead(in.eyesAt);
+  in.eyes = eyesActive && eyesInHead(in.eyesAt);
   if(in.source!=Gaze::Source::None) {
     in.active   = true;
     // the hero's body is the player's; one walking or busy at a bench, a book turns the head only;
@@ -124,8 +132,8 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
                                    (ws==WeaponState::Bow || ws==WeaponState::CBow || ws==WeaponState::Mage))) && !npc.isDown();
   if(!mayAim && !npc.isPlayer() && &npc!=Aim::probeNpc &&
      !pose.aimWalk().isActive() && !aim.isActive() && !pose.bowDrawIk().isActive() &&
-     pose.quiverHandIk().weight()<=0.f && quiverHand<=0.f && !stringByHand &&
-     npc.archer().stage()==Archer::Lowered)
+     pose.quiverHandIk().weight()<=0.f && (!quiverState || quiverState->hand<=0.f) && !stringByHand &&
+     npc.archerStage()==Archer::Lowered)
     return false;
   pose.flushSkeleton();
   const float a  = npc.rotationRad();
@@ -158,7 +166,7 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
         in.manual = true;
         in.follow = (1.f - CrouchSlow*npc.aimCrouch())*(1.f + CantQuick*(ws==WeaponState::Bow ? npc.aimCant() : 0.f));
         in.reload = pose.animProgress(ws==WeaponState::CBow ? Archery::CBowReload : Archery::BowReload,npc.world().tickCount())>=0.f;
-        in.holdOrigin = npc.archer().stage()==Archer::Reloading;
+        in.holdOrigin = npc.archerStage()==Archer::Reloading;
         // the shot leaves along the arrow (the bolt) as it lies: in the crossbow it is in the left hand
         in.slot   = ammunition.boneId;
         } else {
@@ -235,20 +243,22 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
   // a bow drawn by hand: the hand goes to the string as far as it is not drawn, the string with it (a
   // crossbow is not drawn). The bow of G2 is drawn by its morph: S_READY holds it as the animation does,
   // StringDrawn straight back as the bow is held by hand (graphics/mesh/bowdraw)
-  auto&          ar = npc.archer();
+  const Archer*  ar = npc.archerPtr();
+  const auto     arStage = ar!=nullptr ? ar->stage() : Archer::Lowered;
   BowDraw::Input bd;
   bd.dt     = dt;
   bd.active = manual && in.active && ws==WeaponState::Bow;
-  bd.ready  = ar.stage()==Archer::Nocked || ar.stage()==Archer::Drawing || ar.stage()==Archer::Held;
+  bd.ready  = arStage==Archer::Nocked || arStage==Archer::Drawing || arStage==Archer::Held;
   bd.span   = bowSpan();
   // straining, the drawing hand loses ground along the arrow and wins it back (seen only: the arrow leaves
   // drawn as far as Archer says)
-  bd.draw   = std::max(0.f,ar.draw() - (ar.stage()==Archer::Drawing || ar.stage()==Archer::Held ?
-                                        npc.manualAimShake().z/std::max(bd.span,1.f) : 0.f));
+  const float arDraw = ar!=nullptr ? ar->draw() : 0.f;
+  bd.draw   = std::max(0.f,arDraw - (arStage==Archer::Drawing || arStage==Archer::Held ?
+                                     npc.manualAimShake().z/std::max(bd.span,1.f) : 0.f));
   bd.arrow  = !ammunition.view.isEmpty() && ammunition.bone=="ZS_RIGHTHAND";
   bd.cant   = npc.aimCant();
-  bd.kick   = ar.releaseKick();
-  bd.settle = ar.releaseSettle();
+  bd.kick   = ar!=nullptr ? ar->releaseKick() : 0.f;
+  bd.settle = ar!=nullptr ? ar->releaseSettle() : 0.f;
   if(auto p = bow.view.protoMesh()) {
     bool high = false, straight = false;
     for(auto& m:p->morph) {
@@ -267,7 +277,8 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
     bd.bowAxis   = ext.x>=ext.y && ext.x>=ext.z ? Tempest::Vec3(1,0,0) : (ext.y>=ext.z ? Tempest::Vec3(0,1,0) : Tempest::Vec3(0,0,1));
     bd.hasString = high && straight;
     }
-  if(quiv.isShown() && skeleton!=nullptr && quiv.bone()<skInst->boneCount()) {
+  if(quiverState && quiverState->quiv.isShown() && skeleton!=nullptr && quiverState->quiv.bone()<skInst->boneCount()) {
+    auto& quiv = quiverState->quiv;
     pose.flushSkeleton();
     // the quiver as it hung last (the reload's hand is led to it), relative to the pelvis
     const size_t sp = quiv.spineBone()<skInst->boneCount() ? quiv.spineBone() : quiv.bone();
@@ -277,16 +288,17 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
     bd.quiverNow   = pelvisInv*quiv.frameNow(renderedBone(quiv.bone()),renderedBone(sp));
     bd.quiverClip  = quiv.reloadFrame();
     }
-  if(ar.stage()==Archer::Reloading) {
+  if(arStage==Archer::Reloading) {
     // how far the reload is: not begun (the shot), the animation, over (the bow comes to rest)
     const float p = pose.animProgress("T_BOWRELOAD",npc.world().tickCount());
-    bd.reload = p>=0.f ? p : (ar.isNocking() ? 1.f : 0.f);
+    bd.reload = p>=0.f ? p : (ar!=nullptr && ar->isNocking() ? 1.f : 0.f);
     }
   changed  |= pose.updateBowDraw(bd);
   // the right hand on the quiver while it slides along the belt (reports/archery/2026-11-12-quiver-to-hand)
   {
     QuiverHand::Input qh;
-    if(quiverHand>0.f && quiv.isShown() && skeleton!=nullptr && quiv.bone()<skInst->boneCount()) {
+    if(quiverState && quiverState->hand>0.f && quiverState->quiv.isShown() && skeleton!=nullptr && quiverState->quiv.bone()<skInst->boneCount()) {
+      auto& quiv = quiverState->quiv;
       pose.flushSkeleton();
       const size_t sp = quiv.spineBone()<skInst->boneCount() ? quiv.spineBone() : quiv.bone();
       auto pelvisInv = renderedBone(quiv.bone());
@@ -294,7 +306,7 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
       Tempest::Matrix4x4 at;
       at.identity();
       at.translate(Tempest::Vec3(0,-Quiver::GripDown,Quiver::MouthRadius+Quiver::GripOff));
-      qh.weight = quiverHand;
+      qh.weight = quiverState->hand;
       qh.grip   = pelvisInv*quiv.frameNow(renderedBone(quiv.bone()),renderedBone(sp))*at;
       }
     changed |= pose.updateQuiverHand(qh);
@@ -314,7 +326,7 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
     bow.view.view().startMMAnim(BowDraw::StringDrawn,0,0);
     if(pose.bowDrawIk().loosed()) {
       // as hard as the shot: a heavy bow drawn fully rings, a light one drawn short less
-      bow.view.view().startMMAnim(held>0.5f ? BowDraw::StringLoose : BowLoose,BowDraw::looseIntensity(ar.releaseKick()),uint64_t(-1));
+      bow.view.view().startMMAnim(held>0.5f ? BowDraw::StringLoose : BowLoose,BowDraw::looseIntensity(bd.kick),uint64_t(-1));
       looseAt = npc.world().tickCount();
       }
     stringByHand = false;

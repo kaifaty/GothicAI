@@ -40,8 +40,8 @@ class MdlVisual final {
   public:
     MdlVisual();
     MdlVisual(const MdlVisual&)=delete;
-    MdlVisual(MdlVisual&&) = default;
-    MdlVisual& operator = (MdlVisual&&) = default;
+    MdlVisual(MdlVisual&&);
+    MdlVisual& operator = (MdlVisual&&);
     ~MdlVisual();
 
     void                           save(Serialize& fout, const Npc& npc) const;
@@ -90,12 +90,12 @@ class MdlVisual final {
     void                           setStateItem  (ItemView&& itm,  std::string_view bone);
     void                           clearSlotItem (std::string_view bone);
     // the quiver on the right hip (graphics/mesh/quiver): Npc::updateQuiver decides what it shows
-    const Quiver&                  quiver() const { return quiv; }
+    const Quiver&                  quiver() const;
     void                           setQuiver(const Quiver::State& st, MeshObjects::Mesh&& body,
                                              std::vector<MeshObjects::Mesh>&& arrows,
                                              std::vector<Tempest::Matrix4x4>&& arrowLocal);
     void                           clearQuiver();
-    void                           setQuiverTaken(int n) { quiv.setTaken(n); }
+    void                           setQuiverTaken(int n);
     const ProtoMesh*               bodyProto() const { return view.protoMesh(); }
     // the armour (or the body) and its rigid parts: in the bind pose (model space) or as drawn (world)
     void                           quiverPoints(bool bind, std::vector<Quiver::SkinPoint>& out) const;
@@ -104,13 +104,13 @@ class MdlVisual final {
     Quiver::Probe                  quiverProbe() const;
     // the quiver's swing on by dt (ms): true if the attachments need a sync
     bool                           updateQuiver(const Npc& npc, uint64_t dt);
-    float                          quiverCostUs() const { return quiverStepUs; } // the last step, µs
+    float                          quiverCostUs() const; // the last step, µs
     // the last step's: its CPU time on the thread (µs), the rays cast and their time (µs), how high the tube's lowest
     // point is over the ground (cm)
-    float                          quiverCpu() const { return quiverCpuUs; }
-    int                            quiverRayCount() const { return quiverRays; }
-    float                          quiverRayCost() const { return quiverRayUs; }
-    float                          quiverClearance() const { return quiverClear; }
+    float                          quiverCpu() const;
+    int                            quiverRayCount() const;
+    float                          quiverRayCost() const;
+    float                          quiverClearance() const;
     std::vector<Tempest::Vec3>     quiverSurface(int rings, int around) const; // the bench's ground probe
     bool                           setFightMode  (asset::MdsFightMode mode);
     void                           dropWeapon    (Npc& owner);
@@ -258,7 +258,7 @@ class MdlVisual final {
     // a voiced line: the mouth follows the voice instead of the talk loop
     void                           startSpeech    (Npc& npc, std::shared_ptr<LipSync::Track> voice);
     void                           stopSpeech     (uint64_t now);
-    bool                           isSpeaking     (uint64_t now) const { return mouth.isSpeaking(now); }
+    bool                           isSpeaking     (uint64_t now) const;
     // the face track of a line (say_face): the voice of that line plays it, whichever comes first (SpeechFace)
     void                           setFaceTrack   (std::shared_ptr<const SpeechFace::Track> track, std::string_view line);
     void                           updateMouth    (Npc& npc, uint64_t dt);
@@ -275,14 +275,14 @@ class MdlVisual final {
     bool                           updatesFace    (const Npc& npc) const;
     // the other one speaks to it, it thinks of an answer (TalkGestures)
     // toward: the mood its attitude to the one speaking gives (the face it listens with, ListenFace)
-    void                           listen         (uint64_t until, TalkGestures::Mood toward) { gestures.listen(until); heardMood = toward; }
-    void                           stopListening  (uint64_t now)   { gestures.stopListening(now); }
-    void                           heard          (uint64_t now)   { gestures.heard(now); }
-    void                           think          (uint64_t now, uint64_t until) { gestures.think(now,until); }
+    void                           listen         (uint64_t until, TalkGestures::Mood toward);
+    void                           stopListening  (uint64_t now);
+    void                           heard          (uint64_t now);
+    void                           think          (uint64_t now, uint64_t until);
     // the accents of its voice the line `line` (an id of the AI) has reached by now, for the one it says it to: found
     // by its own speech_brows, else by the listener's (its profile); -1: not that line, or no rule to find them by
     int32_t                        voiceAccents   (std::string_view line, const FaceProfile* listener, uint64_t now);
-    const FaceProfile*             faceProfile() const { return face.faceProfile(); }
+    const FaceProfile*             faceProfile() const;
     void                           stopAnim       (Npc& npc, std::string_view anim);
     bool                           stopItemStateAnim(Npc &npc);
     void                           stopWalkAnim   (Npc &npc);
@@ -372,13 +372,12 @@ class MdlVisual final {
     void rebindAttaches(Attach<View>& mesh, const Skeleton& to);
     void rebindAttaches(const Skeleton& to);
     std::vector<Tempest::Vec3> carriedPoints(const ItemAttach& att, std::string_view slot) const;
-    // the ground under the quiver: the plane the rays found round the pelvis (where they were cast from)
-    struct QuiverGround {
-      bool           valid = false;
-      Tempest::Vec3  at, bottom; // the pelvis and the tube's bottom where the rays were cast
-      Quiver::Ground plane;
-      };
-    QuiverGround               quiverGround;
+    struct QuiverState;
+    struct TalkState;
+    struct FaceState;
+    QuiverState&               ensureQuiver();
+    TalkState&                 ensureTalk();
+    FaceState&                 ensureFace();
     void                       lookForGround(const Npc& npc, const Tempest::Vec3& hip, const Tempest::Vec3& mid,
                                              const Tempest::Vec3& bottom);
     void setupGestures();
@@ -420,56 +419,25 @@ class MdlVisual final {
     ItemAttach                     sword, bow, shield;
     MeshAttach                     groom;                 // strands of an own head (characters.json "groom"), on the head's bone
     Attach<HairRenderer::Item>     hairV2;                // GRM2 vertex-pulling strands (Phase H0) on BoneRole::Head
-    LipSync                        mouth;
-    TalkGestures                   gestures;
-    const Animation::Sequence*     gestureSeq = nullptr;  // the gesture started last
-    uint64_t                       gestureHead = 0;       // until then the head is held against the gesture (Gaze::Input::steady)
-    uint32_t                       gestureSyl = 0;        // syllables of the voice seen so far
-    EyeBlink                       blink;
-    uint32_t                       blinkShift = 0;        // gaze shifts seen so far
-    FaceRig                        face;                  // the own head's face anims (a profile), else none
-    Eyes                           eyes;                  // its eyeballs (an "eyes" section in the profile)
-    Gaze::Source                   lookSource = Gaze::Source::None;  // what Gaze looked at last (updateGaze)...
-    Tempest::Vec3                  lookAt;                // ...where: the eyes go there too
-    SpeechCues                     cues;                  // when the gestures of the line said now start
-    SpeechCues::Out                cueStarts;
-    SpeechBrows                    voiceBrows;            // the brows on the accents of its voice (speech_brows)
-    SpeechFace                     voiceFace;             // the face from its voice (speech_face)
-    size_t                         accentsLogged = 0;     // of voiceBrows, in the log (the watched npc)
-    std::shared_ptr<LipSync::Track> voiceNow;             // its voice now (voiceAccents)...
-    uint64_t                       voiceAt   = 0;         // ...started then
-    bool                           voiceOwnBrows = false; // ...its accents found by voiceBrows
-    SpeechBrows                    heardBrows;            // ...else here, by the listener's rule
-    std::optional<FaceProfile::Brows> heardRule;
-    ListenFace                     listenFace;            // the face it listens with (listen_face)
-    uint32_t                       listenNodsSeen = 0;    // of gestures.listenNodCount()
-    TalkGestures::Mood             lineMood  = TalkGestures::Mood::Neutral;  // of its last line...
-    uint64_t                       lineMoodUntil = 0;     // ...held until then
-    TalkGestures::Mood             heardMood = TalkGestures::Mood::Neutral;  // its attitude to the one it listens to
+    std::unique_ptr<TalkState>     talkState;
+    std::unique_ptr<FaceState>     faceState;
     static constexpr uint64_t      ManualLeakMs = 2000;   // a leak started by hand: the line it makes, ms
-    uint32_t                       cueCount = 0;          // gestures started by hand: the seed of their side
-    float                          faceUploadUs = 0;      // the last setDeformation of the face, µs (test bench)
     ItemAttach                     ammunition, stateItm;
     std::vector<ItemAttach>        item;
     std::vector<MeshAttach>        attach;
     std::vector<ArrowPin>          stuckArrows;
-    Quiver                         quiv;
-    float                          quiverStepUs = 0;
-    float                          quiverCpuUs = 0, quiverRayUs = 0, quiverClear = 0;
-    int                            quiverRays = 0;
-    bool                           quiverNear = false;
-    float                          quiverHand = 0; // the right hand on the quiver as it slides (QuiverHand), 0..1
+    std::unique_ptr<QuiverState>   quiverState;
 
     uint64_t                       skippedAnimationSoundUntil = 0;
     std::vector<PfxSlot>           effects;
     std::string_view               muted;
-    PfxSlot                        pfx;
+    std::unique_ptr<Effect>        pfx;
 
     TorchSlot                      torch;
 
     std::string                    hnpcVisualName;
     bool                           hnpcFlagGhost = false;
-    PfxSlot                        hnpcVisual;
+    std::unique_ptr<Effect>        hnpcVisual;
 
     const Skeleton*                skeleton=nullptr;
     HitZones                       hitZones;

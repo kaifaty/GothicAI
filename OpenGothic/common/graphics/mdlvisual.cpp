@@ -148,6 +148,9 @@ MdlVisual::MdlVisual()
   pos.identity();
   }
 
+MdlVisual::MdlVisual(MdlVisual&&) = default;
+MdlVisual& MdlVisual::operator=(MdlVisual&&) = default;
+
 MdlVisual::~MdlVisual() {
   }
 
@@ -316,7 +319,8 @@ bool MdlVisual::bindBodyRig() {
   // the effects on the skin (burning, spells): the new body's emitter mesh and its bones
   for(auto& e:effects)
     e.view.setMesh(&view,bodySkin());
-  hnpcVisual.view.setMesh(&view,bodySkin());
+  if(hnpcVisual)
+    hnpcVisual->setMesh(&view,bodySkin());
   return true;
   }
 
@@ -423,7 +427,7 @@ void MdlVisual::clearVisualBody() {
   attach.clear();
   for(auto& slot:item)
     slot.view.release();
-  quiv.clear();
+  clearQuiver();
   bodyDetached=true;
   }
 
@@ -464,9 +468,14 @@ void MdlVisual::setVisualBody(Npc& npc, MeshObjects::Mesh &&h, MeshObjects::Mesh
     groom.view.setAsGhost(hnpcFlagGhost);
     }
   // a new view of the head: the face goes to it again (the anims go on)
-  face.setup(headMesh(),proto!=nullptr ? proto->face.get() : nullptr);
-  // the jumps of the eyes repeat for the same npc (the test bench)
-  eyes.setup(face.eyes(),uint32_t(npc.instanceSymbol()));
+  const auto* hm = headMesh();
+  const auto* fp = proto!=nullptr ? proto->face.get() : nullptr;
+  if(faceState || (hm!=nullptr && fp!=nullptr)) {
+    auto& fs = ensureFace();
+    fs.face.setup(hm,fp);
+    // the jumps of the eyes repeat for the same npc (the test bench)
+    fs.eyes.setup(fs.face.eyes(),uint32_t(npc.instanceSymbol()));
+    }
   implSetBody(&npc,npc.world(),std::move(body),version);
   head.view.setAsGhost(hnpcFlagGhost);
   head.view.setFatness(npc.fatness());
@@ -534,7 +543,8 @@ void MdlVisual::implSetBody(Npc* npc, World& world, MeshObjects::Mesh&& body, co
   view.setFatness(npc==nullptr ? 0 : npc->fatness());
   const bool rigChanged = bindBodyRig();
   pushBodyPose();
-  hnpcVisual.view.setMesh(&view,bodySkin());
+  if(hnpcVisual)
+    hnpcVisual->setMesh(&view,bodySkin());
   fitHitZones();
   if(rigChanged)
     syncAttaches();  // the head and the hands: from the rig's sockets or back on Gothic's nodes
@@ -630,20 +640,26 @@ void MdlVisual::dropAmmo() {
   }
 
 void MdlVisual::setMagicWeapon(Effect&& spell, World& owner) {
-  auto n = std::move(pfx.view);
-  n.setLooped(false);
-  n.setActive(false);
-  startEffect(owner,std::move(n),0,true);
+  if(pfx) {
+    auto n = std::move(*pfx);
+    pfx.reset();
+    n.setLooped(false);
+    n.setActive(false);
+    startEffect(owner,std::move(n),0,true);
+    }
 
-  pfx.view = std::move(spell);
-  pfx.view.setLooped(true);
-  pfx.view.setPhysicsDisable();
-  if(skeleton!=nullptr)
-    pfx.view.bindAttaches(*skInst,*skeleton);
+  if(!spell.isEmpty()) {
+    pfx = std::make_unique<Effect>(std::move(spell));
+    pfx->setLooped(true);
+    pfx->setPhysicsDisable();
+    if(skeleton!=nullptr)
+      pfx->bindAttaches(*skInst,*skeleton);
+    }
   }
 
 void MdlVisual::setMagicWeaponKey(World& owner, SpellFxKey key, int32_t keyLvl) {
-  pfx.view.setKey(owner,key,keyLvl);
+  if(pfx)
+    pfx->setKey(owner,key,keyLvl);
   }
 
 void MdlVisual::setSlotItem(ItemView&& itm, std::string_view bone) {
@@ -843,15 +859,15 @@ void MdlVisual::setNpcEffect(World& owner, Npc& npc, std::string_view s, NpcFlag
     hnpcVisualName = s;
     auto vfx = GameServices::inst().loadVisualFx(s);
     if(vfx==nullptr) {
-      hnpcVisual.view = Effect();
+      hnpcVisual.reset();
       return;
       }
-    hnpcVisual.view = Effect(*vfx,owner,npc,SpellFxKey::Count);
+    hnpcVisual = std::make_unique<Effect>(*vfx,owner,npc,SpellFxKey::Count);
     if(skeleton!=nullptr)
-      hnpcVisual.view.bindAttaches(*skInst,*skeleton);
-    hnpcVisual.view.setActive(true);
-    hnpcVisual.view.setLooped(true);
-    hnpcVisual.view.setMesh(&view,bodySkin());
+      hnpcVisual->bindAttaches(*skInst,*skeleton);
+    hnpcVisual->setActive(true);
+    hnpcVisual->setLooped(true);
+    hnpcVisual->setMesh(&view,bodySkin());
     }
 
   const bool nextGhost = (flags & NpcFlag::GHOST);
@@ -933,7 +949,8 @@ float MdlVisual::setTextureOwner(const Vec3& position, bool spatial) {
     reach=std::min(reach,slot.view.setTextureOwner(position,spatial));
   for(auto& pin:stuckArrows)
     reach=std::min(reach,pin.view.setTextureOwner(position,spatial));
-  reach=std::min(reach,quiv.setTextureOwner(position,spatial));
+  if(quiverState)
+    reach=std::min(reach,quiverState->quiv.setTextureOwner(position,spatial));
   if(torch.view)
     reach=std::min(reach,torch.view->setTextureOwner(position,spatial));
   textureOwnerReach=reach;
@@ -980,7 +997,8 @@ void MdlVisual::updateWeaponSkeleton(const Item* weapon, const Item* range) {
 
   bind(shield, st==WeaponState::W1H ? "ZS_LEFTARM" : "ZS_SHIELD");
 
-  pfx.view.setActive(st==WeaponState::Mage);
+  if(pfx)
+    pfx->setActive(st==WeaponState::Mage);
   syncAttaches();
   }
 
@@ -1014,7 +1032,7 @@ bool MdlVisual::isUsingTorch() const {
   }
 
 bool MdlVisual::canPauseAnimation() const {
-  if(!effects.empty() || pfx.view.handle()!=nullptr || hnpcVisual.view.handle()!=nullptr ||
+  if(!effects.empty() || (pfx && pfx->handle()!=nullptr) || (hnpcVisual && hnpcVisual->handle()!=nullptr) ||
      isUsingTorch() || !stuckArrows.empty())
     return false;
   for(const auto* part:{&sword,&shield,&bow,&ammunition,&stateItm})
@@ -1241,7 +1259,9 @@ Vec3 MdlVisual::mapHeadBone() const {
   }
 
 bool MdlVisual::eyesInHead(Vec3& at) const {
-  const auto* e = face.eyes();
+  if(!faceState)
+    return false;
+  const auto* e = faceState->face.eyes();
   if(e==nullptr || skeleton==nullptr || head.boneId!=skeleton->BIP01_HEAD)
     return false;
   // the head bone: x up, y across, z forward (the frame of a head's vertices)
@@ -1580,9 +1600,12 @@ void MdlVisual::rebindAttaches(const Skeleton& to) {
     rebindAttaches(i,to);
   for(auto& i:effects)
     i.view.bindAttaches(*skInst,to);
-  pfx.view.bindAttaches(*skInst,to);
-  hnpcVisual.view.bindAttaches(*skInst,to);
-  quiv.rebind(to);
+  if(pfx)
+    pfx->bindAttaches(*skInst,to);
+  if(hnpcVisual)
+    hnpcVisual->bindAttaches(*skInst,to);
+  if(quiverState)
+    quiverState->quiv.rebind(to);
   }
 
 template<class View>
@@ -1614,17 +1637,19 @@ void MdlVisual::syncAttaches() {
     syncAttaches(i);
   for(auto& pin:stuckArrows)
     pin.view.setObjMatrix(renderedBone(pin.bone)*pin.local);
-  if(quiv.isShown() && quiv.bone()<skInst->boneCount())
-    quiv.sync(renderedBone(quiv.bone()),
-              renderedBone(quiv.spineBone()<skInst->boneCount() ? quiv.spineBone() : quiv.bone()));
+  if(quiverState && quiverState->quiv.isShown() && quiverState->quiv.bone()<skInst->boneCount()) {
+    auto& q = quiverState->quiv;
+    q.sync(renderedBone(q.bone()),
+           renderedBone(q.spineBone()<skInst->boneCount() ? q.spineBone() : q.bone()));
+    }
   for(auto& i:effects) {
     i.view.setObjMatrix(pos);
     // i.view.setTarget(targetPos);
     }
-  if(!pfx.view.isEmpty())
-    pfx.view.setObjMatrix(pos);
-  if(!hnpcVisual.view.isEmpty())
-    hnpcVisual.view.setObjMatrix(pos);
+  if(pfx && !pfx->isEmpty())
+    pfx->setObjMatrix(pos);
+  if(hnpcVisual && !hnpcVisual->isEmpty())
+    hnpcVisual->setObjMatrix(pos);
   if(torch.view!=nullptr) {
     auto& pose = *skInst;
     auto  p    = pos;
@@ -1684,6 +1709,44 @@ std::array<char,32> gestureName(uint16_t id) {
   }
 }
 
+MdlVisual::TalkState& MdlVisual::ensureTalk() {
+  if(!talkState)
+    talkState = std::make_unique<TalkState>();
+  return *talkState;
+  }
+
+MdlVisual::FaceState& MdlVisual::ensureFace() {
+  if(!faceState)
+    faceState = std::make_unique<FaceState>();
+  return *faceState;
+  }
+
+bool MdlVisual::isSpeaking(uint64_t now) const {
+  return talkState && talkState->mouth.isSpeaking(now);
+  }
+
+void MdlVisual::listen(uint64_t until, TalkGestures::Mood toward) {
+  ensureTalk().gestures.listen(until);
+  ensureFace().heardMood = toward;
+  }
+
+void MdlVisual::stopListening(uint64_t now) {
+  if(talkState)
+    talkState->gestures.stopListening(now);
+  }
+
+void MdlVisual::heard(uint64_t now) {
+  ensureTalk().gestures.heard(now);
+  }
+
+void MdlVisual::think(uint64_t now, uint64_t until) {
+  ensureTalk().gestures.think(now,until);
+  }
+
+const FaceProfile* MdlVisual::faceProfile() const {
+  return faceState ? faceState->face.faceProfile() : nullptr;
+  }
+
 void MdlVisual::setupGestures() {
   // how long each gesture plays; an alias of one before it (Gothic II: 11 is 01) is left out
   const uint16_t count = 11;
@@ -1696,14 +1759,14 @@ void MdlVisual::setupGestures() {
     seen.push_back(sq->data.get());
     time[i] = uint32_t(sq->totalTime());
     }
-  gestures.setGestures(std::move(time));
+  ensureTalk().gestures.setGestures(std::move(time));
   }
 
 bool MdlVisual::startAnimDialog(Npc &npc) {
   if(TalkGestures::isEnabled()) {
     // the gestures go with the line from now on (updateGestures)
     setupGestures();
-    gestures.lineStart(npc.world().tickCount());
+    ensureTalk().gestures.lineStart(npc.world().tickCount());
     return true;
     }
 
@@ -1715,34 +1778,40 @@ bool MdlVisual::startAnimDialog(Npc &npc) {
   const uint16_t count = 11;
   const int      id    = std::rand()%count + 1;
 
+  auto& ts = ensureTalk();
   const Animation::Sequence *sq   = solver.solveFrm(gestureName(uint16_t(id)).data());
-  const bool                 over = gestureSeq!=nullptr && skInst->isInAnim(gestureSeq);
+  const bool                 over = ts.gestureSeq!=nullptr && skInst->isInAnim(ts.gestureSeq);
   if(skInst->startAnim(solver,sq,0,BS_STAND,Pose::NoHint,npc.world().tickCount())) {
-    gestureSeq = sq;
-    gestures.started(uint8_t(id),over);
+    ts.gestureSeq = sq;
+    ts.gestures.started(uint8_t(id),over);
     return true;
     }
   return false;
   }
 
 void MdlVisual::updateGestures(Npc& npc, uint64_t dt) {
-  const bool     probing = &npc==TalkGestures::probeNpc;
-  const uint64_t now     = npc.world().tickCount();
-  const bool     voiced  = mouth.isSpeaking(now);
-  const uint64_t left    = std::max(npc.speechLeft(),mouth.voiceLeft(now));
-  if(skInst==nullptr || (gestureSeq==nullptr && gestures.isIdle(now) && !probing && !voiced && left==0))
+  const bool probing = &npc==TalkGestures::probeNpc;
+  if(skInst==nullptr)
     return;
-  const bool playing = gestureSeq!=nullptr && skInst->isInAnim(gestureSeq);
+  if(!talkState && !probing && npc.speechLeft()==0)
+    return;
+  auto& ts = ensureTalk();
+  const uint64_t now    = npc.world().tickCount();
+  const bool     voiced = ts.mouth.isSpeaking(now);
+  const uint64_t left   = std::max(npc.speechLeft(),ts.mouth.voiceLeft(now));
+  if(ts.gestureSeq==nullptr && ts.gestures.isIdle(now) && !probing && !voiced && left==0)
+    return;
+  const bool playing = ts.gestureSeq!=nullptr && skInst->isInAnim(ts.gestureSeq);
   if(!playing)
-    gestureSeq = nullptr;
-  const uint32_t syl = mouth.judgedCount();
-  const bool     beat = syl!=gestureSyl;
-  gestureSyl = syl;
+    ts.gestureSeq = nullptr;
+  const uint32_t syl = ts.mouth.judgedCount();
+  const bool     beat = syl!=ts.gestureSyl;
+  ts.gestureSyl = syl;
 
   // the head: Gaze turns it (updateGaze)
-  gestures.updateHead(now,dt,voiced || left>0,beat,mouth.judgedDb(),mouth.isLive());
-  if(gestures.listenNodCount()!=listenNodsSeen) {
-    listenNodsSeen = gestures.listenNodCount();
+  ts.gestures.updateHead(now,dt,voiced || left>0,beat,ts.mouth.judgedDb(),ts.mouth.isLive());
+  if(ts.gestures.listenNodCount()!=ts.listenNodsSeen) {
+    ts.listenNodsSeen = ts.gestures.listenNodCount();
     listenNod(npc,now,voiced || left>0);
     }
 
@@ -1761,27 +1830,27 @@ void MdlVisual::updateGestures(Npc& npc, uint64_t dt) {
   // the head is the gaze's and the voice's while the hands gesture, and until they are back at rest (updateGaze);
   // an animation that took the gesture's place (a nod of the ai queue) has the head at once
   if(playing)
-    gestureHead = now + GestureHeadHold;
+    ts.gestureHead = now + GestureHeadHold;
   else if(!in.allowed)
-    gestureHead = std::min(gestureHead,now);
-  const auto d = gestures.update(in);
+    ts.gestureHead = std::min(ts.gestureHead,now);
+  const auto d = ts.gestures.update(in);
   if(d.act==TalkGestures::Act::Start) {
     auto sq = solver.solveFrm(gestureName(d.gesture).data());
     if(sq!=nullptr && skInst->startAnim(solver,sq,0,BS_STAND,Pose::NoHint,now)) {
-      gestureSeq  = sq;
-      gestureHead = now + GestureHeadHold;
+      ts.gestureSeq  = sq;
+      ts.gestureHead = now + GestureHeadHold;
       }
     }
-  else if(d.act==TalkGestures::Act::Stop && gestureSeq!=nullptr) {
+  else if(d.act==TalkGestures::Act::Stop && ts.gestureSeq!=nullptr) {
     // the voice is over: the hands come to rest; another animation takes the body (in.allowed is off): at once, and
     // the head is that animation's from now on
-    skInst->stopAnim(gestureSeq->name,in.allowed && Gaze::holdsGestureHead());
+    skInst->stopAnim(ts.gestureSeq->name,in.allowed && Gaze::holdsGestureHead());
     if(!in.allowed)
-      gestureHead = now;
-    gestureSeq = nullptr;
+      ts.gestureHead = now;
+    ts.gestureSeq = nullptr;
     }
   if(probing)
-    gestures.probe(TalkGestures::subjectProbe);
+    ts.gestures.probe(TalkGestures::subjectProbe);
   }
 
 void MdlVisual::updateBlink(Npc& npc, uint64_t dt) {
@@ -1789,164 +1858,183 @@ void MdlVisual::updateBlink(Npc& npc, uint64_t dt) {
   // a far face is not seen blinking (and its morph is not worth the upload)
   if(skInst==nullptr || head.view.isEmpty() || (npc.processPolicy()>NpcProcessPolicy::AiNormal && !probing))
     return;
+  auto& ts = ensureTalk();
   const uint64_t now = npc.world().tickCount();
   // the head turns elsewhere, or the eyes jump far
-  const uint32_t sh  = skInst->gazeIk().shiftCount() + eyes.bigSaccades();
+  const uint32_t sh  = skInst->gazeIk().shiftCount() + (faceState ? faceState->eyes.bigSaccades() : 0u);
 
   EyeBlink::Input in;
   in.now      = now;
   in.dt       = dt;
   in.allowed  = !npc.isDown() && (npc.bodyStateMasked() & BS_MAX)!=BS_LIE && faceWeight(npc,"S_EYESCLOSED")<0.1f;
-  in.speaking = mouth.isSpeaking(now) || npc.speechLeft()>0;
-  in.voice    = mouth.voiceLevel();
-  in.shift    = sh!=blinkShift;
+  in.speaking = ts.mouth.isSpeaking(now) || npc.speechLeft()>0;
+  in.voice    = ts.mouth.voiceLevel();
+  in.shift    = sh!=ts.blinkShift;
   // a frightened face blinks more, a hostile or angry stare less
   in.rate     = 1.f + 0.6f*faceWeight(npc,"S_FRIGHTENED")
                     - 0.3f*std::max(faceWeight(npc,"S_HOSTILE"),faceWeight(npc,"S_ANGRY"));
-  blinkShift  = sh;
+  ts.blinkShift  = sh;
 
   uint64_t hold = 0;
-  if(blink.update(in,hold)) {
-    if(face.isActive())
-      face.startAnim("R_EYESBLINK",1,now+hold,now); // a layer of its own: never in place of a face
+  if(ts.blink.update(in,hold)) {
+    if(faceState && faceState->face.isActive())
+      faceState->face.startAnim("R_EYESBLINK",1,now+hold,now); // a layer of its own: never in place of a face
     else
       head.view.startMMAnim("R_EYESBLINK",1,now+hold,true);  // not in place of a face
     }
   if(probing)
-    blink.probe(EyeBlink::subjectProbe);
+    ts.blink.probe(EyeBlink::subjectProbe);
   }
 
 float MdlVisual::faceWeight(const Npc& npc, std::string_view anim) const {
-  if(face.isActive())
-    return face.weight(anim,npc.world().tickCount());
+  if(faceState && faceState->face.isActive())
+    return faceState->face.weight(anim,npc.world().tickCount());
   return head.view.morphWeight(anim);
   }
 
 void MdlVisual::startCues(Npc& npc, std::shared_ptr<const SpeechCues::Plan> plan, bool voiced) {
-  cues.start(std::move(plan),voiced,npc.world().tickCount());
+  ensureFace().cues.start(std::move(plan),voiced,npc.world().tickCount());
   }
 
 bool MdlVisual::startCue(Npc& npc, std::string_view name, char side) {
-  const auto* profile = face.faceProfile();
+  if(!faceState)
+    return false;
+  auto& fs = *faceState;
+  const auto* profile = fs.face.faceProfile();
   const auto* cue     = profile!=nullptr ? profile->findCue(name) : nullptr;
   if(cue==nullptr)
     return false;
   if(side==0)
-    side = SpeechCues::sideOf(SpeechCues::seedOf(name)^(uint32_t(npc.instanceSymbol())*2654435761u)^(cueCount++*40503u));
+    side = SpeechCues::sideOf(SpeechCues::seedOf(name)^(uint32_t(npc.instanceSymbol())*2654435761u)^(fs.cueCount++*40503u));
   const uint64_t now = npc.world().tickCount();
   return playCue(name,cue->side!=0 && side!=cue->side,-1,now,now);
   }
 
 bool MdlVisual::playCue(std::string_view name, bool mirror, float hold, uint64_t at, uint64_t now) {
-  if(!face.startCue(name,mirror,hold,at,now))
+  if(!faceState)
     return false;
-  if(const auto* cue = face.faceProfile()->findCue(name); cue!=nullptr && cue->look.has_value())
-    eyes.startCue(*cue,mirror,std::min(at,now));
+  auto& fs = *faceState;
+  if(!fs.face.startCue(name,mirror,hold,at,now))
+    return false;
+  if(const auto* cue = fs.face.faceProfile()->findCue(name); cue!=nullptr && cue->look.has_value())
+    fs.eyes.startCue(*cue,mirror,std::min(at,now));
   return true;
   }
 
 float MdlVisual::cueWeight(const Npc& npc, std::string_view name) const {
+  if(!faceState)
+    return 0.f;
   const uint64_t now = npc.world().tickCount();
-  return std::max(face.cueWeight(name,now),eyes.cueWeight(name,now));
+  return std::max(faceState->face.cueWeight(name,now),faceState->eyes.cueWeight(name,now));
   }
 
 bool MdlVisual::startLeak(Npc& npc, std::string_view felt, bool lower) {
-  const auto* profile = face.faceProfile();
+  if(!faceState)
+    return false;
+  auto& fs = *faceState;
+  const auto* profile = fs.face.faceProfile();
   if(profile==nullptr || profile->findLeak(felt,lower)==nullptr)
     return false;
   // a line of its own without a voice: the leak now (its word 0.1 s on), the liar's blinks in the time after
   auto plan = std::make_shared<SpeechCues::Plan>("leak");
   plan->leak     = SpeechCues::Plan::Leak{std::string(felt),lower,0};
   plan->silentMs = ManualLeakMs;
-  plan->seed     = SpeechCues::seedOf(felt)^(uint32_t(npc.instanceSymbol())*2654435761u)^(cueCount++*40503u);
+  plan->seed     = SpeechCues::seedOf(felt)^(uint32_t(npc.instanceSymbol())*2654435761u)^(fs.cueCount++*40503u);
   plan->setWord(0,float(SpeechCues::UpperLeadMs)/1000.f,0.5f);
-  cues.start(std::move(plan),false,npc.world().tickCount());
+  fs.cues.start(std::move(plan),false,npc.world().tickCount());
   return true;
   }
 
 float MdlVisual::leakWeight(const Npc& npc) const {
-  return face.leakWeight(npc.world().tickCount());
+  return faceState ? faceState->face.leakWeight(npc.world().tickCount()) : 0.f;
   }
 
 void MdlVisual::updateEyes(Npc& npc, uint64_t now) {
-  if(!eyes.isActive() || skInst==nullptr || head.boneId>=skInst->boneCount())
+  if(!faceState || !faceState->eyes.isActive() || skInst==nullptr || head.boneId>=skInst->boneCount())
     return;
+  auto& fs = *faceState;
   Eyes::Input in;
   in.now      = now;
   in.head     = renderedBone(head.boneId);
-  in.target   = lookSource!=Gaze::Source::None;
-  in.at       = lookAt;
+  in.target   = fs.lookSource!=Gaze::Source::None;
+  in.at       = fs.lookAt;
   // Gaze aims the head at one's head bone, the eyes go to its eyes (the bone is at the neck)
   const Npc* whom = nullptr;
   Vec3       at;
-  if(in.target && npc.gazeTarget(at,&whom)==lookSource && whom!=nullptr)
+  if(in.target && npc.gazeTarget(at,&whom)==fs.lookSource && whom!=nullptr)
     in.at = whom->mapEyes();
-  in.talk     = lookSource==Gaze::Source::Talk;
-  in.speaking = mouth.isSpeaking(now) || npc.speechLeft()>0;
-  in.left     = std::max(npc.speechLeft(),mouth.voiceLeft(now));
+  in.talk     = fs.lookSource==Gaze::Source::Talk;
+  in.speaking = (talkState && talkState->mouth.isSpeaking(now)) || npc.speechLeft()>0;
+  in.left     = std::max(npc.speechLeft(),talkState ? talkState->mouth.voiceLeft(now) : uint64_t(0));
   // thinking: the eyes go all the way aside (the head a part of it, updateGaze)
-  const auto& as = gestures.eyesAside();
-  in.aside    = in.talk && as.weight>=0.5f;
-  in.asideAt  = asidePoint(mapEyes(),in.at,as.yaw,as.pitch);
-  eyes.update(in);
-  face.setEyes(eyes.turn(0),eyes.turn(1));
+  if(talkState) {
+    const auto& as = talkState->gestures.eyesAside();
+    in.aside    = in.talk && as.weight>=0.5f;
+    in.asideAt  = asidePoint(mapEyes(),in.at,as.yaw,as.pitch);
+    }
+  fs.eyes.update(in);
+  fs.face.setEyes(fs.eyes.turn(0),fs.eyes.turn(1));
   }
 
 bool MdlVisual::updatesFace(const Npc& npc) const {
-  return face.isActive() || &npc==Eyes::probeNpc;
+  return (faceState && faceState->face.isActive()) || &npc==Eyes::probeNpc;
   }
 
 void MdlVisual::updateFace(Npc& npc) {
-  if(!face.isActive()) {
+  if(!faceState || !faceState->face.isActive()) {
     if(&npc==Eyes::probeNpc)
       Eyes::subjectProbe = Eyes::Probe();
     return;
     }
+  auto& fs = *faceState;
   const bool     probing = &npc==FaceRig::probeNpc;
   const uint64_t now     = npc.world().tickCount();
   // the gestures of the line, far too: a face seen again shows them as they go
-  cueStarts.clear();
-  cues.update(*face.faceProfile(),now,blink.lastBlink(),cueStarts);
+  fs.cueStarts.clear();
+  fs.cues.update(*fs.face.faceProfile(),now,talkState ? talkState->blink.lastBlink() : uint64_t(0),fs.cueStarts);
   updateBrows(npc,now,probing);
-  for(auto& s:cueStarts.cues)
+  for(auto& s:fs.cueStarts.cues)
     playCue(s.name,s.mirror,s.hold,s.at,now);
   // a lie: the leak of the felt emotion, the liar's blinks (ordinary ones keep away from them), a smile put on
-  if(cueStarts.leak)
-    face.startLeak(cueStarts.leakFelt,cueStarts.leakLower,cueStarts.leakAt,now);
-  for(auto r:cueStarts.reserve)
-    blink.reserve(r);
-  for(uint32_t i=0; i<cueStarts.blinks && EyeBlink::isEnabled(); ++i)
-    face.startAnim("R_EYESBLINK",1,now+SpeechCues::LiarBlinkHold,now);
-  face.setPosed(cueStarts.posed,now);
+  if(fs.cueStarts.leak)
+    fs.face.startLeak(fs.cueStarts.leakFelt,fs.cueStarts.leakLower,fs.cueStarts.leakAt,now);
+  if(!fs.cueStarts.reserve.empty()) {
+    auto& bl = ensureTalk().blink;
+    for(auto r:fs.cueStarts.reserve)
+      bl.reserve(r);
+    }
+  for(uint32_t i=0; i<fs.cueStarts.blinks && EyeBlink::isEnabled(); ++i)
+    fs.face.startAnim("R_EYESBLINK",1,now+SpeechCues::LiarBlinkHold,now);
+  fs.face.setPosed(fs.cueStarts.posed,now);
   // a far face stays as it was last shown, as a far one does not blink; its eyes stop
   if(!head.view.isEmpty() && (npc.processPolicy()<=NpcProcessPolicy::AiNormal || probing)) {
     updateEyes(npc,now);
-    voiceFace.play(face,now);
-    const auto r = face.update(now);
+    fs.voiceFace.play(fs.face,now);
+    const auto r = fs.face.update(now);
     if(r!=FaceRig::Result::Same) {
       const auto start = std::chrono::steady_clock::now();
       if(r==FaceRig::Result::Deformed) {
-        head.view.setPartDeformation(face.deformation(),face.changed().first,face.changed().second);
-        head.view.setWrinkles(face.wrinkleWeights());
-        hairV2.view.setSkinDeformation(face.restPositions(),face.logicalPositions());
+        head.view.setPartDeformation(fs.face.deformation(),fs.face.changed().first,fs.face.changed().second);
+        head.view.setWrinkles(fs.face.wrinkleWeights());
+        hairV2.view.setSkinDeformation(fs.face.restPositions(),fs.face.logicalPositions());
         } else {
         head.view.setDeformation({});
         head.view.setWrinkles({});
         hairV2.view.clearSkinDeformation();
         }
-      faceUploadUs = float(std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start).count());
+      fs.faceUploadUs = float(std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start).count());
       }
     }
   if(probing) {
-    face.probe(FaceRig::subjectProbe,now);
-    FaceRig::subjectProbe.uploadUs  = faceUploadUs;
-    FaceRig::subjectProbe.accents   = uint32_t(voiceBrows.accents().size());
-    FaceRig::subjectProbe.browMoves = voiceBrows.moves();
-    FaceRig::subjectProbe.listenNods  = listenFace.nods();
-    FaceRig::subjectProbe.listenFaces = listenFace.faces();
+    fs.face.probe(FaceRig::subjectProbe,now);
+    FaceRig::subjectProbe.uploadUs    = fs.faceUploadUs;
+    FaceRig::subjectProbe.accents     = uint32_t(fs.voiceBrows.accents().size());
+    FaceRig::subjectProbe.browMoves   = fs.voiceBrows.moves();
+    FaceRig::subjectProbe.listenNods  = fs.listenFace.nods();
+    FaceRig::subjectProbe.listenFaces = fs.listenFace.faces();
     }
   if(&npc==Eyes::probeNpc)
-    eyes.probe(Eyes::subjectProbe);
+    fs.eyes.probe(Eyes::subjectProbe);
   }
 
 void MdlVisual::startMMAnim(Npc& npc, std::string_view anim, std::string_view bone) {
@@ -1966,8 +2054,8 @@ void MdlVisual::startMMAnim(Npc& npc, std::string_view anim, std::string_view bo
       view->startMMAnim(BowDraw::StringLoose,1,uint64_t(-1));
       continue;
       }
-    if(view==&head.view && face.isActive()) {
-      face.startAnim(anim,1,uint64_t(-1),npc.world().tickCount());
+    if(view==&head.view && faceState && faceState->face.isActive()) {
+      faceState->face.startAnim(anim,1,uint64_t(-1),npc.world().tickCount());
       continue;
       }
     view->startMMAnim(anim,1,uint64_t(-1));
@@ -1976,119 +2064,136 @@ void MdlVisual::startMMAnim(Npc& npc, std::string_view anim, std::string_view bo
 
 void MdlVisual::startFaceAnim(Npc& npc, std::string_view anim, float intensity, uint64_t duration) {
   // a voiced line moves the mouth itself: no talk loop over it
-  if(anim=="VISEME" && duration!=0 && mouth.isSpeaking(npc.world().tickCount()))
+  if(anim=="VISEME" && duration!=0 && talkState && talkState->mouth.isSpeaking(npc.world().tickCount()))
     return;
   if(duration!=uint64_t(-1) && duration!=0)
     duration += npc.world().tickCount();
-  if(face.isActive())
-    face.startAnim(anim,intensity,duration,npc.world().tickCount()); else
+  if(faceState && faceState->face.isActive())
+    faceState->face.startAnim(anim,intensity,duration,npc.world().tickCount()); else
     head.view.startMMAnim(anim,intensity,duration);
   }
 
 void MdlVisual::startSpeech(Npc& npc, std::shared_ptr<LipSync::Track> voice) {
   if(voice==nullptr)
     return;
+  auto& ts = ensureTalk();
+  auto& fs = ensureFace();
   // the mouth shapes of the head: a head without them gets the talk loop
   std::vector<float> shapes;
-  if(face.isActive())
-    shapes = face.strength("VISEME");
+  if(fs.face.isActive())
+    shapes = fs.face.strength("VISEME");
   else if(auto proto = head.view.protoMesh())
     for(auto& m:proto->morph)
       if(m.name=="VISEME") {
         shapes = m.strength;
         break;
         }
-  mouth.setShapes(std::move(shapes));
+  ts.mouth.setShapes(std::move(shapes));
   const uint64_t now = npc.world().tickCount();
-  cues.voice(voice,now);
+  fs.cues.voice(voice,now);
   // the brows on the accents: by the seed of the npc and the line (the mood goes by the line, setTalkMood)
-  voiceOwnBrows = SpeechBrows::isEnabled() && face.isActive() && face.faceProfile()->brows.has_value();
-  if(voiceOwnBrows)
-    voiceBrows.start(voice,SpeechCues::seedOf(voice->name())^(uint32_t(npc.instanceSymbol())*2654435761u),now); else
-    voiceBrows.stop();
-  voiceNow = voice;  // its accents for the one it says it to (voiceAccents)
-  voiceAt  = now;
-  heardBrows.stop();
-  heardRule.reset();
-  accentsLogged = 0;
+  fs.voiceOwnBrows = SpeechBrows::isEnabled() && fs.face.isActive() && fs.face.faceProfile()->brows.has_value();
+  if(fs.voiceOwnBrows)
+    fs.voiceBrows.start(voice,SpeechCues::seedOf(voice->name())^(uint32_t(npc.instanceSymbol())*2654435761u),now); else
+    fs.voiceBrows.stop();
+  fs.voiceNow = voice;  // its accents for the one it says it to (voiceAccents)
+  fs.voiceAt  = now;
+  fs.heardBrows.stop();
+  fs.heardRule.reset();
+  fs.accentsLogged = 0;
   // the face from the voice: the track of its line (say_face), or of a file next to the head for a voice of the game
   std::string tracks;
-  if(face.isActive() && face.faceProfile()->speech.has_value())
+  if(fs.face.isActive() && fs.face.faceProfile()->speech.has_value())
     if(const auto* proto = head.view.protoMesh())
       tracks = std::filesystem::path(proto->fname).parent_path().string();
-  voiceFace.start(voice,tracks,now);
-  if(&npc==FaceRig::probeNpc && face.isActive())
+  fs.voiceFace.start(voice,tracks,now);
+  if(&npc==FaceRig::probeNpc && fs.face.isActive())
     Log::i("[face] voice ",npc.displayName(),": ",voice->name()," ",voice->durationMs()," ms",
            voice->isFinished() ? "" : " (streaming)",SpeechBrows::isEnabled() ? "" : ", brows off",
-           voiceFace.current()!=nullptr ? ", face track "+std::to_string(voiceFace.current()->frames)+" frames"+
-             (voiceFace.current()->emotion.empty() ? std::string() : " "+voiceFace.current()->emotion) : std::string());
-  mouth.start(std::move(voice),now);
+           fs.voiceFace.current()!=nullptr ? ", face track "+std::to_string(fs.voiceFace.current()->frames)+" frames"+
+             (fs.voiceFace.current()->emotion.empty() ? std::string() : " "+fs.voiceFace.current()->emotion) : std::string());
+  ts.mouth.start(std::move(voice),now);
   }
 
 void MdlVisual::stopSpeech(uint64_t now) {
-  mouth.stop();
-  voiceBrows.stop();
-  voiceFace.stop(now);
-  voiceNow = nullptr;
+  if(talkState)
+    talkState->mouth.stop();
+  if(faceState) {
+    faceState->voiceBrows.stop();
+    faceState->voiceFace.stop(now);
+    faceState->voiceNow = nullptr;
+    }
   }
 
 void MdlVisual::setFaceTrack(std::shared_ptr<const SpeechFace::Track> track, std::string_view line) {
-  voiceFace.setTrack(std::move(track),line);
+  ensureFace().voiceFace.setTrack(std::move(track),line);
   }
 
 void MdlVisual::setTalkMood(std::string_view mood, std::string_view line, uint64_t holdUntil) {
-  lineMood      = TalkGestures::moodOf(mood);
-  lineMoodUntil = holdUntil;
-  gestures.setMood(TalkGestures::moodOf(mood));
-  voiceBrows.setMood(TalkGestures::moodOf(mood),line);
+  const auto m = TalkGestures::moodOf(mood);
+  auto& fs = ensureFace();
+  fs.lineMood      = m;
+  fs.lineMoodUntil = holdUntil;
+  ensureTalk().gestures.setMood(m);
+  fs.voiceBrows.setMood(m,line);
   }
 
 void MdlVisual::updateBrows(Npc& npc, uint64_t now, bool probing) {
-  const auto* profile = face.faceProfile();
+  if(!faceState)
+    return;
+  auto& fs = *faceState;
+  const auto* profile = fs.face.faceProfile();
   if(profile==nullptr || !profile->brows.has_value())
     return;
   // an angry or hostile line lowers the brows on its accents
-  voiceBrows.play(face,now);
+  fs.voiceBrows.play(fs.face,now);
   if(!probing)
     return;
   // the accents of the watched one's line, as they are found
-  const auto& found = voiceBrows.accents();
-  for(; accentsLogged<found.size(); ++accentsLogged) {
-    const auto& a = found[accentsLogged];
+  const auto& found = fs.voiceBrows.accents();
+  for(; fs.accentsLogged<found.size(); ++fs.accentsLogged) {
+    const auto& a = found[fs.accentsLogged];
     char buf[96];
     std::snprintf(buf,sizeof(buf),"%lld ms, rise %.1f st, loud %.2f: %s",(long long)a.ms,double(a.rise),double(a.loud),
-                  a.moves ? (voiceBrows.lowered() ? "down" : "up") : "skip");
+                  a.moves ? (fs.voiceBrows.lowered() ? "down" : "up") : "skip");
     Log::i("[face] accent ",npc.displayName(),": ",buf);
     }
   }
 
 bool MdlVisual::needsFarFaceTick(const Npc& npc, uint64_t now) const {
-  return mouth.needsUpdate() || gestureSeq!=nullptr || !gestures.isIdle(now) ||
+  return (talkState && (talkState->mouth.needsUpdate() || talkState->gestureSeq!=nullptr || !talkState->gestures.isIdle(now))) ||
          &npc==LipSync::probeNpc || &npc==TalkGestures::probeNpc || &npc==EyeBlink::probeNpc;
   }
 
 void MdlVisual::updateMouth(Npc& npc, uint64_t dt) {
+  if(!talkState && &npc!=LipSync::probeNpc)
+    return;
+  auto& ts = ensureTalk();
   LipSync::Shape s;
-  if(mouth.update(npc.world().tickCount(),dt,s)) {
-    if(face.isActive())
-      face.setShape("VISEME",s.frame0,s.frame1,s.alpha,s.intensity,npc.world().tickCount()); else
+  if(ts.mouth.update(npc.world().tickCount(),dt,s)) {
+    if(faceState && faceState->face.isActive())
+      faceState->face.setShape("VISEME",s.frame0,s.frame1,s.alpha,s.intensity,npc.world().tickCount()); else
       head.view.setMMShape("VISEME",s.frame0,s.frame1,s.alpha,s.intensity);
     }
   if(&npc==LipSync::probeNpc)
-    mouth.probe(LipSync::subjectProbe);
+    ts.mouth.probe(LipSync::subjectProbe);
   }
 
 void MdlVisual::stopDlgAnim(Npc& npc, bool atEase) {
-  mouth.stop();
-  cues.stop();
-  voiceBrows.stop();
-  voiceFace.stop(npc.world().tickCount());
-  voiceNow = nullptr;
-  gestures.stop();
-  gestureSeq = nullptr;
-  atEase     = atEase && Gaze::holdsGestureHead();
-  if(!atEase)
-    gestureHead = npc.world().tickCount();  // the head goes with what the body does next
+  if(faceState) {
+    faceState->cues.stop();
+    faceState->voiceBrows.stop();
+    faceState->voiceFace.stop(npc.world().tickCount());
+    faceState->voiceNow = nullptr;
+    }
+  atEase = atEase && Gaze::holdsGestureHead();
+  if(talkState) {
+    talkState->mouth.stop();
+    talkState->gestures.stop();
+    talkState->gestureSeq = nullptr;
+    if(!atEase)
+      talkState->gestureHead = npc.world().tickCount();  // the head goes with what the body does next
+    }
   const uint16_t count = 11;
   for(uint16_t i=0; i<count; i++)
     skInst->stopAnim(gestureName(uint16_t(i+1)).data(),atEase);

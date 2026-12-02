@@ -121,8 +121,8 @@ void Npc::stepSocietyWalk(uint64_t dt) {
     } else if(owner.tickCount()>=attention.nextCheckTime() && visual.hasGaze()) {
     attention.tick(*this,owner);
     }
-  if(!archAi.idle())
-    archAi.tick(*this,dt);
+  if(ranged && !ranged->archAi.idle())
+    ranged->archAi.tick(*this,dt);
   if(aniWaitTime==logicalBody.nativeWaitEnd)
     logicalBody.waitReleased(owner.tickCount());
   if(visual.hasGaze())
