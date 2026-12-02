@@ -20,15 +20,20 @@ class Skeleton;
 // two-bone arm IK, 50/50 forearm-wrist twist split (v2), physiological wrist limit and natural fingers.
 class Reach final {
   public:
-    static constexpr float Palm         = 8.f;   // cm from the wrist along the fingers to the palm's middle
-    static constexpr float PalmThick    = 2.5f;  // cm from the surface to the wrist's bone
-    static constexpr float MaxReach     = 0.98f; // of the arm's length at most
-    static constexpr float V2Guard      = 0.78f; // ~102 deg pre-contact elbow bend (spec 95-120 deg)
-    static constexpr float V2WristMax   = 55.f;  // degrees max wrist extension in v2
-    static constexpr float V2Rise       = -14.f; // cm below shoulder (chest level)
-    static constexpr float V2Side       = 4.f;   // cm outward from shoulder
-    static constexpr float V2LeadDelay  = 70.f;  // ms trailing hand delay on head-on run
-    static constexpr float V2FingerCurl = 18.f;  // degrees natural finger bend (not a flat shovel)
+    static constexpr float Palm           = 8.f;   // cm from the wrist along the fingers to the palm's middle
+    static constexpr float PalmThick      = 2.5f;  // cm from the surface to the wrist's bone
+    static constexpr float MaxReach       = 0.98f; // of the arm's length at most
+    static constexpr float V2Guard        = 0.78f; // ~102 deg pre-contact elbow bend (spec 95-120 deg)
+    static constexpr float V2WristMax     = 55.f;  // degrees max wrist extension in v2
+    static constexpr float V2Rise         = -14.f; // cm below shoulder (chest level)
+    static constexpr float V2Side         = 4.f;   // cm outward from shoulder
+    static constexpr float V2LeadDelay    = 70.f;  // ms trailing hand delay on head-on sprint
+    static constexpr float V2FingerCurl   = 18.f;  // degrees natural finger bend (not a flat shovel)
+    static constexpr float V2RunMinSpeed  = 170.f; // cm/s: slower walk stops cleanly in Idle without raising hands
+    static constexpr float V2TwoHandSpeed = 240.f; // cm/s: two-hand absorb only on full head-on sprint
+    static constexpr float V2ReleaseMs    = 200.f; // ms after wall-stop impact when hands release back to Idle
+    static constexpr float V2BrakeTotalMs = 460.f; // ms full pelvis/torso absorb + rebound cycle
+    static constexpr float V2BrushMaxMs   = 420.f; // ms max duration of an angled sliding brush touch
 
     // What the look is tuned by (the bench's reach-form)
     struct Form final {
@@ -83,6 +88,8 @@ class Reach final {
       std::array<float,2>  clavicleDeg     = {};    // degrees clavicle protracted/elevated (v2)
       float                torsoYawDeg     = 0.f;   // degrees upper torso turned toward wall (v2)
       float                torsoPitchDeg   = 0.f;   // degrees upper torso pitched by weight/momentum brake (v2)
+      float                pelvisDropCm    = 0.f;   // cm center-of-mass drop during wall-stop absorb (v2)
+      float                pelvisBackCm    = 0.f;   // cm pelvis cushion shift away from wall (v2)
       int                  leadArm         = -1;    // active leading arm in v2 (0 left, 1 right)
       };
     static Probe        playerProbe;
@@ -91,7 +98,10 @@ class Reach final {
 
     void   setSkeleton(const Skeleton* sk);
     bool   isValid() const { return valid; }
-    bool   isActive() const { return arms[0].w>0.f || arms[1].w>0.f || arms[0].has || arms[1].has; }
+    bool   isActive() const {
+      return arms[0].w>0.f || arms[1].w>0.f || arms[0].has || arms[1].has ||
+             (v2Mode && brakeMs>=0.f && brakeMs<=V2BrakeTotalMs);
+      }
     // the shoulder joint of an arm (0 left, 1 right) in a pose
     size_t upperBone(size_t arm) const { return arms[arm].upper; }
     size_t clavicleBone(size_t arm) const { return arms[arm].clavicle; }
@@ -135,12 +145,24 @@ class Reach final {
       float               forearmTwistDeg = 0, clavicleDeg = 0;
       };
 
-    void applyTorsoV2(Tempest::Matrix4x4* tr, size_t numBones);
-    void applyArm(size_t idx, Arm& a, const Arm& other, Tempest::Matrix4x4* tr, size_t numBones);
+    struct Leg final {
+      size_t              thigh = size_t(-1), calf = size_t(-1), foot = size_t(-1);
+      std::vector<size_t> thighTree, calfTree, footTree;
+      float               length = 0.f;
+      bool                valid  = false;
+      };
+
+    void  applyPelvisBrakeV2(Tempest::Matrix4x4* tr, size_t numBones);
+    void  applyTorsoV2(Tempest::Matrix4x4* tr, size_t numBones);
+    void  applyArm(size_t idx, Arm& a, const Arm& other, Tempest::Matrix4x4* tr, size_t numBones);
     float brakePitchDeg() const;
+    float brakeAbsorbFactor() const;
 
     bool                 valid = false;
     bool                 v2Mode = false;
+    size_t               pelvis = size_t(-1);
+    std::vector<size_t>  pelvisTree;
+    std::array<Leg,2>    legs;
     size_t               chest = size_t(-1);
     std::vector<size_t>  chestTree;
     std::array<size_t,2> feet = {size_t(-1), size_t(-1)};
@@ -151,8 +173,11 @@ class Reach final {
     float                leadElapsedMs = 0.f;
     float                entrySpeed    = 0.f;
     bool                 wasStopping   = false;
+    bool                 brakeReleased = false;
     float                brakeMs       = -1.f;
     float                brakeStrength = 0.f;
+    float                pelvisDropCm  = 0.f;
+    float                pelvisBackCm  = 0.f;
     float                torsoYawDeg   = 0.f;
     float                torsoPitchDeg = 0.f;
   };

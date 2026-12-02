@@ -9,6 +9,7 @@
 
 #include "ikmath.h"
 #include "skeleton.h"
+#include "skeletonprofile.h"
 
 using namespace Tempest;
 using namespace IkMath;
@@ -35,12 +36,13 @@ constexpr float MaxBumpNeck  = 30.f*Deg;
 
 // trunk, twist, head, freq, damp, headFreq, headDamp, floor
 Flinch::BumpForm bumpForms[Flinch::Bump::KindCount] = {
-  {20.f, 8.f, 22.f, 14.f, 0.75f, 18.f, 0.55f, 0.35f}, // Wall: off it, the head stays behind
-  {20.f, 0.f, -6.f, 14.f, 1.f,   16.f, 0.7f,  0.35f}, // Waist: folds over it and comes up, no swing back
-  {16.f, 8.f, 18.f, 14.f, 0.75f, 18.f, 0.55f, 0.35f}, // Person: as off a wall; the other body gives
-  {18.f, 0.f, 16.f, 11.f, 0.8f,  15.f, 0.5f,  0.35f}, // Pushed: the runner's way, a body at rest is softer
-  {9.f,  0.f, -8.f, 10.f, 0.9f,  12.f, 0.7f,  0.35f}, // Braced: the palms are on the wall, the chest goes on to them
-                                                      // and comes back, the head with it
+  {20.f, 8.f,  22.f, 14.f, 0.75f, 18.f, 0.55f, 0.35f}, // Wall: off it, the head stays behind
+  {20.f, 0.f,  -6.f, 14.f, 1.f,   16.f, 0.7f,  0.35f}, // Waist: folds over it and comes up, no swing back
+  {16.f, 8.f,  18.f, 14.f, 0.75f, 18.f, 0.55f, 0.35f}, // Person: as off a wall; the other body gives
+  {18.f, 0.f,  16.f, 11.f, 0.8f,  15.f, 0.5f,  0.35f}, // Pushed: the runner's way, a body at rest is softer
+  {9.f,  0.f,  -8.f, 10.f, 0.9f,  12.f, 0.7f,  0.35f}, // Braced: the palms are on the wall, the chest goes on to them
+                                                       // and comes back, the head with it
+  {7.f,  14.f,  8.f, 18.f, 0.85f, 20.f, 0.7f,  0.35f}, // ShoulderDip (v2): compact shoulder turn on NPC brush/bump
   };
 
 // the speed that carries a damped spring to this peak
@@ -114,9 +116,20 @@ void Flinch::setSkeleton(const Skeleton* sk) {
         out.push_back(i);
     };
 
-  waist = find("BIP01 SPINE1");
-  chest = find("BIP01 SPINE2");
-  head  = find("BIP01 HEAD");
+  auto findBone = [&](BoneRole role, std::string_view fallback) {
+    const size_t byRole = sk->findRole(role);
+    if(byRole<nodes.size())
+      return byRole;
+    return fallback.empty() ? size_t(-1) : find(fallback);
+    };
+
+  waist = findBone(BoneRole::Spine1, "BIP01 SPINE1");
+  if(waist==size_t(-1))
+    waist = findBone(BoneRole::Spine, "BIP01 SPINE");
+  chest = findBone(BoneRole::Chest, "BIP01 SPINE2");
+  if(chest==size_t(-1))
+    chest = findBone(BoneRole::UpperChest, "");
+  head  = findBone(BoneRole::Head, "BIP01 HEAD");
   if(head==size_t(-1))
     return;
   if(waist==size_t(-1) || chest==size_t(-1) || !isUnder(chest,waist) || !isUnder(head,chest)) {
@@ -166,7 +179,9 @@ void Flinch::bump(const Bump& b, const Vec3& fwd) {
   const Vec3 axis     = toBody(cross(Up,thrown),forward);
   bTrunkV += axis*(kickFor(form.trunk*Deg,bFreq,bDamp)*a);
   // the shoulder that meets the obstacle stops, the other one goes on: the trunk turns to the obstacle
-  const float side = toBody(obstacle,forward).z;
+  float side = toBody(obstacle,forward).z;
+  if(b.kind==Bump::ShoulderDip && std::abs(side)<0.35f)
+    side = side>=0.f ? 0.55f : -0.55f;
   bTrunkV += Vec3(0,1,0)*(-kickFor(form.twist*Deg,bFreq,bDamp)*a*std::clamp(side,-1.f,1.f));
   bNeckV  += axis*(-kickFor(form.head*Deg,bHeadFreq,bHeadDamp)*a);
   bumps++;
