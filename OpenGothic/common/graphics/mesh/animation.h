@@ -126,7 +126,7 @@ class Animation final {
       bool                                   isDefWindow(uint64_t t) const;
       float                                  totalTime() const;
 
-      bool                                   isAttackAnim() const;
+      bool                                   isAttackAnim() const { return attackAnim>=0 ? attackAnim!=0 : computeAttackAnim(); }
       bool                                   isPrehit(uint64_t sTime, uint64_t now) const;
       void                                   processEvents(uint64_t barrier, uint64_t sTime, uint64_t now, EvCount& ev,
                                                            const LogicEventObserver* observer = nullptr) const;
@@ -150,6 +150,7 @@ class Animation final {
       bool                                   reverse      = false;
       bool                                   ownReload    = false; // the reload from the quiver (BowDraw::QuiverReloadAnim)
       bool                                   standingAnim = false;
+      int8_t                                 attackAnim   = -1;
 
       std::string                            next;
       const Sequence*                        nextPtr = nullptr;
@@ -162,6 +163,7 @@ class Animation final {
         LogicEvent                           logicEvent(LogicEvent::Kind kind, size_t index, uint64_t frame) const;
         static void                          processEvent(const asset::MdsEventTag& e, EvCount& ev, uint64_t time);
         bool                                 extractFrames(uint64_t &frameA, uint64_t &frameB, bool &invert, uint64_t barrier, uint64_t sTime, uint64_t now) const;
+        bool                                 computeAttackAnim() const;
       };
 
 

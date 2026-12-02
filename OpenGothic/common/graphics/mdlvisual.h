@@ -298,7 +298,7 @@ class MdlVisual final {
     const Animation::Sequence*     continueCombo(Npc& npc, AnimationSolver::Anim a, BodyState bs, WeaponState st, WalkBit wlk);
     uint16_t                       comboLength() const;
 
-    Bounds                         bounds() const;
+    const Bounds&                  bounds() const { return cachedBounds; }
 
   private:
     // the bow's morph that holds it drawn as the aim animation does (G2)
@@ -409,7 +409,9 @@ class MdlVisual final {
       }
     bool                          textureOwnerKnown = false, textureOwnerSpatial = false;
     MeshObjects::Mesh              view;
+    Bounds                         cachedBounds;
     bool                           bodyDetached = false;
+    void                           refreshBounds();
 
     MeshAttach                     head;
     ItemAttach                     sword, bow, shield;

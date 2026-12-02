@@ -242,6 +242,7 @@ void Animation::setupIndex() {
                      i.name=="S_FISTWALK" || i.name=="S_MAGWALK" ||
                      i.name=="S_1HWALK"   || i.name=="S_BOWWALK" ||
                      i.name=="S_2HWALK"   || i.name=="S_CBOWWALK";
+    i.attackAnim = i.isAttackAnim() ? 1 : 0;
     }
 
   for(auto& i:sequences) {
@@ -368,9 +369,11 @@ bool Animation::Sequence::isDefWindow(uint64_t t) const {
   return false;
   }
 
-bool Animation::Sequence::isAttackAnim() const {
-  for(auto& e:data->events)
-    if(e.type == asset::MdsEventType::OPTIMAL_FRAME)
+bool Animation::Sequence::computeAttackAnim() const {
+  if(data==nullptr)
+    return false;
+  for(const auto& e:data->events)
+    if(e.type==asset::MdsEventType::OPTIMAL_FRAME)
       return true;
   return false;
   }

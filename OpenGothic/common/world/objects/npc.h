@@ -162,7 +162,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     float      rotationYRad() const;
     float      runAngle() const { return runAng; }
     float      fatness() const { return bdFatness; }
-    Bounds     bounds() const;
+    const Bounds& bounds() const { return visual.bounds(); }
     auto       bBox() const -> const Tempest::Vec3*;
     auto       bBoxCol() const -> const Tempest::Vec3*;
 
@@ -1003,6 +1003,10 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
       bool     started =false;
       uint64_t loopNextTime=0;
       const char* hint="";
+      bool     hintCombat   =false;
+      bool     hintFrozen   =false;
+      bool     hintWhirling =false;
+      void     setHint(const char* h);
       };
 
     struct Perc final {
@@ -1225,6 +1229,15 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     std::atomic<bool>              npcCellChangePending{false};
     bool                           inNpcCellMembers = false;
     bool                           cellDeferred = false;
+    bool                           inSocietyPoseDebts = false;
+    bool                           inNpcCombat = false;
+    bool                           inNpcBodyCandidates = false;
+    bool                           inNpcNearMembers = false;
+    int32_t                        npcCellKeyX = 0, npcCellKeyZ = 0;
+    Tempest::Vec3                  npcCellPosition{};
+    std::optional<NpcSimTier>      npcCellTierOverride;
+    NpcProcessPolicy               npcCellPolicy = NpcProcessPolicy::AiFar2;
+    void*                          npcCellPtr = nullptr;
     Tempest::Vec3                  cellLo{}, cellHi{};
     bool                           animLodTargeted = false;
     uint32_t                       animLodSeed = 0;

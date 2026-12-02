@@ -219,6 +219,8 @@ bool Item::isTorchBurn() const {
 void Item::setPosition(float x, float y, float z) {
   pos={x,y,z};
   updateMatrix();
+  if(isPlacedItem() && !isDynamic())
+    world.invalidatePlacedItemCells();
   }
 
 void Item::setDirection(float, float, float) {
@@ -231,6 +233,8 @@ void Item::setObjMatrix(const Tempest::Matrix4x4 &m) {
   setLocalTransform(m);
   visual.setObjMatrix(m);
   visual.setTextureOwner(pos,true);
+  if(isPlacedItem() && !isDynamic())
+    world.invalidatePlacedItemCells();
   }
 
 void Item::setPhysicsMatrix(const Tempest::Matrix4x4& m) {
@@ -272,8 +276,12 @@ void Item::setPhysicsEnable(World& world) {
   }
 
 void Item::setPhysicsDisable() {
+  if(!isDynamic())
+    return;
   physic = DynamicWorld::Item();
   world.invalidateVobIndex();
+  if(inPlacedDynamic)
+    world.onPlacedItemPhysicsDisabled(*this);
   }
 
 bool Item::wakePhysics() {
@@ -311,6 +319,8 @@ void Item::setPhysicsEnable(const ProtoMesh* mesh) {
   physic = p.addDynamicObj(transform(),b,physicsMaterial(hitem->material),
                            mesh,hitem->visual,Settings::physicsFlags().itemHulls);
   physic.setItem(this);
+  if(isPlacedItem() && isDynamic())
+    world.onPlacedItemPhysicsEnabled(*this);
   }
 
 bool Item::addSpellImpulse(const Vec3& impulseNs, Npc* culprit) {

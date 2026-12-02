@@ -755,10 +755,6 @@ float Npc::rotationYRad() const {
   return angleY*float(M_PI)/180.f;
   }
 
-Bounds Npc::bounds() const {
-  return visual.bounds();
-  }
-
 auto Npc::bBoxCol() const -> const Vec3* {
   if(visual.visualSkeleton()==nullptr)
     return nullptr;
@@ -872,16 +868,26 @@ Npc *Npc::updateNearestEnemy() {
     dist = qDistTo(*ret);
     }
 
-  owner.detectNpcNear([this,&ret,&dist](Npc& n){
-    if(!isEnemy(n) || n.isDown() || &n==this)
-      return;
-
-    float d = qDistTo(n);
-    if(d<dist && canSenseNpc(n,true)!=SensesBit::SENSE_NONE) {
+  const float senseRange   = float(hnpc->senses_range);
+  const float senseRangeSq = senseRange*senseRange;
+  const auto  selfPos      = position();
+  for(Npc* ptr:owner.npcNearList()) {
+    Npc& n = *ptr;
+    if(&n==this)
+      continue;
+    const auto  nPos = n.position();
+    const float dx   = selfPos.x - nPos.x;
+    const float dz   = selfPos.z - nPos.z;
+    if(dx*dx+dz*dz>senseRangeSq)
+      continue;
+    const float d = qDistTo(n);
+    if(d>=dist || n.isDown() || !isEnemy(n))
+      continue;
+    if(canSenseNpc(n,true)!=SensesBit::SENSE_NONE) {
       ret  = &n;
       dist = d;
       }
-    });
+    }
   nearestEnemy = ret;
   return nearestEnemy;
   }
@@ -893,16 +899,24 @@ Npc* Npc::updateNearestBody() {
   Npc*  ret  = nullptr;
   float dist = std::numeric_limits<float>::max();
 
-  owner.detectNpcNear([this,&ret,&dist](Npc& n){
-    if(!n.isDead())
-      return;
-
-    float d = qDistTo(n);
-    if(d<dist && canSenseNpc(n,true)!=SensesBit::SENSE_NONE) {
+  const float senseRange   = float(hnpc->senses_range);
+  const float senseRangeSq = senseRange*senseRange;
+  const auto  selfPos      = position();
+  for(Npc* ptr:owner.npcNearList()) {
+    Npc& n = *ptr;
+    const auto  nPos = n.position();
+    const float dx   = selfPos.x - nPos.x;
+    const float dz   = selfPos.z - nPos.z;
+    if(dx*dx+dz*dz>senseRangeSq)
+      continue;
+    const float d = qDistTo(n);
+    if(d>=dist || !n.isDead())
+      continue;
+    if(canSenseNpc(n,true)!=SensesBit::SENSE_NONE) {
       ret  = &n;
       dist = d;
       }
-    });
+    }
   return ret;
   }
 
@@ -1590,30 +1604,50 @@ bool Npc::hasStateFlag(BodyState flg) const {
   return false;
   }
 
-bool Npc::spellWhirling() const {
-  if(!Settings::physicsFlags().spellPhysics || !aiState.funcIni.isValid() || isDown())
-    return false;
-  constexpr std::string_view whirlwind="ZS_WHIRLWIND";
-  const std::string_view state=aiState.hint;
-  if(state.size()!=whirlwind.size())
-    return false;
-  for(size_t i=0;i<whirlwind.size();++i)
-    if(std::toupper(static_cast<unsigned char>(state[i]))!=whirlwind[i])
+void Npc::AiState::setHint(const char* h) {
+  hint = h!=nullptr ? h : "";
+  const std::string_view state = hint;
+  hintCombat   = false;
+  hintFrozen   = false;
+  hintWhirling = false;
+  if(state.size()>=7 && state[0]=='Z' && state[1]=='S' && state[2]=='_') {
+    switch(state[3]) {
+      case 'A':
+        hintCombat = (state=="ZS_ATTACK");
+        break;
+      case 'F':
+        hintCombat = (state=="ZS_FLEE" || state=="ZS_FLEETOWP");
+        break;
+      case 'M':
+        if(!(state.size()>=7 && state[4]=='M' && state[5]=='_' && state[6]=='R'))
+          hintCombat = (state=="ZS_MM_ATTACK" || state=="ZS_MAGICFLEE" || state=="ZS_MM_FLEE" ||
+                        state=="ZS_MM_THREATENENEMY" || state=="ZS_MM_EATBODY");
+        break;
+      case 'W':
+        hintCombat = (state=="ZS_WATCHFIGHT");
+        break;
+      default:
+        break;
+      }
+    }
+  auto eqUpper = [](std::string_view s, std::string_view ref) {
+    if(s.size()!=ref.size())
       return false;
-  return true;
+    for(size_t i=0; i<ref.size(); ++i)
+      if(std::toupper(static_cast<unsigned char>(s[i]))!=ref[i])
+        return false;
+    return true;
+    };
+  hintFrozen   = eqUpper(state,"ZS_MAGICFREEZE");
+  hintWhirling = eqUpper(state,"ZS_WHIRLWIND");
+  }
+
+bool Npc::spellWhirling() const {
+  return aiState.hintWhirling && Settings::physicsFlags().spellPhysics && aiState.funcIni.isValid() && !isDown();
   }
 
 bool Npc::spellFrozen() const {
-  if(!Settings::physicsFlags().spellPhysics || !aiState.funcIni.isValid() || isDown())
-    return false;
-  constexpr std::string_view frozen="ZS_MAGICFREEZE";
-  const std::string_view state=aiState.hint;
-  if(state.size()!=frozen.size())
-    return false;
-  for(size_t i=0; i<frozen.size(); ++i)
-    if(std::toupper(static_cast<unsigned char>(state[i]))!=frozen[i])
-      return false;
-  return true;
+  return aiState.hintFrozen && Settings::physicsFlags().spellPhysics && aiState.funcIni.isValid() && !isDown();
   }
 
 Vec3 Npc::mapWeaponBone() const {

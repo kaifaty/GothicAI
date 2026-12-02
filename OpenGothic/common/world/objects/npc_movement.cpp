@@ -57,28 +57,9 @@ bool Npc::nativeCombatMovement() const {
   }
 
 bool Npc::hasNativeCombatActivity() const {
-  if(currentTarget!=nullptr || go2.nativeCombatTarget!=nullptr ||
-     fghAlgo.hasInstructions() || go2.flag==GT_Flee || go2.flag==GT_Enemy || go2.flag==GT_EnemyG ||
-     meleeKnockdown || isMeleeStunned() || visual.pose().isAttackAnim())
-    return true;
-  const std::string_view state=aiState.hint;
-  if(state.size()<7 || state[0]!='Z' || state[1]!='S' || state[2]!='_')
-    return false;
-  switch(state[3]) {
-    case 'A':
-      return state=="ZS_ATTACK";
-    case 'F':
-      return state=="ZS_FLEE" || state=="ZS_FLEETOWP";
-    case 'M':
-      if(state.size()>=7 && state[4]=='M' && state[5]=='_' && state[6]=='R')
-        return false;
-      return state=="ZS_MM_ATTACK" || state=="ZS_MAGICFLEE" || state=="ZS_MM_FLEE" ||
-             state=="ZS_MM_THREATENENEMY" || state=="ZS_MM_EATBODY";
-    case 'W':
-      return state=="ZS_WATCHFIGHT";
-    default:
-      return false;
-    }
+  return aiState.hintCombat || currentTarget!=nullptr || go2.nativeCombatTarget!=nullptr ||
+         fghAlgo.hasInstructions() || go2.flag==GT_Flee || go2.flag==GT_Enemy || go2.flag==GT_EnemyG ||
+         meleeKnockdown || isMeleeStunned() || visual.pose().isAttackAnim();
   }
 
 bool Npc::canDeferIdleMonsterTick() const {
@@ -100,7 +81,7 @@ bool Npc::canDeferIdleMonsterBody() const {
   }
 
 auto Npc::simplifiedBodyState() const -> std::optional<BodyState> {
-  if(!usesSimplifiedMovement() || !simpleMovement.body || nativeBodyAction())
+  if(!simpleMovement.body || !usesSimplifiedMovement() || nativeBodyAction())
     return std::nullopt;
   const auto& pose=visual.pose();
   if(pose.logicalLayerCount()==0)
