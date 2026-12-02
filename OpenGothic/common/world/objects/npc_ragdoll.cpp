@@ -166,7 +166,11 @@ bool Npc::recoverRagdoll(bool force) {
     return false;
   checkRagdollQuestHazard();
   bool returnToAnchor = needsRagdollQuestReturn();
-  if(!force && !returnToAnchor && !ragdoll->isSleeping() && (owner.tickCount()-ragdollStartTick<500 || !ragdoll->settled()))
+  const bool inPreGetup = ragdoll->preGetupActive();
+  if(!force && !returnToAnchor && inPreGetup && !ragdoll->preGetupReady())
+    return false;
+  if(!force && !returnToAnchor && !inPreGetup &&
+     !ragdoll->isSleeping() && (owner.tickCount()-ragdollStartTick<500 || !ragdoll->settled()))
     return false;
 
   const bool onBack = ragdoll->onBack();
@@ -189,8 +193,34 @@ bool Npc::recoverRagdoll(bool force) {
     ++ragdollQuestReturns;
     }
 
-  // Rebase the animated frame while the physical overlay still holds the shown pose.
+  // Sample frame 0 of the get-up clip once (used for both Stage 5 Pre-Getup motor tuck and yaw alignment).
   const char* wounded = onBack ? "S_WOUNDEDB" : "S_WOUNDED";
+  Pose sampled;
+  const Animation::Sequence* woundedSeq = nullptr;
+  bool sampledOk = false;
+  if(!returnToAnchor) {
+    if(const auto* sk = visual.visualSkeleton()) {
+      if(const auto* seq = sk->sequence(wounded); seq!=nullptr && seq->data!=nullptr) {
+        sampled.setSkeleton(sk);
+        AnimationSolver solver;
+        solver.setSkeleton(sk);
+        if(sampled.startAnim(solver,seq,0,BS_NONE,Pose::Force,0)) {
+          sampled.update(0,0);
+          woundedSeq = seq;
+          sampledOk  = true;
+          }
+        }
+      }
+    }
+
+  // Stage 5 Pre-Getup: softly drive sprawled limbs toward frame 0 of S_WOUNDED / S_WOUNDEDB
+  // (6 Hz, zeta = 1.0, 0.18 s) before releasing the ragdoll into the animated get-up crossfade.
+  if(!force && !returnToAnchor && !inPreGetup && Ragdoll::activeRagdollV2() && sampledOk) {
+    if(ragdoll->startPreGetup(sampled.transform(),sampled.boneCount(),0.18f))
+      return false;
+    }
+
+  // Rebase the animated frame while the physical overlay still holds the shown pose.
   if(returnToAnchor) {
     angle = ragdollQuestReturn.angle;
     } else {
@@ -199,28 +229,22 @@ bool Npc::recoverRagdoll(bool force) {
       // Align the get-up clip's lying pelvis->chest axis with the physical body's real
       // horizontal orientation on the ground so the character never twists through the floor.
       Vec3 clipAxisXZ(0.f,0.f,onBack ? -1.f : 1.f);
-      if(const auto* sk = visual.visualSkeleton()) {
-        if(const auto* seq = sk->sequence(wounded); seq!=nullptr && seq->data!=nullptr) {
+      if(sampledOk && woundedSeq!=nullptr) {
+        if(const auto* sk = visual.visualSkeleton()) {
           const size_t pelvisBone = sk->findRole(BoneRole::Pelvis);
           size_t upperBone = sk->findRole(BoneRole::Chest);
           if(upperBone==SkeletonProfile::Invalid) upperBone = sk->findRole(BoneRole::Spine1);
           if(upperBone==SkeletonProfile::Invalid) upperBone = sk->findRole(BoneRole::Spine);
           if(upperBone==SkeletonProfile::Invalid) upperBone = sk->findRole(BoneRole::Head);
           if(pelvisBone<sk->nodes.size() && upperBone<sk->nodes.size()) {
-            Pose sampled;
-            sampled.setSkeleton(sk);
-            AnimationSolver solver;
-            solver.setSkeleton(sk);
-            if(sampled.startAnim(solver,seq,0,BS_NONE,Pose::Force,0)) {
-              Matrix4x4 pMat, uMat;
-              if(sampled.animRelative(seq->name,0.f,size_t(-1),pelvisBone,pMat) &&
-                 sampled.animRelative(seq->name,0.f,size_t(-1),upperBone,uMat)) {
-                const float cx = uMat.at(3,0)-pMat.at(3,0);
-                const float cz = uMat.at(3,2)-pMat.at(3,2);
-                const float clen = std::hypot(cx,cz);
-                if(clen>5.f)
-                  clipAxisXZ = Vec3(cx/clen,0.f,cz/clen);
-                }
+            Matrix4x4 pMat, uMat;
+            if(sampled.animRelative(woundedSeq->name,0.f,size_t(-1),pelvisBone,pMat) &&
+               sampled.animRelative(woundedSeq->name,0.f,size_t(-1),upperBone,uMat)) {
+              const float cx = uMat.at(3,0)-pMat.at(3,0);
+              const float cz = uMat.at(3,2)-pMat.at(3,2);
+              const float clen = std::hypot(cx,cz);
+              if(clen>5.f)
+                clipAxisXZ = Vec3(cx/clen,0.f,cz/clen);
               }
             }
           }

@@ -4,6 +4,7 @@
 #include "physics/collisionworld.h"
 #include "physics/dynamicworld.h"
 #include "physics/ragdoll.h"
+#include "physics/ragdoll_rig.h"
 #include "graphics/mesh/animmath.h"
 #include "graphics/mesh/hitzones.h"
 #include "graphics/mesh/skeleton.h"
@@ -742,6 +743,10 @@ void testAuthoredPoses() {
 }
 
 void testFallBrace() {
+  // Explicitly exercises the OPENGOTHIC_ACTIVE_RAGDOLL_V2=0 clip-brace fallback (and its bit-exact v1 digests).
+  const bool prevV2 = RagdollRig::activeRagdollV2();
+  RagdollRig::setActiveRagdollV2(false);
+  struct Guard { bool prev; ~Guard() { RagdollRig::setActiveRagdollV2(prev); } } guard{prevV2};
   testSelection();
   testReachWithoutGravity();
   testForwardFall();

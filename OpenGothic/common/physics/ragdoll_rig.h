@@ -17,8 +17,8 @@ class Skeleton;
 
 namespace RagdollRig {
 
-// Runtime switch for Active Ragdoll v2 (Stages 1-4). Reads OPENGOTHIC_ACTIVE_RAGDOLL_V2
-// lazily on first access; tests may override it via setActiveRagdollV2().
+// Runtime switch for Active Ragdoll v2 (enabled by default from Stage 5; set
+// OPENGOTHIC_ACTIVE_RAGDOLL_V2=0 to fall back to v1). Tests may override via setActiveRagdollV2().
 bool activeRagdollV2();
 void setActiveRagdollV2(bool enabled);
 

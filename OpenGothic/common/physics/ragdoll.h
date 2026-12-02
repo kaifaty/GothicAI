@@ -172,6 +172,12 @@ class Ragdoll final {
       };
     FallProbe fallProbe() const;
     JointLimitProbe jointLimitProbe() const;
+    // Stage 5 Pre-Getup: drives soft critically damped motors (6 Hz, zeta = 1.0) toward frame 0 of
+    // the get-up clip for ~0.18 s before releasing the ragdoll into the animated get-up blend.
+    bool startPreGetup(const Tempest::Matrix4x4* modelPose, size_t numBones, float durationSeconds = 0.18f);
+    bool preGetupActive() const;
+    bool preGetupReady() const;
+    void cancelPreGetup();
     void endBrace();
     std::vector<RagdollBrace::MotorProbe> motorProbes() const;
     State state() const;

@@ -1023,6 +1023,44 @@ struct Ragdoll::Impl final {
       }
     }
 
+  void stepPreGetup(float deltaSeconds) {
+    if(preGetupAge<0.f || preGetupTargets.size()!=rig->parts.size()) return;
+    preGetupAge+=deltaSeconds;
+    const float u=std::clamp(preGetupAge/0.06f,0.f,1.f);
+    const float ramp=u*u*(3.f-2.f*u);
+    const auto* settings=native->GetRagdollSettings();
+    const float objTorqueScale=torqueScaleByObject();
+    for(size_t i=1;i<rig->parts.size();++i) {
+      const int index=settings->GetConstraintIndexForBodyIndex(int(i));
+      if(index<0 || rig->parts[i].parent<0) continue;
+      auto* joint=static_cast<JPH::SwingTwistConstraint*>(native->GetConstraint(index));
+      const float partMass=settings->mParts[i].mMassPropertiesOverride.mMass;
+      const float baseTorque=rig->v2 ? rig->parts[i].nominalTorque*objTorqueScale : partMass*8.f;
+      const float torque=1.2f*baseTorque*ramp;
+      joint->SetTargetOrientationBS(preGetupTargets[i]);
+      for(auto* motor:{&joint->GetSwingMotorSettings(),&joint->GetTwistMotorSettings()}) {
+        motor->mSpringSettings=JPH::SpringSettings(JPH::ESpringMode::FrequencyAndDamping,6.f,1.f);
+        motor->SetTorqueLimit(torque);
+        }
+      joint->SetSwingMotorState(JPH::EMotorState::Position);
+      joint->SetTwistMotorState(JPH::EMotorState::Position);
+      }
+    }
+
+  void clearPreGetup() {
+    if(preGetupAge<0.f) return;
+    preGetupAge=-1.f;
+    preGetupTargets.clear();
+    const auto* settings=native->GetRagdollSettings();
+    for(size_t i=1;i<rig->parts.size();++i) {
+      const int index=settings->GetConstraintIndexForBodyIndex(int(i));
+      if(index<0) continue;
+      auto* joint=static_cast<JPH::SwingTwistConstraint*>(native->GetConstraint(index));
+      joint->SetSwingMotorState(JPH::EMotorState::Off);
+      joint->SetTwistMotorState(JPH::EMotorState::Off);
+      }
+    }
+
   static std::mutex& cacheMutex() { static std::mutex value; return value; }
   CollisionWorld* world=nullptr;
   std::shared_ptr<Schema> rig;
@@ -1069,6 +1107,9 @@ struct Ragdoll::Impl final {
   std::vector<JPH::Quat> fadeTargets;
   std::unique_ptr<RagdollBrace::Rig> brace;
   std::unique_ptr<RagdollFall> fall;
+  std::optional<RagdollBrace::Report> preservedBraceReport;
+  std::vector<JPH::Quat> preGetupTargets;
+  float preGetupAge=-1.f, preGetupDuration=0.18f;
   RagdollLivePd livePd;
   std::vector<JPH::Mat44> targets, scratch;
   std::vector<bool> dirty;
@@ -1694,6 +1735,10 @@ void Ragdoll::prepareKinematicStep(float deltaSeconds, float targetFraction) {
     impl->hits.clear();
     }
   if(!impl->kinematic) {
+    if(impl->preGetupAge>=0.f) {
+      impl->stepPreGetup(deltaSeconds);
+      return;
+      }
     if(impl->fall) impl->fall->update(deltaSeconds,*impl->world,*this,*impl->native,impl->world->physicsSystem().GetBodyInterface());
     else if(impl->brace) impl->brace->advance(deltaSeconds);
     impl->stepFade(deltaSeconds);
@@ -1928,6 +1973,7 @@ void Ragdoll::setAllowSleeping(bool allow) {
 
 void Ragdoll::addImpulse(const Tempest::Vec3& impulse, Npc* culprit) {
   if(!valid() || impl->kinematic || !finite(impulse)) return;
+  impl->clearPreGetup();
   setNoiseCulprit(culprit);
   impl->impactCulprit=culprit!=nullptr ? impl->host->npcHandle(*culprit) : std::weak_ptr<void>();
   auto& interface=impl->world->physicsSystem().GetBodyInterface();
@@ -1940,6 +1986,7 @@ void Ragdoll::addImpulse(const Tempest::Vec3& impulse, Npc* culprit) {
 
 void Ragdoll::knockOff(const Tempest::Vec3& direction, float impulseNs, Npc* culprit) {
   if(!valid() || impl->kinematic || !finite(direction) || !std::isfinite(impulseNs)) return;
+  impl->clearPreGetup();
   Tempest::Vec3 d(direction.x,0.f,direction.z);
   if(d.length()<1e-3f) return;
   d=Tempest::Vec3::normalize(d);
@@ -2014,6 +2061,7 @@ bool Ragdoll::braceProcedural(RagdollBrace::Kind kind) {
 bool Ragdoll::braceReport(RagdollBrace::Report& report) const {
   if(impl->fall) { report=impl->fall->report(); return true; }
   if(impl->brace) { report=impl->brace->report(); return true; }
+  if(impl->preservedBraceReport) { report=*impl->preservedBraceReport; return true; }
   return false;
   }
 
@@ -2067,10 +2115,47 @@ Ragdoll::JointLimitProbe Ragdoll::jointLimitProbe() const {
   return out;
   }
 
+bool Ragdoll::startPreGetup(const Tempest::Matrix4x4* modelPose, size_t numBones, float durationSeconds) {
+  if(!valid() || impl->kinematic || modelPose==nullptr || numBones!=boneCount() || impl->rig->parts.size()<2)
+    return false;
+  std::vector<JPH::Quat> pose;
+  pose.reserve(impl->rig->boneIndices.size());
+  for(size_t bone:impl->rig->boneIndices) {
+    JPH::Mat44 frame;
+    if(!posedFrame(impl->initialObject*modelPose[bone],impl->object,frame))
+      return false;
+    pose.push_back(frame.GetQuaternion().Normalized());
+    }
+  impl->preGetupTargets.assign(impl->rig->parts.size(),JPH::Quat::sIdentity());
+  for(size_t i=1;i<impl->rig->parts.size();++i) {
+    const int p=impl->rig->parts[i].parent;
+    if(p>=0 && size_t(p)<pose.size())
+      impl->preGetupTargets[i]=(pose[size_t(p)].Conjugated()*pose[i]).Normalized();
+    }
+  if(impl->fall) impl->preservedBraceReport=impl->fall->report();
+  else if(impl->brace) impl->preservedBraceReport=impl->brace->report();
+  if((impl->brace || impl->fall) && impl->world!=nullptr)
+    impl->world->trackBraceContacts(impl->group,nullptr);
+  impl->brace.reset();
+  impl->fall.reset();
+  impl->fadeAge=-1.f;
+  impl->fadeTargets.clear();
+  impl->preGetupAge=0.f;
+  impl->preGetupDuration=std::clamp(durationSeconds,0.05f,0.5f);
+  impl->native->Activate();
+  impl->stepPreGetup(0.f);
+  return true;
+  }
+
+bool Ragdoll::preGetupActive() const { return valid() && impl->preGetupAge>=0.f; }
+bool Ragdoll::preGetupReady()  const { return valid() && impl->preGetupAge>=impl->preGetupDuration; }
+void Ragdoll::cancelPreGetup()       { if(valid()) impl->clearPreGetup(); }
+
 void Ragdoll::endBrace() {
   const bool hadFall=bool(impl->fall);
   if((impl->brace || hadFall) && impl->world!=nullptr) impl->world->trackBraceContacts(impl->group,nullptr);
-  impl->brace.reset(); impl->fall.reset();
+  impl->brace.reset(); impl->fall.reset(); impl->preservedBraceReport.reset();
+  impl->clearPreGetup();
   if(hadFall && valid() && !impl->kinematic && impl->rig->v2) { impl->knockedOff=false; impl->startFade(impl->world->physicsSystem()); }
   }
 

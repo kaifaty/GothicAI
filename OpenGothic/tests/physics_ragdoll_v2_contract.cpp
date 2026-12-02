@@ -1681,10 +1681,76 @@ void testNoBrokenJointsDuringHardFallsAndDrops() {
     }
   }
 
+void testStage5DefaultV2EnabledAndPreGetupTransition() {
+  // Stage 5: Active Ragdoll v2 is enabled by default (when OPENGOTHIC_ACTIVE_RAGDOLL_V2 != "0").
+  const char* env = std::getenv("OPENGOTHIC_ACTIVE_RAGDOLL_V2");
+  if(env == nullptr || env[0] == 0 || std::string_view(env) != "0")
+    require(Ragdoll::activeRagdollV2(), "Active Ragdoll v2 must be enabled by default in Stage 5");
+
+  V2Guard v2(true);
+  Skeleton sk(asset::fromZenKit(fullGothicHumanHierarchy()), nullptr, "HUMANS.MDS");
+  HitZones zones;
+  zones.setSkeleton(&sk);
+  CollisionWorld world;
+  auto floor = addFlatFloor(world);
+
+  const auto obj  = at(0, 8, 0);
+  const auto pose = makeWorldPose(sk, obj);
+  auto rig = world.createRagdoll(sk, zones, pose.data(), pose.size(), obj);
+  require(rig && rig->valid(), "pre-getup ragdoll must build");
+  rig->knockOff({0.f, 0.f, -1.f}, 60.f);
+  require(rig->braceProcedural(RagdollBrace::Kind::Back), "pre-getup procedural brace must attach");
+
+  // Let the body fall and settle on the floor.
+  for(int step = 0; step < 90; ++step)
+    world.tick(17);
+
+  // Measure limb pose before Pre-Getup, then start Pre-Getup toward the canonical bind/model pose.
+  std::vector<Tempest::Matrix4x4> beforePose(sk.nodes.size(), Tempest::Matrix4x4::mkIdentity());
+  require(rig->getPose(beforePose) && poseIsFinite(beforePose), "settled pre-getup pose must be finite");
+
+  require(!rig->preGetupActive() && !rig->preGetupReady(), "pre-getup must start inactive");
+  require(rig->startPreGetup(sk.tr.data(), sk.tr.size(), 0.18f), "startPreGetup must succeed");
+  require(rig->preGetupActive() && !rig->preGetupReady(), "pre-getup must be active and not immediately ready");
+
+  // Brace report must remain preserved across Pre-Getup handoff.
+  RagdollBrace::Report rep;
+  require(rig->braceReport(rep) && rep.kind == RagdollBrace::Kind::Back,
+          "braceReport must be preserved during Pre-Getup");
+
+  // Advance 0.20 s (12 ticks @ 17 ms) and confirm readiness + finite bounded joints.
+  float maxJointErr = 0.f;
+  for(int step = 0; step < 12; ++step) {
+    world.tick(17);
+    maxJointErr = std::max(maxJointErr, rig->jointLimitProbe().maxViolationDeg);
+    }
+  require(rig->preGetupReady(), "pre-getup must report ready after 0.18 s");
+  std::vector<Tempest::Matrix4x4> afterPose(sk.nodes.size(), Tempest::Matrix4x4::mkIdentity());
+  require(rig->getPose(afterPose) && poseIsFinite(afterPose), "post-pre-getup pose must stay finite");
+
+  // Verify the physical tuck actually moved limbs cleanly while keeping joints intact.
+  float maxMoveCm = 0.f;
+  for(size_t b = 0; b < sk.nodes.size(); ++b) {
+    const float dx = afterPose[b].at(3, 0) - beforePose[b].at(3, 0);
+    const float dy = afterPose[b].at(3, 1) - beforePose[b].at(3, 1);
+    const float dz = afterPose[b].at(3, 2) - beforePose[b].at(3, 2);
+    maxMoveCm = std::max(maxMoveCm, std::sqrt(dx * dx + dy * dy + dz * dz));
+    }
+  std::printf("[v2-stage5] Pre-Getup 0.18s: ready=%d maxLimbTuck=%.1f cm maxJointErr=%.2f deg\n",
+              int(rig->preGetupReady()), double(maxMoveCm), double(maxJointErr));
+  require(maxMoveCm > 1.0f,  "Pre-Getup motors must physically tuck limbs toward the get-up clip");
+  require(maxJointErr < 6.0f, "Pre-Getup must keep all joints strictly within anatomical limits");
+
+  // An interrupting hit must cleanly cancel Pre-Getup.
+  rig->addImpulse({0.f, 0.f, 25.f});
+  require(!rig->preGetupActive(), "addImpulse must cancel active Pre-Getup");
+  }
+
 } // namespace
 
 int main() {
   try {
+    testStage5DefaultV2EnabledAndPreGetupTransition();
     testV2HumanoidMergedRigAndMassRatios();
     testV2PreCreatedJointsNoRecreation();
     testNonBip01HumanoidRig(mixamoHumanHierarchy(), "MIXAMO_HUMANOID.GLB");
