@@ -174,6 +174,26 @@ void Renderer::drawSkinSss(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const 
   cmd.draw(nullptr, 0, 3);
   }
 
+void Renderer::drawHairOit(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview, uint8_t fId) {
+  const Size sz = sceneLinear.size();
+  if(sz.w <= 0 || sz.h <= 0 || !wview.hasOitHair())
+    return;
+
+  auto& accum = usesAttachment(hairOit.accum, TextureFormat::RGBA16F, sz);
+  auto& tau   = usesAttachment(hairOit.tau,   TextureFormat::RG16F,   sz);
+
+  // Pass 0: Forward Log-Transmittance WBOIT accumulation (hardware depth test vs head/world, zero discard stipple).
+  cmd.setDebugMarker("HairOIT-Accum");
+  cmd.setFramebuffer({{accum, Vec4(0.f), Tempest::Preserve}, {tau, Vec4(0.f), Tempest::Preserve}},
+                     {zbuffer, Tempest::Readonly});
+  wview.drawHairOit(cmd, fId, sky.irradianceLut, sky.viewLut, sky.sampler);
+
+  // Pass 1: Fullscreen premultiplied composite (exact T = exp(-sum(tau)) = prod(1 - alpha_i)) over sceneLinear.
+  cmd.setDebugMarker("HairOIT-Resolve");
+  cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}});
+  HairRenderer::drawOitResolve(cmd, accum, tau);
+  }
+
 void Renderer::drawDof(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview,
                        const Tempest::Texture2d& srcHdr, float rcasSharpness) {
   const Size fullSz = srcHdr.size();

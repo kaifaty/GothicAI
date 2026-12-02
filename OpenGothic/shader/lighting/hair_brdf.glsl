@@ -67,7 +67,7 @@ vec3 hairBrdf(vec3 albedo, vec3 strand, vec3 view, vec3 light, float strandId, f
     const float mp = hairLobe(r2*sqrt(2.0)*max(cosHalfPhi, 1e-3), sinThetaL + sinThetaV - sh);
     const float np = 0.25*cosHalfPhi;
     const float fp = hairFresnel(sqrt(clamp(0.5 + 0.5*voL, 0.0, 1.0)));
-    s += vec3(mp*np*fp * mix(1.0, backlit, clamp(-voL, 0.0, 1.0)) * mix(1.0, 1.35, wetH) * rOcc);
+    s += vec3(mp*np*fp * mix(1.0, backlit, clamp(-voL, 0.0, 1.0)) * mix(1.18, 1.45, wetH) * rOcc);
   }
   { // TT
     const float mp = hairLobe(r2*0.5, sinThetaL + sinThetaV - shift);

@@ -34,12 +34,13 @@ def opt(name, default=None):
 HAIR, BEARD = opt('--hair'), opt('--beard'); KEEP = int(opt('--strands', 40000)); SEED = int(opt('--seed', 1))
 MATERIAL = opt('--material', 'OWN_HERO_HEAD_STRANDS.TGA'); RAMP = opt('--ramp')
 CAP_PATH = opt('--cap', ''); HEAD_GLB = opt('--head', ''); GUIDES = int(opt('--guides', 0))
-TIP_STIFF = float(opt('--tip-stiffness', 0.08)); FORMAT_V2 = '--v2' in a
+TIP_STIFF = float(opt('--tip-stiffness', 0.08)); PALETTE = opt('--palette', 'legacy')
+MAX_WIDE = float(opt('--max-wide', 3.0)); FORMAT_V2 = '--v2' in a
 if FORMAT_V2: a.remove('--v2')
 FRAME, UV, GR, OUT = a[:4]; rng = np.random.default_rng(SEED)
 FR = json.load(open(FRAME)); M = np.array(FR['matrix']); A, b = M[:, :3], M[:, 3]; SCALE = abs(np.linalg.det(A))**(1/3)   # cm in a metre of the head
 CUT = np.array(FR.get('cut', [0, 0, 1, -1e9]))                               # the head ends at this plane: no skin under it, so no hair
-VOX, EXT = 0.0025, 0.4                    # the grid; how much of a hair's width stops light (a hair lets a part through)
+VOX, EXT = 0.0025, (0.30 if PALETTE == 'ash-brown' else 0.4)  # the grid; extinction (natural 54k volume keeps fuller vis gradient)
 
 
 def resample(p, k):
@@ -51,22 +52,36 @@ def resample(p, k):
     return p[ar, idx]*(1-f)+p[ar, idx+1]*f
 
 
+def resample_attr(p, attr, k):
+    """Scalar attribute (n, K) resampled at k points even along strand length."""
+    seg = np.linalg.norm(np.diff(p, axis=1), axis=2); s = np.concatenate([np.zeros((len(p), 1)), np.cumsum(seg, 1)], 1)
+    t = np.linspace(0, 1, k)[None]*s[:, -1:]
+    idx = np.clip((s[:, None, :] <= t[:, :, None]).sum(2)-1, 0, p.shape[1]-2); ar = np.arange(len(p))[:, None]
+    f = (t-s[ar, idx])/np.maximum(s[ar, idx+1]-s[ar, idx], 1e-12)
+    return (attr[ar, idx]*(1-f)+attr[ar, idx+1]*f).astype(np.float32)
+
+
 # ---- the strands of the game: groups of (points, strands)
-groups = []; dense = []                   # dense: every hair as it is, for the density
+groups = []; group_stiff = []; dense = [] # dense: every hair as it is, for the density
 rooted = lambda p: (p[:, 0] @ CUT[:3]-CUT[3])/np.linalg.norm(CUT[:3]) > 0.002   # the root stands on skin the head keeps
 G = np.load(HAIR); pts, rad, tint, kind = G['pts'].astype(np.float64), G['rad'], G['tint'], G['kind']
+stiff_src = G['stiff'].astype(np.float32) if 'stiff' in G else None
 ok = rooted(pts); pts, rad, tint, kind = pts[ok], rad[ok], tint[ok], kind[ok]; cut_off = int((~ok).sum())
+if stiff_src is not None:
+    stiff_src = stiff_src[ok]
 dense.append((pts, rad))
-long_ = np.nonzero(kind < 2)[0]; rng.shuffle(long_); keep = long_[:KEEP]; wide = min(len(long_)/max(len(keep), 1), 3.0)
+long_ = np.nonzero(kind < 2)[0]; rng.shuffle(long_); keep = long_[:KEEP]; wide = min(len(long_)/max(len(keep), 1), MAX_WIDE)
 short = np.nonzero(kind == 2)[0]; rng.shuffle(short); short = short[:max(int(len(short)*len(keep)/len(long_)), 1)]
 groups.append((resample(pts[keep], 16), rad[keep]*wide, tint[keep]))
+group_stiff.append(resample_attr(pts[keep], stiff_src[keep], 16) if stiff_src is not None else None)
 groups.append((resample(pts[short], 6), rad[short]*wide, tint[short]))
+group_stiff.append(None)
 if BEARD:
     Bd = np.load(BEARD); bp, br, bt, bk = Bd['pts'].astype(np.float64), Bd['rad'], Bd['tint'], Bd['kind']
     ok = rooted(bp); bp, br, bt, bk = bp[ok], br[ok], bt[ok], bk[ok]; cut_off += int((~ok).sum())
     dense.append((bp, br))
     for sel, k in ((bk != 5, 8), (bk == 5, 3)):
-        i = np.nonzero(sel)[0]; rng.shuffle(i); groups.append((resample(bp[i], k), br[i], bt[i]))
+        i = np.nonzero(sel)[0]; rng.shuffle(i); groups.append((resample(bp[i], k), br[i], bt[i])); group_stiff.append(None)
 
 # ---- the density of hair and the head in a grid (metres, the human's frame)
 allp = np.concatenate([p.reshape(-1, 3) for p, _ in dense]); lo = allp.min(0)-0.03; hi = allp.max(0)+0.03
@@ -264,7 +279,7 @@ def _bind_skin_group(roots_cm, head_verts, head_tris, tri_tree, active_tris, act
     return out_ti, out_bu, out_bv, bound
 
 
-def _build_guides_group(eng_str, num_guides, tip_stiff, group_idx, guide_descs, guide_pts):
+def _build_guides_group(eng_str, num_guides, tip_stiff, group_idx, guide_descs, guide_pts, per_pt_stiff=None):
     """Select well-spread guide strands via farthest-point root sampling and bind all render strands."""
     n, k = eng_str.shape[:2]; kg = min(k, 16)
     ng = min(n, num_guides, 4096 - len(guide_descs))
@@ -281,13 +296,15 @@ def _build_guides_group(eng_str, num_guides, tip_stiff, group_idx, guide_descs, 
     g_roots = roots[picked]
     pt_idx = np.clip(np.round(np.linspace(0, k - 1, kg)).astype(int), 0, k - 1)
     t_vals = np.linspace(0.0, 1.0, kg)
-    stiff = np.where(np.arange(kg) == 0, 1.0, tip_stiff + (1.0 - tip_stiff) * (1.0 - t_vals) ** 2.5).astype(np.float32)
+    default_stiff = np.where(np.arange(kg) == 0, 1.0, tip_stiff + (1.0 - tip_stiff) * (1.0 - t_vals) ** 2.5).astype(np.float32)
     for gi_loc, src_s in enumerate(picked):
         first_pt = len(guide_pts)
         guide_descs.append(struct.pack('<IHHff', first_pt, kg, group_idx, 1.0, 1.0))
         pts_g = eng_str[src_s, pt_idx, :].astype(np.float32)
+        stiff_g = per_pt_stiff[src_s, pt_idx] if per_pt_stiff is not None else default_stiff
         for j in range(kg):
-            guide_pts.append((float(pts_g[j, 0]), float(pts_g[j, 1]), float(pts_g[j, 2]), float(stiff[j])))
+            s_val = 1.0 if j == 0 else float(np.clip(stiff_g[j], 0.02, 1.0))
+            guide_pts.append((float(pts_g[j, 0]), float(pts_g[j, 1]), float(pts_g[j, 2]), s_val))
     gtree = cKDTree(g_roots)
     k_q = min(2, ng)
     dists, idxs = gtree.query(roots, k=k_q, workers=-1)
@@ -360,7 +377,8 @@ if FORMAT_V2:
                 meta_rec['g0'] = ti; meta_rec['g1'] = 0xFFFF
                 meta_rec['gw'] = bu; meta_rec['bv'] = bv
         elif GUIDES > 0 and kind == 1:
-            res = _build_guides_group(eng_str, GUIDES, TIP_STIFF, gi, guide_descs, guide_pts)
+            res = _build_guides_group(eng_str, GUIDES, TIP_STIFF, gi, guide_descs, guide_pts,
+                                      per_pt_stiff=group_stiff[gi])
             if res is not None:
                 g0, g1, gw, cr, ng = res
                 attach = 2; bound = ng
@@ -404,6 +422,11 @@ else:
 # here they are the colour the hair is seen in. --ramp: concept_colours.py's strip of the concept's own hair instead
 if RAMP:
     ramp = np.asarray(Image.open(RAMP).convert('RGB').resize((256, 1), Image.BILINEAR))[0].astype(np.float64)
+elif PALETTE == 'ash-brown':
+    # Variant A photographic cool-neutral ash-brown / dirty-blonde palette calibrated for outdoor daylight
+    stops = [(0.0, (18, 14, 11)), (0.18, (34, 27, 21)), (0.50, (60, 49, 39)),
+             (0.80, (92, 78, 63)), (0.96, (118, 102, 84)), (1.0, (130, 112, 92))]
+    x = np.linspace(0, 1, 256); ramp = np.stack([np.interp(x, [s[0] for s in stops], [s[1][c] for s in stops]) for c in range(3)], 1)
 else:
     stops = [(0.0, (30, 21, 14)), (0.10, (30, 21, 14)), (0.55, (84, 56, 34)), (0.95, (175, 125, 70)), (1.0, (175, 125, 70))]
     x = np.linspace(0, 1, 256); ramp = np.stack([np.interp(x, [s[0] for s in stops], [s[1][c] for s in stops]) for c in range(3)], 1)

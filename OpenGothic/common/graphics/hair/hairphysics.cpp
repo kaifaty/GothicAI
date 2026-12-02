@@ -222,14 +222,16 @@ uint32_t HairPhysics::buildCapsules(const SkeletonProfile&                      
     return true;
     };
 
-  // 1. Skull sphere (always present, protects face/cranium).
-  pushCap(headBboxCenter, headBboxCenter, 9.5f);
-
   Tempest::Vec3 pHead(0.f), pNeck(0.f), pUpperChest(0.f), pSpine(0.f);
   const bool hasHead  = rolePos(BoneRole::Head, pHead);
   const bool hasNeck  = rolePos(BoneRole::Neck, pNeck);
   const bool hasChest = rolePos(BoneRole::UpperChest, pUpperChest) || rolePos(BoneRole::Chest, pUpperChest);
   const bool hasSpine = rolePos(BoneRole::Spine1, pSpine) || rolePos(BoneRole::Spine, pSpine);
+
+  // 1. Skull sphere (always present, protects face/cranium; keep centered on cranium even if a long ponytail pulls bbox down).
+  const Tempest::Vec3 skullCenter =
+      hasHead ? Tempest::Vec3(pHead.x, std::max(headBboxCenter.y, pHead.y + 2.f), pHead.z) : headBboxCenter;
+  pushCap(skullCenter, skullCenter, 9.5f);
 
   // 2. Neck capsule.
   if(hasNeck)
