@@ -982,6 +982,15 @@ endif()
   if(NOT MSVC)
     target_compile_options(gothic-reach-contract PRIVATE -Wall -Wconversion -Werror)
   endif()
+  add_executable(gothic-traversal-contract EXCLUDE_FROM_ALL tests/traversal_contract.cpp common/game/traversalsignal.cpp)
+  target_include_directories(gothic-traversal-contract PRIVATE
+    common lib/Tempest/Engine/include lib/Tempest/Engine)
+  if(NOT MSVC)
+    target_compile_options(gothic-traversal-contract PRIVATE -Wall -Wconversion -Werror)
+  endif()
+  add_custom_target(check-traversal
+    COMMAND $<TARGET_FILE:gothic-traversal-contract>
+    DEPENDS gothic-traversal-contract USES_TERMINAL)
   add_executable(gothic-ragdoll-save-contract EXCLUDE_FROM_ALL tests/ragdoll_save_contract.cpp)
   target_link_libraries(gothic-ragdoll-save-contract PRIVATE OpenGothic AiBridge gothic-base-import)
   add_custom_target(check-ragdoll-save

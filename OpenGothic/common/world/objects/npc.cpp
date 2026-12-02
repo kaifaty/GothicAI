@@ -582,6 +582,7 @@ void Npc::onNoHealth(bool death, HitSound sndMask) {
   meleeParadeOrigin.reset();
   meleeKnockdown = false;
   highFallRagdoll = false;
+  mvAlgo.cancelTraversal();
   meleeSlowSince = 0;
   meleePosture.reset();
   living.reset();

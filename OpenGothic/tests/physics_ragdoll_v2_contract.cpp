@@ -1978,6 +1978,63 @@ void testTraversalStage2HighFallRagdollAndOutcomes() {
     }
   }
 
+void testTraversalStage3ExternalLedgeHands() {
+  // Stage 3: Reach v2 external world targets (FrontLedge) pin 1 palm for Vault and 2 palms for MantleMid
+  // with gap <= 1 cm, per-arm independent weights, and zero unwanted torso/pelvis wall-stop brake.
+  Skeleton sk(asset::fromZenKit(fullGothicHumanHierarchy()), nullptr, "HUMANS.MDS");
+  const auto obj  = at(0, 0, 0);
+  const auto base = makeWorldPose(sk, obj);
+
+  for(const bool singleHandVault : {true, false}) {
+    Reach rc;
+    rc.setSkeleton(&sk);
+    require(rc.isValid(), "Reach must initialize for traversal external hands test");
+
+    const Tempest::Vec3 shL = positionOf(base[rc.upperBone(0)]);
+    const Tempest::Vec3 shR = positionOf(base[rc.upperBone(1)]);
+
+    Reach::Input in;
+    in.dt       = 20;
+    in.active   = true;
+    in.v2       = true;
+    in.external = true;
+    in.toward   = {0.f, 0.f, 1.f};
+    in.facing   = {0.f, 0.f, 1.f};
+    // Place FrontLedge ~135 cm high, 32 cm in front of shoulders.
+    const float ledgeY = shR.y - 12.f;
+    in.free[0]   = !singleHandVault;
+    in.free[1]   = true;
+    in.target[0] = {!singleHandVault, true, {shL.x, ledgeY, shL.z + 32.f}, {0.f, 1.f, 0.f}};
+    in.target[1] = {true,             true, {shR.x, ledgeY, shR.z + 32.f}, {0.f, 1.f, 0.f}};
+
+    std::vector<Tempest::Matrix4x4> pose;
+    for(int i = 0; i < 8; ++i) {
+      rc.update(in);
+      pose = base;
+      rc.apply(pose.data(), pose.size());
+      }
+    require(poseIsFinite(pose), "traversal external hand pose must stay finite");
+    Reach::Probe pr;
+    rc.probe(pr);
+    std::printf("[traversal-stage3] External %s: w=(%.2f,%.2f) planted=(%d,%d) gap=(%.2f,%.2f) cm brakePitch=%.2f\n",
+                singleHandVault ? "Vault-1H" : "Mantle-2H",
+                double(rc.weight(0)), double(rc.weight(1)),
+                int(pr.planted[0]), int(pr.planted[1]),
+                double(pr.gap[0]), double(pr.gap[1]), double(pr.torsoPitchDeg));
+    require(rc.weight(1) > 0.99f && pr.planted[1] && std::abs(pr.gap[1]) <= 1.0f,
+            "active traversal support hand must plant cleanly on FrontLedge (gap <= 1 cm)");
+    if(singleHandVault) {
+      require(rc.weight(0) == 0.f && !pr.planted[0],
+              "1-hand Vault must keep the non-supporting arm completely free (weight == 0)");
+      } else {
+      require(rc.weight(0) > 0.99f && pr.planted[0] && std::abs(pr.gap[0]) <= 1.0f,
+              "2-hand MantleMid must plant both palms cleanly on FrontLedge (gap <= 1 cm)");
+      }
+    require(std::abs(pr.torsoPitchDeg) < 0.05f && pr.pelvisDropCm < 0.05f,
+            "external traversal mode must not trigger wall-stop torso pitch or pelvis drop");
+    }
+  }
+
 } // namespace
 
 int main() {
@@ -2014,7 +2071,8 @@ int main() {
     testReachV2WaistTabletopPlacementAndLean();
     testReachV2CombatWallClearanceAndZeroDelayRelease();
     testTraversalStage2HighFallRagdollAndOutcomes();
-    std::puts("Active Ragdoll v2 Stage 1+2+3+4+ROM + Traversal Stage 1+2 contracts passed");
+    testTraversalStage3ExternalLedgeHands();
+    std::puts("Active Ragdoll v2 Stage 1+2+3+4+ROM + Traversal Stage 1+2+3 contracts passed");
     return EXIT_SUCCESS;
     } catch(const std::exception& error) {
       std::fprintf(stderr, "FAIL: [v2] exception: %s\n", error.what());

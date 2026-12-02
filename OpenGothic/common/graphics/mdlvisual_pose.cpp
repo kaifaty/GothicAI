@@ -396,6 +396,28 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
       Reach::subjectProbe = Reach::Probe();
     return false;
     }
+  const auto trHands = npc.traversalHandTargets();
+  if(trHands.active) {
+    Reach::Input in;
+    in.dt       = dt;
+    in.active   = true;
+    in.v2       = Ragdoll::activeRagdollV2();
+    in.external = true;
+    in.toward   = trHands.toward;
+    const float yaw = npc.rotationRad();
+    in.facing   = {std::cos(yaw), 0.f, std::sin(yaw)};
+    for(size_t i = 0; i < 2; ++i) {
+      in.free[i]   = trHands.has[i];
+      in.target[i] = {trHands.has[i], true, trHands.point[i], trHands.normal[i]};
+      }
+    const bool changed = rc.update(in);
+    if(npc.isPlayer())
+      rc.probe(Reach::playerProbe);
+    if(&npc==Reach::probeNpc)
+      rc.probe(Reach::subjectProbe);
+    return changed;
+    }
+
   const auto wall = npc.wallReach();
   const bool v2   = Ragdoll::activeRagdollV2();
   const float yaw = npc.rotationRad();
