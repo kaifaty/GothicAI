@@ -71,7 +71,7 @@ class Renderer final {
     static float    benchCloudCoverage;
     // bench `shore off|on|default`: live water shoreline foam, caustics & wet shore band override (-1: setting)
     static int32_t  benchWaterShore;
-    // bench `motionblur off|on|default [strength]`: live camera + per-object motion blur override (-1: setting)
+    // bench `motionblur off|object|on|default [strength]`: live motion blur mode override (-1: setting, 0: off, 1: object, 2: full)
     static int32_t  benchMotionBlur;
     static float    benchMotionBlurStrength;
 
@@ -338,8 +338,8 @@ class Renderer final {
       bool           agxLookCustom      = false;
       Grading::Mode  gradingMode        = Grading::Mode::Natural;
       Dof::Mode      dofMode            = Dof::Mode::Dialog;
-      bool           motionBlurEnabled  = true;
-      float          motionBlurStrength = 1.f;
+      MotionBlur::Mode motionBlurMode   = MotionBlur::Mode::Full;
+      float            motionBlurStrength = 1.f;
       bool           skinSssEnabled     = true;
       bool           rainWetnessEnabled      = true;
       bool           parallaxEnabled         = true;
@@ -646,6 +646,7 @@ class Renderer final {
       Tempest::Matrix4x4        reproject;      // camera reprojection for current frame (from prepareMotion)
       uint64_t                  lastTick         = 0;
       float                     halfShutterScale = 0.f;
+      float                     cameraWeight     = 1.f;
       bool                      activeThisFrame  = false;
       } motionBlur;
 
