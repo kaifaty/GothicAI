@@ -173,7 +173,10 @@ class SceneGlobals final {
     const Tempest::StorageImage*      fogLut       = &Resources::fallbackImage3d();
     const Tempest::StorageImage*      fogLutMs     = &Resources::fallbackImage3d();
     // the sun's bits along the ray of the volumetric fog (R32UI, fog3d.comp), read by the fog of translucent under GI
-    const Tempest::StorageImage*      fogOcclusion = &Resources::fallbackImage();
+    const Tempest::StorageImage*      fogOcclusion   = &Resources::fallbackImage();
+    // 1024x1024 GPU-generated curl-advected fluid filament & lacy spider-web foam maps (waterfall_tex_gen.comp)
+    const Tempest::StorageImage*      waterfallFluid = nullptr;
+    const Tempest::StorageImage*      waterfallFoam  = nullptr;
 
     const Tempest::StorageBuffer*     lights        = nullptr;
     // the meadows' borders with a verge (GrassField, shader/grass/grass_border.glsl); without a field the buffer

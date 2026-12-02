@@ -55,6 +55,8 @@ const uint L_VsmPageTbl = 19; // the sun's virtual shadow map in the forward pas
 const uint L_VsmPageAtlas = 20;
 const uint L_InstancePrev = 21; // instanceMem after the previous frame (InstanceStorage::ssboPrev), motion vectors
 const uint L_FogOcc     = 22; // the sun's bits along the ray of the volumetric fog (fog3d.comp), for the fog under GI
+const uint L_WaterfallFluid = 28; // 1024x1024 GPU-generated curl-advected fluid filament & normal map
+const uint L_WaterfallFoam  = 29; // 1024x1024 GPU-generated lacy spider-web bubble foam & normal map
 const uint L_VsmPages   = L_Shadow0;
 const uint L_VsmLights  = L_Shadow1;
 
@@ -213,6 +215,11 @@ layout(binding = L_SceneClr)         uniform sampler2D sceneColor;
 layout(binding = L_GDepth  )         uniform sampler2D gbufferDepth;
 #elif defined(SOFT_PARTICLE)
 layout(binding = L_GDepth  )         uniform sampler2D gbufferDepth;
+#endif
+
+#if defined(GL_FRAGMENT_SHADER) && (defined(WATER) || (defined(FORWARD) && (MESH_TYPE!=T_PFX))) && !defined(DEPTH_ONLY)
+layout(binding = L_WaterfallFluid)   uniform sampler2D waterfallFluidTex;
+layout(binding = L_WaterfallFoam)    uniform sampler2D waterfallFoamTex;
 #endif
 
 #if defined(VIRTUAL_SHADOW)

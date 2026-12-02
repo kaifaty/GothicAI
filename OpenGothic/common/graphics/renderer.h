@@ -221,6 +221,7 @@ class Renderer final {
     void drawHairOit      (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview, uint8_t fId);
     void drawWetSurfaces  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void setupWaterfallsSettings();
+    void prepareWaterfalls(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview, uint64_t tickCount);
     void drawWaterfallMist(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     const Tempest::Attachment& activeGbufDiffuse() const {
       return wet.activeThisFrame ? wet.diffuse : (worldDecals.activeThisFrame() ? worldDecals.outDiffuse() : gbufDiffuse);
@@ -679,6 +680,14 @@ class Renderer final {
       uint64_t                  timeMs          = 0;
       bool                      activeThisFrame = false;
       } wet;
+
+    struct {
+      bool                      texReady    = false;
+      Tempest::StorageImage     fluidTex; // 1024x1024 RGBA8 curl-advected fluid filaments & normals
+      Tempest::StorageImage     foamTex;  // 1024x1024 RGBA8 lacy spider-web bubble foam & normals
+      uint64_t                  lastSimTick = 0;
+      uint32_t                  frameIdx    = 0;
+      } wfRes;
 
     Grading::Params             prepGrading;
     float                       prepIndoorWarmth = 0.f;

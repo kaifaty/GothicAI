@@ -261,6 +261,18 @@ void DrawCommands::setBindings(Tempest::Encoder<CommandBuffer>& cmd, const DrawC
     cmd.setBinding(L_GDepth,   *scene.sceneDepth, Sampler::nearest (ClampMode::MirroredRepeat));
     }
 
+  if(v==SceneGlobals::V_Main &&
+     (cx.alpha==Material::Water || (cx.alpha==Material::Transparent && cx.type!=DrawCommands::Pfx))) {
+    if(scene.waterfallFluid!=nullptr && !scene.waterfallFluid->isEmpty())
+      cmd.setBinding(L_WaterfallFluid, *scene.waterfallFluid, Sampler::bilinear());
+    else
+      cmd.setBinding(L_WaterfallFluid, Resources::fallbackTexture(), Sampler::bilinear());
+    if(scene.waterfallFoam!=nullptr && !scene.waterfallFoam->isEmpty())
+      cmd.setBinding(L_WaterfallFoam, *scene.waterfallFoam, Sampler::bilinear());
+    else
+      cmd.setBinding(L_WaterfallFoam, Resources::fallbackTexture(), Sampler::bilinear());
+    }
+
   if(v==SceneGlobals::V_Main && Material::isFogRequired(cx.alpha)) {
     cmd.setBinding(L_FogLut,   *scene.fogLut,   Sampler::bilinear(ClampMode::ClampToEdge));
     cmd.setBinding(L_FogLutMs, *scene.fogLutMs, Sampler::bilinear(ClampMode::ClampToEdge));

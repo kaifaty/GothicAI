@@ -1334,13 +1334,13 @@ void waterfallsMath() {
   // 3. Basin clustering separates twin streams across a rock pillar and distant falls cleanly.
   std::vector<Waterfalls::TriSample> samples;
   // Left stream (Gothic CW normal points into cliff -Z, so outward flow is +Z).
-  samples.push_back({{30400.f, 5200.f, -23750.f}, {0.f, 0.05f, -0.998f}, 4000.f, 6300.f, 50000.f, Waterfalls::Kind::Body});
-  samples.push_back({{30400.f, 4080.f, -23600.f}, {0.f, 0.12f, -0.992f}, 3980.f, 4220.f, 20000.f, Waterfalls::Kind::HitSurface});
+  samples.push_back({{30400.f, 5200.f, -23750.f}, {0.f, 0.05f, -0.998f}, 30250.f, 30550.f, -23800.f, -23700.f, 4000.f, 6300.f, 50000.f, Waterfalls::Kind::Body});
+  samples.push_back({{30400.f, 4080.f, -23600.f}, {0.f, 0.12f, -0.992f}, 30250.f, 30550.f, -23650.f, -23550.f, 3980.f, 4220.f, 20000.f, Waterfalls::Kind::HitSurface});
   // Right stream 8 m aside (separate mist/ring emitter, merged into one wet-rock spray capsule).
-  samples.push_back({{31200.f, 5100.f, -23750.f}, {0.f, 0.08f, -0.996f}, 4000.f, 6200.f, 50000.f, Waterfalls::Kind::Body});
-  samples.push_back({{31200.f, 4080.f, -23600.f}, {0.f, 0.10f, -0.995f}, 3980.f, 4220.f, 20000.f, Waterfalls::Kind::HitSurface});
+  samples.push_back({{31200.f, 5100.f, -23750.f}, {0.f, 0.08f, -0.996f}, 31050.f, 31350.f, -23800.f, -23700.f, 4000.f, 6200.f, 50000.f, Waterfalls::Kind::Body});
+  samples.push_back({{31200.f, 4080.f, -23600.f}, {0.f, 0.10f, -0.995f}, 31050.f, 31350.f, -23650.f, -23550.f, 3980.f, 4220.f, 20000.f, Waterfalls::Kind::HitSurface});
   // Separate waterfall 150 m away.
-  samples.push_back({{45000.f, 3500.f, -27000.f}, {-0.8f, 0.1f, -0.59f}, 2700.f, 5300.f, 40000.f, Waterfalls::Kind::Body});
+  samples.push_back({{45000.f, 3500.f, -27000.f}, {-0.8f, 0.1f, -0.59f}, 44900.f, 45100.f, -27100.f, -26900.f, 2700.f, 5300.f, 40000.f, Waterfalls::Kind::Body});
 
   const auto basins = WaterfallSystem::buildBasins(samples);
   require(basins.size() == 3u, "twin streams + distant waterfall produce 3 distinct basins");
@@ -1366,14 +1366,25 @@ void waterfallsMath() {
   WaterfallSystem::buildMistQuads(basins, {0.f, 0.f, 0.f}, quads);
   require(quads.empty(), "far away camera spawns zero mist quads (0.000 ms)");
 
-  // 5. Nearest plunge zones feed lake wave turbulence & aerated foam trails in mainWater.
+  // 5. Nearest plunge zones feed lake wave turbulence, curtain free-fall kinematics (topY) & lacy foam in mainWater.
   std::array<Tempest::Vec4, WaterfallSystem::MaxPlunges> plunges = {}, pDirs = {};
   WaterfallSystem::nearestPlunges(basins, {30800.f, 4500.f, -21500.f}, plunges, pDirs);
   require(plunges[0].w >= 240.f && plunges[1].w >= 240.f && plunges[2].w == 0.f,
           "nearby twin waterfall fills exactly 2 active lake plunge zones");
-  require(pDirs[0].z > 0.9f && pDirs[0].w > 0.9f, "plunge flow direction & active weight match outward flow");
+  require(pDirs[0].z > 0.9f && pDirs[0].y >= 6200.f && pDirs[0].w > 0.9f,
+          "plunge flow direction, crest topY & active weight match outward flow");
   WaterfallSystem::nearestPlunges(basins, {0.f, 0.f, 0.f}, plunges, pDirs);
   require(plunges[0].w == 0.f, "distant camera zeroes lake plunge zones (0.000 ms)");
+
+  // 5b. GPU physics emitter spans match active nearby basins and clamp to real stream width.
+  std::vector<Waterfalls::EmitterSpan> emitters;
+  WaterfallSystem::buildEmitters(basins, {30800.f, 4500.f, -21500.f}, emitters);
+  require(emitters.size() == 2u, "nearby twin streams produce 2 GPU physics emitter spans");
+  require(emitters[0].topCenterWidth[1] >= 6200.f && emitters[0].baseCenterH[3] >= 2000.f &&
+          emitters[0].topCenterWidth[3] >= 65.f && emitters[0].outDirWeight[2] > 0.95f,
+          "emitter span preserves crest topY, fall height, clamped stream width & outward dir");
+  WaterfallSystem::buildEmitters(basins, {0.f, 0.f, 0.f}, emitters);
+  require(emitters.empty(), "far camera produces zero GPU physics emitters (0.000 ms)");
 
   // 6. Nearest wet spray capsule merges sibling twin streams into one cohesive wet cliff zone.
   const auto nearCap = WaterfallSystem::nearestSprayCapsule(basins, {30800.f, 4500.f, -21500.f});

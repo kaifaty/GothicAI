@@ -1363,6 +1363,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   if(!captureLandscapeDepth) {
     FrameProfile::Scope z(FrameProfile::Zone::SkyPrepare);
     prepareSky(cmd, wview);
+    prepareWaterfalls(cmd, wview, wview.sceneGlobals().tickCount);
     }
 
   // The SSAO depth sampler copies every texel when its output is full size.

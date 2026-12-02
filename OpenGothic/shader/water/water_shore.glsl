@@ -216,16 +216,27 @@ void evalWaterfallPlungeWaves(vec3 waterPos, float camDistCm, float minLengthCm,
     if(env <= 0.005)
       continue;
 
-    // Organic warp breaks up concentric rings into choppy, turbulent radiating plunge waves.
-    const float warp = shoreFbm(waterPos.xz * 0.009 + vec2(t * 0.14, -t * 0.11));
-    const float ph1  = r * 0.068 - t * 8.6 + warp * 3.8;
-    const float ph2  = r * 0.145 - t * 12.4 - warp * 4.4;
-    const float w1   = cos(ph1) * 0.24;
-    const float w2   = cos(ph2) * 0.14 * fineAa;
-    // Cross-chop perpendicular to radial direction for lively chaotic water boil.
-    const vec2  perp = vec2(-radD.y, radD.x);
-    const float chop = (shoreValueNoise(waterPos.xz * 0.028 - radD * (fract(t * 0.65) * 2.5)) - 0.5) * 0.24 * fineAa;
-    slope += (radD * (w1 + w2) + perp * chop) * (env * clamp(dInfo.y, 0.65, 1.35));
+    // Chaotic multi-directional plunge chop (breaks up geometric bull's-eye circles into natural turbulence!).
+    const float heightScale = clamp((dInfo.y - p.y) / 1200.0, 0.65, 1.35);
+    const float warpA = shoreFbm(waterPos.xz * 0.0065 + vec2(t * 0.16, -t * 0.13));
+    const float warpB = shoreFbm(waterPos.xz * 0.0145 - vec2(t * 0.22,  t * 0.18));
+    const vec2  perpD = vec2(-radD.y, radD.x);
+    const float ph1   = r * 0.052 - t * 6.8 + warpA * 7.5;
+    const float ph2   = dot(rel, normalize(dInfo.xz + perpD * 0.65)) * 0.078 - t * 8.4 + warpB * 5.2;
+    const float ph3   = dot(rel, normalize(dInfo.xz - perpD * 0.70)) * 0.095 - t * 9.6 - warpA * 4.8;
+    const float wRad  = cos(ph1) * 0.16;
+    const float wDir1 = cos(ph2) * 0.14;
+    const float wDir2 = cos(ph3) * 0.12 * fineAa;
+
+    // Dual-phase advected 1024^2 fluid chop normals (lively turbulent ripples shattering mirror reflections).
+    const float ph0 = fract(t * 0.40);
+    const float phB = fract(t * 0.40 + 0.5);
+    const float pw  = abs(2.0 * ph0 - 1.0);
+    const vec2  flowD = normalize(mix(radD, dInfo.xz, 0.35));
+    const vec2  n0    = texture(waterfallFluidTex, waterPos.xz * 0.0018 - flowD * (ph0 * 0.45)).ba * 2.0 - vec2(1.0);
+    const vec2  n1    = texture(waterfallFluidTex, waterPos.xz * 0.0018 - flowD * (phB * 0.45) + vec2(0.37, 0.61)).ba * 2.0 - vec2(1.0);
+    const vec2  chopN = mix(n0, n1, pw) * (0.30 * fineAa);
+    slope += (radD * wRad + normalize(dInfo.xz + perpD * 0.65) * wDir1 + normalize(dInfo.xz - perpD * 0.70) * wDir2 + chopN) * (env * heightScale);
     }
 
   if(dot(slope, slope) > 1e-6) {
@@ -246,8 +257,9 @@ void applyWaterfallPlungeFoam(vec3 waterPos, vec3 waveN, float camDistCm, float 
 
   const float t = float(scene.tickCount32 % 3600000u) * 0.001;
 
-  float totalFoam = 0.0;
-  float totalAer  = 0.0;
+  float totalFoam  = 0.0;
+  float totalAer   = 0.0;
+  vec2  foamNormXZ = vec2(0.0);
 
   for(int i = 0; i < 4; ++i) {
     const vec4 p = scene.waterfallPlunge[i];
@@ -258,72 +270,77 @@ void applyWaterfallPlungeFoam(vec3 waterPos, vec3 waveN, float camDistCm, float 
 
     const vec2  rel   = waterPos.xz - p.xz;
     const float r     = length(rel);
-    const float maxR  = p.w * 2.85;
+    const float maxR  = p.w * 2.65;
     if(r >= maxR)
       continue;
 
-    const vec4  dInfo = scene.waterfallPlungeDir[i];
-    const vec2  radD  = (r > 1.0) ? (rel / r) : vec2(1.0, 0.0);
-    // Elongate drifting foam trails slightly downstream away from the cliff face.
+    const vec4  dInfo  = scene.waterfallPlungeDir[i];
+    const vec2  radD   = (r > 1.0) ? (rel / r) : vec2(1.0, 0.0);
+    // Elongate drifting lacy foam trails subtly downstream away from the cliff face.
     const float fwdDot = dot(radD, dInfo.xz);
-    const float effR   = r / max(p.w * (0.88 + 0.34 * max(fwdDot, 0.0)), 60.0);
-    if(effR >= 2.65)
+    const float effR   = r / max(p.w * (0.85 + 0.38 * max(fwdDot, 0.0)), 60.0);
+    if(effR >= 2.45)
       continue;
 
-    // Dual-phase outward flow advection (ZERO unbounded polar `outDir * t` -> zero radial spokes!).
-    const float ph0 = fract(t * 0.34);
-    const float ph1 = fract(t * 0.34 + 0.5);
-    const float pw  = abs(2.0 * ph0 - 1.0);
-    const vec2  flowDir = normalize(mix(radD, dInfo.xz, 0.35));
-    const vec2  adv0    = waterPos.xz - flowDir * (ph0 * 145.0);
-    const vec2  adv1    = waterPos.xz - flowDir * (ph1 * 145.0) + vec2(37.0, -53.0);
+    // Dual-phase streamline advection of our 1024x1024 lacy spider-web foam map (ZERO cow-spots, ZERO spokes!).
+    const float ph0     = fract(t * 0.30);
+    const float ph1     = fract(t * 0.30 + 0.5);
+    const float pw      = abs(2.0 * ph0 - 1.0);
+    const vec2  flowDir = normalize(mix(radD, dInfo.xz, 0.38));
+    // Stretch UV subtly along flowDir so bubble webs shear organically in the plunge current (mip-safe scale).
+    const vec2  flowPerp = vec2(-flowDir.y, flowDir.x);
+    const vec2  uvBase   = vec2(dot(rel, flowPerp) * 0.0019, dot(rel, flowDir) * 0.0013);
+    const vec4  s0       = texture(waterfallFoamTex, uvBase - vec2(0.0, ph0 * 0.45));
+    const vec4  s1       = texture(waterfallFoamTex, uvBase - vec2(0.0, ph1 * 0.45) + vec2(0.43, 0.29));
+    const vec4  sFoam    = mix(s0, s1, pw);
 
-    const float lace0 = shoreFoamLace(adv0, t * 1.4, minLengthCm);
-    const float lace1 = shoreFoamLace(adv1, t * 1.4 + 2.3, minLengthCm);
-    const float lace  = mix(lace0, lace1, pw);
+    const float warp = shoreFbm(waterPos.xz * 0.0075 - flowDir * (ph0 * 0.65));
+    const float rW   = effR + (warp - 0.5) * 0.36;
 
-    const float warp  = shoreFbm(waterPos.xz * 0.0085 - flowDir * (ph0 * 0.8));
-    const float rW    = effR + (warp - 0.5) * 0.42;
+    // 1. Churning frothy cauldron foot right at impact (sFoam.g = frothy bubble mass).
+    const float coreEnv = exp(-rW * rW * 1.90);
+    const float coreF   = smoothstep(0.22, 0.62, sFoam.g + coreEnv * 0.38) * coreEnv;
 
-    // 1. Boiling frothy cauldron core right where the cascade hits the pool.
-    const float coreEnv = 1.0 - smoothstep(0.32, 1.18, rW);
-    const float coreF   = smoothstep(0.54 - 0.42 * coreEnv, 0.80 - 0.30 * coreEnv, lace) * smoothstep(0.0, 0.25, coreEnv);
+    // 2. Delicate spider-web bubble veins (sFoam.r) drifting outward & shredding cleanly into dark turbulent water!
+    const float webEnv   = exp(-max(rW - 0.30, 0.0) * 1.35) * smoothstep(0.12, 0.48, rW);
+    const float waveMod  = 0.62 + 0.38 * pow(0.5 + 0.5 * sin(r * 0.048 - t * 5.2 + warp * 5.5), 2.0);
+    const float laceMask = smoothstep(0.26, 0.66, sFoam.r) * webEnv * waveMod;
 
-    // 2. Concentric expanding foam wave crests + lacy drifting ribbons streaming across the lake.
-    const float trailEnv = (1.0 - smoothstep(0.65, 2.35, rW)) * smoothstep(0.18, 0.72, rW);
-    const float ringBand = 0.45 + 0.55 * pow(0.5 + 0.5 * sin(r * 0.055 - t * 6.2 + warp * 3.2), 2.0);
-    const float trailW   = trailEnv * ringBand;
-    const float trailF   = smoothstep(0.72 - 0.46 * trailW, 0.88 - 0.32 * trailW, lace) * smoothstep(0.0, 0.20, trailW);
-
-    const float w = dInfo.w * distFade;
-    totalFoam = max(totalFoam, max(coreF * 0.94, trailF * 0.76) * w);
-    totalAer  = max(totalAer,  (1.0 - smoothstep(0.20, 1.85, rW)) * 0.62 * w);
+    const float w    = dInfo.w * distFade;
+    const float fCur = max(coreF * 0.92, laceMask * 0.78) * w;
+    if(fCur > totalFoam) {
+      totalFoam  = fCur;
+      foamNormXZ = (sFoam.ba * 2.0 - vec2(1.0)) * 0.45;
+      }
+    // Very restrained subsurface aeration strictly inside the impact foot (keeps surrounding lake dark & reflective!).
+    totalAer = max(totalAer, exp(-rW * rW * 2.2) * 0.24 * w);
     }
 
   if(totalFoam <= 0.002 && totalAer <= 0.002)
     return;
 
   const float sunElev  = smoothstep(-0.02, 0.22, scene.sunDir.y);
-  const float softSh   = mix(0.45, 1.0, shadow);
+  const float softSh   = mix(0.35, 1.0, shadow);
   const vec3  upN      = waveN.y < 0.0 ? -waveN : waveN;
-  const vec3  foamN    = normalize(mix(vec3(0.0, 1.0, 0.0), upN, 0.35));
+  const vec3  foamN    = normalize(mix(vec3(0.0, 1.0, 0.0), upN, 0.35) + vec3(foamNormXZ.x, 0.0, foamNormXZ.y));
   const float ndl      = clamp((dot(foamN, scene.sunDir) + 0.45) / 1.45, 0.0, 1.0);
   const vec3  sunLit   = scene.sunColor * ndl * softSh * Fd_Lambert;
-  const vec3  nightAmb = scene.ambient * 0.85 + NightAmbient * 0.075;
-  const vec3  dayAmb   = scene.ambient * 1.28 + NightAmbient * 0.08;
+  const vec3  nightAmb = scene.ambient * 0.80 + NightAmbient * 0.068;
+  const vec3  dayAmb   = scene.ambient * 1.18 + NightAmbient * 0.06;
   const vec3  ambLit   = mix(nightAmb, dayAmb, sunElev);
 
-  // Entrained subsurface micro-bubbles give the plunge pool a vibrant aerated turquoise glow.
+  // Subtle natural subsurface aerated lift strictly in the plunge impact core (NO pastel-cyan paint flood!).
   if(totalAer > 0.002) {
-    const vec3 aerColor = vec3(0.24, 0.54, 0.58) * (sunLit + ambLit) * scene.exposure;
-    color = mix(color, aerColor, totalAer * 0.58);
+    const vec3 aerColor = vec3(0.14, 0.26, 0.28) * (sunLit + ambLit) * scene.exposure;
+    color = mix(color, max(color, aerColor), totalAer);
     }
 
-  // Bright creamy whitewater foam cauldron & drifting cellular foam trails.
+  // Neutral-white physical lacy bubble-web foam with micro-relief shading.
   if(totalFoam > 0.002) {
-    const vec3 foamColor = vec3(0.93, 0.96, 0.98) * (sunLit + ambLit) * scene.exposure;
-    color    = mix(color, foamColor, clamp(totalFoam, 0.0, 0.94));
-    reflMask *= (1.0 - clamp(totalFoam, 0.0, 0.94) * 0.92);
+    const float relief   = mix(0.84, 1.10, clamp(0.5 + foamNormXZ.y * 0.6, 0.0, 1.0));
+    const vec3 foamColor = vec3(0.92, 0.94, 0.96) * relief * (sunLit + ambLit) * scene.exposure;
+    color    = mix(color, foamColor, clamp(totalFoam, 0.0, 0.90));
+    reflMask *= (1.0 - clamp(totalFoam * 0.88 + totalAer * 0.30, 0.0, 0.92));
     }
   }
 

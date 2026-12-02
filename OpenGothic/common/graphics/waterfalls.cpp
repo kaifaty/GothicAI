@@ -225,7 +225,208 @@ std::vector<Waterfalls::Basin> WaterfallSystem::buildBasins(const std::vector<Wa
     b.halfWidthCm = (std::isfinite(minLat) && std::isfinite(maxLat))
                         ? std::clamp((maxLat - minLat) * 0.5f + 120.f, 160.f, 1100.f)
                         : 240.f;
-    out.push_back(b);
+
+    // Sub-cluster strictly mid-fall Kind::Body triangles (2.0 m XZ threshold) so twin streams separated by a rock
+    // pillar (like Xardas!) each get their own exact Chute even if top-lip or HitSurface triangles bridge across.
+    std::vector<size_t> bodyIdx;
+    const float midLoY = minY + b.heightCm * 0.12f;
+    const float midHiY = minY + b.heightCm * 0.84f;
+    for(size_t i = 0; i < samples.size(); ++i) {
+      if(clusterId[i] == cid && samples[i].kind == Kind::Body &&
+         samples[i].center.y >= midLoY && samples[i].center.y <= midHiY)
+        bodyIdx.push_back(i);
+      }
+    if(bodyIdx.empty()) {
+      for(size_t i = 0; i < samples.size(); ++i) {
+        if(clusterId[i] == cid && samples[i].kind == Kind::Body)
+          bodyIdx.push_back(i);
+        }
+      }
+    if(!bodyIdx.empty()) {
+      constexpr float ChuteMergeSq = 195.f * 195.f;
+      std::vector<int> chuteId(bodyIdx.size(), -1);
+      int numChutes = 0;
+      for(size_t a = 0; a < bodyIdx.size(); ++a) {
+        if(chuteId[a] >= 0)
+          continue;
+        const int ch = numChutes++;
+        std::vector<size_t> q = {a};
+        chuteId[a] = ch;
+        for(size_t qi = 0; qi < q.size(); ++qi) {
+          const auto& pa = samples[bodyIdx[q[qi]]].center;
+          for(size_t c = 0; c < bodyIdx.size(); ++c) {
+            if(chuteId[c] >= 0)
+              continue;
+            const auto& pc = samples[bodyIdx[c]].center;
+            const float dx = pa.x - pc.x;
+            const float dz = pa.z - pc.z;
+            if(dx * dx + dz * dz <= ChuteMergeSq) {
+              chuteId[c] = ch;
+              q.push_back(c);
+              }
+            }
+          }
+        }
+
+      for(int ch = 0; ch < numChutes; ++ch) {
+        float cMinY =  std::numeric_limits<float>::infinity();
+        float cMaxY = -std::numeric_limits<float>::infinity();
+        double cAllX = 0.0, cAllZ = 0.0, cAllW = 0.0;
+        double cNrmX = 0.0, cNrmZ = 0.0;
+        for(size_t a = 0; a < bodyIdx.size(); ++a) {
+          if(chuteId[a] != ch)
+            continue;
+          const auto& s = samples[bodyIdx[a]];
+          cMinY = std::min(cMinY, s.minY);
+          cMaxY = std::max(cMaxY, s.maxY);
+          const double w = std::max(double(s.area), 1.0);
+          cAllX += double(s.center.x) * w;
+          cAllZ += double(s.center.z) * w;
+          cAllW += w;
+          const float hL = std::hypot(s.normal.x, s.normal.z);
+          if(hL > 0.25f) {
+            cNrmX += double(-s.normal.x / hL) * w;
+            cNrmZ += double(-s.normal.z / hL) * w;
+            }
+          }
+        if(cAllW <= 0.0 || !std::isfinite(cMinY) || !std::isfinite(cMaxY))
+          continue;
+
+        const float cSpanY  = std::max(cMaxY - cMinY, 150.f);
+        const float cTopTh  = cMinY + cSpanY * 0.68f;
+        const float cBotTh  = cMinY + cSpanY * 0.32f;
+        double ctX = 0.0, ctZ = 0.0, ctW = 0.0;
+        double cbX = 0.0, cbZ = 0.0, cbW = 0.0;
+        for(size_t a = 0; a < bodyIdx.size(); ++a) {
+          if(chuteId[a] != ch)
+            continue;
+          const auto& s = samples[bodyIdx[a]];
+          const double w = std::max(double(s.area), 1.0);
+          if(s.center.y >= cTopTh) {
+            ctX += double(s.center.x) * w;
+            ctZ += double(s.center.z) * w;
+            ctW += w;
+            }
+          if(s.center.y <= cBotTh) {
+            cbX += double(s.center.x) * w;
+            cbZ += double(s.center.z) * w;
+            cbW += w;
+            }
+          }
+        const float cTx = float((ctW > 0.0) ? (ctX / ctW) : (cAllX / cAllW));
+        const float cTz = float((ctW > 0.0) ? (ctZ / ctW) : (cAllZ / cAllW));
+        const float cBx = float((cbW > 0.0) ? (cbX / cbW) : (cAllX / cAllW));
+        const float cBz = float((cbW > 0.0) ? (cbZ / cbW) : (cAllZ / cAllW));
+
+        // Reference outward vector: negated CW Body normal (fallback: basin outDir).
+        float refOx = float(cNrmX);
+        float refOz = float(cNrmZ);
+        float refOl = std::hypot(refOx, refOz);
+        if(refOl > 1e-3f) {
+          refOx /= refOl;
+          refOz /= refOl;
+          } else {
+          refOx = b.outDir.x;
+          refOz = b.outDir.z;
+          }
+
+        // Principal horizontal axis (2D covariance eigenvector of top-half vertex corners) guarantees
+        // exact cross-stream tangent & outward direction even on curved half-cylinders or flat 2-tri ribbons!
+        const float midX = 0.5f * (cTx + cBx);
+        const float midZ = 0.5f * (cTz + cBz);
+        double covXX = 0.0, covXZ = 0.0, covZZ = 0.0;
+        auto addPt = [&](float px, float pz, double w) {
+          const double dx = double(px - midX);
+          const double dz = double(pz - midZ);
+          covXX += dx * dx * w;
+          covXZ += dx * dz * w;
+          covZZ += dz * dz * w;
+          };
+        for(size_t a = 0; a < bodyIdx.size(); ++a) {
+          if(chuteId[a] != ch)
+            continue;
+          const auto& s = samples[bodyIdx[a]];
+          const double w = std::max(double(s.area), 1.0);
+          if(s.maxX > s.minX || s.maxZ > s.minZ) {
+            addPt(s.minX, s.minZ, w * 0.25);
+            addPt(s.maxX, s.minZ, w * 0.25);
+            addPt(s.minX, s.maxZ, w * 0.25);
+            addPt(s.maxX, s.maxZ, w * 0.25);
+            } else {
+            addPt(s.center.x, s.center.z, w);
+            }
+          }
+
+        float cOx = refOx;
+        float cOz = refOz;
+        const double trace = covXX + covZZ;
+        const double diff  = covXX - covZZ;
+        const double disc  = std::sqrt(diff * diff + 4.0 * covXZ * covXZ);
+        // Only override outward normal with PCA minor axis when footprint is clearly elongated (>1.4x aspect).
+        if(trace > 1.0 && (trace + disc) > 1.4 * std::max(trace - disc, 1.0)) {
+          const double lamMax = 0.5 * (trace + disc);
+          double txV = covXZ;
+          double tzV = lamMax - covXX;
+          if(std::hypot(txV, tzV) < 1e-6) {
+            txV = lamMax - covZZ;
+            tzV = covXZ;
+            }
+          const double tLen = std::hypot(txV, tzV);
+          if(tLen > 1e-6) {
+            txV /= tLen;
+            tzV /= tLen;
+            // Perpendicular to major width axis, oriented into the refO outward hemisphere!
+            float candOx = float(-tzV);
+            float candOz = float( txV);
+            if(candOx * refOx + candOz * refOz < 0.f) {
+              candOx = -candOx;
+              candOz = -candOz;
+              }
+            cOx = candOx;
+            cOz = candOz;
+            }
+          }
+
+        // Measure exact cross-stream width across triangle vertex AABB corners (not just centroids!).
+        const float cTanX = -cOz;
+        const float cTanZ =  cOx;
+        float cMinL =  std::numeric_limits<float>::infinity();
+        float cMaxL = -std::numeric_limits<float>::infinity();
+        auto measPt = [&](float px, float pz) {
+          const float lat = (px - midX) * cTanX + (pz - midZ) * cTanZ;
+          cMinL = std::min(cMinL, lat);
+          cMaxL = std::max(cMaxL, lat);
+          };
+        for(size_t a = 0; a < bodyIdx.size(); ++a) {
+          if(chuteId[a] != ch)
+            continue;
+          const auto& s = samples[bodyIdx[a]];
+          if(s.maxX > s.minX || s.maxZ > s.minZ) {
+            measPt(s.minX, s.minZ);
+            measPt(s.maxX, s.minZ);
+            measPt(s.minX, s.maxZ);
+            measPt(s.maxX, s.maxZ);
+            } else {
+            measPt(s.center.x, s.center.z);
+            }
+          }
+
+        // Center top/base horizontally on the measured stream midpoint along cTan!
+        const float latMid = (std::isfinite(cMinL) && std::isfinite(cMaxL)) ? 0.5f * (cMinL + cMaxL) : 0.f;
+        const float rawHalfW = (std::isfinite(cMinL) && std::isfinite(cMaxL)) ? 0.5f * (cMaxL - cMinL) : 110.f;
+
+        Chute chute;
+        chute.baseCenter  = {cBx + cTanX * latMid * 0.5f, minY, cBz + cTanZ * latMid * 0.5f};
+        chute.topCenter   = {cTx + cTanX * latMid * 0.5f, std::max(maxY, minY + 150.f), cTz + cTanZ * latMid * 0.5f};
+        chute.outDir      = {cOx, 0.f, cOz};
+        chute.heightCm    = std::max(maxY - minY, 150.f);
+        // Stay strictly within 85% of real water stream vertex width -> zero stray streaks on dry flanking boulders!
+        chute.halfWidthCm = std::clamp(rawHalfW * 0.85f, 65.f, 340.f);
+        b.chutes.push_back(chute);
+        }
+      }
+
+    out.push_back(std::move(b));
     }
 
   return out;
@@ -298,18 +499,29 @@ void WaterfallSystem::nearestPlunges(const std::vector<Waterfalls::Basin>& basin
     return;
 
   struct Entry {
-    const Waterfalls::Basin* basin = nullptr;
-    float dist2 = 0.f;
+    Tempest::Vec3 baseCenter;
+    Tempest::Vec3 topCenter;
+    Tempest::Vec3 outDir;
+    float         halfWidthCm = 120.f;
+    float         dist2       = 0.f;
     };
   std::vector<Entry> active;
   constexpr float maxD2 = ActiveDistCm * ActiveDistCm;
-  for(const auto& b : basins) {
-    const float dx = b.baseCenter.x - camPos.x;
-    const float dy = b.baseCenter.y - camPos.y;
-    const float dz = b.baseCenter.z - camPos.z;
+  auto pushChute = [&](const Tempest::Vec3& baseC, const Tempest::Vec3& topC, const Tempest::Vec3& outD, float hw) {
+    const float dx = baseC.x - camPos.x;
+    const float dy = baseC.y - camPos.y;
+    const float dz = baseC.z - camPos.z;
     const float d2 = dx * dx + dy * dy + dz * dz;
     if(d2 <= maxD2)
-      active.push_back({&b, d2});
+      active.push_back({baseC, topC, outD, hw, d2});
+    };
+  for(const auto& b : basins) {
+    if(!b.chutes.empty()) {
+      for(const auto& ch : b.chutes)
+        pushChute(ch.baseCenter, ch.topCenter, ch.outDir, ch.halfWidthCm);
+      } else {
+      pushChute(b.baseCenter, b.topCenter, b.outDir, b.halfWidthCm);
+      }
     }
   if(active.empty())
     return;
@@ -317,18 +529,87 @@ void WaterfallSystem::nearestPlunges(const std::vector<Waterfalls::Basin>& basin
   std::sort(active.begin(), active.end(), [](const Entry& a, const Entry& b) { return a.dist2 < b.dist2; });
   const size_t n = std::min(active.size(), MaxPlunges);
   for(size_t i = 0; i < n; ++i) {
-    const auto& b    = *active[i].basin;
-    const float dist = std::sqrt(active[i].dist2);
+    const auto& e    = active[i];
+    const float dist = std::sqrt(e.dist2);
     const float fade = 1.f - std::clamp((dist - (ActiveDistCm * 0.78f)) / (ActiveDistCm * 0.22f), 0.f, 1.f);
-    // Impact zone sits slightly forward of the base center along outDir.
-    const float fwd  = std::clamp(b.halfWidthCm * 0.25f, 45.f, 130.f);
-    const float rad  = std::clamp(b.halfWidthCm * 1.05f + 165.f, 240.f, 520.f);
-    const float hSc  = std::clamp(b.heightCm / 1400.f, 0.60f, 1.45f);
-    outPlunges[i] = Tempest::Vec4(b.baseCenter.x + b.outDir.x * fwd,
-                                  b.baseCenter.y,
-                                  b.baseCenter.z + b.outDir.z * fwd,
+    // Impact zone sits slightly forward of the base center along outDir; .y of outDirs carries crest topY (cm)
+    // so both waterfall curtain free-fall kinematics and lake plunge waves share exact height without extra UBO bytes.
+    const float fwd  = std::clamp(e.halfWidthCm * 0.28f, 35.f, 110.f);
+    const float rad  = std::clamp(e.halfWidthCm * 1.15f + 150.f, 240.f, 480.f);
+    outPlunges[i] = Tempest::Vec4(e.baseCenter.x + e.outDir.x * fwd,
+                                  e.baseCenter.y,
+                                  e.baseCenter.z + e.outDir.z * fwd,
                                   rad);
-    outDirs[i]    = Tempest::Vec4(b.outDir.x, hSc, b.outDir.z, fade);
+    outDirs[i]    = Tempest::Vec4(e.outDir.x, e.topCenter.y, e.outDir.z, fade);
+    }
+  }
+
+void WaterfallSystem::buildEmitters(const std::vector<Waterfalls::Basin>& basins, const Tempest::Vec3& camPos,
+                                    std::vector<Waterfalls::EmitterSpan>& outEmitters) {
+  outEmitters.clear();
+  if(basins.empty())
+    return;
+
+  struct Entry {
+    Tempest::Vec3 topCenter;
+    Tempest::Vec3 baseCenter;
+    Tempest::Vec3 outDir;
+    float         halfWidthCm = 110.f;
+    float         heightCm    = 600.f;
+    float         dist2       = 0.f;
+    };
+  std::vector<Entry> active;
+  constexpr float maxD2 = ActiveDistCm * ActiveDistCm;
+  auto pushChute = [&](const Tempest::Vec3& topC, const Tempest::Vec3& baseC, const Tempest::Vec3& outD,
+                       float hw, float hCm) {
+    const Tempest::Vec3 mid = (baseC + topC) * 0.5f;
+    const float dx = mid.x - camPos.x;
+    const float dy = mid.y - camPos.y;
+    const float dz = mid.z - camPos.z;
+    const float d2 = dx * dx + dy * dy + dz * dz;
+    if(d2 <= maxD2)
+      active.push_back({topC, baseC, outD, hw, hCm, d2});
+    };
+  for(const auto& b : basins) {
+    if(!b.chutes.empty()) {
+      for(const auto& ch : b.chutes)
+        pushChute(ch.topCenter, ch.baseCenter, ch.outDir, ch.halfWidthCm, ch.heightCm);
+      } else {
+      pushChute(b.topCenter, b.baseCenter, b.outDir, std::clamp(b.halfWidthCm - 120.f, 65.f, 460.f), b.heightCm);
+      }
+    }
+  if(active.empty())
+    return;
+
+  std::sort(active.begin(), active.end(), [](const Entry& a, const Entry& b) { return a.dist2 < b.dist2; });
+  const size_t n = std::min(active.size(), size_t(MaxEmitters));
+  outEmitters.reserve(n);
+  for(size_t i = 0; i < n; ++i) {
+    const auto& ch = active[i];
+    const float streamHalfW = std::clamp(ch.halfWidthCm, 55.f, 360.f);
+    const float tanX = -ch.outDir.z;
+    const float tanZ =  ch.outDir.x;
+    const uint32_t bHash = uint32_t(std::abs(int(ch.baseCenter.x))) * 73856093u ^
+                           uint32_t(std::abs(int(ch.baseCenter.z))) * 19349663u;
+
+    Waterfalls::EmitterSpan e;
+    e.topCenterWidth[0] = ch.topCenter.x;
+    e.topCenterWidth[1] = ch.topCenter.y;
+    e.topCenterWidth[2] = ch.topCenter.z;
+    e.topCenterWidth[3] = streamHalfW;
+    e.baseCenterH[0]    = ch.baseCenter.x;
+    e.baseCenterH[1]    = ch.baseCenter.y;
+    e.baseCenterH[2]    = ch.baseCenter.z;
+    e.baseCenterH[3]    = std::max(ch.heightCm, 250.f);
+    e.outDirWeight[0]   = ch.outDir.x;
+    e.outDirWeight[1]   = 0.f;
+    e.outDirWeight[2]   = ch.outDir.z;
+    e.outDirWeight[3]   = std::clamp((streamHalfW * ch.heightCm) / (120.f * 1200.f), 0.35f, 4.0f);
+    e.tanDirSeed[0]     = tanX;
+    e.tanDirSeed[1]     = 0.f;
+    e.tanDirSeed[2]     = tanZ;
+    e.tanDirSeed[3]     = detHash(bHash) * 100.f;
+    outEmitters.push_back(e);
     }
   }
 
@@ -558,6 +839,10 @@ void WaterfallSystem::addChunk(ChunkId id, const asset::WorldMesh& mesh) {
       Waterfalls::TriSample ts;
       ts.center = (a + b + c) * (1.f / 3.f);
       ts.normal = n * (1.f / len);
+      ts.minX   = std::min({a.x, b.x, c.x});
+      ts.maxX   = std::max({a.x, b.x, c.x});
+      ts.minZ   = std::min({a.z, b.z, c.z});
+      ts.maxZ   = std::max({a.z, b.z, c.z});
       ts.minY   = std::min({a.y, b.y, c.y});
       ts.maxY   = std::max({a.y, b.y, c.y});
       ts.area   = len * 0.5f;
@@ -611,6 +896,10 @@ void WaterfallSystem::addPackedMesh(const PackedMesh& mesh) {
       Waterfalls::TriSample ts;
       ts.center = (a + b + c) * (1.f / 3.f);
       ts.normal = n * (1.f / len);
+      ts.minX   = std::min({a.x, b.x, c.x});
+      ts.maxX   = std::max({a.x, b.x, c.x});
+      ts.minZ   = std::min({a.z, b.z, c.z});
+      ts.maxZ   = std::max({a.z, b.z, c.z});
       ts.minY   = std::min({a.y, b.y, c.y});
       ts.maxY   = std::max({a.y, b.y, c.y});
       ts.area   = len * 0.5f;
@@ -648,13 +937,16 @@ void WaterfallSystem::rebuildBasinsIfNeeded() {
   basins     = buildBasins(all);
   builtEpoch = epoch;
   uploadedKey.fill(0u);
+  uploadedEmitterKey.fill(0u);
+  simResetPending = true;
   }
 
 void WaterfallSystem::update(uint8_t fId, const Tempest::Vec3& camPos, bool enabled) {
   curSlot = uint8_t(fId % MaxFrames);
   if(!enabled) {
-    curQuadCount = 0u;
-    curSpray     = Waterfalls::SprayCapsule{};
+    curQuadCount    = 0u;
+    curEmitterCount = 0u;
+    curSpray        = Waterfalls::SprayCapsule{};
     curPlunges.fill(Tempest::Vec4{});
     curPlungeDirs.fill(Tempest::Vec4{});
     return;
@@ -662,8 +954,9 @@ void WaterfallSystem::update(uint8_t fId, const Tempest::Vec3& camPos, bool enab
 
   rebuildBasinsIfNeeded();
   if(basins.empty()) {
-    curQuadCount = 0u;
-    curSpray     = Waterfalls::SprayCapsule{};
+    curQuadCount    = 0u;
+    curEmitterCount = 0u;
+    curSpray        = Waterfalls::SprayCapsule{};
     curPlunges.fill(Tempest::Vec4{});
     curPlungeDirs.fill(Tempest::Vec4{});
     return;
@@ -671,21 +964,33 @@ void WaterfallSystem::update(uint8_t fId, const Tempest::Vec3& camPos, bool enab
 
   curSpray = nearestSprayCapsule(basins, camPos);
   nearestPlunges(basins, camPos, curPlunges, curPlungeDirs);
-  buildMistQuads(basins, camPos, quadsCpu);
-  curQuadCount = uint32_t(quadsCpu.size());
-  if(curQuadCount == 0u)
+  buildEmitters(basins, camPos, emittersCpu);
+  curEmitterCount = uint32_t(emittersCpu.size());
+  curQuadCount    = 0u;
+  if(curEmitterCount == 0u)
     return;
 
-  // Upload mist emitter buffer only when the active set changes (typically once per chunk/basin entry).
-  uint64_t key = (builtEpoch + 1u) * 1099511628211ull ^ uint64_t(curQuadCount);
-  if(!quadsCpu.empty())
-    key ^= uint64_t(std::abs(int(quadsCpu[0].posRadius[0]))) * 2654435761ull;
-  if(mistSsbo[curSlot].isEmpty()) {
-    mistSsbo[curSlot] = Resources::device().ssbo(Tempest::Uninitialized, MaxQuads * sizeof(Waterfalls::MistQuad));
-    uploadedKey[curSlot] = 0u;
+  // Upload GPU physics emitter spans only when the active set changes, and trigger analytical pre-warm on basin switch.
+  uint64_t eKey = (builtEpoch + 1u) * 1099511628211ull ^ uint64_t(curEmitterCount);
+  for(const auto& e : emittersCpu)
+    eKey = (eKey * 1099511628211ull) ^
+           uint64_t(uint32_t(std::abs(int(e.topCenterWidth[0]))) * 73856093u ^
+                    uint32_t(std::abs(int(e.topCenterWidth[2]))) * 19349663u);
+  if(eKey != lastEmitterKey) {
+    lastEmitterKey  = eKey;
+    simResetPending = true;
     }
-  if(uploadedKey[curSlot] != key) {
-    mistSsbo[curSlot].update(quadsCpu.data(), 0, curQuadCount * sizeof(Waterfalls::MistQuad));
-    uploadedKey[curSlot] = key;
+
+  if(emitterSsbo[curSlot].isEmpty()) {
+    emitterSsbo[curSlot] = Resources::device().ssbo(Tempest::Uninitialized, MaxEmitters * sizeof(Waterfalls::EmitterSpan));
+    uploadedEmitterKey[curSlot] = 0u;
+    }
+  if(particleSsbo.isEmpty()) {
+    particleSsbo    = Resources::device().ssbo(Tempest::Uninitialized, MaxParticles * sizeof(Waterfalls::Particle));
+    simResetPending = true;
+    }
+  if(uploadedEmitterKey[curSlot] != eKey) {
+    emitterSsbo[curSlot].update(emittersCpu.data(), 0, curEmitterCount * sizeof(Waterfalls::EmitterSpan));
+    uploadedEmitterKey[curSlot] = eKey;
     }
   }
