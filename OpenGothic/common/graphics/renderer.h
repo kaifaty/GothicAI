@@ -16,6 +16,7 @@
 #include "tonemapping.h"
 #include "grading.h"
 #include "dof.h"
+#include "motionblur.h"
 #include "skinsss.h"
 #include "wetness.h"
 #include "parallax.h"
@@ -70,6 +71,9 @@ class Renderer final {
     static float    benchCloudCoverage;
     // bench `shore off|on|default`: live water shoreline foam, caustics & wet shore band override (-1: setting)
     static int32_t  benchWaterShore;
+    // bench `motionblur off|on|default [strength]`: live camera + per-object motion blur override (-1: setting)
+    static int32_t  benchMotionBlur;
+    static float    benchMotionBlurStrength;
 
     void drawScene(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
                    bool sceneActive);
@@ -203,6 +207,10 @@ class Renderer final {
     Tonemap::VideoSettings tonemapSettings(Tempest::Size targetSize) const;
     void drawDof          (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview,
                            const Tempest::Texture2d& srcHdr, float rcasSharpness);
+    void setupMotionBlurSettings();
+    void prepareMotionBlur(uint64_t tickCount);
+    void drawMotionBlur   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview,
+                           const Tempest::Texture2d& srcHdr, float rcasSharpness);
     void drawSkinSss      (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     void drawWetSurfaces  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
     const Tempest::Attachment& activeGbufDiffuse() const {
@@ -330,6 +338,8 @@ class Renderer final {
       bool           agxLookCustom      = false;
       Grading::Mode  gradingMode        = Grading::Mode::Natural;
       Dof::Mode      dofMode            = Dof::Mode::Dialog;
+      bool           motionBlurEnabled  = true;
+      float          motionBlurStrength = 1.f;
       bool           skinSssEnabled     = true;
       bool           rainWetnessEnabled      = true;
       bool           parallaxEnabled         = true;
@@ -626,6 +636,18 @@ class Renderer final {
       uint64_t                  lastTick        = 0;
       bool                      activeThisFrame = false;
       } dof;
+
+    struct {
+      Tempest::Attachment       velocity;       // RG16F, internal G-buffer size: clamped half-blur vector (output px)
+      Tempest::Attachment       tileMaxH;       // RG16F, tileW x velH: separable horizontal tile-max
+      Tempest::Attachment       tileMax;        // RG16F, tileW x tileH: 2D tile-max
+      Tempest::Attachment       neighborMax;    // RG16F, tileW x tileH: 3x3 neighborhood max
+      Tempest::Attachment       output;         // R11G11B10UF, full output size: reconstructed HDR linear frame
+      Tempest::Matrix4x4        reproject;      // camera reprojection for current frame (from prepareMotion)
+      uint64_t                  lastTick         = 0;
+      float                     halfShutterScale = 0.f;
+      bool                      activeThisFrame  = false;
+      } motionBlur;
 
     struct {
       Tempest::Attachment       temp;

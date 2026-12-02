@@ -5,6 +5,7 @@
 #include "graphics/tonemapping.h"
 #include "graphics/grading.h"
 #include "graphics/dof.h"
+#include "graphics/motionblur.h"
 #include "graphics/skinsss.h"
 #include "graphics/wetness.h"
 #include "graphics/parallax.h"
@@ -1055,6 +1056,74 @@ void waterShoreMath() {
   require(cInland.second >= WaterShore::EmptyDistCm * 0.5f, "far inland texel stays sentinel empty");
   }
 
+void motionBlurMath() {
+  // 1. Switch and strength parsing (INI / env / bench).
+  bool  on  = false;
+  float str = 0.f;
+  require(MotionBlur::parseSwitch("on", on, str) && on && std::abs(str - 1.f) < 1e-6f, "mb on");
+  require(MotionBlur::parseSwitch("1", on, str) && on && std::abs(str - 1.f) < 1e-6f, "mb 1");
+  require(MotionBlur::parseSwitch("off", on, str) && !on && str == 0.f, "mb off");
+  require(MotionBlur::parseSwitch("0", on, str) && !on && str == 0.f, "mb 0");
+  require(MotionBlur::parseSwitch("0.5", on, str) && on && std::abs(str - 0.5f) < 1e-6f, "mb float 0.5");
+  require(MotionBlur::parseSwitch("1.75", on, str) && on && std::abs(str - 1.75f) < 1e-6f, "mb float 1.75");
+  require(MotionBlur::parseSwitch("0.0", on, str) && !on && str == 0.f, "mb 0.0 disables");
+  require(MotionBlur::parseSwitch("5.0", on, str) && on && std::abs(str - 2.5f) < 1e-6f, "mb upper clamp 2.5");
+  require(!MotionBlur::parseSwitch("bogus", on, str), "mb invalid string rejected");
+  require(!MotionBlur::parseSwitch("-1", on, str), "mb negative rejected");
+
+  // 2. Resolution-invariant max radius, tile size, and tile grid rounding.
+  require(std::abs(MotionBlur::maxRadiusPx(720)  - 13.f) < 1e-5f, "mb radius 720p");
+  require(std::abs(MotionBlur::maxRadiusPx(1080) - 20.f) < 1e-5f, "mb radius 1080p");
+  require(std::abs(MotionBlur::maxRadiusPx(1440) - 27.f) < 1e-5f, "mb radius 1440p");
+  require(std::abs(MotionBlur::maxRadiusPx(2160) - 40.f) < 1e-5f, "mb radius 4K");
+  require(MotionBlur::maxRadiusPx(240)  == 12.f, "mb radius lower clamp");
+  require(MotionBlur::maxRadiusPx(4320) == 40.f, "mb radius upper clamp");
+
+  require(MotionBlur::tileSizePx(720)       == 14u, "mb tile 720p native");
+  require(MotionBlur::tileSizePx(1080)      == 21u, "mb tile 1080p native");
+  require(MotionBlur::tileSizePx(1440)      == 28u, "mb tile 1440p native");
+  require(MotionBlur::tileSizePx(2160)      == 32u, "mb tile 4K clamped 32");
+  require(MotionBlur::tileSizePx(720, 1440) == 15u, "mb tile TAAU 720p->1440p covers 27px max radius (15*2=30 >= 27)");
+
+  const auto g1080 = MotionBlur::tileGridSize(1920, 1080, 20);
+  require(g1080.w == 96u && g1080.h == 54u, "mb exact tile grid 1080p");
+  const auto g720 = MotionBlur::tileGridSize(1280, 720, 13);
+  require(g720.w == 99u && g720.h == 56u, "mb rounded-up tile grid 720p");
+
+  // 3. Frame-rate-independent 180-degree shutter normalization across 30..120 FPS.
+  const float s60  = MotionBlur::evaluateHalfShutterScale(1.f / 60.f, 1.f);
+  const float s120 = MotionBlur::evaluateHalfShutterScale(1.f / 120.f, 1.f);
+  const float s30  = MotionBlur::evaluateHalfShutterScale(1.f / 30.f, 1.f);
+  const float s15  = MotionBlur::evaluateHalfShutterScale(1.f / 15.f, 1.f);
+  const float s240 = MotionBlur::evaluateHalfShutterScale(1.f / 240.f, 1.f);
+  require(std::abs(s60  - 0.25f)  < 1e-5f, "60 fps half-shutter = 0.25 (180 deg)");
+  require(std::abs(s120 - 0.50f)  < 1e-5f, "120 fps half-shutter = 0.50 (constant exposure)");
+  require(std::abs(s30  - 0.125f) < 1e-5f, "30 fps half-shutter = 0.125 (constant exposure)");
+  require(std::abs(s15  - 0.0625f)< 1e-5f, "15 fps half-shutter clamps at 0.25x");
+  require(std::abs(s240 - 0.50f)  < 1e-5f, "240 fps half-shutter clamps at 2.0x");
+  // Same physical velocity (600 px/s -> 10 px @ 60fps, 5 px @ 120fps, 20 px @ 30fps) yields identical half-blur!
+  require(std::abs(10.f * s60 - 5.f * s120) < 1e-4f, "60 vs 120 fps identical streak length");
+  require(std::abs(10.f * s60 - 20.f * s30) < 1e-4f, "60 vs 30 fps identical streak length");
+  require(MotionBlur::evaluateHalfShutterScale(1.f / 60.f, 0.f) == 0.f, "zero strength disables");
+  require(std::abs(MotionBlur::evaluateHalfShutterScale(0.f, 1.f) - 0.25f) < 1e-5f, "zero dt falls back to 60 fps");
+
+  // 4. Depth-aware reconstruction weights (zero background bleed onto sharp foreground; foreground spills onto background).
+  const float wBgOntoStillFg = MotionBlur::sampleWeight(4.f, 200.f, 500.f, 0.f, 12.f);
+  require(wBgOntoStillFg == 0.f, "fast background never bleeds onto stationary foreground pillar/hero");
+
+  const float wFgOntoStillBg = MotionBlur::sampleWeight(4.f, 500.f, 200.f, 0.f, 12.f);
+  require(wFgOntoStillBg > 0.5f && wFgOntoStillBg < 1.f, "fast foreground blurs smoothly over stationary background");
+
+  const float wBgBehindMovingFg = MotionBlur::sampleWeight(4.f, 200.f, 500.f, 12.f, 0.f);
+  require(wBgBehindMovingFg > 0.5f, "moving foreground becomes semi-transparent revealing static background");
+
+  const float wPanWall = MotionBlur::sampleWeight(5.f, 500.f, 505.f, 12.f, 12.f);
+  require(wPanWall > 2.f, "co-moving surface at matching depth receives full smooth cylinder+cone weight");
+
+  const float wPanEdge = MotionBlur::sampleWeight(5.f, 4000.f, 600.f, 20.f, 20.f);
+  require(wPanEdge > 2.f, "co-moving depth silhouette stays continuous without hard step cutoff");
+  }
+
 int main() {
   try {
     jitterSequence();
@@ -1079,6 +1148,7 @@ int main() {
     volumetricLightsMath();
     volumetricCloudsMath();
     waterShoreMath();
+    motionBlurMath();
     std::cout << "{\"test\":\"taa\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }

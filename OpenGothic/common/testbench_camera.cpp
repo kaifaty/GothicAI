@@ -956,6 +956,19 @@ bool cameraCommand(const CameraContext& ctx,const std::string& line,const std::v
       Renderer::benchDofStrength = a.size()>3 ? std::clamp(num(a, 3, 1.f), 0.1f, 2.5f) : 1.f;
       }
     }
+  else if(c=="motionblur" && a.size()>1) {
+    // motionblur off|on|default [strength]: control camera + per-object motion blur live for A/B shots
+    bool  on  = true;
+    float str = 1.f;
+    if(a[1]=="default") {
+      Renderer::benchMotionBlur         = -1;
+      Renderer::benchMotionBlurStrength = 1.f;
+      }
+    else if(MotionBlur::parseSwitch(a[1], on, str)) {
+      Renderer::benchMotionBlur         = on ? 1 : 0;
+      Renderer::benchMotionBlurStrength = (on && a.size()>2) ? std::clamp(num(a, 2, str), 0.1f, 2.5f) : str;
+      }
+    }
   else if(c=="sss" && a.size()>1) {
     // sss off|on|default [widthCm] [strength]: control skin SSS live for same-frame A/B shots
     bool on = true;
