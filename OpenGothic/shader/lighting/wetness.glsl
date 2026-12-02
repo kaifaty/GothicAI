@@ -54,6 +54,21 @@ vec3 wetPorousAlbedo(vec3 gbufSrgb, float baseRoughness, float metallic, float w
   return clamp(darkened, vec3(0.0), vec3(1.0));
   }
 
+// Standing puddle distance fade (matches Wetness::puddleDistanceFade in common/graphics/wetness.h):
+// keeps full standing puddles in the near/mid ground (0..18 m) while transitioning distant ground (18..42 m)
+// cleanly to wet dark stone, preventing distant piers from visually flooding into the sky reflection.
+float wetPuddleDistanceFade(float camDistCm) {
+  return 1.0 - smoothstep(1800.0, 4200.0, camDistCm);
+  }
+
+// Gentle grazing-angle roughness lift beyond 8..22 m (matches Wetness::puddleRoughness):
+// preserves crisp 0.022 mirrors nearby while avoiding harsh flat-sky sheets at shallow far angles.
+float wetPuddleRoughness(float camDistCm, float viewUp) {
+  const float grazing = 1.0 - smoothstep(0.06, 0.24, max(viewUp, 0.0));
+  const float distW   = smoothstep(800.0, 2200.0, camDistCm);
+  return 0.022 + 0.075 * grazing * distW;
+  }
+
 // Standing puddle mask in [0, 1] on genuinely flat horizontal ground & stone plazas.
 // Water pools in low cobblestone mortar crevices (low AO) before flooding flat stone crowns.
 float wetPuddleMask(vec3 worldPosCm, vec3 geomN, float ao, float albedoLuma, float puddleLevel) {
@@ -65,17 +80,17 @@ float wetPuddleMask(vec3 worldPosCm, vec3 geomN, float ao, float albedoLuma, flo
   if(flatUp <= 0.001)
     return 0.0;
 
-  // Macro depressions (~3.2 m & ~1.1 m) + fine stone-scale variation (~0.45 m).
+  // Macro depressions (~2.6 m & ~0.9 m) + fine stone-scale variation (~0.45 m) leaving clear wet-stone islands.
   const vec2  posM    = worldPosCm.xz * 0.01;
-  const float macro   = wetFbm(posM * 0.32 + vec2(4.1, -2.7));
+  const float macro   = wetFbm(posM * 0.38 + vec2(4.1, -2.7));
   const float detail  = wetValueNoise(posM * 2.1 + vec2(-9.3, 5.2));
   // Gentle crevice height bias from AO + low-weight albedo luma so puddle rims stay organic without pixel speckle.
   const float crevice = clamp((1.0 - ao) * 0.55 + (1.0 - smoothstep(0.10, 0.65, albedoLuma)) * 0.14, 0.0, 1.0);
 
   // Height of terrain + stone relief (~0.18..0.72); puddles fill wherever basin < waterH.
-  const float basin   = macro * 0.80 + detail * 0.14 - crevice * 0.16;
-  // At puddleLevel=0.35 only mortar/low dips pool; at 1.0 organic puddles cover ~45-55% of open plaza.
-  const float waterH  = mix(0.24, 0.51, puddleLevel);
+  const float basin   = macro * 0.78 + detail * 0.18 - crevice * 0.14;
+  // At puddleLevel=0.35 only mortar/low dips pool; at 1.0 organic puddles cover ~35-42% with clear wet stone between them.
+  const float waterH  = mix(0.22, 0.445, puddleLevel);
   const float puddle  = smoothstep(waterH + 0.042, waterH - 0.028, basin);
   return clamp(puddle * flatUp, 0.0, 1.0);
   }

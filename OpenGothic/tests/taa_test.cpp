@@ -834,6 +834,20 @@ void wetnessMath() {
   require(Wetness::parseLevel("0.65", lvl) && std::abs(lvl - 0.65f) < 1e-4f, "parse numeric");
   require(Wetness::parseLevel("2.5", lvl) && lvl == 1.f, "clamp > 1");
   require(!Wetness::parseLevel("bogus", lvl), "reject invalid level");
+
+  // 5. Puddle distance fade & far grazing-angle roughness softening.
+  require(Wetness::puddleDistanceFade(500.f) == 1.f, "near puddles keep full weight");
+  require(Wetness::puddleDistanceFade(1800.f) == 1.f, "puddle fade starts at 18 m");
+  const float midPuddleFade = Wetness::puddleDistanceFade(3000.f);
+  require(midPuddleFade > 0.4f && midPuddleFade < 0.6f, "mid-range puddle fade at 30 m is smooth");
+  require(Wetness::puddleDistanceFade(4200.f) == 0.f, "distant puddles >42 m fade to wet stone");
+  require(std::abs(Wetness::puddleRoughness(500.f, 0.10f) - Wetness::PuddleBaseRough) < 1e-5f,
+          "close puddles keep crisp 0.022 mirror roughness even at shallow angle");
+  require(std::abs(Wetness::puddleRoughness(2500.f, 0.50f) - Wetness::PuddleBaseRough) < 1e-5f,
+          "steep mid-range puddles stay crisp");
+  const float farGrazingRough = Wetness::puddleRoughness(2500.f, 0.05f);
+  require(farGrazingRough > 0.09f && farGrazingRough < 0.11f,
+          "far grazing puddles lift roughness smoothly to avoid flat-sky sheets");
   }
 
 // Height-map Parallax Occlusion Mapping (parallax.h / parallax.glsl, step D4).

@@ -50,6 +50,25 @@ inline float puddleFromWetness(float wetness) {
   return smoothstep(0.22f, 0.92f, std::clamp(wetness, 0.f, 1.f));
   }
 
+// Standing puddle distance fade (mirrors wetPuddleDistanceFade in shader/lighting/wetness.glsl):
+// keeps crisp puddles in the near/mid field (0..18 m) and fades them smoothly into wet stone by 42 m
+// so distant piers/streets don't turn into bright sky sheets behind sub-pixel ATEST grass tufts.
+constexpr float PuddleFadeStartCm = 1800.f;
+constexpr float PuddleFadeEndCm   = 4200.f;
+constexpr float PuddleBaseRough   = 0.022f;
+
+inline float puddleDistanceFade(float camDistCm) {
+  return 1.f - smoothstep(PuddleFadeStartCm, PuddleFadeEndCm, camDistCm);
+  }
+
+// Grazing-angle roughness softening for mid/far standing puddles (mirrors wetPuddleRoughness in wetness.glsl):
+// close/steep puddles stay sharp 0.022 mirrors; shallow distant angles lift slightly to avoid flat chrome slabs.
+inline float puddleRoughness(float camDistCm, float viewUp) {
+  const float grazing = 1.f - smoothstep(0.06f, 0.24f, std::max(viewUp, 0.f));
+  const float distW   = smoothstep(800.f, 2200.f, camDistCm);
+  return PuddleBaseRough + 0.075f * grazing * distW;
+  }
+
 // Advance wetness state by dtSec toward targetRain in [0, 1].
 inline void step(State& st, float dtSec, float targetRain, float sunY = 0.f) {
   const float dt   = std::clamp(dtSec, 0.f, 10.f);
