@@ -33,9 +33,10 @@ float hairFresnel(float cosTheta) {
   }
 
 // albedo - linear; strand - the hair's direction, root to tip; view, light - towards the eye and the light;
-// strandId - 0..1, the strand's number from the hair map; backlit - how much of the light from behind gets through.
+// strandId - 0..1, the strand's number from the hair map; backlit - how much of the light from behind gets through;
+// roughness - effective longitudinal roughness; reach - baked self-shadowing reach [0..1] (orm.r).
 // Returns the radiance per unit of the light's irradiance: the cosine is inside
-vec3 hairBrdf(vec3 albedo, vec3 strand, vec3 view, vec3 light, float strandId, float backlit, float roughness) {
+vec3 hairBrdf(vec3 albedo, vec3 strand, vec3 view, vec3 light, float strandId, float backlit, float roughness, float reach) {
   const vec3  n         = -strand; // Karis' frame: along the hair, towards the root
   const vec3  pigment   = albedo*albedo;
   const float voL       = dot(view, light);
@@ -52,6 +53,11 @@ vec3 hairBrdf(vec3 albedo, vec3 strand, vec3 view, vec3 light, float strandId, f
   const float wetH   = hairWetHint(roughness);
   const float shift  = (HairShift + (strandId - 0.5)*2.0*HairShiftVary) * mix(1.0, 0.55, wetH);
   const float r2     = roughness*roughness;
+  const float rClmp  = clamp(reach, 0.0, 1.0);
+  // Outer fibers catch direct cuticle R specular; deep interior hair stays free of noisy specular dots.
+  const float rOcc   = mix(0.10, 1.0, rClmp * rClmp);
+  // Chromatic dual-scattering transmittance keeps shadowed interior hair rich and warm like Cycles.
+  const vec3  msTint = hairMultiScatterTint(albedo, rClmp);
 
   vec3 s = vec3(0);
   { // R
@@ -61,7 +67,7 @@ vec3 hairBrdf(vec3 albedo, vec3 strand, vec3 view, vec3 light, float strandId, f
     const float mp = hairLobe(r2*sqrt(2.0)*max(cosHalfPhi, 1e-3), sinThetaL + sinThetaV - sh);
     const float np = 0.25*cosHalfPhi;
     const float fp = hairFresnel(sqrt(clamp(0.5 + 0.5*voL, 0.0, 1.0)));
-    s += vec3(mp*np*fp * mix(1.0, backlit, clamp(-voL, 0.0, 1.0)) * mix(1.0, 1.35, wetH));
+    s += vec3(mp*np*fp * mix(1.0, backlit, clamp(-voL, 0.0, 1.0)) * mix(1.0, 1.35, wetH) * rOcc);
   }
   { // TT
     const float mp = hairLobe(r2*0.5, sinThetaL + sinThetaV - shift);
@@ -71,7 +77,7 @@ vec3 hairBrdf(vec3 albedo, vec3 strand, vec3 view, vec3 light, float strandId, f
     const float fp = (1.0-f)*(1.0-f);
     const vec3  tp = pow(pigment, vec3(0.5*sqrt(max(1.0 - h*h*a*a, 0.0))/cosThetaD));
     const float np = exp(-3.65*cosPhi - 3.98);
-    s += mp*np*fp*tp*backlit;
+    s += mp*np*fp*tp*backlit * msTint;
   }
   { // TRT
     const float mp = hairLobe(r2*2.0, sinThetaL + sinThetaV - 4.0*shift);
@@ -79,19 +85,25 @@ vec3 hairBrdf(vec3 albedo, vec3 strand, vec3 view, vec3 light, float strandId, f
     const float fp = (1.0-f)*(1.0-f)*f;
     const vec3  tp = pow(pigment, vec3(0.8/cosThetaD));
     const float np = exp(17.0*cosPhi - 16.78);
-    s += mp*np*fp*tp * mix(1.0, 0.60, wetH);
+    s += mp*np*fp*tp * mix(1.0, 0.60, wetH) * msTint;
   }
-  { // light scattered between the hairs: Kajiya-Kay's diffuse, softened, round the fibre as the eye sees it
+  { // Dual-scattering diffuse + warm internal multi-scatter bounce inside hair mass
     const float kajiya = 1.0 - abs(sinThetaL);
     const vec3  facing = vp * inversesqrt(max(dot(vp,vp), 1e-6));
     const float wrap   = clamp((dot(facing, light) + 1.0)*0.25, 0.0, 1.0);
-    s += albedo * (Fd_Lambert*HairScatter*mix(wrap, kajiya, 0.33));
+    s += albedo * (Fd_Lambert*HairScatter*mix(wrap, kajiya, 0.33)) * msTint;
+    s += albedo * sqrt(max(albedo, vec3(1e-4))) *
+         (Fd_Lambert * 0.45 * (0.45 + 0.55 * wrap) * (1.0 - 0.40 * rClmp)) * msTint;
   }
   return max(s, vec3(0));
   }
 
+vec3 hairBrdf(vec3 albedo, vec3 strand, vec3 view, vec3 light, float strandId, float backlit, float roughness) {
+  return hairBrdf(albedo, strand, view, light, strandId, backlit, roughness, 1.0);
+  }
+
 vec3 hairBrdf(vec3 albedo, vec3 strand, vec3 view, vec3 light, float strandId, float backlit) {
-  return hairBrdf(albedo, strand, view, light, strandId, backlit, HairRoughness);
+  return hairBrdf(albedo, strand, view, light, strandId, backlit, HairRoughness, 1.0);
   }
 
 // How much of a light reaches hair whose surface normal makes this cosine with it. Light cannot come out of the

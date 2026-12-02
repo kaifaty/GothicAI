@@ -207,6 +207,20 @@ void testLod2DAndRoughness() {
   require(stubNear.activeStrands > 0 && stubNear.shadowStrands == 0, "stubble visible near, never casts shadows");
   require(stubFar.activeStrands == 0, "stubble culled past 1.6 m");
 
+  // Close-up portrait density floor (Phase H3.5): even on Metal profile at 0.4 m, crown & stubble keep dense fine strands.
+  HairLodParams metalP;
+  metalP.targetMergePx = 0.65f;
+  metalP.metalProfile  = true;
+  const auto metalCrown04 = HairLod::evaluateGroup(asset.groups[0], 0.4f, 1.f, pxAt(0.4f), metalP);
+  const auto metalStub04  = HairLod::evaluateGroup(asset.groups[3], 0.4f, 1.f, pxAt(0.4f), metalP);
+  const auto metalCrown25 = HairLod::evaluateGroup(asset.groups[0], 2.5f, 1.f, pxAt(2.5f), metalP);
+  require(metalCrown04.activeStrands * 10u >= asset.groups[0].strandCount * 8u,
+          "Metal close-up (0.4 m) preserves >= 80% crown strands without noodle fattening");
+  require(metalStub04.activeStrands * 10u >= asset.groups[3].strandCount * 8u,
+          "Metal close-up (0.4 m) preserves >= 80% stubble strands without sparse dots");
+  require(metalCrown25.activeStrands * 4u <= asset.groups[0].strandCount,
+          "Metal mid/far distance (2.5 m) still compresses crown strands >= 4x for crowd perf");
+
   // Beard visible at 1 m, culled past 4.5 m.
   const auto beardNear = HairLod::evaluateGroup(asset.groups[2], 1.0f, 1.f, pxAt(1.0f), vulkanP);
   const auto beardFar  = HairLod::evaluateGroup(asset.groups[2], 4.6f, 1.f, pxAt(4.6f), vulkanP);
