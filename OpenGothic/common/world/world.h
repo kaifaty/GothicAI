@@ -317,6 +317,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     uint64_t             tickCount() const override { return tickCountPtr!=nullptr ? *tickCountPtr : implTickCount(); }
     void                 setDayTime(int32_t h,int32_t min);
     gtime                time() const;
+    WorldScheduler&      scheduler()       { return wobj.scheduler(); }
+    const WorldScheduler& scheduler() const { return wobj.scheduler(); }
 
     Focus                validateFocus(const Focus& def);
     Focus                findFocus(const Npc& pl, const Focus &def);

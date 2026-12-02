@@ -43,6 +43,8 @@ bool farMonsterFlagEnabled() {
 }
 
 struct WorldObjects::FarIdleState final {
+  static constexpr uint32_t InvalidHandle = IndexedDeadlineHeap<uint64_t,uint32_t,uint32_t>::InvalidHandle;
+
   struct SleepingActor {
     Npc*                      npc       = nullptr;
     uint64_t                  entered   = 0;
@@ -50,6 +52,8 @@ struct WorldObjects::FarIdleState final {
     uint64_t                  stepAt            = 0;
     uint64_t                  nativeThresholdMs = 0;
     int64_t                   routineAt         = 0;
+    uint32_t                  stepHandle        = InvalidHandle;
+    uint32_t                  routineHandle     = InvalidHandle;
     std::pair<int32_t,int32_t> cell{};
     bool                      monster           = false;
     };
@@ -59,17 +63,17 @@ struct WorldObjects::FarIdleState final {
     std::vector<uint32_t> actors;
     };
 
-  std::unordered_map<uint32_t, SleepingActor> sleeping;
-  std::map<std::pair<int32_t,int32_t>, Cell>  cells;
-  std::vector<uint32_t>                       interestWakes;
-  std::set<std::pair<uint64_t, uint32_t>>     deadlines;
-  std::set<std::pair<int64_t, uint32_t>>      routineDeadlines;
-  std::optional<AnimationLod::View>           view;
-  Tempest::Vec3                               viewHero{};
-  uint64_t                                    viewGeneration = 1;
-  uint64_t                                    poseLead = 0;
-  uint64_t                                    lastDt   = 0;
-  size_t                                      monsterSleeping = 0;
+  std::unordered_map<uint32_t, SleepingActor>         sleeping;
+  std::map<std::pair<int32_t,int32_t>, Cell>          cells;
+  std::vector<uint32_t>                               interestWakes;
+  IndexedDeadlineHeap<uint64_t, uint32_t, uint32_t>   deadlines;
+  IndexedDeadlineHeap<int64_t,  uint32_t, uint32_t>   routineDeadlines;
+  std::optional<AnimationLod::View>                   view;
+  Tempest::Vec3                                       viewHero{};
+  uint64_t                                            viewGeneration = 1;
+  uint64_t                                            poseLead = 0;
+  uint64_t                                            lastDt   = 0;
+  size_t                                              monsterSleeping = 0;
   };
 
 void WorldObjects::FarIdleDeleter::operator()(FarIdleState* state) const {
@@ -103,6 +107,13 @@ uint64_t WorldObjects::farIdleViewGeneration() const {
 void WorldObjects::scheduleFarIdle(uint32_t seq, uint64_t now) {
   auto& record   = farIdle->sleeping.at(seq);
   const auto& npc = *record.npc;
+  const auto commitStep = [&](uint64_t due) {
+    record.stepAt = due;
+    if(record.stepHandle!=FarIdleState::InvalidHandle)
+      farIdle->deadlines.update(record.stepHandle,due);
+    else
+      record.stepHandle = farIdle->deadlines.push(due,seq,seq);
+    };
   if(record.nativeThresholdMs!=0) {
     auto next = npc.aiState.loopNextTime;
     if(record.nativeThresholdMs<std::numeric_limits<uint64_t>::max() && npc.societyPoseSuspended) {
@@ -110,14 +121,12 @@ void WorldObjects::scheduleFarIdle(uint32_t seq, uint64_t now) {
       const auto prepare = action>farIdle->poseLead ? action-farIdle->poseLead : 0;
       next = std::min(next,prepare);
       }
-    record.stepAt = std::max(next,now+1);
-    farIdle->deadlines.emplace(record.stepAt,seq);
+    commitStep(std::max(next,now+1));
     return;
     }
   const auto* activity = npc.activityEvents.activity;
   if(activity==nullptr) {
-    record.stepAt = now+1;
-    farIdle->deadlines.emplace(record.stepAt,seq);
+    commitStep(now+1);
     return;
     }
   const auto* point = activity->point;
@@ -135,8 +144,7 @@ void WorldObjects::scheduleFarIdle(uint32_t seq, uint64_t now) {
     const auto prepare = gesture>farIdle->poseLead ? gesture-farIdle->poseLead : 0;
     next = std::min(next,prepare);
     }
-  record.stepAt = std::max(next,now+1);
-  farIdle->deadlines.emplace(record.stepAt,seq);
+  commitStep(std::max(next,now+1));
   }
 
 void WorldObjects::resumeFarIdlePose(Npc& npc, uint64_t poseClock) {
@@ -166,10 +174,11 @@ void WorldObjects::sleepFarIdle(Npc& npc, std::optional<gtime> monsterWindowEnd,
   record.monster           = monsterWindowEnd.has_value();
   record.nativeThresholdMs = nativeThresholdMs;
   record.stepAt            = 0;
+  record.stepHandle        = FarIdleState::InvalidHandle;
   record.routineAt         = record.monster ? monsterWindowEnd->toInt() :
                              nativeThresholdMs!=0 ? npc.aiState.eTime.toInt() :
                              std::min(npc.aiState.eTime.toInt(),npc.activityEvents.deadline.toInt());
-  farIdle->routineDeadlines.emplace(record.routineAt,seq);
+  record.routineHandle     = farIdle->routineDeadlines.push(record.routineAt,seq,seq);
 
   npc.societySleeping      = true;
   npc.societyPoseSuspended = (record.monster || nativeThresholdMs!=0) ? npc.canPauseDistantPose(0) :
@@ -228,9 +237,10 @@ void WorldObjects::wakeFarIdle(Npc& npc) {
   npc.foodPoolTick      = now;
   updateSocietyDispatch(npc);
 
-  if(record.stepAt!=0)
-    farIdle->deadlines.erase({record.stepAt,seq});
-  farIdle->routineDeadlines.erase({record.routineAt,seq});
+  if(record.stepHandle!=FarIdleState::InvalidHandle)
+    farIdle->deadlines.erase(record.stepHandle);
+  if(record.routineHandle!=FarIdleState::InvalidHandle)
+    farIdle->routineDeadlines.erase(record.routineHandle);
   auto cell = farIdle->cells.find(record.cell);
   if(cell!=farIdle->cells.end()) {
     std::erase(cell->second.actors,seq);
@@ -326,33 +336,32 @@ void WorldObjects::prepareFarIdle(uint64_t dt) {
   if(lead>farIdle->poseLead) {
     farIdle->poseLead = lead;
     for(auto& [seq, record] : farIdle->sleeping) {
-      if(record.stepAt!=0) {
-        farIdle->deadlines.erase({record.stepAt,seq});
+      if(record.stepHandle!=FarIdleState::InvalidHandle) {
         record.stepAt = now;
-        farIdle->deadlines.emplace(now,seq);
+        farIdle->deadlines.update(record.stepHandle,now);
         }
       }
     }
   if(farIdle->sleeping.empty())
     return;
 
-  while(!farIdle->routineDeadlines.empty() && farIdle->routineDeadlines.begin()->first<=gameNow) {
-    const auto seq = farIdle->routineDeadlines.begin()->second;
+  while(!farIdle->routineDeadlines.empty() && farIdle->routineDeadlines.topTime()<=gameNow) {
+    const auto seq = farIdle->routineDeadlines.top().payload;
     const auto found = farIdle->sleeping.find(seq);
     if(found!=farIdle->sleeping.end() && found->second.npc!=nullptr)
       wakeFarIdle(*found->second.npc);
     else
-      farIdle->routineDeadlines.erase(farIdle->routineDeadlines.begin());
+      farIdle->routineDeadlines.pop();
     }
 
-  while(!farIdle->deadlines.empty() && farIdle->deadlines.begin()->first<=now) {
-    const auto seq = farIdle->deadlines.begin()->second;
-    farIdle->deadlines.erase(farIdle->deadlines.begin());
+  while(!farIdle->deadlines.empty() && farIdle->deadlines.topTime()<=now) {
+    const auto seq = farIdle->deadlines.pop().payload;
     const auto found = farIdle->sleeping.find(seq);
     if(found==farIdle->sleeping.end() || found->second.npc==nullptr)
       continue;
     auto& record = found->second;
-    record.stepAt = 0;
+    record.stepAt     = 0;
+    record.stepHandle = FarIdleState::InvalidHandle;
     auto& npc = *record.npc;
     if(record.nativeThresholdMs!=0) {
       if(npc.societyPoseSuspended && record.nativeThresholdMs<std::numeric_limits<uint64_t>::max()) {
