@@ -121,6 +121,30 @@ vec3 reconstructGeomNormal(ivec2 px, ivec2 res, vec3 pC, float linZ, vec3 viewV,
   return gN;
   }
 
+// Detect nearby ground-level ATEST grass/reed tufts (within 1.8 m depth so overhead tree canopies never
+// punch halos onto distant streets). Suppresses mirror puddle speckle right inside/around sparse 2D tufts
+// while keeping the underlying stone/dirt dark and wet.
+float computeAtestFoliageProximity(ivec2 px, ivec2 res, float linZ) {
+  const ivec2 offs[8] = ivec2[8](
+    ivec2(-1,  0), ivec2( 1,  0), ivec2( 0, -1), ivec2( 0,  1),
+    ivec2(-2, -2), ivec2( 2, -2), ivec2(-2,  2), ivec2( 2,  2)
+    );
+  const float w[8] = float[8](1.0, 1.0, 1.0, 1.0, 0.65, 0.65, 0.65, 0.65);
+
+  float hit = 0.0;
+  for(int i = 0; i < 8; ++i) {
+    const ivec2 q = clamp(px + offs[i], ivec2(0), res - ivec2(1));
+    const float h = texelFetch(gbufDiffuse, q, 0).a;
+    if((int(h * 255.0 + 0.5) & (1 << 2)) == 0)
+      continue;
+    const float d  = texelFetch(zbuffer, q, 0).r;
+    const float zq = linearDepth(d, scene.clipInfo);
+    if(abs(zq - linZ) < 180.0)
+      hit += w[i];
+    }
+  return smoothstep(0.0, 1.5, hit);
+  }
+
 #if defined(RAY_QUERY)
 // Trace strictly against CM_Opaque (solid roofs, walls, ceilings, archways, market stall roofs/awnings, crates):
 // CM_Transparent holds alpha-tested tree leaf billboards & bushes which gl_RayFlagsOpaqueEXT would turn into
@@ -253,13 +277,20 @@ void main() {
         streaks  = wetWallStreaks(worldP, geomN, push.timeSec, push.rippleIntensity);
         localWet = clamp(push.wetness * skyExposure * upFacing * farFade * (slopeFactor + 0.28 * streaks), 0.0, 1.0);
 
-        const float luma = dot(diff.rgb, vec3(0.2126, 0.7152, 0.0722));
-        puddle = wetPuddleMask(worldP, geomN, baseAo, luma, push.puddleLevel * skyExposure * farFade) *
-                 (1.0 - baseMet);
+        const float puddleDistFade = wetPuddleDistanceFade(camDist);
+        if(puddleDistFade > 0.001) {
+          const float luma = dot(diff.rgb, vec3(0.2126, 0.7152, 0.0722));
+          puddle = wetPuddleMask(worldP, geomN, baseAo, luma, push.puddleLevel * skyExposure * puddleDistFade) *
+                   (1.0 - baseMet);
+          if(puddle > 0.01) {
+            const float atestProx = computeAtestFoliageProximity(px, res, linZ);
+            puddle *= (1.0 - atestProx);
+            }
 #if defined(RAY_QUERY)
-        if(puddle > 0.01 && isElevatedPropOrCanopy(worldP))
-          puddle = 0.0;
+          if(puddle > 0.01 && isElevatedPropOrCanopy(worldP))
+            puddle = 0.0;
 #endif
+          }
         }
       }
     }
@@ -274,14 +305,14 @@ void main() {
 
   // 2. Roughness drop:
   //    - Rain damp stays in 0.46..0.54; wave-washed shoreline glosses down to 0.22..0.34 right above waterline;
-  //    - Standing rain puddles snap to 0.022 mirror meniscus.
+  //    - Standing rain puddles snap to crisp mirror meniscus nearby, softening slightly at far grazing angles.
   const float rainTarget   = mix(0.54, 0.46, streaks * 0.55 + 0.45 * localWet);
   const float rainRough    = mix(baseR, min(baseR, rainTarget), localWet * 0.88);
   const float shoreTarget  = mix(0.44, 0.18, smoothstep(0.28, 0.88, shoreWet));
   const float shoreRough   = mix(baseR, min(baseR, shoreTarget), shoreWet * 0.92);
   const float dampRough    = min(rainRough, shoreRough);
   const float waterSurface = smoothstep(0.18, 0.48, puddle);
-  const float puddleRough  = 0.022;
+  const float puddleRough  = wetPuddleRoughness(camDist, viewV.y);
   const float finalRough   = clamp(mix(dampRough, puddleRough, waterSurface), 0.022, 1.0);
 
   // 3. Normal flattening in puddles + animated concentric raindrop ripples.
