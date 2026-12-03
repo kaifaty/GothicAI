@@ -34,6 +34,22 @@ Kind classify(std::string_view matName, std::string_view texName);
 bool parseSwitch(std::string_view s, bool& out);
 int  envOverride(); // -1 unset, 0 off, 1 on
 bool resolveEnabled(bool iniSetting, int benchOverride = -1);
+int  flipbookEnvOverride(); // -1 unset, 0 off, 1 on (OPENGOTHIC_WATERFALL_FLIPBOOK)
+bool resolveFlipbookEnabled(bool iniSetting, int benchOverride = -1);
+
+// Pure 6-way volumetric directional light evaluation & cell-clamped flipbook UV mapping (unit-tested).
+float         evalSixWay(const Tempest::Vec3& dirLocal, const Tempest::Vec3& pos3, const Tempest::Vec3& neg3);
+Tempest::Vec2 flipbookCellUv(uint32_t frameIdx, uint32_t cols, uint32_t rows,
+                             float u, float v, uint32_t cellPx = 256u);
+
+// Push constants for shader/water/waterfall_particles.{vert,frag} (16 bytes, std430).
+struct FlipbookPush {
+  uint32_t enabled = 0u;       // 0 = v3.1 procedural fallback, 1 = Blender FLIP 6-way + optical flow
+  float    mvScale = 0.09375f; // max flow displacement in cell UV units (24 px / 256 px)
+  uint32_t cols    = 8u;
+  uint32_t rows    = 8u;
+  };
+static_assert(sizeof(FlipbookPush)==16, "Waterfalls::FlipbookPush must be 16 bytes to match std430");
 
 // GPU instance struct shared verbatim with shader/water/waterfall_mist.{vert,frag} (64 bytes, std430).
 struct MistQuad {
@@ -122,10 +138,11 @@ class WaterfallSystem final {
   public:
     static constexpr float    ActiveDistCm  = 14000.f; // 140 m visibility range for mist, particles & plunge waves
     static constexpr float    SprayDistCm   = 9500.f;  // 95 m range for wet cliff spray capsule
-    static constexpr uint32_t MaxQuads      = 384u;
-    static constexpr uint32_t MaxEmitters   = 32u;
-    static constexpr uint32_t MaxParticles  = 6144u;
-    static constexpr size_t   MaxPlunges    = 4u;
+    static constexpr uint32_t MaxQuads          = 384u;
+    static constexpr uint32_t MaxEmitters       = 32u;
+    static constexpr uint32_t MaxParticles      = 6144u;
+    static constexpr uint32_t FlipbookParticles = 4096u;
+    static constexpr size_t   MaxPlunges        = 4u;
     static constexpr size_t   MaxFrames     = 3u;
 
     WaterfallSystem() = default;

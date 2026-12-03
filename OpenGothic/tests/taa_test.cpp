@@ -1393,6 +1393,28 @@ void waterfallsMath() {
   require(std::abs(nearCap.bottom[0] - 30800.f) < 50.f, "twin spray capsule centers between both streams");
   const auto farCap  = WaterfallSystem::nearestSprayCapsule(basins, {0.f, 0.f, 0.f});
   require(farCap.bottom[3] == 0.f && farCap.top[3] == 0.f, "distant camera disables wet spray capsule");
+
+  // 7. 6-way FLIP flipbook switches, push-constant size, directional lighting & cell-clamped UV math.
+  static_assert(sizeof(Waterfalls::FlipbookPush) == 16u, "FlipbookPush must match 16-byte std430");
+  require(Waterfalls::resolveFlipbookEnabled(true, 0) == false, "flipbook bench 0 overrides ini");
+  require(Waterfalls::resolveFlipbookEnabled(false, 1) == true, "flipbook bench 1 overrides ini");
+  const Tempest::Vec3 pos3(0.9f, 0.8f, 0.7f);
+  const Tempest::Vec3 neg3(0.2f, 0.3f, 0.4f);
+  require(std::abs(Waterfalls::evalSixWay({ 1.f, 0.f, 0.f}, pos3, neg3) - 0.9f) < 1e-4f, "+X selects pos.r");
+  require(std::abs(Waterfalls::evalSixWay({ 0.f, 1.f, 0.f}, pos3, neg3) - 0.8f) < 1e-4f, "+Y selects pos.g");
+  require(std::abs(Waterfalls::evalSixWay({ 0.f, 0.f, 1.f}, pos3, neg3) - 0.7f) < 1e-4f, "+Z selects pos.b");
+  require(std::abs(Waterfalls::evalSixWay({-1.f, 0.f, 0.f}, pos3, neg3) - 0.2f) < 1e-4f, "-X selects neg.r");
+  require(std::abs(Waterfalls::evalSixWay({ 0.f,-1.f, 0.f}, pos3, neg3) - 0.3f) < 1e-4f, "-Y selects neg.g");
+  require(std::abs(Waterfalls::evalSixWay({ 0.f, 0.f,-1.f}, pos3, neg3) - 0.4f) < 1e-4f, "-Z selects neg.b (back-SSS)");
+  require(std::abs(Waterfalls::evalSixWay({ 0.f, 0.f, 0.f}, pos3, neg3) - 0.0f) < 1e-4f, "zero vector returns 0");
+  // Cell border clamping keeps warped optical-flow UVs strictly inside cell [0.5/256 .. 255.5/256] (zero seam bleed!).
+  const auto uvLo = Waterfalls::flipbookCellUv(9u, 8u, 8u, -0.5f, -0.5f, 256u);
+  const auto uvHi = Waterfalls::flipbookCellUv(9u, 8u, 8u,  1.5f,  1.5f, 256u);
+  require(uvLo.x > 1.f / 8.f && uvLo.y > 1.f / 8.f, "low clamped UV stays strictly inside cell (1,1)");
+  require(uvHi.x < 2.f / 8.f && uvHi.y < 2.f / 8.f, "high clamped UV stays strictly inside cell (1,1)");
+  const auto uvWrap = Waterfalls::flipbookCellUv(64u, 8u, 8u, 0.5f, 0.5f, 256u);
+  require(std::abs(uvWrap.x - 0.5f / 8.f) < 1e-4f && std::abs(uvWrap.y - 0.5f / 8.f) < 1e-4f,
+          "frame 64 wraps seamlessly to frame 0");
   }
 
 int main() {

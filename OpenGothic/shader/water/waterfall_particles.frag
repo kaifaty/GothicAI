@@ -15,6 +15,13 @@
 //   kind 3 = buoyant sunlit mist clouds (HG forward scattering + VSM shadows)
 // Samples our 1024x1024 precomputed curl-fluid & lacy-foam textures (ZERO painted blue tint!).
 
+layout(push_constant, std430) uniform FlipPush {
+  uint  enabled;
+  float mvScale;
+  uint  cols;
+  uint  rows;
+  } flip;
+
 layout(binding = 0, std140) uniform UboScene {
   SceneDesc scene;
   };
@@ -27,12 +34,19 @@ layout(binding = 7) uniform sampler3D  fogLut;
 layout(binding = 8) uniform sampler3D  fogLutMs;
 layout(binding = 9) uniform sampler2D  wfFluidTex;
 layout(binding = 10) uniform sampler2D wfFoamTex;
+layout(binding = 11) uniform sampler2D wfSurgePos;
+layout(binding = 12) uniform sampler2D wfSurgeNeg;
+layout(binding = 13) uniform sampler2D wfSurgeMv;
+layout(binding = 14) uniform sampler2D wfBoilPos;
+layout(binding = 15) uniform sampler2D wfBoilNeg;
+layout(binding = 16) uniform sampler2D wfBoilMv;
 
 layout(location = 0) in vec2  inUv;
 layout(location = 1) in vec3  inWorldPos;
 layout(location = 2) in vec4  inMeta;   // x: ageNorm, y: seed, z: baseAlpha, w: speedMps
-layout(location = 3) in vec4  inBasis;  // xyz: motion axis, w: waterY (cm)
+layout(location = 3) in vec4  inBasis;  // xyz: +Y_local axis, w: waterY (cm)
 layout(location = 4) in float inKind;
+layout(location = 5) in vec3  inRight;  // +X_local axis (aligned with increasing cellU)
 
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outReactive;
@@ -73,6 +87,47 @@ float henyeyGreenstein(float cosTheta, float g) {
   return (1.0 - g2) / (4.0 * M_PI * pow(max(1.0 + g2 - 2.0 * g * cosTheta, 1e-3), 1.5));
   }
 
+vec2 fbCellUv(uint frameIdx, vec2 uv) {
+  const uint cCnt = max(flip.cols, 1u);
+  const uint rCnt = max(flip.rows, 1u);
+  const uint idx  = frameIdx % (cCnt * rCnt);
+  const uint col  = idx % cCnt;
+  const uint row  = idx / cCnt;
+  // Half-texel clamp inside a 256px cell prevents bilinear bleed from neighboring flipbook frames.
+  const vec2 cu   = clamp(uv, vec2(0.5 / 256.0), vec2(255.5 / 256.0));
+  return vec2((float(col) + cu.x) / float(cCnt),
+              (float(row) + cu.y) / float(rCnt));
+  }
+
+float evalSixWay(vec3 dLocal, vec3 pos3, vec3 neg3) {
+  const vec3 wp = max( dLocal, vec3(0.0));
+  const vec3 wn = max(-dLocal, vec3(0.0));
+  const float s = dot(wp + wn, vec3(1.0));
+  return (dot(wp, pos3) + dot(wn, neg3)) / max(s, 1e-4);
+  }
+
+void sampleSixWayFlow(sampler2D tPos, sampler2D tNeg, sampler2D tMv,
+                      vec2 cellUv, float frameF,
+                      out vec4 outPos, out vec4 outNeg, out vec2 outNrm) {
+  const uint  total   = max(flip.cols * flip.rows, 1u);
+  const float wrapped = mod(frameF, float(total));
+  const uint  f0      = uint(floor(wrapped)) % total;
+  const uint  f1      = (f0 + 1u) % total;
+  const float frac    = fract(wrapped);
+
+  const vec4 mv0   = texture(tMv, fbCellUv(f0, cellUv));
+  const vec4 mv1   = texture(tMv, fbCellUv(f1, cellUv));
+  const vec2 flow0 = (mv0.rg * 2.0 - vec2(1.0)) * flip.mvScale;
+  const vec2 flow1 = (mv1.rg * 2.0 - vec2(1.0)) * flip.mvScale;
+
+  const vec2 uvA = fbCellUv(f0, cellUv - flow0 * frac);
+  const vec2 uvB = fbCellUv(f1, cellUv + flow1 * (1.0 - frac));
+
+  outPos = mix(texture(tPos, uvA), texture(tPos, uvB), frac);
+  outNeg = mix(texture(tNeg, uvA), texture(tNeg, uvB), frac);
+  outNrm = mix(mv0.ba, mv1.ba, frac) * 2.0 - vec2(1.0);
+  }
+
 void main() {
   const int   kind    = int(inKind + 0.5);
   const float age     = inMeta.x;
@@ -83,13 +138,13 @@ void main() {
 
   const vec2  centered = inUv * 2.0 - vec2(1.0);
   const float rad      = length(centered);
-  if(rad >= 1.0)
+  if((flip.enabled == 0u || kind == 1) && rad >= 1.0)
     discard;
 
   // Soft depth fade against opaque rocks/cliffs/hero + camera near/far fade.
   const float ownZ    = linearDepth(gl_FragCoord.z, scene.clipInfo);
   const float bgZ     = linearDepth(texelFetch(gbufferDepth, ivec2(gl_FragCoord.xy), 0).r, scene.clipInfo);
-  const float fadeCm  = (kind == 3) ? 165.0 : ((kind == 2) ? 95.0 : 38.0);
+  const float fadeCm  = (kind == 3) ? 165.0 : ((kind == 2) ? 95.0 : 42.0);
   const float touch   = smoothstep(0.0, fadeCm, max(bgZ - ownZ, 0.0));
   const float nearF   = smoothstep(32.0, 130.0, ownZ);
   const float camDist = length(inWorldPos - scene.camPos);
@@ -111,7 +166,92 @@ void main() {
   vec3  color = vec3(0.0);
   float react = 0.45;
 
-  if(kind == 0 || kind == 1) {
+  if(flip.enabled != 0u && kind != 1) {
+    // 6-Way Blender Mantaflow FLIP Volumetric Shading + Cyclic DIS Optical Flow Frame Interpolation!
+    // Kind 0 uses wfSurge (cropped smoothly into an organic teardrop billow); Kind 2 & 3 use wfBoil
+    // zoomed onto the active churning whitewater mound (rows 0.30..0.86) with soft elliptical edge dissolve.
+    const float vRaw    = 1.0 - inUv.y; // DDS row 0 is top (+up), row H-1 is bottom (-up)
+    const vec2  cellUv  = (kind == 0)
+        ? vec2(inUv.x, vRaw)
+        : vec2(mix(0.08, 0.92, inUv.x), mix(0.30, 0.86, vRaw));
+    const float totalF  = float(max(flip.cols * flip.rows, 1u));
+    const float cycles  = (kind == 0) ? 1.15 : ((kind == 2) ? 1.05 : 0.70);
+    const float frameF  = fract(seed * 0.379) * totalF + age * totalF * cycles;
+
+    vec4 sPos, sNeg;
+    vec2 nrmXY;
+    if(kind == 0) {
+      sampleSixWayFlow(wfSurgePos, wfSurgeNeg, wfSurgeMv, cellUv, frameF, sPos, sNeg, nrmXY);
+      } else {
+      sampleSixWayFlow(wfBoilPos, wfBoilNeg, wfBoilMv, cellUv, frameF, sPos, sNeg, nrmXY);
+      }
+
+    // Organic elliptical envelope guarantees ZERO rectangular card silhouettes while preserving full FLIP detail!
+    const float rEllip  = length(vec2(centered.x * 1.12, centered.y * 1.06));
+    const float softEnv = 1.0 - smoothstep(0.16, 0.96, rEllip + (1.0 - sPos.a) * 0.26);
+    const float texAlpha = sPos.a * softEnv;
+    if(texAlpha <= 0.012)
+      discard;
+
+    const float lifeEnv = (kind == 3)
+        ? smoothstep(0.0, 0.24, age) * (1.0 - smoothstep(0.48, 1.0, age))
+        : ((kind == 2)
+            ? smoothstep(0.0, 0.14, age) * (1.0 - smoothstep(0.56, 1.0, age))
+            : smoothstep(0.0, 0.12, age) * (1.0 - smoothstep(0.70, 1.0, age)));
+    const float waterFade = (kind == 3)
+        ? smoothstep(-14.0, 52.0, inWorldPos.y - waterY)
+        : ((kind == 2)
+            ? smoothstep(-22.0, 14.0, inWorldPos.y - waterY)
+            : smoothstep(-10.0, 16.0, inWorldPos.y - waterY));
+
+    const float aer = clamp(smoothstep(1.0, 8.5, speedM), 0.38, 1.0);
+    if(kind == 0) {
+      alpha = clamp(texAlpha * lifeEnv * baseOp * mix(0.68, 1.08, aer) * touch * waterFade * nearF * farF, 0.0, 0.68);
+      react = 0.76;
+      } else if(kind == 2) {
+      alpha = clamp(texAlpha * lifeEnv * baseOp * 1.28 * touch * waterFade * nearF * farF, 0.0, 0.54);
+      react = 0.66;
+      } else {
+      alpha = clamp(texAlpha * lifeEnv * baseOp * 1.05 * touch * waterFade * nearF * farF, 0.0, 0.085);
+      react = 0.22;
+      }
+    if(alpha <= 0.003)
+      discard;
+
+    // Exact 6-Way directional volumetric lighting in quad's orthonormal basis (+Right, +Up, +ToCam).
+    const vec3 R     = normalize(inRight);
+    const vec3 U     = normalize(inBasis.xyz);
+    const vec3 F     = toCam;
+    const vec3 sunL  = vec3(dot(scene.sunDir, R), dot(scene.sunDir, U), dot(scene.sunDir, F));
+    const vec3 skyL  = vec3(dot(vec3(0.0, 1.0, 0.0), R), dot(vec3(0.0, 1.0, 0.0), U), dot(vec3(0.0, 1.0, 0.0), F));
+
+    const float sun6    = evalSixWay(sunL,  sPos.rgb, sNeg.rgb);
+    const float skyUp6  = evalSixWay(skyL,  sPos.rgb, sNeg.rgb);
+    const float lakeDn6 = evalSixWay(-skyL, sPos.rgb, sNeg.rgb);
+    const float backSss = sNeg.b; // real Cycles transmitted light from behind the water volume
+
+    const float softSh   = mix((kind == 3) ? 0.34 : 0.40, 1.0, sunSh);
+    // Volumetric self-shadowing contrast: deep troughs stay weighty blue-grey, sunlit crests pop bright white!
+    const float sunTerm  = sun6 * ((kind == 3) ? 0.88 : 1.40) + backSss * phase * ((kind == 3) ? 1.15 : 0.64);
+    const vec3  sunLit   = scene.sunColor * sunTerm * softSh * sunElev * Fd_Lambert;
+    const vec3  ambLit   = ambBase * (0.20 + 0.88 * skyUp6 + 0.32 * lakeDn6);
+
+    // Sparkling GGX liquid highlights using Cycles baked view-space surface normals (mv.ba) & mask (neg.a).
+    vec3 glint = vec3(0.0);
+    if(kind != 3) {
+      const float nz    = sqrt(max(1.0 - dot(nrmXY, nrmXY), 0.06));
+      const vec3  pNorm = normalize(R * nrmXY.x + U * nrmXY.y + F * nz);
+      const float rough = (kind == 2) ? 0.24 : mix(0.07, 0.26, aer * 0.6);
+      const vec3  spec  = materialSpecular(pNorm, toCam, scene.sunDir, vec3(0.028), rough);
+      const float gMul  = (kind == 2) ? 0.48 : 1.10;
+      glint = spec * scene.sunColor * max(dot(pNorm, scene.sunDir), 0.0) * softSh * sunElev * sNeg.a * gMul;
+      }
+
+    // Subtle physical optical depth tint in self-shadowed bulk-water troughs, neutral crisp white on lit foam.
+    const float litAmt = clamp(skyUp6 * 0.55 + sun6 * 0.45, 0.0, 1.0);
+    const vec3  tint   = mix(vec3(0.80, 0.86, 0.92), vec3(0.99, 0.99, 1.00), litAmt);
+    color = (tint * (sunLit + ambLit) + glint) * scene.exposure;
+    } else if(kind == 0 || kind == 1) {
     // Kind 0 (falling water streaks/plumes) & Kind 1 (ballistic splash droplets).
     const float lifeEnv   = smoothstep(0.0, 0.12, age) * (1.0 - smoothstep(0.68, 1.0, age));
     const float waterFade = smoothstep(-10.0, 18.0, inWorldPos.y - waterY);

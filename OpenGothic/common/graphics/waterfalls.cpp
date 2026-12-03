@@ -88,6 +88,53 @@ bool resolveEnabled(bool iniSetting, int benchOverride) {
   return iniSetting;
   }
 
+int flipbookEnvOverride() {
+  const char* env = std::getenv("OPENGOTHIC_WATERFALL_FLIPBOOK");
+  if(env==nullptr || env[0]=='\0')
+    return -1;
+  bool on = true;
+  if(parseSwitch(env, on))
+    return on ? 1 : 0;
+  return -1;
+  }
+
+bool resolveFlipbookEnabled(bool iniSetting, int benchOverride) {
+  if(benchOverride>=0)
+    return benchOverride!=0;
+  const int env = flipbookEnvOverride();
+  if(env>=0)
+    return env!=0;
+  return iniSetting;
+  }
+
+float evalSixWay(const Tempest::Vec3& dirLocal, const Tempest::Vec3& pos3, const Tempest::Vec3& neg3) {
+  const float wxP = std::max( dirLocal.x, 0.f);
+  const float wxN = std::max(-dirLocal.x, 0.f);
+  const float wyP = std::max( dirLocal.y, 0.f);
+  const float wyN = std::max(-dirLocal.y, 0.f);
+  const float wzP = std::max( dirLocal.z, 0.f);
+  const float wzN = std::max(-dirLocal.z, 0.f);
+  const float sum = wxP + wxN + wyP + wyN + wzP + wzN;
+  const float inv = (sum > 1e-5f) ? (1.f / sum) : 0.f;
+  return (wxP * pos3.x + wxN * neg3.x +
+          wyP * pos3.y + wyN * neg3.y +
+          wzP * pos3.z + wzN * neg3.z) * inv;
+  }
+
+Tempest::Vec2 flipbookCellUv(uint32_t frameIdx, uint32_t cols, uint32_t rows,
+                             float u, float v, uint32_t cellPx) {
+  const uint32_t cCnt = std::max(cols, 1u);
+  const uint32_t rCnt = std::max(rows, 1u);
+  const uint32_t idx  = frameIdx % (cCnt * rCnt);
+  const uint32_t col  = idx % cCnt;
+  const uint32_t row  = idx / cCnt;
+  const float    eps  = (cellPx >= 4u) ? (0.5f / float(cellPx)) : 0.f;
+  const float    cu   = std::clamp(u, eps, 1.f - eps);
+  const float    cv   = std::clamp(v, eps, 1.f - eps);
+  return Tempest::Vec2((float(col) + cu) / float(cCnt),
+                       (float(row) + cv) / float(rCnt));
+  }
+
 } // namespace Waterfalls
 
 WaterfallSystem::~WaterfallSystem() = default;

@@ -1054,9 +1054,15 @@ bool cameraCommand(const CameraContext& ctx,const std::string& line,const std::v
       Renderer::benchLandscapeBlend = int32_t(mode);
     }
   else if(c=="waterfall" && a.size()>1) {
-    // waterfall off|on|default: live procedural waterfalls, plunge-pool foam, mist & wet spray zone toggle
+    // waterfall off|on|default | waterfall flipbook off|on|default
     bool on = true;
-    if(a[1]=="default")
+    if(a[1]=="flipbook" && a.size()>2) {
+      if(a[2]=="default")
+        Renderer::benchWaterfallFlipbook = -1;
+      else if(Waterfalls::parseSwitch(a[2], on))
+        Renderer::benchWaterfallFlipbook = on ? 1 : 0;
+      }
+    else if(a[1]=="default")
       Renderer::benchWaterfalls = -1;
     else if(Waterfalls::parseSwitch(a[1], on))
       Renderer::benchWaterfalls = on ? 1 : 0;
