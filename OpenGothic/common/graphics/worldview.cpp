@@ -792,6 +792,31 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
     const auto& ep = envMap.params();
     sGlobal.setEnvField(envMap.active() ? Vec4(ep.originX, ep.originZ, ep.invExtent, 1.f) : Vec4(),
                         envMap.active() ? &envMap.texture() : nullptr);
+
+    // Pooled dynamic flickering fire lights for active ElementalField clusters (0 lights & 0 ms when idle).
+    if(!ElementalCfg::enabled() || elemField.empty()) {
+      if(!elemLights.empty())
+        elemLights.clear();
+      } else {
+      std::vector<ElementalField::FireLight> fireLights;
+      elemField.collectFireLights(fireLights, float(tickCount) * 0.001f, 8u);
+      if(elemLights.size() > fireLights.size())
+        elemLights.resize(fireLights.size());
+      while(elemLights.size() < fireLights.size()) {
+        asset::LightPreset preset;
+        preset.preset = "ELEMENTAL_FIRE";
+        preset.range  = 420.f;
+        auto l = gLights.add(preset);
+        l.setVolScale(1.35f);
+        elemLights.push_back(std::move(l));
+        }
+      for(size_t i = 0; i < fireLights.size(); ++i) {
+        elemLights[i].setPosition(fireLights[i].pos);
+        elemLights[i].setRange(fireLights[i].rangeCm);
+        elemLights[i].setColor(fireLights[i].color);
+        elemLights[i].setEnabled(true);
+        }
+      }
   }
   if(clothGpu)
     clothGpu->tick(tickCount);

@@ -93,8 +93,9 @@ void WorldObjects::saveStatusEffects(Serialize& fout) const {
   }
 
 void WorldObjects::loadStatusEffects(Serialize& fin) {
-  // Always sync mod-defined statuses & SimEventBus subscriptions before restoring active instances.
+  // Always sync mod-defined and built-in elemental statuses before restoring active instances.
   syncModBindings();
+  World::registerElementalStatusDefs(statusEffects);
 
   if(!fin.setEntry("worlds/", fin.worldName(), "/status-effects"))
     return;

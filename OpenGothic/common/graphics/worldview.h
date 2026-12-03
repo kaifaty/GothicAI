@@ -183,6 +183,7 @@ class WorldView {
     const ElementalField& elementalField() const { return elemField; }
     EnvField&             envField()             { return envMap; }
     const EnvField&       envField() const       { return envMap; }
+    uint32_t              elementalFireLightCount() const { return uint32_t(elemLights.size()); }
     // Procedural waterfalls, plunge-pool mist emitters & wet spray zone.
     WaterfallSystem&       waterfalls()       { return waterfallSys; }
     const WaterfallSystem& waterfalls() const { return waterfallSys; }
@@ -200,6 +201,7 @@ class WorldView {
     ElementalField     elemField;
     EnvField           envMap;
     uint64_t           elemLastTick = 0u;
+    std::vector<LightGroup::Light> elemLights;
     LandscapeSeamField landscapeSeams;
     WaterfallSystem    waterfallSys;
     VisualObjects      visuals;

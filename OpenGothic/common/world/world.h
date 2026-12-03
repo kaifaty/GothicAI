@@ -387,6 +387,8 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 applySpellElemental(int32_t spellId, const Tempest::Vec3& point, Npc* caster = nullptr);
     void                 applySpellElementalTag(std::string_view spellTag, const Tempest::Vec3& point, Npc* caster = nullptr);
     void                 tickElemental(uint64_t dt);
+    static void          registerElementalStatusDefs(StatusEffectSystem& sys);
+    void                 elementalActorStatusCounts(uint32_t& outBurning, uint32_t& outChilled) const;
     void                 tickClothGpu(uint64_t dt);
     void                 clearClothGpu();
     uint32_t             liveClothGpuCount() const;
