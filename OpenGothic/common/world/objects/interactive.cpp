@@ -159,6 +159,7 @@ void Interactive::load(Serialize &fin) {
   visual.load(fin, *this);
   visual.setObjMatrix(transform());
   visual.syncPhysics();
+  cachedStateMask.store(uint32_t(-1),std::memory_order_relaxed);
   wake();
   }
 
@@ -668,8 +669,12 @@ void Interactive::setSlotItem(ItemView&& itm, std::string_view slot) {
   }
 
 uint32_t Interactive::stateMask() const {
-  std::string_view s = schemeName();
-  return world.rules().schemeToBodystate(s);
+  const uint32_t cached = cachedStateMask.load(std::memory_order_relaxed);
+  if(cached!=uint32_t(-1))
+    return cached;
+  const uint32_t mask = world.rules().schemeToBodystate(schemeName());
+  cachedStateMask.store(mask,std::memory_order_relaxed);
+  return mask;
   }
 
 bool Interactive::canSeeNpc(const Npc& npc, bool freeLos) const {

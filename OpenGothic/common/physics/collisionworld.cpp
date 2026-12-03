@@ -971,6 +971,69 @@ CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, c
   return result;
   }
 
+bool CollisionWorld::hasFloorBelowCached(const Tempest::Vec3& from, float maxDy, uint32_t mask, FloorHitCache& cache) const {
+  const bool noLock = impl->readOnlyQueries;
+  const JPH::BodyLockInterface& lockIface = noLock
+      ? static_cast<const JPH::BodyLockInterface&>(impl->system.GetBodyLockInterfaceNoLock())
+      : static_cast<const JPH::BodyLockInterface&>(impl->system.GetBodyLockInterface());
+  if(cache.valid && cache.from==from && cache.maxDy==maxDy && !cache.bodyId.IsInvalid()) {
+    JPH::BodyLockRead lock(lockIface,cache.bodyId);
+    if(lock.SucceededAndIsInBroadPhase()) {
+      const auto& body = lock.GetBody();
+      if(((1u<<body.GetObjectLayer()) & mask)!=0 && body.GetShape()==cache.shape) {
+        const auto pos = body.GetPosition();
+        const auto rot = body.GetRotation();
+        if(double(pos.GetX())==cache.bodyPos[0] && double(pos.GetY())==cache.bodyPos[1] && double(pos.GetZ())==cache.bodyPos[2] &&
+           rot.GetX()==cache.bodyRot[0] && rot.GetY()==cache.bodyRot[1] && rot.GetZ()==cache.bodyRot[2] && rot.GetW()==cache.bodyRot[3])
+          return true;
+        }
+      }
+    }
+  if(!noLock)
+    impl->rayCount.fetch_add(1,std::memory_order_relaxed);
+  const auto origin = toMeters(from);
+  const auto end = toMeters(Tempest::Vec3(from.x,from.y-maxDy,from.z));
+  const auto direction = end-origin;
+  if(direction.IsNearZero()) {
+    cache.valid = false;
+    return false;
+    }
+  JPH::RRayCast ray(origin,direction);
+  JPH::RayCastSettings settings;
+  settings.mTriangleEdgeTolerance = 1.0e-4f;
+  settings.SetBackFaceMode(JPH::EBackFaceMode::IgnoreBackFaces);
+  QueryLayerFilter filter(mask);
+  QueryBroadPhaseFilter broadFilter(mask);
+  const auto& narrow = noLock ? impl->system.GetNarrowPhaseQueryNoLock() : impl->system.GetNarrowPhaseQuery();
+  JPH::AnyHitCollisionCollector<JPH::CastRayCollector> collector;
+  narrow.CastRay(ray,settings,collector,broadFilter,filter);
+  if(!collector.HadHit()) {
+    cache.valid = false;
+    return false;
+    }
+  const auto hitId = collector.mHit.mBodyID;
+  cache.from = from;
+  cache.maxDy = maxDy;
+  cache.bodyId = hitId;
+  cache.valid = false;
+  JPH::BodyLockRead lock(lockIface,hitId);
+  if(lock.SucceededAndIsInBroadPhase()) {
+    const auto& body = lock.GetBody();
+    const auto pos = body.GetPosition();
+    const auto rot = body.GetRotation();
+    cache.shape = body.GetShape();
+    cache.bodyPos[0] = double(pos.GetX());
+    cache.bodyPos[1] = double(pos.GetY());
+    cache.bodyPos[2] = double(pos.GetZ());
+    cache.bodyRot[0] = rot.GetX();
+    cache.bodyRot[1] = rot.GetY();
+    cache.bodyRot[2] = rot.GetZ();
+    cache.bodyRot[3] = rot.GetW();
+    cache.valid = true;
+    }
+  return true;
+  }
+
 CollisionWorld::QueryResult CollisionWorld::raySweep(const Tempest::Vec3& from, const Tempest::Vec3& to, float radius,
                                                      uint32_t mask, bool backfaces) const {
   if(radius<=0.f)

@@ -164,12 +164,15 @@ uint32_t Workers::lastPoolTasks() {
   }
 
 uint8_t Workers::maxThreads() {
-  int32_t th = int32_t(std::thread::hardware_concurrency());
-  if(th<=0)
-    th = 1;
-  if(th>MAX_THREADS)
-    return MAX_THREADS;
-  return uint8_t(th);
+  static const uint8_t cached = []() -> uint8_t {
+    int32_t th = int32_t(std::thread::hardware_concurrency());
+    if(th<=0)
+      th = 1;
+    if(th>MAX_THREADS)
+      return MAX_THREADS;
+    return uint8_t(th);
+    }();
+  return cached;
   }
 
 double Workers::threadCpuUs() {

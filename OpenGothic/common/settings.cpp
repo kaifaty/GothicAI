@@ -46,6 +46,7 @@ void Settings::loadSystemPackOptions(IniFile& systemPack) {
   opts.showHealthBar     = !(systemPack.getI("INTERFACE","HideHealthBar",0)!=0);
   opts.showManaBar       = uint8_t(std::clamp(systemPack.getI("INTERFACE","ShowManaBar",1), 0, 2));
   opts.showSwimBar       = uint8_t(std::clamp(systemPack.getI("INTERFACE","ShowSwimBar",1), 0, 2));
+  physicsFlagsDirty      = true;
   }
 
 void Settings::setupOptions() {
@@ -60,9 +61,11 @@ void Settings::setupOptions() {
   opts.aaPreset = CommandLine::inst().aaPreset();
   opts.taa      = CommandLine::inst().doTaa();
   opts.motionVectors = CommandLine::inst().motionVectors();
+  physicsFlagsDirty = true;
   }
 
 void Settings::load(std::u16string_view systemIni, std::u16string_view userIni) {
+  physicsFlagsDirty = true;
   baseIniFile.reset(new IniFile(systemIni));
   iniFile    .reset(new IniFile(userIni));
   // 75 % where MetalFX upscales it (as sharp as full resolution, +15-20 FPS on an M1 Pro), full resolution elsewhere
@@ -298,6 +301,7 @@ int Settings::getI(std::string_view sec, std::string_view name) {
 
 void Settings::setI(std::string_view sec, std::string_view name, int val) {
   instance->iniFile->set(sec,name,val);
+  instance->physicsFlagsDirty = true;
   instance->onSettingsChanged();
   }
 
@@ -315,6 +319,7 @@ std::string_view Settings::getS(std::string_view sec, std::string_view name) {
 
 void Settings::setS(std::string_view sec, std::string_view name, std::string_view val) {
   instance->iniFile->set(sec,name,val);
+  instance->physicsFlagsDirty = true;
   instance->onSettingsChanged();
   }
 
@@ -332,6 +337,7 @@ float Settings::getF(std::string_view sec, std::string_view name) {
 
 void Settings::setF(std::string_view sec, std::string_view name, float val) {
   instance->iniFile->set(sec,name,val);
+  instance->physicsFlagsDirty = true;
   instance->onSettingsChanged();
   }
 
@@ -347,6 +353,9 @@ void Settings::flush() {
   }
 
 void Settings::refreshPhysicsFlags() {
+  if(!physicsFlagsDirty)
+    return;
+  physicsFlagsDirty = false;
   physicsFlagsCache = {
     getI("GAME","ragdoll")!=0,
     getI("GAME","ragdoll_quest_guard")!=0,

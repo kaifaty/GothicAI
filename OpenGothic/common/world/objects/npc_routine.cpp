@@ -198,6 +198,11 @@ const WayPoint* Npc::societyWaitingPoint() const {
   }
 
 std::string_view Npc::societyRoutineBlocker(std::string_view state, bool groupPilot, bool wide) const {
+  return societyRoutineBlocker(state,groupPilot,wide,nullptr,std::nullopt);
+  }
+
+std::string_view Npc::societyRoutineBlocker(std::string_view state, bool groupPilot, bool wide,
+                                            const WayPoint* routinePoint, std::optional<bool> furnitureHold) const {
   using Stage = ActivityEvents::Stage;
   using Form = ActivityDefinitions::PointActivity::Form;
   const auto now = owner.time();
@@ -209,13 +214,6 @@ std::string_view Npc::societyRoutineBlocker(std::string_view state, bool groupPi
   const bool waiting = activityEvents.stage==Stage::Wait && (wide || (groupPilot && guardedPost));
   if(activityEvents.stage!=Stage::Hold && !waiting)
     return "native_activity_stage";
-  const bool furniture = wide && owner.persistentIdleEnabled() && societyFurnitureHold();
-  const bool campfireHold = wide && !waiting && point!=nullptr && point->form==Form::Campfire;
-  if(wide && (record==nullptr || !supportsSocietyActivity(*record) || (bodySuspended() && !restingBodySuspended())))
-    return "native_activity_type";
-  if(wide && !furniture && (waiting ? record->mob!=nullptr && record->mob->timer :
-                            point==nullptr || (!point->timed() && !campfireHold)))
-    return "native_activity_type";
   if(!aiState.started || activityEvents.init!=aiState.funcIni.ptr ||
      activityEvents.pending!=0 || activityEvents.awaitQueue || activityEvents.retry || activityEvents.restart)
     return "native_activity_pending";
@@ -226,23 +224,43 @@ std::string_view Npc::societyRoutineBlocker(std::string_view state, bool groupPi
     return "native_actor_type";
   if(isExternalControl())
     return "native_external_control";
-  const auto body = bodyStateMasked();
-  // The stock standing poses can carry no body-state tag.
-  const bool idle = body==BS_NONE && !isFalling() && visual.pose().isInAnim(guardedPost ? "S_HGUARD" : "S_LGUARD");
-  const bool seatedCampfire = campfireHold && body==BS_SIT && animProgress("S_SIT")>=0;
-  if(isInAir() || (!furniture && !seatedCampfire && body!=BS_STAND && !idle))
-    return "native_body_state";
   if(weaponState()!=WeaponState::NoWeapon)
     return "native_weapon";
+  if(currentTarget!=nullptr)
+    return "native_target";
+  if(!go2.empty())
+    return "native_navigation";
+  if(isAiBusy() || aiQueueOverlay.size()!=0)
+    return "native_ai_busy";
+  if(!outputPipe->isFinished())
+    return "native_output";
+  const bool furniture = furnitureHold ? *furnitureHold : (wide && owner.persistentIdleEnabled() && societyFurnitureHold());
+  const bool campfireHold = wide && !waiting && point!=nullptr && point->form==Form::Campfire;
+  if(wide && (record==nullptr || !supportsSocietyActivity(*record) || (bodySuspended() && !restingBodySuspended())))
+    return "native_activity_type";
+  if(wide && !furniture && (waiting ? record->mob!=nullptr && record->mob->timer :
+                            point==nullptr || (!point->timed() && !campfireHold)))
+    return "native_activity_type";
+  if(isInAir())
+    return "native_body_state";
+  if(!furniture) {
+    const auto body = bodyStateMasked();
+    // The stock standing poses can carry no body-state tag.
+    const bool idle = body==BS_NONE && !isFalling() && visual.pose().isInAnim(guardedPost ? "S_HGUARD" : "S_LGUARD");
+    const bool seatedCampfire = campfireHold && body==BS_SIT && animProgress("S_SIT")>=0;
+    if(!seatedCampfire && body!=BS_STAND && !idle)
+      return "native_body_state";
+    }
   if(animationLodPinned(furniture) || (furniture && !canPauseDistantPose(0)))
     return "native_pose_pinned";
   if(furniture) {
-    if(!usesSimplifiedMovement() || societyWaitingPoint()==nullptr ||
+    const auto* anchor = routinePoint!=nullptr ? routinePoint : societyWaitingPoint();
+    if(!usesSimplifiedMovement() || anchor==nullptr ||
        qDistTo(*currentInteract)>MAX_AI_USE_DISTANCE*MAX_AI_USE_DISTANCE)
       return "native_furniture_anchor";
     } else if(wide && waiting) {
     // Place-release events still arrive through the native wait registration.
-    const auto* anchor = societyWaitingPoint();
+    const auto* anchor = routinePoint!=nullptr ? routinePoint : societyWaitingPoint();
     constexpr auto reach = WayMatrix::distanceThreshold;
     if(anchor==nullptr || qDistTo(anchor)>reach*reach)
       return "native_wait_anchor";
@@ -255,14 +273,6 @@ std::string_view Npc::societyRoutineBlocker(std::string_view state, bool groupPi
                          (wide && (point==nullptr || !isOnFreePoint(point->point)))))
       return "native_guard_lock";
     }
-  if(currentTarget!=nullptr)
-    return "native_target";
-  if(!go2.empty())
-    return "native_navigation";
-  if(isAiBusy() || aiQueueOverlay.size()!=0)
-    return "native_ai_busy";
-  if(!outputPipe->isFinished())
-    return "native_output";
   return {};
   }
 
@@ -312,15 +322,20 @@ bool Npc::trySocietyEarlyTick(bool standalone) {
     }
 
   if(standalone) {
-    if(nonlethalTarget!=size_t(-1) || aniWaitTime>=now || outWaitTime>now || !visual.pose().hasAnim())
+    if(nonlethalTarget!=size_t(-1) || aniWaitTime>=now || outWaitTime>now || !visual.pose().hasAnim() ||
+       weaponState()!=WeaponState::NoWeapon || !isHuman() || isDead() ||
+       (hnpc->type!=NpcType::AMBIENT && hnpc->type!=NpcType::MAIN) || isExternalControl() ||
+       isAiBusy() || aiQueueOverlay.size()!=0 || !outputPipe->isFinished())
       return false;
-    if(currentInteract!=nullptr && !societyFurnitureHold())
+    const bool furnHold = currentInteract!=nullptr && societyFurnitureHold();
+    if(currentInteract!=nullptr && !furnHold)
       return false;
     const auto& r = currentRoutine();
     if(!r.callback.isValid() || r.callback.ptr!=aiState.funcIni.ptr || r.point==nullptr ||
        r.wayPointName()!=std::string_view(hnpc->wp))
       return false;
-    if(!societyRoutineBlocker(aiState.hint,true,true).empty())
+    const bool wideFurniture = furnHold && owner.persistentIdleEnabled();
+    if(!societyRoutineBlocker(aiState.hint,true,true,r.point,wideFurniture).empty())
       return false;
     const auto vis = owner.societyVisibilityBlocker(*this);
     if(!vis.empty()) {

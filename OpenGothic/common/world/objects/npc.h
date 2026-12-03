@@ -744,6 +744,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool      isSettledSleep() const;
     bool      societyGestureNeedsPose(uint64_t leadMs) const;
     std::string_view societyRoutineBlocker(std::string_view state, bool groupPilot, bool wide) const;
+    std::string_view societyRoutineBlocker(std::string_view state, bool groupPilot, bool wide,
+                                           const WayPoint* routinePoint, std::optional<bool> furnitureHold) const;
     bool      trySocietyEarlyTick(bool standalone = false);
     bool      tryFarNativeIdle(uint64_t& nextActionMs);
     bool      tryFarMonsterSleep(gtime& windowEnd);
@@ -1302,6 +1304,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     bool                           inNpcCombat = false;
     bool                           inNpcBodyCandidates = false;
     bool                           inNpcNearMembers = false;
+    bool                           inNpcTierChanges = false;
+    bool                           inNpcPolicyChanges = false;
     bool                           inActiveRagdolls = false;
     bool                           inActiveMeleeWindows = false;
     bool                           hasStatusEffectsFlag = false;

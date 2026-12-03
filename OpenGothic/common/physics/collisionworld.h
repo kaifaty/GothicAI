@@ -267,6 +267,17 @@ class CollisionWorld final {
     void updateAabbs() const {}
     void touchAabbs() const {}
 
+    struct FloorHitCache {
+      Tempest::Vec3 from = {};
+      float         maxDy = 0.f;
+      JPH::BodyID   bodyId;
+      const void*   shape = nullptr;
+      double        bodyPos[3] = {};
+      float         bodyRot[4] = {};
+      bool          valid = false;
+      };
+    bool hasFloorBelowCached(const Tempest::Vec3& from, float maxDy, uint32_t mask, FloorHitCache& cache) const;
+
     // Accepted capsule contacts: support, outward normal, world point and support point velocity (cm/s).
     using CapsuleContact = std::function<void(CollisionBody*,const Tempest::Vec3&,const Tempest::Vec3&,const Tempest::Vec3&)>;
     bool hasCollision(const JPH::Shape* shape, const Tempest::Vec3& center, Tempest::Vec3& normal, Interactive*& vob,

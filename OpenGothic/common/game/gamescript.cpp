@@ -141,6 +141,10 @@ GameScript::GameScript(GameSession& owner) : owner(owner) {
   loadNativeTalkReaction();
   loadNativeAmbientInfos();
   initBennetOre();
+  mobSitSchemes              = std::string(stringSymbol("MOB_SIT"));
+  mobLieSchemes              = std::string(stringSymbol("MOB_LIE"));
+  mobClimbSchemes            = std::string(stringSymbol("MOB_CLIMB"));
+  mobNotInterruptableSchemes = std::string(stringSymbol("MOB_NOTINTERRUPTABLE"));
   initSettings();
   Settings::inst().onSettingsChanged.bind(this,&GameScript::initSettings);
   }
@@ -1420,14 +1424,28 @@ bool GameScript::isFriendlyFire(const Npc& src, const Npc& dst) const {
   return false;
   }
 
+static bool searchSchemeInList(std::string_view sc, std::string_view list) {
+  for(size_t i=0; i<=list.size(); ++i) {
+    if(i==list.size() || list[i]==',') {
+      if(sc==list.substr(0,i))
+        return true;
+      if(i==list.size())
+        break;
+      list = list.substr(i+1);
+      i    = 0;
+      }
+    }
+  return false;
+  }
+
 BodyState GameScript::schemeToBodystate(std::string_view sc) {
-  if(searchScheme(sc,"MOB_SIT"))
+  if(searchSchemeInList(sc,mobSitSchemes))
     return BS_SIT;
-  if(searchScheme(sc,"MOB_LIE"))
+  if(searchSchemeInList(sc,mobLieSchemes))
     return BS_LIE;
-  if(searchScheme(sc,"MOB_CLIMB"))
+  if(searchSchemeInList(sc,mobClimbSchemes))
     return BS_CLIMB;
-  if(searchScheme(sc,"MOB_NOTINTERRUPTABLE"))
+  if(searchSchemeInList(sc,mobNotInterruptableSchemes))
     return BS_MOBINTERACT;
   return BS_MOBINTERACT_INTERRUPT;
   }
