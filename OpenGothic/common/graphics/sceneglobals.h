@@ -278,6 +278,8 @@ class SceneGlobals final {
       Tempest::Vec4                   waterfallPlunge[4]    = {}; // xyz: plunge center (cm), w: radius (cm, 0 = unused)
       Tempest::Vec4                   waterfallPlungeDir[4] = {}; // xz: outward dir, y: height scale, w: active weight
       Tempest::Vec4                   envField              = {}; // xy: clipmap origin XZ (cm), z: 1/extent, w: active 0|1
+      Tempest::Vec4                   worldWind             = {}; // xy: wind dir, z: basePhase, w: active 0|1 (WorldWind::frameParams)
+      Tempest::Vec4                   worldWindPrev         = {}; // previous frame for TAA motion vectors
       };
 
     Tempest::UniformBuffer<UboGlobal> uboGlobalPf[Resources::MaxFramesInFlight][V_Count];

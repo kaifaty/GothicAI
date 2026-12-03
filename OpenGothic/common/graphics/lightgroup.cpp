@@ -48,12 +48,16 @@ void LightGroup::Light::setPosition(float x, float y, float z) {
 void LightGroup::Light::setPosition(const Vec3& p) {
   if(owner==nullptr)
     return;
+  std::lock_guard<std::mutex> guard(owner->sync);
   auto& data = owner->lightSourceDesc[id];
   data.setPosition(p);
 
   auto& ssbo = owner->lightSourceData[id];
+  if(ssbo.pos == p)
+    return;
   ssbo.pos = p;
-  owner->markAsDurty(id);
+  owner->noteSpatialChangeLocked(id);
+  owner->markAsDurtyNoSync(id);
   }
 
 bool LightGroup::Light::renderPosition(Vec3& out) const {
@@ -66,13 +70,18 @@ bool LightGroup::Light::renderPosition(Vec3& out) const {
 void LightGroup::Light::setEnabled(bool e) {
   if(owner==nullptr)
     return;
+  std::lock_guard<std::mutex> guard(owner->sync);
   auto& data = owner->lightSourceDesc[id];
   data.setEnabled(e);
 
   // a lamp switched back on takes its range again (the lamps of a house, houselamps.h)
   auto& ssbo = owner->lightSourceData[id];
-  ssbo.range = e ? clampRange(data.currentRange()) : 0;
-  owner->markAsDurty(id);
+  const float r = e ? clampRange(data.currentRange()) : 0;
+  if(ssbo.range == r)
+    return;
+  ssbo.range = r;
+  owner->noteSpatialChangeLocked(id);
+  owner->markAsDurtyNoSync(id);
   }
 
 bool LightGroup::Light::isEnabled() const {
@@ -82,12 +91,17 @@ bool LightGroup::Light::isEnabled() const {
 void LightGroup::Light::setRange(float r) {
   if(owner==nullptr)
     return;
+  std::lock_guard<std::mutex> guard(owner->sync);
   auto& data = owner->lightSourceDesc[id];
   data.setRange(r);
 
   auto& ssbo = owner->lightSourceData[id];
-  ssbo.range = data.isEnabled() ? clampRange(r) : 0;
-  owner->markAsDurty(id);
+  const float nr = data.isEnabled() ? clampRange(r) : 0;
+  if(ssbo.range == nr)
+    return;
+  ssbo.range = nr;
+  owner->noteSpatialChangeLocked(id);
+  owner->markAsDurtyNoSync(id);
   }
 
 void LightGroup::Light::setColor(const Vec3& c) {
@@ -238,6 +252,7 @@ LightGroup::Light LightGroup::add(const asset::VLight& vob) {
     lightSourceDesc[l.id].setFlicker(*flicker, jitterCm, swayHz);
     animatedLights.insert(l.id);
     animatedDirty = true;
+    spatialDirty  = true;
     hasFlicker = true;
     }
   if(!vob.cookie.empty()) {
@@ -372,6 +387,7 @@ size_t LightGroup::alloc(bool dynamic) {
       animatedDirty = true;
       }
     markAsDurtyNoSync(ret);
+    spatialDirty = true;
     return ret;
     }
   lightSourceData.emplace_back();
@@ -384,12 +400,14 @@ size_t LightGroup::alloc(bool dynamic) {
     animatedDirty = true;
     }
   markAsDurtyNoSync(ret);
+  spatialDirty = true;
   return ret;
   }
 
 void LightGroup::free(size_t id) {
   std::lock_guard<std::mutex> guard(sync);
   markAsDurtyNoSync(id);
+  spatialDirty = true;
   if(animatedLights.erase(id) > 0)
     animatedDirty = true;
   if(id+1==lightSourceData.size()) {
@@ -431,16 +449,108 @@ const asset::LightPreset& LightGroup::findPreset(std::string_view preset) const 
   return zero;
   }
 
+int32_t LightGroup::spatialCoord(float cm) {
+  constexpr float InvCellCm = 1.f / 1024.f;
+  return int32_t(std::floor(cm * InvCellCm));
+  }
+
+uint64_t LightGroup::spatialKey(int32_t cx, int32_t cz) {
+  return (uint64_t(uint32_t(cx)) << 32) | uint64_t(uint32_t(cz));
+  }
+
+void LightGroup::noteSpatialChangeLocked(size_t id) {
+  if(spatialDirty)
+    return;
+  if(id >= spatialEntries.size()) {
+    spatialDirty = true;
+    return;
+    }
+  const auto& l = lightSourceData[id];
+  if(l.range <= 0.f)
+    return;
+  auto& se = spatialEntries[id];
+  if(se.loose)
+    return;
+  if(std::abs(l.pos.x - se.x) + l.range <= se.maxR &&
+     std::abs(l.pos.z - se.z) + l.range <= se.maxR)
+    return;
+  se.loose = 1;
+  looseSpatialIds.push_back(uint32_t(id));
+  if(looseSpatialIds.size() > 64)
+    spatialDirty = true;
+  }
+
+void LightGroup::rebuildSpatialGridLocked() const {
+  constexpr float JitterPadCm = 32.f;
+  spatialCells.clear();
+  looseSpatialIds.clear();
+  const size_t n = lightSourceData.size();
+  spatialEntries.assign(n, SpatialEntry{});
+  spatialStamp.assign(n, 0u);
+  spatialStampGen = 0;
+
+  for(size_t i = 0; i < n; ++i) {
+    const auto& l    = lightSourceData[i];
+    const auto& desc = lightSourceDesc[i];
+    const float maxR = clampRange(std::max(l.range, desc.isEnabled() ? desc.maxRange() : 0.f));
+    if(maxR <= 0.f)
+      continue;
+    const float padR = maxR + desc.flickerJitter() + JitterPadCm;
+    const Vec3  c    = l.pos;
+    spatialEntries[i] = SpatialEntry{c.x, c.z, padR, 0};
+
+    const int32_t cx0 = spatialCoord(c.x - padR);
+    const int32_t cx1 = spatialCoord(c.x + padR);
+    const int32_t cz0 = spatialCoord(c.z - padR);
+    const int32_t cz1 = spatialCoord(c.z + padR);
+    for(int32_t cz = cz0; cz <= cz1; ++cz)
+      for(int32_t cx = cx0; cx <= cx1; ++cx)
+        spatialCells[spatialKey(cx, cz)].push_back(uint32_t(i));
+    }
+  spatialDirty = false;
+  }
+
 void LightGroup::nearLights(const Vec3& at, float reach, std::vector<Near>& out) const {
   out.clear();
   std::lock_guard<std::mutex> guard(sync);
-  for(auto& l:lightSourceData) {
-    if(l.range<=0)
-      continue;
-    const float r = l.range + reach;
-    if((l.pos-at).quadLength()<r*r)
-      out.push_back({l.pos, l.range, l.color});
+  if(spatialDirty)
+    rebuildSpatialGridLocked();
+  if(spatialCells.empty() && looseSpatialIds.empty())
+    return;
+
+  if(++spatialStampGen == 0) {
+    std::fill(spatialStamp.begin(), spatialStamp.end(), 0u);
+    spatialStampGen = 1;
     }
+  const uint32_t gen = spatialStampGen;
+
+  auto testLight = [&](uint32_t id) {
+    if(spatialStamp[id] == gen)
+      return;
+    spatialStamp[id] = gen;
+    const auto& l = lightSourceData[id];
+    if(l.range <= 0.f)
+      return;
+    const float r = l.range + reach;
+    if((l.pos - at).quadLength() < r*r)
+      out.push_back({l.pos, l.range, l.color});
+    };
+
+  const int32_t cx0 = spatialCoord(at.x - reach);
+  const int32_t cx1 = spatialCoord(at.x + reach);
+  const int32_t cz0 = spatialCoord(at.z - reach);
+  const int32_t cz1 = spatialCoord(at.z + reach);
+  for(int32_t cz = cz0; cz <= cz1; ++cz) {
+    for(int32_t cx = cx0; cx <= cx1; ++cx) {
+      const auto it = spatialCells.find(spatialKey(cx, cz));
+      if(it == spatialCells.end())
+        continue;
+      for(const uint32_t id : it->second)
+        testLight(id);
+      }
+    }
+  for(const uint32_t id : looseSpatialIds)
+    testLight(id);
   }
 
 void LightGroup::tick(uint64_t time) {
@@ -452,6 +562,7 @@ void LightGroup::tick(uint64_t time) {
     }();
   if(freeze)
     time = 0;
+  std::lock_guard<std::mutex> guard(sync);
   if(animatedDirty) {
     animatedLightIds.clear();
     animatedLightIds.reserve(animatedLights.size());
@@ -480,6 +591,7 @@ void LightGroup::tick(uint64_t time) {
     if(std::memcmp(&dst, &ssbo, sizeof(ssbo))==0)
       continue;
     dst = ssbo;
+    noteSpatialChangeLocked(i);
     markAsDurtyNoSync(i);
     }
   }

@@ -758,7 +758,7 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
   // the same wind as the cloth's and the vegetation's, m/s -> cm/ms
   const auto windMs = WorldWind::sample(tickCount, sGlobal.windPeriod, sGlobal.zWindEnabled, sGlobal.windScale);
   pfxGroup.setWind(windMs*0.1f);
-  pfxGroup.tick(tickCount);
+  { FrameProfile::Scope z(FrameProfile::Zone::PfxTick); pfxGroup.tick(tickCount); }
   // Stage 3 ElementalField CPU step + GPU EnvField clipmap + GpuParticles VFX feed (0 ms when empty)
   {
     const float elemDt = (elemLastTick > 0u && tickCount >= elemLastTick)

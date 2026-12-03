@@ -76,7 +76,7 @@ void VisualObjects::Item::setObjMatrix(const Tempest::Matrix4x4& pos, const Vec3
     if(obj.pos!=pos) {
       owner->updateRtAs(id);
       ++obj.posStamp; // the level cache's selection inputs moved
-      if(obj.wind!=asset::AnimationType::NONE)
+      if(obj.wind!=asset::AnimationType::NONE && !owner->canUseGpuWind(obj))
         owner->windEntriesDirty = true;
       }
     obj.pos = pos;
@@ -114,19 +114,17 @@ void VisualObjects::Item::setWind(asset::AnimationType m, float intensity) {
     m = asset::AnimationType::NONE;
 
   auto& obj = owner->objects[id];
+  if(obj.isEmpty())
+    return;
 
-  const auto prev = obj.wind;
+  if(obj.wind==m && obj.windIntensity==intensity)
+    return;
+
   obj.wind          = m;
   obj.windIntensity = intensity;
 
-  if(prev==m)
-    return;
-
-  if(prev!=asset::AnimationType::NONE)
-    owner->objectsWind.erase(id);
-  if(m!=asset::AnimationType::NONE)
-    owner->objectsWind.insert(id);
-  owner->windEntriesDirty = true;
+  owner->syncWindState(id);
+  owner->updateInstance(id);
   }
 
 void VisualObjects::Item::setVisible(bool visible) {
@@ -178,6 +176,8 @@ void VisualObjects::Item::setDeformation(const Tempest::Vec4* vertices, size_t p
       obj.treeFade = FoliageTree::fadeCode(FoliageTree::Fade());
       owner->clustersMem.markClusters(obj.clusterId);
       }
+    if(obj.wind!=asset::AnimationType::NONE)
+      owner->syncWindState(id);
     owner->updateInstance(id);
     return;
     }
@@ -213,8 +213,11 @@ void VisualObjects::Item::setDeformation(const Tempest::Vec4* vertices, size_t p
     owner->clustersMem.markClusters(obj.clusterId);
     }
   if(changed || obj.deformCount!=count || obj.deformFirst!=first) {
+    const bool wasZero = obj.deformCount==0;
     obj.deformCount = count;
     obj.deformFirst = first;
+    if(wasZero && obj.wind!=asset::AnimationType::NONE)
+      owner->syncWindState(id);
     owner->updateInstance(id);
     }
   }
@@ -345,6 +348,55 @@ void VisualObjects::invalidate(const StaticMesh& mesh) {
   bucketsMem.invalidate(mesh);
   }
 
+bool VisualObjects::gpuWindEnabled() {
+  static const bool enabled = []{
+    const char* e = std::getenv("OPENGOTHIC_WIND_GPU");
+    return e==nullptr || e[0]!='0';
+    }();
+  return enabled;
+  }
+
+uint32_t VisualObjects::packGpuWind(asset::AnimationType mode, float intensity) {
+  constexpr uint32_t GpuWindTag   = 0x40000000u;
+  constexpr uint32_t GpuWindValue = 0x00FFFFFFu;
+  float magnitude = 0.f;
+  if(mode==asset::AnimationType::WIND && intensity>0.f)
+    magnitude = .03f;
+  else if(mode==asset::AnimationType::WIND_ALT && intensity>0.f && intensity<=1.f)
+    magnitude = intensity*.1f;
+  if(magnitude<=0.f)
+    return 0u;
+  const uint32_t q = uint32_t(std::lround(std::clamp(magnitude/0.1f, 0.f, 1.f)*float(GpuWindValue)));
+  return GpuWindTag | (q & GpuWindValue);
+  }
+
+bool VisualObjects::canUseGpuWind(Object& obj) const {
+  if(!gpuWindEnabled() || obj.isEmpty())
+    return false;
+  if(obj.wind==asset::AnimationType::NONE)
+    return false;
+  if(obj.type!=DrawCommands::Static && obj.type!=DrawCommands::Movable)
+    return false;
+  if(obj.deformCount!=0 || obj.bandCluster!=uint32_t(-1) || obj.clusterLod)
+    return false;
+  if(obj.type==DrawCommands::Static && obj.bucketId->staticMesh!=nullptr &&
+     obj.bucketId->staticMesh->treeBough && TreeBough::cpuEnabled())
+    return false;
+  return true;
+  }
+
+void VisualObjects::syncWindState(size_t id) {
+  auto& obj = objects[id];
+  const bool wantCpu = obj.wind!=asset::AnimationType::NONE && !canUseGpuWind(obj);
+  if(wantCpu) {
+    if(objectsWind.insert(id).second)
+      windEntriesDirty = true;
+    } else {
+    if(objectsWind.erase(id) > 0)
+      windEntriesDirty = true;
+    }
+  }
+
 void VisualObjects::updateInstance(size_t id, Matrix4x4* pos, bool skipClusterPos) {
   auto& obj = objects[id];
   if(obj.type==DrawCommands::Landscape)
@@ -362,6 +414,8 @@ void VisualObjects::updateInstance(size_t id, Matrix4x4* pos, bool skipClusterPo
   d.deformCount = obj.deformCount==0 ? 0 : obj.deformFirst+obj.deformCount;
   if(obj.type==DrawCommands::Animated && obj.deformCount==0)
     d.deformPtr = obj.wrinkleBits;
+  else if(canUseGpuWind(obj))
+    d.deformPtr = packGpuWind(obj.wind, obj.windIntensity);
   if(obj.bandCluster!=uint32_t(-1) && obj.deformCount==0) {
     // a static tree's level band: the deform slot, then the second instance of the coarser side
     d.deformPtr = obj.bandWord;
@@ -707,10 +761,8 @@ void VisualObjects::free(size_t id) {
       rtFreed.push_back(obj.rtSlot);
     }
 
-  if(obj.wind!=asset::AnimationType::NONE) {
-    objectsWind.erase(id);
+  if(objectsWind.erase(id) > 0)
     windEntriesDirty = true;
-    }
   if(obj.type==DrawCommands::Morph)
     objectsMorph.erase(id);
   if(obj.strandMeshlets>0)

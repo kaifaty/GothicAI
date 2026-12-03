@@ -6,6 +6,7 @@
 #include <map>
 #include <unordered_set>
 
+#include "graphics/lightgroup.h"
 #include "graphics/pfx/pfxslot.h"
 #include "graphics/pfx/pfxmotion.h"
 #include "resources.h"
@@ -234,6 +235,7 @@ class PfxBucket {
     std::vector<ParState>       particles;
     std::vector<ImplEmitter>    impl;
     std::vector<Block>          block;
+    std::vector<LightGroup::Near> scratchNearLights;
     bool                        forceUpdate[Resources::MaxFramesInFlight] = {};
 
     static std::mt19937         rndEngine;

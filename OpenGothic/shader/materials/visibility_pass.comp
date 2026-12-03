@@ -143,6 +143,8 @@ bool projectInstance(const Cluster cluster, inout bool preciseBox, out vec4 aabb
 
   vec3        b[2]       = {bucket[bId].bbox[0].xyz, bucket[bId].bbox[1].xyz};
   Instance    obj        = pullInstance(instanceId);
+  if((bucket[bId].flags & (BK_SKIN | BK_MORPH | BK_STRAND))==0u)
+    applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
   const float znear      = push.znear;
 
   // The shared authored box describes the flat rest mesh. A nearby soft body

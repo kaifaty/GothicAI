@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Tempest/CommandBuffer>
+#include <unordered_map>
 #include <unordered_set>
 #include "asset/worldtypes.h"
 
@@ -103,12 +104,23 @@ class LightGroup final {
       uint32_t mask[6];
       };
 
+    struct SpatialEntry {
+      float   x    = 0;
+      float   z    = 0;
+      float   maxR = 0;
+      uint8_t loose = 0;
+      };
+
     size_t                     alloc(bool dynamic);
     void                       free(size_t id);
 
     void                       markAsDurty(size_t id);
     void                       markAsDurtyNoSync(size_t id);
     void                       resetDurty();
+    void                       noteSpatialChangeLocked(size_t id);
+    void                       rebuildSpatialGridLocked() const;
+    static int32_t             spatialCoord(float cm);
+    static uint64_t            spatialKey(int32_t cx, int32_t cz);
 
     const asset::LightPreset& findPreset(std::string_view preset) const;
 
@@ -133,6 +145,13 @@ class LightGroup final {
     std::vector<Path>                scratchPatchBlock;
     std::vector<LightSsbo>           scratchPatchData;
     std::vector<uint8_t>             scratchPatchBytes;
+
+    mutable std::unordered_map<uint64_t, std::vector<uint32_t>> spatialCells;
+    mutable std::vector<SpatialEntry> spatialEntries;
+    mutable std::vector<uint32_t>     looseSpatialIds;
+    mutable std::vector<uint32_t>     spatialStamp;
+    mutable uint32_t                  spatialStampGen = 0;
+    mutable bool                      spatialDirty    = true;
 
     Tempest::StorageBuffer           lightSourceSsbo;
     Tempest::StorageBuffer           patchSsbo[Resources::MaxFramesInFlight];

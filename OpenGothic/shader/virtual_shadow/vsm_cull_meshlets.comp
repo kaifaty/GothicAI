@@ -132,6 +132,7 @@ void cullCandidate(const uint c) {
      (bucket[bId].flags & (BK_SKIN | BK_MORPH | BK_STRAND))==0u) {
     obj = pullInstance(cluster.instanceId);
     if(obj.deformCount==0u) {
+      applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
       first = bucket[bId].meshletSpheres + cluster.firstMeshlet;
       scale = sqrt(max(max(dot(obj.mat[0], obj.mat[0]), dot(obj.mat[1], obj.mat[1])), dot(obj.mat[2], obj.mat[2])));
       pad   = max(cluster.sphere.w - bucket[bId].bboxRadius, 0.0) + abs(obj.fatness);

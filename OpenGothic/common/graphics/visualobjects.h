@@ -336,6 +336,10 @@ class VisualObjects final {
     void     setAsGhost(size_t i, bool g);
 
     void     updateInstance(size_t id, Tempest::Matrix4x4* pos = nullptr, bool skipClusterPos = false);
+    static bool gpuWindEnabled();
+    static uint32_t packGpuWind(asset::AnimationType mode, float intensity);
+    bool     canUseGpuWind(Object& obj) const;
+    void     syncWindState(size_t id);
     // Marks the object for the ray scene: its slot takes the object's state when the frame is built
     void     updateRtAs(size_t id);
     void     updateRtSlot(RtScene& out, Object& obj);

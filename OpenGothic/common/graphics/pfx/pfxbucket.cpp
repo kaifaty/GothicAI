@@ -874,7 +874,8 @@ void PfxBucket::buildSsbo() {
 
   // smoke and steam (blended, lit in the forward pass) take the light of the fires next to them
   const bool lit = decl.visMaterial.alpha==Material::AlphaFunc::Transparent;
-  std::vector<LightGroup::Near> lights;
+  auto& lights = scratchNearLights;
+  lights.clear();
 
   auto  colorS          = decl.visTexColorStart;
   auto  colorE          = decl.visTexColorEnd;
