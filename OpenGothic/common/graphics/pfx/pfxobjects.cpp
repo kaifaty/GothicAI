@@ -5,6 +5,8 @@
 
 #include "graphics/drawcommands.h"
 #include "graphics/sceneglobals.h"
+#include "graphics/worldview.h"
+#include "physics/elementalfield.h"
 
 #include "pfxbucket.h"
 #include "particlefx.h"
@@ -16,6 +18,7 @@ PfxObjects::PfxObjects(WorldView& world, const SceneGlobals& scene, VisualObject
   }
 
 PfxObjects::~PfxObjects() {
+  autoHazeSlots.clear();
   // the landings' emitters live in the buckets
   landings.clear();
   // Buckets release demand through their ParticleFx declarations.
@@ -64,14 +67,74 @@ void PfxObjects::tick(uint64_t ticks) {
     return;
   now = ticks;
 
-  for(auto& i:bucket)
-    i.tick(dt,viewerPos);
+  explicitHazePos.clear();
+  autoHazeCandidates.clear();
+
+  for(auto& i:bucket) {
+    if(!FireHaze::isAutoHazeName(i.decl.dbgName))
+      i.tick(dt,viewerPos);
+    }
+  syncAutoHaze();
+  for(auto& i:bucket) {
+    if(FireHaze::isAutoHazeName(i.decl.dbgName))
+      i.tick(dt,viewerPos);
+    }
   putLandings();
 
   for(auto& i:bucket)
     i.buildSsbo();
 
   lastUpdate = ticks;
+  }
+
+void PfxObjects::syncAutoHaze() {
+  if(!world.elementalField().empty()) {
+    std::vector<ElementalField::FireLight> fireLights;
+    world.elementalField().collectFireLights(fireLights, float(now) * 0.001f, 8u);
+    for(const auto& fl : fireLights)
+      autoHazeCandidates.push_back({fl.pos, FireHaze::Scale::Large});
+    }
+  autoHazeLastCandCount     = uint32_t(autoHazeCandidates.size());
+  autoHazeLastExplicitCount = uint32_t(explicitHazePos.size());
+
+  if(!FireHaze::enabled()) {
+    for(auto& s : autoHazeSlots)
+      s.slot.setActive(false);
+    autoHazeActiveCount = 0u;
+    return;
+    }
+
+  std::vector<FireHaze::Source> selected;
+  FireHaze::selectClosestSources(autoHazeCandidates, explicitHazePos, viewerPos, selected, FireHaze::MaxSlots);
+
+  if(selected.empty()) {
+    for(auto& s : autoHazeSlots)
+      s.slot.setActive(false);
+    autoHazeActiveCount = 0u;
+    return;
+    }
+
+  if(autoHazeSlots.size() < selected.size())
+    autoHazeSlots.resize(selected.size());
+
+  for(size_t i = 0; i < selected.size(); ++i) {
+    auto& st = autoHazeSlots[i];
+    if(st.scale != selected[i].scale || st.slot.isEmpty()) {
+      const bool large = (selected[i].scale == FireHaze::Scale::Large);
+      if(large && !autoHazeLargeFx)
+        autoHazeLargeFx = ParticleFx::makeAutoHaze(true);
+      if(!large && !autoHazeSmallFx)
+        autoHazeSmallFx = ParticleFx::makeAutoHaze(false);
+      st.slot  = PfxSlot(*this, large ? autoHazeLargeFx.get() : autoHazeSmallFx.get());
+      st.scale = selected[i].scale;
+      }
+    st.slot.setPosition(selected[i].pos);
+    st.slot.setLooped(true);
+    st.slot.setActive(true);
+    }
+  for(size_t i = selected.size(); i < autoHazeSlots.size(); ++i)
+    autoHazeSlots[i].slot.setActive(false);
+  autoHazeActiveCount = uint32_t(selected.size());
   }
 
 void PfxObjects::putLandings() {
@@ -174,17 +237,35 @@ void PfxObjects::drawTranslucent(Tempest::Encoder<Tempest::CommandBuffer>& cmd, 
 bool PfxObjects::hasHaze(uint8_t fId) const {
   if(hiddenByBench())
     return false;
-  for(const auto& i:pubBucket)
+  const bool autoOn = FireHaze::enabled();
+  for(const auto& i:pubBucket) {
+    if(!autoOn && FireHaze::isAutoHazeName(i.b->decl.dbgName))
+      continue;
     if(i.b->hasHaze(fId))
       return true;
+    }
   return false;
   }
 
 void PfxObjects::drawHaze(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId) {
   if(hiddenByBench())
     return;
-  for(const auto& i:pubBucket)
+  const bool autoOn = FireHaze::enabled();
+  for(const auto& i:pubBucket) {
+    if(!autoOn && FireHaze::isAutoHazeName(i.b->decl.dbgName))
+      continue;
     i.b->drawHaze(cmd, scene, fId, i.d);
+    }
+  }
+
+FireHaze::Stats PfxObjects::fireHazeStats(uint8_t fId) const {
+  FireHaze::Stats s;
+  s.enabled       = FireHaze::enabled();
+  s.activeSlots   = autoHazeActiveCount;
+  s.candidates    = autoHazeLastCandCount;
+  s.explicitHazes = autoHazeLastExplicitCount;
+  s.hasHaze       = hasHaze(fId);
+  return s;
   }
 
 PfxBucket& PfxObjects::getBucket(const ParticleFx &decl) {

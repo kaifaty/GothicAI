@@ -281,7 +281,8 @@ inline bool isFireEmitterName(std::string_view name) {
      has("SNOW") || has("SPARK") || has("ASH") || has("HAZE"))
     return false;
   return has("FIRE") || has("TORCH") || has("FLAME") || has("PYRO") ||
-         has("HEARTH") || has("FORGE") || has("BRAZIER") || has("BURN");
+         has("HEARTH") || has("FORGE") || has("BRAZIER") || has("BURN") ||
+         has("CAMP") || has("LAVA") || has("MAGMA");
   }
 
 // Global switch: [INTERNAL] gpuParticles=1, overridden by OPENGOTHIC_GPU_PARTICLES=0|1 and bench `gpupfx`.
@@ -363,7 +364,7 @@ class GpuParticles final {
 
     void emit(const GpuPfx::SpawnParams& params);
     void emitBreakDebris(const Tempest::Vec3& pos, asset::MaterialGroup surface, float impulse);
-    void emitFireSparks(const Tempest::Vec3& pos, float rateScale, float dtSec, uint32_t emitterId);
+    void emitFireSparks(const Tempest::Vec3& pos, float rateScale, float dtSec, uint32_t emitterId, float sizeScale = 1.f);
 
     void addBenchEmitter(GpuPfx::Kind kind, const Tempest::Vec3& pos, float ratePerSec);
     void clearBenchEmitters();

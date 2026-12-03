@@ -279,6 +279,7 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
     }
   else if(c=="grass" && grassCommand(a,w)) return;
   else if(c=="gpupfx" && gpuPfxCommand(a,w)) return;
+  else if(c=="firehaze" && fireHazeCommand(a,w)) return;
   else if(c=="clothgpu" && clothGpuCommand(a,w)) return;
   else if(c=="elemental" && elementalCommand(a,w)) return;
   else if(waterCommand(bench.water,waterContext(),a,w,pl,ctrl)) return;

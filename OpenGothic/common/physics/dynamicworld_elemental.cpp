@@ -1,5 +1,6 @@
 #include "dynamicworld_internal.h"
 
+#include "cloth.h"
 #include "elementalfield.h"
 
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -195,6 +196,13 @@ void DynamicWorld::tickElemental(ElementalField& field, float dtSec,
       }
     }
 
+  if(clothWorld != nullptr) {
+    if(!fieldEmpty)
+      clothWorld->applyElementalField(field);
+    else
+      clothWorld->clearElementalField();
+    }
+
   elemental->burningProps = burningProps;
   elemental->frozenProps  = frozenProps;
   elemental->lastTickUs   = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
@@ -202,6 +210,8 @@ void DynamicWorld::tickElemental(ElementalField& field, float dtSec,
   }
 
 void DynamicWorld::clearElemental() {
+  if(clothWorld != nullptr)
+    clothWorld->clearElementalField();
   if(elemental != nullptr) {
     const bool hadSlabs = !elemental->iceSlabs.empty();
     elemental->iceSlabs.clear();

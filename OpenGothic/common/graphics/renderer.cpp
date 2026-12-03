@@ -24,6 +24,7 @@
 #include "graphics/grass/grassauto.h"
 #include "graphics/grass/grassparams.h"
 #include "graphics/clothgpu.h"
+#include "graphics/pfx/firehaze.h"
 #include "graphics/pfx/gpuparticles.h"
 #include "graphics/meshlevels.h"
 #include "camera.h"
@@ -378,6 +379,7 @@ void Renderer::setupSettings() {
     GpuPfx::setSwitch(::Settings::getI("INTERNAL","gpuParticles")!=0);
     ClothGpuCfg::setSwitch(::Settings::getI("INTERNAL","clothGpu")!=0);
     ElementalCfg::setSwitch(::Settings::getI("INTERNAL","elementalField")!=0);
+    FireHaze::setSwitch(::Settings::getI("INTERNAL","fireHaze")!=0);
   }
   // SSAO over frames (reports/engine/2026-11-08-ssao-temporal), on by default: OPENGOTHIC_SSAO_HISTORY=0 traces the
   // whole set of 32 every frame and keeps no history (the same look, at the former cost)

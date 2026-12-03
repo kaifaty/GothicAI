@@ -984,9 +984,9 @@ void WorldView::emitBreakDebris(const Tempest::Vec3& pos, asset::MaterialGroup s
     gpuPfx->emitBreakDebris(pos, surface, impulse);
   }
 
-void WorldView::emitFireGpuSparks(const Tempest::Vec3& pos, float rateScale, float dtSec, uint32_t emitterId) {
+void WorldView::emitFireGpuSparks(const Tempest::Vec3& pos, float rateScale, float dtSec, uint32_t emitterId, float sizeScale) {
   if(gpuPfx)
-    gpuPfx->emitFireSparks(pos, rateScale, dtSec, emitterId);
+    gpuPfx->emitFireSparks(pos, rateScale, dtSec, emitterId, sizeScale);
   }
 
 bool WorldView::hasOitHair() const {
@@ -1059,6 +1059,10 @@ void WorldView::setHazeImage(const Tempest::Texture2d& frame) {
 
 void WorldView::drawHaze(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId) {
   pfxGroup.drawHaze(cmd, fId);
+  }
+
+FireHaze::Stats WorldView::fireHazeStats(uint8_t fId) const {
+  return pfxGroup.fireHazeStats(fId);
   }
 
 void WorldView::drawTranslucent(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId) {

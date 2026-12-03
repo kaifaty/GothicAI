@@ -130,7 +130,7 @@ class WorldView {
     GpuParticles*       gpuParticles() const { return gpuPfx.get(); }
     void                emitGpuParticles(const GpuPfx::SpawnParams& params);
     void                emitBreakDebris (const Tempest::Vec3& pos, asset::MaterialGroup surface, float impulse);
-    void                emitFireGpuSparks(const Tempest::Vec3& pos, float rateScale, float dtSec, uint32_t emitterId);
+    void                emitFireGpuSparks(const Tempest::Vec3& pos, float rateScale, float dtSec, uint32_t emitterId, float sizeScale = 1.f);
     bool hasOitHair     () const;
     void drawHairOit    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId,
                          const Tempest::StorageImage& skyIrradiance,
@@ -148,6 +148,7 @@ class WorldView {
     bool hasHaze        (uint8_t frameId) const;
     void setHazeImage   (const Tempest::Texture2d& frame);
     void drawHaze       (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId);
+    FireHaze::Stats     fireHazeStats(uint8_t frameId = 0) const;
 
     MeshObjects::Mesh   addView      (std::string_view visual, int32_t headTex, int32_t teethTex, int32_t bodyColor);
     MeshObjects::Mesh   addView      (const ProtoMesh* visual, int32_t material = 0);

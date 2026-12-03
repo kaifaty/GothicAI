@@ -9,6 +9,7 @@
 #include <vector>
 
 class CollisionWorld;
+class ElementalField;
 
 // Transient, world-attached Jolt soft bodies. No cloth state enters saves.
 class Cloth final {
@@ -27,6 +28,8 @@ class Cloth final {
         // A cheap local-space support guard. General world/character contacts
         // stay disabled; the visible cloth cannot cross its own narrow pole.
         void setAttachmentCapsule(const Tempest::Vec3& fromCm,const Tempest::Vec3& toCm,float radiusCm);
+        void setActiveRadius(float activeRadiusCm, float activeBlendStartCm);
+        float activeRadiusCm() const;
         void setLinearDamping(float perSecond);
         void setShaderReference(ShaderReference reference);
         void setUpdateCallback(UpdateCallback callback);
@@ -97,6 +100,9 @@ class Cloth final {
     size_t projectile(const Tempest::Vec3& fromCm, const Tempest::Vec3& toCm,
                       const Tempest::Vec3& velocityKickMS, bool arrow);
     size_t impulse(const Tempest::Vec3& centerCm, float radiusCm, const Tempest::Vec3& velocityKickMS);
+    // Live ElementalField coupling (fire thermal updraft + frost wind stiffening; 0 cost when field is empty).
+    void applyElementalField(const ElementalField& field);
+    void clearElementalField();
 
   private:
     struct Impl;
