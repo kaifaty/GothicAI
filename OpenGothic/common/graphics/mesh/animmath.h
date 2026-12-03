@@ -31,24 +31,26 @@ inline asset::Quat slerp(const asset::Quat& x, const asset::Quat& y, float a) {
     cosTheta = -cosTheta;
     }
 
-  // Perform a linear interpolation when cosTheta is close to 1 to avoid side effect of sin(angle) becoming a zero denominator
-  if(cosTheta > 1.f - std::numeric_limits<float>::epsilon()) {
-    // Linear interpolation
-    return asset::Quat(mixFloat(x.w, z.w, a),
-                       mixFloat(x.x, z.x, a),
-                       mixFloat(x.y, z.y, a),
-                       mixFloat(x.z, z.z, a));
+  // Perform normalized linear interpolation when cosTheta is close to 1:
+  // for angle < 1.8 deg (cosTheta > 0.9995), max angular error vs exact slerp is < 6e-7 rad (float32 precision).
+  if(cosTheta > 0.9995f) {
+    const float w = mixFloat(x.w, z.w, a);
+    const float qx = mixFloat(x.x, z.x, a);
+    const float qy = mixFloat(x.y, z.y, a);
+    const float qz = mixFloat(x.z, z.z, a);
+    const float invLen = 1.f / std::sqrt(w*w + qx*qx + qy*qy + qz*qz);
+    return asset::Quat(w*invLen, qx*invLen, qy*invLen, qz*invLen);
     }
 
   // Essential Mathematics, page 467
-  float angle = std::acos(cosTheta);
-  float kx  = std::sin((1.f - a) * angle);
-  float kz  = std::sin(a * angle);
-  float div = std::sin(angle);
-  return asset::Quat((x.w*kx + z.w*kz)/div,
-                     (x.x*kx + z.x*kz)/div,
-                     (x.y*kx + z.y*kz)/div,
-                     (x.z*kx + z.z*kz)/div);
+  const float angle = std::acos(cosTheta);
+  const float invDiv = 1.f / std::sin(angle);
+  const float kx  = std::sin((1.f - a) * angle) * invDiv;
+  const float kz  = std::sin(a * angle) * invDiv;
+  return asset::Quat(x.w*kx + z.w*kz,
+                     x.x*kx + z.x*kz,
+                     x.y*kx + z.y*kz,
+                     x.z*kx + z.z*kz);
   }
 
 inline asset::AnimationSample mix(const asset::AnimationSample& x, const asset::AnimationSample& y, float a) {

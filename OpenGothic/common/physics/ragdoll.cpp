@@ -108,6 +108,11 @@ namespace {
     JPH::Vec3 scale=JPH::Vec3::sOne();
     float volumeScale=1.f;
     bool uniform=true;
+    // Precomputed for non-uniform scale fast polar decomposition:
+    // objRot = R_obj, invScaledObj = diag(1/sx, 1/sy, 1/sz) * R_obj^T.
+    double objRot[3][3] {};
+    double invScaledObj[3][3] {};
+    double sortedScale[3] {};
     };
 
   bool objectFrame(const Tempest::Matrix4x4& matrix, ObjectFrame& frame) {
@@ -129,6 +134,22 @@ namespace {
                                      double(m[8])*(double(m[1])*m[6]-double(m[5])*m[2])));
     frame.uniform=std::abs(frame.scale.GetY()-frame.scale.GetX())<=frame.scale.GetX()*1.e-3f &&
                   std::abs(frame.scale.GetZ()-frame.scale.GetX())<=frame.scale.GetX()*1.e-3f;
+    if(!frame.uniform) {
+      for(size_t c=0;c<3;++c) {
+        frame.objRot[0][c]=double(axes[c].GetX());
+        frame.objRot[1][c]=double(axes[c].GetY());
+        frame.objRot[2][c]=double(axes[c].GetZ());
+        }
+      for(size_t r=0;r<3;++r) {
+        const double invS=1./double(frame.scale[JPH::uint(r)]);
+        for(size_t c=0;c<3;++c)
+          frame.invScaledObj[r][c]=frame.objRot[c][r]*invS;
+        }
+      frame.sortedScale[0]=double(frame.scale.GetX());
+      frame.sortedScale[1]=double(frame.scale.GetY());
+      frame.sortedScale[2]=double(frame.scale.GetZ());
+      std::sort(frame.sortedScale,frame.sortedScale+3);
+      }
     const auto q=JPH::Mat44(JPH::Vec4(axes[0],0),JPH::Vec4(axes[1],0),JPH::Vec4(axes[2],0),JPH::Vec3::sZero()).GetQuaternion().Normalized();
     frame.rigid=JPH::Mat44::sRotationTranslation(q,JPH::Vec3(m[12]*.01f,m[13]*.01f,m[14]*.01f));
     return true;
@@ -153,33 +174,34 @@ namespace {
     return true;
     }
 
-  std::array<double,3> singularValues(const Matrix3& a) {
-    Matrix3 gram {};
-    for(size_t r=0;r<3;++r)
-      for(size_t c=0;c<3;++c)
-        for(size_t i=0;i<3;++i) gram[r][c]+=a[i][r]*a[i][c];
-    // Jacobi rotations on the symmetric Gram matrix avoid a fragile column
-    // normalization: a rotated anisotropic bone legitimately contains shear.
-    for(size_t step=0;step<32;++step) {
-      size_t p=0,q=1;
-      for(auto pair: {std::pair<size_t,size_t>{0,2}, {1,2}})
-        if(std::abs(gram[pair.first][pair.second])>std::abs(gram[p][q])) { p=pair.first; q=pair.second; }
-      const double largest=std::max({std::abs(gram[0][0]),std::abs(gram[1][1]),std::abs(gram[2][2])});
-      if(std::abs(gram[p][q])<=largest*1.e-15) break;
-      const double angle=.5*std::atan2(2*gram[p][q],gram[q][q]-gram[p][p]);
-      const double c=std::cos(angle),s=std::sin(angle),pp=gram[p][p],qq=gram[q][q],pq=gram[p][q];
-      gram[p][p]=c*c*pp-2*c*s*pq+s*s*qq;
-      gram[q][q]=s*s*pp+2*c*s*pq+c*c*qq;
-      gram[p][q]=gram[q][p]=0;
-      for(size_t i=0;i<3;++i) if(i!=p && i!=q) {
-        const double ip=gram[i][p],iq=gram[i][q];
-        gram[i][p]=gram[p][i]=c*ip-s*iq;
-        gram[i][q]=gram[q][i]=s*ip+c*iq;
-        }
+  std::array<double,3> symmetricEigenvalues(const Matrix3& s) {
+    // Closed-form eigenvalues of a 3x3 real symmetric matrix (Smith 1961 / Viete).
+    const double p1=s[0][1]*s[0][1]+s[0][2]*s[0][2]+s[1][2]*s[1][2];
+    std::array<double,3> eig;
+    if(p1<=1.e-30) {
+      eig={s[0][0],s[1][1],s[2][2]};
       }
-    std::array<double,3> result {std::sqrt(std::max(0.,gram[0][0])),std::sqrt(std::max(0.,gram[1][1])),std::sqrt(std::max(0.,gram[2][2]))};
-    std::sort(result.begin(),result.end());
-    return result;
+    else {
+      const double q=(s[0][0]+s[1][1]+s[2][2])/3.;
+      const double d0=s[0][0]-q,d1=s[1][1]-q,d2=s[2][2]-q;
+      const double p2=d0*d0+d1*d1+d2*d2+2.*p1;
+      const double p=std::sqrt(p2/6.);
+      const double invP=1./p;
+      const Matrix3 b {{
+        {d0*invP,      s[0][1]*invP, s[0][2]*invP},
+        {s[0][1]*invP, d1*invP,      s[1][2]*invP},
+        {s[0][2]*invP, s[1][2]*invP, d2*invP}
+        }};
+      const double r=std::clamp(determinant(b)*0.5,-1.,1.);
+      const double phi=std::acos(r)/3.;
+      constexpr double twoPiOver3=2.0943951023931954923;
+      const double eig2=q+2.*p*std::cos(phi);
+      const double eig0=q+2.*p*std::cos(phi+twoPiOver3);
+      const double eig1=3.*q-eig0-eig2;
+      eig={eig0,eig1,eig2};
+      }
+    std::sort(eig.begin(),eig.end());
+    return eig;
     }
 
   bool posedFrame(const Tempest::Matrix4x4& matrix, const ObjectFrame& object, JPH::Mat44& frame) {
@@ -194,27 +216,71 @@ namespace {
     Matrix3 a {};
     for(size_t r=0;r<3;++r) for(size_t c=0;c<3;++c) a[r][c]=m[c*4+r];
     if(determinant(a)<=0.) return false;
-    const auto actual=singularValues(a);
-    std::array<double,3> expected {object.scale.GetX(),object.scale.GetY(),object.scale.GetZ()};
-    std::sort(expected.begin(),expected.end());
-    for(size_t i=0;i<3;++i)
-      if(!std::isfinite(actual[i]) || std::abs(actual[i]-expected[i])>expected[i]*.001) return false;
-    // Newton's polar decomposition extracts the proper rotation while retaining
-    // the complete affine stretch separately for skinning and save restoration.
+    // Fast path for ordinary animated bones M = R_obj * diag(s) * R_local:
+    // L = diag(1/s) * R_obj^T * M is orthonormal, so R = R_obj * L is the exact unique polar factor
+    // and the singular values equal object.scale without Jacobi/Newton iteration.
+    Matrix3 local {};
+    for(size_t r=0;r<3;++r)
+      for(size_t c=0;c<3;++c)
+        local[r][c]=object.invScaledObj[r][0]*a[0][c]+
+                    object.invScaledObj[r][1]*a[1][c]+
+                    object.invScaledObj[r][2]*a[2][c];
+    const auto colDot=[&](size_t c0, size_t c1) {
+      return local[0][c0]*local[0][c1]+local[1][c0]*local[1][c1]+local[2][c0]*local[2][c1];
+      };
+    if(std::abs(colDot(0,0)-1.)<=2.e-5 && std::abs(colDot(1,1)-1.)<=2.e-5 && std::abs(colDot(2,2)-1.)<=2.e-5 &&
+       std::abs(colDot(0,1))<=2.e-5 && std::abs(colDot(0,2))<=2.e-5 && std::abs(colDot(1,2))<=2.e-5 &&
+       determinant(local)>.9999) {
+      Matrix3 rotation {};
+      for(size_t r=0;r<3;++r)
+        for(size_t c=0;c<3;++c)
+          rotation[r][c]=object.objRot[r][0]*local[0][c]+
+                         object.objRot[r][1]*local[1][c]+
+                         object.objRot[r][2]*local[2][c];
+      const auto column=[&](size_t c) { return JPH::Vec4(float(rotation[0][c]),float(rotation[1][c]),float(rotation[2][c]),0); };
+      const auto q=JPH::Mat44(column(0),column(1),column(2),JPH::Vec3::sZero()).GetQuaternion().Normalized();
+      frame=JPH::Mat44::sRotationTranslation(q,JPH::Vec3(m[12]*.01f,m[13]*.01f,m[14]*.01f));
+      return true;
+      }
+    // General path (e.g. non-uniform bone rotated on the left by FootIk/Gaze, or validation failure):
+    // Scaled Newton polar decomposition converges to 1e-12 in 3-5 iterations.
     Matrix3 rotation=a;
-    for(auto& row:rotation) for(double& v:row) v/=expected[2];
-    for(size_t step=0;step<32;++step) {
-      Matrix3 inv,next;
+    for(size_t step=0;step<24;++step) {
+      Matrix3 inv;
       if(!inverse(rotation,inv)) return false;
+      double norm=0,invNorm=0;
+      for(size_t r=0;r<3;++r)
+        for(size_t c=0;c<3;++c) {
+          norm+=rotation[r][c]*rotation[r][c];
+          invNorm+=inv[c][r]*inv[c][r];
+          }
+      if(!(norm>0.) || !(invNorm>0.)) return false;
+      const double gamma=std::sqrt(std::sqrt(invNorm/norm));
+      const double invGamma=1./gamma;
       double error=0;
-      for(size_t r=0;r<3;++r) for(size_t c=0;c<3;++c) {
-        next[r][c]=.5*(rotation[r][c]+inv[c][r]);
-        error=std::max(error,std::abs(next[r][c]-rotation[r][c]));
-        }
-      rotation=next;
+      for(size_t r=0;r<3;++r)
+        for(size_t c=0;c<3;++c) {
+          const double next=.5*(gamma*rotation[r][c]+inv[c][r]*invGamma);
+          error=std::max(error,std::abs(next-rotation[r][c]));
+          rotation[r][c]=next;
+          }
       if(error<1.e-12) break;
       }
     if(std::abs(determinant(rotation)-1.)>1.e-8) return false;
+    // S = R^T * A is symmetric positive definite; its eigenvalues are the singular values of A.
+    Matrix3 stretch {};
+    for(size_t r=0;r<3;++r)
+      for(size_t c=0;c<3;++c)
+        stretch[r][c]=rotation[0][r]*a[0][c]+rotation[1][r]*a[1][c]+rotation[2][r]*a[2][c];
+    for(size_t r=0;r<3;++r)
+      for(size_t c=r+1;c<3;++c) {
+        const double avg=0.5*(stretch[r][c]+stretch[c][r]);
+        stretch[r][c]=stretch[c][r]=avg;
+        }
+    const auto actual=symmetricEigenvalues(stretch);
+    for(size_t i=0;i<3;++i)
+      if(!std::isfinite(actual[i]) || actual[i]<=0. ||
+         std::abs(actual[i]-object.sortedScale[i])>object.sortedScale[i]*.001) return false;
     const auto column=[&](size_t c) { return JPH::Vec4(float(rotation[0][c]),float(rotation[1][c]),float(rotation[2][c]),0); };
     const auto q=JPH::Mat44(column(0),column(1),column(2),JPH::Vec3::sZero()).GetQuaternion().Normalized();
     frame=JPH::Mat44::sRotationTranslation(q,JPH::Vec3(m[12]*.01f,m[13]*.01f,m[14]*.01f));
@@ -1692,8 +1758,10 @@ bool Ragdoll::moveKinematic(const Tempest::Matrix4x4* worldPose, size_t numBones
     impl->changed.push_back(i);
     }
   for(const auto& ancestor:impl->ancestors) {
-    JPH::Mat44 frame;
-    if(!posedFrame(worldPose[ancestor.bone],object,frame)) return false;
+    const auto& frame=worldPose[ancestor.bone];
+    if(std::equal(frame.data(),frame.data()+16,ancestor.referenceTransform.data())) continue;
+    JPH::Mat44 rigid;
+    if(!posedFrame(frame,object,rigid)) return false;
     }
   // Validation is complete before any target or public pose is changed.
   for(size_t i:impl->changed) {

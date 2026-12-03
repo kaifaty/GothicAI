@@ -310,6 +310,15 @@ void Gaze::apply(Matrix4x4* tr, size_t numBones) {
       hips = normalize(f);
     }
 
+  // When gaze is completely idle (no tracking, no steady-hold, no talk head motion),
+  // headPos and hips stay current for the first active frame, while trig extraction
+  // (atan2/asin) and bone rotations are skipped.
+  if(weight<=0.f && steadyW<=0.f && !tracking && talk.x==0.f && talk.y==0.f && talk.z==0.f) {
+    parts[0] = parts[1] = parts[2] = 0;
+    error    = -1;
+    return;
+    }
+
   // without a bind pose to tell: the axis of the head bone closest to the body facing, as animated;
   // kept while the animation turns the head far (into a turn), another axis would come closer then
   if(!faceFixed && length(forward)>0.5f) {
