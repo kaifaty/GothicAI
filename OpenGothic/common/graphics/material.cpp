@@ -1,6 +1,7 @@
 #include "material.h"
 #include "graphics/eyeshader.h"
 #include "graphics/foliageauto.h"
+#include "graphics/hearthfire.h"
 #include "graphics/skinsss.h"
 #include "graphics/windowauto.h"
 
@@ -115,6 +116,9 @@ Material::Material(const asset::Material& m, bool enableAlphaTest, bool requireA
     if(!window.on && !foliage.on && !hair && !eye && !skin && !grass.on && alpha!=Water &&
        emissive<=0.f && antitile==Material::Antitile::Off && projectionTile<=0.f)
       WindowAuto::autoParams(m.name, m.texture, window, emissive);
+    if(!window.on && !foliage.on && !hair && !eye && !skin && !grass.on && alpha!=Water &&
+       emissive<=0.f && antitile==Material::Antitile::Off && projectionTile<=0.f)
+      HearthFire::autoEmberParams(m.name, m.texture, emberAuto, emissive, false);
     parallax = (maps.orm!=nullptr && !hair && !eye && !skin && maps.antitile==Material::Antitile::Off &&
                 maps.projectionTile<=0.f && (maps.parallax.source!=Parallax::Source::Alpha || emissive<=0.f))
                    ? maps.parallax : Parallax::Params();
@@ -124,6 +128,8 @@ Material::Material(const asset::Material& m, bool enableAlphaTest, bool requireA
       orm = nullptr;
     materialMaps = maps.present;
     }
+  if(isSolid() && alpha!=Water && emissive<=0.f && emberAuto==0u && (hasFrameAnimation() || hasUvAnimation()))
+    HearthFire::autoEmberParams(m.name, m.texture, emberAuto, emissive, true);
   }
 
 Material::Material(const asset::VisualDecal& decal)
@@ -174,6 +180,7 @@ bool Material::operator ==(const Material& other) const {
          turbidity==other.turbidity &&
          turbidityDepth==other.turbidityDepth &&
          emissive==other.emissive &&
+         emberAuto==other.emberAuto &&
          hair==other.hair &&
          strand==other.strand &&
          eye==other.eye &&

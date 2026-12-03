@@ -202,6 +202,7 @@ const uint VF2_LANDSCAPE_CLIFF = 0x10; // steep-cliff biplanar world projection,
 const uint VF2_WATERFALLS      = 0x20; // procedural PBR waterfalls, plunge-pool foam, mist & wet spray zone (water/waterfall.glsl)
 const uint VF2_FOLIAGE_AUTO    = 0x40; // world-wide automatic living foliage wind & backlit leaf translucency (foliageauto.h)
 const uint VF2_WINDOW_AUTO     = 0x80; // world-wide automatic glowing night windows (windowauto.h)
+const uint VF2_HEARTH_FIRE     = 0x100; // world-wide automatic procedural HDR fire & breathing hearth embers (hearthfire.h)
 
 const uint BK_SOLID = 0x1;
 const uint BK_SKIN  = 0x2;
@@ -281,7 +282,7 @@ struct Bucket {
   uint  treeHiZCount;
   float parallaxScale;  // BK_PARALLAX: normalized UV depth scale (0.015..0.045)
   uint  landscapeMeta;  // packed LandscapeBlend::packMeta (class | matKey<<3 | tileCm<<16), 0 for non-natural surfaces
-  uint  landscapePad0;  // 16-byte std140 stride padding (sizeof(Bucket) == 160; scalar fields avoid Metal array bug)
+  uint  emberAuto;      // HearthFire::EmberStyle (0: off / manual ORM emissive; sizeof(Bucket) == 160)
   uint  landscapePad1;
   uint  landscapePad2;
   };

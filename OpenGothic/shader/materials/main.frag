@@ -11,6 +11,7 @@
 #include "specular_aa.glsl"
 #include "foliage_wind.glsl"
 #include "window_glow.glsl"
+#include "hearth_fire.glsl"
 // FLAT_NORMAL: the landscape's variants (a fragment shader is not told MESH_TYPE)
 #if defined(GBUFFER) && defined(MATERIAL_MAPS) && defined(FLAT_NORMAL)
 #include "grass/grass_ground.glsl"
@@ -116,6 +117,7 @@ layout(push_constant, std430) uniform PushPfx {
                      // of a haze (GHOST, mainHaze): its largest shift, cm
   float hdrInvRange; // 1/(to - from); 0: off. Of a haze: one over its noise cell, 1/cm
   float hdrEdge;
+  uint  fireStyle;   // HearthFire::FlameStyle: procedural HDR fire for vanilla sprites (0: off)
   } pushPfx;
 #endif
 #endif
@@ -781,6 +783,7 @@ void mainGBuffer(vec4 t) {
     const bool hasOrm    = (bucket[bucketId].flags & BK_ORM)!=0;
     const bool isWin     = (bucket[bucketId].flags & BK_WINDOW)!=0;
     const uint winAuto   = isWin ? windowPackedAutoStyle(bucket[bucketId].foliage) : 0u;
+    const uint emberAuto = bucket[bucketId].emberAuto;
     if(isWin && (winAuto==0u ? hasOrm : (scene.viewFlags2 & VF2_WINDOW_AUTO)!=0u)) {
       // a window lit of an evening (window_glow.glsl): the candle behind it, by the hour and the window's own
       // numbers; the shutters and the frame keep their albedo. Manual ORM masks keep priority when winAuto==0.
@@ -796,14 +799,18 @@ void mainGBuffer(vec4 t) {
         outOrm.a     = 1.0 - EmissiveOrmCode*share;
         outDiffuse.a = float(int(outDiffuse.a*255.0 + 0.5) | GBufWindowBit)/255.0;
         }
-      } else if(!isWin && hasOrm) {
-      // the ORM alpha marks the glowing texels (cracks of a burning log, the ember bed); they breathe slowly. Glowing
-      // charcoal is black under its own light: a lamp must not paint the heat as orange wood (r5), so the albedo goes
-      // dark by the share and the ambient pass adds the glow in the colour of its heat (emberColour, common.glsl)
-      const float mask  = textureGrad(sampler2D(textureOrm[tId], samplerMain), uv, duvdx*scene.mipGradScale, duvdy*scene.mipGradScale).a;
+      } else if(!isWin && (emberAuto==0u ? hasOrm : (scene.viewFlags2 & VF2_HEARTH_FIRE)!=0u)) {
+      // the ORM alpha (or HearthFireAuto procedural coal/stove/lava mask) marks the glowing texels; they breathe slowly.
+      // Glowing charcoal is black under its own light: a lamp must not paint the heat as orange wood (r5), so the
+      // albedo goes dark by the share and the ambient pass adds the glow in the colour of its heat (emberColour).
+      const float mask = emberAuto!=0u
+        ? hearthEmberAutoMask(emberAuto, uv, outDiffuse.rgb, shInp.pos)
+        : textureGrad(sampler2D(textureOrm[tId], samplerMain), uv, duvdx*scene.mipGradScale, duvdy*scene.mipGradScale).a;
       const float share = clamp(glow*mask*emberBreath(shInp.pos), 0.0, 1.0);
-      outOrm.a = 1.0 - EmissiveOrmCode*share;
-      outDiffuse.rgb *= 1.0 - share;
+      if(emberAuto==0u || share>0.004) {
+        outOrm.a = 1.0 - EmissiveOrmCode*share;
+        outDiffuse.rgb *= 1.0 - share;
+        }
       }
     }
 #endif
@@ -944,7 +951,8 @@ void mainForward(vec4 t) {
 
 #if defined(EMISSIVE)
 void mainEmissive(vec4 t) {
-  vec3 color = textureEmmisive(t.rgb);
+  vec3  color = textureEmmisive(t.rgb);
+  float alpha = t.a;
 #if (MESH_TYPE==T_PFX) && !defined(MULTIPLY)
   // A flame keeps its own luminance, so it reads brighter than the scene as the exposure rises at dusk and at
   // night; the factor leaves it as it was under the noon sun (EmissiveSunRatio, common.glsl). The exposure does
@@ -952,21 +960,35 @@ void mainEmissive(vec4 t) {
   // as an eye that adapts to the fire it looks at.
   float gain = min(EmissiveSunRatio * scene.GSunIntensity * scene.exposure, EmissiveMaxGain);
 #if defined(TAA_REACTIVE)
-  // particles.d "hdr": the tone curve works by channel, so a gain over the whole sprite turns the orange of a
-  // flame into a flat yellow. The dim texels (its edges) take only the share hdrEdge of the gain and keep their
-  // hue; the bright ones (its core) take all of it and go to white. At noon the gain is 1 and nothing changes.
-  if(pushPfx.hdrInvRange>0.0) {
-    const float peak = max(color.r, max(color.g, color.b));
-    const float k    = clamp((peak-pushPfx.hdrFrom)*pushPfx.hdrInvRange, 0.0, 1.0);
-    gain = 1.0 + (gain-1.0)*mix(pushPfx.hdrEdge, 1.0, k*k*(3.0-2.0*k));
-    }
+  if(pushPfx.fireStyle!=0u && (scene.viewFlags2 & VF2_HEARTH_FIRE)!=0u) {
+    // World-wide automatic procedural HDR fire for vanilla additive fire sprites/PFX (hearth_fire.glsl).
+    const vec2 screenUv = gl_FragCoord.xy * scene.screenResInv;
+    vec4 wpos = scene.viewProjectInv * vec4(screenUv*2.0 - vec2(1.0), gl_FragCoord.z, 1.0);
+    wpos.xyz /= wpos.w;
+#if defined(MAT_COLOR)
+    const vec3 tintRgb = shInp.color.rgb;
+#else
+    const vec3 tintRgb = vec3(1.0);
 #endif
+    color = evalHearthFlame(t, shInp.uv, tintRgb, wpos.xyz, pushPfx.fireStyle, gain, alpha);
+    } else {
+    // particles.d "hdr": the tone curve works by channel, so a gain over the whole sprite turns the orange of a
+    // flame into a flat yellow. The dim texels (its edges) take only the share hdrEdge of the gain and keep their
+    // hue; the bright ones (its core) take all of it and go to white. At noon the gain is 1 and nothing changes.
+    if(pushPfx.hdrInvRange>0.0) {
+      const float peak = max(color.r, max(color.g, color.b));
+      const float k    = clamp((peak-pushPfx.hdrFrom)*pushPfx.hdrInvRange, 0.0, 1.0);
+      gain = 1.0 + (gain-1.0)*mix(pushPfx.hdrEdge, 1.0, k*k*(3.0-2.0*k));
+      }
+    color *= gain;
+    }
+#else
   color *= gain;
+#endif
 #endif
 #if defined(MAT_FOG)
   color *= fogOwnDepth().a;
 #endif
-  float alpha = t.a;
 #if defined(SOFT_PARTICLE)
   alpha *= softParticle();  // additive with SrcAlpha: the alpha weighs the added light
 #endif

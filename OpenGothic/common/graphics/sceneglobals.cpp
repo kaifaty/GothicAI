@@ -318,6 +318,13 @@ void SceneGlobals::setWindowAuto(bool enabled) {
     uboGlobalCpu.viewFlags2 &= ~VF2_WINDOW_AUTO;
   }
 
+void SceneGlobals::setHearthFire(bool enabled) {
+  if(enabled)
+    uboGlobalCpu.viewFlags2 |=  VF2_HEARTH_FIRE;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_HEARTH_FIRE;
+  }
+
 void SceneGlobals::setWaterfalls(bool enabled,
                                  const std::array<Tempest::Vec4, 4>& plunges,
                                  const std::array<Tempest::Vec4, 4>& plungeDirs) {

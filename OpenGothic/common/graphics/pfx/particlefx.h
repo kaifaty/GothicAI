@@ -59,6 +59,7 @@ class ParticleFx final {
     using KeyList = std::vector<float>;
 
     std::string   dbgName;
+    std::string   visTexName;
 
     float         ppsValue            = 0;
     KeyList       ppsScaleKeys;

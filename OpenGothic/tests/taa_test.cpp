@@ -16,6 +16,7 @@
 #include "graphics/foliageauto.h"
 #include "graphics/foliagetree.h"
 #include "graphics/windowauto.h"
+#include "graphics/hearthfire.h"
 #include "graphics/lightsource.h"
 #include "graphics/waterfalls.h"
 #include "graphics/reflections.h"
@@ -1568,6 +1569,88 @@ void windowAutoAndFlameMath() {
   require(minS >= 12.f * 0.71f && maxS <= 12.f * 1.39f, "dynamic fire penumbra stays in physical bounds");
   }
 
+void hearthFireMath() {
+  using F = HearthFire::FlameStyle;
+  using E = HearthFire::EmberStyle;
+
+  // Vanilla additive fire PFX & VisualDecal sprites classify cleanly
+  require(HearthFire::classifyFlame("FIRE_HOT", "FIRE_COMPLETE_A0.TGA", true, false, false, false) == F::FlameTongue,
+          "FIRE_HOT classifies as FlameTongue");
+  require(HearthFire::classifyFlame("FIRE_COMPLETE_A0.TGA", "FIRE_COMPLETE_A0.TGA", true, false, false, false) == F::FlameTongue,
+          "FIRE_COMPLETE decal classifies as FlameTongue");
+  require(HearthFire::classifyFlame("TORCHFLAME.TGA", "TORCHFLAME.TGA", true, false, false, false) == F::FlameTongue,
+          "TORCHFLAME classifies as FlameTongue");
+  require(HearthFire::classifyFlame("FIRE_SMALL", "FLAME_A0.TGA", true, false, false, false) == F::FlameTongue,
+          "FIRE_SMALL classifies as FlameTongue");
+  require(HearthFire::classifyFlame("COALGLOW.TGA", "COALGLOW.TGA", true, false, false, false) == F::EmberGlow,
+          "COALGLOW classifies as EmberGlow");
+  require(HearthFire::classifyFlame("MFX_FIREBALL_INIT", "MFX_FIREBALL.TGA", true, false, false, false) == F::FireballSpell,
+          "MFX_FIREBALL classifies as FireballSpell");
+  require(HearthFire::classifyFlame("MFX_FIRERAIN_RAIN", "MFX_FIRERAIN_RAIN.TGA", true, false, false, false) == F::FireballSpell,
+          "MFX_FIRERAIN classifies as FireballSpell");
+
+  // Priority & exclusions: authored flipbooks, explicit hdr, haze, non-additive, smoke, magic, lights
+  require(HearthFire::classifyFlame("OWN_CAMP_FLAME", "OWN_FIRE_FLIPBOOK.TGA", true, true, false, false) == F::None,
+          "authored flipbook keeps priority");
+  require(HearthFire::classifyFlame("OWN_TORCH_FLAME", "FIRE_COMPLETE_A0.TGA", true, false, true, false) == F::None,
+          "explicit particles.d hdr keeps priority");
+  require(HearthFire::classifyFlame("FIRE_HOT", "FIRE_COMPLETE_A0.TGA", false, false, false, false) == F::None,
+          "non-additive sprite skipped");
+  require(HearthFire::classifyFlame("FIRE_HOT", "FIRE_COMPLETE_A0.TGA", true, false, false, true) == F::None,
+          "heat haze sprite skipped");
+  require(HearthFire::classifyFlame("FIRE_SMOKE", "FIRESMOKE.TGA", true, false, false, false) == F::None,
+          "smoke excluded");
+  require(HearthFire::classifyFlame("FIRE_SPARKS", "SPARK.TGA", true, false, false, false) == F::None,
+          "sparks excluded");
+  require(HearthFire::classifyFlame("MFX_LIGHTNING_FLASH", "FLASH_A0.TGA", true, false, false, false) == F::None,
+          "lightning flash excluded");
+  require(HearthFire::classifyFlame("LIGHT_GLOW", "SIMPLEGLOW.TGA", true, false, false, false) == F::None,
+          "generic light glow excluded");
+
+  // Hearth, brazier, stove, and lava solid ember beds
+  require(HearthFire::classifyEmber("MOSTFIREPLACE02", "MOSTFIREPLACE02.TGA") == E::FireplaceCoal,
+          "MOSTFIREPLACE02 classifies as FireplaceCoal");
+  require(HearthFire::classifyEmber("", "MOWOFIREPLACE01.TGA") == E::FireplaceCoal,
+          "MOWOFIREPLACE01 classifies as FireplaceCoal");
+  require(HearthFire::classifyEmber("", "MOMEBRAZIER.TGA") == E::BrazierCoal,
+          "MOMEBRAZIER classifies as BrazierCoal");
+  require(HearthFire::classifyEmber("", "OBJ_CITY_STOVE_01.TGA") == E::StoveGrate,
+          "OBJ_CITY_STOVE_01 classifies as StoveGrate");
+  require(HearthFire::classifyEmber("", "OBJ_CITY_STOVE_02.TGA") == E::StoveDoor,
+          "OBJ_CITY_STOVE_02 classifies as StoveDoor");
+  require(HearthFire::classifyEmber("", "TPL_LAVA_A0.TGA") == E::LavaFlow,
+          "TPL_LAVA classifies as LavaFlow");
+
+  // Visually audited non-ember exclusions
+  require(HearthFire::classifyEmber("", "MOMESMELT01.TGA") == E::None, "MOMESMELT01 excluded");
+  require(HearthFire::classifyEmber("", "NW_MISC_OILLAMP_01.TGA") == E::None, "oillamp wood excluded");
+  require(HearthFire::classifyEmber("", "OBJ_CITY_STREETLAMP_01.TGA") == E::None, "streetlamp post excluded");
+  require(HearthFire::classifyEmber("", "OW_MISC_BURNED_WOOD_01.TGA") == E::None, "cold burned wood excluded");
+  require(HearthFire::classifyEmber("", "OW_FIREDRAGON_VOLCANO_01.TGA") == E::None, "volcano rock excluded");
+
+  uint8_t st = 0;
+  float em = 0.f;
+  require(HearthFire::autoEmberParams("", "MOSTFIREPLACE02.TGA", st, em, false), "fireplace autoEmberParams static");
+  require(st == uint8_t(E::FireplaceCoal) && em > 0.7f, "fireplace style and emissive valid");
+  st = 0; em = 0.f;
+  require(!HearthFire::autoEmberParams("", "TPL_LAVA_A0.TGA", st, em, false), "lava skipped in non-animated pass");
+  require(HearthFire::autoEmberParams("", "TPL_LAVA_A0.TGA", st, em, true), "lava enabled in animated pass");
+  require(st == uint8_t(E::LavaFlow) && em > 0.9f, "lava style and emissive valid");
+
+  // Switch precedence
+  HearthFire::setBenchSwitch(-1);
+  HearthFire::setSwitch(true);
+  require(HearthFire::enabled(), "hearthFire default on");
+  HearthFire::setSwitch(false);
+  require(!HearthFire::enabled(), "hearthFire ini off");
+  HearthFire::setBenchSwitch(1);
+  require(HearthFire::enabled(), "hearthFire bench on overrides ini");
+  HearthFire::setBenchSwitch(0);
+  require(!HearthFire::enabled(), "hearthFire bench off disables");
+  HearthFire::setBenchSwitch(-1);
+  HearthFire::setSwitch(true);
+  }
+
 int main() {
   try {
     jitterSequence();
@@ -1597,6 +1680,7 @@ int main() {
     waterfallsMath();
     foliageAutoMath();
     windowAutoAndFlameMath();
+    hearthFireMath();
     std::cout << "{\"test\":\"taa\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }

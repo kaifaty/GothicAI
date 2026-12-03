@@ -7,6 +7,7 @@
 
 #include "camera.h"
 #include "graphics/foliageauto.h"
+#include "graphics/hearthfire.h"
 #include "graphics/windowauto.h"
 
 using namespace Tempest;
@@ -89,6 +90,9 @@ void Renderer::setupMotionBlurSettings() {
   WindowAuto::setSwitch(::Settings::getI("INTERNAL", "windowAuto")!=0);
   Log::i("render: window auto = ", WindowAuto::enabled() ? "on" : "off",
          " by [INTERNAL] windowAuto");
+  HearthFire::setSwitch(::Settings::getI("INTERNAL", "hearthFire")!=0);
+  Log::i("render: hearth fire = ", HearthFire::enabled() ? "on" : "off",
+         " by [INTERNAL] hearthFire");
   }
 
 void Renderer::prepareLandscapeBlend(WorldView& wview) {
@@ -98,6 +102,7 @@ void Renderer::prepareLandscapeBlend(WorldView& wview) {
                                          allow && LandscapeBlend::cliffEnabled(mode));
   wview.sceneGlobals().setFoliageAuto(allow && FoliageAuto::enabled());
   wview.sceneGlobals().setWindowAuto(allow && WindowAuto::enabled());
+  wview.sceneGlobals().setHearthFire(allow && HearthFire::enabled());
   }
 
 void Renderer::prepareMotionBlur(uint64_t tickCount) {
