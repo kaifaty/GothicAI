@@ -30,7 +30,7 @@
 
 ## 3. Результаты проверок (2026-12-03)
 
-- `gothic-elemental-test`: **93 passed, 0 failed** (включая кластеризацию до 8 огней `ElementalField::collectFireLights`, сброс при очистке и полный цикл статусов `elemental.burn` / `elemental.chill` / `elemental.wet` в `StatusEffectSystem` с DoT, замедлением `0,68×` и взаимным снятием).
+- `gothic-elemental-test`: **96 passed, 0 failed** (включая кластеризацию до 8 огней `ElementalField::collectFireLights`, сброс при очистке и полный цикл статусов `elemental.burn` / `elemental.chill` / `elemental.wet` в `StatusEffectSystem` с DoT, замедлением `0,68×`, взаимным снятием и save/load round-trip).
 - `engine-platform-link` (`25` объектов), `engine-rpg-link` (`26` объектов), Engine layer guard (`504 platform / 319 RPG`): чисто.
 - Живой ночной бенч в `NEWWORLD.ZEN` (`23:00`, рынок Хориниса, Mac Metal `1280×720`, `.bench-out/elemental-lights-run1/`):
   - До огня: `active_cells = 0`, `fire_lights = 0`, `burning_npcs = 0`, `chilled_npcs = 0`, `tick_us = 0`, `phys_tick_us = 0`.

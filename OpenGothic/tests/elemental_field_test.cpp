@@ -385,6 +385,18 @@ void testElementalStatusDefinitions() {
   sched.advanceSim(9000u);
   check(sys.activeActorCount() == 0u, "all elemental statuses expire cleanly");
   check(std::fabs(sys.modifiers(fakeNpc).moveSpeedScale - 1.0f) < 1e-4f, "moveSpeedScale returns to 1.0");
+
+  // Save/load round-trip into a fresh StatusEffectSystem with defs registered before restore
+  sys.apply(fakeNpc, "elemental.burn", 10000u);
+  const auto snap = sys.snapshot(10500u);
+  check(snap.size() == 1u && snap[0].statusId == "elemental.burn", "snapshot captures active elemental.burn");
+  WorldScheduler     sched2;
+  SimEventBus        bus2;
+  StatusEffectSystem sys2(sched2, bus2);
+  World::registerElementalStatusDefs(sys2);
+  for(const auto& rec : snap)
+    check(sys2.restore(rec, 10500u), "restored elemental.burn in fresh StatusEffectSystem");
+  check(sys2.hasStatus(fakeNpc, "elemental.burn"), "fresh StatusEffectSystem retains elemental.burn after restore");
   }
 
 } // namespace
