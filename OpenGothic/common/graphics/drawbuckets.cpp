@@ -513,8 +513,9 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
           bx.flags        |= BK_FRINGE;
           }
         // Living foliage: the wind in the vertex shader and the sun through the leaves. A half that is switched off
-        // packs as zero; with both off the material is drawn as any other of our own
-        if(i.mat.foliage.on && i.mat.hasMaterialMaps()) {
+        // packs as zero; with both off the material is drawn as any other of our own.
+        // AnchorAuto (FoliageAuto) also applies to vanilla and HD textures without materials.json.
+        if(i.mat.foliage.on && (i.mat.hasMaterialMaps() || i.mat.foliage.anchor==FoliageWind::AnchorAuto)) {
           const uint32_t bits = FoliageWind::pack(i.mat.foliage, FoliageWind::enabled());
           if((bits & 0xFFFFFFu)!=0) {
             // the box the culling tests is the one the leaves stay in (visibility_pass.comp); the shader takes the
@@ -528,7 +529,8 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
             bx.flags       |= BK_FOLIAGE;
             }
           // a tree's crown (graphics/crownlight.h): with the foliage's light, whatever the material lets through
-          if(CrownLight::lit(i.mat.foliage, FoliageWind::enabled(), CrownLight::enabled(), i.mat.emissive))
+          if(i.mat.hasMaterialMaps() &&
+             CrownLight::lit(i.mat.foliage, FoliageWind::enabled(), CrownLight::enabled(), i.mat.emissive))
             bx.flags |= BK_CROWN;
           }
         // A ground that grows grass (graphics/grass/grassfield.h): its look under the blades and beyond them, in

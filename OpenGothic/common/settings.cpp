@@ -183,6 +183,7 @@ void Settings::load(std::u16string_view systemIni, std::u16string_view userIni) 
   defaults->set("INTERNAL",     "clothGpu", 1);     // graphics/clothgpu.h: GPU XPBD compute cloth solver & renderer
   defaults->set("INTERNAL",     "elementalField", 1); // physics/elementalfield.h: Stage 3 fire/ice/water ElementalField + EnvField clipmap
   defaults->set("INTERNAL",     "fireHaze", 1);     // graphics/pfx/firehaze.h: automatic refractive heat shimmer above active open fires
+  defaults->set("INTERNAL",     "foliageAuto", 1);  // graphics/foliageauto.h: world-wide living wind & backlit SSS for Gothic trees/bushes
   defaults->set("INTERNAL",     "taaSharpness", 0.75f);
   defaults->set("INTERNAL",     "taauAntiFlicker", 1.f); // contrast-aware phase-scaled history weight boost (0: off)
   defaults->set("INTERNAL",     "specularAa", 1); // graphics/specularaa.h: normal-variance specular AA (0: off)

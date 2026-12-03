@@ -17,10 +17,10 @@
 #include "grass/grass_light.glsl"
 #include "lighting/material_brdf.glsl"
 #include "lighting/skin_brdf.glsl"
+#include "lighting/foliage_light.glsl"
 #if defined(MATERIAL_MAPS)
 #include "lighting/hair_brdf.glsl"
 #include "lighting/eye_brdf.glsl"
-#include "lighting/foliage_light.glsl"
 #endif
 #if defined(VIRTUAL_SHADOW)
 #include "virtual_shadow/vsm_sun_shadow.glsl"
@@ -285,7 +285,7 @@ void main(void) {
   // offset along its normal would put the point behind its own card
   float through      = 0.0;
   vec3  shadowNormal = normal;
-  if(orm.a>0.5 && isGBufFoliage(diff.a) && !isFlat) {
+  if(((orm.a>0.5 && !isFlat) || (scene.viewFlags2 & VF2_FOLIAGE_AUTO)!=0u) && isGBufFoliage(diff.a)) {
     const vec4 pos = worldPos(d);
     through = foliageThrough(ormG.b, normal, normalize(scene.camPos - pos.xyz/pos.w), scene.sunDir);
     if(through>0.0 && dot(scene.sunDir,normal)<0.0) {
@@ -295,9 +295,10 @@ void main(void) {
 #endif
       }
     }
+  const float directNdotL = isFlat ? 0.0 : max(dot(scene.sunDir,normal),0.0);
   float       light  = shadowFactor(d, shadowNormal, isHair ? hairShell(dot(scene.sunDir,normal)) :
                                     (isSkin ? skinTerm :
-                                    (through>0.0 ? max(dot(scene.sunDir,normal),0.0) + through :
+                                    (through>0.0 ? directNdotL + through :
                                     (isFlat ? 0 : dot(scene.sunDir,normal)))));
   uint grassClass = 0u;
   if((scene.viewFlags & VF_GRASS_CONTACT)!=0u && light>0.0)
@@ -312,15 +313,32 @@ void main(void) {
     }
   float lightThrough = 0.0;
   if(through>0.0) {
-    const float lit = light/(max(dot(scene.sunDir,normal),0.0) + through); // what the shadow leaves of the sun
+    const float lit = light/(directNdotL + through); // what the shadow leaves of the sun
     lightThrough = through*lit;
-    light        = max(dot(scene.sunDir,normal),0.0)*lit;
+    light        = directNdotL*lit;
     }
   // the lid's soft shade over the eye, which the shadow map is too coarse to see (eye_brdf.glsl)
   if(isEye)
     light *= eyeLidDirect(orm.b);
 #else
-  const float light  = shadowFactor(d, normal, isSkin ? skinTerm : (isFlat ? 0 : dot(scene.sunDir,normal)));
+  float through      = 0.0;
+  vec3  shadowNormal = normal;
+  if((scene.viewFlags2 & VF2_FOLIAGE_AUTO)!=0u && isGBufFoliage(diff.a)) {
+    const vec4 pos = worldPos(d);
+    through = foliageThrough(0.54, normal, normalize(scene.camPos - pos.xyz/pos.w), scene.sunDir);
+    if(through>0.0 && dot(scene.sunDir,normal)<0.0)
+      shadowNormal = -normal;
+    }
+  const float directNdotL = isFlat ? 0.0 : max(dot(scene.sunDir,normal),0.0);
+  float light        = shadowFactor(d, shadowNormal, isSkin ? skinTerm :
+                                    (through>0.0 ? directNdotL + through :
+                                    (isFlat ? 0 : dot(scene.sunDir,normal))));
+  float lightThrough = 0.0;
+  if(through>0.0) {
+    const float lit = light/(directNdotL + through);
+    lightThrough = through*lit;
+    light        = directNdotL*lit;
+    }
 #endif
 
 #if defined(SHADOW_MAP)
@@ -397,6 +415,7 @@ void main(void) {
     const float shadowOnly = light / skinTerm;
     luminance = skinDirectRadiance(linear, normal, view, scene.sunDir, 0.40, false) * (scene.sunColor * shadowOnly);
     }
+  luminance += linear * scene.sunColor * (lightThrough*Fd_Lambert) * FoliageThroughTint;
 #endif
 
   outColor = vec4(luminance * scene.exposure, 0.0);

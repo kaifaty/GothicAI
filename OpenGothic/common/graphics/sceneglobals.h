@@ -59,6 +59,7 @@ class SceneGlobals final {
       VF2_LANDSCAPE_BLEND = 0x8,
       VF2_LANDSCAPE_CLIFF = 0x10,
       VF2_WATERFALLS      = 0x20,
+      VF2_FOLIAGE_AUTO    = 0x40,
       };
 
     static bool isShadowView(VisCamera v);
@@ -104,6 +105,8 @@ class SceneGlobals final {
     void setWaterShore(bool enabled);
     // Landscape seam height-blending & steep-cliff biplanar projection (graphics/landscapeblend.h, step B3)
     void setLandscapeBlend(bool seamEnabled, bool cliffEnabled);
+    // World-wide automatic living foliage (wind + backlit leaf translucency, graphics/foliageauto.h)
+    void setFoliageAuto(bool enabled);
     // Procedural PBR waterfalls, plunge-pool foam, mist & wet spray zone (graphics/waterfalls.h)
     void setWaterfalls(bool enabled,
                        const std::array<Tempest::Vec4, 4>& plunges = {},

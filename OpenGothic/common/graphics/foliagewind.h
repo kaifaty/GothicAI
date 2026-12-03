@@ -31,7 +31,7 @@ struct Params final {
   bool    operator==(const Params&) const = default;
   };
 
-enum : uint8_t { AnchorLine = 0, AnchorTree = 1, AnchorField = 2 };
+enum : uint8_t { AnchorLine = 0, AnchorTree = 1, AnchorField = 2, AnchorAuto = 3 };
 
 // the halves of the switch
 enum : uint8_t { Wind = 1, Light = 2, Both = 3 };

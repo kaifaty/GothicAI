@@ -72,6 +72,11 @@ const float FoliageTreeFadeTrunkNone  = 2.5;
 // leaves of a tree fade as one body. camPos: the main camera's, in every view, so the shadow fades with its tree;
 // pxPerTan: the pixels a unit of the tangent is there (SceneDesc::foliageFade.x), 0 without the fade
 vec3 foliageTreeFade(uint bits, float reach, mat4x3 mat, vec3 camPos, float pxPerTan) {
+  if((bits >> 24)==FoliageAnchorAuto) {
+    const float dist = distance(mat[3], camPos);
+    const float f    = 1.0 - smoothstep(7500.0, 12000.0, dist);
+    return vec3(f);
+    }
   if((bits >> 24)!=FoliageAnchorTree || pxPerTan<=0.0)
     return vec3(1.0);
   const float scale  = length(mat[1]);
@@ -172,12 +177,68 @@ vec3 foliageTreeBend(vec3 p, uint color, uint bits, float reach, mat4x3 mat, vec
   return r;
   }
 
-// a vertex of a BK_FOLIAGE bucket, by the anchor of its material: a tree or a tuft (FoliageTree::move). frontPh,
-// frontK: the front of that frame, which a tree reads at every vertex; fade: foliageTreeFade, a tuft has none
+// World-wide automatic living foliage wind for original & HD Gothic trees, conifers, bushes, ferns & ivy
+// (AnchorAuto, reports/render-features/2026-12-03-foliage-auto): no authored COLOR_0 weights required.
+// Trunk junctions (r ~ 0) and bush roots (low y) stay anchored so leaves never detach from rigid trunk submeshes,
+// while outer boughs and leaf tips follow the unified WorldWind + FoliageFront gusts and high-frequency flutter.
+vec3 foliageAutoBend(vec3 p, uint bits, float reach, mat4x3 mat, vec4 wind, vec4 phase, vec4 swingOf,
+                     vec2 frontPh, vec4 frontK, vec3 fade) {
+  const float windK = foliagePackedWind(bits), flutK = foliagePackedFlutter(bits);
+  if(wind.w<=0.0 || (windK<=0.0 && flutK<=0.0) || fade.x<=0.0)
+    return p;
+
+  const vec3  al = vec3(length(mat[0]), length(mat[1]), length(mat[2]));
+  const vec3  w  = vec3(wind.x, 0.0, wind.y);
+  const float wx = al.x>1e-6 ? dot(w, mat[0])/al.x : 0.0;
+  const float wz = al.z>1e-6 ? dot(w, mat[2])/al.z : 0.0;
+
+  // Radial & vertical weighting: zero shift right at trunk core/ground base, smooth full motion at outer canopy/tips.
+  const float span  = max(reach, 60.0);
+  const float rl    = length(p.xz);
+  const float rTip  = smoothstep(8.0, max(span*0.36, 42.0), rl);
+  const float uH    = clamp((p.y + span*0.18)/span, 0.0, 1.0);
+  const float wMove = max(rTip * (0.35 + 0.65*uH), uH * uH * 0.45) * fade.x;
+  if(wMove <= 1e-4)
+    return p;
+
+  const vec3  at   = mat*vec4(p, 1.0);
+  const vec3  loc  = foliageFrontAt(at.z, frontPh, frontK, wind, swingOf);
+  const float q    = clamp(loc.x, 0.0, 1.0);
+  const float h    = foliagePlaceHash(mat[3]);
+  const float wav  = foliageWaves(at, phase);
+
+  // Branch/canopy sway along the wind + slight cross-wind figure-8 and lee lift (capped to prevent trunk separation)
+  const float gustAmp = min(span*0.036, 13.5) * windK * wMove;
+  const float sway    = (0.28 + 0.72*q) * (0.72 + 0.28*wav);
+  const float crossPh = 6.2831853*(fract(swingOf.x*18.0 + h) + dot(p.xz, vec2(0.0021, -0.0017)));
+  const float along   = gustAmp * sway;
+  const float across  = gustAmp * 0.26 * (0.35 + 0.65*q) * sin(crossPh);
+
+  vec3 r = p;
+  r.x += wx*along - wz*across;
+  r.z += wz*along + wx*across;
+  r.y += gustAmp * 0.18 * sin(crossPh * 0.85 + 1.1) * rTip;
+
+  // Multi-frequency leaf tip flutter (2.6 & 3.8 Hz, per-vertex spatial phase so every card shimmers organically)
+  if(flutK > 0.0) {
+    const float fAmp  = 2.6 * flutK * (0.22 + 0.78*q) * wMove;
+    const float place = dot(p, FoliageTreeLeafPlace * 1.15);
+    const float s1    = sin(12.5663706*(phase.z + h) + place);
+    const float s2    = sin(12.5663706*(phase.w + fract(h*1.618034)) + place*1.31 + 1.9);
+    r.y += fAmp * 0.72 * s1;
+    r.x -= fAmp * 0.55 * s2 * wz;
+    r.z += fAmp * 0.55 * s2 * wx;
+    }
+  return r;
+  }
+
+// a vertex of a BK_FOLIAGE bucket, by the anchor of its material: a tree, auto foliage or a tuft.
 vec3 foliageMove(vec3 p, uint color, uint bits, float reach, mat4x3 mat, vec4 wind, vec4 phase, vec4 swingOf,
                  vec2 frontPh, vec4 frontK, vec3 fade) {
   if((bits >> 24)==FoliageAnchorTree)
     return foliageTreeBend(p, color, bits, reach, mat, wind, phase, swingOf, frontPh, frontK, fade);
+  if((bits >> 24)==FoliageAnchorAuto)
+    return foliageAutoBend(p, bits, reach, mat, wind, phase, swingOf, frontPh, frontK, fade);
   return foliageBend(p, bits, reach, mat, wind, phase, swingOf);
   }
 

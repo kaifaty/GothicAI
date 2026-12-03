@@ -754,8 +754,11 @@ void mainGBuffer(vec4 t) {
   if((bucket[bucketId].flags & BK_FOLIAGE)!=0u) {
     // Leaves (foliage_light.glsl): the share of the sun a leaf lets through goes to the sun's pass in the channel
     // of metal, which a leaf has none of, under the foliage bit. With that half switched off (the share is 0) the
-    // pixel is any own material's
-    const float through = foliageTranslucency(bucket[bucketId].foliage);
+    // pixel is any own material's. AnchorAuto (FoliageAuto) writes outOrm.b without flipping outOrm.a so vanilla
+    // Lambert shading stays intact while backlit translucency lights the leaves.
+    const uint  fBits   = bucket[bucketId].foliage;
+    const bool  autoFol = (fBits >> 24)==FoliageAnchorAuto;
+    const float through = (!autoFol || (scene.viewFlags2 & VF2_FOLIAGE_AUTO)!=0u) ? foliageTranslucency(fBits) : 0.0;
     if(through>0.0) {
       outOrm.b     = through;
       outDiffuse.a = float(int(outDiffuse.a*255.0 + 0.5) | GBufFoliageBit)/255.0;
@@ -801,6 +804,12 @@ void mainGBuffer(vec4 t) {
 #endif
 #endif
 #if (MESH_TYPE!=T_PFX)
+#if !defined(MATERIAL_MAPS)
+  if((bucket[bucketId].flags & BK_FOLIAGE)!=0u && (scene.viewFlags2 & VF2_FOLIAGE_AUTO)!=0u) {
+    if(foliageTranslucency(bucket[bucketId].foliage)>0.0)
+      outDiffuse.a = float(int(outDiffuse.a*255.0 + 0.5) | GBufFoliageBit)/255.0;
+    }
+#endif
   if((bucket[bucketId].flags & BK_SSS)!=0u && (bucket[bucketId].flags & (BK_HAIR | BK_EYE))==0u) {
     // Human skin (common.glsl, GBufSkinBits): works on both custom PBR skin and original HUM_HEAD_/HUM_BODY_NAKED,
     // whether or not MATERIAL_MAPS is enabled.
