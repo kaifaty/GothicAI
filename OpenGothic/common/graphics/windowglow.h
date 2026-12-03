@@ -12,10 +12,11 @@
 namespace WindowGlow {
 
 struct Params final {
-  bool  on    = false;
-  float lit   = 0.6f;   // 0..1: the share of the windows that are lit at all on an evening
-  float until = 23.5f;  // 18..36, the hour past which half of them are out; 24 is midnight, Dawn and later: all night
-  bool  operator==(const Params&) const = default;
+  bool    on        = false;
+  float   lit       = 0.6f;   // 0..1: the share of the windows that are lit at all on an evening
+  float   until     = 23.5f;  // 18..36, the hour past which half of them are out; 24 is midnight, Dawn and later: all night
+  uint8_t autoStyle = 0;      // 0: manual ORM alpha mask; >0: WindowAuto::Style procedural mask
+  bool    operator==(const Params&) const = default;
   };
 
 // Hours of the evening: a day's hour before noon counts on past midnight (03:00 is 27)
@@ -53,16 +54,17 @@ bool parse(const Value& v, Params& out) {
   return true;
   }
 
-// Bucket::foliage under BK_WINDOW (windowPacked* of window_glow.glsl): 8 bits of `lit`, 8 of `until`
+// Bucket::foliage under BK_WINDOW (windowPacked* of window_glow.glsl): 8 bits of `lit`, 8 of `until`, 8 of `autoStyle`
 inline uint32_t pack(const Params& p) {
   if(!p.on)
     return 0;
   auto u8 = [](float v) { return uint32_t(std::lround(std::clamp(v, 0.f, 1.f)*255.f)); };
-  return u8(p.lit) | (u8((p.until-MinUntil)/(MaxUntil-MinUntil)) << 8);
+  return u8(p.lit) | (u8((p.until-MinUntil)/(MaxUntil-MinUntil)) << 8) | (uint32_t(p.autoStyle) << 16);
   }
 
-inline float packedLit  (uint32_t bits) { return float( bits     & 0xFFu)/255.f; }
-inline float packedUntil(uint32_t bits) { return MinUntil + float((bits>>8) & 0xFFu)*((MaxUntil-MinUntil)/255.f); }
+inline float   packedLit      (uint32_t bits) { return float( bits     & 0xFFu)/255.f; }
+inline float   packedUntil    (uint32_t bits) { return MinUntil + float((bits>>8) & 0xFFu)*((MaxUntil-MinUntil)/255.f); }
+inline uint8_t packedAutoStyle(uint32_t bits) { return uint8_t((bits >> 16) & 0xFFu); }
 
 inline float eveningHour(float dayHour) {
   return dayHour<12.f ? dayHour+24.f : dayHour;

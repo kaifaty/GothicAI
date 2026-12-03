@@ -33,6 +33,9 @@ class LightSource final {
     float                flickerJitter() const { return flickerJitterCm; }
     void                 setRange(float r);
     void                 setRange(const std::vector<float>& rangeAniScale, float base, float fps, bool smooth);
+    void                 setBaseSourceSize(float cm) { baseSourceSize = cm; }
+    float                baseSourceRadius() const { return baseSourceSize; }
+    float                currentSourceSize() const;
 
     void                 setEnabled(bool e);
 
@@ -84,6 +87,8 @@ class LightSource final {
     PfxMotion::Flicker flicker;
     float              flickerJitterCm = 0;
     float              flickerSwayHz   = 0;
+    float              curFlickerScale = 1.f;
+    float              baseSourceSize  = 6.f; // cm, VobLayer::DefaultLightSourceCm
 
     bool               enable = true;
   };

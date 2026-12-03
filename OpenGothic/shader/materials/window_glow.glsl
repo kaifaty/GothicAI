@@ -27,6 +27,133 @@ float windowPackedUntil(uint bits) {
   return WindowMinUntil + float((bits>>8) & 0xFFu)*((WindowMaxUntil-WindowMinUntil)/255.0);
   }
 
+uint windowPackedAutoStyle(uint bits) {
+  return (bits >> 16) & 0xFFu;
+  }
+
+// Must match WindowAuto::Style in common/graphics/windowauto.h.
+const uint WindowAutoShutterStone    = 1u;
+const uint WindowAutoShutterFachwerk = 2u;
+const uint WindowAutoShutterSingle   = 3u;
+const uint WindowAutoLeadedRich      = 4u;
+const uint WindowAutoFullLeaded      = 5u;
+const uint WindowAutoMonasteryLancet = 6u;
+const uint WindowAutoMonasteryRound  = 7u;
+const uint WindowAutoShipCabins      = 8u;
+const uint WindowAutoCellarSquare    = 9u;
+const uint WindowAutoCellarDiamond   = 10u;
+const uint WindowAutoBoardedSlits    = 11u;
+const uint WindowAutoOldCampOpening  = 12u;
+
+float windowBoxMask(vec2 f, vec2 lo, vec2 hi, float feather) {
+  const vec2 a = smoothstep(lo - feather, lo + feather, f);
+  const vec2 b = 1.0 - smoothstep(hi - feather, hi + feather, f);
+  return a.x * a.y * b.x * b.y;
+  }
+
+// Procedural pane/slit mask for automatic night windows without manual ORM alpha masks.
+float windowAutoMask(uint style, vec2 uv, vec3 albedo) {
+  const vec2  f     = fract(uv);
+  const float luma  = dot(albedo, vec3(0.299, 0.587, 0.114));
+  const float maxCh = max(albedo.r, max(albedo.g, albedo.b));
+
+  if(style == WindowAutoShutterStone) {
+    // NW_CITY_WINDOW_01: stone wall + closed double wooden shutters (u: 0.38..0.67, v: 0.20..0.55, split 0.525)
+    const float box   = windowBoxMask(f, vec2(0.375, 0.195), vec2(0.675, 0.555), 0.008);
+    const float mid   = (1.0 - smoothstep(0.004, 0.017, abs(f.x - 0.525))) * windowBoxMask(f, vec2(0.49, 0.205), vec2(0.56, 0.545), 0.006);
+    const float edgeL = (1.0 - smoothstep(0.003, 0.014, abs(f.x - 0.383))) * box;
+    const float edgeR = (1.0 - smoothstep(0.003, 0.014, abs(f.x - 0.667))) * box;
+    const float edgeT = (1.0 - smoothstep(0.003, 0.014, abs(f.y - 0.205))) * box;
+    const float edgeB = (1.0 - smoothstep(0.003, 0.014, abs(f.y - 0.545))) * box;
+    const float slit  = max(mid, 0.72 * max(max(edgeL, edgeR), max(edgeT, edgeB)));
+    return slit * mix(0.75, 1.0, smoothstep(0.20, 0.55, f.y));
+    }
+  if(style == WindowAutoShutterFachwerk) {
+    // NW_CITY_WINDOW_02/03: fachwerk + closed double shutters (u: 0.23..0.75, v: 0.17..0.63, split 0.485)
+    const float box   = windowBoxMask(f, vec2(0.225, 0.165), vec2(0.755, 0.635), 0.008);
+    const float mid   = (1.0 - smoothstep(0.004, 0.016, abs(f.x - 0.485))) * windowBoxMask(f, vec2(0.45, 0.175), vec2(0.52, 0.625), 0.006);
+    const float edgeL = (1.0 - smoothstep(0.003, 0.013, abs(f.x - 0.233))) * box;
+    const float edgeR = (1.0 - smoothstep(0.003, 0.013, abs(f.x - 0.747))) * box;
+    const float edgeT = (1.0 - smoothstep(0.003, 0.013, abs(f.y - 0.175))) * box;
+    const float edgeB = (1.0 - smoothstep(0.003, 0.013, abs(f.y - 0.625))) * box;
+    const float slit  = max(mid, 0.70 * max(max(edgeL, edgeR), max(edgeT, edgeB)));
+    return slit * mix(0.75, 1.0, smoothstep(0.17, 0.63, f.y));
+    }
+  if(style == WindowAutoShutterSingle) {
+    // NW_CITY_STONEWALL_WINDOW_01: stone wall + single wooden shutter (u: 0.405..0.58, v: 0.32..0.61)
+    const float box   = windowBoxMask(f, vec2(0.400, 0.315), vec2(0.585, 0.615), 0.008);
+    const float edgeL = (1.0 - smoothstep(0.003, 0.014, abs(f.x - 0.408))) * box;
+    const float edgeR = (1.0 - smoothstep(0.003, 0.014, abs(f.x - 0.577))) * box;
+    const float edgeT = (1.0 - smoothstep(0.003, 0.014, abs(f.y - 0.323))) * box;
+    const float edgeB = (1.0 - smoothstep(0.003, 0.014, abs(f.y - 0.607))) * box;
+    return 0.85 * max(max(edgeL, edgeR), max(edgeT, edgeB));
+    }
+  if(style == WindowAutoLeadedRich) {
+    // NW_CITY_RICH_WINDOW_01: upper-quarter leaded glass pane (u: 0.355..0.635, v: 0.215..0.610), dark lead grid stays dark
+    const float pane = windowBoxMask(f, vec2(0.360, 0.220), vec2(0.630, 0.605), 0.008);
+    if(pane <= 0.0)
+      return 0.0;
+    const float glass = smoothstep(0.04, 0.17, luma);
+    const float grad  = mix(0.68, 1.0, smoothstep(0.22, 0.60, f.y));
+    return pane * glass * grad;
+    }
+  if(style == WindowAutoFullLeaded) {
+    // OBJ_CITY_WINDOWSTONE_01, NW_MONASTERY_WINDOW_09: full-UV leaded/frosted glass
+    const float glass = smoothstep(0.04, 0.16, luma);
+    const float edge  = windowBoxMask(f, vec2(0.03, 0.03), vec2(0.97, 0.97), 0.02);
+    const float grad  = mix(0.72, 1.0, smoothstep(0.10, 0.85, f.y));
+    return glass * edge * grad;
+    }
+  if(style == WindowAutoMonasteryLancet) {
+    // NW_MONASTERY_WINDOW_01/10: tall stained-glass Gothic lancet; dark background & lead tracery masked out
+    const float box   = windowBoxMask(f, vec2(0.405, 0.02), vec2(0.555, 0.985), 0.01);
+    const float glass = smoothstep(0.06, 0.20, maxCh);
+    return box * glass * mix(0.78, 1.0, smoothstep(0.05, 0.85, f.y));
+    }
+  if(style == WindowAutoMonasteryRound) {
+    // NW_MONASTERY_WINDOW_06/11: round & rose stained-glass monastery window
+    const float r = length(f - vec2(0.5));
+    const float circle = 1.0 - smoothstep(0.355, 0.395, r);
+    if(circle <= 0.0)
+      return 0.0;
+    // Separate stained/frosted glass from dark stone tracery
+    const float glass = smoothstep(0.18, 0.42, maxCh);
+    return circle * glass;
+    }
+  if(style == WindowAutoShipCabins) {
+    // NW_SHIP_WALLWINDOWS_01: 4 paladin ship cabin windows along upper hull (v: 0.19..0.285), iron grates stay dark
+    const float bandV = smoothstep(0.185, 0.198, f.y) * (1.0 - smoothstep(0.275, 0.290, f.y));
+    if(bandV <= 0.0)
+      return 0.0;
+    const float cellU = fract(f.x * 4.0);
+    const float bandU = smoothstep(0.26, 0.31, cellU) * (1.0 - smoothstep(0.69, 0.74, cellU));
+    const float glass = smoothstep(0.05, 0.17, maxCh);
+    return bandV * bandU * glass;
+    }
+  if(style == WindowAutoCellarSquare) {
+    // NW_CITY_FACHWERKBASEMENT_WINDOW_01: small dark square basement opening
+    const float box = windowBoxMask(f, vec2(0.415, 0.360), vec2(0.525, 0.475), 0.012);
+    return box * (1.0 - smoothstep(0.12, 0.26, luma)) * 0.85;
+    }
+  if(style == WindowAutoCellarDiamond) {
+    // NW_CITY_WINDOW_SMALL_01: diagonal diamond cellar opening around (0.51, 0.37)
+    const float d = abs(f.x - 0.51) + abs(f.y - 0.37);
+    const float open = 1.0 - smoothstep(0.125, 0.155, d);
+    return open * (1.0 - smoothstep(0.16, 0.32, luma)) * 0.80;
+    }
+  if(style == WindowAutoBoardedSlits) {
+    // NW_CITY_WINDOW_SMALL_02: boarded cellar planks — glow ONLY through dark gaps between boards
+    const float box = windowBoxMask(f, vec2(0.34, 0.21), vec2(0.69, 0.53), 0.01);
+    return box * (1.0 - smoothstep(0.05, 0.13, maxCh));
+    }
+  if(style == WindowAutoOldCampOpening) {
+    // OW_OLDCAMP_WINDOW_01..03, OCODWATORFENSTER: dark interior opening inside central stone frame
+    const float box = windowBoxMask(f, vec2(0.38, 0.17), vec2(0.66, 0.78), 0.01);
+    return box * (1.0 - smoothstep(0.03, 0.10, maxCh)) * mix(0.72, 1.0, smoothstep(0.20, 0.75, f.y));
+    }
+  return 0.0;
+  }
+
 uint windowHash(uint x) {
   x ^= x >> 15; x *= 0x2C1B3C6Du;
   x ^= x >> 12; x *= 0x297A2D39u;

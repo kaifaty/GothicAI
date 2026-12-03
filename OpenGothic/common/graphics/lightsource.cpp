@@ -150,11 +150,30 @@ void LightSource::update(uint64_t time) {
   if(flicker.active()) {
     // the world time, without the light's offset: the emitter's particles read the same tick (pfxbucket.cpp)
     const float s = PfxMotion::flicker(flicker, worldTime);
+    curFlickerScale = s;
     curClr = clr*s;
     curPos = pos + PfxMotion::jitter(flicker, worldTime, flickerJitterCm, flickerSwayHz);
     if(PfxMotion::logEnabled())
       Tempest::Log::i("flicker light seed=", flicker.seed, " t=", worldTime, " s=", s);
     }
+  }
+
+float LightSource::currentSourceSize() const {
+  if(!isDynamic() || baseSourceSize<=0.f)
+    return baseSourceSize;
+  float energy = 1.f;
+  if(flicker.active()) {
+    energy = curFlickerScale;
+    } else if(rangeAniFPSInv!=0 && rgn>1e-3f) {
+    // rangeAniScale stores max-normalized ranges in cm; center typical flame oscillation around ~0.85 * max
+    energy = (curRgn / rgn) / 0.85f;
+    } else if(colorAniListFpsInv!=0) {
+    const float baseLum = std::max({clr.x, clr.y, clr.z, 1e-3f});
+    const float curLum  = std::max({curClr.x, curClr.y, curClr.z});
+    energy = curLum / baseLum;
+    }
+  const float scale = std::clamp(0.65f + 0.35f * energy, 0.72f, 1.38f);
+  return baseSourceSize * scale;
   }
 
 bool LightSource::isDynamic() const {

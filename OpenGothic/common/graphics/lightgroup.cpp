@@ -235,6 +235,7 @@ LightGroup::Light LightGroup::add(const asset::VLight& vob) {
   l.setPosition(Vec3(vob.position.x+offset[0],vob.position.y+offset[1],vob.position.z+offset[2]));
   if(const float sourceCm = VobLayer::lightSourceCm(vob); sourceCm!=VobLayer::DefaultLightSourceCm) {
     std::lock_guard<std::mutex> guard(sync);
+    lightSourceDesc[l.id].setBaseSourceSize(sourceCm);
     lightSourceData[l.id].sourceSize = sourceCm;
     markAsDurtyNoSync(l.id);
     }
@@ -583,7 +584,7 @@ void LightGroup::tick(uint64_t time) {
     ssbo.color  = light.currentColor();
     ssbo.range  = light.isEnabled() ? clampRange(light.currentRange()) : 0;
     ssbo.cookie = dst.cookie;
-    ssbo.sourceSize = dst.sourceSize;
+    ssbo.sourceSize = light.currentSourceSize();
     ssbo.nearLimit  = dst.nearLimit;
     ssbo.volScale   = dst.volScale;
     ssbo.volOffsetY = dst.volOffsetY;
