@@ -149,6 +149,8 @@ class Item : public Vob {
     uint32_t                       placedZenId = uint32_t(-1);
     bool                           placedAllowed = true;
     bool                           inPlacedDynamic = false;
+    bool                           inWorldItems = false;
+    bool                           inUnenabledNonPlaced = false;
 
     modkit::ItemUid                itemUid{};
     modkit::EntityId               entId{};

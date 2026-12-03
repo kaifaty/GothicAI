@@ -462,6 +462,12 @@ struct CollisionWorld::VirtualCharacter::Impl final : JPH::CharacterContactListe
   JPH::BodyID ground;
   JPH::RMat44 groundTransform = JPH::RMat44::sIdentity();
   bool groundDynamic = false;
+  bool staticRestValid = false;
+  uint64_t staticRestEpoch = 0;
+  float staticRestMaxSlope = -1.f;
+  Tempest::Vec3 staticRestPosition = {};
+  JPH::Vec3 staticRestNormal = JPH::Vec3::sAxisY();
+  JPH::AABox staticRestBounds;
 
   void setGroundDynamic(bool on) {
     if(groundDynamic==on)
@@ -510,8 +516,10 @@ void CollisionWorld::passCharacterOverlaps(const CollisionBody& body) {
   if(!lock.Succeeded())
     return;
   for(auto* character:impl->virtualCharacters)
-    if(character->impl->overlaps(lock.GetBody(),0.f))
+    if(character->impl->overlaps(lock.GetBody(),0.f)) {
       character->impl->passed.push_back(body.id);
+      character->impl->staticRestValid = false;
+      }
   }
 
 bool CollisionWorld::hasDynamicCharacterSupport() const {
@@ -528,6 +536,7 @@ void CollisionWorld::VirtualCharacter::setPosition(const Tempest::Vec3& feet) {
   impl->character->SetPosition(JPH::RVec3(toMeters(feet)));
   impl->contactsDirty = true;
   impl->needsInitialUpdate = true;
+  impl->staticRestValid = false;
   impl->ground = JPH::BodyID();
   impl->setGroundDynamic(false);
   impl->limitedSteepFaces.clear();
@@ -555,10 +564,26 @@ bool CollisionWorld::VirtualCharacter::hasDynamicSupport() const {
 CollisionWorld::CharacterMoveResult CollisionWorld::VirtualCharacter::move(
     const Tempest::Vec3& displacement, uint64_t dt, float stepHeight, float maxSlope, float mass, Npc* culprit,
     bool limitStairAdvance, bool standing) {
-  const auto started = std::chrono::steady_clock::now();
   auto& state = *impl;
   auto& character = *state.character;
   auto& world = *state.world.impl;
+  if(state.staticRestValid && dt>0 && displacement==Tempest::Vec3() && state.diagnostic==nullptr &&
+     !state.needsInitialUpdate && !state.contactsDirty && state.passed.empty() && state.leaning.empty() &&
+     state.limitedSteepFaces.empty() && state.staticRestMaxSlope==maxSlope &&
+     state.staticRestEpoch==world.characterStaticEpoch &&
+     !world.overlapsMovedOrActiveCharacterBody(state.staticRestBounds)) {
+    state.culprit = culprit;
+    state.standing = true;
+    character.SetMass(std::max(mass,1.f));
+    character.SetMaxStrength(std::min(character.GetMass()*DynamicWorld::gravityMS,450.f));
+    state.pushMass = character.GetMass();
+    CharacterMoveResult result;
+    result.position = state.staticRestPosition;
+    result.groundNormal = Tempest::Vec3(state.staticRestNormal.GetX(),state.staticRestNormal.GetY(),state.staticRestNormal.GetZ());
+    result.grounded = true;
+    return result;
+    }
+  const auto started = std::chrono::steady_clock::now();
   const QueryBroadPhaseFilter broadFilter(characterMask);
   const QueryLayerFilter layerFilter(characterMask);
   const CharacterBodyFilter bodyFilter(state.passed);
@@ -618,6 +643,7 @@ CollisionWorld::CharacterMoveResult CollisionWorld::VirtualCharacter::move(
   bool climbedStep = false;
   bool attemptedStairs = false;
   CharacterMoveResult result;
+  auto oldPositionForRest = character.GetPosition();
   if(seconds>0.f) {
     bool onGround = character.GetGroundState()==JPH::CharacterBase::EGroundState::OnGround;
     auto carriedVelocity = JPH::Vec3::sZero();
@@ -883,6 +909,37 @@ CollisionWorld::CharacterMoveResult CollisionWorld::VirtualCharacter::move(
   result.groundNormal = Tempest::Vec3(normal.GetX(),normal.GetY(),normal.GetZ());
   result.grounded = character.GetGroundState()==JPH::CharacterBase::EGroundState::OnGround;
   result.steep = character.GetGroundState()==JPH::CharacterBase::EGroundState::OnSteepGround;
+  state.staticRestValid = false;
+  if(seconds>0.f && displacement==Tempest::Vec3() && !attemptedStairs && !state.needsInitialUpdate &&
+     state.passed.empty() && state.leaning.empty() && state.limitedSteepFaces.empty() &&
+     result.grounded && !state.ground.IsInvalid() && !dynamicSupport &&
+     character.GetPosition()==oldPositionForRest && solvedVelocity.IsNearZero(1.e-6f)) {
+    bool allContactsStatic = true;
+    const auto& bodiesNoLock = world.system.GetBodyLockInterfaceNoLock();
+    for(const auto& contact:character.GetActiveContacts()) {
+      if(!contact.mHadCollision || contact.mWasDiscarded || contact.mIsSensorB)
+        continue;
+      const auto* native = bodiesNoLock.TryGetBody(contact.mBodyB);
+      if(native==nullptr || !native->IsStatic()) {
+        allContactsStatic = false;
+        break;
+        }
+      }
+    if(allContactsStatic) {
+      const auto posM = JPH::Vec3(character.GetPosition());
+      constexpr float predictiveContactDistance = 0.05f;
+      const float pad = state.radius + character.GetCharacterPadding() + predictiveContactDistance + 0.10f;
+      const float padY = character.GetCharacterPadding() + predictiveContactDistance + 0.10f;
+      state.staticRestBounds = JPH::AABox(
+          JPH::Vec3(posM.GetX()-pad, posM.GetY()-padY, posM.GetZ()-pad),
+          JPH::Vec3(posM.GetX()+pad, posM.GetY()+state.height+padY, posM.GetZ()+pad));
+      state.staticRestEpoch = world.characterStaticEpoch;
+      state.staticRestMaxSlope = maxSlope;
+      state.staticRestPosition = result.position;
+      state.staticRestNormal = normal;
+      state.staticRestValid = true;
+      }
+    }
   if(!climbedStep && (displacement.x!=0.f || displacement.z!=0.f)) {
     const auto horizontal = toMeters(Tempest::Vec3(displacement.x,0,displacement.z));
     float strongest = -.01f*horizontal.Length();
@@ -929,6 +986,7 @@ CollisionWorld::CharacterMoveResult CollisionWorld::VirtualCharacter::carry(uint
   state.groundTransform = transform;
   if(delta.IsNearZero(1.e-7f))
     return result;
+  state.staticRestValid = false;
   const auto started = std::chrono::steady_clock::now();
   const QueryBroadPhaseFilter broadFilter(characterMask);
   const QueryLayerFilter layerFilter(characterMask);

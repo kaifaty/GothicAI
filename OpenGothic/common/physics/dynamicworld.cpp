@@ -887,6 +887,14 @@ uint64_t DynamicWorld::geometryEpoch() const {
   return world->geometryEpoch();
   }
 
+uint64_t DynamicWorld::landscapeStaticEpoch() const {
+  return world->landscapeStaticEpoch();
+  }
+
+bool DynamicWorld::overlapsMovedLandscape(float x, float yTop, float yBot, float z) const {
+  return world->overlapsMovedLandscape(x,yTop,yBot,z);
+  }
+
 void DynamicWorld::setReadOnlyQueries(bool enabled) {
   world->setReadOnlyQueries(enabled);
   }

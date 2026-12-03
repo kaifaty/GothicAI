@@ -282,6 +282,8 @@ void Item::setPhysicsDisable() {
   world.invalidateVobIndex();
   if(inPlacedDynamic)
     world.onPlacedItemPhysicsDisabled(*this);
+  if(inWorldItems && !isPlacedItem())
+    world.onItemPhysicsDisabled(*this);
   }
 
 bool Item::wakePhysics() {

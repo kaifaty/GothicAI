@@ -495,9 +495,12 @@ DynamicWorld::NpcItem::VirtualMoveResult DynamicWorld::NpcItem::implMoveVirtual(
       moved.steep = support.steep;
       }
     }
-  implSetPosition(accepted);
-  owner->npcList->onMove(*obj);
-  owner->bulletList->onMoveNpc(*obj,*owner->npcList);
+  if(accepted!=initial) {
+    implSetPosition(accepted);
+    owner->npcList->onMove(*obj);
+    }
+  if(!owner->bulletList->body.empty())
+    owner->bulletList->onMoveNpc(*obj,*owner->npcList);
   result.position = accepted;
   result.velocity = moved.velocity;
   const auto blocked = moved.position-accepted;

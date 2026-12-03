@@ -190,11 +190,18 @@ void WorldObjects::load(Serialize &fin) {
     if(burningTorch!=size_t(-1) && it->clsId()==burningTorch)
       it=std::make_unique<ItemTorchBurning>(std::move(*it));
     itemArr.emplace_back(std::move(it));
+    itemArr.back()->inWorldItems = true;
     items.add(itemArr.back().get());
     }
 
   loadPlacedItems(fin);
   loadItemPhysics(fin);
+  unenabledNonPlacedItems.clear();
+  for(auto& it:itemArr) {
+    it->inUnenabledNonPlaced = false;
+    if(!it->isPlacedItem() && !it->isDynamic())
+      trackUnenabledNonPlacedItem(*it);
+    }
 
   for(auto& i:rootVobs)
     i->loadVobTree(fin);
@@ -510,6 +517,25 @@ void WorldObjects::onPlacedItemPhysicsDisabled(Item& item) {
   item.inPlacedDynamic = false;
   std::erase(placedDynamicItems,&item);
   placedItemCellsDirty = true;
+  }
+
+void WorldObjects::trackUnenabledNonPlacedItem(Item& item) {
+  if(item.inUnenabledNonPlaced || !item.inWorldItems || item.isPlacedItem() || item.isDynamic())
+    return;
+  item.inUnenabledNonPlaced = true;
+  unenabledNonPlacedItems.push_back(&item);
+  }
+
+void WorldObjects::untrackUnenabledNonPlacedItem(Item& item) {
+  if(!item.inUnenabledNonPlaced)
+    return;
+  item.inUnenabledNonPlaced = false;
+  std::erase(unenabledNonPlacedItems,&item);
+  }
+
+void WorldObjects::onItemPhysicsDisabled(Item& item) {
+  if(item.inWorldItems && !item.isPlacedItem() && !item.isDynamic())
+    trackUnenabledNonPlacedItem(item);
   }
 
 void WorldObjects::rebuildPlacedItemCells() {
@@ -1159,12 +1185,51 @@ void WorldObjects::removeNpc(Npc& npc) {
   }
 
 void WorldObjects::tickNear(uint64_t /*dt*/) {
+  if(npcNear.empty() || collisionZn.empty())
+    return;
+  nearNpcBoundsScratch.clear();
+  nearNpcBoundsScratch.reserve(npcNear.size());
+  Vec3 nearMin( std::numeric_limits<float>::infinity());
+  Vec3 nearMax(-std::numeric_limits<float>::infinity());
   for(Npc* i:npcNear) {
+    const auto* bbox = i->bBox();
+    const auto  cpos = i->centerPosition();
+    Vec3 p = cpos;
+    Vec3 sz(0);
+    if(bbox!=nullptr) {
+      sz = (bbox[1]-bbox[0])*0.5f;
+      p += (bbox[1]+bbox[0])*0.5f;
+      }
+    nearNpcBoundsScratch.push_back({i,p,sz});
+    nearMin.x = std::min(nearMin.x,p.x-sz.x);
+    nearMin.y = std::min(nearMin.y,p.y-sz.y);
+    nearMin.z = std::min(nearMin.z,p.z-sz.z);
+    nearMax.x = std::max(nearMax.x,p.x+sz.x);
+    nearMax.y = std::max(nearMax.y,p.y+sz.y);
+    nearMax.z = std::max(nearMax.z,p.z+sz.z);
+    }
+  const size_t initialZones = collisionZn.size();
+  activeNearZonesScratch.clear();
+  for(size_t r=0; r<initialZones; ++r) {
+    CollisionZone* z = collisionZn[r];
+    if(z!=nullptr && z->overlapsAabb(nearMin,nearMax))
+      activeNearZonesScratch.push_back(r);
+    }
+  if(activeNearZonesScratch.empty())
+    return;
+  for(const auto& nb:nearNpcBoundsScratch) {
     // note collisionZn might be changed by callbacks - need to be careful
-    for(size_t r=0; r<collisionZn.size(); ++r) {
+    for(const size_t r:activeNearZonesScratch) {
+      if(r>=collisionZn.size())
+        continue;
       CollisionZone* z = collisionZn[r];
-      if(z!=nullptr && z->checkPos(*i))
-        z->onIntersect(*i);
+      if(z!=nullptr && z->checkPos(nb.pos,nb.size))
+        z->onIntersect(*nb.npc);
+      }
+    for(size_t r=initialZones; r<collisionZn.size(); ++r) {
+      CollisionZone* z = collisionZn[r];
+      if(z!=nullptr && z->checkPos(nb.pos,nb.size))
+        z->onIntersect(*nb.npc);
       }
     }
   }
@@ -1585,10 +1650,29 @@ void WorldObjects::detectItem(const float x, const float y, const float z,
 
 void WorldObjects::enableCharacterItems(const Vec3& center, float r, bool skipPlaced) {
   const float maxDist = r*r;
+  if(skipPlaced) {
+    if(unenabledNonPlacedItems.empty())
+      return;
+    characterItemsScratch.clear();
+    size_t write = 0;
+    for(size_t i=0; i<unenabledNonPlacedItems.size(); ++i) {
+      auto* item = unenabledNonPlacedItems[i];
+      if(!item->inWorldItems || item->isDynamic() || item->isPlacedItem()) {
+        item->inUnenabledNonPlaced = false;
+        continue;
+        }
+      unenabledNonPlacedItems[write++] = item;
+      if((item->position()-center).quadLength()<maxDist)
+        characterItemsScratch.push_back(item);
+      }
+    unenabledNonPlacedItems.resize(write);
+    for(auto* item:characterItemsScratch)
+      item->setPhysicsEnable(owner);
+    return;
+    }
   characterItemsScratch.clear();
   items.findStatic(center,r,[&](Item& item) {
-    if(!item.isDynamic() && !(skipPlaced && item.isPlacedItem()) &&
-       (item.position()-center).quadLength()<maxDist)
+    if(!item.isDynamic() && (item.position()-center).quadLength()<maxDist)
       characterItemsScratch.push_back(&item);
     });
   for(auto* item:characterItemsScratch)
@@ -1691,6 +1775,7 @@ Item* WorldObjects::addItem(const asset::VItem& vob) {
   source.origin=m;
   source.item=it;
   it->placedZenId=vob.id;
+  untrackUnenabledNonPlacedItem(*it);
   placedItems.push_back(std::move(source));
   return it;
   }
@@ -1702,6 +1787,8 @@ std::unique_ptr<Item> WorldObjects::takeItem(Item &it) {
       i = std::move(itemArr.back());
       itemArr.pop_back();
       items.del(ret.get());
+      ret->inWorldItems = false;
+      untrackUnenabledNonPlacedItem(*ret);
       unregisterItemEntity(*ret);
       ret->setEntityId({});
       ret->setPhysicsDisable();
@@ -1784,7 +1871,9 @@ Item* WorldObjects::addItem(size_t itemInstance, const Tempest::Vec3& pos, const
   std::unique_ptr<Item> ptr{new Item(owner,itemInstance,Item::T_World)};
   auto* it=ptr.get();
   itemArr.emplace_back(std::move(ptr));
+  it->inWorldItems = true;
   items.add(itemArr.back().get());
+  trackUnenabledNonPlacedItem(*it);
   registerItemEntity(*it);
 
   it->setPosition (pos.x, pos.y, pos.z);
@@ -1808,7 +1897,10 @@ Item* WorldObjects::addItemDyn(size_t itemInstance, const Tempest::Matrix4x4& po
   auto* it=ptr.get();
   it->handle().owner = ownerNpc==size_t(-1) ? 0 : int32_t(ownerNpc);
   itemArr.emplace_back(std::move(ptr));
+  it->inWorldItems = true;
   items.add(itemArr.back().get());
+  if(!it->isDynamic())
+    trackUnenabledNonPlacedItem(*it);
   registerItemEntity(*it);
 
   it->setObjMatrix(pos);

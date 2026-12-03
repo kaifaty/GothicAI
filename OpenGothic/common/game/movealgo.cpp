@@ -789,7 +789,8 @@ bool MoveAlgo::tickCharacterVirtual(uint64_t dt, const Tempest::Vec3& displaceme
                                            limitStairAdvance,limitStairAdvance,standing);
   if(preserveMovementImpulse(impulseGeneration,previousState,"virtual"))
     return true;
-  npc.setViewPosition(moved.position);
+  if(moved.position!=npc.position())
+    npc.setViewPosition(moved.position);
   virtualMovementActive = true;
   virtualGroundVelocity = moved.groundVelocity;
   tickBumpSignal(dt,origin,displacement,moved,meleeStep);
@@ -1719,25 +1720,41 @@ float MoveAlgo::waterRay(const Tempest::Vec3& pos) const {
   }
 
 void MoveAlgo::rayMain(const Tempest::Vec3& pos) const {
-  const uint64_t geomEpoch = npc.world().physic()->geometryEpoch();
-  if(cache.epoch!=geomEpoch || std::fabs(cache.x-pos.x)>eps || std::fabs(cache.y-pos.y)>eps || std::fabs(cache.z-pos.z)>eps) {
-    float threshold = npc.physic.groundOffset() + 1.f;
-    float dy        = threshold+100;  // 1 meter extra offset
-    if(fallSpeed.y<0 || false)
-      dy = 0; // whole world
-    if(movePrefetch!=nullptr && movePrefetch->hasLand &&
-       movePrefetch->epoch==geomEpoch &&
-       movePrefetch->landPos==pos && movePrefetch->landDy==dy) {
-      static_cast<DynamicWorld::RayLandResult&>(cache) = movePrefetch->land;
-      } else {
-      const auto  spos = Tempest::Vec3(pos.x, pos.y+threshold, pos.z);
-      static_cast<DynamicWorld::RayLandResult&>(cache) = npc.world().physic()->landRay(spos,dy);
-      }
-    cache.x     = pos.x;
-    cache.y     = pos.y;
-    cache.z     = pos.z;
-    cache.epoch = geomEpoch;
+  const auto* physic = npc.world().physic();
+  const uint64_t geomEpoch = physic->geometryEpoch();
+  const uint64_t landEpoch = physic->landscapeStaticEpoch();
+  const float threshold = npc.physic.groundOffset() + 1.f;
+  const float dy = fallSpeed.y<0 ? 0.f : threshold+100.f; // 1 meter extra offset (0 = whole world)
+  const bool sameFrameHit = cache.geomEpoch==geomEpoch &&
+                            std::fabs(cache.x-pos.x)<=eps && std::fabs(cache.y-pos.y)<=eps && std::fabs(cache.z-pos.z)<=eps;
+  if(sameFrameHit)
+    return;
+  const float yTop = pos.y + threshold;
+  const float yBot = dy==0.f ? -1.e9f : yTop - dy;
+  const bool crossFrameHit = cache.epoch==landEpoch && cache.dy==dy &&
+                             cache.x==pos.x && cache.y==pos.y && cache.z==pos.z &&
+                             !physic->overlapsMovedLandscape(pos.x,yTop,yBot,pos.z);
+  if(crossFrameHit) {
+    // Restore landRay's normal in case tickCharacterVirtual overwrote cache.n with moved.groundNormal.
+    cache.n = cache.rayN;
+    cache.geomEpoch = geomEpoch;
+    return;
     }
+  if(movePrefetch!=nullptr && movePrefetch->hasLand &&
+     movePrefetch->epoch==geomEpoch &&
+     movePrefetch->landPos==pos && movePrefetch->landDy==dy) {
+    static_cast<DynamicWorld::RayLandResult&>(cache) = movePrefetch->land;
+    } else {
+    const auto  spos = Tempest::Vec3(pos.x, yTop, pos.z);
+    static_cast<DynamicWorld::RayLandResult&>(cache) = physic->landRay(spos,dy);
+    }
+  cache.x         = pos.x;
+  cache.y         = pos.y;
+  cache.z         = pos.z;
+  cache.dy        = dy;
+  cache.rayN      = cache.n;
+  cache.epoch     = landEpoch;
+  cache.geomEpoch = geomEpoch;
   }
 
 bool MoveAlgo::prefetchMoveQueries(uint64_t dt, MovePrefetch& out) const {

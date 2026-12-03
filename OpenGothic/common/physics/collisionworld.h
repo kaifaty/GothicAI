@@ -136,6 +136,11 @@ class CollisionWorld final {
         bool                itemRecovered = false;
         bool                itemRestValid = false;
         bool                itemSyncedSleeping = false;
+        bool                hasLastTransform = false;
+        JPH::Vec3           lastPosition = JPH::Vec3::sZero();
+        JPH::Quat           lastRotation = JPH::Quat::sIdentity();
+        size_t              movedLandscapeSlot = size_t(-1);
+        size_t              movedCharacterSlot = size_t(-1);
 
       friend class CollisionWorld;
       friend class DynamicBody;
@@ -372,6 +377,8 @@ class CollisionWorld final {
     uint64_t simulationStep() const;
     uint64_t geometryEpoch() const;
     void     bumpGeometryEpoch();
+    uint64_t landscapeStaticEpoch() const;
+    bool     overlapsMovedLandscape(float x, float yTop, float yBot, float z) const;
     void     setReadOnlyQueries(bool enabled);
 
     struct StaticTriangle {

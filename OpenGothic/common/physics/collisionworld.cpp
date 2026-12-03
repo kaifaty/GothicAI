@@ -261,13 +261,52 @@ void CollisionWorld::CollisionBody::setObjMatrix(const Tempest::Matrix4x4& matri
     return;
     }
   auto transform = toTransform(matrix);
-  if((scale-transform.scale).LengthSq()>1.0e-10f) {
+  const bool scaleChanged = (scale-transform.scale).LengthSq()>1.0e-10f;
+  const bool transformChanged = scaleChanged || !hasLastTransform ||
+                                lastPosition!=transform.position || lastRotation!=transform.rotation;
+  if(!transformChanged)
+    return;
+  const bool trackLandscape = !scaleChanged && Impl::isLandscapeCategory(categoryId);
+  const bool trackCharacter = !scaleChanged && Impl::isCharacterCategory(categoryId);
+  JPH::AABox oldBounds;
+  bool hasOldBounds = false;
+  if(trackLandscape || trackCharacter) {
+    if(const auto* native = owner->impl->system.GetBodyLockInterfaceNoLock().TryGetBody(id)) {
+      oldBounds = native->GetWorldSpaceBounds();
+      hasOldBounds = true;
+      }
+    }
+  if(scaleChanged) {
     scale = transform.scale;
     scaledShape = ::scaledShape(baseShape.GetPtr(),scale);
     if(buoyancyBaseShape!=nullptr) buoyancyShape=::scaledShape(buoyancyBaseShape.GetPtr(),scale);
     owner->impl->system.GetBodyInterface().SetShape(id,scaledShape.GetPtr(),false,JPH::EActivation::DontActivate);
     }
   owner->impl->system.GetBodyInterface().SetPositionAndRotationWhenChanged(id,transform.position,transform.rotation,JPH::EActivation::DontActivate);
+  if(hasLastTransform) {
+    lastPosition = transform.position;
+    lastRotation = transform.rotation;
+    }
+  if(scaleChanged) {
+    if(Impl::isLandscapeCategory(categoryId))
+      owner->impl->bumpLandscapeStaticEpoch();
+    if(Impl::isCharacterCategory(categoryId))
+      owner->impl->bumpCharacterStaticEpoch();
+    } else if(trackLandscape || trackCharacter) {
+    const auto* native = owner->impl->system.GetBodyLockInterfaceNoLock().TryGetBody(id);
+    if(hasOldBounds && native!=nullptr) {
+      const auto newBounds = native->GetWorldSpaceBounds();
+      if(trackLandscape)
+        owner->impl->recordMovedLandscape(*this,oldBounds,newBounds);
+      if(trackCharacter)
+        owner->impl->recordMovedCharacter(this,oldBounds,newBounds);
+      } else {
+      if(trackLandscape)
+        owner->impl->bumpLandscapeStaticEpoch();
+      if(trackCharacter)
+        owner->impl->bumpCharacterStaticEpoch();
+      }
+    }
   owner->bumpGeometryEpoch();
   if(categoryId==DynamicWorld::C_Item) {
     itemRestValid = false;
@@ -587,8 +626,15 @@ void CollisionWorld::addBody(CollisionBody& body, const Tempest::Matrix4x4& matr
   if(native==nullptr)
     throw std::runtime_error("Jolt body capacity exhausted");
   body.id = native->GetID();
+  body.hasLastTransform = (type!=JPH::EMotionType::Dynamic);
+  body.lastPosition = transform.position;
+  body.lastRotation = transform.rotation;
   interface.AddBody(body.id,type==JPH::EMotionType::Dynamic && !startSleeping ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
   bodies.push_back(&body);
+  if(Impl::isLandscapeCategory(body.categoryId))
+    impl->bumpLandscapeStaticEpoch();
+  if(Impl::isCharacterCategory(body.categoryId))
+    impl->bumpCharacterStaticEpoch();
   bumpGeometryEpoch();
   }
 
@@ -715,6 +761,10 @@ void CollisionWorld::removeBody(CollisionBody& body) {
     rigidItems.erase(std::remove(rigidItems.begin(),rigidItems.end(),&body),rigidItems.end());
   else if(DynamicWorld::isFragment(body.categoryId))
     rigidFragments.erase(std::remove(rigidFragments.begin(),rigidFragments.end(),&body),rigidFragments.end());
+  if(Impl::isLandscapeCategory(body.categoryId))
+    impl->bumpLandscapeStaticEpoch();
+  if(Impl::isCharacterCategory(body.categoryId))
+    impl->bumpCharacterStaticEpoch();
   bumpGeometryEpoch();
   }
 
@@ -1651,6 +1701,37 @@ void CollisionWorld::tick(uint64_t dt) {
         else
           stepShadowBlades(1.f/float(count-i));
         }
+      // Record dynamic characterMask bodies that move (or sleep) during Update so
+      // stationary VirtualCharacter equilibrium caches never miss a newly settled body.
+      constexpr uint32_t MaxTrackedActive = 16;
+      struct ActiveSnapshot {
+        JPH::BodyID id;
+        CollisionBody* body = nullptr;
+        JPH::AABox bounds;
+        };
+      ActiveSnapshot preActive[MaxTrackedActive];
+      uint32_t preActiveCount = 0;
+      bool bumpCharacterAfterUpdate = false;
+      {
+        const uint32_t activeBefore = impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody);
+        if(activeBefore>MaxTrackedActive) {
+          bumpCharacterAfterUpdate = true;
+          } else if(activeBefore>0) {
+          const JPH::BodyID* ids = impl->system.GetActiveBodiesUnsafe(JPH::EBodyType::RigidBody);
+          const auto& bodiesNoLock = impl->system.GetBodyLockInterfaceNoLock();
+          for(uint32_t k=0; k<activeBefore; ++k) {
+            const auto* native = bodiesNoLock.TryGetBody(ids[k]);
+            if(native==nullptr || !Impl::isCharacterCategory(int(native->GetObjectLayer())))
+              continue;
+            auto* cb = reinterpret_cast<CollisionBody*>(native->GetUserData());
+            if(cb==nullptr) {
+              bumpCharacterAfterUpdate = true;
+              break;
+              }
+            preActive[preActiveCount++] = {ids[k],cb,native->GetWorldSpaceBounds()};
+            }
+          }
+        }
       impl->waterSteps=waterSteps;
       const bool listener=waterSteps || bool(impl->shadowStep);
       if(listener) impl->system.AddStepListener(impl.get());
@@ -1658,6 +1739,34 @@ void CollisionWorld::tick(uint64_t dt) {
       if(listener) impl->system.RemoveStepListener(impl.get());
       impl->shadowStep={};
       impl->waterSteps=false;
+      {
+        const uint32_t activeAfter = impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody);
+        if(bumpCharacterAfterUpdate || activeAfter>MaxTrackedActive) {
+          impl->bumpCharacterStaticEpoch();
+          } else if(preActiveCount>0 || activeAfter>0) {
+          const auto& bodiesNoLock = impl->system.GetBodyLockInterfaceNoLock();
+          for(uint32_t k=0; k<preActiveCount; ++k) {
+            const auto* native = bodiesNoLock.TryGetBody(preActive[k].id);
+            const auto postBounds = native!=nullptr ? native->GetWorldSpaceBounds() : preActive[k].bounds;
+            impl->recordMovedCharacter(preActive[k].body,preActive[k].bounds,postBounds);
+            }
+          if(activeAfter>0) {
+            const JPH::BodyID* ids = impl->system.GetActiveBodiesUnsafe(JPH::EBodyType::RigidBody);
+            for(uint32_t k=0; k<activeAfter; ++k) {
+              const auto* native = bodiesNoLock.TryGetBody(ids[k]);
+              if(native==nullptr || !Impl::isCharacterCategory(int(native->GetObjectLayer())))
+                continue;
+              auto* cb = reinterpret_cast<CollisionBody*>(native->GetUserData());
+              if(cb==nullptr) {
+                impl->bumpCharacterStaticEpoch();
+                break;
+                }
+              const auto b = native->GetWorldSpaceBounds();
+              impl->recordMovedCharacter(cb,b,b);
+              }
+            }
+          }
+        }
       if(!rigidItems.empty() && impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody)>0)
         itemsRecoveryDirty = true;
       finishBuoyancy(step);
@@ -1955,6 +2064,8 @@ uint32_t CollisionWorld::registerRagdoll(Ragdoll& body) {
   const auto group=nextRagdollGroup++;
   if(impl->birthGuardEnabled && !body.isKinematic())
     impl->birthGuards.emplace(group,Impl::BirthGuard{&body,true,{}});
+  if(!body.isKinematic())
+    impl->bumpCharacterStaticEpoch();
   bumpGeometryEpoch();
   return group;
   }
@@ -1963,6 +2074,8 @@ void CollisionWorld::unregisterRagdoll(Ragdoll& body) {
   for(auto it=impl->birthGuards.begin();it!=impl->birthGuards.end();++it)
     if(it->second.body==&body) { impl->birthGuards.erase(it);break; }
   ragdolls.erase(std::remove(ragdolls.begin(),ragdolls.end(),&body),ragdolls.end());
+  if(!body.isKinematic())
+    impl->bumpCharacterStaticEpoch();
   bumpGeometryEpoch();
   }
 
@@ -2009,6 +2122,14 @@ uint64_t CollisionWorld::rayCount() const { return impl->lastRayCount; }
 uint64_t CollisionWorld::simulationStep() const { return impl->simulationStep; }
 uint64_t CollisionWorld::geometryEpoch() const { return impl->geometryEpoch; }
 void CollisionWorld::bumpGeometryEpoch() { ++impl->geometryEpoch; }
+uint64_t CollisionWorld::landscapeStaticEpoch() const { return impl->landscapeStaticEpoch; }
+bool CollisionWorld::overlapsMovedLandscape(float x, float yTop, float yBot, float z) const {
+  for(const auto& box : impl->movedLandscapeBoxes)
+    if(x>=box.minX && x<=box.maxX && z>=box.minZ && z<=box.maxZ &&
+       yTop>=box.minY && yBot<=box.maxY)
+      return true;
+  return false;
+  }
 void CollisionWorld::setReadOnlyQueries(bool enabled) {
   impl->readOnlyQueries = enabled;
   impl->system.SetReadOnlyQueries(enabled);

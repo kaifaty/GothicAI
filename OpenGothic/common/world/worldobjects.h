@@ -142,6 +142,7 @@ class WorldObjects final {
     const std::vector<Npc*>& npcNearList() const { return npcNear; }
     void           onPlacedItemPhysicsEnabled(Item& item);
     void           onPlacedItemPhysicsDisabled(Item& item);
+    void           onItemPhysicsDisabled(Item& item);
     void           invalidatePlacedItemCells() { placedItemCellsDirty = true; }
     void           detectNpc (const float x, const float y, const float z, const float r, const std::function<void(Npc&)>&  f);
     void           detectItem(const float x, const float y, const float z, const float r, const std::function<void(Item&)>& f);
@@ -372,6 +373,16 @@ class WorldObjects final {
     size_t npcCadenceEnd = 0, npcCadenceCount = 0;
     std::vector<Tempest::Vec3> fighters;
     std::vector<Item*> characterItemsScratch;
+    std::vector<Item*> unenabledNonPlacedItems;
+    struct NearNpcBound {
+      Npc*          npc = nullptr;
+      Tempest::Vec3 pos;
+      Tempest::Vec3 size;
+      };
+    std::vector<NearNpcBound> nearNpcBoundsScratch;
+    std::vector<size_t>       activeNearZonesScratch;
+    void           trackUnenabledNonPlacedItem(Item& item);
+    void           untrackUnenabledNonPlacedItem(Item& item);
     friend struct WorldDataContract;
     friend struct NpcDefinitionContract;
     void           saveItemPhysics(Serialize& fout) const;
