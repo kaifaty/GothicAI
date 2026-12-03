@@ -1719,22 +1719,24 @@ float MoveAlgo::waterRay(const Tempest::Vec3& pos) const {
   }
 
 void MoveAlgo::rayMain(const Tempest::Vec3& pos) const {
-  if(std::fabs(cache.x-pos.x)>eps || std::fabs(cache.y-pos.y)>eps || std::fabs(cache.z-pos.z)>eps) {
+  const uint64_t geomEpoch = npc.world().physic()->geometryEpoch();
+  if(cache.epoch!=geomEpoch || std::fabs(cache.x-pos.x)>eps || std::fabs(cache.y-pos.y)>eps || std::fabs(cache.z-pos.z)>eps) {
     float threshold = npc.physic.groundOffset() + 1.f;
     float dy        = threshold+100;  // 1 meter extra offset
     if(fallSpeed.y<0 || false)
       dy = 0; // whole world
     if(movePrefetch!=nullptr && movePrefetch->hasLand &&
-       movePrefetch->epoch==npc.world().physic()->geometryEpoch() &&
+       movePrefetch->epoch==geomEpoch &&
        movePrefetch->landPos==pos && movePrefetch->landDy==dy) {
       static_cast<DynamicWorld::RayLandResult&>(cache) = movePrefetch->land;
       } else {
       const auto  spos = Tempest::Vec3(pos.x, pos.y+threshold, pos.z);
       static_cast<DynamicWorld::RayLandResult&>(cache) = npc.world().physic()->landRay(spos,dy);
       }
-    cache.x = pos.x;
-    cache.y = pos.y;
-    cache.z = pos.z;
+    cache.x     = pos.x;
+    cache.y     = pos.y;
+    cache.z     = pos.z;
+    cache.epoch = geomEpoch;
     }
   }
 

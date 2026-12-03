@@ -3,8 +3,16 @@
 #include <cstdlib>
 #include <vector>
 
+#include <Tempest/MemReader>
+#include <Tempest/MemWriter>
+
+#include "asset/worldmesh.h"
 #include "graphics/envfield.h"
+#include "physics/dynamicworld.h"
 #include "physics/elementalfield.h"
+#include "physics/fracture.h"
+#include "savearchive.h"
+#include "world/world.h"
 
 namespace {
 
@@ -161,6 +169,146 @@ void testSwitchesAndClear() {
   check(f.empty(), "clear empties ElementalField");
   }
 
+void testSaveLoadRoundtrip() {
+  // 1. Non-empty field roundtrip preserves fire & frost cells.
+  ElementalField src;
+  src.addFire ({150.f, 10.f, 150.f}, 180.f, 0.95f, 1.0f);
+  src.addFrost({650.f, 10.f, 150.f}, 180.f, 0.90f);
+  const auto srcFire  = src.sample({150.f, 10.f, 150.f});
+  const auto srcFrost = src.sample({650.f, 10.f, 150.f});
+
+  std::vector<uint8_t> bytes;
+  {
+    Tempest::MemWriter wr(bytes);
+    SaveArchive fout(wr);
+    src.save(fout);
+  }
+
+  ElementalField dst;
+  {
+    Tempest::MemReader rd(bytes);
+    SaveArchive fin(rd);
+    dst.load(fin);
+  }
+
+  const auto dstFire  = dst.sample({150.f, 10.f, 150.f});
+  const auto dstFrost = dst.sample({650.f, 10.f, 150.f});
+  check(!dst.empty(), "loaded ElementalField is non-empty");
+  check(std::fabs(dstFire.temp - srcFire.temp) < 1e-4f, "save/load preserves fire temperature");
+  check(std::fabs(dstFire.burn - srcFire.burn) < 1e-4f, "save/load preserves scorch burn");
+  check(std::fabs(dstFrost.frost - srcFrost.frost) < 1e-4f, "save/load preserves frost crust");
+  check(dst.isSlippery({650.f, 10.f, 150.f}), "frozen cell reports slippery after load");
+  check(!dst.isSlippery({150.f, 10.f, 150.f}), "burning cell is not slippery");
+
+  // 2. Empty field writes no optional archive entry; loading old archive clears prior state.
+  std::vector<uint8_t> emptyBytes;
+  {
+    Tempest::MemWriter wr(emptyBytes);
+    SaveArchive fout(wr);
+    ElementalField emptyField;
+    emptyField.save(fout);
+  }
+  {
+    Tempest::MemReader rd(emptyBytes);
+    SaveArchive fin(rd);
+    check(!fin.setEntry("worlds/", fin.worldName(), "/elemental-field"),
+          "empty field omits optional elemental-field archive entry");
+  }
+  {
+    Tempest::MemReader rd(emptyBytes);
+    SaveArchive fin(rd);
+    dst.load(fin);
+    check(dst.empty(), "loading archive without elemental-field clears prior cells");
+  }
+  }
+
+void testFractureElementalModifiers() {
+  check(fracturePropFlammable("crate", asset::MaterialGroup::STONE), "crate is flammable");
+  check(fracturePropFlammable("barrel", asset::MaterialGroup::STONE), "barrel is flammable");
+  check(fracturePropFlammable("fence", asset::MaterialGroup::STONE), "fence is flammable");
+  check(fracturePropFlammable("table", asset::MaterialGroup::STONE), "table is flammable");
+  check(fracturePropFlammable("custom", asset::MaterialGroup::WOOD), "WOOD material is flammable");
+  check(!fracturePropFlammable("pot", asset::MaterialGroup::STONE), "stone pot is not flammable");
+
+  check(std::fabs(fractureFrostDamageScale(0.0f) - 1.0f) < 1e-5f, "no frost -> 1.0x damage");
+  check(std::fabs(fractureFrostDamageScale(0.2f) - 1.0f) < 1e-5f, "sub-threshold frost -> 1.0x damage");
+  check(fractureFrostDamageScale(1.0f) > 2.1f, "full frost amplifies fracture damage (>2.1x)");
+  check(std::fabs(fractureFrostReachScale(0.0f) - 1.0f) < 1e-5f, "no frost -> 1.0x bond reach");
+  check(fractureFrostReachScale(1.0f) > 1.7f, "full frost expands fracture bond reach (>1.7x)");
+  }
+
+void testSpellElementClassification() {
+  check(World::classifySpellElement("FIREBOLT") == World::SpellElement::Fire, "FIREBOLT -> Fire");
+  check(World::classifySpellElement("InstantFireball") == World::SpellElement::Fire, "InstantFireball -> Fire");
+  check(World::classifySpellElement("ChargeFireball") == World::SpellElement::Fire, "ChargeFireball -> Fire");
+  check(World::classifySpellElement("FireStorm") == World::SpellElement::Fire, "FireStorm -> Fire");
+  check(World::classifySpellElement("FireRain") == World::SpellElement::Fire, "FireRain -> Fire");
+  check(World::classifySpellElement("Pyrokinesis") == World::SpellElement::Fire, "Pyrokinesis -> Fire");
+  check(World::classifySpellElement("IceBolt") == World::SpellElement::Ice, "IceBolt -> Ice");
+  check(World::classifySpellElement("IceCube") == World::SpellElement::Ice, "IceCube -> Ice");
+  check(World::classifySpellElement("IceLance") == World::SpellElement::Ice, "IceLance -> Ice");
+  check(World::classifySpellElement("IceWave") == World::SpellElement::Ice, "IceWave -> Ice");
+  check(World::classifySpellElement("WaterFist") == World::SpellElement::Water, "WaterFist -> Water");
+  check(World::classifySpellElement("Geyser") == World::SpellElement::Water, "Geyser -> Water");
+  check(World::classifySpellElement("WindFist") == World::SpellElement::None, "WindFist -> None");
+  check(World::classifySpellElement("Light") == World::SpellElement::None, "Light -> None");
+  check(World::classifySpellElement("") == World::SpellElement::None, "empty tag -> None");
+  }
+
+asset::WorldMesh makeWaterBasinMesh() {
+  asset::WorldMesh mesh;
+  mesh.materials.resize(2);
+  mesh.materials[0].group = asset::MaterialGroup::STONE; // seabed at y = -400 cm
+  mesh.materials[1].group = asset::MaterialGroup::WATER; // water surface at y = 0 cm
+
+  auto addQuad = [&](float y, uint32_t matIdx, float halfSpan) {
+    const uint32_t v0 = uint32_t(mesh.vertices.size());
+    mesh.vertices.push_back({-halfSpan, y, -halfSpan});
+    mesh.vertices.push_back({-halfSpan, y,  halfSpan});
+    mesh.vertices.push_back({ halfSpan, y,  halfSpan});
+    mesh.vertices.push_back({ halfSpan, y, -halfSpan});
+    mesh.polygons.vertex_indices.insert(mesh.polygons.vertex_indices.end(),
+                                        {v0, v0 + 2u, v0 + 1u, v0, v0 + 3u, v0 + 2u});
+    mesh.polygons.material_indices.insert(mesh.polygons.material_indices.end(), {matIdx, matIdx});
+    };
+
+  addQuad(-400.f, 0u, 800.f);
+  addQuad(   0.f, 1u, 800.f);
+  return mesh;
+  }
+
+void testDynamicWorldIceBridgeOverWater() {
+  const auto mesh = makeWaterBasinMesh();
+  DynamicWorld dyn(nullptr, mesh);
+  ElementalField field;
+
+  // Idle check: zero ice slabs, landRay hits seabed at -400 cm.
+  dyn.tickElemental(field, 0.016f, {50.f, 0.f, 50.f}, true);
+  check(dyn.elementalStats().iceSlabs == 0u, "idle DynamicWorld has 0 ice slabs");
+  const auto beforeRay = dyn.landRay({50.f, 150.f, 50.f}, 1000.f);
+  check(beforeRay.hasCol && std::fabs(beforeRay.v.y - (-400.f)) < 5.f,
+        "unfrozen water lets landRay hit seabed at -400 cm");
+
+  // Freeze water around (50, 0, 50) -> Jolt ice slabs appear with top at waterY + 2 cm.
+  field.addFrost({50.f, 0.f, 50.f}, 240.f, 1.0f);
+  dyn.tickElemental(field, 0.016f, {50.f, 0.f, 50.f}, true);
+  const auto frozenStats = dyn.elementalStats();
+  check(frozenStats.iceSlabs >= 9u, "freezing open water creates Jolt ice-crust slabs");
+  check(dyn.isOnFrozenWater({50.f, 2.f, 50.f}), "position on slab reports isOnFrozenWater");
+  const auto iceRay = dyn.landRay({50.f, 150.f, 50.f}, 1000.f);
+  check(iceRay.hasCol && std::fabs(iceRay.v.y - 2.f) < 2.f,
+        "frozen water supports solid walk surface at waterY + 2 cm");
+
+  // Melt/clear ice -> slabs removed and landRay drops back to seabed.
+  field.clear();
+  dyn.tickElemental(field, 0.016f, {50.f, 0.f, 50.f}, true);
+  check(dyn.elementalStats().iceSlabs == 0u, "clearing frost removes all Jolt ice slabs");
+  check(!dyn.isOnFrozenWater({50.f, 2.f, 50.f}), "cleared water no longer reports isOnFrozenWater");
+  const auto afterRay = dyn.landRay({50.f, 150.f, 50.f}, 1000.f);
+  check(afterRay.hasCol && std::fabs(afterRay.v.y - (-400.f)) < 5.f,
+        "melted water restores open seabed raycast");
+  }
+
 } // namespace
 
 int main() {
@@ -171,6 +319,10 @@ int main() {
   testWetSurfaceFreezesFaster();
   testEnvFieldClipmapRasterize();
   testSwitchesAndClear();
+  testSaveLoadRoundtrip();
+  testFractureElementalModifiers();
+  testSpellElementClassification();
+  testDynamicWorldIceBridgeOverWater();
   std::printf("gothic-elemental-test: %d passed, %d failed\n", passed, failed);
   return failed == 0 ? 0 : 1;
   }

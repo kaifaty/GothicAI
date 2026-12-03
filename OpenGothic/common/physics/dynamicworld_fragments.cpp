@@ -127,8 +127,11 @@ void DynamicWorld::breakMovableVob(BodyData& obj) {
     inverse.inverse();
     auto local=obj.breakPoint;
     inverse.project(local);
-    pieceGroup=fractureGroups(mesh,movableVobs->fractureBonds,obj.breakHit,local,&broken);
+    const float reachScale = obj.burnBreak ? 1.65f : fractureFrostReachScale(obj.frostBrittle);
+    pieceGroup=fractureGroups(mesh,movableVobs->fractureBonds,obj.breakHit,local,&broken,reachScale);
     }
+  if(!obj.burnBreak && obj.frostBrittle>=0.35f && elemental!=nullptr)
+    ++elemental->frostBreaks;
   const auto members=fractureMembers(pieceGroup);
   std::vector<std::unique_ptr<CollisionWorld::DynamicBody>> fragments;
   fragments.reserve(members.size());
@@ -200,7 +203,8 @@ void DynamicWorld::emitBreakNoise(const BodyData& obj, const Tempest::Vec3& cent
                     obj.fractureRule->className=="fence";
   noise.material=wooden ? MAT_WOOD : MAT_CLAY;
   noise.surface=wooden ? asset::MaterialGroup::WOOD : asset::MaterialGroup::STONE;
-  noise.what=obj.visual+" break";
+  noise.what=obj.burnBreak ? (obj.visual+" burn break")
+                           : (obj.frostBrittle>=0.35f ? (obj.visual+" frost break") : (obj.visual+" break"));
   noise.impulse=obj.breakImpulse;
   noise.volume=1.f;
   noise.radius=1600.f;

@@ -11,6 +11,8 @@
 #include <unordered_map>
 #include <vector>
 
+class SaveArchive;
+
 // Stage 3 of docs/physics-fx-architecture.md: sparse CPU elemental simulation (Fire / Frost / Water / Wind).
 // Zero cost when idle (0 active cells = 0.000 ms CPU). Drives GPU EnvField clipmap and GpuParticles VFX.
 namespace ElementalCfg {
@@ -69,6 +71,13 @@ class ElementalField final {
       float   updraft = 0.f;
       };
 
+    struct FrozenCell final {
+      int32_t ix      = 0;
+      int32_t iz      = 0;
+      float   frost   = 0.f;
+      float   groundY = 0.f;
+      };
+
     struct VfxEvent final {
       enum class Kind : uint8_t { FireSparks, Steam, FrostMist };
       Kind          kind      = Kind::FireSparks;
@@ -97,10 +106,16 @@ class ElementalField final {
     void tick(float dtSec, const Tempest::Vec3& windMs, std::vector<VfxEvent>* outVfx = nullptr);
 
     Sample sample(const Tempest::Vec3& worldPos) const;
+    bool   isSlippery(const Tempest::Vec3& worldPos) const;
     bool   empty() const;
     uint64_t epoch() const;
     void   collectSnapshot(std::vector<CellSnapshot>& out) const;
+    void   collectFrozenCells(std::vector<FrozenCell>& out, float minFrost = 0.30f) const;
     Stats  stats() const;
+
+    // Optional save archive entry `worlds/<WORLD>/elemental-field` (skipped when empty).
+    void   save(SaveArchive& fout) const;
+    void   load(SaveArchive& fin);
 
     static int32_t  worldToCell(float cm);
     static uint64_t packKey(int32_t ix, int32_t iz);

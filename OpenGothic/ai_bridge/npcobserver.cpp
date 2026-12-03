@@ -220,6 +220,12 @@ std::string noiseSource(const PhysicsNoise& noise) {
   auto has = [&](std::string_view token) { return what.find(token)!=std::string::npos; };
   if(has("RAGDOLL"))
     return "body";
+  if(has("FIRE SPELL"))
+    return "fire";
+  if(has("ICE SPELL"))
+    return "ice";
+  if(has("WATER SPELL"))
+    return "water";
   if(const auto* rule = MovableVobs::classifyVisual(noise.what))
     return rule->className;
   if(has("CUP") || has("MUG") || has("BECHER") || has("BEER") || noise.material==MAT_CLAY)

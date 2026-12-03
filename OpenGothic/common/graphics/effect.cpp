@@ -373,6 +373,8 @@ void Effect::bindAttaches(const Pose& p, const Skeleton& to) {
   }
 
 void Effect::onCollide(World& world, const VisualFx* root, const Vec3& pos, Npc* npc, Npc* other, int32_t splId) {
+  if(splId>=0)
+    world.applySpellElemental(splId, pos, other);
   if(root==nullptr)
     return;
 

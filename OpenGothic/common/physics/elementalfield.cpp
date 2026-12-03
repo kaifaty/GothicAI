@@ -1,5 +1,8 @@
 #include "elementalfield.h"
 
+#include "savearchive.h"
+#include <Tempest/Log>
+
 #include <chrono>
 
 namespace {
@@ -370,6 +373,10 @@ ElementalField::Sample ElementalField::sample(const Tempest::Vec3& worldPos) con
   return out;
   }
 
+bool ElementalField::isSlippery(const Tempest::Vec3& worldPos) const {
+  return sample(worldPos).frost >= 0.45f;
+  }
+
 bool ElementalField::empty() const {
   std::lock_guard<std::mutex> guard(sync);
   return cells.empty();
@@ -391,9 +398,90 @@ void ElementalField::collectSnapshot(std::vector<CellSnapshot>& out) const {
     }
   }
 
+void ElementalField::collectFrozenCells(std::vector<FrozenCell>& out, float minFrost) const {
+  std::lock_guard<std::mutex> guard(sync);
+  out.clear();
+  if(cells.empty())
+    return;
+  out.reserve(cells.size());
+  for(const auto& [key, c] : cells) {
+    if(c.frost < minFrost)
+      continue;
+    int32_t ix = 0, iz = 0;
+    unpackKey(key, ix, iz);
+    out.push_back({ix, iz, c.frost, c.groundY});
+    }
+  }
+
 ElementalField::Stats ElementalField::stats() const {
   std::lock_guard<std::mutex> guard(sync);
   Stats s   = lastStats;
   s.enabled = ElementalCfg::enabled();
   return s;
+  }
+
+void ElementalField::save(SaveArchive& fout) const {
+  std::lock_guard<std::mutex> guard(sync);
+  if(cells.empty())
+    return;
+  // Separate optional archive entry ("ELF1", schema 1): older saves without this entry load unchanged.
+  fout.setEntry("worlds/", fout.worldName(), "/elemental-field");
+  fout.write(uint32_t(0x31464C45u), uint16_t(1u), fout.worldName(), uint32_t(cells.size()));
+  for(const auto& [key, c] : cells) {
+    int32_t ix = 0, iz = 0;
+    unpackKey(key, ix, iz);
+    fout.write(ix, iz, c.temp, c.fuel, c.burn, c.frost, c.wet, c.updraft, c.groundY);
+    }
+  }
+
+void ElementalField::load(SaveArchive& fin) {
+  clear();
+  if(!fin.setEntry("worlds/", fin.worldName(), "/elemental-field"))
+    return;
+  try {
+    uint32_t magic = 0u, count = 0u;
+    uint16_t schema = 0u;
+    std::string worldName;
+    fin.read(magic, schema, worldName, count);
+    if(magic != 0x31464C45u || schema != 1u || worldName != fin.worldName() || count > ElementalCfg::MaxCells)
+      return;
+
+    std::unordered_map<uint64_t, Cell> loaded;
+    loaded.reserve(count);
+    uint32_t burningCnt = 0u;
+    uint32_t frozenCnt  = 0u;
+    uint32_t burnedCnt  = 0u;
+    for(uint32_t i = 0; i < count; ++i) {
+      int32_t ix = 0, iz = 0;
+      Cell c;
+      fin.read(ix, iz, c.temp, c.fuel, c.burn, c.frost, c.wet, c.updraft, c.groundY);
+      if(!std::isfinite(c.temp) || !std::isfinite(c.fuel) || !std::isfinite(c.burn) ||
+         !std::isfinite(c.frost) || !std::isfinite(c.wet) || !std::isfinite(c.updraft) ||
+         !std::isfinite(c.groundY))
+        continue;
+      c.temp    = std::clamp(c.temp,    -1.f, 1.f);
+      c.fuel    = std::clamp(c.fuel,     0.f, 1.f);
+      c.burn    = std::clamp(c.burn,     0.f, 1.f);
+      c.frost   = std::clamp(c.frost,    0.f, 1.f);
+      c.wet     = std::clamp(c.wet,      0.f, 1.f);
+      c.updraft = std::clamp(c.updraft,  0.f, 1.f);
+      if(c.temp > 0.25f)  ++burningCnt;
+      if(c.frost > 0.15f) ++frozenCnt;
+      if(c.burn > 0.20f)  ++burnedCnt;
+      loaded[packKey(ix, iz)] = c;
+      }
+
+    std::lock_guard<std::mutex> guard(sync);
+    cells                  = std::move(loaded);
+    lastStats.activeCells  = uint32_t(cells.size());
+    lastStats.burningCells = burningCnt;
+    lastStats.frozenCells  = frozenCnt;
+    lastStats.burnedCells  = burnedCnt;
+    lastStats.tickUs       = 0u;
+    ++stateEpoch;
+    }
+  catch(const std::exception& e) {
+    Tempest::Log::e("elemental field load: ", e.what());
+    clear();
+    }
   }

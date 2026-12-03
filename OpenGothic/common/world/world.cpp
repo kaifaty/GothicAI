@@ -604,6 +604,7 @@ void World::load(Serialize &fin) {
   loadBodyTraces(fin);
   wdynamic->setTraceTime(traceTime(*this));
   wdynamic->loadMovableVobs(fin);
+  loadElementalField(fin);
   loadStuckArrows(fin);
   loadBloodStains(fin);
   residents=ResidentDistrict::load(fin,*this);
@@ -637,6 +638,7 @@ void World::save(Serialize &fout) {
 
   wobj.save(fout);
   wdynamic->saveMovableVobs(fout);
+  saveElementalField(fout);
   saveStuckArrows(fout);
   wobj.savePlacedItems(fout);
   saveBodyTraces(fout);
@@ -1486,6 +1488,7 @@ void World::tick(uint64_t dt) {
   { FrameProfile::Scope timing(FrameProfile::Zone::Prepare); wobj.prepareRagdolls(); }
   if(const auto* pl=player())
     wdynamic->setFragmentObserver(pl->position());
+  tickElemental(dt);
   { FrameProfile::Scope timing(FrameProfile::Zone::Physics); wdynamic->tick(dt); }
   updateStuckArrows(dt);
   { FrameProfile::Scope timing(FrameProfile::Zone::Sync); wobj.syncRagdolls(); }
@@ -2071,8 +2074,13 @@ void World::emitPhysicsNoise(const PhysicsNoise& noise) {
   sound.play();
   if(Bench::isActive() || Bench::isPhysicsNoiseDebug())
     Bench::physicsNoise(noise,name,!sound.isEmpty());
-  if(wview!=nullptr && noise.what.size()>=6 && noise.what.compare(noise.what.size()-6, 6, " break")==0)
+  if(wview!=nullptr && noise.what.size()>=6 && noise.what.compare(noise.what.size()-6, 6, " break")==0) {
     wview->emitBreakDebris(noise.position, noise.surface, noise.impulse);
+    if(noise.what.size()>=12 && noise.what.compare(noise.what.size()-12, 12, " frost break")==0)
+      wview->emitGpuParticles(GpuPfx::preset(GpuPfx::Kind::DebrisIce, noise.position + Tempest::Vec3(0.f, 18.f, 0.f), 84u));
+    else if(noise.what.size()>=11 && noise.what.compare(noise.what.size()-11, 11, " burn break")==0)
+      wview->emitGpuParticles(GpuPfx::preset(GpuPfx::Kind::Embers, noise.position + Tempest::Vec3(0.f, 20.f, 0.f), 48u));
+    }
   wobj.emitPhysicsNoise(noise);
   }
 

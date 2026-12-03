@@ -810,6 +810,12 @@ GameScript::PhysicalSpell GameScript::physicalSpell(int32_t splId) const {
   return PhysicalSpell::None;
   }
 
+std::string_view GameScript::spellTag(int32_t splId) const {
+  if(splId<0 || size_t(splId)>=spellFxInstanceNames.size())
+    return {};
+  return spellFxInstanceNames.at(uint16_t(splId));
+  }
+
 std::vector<GameScript::DlgChoice> GameScript::dialogChoices(std::shared_ptr<NpcRecord> player,
                                                              std::shared_ptr<NpcRecord> hnpc,
                                                              const std::vector<uint32_t>& except,
