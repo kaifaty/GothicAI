@@ -75,6 +75,8 @@ class Renderer final {
     // bench `waterfall off|on|default`, `waterfall flipbook off|on|default` (-1: setting)
     static int32_t  benchWaterfalls;
     static int32_t  benchWaterfallFlipbook;
+    // bench `river off|on|default`: live river flow, mountain stream & 2.5D wave solver override (-1: setting)
+    static int32_t  benchRiverFlow;
     // bench `motionblur off|object|on|default [strength]`: live motion blur mode override (-1: setting, 0: off, 1: object, 2: full)
     static int32_t  benchMotionBlur;
     static float    benchMotionBlurStrength;
@@ -224,6 +226,8 @@ class Renderer final {
     void setupWaterfallsSettings();
     void prepareWaterfalls(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview, uint64_t tickCount);
     void drawWaterfallMist(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const WorldView& wview);
+    void setupRiverFlowSettings();
+    void prepareRivers    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview, uint64_t tickCount);
     const Tempest::Attachment& activeGbufDiffuse() const {
       return wet.activeThisFrame ? wet.diffuse : (worldDecals.activeThisFrame() ? worldDecals.outDiffuse() : gbufDiffuse);
       }
@@ -360,6 +364,7 @@ class Renderer final {
       LandscapeBlend::Mode landscapeBlendMode = LandscapeBlend::Mode::Full;
       bool           waterfallsEnabled       = true;
       bool           waterfallFlipbook       = true;
+      bool           riverFlowEnabled        = true;
       Reflections::Mode reflectionsMode = Reflections::Mode::Auto;
 
       float          sunSize            = 0;
@@ -699,6 +704,10 @@ class Renderer final {
       uint64_t                  lastSimTick        = 0;
       uint32_t                  frameIdx           = 0;
       } wfRes;
+
+    struct {
+      uint64_t                  lastSimTick        = 0;
+      } riverRes;
 
     Grading::Params             prepGrading;
     float                       prepIndoorWarmth = 0.f;

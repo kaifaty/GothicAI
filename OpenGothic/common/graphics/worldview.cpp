@@ -248,6 +248,7 @@ struct WorldView::LandscapeStreaming {
         this->view.shore.dropChunk(id);
         this->view.landscapeSeams.dropChunk(id);
         this->view.waterfallSys.dropChunk(id);
+        this->view.riverSys.dropChunk(id);
         }
       else if(next==ChunkResidency::State::Near && !chunk.gpu) {
         // Build Near synchronously, including teleports. Invalidate any
@@ -413,6 +414,7 @@ struct WorldView::LandscapeStreaming {
       view.grass->addChunk(residency.table().entries[i].id,chunk.mesh);
     view.shore.addChunk(residency.table().entries[i].id,chunk.mesh);
     view.waterfallSys.addChunk(residency.table().entries[i].id,chunk.mesh);
+    view.riverSys.addChunk(residency.table().entries[i].id,chunk.mesh);
     const auto packLegacy = [&]() {
       std::vector<uint32_t> selected(chunk.mesh.polygons.material_indices.size());
       std::iota(selected.begin(),selected.end(),uint32_t(0));
@@ -554,6 +556,7 @@ WorldView::WorldView(const PackedMesh& wmesh, std::string_view skyPreset)
   land=std::make_unique<Landscape>(visuals,wmesh,&landscapeSeams);
   shore.addPackedMesh(wmesh);
   waterfallSys.addPackedMesh(wmesh);
+  riverSys.addPackedMesh(wmesh);
   }
 
 WorldView::WorldView(std::pair<Vec3,Vec3> bounds, std::string_view skyPreset)

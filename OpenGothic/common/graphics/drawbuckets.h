@@ -134,6 +134,10 @@ class DrawBuckets {
       BK_WATERFALL_FOAM = 0x80000000,
       };
 
+    enum BucketExtraFlg : uint32_t {
+      BK2_STREAM_BED = 0x1, // solid mountain creek bed (NW_NATURE_SMALL_STREAM_01): wet flowing water-film in GBuffer
+      };
+
     struct BucketGpu final {
       Tempest::Vec4  bbox[2];
       Tempest::Point texAniMapDirPeriod;
@@ -170,7 +174,7 @@ class DrawBuckets {
       float          parallaxScale    = 0.f; // BK_PARALLAX: UV height scale
       uint32_t       landscapeMeta    = 0;   // LandscapeBlend::packMeta (natural landscape surfaces only)
       uint32_t       emberAuto        = 0;   // HearthFire::EmberStyle (reuses std140 pad slot; sizeof(BucketGpu)==160)
-      uint32_t       landscapePad1    = 0;
+      uint32_t       extraFlags       = 0;   // BucketExtraFlg (BK2_*); occupies former landscapePad1 slot (stride stays 160 B)
       uint32_t       landscapePad2    = 0;
       };
     static_assert(sizeof(BucketGpu)==160); // GPU array stride of Bucket in scene.glsl

@@ -1,0 +1,218 @@
+#version 460
+#extension GL_ARB_separate_shader_objects : enable
+
+// Stage 2: LOD 0 real-time 2.5D shallow-water wave + flow advection solver around the player.
+// Grid: 256x256 RGBA16F (32x32 m, 12.5 cm/texel), world-snapped by integer texels.
+// Channels:
+//   R = wave height h (cm), [-18 .. +18]
+//   G = vertical velocity dh/dt (cm/s), [-240 .. +240]
+//   B = flow-advected dynamic foam & wake trail [0 .. 1]
+//   A = solid obstacle/bank mask [0 .. 1] (used for Neumann reflections & bow-wave pillows)
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+struct ActorWake {
+  vec4 posRadSplash; // x: worldX, y: worldZ, z: radiusCm, w: entrySplash
+  vec4 velSpdAct;    // x: velX (cm/s), y: velZ (cm/s), z: speedCms, w: active
+  };
+
+layout(push_constant) uniform Push {
+  float dt;
+  float timeSec;
+  float simOriginX;
+  float simOriginZ;
+  int   shiftX;
+  int   shiftZ;
+  float flowOriginX;
+  float flowOriginZ;
+  float flowInvExtent;
+  uint  actorCount;
+  uint  reset;
+  uint  hasFlow;
+  } push;
+
+layout(binding = 0)                  uniform sampler2D prevSim;
+layout(binding = 1, rgba16f)         uniform writeonly image2D nextSim;
+layout(binding = 2)                  uniform sampler2D riverFlowMap;
+layout(binding = 3, std430) readonly buffer ActorBuf { ActorWake actors[]; };
+
+const int   GRID_SIZE  = 256;
+const float CELL_CM    = 12.5;
+const float WAVE_C     = 135.0; // cm/s (1.35 m/s shallow-water phase speed)
+const float MAX_FLOW_M = 6.0;
+
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+  }
+
+vec4 fetchPrev(ivec2 p) {
+  if(p.x < 0 || p.y < 0 || p.x >= GRID_SIZE || p.y >= GRID_SIZE)
+    return vec4(0.0);
+  return texelFetch(prevSim, p, 0);
+  }
+
+void main() {
+  const ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+  if(px.x >= GRID_SIZE || px.y >= GRID_SIZE)
+    return;
+
+  const vec2 worldXZ = vec2(push.simOriginX, push.simOriginZ) + (vec2(px) + 0.5) * CELL_CM;
+
+  // Sample LOD 1 flow field: RG = velocity [-6..+6] m/s (128 == 0), B = rapids, A = openWater.
+  vec2  flowVelCms = vec2(0.0);
+  float rapids     = 0.0;
+  float openWater  = 0.0;
+  if(push.hasFlow != 0u) {
+    const vec2 flowUv = (worldXZ - vec2(push.flowOriginX, push.flowOriginZ)) * push.flowInvExtent;
+    if(all(greaterThanEqual(flowUv, vec2(0.0))) && all(lessThanEqual(flowUv, vec2(1.0)))) {
+      const vec4 rf = textureLod(riverFlowMap, flowUv, 0.0);
+      flowVelCms = ((rf.rg * 255.0 - 128.0) * (MAX_FLOW_M / 127.0)) * 100.0;
+      rapids     = rf.b;
+      openWater  = rf.a;
+      }
+    }
+
+  const bool isSolid = (openWater < 0.08);
+  if(push.reset != 0u || isSolid || push.dt <= 1e-5) {
+    imageStore(nextSim, px, vec4(0.0, 0.0, 0.0, isSolid ? 1.0 : 0.0));
+    return;
+    }
+
+  // Integer texel shift keeps waves world-locked with zero bilinear blur on still water.
+  const ivec2 prevPx = px + ivec2(push.shiftX, push.shiftZ);
+  const float flowSpd = length(flowVelCms);
+
+  vec4 cur = fetchPrev(prevPx);
+  float hC    = cur.r;
+  float vC    = cur.g;
+  float foamC = cur.b;
+
+  // Semi-Lagrangian upstream advection when river current is non-trivial.
+  if(flowSpd > 8.0) {
+    const vec2 pxF = vec2(prevPx) + 0.5;
+    // Foam drifts at 100% of surface current velocity.
+    const vec2 advFoamUv = (pxF - flowVelCms * (push.dt / CELL_CM)) / float(GRID_SIZE);
+    if(all(greaterThanEqual(advFoamUv, vec2(0.004))) && all(lessThanEqual(advFoamUv, vec2(0.996)))) {
+      const vec4 fSample = textureLod(prevSim, advFoamUv, 0.0);
+      foamC = (fSample.a < 0.5) ? fSample.b : foamC * 0.5;
+      } else {
+      foamC = 0.0;
+      }
+
+    // Advect wave height/velocity partially (60%) to drift wakes downstream while preserving crisp ripples.
+    const vec2 advWaveUv = (pxF - flowVelCms * (0.60 * push.dt / CELL_CM)) / float(GRID_SIZE);
+    if(all(greaterThanEqual(advWaveUv, vec2(0.004))) && all(lessThanEqual(advWaveUv, vec2(0.996)))) {
+      const vec4 wSample = textureLod(prevSim, advWaveUv, 0.0);
+      if(wSample.a < 0.5) {
+        hC = mix(hC, wSample.r, 0.72);
+        vC = mix(vC, wSample.g, 0.72);
+        }
+      }
+    }
+
+  // 2D shallow-water wave equation with Neumann reflective boundaries on banks and protruding boulders.
+  const vec4 nL = fetchPrev(prevPx + ivec2(-1,  0));
+  const vec4 nR = fetchPrev(prevPx + ivec2( 1,  0));
+  const vec4 nD = fetchPrev(prevPx + ivec2( 0, -1));
+  const vec4 nU = fetchPrev(prevPx + ivec2( 0,  1));
+
+  const float hL = (nL.a > 0.5) ? hC : nL.r;
+  const float hR = (nR.a > 0.5) ? hC : nR.r;
+  const float hD = (nD.a > 0.5) ? hC : nD.r;
+  const float hU = (nU.a > 0.5) ? hC : nU.r;
+
+  const float laplacian = (hL + hR + hD + hU - 4.0 * hC) / (CELL_CM * CELL_CM);
+  const float accel     = (WAVE_C * WAVE_C) * laplacian;
+
+  float vNext    = (vC + accel * push.dt) * exp(-0.78 * push.dt);
+  float hNext    = (hC + vNext * push.dt) * exp(-0.24 * push.dt);
+  float foamNext = foamC * exp(-0.52 * push.dt);
+
+  // Boulder / bank bow-wave pillows & downstream foam shedding in flowing rivers.
+  if(flowSpd > 35.0) {
+    const vec2 flowDir = flowVelCms / flowSpd;
+    vec2 solidVec = vec2(0.0);
+    if(nL.a > 0.5) solidVec += vec2(-1.0,  0.0);
+    if(nR.a > 0.5) solidVec += vec2( 1.0,  0.0);
+    if(nD.a > 0.5) solidVec += vec2( 0.0, -1.0);
+    if(nU.a > 0.5) solidVec += vec2( 0.0,  1.0);
+    const float sLen = length(solidVec);
+    if(sLen > 0.1) {
+      const vec2  toSolid = solidVec / sLen;
+      const float impact  = dot(toSolid, flowDir); // >0: upstream face (bow wave), <0: lee wake
+      const float flowK   = clamp((flowSpd - 35.0) / 220.0, 0.0, 1.0);
+      if(impact > 0.25) {
+        // Raised water pillow & frothy collar piling up on the upstream side of rocks.
+        hNext    += impact * flowK * 14.0 * push.dt;
+        foamNext  = max(foamNext, clamp(impact * flowK * 0.92, 0.0, 0.92));
+        }
+      else if(impact < -0.15) {
+        // Turbulent lee wake + foam ribbon shedding downstream behind boulders.
+        const float flutter = sin(push.timeSec * 9.5 + worldXZ.x * 0.06 + worldXZ.y * 0.06);
+        vNext   += flutter * (-impact) * flowK * 95.0 * push.dt;
+        foamNext = max(foamNext, clamp((-impact) * flowK * 0.65, 0.0, 0.70));
+        }
+      }
+    }
+
+  // Subtle standing chop excitation in steep rapids chutes.
+  if(rapids > 0.12 && flowSpd > 50.0) {
+    const float ph = dot(worldXZ, vec2(0.055, 0.071)) - push.timeSec * (5.5 + flowSpd * 0.015);
+    const float chop = sin(ph) * cos(ph * 0.63 + hash21(floor(worldXZ * 0.02)) * 6.2831);
+    vNext += chop * rapids * 65.0 * push.dt;
+    }
+
+  // Live Hero + nearby NPC wakes, stepping rings & foam trails.
+  const uint count = min(push.actorCount, 16u);
+  for(uint i = 0u; i < count; ++i) {
+    const ActorWake a = actors[i];
+    if(a.velSpdAct.w < 0.5)
+      continue;
+    const vec2  toPx  = worldXZ - a.posRadSplash.xy;
+    const float dist  = length(toPx);
+    const float rad   = max(a.posRadSplash.z, 22.0);
+    if(dist > rad * 2.2)
+      continue;
+
+    const vec2  relVel = a.velSpdAct.xy - flowVelCms;
+    const float relSpd = length(relVel);
+    const float normD  = dist / rad;
+    const float gauss  = exp(-normD * normD * 1.85);
+
+    // 1. Entry splash impulse when stepping or jumping into water.
+    if(a.posRadSplash.w > 0.05) {
+      const float ring = exp(-pow(normD - 0.85, 2.0) * 4.2);
+      vNext    -= ring * 260.0;
+      foamNext  = max(foamNext, gauss * 0.92);
+      }
+
+    // 2. Dipole Kelvin wake + stepping ripples for moving actors (or standing in fast current).
+    if(relSpd > 12.0) {
+      const vec2  dir    = relVel / relSpd;
+      const float speedK = clamp(relSpd / 240.0, 0.14, 1.45);
+      const float fwd    = dot(toPx / max(dist, 1.0), dir);
+      // Raised bow crest ahead + depression behind spawns vivid V-shaped Kelvin wake arms.
+      const float dipole = fwd * exp(-pow(normD - 0.62, 2.0) * 3.4);
+      // Periodic footstep / swimming stroke pulse.
+      const float stepPulse = sin(push.timeSec * (7.0 + speedK * 4.5) + float(i) * 2.3) * gauss;
+      vNext += (dipole * 265.0 + stepPulse * 115.0) * speedK * push.dt * 14.0;
+
+      // Trailing bubble wake slightly behind actor's motion vector (with airy turbulent modulation).
+      const float turb     = 0.55 + 0.45 * sin(worldXZ.x * 0.14 + worldXZ.y * 0.11 - push.timeSec * 9.0);
+      const float wakeMask = clamp(-fwd * 0.65 + 0.52, 0.0, 1.0) * gauss * turb;
+      foamNext = max(foamNext, clamp(wakeMask * speedK * 0.72, 0.0, 0.78));
+      }
+    }
+
+  // Absorbing sponge border (16 px = 2.0 m) eliminates artificial reflections from the clipmap edge.
+  const int   edgePx = min(min(px.x, GRID_SIZE - 1 - px.x), min(px.y, GRID_SIZE - 1 - px.y));
+  const float sponge = smoothstep(0.0, 16.0, float(edgePx));
+  const float damp   = mix(0.72, 1.0, sponge);
+  hNext    = clamp(hNext * damp,    -18.0,  18.0);
+  vNext    = clamp(vNext * damp,   -240.0, 240.0);
+  foamNext = clamp(foamNext * damp,   0.0,   1.0);
+
+  imageStore(nextSim, px, vec4(hNext, vNext, foamNext, 0.0));
+  }

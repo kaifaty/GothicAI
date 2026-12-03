@@ -240,6 +240,75 @@ void Renderer::setupWaterfallsSettings() {
          envFb>=0 ? " by OPENGOTHIC_WATERFALL_FLIPBOOK" : " by [INTERNAL] waterfallFlipbook");
   }
 
+void Renderer::setupRiverFlowSettings() {
+  settings.riverFlowEnabled = true;
+  const auto iniRiver = ::Settings::getS("INTERNAL", "riverFlow");
+  if(!iniRiver.empty())
+    RiverFlow::parseSwitch(iniRiver, settings.riverFlowEnabled);
+  const int envRiver = RiverFlow::envOverride();
+  if(envRiver>=0)
+    settings.riverFlowEnabled = envRiver!=0;
+  Log::i("render: river flow = ", settings.riverFlowEnabled ? "on" : "off",
+         envRiver>=0 ? " by OPENGOTHIC_RIVER_FLOW" : " by [INTERNAL] riverFlow");
+  }
+
+void Renderer::prepareRivers(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview, uint64_t tickCount) {
+  auto& rivers = wview.rivers();
+  if(!rivers.simActive() || shaders.riverSim.isEmpty()) {
+    riverRes.lastSimTick = tickCount;
+    return;
+    }
+
+  const auto& fp = rivers.flowParams();
+  const auto& sp = rivers.simParams();
+  const bool  forceReset = sp.pendingReset || riverRes.lastSimTick == 0u ||
+                           tickCount < riverRes.lastSimTick || (tickCount - riverRes.lastSimTick) > 2500u;
+  const float dtTotal    = forceReset ? RiverFlow::SimMaxSubstepSec
+                                      : std::clamp(float(tickCount - riverRes.lastSimTick) * 0.001f, 0.f, 0.024f);
+  riverRes.lastSimTick   = tickCount;
+
+  if(dtTotal <= 1e-5f && !forceReset && sp.pendingShiftX == 0 && sp.pendingShiftZ == 0)
+    return;
+
+  const uint32_t substeps = forceReset ? 1u
+                                       : std::clamp(uint32_t(std::ceil(dtTotal / RiverFlow::SimMaxSubstepSec)), 1u, 3u);
+  const float    dtSub    = forceReset ? RiverFlow::SimMaxSubstepSec : (dtTotal / float(substeps));
+  const float    timeSec  = float(tickCount % 3600000u) * 0.001f;
+  const auto     clampLin = Sampler::bilinear(ClampMode::ClampToEdge);
+
+  cmd.setDebugMarker("RiverSim");
+  cmd.setFramebuffer({});
+  for(uint32_t step = 0; step < substeps; ++step) {
+    RiverFlow::SimPush push;
+    push.dt            = dtSub;
+    push.timeSec       = timeSec + float(step) * dtSub;
+    push.simOriginX    = sp.originX;
+    push.simOriginZ    = sp.originZ;
+    push.shiftX        = (step == 0u) ? sp.pendingShiftX : 0;
+    push.shiftZ        = (step == 0u) ? sp.pendingShiftZ : 0;
+    push.flowOriginX   = fp.originX;
+    push.flowOriginZ   = fp.originZ;
+    push.flowInvExtent = fp.invExtent;
+    push.actorCount    = sp.actorCount;
+    push.reset         = (step == 0u && forceReset) ? 1u : 0u;
+    push.hasFlow       = rivers.flowActive() ? 1u : 0u;
+
+    cmd.setBinding(0, rivers.simReadImage(), clampLin);
+    cmd.setBinding(1, rivers.simWriteImage());
+    cmd.setBinding(2, rivers.flowActive() ? rivers.flowTexture() : Resources::fallbackBlack(), clampLin);
+    cmd.setBinding(3, rivers.actorBuffer());
+    cmd.setPushData(&push, sizeof(push));
+    cmd.setPipeline(shaders.riverSim);
+    cmd.dispatchThreads(RiverFlow::SimGridSize, RiverFlow::SimGridSize);
+
+    rivers.flipSimBuffer();
+    if(step == 0u)
+      rivers.consumeSimStepFlags();
+    }
+
+  wview.sceneGlobals().riverSimTex = &rivers.simReadImage();
+  }
+
 void Renderer::prepareWaterfalls(Tempest::Encoder<Tempest::CommandBuffer>& cmd, WorldView& wview, uint64_t tickCount) {
   auto& scene = wview.sceneGlobals();
   // One-shot GPU generation of tileable 1024x1024 curl-fluid & lacy spider-web foam maps (<1 ms, 0 bytes in git).

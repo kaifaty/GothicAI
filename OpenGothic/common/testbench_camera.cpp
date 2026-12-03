@@ -18,6 +18,7 @@
 #include "graphics/clusterlodrender.h"
 #include "graphics/drawcommands.h"
 #include "graphics/renderer.h"
+#include "graphics/riverflow.h"
 #include "graphics/mesh/footik.h"
 #include "graphics/mesh/skeleton.h"
 #include "world/chunkresidency.h"
@@ -1066,6 +1067,14 @@ bool cameraCommand(const CameraContext& ctx,const std::string& line,const std::v
       Renderer::benchWaterfalls = -1;
     else if(Waterfalls::parseSwitch(a[1], on))
       Renderer::benchWaterfalls = on ? 1 : 0;
+    }
+  else if(c=="river" && a.size()>1) {
+    // river off|on|default
+    bool on = true;
+    if(a[1]=="default")
+      Renderer::benchRiverFlow = -1;
+    else if(RiverFlow::parseSwitch(a[1], on))
+      Renderer::benchRiverFlow = on ? 1 : 0;
     }
   else if(c=="slowmo") {
     // slowmo <k>: the game runs k times slower than the video (1: normal); the game's sound is not recorded

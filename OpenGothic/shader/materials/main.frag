@@ -24,6 +24,9 @@
 #include "water/water_shore.glsl"
 #include "common/env_field.glsl"
 #endif
+#if defined(WATER) || (defined(GBUFFER) && defined(MATERIAL_MAPS))
+#include "water/river_flow.glsl"
+#endif
 #if defined(FORWARD) && (MESH_TYPE!=T_PFX)
 #include "water/waterfall.glsl"
 #endif
@@ -667,6 +670,9 @@ void mainGBuffer(vec4 t) {
 #if defined(LANDSCAPE_BLEND_PASS)
   applyLandscapeBlend(bucketId, shInp.pos, normal, dpdx, dpdy, uv, duvdx, duvdy, outDiffuse, outNormal, outOrm);
 #endif
+  if((scene.viewFlags2 & VF2_RIVER_FLOW)!=0u && (bucket[bucketId].extraFlags & BK2_STREAM_BED)!=0u) {
+    applyStreamBedFlow(shInp.pos, normal, outDiffuse.rgb, outNormal, outOrm);
+    }
   if((scene.viewFlags & VF_SPECULAR_AA)!=0u && outOrm.a>0.5 && (bucket[bucketId].flags & (BK_HAIR | BK_EYE))==0u) {
     // Normal-variance specular AA (specular_aa.glsl): suppresses highlight shimmer from rapid normal variation
     // across geometric edges and normal maps without blurring albedo. Hair uses outOrm.g for strand ID; eye
@@ -1136,7 +1142,7 @@ vec3 waterScatter(vec3 back, vec3 normal, float len) {
   }
 
 vec4 waterShading(vec4 t, const vec3 normal, float shadow, float minLength, float waveAmp,
-                  bool shoreOn, out float outReflMask) {
+                  bool shoreOn, float riverFlowMask, out float outReflMask) {
   outReflMask = 1.0;
   const bool underWater = (scene.underWater!=0);
 
@@ -1178,10 +1184,12 @@ vec4 waterShading(vec4 t, const vec3 normal, float shadow, float minLength, floa
     const float       camDist = length(shInp.pos - camPos.xyz);
     const ShoreResult sh      = evalWaterShore(shInp.pos, normal, ds.rayDepth, ds.vertDepth,
                                                camDist, minLength, waveAmp, shadow);
+    // In flowing rivers, suppress standing sea-surf shoreline foam so directional river currents & rapids foam take over.
+    const float shoreFoam     = sh.foamCover * (1.0 - riverFlowMask * 0.88);
     color += sh.shallowTint * (1.0 - f);
     color  = mix(ds.origBack, color, sh.softEdge);
-    color  = mix(color, sh.foamColor, sh.foamCover);
-    outReflMask = sh.softEdge * (1.0 - sh.foamCover * 0.92);
+    color  = mix(color, sh.foamColor, shoreFoam);
+    outReflMask = sh.softEdge * (1.0 - shoreFoam * 0.92);
     }
   return vec4(color,1);
   }
@@ -1206,6 +1214,7 @@ void mainWater(vec4 t) {
 
   const bool  shoreOn = ((scene.viewFlags2 & VF2_WATER_SHORE) != 0u) && (turbidity <= 0.0) && (scene.underWater == 0);
   const bool  wfOn    = ((scene.viewFlags2 & VF2_WATERFALLS)  != 0u) && (turbidity <= 0.0) && (scene.underWater == 0);
+  const bool  riverOn = ((scene.viewFlags2 & VF2_RIVER_FLOW)  != 0u) && (turbidity <= 0.0) && (scene.underWater == 0);
   const float shadow  = scene.underWater==0 ? sunShadow(shInp.pos, normalize(shInp.normal)) : 0.0;
   const float camDist = length(shInp.pos - scene.camPos);
 
@@ -1224,11 +1233,20 @@ void mainWater(vec4 t) {
     // Radiating turbulent plunge waves shatter mirror-still reflections near waterfall impact pools.
     evalWaterfallPlungeWaves(shInp.pos, camDist, minLength, wx.normal);
     }
+  RiverSample riverInfo;
+  if(riverOn) {
+    // LOD 1 directional river current ripples + LOD 0 2.5D wave/wake normals.
+    evalRiverSurfaceWaves(shInp.pos, shInp.normal, camDist, minLength, wx.normal, riverInfo);
+    }
 
   float reflMask = 1.0;
-  outColor = waterShading(t, wx.normal, shadow, minLength, waveAmp, shoreOn, reflMask);
+  const float riverFlowMask = riverOn ? smoothstep(0.22, 1.05, riverInfo.flowSpeed) : 0.0;
+  outColor = waterShading(t, wx.normal, shadow, minLength, waveAmp, shoreOn, riverFlowMask, reflMask);
   if(wfOn) {
     applyWaterfallPlungeFoam(shInp.pos, wx.normal, camDist, minLength, shadow, outColor.rgb, reflMask);
+    }
+  if(riverOn) {
+    applyRiverFoam(shInp.pos, wx.normal, camDist, minLength, shadow, riverInfo, outColor.rgb, reflMask);
     }
   const bool envIceOn = (scene.envField.w > 0.0) && (turbidity <= 0.0) && (scene.underWater == 0);
   if(envIceOn) {
@@ -1255,7 +1273,7 @@ void mainWater(vec4 t) {
     const vec3 spec = materialSpecular(n, view, scene.sunDir, vec3(WaterF0), turbidity>0.0 ? PotWaterRoughness : WaterRoughness);
     outColor.rgb += spec * scene.sunColor * max(dot(n, scene.sunDir), 0.0) * shadow * scene.exposure * reflMask;
     }
-  outDiffuse.rgb = (shoreOn || wfOn || envIceOn) ? vec3(reflMask, t.gb) : t.rgb;
+  outDiffuse.rgb = (shoreOn || wfOn || envIceOn || riverOn) ? vec3(reflMask, t.gb) : t.rgb;
   outDiffuse.a   = encodeHintBits();
   outNormal      = encodeNormal(wx.normal);
   }

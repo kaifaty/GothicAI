@@ -2,6 +2,7 @@
 #include "graphics/eyeshader.h"
 #include "graphics/foliageauto.h"
 #include "graphics/hearthfire.h"
+#include "graphics/riverflow.h"
 #include "graphics/skinsss.h"
 #include "graphics/windowauto.h"
 
@@ -59,6 +60,7 @@ Material::Material(const asset::Material& m, bool enableAlphaTest, bool requireA
     // NOTE: waterfall heuristics
     alpha = Solid;
     }
+  isStreamBed = isSolid() && m.group!=asset::MaterialGroup::WATER && RiverFlow::isStreamBed(m.name, m.texture);
 
   if(m.texture_anim_map_mode!=asset::AnimationMapping::NONE && tex!=nullptr) {
     auto texAniMapDir = m.texture_anim_map_dir;
@@ -189,6 +191,7 @@ bool Material::operator ==(const Material& other) const {
          parallax==other.parallax &&
          landscapeMeta==other.landscapeMeta &&
          waterfallKind==other.waterfallKind &&
+         isStreamBed==other.isStreamBed &&
          foliage==other.foliage &&
          twoSided==other.twoSided &&
          grass==other.grass &&

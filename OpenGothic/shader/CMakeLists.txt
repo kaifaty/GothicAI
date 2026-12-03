@@ -486,6 +486,7 @@ add_shader(waterfall_sim.comp        water/waterfall_sim.comp)
 add_shader(waterfall_sim_rt.comp     water/waterfall_sim.comp -DRAY_QUERY --target-env spirv1.4)
 add_shader(waterfall_particles.vert  water/waterfall_particles.vert)
 add_shader(waterfall_particles.frag  water/waterfall_particles.frag)
+add_shader(river_sim.comp            water/river_sim.comp)
 
 # Based on Scalable and Production Ready Sky and Atmosphere
 # https://sebh.github.io/publications/egsr2020.pdf

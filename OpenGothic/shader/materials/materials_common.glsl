@@ -58,6 +58,8 @@ const uint L_FogOcc     = 22; // the sun's bits along the ray of the volumetric 
 const uint L_WaterfallFluid = 28; // 1024x1024 GPU-generated curl-advected fluid filament & normal map
 const uint L_WaterfallFoam  = 29; // 1024x1024 GPU-generated lacy spider-web bubble foam & normal map
 const uint L_EnvField       = 26; // 128x128 RGBA8 ElementalField clipmap (WATER/FORWARD only; disjoint with GBUFFER-only L_GrassBorder)
+const uint L_RiverFlow      = 23; // 128x128 RGBA8 LOD1 river flow/rapids map (WATER only; disjoint with GBUFFER L_FringeMain)
+const uint L_RiverSim       = 24; // 256x256 RGBA16F LOD0 2.5D wave/wake sim (WATER only; disjoint with GBUFFER L_FringeNormal)
 const uint L_VsmPages   = L_Shadow0;
 const uint L_VsmLights  = L_Shadow1;
 
@@ -222,6 +224,11 @@ layout(binding = L_GDepth  )         uniform sampler2D gbufferDepth;
 layout(binding = L_WaterfallFluid)   uniform sampler2D waterfallFluidTex;
 layout(binding = L_WaterfallFoam)    uniform sampler2D waterfallFoamTex;
 layout(binding = L_EnvField)         uniform sampler2D envFieldMap;
+#endif
+
+#if defined(GL_FRAGMENT_SHADER) && defined(WATER) && !defined(DEPTH_ONLY)
+layout(binding = L_RiverFlow)        uniform sampler2D riverFlowMap;
+layout(binding = L_RiverSim)         uniform sampler2D riverSimMap;
 #endif
 
 #if defined(VIRTUAL_SHADOW)
