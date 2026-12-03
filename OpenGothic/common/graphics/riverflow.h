@@ -43,6 +43,8 @@ namespace RiverFlow {
 
   static constexpr float    MaxFlowSpeedMs     = 6.0f;   // encoded into RGBA8 RG with 128 == 0.0 m/s
   static constexpr uint32_t MaxActors          = 16u;
+  static constexpr uint32_t MaxPlunges         = 4u;
+  static constexpr uint32_t MaxSimSources      = MaxActors + MaxPlunges;
   static constexpr float    ActorQueryRadiusCm = 2400.f; // 24 m actor wake capture radius
   static constexpr float    EmptyWaterY        = -1.0e5f;
 
@@ -169,6 +171,10 @@ class RiverSystem final {
     // Update nearby moving actors (Hero + nearby NPCs); called from World::updateLandscape.
     void setActors(const RiverFlow::ActorInput* actors, size_t count);
 
+    // Update nearby active waterfall plunge pools (pos.xyz + radius, outDir.xz + topY + weight)
+    // so the 2.5D GPU wave solver simulates real radiating plunge waves & radial foam outflow.
+    void setPlunges(const Tempest::Vec4* plungePosRad, const Tempest::Vec4* plungeDirWeight);
+
     // Per-frame CPU update: rebuilds LOD 1 flow map on recenter/chunk change, updates LOD 0 window & actor SSBO.
     void update(const Tempest::Vec3& camPos, uint64_t tickCount, bool enabled);
 
@@ -230,10 +236,12 @@ class RiverSystem final {
     uint32_t             simCur       = 0;
     Tempest::StorageBuffer actorSsbo;
 
-    // Actor velocity tracking (game-agnostic: keyed by caller-provided uint64_t id)
-    std::vector<RiverFlow::ActorInput>           pendingActors;
-    std::unordered_map<uint64_t, PrevActor>      prevActors;
-    std::array<RiverFlow::ActorGpu, RiverFlow::MaxActors> gpuActors = {};
+    // Actor & waterfall plunge source tracking (game-agnostic: keyed by caller-provided uint64_t id)
+    std::vector<RiverFlow::ActorInput>                       pendingActors;
+    std::unordered_map<uint64_t, PrevActor>                  prevActors;
+    std::array<Tempest::Vec4, RiverFlow::MaxPlunges>         pendingPlungePos = {};
+    std::array<Tempest::Vec4, RiverFlow::MaxPlunges>         pendingPlungeDir = {};
+    std::array<RiverFlow::ActorGpu, RiverFlow::MaxSimSources> gpuActors       = {};
     uint64_t                                     actorFrame = 0;
     uint64_t                                     lastTick   = 0;
   };

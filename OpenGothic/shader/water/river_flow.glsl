@@ -135,17 +135,17 @@ void evalRiverSurfaceWaves(vec3 worldPos, vec3 geomNormal, float camDist, float 
     const vec2  flowDir  = outInfo.flowVelMs / max(outInfo.flowSpeed, 1e-4);
     const vec2  side     = vec2(-flowDir.y, flowDir.x);
 
-    // Two spatial scales of dual-phase advected silky current ripples (macro flow + crisp capillary streaks).
-    const vec4 fMacro = rfSampleDualFlow(waterfallFluidTex, worldPos.xz, flowDir, outInfo.flowSpeed, 1.0 / 185.0, timeSec);
-    const vec4 fFine  = rfSampleDualFlow(waterfallFluidTex, worldPos.xz, flowDir, outInfo.flowSpeed * 1.30, 1.0 / 78.0, timeSec * 1.15);
+    // Two spatial scales of dual-phase advected silky current ripples (macro flow swells + crisp capillary streaks).
+    const vec4 fMacro = rfSampleDualFlow(waterfallFluidTex, worldPos.xz, flowDir, outInfo.flowSpeed, 1.0 / 165.0, timeSec);
+    const vec4 fFine  = rfSampleDualFlow(waterfallFluidTex, worldPos.xz, flowDir, outInfo.flowSpeed * 1.35, 1.0 / 62.0, timeSec * 1.18);
 
-    const vec2 slopeMacro = (fMacro.gb * 2.0 - 1.0);
-    const vec2 slopeFine  = (fFine.gb  * 2.0 - 1.0);
+    const vec2 slopeMacro = (fMacro.ba * 2.0 - 1.0);
+    const vec2 slopeFine  = (fFine.ba  * 2.0 - 1.0);
     const float fineAtten = 1.0 - smoothstep(2.0, 14.0, minLength);
     const vec2  combSlope = slopeMacro * 0.65 + slopeFine * (0.45 * fineAtten);
 
-    // Controlled physical normal tilt (0.16..0.34) yields silky elongated sky/sun reflection ribbons instead of noisy blobs.
-    const float amp = mix(0.16, 0.34, clamp(outInfo.flowSpeed * 0.22 + outInfo.rapids * 0.45, 0.0, 1.0));
+    // Zero-mean tangent-space liquid normals yield crystal-clear refracted riverbeds + crisp streaming sky/sun glints.
+    const float amp = mix(0.18, 0.36, clamp(outInfo.flowSpeed * 0.24 + outInfo.rapids * 0.45, 0.0, 1.0));
     const vec2  worldTilt = (side * combSlope.x + flowDir * combSlope.y) * amp;
 
     // Preserve sloped riverbed tilt so steep mountain river chutes catch sky/sun properly.
@@ -158,10 +158,10 @@ void evalRiverSurfaceWaves(vec3 worldPos, vec3 geomNormal, float camDist, float 
     n = normalize(mix(n, riverN, flowMask * 0.94));
     }
 
-  // 2. LOD 0 real-time 2.5D wave height gradient (Kelvin wakes, stepping rings, rock reflections & bow waves).
+  // 2. LOD 0 real-time 2.5D wave height gradient (Kelvin wakes, stepping rings, plunge waves & bow waves).
   if(outInfo.simWeight > 0.001) {
-    // Vivid physical wave slopes so 1-4 cm wading wakes & Kelvin arms gleam cleanly on sun & RT reflections.
-    const vec2 simTilt = -outInfo.simGrad * 2.65;
+    // Vivid yet natural physical wave slopes so wading wakes, Kelvin arms & waterfall waves gleam cleanly without harsh banding.
+    const vec2 simTilt = -outInfo.simGrad * 2.15;
     n = normalize(vec3(n.x + simTilt.x, n.y, n.z + simTilt.y));
     }
 
@@ -182,35 +182,38 @@ void applyRiverFoam(vec3 worldPos, vec3 waveNormal, float camDist, float minLeng
   const float timeSec = float(scene.tickCount32 % 3600000u) * 0.001;
   const vec2  flowDir = (info.flowSpeed > 0.15) ? (info.flowVelMs / info.flowSpeed) : vec2(1.0, 0.0);
 
-  // Sample tileable lacy spider-web bubble texture advected along the current.
-  const vec4 foamLace  = rfSampleDualFlow(waterfallFoamTex,  worldPos.xz, flowDir, max(info.flowSpeed, 0.35), 1.0 / 175.0, timeSec);
-  const vec4 fluidStr  = rfSampleDualFlow(waterfallFluidTex, worldPos.xz, flowDir, max(info.flowSpeed, 0.35), 1.0 / 240.0, timeSec);
-  const float lace     = clamp(foamLace.r * 0.68 + fluidStr.r * 0.44, 0.0, 1.0);
+  // Sample tileable lacy spider-web bubble texture modulated by high-contrast froth plumes (fluidStr.g):
+  // guarantees 65-80% clear glossy reflective water with crisp aerated whitewater threads on fast rapids!
+  const vec4  foamLace  = rfSampleDualFlow(waterfallFoamTex,  worldPos.xz, flowDir, max(info.flowSpeed, 0.40), 1.0 / 128.0, timeSec);
+  const vec4  fluidStr  = rfSampleDualFlow(waterfallFluidTex, worldPos.xz, flowDir, max(info.flowSpeed, 0.40), 1.0 / 245.0, timeSec * 0.94);
+  const float streakMod = 0.22 + 0.90 * smoothstep(0.24, 0.74, fluidStr.g * 0.72 + fluidStr.r * 0.35);
+  const float lace      = clamp(foamLace.r * streakMod, 0.0, 1.0);
 
   float foam = 0.0;
 
-  // A. Slope-driven whitewater rapids, longitudinal current ribbons & fast-current bank collars.
+  // A. Slope-driven whitewater rapids, crisp longitudinal foam ribbons & fast-current bank collars.
   if(hasFlowFoam > 0.5) {
-    const float speedK   = smoothstep(0.45, 2.2, info.flowSpeed);
-    const float bankRub  = (1.0 - smoothstep(0.12, 0.72, info.openWater)) * smoothstep(0.65, 1.8, info.flowSpeed) * 0.68;
-    const float ribbons  = smoothstep(0.95, 2.5, info.flowSpeed) * smoothstep(0.56, 0.84, fluidStr.r) * 0.48;
-    const float rapidPow = clamp(info.rapids * 1.10 + bankRub, 0.0, 1.0) * speedK;
-    // Eroded cellular lacy foam: bright frothy ribs on crests, clear dark aquatic water between streaks.
-    const float crest    = smoothstep(0.24, 0.74, lace + rapidPow * 0.44 - 0.14);
-    foam = max(foam, clamp(rapidPow * crest * 0.94 + ribbons, 0.0, 0.94));
+    const float speedK   = smoothstep(0.50, 2.4, info.flowSpeed);
+    const float bankRub  = (1.0 - smoothstep(0.10, 0.62, info.openWater)) * smoothstep(0.75, 2.0, info.flowSpeed) * 0.55;
+    const float ribbons  = smoothstep(1.05, 2.5, info.flowSpeed) * smoothstep(0.50, 0.84, fluidStr.g) *
+                           smoothstep(0.32, 0.70, foamLace.r) * 0.48;
+    const float rapidPow = clamp(info.rapids * 0.95 + bankRub, 0.0, 1.0) * speedK;
+    // High-contrast eroded cellular lacy foam: bright frothy threads on crests, crystal-clear glossy water between streaks.
+    const float crest    = smoothstep(0.38, 0.78, lace + rapidPow * 0.16);
+    foam = max(foam, clamp(rapidPow * crest * 0.78 + ribbons, 0.0, 0.78));
     }
 
-  // B. LOD 0 2.5D dynamic wake & boulder bow-wave foam (advected by river_sim.comp).
+  // B. LOD 0 2.5D dynamic wake, plunge outflow & boulder bow-wave foam (advected by river_sim.comp).
   if(hasSimFoam > 0.5) {
-    // High-frequency lacy bubble breakup so swimmer & boulder wakes look frothy and airy rather than solid painted strokes.
-    const float laceFine = texture(waterfallFoamTex, worldPos.xz * (1.0 / 95.0) - flowDir * (timeSec * 0.12)).r;
+    // High-frequency lacy bubble breakup so swimmer, plunge & boulder wakes look frothy and airy.
+    const float laceFine = texture(waterfallFoamTex, worldPos.xz * (1.0 / 88.0) - flowDir * (timeSec * 0.15)).r;
     const float laceMid  = foamLace.r;
-    const float bubbles  = smoothstep(0.18, 0.72, laceFine * 0.65 + laceMid * 0.55 + info.simFoam * 0.25);
-    const float simF     = smoothstep(0.06, 0.85, info.simFoam) * bubbles * 0.82;
+    const float bubbles  = smoothstep(0.30, 0.78, laceFine * 0.68 + laceMid * 0.50 + info.simFoam * 0.18);
+    const float simF     = smoothstep(0.08, 0.86, info.simFoam) * bubbles * 0.76;
     foam = max(foam, simF);
     }
 
-  foam = clamp(foam * distFade, 0.0, 0.92);
+  foam = clamp(foam * distFade, 0.0, 0.86);
   if(foam <= 0.004)
     return;
 

@@ -656,6 +656,13 @@ void RiverSystem::setActors(const RiverFlow::ActorInput* actors, size_t count) {
   pendingActors.assign(actors, actors + n);
   }
 
+void RiverSystem::setPlunges(const Tempest::Vec4* plungePosRad, const Tempest::Vec4* plungeDirWeight) {
+  for(uint32_t i = 0; i < RiverFlow::MaxPlunges; ++i) {
+    pendingPlungePos[i] = (plungePosRad != nullptr)    ? plungePosRad[i]    : Tempest::Vec4{};
+    pendingPlungeDir[i] = (plungeDirWeight != nullptr) ? plungeDirWeight[i] : Tempest::Vec4{};
+    }
+  }
+
 float RiverSystem::sampleWaterY(float worldX, float worldZ) const {
   if(!curFlow.active || waterYGrid.size() != size_t(RiverFlow::FlowGridSize) * size_t(RiverFlow::FlowGridSize))
     return RiverFlow::EmptyWaterY;
@@ -904,6 +911,24 @@ void RiverSystem::update(const Tempest::Vec3& camPos, uint64_t tickCount, bool e
       else
         ++it;
       }
+    }
+
+  // 5. Append active waterfall plunge pools (active = 2.0) so river_sim.comp drives real 2.5D radiating
+  //    impact waves and radial outflow currents across plunge-pool lakes.
+  for(uint32_t i = 0; i < MaxPlunges && outCount < MaxSimSources; ++i) {
+    const auto& p = pendingPlungePos[i];
+    const auto& d = pendingPlungeDir[i];
+    if(p.w <= 1.f || d.w <= 0.01f)
+      continue;
+    auto& dst    = gpuActors[outCount++];
+    dst.posX     = p.x;
+    dst.posZ     = p.z;
+    dst.radiusCm = std::clamp(p.w, 90.f, 750.f);
+    dst.splash   = std::clamp((d.y - p.y) / 1200.f, 0.65f, 1.45f);
+    dst.velX     = d.x;
+    dst.velZ     = d.z;
+    dst.speedCms = std::clamp(d.w, 0.f, 1.f);
+    dst.active   = 2.f;
     }
 
   curSim.actorCount = outCount;

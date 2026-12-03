@@ -82,18 +82,42 @@ void main() {
 
   // Integer texel shift keeps waves world-locked with zero bilinear blur on still water.
   const ivec2 prevPx = px + ivec2(push.shiftX, push.shiftZ);
-  const float flowSpd = length(flowVelCms);
+
+  // Add physical radial outflow velocity from active waterfall plunge pools (active == 2.0)
+  // so plunging water mass physically advects radiating foam trails & waves across the lake.
+  const uint count = min(push.actorCount, 20u);
+  vec2 plungeFlowCms = vec2(0.0);
+  for(uint i = 0u; i < count; ++i) {
+    const ActorWake a = actors[i];
+    if(a.velSpdAct.w < 1.5)
+      continue;
+    const vec2  toPx  = worldXZ - a.posRadSplash.xy;
+    const float dist  = length(toPx);
+    const float rad   = max(a.posRadSplash.z, 90.0);
+    const float rNorm = dist / rad;
+    if(rNorm > 3.2)
+      continue;
+    const vec2  radDir  = (dist > 1.0) ? (toPx / dist) : vec2(1.0, 0.0);
+    const vec2  outDir  = normalize(mix(radDir, a.velSpdAct.xy, 0.36));
+    const float heightK = clamp(a.posRadSplash.w, 0.65, 1.45);
+    const float weight  = clamp(a.velSpdAct.z, 0.0, 1.0);
+    const float env     = smoothstep(0.08, 0.48, rNorm) * exp(-max(rNorm - 0.48, 0.0) * 0.92);
+    plungeFlowCms += outDir * (215.0 * heightK * weight * env);
+    }
+
+  const vec2  totalFlowCms = flowVelCms + plungeFlowCms;
+  const float flowSpd      = length(totalFlowCms);
 
   vec4 cur = fetchPrev(prevPx);
   float hC    = cur.r;
   float vC    = cur.g;
   float foamC = cur.b;
 
-  // Semi-Lagrangian upstream advection when river current is non-trivial.
+  // Semi-Lagrangian upstream advection when river current or waterfall plunge outflow is non-trivial.
   if(flowSpd > 8.0) {
     const vec2 pxF = vec2(prevPx) + 0.5;
     // Foam drifts at 100% of surface current velocity.
-    const vec2 advFoamUv = (pxF - flowVelCms * (push.dt / CELL_CM)) / float(GRID_SIZE);
+    const vec2 advFoamUv = (pxF - totalFlowCms * (push.dt / CELL_CM)) / float(GRID_SIZE);
     if(all(greaterThanEqual(advFoamUv, vec2(0.004))) && all(lessThanEqual(advFoamUv, vec2(0.996)))) {
       const vec4 fSample = textureLod(prevSim, advFoamUv, 0.0);
       foamC = (fSample.a < 0.5) ? fSample.b : foamC * 0.5;
@@ -101,8 +125,8 @@ void main() {
       foamC = 0.0;
       }
 
-    // Advect wave height/velocity partially (60%) to drift wakes downstream while preserving crisp ripples.
-    const vec2 advWaveUv = (pxF - flowVelCms * (0.60 * push.dt / CELL_CM)) / float(GRID_SIZE);
+    // Advect wave height/velocity partially (60%) to drift wakes & plunge waves downstream cleanly.
+    const vec2 advWaveUv = (pxF - totalFlowCms * (0.60 * push.dt / CELL_CM)) / float(GRID_SIZE);
     if(all(greaterThanEqual(advWaveUv, vec2(0.004))) && all(lessThanEqual(advWaveUv, vec2(0.996)))) {
       const vec4 wSample = textureLod(prevSim, advWaveUv, 0.0);
       if(wSample.a < 0.5) {
@@ -130,9 +154,9 @@ void main() {
   float hNext    = (hC + vNext * push.dt) * exp(-0.24 * push.dt);
   float foamNext = foamC * exp(-0.52 * push.dt);
 
-  // Boulder / bank bow-wave pillows & downstream foam shedding in flowing rivers.
+  // Boulder / bank / bridge-pier bow-wave pillows & downstream foam shedding in flowing rivers.
   if(flowSpd > 35.0) {
-    const vec2 flowDir = flowVelCms / flowSpd;
+    const vec2 flowDir = totalFlowCms / flowSpd;
     vec2 solidVec = vec2(0.0);
     if(nL.a > 0.5) solidVec += vec2(-1.0,  0.0);
     if(nR.a > 0.5) solidVec += vec2( 1.0,  0.0);
@@ -142,17 +166,17 @@ void main() {
     if(sLen > 0.1) {
       const vec2  toSolid = solidVec / sLen;
       const float impact  = dot(toSolid, flowDir); // >0: upstream face (bow wave), <0: lee wake
-      const float flowK   = clamp((flowSpd - 35.0) / 220.0, 0.0, 1.0);
+      const float flowK   = clamp((flowSpd - 35.0) / 200.0, 0.0, 1.0);
       if(impact > 0.25) {
-        // Raised water pillow & frothy collar piling up on the upstream side of rocks.
-        hNext    += impact * flowK * 14.0 * push.dt;
-        foamNext  = max(foamNext, clamp(impact * flowK * 0.92, 0.0, 0.92));
+        // Raised water pillow & frothy collar piling up on the upstream side of rocks & bridge piers.
+        hNext    += impact * flowK * 22.0 * push.dt;
+        foamNext  = max(foamNext, clamp(impact * flowK * 0.86, 0.0, 0.86));
         }
       else if(impact < -0.15) {
-        // Turbulent lee wake + foam ribbon shedding downstream behind boulders.
-        const float flutter = sin(push.timeSec * 9.5 + worldXZ.x * 0.06 + worldXZ.y * 0.06);
-        vNext   += flutter * (-impact) * flowK * 95.0 * push.dt;
-        foamNext = max(foamNext, clamp((-impact) * flowK * 0.65, 0.0, 0.70));
+        // Turbulent lee wake + foam ribbon shedding downstream behind boulders & piers.
+        const float flutter = sin(push.timeSec * 10.5 + worldXZ.x * 0.06 + worldXZ.y * 0.06);
+        vNext   += flutter * (-impact) * flowK * 145.0 * push.dt;
+        foamNext = max(foamNext, clamp((-impact) * flowK * 0.62, 0.0, 0.66));
         }
       }
     }
@@ -161,22 +185,49 @@ void main() {
   if(rapids > 0.12 && flowSpd > 50.0) {
     const float ph = dot(worldXZ, vec2(0.055, 0.071)) - push.timeSec * (5.5 + flowSpd * 0.015);
     const float chop = sin(ph) * cos(ph * 0.63 + hash21(floor(worldXZ * 0.02)) * 6.2831);
-    vNext += chop * rapids * 65.0 * push.dt;
+    vNext += chop * rapids * 85.0 * push.dt;
     }
 
-  // Live Hero + nearby NPC wakes, stepping rings & foam trails.
-  const uint count = min(push.actorCount, 16u);
+  // Live Hero + nearby NPC wakes (active == 1.0) AND waterfall plunge-pool mass impacts (active == 2.0).
   for(uint i = 0u; i < count; ++i) {
     const ActorWake a = actors[i];
     if(a.velSpdAct.w < 0.5)
       continue;
     const vec2  toPx  = worldXZ - a.posRadSplash.xy;
     const float dist  = length(toPx);
+
+    // Waterfall plunge impact: continuously injects chaotic multi-directional gravity waves & advected foam clots.
+    if(a.velSpdAct.w > 1.5) {
+      const float rad   = max(a.posRadSplash.z, 90.0);
+      const float rNorm = dist / rad;
+      if(rNorm > 1.30)
+        continue;
+      const float heightK = clamp(a.posRadSplash.w, 0.65, 1.45);
+      const float weight  = clamp(a.velSpdAct.z, 0.0, 1.0);
+      const float ang     = atan(toPx.y, toPx.x);
+      // Incommensurate multi-angle wave packets + cell jitter eliminate concentric "washboard" banding.
+      const float impactEnv = exp(-pow(rNorm - 0.48, 2.0) * 4.4) + 0.50 * exp(-rNorm * rNorm * 3.4);
+      const float jitter    = hash21(floor(worldXZ * 0.025) + floor(push.timeSec * 3.0)) * 6.2831;
+      const float p1 = dot(toPx, vec2(0.043,  0.031)) - push.timeSec * 7.4 + jitter * 0.35;
+      const float p2 = dot(toPx, vec2(-0.037, 0.052)) - push.timeSec * 9.8 - ang * 2.0;
+      const float p3 = dot(toPx, vec2(0.028, -0.049)) - push.timeSec * 6.1 + ang * 3.0;
+      const float boil = sin(p1) * 0.38 + cos(p2) * 0.36 + sin(p3) * 0.34
+                       + sin(push.timeSec * 7.8 - rNorm * 4.2 + ang * 4.0) * 0.24;
+      vNext += boil * impactEnv * heightK * weight * 380.0 * push.dt;
+      // Inject frothy broken bubble clots tightly inside the impact ring; plungeFlowCms stretches them outward.
+      const float clot = smoothstep(0.25, 0.85,
+                         0.5 + 0.32 * sin(worldXZ.x * 0.088 + worldXZ.y * 0.073 - push.timeSec * 6.8)
+                             + 0.28 * cos(worldXZ.x * 0.131 - worldXZ.y * 0.094 + push.timeSec * 9.1));
+      const float ringFoam = exp(-pow(rNorm - 0.42, 2.0) * 5.8) * clot * heightK * weight * 0.60;
+      foamNext = max(foamNext, clamp(ringFoam, 0.0, 0.62));
+      continue;
+      }
+
     const float rad   = max(a.posRadSplash.z, 22.0);
     if(dist > rad * 2.2)
       continue;
 
-    const vec2  relVel = a.velSpdAct.xy - flowVelCms;
+    const vec2  relVel = a.velSpdAct.xy - totalFlowCms;
     const float relSpd = length(relVel);
     const float normD  = dist / rad;
     const float gauss  = exp(-normD * normD * 1.85);

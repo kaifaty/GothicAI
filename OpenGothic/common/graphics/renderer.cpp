@@ -1204,6 +1204,8 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
 
     const bool allowRiver = RiverFlow::resolveEnabled(settings.riverFlowEnabled, benchRiverFlow) &&
                             !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr;
+    wview.rivers().setPlunges(allowWf ? wview.waterfalls().plungeZones().data() : nullptr,
+                              allowWf ? wview.waterfalls().plungeDirs().data()  : nullptr);
     wview.rivers().update(camera.listenerPosition().pos, tickCount, allowRiver);
     const auto& rfp = wview.rivers().flowParams();
     const auto& rsp = wview.rivers().simParams();

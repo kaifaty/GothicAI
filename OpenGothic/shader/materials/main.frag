@@ -1184,8 +1184,8 @@ vec4 waterShading(vec4 t, const vec3 normal, float shadow, float minLength, floa
     const float       camDist = length(shInp.pos - camPos.xyz);
     const ShoreResult sh      = evalWaterShore(shInp.pos, normal, ds.rayDepth, ds.vertDepth,
                                                camDist, minLength, waveAmp, shadow);
-    // In flowing rivers, suppress standing sea-surf shoreline foam so directional river currents & rapids foam take over.
-    const float shoreFoam     = sh.foamCover * (1.0 - riverFlowMask * 0.88);
+    // Suppress standing sea-surf blobs on narrow shallow creeks while keeping natural bank/pier foam on wide rivers.
+    const float shoreFoam     = sh.foamCover * (1.0 - riverFlowMask);
     color += sh.shallowTint * (1.0 - f);
     color  = mix(ds.origBack, color, sh.softEdge);
     color  = mix(color, sh.foamColor, shoreFoam);
@@ -1240,7 +1240,9 @@ void mainWater(vec4 t) {
     }
 
   float reflMask = 1.0;
-  const float riverFlowMask = riverOn ? smoothstep(0.22, 1.05, riverInfo.flowSpeed) : 0.0;
+  const float riverFlowMask = riverOn
+      ? smoothstep(0.22, 1.05, riverInfo.flowSpeed) * mix(0.86, 0.42, smoothstep(0.32, 0.80, riverInfo.openWater))
+      : 0.0;
   outColor = waterShading(t, wx.normal, shadow, minLength, waveAmp, shoreOn, riverFlowMask, reflMask);
   if(wfOn) {
     applyWaterfallPlungeFoam(shInp.pos, wx.normal, camDist, minLength, shadow, outColor.rgb, reflMask);
