@@ -85,7 +85,10 @@ VPipeline::VPipeline(VDevice& device, Topology tp, const RenderState& st, const 
       wgSize = mesh->comp.wgSize;
       }
 
-    pipelineLayout = device.props.hasDescriptorHeap ? VK_NULL_HANDLE : device.psoLayouts.findLayout(pb, layout);
+    if(!device.props.hasDescriptorHeap) {
+      descSetLayout  = device.setLayouts.findLayout(layout);
+      pipelineLayout = device.psoLayouts.findLayout(pb, descSetLayout);
+      }
     }
   catch(...) {
     cleanup();
@@ -417,7 +420,10 @@ VCompPipeline::VCompPipeline(VDevice& device, const VShader& comp)
   VkPipelineCreateFlags2CreateInfo createFlags2{VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO};
   createFlags2.flags = VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT;
 
-  pipelineLayout = device.props.hasDescriptorHeap ? VK_NULL_HANDLE : device.psoLayouts.findLayout(pb, layout);
+  if(!device.props.hasDescriptorHeap) {
+    descSetLayout  = device.setLayouts.findLayout(layout);
+    pipelineLayout = device.psoLayouts.findLayout(pb, descSetLayout);
+    }
   shader         = Detail::DSharedPtr<const VShader*>{&comp};
 
   VkDevice dev = device.device.impl;

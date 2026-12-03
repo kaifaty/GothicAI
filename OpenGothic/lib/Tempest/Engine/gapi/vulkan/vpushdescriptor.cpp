@@ -6,6 +6,8 @@
 #include "gapi/vulkan/vdescriptorarray.h"
 #include "gapi/vulkan/vdevice.h"
 
+#include <bit>
+
 using namespace Tempest;
 using namespace Tempest::Detail;
 
@@ -175,16 +177,17 @@ void VPushDescriptor::bindHeap(VkCommandBuffer cmd, const DSharedPtr<VDescriptor
     }
   }
 
-VkDescriptorSet VPushDescriptor::push(const PushBlock& pb, const LayoutDesc& lay, const Bindings& binding) {
-  auto set = allocSet(lay);
+VkDescriptorSet VPushDescriptor::push(VkDescriptorSetLayout dLay, const LayoutDesc& lay, const Bindings& binding) {
+  auto set = dLay!=VK_NULL_HANDLE ? allocSet(dLay) : allocSet(lay);
 
   WriteInfo              winfo[MaxBindings] = {};
   VkWriteDescriptorSet   wr   [MaxBindings] = {};
   uint32_t               cntWr = 0;
 
-  for(size_t i=0; i<MaxBindings; ++i) {
-    auto  cls = lay.bindings[i];
-    auto& wx  = wr[cntWr];
+  for(uint32_t mask=lay.active; mask!=0; mask &= mask-1) {
+    const size_t i   = std::countr_zero(mask);
+    auto         cls = lay.bindings[i];
+    auto&        wx  = wr[cntWr];
     VPushDescriptor::write(dev, wx, winfo[cntWr], uint32_t(i), cls,
                            binding.data[i], binding.offset[i], binding.map[i], binding.smp[i]);
     wx.dstSet = set;
@@ -192,8 +195,13 @@ VkDescriptorSet VPushDescriptor::push(const PushBlock& pb, const LayoutDesc& lay
       ++cntWr;
     }
 
-  vkUpdateDescriptorSets(dev.device.impl, cntWr, wr, 0, nullptr);
+  if(cntWr>0)
+    vkUpdateDescriptorSets(dev.device.impl, cntWr, wr, 0, nullptr);
   return set;
+  }
+
+VkDescriptorSet VPushDescriptor::push(const PushBlock&, const LayoutDesc& lay, const Bindings& binding) {
+  return push(VK_NULL_HANDLE, lay, binding);
   }
 
 void VPushDescriptor::write(VDevice& dev, VkWriteDescriptorSet& wx, WriteInfo& infoW, uint32_t dstBinding,

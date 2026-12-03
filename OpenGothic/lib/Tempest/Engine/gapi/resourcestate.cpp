@@ -202,6 +202,8 @@ ResourceState::ImgState& ResourceState::findImg(AbstractGraphicsApi::Texture* im
   }
 
 void ResourceState::flush(AbstractGraphicsApi::CommandBuffer& cmd) {
+  if(imgState.empty() && uavDstBarrier==SyncStage::None)
+    return;
   AbstractGraphicsApi::BarrierDesc barrier[MaxBarriers];
   uint8_t                          barrierCnt = 0;
 
