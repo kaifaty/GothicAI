@@ -13,7 +13,11 @@ float MeleeStamina::attackCost(int strengthRequirement, int talent, bool fists) 
   }
 
 void MeleeStamina::reset(State& state, float maximum, uint64_t now) {
-  state = State{maximum,now,now,false,true};
+  state.current     = maximum;
+  state.lastSpend   = now;
+  state.lastUpdate  = now;
+  state.exhausted   = false;
+  state.initialized = true;
   }
 
 void MeleeStamina::recover(State& state, float maximum, uint64_t now, bool parade, float rateScale) {

@@ -616,6 +616,7 @@ CollisionWorld::CharacterMoveResult CollisionWorld::VirtualCharacter::move(
   auto inheritedGroundVelocity = character.GetGroundVelocity();
   bool inferredGroundVelocity = false;
   bool climbedStep = false;
+  bool attemptedStairs = false;
   CharacterMoveResult result;
   if(seconds>0.f) {
     bool onGround = character.GetGroundState()==JPH::CharacterBase::EGroundState::OnGround;
@@ -806,6 +807,8 @@ CollisionWorld::CharacterMoveResult CollisionWorld::VirtualCharacter::move(
         const float stairUp = extendedSteepFace ?
                                 std::max(0.f,std::min(step,.12f)-std::max(0.f,achieved.Dot(up))) : step;
         JPH::CharacterVirtual::WalkStairsDiagnostics stairProbe;
+        if(stairUp>0.f)
+          attemptedStairs = true;
         const bool stepped = stairUp>0.f && character.WalkStairs(seconds,up*stairUp,forwardStep,direction*settings.mWalkStairsStepForwardTest,
                                                 settings.mWalkStairsStepDownExtra,broadFilter,layerFilter,bodyFilter,shapeFilter,world.allocator,
                                                 diagnostic!=nullptr ? &stairProbe : nullptr);
@@ -857,7 +860,8 @@ CollisionWorld::CharacterMoveResult CollisionWorld::VirtualCharacter::move(
       state.ground = JPH::BodyID();
     }
   state.setGroundDynamic(dynamicSupport);
-  recordCharacterObstacle(result,character,world.system,displacement);
+  if(seconds<=0.f || attemptedStairs)
+    recordCharacterObstacle(result,character,world.system,displacement);
   result.position = toCentimeters(JPH::Vec3(character.GetPosition()));
   // Jolt keeps its requested velocity after moving. Resolve the carried
   // velocity against actual contacts so downhill acceleration survives, while
@@ -879,7 +883,7 @@ CollisionWorld::CharacterMoveResult CollisionWorld::VirtualCharacter::move(
   result.groundNormal = Tempest::Vec3(normal.GetX(),normal.GetY(),normal.GetZ());
   result.grounded = character.GetGroundState()==JPH::CharacterBase::EGroundState::OnGround;
   result.steep = character.GetGroundState()==JPH::CharacterBase::EGroundState::OnSteepGround;
-  if(!climbedStep) {
+  if(!climbedStep && (displacement.x!=0.f || displacement.z!=0.f)) {
     const auto horizontal = toMeters(Tempest::Vec3(displacement.x,0,displacement.z));
     float strongest = -.01f*horizontal.Length();
     for(const auto& contact:character.GetActiveContacts()) {

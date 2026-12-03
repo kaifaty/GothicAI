@@ -1462,6 +1462,7 @@ void WorldObjects::catchUpAnimation() {
   latePoses.resize(write);
   if(latePoses.empty())
     return;
+  latePosesDirty = true;
   std::atomic<uint64_t> caught{0};
   AnimationLod::beginPass();
   inAnimPass = true;

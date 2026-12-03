@@ -19,6 +19,49 @@ void WorldObjects::invalidateNpcOrder() {
   npcSortDirty = true;
   idleCadenceInvalid = true;
   npcBodyCandidatesDirty = true;
+  latePosesDirty = true;
+  }
+
+void WorldObjects::noteNpcTierChange(Npc& npc) {
+  if(!npc.inNpcTierChanges) {
+    npc.inNpcTierChanges = true;
+    npcTierChanges.push_back(&npc);
+    }
+  }
+
+void WorldObjects::noteNpcPolicyChange(Npc& npc) {
+  if(!npc.inNpcPolicyChanges) {
+    npc.inNpcPolicyChanges = true;
+    npcPolicyChanges.push_back(&npc);
+    }
+  }
+
+void WorldObjects::clearNpcTierChanges() {
+  for(auto* npc:npcTierChanges)
+    npc->inNpcTierChanges = false;
+  npcTierChanges.clear();
+  }
+
+void WorldObjects::clearNpcPolicyChanges() {
+  for(auto* npc:npcPolicyChanges)
+    npc->inNpcPolicyChanges = false;
+  npcPolicyChanges.clear();
+  }
+
+void WorldObjects::syncDeferredCell(NpcCell& cell) {
+  if(cell.deferred!=0) {
+    if(cell.deferredListIdx==size_t(-1)) {
+      cell.deferredListIdx = deferredNpcCells.size();
+      deferredNpcCells.push_back(&cell);
+      }
+    } else if(cell.deferredListIdx!=size_t(-1)) {
+    const size_t idx = cell.deferredListIdx;
+    auto* moved = deferredNpcCells.back();
+    deferredNpcCells[idx] = moved;
+    moved->deferredListIdx = idx;
+    deferredNpcCells.pop_back();
+    cell.deferredListIdx = size_t(-1);
+    }
   }
 
 void WorldObjects::noteNpcCellChange(Npc& npc) {
@@ -51,7 +94,7 @@ void WorldObjects::updateNpcCell(Npc& npc) {
   const bool bodyCandidate = !npc.farOpponent && (npc.hasCampfireActivity() || npc.bodySuspended() ||
       (AnimationLod::config().enabled && NpcSimTiers::mode()==NpcSimTiers::Mode::Auto && npc.hasRestingBodyActivity()));
   if(!hasPrevious || prevKey!=key || npc.npcCellTierOverride!=override)
-    npcTierChanges.insert(&npc);
+    noteNpcTierChange(npc);
   if(hasPrevious && (npc.npcCellPosition!=position || npc.npcCellPolicy!=policy)) {
     const auto step=position-npc.npcCellPosition;
     // Ordinary movement cannot make an already far NPC near. Explicit policy
@@ -59,7 +102,7 @@ void WorldObjects::updateNpcCell(Npc& npc) {
     const bool farMove = npc.npcCellPolicy==NpcProcessPolicy::AiFar2 && policy==npc.npcCellPolicy &&
                          step.quadLength()<300.f*300.f && !npc.isPlayer();
     if(!farMove)
-      npcPolicyChanges.insert(&npc);
+      noteNpcPolicyChange(npc);
     }
   if(combat!=npc.inNpcCombat) {
     if(combat)
@@ -100,6 +143,7 @@ void WorldObjects::updateNpcCell(Npc& npc) {
     else
       societyPoseDebts.erase(&npc);
     npc.inSocietyPoseDebts = wantDebt;
+    latePosesDirty = true;
     }
 
   if(hasPrevious) {
@@ -108,7 +152,9 @@ void WorldObjects::updateNpcCell(Npc& npc) {
       if(prevDeferred!=deferred || (deferred && (prevLo!=lo || prevHi!=hi))) {
         prevCell->deferred -= size_t(prevDeferred);
         prevCell->deferred += size_t(deferred);
+        syncDeferredCell(*prevCell);
         prevCell->dirtyBounds = true;
+        latePosesDirty = true;
         }
       npc.npcCellPosition = position;
       npc.npcCellTierOverride = override;
@@ -117,7 +163,10 @@ void WorldObjects::updateNpcCell(Npc& npc) {
       }
     std::erase(prevCell->actors,&npc);
     prevCell->deferred -= size_t(prevDeferred);
+    syncDeferredCell(*prevCell);
     prevCell->dirtyBounds = true;
+    if(prevDeferred || deferred)
+      latePosesDirty = true;
     if(prevCell->actors.empty())
       npcCells.erase(prevKey);
     }
@@ -125,7 +174,10 @@ void WorldObjects::updateNpcCell(Npc& npc) {
   auto& cell = npcCells[key];
   cell.actors.push_back(&npc);
   cell.deferred += size_t(deferred);
+  syncDeferredCell(cell);
   cell.dirtyBounds = true;
+  if(deferred)
+    latePosesDirty = true;
   npc.npcCellKeyX = key.first;
   npc.npcCellKeyZ = key.second;
   npc.npcCellPosition = position;
@@ -139,6 +191,8 @@ void WorldObjects::refreshNpcCells() {
   if(npcCellsDirty) {
     npcCellChanges.clear();
     npcCells.clear();
+    deferredNpcCells.clear();
+    cachedLatePoses.clear();
     societyPoseDebts.clear();
     npcTierChanges.clear();
     npcPolicyChanges.clear();
@@ -147,12 +201,15 @@ void WorldObjects::refreshNpcCells() {
     npcBodyCandidatesDirty = true;
     npcTiersRebuild = true;
     npcPoliciesRebuild = true;
+    latePosesDirty = true;
     for(auto& npc:npcArr) {
       npc->inNpcCellMembers = false;
       npc->cellDeferred = false;
       npc->inSocietyPoseDebts = false;
       npc->inNpcCombat = false;
       npc->inNpcBodyCandidates = false;
+      npc->inNpcTierChanges = false;
+      npc->inNpcPolicyChanges = false;
       npc->npcCellPtr = nullptr;
       npc->npcPassCellChange = false;
       npc->npcCellChangePending.store(false,std::memory_order_relaxed);
@@ -170,12 +227,19 @@ void WorldObjects::refreshNpcCells() {
 void WorldObjects::collectLatePoses(const AnimationLod::View& view, bool persistent) {
   refreshSocietyDispatch();
   refreshNpcCells();
-  if(!latePoseView || !latePoseView->sameView(view)) {
+  const bool viewChanged = !latePoseView || !latePoseView->sameView(view);
+  if(viewChanged) {
     latePoseView = view;
     ++latePoseViewRevision;
+    latePosesDirty = true;
+    }
+  if(!latePosesDirty && cachedLatePosesPersistent==persistent) {
+    latePoses = cachedLatePoses;
+    return;
     }
   latePoses.clear();
-  for(auto& [key,cell]:npcCells) {
+  for(auto* cellPtr:deferredNpcCells) {
+    auto& cell = *cellPtr;
     if(cell.deferred==0)
       continue;
     if(cell.dirtyBounds) {
@@ -211,9 +275,20 @@ void WorldObjects::collectLatePoses(const AnimationLod::View& view, bool persist
   std::sort(latePoses.begin(),latePoses.end(),[](const Npc* a,const Npc* b) {
     return a->societyDispatchIndex<b->societyDispatchIndex;
     });
+  cachedLatePoses = latePoses;
+  cachedLatePosesPersistent = persistent;
+  latePosesDirty = false;
   }
 
 void WorldObjects::orderNpcCandidates(const std::unordered_set<Npc*>& candidates) {
+  refreshSocietyDispatch();
+  npcSpatialOrder.assign(candidates.begin(),candidates.end());
+  std::sort(npcSpatialOrder.begin(),npcSpatialOrder.end(),[](const Npc* a,const Npc* b) {
+    return a->societyDispatchIndex<b->societyDispatchIndex;
+    });
+  }
+
+void WorldObjects::orderNpcCandidates(const std::vector<Npc*>& candidates) {
   refreshSocietyDispatch();
   npcSpatialOrder.assign(candidates.begin(),candidates.end());
   std::sort(npcSpatialOrder.begin(),npcSpatialOrder.end(),[](const Npc* a,const Npc* b) {
@@ -260,7 +335,8 @@ void WorldObjects::updateSimTiers(bool beforeTick) {
     for(auto& [key,cell]:npcCells) {
       const auto next = cellTiers(key);
       if(cell.tiers!=next && !all)
-        npcTierChanges.insert(cell.actors.begin(),cell.actors.end());
+        for(auto* npc:cell.actors)
+          noteNpcTierChange(*npc);
       cell.tiers = next;
       }
     }
@@ -275,11 +351,13 @@ void WorldObjects::updateSimTiers(bool beforeTick) {
       npcSpatialOrder.push_back(npc.get());
     } else {
     if(beforeTick)
-      npcTierChanges.insert(npcCombat.begin(),npcCombat.end());
-    npcTierChanges.insert(npcBodyCandidates.begin(),npcBodyCandidates.end());
+      for(auto* npc:npcCombat)
+        noteNpcTierChange(*npc);
+    for(auto* npc:npcBodyCandidates)
+      noteNpcTierChange(*npc);
     orderNpcCandidates(npcTierChanges);
     }
-  npcTierChanges.clear();
+  clearNpcTierChanges();
   npcTiersRebuild = false;
 
   size_t full = recount ? 0 : simTiers.full;
@@ -376,22 +454,27 @@ void WorldObjects::updateNpcPolicies(const Npc* player, const Tempest::Vec3& pos
     if(npcPolicyPosition && *npcPolicyPosition!=position) {
       // Revisit the old and new rings so a teleport also demotes actors left
       // behind. Cells are only a broad phase; the policy still uses 3D distance.
-      const auto collect = [&](const Tempest::Vec3& center) {
-        const auto lo = ChunkId::fromPosition(center.x-6000.f,center.z-6000.f);
-        const auto hi = ChunkId::fromPosition(center.x+6000.f,center.z+6000.f);
+      const auto collectBox = [&](ChunkId lo, ChunkId hi) {
         for(int32_t x=lo.x; x<=hi.x; ++x)
           for(int32_t z=lo.z; z<=hi.z; ++z) {
             const auto cell = npcCells.find({x,z});
             if(cell!=npcCells.end())
-              npcPolicyChanges.insert(cell->second.actors.begin(),cell->second.actors.end());
+              for(auto* npc:cell->second.actors)
+                noteNpcPolicyChange(*npc);
             }
         };
-      collect(*npcPolicyPosition);
-      collect(position);
+      const auto& prevPos = *npcPolicyPosition;
+      const auto loOld = ChunkId::fromPosition(prevPos.x-6000.f,prevPos.z-6000.f);
+      const auto hiOld = ChunkId::fromPosition(prevPos.x+6000.f,prevPos.z+6000.f);
+      const auto loNew = ChunkId::fromPosition(position.x-6000.f,position.z-6000.f);
+      const auto hiNew = ChunkId::fromPosition(position.x+6000.f,position.z+6000.f);
+      collectBox(loNew,hiNew);
+      if(loOld.x!=loNew.x || loOld.z!=loNew.z || hiOld.x!=hiNew.x || hiOld.z!=hiNew.z)
+        collectBox(loOld,hiOld);
       }
-    orderNpcCandidates(npcPolicyChanges);
+    npcSpatialOrder.assign(npcPolicyChanges.begin(),npcPolicyChanges.end());
     }
-  npcPolicyChanges.clear();
+  clearNpcPolicyChanges();
   npcPoliciesRebuild = false;
   npcPolicyHero = player;
   npcPolicyPosition = position;

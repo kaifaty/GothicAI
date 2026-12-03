@@ -1000,6 +1000,10 @@ class GameScript final : public GameRules {
     float                                                       rangedChanceMin = 1500;
     float                                                       rangedChanceMax = 4500;
     mutable std::unordered_map<std::string,uint32_t>            msgTimings;
+    std::string                                                 mobSitSchemes;
+    std::string                                                 mobLieSchemes;
+    std::string                                                 mobClimbSchemes;
+    std::string                                                 mobNotInterruptableSchemes;
     size_t                                                      gilTblSize=0;
     size_t                                                      gilCount=0;
     std::vector<int32_t>                                        gilAttitudes;

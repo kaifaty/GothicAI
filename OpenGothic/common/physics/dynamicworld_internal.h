@@ -237,6 +237,7 @@ struct DynamicWorld::NpcBody {
 
   JPH::ShapeRefC shape;
   std::unique_ptr<CollisionWorld::VirtualCharacter> virtualCharacter;
+  CollisionWorld::FloorHitCache floorHitCache;
   bool virtualDiagnosticsEnabled = false;
   std::unique_ptr<CharacterVirtualDiagnostics::NpcMove> virtualDiagnosticMove;
   void*         userPointer = nullptr;

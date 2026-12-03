@@ -291,7 +291,10 @@ void DynamicWorld::NpcItem::resetVirtual() {
   }
 
 bool DynamicWorld::NpcItem::hasFloorBelow(const Tempest::Vec3& feet) const {
-  return obj!=nullptr && owner->landRay(feet+Tempest::Vec3(0,obj->groundOffset()+1.f,0)).hasCol;
+  if(obj==nullptr)
+    return false;
+  const auto from = feet + Tempest::Vec3(0,obj->groundOffset()+1.f,0);
+  return owner->world->hasFloorBelowCached(from,DynamicWorld::worldHeight,landscapeMask,obj->floorHitCache);
   }
 
 void DynamicWorld::NpcItem::setVirtualDiagnosticsEnabled(bool enabled) {

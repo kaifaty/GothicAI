@@ -204,5 +204,6 @@ class Interactive : public Vob, public AnimationSound, public AnimationInteracti
     std::vector<Pos>    attPos;
     ObjVisual           visual;
     modkit::EntityId    entId{};
+    mutable std::atomic<uint32_t> cachedStateMask{uint32_t(-1)};
   friend class WorldObjects;
   };

@@ -119,6 +119,7 @@ class Settings final {
   private:
     Options opts;
     PhysicsFlags physicsFlagsCache;
+    bool physicsFlagsDirty = true;
     std::unique_ptr<IniFile> defaults;
     std::unique_ptr<IniFile> baseIniFile;
     std::unique_ptr<IniFile> iniFile;

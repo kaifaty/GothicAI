@@ -44,9 +44,22 @@ void WorldObjects::prefetchNpcMovement(uint64_t dt, uint64_t previous, const Npc
       return 256;
     return std::max<size_t>(16,size_t(parsed));
     }();
-  if(minTasks==0 || frozen || Workers::serialExecution() || npcArr.size()<minTasks) {
+  const size_t maxW = std::max<size_t>(1,Workers::maxThreads());
+  if(minTasks==0 || frozen || Workers::serialExecution() || maxW<=1 || npcArr.size()<minTasks) {
     if(movePrefetch)
       movePrefetch->active = false;
+    return;
+    }
+  // Skip scanning all nativeNpcMask slots in normal gameplay where active moving
+  // NPCs stay well below the parallel threshold; re-probe every 8 ticks so a
+  // sudden wave of movers activates immediately.
+  if(lastMovingNativeCount<minTasks/2 && ((prefetchProbeCounter++)&7)!=0) {
+    if(movePrefetch && movePrefetch->active) {
+      for(const auto& t:movePrefetch->tasks)
+        if(t.npcIdx<movePrefetch->slotByNpc.size())
+          movePrefetch->slotByNpc[t.npcIdx] = uint32_t(-1);
+      movePrefetch->active = false;
+      }
     return;
     }
   if(!movePrefetch)
@@ -89,8 +102,7 @@ void WorldObjects::prefetchNpcMovement(uint64_t dt, uint64_t previous, const Npc
       }
     }
   const size_t n = storage.tasks.size();
-  const size_t maxW = std::max<size_t>(1,Workers::maxThreads());
-  if(n<minTasks || maxW<=1)
+  if(n<minTasks)
     return;
   const size_t capW = maxW>1 ? maxW-1 : 1;
   const size_t numWorkers = std::min<size_t>(capW,n/24);
@@ -142,9 +154,11 @@ void WorldObjects::refreshSocietyDispatch() {
     }
   npcDispatchDirty = false;
   poseDispatchDirty = true;
+  latePosesDirty = true;
   }
 
 void WorldObjects::updateSocietyDispatch(Npc& npc) {
+  latePosesDirty = true;
   if(npc.hasDeferredAnimation())
     noteNpcCellChange(npc);
   if(!npcDispatchDirty) {
@@ -396,6 +410,7 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
   Clock::time_point runStart;
   double            tierMs[2] = {};
   uint64_t          tierTicks[2] = {};
+  uint32_t          movingNative = 0;
   size_t i = 0;
   for(; i<npcArr.size();) {
     if(idlePeriod!=0 && idleCadenceInvalid)
@@ -463,6 +478,8 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
         continue;
         }
       simTicked += simplified ? 1 : 0;
+      if(!npc.go2.empty() || npc.target()!=nullptr)
+        ++movingNative;
       const size_t curIdx = i-1;
       const MoveAlgo::MovePrefetch* pref = nullptr;
       if(movePrefetch && movePrefetch->active && movePrefetch->orderGen==npcOrderGeneration &&
@@ -488,6 +505,7 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
     if(graphFallback || npc.graphMovementFallback())
       ++simTiers.graphFallbackNpcTicks;
     }
+  lastMovingNativeCount = movingNative;
   walkEpoch.passed = size_t(-1);
   if(idlePeriod!=0 && idleCadenceInvalid)
     idleDeferred += clearIdleNpcCadence(previous,i);
