@@ -88,14 +88,23 @@ constexpr float FadeBoundSteps = 8.f;
 
 inline bool isTree(const FoliageWind::Params& p) { return p.on && p.anchor==FoliageWind::AnchorTree; }
 inline bool isTree(uint32_t bits)                { return (bits >> 24)==FoliageWind::AnchorTree; }
+inline bool isAuto(const FoliageWind::Params& p) { return p.on && p.anchor==FoliageWind::AnchorAuto; }
+inline bool isAuto(uint32_t bits)                { return (bits >> 24)==FoliageWind::AnchorAuto; }
 
-// Bucket::foliageReach: the tree's height over its root, or the tuft's largest arm
+// Bucket::foliageReach: the tree's height over its root, the auto-foliage mesh span, or the tuft's largest arm
 inline float reach(const FoliageWind::Params& p, const Tempest::Vec3& boxMin, const Tempest::Vec3& boxMax) {
-  return isTree(p) ? std::max(boxMax.y, 1e-3f) : FoliageWind::reach(boxMin,boxMax);
+  if(isTree(p))
+    return std::max(boxMax.y, 1e-3f);
+  if(isAuto(p))
+    return std::max({boxMax.y - boxMin.y, boxMax.x - boxMin.x, boxMax.z - boxMin.z, 50.f});
+  return FoliageWind::reach(boxMin,boxMax);
   }
 
 // how far a vertex can go from its place at rest, in any wind: the bounds the culling tests grow by it
 inline float travel(uint32_t bits, float reach) {
+  if(isAuto(bits))
+    return std::min(reach * 0.08f, 22.f) * FoliageWind::packedWind(bits) +
+           4.5f * FoliageWind::packedFlutter(bits);
   if(!isTree(bits))
     return FoliageWind::travel(bits,reach);
   // keeping the distance from the root moves a vertex no farther than the lean itself does: twice the lean

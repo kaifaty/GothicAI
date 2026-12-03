@@ -303,6 +303,13 @@ void SceneGlobals::setLandscapeBlend(bool seamEnabled, bool cliffEnabled) {
     uboGlobalCpu.viewFlags2 &= ~VF2_LANDSCAPE_CLIFF;
   }
 
+void SceneGlobals::setFoliageAuto(bool enabled) {
+  if(enabled)
+    uboGlobalCpu.viewFlags2 |=  VF2_FOLIAGE_AUTO;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_FOLIAGE_AUTO;
+  }
+
 void SceneGlobals::setWaterfalls(bool enabled,
                                  const std::array<Tempest::Vec4, 4>& plunges,
                                  const std::array<Tempest::Vec4, 4>& plungeDirs) {

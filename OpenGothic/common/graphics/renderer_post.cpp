@@ -6,6 +6,7 @@
 #include <cstdlib>
 
 #include "camera.h"
+#include "graphics/foliageauto.h"
 
 using namespace Tempest;
 
@@ -81,6 +82,9 @@ void Renderer::setupMotionBlurSettings() {
   static const char* const lbNames[] = {"off","cliff","seam","on"};
   Log::i("render: landscape blend = ", lbNames[uint8_t(settings.landscapeBlendMode) & 3u],
          envLb>=0 ? " by OPENGOTHIC_LANDSCAPE_BLEND" : " by [INTERNAL] landscapeBlend");
+  FoliageAuto::setSwitch(::Settings::getI("INTERNAL", "foliageAuto")!=0);
+  Log::i("render: foliage auto = ", FoliageAuto::enabled() ? "on" : "off",
+         " by [INTERNAL] foliageAuto");
   }
 
 void Renderer::prepareLandscapeBlend(WorldView& wview) {
@@ -88,6 +92,7 @@ void Renderer::prepareLandscapeBlend(WorldView& wview) {
   const bool allow = !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr;
   wview.sceneGlobals().setLandscapeBlend(allow && LandscapeBlend::seamEnabled(mode),
                                          allow && LandscapeBlend::cliffEnabled(mode));
+  wview.sceneGlobals().setFoliageAuto(allow && FoliageAuto::enabled());
   }
 
 void Renderer::prepareMotionBlur(uint64_t tickCount) {

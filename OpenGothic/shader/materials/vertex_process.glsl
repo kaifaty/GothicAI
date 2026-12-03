@@ -247,7 +247,8 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
 #if (MESH_TYPE==T_OBJ) && defined(LVL_OBJECT)
   // Living foliage (foliage_wind.glsl, foliage_tree.glsl): the leaves of a material with `foliage` move in the
   // world's wind, as a tuft or as a tree, in every pass alike, so the shadow moves with them. The normal stays
-  const uint foliage = (bucket[bucketId].flags & BK_FOLIAGE)!=0u ? bucket[bucketId].foliage : 0u;
+  const uint rawFol  = (bucket[bucketId].flags & BK_FOLIAGE)!=0u ? bucket[bucketId].foliage : 0u;
+  const uint foliage = ((rawFol >> 24)==FoliageAnchorAuto && (scene.viewFlags2 & VF2_FOLIAGE_AUTO)==0u) ? 0u : rawFol;
   // far off a tree's wind fades, and past that its vertices are not moved at all (foliageTreeFade): by the main
   // camera, whose place every view's scene keeps, so the tree and its shadow fade as one
   const vec3 treeFade = foliageMoves(foliage) ? foliageTreeFade(foliage, bucket[bucketId].foliageReach, obj.mat,

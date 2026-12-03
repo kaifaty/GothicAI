@@ -187,6 +187,17 @@ void main() {
     {
     color = linear;
     color *= luminance(norm);
+#if defined(MATERIAL_MAPS) && !defined(SURFEL_GI)
+    if((scene.viewFlags2 & VF2_FOLIAGE_AUTO)!=0u && isGBufFoliage(diff4.a) && !isGBufGrass(diff4.a) && ormG.b>0.0) {
+      // Backlit sky translucency for auto-classified trees, bushes and forest canopies (FoliageAuto),
+      // matching the remastered crown path above while leaving legacy Lambert albedo intact.
+      const float z = texelFetch(gbufferDepth, fragCoord, 0).r;
+      const vec4  pos = scene.viewProjectInv * vec4(uv*2.0 - 1.0, z, 1.0);
+      const vec3  view = normalize(scene.camPos - pos.xyz/pos.w);
+      const vec3  behind = scene.ambient + skyIrradiance(-view)*0.8 + (0.75-view.y*0.25) * NightAmbient * Fd_Lambert;
+      color += linear * FoliageThroughTint * behind * crownSkyThrough(ormG.b, norm, view);
+      }
+#endif
 #if defined(MATERIAL_MAPS) && defined(SURFEL_GI)
     const vec4 ormG = texelFetch(gbufOrm, fragCoord, 0);
     const vec4 orm = gbufOrmMaterial(ormG, diff4.a);

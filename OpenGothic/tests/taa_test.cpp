@@ -13,6 +13,8 @@
 #include "graphics/volumetricclouds.h"
 #include "graphics/watershore.h"
 #include "graphics/landscapeblend.h"
+#include "graphics/foliageauto.h"
+#include "graphics/foliagetree.h"
 #include "graphics/waterfalls.h"
 #include "graphics/reflections.h"
 
@@ -1417,6 +1419,78 @@ void waterfallsMath() {
           "frame 64 wraps seamlessly to frame 0");
   }
 
+void foliageAutoMath() {
+  using C = FoliageAuto::Class;
+
+  // Deciduous trees, branches, crowns, palms
+  require(FoliageAuto::classify("", "NW_NATURE_BRANCH_01.TGA") == C::TreeLeaf, "branch -> TreeLeaf");
+  require(FoliageAuto::classify("", "NW_NATURE_LEAVE_02.TGA") == C::TreeLeaf, "leave -> TreeLeaf");
+  require(FoliageAuto::classify("", "NW_NATURE_LEAVES_02.TGA") == C::TreeLeaf, "leaves -> TreeLeaf");
+  require(FoliageAuto::classify("", "NW_NATURE_TREE_04_ROUND.TGA") == C::TreeLeaf, "nature tree -> TreeLeaf");
+  require(FoliageAuto::classify("", "MOWOTREETOP03.TGA") == C::TreeLeaf, "mowo treetop -> TreeLeaf");
+  require(FoliageAuto::classify("", "NW_SEQ_NATURE_PALM_01.TGA") == C::TreeLeaf, "palm -> TreeLeaf");
+  require(FoliageAuto::classify("", "OW_NATURE_BIGTREE_01.TGA") == C::TreeLeaf, "ow bigtree -> TreeLeaf");
+  require(FoliageAuto::classify("", "PCODWATREE04.TGA") == C::TreeLeaf, "swamp tree -> TreeLeaf");
+
+  // Conifers (pine / fir / needle)
+  require(FoliageAuto::classify("", "NW_NATURE_TREE_NEEDLE_01.TGA") == C::Conifer, "needle -> Conifer");
+  require(FoliageAuto::classify("", "NW_SEQ_NATURE_PINE_02.TGA") == C::Conifer, "pine -> Conifer");
+
+  // Bushes, ferns, reeds, plants, herbs, grass spitzen
+  require(FoliageAuto::classify("", "MOWOBUSH02.TGA") == C::Bush, "mowo bush -> Bush");
+  require(FoliageAuto::classify("", "OW_NATURE_BUSH_03.TGA") == C::Bush, "ow bush -> Bush");
+  require(FoliageAuto::classify("", "NW_NATURE_FARN_01.TGA") == C::Bush, "farn -> Bush");
+  require(FoliageAuto::classify("", "MOWOFERN01.TGA") == C::Bush, "fern -> Bush");
+  require(FoliageAuto::classify("", "MOWOREED01.TGA") == C::Bush, "reed -> Bush");
+  require(FoliageAuto::classify("", "NW_NATURE_PLANT_02.TGA") == C::Bush, "plant -> Bush");
+  require(FoliageAuto::classify("", "MODIHERB01.TGA") == C::Bush, "herb -> Bush");
+  require(FoliageAuto::classify("", "NW_MISC_GRASS_SPITZEN_01.TGA") == C::Bush, "grass spitzen -> Bush");
+
+  // Wall-hugging ivy (separate gentle class; actual stone moss wall excluded)
+  require(FoliageAuto::classify("", "NW_CITY_IVY_FULL_01.TGA") == C::Ivy, "city ivy -> Ivy");
+  require(FoliageAuto::classify("", "OWODWAEFEU.TGA") == C::Ivy, "efeu -> Ivy");
+  require(FoliageAuto::classify("", "NW_MISC_MOSSWALL_RUIN_01.TGA") == C::None, "mosswall excluded");
+
+  // Critical false-positive traps from base cache audit
+  require(FoliageAuto::classify("", "OBJ_CITY_STREETLAMP_01.TGA") == C::None, "streetlamp excluded");
+  require(FoliageAuto::classify("", "NW_NATURE_DARKWOOD_TREE_QUAD_01.TGA") == C::None, "darkwood tree quad ground excluded");
+  require(FoliageAuto::classify("", "NW_NATURE_TREEBARK_01.TGA") == C::None, "treebark excluded");
+  require(FoliageAuto::classify("", "NW_NATURE_WALDBODEN_03.TGA") == C::None, "waldboden ground excluded");
+  require(FoliageAuto::classify("", "NW_NATURE_SWEETGRASS_01.TGA") == C::None, "sweetgrass ground excluded");
+  require(FoliageAuto::classify("", "FIRE_COMPLETE_A0.TGA") == C::None, "fire excluded");
+  require(FoliageAuto::classify("", "NW_CITY_PFLASTERSTEIN_01.TGA") == C::None, "pflasterstein excluded");
+  require(FoliageAuto::classify("", "NW_MONASTERY_WALL_06.TGA") == C::None, "monastery wall excluded");
+  require(FoliageAuto::classify("", "NW_MISC_DUCKWEED_01.TGA") == C::None, "duckweed excluded");
+  require(FoliageAuto::classify("", "LEAF_A0.TGA") == C::None, "animated leaf sprite excluded");
+  require(FoliageAuto::classify("", "OBJ_CITY_FLOWERPOT_01.TGA") == C::None, "flowerpot excluded");
+  require(FoliageAuto::classify("", "NW_CITY_FLAG_01.TGA") == C::None, "flag cloth excluded");
+
+  // Packing, reach & conservative travel bounds for AnchorAuto
+  const auto pLeaf = FoliageAuto::autoParams("", "NW_NATURE_BRANCH_01.TGA");
+  require(pLeaf.on && pLeaf.anchor == FoliageWind::AnchorAuto, "TreeLeaf packs with AnchorAuto");
+  require(pLeaf.translucency > 0.4f && pLeaf.wind > 0.5f, "TreeLeaf has positive wind and translucency");
+  const auto pIvy = FoliageAuto::autoParams("", "NW_CITY_IVY_FULL_01.TGA");
+  require(pIvy.on && pIvy.wind < 0.4f, "Ivy keeps minimal lean so it stays attached to walls");
+  const uint32_t bits = FoliageWind::pack(pLeaf, FoliageWind::Both);
+  require(FoliageTree::isAuto(bits) && !FoliageTree::isTree(bits), "AnchorAuto does not trigger spruce AnchorTree path");
+  const float reach = FoliageTree::reach(pLeaf, {-200.f, 0.f, -200.f}, {200.f, 500.f, 200.f});
+  const float trv   = FoliageTree::travel(bits, reach);
+  require(reach >= 499.f && trv > 10.f && trv < 40.f, "AnchorAuto reach & culling travel bounds sane");
+
+  // Switch precedence
+  FoliageAuto::setBenchSwitch(-1);
+  FoliageAuto::setSwitch(true);
+  require(FoliageAuto::enabled(), "foliageAuto default enabled");
+  FoliageAuto::setSwitch(false);
+  require(!FoliageAuto::enabled(), "foliageAuto ini off");
+  FoliageAuto::setBenchSwitch(1);
+  require(FoliageAuto::enabled(), "foliageAuto bench on overrides ini");
+  FoliageAuto::setBenchSwitch(0);
+  require(!FoliageAuto::enabled(), "foliageAuto bench off disables");
+  FoliageAuto::setBenchSwitch(-1);
+  FoliageAuto::setSwitch(true);
+  }
+
 int main() {
   try {
     jitterSequence();
@@ -1444,6 +1518,7 @@ int main() {
     motionBlurMath();
     landscapeBlendMath();
     waterfallsMath();
+    foliageAutoMath();
     std::cout << "{\"test\":\"taa\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }
