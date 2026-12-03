@@ -24,6 +24,13 @@ class LightSource final {
     const Tempest::Vec3& position() const { return pos; }
 
     float                range() const { return rgn; }
+    float                maxRange() const {
+      float m = std::max(rgn, curRgn);
+      for(float s : rangeAniScale)
+        m = std::max(m, rgn*s);
+      return m;
+      }
+    float                flickerJitter() const { return flickerJitterCm; }
     void                 setRange(float r);
     void                 setRange(const std::vector<float>& rangeAniScale, float base, float fps, bool smooth);
 

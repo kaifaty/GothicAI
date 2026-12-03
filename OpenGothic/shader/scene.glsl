@@ -89,6 +89,8 @@ struct SceneDesc {
   vec4  waterfallPlunge[4];    // xyz: active waterfall plunge center (cm), w: plunge radius (cm, 0 = unused)
   vec4  waterfallPlungeDir[4]; // xz: horizontal outward flow dir, y: height scale [0.5..1.5], w: active weight [0..1]
   vec4  envField;              // xy: world clipmap origin XZ (cm), z: 1/extent (1/12800), w: active (0 or 1)
+  vec4  worldWind;             // xy: wind dir, z: basePhase, w: active 0|1 (WorldWind::frameParams)
+  vec4  worldWindPrev;         // previous frame worldWind for TAA motion vectors
   };
 
 // bench `vsm study <bits>`: the shadow test on a mesh's facets (reports/render-features/2026-11-11-facet-shards)
@@ -124,6 +126,23 @@ struct Instance {
   uint   deformPtr;
   uint   deformCount;
   };
+
+// GPU static world wind (VisualObjects::packGpuWind): rides in Instance::deformPtr when deformCount==0.
+// Bit 31 belongs to BoughBandTag (tree_bough_dissolve.glsl); bit 30 tags GPU static wind,
+// bits 0..23 hold magnitude / 0.1 (exact 24-bit float32 precision).
+const uint GpuWindTag   = 0x40000000u;
+const uint GpuWindMask  = 0xC0000000u;
+const uint GpuWindValue = 0x00FFFFFFu;
+
+void applyWorldWind(inout mat4x3 mat, uint deformPtr, uint deformCount, vec4 w) {
+  if(deformCount==0u && (deformPtr & GpuWindMask)==GpuWindTag && w.w>0.5) {
+    const float magnitude = float(deformPtr & GpuWindValue) * (0.1 / float(GpuWindValue));
+    const float shift     = mat[3][0]*w.x + mat[3][2]*w.y;
+    const float amount    = magnitude * cos(w.z + shift*0.0001);
+    mat[1][0] += w.x * amount;
+    mat[1][2] += w.y * amount;
+    }
+  }
 
 struct IndirectCmd {
   uint  vertexCount;

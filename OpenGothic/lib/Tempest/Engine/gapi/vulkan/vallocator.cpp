@@ -26,6 +26,9 @@ size_t tempestProbeVulkanGpuBytes() {
 
 // readback staging buffers from this size on get a memory page of their own
 static const size_t ReadbackDedicatedSize = 1024*1024;
+// large upload buffers (e.g. InstanceStorage::patchGpu) get their own VkDeviceMemory and mmapSync so
+// background upload worker writes never block main-thread DrawClusters / UBO / PFX updates on a shared page
+static const size_t UploadDedicatedSize   = 512*1024;
 
 static NonUniqResId nextId(){
   static std::atomic_uint32_t i = {};
@@ -239,6 +242,8 @@ VBuffer VAllocator::alloc(const void *mem, size_t size, MemUsage usage, BufferHe
     propsCnt = 2;
     props[0] = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     props[1] = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+    if(memRq.size>=UploadDedicatedSize)
+      memRq.dedicated = true;
     }
   else if(bufHeap==BufferHeap::Upload)
     props[0] = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
@@ -498,6 +503,8 @@ void VAllocator::alignRange(VkMappedMemoryRange& rgn, size_t nonCoherentAtomSize
   }
 
 bool VAllocator::fill(VBuffer& dest, uint32_t mem, size_t offset, size_t size) {
+  if(size==0)
+    return true;
   auto& page = dest.page;
   void* data = nullptr;
 
@@ -523,6 +530,8 @@ bool VAllocator::fill(VBuffer& dest, uint32_t mem, size_t offset, size_t size) {
   }
 
 bool VAllocator::update(VBuffer &dest, const void *mem, size_t offset, size_t size) {
+  if(size==0)
+    return true;
   auto& page = dest.page;
   void* data = nullptr;
 
@@ -548,6 +557,8 @@ bool VAllocator::update(VBuffer &dest, const void *mem, size_t offset, size_t si
   }
 
 bool VAllocator::read(VBuffer &src, void *mem, size_t offset, size_t size) {
+  if(size==0)
+    return true;
   auto& page = src.page;
   void* data = nullptr;
 
@@ -624,7 +635,7 @@ bool VAllocator::commit(VkDeviceMemory dmem, std::mutex &mmapSync, VkBuffer dest
   std::lock_guard<std::mutex> g(mmapSync); // on practice bind requires external sync
   if(vkBindBufferMemory(dev,dest,dmem,pageOffset)!=VK_SUCCESS)
     return false;
-  if(mem!=nullptr) {
+  if(mem!=nullptr && size>0) {
     void* data=nullptr;
     if(vkMapMemory(dev,dmem,pageOffset,rgn.size,0,&data)!=VK_SUCCESS)
       return false;

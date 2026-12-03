@@ -206,6 +206,9 @@ void rotate(out vec3 rx, out vec3 ry, float a, in vec3 x, in vec3 y){
 vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint instanceId, uint vboOffset) {
 #if defined(LVL_OBJECT)
   Instance obj = pullInstance(instanceId);
+#if (MESH_TYPE==T_OBJ)
+  applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
+#endif
 #endif
 
 #if (MESH_TYPE==T_MORPH)
@@ -433,7 +436,10 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
       }
 #endif
     // prev.mat*local' - mat*local = (prev.mat - mat)*local' + mat*(local' - local); v.pos is this frame's local
-    const mat4x3 prevMat = pullInstanceMatPrev(instanceId);
+    mat4x3 prevMat = pullInstanceMatPrev(instanceId);
+#if (MESH_TYPE==T_OBJ)
+    applyWorldWind(prevMat, obj.deformPtr, obj.deformCount, scene.worldWindPrev);
+#endif
     shOut.prevDelta = (prevMat - obj.mat)*vec4(local,1.0) + obj.mat*vec4(local - v.pos,0.0);
 #endif
     }

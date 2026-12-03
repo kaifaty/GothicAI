@@ -7,6 +7,7 @@
 #include "graphics/hizoccluders.h"
 #include "graphics/lampcontact.h"
 #include "graphics/specularaa.h"
+#include "physics/worldwind.h"
 #include "settings.h"
 
 #include <algorithm>
@@ -381,6 +382,14 @@ void SceneGlobals::setTime(uint64_t time) {
                                              ran ? uboGlobalCpu.foliageFront.x : front.phase.x,
                                              ran ? uboGlobalCpu.foliageFront.y : front.phase.y);
   uboGlobalCpu.foliageFrontK = front.k;
+  static_assert(offsetof(UboGlobal, worldWind)==offsetof(UboGlobal, envField)+16,
+                "std140: vec4 worldWind follows envField at 16-byte alignment");
+  static_assert(offsetof(UboGlobal, worldWindPrev)==offsetof(UboGlobal, worldWind)+16,
+                "std140: vec4 worldWindPrev follows worldWind at 16-byte alignment");
+  const auto ww = WorldWind::frameParams(tickCount, windPeriod, zWindEnabled, windScale, legacyWind);
+  const Tempest::Vec4 wwVec(ww.direction.x, ww.direction.y, ww.basePhase, ww.active ? 1.f : 0.f);
+  uboGlobalCpu.worldWindPrev = next ? uboGlobalCpu.worldWind : wwVec;
+  uboGlobalCpu.worldWind     = wwVec;
   foliageTick                   = time;
   }
 
