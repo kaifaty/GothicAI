@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdlib>
 
+#include "graphics/pfx/firehaze.h"
 #include "graphics/pfx/gpuparticles.h"
 #include "graphics/worldview.h"
 #include "world/objects/npc.h"
@@ -103,6 +104,42 @@ bool gpuPfxCommand(const std::vector<std::string>& a, World& w) {
     return true;
     }
   arenaAbort("gpupfx expects on|off|default|clear|burst|emitter|stats");
+  return true;
+  }
+
+// Test bench command for automatic refractive heat shimmer above open fires:
+//   firehaze on|off|default|stats
+bool fireHazeCommand(const std::vector<std::string>& a, World& w) {
+  if(a.size() < 2 || a[0] != "firehaze")
+    return false;
+  if(a[1] == "on" || a[1] == "1") {
+    FireHaze::setBenchSwitch(1);
+    return true;
+    }
+  if(a[1] == "off" || a[1] == "0") {
+    FireHaze::setBenchSwitch(0);
+    return true;
+    }
+  if(a[1] == "default") {
+    FireHaze::setBenchSwitch(-1);
+    return true;
+    }
+  if(a[1] == "stats") {
+    const auto* wv = w.view();
+    if(wv == nullptr) {
+      event("firehaze_stats", "\"view\":false");
+      return true;
+      }
+    const auto s = wv->fireHazeStats(0);
+    event("firehaze_stats",
+          "\"view\":true,\"enabled\":" + std::string(s.enabled ? "true" : "false") +
+          ",\"active_slots\":" + std::to_string(s.activeSlots) +
+          ",\"candidates\":" + std::to_string(s.candidates) +
+          ",\"explicit_hazes\":" + std::to_string(s.explicitHazes) +
+          ",\"has_haze\":" + std::string(s.hasHaze ? "true" : "false"));
+    return true;
+    }
+  arenaAbort("firehaze expects on|off|default|stats");
   return true;
   }
 

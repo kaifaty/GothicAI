@@ -1,6 +1,7 @@
 #include "cloth.h"
 #include "collisionworld.h"
 #include "dynamicworld.h"
+#include "elementalfield.h"
 #include "frameprofile.h"
 
 #include <Jolt/Core/JobSystem.h>
@@ -89,6 +90,10 @@ struct Cloth::Instance::Impl {
   uint64_t simulationSteps = 0;
   double accumulated = 0;
   float boundsRadius = 0;
+  float activeRadius = Cloth::radiusCm;
+  float activeBlendStart = Cloth::blendStartCm;
+  float elemUpdraftMS = 0.f;
+  float elemFrost = 0.f;
   bool exposed = true, recover = false, visible = true, stepPending = false, dirty = true;
   Tempest::Vec3 supportFrom, supportTo;
   float supportRadiusCm=0;
@@ -244,7 +249,12 @@ struct Cloth::Impl : JPH::SoftBodyContactListener {
       for(size_t i=0;i<body.supportPrevious.size();++i)
         body.supportPrevious[i]=motion.GetVertex(uint32_t(i)).mPosition;
       }
-    const auto w=body.exposed ? CollisionWorld::toMeters(wind*100.f*currentWindScale) : JPH::Vec3::sZero();
+    const float windDamp=1.f-0.85f*std::clamp(body.elemFrost,0.f,1.f);
+    auto w=body.exposed ? CollisionWorld::toMeters(wind*100.f*currentWindScale*windDamp) : JPH::Vec3::sZero();
+    if(body.elemUpdraftMS>0.01f) {
+      const float flutter=1.f+0.35f*std::sin(float(body.simulationSteps)*0.7f);
+      w+=JPH::Vec3(0.f,body.elemUpdraftMS*flutter,0.f);
+      }
     for(auto& vertex:motion.GetVertices()) {
       if(vertex.mInvMass==0.f) { vertex.mVelocity=JPH::Vec3::sZero(); continue; }
       // Aerodynamic drag gives a bounded, gradual response to gusts. Native
@@ -383,6 +393,13 @@ void Cloth::Instance::setLinearDamping(float value) {
   JPH::BodyLockWrite lock(impl->owner->system().GetBodyLockInterface(),impl->body);
   if(lock.Succeeded()) lock.GetBody().GetMotionProperties()->SetLinearDamping(value);
   }
+void Cloth::Instance::setActiveRadius(float activeRadiusCm, float activeBlendStartCm) {
+  if(!std::isfinite(activeRadiusCm) || activeRadiusCm<=0.f) return;
+  impl->activeRadius=std::clamp(activeRadiusCm,100.f,50000.f);
+  const float blend=std::isfinite(activeBlendStartCm) ? activeBlendStartCm : impl->activeRadius*0.85f;
+  impl->activeBlendStart=std::clamp(blend,0.f,std::max(0.f,impl->activeRadius-50.f));
+  }
+float Cloth::Instance::activeRadiusCm() const { return impl->activeRadius; }
 void Cloth::Instance::setShaderReference(ShaderReference reference) { impl->shader=std::move(reference); }
 void Cloth::Instance::setUpdateCallback(UpdateCallback callback) { impl->update=std::move(callback); }
 const std::vector<Tempest::Vec3>& Cloth::Instance::positionsCm() const { return impl->rendered; }
@@ -478,8 +495,10 @@ void Cloth::prepareFrame(uint64_t dt) {
       }
     const auto center=body.center();
     body.visible=!impl->visibility || impl->visibility(center,body.boundsRadius);
-    const float distance=impl->hasObserver ? (center-impl->observer).length() : radiusCm+1.f;
-    float target=impl->enabled ? std::clamp((radiusCm-distance)/(radiusCm-blendStartCm),0.f,1.f) : 0.f;
+    const float instRadius=body.activeRadius;
+    const float instBlend=body.activeBlendStart;
+    const float distance=impl->hasObserver ? (center-impl->observer).length() : instRadius+1.f;
+    float target=impl->enabled ? std::clamp((instRadius-distance)/std::max(instRadius-instBlend,1.f),0.f,1.f) : 0.f;
     body.targetWeight=target*target*(3.f-2.f*target);
     body.shelterTimer-=seconds;
     if(body.targetWeight>0.f && body.shelterTimer<=0.f) {
@@ -708,4 +727,32 @@ size_t Cloth::impulse(const Tempest::Vec3& center,float radius,const Tempest::Ve
     if(hit) { ++count; ++body.projectileHits; }
     });
   return count;
+  }
+
+void Cloth::applyElementalField(const ElementalField& field) {
+  if(field.empty()) {
+    clearElementalField();
+    return;
+    }
+  impl->each([&](Instance::Impl& body) {
+    if(body.body.IsInvalid()) {
+      body.elemUpdraftMS=0.f;
+      body.elemFrost=0.f;
+      return;
+      }
+    const auto c=body.center();
+    const auto sMid=field.sample(c);
+    const auto sLow=field.sample({c.x,c.y-200.f,c.z});
+    const float heat=std::max(sMid.temp,sLow.temp);
+    const float frost=std::max(sMid.frost,sLow.frost);
+    body.elemUpdraftMS=heat>=0.25f ? std::clamp(heat,0.f,1.f)*3.8f : 0.f;
+    body.elemFrost=frost>=0.25f ? std::clamp(frost,0.f,1.f) : 0.f;
+    });
+  }
+
+void Cloth::clearElementalField() {
+  impl->each([](Instance::Impl& body) {
+    body.elemUpdraftMS=0.f;
+    body.elemFrost=0.f;
+    });
   }

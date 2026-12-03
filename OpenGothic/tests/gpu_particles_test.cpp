@@ -3,6 +3,7 @@
 #include <iostream>
 #include <string>
 
+#include "graphics/pfx/firehaze.h"
 #include "graphics/pfx/gpuparticles.h"
 
 namespace {
@@ -172,6 +173,50 @@ void testClassifiersAndSwitches() {
   GpuPfx::setSwitch(true);
   }
 
+void testFireHazeClassifierAndSelection() {
+  // Fire scale classification
+  expect(FireHaze::classifyFireScale("FIRE_HOT") == FireHaze::Scale::Large, "FIRE_HOT -> Large");
+  expect(FireHaze::classifyFireScale("FIRE_MEDIUM") == FireHaze::Scale::Large, "FIRE_MEDIUM -> Large");
+  expect(FireHaze::classifyFireScale("CAMPFIRE_01") == FireHaze::Scale::Large, "CAMPFIRE -> Large");
+  expect(FireHaze::classifyFireScale("CITY_HEARTH") == FireHaze::Scale::Large, "HEARTH -> Large");
+  expect(FireHaze::classifyFireScale("TORCH_FIRE") == FireHaze::Scale::Small, "TORCH_FIRE -> Small");
+  expect(FireHaze::classifyFireScale("FIRE_SMALL") == FireHaze::Scale::Small, "FIRE_SMALL -> Small");
+  expect(FireHaze::classifyFireScale("FIRE_SMOKE") == FireHaze::Scale::None, "FIRE_SMOKE -> None");
+  expect(FireHaze::classifyFireScale("CANDLE_FLAME") == FireHaze::Scale::None, "CANDLE -> None");
+  expect(FireHaze::isAutoHazeName(FireHaze::AutoHazeSmallName), "AutoHazeSmallName matches prefix");
+  expect(FireHaze::isAutoHazeName(FireHaze::AutoHazeLargeName), "AutoHazeLargeName matches prefix");
+  expect(!FireHaze::isAutoHazeName("OWN_CAMP_HAZE"), "explicit particles.d haze does not match auto prefix");
+
+  // Selection: explicit haze deduplication, co-located merging, range culling, 16-slot cap
+  std::vector<FireHaze::Source> cands;
+  cands.push_back({{100.f, 0.f, 0.f}, FireHaze::Scale::Small});  // covered by explicit haze at (150, 0, 0)
+  cands.push_back({{400.f, 0.f, 0.f}, FireHaze::Scale::Small});  // merges with Large 30 cm away -> Large
+  cands.push_back({{430.f, 0.f, 0.f}, FireHaze::Scale::Large});
+  cands.push_back({{2200.f, 0.f, 0.f}, FireHaze::Scale::Large}); // beyond 16 m -> culled
+  for(int i = 0; i < 20; ++i)
+    cands.push_back({{500.f + float(i) * 75.f, 0.f, 200.f}, FireHaze::Scale::Large});
+
+  std::vector<Tempest::Vec3> explicitPos = {{150.f, 0.f, 0.f}};
+  std::vector<FireHaze::Source> selected;
+  FireHaze::selectClosestSources(cands, explicitPos, {0.f, 0.f, 0.f}, selected);
+  expect(selected.size() == FireHaze::MaxSlots, "selected capped at MaxSlots (16)");
+  expect(selected[0].scale == FireHaze::Scale::Large, "merged closest fire promoted to Large");
+  expect((selected[0].pos - Tempest::Vec3(400.f, 0.f, 0.f)).length() < 1.f, "explicit haze fire skipped, closest uncovered kept");
+
+  // Switch precedence
+  FireHaze::setBenchSwitch(-1);
+  FireHaze::setSwitch(true);
+  expect(FireHaze::enabled(), "firehaze default enabled");
+  FireHaze::setSwitch(false);
+  expect(!FireHaze::enabled(), "firehaze ini off");
+  FireHaze::setBenchSwitch(1);
+  expect(FireHaze::enabled(), "firehaze bench on overrides ini");
+  FireHaze::setBenchSwitch(0);
+  expect(!FireHaze::enabled(), "firehaze bench off disables");
+  FireHaze::setBenchSwitch(-1);
+  FireHaze::setSwitch(true);
+  }
+
 } // namespace
 
 int main() {
@@ -179,6 +224,7 @@ int main() {
   testQuotaPlanner();
   testPackingAndPresets();
   testClassifiersAndSwitches();
+  testFireHazeClassifierAndSelection();
   std::cout << "gpu_particles_test: " << checks << " checks passed\n";
   return 0;
   }

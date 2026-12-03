@@ -155,12 +155,13 @@ void GpuParticles::emitBreakDebris(const Vec3& pos, asset::MaterialGroup surface
   enqueueLocked(dust);
   }
 
-void GpuParticles::emitFireSparks(const Vec3& pos, float rateScale, float dtSec, uint32_t emitterId) {
+void GpuParticles::emitFireSparks(const Vec3& pos, float rateScale, float dtSec, uint32_t emitterId, float sizeScale) {
   if(!GpuPfx::enabled() || dtSec <= 0.f)
     return;
+  const float sz          = std::clamp(sizeScale, 0.6f, 2.2f);
   const float clampedRate = std::clamp(rateScale, 0.4f, 2.5f);
-  const float expSparks   = 11.f * clampedRate * dtSec;
-  const float expEmbers   = 4.5f * clampedRate * dtSec;
+  const float expSparks   = 11.f * clampedRate * (0.75f + 0.35f * sz) * dtSec;
+  const float expEmbers   = 5.5f * clampedRate * sz * dtSec;
 
   const uint32_t h0 = mixHash(emitterId * 1664525u ^ (frameCounter * 1013904223u));
   const float    r0 = float(h0 & 0xFFFFu) / 65536.f;
@@ -173,23 +174,23 @@ void GpuParticles::emitFireSparks(const Vec3& pos, float rateScale, float dtSec,
 
   std::lock_guard<std::mutex> guard(sync);
   if(nSparks > 0u) {
-    auto sp = GpuPfx::preset(GpuPfx::Kind::Sparks, pos + Vec3(0.f, 18.f, 0.f), nSparks);
-    sp.radius   = 14.f;
+    auto sp = GpuPfx::preset(GpuPfx::Kind::Sparks, pos + Vec3(0.f, 16.f * sz, 0.f), nSparks);
+    sp.radius   = 14.f * sz;
     sp.spread   = 0.42f;
-    sp.speedMin = 120.f;
-    sp.speedMax = 290.f;
+    sp.speedMin = 115.f * (0.85f + 0.2f * sz);
+    sp.speedMax = 285.f * (0.85f + 0.25f * sz);
     sp.lifeMin  = 0.50f;
-    sp.lifeMax  = 1.25f;
+    sp.lifeMax  = 1.30f;
     sp.sizeMin  = 0.85f;
     sp.sizeMax  = 1.55f;
     enqueueLocked(sp);
     }
   if(nEmbers > 0u) {
-    auto em = GpuPfx::preset(GpuPfx::Kind::Embers, pos + Vec3(0.f, 22.f, 0.f), nEmbers);
-    em.radius   = 18.f;
-    em.spread   = 0.55f;
+    auto em = GpuPfx::preset(GpuPfx::Kind::Embers, pos + Vec3(0.f, 20.f * sz, 0.f), nEmbers);
+    em.radius   = 18.f * sz;
+    em.spread   = 0.58f;
     em.speedMin = 35.f;
-    em.speedMax = 95.f;
+    em.speedMax = 95.f * (0.85f + 0.2f * sz);
     enqueueLocked(em);
     }
   }

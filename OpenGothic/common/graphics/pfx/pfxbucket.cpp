@@ -623,13 +623,25 @@ void PfxBucket::implTickCommon(uint64_t dt, const Vec3& viewPos) {
 
     const auto dp     = emitter.pos-viewPos;
     const bool nearby = (dp.quadLength()<PfxObjects::viewRage*PfxObjects::viewRage);
+    if(emitter.st==S_Active && nearby && decl.hazeShift>0.f && !FireHaze::isAutoHazeName(decl.dbgName)) {
+      parent.explicitHazePos.push_back(emitter.pos);
+      }
     if(emitter.st==S_Active && nearby && dt>0 &&
        decl.visMaterial.alpha==Material::AdditiveLight &&
        dp.quadLength()<3200.f*3200.f && GpuPfx::isFireEmitterName(decl.dbgName)) {
+      const float sizeCm    = std::max(decl.visSizeStart.x, decl.visSizeStart.y);
+      const float sizeScale = sizeCm > 0.f ? std::clamp(sizeCm / 32.f, 0.7f, 2.0f) : 1.0f;
       const float rateScale = std::max(0.5f, decl.ppsValue * 0.08f);
       const uint32_t eid    = uint32_t(size_t(&emitter-impl.data())) ^
                               uint32_t(reinterpret_cast<uintptr_t>(this) >> 4u);
-      parent.world.emitFireGpuSparks(emitter.pos, rateScale, float(dt)*0.001f, eid);
+      parent.world.emitFireGpuSparks(emitter.pos, rateScale, float(dt)*0.001f, eid, sizeScale);
+      if(dp.quadLength() < FireHaze::MaxDistanceCm * FireHaze::MaxDistanceCm) {
+        const auto hScale = FireHaze::classifyFireScale(decl.dbgName, sizeCm);
+        if(hScale != FireHaze::Scale::None) {
+          const float liftY = (hScale == FireHaze::Scale::Large) ? 28.f : 14.f;
+          parent.autoHazeCandidates.push_back({emitter.pos + Vec3(0.f, liftY, 0.f), hScale});
+          }
+        }
       }
 
     if(emitter.next==nullptr && decl.ppsCreateEm!=nullptr && emitter.waitforNext<dt && emitter.st==S_Active) {

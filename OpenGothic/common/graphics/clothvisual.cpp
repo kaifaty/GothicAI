@@ -665,6 +665,10 @@ std::unique_ptr<ClothVisual> ClothVisual::createSurface(ClothWorld& world, const
     if(!state.physics)
       return nullptr;
     state.physics->setLinearDamping(linearDamping);
+    // Tall/maritime world cloth (paladin ship flags & furled sails, or large landmark banners >= 3.6 m diagonal)
+    // stays live out to 135 m so harbour flags and upper sails move from the quay instead of freezing past 40 m.
+    if(shipFlag || furledSail || (hi - lo).length() >= 360.f)
+      state.physics->setActiveRadius(13500.f, 11500.f);
     state.setupViews();
     state.setupCallbacks(out->state);
     return out;

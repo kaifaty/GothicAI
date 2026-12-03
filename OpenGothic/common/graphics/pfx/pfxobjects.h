@@ -8,6 +8,7 @@
 #include <list>
 
 #include "graphics/visualobjects.h"
+#include "graphics/pfx/firehaze.h"
 #include "graphics/pfx/pfxslot.h"
 #include "graphics/pfx/pfxbucket.h"
 
@@ -42,6 +43,7 @@ class PfxObjects final {
     void       drawTranslucent(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     bool       hasHaze        (uint8_t fId) const;
     void       drawHaze       (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
+    FireHaze::Stats fireHazeStats(uint8_t fId = 0) const;
 
     // Published buckets of the frame being recorded: tick writes `bucket`, recording reads pubBucket.
     // Rebuilt at the end of preFrameUpdate.
@@ -85,6 +87,22 @@ class PfxObjects final {
     std::vector<std::pair<const ParticleFx*,Tempest::Vec3>> landAsked;
     std::vector<Landing>          landings;
     void       putLandings();
+
+    // Automatic refractive heat haze over active open fires (FireHaze, reports/render-features/2026-12-03-world-cloth-fire).
+    struct AutoHazeSlot {
+      PfxSlot         slot;
+      FireHaze::Scale scale = FireHaze::Scale::None;
+      };
+    std::unique_ptr<ParticleFx>   autoHazeSmallFx;
+    std::unique_ptr<ParticleFx>   autoHazeLargeFx;
+    std::vector<AutoHazeSlot>     autoHazeSlots;
+    std::vector<FireHaze::Source> autoHazeCandidates;
+    std::vector<Tempest::Vec3>    explicitHazePos;
+    uint32_t                      autoHazeActiveCount = 0u;
+    uint32_t                      autoHazeLastCandCount = 0u;
+    uint32_t                      autoHazeLastExplicitCount = 0u;
+    void       syncAutoHaze();
+
     uint64_t                      lastUpdate=0;
     uint64_t                      now=0;  // the world tick of the update: the curl field's clock and the flicker's
 
