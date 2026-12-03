@@ -11,9 +11,9 @@
 #include "gapi/shaderreflection.h"
 
 #include "../utility/smallarray.h"
+#include <vector>
 #if defined(OPENGOTHIC_ENABLE_FRAME_PROFILE) && OPENGOTHIC_ENABLE_FRAME_PROFILE
 #include <string>
-#include <vector>
 #endif
 
 namespace Tempest {
@@ -154,6 +154,7 @@ class VCommandBuffer:public AbstractGraphicsApi::CommandBuffer {
 
     void pushChunk();
     void newChunk();
+    VkCommandBuffer allocChunk();
 #if defined(OPENGOTHIC_ENABLE_FRAME_PROFILE) && OPENGOTHIC_ENABLE_FRAME_PROFILE
     void profileBegin();
     void profileDraw();
@@ -178,15 +179,17 @@ class VCommandBuffer:public AbstractGraphicsApi::CommandBuffer {
       };
 
     struct Bindings : Detail::Bindings {
-      NonUniqResId read  = NonUniqResId::I_None;
-      NonUniqResId write = NonUniqResId::I_None;
-      bool         host  = false;
-      bool         durty = false;
+      NonUniqResId read          = NonUniqResId::I_None;
+      NonUniqResId write         = NonUniqResId::I_None;
+      bool         host          = false;
+      uint32_t     dirtyGraphics = ~uint32_t(0);
+      uint32_t     dirtyCompute  = ~uint32_t(0);
       };
 
     VDevice&                                device;
     VCommandPool                            pool;
     VkCommandBuffer                         impl=nullptr;
+    std::vector<VkCommandBuffer>            freeChunks;
 
     ResourceState                           resState;
     std::shared_ptr<VFramebufferMap::RenderPass> passRp;
@@ -196,14 +199,18 @@ class VCommandBuffer:public AbstractGraphicsApi::CommandBuffer {
     Bindings                                bindings;
     VPushDescriptor                         pushDescriptors;
 
-    RpState                                 state           = NoRecording;
-    VPipeline*                              curDrawPipeline = nullptr;
-    VCompPipeline*                          curCompPipeline = nullptr;
-    VkBuffer                                curVbo          = VK_NULL_HANDLE;
-    size_t                                  vboStride       = 0;
-    VkPipelineLayout                        pipelineLayout  = VK_NULL_HANDLE;
+    RpState                                 state             = NoRecording;
+    VPipeline*                              curDrawPipeline   = nullptr;
+    VCompPipeline*                          curCompPipeline   = nullptr;
+    VkPipeline                              boundDrawPipeline = VK_NULL_HANDLE;
+    VkPipelineLayout                        boundDrawLayout   = VK_NULL_HANDLE;
+    VkPipeline                              boundCompPipeline = VK_NULL_HANDLE;
+    VkPipelineLayout                        boundCompLayout   = VK_NULL_HANDLE;
+    VkPipelineLayout                        pushLayout        = VK_NULL_HANDLE;
+    VkBuffer                                curVbo            = VK_NULL_HANDLE;
+    size_t                                  vboStride         = 0;
     bool                                    reuseDescriptorArrays = false;
-    bool                                    splitDescriptors = false;
+    bool                                    splitDescriptors      = false;
 
     bool                                    isDbgRegion = false;
   };

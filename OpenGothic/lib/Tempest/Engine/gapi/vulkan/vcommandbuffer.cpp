@@ -13,6 +13,7 @@
 #include "vtexture.h"
 #include "vframebuffermap.h"
 #include "vaccelerationstructure.h"
+#include <bit>
 #if defined(OPENGOTHIC_ENABLE_FRAME_PROFILE) && OPENGOTHIC_ENABLE_FRAME_PROFILE
 #include "frameprofile.h"
 #include <cstdlib>
@@ -343,6 +344,10 @@ VCommandBuffer::~VCommandBuffer() {
   if(impl!=nullptr) {
     vkFreeCommandBuffers(device.device.impl,pool.impl,1,&impl);
     }
+  if(!freeChunks.empty()) {
+    vkFreeCommandBuffers(device.device.impl,pool.impl,uint32_t(freeChunks.size()),freeChunks.data());
+    freeChunks.clear();
+    }
 
   if(chunks.size()==0)
     return;
@@ -360,15 +365,16 @@ VCommandBuffer::~VCommandBuffer() {
 void VCommandBuffer::reset() {
   vkAssert(vkResetCommandPool(device.device.impl,pool.impl,0));
 
-  SmallArray<VkCommandBuffer,MaxCmdChunks> flat(chunks.size());
+  if(impl!=nullptr) {
+    freeChunks.push_back(impl);
+    impl = nullptr;
+    }
   auto node = chunks.begin();
   if(chunks.size()>0) {
     impl = node->val[0].impl;
-    vkResetCommandBuffer(impl,VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT);
     }
   for(size_t i=1; i<chunks.size(); ++i) {
-    auto cmd = node->val[i%chunks.chunkSize].impl;
-    vkFreeCommandBuffers(device.device.impl,pool.impl,1,&cmd);
+    freeChunks.push_back(node->val[i%chunks.chunkSize].impl);
     if((i+1)%chunks.chunkSize==0)
       node = node->next;
     }
@@ -377,9 +383,16 @@ void VCommandBuffer::reset() {
   swapchainSync.reserve(swapchainSync.size());
   swapchainSync.clear();
 
-  bindings = Bindings();
+  bindings          = Bindings();
+  curDrawPipeline   = nullptr;
+  curCompPipeline   = nullptr;
+  boundDrawPipeline = VK_NULL_HANDLE;
+  boundDrawLayout   = VK_NULL_HANDLE;
+  boundCompPipeline = VK_NULL_HANDLE;
+  boundCompLayout   = VK_NULL_HANDLE;
+  pushLayout        = VK_NULL_HANDLE;
   reuseDescriptorArrays = false;
-  splitDescriptors = false;
+  splitDescriptors      = false;
   pushDescriptors.reset();
   }
 
@@ -454,9 +467,12 @@ void VCommandBuffer::beginRendering(const FrameBufferDesc& fbo, size_t fboSize, 
     resState.flush(*this);
     }
 
-  bindings.read  = NonUniqResId::I_None;
-  bindings.write = NonUniqResId::I_None;
-  bindings.host  = false;
+  bindings.read          = NonUniqResId::I_None;
+  bindings.write         = NonUniqResId::I_None;
+  bindings.host          = false;
+  bindings.dirtyGraphics = ~uint32_t(0);
+  bindings.dirtyCompute  = ~uint32_t(0);
+  boundDrawPipeline      = VK_NULL_HANDLE;
 
   if(state!=Idle) {
     newChunk();
@@ -563,18 +579,23 @@ void VCommandBuffer::setPipeline(AbstractGraphicsApi::Pipeline& p) {
     auto inst = px.instance(passDyn, rp, VK_NULL_HANDLE, px.defaultStride);
     vkCmdBindPipeline(impl, VK_PIPELINE_BIND_POINT_GRAPHICS, inst);
 
-    pushData.durty  = pushData.durty || px.pb.size!=prevPushSize;
-    bindings.durty  = bindings.durty || px.pb.size!=prevPushSize;
-    curDrawPipeline = &px;
-    vboStride       = px.defaultStride;
-    pipelineLayout  = VK_NULL_HANDLE;
+    pushData.durty = pushData.durty || px.pb.size!=prevPushSize;
+    if(px.pb.size!=prevPushSize)
+      bindings.dirtyGraphics |= px.layout.active;
+    curDrawPipeline   = &px;
+    boundDrawPipeline = inst;
+    boundDrawLayout   = VK_NULL_HANDLE;
+    vboStride         = px.defaultStride;
     return;
     }
 
-  bindings.durty  = true;
-  curDrawPipeline = &px;
-  vboStride       = px.defaultStride;
-  pipelineLayout  = VK_NULL_HANDLE; // clear until draw
+  if(curDrawPipeline==&px && vboStride==px.defaultStride && boundDrawPipeline!=VK_NULL_HANDLE)
+    return;
+
+  curDrawPipeline        = &px;
+  vboStride              = px.defaultStride;
+  boundDrawPipeline      = VK_NULL_HANDLE;
+  bindings.dirtyGraphics |= px.layout.active;
   }
 
 void VCommandBuffer::setComputePipeline(AbstractGraphicsApi::CompPipeline& p) {
@@ -587,17 +608,20 @@ void VCommandBuffer::setComputePipeline(AbstractGraphicsApi::CompPipeline& p) {
     auto inst = px.instance(VK_NULL_HANDLE);
     vkCmdBindPipeline(impl, VK_PIPELINE_BIND_POINT_COMPUTE, inst);
 
-    pushData.durty  = pushData.durty || px.pb.size!=prevPushSize;
-    bindings.durty  = bindings.durty || px.pb.size!=prevPushSize;
-    bindings.durty  = true;
-    curCompPipeline = &px;
-    pipelineLayout  = VK_NULL_HANDLE;
+    pushData.durty         = pushData.durty || px.pb.size!=prevPushSize;
+    bindings.dirtyCompute |= ~uint32_t(0);
+    curCompPipeline        = &px;
+    boundCompPipeline      = inst;
+    boundCompLayout        = VK_NULL_HANDLE;
     return;
     }
 
-  bindings.durty  = true;
-  curCompPipeline = &px;
-  pipelineLayout  = VK_NULL_HANDLE; // clear until dispatch
+  if(curCompPipeline==&px && boundCompPipeline!=VK_NULL_HANDLE)
+    return;
+
+  curCompPipeline        = &px;
+  boundCompPipeline      = VK_NULL_HANDLE;
+  bindings.dirtyCompute |= px.layout.active;
   }
 
 void VCommandBuffer::setGraphicsDescriptorArrayReuse(bool enabled) {
@@ -645,7 +669,8 @@ void VCommandBuffer::handleSync(const ShaderReflection::LayoutDesc& lay, const S
     bindings.host  = false;
     }
 
-  for(size_t i=0; i<MaxBindings; ++i) {
+  for(uint32_t mask=lay.active; mask!=0; mask &= mask-1) {
+    const size_t i         = std::countr_zero(mask);
     NonUniqResId nonUniqId = NonUniqResId::I_None;
     auto         data      = bindings.data[i];
     if(data==nullptr)
@@ -695,45 +720,55 @@ void VCommandBuffer::handleSync(const ShaderReflection::LayoutDesc& lay, const S
   }
 
 void VCommandBuffer::implSetUniforms(const PipelineStage st) {
-  const bool split = st==PipelineStage::S_Graphics && reuseDescriptorArrays &&
-                     curDrawPipeline->canSplitDescriptors();
-  if(!bindings.durty && split==splitDescriptors)
-    return;
-
   using PushBlock  = ShaderReflection::PushBlock;
   using LayoutDesc = ShaderReflection::LayoutDesc;
   using SyncDesc   = ShaderReflection::SyncDesc;
 
-  const LayoutDesc*   lay       = nullptr;
-  const SyncDesc*     sync      = nullptr;
-  const PushBlock*    pb        = nullptr;
+  const LayoutDesc*                lay           = nullptr;
+  const SyncDesc*                  sync          = nullptr;
+  const PushBlock*                 pb            = nullptr;
+  VPoolCache::BindlessLayoutCache* bindlessCache = nullptr;
 
-  VkPipelineLayout    pLay      = VK_NULL_HANDLE;
-  VkPipelineBindPoint bindPoint = VK_PIPELINE_BIND_POINT_MAX_ENUM;
+  VkDescriptorSetLayout dLay      = VK_NULL_HANDLE;
+  VkPipelineLayout      pLay      = VK_NULL_HANDLE;
+  VkPipelineBindPoint   bindPoint = VK_PIPELINE_BIND_POINT_MAX_ENUM;
+  bool                  split     = false;
+
   switch(st) {
     case PipelineStage::S_Graphics:
-      lay       = &curDrawPipeline->layout;
-      sync      = &curDrawPipeline->sync;
-      pb        = &curDrawPipeline->pb;
-      pLay      = curDrawPipeline->pipelineLayout;
-      bindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+      lay           = &curDrawPipeline->layout;
+      sync          = &curDrawPipeline->sync;
+      pb            = &curDrawPipeline->pb;
+      dLay          = curDrawPipeline->descSetLayout;
+      pLay          = curDrawPipeline->pipelineLayout;
+      bindlessCache = &curDrawPipeline->bindlessCache;
+      bindPoint     = VK_PIPELINE_BIND_POINT_GRAPHICS;
+      split         = reuseDescriptorArrays && curDrawPipeline->canSplitDescriptors();
+      if(boundDrawPipeline!=VK_NULL_HANDLE && (bindings.dirtyGraphics & lay->active)==0 && split==splitDescriptors)
+        return;
       break;
     case PipelineStage::S_Compute:
-      lay       = &curCompPipeline->layout;
-      sync      = &curCompPipeline->sync;
-      pb        = &curCompPipeline->pb;
-      pLay      = curCompPipeline->pipelineLayout;
-      bindPoint = VK_PIPELINE_BIND_POINT_COMPUTE;
+      lay           = &curCompPipeline->layout;
+      sync          = &curCompPipeline->sync;
+      pb            = &curCompPipeline->pb;
+      dLay          = curCompPipeline->descSetLayout;
+      pLay          = curCompPipeline->pipelineLayout;
+      bindlessCache = &curCompPipeline->bindlessCache;
+      bindPoint     = VK_PIPELINE_BIND_POINT_COMPUTE;
+      if(boundCompPipeline!=VK_NULL_HANDLE && (bindings.dirtyCompute & lay->active)==0)
+        return;
       break;
     default:
-      break;
+      return;
     }
 
   handleSync(*lay, *sync, st);
 
   if(device.props.hasDescriptorHeap) {
     if(lay->active==0) {
-      bindings.durty = false;
+      if(st==PipelineStage::S_Graphics)
+        bindings.dirtyGraphics = 0; else
+        bindings.dirtyCompute  = 0;
       return;
       }
 
@@ -747,7 +782,9 @@ void VCommandBuffer::implSetUniforms(const PipelineStage st) {
     pushDataInfo.data.address = heapIndices;
     pushDataInfo.data.size    = sizeof(uint32_t)*lay->size();
     vkCmdPushDataEXT(impl, &pushDataInfo);
-    bindings.durty = false;
+    if(st==PipelineStage::S_Graphics)
+      bindings.dirtyGraphics &= ~lay->active; else
+      bindings.dirtyCompute  &= ~lay->active;
     return;
     }
 
@@ -756,56 +793,67 @@ void VCommandBuffer::implSetUniforms(const PipelineStage st) {
     pLay = dset.pLay;
     vkCmdBindDescriptorSets(impl, bindPoint, pLay, 0, 2, dset.sets, 0, nullptr);
     } else if(lay->isUpdateAfterBind()) {
-    auto dset = device.descPool.allocBindless(*pb, *lay, bindings);
+    auto dset = device.descPool.allocBindless(*pb, *lay, bindings, bindlessCache);
     pLay = dset.pLay;
     vkCmdBindDescriptorSets(impl, bindPoint,
                             pLay, 0, 1,
                             &dset.set, 0, nullptr);
     } else {
-    auto dset = pushDescriptors.push(*pb, *lay, bindings);
+    auto dset = pushDescriptors.push(dLay, *lay, bindings);
     vkCmdBindDescriptorSets(impl, bindPoint,
                             pLay, 0, 1,
                             &dset, 0, nullptr);
     }
 
-  if(pLay!=pipelineLayout && st==PipelineStage::S_Graphics) {
-    auto& pso  = *curDrawPipeline;
-    auto  rp   = (passRp!=nullptr ? passRp->pass : VK_NULL_HANDLE);
-    auto  inst = pso.instance(passDyn, rp, pLay, vboStride, split);
-    vkCmdBindPipeline(impl, bindPoint, inst);
-    pipelineLayout = pLay;
-    pushData.durty = true;
+  if(st==PipelineStage::S_Graphics) {
+    if(boundDrawPipeline==VK_NULL_HANDLE || boundDrawLayout!=pLay) {
+      auto& pso  = *curDrawPipeline;
+      auto  rp   = (passRp!=nullptr ? passRp->pass : VK_NULL_HANDLE);
+      auto  inst = pso.instance(passDyn, rp, pLay, vboStride, split);
+      vkCmdBindPipeline(impl, bindPoint, inst);
+      boundDrawPipeline = inst;
+      if(boundDrawLayout!=pLay)
+        pushData.durty = true;
+      boundDrawLayout = pLay;
+      }
+    splitDescriptors        = split;
+    bindings.dirtyGraphics &= ~lay->active;
     }
-  else if(pLay!=pipelineLayout && st==PipelineStage::S_Compute) {
-    auto& pso  = *curCompPipeline;
-    auto  inst = pso.instance(pLay);
-    vkCmdBindPipeline(impl, bindPoint, inst);
-    pipelineLayout = pLay;
-    pushData.durty = true;
+  else if(st==PipelineStage::S_Compute) {
+    if(boundCompPipeline==VK_NULL_HANDLE || boundCompLayout!=pLay) {
+      auto& pso  = *curCompPipeline;
+      auto  inst = pso.instance(pLay);
+      vkCmdBindPipeline(impl, bindPoint, inst);
+      boundCompPipeline = inst;
+      if(boundCompLayout!=pLay)
+        pushData.durty = true;
+      boundCompLayout = pLay;
+      }
+    bindings.dirtyCompute &= ~lay->active;
     }
-  splitDescriptors = split;
-  bindings.durty   = false;
   }
 
 void VCommandBuffer::implSetPushData(const PipelineStage st) {
-  if(!pushData.durty)
-    return;
-  pushData.durty = false;
-
-  const ShaderReflection::PushBlock* pb = nullptr;
+  const ShaderReflection::PushBlock* pb   = nullptr;
+  VkPipelineLayout                   pLay = VK_NULL_HANDLE;
   switch(st) {
     case PipelineStage::S_Graphics:
-      pb = &curDrawPipeline->pb;
+      pb   = &curDrawPipeline->pb;
+      pLay = boundDrawLayout;
       break;
     case PipelineStage::S_Compute:
-      pb = &curCompPipeline->pb;
+      pb   = &curCompPipeline->pb;
+      pLay = boundCompLayout;
       break;
     default:
-      break;
+      return;
     }
 
   if(pb->size==0)
     return;
+  if(!pushData.durty && pushLayout==pLay)
+    return;
+  pushData.durty = false;
 
   assert(pb->size<=pushData.size);
   if(device.props.hasDescriptorHeap) {
@@ -818,42 +866,66 @@ void VCommandBuffer::implSetPushData(const PipelineStage st) {
     vkCmdPushDataEXT(impl, &pushDataInfo);
     } else {
     auto stages = nativeFormat(pb->stage);
-    vkCmdPushConstants(impl, pipelineLayout, stages, 0, uint32_t(pb->size), pushData.data);
+    vkCmdPushConstants(impl, pLay, stages, 0, uint32_t(pb->size), pushData.data);
+    pushLayout = pLay;
     }
   }
 
 void VCommandBuffer::setBinding(size_t id, AbstractGraphicsApi::Texture *tex, uint32_t mipLevel, const ComponentMapping& map, const Sampler &smp) {
-  bindings.data  [id] = tex;
-  bindings.smp   [id] = smp;
-  bindings.map   [id] = map;
-  bindings.offset[id] = mipLevel;
-  bindings.durty      = true;
-  bindings.array      = bindings.array & ~(1u << id);
+  const uint32_t bit = 1u << id;
+  if(bindings.data[id]==tex && bindings.offset[id]==mipLevel &&
+     bindings.map[id]==map && bindings.smp[id]==smp &&
+     (bindings.array & bit)==0)
+    return;
+  bindings.data  [id]    = tex;
+  bindings.smp   [id]    = smp;
+  bindings.map   [id]    = map;
+  bindings.offset[id]    = mipLevel;
+  bindings.array        &= ~bit;
+  bindings.dirtyGraphics |= bit;
+  bindings.dirtyCompute  |= bit;
   }
 
 void VCommandBuffer::setBinding(size_t id, AbstractGraphicsApi::Buffer *buf, size_t offset) {
-  bindings.data  [id] = buf;
-  bindings.offset[id] = uint32_t(offset);
-  bindings.durty      = true;
-  bindings.array      = bindings.array & ~(1u << id);
+  const uint32_t bit = 1u << id;
+  const uint32_t off = uint32_t(offset);
+  if(bindings.data[id]==buf && bindings.offset[id]==off && (bindings.array & bit)==0)
+    return;
+  bindings.data  [id]    = buf;
+  bindings.offset[id]    = off;
+  bindings.array        &= ~bit;
+  bindings.dirtyGraphics |= bit;
+  bindings.dirtyCompute  |= bit;
   }
 
 void VCommandBuffer::setBinding(size_t id, AbstractGraphicsApi::DescArray *arr) {
-  bindings.data[id] = arr;
-  bindings.durty    = true;
-  bindings.array    = bindings.array | (1u << id);
+  const uint32_t bit = 1u << id;
+  if(bindings.data[id]==arr && (bindings.array & bit)!=0)
+    return;
+  bindings.data[id]      = arr;
+  bindings.array        |= bit;
+  bindings.dirtyGraphics |= bit;
+  bindings.dirtyCompute  |= bit;
   }
 
 void VCommandBuffer::setBinding(size_t id, AbstractGraphicsApi::AccelerationStructure* tlas) {
-  bindings.data[id] = tlas;
-  bindings.durty    = true;
-  bindings.array    = bindings.array & ~(1u << id);
+  const uint32_t bit = 1u << id;
+  if(bindings.data[id]==tlas && (bindings.array & bit)==0)
+    return;
+  bindings.data[id]      = tlas;
+  bindings.array        &= ~bit;
+  bindings.dirtyGraphics |= bit;
+  bindings.dirtyCompute  |= bit;
   }
 
 void VCommandBuffer::setBinding(size_t id, const Sampler &smp) {
-  bindings.smp[id] = smp;
-  bindings.durty   = true;
-  bindings.array   = bindings.array & ~(1u << id);
+  const uint32_t bit = 1u << id;
+  if(bindings.smp[id]==smp && (bindings.array & bit)==0)
+    return;
+  bindings.smp[id]       = smp;
+  bindings.array        &= ~bit;
+  bindings.dirtyGraphics |= bit;
+  bindings.dirtyCompute  |= bit;
   }
 
 void VCommandBuffer::draw(const AbstractGraphicsApi::Buffer* ivbo, size_t stride, size_t voffset, size_t vsize,
@@ -947,9 +1019,9 @@ void VCommandBuffer::bindVbo(const VBuffer& vbo, size_t stride) {
     curVbo = vbo.impl;
     }
   if(T_UNLIKELY(vboStride!=stride)) {
-    vboStride      = stride;
-    bindings.durty = true;
-    pipelineLayout = VK_NULL_HANDLE; // maybe need to rebuild pso
+    vboStride              = stride;
+    boundDrawPipeline      = VK_NULL_HANDLE;
+    bindings.dirtyGraphics = ~uint32_t(0);
     }
   }
 
@@ -973,13 +1045,15 @@ void VCommandBuffer::setScissor(const Rect& r) {
   }
 
 void VCommandBuffer::setDebugMarker(std::string_view tag) {
+#if defined(OPENGOTHIC_ENABLE_FRAME_PROFILE) && OPENGOTHIC_ENABLE_FRAME_PROFILE
+  profileRegion(tag);
+#endif
+  if(!device.props.hasDebugMarker)
+    return;
   if(isDbgRegion) {
     device.vkCmdDebugMarkerEnd(impl);
     isDbgRegion = false;
     }
-#if defined(OPENGOTHIC_ENABLE_FRAME_PROFILE) && OPENGOTHIC_ENABLE_FRAME_PROFILE
-  profileRegion(tag);
-#endif
 
   if(!tag.empty()) {
     char buf[128] = {};
@@ -1354,13 +1428,7 @@ void VCommandBuffer::barrier(const AbstractGraphicsApi::SyncDesc& s, const Abstr
   auto cmd = impl;
   if(state==RenderPass) {
     if(chunks.size()==0) {
-      VkCommandBuffer cmdBuf = nullptr;
-      VkCommandBufferAllocateInfo allocInfo = {};
-      allocInfo.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-      allocInfo.commandPool        = pool.impl;
-      allocInfo.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-      allocInfo.commandBufferCount = 1;
-      vkAssert(vkAllocateCommandBuffers(device.device.impl,&allocInfo,&cmdBuf));
+      VkCommandBuffer cmdBuf = allocChunk();
 
       VkCommandBufferBeginInfo beginInfo = {};
       beginInfo.sType            = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -1426,15 +1494,26 @@ void VCommandBuffer::pushChunk() {
     }
   }
 
-void VCommandBuffer::newChunk() {
-  pushChunk();
-
+VkCommandBuffer VCommandBuffer::allocChunk() {
+  if(!freeChunks.empty()) {
+    VkCommandBuffer ret = freeChunks.back();
+    freeChunks.pop_back();
+    return ret;
+    }
+  VkCommandBuffer ret = nullptr;
   VkCommandBufferAllocateInfo allocInfo = {};
   allocInfo.sType              = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
   allocInfo.commandPool        = pool.impl;
   allocInfo.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
   allocInfo.commandBufferCount = 1;
-  vkAssert(vkAllocateCommandBuffers(device.device.impl,&allocInfo,&impl));
+  vkAssert(vkAllocateCommandBuffers(device.device.impl,&allocInfo,&ret));
+  return ret;
+  }
+
+void VCommandBuffer::newChunk() {
+  pushChunk();
+
+  impl = allocChunk();
 
   VkCommandBufferBeginInfo beginInfo = {};
   beginInfo.sType            = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -1442,9 +1521,17 @@ void VCommandBuffer::newChunk() {
   beginInfo.pInheritanceInfo = nullptr;
   vkAssert(vkBeginCommandBuffer(impl,&beginInfo));
 
-  curVbo         = VK_NULL_HANDLE;
-  pushData.durty = true;
-  bindings.durty = true;
+  curVbo                 = VK_NULL_HANDLE;
+  curDrawPipeline        = nullptr;
+  curCompPipeline        = nullptr;
+  boundDrawPipeline      = VK_NULL_HANDLE;
+  boundDrawLayout        = VK_NULL_HANDLE;
+  boundCompPipeline      = VK_NULL_HANDLE;
+  boundCompLayout        = VK_NULL_HANDLE;
+  pushLayout             = VK_NULL_HANDLE;
+  pushData.durty         = true;
+  bindings.dirtyGraphics = ~uint32_t(0);
+  bindings.dirtyCompute  = ~uint32_t(0);
   pushDescriptors.onNextCmdChunk();
   }
 

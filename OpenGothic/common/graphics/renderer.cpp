@@ -1407,6 +1407,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     wview.simulateClothGpu(cmd, fId);
     }
   if(history) {
+    FrameProfile::Scope z(FrameProfile::Zone::GBufferRecord);
     const bool rebuiltTextureBank = wview.drawBuckets().textureBankRebuilt();
     if(rebuiltTextureBank)
       cmd.setGraphicsDescriptorArrayReuse(true);

@@ -6,6 +6,7 @@
 #include "vulkan_sdk.h"
 
 #include "gapi/vulkan/vframebuffermap.h"
+#include "gapi/vulkan/vpoolcache.h"
 #include "gapi/vulkan/vshader.h"
 #include "gapi/shaderreflection.h"
 #include "utility/dptr.h"
@@ -41,8 +42,10 @@ class VPipeline : public AbstractGraphicsApi::Pipeline {
     LayoutDesc         layout;
     SyncDesc           sync;
 
-    VkPipelineLayout   pipelineLayout = VK_NULL_HANDLE;
-    uint32_t           defaultStride  = 0;
+    VkDescriptorSetLayout           descSetLayout  = VK_NULL_HANDLE;
+    VkPipelineLayout                pipelineLayout = VK_NULL_HANDLE;
+    VPoolCache::BindlessLayoutCache bindlessCache;
+    uint32_t                        defaultStride  = 0;
 
     bool               canSplitDescriptors() const { return supportsSplitDescriptors; }
     VkPipeline         instance(const VkPipelineRenderingCreateInfoKHR& info, VkRenderPass pass, VkPipelineLayout pLay, size_t stride,
@@ -119,8 +122,10 @@ class VCompPipeline : public AbstractGraphicsApi::CompPipeline {
     LayoutDesc           layout;
     SyncDesc             sync;
 
-    VkPipelineLayout     pipelineLayout = VK_NULL_HANDLE;
-    VkPipeline           impl           = VK_NULL_HANDLE;
+    VkDescriptorSetLayout           descSetLayout  = VK_NULL_HANDLE;
+    VkPipelineLayout                pipelineLayout = VK_NULL_HANDLE;
+    VPoolCache::BindlessLayoutCache bindlessCache;
+    VkPipeline                      impl           = VK_NULL_HANDLE;
 
   private:
     struct Inst {
