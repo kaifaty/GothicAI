@@ -1,6 +1,7 @@
 #pragma once
 
 #include "modhost.h"
+#include "utils/deadlineheap.h"
 
 #include <lua.h>
 #include <lualib.h>
@@ -8,28 +9,39 @@
 #include <cmath>
 #include <map>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace modkit {
 
+struct ModHost::TimerRecord final {
+  uint64_t id         = 0;
+  uint64_t intervalMs = 0; // 0 = one-shot (`timers.after`), > 0 = periodic (`timers.every`)
+  uint32_t heapHandle = IndexedDeadlineHeap<uint64_t, uint64_t, uint64_t>::InvalidHandle;
+  int      fnRef      = LUA_NOREF;
+  bool     inCallback = false;
+  bool     cancelled  = false;
+  };
+
 struct ModHost::ModRuntime final {
-  ModManifest                             manifest;
-  std::filesystem::path                   rootDir;
-  ModHost::AllocTracker                   alloc;
-  lua_State*                              L                = nullptr;
-  int                                     trampolineRef    = LUA_NOREF;
-  bool                                    enabled          = true;
-  uint32_t                                faultCount       = 0;
-  uint32_t                                consecutiveFault = 0;
-  std::string                             lastError;
-  std::map<std::string, std::vector<int>> eventRefs;
-  std::map<std::string, std::vector<int>> hookRefs;
-  std::vector<RegisteredPanelDef>         registeredPanels;
-  std::vector<RegisteredSettingDef>       registeredSettings;
-  std::vector<RegisteredHotkeyDef>        registeredHotkeys;
-  std::vector<StatusSpec>                 registeredStatuses;
-  std::vector<ModHost::TimerEntry>        timers;
-  ModHost*                                host             = nullptr;
+  ModManifest                                       manifest;
+  std::filesystem::path                             rootDir;
+  ModHost::AllocTracker                             alloc;
+  lua_State*                                        L                = nullptr;
+  int                                               trampolineRef    = LUA_NOREF;
+  bool                                              enabled          = true;
+  uint32_t                                          faultCount       = 0;
+  uint32_t                                          consecutiveFault = 0;
+  std::string                                       lastError;
+  std::map<std::string, std::vector<int>>           eventRefs;
+  std::map<std::string, std::vector<int>>           hookRefs;
+  std::vector<RegisteredPanelDef>                   registeredPanels;
+  std::vector<RegisteredSettingDef>                 registeredSettings;
+  std::vector<RegisteredHotkeyDef>                  registeredHotkeys;
+  std::vector<StatusSpec>                           registeredStatuses;
+  IndexedDeadlineHeap<uint64_t, uint64_t, uint64_t> timerHeap;
+  std::unordered_map<uint64_t, TimerRecord>         timerRecords;
+  ModHost*                                          host             = nullptr;
   };
 
 namespace detail {

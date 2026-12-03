@@ -184,18 +184,13 @@ class ModHost final {
     // Public helpers for C->Luau callbacks (accessed via lightuserdata upvalues).
     struct ModRuntime;
     struct CallScope;
+    struct TimerRecord;
 
   private:
     struct AllocTracker final {
       size_t liveBytes  = 0;
       size_t peakBytes  = 0;
       size_t limitBytes = 0;
-      };
-
-    struct TimerEntry final {
-      uint64_t id        = 0;
-      uint64_t fireAtMs  = 0;
-      int      fnRef     = -1;
       };
 
     struct Watchdog final {
@@ -235,9 +230,13 @@ class ModHost final {
     void bindPhase4QueryGlobals(ModRuntime& mod, lua_State* L);
     void bindV2QueryGlobals(ModRuntime& mod, lua_State* L);
     void bindStatusGlobals(ModRuntime& mod, lua_State* L);
+    void bindTimerGlobals(ModRuntime& mod, lua_State* L);
     void bindUiGlobals(ModRuntime& mod, lua_State* L);
     void bindPhase4TxMethods(ModRuntime& mod, lua_State* L);
     void bindV2TxMethods(ModRuntime& mod, lua_State* L);
+    void bindStatusTxMethods(ModRuntime& mod, lua_State* L);
+    void tickTimers(IWorldAdapter& world);
+    void clearModTimers(ModRuntime& mod);
     void tickV2(IWorldAdapter& world, uint64_t dtMs);
     PanelSpec buildModHubPanel() const;
     void      handleModHubAction(IWorldAdapter& world, std::string_view actionId);

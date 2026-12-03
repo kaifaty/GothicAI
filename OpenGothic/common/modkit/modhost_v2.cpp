@@ -204,6 +204,10 @@ void ModHost::bindV2QueryGlobals(ModRuntime& mod, lua_State* L) {
     lua_pushinteger(s, sp->damage);                                   lua_setfield(s, -2, "damage");
     lua_pushlstring(s, sp->damageType.data(), sp->damageType.size()); lua_setfield(s, -2, "damage_type");
     lua_pushnumber(s, double(sp->range));                             lua_setfield(s, -2, "range");
+    if(!sp->applyStatus.empty()) {
+      lua_pushlstring(s, sp->applyStatus.data(), sp->applyStatus.size());
+      lua_setfield(s, -2, "apply_status");
+      }
     return 1;
     });
 
@@ -402,6 +406,8 @@ void ModHost::tickV2(IWorldAdapter& world, uint64_t dtMs) {
     const bool wasIn  = activeHeroZones.count(zone.id) != 0;
     if(inside && !wasIn) {
       activeHeroZones.insert(zone.id);
+      if(!zone.applyStatus.empty())
+        world.applyStatus(hero, zone.applyStatus);
       ModEvent ev;
       ev.name = "modkit:zone_enter";
       ev.payload.emplace("zone_id",   zone.id);
@@ -417,6 +423,8 @@ void ModHost::tickV2(IWorldAdapter& world, uint64_t dtMs) {
       }
     else if(!inside && wasIn) {
       activeHeroZones.erase(zone.id);
+      if(!zone.applyStatus.empty() && zone.removeStatusOnExit)
+        world.removeStatus(hero, zone.applyStatus);
       ModEvent ev;
       ev.name = "modkit:zone_exit";
       ev.payload.emplace("zone_id",   zone.id);

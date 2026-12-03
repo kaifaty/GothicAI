@@ -23,35 +23,6 @@ struct ModEvent final {
   std::map<std::string, ItemPropValue> payload;
   };
 
-// Data-only status effect specification bridged between Luau mods (`status.register`)
-// and World's sparse event-driven StatusEffectSystem.
-struct StatusSpec final {
-  std::string id;
-  uint32_t    tags                = 0;
-  uint32_t    dispelsTags         = 0;
-  uint32_t    blockedByTags       = 0;
-  uint8_t     stackPolicy         = 0; // 0=Refresh, 1=Stack, 2=ReplaceStrongest, 3=Independent
-  uint16_t    maxStacks           = 1;
-  uint64_t    durationMs          = 0; // 0 = permanent until removed/dispelled
-  uint64_t    tickIntervalMs      = 0; // 0 = no periodic tick
-  float       magnitude           = 1.f;
-  float       damageOutgoingScale = 1.f;
-  float       damageIncomingScale = 1.f;
-  float       moveSpeedScale      = 1.f;
-  float       staminaRegenScale   = 1.f;
-  int32_t     armorFlat           = 0;
-  int32_t     hpTickDelta         = 0;
-  int32_t     manaTickDelta       = 0;
-  };
-
-struct StatusModSummary final {
-  float   damageOutgoingScale = 1.f;
-  float   damageIncomingScale = 1.f;
-  float   moveSpeedScale      = 1.f;
-  float   staminaRegenScale   = 1.f;
-  int32_t armorFlat           = 0;
-  };
-
 // Abstract world interface implemented by both RealWorldAdapter (Gothic2Notr)
 // and HeadlessWorldAdapter (gothic-mod-runner / unit tests).
 class IWorldAdapter {
@@ -206,6 +177,12 @@ class TxPlan final {
     void addSetCameraMode(std::string mode);
     void addPlaySound(std::string soundName, std::optional<Vec3f> pos = std::nullopt);
 
+    // Event-driven status effect operations.
+    void addApplyStatus(EntityId target, std::string statusId, EntityId source = EntityId{},
+                        uint64_t durationMs = 0, float magnitude = -1.f);
+    void addRemoveStatus(EntityId target, std::string statusId);
+    void addDispelStatus(EntityId target, uint32_t tagMask);
+
     bool hasPendingOnceKey(std::string_view key) const;
     std::vector<EntityId> xpTargets() const;
     const std::string& modId() const noexcept { return ownerMod; }
@@ -247,16 +224,23 @@ class TxPlan final {
       SetWeather,
       SetCameraMode,
       PlaySound,
+      ApplyStatus,
+      RemoveStatus,
+      DispelStatus,
       };
 
     struct Op final {
       OpKind                           kind = OpKind::Toast;
       EntityId                         entity{};
+      EntityId                         sourceEntity{};
       ItemUid                          itemUid{};
       std::string                      strA;
       std::string                      strB;
-      uint32_t                         count = 0;
-      int64_t                          delta = 0;
+      uint32_t                         count   = 0;
+      uint32_t                         tagMask = 0;
+      uint64_t                         uint64A = 0;
+      float                            floatA  = -1.f;
+      int64_t                          delta   = 0;
       int32_t                          intA  = 0;
       int32_t                          intB  = 0;
       std::optional<Vec3f>             pos;

@@ -386,11 +386,211 @@ void ModHost::bindStatusGlobals(ModRuntime& mod, lua_State* L) {
   }
 
 void ModHost::syncStatusDefs(IWorldAdapter& world) const {
+  if(activeRegistry != nullptr) {
+    for(const auto& [id, def] : activeRegistry->statusEffects())
+      world.registerStatusDef(def.spec);
+    }
   for(const auto& mod : mods) {
     if(!mod->enabled || mod->L == nullptr)
       continue;
     for(const auto& spec : mod->registeredStatuses)
       world.registerStatusDef(spec);
+    }
+  }
+
+// Expects the `tx` table on top of the Luau stack inside `world.transaction(...)`.
+void ModHost::bindStatusTxMethods(ModRuntime& mod, lua_State* L) {
+  auto addTxMethod = [&](const char* name, lua_CFunction fn) {
+    lua_pushlightuserdata(L, &mod);
+    lua_pushcclosure(L, fn, name, 1);
+    lua_setfield(L, -2, name);
+    };
+
+  // tx:apply_status(entity, statusId, opts?)
+  addTxMethod("apply_status", [](lua_State* ls) -> int {
+    auto* rt = runtimeFromUpvalue(ls);
+    auto* tx = rt != nullptr ? rt->host->currentTx : nullptr;
+    if(tx == nullptr)
+      luaL_error(ls, "transaction expired");
+    const EntityId target{static_cast<uint64_t>(luaL_checknumber(ls, 2))};
+    size_t idLen = 0;
+    const char* idStr = luaL_checklstring(ls, 3, &idLen);
+
+    EntityId source{};
+    uint64_t durationMs = 0;
+    float    magnitude  = -1.f;
+    if(lua_istable(ls, 4)) {
+      double num = 0.0;
+      if(rawFieldNumber(ls, 4, "source", num) && num > 0.0)
+        source = EntityId{static_cast<uint64_t>(num)};
+      if(rawFieldNumber(ls, 4, "duration_ms", num) && num > 0.0)
+        durationMs = static_cast<uint64_t>(std::trunc(num));
+      if(rawFieldNumber(ls, 4, "magnitude", num) && num > 0.0)
+        magnitude = static_cast<float>(num);
+      }
+
+    tx->addApplyStatus(target, std::string(idStr, idLen), source, durationMs, magnitude);
+    lua_pushboolean(ls, 1);
+    return 1;
+    });
+
+  // tx:remove_status(entity, statusId)
+  addTxMethod("remove_status", [](lua_State* ls) -> int {
+    auto* rt = runtimeFromUpvalue(ls);
+    auto* tx = rt != nullptr ? rt->host->currentTx : nullptr;
+    if(tx == nullptr)
+      luaL_error(ls, "transaction expired");
+    const EntityId target{static_cast<uint64_t>(luaL_checknumber(ls, 2))};
+    size_t idLen = 0;
+    const char* idStr = luaL_checklstring(ls, 3, &idLen);
+    tx->addRemoveStatus(target, std::string(idStr, idLen));
+    lua_pushboolean(ls, 1);
+    return 1;
+    });
+
+  // tx:dispel_status(entity, tags)
+  addTxMethod("dispel_status", [](lua_State* ls) -> int {
+    auto* rt = runtimeFromUpvalue(ls);
+    auto* tx = rt != nullptr ? rt->host->currentTx : nullptr;
+    if(tx == nullptr)
+      luaL_error(ls, "transaction expired");
+    const EntityId target{static_cast<uint64_t>(luaL_checknumber(ls, 2))};
+    const uint32_t tagMask = readTagMaskAt(ls, 3);
+    tx->addDispelStatus(target, tagMask);
+    lua_pushboolean(ls, 1);
+    return 1;
+    });
+  }
+
+void ModHost::bindTimerGlobals(ModRuntime& mod, lua_State* L) {
+  auto addFn = [&](const char* name, lua_CFunction fn) {
+    lua_pushlightuserdata(L, &mod);
+    lua_pushcclosure(L, fn, name, 1);
+    lua_setfield(L, -2, name);
+    };
+
+  lua_newtable(L);
+
+  // timers.after(delay_ms, fn) -> timer_id
+  addFn("after", [](lua_State* s) -> int {
+    auto* rt = runtimeFromUpvalue(s);
+    const double delay = luaL_checknumber(s, 1);
+    luaL_checktype(s, 2, LUA_TFUNCTION);
+    const uint64_t delayMs = (std::isfinite(delay) && delay > 0.0) ? static_cast<uint64_t>(delay) : 0u;
+    lua_pushvalue(s, 2);
+    const int ref = lua_ref(s, -1);
+    lua_pop(s, 1);
+    const uint64_t id = rt->host->nextTimerId++;
+    const uint64_t due = rt->host->simTimeMs + delayMs;
+    const uint32_t handle = rt->timerHeap.push(due, id, id);
+    rt->timerRecords.emplace(id, TimerRecord{id, 0u, handle, ref, false, false});
+    lua_pushnumber(s, static_cast<double>(id));
+    return 1;
+    });
+
+  // timers.every(interval_ms, fn) -> timer_id
+  addFn("every", [](lua_State* s) -> int {
+    auto* rt = runtimeFromUpvalue(s);
+    const double interval = luaL_checknumber(s, 1);
+    luaL_checktype(s, 2, LUA_TFUNCTION);
+    const uint64_t intervalMs = (std::isfinite(interval) && interval >= 1.0)
+                                  ? static_cast<uint64_t>(interval)
+                                  : 1u;
+    lua_pushvalue(s, 2);
+    const int ref = lua_ref(s, -1);
+    lua_pop(s, 1);
+    const uint64_t id = rt->host->nextTimerId++;
+    const uint64_t due = rt->host->simTimeMs + intervalMs;
+    const uint32_t handle = rt->timerHeap.push(due, id, id);
+    rt->timerRecords.emplace(id, TimerRecord{id, intervalMs, handle, ref, false, false});
+    lua_pushnumber(s, static_cast<double>(id));
+    return 1;
+    });
+
+  // timers.cancel(timer_id) -> boolean
+  addFn("cancel", [](lua_State* s) -> int {
+    auto* rt = runtimeFromUpvalue(s);
+    const double rawId = luaL_checknumber(s, 1);
+    if(!std::isfinite(rawId) || rawId < 1.0) {
+      lua_pushboolean(s, 0);
+      return 1;
+      }
+    const uint64_t id = static_cast<uint64_t>(rawId);
+    auto it = rt->timerRecords.find(id);
+    if(it == rt->timerRecords.end()) {
+      lua_pushboolean(s, 0);
+      return 1;
+      }
+    if(it->second.inCallback) {
+      if(it->second.cancelled) {
+        lua_pushboolean(s, 0);
+        return 1;
+        }
+      it->second.cancelled = true;
+      lua_pushboolean(s, 1);
+      return 1;
+      }
+    constexpr uint32_t kInvalid = IndexedDeadlineHeap<uint64_t, uint64_t, uint64_t>::InvalidHandle;
+    if(it->second.heapHandle != kInvalid)
+      rt->timerHeap.erase(it->second.heapHandle);
+    if(rt->L != nullptr && it->second.fnRef >= 0)
+      lua_unref(rt->L, it->second.fnRef);
+    rt->timerRecords.erase(it);
+    lua_pushboolean(s, 1);
+    return 1;
+    });
+
+  lua_setglobal(L, "timers");
+  }
+
+void ModHost::clearModTimers(ModRuntime& mod) {
+  if(mod.L != nullptr) {
+    for(const auto& [id, rec] : mod.timerRecords) {
+      if(rec.fnRef >= 0)
+        lua_unref(mod.L, rec.fnRef);
+      }
+    }
+  mod.timerRecords.clear();
+  mod.timerHeap.clear();
+  }
+
+void ModHost::tickTimers(IWorldAdapter& world) {
+  constexpr uint32_t kInvalid = IndexedDeadlineHeap<uint64_t, uint64_t, uint64_t>::InvalidHandle;
+  detail::ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
+  std::vector<uint64_t> dueIds;
+  for(auto& mod : mods) {
+    if(!mod->enabled || mod->L == nullptr || mod->timerHeap.empty())
+      continue;
+    if(mod->timerHeap.topTime() > simTimeMs)
+      continue;
+    dueIds.clear();
+    while(!mod->timerHeap.empty() && mod->timerHeap.topTime() <= simTimeMs) {
+      const auto entry = mod->timerHeap.pop();
+      if(auto it = mod->timerRecords.find(entry.payload); it != mod->timerRecords.end())
+        it->second.heapHandle = kInvalid;
+      dueIds.push_back(entry.payload);
+      }
+    for(const uint64_t id : dueIds) {
+      auto it = mod->timerRecords.find(id);
+      if(it == mod->timerRecords.end())
+        continue;
+      it->second.inCallback = true;
+      const int fnRef = it->second.fnRef;
+      if(mod->enabled && mod->L != nullptr)
+        invokeProtected(*mod, fnRef, 0, config.cpuBudgetUs);
+      it = mod->timerRecords.find(id);
+      if(it == mod->timerRecords.end())
+        continue;
+      it->second.inCallback = false;
+      if(!it->second.cancelled && it->second.intervalMs > 0u && mod->enabled && mod->L != nullptr) {
+        const uint64_t nextDue = simTimeMs + it->second.intervalMs;
+        it->second.heapHandle = mod->timerHeap.push(nextDue, id, id);
+        } else {
+        if(mod->L != nullptr && it->second.fnRef >= 0)
+          lua_unref(mod->L, it->second.fnRef);
+        mod->timerRecords.erase(it);
+        }
+      }
     }
   }
 

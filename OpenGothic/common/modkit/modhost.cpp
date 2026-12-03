@@ -165,6 +165,7 @@ ModHost::~ModHost() {
   }
 
 void ModHost::closeModLua(ModRuntime& mod) {
+  clearModTimers(mod);
   if(mod.L != nullptr) {
     lua_close(mod.L);
     mod.L = nullptr;
@@ -176,7 +177,6 @@ void ModHost::closeModLua(ModRuntime& mod) {
   mod.registeredSettings.clear();
   mod.registeredHotkeys.clear();
   mod.registeredStatuses.clear();
-  mod.timers.clear();
   mod.alloc.liveBytes = 0;
   }
 
@@ -279,23 +279,8 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
   lua_setfield(L, -2, "register");
   lua_setglobal(L, "hooks");
 
-  // timers.after(delay_ms, fn) -> timer_id
-  lua_newtable(L);
-  pushFn([](lua_State* s) -> int {
-    auto* rt = runtimeFromUpvalue(s);
-    const double delay = luaL_checknumber(s, 1);
-    luaL_checktype(s, 2, LUA_TFUNCTION);
-    const uint64_t delayMs = delay > 0.0 ? uint64_t(delay) : 0u;
-    lua_pushvalue(s, 2);
-    const int ref = lua_ref(s, -1);
-    lua_pop(s, 1);
-    const uint64_t id = rt->host->nextTimerId++;
-    rt->timers.push_back(TimerEntry{id, rt->host->simTimeMs + delayMs, ref});
-    lua_pushnumber(s, double(id));
-    return 1;
-    }, "timers.after");
-  lua_setfield(L, -2, "after");
-  lua_setglobal(L, "timers");
+  // timers.after / timers.every / timers.cancel (backed by IndexedDeadlineHeap)
+  bindTimerGlobals(mod, L);
 
   // state.get(key) / state.set(key, val)
   lua_newtable(L);
@@ -765,6 +750,7 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
 
     host->bindPhase4TxMethods(*rt, s);
     host->bindV2TxMethods(*rt, s);
+    host->bindStatusTxMethods(*rt, s);
 
     // Invoke callback: fn(tx). Propagate errors (and roll back plan) to outer pcall!
     lua_pushvalue(s, 1);
@@ -780,27 +766,25 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
     std::vector<ModEvent> queuedEvents;
     std::vector<ItemUid>  givenUids;
     std::string           txErr;
-    const bool ok = plan.commit(*host->currentWorld, *host->activeRegistry, host->state,
+    auto* savedWorld = host->currentWorld;
+    auto* savedMod   = host->currentMod;
+    host->watchdog.disarm(s);
+    const bool ok = plan.commit(*savedWorld, *host->activeRegistry, host->state,
                                 queuedEvents, givenUids, txErr);
-    if(!ok) {
-      lua_pushboolean(s, 0);
-      lua_pushlstring(s, txErr.data(), txErr.size());
-      return 2;
-      }
-
-    // Dispatch buffered events & check XP level-ups after commit (temporarily suspend currentMod/watchdog cleanly).
-    const auto xpEnts = plan.xpTargets();
-    if(!queuedEvents.empty() || !xpEnts.empty()) {
-      auto* savedWorld = host->currentWorld;
-      auto* savedMod   = host->currentMod;
-      host->watchdog.disarm(s);
+    if(ok) {
+      const auto xpEnts = plan.xpTargets();
       for(const auto& ev : queuedEvents)
         host->emitEvent(*savedWorld, ev, 1);
       for(const auto ent : xpEnts)
         host->checkLevelUp(*savedWorld, ent);
-      host->currentWorld = savedWorld;
-      host->currentMod   = savedMod;
-      host->watchdog.arm(s, host->config.cpuBudgetUs);
+      }
+    host->currentWorld = savedWorld;
+    host->currentMod   = savedMod;
+    host->watchdog.arm(s, host->config.cpuBudgetUs);
+    if(!ok) {
+      lua_pushboolean(s, 0);
+      lua_pushlstring(s, txErr.data(), txErr.size());
+      return 2;
       }
 
     lua_pushboolean(s, 1);
@@ -1104,27 +1088,7 @@ bool ModHost::reloadScripts(std::string& report) {
 void ModHost::tick(IWorldAdapter& world, uint64_t dtMs) {
   simTimeMs += dtMs;
   world.advanceWorldSim(dtMs);
-  {
-    detail::ScopeValue<IWorldAdapter*> worldScope(currentWorld, &world);
-    for(auto& mod : mods) {
-      if(!mod->enabled || mod->L == nullptr || mod->timers.empty())
-        continue;
-      std::vector<TimerEntry> due;
-      std::vector<TimerEntry> keep;
-      for(const auto& t : mod->timers) {
-        if(t.fireAtMs <= simTimeMs)
-          due.push_back(t); else
-          keep.push_back(t);
-        }
-      mod->timers = std::move(keep);
-      for(const auto& t : due) {
-        if(mod->enabled)
-          invokeProtected(*mod, t.fnRef, 0, config.cpuBudgetUs);
-        if(mod->L != nullptr)
-          lua_unref(mod->L, t.fnRef);
-        }
-      }
-  }
+  tickTimers(world);
   tickV2(world, dtMs);
   }
 

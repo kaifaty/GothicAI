@@ -235,6 +235,34 @@ void TxPlan::addPlaySound(std::string soundName, std::optional<Vec3f> pos) {
   ops.push_back(std::move(op));
   }
 
+void TxPlan::addApplyStatus(EntityId target, std::string statusId, EntityId source,
+                            uint64_t durationMs, float magnitude) {
+  Op op;
+  op.kind         = OpKind::ApplyStatus;
+  op.entity       = target;
+  op.sourceEntity = source;
+  op.strA         = std::move(statusId);
+  op.uint64A      = durationMs;
+  op.floatA       = magnitude;
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addRemoveStatus(EntityId target, std::string statusId) {
+  Op op;
+  op.kind   = OpKind::RemoveStatus;
+  op.entity = target;
+  op.strA   = std::move(statusId);
+  ops.push_back(std::move(op));
+  }
+
+void TxPlan::addDispelStatus(EntityId target, uint32_t tagMask) {
+  Op op;
+  op.kind    = OpKind::DispelStatus;
+  op.entity  = target;
+  op.tagMask = tagMask;
+  ops.push_back(std::move(op));
+  }
+
 bool TxPlan::hasPendingOnceKey(std::string_view key) const {
   for(const auto& op : ops) {
     if(op.kind == OpKind::MarkOnce && op.strA == key)
@@ -518,6 +546,39 @@ bool TxPlan::validate(const IWorldAdapter& world, const ContentRegistry& registr
           }
         break;
         }
+      case OpKind::ApplyStatus: {
+        if(!world.entityExists(op.entity)) {
+          error = "apply_status: entity does not exist";
+          return false;
+          }
+        if(op.strA.empty()) {
+          error = "apply_status: status id cannot be empty";
+          return false;
+          }
+        break;
+        }
+      case OpKind::RemoveStatus: {
+        if(!world.entityExists(op.entity)) {
+          error = "remove_status: entity does not exist";
+          return false;
+          }
+        if(op.strA.empty()) {
+          error = "remove_status: status id cannot be empty";
+          return false;
+          }
+        break;
+        }
+      case OpKind::DispelStatus: {
+        if(!world.entityExists(op.entity)) {
+          error = "dispel_status: entity does not exist";
+          return false;
+          }
+        if(op.tagMask == 0) {
+          error = "dispel_status: non-empty status tag mask required";
+          return false;
+          }
+        break;
+        }
       }
     }
   return true;
@@ -733,6 +794,15 @@ bool TxPlan::commit(IWorldAdapter& world, const ContentRegistry& registry, ModSt
         break;
       case OpKind::PlaySound:
         world.playSound(op.strA, op.pos);
+        break;
+      case OpKind::ApplyStatus:
+        world.applyStatus(op.entity, op.strA, op.sourceEntity, op.uint64A, op.floatA);
+        break;
+      case OpKind::RemoveStatus:
+        world.removeStatus(op.entity, op.strA);
+        break;
+      case OpKind::DispelStatus:
+        world.dispelStatusByTag(op.entity, op.tagMask);
         break;
       }
     }
