@@ -2,6 +2,7 @@
 #include "graphics/eyeshader.h"
 #include "graphics/foliageauto.h"
 #include "graphics/skinsss.h"
+#include "graphics/windowauto.h"
 
 #include "utils/parser.h"
 #include "resources.h"
@@ -111,6 +112,9 @@ Material::Material(const asset::Material& m, bool enableAlphaTest, bool requireA
     window = emissive>0.f ? maps.window : WindowGlow::Params();
     if(!foliage.on && !hair && !eye && !skin && !grass.on && !window.on && alpha!=Water)
       foliage = FoliageAuto::autoParams(m.name, m.texture);
+    if(!window.on && !foliage.on && !hair && !eye && !skin && !grass.on && alpha!=Water &&
+       emissive<=0.f && antitile==Material::Antitile::Off && projectionTile<=0.f)
+      WindowAuto::autoParams(m.name, m.texture, window, emissive);
     parallax = (maps.orm!=nullptr && !hair && !eye && !skin && maps.antitile==Material::Antitile::Off &&
                 maps.projectionTile<=0.f && (maps.parallax.source!=Parallax::Source::Alpha || emissive<=0.f))
                    ? maps.parallax : Parallax::Params();

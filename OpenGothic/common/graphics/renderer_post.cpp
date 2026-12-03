@@ -7,6 +7,7 @@
 
 #include "camera.h"
 #include "graphics/foliageauto.h"
+#include "graphics/windowauto.h"
 
 using namespace Tempest;
 
@@ -85,6 +86,9 @@ void Renderer::setupMotionBlurSettings() {
   FoliageAuto::setSwitch(::Settings::getI("INTERNAL", "foliageAuto")!=0);
   Log::i("render: foliage auto = ", FoliageAuto::enabled() ? "on" : "off",
          " by [INTERNAL] foliageAuto");
+  WindowAuto::setSwitch(::Settings::getI("INTERNAL", "windowAuto")!=0);
+  Log::i("render: window auto = ", WindowAuto::enabled() ? "on" : "off",
+         " by [INTERNAL] windowAuto");
   }
 
 void Renderer::prepareLandscapeBlend(WorldView& wview) {
@@ -93,6 +97,7 @@ void Renderer::prepareLandscapeBlend(WorldView& wview) {
   wview.sceneGlobals().setLandscapeBlend(allow && LandscapeBlend::seamEnabled(mode),
                                          allow && LandscapeBlend::cliffEnabled(mode));
   wview.sceneGlobals().setFoliageAuto(allow && FoliageAuto::enabled());
+  wview.sceneGlobals().setWindowAuto(allow && WindowAuto::enabled());
   }
 
 void Renderer::prepareMotionBlur(uint64_t tickCount) {

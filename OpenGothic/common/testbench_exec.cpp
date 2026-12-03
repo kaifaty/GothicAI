@@ -219,7 +219,7 @@ void exec(const std::string& line, World& w, Npc& pl, PlayerControl& ctrl) {
   dispatched=true;
   if(c=="water-film" && waterFilmCommand(waterFilmContext(),a,w,pl)) return;
   else if(c=="cloth" && clothCommand(clothContext(),a,w,pl)) return;
-  else if(c=="foliage" && foliageCommand(a,w)) return;
+  else if((c=="foliage" || c=="window") && foliageCommand(a,w)) return;
   else if(c=="hiz-verify") {
     auto& verify = bench.historyVerify;
     if(a.size()==2 && a[1]=="finish") {

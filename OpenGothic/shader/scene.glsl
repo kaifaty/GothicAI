@@ -201,6 +201,7 @@ const uint VF2_LANDSCAPE_BLEND = 0x8;  // automatic landscape seam height-blendi
 const uint VF2_LANDSCAPE_CLIFF = 0x10; // steep-cliff biplanar world projection, macro variation & x4 Vista anti-tiling
 const uint VF2_WATERFALLS      = 0x20; // procedural PBR waterfalls, plunge-pool foam, mist & wet spray zone (water/waterfall.glsl)
 const uint VF2_FOLIAGE_AUTO    = 0x40; // world-wide automatic living foliage wind & backlit leaf translucency (foliageauto.h)
+const uint VF2_WINDOW_AUTO     = 0x80; // world-wide automatic glowing night windows (windowauto.h)
 
 const uint BK_SOLID = 0x1;
 const uint BK_SKIN  = 0x2;

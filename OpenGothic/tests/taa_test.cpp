@@ -15,6 +15,8 @@
 #include "graphics/landscapeblend.h"
 #include "graphics/foliageauto.h"
 #include "graphics/foliagetree.h"
+#include "graphics/windowauto.h"
+#include "graphics/lightsource.h"
 #include "graphics/waterfalls.h"
 #include "graphics/reflections.h"
 
@@ -1491,6 +1493,81 @@ void foliageAutoMath() {
   FoliageAuto::setSwitch(true);
   }
 
+void windowAutoAndFlameMath() {
+  using S = WindowAuto::Style;
+
+  // All 12 audited window archetypes
+  require(WindowAuto::classify("", "NW_CITY_WINDOW_01.TGA") == S::ShutterStone, "city window 01 -> ShutterStone");
+  require(WindowAuto::classify("", "NW_CITY_WINDOW_02.TGA") == S::ShutterFachwerk, "city window 02 -> ShutterFachwerk");
+  require(WindowAuto::classify("", "NW_CITY_WINDOW_03.TGA") == S::ShutterFachwerk, "city window 03 -> ShutterFachwerk");
+  require(WindowAuto::classify("", "NW_CITY_STONEWALL_WINDOW_01.TGA") == S::ShutterSingle, "stonewall -> ShutterSingle");
+  require(WindowAuto::classify("", "NW_CITY_RICH_WINDOW_01.TGA") == S::LeadedRich, "rich -> LeadedRich");
+  require(WindowAuto::classify("", "OBJ_CITY_WINDOWSTONE_01.TGA") == S::FullLeaded, "windowstone -> FullLeaded");
+  require(WindowAuto::classify("", "NW_MONASTERY_WINDOW_09.TGA") == S::FullLeaded, "monastery 09 -> FullLeaded");
+  require(WindowAuto::classify("", "NW_MONASTERY_WINDOW_01.TGA") == S::MonasteryLancet, "monastery 01 -> MonasteryLancet");
+  require(WindowAuto::classify("", "NW_MONASTERY_WINDOW_10.TGA") == S::MonasteryLancet, "monastery 10 -> MonasteryLancet");
+  require(WindowAuto::classify("", "NW_MONASTERY_WINDOW_06.TGA") == S::MonasteryRound, "monastery 06 -> MonasteryRound");
+  require(WindowAuto::classify("", "NW_MONASTERY_WINDOW_11.TGA") == S::MonasteryRound, "monastery 11 -> MonasteryRound");
+  require(WindowAuto::classify("", "NW_SHIP_WALLWINDOWS_01.TGA") == S::ShipCabins, "ship -> ShipCabins");
+  require(WindowAuto::classify("", "NW_CITY_FACHWERKBASEMENT_WINDOW_01.TGA") == S::CellarSquare, "basement -> CellarSquare");
+  require(WindowAuto::classify("", "NW_CITY_WINDOW_SMALL_01.TGA") == S::CellarDiamond, "small 01 -> CellarDiamond");
+  require(WindowAuto::classify("", "NW_CITY_WINDOW_SMALL_02.TGA") == S::BoardedSlits, "small 02 -> BoardedSlits");
+  require(WindowAuto::classify("", "OW_OLDCAMP_WINDOW_01.TGA") == S::OldCampOpening, "oldcamp 01 -> OldCampOpening");
+  require(WindowAuto::classify("", "OCODWATORFENSTER.TGA") == S::OldCampOpening, "torfenster -> OldCampOpening");
+
+  // Exclusions (open frames, curtains, interior walls, wind spells/mills)
+  require(WindowAuto::classify("", "NW_MISC_WINDOW_01.TGA") == S::None, "misc open frame 01 excluded");
+  require(WindowAuto::classify("", "NW_MISC_WINDOW_02.TGA") == S::None, "misc open frame 02 excluded");
+  require(WindowAuto::classify("", "OBJ_CITY_WINDOWOODIN_01.TGA") == S::None, "curtain excluded");
+  require(WindowAuto::classify("", "OCIDWASTONEINSIDEWINDOWS.TGA") == S::None, "inside windows excluded");
+  require(WindowAuto::classify("", "OW_OLDCAMP_WINDOWINSIDE_01.TGA") == S::None, "oldcamp inside excluded");
+  require(WindowAuto::classify("", "NW_MISC_WINDMILL_ROTOR_01.TGA") == S::None, "windmill excluded");
+  require(WindowAuto::classify("", "DECAL_WINDFIST.TGA") == S::None, "windfist excluded");
+
+  // Packing & switch precedence
+  WindowGlow::Params wp;
+  float em = 0.f;
+  require(WindowAuto::autoParams("", "NW_SHIP_WALLWINDOWS_01.TGA", wp, em), "ship autoParams active");
+  require(wp.on && wp.autoStyle == uint8_t(S::ShipCabins) && em > 0.8f, "ship params sane");
+  const uint32_t bits = WindowGlow::pack(wp);
+  require(WindowGlow::packedAutoStyle(bits) == uint8_t(S::ShipCabins), "packedAutoStyle round-trips");
+  require(WindowGlow::packedUntil(bits) >= WindowGlow::Dawn - 0.1f, "ship cabins burn until dawn");
+
+  WindowAuto::setBenchSwitch(-1);
+  WindowAuto::setSwitch(true);
+  require(WindowAuto::enabled(), "windowAuto default on");
+  WindowAuto::setSwitch(false);
+  require(!WindowAuto::enabled(), "windowAuto ini off");
+  WindowAuto::setBenchSwitch(1);
+  require(WindowAuto::enabled(), "windowAuto bench on overrides ini");
+  WindowAuto::setBenchSwitch(0);
+  require(!WindowAuto::enabled(), "windowAuto bench off disables");
+  WindowAuto::setBenchSwitch(-1);
+  WindowAuto::setSwitch(true);
+
+  // VSM flame penumbra breathing (LightSource::currentSourceSize)
+  LightSource staticLamp;
+  staticLamp.setBaseSourceSize(10.f);
+  staticLamp.setRange(400.f);
+  staticLamp.setColor(Tempest::Vec3(1.f, 0.7f, 0.3f));
+  staticLamp.update(1234);
+  require(std::abs(staticLamp.currentSourceSize() - 10.f) < 1e-4f, "static lamp sourceSize unchanged");
+
+  LightSource fireLamp;
+  fireLamp.setBaseSourceSize(12.f);
+  fireLamp.setColor(Tempest::Vec3(1.f, 0.55f, 0.15f));
+  fireLamp.setRange({0.65f, 1.0f, 0.75f, 1.0f}, 500.f, 8.f, true);
+  float minS = 1e9f, maxS = 0.f;
+  for(uint64_t t = 0; t < 1000; t += 25) {
+    fireLamp.update(t);
+    const float sz = fireLamp.currentSourceSize();
+    minS = std::min(minS, sz);
+    maxS = std::max(maxS, sz);
+    }
+  require(maxS > minS + 0.5f, "dynamic fire lamp penumbra breathes with flame");
+  require(minS >= 12.f * 0.71f && maxS <= 12.f * 1.39f, "dynamic fire penumbra stays in physical bounds");
+  }
+
 int main() {
   try {
     jitterSequence();
@@ -1519,6 +1596,7 @@ int main() {
     landscapeBlendMath();
     waterfallsMath();
     foliageAutoMath();
+    windowAutoAndFlameMath();
     std::cout << "{\"test\":\"taa\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }

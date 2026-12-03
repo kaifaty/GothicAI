@@ -777,15 +777,16 @@ void mainGBuffer(vec4 t) {
       }
     }
   const float glow = bucket[bucketId].emissive;
-  if(glow>0.0 && !maps.antitile && (bucket[bucketId].flags & BK_ORM)!=0) {
-    // the ORM alpha marks the glowing texels (cracks of a burning log, the ember bed); they breathe slowly. Glowing
-    // charcoal is black under its own light: a lamp must not paint the heat as orange wood (r5), so the albedo goes
-    // dark by the share and the ambient pass adds the glow in the colour of its heat (emberColour, common.glsl)
-    const float mask = textureGrad(sampler2D(textureOrm[tId], samplerMain), uv, duvdx*scene.mipGradScale, duvdy*scene.mipGradScale).a;
-    if((bucket[bucketId].flags & BK_WINDOW)!=0) {
+  if(glow>0.0 && !maps.antitile) {
+    const bool hasOrm    = (bucket[bucketId].flags & BK_ORM)!=0;
+    const bool isWin     = (bucket[bucketId].flags & BK_WINDOW)!=0;
+    const uint winAuto   = isWin ? windowPackedAutoStyle(bucket[bucketId].foliage) : 0u;
+    if(isWin && (winAuto==0u ? hasOrm : (scene.viewFlags2 & VF2_WINDOW_AUTO)!=0u)) {
       // a window lit of an evening (window_glow.glsl): the candle behind it, by the hour and the window's own
-      // numbers; the shutters and the frame keep their albedo
-      // only the texels the mask marks ask for the window's numbers
+      // numbers; the shutters and the frame keep their albedo. Manual ORM masks keep priority when winAuto==0.
+      const float mask = winAuto!=0u
+        ? windowAutoMask(winAuto, uv, outDiffuse.rgb)
+        : textureGrad(sampler2D(textureOrm[tId], samplerMain), uv, duvdx*scene.mipGradScale, duvdy*scene.mipGradScale).a;
       float light = 0.0;
       if(mask>0.004)
         light = windowLight(bucket[bucketId].foliage, uv, shInp.pos, duvdx, duvdy, dpdx, dpdy,
@@ -795,7 +796,11 @@ void mainGBuffer(vec4 t) {
         outOrm.a     = 1.0 - EmissiveOrmCode*share;
         outDiffuse.a = float(int(outDiffuse.a*255.0 + 0.5) | GBufWindowBit)/255.0;
         }
-      } else {
+      } else if(!isWin && hasOrm) {
+      // the ORM alpha marks the glowing texels (cracks of a burning log, the ember bed); they breathe slowly. Glowing
+      // charcoal is black under its own light: a lamp must not paint the heat as orange wood (r5), so the albedo goes
+      // dark by the share and the ambient pass adds the glow in the colour of its heat (emberColour, common.glsl)
+      const float mask  = textureGrad(sampler2D(textureOrm[tId], samplerMain), uv, duvdx*scene.mipGradScale, duvdy*scene.mipGradScale).a;
       const float share = clamp(glow*mask*emberBreath(shInp.pos), 0.0, 1.0);
       outOrm.a = 1.0 - EmissiveOrmCode*share;
       outDiffuse.rgb *= 1.0 - share;
