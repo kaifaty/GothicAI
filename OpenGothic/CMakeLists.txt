@@ -450,6 +450,10 @@ if(UNIX)
     common/world/simscheduler.cpp common/world/simeventbus.cpp common/world/statuseffects.cpp)
   target_include_directories(gothic-mechanics-contract PRIVATE common)
   target_compile_options(gothic-mechanics-contract PRIVATE -Wall -Wconversion -Werror)
+  # Flat Society::PlaceIndex parity fuzz & farm-chair stress benchmark; no game data.
+  add_executable(gothic-placeindex-contract EXCLUDE_FROM_ALL tests/placeindex_contract.cpp)
+  target_link_libraries(gothic-placeindex-contract PRIVATE society-core)
+  target_compile_options(gothic-placeindex-contract PRIVATE -Wall -Wconversion -Werror)
   if(OPENGOTHIC_ENABLE_FRAME_PROFILE)
     # Standalone recorder capacity and late-callback checks; no engine or game data.
     add_executable(gothic-frame-profile-test EXCLUDE_FROM_ALL tests/frame_profile_test.cpp common/frameprofile.cpp)

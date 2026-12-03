@@ -717,12 +717,86 @@ inline bool     targetIsPoint(uint32_t t) { return (t & TargetPoint)!=0; }
 inline uint32_t targetId(uint32_t t) { return t & ~TargetPoint; }
 
 // Derived reservation queues. One target may have several kinds with different capacities.
+// Flat cache-contiguous storage (zero std::map/std::set RB-tree nodes) for O(1) slot updates,
+// O(log N) waiter queries and fast memcpy-friendly Sim copies during multi-region PrepareLead.
+struct FlatSortedIds {
+  static constexpr uint32_t ChunkCap = 64;
+  struct Chunk {
+    uint32_t                      maxVal = 0;
+    uint16_t                      count  = 0;
+    std::array<uint32_t,ChunkCap> data{};
+    };
+  std::vector<Chunk> chunks;
+  size_t             total = 0;
+
+  bool     empty() const noexcept { return total==0; }
+  size_t   size()  const noexcept { return total; }
+  uint32_t front() const noexcept { return chunks.front().data[0]; }
+  bool     insert(uint32_t v);
+  bool     erase(uint32_t v);
+  uint32_t lowerBoundExcept(uint32_t minVal, uint32_t skip) const noexcept;
+  size_t   memoryBytes() const noexcept { return chunks.capacity()*sizeof(Chunk); }
+  };
+
+struct SmallUintVec {
+  static constexpr uint32_t InlineCap = 4;
+  uint32_t              inlineData[InlineCap]{};
+  uint32_t              inlineCount = 0;
+  std::vector<uint32_t> spill; // non-empty iff size() > InlineCap
+
+  bool            empty() const noexcept { return spill.empty() && inlineCount==0; }
+  size_t          size()  const noexcept { return spill.empty() ? size_t(inlineCount) : spill.size(); }
+  const uint32_t* data()  const noexcept { return spill.empty() ? inlineData : spill.data(); }
+  uint32_t*       data()        noexcept { return spill.empty() ? inlineData : spill.data(); }
+  const uint32_t* begin() const noexcept { return data(); }
+  const uint32_t* end()   const noexcept { return data()+size(); }
+  uint32_t        front() const noexcept { return data()[0]; }
+
+  bool insertSorted(uint32_t v);
+  bool eraseSorted(uint32_t v);
+  bool pushUnique(uint32_t v);
+  bool eraseUnordered(uint32_t v);
+  };
+
 struct PlaceIndex {
-  using Slot = std::pair<uint32_t,uint16_t>;
-  std::map<Slot,std::set<uint32_t>> waiters;
-  std::unordered_map<uint32_t,std::vector<Slot>> waitingAt;
-  std::unordered_map<uint32_t,std::set<uint32_t>> chosen;
-  std::set<Slot> available;
+  struct WaiterSlot {
+    uint32_t      target      = 0;
+    uint16_t      kind        = 0;
+    bool          alive       = false;
+    bool          inAvailable = false;
+    uint32_t      availPos    = 0;
+    FlatSortedIds queue;
+    };
+
+  struct WaitLink {
+    uint32_t slotIdx = 0;
+    uint32_t next    = NoNpc;
+    };
+
+  static constexpr uint64_t packSlot(uint32_t target, uint16_t kind) noexcept {
+    return (uint64_t(target)<<16) | uint64_t(kind);
+    }
+
+  std::vector<WaiterSlot>                     waiterPool;
+  std::vector<uint32_t>                       freeWaiterSlots;
+  std::unordered_map<uint64_t,uint32_t>       waiterBySlot;
+  std::unordered_map<uint32_t,SmallUintVec>   waitersByTarget;
+  std::vector<uint32_t>                       waitingHead;
+  std::vector<WaitLink>                       waitLinks;
+  std::vector<uint32_t>                       freeWaitLinks;
+  std::unordered_map<uint32_t,SmallUintVec>   chosen;
+  std::vector<uint32_t>                       available;
+
+  void     clear();
+  void     addChosen(uint32_t target, uint32_t npc);
+  void     removeChosen(uint32_t target, uint32_t npc);
+  bool     hasChosen(uint32_t target) const noexcept;
+  uint32_t firstChosen(uint32_t target) const noexcept;
+  void     addWaiter(uint32_t npc, uint32_t target, uint16_t kind);
+  void     removeWaiter(uint32_t npc);
+  void     setSlotAvailable(uint32_t slotIdx, bool avail);
+  uint32_t findFirstAvailableWaiter(uint32_t cursor, uint32_t except) const noexcept;
+  size_t   memoryBytes() const noexcept;
   };
 
 // Thread-safe immutable-world path and nearby caches shared across many Sim instances (regions)

@@ -164,29 +164,46 @@ class ResidentDistrict::PrepPool final {
       }
 
     template<class Fn>
+    auto submitHigh(Fn&& fn) -> std::future<std::invoke_result_t<Fn>> {
+      return enqueue(true,std::forward<Fn>(fn));
+      }
+
+    template<class Fn>
+    auto submitLow(Fn&& fn) -> std::future<std::invoke_result_t<Fn>> {
+      return enqueue(false,std::forward<Fn>(fn));
+      }
+
+    template<class Fn>
     auto submit(Fn&& fn) -> std::future<std::invoke_result_t<Fn>> {
+      return submitHigh(std::forward<Fn>(fn));
+      }
+
+  private:
+    template<class Fn>
+    auto enqueue(bool high, Fn&& fn) -> std::future<std::invoke_result_t<Fn>> {
       using R = std::invoke_result_t<Fn>;
       auto task = std::make_shared<std::packaged_task<R()>>(std::forward<Fn>(fn));
       auto fut  = task->get_future();
       {
         std::lock_guard lock(mutex);
-        queue.emplace_back([task]() { (*task)(); });
+        auto& q = high ? highQueue : lowQueue;
+        q.emplace_back([task]() { (*task)(); });
       }
       cv.notify_one();
       return fut;
       }
 
-  private:
     void run() {
       for(;;) {
         std::function<void()> job;
         {
           std::unique_lock lock(mutex);
-          cv.wait(lock,[&]() { return shutdown || !queue.empty(); });
-          if(shutdown && queue.empty())
+          cv.wait(lock,[&]() { return shutdown || !highQueue.empty() || !lowQueue.empty(); });
+          if(shutdown && highQueue.empty() && lowQueue.empty())
             return;
-          job = std::move(queue.front());
-          queue.pop_front();
+          auto& q = !highQueue.empty() ? highQueue : lowQueue;
+          job = std::move(q.front());
+          q.pop_front();
         }
         job();
         }
@@ -194,7 +211,8 @@ class ResidentDistrict::PrepPool final {
 
     std::mutex                        mutex;
     std::condition_variable           cv;
-    std::deque<std::function<void()>> queue;
+    std::deque<std::function<void()>> highQueue;
+    std::deque<std::function<void()>> lowQueue;
     std::vector<std::thread>          workers;
     bool                              shutdown = false;
   };

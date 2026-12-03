@@ -22,6 +22,9 @@
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
+#ifdef __linux__
+#include <sched.h>
+#endif
 
 namespace residentdistrict_detail {
 
@@ -97,6 +100,35 @@ size_t envAutoBodyLimit() {
   char* end = nullptr;
   const unsigned long n = std::strtoul(val,&end,10);
   return (end!=val && *end=='\0') ? size_t(n) : 0;
+  }
+
+size_t computePrepPoolThreads(size_t regionCount) {
+  if(const auto* env = std::getenv("OPENGOTHIC_SOCIETY_THREADS"); env && *env) {
+    char* end = nullptr;
+    const unsigned long n = std::strtoul(env,&end,10);
+    if(end!=env && *end=='\0' && n>=1)
+      return std::min<size_t>(regionCount,std::clamp<size_t>(size_t(n),1,16));
+    }
+  size_t avail = std::max<size_t>(1,std::thread::hardware_concurrency());
+#ifdef __linux__
+  cpu_set_t mask;
+  CPU_ZERO(&mask);
+  if(sched_getaffinity(0,sizeof(mask),&mask)==0) {
+    const int n = CPU_COUNT(&mask);
+    if(n>0)
+      avail = size_t(n);
+    }
+#endif
+  // Leave headroom for the main + render threads on constrained cpusets/laptops
+  // while keeping up to 8 background workers on high-core hosts.
+  size_t target = 1;
+  if(avail<=2)
+    target = 1;
+  else if(avail<=6)
+    target = std::max<size_t>(1,avail-2);
+  else
+    target = std::min<size_t>(avail/2,8);
+  return std::min<size_t>(regionCount,target);
   }
 
 size_t stateArrayBytes(const Society::State& s) {
@@ -326,8 +358,7 @@ void ResidentDistrict::initRegions(std::vector<LoadedRegionSpec> specs, bool dec
     if(tpl->data.clockRate!=rate)
       throw std::runtime_error("resident district templates have different clock rates");
 
-  const size_t hw = std::max<size_t>(1,std::thread::hardware_concurrency()/2);
-  const size_t poolThreads = std::min<size_t>(specs.size(),std::min<size_t>(hw,8));
+  const size_t poolThreads = computePrepPoolThreads(specs.size());
   pool   = std::make_unique<PrepPool>(poolThreads);
   bgWave = std::make_unique<BgWave>();
 
@@ -506,16 +537,19 @@ void ResidentDistrict::scheduleRegion(Region& r, std::unique_ptr<Timeline> spare
       }
     return out;
     };
+  const bool urgent = regions.size()==1 || target<=now+60;
   if(spare) {
-    r.prepared = pool->submit([runPrep,bank=std::move(spare)]() mutable {
+    auto fn = [runPrep,bank=std::move(spare)]() mutable {
       return runPrep(std::move(bank));
-      });
+      };
+    r.prepared = urgent ? pool->submitHigh(std::move(fn)) : pool->submitLow(std::move(fn));
     return;
     }
   Society::Sim simCopy = r.front->sim;
-  r.prepared = pool->submit([runPrep,tpl=std::move(tpl),simCopy=std::move(simCopy)]() mutable {
+  auto fn = [runPrep,tpl=std::move(tpl),simCopy=std::move(simCopy)]() mutable {
     return runPrep(std::make_unique<Timeline>(*tpl,std::move(simCopy)));
-    });
+    };
+  r.prepared = urgent ? pool->submitHigh(std::move(fn)) : pool->submitLow(std::move(fn));
   }
 
 void ResidentDistrict::recomputeNextWake() {
@@ -811,7 +845,7 @@ void ResidentDistrict::advance(Society::Time now) {
     }
 
   if(!retired.empty())
-    pool->submit([old=std::move(retired)]() {});
+    pool->submitLow([old=std::move(retired)]() {});
 
   if(hasDueBorderWork(now))
     flushBorders(now);
