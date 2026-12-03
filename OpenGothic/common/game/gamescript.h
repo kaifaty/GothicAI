@@ -231,6 +231,7 @@ class GameScript final : public GameRules {
     const SpellRecord&          spellDesc(int32_t splId) override;
     const VisualFx*             spellVfx (int32_t splId) override;
     PhysicalSpell              physicalSpell(int32_t splId) const override;
+    std::string_view           spellTag(int32_t splId) const override;
     int32_t                     directRuneManaCost(int32_t splId) override;
 
     auto dialogChoices(std::shared_ptr<NpcRecord> self, std::shared_ptr<NpcRecord> npc, const std::vector<uint32_t> &except, bool includeImp) -> std::vector<DlgChoice> override;

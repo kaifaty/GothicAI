@@ -211,7 +211,7 @@ FractureBonds FractureBonds::load() {
   }
 
 void fractureCut(const FractureMesh& mesh, const FractureBonds& rule, FractureHit hit, const Tempest::Vec3& point,
-                 const std::vector<uint32_t>& members, std::vector<bool>& broken) {
+                 const std::vector<uint32_t>& members, std::vector<bool>& broken, float reachScale) {
   const size_t count=mesh.pieces.size();
   broken.resize(mesh.bonds.size(),false);
   std::vector<uint8_t> member(count,0);
@@ -225,7 +225,8 @@ void fractureCut(const FractureMesh& mesh, const FractureBonds& rule, FractureHi
     return;
     }
   if(members.empty() || mesh.bonds.empty()) return;
-  const float radius=rule.radius[size_t(hit)];
+  const float scale=std::clamp(reachScale,0.25f,4.f);
+  const float radius=rule.radius[size_t(hit)]*scale;
   const JPH::Vec3 at(point.x*.01f,point.y*.01f,point.z*.01f);
   const auto metal=[&](uint32_t i) { return mesh.pieces[i].group==asset::MaterialGroup::METAL; };
   std::vector<float> distance(count,FLT_MAX);
@@ -293,15 +294,33 @@ std::vector<uint32_t> fractureComponents(const FractureMesh& mesh, const std::ve
   }
 
 std::vector<uint32_t> fractureGroups(const FractureMesh& mesh, const FractureBonds& rule, FractureHit hit,
-                                     const Tempest::Vec3& point, std::vector<bool>* broken) {
+                                     const Tempest::Vec3& point, std::vector<bool>* broken, float reachScale) {
   // The intact prop is one remnant of every piece with every bond whole.
   std::vector<uint32_t> all(mesh.pieces.size());
   std::iota(all.begin(),all.end(),0u);
   std::vector<bool> cut(mesh.bonds.size(),false);
-  fractureCut(mesh,rule,hit,point,all,cut);
+  fractureCut(mesh,rule,hit,point,all,cut,reachScale);
   auto group=fractureComponents(mesh,cut);
   if(broken!=nullptr) *broken=std::move(cut);
   return group;
+  }
+
+bool fracturePropFlammable(std::string_view className, asset::MaterialGroup material) {
+  if(material==asset::MaterialGroup::WOOD)
+    return true;
+  return className=="crate" || className=="barrel" || className=="fence" || className=="table";
+  }
+
+float fractureFrostDamageScale(float frost01) {
+  if(frost01<0.35f)
+    return 1.f;
+  return 1.f + 1.2f * std::clamp(frost01, 0.f, 1.f);
+  }
+
+float fractureFrostReachScale(float frost01) {
+  if(frost01<0.35f)
+    return 1.f;
+  return 1.f + 0.8f * std::clamp(frost01, 0.f, 1.f);
   }
 
 FractureHit FractureRule::hit(Melee kind) {

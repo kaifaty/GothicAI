@@ -166,6 +166,8 @@ struct DynamicWorld::BodyData {
   Tempest::Vec3 breakPoint, breakDirection;
   FractureHit breakHit = FractureHit::Impact;
   bool pendingBreak = false, fragmentsWereSleeping = true;
+  float frostBrittle = 0.f;
+  bool burnBreak = false;
   // One native body per bond group (reports/physics/2026-11-destruction-bonds): fragments,
   // their sleep time and permanence are per group, fragmentGroup maps each piece to its
   // group. Without bonds every piece is its own group, numbered as the piece.
@@ -203,6 +205,20 @@ inline void DynamicWorld::MovableVobs::untrack(BodyData& obj) {
 
 struct DynamicWorld::BBoxShape {
   std::unique_ptr<CollisionWorld::CollisionBody> body;
+  };
+
+struct DynamicWorld::ElementalState {
+  struct IceSlab {
+    std::unique_ptr<CollisionWorld::CollisionBody> body;
+    float waterY = 0.f;
+    };
+  JPH::ShapeRefC                          slabShape;
+  std::unordered_map<uint64_t, IceSlab>   iceSlabs;
+  uint32_t                                burningProps = 0u;
+  uint32_t                                frozenProps  = 0u;
+  uint32_t                                burnedBreaks = 0u;
+  uint32_t                                frostBreaks  = 0u;
+  uint64_t                                lastTickUs   = 0u;
   };
 
 struct DynamicWorld::NpcBody {

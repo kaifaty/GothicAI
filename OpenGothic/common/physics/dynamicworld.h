@@ -18,6 +18,7 @@
 
 class PhysicMeshShape;
 class PhysicVbo;
+class ElementalField;
 class PackedMesh;
 class Skeleton;
 class Bounds;
@@ -804,6 +805,20 @@ class DynamicWorld final {
     std::array<size_t,4> navigationCollisionTriangles(
         const std::function<void(const CollisionWorld::StaticTriangle&)>& output) const;
 
+    struct ElementalStats final {
+      uint32_t iceSlabs     = 0u;
+      uint32_t burningProps = 0u;
+      uint32_t frozenProps  = 0u;
+      uint32_t burnedBreaks = 0u;
+      uint32_t frostBreaks  = 0u;
+      uint64_t tickUs       = 0u;
+      };
+    void           tickElemental(ElementalField& field, float dtSec,
+                                 const Tempest::Vec3& observerPos, bool hasObserver = true);
+    void           clearElemental();
+    ElementalStats elementalStats() const;
+    bool           isOnFrozenWater(const Tempest::Vec3& pos) const;
+
     void           deleteObj(BulletBody* obj);
 
     static float   materialFriction(asset::MaterialGroup mat);
@@ -873,7 +888,9 @@ class DynamicWorld final {
     std::unique_ptr<NpcBodyList>       npcList;
     std::unique_ptr<BulletsList>       bulletList;
     std::unique_ptr<BBoxList>          bboxList;
+    struct ElementalState;
     std::unique_ptr<MovableVobs>       movableVobs;
+    std::unique_ptr<ElementalState>    elemental;
     std::unique_ptr<ItemHulls>         itemHulls;
     int64_t                           traceTime = -1;
     Tempest::Vec3                     fragmentObserver;

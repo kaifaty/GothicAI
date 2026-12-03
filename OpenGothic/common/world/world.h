@@ -382,6 +382,13 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     Bullet&              shootSpell(const Item &itm, const Npc &npc, const Npc *target);
     bool                 hasActiveProjectileFrom(const Npc& npc) const;
     void                 applySpellImpact(int32_t spellId, const Tempest::Vec3& point, Npc* caster, Npc* target);
+    enum class SpellElement : uint8_t { None, Fire, Ice, Water };
+    static SpellElement  classifySpellElement(std::string_view spellTag);
+    void                 applySpellElemental(int32_t spellId, const Tempest::Vec3& point, Npc* caster = nullptr);
+    void                 applySpellElementalTag(std::string_view spellTag, const Tempest::Vec3& point, Npc* caster = nullptr);
+    void                 tickElemental(uint64_t dt);
+    void                 saveElementalField(SaveArchive& fout) const;
+    void                 loadElementalField(SaveArchive& fin);
     void                 startSpellField(int32_t spellId, const Tempest::Vec3& point, Npc* caster, Npc* target);
     size_t               spellFieldCount() const { return spellFields.size(); }
 

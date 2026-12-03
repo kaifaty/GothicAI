@@ -5,6 +5,7 @@
 
 #include "graphics/envfield.h"
 #include "graphics/worldview.h"
+#include "physics/dynamicworld.h"
 #include "physics/elementalfield.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
@@ -28,11 +29,17 @@ Tempest::Vec3 heroOffsetPos(World& w, float fwdCm, float rightCm) {
           pos.z + fz * fwdCm + rz * rightCm};
   }
 
-std::string elementalFields(const WorldView* wv) {
+std::string elementalFields(World& w, const WorldView* wv) {
   if(wv == nullptr)
     return "\"field\":false";
   const auto fs = wv->elementalField().stats();
   const auto es = wv->envField().stats();
+  const auto ps = w.physic() != nullptr ? w.physic()->elementalStats() : DynamicWorld::ElementalStats{};
+  const auto* pl = w.player();
+  const bool heroSwim    = pl != nullptr && pl->isSwim();
+  const bool heroInWater = pl != nullptr && pl->isInWater();
+  const bool heroOnIce   = pl != nullptr && w.physic() != nullptr && w.physic()->isOnFrozenWater(pl->position());
+  const float heroY      = pl != nullptr ? pl->position().y : 0.f;
   return "\"field\":true,\"enabled\":" + std::string(fs.enabled ? "true" : "false") +
          ",\"active_cells\":" + std::to_string(fs.activeCells) +
          ",\"burning_cells\":" + std::to_string(fs.burningCells) +
@@ -43,7 +50,17 @@ std::string elementalFields(const WorldView* wv) {
          ",\"gpu_allocated\":" + std::string(es.allocated ? "true" : "false") +
          ",\"gpu_uploads\":" + std::to_string(es.uploads) +
          ",\"gpu_upload_us\":" + std::to_string(es.uploadUs) +
-         ",\"vram_bytes\":" + std::to_string(es.vramBytes);
+         ",\"vram_bytes\":" + std::to_string(es.vramBytes) +
+         ",\"ice_slabs\":" + std::to_string(ps.iceSlabs) +
+         ",\"burning_props\":" + std::to_string(ps.burningProps) +
+         ",\"frozen_props\":" + std::to_string(ps.frozenProps) +
+         ",\"burned_breaks\":" + std::to_string(ps.burnedBreaks) +
+         ",\"frost_breaks\":" + std::to_string(ps.frostBreaks) +
+         ",\"phys_tick_us\":" + std::to_string(ps.tickUs) +
+         ",\"hero_swim\":" + std::string(heroSwim ? "true" : "false") +
+         ",\"hero_in_water\":" + std::string(heroInWater ? "true" : "false") +
+         ",\"hero_on_ice\":" + std::string(heroOnIce ? "true" : "false") +
+         ",\"hero_y\":" + std::to_string(heroY);
   }
 
 } // namespace
@@ -76,10 +93,19 @@ bool elementalCommand(const std::vector<std::string>& a, World& w) {
       wv->elementalField().clear();
       wv->envField().clear();
       }
+    if(w.physic() != nullptr)
+      w.physic()->clearElemental();
     return true;
     }
   if(a[1] == "stats") {
-    event("elemental_stats", elementalFields(wv));
+    event("elemental_stats", elementalFields(w, wv));
+    return true;
+    }
+  if(a[1] == "spell" && a.size() >= 3) {
+    const float fwd   = a.size() > 3 ? std::strtof(a[3].c_str(), nullptr) : 260.f;
+    const float right = a.size() > 4 ? std::strtof(a[4].c_str(), nullptr) : 0.f;
+    const auto  pos   = heroOffsetPos(w, fwd, right);
+    w.applySpellElementalTag(a[2], pos, w.player());
     return true;
     }
   if(a[1] == "fire" || a[1] == "frost" || a[1] == "water") {
