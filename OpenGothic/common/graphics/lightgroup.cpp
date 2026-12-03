@@ -2,8 +2,11 @@
 #include "voblight.h"
 #include "loadprobe.h"
 
+#include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <string_view>
 
 #include <Tempest/Dir>
@@ -234,6 +237,7 @@ LightGroup::Light LightGroup::add(const asset::VLight& vob) {
     std::lock_guard<std::mutex> guard(sync);
     lightSourceDesc[l.id].setFlicker(*flicker, jitterCm, swayHz);
     animatedLights.insert(l.id);
+    animatedDirty = true;
     hasFlicker = true;
     }
   if(!vob.cookie.empty()) {
@@ -363,8 +367,10 @@ size_t LightGroup::alloc(bool dynamic) {
   if(freeList.size()>0) {
     auto ret = freeList.back();
     freeList.pop_back();
-    if(dynamic)
+    if(dynamic) {
       animatedLights.insert(ret);
+      animatedDirty = true;
+      }
     markAsDurtyNoSync(ret);
     return ret;
     }
@@ -373,8 +379,10 @@ size_t LightGroup::alloc(bool dynamic) {
   duryBit.resize((lightSourceData.size()+32u-1u)/32u);
 
   auto ret = lightSourceData.size()-1;
-  if(dynamic)
+  if(dynamic) {
     animatedLights.insert(ret);
+    animatedDirty = true;
+    }
   markAsDurtyNoSync(ret);
   return ret;
   }
@@ -382,7 +390,8 @@ size_t LightGroup::alloc(bool dynamic) {
 void LightGroup::free(size_t id) {
   std::lock_guard<std::mutex> guard(sync);
   markAsDurtyNoSync(id);
-  animatedLights.erase(id);
+  if(animatedLights.erase(id) > 0)
+    animatedDirty = true;
   if(id+1==lightSourceData.size()) {
     lightSourceData.pop_back();
     lightSourceDesc.pop_back();
@@ -401,10 +410,14 @@ void LightGroup::markAsDurty(size_t id) {
 
 void LightGroup::markAsDurtyNoSync(size_t id) {
   duryBit[id/32] |= (1u << (id%32));
+  anyDirty = true;
   }
 
 void LightGroup::resetDurty() {
-  std::memset(duryBit.data(), 0, duryBit.size()*sizeof(duryBit[0]));
+  if(anyDirty) {
+    std::memset(duryBit.data(), 0, duryBit.size()*sizeof(duryBit[0]));
+    anyDirty = false;
+    }
   }
 
 const asset::LightPreset& LightGroup::findPreset(std::string_view preset) const {
@@ -439,11 +452,21 @@ void LightGroup::tick(uint64_t time) {
     }();
   if(freeze)
     time = 0;
-  for(size_t i : animatedLights) {
+  if(animatedDirty) {
+    animatedLightIds.clear();
+    animatedLightIds.reserve(animatedLights.size());
+    for(size_t id : animatedLights)
+      animatedLightIds.push_back(uint32_t(id));
+    std::sort(animatedLightIds.begin(), animatedLightIds.end());
+    animatedDirty = false;
+    }
+  for(const uint32_t i : animatedLightIds) {
     auto& light = lightSourceDesc[i];
+    auto& dst   = lightSourceData[i];
+    if(!light.isEnabled() && dst.range==0.f)
+      continue;
     light.update(time);
 
-    auto& dst = lightSourceData[i];
     LightSsbo ssbo;
     ssbo.pos    = light.currentPosition();
     ssbo.color  = light.currentColor();
@@ -478,42 +501,55 @@ void LightGroup::prepareGlobals(Tempest::Encoder<Tempest::CommandBuffer>& cmd, u
 
   // publish the cookie handles by value and load the white fallback here, at prep: recording (Renderer::drawLights)
   // only reads publishedCookie, never cookieTex which tick/streaming mutate, nor a lazy loadTexture at record time
-  for(size_t i=0; i<MaxCookies; ++i)
+  for(size_t i=0; i<cookieNames.size(); ++i)
     pubCookie[i] = cookieTex[i]!=nullptr ? cookieTex[i]->shared() : Tempest::Texture2d();
-  if(const auto* white = Resources::loadTexture(Tempest::Color(1,1,1,1)))
-    pubCookieWhite = white->shared();
-
-  std::vector<Path>      patchBlock;
-  std::vector<LightSsbo> patchData;
-
-  for(size_t i=0; i<lightSourceDesc.size(); ++i) {
-    if(i%32==0 && duryBit[i/32]==0) {
-      i+=31;
-      continue;
-      }
-    if((duryBit[i/32] & (1u<<i%32))==0)
-      continue;
-
-    patchData.push_back(lightSourceData[i]);
-
-    Path p;
-    p.dst  = uint32_t(i);
-    p.src  = uint32_t(patchData.size()-1);
-    p.size = 1;
-    if(patchBlock.size()>0) {
-      auto& b = patchBlock.back();
-      const uint32_t maxBlockSize = 16;
-      if(b.dst+b.size==p.dst && b.size<maxBlockSize) {
-        b.size++;
-        continue;
-        }
-      }
-    patchBlock.push_back(p);
+  if(pubCookieWhite.isEmpty()) {
+    if(const auto* white = Resources::loadTexture(Tempest::Color(1,1,1,1)))
+      pubCookieWhite = white->shared();
     }
+
+  if(!anyDirty)
+    return;
+
+  auto& patchBlock = scratchPatchBlock;
+  auto& patchData  = scratchPatchData;
+  patchBlock.clear();
+  patchData.clear();
+
+  const size_t nLights = lightSourceDesc.size();
+  for(size_t w=0; w<duryBit.size(); ++w) {
+    uint32_t mask = duryBit[w];
+    if(mask==0)
+      continue;
+    duryBit[w] = 0;
+    const size_t base = w * 32;
+    while(mask != 0) {
+      const uint32_t bit = uint32_t(std::countr_zero(mask));
+      mask &= mask - 1;
+      const size_t i = base + bit;
+      if(i >= nLights)
+        break;
+      patchData.push_back(lightSourceData[i]);
+
+      Path p;
+      p.dst  = uint32_t(i);
+      p.src  = uint32_t(patchData.size()-1);
+      p.size = 1;
+      if(!patchBlock.empty()) {
+        auto& b = patchBlock.back();
+        constexpr uint32_t maxBlockSize = 16;
+        if(b.dst+b.size==p.dst && b.size<maxBlockSize) {
+          b.size++;
+          continue;
+          }
+        }
+      patchBlock.push_back(p);
+      }
+    }
+  anyDirty = false;
 
   if(patchBlock.empty())
     return;
-  resetDurty();
 
   const size_t headerSize = patchBlock.size()*sizeof(Path);
   const size_t dataSize   = patchData .size()*sizeof(LightSsbo);
@@ -530,14 +566,18 @@ void LightGroup::prepareGlobals(Tempest::Encoder<Tempest::CommandBuffer>& cmd, u
     i.size /= sizeof(uint32_t);
     }
 
+  const size_t totalBytes = headerSize + dataSize;
+  scratchPatchBytes.resize(totalBytes);
+  std::memcpy(scratchPatchBytes.data(),              patchBlock.data(), headerSize);
+  std::memcpy(scratchPatchBytes.data() + headerSize, patchData.data(),  dataSize);
+
   auto& device  = Resources::device();
   auto& patch   = patchSsbo[fId];
-  if(patch.byteSize()<headerSize+dataSize) {
+  if(patch.byteSize()<totalBytes) {
     Resources::recycle(std::move(patch));
-    patch = device.ssbo(Tempest::BufferHeap::Upload, Tempest::Uninitialized, headerSize+dataSize);
+    patch = device.ssbo(Tempest::BufferHeap::Upload, Tempest::Uninitialized, totalBytes);
     }
-  patch.update(patchBlock.data(), 0,          headerSize);
-  patch.update(patchData.data(),  headerSize, dataSize);
+  patch.update(scratchPatchBytes.data(), 0, totalBytes);
 
   cmd.setFramebuffer({});
   cmd.setBinding(0, lightSourceSsbo);

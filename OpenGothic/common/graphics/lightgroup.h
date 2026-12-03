@@ -125,7 +125,14 @@ class LightGroup final {
     Tempest::Texture2d               pubCookie[MaxCookies];
     Tempest::Texture2d               pubCookieWhite;
     std::unordered_set<size_t>       animatedLights;
+    std::vector<uint32_t>            animatedLightIds;
+    bool                             animatedDirty = true;
     std::vector<uint32_t>            duryBit;
+    bool                             anyDirty      = false;
+
+    std::vector<Path>                scratchPatchBlock;
+    std::vector<LightSsbo>           scratchPatchData;
+    std::vector<uint8_t>             scratchPatchBytes;
 
     Tempest::StorageBuffer           lightSourceSsbo;
     Tempest::StorageBuffer           patchSsbo[Resources::MaxFramesInFlight];

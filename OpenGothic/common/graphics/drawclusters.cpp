@@ -2,6 +2,7 @@
 #include "frameprofile.h"
 #include "shaders.h"
 
+#include <bit>
 #include <cassert>
 #include <cstddef>
 #include <cstring>
@@ -124,6 +125,8 @@ bool DrawClusters::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   clustersGpu  = device.ssbo(Tempest::Uninitialized, csize);
   clustersGpu.updateAsync(clusters.data(),0,clusters.size()*sizeof(clusters[0]));
   std::fill(clustersDurty.begin(), clustersDurty.end(), 0x0);
+  dirtyMinWord.store(UINT32_MAX, std::memory_order_relaxed);
+  dirtyMaxWord.store(0, std::memory_order_relaxed);
   return true;
   }
 
@@ -333,20 +336,26 @@ void DrawClusters::patchClusters(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   header.clear();
   patch.clear();
 
-  for(size_t i=0; i<clustersDurty.size(); ++i) {
-    if(clustersDurty[i]==0x0)
-      continue;
-    const uint32_t mask = clustersDurty[i];
-    clustersDurty[i] = 0x0;
+  const uint32_t minW = dirtyMinWord.exchange(UINT32_MAX, std::memory_order_relaxed);
+  const uint32_t maxW = dirtyMaxWord.exchange(0, std::memory_order_relaxed);
+  if(minW <= maxW && minW < clustersDurty.size()) {
+    const size_t endW = std::min(clustersDurty.size(), size_t(maxW) + 1);
+    for(size_t i = minW; i < endW; ++i) {
+      uint32_t mask = clustersDurty[i];
+      if(mask==0x0)
+        continue;
+      clustersDurty[i] = 0x0;
 
-    for(size_t r=0; r<32; ++r) {
-      if((mask & (1u<<r))==0)
-        continue;
-      size_t idx = i*32 + r;
-      if(idx>=clusters.size())
-        continue;
-      patch.push_back(clusters[idx]);
-      header.push_back(uint32_t(idx));
+      const size_t base = i*32;
+      while(mask != 0) {
+        const uint32_t r = uint32_t(std::countr_zero(mask));
+        mask &= mask - 1;
+        const size_t idx = base + r;
+        if(idx >= clusters.size())
+          break;
+        patch.push_back(clusters[idx]);
+        header.push_back(uint32_t(idx));
+        }
       }
     }
 
@@ -379,11 +388,19 @@ void DrawClusters::patchClusters(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   }
 
 void DrawClusters::markClusters(size_t id, size_t count) {
+  if(count == 0)
+    return;
+  const uint32_t firstW = uint32_t(id / 32);
+  const uint32_t lastW  = uint32_t((id + count - 1) / 32);
   for(size_t i=0; i<count; ++i) {
     static_assert(sizeof(std::atomic<uint32_t>)==sizeof(uint32_t));
     auto& bits = clustersDurty[id/32];
     reinterpret_cast<std::atomic<uint32_t>&>(bits).fetch_or(1u << (id%32), std::memory_order_relaxed);
     id++;
     }
-  clustersDurtyBit.store(true);
+  uint32_t curMin = dirtyMinWord.load(std::memory_order_relaxed);
+  while(firstW < curMin && !dirtyMinWord.compare_exchange_weak(curMin, firstW, std::memory_order_relaxed)) {}
+  uint32_t curMax = dirtyMaxWord.load(std::memory_order_relaxed);
+  while(lastW > curMax && !dirtyMaxWord.compare_exchange_weak(curMax, lastW, std::memory_order_relaxed)) {}
+  clustersDurtyBit.store(true, std::memory_order_release);
   }

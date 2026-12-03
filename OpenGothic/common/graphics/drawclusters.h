@@ -103,6 +103,8 @@ class DrawClusters {
     std::vector<Range>             freeList;
     Tempest::StorageBuffer         clustersGpu;
     std::vector<uint32_t>          clustersDurty;
+    std::atomic<uint32_t>          dirtyMinWord     {UINT32_MAX};
+    std::atomic<uint32_t>          dirtyMaxWord     {0};
     std::atomic_bool               clustersDurtyBit {false};
 
     // The zero index leaves the cluster on its original draw path. Record slots

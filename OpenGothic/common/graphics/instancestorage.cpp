@@ -5,8 +5,9 @@
 
 #include <Tempest/Log>
 #include <algorithm>
-#include <cstdint>
 #include <atomic>
+#include <bit>
+#include <cstdint>
 
 using namespace Tempest;
 
@@ -45,33 +46,47 @@ static void bitSetRange(std::vector<uint32_t>& b, size_t first, size_t count) {
     }
   }
 
-static bool bitAt(std::vector<uint32_t>& b, size_t id) {
-  auto bits = b[id/32];
-  id %= 32;
-  return bits & (1u << id);
-  }
-
 // Calls run(begin,end) for every run of set bits among the first `count`;
 // word(w) gives the w-th 32-bit word of the bit set.
 template<class Word, class Run>
 static void scanRuns(size_t count, Word word, Run run) {
+  const size_t nWords = (count + 31) / 32;
   size_t begin = 0;
   bool   open  = false;
-  for(size_t w=0; w*32<count; ++w) {
-    const uint32_t bits = word(w);
-    if(bits==0 && !open)
+  for(size_t w = 0; w < nWords; ++w) {
+    uint32_t bits = word(w);
+    if(w + 1 == nWords && (count & 31u) != 0)
+      bits &= (1u << (count & 31u)) - 1u;
+    if(bits == 0) {
+      if(open) {
+        run(begin, w * 32);
+        open = false;
+        }
       continue;
-    if(bits==UINT32_MAX && open)
-      continue;
-    const size_t end = std::min(count, w*32+32);
-    for(size_t i=w*32; i<end; ++i) {
-      const bool set = (bits >> (i%32)) & 1u;
-      if(set && !open) {
-        begin = i;
+      }
+    if(bits == UINT32_MAX) {
+      if(!open) {
+        begin = w * 32;
         open  = true;
         }
-      else if(!set && open) {
-        run(begin, i);
+      continue;
+      }
+    const size_t base = w * 32;
+    uint32_t pos = 0;
+    while(pos < 32) {
+      if(!open) {
+        const uint32_t rem = bits >> pos;
+        if(rem == 0)
+          break;
+        pos  += uint32_t(std::countr_zero(rem));
+        begin = base + pos;
+        open  = true;
+        } else {
+        const uint32_t rem = (~bits) >> pos;
+        if(rem == 0)
+          break;
+        pos += uint32_t(std::countr_zero(rem));
+        run(begin, base + pos);
         open = false;
         }
       }
@@ -140,6 +155,12 @@ void InstanceStorage::Id::set(const void* data, size_t offset, size_t size) {
   if(std::memcmp(src, dst, size)==0)
     return;
 
+  if(offset==0 && size==blockSz) {
+    std::memcpy(dst, src, blockSz);
+    bitSet(owner->durty, rgn.begin/blockSz);
+    return;
+    }
+
   if((offset%blockSz)==0) {
     for(size_t i=0; i<size; i+=blockSz) {
       const size_t sz = std::min(blockSz, size-i);
@@ -192,12 +213,14 @@ void InstanceStorage::setHistory(bool enabled) {
     // nothing of the frames before is known: the next commit copies all of cur
     durtyPrev.assign(durty.size(), 0);
     fresh    .assign(durty.size(), 0);
+    hasFresh = false;
     } else {
     Resources::recycle(std::move(dataGpuPrev));
     std::vector<uint32_t>().swap(durtyPrev);
     std::vector<uint32_t>().swap(fresh);
     std::vector<Copy>().swap(saveBlock);
     std::vector<Copy>().swap(freshBlock);
+    hasFresh = false;
     }
   }
 
@@ -230,34 +253,27 @@ InstanceStorage::Plan InstanceStorage::planCommit(size_t gpuCapacity) {
     std::memset(durty.data(), 0, durty.size()*sizeof(uint32_t));
     if(history) {
       std::fill(durtyPrev.begin(), durtyPrev.end(), 0);
-      std::fill(fresh.begin(),     fresh.end(),     0);
+      if(hasFresh) {
+        std::fill(fresh.begin(), fresh.end(), 0);
+        hasFresh = false;
+        }
       historyValid = true;
       }
     return plan;
     }
 
   patchBlock.clear();
+  copySpans.clear();
   size_t payloadSize = 0;
   { FrameProfile::Scope z(FrameProfile::Zone::StoragePlanScan);
-  for(size_t i = 0; i<blockCnt; ++i) {
-    if(i%32==0 && durty[i/32]==0) {
-      i+=31;
-      continue;
-      }
-    if(!bitAt(durty,i))
-      continue;
-    auto begin = i; ++i;
-    while(i<blockCnt) {
-      if(!bitAt(durty,i))
-        break;
-      ++i;
-      }
+  scanRuns(blockCnt, [this](size_t w){ return durty[w]; }, [&](size_t begin, size_t end) {
+    uint32_t dst  = uint32_t(begin*blockSz);
+    uint32_t size = uint32_t((end-begin)*blockSz);
+    copySpans.push_back(CopySpan{dst, uint32_t(payloadSize), size});
 
-    uint32_t size    = uint32_t((i-begin)*blockSz);
-    uint32_t chunkSz = 256;
-
+    constexpr uint32_t chunkSz = 256;
     Path p = {};
-    p.dst  = uint32_t(begin*blockSz);
+    p.dst  = dst;
     p.src  = uint32_t(payloadSize);
     while(size>0) {
       p.size       = std::min<uint32_t>(size, chunkSz);
@@ -268,7 +284,7 @@ InstanceStorage::Plan InstanceStorage::planCommit(size_t gpuCapacity) {
       p.dst       += p.size;
       p.src       += p.size;
       }
-    }
+    });
     }
   { FrameProfile::Scope z(FrameProfile::Zone::StoragePlanHistory);
   if(history) {
@@ -286,12 +302,17 @@ InstanceStorage::Plan InstanceStorage::planCommit(size_t gpuCapacity) {
         pushCopies(saveBlock, b, e);
         });
       // 3. fresh: a new Id's past is its present
-      scanRuns(blockCnt, [this](size_t w){ return fresh[w]; }, [this](size_t b, size_t e){
-        pushCopies(freshBlock, b, e);
-        });
+      if(hasFresh) {
+        scanRuns(blockCnt, [this](size_t w){ return fresh[w]; }, [this](size_t b, size_t e){
+          pushCopies(freshBlock, b, e);
+          });
+        }
       }
-    std::copy(durty.begin(), durty.end(), durtyPrev.begin());
-    std::fill(fresh.begin(), fresh.end(), 0);
+    std::memcpy(durtyPrev.data(), durty.data(), durty.size()*sizeof(uint32_t));
+    if(hasFresh) {
+      std::memset(fresh.data(), 0, fresh.size()*sizeof(uint32_t));
+      hasFresh = false;
+      }
     historyValid = true;
     }
     }
@@ -306,13 +327,16 @@ InstanceStorage::Plan InstanceStorage::planCommit(size_t gpuCapacity) {
   const size_t freshSize  = copies ? freshBlock.size()*sizeof(Copy) : 0;
   patchCpu.resize(headerSize + payloadSize + saveSize + freshSize);
   { FrameProfile::Scope z(FrameProfile::Zone::StoragePlanCopy);
-  for(auto& i:patchBlock) {
-    i.src += uint32_t(headerSize);
-    std::memcpy(patchCpu.data()+i.src, dataCpu.data() + i.dst, i.size);
+  uint8_t* const payloadDst = patchCpu.data() + headerSize;
+  const uint8_t* const cpuSrc = dataCpu.data();
+  for(const auto& sp : copySpans)
+    std::memcpy(payloadDst + sp.src, cpuSrc + sp.dst, sp.size);
 
+  const uint32_t hdrBytes = uint32_t(headerSize);
+  for(auto& i : patchBlock) {
     // uint's in shader
-    i.src  /= 4;
-    i.dst  /= 4;
+    i.src  = (i.src + hdrBytes) / 4;
+    i.dst /= 4;
     i.size /= 4;
     }
   if(headerSize>0)
@@ -483,8 +507,10 @@ InstanceStorage::Id InstanceStorage::alloc(const size_t size) {
 void InstanceStorage::markFresh(const Range& r) {
   // alloc runs on the main thread only (see rgn), but the bit set shares words
   // with neighbours, so mark it the same atomic way as durty
-  if(history)
+  if(history && r.size>0) {
     bitSetRange(fresh,r.begin/blockSz,r.size/blockSz);
+    hasFresh = true;
+    }
   }
 
 bool InstanceStorage::realloc(Id& id, const size_t size) {

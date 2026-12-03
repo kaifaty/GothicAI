@@ -19,25 +19,47 @@ inline Tempest::Vec3 sample(uint64_t timeMs, uint64_t periodMs, bool enabled, fl
   return {std::sin(angle)*speed,0,std::cos(angle)*speed};
   }
 
-inline Tempest::Matrix4x4 shaderMatrix(const Tempest::Matrix4x4& object,
-                                       uint64_t timeMs, uint64_t periodMs, bool enabled,
-                                       asset::AnimationType mode, float intensity,
-                                       float scale = 1.f, bool legacy = false) {
-  auto out = object;
+struct FrameParams {
+  Tempest::Vec2 direction;
+  float         basePhase = 0.f;
+  bool          active    = false;
+  };
+
+inline FrameParams frameParams(uint64_t timeMs, uint64_t periodMs, bool enabled,
+                               float scale = 1.f, bool legacy = false) {
+  FrameParams p;
   if(!enabled || periodMs==0)
+    return p;
+  const auto velocity = legacy ? Tempest::Vec3(0,0,4) : sample(timeMs,periodMs,true,scale);
+  p.direction = Tempest::Vec2(velocity.x*.25f,velocity.z*.25f);
+  const float ax = float(timeMs%periodMs)/float(periodMs)*2.f-1.f;
+  p.basePhase = float(ax*3.141592653589793);
+  p.active    = true;
+  return p;
+  }
+
+inline Tempest::Matrix4x4 shaderMatrix(const Tempest::Matrix4x4& object,
+                                       const FrameParams& p,
+                                       asset::AnimationType mode, float intensity) {
+  auto out = object;
+  if(!p.active)
     return out;
   float magnitude = 0;
   if(mode==asset::AnimationType::WIND && intensity>0.f)
     magnitude = .03f;
   else if(mode==asset::AnimationType::WIND_ALT && intensity>0.f && intensity<=1.f)
     magnitude = intensity*.1f;
-  const auto velocity = legacy ? Tempest::Vec3(0,0,4) : sample(timeMs,periodMs,true,scale);
-  const Tempest::Vec2 direction(velocity.x*.25f,velocity.z*.25f);
-  const float ax = float(timeMs%periodMs)/float(periodMs)*2.f-1.f;
-  const float shift = object[3][0]*direction.x+object[3][2]*direction.y;
-  const float amount = magnitude*std::cos(float(ax*3.141592653589793)+shift*.0001f);
-  out[1][0] += direction.x*amount;
-  out[1][2] += direction.y*amount;
+  const float shift = object[3][0]*p.direction.x+object[3][2]*p.direction.y;
+  const float amount = magnitude*std::cos(p.basePhase+shift*.0001f);
+  out[1][0] += p.direction.x*amount;
+  out[1][2] += p.direction.y*amount;
   return out;
+  }
+
+inline Tempest::Matrix4x4 shaderMatrix(const Tempest::Matrix4x4& object,
+                                       uint64_t timeMs, uint64_t periodMs, bool enabled,
+                                       asset::AnimationType mode, float intensity,
+                                       float scale = 1.f, bool legacy = false) {
+  return shaderMatrix(object, frameParams(timeMs,periodMs,enabled,scale,legacy), mode, intensity);
   }
 }
