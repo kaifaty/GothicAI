@@ -119,13 +119,13 @@ void main() {
       up    = cross(toCam, right);
       }
 
-    const float shutterStretch = vpLen * (kind == 0u ? 0.036 : 0.026) * p.extra.z;
+    const float shutterStretch = vpLen * (kind == 0u ? 0.036 : 0.009) * p.extra.z;
     if(kind == 0u) {
       radX *= mix(0.78, 1.25, ageNorm);
       radY  = clamp(radX * 1.15 + shutterStretch, radX * 1.15, radX * 6.2);
       } else {
-      radX *= mix(0.75, 1.10, ageNorm);
-      radY  = clamp(radX + shutterStretch, radX, radX * 5.0);
+      radX *= mix(0.72, 1.32, ageNorm);
+      radY  = clamp(radX * 1.05 + shutterStretch, radX * 1.05, radX * 1.80);
       }
     } else {
     // Procedural v3.1 fallback: gently rotating soft 3D billboards.

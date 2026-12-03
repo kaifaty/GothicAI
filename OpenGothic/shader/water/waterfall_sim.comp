@@ -87,13 +87,13 @@ uint pickEmitter(inout uint rng) {
   return cnt - 1u;
   }
 
-// Balanced physical budget: heavy 3D water surges + crisp droplets + dense low boil (zero smoke wall!).
+// Balanced physical budget: heavy 3D water surges + fine micro-spray + dense 6-way FLIP boil (zero streak fan!).
 uint homeKind(uint id) {
   const uint m = id % 100u;
-  if(m < 58u) return 0u; // 58%: heavy 3D tumbling water billows & velocity-stretched liquid streaks
-  if(m < 80u) return 1u; // 22%: sparkling ballistic plunge & ledge splash droplets
-  if(m < 95u) return 2u; // 15%: dense sculpted low-lying waterline boil churn
-  return 3u;             //  5%: ultra-delicate sunlit atmospheric mist haze
+  if(m < 56u) return 0u; // 56%: heavy 3D tumbling water billows & velocity-stretched liquid streaks
+  if(m < 68u) return 1u; // 12%: airy micro-droplet spray clouds & sunlit mist bursts
+  if(m < 94u) return 2u; // 26%: dense sculpted 6-way FLIP low-lying waterline boil churn
+  return 3u;             //  6%: ultra-delicate sunlit atmospheric mist haze
   }
 
 WfParticle spawnParticle(uint id, uint role, inout uint rng, bool prewarm) {
@@ -208,25 +208,25 @@ WfParticle spawnParticle(uint id, uint role, inout uint rng, bool prewarm) {
     p.params  = vec4(rad, seed, 0.0, waterY);
     p.extra   = vec4(float(eIdx), alpha, stretch, hits);
     } else if(role == 1u) {
-    // Kind 1: Crisp sparkling ballistic splash droplets arcing up & outward from the impact waterline.
-    const float ang = (rand01(rng) - 0.5) * 2.3;
+    // Kind 1: Airy micro-droplet spray clouds & fine splashing water mist arcing naturally off the plunge churn.
+    const float ang = (rand01(rng) - 0.5) * 2.5;
     const vec3  radDir = normalize(outDir * cos(ang) + tanDir * sin(ang));
-    vec3 pos = baseC + tanDir * (baseLatOff * 0.88) + outDir * (32.0 + 80.0 * rand01(rng)) + vec3(0.0, 12.0 + 26.0 * rand01(rng), 0.0);
-    const float hScale = clamp(height / 1400.0, 0.65, 1.35);
-    vec3 vel = radDir * ((150.0 + 295.0 * rand01(rng)) * hScale)
-             + vec3(0.0, (240.0 + 360.0 * rand01(rng)) * hScale, 0.0);
-    const float maxLife = 0.44 + 0.60 * rand01(rng);
+    vec3 pos = baseC + tanDir * (baseLatOff * 0.90) + outDir * (24.0 + 72.0 * rand01(rng)) + vec3(0.0, 6.0 + 24.0 * rand01(rng), 0.0);
+    const float hScale = clamp(height / 1450.0, 0.65, 1.28);
+    vec3 vel = radDir * ((75.0 + 175.0 * rand01(rng)) * hScale)
+             + vec3(0.0, (110.0 + 185.0 * rand01(rng)) * hScale, 0.0);
+    const float maxLife = 0.42 + 0.56 * rand01(rng);
     float age = 0.0;
     if(prewarm) {
       age = rand01(rng) * maxLife * 0.85;
       pos += vel * age + vec3(0.0, -0.5 * GravityCm * age * age, 0.0);
       vel.y -= GravityCm * age;
-      pos.y = max(pos.y, waterY + 4.0);
+      pos.y = max(pos.y, waterY + 2.0);
       }
     p.posAge  = vec4(pos, age);
     p.velLife = vec4(vel, maxLife);
-    p.params  = vec4(7.0 + 11.0 * rand01(rng), seed, 1.0, waterY);
-    p.extra   = vec4(float(eIdx), 0.52 + 0.24 * rand01(rng), 1.35 + 0.85 * rand01(rng), 1.0);
+    p.params  = vec4((18.0 + 18.0 * rand01(rng)) * hScale, seed, 1.0, waterY);
+    p.extra   = vec4(float(eIdx), 0.28 + 0.16 * rand01(rng), 0.55 + 0.40 * rand01(rng), 1.0);
     } else if(role == 2u) {
     // Kind 2: Dense, sculpted low-lying frothy waterline boil (heavy impact churn without obscuring the lake!).
     const float ang = (rand01(rng) - 0.5) * 2.1;
@@ -336,19 +336,19 @@ void main() {
           }
         const float tHit = rayQueryGetIntersectionTEXT(rq, true);
         pos += rayDir * max(tHit - 18.0, 0.0) + outDir * 8.0;
-        // Deflect cleanly outward off protruding cliff ledge: 42% burst into sparkling droplets, 58% surge over rock!
-        const float kick = clamp(spd * 0.42, 140.0, 410.0);
-        if(rand01(rng) < 0.42) {
-          vel = outDir * (kick * (0.80 + 0.55 * rand01(rng)))
-              + tanDir * ((rand01(rng) - 0.5) * kick * 0.95)
-              + vec3(0.0, kick * (0.30 + 0.42 * rand01(rng)), 0.0);
+        // Deflect cleanly outward off protruding cliff ledge: 28% burst into fine micro-spray, 72% surge over rock!
+        const float kick = clamp(spd * 0.36, 120.0, 320.0);
+        if(rand01(rng) < 0.28) {
+          vel = outDir * (kick * (0.60 + 0.45 * rand01(rng)))
+              + tanDir * ((rand01(rng) - 0.5) * kick * 0.75)
+              + vec3(0.0, kick * (0.18 + 0.30 * rand01(rng)), 0.0);
           kind = 1u;
-          p.params.x = clamp(p.params.x * 0.50, 7.0, 16.0);
-          p.extra.y  = 0.56;
-          p.extra.z  = 1.45;
+          p.params.x = 18.0 + 16.0 * rand01(rng);
+          p.extra.y  = 0.34;
+          p.extra.z  = 0.65;
           p.extra.w  = 1.0;
           age        = 0.0;
-          maxL       = 0.34 + 0.44 * rand01(rng);
+          maxL       = 0.34 + 0.42 * rand01(rng);
           } else {
           vel = outDir * (kick * 0.85) + tanDir * ((rand01(rng) - 0.5) * 45.0) + vec3(0.0, -spd * 0.55, 0.0);
           p.extra.w += 1.0;
@@ -364,28 +364,28 @@ void main() {
         pos.y = waterY + 6.0;
         const float ang = (rand01(rng) - 0.5) * 2.4;
         const vec3  radDir = normalize(outDir * cos(ang) + tanDir * sin(ang));
-        const float impSpd = clamp(spd * 0.36, 150.0, 420.0);
-        if(rand01(rng) < 0.65) {
-          // Ballistic sparkling droplet rebound!
+        const float impSpd = clamp(spd * 0.28, 110.0, 290.0);
+        if(rand01(rng) < 0.32) {
+          // Fine airy micro-droplet spray burst!
           kind = 1u;
-          vel  = radDir * (impSpd * (0.55 + 0.65 * rand01(rng)))
-               + vec3(0.0, impSpd * (0.78 + 0.78 * rand01(rng)), 0.0);
-          p.params.x = 7.0 + 11.0 * rand01(rng);
-          p.extra.y  = 0.56;
-          p.extra.z  = 1.45;
+          vel  = radDir * (impSpd * (0.45 + 0.55 * rand01(rng)))
+               + vec3(0.0, impSpd * (0.55 + 0.58 * rand01(rng)), 0.0);
+          p.params.x = 18.0 + 18.0 * rand01(rng);
+          p.extra.y  = 0.34;
+          p.extra.z  = 0.68;
           p.extra.w  = 1.0;
           age        = 0.0;
-          maxL       = 0.38 + 0.50 * rand01(rng);
+          maxL       = 0.38 + 0.48 * rand01(rng);
           } else {
-          // Dense sculpted low-lying waterline boil churn!
+          // Dense sculpted 6-way FLIP low-lying waterline boil churn!
           kind = 2u;
-          vel  = radDir * (60.0 + 115.0 * rand01(rng)) + vec3(0.0, 44.0 + 82.0 * rand01(rng), 0.0);
-          p.params.x = 36.0 + 34.0 * rand01(rng);
-          p.extra.y  = 0.36;
+          vel  = radDir * (58.0 + 118.0 * rand01(rng)) + vec3(0.0, 48.0 + 92.0 * rand01(rng), 0.0);
+          p.params.x = 38.0 + 36.0 * rand01(rng);
+          p.extra.y  = 0.38;
           p.extra.z  = 1.0;
           p.extra.w  = 1.0;
           age        = 0.0;
-          maxL       = 0.56 + 0.64 * rand01(rng);
+          maxL       = 0.56 + 0.68 * rand01(rng);
           }
         }
       }

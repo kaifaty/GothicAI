@@ -251,8 +251,46 @@ void main() {
     const float litAmt = clamp(skyUp6 * 0.55 + sun6 * 0.45, 0.0, 1.0);
     const vec3  tint   = mix(vec3(0.80, 0.86, 0.92), vec3(0.99, 0.99, 1.00), litAmt);
     color = (tint * (sunLit + ambLit) + glint) * scene.exposure;
-    } else if(kind == 0 || kind == 1) {
-    // Kind 0 (falling water streaks/plumes) & Kind 1 (ballistic splash droplets).
+    } else if(kind == 1) {
+    // Kind 1: Fine airy micro-droplet spray cloud + sparkling sunlit mist veil (NO chunky solid oval "rice grains"!).
+    const float lifeEnv   = smoothstep(0.0, 0.14, age) * (1.0 - smoothstep(0.50, 1.0, age));
+    const float waterFade = smoothstep(-8.0, 16.0, inWorldPos.y - waterY);
+
+    // Rotate UV per-particle so neighboring spray puffs never align into repetitive patterns.
+    const float ang  = seed * 1.37;
+    const float ca   = cos(ang), sa = sin(ang);
+    const vec2  rotC = vec2(centered.x * ca - centered.y * sa, centered.x * sa + centered.y * ca);
+    const vec2  rUv  = rotC * 0.5 + vec2(0.5);
+
+    // Multi-scale micro-droplet speckle breakup + soft surrounding spray veil.
+    const vec4  fLo    = texture(wfFoamTex,  rUv * 1.55 + seedOff);
+    const vec4  fHi    = texture(wfFoamTex,  rUv * 2.95 + seedOff * 1.73 + vec2(0.29, -age * 0.14));
+    const float fFluid = texture(wfFluidTex, rUv * 0.85 + seedOff * 0.61 + vec2(0.0, -age * 0.18)).g;
+
+    // Tiny glittering droplet specks (1-3 cm) embedded inside a very delicate translucent mist puff.
+    const float specks    = smoothstep(0.42, 0.80, fHi.r * fLo.r * 1.85 + fLo.g * 0.20);
+    const float sprayVeil = smoothstep(0.22, 0.78, fLo.g * 0.60 + fFluid * 0.40) * 0.22;
+    const float softEnv   = pow(clamp(1.0 - smoothstep(0.04, 0.96, rad + (fLo.g - 0.5) * 0.28), 0.0, 1.0), 1.65);
+
+    alpha = clamp((specks * 0.62 + sprayVeil) * softEnv * lifeEnv * baseOp * touch * waterFade * nearF * farF, 0.0, 0.42);
+    if(alpha <= 0.003)
+      discard;
+
+    const vec2  n2       = fHi.ba * 2.0 - vec2(1.0);
+    const vec3  upAxis   = normalize(inBasis.xyz);
+    const vec3  rightAxis = normalize(cross(toCam, upAxis));
+    const vec3  pNorm    = normalize(toCam * 0.72 + rightAxis * (centered.x * 0.35 + n2.x * 0.45)
+                                     + upAxis * (centered.y * 0.35 + n2.y * 0.45));
+    const float softSh   = mix(0.36, 1.0, sunSh);
+    const float ndl      = clamp((dot(pNorm, scene.sunDir) + 0.45) / 1.45, 0.0, 1.0);
+    const vec3  sunLit   = scene.sunColor * (ndl * 0.78 + phase * 1.05) * softSh * sunElev * Fd_Lambert;
+    const vec3  spec     = materialSpecular(pNorm, toCam, scene.sunDir, vec3(0.025), 0.10);
+    const vec3  glint    = spec * scene.sunColor * max(dot(pNorm, scene.sunDir), 0.0) * softSh * sunElev * specks * 0.75;
+    const float topGrad  = mix(0.82, 1.08, clamp(inUv.y, 0.0, 1.0));
+    color = (vec3(0.92, 0.95, 0.98) * topGrad * (sunLit + ambBase * 1.05) + glint) * scene.exposure;
+    react = 0.46;
+    } else if(kind == 0) {
+    // Kind 0 (procedural v3.1 fallback for falling water streaks/plumes).
     const float lifeEnv   = smoothstep(0.0, 0.12, age) * (1.0 - smoothstep(0.68, 1.0, age));
     const float waterFade = smoothstep(-10.0, 18.0, inWorldPos.y - waterY);
 
