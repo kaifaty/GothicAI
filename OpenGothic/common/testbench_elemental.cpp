@@ -40,6 +40,8 @@ std::string elementalFields(World& w, const WorldView* wv) {
   const bool heroInWater = pl != nullptr && pl->isInWater();
   const bool heroOnIce   = pl != nullptr && w.physic() != nullptr && w.physic()->isOnFrozenWater(pl->position());
   const float heroY      = pl != nullptr ? pl->position().y : 0.f;
+  uint32_t burningNpcs = 0u, chilledNpcs = 0u;
+  w.elementalActorStatusCounts(burningNpcs, chilledNpcs);
   return "\"field\":true,\"enabled\":" + std::string(fs.enabled ? "true" : "false") +
          ",\"active_cells\":" + std::to_string(fs.activeCells) +
          ",\"burning_cells\":" + std::to_string(fs.burningCells) +
@@ -51,6 +53,9 @@ std::string elementalFields(World& w, const WorldView* wv) {
          ",\"gpu_uploads\":" + std::to_string(es.uploads) +
          ",\"gpu_upload_us\":" + std::to_string(es.uploadUs) +
          ",\"vram_bytes\":" + std::to_string(es.vramBytes) +
+         ",\"fire_lights\":" + std::to_string(wv->elementalFireLightCount()) +
+         ",\"burning_npcs\":" + std::to_string(burningNpcs) +
+         ",\"chilled_npcs\":" + std::to_string(chilledNpcs) +
          ",\"ice_slabs\":" + std::to_string(ps.iceSlabs) +
          ",\"burning_props\":" + std::to_string(ps.burningProps) +
          ",\"frozen_props\":" + std::to_string(ps.frozenProps) +

@@ -12,6 +12,9 @@
 #include "physics/elementalfield.h"
 #include "physics/fracture.h"
 #include "savearchive.h"
+#include "world/simeventbus.h"
+#include "world/simscheduler.h"
+#include "world/statuseffects.h"
 #include "world/world.h"
 
 namespace {
@@ -309,6 +312,81 @@ void testDynamicWorldIceBridgeOverWater() {
         "melted water restores open seabed raycast");
   }
 
+void testFireLightClustering() {
+  ElementalField f;
+  std::vector<ElementalField::FireLight> lights;
+  f.collectFireLights(lights, 1.0f, 8u);
+  check(lights.empty(), "idle field produces 0 fire lights");
+
+  // Single fire patch -> 1 warm orange fire light near centroid
+  f.addFire({150.f, 20.f, 150.f}, 180.f, 1.0f, 1.0f);
+  f.collectFireLights(lights, 1.5f, 8u);
+  check(lights.size() == 1u, "single fire patch clusters into 1 fire light");
+  if(!lights.empty()) {
+    check(lights[0].rangeCm >= 380.f && lights[0].rangeCm <= 860.f, "fire light range within bounds");
+    check(lights[0].color.x > lights[0].color.y && lights[0].color.y > lights[0].color.z,
+          "fire light color is warm orange-amber");
+    check(lights[0].pos.y > 70.f, "fire light elevated above ground");
+    }
+
+  // Second separated fire patch 10 m away -> 2 distinct fire lights
+  f.addFire({1150.f, 20.f, 150.f}, 180.f, 1.0f, 1.0f);
+  f.collectFireLights(lights, 1.5f, 8u);
+  check(lights.size() == 2u, "two separated fire patches produce 2 fire lights");
+
+  // Many separated patches stay capped at maxLights = 8
+  for(int i = 0; i < 12; ++i)
+    f.addFire({float(i) * 600.f, 0.f, 2000.f}, 150.f, 1.0f, 1.0f);
+  f.collectFireLights(lights, 2.0f, 8u);
+  check(lights.size() == 8u, "fire lights capped cleanly at maxLights = 8");
+
+  f.clear();
+  f.collectFireLights(lights, 2.0f, 8u);
+  check(lights.empty(), "cleared field releases all fire lights");
+  }
+
+void testElementalStatusDefinitions() {
+  WorldScheduler     sched;
+  SimEventBus        bus;
+  StatusEffectSystem sys(sched, bus);
+  World::registerElementalStatusDefs(sys);
+
+  check(sys.findDef("elemental.burn")  != nullptr, "elemental.burn registered");
+  check(sys.findDef("elemental.chill") != nullptr, "elemental.chill registered");
+  check(sys.findDef("elemental.wet")   != nullptr, "elemental.wet registered");
+
+  Npc* fakeNpc = reinterpret_cast<Npc*>(uintptr_t(0x1000));
+  int32_t hpTotalDelta = 0;
+  sys.setTickSink([&](Npc* target, int32_t hpDelta, int32_t, Npc*) {
+    if(target == fakeNpc)
+      hpTotalDelta += hpDelta;
+    });
+
+  // Apply burn at t=1000 -> ticks at t=2000 and t=3000 (-12 HP total)
+  check(sys.apply(fakeNpc, "elemental.burn", 1000u) == StatusEffectSystem::ApplyResult::Applied,
+        "elemental.burn applies");
+  check(sys.hasTag(fakeNpc, StatusTag::Fire | StatusTag::DoT), "burn carries Fire|DoT tags");
+  sched.advanceSim(3100u);
+  check(hpTotalDelta == -12, "burn deals 2 ticks (-12 HP) over 2.1 s");
+
+  // Applying chill dispels burn and slows movement to 0.68x
+  check(sys.apply(fakeNpc, "elemental.chill", 3100u) == StatusEffectSystem::ApplyResult::Applied,
+        "elemental.chill applies");
+  check(!sys.hasStatus(fakeNpc, "elemental.burn"), "chill dispels elemental.burn");
+  check(std::fabs(sys.modifiers(fakeNpc).moveSpeedScale - 0.68f) < 1e-4f, "chill slows movement to 0.68x");
+
+  // Re-applying burn dispels chill; wet dispels burn
+  sys.apply(fakeNpc, "elemental.burn", 3500u);
+  check(!sys.hasStatus(fakeNpc, "elemental.chill"), "burn dispels elemental.chill");
+  sys.apply(fakeNpc, "elemental.wet", 3700u);
+  check(!sys.hasStatus(fakeNpc, "elemental.burn"), "wet extinguishes elemental.burn");
+
+  // Expiration restores neutral modifiers
+  sched.advanceSim(9000u);
+  check(sys.activeActorCount() == 0u, "all elemental statuses expire cleanly");
+  check(std::fabs(sys.modifiers(fakeNpc).moveSpeedScale - 1.0f) < 1e-4f, "moveSpeedScale returns to 1.0");
+  }
+
 } // namespace
 
 int main() {
@@ -323,6 +401,8 @@ int main() {
   testFractureElementalModifiers();
   testSpellElementClassification();
   testDynamicWorldIceBridgeOverWater();
+  testFireLightClustering();
+  testElementalStatusDefinitions();
   std::printf("gothic-elemental-test: %d passed, %d failed\n", passed, failed);
   return failed == 0 ? 0 : 1;
   }

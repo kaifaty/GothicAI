@@ -78,6 +78,13 @@ class ElementalField final {
       float   groundY = 0.f;
       };
 
+    struct FireLight final {
+      Tempest::Vec3 pos       = {};
+      float         rangeCm   = 0.f;
+      Tempest::Vec3 color     = {};
+      float         intensity = 0.f;
+      };
+
     struct VfxEvent final {
       enum class Kind : uint8_t { FireSparks, Steam, FrostMist };
       Kind          kind      = Kind::FireSparks;
@@ -111,6 +118,7 @@ class ElementalField final {
     uint64_t epoch() const;
     void   collectSnapshot(std::vector<CellSnapshot>& out) const;
     void   collectFrozenCells(std::vector<FrozenCell>& out, float minFrost = 0.30f) const;
+    void   collectFireLights(std::vector<FireLight>& out, float timeSec, uint32_t maxLights = 8u) const;
     Stats  stats() const;
 
     // Optional save archive entry `worlds/<WORLD>/elemental-field` (skipped when empty).

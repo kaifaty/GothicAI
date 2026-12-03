@@ -413,6 +413,86 @@ void ElementalField::collectFrozenCells(std::vector<FrozenCell>& out, float minF
     }
   }
 
+void ElementalField::collectFireLights(std::vector<FireLight>& out, float timeSec, uint32_t maxLights) const {
+  std::lock_guard<std::mutex> guard(sync);
+  out.clear();
+  if(cells.empty() || maxLights == 0u)
+    return;
+
+  struct HotCell final {
+    Tempest::Vec3 pos  = {};
+    float         heat = 0.f;
+    };
+  std::vector<HotCell> hot;
+  hot.reserve(cells.size());
+  for(const auto& [key, c] : cells) {
+    if(c.temp < 0.35f)
+      continue;
+    int32_t ix = 0, iz = 0;
+    unpackKey(key, ix, iz);
+    hot.push_back({Tempest::Vec3((float(ix) + 0.5f) * ElementalCfg::CellSizeCm,
+                                 c.groundY,
+                                 (float(iz) + 0.5f) * ElementalCfg::CellSizeCm),
+                   std::clamp(c.temp, 0.f, 1.f)});
+    }
+  if(hot.empty())
+    return;
+
+  std::sort(hot.begin(), hot.end(), [](const HotCell& a, const HotCell& b) {
+    return a.heat > b.heat;
+    });
+
+  struct Cluster final {
+    Tempest::Vec3 seedPos = {};
+    Tempest::Vec3 sumPos  = {};
+    float         sumW    = 0.f;
+    float         maxHeat = 0.f;
+    uint32_t      count   = 0u;
+    };
+  constexpr float kClusterRadCm = 450.f;
+  constexpr float kClusterRadSq = kClusterRadCm * kClusterRadCm;
+  std::vector<Cluster> clusters;
+  clusters.reserve(std::min<size_t>(maxLights, hot.size()));
+
+  for(const auto& hc : hot) {
+    Cluster* best = nullptr;
+    float    bestD2 = kClusterRadSq;
+    for(auto& cl : clusters) {
+      const float dx = hc.pos.x - cl.seedPos.x;
+      const float dz = hc.pos.z - cl.seedPos.z;
+      const float d2 = dx * dx + dz * dz;
+      if(d2 < bestD2) {
+        bestD2 = d2;
+        best   = &cl;
+        }
+      }
+    if(best == nullptr) {
+      if(clusters.size() >= maxLights)
+        continue;
+      clusters.push_back({hc.pos, hc.pos * hc.heat, hc.heat, hc.heat, 1u});
+      } else {
+      best->sumPos += hc.pos * hc.heat;
+      best->sumW   += hc.heat;
+      best->maxHeat = std::max(best->maxHeat, hc.heat);
+      ++best->count;
+      }
+    }
+
+  out.reserve(clusters.size());
+  for(const auto& cl : clusters) {
+    const Tempest::Vec3 centroid = cl.sumPos / std::max(cl.sumW, 1e-4f);
+    const float phase   = std::fmod(std::fabs(centroid.x * 0.017f + centroid.z * 0.031f), 6.283185f);
+    const float flicker = 0.84f
+                        + 0.10f * std::sin(timeSec * 7.3f  + phase)
+                        + 0.06f * std::sin(timeSec * 13.1f + phase * 2.1f);
+    const float intensity = std::clamp(cl.maxHeat, 0.35f, 1.f) * flicker;
+    const float spread    = std::sqrt(float(std::min<uint32_t>(cl.count, 24u)));
+    const float rangeCm   = std::clamp(380.f + 105.f * spread * std::clamp(cl.maxHeat, 0.4f, 1.f), 380.f, 860.f);
+    const Tempest::Vec3 color(1.00f * intensity, 0.46f * intensity, 0.12f * intensity);
+    out.push_back({centroid + Tempest::Vec3(0.f, 68.f, 0.f), rangeCm, color, intensity});
+    }
+  }
+
 ElementalField::Stats ElementalField::stats() const {
   std::lock_guard<std::mutex> guard(sync);
   Stats s   = lastStats;
