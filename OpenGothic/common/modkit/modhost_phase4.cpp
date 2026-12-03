@@ -788,6 +788,16 @@ void ModHost::dispatchCombatHit(IWorldAdapter& world, const DamageHookInput& in,
   }
 
 void ModHost::dispatchSpellCast(IWorldAdapter& world, const SpellCastHookInput& in, bool cancelled) {
+  if(!cancelled && activeRegistry != nullptr) {
+    const SpellDef* sdef = in.spellId != 0 ? activeRegistry->findSpellByRuntimeId(in.spellId) : nullptr;
+    if(sdef == nullptr && !in.spellItemId.empty())
+      sdef = activeRegistry->findSpell(in.spellItemId);
+    if(sdef != nullptr && !sdef->applyStatus.empty()) {
+      const EntityId dest = (sdef->targetMode == "self") ? in.caster : in.target;
+      if(dest.valid() && world.entityExists(dest))
+        world.applyStatus(dest, sdef->applyStatus, in.caster);
+      }
+    }
   if(!hasSpellCastListener())
     return;
   ModEvent ev;

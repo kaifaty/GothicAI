@@ -1,9 +1,11 @@
 #include "contentregistry.h"
+#include "world/statuseffects.h"
 
 #include <rapidjson/document.h>
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <filesystem>
 
 namespace modkit {
@@ -14,6 +16,61 @@ std::string strOf(const rapidjson::Value& obj, const char* key, std::string_view
   if(auto it = obj.FindMember(key); it != obj.MemberEnd() && it->value.IsString())
     return std::string(it->value.GetString(), it->value.GetStringLength());
   return std::string(fallback);
+  }
+
+std::string lowerAscii(std::string_view s) {
+  std::string out(s.size(), '\0');
+  for(size_t i = 0; i < s.size(); ++i)
+    out[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(s[i])));
+  return out;
+  }
+
+uint32_t parseStatusTag(std::string_view raw) {
+  const std::string tag = lowerAscii(raw);
+  if(tag == "buff")     return StatusTag::Buff;
+  if(tag == "debuff")   return StatusTag::Debuff;
+  if(tag == "fire")     return StatusTag::Fire;
+  if(tag == "frost")    return StatusTag::Frost;
+  if(tag == "poison")   return StatusTag::Poison;
+  if(tag == "bleed")    return StatusTag::Bleed;
+  if(tag == "wet")      return StatusTag::Wet;
+  if(tag == "electric") return StatusTag::Electric;
+  if(tag == "stun")     return StatusTag::Stun;
+  if(tag == "slow")     return StatusTag::Slow;
+  if(tag == "haste")    return StatusTag::Haste;
+  if(tag == "shield")   return StatusTag::Shield;
+  if(tag == "dot")      return StatusTag::DoT;
+  if(tag == "hot")      return StatusTag::HoT;
+  if(tag == "magic")    return StatusTag::Magic;
+  if(tag == "alchemy")  return StatusTag::Alchemy;
+  return StatusTag::None;
+  }
+
+uint32_t readJsonTagMask(const rapidjson::Value& obj, const char* key) {
+  auto it = obj.FindMember(key);
+  if(it == obj.MemberEnd())
+    return 0u;
+  if(it->value.IsString())
+    return parseStatusTag(std::string_view(it->value.GetString(), it->value.GetStringLength()));
+  if(it->value.IsUint())
+    return it->value.GetUint();
+  if(it->value.IsArray()) {
+    uint32_t mask = 0u;
+    for(const auto& entry : it->value.GetArray()) {
+      if(entry.IsString())
+        mask |= parseStatusTag(std::string_view(entry.GetString(), entry.GetStringLength()));
+      }
+    return mask;
+    }
+  return 0u;
+  }
+
+uint8_t parseStackPolicyName(std::string_view raw) {
+  const std::string p = lowerAscii(raw);
+  if(p == "stack")             return static_cast<uint8_t>(StatusStackPolicy::Stack);
+  if(p == "replace_strongest") return static_cast<uint8_t>(StatusStackPolicy::ReplaceStrongest);
+  if(p == "independent")       return static_cast<uint8_t>(StatusStackPolicy::Independent);
+  return static_cast<uint8_t>(StatusStackPolicy::Refresh);
   }
 
 bool readVec3(const rapidjson::Value& val, Vec3f& out) {
@@ -133,6 +190,28 @@ bool ContentRegistry::registerSpell(SpellDef def, std::string& error) {
   return true;
   }
 
+bool ContentRegistry::registerStatusEffect(StatusEffectDef def, std::string& error) {
+  if(frozen) {
+    error = "ContentRegistry is frozen";
+    return false;
+    }
+  if(!isValidCanonicalId(def.spec.id)) {
+    error = "Invalid status effect id: '" + def.spec.id + "'";
+    return false;
+    }
+  if(!def.ownerMod.empty() && namespaceOf(def.spec.id) != def.ownerMod) {
+    error = "Status effect '" + def.spec.id + "' must belong to mod namespace '" + def.ownerMod + ":'";
+    return false;
+    }
+  if(statusesById.find(def.spec.id) != statusesById.end()) {
+    error = "Duplicate status effect id: '" + def.spec.id + "'";
+    return false;
+    }
+  const std::string key = def.spec.id;
+  statusesById.emplace(key, std::move(def));
+  return true;
+  }
+
 bool ContentRegistry::mergeRules(const RulesDef& def, std::string& error) {
   if(frozen) {
     error = "ContentRegistry is frozen";
@@ -207,6 +286,11 @@ const SpellDef* ContentRegistry::findSpellByRuntimeId(int32_t runtimeId) const {
   return findSpell(it->second);
   }
 
+const StatusEffectDef* ContentRegistry::findStatusEffect(std::string_view canonicalId) const {
+  auto it = statusesById.find(canonicalId);
+  return it != statusesById.end() ? &it->second : nullptr;
+  }
+
 bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view jsonText, std::string& error) {
   rapidjson::Document doc;
   doc.Parse(jsonText.data(), jsonText.size());
@@ -264,6 +348,9 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
           z.shape        = strOf(zVal, "shape", "box");
           z.onEnterEvent = strOf(zVal, "on_enter_event");
           z.onExitEvent  = strOf(zVal, "on_exit_event");
+          z.applyStatus  = strOf(zVal, "apply_status");
+          if(auto rm = zVal.FindMember("remove_status_on_exit"); rm != zVal.MemberEnd() && rm->value.IsBool())
+            z.removeStatusOnExit = rm->value.GetBool();
           if(auto c = zVal.FindMember("center"); c != zVal.MemberEnd())
             readVec3(c->value, z.center);
           if(auto h = zVal.FindMember("half_extents"); h != zVal.MemberEnd())
@@ -477,6 +564,7 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
       def.vfx         = strOf(sVal, "vfx");
       def.sfx         = strOf(sVal, "sfx");
       def.onCastHook  = strOf(sVal, "on_cast_hook");
+      def.applyStatus = strOf(sVal, "apply_status");
       if(auto it = sVal.FindMember("cost_mana"); it != sVal.MemberEnd() && it->value.IsInt())
         def.costMana = std::max(0, it->value.GetInt());
       if(auto it = sVal.FindMember("cost_stamina"); it != sVal.MemberEnd() && it->value.IsInt())
@@ -490,6 +578,60 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
       if(auto it = sVal.FindMember("damage"); it != sVal.MemberEnd() && it->value.IsInt())
         def.damage = it->value.GetInt();
       if(!registerSpell(std::move(def), error))
+        return false;
+      }
+    }
+
+  // --- statuses ---
+  if(auto stIt = doc.FindMember("statuses"); stIt != doc.MemberEnd()) {
+    if(!stIt->value.IsArray()) {
+      error = "Field 'statuses' must be an array";
+      return false;
+      }
+    for(const auto& stVal : stIt->value.GetArray()) {
+      if(!stVal.IsObject()) {
+        error = "Status effect entry must be an object";
+        return false;
+        }
+      StatusEffectDef def;
+      def.ownerMod             = modId;
+      def.spec.id              = strOf(stVal, "id");
+      def.name                 = strOf(stVal, "name", def.spec.id);
+      def.description          = strOf(stVal, "description");
+      def.spec.tags            = readJsonTagMask(stVal, "tags");
+      def.spec.dispelsTags     = readJsonTagMask(stVal, "dispels_tags");
+      def.spec.blockedByTags   = readJsonTagMask(stVal, "blocked_by_tags");
+      if(auto it = stVal.FindMember("stack_policy"); it != stVal.MemberEnd() && it->value.IsString())
+        def.spec.stackPolicy = parseStackPolicyName(std::string_view(it->value.GetString(), it->value.GetStringLength()));
+      if(auto it = stVal.FindMember("max_stacks"); it != stVal.MemberEnd() && it->value.IsUint())
+        def.spec.maxStacks = static_cast<uint16_t>(std::clamp(it->value.GetUint(), 1u, 1000u));
+      if(auto it = stVal.FindMember("duration_ms"); it != stVal.MemberEnd() && it->value.IsUint64())
+        def.spec.durationMs = it->value.GetUint64();
+      if(auto it = stVal.FindMember("tick_interval_ms"); it != stVal.MemberEnd() && it->value.IsUint64())
+        def.spec.tickIntervalMs = it->value.GetUint64();
+      if(auto it = stVal.FindMember("magnitude"); it != stVal.MemberEnd() && it->value.IsNumber()) {
+        const double m = it->value.GetDouble();
+        if(std::isfinite(m) && m > 0.0)
+          def.spec.magnitude = static_cast<float>(m);
+        }
+      if(auto mIt = stVal.FindMember("modifiers"); mIt != stVal.MemberEnd() && mIt->value.IsObject()) {
+        const auto& mObj = mIt->value;
+        if(auto it = mObj.FindMember("damage_outgoing_scale"); it != mObj.MemberEnd() && it->value.IsNumber())
+          def.spec.damageOutgoingScale = static_cast<float>(it->value.GetDouble());
+        if(auto it = mObj.FindMember("damage_incoming_scale"); it != mObj.MemberEnd() && it->value.IsNumber())
+          def.spec.damageIncomingScale = static_cast<float>(it->value.GetDouble());
+        if(auto it = mObj.FindMember("move_speed_scale"); it != mObj.MemberEnd() && it->value.IsNumber())
+          def.spec.moveSpeedScale = static_cast<float>(it->value.GetDouble());
+        if(auto it = mObj.FindMember("stamina_regen_scale"); it != mObj.MemberEnd() && it->value.IsNumber())
+          def.spec.staminaRegenScale = static_cast<float>(it->value.GetDouble());
+        if(auto it = mObj.FindMember("armor_flat"); it != mObj.MemberEnd() && it->value.IsInt())
+          def.spec.armorFlat = it->value.GetInt();
+        if(auto it = mObj.FindMember("hp_tick_delta"); it != mObj.MemberEnd() && it->value.IsInt())
+          def.spec.hpTickDelta = it->value.GetInt();
+        if(auto it = mObj.FindMember("mana_tick_delta"); it != mObj.MemberEnd() && it->value.IsInt())
+          def.spec.manaTickDelta = it->value.GetInt();
+        }
+      if(!registerStatusEffect(std::move(def), error))
         return false;
       }
     }
@@ -608,6 +750,18 @@ bool ContentRegistry::validateV2Freeze(std::string& error) const {
         return false;
         }
       }
+    for(const auto& z : w.zones) {
+      if(!z.applyStatus.empty() && statusesById.find(z.applyStatus) == statusesById.end()) {
+        error = "World '" + id + "' zone '" + z.id + "' references unknown status '" + z.applyStatus + "'";
+        return false;
+        }
+      }
+    }
+  for(const auto& [id, sp] : spellsById) {
+    if(!sp.applyStatus.empty() && statusesById.find(sp.applyStatus) == statusesById.end()) {
+      error = "Spell '" + id + "' references unknown apply_status '" + sp.applyStatus + "'";
+      return false;
+      }
     }
   return true;
   }
@@ -621,6 +775,7 @@ void ContentRegistry::clearV2() {
   mobsById.clear();
   spellsById.clear();
   spellIdByRuntime.clear();
+  statusesById.clear();
   activeRulesDef = RulesDef{};
   hasRulesDef    = false;
   }

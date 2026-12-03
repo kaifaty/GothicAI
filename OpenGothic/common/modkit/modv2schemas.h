@@ -51,6 +51,8 @@ struct WorldZoneDef final {
   float       radius = 200.f;                   // cm for sphere
   std::string onEnterEvent;                     // optional custom event name
   std::string onExitEvent;
+  std::string applyStatus;                      // optional canonical StatusEffectDef ID applied on enter
+  bool        removeStatusOnExit = true;        // automatically remove `applyStatus` on zone exit
   };
 
 struct WorldSpawnDef final {
@@ -160,6 +162,45 @@ struct SpellDef final {
   std::string vfx;
   std::string sfx;
   std::string onCastHook;
+  std::string applyStatus;             // optional canonical StatusEffectDef ID applied on successful cast
+  std::string ownerMod;
+  };
+
+// --- data/statuses.json ---
+
+// Data-only status effect specification shared between declarative `data/statuses.json`,
+// Luau `status.register(spec)`, and World's sparse event-driven StatusEffectSystem.
+struct StatusSpec final {
+  std::string id;
+  uint32_t    tags                = 0;
+  uint32_t    dispelsTags         = 0;
+  uint32_t    blockedByTags       = 0;
+  uint8_t     stackPolicy         = 0; // 0=Refresh, 1=Stack, 2=ReplaceStrongest, 3=Independent
+  uint16_t    maxStacks           = 1;
+  uint64_t    durationMs          = 0; // 0 = permanent until removed/dispelled
+  uint64_t    tickIntervalMs      = 0; // 0 = no periodic tick
+  float       magnitude           = 1.f;
+  float       damageOutgoingScale = 1.f;
+  float       damageIncomingScale = 1.f;
+  float       moveSpeedScale      = 1.f;
+  float       staminaRegenScale   = 1.f;
+  int32_t     armorFlat           = 0;
+  int32_t     hpTickDelta         = 0;
+  int32_t     manaTickDelta       = 0;
+  };
+
+struct StatusModSummary final {
+  float   damageOutgoingScale = 1.f;
+  float   damageIncomingScale = 1.f;
+  float   moveSpeedScale      = 1.f;
+  float   staminaRegenScale   = 1.f;
+  int32_t armorFlat           = 0;
+  };
+
+struct StatusEffectDef final {
+  StatusSpec  spec{};
+  std::string name;
+  std::string description;
   std::string ownerMod;
   };
 

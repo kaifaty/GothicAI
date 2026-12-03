@@ -120,6 +120,7 @@ class ContentRegistry final {
     bool registerNpc(NpcArchetypeDef def, std::string& error);
     bool registerMob(MobDef def, std::string& error);
     bool registerSpell(SpellDef def, std::string& error);
+    bool registerStatusEffect(StatusEffectDef def, std::string& error);
     bool mergeRules(const RulesDef& def, std::string& error);
 
     // Data Stage Pass 1 JSON loader (`data/*.json`: {"items", "recipes", "quests", "dialogs", "factions"}).
@@ -156,6 +157,7 @@ class ContentRegistry final {
     const MobDef*          findMob(std::string_view canonicalId) const;
     const SpellDef*        findSpell(std::string_view canonicalId) const;
     const SpellDef*        findSpellByRuntimeId(int32_t runtimeId) const;
+    const StatusEffectDef* findStatusEffect(std::string_view canonicalId) const;
     const RulesDef&        rules() const noexcept { return activeRulesDef; }
     bool                   hasCustomRules() const noexcept { return hasRulesDef; }
 
@@ -168,6 +170,7 @@ class ContentRegistry final {
     const std::map<std::string, NpcArchetypeDef, std::less<>>& npcs()     const noexcept { return npcsById; }
     const std::map<std::string, MobDef,          std::less<>>& mobs()     const noexcept { return mobsById; }
     const std::map<std::string, SpellDef,        std::less<>>& spells()   const noexcept { return spellsById; }
+    const std::map<std::string, StatusEffectDef, std::less<>>& statusEffects() const noexcept { return statusesById; }
 
     size_t itemCount()    const noexcept { return itemsById.size(); }
     size_t recipeCount()  const noexcept { return recipesById.size(); }
@@ -177,7 +180,8 @@ class ContentRegistry final {
     size_t worldCount()   const noexcept { return worldsById.size(); }
     size_t npcCount()     const noexcept { return npcsById.size(); }
     size_t mobCount()     const noexcept { return mobsById.size(); }
-    size_t spellCount()   const noexcept { return spellsById.size(); }
+    size_t spellCount()        const noexcept { return spellsById.size(); }
+    size_t statusEffectCount() const noexcept { return statusesById.size(); }
 
     // Serializes active mod manifests and the canonical string->runtimeId map (`mods/manifest.json`).
     std::string serializeManifestJson(const std::vector<ModManifest>& activeMods,
@@ -213,6 +217,7 @@ class ContentRegistry final {
     std::map<std::string, MobDef,          std::less<>> mobsById;
     std::map<std::string, SpellDef,        std::less<>> spellsById;
     std::unordered_map<int32_t, std::string>            spellIdByRuntime;
+    std::map<std::string, StatusEffectDef, std::less<>> statusesById;
     RulesDef                                            activeRulesDef{};
     bool                                                hasRulesDef = false;
     // Tracks last modifier per (targetId, field) to emit deterministic multi-mod conflict warnings.

@@ -327,16 +327,389 @@ void testFullStatusAndEventBusMod() {
   CHECK(!roWorld.hasStatus(roHero, "ro_mod:mark"));
   }
 
+void testDeclarativeStatusesZonesSpellsAndTx() {
+  // 1. Negative freeze validation: unknown zone.apply_status must be rejected.
+  {
+    modkit::ContentRegistry badReg;
+    std::string err;
+    CHECK(badReg.loadDataJson("bad_mod", R"JSON({
+      "worlds": [{
+        "id": "bad_mod:w1",
+        "zones": [{
+          "id": "bad_mod:z1",
+          "shape": "sphere",
+          "center": [0, 0, 0],
+          "radius": 100,
+          "apply_status": "bad_mod:missing_status"
+        }]
+      }]
+    })JSON", err));
+    CHECK(!badReg.freeze(err));
+    CHECK(err.find("missing_status") != std::string::npos);
+  }
+
+  // 2. Negative freeze validation: unknown spell.apply_status must be rejected.
+  {
+    modkit::ContentRegistry badReg;
+    std::string err;
+    CHECK(badReg.loadDataJson("bad_mod", R"JSON({
+      "spells": [{
+        "id": "bad_mod:s1",
+        "name": "Bad Spell",
+        "apply_status": "bad_mod:ghost_status"
+      }]
+    })JSON", err));
+    CHECK(!badReg.freeze(err));
+    CHECK(err.find("ghost_status") != std::string::npos);
+  }
+
+  // 3. Full declarative mod: data/statuses.json + zones + spells + transactional tx:*_status.
+  TempDir tmp("gothic_modkit_status_contract_decl");
+  const auto modDir = tmp.path / "decl_mod";
+
+  writeText(modDir / "mod.json", R"JSON({
+    "id": "decl_mod",
+    "version": "1.0.0",
+    "name": "Declarative Statuses & Tx Contract Mod",
+    "sdk_version": "2.0",
+    "state_schema": 1,
+    "data": [
+      "data/statuses.json",
+      "data/items.json",
+      "data/worlds.json",
+      "data/spells.json"
+    ]
+  })JSON");
+
+  writeText(modDir / "data" / "statuses.json", R"JSON({
+    "statuses": [
+      {
+        "id": "decl_mod:shrine_blessing",
+        "name": "Shrine Blessing",
+        "tags": ["buff", "magic"],
+        "duration_ms": 0,
+        "modifiers": { "armor_flat": 15, "stamina_regen_scale": 1.3 }
+      },
+      {
+        "id": "decl_mod:swamp_miasma",
+        "name": "Swamp Miasma",
+        "tags": ["debuff", "poison"],
+        "duration_ms": 5000,
+        "modifiers": { "move_speed_scale": 0.8 }
+      },
+      {
+        "id": "decl_mod:venom",
+        "name": "Venom",
+        "tags": ["debuff", "poison", "dot"],
+        "stack_policy": "stack",
+        "max_stacks": 3,
+        "duration_ms": 4000,
+        "tick_interval_ms": 1000,
+        "modifiers": { "hp_tick_delta": -4 }
+      },
+      {
+        "id": "decl_mod:battle_focus",
+        "name": "Battle Focus",
+        "tags": ["buff"],
+        "duration_ms": 6000,
+        "modifiers": { "damage_outgoing_scale": 1.25 }
+      },
+      {
+        "id": "decl_mod:antidote_resist",
+        "name": "Antidote Resistance",
+        "tags": ["buff", "alchemy"],
+        "duration_ms": 10000,
+        "modifiers": { "armor_flat": 5 }
+      }
+    ]
+  })JSON");
+
+  writeText(modDir / "data" / "items.json", R"JSON({
+    "items": [
+      {
+        "id": "decl_mod:antidote",
+        "name": "Antidote Vial",
+        "category": "potion",
+        "value": 50
+      }
+    ]
+  })JSON");
+
+  writeText(modDir / "data" / "worlds.json", R"JSON({
+    "worlds": [
+      {
+        "id": "decl_mod:valley",
+        "world_file": "valley.zen",
+        "zones": [
+          {
+            "id": "decl_mod:shrine",
+            "name": "Innos Shrine",
+            "shape": "sphere",
+            "center": [100, 0, 0],
+            "radius": 50,
+            "apply_status": "decl_mod:shrine_blessing",
+            "remove_status_on_exit": true
+          },
+          {
+            "id": "decl_mod:swamp",
+            "name": "Miasma Bog",
+            "shape": "sphere",
+            "center": [500, 0, 0],
+            "radius": 50,
+            "apply_status": "decl_mod:swamp_miasma",
+            "remove_status_on_exit": false
+          }
+        ]
+      }
+    ]
+  })JSON");
+
+  writeText(modDir / "data" / "spells.json", R"JSON({
+    "spells": [
+      {
+        "id": "decl_mod:venom_bolt",
+        "name": "Venom Bolt",
+        "target_mode": "target",
+        "damage": 15,
+        "apply_status": "decl_mod:venom"
+      },
+      {
+        "id": "decl_mod:focus_chant",
+        "name": "Focus Chant",
+        "target_mode": "self",
+        "damage": 0,
+        "apply_status": "decl_mod:battle_focus"
+      }
+    ]
+  })JSON");
+
+  writeText(modDir / "scripts" / "main.luau", R"LUAU(
+    local txStatusEvents = 0
+    events.on("status.changed", function(ev)
+      txStatusEvents = txStatusEvents + 1
+      state.set("tx_status_events", txStatusEvents)
+    end)
+
+    events.on("decl_mod:drink_antidote", function(ev)
+      local hero = ev.hero
+      local ok, err = world.transaction(function(tx)
+        tx:consume_item(hero, "decl_mod:antidote", 1)
+        tx:dispel_status(hero, { "poison" })
+        tx:apply_status(hero, "decl_mod:antidote_resist", { duration_ms = 8000 })
+      end)
+      state.set("last_tx_ok", ok == true)
+      state.set("last_tx_err", err or "")
+    end)
+
+    events.on("decl_mod:strip_resist", function(ev)
+      local ok = world.transaction(function(tx)
+        tx:remove_status(ev.hero, "decl_mod:antidote_resist")
+      end)
+      state.set("strip_ok", ok == true)
+    end)
+  )LUAU");
+
+  modkit::ContentRegistry registry;
+  modkit::ModHost         host;
+  std::vector<std::string> warnings;
+  std::string             err;
+  CHECK(host.loadFromDirectory(tmp.path, registry, warnings, err));
+  if(!err.empty())
+    std::fprintf(stderr, "decl loadFromDirectory error: %s\n", err.c_str());
+
+  CHECK(registry.statusEffectCount() == 5);
+  const auto* venomDef = registry.findStatusEffect("decl_mod:venom");
+  CHECK(venomDef != nullptr && venomDef->spec.maxStacks == 3 && venomDef->spec.hpTickDelta == -4);
+
+  modkit::HeadlessWorldAdapter world(registry);
+  world.setWorldId("decl_mod:valley");
+  const auto hero = world.addActor("PC_HERO", true);
+  const auto foe  = world.addActor("FOE_ORC", false);
+  world.bindModHost(host);
+
+  // Zone enter -> shrine_blessing automatically applied (zero Luau!).
+  world.teleportEntity(hero, modkit::Vec3f{100.f, 0.f, 0.f}, {}, std::nullopt);
+  host.tick(world, 50);
+  CHECK(world.hasStatus(hero, "decl_mod:shrine_blessing"));
+  CHECK(world.statusModifiers(hero).armorFlat == 15);
+
+  // Zone exit -> shrine_blessing automatically removed (`remove_status_on_exit: true`).
+  world.teleportEntity(hero, modkit::Vec3f{0.f, 0.f, 0.f}, {}, std::nullopt);
+  host.tick(world, 50);
+  CHECK(!world.hasStatus(hero, "decl_mod:shrine_blessing"));
+
+  // Enter swamp (`remove_status_on_exit: false`) -> leave -> status persists!
+  world.teleportEntity(hero, modkit::Vec3f{500.f, 0.f, 0.f}, {}, std::nullopt);
+  host.tick(world, 50);
+  CHECK(world.hasStatus(hero, "decl_mod:swamp_miasma"));
+  world.teleportEntity(hero, modkit::Vec3f{0.f, 0.f, 0.f}, {}, std::nullopt);
+  host.tick(world, 50);
+  CHECK(world.hasStatus(hero, "decl_mod:swamp_miasma"));
+
+  // Spell cast -> venom_bolt applies decl_mod:venom to foe; cancelled cast does NOT apply.
+  const auto* venomSpell = registry.findSpell("decl_mod:venom_bolt");
+  const auto* focusSpell = registry.findSpell("decl_mod:focus_chant");
+  CHECK(venomSpell != nullptr && focusSpell != nullptr);
+
+  modkit::SpellCastHookInput castIn;
+  castIn.caster  = hero;
+  castIn.target  = foe;
+  castIn.spellId = venomSpell->runtimeId;
+  host.dispatchSpellCast(world, castIn, /*cancelled=*/true);
+  CHECK(!world.hasStatus(foe, "decl_mod:venom"));
+
+  host.dispatchSpellCast(world, castIn, /*cancelled=*/false);
+  CHECK(world.hasStatus(foe, "decl_mod:venom"));
+  CHECK(world.statusStacks(foe, "decl_mod:venom") == 1);
+
+  // Self-target spell applies to caster even when target is foe.
+  modkit::SpellCastHookInput selfCast;
+  selfCast.caster  = hero;
+  selfCast.target  = foe;
+  selfCast.spellId = focusSpell->runtimeId;
+  host.dispatchSpellCast(world, selfCast, /*cancelled=*/false);
+  CHECK(world.hasStatus(hero, "decl_mod:battle_focus"));
+  CHECK(!world.hasStatus(foe, "decl_mod:battle_focus"));
+
+  // Transactional rollback test: hero has swamp_miasma (poison), NO antidote -> tx fails, miasma stays, resist NOT applied.
+  modkit::ModEvent drinkEv;
+  drinkEv.name = "decl_mod:drink_antidote";
+  drinkEv.payload["hero"] = static_cast<int64_t>(hero.raw);
+  host.emitEvent(world, drinkEv);
+  const auto ok1 = host.stateStore().get("decl_mod", "last_tx_ok");
+  CHECK(ok1.has_value() && std::get<bool>(*ok1) == false);
+  CHECK(world.hasStatus(hero, "decl_mod:swamp_miasma"));
+  CHECK(!world.hasStatus(hero, "decl_mod:antidote_resist"));
+
+  // Give hero an antidote -> tx commits atomically: item consumed, poison dispelled, resist applied, status.changed delivered cleanly.
+  CHECK(world.giveItem(hero, "decl_mod:antidote", 1, std::nullopt).valid());
+  const auto eventsBefore = host.stateStore().get("decl_mod", "tx_status_events");
+  const int64_t evBefore = eventsBefore.has_value() ? std::get<int64_t>(*eventsBefore) : 0;
+
+  host.emitEvent(world, drinkEv);
+  const auto ok2 = host.stateStore().get("decl_mod", "last_tx_ok");
+  CHECK(ok2.has_value() && std::get<bool>(*ok2) == true);
+  CHECK(world.itemCount(hero, "decl_mod:antidote") == 0);
+  CHECK(!world.hasStatus(hero, "decl_mod:swamp_miasma"));
+  CHECK(world.hasStatus(hero, "decl_mod:antidote_resist"));
+  const auto eventsAfter = host.stateStore().get("decl_mod", "tx_status_events");
+  CHECK(eventsAfter.has_value() && std::get<int64_t>(*eventsAfter) >= evBefore + 2);
+
+  // tx:remove_status removes antidote_resist cleanly.
+  modkit::ModEvent stripEv;
+  stripEv.name = "decl_mod:strip_resist";
+  stripEv.payload["hero"] = static_cast<int64_t>(hero.raw);
+  host.emitEvent(world, stripEv);
+  CHECK(!world.hasStatus(hero, "decl_mod:antidote_resist"));
+  CHECK(host.statuses()[0].faultCount == 0);
+  }
+
+void testHeapTimersAfterEveryCancel() {
+  TempDir tmp("gothic_modkit_status_contract_timers");
+  const auto modDir = tmp.path / "timer_mod";
+
+  writeText(modDir / "mod.json", R"JSON({
+    "id": "timer_mod",
+    "version": "1.0.0",
+    "name": "Heap Timers Contract Mod",
+    "sdk_version": "2.0",
+    "state_schema": 1
+  })JSON");
+
+  writeText(modDir / "scripts" / "main.luau", R"LUAU(
+    local afterCount = 0
+    local cancelledFired = false
+    local everyCount = 0
+
+    timers.after(150, function()
+      afterCount = afterCount + 1
+      state.set("after_count", afterCount)
+    end)
+
+    local doomedId = timers.after(250, function()
+      cancelledFired = true
+      state.set("cancelled_fired", true)
+    end)
+    assert(timers.cancel(doomedId) == true, "cancel pending timer must return true")
+    assert(timers.cancel(doomedId) == false, "second cancel must return false")
+
+    local periodicId = 0
+    periodicId = timers.every(200, function()
+      everyCount = everyCount + 1
+      state.set("every_count", everyCount)
+      if everyCount >= 3 then
+        local ok = timers.cancel(periodicId)
+        state.set("self_cancel_ok", ok == true)
+        -- Cancelling again inside same callback returns false.
+        state.set("double_self_cancel", timers.cancel(periodicId) == true)
+      end
+    end)
+  )LUAU");
+
+  modkit::ContentRegistry registry;
+  modkit::ModHost         host;
+  std::vector<std::string> warnings;
+  std::string             err;
+  CHECK(host.loadFromDirectory(tmp.path, registry, warnings, err));
+  modkit::HeadlessWorldAdapter world(registry);
+  world.addActor("PC_HERO", true);
+  world.bindModHost(host);
+
+  // t=100ms: nothing due yet (O(1) fast path).
+  host.tick(world, 100);
+  CHECK(!host.stateStore().get("timer_mod", "after_count").has_value());
+  CHECK(!host.stateStore().get("timer_mod", "every_count").has_value());
+
+  // t=150ms: timers.after(150) fires once.
+  host.tick(world, 50);
+  CHECK(std::get<int64_t>(*host.stateStore().get("timer_mod", "after_count")) == 1);
+
+  // t=200ms: timers.every(200) fires #1.
+  host.tick(world, 50);
+  CHECK(std::get<int64_t>(*host.stateStore().get("timer_mod", "every_count")) == 1);
+
+  // t=300ms: cancelled timers.after(250) must NOT fire.
+  host.tick(world, 100);
+  CHECK(!host.stateStore().get("timer_mod", "cancelled_fired").has_value());
+
+  // t=400ms: timers.every(200) fires #2.
+  host.tick(world, 100);
+  CHECK(std::get<int64_t>(*host.stateStore().get("timer_mod", "every_count")) == 2);
+
+  // t=600ms: timers.every(200) fires #3 and self-cancels.
+  host.tick(world, 200);
+  CHECK(std::get<int64_t>(*host.stateStore().get("timer_mod", "every_count")) == 3);
+  CHECK(std::get<bool>(*host.stateStore().get("timer_mod", "self_cancel_ok")) == true);
+  CHECK(std::get<bool>(*host.stateStore().get("timer_mod", "double_self_cancel")) == false);
+
+  // t=1200ms: self-cancelled periodic timer must NEVER fire again; after_count stays 1.
+  host.tick(world, 200);
+  host.tick(world, 200);
+  host.tick(world, 200);
+  CHECK(std::get<int64_t>(*host.stateStore().get("timer_mod", "every_count")) == 3);
+  CHECK(std::get<int64_t>(*host.stateStore().get("timer_mod", "after_count")) == 1);
+  CHECK(host.statuses()[0].faultCount == 0);
+
+  // Reload scripts: new timers register cleanly and old ones are released without leaks.
+  std::string reloadReport;
+  CHECK(host.reloadScripts(reloadReport));
+  host.tick(world, 150);
+  CHECK(std::get<int64_t>(*host.stateStore().get("timer_mod", "after_count")) == 1);
+  CHECK(host.statuses()[0].faultCount == 0);
+  }
+
 } // namespace
 
 int main() {
   try {
     testFullStatusAndEventBusMod();
+    testDeclarativeStatusesZonesSpellsAndTx();
+    testHeapTimersAfterEveryCancel();
     if(failCount != 0) {
       std::fprintf(stderr, "modkit-status contract FAILED (%d checks)\n", failCount);
       return 1;
       }
-    std::printf("Modkit status & SimEventBus contract passed\n");
+    std::printf("Modkit status, declarative mechanics & heap timers contract passed\n");
     return 0;
     }
   catch(const std::exception& e) {
