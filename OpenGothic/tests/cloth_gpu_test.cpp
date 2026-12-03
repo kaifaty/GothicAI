@@ -3,6 +3,7 @@
 #include <cstdlib>
 
 #include "graphics/clothgpu.h"
+#include "graphics/clothgpu_armor.h"
 
 namespace {
 
@@ -154,6 +155,59 @@ void testPresetsAndSwitches() {
   ClothGpuCfg::setSwitch(true);
   }
 
+void testArmorCapeMatchingAndYawBasis() {
+  ClothGpuCfg::ClothDesc d;
+  // Cloaked faction armors match expected presets & distinct colors
+  check(ClothGpuCfg::matchArmorCape("Armor_Pal_H.asc", d) && d.preset == ClothGpuCfg::Preset::HeroCape && d.colorMain.x > 0.35f,
+        "Paladin heavy armor -> crimson HeroCape");
+  check(ClothGpuCfg::matchArmorCape("ITAR_PAL_M", d) && d.preset == ClothGpuCfg::Preset::HeroCape,
+        "Paladin knight symbol -> HeroCape");
+  check(ClothGpuCfg::matchArmorCape("Armor_Kdf_H.asc", d) && d.preset == ClothGpuCfg::Preset::SilkCape && d.colorMain.x > 0.45f,
+        "Fire Mage robe -> scarlet SilkCape");
+  check(ClothGpuCfg::matchArmorCape("ITAR_KDW_L", d) && d.preset == ClothGpuCfg::Preset::SilkCape && d.colorMain.z > 0.35f,
+        "Water Mage robe -> sapphire SilkCape");
+  check(ClothGpuCfg::matchArmorCape("Armor_Xardas.asc", d) && d.preset == ClothGpuCfg::Preset::HeavyCape && d.colorMain.x < 0.15f,
+        "Xardas robe -> obsidian HeavyCape");
+  check(ClothGpuCfg::matchArmorCape("ITAR_DEMENTOR", d) && d.preset == ClothGpuCfg::Preset::HeavyCape,
+        "Seeker robe -> HeavyCape");
+  check(ClothGpuCfg::matchArmorCape("ITAR_MIL_M", d) && d.preset == ClothGpuCfg::Preset::HeroCape && d.height < 100.f,
+        "Militia heavy -> half-cape");
+  check(ClothGpuCfg::matchArmorCape("ITAR_DJG_H", d) && d.preset == ClothGpuCfg::Preset::HeavyCape,
+        "Dragon Hunter -> HeavyCape");
+  check(ClothGpuCfg::matchArmorCape("ITAR_RANGER_ADDON", d) && d.preset == ClothGpuCfg::Preset::HeavyCape,
+        "Ring of Water Ranger -> HeavyCape");
+  check(ClothGpuCfg::matchArmorCape("ITAR_GOVERNOR", d) && d.preset == ClothGpuCfg::Preset::SilkCape,
+        "Governor -> noble SilkCape");
+  check(ClothGpuCfg::matchArmorCape("ITAR_VLK_H", d) && d.preset == ClothGpuCfg::Preset::SilkCape,
+        "Rich townsman -> noble SilkCape");
+  check(ClothGpuCfg::matchArmorCape("ITAR_SLD_H", d) && d.preset == ClothGpuCfg::Preset::HeavyCape,
+        "Heavy mercenary -> HeavyCape");
+
+  // Commoners, novices, bandits, light militia, women's dresses must NOT get capes
+  check(!ClothGpuCfg::matchArmorCape("", d), "empty armor rejected");
+  check(!ClothGpuCfg::matchArmorCape("ITAR_BAU_L", d), "farmer rejected");
+  check(!ClothGpuCfg::matchArmorCape("ITAR_VLK_L", d), "poor citizen rejected");
+  check(!ClothGpuCfg::matchArmorCape("ITAR_VLK_M", d), "mid citizen rejected");
+  check(!ClothGpuCfg::matchArmorCape("ITAR_VLKBABE_H", d), "women's dress rejected");
+  check(!ClothGpuCfg::matchArmorCape("ITAR_NOV_L", d), "novice rejected");
+  check(!ClothGpuCfg::matchArmorCape("ITAR_BDT_M", d), "bandit rejected");
+  check(!ClothGpuCfg::matchArmorCape("ITAR_MIL_L", d), "light militia rejected");
+  check(!ClothGpuCfg::matchArmorCape("ITAR_SLD_L", d), "light mercenary rejected");
+  check(!ClothGpuCfg::matchArmorCape("ITAR_LEATHER_L", d), "leather armor rejected");
+
+  // Yaw basis orthogonality & alignment with Npc::mkPositionMatrix (fwd = (cos, 0, sin))
+  for(float deg : {0.f, 45.f, 90.f, 180.f, 270.f}) {
+    const float rad = deg * 3.14159265f / 180.f;
+    Tempest::Vec3 fwd, right;
+    ClothGpuCfg::basisFromYaw(rad, fwd, right);
+    check(std::fabs(fwd.length() - 1.f) < 1e-5f, "fwd unit length");
+    check(std::fabs(right.length() - 1.f) < 1e-5f, "right unit length");
+    check(std::fabs(Tempest::Vec3::dotProduct(fwd, right)) < 1e-5f, "fwd perpendicular to right");
+    check(std::fabs(fwd.x - std::cos(rad)) < 1e-5f && std::fabs(fwd.z - std::sin(rad)) < 1e-5f,
+          "fwd matches Gothic cos/sin yaw");
+    }
+  }
+
 } // namespace
 
 int main() {
@@ -162,6 +216,7 @@ int main() {
   testFadeCurveAndTeleportGuard();
   testCapsuleProjection();
   testPresetsAndSwitches();
+  testArmorCapeMatchingAndYawBasis();
   std::printf("gothic-clothgpu-test: %d passed, %d failed\n", passed, failed);
   return failed == 0 ? 0 : 1;
   }

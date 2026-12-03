@@ -605,6 +605,7 @@ void World::load(Serialize &fin) {
   wdynamic->setTraceTime(traceTime(*this));
   wdynamic->loadMovableVobs(fin);
   loadElementalField(fin);
+  clearClothGpu();
   loadStuckArrows(fin);
   loadBloodStains(fin);
   residents=ResidentDistrict::load(fin,*this);
@@ -1492,6 +1493,7 @@ void World::tick(uint64_t dt) {
   { FrameProfile::Scope timing(FrameProfile::Zone::Physics); wdynamic->tick(dt); }
   updateStuckArrows(dt);
   { FrameProfile::Scope timing(FrameProfile::Zone::Sync); wobj.syncRagdolls(); }
+  tickClothGpu(dt);
   sweepBodies();
   if(societyProjection)
     societyProjection->sample(*this);

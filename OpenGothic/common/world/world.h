@@ -387,6 +387,9 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 applySpellElemental(int32_t spellId, const Tempest::Vec3& point, Npc* caster = nullptr);
     void                 applySpellElementalTag(std::string_view spellTag, const Tempest::Vec3& point, Npc* caster = nullptr);
     void                 tickElemental(uint64_t dt);
+    void                 tickClothGpu(uint64_t dt);
+    void                 clearClothGpu();
+    uint32_t             liveClothGpuCount() const;
     void                 saveElementalField(SaveArchive& fout) const;
     void                 loadElementalField(SaveArchive& fin);
     void                 startSpellField(int32_t spellId, const Tempest::Vec3& point, Npc* caster, Npc* target);
@@ -463,6 +466,9 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     Tempest::Vec3                         headlessViewer;
     bool                                  hasHeadlessViewer = false;
     std::vector<std::unique_ptr<ClothVisual>> clothSurfaces;
+    struct ClothGpuLive;
+    struct ClothGpuLiveDeleter { void operator()(ClothGpuLive*) const; };
+    std::unique_ptr<ClothGpuLive, ClothGpuLiveDeleter> clothGpuLive;
     mutable MeshObjects                  cpuObjects;
     std::unique_ptr<GlobalEffects>        globFx;
     WorldSound                            wsound;

@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "graphics/clothgpu.h"
+#include "graphics/clothgpu_armor.h"
 #include "graphics/mesh/skeleton.h"
 #include "graphics/worldview.h"
 #include "world/objects/npc.h"
@@ -70,8 +71,8 @@ ClothGpuCfg::CapsuleGpu makeCap(const Vec3& a, const Vec3& b, float radius, floa
 void updateNpcCape(const Npc& npc, ClothGpu::Item& item) {
   const Vec3  pos = npc.position();
   const float yaw = npc.rotationRad();
-  const Vec3  fwd(std::sin(yaw), 0.f, std::cos(yaw));
-  const Vec3  right(-std::cos(yaw), 0.f, std::sin(yaw));
+  Vec3 fwd, right;
+  ClothGpuCfg::basisFromYaw(yaw, fwd, right);
   const Vec3  up(0.f, 1.f, 0.f);
 
   const Skeleton* sk = npc.visualSkeleton();
@@ -151,13 +152,14 @@ void ensureOwner(ClothGpu* cg) {
     }
   }
 
-std::string clothGpuFields(const ClothGpu* cg) {
+std::string clothGpuFields(const World& w, const ClothGpu* cg) {
   if(cg == nullptr)
     return "\"solver\":false";
   const auto s = cg->stats();
   return "\"solver\":true,\"enabled\":" + std::string(s.enabled ? "true" : "false") +
          ",\"initialized\":" + std::string(s.initialized ? "true" : "false") +
          ",\"slots\":" + std::to_string(s.slotCount) +
+         ",\"live_capes\":" + std::to_string(w.liveClothGpuCount()) +
          ",\"active_cloths\":" + std::to_string(s.activeCloths) +
          ",\"active_verts\":" + std::to_string(s.activeVerts) +
          ",\"active_tris\":" + std::to_string(s.activeTris) +
@@ -207,12 +209,13 @@ bool clothGpuCommand(const std::vector<std::string>& a, World& w) {
   if(a[1] == "clear") {
     st.capes.clear();
     st.statics.clear();
+    w.clearClothGpu();
     if(cg != nullptr)
       cg->clear();
     return true;
     }
   if(a[1] == "stats") {
-    event("clothgpu_stats", clothGpuFields(cg));
+    event("clothgpu_stats", clothGpuFields(w, cg));
     return true;
     }
   if(a[1] == "frost") {
