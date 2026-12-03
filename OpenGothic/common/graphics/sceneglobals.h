@@ -61,6 +61,7 @@ class SceneGlobals final {
       VF2_WATERFALLS      = 0x20,
       VF2_FOLIAGE_AUTO    = 0x40,
       VF2_WINDOW_AUTO     = 0x80,
+      VF2_HEARTH_FIRE     = 0x100,
       };
 
     static bool isShadowView(VisCamera v);
@@ -110,6 +111,8 @@ class SceneGlobals final {
     void setFoliageAuto(bool enabled);
     // World-wide automatic glowing night windows (graphics/windowauto.h)
     void setWindowAuto(bool enabled);
+    // World-wide automatic procedural HDR fire & breathing hearth embers (graphics/hearthfire.h)
+    void setHearthFire(bool enabled);
     // Procedural PBR waterfalls, plunge-pool foam, mist & wet spray zone (graphics/waterfalls.h)
     void setWaterfalls(bool enabled,
                        const std::array<Tempest::Vec4, 4>& plunges = {},

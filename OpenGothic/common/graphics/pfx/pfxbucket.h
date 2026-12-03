@@ -94,10 +94,11 @@ class PfxBucket {
     // the push data of main_pfx_f/_e (main.frag PushPfx); of a haze (main_pfx_x) hdrFrom is its shift and hdrInvRange
     // one over its cell, cm
     struct Push {
-      float reactive    = 0; // ParticleFx::taaReactive (graphics plan 1v)
-      float hdrFrom     = 0; // particles.d "hdr": the night's gain over a texel's brightness
-      float hdrInvRange = 0; // 1/(to - from); 0: off
-      float hdrEdge     = 1;
+      float    reactive    = 0; // ParticleFx::taaReactive (graphics plan 1v)
+      float    hdrFrom     = 0; // particles.d "hdr": the night's gain over a texel's brightness
+      float    hdrInvRange = 0; // 1/(to - from); 0: off
+      float    hdrEdge     = 1;
+      uint32_t fireStyle   = 0; // HearthFire::FlameStyle: procedural HDR fire for vanilla sprites (0: off)
       };
     const Push                  push;
 

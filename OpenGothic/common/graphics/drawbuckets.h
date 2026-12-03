@@ -169,7 +169,7 @@ class DrawBuckets {
       uint32_t       treeHiZCount     = 0;
       float          parallaxScale    = 0.f; // BK_PARALLAX: UV height scale
       uint32_t       landscapeMeta    = 0;   // LandscapeBlend::packMeta (natural landscape surfaces only)
-      uint32_t       landscapePad0    = 0;   // 16-byte std140 stride padding (scalar fields avoid Metal bug)
+      uint32_t       emberAuto        = 0;   // HearthFire::EmberStyle (reuses std140 pad slot; sizeof(BucketGpu)==160)
       uint32_t       landscapePad1    = 0;
       uint32_t       landscapePad2    = 0;
       };

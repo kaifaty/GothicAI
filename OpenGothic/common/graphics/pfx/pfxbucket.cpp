@@ -9,6 +9,7 @@
 #include "graphics/shaders.h"
 #include "graphics/visualobjects.h"
 #include "graphics/drawcommands.h"
+#include "graphics/hearthfire.h"
 #include "graphics/worldview.h"
 #include "pfxobjects.h"
 #include "particlefx.h"
@@ -63,8 +64,18 @@ bool PfxBucket::Draw::isEmpty() const {
 
 PfxBucket::PfxBucket(const ParticleFx &decl, PfxObjects& parent, const SceneGlobals& scene, VisualObjects& visual)
   :decl(decl), parent(parent),
-   push{decl.hazeShift>0 ? Push{0.f, decl.hazeShift, 1.f/decl.hazeCell, 0.f}
-                         : Push{decl.taaReactive(), decl.hdrFrom, decl.hdrTo>decl.hdrFrom ? 1.f/(decl.hdrTo-decl.hdrFrom) : 0.f, decl.hdrEdge}},
+   push{decl.hazeShift>0
+          ? Push{0.f, decl.hazeShift, 1.f/decl.hazeCell, 0.f, 0u}
+          : Push{decl.taaReactive(),
+                 decl.hdrFrom,
+                 decl.hdrTo>decl.hdrFrom ? 1.f/(decl.hdrTo-decl.hdrFrom) : 0.f,
+                 decl.hdrEdge,
+                 uint32_t(HearthFire::classifyFlame(decl.dbgName,
+                                                    decl.visTexName,
+                                                    decl.visMaterial.alpha==Material::AdditiveLight,
+                                                    decl.flipFrames>0,
+                                                    decl.hdrTo>decl.hdrFrom,
+                                                    decl.hazeShift>0.f))}},
    visual(visual)  {
   uint64_t lt      = decl.maxLifetime();
   uint64_t pps     = uint64_t(std::ceil(decl.maxPps()));

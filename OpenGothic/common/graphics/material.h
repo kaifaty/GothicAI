@@ -119,6 +119,7 @@ class Material final {
     float                     turbidity        = 0;
     float                     turbidityDepth   = 0;
     float                     emissive         = 0;  // own glow, 0..1 of EmissiveMeshPeak (materials.json)
+    uint8_t                   emberAuto        = 0;  // HearthFire::EmberStyle: automatic breathing coal/ember bed (0: off)
     bool                      hair             = false; // hair cards (materials.json): BK_HAIR
     bool                      strand           = false; // strands as ribbons (materials.json): BK_STRAND
     bool                      eye              = false; // an eyeball (materials.json): BK_EYE

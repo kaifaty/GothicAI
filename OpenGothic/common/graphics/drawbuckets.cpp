@@ -457,6 +457,7 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     bx.turbidity          = i.mat.turbidity;
     bx.turbidityDepth     = i.mat.turbidityDepth;
     bx.emissive           = i.mat.emissive;
+    bx.emberAuto          = i.mat.emberAuto;
     bx.reactive           = i.mat.taaReactive();
     bx.alphaWeight        = i.mat.alphaWeight;
     bx.envMapping         = i.mat.envMapping;
