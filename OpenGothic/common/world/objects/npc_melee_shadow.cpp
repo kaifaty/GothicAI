@@ -4,6 +4,7 @@
 #include "graphics/effect.h"
 #include "game/gamerules.h"
 #include "game/bodyobservations.h"
+#include "world/animationtail.h"
 #include "world/simhooks.h"
 #include "world/objects/item.h"
 #include "world/world.h"
@@ -466,6 +467,7 @@ void Npc::syncMeleeShadowSwing() {
     if(double(owner.tickCount())>=double(attack->start)+double(meleeShadow->window->endMs)/attack->speed+holdMs) {
       meleeDownStrike = false;
       finishMeleeShadowSwing();
+      AnimationTail::touch();
       visual.setLayerSpeed(attack->sequence,restSpeed,owner.tickCount());
       return;
       }
@@ -1000,6 +1002,7 @@ void Npc::consumeMeleeContacts() {
       swing.stopped = true;
       swing.outcome = "wall";
       if(swing.physicsHits) {
+        AnimationTail::touch();
         const auto* weapon = inventory().activeWeapon();
         Matrix4x4 at;
         at.identity();
@@ -1051,6 +1054,7 @@ void Npc::consumeMeleeContacts() {
       swing.outcome = "hit";
       }
     if(swing.physicsHits) {
+      AnimationTail::touch();
       BodyObservations::noteEvent(*this,target,"applied",owner.tickCount());
       if(Bench::bodyTracing())
         Bench::bodyEvent(*this,target,"hit_attempt",owner.tickCount(),

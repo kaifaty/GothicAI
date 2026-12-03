@@ -1355,13 +1355,24 @@ void WorldObjects::updateAnimation(uint64_t dt) {
     i->prepareMeleeShadowBody();
     recordPlan(plan,uint8_t(i->animationTailPlan(false,keepShadow) | (i->npcPassCellChange ? AnimationTail::CellChange : 0)));
     };
+  static const bool meleeBenchActive = [] {
+    const char* v = std::getenv("OPENGOTHIC_MELEE_BENCH");
+    return v!=nullptr && v[0]!=0 && std::string_view(v)!="0";
+    }();
   inAnimPass = true;
   anyPassCellChanges.store(false,std::memory_order_relaxed);
-  if(persistent) {
-    refreshSocietyPoseDispatch();
-    Workers::parallelTasks(nativePoseIndices,[&](size_t i) { updateNpc(npcArr[i]); });
-    } else {
-    Workers::parallelTasks(npcArr,updateNpc);
+  {
+    // Worker animation updates only issue read-only physics queries (ray/navigationRay/landRay/rayStatic);
+    // Ragdoll::moveKinematic stages targets locally without mutating Jolt.
+    // Use finer grain/step (24/4) than default (64/16): nativePoseIndices has ~400-520 NPCs with
+    // heterogeneous cost (heavy full visible rigs vs fast deferred NPCs).
+    DynamicWorld::ReadOnlyQueryScope readOnly(meleeBenchActive ? nullptr : owner.physic());
+    if(persistent) {
+      refreshSocietyPoseDispatch();
+      Workers::parallelFor(nativePoseIndices,[&](size_t i) { updateNpc(npcArr[i]); },24,4);
+      } else {
+      Workers::parallelFor(npcArr,updateNpc,24,4);
+      }
     }
   inAnimPass = false;
   if(anyPassCellChanges.load(std::memory_order_relaxed)) {

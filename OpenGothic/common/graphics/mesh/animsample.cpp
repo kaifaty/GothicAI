@@ -48,17 +48,29 @@ Vec<N> tangent(const Vec<N>& in, const Vec<N>& out) {
 // It starts at the speed of its first chord (the switch into it is AnimBlend's, which takes that speed) and comes
 // to rest at its last key (the game holds that key)
 template<size_t N>
-Vec<N> curve(const Vec<N>* in, const Vec<N>& chord, const Vec<N>* out, float t) {
+Vec<N> curve(const Vec<N>* in, const Vec<N>& chord, const Vec<N>* out, float h01, float h10, float h11) {
   const Vec<N> m1 = in !=nullptr ? tangent(*in,chord)  : chord;
   const Vec<N> m2 = out!=nullptr ? tangent(chord,*out) : Vec<N>();
-  const float  t2 = t*t, t3 = t2*t;
   // Hermite, as an offset from a: a hold (no chord, no tangents) gives exactly a
-  return chord*(3.f*t2-2.f*t3) + m1*(t3-2.f*t2+t) + m2*(t3-t2);
+  return chord*h01 + m1*h10 + m2*h11;
+  }
+
+template<size_t N>
+Vec<N> curve(const Vec<N>* in, const Vec<N>& chord, const Vec<N>* out, float t) {
+  const float t2 = t*t, t3 = t2*t;
+  return curve(in,chord,out,3.f*t2-2.f*t3,t3-2.f*t2+t,t3-t2);
   }
 
 // q or -q, whichever is the same rotation nearer to ref
 Vec<4> near(const Vec<4>& ref, const Vec<4>& q) {
   return ref.dot(q)<0.f ? q*-1.f : q;
+  }
+
+asset::Quat normalizeQuat(const Vec<4>& q, const asset::Quat& fallback) {
+  const float len = std::sqrt(q.dot(q));
+  if(len>1e-6f)
+    return asset::Quat(q.v[0]/len,q.v[1]/len,q.v[2]/len,q.v[3]/len);
+  return fallback;
   }
 
 }
@@ -119,36 +131,44 @@ AnimSample::Sample AnimSample::mix(const Sample* before, const Sample& a, const 
   Sample r;
   if(t==0.f) {
     r.position = a.position;
-    const Vec<4> qa  = vec(a.rotation);
-    const float  len = std::sqrt(qa.dot(qa));
-    if(len>1e-6f)
-      r.rotation = asset::Quat(qa.v[0]/len,qa.v[1]/len,qa.v[2]/len,qa.v[3]/len); else
-      r.rotation = a.rotation;
+    r.rotation = normalizeQuat(vec(a.rotation),a.rotation);
     return r;
     }
 
-  const Vec<3> pa = vec(a.position), pb = vec(b.position);
-  Vec<3> in, out;
-  if(before!=nullptr)
-    in = pa-vec(before->position);
-  if(after!=nullptr)
-    out = vec(after->position)-pb;
-  const Vec<3> p = pa + curve(before!=nullptr ? &in : nullptr, pb-pa, after!=nullptr ? &out : nullptr, t);
-  r.position = asset::Vec3(p.v[0],p.v[1],p.v[2]);
+  const float t2 = t*t, t3 = t2*t;
+  const float h01 = 3.f*t2-2.f*t3;
+  const float h10 = t3-2.f*t2+t;
+  const float h11 = t3-t2;
+
+  // When a == b, chord == 0 so tangent() clamps both m1 and m2 to 0 (lim = 9 * min(..., 0) = 0),
+  // making the Hermite offset strictly zero. Non-root Gothic bones hold constant positions across keys.
+  if(a.position.x==b.position.x && a.position.y==b.position.y && a.position.z==b.position.z) {
+    r.position = a.position;
+    } else {
+    const Vec<3> pa = vec(a.position), pb = vec(b.position);
+    Vec<3> in, out;
+    if(before!=nullptr)
+      in = pa-vec(before->position);
+    if(after!=nullptr)
+      out = vec(after->position)-pb;
+    const Vec<3> p = pa + curve(before!=nullptr ? &in : nullptr, pb-pa, after!=nullptr ? &out : nullptr, h01, h10, h11);
+    r.position = asset::Vec3(p.v[0],p.v[1],p.v[2]);
+    }
 
   // a rotation as four numbers on the same curve, then back to unit length (as glTF's CUBICSPLINE and Unity's
   // curves do); every key the nearer of its two signs to the one before it
   const Vec<4> qa = vec(a.rotation), qb = near(qa,vec(b.rotation));
+  if(qa.v[0]==qb.v[0] && qa.v[1]==qb.v[1] && qa.v[2]==qb.v[2] && qa.v[3]==qb.v[3]) {
+    r.rotation = normalizeQuat(qa,a.rotation);
+    return r;
+    }
   Vec<4> qin, qout;
   if(before!=nullptr)
     qin = qa-near(qa,vec(before->rotation));
   if(after!=nullptr)
     qout = near(qb,vec(after->rotation))-qb;
-  const Vec<4> q   = qa + curve(before!=nullptr ? &qin : nullptr, qb-qa, after!=nullptr ? &qout : nullptr, t);
-  const float  len = std::sqrt(q.dot(q));
-  if(len>1e-6f)
-    r.rotation = asset::Quat(q.v[0]/len,q.v[1]/len,q.v[2]/len,q.v[3]/len); else
-    r.rotation = a.rotation;
+  const Vec<4> q = qa + curve(before!=nullptr ? &qin : nullptr, qb-qa, after!=nullptr ? &qout : nullptr, h01, h10, h11);
+  r.rotation = normalizeQuat(q,a.rotation);
   return r;
   }
 

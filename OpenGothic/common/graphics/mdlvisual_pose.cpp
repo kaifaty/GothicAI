@@ -48,7 +48,6 @@ bool MdlVisual::updateGaze(Npc& npc, uint64_t dt) {
   if(!npc.isPlayer() && &npc!=Gaze::probeNpc && in.source==Gaze::Source::None &&
      !in.steady && in.talk.x==0.f && in.talk.y==0.f && in.talk.z==0.f && gaze.isIdle())
     return false;
-  pose.flushSkeleton();
   const float a = npc.rotationRad();
   in.forward = {std::cos(a), 0, std::sin(a)};
   // thinking of an answer: the eyes go aside and up from the one it talks to (TalkGestures); with eyes of its
@@ -56,6 +55,7 @@ bool MdlVisual::updateGaze(Npc& npc, uint64_t dt) {
   const bool eyesActive = faceState && faceState->eyes.isActive();
   if(talkState) {
     if(const auto& as = talkState->gestures.eyesAside(); as.weight>0.f && in.source==Gaze::Source::Talk) {
+      pose.flushSkeleton();
       const float k = as.weight*(eyesActive ? EyeAsideHead : 1.f);
       in.target = asidePoint(npc.mapHeadBone(),in.target,as.yaw*k,as.pitch*k);
       }
@@ -141,7 +141,6 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
      pose.quiverHandIk().weight()<=0.f && (!quiverState || quiverState->hand<=0.f) && !stringByHand &&
      npc.archerStage()==Archer::Lowered)
     return false;
-  pose.flushSkeleton();
   const float a  = npc.rotationRad();
   const auto  bs = npc.bodyStateMasked() & BS_MAX;
   Aim::Input in;
@@ -162,6 +161,7 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
       in.active = true;
       in.arrow  = true;
       if(manual) {
+        pose.flushSkeleton();
         // by hand: the arrow straight at the crosshair (the archer holds over by himself), from where
         // the arrow is (not too close: the turn moves it)
         in.dir    = npc.aimDirection(aimAt());
@@ -208,6 +208,7 @@ bool MdlVisual::updateAim(Npc& npc, uint64_t dt) {
         const float down = -std::atan2(d.y,std::sqrt(d.x*d.x+d.z*d.z));
         in.lean = Aim::leanForNpc(down);
         if(in.lean>0.f) {
+          pose.flushSkeleton();
           const float k = in.lean/(Aim::NpcLeanMax*float(M_PI)/180.f);
           const auto dir = Tempest::Vec3::normalize(Tempest::Vec3::normalize(Tempest::Vec3(d.x,0,d.z)) + in.forward*0.25f);
           const auto head = mapHeadBone();

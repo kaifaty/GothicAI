@@ -227,9 +227,10 @@ void Workers::threadFunc(size_t id) {
 
 uint32_t Workers::taskLoop() {
   uint32_t count = 0;
+  const size_t step = workStep>0 ? workStep : taskPerStep;
   while(true) {
-    size_t b = size_t(progressIt.fetch_add(taskPerStep));
-    size_t e = std::min(b+taskPerStep, workSize);
+    size_t b = size_t(progressIt.fetch_add(int(step)));
+    size_t e = std::min(b+step, workSize);
     if(e<=b)
       break;
 
@@ -240,12 +241,17 @@ uint32_t Workers::taskLoop() {
   return count;
   }
 
-void Workers::execWork(uint32_t& minElts) {
+void Workers::execWork(uint32_t& minElts, size_t grainOverride) {
   if(workSize==0)
     return;
 
   if(workSet!=nullptr) {
-    taskCount = poolTasks(workSize,taskGrain(),maxThreads());
+    static const bool envGrainSet = [] {
+      const char* v = std::getenv("OPENGOTHIC_WORKERS_GRAIN");
+      return v!=nullptr && v[0]!='\0';
+      }();
+    const size_t grain = (!envGrainSet && grainOverride>=minGrain && grainOverride<=maxGrain) ? grainOverride : taskGrain();
+    taskCount = poolTasks(workSize,grain,maxThreads());
     } else {
     taskCount = uint32_t(workSize);
     }

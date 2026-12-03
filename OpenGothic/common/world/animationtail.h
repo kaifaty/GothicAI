@@ -7,6 +7,7 @@
 #include <cstring>
 #include <memory>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 // The main-thread loops after the parallel animation pass (WorldObjects::updateAnimation): faces, melee
@@ -101,6 +102,8 @@ void loop(std::vector<std::unique_ptr<T>>& items, const std::vector<uint8_t>& pl
     const size_t count = items.size();
     if(skip)
       skipped(*item);
+    else if constexpr(std::is_invocable_v<Run,T&,bool,size_t>)
+      run(*item,planned,i);
     else
       run(*item,planned);
     if(items.size()!=count)

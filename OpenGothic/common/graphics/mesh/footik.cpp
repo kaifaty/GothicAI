@@ -289,7 +289,10 @@ FootIk::Input FootIk::mkGroundInput(Input in, const DynamicWorld& physics, const
     in.ground[i].hasCol = r.hasCol && !isWall(r.n);
     in.ground[i].y      = r.v.y;
     in.ground[i].n      = r.n;
-    if(legs[i].toe!=size_t(-1)) {
+    // FootIk::update only blends toeY with weight (1 - plant[i]) when hasCol is true;
+    // when ankle.y <= partner.animAnkle.y, plant[i] == 1 so the toe ray has zero effect.
+    const bool needToe = probing || (in.ground[i].hasCol && ankle.y > legs[i^1].animAnkle.y);
+    if(legs[i].toe!=size_t(-1) && needToe) {
       const Vec3 toe = legs[i].animToe;
       auto t = physics.ray({toe.x, top, toe.z}, {toe.x, bottom, toe.z});
       in.ground[i].toeCol = t.hasCol && !isWall(t.n);

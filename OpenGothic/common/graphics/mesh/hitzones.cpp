@@ -310,9 +310,17 @@ void HitZones::fit(const std::vector<Shape>& sh) {
   }
 
 Vec3 HitZones::point(const Matrix4x4* tr, const End& e) {
-  Vec3 p = e.at;
-  tr[e.bone].project(p);
-  return p;
+  const float* m = tr[e.bone].data();
+  const float  x = e.at.x, y = e.at.y, z = e.at.z;
+  if(x==0.f && y==0.f && z==0.f)
+    return Vec3(m[12],m[13],m[14]);
+  const float w  = m[3]*x + m[7]*y + m[11]*z + m[15];
+  const float rx = m[0]*x + m[4]*y + m[8]*z  + m[12];
+  const float ry = m[1]*x + m[5]*y + m[9]*z  + m[13];
+  const float rz = m[2]*x + m[6]*y + m[10]*z + m[14];
+  if(w==1.f)
+    return Vec3(rx,ry,rz);
+  return Vec3(rx/w,ry/w,rz/w);
   }
 
 HitZones::Zone HitZones::rayTest(const Matrix4x4* tr, size_t numBones, float scale, const Vec3& from, const Vec3& to, float& t, size_t* bone) const {
@@ -390,6 +398,7 @@ bool HitZones::center(const Matrix4x4* tr, size_t numBones, Zone z, Vec3& at) co
 
 void HitZones::posed(const Matrix4x4* tr, size_t numBones, float scale, std::vector<Posed>& out) const {
   out.clear();
+  out.reserve(caps.size());
   for(auto& c:caps) {
     if(c.a.bone>=numBones || c.b.bone>=numBones)
       continue;

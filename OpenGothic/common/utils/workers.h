@@ -27,7 +27,7 @@ class Workers final {
         for(auto it=b;it!=e;++it) func(*it);
         return;
         }
-      inst().runParallelFor(b,std::distance(b,e),func);
+      inst().runParallelFor(b,std::distance(b,e),func,0,0);
       }
 
     template<class T,class F>
@@ -36,7 +36,16 @@ class Workers final {
         for(auto& item:data) func(item);
         return;
         }
-      inst().runParallelFor(data.data(),data.size(),func);
+      inst().runParallelFor(data.data(),data.size(),func,0,0);
+      }
+
+    template<class T,class F>
+    static void parallelFor(std::vector<T>& data, const F& func, size_t grain, size_t step) {
+      if(useSerialExecution()) {
+        for(auto& item:data) func(item);
+        return;
+        }
+      inst().runParallelFor(data.data(),data.size(),func,grain,step);
       }
 
     template<class T,class F>
@@ -68,7 +77,7 @@ class Workers final {
     enum { MAX_THREADS=16 };
 
     void            threadFunc(size_t id);
-    void            execWork(uint32_t& minWorkSize);
+    void            execWork(uint32_t& minWorkSize, size_t grainOverride = 0);
     uint32_t        taskLoop();
     static Workers& inst();
     static bool     useSerialExecution();
@@ -81,10 +90,11 @@ class Workers final {
 
 
     template<class T,class F>
-    void runParallelFor(T* data, size_t sz, const F& func) {
+    void runParallelFor(T* data, size_t sz, const F& func, size_t grainOverride, size_t stepOverride) {
       workSet     = reinterpret_cast<uint8_t*>(data);
       workSize    = sz;
       workEltSize = sizeof(T);
+      workStep    = stepOverride>0 ? stepOverride : taskPerStep;
 
       workFunc = [&func](void* data, size_t sz) {
         T* tdata = reinterpret_cast<T*>(data);
@@ -92,7 +102,7 @@ class Workers final {
           func(tdata[i]);
         };
 
-      execWork(minWorkSize<T,F>());
+      execWork(minWorkSize<T,F>(),grainOverride);
       }
 
     template<class F>
@@ -119,7 +129,7 @@ class Workers final {
     int32_t                           workTbd = 0;
 
     uint8_t*                          workSet=nullptr;
-    size_t                            workSize=0, workEltSize=0;
+    size_t                            workSize=0, workEltSize=0, workStep=16;
     std::function<void(void*,size_t)> workFunc;
 
     std::atomic_int                   progressIt{0};
