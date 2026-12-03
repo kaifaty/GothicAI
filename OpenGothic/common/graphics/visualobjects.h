@@ -335,7 +335,7 @@ class VisualObjects final {
     auto     morphSlot  (Object& obj) -> MorphAnim&;
     void     setAsGhost(size_t i, bool g);
 
-    void     updateInstance(size_t id, Tempest::Matrix4x4* pos = nullptr);
+    void     updateInstance(size_t id, Tempest::Matrix4x4* pos = nullptr, bool skipClusterPos = false);
     // Marks the object for the ray scene: its slot takes the object's state when the frame is built
     void     updateRtAs(size_t id);
     void     updateRtSlot(RtScene& out, Object& obj);
@@ -350,9 +350,17 @@ class VisualObjects final {
     DrawClusters               clustersMem;
     DrawCommands               drawCmd;
 
+    struct WindEntry final {
+      uint32_t      id        = 0;
+      Tempest::Vec3 center;
+      float         radius    = 0.f;
+      bool          hasBounds = false;
+      };
+
     std::vector<Object>        objects;
     std::unordered_set<size_t> objectsWind;
-    std::vector<size_t>        windIds; // snapshot of objectsWind for the parallel pass
+    std::vector<WindEntry>     windEntries; // dense sorted cache of objectsWind + precomputed world bounds
+    bool                       windEntriesDirty = true;
     std::unordered_set<size_t> objectsMorph;
     std::unordered_set<size_t> objectsStrand;
     std::unordered_set<size_t> objectsTree;

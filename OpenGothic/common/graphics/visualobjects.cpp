@@ -76,6 +76,8 @@ void VisualObjects::Item::setObjMatrix(const Tempest::Matrix4x4& pos, const Vec3
     if(obj.pos!=pos) {
       owner->updateRtAs(id);
       ++obj.posStamp; // the level cache's selection inputs moved
+      if(obj.wind!=asset::AnimationType::NONE)
+        owner->windEntriesDirty = true;
       }
     obj.pos = pos;
     if(obj.textureCategory==Resources::TextureCategory::Static)
@@ -124,6 +126,7 @@ void VisualObjects::Item::setWind(asset::AnimationType m, float intensity) {
     owner->objectsWind.erase(id);
   if(m!=asset::AnimationType::NONE)
     owner->objectsWind.insert(id);
+  owner->windEntriesDirty = true;
   }
 
 void VisualObjects::Item::setVisible(bool visible) {
@@ -342,7 +345,7 @@ void VisualObjects::invalidate(const StaticMesh& mesh) {
   bucketsMem.invalidate(mesh);
   }
 
-void VisualObjects::updateInstance(size_t id, Matrix4x4* pos) {
+void VisualObjects::updateInstance(size_t id, Matrix4x4* pos, bool skipClusterPos) {
   auto& obj = objects[id];
   if(obj.type==DrawCommands::Landscape)
     return;
@@ -399,6 +402,9 @@ void VisualObjects::updateInstance(size_t id, Matrix4x4* pos) {
       }
     return;
     }
+
+  if(skipClusterPos)
+    return;
 
   auto cId  = obj.clusterId;
   auto npos = Vec3(obj.pos[3][0], obj.pos[3][1], obj.pos[3][2]);
@@ -701,8 +707,10 @@ void VisualObjects::free(size_t id) {
       rtFreed.push_back(obj.rtSlot);
     }
 
-  if(obj.wind!=asset::AnimationType::NONE)
+  if(obj.wind!=asset::AnimationType::NONE) {
     objectsWind.erase(id);
+    windEntriesDirty = true;
+    }
   if(obj.type==DrawCommands::Morph)
     objectsMorph.erase(id);
   if(obj.strandMeshlets>0)
@@ -1371,15 +1379,19 @@ void VisualObjects::preFrameUpdateWind() {
     }();
   constexpr float Margin       = 100.f;   // cm, on top of the wave amplitude
   constexpr float CameraRadius = 3000.f;  // cm, the animation LOD's shadow reach
-  const auto& main = scene.frustrum[SceneGlobals::V_Main];
-  const auto& sh0  = scene.frustrum[SceneGlobals::V_Shadow0];
-  const auto& sh1  = scene.frustrum[SceneGlobals::V_Shadow1];
-  const Vec3  cam  = scene.camPos();
-  std::atomic<uint64_t> computed{0}, skipped{0};
-  auto work = [&](size_t id) {
-    auto& object = objects[id];
-    if(lod) {
-      const auto* mesh = object.bucketId->staticMesh;
+  constexpr float CameraRadiusSq = CameraRadius*CameraRadius;
+
+  if(windEntriesDirty) {
+    windEntries.clear();
+    windEntries.reserve(objectsWind.size());
+    for(size_t id : objectsWind)
+      windEntries.push_back(WindEntry{uint32_t(id), {}, 0.f, false});
+    std::sort(windEntries.begin(), windEntries.end(), [](const WindEntry& a, const WindEntry& b){
+      return a.id < b.id;
+      });
+    for(auto& e : windEntries) {
+      auto& object = objects[e.id];
+      const auto* mesh   = object.bucketId->staticMesh;
       if(mesh!=nullptr) {
         const auto& box = mesh->bbox.bbox;
         Vec3 middle = (box[0]+box[1])*0.5f;
@@ -1388,29 +1400,67 @@ void VisualObjects::preFrameUpdateWind() {
         const Vec3 y(object.pos.at(1,0),object.pos.at(1,1),object.pos.at(1,2));
         const Vec3 z(object.pos.at(2,0),object.pos.at(2,1),object.pos.at(2,2));
         const float scale = std::sqrt(Vec3::dotProduct(x,x)+Vec3::dotProduct(y,y)+Vec3::dotProduct(z,z));
-        const float r = mesh->bbox.rConservative*scale + object.bucketId->mat.waveMaxAmplitude + Margin;
-        const bool near = (middle-cam).quadLength() < CameraRadius*CameraRadius;
-        if(!near && !main.testPoint(middle,r) && !sh0.testPoint(middle,r) && !sh1.testPoint(middle,r)) {
-          skipped.fetch_add(1,std::memory_order_relaxed);
-          return;
-          }
+        e.center    = middle;
+        e.radius    = mesh->bbox.rConservative*scale + object.bucketId->mat.waveMaxAmplitude + Margin;
+        e.hasBounds = true;
         }
       }
-    auto position = WorldWind::shaderMatrix(object.pos, scene.tickCount, scene.windPeriod,
-                                            scene.zWindEnabled, object.wind, object.windIntensity,
-                                            scene.windScale, scene.legacyWind);
-    updateInstance(id, &position);
-    computed.fetch_add(1,std::memory_order_relaxed);
-    };
-  if(par) {
-    windIds.assign(objectsWind.begin(),objectsWind.end());
-    Workers::parallelFor(windIds,work);
-    } else {
-    for(auto id:objectsWind)
-      work(id);
+    windEntriesDirty = false;
     }
-  FrameProfile::add(FrameProfile::Amount::WindComputed,computed.load());
-  FrameProfile::add(FrameProfile::Amount::WindSkipped,skipped.load());
+
+  const auto& main = scene.frustrum[SceneGlobals::V_Main];
+  const auto& sh0  = scene.frustrum[SceneGlobals::V_Shadow0];
+  const auto& sh1  = scene.frustrum[SceneGlobals::V_Shadow1];
+  const Vec3  cam  = scene.camPos();
+  const auto  windFrame = WorldWind::frameParams(scene.tickCount, scene.windPeriod,
+                                                 scene.zWindEnabled, scene.windScale, scene.legacyWind);
+  const bool  profiled  = FrameProfile::enabled();
+
+  auto processRange = [&](size_t begin, size_t end, uint64_t& outComp, uint64_t& outSkip) {
+    uint64_t comp = 0, skip = 0;
+    for(size_t i = begin; i < end; ++i) {
+      const auto& e = windEntries[i];
+      if(lod && e.hasBounds) {
+        const bool near = (e.center-cam).quadLength() < CameraRadiusSq;
+        if(!near && !main.testPoint(e.center,e.radius) &&
+           !sh0.testPoint(e.center,e.radius) && !sh1.testPoint(e.center,e.radius)) {
+          ++skip;
+          continue;
+          }
+        }
+      const auto& object = objects[e.id];
+      auto position = WorldWind::shaderMatrix(object.pos, windFrame, object.wind, object.windIntensity);
+      updateInstance(e.id, &position, true);
+      ++comp;
+      }
+    outComp = comp;
+    outSkip = skip;
+    };
+
+  uint64_t totalComputed = 0, totalSkipped = 0;
+  if(par && windEntries.size() > 4096) {
+    constexpr size_t Chunk = 512;
+    const size_t nChunks = (windEntries.size() + Chunk - 1) / Chunk;
+    std::atomic<uint64_t> compAcc{0}, skipAcc{0};
+    Workers::parallelTasks(nChunks, [&](size_t c) {
+      const size_t b = c * Chunk;
+      const size_t e = std::min(b + Chunk, windEntries.size());
+      uint64_t lc = 0, ls = 0;
+      processRange(b, e, lc, ls);
+      if(profiled) {
+        compAcc.fetch_add(lc, std::memory_order_relaxed);
+        skipAcc.fetch_add(ls, std::memory_order_relaxed);
+        }
+      });
+    totalComputed = compAcc.load(std::memory_order_relaxed);
+    totalSkipped  = skipAcc.load(std::memory_order_relaxed);
+    } else {
+    processRange(0, windEntries.size(), totalComputed, totalSkipped);
+    }
+  if(profiled) {
+    FrameProfile::add(FrameProfile::Amount::WindComputed, totalComputed);
+    FrameProfile::add(FrameProfile::Amount::WindSkipped,  totalSkipped);
+    }
   }
 
 // Levels of detail of strands (reports/content/2026-11-npc-hair/lod.md). A hair is thinner than a pixel, so the

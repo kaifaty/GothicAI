@@ -125,22 +125,21 @@ void PfxObjects::preFrameUpdate(uint8_t fId) {
   for(auto& i:bucket)
     i.preFrameUpdate(scene, fId);
 
-  // the published list of the frame: the material and its texture handles by value, as DrawBuckets::BucketPub
-  pubBucket.clear();
-  pubBucket.reserve(bucket.size());
+  // the published list of the frame: the material and its texture handles by value, as DrawBuckets::BucketPub.
+  // Reuse slots in place so per-bucket `frames` vectors keep their heap capacity across frames.
+  pubBucket.resize(bucket.size());
+  size_t idx = 0;
   for(auto& i:bucket) {
-    PubBucket pb;
-    pb.b       = &i;
-    pb.d.mat   = i.decl.visMaterial;
-    if(i.decl.visMaterial.tex!=nullptr)
-      pb.d.tex = i.decl.visMaterial.tex->shared();
-    pb.d.frames.reserve(i.decl.visMaterial.frames.size());
-    for(const auto* t:i.decl.visMaterial.frames)
-      pb.d.frames.push_back(t->shared());
-    if(i.decl.trlTexture!=nullptr)
-      pb.d.trl = i.decl.trlTexture->shared();
+    auto& pb = pubBucket[idx++];
+    pb.b     = &i;
+    pb.d.mat = i.decl.visMaterial;
+    pb.d.tex = i.decl.visMaterial.tex!=nullptr ? i.decl.visMaterial.tex->shared() : Tempest::Texture2d();
+    const auto& srcFrames = i.decl.visMaterial.frames;
+    pb.d.frames.resize(srcFrames.size());
+    for(size_t k=0; k<srcFrames.size(); ++k)
+      pb.d.frames[k] = srcFrames[k]->shared();
+    pb.d.trl       = i.decl.trlTexture!=nullptr ? i.decl.trlTexture->shared() : Tempest::Texture2d();
     pb.d.hazeShift = i.decl.hazeShift;
-    pubBucket.push_back(std::move(pb));
     }
   }
 

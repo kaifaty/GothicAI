@@ -75,6 +75,12 @@ class InstanceStorage {
       uint32_t size;
       };
 
+    struct CopySpan {
+      uint32_t dst;
+      uint32_t src;
+      uint32_t size;
+      };
+
     // cur -> prev at the same offset; bytes while planning, uint's in patchCpu
     struct Copy {
       uint32_t at;
@@ -106,6 +112,7 @@ class InstanceStorage {
     Tempest::StorageBuffer  patchGpu[Resources::MaxFramesInFlight];
     std::vector<uint8_t>    patchCpu;
     std::vector<Path>       patchBlock;
+    std::vector<CopySpan>   copySpans;
 
     Tempest::StorageBuffer  dataGpu;
     std::vector<uint8_t>    dataCpu;
@@ -114,6 +121,7 @@ class InstanceStorage {
     // history: kept only while it is on
     bool                    history      = false;
     bool                    historyValid = false; // prev holds a full copy, kept by the 3-step rule
+    bool                    hasFresh     = false; // true only when markFresh set bits since previous commit
     std::vector<uint32_t>   durtyPrev;            // blocks dirty in the previous commit
     std::vector<uint32_t>   fresh;                // blocks allocated since the previous commit
     std::vector<Copy>       saveBlock;
