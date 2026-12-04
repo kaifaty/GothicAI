@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstring>
 
 #include "frameprofile.h"
 #include "graphics/mesh/submesh/pfxemittermesh.h"
@@ -87,13 +88,39 @@ PfxBucket::PfxBucket(const ParticleFx &decl, PfxObjects& parent, const SceneGlob
   if(blockSize==0)
     blockSize=1;
 
+  isAutoHaze    = FireHaze::isAutoHazeName(decl.dbgName);
+  isFireEmitter = (decl.visMaterial.alpha==Material::AdditiveLight) && GpuPfx::isFireEmitterName(decl.dbgName);
+  if(isFireEmitter) {
+    const float sizeCm  = std::max(decl.visSizeStart.x, decl.visSizeStart.y);
+    fireSizeScale       = sizeCm > 0.f ? std::clamp(sizeCm / 32.f, 0.7f, 2.0f) : 1.0f;
+    fireRateScale       = std::max(0.5f, decl.ppsValue * 0.08f);
+    emitsAutoFireEmbers = GpuPfx::shouldEmitAutoFireEmbers(decl.dbgName, decl.own, decl.flipFrames>0);
+    fireHazeScale       = FireHaze::classifyFireScale(decl.dbgName, sizeCm);
+    }
+
+  meshBornBias = decl.own && decl.shpType==ParticleFx::EmitterType::Mesh && !decl.visZBias;
+  bits0Base    = 0;
+  bits0Base   |= uint32_t(decl.visZBias ? 1 : 0);
+  bits0Base   |= uint32_t(decl.visTexIsQuadPoly ? 1 : 0) << 1;
+  bits0Base   |= uint32_t(decl.visYawAlign ? 1 : 0) << 2;
+  bits0Base   |= uint32_t(decl.visOrientation) << 4;
+  if(meshBornBias)
+    bits0Base |= 1u;
+  if(decl.leanRise>0 || (decl.stretchMs>0 && decl.visOrientation!=ParticleFx::Orientation::None))
+    bits0Base |= uint32_t(3) << 4;
+  if(decl.minPixels>0)
+    bits0Base |= uint32_t(std::clamp(decl.minPixels*16.f+0.5f, 1.f, 255.f)) << 7;
+
+  const bool isGBufferAlpha = (decl.visMaterial.alpha==Material::Solid || decl.visMaterial.alpha==Material::AlphaTest);
   for(size_t i=0; i<Resources::MaxFramesInFlight; ++i) {
     auto& item = this->item[i];
     if(decl.visMaterial.tex==nullptr)
       continue;
 
-    item.pMain   = Shaders::inst().materialPipeline(decl.visMaterial, DrawCommands::Pfx, Shaders::T_Main, false);
-    item.pShadow = Shaders::inst().materialPipeline(decl.visMaterial, DrawCommands::Pfx, Shaders::T_Shadow, false);
+    item.pMain    = Shaders::inst().materialPipeline(decl.visMaterial, DrawCommands::Pfx, Shaders::T_Main, false);
+    item.pShadow  = Shaders::inst().materialPipeline(decl.visMaterial, DrawCommands::Pfx, Shaders::T_Shadow, false);
+    if(isGBufferAlpha && item.pMain!=nullptr)
+      item.pHistory = Shaders::inst().materialPipeline(decl.visMaterial, DrawCommands::Pfx, Shaders::T_HistoryGBuffer, false);
     }
 
   if(decl.hasTrails()) {
@@ -107,8 +134,10 @@ PfxBucket::PfxBucket(const ParticleFx &decl, PfxObjects& parent, const SceneGlob
       if(mat.tex==nullptr)
         continue;
 
-      item.pMain   = Shaders::inst().materialPipeline(mat, DrawCommands::Pfx, Shaders::T_Main, false);
-      item.pShadow = Shaders::inst().materialPipeline(mat, DrawCommands::Pfx, Shaders::T_Shadow, false);
+      item.pMain    = Shaders::inst().materialPipeline(mat, DrawCommands::Pfx, Shaders::T_Main, false);
+      item.pShadow  = Shaders::inst().materialPipeline(mat, DrawCommands::Pfx, Shaders::T_Shadow, false);
+      if(isGBufferAlpha && item.pMain!=nullptr)
+        item.pHistory = Shaders::inst().materialPipeline(mat, DrawCommands::Pfx, Shaders::T_HistoryGBuffer, false);
       }
     }
   if(decl.isDecal() && (textureResidency=visual.textureResidencyManager())!=nullptr) {
@@ -178,14 +207,21 @@ bool PfxBucket::isEmpty() const {
   return impl.size()==0;
   }
 
+bool PfxBucket::isEmptyForFrame(uint8_t fId) const {
+  return item[fId].isEmpty() && itemTrl[fId].isEmpty();
+  }
+
 void PfxBucket::invalidateDecal() {
   if(!decl.isDecal())
     return;
+  decalSsboDirty = true;
   for(auto& dirty:forceUpdate)
     dirty = true;
   }
 
 size_t PfxBucket::allocBlock() {
+  decalSsboDirty = true;
+  dirtyGpuMask   = (1u << Resources::MaxFramesInFlight) - 1u;
   for(size_t i=0; i<Resources::MaxFramesInFlight; ++i)
     forceUpdate[i] = true;
 
@@ -220,6 +256,8 @@ void PfxBucket::freeBlock(size_t& i) {
   assert(b.count==0);
 
   pfxCpu[b.offset].size = Vec3();
+  decalSsboDirty = true;
+  dirtyGpuMask   = (1u << Resources::MaxFramesInFlight) - 1u;
 
   b.allocated = false;
   i = size_t(-1);
@@ -524,6 +562,7 @@ void PfxBucket::init(PfxBucket::Block& block, ImplEmitter& emitter, size_t parti
 void PfxBucket::finalize(size_t particle) {
   particles[particle] = {};
   pfxCpu   [particle] = {};
+  dirtyGpuMask = (1u << Resources::MaxFramesInFlight) - 1u;
   }
 
 void PfxBucket::tick(Block& sys, ImplEmitter& emitter, size_t particle, uint64_t dt) {
@@ -635,28 +674,21 @@ void PfxBucket::implTickCommon(uint64_t dt, const Vec3& viewPos) {
     if(emitter.st==S_Free)
       continue;
 
-    const auto dp     = emitter.pos-viewPos;
-    const bool nearby = (dp.quadLength()<PfxObjects::viewRage*PfxObjects::viewRage);
-    if(emitter.st==S_Active && nearby && decl.hazeShift>0.f && !FireHaze::isAutoHazeName(decl.dbgName)) {
+    const auto  dp     = emitter.pos-viewPos;
+    const float dist2  = dp.quadLength();
+    const bool  nearby = (dist2<PfxObjects::viewRage*PfxObjects::viewRage);
+    if(emitter.st==S_Active && nearby && decl.hazeShift>0.f && !isAutoHaze) {
       parent.explicitHazePos.push_back(emitter.pos);
       }
-    if(emitter.st==S_Active && nearby && dt>0 &&
-       decl.visMaterial.alpha==Material::AdditiveLight &&
-       dp.quadLength()<3200.f*3200.f && GpuPfx::isFireEmitterName(decl.dbgName)) {
-      const float sizeCm    = std::max(decl.visSizeStart.x, decl.visSizeStart.y);
-      const float sizeScale = sizeCm > 0.f ? std::clamp(sizeCm / 32.f, 0.7f, 2.0f) : 1.0f;
-      if(GpuPfx::shouldEmitAutoFireEmbers(decl.dbgName, decl.own, decl.flipFrames>0)) {
-        const float rateScale = std::max(0.5f, decl.ppsValue * 0.08f);
-        const uint32_t eid    = uint32_t(size_t(&emitter-impl.data())) ^
-                                uint32_t(reinterpret_cast<uintptr_t>(this) >> 4u);
-        parent.world.emitFireGpuSparks(emitter.pos, rateScale, float(dt)*0.001f, eid, sizeScale);
+    if(isFireEmitter && emitter.st==S_Active && nearby && dt>0 && dist2<3200.f*3200.f) {
+      if(emitsAutoFireEmbers) {
+        const uint32_t eid = uint32_t(size_t(&emitter-impl.data())) ^
+                             uint32_t(reinterpret_cast<uintptr_t>(this) >> 4u);
+        parent.world.emitFireGpuSparks(emitter.pos, fireRateScale, float(dt)*0.001f, eid, fireSizeScale);
         }
-      if(dp.quadLength() < FireHaze::MaxDistanceCm * FireHaze::MaxDistanceCm) {
-        const auto hScale = FireHaze::classifyFireScale(decl.dbgName, sizeCm);
-        if(hScale != FireHaze::Scale::None) {
-          const float liftY = (hScale == FireHaze::Scale::Large) ? 28.f : 14.f;
-          parent.autoHazeCandidates.push_back({emitter.pos + Vec3(0.f, liftY, 0.f), hScale});
-          }
+      if(fireHazeScale != FireHaze::Scale::None && dist2 < FireHaze::MaxDistanceCm * FireHaze::MaxDistanceCm) {
+        const float liftY = (fireHazeScale == FireHaze::Scale::Large) ? 28.f : 14.f;
+        parent.autoHazeCandidates.push_back({emitter.pos + Vec3(0.f, liftY, 0.f), fireHazeScale});
         }
       }
 
@@ -819,8 +851,10 @@ void PfxBucket::implTickDecals(uint64_t, const Vec3&) {
 
     auto& p = getBlock(emitter);
     if(emitter.st==S_Active || emitter.st==S_Inactive) {
-      if(p.count==0)
+      if(p.count==0) {
         tickEmit(p,emitter,1);
+        decalSsboDirty = true;
+        }
       } else
     if(emitter.st==S_Fade) {
       for(size_t i=0; i<blockSize; ++i)
@@ -828,6 +862,7 @@ void PfxBucket::implTickDecals(uint64_t, const Vec3&) {
       p.count = 0;
       freeBlock(emitter.block);
       emitter.st = S_Free;
+      decalSsboDirty = true;
       updateTextureDemand(size_t(&emitter-impl.data()));
       }
     }
@@ -860,13 +895,17 @@ static uint32_t packRgb9e5(const Vec3& c) {
   const float m = std::max({r, g, b});
   if(m<=1e-6f)
     return 0;
-  int   e     = std::max(-16, int(std::floor(std::log2(m)))) + 1 + 15;
-  float denom = std::exp2(float(e - 15 - 9));
-  if(int(std::floor(m/denom + 0.5f))==512) {
-    denom *= 2.f;
+  uint32_t mBits;
+  std::memcpy(&mBits, &m, sizeof(mBits));
+  int e = std::max(-16, int((mBits >> 23) & 0xFFu) - 127) + 16;
+  const uint32_t invBits = uint32_t((24 - e) + 127) << 23;
+  float invDenom;
+  std::memcpy(&invDenom, &invBits, sizeof(invDenom));
+  if(int(m*invDenom + 0.5f)==512) {
+    invDenom *= 0.5f;
     ++e;
     }
-  const auto q = [&](float v) { return uint32_t(std::min(511.f, std::floor(v/denom + 0.5f))); };
+  const auto q = [&](float v) { return uint32_t(std::min(511, int(v*invDenom + 0.5f))); };
   return q(r) | (q(g) << 9) | (q(b) << 18) | (uint32_t(e) << 27);
   }
 
@@ -887,6 +926,23 @@ static Vec3 pointLightAt(const std::vector<LightGroup::Near>& lights, const Vec3
 
 void PfxBucket::buildSsbo() {
   buildSsboTrails();
+
+  if(decl.isDecal()) {
+    if(!decalSsboDirty)
+      return;
+    decalSsboDirty = false;
+    }
+
+  bool anyLive = false;
+  for(const auto& p : block) {
+    if(p.count!=0) {
+      anyLive = true;
+      break;
+      }
+    }
+  if(!anyLive)
+    return;
+  dirtyGpuMask = (1u << Resources::MaxFramesInFlight) - 1u;
 
   // smoke and steam (blended, lit in the forward pass) take the light of the fires next to them
   const bool lit = decl.visMaterial.alpha==Material::AlphaFunc::Transparent;
@@ -1008,23 +1064,16 @@ void PfxBucket::buildBilboard(PfxState& v, const Block& p, const ParState& ps, c
 
   v.size  = Vec3(szX,szY,szZ);
   v.color = color;
-  v.bits0 = 0;
-  v.bits0 |= uint32_t(decl.visZBias ? 1 : 0);
-  v.bits0 |= uint32_t(decl.visTexIsQuadPoly ? 1 : 0) << 1;
-  v.bits0 |= uint32_t(decl.visYawAlign ? 1 : 0) << 2;
-  v.bits0 |= uint32_t(0) << 3; // TODO: trails
-  v.bits0 |= uint32_t(decl.visOrientation) << 4;
+  v.bits0 = bits0Base;
   v.dir   = ps.dir;
-  if(decl.own && decl.shpType==ParticleFx::EmitterType::Mesh && !decl.visZBias) {
+  if(meshBornBias) {
     // a tongue born on a body's surface stands half inside the body: without the step to the camera only those
     // past the silhouette were seen, a rim of fire around a dark body (pfx.vert: visZBias, size.z in cm)
-    v.bits0 |= 1;
     v.size.z = MeshBornBiasCm;
     }
   if(decl.leanRise>0) {
     // a leaning flame card (particles.d "lean", pfx.vert): orientation 3 with a flipbook, dir the way from the
     // card's lower edge to its upper in card heights
-    v.bits0 |= uint32_t(3) << 4;
     v.dir    = p.lean;
     v.size.z = decl.leanAlong; // pfx.vert: the least length of the card seen along the flame, in card heights
     // a growing card keeps its lower edge where the full one has it
@@ -1032,12 +1081,7 @@ void PfxBucket::buildBilboard(PfxState& v, const Block& p, const ParState& ps, c
     }
   else if(decl.stretchMs>0 && decl.visOrientation!=ParticleFx::Orientation::None) {
     // own streak (particles.d "stretch", pfx.vert): orientation 3, size.z the path of stretchMs at the velocity in cm
-    v.bits0 |= uint32_t(3) << 4;
     v.size.z = ps.dir.length()*decl.stretchMs;
-    }
-  if(decl.minPixels>0) {
-    // own least size on screen (particles.d "minPixels", pfx.vert), 1/16 px in bits 7..14: no flipbook here
-    v.bits0 |= uint32_t(std::clamp(decl.minPixels*16.f+0.5f, 1.f, 255.f)) << 7;
     }
   }
 
@@ -1085,20 +1129,30 @@ uint32_t PfxBucket::mkTrailColor(float clA) const {
 
 void PfxBucket::preFrameUpdate(const SceneGlobals& scene, uint8_t fId) {
   auto& device = Resources::device();
+  const uint32_t fBit = 1u << fId;
 
   if(item[fId].pMain!=nullptr || item[fId].pShadow!=nullptr) {
     // hidden staging under the hood
     auto& ssbo = item[fId].pfxGpu;
-    if(pfxCpu.size()*sizeof(PfxBucket::PfxState)!=ssbo.byteSize()) {
+    const size_t cpuBytes = pfxCpu.size()*sizeof(PfxBucket::PfxState);
+    if(cpuBytes!=ssbo.byteSize()) {
       auto heap = decl.isDecal() ? BufferHeap::Device : BufferHeap::Upload;
       ssbo = device.ssbo(heap,pfxCpu);
-      } else {
-      if(!decl.isDecal() || forceUpdate[fId]) {
-        // A decal buffer lives in device memory: a plain update there waits for the GPU to finish the
-        // frame in flight (Metal). The copy is queued ahead of this frame's commands, nobody reads this
-        // frame's buffer before it, so the wait buys nothing.
-        ssbo.updateAsync(pfxCpu.data(), 0, pfxCpu.size()*sizeof(pfxCpu[0]));
+      forceUpdate[fId] = false;
+      dirtyGpuMask &= ~fBit;
+      } else if(cpuBytes>0) {
+      if(decl.isDecal()) {
+        if(forceUpdate[fId]) {
+          // A decal buffer lives in device memory: a plain update there waits for the GPU to finish the
+          // frame in flight (Metal). The copy is queued ahead of this frame's commands, nobody reads this
+          // frame's buffer before it, so the wait buys nothing.
+          ssbo.updateAsync(pfxCpu.data(), 0, cpuBytes);
+          forceUpdate[fId] = false;
+          }
+        } else if((dirtyGpuMask & fBit)!=0 || forceUpdate[fId]) {
+        ssbo.updateAsync(pfxCpu.data(), 0, cpuBytes);
         forceUpdate[fId] = false;
+        dirtyGpuMask &= ~fBit;
         }
       }
     }
@@ -1107,7 +1161,7 @@ void PfxBucket::preFrameUpdate(const SceneGlobals& scene, uint8_t fId) {
     auto& ssbo = itemTrl[fId].pfxGpu;
     if(trlCpu.size()*sizeof(PfxBucket::PfxState)!=ssbo.byteSize()) {
       ssbo = device.ssbo(BufferHeap::Upload, trlCpu);
-      } else {
+      } else if(!trlCpu.empty()) {
       ssbo.update(trlCpu);
       }
     }
@@ -1175,9 +1229,7 @@ void PfxBucket::drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const 
       pso = itm.pShadow;
       break;
     case SceneGlobals::V_Main:
-      pso = itm.pMain;
-      if(historyOwner && pso!=nullptr)
-        pso = Shaders::inst().materialPipeline(pub.mat, DrawCommands::Pfx, Shaders::T_HistoryGBuffer, false);
+      pso = historyOwner ? itm.pHistory : itm.pMain;
       break;
     case SceneGlobals::V_HiZ:
     case SceneGlobals::V_Count:

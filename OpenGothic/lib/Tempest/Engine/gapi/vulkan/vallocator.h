@@ -17,23 +17,30 @@ class VTexture;
 class VAllocator {
   private:
     struct Provider {
-      using DeviceMemory=VkDeviceMemory;
+      struct DeviceMemory {
+        VkDeviceMemory impl         = VK_NULL_HANDLE;
+        uint8_t*       mapped       = nullptr;
+        bool           hostCoherent = false;
+        bool operator==(const DeviceMemory& other) const noexcept { return impl==other.impl; }
+        bool operator!=(const DeviceMemory& other) const noexcept { return impl!=other.impl; }
+        };
       ~Provider();
 
       VDevice*     device=nullptr;
 
-      DeviceMemory lastFree=VK_NULL_HANDLE;
+      DeviceMemory lastFree={};
       uint32_t     lastType=0;
       size_t       lastSize=0;
       // what is allocated from each heap, counted always (VDevice::memoryBudget without VK_EXT_memory_budget)
       std::array<std::atomic<uint64_t>,VK_MAX_MEMORY_HEAPS> heapBytes{};
       void         count(uint32_t typeId, size_t size, bool add);
+      void         release(DeviceMemory m, size_t size, uint32_t typeId);
 
       DeviceMemory alloc(size_t size, uint32_t typeId);
       void         free(DeviceMemory m, size_t size, uint32_t typeId);
       // the freed page kept for reuse, as add(typeId, bytes) (DeviceAllocator::unused)
       template<class F>
-      void         held(F add) const { if(lastFree!=VK_NULL_HANDLE) add(lastType,uint64_t(lastSize)); }
+      void         held(F add) const { if(lastFree.impl!=VK_NULL_HANDLE) add(lastType,uint64_t(lastSize)); }
       };
 
     struct MemRequirements {
@@ -85,8 +92,8 @@ class VAllocator {
 
     Allocation allocMemory(const MemRequirements& rq, const uint32_t heapId, const uint32_t typeId, bool hostVisible);
 
-    bool commit(VkDeviceMemory dev, std::mutex& mmapSync, VkBuffer dest, size_t offset, const void *mem, size_t size);
-    bool commit(VkDeviceMemory dev, std::mutex& mmapSync, VkImage  dest, size_t offset);
+    bool commit(Provider::DeviceMemory dev, std::mutex& mmapSync, VkBuffer dest, size_t offset, const void *mem, size_t size);
+    bool commit(Provider::DeviceMemory dev, std::mutex& mmapSync, VkImage  dest, size_t offset);
   };
 
 }}

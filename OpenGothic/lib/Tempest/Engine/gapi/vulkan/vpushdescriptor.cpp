@@ -177,17 +177,41 @@ void VPushDescriptor::bindHeap(VkCommandBuffer cmd, const DSharedPtr<VDescriptor
     }
   }
 
+void VPushDescriptor::pushDirect(VkCommandBuffer cmd, VkPipelineBindPoint bindPoint, VkPipelineLayout pLay,
+                                 const LayoutDesc& lay, const Bindings& binding, uint32_t mask) {
+  WriteInfo              winfo[MaxBindings];
+  VkWriteDescriptorSet   wr   [MaxBindings];
+  uint32_t               cntWr = 0;
+
+  for(; mask!=0; mask &= mask-1) {
+    const size_t i   = std::countr_zero(mask);
+    auto         cls = lay.bindings[i];
+    auto&        wx  = wr[cntWr];
+    wx               = {};
+    winfo[cntWr]     = {};
+    VPushDescriptor::write(dev, wx, winfo[cntWr], uint32_t(i), cls,
+                           binding.data[i], binding.offset[i], binding.map[i], binding.smp[i]);
+    if(wx.descriptorCount>0)
+      ++cntWr;
+    }
+
+  if(cntWr>0)
+    dev.vkCmdPushDescriptorSetKHR(cmd, bindPoint, pLay, 0, cntWr, wr);
+  }
+
 VkDescriptorSet VPushDescriptor::push(VkDescriptorSetLayout dLay, const LayoutDesc& lay, const Bindings& binding) {
   auto set = dLay!=VK_NULL_HANDLE ? allocSet(dLay) : allocSet(lay);
 
-  WriteInfo              winfo[MaxBindings] = {};
-  VkWriteDescriptorSet   wr   [MaxBindings] = {};
+  WriteInfo              winfo[MaxBindings];
+  VkWriteDescriptorSet   wr   [MaxBindings];
   uint32_t               cntWr = 0;
 
   for(uint32_t mask=lay.active; mask!=0; mask &= mask-1) {
     const size_t i   = std::countr_zero(mask);
     auto         cls = lay.bindings[i];
     auto&        wx  = wr[cntWr];
+    wx               = {};
+    winfo[cntWr]     = {};
     VPushDescriptor::write(dev, wx, winfo[cntWr], uint32_t(i), cls,
                            binding.data[i], binding.offset[i], binding.map[i], binding.smp[i]);
     wx.dstSet = set;

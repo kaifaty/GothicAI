@@ -7,6 +7,7 @@
 #include <unordered_set>
 
 #include "graphics/lightgroup.h"
+#include "graphics/pfx/firehaze.h"
 #include "graphics/pfx/pfxslot.h"
 #include "graphics/pfx/pfxmotion.h"
 #include "resources.h"
@@ -103,6 +104,8 @@ class PfxBucket {
     const Push                  push;
 
     bool                        isEmpty() const;
+    bool                        isEmptyForFrame(uint8_t fId) const;
+    bool                        isAutoHazeBucket() const { return isAutoHaze; }
     void                        invalidateDecal();
 
     void                        preFrameUpdate(const SceneGlobals& scene, uint8_t fId);
@@ -178,8 +181,9 @@ class PfxBucket {
       };
 
     struct Draw {
-      const Tempest::RenderPipeline* pMain   = nullptr;
-      const Tempest::RenderPipeline* pShadow = nullptr;
+      const Tempest::RenderPipeline* pMain    = nullptr;
+      const Tempest::RenderPipeline* pShadow  = nullptr;
+      const Tempest::RenderPipeline* pHistory = nullptr;
 
       Tempest::StorageBuffer         pfxGpu;
       uint64_t                       timeShift = 0;
@@ -238,6 +242,16 @@ class PfxBucket {
     std::vector<Block>          block;
     std::vector<LightGroup::Near> scratchNearLights;
     bool                        forceUpdate[Resources::MaxFramesInFlight] = {};
+    uint32_t                    dirtyGpuMask        = (1u << Resources::MaxFramesInFlight) - 1u;
+    bool                        decalSsboDirty      = true;
+    bool                        isAutoHaze          = false;
+    bool                        isFireEmitter       = false;
+    bool                        emitsAutoFireEmbers = false;
+    bool                        meshBornBias        = false;
+    float                       fireSizeScale       = 1.f;
+    float                       fireRateScale       = 0.5f;
+    FireHaze::Scale             fireHazeScale       = FireHaze::Scale::None;
+    uint32_t                    bits0Base           = 0;
 
     static std::mt19937         rndEngine;
 
