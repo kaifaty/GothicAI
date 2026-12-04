@@ -1043,7 +1043,8 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
     syncAtt |= visual.updateLean(*this,dt);
   syncAtt |= visual.updateAnimation(this,nullptr,owner,dt,force,frozen);
   if(frozen) {
-    visual.pose().endSkeletonBatch();
+    { FrameProfile::Scope timing(FrameProfile::Zone::PoseCpu,FrameProfile::watchedActor(this));
+      visual.pose().endSkeletonBatch(); }
     visual.endBodyPoseBatch(this);
     if(living)
       livingNeedsRebuild = !living->moveKinematic(visual.pose().transform(),visual.pose().boneCount(),visual.transform(),
@@ -1053,7 +1054,8 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
     return;
     }
   if(ragdoll) {
-    visual.pose().endSkeletonBatch();
+    { FrameProfile::Scope timing(FrameProfile::Zone::PoseCpu,FrameProfile::watchedActor(this));
+      visual.pose().endSkeletonBatch(); }
     visual.endBodyPoseBatch(this);
     // the quiver of a body down or dead lies on the ground too (graphics/mesh/quiver)
     syncAtt |= visual.updateQuiver(*this,dt);
@@ -1073,7 +1075,8 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
   syncAtt |= visual.updateGaze(*this,dt);
   syncAtt |= visual.updateFlinch(*this,dt);
   syncAtt |= visual.updateReach(*this,dt);
-  visual.pose().endSkeletonBatch();
+  { FrameProfile::Scope timing(FrameProfile::Zone::PoseCpu,FrameProfile::watchedActor(this));
+    visual.pose().endSkeletonBatch(); }
   syncAtt |= updateLyingVisualHeight();
   if(living)
     livingNeedsRebuild = !living->moveKinematic(visual.pose().transform(),visual.pose().boneCount(),visual.transform(),

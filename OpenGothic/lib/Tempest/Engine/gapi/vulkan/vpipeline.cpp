@@ -506,6 +506,9 @@ VCompPipeline::~VCompPipeline() {
     return;
   VkDevice dev = device.device.impl;
   vkDestroyPipeline(dev,impl,nullptr);
+  const uint32_t fastCnt = fastInstCount.load(std::memory_order_relaxed);
+  for(uint32_t i=0; i<fastCnt; ++i)
+    vkDestroyPipeline(dev,fastInst[i].val,nullptr);
   for(auto& i:inst)
     vkDestroyPipeline(dev,i.val,nullptr);
   }
@@ -525,7 +528,16 @@ VkPipeline VCompPipeline::instance(VkPipelineLayout pLay) {
   if(device.props.hasDescriptorHeap)
     return impl; // no need to spam variants for heap-based pipelines
 
+  const uint32_t fastCnt = fastInstCount.load(std::memory_order_acquire);
+  for(uint32_t i=0; i<fastCnt; ++i)
+    if(fastInst[i].isCompatible(pLay))
+      return fastInst[i].val;
+
   std::lock_guard<SpinLock> guard(syncInst);
+  const uint32_t curFast = fastInstCount.load(std::memory_order_relaxed);
+  for(uint32_t i=0; i<curFast; ++i)
+    if(fastInst[i].isCompatible(pLay))
+      return fastInst[i].val;
   for(auto& i:inst)
     if(i.isCompatible(pLay))
       return i.val;
@@ -549,6 +561,11 @@ VkPipeline VCompPipeline::instance(VkPipelineLayout pLay) {
     if(err!=VK_SUCCESS)
       throw std::system_error(Tempest::GraphicsErrc::InvalidShaderModule);
 
+    if(curFast<FastInstCount) {
+      fastInst[curFast] = Inst(pLay,val);
+      fastInstCount.store(curFast+1u, std::memory_order_release);
+      return val;
+      }
     inst.emplace_back(pLay,val);
     }
   catch(...) {

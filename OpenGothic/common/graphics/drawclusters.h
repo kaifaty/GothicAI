@@ -94,6 +94,8 @@ class DrawClusters {
     template<class T>
     void                           uploadRange(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Tempest::StorageBuffer& dst,
                                                const std::vector<T>& src, Range& dirty, Tempest::StorageBuffer& staging);
+    void                           markHistoryDirty(size_t id);
+    void                           uploadHistory(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Tempest::StorageBuffer& staging);
     void                           allocLevels(size_t first, std::span<const PackedMesh::ClusterLevel> source);
     void                           freeLevels(uint32_t first, uint32_t count);
     void                           freeShadows(uint32_t first, uint32_t count);
@@ -128,8 +130,11 @@ class DrawClusters {
 
     // Per-cluster HiZ-history generation & HistoryStatic bit, bound only by the
     // three HiZ-history shaders so ordinary visibility/VSM passes stay 32 B/cluster.
+    static constexpr size_t        SparseHistoryLimit = 512;
     std::vector<uint32_t>          historyGenerations;
     Range                          dirtyHistory {size_t(-1), 0};
+    std::vector<uint32_t>          dirtyHistoryIds;
+    bool                           dirtyHistoryOverflow = false;
     Tempest::StorageBuffer         historyGpu;
 
     std::vector<uint32_t>          sidePatchScratch;

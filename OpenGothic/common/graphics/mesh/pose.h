@@ -73,6 +73,9 @@ class Pose final {
 
     void               setObjectMatrix(const Tempest::Matrix4x4& obj, bool sync);
     void               beginSkeletonBatch() { deferSkeleton = true; skeletonDirty = false; }
+    // Evaluates only the leg-chain ancestor bones into tr[] and captures FootIk pre-IK leg metrics
+    // while keeping skeletonDirty set so endSkeletonBatch() builds the full skeleton once.
+    void               prepareFootIkCapture();
     void               flushSkeleton();
     void               endSkeletonBatch();
     bool               update(uint64_t tickCount, bool force);

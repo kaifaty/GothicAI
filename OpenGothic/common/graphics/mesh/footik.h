@@ -91,18 +91,23 @@ class FootIk final {
     static auto    paramList() -> std::string;
     static void    setProbing(bool p);
     static bool    isProbing();
+    static bool    isDebugLogging();
     static Probe   playerProbe; // filled every frame while probing
 
     void           setSkeleton(const Skeleton* sk);
     bool           isValid() const { return valid; }
     bool           isQuadruped() const { return valid && quadruped; }
     void           setCaptureAnkles(bool v) { captureAnkles = v; }
+    // Bitmask of skeleton bone indices on the ancestor paths of the leg chains (empty if >64 bones or invalid)
+    uint64_t       legAncestorMask() const { return legMask; }
 
     float          legScale() const { return scale; }
     auto           mkGroundInput(Input in, const DynamicWorld& physics, const Tempest::Matrix4x4& obj,
                                   bool alignedToGround, const class AimWalk* walk) const -> Input;
     // Moves the smoothed state toward the input; true if the pose has to be rebuilt
     bool           update(const Input& in);
+    // Records the animated ankle/hip/toe positions and leg metrics from pre-IK world-space bone matrices
+    void           capture(const Tempest::Matrix4x4* tr, size_t numBones);
     // Applies IK to world-space bone matrices and records the animated ankle positions
     void           apply(Tempest::Matrix4x4* tr, size_t numBones, float floorY,
                          const Tempest::Vec3& bodyOffset = {}, class AimWalk* walk = nullptr);
@@ -166,6 +171,7 @@ class FootIk final {
     float    weight     = 0;
     bool     valid      = false;
     bool     captureAnkles = true;
+    uint64_t legMask    = 0;
     uint64_t logTimer   = 0;
     uint64_t logTime    = 0;
   };

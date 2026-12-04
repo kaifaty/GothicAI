@@ -182,11 +182,16 @@ bool FootIk::isProbing() {
   return probing;
   }
 
+bool FootIk::isDebugLogging() {
+  return logLevel>0;
+  }
+
 void FootIk::setSkeleton(const Skeleton* sk) {
   skeleton  = sk;
   valid     = false;
   quadruped = false;
   numLegs   = 0;
+  legMask   = 0;
   scale     = 1;
   spread    = MaxSpread;
   pelvis    = 0;
@@ -266,6 +271,27 @@ void FootIk::setSkeleton(const Skeleton* sk) {
       const auto& t = sk->tr[legs[i].foot];
       spread = std::max(spread, 2.f*std::sqrt(t.at(3,0)*t.at(3,0) + t.at(3,2)*t.at(3,2)));
       }
+    }
+
+  if(nodes.size()<=64) {
+    uint64_t mask = 0;
+    auto markAncestors = [&](size_t b) {
+      while(b<nodes.size()) {
+        const uint64_t bit = uint64_t(1) << b;
+        if((mask & bit)!=0)
+          break;
+        mask |= bit;
+        b = nodes[b].parent;
+        }
+      };
+    for(size_t i=0; i<numLegs; ++i) {
+      markAncestors(legs[i].thigh);
+      markAncestors(legs[i].calf);
+      markAncestors(legs[i].foot);
+      if(legs[i].toe!=size_t(-1))
+        markAncestors(legs[i].toe);
+      }
+    legMask = mask;
     }
   }
 
@@ -553,10 +579,8 @@ bool FootIk::update(const Input& in) {
   return changed;
   }
 
-void FootIk::apply(Matrix4x4* tr, size_t numBones, float floor, const Vec3& bodyOffset, AimWalk* walk) {
+void FootIk::capture(const Matrix4x4* tr, size_t numBones) {
   if(!valid)
-    return;
-  if(!captureAnkles && weight<=0.f && length(bodyOffset)<=0.f && !probing && logLevel<2)
     return;
   for(size_t i=0; i<numLegs; ++i) {
     auto& c = legs[i];
@@ -609,6 +633,19 @@ void FootIk::apply(Matrix4x4* tr, size_t numBones, float floor, const Vec3& body
     legs[l+1].outDir = side*-1.f;
     pairWidth[l/2]   = length(Vec3(hips.x,0,hips.z));
     }
+  }
+
+void FootIk::apply(Matrix4x4* tr, size_t numBones, float floor, const Vec3& bodyOffset, AimWalk* walk) {
+  if(!valid)
+    return;
+  if(!captureAnkles && weight<=0.f && length(bodyOffset)<=0.f && !probing && logLevel<2)
+    return;
+  for(size_t i=0; i<numLegs; ++i) {
+    auto& c = legs[i];
+    if(c.thighTree.empty() || c.thighTree.back()>=numBones)
+      return;
+    }
+  capture(tr, numBones);
   const bool dbg = logLevel>=2 || probing;
   if(dbg) {
     for(size_t i=0; i<numLegs; ++i) {

@@ -16,6 +16,7 @@
 
 class SceneGlobals;
 class Camera;
+class Frustrum;
 class RtScene;
 class Landscape;
 class Sky;
@@ -137,6 +138,7 @@ class VisualObjects final {
 
     void drawMultiply   (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void drawTranslucent(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
+    bool hasVisibleWater(const Frustrum& fr);
     void drawWater      (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void drawGBuffer    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, DrawCommands::HistoryDraw history);
     enum class BenchImpostors { Auto, Force, Off };
@@ -369,13 +371,16 @@ class VisualObjects final {
     std::unordered_set<size_t> objectsStrand;
     std::unordered_set<size_t> objectsTree;
     std::unordered_set<size_t> objectsLevels;
+    std::unordered_set<size_t> objectsWater;
     // Dense iteration caches of the two sets (reports/engine/2026-11-27-instance-management, next cycle): the sets
     // stay the membership truth; the sorted id vectors give the frame loops sequential access to objects[] instead
     // of a pointer chase through scattered set nodes and random object slots. Rebuilt only when membership changes.
     std::vector<size_t>      treeIds;
     std::vector<size_t>      levelsIds;
+    std::vector<size_t>      waterIds;
     bool                     treeIdsDirty   = true;
     bool                     levelsIdsDirty = true;
+    bool                     waterIdsDirty  = true;
     // the level cache's scene key: grows when any input of the preFrameUpdateLevels selection changes
     uint32_t               lodSceneKey = 1;
     struct LodSceneInputs {
