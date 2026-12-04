@@ -15,6 +15,12 @@
 #include <cstdlib>
 #include <stdexcept>
 
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#elif defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
+
 using namespace Tempest;
 
 namespace {
@@ -711,19 +717,10 @@ bool Pose::updateFrame(const Animation::Sequence &s, BodyState bs, uint64_t sTim
 
   const size_t root = (skeleton!=nullptr && !skeleton->rootNodes.empty()) ? skeleton->rootNodes[0] : 0;
   const auto   w    = smooth ? AnimSample::Weights::make(k.t) : AnimSample::Weights{};
-  for(size_t i=0; i<idSize; ++i) {
-    const size_t idx = d.nodeIndex[i];
-    if(idx>=numBones)
-      continue;
-    auto smp = smooth ? AnimSample::mixWeighted(before!=nullptr ? before+i : nullptr,sampleA[i],sampleB[i],
-                                                after!=nullptr ? after+i : nullptr,w)
-                      : mix(sampleA[i],sampleB[i],k.t);
+
+  auto applyRoot = [&](size_t i, size_t idx, asset::AnimationSample& smp) {
     if(i==0) {
-      if(bs==BS_CLIMB)
-        smp.position.y = trY;
-      else if(bs==BS_SWIM || bs==BS_DIVE)
-        smp.position.y = trY;
-      else if(bs==BS_JUMP) //else if(s.isFly())
+      if(bs==BS_CLIMB || bs==BS_SWIM || bs==BS_DIVE || bs==BS_JUMP)
         smp.position.y = trY;
       }
     if(idx==root) {
@@ -751,12 +748,88 @@ bool Pose::updateFrame(const Animation::Sequence &s, BodyState bs, uint64_t sTim
         rootNow.shift = Vec3(off.x,0,off.z);
         }
       }
+    };
 
-    hasSamples[idx] = S_Valid;
-    raw       [idx] = smp;
-    if(!skipBlendDrive)
-      blend.drive(idx,s,sOrigin,sampleA[i],sampleB[i],fpsRate,
-                  before!=nullptr ? before+i : nullptr,after!=nullptr ? after+i : nullptr,k.t,smooth);
+  // Process bone 0 once (handles BS_* trY override and i==0 root shift).
+  {
+    const size_t idx0 = d.nodeIndex[0];
+    if(idx0 < numBones) {
+      auto smp = smooth ? AnimSample::mixWeighted(before,sampleA[0],sampleB[0],after,w)
+                        : mix(sampleA[0],sampleB[0],k.t);
+      applyRoot(0, idx0, smp);
+      hasSamples[idx0] = S_Valid;
+      raw       [idx0] = smp;
+      if(!skipBlendDrive)
+        blend.drive(idx0,s,sOrigin,sampleA[0],sampleB[0],fpsRate,before,after,k.t,smooth);
+      }
+  }
+
+  const auto* nodeIdx = d.nodeIndex.data();
+  auto storeTail = [&](auto&& sampleAt) {
+    if(skipBlendDrive) {
+      for(size_t i=1; i<idSize; ++i) {
+        const size_t idx = nodeIdx[i];
+        if(idx>=numBones)
+          continue;
+        auto smp = sampleAt(i);
+        if(idx==root) {
+          rootNow.seq    = &s;
+          rootNow.origin = sOrigin;
+          rootNow.shift  = Vec3();
+          }
+        hasSamples[idx] = S_Valid;
+        raw       [idx] = smp;
+        }
+      } else {
+      for(size_t i=1; i<idSize; ++i) {
+        const size_t idx = nodeIdx[i];
+        if(idx>=numBones)
+          continue;
+        auto smp = sampleAt(i);
+        if(idx==root) {
+          rootNow.seq    = &s;
+          rootNow.origin = sOrigin;
+          rootNow.shift  = Vec3();
+          }
+        hasSamples[idx] = S_Valid;
+        raw       [idx] = smp;
+        blend.drive(idx,s,sOrigin,sampleA[i],sampleB[i],fpsRate,
+                    before!=nullptr ? before+i : nullptr,after!=nullptr ? after+i : nullptr,k.t,smooth);
+        }
+      }
+    };
+
+  if(smooth) {
+    if(w.isZero) {
+      storeTail([&](size_t i) {
+        asset::AnimationSample r;
+        r.position = sampleA[i].position;
+        const auto& q = sampleA[i].rotation;
+        r.rotation = AnimSample::detail::normalizeQuat(q.w,q.x,q.y,q.z,q);
+        return r;
+        });
+      } else if(before!=nullptr && after!=nullptr) {
+      storeTail([&](size_t i) {
+        return AnimSample::mixWeightedNonZero<true,true>(before+i,sampleA[i],sampleB[i],after+i,w);
+        });
+      } else if(before!=nullptr) {
+      storeTail([&](size_t i) {
+        return AnimSample::mixWeightedNonZero<true,false>(before+i,sampleA[i],sampleB[i],nullptr,w);
+        });
+      } else if(after!=nullptr) {
+      storeTail([&](size_t i) {
+        return AnimSample::mixWeightedNonZero<false,true>(nullptr,sampleA[i],sampleB[i],after+i,w);
+        });
+      } else {
+      storeTail([&](size_t i) {
+        return AnimSample::mixWeightedNonZero<false,false>(nullptr,sampleA[i],sampleB[i],nullptr,w);
+        });
+      }
+    } else if(k.t==0.f) {
+    storeTail([&](size_t i) { return sampleA[i]; });
+    } else {
+    const float t = k.t;
+    storeTail([&](size_t i) { return mix(sampleA[i],sampleB[i],t); });
     }
   return true;
   }
@@ -1076,6 +1149,45 @@ static bool isAffineMat(const Matrix4x4& m) {
 static inline void mulAffineDirect(Matrix4x4& dst, const Matrix4x4& a, const Matrix4x4& b) {
   const float* ap = a.data();
   const float* bp = b.data();
+#if defined(__SSE2__)
+  const __m128 a0 = _mm_loadu_ps(ap + 0);
+  const __m128 a1 = _mm_loadu_ps(ap + 4);
+  const __m128 a2 = _mm_loadu_ps(ap + 8);
+  const __m128 a3 = _mm_loadu_ps(ap + 12);
+  const __m128 maskXYZ = _mm_castsi128_ps(_mm_set_epi32(0, -1, -1, -1));
+  auto mulCol = [&](float b0, float b1, float b2) -> __m128 {
+    __m128 r = _mm_add_ps(_mm_mul_ps(a0, _mm_set1_ps(b0)), _mm_mul_ps(a1, _mm_set1_ps(b1)));
+    r = _mm_add_ps(r, _mm_mul_ps(a2, _mm_set1_ps(b2)));
+    return _mm_and_ps(r, maskXYZ);
+    };
+  const __m128 c0 = mulCol(bp[0],  bp[1],  bp[2]);
+  const __m128 c1 = mulCol(bp[4],  bp[5],  bp[6]);
+  const __m128 c2 = mulCol(bp[8],  bp[9],  bp[10]);
+  const __m128 c3 = _mm_add_ps(mulCol(bp[12], bp[13], bp[14]), a3);
+  _mm_storeu_ps(dst[0], c0);
+  _mm_storeu_ps(dst[1], c1);
+  _mm_storeu_ps(dst[2], c2);
+  _mm_storeu_ps(dst[3], c3);
+#elif defined(__ARM_NEON)
+  const float32x4_t a0 = vld1q_f32(ap + 0);
+  const float32x4_t a1 = vld1q_f32(ap + 4);
+  const float32x4_t a2 = vld1q_f32(ap + 8);
+  const float32x4_t a3 = vld1q_f32(ap + 12);
+  const uint32x4_t  maskXYZ = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0u};
+  auto mulCol = [&](float b0, float b1, float b2) -> float32x4_t {
+    float32x4_t r = vaddq_f32(vmulq_f32(a0, vdupq_n_f32(b0)), vmulq_f32(a1, vdupq_n_f32(b1)));
+    r = vaddq_f32(r, vmulq_f32(a2, vdupq_n_f32(b2)));
+    return vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(r), maskXYZ));
+    };
+  const float32x4_t c0 = mulCol(bp[0],  bp[1],  bp[2]);
+  const float32x4_t c1 = mulCol(bp[4],  bp[5],  bp[6]);
+  const float32x4_t c2 = mulCol(bp[8],  bp[9],  bp[10]);
+  const float32x4_t c3 = vaddq_f32(mulCol(bp[12], bp[13], bp[14]), a3);
+  vst1q_f32(dst[0], c0);
+  vst1q_f32(dst[1], c1);
+  vst1q_f32(dst[2], c2);
+  vst1q_f32(dst[3], c3);
+#else
   for(size_t col=0; col<3; ++col) {
     float* out = dst[col];
     const float b0 = bp[col*4+0], b1 = bp[col*4+1], b2 = bp[col*4+2];
@@ -1090,6 +1202,7 @@ static inline void mulAffineDirect(Matrix4x4& dst, const Matrix4x4& a, const Mat
   out3[1] = ((ap[1]*bx + ap[5]*by) + ap[9]*bz)  + ap[13];
   out3[2] = ((ap[2]*bx + ap[6]*by) + ap[10]*bz) + ap[14];
   out3[3] = 1.f;
+#endif
   }
 
 static inline void mulSampleDirect(Matrix4x4& dst, const Matrix4x4& parent, const asset::AnimationSample& s) {
@@ -1112,6 +1225,37 @@ static inline void mulSampleDirect(Matrix4x4& dst, const Matrix4x4& parent, cons
   const float bz  = s.position.z;
 
   const float* ap = parent.data();
+#if defined(__SSE2__)
+  const __m128 a0 = _mm_loadu_ps(ap + 0);
+  const __m128 a1 = _mm_loadu_ps(ap + 4);
+  const __m128 a2 = _mm_loadu_ps(ap + 8);
+  const __m128 a3 = _mm_loadu_ps(ap + 12);
+  const __m128 maskXYZ = _mm_castsi128_ps(_mm_set_epi32(0, -1, -1, -1));
+  auto mulCol = [&](float b0, float b1, float b2) -> __m128 {
+    __m128 r = _mm_add_ps(_mm_mul_ps(a0, _mm_set1_ps(b0)), _mm_mul_ps(a1, _mm_set1_ps(b1)));
+    r = _mm_add_ps(r, _mm_mul_ps(a2, _mm_set1_ps(b2)));
+    return _mm_and_ps(r, maskXYZ);
+    };
+  _mm_storeu_ps(dst[0], mulCol(b00, b01, b02));
+  _mm_storeu_ps(dst[1], mulCol(b10, b11, b12));
+  _mm_storeu_ps(dst[2], mulCol(b20, b21, b22));
+  _mm_storeu_ps(dst[3], _mm_add_ps(mulCol(bx, by, bz), a3));
+#elif defined(__ARM_NEON)
+  const float32x4_t a0 = vld1q_f32(ap + 0);
+  const float32x4_t a1 = vld1q_f32(ap + 4);
+  const float32x4_t a2 = vld1q_f32(ap + 8);
+  const float32x4_t a3 = vld1q_f32(ap + 12);
+  const uint32x4_t  maskXYZ = {0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0u};
+  auto mulCol = [&](float b0, float b1, float b2) -> float32x4_t {
+    float32x4_t r = vaddq_f32(vmulq_f32(a0, vdupq_n_f32(b0)), vmulq_f32(a1, vdupq_n_f32(b1)));
+    r = vaddq_f32(r, vmulq_f32(a2, vdupq_n_f32(b2)));
+    return vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(r), maskXYZ));
+    };
+  vst1q_f32(dst[0], mulCol(b00, b01, b02));
+  vst1q_f32(dst[1], mulCol(b10, b11, b12));
+  vst1q_f32(dst[2], mulCol(b20, b21, b22));
+  vst1q_f32(dst[3], vaddq_f32(mulCol(bx, by, bz), a3));
+#else
   float* c0 = dst[0];
   c0[0] = (ap[0]*b00 + ap[4]*b01) + ap[8]*b02;
   c0[1] = (ap[1]*b00 + ap[5]*b01) + ap[9]*b02;
@@ -1132,6 +1276,7 @@ static inline void mulSampleDirect(Matrix4x4& dst, const Matrix4x4& parent, cons
   c3[1] = ((ap[1]*bx + ap[5]*by) + ap[9]*bz)  + ap[13];
   c3[2] = ((ap[2]*bx + ap[6]*by) + ap[10]*bz) + ap[14];
   c3[3] = 1.f;
+#endif
   }
 
 static void mulAffine(Matrix4x4& dst, const Matrix4x4& a, const Matrix4x4& b) {
@@ -1157,23 +1302,32 @@ void Pose::implMkSkeleton(const Matrix4x4 &mt) {
   auto  BIP01_HEAD = skeleton->BIP01_HEAD;
   const bool hasHeadRot = (headRotX!=0 || headRotY!=0);
   const bool affine     = skeleton->nodesAffine && isAffineMat(mt);
-  for(size_t i=0; i<nodes.size(); ++i) {
-    const size_t     parent    = nodes[i].parent;
-    const Matrix4x4& parentMat = parent<Resources::MAX_NUM_SKELETAL_NODES ? tr[parent] : mt;
-    if(affine) {
+  const size_t nNodes   = nodes.size();
+  if(affine) {
+    for(size_t i=0; i<nNodes; ++i) {
+      const size_t     parent    = nodes[i].parent;
+      const Matrix4x4& parentMat = parent<Resources::MAX_NUM_SKELETAL_NODES ? tr[parent] : mt;
       if(hasSamples[i])
         mulSampleDirect(tr[i],parentMat,base[i]); else
         mulAffineDirect(tr[i],parentMat,nodes[i].tr);
-      } else {
+      if(hasHeadRot && i==BIP01_HEAD) {
+        Matrix4x4& m = tr[i];
+        m.rotateOY(headRotY);
+        m.rotateOX(headRotX);
+        }
+      }
+    } else {
+    for(size_t i=0; i<nNodes; ++i) {
+      const size_t     parent    = nodes[i].parent;
+      const Matrix4x4& parentMat = parent<Resources::MAX_NUM_SKELETAL_NODES ? tr[parent] : mt;
       if(hasSamples[i])
         mulSample(tr[i],parentMat,base[i]); else
         mulAffine(tr[i],parentMat,nodes[i].tr);
-      }
-
-    if(hasHeadRot && i==BIP01_HEAD) {
-      Matrix4x4& m = tr[i];
-      m.rotateOY(headRotY);
-      m.rotateOX(headRotX);
+      if(hasHeadRot && i==BIP01_HEAD) {
+        Matrix4x4& m = tr[i];
+        m.rotateOY(headRotY);
+        m.rotateOX(headRotX);
+        }
       }
     }
   }
@@ -1208,26 +1362,39 @@ void Pose::prepareFootIkCapture() {
   const bool  hasHeadRot = (headRotX!=0 || headRotY!=0);
   const bool  affine     = skeleton->nodesAffine && isAffineMat(m);
   uint64_t    bits       = mask;
-  while(bits!=0) {
-    const size_t i = size_t(std::countr_zero(bits));
-    bits &= bits - 1;
-    if(i>=nodes.size())
-      break;
-    const size_t     parent    = nodes[i].parent;
-    const Matrix4x4& parentMat = parent<Resources::MAX_NUM_SKELETAL_NODES ? tr[parent] : m;
-    if(affine) {
+  if(affine) {
+    while(bits!=0) {
+      const size_t i = size_t(std::countr_zero(bits));
+      bits &= bits - 1;
+      if(i>=nodes.size())
+        break;
+      const size_t     parent    = nodes[i].parent;
+      const Matrix4x4& parentMat = parent<Resources::MAX_NUM_SKELETAL_NODES ? tr[parent] : m;
       if(hasSamples[i])
         mulSampleDirect(tr[i],parentMat,base[i]); else
         mulAffineDirect(tr[i],parentMat,nodes[i].tr);
-      } else {
+      if(hasHeadRot && i==BIP01_HEAD) {
+        Matrix4x4& hm = tr[i];
+        hm.rotateOY(headRotY);
+        hm.rotateOX(headRotX);
+        }
+      }
+    } else {
+    while(bits!=0) {
+      const size_t i = size_t(std::countr_zero(bits));
+      bits &= bits - 1;
+      if(i>=nodes.size())
+        break;
+      const size_t     parent    = nodes[i].parent;
+      const Matrix4x4& parentMat = parent<Resources::MAX_NUM_SKELETAL_NODES ? tr[parent] : m;
       if(hasSamples[i])
         mulSample(tr[i],parentMat,base[i]); else
         mulAffine(tr[i],parentMat,nodes[i].tr);
-      }
-    if(hasHeadRot && i==BIP01_HEAD) {
-      Matrix4x4& hm = tr[i];
-      hm.rotateOY(headRotY);
-      hm.rotateOX(headRotX);
+      if(hasHeadRot && i==BIP01_HEAD) {
+        Matrix4x4& hm = tr[i];
+        hm.rotateOY(headRotY);
+        hm.rotateOX(headRotX);
+        }
       }
     }
   ik.capture(tr, numBones);

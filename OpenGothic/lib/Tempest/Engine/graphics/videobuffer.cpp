@@ -65,3 +65,15 @@ void VideoBuffer::updateAsync(const void* data, size_t offset, size_t size) {
     throw std::system_error(Tempest::GraphicsErrc::InvalidBufferUpdate);
   impl.handler->updateAsync(data,offset,size);
   }
+
+void* VideoBuffer::mappedData() {
+  return impl.handler!=nullptr ? impl.handler->mappedData() : nullptr;
+  }
+
+void VideoBuffer::flushMapped(size_t offset, size_t size) {
+  if(size==0)
+    return;
+  if(offset+size>sz)
+    throw std::system_error(Tempest::GraphicsErrc::InvalidBufferUpdate);
+  impl.handler->flushMapped(offset,size);
+  }

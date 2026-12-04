@@ -23,6 +23,8 @@ class StorageBuffer {
     void   update(const void* data, size_t offset, size_t size) { return impl.update(data,offset,size); }
     // Copies input before returning; queued uploads precede consuming draws.
     void   updateAsync(const void* data, size_t offset, size_t size) { return impl.updateAsync(data,offset,size); }
+    void*  mappedData()                                              { return impl.mappedData(); }
+    void   flushMapped(size_t offset, size_t size)                   { impl.flushMapped(offset,size); }
 
   private:
     explicit StorageBuffer(Tempest::Detail::VideoBuffer&& impl)

@@ -8,6 +8,12 @@
 #include <cstdint>
 #include <string_view>
 
+#if defined(__SSE2__)
+#include <emmintrin.h>
+#elif defined(__ARM_NEON) && defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
 // AnimSample: the pose of a clip between two of its keys (reports/engine/2026-11-13-smooth-sampling).
 //
 // Gothic stores many clips with fewer keys than their source had: 10 a second for the dialog gestures, the
@@ -88,8 +94,21 @@ constexpr float TangentLimitSq = 9.f; // 3.f * 3.f (Fritsch, Carlson)
 
 inline asset::Quat normalizeQuat(float qw, float qx, float qy, float qz, const asset::Quat& fallback) {
   const float len = std::sqrt(qw*qw + qx*qx + qy*qy + qz*qz);
-  if(len>1e-6f)
+  if(len>1e-6f) {
+#if defined(__SSE2__)
+    alignas(16) float out[4];
+    const __m128 q = _mm_set_ps(qz, qy, qx, qw);
+    _mm_store_ps(out, _mm_div_ps(q, _mm_set1_ps(len)));
+    return asset::Quat(out[0], out[1], out[2], out[3]);
+#elif defined(__ARM_NEON) && defined(__aarch64__)
+    alignas(16) float out[4];
+    const float32x4_t q = {qw, qx, qy, qz};
+    vst1q_f32(out, vdivq_f32(q, vdupq_n_f32(len)));
+    return asset::Quat(out[0], out[1], out[2], out[3]);
+#else
     return asset::Quat(qw/len,qx/len,qy/len,qz/len);
+#endif
+    }
   return fallback;
   }
 
@@ -127,14 +146,9 @@ inline void tangent4(float in0, float in1, float in2, float in3,
 }
 
 // Single-pass inline bone sampler using precomputed frame weights (bit-exact with mix()).
-inline Sample mixWeighted(const Sample* before, const Sample& a, const Sample& b, const Sample* after, const Weights& w) {
+template<bool HasBefore, bool HasAfter>
+inline Sample mixWeightedNonZero(const Sample* before, const Sample& a, const Sample& b, const Sample* after, const Weights& w) {
   Sample r;
-  if(w.isZero) {
-    r.position = a.position;
-    r.rotation = detail::normalizeQuat(a.rotation.w,a.rotation.x,a.rotation.y,a.rotation.z,a.rotation);
-    return r;
-    }
-
   if(a.position.x==b.position.x && a.position.y==b.position.y && a.position.z==b.position.z) {
     r.position = a.position;
     } else {
@@ -142,11 +156,11 @@ inline Sample mixWeighted(const Sample* before, const Sample& a, const Sample& b
     const float c1 = b.position.y-a.position.y;
     const float c2 = b.position.z-a.position.z;
     float m10 = c0, m11 = c1, m12 = c2;
-    if(before!=nullptr)
+    if constexpr(HasBefore)
       detail::tangent3(a.position.x-before->position.x,a.position.y-before->position.y,a.position.z-before->position.z,
                        c0,c1,c2,m10,m11,m12);
     float m20 = 0.f, m21 = 0.f, m22 = 0.f;
-    if(after!=nullptr)
+    if constexpr(HasAfter)
       detail::tangent3(c0,c1,c2,
                        after->position.x-b.position.x,after->position.y-b.position.y,after->position.z-b.position.z,
                        m20,m21,m22);
@@ -166,7 +180,7 @@ inline Sample mixWeighted(const Sample* before, const Sample& a, const Sample& b
     }
   const float cw = bw-aw, cx = bx-ax, cy = by-ay, cz = bz-az;
   float m1w = cw, m1x = cx, m1y = cy, m1z = cz;
-  if(before!=nullptr) {
+  if constexpr(HasBefore) {
     float p0 = before->rotation.w, p1 = before->rotation.x, p2 = before->rotation.y, p3 = before->rotation.z;
     if(aw*p0 + ax*p1 + ay*p2 + az*p3 < 0.f) {
       p0 = -p0; p1 = -p1; p2 = -p2; p3 = -p3;
@@ -174,7 +188,7 @@ inline Sample mixWeighted(const Sample* before, const Sample& a, const Sample& b
     detail::tangent4(aw-p0,ax-p1,ay-p2,az-p3,cw,cx,cy,cz,m1w,m1x,m1y,m1z);
     }
   float m2w = 0.f, m2x = 0.f, m2y = 0.f, m2z = 0.f;
-  if(after!=nullptr) {
+  if constexpr(HasAfter) {
     float n0 = after->rotation.w, n1 = after->rotation.x, n2 = after->rotation.y, n3 = after->rotation.z;
     if(bw*n0 + bx*n1 + by*n2 + bz*n3 < 0.f) {
       n0 = -n0; n1 = -n1; n2 = -n2; n3 = -n3;
@@ -187,6 +201,22 @@ inline Sample mixWeighted(const Sample* before, const Sample& a, const Sample& b
                                      az + (cz*w.h01 + m1z*w.h10 + m2z*w.h11),
                                      a.rotation);
   return r;
+  }
+
+inline Sample mixWeighted(const Sample* before, const Sample& a, const Sample& b, const Sample* after, const Weights& w) {
+  if(w.isZero) {
+    Sample r;
+    r.position = a.position;
+    r.rotation = detail::normalizeQuat(a.rotation.w,a.rotation.x,a.rotation.y,a.rotation.z,a.rotation);
+    return r;
+    }
+  if(before!=nullptr && after!=nullptr)
+    return mixWeightedNonZero<true, true>(before, a, b, after, w);
+  if(before!=nullptr)
+    return mixWeightedNonZero<true, false>(before, a, b, after, w);
+  if(after!=nullptr)
+    return mixWeightedNonZero<false, true>(before, a, b, after, w);
+  return mixWeightedNonZero<false, false>(before, a, b, after, w);
   }
 
 Sample mix(const Sample* before, const Sample& a, const Sample& b, const Sample* after, float t);

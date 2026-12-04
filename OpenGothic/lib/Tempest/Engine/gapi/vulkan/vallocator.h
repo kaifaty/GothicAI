@@ -75,6 +75,8 @@ class VAllocator {
     bool     fill  (VBuffer& dest, uint32_t    mem, size_t offset, size_t size);
     bool     update(VBuffer& dest, const void *mem, size_t offset, size_t size);
     bool     read  (VBuffer& src,        void *mem, size_t offset, size_t size);
+    void*    mappedData(const VBuffer& buf) const;
+    void     flushMapped(VBuffer& buf, size_t offset, size_t size);
 
     uint8_t* mapDescriptorHeap(VBuffer& heap);
     void     unmapDescriptorHeap(VBuffer& heap);

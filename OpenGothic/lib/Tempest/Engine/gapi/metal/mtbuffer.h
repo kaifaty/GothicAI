@@ -20,6 +20,8 @@ class MtBuffer : public Tempest::AbstractGraphicsApi::Buffer {
     void  update  (const void* data, size_t off, size_t size) override;
     void  updateAsync(const void* data, size_t off, size_t size) override;
     void  read    (      void* data, size_t off, size_t size) override;
+    void* mappedData() override;
+    void  flushMapped(size_t off, size_t size) override;
 
     MtDevice*          dev  = nullptr;
     size_t             size = 0;
