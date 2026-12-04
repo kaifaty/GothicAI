@@ -247,9 +247,14 @@ class ResidentDistrict final {
     void scheduleRegion(Region& r, std::unique_ptr<Timeline> spare, Society::Time now);
     void discardRegionPrepared(Region& r);
     void reapRetiredPreps();
-    void recomputeNextWake();
     void pollBgWave();
     void syncBgWave() const;
+    void waitRegionFront(Region& r) const;
+    void waitAllPrepCopies() const;
+    void syncRegionEventHeap(Region& r) const;
+    void syncRegionHeaps(Region& r);
+    void recomputeNextWake() const;
+    bool regionNearHero(const Region& r) const;
     void rebuildLinkIndex();
     void rebuildBorderIndices();
     void updateBorderDue(uint32_t residentId, Society::Time dueAt);
@@ -276,7 +281,7 @@ class ResidentDistrict final {
     void dematerializeResident(World& owner, uint32_t globalId);
     bool isDeadResident(uint32_t globalId) const;
     int32_t residentOverrideHp(uint32_t globalId) const;
-    float support(const World& owner, const Society::World& data, const Society::Paths::Sample& sample, uint32_t guild) const;
+    float support(const World& owner, const WorldTemplate& tpl, const Society::Paths::Sample& sample, uint32_t guild) const;
 
     // Bridge helpers (residentdistrict_combat.cpp): inventory, place reservations, off-screen combat, v8 save/load.
     void initCombat(int64_t nowMs);
@@ -309,7 +314,7 @@ class ResidentDistrict final {
     size_t                                            totalClocks = 0;
     double                                            rate = 0;
     bool                                              decisions = false;
-    Society::Time                                     nextWake = 0;
+    mutable Society::Time                             nextWake = 0;
     Society::Time                                     lastAdvanceNow = 0;
     Publication                                       last;
 
@@ -334,4 +339,14 @@ class ResidentDistrict final {
     DueHeap                                           returnDue;
     std::vector<MigrationStream>                      streams;
     DueHeap                                           migrationDue;
+    mutable DueHeap                                   regionEventHeap;
+    DueHeap                                           regionPublishHeap;
+    mutable DueHeap                                   regionTriggerHeap;
+    std::vector<uint32_t>                             dueRegionScratch;
+    std::vector<uint8_t>                              dueRegionMarks;
+    bool                                              hasHeroCell = false;
+    int32_t                                           heroMinCellX = 0;
+    int32_t                                           heroMaxCellX = -1;
+    int32_t                                           heroMinCellZ = 0;
+    int32_t                                           heroMaxCellZ = -1;
   };

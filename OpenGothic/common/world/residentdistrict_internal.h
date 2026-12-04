@@ -38,7 +38,7 @@ constexpr size_t        BatchKeepLimit        = 64;
 constexpr float         MaterializeRadius     = 6000.f;
 constexpr float         DematerializeRadius   = 7500.f;
 constexpr uint64_t      MinBodyLifetimeMs     = 1000;
-constexpr size_t        MaxMaterializePerTick = 4;
+constexpr size_t        MaxMaterializePerTick = 2;
 
 using Clock = std::chrono::steady_clock;
 
@@ -96,6 +96,9 @@ struct ResidentDistrict::WorldTemplate {
   mutable std::unique_ptr<Society::SharedCaches>  caches;
   std::vector<Society::Time>                      shifts;
   std::unordered_map<std::string_view,uint32_t>   pointByName;
+  std::vector<const WayPoint*>                    wayPoints;
+  std::vector<uint32_t>                           clockRowsOffset;
+  std::vector<uint32_t>                           clockRowsIds;
   bool                                            routineShared = false;
 
   size_t   residentCount() const { return routineShared ? rows.key.size() : data.npcs.size(); }
@@ -137,8 +140,25 @@ struct ResidentDistrict::WorldTemplate {
     tpl->shifts = residentdistrict_detail::computeShifts(tpl->data);
     tpl->caches = std::make_unique<Society::SharedCaches>(tpl->data);
     tpl->pointByName.reserve(tpl->data.points.size());
-    for(uint32_t i=0; i<tpl->data.points.size(); ++i)
+    tpl->wayPoints.resize(tpl->data.points.size(),nullptr);
+    for(uint32_t i=0; i<tpl->data.points.size(); ++i) {
       tpl->pointByName.emplace(tpl->data.points.name[i],i);
+      tpl->wayPoints[i] = owner.findPoint(tpl->data.points.name[i],false);
+      }
+    if(tpl->routineShared) {
+      const size_t clocks = tpl->data.npcs.size();
+      tpl->clockRowsOffset.assign(clocks+1,0u);
+      for(uint32_t c:tpl->rows.clock)
+        ++tpl->clockRowsOffset[size_t(c)+1];
+      for(size_t c=1; c<=clocks; ++c)
+        tpl->clockRowsOffset[c] += tpl->clockRowsOffset[c-1];
+      tpl->clockRowsIds.resize(tpl->rows.clock.size());
+      std::vector<uint32_t> writePos(tpl->clockRowsOffset.begin(),tpl->clockRowsOffset.begin()+ptrdiff_t(clocks));
+      for(uint32_t loc=0; loc<tpl->rows.clock.size(); ++loc) {
+        const uint32_t c = tpl->rows.clock[loc];
+        tpl->clockRowsIds[writePos[c]++] = loc;
+        }
+      }
     return tpl;
     }
   };
@@ -248,18 +268,98 @@ struct ResidentDistrict::Timeline {
   int32_t                                            maxCellX = std::numeric_limits<int32_t>::min();
   int32_t                                            minCellZ = std::numeric_limits<int32_t>::max();
   int32_t                                            maxCellZ = std::numeric_limits<int32_t>::min();
+  bool                                               spatialBuilt = false;
   uint64_t                                           prepareNs = 0, batchNs = 0;
 
   Timeline(const WorldTemplate& t, Society::Sim state)
-    : tpl(&t), sim(std::move(state)),
-      groupOf(sim.s.place.size(),residentdistrict_detail::NoGroup),
-      prevInGroup(sim.s.place.size(),Society::NoNpc),
-      nextInGroup(sim.s.place.size(),Society::NoNpc) {
-    for(uint32_t i=0; i<groupOf.size(); ++i)
-      updateLocation(i);
+    : tpl(&t), sim(std::move(state)) {
+    recomputeBounds();
     }
 
   Timeline(const Timeline&) = delete;
+
+  bool isSlotInactive(uint32_t id) const {
+    const auto& s = sim.s;
+    return (s.state[id]==Society::NoState && s.stateEnd[id]==Society::NeverSimTime &&
+            !(s.flags[id]&Society::Moving)) ||
+           (id>=tpl->clockCount() && !Society::isGuestActive(sim,id));
+    }
+
+  void expandBoundsForPoint(uint32_t pt, int32_t margin) {
+    const auto& p = sim.world->points.pos[pt];
+    const auto c  = ChunkId::fromPosition(p[0],p[2]);
+    minCellX = std::min(minCellX,c.x-margin);
+    maxCellX = std::max(maxCellX,c.x+margin);
+    minCellZ = std::min(minCellZ,c.z-margin);
+    maxCellZ = std::max(maxCellZ,c.z+margin);
+    }
+
+  void noteBoundsForSlot(uint32_t id) {
+    if(id>=sim.s.place.size() || isSlotInactive(id))
+      return;
+    const bool moving = (sim.s.flags[id]&Society::Moving)!=0;
+    expandBoundsForPoint(sim.s.place[id],moving ? 1 : 0);
+    if(moving)
+      expandBoundsForPoint(sim.s.dest[id],1);
+    }
+
+  void recomputeBounds() {
+    minCellX = std::numeric_limits<int32_t>::max();
+    maxCellX = std::numeric_limits<int32_t>::min();
+    minCellZ = std::numeric_limits<int32_t>::max();
+    maxCellZ = std::numeric_limits<int32_t>::min();
+    const size_t n = sim.s.place.size();
+    for(uint32_t i=0; i<n; ++i)
+      noteBoundsForSlot(i);
+    }
+
+  void clearSpatialIndex() {
+    if(!spatialBuilt)
+      return;
+    spatialBuilt = false;
+    groups.clear();
+    groups.shrink_to_fit();
+    freeGroups.clear();
+    freeGroups.shrink_to_fit();
+    groupByKey.clear();
+    cells.clear();
+    groupOf.clear();
+    groupOf.shrink_to_fit();
+    prevInGroup.clear();
+    prevInGroup.shrink_to_fit();
+    nextInGroup.clear();
+    nextInGroup.shrink_to_fit();
+    groupStamp.clear();
+    groupStamp.shrink_to_fit();
+    queryStamp = 0;
+    }
+
+  void ensureSpatialIndex() {
+    if(spatialBuilt)
+      return;
+    spatialBuilt = true;
+    minCellX = std::numeric_limits<int32_t>::max();
+    maxCellX = std::numeric_limits<int32_t>::min();
+    minCellZ = std::numeric_limits<int32_t>::max();
+    maxCellZ = std::numeric_limits<int32_t>::min();
+    const size_t n = sim.s.place.size();
+    groupOf.assign(n,residentdistrict_detail::NoGroup);
+    prevInGroup.assign(n,Society::NoNpc);
+    nextInGroup.assign(n,Society::NoNpc);
+    for(uint32_t i=0; i<n; ++i)
+      updateLocation(i);
+    }
+
+  void trimTemporaryBuffers() {
+    residentdistrict_detail::trimBatch(batch,choices);
+    if(sim.s.batch.size()==0 && sim.s.batch.menu.capacity()>residentdistrict_detail::BatchKeepLimit*Society::MenuSize) {
+      const size_t stride = sim.s.batch.stride;
+      sim.s.batch = Society::DecisionBatch{};
+      sim.s.batch.stride = stride;
+      }
+    if(sim.s.events.empty() && sim.s.events.capacity()>64)
+      sim.s.events.shrink_to_fit();
+    }
 
   void ensureSlot(uint32_t slot) {
     if(slot<groupOf.size())
@@ -295,8 +395,12 @@ struct ResidentDistrict::Timeline {
         Society::act(sim,choices);
         }
       for(const auto& e:Society::drainEvents(sim))
-        if(e.kind==Society::EventKind::TravelStarted || e.kind==Society::EventKind::Arrived || e.kind==Society::EventKind::Teleported)
-          updateLocation(e.npc);
+        if(e.kind==Society::EventKind::TravelStarted || e.kind==Society::EventKind::Arrived || e.kind==Society::EventKind::Teleported) {
+          if(spatialBuilt)
+            updateLocation(e.npc);
+          else
+            noteBoundsForSlot(e.npc);
+          }
       } while(batch.size());
     residentdistrict_detail::trimBatch(batch,choices);
     if(sim.s.batch.size()==0 && sim.s.batch.menu.capacity()>residentdistrict_detail::BatchKeepLimit*Society::MenuSize) {
@@ -307,17 +411,21 @@ struct ResidentDistrict::Timeline {
     }
 
   void collectMassArrivals() {
-    std::map<Society::Time,size_t> counts;
-    for(const auto& group:groups) {
-      if(!group.alive)
-        continue;
-      if(group.key.arrive>sim.s.now)
-        counts[group.key.arrive] += group.clockCount;
-      }
     massArrivals.clear();
+    std::unordered_map<Society::Time,size_t> counts;
+    const auto& s = sim.s;
+    const size_t n = s.place.size();
+    for(uint32_t i=0; i<n; ++i) {
+      if(isSlotInactive(i))
+        continue;
+      const Society::Time arr = Society::Time(s.arrive[i]);
+      if(arr>s.now)
+        ++counts[arr];
+      }
     for(const auto& [time,count]:counts)
       if(count>=residentdistrict_detail::MassClocks)
         massArrivals.push_back(time);
+    std::sort(massArrivals.begin(),massArrivals.end());
     }
 
   void eraseFromCell(uint64_t cellKey, uint32_t gid) {
@@ -337,6 +445,10 @@ struct ResidentDistrict::Timeline {
     }
 
   void updateLocation(uint32_t id) {
+    if(!spatialBuilt) {
+      noteBoundsForSlot(id);
+      return;
+      }
     ensureSlot(id);
     const auto& data = *sim.world;
     const auto& s    = sim.s;
@@ -464,8 +576,15 @@ struct ResidentDistrict::Region {
   std::unique_ptr<Timeline>              readyNext;
   Society::Time                          readyNextDue = std::numeric_limits<Society::Time>::max();
   bool                                   inBgStep = false;
+  mutable bool                           inPrepCopy = false;
+  mutable std::shared_future<void>       prepCopyReady;
+  mutable uint32_t                       eventHeapHandle   = DueHeap::InvalidHandle;
+  uint32_t                               publishHeapHandle = DueHeap::InvalidHandle;
+  mutable uint32_t                       triggerHeapHandle = DueHeap::InvalidHandle;
   Society::Time                          cachedNextEvent = std::numeric_limits<Society::Time>::max();
   int32_t                                cachedMinX = 0, cachedMaxX = -1, cachedMinZ = 0, cachedMaxZ = -1;
+
+  bool isBusy() const { return inBgStep || inPrepCopy; }
 
   void refreshCache() {
     cachedNextEvent = front->nextEventTime();
@@ -473,6 +592,21 @@ struct ResidentDistrict::Region {
     cachedMaxX      = front->maxCellX;
     cachedMinZ      = front->minCellZ;
     cachedMaxZ      = front->maxCellZ;
+    }
+
+  Society::Time publishWakeTime() const {
+    Society::Time w = std::numeric_limits<Society::Time>::max();
+    if(readyNext)
+      w = std::min(w,readyNextDue);
+    if(prepared.valid() && due!=std::numeric_limits<Society::Time>::max())
+      w = std::min(w,due);
+    return w;
+    }
+
+  Society::Time triggerWakeTime(size_t regionCount) const {
+    if(isBusy() || regionCount<=1 || prepared.valid() || readyNext || due==std::numeric_limits<Society::Time>::max())
+      return std::numeric_limits<Society::Time>::max();
+    return due>residentdistrict_detail::PrepareLead ? due-residentdistrict_detail::PrepareLead : Society::Time(0);
     }
 
   size_t size()   const { return tpl->residentCount(); }
@@ -513,6 +647,12 @@ struct ResidentDistrict::Region {
     }
 
   void discardPrepared() {
+    if(inPrepCopy) {
+      if(prepCopyReady.valid())
+        prepCopyReady.wait();
+      prepCopyReady = {};
+      inPrepCopy = false;
+      }
     if(prepared.valid()) {
       prepared.wait();
       prepared = {};
@@ -523,8 +663,9 @@ struct ResidentDistrict::Region {
   };
 
 struct ResidentDistrict::BgWave {
-  std::vector<std::future<void>>                 jobs;
-  std::vector<Region*>                           active;
+  std::vector<std::future<void>>                  jobs;
+  std::vector<Region*>                            active;
+  std::vector<Region*>                            copying;
   std::vector<std::future<Region::PreparedBatch>> retiredPreps;
   };
 

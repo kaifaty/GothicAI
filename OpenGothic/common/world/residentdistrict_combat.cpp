@@ -441,8 +441,7 @@ bool ResidentDistrict::startEncounter(World& owner, uint32_t idA, uint32_t idB, 
       return it->second.npc;
       }
     Region* r = loc.region;
-    if(r->inBgStep)
-      syncBgWave();
+    waitRegionFront(*r);
     auto& sim = r->front->sim;
     const Society::Time nowSec = Society::Time(nowMs/1000);
     if(sim.s.now<nowSec)
@@ -507,8 +506,7 @@ void ResidentDistrict::tickCombat(int64_t nowMs) {
     Region* r = loc.region;
     if(!loc.guest && r->tpl->countOf(loc.slot)!=1)
       return;
-    if(r->inBgStep)
-      syncBgWave();
+    waitRegionFront(*r);
     discardRegionPrepared(*r);
     auto& tl = *r->front;
     const Society::Time nowSec = Society::Time(nowMs/1000);
@@ -519,6 +517,8 @@ void ResidentDistrict::tickCombat(int64_t nowMs) {
     tl.collectMassArrivals();
     r->due = r->nextMassDeadline(nowSec);
     r->refreshCache();
+    syncRegionHeaps(*r);
+    recomputeNextWake();
     };
 
   auto syncActorFromEnc = [&](const Society::Combat::Combatant& c) {
