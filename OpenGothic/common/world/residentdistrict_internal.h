@@ -3,6 +3,7 @@
 #include "residentdistrict.h"
 
 #include "resources.h"
+#include "game/gamerules.h"
 #include "society/encounters.h"
 #include "world.h"
 #include "worldchunkmanifest.h"
@@ -38,7 +39,7 @@ constexpr size_t        BatchKeepLimit        = 64;
 constexpr float         MaterializeRadius     = 6000.f;
 constexpr float         DematerializeRadius   = 7500.f;
 constexpr uint64_t      MinBodyLifetimeMs     = 1000;
-constexpr size_t        MaxMaterializePerTick = 2;
+constexpr size_t        MaxMaterializePerTick = 1;
 
 using Clock = std::chrono::steady_clock;
 
@@ -97,6 +98,8 @@ struct ResidentDistrict::WorldTemplate {
   std::vector<Society::Time>                      shifts;
   std::unordered_map<std::string_view,uint32_t>   pointByName;
   std::vector<const WayPoint*>                    wayPoints;
+  std::vector<size_t>                             clockInstanceSymbols;
+  std::vector<ScriptFn>                           stateFns;
   std::vector<uint32_t>                           clockRowsOffset;
   std::vector<uint32_t>                           clockRowsIds;
   bool                                            routineShared = false;
@@ -145,6 +148,12 @@ struct ResidentDistrict::WorldTemplate {
       tpl->pointByName.emplace(tpl->data.points.name[i],i);
       tpl->wayPoints[i] = owner.findPoint(tpl->data.points.name[i],false);
       }
+    tpl->clockInstanceSymbols.resize(tpl->data.npcs.size(),size_t(-1));
+    for(size_t c=0; c<tpl->data.npcs.size(); ++c)
+      tpl->clockInstanceSymbols[c] = owner.rules().findSymbolIndex(tpl->data.npcs.id[c]);
+    tpl->stateFns.resize(tpl->data.stateNames.size());
+    for(size_t s=0; s<tpl->data.stateNames.size(); ++s)
+      tpl->stateFns[s] = owner.rules().findFunction(tpl->data.stateNames[s]);
     if(tpl->routineShared) {
       const size_t clocks = tpl->data.npcs.size();
       tpl->clockRowsOffset.assign(clocks+1,0u);
@@ -576,6 +585,7 @@ struct ResidentDistrict::Region {
   std::unique_ptr<Timeline>              readyNext;
   Society::Time                          readyNextDue = std::numeric_limits<Society::Time>::max();
   bool                                   inBgStep = false;
+  bool                                   hasActiveBody = false;
   mutable bool                           inPrepCopy = false;
   mutable std::shared_future<void>       prepCopyReady;
   mutable uint32_t                       eventHeapHandle   = DueHeap::InvalidHandle;
