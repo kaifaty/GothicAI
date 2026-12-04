@@ -69,6 +69,7 @@ float    Renderer::benchCloudCoverage    = -1.f;
 int32_t  Renderer::benchWaterShore       = -1;
 int32_t  Renderer::benchWaterfalls       = -1;
 int32_t  Renderer::benchWaterfallFlipbook = -1;
+int32_t  Renderer::benchRiverFlow        = -1;
 
 Renderer::Renderer() {
   auto& device = Resources::device();
@@ -653,6 +654,7 @@ void Renderer::setupSettings() {
   }
   setupMotionBlurSettings();
   setupWaterfallsSettings();
+  setupRiverFlowSettings();
 
   Log::i("render: ray query = ", int(Shaders::options().doRayQuery), ", meshlets = ", int(Shaders::options().doMeshShading),
          ", gi = ", int(settings.giMethod), ", aa = ", settings.aaEnabled ? int(::Settings::options().aaPreset) : 0,
@@ -1199,6 +1201,21 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
     wview.sceneGlobals().setWaterfalls(allowWf, wview.waterfalls().plungeZones(), wview.waterfalls().plungeDirs());
     if(wview.waterfalls().hasSpray())
       wet.activeThisFrame = true;
+
+    const bool allowRiver = RiverFlow::resolveEnabled(settings.riverFlowEnabled, benchRiverFlow) &&
+                            !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr;
+    wview.rivers().setPlunges(allowWf ? wview.waterfalls().plungeZones().data() : nullptr,
+                              allowWf ? wview.waterfalls().plungeDirs().data()  : nullptr);
+    wview.rivers().update(camera.listenerPosition().pos, tickCount, allowRiver);
+    const auto& rfp = wview.rivers().flowParams();
+    const auto& rsp = wview.rivers().simParams();
+    wview.sceneGlobals().setRiverFlow(
+        allowRiver,
+        wview.rivers().flowActive() ? Vec4(rfp.originX, rfp.originZ, rfp.invExtent, 1.f) : Vec4(),
+        wview.rivers().flowActive() ? &wview.rivers().flowTexture() : nullptr,
+        wview.rivers().simActive()  ? Vec4(rsp.originX, rsp.originZ, rsp.invExtent, 1.f) : Vec4(),
+        wview.rivers().simActive()  ? &wview.rivers().simReadImage() : nullptr);
+
     wview.elementalField().setGlobalRain(wet.state.wetness);
     if(wview.envField().active())
       wet.activeThisFrame = true;
@@ -1373,6 +1390,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     FrameProfile::Scope z(FrameProfile::Zone::SkyPrepare);
     prepareSky(cmd, wview);
     prepareWaterfalls(cmd, wview, wview.sceneGlobals().tickCount);
+    prepareRivers(cmd, wview, wview.sceneGlobals().tickCount);
     }
 
   // The SSAO depth sampler copies every texel when its output is full size.

@@ -223,6 +223,7 @@ void Shaders::compileShaders() noexcept {
   waterfallSim         = computeShader("waterfall_sim.comp.sprv");
   if(opts.doRayQuery)
     waterfallSimRt     = computeShader("waterfall_sim_rt.comp.sprv");
+  riverSim             = computeShader("river_sim.comp.sprv");
   {
     RenderState state;
     state.setCullFaceMode(RenderState::CullMode::NoCull);

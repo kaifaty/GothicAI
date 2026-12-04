@@ -374,6 +374,23 @@ void SceneGlobals::setEnvField(const Tempest::Vec4& params, const Tempest::Textu
   envFieldTex           = tex;
   }
 
+void SceneGlobals::setRiverFlow(bool enabled,
+                                const Tempest::Vec4& flowParams, const Tempest::Texture2d* flowTex,
+                                const Tempest::Vec4& simParams,  const Tempest::StorageImage* simTex) {
+  static_assert(offsetof(UboGlobal, riverFlow)==offsetof(UboGlobal, worldWindPrev)+16,
+                "std140: vec4 riverFlow follows worldWindPrev at 16-byte alignment");
+  static_assert(offsetof(UboGlobal, riverSim)==offsetof(UboGlobal, riverFlow)+16,
+                "std140: vec4 riverSim follows riverFlow at 16-byte alignment");
+  if(enabled)
+    uboGlobalCpu.viewFlags2 |=  VF2_RIVER_FLOW;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_RIVER_FLOW;
+  uboGlobalCpu.riverFlow = enabled ? flowParams : Tempest::Vec4{};
+  uboGlobalCpu.riverSim  = enabled ? simParams  : Tempest::Vec4{};
+  riverFlowTex           = enabled ? flowTex    : nullptr;
+  riverSimTex            = enabled ? simTex     : nullptr;
+  }
+
 void SceneGlobals::setUnderWater(bool w) {
   uboGlobalCpu.underWater = w ? 1 : 0;
   }

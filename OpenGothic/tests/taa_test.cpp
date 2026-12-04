@@ -19,6 +19,7 @@
 #include "graphics/hearthfire.h"
 #include "graphics/lightsource.h"
 #include "graphics/waterfalls.h"
+#include "graphics/riverflow.h"
 #include "graphics/reflections.h"
 
 #include <Tempest/Matrix4x4>
@@ -1651,6 +1652,128 @@ void hearthFireMath() {
   HearthFire::setSwitch(true);
   }
 
+void riverFlowMath() {
+  using namespace RiverFlow;
+  // 1. Switches, struct layouts & CFL stability bound.
+  static_assert(sizeof(ActorGpu) == 32u, "ActorGpu std430 stride");
+  static_assert(sizeof(SimPush)  == 48u, "SimPush push-constant stride");
+  bool sw = false;
+  require(parseSwitch("on", sw) && sw, "river parseSwitch on");
+  require(parseSwitch("0", sw) && !sw, "river parseSwitch 0");
+  require(!parseSwitch("maybe", sw), "river parseSwitch rejects invalid");
+  require(resolveEnabled(true, 0) == false, "river bench 0 overrides ini");
+  require(resolveEnabled(false, 1) == true, "river bench 1 overrides ini");
+  const float cfl = cflNumber(SimWaveSpeedCms, SimMaxSubstepSec, SimCellSizeCm);
+  require(cfl > 0.01f && cfl < 0.5f, "LOD0 2.5D wave solver satisfies strict CFL < 0.5");
+
+  // 2. Material classifiers (ocean vs mountain river vs solid creek bed).
+  require(isOceanWater("NW_WATER_LAKE01__OCEAN_CLOSE_01", "NW_WATER_LAKE01_A0.TGA", 1u),
+          "Khorinis ocean classified as calm ocean");
+  require(!isOceanWater("NW_MISC_SWAMPWATER_01_SEA_01", "NW_MISC_SWAMPWATER_01.TGA", 0u),
+          "mountain river NW_MISC_SWAMPWATER_01_SEA_01 is NOT ocean");
+  require(isStreamBed("NW_NATURE_SMALL_STREAM_01", "NW_NATURE_SMALL_STREAM_01.TGA"),
+          "NW_NATURE_SMALL_STREAM_01 classified as solid flowing stream bed");
+  require(!isStreamBed("NW_NATURE_GROUND_01", "NW_NATURE_GROUND_01.TGA"),
+          "ordinary ground is not stream bed");
+  require(!isStreamBed("COLLISION_SMALL_STREAM", "NW_NATURE_SMALL_STREAM_01.TGA"),
+          "collision helper excluded from stream bed");
+
+  // 3. Exact zero encoding (128 == 0.0 m/s) & symmetric velocity round-trip.
+  require(encodeVel(0.f) == 128u, "zero flow encodes to exact 128");
+  require(std::abs(decodeVel(128u)) < 1e-6f, "128 decodes to exact 0.0 m/s");
+  require(std::abs(decodeVel(encodeVel(3.2f)) - 3.2f) < 0.06f, "+3.2 m/s round-trip within 6 cm/s");
+  require(std::abs(decodeVel(encodeVel(-2.7f)) + 2.7f) < 0.06f, "-2.7 m/s round-trip within 6 cm/s");
+
+  // 4. World-snapped origin alignment for LOD 1 (75 cm) and LOD 0 (12.5 cm).
+  float fx0 = 0.f, fz0 = 0.f, sx0 = 0.f, sz0 = 0.f, sx1 = 0.f, sz1 = 0.f;
+  snapFlowOrigin(1234.f, -5678.f, fx0, fz0);
+  require(std::abs(std::fmod(fx0, FlowCellSizeCm)) < 1e-3f && std::abs(std::fmod(fz0, FlowCellSizeCm)) < 1e-3f,
+          "LOD1 origin snaps to 75 cm texels");
+  snapSimOrigin(100.f, 200.f, sx0, sz0);
+  snapSimOrigin(112.5f, 200.f, sx1, sz1);
+  require(std::abs((sx1 - sx0) - SimCellSizeCm) < 1e-3f && std::abs(sz1 - sz0) < 1e-3f,
+          "LOD0 origin advances by exactly one 12.5 cm texel (zero swimming)");
+
+  // 5. Downhill velocity extraction from sloped river triangle vs calm ocean.
+  const Tri sloped = makeWaterTri({0.f, 400.f, 0.f}, {400.f, 200.f, 0.f}, {0.f, 400.f, 400.f},
+                                  {0.f, 0.f}, {1.f, 0.f}, {0.f, 1.f}, {0.f, 0.f}, false, false);
+  require(sloped.flowVx > 1.2f && std::abs(sloped.flowVz) < 0.05f && sloped.rapids > 0.5f,
+          "triangle sloping down +X produces strong +X downhill flow and rapids");
+  const Tri ocean = makeWaterTri({0.f, 400.f, 0.f}, {400.f, 200.f, 0.f}, {0.f, 400.f, 400.f},
+                                 {0.f, 0.f}, {1.f, 0.f}, {0.f, 1.f}, {0.f, 0.f}, true, false);
+  require(ocean.flowVx == 0.f && ocean.flowVz == 0.f && ocean.rapids == 0.f,
+          "ocean triangle keeps zero river current");
+
+  // 6. Flow rasterization, obstacle boulder deflection & bridge actor height filtering.
+  std::vector<Tri> waterTris;
+  // Wide river channel sloping down +X from x=0..4000, z=-1000..1000.
+  waterTris.push_back(makeWaterTri({0.f, 600.f, -1000.f}, {4000.f, 0.f, -1000.f}, {4000.f, 0.f, 1000.f},
+                                   {0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 0.f}, false, false));
+  waterTris.push_back(makeWaterTri({0.f, 600.f, -1000.f}, {4000.f, 0.f, 1000.f}, {0.f, 600.f, 1000.f},
+                                   {0.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}, {0.f, 0.f}, false, false));
+  // Protruding rock boulder right in the middle of the river at x=1800..2200, z=-200..200 (y=420 > waterY~300).
+  std::vector<ObstacleTri> obsTris;
+  auto addObs = [&](Tempest::Vec3 a, Tempest::Vec3 b, Tempest::Vec3 c) {
+    ObstacleTri o;
+    o.x[0]=a.x; o.y[0]=a.y; o.z[0]=a.z;
+    o.x[1]=b.x; o.y[1]=b.y; o.z[1]=b.z;
+    o.x[2]=c.x; o.y[2]=c.y; o.z[2]=c.z;
+    o.minX=std::min({a.x,b.x,c.x}); o.maxX=std::max({a.x,b.x,c.x});
+    o.minY=std::min({a.y,b.y,c.y}); o.maxY=std::max({a.y,b.y,c.y});
+    o.minZ=std::min({a.z,b.z,c.z}); o.maxZ=std::max({a.z,b.z,c.z});
+    obsTris.push_back(o);
+    };
+  addObs({1800.f, 420.f, -200.f}, {2200.f, 420.f, -200.f}, {2200.f, 420.f, 200.f});
+  addObs({1800.f, 420.f, -200.f}, {2200.f, 420.f,  200.f}, {1800.f, 420.f, 200.f});
+
+  std::vector<uint8_t> rgba;
+  std::vector<float>   waterY;
+  // FlowCellSizeCm = 75 cm -> cell (64,64) center = origin + 64.5*75 = origin + 4837.5 -> world (2037.5, 37.5) inside boulder.
+  const float ox = -2800.f, oz = -4800.f;
+  const bool any = rasterizeFlowField(waterTris, obsTris, ox, oz, rgba, waterY);
+  require(any, "rasterizeFlowField detects sloped river");
+  const size_t rockCell = size_t(64) * size_t(FlowGridSize) + size_t(64);
+  require(rgba[rockCell * 4u + 3u] == 0u, "protruding boulder zeroes openWater mask");
+  const size_t openCell = size_t(71) * size_t(FlowGridSize) + size_t(54); // x~1287, z~562 (open river)
+  require(rgba[openCell * 4u + 3u] > 180u && decodeVel(rgba[openCell * 4u + 0u]) > 0.5f,
+          "open river cell preserves strong +X downhill flow");
+  require(waterY[openCell] > 200.f && waterY[openCell] < 550.f, "waterY matches interpolated river elevation");
+
+  // 7. Narrow sloped gully with steep overhanging bank does NOT self-block creek flow.
+  std::vector<Tri> narrowTris;
+  narrowTris.push_back(makeWaterTri({0.f, 400.f, -60.f}, {800.f, 320.f, -60.f}, {800.f, 320.f, 60.f},
+                                    {0.f, 0.f}, {1.f, 0.f}, {1.f, 1.f}, {0.f, 0.f}, false, false));
+  narrowTris.push_back(makeWaterTri({0.f, 400.f, -60.f}, {800.f, 320.f, 60.f}, {0.f, 400.f, 60.f},
+                                    {0.f, 0.f}, {1.f, 1.f}, {0.f, 1.f}, {0.f, 0.f}, false, false));
+  std::vector<ObstacleTri> bankObs;
+  auto addBank = [&](Tempest::Vec3 a, Tempest::Vec3 b, Tempest::Vec3 c) {
+    ObstacleTri o;
+    o.x[0]=a.x; o.y[0]=a.y; o.z[0]=a.z;
+    o.x[1]=b.x; o.y[1]=b.y; o.z[1]=b.z;
+    o.x[2]=c.x; o.y[2]=c.y; o.z[2]=c.z;
+    o.minX=std::min({a.x,b.x,c.x}); o.maxX=std::max({a.x,b.x,c.x});
+    o.minY=std::min({a.y,b.y,c.y}); o.maxY=std::max({a.y,b.y,c.y});
+    o.minZ=std::min({a.z,b.z,c.z}); o.maxZ=std::max({a.z,b.z,c.z});
+    bankObs.push_back(o);
+    };
+  addBank({0.f, 480.f, -90.f}, {800.f, 400.f, -90.f}, {800.f, 400.f, 90.f});
+  addBank({0.f, 480.f, -90.f}, {800.f, 400.f,  90.f}, {0.f, 480.f, 90.f});
+  std::vector<uint8_t> narrowRgba;
+  std::vector<float>   narrowY;
+  require(rasterizeFlowField(narrowTris, bankObs, -4400.f, -4800.f, narrowRgba, narrowY),
+          "narrow sloped creek rasterizes");
+  const size_t creekCell = size_t(64) * size_t(FlowGridSize) + size_t(64);
+  require(narrowRgba[creekCell * 4u + 3u] >= 45u && decodeVel(narrowRgba[creekCell * 4u + 0u]) > 0.5f,
+          "narrow sloped creek bordering dry banks preserves downhill flow instead of self-blocking");
+
+  // 8. Bridge vs wading height filter.
+  const float wy = waterY[openCell];
+  require(isActorInWaterBand(wy - 80.f, wy), "wading actor (waist-deep) injects wakes");
+  require(isActorInWaterBand(wy + 15.f, wy), "stepping actor (ankle-deep) injects wakes");
+  require(!isActorInWaterBand(wy + 220.f, wy), "actor on bridge above river does NOT inject wakes");
+  require(!isActorInWaterBand(100.f, EmptyWaterY), "actor on dry land does NOT inject wakes");
+  }
+
 int main() {
   try {
     jitterSequence();
@@ -1681,6 +1804,7 @@ int main() {
     foliageAutoMath();
     windowAutoAndFlameMath();
     hearthFireMath();
+    riverFlowMath();
     std::cout << "{\"test\":\"taa\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }

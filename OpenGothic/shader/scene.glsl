@@ -91,6 +91,8 @@ struct SceneDesc {
   vec4  envField;              // xy: world clipmap origin XZ (cm), z: 1/extent (1/12800), w: active (0 or 1)
   vec4  worldWind;             // xy: wind dir, z: basePhase, w: active 0|1 (WorldWind::frameParams)
   vec4  worldWindPrev;         // previous frame worldWind for TAA motion vectors
+  vec4  riverFlow;             // xy: LOD1 flow field origin XZ (cm), z: 1/9600, w: active (0 or 1)
+  vec4  riverSim;              // xy: LOD0 2.5D sim origin XZ (cm), z: 1/3200, w: active (0 or 1)
   };
 
 // bench `vsm study <bits>`: the shadow test on a mesh's facets (reports/render-features/2026-11-11-facet-shards)
@@ -201,8 +203,9 @@ const uint VF2_LANDSCAPE_BLEND = 0x8;  // automatic landscape seam height-blendi
 const uint VF2_LANDSCAPE_CLIFF = 0x10; // steep-cliff biplanar world projection, macro variation & x4 Vista anti-tiling
 const uint VF2_WATERFALLS      = 0x20; // procedural PBR waterfalls, plunge-pool foam, mist & wet spray zone (water/waterfall.glsl)
 const uint VF2_FOLIAGE_AUTO    = 0x40; // world-wide automatic living foliage wind & backlit leaf translucency (foliageauto.h)
-const uint VF2_WINDOW_AUTO     = 0x80; // world-wide automatic glowing night windows (windowauto.h)
+const uint VF2_WINDOW_AUTO     = 0x80;  // world-wide automatic glowing night windows (windowauto.h)
 const uint VF2_HEARTH_FIRE     = 0x100; // world-wide automatic procedural HDR fire & breathing hearth embers (hearthfire.h)
+const uint VF2_RIVER_FLOW      = 0x200; // rivers, mountain streams & progressive 2.5D GPU flow solver (water/river_flow.glsl)
 
 const uint BK_SOLID = 0x1;
 const uint BK_SKIN  = 0x2;
@@ -236,6 +239,9 @@ const uint BK_PARALLAX_AO = 0x10000000; // POM reads height from ORM.r (AO) inst
 const uint BK_WRINKLE = 0x20000000; // dynamic facial wrinkle maps (materials/skin_wrinkle.glsl): reuses fringeTex/Scale/Top0/Top1
 const uint BK_WATERFALL = 0x40000000; // falling waterfall curtain (water/waterfall.glsl, mainForward)
 const uint BK_WATERFALL_FOAM = 0x80000000; // waterfall plunge-pool collar & rock splash decals (water/waterfall.glsl)
+
+// Bucket::extraFlags (second 32-bit flag word, occupies former landscapePad1 slot -> sizeof(Bucket) unchanged at 160 B)
+const uint BK2_STREAM_BED = 0x1; // solid mountain creek bed (NW_NATURE_SMALL_STREAM_01): wet flowing water-film in GBuffer
 
 // Strands in a shadow view: the first part of the list casts the shadow for all of it (the meshlets are dealt out
 // evenly, groommesh.cpp), each strand as wide as that part is small (strandShadowRibbon, vertex_process.glsl).
@@ -283,7 +289,7 @@ struct Bucket {
   float parallaxScale;  // BK_PARALLAX: normalized UV depth scale (0.015..0.045)
   uint  landscapeMeta;  // packed LandscapeBlend::packMeta (class | matKey<<3 | tileCm<<16), 0 for non-natural surfaces
   uint  emberAuto;      // HearthFire::EmberStyle (0: off / manual ORM emissive; sizeof(Bucket) == 160)
-  uint  landscapePad1;
+  uint  extraFlags;     // BK2_* second 32-bit flag word (sizeof(Bucket) == 160; scalar fields avoid Metal array bug)
   uint  landscapePad2;
   };
 

@@ -297,23 +297,23 @@ void applyWaterfallPlungeFoam(vec3 waterPos, vec3 waveN, float camDistCm, float 
     const float warp = shoreFbm(waterPos.xz * 0.0075 - flowDir * (ph0 * 0.65));
     const float rW   = effR + (warp - 0.5) * 0.36;
 
-    // 1. Churning frothy cauldron foot right at impact (sFoam.g = frothy bubble mass).
-    const float coreEnv = exp(-rW * rW * 1.90);
-    const float coreF   = smoothstep(0.22, 0.62, sFoam.g + coreEnv * 0.38) * coreEnv;
+    // 1. Churning frothy cauldron foot tight to the impact jet (eroded cellular foam, ZERO flat white puddle!).
+    const float coreEnv = exp(-rW * rW * 3.80);
+    const float coreF   = smoothstep(0.36, 0.78, sFoam.r * 0.60 + sFoam.g * 0.55 + coreEnv * 0.20) * coreEnv;
 
     // 2. Delicate spider-web bubble veins (sFoam.r) drifting outward & shredding cleanly into dark turbulent water!
-    const float webEnv   = exp(-max(rW - 0.30, 0.0) * 1.35) * smoothstep(0.12, 0.48, rW);
-    const float waveMod  = 0.62 + 0.38 * pow(0.5 + 0.5 * sin(r * 0.048 - t * 5.2 + warp * 5.5), 2.0);
-    const float laceMask = smoothstep(0.26, 0.66, sFoam.r) * webEnv * waveMod;
+    const float webEnv   = exp(-max(rW - 0.25, 0.0) * 1.45) * smoothstep(0.10, 0.45, rW);
+    const float waveMod  = 0.58 + 0.42 * pow(0.5 + 0.5 * sin(r * 0.052 - t * 5.6 + warp * 5.5), 2.0);
+    const float laceMask = smoothstep(0.40, 0.78, sFoam.r * (0.55 + 0.55 * sFoam.g)) * webEnv * waveMod;
 
     const float w    = dInfo.w * distFade;
-    const float fCur = max(coreF * 0.92, laceMask * 0.78) * w;
+    const float fCur = max(coreF * 0.78, laceMask * 0.66) * w;
     if(fCur > totalFoam) {
       totalFoam  = fCur;
-      foamNormXZ = (sFoam.ba * 2.0 - vec2(1.0)) * 0.45;
+      foamNormXZ = (sFoam.ba * 2.0 - vec2(1.0)) * 0.48;
       }
-    // Very restrained subsurface aeration strictly inside the impact foot (keeps surrounding lake dark & reflective!).
-    totalAer = max(totalAer, exp(-rW * rW * 2.2) * 0.24 * w);
+    // Natural subsurface emerald-turquoise aeration inside the churning plunge cauldron (keeps reflections alive!).
+    totalAer = max(totalAer, exp(-rW * rW * 2.4) * 0.34 * w);
     }
 
   if(totalFoam <= 0.002 && totalAer <= 0.002)

@@ -21,6 +21,7 @@
 #include "watershore.h"
 #include "landscapeseamfield.h"
 #include "waterfalls.h"
+#include "riverflow.h"
 #include "sceneglobals.h"
 #include "visualobjects.h"
 
@@ -188,6 +189,12 @@ class WorldView {
     // Procedural waterfalls, plunge-pool mist emitters & wet spray zone.
     WaterfallSystem&       waterfalls()       { return waterfallSys; }
     const WaterfallSystem& waterfalls() const { return waterfallSys; }
+    // Stage 2: Rivers, mountain streams & progressive 2.5D GPU flow solver.
+    RiverSystem&           rivers()           { return riverSys; }
+    const RiverSystem&     rivers() const     { return riverSys; }
+    void                   setRiverActors(const RiverFlow::ActorInput* actors, size_t count) {
+      riverSys.setActors(actors, count);
+      }
     const DrawClusters& clusters() const;
     const DrawBuckets&  drawBuckets() const;
 
@@ -205,6 +212,7 @@ class WorldView {
     std::vector<LightGroup::Light> elemLights;
     LandscapeSeamField landscapeSeams;
     WaterfallSystem    waterfallSys;
+    RiverSystem        riverSys;
     VisualObjects      visuals;
 
     MeshObjects   objGroup;

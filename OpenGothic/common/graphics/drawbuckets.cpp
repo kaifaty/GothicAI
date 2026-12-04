@@ -687,6 +687,8 @@ bool DrawBuckets::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     if(i.staticMesh!=nullptr && i.mat.landscapeMeta!=0u && i.mat.isSolid() &&
        (bx.flags & (BK_MORPH|BK_ANTITILE|BK_PROJECTION|BK_FRINGE|BK_PARALLAX|BK_HAIR|BK_EYE|BK_SSS|BK_FOLIAGE|BK_WINDOW))==0)
       bx.landscapeMeta = i.mat.landscapeMeta;
+    if(i.staticMesh!=nullptr && i.mat.isStreamBed && i.mat.isSolid())
+      bx.extraFlags |= BK2_STREAM_BED;
     bucket.push_back(bx);
     }
 

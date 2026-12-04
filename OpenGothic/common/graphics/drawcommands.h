@@ -148,6 +148,8 @@ class DrawCommands {
       L_WaterfallFluid = 28, // 1024x1024 GPU-generated curl-advected fluid filament & normal map
       L_WaterfallFoam  = 29, // 1024x1024 GPU-generated lacy spider-web bubble foam & normal map
       L_EnvField       = 26, // 128x128 RGBA8 ElementalField clipmap (WATER/FORWARD only; disjoint with GBUFFER-only L_GrassBorder)
+      L_RiverFlow      = 23, // 128x128 RGBA8 LOD1 river flow/rapids map (WATER only; disjoint with GBUFFER L_FringeMain)
+      L_RiverSim       = 24, // 256x256 RGBA16F LOD0 2.5D wave/wake sim (WATER only; disjoint with GBUFFER L_FringeNormal)
       L_VsmPages   = L_Shadow0,
       L_Lights     = L_Shadow1,
       };

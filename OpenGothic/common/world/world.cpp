@@ -345,6 +345,33 @@ void World::updateLandscape(const Camera& camera) {
       wview->setGrassBender(npcPlayer->position(), Grass::BendRadiusCm);
     else
       wview->setGrassBender(Tempest::Vec3(), 0.f);
+
+    // Feed hero + up to 15 nearby NPCs into RiverSystem for live 2.5D water wakes (platform-agnostic).
+    std::array<RiverFlow::ActorInput, RiverFlow::MaxActors> riverActors;
+    size_t riverActorCount = 0;
+    const auto camOrigin = camera.originLwc();
+    const float maxDistSq = RiverFlow::ActorQueryRadiusCm * RiverFlow::ActorQueryRadiusCm;
+    auto pushRiverActor = [&](const Npc& npc) {
+      if(riverActorCount >= riverActors.size())
+        return;
+      const auto p = npc.position();
+      const float dx = p.x - camOrigin.x;
+      const float dz = p.z - camOrigin.z;
+      if(dx*dx + dz*dz > maxDistSq)
+        return;
+      auto& dst = riverActors[riverActorCount++];
+      dst.id       = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(&npc));
+      dst.pos      = p;
+      dst.radiusCm = 38.f;
+      };
+    if(npcPlayer!=nullptr)
+      pushRiverActor(*npcPlayer);
+    wobj.detectNpcNear([&](Npc& npc) {
+      if(&npc == npcPlayer)
+        return;
+      pushRiverActor(npc);
+      });
+    wview->setRiverActors(riverActors.data(), riverActorCount);
     }
   if(!residency || !npcPlayer) {
     if(textureLoadingPending && npcPlayer) {

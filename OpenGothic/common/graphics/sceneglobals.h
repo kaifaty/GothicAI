@@ -62,6 +62,7 @@ class SceneGlobals final {
       VF2_FOLIAGE_AUTO    = 0x40,
       VF2_WINDOW_AUTO     = 0x80,
       VF2_HEARTH_FIRE     = 0x100,
+      VF2_RIVER_FLOW      = 0x200,
       };
 
     static bool isShadowView(VisCamera v);
@@ -123,6 +124,10 @@ class SceneGlobals final {
     void setGrassBender(const Tempest::Vec3& pos, float radiusCm);
     // Stage 3 ElementalField / EnvField GPU clipmap (graphics/envfield.h, shader/common/env_field.glsl)
     void setEnvField(const Tempest::Vec4& params, const Tempest::Texture2d* tex);
+    // Stage 2 Rivers, mountain streams & progressive 2.5D GPU flow solver (graphics/riverflow.h, water/river_flow.glsl)
+    void setRiverFlow(bool enabled,
+                      const Tempest::Vec4& flowParams, const Tempest::Texture2d* flowTex,
+                      const Tempest::Vec4& simParams,  const Tempest::StorageImage* simTex);
 
     void setTime(uint64_t time);
     void commitUbo(uint8_t fId);
@@ -190,6 +195,9 @@ class SceneGlobals final {
     const Tempest::StorageImage*      waterfallFoam  = nullptr;
     // 128x128 RGBA8 ElementalField clipmap (fireHeat, burn, frost, updraft; graphics/envfield.h)
     const Tempest::Texture2d*         envFieldTex    = nullptr;
+    // Stage 2 RiverFlow LOD 1 (128x128 RGBA8) & LOD 0 (256x256 RGBA16F) maps (graphics/riverflow.h)
+    const Tempest::Texture2d*         riverFlowTex   = nullptr;
+    const Tempest::StorageImage*      riverSimTex    = nullptr;
 
     const Tempest::StorageBuffer*     lights        = nullptr;
     // the meadows' borders with a verge (GrassField, shader/grass/grass_border.glsl); without a field the buffer
@@ -289,6 +297,8 @@ class SceneGlobals final {
       Tempest::Vec4                   envField              = {}; // xy: clipmap origin XZ (cm), z: 1/extent, w: active 0|1
       Tempest::Vec4                   worldWind             = {}; // xy: wind dir, z: basePhase, w: active 0|1 (WorldWind::frameParams)
       Tempest::Vec4                   worldWindPrev         = {}; // previous frame for TAA motion vectors
+      Tempest::Vec4                   riverFlow             = {}; // xy: LOD1 origin XZ (cm), z: 1/9600, w: active 0|1
+      Tempest::Vec4                   riverSim              = {}; // xy: LOD0 origin XZ (cm), z: 1/3200, w: active 0|1
       };
 
     Tempest::UniformBuffer<UboGlobal> uboGlobalPf[Resources::MaxFramesInFlight][V_Count];

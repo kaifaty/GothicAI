@@ -277,6 +277,17 @@ void DrawCommands::setBindings(Tempest::Encoder<CommandBuffer>& cmd, const DrawC
       cmd.setBinding(L_EnvField, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
     }
 
+  if(v==SceneGlobals::V_Main && cx.alpha==Material::Water) {
+    if(scene.riverFlowTex!=nullptr && !scene.riverFlowTex->isEmpty())
+      cmd.setBinding(L_RiverFlow, *scene.riverFlowTex, Sampler::bilinear(ClampMode::ClampToEdge));
+    else
+      cmd.setBinding(L_RiverFlow, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
+    if(scene.riverSimTex!=nullptr && !scene.riverSimTex->isEmpty())
+      cmd.setBinding(L_RiverSim, *scene.riverSimTex, Sampler::bilinear(ClampMode::ClampToEdge));
+    else
+      cmd.setBinding(L_RiverSim, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
+    }
+
   if(v==SceneGlobals::V_Main && Material::isFogRequired(cx.alpha)) {
     cmd.setBinding(L_FogLut,   *scene.fogLut,   Sampler::bilinear(ClampMode::ClampToEdge));
     cmd.setBinding(L_FogLutMs, *scene.fogLutMs, Sampler::bilinear(ClampMode::ClampToEdge));
