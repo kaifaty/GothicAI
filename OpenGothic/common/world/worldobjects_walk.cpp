@@ -598,7 +598,9 @@ void WorldObjects::pinAnimationLodTargets() {
   animLodPinned.clear();
   if(npcCellsDirty)
     refreshNpcCells();
-  if(npcCombat.empty() && activeMeleeWindows.empty())
+  Npc* pl = owner.player();
+  const bool playerArmed = pl!=nullptr && !pl->isDead() && pl->weaponState()!=WeaponState::NoWeapon;
+  if(npcCombat.empty() && activeMeleeWindows.empty() && !playerArmed)
     return;
   refreshSocietyDispatch();
   npcSpatialOrder.assign(npcCombat.begin(),npcCombat.end());
@@ -624,11 +626,17 @@ void WorldObjects::pinAnimationLodTargets() {
       continue;
     if(auto* t = npc->target()) {
       t->wakeSociety();
+      markPinned(*npc);
       markPinned(*t);
       fighters.push_back(npc->position());
       } else if(npc->hasMeleeWindow()) {
+      markPinned(*npc);
       fighters.push_back(npc->position());
       }
+    }
+  if(playerArmed) {
+    markPinned(*pl);
+    fighters.push_back(pl->position());
     }
   if(fighters.empty())
     return;

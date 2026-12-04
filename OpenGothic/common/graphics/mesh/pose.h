@@ -85,6 +85,7 @@ class Pose final {
     void               processLayers(AnimationSolver &solver, uint64_t tickCount);
     bool               processEvents(uint64_t& barrier, uint64_t now, Animation::EvCount &ev, const LogicEventObserver* logic=nullptr) const;
     bool               hasAnimEvents() const { return hasEvents!=0; }
+    bool               hasNonGroundAnimEvents() const { return hasNonGroundEvents!=0; }
     bool               hasAnimTransitions() const { return hasTransitions!=0; }
     bool               hasAnimSfx() const { return hasSfx!=0; }
     bool               hasAnimPfx() const { return hasPfx!=0; }
@@ -325,6 +326,7 @@ class Pose final {
                             LogicalInput::Cause cause=LogicalInput::Cause::Explicit, uint64_t until=0);
 
     static bool hasLayerEvents(const Layer& l);
+    static bool hasLayerNonGroundEvents(const Layer& l);
 
     template<class T,class F>
     void removeIf(T& t,F f);
@@ -351,6 +353,7 @@ class Pose final {
       StateParade      = 1u<<3,
       };
     uint8_t                         hasEvents = 0;
+    uint8_t                         hasNonGroundEvents = 0;
     uint8_t                         isFlyCombined = 0;
     uint8_t                         hasTransitions = 0;
     uint8_t                         hasPfx = 0;

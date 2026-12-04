@@ -133,7 +133,8 @@ void VPoolCache::setupLimits() {
 void VPoolCache::notifyDestroy(const AbstractGraphicsApi::NoCopy* res) {
   std::lock_guard<std::mutex> guard(sync);
 
-  auto eraseFrom = [&](std::vector<DSet>& entries, std::vector<DSetKey>& keys) {
+  auto eraseFrom = [&](std::vector<DSet>& entries, std::vector<DSetKey>& keys, std::vector<uint32_t>& hashTable) {
+    bool erased = false;
     for(size_t i=0; i<entries.size();) {
       auto& d = entries[i];
       if(!d.bindings.contains(res)) {
@@ -145,10 +146,13 @@ void VPoolCache::notifyDestroy(const AbstractGraphicsApi::NoCopy* res) {
       keys[i] = keys.back();
       entries.pop_back();
       keys.pop_back();
+      erased = true;
       }
+    if(erased)
+      rebuildHash(hashTable, keys);
     };
-  eraseFrom(descriptors,      descriptorKeys);
-  eraseFrom(splitDescriptors, splitDescriptorKeys);
+  eraseFrom(descriptors,      descriptorKeys,      descriptorHash);
+  eraseFrom(splitDescriptors, splitDescriptorKeys, splitDescriptorHash);
   }
 
 void VPoolCache::notifyUpdate(const VDescriptorArray& arr, uint32_t element) {
@@ -413,19 +417,25 @@ VPoolCache::Inst VPoolCache::allocBindless(const PushBlock& pb, const LayoutDesc
   const uint64_t h      = hashBindings(ret.dLay, binding, active);
 
   std::lock_guard<std::mutex> guard(sync);
-  for(size_t i=0; i<descriptorKeys.size(); ++i) {
-    const auto& k = descriptorKeys[i];
-    if(k.hash!=h || k.dLay!=ret.dLay)
-      continue;
-    if(!sameActiveBindings(descriptors[i].bindings, binding, active))
-      continue;
-    ret.set = k.set;
-    return ret;
+  if(!descriptorHash.empty()) {
+    const size_t mask = descriptorHash.size() - 1;
+    size_t slot = size_t(h) & mask;
+    for(;;) {
+      const uint32_t idx = descriptorHash[slot];
+      if(idx == uint32_t(-1))
+        break;
+      const auto& k = descriptorKeys[idx];
+      if(k.hash==h && k.dLay==ret.dLay && sameActiveBindings(descriptors[idx].bindings, binding, active)) {
+        ret.set = k.set;
+        return ret;
+        }
+      slot = (slot + 1) & mask;
+      }
     }
 
   const auto lx  = bindlessLayout(layout, binding);
   const auto key = activeBindingsCopy(binding, active);
-  ret.set = cacheSet(descriptors, descriptorKeys, ret.dLay, h, lx, key);
+  ret.set = cacheSet(descriptors, descriptorKeys, descriptorHash, ret.dLay, h, lx, key);
   return ret;
   }
 
@@ -451,17 +461,23 @@ VPoolCache::SplitInst VPoolCache::allocSplit(const PushBlock& pb, const LayoutDe
   std::lock_guard<std::mutex> guard(sync);
   const auto getSet = [&](const LayoutDesc& part, VkDescriptorSetLayout setLayout) {
     const uint64_t h = hashBindings(setLayout, binding, part.active);
-    for(size_t i=0; i<splitDescriptorKeys.size(); ++i) {
-      const auto& k = splitDescriptorKeys[i];
-      if(k.hash!=h || k.dLay!=setLayout)
-        continue;
-      if(sameActiveBindings(splitDescriptors[i].bindings, binding, part.active))
-        return k.set;
+    if(!splitDescriptorHash.empty()) {
+      const size_t mask = splitDescriptorHash.size() - 1;
+      size_t slot = size_t(h) & mask;
+      for(;;) {
+        const uint32_t idx = splitDescriptorHash[slot];
+        if(idx == uint32_t(-1))
+          break;
+        const auto& k = splitDescriptorKeys[idx];
+        if(k.hash==h && k.dLay==setLayout && sameActiveBindings(splitDescriptors[idx].bindings, binding, part.active))
+          return k.set;
+        slot = (slot + 1) & mask;
+        }
       }
 
     // Hold only the bindings used by this set so unrelated resources cannot evict it.
     const auto key = activeBindingsCopy(binding, part.active);
-    return cacheSet(splitDescriptors, splitDescriptorKeys, setLayout, h, part, key);
+    return cacheSet(splitDescriptors, splitDescriptorKeys, splitDescriptorHash, setLayout, h, part, key);
     };
 
   ret.sets[0] = getSet(scalars, scalarLayout);
@@ -469,7 +485,38 @@ VPoolCache::SplitInst VPoolCache::allocSplit(const PushBlock& pb, const LayoutDe
   return ret;
   }
 
+void VPoolCache::insertHash(std::vector<uint32_t>& table, const std::vector<DSetKey>& keys, uint32_t idx) {
+  if(table.empty() || keys.size() * 2 > table.size()) {
+    rebuildHash(table, keys);
+    return;
+    }
+  const size_t mask = table.size() - 1;
+  size_t slot = size_t(keys[idx].hash) & mask;
+  while(table[slot] != uint32_t(-1))
+    slot = (slot + 1) & mask;
+  table[slot] = idx;
+  }
+
+void VPoolCache::rebuildHash(std::vector<uint32_t>& table, const std::vector<DSetKey>& keys) {
+  if(keys.empty()) {
+    table.clear();
+    return;
+    }
+  size_t cap = 64;
+  while(cap < keys.size() * 2)
+    cap *= 2;
+  table.assign(cap, uint32_t(-1));
+  const size_t mask = cap - 1;
+  for(uint32_t i = 0; i < uint32_t(keys.size()); ++i) {
+    size_t slot = size_t(keys[i].hash) & mask;
+    while(table[slot] != uint32_t(-1))
+      slot = (slot + 1) & mask;
+    table[slot] = i;
+    }
+  }
+
 VkDescriptorSet VPoolCache::cacheSet(std::vector<DSet>& entries, std::vector<DSetKey>& keys,
+                                    std::vector<uint32_t>& hashTable,
                                     VkDescriptorSetLayout setLayout, uint64_t hash,
                                     const LayoutDesc& layout, const Bindings& binding) {
   auto& desc = entries.emplace_back();
@@ -481,6 +528,7 @@ VkDescriptorSet VPoolCache::cacheSet(std::vector<DSet>& entries, std::vector<DSe
     desc.set      = allocDescSet(desc.pool, setLayout);
     initDescriptorSet(desc.set, binding, layout);
     keys.push_back(DSetKey{hash, setLayout, desc.set});
+    insertHash(hashTable, keys, uint32_t(keys.size() - 1));
     }
   catch(...) {
     if(desc.pool!=VK_NULL_HANDLE)

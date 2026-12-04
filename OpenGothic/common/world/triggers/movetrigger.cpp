@@ -125,6 +125,8 @@ void MoveTrigger::setView(MeshObjects::Mesh &&m) {
   }
 
 void MoveTrigger::emitSound(std::string_view snd,bool freeSlot) const {
+  if(snd.empty())
+    return;
   auto p   = position();
   auto sfx = ::Sound(world,::Sound::T_Regular,snd,p,0,freeSlot);
   sfx.play();

@@ -1047,7 +1047,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
 
   // Reflections and fog go under the other translucent surfaces: those don't write depth, and the fog pass
   // reads the depth of what lies behind them. They take the fog of their own depth.
-  cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}});
+  // drawReflections opens its own transient passes and finishes on sceneLinear for drawFog.
   drawReflections(cmd, wview);
   frameGraph.recordPass("WaterRefl", ResSceneOpaque | ResWater | ResGBuffer | ResDepth | ResSky, ResWaterRefl | ResSceneLinear);
   if(!prepInWater) {

@@ -96,6 +96,7 @@ bool Inventory::isEmpty() const {
 void Inventory::implLoad(Npc* owner, World& world, Serialize &s) {
   uint32_t sz=0;
   items.clear();
+  ++changeVersion;
   s.read(sz);
   for(size_t i=0;i<sz;++i)
     items.emplace_back(std::make_unique<Item>(world,s,Item::T_Inventory));
@@ -272,6 +273,7 @@ Item* Inventory::addItem(std::unique_ptr<Item> &&p) {
   if(p==nullptr)
     return nullptr;
   sorted=false;
+  ++changeVersion;
 
   const auto cls = p->clsId();
   p->clearView();
@@ -299,6 +301,7 @@ Item* Inventory::addItem(size_t itemSymbol, size_t count, World &owner) {
   if(count<=0)
     return nullptr;
   sorted=false;
+  ++changeVersion;
 
   const modkit::ItemArchetype* arch = nullptr;
   if(itemSymbol <= std::numeric_limits<uint32_t>::max())
@@ -367,6 +370,7 @@ void Inventory::delItemByUid(modkit::ItemUid uid, size_t count, Npc& owner) {
 void Inventory::delItem(Item *it, size_t count, Npc& owner) {
   if(it==nullptr)
     return;
+  ++changeVersion;
 
   if(it->count()>count)
     it->setCount(it->count()-count); else
@@ -406,6 +410,8 @@ void Inventory::transfer(Inventory &to, Inventory &from, Npc* fromNpc, size_t it
 
     from.sorted = false;
     to.sorted   = false;
+    ++from.changeVersion;
+    ++to.changeVersion;
 
     const size_t take = std::min(remaining,it.count());
     if(it.count()==take) {
@@ -442,6 +448,8 @@ size_t Inventory::transferByUid(Inventory& to, Inventory& from, Npc* fromNpc,
 
     from.sorted = false;
     to.sorted   = false;
+    ++from.changeVersion;
+    ++to.changeVersion;
 
     const size_t moved = std::min(count,it.count());
     if(moved==0)
@@ -725,6 +733,7 @@ void Inventory::clear(GameRules&, Npc&, bool includeMissionItm) {
       used.emplace_back(std::move(i));
       }
   items = std::move(used); // Gothic don't clear items, which are in use
+  ++changeVersion;
   }
 
 void Inventory::clear(GameRules& vm, Interactive& owner, bool includeMissionItm) {
@@ -734,6 +743,7 @@ void Inventory::clear(GameRules& vm, Interactive& owner, bool includeMissionItm)
       used.emplace_back(std::move(i));
       }
   items = std::move(used); // Gothic don't clear items, which are in use
+  ++changeVersion;
   }
 
 bool Inventory::hasSpell(int32_t splId) const {
@@ -1140,6 +1150,7 @@ void Inventory::equipArmor(int32_t cls, Npc &owner) {
   auto it = findByClass(size_t(cls));
   if(it==nullptr)
     return;
+  ++changeVersion;
   if(uint32_t(it->mainFlag()) & ITM_CAT_ARMOR){
     if(!it->isEquipped())
       use(size_t(cls),owner,Item::NSLOT,true);

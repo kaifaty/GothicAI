@@ -114,8 +114,8 @@ Npc::BodyTraceDiagState& Npc::ensureBodyTraceDiag() {
   }
 
 void Npc::traceVisibilityDiagnostic(std::string_view sourcePhase, bool force) noexcept {
-  if(!BodyController::visibilityDiagnosticsEnabled() || !Bench::bodyTracing() ||
-     !BodyObservations::watched(*this) || currentTarget==nullptr)
+  if(currentTarget==nullptr || !BodyController::visibilityDiagnosticsEnabled() || !Bench::bodyTracing() ||
+     !BodyObservations::watched(*this))
     return;
   try {
     constexpr uint64_t PeriodMs=50, MaxRecords=8192;

@@ -68,7 +68,7 @@ using namespace Tempest;
 struct Npc::BodyMovementTrace final {
   BodyMovementTrace(Npc& npc, uint64_t dt)
     :npc(npc),dt(dt),serial(npc.mvAlgo.traceTickSerial()),previous(npc.bodyTraceMovementActive) {
-    active = Bench::bodyTracing() && npc.currentTarget!=nullptr;
+    active = npc.currentTarget!=nullptr && Bench::bodyTracing();
     if(active)
       start = npc.position();
     npc.bodyTraceMovementActive = previous || active;
@@ -1062,7 +1062,9 @@ void Npc::tickAnimationTags() {
     syncMeleeShadowSwing();
   if(itemUse.item!=0 && !hasItemUseAnimation())
     interruptItemUse("animation interrupted");
-  const bool poseHasEvents = visual.pose().hasAnimEvents();
+  const bool poseHasEvents = (isPlayer() || NpcLogicAudit::enabled())
+      ? visual.pose().hasAnimEvents()
+      : visual.pose().hasNonGroundAnimEvents();
   if(!poseHasEvents) {
     lastEventTime = owner.tickCount();
     if(visual.pose().hasAnimTransitions())

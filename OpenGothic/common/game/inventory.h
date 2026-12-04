@@ -27,6 +27,7 @@ class Inventory final {
     ~Inventory();
 
     bool         isEmpty() const;
+    uint32_t     version() const { return changeVersion; }
 
     void         load(Serialize& s, Npc& owner);
     void         load(Serialize& s, Interactive& owner, World &w);
@@ -201,4 +202,5 @@ class Inventory final {
     MdlSlot                            ammotSlot, stateSlot;
     int32_t                            curItem=0;
     int32_t                            stateItem=0;
+    uint32_t                           changeVersion=1;
   };

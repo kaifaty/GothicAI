@@ -601,8 +601,7 @@ bool Npc::wantsMeleeShadowBody() const {
     return true;
   if(!Settings::physicsFlags().meleeBladeShadow && !Settings::physicsFlags().meleePhysicsHits)
     return false;
-  if(aiPolicy==NpcProcessPolicy::AiFar2 && currentTarget==nullptr && !animLodTargeted &&
-     (weaponState()==WeaponState::NoWeapon || (isMonster() && !isAttackAnim())) &&
+  if(!animLodTargeted && currentTarget==nullptr && !meleeDownStrike && !isAttackAnim() &&
      !Bench::bodyTracing() && !NpcMeleeShadow::checking())
     return false;
   return true;
@@ -644,9 +643,8 @@ void Npc::poseMeleeShadowBody() {
   for(const auto& capsule:cached.zones)
     capsules.push_back({capsule.a,capsule.b,capsule.r,capsule.bone,uint8_t(capsule.zone)});
   DynamicWorld::boundShadowBody(cached.body);
-  // Unique across NPCs and frames: a slot holding this serial holds these capsules.
-  static std::atomic<uint64_t> serials{0};
-  cached.body.serial = serials.fetch_add(1,std::memory_order_relaxed)+1;
+  // Unique per owner across poses: CollisionWorld compares serial strictly per owner slot.
+  cached.body.serial = cached.body.serial==0 ? 1 : cached.body.serial+1;
   cached.pose  = &pose;
   cached.bones = pose.revision();
   cached.shape = shape;

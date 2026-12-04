@@ -233,12 +233,26 @@ void Npc::updateQuiver() {
   const Item*   bow = invent.currentRangedWeapon();
   if(bow==nullptr && !visual.quiver().state().on)
     return;
+  const bool qEnabled = Quiver::enabled();
+  const uint32_t invVer = invent.version();
+  const int taken = visual.quiver().taken();
+  const void* bodyPtr = visual.bodyProto();
+  const void* skelPtr = visual.visualSkeleton();
+  if(quiverCacheInvVer==invVer && quiverCacheBow==bow && quiverCacheTaken==taken &&
+     quiverCacheOn==qEnabled && quiverCacheBody==bodyPtr && quiverCacheSkel==skelPtr)
+    return;
+  quiverCacheInvVer = invVer;
+  quiverCacheBow    = bow;
+  quiverCacheTaken  = taken;
+  quiverCacheBody   = bodyPtr;
+  quiverCacheSkel   = skelPtr;
+  quiverCacheOn     = qEnabled;
   Quiver::State st;
-  st.on = Quiver::enabled() && bow!=nullptr && (bow->mainFlag() & ITM_CAT_FF) && !bow->isCrossbow() &&
+  st.on = qEnabled && bow!=nullptr && (bow->mainFlag() & ITM_CAT_FF) && !bow->isCrossbow() &&
           visual.bodyProto()!=nullptr && visual.visualSkeleton()!=nullptr;
   if(st.on) {
     st.ammo     = size_t(bow->handle().munition);
-    const auto n= Quiver::visibleArrows(invent.itemCount(st.ammo)) - visual.quiver().taken();
+    const auto n= Quiver::visibleArrows(invent.itemCount(st.ammo)) - taken;
     st.visible  = std::max(n,0);
     st.body     = visual.bodyProto();
     st.skeleton = visual.visualSkeleton();

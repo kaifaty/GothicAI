@@ -1095,7 +1095,21 @@ bool MdlVisual::needsPoseUpdate() const {
   }
 
 bool MdlVisual::isStaticIdle() const {
-  return bodyRig==nullptr && !solver.hasAnyOverlay() && canPauseAnimation() && skInst->isSettledStatic();
+  if(bodyRig!=nullptr || solver.hasAnyOverlay() || !skInst->isSettledStatic())
+    return false;
+  if((pfx && pfx->handle()!=nullptr) || (hnpcVisual && hnpcVisual->handle()!=nullptr) ||
+     isUsingTorch() || !stuckArrows.empty())
+    return false;
+  for(const auto& e:effects)
+    if(!e.untilStop || !e.view.isStatic())
+      return false;
+  for(const auto* part:{&sword,&shield,&bow,&ammunition,&stateItm})
+    if(part->view && part->view->hasEffect())
+      return false;
+  for(const auto& part:item)
+    if(part.view.hasEffect())
+      return false;
+  return true;
   }
 
 bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint64_t dt, bool force, bool pausePose) {

@@ -49,7 +49,9 @@ uint32_t DrawClusters::alloc(const PackedMesh::Cluster* cx, size_t firstMeshlet,
     dirtyHistory.end   = std::max(dirtyHistory.end,   ret+i+1);
     }
 
-  clustersDurty.resize((clusters.size() + 32 - 1)/32);
+  const size_t dirtyWords = (clusters.size() + 32 - 1)/32;
+  clustersDurty.resize(dirtyWords);
+  clustersDurtyL1.resize((dirtyWords + 63)/64);
   markClusters(ret, meshletCount);
   return uint32_t(ret);
   }
@@ -72,7 +74,9 @@ uint32_t DrawClusters::alloc(const Bucket& bucket, size_t firstMeshlet, size_t m
   dirtyHistory.begin = std::min(dirtyHistory.begin, ret);
   dirtyHistory.end   = std::max(dirtyHistory.end,   ret+1);
 
-  clustersDurty.resize((clusters.size() + 32 - 1)/32);
+  const size_t dirtyWords = (clusters.size() + 32 - 1)/32;
+  clustersDurty.resize(dirtyWords);
+  clustersDurtyL1.resize((dirtyWords + 63)/64);
   markClusters(ret, 1);
   return uint32_t(ret);
   }
@@ -84,8 +88,8 @@ void DrawClusters::free(uint32_t id, uint32_t numCluster) {
     auto& c = clusters[id + i];
     c = Cluster();
     c.r = -1;
-    markClusters(id + i);
     }
+  markClusters(id, numCluster);
 
   Range r = {id, id+numCluster};
   auto at = std::lower_bound(freeList.begin(),freeList.end(),r,[](const Range& l, const Range& r){
@@ -125,6 +129,7 @@ bool DrawClusters::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   clustersGpu  = device.ssbo(Tempest::Uninitialized, csize);
   clustersGpu.updateAsync(clusters.data(),0,clusters.size()*sizeof(clusters[0]));
   std::fill(clustersDurty.begin(), clustersDurty.end(), 0x0);
+  std::fill(clustersDurtyL1.begin(), clustersDurtyL1.end(), 0x0);
   dirtyMinWord.store(UINT32_MAX, std::memory_order_relaxed);
   dirtyMaxWord.store(0, std::memory_order_relaxed);
   return true;
@@ -339,22 +344,36 @@ void DrawClusters::patchClusters(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   const uint32_t minW = dirtyMinWord.exchange(UINT32_MAX, std::memory_order_relaxed);
   const uint32_t maxW = dirtyMaxWord.exchange(0, std::memory_order_relaxed);
   if(minW <= maxW && minW < clustersDurty.size()) {
-    const size_t endW = std::min(clustersDurty.size(), size_t(maxW) + 1);
-    for(size_t i = minW; i < endW; ++i) {
-      uint32_t mask = clustersDurty[i];
-      if(mask==0x0)
+    const size_t endW   = std::min(clustersDurty.size(), size_t(maxW) + 1);
+    const size_t firstB = size_t(minW) / 64;
+    const size_t endB   = std::min(clustersDurtyL1.size(), (endW + 63) / 64);
+    for(size_t b = firstB; b < endB; ++b) {
+      uint64_t l1 = clustersDurtyL1[b];
+      if(l1 == 0)
         continue;
-      clustersDurty[i] = 0x0;
-
-      const size_t base = i*32;
-      while(mask != 0) {
-        const uint32_t r = uint32_t(std::countr_zero(mask));
-        mask &= mask - 1;
-        const size_t idx = base + r;
-        if(idx >= clusters.size())
+      clustersDurtyL1[b] = 0;
+      const size_t wordBase = b * 64;
+      while(l1 != 0) {
+        const size_t wOff = size_t(std::countr_zero(l1));
+        l1 &= l1 - 1;
+        const size_t i = wordBase + wOff;
+        if(i >= endW)
           break;
-        patch.push_back(clusters[idx]);
-        header.push_back(uint32_t(idx));
+        uint32_t mask = clustersDurty[i];
+        if(mask==0x0)
+          continue;
+        clustersDurty[i] = 0x0;
+
+        const size_t base = i*32;
+        while(mask != 0) {
+          const uint32_t r = uint32_t(std::countr_zero(mask));
+          mask &= mask - 1;
+          const size_t idx = base + r;
+          if(idx >= clusters.size())
+            break;
+          patch.push_back(clusters[idx]);
+          header.push_back(uint32_t(idx));
+          }
         }
       }
     }
@@ -390,13 +409,24 @@ void DrawClusters::patchClusters(Encoder<CommandBuffer>& cmd, uint8_t fId) {
 void DrawClusters::markClusters(size_t id, size_t count) {
   if(count == 0)
     return;
+  static_assert(sizeof(std::atomic<uint32_t>)==sizeof(uint32_t));
+  static_assert(sizeof(std::atomic<uint64_t>)==sizeof(uint64_t));
+  const size_t   endId  = id + count;
   const uint32_t firstW = uint32_t(id / 32);
-  const uint32_t lastW  = uint32_t((id + count - 1) / 32);
-  for(size_t i=0; i<count; ++i) {
-    static_assert(sizeof(std::atomic<uint32_t>)==sizeof(uint32_t));
-    auto& bits = clustersDurty[id/32];
-    reinterpret_cast<std::atomic<uint32_t>&>(bits).fetch_or(1u << (id%32), std::memory_order_relaxed);
-    id++;
+  const uint32_t lastW  = uint32_t((endId - 1) / 32);
+  for(uint32_t w = firstW; w <= lastW; ++w) {
+    const uint32_t lo   = (w == firstW) ? uint32_t(id & 31u) : 0u;
+    const uint32_t hi   = (w == lastW && (endId & 31u) != 0u) ? uint32_t(endId & 31u) : 32u;
+    const uint32_t bits = (hi == 32u ? ~0u : ((1u << hi) - 1u)) & (~0u << lo);
+    reinterpret_cast<std::atomic<uint32_t>&>(clustersDurty[w]).fetch_or(bits, std::memory_order_relaxed);
+    }
+  const uint32_t firstB = firstW / 64;
+  const uint32_t lastB  = lastW / 64;
+  for(uint32_t b = firstB; b <= lastB; ++b) {
+    const uint32_t lo = (b == firstB) ? (firstW & 63u) : 0u;
+    const uint32_t hi = (b == lastB && ((lastW + 1u) & 63u) != 0u) ? ((lastW + 1u) & 63u) : 64u;
+    const uint64_t bits = (hi == 64u ? ~uint64_t(0) : ((uint64_t(1) << hi) - 1u)) & (~uint64_t(0) << lo);
+    reinterpret_cast<std::atomic<uint64_t>&>(clustersDurtyL1[b]).fetch_or(bits, std::memory_order_relaxed);
     }
   uint32_t curMin = dirtyMinWord.load(std::memory_order_relaxed);
   while(firstW < curMin && !dirtyMinWord.compare_exchange_weak(curMin, firstW, std::memory_order_relaxed)) {}
