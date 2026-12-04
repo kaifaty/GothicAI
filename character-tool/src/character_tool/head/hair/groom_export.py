@@ -35,12 +35,12 @@ HAIR, BEARD = opt('--hair'), opt('--beard'); KEEP = int(opt('--strands', 40000))
 MATERIAL = opt('--material', 'OWN_HERO_HEAD_STRANDS.TGA'); RAMP = opt('--ramp')
 CAP_PATH = opt('--cap', ''); HEAD_GLB = opt('--head', ''); GUIDES = int(opt('--guides', 0))
 TIP_STIFF = float(opt('--tip-stiffness', 0.08)); PALETTE = opt('--palette', 'legacy')
-MAX_WIDE = float(opt('--max-wide', 3.0)); FORMAT_V2 = '--v2' in a
+MAX_WIDE = float(opt('--max-wide', 3.0)); LONG_PTS = int(opt('--long-pts', 16)); FORMAT_V2 = '--v2' in a
 if FORMAT_V2: a.remove('--v2')
 FRAME, UV, GR, OUT = a[:4]; rng = np.random.default_rng(SEED)
 FR = json.load(open(FRAME)); M = np.array(FR['matrix']); A, b = M[:, :3], M[:, 3]; SCALE = abs(np.linalg.det(A))**(1/3)   # cm in a metre of the head
 CUT = np.array(FR.get('cut', [0, 0, 1, -1e9]))                               # the head ends at this plane: no skin under it, so no hair
-VOX, EXT = 0.0025, (0.30 if PALETTE == 'ash-brown' else 0.4)  # the grid; extinction (natural 54k volume keeps fuller vis gradient)
+VOX, EXT = 0.0025, (0.28 if PALETTE in ('ash-brown', 'variant-a') else 0.4)  # the grid; extinction (natural volume keeps fuller vis gradient)
 
 
 def resample(p, k):
@@ -62,7 +62,7 @@ def resample_attr(p, attr, k):
 
 
 # ---- the strands of the game: groups of (points, strands)
-groups = []; group_stiff = []; dense = [] # dense: every hair as it is, for the density
+groups = []; group_stiff = []; group_kinds = []; dense = [] # dense: every hair as it is, for the density
 rooted = lambda p: (p[:, 0] @ CUT[:3]-CUT[3])/np.linalg.norm(CUT[:3]) > 0.002   # the root stands on skin the head keeps
 G = np.load(HAIR); pts, rad, tint, kind = G['pts'].astype(np.float64), G['rad'], G['tint'], G['kind']
 stiff_src = G['stiff'].astype(np.float32) if 'stiff' in G else None
@@ -70,18 +70,45 @@ ok = rooted(pts); pts, rad, tint, kind = pts[ok], rad[ok], tint[ok], kind[ok]; c
 if stiff_src is not None:
     stiff_src = stiff_src[ok]
 dense.append((pts, rad))
-long_ = np.nonzero(kind < 2)[0]; rng.shuffle(long_); keep = long_[:KEEP]; wide = min(len(long_)/max(len(keep), 1), MAX_WIDE)
-short = np.nonzero(kind == 2)[0]; rng.shuffle(short); short = short[:max(int(len(short)*len(keep)/len(long_)), 1)]
-groups.append((resample(pts[keep], 16), rad[keep]*wide, tint[keep]))
-group_stiff.append(resample_attr(pts[keep], stiff_src[keep], 16) if stiff_src is not None else None)
-groups.append((resample(pts[short], 6), rad[short]*wide, tint[short]))
+k0_idx = np.nonzero(kind == 0)[0]
+k1_idx = np.nonzero(kind == 1)[0]
+has_explicit_dyn = (len(k0_idx) > 0) and (len(k1_idx) > 0)
+if has_explicit_dyn:
+    # Modular 3-system groom: kind=0 is STATIC Scalp+Nape (attach=0), kind=1 is DYNAMIC Ponytail (attach=2)!
+    rng.shuffle(k0_idx); rng.shuffle(k1_idx)
+    long_ = np.concatenate([k0_idx, k1_idx])
+    tot_long = len(long_)
+    keep_k0 = k0_idx[:max(int(round(KEEP * len(k0_idx) / max(tot_long, 1))), 1)]
+    keep_k1 = k1_idx[:max(KEEP - len(keep_k0), 1)]
+    keep = np.concatenate([keep_k0, keep_k1])
+    wide = min(tot_long / max(len(keep), 1), MAX_WIDE)
+    groups.append((resample(pts[keep_k0], LONG_PTS), rad[keep_k0] * wide, tint[keep_k0]))
+    group_stiff.append(None)
+    group_kinds.append(0)
+    groups.append((resample(pts[keep_k1], LONG_PTS), rad[keep_k1] * wide, tint[keep_k1]))
+    group_stiff.append(resample_attr(pts[keep_k1], stiff_src[keep_k1], LONG_PTS) if stiff_src is not None else None)
+    group_kinds.append(1)
+else:
+    long_ = np.nonzero(kind < 2)[0]; rng.shuffle(long_); keep = long_[:KEEP]; wide = min(len(long_)/max(len(keep), 1), MAX_WIDE)
+    groups.append((resample(pts[keep], LONG_PTS), rad[keep]*wide, tint[keep]))
+    group_stiff.append(resample_attr(pts[keep], stiff_src[keep], LONG_PTS) if stiff_src is not None else None)
+    group_kinds.append(0)
+short = np.nonzero(kind == 2)[0]; rng.shuffle(short); short = short[:max(int(len(short)*len(keep)/max(len(long_), 1)), 1)]
+under = np.nonzero(kind == 3)[0]; rng.shuffle(under)
+groups.append((resample(pts[short], 8 if LONG_PTS > 16 else 6), rad[short]*wide, tint[short]))
 group_stiff.append(None)
+group_kinds.append(2)
+if len(under) > 0:
+    groups.append((resample(pts[under], 18), rad[under], tint[under]))
+    group_stiff.append(None)
+    group_kinds.append(0)  # rigid HairCrown dense scalp under-layer (0 physics cost)
 if BEARD:
     Bd = np.load(BEARD); bp, br, bt, bk = Bd['pts'].astype(np.float64), Bd['rad'], Bd['tint'], Bd['kind']
     ok = rooted(bp); bp, br, bt, bk = bp[ok], br[ok], bt[ok], bk[ok]; cut_off += int((~ok).sum())
     dense.append((bp, br))
-    for sel, k in ((bk != 5, 8), (bk == 5, 3)):
-        i = np.nonzero(sel)[0]; rng.shuffle(i); groups.append((resample(bp[i], k), br[i], bt[i])); group_stiff.append(None)
+    for sel, k, gk in ((bk != 5, 8, 3), (bk == 5, 3, 4)):
+        i = np.nonzero(sel)[0]; rng.shuffle(i); groups.append((resample(bp[i], k), br[i], bt[i]))
+        group_stiff.append(None); group_kinds.append(gk)
 
 # ---- the density of hair and the head in a grid (metres, the human's frame)
 allp = np.concatenate([p.reshape(-1, 3) for p, _ in dense]); lo = allp.min(0)-0.03; hi = allp.max(0)+0.03
@@ -194,7 +221,7 @@ def _load_head_glb_logical(path):
         world_m[ni] = (get_world(parents[ni]) @ loc) if ni in parents else loc
         return world_m[ni]
 
-    excluded = ('eye', 'cornea', 'pupil', 'iris', 'teeth', 'tooth', 'tongue', 'lash', 'gum', 'sclera')
+    excluded = ('eye', 'cornea', 'pupil', 'iris', 'teeth', 'tooth', 'tongue', 'lash', 'gum', 'sclera', 'tie', 'hair')
     scene = gltf['scenes'][gltf.get('scene', 0)]
     pending = list(scene.get('nodes', []))
     verts_list = []; tris_list = []; pos_base = 0
@@ -322,7 +349,6 @@ def _build_guides_group(eng_str, num_guides, tip_stiff, group_idx, guide_descs, 
 # ---- the file (GRM1 legacy or GRM2 compact 16 B/point + 8 B/strand)
 # GRM2 group kinds match HairGroupKind in OpenGothic/common/graphics/hair/hairformat.h
 KIND_FADE = {0: (8.0, 11.0), 1: (8.0, 11.0), 2: (6.5, 9.5), 3: (3.2, 4.5), 4: (1.2, 1.6), 5: (2.5, 3.5)}
-group_kinds = [0, 2] + ([3, 4] if BEARD else [])
 
 if FORMAT_V2:
     # Compute global bbox in engine cm first so fp16 positions are centred on the head
@@ -356,7 +382,7 @@ if FORMAT_V2:
         vb = np.clip(np.round(vis * 255), 0, 255).astype(np.uint32)
         tip8 = np.tile(np.round(np.linspace(0, 255, k)).astype(np.uint32), n)
         kind = group_kinds[gi] if gi < len(group_kinds) else 0
-        if GUIDES > 0 and gi == 0 and kind == 0:
+        if GUIDES > 0 and not has_explicit_dyn and gi == 0 and kind == 0:
             kind = 1
         f0, f1 = KIND_FADE[kind]
         xy_u16 = rel_pos[:, :2].astype('<f2').view('<u2')
@@ -422,6 +448,11 @@ else:
 # here they are the colour the hair is seen in. --ramp: concept_colours.py's strip of the concept's own hair instead
 if RAMP:
     ramp = np.asarray(Image.open(RAMP).convert('RGB').resize((256, 1), Image.BILINEAR))[0].astype(np.float64)
+elif PALETTE == 'variant-a':
+    # Variant A medium natural ash-chestnut brown (bullseye between v6 cool-gray and v7 golden-blonde)
+    stops = [(0.0, (16, 11, 7)), (0.20, (34, 24, 16)), (0.50, (64, 48, 34)),
+             (0.78, (96, 75, 55)), (0.95, (124, 100, 76)), (1.0, (138, 114, 88))]
+    x = np.linspace(0, 1, 256); ramp = np.stack([np.interp(x, [s[0] for s in stops], [s[1][c] for s in stops]) for c in range(3)], 1)
 elif PALETTE == 'ash-brown':
     # Variant A photographic cool-neutral ash-brown / dirty-blonde palette calibrated for outdoor daylight
     stops = [(0.0, (18, 14, 11)), (0.18, (34, 27, 21)), (0.50, (60, 49, 39)),
