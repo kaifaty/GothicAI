@@ -28,6 +28,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, HEAD_DIR)
 
 import ict_io
+import ict_wrinkles
 from head_paths import TEXPACK, base_cache
 
 
@@ -654,6 +655,7 @@ def main():
         'about': 'The lids shade over the balls for the eye shader.',
         'part': 'face', 'upper_cm': 0.42, 'lower_cm': 0.12, 'upper_edge': 0.14, 'lower_edge': 0.65,
     }
+    face_prof['wrinkle_zones'] = ict_wrinkles.default_wrinkle_zones()
     # Calibrate Mark-solved Audio2Face speech_face weights to ICT-FaceKit's ARKit mm amplitudes:
     # ICT mouthClose (-28.3 mm) & mouthShrugLower (-5.5 mm) & mouthRollLower (-4.5 mm) are 2.5-4x stronger than Mark;
     # scaling them eliminates 35.6% -> 0.0% lower-lip overbite while preserving wide open vowels & crisp lip closure!
@@ -720,7 +722,7 @@ def main():
         orm_eye = np.zeros((64, 64, 4), dtype=np.uint8)
         orm_eye[:, :, 0] = 255; orm_eye[:, :, 1] = 12; orm_eye[:, :, 3] = 255
         _save_rgba_png_bpy(orm_eye, os.path.join(png_dir, 'eye_orm.png'))
-    for opt_map in ('teeth_orm.png', 'tongue_orm.png'):
+    for opt_map in ('teeth_orm.png', 'tongue_orm.png', 'skin_wrinkle_mask.png', 'skin_wrinkle_normal.png'):
         p_opt = os.path.join(bake_dir, opt_map)
         if os.path.exists(p_opt):
             shutil.copyfile(p_opt, os.path.join(png_dir, opt_map))
@@ -730,13 +732,24 @@ def main():
     shutil.rmtree(png_dir)
 
     # Write materials.json & characters.json (auto-wires head.groom + hair_ramp.dds if present!)
+    skin_mat = {
+        'albedo': f'{mat_folder}/skin.dds',
+        'normal': f'{mat_folder}/skin_normal.dds',
+        'orm': f'{mat_folder}/skin_orm.dds',
+        'skin': True,
+    }
+    if (
+        os.path.exists(os.path.join(dds_dir, 'skin_wrinkle_mask.dds'))
+        and os.path.exists(os.path.join(dds_dir, 'skin_wrinkle_normal.dds'))
+    ):
+        skin_mat['wrinkle'] = {
+            'mask': f'{mat_folder}/skin_wrinkle_mask.dds',
+            'normal': f'{mat_folder}/skin_wrinkle_normal.dds',
+            'strength': 1.0,
+            'cavity': 0.18,
+        }
     mat_json = {
-        f'{mat_prefix}_SKIN.TGA': {
-            'albedo': f'{mat_folder}/skin.dds',
-            'normal': f'{mat_folder}/skin_normal.dds',
-            'orm': f'{mat_folder}/skin_orm.dds',
-            'skin': True,
-        },
+        f'{mat_prefix}_SKIN.TGA': skin_mat,
         f'{mat_prefix}_EYE.TGA': {'albedo': f'{mat_folder}/eye.dds', 'orm': f'{mat_folder}/eye_orm.dds', 'eye': True},
         f'{mat_prefix}_TEETH.TGA': {
             'albedo': f'{mat_folder}/teeth.dds',
