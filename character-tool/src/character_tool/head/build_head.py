@@ -331,15 +331,25 @@ def steps(cdir, cfg, work, content, gpu=None, mesh_runner=None):
         [U, j('skin', 'beard.npz'), j('skin', 'skin.png'), j('skin', 'skin_brows.png')], 'bake, beard offsets, brows'))
 
     # 7. hair and facial hair as strands
-    out.append(Step('hair', [
-        ['mkdir', '-p', j('hair', 'cap')],
-        # hair is where the full model stands over the head's skin: no colour thresholds
-        [PY, os.path.join(HEAD, 'hair', 'hair_layer.py'), V, params, raw['full'], U, GR, j('hair', 'cap'), *place,
-         '--ears', j('reg', 'ears.npz')],
-        [PY, os.path.join(HEAD, 'hair', 'groom.py'), j('hair', 'cap', 'cap.npz'), U, GR, j('hair'), '90000', '1',
-         '--skin', j('skin', 'skin_brows.png'), '--ears', j('reg', 'ears.npz')]],
-        [V, params, raw['full'], j('full', 'place.json'), j('full', 'tone.json'), U, GR, j('skin', 'skin_brows.png'), j('reg', 'ears.npz')],
-        [j('hair', 'groom.npz')], 'the hairstyle'))
+    hair_style = cfg.get('hair_style')
+    if hair_style not in (None, 'natural-classic'):
+        raise SystemExit(f'build_head: "hair_style" may only be "natural-classic", not {hair_style!r}')
+    if hair_style == 'natural-classic':
+        out.append(Step('hair', [
+            [PY, os.path.join(HEAD, 'hair', 'groom_natural.py'), U, GR, V, j('hair'),
+             '--ears', j('reg', 'ears.npz')]],
+            [V, U, GR, j('reg', 'ears.npz')],
+            [j('hair', 'groom.npz')], 'the hairstyle (natural-classic 3D)'))
+    else:
+        out.append(Step('hair', [
+            ['mkdir', '-p', j('hair', 'cap')],
+            # hair is where the full model stands over the head's skin: no colour thresholds
+            [PY, os.path.join(HEAD, 'hair', 'hair_layer.py'), V, params, raw['full'], U, GR, j('hair', 'cap'), *place,
+             '--ears', j('reg', 'ears.npz')],
+            [PY, os.path.join(HEAD, 'hair', 'groom.py'), j('hair', 'cap', 'cap.npz'), U, GR, j('hair'), '90000', '1',
+             '--skin', j('skin', 'skin_brows.png'), '--ears', j('reg', 'ears.npz')]],
+            [V, params, raw['full'], j('full', 'place.json'), j('full', 'tone.json'), U, GR, j('skin', 'skin_brows.png'), j('reg', 'ears.npz')],
+            [j('hair', 'groom.npz')], 'the hairstyle'))
     out.append(Step('beard', [
         [PY, os.path.join(HEAD, 'hair', 'beard.py'), U, GR, V, j('skin', 'skin_brows.png'), j('skin', 'beard.npz'),
          T['points'], j('beard')]],
@@ -370,9 +380,11 @@ def steps(cdir, cfg, work, content, gpu=None, mesh_runner=None):
                     [j('round', 'reg.npz'), j('round', 'blink.npz'), j('reg', 'mpfb.npz'), j('beard', 'skin_shaved.png')]
                     + export_inputs, [os.path.join(head, 'head.frame.json')], 'the neck cut', input_root=BLENDER_RESOURCES))
     body = os.path.join(base, 'textures', 'HUM_BODY_NAKED_V8_C0.dds')
+    mat_extra = ['--under', '22,14,9'] if hair_style == 'natural-classic' else []
     out.append(Step('material', [
         [PY, os.path.join(HEAD, 'skin_material.py'), U, GR, V, j('beard', 'skin_shaved.png'), T['points'], body,
-         os.path.join(head, 'head.frame.json'), j('material'), '--groom', j('hair', 'groom.npz'), '--relief', j('relief', 'samples.npz')]],
+         os.path.join(head, 'head.frame.json'), j('material'), '--groom', j('hair', 'groom.npz'),
+         '--relief', j('relief', 'samples.npz'), *mat_extra]],
         [U, GR, V, j('beard', 'skin_shaved.png'), T['points'], body, os.path.join(head, 'head.frame.json'), j('hair', 'groom.npz'),
          j('relief', 'samples.npz')],
         [j('material', n) for n in ('skin_game.png', 'skin_normal.png', 'skin_orm.png', 'skin_height.png', 'skin_sheet.png')],
@@ -412,14 +424,18 @@ def steps(cdir, cfg, work, content, gpu=None, mesh_runner=None):
         cj = os.path.join(content, 'characters', 'characters.json'); chars = json.load(open(cj))
         chars[cfg.get('instance', 'PC_HERO')]['groom'] = f'{folder}/head.groom'
         json.dump(chars, open(cj, 'w'), indent=2)
+    strands_extra = (['--v2', '--long-pts', '28', '--guides', '128', '--head', os.path.join(head, 'head.glb'),
+                      '--palette', 'variant-a'] if hair_style == 'natural-classic' else [])
     out.append(Step('strands', [
         [PY, os.path.join(HEAD, 'hair', 'groom_export.py'), os.path.join(head, 'head.frame.json'), U, GR, head,
-         '--hair', j('colour', 'groom.npz'), '--beard', j('colour', 'beard_groom.npz'), '--ramp', j('colour', 'hair_ramp.png')],
+         '--hair', j('colour', 'groom.npz'), '--beard', j('colour', 'beard_groom.npz'), '--ramp', j('colour', 'hair_ramp.png'),
+         *strands_extra],
          install_strands],
         [os.path.join(head, 'head.glb'), os.path.join(head, 'head.frame.json'), U, GR, j('colour', 'groom.npz'),
          j('colour', 'beard_groom.npz'), j('colour', 'hair_ramp.png'), TEXPACK], [os.path.join(head, 'head.groom')], 'strands for the game'))
 
     # 9. the check: the head with its strands at the concept's cameras next to the concept and the model
+    sheet_extra = ['--denoise'] if hair_style == 'natural-classic' else []
     out.append(Step('sheet', [
         # the game's colour map of the skin; under the cut, where the game has its own body, Blender's neck has the
         # colour of that body (skin_material.py's skin_sheet.png). With the map before the game material the sheet
@@ -427,7 +443,7 @@ def steps(cdir, cfg, work, content, gpu=None, mesh_runner=None):
         blend(j('round', 'reg_sub.blend'), os.path.join(HEAD, 'hair', 'groom_render.py'), V, j('material', 'skin_sheet.png'),
               j('colour', 'groom.npz'), j('sheet'), 's', '--groom', j('colour', 'beard_groom.npz'), '--eye', eye_map,
               '--ramp', j('colour', 'hair_pigment.png'), '--views', 'front,quarter,profile', '--size', '900', '--spp', '128',
-              '--height', j('material', 'skin_height.png'), '--light', 'portrait'),
+              '--height', j('material', 'skin_height.png'), '--light', 'portrait', *sheet_extra),
         [PY, os.path.join(SK, 'likeness.py'), V, params, raw['full'], j('views', 'full_front.png'),
          j('views', 'full_profile.png'), j('sheet'), j('sheet', 'likeness.jpg'), *place]],
         [j('round', 'reg_sub.blend'), V, j('material', 'skin_sheet.png'), j('colour', 'groom.npz'), j('colour', 'beard_groom.npz'),

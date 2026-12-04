@@ -148,7 +148,8 @@ ramp = ndimage.gaussian_filter1d(ramp, 3, axis=0, mode='nearest')
 # accepted render is 1.5 times brighter than its concept
 GAIN = 1.2
 ramp = np.clip(ramp*GAIN, 0, 1)
-jit = old-np.where(kind >= 3, old[kind >= 3].mean(), old[kind < 3].mean())
+is_beard = np.arange(len(kind)) >= nh
+jit = old-np.where(is_beard, old[is_beard].mean() if is_beard.any() else 0.0, old[~is_beard].mean())
 tint = np.clip(2*np.clip(rank+0.10*jit, 0, 1)-1, -1, 1).astype(np.float32)
 np.savez(os.path.join(OUT, 'groom.npz'), **{k: G[k] for k in G.files if k != 'tint'}, tint=tint[:nh])
 np.savez(os.path.join(OUT, 'beard_groom.npz'), **{k: B[k] for k in B.files if k != 'tint'}, tint=tint[nh:])
