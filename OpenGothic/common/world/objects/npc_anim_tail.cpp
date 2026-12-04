@@ -26,10 +26,11 @@ bool Npc::meleeShadowSettled() const {
   if(cached.published==0 || cached.published!=cached.body.serial ||
      !meleeShadowPoseCurrent(scale,shape))
     return false;
-  // syncMeleeShadowSwing's first branch, with no window to finish; an armed human looks for an attack.
+  // syncMeleeShadowSwing's first branch, with no window to finish; an armed human only needs it while attacking.
   const auto mode = weaponState();
   return !isHuman() || isDown() || isLiveRagdollFall() ||
-         (mode!=WeaponState::Fist && mode!=WeaponState::W1H && mode!=WeaponState::W2H);
+         (mode!=WeaponState::Fist && mode!=WeaponState::W1H && mode!=WeaponState::W2H) ||
+         (!meleeDownStrike && !visual.pose().isAttackAnim());
   }
 
 uint8_t Npc::animationTailPlan(bool shadowSkipped, bool keepShadow) const {

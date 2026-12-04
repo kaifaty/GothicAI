@@ -113,12 +113,19 @@ void GameScript::loadNativeRoutines() {
     {"ZS_ZAPPED",             &GameScript::runMagicHurtState},
     };
   for(const auto& routine : routines) {
+    const MonsterRoutineWindow* window = nullptr;
+    for(const auto& candidate : monsterRoutineWindows)
+      if(routine.state==candidate.state) {
+        window = &candidate;
+        break;
+        }
     for(const std::string_view suffix : {"", "_LOOP", "_END"}) {
       const auto function = findFunction(std::string(routine.state).append(suffix));
       if(!function.isValid())
         continue; // Some stock states have only Init or Init and Loop.
       auto phase = routine;
       phase.enters = suffix.empty();
+      phase.monsterWindow = window;
       nativeRoutinePhases.emplace(uint32_t(function.ptr),phase);
       }
     }
@@ -321,13 +328,7 @@ std::optional<gtime> GameScript::monsterRoutineWindowEnd(const Npc& npc, ScriptF
   const auto it = nativeRoutinePhases.find(uint32_t(loop.ptr));
   if(it==nativeRoutinePhases.end())
     return {};
-  const auto state = std::string_view(it->second.state);
-  const MonsterRoutineWindow* found = nullptr;
-  for(const auto& window : monsterRoutineWindows)
-    if(state==window.state) {
-      found = &window;
-      break;
-      }
+  const MonsterRoutineWindow* found = it->second.monsterWindow;
   if(found==nullptr)
     return {};
   const auto& aivar = npc.handlePtr()->aivar;

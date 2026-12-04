@@ -1054,9 +1054,10 @@ void Npc::tickRegen(int32_t& v, const int32_t max, const int32_t chg, const uint
 
 void Npc::tickAnimationTags() {
   const auto ws = weaponState();
-  if((meleeShadow && meleeShadow->window) ||
+  if((meleeShadow && meleeShadow->window) || meleeDownStrike ||
      (!meleeShadowSuspended && isHuman() && !isDown() && !isLiveRagdollFall() &&
       (ws==WeaponState::Fist || ws==WeaponState::W1H || ws==WeaponState::W2H) &&
+      visual.pose().isAttackAnim() &&
       (Settings::physicsFlags().meleeBladeShadow || Settings::physicsFlags().meleePhysicsHits)))
     syncMeleeShadowSwing();
   if(itemUse.item!=0 && !hasItemUseAnimation())

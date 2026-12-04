@@ -457,6 +457,7 @@ class GameScript final : public GameRules {
       uint32_t minStateTime = 0;
       RoutineWake wake = RoutineWake::Timer;
       bool enters = false;
+      const MonsterRoutineWindow* monsterWindow = nullptr;
       };
     void refreshNpcAtInsert(Npc& npc);
     void loadNativeNpcDeath();

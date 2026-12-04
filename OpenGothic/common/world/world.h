@@ -255,6 +255,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     const std::vector<Npc*>& npcNearList() const { return wobj.npcNearList(); }
     void                 onPlacedItemPhysicsEnabled(Item& item) { wobj.onPlacedItemPhysicsEnabled(item); }
     void                 onPlacedItemPhysicsDisabled(Item& item) { wobj.onPlacedItemPhysicsDisabled(item); }
+    void                 onItemPhysicsDisabled(Item& item) { wobj.onItemPhysicsDisabled(item); }
     void                 invalidatePlacedItemCells() { wobj.invalidatePlacedItemCells(); }
     void                 detectNpc (const Tempest::Vec3& p, const float r, const std::function<void(Npc&)>& f);
     void                 detectItem(const Tempest::Vec3& p, const float r, const std::function<void(Item&)>& f);

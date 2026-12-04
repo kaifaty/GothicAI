@@ -557,6 +557,8 @@ class DynamicWorld final {
     void           setClothEnabled(bool enabled);
     bool           clothEnabled() const;
     uint64_t       geometryEpoch() const;
+    uint64_t       landscapeStaticEpoch() const;
+    bool           overlapsMovedLandscape(float x, float yTop, float yBot, float z) const;
     void           setReadOnlyQueries(bool enabled);
     struct ReadOnlyQueryScope final {
       DynamicWorld* world = nullptr;

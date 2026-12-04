@@ -438,6 +438,103 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
   std::vector<NoiseImpact> noises;
   uint64_t simulationStep = 0;
   uint64_t geometryEpoch = 1;
+  uint64_t landscapeStaticEpoch = 1;
+  uint64_t characterStaticEpoch = 1;
+  struct MovedBoxCm {
+    float minX = 0.f, minY = 0.f, minZ = 0.f;
+    float maxX = 0.f, maxY = 0.f, maxZ = 0.f;
+    };
+  static constexpr size_t MaxMovedBoxes = 64;
+  static constexpr uint32_t landscapeCategoryMask =
+      (1u << DynamicWorld::C_Landscape) | (1u << DynamicWorld::C_Object) | (1u << DynamicWorld::C_MovableQuery);
+  static constexpr uint32_t characterCategoryMask =
+      (1u << DynamicWorld::C_Landscape) | (1u << DynamicWorld::C_Object) |
+      (1u << DynamicWorld::C_Item) | (1u << DynamicWorld::C_MovableVob) |
+      (1u << DynamicWorld::C_Ragdoll) | (1u << DynamicWorld::C_Fragment);
+  std::vector<MovedBoxCm> movedLandscapeBoxes;
+  std::vector<CollisionBody*> movedLandscapeBodies;
+  std::vector<JPH::AABox> movedCharacterBoxes;
+  std::vector<CollisionBody*> movedCharacterBodies;
+
+  static bool isLandscapeCategory(int category) {
+    return category>=0 && category<32 && ((1u<<category) & landscapeCategoryMask)!=0;
+    }
+  static bool isCharacterCategory(int category) {
+    return category>=0 && category<32 && ((1u<<category) & characterCategoryMask)!=0;
+    }
+  void bumpLandscapeStaticEpoch() {
+    ++landscapeStaticEpoch;
+    for(auto* b : movedLandscapeBodies)
+      b->movedLandscapeSlot = size_t(-1);
+    movedLandscapeBodies.clear();
+    movedLandscapeBoxes.clear();
+    }
+  void bumpCharacterStaticEpoch() {
+    ++characterStaticEpoch;
+    for(auto* b : movedCharacterBodies)
+      b->movedCharacterSlot = size_t(-1);
+    movedCharacterBodies.clear();
+    movedCharacterBoxes.clear();
+    }
+  void recordMovedLandscape(CollisionBody& body, const JPH::AABox& oldM, const JPH::AABox& newM) {
+    JPH::AABox merged = oldM;
+    merged.Encapsulate(newM);
+    const MovedBoxCm box{
+      merged.mMin.GetX()*100.f - 2.f, merged.mMin.GetY()*100.f - 2.f, merged.mMin.GetZ()*100.f - 2.f,
+      merged.mMax.GetX()*100.f + 2.f, merged.mMax.GetY()*100.f + 2.f, merged.mMax.GetZ()*100.f + 2.f,
+      };
+    if(body.movedLandscapeSlot!=size_t(-1)) {
+      auto& dst = movedLandscapeBoxes[body.movedLandscapeSlot];
+      dst.minX = std::min(dst.minX,box.minX); dst.minY = std::min(dst.minY,box.minY); dst.minZ = std::min(dst.minZ,box.minZ);
+      dst.maxX = std::max(dst.maxX,box.maxX); dst.maxY = std::max(dst.maxY,box.maxY); dst.maxZ = std::max(dst.maxZ,box.maxZ);
+      return;
+      }
+    if(movedLandscapeBoxes.size()>=MaxMovedBoxes) {
+      bumpLandscapeStaticEpoch();
+      return;
+      }
+    body.movedLandscapeSlot = movedLandscapeBoxes.size();
+    movedLandscapeBoxes.push_back(box);
+    movedLandscapeBodies.push_back(&body);
+    }
+  void recordMovedCharacter(CollisionBody* body, const JPH::AABox& oldM, const JPH::AABox& newM) {
+    JPH::AABox merged = oldM;
+    merged.Encapsulate(newM);
+    merged.ExpandBy(JPH::Vec3::sReplicate(0.05f));
+    if(body!=nullptr && body->movedCharacterSlot!=size_t(-1)) {
+      movedCharacterBoxes[body->movedCharacterSlot].Encapsulate(merged);
+      return;
+      }
+    if(movedCharacterBoxes.size()>=MaxMovedBoxes) {
+      bumpCharacterStaticEpoch();
+      return;
+      }
+    if(body!=nullptr) {
+      body->movedCharacterSlot = movedCharacterBoxes.size();
+      movedCharacterBodies.push_back(body);
+      }
+    movedCharacterBoxes.push_back(merged);
+    }
+  bool overlapsMovedOrActiveCharacterBody(const JPH::AABox& bounds) const {
+    for(const auto& box : movedCharacterBoxes)
+      if(box.Overlaps(bounds))
+        return true;
+    const uint32_t activeCount = system.GetNumActiveBodies(JPH::EBodyType::RigidBody);
+    if(activeCount==0)
+      return false;
+    if(activeCount>32)
+      return true;
+    const JPH::BodyID* ids = system.GetActiveBodiesUnsafe(JPH::EBodyType::RigidBody);
+    const auto& bodiesNoLock = system.GetBodyLockInterfaceNoLock();
+    for(uint32_t i=0; i<activeCount; ++i) {
+      const auto* native = bodiesNoLock.TryGetBody(ids[i]);
+      if(native==nullptr || !isCharacterCategory(int(native->GetObjectLayer())))
+        continue;
+      if(native->GetWorldSpaceBounds().Overlaps(bounds))
+        return true;
+      }
+    return false;
+    }
   bool     readOnlyQueries = false;
   bool emitImpacts = false;
   bool noiseEnabled = true,emitNoise = false;
