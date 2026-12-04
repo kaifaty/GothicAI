@@ -516,10 +516,12 @@ void testGuidePhysicsCpu(const TempDir& tmp) {
       m.translate(bonePos[id]);
     return m;
     };
+  HairCapsuleGpu capsBase[HairSimParamsGpu::MaxCapsules];
+  const uint32_t nCapsBase = HairPhysics::buildCapsules(prof, boneMat, boneMat(5), Tempest::Vec3(0.f, 2.f, 0.f), 0.f, 0.f, capsBase);
   HairCapsuleGpu caps[HairSimParamsGpu::MaxCapsules];
   const uint32_t nCaps = HairPhysics::buildCapsules(prof, boneMat, boneMat(5), Tempest::Vec3(0.f, 2.f, 0.f), 1.5f, 1.f, caps);
-  require(nCaps == 6u, "buildCapsules generates all 6 humanoid capsules (Head, Neck, Chest, L/R Shoulder, Collar)");
-  require(caps[2].aRadius.w >= 15.f, "chest capsule incorporates collarPadCm");
+  require(nCapsBase == 6u && nCaps == 6u, "buildCapsules generates all 6 humanoid capsules (Head, Neck, Chest, L/R Shoulder, Collar)");
+  require(caps[2].aRadius.w >= capsBase[2].aRadius.w + 1.4f, "chest capsule incorporates collarPadCm");
 
   // 3. Tiering, dt clamp, inertia clamp, teleport reset, and Tier 2 wake reset.
   require(HairPhysics::evaluateTier(2.f) == HairPhysics::Tier0 && HairPhysics::substepsForTier(0) == 4u, "Tier 0 < 6 m");

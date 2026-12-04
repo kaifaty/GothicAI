@@ -668,6 +668,10 @@ class Renderer final {
       } sss;
 
     struct {
+      Tempest::ZBuffer          depth; // lazy-allocated only when OIT hair draws exist (0 VRAM otherwise)
+      } hairOit;
+
+    struct {
       Tempest::Attachment       diffuse, normal, orm; // lazy-allocated only when wet (0 VRAM when dry)
       Wetness::State            state;
       uint64_t                  lastTick        = 0;

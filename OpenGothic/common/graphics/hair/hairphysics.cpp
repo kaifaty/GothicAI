@@ -240,21 +240,21 @@ uint32_t HairPhysics::buildCapsules(const SkeletonProfile&                      
   // 3. Chest / upper back capsule.
   if(hasChest)
     pushCap(hasSpine ? pSpine : (pUpperChest + Tempest::Vec3(0.f, -16.f, 0.f)),
-            pUpperChest, 14.0f + std::max(0.f, collarPadCm));
+            pUpperChest, 11.5f + std::max(0.f, collarPadCm));
 
   // 4. Left shoulder/clavicle capsule.
   Tempest::Vec3 pLClav(0.f), pLArm(0.f);
   if(rolePos(BoneRole::LeftClavicle, pLClav) && rolePos(BoneRole::LeftUpperArm, pLArm))
-    pushCap(pLClav, pLArm, 8.5f + std::max(0.f, shoulderPadCm));
+    pushCap(pLClav, pLArm, 8.0f + std::max(0.f, shoulderPadCm));
 
   // 5. Right shoulder/clavicle capsule.
   Tempest::Vec3 pRClav(0.f), pRArm(0.f);
   if(rolePos(BoneRole::RightClavicle, pRClav) && rolePos(BoneRole::RightUpperArm, pRArm))
-    pushCap(pRClav, pRArm, 8.5f + std::max(0.f, shoulderPadCm));
+    pushCap(pRClav, pRArm, 8.0f + std::max(0.f, shoulderPadCm));
 
   // 6. Collar / nape bridge capsule.
   if(hasNeck && hasChest)
-    pushCap(pUpperChest, pNeck, 10.5f + std::max(0.f, collarPadCm));
+    pushCap(pUpperChest, pNeck, 7.5f + std::max(0.f, collarPadCm));
 
   return count;
   }

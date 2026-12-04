@@ -325,6 +325,29 @@ void main() {
         color += envLight * materialEnvBrdf(materialF0(linear, orm.b), orm.g, noV) * specW * envKeep * ao;
         }
       }
+    if(!crown && !foliage) {
+      // Wet glossy dielectric saliva/enamel clearcoat (matches ambient_light.frag on non-RT Metal path)
+      const float wetCoat = smoothstep(0.42, 0.12, orm.g) * (1.0 - smoothstep(0.02, 0.12, orm.b)) * (orm.r * orm.r);
+      if(wetCoat > 0.001) {
+        const float noV        = max(dot(norm, viewDir), 0.0);
+        const vec3  reflection = reflect(-viewDir, norm);
+        const vec3  camRight   = normalize(cross(vec3(0.0, 1.0, 0.0), viewDir));
+        const vec3  sharpSky   = textureSkyLUT(skyViewLut, vec3(0,RPlanet,0), reflection, scene.sunDir) * scene.GSunIntensity;
+        const vec3  keyDir     = normalize(vec3(scene.sunDir.x, max(scene.sunDir.y, 0.30), scene.sunDir.z));
+        const vec3  domeDir    = normalize(viewDir * 0.95 + vec3(0.0, 0.24, 0.0) - camRight * 0.14);
+        const float rDome      = clamp(dot(reflection, domeDir), 0.0, 1.0);
+        const float rKey       = clamp(dot(reflection, keyDir), 0.0, 1.0);
+        const float broad      = (rDome > 1e-4) ? pow(rDome, 12.0) * 0.80 : 0.0;
+        const float crisp      = ((rKey  > 1e-4) ? pow(rKey,  36.0) * 2.4 : 0.0) +
+                                 ((rDome > 1e-4) ? pow(rDome, 42.0) * 4.2 : 0.0);
+        const vec3  specTint   = mix(colorSum.rgb, vec3(dot(colorSum.rgb, vec3(0.2126, 0.7152, 0.0722))), 0.85);
+        const vec3  coatCol    = (sharpSky * 0.18 + specTint) * (broad + crisp);
+        const float f1         = 1.0 - clamp(noV, 0.0, 1.0);
+        const float f2         = f1 * f1;
+        const float fWet       = 0.057 + 0.943 * (f2 * f2 * f1);
+        color += coatCol * (0.30 + 2.6 * fWet) * wetCoat * clamp(skyVisibilitySum, 0.0, 1.0);
+        }
+      }
     // a tree's crown (crown_light.glsl): the light of the probes behind a leaf comes through it under the map's
     // occlusion, and the shade of the crown's depth takes its share of all of it
     if(through>0.0)

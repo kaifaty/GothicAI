@@ -135,10 +135,12 @@ class WorldView {
     void                emitBreakDebris (const Tempest::Vec3& pos, asset::MaterialGroup surface, float impulse);
     void                emitFireGpuSparks(const Tempest::Vec3& pos, float rateScale, float dtSec, uint32_t emitterId, float sizeScale = 1.f);
     bool hasOitHair     () const;
+    void drawHairOitDepth(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId) const;
     void drawHairOit    (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId,
                          const Tempest::StorageImage& skyIrradiance,
                          const Tempest::Attachment& skyViewLut,
-                         const Tempest::Sampler& skySampler) const;
+                         const Tempest::Sampler& skySampler,
+                         const Tempest::ZBuffer& hairDepth) const;
     void setHairWeatherWetness(const Wetness::State& state, bool instantOverride, float sunY);
     HairRenderer*       hairRenderer() const { return hair.get(); }
     HairRenderer::Item  addHair(const HairAsset* asset, const Tempest::Texture2d* rampOverride = nullptr);

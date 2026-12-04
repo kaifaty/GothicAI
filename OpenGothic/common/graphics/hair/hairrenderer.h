@@ -105,10 +105,12 @@ class HairRenderer final {
     void         prepare(uint8_t fId);
     void         simulate(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     void         drawGBuffer(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, bool historyOwner);
+    void         drawOitDepth(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     void         drawOitAccum(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
                               const Tempest::StorageImage& skyIrradiance,
                               const Tempest::Attachment& skyViewLut,
-                              const Tempest::Sampler& skySampler);
+                              const Tempest::Sampler& skySampler,
+                              const Tempest::ZBuffer& hairDepth);
     static void  drawOitResolve(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
                                 const Tempest::Attachment& accum,
                                 const Tempest::Attachment& tau);

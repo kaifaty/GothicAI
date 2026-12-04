@@ -89,7 +89,7 @@ class Shaders {
     Tempest::ComputePipeline grassContactMask;
     Tempest::ComputePipeline grassBend;
     // GRM2 vertex-pulling hair strands & Phase H2 guide physics (reports/render-features/2026-12-01-hair-next-gen)
-    Tempest::RenderPipeline  hairStrand[2], hairOitAccum[2], hairOitResolve, hairShadow;
+    Tempest::RenderPipeline  hairStrand[2], hairOitDepth, hairOitAccum[2], hairOitResolve, hairShadow;
     Tempest::ComputePipeline hairSim;
     // GPU compute particle & micro-debris pool (docs/physics-fx-architecture.md, Stage 1)
     Tempest::ComputePipeline gpuPfxInit, gpuPfxPrepare, gpuPfxEmit, gpuPfxSim, gpuPfxFinalize;

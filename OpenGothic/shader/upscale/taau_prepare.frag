@@ -118,11 +118,16 @@ void main() {
     const float tolW   = tol + slope;
     const vec2  hp     = ((vec2(pix) + 0.5)/vec2(size) + mv)*vec2(size) - 0.5;
     const vec4  sW     = texelFetch(depthPrev, clamp(ivec2(floor(hp + 0.5)), ivec2(0), size-1), 0);
-    // If a differently-moving object occupied or bordered this texel on the previous frame, drop temporal box
-    // memory and static soft-clipping even when its 3x3 colour bled into boxPrev without covering the centre pixel.
-    prevMoved = clamp(length((sW.ba - mv)*vec2(size))/BorrowPx, 0.0, 1.0);
-    beside    = prevMoved
-               *clamp(((sW.r + push.depthOff)/iwExp - 1.0 - tolW)/max(tolW, 1e-6), 0.0, 1.0);
+    // If a differently-moving object occupied or bordered this texel on the previous frame (including shallow
+    // foreground occluders such as opening lips 5 mm ahead of teeth or blinking eyelids 2 mm ahead of eyeballs),
+    // drop temporal box memory and static soft-clipping and flush stale occluder history immediately.
+    const float dMvW          = length((sW.ba - mv)*vec2(size));
+    const float shallowNearW  = (sW.r + push.depthOff)/iwExp - 1.0;
+    const float movingOccW    = smoothstep(0.06, 0.25, dMvW) * smoothstep(0.002, 0.008, shallowNearW);
+    const float smoothUncover = smoothstep(0.006, 0.014, shallowNearW) * (1.0 - smoothstep(0.015, 0.04, slope));
+    prevMoved = max(clamp(dMvW/BorrowPx, 0.0, 1.0), max(smoothstep(0.06, 0.25, dMvW), smoothUncover));
+    beside    = max(clamp(dMvW/BorrowPx, 0.0, 1.0) * clamp((shallowNearW - tolW)/max(tolW, 1e-6), 0.0, 1.0),
+                    max(movingOccW, smoothUncover));
     if(beside>0.0) {
       const ivec2 h0 = ivec2(floor(hp));
       const vec2  hf = hp - vec2(h0);
@@ -131,9 +136,12 @@ void main() {
         const ivec2 o      = ivec2(i&1, i>>1);
         const vec4  s      = texelFetch(depthPrev, clamp(h0 + o, ivec2(0), size-1), 0);
         const float nearer = (s.g + push.depthOff)/iwExp - 1.0;
-        const float other  = clamp(length((s.ba - mv)*vec2(size))/BorrowPx, 0.0, 1.0);
+        const float dMv    = length((s.ba - mv)*vec2(size));
+        const float other  = clamp(dMv/BorrowPx, 0.0, 1.0);
         const float w      = (o.x==0 ? 1.0 - hf.x : hf.x)*(o.y==0 ? 1.0 - hf.y : hf.y);
-        hidden += w*other*clamp((nearer - tol)/max(tol, 1e-6), 0.0, 1.0);
+        const float hDeep  = other*clamp((nearer - tol)/max(tol, 1e-6), 0.0, 1.0);
+        const float hClose = smoothstep(0.06, 0.25, dMv)*smoothstep(0.002, 0.008, nearer);
+        hidden += w*max(max(hDeep, hClose), smoothUncover);
         }
       }
     }
@@ -167,5 +175,8 @@ void main() {
   outBoxMid = vec4(0.5*(vMax + vMin), mv.x);
   outBoxExt = vec4(0.5*(vMax - vMin), mv.y);
   outAux    = vec4(1.0 - z, 1.0 - texelFetch(depth, pix, 0).r, mv);
-  outFlags  = vec2(hidden, edgeFlag);
+  // A background pixel that borrowed a differently-moving foreground neighbour's motion (e.g. teeth just uncovered
+  // at a parting lip seam) would otherwise reproject into the foreground's history and copy the occluder's colour
+  // onto the static surface behind it; treat borrowed motion as disocclusion so history flushes immediately.
+  outFlags  = vec2(max(hidden, borrowed), edgeFlag);
   }

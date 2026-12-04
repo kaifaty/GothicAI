@@ -36,6 +36,7 @@ layout(binding = 12) uniform sampler2D textureSm1;
 layout(binding = 13) uniform utexture3D vsmPageTbl;
 layout(binding = 14) uniform texture2D  vsmPageAtlas;
 #endif
+layout(binding = 15) uniform texture2D  hairDepth;
 
 layout(location = 0) in vec3      inNormal;
 layout(location = 1) in vec3      inTangent;
@@ -89,9 +90,17 @@ void main() {
   if(alpha < 1e-4)
     discard;
 
+  const float kindF = floor(inParams.w / 16.0);
+  const bool  isFacial  = (kindF >= 2.5);
+  const bool  isStubble = (kindF >= 3.5);
   const float uRamp = (clamp(inStrand.x, 0.0, 255.0) + 0.5) / 256.0;
   vec3 color = textureLod(rampTex, vec2(uRamp, 0.5), 0.0).rgb;
-  color *= mix(0.84, 1.0, smoothstep(0.0, 0.12, inAa.w));
+  // Subtle root melanin depth: crown scalp roots darken gently, and facial hair roots retain natural pore depth
+  // while hair_strand.vert's rootAlpha softly feathers opacity out of skin.
+  if(!isFacial)
+    color *= mix(0.84, 1.0, smoothstep(0.0, 0.12, inAa.w));
+  else
+    color *= mix(0.88, 1.0, smoothstep(0.0, 0.25, inAa.w));
 
   const float wetness = clamp(inParams.y, 0.0, 1.0);
   if(wetness > 0.001)
@@ -124,18 +133,31 @@ void main() {
     // 1. Direct sun (Marschner/Karis + Dual Scattering + VSM/cascade shadow)
     vec3 direct = vec3(0.0);
     if(scene.sunDir.y > 0.0) {
+      const float noL    = dot(scene.sunDir, n);
       const float sh     = sampleSunShadow(wPos, n);
-      const float shell  = hairShell(dot(scene.sunDir, n));
+      const float shell  = hairShell(noL);
       if(sh * shell > 1e-4) {
-        const float bl = hairBacklit(dot(scene.sunDir, n));
-        direct = hairBrdf(linear, strandDir, view, scene.sunDir, effRandId, bl, effR, reach) * (scene.sunColor * sh);
+        const float bl = hairBacklit(noL);
+        if(isFacial) {
+          // Short facial bristles sit directly on skin without deep volumetric multi-scatter: attenuate the
+          // 2x scalp HairScatter diffuse wash (keeping crisp keratin R specular at full strength!) and couple
+          // sun falloff to the face normal so sunlit beard never washes out into flat matte light-brown.
+          const float faceSun = mix(0.28, 1.0, clamp(noL, 0.0, 1.0)) * shell;
+          direct = hairBrdf(linear * 0.50, strandDir, view, scene.sunDir, effRandId, bl, effR, reach) * (scene.sunColor * (sh * faceSun));
+          } else {
+          direct = hairBrdf(linear, strandDir, view, scene.sunDir, effRandId, bl, effR, reach) * (scene.sunColor * (sh * shell));
+          }
         }
       }
 
     // 2. Ambient sky + chromatic Dual Scattering + dry keratin / wet water-film sky sheen
+    // Short facial bristles sit directly against skin pores (minimal internal multi-scatter and occluded sky glare),
+    // preventing shadowed beard/stubble from glowing pale dusty-grey over darker shaded cheek/chin skin.
     const vec3  sky      = skyIrradiance(n);
-    const vec3  ms       = hairMultiScatterTint(linear, reach);
-    vec3        ambient  = linear * (scene.ambient + sky * 0.92 + (n.y * 0.25 + 0.75) * NightAmbient * Fd_Lambert) * ms;
+    const vec3  ms       = isFacial ? mix(vec3(1.0), hairMultiScatterTint(linear, reach), 0.22)
+                                    : hairMultiScatterTint(linear, reach);
+    const float skyMul   = isFacial ? 0.80 : 0.92;
+    vec3        ambient  = linear * (scene.ambient + sky * skyMul + (n.y * 0.25 + 0.75) * NightAmbient * Fd_Lambert) * ms;
     const float wetH     = hairWetHint(effR);
     const float rOcc     = mix(0.16, 1.0, reach * reach);
     const float noV      = max(dot(n, view), 0.0);
@@ -144,7 +166,7 @@ void main() {
     const float envR     = mix(dryR, effR, wetH);
     const vec3  sharpSky = textureSkyLUT(skyViewLut, vec3(0.0, RPlanet, 0.0), refl, scene.sunDir) * scene.GSunIntensity;
     const vec3  envCol   = mix(sharpSky, sky, envR * envR);
-    const float envGain  = mix(0.28 * rOcc, 0.65 * hairShade(reach), wetH);
+    const float envGain  = mix(0.28 * rOcc, 0.65 * hairShade(reach), wetH) * (isFacial ? 0.20 : 1.0);
     ambient += envCol * materialEnvBrdf(vec3(mix(0.044, 0.032, wetH)), envR, noV) * envGain;
 
     hdr = (direct + ambient) * scene.exposure;
@@ -169,12 +191,20 @@ void main() {
       }
     }
 
-  // Boost root/scalp optical density on crown hair (kind <= 2) so grazing front-hairline rays don't let bare
-  // forehead skin shine through, while keeping tips and facial hair (beard/stubble) delicately feathered.
-  const float kindF    = floor(inParams.w / 16.0);
-  const float tauScale = (kindF < 2.5) ? mix(2.25, 1.28, smoothstep(0.0, 0.32, inAa.w)) : 1.15;
-  const float relZ     = clamp(inWorldRelZ.w, -0.25, 0.35);
-  const float w        = alpha * exp(-relZ * 18.0);
+  // Keep crown hair solid without forming a harsh opaque hairline wall; feather hairline baby hairs (kind==2)
+  // and facial hair (beard/brows/stubble, kind>=3) softly out of skin!
+  const bool  isBaby   = (kindF >= 1.5 && kindF < 2.5);
+  const float tauScale = (kindF < 1.5) ? mix(1.32, 1.15, smoothstep(0.0, 0.25, inAa.w))
+                                       : (isBaby ? 0.96 : (isStubble ? 0.72 : 0.92));
+  // Front-depth-anchored exponential WBOIT weight: dzCm is measured from the pixel's frontmost hair core,
+  // keeping w strictly in (0, 1] (zero FP16 overflow) while suppressing deep interior/back-of-head strands
+  // by 37x within 2 cm — eliminating the opaque skull-silhouette jump across every camera angle.
+  const float zMin     = texelFetch(hairDepth, ivec2(gl_FragCoord.xy), 0).r;
+  const float curCm    = linearDepth(gl_FragCoord.z, scene.clipInfo);
+  const float minCm    = (zMin < 0.99999) ? linearDepth(zMin, scene.clipInfo) : curCm;
+  const float dzCm     = max(curCm - minCm, 0.0);
+  const float w        = alpha * exp(-dzCm * 1.8);
+  const float speedPx  = clamp(inWorldRelZ.w, 0.0, 32.0);
   outAccum = vec4(hdr * alpha, alpha) * w;
-  outTau   = vec2(-log(max(1.0 - alpha, 1e-4)) * tauScale, 0.0);
+  outTau   = vec2(-log(max(1.0 - alpha, 1e-4)) * tauScale, w * alpha * speedPx);
   }

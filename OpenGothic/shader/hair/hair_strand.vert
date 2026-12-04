@@ -111,21 +111,41 @@ void main() {
       const uint             totalGPts = hi.guideMeta.y;
       const HairGuideDescGpu gd0       = guideDescs[g0];
       const uint             k0        = max(gd0.countAndGroup & 0xFFFFu, 2u);
-      const uint             j0        = min(rawPt, k0 - 1u);
-      const uint             idx0      = gd0.firstPoint + j0;
-      const vec3             r0        = guideRest[idx0].xyz;
-      const vec3             c0        = guideState[idx0].xyz;
+      // Map render strand parameter [0..k-1] smoothly onto guide parameter [0..k0-1] so k > 16 (e.g. k=24)
+      // never compresses the full guide tip deflection onto the upper two-thirds of the strand.
+      const float            uStrand   = float(rawPt) / float(max(k - 1u, 1u));
+      const float            f0        = uStrand * float(k0 - 1u);
+      const uint             j0A       = min(uint(floor(f0)), k0 - 1u);
+      const uint             j0B       = min(j0A + 1u, k0 - 1u);
+      const float            t0        = f0 - float(j0A);
+      const uint             idx0A     = gd0.firstPoint + j0A;
+      const uint             idx0B     = gd0.firstPoint + j0B;
+      const vec4             r0A       = guideRest[idx0A];
+      const vec4             r0B       = guideRest[idx0B];
+      const vec3             r0        = mix(r0A.xyz, r0B.xyz, t0);
+      const vec3             c0        = mix(guideState[idx0A].xyz, guideState[idx0B].xyz, t0);
+      const vec3             p0        = mix(guideState[2u * totalGPts + idx0A].xyz,
+                                             guideState[2u * totalGPts + idx0B].xyz, t0);
+      const float            stiff0    = mix(r0A.w, r0B.w, t0);
       vec3                   delta     = c0 - r0;
-      vec3                   deltaPrev = guideState[2u * totalGPts + idx0].xyz - r0;
+      vec3                   deltaPrev = p0 - r0;
 
       if(g1 < hi.guideMeta.x && g1 != g0) {
-        const float            gw   = hairMetaGuideWeight(stMeta);
-        const HairGuideDescGpu gd1  = guideDescs[g1];
-        const uint             k1   = max(gd1.countAndGroup & 0xFFFFu, 2u);
-        const uint             idx1 = gd1.firstPoint + min(rawPt, k1 - 1u);
-        const vec3             r1   = guideRest[idx1].xyz;
-        delta     = mix(delta,     guideState[idx1].xyz - r1, gw);
-        deltaPrev = mix(deltaPrev, guideState[2u * totalGPts + idx1].xyz - r1, gw);
+        const float            gw    = hairMetaGuideWeight(stMeta);
+        const HairGuideDescGpu gd1   = guideDescs[g1];
+        const uint             k1    = max(gd1.countAndGroup & 0xFFFFu, 2u);
+        const float            f1    = uStrand * float(k1 - 1u);
+        const uint             j1A   = min(uint(floor(f1)), k1 - 1u);
+        const uint             j1B   = min(j1A + 1u, k1 - 1u);
+        const float            t1    = f1 - float(j1A);
+        const uint             idx1A = gd1.firstPoint + j1A;
+        const uint             idx1B = gd1.firstPoint + j1B;
+        const vec3             r1    = mix(guideRest[idx1A].xyz, guideRest[idx1B].xyz, t1);
+        const vec3             c1    = mix(guideState[idx1A].xyz, guideState[idx1B].xyz, t1);
+        const vec3             p1    = mix(guideState[2u * totalGPts + idx1A].xyz,
+                                           guideState[2u * totalGPts + idx1B].xyz, t1);
+        delta     = mix(delta,     c1 - r1, gw);
+        deltaPrev = mix(deltaPrev, p1 - r1, gw);
         }
 
       localPos     += delta;
@@ -133,21 +153,21 @@ void main() {
 
       // Wet clumping: pull ONLY mobile (non-scalp-pinned) points toward primary guide axis so wet crown hair
       // never cuts along a straight chord inside the convex skull dome.
-      const float mobile   = clamp((1.0 - guideRest[idx0].w) * 2.5, 0.0, 1.0);
+      const float mobile   = clamp((1.0 - stiff0) * 2.5, 0.0, 1.0);
       const float wetClump = clamp(hi.bboxCenterWet.w, 0.0, 1.0) * 0.35 * pt.tipWeight * mobile;
       if(wetClump > 0.001) {
         localPos     = mix(localPos,     c0, wetClump);
-        localPosPrev = mix(localPosPrev, guideState[2u * totalGPts + idx0].xyz, wetClump);
+        localPosPrev = mix(localPosPrev, p0, wetClump);
         }
 
-      // Align strand tangent to deflected guide segment so Marschner highlights track motion.
-      const uint jA = (j0 > 0u) ? (j0 - 1u) : 0u;
-      const uint jB = min(j0 + 1u, k0 - 1u);
-      if(jB > jA) {
-        const vec3 gTan = guideState[gd0.firstPoint + jB].xyz - guideState[gd0.firstPoint + jA].xyz;
+      // Align strand tangent to deflected guide segment only on mobile points (keeps sculpted waves intact near tie).
+      const uint jTanA = (j0A > 0u) ? (j0A - 1u) : 0u;
+      const uint jTanB = min(j0B + 1u, k0 - 1u);
+      if(jTanB > jTanA && mobile > 0.01) {
+        const vec3 gTan = guideState[gd0.firstPoint + jTanB].xyz - guideState[gd0.firstPoint + jTanA].xyz;
         const float gl  = length(gTan);
         if(gl > 1e-4)
-          localTan = gTan / gl;
+          localTan = normalize(mix(localTan, gTan / gl, 0.65 * mobile));
         }
       }
     }
@@ -164,22 +184,33 @@ void main() {
   const float dist  = max(length(toEye), 1e-3);
   const vec3  eyeV  = toEye / dist;
 
-  // Ribbon is never thinner than 1 pixel on screen; actual hair share becomes hashed-alpha coverage.
-  // Root/tip width taper and tight follicle emergence eliminate blunt stumps without thinning the forehead hairline.
+  // Ribbon is never thinner than 1 pixel on screen; actual hair share becomes smooth cylindrical coverage.
+  // Facial hair (kind >= 3: beard, mustache, brows, stubble) uses soft root emergence from skin pores
+  // and finely tapered tips so short strands never read as harsh black dots/dashes on the cheeks!
   const uint  kind      = (push.strideAndEffK >> 16u) & 0xFFu;
+  const bool  isBaby    = (kind == 2u);
+  const bool  isFacial  = (kind >= 3u);
   const bool  isStubble = (kind == 4u);
-  const float rootW     = isStubble ? mix(0.88, 1.0, smoothstep(0.0, 0.25, pt.tipWeight))
-                                    : mix(0.94, 1.0, smoothstep(0.0, 0.025, pt.tipWeight));
-  const float tipW      = mix(1.0, 0.45, smoothstep(0.76, 1.0, pt.tipWeight));
+  const float rootW     = isStubble ? mix(0.72, 1.0, smoothstep(0.0, 0.30, pt.tipWeight))
+                                    : ((isFacial || isBaby) ? mix(0.68, 1.0, smoothstep(0.0, 0.20, pt.tipWeight))
+                                                            : mix(0.54, 1.0, smoothstep(0.0, 0.08, pt.tipWeight)));
+  const float tipW      = isFacial ? mix(1.0, 0.22, smoothstep(0.55, 1.0, pt.tipWeight))
+                                   : (isBaby ? mix(1.0, 0.24, smoothstep(0.56, 1.0, pt.tipWeight))
+                                             : mix(1.0, 0.36, smoothstep(0.72, 1.0, pt.tipWeight)));
   const float py        = abs(scene.project[1][1]);
   const float pxWorld   = (py > 1e-5) ? (2.0 * dist * scene.screenResInv.y / py) : 0.05;
   const float hairW     = 2.0 * pt.halfWidth * push.wider * scale * rootW * tipW;
-  // Compensate for the cylindrical cross-section coverage integral (~0.84) so hair never looks thinner/balder.
-  const float drawnW    = max(hairW * 1.15, pxWorld * 1.08);
-  const float rootAlpha = isStubble ? mix(0.82, 1.0, smoothstep(0.0, 0.25, pt.tipWeight))
-                                    : mix(0.92, 1.0, smoothstep(0.0, 0.018, pt.tipWeight));
-  const float tipAlpha  = mix(1.0, 0.68, smoothstep(0.88, 1.0, pt.tipWeight));
-  const float cover     = clamp((hairW * 1.18) / drawnW, 0.0, 1.0) * push.fadeAlpha * rootAlpha * tipAlpha;
+  // Compensate for the cylindrical cross-section coverage integral (~0.84) on scalp hair; keep facial & baby hairs fine.
+  const float drawnW    = (isFacial || isBaby) ? max(hairW * 1.05, pxWorld * 1.05) : max(hairW * 1.12, pxWorld * 1.06);
+  const float rootAlpha = isStubble ? mix(0.08, 0.78, smoothstep(0.0, 0.32, pt.tipWeight))
+                                    : (isFacial ? mix(0.14, 1.0, smoothstep(0.0, 0.22, pt.tipWeight))
+                                                : (isBaby ? mix(0.16, 0.92, smoothstep(0.0, 0.26, pt.tipWeight))
+                                                          : mix(0.20, 1.0, smoothstep(0.0, 0.07, pt.tipWeight))));
+  const float tipAlpha  = isFacial ? mix(1.0, 0.14, smoothstep(0.62, 1.0, pt.tipWeight))
+                                   : (isBaby ? mix(1.0, 0.20, smoothstep(0.62, 1.0, pt.tipWeight))
+                                             : mix(1.0, 0.58, smoothstep(0.84, 1.0, pt.tipWeight)));
+  const float coverGain = isStubble ? 0.82 : (isBaby ? 0.90 : (isFacial ? 0.96 : 1.08));
+  const float cover     = clamp((hairW * coverGain) / drawnW, 0.0, 1.0) * push.fadeAlpha * rootAlpha * tipAlpha;
 
   vec3  across    = cross(wTan, eyeV);
   float aLen      = length(across);
@@ -195,7 +226,25 @@ void main() {
   gl_Position = clip;
 
 #if defined(HAIR_OIT)
-  outWorldRelZ = vec4(finalPos, dist * 0.01 - hi.params.z);
+  // Jitter-free screen-space motion speed (input px/frame) carried in outWorldRelZ.w for TAA reactive masking:
+  // exactly 0 when stationary (full TAAU supersampling, zero flicker), ramps up on moving hair/ponytail so
+  // TAAU never smears moving OIT hair into stale static background wall history.
+  float speedPx = 0.0;
+  if(scene.motionVectors != 0u && clip.w > 1e-4) {
+    const vec3 prevPos = prevWPos + offset;
+    const vec3 pStatic = (scene.reprojectClip * clip).xyw;
+    const vec3 pDelta  = (scene.viewProjectPrev * vec4(prevPos - finalPos, 0.0)).xyw;
+    const float w0     = pStatic.z;
+    const float w1     = pStatic.z + pDelta.z;
+    if(w0 > 1e-4 && w1 > 1e-4) {
+      const vec2 invRes  = max(scene.screenResInv, vec2(1e-6));
+      const vec2 objMvUv = (pDelta.xy * w0 - pStatic.xy * pDelta.z) / (w0 * w1) * 0.5;
+      const vec2 camMvUv = (pStatic.xy / w0 - clip.xy / clip.w) * 0.5;
+      const vec2 totMvUv = objMvUv + camMvUv;
+      speedPx = max(length(objMvUv / invRes), 0.5 * length(totMvUv / invRes));
+      }
+    }
+  outWorldRelZ = vec4(finalPos, clamp(speedPx, 0.0, 32.0));
   outInstId    = push.instanceId;
 #else
   if(scene.motionVectors != 0u) {
@@ -209,9 +258,12 @@ void main() {
 #endif
 
   const float wetness    = hi.bboxCenterWet.w;
-  const float baseR      = hi.params.y > 0.0 ? hi.params.y : 0.40;
-  // Combine LOD widening and sub-pixel expansion so 3 m aliasing is filtered even when GROOM_LOD=0.
-  const float aliasRatio = max(push.wider, drawnW / max(hairW, 1e-4));
+  const float baseR      = isFacial ? 0.34 : (hi.params.y > 0.0 ? hi.params.y : 0.40);
+  // Combine LOD widening and sub-pixel expansion on crown hair so 3 m aliasing is filtered.
+  // Fine 0.08-0.11 mm facial bristles are always sub-pixel even at 50 cm, so use distance-based LOD
+  // on isFacial instead of drawnW/hairW (which otherwise pushes effR to dead-matte 0.72 up close!).
+  const float aliasRatio = isFacial ? max(push.wider, 1.0 + max(hi.params.z - 0.9, 0.0) * 1.6)
+                                    : max(push.wider, drawnW / max(hairW, 1e-4));
   const float effR       = hairRoughnessLod(baseR, aliasRatio, wetness);
   const float effRandId  = hairStrandIdFilter(randId, aliasRatio);
 
