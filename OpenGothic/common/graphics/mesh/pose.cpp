@@ -620,6 +620,12 @@ bool Pose::update(uint64_t tickCount, bool force) {
   if(lastUpdate!=tickCount || force) {
     bool hasDynamicFrame = false;
     rootNow = RootDriver();
+    const bool singleLayer = lay.size()==1 && !physicalReturning;
+    if(!singleLayer)
+      blend.clearSteadySingleLayer();
+    const Animation::Sequence* singleSeq    = nullptr;
+    uint64_t                   singleOrigin = 0;
+    bool                       singleSampled = false;
     for(auto& i:lay) {
       const Animation::Sequence* seq = i.seq;
       if(0<i.comb && i.comb<=i.seq->comb.size()) {
@@ -632,10 +638,16 @@ bool Pose::update(uint64_t tickCount, bool force) {
       if(numFrames==1 && !needToUpdate)
         continue; //mobsi
 
-      const bool frameChanged = updateFrame(*seq,i.bs,i.sAnim,i.sOrigin,layerTime(i,tickCount));
+      const bool skipBlendDrive = singleLayer && blend.isSteadySingleLayer(seq,i.sOrigin,tickCount);
+      const bool frameChanged = updateFrame(*seq,i.bs,i.sAnim,i.sOrigin,layerTime(i,tickCount),skipBlendDrive);
       needMkSkeleton |= frameChanged;
       if(numFrames>1 && frameChanged)
         hasDynamicFrame = true;
+      if(singleLayer && frameChanged) {
+        singleSeq     = seq;
+        singleOrigin  = i.sOrigin;
+        singleSampled = true;
+        }
       }
     const bool rootChanged = settleRootShift(tickCount);
     needMkSkeleton |= rootChanged;
@@ -646,6 +658,8 @@ bool Pose::update(uint64_t tickCount, bool force) {
       std::copy_n(raw,numBones,base);
     else
       blendingLayerPose = blend.apply(raw,base,numBones,tickCount);
+    if(singleSampled && !blendingLayerPose)
+      blend.markSteadySingleLayer(singleSeq,singleOrigin);
     needMkSkeleton |= blendingLayerPose;
     const bool haltChanged = applyHalt(tickCount);
     needMkSkeleton |= haltChanged;
@@ -662,7 +676,8 @@ bool Pose::update(uint64_t tickCount, bool force) {
   return false;
   }
 
-bool Pose::updateFrame(const Animation::Sequence &s, BodyState bs, uint64_t sTime, uint64_t sOrigin, uint64_t now) {
+bool Pose::updateFrame(const Animation::Sequence &s, BodyState bs, uint64_t sTime, uint64_t sOrigin, uint64_t now,
+                       bool skipBlendDrive) {
   auto&        d         = *s.data;
   const size_t idSize    = d.nodeIndex.size();
   const size_t numFrames = d.numFrames;
@@ -728,8 +743,9 @@ bool Pose::updateFrame(const Animation::Sequence &s, BodyState bs, uint64_t sTim
 
     hasSamples[idx] = S_Valid;
     raw       [idx] = smp;
-    blend.drive(idx,s,sOrigin,sampleA[i],sampleB[i],fpsRate,
-                before!=nullptr ? before+i : nullptr,after!=nullptr ? after+i : nullptr,k.t,smooth);
+    if(!skipBlendDrive)
+      blend.drive(idx,s,sOrigin,sampleA[i],sampleB[i],fpsRate,
+                  before!=nullptr ? before+i : nullptr,after!=nullptr ? after+i : nullptr,k.t,smooth);
     }
   return true;
   }
@@ -769,12 +785,14 @@ void Pose::mkSkeleton(const Tempest::Matrix4x4& mt, float ikFloorY) {
   if(skeleton->ordered)
     implMkSkeleton(m); else
     implMkSkeleton(m,size_t(-1));
-  walk.apply(tr,numBones,base,m);
+  if(walk.needsApply())
+    walk.apply(tr,numBones,base,m);
   if(lean.hasOffset())
     lean.apply(tr,numBones,Vec3(mt.at(3,0),mt.at(3,1),mt.at(3,2)));
   if(ik.isValid())
     ik.apply(tr,numBones,ikFloorY,aim.pelvisOffset(),&walk);
-  walk.captureFeet(tr,numBones);
+  if(walk.needsApply())
+    walk.captureFeet(tr,numBones);
   if(bowDraw.needsHold())
     bowDraw.hold(tr,numBones,mt);
   if(aim.needsApply())
@@ -784,7 +802,8 @@ void Pose::mkSkeleton(const Tempest::Matrix4x4& mt, float ikFloorY) {
     bowDraw.apply(tr,numBones);
   if(qhand.weight()>0.f)
     qhand.apply(tr,numBones);
-  gaze.apply(tr,numBones);
+  if(!gaze.isIdle())
+    gaze.apply(tr,numBones);
   if(flinch.isActive())
     flinch.apply(tr,numBones);
   if(reach.needsApply())
@@ -1632,6 +1651,8 @@ void Pose::setHeadRotation(float dx, float dz) {
   }
 
 bool Pose::updateGaze(const Gaze::Input& in) {
+  if(gaze.isIdle())
+    gaze.syncFromSkeleton(tr,numBones);
   if(!gaze.update(in))
     return false;
   if(deferSkeleton)

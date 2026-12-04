@@ -301,7 +301,8 @@ class Pose final {
     void applyRagdollReturn();
 
     // sOrigin names the play for AnimBlend: a speed change moves sTime, it is no switch
-    bool updateFrame(const Animation::Sequence &s, BodyState bs, uint64_t sTime, uint64_t sOrigin, uint64_t now);
+    bool updateFrame(const Animation::Sequence &s, BodyState bs, uint64_t sTime, uint64_t sOrigin, uint64_t now,
+                     bool skipBlendDrive=false);
     // The root of a clip sampled on a curve (animsample.h) against the straight line the body travels by: what
     // drives the root this frame and how far its curve is off that line, along the ground
     struct RootDriver final {

@@ -61,7 +61,7 @@ std::string Npc::combatPoseLayers() const {
   }
 
 void Npc::traceCombatSnapshot() {
-  if(!Bench::bodyTracing() || currentTarget==nullptr)
+  if(currentTarget==nullptr || !Bench::bodyTracing())
     return;
   const auto now = owner.tickCount();
   const auto& pose = visual.pose();

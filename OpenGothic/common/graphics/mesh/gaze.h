@@ -86,6 +86,7 @@ class Gaze final {
     // Moves the smoothed state toward the input; true if the pose has to be rebuilt
     bool           update(const Input& in);
     void           clear();
+    void           syncFromSkeleton(const Tempest::Matrix4x4* tr, size_t numBones);
     void           apply(Tempest::Matrix4x4* tr, size_t numBones);
     void           probe(Probe& p) const;
 
