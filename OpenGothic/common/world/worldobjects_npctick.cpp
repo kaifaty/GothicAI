@@ -35,14 +35,14 @@ void WorldObjects::prefetchNpcMovement(uint64_t dt, uint64_t previous, const Npc
   static const size_t minTasks = []() -> size_t {
     const char* v = std::getenv("OPENGOTHIC_PARALLEL_MOVE");
     if(v==nullptr || v[0]=='\0')
-      return 256;
+      return 64;
     if(v[0]=='0')
       return 0;
     char* end = nullptr;
     const unsigned long parsed = std::strtoul(v,&end,10);
     if(end==v || *end!='\0' || parsed<=1)
-      return 256;
-    return std::max<size_t>(16,size_t(parsed));
+      return 64;
+    return std::max<size_t>(8,size_t(parsed));
     }();
   const size_t maxW = std::max<size_t>(1,Workers::maxThreads());
   if(minTasks==0 || frozen || Workers::serialExecution() || maxW<=1 || npcArr.size()<minTasks) {
@@ -104,8 +104,7 @@ void WorldObjects::prefetchNpcMovement(uint64_t dt, uint64_t previous, const Npc
   const size_t n = storage.tasks.size();
   if(n<minTasks)
     return;
-  const size_t capW = maxW>1 ? maxW-1 : 1;
-  const size_t numWorkers = std::min<size_t>(capW,n/24);
+  const size_t numWorkers = std::min<size_t>(maxW,(n+15)/16);
   if(numWorkers<=1)
     return;
   if(storage.slotByNpc.size()<npcArr.size())
@@ -116,13 +115,14 @@ void WorldObjects::prefetchNpcMovement(uint64_t dt, uint64_t previous, const Npc
   storage.orderGen = npcOrderGeneration;
   storage.active = true;
   DynamicWorld::ReadOnlyQueryScope readOnly(owner.physic());
+  const size_t chunk = 4;
   std::atomic<size_t> next{0};
   Workers::parallelTasks(numWorkers,[&](size_t) {
     for(;;) {
-      const size_t begin = next.fetch_add(4,std::memory_order_relaxed);
+      const size_t begin = next.fetch_add(chunk,std::memory_order_relaxed);
       if(begin>=n)
         break;
-      const size_t end = std::min(begin+4,n);
+      const size_t end = std::min(begin+chunk,n);
       for(size_t k=begin; k<end; ++k) {
         const auto& t = storage.tasks[k];
         npcArr[t.npcIdx]->mvAlgo.prefetchMoveQueries(t.dt,storage.slots[k]);

@@ -107,6 +107,7 @@ class PfxBucket {
     bool                        isEmpty() const;
     bool                        isEmptyForFrame(uint8_t fId) const;
     bool                        isAutoHazeBucket() const { return isAutoHaze; }
+    size_t                      liveDynamicParticles() const;
     void                        invalidateDecal();
 
     void                        preFrameUpdate(const SceneGlobals& scene, uint8_t fId);
@@ -127,7 +128,7 @@ class PfxBucket {
 
     ImplEmitter&                get(size_t id) { return impl[id]; }
     void                        tick(uint64_t dt, const Tempest::Vec3& viewPos);
-    void                        buildSsbo();
+    void                        buildSsbo(bool readOnlyLights = false);
 
   private:
     enum UboLinkpackage : uint8_t {

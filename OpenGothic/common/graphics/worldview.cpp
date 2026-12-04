@@ -761,7 +761,6 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
   // the same wind as the cloth's and the vegetation's, m/s -> cm/ms
   const auto windMs = WorldWind::sample(tickCount, sGlobal.windPeriod, sGlobal.zWindEnabled, sGlobal.windScale);
   pfxGroup.setWind(windMs*0.1f);
-  { FrameProfile::Scope z(FrameProfile::Zone::PfxTick); pfxGroup.tick(tickCount); }
   // Stage 3 ElementalField CPU step + GPU EnvField clipmap + GpuParticles VFX feed (0 ms when empty)
   {
     const float elemDt = (elemLastTick > 0u && tickCount >= elemLastTick)
@@ -823,9 +822,34 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
   }
   if(clothGpu)
     clothGpu->tick(tickCount);
-  if(gpuPfx)
-    gpuPfx->tick(tickCount);
-  { FrameProfile::Scope z(FrameProfile::Zone::LightsTick); gLights.tick(tickCount); }
+
+  static const bool parallelPrep = [] {
+    const char* e = std::getenv("OPENGOTHIC_PARALLEL_PREP");
+    return e==nullptr || e[0]!='0';
+    }();
+  if(parallelPrep && !Workers::serialExecution() && pfxGroup.worthParallelTick()) {
+    bool pfxTicked = false;
+    {
+    FrameProfile::Scope z(FrameProfile::Zone::PfxTick);
+    Workers::parallelTasks(2,[&](size_t taskIdx) {
+      if(taskIdx==0) {
+        pfxTicked = pfxGroup.tickEmitters(tickCount);
+        } else {
+        gLights.tick(tickCount);
+        gLights.ensureSpatialGrid();
+        }
+      });
+    if(pfxTicked)
+      pfxGroup.buildAllSsbo(true);
+    }
+    if(gpuPfx)
+      gpuPfx->tick(tickCount);
+    } else {
+    { FrameProfile::Scope z(FrameProfile::Zone::PfxTick);    pfxGroup.tick(tickCount); }
+    if(gpuPfx)
+      gpuPfx->tick(tickCount);
+    { FrameProfile::Scope z(FrameProfile::Zone::LightsTick); gLights.tick(tickCount);  }
+    }
   sGlobal.setTime(tickCount);
   if(grass) {
     FrameProfile::Scope z(FrameProfile::Zone::GrassUpdate);

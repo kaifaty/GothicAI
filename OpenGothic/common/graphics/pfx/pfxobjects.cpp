@@ -7,6 +7,7 @@
 #include "graphics/sceneglobals.h"
 #include "graphics/worldview.h"
 #include "physics/elementalfield.h"
+#include "utils/workers.h"
 
 #include "pfxbucket.h"
 #include "particlefx.h"
@@ -50,21 +51,27 @@ void PfxObjects::setGround(std::function<bool(const Vec3&,const Vec3&,Vec3&)> ra
 
 void PfxObjects::resetTicks() {
   lastUpdate = size_t(-1);
+  lastLiveParticles = 0;
   }
 
 void PfxObjects::tick(uint64_t ticks) {
+  if(tickEmitters(ticks))
+    buildAllSsbo(false);
+  }
+
+bool PfxObjects::tickEmitters(uint64_t ticks) {
   static bool disabled = false;
   if(disabled)
-    return;
+    return false;
 
   if(lastUpdate>ticks) {
     lastUpdate = ticks;
-    return;
+    return false;
     }
 
   uint64_t dt = ticks-lastUpdate;
   if(dt==0)
-    return;
+    return false;
   now = ticks;
 
   explicitHazePos.clear();
@@ -81,10 +88,34 @@ void PfxObjects::tick(uint64_t ticks) {
     }
   putLandings();
 
-  for(auto& i:bucket)
-    i.buildSsbo();
+  size_t live = 0;
+  for(const auto& i:bucket)
+    live += i.liveDynamicParticles();
+  lastLiveParticles = live;
 
   lastUpdate = ticks;
+  return true;
+  }
+
+void PfxObjects::buildAllSsbo(bool parallel) {
+  if(!parallel || Workers::serialExecution()) {
+    for(auto& i:bucket)
+      i.buildSsbo(false);
+    return;
+    }
+  ssboBuckets.clear();
+  for(auto& i:bucket) {
+    if(!i.isEmpty())
+      ssboBuckets.push_back(&i);
+    }
+  if(ssboBuckets.size()<16) {
+    for(auto* b:ssboBuckets)
+      b->buildSsbo(true);
+    return;
+    }
+  Workers::parallelTasks(ssboBuckets.size(),[&](size_t idx) {
+    ssboBuckets[idx]->buildSsbo(true);
+    });
   }
 
 void PfxObjects::syncAutoHaze() {
