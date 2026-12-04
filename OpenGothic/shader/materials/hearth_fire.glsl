@@ -8,6 +8,7 @@
 const uint HearthFlameTongue   = 1u;
 const uint HearthFlameEmber    = 2u;
 const uint HearthFlameFireball = 3u;
+const uint HearthFlameFlipbook = 4u;
 
 // Must match HearthFire::EmberStyle in common/graphics/hearthfire.h.
 const uint HearthEmberFireplace = 1u;
@@ -177,6 +178,103 @@ vec3 evalHearthFlame(vec4 texSample, vec2 uv, vec3 tintRgb, vec3 wpos, uint styl
   // Match engine HDR radiance budget of textureEmmisive() under stacked additive fire particles.
   const float radianceScale = mix(0.95, 2.35, coreK);
   return baseCol * (density * radianceScale * hdrGain);
+  }
+
+// Computes optical-flow-advected, 3D-turbulence-warped flipbook cell UVs for remastered particles.d
+// fire atlases (OWN_CAMP_FLAME, OWN_TORCH_FLAME, OWN_BRAZIER_*, OWN_HEARTH_*, OWN_LAMP_CANDLE).
+// Strictly clamps inside each cell [0.012..0.988] so neighboring atlas frames can never bleed in.
+void evalFlipbookFlameUv(vec2 uv0, vec2 uv1, float blend, uint packedStyle, vec3 wpos,
+                         out vec2 outUv0, out vec2 outUv1) {
+  const vec2 grid = vec2(float((packedStyle >> 8u) & 0xFFu), float((packedStyle >> 16u) & 0xFFu));
+  if(grid.x < 1.0 || grid.y < 1.0) {
+    outUv0 = uv0;
+    outUv1 = uv1;
+    return;
+    }
+
+  const vec2  cell   = 1.0 / grid;
+  const vec2  cell0  = floor(uv0 * grid) * cell;
+  const vec2  cell1  = floor(uv1 * grid) * cell;
+  const vec2  local  = fract(uv0 * grid);
+  // In pfx.vert V=1 is the base of the flame and V=0 is the rising tip.
+  const float height = clamp(1.0 - local.y, 0.0, 1.0);
+
+  // Taper warp to 0 at cell borders & at the anchored flame base so wick/logs stay rock-solid.
+  const vec2  border   = min(local, 1.0 - local);
+  const float edgeSafe = smoothstep(0.012, 0.14, min(border.x, border.y));
+  const float heightW  = smoothstep(0.06, 0.88, height);
+
+  // Coherent 3D world-space rising convection breaks up identical 64-frame loops across
+  // stacked campfire layers and neighboring wall torches.
+  const float time   = float(scene.tickCount32 % 600000u) * 0.001;
+  const vec2  windXz = (scene.worldWind.w > 0.5) ? scene.worldWind.xy * (height * height * 10.0) : vec2(0.0);
+  const vec3  q      = vec3((wpos.x - windXz.x) * 0.058,
+                            wpos.y * 0.040 - time * 5.2,
+                            (wpos.z - windXz.y) * 0.058);
+  const float wx     = (hearthNoise3(q + vec3(2.7, 0.0, 5.1)) - 0.5) +
+                       0.52 * (hearthNoise3(q * 2.25 + vec3(-4.3, -time * 2.4, 8.2)) - 0.5);
+  const float wy     = (hearthNoise3(q * 1.45 + vec3(9.1, -time * 1.8, 1.7)) - 0.5);
+
+  const vec2  warp    = vec2(wx * 0.096, wy * 0.056) * (heightW * edgeSafe);
+  // Optical-flow-like rising advection between consecutive flipbook frames eliminates cross-fade ghosting.
+  const float advectY = 0.052 * (0.35 + 0.65 * height) * edgeSafe;
+
+  vec2 l0 = clamp(local + warp + vec2(0.0,  blend         * advectY), vec2(0.015), vec2(0.985));
+  vec2 l1 = clamp(local + warp - vec2(0.0, (1.0 - blend)  * advectY), vec2(0.015), vec2(0.985));
+
+  outUv0 = cell0 + l0 * cell;
+  outUv1 = cell1 + l1 * cell;
+  }
+
+// Sculpted 3D turbulent filament detail & physical blackbody thermal contrast for remastered
+// particles.d fire flipbooks. Runs on pre-gain textureEmmisive() radiance (exposure-independent)
+// right BEFORE particles.d "hdr" edge-vs-core gain separation so carved valleys stay deep glowing
+// crimson-orange while blazing inner ridges leap cleanly into incandescent white-gold.
+vec3 evalFlipbookFlameDetail(vec3 linearEmissive, vec2 uv0, uint packedStyle, vec3 wpos) {
+  const float peak = max(linearEmissive.r, max(linearEmissive.g, linearEmissive.b));
+  if(peak < 0.008)
+    return vec3(0.0);
+
+  const vec2  grid   = vec2(float((packedStyle >> 8u) & 0xFFu), float((packedStyle >> 16u) & 0xFFu));
+  const vec2  local  = (grid.x >= 1.0 && grid.y >= 1.0) ? fract(uv0 * grid) : uv0;
+  const float height = clamp(1.0 - local.y, 0.0, 1.0);
+
+  // Domain-warped high-frequency rising 3D turbulence + sprite-local phase so stacked campfire
+  // layers & close-up wall torches carve crisp independent fiery tendrils.
+  const float time = float(scene.tickCount32 % 600000u) * 0.001;
+  vec3        qHi  = vec3(wpos.x * 0.115, wpos.y * 0.072 - time * 6.8, wpos.z * 0.115);
+  qHi.xz          += (local - vec2(0.5)) * 1.45;
+  const float w1   = hearthNoise3(qHi * 1.10 + vec3(3.7, -time * 2.1, 6.1)) - 0.5;
+  const float turb = hearthFbm(qHi * 1.45 + vec3(w1 * 0.85, -height * 0.45, -w1 * 0.85));
+
+  // Carve crisp dark-orange convection pockets & lift hot licking tongues in the upper 85% of the flame,
+  // keeping the anchored wick/log base full and steady.
+  const float detailW  = smoothstep(0.06, 0.74, height);
+  const float ridge    = smoothstep(0.22, 0.78, turb);
+  const float carve    = mix(1.0, mix(0.36, 1.46, ridge), detailW);
+  // Tighten faint muddy fringe halo so outer silhouette edges read crisp against dark walls.
+  const float edgeTrim = smoothstep(0.015, 0.16, peak);
+  const float modPeak  = peak * carve * edgeTrim;
+
+  // Preserve custom non-fire magic tints; grade warm wood/pitch flames onto a rich blackbody ramp
+  // so mid-tongues burn molten orange-crimson instead of washing out to flat pastel yellow.
+  const bool warmHue = (linearEmissive.r >= linearEmissive.b * 1.15) &&
+                       (linearEmissive.r >= linearEmissive.g * 0.85);
+  if(!warmHue)
+    return linearEmissive * (carve * edgeTrim);
+
+  // Perceptual log mapping of textureEmmisive() [0..10] into physical flame temperature [0..1].
+  const float temp     = clamp(log2(1.0 + modPeak * 0.95) * 0.30, 0.0, 1.0);
+  const vec3  bb       = hearthBlackbody(temp);
+  const float bbPeak   = max(bb.r, max(bb.g, bb.b));
+  const vec3  bbNorm   = bb / max(bbPeak, 1e-4);
+  const vec3  srcNorm  = linearEmissive / max(peak, 1e-4);
+
+  // Blend authored flame palette with physical blackbody chromaticity (stronger in mid/rim tongues
+  // where additive stacking otherwise desaturates into cream-yellow).
+  const float gradeW   = mix(0.62, 0.35, smoothstep(0.72, 0.98, temp));
+  const vec3  graded   = mix(srcNorm, bbNorm, gradeW);
+  return graded * modPeak;
   }
 #endif
 
