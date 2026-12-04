@@ -1,4 +1,7 @@
 cmake_minimum_required(VERSION 3.12)
+if(POLICY CMP0116)
+  cmake_policy(SET CMP0116 NEW)
+endif()
 
 project(GothicShaders)
 
@@ -23,6 +26,21 @@ file(GLOB_RECURSE GLSL_SOURCES
 find_program(GLSLANGVALIDATOR glslangValidator "/opt/homebrew/bin" NO_CMAKE_FIND_ROOT_PATH)
 if(NOT GLSLANGVALIDATOR)
   message(FATAL_ERROR "glslangValidator required")
+endif()
+
+option(GOTHIC_SHADER_DEBUG "Embed full GLSL source debug info (-g) in SPIR-V shaders" OFF)
+
+# Probe exact per-shader header dependency tracking (--depfile + CMake DEPFILE).
+set(GOTHIC_SHADER_DEPFILE OFF)
+if(CMAKE_GENERATOR MATCHES "Ninja" OR (CMAKE_GENERATOR MATCHES "Unix Makefiles" AND CMAKE_VERSION VERSION_GREATER_EQUAL "3.20"))
+  execute_process(
+    COMMAND "${GLSLANGVALIDATOR}" --help
+    OUTPUT_VARIABLE _glslang_help
+    ERROR_VARIABLE  _glslang_help_err
+    OUTPUT_STRIP_TRAILING_WHITESPACE)
+  if("${_glslang_help}${_glslang_help_err}" MATCHES "--depfile")
+    set(GOTHIC_SHADER_DEPFILE ON)
+  endif()
 endif()
 
 function(add_shader OUTPUT SOURCE)
@@ -56,10 +74,9 @@ function(add_shader OUTPUT SOURCE)
     list(APPEND VARS "-DWORKGROUP_SIZE=64")
   endif()
 
-  # debug info in shaders
-  if(${CMAKE_BUILD_TYPE} MATCHES "Debug")
-    list(APPEND VARS "-g")
-  else()
+  # Embed OpSource/OpLine debug info only in Debug builds or when explicitly requested.
+  # Without -g glslangValidator still emits OpName and OpSourceExtension needed by Tempest.
+  if(GOTHIC_SHADER_DEBUG OR CMAKE_BUILD_TYPE MATCHES "Debug")
     list(APPEND VARS "-g")
   endif()
 
@@ -69,17 +86,32 @@ function(add_shader OUTPUT SOURCE)
   list(APPEND GLSL_CMD "--P")
   list(APPEND GLSL_CMD "#extension GL_GOOGLE_include_directive:enable")
   list(APPEND GLSL_CMD "-I${CMAKE_SOURCE_DIR}/shader")
+  if(GOTHIC_SHADER_DEPFILE)
+    set(DEP_FILE "${OUTPUT_FILE}.d")
+    list(APPEND GLSL_CMD "--depfile" "${DEP_FILE}")
+  endif()
   list(APPEND GLSL_CMD ${SOURCE_FILE})
   list(APPEND GLSL_CMD "-o")
   list(APPEND GLSL_CMD ${OUTPUT_FILE})
 
-  add_custom_command(
-    OUTPUT     ${OUTPUT_FILE}
-    DEPENDS    ${SOURCE_FILE} ${GLSL_SOURCES}
-    COMMAND    ${CMAKE_COMMAND} -E make_directory "${PROJECT_BINARY_DIR}/sprv/"
-    COMMAND    ${GLSL_CMD}
-    VERBATIM
-    )
+  if(GOTHIC_SHADER_DEPFILE)
+    add_custom_command(
+      OUTPUT     ${OUTPUT_FILE}
+      DEPENDS    ${SOURCE_FILE}
+      DEPFILE    ${DEP_FILE}
+      COMMAND    ${CMAKE_COMMAND} -E make_directory "${PROJECT_BINARY_DIR}/sprv/"
+      COMMAND    ${GLSL_CMD}
+      VERBATIM
+      )
+  else()
+    add_custom_command(
+      OUTPUT     ${OUTPUT_FILE}
+      DEPENDS    ${SOURCE_FILE} ${GLSL_SOURCES}
+      COMMAND    ${CMAKE_COMMAND} -E make_directory "${PROJECT_BINARY_DIR}/sprv/"
+      COMMAND    ${GLSL_CMD}
+      VERBATIM
+      )
+  endif()
 endfunction(add_shader)
 
 # Ubershader flags:
@@ -107,8 +139,17 @@ endfunction(add_geom_shader)
 function(add_frag_shader OUTPUT)
   list(SUBLIST ARGV 1 -1 VARS)
 
-  add_shader("${OUTPUT}_slot.frag"         materials/main.frag  ${VARS})
-  add_shader("${OUTPUT}_bindless.frag"     materials/main.frag  ${VARS} -DBINDLESS)
+  set(FRAG_SOURCE "materials/main_translucent.frag")
+  if("-DDEPTH_ONLY" IN_LIST VARS)
+    set(FRAG_SOURCE "materials/main_depth.frag")
+  elseif("-DGBUFFER" IN_LIST VARS)
+    set(FRAG_SOURCE "materials/main_gbuffer.frag")
+  elseif("-DWATER" IN_LIST VARS)
+    set(FRAG_SOURCE "materials/main_water.frag")
+  endif()
+
+  add_shader("${OUTPUT}_slot.frag"         ${FRAG_SOURCE}  ${VARS})
+  add_shader("${OUTPUT}_bindless.frag"     ${FRAG_SOURCE}  ${VARS} -DBINDLESS)
 
   set(OPENGOTHIC_SHADERS      ${OPENGOTHIC_SHADERS}      PARENT_SCOPE)
   set(OPENGOTHIC_SHADERS_SPRV ${OPENGOTHIC_SHADERS_SPRV} PARENT_SCOPE)
@@ -322,29 +363,29 @@ add_shader(main_pfx_d_at.vert  materials/pfx.vert   "-DMESH_TYPE=4" -DDEPTH_ONLY
 add_shader(main_pfx_v.vert     materials/pfx.vert   "-DMESH_TYPE=4" -DDEPTH_ONLY -DVIRTUAL_SHADOW -DVT_COLOR)
 add_shader(main_pfx_v_at.vert  materials/pfx.vert   "-DMESH_TYPE=4" -DDEPTH_ONLY -DVIRTUAL_SHADOW -DVT_COLOR -DATEST)
 # materials pfx
-add_shader(main_pfx_g.frag     materials/main.frag  "-DMESH_TYPE=4" -DGBUFFER    -DVT_COLOR)
-add_shader(main_pfx_g_at.frag  materials/main.frag  "-DMESH_TYPE=4" -DGBUFFER    -DVT_COLOR -DATEST)
-add_shader(main_pfx_f.frag     materials/main.frag  "-DMESH_TYPE=4" -DFORWARD    -DVT_COLOR)
-add_shader(main_pfx_f_at.frag  materials/main.frag  "-DMESH_TYPE=4" -DFORWARD    -DVT_COLOR -DATEST)
-add_shader(main_pfx_e.frag     materials/main.frag  "-DMESH_TYPE=4" -DEMISSIVE   -DVT_COLOR)
-add_shader(main_pfx_e_at.frag  materials/main.frag  "-DMESH_TYPE=4" -DEMISSIVE   -DVT_COLOR -DATEST)
-add_shader(main_pfx_m.frag     materials/main.frag  "-DMESH_TYPE=4" -DEMISSIVE   -DVT_COLOR -DMULTIPLY)
-add_shader(main_pfx_x.frag     materials/main.frag  "-DMESH_TYPE=4" -DGHOST      -DVT_COLOR)
-add_shader(main_pfx_x_at.frag  materials/main.frag  "-DMESH_TYPE=4" -DGHOST      -DVT_COLOR -DATEST)
-add_shader(main_pfx_d.frag     materials/main.frag  "-DMESH_TYPE=4" -DDEPTH_ONLY -DVT_COLOR)
-add_shader(main_pfx_d_at.frag  materials/main.frag  "-DMESH_TYPE=4" -DDEPTH_ONLY -DVT_COLOR -DATEST)
-add_shader(main_pfx_v.frag     materials/main.frag  "-DMESH_TYPE=4" -DDEPTH_ONLY -DVIRTUAL_SHADOW -DVT_COLOR)
-add_shader(main_pfx_v_at.frag  materials/main.frag  "-DMESH_TYPE=4" -DDEPTH_ONLY -DVIRTUAL_SHADOW -DVT_COLOR -DATEST)
+add_shader(main_pfx_g.frag     materials/main_gbuffer.frag     "-DMESH_TYPE=4" -DGBUFFER    -DVT_COLOR)
+add_shader(main_pfx_g_at.frag  materials/main_gbuffer.frag     "-DMESH_TYPE=4" -DGBUFFER    -DVT_COLOR -DATEST)
+add_shader(main_pfx_f.frag     materials/main_translucent.frag "-DMESH_TYPE=4" -DFORWARD    -DVT_COLOR)
+add_shader(main_pfx_f_at.frag  materials/main_translucent.frag "-DMESH_TYPE=4" -DFORWARD    -DVT_COLOR -DATEST)
+add_shader(main_pfx_e.frag     materials/main_translucent.frag "-DMESH_TYPE=4" -DEMISSIVE   -DVT_COLOR)
+add_shader(main_pfx_e_at.frag  materials/main_translucent.frag "-DMESH_TYPE=4" -DEMISSIVE   -DVT_COLOR -DATEST)
+add_shader(main_pfx_m.frag     materials/main_translucent.frag "-DMESH_TYPE=4" -DEMISSIVE   -DVT_COLOR -DMULTIPLY)
+add_shader(main_pfx_x.frag     materials/main_translucent.frag "-DMESH_TYPE=4" -DGHOST      -DVT_COLOR)
+add_shader(main_pfx_x_at.frag  materials/main_translucent.frag "-DMESH_TYPE=4" -DGHOST      -DVT_COLOR -DATEST)
+add_shader(main_pfx_d.frag     materials/main_depth.frag       "-DMESH_TYPE=4" -DDEPTH_ONLY -DVT_COLOR)
+add_shader(main_pfx_d_at.frag  materials/main_depth.frag       "-DMESH_TYPE=4" -DDEPTH_ONLY -DVT_COLOR -DATEST)
+add_shader(main_pfx_v.frag     materials/main_depth.frag       "-DMESH_TYPE=4" -DDEPTH_ONLY -DVIRTUAL_SHADOW -DVT_COLOR)
+add_shader(main_pfx_v_at.frag  materials/main_depth.frag       "-DMESH_TYPE=4" -DDEPTH_ONLY -DVIRTUAL_SHADOW -DVT_COLOR -DATEST)
 
 add_shader(main_pfx_orm.vert       materials/pfx.vert  "-DMESH_TYPE=4" -DVT_COLOR -DMATERIAL_MAPS)
 add_shader(main_pfx_d_at_orm.vert  materials/pfx.vert  "-DMESH_TYPE=4" -DVT_COLOR -DDEPTH_ONLY -DATEST -DMATERIAL_MAPS)
-add_shader(main_pfx_g_orm.frag     materials/main.frag "-DMESH_TYPE=4" -DVT_COLOR -DGBUFFER -DMATERIAL_MAPS)
-add_shader(main_pfx_g_at_orm.frag  materials/main.frag "-DMESH_TYPE=4" -DVT_COLOR -DGBUFFER -DATEST -DMATERIAL_MAPS)
-add_shader(main_pfx_g_hist.frag        materials/main.frag "-DMESH_TYPE=4" -DVT_COLOR -DGBUFFER -DHISTORY_OWNER)
-add_shader(main_pfx_g_at_hist.frag     materials/main.frag "-DMESH_TYPE=4" -DVT_COLOR -DGBUFFER -DATEST -DHISTORY_OWNER)
-add_shader(main_pfx_g_orm_hist.frag    materials/main.frag "-DMESH_TYPE=4" -DVT_COLOR -DGBUFFER -DMATERIAL_MAPS -DHISTORY_OWNER)
-add_shader(main_pfx_g_at_orm_hist.frag materials/main.frag "-DMESH_TYPE=4" -DVT_COLOR -DGBUFFER -DATEST -DMATERIAL_MAPS -DHISTORY_OWNER)
-add_shader(main_pfx_d_at_orm.frag  materials/main.frag "-DMESH_TYPE=4" -DVT_COLOR -DDEPTH_ONLY -DATEST -DMATERIAL_MAPS)
+add_shader(main_pfx_g_orm.frag     materials/main_gbuffer.frag "-DMESH_TYPE=4" -DVT_COLOR -DGBUFFER -DMATERIAL_MAPS)
+add_shader(main_pfx_g_at_orm.frag  materials/main_gbuffer.frag "-DMESH_TYPE=4" -DVT_COLOR -DGBUFFER -DATEST -DMATERIAL_MAPS)
+add_shader(main_pfx_g_hist.frag        materials/main_gbuffer.frag "-DMESH_TYPE=4" -DVT_COLOR -DGBUFFER -DHISTORY_OWNER)
+add_shader(main_pfx_g_at_hist.frag     materials/main_gbuffer.frag "-DMESH_TYPE=4" -DVT_COLOR -DGBUFFER -DATEST -DHISTORY_OWNER)
+add_shader(main_pfx_g_orm_hist.frag    materials/main_gbuffer.frag "-DMESH_TYPE=4" -DVT_COLOR -DGBUFFER -DMATERIAL_MAPS -DHISTORY_OWNER)
+add_shader(main_pfx_g_at_orm_hist.frag materials/main_gbuffer.frag "-DMESH_TYPE=4" -DVT_COLOR -DGBUFFER -DATEST -DMATERIAL_MAPS -DHISTORY_OWNER)
+add_shader(main_pfx_d_at_orm.frag  materials/main_depth.frag "-DMESH_TYPE=4" -DVT_COLOR -DDEPTH_ONLY -DATEST -DMATERIAL_MAPS)
 
 
 add_shader(item.vert                 inventory/item.vert)
