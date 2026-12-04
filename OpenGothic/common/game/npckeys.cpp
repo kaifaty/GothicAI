@@ -199,7 +199,7 @@ bool NpcKeys::set(Npc& npc, const KeyState& keys, uint64_t ttlMs) {
   }
 
 bool NpcKeys::enabled(const Npc& npc) {
-  return held.find(&npc)!=held.end();
+  return !held.empty() && held.find(&npc)!=held.end();
   }
 
 Tempest::Vec3 NpcKeys::physicalPosition(const Npc& npc) {

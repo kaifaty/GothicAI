@@ -70,7 +70,8 @@ bool NpcSimTick::qualifies(const Npc& npc, Scope scope) {
   if(npc.hasRagdoll() || npc.livingBody()!=nullptr)
     return false;
   // Body policies, the stand's keys and the observations act or sample on each step of the NPC.
-  if((BodyController::hasOwners() && BodyController::owns(npc)) || NpcKeys::enabled(npc) || BodyObservations::watched(npc))
+  if((BodyController::hasOwners() && BodyController::owns(npc)) || NpcKeys::enabled(npc) ||
+     (BodyObservations::watchedCount()!=0 && BodyObservations::watched(npc)))
     return false;
   if(scope==Scope::Graph) {
     if(npc.usesSimplifiedMovement())

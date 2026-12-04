@@ -98,6 +98,7 @@ class World final : public ClothWorld, public BloodDecalSource, public PhysicsHo
     void                 startSocietyProjection(double clockRate);
     void                 restoreSocietyProjection(double clockRate, Serialize& archive);
     void                 saveSocietyProjection(Serialize& archive);
+    bool                 hasSocietyProjection() const { return societyProjection!=nullptr; }
     bool                 societyHoldsRoutine(const Npc& npc, std::string_view blocker);
     void                 retainDeferredSocietyRoutine(const Npc& npc);
     bool                 societyHoldsRoutineAfterTick(const Npc& npc) const;

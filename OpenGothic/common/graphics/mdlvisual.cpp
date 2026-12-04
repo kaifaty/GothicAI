@@ -1179,13 +1179,15 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
     const float hold  = (ws==WeaponState::W2H || ws==WeaponState::Bow || ws==WeaponState::CBow ||
                          ws==WeaponState::Mage) ? 1.f : 0.f;
     const float world = npc->interactive()!=nullptr ? 1.f : 0.f;
-    const float ease  = 1.f - std::exp(-float(dt)/150.f);
-    const float h = rigHold  + (hold -rigHold )*ease;
-    const float w = rigWorld + (world-rigWorld)*ease;
-    auto settle = [](float v, float goal) { return std::abs(v-goal)<1e-3f ? goal : v; };
-    handsMoved = settle(h,hold)!=rigHold || settle(w,world)!=rigWorld;
-    rigHold    = settle(h,hold);
-    rigWorld   = settle(w,world);
+    if(rigHold!=hold || rigWorld!=world) {
+      const float ease  = 1.f - std::exp(-float(dt)/150.f);
+      const float h = rigHold  + (hold -rigHold )*ease;
+      const float w = rigWorld + (world-rigWorld)*ease;
+      auto settle = [](float v, float goal) { return std::abs(v-goal)<1e-3f ? goal : v; };
+      handsMoved = settle(h,hold)!=rigHold || settle(w,world)!=rigWorld;
+      rigHold    = settle(h,hold);
+      rigWorld   = settle(w,world);
+      }
     }
 
   if(changed || handsMoved) {

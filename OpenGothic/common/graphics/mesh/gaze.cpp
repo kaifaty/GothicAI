@@ -298,6 +298,19 @@ bool Gaze::update(const Input& in) {
   return changed;
   }
 
+void Gaze::syncFromSkeleton(const Matrix4x4* tr, size_t numBones) {
+  if(!valid || head>=numBones || (!headTree.empty() && headTree.back()>=numBones) ||
+     (!chestTree.empty() && chestTree.back()>=numBones) || (!waistTree.empty() && waistTree.back()>=numBones))
+    return;
+  headPos = position(tr[head]);
+  hips    = {};
+  if(lthigh<numBones && rthigh<numBones) {
+    const Vec3 f = hipsForward(position(tr[lthigh]),position(tr[rthigh]));
+    if(length(f)>1.f)
+      hips = normalize(f);
+    }
+  }
+
 void Gaze::apply(Matrix4x4* tr, size_t numBones) {
   if(!valid || head>=numBones || (!headTree.empty() && headTree.back()>=numBones) ||
      (!chestTree.empty() && chestTree.back()>=numBones) || (!waistTree.empty() && waistTree.back()>=numBones))

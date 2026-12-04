@@ -73,12 +73,16 @@ void VisualObjects::Item::setObjMatrix(const Tempest::Matrix4x4& pos) {
 void VisualObjects::Item::setObjMatrix(const Tempest::Matrix4x4& pos, const Vec3& texturePosition) {
   if(owner!=nullptr) {
     auto& obj = owner->objects[id];
-    if(obj.pos!=pos) {
-      owner->updateRtAs(id);
-      ++obj.posStamp; // the level cache's selection inputs moved
-      if(obj.wind!=asset::AnimationType::NONE && !owner->canUseGpuWind(obj))
-        owner->windEntriesDirty = true;
+    if(obj.pos==pos) {
+      if(obj.textureCategory==Resources::TextureCategory::Static &&
+         (!obj.texturePlaced || obj.texturePosition!=texturePosition))
+        setTexturePosition(texturePosition);
+      return;
       }
+    owner->updateRtAs(id);
+    ++obj.posStamp; // the level cache's selection inputs moved
+    if(obj.wind!=asset::AnimationType::NONE && !owner->canUseGpuWind(obj))
+      owner->windEntriesDirty = true;
     obj.pos = pos;
     if(obj.textureCategory==Resources::TextureCategory::Static)
       setTexturePosition(texturePosition);

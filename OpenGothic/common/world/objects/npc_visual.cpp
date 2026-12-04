@@ -992,9 +992,11 @@ void Npc::updateAnimation(uint64_t dt, bool force) {
     }
   const bool frozen = spellFrozen();
   const bool clearedPhysicalPose = visual.clearPhysicalPose();
-  const auto camera = GameServices::inst().camera();
-  if(isPlayer() && camera!=nullptr && camera->isFree())
-    dt = 0;
+  if(isPlayer()) {
+    const auto camera = GameServices::inst().camera();
+    if(camera!=nullptr && camera->isFree())
+      dt = 0;
+    }
 
   updateCharacterVisualHeight();
 

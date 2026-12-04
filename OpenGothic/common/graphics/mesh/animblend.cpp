@@ -7,6 +7,7 @@
 #include <Tempest/Log>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -167,6 +168,10 @@ void AnimBlend::reset(size_t numBones) {
   lastTime = 0;
   activeOffsets = 0;
   drivenCount   = 0;
+  for(auto& w:drivenMask)
+    w = 0;
+  steadySeq     = nullptr;
+  steadyOrigin  = 0;
   dirtyDrivers  = false;
   easeSeq  = nullptr;
   external.clear();
@@ -191,6 +196,7 @@ void AnimBlend::transitionFrom(const Sample* shown, size_t numBones, uint64_t no
   for(auto& o:off)
     o = Offset();
   activeOffsets = 0;
+  steadySeq = nullptr;
   pend.clear();
   outTime = now;
   lastTime = 0;
@@ -486,6 +492,20 @@ bool AnimBlend::apply(const Sample* raw, Sample* out, size_t numBones, uint64_t 
       if(next)
         std::copy_n(out,numBones,last.data());
       std::copy_n(raw,numBones,out);
+      } else if(numBones<=256) {
+      const size_t words = (numBones+63)>>6;
+      for(size_t w=0; w<words; ++w) {
+        uint64_t bits = drivenMask[w];
+        if(w+1==words && (numBones&63)!=0)
+          bits &= (uint64_t(1)<<(numBones&63)) - 1;
+        while(bits!=0) {
+          const size_t i = (w<<6) + size_t(std::countr_zero(bits));
+          bits &= bits - 1;
+          if(next)
+            last[i] = out[i];
+          out[i] = raw[i];
+          }
+        }
       } else {
       for(size_t i=0; i<numBones; ++i) {
         if(cur[i].seq==nullptr)

@@ -385,7 +385,8 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
   DynamicWorld::ReadOnlyQueryScope readOnly(owner.physic(),false);
   const auto& cfg      = NpcSimTick::config();
   const bool  profiled = FrameProfile::enabled();
-  const bool  societyEarly = owner.societyEarlyTickEnabled();
+  const bool  hasSociety = owner.hasSocietyProjection();
+  const bool  societyEarly = hasSociety && owner.societyEarlyTickEnabled();
   const bool  persistent = owner.persistentIdleEnabled();
   const bool  farIdleActive = !frozen && farIdleEnabled();
   uint64_t simTicked = 0, simDeferred = 0, simNative = 0;
@@ -468,7 +469,8 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
       state.pending = owed;
       ++simDeferred;
       // Preserve Society's hold only if its native and visibility gates still pass.
-      owner.retainDeferredSocietyRoutine(npc);
+      if(hasSociety)
+        owner.retainDeferredSocietyRoutine(npc);
       } else {
       state.pending = 0;
       if(societyEarly && npc.processPolicy()==NpcProcessPolicy::AiFar2 &&
