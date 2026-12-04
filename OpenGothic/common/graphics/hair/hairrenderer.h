@@ -53,6 +53,7 @@ class HairRenderer final {
 
         void setObjMatrix(const Tempest::Matrix4x4& mat);
         void setVisible(bool visible);
+        void setScalpHidden(bool hidden);
         void setAsGhost(bool ghost);
         void setWetness(float wetness);
         void clearWetnessOverride();
@@ -169,6 +170,7 @@ class HairRenderer final {
     struct Slot final {
       bool                             alive          = false;
       bool                             visible        = true;
+      bool                             scalpHidden    = false;
       bool                             ghost          = false;
       bool                             hasPrevMat     = false;
       bool                             capActive      = false;
@@ -197,6 +199,7 @@ class HairRenderer final {
     void freeSlot(uint32_t id);
     void setSlotMatrix(uint32_t id, const Tempest::Matrix4x4& mat);
     void setSlotVisible(uint32_t id, bool visible);
+    void setSlotScalpHidden(uint32_t id, bool hidden);
     void setSlotGhost(uint32_t id, bool ghost);
     void setSlotWetness(uint32_t id, float wetness);
     void clearSlotWetnessOverride(uint32_t id);

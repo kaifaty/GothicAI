@@ -1,6 +1,9 @@
 #include "hairrenderer.h"
+#include "hairhelmet.h"
 
 #include "graphics/mesh/protomesh.h"
+#include "graphics/mesh/renderrig.h"
+#include "graphics/mesh/skeleton.h"
 #include "graphics/sceneglobals.h"
 #include "graphics/shaders.h"
 
@@ -110,6 +113,11 @@ void HairRenderer::Item::setObjMatrix(const Tempest::Matrix4x4& mat) {
 void HairRenderer::Item::setVisible(bool visible) {
   if(owner != nullptr)
     owner->setSlotVisible(id, visible);
+  }
+
+void HairRenderer::Item::setScalpHidden(bool hidden) {
+  if(owner != nullptr)
+    owner->setSlotScalpHidden(id, hidden);
   }
 
 void HairRenderer::Item::setAsGhost(bool ghost) {
@@ -227,6 +235,7 @@ HairRenderer::Item HairRenderer::add(const HairAsset* asset, const Tempest::Text
   Slot& s          = slots[id];
   s.alive          = true;
   s.visible        = true;
+  s.scalpHidden    = false;
   s.ghost          = false;
   s.hasPrevMat     = false;
   s.capActive      = false;
@@ -311,6 +320,22 @@ void HairRenderer::setSlotVisible(uint32_t id, bool visible) {
     slots[id].capActive = false;
     for(auto& c : slots[id].capItems)
       c.setVisible(false);
+    }
+  }
+
+void HairRenderer::setSlotScalpHidden(uint32_t id, bool hidden) {
+  if(id >= slots.size() || !slots[id].alive)
+    return;
+  Slot& s = slots[id];
+  if(s.scalpHidden == hidden)
+    return;
+  s.scalpHidden = hidden;
+  if(hidden) {
+    s.capActive = false;
+    for(auto& c : s.capItems)
+      c.setVisible(false);
+    } else {
+    s.forceSimReset = true;
     }
   }
 
@@ -463,7 +488,7 @@ void HairRenderer::prepare(uint8_t fId) {
     const float distM         = distCm * 0.01f;
     const float pixelAtHeadCm = (py > 1e-5f && resY > 0.f) ? (2.f * distCm / (py * resY)) : 0.05f;
 
-    const bool showCap = !s.capItems.empty() && HairLod::capAlpha(distM) > 0.01f;
+    const bool showCap = !s.scalpHidden && !s.capItems.empty() && HairLod::capAlpha(distM) > 0.01f;
     if(showCap != s.capActive) {
       s.capActive = showCap;
       for(auto& c : s.capItems)
@@ -492,7 +517,7 @@ void HairRenderer::prepare(uint8_t fId) {
 
     // Phase H2: evaluate GPU guide physics tier, capsules, inertia, and WorldWind.
     s.simTier = HairPhysics::Tier2;
-    if(physOn && asset.hasGuides() && !s.guideStateSsbo.isEmpty()) {
+    if(!s.scalpHidden && physOn && asset.hasGuides() && !s.guideStateSsbo.isEmpty()) {
       const bool mustReset = s.forceSimReset || tickRewind || !s.motion.initialized;
       if(tickPaused && !mustReset) {
         s.simTier = HairPhysics::evaluateTier(distM);
@@ -527,6 +552,10 @@ void HairRenderer::prepare(uint8_t fId) {
     const Tempest::StorageBuffer* slotGuideBuf = !s.guideStateSsbo.isEmpty() ? &s.guideStateSsbo : &dummyGuideStateSsbo;
 
     for(const HairGroupDesc& grp : asset.groups()) {
+      if(s.scalpHidden && (grp.kind == HairGroupKind::HairCrown ||
+                           grp.kind == HairGroupKind::HairDynamic ||
+                           grp.kind == HairGroupKind::HairShort))
+        continue;
       const HairGroupLod lod = HairLod::evaluateGroup(grp, distM, scale, pixelAtHeadCm, lodParams);
       if(lod.activeStrands == 0)
         continue;
@@ -873,3 +902,42 @@ void HairRenderer::drawShadow(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uin
     cmd.draw(nullptr, 0, dc.vertexCount);
     }
   }
+
+namespace HairHelmet {
+
+bool bodyCoversHead(const ProtoMesh*          body,
+                    const Skeleton*           sk,
+                    const RenderRig*          rig,
+                    const Tempest::Matrix4x4* rigBind,
+                    size_t                    rigCount) {
+  if(body == nullptr || sk == nullptr || sk->BIP01_HEAD >= sk->nodes.size())
+    return false;
+
+  // Check skinned geometry weighted to BIP01 HEAD reaching into a full helmet/hood/wig crown
+  // (>= 26.5 cm in BIP01 HEAD local +X). Note: rigid body->attach entries on BIP01 HEAD are NOT
+  // used because several open-head armors (ARMOR_DJG_L, ARMOR_PIR_L/M_ADDON) carry dummy head
+  // attachments that are replaced by the character's head, and ARMOR_PIR_H_ADDON's open tricorn
+  // hat (25.8 cm) sits naturally over the hero's hair and ponytail.
+  if(rig != nullptr && rigBind != nullptr) {
+    auto invHead = sk->tr[sk->BIP01_HEAD];
+    invHead.inverse();
+    for(size_t r = 0; r < body->nodePoints.size() && r < rigCount; ++r) {
+      if(rig->sourceOf(r) != sk->BIP01_HEAD || body->nodePoints[r].empty())
+        continue;
+      auto toHead = invHead;
+      toHead.mul(rigBind[r]);
+      for(auto pt : body->nodePoints[r]) {
+        toHead.project(pt);
+        if(pt.x >= HeadCrownThresholdCm)
+          return true;
+        }
+      }
+    return false;
+    }
+
+  if(sk->BIP01_HEAD < body->nodePoints.size())
+    return pointsCoverHead(body->nodePoints[sk->BIP01_HEAD]);
+  return false;
+  }
+
+} // namespace HairHelmet

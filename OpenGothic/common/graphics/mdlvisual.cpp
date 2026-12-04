@@ -6,6 +6,7 @@
 #include "graphics/mesh/skeleton.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/mesh/renderrig.h"
+#include "graphics/hair/hairhelmet.h"
 #include "game/serialize.h"
 #include "world/objects/npc.h"
 #include "world/objects/interactive.h"
@@ -580,8 +581,26 @@ void MdlVisual::implSetBody(Npc* npc, World& world, MeshObjects::Mesh&& body, co
   if(hnpcVisual)
     hnpcVisual->setMesh(&view,bodySkin());
   fitHitZones();
+  updateHelmetHairVisibility();
   if(rigChanged)
     syncAttaches();  // the head and the hands: from the rig's sockets or back on Gothic's nodes
+  }
+
+void MdlVisual::updateHelmetHairVisibility() {
+  std::vector<Matrix4x4> rigBind;
+  size_t                 rigCount = 0;
+  if(bodyRig!=nullptr && skeleton!=nullptr)
+    skinOf(skeleton->tr.data(),skeleton->tr.size(),rigBind,rigCount);
+  helmetHidesHair = HairHelmet::enabled() &&
+                    HairHelmet::bodyCoversHead(view.protoMesh(),skeleton,bodyRig,rigBind.data(),rigCount);
+  if(groomRig) {
+    if(!groomRig->hairV2.view.isEmpty())
+      groomRig->hairV2.view.setScalpHidden(helmetHidesHair);
+    if(!groomRig->groom.view.isEmpty())
+      groomRig->groom.view.setVisible(!helmetHidesHair);
+    }
+  if(const auto* hm = headMesh())
+    head.view.setHeadPartVisible(*hm,"hair",!helmetHidesHair);
   }
 
 void MdlVisual::fitHitZones() {

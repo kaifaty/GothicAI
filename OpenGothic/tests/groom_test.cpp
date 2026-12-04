@@ -2,6 +2,7 @@
 // (Phase H0: reports/render-features/2026-12-01-hair-next-gen/README.md).
 
 #include "graphics/hair/hairformat.h"
+#include "graphics/hair/hairhelmet.h"
 #include "graphics/hair/hairlod.h"
 #include "graphics/hair/hairphysics.h"
 #include "graphics/hair/hairskin.h"
@@ -631,6 +632,38 @@ void testWetnessAndAntiAliasing() {
   require((idFarHi - idFarLo) < 0.20f, "3 m AA filter compresses strandId shift variance to prevent braid moire");
   }
 
+void testHelmetHairDetection() {
+  // 1. Bare body / non-helmet armor neck ring (local X along head bone <= 12 cm): must NOT hide hair.
+  const Tempest::Vec3 bareNeck[] = {
+    { 3.5f,  2.0f,  5.0f},
+    { 6.4f, -1.5f, -4.5f},
+    {11.4f,  0.0f,  0.0f}, // MPFB upper neck max
+    };
+  require(!HairHelmet::pointsCoverHead(bareNeck, 3),
+          "bare body and MPFB neck vertices (<= 11.4 cm) must not trigger helmet hiding");
+
+  // 2. Boundary check around HeadCrownThresholdCm (26.5 cm): keeps open-nape tricorn hat (25.8 cm)
+  //    with hair intact while hiding scalp/ponytail under all full helmets & hoods (>= 27.2 cm).
+  const Tempest::Vec3 pirateHat[]      = {{4.0f, 0.f, 0.f}, {25.8f, 1.f, 0.f}};
+  const Tempest::Vec3 atThreshold[]    = {{26.5f, 0.f, 0.f}};
+  const Tempest::Vec3 paladinMidHelm[] = {{5.0f, 0.f, 0.f}, {27.2f, 0.f, 1.f}};
+  const Tempest::Vec3 paladinHelm[]    = {{5.0f, 0.f, 0.f}, {31.8f, 0.f, 2.f}};
+  require(!HairHelmet::pointsCoverHead(pirateHat,      2), "open pirate tricorn hat (25.8 cm) keeps hair visible");
+  require( HairHelmet::pointsCoverHead(atThreshold,    1), "point at 26.5 cm covers head");
+  require( HairHelmet::pointsCoverHead(paladinMidHelm, 2), "paladin mail coif (27.2 cm) hides hair");
+  require( HairHelmet::pointsCoverHead(paladinHelm,    2), "paladin helmet crown (31.8 cm) hides hair");
+  require(!HairHelmet::pointsCoverHead(nullptr,        0), "empty point list does not cover head");
+
+  // 3. Env switch OPENGOTHIC_HELMET_HIDE_HAIR=0 disables hiding; default is enabled.
+  unsetenv("OPENGOTHIC_HELMET_HIDE_HAIR");
+  require(HairHelmet::enabled(), "helmet hair hiding is enabled by default");
+  setenv("OPENGOTHIC_HELMET_HIDE_HAIR", "0", 1);
+  require(!HairHelmet::enabled(), "OPENGOTHIC_HELMET_HIDE_HAIR=0 disables helmet hair hiding");
+  setenv("OPENGOTHIC_HELMET_HIDE_HAIR", "1", 1);
+  require(HairHelmet::enabled(), "OPENGOTHIC_HELMET_HIDE_HAIR=1 enables helmet hair hiding");
+  unsetenv("OPENGOTHIC_HELMET_HIDE_HAIR");
+  }
+
 } // namespace
 
 int main() {
@@ -645,6 +678,7 @@ int main() {
     testSkinAttachment(tmp);
     testGuidePhysicsCpu(tmp);
     testWetnessAndAntiAliasing();
+    testHelmetHairDetection();
     std::cout << "{\"test\":\"groom\",\"passed\":true,\"assertions\":" << checks << "}\n";
     return 0;
     }

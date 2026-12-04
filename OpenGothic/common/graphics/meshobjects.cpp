@@ -10,6 +10,7 @@
 #include "graphics/mesh/pose.h"
 #include "graphics/mesh/attachbinder.h"
 #include "graphics/mesh/protomesh.h"
+#include "gltfmesh.h"
 
 #include "visualobjects.h"
 #include "worldchunksruntime.h"
@@ -92,6 +93,32 @@ void MeshObjects::Mesh::setWind(asset::AnimationType m, float intensity) {
 void MeshObjects::Mesh::setVisible(bool visible) {
   for(size_t i=0;i<subCount;++i)
     sub[i].setVisible(visible);
+  }
+
+void MeshObjects::Mesh::setHeadPartVisible(const GltfHeadMesh& head, std::string_view partName, bool visible) {
+  size_t pFirst = 0, pEnd = 0;
+  for(const auto& part : head.parts) {
+    if(part.name == partName) {
+      pFirst = part.firstVertex;
+      pEnd   = pFirst + part.vertexCount;
+      break;
+      }
+    }
+  if(pFirst >= pEnd || head.renderVertexIds.empty())
+    return;
+  for(size_t i = 0; i < subCount; ++i) {
+    const auto [rFirst, rEnd] = sub[i].vertexRange();
+    bool matches = false;
+    for(uint32_t rv = rFirst; rv < rEnd && rv < head.renderVertexIds.size(); ++rv) {
+      const uint32_t lv = head.renderVertexIds[rv];
+      if(lv == UINT32_MAX)
+        continue;
+      matches = (lv >= pFirst && lv < pEnd);
+      break;
+      }
+    if(matches)
+      sub[i].setVisible(visible);
+    }
   }
 
 void MeshObjects::Mesh::setDeformation(const std::vector<Tempest::Vec4>& vertices) {

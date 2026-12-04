@@ -286,6 +286,20 @@ def main():
         i = argv.index('--skin')
         skin_override = os.path.abspath(os.path.expanduser(argv[i + 1]))
         del argv[i:i + 2]
+    instance_id = 'PC_HERO'
+    if '--instance' in argv:
+        i = argv.index('--instance')
+        instance_id = argv[i + 1].strip().upper()
+        del argv[i:i + 2]
+    slug = ''
+    if '--slug' in argv:
+        i = argv.index('--slug')
+        slug = argv[i + 1].strip().lower()
+        del argv[i:i + 2]
+    if not slug:
+        slug = 'hero' if instance_id == 'PC_HERO' else instance_id.lower()
+    mat_folder = 'head' if slug == 'hero' else f'head_{slug}'
+    mat_prefix = f'OWN_{slug.upper()}_HEAD'
     rest_skin_only = '--rest-skin-only' in argv
     if rest_skin_only:
         argv.remove('--rest-skin-only')
@@ -570,7 +584,7 @@ def main():
         ob = _build_mesh_part(pname, V_loc, pv, puv, uvf, sh, cut_plane=cut_pl)
         mkey = MAT_MAP[pname]
         if mkey not in mats:
-            mats[mkey] = bpy.data.materials.new(f'OWN_HERO_HEAD_{mkey}')
+            mats[mkey] = bpy.data.materials.new(f'{mat_prefix}_{mkey}')
         ob.data.materials.append(mats[mkey])
         ob.select_set(True)
         n_tris = sum(len(p.vertices) - 2 for p in ob.data.polygons)
@@ -600,14 +614,14 @@ def main():
         ax_e = p_nxt_e - p_tie_e
         if np.linalg.norm(ax_e) < 1e-5:
             ax_e = to_export((tie_c + np.array([0.0, 0.0, -0.05]))[None, :])[0] - p_tie_e
-        tie_mat = bpy.data.materials.new('OWN_HERO_HEAD_HAIR_TIE')
+        tie_mat = bpy.data.materials.new(f'{mat_prefix}_HAIR_TIE')
         ob_tie = _build_cloth_hair_tie(p_tie_e, ax_e, S, tie_mat, r_inner_m=tie_r)
         ob_tie.select_set(True)
         has_hair_tie = True
         print(f'PART hair_tie: verts={len(ob_tie.data.vertices):5d}, tris={len(ob_tie.data.polygons)*2:5d} (r={tie_r*1000:.1f}mm cloth wrap)', flush=True)
 
     # Export GLB
-    hero_dir = os.path.join(content_root, 'characters', 'hero')
+    hero_dir = os.path.join(content_root, 'characters', slug)
     os.makedirs(hero_dir, exist_ok=True)
     glb_path = os.path.join(hero_dir, 'head.glb')
     bpy.ops.export_scene.gltf(
@@ -682,8 +696,8 @@ def main():
     )
 
     # Pack DDS textures via TEXPACK
-    png_dir = os.path.join(content_root, 'materials', 'head-png')
-    dds_dir = os.path.join(content_root, 'materials', 'head')
+    png_dir = os.path.join(content_root, 'materials', f'{mat_folder}-png')
+    dds_dir = os.path.join(content_root, 'materials', mat_folder)
     shutil.rmtree(png_dir, ignore_errors=True)
     os.makedirs(png_dir, exist_ok=True)
     os.makedirs(dds_dir, exist_ok=True)
@@ -717,35 +731,36 @@ def main():
 
     # Write materials.json & characters.json (auto-wires head.groom + hair_ramp.dds if present!)
     mat_json = {
-        'OWN_HERO_HEAD_SKIN.TGA': {
-            'albedo': 'head/skin.dds',
-            'normal': 'head/skin_normal.dds',
-            'orm': 'head/skin_orm.dds',
+        f'{mat_prefix}_SKIN.TGA': {
+            'albedo': f'{mat_folder}/skin.dds',
+            'normal': f'{mat_folder}/skin_normal.dds',
+            'orm': f'{mat_folder}/skin_orm.dds',
+            'skin': True,
         },
-        'OWN_HERO_HEAD_EYE.TGA': {'albedo': 'head/eye.dds', 'orm': 'head/eye_orm.dds', 'eye': True},
-        'OWN_HERO_HEAD_TEETH.TGA': {
-            'albedo': 'head/teeth.dds',
-            **({'orm': 'head/teeth_orm.dds'} if os.path.exists(os.path.join(dds_dir, 'teeth_orm.dds')) else {}),
+        f'{mat_prefix}_EYE.TGA': {'albedo': f'{mat_folder}/eye.dds', 'orm': f'{mat_folder}/eye_orm.dds', 'eye': True},
+        f'{mat_prefix}_TEETH.TGA': {
+            'albedo': f'{mat_folder}/teeth.dds',
+            **({'orm': f'{mat_folder}/teeth_orm.dds'} if os.path.exists(os.path.join(dds_dir, 'teeth_orm.dds')) else {}),
         },
-        'OWN_HERO_HEAD_TONGUE.TGA': {
-            'albedo': 'head/tongue.dds',
-            **({'orm': 'head/tongue_orm.dds'} if os.path.exists(os.path.join(dds_dir, 'tongue_orm.dds')) else {}),
+        f'{mat_prefix}_TONGUE.TGA': {
+            'albedo': f'{mat_folder}/tongue.dds',
+            **({'orm': f'{mat_folder}/tongue_orm.dds'} if os.path.exists(os.path.join(dds_dir, 'tongue_orm.dds')) else {}),
         },
-        'OWN_HERO_HEAD_LASHES.TGA': {'albedo': 'head/lashes.dds'},
+        f'{mat_prefix}_LASHES.TGA': {'albedo': f'{mat_folder}/lashes.dds'},
     }
     if has_hair_tie:
-        mat_json['OWN_HERO_HEAD_HAIR_TIE.TGA'] = {
-            'albedo': 'head/hair_tie.dds',
-            'normal': 'head/hair_tie_normal.dds',
-            'orm': 'head/hair_tie_orm.dds',
+        mat_json[f'{mat_prefix}_HAIR_TIE.TGA'] = {
+            'albedo': f'{mat_folder}/hair_tie.dds',
+            'normal': f'{mat_folder}/hair_tie_normal.dds',
+            'orm': f'{mat_folder}/hair_tie_orm.dds',
         }
-    hero_entry = {'head': 'hero/head.glb', 'face': 'hero/head.face.json'}
+    hero_entry = {'head': f'{slug}/head.glb', 'face': f'{slug}/head.face.json'}
     if os.path.exists(os.path.join(hero_dir, 'head.groom')):
-        hero_entry['groom'] = 'hero/head.groom'
-        mat_json['OWN_HERO_HEAD_STRANDS.TGA'] = {'albedo': 'head/hair_ramp.dds', 'hair': True, 'strand': True}
+        hero_entry['groom'] = f'{slug}/head.groom'
+        mat_json[f'{mat_prefix}_STRANDS.TGA'] = {'albedo': f'{mat_folder}/hair_ramp.dds', 'hair': True, 'strand': True}
     json.dump(mat_json, open(os.path.join(content_root, 'materials', 'materials.json'), 'w'), indent=2)
-    json.dump({'PC_HERO': hero_entry}, open(os.path.join(content_root, 'characters', 'characters.json'), 'w'), indent=2)
-    print(f'ICT_EXPORT DONE -> {content_root}', flush=True)
+    json.dump({instance_id: hero_entry}, open(os.path.join(content_root, 'characters', 'characters.json'), 'w'), indent=2)
+    print(f'ICT_EXPORT DONE ({instance_id} -> {slug}) -> {content_root}', flush=True)
 
 
 if __name__ == '__main__':
