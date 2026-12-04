@@ -12,25 +12,29 @@ BumpSignal::Result BumpSignal::update(State& state, const Input& input) {
   const uint64_t moveStart = input.nowMs>=input.dtMs ? input.nowMs-input.dtMs : 0;
   const uint64_t windowStart = moveStart>=300 ? moveStart-300 : 0;
   while(state.count>0 && state.speeds[state.first].endMs<=windowStart) {
+    if(state.speeds[state.first].speed!=0.f && state.nonZeroCount>0)
+      --state.nonZeroCount;
     state.first = (state.first+1)%state.speeds.size();
     --state.count;
     }
-  double distance = 0;
-  uint64_t duration = 0;
-  for(size_t i=0; i<state.count; ++i) {
-    const auto& sample = state.speeds[(state.first+i)%state.speeds.size()];
-    const auto begin = std::max(sample.beginMs,windowStart);
-    const auto end = std::min(sample.endMs,moveStart);
-    if(end>begin) {
-      distance += double(sample.speed)*double(end-begin);
-      duration += end-begin;
+  if(state.nonZeroCount>0) {
+    double distance = 0;
+    uint64_t duration = 0;
+    for(size_t i=0; i<state.count; ++i) {
+      const auto& sample = state.speeds[(state.first+i)%state.speeds.size()];
+      const auto begin = std::max(sample.beginMs,windowStart);
+      const auto end = std::min(sample.endMs,moveStart);
+      if(end>begin) {
+        distance += double(sample.speed)*double(end-begin);
+        duration += end-begin;
+        }
       }
+    if(duration>0)
+      result.avgSpeed = float(distance/double(duration));
     }
-  if(duration>0)
-    result.avgSpeed = float(distance/double(duration));
 
-  const float requestedLength = std::hypot(input.requested.x,input.requested.z);
-  const float normalLength = std::hypot(input.normal.x,input.normal.z);
+  const float requestedLength = (input.requested.x==0.f && input.requested.z==0.f) ? 0.f : std::hypot(input.requested.x,input.requested.z);
+  const float normalLength = (input.normal.x==0.f && input.normal.z==0.f) ? 0.f : std::hypot(input.normal.x,input.normal.z);
   float acceptedForward = 0;
   if(requestedLength>0) {
     acceptedForward = (input.accepted.x*input.requested.x+input.accepted.z*input.requested.z)/requestedLength;
@@ -63,11 +67,15 @@ BumpSignal::Result BumpSignal::update(State& state, const Input& input) {
   // Append only after deciding: a stopped impact move must not lower its own speed estimate.
   if(input.dtMs>0) {
     if(state.count==state.speeds.size()) {
+      if(state.speeds[state.first].speed!=0.f && state.nonZeroCount>0)
+        --state.nonZeroCount;
       state.first = (state.first+1)%state.speeds.size();
       --state.count;
       }
-    state.speeds[(state.first+state.count)%state.speeds.size()] =
-        {moveStart,input.nowMs,acceptedForward*1000.f/float(input.dtMs)};
+    const float sampleSpeed = acceptedForward*1000.f/float(input.dtMs);
+    state.speeds[(state.first+state.count)%state.speeds.size()] = {moveStart,input.nowMs,sampleSpeed};
+    if(sampleSpeed!=0.f)
+      ++state.nonZeroCount;
     ++state.count;
     }
   return result;

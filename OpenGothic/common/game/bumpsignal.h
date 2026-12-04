@@ -37,7 +37,7 @@ namespace BumpSignal {
       };
     // 64 moves cover the 300 ms window down to 4.7 ms a move; faster frames keep the newest ones.
     std::array<Sample,64> speeds;
-    size_t first = 0, count = 0;
+    size_t first = 0, count = 0, nonZeroCount = 0;
     uint64_t lastReactionMs = 0;
     bool reacted = false;
     bool contact = false;

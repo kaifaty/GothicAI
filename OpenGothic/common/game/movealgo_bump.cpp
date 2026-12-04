@@ -53,6 +53,40 @@ void logBump(const Npc& who, const Npc* other, const BumpHit& hit, bool dynamic,
 
 void MoveAlgo::tickBumpSignal(uint64_t dt, const Vec3& origin, const Vec3& displacement,
                              const DynamicWorld::NpcItem::VirtualMoveResult& moved, bool meleeStep) {
+  const auto& flag = Settings::physicsFlags();
+  const bool anyEnabled = flag.bumpReactions || flag.wallReach || flag.wallStop;
+  const bool stationary = displacement.x==0.f && displacement.z==0.f &&
+                          moved.obstacleNormal.x==0.f && moved.obstacleNormal.y==0.f && moved.obstacleNormal.z==0.f;
+  if(stationary && anyEnabled && bumpSignal!=nullptr && bumpSignal->nonZeroCount==0 && !bumpSignal->contact &&
+     reachSignal.press==0.f && !reachSignal.warn && reachSignal.grace==0 &&
+     !reach.warn && reach.press==0.f && !reach.hands && !reach.plant && !reach.waist && !reach.flat) {
+    const uint64_t now = npc.world().tickCount();
+    const uint64_t moveStart = now>=dt ? now-dt : 0;
+    const uint64_t windowStart = moveStart>=300 ? moveStart-300 : 0;
+    auto& st = *bumpSignal;
+    while(st.count>0 && st.speeds[st.first].endMs<=windowStart) {
+      st.first = (st.first+1)%st.speeds.size();
+      --st.count;
+      }
+    if(dt>0) {
+      if(st.count==st.speeds.size()) {
+        st.first = (st.first+1)%st.speeds.size();
+        --st.count;
+        }
+      st.speeds[(st.first+st.count)%st.speeds.size()] = {moveStart,now,0.f};
+      ++st.count;
+      }
+    if(now<reach.tick || now-reach.tick>200)
+      reach = {};
+    reach.timeToHit = -1;
+    reach.person    = moved.obstacleNpc!=nullptr;
+    reach.avgSpeed  = 0.f;
+    reach.radius    = npc.physic.capsuleRadius();
+    reach.tick      = now;
+    reach.stop      = wallStopping;
+    return;
+    }
+
   const auto bs = npc.bodyStateMasked();
   BumpSignal::Input input;
   input.nowMs = npc.world().tickCount();
@@ -62,8 +96,7 @@ void MoveAlgo::tickBumpSignal(uint64_t dt, const Vec3& origin, const Vec3& displ
   input.normal = moved.obstacleNormal;
   input.obstacle = moved.obstacleNormal!=Vec3();
   // the hands, the stand and the wall stop read the same observations: the answer below is the bump's own
-  const auto& flag = Settings::physicsFlags();
-  input.enabled = flag.bumpReactions || flag.wallReach || flag.wallStop;
+  input.enabled = anyEnabled;
   input.human = npc.isHuman();
   input.grounded = moved.grounded && !moved.collision.preFall;
   input.airborne = flags==InAir;
@@ -131,7 +164,7 @@ void MoveAlgo::tickReachSignal(uint64_t dt, const Vec3& origin, const Vec3& disp
     reachSignal = {};
     reach = {};
     }
-  const float length = std::hypot(displacement.x,displacement.z);
+  const float length = (displacement.x==0.f && displacement.z==0.f) ? 0.f : std::hypot(displacement.x,displacement.z);
   const bool v2 = Ragdoll::activeRagdollV2();
   ReachSignal::Input input;
   input.dtMs     = dt;
