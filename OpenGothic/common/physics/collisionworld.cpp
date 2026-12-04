@@ -281,6 +281,7 @@ void CollisionWorld::CollisionBody::setObjMatrix(const Tempest::Matrix4x4& matri
     scaledShape = ::scaledShape(baseShape.GetPtr(),scale);
     if(buoyancyBaseShape!=nullptr) buoyancyShape=::scaledShape(buoyancyBaseShape.GetPtr(),scale);
     owner->impl->system.GetBodyInterface().SetShape(id,scaledShape.GetPtr(),false,JPH::EActivation::DontActivate);
+    owner->impl->broadphaseNeedsMaintenance = true;
     }
   owner->impl->system.GetBodyInterface().SetPositionAndRotationWhenChanged(id,transform.position,transform.rotation,JPH::EActivation::DontActivate);
   if(hasLastTransform) {
@@ -312,6 +313,7 @@ void CollisionWorld::CollisionBody::setObjMatrix(const Tempest::Matrix4x4& matri
     itemRestValid = false;
     itemSyncedSleeping = false;
     owner->itemsRecoveryDirty = true;
+    owner->rigidItemsSyncDirty = true;
     }
   }
 
@@ -369,6 +371,7 @@ void CollisionWorld::CollisionBody::setPosition(const Tempest::Vec3& position) {
     itemRestValid = false;
     itemSyncedSleeping = false;
     owner->itemsRecoveryDirty = true;
+    owner->rigidItemsSyncDirty = true;
     }
   }
 
@@ -387,6 +390,7 @@ void CollisionWorld::CollisionBody::setScale(const Tempest::Vec3& value) {
   scaledShape = std::move(result);
   if(buoyancyBaseShape!=nullptr) buoyancyShape=::scaledShape(buoyancyBaseShape.GetPtr(),scale);
   owner->impl->system.GetBodyInterface().SetShape(id,scaledShape.GetPtr(),false,JPH::EActivation::DontActivate);
+  owner->impl->broadphaseNeedsMaintenance = true;
   owner->bumpGeometryEpoch();
   }
 
@@ -395,6 +399,7 @@ void CollisionWorld::CollisionBody::setShape(JPH::ShapeRefC shape) {
   baseShape = std::move(shape);
   scaledShape = std::move(result);
   owner->impl->system.GetBodyInterface().SetShape(id,scaledShape.GetPtr(),false,JPH::EActivation::DontActivate);
+  owner->impl->broadphaseNeedsMaintenance = true;
   owner->bumpGeometryEpoch();
   }
 
@@ -576,6 +581,8 @@ bool CollisionWorld::CollisionBody::addImpulse(const Tempest::Vec3& impulseNs, N
   noiseCulpritResolver=&noiseCulpritNpc;
   setTraceCulprit(culprit);
   itemSyncedSleeping=false;
+  if(categoryId==DynamicWorld::C_Item)
+    owner->rigidItemsSyncDirty=true;
   return true;
   }
 
@@ -586,6 +593,8 @@ bool CollisionWorld::CollisionBody::addImpulseAtPoint(const Tempest::Vec3& impul
 
 void CollisionWorld::CollisionBody::setVelocity(const Tempest::Vec3& linear, const Tempest::Vec3& angular) {
   itemSyncedSleeping=false;
+  if(categoryId==DynamicWorld::C_Item)
+    owner->rigidItemsSyncDirty=true;
   owner->impl->system.GetBodyInterface().SetLinearAndAngularVelocity(id,toMeters(linear),JPH::Vec3(angular.x,angular.y,angular.z));
   }
 
@@ -596,7 +605,10 @@ void CollisionWorld::addBody(CollisionBody& body, const Tempest::Matrix4x4& matr
   body.itemRestTransform = matrix;
   body.scaledShape = ::scaledShape(body.baseShape.GetPtr(),body.scale);
   const auto type = mass>0 ? JPH::EMotionType::Dynamic : movable ? JPH::EMotionType::Kinematic : JPH::EMotionType::Static;
-  JPH::BodyCreationSettings settings(body.scaledShape.GetPtr(),transform.position,transform.rotation,type,JPH::ObjectLayer(body.categoryId));
+  const JPH::ObjectLayer objectLayer = (body.categoryId==DynamicWorld::C_Object && type==JPH::EMotionType::Kinematic)
+                                           ? kKinematicObjectLayer
+                                           : JPH::ObjectLayer(body.categoryId);
+  JPH::BodyCreationSettings settings(body.scaledShape.GetPtr(),transform.position,transform.rotation,type,objectLayer);
   settings.mFriction = friction;
   settings.mIsSensor = sensor;
   settings.mUserData = reinterpret_cast<JPH::uint64>(&body);
@@ -630,6 +642,7 @@ void CollisionWorld::addBody(CollisionBody& body, const Tempest::Matrix4x4& matr
   body.lastPosition = transform.position;
   body.lastRotation = transform.rotation;
   interface.AddBody(body.id,type==JPH::EMotionType::Dynamic && !startSleeping ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+  impl->broadphaseNeedsMaintenance = true;
   bodies.push_back(&body);
   if(Impl::isLandscapeCategory(body.categoryId))
     impl->bumpLandscapeStaticEpoch();
@@ -660,6 +673,7 @@ std::unique_ptr<CollisionWorld::DynamicBody> CollisionWorld::addDynamicBody(JPH:
   if(category==DynamicWorld::C_Item) {
     rigidItems.push_back(result.get());
     itemsRecoveryDirty = true;
+    rigidItemsSyncDirty = true;
     }
   else if(DynamicWorld::isFragment(category)) {
     rigidFragments.push_back(result.get());
@@ -726,7 +740,7 @@ CollisionWorld::BodyDigest CollisionWorld::bodyDigest() const {
     result.active += body.IsActive() ? 1 : 0;
     u32(id.GetIndexAndSequenceNumber());
     u32(uint32_t(body.GetMotionType()));
-    u32(uint32_t(body.GetObjectLayer()));
+    u32(uint32_t(logicalCategory(body.GetObjectLayer())));
     u32(uint32_t(body.IsSensor())|(uint32_t(body.IsActive())<<1));
     // Geometry, not just type and bounds: shared shapes are written once,
     // later references write only their ID.
@@ -754,11 +768,14 @@ void CollisionWorld::removeBody(CollisionBody& body) {
   auto& interface = impl->system.GetBodyInterface();
   interface.RemoveBody(body.id);
   interface.DestroyBody(body.id);
+  impl->broadphaseNeedsMaintenance = true;
   body.id = JPH::BodyID();
   bodies.erase(std::remove(bodies.begin(),bodies.end(),&body),bodies.end());
   rigid.erase(std::remove(rigid.begin(),rigid.end(),&body),rigid.end());
-  if(body.categoryId==DynamicWorld::C_Item)
+  if(body.categoryId==DynamicWorld::C_Item) {
     rigidItems.erase(std::remove(rigidItems.begin(),rigidItems.end(),&body),rigidItems.end());
+    rigidItemsSyncDirty = true;
+    }
   else if(DynamicWorld::isFragment(body.categoryId))
     rigidFragments.erase(std::remove(rigidFragments.begin(),rigidFragments.end(),&body),rigidFragments.end());
   if(Impl::isLandscapeCategory(body.categoryId))
@@ -855,7 +872,7 @@ int CollisionWorld::navigationBodyCategory(JPH::BodyID native) const {
   if(native.IsInvalid())
     return 0;
   JPH::BodyLockRead lock(impl->system.GetBodyLockInterface(),native);
-  return lock.Succeeded() ? int(lock.GetBody().GetObjectLayer()) : 0;
+  return lock.Succeeded() ? logicalCategory(lock.GetBody().GetObjectLayer()) : 0;
   }
 
 CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, const Tempest::Vec3& to, uint32_t mask,
@@ -863,7 +880,7 @@ CollisionWorld::QueryResult CollisionWorld::rayCast(const Tempest::Vec3& from, c
                                                     const std::vector<const CollisionBody*>* excluded,
                                                     const Ragdoll* excludedRig) const {
   const bool noLock = impl->readOnlyQueries;
-  if(!noLock)
+  if(!impl->parallelReadOnlyQueries)
     impl->rayCount.fetch_add(1,std::memory_order_relaxed);
   const auto& narrow = noLock ? impl->system.GetNarrowPhaseQueryNoLock() : impl->system.GetNarrowPhaseQuery();
   const JPH::BodyLockInterface& lockIface = noLock
@@ -1030,7 +1047,7 @@ bool CollisionWorld::hasFloorBelowCached(const Tempest::Vec3& from, float maxDy,
     JPH::BodyLockRead lock(lockIface,cache.bodyId);
     if(lock.SucceededAndIsInBroadPhase()) {
       const auto& body = lock.GetBody();
-      if(((1u<<body.GetObjectLayer()) & mask)!=0 && body.GetShape()==cache.shape) {
+      if(((1u<<logicalCategory(body.GetObjectLayer())) & mask)!=0 && body.GetShape()==cache.shape) {
         const auto pos = body.GetPosition();
         const auto rot = body.GetRotation();
         if(double(pos.GetX())==cache.bodyPos[0] && double(pos.GetY())==cache.bodyPos[1] && double(pos.GetZ())==cache.bodyPos[2] &&
@@ -1039,7 +1056,7 @@ bool CollisionWorld::hasFloorBelowCached(const Tempest::Vec3& from, float maxDy,
         }
       }
     }
-  if(!noLock)
+  if(!impl->parallelReadOnlyQueries)
     impl->rayCount.fetch_add(1,std::memory_order_relaxed);
   const auto origin = toMeters(from);
   const auto end = toMeters(Tempest::Vec3(from.x,from.y-maxDy,from.z));
@@ -1177,7 +1194,7 @@ std::vector<CollisionWorld::Overlap> CollisionWorld::overlaps(const CollisionBod
     const auto& native = lock.GetBody();
     Overlap o;
     o.body     = reinterpret_cast<CollisionBody*>(native.GetUserData());
-    o.category = int(native.GetObjectLayer());
+    o.category = logicalCategory(native.GetObjectLayer());
     o.depth    = hit.mPenetrationDepth*100.f;
     o.axis     = toCentimeters(hit.mPenetrationAxis.NormalizedOr(JPH::Vec3::sZero())*0.01f);
     o.point1   = toCentimeters(base+hit.mContactPointOn1);
@@ -1241,7 +1258,7 @@ std::vector<CollisionWorld::RagdollContact> CollisionWorld::ragdollContacts(cons
       contact.bone=rig.boneForBodyId(partId);
       contact.partBodyId=partId;
       contact.supportBodyId=hit.mBodyID2.GetIndexAndSequenceNumber();
-      contact.category=int(lock.GetBody().GetObjectLayer());
+      contact.category=logicalCategory(lock.GetBody().GetObjectLayer());
       contact.sleeping=sleeping;
       contact.depth=hit.mPenetrationDepth*100.f;
       contact.axis=toCentimeters(hit.mPenetrationAxis.NormalizedOr(JPH::Vec3::sZero())*.01f);
@@ -1474,7 +1491,7 @@ void CollisionWorld::recoverTunneledItems() {
       normal=lock.GetBody().GetWorldSpaceSurfaceNormal(hits.mHit.mSubShapeID2,point);
       if(trace!=nullptr) {
         trace->bodyId=hits.mHit.mBodyID.GetIndexAndSequenceNumber();
-        trace->category=int(lock.GetBody().GetObjectLayer());
+        trace->category=logicalCategory(lock.GetBody().GetObjectLayer());
         trace->point=toCentimeters(point);
         trace->normal={normal.GetX(),normal.GetY(),normal.GetZ()};
         trace->fraction=hits.mHit.mFraction;
@@ -1592,6 +1609,7 @@ void CollisionWorld::recoverItem(CollisionBody& body, const Tempest::Vec3& faile
   body.waterRestTime=0;
   body.itemRecovered=true;
   body.itemSyncedSleeping=false;
+  rigidItemsSyncDirty=true;
   const auto* item=body.ptrType()==DynamicWorld::P_Item ? static_cast<const Item*>(body.payload()) : nullptr;
   const auto identity=item!=nullptr && host->isPlacedItem(*item) ? " zen_id="+std::to_string(host->placedItemZenId(*item)) : std::string();
   Tempest::Log::i("[physics] item recovered: body=",body.nativeId()," from=",failedPosition.x,",",
@@ -1599,7 +1617,7 @@ void CollisionWorld::recoverItem(CollisionBody& body, const Tempest::Vec3& faile
                  body.itemRestTransform.at(3,1),",",body.itemRestTransform.at(3,2),identity);
   }
 
-void CollisionWorld::tick(uint64_t dt) {
+void CollisionWorld::tick(uint64_t dt, bool deferCloth) {
   const auto started=std::chrono::steady_clock::now();
   // Bad coordinates must never reach Jolt's integration or water queries.
   recoverItems();
@@ -1634,6 +1652,7 @@ void CollisionWorld::tick(uint64_t dt) {
           if(impl->hasShadowBlades.load(std::memory_order_acquire))
             stepShadowBlades(1.f/float((count-i)*impl->meleeSubsteps-sub));
           impl->system.Update(seconds,1,&impl->allocator,&impl->jobs);
+          impl->broadphaseNeedsMaintenance=false;
           finishBuoyancy(seconds);
           for(auto* body:ragdolls) body->finishKinematicStep();
           impl->finishRagdollBirthStep();
@@ -1721,7 +1740,7 @@ void CollisionWorld::tick(uint64_t dt) {
           const auto& bodiesNoLock = impl->system.GetBodyLockInterfaceNoLock();
           for(uint32_t k=0; k<activeBefore; ++k) {
             const auto* native = bodiesNoLock.TryGetBody(ids[k]);
-            if(native==nullptr || !Impl::isCharacterCategory(int(native->GetObjectLayer())))
+            if(native==nullptr || !Impl::isCharacterCategory(logicalCategory(native->GetObjectLayer())))
               continue;
             auto* cb = reinterpret_cast<CollisionBody*>(native->GetUserData());
             if(cb==nullptr) {
@@ -1736,6 +1755,7 @@ void CollisionWorld::tick(uint64_t dt) {
       const bool listener=waterSteps || bool(impl->shadowStep);
       if(listener) impl->system.AddStepListener(impl.get());
       impl->system.Update(float(step),collisionSteps,&impl->allocator,&impl->jobs);
+      impl->broadphaseNeedsMaintenance=false;
       if(listener) impl->system.RemoveStepListener(impl.get());
       impl->shadowStep={};
       impl->waterSteps=false;
@@ -1754,7 +1774,7 @@ void CollisionWorld::tick(uint64_t dt) {
             const JPH::BodyID* ids = impl->system.GetActiveBodiesUnsafe(JPH::EBodyType::RigidBody);
             for(uint32_t k=0; k<activeAfter; ++k) {
               const auto* native = bodiesNoLock.TryGetBody(ids[k]);
-              if(native==nullptr || !Impl::isCharacterCategory(int(native->GetObjectLayer())))
+              if(native==nullptr || !Impl::isCharacterCategory(logicalCategory(native->GetObjectLayer())))
                 continue;
               auto* cb = reinterpret_cast<CollisionBody*>(native->GetUserData());
               if(cb==nullptr) {
@@ -1782,9 +1802,12 @@ void CollisionWorld::tick(uint64_t dt) {
   if(!advanced) {
     // Individually added bodies deepen Jolt's broad phase until Update maintains
     // its tree. Static worlds and frames below the fixed-step threshold need
-    // this maintenance too. A zero delta rebuilds the tree without simulating
-    // bodies, advancing contacts or emitting callbacks, at the main tick boundary.
-    impl->system.Update(0.f,1,&impl->allocator,&impl->jobs);
+    // this maintenance when bodies were added, removed or reshaped; untouched
+    // sub-step frames keep their balanced trees without re-entering Update(0).
+    if(impl->broadphaseNeedsMaintenance) {
+      impl->system.Update(0.f,1,&impl->allocator,&impl->jobs);
+      impl->broadphaseNeedsMaintenance = false;
+      }
     // Headless worlds may have only static geometry and posed HitZones. Query
     // their animation frame without adding a native simulation update.
     if(impl->hasShadowBlades.load(std::memory_order_acquire)) stepShadowBlades(1.f);
@@ -1794,7 +1817,11 @@ void CollisionWorld::tick(uint64_t dt) {
       itemWakeQueries=0;itemWakeCreated=0;
       }
     }
-  if(cloth!=nullptr) cloth->finishFrame();
+  if(cloth!=nullptr) {
+    cloth->beginAsyncStep();
+    if(!deferCloth)
+      cloth->finishFrame();
+    }
 
   for(const auto& splash:splashes) emitPhysicsNoise(splash);
 
@@ -1959,11 +1986,14 @@ void CollisionWorld::tick(uint64_t dt) {
     }
 
   recoverItems();
-  if(!rigidItems.empty()) {
+  const bool placedMode = Settings::exists() && Settings::physicsFlags().placedItems;
+  if(!rigidItems.empty() &&
+     (rigidItemsSyncDirty || !placedMode || impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody)>0)) {
     itemSyncIds.clear();
     itemSyncIds.reserve(rigidItems.size());
     for(auto* body:rigidItems)
       itemSyncIds.push_back(body->id);
+    bool anyNeedFutureSync = false;
     for(auto id:itemSyncIds) {
       Item* item = nullptr;
       Tempest::Matrix4x4 matrix;
@@ -1979,14 +2009,16 @@ void CollisionWorld::tick(uint64_t dt) {
           continue;
         item = reinterpret_cast<Item*>(body->pointer);
         const bool isActive = native.IsActive();
+        const bool placed = placedMode && host->isPlacedItem(*item);
         // Legacy items lose their body at rest. A nearby virtual character needs
         // that sleeping body to remain queryable so a native contact can wake it.
         // A sleeping water item also retains its native body, independently of
         // characters, so save/load, pickup and a buoyancy toggle remain physical.
-        disable = !isActive &&
-                  !(Settings::physicsFlags().placedItems && host->isPlacedItem(*item)) &&
+        disable = !isActive && !placed &&
                   !body->keepSleepingItem(toCentimeters(native.GetPosition()));
         syncMatrix = isActive || body->itemRecovered || !body->itemSyncedSleeping || disable;
+        if(isActive || !placed || body->itemRecovered || !body->itemSyncedSleeping)
+          anyNeedFutureSync = true;
         if(syncMatrix) {
           auto transform = native.GetWorldTransform();
           float m[16];
@@ -2012,6 +2044,7 @@ void CollisionWorld::tick(uint64_t dt) {
       }
     for(auto* body:rigidItems)
       body->itemRecovered=false;
+    rigidItemsSyncDirty = anyNeedFutureSync;
     }
   impl->stepMilliseconds=std::chrono::duration<float,std::milli>(std::chrono::steady_clock::now()-started).count()+impl->characterMilliseconds-impl->meleeDiagnosticMs;
   if(!impl->meleeOutput.empty()) {
@@ -2066,6 +2099,7 @@ uint32_t CollisionWorld::registerRagdoll(Ragdoll& body) {
     impl->birthGuards.emplace(group,Impl::BirthGuard{&body,true,{}});
   if(!body.isKinematic())
     impl->bumpCharacterStaticEpoch();
+  impl->broadphaseNeedsMaintenance = true;
   bumpGeometryEpoch();
   return group;
   }
@@ -2076,6 +2110,7 @@ void CollisionWorld::unregisterRagdoll(Ragdoll& body) {
   ragdolls.erase(std::remove(ragdolls.begin(),ragdolls.end(),&body),ragdolls.end());
   if(!body.isKinematic())
     impl->bumpCharacterStaticEpoch();
+  impl->broadphaseNeedsMaintenance = true;
   bumpGeometryEpoch();
   }
 
@@ -2130,9 +2165,26 @@ bool CollisionWorld::overlapsMovedLandscape(float x, float yTop, float yBot, flo
       return true;
   return false;
   }
-void CollisionWorld::setReadOnlyQueries(bool enabled) {
-  impl->readOnlyQueries = enabled;
-  impl->system.SetReadOnlyQueries(enabled);
+void CollisionWorld::finishCloth() {
+  if(cloth!=nullptr)
+    cloth->finishFrame();
+  }
+
+void CollisionWorld::setReadOnlyQueries(bool enabled, bool parallel) {
+  if(enabled) {
+    ++impl->readOnlyQueryDepth;
+    if(parallel)
+      ++impl->parallelReadOnlyDepth;
+    } else {
+    if(impl->readOnlyQueryDepth>0)
+      --impl->readOnlyQueryDepth;
+    if(parallel && impl->parallelReadOnlyDepth>0)
+      --impl->parallelReadOnlyDepth;
+    }
+  const bool active = impl->readOnlyQueryDepth>0;
+  impl->readOnlyQueries = active;
+  impl->parallelReadOnlyQueries = impl->parallelReadOnlyDepth>0;
+  impl->system.SetReadOnlyQueries(active);
   }
 
 void CollisionWorld::setItemWakeEnabled(bool enabled) { itemWake=enabled; }

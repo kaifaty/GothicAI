@@ -206,7 +206,8 @@ class CollisionWorld final {
     void passCharacterOverlaps(const CollisionBody& body);
     bool hasDynamicCharacterSupport() const;
 
-    void tick(uint64_t dt);
+    void tick(uint64_t dt, bool deferCloth = false);
+    void finishCloth();
     // Stage-0 cost probe. All entry points require OPENGOTHIC_MELEE_BENCH.
     void configureMeleeBench(int substeps);
     void updateMeleeBlade(const Npc* owner, const Tempest::Matrix4x4& hand, float lengthCm);
@@ -379,7 +380,7 @@ class CollisionWorld final {
     void     bumpGeometryEpoch();
     uint64_t landscapeStaticEpoch() const;
     bool     overlapsMovedLandscape(float x, float yTop, float yBot, float z) const;
-    void     setReadOnlyQueries(bool enabled);
+    void     setReadOnlyQueries(bool enabled, bool parallel = true);
 
     struct StaticTriangle {
       Tempest::Vec3 vertices[3]; // world metres, including the native shape's scale
@@ -442,6 +443,7 @@ class CollisionWorld final {
     std::vector<DynamicBody*> rigidFragments;
     std::vector<JPH::BodyID> itemSyncIds;
     bool itemsRecoveryDirty = true;
+    bool rigidItemsSyncDirty = true;
     bool anyBuoyancyWet = false;
     std::vector<Ragdoll*> ragdolls;
     uint32_t nextRagdollGroup = 1;

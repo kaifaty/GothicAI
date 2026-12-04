@@ -33,6 +33,8 @@ class Cloth final {
         void setLinearDamping(float perSecond);
         void setShaderReference(ShaderReference reference);
         void setUpdateCallback(UpdateCallback callback);
+        void setAsyncPrepareCallback(UpdateCallback callback);
+        void clearCallbacks();
         const std::vector<Tempest::Vec3>& positionsCm() const;
         float simulationWeight() const;
         bool active() const;
@@ -110,6 +112,7 @@ class Cloth final {
     void prepareFrame(uint64_t dt);
     void prepareStep(float seconds,uint32_t nativeCollisionSteps = 1);
     void finishStep();
+    void beginAsyncStep();
     void finishFrame();
     friend class CollisionWorld;
     friend class ClothContractDriver;

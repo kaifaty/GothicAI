@@ -307,19 +307,20 @@ bool Npc::recoverRagdoll(bool force) {
   }
 
 void Npc::updateRagdollQuestAnchor(bool checkedNotSimplified) {
+  const auto now = owner.tickCount();
+  if(ragdollQuestSampleTick!=0 && now>=ragdollQuestSampleTick && now-ragdollQuestSampleTick<250)
+    return;
   if(!checkedNotSimplified && usesSimplifiedMovement())
     return;
   // Training (OPENGOTHIC_FREEZE_WORLD): NPCs outside the arena stand still, so their anchors
   // keep the value sampled before the arena; resampling all of them costs two rays each.
   if(SimHooks::arenaFrozenWorld() && !SimHooks::arenaIsActor(*this))
     return;
+  const auto& physFlags = Settings::physicsFlags();
   if(isPlayer() || !isHuman() || isDown() || ragdoll || interactive()!=nullptr ||
      ragdollQuestReturn.armed ||
-     !Settings::physicsFlags().questGuard ||
-     (!Settings::physicsFlags().ragdoll && !Settings::physicsFlags().meleePosture) || mvAlgo.state()!=MoveAlgo::Run)
-    return;
-  const auto now = owner.tickCount();
-  if(ragdollQuestSampleTick!=0 && now>=ragdollQuestSampleTick && now-ragdollQuestSampleTick<250)
+     !physFlags.questGuard ||
+     (!physFlags.ragdoll && !physFlags.meleePosture) || mvAlgo.state()!=MoveAlgo::Run)
     return;
   ragdollQuestSampleTick = now;
   const auto at = position();
@@ -407,7 +408,7 @@ void Npc::prepareRagdollAndLiving() {
       return;
       }
     prepareRagdollImpl();
-    prepareLivingBody();
+    prepareLivingBodyImpl();
     return;
     }
   prepareRagdollImpl();
@@ -418,13 +419,14 @@ void Npc::prepareRagdollImpl() {
   if(simTier()==NpcSimTier::Simplified && !ragdoll && !hasRagdollDormant() && !isDown() && !isInAir() &&
      !ragdollQuestReturn.armed && !ragdollQuestSpellThrow && !hasArrowImpacts() && !isLiveRagdollFall())
     return;
-  if(!isDown() || !Settings::physicsFlags().spellPhysics)
+  const auto& physFlags = Settings::physicsFlags();
+  if(!isDown() || !physFlags.spellPhysics)
     pendingSpellImpulse = {};
-  if(!Settings::physicsFlags().spellPhysics || (!isDown() && !isInAir()))
+  if(!physFlags.spellPhysics || (!isDown() && !isInAir()))
     spellImpulseCulprit.reset();
-  if(!Settings::physicsFlags().arrowSticking)
+  if(!physFlags.arrowSticking)
     visual.clearStuckArrows();
-  if(!Settings::physicsFlags().arrowPhysics)
+  if(!physFlags.arrowPhysics)
     clearArrowImpacts();
   if(!ragdollQuestSpellThrow && !ragdoll && !isDown() &&
      ragdollQuestReturn.armed && ragdollQuestReturn.hazards!=0) {
@@ -444,7 +446,7 @@ void Npc::prepareRagdollImpl() {
   updateRagdollQuestAnchor(true);
   if(isLiveRagdollFall())
     return;
-  const bool enabled = Settings::physicsFlags().ragdoll;
+  const bool enabled = physFlags.ragdoll;
   if(!enabled) {
     if(isDown())
       clearArrowImpacts();
@@ -537,7 +539,7 @@ void Npc::prepareLivingBodyImpl() {
     livingWasInteracting = false;
   else if(visual.pose().hasState(BS_MOBINTERACT))
     livingWasInteracting = true;
-  else if(!visual.pose().hasState(BS_CLIMB))
+  else if(livingWasInteracting && !visual.pose().hasState(BS_CLIMB))
     livingWasInteracting = false;
   // Mob clips align their bones independently of the walking root. Their short
   // pose changes are real animation, but are not contact velocities. Detach can

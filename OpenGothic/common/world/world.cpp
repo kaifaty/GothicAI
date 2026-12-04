@@ -1386,6 +1386,8 @@ LightGroup::Light World::addLight(std::string_view preset) {
 
 void World::updateAnimation(uint64_t dt) {
   wobj.updateAnimation(dt);
+  if(wdynamic!=nullptr)
+    wdynamic->finishCloth();
   }
 
 void World::catchUpAnimation() {
@@ -1517,7 +1519,7 @@ void World::tick(uint64_t dt) {
   if(const auto* pl=player())
     wdynamic->setFragmentObserver(pl->position());
   tickElemental(dt);
-  { FrameProfile::Scope timing(FrameProfile::Zone::Physics); wdynamic->tick(dt); }
+  { FrameProfile::Scope timing(FrameProfile::Zone::Physics); wdynamic->tick(dt,true); }
   updateStuckArrows(dt);
   { FrameProfile::Scope timing(FrameProfile::Zone::Sync); wobj.syncRagdolls(); }
   tickClothGpu(dt);

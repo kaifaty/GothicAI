@@ -29,14 +29,26 @@ namespace CollisionWorldInternal {
     }
   inline float npcContactDistance(float radius,float disc) { return radius+disc*0.02f; }
 
+  // Separate kinematic C_Object movers (MoveTrigger windmills/boats/doors) from
+  // ~15k static landscape/vob bodies so moving triggers never dirty staticLayer.
+  constexpr JPH::ObjectLayer kKinematicObjectLayer = 16;
+  static_assert(kKinematicObjectLayer > DynamicWorld::C_FragmentSmall,
+                "kKinematicObjectLayer must not collide with DynamicWorld::Category values");
+  inline int logicalCategory(JPH::ObjectLayer layer) {
+    return layer==kKinematicObjectLayer ? DynamicWorld::C_Object : int(layer);
+    }
+
   constexpr JPH::BroadPhaseLayer staticLayer(0);
   constexpr JPH::BroadPhaseLayer dynamicLayer(1);
   constexpr JPH::BroadPhaseLayer sensorLayer(2);
   constexpr JPH::BroadPhaseLayer livingLayer(3);
+  constexpr JPH::BroadPhaseLayer kinematicLayer(4);
 
   struct LayerInterface final : JPH::BroadPhaseLayerInterface {
-    JPH::uint GetNumBroadPhaseLayers() const override { return 4; }
+    JPH::uint GetNumBroadPhaseLayers() const override { return 5; }
     JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer layer) const override {
+      if(layer==kKinematicObjectLayer)
+        return kinematicLayer;
       if(layer==DynamicWorld::C_LivingBody)
         return livingLayer;
       if(layer==DynamicWorld::C_Item || layer==DynamicWorld::C_Ragdoll || layer==DynamicWorld::C_ActiveBody || layer==DynamicWorld::C_MovableVob || DynamicWorld::isFragment(layer))
@@ -49,13 +61,15 @@ namespace CollisionWorldInternal {
       }
 #if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
     const char* GetBroadPhaseLayerName(JPH::BroadPhaseLayer layer) const override {
-      return layer==staticLayer ? "World" : layer==dynamicLayer ? "Items" : layer==livingLayer ? "Living" : "Sensors";
+      return layer==staticLayer ? "World" : layer==dynamicLayer ? "Items" : layer==livingLayer ? "Living" : layer==kinematicLayer ? "Kinematic" : "Sensors";
       }
 #endif
     };
 
   struct LayerPairFilter final : JPH::ObjectLayerPairFilter {
     bool ShouldCollide(JPH::ObjectLayer a, JPH::ObjectLayer b) const override {
+      a = JPH::ObjectLayer(logicalCategory(a));
+      b = JPH::ObjectLayer(logicalCategory(b));
       if(a==DynamicWorld::C_Cloth || b==DynamicWorld::C_Cloth)
         return false;
       if(a==DynamicWorld::C_MovableQuery || a==DynamicWorld::C_SmallVobQuery ||
@@ -78,7 +92,8 @@ namespace CollisionWorldInternal {
     };
 
   struct BroadPhaseFilter final : JPH::ObjectVsBroadPhaseLayerFilter {
-    bool ShouldCollide(JPH::ObjectLayer layer, JPH::BroadPhaseLayer broad) const override {
+    bool ShouldCollide(JPH::ObjectLayer rawLayer, JPH::BroadPhaseLayer broad) const override {
+      const int layer = logicalCategory(rawLayer);
       if(layer==DynamicWorld::C_Cloth)
         return false;
       if(layer==DynamicWorld::C_LivingBody)
@@ -87,6 +102,8 @@ namespace CollisionWorldInternal {
         return false;
       if(broad==livingLayer)
         return layer==DynamicWorld::C_Item || layer==DynamicWorld::C_Ragdoll || layer==DynamicWorld::C_MovableVob;
+      if(broad==kinematicLayer)
+        return layer==DynamicWorld::C_Item || layer==DynamicWorld::C_Ragdoll || layer==DynamicWorld::C_ActiveBody || layer==DynamicWorld::C_MovableVob || DynamicWorld::isFragment(layer);
       return layer==DynamicWorld::C_Item || layer==DynamicWorld::C_Ragdoll || layer==DynamicWorld::C_ActiveBody || layer==DynamicWorld::C_MovableVob || DynamicWorld::isFragment(layer) ||
              (layer!=DynamicWorld::C_Null && broad==dynamicLayer);
       }
@@ -94,9 +111,10 @@ namespace CollisionWorldInternal {
 
   struct QueryLayerFilter final : JPH::ObjectLayerFilter {
     explicit QueryLayerFilter(uint32_t mask):mask(mask) {}
-    bool ShouldCollide(JPH::ObjectLayer layer) const override {
+    bool ShouldCollide(JPH::ObjectLayer rawLayer) const override {
       // Cloth has only its attachment guard; it never contacts the world or
       // becomes a solid target for gameplay rays, sweeps or character queries.
+      const int layer = logicalCategory(rawLayer);
       return layer!=DynamicWorld::C_Cloth && layer<32 && (mask & (1u<<layer))!=0;
       }
     const uint32_t mask;
@@ -117,6 +135,8 @@ namespace CollisionWorldInternal {
         return (mask & sensorMask)!=0;
       if(layer==livingLayer)
         return (mask & livingMask)!=0;
+      if(layer==kinematicLayer)
+        return (mask & (1u<<DynamicWorld::C_Object))!=0;
       return layer==staticLayer && (mask & ~(itemMask|sensorMask|livingMask))!=0;
       }
     const uint32_t mask;
@@ -230,7 +250,7 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
     if(!braceContacts.empty()) markBraceContact(a,b,manifold);
     if(emitBodyImpacts && !a.IsSensor() && !b.IsSensor()) {
       const auto accepts=[](const JPH::Body& body) {
-        const auto layer=body.GetObjectLayer();
+        const auto layer=logicalCategory(body.GetObjectLayer());
         return layer==DynamicWorld::C_Landscape || layer==DynamicWorld::C_Object || layer==DynamicWorld::C_MovableVob;
         };
       const bool first=a.GetObjectLayer()==DynamicWorld::C_Ragdoll && accepts(b);
@@ -265,10 +285,10 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
           entry.bodyId=other.GetID().GetIndexAndSequenceNumber();
           entry.persisted=persisted;
           auto& contact=entry.contact;
-          const auto layer=other.GetObjectLayer();
+          const auto layer=logicalCategory(other.GetObjectLayer());
           if(layer!=DynamicWorld::C_Ragdoll && layer!=DynamicWorld::C_ActiveBody && layer!=DynamicWorld::C_LivingBody)
             contact.body=reinterpret_cast<CollisionBody*>(other.GetUserData());
-          contact.category=int(layer);
+          contact.category=layer;
           contact.depth=manifold.mPenetrationDepth*100.f;
           const auto outward=first?manifold.mWorldSpaceNormal:-manifold.mWorldSpaceNormal;
           contact.axis={outward.GetX(),outward.GetY(),outward.GetZ()};
@@ -528,14 +548,18 @@ struct CollisionWorld::Impl final : JPH::ContactListener, JPH::PhysicsStepListen
     const auto& bodiesNoLock = system.GetBodyLockInterfaceNoLock();
     for(uint32_t i=0; i<activeCount; ++i) {
       const auto* native = bodiesNoLock.TryGetBody(ids[i]);
-      if(native==nullptr || !isCharacterCategory(int(native->GetObjectLayer())))
+      if(native==nullptr || !isCharacterCategory(logicalCategory(native->GetObjectLayer())))
         continue;
       if(native->GetWorldSpaceBounds().Overlaps(bounds))
         return true;
       }
     return false;
     }
+  bool     broadphaseNeedsMaintenance = true;
   bool     readOnlyQueries = false;
+  bool     parallelReadOnlyQueries = false;
+  uint32_t readOnlyQueryDepth = 0;
+  uint32_t parallelReadOnlyDepth = 0;
   bool emitImpacts = false;
   bool noiseEnabled = true,emitNoise = false;
   std::atomic<uint64_t> rayCount {0};
