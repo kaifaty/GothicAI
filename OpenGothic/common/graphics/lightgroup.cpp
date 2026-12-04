@@ -554,6 +554,63 @@ void LightGroup::nearLights(const Vec3& at, float reach, std::vector<Near>& out)
     testLight(id);
   }
 
+void LightGroup::ensureSpatialGrid() const {
+  std::lock_guard<std::mutex> guard(sync);
+  if(spatialDirty)
+    rebuildSpatialGridLocked();
+  }
+
+void LightGroup::nearLightsReadOnly(const Vec3& at, float reach, std::vector<Near>& out) const {
+  out.clear();
+  if(spatialCells.empty() && looseSpatialIds.empty())
+    return;
+
+  uint32_t seenStack[64];
+  uint32_t seenCount = 0;
+  std::vector<uint32_t> seenOverflow;
+
+  auto alreadySeen = [&](uint32_t id) -> bool {
+    for(uint32_t k = 0; k < seenCount; ++k)
+      if(seenStack[k] == id)
+        return true;
+    for(uint32_t k : seenOverflow)
+      if(k == id)
+        return true;
+    if(seenCount < 64u)
+      seenStack[seenCount++] = id;
+    else
+      seenOverflow.push_back(id);
+    return false;
+    };
+
+  auto testLight = [&](uint32_t id) {
+    if(alreadySeen(id))
+      return;
+    const auto& l = lightSourceData[id];
+    if(l.range <= 0.f)
+      return;
+    const float r = l.range + reach;
+    if((l.pos - at).quadLength() < r*r)
+      out.push_back({l.pos, l.range, l.color});
+    };
+
+  const int32_t cx0 = spatialCoord(at.x - reach);
+  const int32_t cx1 = spatialCoord(at.x + reach);
+  const int32_t cz0 = spatialCoord(at.z - reach);
+  const int32_t cz1 = spatialCoord(at.z + reach);
+  for(int32_t cz = cz0; cz <= cz1; ++cz) {
+    for(int32_t cx = cx0; cx <= cx1; ++cx) {
+      const auto it = spatialCells.find(spatialKey(cx, cz));
+      if(it == spatialCells.end())
+        continue;
+      for(const uint32_t id : it->second)
+        testLight(id);
+      }
+    }
+  for(const uint32_t id : looseSpatialIds)
+    testLight(id);
+  }
+
 void LightGroup::tick(uint64_t time) {
   // OPENGOTHIC_LIGHT_FREEZE=1: the lights' range and colour animation stands at its first frame, for a measurement
   // of the flicker of shadows (reports/render-features/2026-11-04-lamp-pcss/step-2d.md)

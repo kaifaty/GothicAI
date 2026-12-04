@@ -33,6 +33,9 @@ class PfxObjects final {
 
     void       resetTicks();
     void       tick(uint64_t ticks);
+    bool       tickEmitters(uint64_t ticks);
+    void       buildAllSsbo(bool parallel);
+    bool       worthParallelTick() const { return lastLiveParticles >= 200; }
     bool       isInPfxRange(const Tempest::Vec3& pos) const;
 
     void       preFrameUpdate(uint8_t fId);
@@ -70,6 +73,7 @@ class PfxObjects final {
     std::recursive_mutex          sync;
 
     std::list<PfxBucket>          bucket;
+    std::vector<PfxBucket*>       ssboBuckets;
     std::vector<PubBucket>        pubBucket;
     std::vector<SpriteEmitter>    spriteEmit;
 
@@ -106,6 +110,7 @@ class PfxObjects final {
 
     uint64_t                      lastUpdate=0;
     uint64_t                      now=0;  // the world tick of the update: the curl field's clock and the flicker's
+    size_t                        lastLiveParticles=0;
 
   friend class PfxSlot;
   friend class PfxBucket;

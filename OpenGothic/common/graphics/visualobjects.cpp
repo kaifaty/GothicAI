@@ -1066,46 +1066,88 @@ void VisualObjects::preFrameUpdateTrees() {
   const Vec3  camera = scene.camPos();
   const float px     = scene.foliageFade();
   const auto  wind   = FoliageWind::enabled();
+  const bool  profiled = FrameProfile::enabled();
   constexpr uint32_t treeAnchor = uint32_t(FoliageWind::AnchorTree) << 24;
-  for(auto id:treeIds) {
-    auto&       obj  = objects[id];
-    const auto* mesh = obj.bucketId->staticMesh;
-    if(mesh==nullptr || obj.deformCount>0)
-      continue; // a deformed mesh sets its sphere by its points
-    const auto& mat = obj.bucketId->mat;
-    assert(FoliageTree::isTree(mat.foliage));
-    const Vec3 at(obj.pos.at(3,0), obj.pos.at(3,1), obj.pos.at(3,2));
-    const Vec3 up(obj.pos.at(1,0), obj.pos.at(1,1), obj.pos.at(1,2));
-    const float scale    = up.length();
-    const float distance = (at-camera).length();
-    const float reach    = FoliageTree::reach(mat.foliage, mesh->bbox.bbox[0], mesh->bbox.bbox[1]);
-    if(obj.fadeReach==reach && obj.fadeScale==scale && obj.fadePx==px &&
-       distance>=obj.fadeLo && distance<obj.fadeHi) {
-      if(verify) {
-        const auto fade = FoliageTree::fadeBound(treeAnchor, reach, scale, distance, px);
-        if(FoliageTree::fadeCode(fade)!=obj.treeFade)
-          FrameProfile::add(FrameProfile::Amount::LodCacheMismatch,1);
+
+  auto processRange = [&](size_t begin, size_t end, uint64_t& outSkipped, uint64_t& outComputed, uint64_t& outMismatch) {
+    uint64_t skipped = 0, computed = 0, mismatch = 0;
+    for(size_t idx = begin; idx < end; ++idx) {
+      const size_t id  = treeIds[idx];
+      auto&       obj  = objects[id];
+      const auto* mesh = obj.bucketId->staticMesh;
+      if(mesh==nullptr || obj.deformCount>0)
+        continue; // a deformed mesh sets its sphere by its points
+      const auto& mat = obj.bucketId->mat;
+      assert(FoliageTree::isTree(mat.foliage));
+      const Vec3 at(obj.pos.at(3,0), obj.pos.at(3,1), obj.pos.at(3,2));
+      const Vec3 up(obj.pos.at(1,0), obj.pos.at(1,1), obj.pos.at(1,2));
+      const float scale    = up.length();
+      const float distance = (at-camera).length();
+      const float reach    = FoliageTree::reach(mat.foliage, mesh->bbox.bbox[0], mesh->bbox.bbox[1]);
+      if(obj.fadeReach==reach && obj.fadeScale==scale && obj.fadePx==px &&
+         distance>=obj.fadeLo && distance<obj.fadeHi) {
+        if(verify) {
+          const auto fade = FoliageTree::fadeBound(treeAnchor, reach, scale, distance, px);
+          if(FoliageTree::fadeCode(fade)!=obj.treeFade)
+            ++mismatch;
+          }
+        ++skipped;
+        continue;
         }
-      FrameProfile::add(FrameProfile::Amount::TreeFadeSkipped,1);
-      continue;
+      const auto fade = FoliageTree::fadeBound(treeAnchor, reach, scale, distance, px);
+      const auto code = FoliageTree::fadeCode(fade);
+      const auto iv   = FoliageFadeInterval::of(treeAnchor, reach, scale, px, distance);
+      obj.fadeReach = reach;
+      obj.fadeScale = scale;
+      obj.fadePx    = px;
+      obj.fadeLo    = iv.lo;
+      obj.fadeHi    = iv.hi;
+      ++computed;
+      if(code==obj.treeFade)
+        continue;
+      // Keep the material's own bend, flutter and radius growth for its cluster.
+      const auto bits = FoliageWind::pack(mat.foliage, wind);
+      obj.treeFade = code;
+      clustersMem[obj.clusterId].r = mesh->drawn.rConservative + mat.waveMaxAmplitude +
+                                     FoliageTree::travel(bits, reach, fade);
+      clustersMem.markClusters(obj.clusterId);
       }
-    const auto fade = FoliageTree::fadeBound(treeAnchor, reach, scale, distance, px);
-    const auto code = FoliageTree::fadeCode(fade);
-    const auto iv   = FoliageFadeInterval::of(treeAnchor, reach, scale, px, distance);
-    obj.fadeReach = reach;
-    obj.fadeScale = scale;
-    obj.fadePx    = px;
-    obj.fadeLo    = iv.lo;
-    obj.fadeHi    = iv.hi;
-    FrameProfile::add(FrameProfile::Amount::TreeFadeComputed,1);
-    if(code==obj.treeFade)
-      continue;
-    // Keep the material's own bend, flutter and radius growth for its cluster.
-    const auto bits = FoliageWind::pack(mat.foliage, wind);
-    obj.treeFade = code;
-    clustersMem[obj.clusterId].r = mesh->drawn.rConservative + mat.waveMaxAmplitude +
-                                   FoliageTree::travel(bits, reach, fade);
-    clustersMem.markClusters(obj.clusterId);
+    outSkipped  = skipped;
+    outComputed = computed;
+    outMismatch = mismatch;
+    };
+
+  static const bool par = []{
+    const char* e = std::getenv("OPENGOTHIC_PARALLEL_PREP");
+    return e==nullptr || e[0]!='0';
+    }();
+  uint64_t totalSkipped = 0, totalComputed = 0, totalMismatch = 0;
+  if(par && !verify && treeIds.size()>=256 && !Workers::serialExecution()) {
+    constexpr size_t Chunk = 64;
+    const size_t nChunks = (treeIds.size() + Chunk - 1) / Chunk;
+    std::atomic<uint64_t> skipAcc{0}, compAcc{0};
+    Workers::parallelTasks(nChunks, [&](size_t c) {
+      const size_t b = c * Chunk;
+      const size_t e = std::min(b + Chunk, treeIds.size());
+      uint64_t ls = 0, lc = 0, lm = 0;
+      processRange(b, e, ls, lc, lm);
+      if(profiled) {
+        skipAcc.fetch_add(ls, std::memory_order_relaxed);
+        compAcc.fetch_add(lc, std::memory_order_relaxed);
+        }
+      });
+    totalSkipped  = skipAcc.load(std::memory_order_relaxed);
+    totalComputed = compAcc.load(std::memory_order_relaxed);
+    } else {
+    processRange(0, treeIds.size(), totalSkipped, totalComputed, totalMismatch);
+    }
+  if(profiled) {
+    if(totalSkipped!=0)
+      FrameProfile::add(FrameProfile::Amount::TreeFadeSkipped, totalSkipped);
+    if(totalComputed!=0)
+      FrameProfile::add(FrameProfile::Amount::TreeFadeComputed, totalComputed);
+    if(totalMismatch!=0)
+      FrameProfile::add(FrameProfile::Amount::LodCacheMismatch, totalMismatch);
     }
   }
 

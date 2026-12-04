@@ -211,6 +211,15 @@ bool PfxBucket::isEmptyForFrame(uint8_t fId) const {
   return item[fId].isEmpty() && itemTrl[fId].isEmpty();
   }
 
+size_t PfxBucket::liveDynamicParticles() const {
+  if(decl.isDecal())
+    return 0;
+  size_t total = 0;
+  for(const auto& p : block)
+    total += p.count;
+  return total;
+  }
+
 void PfxBucket::invalidateDecal() {
   if(!decl.isDecal())
     return;
@@ -924,7 +933,7 @@ static Vec3 pointLightAt(const std::vector<LightGroup::Near>& lights, const Vec3
   return sum;
   }
 
-void PfxBucket::buildSsbo() {
+void PfxBucket::buildSsbo(bool readOnlyLights) {
   buildSsboTrails();
 
   if(decl.isDecal()) {
@@ -960,8 +969,12 @@ void PfxBucket::buildSsbo() {
   for(auto& p:block) {
     if(p.count==0)
       continue;
-    if(lit)
-      parent.world.lights().nearLights(p.pos, 300.f, lights);
+    if(lit) {
+      if(readOnlyLights)
+        parent.world.lights().nearLightsReadOnly(p.pos, 300.f, lights);
+      else
+        parent.world.lights().nearLights(p.pos, 300.f, lights);
+      }
 
     for(size_t pId=0; pId<blockSize; ++pId) {
       ParState& ps = particles[pId+p.offset];

@@ -79,6 +79,9 @@ class LightGroup final {
       };
     // lights whose sphere comes within reach of at (smoke and steam take their light, pfxbucket.cpp)
     void   nearLights(const Tempest::Vec3& at, float reach, std::vector<Near>& out) const;
+    // Pre-build the spatial grid once before lock-free parallel nearLightsReadOnly() calls.
+    void   ensureSpatialGrid() const;
+    void   nearLightsReadOnly(const Tempest::Vec3& at, float reach, std::vector<Near>& out) const;
 
   private:
     using Vertex = Resources::VertexL;

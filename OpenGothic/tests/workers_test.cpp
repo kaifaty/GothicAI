@@ -76,6 +76,23 @@ void dispatch(size_t grain, bool serial) {
                                  std::to_string(tasks[i].load())+" times");
     std::printf("  grain %zu, %zu elements: %zu threads (bound %zu)\n",grain,n,threads.size(),bound);
     }
+
+  // Stress rapid back-to-back lock-free epochs, caller participation in parallelTasks, and large captures.
+  const uint64_t pad0 = 11, pad1 = 22, pad2 = 33, pad3 = 44, pad4 = 55, pad5 = 66, pad6 = 77, pad7 = 88;
+  for(uint32_t round=0; round<64; ++round) {
+    const size_t tcount = (round%5==0) ? 1 : (round%5==1 ? 2 : (round%5==2 ? 8 : 64));
+    std::vector<std::atomic<uint32_t>> hit(tcount);
+    std::atomic<uint64_t> checksum{0};
+    Workers::parallelTasks(tcount,[&,pad0,pad1,pad2,pad3,pad4,pad5,pad6,pad7](size_t idx) {
+      hit[idx].fetch_add(1,std::memory_order_relaxed);
+      checksum.fetch_add(uint64_t(idx)+pad0+pad1+pad2+pad3+pad4+pad5+pad6+pad7,std::memory_order_relaxed);
+      });
+    for(size_t i=0; i<tcount; ++i)
+      require(hit[i].load()==1,"stress parallelTasks round "+std::to_string(round)+" idx "+std::to_string(i));
+    const uint64_t expectedSum = (uint64_t(tcount)*uint64_t(tcount-1))/2 +
+                                 uint64_t(tcount)*(pad0+pad1+pad2+pad3+pad4+pad5+pad6+pad7);
+    require(checksum.load()==expectedSum,"stress parallelTasks checksum mismatch");
+    }
   }
 
 int child(const char* grain, size_t expected, bool serial) {
