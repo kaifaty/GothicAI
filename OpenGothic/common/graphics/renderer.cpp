@@ -1033,9 +1033,18 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     }
   lightingTiming.finish();
 
+  const bool waterVisible = prepInWater || wview.hasVisibleWater(frustrum[SceneGlobals::V_Main]);
   FrameProfile::Scope waterTiming(FrameProfile::Zone::EncodeWater);
-  drawGWater(cmd, wview);
-  frameGraph.recordPass("GWater", ResSceneLinear | ResSceneOpaque | ResDepth, ResWater | ResSceneLinear);
+  if(waterVisible) {
+    drawGWater(cmd, wview);
+    frameGraph.recordPass("GWater", ResSceneLinear | ResSceneOpaque | ResDepth, ResWater | ResSceneLinear);
+    } else {
+    // Keep gbufDiffuse and gbufNormal cleared identically to drawGWater so downstream passes
+    // (eyeMeter, gpuParticles) observe the exact same zeroed buffers on dry frames.
+    cmd.setFramebuffer({{gbufDiffuse, Vec4(0,0,0,0), Tempest::Preserve},
+                        {gbufNormal,  Vec4(0,0,0,0), Tempest::Preserve}});
+    cmd.setDebugMarker("GWater-clear");
+    }
 
   cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}}, {zbuffer, Tempest::Preserve, Tempest::Preserve});
   cmd.setDebugMarker("Sun&Moon");
@@ -1048,8 +1057,14 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   // Reflections and fog go under the other translucent surfaces: those don't write depth, and the fog pass
   // reads the depth of what lies behind them. They take the fog of their own depth.
   // drawReflections opens its own transient passes and finishes on sceneLinear for drawFog.
-  drawReflections(cmd, wview);
-  frameGraph.recordPass("WaterRefl", ResSceneOpaque | ResWater | ResGBuffer | ResDepth | ResSky, ResWaterRefl | ResSceneLinear);
+  if(waterVisible) {
+    drawReflections(cmd, wview);
+    frameGraph.recordPass("WaterRefl", ResSceneOpaque | ResWater | ResGBuffer | ResDepth | ResSky, ResWaterRefl | ResSceneLinear);
+    } else {
+    waterRefl.valid = false;
+    if(!prepInWater)
+      cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}});
+    }
   if(!prepInWater) {
     FrameProfile::Scope fogTiming(FrameProfile::Zone::EncodePost);
     cmd.setDebugMarker("Fog");

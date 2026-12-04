@@ -1077,6 +1077,10 @@ void WorldView::drawGBuffer(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId, b
     pfxGroup.drawGBuffer(cmd, fId, history!=DrawCommands::HistoryDraw::Off);
   }
 
+bool WorldView::hasVisibleWater(const Frustrum& fr) {
+  return visuals.hasVisibleWater(fr);
+  }
+
 void WorldView::drawWater(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
   visuals.drawWater(cmd);
   }

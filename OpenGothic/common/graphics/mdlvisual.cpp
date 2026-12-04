@@ -1249,10 +1249,13 @@ bool MdlVisual::updateFootIk(Npc& npc, World& world, uint64_t dt, bool alignedTo
     return false;
     }
 
+  pose.prepareFootIkCapture();
   auto       in      = mkFootIkInput(ik,npc,world,pos,alignedToGround,dt,&pose.aimWalk());
   // crouched stepping with the bow drawn: the steps are low already (sneaking), as low as crouched standing
   in.crouch = std::max(0.f, in.crouch - pose.aimWalk().lowered());
   const bool changed = pose.updateFootIk(in);
+  if(FootIk::isProbing() || FootIk::isDebugLogging())
+    pose.flushSkeleton();
   ik.debugLog(npc.displayName(),in,npc.isPlayer());
   if(npc.isPlayer())
     ik.probe(FootIk::playerProbe,in);

@@ -138,22 +138,26 @@ class VCompPipeline : public AbstractGraphicsApi::CompPipeline {
 
   private:
     struct Inst {
+      Inst()=default;
       Inst(VkPipelineLayout dLay, VkPipeline val):val(val),dLay(dLay){}
       Inst(Inst&&)=default;
       Inst& operator = (Inst&&)=default;
 
       bool                  isCompatible(VkPipelineLayout dLay) const;
 
-      VkPipeline            val;
-      VkPipelineLayout      dLay;
+      VkPipeline            val  = VK_NULL_HANDLE;
+      VkPipelineLayout      dLay = VK_NULL_HANDLE;
       };
 
-    VDevice&           device;
-    IVec3              wgSize;
+    static constexpr size_t FastInstCount = 4;
+    VDevice&                device;
+    IVec3                   wgSize;
 
     Detail::DSharedPtr<const VShader*> shader;
 
-    SpinLock           syncInst;
-    std::vector<Inst>  inst;
+    std::atomic<uint32_t>            fastInstCount{0};
+    std::array<Inst, FastInstCount>  fastInst;
+    SpinLock                         syncInst;
+    std::vector<Inst>                inst;
   };
 }}

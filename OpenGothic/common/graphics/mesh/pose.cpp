@@ -10,6 +10,7 @@
 #include "ikmath.h"
 #include "stopfoot.h"
 
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <stdexcept>
@@ -608,8 +609,12 @@ bool Pose::update(uint64_t tickCount, bool force) {
     if(physicalReturning)
       lastUpdate = tickCount;
     if(make) {
-      skeletonDirty = false;
-      mkSkeleton(pos);
+      if(deferSkeleton && physical.empty() && !physicalReturning) {
+        skeletonDirty = true;
+        } else {
+        skeletonDirty = false;
+        mkSkeleton(pos);
+        }
       }
     needToUpdate = false;
     pendingLayerPose = false;
@@ -671,6 +676,10 @@ bool Pose::update(uint64_t tickCount, bool force) {
     }
 
   if(needMkSkeleton || skeletonDirty || force || !physical.empty() || physicalReturning) {
+    if(deferSkeleton && physical.empty() && !physicalReturning) {
+      skeletonDirty = true;
+      return true;
+      }
     skeletonDirty = false;
     mkSkeleton(pos);
     return true;
@@ -1002,6 +1011,7 @@ void Pose::applyRagdollReturn() {
     // Sample the same finished animation slightly ahead on a private value copy. This includes
     // root-motion cancellation and post-passes without advancing game state or firing events.
     Pose future=*this;
+    future.deferSkeleton = false;
     future.clearRagdollPose();
     future.blend.reset(numBones);
     future.update(lastUpdate+1,true);
@@ -1180,6 +1190,47 @@ void Pose::implMkSkeleton(const Tempest::Matrix4x4 &mt, size_t parent) {
       mulAffine(tr[i],mt,nodes[i].tr);
     implMkSkeleton(tr[i],i);
     }
+  }
+
+void Pose::prepareFootIkCapture() {
+  if(!skeletonDirty || !ik.isValid() || skeleton==nullptr)
+    return;
+  const uint64_t mask = ik.legAncestorMask();
+  if(mask==0 || numBones>64 || !skeleton->ordered ||
+     walk.needsApply() || lean.hasOffset() || !physical.empty() || physicalReturning) {
+    flushSkeleton();
+    return;
+    }
+  Matrix4x4 m = pos;
+  m.translate(mkBaseTranslation());
+  const auto& nodes      = skeleton->nodes;
+  const auto  BIP01_HEAD = skeleton->BIP01_HEAD;
+  const bool  hasHeadRot = (headRotX!=0 || headRotY!=0);
+  const bool  affine     = skeleton->nodesAffine && isAffineMat(m);
+  uint64_t    bits       = mask;
+  while(bits!=0) {
+    const size_t i = size_t(std::countr_zero(bits));
+    bits &= bits - 1;
+    if(i>=nodes.size())
+      break;
+    const size_t     parent    = nodes[i].parent;
+    const Matrix4x4& parentMat = parent<Resources::MAX_NUM_SKELETAL_NODES ? tr[parent] : m;
+    if(affine) {
+      if(hasSamples[i])
+        mulSampleDirect(tr[i],parentMat,base[i]); else
+        mulAffineDirect(tr[i],parentMat,nodes[i].tr);
+      } else {
+      if(hasSamples[i])
+        mulSample(tr[i],parentMat,base[i]); else
+        mulAffine(tr[i],parentMat,nodes[i].tr);
+      }
+    if(hasHeadRot && i==BIP01_HEAD) {
+      Matrix4x4& hm = tr[i];
+      hm.rotateOY(headRotY);
+      hm.rotateOX(headRotX);
+      }
+    }
+  ik.capture(tr, numBones);
   }
 
 const Animation::Sequence* Pose::solveNext(const AnimationSolver &solver, const Layer& lay) {
@@ -1665,8 +1716,11 @@ void Pose::setHeadRotation(float dx, float dz) {
   }
 
 bool Pose::updateGaze(const Gaze::Input& in) {
-  if(gaze.isIdle())
+  if(gaze.isIdle()) {
+    if(skeletonDirty)
+      flushSkeleton();
     gaze.syncFromSkeleton(tr,numBones);
+    }
   if(!gaze.update(in))
     return false;
   if(deferSkeleton)

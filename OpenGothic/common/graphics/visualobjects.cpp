@@ -633,6 +633,10 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     obj.objMorphAnim.set(&d, 0, sizeof(d));
     }
 
+  if(obj.alpha==Material::Water) {
+    objectsWater.insert(id);
+    waterIdsDirty = true;
+    }
   updateInstance(id);
   updateRtAs(id);
   return Item(*this, id);
@@ -681,6 +685,10 @@ VisualObjects::Item VisualObjects::get(const AnimMesh& mesh, const Material& mat
   obj.objInstance = instanceMem.alloc(sizeof(InstanceDesc));
   clustersMem[obj.clusterId].instanceId = obj.objInstance.offsetId<InstanceDesc>();
 
+  if(obj.alpha==Material::Water) {
+    objectsWater.insert(id);
+    waterIdsDirty = true;
+    }
   updateInstance(id);
   updateRtAs(id);
   return Item(*this, id);
@@ -724,6 +732,10 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     obj.textureLocal=*texel;
     obj.textureLocal.uvPerMetre=mat.textureUvPerMetre(obj.textureLocal.uvPerMetre,mesh.morph.anim!=nullptr);
     obj.textureTexel=obj.textureLocal;
+    }
+  if(obj.alpha==Material::Water) {
+    objectsWater.insert(id);
+    waterIdsDirty = true;
     }
   { FrameProfile::Scope timing(FrameProfile::Zone::TextureDemand); updateTextureDemand(id); }
   updateRtAs(id);
@@ -784,6 +796,10 @@ void VisualObjects::free(size_t id) {
   if(obj.levelSub!=NoLevels) {
     objectsLevels.erase(id);
     levelsIdsDirty = true;
+    }
+  if(obj.alpha==Material::Water) {
+    objectsWater.erase(id);
+    waterIdsDirty = true;
     }
 
   obj = Object();
@@ -1690,6 +1706,23 @@ void VisualObjects::drawTranslucent(Tempest::Encoder<Tempest::CommandBuffer>& cm
   drawCmd.drawCommon(cmd, SceneGlobals::V_Main, Material::Ghost);
   drawCmd.drawCommon(cmd, SceneGlobals::V_Main, Material::AdditiveLight);
   drawCmd.drawCommon(cmd, SceneGlobals::V_Main, Material::Transparent);
+  }
+
+bool VisualObjects::hasVisibleWater(const Frustrum& fr) {
+  refreshIds(objectsWater, waterIds, waterIdsDirty);
+  for(auto id : waterIds) {
+    const auto& obj = objects[id];
+    if(!obj.visible || obj.isEmpty())
+      continue;
+    for(uint32_t i=0; i<obj.clusterCount; ++i) {
+      const auto& c = clustersMem[obj.clusterId + i];
+      if(c.r<=0.f || c.meshletCount==0)
+        continue;
+      if(fr.testPoint(c.pos, c.r + 200.f))
+        return true;
+      }
+    }
+  return false;
   }
 
 void VisualObjects::drawWater(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
