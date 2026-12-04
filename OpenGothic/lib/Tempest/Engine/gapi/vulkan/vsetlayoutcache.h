@@ -16,7 +16,7 @@ class VSetLayoutCache {
     VSetLayoutCache(VDevice& dev);
     ~VSetLayoutCache();
 
-    VkDescriptorSetLayout findLayout(const ShaderReflection::LayoutDesc &l);
+    VkDescriptorSetLayout findLayout(const ShaderReflection::LayoutDesc &l, bool pushDescriptor = false);
 
   private:
     using LayoutDesc = ShaderReflection::LayoutDesc;
@@ -24,6 +24,7 @@ class VSetLayoutCache {
     struct Layout {
       LayoutDesc            desc;
       VkDescriptorSetLayout lay;
+      bool                  pushDescriptor = false;
       };
 
     VDevice&             dev;

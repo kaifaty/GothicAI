@@ -579,20 +579,20 @@ void LightGroup::tick(uint64_t time) {
       continue;
     light.update(time);
 
-    LightSsbo ssbo;
-    ssbo.pos    = light.currentPosition();
-    ssbo.color  = light.currentColor();
-    ssbo.range  = light.isEnabled() ? clampRange(light.currentRange()) : 0;
-    ssbo.cookie = dst.cookie;
-    ssbo.sourceSize = light.currentSourceSize();
-    ssbo.nearLimit  = dst.nearLimit;
-    ssbo.volScale   = dst.volScale;
-    ssbo.volOffsetY = dst.volOffsetY;
+    const Vec3  pos        = light.currentPosition();
+    const Vec3  color      = light.currentColor();
+    const float range      = light.isEnabled() ? clampRange(light.currentRange()) : 0.f;
+    const float sourceSize = light.currentSourceSize();
 
-    if(std::memcmp(&dst, &ssbo, sizeof(ssbo))==0)
+    if(dst.pos==pos && dst.color==color && dst.range==range && dst.sourceSize==sourceSize)
       continue;
-    dst = ssbo;
-    noteSpatialChangeLocked(i);
+    const bool spatialChanged = (dst.pos!=pos || dst.range!=range);
+    dst.pos        = pos;
+    dst.color      = color;
+    dst.range      = range;
+    dst.sourceSize = sourceSize;
+    if(spatialChanged)
+      noteSpatialChangeLocked(i);
     markAsDurtyNoSync(i);
     }
   }

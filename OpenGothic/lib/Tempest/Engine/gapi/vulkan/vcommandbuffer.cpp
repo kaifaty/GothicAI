@@ -733,6 +733,7 @@ void VCommandBuffer::implSetUniforms(const PipelineStage st) {
   VkPipelineLayout      pLay      = VK_NULL_HANDLE;
   VkPipelineBindPoint   bindPoint = VK_PIPELINE_BIND_POINT_MAX_ENUM;
   bool                  split     = false;
+  bool                  usePush   = false;
 
   switch(st) {
     case PipelineStage::S_Graphics:
@@ -744,6 +745,7 @@ void VCommandBuffer::implSetUniforms(const PipelineStage st) {
       bindlessCache = &curDrawPipeline->bindlessCache;
       bindPoint     = VK_PIPELINE_BIND_POINT_GRAPHICS;
       split         = reuseDescriptorArrays && curDrawPipeline->canSplitDescriptors();
+      usePush       = curDrawPipeline->usesPushDescriptors;
       if(boundDrawPipeline!=VK_NULL_HANDLE && (bindings.dirtyGraphics & lay->active)==0 && split==splitDescriptors)
         return;
       break;
@@ -755,6 +757,7 @@ void VCommandBuffer::implSetUniforms(const PipelineStage st) {
       pLay          = curCompPipeline->pipelineLayout;
       bindlessCache = &curCompPipeline->bindlessCache;
       bindPoint     = VK_PIPELINE_BIND_POINT_COMPUTE;
+      usePush       = curCompPipeline->usesPushDescriptors;
       if(boundCompPipeline!=VK_NULL_HANDLE && (bindings.dirtyCompute & lay->active)==0)
         return;
       break;
@@ -788,7 +791,14 @@ void VCommandBuffer::implSetUniforms(const PipelineStage st) {
     return;
     }
 
-  if(split) {
+  if(usePush) {
+    const bool sameLayout = (st==PipelineStage::S_Graphics)
+                                ? (boundDrawPipeline!=VK_NULL_HANDLE && boundDrawLayout==pLay)
+                                : (boundCompPipeline!=VK_NULL_HANDLE && boundCompLayout==pLay);
+    const uint32_t dirty  = (st==PipelineStage::S_Graphics) ? bindings.dirtyGraphics : bindings.dirtyCompute;
+    const uint32_t mask   = sameLayout ? (dirty & lay->active) : lay->active;
+    pushDescriptors.pushDirect(impl, bindPoint, pLay, *lay, bindings, mask);
+    } else if(split) {
     const auto dset = device.descPool.allocSplit(*pb, *lay, bindings);
     pLay = dset.pLay;
     vkCmdBindDescriptorSets(impl, bindPoint, pLay, 0, 2, dset.sets, 0, nullptr);
@@ -1370,9 +1380,7 @@ void VCommandBuffer::barrier(const AbstractGraphicsApi::SyncDesc& s, const Abstr
   toStage(device, srcStageMask, srcAccessMask, s.prev, true);
   toStage(device, dstStageMask, dstAccessMask, s.next, false);
 
-  VkBufferMemoryBarrier bufBarrier[MaxBarriers] = {};
-  uint32_t              bufCount = 0;
-  VkImageMemoryBarrier  imgBarrier[MaxBarriers] = {};
+  VkImageMemoryBarrier  imgBarrier[MaxBarriers];
   uint32_t              imgCount = 0;
   VkMemoryBarrier       memBarrier = {};
   uint32_t              memCount = 0;
@@ -1392,6 +1400,7 @@ void VCommandBuffer::barrier(const AbstractGraphicsApi::SyncDesc& s, const Abstr
     auto* pr = imgCount>0 ? &imgBarrier[imgCount-1] : nullptr;
     ++imgCount;
 
+    bx                       = {};
     bx.sType                 = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     bx.srcQueueFamilyIndex   = VK_QUEUE_FAMILY_IGNORED;
     bx.dstQueueFamilyIndex   = VK_QUEUE_FAMILY_IGNORED;
@@ -1443,7 +1452,7 @@ void VCommandBuffer::barrier(const AbstractGraphicsApi::SyncDesc& s, const Abstr
     cmd = chunks.last().impl;
     }
   vkCmdPipelineBarrier(cmd, srcStageMask, dstStageMask, VkDependencyFlags(0),
-                       memCount, &memBarrier, bufCount, bufBarrier, imgCount, imgBarrier);
+                       memCount, &memBarrier, 0, nullptr, imgCount, imgBarrier);
   }
 
 void VCommandBuffer::vkCmdBeginRenderingKHR(VkCommandBuffer impl, const VkRenderingInfo* info) {

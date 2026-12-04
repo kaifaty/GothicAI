@@ -46,6 +46,7 @@ class VPipeline : public AbstractGraphicsApi::Pipeline {
     VkPipelineLayout                pipelineLayout = VK_NULL_HANDLE;
     VPoolCache::BindlessLayoutCache bindlessCache;
     uint32_t                        defaultStride  = 0;
+    bool                            usesPushDescriptors = false;
 
     bool               canSplitDescriptors() const { return supportsSplitDescriptors; }
     VkPipeline         instance(const VkPipelineRenderingCreateInfoKHR& info, VkRenderPass pass, VkPipelineLayout pLay, size_t stride,
@@ -126,6 +127,7 @@ class VCompPipeline : public AbstractGraphicsApi::CompPipeline {
     VkPipelineLayout                pipelineLayout = VK_NULL_HANDLE;
     VPoolCache::BindlessLayoutCache bindlessCache;
     VkPipeline                      impl           = VK_NULL_HANDLE;
+    bool                            usesPushDescriptors = false;
 
   private:
     struct Inst {

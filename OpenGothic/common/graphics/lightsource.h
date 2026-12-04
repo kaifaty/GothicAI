@@ -72,12 +72,14 @@ class LightSource final {
     uint64_t           timeOff = 0;
 
     std::vector<float> rangeAniScale;
-    uint64_t           rangeAniFPSInv = 0;
+    uint64_t           rangeAniFPSInv  = 0;
+    float              rangeAniInvFpsF = 0.f;
     bool               rangeSmooth = false;
     bool               keysOnce    = false; // the range and colour keys play once and hold the last (an own effect's fire)
 
     std::vector<Tempest::Vec3> colorAniList;
     uint64_t                   colorAniListFpsInv = 0;
+    float                      colorAniInvFpsF    = 0.f;
     bool                       colorSmooth = false;
 
     Tempest::Vec3      curClr;

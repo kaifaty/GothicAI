@@ -276,8 +276,10 @@ void ResourceState::flush(AbstractGraphicsApi::CommandBuffer& cmd) {
 void ResourceState::emitBarriers(AbstractGraphicsApi::CommandBuffer& cmd, AbstractGraphicsApi::SyncDesc& d, AbstractGraphicsApi::BarrierDesc* desc, size_t cnt) {
   if(cnt==0 && d.next==SyncStage::None)
     return;
-  std::sort(desc,desc+cnt,[](const AbstractGraphicsApi::BarrierDesc& l, const AbstractGraphicsApi::BarrierDesc& r) {
-    return std::tie(l.texture, l.mip, l.swapchain, l.swId) < std::tie(r.texture, r.mip, r.swapchain, r.swId);
-    });
+  if(cnt>1) {
+    std::sort(desc,desc+cnt,[](const AbstractGraphicsApi::BarrierDesc& l, const AbstractGraphicsApi::BarrierDesc& r) {
+      return std::tie(l.texture, l.mip, l.swapchain, l.swId) < std::tie(r.texture, r.mip, r.swapchain, r.swId);
+      });
+    }
   cmd.barrier(d,desc,cnt);
   }

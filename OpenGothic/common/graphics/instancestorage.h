@@ -4,6 +4,7 @@
 #include <Tempest/Matrix4x4>
 #include <Tempest/UniformBuffer>
 
+#include <atomic>
 #include <condition_variable>
 #include <vector>
 #include <thread>
@@ -101,7 +102,8 @@ class InstanceStorage {
 
     size_t gpuBytes() const;
     size_t commitBytes() const;
-    Plan   planCommit(size_t gpuCapacity);
+    Plan   planCommit(size_t gpuCapacity, bool deferCopy = false);
+    void   materializePatch();
     void   markFresh(const Range& r);
     void   pushCopies(std::vector<Copy>& out, size_t firstBlock, size_t endBlock);
 
@@ -131,7 +133,14 @@ class InstanceStorage {
     std::thread             uploadTh;
     std::mutex              sync;
     std::condition_variable uploadCnd;
+    std::condition_variable uploadDoneCnd;
+    std::atomic<bool>       uploadPending{false};
     int32_t                 uploadFId = -1;
+    size_t                  pendingHeaderSize  = 0;
+    size_t                  pendingPayloadSize = 0;
+    size_t                  pendingSaveSize    = 0;
+    size_t                  pendingFreshSize   = 0;
+    size_t                  pendingTotalSize   = 0;
 
     friend struct InstanceStorageContractAccess;
   };

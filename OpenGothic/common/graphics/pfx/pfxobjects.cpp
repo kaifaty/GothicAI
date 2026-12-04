@@ -71,12 +71,12 @@ void PfxObjects::tick(uint64_t ticks) {
   autoHazeCandidates.clear();
 
   for(auto& i:bucket) {
-    if(!FireHaze::isAutoHazeName(i.decl.dbgName))
+    if(!i.isAutoHazeBucket())
       i.tick(dt,viewerPos);
     }
   syncAutoHaze();
   for(auto& i:bucket) {
-    if(FireHaze::isAutoHazeName(i.decl.dbgName))
+    if(i.isAutoHazeBucket())
       i.tick(dt,viewerPos);
     }
   putLandings();
@@ -104,7 +104,8 @@ void PfxObjects::syncAutoHaze() {
     return;
     }
 
-  std::vector<FireHaze::Source> selected;
+  auto& selected = autoHazeSelected;
+  selected.clear();
   FireHaze::selectClosestSources(autoHazeCandidates, explicitHazePos, viewerPos, selected, FireHaze::MaxSlots);
 
   if(selected.empty()) {
@@ -188,11 +189,14 @@ void PfxObjects::preFrameUpdate(uint8_t fId) {
   for(auto& i:bucket)
     i.preFrameUpdate(scene, fId);
 
-  // the published list of the frame: the material and its texture handles by value, as DrawBuckets::BucketPub.
+  // the published list of the frame: only buckets with non-empty GPU buffers for this frame.
   // Reuse slots in place so per-bucket `frames` vectors keep their heap capacity across frames.
-  pubBucket.resize(bucket.size());
   size_t idx = 0;
   for(auto& i:bucket) {
+    if(i.isEmptyForFrame(fId))
+      continue;
+    if(idx==pubBucket.size())
+      pubBucket.emplace_back();
     auto& pb = pubBucket[idx++];
     pb.b     = &i;
     pb.d.mat = i.decl.visMaterial;
@@ -204,6 +208,7 @@ void PfxObjects::preFrameUpdate(uint8_t fId) {
     pb.d.trl       = i.decl.trlTexture!=nullptr ? i.decl.trlTexture->shared() : Tempest::Texture2d();
     pb.d.hazeShift = i.decl.hazeShift;
     }
+  pubBucket.resize(idx);
   }
 
 void PfxObjects::drawGBuffer(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId, bool historyOwner) {
@@ -239,7 +244,7 @@ bool PfxObjects::hasHaze(uint8_t fId) const {
     return false;
   const bool autoOn = FireHaze::enabled();
   for(const auto& i:pubBucket) {
-    if(!autoOn && FireHaze::isAutoHazeName(i.b->decl.dbgName))
+    if(!autoOn && i.b->isAutoHazeBucket())
       continue;
     if(i.b->hasHaze(fId))
       return true;

@@ -202,6 +202,9 @@ void VDevice::createLogicalDevice(VkPhysicalDevice pdev) {
   if(props.hasMemoryBudget) {
     rqExt.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     }
+  if(props.hasPushDescriptor) {
+    rqExt.push_back(VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME);
+    }
 
   VkPhysicalDeviceFeatures supportedFeatures={};
   vkGetPhysicalDeviceFeatures(pdev,&supportedFeatures);
@@ -411,6 +414,11 @@ void VDevice::createLogicalDevice(VkPhysicalDevice pdev) {
     vkCmdBindResourceHeapEXT      = PFN_vkCmdBindResourceHeapEXT(vkGetDeviceProcAddr(device.impl,"vkCmdBindResourceHeapEXT"));
     vkCmdBindSamplerHeapEXT       = PFN_vkCmdBindSamplerHeapEXT(vkGetDeviceProcAddr(device.impl,"vkCmdBindSamplerHeapEXT"));
     }
+  if(props.hasPushDescriptor) {
+    vkCmdPushDescriptorSetKHR = PFN_vkCmdPushDescriptorSetKHR(vkGetDeviceProcAddr(device.impl,"vkCmdPushDescriptorSetKHR"));
+    if(vkCmdPushDescriptorSetKHR==nullptr)
+      props.hasPushDescriptor = false;
+    }
   }
 
 void VDevice::deviceProps(VkInstance instance, const bool hasDeviceFeatures2, VkPhysicalDevice physicalDevice, VkProps& props) {
@@ -465,6 +473,9 @@ void VDevice::deviceProps(VkInstance instance, const bool hasDeviceFeatures2, Vk
   // read through vkGetPhysicalDeviceMemoryProperties2, which needs VK_KHR_get_physical_device_properties2
   if(hasDeviceFeatures2 && extensionSupport(ext,VK_EXT_MEMORY_BUDGET_EXTENSION_NAME)) {
     props.hasMemoryBudget = true;
+    }
+  if(hasDeviceFeatures2 && extensionSupport(ext,VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME)) {
+    props.hasPushDescriptor = true;
     }
   if(extensionSupport(ext,VK_KHR_MAINTENANCE_5_EXTENSION_NAME) &&
      extensionSupport(ext,VK_KHR_BUFFER_DEVICE_ADDRESS_EXTENSION_NAME) &&
@@ -564,6 +575,9 @@ void VDevice::deviceProps(VkInstance instance, const bool hasDeviceFeatures2, Vk
     VkPhysicalDeviceDescriptorHeapPropertiesEXT dheapProps = {};
     dheapProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_PROPERTIES_EXT;
 
+    VkPhysicalDevicePushDescriptorPropertiesKHR pushDescProps = {};
+    pushDescProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PUSH_DESCRIPTOR_PROPERTIES_KHR;
+
     if(props.hasSync2) {
       sync2.pNext = features.pNext;
       features.pNext = &sync2;
@@ -615,6 +629,10 @@ void VDevice::deviceProps(VkInstance instance, const bool hasDeviceFeatures2, Vk
 
       dheapProps.pNext = properties.pNext;
       properties.pNext = &dheapProps;
+      }
+    if(props.hasPushDescriptor) {
+      pushDescProps.pNext = properties.pNext;
+      properties.pNext = &pushDescProps;
       }
 
     auto vkGetPhysicalDeviceFeatures2   = PFN_vkGetPhysicalDeviceFeatures2  (vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceFeatures2KHR"));
@@ -693,6 +711,11 @@ void VDevice::deviceProps(VkInstance instance, const bool hasDeviceFeatures2, Vk
       props.descriptors.maxTexture  = maxRes/2;
 
       props.heapAlignment = uint32_t(std::max(dheapProps.resourceHeapAlignment, dheapProps.samplerHeapAlignment));
+      }
+    if(props.hasPushDescriptor) {
+      props.maxPushDescriptors = pushDescProps.maxPushDescriptors;
+      if(props.maxPushDescriptors==0)
+        props.hasPushDescriptor = false;
       }
     }
 

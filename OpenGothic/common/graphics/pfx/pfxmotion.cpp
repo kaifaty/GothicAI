@@ -46,12 +46,14 @@ uint32_t hash(uint64_t i, uint32_t seed) {
   }
 
 // smooth value noise in -1..1: random values at integer knots joined by the quintic fade
+static constexpr float InvHalfU16 = 1.f / 32767.5f;
+
 float noise(double x, uint32_t seed) {
   const double   fl = std::floor(x);
   const uint64_t i  = uint64_t(int64_t(fl));
   const float    t  = float(x-fl);
-  const float    v0 = float(hash(i,  seed)&0xFFFFu)/32767.5f - 1.f;
-  const float    v1 = float(hash(i+1,seed)&0xFFFFu)/32767.5f - 1.f;
+  const float    v0 = float(hash(i,  seed)&0xFFFFu)*InvHalfU16 - 1.f;
+  const float    v1 = float(hash(i+1,seed)&0xFFFFu)*InvHalfU16 - 1.f;
   const float    s  = t*t*t*(t*(t*6.f-15.f)+10.f);
   return v0 + (v1-v0)*s;
   }
@@ -119,7 +121,7 @@ void step(const Params& p, const Vec3& gravity, Vec3& pos, Vec3& vel, const Vec3
 float flicker(const Flicker& f, uint64_t timeMs) {
   if(!f.active())
     return 1.f;
-  const double t = double(timeMs)/1000.0;
+  const double t = double(timeMs)*0.001;
   float s = 0.7f*noise(t*f.pulseHz*KnotsPerPeriod, f.seed);
   if(f.jitterHz>0)
     s += 0.3f*noise(t*f.jitterHz*KnotsPerPeriod, f.seed^0x68E31DA4u);
@@ -129,11 +131,21 @@ float flicker(const Flicker& f, uint64_t timeMs) {
 Vec3 jitter(const Flicker& f, uint64_t timeMs, float cm, float swayHz) {
   if(cm<=0)
     return Vec3();
-  const double t  = double(timeMs)/1000.0;
-  const double hz = (swayHz>0 ? swayHz : (f.jitterHz>0 ? f.jitterHz : f.pulseHz))*KnotsPerPeriod;
-  return Vec3(noise(t*hz, f.seed^0x1B56C4E9u),
-              noise(t*hz, f.seed^0x7F4A7C15u),
-              noise(t*hz, f.seed^0x2545F491u))*cm;
+  const double   t  = double(timeMs)*0.001;
+  const double   hz = (swayHz>0 ? swayHz : (f.jitterHz>0 ? f.jitterHz : f.pulseHz))*KnotsPerPeriod;
+  const double   x  = t*hz;
+  const double   fl = std::floor(x);
+  const uint64_t i  = uint64_t(int64_t(fl));
+  const float    fr = float(x-fl);
+  const float    s  = fr*fr*fr*(fr*(fr*6.f-15.f)+10.f);
+  auto axis = [&](uint32_t seed) {
+    const float v0 = float(hash(i,  seed)&0xFFFFu)*InvHalfU16 - 1.f;
+    const float v1 = float(hash(i+1,seed)&0xFFFFu)*InvHalfU16 - 1.f;
+    return v0 + (v1-v0)*s;
+    };
+  return Vec3(axis(f.seed^0x1B56C4E9u),
+              axis(f.seed^0x7F4A7C15u),
+              axis(f.seed^0x2545F491u))*cm;
   }
 
 bool logEnabled() {

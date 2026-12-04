@@ -97,6 +97,7 @@ class PfxObjects final {
     std::unique_ptr<ParticleFx>   autoHazeLargeFx;
     std::vector<AutoHazeSlot>     autoHazeSlots;
     std::vector<FireHaze::Source> autoHazeCandidates;
+    std::vector<FireHaze::Source> autoHazeSelected;
     std::vector<Tempest::Vec3>    explicitHazePos;
     uint32_t                      autoHazeActiveCount = 0u;
     uint32_t                      autoHazeLastCandCount = 0u;

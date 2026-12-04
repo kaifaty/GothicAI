@@ -116,6 +116,8 @@ InstanceStorage::Id::~Id() {
 void InstanceStorage::Id::set(const Tempest::Matrix4x4* mat) {
   if(owner==nullptr)
     return;
+  if(owner->uploadPending.load(std::memory_order_acquire))
+    owner->join();
 
   auto data = reinterpret_cast<Matrix4x4*>(owner->dataCpu.data() + rgn.begin);
   const bool identical = rgn.asize==0 || std::memcmp(data,mat,rgn.asize)==0;
@@ -137,6 +139,8 @@ void InstanceStorage::Id::set(const Tempest::Matrix4x4* mat) {
 void InstanceStorage::Id::set(const Tempest::Matrix4x4& obj, size_t offset) {
   if(owner==nullptr)
     return;
+  if(owner->uploadPending.load(std::memory_order_acquire))
+    owner->join();
 
   auto data = reinterpret_cast<Matrix4x4*>(owner->dataCpu.data() + rgn.begin);
   if(data[offset] == obj)
@@ -148,6 +152,8 @@ void InstanceStorage::Id::set(const Tempest::Matrix4x4& obj, size_t offset) {
 void InstanceStorage::Id::set(const void* data, size_t offset, size_t size) {
   if(owner==nullptr)
     return;
+  if(owner->uploadPending.load(std::memory_order_acquire))
+    owner->join();
 
   auto src = reinterpret_cast<const uint8_t*>(data);
   auto dst = (owner->dataCpu.data() + rgn.begin + offset);
@@ -188,6 +194,7 @@ InstanceStorage::InstanceStorage() {
   }
 
 InstanceStorage::~InstanceStorage() {
+  join();
   {
     std::unique_lock<std::mutex> lck(sync);
     uploadFId = Resources::MaxFramesInFlight;
@@ -207,6 +214,8 @@ size_t InstanceStorage::commitBytes() const {
 void InstanceStorage::setHistory(bool enabled) {
   if(history==enabled)
     return;
+  if(uploadPending.load(std::memory_order_acquire))
+    join();
   history      = enabled;
   historyValid = false;
   if(enabled) {
@@ -245,7 +254,7 @@ void InstanceStorage::pushCopies(std::vector<Copy>& out, size_t firstBlock, size
     }
   }
 
-InstanceStorage::Plan InstanceStorage::planCommit(size_t gpuCapacity) {
+InstanceStorage::Plan InstanceStorage::planCommit(size_t gpuCapacity, bool deferCopy) {
   Plan plan;
   if(gpuCapacity!=commitBytes()) {
     // cur (and prev) are recreated from dataCpu: nothing is pending, no motion in this frame
@@ -325,43 +334,57 @@ InstanceStorage::Plan InstanceStorage::planCommit(size_t gpuCapacity) {
   const size_t headerSize = patchBlock.size()*sizeof(Path);
   const size_t saveSize   = copies ? saveBlock .size()*sizeof(Copy) : 0;
   const size_t freshSize  = copies ? freshBlock.size()*sizeof(Copy) : 0;
-  patchCpu.resize(headerSize + payloadSize + saveSize + freshSize);
+  pendingHeaderSize  = headerSize;
+  pendingPayloadSize = payloadSize;
+  pendingSaveSize    = saveSize;
+  pendingFreshSize   = freshSize;
+  pendingTotalSize   = headerSize + payloadSize + saveSize + freshSize;
+
+  plan.upload     = true;
+  plan.patchCount = uint32_t(patchBlock.size());
+  if(copies) {
+    plan.saveBase   = uint32_t((headerSize + payloadSize) / 4);
+    plan.saveCount  = uint32_t(saveBlock.size());
+    plan.freshBase  = uint32_t((headerSize + payloadSize + saveSize) / 4);
+    plan.freshCount = uint32_t(freshBlock.size());
+    }
+  if(!deferCopy)
+    materializePatch();
+  return plan;
+  }
+
+void InstanceStorage::materializePatch() {
+  patchCpu.resize(pendingTotalSize);
   { FrameProfile::Scope z(FrameProfile::Zone::StoragePlanCopy);
-  uint8_t* const payloadDst = patchCpu.data() + headerSize;
+  uint8_t* const payloadDst = patchCpu.data() + pendingHeaderSize;
   const uint8_t* const cpuSrc = dataCpu.data();
   for(const auto& sp : copySpans)
     std::memcpy(payloadDst + sp.src, cpuSrc + sp.dst, sp.size);
 
-  const uint32_t hdrBytes = uint32_t(headerSize);
+  const uint32_t hdrBytes = uint32_t(pendingHeaderSize);
   for(auto& i : patchBlock) {
     // uint's in shader
     i.src  = (i.src + hdrBytes) / 4;
     i.dst /= 4;
     i.size /= 4;
     }
-  if(headerSize>0)
-    std::memcpy(patchCpu.data(), patchBlock.data(), headerSize);
-    }
+  if(pendingHeaderSize>0)
+    std::memcpy(patchCpu.data(), patchBlock.data(), pendingHeaderSize);
 
-  plan.upload     = true;
-  plan.patchCount = uint32_t(patchBlock.size());
-  if(copies) {
-    auto pack = [this](std::vector<Copy>& list, size_t at) {
-      for(auto& i:list) {
-        // uint's in shader
-        i.at   /= 4;
-        i.size /= 4;
-        }
-      if(list.size()>0)
-        std::memcpy(patchCpu.data()+at, list.data(), list.size()*sizeof(Copy));
-      return uint32_t(at/4);
-      };
-    plan.saveBase   = pack(saveBlock,  headerSize + payloadSize);
-    plan.saveCount  = uint32_t(saveBlock.size());
-    plan.freshBase  = pack(freshBlock, headerSize + payloadSize + saveSize);
-    plan.freshCount = uint32_t(freshBlock.size());
+  auto pack = [this](std::vector<Copy>& list, size_t at) {
+    for(auto& i:list) {
+      // uint's in shader
+      i.at   /= 4;
+      i.size /= 4;
+      }
+    if(list.size()>0)
+      std::memcpy(patchCpu.data()+at, list.data(), list.size()*sizeof(Copy));
+    };
+  if(pendingSaveSize>0)
+    pack(saveBlock,  pendingHeaderSize + pendingPayloadSize);
+  if(pendingFreshSize>0)
+    pack(freshBlock, pendingHeaderSize + pendingPayloadSize + pendingSaveSize);
     }
-  return plan;
   }
 
 bool InstanceStorage::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
@@ -390,22 +413,23 @@ bool InstanceStorage::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     }
 
   FrameProfile::Scope packing(FrameProfile::Zone::StoragePack);
-  const Plan plan = planCommit(dataGpu.byteSize());
+  const Plan plan = planCommit(dataGpu.byteSize(), /*deferCopy=*/true);
   if(!plan.upload)
     return false;
   FrameProfile::add(FrameProfile::Amount::PatchCalls,1);
-  FrameProfile::add(FrameProfile::Amount::PatchBytes,patchCpu.size());
+  FrameProfile::add(FrameProfile::Amount::PatchBytes,pendingTotalSize);
   FrameProfile::add(FrameProfile::Amount::PatchBlocks,plan.patchCount);
   packing.finish();
 
   FrameProfile::Scope dispatch(FrameProfile::Zone::StorageDispatch);
   auto& path = patchGpu[fId];
-  if(path.byteSize() < patchCpu.size()) {
-    path = device.ssbo(BufferHeap::Upload, Uninitialized, patchCpu.size());
+  if(path.byteSize() < pendingTotalSize) {
+    path = device.ssbo(BufferHeap::Upload, Uninitialized, pendingTotalSize);
     }
 
   {
     std::unique_lock<std::mutex> lck(sync);
+    uploadPending.store(true, std::memory_order_release);
     uploadFId = fId;
   }
   uploadCnd.notify_one();
@@ -444,16 +468,17 @@ bool InstanceStorage::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
 
 void InstanceStorage::join() {
   FrameProfile::Scope timing(FrameProfile::Zone::StorageJoin);
-  while(true) {
-    std::unique_lock<std::mutex> lck(sync);
-    if(uploadFId<0)
-      break;
-    }
+  if(!uploadPending.load(std::memory_order_acquire))
+    return;
+  std::unique_lock<std::mutex> lck(sync);
+  uploadDoneCnd.wait(lck,[this](){ return uploadFId<0; });
   }
 
 InstanceStorage::Id InstanceStorage::alloc(const size_t size) {
   if(size==0)
     return Id(*this,Range());
+  if(uploadPending.load(std::memory_order_acquire))
+    join();
 
   const auto nsize = alignAs(nextPot(uint32_t(size)), alignment);
   for(size_t i=0; i<rgn.size(); ++i) {
@@ -514,6 +539,8 @@ void InstanceStorage::markFresh(const Range& r) {
   }
 
 bool InstanceStorage::realloc(Id& id, const size_t size) {
+  if(uploadPending.load(std::memory_order_acquire))
+    join();
   if(size==0) {
     if(id.isEmpty())
       return false;
@@ -544,6 +571,8 @@ const Tempest::StorageBuffer& InstanceStorage::ssbo() const {
   }
 
 void InstanceStorage::free(const Range& r) {
+  if(uploadPending.load(std::memory_order_acquire))
+    join();
   for(auto& i:rgn) {
     if(i.begin+i.size==r.begin) {
       i.size  += r.size;
@@ -565,18 +594,25 @@ void InstanceStorage::uploadMain() {
   Workers::setThreadName("InstanceStorage upload");
   while(true) {
     std::unique_lock<std::mutex> lck(sync);
-    // a frame set between two waits is not lost: join() would spin on it forever
     uploadCnd.wait(lck,[this](){ return uploadFId>=0; });
     if(uploadFId==Resources::MaxFramesInFlight)
       break;
+    const int32_t fId = uploadFId;
+    lck.unlock();
 
     {
     // Execution interval and payload size, deliberately NOT the originating
     // dispatch frame. An async upload may overlap a later render attempt.
     FrameProfile::Scope upload(FrameProfile::Zone::StorageUploadWorker);
+    materializePatch();
     upload.add(FrameProfile::Amount::UploadBytes,patchCpu.size());
-    patchGpu[uploadFId].update(patchCpu);
+    patchGpu[fId].update(patchCpu);
     }
+
+    lck.lock();
     uploadFId = -1;
+    uploadPending.store(false, std::memory_order_release);
+    lck.unlock();
+    uploadDoneCnd.notify_all();
     }
   }
