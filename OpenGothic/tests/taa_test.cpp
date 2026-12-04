@@ -1922,6 +1922,12 @@ void aquaticFloraMath() {
           "OW_LOB_BUSH_WATER classifies as WaterReed");
   require(AquaticFlora::classify("GENERIC_PLANT", "MOWOREED01.TGA") == C::WaterReed,
           "MOWOREED01.TGA classifies as WaterReed");
+  require(AquaticFlora::classify("OWN_AQUATIC_LOTUS_WHITE", "OWN_AQUATIC_LOTUS_WHITE.TGA") == C::LilyFlower,
+          "OWN_AQUATIC_LOTUS_WHITE classifies as LilyFlower");
+  require(AquaticFlora::classify("OWN_AQUATIC_LILYPAD", "OWN_AQUATIC_LILYPAD.TGA") == C::LilyPad,
+          "OWN_AQUATIC_LILYPAD classifies as LilyPad");
+  require(AquaticFlora::classify("OWN_AQUATIC_CATTAIL_REED", "OWN_AQUATIC_CATTAIL_REED.TGA") == C::WaterReed,
+          "OWN_AQUATIC_CATTAIL_REED classifies as WaterReed");
 
   // Strict exclusions: dry architecture, housegrass, waterfalls, water planes, terrain & items
   require(AquaticFlora::classify("NW_NATURE_HOUSEGRASS_DECAL_01", "NW_NATURE_HOUSEGRASS_DECAL_01.TGA") == C::None,
