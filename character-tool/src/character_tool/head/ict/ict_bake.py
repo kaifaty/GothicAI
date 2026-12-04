@@ -792,8 +792,10 @@ def run_compose(argv):
     orm[..., 1] = np.clip(np.round(np.clip(rough, 0.22, 0.95) * 255.0), 0, 255).astype(np.uint8)
     Image.fromarray(orm).save(os.path.join(out_dir, 'skin_orm.png'))
 
-    # Generate eye, teeth, tongue, lashes maps
+    # Generate eye, teeth, tongue, lashes maps + canonical 4-zone dynamic facial wrinkle maps
     _generate_eye_and_mouth_textures(out_dir, fit_dir)
+    import ict_wrinkles
+    ict_wrinkles.generate_ict_wrinkles(out_dir)
     print(f'ICT_COMPOSE DONE -> {out_dir}', flush=True)
 
 
