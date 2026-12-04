@@ -687,17 +687,22 @@ def run_compose(argv):
         is_brow = ndimage.gaussian_filter(is_brow, 1.5)[..., None]
         skin[340:510, 460:1580] = brow_p * (1.0 - 0.14 * is_brow) + (brow_p * np.array([0.74, 0.70, 0.64])[None, None]) * (0.14 * is_brow)
 
-    # Neck-rim blend ONLY at the lower neck band of M_Face & M_BackHead (seamless join to HUM_BODY_NAKED!)
+    # Neck-rim blend ONLY at the lower neck band of M_Face & M_BackHead (seamless join to HUM_BODY_HERO / HUM_BODY_NAKED!)
     if os.path.exists(body_tex):
         b_im = np.asarray(Image.open(body_tex).convert('RGB'), dtype=np.float32)
-        sk_b = (b_im[..., 0] > 150) & (b_im[..., 0] - b_im[..., 2] > 60) & (b_im[..., 1] > 0.60 * b_im[..., 0])
-        body_rgb = np.median(b_im[sk_b], axis=0) if sk_b.any() else np.array([185.0, 142.0, 112.0], dtype=np.float32)
+        sk_b = (
+            (b_im[..., 0] > 105)
+            & (b_im[..., 0] - b_im[..., 2] > 40)
+            & (b_im[..., 1] > 0.55 * b_im[..., 0])
+            & (b_im[..., 1] < 0.85 * b_im[..., 0])
+        )
+        body_rgb = np.median(b_im[sk_b], axis=0) if sk_b.any() else np.array([150.0, 108.0, 82.0], dtype=np.float32)
     else:
-        body_rgb = np.array([185.0, 142.0, 112.0], dtype=np.float32)
+        body_rgb = np.array([150.0, 108.0, 82.0], dtype=np.float32)
 
-    # Bottom 18% of UV (lower neck approaching cut plane) smoothly matches Gothic's body skin tone
-    rim_w = np.clip((yy_f - 0.80) / 0.16, 0.0, 1.0)[:, None, None]
-    skin = skin * (1.0 - 0.85 * rim_w) + body_rgb[None, None] * (0.85 * rim_w)
+    # Lower neck band (y > 0.72 -> 0.94) smoothly matches the active body's neck skin tone
+    rim_w = np.clip((yy_f - 0.72) / 0.22, 0.0, 1.0)[:, None, None]
+    skin = skin * (1.0 - 0.92 * rim_w) + body_rgb[None, None] * (0.92 * rim_w)
 
     # AAA Skin Micro-Normal: high-pass filter removes low-frequency "lumpy clay" scan ripples from Tripo 3.5
     # on cheeks & forehead while preserving crisp anatomical creases + fine 2-scale procedural skin pores!

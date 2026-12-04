@@ -252,6 +252,7 @@ class MdlVisual final {
     bool                           startLeak      (Npc& npc, std::string_view felt, bool lower);
     float                          leakWeight     (const Npc& npc) const;
     const GltfHeadMesh*            headMesh() const;
+    bool                           isHelmetHidingHair() const { return helmetHidesHair; }
     // atEase: its line is over and it stands on (the other one answers, the talk ends) - the hands of a gesture come
     // to rest slowly; else they are needed at once (a weapon drawn, an item used)
     void                           stopDlgAnim    (Npc& npc, bool atEase=false);
@@ -427,6 +428,8 @@ class MdlVisual final {
     bool                           gazeValid = false;
     bool                           bodyDetached = false;
     void                           refreshBounds();
+    void                           updateHelmetHairVisibility();
+    bool                           helmetHidesHair = false;
 
     MeshAttach                     head;
     LazyItemAttach                 sword, bow, shield;

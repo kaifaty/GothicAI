@@ -57,6 +57,13 @@ def main():
     ict_dir = opt('--ict-dir', '')
     concept_img = opt('--concept', '')
     n_strands = str(opt('--strands', '44200'))
+    instance_id = (opt('--instance', 'PC_HERO') or 'PC_HERO').strip().upper()
+    slug = (opt('--slug', '') or '').strip().lower()
+    if not slug:
+        slug = 'hero' if instance_id == 'PC_HERO' else instance_id.lower()
+    mat_folder = 'head' if slug == 'hero' else f'head_{slug}'
+    mat_prefix = f'OWN_{slug.upper()}_HEAD'
+    body_tex = opt('--body-tex', '')
     full_dir, bald_dir, work_dir, content_root = [os.path.abspath(os.path.expanduser(p)) for p in args[:4]]
 
     bake_dir = os.path.join(work_dir, 'bake')
@@ -64,6 +71,8 @@ def main():
     os.makedirs(work_dir, exist_ok=True)
     ict_flags = ['--ict-dir', ict_dir] if ict_dir else []
     concept_flags = ['--concept', os.path.abspath(os.path.expanduser(concept_img))] if concept_img else []
+    body_tex_flags = ['--body-tex', os.path.abspath(os.path.expanduser(body_tex))] if body_tex else []
+    id_flags = ['--instance', instance_id, '--slug', slug]
 
     # 1. Fit ICT-FaceKit directly to Tripo 3.5 full + bald (optionally locked to original 2D Concept portrait!)
     if not skip_fit:
@@ -83,7 +92,7 @@ def main():
             os.path.join(bald_dir, 'model.glb'),
             bake_dir, *ict_flags,
         ])
-    _run([VENV_PY, os.path.join(HERE, 'ict_bake.py'), '--compose', work_dir, bake_dir, *ict_flags])
+    _run([VENV_PY, os.path.join(HERE, 'ict_bake.py'), '--compose', work_dir, bake_dir, *body_tex_flags, *ict_flags])
 
     # 2b. Export exact final head.glb rest-pose skin (after rest_eye + neck t_tuck + oblique cut) BEFORE grooming
     #     so ALL hair, nape, and facial-hair roots sit strictly on the final exported head mesh (0.0 mm floating gap!)
@@ -91,6 +100,7 @@ def main():
         BLENDER, '-b', '--python-exit-code', '1', '-P', os.path.join(HERE, 'ict_export.py'), '--',
         work_dir, bake_dir, content_root,
         '--rest-skin-only',
+        *id_flags,
         *ict_flags,
     ])
 
@@ -124,6 +134,7 @@ def main():
         BLENDER, '-b', '--python-exit-code', '1', '-P', os.path.join(HERE, 'ict_export.py'), '--',
         work_dir, bake_dir, content_root,
         '--skin', os.path.join(groom_dir, 'skin_game_roots.png'),
+        *id_flags,
         *ict_flags,
     ])
 
@@ -132,7 +143,7 @@ def main():
     #     - Bakes iris depth under the corneal dome into eye_orm.b (Jimenez 2012 cornea refraction!)
     #     - Writes corneal dome normals (R = 7.75/12 * R_ball) into head.glb for crisp wet GGX catchlights!
     #     - Enables real-time per-frame eyelid shadow (LidShade) in head.face.json!
-    hero_dir = os.path.join(content_root, 'characters', 'hero')
+    hero_dir = os.path.join(content_root, 'characters', slug)
     head_glb = os.path.join(hero_dir, 'head.glb')
     eye_dir = os.path.join(work_dir, 'eye_mat')
     _run([
@@ -164,7 +175,7 @@ def main():
     os.makedirs(eye_tmp, exist_ok=True)
     shutil.copyfile(os.path.join(eye_dir, 'eye_game.png'), os.path.join(eye_tmp, 'eye.png'))
     shutil.copyfile(os.path.join(eye_dir, 'eye_orm.png'), os.path.join(eye_tmp, 'eye_orm.png'))
-    _run([TEXPACK, eye_tmp, os.path.join(content_root, 'materials', 'head')])
+    _run([TEXPACK, eye_tmp, os.path.join(content_root, 'materials', mat_folder)])
     shutil.rmtree(eye_tmp, ignore_errors=True)
     # Enable dynamic FaceRig LidShade in head.face.json
     face_json_p = os.path.join(hero_dir, 'head.face.json')
@@ -188,6 +199,7 @@ def main():
         '--max-wide', '2.2',
         '--v2',
         '--guides', '16',
+        '--material', f'{mat_prefix}_STRANDS.TGA',
         '--head', os.path.join(hero_dir, 'head.glb'),
         '--ramp', os.path.join(groom_dir, 'hair_ramp.png'),
     ]
@@ -200,20 +212,20 @@ def main():
     ramp_tmp = os.path.join(content_root, 'materials', 'ramp-tmp')
     os.makedirs(ramp_tmp, exist_ok=True)
     shutil.copyfile(os.path.join(groom_dir, 'hair_ramp.png'), os.path.join(ramp_tmp, 'hair_ramp.png'))
-    _run([TEXPACK, ramp_tmp, os.path.join(content_root, 'materials', 'head')])
+    _run([TEXPACK, ramp_tmp, os.path.join(content_root, 'materials', mat_folder)])
     shutil.rmtree(ramp_tmp, ignore_errors=True)
 
     mp = os.path.join(content_root, 'materials', 'materials.json')
     m = json.load(open(mp))
-    m['OWN_HERO_HEAD_EYE.TGA'] = {'albedo': 'head/eye.dds', 'orm': 'head/eye_orm.dds', 'eye': True}
-    m['OWN_HERO_HEAD_STRANDS.TGA'] = {'albedo': 'head/hair_ramp.dds', 'hair': True, 'strand': True}
+    m[f'{mat_prefix}_EYE.TGA'] = {'albedo': f'{mat_folder}/eye.dds', 'orm': f'{mat_folder}/eye_orm.dds', 'eye': True}
+    m[f'{mat_prefix}_STRANDS.TGA'] = {'albedo': f'{mat_folder}/hair_ramp.dds', 'hair': True, 'strand': True}
     json.dump(m, open(mp, 'w'), indent=2)
     cp = os.path.join(content_root, 'characters', 'characters.json')
     c = json.load(open(cp))
-    c['PC_HERO']['groom'] = 'hero/head.groom'
+    c[instance_id]['groom'] = f'{slug}/head.groom'
     json.dump(c, open(cp, 'w'), indent=2)
 
-    print(f'BUILD_ICT_HEAD DONE -> {content_root}', flush=True)
+    print(f'BUILD_ICT_HEAD DONE ({instance_id} -> {slug}) -> {content_root}', flush=True)
 
 
 if __name__ == '__main__':

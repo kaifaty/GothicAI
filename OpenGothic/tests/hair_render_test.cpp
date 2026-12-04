@@ -601,6 +601,38 @@ void runTest(Tempest::Device& device, const Fixture& fixture, const std::filesys
     require(jitter3m < 3.5f, "3.0 m anti-braid hashed-alpha + roughness/strandId AA stays temporally stable");
     camera.setPosition({-55.f, 0.f, 0.f});
 
+    // 6f. Helmet scalp hiding: hides HairCrown (and LOD3 capMesh) while keeping Beard & Stubble visible.
+    item.setScalpHidden(true);
+    const auto shotScalpHidden = renderShot(device, renderer, view, camera, services, frame, step);
+    const auto stScalpHidden   = view.hairRenderer()->stats();
+    const float diffHiddenVsFull = centerDiff(shotDryAuto, shotScalpHidden);
+    const float diffHiddenVsBg   = centerDiff(bg, shotScalpHidden);
+    std::cout << "helmet_hide(0.55m): groups=" << stScalpHidden.drawnGroups
+              << " strands=" << stScalpHidden.drawnStrands
+              << " diff_vs_full=" << diffHiddenVsFull
+              << " diff_vs_bg=" << diffHiddenVsBg << '\n';
+    require(stScalpHidden.drawnGroups == 2,
+            "setScalpHidden(true) must hide HairCrown and keep Beard + Stubble active");
+    require(stScalpHidden.drawnStrands == stClose.drawnStrands - 1600,
+            "setScalpHidden(true) must remove all 1600 HairCrown strands while keeping facial hair");
+    require(diffHiddenVsFull >= 3.f,
+            "hiding scalp hair must visibly remove HairCrown curtain");
+    require(diffHiddenVsBg >= 1.f,
+            "hiding scalp hair must keep Beard and Stubble visible on face");
+
+    camera.setPosition({-4000.f, 0.f, 0.f});
+    renderShot(device, renderer, view, camera, services, frame, step);
+    const auto stCapHidden = view.hairRenderer()->stats();
+    require(stCapHidden.capActiveCount == 0 && stCapHidden.drawnStrands == 0,
+            "setScalpHidden(true) must also hide LOD3 cap mesh under helmets");
+
+    camera.setPosition({-55.f, 0.f, 0.f});
+    item.setScalpHidden(false);
+    renderShot(device, renderer, view, camera, services, frame, step);
+    const auto stScalpRestored = view.hairRenderer()->stats();
+    require(stScalpRestored.drawnGroups == 3 && stScalpRestored.drawnStrands == stClose.drawnStrands,
+            "setScalpHidden(false) must restore HairCrown strands cleanly");
+
     // 7. Phase H1 live GPU Skin Attachment check: jaw drop moves SkinAttached beard downward and returns cleanly.
     item.reset();
     require(view.hairRenderer()->empty(), "HairRenderer must be empty after Item::reset()");
