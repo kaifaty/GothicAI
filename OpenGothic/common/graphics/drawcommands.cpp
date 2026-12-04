@@ -181,52 +181,80 @@ bool DrawCommands::isViewEnabled(SceneGlobals::VisCamera viewport) const {
   return true;
   }
 
-void DrawCommands::setBindings(Tempest::Encoder<CommandBuffer>& cmd, const DrawCmd& cx, SceneGlobals::VisCamera v) {
+void DrawCommands::setBindings(Tempest::Encoder<CommandBuffer>& cmd, const DrawCmd& cx,
+                               SceneGlobals::VisCamera v, const Tempest::StorageBuffer& payload,
+                               PassBindState& st) {
   static const DrawBuckets::BucketPub nullBk;
 
-  const auto  bId = cx.bucketId;
-  const auto& bx  = cx.isBindless() ? nullBk : buckets.published()[bId];
+  const auto  bId      = cx.bucketId;
+  const bool  bindless = cx.isBindless();
+  const auto& bx       = bindless ? nullBk : buckets.published()[bId];
 
-  cmd.setBinding(L_Scene,    scene.uboGlobal[v]);
-  cmd.setBinding(L_Payload,  views[v].visClusters);
-  cmd.setBinding(L_Instance, owner.instanceSsbo());
-  cmd.setBinding(L_Bucket,   buckets.ssbo());
-  if(v==SceneGlobals::V_Main)
-    cmd.setBinding(L_InstancePrev, owner.instanceSsboPrev()); // read by the G-buffer variants of objects only
+  if(!st.commonBound) {
+    cmd.setBinding(L_Scene,    scene.uboGlobal[v]);
+    cmd.setBinding(L_Payload,  payload);
+    cmd.setBinding(L_Instance, owner.instanceSsbo());
+    cmd.setBinding(L_Bucket,   buckets.ssbo());
+    if(v==SceneGlobals::V_Main)
+      cmd.setBinding(L_InstancePrev, owner.instanceSsboPrev()); // read by the G-buffer variants of objects only
+    if(v==SceneGlobals::V_Vsm) {
+      cmd.setBinding(L_CmdOffsets, views[v].indirectCmd);
+      cmd.setBinding(L_VsmPages,   *scene.vsmPageList);
+      cmd.setBinding(L_Lights,     *scene.lights);
+      }
+    st.commonBound = true;
+    }
 
-  if(cx.isBindless()) {
-    cmd.setBinding(L_Ibo, buckets.ibo());
-    cmd.setBinding(L_Vbo, buckets.vbo());
+  if(bindless) {
+    if(!st.bindlessGeoBound) {
+      cmd.setBinding(L_Ibo, buckets.ibo());
+      cmd.setBinding(L_Vbo, buckets.vbo());
+      st.bindlessGeoBound = true;
+      }
     }
   else {
     // the published handles cover the static mesh, its bough page and the anim mesh alike
     cmd.setBinding(L_Ibo, bx.iboBuffer());
     cmd.setBinding(L_Vbo, bx.vboBuffer());
+    st.bindlessGeoBound = false;
     }
 
   if(v==SceneGlobals::V_Main || cx.isTextureInShadowPass()) {
-    if(cx.isBindless()) {
-      cmd.setBinding(L_Diffuse, buckets.textures());
-      }
-    else if(bx.frameAni) {
-      uint64_t timeShift = 0;
-      auto     frame     = size_t((timeShift+scene.tickCount)/bx.texAniFPSInv);
-      cmd.setBinding(L_Diffuse, bx.frames[frame%bx.frames.size()]);
+    if(bindless) {
+      if(!st.bindlessTexBound) {
+        cmd.setBinding(L_Diffuse, buckets.textures());
+        cmd.setBinding(L_Sampler, SceneGlobals::isShadowView(v) ? Sampler::trillinear() : Sampler::anisotrophy());
+        st.bindlessTexBound = true;
+        }
       }
     else {
-      cmd.setBinding(L_Diffuse, bx.tex);
+      if(bx.frameAni) {
+        uint64_t timeShift = 0;
+        auto     frame     = size_t((timeShift+scene.tickCount)/bx.texAniFPSInv);
+        cmd.setBinding(L_Diffuse, bx.frames[frame%bx.frames.size()]);
+        }
+      else {
+        cmd.setBinding(L_Diffuse, bx.tex);
+        }
+      cmd.setBinding(L_Sampler, SceneGlobals::isShadowView(v) ? Sampler::trillinear() : Sampler::anisotrophy());
+      st.bindlessTexBound = false;
       }
-    auto smp = SceneGlobals::isShadowView(v) ? Sampler::trillinear() : Sampler::anisotrophy();
-    cmd.setBinding(L_Sampler, smp);
     }
 
   if(Shaders::options().doMaterialMaps && v==SceneGlobals::V_Main &&
      (cx.alpha==Material::Solid || cx.alpha==Material::AlphaTest)) {
-    if(cx.isBindless()) {
-      cmd.setBinding(L_Normal, buckets.normals());
-      cmd.setBinding(L_Orm, buckets.orm());
-      if(cx.type==Landscape)
+    if(bindless) {
+      if(!st.bindlessMapsBound) {
+        cmd.setBinding(L_Normal, buckets.normals());
+        cmd.setBinding(L_Orm, buckets.orm());
+        st.bindlessMapsBound = true;
+        }
+      if(cx.type==Landscape && !st.landscapeBound) {
         cmd.setBinding(L_GrassBorder, scene.grassBorder!=nullptr ? *scene.grassBorder : scene.grassBorderNone);
+        cmd.setBinding(L_LandscapeSeam, scene.landscapeSeams!=nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
+        st.landscapeBound = true;
+        st.waterfallBound = false; // shares slot 26 (L_EnvField)
+        }
       } else {
       cmd.setBinding(L_Normal, !bx.normal.isEmpty() ? bx.normal : Resources::fallbackTexture());
       cmd.setBinding(L_Orm, !bx.orm.isEmpty() ? bx.orm : Resources::fallbackTexture());
@@ -234,35 +262,44 @@ void DrawCommands::setBindings(Tempest::Encoder<CommandBuffer>& cmd, const DrawC
       cmd.setBinding(L_FringeMain,   on ? bx.frAlbedo : Resources::fallbackTexture());
       cmd.setBinding(L_FringeNormal, on ? bx.frNormal : Resources::fallbackTexture());
       cmd.setBinding(L_FringeOrm,    on ? bx.frOrm    : Resources::fallbackTexture());
+      st.bindlessMapsBound = false;
+      st.riverBound        = false; // shares slots 23/24
       }
     }
-
-  if(v==SceneGlobals::V_Main && cx.isBindless() && cx.type==Landscape &&
-     (cx.alpha==Material::Solid || cx.alpha==Material::AlphaTest))
+  else if(v==SceneGlobals::V_Main && bindless && cx.type==Landscape &&
+          (cx.alpha==Material::Solid || cx.alpha==Material::AlphaTest) && !st.landscapeBound) {
     cmd.setBinding(L_LandscapeSeam, scene.landscapeSeams!=nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
+    st.landscapeBound = true;
+    }
 
-  if(v==SceneGlobals::V_Main && cx.isShadowmapRequired()) {
+  if(v==SceneGlobals::V_Main && cx.isShadowmapRequired() && !st.shadowBound) {
     cmd.setBinding(L_Shadow0, *scene.shadowMap[0], Resources::shadowSampler());
     cmd.setBinding(L_Shadow1, *scene.shadowMap[1], Resources::shadowSampler());
     bindSunVsm(cmd, scene, L_VsmPageTbl, L_VsmPageAtlas);
+    st.shadowBound = true;
     }
 
-  if(cx.type==Morph && cx.isBindless()) {
-    cmd.setBinding(L_MorphId,  buckets.morphId());
-    cmd.setBinding(L_Morph,    buckets.morph());
+  if(cx.type==Morph && bindless) {
+    if(!st.bindlessMorphBound) {
+      cmd.setBinding(L_MorphId,  buckets.morphId());
+      cmd.setBinding(L_Morph,    buckets.morph());
+      st.bindlessMorphBound = true;
+      }
     }
   else if(cx.type==Morph && !bx.morphId.isEmpty()) {
     cmd.setBinding(L_MorphId,  bx.morphId);
     cmd.setBinding(L_Morph,    bx.morph);
+    st.bindlessMorphBound = false;
     }
 
-  if(v==SceneGlobals::V_Main && (cx.isSceneInfoRequired() || cx.alpha==Material::Transparent)) {
+  if(v==SceneGlobals::V_Main && (cx.isSceneInfoRequired() || cx.alpha==Material::Transparent) && !st.sceneInfoBound) {
     cmd.setBinding(L_SceneClr, *scene.sceneColor, Sampler::bilinear(ClampMode::MirroredRepeat));
     cmd.setBinding(L_GDepth,   *scene.sceneDepth, Sampler::nearest (ClampMode::MirroredRepeat));
+    st.sceneInfoBound = true;
     }
 
   if(v==SceneGlobals::V_Main &&
-     (cx.alpha==Material::Water || (cx.alpha==Material::Transparent && cx.type!=DrawCommands::Pfx))) {
+     (cx.alpha==Material::Water || (cx.alpha==Material::Transparent && cx.type!=DrawCommands::Pfx)) && !st.waterfallBound) {
     if(scene.waterfallFluid!=nullptr && !scene.waterfallFluid->isEmpty())
       cmd.setBinding(L_WaterfallFluid, *scene.waterfallFluid, Sampler::bilinear());
     else
@@ -275,9 +312,11 @@ void DrawCommands::setBindings(Tempest::Encoder<CommandBuffer>& cmd, const DrawC
       cmd.setBinding(L_EnvField, *scene.envFieldTex, Sampler::bilinear(ClampMode::ClampToEdge));
     else
       cmd.setBinding(L_EnvField, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
+    st.waterfallBound = true;
+    st.landscapeBound = false; // shares slot 26 (L_GrassBorder)
     }
 
-  if(v==SceneGlobals::V_Main && cx.alpha==Material::Water) {
+  if(v==SceneGlobals::V_Main && cx.alpha==Material::Water && !st.riverBound) {
     if(scene.riverFlowTex!=nullptr && !scene.riverFlowTex->isEmpty())
       cmd.setBinding(L_RiverFlow, *scene.riverFlowTex, Sampler::bilinear(ClampMode::ClampToEdge));
     else
@@ -286,18 +325,14 @@ void DrawCommands::setBindings(Tempest::Encoder<CommandBuffer>& cmd, const DrawC
       cmd.setBinding(L_RiverSim, *scene.riverSimTex, Sampler::bilinear(ClampMode::ClampToEdge));
     else
       cmd.setBinding(L_RiverSim, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
+    st.riverBound = true;
     }
 
-  if(v==SceneGlobals::V_Main && Material::isFogRequired(cx.alpha)) {
+  if(v==SceneGlobals::V_Main && Material::isFogRequired(cx.alpha) && !st.fogBound) {
     cmd.setBinding(L_FogLut,   *scene.fogLut,   Sampler::bilinear(ClampMode::ClampToEdge));
     cmd.setBinding(L_FogLutMs, *scene.fogLutMs, Sampler::bilinear(ClampMode::ClampToEdge));
     cmd.setBinding(L_FogOcc,   *scene.fogOcclusion);
-    }
-
-  if(v==SceneGlobals::V_Vsm) {
-    cmd.setBinding(L_CmdOffsets, views[v].indirectCmd);
-    cmd.setBinding(L_VsmPages,   *scene.vsmPageList);
-    cmd.setBinding(L_Lights,     *scene.lights);
+    st.fogBound = true;
     }
   }
 
@@ -790,6 +825,7 @@ void DrawCommands::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
 
   auto  viewId = SceneGlobals::V_Vsm;
   auto& view   = views[viewId];
+  PassBindState bindState;
 
   for(size_t i=0; i<cur->ord.size(); ++i) {
     auto& cx = *cur->ord[i];
@@ -806,7 +842,7 @@ void DrawCommands::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
     push.commandId = uint32_t(id);
 
     // cmd.setUniforms(*cx.pVsm, desc[viewId], &push, sizeof(push));
-    setBindings(cmd, cx, viewId);
+    setBindings(cmd, cx, viewId, view.visClusters, bindState);
     cmd.setPushData(push);
     cmd.setPipeline(*cx.pVsm);
     if(cx.isMeshShader())
@@ -842,6 +878,7 @@ void DrawCommands::drawHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
   auto  viewId = SceneGlobals::V_HiZ;
   auto& view   = views[viewId];
   const auto hidden = scene.isLandscapeMask() && ownMeshMask ? ~(1u << Static) : hiddenTypes;
+  PassBindState bindState;
 
   for(size_t i=0; i<cur->ord.size(); ++i) {
     auto& cx = *cur->ord[i];
@@ -860,7 +897,7 @@ void DrawCommands::drawHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
     push.firstMeshlet = cx.firstPayload;
     push.meshletCount = cx.maxPayload;
 
-    setBindings(cmd, cx, viewId);
+    setBindings(cmd, cx, viewId, view.visClusters, bindState);
     cmd.setPushData(push);
     cmd.setPipeline(*cx.pHiZ);
     if(cx.isMeshShader())
@@ -881,6 +918,10 @@ void DrawCommands::drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Sce
     });
 
   const auto hidden = scene.isLandscapeMask() && ownMeshMask ? ~((1u << Static) | (1u << Movable)) : hiddenTypes;
+  const bool compacted = historyDraw==HistoryDraw::Filtered || historyDraw==HistoryDraw::Early ||
+                         historyDraw==HistoryDraw::EarlyVerify;
+  const auto& view = compacted ? history.view : views[viewId];
+  PassBindState bindState;
   for(auto i=b; i!=e; ++i) {
     auto& cx = **i;
     if(cx.alpha!=func)
@@ -918,12 +959,7 @@ void DrawCommands::drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Sce
     push.firstMeshlet = cx.firstPayload;
     push.meshletCount = cx.maxPayload;
 
-    const bool compacted = historyDraw==HistoryDraw::Filtered || historyDraw==HistoryDraw::Early ||
-                           historyDraw==HistoryDraw::EarlyVerify;
-    const auto& view = compacted ? history.view : views[viewId];
-    setBindings(cmd, cx, viewId);
-    if(compacted)
-      cmd.setBinding(L_Payload, view.visClusters);
+    setBindings(cmd, cx, viewId, view.visClusters, bindState);
     cmd.setPushData(push);
     cmd.setPipeline(*pso);
     if(cx.isMeshShader())

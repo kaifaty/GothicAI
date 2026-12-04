@@ -375,10 +375,9 @@ VPoolCache::LayoutDesc VPoolCache::bindlessLayout(const LayoutDesc& layout, cons
   return lx;
   }
 
-VPoolCache::Inst VPoolCache::allocBindless(const PushBlock& pb, const LayoutDesc& layout, const Bindings& binding,
-                                           BindlessLayoutCache* layoutCache) {
-  Inst ret;
-  bool resolved = false;
+void VPoolCache::resolveBindlessLayout(const PushBlock& pb, const LayoutDesc& layout, const Bindings& binding,
+                                       BindlessLayoutCache* layoutCache,
+                                       VkDescriptorSetLayout& outDLay, VkPipelineLayout& outPLay) {
   if(layoutCache!=nullptr && std::popcount(layout.runtime)<=4) {
     uint32_t caps[4] = {};
     uint32_t nCaps   = 0;
@@ -389,32 +388,62 @@ VPoolCache::Inst VPoolCache::allocBindless(const PushBlock& pb, const LayoutDesc
       const auto* a = static_cast<const VDescriptorArray*>(binding.data[i]);
       caps[nCaps++] = std::max(layout.count[i], bindlessCapacity(layout.bindings[i], a->size()));
       }
+    const auto matches = [&](const BindlessLayoutCache::Entry& e) {
+      return e.dLay!=VK_NULL_HANDLE && e.nCaps==nCaps &&
+             (nCaps==0 || std::memcmp(e.caps, caps, nCaps*sizeof(uint32_t))==0);
+      };
+    const uint32_t fastCnt = layoutCache->fastCount.load(std::memory_order_acquire);
+    for(uint32_t i=0; i<fastCnt; ++i)
+      if(matches(layoutCache->fast[i])) {
+        outDLay = layoutCache->fast[i].dLay;
+        outPLay = layoutCache->fast[i].pLay;
+        return;
+        }
+
     std::lock_guard<SpinLock> guard(layoutCache->sync);
-    if(layoutCache->dLay!=VK_NULL_HANDLE && layoutCache->nCaps==nCaps &&
-       (nCaps==0 || std::memcmp(layoutCache->caps, caps, nCaps*sizeof(uint32_t))==0)) {
-      ret.dLay = layoutCache->dLay;
-      ret.pLay = layoutCache->pLay;
-      resolved = true;
-      } else {
-      const auto lx = bindlessLayout(layout, binding);
-      ret.dLay = dev.setLayouts.findLayout(lx);
-      ret.pLay = dev.psoLayouts.findLayout(pb, ret.dLay);
-      layoutCache->nCaps = nCaps;
-      for(uint32_t k=0; k<nCaps; ++k)
-        layoutCache->caps[k] = caps[k];
-      layoutCache->dLay = ret.dLay;
-      layoutCache->pLay = ret.pLay;
-      resolved = true;
+    const uint32_t curFast = layoutCache->fastCount.load(std::memory_order_relaxed);
+    for(uint32_t i=0; i<curFast; ++i)
+      if(matches(layoutCache->fast[i])) {
+        outDLay = layoutCache->fast[i].dLay;
+        outPLay = layoutCache->fast[i].pLay;
+        return;
+        }
+    if(matches(layoutCache->overflow)) {
+      outDLay = layoutCache->overflow.dLay;
+      outPLay = layoutCache->overflow.pLay;
+      return;
       }
-    }
-  if(!resolved) {
     const auto lx = bindlessLayout(layout, binding);
-    ret.dLay = dev.setLayouts.findLayout(lx);
-    ret.pLay = dev.psoLayouts.findLayout(pb, ret.dLay);
+    outDLay = dev.setLayouts.findLayout(lx);
+    outPLay = dev.psoLayouts.findLayout(pb, outDLay);
+    BindlessLayoutCache::Entry e;
+    e.nCaps = nCaps;
+    for(uint32_t k=0; k<nCaps; ++k)
+      e.caps[k] = caps[k];
+    e.dLay = outDLay;
+    e.pLay = outPLay;
+    if(curFast<BindlessLayoutCache::FastCount) {
+      layoutCache->fast[curFast] = e;
+      layoutCache->fastCount.store(curFast + 1u, std::memory_order_release);
+      } else {
+      layoutCache->overflow = e;
+      }
+    return;
     }
 
+  const auto lx = bindlessLayout(layout, binding);
+  outDLay = dev.setLayouts.findLayout(lx);
+  outPLay = dev.psoLayouts.findLayout(pb, outDLay);
+  }
+
+VPoolCache::Inst VPoolCache::allocBindlessWithLayout(VkDescriptorSetLayout dLay, VkPipelineLayout pLay,
+                                                     const LayoutDesc& layout, const Bindings& binding) {
+  Inst ret;
+  ret.dLay = dLay;
+  ret.pLay = pLay;
+
   const uint32_t active = layout.active;
-  const uint64_t h      = hashBindings(ret.dLay, binding, active);
+  const uint64_t h      = hashBindings(dLay, binding, active);
 
   std::lock_guard<std::mutex> guard(sync);
   if(!descriptorHash.empty()) {
@@ -425,7 +454,7 @@ VPoolCache::Inst VPoolCache::allocBindless(const PushBlock& pb, const LayoutDesc
       if(idx == uint32_t(-1))
         break;
       const auto& k = descriptorKeys[idx];
-      if(k.hash==h && k.dLay==ret.dLay && sameActiveBindings(descriptors[idx].bindings, binding, active)) {
+      if(k.hash==h && k.dLay==dLay && sameActiveBindings(descriptors[idx].bindings, binding, active)) {
         ret.set = k.set;
         return ret;
         }
@@ -435,8 +464,16 @@ VPoolCache::Inst VPoolCache::allocBindless(const PushBlock& pb, const LayoutDesc
 
   const auto lx  = bindlessLayout(layout, binding);
   const auto key = activeBindingsCopy(binding, active);
-  ret.set = cacheSet(descriptors, descriptorKeys, descriptorHash, ret.dLay, h, lx, key);
+  ret.set = cacheSet(descriptors, descriptorKeys, descriptorHash, dLay, h, lx, key);
   return ret;
+  }
+
+VPoolCache::Inst VPoolCache::allocBindless(const PushBlock& pb, const LayoutDesc& layout, const Bindings& binding,
+                                           BindlessLayoutCache* layoutCache) {
+  VkDescriptorSetLayout dLay = VK_NULL_HANDLE;
+  VkPipelineLayout      pLay = VK_NULL_HANDLE;
+  resolveBindlessLayout(pb, layout, binding, layoutCache, dLay, pLay);
+  return allocBindlessWithLayout(dLay, pLay, layout, binding);
   }
 
 VPoolCache::SplitInst VPoolCache::allocSplit(const PushBlock& pb, const LayoutDesc& layout, const Bindings& binding) {

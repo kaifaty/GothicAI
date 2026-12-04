@@ -173,7 +173,23 @@ class DrawCommands {
     void                     selectClusterLodCut(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     const Tempest::StorageBuffer& activeClusterCut() const;
 
-    void                     setBindings(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const DrawCmd& cx, SceneGlobals::VisCamera viewId);
+    struct PassBindState {
+      bool commonBound        = false;
+      bool bindlessGeoBound   = false;
+      bool bindlessTexBound   = false;
+      bool bindlessMapsBound  = false;
+      bool bindlessMorphBound = false;
+      bool shadowBound        = false;
+      bool sceneInfoBound     = false;
+      bool waterfallBound     = false;
+      bool riverBound         = false;
+      bool fogBound           = false;
+      bool landscapeBound     = false;
+      };
+
+    void                     setBindings(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const DrawCmd& cx,
+                                         SceneGlobals::VisCamera viewId, const Tempest::StorageBuffer& payload,
+                                         PassBindState& st);
     void                     sampleHistory(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::Texture2d& owners, uint32_t phase);
 
     VisualObjects&           owner;
