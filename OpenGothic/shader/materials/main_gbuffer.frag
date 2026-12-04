@@ -4,6 +4,9 @@
 #extension GL_GOOGLE_include_directive : enable
 
 #include "materials_common.glsl"
+#if (MESH_TYPE!=T_PFX)
+#include "aquatic_flora.glsl"
+#endif
 
 #if !defined(HISTORY_DEPTH)
 #if (MESH_TYPE!=T_PFX)
@@ -247,6 +250,11 @@ void mainGBuffer(vec4 t) {
   if((scene.viewFlags2 & VF2_RIVER_FLOW)!=0u && (bucket[bucketId].extraFlags & BK2_STREAM_BED)!=0u) {
     applyStreamBedFlow(shInp.pos, normal, outDiffuse.rgb, outNormal, outOrm);
     }
+  if((scene.viewFlags2 & VF2_AQUATIC_FLORA)!=0u) {
+    const uint aqCls = aquaticFloraClass(bucket[bucketId].extraFlags);
+    if(aqCls != AquaticNone)
+      applyAquaticFloraPbr(aqCls, shInp.pos, normal, uv, outDiffuse, outNormal, outOrm);
+    }
   if((scene.viewFlags & VF_SPECULAR_AA)!=0u && outOrm.a>0.5 && (bucket[bucketId].flags & (BK_HAIR | BK_EYE))==0u) {
     // Normal-variance specular AA (specular_aa.glsl): suppresses highlight shimmer from rapid normal variation
     // across geometric edges and normal maps without blurring albedo. Hair uses outOrm.g for strand ID; eye
@@ -371,6 +379,15 @@ void mainGBuffer(vec4 t) {
     if(foliageTranslucency(bucket[bucketId].foliage)>0.0)
       outDiffuse.a = float(int(outDiffuse.a*255.0 + 0.5) | GBufFoliageBit)/255.0;
     }
+#if defined(MAT_POSITION) && defined(MAT_UV)
+  if((scene.viewFlags2 & VF2_AQUATIC_FLORA)!=0u) {
+    const uint aqCls = aquaticFloraClass(bucket[bucketId].extraFlags);
+    if(aqCls != AquaticNone) {
+      vec4 dummyOrm = vec4(1.0, 1.0, 0.0, 0.0);
+      applyAquaticFloraPbr(aqCls, shInp.pos, normal, shInp.uv, outDiffuse, outNormal, dummyOrm);
+      }
+    }
+#endif
 #endif
   if((bucket[bucketId].flags & BK_SSS)!=0u && (bucket[bucketId].flags & (BK_HAIR | BK_EYE))==0u) {
     outDiffuse.a = float(int(outDiffuse.a*255.0 + 0.5) | GBufSkinBits)/255.0;
@@ -474,13 +491,28 @@ void main() {
     t = strandTexel();
 #endif
 #if defined(ATEST) && !defined(MATERIAL_MAPS)
-  if(t.a<alphaThreshold())
+  float alphaTest = t.a;
+#if defined(MAT_POSITION) && defined(MAT_UV) && (MESH_TYPE!=T_PFX)
+  if((scene.viewFlags2 & VF2_AQUATIC_FLORA)!=0u) {
+    const uint aqCls = aquaticFloraClass(bucket[bucketId].extraFlags);
+    if(aqCls != AquaticNone)
+      alphaTest = refineAquaticAlpha(aqCls, shInp.pos, shInp.uv, t, alphaTest);
+    }
+#endif
+  if(alphaTest<alphaThreshold())
     discard;
 #endif
 #endif
 
 #if defined(ATEST) && defined(MATERIAL_MAPS)
-  const float alphaTest = t.a;
+  float alphaTest = t.a;
+#if defined(MAT_POSITION) && defined(MAT_UV) && (MESH_TYPE!=T_PFX)
+  if((scene.viewFlags2 & VF2_AQUATIC_FLORA)!=0u) {
+    const uint aqCls = aquaticFloraClass(bucket[bucketId].extraFlags);
+    if(aqCls != AquaticNone)
+      alphaTest = refineAquaticAlpha(aqCls, shInp.pos, shInp.uv, t, alphaTest);
+    }
+#endif
 #endif
 #if defined(MAT_COLOR)
   t *= shInp.color;

@@ -1,4 +1,5 @@
 #include "material.h"
+#include "graphics/aquaticflora.h"
 #include "graphics/eyeshader.h"
 #include "graphics/foliageauto.h"
 #include "graphics/hearthfire.h"
@@ -61,6 +62,8 @@ Material::Material(const asset::Material& m, bool enableAlphaTest, bool requireA
     alpha = Solid;
     }
   isStreamBed = isSolid() && m.group!=asset::MaterialGroup::WATER && RiverFlow::isStreamBed(m.name, m.texture);
+  if(isSolid() && alpha!=Water && waterfallKind==Waterfalls::Kind::None)
+    aquaticFlora = uint8_t(AquaticFlora::classify(m.name, m.texture));
 
   if(m.texture_anim_map_mode!=asset::AnimationMapping::NONE && tex!=nullptr) {
     auto texAniMapDir = m.texture_anim_map_dir;
@@ -192,6 +195,7 @@ bool Material::operator ==(const Material& other) const {
          landscapeMeta==other.landscapeMeta &&
          waterfallKind==other.waterfallKind &&
          isStreamBed==other.isStreamBed &&
+         aquaticFlora==other.aquaticFlora &&
          foliage==other.foliage &&
          twoSided==other.twoSided &&
          grass==other.grass &&

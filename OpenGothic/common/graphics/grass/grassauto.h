@@ -291,6 +291,7 @@ inline Params biomeParams(Biome biome) {
       p.edge         = 150.f;
       p.wind         = 1.05f;
       p.translucency = 0.62f;
+      p.flora        = uint8_t(FloraStyle::Meadow);
       return p;
     case Biome::Forest:
       p.on           = true;
@@ -301,6 +302,7 @@ inline Params biomeParams(Biome biome) {
       p.edge         = 130.f;
       p.wind         = 0.75f;
       p.translucency = 0.50f;
+      p.flora        = uint8_t(FloraStyle::Forest);
       return p;
     case Biome::Transition:
       p.on           = true;
@@ -311,6 +313,7 @@ inline Params biomeParams(Biome biome) {
       p.edge         = 110.f;
       p.wind         = 0.90f;
       p.translucency = 0.55f;
+      p.flora        = uint8_t(FloraStyle::Transition);
       return p;
     case Biome::Swamp:
       p.on           = true;
@@ -321,6 +324,7 @@ inline Params biomeParams(Biome biome) {
       p.edge         = 120.f;
       p.wind         = 1.15f;
       p.translucency = 0.58f;
+      p.flora        = uint8_t(FloraStyle::Swamp);
       return p;
     case Biome::Dry:
       p.on           = true;
@@ -331,6 +335,7 @@ inline Params biomeParams(Biome biome) {
       p.edge         = 120.f;
       p.wind         = 0.95f;
       p.translucency = 0.48f;
+      p.flora        = uint8_t(FloraStyle::Dry);
       return p;
     }
   return p;

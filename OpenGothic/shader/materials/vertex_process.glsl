@@ -3,6 +3,7 @@
 
 #include "common.glsl"
 #include "foliage_tree.glsl"
+#include "aquatic_flora.glsl"
 
 struct Vertex {
 #if (MESH_TYPE==T_LANDSCAPE) || (MESH_TYPE==T_OBJ) || (MESH_TYPE==T_MORPH)
@@ -323,6 +324,19 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
 #endif
 #endif
 
+#if (MESH_TYPE==T_OBJ || MESH_TYPE==T_LANDSCAPE)
+  vec3 aquaticCurOff = vec3(0.0);
+  uint aquaticCls    = AquaticNone;
+  if((scene.viewFlags2 & VF2_AQUATIC_FLORA)!=0u) {
+    aquaticCls = aquaticFloraClass(bucket[bucketId].extraFlags);
+    if(aquaticCls != AquaticNone) {
+      const float aqTime = float(scene.tickCount32 % 3600000u) * 0.001;
+      aquaticCurOff = evalAquaticVertexOffset(aquaticCls, pos, normal, aqTime, scene.grassBender);
+      pos += aquaticCurOff;
+      }
+    }
+#endif
+
 #if defined(MAT_UV)
   shOut.uv     = v.uv;
 #endif
@@ -442,8 +456,27 @@ vec3 processVertexCommon(out Varyings shOut, in Vertex v, uint bucketId, uint in
     applyWorldWind(prevMat, obj.deformPtr, obj.deformCount, scene.worldWindPrev);
 #endif
     shOut.prevDelta = (prevMat - obj.mat)*vec4(local,1.0) + obj.mat*vec4(local - v.pos,0.0);
+#if (MESH_TYPE==T_OBJ)
+    if(aquaticCls != AquaticNone) {
+      const float aqTimePrev = float((scene.tickCount32 >= 16u ? scene.tickCount32 - 16u : 0u) % 3600000u) * 0.001;
+      const vec3  basePos    = pos - aquaticCurOff;
+      const vec3  aqPrevOff  = evalAquaticVertexOffset(aquaticCls, basePos, normal, aqTimePrev, scene.grassBenderPrev);
+      shOut.prevDelta += (aqPrevOff - aquaticCurOff);
+      }
+#endif
 #endif
     }
+#endif
+#if defined(MAT_MOTION) && !defined(LVL_OBJECT)
+  shOut.prevDelta = vec3(0.0);
+#if (MESH_TYPE==T_LANDSCAPE)
+  if(scene.motionVectors!=0u && aquaticCls != AquaticNone) {
+    const float aqTimePrev = float((scene.tickCount32 >= 16u ? scene.tickCount32 - 16u : 0u) % 3600000u) * 0.001;
+    const vec3  basePos    = pos - aquaticCurOff;
+    const vec3  aqPrevOff  = evalAquaticVertexOffset(aquaticCls, basePos, normal, aqTimePrev, scene.grassBenderPrev);
+    shOut.prevDelta = aqPrevOff - aquaticCurOff;
+    }
+#endif
 #endif
 
   return pos;

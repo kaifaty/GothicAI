@@ -391,6 +391,25 @@ void SceneGlobals::setRiverFlow(bool enabled,
   riverSimTex            = enabled ? simTex     : nullptr;
   }
 
+void SceneGlobals::setGrassBendGrid(const Tempest::Vec4& curGrid,  const Tempest::StorageImage* curTex,
+                                    const Tempest::Vec4& prevGrid, const Tempest::StorageImage* prevTex) {
+  static_assert(offsetof(UboGlobal, grassBendGrid)==offsetof(UboGlobal, riverSim)+16,
+                "std140: vec4 grassBendGrid follows riverSim at 16-byte alignment");
+  static_assert(offsetof(UboGlobal, grassBendGridPrev)==offsetof(UboGlobal, grassBendGrid)+16,
+                "std140: vec4 grassBendGridPrev follows grassBendGrid at 16-byte alignment");
+  uboGlobalCpu.grassBendGrid     = curGrid;
+  uboGlobalCpu.grassBendGridPrev = prevGrid;
+  grassBendTex                   = curTex;
+  grassBendPrevTex               = prevTex;
+  }
+
+void SceneGlobals::setAquaticFlora(bool enabled) {
+  if(enabled)
+    uboGlobalCpu.viewFlags2 |=  VF2_AQUATIC_FLORA;
+  else
+    uboGlobalCpu.viewFlags2 &= ~VF2_AQUATIC_FLORA;
+  }
+
 void SceneGlobals::setUnderWater(bool w) {
   uboGlobalCpu.underWater = w ? 1 : 0;
   }

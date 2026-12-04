@@ -6,7 +6,9 @@
 #include "common.glsl"
 #include "grass/grass_common.glsl"
 #define GRASS_EAR_PIXEL 1
+#define GRASS_FLORA_PIXEL 1
 #include "grass/grass_ear.glsl"
+#include "grass/grass_flora.glsl"
 
 // A blade's pixel in the G-buffer (reports/engine/2026-11-14-grass-system): GBufGrassBits (GBufFoliageBit plus
 // GBufWindowBit, common.glsl — translucency in the channel of metal, and distinct from opaque `foliage`), an own
@@ -37,25 +39,46 @@ layout(location = 4) out uint outHistoryOwner;
 void main() {
   // Darker at the root, lighter and greener or more like straw at the tip. Counted here, not per vertex: a blade
   // of one link far away has the tone of a blade of four
-  // seen close an ear is its grains and awns, the rest of its card is empty
-  float earShade = 1.0;
-  if(inColor.a>1.5 && !grassEarCard(inEar, inShade.z, earShade))
-    discard;
   const uint  partsOff = grassPartsOff(scene.grassRing.w);
   const float t        = clamp(inShade.x, 0.0, 1.0);
-  // a stand of stalks is deep: the light reaches the ears, the stalks under them stand in each other's shade
-  const float tone     = inColor.a>1.5 ? pow(t, GrassEarDepth) : grassTone(t);
-  const vec3  tip      = (partsOff & GrassPartTip)!=0u ? vec3(1.0) :
-                         (inColor.a>1.5 ? grassEarTip(t, inShade.z) : mix(GrassTipGreen, GrassTipStraw, inShade.z));
-  const float root     = (partsOff & GrassPartRoot)!=0u ? 1.0 : GrassRootShade;
-  // on a ground with its own layers the root is of the sward the blade stands in, so the blade grows out of its
-  // ground; the tip is what it is on a painted ground: green or straw by the blade, over the painted colours
-  vec3  color   = inColor.a>0.5 ? mix(inRoot*root, inColor.rgb*tip, tone) : inColor.rgb*mix(vec3(root), tip, tone);
-  color         = min(color*(earShade*(1.0 + inShade.w*t)), vec3(1.0));
-  float ao      = (partsOff & GrassPartRootAo)!=0u ? 1.0 : mix(GrassRootAo, 1.0, tone);
+  const bool  isEar    = inColor.a > 1.5 && inColor.a < 2.5;
+  const bool  isFlora  = inColor.a > 2.5;
+
+  float earShade = 1.0;
+  vec3  color;
+  float ao;
   float through = inShade.y;
-  float rough = GrassRoughness;
-  float ormA  = 1.0;
+  float rough   = GrassRoughness;
+  float ormA    = 1.0;
+
+  if(isFlora) {
+    bool kept = false;
+    if(inColor.a < 3.5)
+      kept = grassFlowerCard(inEar, inColor.rgb, color, rough, through);
+    else if(inColor.a < 4.5)
+      kept = grassFernCard(inEar, inColor.rgb, color, rough, through);
+    else
+      kept = grassCattailCard(inEar, inColor.rgb, color, rough, through);
+    if(!kept)
+      discard;
+    const float tone = grassTone(t);
+    color = min(color * (1.0 + inShade.w * t), vec3(1.0));
+    ao    = (partsOff & GrassPartRootAo)!=0u ? 1.0 : mix(GrassRootAo, 1.0, tone);
+    } else {
+    // seen close an ear is its grains and awns, the rest of its card is empty
+    if(isEar && !grassEarCard(inEar, inShade.z, earShade))
+      discard;
+    // a stand of stalks is deep: the light reaches the ears, the stalks under them stand in each other's shade
+    const float tone     = isEar ? pow(t, GrassEarDepth) : grassTone(t);
+    const vec3  tip      = (partsOff & GrassPartTip)!=0u ? vec3(1.0) :
+                           (isEar ? grassEarTip(t, inShade.z) : mix(GrassTipGreen, GrassTipStraw, inShade.z));
+    const float root     = (partsOff & GrassPartRoot)!=0u ? 1.0 : GrassRootShade;
+    // on a ground with its own layers the root is of the sward the blade stands in, so the blade grows out of its
+    // ground; the tip is what it is on a painted ground: green or straw by the blade, over the painted colours
+    color   = inColor.a>0.5 ? mix(inRoot*root, inColor.rgb*tip, tone) : inColor.rgb*mix(vec3(root), tip, tone);
+    color   = min(color*(earShade*(1.0 + inShade.w*t)), vec3(1.0));
+    ao      = (partsOff & GrassPartRootAo)!=0u ? 1.0 : mix(GrassRootAo, 1.0, tone);
+    }
   // Stage 3 EnvField response on grass blades: charred stubble + ember tips on fire, crisp white-blue frost on freeze
   if(inEnv.g > 0.01 || inEnv.r > 0.01) {
     color    = mix(color, vec3(0.04, 0.035, 0.03), clamp(inEnv.g * 0.92, 0.0, 0.92));

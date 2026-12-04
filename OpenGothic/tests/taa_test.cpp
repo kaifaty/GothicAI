@@ -20,6 +20,7 @@
 #include "graphics/lightsource.h"
 #include "graphics/waterfalls.h"
 #include "graphics/riverflow.h"
+#include "graphics/aquaticflora.h"
 #include "graphics/reflections.h"
 #include "graphics/rendergraph.h"
 
@@ -1902,6 +1903,57 @@ void renderGraphMath() {
   require(fg.missingDependencyCount() == 1u, "unproduced read increments missingDependencyCount");
   }
 
+void aquaticFloraMath() {
+  using C = AquaticFlora::Class;
+  // Real Gothic aquatic & pond flora textures across NEWWORLD, OLDWORLD & ADDONWORLD
+  require(AquaticFlora::classify("NW_MISC_DUCKWEED_01", "NW_MISC_DUCKWEED_01.TGA") == C::Duckweed,
+          "NW_MISC_DUCKWEED_01 classifies as Duckweed");
+  require(AquaticFlora::classify("NW_MISC_SEEROSE_01", "NW_MISC_SEEROSE_01.TGA") == C::LilyPad,
+          "NW_MISC_SEEROSE_01 classifies as LilyPad");
+  require(AquaticFlora::classify("NW_MISC_SEEROSE_BLUETE_WEISS_01", "NW_MISC_SEEROSE_BLUETE_WEISS_01.TGA") == C::LilyFlower,
+          "SEEROSE_BLUETE_WEISS classifies as LilyFlower");
+  require(AquaticFlora::classify("NW_MISC_SEEROSE_BLUETE_ROT_02", "NW_MISC_SEEROSE_BLUETE_ROT_02.TGA") == C::LilyFlower,
+          "SEEROSE_BLUETE_ROT classifies as LilyFlower");
+  require(AquaticFlora::classify("NW_MISC_GRASS_SPITZEN_01", "NW_MISC_GRASS_SPITZEN_01.TGA") == C::WaterReed,
+          "NW_MISC_GRASS_SPITZEN_01 classifies as WaterReed");
+  require(AquaticFlora::classify("OW_LOB_BUSH_REED_V1_1", "OW_LOB_BUSH_REED_V1_1.TGA") == C::WaterReed,
+          "OW_LOB_BUSH_REED classifies as WaterReed");
+  require(AquaticFlora::classify("OW_LOB_BUSH_WATER_V1_1", "OW_LOB_BUSH_WATER_V1_1.TGA") == C::WaterReed,
+          "OW_LOB_BUSH_WATER classifies as WaterReed");
+  require(AquaticFlora::classify("GENERIC_PLANT", "MOWOREED01.TGA") == C::WaterReed,
+          "MOWOREED01.TGA classifies as WaterReed");
+
+  // Strict exclusions: dry architecture, housegrass, waterfalls, water planes, terrain & items
+  require(AquaticFlora::classify("NW_NATURE_HOUSEGRASS_DECAL_01", "NW_NATURE_HOUSEGRASS_DECAL_01.TGA") == C::None,
+          "dry housegrass excluded");
+  require(AquaticFlora::classify("NW_MISC_SWAMPWATER_SEA_01", "NW_MISC_SWAMPWATER_SEA_01.TGA") == C::None,
+          "water plane excluded");
+  require(AquaticFlora::classify("OWODWFALL_WATERFALL_01", "OWODWFALL_WATERFALL_01.TGA") == C::None,
+          "waterfall excluded");
+  require(AquaticFlora::classify("NW_CITY_WALL_01", "NW_CITY_WALL_01.TGA") == C::None,
+          "city wall excluded");
+  require(AquaticFlora::classify("ITFO_WATER", "IT_FOOD_01.TGA") == C::None,
+          "water bottle item excluded");
+
+  // ExtraFlags bit packing coexists cleanly with BK2_STREAM_BED (bit 0)
+  for(uint8_t c = 0; c <= uint8_t(C::WaterReed); ++c) {
+    const uint32_t bits = 0x1u | AquaticFlora::packExtraFlags(static_cast<C>(c));
+    require((bits & 0x1u) == 0x1u, "BK2_STREAM_BED bit preserved");
+    require(AquaticFlora::unpackClass(bits) == static_cast<C>(c), "AquaticFlora class round-trips");
+    }
+
+  // Switch precedence
+  AquaticFlora::setSwitch(false);
+  require(!AquaticFlora::enabled(), "aquaticFlora ini false");
+  AquaticFlora::setBenchSwitch(1);
+  require(AquaticFlora::enabled(), "bench aquatic on overrides ini");
+  AquaticFlora::setBenchSwitch(0);
+  require(!AquaticFlora::enabled(), "bench aquatic off overrides ini");
+  AquaticFlora::setBenchSwitch(-1);
+  AquaticFlora::setSwitch(true);
+  require(AquaticFlora::enabled(), "aquaticFlora restored to true");
+  }
+
 int main() {
   try {
     jitterSequence();
@@ -1934,6 +1986,7 @@ int main() {
     hearthFireMath();
     riverFlowMath();
     renderGraphMath();
+    aquaticFloraMath();
     std::cout << "{\"test\":\"taa\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }

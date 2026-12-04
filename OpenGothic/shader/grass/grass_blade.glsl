@@ -3,6 +3,7 @@
 
 #include "grass/grass_common.glsl"
 #include "grass/grass_ear.glsl"
+#include "grass/grass_flora.glsl"
 
 vec3 grassBladeRoot(uvec4 b, vec3 origin) {
   return origin + vec3(float(b.x & 0x3FFFu), float((b.y & 0xFFFFu)*2u), float((b.x >> 14) & 0x3FFFu))*(1.0/16.0);
@@ -17,8 +18,8 @@ vec4 grassBladeRing(vec4 shape, vec4 sceneRing) {
   }
 
 // Past the full ring a share full/d of the blades is left. A blade shrinks into the ground before it is dropped.
-float grassBladeHeight(uvec4 b, bool ear, float rank, vec4 ring, float d) {
-  const float height = float((b.y >> 16) & 0xFFu)*(ear ? GrassEarHeightStep : 0.25);
+float grassBladeHeight(uvec4 b, uint kind, float rank, vec4 ring, float d) {
+  const float height = float((b.y >> 16) & 0xFFu)*grassKindHeightStep(kind);
   const float grow = clamp((ring.x/max(d,1.0)*1.12 - rank)/0.12, 0.0, 1.0);
   return height*(grow*(1.0 - smoothstep(ring.y, ring.z, d)));
   }

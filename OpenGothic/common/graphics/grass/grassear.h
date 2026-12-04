@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string_view>
 
+#include "graphics/grass/grassflora.h"
 #include "graphics/grass/grasspatch.h"
 
 // A stalk with an ear: the rye of a field (reports/content/2026-11-19-crop-fields/stalk.md). The record's
@@ -23,7 +24,9 @@ constexpr float   EarEdgeLower  = 0.15f;              // of the height is gone a
 constexpr float   EarEdgeLean   = 26.f;               // degrees: the stalks of the edge lean out towards it
 
 // cm of a step of the height byte of a blade of the kind
-constexpr float heightStep(uint8_t kind) { return kind==KindEar ? EarHeightStep : 0.25f; }
+constexpr float heightStep(uint8_t kind) {
+  return kind==KindEar ? EarHeightStep : floraHeightStep(kind);
+  }
 
 // "kind" of a record's `grass`. Without the field the kind stays the grass's own; false on anything but "ear".
 // Value: rapidjson's

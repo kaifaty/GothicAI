@@ -6,7 +6,9 @@
 #include <cstdlib>
 
 #include "camera.h"
+#include "graphics/aquaticflora.h"
 #include "graphics/foliageauto.h"
+#include "graphics/grass/grassflora.h"
 #include "graphics/hearthfire.h"
 #include "graphics/windowauto.h"
 
@@ -93,6 +95,12 @@ void Renderer::setupMotionBlurSettings() {
   HearthFire::setSwitch(::Settings::getI("INTERNAL", "hearthFire")!=0);
   Log::i("render: hearth fire = ", HearthFire::enabled() ? "on" : "off",
          " by [INTERNAL] hearthFire");
+  Grass::setFloraSwitch(::Settings::getI("INTERNAL", "grassFlora")!=0);
+  Log::i("render: grass flora = ", Grass::floraEnabled() ? "on" : "off",
+         " by [INTERNAL] grassFlora");
+  AquaticFlora::setSwitch(::Settings::getI("INTERNAL", "aquaticFlora")!=0);
+  Log::i("render: aquatic flora = ", AquaticFlora::enabled() ? "on" : "off",
+         " by [INTERNAL] aquaticFlora");
   }
 
 void Renderer::prepareLandscapeBlend(WorldView& wview) {
@@ -103,6 +111,7 @@ void Renderer::prepareLandscapeBlend(WorldView& wview) {
   wview.sceneGlobals().setFoliageAuto(allow && FoliageAuto::enabled());
   wview.sceneGlobals().setWindowAuto(allow && WindowAuto::enabled());
   wview.sceneGlobals().setHearthFire(allow && HearthFire::enabled());
+  wview.sceneGlobals().setAquaticFlora(allow && AquaticFlora::enabled());
   }
 
 void Renderer::prepareMotionBlur(uint64_t tickCount) {

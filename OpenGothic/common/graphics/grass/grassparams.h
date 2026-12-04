@@ -35,6 +35,7 @@ struct Params final {
   // not of the record's field: the field sets them where the ground has its two layers (grassground.h)
   bool  cover        = false; // the sward lies by grasscover.h: its spots, its border with a verge
   float tile         = 0.f;   // cm: a blade takes its colour from the sward's map, laid by the world's x and z
+  uint8_t flora      = 0;     // Grass::FloraStyle (grassflora.h): wildflowers, ferns & cattails for this biome
   bool  operator==(const Params&) const = default;
   };
 
