@@ -464,6 +464,8 @@ class MdlVisual final {
     const RenderRig*               bodyRig = nullptr;  // the body's render skeleton, its palette as last solved
     bool                           deferBodyPose = false;
     bool                           bodyPoseDirty = false;
+    bool                           hasLastLeanYaw = false;
+    float                          lastLeanYaw = 0.f;
     float                          rigHold = 0, rigWorld = 0;  // its arms (RenderRig::Hands), eased towards the npc's state
     float                          rigStep = 0;                // seconds of this frame
     friend bool TestBench::ragdollBodyDrawable(const Npc& npc);

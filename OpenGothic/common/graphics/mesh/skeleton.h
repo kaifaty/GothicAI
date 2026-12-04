@@ -22,6 +22,7 @@ class Skeleton final {
       };
 
     bool                            ordered=true;
+    bool                            nodesAffine=true;
     std::vector<Node>               nodes;
     std::vector<size_t>             rootNodes;
     std::vector<Tempest::Matrix4x4> tr;

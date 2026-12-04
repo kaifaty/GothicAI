@@ -283,7 +283,7 @@ class WorldObjects final {
     void noteInteractiveTickActive(Interactive& obj);
     void refreshNpcCells();
     void updateNpcCell(Npc& npc);
-    void collectLatePoses(const AnimationLod::View& view, bool persistent);
+    const std::vector<Npc*>& collectLatePoses(const AnimationLod::View& view, bool persistent);
     bool bodyNeedsSimulation(const Npc& npc, const AnimationLod::View& view, bool resting) const;
 
     static constexpr float NpcNearPolicyRadius = 3000.f;
@@ -308,6 +308,13 @@ class WorldObjects final {
     bool inAnimPass = false;
     std::atomic<bool> anyPassCellChanges{false};
     std::optional<AnimationLod::View> latePoseView;
+    std::optional<AnimationLod::View> lastAnimPassView;
+    std::optional<AnimationLod::View> bodyCheckView;
+    const Npc* bodyCheckHero = nullptr;
+    Tempest::Vec3 bodyCheckHeroPos = {};
+    bool bodyCheckDirty = true;
+    uint64_t npcCellChangeSeq = 0;
+    uint64_t lastAnimPassCellSeq = 0;
     uint64_t latePoseViewRevision = 0;
     bool npcCellsDirty = true, npcSortDirty = true;
     bool npcTiersRebuild = true, npcPoliciesRebuild = true;

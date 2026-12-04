@@ -403,6 +403,8 @@ bool Npc::finishSimpleGoTo(uint64_t dt) {
 
 bool Npc::implGoTo(uint64_t dt) {
   refreshSimpleGoTo();
+  if(go2.empty())
+    return false;
   float dist = 0;
   if(go2.npc) {
     dist = fghAlgo.prefferedAttackDistance(*this,*go2.npc,owner.rules());

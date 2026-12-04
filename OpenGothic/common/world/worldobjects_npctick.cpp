@@ -449,15 +449,19 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
       runOpen  = true;
       }
     ++tierTicks[size_t(tier)];
-    const bool nativeCombat=tier==NpcSimTier::Simplified && npc.nativeCombatMovement();
-    const bool nativeMobsi=tier==NpcSimTier::Simplified && npc.nativeMobsiApproach();
-    const bool graphFallback=npc.graphMovementFallback();
     const bool simplified=tier==NpcSimTier::Simplified;
-    if(simplified && profiled && (nativeCombat || nativeMobsi || graphFallback || !npc.usesSimplifiedMovement()))
+    const bool nativeCombat=simplified && npc.nativeCombatMovement();
+    const bool nativeMobsi=simplified && npc.nativeMobsiApproach();
+    const bool graphFallback=npc.graphMovementFallback();
+    if(simplified && profiled &&
+       (nativeCombat || nativeMobsi || graphFallback ||
+        !Npc::simplifiedMovementEnabled() || npc.processPolicy()==NpcProcessPolicy::Player ||
+        npc.nativeMobsiTransition()))
       ++simNative;
     // Whether this NPC may wait is read from its own state now; one that stops qualifying ticks in this frame.
     auto&          state = npc.simTick();
     const uint64_t owed  = state.pending+d;
+    bool           stepped = false;
     if(simplified && &npc!=pl &&
        !NpcSimTick::due(simTickClock,dt,owed,NpcSimTick::phase(npc,cfg.periodMs),cfg.periodMs) &&
        NpcSimTick::qualifies(npc,cfg.scope)) {
@@ -492,18 +496,20 @@ void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool 
       if(pref!=nullptr)
         npc.mvAlgo.setMovePrefetch(pref);
       stepNpc(npc,owed,simplified);
+      stepped = true;
       if(pref!=nullptr)
         npc.mvAlgo.setMovePrefetch(nullptr);
       }
-    if(idlePeriod!=0 && !idleCadenceInvalid && dt<idlePeriod && &npc!=pl && tier==NpcSimTier::Simplified &&
+    const bool graphFallbackAfter = stepped ? npc.graphMovementFallback() : graphFallback;
+    if(idlePeriod!=0 && !idleCadenceInvalid && dt<idlePeriod && &npc!=pl && simplified &&
        (state.walkScheduled || npc.weaponState()==WeaponState::Fist) &&
-       !npc.graphMovementFallback() && NpcSimTick::qualifies(npc,cfg.scope))
+       !graphFallbackAfter && NpcSimTick::qualifies(npc,cfg.scope))
       parkIdleNpc(npc);
-    if(tier==NpcSimTier::Simplified && (nativeCombat || npc.nativeCombatMovement()))
+    if(simplified && (nativeCombat || (stepped && npc.nativeCombatMovement())))
       ++simTiers.nativeCombatNpcTicks;
-    if(tier==NpcSimTier::Simplified && (nativeMobsi || npc.nativeMobsiApproach()))
+    if(simplified && (nativeMobsi || (stepped && npc.nativeMobsiApproach())))
       ++simTiers.nativeMobsiApproachNpcTicks;
-    if(graphFallback || npc.graphMovementFallback())
+    if(graphFallback || graphFallbackAfter)
       ++simTiers.graphFallbackNpcTicks;
     }
   lastMovingNativeCount = movingNative;

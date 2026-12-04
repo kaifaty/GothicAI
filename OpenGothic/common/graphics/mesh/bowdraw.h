@@ -170,6 +170,8 @@ class BowDraw final {
     float          drawOut() const { return drawn; }
     bool           arrowInHand() const { return inHand; }
     bool           isActive() const { return active || holding || align>0.f || weight>0.f || relBack*relFade>0.f || followT<FollowTime || kickK>0.f || settleK<1.f; }
+    bool           needsHold() const { return valid && (trackMetrics || holding || capture || active || align>0.f || weight>0.f || relBack*relFade>0.f); }
+    bool           needsApply() const { return valid && (trackMetrics || active || holding || align>0.f || weight>0.f || relBack*relFade>0.f || ownStarted || seen!=Tempest::Vec3()); }
     void           setTrackMetrics(bool v) { trackMetrics = v; }
     static constexpr float TipDepth = 66.f;
 

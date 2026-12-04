@@ -115,6 +115,8 @@ class Aim final {
       return aiming || weight>0.f || ready || steady || leanAmt!=0.f || sideAmt!=0.f ||
              sway.x!=0.f || sway.y!=0.f || tremor.x!=0.f || tremor.y!=0.f || shake.x!=0.f || shake.y!=0.f;
       }
+    bool           needsApply() const { return valid && (trackMetrics || aiming || weight>0.f || ready || measured || error>=0.f); }
+    bool           needsFinish() const { return valid && (trackMetrics || aiming || weight>0.f || ready); }
     void           setTrackMetrics(bool v) { trackMetrics = v; }
     // The bow holds still in the aim (an arrow on the string), the upper body turned to the target
     bool           isSteady() const { return steady && ready && weight>=1.f; }

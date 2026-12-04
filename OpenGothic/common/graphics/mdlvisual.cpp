@@ -1103,15 +1103,17 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
   uint64_t tickCount = world.tickCount();
   auto     pos3      = Vec3{pos.at(3,0), pos.at(3,1), pos.at(3,2)};
 
-  if(!pausePose && npc!=nullptr && world.isInSfxRange(pos3))
+  if(!pausePose && npc!=nullptr && pose.hasAnimSfx() && world.isInSfxRange(pos3))
     pose.processSfx(*npc,tickCount,skippedAnimationSoundUntil);
-  if(!pausePose && mobsi!=nullptr && world.isInSfxRange(pos3))
+  if(!pausePose && mobsi!=nullptr && pose.hasAnimSfx() && world.isInSfxRange(pos3))
     pose.processSfx(*mobsi,tickCount);
   if(!pausePose) {
     skippedAnimationSoundUntil = 0;
-    // out of the particles' range stops and looped effects still come (World::animationPfx)
-    VisualAnimationPfx pfx(world,*this,world.isInPfxRange(pos3));
-    pose.processPfx(pfx,tickCount);
+    if(pose.hasAnimPfx()) {
+      // out of the particles' range stops and looped effects still come (World::animationPfx)
+      VisualAnimationPfx pfx(world,*this,world.isInPfxRange(pos3));
+      pose.processPfx(pfx,tickCount);
+      }
     }
 
   for(size_t i=0;i<effects.size();) {
@@ -1136,12 +1138,14 @@ bool MdlVisual::updateAnimation(Npc* npc, Interactive* mobsi, World& world, uint
   if(pausePose)
     return false;
 
-  solver.update(tickCount);
+  if(solver.hasAnyOverlay())
+    solver.update(tickCount);
   pose.setObjectMatrix(pos,false);
   {
     // pressed into an obstacle the body stands, the run under the stand plays on (reports/physics/2026-11-15-reach-wall)
     const float halt = npc!=nullptr ? npc->wallReach().press : 0.f;
-    pose.setHalt(halt>0.f ? solver.solveAnim(AnimationSolver::Idle,npc->weaponState(),npc->walkMode(),pose) : nullptr,halt);
+    if(halt>0.f || pose.hasHalt())
+      pose.setHalt(halt>0.f ? solver.solveAnim(AnimationSolver::Idle,npc->weaponState(),npc->walkMode(),pose) : nullptr,halt);
   }
   if(npc!=nullptr) {
     pose.bowDrawIk().setTrackMetrics(npc->isPlayer());

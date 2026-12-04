@@ -104,6 +104,14 @@ bool Lean::update(const Input& in) {
   if(!valid)
     return false;
 
+  if(!in.active && in.grounded && enabled && in.dt>0 && isSettledAt(in.position)) {
+    const Vec3 f = normalize(Vec3(in.forward.x,0,in.forward.z));
+    if(length(f)>0.5f) {
+      forward = f;
+      return false;
+      }
+    }
+
   const float dt      = float(in.dt)/1000.f;
   const Vec3  f       = normalize(Vec3(in.forward.x,0,in.forward.z));
   // the body's way is followed while it stands too: a stop brakes after the run's state has ended
@@ -122,6 +130,8 @@ bool Lean::update(const Input& in) {
       LeanAccel::reset(accel);
       } else {
       speed += (dh/dt - speed)*lag(dt,SpeedLag);
+      if(dh==0.f && speed<1e-3f)
+        speed = 0.f;
       LeanAccel::step(accel,dot(Vec3(d.x,0,d.z),f)/dt,dt);
       if(on) {
         const Vec3  left = normalize(cross(forward,Up));

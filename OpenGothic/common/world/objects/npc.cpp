@@ -1235,16 +1235,19 @@ void Npc::tick(uint64_t dt) {
       }
     }
 
-  nextAiAction(aiQueueOverlay,dt);
+  if(aiQueueOverlay.size()!=0)
+    nextAiAction(aiQueueOverlay,dt);
 
   if(tickCast(dt))
     return;
 
   if(!isDead()) {
-    tickRegen(hnpc->attribute[ATR_HITPOINTS],hnpc->attribute[ATR_HITPOINTSMAX],
-              hnpc->attribute[ATR_REGENERATEHP],dt);
-    tickRegen(hnpc->attribute[ATR_MANA],hnpc->attribute[ATR_MANAMAX],
-              hnpc->attribute[ATR_REGENERATEMANA],dt);
+    if(hnpc->attribute[ATR_REGENERATEHP]!=0)
+      tickRegen(hnpc->attribute[ATR_HITPOINTS],hnpc->attribute[ATR_HITPOINTSMAX],
+                hnpc->attribute[ATR_REGENERATEHP],dt);
+    if(hnpc->attribute[ATR_REGENERATEMANA]!=0)
+      tickRegen(hnpc->attribute[ATR_MANA],hnpc->attribute[ATR_MANAMAX],
+                hnpc->attribute[ATR_REGENERATEMANA],dt);
     }
 
   if(aiPolicy==NpcProcessPolicy::AiFar2) {
@@ -1328,10 +1331,10 @@ void Npc::tick(uint64_t dt) {
         implLookAtWp(dt);
       }
 
-    if(implAttack(dt))
+    if((currentTarget!=nullptr || meleeParadeTiming || meleeAiDodgeTiming) && implAttack(dt))
       return;
 
-    if(implGoTo(dt)) {
+    if((!go2.empty() || aiQueue.size()!=0) && implGoTo(dt)) {
       if(go2.flag==GT_Flee)
         implAiTick(dt);
       return;

@@ -306,12 +306,16 @@ bool MdlVisual::updateQuiver(const Npc& npc, uint64_t dt) {
       const float x = std::clamp((p-a)/(b-a),0.f,1.f);
       return x*x*(3.f-2.f*x);
       };
-    float drawP  = npc.animProgress("T_MOVE_2_BOWMOVE");
-    if(drawP<0.f)
-      drawP = npc.animProgress("T_BOW_2_BOWRUN");
-    float sheathP = npc.animProgress("T_BOWMOVE_2_MOVE");
-    if(sheathP<0.f)
-      sheathP = npc.animProgress("T_BOWRUN_2_BOW");
+    float drawP = -1.f;
+    float sheathP = -1.f;
+    if(skInst->hasAnimTransitions()) {
+      drawP = npc.animProgress("T_MOVE_2_BOWMOVE");
+      if(drawP<0.f)
+        drawP = npc.animProgress("T_BOW_2_BOWRUN");
+      sheathP = npc.animProgress("T_BOWMOVE_2_MOVE");
+      if(sheathP<0.f)
+        sheathP = npc.animProgress("T_BOWRUN_2_BOW");
+      }
     float s = quiv.slideNow();
     qs.hand = 0;
     if(drawP>=0.f) {

@@ -1460,6 +1460,12 @@ void WorldObjects::updateAnimation(uint64_t dt) {
     }
   AnimationLod::endPass();
   npcPass.finish();
+  if(lod && hasView) {
+    lastAnimPassView    = view;
+    lastAnimPassCellSeq = npcCellChangeSeq;
+    } else {
+    lastAnimPassView.reset();
+    }
   const auto deferredBySociety = societyDeferred.load(std::memory_order_relaxed);
   animationLodDeferred = deferred.load(std::memory_order_relaxed)+deferredBySociety;
   FrameProfile::add(FrameProfile::Amount::NpcAnimDeferred,animationLodDeferred);
@@ -1475,7 +1481,8 @@ void WorldObjects::catchUpAnimation() {
   // drawn: an NPC the turn has brought into view gets its pose now.
   FrameProfile::add(FrameProfile::Amount::NpcAnimSyncOnRead,AnimationLod::takeSyncs());
   const bool persistent = owner.persistentIdleEnabled();
-  const bool catchUp = animationLodDeferred!=0 || societyPoseWakePending || societyWalkOwnedCount!=0;
+  const bool hadSocietyWake = societyPoseWakePending;
+  const bool catchUp = animationLodDeferred!=0 || hadSocietyWake || societyWalkOwnedCount!=0;
   societyPoseWakePending = false;
   if(!catchUp && !npcBodiesSuspended)
     return;
@@ -1483,26 +1490,48 @@ void WorldObjects::catchUpAnimation() {
   AnimationLod::View view;
   if(!makeAnimationLodView(view))
     return;
+  const bool postPassCellChanges = npcCellsDirty || npcCellChangeSeq!=lastAnimPassCellSeq;
   if(npcBodiesSuspended) {
     // A camera turn can bring a suspended body into view in the same frame.
     // Restore the collision entry on this thread before the parallel pose pass.
-    refreshNpcCells();
-    if(npcBodyCandidatesDirty || npcDispatchDirty) {
-      refreshSocietyDispatch();
-      npcBodyCandidatesOrder.assign(npcBodyCandidates.begin(),npcBodyCandidates.end());
-      std::sort(npcBodyCandidatesOrder.begin(),npcBodyCandidatesOrder.end(),[](const Npc* a,const Npc* b) {
-        return a->societyDispatchIndex<b->societyDispatchIndex;
-        });
-      npcBodyCandidatesDirty = false;
+    const auto* hero = owner.player();
+    const bool heroChanged = bodyCheckHero!=hero || (hero!=nullptr && hero->position()!=bodyCheckHeroPos);
+    const bool needBodyScan = bodyCheckDirty || npcBodyCandidatesDirty || npcDispatchDirty ||
+                              postPassCellChanges || heroChanged ||
+                              !bodyCheckView || !bodyCheckView->sameView(view) ||
+                              !animLodPinned.empty() || BodyObservations::watchedCount()!=0 ||
+                              SimHooks::arenaFrozenWorld() || npcSimulationFixtureActive();
+    if(needBodyScan) {
+      refreshNpcCells();
+      if(npcBodyCandidatesDirty || npcDispatchDirty) {
+        refreshSocietyDispatch();
+        npcBodyCandidatesOrder.assign(npcBodyCandidates.begin(),npcBodyCandidates.end());
+        std::sort(npcBodyCandidatesOrder.begin(),npcBodyCandidatesOrder.end(),[](const Npc* a,const Npc* b) {
+          return a->societyDispatchIndex<b->societyDispatchIndex;
+          });
+        npcBodyCandidatesDirty = false;
+        }
+      bool resumedAny = false;
+      for(auto* npc:npcBodyCandidatesOrder)
+        if(!npc->farOpponent && npc->bodySuspended() && bodyNeedsSimulation(*npc,view,npc->restingBodySuspended())) {
+          npc->resumeBody();
+          resumedAny = true;
+          }
+      bodyCheckView    = view;
+      bodyCheckHero    = hero;
+      bodyCheckHeroPos = hero!=nullptr ? hero->position() : Tempest::Vec3{};
+      bodyCheckDirty   = resumedAny;
       }
-    for(auto* npc:npcBodyCandidatesOrder)
-      if(!npc->farOpponent && npc->bodySuspended() && bodyNeedsSimulation(*npc,view,npc->restingBodySuspended()))
-        npc->resumeBody();
     }
   if(!catchUp)
     return;
-  collectLatePoses(view,persistent);
-  FrameProfile::add(FrameProfile::Amount::NpcLatePoseCandidates,latePoses.size());
+  if(!hadSocietyWake && societyWalkOwnedCount==0 && !postPassCellChanges &&
+     lastAnimPassView && lastAnimPassView->sameView(view) && societyPoseDebts.empty()) {
+    FrameProfile::add(FrameProfile::Amount::NpcLatePoseCandidates,cachedLatePoses.size());
+    return;
+    }
+  const auto& candidates = collectLatePoses(view,persistent);
+  FrameProfile::add(FrameProfile::Amount::NpcLatePoseCandidates,candidates.size());
   const auto needsPose = [&](const Npc& npc) {
     if(npc.societyWalkOwned())
       return view.visible(npc) || view.nearCamera(npc) || mustUpdateAnimation(npc,view) ||
@@ -1514,18 +1543,19 @@ void WorldObjects::catchUpAnimation() {
     return societyWake || view.visible(npc) || view.nearCamera(npc);
     };
 #ifndef NDEBUG
-  for(const auto& npc:npcArr)
+  for(const auto& npc:npcArr) {
     if(npc->societyWalkOwned())
       continue;
     if((!persistent || !npc->societyPoseSuspended) && needsPose(*npc))
-      assert(std::binary_search(latePoses.begin(),latePoses.end(),npc.get(),[](const Npc* a,const Npc* b) {
+      assert(std::binary_search(candidates.begin(),candidates.end(),npc.get(),[](const Npc* a,const Npc* b) {
         return a->societyDispatchIndex<b->societyDispatchIndex;
         }));
+    }
 #endif
-  if(latePoses.empty())
+  if(candidates.empty())
     return;
-  size_t write = 0;
-  for(auto* npc:latePoses) {
+  latePoses.clear();
+  for(auto* npc:candidates) {
     if(!needsPose(*npc))
       continue;
     if(npc->societyWalkOwned()) {
@@ -1533,9 +1563,8 @@ void WorldObjects::catchUpAnimation() {
       if(!needsPose(*npc))
         continue;
       }
-    latePoses[write++] = npc;
+    latePoses.push_back(npc);
     }
-  latePoses.resize(write);
   if(latePoses.empty())
     return;
   latePosesDirty = true;

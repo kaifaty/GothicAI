@@ -149,6 +149,7 @@ class Animation final {
       AnimClass                              animCls   = Transition;
       bool                                   reverse      = false;
       bool                                   ownReload    = false; // the reload from the quiver (BowDraw::QuiverReloadAnim)
+      bool                                   reloadAnim   = false; // BowDraw::isReloadAnim(name)
       bool                                   standingAnim = false;
       int8_t                                 attackAnim   = -1;
 
