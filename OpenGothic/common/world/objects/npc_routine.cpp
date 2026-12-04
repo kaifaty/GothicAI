@@ -572,12 +572,14 @@ void Npc::tickRoutine() {
     }
 
   if(!aiState.funcIni.isValid()) {
-    owner.societyHoldsRoutine(*this,"no_state");
+    if(owner.hasSocietyProjection())
+      owner.societyHoldsRoutine(*this,"no_state");
     return;
     }
 
   if(!aiState.started) {
-    owner.societyHoldsRoutine(*this,"state_init");
+    if(owner.hasSocietyProjection())
+      owner.societyHoldsRoutine(*this,"state_init");
     runStateInit();
     return;
     }
@@ -592,7 +594,7 @@ void Npc::tickRoutine() {
   const bool loopDue = aiState.loopNextTime<=owner.tickCount();
   // Native perception, physics, pose and the waypoint lock stay live. A guard
   // can draw a gesture on a tick outside its perception cadence.
-  if(owner.societyHoldsRoutine(*this,events ? std::string_view{} : "no_event_activity")) {
+  if(owner.hasSocietyProjection() && owner.societyHoldsRoutine(*this,events ? std::string_view{} : "no_event_activity")) {
     const bool guard = pointActivity!=nullptr && pointActivity->form==ActivityDefinitions::PointActivity::Form::Guard;
     const bool skip = pointActivity==nullptr || !pointActivity->timed() ||
                       (!loopDue && !guard) || !pointGestureDue();

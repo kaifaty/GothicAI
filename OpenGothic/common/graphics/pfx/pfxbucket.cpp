@@ -251,7 +251,6 @@ size_t PfxBucket::allocBlock() {
   b.timeTotal = 0;
 
   particles.resize(particles.size()+blockSize);
-  pfxCpu   .resize(particles.size());
 
   for(size_t i=0; i<blockSize; ++i)
     particles[b.offset+i].life = 0;
@@ -264,7 +263,6 @@ void PfxBucket::freeBlock(size_t& i) {
   auto& b = block[i];
   assert(b.count==0);
 
-  pfxCpu[b.offset].size = Vec3();
   decalSsboDirty = true;
   dirtyGpuMask   = (1u << Resources::MaxFramesInFlight) - 1u;
 
@@ -351,7 +349,6 @@ bool PfxBucket::shrink() {
     }
   if(particles.size()!=block.size()*blockSize) {
     particles.resize(block.size()*blockSize);
-    pfxCpu   .resize(particles.size());
     return true;
     }
   return false;
@@ -570,7 +567,6 @@ void PfxBucket::init(PfxBucket::Block& block, ImplEmitter& emitter, size_t parti
 
 void PfxBucket::finalize(size_t particle) {
   particles[particle] = {};
-  pfxCpu   [particle] = {};
   dirtyGpuMask = (1u << Resources::MaxFramesInFlight) - 1u;
   }
 
@@ -814,9 +810,14 @@ void PfxBucket::implTickCommon(uint64_t dt, const Vec3& viewPos) {
 
     if(emitter.block!=size_t(-1)) {
       auto& p = getBlock(emitter);
-      if(p.count>0) {
-        for(size_t i=0;i<blockSize;++i)
+      if(p.count>0 && !decl.flipSteady) {
+        size_t rem = p.count;
+        for(size_t i=0; i<blockSize && rem>0; ++i) {
+          if(particles[p.offset+i].life==0)
+            continue;
+          --rem;
           tick(p,emitter,i,dt);
+          }
         if(p.count==0 && (emitter.st==S_Fade || !nearby)) {
           // free mem
           freeBlock(emitter.block);
@@ -949,9 +950,15 @@ void PfxBucket::buildSsbo(bool readOnlyLights) {
       break;
       }
     }
-  if(!anyLive)
+  if(!anyLive) {
+    if(!pfxCpu.empty()) {
+      pfxCpu.clear();
+      dirtyGpuMask = (1u << Resources::MaxFramesInFlight) - 1u;
+      }
     return;
+    }
   dirtyGpuMask = (1u << Resources::MaxFramesInFlight) - 1u;
+  pfxCpu.clear();
 
   // smoke and steam (blended, lit in the forward pass) take the light of the fires next to them
   const bool lit = decl.visMaterial.alpha==Material::AlphaFunc::Transparent;
@@ -976,14 +983,15 @@ void PfxBucket::buildSsbo(bool readOnlyLights) {
         parent.world.lights().nearLights(p.pos, 300.f, lights);
       }
 
-    for(size_t pId=0; pId<blockSize; ++pId) {
+    size_t seen = 0;
+    for(size_t pId=0; pId<blockSize && seen<p.count; ++pId) {
       ParState& ps = particles[pId+p.offset];
-      auto&     px = pfxCpu   [pId+p.offset];
-
-      if(ps.life==0 || ps.landed) {
-        px.size = Vec3();
+      if(ps.life==0)
         continue;
-        }
+      ++seen;
+      if(ps.landed)
+        continue;
+      auto& px = pfxCpu.emplace_back();
 
       const float a     = decl.flipSteady ? 0.f : ps.lifeTime();
       const Vec3  cl    = colorS*(1.f-a)        + colorE*a;

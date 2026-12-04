@@ -25,7 +25,7 @@
 struct MoveAlgo::MovementTrace final {
   MovementTrace(MoveAlgo& owner, uint64_t dt, MvFlags moveFlags)
     :owner(owner),previous(owner.movementTrace),dt(dt),moveFlags(moveFlags) {
-    active = Bench::bodyTracing() && (owner.npc.bodyTraceMovementActive || owner.npc.target()!=nullptr);
+    active = (owner.npc.bodyTraceMovementActive || owner.npc.target()!=nullptr) && Bench::bodyTracing();
     if(!active)
       return;
     start = owner.npc.position();
