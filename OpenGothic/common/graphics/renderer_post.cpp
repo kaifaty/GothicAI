@@ -488,18 +488,26 @@ void Renderer::drawHairOit(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const 
   if(sz.w <= 0 || sz.h <= 0 || !wview.hasOitHair())
     return;
 
-  auto accum = transientPool.acquire(TextureFormat::RGBA16F, sz, "hairOit.accum");
-  auto tau   = transientPool.acquire(TextureFormat::RG16F,   sz, "hairOit.tau");
+  auto  accum     = transientPool.acquire(TextureFormat::RGBA16F, sz, "hairOit.accum");
+  auto  tau       = transientPool.acquire(TextureFormat::RG16F,   sz, "hairOit.tau");
+  auto& hairDepth = usesZBuffer(hairOit.depth, zBufferFormat, uint32_t(sz.w), uint32_t(sz.h));
 
-  // Pass 0: Forward Log-Transmittance WBOIT accumulation (hardware depth test vs head/world, zero discard stipple).
+  // Pass 0a: Front hair-core depth prepass so Pass 0b weights strands by distance behind the frontmost visible hair.
+  cmd.setDebugMarker("HairOIT-Depth");
+  cmd.setFramebuffer({}, {hairDepth, 1.f, Tempest::Preserve});
+  wview.drawHairOitDepth(cmd, fId);
+
+  // Pass 0b: Forward Log-Transmittance WBOIT accumulation (hardware depth test vs head/world, zero discard stipple).
   cmd.setDebugMarker("HairOIT-Accum");
   cmd.setFramebuffer({{accum.attachment(), Vec4(0.f), Tempest::Preserve}, {tau.attachment(), Vec4(0.f), Tempest::Preserve}},
                      {zbuffer, Tempest::Readonly});
-  wview.drawHairOit(cmd, fId, sky.irradianceLut, sky.viewLut, sky.sampler);
+  wview.drawHairOit(cmd, fId, sky.irradianceLut, sky.viewLut, sky.sampler, hairDepth);
 
-  // Pass 1: Fullscreen premultiplied composite (exact T = exp(-sum(tau)) = prod(1 - alpha_i)) over sceneLinear.
+  // Pass 1: Fullscreen premultiplied composite (exact T = exp(-sum(tau)) = prod(1 - alpha_i)) over sceneLinear,
+  // plus velocity-gated TAA reactive mask so moving/swinging OIT hair never smears into stale background history.
   cmd.setDebugMarker("HairOIT-Resolve");
-  cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}});
+  cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve},
+                      {taa.reactive, Tempest::Preserve, Tempest::Preserve}});
   HairRenderer::drawOitResolve(cmd, accum.attachment(), tau.attachment());
   }
 

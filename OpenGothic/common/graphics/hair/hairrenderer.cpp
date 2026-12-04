@@ -45,10 +45,18 @@ void Shaders::compileHairShaders(bool historySupported) {
       }
   }
   {
-    const auto vsBlob = GothicShader::get("hair_oit.vert.sprv");
-    const auto fsBlob = GothicShader::get("hair_oit.frag.sprv");
-    const auto vs     = device.shader(vsBlob.data, vsBlob.len);
-    const auto fs     = device.shader(fsBlob.data, fsBlob.len);
+    const auto vsBlob    = GothicShader::get("hair_oit.vert.sprv");
+    const auto fsDepBlob = GothicShader::get("hair_oit_depth.frag.sprv");
+    const auto fsBlob    = GothicShader::get("hair_oit.frag.sprv");
+    const auto vs        = device.shader(vsBlob.data, vsBlob.len);
+    const auto fsDep     = device.shader(fsDepBlob.data, fsDepBlob.len);
+    const auto fs        = device.shader(fsBlob.data, fsBlob.len);
+    Tempest::RenderState depState;
+    depState.setCullFaceMode(Tempest::RenderState::CullMode::NoCull);
+    depState.setZTestMode(Tempest::RenderState::ZTestMode::LEqual);
+    depState.setZWriteEnabled(true);
+    hairOitDepth = device.pipeline(Tempest::Triangles, depState, vs, fsDep);
+
     Tempest::RenderState oitState;
     oitState.setCullFaceMode(Tempest::RenderState::CullMode::NoCull);
     oitState.setZTestMode(Tempest::RenderState::ZTestMode::LEqual);
@@ -734,10 +742,43 @@ void HairRenderer::drawGBuffer(Tempest::Encoder<Tempest::CommandBuffer>& cmd, ui
     }
   }
 
+void HairRenderer::drawOitDepth(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId) {
+  if(!hasOitDraws())
+    return;
+
+  const auto& shaders = Shaders::inst();
+  if(shaders.hairOitDepth.isEmpty())
+    return;
+
+  cmd.setPipeline(shaders.hairOitDepth);
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(3, instSsbo[fId]);
+  cmd.setBinding(5, skinSsbo[fId]);
+
+  const HairAsset*              boundAsset = nullptr;
+  const Tempest::StorageBuffer* boundGuide = nullptr;
+  for(const DrawCall& dc : gbufDraws) {
+    if(boundAsset != dc.asset) {
+      cmd.setBinding(1, dc.asset->pointsBuffer());
+      cmd.setBinding(2, dc.asset->strandsBuffer());
+      cmd.setBinding(6, dc.asset->guideDescsBuffer());
+      cmd.setBinding(7, dc.asset->guideRestBuffer());
+      boundAsset = dc.asset;
+      }
+    if(boundGuide != dc.guideState) {
+      cmd.setBinding(8, *dc.guideState);
+      boundGuide = dc.guideState;
+      }
+    cmd.setPushData(dc.push);
+    cmd.draw(nullptr, 0, dc.vertexCount);
+    }
+  }
+
 void HairRenderer::drawOitAccum(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId,
                                 const Tempest::StorageImage& skyIrradiance,
                                 const Tempest::Attachment& skyViewLut,
-                                const Tempest::Sampler& skySampler) {
+                                const Tempest::Sampler& skySampler,
+                                const Tempest::ZBuffer& hairDepth) {
   if(!hasOitDraws())
     return;
 
@@ -762,6 +803,7 @@ void HairRenderer::drawOitAccum(Tempest::Encoder<Tempest::CommandBuffer>& cmd, u
     cmd.setBinding(13, *scene.vsmPageTbl);
     cmd.setBinding(14, *scene.vsmPageData);
     }
+  cmd.setBinding(15, hairDepth, Tempest::Sampler::nearest(Tempest::ClampMode::ClampToEdge));
 
   const HairAsset*              boundAsset = nullptr;
   const Tempest::Texture2d*     boundRamp  = nullptr;

@@ -59,12 +59,12 @@ class HairPhysics final {
     static constexpr float    MaxFrameDtSec   = 1.f / 30.f;
     static constexpr float    TeleportDistCm  = 150.f;
     static constexpr float    TeleportAngleRd = 1.5707963f; // 90 deg
-    static constexpr float    MaxAccelCmS2    = 1500.f;
-    static constexpr float    MaxAngVelRadS   = 10.f;
-    static constexpr float    InertiaLinear   = 0.55f;
-    static constexpr float    InertiaAngular  = 0.45f;
+    static constexpr float    MaxAccelCmS2    = 900.f;
+    static constexpr float    MaxAngVelRadS   = 8.f;
+    static constexpr float    InertiaLinear   = 0.35f;
+    static constexpr float    InertiaAngular  = 0.35f;
     static constexpr float    GravityCmS2     = 981.f;
-    static constexpr float    BaseDamping     = 0.08f;
+    static constexpr float    BaseDamping     = 0.22f;
 
     static uint32_t evaluateTier(float distM);
     static uint32_t substepsForTier(uint32_t tier);

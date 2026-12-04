@@ -45,9 +45,19 @@ layout(push_constant, std430) uniform Push {
   uint paramIdx;
   } push;
 
-vec3 projectOutsideCapsule(vec3 p, inout vec3 pPrev, HairCapsuleGpu cap, bool updateVel) {
+float capsuleDist(vec3 p, HairCapsuleGpu cap) {
+  const vec3  ca  = cap.aRadius.xyz;
+  const vec3  cb  = cap.bPad.xyz;
+  const vec3  ab  = cb - ca;
+  const float ab2 = dot(ab, ab);
+  const float t   = (ab2 > 1e-6) ? clamp(dot(p - ca, ab) / ab2, 0.0, 1.0) : 0.0;
+  return length(p - (ca + ab * t));
+  }
+
+vec3 projectOutsideCapsule(vec3 p, inout vec3 pPrev, HairCapsuleGpu cap, float effRadius, bool updateVel) {
+  if(effRadius <= 1e-4)
+    return p;
   const vec3  ca   = cap.aRadius.xyz;
-  const float r    = cap.aRadius.w;
   const vec3  cb   = cap.bPad.xyz;
   const vec3  ab   = cb - ca;
   const float ab2  = dot(ab, ab);
@@ -55,9 +65,9 @@ vec3 projectOutsideCapsule(vec3 p, inout vec3 pPrev, HairCapsuleGpu cap, bool up
   const vec3  cPt  = ca + ab * t;
   const vec3  diff = p - cPt;
   const float dist = length(diff);
-  if(dist < r) {
+  if(dist < effRadius) {
     const vec3 n = (dist > 1e-5) ? (diff / dist) : vec3(0.0, 1.0, 0.0);
-    p = cPt + n * r;
+    p = cPt + n * effRadius;
     if(updateVel) {
       const vec3  v  = p - pPrev;
       const float vn = dot(v, n);
@@ -135,13 +145,24 @@ void main() {
   const float invSubDt    = 1.0 / max(subDt, 1e-5);
   const float dragCoeff   = clamp(1.25 + 0.0008 * length(wind), 1.25, 6.0);
 
+  // Precompute rest-pose clearance per guide point and capsule so an oversized body/collar capsule
+  // can never violently explode sculpted rest hair outward or upward over a hair tie.
+  float capEffR[16][6];
+  for(uint j = 1u; j < k; ++j) {
+    for(uint c = 0u; c < capCount; ++c) {
+      const float rCap  = sim.capsules[c].aRadius.w;
+      const float dRest = capsuleDist(rest[j], sim.capsules[c]);
+      capEffR[j][c] = min(rCap, max(dRest - 0.15, 0.0));
+      }
+    }
+
   for(uint step = 0u; step < substeps; ++step) {
     const float tStep = simTime + float(step) * subDt;
 
     // 1. Verlet integration + relative aerodynamic wind drag + XPBD local shape constraint
     for(uint j = 1u; j < k; ++j) {
-      // Scalp-pinned points (stiff >= 0.99, e.g. crown hair ahead of a ponytail tie) stay strictly anchored
-      // so gravity/wind never sinks crown hair inside the skull mesh.
+      // Scalp-pinned points (stiff >= 0.99, e.g. crown hair or ponytail tie exit) stay strictly anchored
+      // so gravity/wind/inertia never folds hair back over the tie or sinks crown hair inside the skull.
       if(stiff[j] >= 0.99) {
         p[j]     = rest[j];
         pPrev[j] = rest[j];
@@ -149,26 +170,28 @@ void main() {
         }
       const vec3  vel     = (p[j] - pPrev[j]) * subVelKeep;
       const vec3  velCmS  = vel * invSubDt;
-      const float flutter = 0.85 + 0.25 * sin(tStep * 3.1 + float(gid) * 1.618034 + float(j) * 0.45);
+      // Cohesive wind flutter: gentle phase variation keeps ponytail locks moving together instead of a broom.
+      const float flutter = 0.94 + 0.08 * sin(tStep * 2.6 + float(gid & 7u) * 0.45 + float(j) * 0.30);
       const vec3  airDrag = (wind * flutter - velCmS) * dragCoeff;
       const vec3  rel     = p[j] - rest[0];
-      const vec3  rotAcc  = -cross(angVel, rel) * 2.0 - cross(angVel, cross(angVel, rel));
+      // True rotating-frame inertial forces: Coriolis (-2 * w x v) + restrained centrifugal (-0.30 * w x (w x r)).
+      const vec3  rotAcc  = -cross(angVel, velCmS) * 2.0 - cross(angVel, cross(angVel, rel)) * 0.30;
       const vec3  acc     = gravity + airDrag + linInertia + rotAcc;
       pPrev[j] = p[j];
       p[j]    += vel + acc * subDt2;
 
-      // Substep-invariant XPBD local shape constraint (stiff=1 near root holds silhouette, tip swings freely).
-      const float shapeRate = max(stiff[j] * stiffScale * wetStiffMul, 0.0) * 4.5;
-      const float subW      = clamp(1.0 - exp(-shapeRate * subDt), 0.0, 0.85);
+      // Substep-invariant XPBD local shape constraint (high stiff near tie holds collar cleanly, tip swings naturally).
+      const float shapeRate = max(stiff[j] * stiffScale * wetStiffMul, 0.0) * 12.0;
+      const float subW      = clamp(1.0 - exp(-shapeRate * subDt), 0.0, 0.92);
       p[j] = mix(p[j], rest[j], subW);
       }
 
-    // 2. Analytical capsule collisions (with velocity sliding)
+    // 2. Analytical capsule collisions (with velocity sliding + rest-pose clearance)
     for(uint j = 1u; j < k; ++j) {
       if(stiff[j] >= 0.99)
         continue;
       for(uint c = 0u; c < capCount; ++c)
-        p[j] = projectOutsideCapsule(p[j], pPrev[j], sim.capsules[c], true);
+        p[j] = projectOutsideCapsule(p[j], pPrev[j], sim.capsules[c], capEffR[j][c], true);
       }
 
     // 3. Follow-The-Leader (FTL) inextensible segment lengths + post-FTL capsule guard
@@ -188,7 +211,8 @@ void main() {
         }
       bool hitCap = false;
       for(uint c = 0u; c < capCount; ++c) {
-        const vec3 pushed = projectOutsideCapsule(p[j], pPrev[j], sim.capsules[c], false);
+        const float effR   = capEffR[j][c];
+        const vec3  pushed = projectOutsideCapsule(p[j], pPrev[j], sim.capsules[c], effR, false);
         if(length(pushed - p[j]) > 1e-6) {
           hitCap = true;
           const vec3  ca   = sim.capsules[c].aRadius.xyz;
@@ -208,14 +232,14 @@ void main() {
           const float wT2  = restLen[j] * restLen[j] - h * h;
           if(tLen > 1e-5 && wT2 > 0.0) {
             p[j] = p[j - 1u] + n * h + tang * (sqrt(wT2) / tLen);
-            p[j] = projectOutsideCapsule(p[j], pPrev[j], sim.capsules[c], false);
+            p[j] = projectOutsideCapsule(p[j], pPrev[j], sim.capsules[c], effR, false);
             }
           }
         }
       // Second sweep resolves concave creases where two overlapping capsules meet (e.g. chest + shoulder).
       if(hitCap) {
         for(uint c = 0u; c < capCount; ++c)
-          p[j] = projectOutsideCapsule(p[j], pPrev[j], sim.capsules[c], false);
+          p[j] = projectOutsideCapsule(p[j], pPrev[j], sim.capsules[c], capEffR[j][c], false);
         }
       }
     }

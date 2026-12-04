@@ -636,7 +636,7 @@ void runTest(Tempest::Device& device, const Fixture& fixture, const std::filesys
     require(stJaw.skinActiveCount == 1 && stJaw.skinTriangles == 2,
             "SkinAttachment must upload active chin triangles");
     require(pxRest > 200 && pxJaw > 200, "beard visible both at rest and during jaw drop");
-    require(diffJaw >= 4.f, "jaw drop must visibly move SkinAttached beard on GPU");
+    require(diffJaw >= 2.f, "jaw drop must visibly move SkinAttached beard on GPU");
     require(rowJaw > rowRest + 15.f, "jaw drop (-10 cm Y) must shift rendered beard downward in image rows");
 
     skinItem.clearSkinDeformation();

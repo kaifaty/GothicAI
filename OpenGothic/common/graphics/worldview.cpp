@@ -1023,12 +1023,18 @@ bool WorldView::hasOitHair() const {
   return hair && hair->hasOitDraws();
   }
 
+void WorldView::drawHairOitDepth(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId) const {
+  if(hair)
+    hair->drawOitDepth(cmd, fId);
+  }
+
 void WorldView::drawHairOit(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId,
                             const Tempest::StorageImage& skyIrradiance,
                             const Tempest::Attachment& skyViewLut,
-                            const Tempest::Sampler& skySampler) const {
+                            const Tempest::Sampler& skySampler,
+                            const Tempest::ZBuffer& hairDepth) const {
   if(hair)
-    hair->drawOitAccum(cmd, fId, skyIrradiance, skyViewLut, skySampler);
+    hair->drawOitAccum(cmd, fId, skyIrradiance, skyViewLut, skySampler, hairDepth);
   }
 
 void WorldView::setHairWeatherWetness(const Wetness::State& state, bool instantOverride, float sunY) {

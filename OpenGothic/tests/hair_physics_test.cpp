@@ -282,7 +282,7 @@ void runTest(Tempest::Device& device, const Fixture& fixture, const std::filesys
   const SkeletonProfile prof = SkeletonProfile::detect(boneNames);
   const std::vector<Tempest::Vec3> bonePos = {
     {0, 0, 0}, {0, 95, 0}, {0, 118, 0}, {0, 138, 0}, {0, 152, 0}, {0, 165, 0},
-    {-8, 146, 0}, {-20, 142, 0}, {8, 146, 0}, {20, 142, 0}
+    {0, 146, -8}, {0, 142, -20}, {0, 146, 8}, {0, 142, 20}
     };
   auto boneMat = [&](size_t id) {
     auto m = Tempest::Matrix4x4::mkIdentity();

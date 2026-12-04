@@ -139,8 +139,26 @@ void main() {
     const vec4 pos = scene.viewProjectInv * vec4(uv*2.0 - 1.0, z, 1.0);
     const vec3 view = normalize(scene.camPos - pos.xyz/pos.w);
     const float noV = max(dot(norm, view), 0.0);
-    const vec3 sharpSky = textureSkyLUT(skyViewLut, vec3(0,RPlanet,0), reflect(-view, norm), scene.sunDir) * scene.GSunIntensity;
-    eyeReflection = mix(sharpSky, sky, orm.g*orm.g) * materialEnvBrdf(vec3(EyeF0), orm.g, noV) * lid;
+    const vec3 refl = reflect(-view, norm);
+    const vec3 sharpSky = textureSkyLUT(skyViewLut, vec3(0,RPlanet,0), refl, scene.sunDir) * scene.GSunIntensity;
+    // Wet tear-film sky reflection + crisp specular catchlight on the curved corneal dome:
+    // Note: main.frag applies Kaplanyan-Tokuyoshi specularAaScreen() to outOrm.g, which raises roughness
+    // on the strongly curved corneal dome from 0.03 up to ~0.14..0.24! So smoothstep(0.38, 0.10, orm.g)
+    // stays active on the glossy cornea while fading off on rougher surfaces.
+    const float wetCornea = smoothstep(0.38, 0.10, orm.g);
+    const vec3  catchDir  = normalize(vec3(scene.sunDir.x, max(scene.sunDir.y, 0.38), scene.sunDir.z));
+    const vec3  camRight  = normalize(cross(vec3(0.0, 1.0, 0.0), view));
+    // Primary sky-window catchlight at classic 10:30 o'clock on the curved corneal dome (just off pupil,
+    // low enough in elevation so BOTH eyes catch a symmetric crisp spark cleanly below the hooded upper lid!)
+    const vec3  skyDomeDir = normalize(view * 0.86 + vec3(0.0, 0.30, 0.0) - camRight * 0.24);
+    const float skyLobe   = pow(max(dot(refl, catchDir), 0.0), 160.0) * 6.0 +
+                            pow(max(dot(refl, skyDomeDir), 0.0), 220.0) * 15.0;
+    const float upMask    = smoothstep(-0.05, 0.35, refl.y);
+    const vec3  skyRefl   = mix(sharpSky, sky, orm.g*orm.g) * (1.0 + 2.0 * wetCornea * upMask);
+    // Crisp white specular glint scaled by sky irradiance (bright outdoors, dims naturally at night/indoors)
+    const vec3  glintTint = mix(sky, vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), 0.72);
+    const vec3  catchCol  = (sharpSky * 0.30 + glintTint) * (skyLobe * wetCornea);
+    eyeReflection = (skyRefl * materialEnvBrdf(vec3(EyeF0), orm.g, noV) + catchCol) * smoothstep(0.06, 0.35, lid);
     } else
   if((scene.viewFlags2 & VF2_SKIN_SSS)!=0u && isGBufSkin(diff4.a)) {
     const vec3 sky = skyIrradiance(norm);
@@ -173,6 +191,31 @@ void main() {
                           ? surfaceReflWeight(orm.g, orm.b) : 0.0;
     color += reflectedSky * materialEnvBrdf(materialF0(linear, orm.b), orm.g, noV) *
              materialSpecularWeight(orm.g, orm.b) * (1.0 - surfW);
+    if(!isGBufCrown(diff4.a) && !isGBufFoliage(diff4.a)) {
+      // Wet glossy dielectric saliva/enamel clearcoat (e.g. teeth IOR 1.63 F0=0.057, wet gums/tongue, glazed wet surfaces):
+      // small curved oral geometry gets roughness lifted to ~0.16..0.28 by specularAaScreen and sits inside large-radius
+      // SSAO; a restrained sky-dome + key clearcoat lobe gated strictly by baked cavity AO (orm.r^2) restores authentic
+      // wet specular glints on exposed front enamel & gum meniscus while keeping deep crevices/molars dark.
+      const float wetCoat = smoothstep(0.42, 0.12, orm.g) * (1.0 - smoothstep(0.02, 0.12, orm.b)) * (orm.r * orm.r);
+      if(wetCoat > 0.001) {
+        const vec3  camRight = normalize(cross(vec3(0.0, 1.0, 0.0), view));
+        const vec3  keyDir   = normalize(vec3(scene.sunDir.x, max(scene.sunDir.y, 0.30), scene.sunDir.z));
+        // Gentle +14 deg sky-window reflection catches curved vertical enamel crowns & wet gums cleanly
+        const vec3  domeDir  = normalize(view * 0.95 + vec3(0.0, 0.24, 0.0) - camRight * 0.14);
+        const float rDome    = clamp(dot(reflection, domeDir), 0.0, 1.0);
+        const float rKey     = clamp(dot(reflection, keyDir), 0.0, 1.0);
+        const float broad    = (rDome > 1e-4) ? pow(rDome, 12.0) * 0.80 : 0.0;
+        const float crisp    = ((rKey  > 1e-4) ? pow(rKey,  36.0) * 2.4 : 0.0) +
+                               ((rDome > 1e-4) ? pow(rDome, 42.0) * 4.2 : 0.0);
+        const vec3  specTint = mix(sky, vec3(dot(sky, vec3(0.2126, 0.7152, 0.0722))), 0.85);
+        const vec3  coatCol  = (sharpSky * 0.18 + specTint) * (broad + crisp);
+        // Enamel/saliva Schlick Fresnel (IOR 1.63 -> F0=0.057) without pow(<=0) so noV==1 never produces NaN!
+        const float f1       = 1.0 - clamp(noV, 0.0, 1.0);
+        const float f2       = f1 * f1;
+        const float fWet     = 0.057 + 0.943 * (f2 * f2 * f1);
+        eyeReflection += coatCol * (0.30 + 2.6 * fWet) * wetCoat;
+        }
+      }
     if(isGBufCrown(diff4.a)) {
       // A tree's crown (crown_light.glsl): the same light from behind a leaf comes through it, and the shade of
       // the crown's depth takes its share of all of it
