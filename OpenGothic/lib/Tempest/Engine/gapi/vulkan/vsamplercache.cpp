@@ -51,6 +51,17 @@ VkSamplerCreateInfo VSamplerCache::createInfo(const VDevice& dev, const Sampler&
   return samplerInfo;
   }
 
+uint16_t VSamplerCache::packKey(const Sampler& s) {
+  static_assert(uint32_t(Filter::Count) <= 2u && uint32_t(ClampMode::Count) <= 4u);
+  return uint16_t((uint32_t(s.minFilter) & 1u)
+                | ((uint32_t(s.magFilter) & 1u) << 1)
+                | ((uint32_t(s.mipFilter) & 1u) << 2)
+                | ((uint32_t(s.uClamp) & 3u) << 3)
+                | ((uint32_t(s.vClamp) & 3u) << 5)
+                | ((uint32_t(s.wClamp) & 3u) << 7)
+                | (uint32_t(s.anisotropic ? 1u : 0u) << 9));
+  }
+
 void VSamplerCache::setDevice(VDevice &dev) {
   device = &dev;
 
@@ -66,7 +77,19 @@ uint64_t VSamplerCache::implGet(const Sampler& s) {
   if(def==s)
     return smpDefault;
 
+  const uint16_t key = packKey(s);
+  const uint32_t cnt = fastCount.load(std::memory_order_acquire);
+  for(uint32_t i=0; i<cnt; ++i) {
+    if(fastKeys[i]==key)
+      return fastVals[i];
+    }
+
   std::lock_guard<SpinLock> guard(sync);
+  const uint32_t curCnt = fastCount.load(std::memory_order_relaxed);
+  for(uint32_t i=0; i<curCnt; ++i) {
+    if(fastKeys[i]==key)
+      return fastVals[i];
+    }
   for(auto& i:chunks) {
     if(i.smp==s)
       return i.value;
@@ -86,6 +109,11 @@ uint64_t VSamplerCache::implGet(const Sampler& s) {
     chunks.pop_back();
     throw;
     }
+  if(curCnt<FastCacheSize) {
+    fastKeys[curCnt] = key;
+    fastVals[curCnt] = b.value;
+    fastCount.store(curCnt+1u, std::memory_order_release);
+    }
   return b.value;
   }
 
@@ -94,11 +122,11 @@ VkSampler VSamplerCache::get(const Sampler& s) {
   }
 
 VkSampler VSamplerCache::get(const Sampler& s, const VTexture* tex) {
+  if(tex->isFilterable)
+    return get(s);
   auto sx = s;
-  if(!tex->isFilterable) {
-    sx.setFiltration(Filter::Nearest);
-    sx.anisotropic = false;
-    }
+  sx.setFiltration(Filter::Nearest);
+  sx.anisotropic = false;
   return get(sx);
   }
 
@@ -107,11 +135,11 @@ uint32_t VSamplerCache::getH(const Sampler& s) {
   }
 
 uint32_t VSamplerCache::getH(const Sampler& s, const VTexture* tex) {
+  if(tex->isFilterable)
+    return getH(s);
   auto sx = s;
-  if(!tex->isFilterable) {
-    sx.setFiltration(Filter::Nearest);
-    sx.anisotropic = false;
-    }
+  sx.setFiltration(Filter::Nearest);
+  sx.anisotropic = false;
   return getH(sx);
   }
 

@@ -108,7 +108,8 @@ bool AnimationLod::View::couldSee(const Vec3& lo, const Vec3& hi) const {
   }
 
 bool AnimationLod::View::sameView(const View& other) const {
-  return camera==other.camera && shadow==other.shadow && shadowDir==other.shadowDir &&
+  return camera==other.camera && shadow==other.shadow &&
+         (!shadow || (shadowDir-other.shadowDir).quadLength()<1e-6f) &&
          std::memcmp(frustum.f,other.frustum.f,sizeof(frustum.f))==0;
   }
 

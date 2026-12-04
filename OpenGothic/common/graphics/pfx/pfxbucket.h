@@ -84,10 +84,11 @@ class PfxBucket {
     // (ref-counted), so a streaming publish that move-assigns a holder cannot change what recording binds.
     // Built by PfxObjects::preFrameUpdate; the per-fId Draw items and the scene stay as they are.
     struct PubDraw {
-      Material                       mat;
-      Tempest::Texture2d             tex, trl;
+      Material::AlphaFunc             alpha        = Material::AlphaTest;
+      uint64_t                        texAniFPSInv = 1;
+      Tempest::Texture2d              tex, trl;
       std::vector<Tempest::Texture2d> frames;
-      float                          hazeShift = 0;
+      float                           hazeShift = 0;
       };
 
     const ParticleFx&           decl;
@@ -186,6 +187,7 @@ class PfxBucket {
       const Tempest::RenderPipeline* pHistory = nullptr;
 
       Tempest::StorageBuffer         pfxGpu;
+      size_t                         count     = 0;
       uint64_t                       timeShift = 0;
 
       bool                           isEmpty() const;

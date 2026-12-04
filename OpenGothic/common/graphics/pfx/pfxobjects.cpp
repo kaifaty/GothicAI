@@ -191,6 +191,14 @@ void PfxObjects::preFrameUpdate(uint8_t fId) {
 
   // the published list of the frame: only buckets with non-empty GPU buffers for this frame.
   // Reuse slots in place so per-bucket `frames` vectors keep their heap capacity across frames.
+  const auto syncTex = [](Tempest::Texture2d& dst, const Tempest::Texture2d* src) {
+    if(src!=nullptr) {
+      if(!dst.sharesImpl(*src))
+        dst = src->shared();
+      } else if(!dst.isEmpty()) {
+      dst = Tempest::Texture2d();
+      }
+    };
   size_t idx = 0;
   for(auto& i:bucket) {
     if(i.isEmptyForFrame(fId))
@@ -198,14 +206,15 @@ void PfxObjects::preFrameUpdate(uint8_t fId) {
     if(idx==pubBucket.size())
       pubBucket.emplace_back();
     auto& pb = pubBucket[idx++];
-    pb.b     = &i;
-    pb.d.mat = i.decl.visMaterial;
-    pb.d.tex = i.decl.visMaterial.tex!=nullptr ? i.decl.visMaterial.tex->shared() : Tempest::Texture2d();
+    pb.b              = &i;
+    pb.d.alpha        = i.decl.visMaterial.alpha;
+    pb.d.texAniFPSInv = i.decl.visMaterial.texAniFPSInv;
+    syncTex(pb.d.tex, i.decl.visMaterial.tex);
     const auto& srcFrames = i.decl.visMaterial.frames;
     pb.d.frames.resize(srcFrames.size());
     for(size_t k=0; k<srcFrames.size(); ++k)
-      pb.d.frames[k] = srcFrames[k]->shared();
-    pb.d.trl       = i.decl.trlTexture!=nullptr ? i.decl.trlTexture->shared() : Tempest::Texture2d();
+      syncTex(pb.d.frames[k], srcFrames[k]);
+    syncTex(pb.d.trl, i.decl.trlTexture);
     pb.d.hazeShift = i.decl.hazeShift;
     }
   pubBucket.resize(idx);

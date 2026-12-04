@@ -60,7 +60,7 @@ float PfxBucket::ParState::lifeTime() const {
 std::mt19937 PfxBucket::rndEngine;
 
 bool PfxBucket::Draw::isEmpty() const {
-  return (pfxGpu.byteSize()==0);
+  return count==0 || pfxGpu.isEmpty();
   }
 
 PfxBucket::PfxBucket(const ParticleFx &decl, PfxObjects& parent, const SceneGlobals& scene, VisualObjects& visual)
@@ -1127,6 +1127,13 @@ uint32_t PfxBucket::mkTrailColor(float clA) const {
   return cl;
   }
 
+static size_t nextPfxCapacity(size_t bytes) {
+  size_t cap = 256;
+  while(cap<bytes)
+    cap <<= 1;
+  return cap;
+  }
+
 void PfxBucket::preFrameUpdate(const SceneGlobals& scene, uint8_t fId) {
   auto& device = Resources::device();
   const uint32_t fBit = 1u << fId;
@@ -1135,20 +1142,29 @@ void PfxBucket::preFrameUpdate(const SceneGlobals& scene, uint8_t fId) {
     // hidden staging under the hood
     auto& ssbo = item[fId].pfxGpu;
     const size_t cpuBytes = pfxCpu.size()*sizeof(PfxBucket::PfxState);
-    if(cpuBytes!=ssbo.byteSize()) {
-      auto heap = decl.isDecal() ? BufferHeap::Device : BufferHeap::Upload;
-      ssbo = device.ssbo(heap,pfxCpu);
+    item[fId].count = pfxCpu.size();
+    if(cpuBytes==0) {
       forceUpdate[fId] = false;
       dirtyGpuMask &= ~fBit;
-      } else if(cpuBytes>0) {
-      if(decl.isDecal()) {
-        if(forceUpdate[fId]) {
-          // A decal buffer lives in device memory: a plain update there waits for the GPU to finish the
-          // frame in flight (Metal). The copy is queued ahead of this frame's commands, nobody reads this
-          // frame's buffer before it, so the wait buys nothing.
-          ssbo.updateAsync(pfxCpu.data(), 0, cpuBytes);
-          forceUpdate[fId] = false;
-          }
+      } else if(decl.isDecal()) {
+      if(cpuBytes>ssbo.byteSize()) {
+        ssbo = device.ssbo(BufferHeap::Device, pfxCpu);
+        forceUpdate[fId] = false;
+        dirtyGpuMask &= ~fBit;
+        } else if((dirtyGpuMask & fBit)!=0 || forceUpdate[fId]) {
+        // A decal buffer lives in device memory: a plain update there waits for the GPU to finish the
+        // frame in flight (Metal). The copy is queued ahead of this frame's commands, nobody reads this
+        // frame's buffer before it, so the wait buys nothing.
+        ssbo.updateAsync(pfxCpu.data(), 0, cpuBytes);
+        forceUpdate[fId] = false;
+        dirtyGpuMask &= ~fBit;
+        }
+      } else {
+      if(cpuBytes>ssbo.byteSize()) {
+        ssbo = device.ssbo(BufferHeap::Upload, Tempest::Uninitialized, nextPfxCapacity(cpuBytes));
+        ssbo.updateAsync(pfxCpu.data(), 0, cpuBytes);
+        forceUpdate[fId] = false;
+        dirtyGpuMask &= ~fBit;
         } else if((dirtyGpuMask & fBit)!=0 || forceUpdate[fId]) {
         ssbo.updateAsync(pfxCpu.data(), 0, cpuBytes);
         forceUpdate[fId] = false;
@@ -1159,10 +1175,12 @@ void PfxBucket::preFrameUpdate(const SceneGlobals& scene, uint8_t fId) {
 
   if(itemTrl[fId].pMain!=nullptr || itemTrl[fId].pShadow!=nullptr) {
     auto& ssbo = itemTrl[fId].pfxGpu;
-    if(trlCpu.size()*sizeof(PfxBucket::PfxState)!=ssbo.byteSize()) {
-      ssbo = device.ssbo(BufferHeap::Upload, trlCpu);
-      } else if(!trlCpu.empty()) {
-      ssbo.update(trlCpu);
+    const size_t trlBytes = trlCpu.size()*sizeof(PfxBucket::PfxState);
+    itemTrl[fId].count = trlCpu.size();
+    if(trlBytes>0) {
+      if(trlBytes>ssbo.byteSize())
+        ssbo = device.ssbo(BufferHeap::Upload, Tempest::Uninitialized, nextPfxCapacity(trlBytes));
+      ssbo.updateAsync(trlCpu.data(), 0, trlBytes);
       }
     }
   }
@@ -1203,7 +1221,7 @@ void PfxBucket::drawTranslucent(Tempest::Encoder<Tempest::CommandBuffer>& cmd, c
   }
 
 bool PfxBucket::hasHaze(uint8_t fId) const {
-  return decl.hazeShift>0 && item[fId].pMain!=nullptr && !item[fId].pfxGpu.isEmpty();
+  return decl.hazeShift>0 && item[fId].pMain!=nullptr && !item[fId].isEmpty();
   }
 
 void PfxBucket::drawHaze(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene, uint8_t fId,
@@ -1215,10 +1233,10 @@ void PfxBucket::drawHaze(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Sc
 void PfxBucket::drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const SceneGlobals& scene, const Draw& itm,
                            SceneGlobals::VisCamera view, Material::AlphaFunc func, bool trl, const PubDraw& pub,
                            bool historyOwner) {
-  if(itm.pfxGpu.isEmpty())
+  if(itm.isEmpty())
     return;
 
-  if(pub.mat.alpha!=func)
+  if(pub.alpha!=func)
     return;
 
   const RenderPipeline* pso = nullptr;
@@ -1238,14 +1256,13 @@ void PfxBucket::drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const 
   if(pso==nullptr)
     return;
 
-  const auto& mat = pub.mat;
-  if(view==SceneGlobals::V_Main || mat.isTextureInShadowPass()) {
+  if(view==SceneGlobals::V_Main || Material::isTextureInShadowPass(pub.alpha)) {
     auto smp = SceneGlobals::isShadowView(SceneGlobals::VisCamera(view)) ? Sampler::trillinear() : Sampler::anisotrophy();
     if(trl) {
       cmd.setBinding(L_Diffuse, pub.trl);
       }
-    else if(mat.hasFrameAnimation()) {
-      auto frame = size_t((itm.timeShift+scene.tickCount)/mat.texAniFPSInv);
+    else if(!pub.frames.empty() && pub.texAniFPSInv!=0) {
+      auto frame = size_t((itm.timeShift+scene.tickCount)/pub.texAniFPSInv);
       cmd.setBinding(L_Diffuse, pub.frames[frame%pub.frames.size()]);
       }
     else {
@@ -1254,24 +1271,24 @@ void PfxBucket::drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const 
     cmd.setBinding(L_Sampler, smp);
     }
 
-  if(view==SceneGlobals::V_Main && mat.isShadowmapRequired()) {
+  if(view==SceneGlobals::V_Main && Material::isShadowmapRequired(pub.alpha)) {
     cmd.setBinding(L_Shadow0,  *scene.shadowMap[0],Resources::shadowSampler());
     cmd.setBinding(L_Shadow1,  *scene.shadowMap[1],Resources::shadowSampler());
     DrawCommands::bindSunVsm(cmd, scene, L_VsmPageTbl, L_VsmPageAtlas);
     }
 
-  if(view==SceneGlobals::V_Main && mat.isSceneInfoRequired()) {
+  if(view==SceneGlobals::V_Main && Material::isSceneInfoRequired(pub.alpha)) {
     // a haze shifts the finished frame (the copy made before its pass), a ghost the opaque scene
     cmd.setBinding(L_SceneClr, pub.hazeShift>0 ? *scene.sceneHaze : *scene.sceneColor, Sampler::bilinear(ClampMode::MirroredRepeat));
     cmd.setBinding(L_GDepth,   *scene.sceneDepth, Sampler::nearest (ClampMode::MirroredRepeat));
     }
 
-  if(view==SceneGlobals::V_Main && (mat.alpha==Material::Transparent || mat.alpha==Material::AdditiveLight)) {
+  if(view==SceneGlobals::V_Main && (pub.alpha==Material::Transparent || pub.alpha==Material::AdditiveLight)) {
     // soft particles (main_pfx_f/_e): the opaque depth, to fade where a sprite meets the scene
     cmd.setBinding(L_GDepth, *scene.sceneDepth, Sampler::nearest(ClampMode::ClampToEdge));
     }
 
-  if(view==SceneGlobals::V_Main && mat.isFogRequired()) {
+  if(view==SceneGlobals::V_Main && Material::isFogRequired(pub.alpha)) {
     cmd.setBinding(L_FogLut,   *scene.fogLut,   Sampler::bilinear(ClampMode::ClampToEdge));
     cmd.setBinding(L_FogLutMs, *scene.fogLutMs, Sampler::bilinear(ClampMode::ClampToEdge));
     cmd.setBinding(L_FogOcc,   *scene.fogOcclusion);
@@ -1279,10 +1296,10 @@ void PfxBucket::drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const 
 
   cmd.setBinding(L_Scene, scene.uboGlobal[view]);
   cmd.setBinding(L_Pfx,   itm.pfxGpu);
-  if(view==SceneGlobals::V_Main && (mat.alpha==Material::Transparent || mat.alpha==Material::AdditiveLight || mat.alpha==Material::Ghost)) {
+  if(view==SceneGlobals::V_Main && (pub.alpha==Material::Transparent || pub.alpha==Material::AdditiveLight || pub.alpha==Material::Ghost)) {
     // the weight of the TAA reactive mask (graphics plan 1v), the "hdr" of an additive effect (main.frag PushPfx)
     cmd.setPushData(push);
     }
   cmd.setPipeline(*pso);
-  cmd.draw(nullptr, 0, 6, 0, itm.pfxGpu.byteSize()/sizeof(PfxState));
+  cmd.draw(nullptr, 0, 6, 0, itm.count);
   }

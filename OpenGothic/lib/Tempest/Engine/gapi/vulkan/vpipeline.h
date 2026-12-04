@@ -2,6 +2,8 @@
 
 #include <Tempest/AbstractGraphicsApi>
 #include <Tempest/RenderState>
+#include <array>
+#include <atomic>
 #include <vector>
 #include "vulkan_sdk.h"
 
@@ -24,13 +26,14 @@ class VPipeline : public AbstractGraphicsApi::Pipeline {
     ~VPipeline();
 
     struct Inst {
+      Inst() = default;
       Inst(VkPipeline val, VkPipelineLayout pLay, size_t stride):val(val),pLay(pLay),stride(stride){}
       Inst(Inst&&)=default;
       Inst& operator = (Inst&&)=default;
 
-      VkPipeline       val;
-      VkPipelineLayout pLay = VK_NULL_HANDLE;
-      size_t           stride;
+      VkPipeline       val    = VK_NULL_HANDLE;
+      VkPipelineLayout pLay   = VK_NULL_HANDLE;
+      size_t           stride = 0;
       };
 
     using Binding    = ShaderReflection::Binding;
@@ -64,15 +67,17 @@ class VPipeline : public AbstractGraphicsApi::Pipeline {
       };
 
     struct InstDr : Inst {
+      InstDr() = default;
       InstDr(const VkPipelineRenderingCreateInfoKHR& lay, VkPipelineLayout pLay, size_t stride, VkPipeline val):Inst(val,pLay,stride),lay(lay){
         std::memcpy(colorFrm, lay.pColorAttachmentFormats, lay.colorAttachmentCount*sizeof(VkFormat));
         }
-      VkPipelineRenderingCreateInfoKHR lay;
+      VkPipelineRenderingCreateInfoKHR lay = {};
       VkFormat                         colorFrm[MaxFramebufferAttachments] = {};
 
       bool                             isCompatible(const VkPipelineRenderingCreateInfoKHR& dr, VkPipelineLayout pLay, size_t stride) const;
       };
 
+    static constexpr size_t                FastDrCount = 4;
     VDevice&                               device;
     Topology                               tp = Topology::Triangles;
     Tempest::RenderState                   st;
@@ -82,6 +87,8 @@ class VPipeline : public AbstractGraphicsApi::Pipeline {
     IVec3                                  wgSize = {};
     bool                                   supportsSplitDescriptors = false;
 
+    std::atomic<uint32_t>                  fastDrCount{0};
+    std::array<InstDr, FastDrCount>        fastDr;
     SpinLock                               syncInst;
     std::vector<InstRp>                    instRp;
     std::vector<InstDr>                    instDr;
