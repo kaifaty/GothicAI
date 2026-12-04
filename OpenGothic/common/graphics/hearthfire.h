@@ -18,11 +18,21 @@ namespace HearthFire {
 
 // Must stay in sync with HearthFlame* constants in shader/materials/hearth_fire.glsl.
 enum class FlameStyle : uint8_t {
-  None          = 0, // non-fire or authored particles.d flipbook / explicit hdr
-  FlameTongue   = 1, // campfires, hearths, braziers, torches, candles, burning bodies
-  EmberGlow     = 2, // additive glowing coal/ember/flare/lava-outburst sprites
-  FireballSpell = 3, // isotropic 3D turbulent fireballs / fire rain spells
+  None          = 0, // non-fire or static glow / non-additive / haze
+  FlameTongue   = 1, // vanilla campfires, hearths, braziers, torches, candles, burning bodies
+  EmberGlow     = 2, // vanilla additive glowing coal/ember/flare/lava-outburst sprites
+  FireballSpell = 3, // vanilla isotropic 3D turbulent fireballs / fire rain spells
+  FlipbookFlame = 4, // remastered particles.d fire flipbooks: flow-advected frames + 3D warp + crisp detail
   };
+
+// Packs FlameStyle (bits 0..7) and atlas grid cols/rows (bits 8..15, 16..23) into PushPfx::fireStyle.
+inline uint32_t packFlamePush(FlameStyle style, uint8_t flipCols = 0, uint8_t flipRows = 0) {
+  if(style == FlameStyle::None)
+    return 0u;
+  if(style == FlameStyle::FlipbookFlame)
+    return uint32_t(style) | (uint32_t(flipCols) << 8u) | (uint32_t(flipRows) << 16u);
+  return uint32_t(style);
+  }
 
 // Must stay in sync with HearthEmber* constants in shader/materials/hearth_fire.glsl.
 enum class EmberStyle : uint8_t {
@@ -64,16 +74,18 @@ inline std::string_view baseStem(std::string_view path) {
   return path;
   }
 
-// Classifies an additive PFX emitter or VisualDecal fire sprite into a procedural HDR flame style.
-// Authored particles.d flipbooks, explicit "hdr" overrides, heat haze, and non-additive sprites
-// always return FlameStyle::None so custom content keeps 100% priority.
+// Classifies an additive PFX emitter or VisualDecal fire sprite into a HearthFire flame style:
+//   - Multi-frame remastered particles.d fire flipbooks (OWN_CAMP_FLAME, OWN_TORCH_FLAME, OWN_BRAZIER_*,
+//     OWN_HEARTH_*, OWN_LAMP_CANDLE, OWN_POT_FIRE_FB) -> FlipbookFlame (optical-flow upward advection +
+//     3D world-space UV warp + crisp sub-texel filament detail while keeping authored HDR & palette).
+//   - Un-remastered vanilla additive fire sprites/PFX (without explicit hdr) -> FlameTongue / EmberGlow / FireballSpell.
 inline FlameStyle classifyFlame(std::string_view dbgName,
                                 std::string_view visTexName,
                                 bool isAdditive,
-                                bool hasFlipbook,
+                                bool hasMultiFrameFlipbook,
                                 bool hasExplicitHdr,
                                 bool hasHaze) {
-  if(!isAdditive || hasFlipbook || hasExplicitHdr || hasHaze)
+  if(!isAdditive || hasHaze)
     return FlameStyle::None;
 
   const std::string_view d = baseStem(dbgName);
@@ -83,7 +95,7 @@ inline FlameStyle classifyFlame(std::string_view dbgName,
     return containsUpper(d, needle) || containsUpper(t, needle);
     };
 
-  // Explicit exclusions: smoke, sparks, haze, trails, marks, lights, water, ice, non-fire magic.
+  // Explicit exclusions: smoke, haze, sparks, trails, marks, lights, water, ice, non-fire magic.
   if(hasEither("SMOKE") || hasEither("HAZE") || hasEither("SPARK") || hasEither("TRAIL") ||
      hasEither("TAIL") || hasEither("MARK") || hasEither("DUST") || hasEither("FOG") ||
      hasEither("MIST") || hasEither("STEAM") || hasEither("WATER") || hasEither("SPLASH") ||
@@ -91,6 +103,22 @@ inline FlameStyle classifyFlame(std::string_view dbgName,
      hasEither("HEAL") || hasEither("SLEEP") || hasEither("TELEPORT") || hasEither("SHRINK") ||
      hasEither("WIND") || hasEither("SHADOW") || hasEither("BLUE") || hasEither("OREGLOW") ||
      hasEither("LABGLOW") || hasEither("GLOWWORM") || hasEither("SIMPLEGLOW"))
+    return FlameStyle::None;
+
+  // Remastered multi-frame particles.d fire flipbooks: preserve authored art & HDR curve while adding
+  // rising optical-flow frame advection, coherent 3D UV warp, and crisp close-up detail.
+  if(hasMultiFrameFlipbook) {
+    if(hasEither("LAMP_GLOW"))
+      return FlameStyle::None;
+    if(hasEither("FLAME") || hasEither("FIRE") || hasEither("LICK") || hasEither("CANDLE") ||
+       hasEither("TORCH") || hasEither("CAMP") || hasEither("BRAZIER") || hasEither("HEARTH") ||
+       hasEither("FORGE") || hasEither("PYRO") || hasEither("BURN"))
+      return FlameStyle::FlipbookFlame;
+    return FlameStyle::None;
+    }
+
+  // Non-flipbook effects with explicit particles.d "hdr" keep their authored curve untouched.
+  if(hasExplicitHdr)
     return FlameStyle::None;
 
   // Exclude LIGHT emitters unless texture itself is an explicit flame sprite.

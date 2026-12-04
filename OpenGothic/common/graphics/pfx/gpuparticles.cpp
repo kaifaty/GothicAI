@@ -158,41 +158,32 @@ void GpuParticles::emitBreakDebris(const Vec3& pos, asset::MaterialGroup surface
 void GpuParticles::emitFireSparks(const Vec3& pos, float rateScale, float dtSec, uint32_t emitterId, float sizeScale) {
   if(!GpuPfx::enabled() || dtSec <= 0.f)
     return;
-  const float sz          = std::clamp(sizeScale, 0.6f, 2.2f);
-  const float clampedRate = std::clamp(rateScale, 0.4f, 2.5f);
-  const float expSparks   = 11.f * clampedRate * (0.75f + 0.35f * sz) * dtSec;
-  const float expEmbers   = 5.5f * clampedRate * sz * dtSec;
+  // Open wood fires release sparse, buoyant glowing embers that drift gently upward in the thermal
+  // plume — never fast downward metal-grinder spark streaks (Kind::Sparks stays for blade/impact hits).
+  const float sz          = std::clamp(sizeScale, 0.6f, 2.0f);
+  const float clampedRate = std::clamp(rateScale, 0.35f, 1.8f);
+  const float expEmbers   = 2.6f * clampedRate * (0.65f + 0.35f * sz) * dtSec;
 
   const uint32_t h0 = mixHash(emitterId * 1664525u ^ (frameCounter * 1013904223u));
   const float    r0 = float(h0 & 0xFFFFu) / 65536.f;
-  const float    r1 = float((h0 >> 16u) & 0xFFFFu) / 65536.f;
 
-  const uint32_t nSparks = uint32_t(std::floor(expSparks)) + (r0 < (expSparks - std::floor(expSparks)) ? 1u : 0u);
-  const uint32_t nEmbers = uint32_t(std::floor(expEmbers)) + (r1 < (expEmbers - std::floor(expEmbers)) ? 1u : 0u);
-  if(nSparks == 0u && nEmbers == 0u)
+  const uint32_t nEmbers = uint32_t(std::floor(expEmbers)) + (r0 < (expEmbers - std::floor(expEmbers)) ? 1u : 0u);
+  if(nEmbers == 0u)
     return;
 
   std::lock_guard<std::mutex> guard(sync);
-  if(nSparks > 0u) {
-    auto sp = GpuPfx::preset(GpuPfx::Kind::Sparks, pos + Vec3(0.f, 16.f * sz, 0.f), nSparks);
-    sp.radius   = 14.f * sz;
-    sp.spread   = 0.42f;
-    sp.speedMin = 115.f * (0.85f + 0.2f * sz);
-    sp.speedMax = 285.f * (0.85f + 0.25f * sz);
-    sp.lifeMin  = 0.50f;
-    sp.lifeMax  = 1.30f;
-    sp.sizeMin  = 0.85f;
-    sp.sizeMax  = 1.55f;
-    enqueueLocked(sp);
-    }
-  if(nEmbers > 0u) {
-    auto em = GpuPfx::preset(GpuPfx::Kind::Embers, pos + Vec3(0.f, 20.f * sz, 0.f), nEmbers);
-    em.radius   = 18.f * sz;
-    em.spread   = 0.58f;
-    em.speedMin = 35.f;
-    em.speedMax = 95.f * (0.85f + 0.2f * sz);
-    enqueueLocked(em);
-    }
+  auto em = GpuPfx::preset(GpuPfx::Kind::Embers, pos + Vec3(0.f, 12.f * sz, 0.f), nEmbers);
+  em.radius   = 12.f * sz;
+  em.dir      = {0.f, 1.f, 0.f};
+  em.spread   = 0.34f;
+  em.speedMin = 24.f;
+  em.speedMax = 68.f * (0.85f + 0.15f * sz);
+  em.lifeMin  = 0.90f;
+  em.lifeMax  = 2.10f;
+  em.sizeMin  = 0.45f;
+  em.sizeMax  = 0.95f;
+  em.color    = {1.0f, 0.44f, 0.08f, 0.88f};
+  enqueueLocked(em);
   }
 
 void GpuParticles::addBenchEmitter(GpuPfx::Kind kind, const Vec3& pos, float ratePerSec) {

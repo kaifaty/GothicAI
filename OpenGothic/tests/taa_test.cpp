@@ -1590,11 +1590,25 @@ void hearthFireMath() {
   require(HearthFire::classifyFlame("MFX_FIRERAIN_RAIN", "MFX_FIRERAIN_RAIN.TGA", true, false, false, false) == F::FireballSpell,
           "MFX_FIRERAIN classifies as FireballSpell");
 
-  // Priority & exclusions: authored flipbooks, explicit hdr, haze, non-additive, smoke, magic, lights
-  require(HearthFire::classifyFlame("OWN_CAMP_FLAME", "OWN_FIRE_FLIPBOOK.TGA", true, true, false, false) == F::None,
-          "authored flipbook keeps priority");
+  // Remastered multi-frame particles.d fire flipbooks upgrade cleanly via FlipbookFlame
+  require(HearthFire::classifyFlame("OWN_CAMP_FLAME", "OWN_TORCH_FLAME.TGA", true, true, true, false) == F::FlipbookFlame,
+          "OWN_CAMP_FLAME flipbook classifies as FlipbookFlame");
+  require(HearthFire::classifyFlame("OWN_BRAZIER_LICKS", "OWN_TORCH_FLAME.TGA", true, true, true, false) == F::FlipbookFlame,
+          "OWN_BRAZIER_LICKS flipbook classifies as FlipbookFlame");
+  require(HearthFire::classifyFlame("OWN_LAMP_CANDLE", "OWN_CANDLE_FLAME.TGA", true, true, false, false) == F::FlipbookFlame,
+          "OWN_LAMP_CANDLE flipbook classifies as FlipbookFlame");
+  require(HearthFire::classifyFlame("OWN_LAMP_GLOW", "OWN_LAMP_GLOW.TGA", true, true, false, false) == F::None,
+          "OWN_LAMP_GLOW excluded from FlipbookFlame");
+  require(HearthFire::classifyFlame("OWN_SMOKE_WISPY", "OWN_SMOKE_WISPY.TGA", true, true, false, false) == F::None,
+          "smoke flipbook excluded from FlipbookFlame");
+  const uint32_t packed = HearthFire::packFlamePush(F::FlipbookFlame, 8, 4);
+  require((packed & 0xFFu) == uint32_t(F::FlipbookFlame) &&
+          ((packed >> 8u) & 0xFFu) == 8u && ((packed >> 16u) & 0xFFu) == 4u,
+          "packFlamePush packs style and atlas grid");
+
+  // Priority & exclusions: non-flipbook explicit hdr, haze, non-additive, smoke, magic, lights
   require(HearthFire::classifyFlame("OWN_TORCH_FLAME", "FIRE_COMPLETE_A0.TGA", true, false, true, false) == F::None,
-          "explicit particles.d hdr keeps priority");
+          "non-flipbook explicit particles.d hdr keeps priority");
   require(HearthFire::classifyFlame("FIRE_HOT", "FIRE_COMPLETE_A0.TGA", false, false, false, false) == F::None,
           "non-additive sprite skipped");
   require(HearthFire::classifyFlame("FIRE_HOT", "FIRE_COMPLETE_A0.TGA", true, false, false, true) == F::None,

@@ -278,11 +278,21 @@ inline bool isFireEmitterName(std::string_view name) {
     };
   if(has("SMOKE") || has("CANDLE") || has("LIGHT") || has("FOG") || has("MIST") ||
      has("STEAM") || has("DUST") || has("WATER") || has("SPLASH") || has("RAIN") ||
-     has("SNOW") || has("SPARK") || has("ASH") || has("HAZE"))
+     has("SNOW") || has("SPARK") || has("ASH") || has("HAZE") || has("LAMP") ||
+     has("LANTERN"))
     return false;
   return has("FIRE") || has("TORCH") || has("FLAME") || has("PYRO") ||
          has("HEARTH") || has("FORGE") || has("BRAZIER") || has("BURN") ||
          has("CAMP") || has("LAVA") || has("MAGMA");
+  }
+
+// Automatic GPU fire embers only belong on un-remastered open wood/brazier fires:
+// authored particles.d effects (OWN_CAMP_*, OWN_TORCH_*, OWN_BRAZIER_*) already carry
+// their own tuned ember emitters and enclosed lamps/candles/licks must never spray sparks.
+inline bool shouldEmitAutoFireEmbers(std::string_view name, bool isOwnContent, bool hasFlipbook) {
+  if(isOwnContent || hasFlipbook)
+    return false;
+  return isFireEmitterName(name);
   }
 
 // Global switch: [INTERNAL] gpuParticles=1, overridden by OPENGOTHIC_GPU_PARTICLES=0|1 and bench `gpupfx`.

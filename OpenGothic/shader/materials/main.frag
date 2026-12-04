@@ -489,6 +489,18 @@ vec4 diffuseTex() {
   vec4 tex = texture(sampler2D(textureMain[tId], samplerMain),uv,scene.mipBias);
 #endif
 #if (MESH_TYPE==T_PFX)
+#if defined(EMISSIVE) && !defined(MULTIPLY) && defined(TAA_REACTIVE)
+  if(shInp.flip.z>=0.0 && (pushPfx.fireStyle & 0xFFu)==HearthFlameFlipbook && (scene.viewFlags2 & VF2_HEARTH_FIRE)!=0u) {
+    const vec2 screenUv = gl_FragCoord.xy * scene.screenResInv;
+    vec4 wpos = scene.viewProjectInv * vec4(screenUv*2.0 - vec2(1.0), gl_FragCoord.z, 1.0);
+    wpos.xyz /= wpos.w;
+    vec2 fUv0, fUv1;
+    evalFlipbookFlameUv(uv, shInp.flip.xy, shInp.flip.z, pushPfx.fireStyle, wpos.xyz, fUv0, fUv1);
+    tex = mix(texture(sampler2D(textureMain[tId], samplerMain), fUv0, scene.mipBias),
+              texture(sampler2D(textureMain[tId], samplerMain), fUv1, scene.mipBias),
+              shInp.flip.z);
+    } else
+#endif
   if(shInp.flip.z>=0.0)
     tex = mix(tex, texture(sampler2D(textureMain[tId], samplerMain), shInp.flip.xy, scene.mipBias), shInp.flip.z);
 #endif
@@ -966,7 +978,8 @@ void mainEmissive(vec4 t) {
   // as an eye that adapts to the fire it looks at.
   float gain = min(EmissiveSunRatio * scene.GSunIntensity * scene.exposure, EmissiveMaxGain);
 #if defined(TAA_REACTIVE)
-  if(pushPfx.fireStyle!=0u && (scene.viewFlags2 & VF2_HEARTH_FIRE)!=0u) {
+  const uint fStyle = pushPfx.fireStyle & 0xFFu;
+  if(fStyle!=0u && fStyle!=HearthFlameFlipbook && (scene.viewFlags2 & VF2_HEARTH_FIRE)!=0u) {
     // World-wide automatic procedural HDR fire for vanilla additive fire sprites/PFX (hearth_fire.glsl).
     const vec2 screenUv = gl_FragCoord.xy * scene.screenResInv;
     vec4 wpos = scene.viewProjectInv * vec4(screenUv*2.0 - vec2(1.0), gl_FragCoord.z, 1.0);
@@ -976,8 +989,17 @@ void mainEmissive(vec4 t) {
 #else
     const vec3 tintRgb = vec3(1.0);
 #endif
-    color = evalHearthFlame(t, shInp.uv, tintRgb, wpos.xyz, pushPfx.fireStyle, gain, alpha);
+    color = evalHearthFlame(t, shInp.uv, tintRgb, wpos.xyz, fStyle, gain, alpha);
     } else {
+    // Remastered multi-frame particles.d fire flipbooks: carve rising turbulent filaments and
+    // blackbody thermal color separation BEFORE the "hdr" edge-vs-core gain curve so carved
+    // pockets drop cleanly into deep crimson-orange while hot crests blaze white-gold.
+    if(fStyle==HearthFlameFlipbook && (scene.viewFlags2 & VF2_HEARTH_FIRE)!=0u) {
+      const vec2 screenUv = gl_FragCoord.xy * scene.screenResInv;
+      vec4 wpos = scene.viewProjectInv * vec4(screenUv*2.0 - vec2(1.0), gl_FragCoord.z, 1.0);
+      wpos.xyz /= wpos.w;
+      color = evalFlipbookFlameDetail(color, shInp.uv, pushPfx.fireStyle, wpos.xyz);
+      }
     // particles.d "hdr": the tone curve works by channel, so a gain over the whole sprite turns the orange of a
     // flame into a flat yellow. The dim texels (its edges) take only the share hdrEdge of the gain and keep their
     // hue; the bright ones (its core) take all of it and go to white. At noon the gain is 1 and nothing changes.

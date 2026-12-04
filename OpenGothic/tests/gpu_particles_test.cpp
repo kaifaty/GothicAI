@@ -142,6 +142,15 @@ void testClassifiersAndSwitches() {
   expect(!GpuPfx::isFireEmitterName("FIRE_HAZE"), "FIRE_HAZE excluded");
   expect(!GpuPfx::isFireEmitterName("WATERFALL_MIST"), "WATERFALL_MIST excluded");
   expect(!GpuPfx::isFireEmitterName("DUST_CLOUD"), "DUST_CLOUD excluded");
+  expect(!GpuPfx::isFireEmitterName("OWN_LAMP_FLAME"), "LAMP excluded from sparks");
+  expect(!GpuPfx::isFireEmitterName("STREET_LANTERN_FIRE"), "LANTERN excluded from sparks");
+
+  // Auto fire embers skip authored particles.d & flipbook fires (already have OWN_*_SPARKS)
+  expect(GpuPfx::shouldEmitAutoFireEmbers("FIRE_HOT", false, false), "vanilla FIRE_HOT gets auto embers");
+  expect(!GpuPfx::shouldEmitAutoFireEmbers("OWN_CAMP_FLAME", true, true), "authored flipbook skips duplicate embers");
+  expect(!GpuPfx::shouldEmitAutoFireEmbers("OWN_TORCH_FLAME", true, false), "authored own fire skips duplicate embers");
+  expect(!GpuPfx::shouldEmitAutoFireEmbers("OWN_POT_FIRE_FB", false, true), "flipbook fire skips duplicate embers");
+  expect(!GpuPfx::shouldEmitAutoFireEmbers("OWN_LAMP_CANDLE", false, false), "lamp candle skips embers");
 
   // Surface debris mapping
   expect(GpuPfx::debrisKindForSurface(asset::MaterialGroup::WOOD) == GpuPfx::Kind::DebrisWood, "wood -> DebrisWood");

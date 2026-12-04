@@ -70,12 +70,15 @@ PfxBucket::PfxBucket(const ParticleFx &decl, PfxObjects& parent, const SceneGlob
                  decl.hdrFrom,
                  decl.hdrTo>decl.hdrFrom ? 1.f/(decl.hdrTo-decl.hdrFrom) : 0.f,
                  decl.hdrEdge,
-                 uint32_t(HearthFire::classifyFlame(decl.dbgName,
-                                                    decl.visTexName,
-                                                    decl.visMaterial.alpha==Material::AdditiveLight,
-                                                    decl.flipFrames>0,
-                                                    decl.hdrTo>decl.hdrFrom,
-                                                    decl.hazeShift>0.f))}},
+                 HearthFire::packFlamePush(
+                   HearthFire::classifyFlame(decl.dbgName,
+                                             decl.visTexName,
+                                             decl.visMaterial.alpha==Material::AdditiveLight,
+                                             decl.flipFrames>1,
+                                             decl.hdrTo>decl.hdrFrom,
+                                             decl.hazeShift>0.f),
+                   decl.flipCols,
+                   decl.flipRows)}},
    visual(visual)  {
   uint64_t lt      = decl.maxLifetime();
   uint64_t pps     = uint64_t(std::ceil(decl.maxPps()));
@@ -642,10 +645,12 @@ void PfxBucket::implTickCommon(uint64_t dt, const Vec3& viewPos) {
        dp.quadLength()<3200.f*3200.f && GpuPfx::isFireEmitterName(decl.dbgName)) {
       const float sizeCm    = std::max(decl.visSizeStart.x, decl.visSizeStart.y);
       const float sizeScale = sizeCm > 0.f ? std::clamp(sizeCm / 32.f, 0.7f, 2.0f) : 1.0f;
-      const float rateScale = std::max(0.5f, decl.ppsValue * 0.08f);
-      const uint32_t eid    = uint32_t(size_t(&emitter-impl.data())) ^
-                              uint32_t(reinterpret_cast<uintptr_t>(this) >> 4u);
-      parent.world.emitFireGpuSparks(emitter.pos, rateScale, float(dt)*0.001f, eid, sizeScale);
+      if(GpuPfx::shouldEmitAutoFireEmbers(decl.dbgName, decl.own, decl.flipFrames>0)) {
+        const float rateScale = std::max(0.5f, decl.ppsValue * 0.08f);
+        const uint32_t eid    = uint32_t(size_t(&emitter-impl.data())) ^
+                                uint32_t(reinterpret_cast<uintptr_t>(this) >> 4u);
+        parent.world.emitFireGpuSparks(emitter.pos, rateScale, float(dt)*0.001f, eid, sizeScale);
+        }
       if(dp.quadLength() < FireHaze::MaxDistanceCm * FireHaze::MaxDistanceCm) {
         const auto hScale = FireHaze::classifyFireScale(decl.dbgName, sizeCm);
         if(hScale != FireHaze::Scale::None) {
