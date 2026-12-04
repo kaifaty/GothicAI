@@ -28,13 +28,14 @@ vec3 evalAquaticVertexOffset(uint cls, vec3 worldPos, vec3 worldNormal, float ti
   const vec2 wdir = scene.worldWind.w > 0.5 ? scene.worldWind.xy : vec2(0.8, 0.6);
 
   if(cls == AquaticDuckweed || cls == AquaticLilyPad || cls == AquaticLilyFlower) {
-    // Gentle water-surface vertical heave + slight horizontal drift synced across pond surface.
+    // Synchronized water-surface heave across pond surface so floating lily pads & blossoms always ride
+    // cleanly ABOVE fine surface duckweed at every wave phase (never dipping below duckweed on troughs).
     const float ph1 = dot(worldPos.xz, vec2(0.021, 0.017)) + timeSec * 1.95;
     const float ph2 = dot(worldPos.xz, vec2(-0.015, 0.026)) + timeSec * 1.45;
     const float ph3 = dot(worldPos.xz, wdir * 0.032) - timeSec * 2.45;
-    const float heave = (cls == AquaticDuckweed ? 1.35 : 2.10) *
-                        (0.55 * sin(ph1) + 0.30 * sin(ph2) + 0.15 * sin(ph3));
-    off.y  += heave;
+    const float heave = 1.65 * (0.55 * sin(ph1) + 0.30 * sin(ph2) + 0.15 * sin(ph3));
+    const float layerBias = (cls == AquaticDuckweed) ? 0.0 : 1.4;
+    off.y  += heave + layerBias;
     off.xz += vec2(cos(ph1), sin(ph2)) * (cls == AquaticDuckweed ? 0.75 : 1.15);
 
     // Waterfall plunge-pool radial chop: lily pads & duckweed near waterfall impacts bob & ripple harder!

@@ -165,6 +165,54 @@ bool WaterShore::rasterize(const std::vector<Tri>& tris, float originX, float or
   return hasAny;
   }
 
+bool WaterShore::sampleFromTris(const std::vector<Tri>& tris, float x, float z, float maxSearchCm,
+                                float& outWaterY, float& outDistCm) {
+  float bestDist = maxSearchCm + 1.f;
+  float bestY    = EmptyY;
+  bool  found    = false;
+
+  for(const auto& t : tris) {
+    if(x < t.minX - maxSearchCm || x > t.maxX + maxSearchCm ||
+       z < t.minZ - maxSearchCm || z > t.maxZ + maxSearchCm)
+      continue;
+    float wy = 0.f;
+    const float dist = pointToTriDist2D(x, z, t, wy);
+    if(dist > maxSearchCm)
+      continue;
+    if(!found || dist + 0.25f < bestDist || (std::abs(dist - bestDist) <= 0.25f && wy > bestY)) {
+      bestDist = dist;
+      bestY    = wy;
+      found    = true;
+      }
+    }
+
+  if(!found)
+    return false;
+  outWaterY = bestY;
+  outDistCm = bestDist;
+  return true;
+  }
+
+uint64_t WaterShore::dataVersion() const {
+  std::lock_guard<std::mutex> guard(sync);
+  return dataEpoch;
+  }
+
+void WaterShore::collectTris(float minX, float maxX, float minZ, float maxZ, std::vector<Tri>& out) const {
+  out.clear();
+  std::lock_guard<std::mutex> guard(sync);
+  auto append = [&](const std::vector<Tri>& src) {
+    for(const auto& t : src) {
+      if(t.maxX < minX || t.minX > maxX || t.maxZ < minZ || t.minZ > maxZ)
+        continue;
+      out.push_back(t);
+      }
+    };
+  append(staticTris);
+  for(const auto& kv : chunkTris)
+    append(kv.second);
+  }
+
 void WaterShore::addChunk(ChunkId id, const asset::WorldMesh& mesh) {
   const auto& p = mesh.polygons;
   std::vector<bool> isWater(mesh.materials.size(), false);

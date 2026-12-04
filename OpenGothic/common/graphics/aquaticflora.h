@@ -90,13 +90,13 @@ inline Class classifyOne(std::string_view raw) {
   if(hasAny(s, {"DUCKWEED"}))
     return Class::Duckweed;
 
-  if(hasAny(s, {"SEEROSE_BLUETE", "WATERLILI_RED", "WATERLILI_WHITE", "WATERLILY_FLOWER"}))
+  if(hasAny(s, {"SEEROSE_BLUETE", "WATERLILI_RED", "WATERLILI_WHITE", "WATERLILY_FLOWER", "LOTUS"}))
     return Class::LilyFlower;
 
   if(hasAny(s, {"SEEROSE", "WATERLILI", "WATERLILY", "LILYPAD"}))
     return Class::LilyPad;
 
-  if(hasAny(s, {"GRASS_SPITZEN", "BUSH_REED", "BUSH_WATER", "WATERGRASS", "SCHILF", "MOWOREED"}))
+  if(hasAny(s, {"GRASS_SPITZEN", "BUSH_REED", "BUSH_WATER", "WATERGRASS", "CATTAIL", "SCHILF", "MOWOREED"}))
     return Class::WaterReed;
 
   return Class::None;

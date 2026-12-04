@@ -12,6 +12,7 @@
 
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/streamedvisual.h"
+#include "graphics/aquaticflora.h"
 #include "graphics/grass/grassfield.h"
 #include "camera.h"
 #include "shaders.h"
@@ -626,6 +627,7 @@ void WorldView::setWorldDecals(std::vector<WorldDecalData::Decal> list) {
 WorldView::~WorldView() {
   // cmd buffers must not be in use
   Resources::device().waitIdle();
+  aquatic.clear();
   streaming.reset();
   landscapeSeams.clear(&sGlobal);
   hair.reset();
@@ -756,6 +758,20 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
   sGlobal.setSky(gSky);
   sGlobal.setWorld(*this);
   { FrameProfile::Scope z(FrameProfile::Zone::HousesTick); houses.tick(gSky.dayHour()); }
+  {
+    const auto* physics = GameServices::inst().physicsWorld();
+    AquaticField::BedQueryFn bedQuery;
+    if(physics != nullptr) {
+      bedQuery = [physics](float x, float z, float refY, float& outBedY) {
+        const auto r = physics->rayStatic(Vec3(x, refY + 260.f, z), Vec3(x, refY - 420.f, z));
+        if(!r.hasCol)
+          return false;
+        outBedY = r.v.y;
+        return true;
+        };
+      }
+    aquatic.update(shore, waterfallSys, objGroup, bedQuery, AquaticFlora::enabled());
+  }
 
   pfxGroup.setViewerPos(camera.originLwc());
   // the same wind as the cloth's and the vegetation's, m/s -> cm/ms

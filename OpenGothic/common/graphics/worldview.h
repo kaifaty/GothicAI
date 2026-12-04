@@ -17,6 +17,7 @@
 #include "lightsource.h"
 #include "lightgroup.h"
 #include "houselamps.h"
+#include "aquaticfield.h"
 #include "worlddecaldata.h"
 #include "watershore.h"
 #include "landscapeseamfield.h"
@@ -179,6 +180,9 @@ class WorldView {
     const LightGroup&   lights() const { return gLights; }
     // the lamps of the world's houses, which go out before the house's bedtime (graphics/houselamps.h)
     HouseLamps&         houseLamps() { return houses; }
+    // World-space single-species aquatic flora planner & spatial deconfliction (graphics/aquaticfield.h).
+    AquaticField&       aquaticField()       { return aquatic; }
+    const AquaticField& aquaticField() const { return aquatic; }
     // Projected PBR world decals loaded from content/worlds/<WORLD>/decals.d/*.json (step D5).
     const std::vector<WorldDecalData::Decal>& worldDecals() const { return decals; }
     void                setWorldDecals(std::vector<WorldDecalData::Decal> list);
@@ -232,6 +236,7 @@ class WorldView {
     VisualObjects      visuals;
 
     MeshObjects   objGroup;
+    AquaticField  aquatic; // declared after objGroup so spawned MeshObjects::Mesh destroy before objGroup
     PfxObjects    pfxGroup;
     std::unique_ptr<Landscape> land;
     std::unique_ptr<Landscape> originalCloth;

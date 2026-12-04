@@ -21,6 +21,7 @@
 #include "graphics/waterfalls.h"
 #include "graphics/riverflow.h"
 #include "graphics/aquaticflora.h"
+#include "graphics/aquaticfield.h"
 #include "graphics/reflections.h"
 #include "graphics/rendergraph.h"
 
@@ -1922,6 +1923,12 @@ void aquaticFloraMath() {
           "OW_LOB_BUSH_WATER classifies as WaterReed");
   require(AquaticFlora::classify("GENERIC_PLANT", "MOWOREED01.TGA") == C::WaterReed,
           "MOWOREED01.TGA classifies as WaterReed");
+  require(AquaticFlora::classify("OWN_AQUATIC_LOTUS_WHITE", "OWN_AQUATIC_LOTUS_WHITE.TGA") == C::LilyFlower,
+          "OWN_AQUATIC_LOTUS_WHITE classifies as LilyFlower");
+  require(AquaticFlora::classify("OWN_AQUATIC_LILYPAD", "OWN_AQUATIC_LILYPAD.TGA") == C::LilyPad,
+          "OWN_AQUATIC_LILYPAD classifies as LilyPad");
+  require(AquaticFlora::classify("OWN_AQUATIC_CATTAIL_REED", "OWN_AQUATIC_CATTAIL_REED.TGA") == C::WaterReed,
+          "OWN_AQUATIC_CATTAIL_REED classifies as WaterReed");
 
   // Strict exclusions: dry architecture, housegrass, waterfalls, water planes, terrain & items
   require(AquaticFlora::classify("NW_NATURE_HOUSEGRASS_DECAL_01", "NW_NATURE_HOUSEGRASS_DECAL_01.TGA") == C::None,
@@ -1952,6 +1959,138 @@ void aquaticFloraMath() {
   AquaticFlora::setBenchSwitch(-1);
   AquaticFlora::setSwitch(true);
   require(AquaticFlora::enabled(), "aquaticFlora restored to true");
+  }
+
+void aquaticFieldMath() {
+  using HK = AquaticField::HabitatKind;
+  using SP = AquaticField::Species;
+
+  // 1. Habitat & obstacle classifiers
+  require(AquaticField::classifyHabitat("NW_NATURE_WATERLILI_WHITE_32P.3DS") == HK::WhiteLilySmall,
+          "white 32p habitat");
+  require(AquaticField::classifyHabitat("NW_NATURE_WATERLILI_WHITE_64P.MRM") == HK::WhiteLilyLarge,
+          "white 64p habitat");
+  require(AquaticField::classifyHabitat("NW_NATURE_WATERLILI_RED_32P.3DS") == HK::RedLily,
+          "red 32p habitat");
+  require(AquaticField::classifyHabitat("NW_NATURE_WATERGRASS_02_100P.3DS") == HK::WaterGrassLarge,
+          "watergrass 100p habitat");
+  require(AquaticField::classifyHabitat("NW_NATURE_WATERGRASS_56P.3DS") == HK::WaterGrassSmall,
+          "watergrass 56p habitat");
+  require(AquaticField::classifyHabitat("OW_LOB_BUSH_REED_V1.3DS") == HK::CattailReed,
+          "reed habitat");
+  require(AquaticField::classifyHabitat("OW_LOB_BUSH_WATER_V1.3DS") == HK::WaterBush,
+          "water bush habitat");
+  require(AquaticField::classifyHabitat("NW_NATURE_PLANT_02.3DS") == HK::None,
+          "plant_02 is single obstacle, not compound habitat");
+  require(AquaticField::classifyObstacleRadius("NW_NATURE_PLANT_02.3DS") >= 115.f,
+          "plant_02 obstacle radius covers full sword-iris reach");
+  require(AquaticField::classifyObstacleRadius("NW_CITY_HOUSE_01.3DS") == 0.f,
+          "non-aquatic vob has zero obstacle radius");
+  require(AquaticField::isDuckweedVisual("NW_NATURE_DUCKWEED_72P.3DS") &&
+          AquaticField::isDuckweedVisual("NW_NATURE_DUCKWEED_144P.MRM") &&
+          !AquaticField::isDuckweedVisual("NW_NATURE_WATERLILI_WHITE_32P.3DS"),
+          "duckweed visual classifier matches 72p and 144p only");
+  require(AquaticField::FloatingSeatOffsetCm > AquaticField::DuckweedSeatOffsetCm + 1.0f,
+          "floating lily pads seat strictly above duckweed across all worlds");
+
+  // 2. WaterShore::sampleFromTris exact waterline & distance query
+  const std::vector<WaterShore::Tri> lakeTris = {
+    WaterShore::makeTri(Vec3(-2000.f, 3977.9f, -2000.f), Vec3( 2000.f, 3977.9f, -2000.f), Vec3( 2000.f, 3977.9f, 2000.f)),
+    WaterShore::makeTri(Vec3(-2000.f, 3977.9f, -2000.f), Vec3( 2000.f, 3977.9f,  2000.f), Vec3(-2000.f, 3977.9f, 2000.f)),
+    };
+  float wy = 0.f, wd = 999.f;
+  require(WaterShore::sampleFromTris(lakeTris, 100.f, -200.f, 200.f, wy, wd), "interior point hits water");
+  require(std::abs(wy - 3977.9f) < 0.05f && wd < 0.01f, "exact waterY and dist==0 over lake");
+  require(!WaterShore::sampleFromTris(lakeTris, 3000.f, 0.f, 200.f, wy, wd), "far dry land returns false");
+
+  // 3. World-space deconfliction across heavily overlapping multi-vob habitats (reproducing Xardas lake!)
+  std::vector<AquaticField::HabitatInput> habs = {
+    {Vec3(  0.f, 4011.f,   0.f), 0.2f, 1.0f, HK::WhiteLilySmall,  0u},
+    {Vec3(280.f, 4012.f, 220.f), 1.1f, 1.0f, HK::WhiteLilySmall,  0u}, // overlapping white lily vob!
+    {Vec3(-260.f, 4012.f, 180.f), 0.7f, 1.0f, HK::RedLily,        0u}, // overlapping red lily vob!
+    {Vec3(-160.f, 4008.f,  80.f), 0.0f, 1.0f, HK::WaterGrassLarge, 0u}, // watergrass overlapping lilies!
+    {Vec3(-480.f, 4005.f, -180.f), 0.4f, 1.0f, HK::CattailReed,   0u},
+    };
+  std::vector<AquaticField::ObstacleInput> obs = {
+    {  0.f, -420.f, 220.f, 1u}, // waterfall plunge impact zone
+    {260.f, -180.f, 122.f, 1u}, // standalone NW_NATURE_PLANT_02 sword-iris rosette
+    };
+
+  AquaticField::WaterQueryFn waterQ = [&](float x, float z, float maxD, float& outY, float& outD) {
+    return WaterShore::sampleFromTris(lakeTris, x, z, maxD, outY, outD);
+    };
+  AquaticField::BedQueryFn bedQ = [](float x, float z, float /*refY*/, float& outBedY) {
+    // Dry boulder sticking out of water around (320, 260)
+    if(std::hypot(x - 320.f, z - 260.f) < 95.f) {
+      outBedY = 4030.f;
+      return true;
+      }
+    outBedY = 3900.f; // 77.9 cm water depth everywhere else
+    return true;
+    };
+
+  const auto planA = AquaticField::plan(habs, obs, waterQ, bedQ);
+  require(planA.size() >= 25u, "planner populates emergent and floating plants across overlapping habitats");
+
+  size_t emergentN = 0u, floatingN = 0u;
+  for(const auto& p : planA) {
+    if(p.layer == 2u) {
+      ++emergentN;
+      } else {
+      ++floatingN;
+      // Every floating pad/lotus seated strictly on exact WaterShore waterY + FloatingSeatOffsetCm
+      require(std::abs(p.pos.y - (3977.9f + AquaticField::FloatingSeatOffsetCm)) < 0.05f,
+              "floating plant seated on exact local waterY");
+      // Never clips into the dry boulder at (320, 260)
+      require(std::hypot(p.pos.x - 320.f, p.pos.z - 260.f) >= 95.f,
+              "floating plant clears dry rock sticking above water");
+      }
+    // Every plant strictly clears every Layer 1 obstacle (waterfall plunge & plant_02)
+    for(const auto& o : obs) {
+      const float gap = (p.layer == 2u) ? AquaticField::GapEmergentToObstacleCm
+                                        : AquaticField::GapFloatingToObstacleCm;
+      const float dist = std::hypot(p.pos.x - o.x, p.pos.z - o.z);
+      require(dist + 0.01f >= p.reservedCm + o.radiusCm + gap,
+              "zero overlap with waterfall plunge and plant_02 obstacles");
+      }
+    }
+  require(emergentN >= 6u && floatingN >= 15u, "both emergent tussocks and floating lilies coexist cleanly");
+
+  // Strict pairwise non-overlap across ALL placed plants (0 reed-through-lily, 0 pad-on-pad, 0 reed-on-reed!)
+  for(size_t i = 0; i < planA.size(); ++i) {
+    for(size_t j = i + 1; j < planA.size(); ++j) {
+      const auto& a = planA[i];
+      const auto& b = planA[j];
+      const float dist = std::hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z);
+      const float minPhysical = a.reachCm + b.reachCm;
+      require(dist > minPhysical + 6.f,
+              "strict physical non-overlap with generous breathing room between every pair of plants");
+      if(a.layer != b.layer) {
+        // Cross-layer (emergent blade reach vs floating pad rim) must clear full wind sway + gap!
+        require(dist + 0.01f >= a.reservedCm + b.reservedCm + AquaticField::GapFloatingToEmergentCm,
+                "emergent blade tips + wind sway strictly clear every floating lily pad");
+        }
+      }
+    }
+
+  // 4. Determinism independent of habitat input order (chunk streaming order invariance)
+  std::vector<AquaticField::HabitatInput> reversed(habs.rbegin(), habs.rend());
+  const auto planB = AquaticField::plan(reversed, obs, waterQ, bedQ);
+  require(planA.size() == planB.size(), "reversed habitat order yields identical count");
+  for(size_t i = 0; i < planA.size(); ++i) {
+    require(planA[i].species == planB[i].species &&
+            std::abs(planA[i].pos.x - planB[i].pos.x) < 1e-3f &&
+            std::abs(planA[i].pos.z - planB[i].pos.z) < 1e-3f,
+            "planner is 100% deterministic independent of chunk load order");
+    }
+
+  // 5. All single-species mesh names & positive reach bounds present
+  for(uint8_t s = 0; s < uint8_t(SP::Count); ++s) {
+    const auto sp = static_cast<SP>(s);
+    require(AquaticField::speciesReachCm(sp) > 0.f, "positive reach radius");
+    require(std::string_view(AquaticField::speciesMeshName(sp)).find("OWN_AQ_") == 0u,
+            "single-species mesh name prefixed OWN_AQ_");
+    }
   }
 
 int main() {
@@ -1987,6 +2126,7 @@ int main() {
     riverFlowMath();
     renderGraphMath();
     aquaticFloraMath();
+    aquaticFieldMath();
     std::cout << "{\"test\":\"taa\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }

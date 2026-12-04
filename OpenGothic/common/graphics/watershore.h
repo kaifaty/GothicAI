@@ -63,12 +63,17 @@ class WaterShore final {
     static void  snapOrigin(float camX, float camZ, float& outOriginX, float& outOriginZ);
     static bool  rasterize(const std::vector<Tri>& tris, float originX, float originZ,
                            std::vector<float>& outRg32f);
+    // Pure CPU water surface query over a triangle list: returns true when water exists within maxSearchCm.
+    static bool  sampleFromTris(const std::vector<Tri>& tris, float x, float z, float maxSearchCm,
+                                float& outWaterY, float& outDistCm);
 
     // Thread-safe chunk / mesh water triangle registration (called from WorldView streaming & static paths).
-    void addChunk     (ChunkId id, const asset::WorldMesh& mesh);
-    void dropChunk    (ChunkId id);
-    void addPackedMesh(const PackedMesh& mesh);
-    void clear        ();
+    void     addChunk     (ChunkId id, const asset::WorldMesh& mesh);
+    void     dropChunk    (ChunkId id);
+    void     addPackedMesh(const PackedMesh& mesh);
+    void     clear        ();
+    uint64_t dataVersion  () const;
+    void     collectTris  (float minX, float maxX, float minZ, float maxZ, std::vector<Tri>& out) const;
 
     // Update world-snapped RG32F GPU map if enabled and camera moved >= RecenterCm or chunks changed.
     void update(const Tempest::Vec3& camPos, bool enabled);

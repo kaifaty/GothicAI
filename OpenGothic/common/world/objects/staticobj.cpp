@@ -41,18 +41,43 @@ StaticObj::StaticObj(Vob* parent, World& world, const asset::VirtualObject& vob,
       visual.setObjMatrix(visualMatrix());
       });
     }
+  // Compound aquatic flora vobs are replaced by world-space deconflicted single-species instances (graphics/aquaticfield.h).
+  if((flags & Flags::Static)!=Flags::None && world.view()!=nullptr &&
+     (vob.visual->type==asset::VisualType::MESH || vob.visual->type==asset::VisualType::MULTI_RESOLUTION_MESH)) {
+    auto& af = world.view()->aquaticField();
+    if(AquaticField::classifyHabitat(scheme)!=AquaticField::HabitatKind::None) {
+      af.adoptHabitat(this, scheme, transform(), [this](bool show) {
+        aquaticSuppressed = !show;
+        visual.setObjMatrix(visualMatrix());
+        });
+      } else if(AquaticField::isDuckweedVisual(scheme)) {
+      af.adoptDuckweed(this, scheme, position(), [this](bool overrideY, float worldY) {
+        duckweedSeatValid = overrideY;
+        duckweedSeatY     = worldY;
+        visual.setObjMatrix(visualMatrix());
+        });
+      } else if(AquaticField::classifyObstacleRadius(scheme)>0.f) {
+      af.addObstacle(this, scheme, position());
+      }
+    }
   }
 
 StaticObj::~StaticObj() {
-  if(world.view()!=nullptr)
+  if(world.view()!=nullptr) {
     world.view()->houseLamps().dropFlame(this);
+    world.view()->aquaticField().dropHabitat(this);
+    world.view()->aquaticField().dropDuckweed(this);
+    world.view()->aquaticField().dropObstacle(this);
+    }
   }
 
-// a flame that is out is drawn nowhere: far under the world
+// a flame that is out or a compound aquatic vob replaced by AquaticField is drawn nowhere: far under the world
 Matrix4x4 StaticObj::visualMatrix() const {
   auto m = transform();
-  if(flameOut)
+  if(flameOut || aquaticSuppressed)
     m.set(3,1, m.at(3,1)-1.e6f);
+  else if(duckweedSeatValid)
+    m.set(3,1, duckweedSeatY);
   return m;
   }
 

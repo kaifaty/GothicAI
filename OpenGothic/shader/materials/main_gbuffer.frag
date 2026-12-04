@@ -250,7 +250,7 @@ void mainGBuffer(vec4 t) {
   if((scene.viewFlags2 & VF2_RIVER_FLOW)!=0u && (bucket[bucketId].extraFlags & BK2_STREAM_BED)!=0u) {
     applyStreamBedFlow(shInp.pos, normal, outDiffuse.rgb, outNormal, outOrm);
     }
-  if((scene.viewFlags2 & VF2_AQUATIC_FLORA)!=0u) {
+  if((scene.viewFlags2 & VF2_AQUATIC_FLORA)!=0u && (bucket[bucketId].flags & BK_MATERIAL_MAPS)==0u) {
     const uint aqCls = aquaticFloraClass(bucket[bucketId].extraFlags);
     if(aqCls != AquaticNone)
       applyAquaticFloraPbr(aqCls, shInp.pos, normal, uv, outDiffuse, outNormal, outOrm);
@@ -507,7 +507,7 @@ void main() {
 #if defined(ATEST) && defined(MATERIAL_MAPS)
   float alphaTest = t.a;
 #if defined(MAT_POSITION) && defined(MAT_UV) && (MESH_TYPE!=T_PFX)
-  if((scene.viewFlags2 & VF2_AQUATIC_FLORA)!=0u) {
+  if((scene.viewFlags2 & VF2_AQUATIC_FLORA)!=0u && (bucket[bucketId].flags & BK_MATERIAL_MAPS)==0u) {
     const uint aqCls = aquaticFloraClass(bucket[bucketId].extraFlags);
     if(aqCls != AquaticNone)
       alphaTest = refineAquaticAlpha(aqCls, shInp.pos, shInp.uv, t, alphaTest);
