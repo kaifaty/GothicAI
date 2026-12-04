@@ -32,7 +32,7 @@ void testParityVsSet() {
   uint64_t now = 0;
 
   for(int step=0; step<12000; ++step) {
-    const uint32_t op = rng()%10;
+    const uint32_t op = uint32_t(rng()%10);
     if(op<4 || liveIds.empty()) {
       const uint32_t id  = nextId++;
       const uint64_t due = now + (rng()%17); // frequent duplicate timestamps
@@ -113,7 +113,7 @@ void testParityVsMultimap() {
   uint64_t now = 0;
 
   for(int step=0; step<12000; ++step) {
-    const uint32_t op = rng()%10;
+    const uint32_t op = uint32_t(rng()%10);
     if(op<4 || liveIds.empty()) {
       const uint32_t id = nextId++;
       const uint64_t due = now + (rng()%11);

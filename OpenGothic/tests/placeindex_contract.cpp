@@ -27,20 +27,20 @@ void testFlatSortedIdsFuzz() {
   std::mt19937           rng(73106u);
 
   for(int step = 0; step < 20000; ++step) {
-    const uint32_t op = rng() % 100u;
+    const uint32_t op = uint32_t(rng() % 100u);
     if(op < 50u) {
-      const uint32_t v = rng() % 600u;
+      const uint32_t v = uint32_t(rng() % 600u);
       const bool got = flat.insert(v);
       const bool exp = ref.insert(v).second;
       require(got == exp, "FlatSortedIds::insert mismatch at step " + std::to_string(step));
       } else if(op < 85u) {
-      const uint32_t v = rng() % 600u;
+      const uint32_t v = uint32_t(rng() % 600u);
       const bool got = flat.erase(v);
       const bool exp = ref.erase(v) > 0;
       require(got == exp, "FlatSortedIds::erase mismatch at step " + std::to_string(step));
       } else {
-      const uint32_t cursor = rng() % 650u;
-      const uint32_t skip   = rng() % 650u;
+      const uint32_t cursor = uint32_t(rng() % 650u);
+      const uint32_t skip   = uint32_t(rng() % 650u);
       const uint32_t got    = flat.lowerBoundExcept(cursor, skip);
       auto it = ref.lower_bound(cursor);
       if(it != ref.end() && *it == skip)
@@ -70,7 +70,7 @@ void testSmallUintVecFuzz() {
   std::mt19937          rng(991u);
 
   for(int step = 0; step < 5000; ++step) {
-    const uint32_t v = rng() % 16u;
+    const uint32_t v = uint32_t(rng() % 16u);
     if((rng() % 2u) == 0u) {
       require(sv.insertSorted(v) == ref.insert(v).second, "SmallUintVec::insertSorted mismatch");
       } else {
@@ -96,11 +96,11 @@ void testPlaceIndexFuzzVsReference() {
   std::mt19937        rng(424242u);
 
   for(int step = 0; step < 12000; ++step) {
-    const uint32_t op = rng() % 100u;
+    const uint32_t op = uint32_t(rng() % 100u);
     if(op < 35u) {
       // addWaiter
-      const uint32_t npc    = rng() % 400u;
-      const uint32_t target = rng() % 12u;
+      const uint32_t npc    = uint32_t(rng() % 400u);
+      const uint32_t target = uint32_t(rng() % 12u);
       const uint16_t kind   = uint16_t(rng() % 3u);
       idx.addWaiter(npc, target, kind);
       const Slot slot{target, kind};
@@ -108,7 +108,7 @@ void testPlaceIndexFuzzVsReference() {
         ref.waitingAt[npc].push_back(slot);
       } else if(op < 55u) {
       // removeWaiter
-      const uint32_t npc = rng() % 400u;
+      const uint32_t npc = uint32_t(rng() % 400u);
       idx.removeWaiter(npc);
       if(auto row = ref.waitingAt.find(npc); row != ref.waitingAt.end()) {
         for(const auto& slot : row->second) {
@@ -123,8 +123,8 @@ void testPlaceIndexFuzzVsReference() {
         }
       } else if(op < 70u) {
       // add/remove chosen
-      const uint32_t target = rng() % 12u;
-      const uint32_t npc    = rng() % 400u;
+      const uint32_t target = uint32_t(rng() % 12u);
+      const uint32_t npc    = uint32_t(rng() % 400u);
       if((rng() % 2u) == 0u) {
         idx.addChosen(target, npc);
         ref.chosen[target].insert(npc);
@@ -142,7 +142,7 @@ void testPlaceIndexFuzzVsReference() {
       require(idx.firstChosen(target) == refFirst, "firstChosen mismatch");
       } else if(op < 85u) {
       // toggle slot availability
-      const uint32_t target = rng() % 12u;
+      const uint32_t target = uint32_t(rng() % 12u);
       const uint16_t kind   = uint16_t(rng() % 3u);
       const bool     avail  = (rng() % 2u) == 0u;
       const Slot     slot{target, kind};
@@ -159,8 +159,8 @@ void testPlaceIndexFuzzVsReference() {
         }
       } else {
       // findFirstAvailableWaiter (refill hot path)
-      const uint32_t cursor = rng() % 420u;
-      const uint32_t except = rng() % 420u;
+      const uint32_t cursor = uint32_t(rng() % 420u);
+      const uint32_t except = uint32_t(rng() % 420u);
       const uint32_t got    = idx.findFirstAvailableWaiter(cursor, except);
       uint32_t exp = Society::NoNpc;
       for(const auto& slot : ref.available) {

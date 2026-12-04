@@ -241,6 +241,7 @@ bool ResidentDistrict::startTravel(const World& owner, uint32_t id,
     }
 
   syncBgWave();
+  waitAllPrepCopies();
   const Society::Time nowSec = owner.time().toInt()/1000;
   advance(nowSec);
   const bool ok = startTravelInternal(id,targetRegIdx,targetPt,nowSec,0,Society::NoNpc,true);
@@ -299,8 +300,7 @@ bool ResidentDistrict::startTravelInternal(uint32_t id, uint32_t targetRegIdx, u
     }
 
   Region& curR = *loc.region;
-  if(curR.inBgStep)
-    syncBgWave();
+  waitRegionFront(curR);
   discardRegionPrepared(curR);
   auto& curTl = *curR.front;
   if(curTl.sim.s.now<nowSec)
@@ -341,6 +341,8 @@ bool ResidentDistrict::startTravelInternal(uint32_t id, uint32_t targetRegIdx, u
 
   curR.due = curR.nextMassDeadline(nowSec);
   curR.refreshCache();
+  syncRegionHeaps(curR);
+  recomputeNextWake();
   if(flushNow)
     flushBorders(nowSec);
   return true;
@@ -436,6 +438,7 @@ void ResidentDistrict::initMigrationStreams(const std::vector<RawMigrationRule>&
 void ResidentDistrict::configureMigration(const World& owner, double ratePerHour, uint32_t dwellMin,
                                           uint32_t dwellMax, std::string_view prefix) {
   syncBgWave();
+  waitAllPrepCopies();
   const Society::Time nowSec = owner.time().toInt()/1000;
   advance(nowSec);
   if(ratePerHour<=0.0) {
@@ -471,7 +474,7 @@ void ResidentDistrict::tickMigrations(Society::Time now) {
     if(it->second.returnAt!=retAt)
       continue;
     const auto loc = currentLocate(residentId);
-    if(!loc.inTransit && loc.region && loc.region->inBgStep) {
+    if(!loc.inTransit && loc.region && loc.region->isBusy()) {
       deferredReturns.push_back({retAt,residentId});
       continue;
       }
@@ -547,7 +550,7 @@ void ResidentDistrict::tickMigrations(Society::Time now) {
       }
 
     Region& fromR = *regions[st.fromRegion];
-    if(fromR.inBgStep) {
+    if(fromR.isBusy()) {
       deferredStreams.push_back({dueAt,sIdx});
       if(deferredStreams.size()>=16)
         break;
@@ -648,6 +651,7 @@ void ResidentDistrict::flushBorders(Society::Time now) {
       Region& r = *regions[regIdx];
       r.due = r.nextMassDeadline(now);
       r.refreshCache();
+      syncRegionHeaps(r);
       }
     dirtyRegions.clear();
     };
@@ -679,7 +683,7 @@ void ResidentDistrict::flushBorders(Society::Time now) {
       if(itPlan->second.borderDueAt!=dueAt)
         continue;
       const auto loc = currentLocate(residentId);
-      if(isAuto && !loc.inTransit && loc.region && loc.region->inBgStep) {
+      if(isAuto && !loc.inTransit && loc.region && loc.region->isBusy()) {
         deferredBorders.push_back({dueAt,residentId});
         if(deferredBorders.size()>=16)
           break;
@@ -690,8 +694,7 @@ void ResidentDistrict::flushBorders(Society::Time now) {
         continue; // Seamless near-player crossing: resumed on dematerializeResident.
       if(loc.inTransit || !loc.region)
         continue;
-      if(loc.region->inBgStep)
-        syncBgWave();
+      waitRegionFront(*loc.region);
       auto& tl = *loc.region->front;
       if(tl.sim.s.now<now) {
         tl.advance(now);
@@ -764,8 +767,7 @@ void ResidentDistrict::flushBorders(Society::Time now) {
       if(loc.inTransit || bodies.contains(dep.residentId) || !loc.region)
         continue;
       Region& fromR = *loc.region;
-      if(fromR.inBgStep)
-        syncBgWave();
+      waitRegionFront(fromR);
       discardRegionPrepared(fromR);
       auto& fromTl = *fromR.front;
       if(fromTl.sim.s.now<now)
@@ -804,7 +806,7 @@ void ResidentDistrict::flushBorders(Society::Time now) {
       if(itTr->second.arriveAt!=arrAt)
         continue;
       const auto& lk = links[itTr->second.linkIndex];
-      if(autonomous && regions[lk.toRegion]->inBgStep) {
+      if(autonomous && regions[lk.toRegion]->isBusy()) {
         deferredTransits.push_back({arrAt,residentId});
         if(deferredTransits.size()>=16)
           break;
@@ -834,8 +836,7 @@ void ResidentDistrict::flushBorders(Society::Time now) {
 
         const auto& lk = links[entry.linkIndex];
         Region& toR = *regions[lk.toRegion];
-        if(toR.inBgStep)
-          syncBgWave();
+        waitRegionFront(toR);
         discardRegionPrepared(toR);
         auto& toTl = *toR.front;
         if(toTl.sim.s.now<now)
