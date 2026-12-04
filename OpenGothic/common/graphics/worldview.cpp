@@ -13,6 +13,7 @@
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/streamedvisual.h"
 #include "graphics/aquaticflora.h"
+#include "graphics/foliageauto.h"
 #include "graphics/grass/grassfield.h"
 #include "camera.h"
 #include "shaders.h"
@@ -628,6 +629,7 @@ WorldView::~WorldView() {
   // cmd buffers must not be in use
   Resources::device().waitIdle();
   aquatic.clear();
+  forest.clear();
   streaming.reset();
   landscapeSeams.clear(&sGlobal);
   hair.reset();
@@ -771,6 +773,18 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
         };
       }
     aquatic.update(shore, waterfallSys, objGroup, bedQuery, AquaticFlora::enabled());
+    ForestField::GroundQueryFn groundQuery;
+    if(physics != nullptr) {
+      groundQuery = [physics](float x, float z, float refY, float& outGroundY, Vec3& outNormal) {
+        const auto r = physics->rayStatic(Vec3(x, refY + 160.f, z), Vec3(x, refY - 280.f, z));
+        if(!r.hasCol)
+          return false;
+        outGroundY = r.v.y;
+        outNormal  = r.n;
+        return true;
+        };
+      }
+    forest.update(shore, objGroup, groundQuery, FoliageAuto::enabled());
   }
 
   pfxGroup.setViewerPos(camera.originLwc());

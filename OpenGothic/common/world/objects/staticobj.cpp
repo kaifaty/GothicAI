@@ -59,6 +59,15 @@ StaticObj::StaticObj(Vob* parent, World& world, const asset::VirtualObject& vob,
       } else if(AquaticField::classifyObstacleRadius(scheme)>0.f) {
       af.addObstacle(this, scheme, position());
       }
+    auto& ff = world.view()->forestField();
+    if(!vob.cd_static && ForestField::classifyHabitat(scheme)!=ForestField::HabitatKind::None) {
+      ff.adoptHabitat(this, scheme, transform(), [this](bool show) {
+        forestSuppressed = !show;
+        visual.setObjMatrix(visualMatrix());
+        });
+      } else if(ForestField::classifyObstacleRadius(scheme)>0.f) {
+      ff.addObstacle(this, scheme, position());
+      }
     }
   }
 
@@ -68,13 +77,15 @@ StaticObj::~StaticObj() {
     world.view()->aquaticField().dropHabitat(this);
     world.view()->aquaticField().dropDuckweed(this);
     world.view()->aquaticField().dropObstacle(this);
+    world.view()->forestField().dropHabitat(this);
+    world.view()->forestField().dropObstacle(this);
     }
   }
 
-// a flame that is out or a compound aquatic vob replaced by AquaticField is drawn nowhere: far under the world
+// a flame that is out or a compound aquatic/forest vob replaced by AquaticField/ForestField is drawn nowhere: far under the world
 Matrix4x4 StaticObj::visualMatrix() const {
   auto m = transform();
-  if(flameOut || aquaticSuppressed)
+  if(flameOut || aquaticSuppressed || forestSuppressed)
     m.set(3,1, m.at(3,1)-1.e6f);
   else if(duckweedSeatValid)
     m.set(3,1, duckweedSeatY);
