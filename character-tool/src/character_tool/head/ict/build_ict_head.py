@@ -10,11 +10,11 @@ Stages:
                          concept-matched hair_ramp.png, and exact scalp-root skin tinting.
   4. ict_export.py     : Export head.glb (51 MIT ARKit shapes, upper lashes, level collar cut, relaxed gaze),
                          head.frame.json, head.face.json, and pack 7 head DDS textures.
-  5. groom_export.py   : Export GRM2 head.groom (28 pts, 128 Verlet guides, SkinAttached beard) + hair_ramp.dds.
+  5. groom_export.py   : Export GRM2 head.groom (24 pts, 16 cohesive Verlet ponytail guides, SkinAttached beard) + hair_ramp.dds.
 
 Usage:
   python build_ict_head.py <tripo_full_dir> <tripo_bald_dir> <work_dir> <content_root>
-      [--ict-dir <FaceXModel>] [--strands 28000] [--skip-fit] [--skip-bake]
+      [--ict-dir <FaceXModel>] [--strands 44200] [--skip-fit] [--skip-bake]
 """
 import json
 import os
@@ -56,7 +56,7 @@ def main():
 
     ict_dir = opt('--ict-dir', '')
     concept_img = opt('--concept', '')
-    n_strands = str(opt('--strands', '28000'))
+    n_strands = str(opt('--strands', '44200'))
     full_dir, bald_dir, work_dir, content_root = [os.path.abspath(os.path.expanduser(p)) for p in args[:4]]
 
     bake_dir = os.path.join(work_dir, 'bake')
@@ -175,7 +175,7 @@ def main():
     }
     json.dump(prof, open(face_json_p, 'w'), indent=2, ensure_ascii=False)
 
-    # 5. Export GRM2 head.groom (with 128 Verlet guides + SkinAttached beard) + pack hair_ramp.dds
+    # 5. Export GRM2 head.groom (24 pts, 16 cohesive Verlet ponytail guides + SkinAttached beard) + pack hair_ramp.dds
     cmd_ge = [
         VENV_PY, os.path.join(HEAD_DIR, 'hair', 'groom_export.py'),
         os.path.join(hero_dir, 'head.frame.json'),
@@ -184,10 +184,10 @@ def main():
         hero_dir,
         '--hair', os.path.join(groom_dir, 'hair_groom.npz'),
         '--strands', n_strands,
-        '--long-pts', '28',
+        '--long-pts', '24',
         '--max-wide', '2.2',
         '--v2',
-        '--guides', '128',
+        '--guides', '16',
         '--head', os.path.join(hero_dir, 'head.glb'),
         '--ramp', os.path.join(groom_dir, 'hair_ramp.png'),
     ]

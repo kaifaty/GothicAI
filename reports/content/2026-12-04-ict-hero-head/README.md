@@ -22,7 +22,7 @@
 | `facial_hair.py` | Процедурные усы, борода, непрерывная щетина по щекам и брови в стиле концепта A (привязка `SkinAttached` к деформациям `FaceRig`). |
 | `build_ict_head.py` | Сквозной оркестратор сборки от `ict_fit` до `head.groom` и `head.glb`. |
 
-Также обновлены `hair/groom_export.py` (явное разделение `kind=0` статический скальп/затылок и `kind=1` динамический хвост, экспорт `per_pt_stiff` и когерентных гайдов), `hair/groom_natural.py`, `build_head.py` и `concept_colours.py`.
+Также обновлены `hair/groom_export.py` (явное разделение `kind=0` статический скальп/затылок и `kind=1` динамический хвост, экспорт `per_pt_stiff` и когерентных гайдов), `hair/groom_render.py` (`--denoise`) и `concept_colours.py`.
 
 ## Результаты проверки в живом Хоринисе
 
