@@ -21,6 +21,7 @@
 #include "graphics/waterfalls.h"
 #include "graphics/riverflow.h"
 #include "graphics/reflections.h"
+#include "graphics/rendergraph.h"
 
 #include <Tempest/Matrix4x4>
 
@@ -1788,6 +1789,119 @@ void riverFlowMath() {
   require(!isActorInWaterBand(100.f, EmptyWaterY), "actor on dry land does NOT inject wakes");
   }
 
+void renderGraphMath() {
+  using namespace RenderGraph;
+
+  // 1. Format byte sizes and AttachmentDesc estimatedBytes().
+  require(bytesPerPixel(TextureFormat::R8) == 1u, "R8 is 1 bpp");
+  require(bytesPerPixel(TextureFormat::RG8) == 2u, "RG8 is 2 bpp");
+  require(bytesPerPixel(TextureFormat::R16) == 2u, "R16 is 2 bpp");
+  require(bytesPerPixel(TextureFormat::R11G11B10UF) == 4u, "R11G11B10UF is 4 bpp");
+  require(bytesPerPixel(TextureFormat::RG16F) == 4u, "RG16F is 4 bpp");
+  require(bytesPerPixel(TextureFormat::RGBA8) == 4u, "RGBA8 is 4 bpp");
+  require(bytesPerPixel(TextureFormat::RGBA16F) == 8u, "RGBA16F is 8 bpp");
+  require(bytesPerPixel(TextureFormat::RGBA32F) == 16u, "RGBA32F is 16 bpp");
+
+  const RenderGraph::AttachmentDesc fullRgba16f{TextureFormat::RGBA16F, 1920u, 1080u};
+  const RenderGraph::AttachmentDesc fullR11{TextureFormat::R11G11B10UF, 1920u, 1080u};
+  const RenderGraph::AttachmentDesc halfRgba16f{TextureFormat::RGBA16F, 960u, 540u};
+  require(fullRgba16f.estimatedBytes() == 1920ull * 1080ull * 8ull, "1080p RGBA16F byte estimate");
+
+  // 2. Same-frame aliasing, overlapping lifetime isolation, and format separation.
+  PoolModel pool;
+  pool.beginFrame();
+  bool needsAlloc = false;
+  const uint32_t sSurfRaw = pool.acquire(fullRgba16f, "surfaceRefl.raw", needsAlloc);
+  require(needsAlloc, "first acquire allocates GPU slot");
+  pool.release(sSurfRaw);
+
+  const uint32_t sWaterRaw = pool.acquire(fullRgba16f, "waterRefl.raw", needsAlloc);
+  require(!needsAlloc && sWaterRaw == sSurfRaw, "waterRefl.raw aliases surfaceRefl.raw in same frame");
+  pool.release(sWaterRaw);
+
+  // Format separation: R11G11B10UF must NOT reuse RGBA16F slot, but second R11G11B10UF aliases first.
+  const uint32_t sSss = pool.acquire(fullR11, "sss.temp", needsAlloc);
+  require(needsAlloc && sSss != sSurfRaw, "distinct format allocates distinct slot");
+  pool.release(sSss);
+  const uint32_t sHaze = pool.acquire(fullR11, "sceneHaze", needsAlloc);
+  require(!needsAlloc && sHaze == sSss, "sceneHaze aliases sss.temp in same frame");
+  pool.release(sHaze);
+
+  // Overlapping lifetimes (like DoF farRaw + nearRaw -> release -> farFill + nearFill).
+  const uint32_t sFarRaw = pool.acquire(halfRgba16f, "dof.farRaw", needsAlloc);
+  require(needsAlloc, "half-res slot 1 allocated");
+  const uint32_t sNearRaw = pool.acquire(halfRgba16f, "dof.nearRaw", needsAlloc);
+  require(needsAlloc && sNearRaw != sFarRaw, "overlapping lifetime allocates distinct slot");
+  require(pool.activeCount() == 2u, "two slots active simultaneously");
+  pool.release(sFarRaw);
+  pool.release(sNearRaw);
+
+  const uint32_t sFarFill = pool.acquire(halfRgba16f, "dof.farFill", needsAlloc);
+  require(!needsAlloc && (sFarFill == sFarRaw || sFarFill == sNearRaw), "farFill aliases freed half-res slot");
+  const uint32_t sNearFill = pool.acquire(halfRgba16f, "dof.nearFill", needsAlloc);
+  require(!needsAlloc && sNearFill != sFarFill, "nearFill aliases second freed half-res slot");
+  pool.release(sFarFill);
+  pool.release(sNearFill);
+
+  const PoolStats st1 = pool.stats();
+  require(st1.activeCount == 0u, "all slots released at frame end");
+  require(st1.slotCount == 4u, "8 transient requests fit into 4 pooled slots");
+  require(st1.acquireCount == 8u, "8 total acquires recorded");
+  require(st1.sameFrameReuse == 4u, "4 same-frame alias reuses recorded");
+  require(st1.savedBytes == fullRgba16f.estimatedBytes() + fullR11.estimatedBytes() + 2ull * halfRgba16f.estimatedBytes(),
+          "savedBytes equals sum of same-frame aliased allocations");
+  require(st1.poolBytes < st1.requestedBytes, "pool VRAM strictly smaller than unaliased transient sum");
+
+  // 3. Steady-state Frame 2: zero GPU allocations.
+  pool.beginFrame();
+  const uint32_t f2a = pool.acquire(fullRgba16f, "surfaceRefl.raw", needsAlloc);
+  require(!needsAlloc, "steady-state frame reuses across frames without alloc");
+  pool.release(f2a);
+  const uint32_t f2b = pool.acquire(fullRgba16f, "waterRefl.raw", needsAlloc);
+  require(!needsAlloc && f2b == f2a, "steady-state same-frame aliasing persists");
+  pool.release(f2b);
+  require(pool.stats().reuseCount == 2u && pool.stats().sameFrameReuse == 1u,
+          "cross-frame reuse vs same-frame alias counts match");
+
+  // 4. Idle eviction after IdleEvictFrames frees unused slots and recycles metadata indices.
+  std::vector<uint32_t> evicted;
+  for(uint32_t f = 0; f < PoolModel::IdleEvictFrames; ++f) {
+    pool.beginFrame();
+    const uint32_t keep = pool.acquire(fullRgba16f, "keepAlive", needsAlloc);
+    require(!needsAlloc, "kept slot stays allocated");
+    pool.release(keep);
+    pool.collectEvictions(PoolModel::IdleEvictFrames, evicted);
+    }
+  const PoolStats stEvict = pool.stats();
+  require(stEvict.slotCount == 1u, "only kept slot survives after IdleEvictFrames");
+  require(stEvict.evictedCount == 3u, "3 idle slots evicted");
+  const size_t metaCapBefore = pool.slots().size();
+  pool.beginFrame();
+  const uint32_t sReusedIdx = pool.acquire(RenderGraph::AttachmentDesc{TextureFormat::RG16F, 640u, 360u}, "mb.vel", needsAlloc);
+  require(needsAlloc && pool.slots().size() == metaCapBefore, "new allocation reuses evicted metadata index");
+  pool.release(sReusedIdx);
+
+  // 5. Reset clears all pooled slots cleanly.
+  pool.reset();
+  require(pool.stats().slotCount == 0u && pool.stats().poolBytes == 0u, "reset empties pool");
+
+  // 6. FrameGraph pass ledger & missing dependency verification.
+  FrameGraph fg;
+  fg.beginFrame(ResNone);
+  fg.recordPass("SkyPrepare", ResNone, ResSky);
+  fg.recordPass("HiZ", ResNone, ResHiZ | ResDepth);
+  fg.recordPass("GBuffer", ResHiZ | ResDepth, ResGBuffer | ResDepth);
+  fg.recordPass("DirectAndAmbient", ResGBuffer | ResDepth | ResSky, ResSceneLinear);
+  fg.recordPass("Tonemapping", ResSceneLinear, ResFinal);
+  require(fg.passCount() == 5u, "FrameGraph records 5 passes");
+  require(fg.missingDependencyCount() == 0u, "valid pass order has zero missing dependencies");
+  require((fg.writtenMask() & ResFinal) != 0u, "final resource marked written");
+
+  fg.beginFrame(ResNone);
+  fg.recordPass("Fog", ResSceneLinear | ResDepth, ResFog);
+  require(fg.missingDependencyCount() == 1u, "unproduced read increments missingDependencyCount");
+  }
+
 int main() {
   try {
     jitterSequence();
@@ -1819,6 +1933,7 @@ int main() {
     windowAutoAndFlameMath();
     hearthFireMath();
     riverFlowMath();
+    renderGraphMath();
     std::cout << "{\"test\":\"taa\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }

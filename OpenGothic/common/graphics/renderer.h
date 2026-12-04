@@ -26,6 +26,7 @@
 #include "reflections.h"
 #include "eyeadaptation.h"
 #include "hizhistoryverify.h"
+#include "rendergraph.h"
 
 class Camera;
 
@@ -400,6 +401,9 @@ class Renderer final {
     Tempest::Matrix4x4        shadowMatrixVsm;
     Tempest::Vec3             clipInfo;
 
+    RenderGraph::TransientPool transientPool;
+    RenderGraph::FrameGraph    frameGraph;
+
     Tempest::Attachment       sceneLinear;
     // bloom chain: half, quarter, ... of the internal resolution (drawBloom)
     std::array<Tempest::Attachment,6> bloomChain;
@@ -407,12 +411,9 @@ class Renderer final {
     Tempest::ZBuffer          zbufferUi;
 
     Tempest::Attachment       sceneOpaque;
-    Tempest::Attachment       sceneHaze;   // the frame before the haze pass (drawHaze); made at the first haze in view
     Tempest::Attachment       sceneDepth;
     struct {
-      Tempest::Attachment     raw;         // Pass 1: smooth-plane water reflection rgb + rayT in alpha (also reused by surfaceRefl before drawGWater)
       Tempest::Attachment     history[2];  // Pass 2: virtual-motion temporally accumulated smooth reflection
-      Tempest::Attachment     mip[2];      // Pass 3: water-masked half-res and quarter-res mip pyramid
       uint8_t                 cur      = 0;
       bool                    valid    = false;
       int32_t                 lastMode = -1;
@@ -455,9 +456,8 @@ class Renderer final {
       bool                   lutIsInitialized = false;
       bool                   cloudNoiseInitialized = false;
       Tempest::Attachment    transLut, multiScatLut, viewLut, viewCldLut;
-      Tempest::Attachment    volLight; // half-res volumetric point-light scattering buffer (lazy)
       Tempest::StorageImage  cloudShape3D, cloudDetail3D, cloudWeather2D, cloudCirrus2D;
-      Tempest::Attachment    cloudRaw, cloudHistory[2];
+      Tempest::Attachment    cloudHistory[2];
       uint8_t                cloudCur              = 0;
       uint32_t               cloudFrame            = 0;
       bool                   cloudValid            = false;
@@ -644,11 +644,7 @@ class Renderer final {
       } vsm;
 
     struct {
-      Tempest::Attachment       halfColor, halfCoc;
-      Tempest::Attachment       nearDilateA, nearDilateB;
-      Tempest::Attachment       farRaw, nearRaw;
-      Tempest::Attachment       farFill, nearFill;
-      Tempest::Attachment       output;
+      RenderGraph::TransientPool::ScopedAttachment output;
       float                     blend           = 0.f;
       float                     focusDistCm     = 180.f;
       float                     strength        = 1.f;
@@ -657,11 +653,7 @@ class Renderer final {
       } dof;
 
     struct {
-      Tempest::Attachment       velocity;       // RG16F, internal G-buffer size: clamped half-blur vector (output px)
-      Tempest::Attachment       tileMaxH;       // RG16F, tileW x velH: separable horizontal tile-max
-      Tempest::Attachment       tileMax;        // RG16F, tileW x tileH: 2D tile-max
-      Tempest::Attachment       neighborMax;    // RG16F, tileW x tileH: 3x3 neighborhood max
-      Tempest::Attachment       output;         // R11G11B10UF, full output size: reconstructed HDR linear frame
+      RenderGraph::TransientPool::ScopedAttachment output; // RGBA16F, full output size: reconstructed HDR linear frame
       Tempest::Matrix4x4        reproject;      // camera reprojection for current frame (from prepareMotion)
       uint64_t                  lastTick         = 0;
       float                     halfShutterScale = 0.f;
@@ -670,15 +662,10 @@ class Renderer final {
       } motionBlur;
 
     struct {
-      Tempest::Attachment       temp;
       float                     widthCm         = 2.6f;
       float                     strength        = 1.f;
       bool                      activeThisFrame = false;
       } sss;
-
-    struct {
-      Tempest::Attachment       accum, tau; // lazy-allocated only when OIT hair draws exist (0 VRAM otherwise)
-      } hairOit;
 
     struct {
       Tempest::Attachment       diffuse, normal, orm; // lazy-allocated only when wet (0 VRAM when dry)

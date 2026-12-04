@@ -19,17 +19,10 @@
 #include <iomanip>
 #include <limits>
 
-#include "graphics/foliagewind.h"
 #include "graphics/grasscontact.h"
-#include "graphics/grass/grassauto.h"
-#include "graphics/grass/grassparams.h"
-#include "graphics/clothgpu.h"
-#include "graphics/pfx/firehaze.h"
-#include "graphics/pfx/gpuparticles.h"
 #include "graphics/meshlevels.h"
 #include "camera.h"
 #include "frameprofile.h"
-#include "utils/string_frm.h"
 
 using namespace Tempest;
 using RendererInternal::nextPot;
@@ -44,32 +37,6 @@ uint32_t RendererInternal::nextPot(uint32_t x) {
   x++;
   return x;
   }
-
-uint32_t Renderer::benchVsmLampSides = 0;
-uint32_t Renderer::benchVsmStudy     = 0;
-uint32_t Renderer::benchSsaoStudy    = 0;
-bool     Renderer::benchClusterLodMask = false;
-int32_t  Renderer::benchTonemapMode     = -1;
-int32_t  Renderer::benchReflectionsMode = -1;
-int32_t  Renderer::benchGradingMode     = -1;
-int32_t  Renderer::benchDofMode         = -1;
-float    Renderer::benchDofFocusCm      = 0.f;
-float    Renderer::benchDofStrength     = 1.f;
-int32_t  Renderer::benchSkinSss         = -1;
-float    Renderer::benchSkinSssWidthCm  = 2.6f;
-float    Renderer::benchSkinSssStrength = 1.f;
-float    Renderer::benchRain            = -1.f;
-float    Renderer::benchWetness         = -1.f;
-int32_t  Renderer::benchParallax        = -1;
-float    Renderer::benchParallaxScaleMul = 1.f;
-int32_t  Renderer::benchVolumetricLights = -1;
-float    Renderer::benchVolumetricScale  = 1.f;
-int32_t  Renderer::benchVolumetricClouds = -1;
-float    Renderer::benchCloudCoverage    = -1.f;
-int32_t  Renderer::benchWaterShore       = -1;
-int32_t  Renderer::benchWaterfalls       = -1;
-int32_t  Renderer::benchWaterfallFlipbook = -1;
-int32_t  Renderer::benchRiverFlow        = -1;
 
 Renderer::Renderer() {
   auto& device = Resources::device();
@@ -194,499 +161,6 @@ Renderer::Renderer() {
 
 Renderer::~Renderer() {
   ::Settings::inst().onSettingsChanged.ubind(this,&Renderer::setupSettings);
-  }
-
-void Renderer::setupSettings() {
-  settings.zEnvMappingEnabled = ::Settings::getI("ENGINE","zEnvMappingEnabled")!=0;
-  settings.zCloudShadowScale  = ::Settings::getI("ENGINE","zCloudShadowScale") !=0;
-  // SSAO and the fog shadow mask cost ~15 ms a frame at 3456x1918 on an M1 Pro (docs/performance.md):
-  // both are traced at half resolution, the depth-aware blur brings SSAO back to full size
-  settings.halfResAoFog       = ::Settings::getI("INTERNAL","halfResAoFog")!=0;
-  settings.zFogRadial         = ::Settings::getI("RENDERER_D3D","zFogRadial")!=0;
-  {
-    // wind
-    settings.zWindEnabled = ::Settings::getI("ENGINE","zWindEnabled")!=0;
-
-    const float period  = ::Settings::getF("ENGINE","zWindCycleTime");
-    const float periodV = ::Settings::getF("ENGINE","zWindCycleTimeVar");
-    settings.windPeriod = uint64_t((period+periodV)*1000.f);
-    if(settings.windPeriod<=0) {
-      settings.windPeriod   = 1;
-      settings.zWindEnabled = false;
-      }
-  }
-
-  // VSM lamps: objects nearer than this to the light along its cube face's axis (its own basket, lantern frame or
-  // candle holder) cast no shadow: they are clipped away from the lamp's faces (main.vert), so a wall behind them still
-  // shadows; the world mesh keeps the projection's near plane alone. 0 or unset: 30 cm. With the light in its flame a
-  // brazier's basket is within it; a man by a torch or a candle on a table still casts a shadow (80 cm took that away)
-  settings.vsmLampNearCm      = ::Settings::getF("INTERNAL","vsmLampNearCm");
-  if(settings.vsmLampNearCm<=0)
-    settings.vsmLampNearCm = 30;
-  // The light near a lamp (light.frag), in units of the lamp's light at its range: as it was up to 0.4 of this limit,
-  // then it bends over and never passes it, so a wall 40 cm from a torch keeps its texture and the flame reads on it.
-  // OPENGOTHIC_LAMP_KNEE=0 gives the bare inverse square back (100 times the light at the range there, a white spot)
-  if(const char* env = std::getenv("OPENGOTHIC_LAMP_KNEE"))
-    settings.lampNearKnee = std::max(0.f, float(std::atof(env)));
-  // VSM lamps: which sides of a surface go into a lamp's cube faces (main.vert, meshShader): 1 the side away from the
-  // light alone (before 2026-11-10: a one-sided floor or wall lit by the lamp let its light through), 2 both sides of
-  // the world mesh alone (2026-11-10), 3 both sides of objects too (0 or unset; since 2026-11-11: a one-sided object
-  // lit by the lamp, a carpet, a fireplace's hood, a net, let its light through).
-  // OPENGOTHIC_VSM_LAMP_SIDES=1|2|3 (test benches) wins over the ini; without mesh shaders always 1
-  // (reports/render-features/2026-11-10-lamp-one-sided, reports/render-features/2026-11-11-lamp-objects-two-sided)
-  {
-    const char* env = std::getenv("OPENGOTHIC_VSM_LAMP_SIDES");
-    const int   v   = env!=nullptr ? std::atoi(env) : ::Settings::getI("INTERNAL","vsmLampSides");
-    settings.vsmLampSides = uint32_t(v>=1 && v<=3 ? v : 3);
-  }
-  // OPENGOTHIC_VSM_STUDY=<bits>: the bench command `vsm study` from the environment, so one binary measures what the
-  // shadow test on a mesh's facets costs (reports/render-features/2026-11-11-facet-shards): 1 the sun reads the
-  // facet's plane over one pixel and 2 the lamps keep it on facets edge-on to them, both as before 2026-11-11; 16 the
-  // lamps' first search without the point's own texels, as before 2026-11-14. The command wins while a scenario runs.
-  if(const char* env = std::getenv("OPENGOTHIC_VSM_STUDY")) {
-    const int v = std::atoi(env);
-    benchVsmStudy = uint32_t(v<0 ? 0 : (v>63 ? 63 : v));
-    Log::i("vsm: study bits = ", benchVsmStudy, " by OPENGOTHIC_VSM_STUDY");
-    }
-  // OPENGOTHIC_SSAO_STUDY=<bits>: the bench command `ssao study` from the environment, for a whole run (one binary
-  // measures both sides, reports/engine/2026-11-13-ssao-behind-camera). The command wins while a scenario runs.
-  if(const char* env = std::getenv("OPENGOTHIC_SSAO_STUDY")) {
-    const int v = std::atoi(env);
-    benchSsaoStudy = uint32_t(v<0 ? 0 : (v>3 ? 3 : v));
-    Log::i("ssao: study bits = ", benchSsaoStudy, " by OPENGOTHIC_SSAO_STUDY");
-    }
-
-  // VSM lamps: the soft PCSS, or hard shadows in one gather (light.frag, VSM_LAMP_HARD). On Metal hard by default:
-  // the PCSS costs ~11 ms GPU indoors on an M1 Pro (reports/render-features/2026-11-05-vsm-mac-hard/README.md).
-  // OPENGOTHIC_VSM_LAMP_SOFT=0|1 (test benches) wins over the ini; the study switches (OPENGOTHIC_VSM_LAMP*,
-  // OPENGOTHIC_VSM_STATS, read in the constructor) take the study shader and its PCSS whatever this says
-  {
-    const char* env = std::getenv("OPENGOTHIC_VSM_LAMP_SOFT");
-    settings.vsmLampSoft = env!=nullptr ? std::string_view(env)!="0" : ::Settings::getI("INTERNAL","vsmLampSoft")!=0;
-    static int logged = -1;
-    if(settings.vsmEnabled && logged!=int(settings.vsmLampSoft)) {
-      logged = int(settings.vsmLampSoft);
-      Log::i("vsm: lamp shadows = ", settings.vsmLampSoft ? "soft (pcss)" : "hard (one gather)",
-             env!=nullptr ? " by OPENGOTHIC_VSM_LAMP_SOFT" : " by [INTERNAL] vsmLampSoft");
-      }
-  }
-  settings.zVidBrightness     = ::Settings::getF("VIDEO","zVidBrightness");
-  settings.zVidContrast       = ::Settings::getF("VIDEO","zVidContrast");
-  settings.zVidGamma          = ::Settings::getF("VIDEO","zVidGamma");
-
-  settings.sunSize            = ::Settings::getF("SKY_OUTDOOR","zSunSize");
-  settings.moonSize           = ::Settings::getF("SKY_OUTDOOR","zMoonSize");
-  if(settings.sunSize<=1)
-    settings.sunSize = 200;
-  if(settings.moonSize<=1)
-    settings.moonSize = 400;
-
-  settings.vidResIndex    = ::Settings::getF("INTERNAL","vidResIndex");
-  // MetalFX spatial upscaling of reduced internal resolution; Lanczos in the tonemapping pass otherwise
-  settings.spatialUpscale = ::Settings::getI("INTERNAL","spatialUpscale")!=0 &&
-                            Resources::device().properties().spatialUpscale;
-  // temporal AA by the camera (docs/graphics-plan.md, step 1a), on by default: -taa 0 or [INTERNAL] taa=0 turn it
-  // off and bring back CMAA2; OPENGOTHIC_TAA=0|1 (test benches) overrides both
-  {
-    bool taa = ::Settings::options().taa && ::Settings::getI("INTERNAL","taa")!=0;
-    if(const char* e = std::getenv("OPENGOTHIC_TAA"))
-      taa = std::string_view(e)!="0";
-    settings.taaEnabled = taa && Resources::device().properties().hasAttachFormat(TextureFormat::RGBA16F);
-    // the sharpening after the resolve (RCAS) and the mip bias of the main view's material textures:
-    // the history averages the jittered samples, which softens; OPENGOTHIC_TAA_SHARPNESS, OPENGOTHIC_TAA_MIP_BIAS
-    // (test benches) override
-    settings.taaSharpness = ::Settings::getF("INTERNAL","taaSharpness");
-    if(const char* e = std::getenv("OPENGOTHIC_TAA_SHARPNESS"))
-      settings.taaSharpness = std::strtof(e, nullptr);
-    settings.taaSharpness = std::clamp(settings.taaSharpness, 0.f, 1.f);
-    settings.taaMipBias   = -0.5f;
-    if(const char* e = std::getenv("OPENGOTHIC_TAA_MIP_BIAS"))
-      settings.taaMipBias = std::clamp(std::strtof(e, nullptr), -2.f, 0.f);
-    static int logged = -1;
-    if(logged!=int(settings.taaEnabled)) {
-      logged = int(settings.taaEnabled);
-      Log::i("render: taa = ", logged, ", sharpness = ", settings.taaSharpness, ", mip bias = ", settings.taaMipBias);
-      }
-  }
-  // motion vectors of objects (graphics plan 1b, reports/render-features/2026-11-10-motion-vectors), on by default:
-  // -mv 0 or [INTERNAL] motionVectors=0 turn them off, OPENGOTHIC_MOTION_VECTORS=0|1 (test benches) overrides
-  // both. OPENGOTHIC_MOTION_VIEW=1 shows the vectors in place of the frame
-  {
-    bool mv = ::Settings::options().motionVectors>=0 ? ::Settings::options().motionVectors!=0
-                                                 : ::Settings::getI("INTERNAL","motionVectors")!=0;
-    if(const char* e = std::getenv("OPENGOTHIC_MOTION_VECTORS"))
-      mv = std::string_view(e)!="0";
-    settings.motionVectors = mv;
-    settings.motionView    = false;
-    if(const char* e = std::getenv("OPENGOTHIC_MOTION_VIEW"))
-      settings.motionView = std::string_view(e)!="0";
-    settings.motionViewPx = 2;
-    if(const char* e = std::getenv("OPENGOTHIC_MOTION_VIEW_PX"))
-      settings.motionViewPx = std::max(std::strtof(e, nullptr), 1e-6f);
-    static int logged = -1;
-    if(logged!=int(settings.motionVectors)) {
-      logged = int(settings.motionVectors);
-      Log::i("render: motion vectors = ", logged, settings.motionView ? ", view = 1" : "");
-      }
-  }
-  // the TAA reactive mask (graphics plan 1v, reports/render-features/2026-11-10-taa-reactive), on by default:
-  // [INTERNAL] taaReactive=0 turns it off, OPENGOTHIC_TAA_REACTIVE=0|1 (test benches) overrides it.
-  // OPENGOTHIC_TAA_REACTIVE_VIEW=1 shows the mask in place of the frame; _MAX and _LREF tune it on a stand
-  {
-    bool on = ::Settings::getI("INTERNAL","taaReactive")!=0;
-    if(const char* e = std::getenv("OPENGOTHIC_TAA_REACTIVE"))
-      on = std::string_view(e)!="0";
-    settings.taaReactive     = on;
-    settings.taaReactiveView = false;
-    if(const char* e = std::getenv("OPENGOTHIC_TAA_REACTIVE_VIEW"))
-      settings.taaReactiveView = std::string_view(e)!="0";
-    settings.taaReactiveMax = 0.9f;
-    if(const char* e = std::getenv("OPENGOTHIC_TAA_REACTIVE_MAX"))
-      settings.taaReactiveMax = std::clamp(std::strtof(e, nullptr), 0.f, 1.f);
-    settings.taaReactiveLref = 0.25f;
-    if(const char* e = std::getenv("OPENGOTHIC_TAA_REACTIVE_LREF"))
-      settings.taaReactiveLref = std::max(std::strtof(e, nullptr), 1e-4f);
-    static int logged = -1;
-    if(logged!=int(settings.taaReactive)) {
-      logged = int(settings.taaReactive);
-      Log::i("render: taa reactive = ", logged, ", max = ", settings.taaReactiveMax, ", lref = ",
-             settings.taaReactiveLref, settings.taaReactiveView ? ", view = 1" : "");
-      }
-  }
-  // Living foliage (reports/engine/2026-11-14-living-foliage), on by default: [INTERNAL] foliage=0 turns it off,
-  // OPENGOTHIC_FOLIAGE=0|wind|light|1 (test benches) overrides it. Read where the buckets are filled (DrawBuckets)
-  {
-    FoliageWind::setSwitch(::Settings::getI("INTERNAL","foliage")!=0);
-    static int logged = -1;
-    if(logged!=int(FoliageWind::enabled())) {
-      logged = int(FoliageWind::enabled());
-      Log::i("render: foliage = ", logged, " (1 wind, 2 light, 3 both)");
-      }
-  }
-  // The grass round the camera (reports/engine/2026-11-14-grass-system): [INTERNAL] grass=0|1|2, 2 by default;
-  // OPENGOTHIC_GRASS=0|1|2|ground (test benches) overrides it. Read where the buckets are filled and by WorldView
-  {
-    Grass::setSwitch(::Settings::getI("INTERNAL","grass"));
-    Grass::setAutoSwitch(::Settings::getI("INTERNAL","grassAuto")!=0,
-                         ::Settings::getI("INTERNAL","grassBend")!=0);
-    static int logged = -1;
-    const auto sw = Grass::enabled();
-    const int  code = int(sw.mode)*8 + int(sw.blades)*4 + int(Grass::autoEnabled())*2 + int(Grass::bendEnabled());
-    if(logged!=code) {
-      logged = code;
-      Log::i("render: grass = ", int(sw.mode), (sw.blades || sw.mode==Grass::Off) ? "" : " (the ground only)",
-             ", auto = ", int(Grass::autoEnabled()), ", bend = ", int(Grass::bendEnabled()));
-      }
-    GpuPfx::setSwitch(::Settings::getI("INTERNAL","gpuParticles")!=0);
-    ClothGpuCfg::setSwitch(::Settings::getI("INTERNAL","clothGpu")!=0);
-    ElementalCfg::setSwitch(::Settings::getI("INTERNAL","elementalField")!=0);
-    FireHaze::setSwitch(::Settings::getI("INTERNAL","fireHaze")!=0);
-  }
-  // SSAO over frames (reports/engine/2026-11-08-ssao-temporal), on by default: OPENGOTHIC_SSAO_HISTORY=0 traces the
-  // whole set of 32 every frame and keeps no history (the same look, at the former cost)
-  {
-    settings.ssaoHistory = true;
-    if(const char* e = std::getenv("OPENGOTHIC_SSAO_HISTORY"))
-      settings.ssaoHistory = std::string_view(e)!="0";
-    static int logged = -1;
-    if(logged!=int(settings.ssaoHistory)) {
-      logged = int(settings.ssaoHistory);
-      Log::i("render: ssao history = ", logged);
-      }
-  }
-  // The temporal upscale (graphics plan 1g, reports/render-features/2026-11-05-upscale). Our own resolve stands in
-  // place of the TAA resolve when the scene is drawn smaller than the frame, on any backend, with TAA:
-  // [INTERNAL] temporalUpscale, on by default where the game draws so by default (Settings::load).
-  // Test benches: OPENGOTHIC_UPSCALE=taau turns it on, =temporal puts MetalFX Temporal there (Metal), any other
-  // value (=off) leaves TAA and the spatial upscale; OPENGOTHIC_RENDER_SCALE=0.5..1 draws the scene at that share of
-  // the frame over vidResIndex; OPENGOTHIC_UPSCALE_MIP_BIAS overrides the mip bias, log2(in/out) - 1;
-  // OPENGOTHIC_TAAU_ALPHA, _KERNEL, _CLIP_TRUST, _GAMMA, _BOX_STATIC, _BOX_MOTION, _MOVE_SHARE, _MOVE_SPEED and
-  // _HIST_SHARP are our resolve's knobs (taau_resolve.frag)
-  {
-    settings.renderScale = 0;
-    if(const char* e = std::getenv("OPENGOTHIC_RENDER_SCALE"))
-      settings.renderScale = std::clamp(std::strtof(e, nullptr), 0.5f, 1.f);
-    settings.temporalUpscale = false;
-    settings.taau            = settings.taaEnabled && ::Settings::getI("INTERNAL","temporalUpscale")!=0;
-    if(const char* e = std::getenv("OPENGOTHIC_UPSCALE")) {
-      settings.temporalUpscale = std::string_view(e)=="temporal" && settings.taaEnabled &&
-                                 Resources::device().properties().temporalUpscale;
-      settings.taau            = std::string_view(e)=="taau" && settings.taaEnabled;
-      }
-    settings.taauAlpha     = 0.2f;
-    settings.taauKernel    = 6.f;
-    settings.taauClipTrust = 4.f;
-    settings.taauGamma   = 1.f;
-    settings.taauBoxStatic = 3.f;
-    settings.taauBoxMotion = 20.f;
-    settings.taauHistSharp = 0.75f;
-    settings.taauMoveShare = 0.2f;
-    settings.taauMoveSpeed = 1.f;
-    settings.taauDepthTol  = 0.01f;
-    settings.taauMoveWeight = 1.f;
-    if(const char* e = std::getenv("OPENGOTHIC_TAAU_MOVE_WEIGHT"))
-      settings.taauMoveWeight = std::clamp(std::strtof(e, nullptr), 0.05f, 100.f);
-    settings.taauDepthClip   = 1.f;
-    settings.taauEdgeBox     = 1.f;
-    settings.taauAntiFlicker = std::clamp(::Settings::getF("INTERNAL","taauAntiFlicker"), 0.f, 4.f);
-    if(const char* e = std::getenv("OPENGOTHIC_TAAU_ANTI_FLICKER"))
-      settings.taauAntiFlicker = std::clamp(std::strtof(e, nullptr), 0.f, 4.f);
-    if(const char* e = std::getenv("OPENGOTHIC_TAAU_DEPTH_TOL"))
-      settings.taauDepthTol = std::clamp(std::strtof(e, nullptr), 0.f, 1.f);
-    if(const char* e = std::getenv("OPENGOTHIC_TAAU_DEPTH_CLIP"))
-      settings.taauDepthClip = std::clamp(std::strtof(e, nullptr), 0.f, 1.f);
-    if(const char* e = std::getenv("OPENGOTHIC_TAAU_EDGE_BOX"))
-      settings.taauEdgeBox = std::clamp(std::strtof(e, nullptr), 0.f, 1.f);
-    if(const char* e = std::getenv("OPENGOTHIC_TAAU_MOVE_SPEED"))
-      settings.taauMoveSpeed = std::clamp(std::strtof(e, nullptr), 0.01f, 64.f);
-    if(const char* e = std::getenv("OPENGOTHIC_TAAU_HIST_SHARP"))
-      settings.taauHistSharp = std::clamp(std::strtof(e, nullptr), 0.f, 2.f);
-    if(const char* e = std::getenv("OPENGOTHIC_TAAU_MOVE_SHARE"))
-      settings.taauMoveShare = std::clamp(std::strtof(e, nullptr), 0.f, 1.f);
-    if(const char* e = std::getenv("OPENGOTHIC_TAAU_BOX_STATIC"))
-      settings.taauBoxStatic = std::clamp(std::strtof(e, nullptr), 1.f, 1000.f);
-    if(const char* e = std::getenv("OPENGOTHIC_TAAU_BOX_MOTION"))
-      settings.taauBoxMotion = std::clamp(std::strtof(e, nullptr), 0.01f, 64.f);
-    if(const char* e = std::getenv("OPENGOTHIC_TAAU_ALPHA"))
-      settings.taauAlpha = std::clamp(std::strtof(e, nullptr), 0.01f, 1.f);
-    if(const char* e = std::getenv("OPENGOTHIC_TAAU_KERNEL"))
-      settings.taauKernel = std::clamp(std::strtof(e, nullptr), 0.f, 16.f);
-    if(const char* e = std::getenv("OPENGOTHIC_TAAU_CLIP_TRUST"))
-      settings.taauClipTrust = std::clamp(std::strtof(e, nullptr), 0.f, 64.f);
-    if(const char* e = std::getenv("OPENGOTHIC_TAAU_GAMMA"))
-      settings.taauGamma = std::clamp(std::strtof(e, nullptr), 0.25f, 4.f);
-    settings.upscaleMipBiasSet = false;
-    if(const char* e = std::getenv("OPENGOTHIC_UPSCALE_MIP_BIAS")) {
-      settings.upscaleMipBiasSet = true;
-      settings.upscaleMipBias    = std::clamp(std::strtof(e, nullptr), -3.f, 0.f);
-      }
-    static bool logged = false;
-    if(!logged && (settings.renderScale>0 || settings.taau || std::getenv("OPENGOTHIC_UPSCALE")!=nullptr)) {
-      logged = true;
-      Log::i("render: upscale = ", settings.temporalUpscale ? "temporal" : (settings.taau ? "taau" : "off"),
-             ", render scale = ",
-             settings.renderScale, settings.upscaleMipBiasSet ? ", mip bias set = " : "",
-             settings.upscaleMipBiasSet ? std::to_string(settings.upscaleMipBias) : std::string());
-      if(settings.taau)
-        Log::i("render: taau alpha = ", settings.taauAlpha, ", kernel = ", settings.taauKernel,
-               ", clip trust = ", settings.taauClipTrust, ", gamma = ", settings.taauGamma,
-               ", box static = ", settings.taauBoxStatic, ", box motion = ", settings.taauBoxMotion,
-               ", move share = ", settings.taauMoveShare, ", move speed = ", settings.taauMoveSpeed,
-               ", hist sharp = ", settings.taauHistSharp, ", move weight = ", settings.taauMoveWeight, ", depth tol = ", settings.taauDepthTol,
-               ", depth clip = ", settings.taauDepthClip, ", edge box = ", settings.taauEdgeBox,
-               ", anti flicker = ", settings.taauAntiFlicker);
-      }
-  }
-  // CMAA2 runs at internal resolution, so it needs a same-size target: native or the upscaler input
-  const bool nativeRes    = settings.vidResIndex==0 && (settings.renderScale==0 || settings.renderScale==1);
-  settings.aaEnabled      = !settings.taaEnabled && (::Settings::options().aaPreset>0) &&
-                            (nativeRes || settings.spatialUpscale);
-  // bloom from the HDR scene before tonemapping; OPENGOTHIC_BLOOM=0 turns it off
-  if(const char* bloom = std::getenv("OPENGOTHIC_BLOOM"))
-    settings.bloomEnabled = std::string_view(bloom)!="0";
-  if(const char* glare = std::getenv("OPENGOTHIC_BLOOM_GLARE")) {
-    float boost = settings.bloomGlare, from = settings.bloomGlareFrom, to = settings.bloomGlareTo;
-    const int n = std::sscanf(glare, "%f,%f,%f", &boost, &from, &to);
-    if(n>=1 && std::isfinite(boost))
-      settings.bloomGlare = std::clamp(boost, 0.f, 100.f);
-    if(n==3 && std::isfinite(from) && std::isfinite(to) && from>=0 && to>from) {
-      settings.bloomGlareFrom = from;
-      settings.bloomGlareTo   = to;
-      }
-    }
-
-  // direct lighting
-  if(settings.vsmEnabled)
-    shadow.directLightPso = &shaders.vsmDirectLight;
-  else if(Shaders::options().doRayQuery && settings.shadowResolution>0)
-    shadow.directLightPso = &shaders.directLightRq;
-  else if(settings.shadowResolution>0)
-    shadow.directLightPso = &shaders.directLightSh;
-  else
-    shadow.directLightPso = &shaders.directLight;
-
-  // point-lights
-  if(settings.vsmEnabled && settings.vsmLampStudy)
-    lights.directLightPso = &shaders.lightsVsmProbe;
-  else if(settings.vsmEnabled && !settings.vsmLampSoft)
-    lights.directLightPso = &shaders.lightsVsmHard;
-  else if(settings.vsmEnabled)
-    lights.directLightPso = &shaders.lightsVsm;
-  else if(Shaders::options().doRayQuery)
-    lights.directLightPso = &shaders.lightsRq;
-  else
-    lights.directLightPso = &shaders.lights;
-
-  const auto gi = settings.giMethod;
-  if(gi==GiMethod::Probes && Shaders::isGi1Supported() && Shaders::options().doRtScene) {
-    settings.giMethod = GiMethod::Probes;
-    }
-  else if(gi==GiMethod::IrrC && Shaders::isGi2Supported() && Shaders::options().doRtScene) {
-    settings.giMethod = GiMethod::IrrC;
-    }
-  else {
-    settings.giMethod = GiMethod::None;
-    }
-
-  // display tonemapper (graphics/tonemapping.h): [INTERNAL] tonemap=agx|aces|agx-base|neutral, OPENGOTHIC_TONEMAP wins
-  settings.tonemapMode   = Tonemap::Mode::Agx;
-  settings.agxLookCustom = false;
-  {
-    const auto iniTm = ::Settings::getS("INTERNAL", "tonemap");
-    Tonemap::parseMode(iniTm, settings.tonemapMode);
-    const char* envTm = std::getenv("OPENGOTHIC_TONEMAP");
-    const bool  fromEnv = envTm!=nullptr && *envTm!='\0' && Tonemap::parseMode(envTm, settings.tonemapMode);
-    settings.agxLook = Tonemap::defaultLook(settings.tonemapMode);
-    if(const char* envLook = std::getenv("OPENGOTHIC_AGX_LOOK"))
-      settings.agxLookCustom = Tonemap::parseLook(envLook, settings.agxLook);
-    Log::i("render: tonemap = ", Tonemap::modeName(settings.tonemapMode),
-           fromEnv ? " by OPENGOTHIC_TONEMAP" : " by [INTERNAL] tonemap",
-           settings.agxLookCustom ? " (custom look)" : "");
-  }
-
-  // water reflections (graphics/reflections.h): [INTERNAL] reflections=auto|rt|rt-only|ssr|sky, OPENGOTHIC_REFLECTIONS wins
-  settings.reflectionsMode = Reflections::Mode::Auto;
-  {
-    const auto iniRefl = ::Settings::getS("INTERNAL", "reflections");
-    Reflections::parseMode(iniRefl, settings.reflectionsMode);
-    const char* envRefl = std::getenv("OPENGOTHIC_REFLECTIONS");
-    const bool  fromEnv = envRefl!=nullptr && *envRefl!='\0' && Reflections::parseMode(envRefl, settings.reflectionsMode);
-    const auto  resolved = Reflections::resolveMode(settings.reflectionsMode, Shaders::options().doRayQuery,
-                                                    settings.zEnvMappingEnabled);
-    Log::i("render: reflections = ", Reflections::modeName(resolved),
-           " (requested ", Reflections::modeName(settings.reflectionsMode),
-           fromEnv ? " by OPENGOTHIC_REFLECTIONS)" : " by [INTERNAL] reflections)");
-  }
-
-  // color grading (graphics/grading.h): [INTERNAL] grading=natural|gothic|vivid|off, OPENGOTHIC_GRADING wins
-  settings.gradingMode = Grading::Mode::Natural;
-  {
-    const auto iniGr = ::Settings::getS("INTERNAL", "grading");
-    Grading::parseMode(iniGr, settings.gradingMode);
-    const char* envGr = std::getenv("OPENGOTHIC_GRADING");
-    const bool  fromEnv = envGr!=nullptr && *envGr!='\0' && Grading::parseMode(envGr, settings.gradingMode);
-    Log::i("render: grading = ", Grading::modeName(settings.gradingMode),
-           fromEnv ? " by OPENGOTHIC_GRADING" : " by [INTERNAL] grading");
-  }
-
-  // dialogue depth of field (graphics/dof.h): [INTERNAL] dof=dialog|off|on, OPENGOTHIC_DOF wins
-  settings.dofMode = Dof::Mode::Dialog;
-  {
-    const auto iniDof = ::Settings::getS("INTERNAL", "dof");
-    Dof::parseMode(iniDof, settings.dofMode);
-    const char* envDof = std::getenv("OPENGOTHIC_DOF");
-    const bool  fromEnv = envDof!=nullptr && *envDof!='\0' && Dof::parseMode(envDof, settings.dofMode);
-    Log::i("render: dof = ", Dof::modeName(settings.dofMode),
-           fromEnv ? " by OPENGOTHIC_DOF" : " by [INTERNAL] dof");
-  }
-
-  // human skin subsurface scattering (graphics/skinsss.h): [INTERNAL] skinSss=1 (0 turns off), OPENGOTHIC_SKIN_SSS wins
-  settings.skinSssEnabled = true;
-  {
-    const auto iniSss = ::Settings::getS("INTERNAL", "skinSss");
-    if(!iniSss.empty())
-      SkinSss::parseSwitch(iniSss, settings.skinSssEnabled);
-    const char* envSss = std::getenv("OPENGOTHIC_SKIN_SSS");
-    const bool  fromEnv = envSss!=nullptr && *envSss!='\0' && SkinSss::parseSwitch(envSss, settings.skinSssEnabled);
-    Log::i("render: skin sss = ", settings.skinSssEnabled ? "on" : "off",
-           fromEnv ? " by OPENGOTHIC_SKIN_SSS" : " by [INTERNAL] skinSss");
-  }
-
-  // rain wet surfaces & puddles (graphics/wetness.h): [INTERNAL] rainWetness=1 (0 turns off), OPENGOTHIC_RAIN_WETNESS wins
-  settings.rainWetnessEnabled = true;
-  {
-    const auto iniWet = ::Settings::getS("INTERNAL", "rainWetness");
-    if(!iniWet.empty())
-      Wetness::parseSwitch(iniWet, settings.rainWetnessEnabled);
-    const char* envWet = std::getenv("OPENGOTHIC_RAIN_WETNESS");
-    const bool  fromEnv = envWet!=nullptr && *envWet!='\0' && Wetness::parseSwitch(envWet, settings.rainWetnessEnabled);
-    Log::i("render: rain wetness = ", settings.rainWetnessEnabled ? "on" : "off",
-           fromEnv ? " by OPENGOTHIC_RAIN_WETNESS" : " by [INTERNAL] rainWetness");
-  }
-
-  // height-map parallax occlusion mapping (graphics/parallax.h, step D4): [INTERNAL] parallax=1, OPENGOTHIC_PARALLAX wins
-  settings.parallaxEnabled = true;
-  {
-    const auto iniPom = ::Settings::getS("INTERNAL", "parallax");
-    if(!iniPom.empty())
-      Parallax::parseSwitch(iniPom, settings.parallaxEnabled);
-    const char* envPom = std::getenv("OPENGOTHIC_PARALLAX");
-    const bool  fromEnv = envPom!=nullptr && *envPom!='\0' && Parallax::parseSwitch(envPom, settings.parallaxEnabled);
-    Log::i("render: parallax = ", settings.parallaxEnabled ? "on" : "off",
-           fromEnv ? " by OPENGOTHIC_PARALLAX" : " by [INTERNAL] parallax");
-  }
-
-  // volumetric point lights in fog (graphics/volumetriclights.h): [INTERNAL] volumetricLights=1, OPENGOTHIC_VOLUMETRIC_LIGHTS wins
-  settings.volumetricLightsEnabled = true;
-  {
-    const auto iniVol = ::Settings::getS("INTERNAL", "volumetricLights");
-    if(!iniVol.empty())
-      VolumetricLights::parseSwitch(iniVol, settings.volumetricLightsEnabled);
-    const char* envVol = std::getenv("OPENGOTHIC_VOLUMETRIC_LIGHTS");
-    const bool  fromEnv = envVol!=nullptr && *envVol!='\0' && VolumetricLights::parseSwitch(envVol, settings.volumetricLightsEnabled);
-    Log::i("render: volumetric lights = ", settings.volumetricLightsEnabled ? "on" : "off",
-           fromEnv ? " by OPENGOTHIC_VOLUMETRIC_LIGHTS" : " by [INTERNAL] volumetricLights");
-  }
-
-  // volumetric 3D clouds, ground shadows & storm sky (graphics/volumetricclouds.h): [INTERNAL] volumetricClouds=1
-  settings.volumetricCloudsEnabled = true;
-  {
-    const auto iniCld = ::Settings::getS("INTERNAL", "volumetricClouds");
-    if(!iniCld.empty())
-      VolumetricClouds::parseSwitch(iniCld, settings.volumetricCloudsEnabled);
-    const char* envCld = std::getenv("OPENGOTHIC_VOLUMETRIC_CLOUDS");
-    const bool  fromEnv = envCld!=nullptr && *envCld!='\0' && VolumetricClouds::parseSwitch(envCld, settings.volumetricCloudsEnabled);
-    Log::i("render: volumetric clouds = ", settings.volumetricCloudsEnabled ? "on" : "off",
-           fromEnv ? " by OPENGOTHIC_VOLUMETRIC_CLOUDS" : " by [INTERNAL] volumetricClouds");
-  }
-
-  // water shoreline foam, caustics & wet shore band (graphics/watershore.h): [INTERNAL] waterShore=1
-  settings.waterShoreEnabled = true;
-  {
-    const auto iniShore = ::Settings::getS("INTERNAL", "waterShore");
-    if(!iniShore.empty())
-      WaterShore::parseSwitch(iniShore, settings.waterShoreEnabled);
-    const int envShore = WaterShore::envOverride();
-    if(envShore>=0)
-      settings.waterShoreEnabled = envShore!=0;
-    Log::i("render: water shore = ", settings.waterShoreEnabled ? "on" : "off",
-           envShore>=0 ? " by OPENGOTHIC_WATER_SHORE" : " by [INTERNAL] waterShore");
-  }
-  setupMotionBlurSettings();
-  setupWaterfallsSettings();
-  setupRiverFlowSettings();
-
-  Log::i("render: ray query = ", int(Shaders::options().doRayQuery), ", meshlets = ", int(Shaders::options().doMeshShading),
-         ", gi = ", int(settings.giMethod), ", aa = ", settings.aaEnabled ? int(::Settings::options().aaPreset) : 0,
-         ", bloom = ", int(settings.bloomEnabled), ", glare = ", settings.bloomGlare, " from ", settings.bloomGlareFrom,
-         " to ", settings.bloomGlareTo);
-  Log::i("render: vsm = ", int(settings.vsmEnabled));
-
-  if(settings.giMethod!=GiMethod::None) {
-    // need a projective shadow, for gi
-    resetShadowmap();
-    }
-
-  resetSkyFog();
-  resetShadowmap();
-  }
-
-void Renderer::toggleVsm() {
-  if(!Shaders::isVsmSupported())
-    return;
-
-  settings.vsmEnabled = !settings.vsmEnabled;
-
-  auto& device = Resources::device();
-  device.waitIdle();
-
-  setupSettings();
-  }
-
-void Renderer::togglePathtrace() {
-  settings.pathTraceEnabled = !settings.pathTraceEnabled;
-  pt.numFrames = 0;
-  setupSettings();
   }
 
 void Renderer::onWorldChanged() {
@@ -978,7 +452,6 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
   hiz.hiZ       = device.image2d(TextureFormat::R16,  hw, hh, true);
 
   sceneOpaque   = device.attachment(TextureFormat::R11G11B10UF,w,h);
-  sceneHaze     = Attachment();
   sceneDepth    = device.attachment(TextureFormat::R32F,       w,h);
 
   gbufDiffuse   = device.attachment(TextureFormat::RGBA8,w,h);
@@ -988,9 +461,10 @@ void Renderer::resetViewport(Tempest::Size res, Tempest::Size fullRes) {
   wet.diffuse = Attachment();
   wet.normal  = Attachment();
   wet.orm     = Attachment();
-  sky.volLight = Attachment();
   worldDecals.resetAttachments();
-  sky.cloudRaw        = Attachment();
+  dof.output.release();
+  motionBlur.output.release();
+  transientPool.reset();
   sky.cloudHistory[0] = Attachment();
   sky.cloudHistory[1] = Attachment();
   sky.cloudValid      = false;
@@ -1370,6 +844,19 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
 
 void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wview, const Camera& camera) {
   FrameProfile::Scope recTiming(FrameProfile::Zone::EncodeRecord);
+  using namespace RenderGraph;
+  transientPool.beginFrame();
+  frameGraph.beginFrame(ResNone);
+  struct FrameScope final {
+    Renderer& self;
+    ~FrameScope() {
+      self.dof.output.release();
+      self.motionBlur.output.release();
+      self.transientPool.endFrame();
+      self.frameGraph.endFrame(self.transientPool.stats());
+      }
+    } frameScope{*this};
+
   const bool bloodReady = prepBloodReady;
   const bool shotNative = prepShotNative;
   if(settings.pathTraceEnabled && !captureLandscapeDepth) {
@@ -1377,9 +864,11 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     boughHiZDiag.valid = false;
     ssao.valid = false; // no SSAO in this frame: its history is not the frame before the next one
     drawPathtrace(cmd, wview, fId);
+    frameGraph.recordPass("PathTrace", ResNone, ResSceneLinear);
     FrameProfile::Scope postTiming(FrameProfile::Zone::EncodePost);
     cmd.setDebugMarker("Tonemapping");
     drawTonemapping(result, cmd, wview);
+    frameGraph.recordPass("Tonemapping", ResSceneLinear, ResFinal);
     postTiming.finish();
     wview.postFrameupdate();
     return;
@@ -1391,6 +880,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     prepareSky(cmd, wview);
     prepareWaterfalls(cmd, wview, wview.sceneGlobals().tickCount);
     prepareRivers(cmd, wview, wview.sceneGlobals().tickCount);
+    frameGraph.recordPass("SkyPrepare", ResNone, ResSky);
     }
 
   // The SSAO depth sampler copies every texel when its output is full size.
@@ -1407,6 +897,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     DrawCommands::hiddenTypes = ~(1u << DrawCommands::Landscape);
   drawHiZ (cmd, wview);
   buildHiZ(cmd);
+  frameGraph.recordPass("HiZ", ResNone, ResHiZ | ResDepth);
   if(treeProbe!=nullptr)
     copyProbeDepth(treeProbe->occluderDepth);
 
@@ -1444,12 +935,15 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     drawGBuffer(cmd, fId, wview);
       }
     }
+  frameGraph.recordPass("GBuffer", ResHiZ | ResDepth, ResGBuffer | ResDepth);
   if(captureLandscapeDepth) {
     // Water is a separate depth-writing landscape pass. Give it valid inputs
     // without composing sky, fog, reflections, or the rest of the scene.
     cmd.setFramebuffer({{sceneLinear, Vec4(), Tempest::Preserve}});
     stashSceneAux(cmd);
+    frameGraph.recordPass("StashScene", ResGBuffer | ResDepth, ResSceneOpaque);
     drawGWater(cmd, wview);
+    frameGraph.recordPass("GWater", ResSceneOpaque | ResDepth, ResWater | ResDepth);
     DrawCommands::hiddenTypes = hiddenTypes;
     copyProbeDepth(landscapeDepth);
     wview.postFrameupdate();
@@ -1486,11 +980,13 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     }
   // SSAO needs only the depth: ahead of the shadow maps its compute runs under their vertex work on Metal
   prepareSSAO(cmd, wview);
+  frameGraph.recordPass("SSAO", ResDepth | ResGBuffer, ResSSAO);
 
   drawShadowMap(cmd, fId, wview);
   prepareEpipolar(cmd, wview);
 
   drawVsm(cmd, fId, wview);
+  frameGraph.recordPass("Shadows", ResDepth | ResGBuffer, ResShadows);
 
   { FrameProfile::Scope timing(FrameProfile::Zone::EncodeMain); prepareIrradiance(cmd, wview); }
   prepareExposure(cmd, wview);
@@ -1502,6 +998,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   prepareGi  (cmd, fId, wview);
   prepareSurfels(cmd, wview);
     }
+  frameGraph.recordPass("LightingPrep", ResSky | ResDepth | ResShadows, ResClouds | ResGI);
 
   if(grassStudy!=GrassContact::None) {
     // Capture the shader's classes directly, before any exposure, fog or antialiasing.
@@ -1522,16 +1019,23 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   drawLights(cmd, wview);
   drawSky(cmd, wview);
   drawLightTreeDbg(sceneLinear, cmd, wview);
-  if(sss.activeThisFrame)
+  frameGraph.recordPass("DirectAndAmbient", ResGBuffer | ResDepth | ResSSAO | ResShadows | ResSky | ResClouds | ResGI, ResSceneLinear);
+  if(sss.activeThisFrame) {
     drawSkinSss(cmd, wview);
+    frameGraph.recordPass("SkinSSS", ResSceneLinear | ResGBuffer | ResDepth, ResSceneLinear);
+    }
 
   stashSceneAux(cmd);
-  if(surfaceRefl.activeThisFrame)
+  frameGraph.recordPass("StashScene", ResSceneLinear | ResDepth, ResSceneOpaque);
+  if(surfaceRefl.activeThisFrame) {
     drawSurfaceReflections(cmd, wview);
+    frameGraph.recordPass("SurfaceRefl", ResSceneOpaque | ResGBuffer | ResDepth | ResSky, ResSurfaceRefl | ResSceneLinear);
+    }
   lightingTiming.finish();
 
   FrameProfile::Scope waterTiming(FrameProfile::Zone::EncodeWater);
   drawGWater(cmd, wview);
+  frameGraph.recordPass("GWater", ResSceneLinear | ResSceneOpaque | ResDepth, ResWater | ResSceneLinear);
 
   cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}}, {zbuffer, Tempest::Preserve, Tempest::Preserve});
   cmd.setDebugMarker("Sun&Moon");
@@ -1545,19 +1049,24 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   // reads the depth of what lies behind them. They take the fog of their own depth.
   cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}});
   drawReflections(cmd, wview);
+  frameGraph.recordPass("WaterRefl", ResSceneOpaque | ResWater | ResGBuffer | ResDepth | ResSky, ResWaterRefl | ResSceneLinear);
   if(!prepInWater) {
     FrameProfile::Scope fogTiming(FrameProfile::Zone::EncodePost);
     cmd.setDebugMarker("Fog");
     drawFog(cmd, wview);
+    frameGraph.recordPass("Fog", ResSceneLinear | ResDepth | ResSky, ResFog | ResSceneLinear);
     }
-  if(wview.hasOitHair())
+  if(wview.hasOitHair()) {
     drawHairOit(cmd, wview, fId);
+    frameGraph.recordPass("HairOit", ResSceneLinear | ResDepth, ResHairOit | ResSceneLinear);
+    }
   // the eye's meter after the opaque surfaces and the fog, before the translucent ones, particles and water: no fire or
   // effect in the measure (renderer_eye.cpp, step-2-shade.md «Замер по правилам индустрии»)
   drawEyeMeter(cmd, fId, wview);
   if(!prepInWater) {
     FrameProfile::Scope volTiming(FrameProfile::Zone::EncodePost);
     drawLightFog(cmd, wview);
+    frameGraph.recordPass("LightFog", ResSceneLinear | ResDepth, ResLightFog | ResSceneLinear);
     }
 
   FrameProfile::Scope translucentTiming(FrameProfile::Zone::EncodeWater);
@@ -1575,6 +1084,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   wview.drawTranslucent(cmd, fId);
   drawWaterfallMist(cmd, wview);
   drawHaze(cmd, fId, wview);
+  frameGraph.recordPass("Translucent", ResSceneLinear | ResSceneOpaque | ResDepth, ResTranslucent | ResSceneLinear);
   translucentTiming.finish();
 
   //drawHashDbg(sceneLinear, cmd, wview);
@@ -1595,27 +1105,48 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   if(temporal.active) {
     // the frame of the swapchain's size from here on: bloom and tonemapping read temporal.output, or the history
     // of our own resolve (or dof.output when dialogue DoF is active)
+    uint32_t postRes = ResTaa;
     if(temporal.taau) {
       drawTaau(cmd);
-      if(dof.activeThisFrame)
+      frameGraph.recordPass("TAAU", ResSceneLinear | ResDepth | ResTranslucent, ResTaa);
+      if(dof.activeThisFrame) {
         drawDof(cmd, wview, textureCast<const Texture2d&>(taa.history[taa.cur^1]), settings.taaSharpness);
-      if(motionBlur.activeThisFrame)
-        drawMotionBlur(cmd, wview, textureCast<const Texture2d&>(dof.activeThisFrame ? dof.output : taa.history[taa.cur^1]),
+        frameGraph.recordPass("DoF", postRes | ResDepth, ResDof);
+        postRes = ResDof;
+        }
+      if(motionBlur.activeThisFrame) {
+        drawMotionBlur(cmd, wview, textureCast<const Texture2d&>(dof.activeThisFrame ? dof.output.attachment() : taa.history[taa.cur^1]),
                        dof.activeThisFrame ? 0.f : settings.taaSharpness);
+        dof.output.release();
+        frameGraph.recordPass("MotionBlur", postRes | ResGBuffer | ResDepth, ResMotionBlur);
+        postRes = ResMotionBlur;
+        }
       drawBloom(cmd, true);
+      frameGraph.recordPass("Bloom", postRes, ResBloom);
       cmd.setDebugMarker("Tonemapping");
       drawTonemappingTaa(result, cmd, wview);
+      frameGraph.recordPass("TonemappingTaa", postRes | ResBloom, ResFinal);
       } else {
       drawTemporalUpscale(cmd);
-      if(dof.activeThisFrame)
+      frameGraph.recordPass("TemporalUpscale", ResSceneLinear | ResDepth | ResTranslucent, ResTaa);
+      if(dof.activeThisFrame) {
         drawDof(cmd, wview, textureCast<const Texture2d&>(temporal.output), 0.f);
-      if(motionBlur.activeThisFrame)
+        frameGraph.recordPass("DoF", postRes | ResDepth, ResDof);
+        postRes = ResDof;
+        }
+      if(motionBlur.activeThisFrame) {
         drawMotionBlur(cmd, wview,
-                       dof.activeThisFrame ? textureCast<const Texture2d&>(dof.output)
+                       dof.activeThisFrame ? textureCast<const Texture2d&>(dof.output.attachment())
                                            : textureCast<const Texture2d&>(temporal.output), 0.f);
+        dof.output.release();
+        frameGraph.recordPass("MotionBlur", postRes | ResGBuffer | ResDepth, ResMotionBlur);
+        postRes = ResMotionBlur;
+        }
       drawBloom(cmd);
+      frameGraph.recordPass("Bloom", postRes, ResBloom);
       cmd.setDebugMarker("Tonemapping");
       drawTonemappingTemporal(result, cmd, wview);
+      frameGraph.recordPass("TonemappingTemporal", postRes | ResBloom, ResFinal);
       }
     drawMotionView(result, cmd);
     drawReactiveView(result, cmd);
@@ -1629,32 +1160,45 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   // sharpening, bloom and tonemapping of the TAA frame are one pass; Lanczos at a smaller size still goes the long way
   const bool fused = taa.active && settings.bloomEnabled && !bloomChain[0].isEmpty() &&
                      tonemapTarget.size()==sceneLinear.size();
-  if(taa.active)
+  uint32_t postRes = ResSceneLinear;
+  if(taa.active) {
     drawTaa(cmd, fused);
+    frameGraph.recordPass("TAA", ResSceneLinear | ResDepth | ResTranslucent, ResTaa);
+    postRes = ResTaa;
+    }
   if(dof.activeThisFrame) {
     const auto& srcHdr = fused ? textureCast<const Texture2d&>(taa.history[taa.cur^1])
                                : textureCast<const Texture2d&>(sceneLinear);
     drawDof(cmd, wview, srcHdr, fused ? settings.taaSharpness : 0.f);
+    frameGraph.recordPass("DoF", postRes | ResDepth, ResDof);
+    postRes = ResDof;
     }
   if(motionBlur.activeThisFrame) {
     const auto& srcHdr = dof.activeThisFrame
-                             ? textureCast<const Texture2d&>(dof.output)
+                             ? textureCast<const Texture2d&>(dof.output.attachment())
                              : (fused ? textureCast<const Texture2d&>(taa.history[taa.cur^1])
                                       : textureCast<const Texture2d&>(sceneLinear));
     drawMotionBlur(cmd, wview, srcHdr, (fused && !dof.activeThisFrame) ? settings.taaSharpness : 0.f);
+    dof.output.release();
+    frameGraph.recordPass("MotionBlur", postRes | ResGBuffer | ResDepth, ResMotionBlur);
+    postRes = ResMotionBlur;
     }
   drawBloom(cmd, fused);
+  frameGraph.recordPass("Bloom", postRes, ResBloom);
 
   if(fused) {
     cmd.setDebugMarker("Tonemapping");
     drawTonemappingTaa(tonemapTarget, cmd, wview);
+    frameGraph.recordPass("TonemappingTaa", postRes | ResBloom, ResFinal);
     }
   else if(settings.aaEnabled) {
     cmd.setDebugMarker("CMAA2 & Tonemapping");
     drawCMAA2(tonemapTarget, cmd, wview);
+    frameGraph.recordPass("CMAA2", postRes | ResBloom, ResFinal);
     } else {
     cmd.setDebugMarker("Tonemapping");
     drawTonemapping(tonemapTarget, cmd, wview);
+    frameGraph.recordPass("Tonemapping", postRes | ResBloom, ResFinal);
     }
   if(!upscale.input.isEmpty() && !shotNative)
     drawUpscale(result, cmd);
@@ -1683,10 +1227,6 @@ void Renderer::drawTaaSharpen(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
   cmd.draw(nullptr, 0, 3);
   }
 
-bool Renderer::useTemporalUpscale(Tempest::Size res, Tempest::Size fullRes) const {
-  return (settings.temporalUpscale || settings.taau) && settings.taaEnabled && res.w<fullRes.w && res.h<fullRes.h;
-  }
-
 void Renderer::drawUpscale(Tempest::Attachment& result, Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
   cmd.setFramebuffer({});
   cmd.setDebugMarker("Upscale");
@@ -1695,43 +1235,6 @@ void Renderer::drawUpscale(Tempest::Attachment& result, Tempest::Encoder<Tempest
   cmd.setFramebuffer({{result, Tempest::Discard, Tempest::Preserve}});
   cmd.setBinding(0, upscale.output, Sampler::nearest());
   cmd.setPipeline(shaders.copy);
-  cmd.draw(nullptr, 0, 3);
-  }
-
-// The shimmer of hot air (particles.d "haze", main.frag mainHaze): its sprites shift the finished frame, with water,
-// fog, flames and smoke in it, so they are drawn after everything translucent and read a copy of the frame. No haze
-// in view: no copy and no pass
-void Renderer::drawHaze(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& wview) {
-  if(!wview.hasHaze(fId))
-    return;
-  auto& device = Resources::device();
-  if(!device.properties().hasSamplerFormat(zBufferFormat))
-    return; // no sceneDepth to keep the shift off what stands in front (stashSceneAux)
-  if(sceneHaze.isEmpty())
-    sceneHaze = device.attachment(TextureFormat::R11G11B10UF, uint32_t(sceneLinear.w()), uint32_t(sceneLinear.h()));
-  wview.setHazeImage(textureCast<const Texture2d&>(sceneHaze));
-
-  cmd.setFramebuffer({{sceneHaze, Tempest::Discard, Tempest::Preserve}});
-  cmd.setDebugMarker("Haze-copy");
-  cmd.setBinding(0, sceneLinear, Sampler::nearest());
-  cmd.setPipeline(shaders.copy);
-  cmd.draw(nullptr, 0, 3);
-
-  cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}, {taa.reactive, Tempest::Preserve, Tempest::Preserve}},
-                     {zbuffer, Tempest::Preserve, Tempest::Preserve});
-  cmd.setDebugMarker("Haze");
-  wview.drawHaze(cmd, fId);
-  }
-
-void Renderer::stashSceneAux(Encoder<CommandBuffer>& cmd) {
-  auto& device = Resources::device();
-  if(!device.properties().hasSamplerFormat(zBufferFormat))
-    return;
-  cmd.setFramebuffer({{sceneOpaque, Tempest::Discard, Tempest::Preserve}, {sceneDepth, Tempest::Discard, Tempest::Preserve}});
-  cmd.setDebugMarker("Stash scene");
-  cmd.setBinding(0, sceneLinear,Sampler::nearest());
-  cmd.setBinding(1, zbuffer,    Sampler::nearest());
-  cmd.setPipeline(shaders.stash);
   cmd.draw(nullptr, 0, 3);
   }
 
@@ -1803,539 +1306,6 @@ void Renderer::drawGBuffer(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& 
                        {zbuffer, Tempest::Preserve, Tempest::Preserve});
     }
   view.drawGBuffer(cmd,fId,captureLandscapeDepth,history);
-  }
-
-void Renderer::drawGWater(Encoder<CommandBuffer>& cmd, WorldView& view) {
-  static bool water = true;
-  if(!water)
-    return;
-
-  cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve},
-                      {gbufDiffuse, Vec4(0,0,0,0),     Tempest::Preserve},
-                      {gbufNormal,  Vec4(0,0,0,0),     Tempest::Preserve}},
-                     {zbuffer, Tempest::Preserve, Tempest::Preserve});
-  // cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}},
-  //                    {zbuffer, Tempest::Preserve, Tempest::Preserve});
-  cmd.setDebugMarker("GWater");
-  view.drawWater(cmd);
-  }
-
-void Renderer::drawSurfaceReflections(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
-  const auto  requested = (benchReflectionsMode>=0 && benchReflectionsMode<=int32_t(Reflections::Mode::Hybrid))
-                              ? Reflections::Mode(benchReflectionsMode)
-                              : settings.reflectionsMode;
-  const auto& scene     = wview.sceneGlobals();
-  const bool  hasRt     = Shaders::options().doRayQuery && !scene.rtScene.tlas.isEmpty();
-  const auto  mode      = Reflections::resolveMode(requested, hasRt, settings.zEnvMappingEnabled);
-  if(!hasRt || !hasActiveOrm() ||
-     (mode!=Reflections::Mode::Rt && mode!=Reflections::Mode::Hybrid)) {
-    surfaceRefl.valid = false;
-    return;
-    }
-
-  const bool useGi = settings.giMethod==GiMethod::Probes && Shaders::isGi1Supported() &&
-                     !lightsTree.bvh.isEmpty() && !gi.hashTable.isEmpty() &&
-                     !gi.probes.isEmpty() && !gi.probesLighting.isEmpty();
-  const RenderPipeline& tracePso = useGi ? shaders.surfaceReflectionRT : shaders.surfaceReflectionRTNoGi;
-
-  const auto& gDiff  = activeGbufDiffuse();
-  const auto& gNorm  = activeGbufNormal();
-  const auto& gOrm   = activeGbufOrm();
-  const Size  sz     = gDiff.size();
-  const bool resized = surfaceRefl.history[0].size()!=sz || surfaceRefl.history[1].size()!=sz;
-  // Reuse waterRefl.raw as transient Pass-1 target: drawReflections clears it later after drawGWater.
-  auto& raw   = usesAttachment(waterRefl.raw,          TextureFormat::RGBA16F, sz);
-  auto& hist0 = usesAttachment(surfaceRefl.history[0], TextureFormat::RGBA16F, sz);
-  auto& hist1 = usesAttachment(surfaceRefl.history[1], TextureFormat::RGBA16F, sz);
-  (void)hist0; (void)hist1;
-
-  // Pass 1: tiled 1-spp GGX VNDF reflection trace -> vec4(radiancePostExp, rayT_cm).
-  Reflections::Push push = {};
-  push.flags = (mode==Reflections::Mode::Hybrid) ? Reflections::FlagUseSsr : 0u;
-  cmd.setFramebuffer({{raw, Vec4(0,0,0,0), Tempest::Preserve}});
-  cmd.setDebugMarker("SurfaceRefl-trace");
-  cmd.setPushData(push);
-  cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1,  sceneOpaque, Sampler::bilinear(ClampMode::ClampToEdge));
-  cmd.setBinding(2,  gDiff,       Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(3,  gOrm,        Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(4,  gNorm,       Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(5,  zbuffer,     Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(6,  scene.rtScene.tlas);
-  cmd.setBinding(7,  Sampler::bilinear());
-  cmd.setBinding(8,  scene.rtScene.textures());
-  cmd.setBinding(9,  scene.rtScene.vbo);
-  cmd.setBinding(10, scene.rtScene.ibo);
-  cmd.setBinding(11, scene.rtScene.rtDesc);
-  cmd.setBinding(12, sky.viewCldLut, sky.sampler);
-  cmd.setBinding(13, sky.irradianceLut);
-  if(useGi) {
-    cmd.setBinding(14, lightsTree.bvh);
-    cmd.setBinding(15, gi.hashTable);
-    cmd.setBinding(16, gi.probes);
-    cmd.setBinding(17, gi.probesLighting, Sampler::nearest());
-    }
-  cmd.setBinding(18, sceneDepth, Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setPipeline(tracePso);
-  if(Shaders::options().doMeshShading)
-    cmd.dispatchMeshThreads(sz);
-  else
-    cmd.draw(nullptr, 0, 3);
-
-  // Pass 2: virtual-motion + gbufMotion temporal accumulation with normal/depth-guided YCoCg clamp.
-  struct TaaPush {
-    Matrix4x4 reproject;
-    uint32_t  reset     = 0;
-    float     maxWeight = 16.f;
-    } taaPush;
-  const bool resetHist = !surfaceRefl.valid || resized || !camHistory.continuous || surfaceRefl.lastMode!=int32_t(mode);
-  if(resetHist) {
-    taaPush.reproject = Matrix4x4::mkIdentity();
-    taaPush.reset     = 1;
-    } else {
-    taaPush.reproject = taa.active
-        ? (taa.valid ? taa.reproject : Matrix4x4::mkIdentity())
-        : Taa::reprojection(camHistory.cur, camHistory.prev, Matrix4x4::mkIdentity());
-    taaPush.reset     = (taa.active && !taa.valid) ? 1u : 0u;
-    }
-
-  auto& nextHist = surfaceRefl.history[surfaceRefl.cur];
-  auto& prevHist = surfaceRefl.history[surfaceRefl.cur^1];
-  cmd.setFramebuffer({{nextHist, Vec4(0,0,0,0), Tempest::Preserve}});
-  cmd.setDebugMarker("SurfaceRefl-taa");
-  cmd.setPushData(taaPush);
-  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, raw,         Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(2, gDiff,       Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(3, gOrm,        Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(4, gNorm,       Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(5, zbuffer,     Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(6, prevHist,    Sampler::bilinear(ClampMode::ClampToEdge));
-  cmd.setBinding(7, gbufMotion,  Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setPipeline(shaders.surfaceReflectionTaa);
-  if(Shaders::options().doMeshShading)
-    cmd.dispatchMeshThreads(sz);
-  else
-    cmd.draw(nullptr, 0, 3);
-
-  // Pass 3: roughness-scaled edge-aware bilateral filter + EnvBRDF additive composite into sceneLinear.
-  cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}});
-  cmd.setDebugMarker("SurfaceRefl-apply");
-  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, nextHist,    Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(2, gDiff,       Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(3, gOrm,        Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(4, gNorm,       Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(5, zbuffer,     Sampler::nearest(ClampMode::ClampToEdge));
-  if(ContactAo::enabled() && !ssao.ssaoBlur.isEmpty())
-    cmd.setBinding(6, ssao.ssaoBlur, Sampler::nearest(ClampMode::ClampToEdge));
-  else
-    cmd.setBinding(6, Resources::fallbackBlack(), Sampler::nearest());
-  cmd.setPipeline(shaders.surfaceReflectionApply);
-  if(Shaders::options().doMeshShading)
-    cmd.dispatchMeshThreads(sz);
-  else
-    cmd.draw(nullptr, 0, 3);
-
-  surfaceRefl.cur     ^= 1;
-  surfaceRefl.valid    = true;
-  surfaceRefl.lastMode = int32_t(mode);
-  }
-
-void Renderer::drawReflections(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
-  FrameProfile::Scope timing(FrameProfile::Zone::EncodeWater);
-  const auto  requested = (benchReflectionsMode>=0 && benchReflectionsMode<=int32_t(Reflections::Mode::Hybrid))
-                              ? Reflections::Mode(benchReflectionsMode)
-                              : settings.reflectionsMode;
-  const auto& scene     = wview.sceneGlobals();
-  const bool  hasRt     = Shaders::options().doRayQuery && !scene.rtScene.tlas.isEmpty();
-  const auto  mode      = Reflections::resolveMode(requested, hasRt, settings.zEnvMappingEnabled);
-
-  const bool  wantRt    = (mode==Reflections::Mode::Rt || mode==Reflections::Mode::Hybrid);
-  const bool  useGi     = wantRt && settings.giMethod==GiMethod::Probes && Shaders::isGi1Supported() &&
-                          !lightsTree.bvh.isEmpty() && !gi.hashTable.isEmpty() &&
-                          !gi.probes.isEmpty() && !gi.probesLighting.isEmpty();
-  const bool  useRt     = wantRt && hasRt;
-
-  const RenderPipeline* pso = &shaders.waterReflection;
-  if(useGi)
-    pso = &shaders.waterReflectionRT;
-  else if(useRt)
-    pso = &shaders.waterReflectionRTNoGi;
-  else if(mode==Reflections::Mode::Ssr || wantRt)
-    pso = &shaders.waterReflectionSSR;
-
-  const Size sz = gbufDiffuse.size();
-  const bool resized = waterRefl.history[0].size()!=sz || waterRefl.history[1].size()!=sz;
-  auto& raw   = usesAttachment(waterRefl.raw,        TextureFormat::RGBA16F, sz);
-  auto& hist0 = usesAttachment(waterRefl.history[0], TextureFormat::RGBA16F, sz);
-  auto& hist1 = usesAttachment(waterRefl.history[1], TextureFormat::RGBA16F, sz);
-  auto& mip1  = usesAttachment(waterRefl.mip[0],     TextureFormat::RGBA16F, Size(std::max(sz.w/2, 1), std::max(sz.h/2, 1)));
-  auto& mip2  = usesAttachment(waterRefl.mip[1],     TextureFormat::RGBA16F, Size(std::max(sz.w/4, 1), std::max(sz.h/4, 1)));
-  (void)hist0; (void)hist1;
-
-  // Pass 1: coherent smooth-plane water reflection trace (1 ray/px + Halton jitter -> radiance.rgb, rayT).
-  cmd.setFramebuffer({{raw, Vec4(0,0,0,0), Tempest::Preserve}});
-  cmd.setDebugMarker("Reflections-trace");
-  cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1,  sceneOpaque, Sampler::bilinear(ClampMode::ClampToEdge));
-  cmd.setBinding(2,  gbufDiffuse, Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(3,  gbufNormal,  Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(4,  zbuffer,     Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(5,  sceneDepth,  Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(12, sky.viewCldLut, sky.sampler);
-  if(useRt) {
-    Reflections::Push push = {};
-    push.flags = (mode==Reflections::Mode::Hybrid) ? Reflections::FlagUseSsr : 0u;
-    cmd.setPushData(push);
-    cmd.setBinding(6,  scene.rtScene.tlas);
-    cmd.setBinding(7,  Sampler::bilinear());
-    cmd.setBinding(8,  scene.rtScene.textures());
-    cmd.setBinding(9,  scene.rtScene.vbo);
-    cmd.setBinding(10, scene.rtScene.ibo);
-    cmd.setBinding(11, scene.rtScene.rtDesc);
-    cmd.setBinding(13, sky.irradianceLut);
-    if(useGi) {
-      cmd.setBinding(14, lightsTree.bvh);
-      cmd.setBinding(15, gi.hashTable);
-      cmd.setBinding(16, gi.probes);
-      cmd.setBinding(17, gi.probesLighting, Sampler::nearest());
-      }
-    }
-  cmd.setPipeline(*pso);
-  if(Shaders::options().doMeshShading) {
-    cmd.dispatchMeshThreads(sz);
-    } else {
-    cmd.draw(nullptr, 0, 3);
-    }
-
-  // Pass 2: virtual-motion temporal accumulation on the smooth reflection plane.
-  struct TaaPush {
-    Matrix4x4 reproject;
-    uint32_t  reset     = 0;
-    float     maxWeight = 16.f;
-    } taaPush;
-  const bool resetHist = !waterRefl.valid || resized || !camHistory.continuous || waterRefl.lastMode!=int32_t(mode);
-  if(resetHist) {
-    taaPush.reproject = Matrix4x4::mkIdentity();
-    taaPush.reset     = 1;
-    } else {
-    taaPush.reproject = taa.active
-        ? (taa.valid ? taa.reproject : Matrix4x4::mkIdentity())
-        : Taa::reprojection(camHistory.cur, camHistory.prev, Matrix4x4::mkIdentity());
-    taaPush.reset     = (taa.active && !taa.valid) ? 1u : 0u;
-    }
-
-  auto& nextHist = waterRefl.history[waterRefl.cur];
-  auto& prevHist = waterRefl.history[waterRefl.cur^1];
-  cmd.setFramebuffer({{nextHist, Vec4(0,0,0,0), Tempest::Preserve}});
-  cmd.setDebugMarker("Reflections-taa");
-  cmd.setPushData(taaPush);
-  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, raw,         Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(2, gbufDiffuse, Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(3, prevHist,    Sampler::bilinear(ClampMode::ClampToEdge));
-  cmd.setBinding(4, zbuffer,     Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setPipeline(shaders.waterReflectionTaa);
-  if(Shaders::options().doMeshShading) {
-    cmd.dispatchMeshThreads(sz);
-    } else {
-    cmd.draw(nullptr, 0, 3);
-    }
-
-  // Pass 3: water-masked 2-level mip pyramid (half and quarter res, zero dark-shoreline bleed).
-  cmd.setDebugMarker("Reflections-mip");
-  cmd.setFramebuffer({{mip1, Tempest::Discard, Tempest::Preserve}});
-  cmd.setBinding(0, nextHist, Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setPipeline(shaders.waterReflectionDown);
-  cmd.draw(nullptr, 0, 3);
-
-  cmd.setFramebuffer({{mip2, Tempest::Discard, Tempest::Preserve}});
-  cmd.setBinding(0, mip1, Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setPipeline(shaders.waterReflectionDown);
-  cmd.draw(nullptr, 0, 3);
-
-  // Pass 4: Gerstner wave perturbation + contact-lock + mip blend + Fresnel composite into sceneLinear.
-  cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}});
-  cmd.setDebugMarker("Reflections-apply");
-  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, nextHist,    Sampler::bilinear(ClampMode::ClampToEdge));
-  cmd.setBinding(2, gbufDiffuse, Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(3, gbufNormal,  Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(4, zbuffer,     Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(5, raw,         Sampler::nearest (ClampMode::ClampToEdge));
-  cmd.setBinding(6, mip1,        Sampler::bilinear(ClampMode::ClampToEdge));
-  cmd.setBinding(7, mip2,        Sampler::bilinear(ClampMode::ClampToEdge));
-  cmd.setPipeline(shaders.waterReflectionApply);
-  if(Shaders::options().doMeshShading) {
-    cmd.dispatchMeshThreads(sz);
-    } else {
-    cmd.draw(nullptr, 0, 3);
-    }
-
-  waterRefl.cur     ^= 1;
-  waterRefl.valid    = true;
-  waterRefl.lastMode = int32_t(mode);
-  }
-
-void Renderer::drawUnderwater(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
-  cmd.setBinding(0, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, zbuffer);
-
-  cmd.setPipeline(shaders.underwaterT);
-  cmd.draw(nullptr, 0, 3);
-  cmd.setPipeline(shaders.underwaterS);
-  cmd.draw(nullptr, 0, 3);
-  }
-
-void Renderer::drawShadowMap(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& view) {
-  FrameProfile::Scope timing(FrameProfile::Zone::EncodeShadows);
-  for(uint8_t i=0; i<Resources::ShadowLayers; ++i) {
-    if(shadowMap[i].isEmpty())
-      continue;
-    cmd.setDebugMarker(string_frm("ShadowMap #",i));
-    cmd.setFramebuffer({}, {shadowMap[i], 0.f, Tempest::Preserve});
-    if(view.mainLight().dir().y > Camera::minShadowY)
-      view.drawShadow(cmd,fId,i);
-    }
-  }
-
-void Renderer::drawShadowResolve(Encoder<CommandBuffer>& cmd, const WorldView& wview,
-                                 bool useGrassContactMask, uint32_t grassContactStudy) {
-  static bool light = true;
-  if(!light)
-    return;
-
-  auto& scene = wview.sceneGlobals();
-  const bool useOrm = hasActiveOrm();
-  const bool wetOrm = hasSynthesizedOrm();
-  cmd.setDebugMarker(settings.vsmEnabled ? "DirectSunLight-VSM" : "DirectSunLight");
-
-  struct Push { Vec3 originLwc; float vsmMipBias; uint32_t grassContactStudy; uint32_t useGrassContactMask; };
-  const Push push = {scene.originLwc, settings.vsmMipBias, grassContactStudy, useGrassContactMask ? 1u : 0u};
-  cmd.setPushData(&push, sizeof(push));
-  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, activeGbufDiffuse(), Sampler::nearest());
-  cmd.setBinding(2, activeGbufNormal(),  Sampler::nearest());
-  cmd.setBinding(3, zbuffer,             Sampler::nearest());
-  if(useOrm) {
-    cmd.setBinding(12, activeGbufOrm(), Sampler::nearest());
-    cmd.setBinding(13, (Shaders::options().doMaterialMaps && useGrassContactMask) ? grassContactMask : Resources::fallbackImage(), Sampler::nearest());
-    }
-  if(!sky.cloudWeather2D.isEmpty())
-    cmd.setBinding(14, sky.cloudWeather2D, Sampler::bilinear());
-  else
-    cmd.setBinding(14, Resources::fallbackBlack(), Sampler::bilinear());
-  const RenderPipeline* pso = shadow.directLightPso;
-  if(shadow.directLightPso==&shaders.vsmDirectLight) {
-    cmd.setBinding(4, vsm.pageTbl);
-    cmd.setBinding(6, vsm.pageData);
-    if(wetOrm)
-      pso = &shaders.vsmDirectLightWet;
-    }
-  else if(shadow.directLightPso==&shaders.directLightRq) {
-    for(size_t r=0; r<Resources::ShadowLayers; ++r) {
-      if(shadowMap[r].isEmpty())
-        continue;
-      cmd.setBinding(4+r, shadowMap[r], Resources::shadowSampler());
-      }
-    cmd.setBinding(6, scene.rtScene.tlas);
-    cmd.setBinding(7, Sampler::bilinear());
-    cmd.setBinding(8, scene.rtScene.textures());
-    cmd.setBinding(9, scene.rtScene.vbo);
-    cmd.setBinding(10,scene.rtScene.ibo);
-    cmd.setBinding(11,scene.rtScene.rtDesc);
-    if(wetOrm)
-      pso = &shaders.directLightRqWet;
-    }
-  else {
-    for(size_t r=0; r<Resources::ShadowLayers; ++r) {
-      if(shadowMap[r].isEmpty())
-        continue;
-      cmd.setBinding(4+r, shadowMap[r], Resources::shadowSampler());
-      }
-    if(wetOrm)
-      pso = (shadow.directLightPso==&shaders.directLightSh) ? &shaders.directLightShWet : &shaders.directLightWet;
-    }
-
-  cmd.setPipeline(*pso);
-  cmd.draw(nullptr, 0, 3);
-  }
-
-void Renderer::drawLights(Encoder<CommandBuffer>& cmd, const WorldView& wview) {
-  static bool light = true;
-  if(!light)
-    return;
-
-  auto& scene   = wview.sceneGlobals();
-  const bool useOrm = hasActiveOrm();
-  const bool wetOrm = hasSynthesizedOrm();
-  cmd.setDebugMarker("Point lights");
-
-  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, activeGbufDiffuse(), Sampler::nearest());
-  cmd.setBinding(2, activeGbufNormal(),  Sampler::nearest());
-  cmd.setBinding(3, zbuffer,             Sampler::nearest());
-  cmd.setBinding(4, wview.lights().lightsSsbo());
-  if(useOrm)
-    cmd.setBinding(12, activeGbufOrm(), Sampler::nearest());
-  for(size_t i=0; i<LightGroup::MaxCookies; ++i)
-    cmd.setBinding(13+i, wview.lights().publishedCookie(i), Sampler::bilinear()); // u is the azimuth: it wraps
-  const RenderPipeline* pso = lights.directLightPso;
-  if(lights.directLightPso==&shaders.lightsVsm || lights.directLightPso==&shaders.lightsVsmHard ||
-     lights.directLightPso==&shaders.lightsVsmProbe) {
-    cmd.setBinding(5, vsm.pageTblOmni);
-    cmd.setBinding(6, vsm.pageData, Sampler::nearest(ClampMode::ClampToEdge)); // textureGather inside a face block
-    if(wetOrm) {
-      if(lights.directLightPso==&shaders.lightsVsmHard)
-        pso = &shaders.lightsVsmHardWet;
-      else if(lights.directLightPso==&shaders.lightsVsm)
-        pso = &shaders.lightsVsmWet;
-      }
-    }
-  if(lights.directLightPso==&shaders.lightsRq) {
-    cmd.setBinding(6, scene.rtScene.tlas);
-    cmd.setBinding(7, Sampler::bilinear());
-    cmd.setBinding(8, scene.rtScene.textures());
-    cmd.setBinding(9, scene.rtScene.vbo);
-    cmd.setBinding(10,scene.rtScene.ibo);
-    cmd.setBinding(11,scene.rtScene.rtDesc);
-    if(wetOrm)
-      pso = &shaders.lightsRqWet;
-    }
-  if(wetOrm && lights.directLightPso==&shaders.lights)
-    pso = &shaders.lightsWet;
-
-  auto& ibo  = Resources::cubeIbo();
-  struct Push {
-    Vec3 originLwc; uint32_t probeMode, probeStamp; float probeNarrow; uint32_t probeTaps[4], probeFlags;
-    uint32_t probeExp;
-    } push = {scene.originLwc, settings.vsmLampMode, 0, settings.vsmLampNarrow,
-              {settings.vsmLampTaps[0], settings.vsmLampTaps[1], settings.vsmLampTaps[2], settings.vsmLampTaps[3]},
-              settings.vsmLampFlags, settings.vsmLampExp};
-  if(lights.directLightPso==&shaders.lightsVsmProbe) {
-    // the study variant: its counters and a stamp per pixel (light.frag, LampProbe); one frame in 5 s counts
-    auto& probe = usesSsboInit(vsm.lampProbe, (16 + size_t(zbuffer.w())*size_t(zbuffer.h()))*sizeof(uint32_t));
-    cmd.setBinding(7, probe);
-    if(vsm.lampArmed) {
-      push.probeStamp = ++vsm.lampStamp==0 ? ++vsm.lampStamp : vsm.lampStamp;
-      vsm.lampArmed   = false;
-      vsm.lampCounted = true;
-      }
-    }
-  if(lights.directLightPso==&shaders.lightsVsmProbe)
-    cmd.setPushData(&push, sizeof(push)); else
-    cmd.setPushData(&push.originLwc, sizeof(push.originLwc));
-  cmd.setPipeline(*pso);
-  cmd.draw(nullptr,ibo, 0,ibo.size(), 0,wview.lights().publishedCount());
-  }
-
-void Renderer::prepareSSAO(Encoder<CommandBuffer>& cmd, WorldView& wview) {
-  // a frame without SSAO breaks the history
-  if(!settings.zCloudShadowScale) {
-    ssao.valid = false;
-    return;
-    }
-  // the probes of -gi 1 trace the occlusion of their light themselves: their ambient takes only the short occlusion
-  // of what they do not see (graphics/contactao.h, probe_ambient.frag)
-  const bool contact = settings.giMethod==GiMethod::Probes;
-  if(contact && !ContactAo::enabled()) {
-    ssao.valid = false;
-    return;
-    }
-  // ssao: the projection comes from the scene (jittered, as the depth); the push carries the history's reprojection
-  struct PushSsao {
-    Matrix4x4 reproject;
-    uint32_t  frame   = 0;
-    uint32_t  reset   = 0;
-    uint32_t  fullSet = 0; // the whole set this frame, no history
-    uint32_t  flags   = 0; // 1 bench `ssao study 1`, 2 the short sphere over the GI probes
-    } push;
-  if(!camHistory.continuous)
-    ssao.valid = false;
-  // both ends with this frame's jitter, as the TAA does: a camera that stands still reads the same texel
-  const auto jitter = taa.active ? Taa::jitterMatrix(taa.jitter, uint32_t(zbuffer.w()), uint32_t(zbuffer.h()))
-                                 : Matrix4x4::mkIdentity();
-  push.reproject = ssao.valid ? Taa::reprojection(camHistory.cur, camHistory.prev, jitter) : Matrix4x4::mkIdentity();
-  push.frame     = ssao.frame;
-  push.reset     = ssao.valid && settings.ssaoHistory ? 0 : 1;
-  push.fullSet   = settings.ssaoHistory ? 0 : 1;
-  push.flags     = (benchSsaoStudy & 1u) | (contact ? 2u : 0u);
-
-  auto& device = Resources::device();
-  const auto aoSize = effectResolution();
-  if(ssao.ssaoBuf.size()!=aoSize || ssao.ssaoBlur.size()!=zbuffer.size() || ssao.depthHalf.size()!=aoSize) {
-    Resources::recycle(std::move(ssao.ssaoBuf));
-    Resources::recycle(std::move(ssao.ssaoBlur));
-    Resources::recycle(std::move(ssao.depthHalf));
-    Resources::recycle(std::move(ssao.history[0]));
-    Resources::recycle(std::move(ssao.history[1]));
-    ssao.ssaoBuf    = device.image2d(ssao.aoFormat, aoSize);
-    ssao.ssaoBlur   = device.image2d(ssao.aoFormat, zbuffer.size());
-    ssao.depthHalf  = device.image2d(TextureFormat::R32F, aoSize);
-    ssao.history[0] = device.image2d(TextureFormat::RGBA16F, aoSize);
-    ssao.history[1] = device.image2d(TextureFormat::RGBA16F, aoSize);
-    ssao.valid      = false;
-    push.reset      = 1;
-    }
-
-  cmd.setFramebuffer({});
-  // depth at the SSAO size for the samples of ssao.comp: the full buffer misses the cache under their scatter
-  cmd.setDebugMarker("SSAO-depth");
-  cmd.setBinding(0, zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(1, ssao.depthHalf);
-  cmd.setPipeline(shaders.ssaoDepth);
-  cmd.dispatchThreads(ssao.depthHalf.size());
-
-  cmd.setDebugMarker("SSAO");
-
-  cmd.setBinding(0, ssao.ssaoBuf);
-  cmd.setBinding(1, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(4, zbuffer,     Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(5, ssao.depthHalf, Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(6, ssao.history[ssao.cur^1], Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setBinding(7, ssao.history[ssao.cur]);
-  cmd.setBinding(8, gbufMotion, Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setPushData(&push, sizeof(push));
-  cmd.setPipeline(shaders.ssao);
-  cmd.dispatchThreads(ssao.ssaoBuf.size());
-  ssao.valid = true;
-  ssao.cur  ^= 1;
-  ssao.frame++;
-
-  cmd.setDebugMarker("SSAO-blur");
-  cmd.setBinding(0, ssao.ssaoBlur);
-  cmd.setBinding(1, wview.sceneGlobals().uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(2, ssao.ssaoBuf, Sampler::bilinear(ClampMode::ClampToEdge));
-  cmd.setBinding(3, zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
-  cmd.setPipeline(shaders.ssaoBlur);
-  cmd.dispatchThreads(ssao.ssaoBlur.size());
-  }
-
-void Renderer::prepareIrradiance(Encoder<CommandBuffer>& cmd, WorldView& wview) {
-  auto& scene = wview.sceneGlobals();
-
-  cmd.setDebugMarker("Irradiance");
-  cmd.setFramebuffer({});
-  cmd.setBinding(0, sky.irradianceLut);
-  cmd.setBinding(1, scene.uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(2, sky.viewCldLut, sky.sampler);
-  cmd.setPipeline(shaders.irradiance);
-  cmd.dispatch(1);
-  }
-
-
-void Renderer::readGiStats(uint8_t fId) {
-  // the counters this frame slot wrote last time: its fence has been waited for, the buffer is host-visible
-  if(!FrameProfile::enabled() || !gi.statsWritten[fId] || gi.stats[fId].isEmpty())
-    return;
-  uint32_t v[RendererInternal::giStatsCount] = {};
-  Resources::device().readBytes(gi.stats[fId], v, sizeof(v));
-  FrameProfile::add(FrameProfile::Amount::GiProbesLive,     v[0]);
-  FrameProfile::add(FrameProfile::Amount::GiProbesTraced,   v[1]);
-  FrameProfile::add(FrameProfile::Amount::GiProbesFromHits, v[4]);
-  FrameProfile::add(FrameProfile::Amount::GiProbesFreed,    v[5]);
-  gi.statsWritten[fId] = false;
   }
 
 void Renderer::captureTreeOcclusion(Attachment& result, uint8_t fId, WorldView& view, const Camera& camera, bool verify) {
@@ -2487,26 +1457,4 @@ Tempest::Attachment Renderer::screenshoot(uint8_t frameId, Tempest::Attachment&&
   pm.save("zbuffer.hdr");
 
   return img;
-  }
-
-float Renderer::internalResolutionScale() const {
-  if(settings.renderScale>0)
-    return settings.renderScale;
-  return Taa::internalScale(settings.vidResIndex, settings.taau);
-  }
-
-Size Renderer::effectResolution() const {
-  if(!settings.halfResAoFog)
-    return zbuffer.size();
-  return Size((zbuffer.w()+1)/2, (zbuffer.h()+1)/2);
-  }
-
-Size Renderer::internalResolution(Tempest::Size src) const {
-  if(settings.renderScale>0)
-    return Size(std::max(1, int(float(src.w)*settings.renderScale)), std::max(1, int(float(src.h)*settings.renderScale)));
-  if(settings.vidResIndex==0)
-     return src;
-  if(settings.vidResIndex==1)
-    return settings.taau ? Size(2*src.w/3, 2*src.h/3) : Size(3*src.w/4, 3*src.h/4);
-  return Size(src.w/2, src.h/2);
   }
