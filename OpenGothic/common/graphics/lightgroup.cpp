@@ -614,8 +614,14 @@ void LightGroup::prepareGlobals(Tempest::Encoder<Tempest::CommandBuffer>& cmd, u
 
   // publish the cookie handles by value and load the white fallback here, at prep: recording (Renderer::drawLights)
   // only reads publishedCookie, never cookieTex which tick/streaming mutate, nor a lazy loadTexture at record time
-  for(size_t i=0; i<cookieNames.size(); ++i)
-    pubCookie[i] = cookieTex[i]!=nullptr ? cookieTex[i]->shared() : Tempest::Texture2d();
+  for(size_t i=0; i<cookieNames.size(); ++i) {
+    if(cookieTex[i]!=nullptr) {
+      if(!pubCookie[i].sharesImpl(*cookieTex[i]))
+        pubCookie[i] = cookieTex[i]->shared();
+      } else if(!pubCookie[i].isEmpty()) {
+      pubCookie[i] = Tempest::Texture2d();
+      }
+    }
   if(pubCookieWhite.isEmpty()) {
     if(const auto* white = Resources::loadTexture(Tempest::Color(1,1,1,1)))
       pubCookieWhite = white->shared();

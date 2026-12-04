@@ -123,9 +123,18 @@ VPipeline::~VPipeline() {
 VkPipeline VPipeline::instance(const VkPipelineRenderingCreateInfoKHR& info, VkRenderPass pass, VkPipelineLayout pLay, size_t stride,
                                bool splitDescriptors) {
   assert(!splitDescriptors || supportsSplitDescriptors);
+  const uint32_t fastCnt = fastDrCount.load(std::memory_order_acquire);
+  for(uint32_t i=0; i<fastCnt; ++i)
+    if(fastDr[i].isCompatible(info,pLay,stride))
+      return fastDr[i].val;
+
   std::lock_guard<SpinLock> guard(syncInst);
 
   // The pipeline layout identifies the one-set and two-set variants.
+  const uint32_t curFast = fastDrCount.load(std::memory_order_relaxed);
+  for(uint32_t i=0; i<curFast; ++i)
+    if(fastDr[i].isCompatible(info,pLay,stride))
+      return fastDr[i].val;
   for(auto& i:instDr)
     if(i.isCompatible(info,pLay,stride))
       return i.val;
@@ -134,6 +143,11 @@ VkPipeline VPipeline::instance(const VkPipelineRenderingCreateInfoKHR& info, VkR
     val = initGraphicsPipeline(device,pLay,pass,&info,st,
                                decl.get(),declSize,stride,
                                tp,modules,splitDescriptors);
+    if(curFast<FastDrCount) {
+      fastDr[curFast] = InstDr(info,pLay,stride,val);
+      fastDrCount.store(curFast+1u, std::memory_order_release);
+      return val;
+      }
     instDr.emplace_back(info,pLay,stride,val);
     }
   catch(...) {
@@ -161,6 +175,9 @@ const VShader* VPipeline::findShader(ShaderReflection::Stage sh) const {
   }
 
 void VPipeline::cleanup() {
+  const uint32_t fastCnt = fastDrCount.load(std::memory_order_relaxed);
+  for(uint32_t i=0; i<fastCnt; ++i)
+    vkDestroyPipeline(device.device.impl,fastDr[i].val,nullptr);
   for(auto& i:instRp)
     vkDestroyPipeline(device.device.impl,i.val,nullptr);
   for(auto& i:instDr)

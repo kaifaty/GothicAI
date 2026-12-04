@@ -614,6 +614,8 @@ void WorldObjects::pinAnimationLodTargets() {
     if(!n.animLodTargeted) {
       n.setAnimationLodTargeted(true);
       animLodPinned.push_back(&n);
+      if(n.bodySuspended())
+        bodyCheckDirty = true;
       }
     };
   fighters.clear();

@@ -1499,7 +1499,7 @@ void WorldObjects::catchUpAnimation() {
     const bool needBodyScan = bodyCheckDirty || npcBodyCandidatesDirty || npcDispatchDirty ||
                               postPassCellChanges || heroChanged ||
                               !bodyCheckView || !bodyCheckView->sameView(view) ||
-                              !animLodPinned.empty() || BodyObservations::watchedCount()!=0 ||
+                              BodyObservations::watchedCount()!=0 ||
                               SimHooks::arenaFrozenWorld() || npcSimulationFixtureActive();
     if(needBodyScan) {
       refreshNpcCells();

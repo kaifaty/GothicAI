@@ -208,6 +208,8 @@ class VCommandBuffer:public AbstractGraphicsApi::CommandBuffer {
     VkPipelineLayout                        boundCompLayout   = VK_NULL_HANDLE;
     VkPipelineLayout                        pushLayout        = VK_NULL_HANDLE;
     VkBuffer                                curVbo            = VK_NULL_HANDLE;
+    VkBuffer                                curIbo            = VK_NULL_HANDLE;
+    Detail::IndexClass                      curIboCls         = Detail::IndexClass::i16;
     size_t                                  vboStride         = 0;
     bool                                    reuseDescriptorArrays = false;
     bool                                    splitDescriptors      = false;
