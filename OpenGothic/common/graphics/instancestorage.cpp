@@ -46,14 +46,18 @@ static void bitSetRange(std::vector<uint32_t>& b, size_t first, size_t count) {
     }
   }
 
-// Calls run(begin,end) for every run of set bits among the first `count`;
-// word(w) gives the w-th 32-bit word of the bit set.
+// Calls run(begin,end) for every run of set bits among the words [firstWord, endWord)
+// clamped to `count` total bits; word(w) gives the w-th 32-bit word of the bit set.
 template<class Word, class Run>
-static void scanRuns(size_t count, Word word, Run run) {
+static void scanRuns(size_t firstWord, size_t endWord, size_t count, Word word, Run run) {
   const size_t nWords = (count + 31) / 32;
+  if(endWord > nWords)
+    endWord = nWords;
+  if(firstWord >= endWord)
+    return;
   size_t begin = 0;
   bool   open  = false;
-  for(size_t w = 0; w < nWords; ++w) {
+  for(size_t w = firstWord; w < endWord; ++w) {
     uint32_t bits = word(w);
     if(w + 1 == nWords && (count & 31u) != 0)
       bits &= (1u << (count & 31u)) - 1u;
@@ -92,7 +96,7 @@ static void scanRuns(size_t count, Word word, Run run) {
       }
     }
   if(open)
-    run(begin, count);
+    run(begin, std::min(endWord * 32, count));
   }
 
 using namespace Tempest;
@@ -133,7 +137,7 @@ void InstanceStorage::Id::set(const Tempest::Matrix4x4* mat) {
     return;
   std::memcpy(data, mat, rgn.asize);
 
-  bitSetRange(owner->durty,rgn.begin/blockSz,(rgn.asize+blockSz-1)/blockSz);
+  owner->markDirtyRange(rgn.begin/blockSz,(rgn.asize+blockSz-1)/blockSz);
   }
 
 void InstanceStorage::Id::set(const Tempest::Matrix4x4& obj, size_t offset) {
@@ -146,11 +150,11 @@ void InstanceStorage::Id::set(const Tempest::Matrix4x4& obj, size_t offset) {
   if(data[offset] == obj)
     return;
   data[offset] = obj;
-  bitSet(owner->durty, (rgn.begin+offset*sizeof(Matrix4x4))/blockSz);
+  owner->markDirty((rgn.begin+offset*sizeof(Matrix4x4))/blockSz);
   }
 
 void InstanceStorage::Id::set(const void* data, size_t offset, size_t size) {
-  if(owner==nullptr)
+  if(owner==nullptr || size==0)
     return;
   if(owner->uploadPending.load(std::memory_order_acquire))
     owner->join();
@@ -161,24 +165,13 @@ void InstanceStorage::Id::set(const void* data, size_t offset, size_t size) {
   if(std::memcmp(src, dst, size)==0)
     return;
 
-  if(offset==0 && size==blockSz) {
-    std::memcpy(dst, src, blockSz);
-    bitSet(owner->durty, rgn.begin/blockSz);
-    return;
-    }
-
-  if((offset%blockSz)==0) {
-    for(size_t i=0; i<size; i+=blockSz) {
-      const size_t sz = std::min(blockSz, size-i);
-      std::memcpy(dst+i, src+i, sz);
-      bitSet(owner->durty, (rgn.begin + offset + i)/blockSz);
-      }
-    } else {
-    for(size_t i=0; i<size; ++i) {
-      dst[i] = src[i];
-      bitSet(owner->durty, (rgn.begin + offset + i)/blockSz);
-      }
-    }
+  std::memcpy(dst, src, size);
+  const size_t firstBlock = (rgn.begin + offset) / blockSz;
+  const size_t endBlock   = (rgn.begin + offset + size + blockSz - 1) / blockSz;
+  if(endBlock == firstBlock + 1)
+    owner->markDirty(firstBlock);
+  else
+    owner->markDirtyRange(firstBlock, endBlock - firstBlock);
   }
 
 
@@ -218,6 +211,8 @@ void InstanceStorage::setHistory(bool enabled) {
     join();
   history      = enabled;
   historyValid = false;
+  prevMinWord  = UINT32_MAX;
+  prevMaxWord  = 0;
   if(enabled) {
     // nothing of the frames before is known: the next commit copies all of cur
     durtyPrev.assign(durty.size(), 0);
@@ -239,9 +234,31 @@ const Tempest::StorageBuffer& InstanceStorage::ssboPrev() const {
   return dataGpu;
   }
 
+void InstanceStorage::noteDirtyWords(uint32_t firstWord, uint32_t endWord) {
+  uint32_t curMin = dirtyMinWord.load(std::memory_order_relaxed);
+  while(firstWord < curMin &&
+        !dirtyMinWord.compare_exchange_weak(curMin, firstWord, std::memory_order_relaxed)) {}
+  uint32_t curMax = dirtyMaxWord.load(std::memory_order_relaxed);
+  while(endWord > curMax &&
+        !dirtyMaxWord.compare_exchange_weak(curMax, endWord, std::memory_order_relaxed)) {}
+  }
+
+void InstanceStorage::markDirty(size_t blockId) {
+  bitSet(durty, blockId);
+  const uint32_t w = uint32_t(blockId / 32);
+  noteDirtyWords(w, w + 1);
+  }
+
+void InstanceStorage::markDirtyRange(size_t firstBlock, size_t count) {
+  if(count==0)
+    return;
+  bitSetRange(durty, firstBlock, count);
+  noteDirtyWords(uint32_t(firstBlock / 32), uint32_t((firstBlock + count - 1) / 32 + 1));
+  }
+
 void InstanceStorage::pushCopies(std::vector<Copy>& out, size_t firstBlock, size_t endBlock) {
   // one workgroup of patch_copy.comp per Copy
-  static constexpr uint32_t chunkSz = 1024;
+  static constexpr uint32_t chunkSz = 4096;
   uint32_t at   = uint32_t(firstBlock*blockSz);
   uint32_t size = uint32_t((endBlock-firstBlock)*blockSz);
   while(size>0) {
@@ -256,12 +273,20 @@ void InstanceStorage::pushCopies(std::vector<Copy>& out, size_t firstBlock, size
 
 InstanceStorage::Plan InstanceStorage::planCommit(size_t gpuCapacity, bool deferCopy) {
   Plan plan;
+  const size_t   nWords  = (blockCnt + 31) / 32;
+  const uint32_t rawMin  = dirtyMinWord.exchange(UINT32_MAX, std::memory_order_relaxed);
+  const uint32_t rawMax  = dirtyMaxWord.exchange(0, std::memory_order_relaxed);
+  const size_t   curBegW = rawMin < rawMax ? std::min<size_t>(rawMin, nWords) : nWords;
+  const size_t   curEndW = rawMin < rawMax ? std::min<size_t>(rawMax, nWords) : 0;
+
   if(gpuCapacity!=commitBytes()) {
     // cur (and prev) are recreated from dataCpu: nothing is pending, no motion in this frame
     plan.grow = true;
     std::memset(durty.data(), 0, durty.size()*sizeof(uint32_t));
     if(history) {
       std::fill(durtyPrev.begin(), durtyPrev.end(), 0);
+      prevMinWord = UINT32_MAX;
+      prevMaxWord = 0;
       if(hasFresh) {
         std::fill(fresh.begin(), fresh.end(), 0);
         hasFresh = false;
@@ -275,12 +300,12 @@ InstanceStorage::Plan InstanceStorage::planCommit(size_t gpuCapacity, bool defer
   copySpans.clear();
   size_t payloadSize = 0;
   { FrameProfile::Scope z(FrameProfile::Zone::StoragePlanScan);
-  scanRuns(blockCnt, [this](size_t w){ return durty[w]; }, [&](size_t begin, size_t end) {
+  scanRuns(curBegW, curEndW, blockCnt, [this](size_t w){ return durty[w]; }, [&](size_t begin, size_t end) {
     uint32_t dst  = uint32_t(begin*blockSz);
     uint32_t size = uint32_t((end-begin)*blockSz);
     copySpans.push_back(CopySpan{dst, uint32_t(payloadSize), size});
 
-    constexpr uint32_t chunkSz = 256;
+    constexpr uint32_t chunkSz = 4096;
     Path p = {};
     p.dst  = dst;
     p.src  = uint32_t(payloadSize);
@@ -302,22 +327,34 @@ InstanceStorage::Plan InstanceStorage::planCommit(size_t gpuCapacity, bool defer
     fresh    .resize(durty.size(), 0);
     saveBlock.clear();
     freshBlock.clear();
+    const size_t prevBegW = prevMinWord < prevMaxWord ? std::min<size_t>(prevMinWord, nWords) : nWords;
+    const size_t prevEndW = prevMinWord < prevMaxWord ? std::min<size_t>(prevMaxWord, nWords) : 0;
+    const size_t histBegW = std::min(curBegW, prevBegW);
+    const size_t histEndW = std::max(curEndW, prevEndW);
     if(!historyValid) {
       // first commit with history: after the patch prev becomes a full copy of cur
       pushCopies(freshBlock, 0, (dataCpu.size()+blockSz-1)/blockSz);
       } else {
       // 1. save: dirty now or in the previous commit; cur still holds the previous state
-      scanRuns(blockCnt, [this](size_t w){ return durty[w] | durtyPrev[w]; }, [this](size_t b, size_t e){
+      scanRuns(histBegW, histEndW, blockCnt, [this](size_t w){ return durty[w] | durtyPrev[w]; }, [this](size_t b, size_t e){
         pushCopies(saveBlock, b, e);
         });
       // 3. fresh: a new Id's past is its present
       if(hasFresh) {
-        scanRuns(blockCnt, [this](size_t w){ return fresh[w]; }, [this](size_t b, size_t e){
+        scanRuns(0, nWords, blockCnt, [this](size_t w){ return fresh[w]; }, [this](size_t b, size_t e){
           pushCopies(freshBlock, b, e);
           });
         }
       }
-    std::memcpy(durtyPrev.data(), durty.data(), durty.size()*sizeof(uint32_t));
+    if(histBegW < histEndW)
+      std::memcpy(durtyPrev.data() + histBegW, durty.data() + histBegW, (histEndW - histBegW)*sizeof(uint32_t));
+    if(curBegW < curEndW) {
+      prevMinWord = uint32_t(curBegW);
+      prevMaxWord = uint32_t(curEndW);
+      } else {
+      prevMinWord = UINT32_MAX;
+      prevMaxWord = 0;
+      }
     if(hasFresh) {
       std::memset(fresh.data(), 0, fresh.size()*sizeof(uint32_t));
       hasFresh = false;
@@ -325,7 +362,8 @@ InstanceStorage::Plan InstanceStorage::planCommit(size_t gpuCapacity, bool defer
     historyValid = true;
     }
     }
-  std::memset(durty.data(), 0, durty.size()*sizeof(durty[0]));
+  if(curBegW < curEndW)
+    std::memset(durty.data() + curBegW, 0, (curEndW - curBegW)*sizeof(durty[0]));
 
   const bool copies = history && (saveBlock.size()>0 || freshBlock.size()>0);
   if(patchBlock.size()==0 && !copies)
@@ -520,7 +558,7 @@ InstanceStorage::Id InstanceStorage::alloc(const size_t size) {
   // GPU capacity is page-rounded and its unused tail is uninitialized. Upload
   // every newly reserved block, including padding, even if the first palette is
   // zero or a later realloc exposes padding without changing the CPU bytes.
-  bitSetRange(durty,r.begin/blockSz,r.size/blockSz);
+  markDirtyRange(r.begin/blockSz,r.size/blockSz);
   if(history) {
     durtyPrev.resize(durty.size(), 0);
     fresh    .resize(durty.size(), 0);
@@ -561,7 +599,7 @@ bool InstanceStorage::realloc(Id& id, const size_t size) {
 
   auto data = dataCpu.data();
   std::memcpy(data+next.rgn.begin, data+id.rgn.begin, id.rgn.asize);
-  bitSetRange(durty,next.rgn.begin/blockSz,(id.rgn.asize+blockSz-1)/blockSz);
+  markDirtyRange(next.rgn.begin/blockSz,(id.rgn.asize+blockSz-1)/blockSz);
   id = std::move(next);
   return true;
   }

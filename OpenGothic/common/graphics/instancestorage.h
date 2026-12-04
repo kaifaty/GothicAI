@@ -104,11 +104,18 @@ class InstanceStorage {
     size_t commitBytes() const;
     Plan   planCommit(size_t gpuCapacity, bool deferCopy = false);
     void   materializePatch();
+    void   markDirty(size_t blockId);
+    void   markDirtyRange(size_t firstBlock, size_t blockCount);
+    void   noteDirtyWords(uint32_t firstWord, uint32_t endWord);
     void   markFresh(const Range& r);
     void   pushCopies(std::vector<Copy>& out, size_t firstBlock, size_t endBlock);
 
     std::vector<Range>      rgn;
     std::vector<uint32_t>   durty;
+    std::atomic<uint32_t>   dirtyMinWord {UINT32_MAX};
+    std::atomic<uint32_t>   dirtyMaxWord {0};
+    uint32_t                prevMinWord  = UINT32_MAX;
+    uint32_t                prevMaxWord  = 0;
     size_t                  blockCnt = 0;
 
     Tempest::StorageBuffer  patchGpu[Resources::MaxFramesInFlight];

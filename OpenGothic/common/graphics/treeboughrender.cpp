@@ -422,13 +422,13 @@ void TreeBoughRender::countCoverage(Encoder<CommandBuffer>& enc, const Texture2d
   }
 
 void TreeBoughRender::draw(Encoder<CommandBuffer>& enc, DrawCommands::HistoryDraw history) {
+  DrawCommands::PassBindState bindState;
   for(size_t i=0; i<pubCommands.size(); ++i) {
     const auto& c = pubCommands[i].draw;
     const auto pso = history==DrawCommands::HistoryDraw::Off ? c.pMain : c.pHistoryGBuffer;
     if(c.maxPayload==0 || pso==nullptr)
       continue;
-    owner.setBindings(enc,c,SceneGlobals::V_Main);
-    enc.setBinding(DrawCommands::L_Payload,payload);
+    owner.setBindings(enc,c,SceneGlobals::V_Main,payload,bindState);
     const uint32_t push[] = {c.firstPayload,c.isMeshShader() ? pubCommands[i].unit : c.maxPayload};
     enc.setPushData(push);
     enc.setPipeline(*pso);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <array>
+#include <atomic>
 #include <vector>
 #include <mutex>
 #include <span>
@@ -22,11 +24,17 @@ class VPoolCache {
     ~VPoolCache();
 
     struct BindlessLayoutCache {
-      SpinLock              sync;
-      uint32_t              caps[4] = {};
-      uint32_t              nCaps   = 0;
-      VkDescriptorSetLayout dLay    = VK_NULL_HANDLE;
-      VkPipelineLayout      pLay    = VK_NULL_HANDLE;
+      static constexpr size_t FastCount = 4;
+      struct Entry {
+        uint32_t              caps[4] = {};
+        uint32_t              nCaps   = 0;
+        VkDescriptorSetLayout dLay    = VK_NULL_HANDLE;
+        VkPipelineLayout      pLay    = VK_NULL_HANDLE;
+        };
+      std::atomic<uint32_t>        fastCount{0};
+      std::array<Entry, FastCount> fast;
+      SpinLock                     sync;
+      Entry                        overflow;
       };
 
     using PushBlock  = ShaderReflection::PushBlock;
@@ -51,6 +59,11 @@ class VPoolCache {
     VkDescriptorPool allocPool();
     void             freePool(VkDescriptorPool p);
 
+    void             resolveBindlessLayout(const PushBlock &pb, const LayoutDesc& layout, const Bindings& binding,
+                                           BindlessLayoutCache* layoutCache,
+                                           VkDescriptorSetLayout& outDLay, VkPipelineLayout& outPLay);
+    Inst             allocBindlessWithLayout(VkDescriptorSetLayout dLay, VkPipelineLayout pLay,
+                                             const LayoutDesc& layout, const Bindings& binding);
     Inst             allocBindless(const PushBlock &pb, const LayoutDesc& layout, const Bindings& binding,
                                    BindlessLayoutCache* layoutCache = nullptr);
     SplitInst        allocSplit(const PushBlock& pb, const LayoutDesc& layout, const Bindings& binding);
