@@ -181,7 +181,9 @@ void Settings::load(std::u16string_view systemIni, std::u16string_view userIni) 
   // OPENGOTHIC_GRASS overrides it
   defaults->set("INTERNAL",     "grass", 2);
   defaults->set("INTERNAL",     "grassAuto", 1); // graphics/grass/grassauto.h: world-wide biome grass
-  defaults->set("INTERNAL",     "grassBend", 1); // graphics/grass/grassauto.h: hero grass parting
+  defaults->set("INTERNAL",     "grassBend", 1); // graphics/grass/grassbend.h: multi-actor elastic grass bending
+  defaults->set("INTERNAL",     "grassFlora", 1); // graphics/grass/grassflora.h: meadow wildflowers, forest ferns & swamp cattails
+  defaults->set("INTERNAL",     "aquaticFlora", 1); // graphics/aquaticflora.h: modern pond duckweed, lily pads, blossoms & reeds
   defaults->set("INTERNAL",     "gpuParticles", 1); // graphics/pfx/gpuparticles.h: GPU compute particle & micro-debris pool
   defaults->set("INTERNAL",     "clothGpu", 1);     // graphics/clothgpu.h: GPU XPBD compute cloth solver & renderer
   defaults->set("INTERNAL",     "elementalField", 1); // physics/elementalfield.h: Stage 3 fire/ice/water ElementalField + EnvField clipmap

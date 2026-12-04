@@ -3,6 +3,7 @@
 #include <chrono>
 
 #include "graphics/grass/grassauto.h"
+#include "graphics/grass/grassflora.h"
 #include "graphics/grass/grassdiag.h"
 #include "graphics/grass/grasscull.h"
 #include "graphics/grass/grassgrounddiag.h"
@@ -89,6 +90,17 @@ bool grassCommand(const std::vector<std::string>& a,World& w) {
       Grass::setBenchBend(0);
     else
       arenaAbort("grass bend expects on, off or default");
+    return true;
+    }
+  if(a[1]=="flora") {
+    if(a.size()<3 || a[2]=="default")
+      Grass::setBenchFlora(-1);
+    else if(a[2]=="on" || a[2]=="1")
+      Grass::setBenchFlora(1);
+    else if(a[2]=="off" || a[2]=="0")
+      Grass::setBenchFlora(0);
+    else
+      arenaAbort("grass flora expects on, off or default");
     return true;
     }
   if(a[1]!="wait" && a[1]!="stats")

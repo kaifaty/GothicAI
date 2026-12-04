@@ -108,6 +108,7 @@ class GrassField final {
       CullStats cull;
       };
     Stats stats() const { return last; }
+    bool  hasLiveCells() const { return last.cells > 0; }
     // nothing is being built for the camera's place of the last frame, and no chunk came since; without the blades
     // (the ground's look alone) no cell is ever built. The borders are those of the chunks that are in
     bool  ready() const {
@@ -164,11 +165,12 @@ class GrassField final {
     struct Draw final {
       const Cell* cell      = nullptr;
       uint16_t    slot      = 0;
-      bool        fine      = false;
+      uint8_t     kind      = 0;
       uint8_t     links     = 0;
       uint32_t    count     = 0;
       uint32_t    table     = 0;
       uint32_t    instances = 0;
+      bool        fine() const { return kind==1; }
       };
 
     struct Job final {

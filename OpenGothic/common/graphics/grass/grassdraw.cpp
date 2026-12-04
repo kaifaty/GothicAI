@@ -103,15 +103,18 @@ void GrassField::prepare(uint8_t fId) {
       dr.instances = spans.finish();
       st.instances += dr.instances;
       st.drawn     += dr.count;
-      st.fine      += dr.fine ? dr.count : 0;
+      st.fine      += dr.fine() ? dr.count : 0;
       st.triangles += size_t(dr.count)*size_t(2*dr.links-1);
       draws.push_back(dr);
       dr.count = 0;
       };
+    const bool allowFlora = Grass::floraEnabled();
     for(size_t bi=0; bi<c.batches.size(); ++bi) {
       const auto& b    = c.batches[bi];
+      if(!allowFlora && Grass::isFloraKind(b.kind))
+        continue;
       const bool  fine = b.kind==1;
-      if(dr.count!=0 && (dr.slot!=b.slot || dr.fine!=fine))
+      if(dr.count!=0 && (dr.slot!=b.slot || dr.kind!=b.kind))
         flush();
       if(squares && int32_t(b.square)!=tested) {
         tested = int32_t(b.square);
@@ -160,7 +163,7 @@ void GrassField::prepare(uint8_t fId) {
       if(dr.count==0) {
         dr.cell  = &c;
         dr.slot  = b.slot;
-        dr.fine  = fine;
+        dr.kind  = b.kind;
         dr.links = links;
         dr.table = uint32_t(spanCpu.size());
         spans.reset();
@@ -217,6 +220,14 @@ void GrassField::draw(Encoder<CommandBuffer>& cmd, uint8_t fId, bool historyOwne
       cmd.setBinding(6, *scene.envFieldTex, Sampler::bilinear(ClampMode::ClampToEdge));
     else
       cmd.setBinding(6, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
+    if(scene.grassBendTex!=nullptr && !scene.grassBendTex->isEmpty())
+      cmd.setBinding(7, *scene.grassBendTex, Sampler::bilinear(ClampMode::ClampToEdge));
+    else
+      cmd.setBinding(7, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
+    if(scene.grassBendPrevTex!=nullptr && !scene.grassBendPrevTex->isEmpty())
+      cmd.setBinding(8, *scene.grassBendPrevTex, Sampler::bilinear(ClampMode::ClampToEdge));
+    else
+      cmd.setBinding(8, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
     const Cell* cellBound = nullptr;
     size_t      slotBound = size_t(-1);
     for(size_t i=0; i<draws.size(); ++i) {
@@ -230,8 +241,8 @@ void GrassField::draw(Encoder<CommandBuffer>& cmd, uint8_t fId, bool historyOwne
       push.table        = cull ? uint32_t(i) : dr.table;
       push.segments     = dr.links;
       push.pack         = pack;
-      push.kind         = p.kind;
-      push.shape        = Grass::bladeShape(dr.fine, FineFull);
+      push.kind         = dr.kind;
+      push.shape        = Grass::bladeShape(dr.fine(), FineFull);
       const auto* sward = slotSward[dr.slot];
       push.swardK       = (sward!=nullptr && p.tile>0.f) ? 1.f/p.tile : 0.f;
       if(cellBound!=&c) {

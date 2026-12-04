@@ -71,6 +71,7 @@ void Shaders::compileGrassShaders(bool historySupported) {
     grass[1] = device.pipeline(Triangles, state, vs, fsHistory);
     }
   grassContactMask = computeShader("grass_contact_mask.comp.sprv");
+  grassBend        = computeShader("grass_bend.comp.sprv");
   if(Grass::gpuCullEnabled()) {
     const auto compact = GothicShader::get("grass_cull.vert.sprv");
     const auto vsCompact = device.shader(compact.data, compact.len);
@@ -115,8 +116,8 @@ void GrassField::cull(Encoder<CommandBuffer>& cmd, uint8_t fId, const Texture2d&
     if(cellBuffers.empty() || cellBuffers.back()!=&c.gpu)
       cellBuffers.push_back(&c.gpu);
     const auto drawIndex = uint32_t(drawData.size());
-    drawData.push_back({Grass::bladeOrigin(c.cx, c.cz, c.minY), Grass::bladeShape(draw.fine, FineFull),
-                        uint32_t(cellBuffers.size()-1), slotParams[draw.slot].kind});
+    drawData.push_back({Grass::bladeOrigin(c.cx, c.cz, c.minY), Grass::bladeShape(draw.fine(), FineFull),
+                        uint32_t(cellBuffers.size()-1), draw.kind});
     windows.push_back({windowStart, 0});
     windowStart += draw.count;
 

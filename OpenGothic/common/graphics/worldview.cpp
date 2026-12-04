@@ -830,6 +830,9 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
   if(grass) {
     FrameProfile::Scope z(FrameProfile::Zone::GrassUpdate);
     grass->update();
+    grassBend.prepare(sGlobal, camera.originLwc(), tickCount, Grass::bendEnabled() && grass->hasLiveCells());
+    } else {
+    grassBend.prepare(sGlobal, camera.originLwc(), tickCount, false);
     }
   landscapeSeams.commit(sGlobal);
   { FrameProfile::Scope z(FrameProfile::Zone::CommitUbo); sGlobal.commitUbo(fId); }
@@ -1014,6 +1017,7 @@ HairRenderer::Item WorldView::addHair(const HairAsset* asset, const Tempest::Tex
   }
 
 void WorldView::prepareGrass(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId, const Texture2d& hiZ, float depthRoundoff) {
+  grassBend.dispatch(cmd);
   if(grass) {
     grass->cull(cmd, fId, hiZ, depthRoundoff);
     }

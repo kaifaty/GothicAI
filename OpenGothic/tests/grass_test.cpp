@@ -6,8 +6,10 @@
 // data.
 #include "graphics/foliagefront.h"
 #include "graphics/grass/grassauto.h"
+#include "graphics/grass/grassbend.h"
 #include "graphics/grass/grassdiag.h"
 #include "graphics/grass/grassfield.h"
+#include "graphics/grass/grassflora.h"
 #include "graphics/grass/grasspack.h"
 #include "graphics/grass/grassparams.h"
 #include "graphics/grass/grassplace.h"
@@ -1349,6 +1351,88 @@ void autoBiomes() {
   Grass::setBenchBend(-1);
   Grass::setAutoSwitch(true, true);
   require(Grass::autoEnabled() && Grass::bendEnabled(), "switches restored to true");
+
+  // GrassAuto v2: GrassBend math & height-band isolation
+  {
+    int32_t cx0 = 0, cz0 = 0, cx1 = 0, cz1 = 0;
+    float ox0 = 0.f, oz0 = 0.f, ox1 = 0.f, oz1 = 0.f;
+    GrassBend::snapGridOrigin(1000.f, -2000.f, cx0, cz0, ox0, oz0);
+    GrassBend::snapGridOrigin(1000.f + GrassBend::CellSizeCm * 3.f, -2000.f - GrassBend::CellSizeCm * 2.f, cx1, cz1, ox1, oz1);
+    require(cx1 - cx0 == 3 && cz1 - cz0 == -2, "GrassBend grid snaps by integer texels");
+    require(std::fabs((ox1 - ox0) - 3.f * GrassBend::CellSizeCm) < 1e-3f, "GrassBend world origin shifts by exact cell multiples");
+    const float d0 = GrassBend::decayFactor(0.f, GrassBend::RecoveryTauSec);
+    const float d1 = GrassBend::decayFactor(0.016f, GrassBend::RecoveryTauSec);
+    const float d2 = GrassBend::decayFactor(0.10f, GrassBend::RecoveryTauSec);
+    require(d0 == 1.f && d1 < 1.f && d1 > d2 && d2 > 0.f, "GrassBend elastic recovery decays monotonically");
+    require(GrassBend::isWithinHeightBand(100.f, 180.f), "GrassBend affects grass at ground height");
+    require(!GrassBend::isWithinHeightBand(100.f, 320.f), "GrassBend ignores actor on bridge above grass");
+  }
+
+  // GrassAuto v2: botanical flora (wildflowers, woodland ferns & swamp cattails)
+  {
+    require(Grass::heightStep(Grass::KindCattail) == Grass::CattailHeightStep, "cattail uses 0.50 cm height step");
+    require(Grass::isFloraKind(Grass::KindFlower) && Grass::isFloraKind(Grass::KindFern) && Grass::isFloraKind(Grass::KindCattail),
+            "flora kind classification");
+    require(!Grass::isFloraKind(0) && !Grass::isFloraKind(1) && !Grass::isFloraKind(Grass::KindEar),
+            "regular grass and rye ears are not flora kinds");
+
+    // Verify biome params populate flora style and deterministic placement produces organic non-zero clusters.
+    const auto pMeadow = Grass::biomeParams(Grass::Biome::Meadow);
+    const auto pForest = Grass::biomeParams(Grass::Biome::Forest);
+    const auto pSwamp  = Grass::biomeParams(Grass::Biome::Swamp);
+    require(pMeadow.flora == uint8_t(Grass::FloraStyle::Meadow), "meadow gets Meadow flora");
+    require(pForest.flora == uint8_t(Grass::FloraStyle::Forest), "forest gets Forest flora");
+    require(pSwamp.flora  == uint8_t(Grass::FloraStyle::Swamp),  "swamp gets Swamp flora");
+
+    for(int32_t x = -5000; x <= 5000; x += 317)
+      for(int32_t z = -5000; z <= 5000; z += 317)
+        require(Grass::floraPatchDensity(x * 16, z * 16, 480 * 16, 0xF107u) <= 255u,
+                "floraPatchDensity stays strictly within 0..255");
+
+    Grass::Summary wide;
+    addField(wide, -800.f, -800.f, 3200.f, 3200.f, 0.f, 0);
+    size_t meadowTotal = 0, flowers = 0, ferns = 0, cattails = 0;
+    for(int32_t cz = 0; cz < 5; ++cz) {
+      for(int32_t cx = 0; cx < 5; ++cx) {
+        const auto mCell = build(wide, cx, cz, pMeadow);
+        meadowTotal += mCell.blades.size();
+        for(const auto& b : mCell.batches)
+          if(b.kind == Grass::KindFlower) flowers += b.count;
+        const auto fCell = build(wide, cx, cz, pForest);
+        for(const auto& b : fCell.batches)
+          if(b.kind == Grass::KindFern) ferns += b.count;
+        const auto sCell = build(wide, cx, cz, pSwamp);
+        for(const auto& b : sCell.batches)
+          if(b.kind == Grass::KindCattail) {
+            cattails += b.count;
+            const auto info = Grass::decode(sCell.blades[b.first], cx, cz, sCell.minY, b.kind);
+            require(info.height >= 60.f && info.height <= 125.f, "cattail decodes to tall reed height");
+            }
+        }
+      }
+    require(flowers > 50u && flowers * 12u < meadowTotal,
+            "meadow spawns naturally sparse wildflowers (<8% of blades, never solid carpet)");
+    require(ferns > 50u,    "forest spawns woodland ferns");
+    require(cattails > 20u, "swamp spawns tall cattails");
+
+    // Rye crop fields (KindEar) must NEVER receive wildflowers or ferns.
+    auto pEar = pMeadow;
+    pEar.kind = Grass::KindEar;
+    const auto earCell = build(wide, 1, 1, pEar);
+    for(const auto& b : earCell.batches)
+      require(!Grass::isFloraKind(b.kind), "KindEar crop field stays pure rye without wildflowers");
+
+    // Flora switch & bench override precedence.
+    Grass::setFloraSwitch(false);
+    require(!Grass::floraEnabled(), "flora switch false");
+    Grass::setBenchFlora(1);
+    require(Grass::floraEnabled(), "bench flora on overrides ini");
+    Grass::setBenchFlora(0);
+    require(!Grass::floraEnabled(), "bench flora off overrides ini");
+    Grass::setBenchFlora(-1);
+    Grass::setFloraSwitch(true);
+    require(Grass::floraEnabled(), "flora switch restored to true");
+  }
   }
 
 }

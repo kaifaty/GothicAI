@@ -110,6 +110,8 @@ uint16_t GrassField::slotOf(const asset::Material& m) {
     }
   if(const auto it = slotByTexture.find(name); it!=slotByTexture.end())
     return it->second;
+  if(explicitRec && params.kind!=Grass::KindEar && params.flora==0u)
+    params.flora = uint8_t(Grass::classifyBiome(m.texture, m.name, m.group));
   if(explicitRec && layers) {
     // the ground's own layers: the sward lies by the cover's rule, a blade takes its colour from the sward's map
     if(const auto g = Resources::groundParams(name); g.ground.on) {
@@ -405,9 +407,12 @@ void GrassField::upload(Cell& c, Done&& d) {
     return;
   c.batches = std::move(d.blades.batches);
   c.reach   = 80.f;
-  for(const auto& b:c.batches)
+  for(const auto& b:c.batches) {
     if(b.kind==Grass::KindEar)
-      c.reach = Grass::EarTop;
+      c.reach = std::max(c.reach, Grass::EarTop);
+    else if(b.kind==Grass::KindCattail)
+      c.reach = std::max(c.reach, 130.f);
+    }
   c.ranks.resize(c.count);
   for(size_t i=0; i<c.count; ++i)
     c.ranks[i] = uint8_t(d.blades.blades[i].w[1] >> 24);

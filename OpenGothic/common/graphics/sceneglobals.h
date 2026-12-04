@@ -63,6 +63,7 @@ class SceneGlobals final {
       VF2_WINDOW_AUTO     = 0x80,
       VF2_HEARTH_FIRE     = 0x100,
       VF2_RIVER_FLOW      = 0x200,
+      VF2_AQUATIC_FLORA   = 0x400,
       };
 
     static bool isShadowView(VisCamera v);
@@ -128,6 +129,10 @@ class SceneGlobals final {
     void setRiverFlow(bool enabled,
                       const Tempest::Vec4& flowParams, const Tempest::Texture2d* flowTex,
                       const Tempest::Vec4& simParams,  const Tempest::StorageImage* simTex);
+    // GrassAuto v2 multi-actor elastic bend field (graphics/grass/grassbend.h) & aquatic pond flora (graphics/aquaticflora.h)
+    void setGrassBendGrid(const Tempest::Vec4& curGrid,  const Tempest::StorageImage* curTex,
+                          const Tempest::Vec4& prevGrid, const Tempest::StorageImage* prevTex);
+    void setAquaticFlora(bool enabled);
 
     void setTime(uint64_t time);
     void commitUbo(uint8_t fId);
@@ -198,6 +203,9 @@ class SceneGlobals final {
     // Stage 2 RiverFlow LOD 1 (128x128 RGBA8) & LOD 0 (256x256 RGBA16F) maps (graphics/riverflow.h)
     const Tempest::Texture2d*         riverFlowTex   = nullptr;
     const Tempest::StorageImage*      riverSimTex    = nullptr;
+    // GrassAuto v2 multi-actor elastic bend ping-pong images (256x256 RGBA16F, graphics/grass/grassbend.h)
+    const Tempest::StorageImage*      grassBendTex     = nullptr;
+    const Tempest::StorageImage*      grassBendPrevTex = nullptr;
 
     const Tempest::StorageBuffer*     lights        = nullptr;
     // the meadows' borders with a verge (GrassField, shader/grass/grass_border.glsl); without a field the buffer
@@ -299,6 +307,8 @@ class SceneGlobals final {
       Tempest::Vec4                   worldWindPrev         = {}; // previous frame for TAA motion vectors
       Tempest::Vec4                   riverFlow             = {}; // xy: LOD1 origin XZ (cm), z: 1/9600, w: active 0|1
       Tempest::Vec4                   riverSim              = {}; // xy: LOD0 origin XZ (cm), z: 1/3200, w: active 0|1
+      Tempest::Vec4                   grassBendGrid         = {}; // xy: bend origin XZ (cm), z: 1/3200, w: active 0|1
+      Tempest::Vec4                   grassBendGridPrev     = {}; // previous frame grid for TAA motion vectors
       };
 
     Tempest::UniformBuffer<UboGlobal> uboGlobalPf[Resources::MaxFramesInFlight][V_Count];

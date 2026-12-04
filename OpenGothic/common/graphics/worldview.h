@@ -22,6 +22,8 @@
 #include "landscapeseamfield.h"
 #include "waterfalls.h"
 #include "riverflow.h"
+#include "graphics/grass/grassauto.h"
+#include "graphics/grass/grassbend.h"
 #include "sceneglobals.h"
 #include "visualobjects.h"
 
@@ -194,6 +196,16 @@ class WorldView {
     const RiverSystem&     rivers() const     { return riverSys; }
     void                   setRiverActors(const RiverFlow::ActorInput* actors, size_t count) {
       riverSys.setActors(actors, count);
+      std::array<GrassBend::ActorInput, GrassBend::MaxActors> gActors;
+      const size_t gn = std::min(count, gActors.size());
+      for(size_t i = 0; i < gn; ++i) {
+        gActors[i].id       = actors[i].id;
+        gActors[i].x        = actors[i].pos.x;
+        gActors[i].y        = actors[i].pos.y;
+        gActors[i].z        = actors[i].pos.z;
+        gActors[i].radiusCm = Grass::BendRadiusCm;
+        }
+      grassBend.setActors(gActors.data(), gn);
       }
     const DrawClusters& clusters() const;
     const DrawBuckets&  drawBuckets() const;
@@ -213,6 +225,7 @@ class WorldView {
     LandscapeSeamField landscapeSeams;
     WaterfallSystem    waterfallSys;
     RiverSystem        riverSys;
+    GrassBendField     grassBend;
     VisualObjects      visuals;
 
     MeshObjects   objGroup;

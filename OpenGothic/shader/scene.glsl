@@ -93,6 +93,8 @@ struct SceneDesc {
   vec4  worldWindPrev;         // previous frame worldWind for TAA motion vectors
   vec4  riverFlow;             // xy: LOD1 flow field origin XZ (cm), z: 1/9600, w: active (0 or 1)
   vec4  riverSim;              // xy: LOD0 2.5D sim origin XZ (cm), z: 1/3200, w: active (0 or 1)
+  vec4  grassBendGrid;         // xy: elastic bend grid origin XZ (cm), z: 1/3200, w: active (0 or 1)
+  vec4  grassBendGridPrev;     // previous frame bend grid for TAA motion vectors
   };
 
 // bench `vsm study <bits>`: the shadow test on a mesh's facets (reports/render-features/2026-11-11-facet-shards)
@@ -206,6 +208,7 @@ const uint VF2_FOLIAGE_AUTO    = 0x40; // world-wide automatic living foliage wi
 const uint VF2_WINDOW_AUTO     = 0x80;  // world-wide automatic glowing night windows (windowauto.h)
 const uint VF2_HEARTH_FIRE     = 0x100; // world-wide automatic procedural HDR fire & breathing hearth embers (hearthfire.h)
 const uint VF2_RIVER_FLOW      = 0x200; // rivers, mountain streams & progressive 2.5D GPU flow solver (water/river_flow.glsl)
+const uint VF2_AQUATIC_FLORA   = 0x400; // modern aquatic & lakeside flora: duckweed, lily pads, blossoms & reeds (aquatic_flora.glsl)
 
 const uint BK_SOLID = 0x1;
 const uint BK_SKIN  = 0x2;
@@ -241,7 +244,9 @@ const uint BK_WATERFALL = 0x40000000; // falling waterfall curtain (water/waterf
 const uint BK_WATERFALL_FOAM = 0x80000000; // waterfall plunge-pool collar & rock splash decals (water/waterfall.glsl)
 
 // Bucket::extraFlags (second 32-bit flag word, occupies former landscapePad1 slot -> sizeof(Bucket) unchanged at 160 B)
-const uint BK2_STREAM_BED = 0x1; // solid mountain creek bed (NW_NATURE_SMALL_STREAM_01): wet flowing water-film in GBuffer
+const uint BK2_STREAM_BED    = 0x1; // solid mountain creek bed (NW_NATURE_SMALL_STREAM_01): wet flowing water-film in GBuffer
+const uint BK2_AQUATIC_SHIFT = 1u;  // bits 1..3: AquaticFlora::Class (1=Duckweed, 2=LilyPad, 3=LilyFlower, 4=WaterReed)
+const uint BK2_AQUATIC_MASK  = 0xEu;
 
 // Strands in a shadow view: the first part of the list casts the shadow for all of it (the meshlets are dealt out
 // evenly, groommesh.cpp), each strand as wide as that part is small (strandShadowRibbon, vertex_process.glsl).
