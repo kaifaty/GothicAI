@@ -473,13 +473,9 @@ void ResidentDistrict::waitAllPrepCopies() const {
 
 void ResidentDistrict::syncRegionEventHeap(Region& r) const {
   const Society::Time evWake = r.isBusy() ? std::numeric_limits<Society::Time>::max() : r.cachedNextEvent;
-  if(evWake==std::numeric_limits<Society::Time>::max()) {
-    if(r.eventHeapHandle!=DueHeap::InvalidHandle) {
-      regionEventHeap.erase(r.eventHeapHandle);
-      r.eventHeapHandle = DueHeap::InvalidHandle;
-      }
-    } else if(r.eventHeapHandle==DueHeap::InvalidHandle) {
-    r.eventHeapHandle = regionEventHeap.push(evWake,r.regionIndex,r.regionIndex);
+  if(r.eventHeapHandle==DueHeap::InvalidHandle) {
+    if(evWake!=std::numeric_limits<Society::Time>::max())
+      r.eventHeapHandle = regionEventHeap.push(evWake,r.regionIndex,r.regionIndex);
     } else {
     regionEventHeap.update(r.eventHeapHandle,evWake);
     }
@@ -509,13 +505,6 @@ void ResidentDistrict::syncRegionHeaps(Region& r) {
     } else {
     regionPublishHeap.update(r.publishHeapHandle,pubWake);
     }
-  }
-
-bool ResidentDistrict::regionNearHero(const Region& r) const {
-  if(!hasHeroCell)
-    return false;
-  return !(r.cachedMaxX<heroMinCellX || r.cachedMinX>heroMaxCellX ||
-           r.cachedMaxZ<heroMinCellZ || r.cachedMinZ>heroMaxCellZ);
   }
 
 void ResidentDistrict::discardRegionPrepared(Region& r) {
@@ -675,7 +664,7 @@ void ResidentDistrict::scheduleRegion(Region& r, std::unique_ptr<Timeline> spare
     syncRegionHeaps(r);
     return;
     }
-  if(regions.size()>1 && !regionHasBody(r) && !regionNearHero(r)) {
+  if(regions.size()>1 && !regionHasBody(r)) {
     struct CopySignal final {
       std::shared_ptr<std::promise<void>> p;
       void release() {
@@ -786,6 +775,7 @@ void ResidentDistrict::registerBody(uint32_t globalId, Npc* npc, uint64_t tickMs
   }
 
 void ResidentDistrict::advance(Society::Time now) {
+  lastAdvancePublished = false;
   pollBgWave();
   if(now<nextWake)
     return;
@@ -836,7 +826,15 @@ void ResidentDistrict::advance(Society::Time now) {
   constexpr size_t MaxSyncPrepStartsPerTick  = 8;
   constexpr size_t MaxAsyncPrepStartsPerTick = 64;
   std::vector<std::unique_ptr<Timeline>> retired;
-  std::vector<Region*> bgBatch;
+  bgBatchScratch.clear();
+  activeBodyRegionsScratch.clear();
+  for(const auto& [bid,_]:bodies) {
+    const auto loc = currentLocate(bid);
+    if(!loc.inTransit && loc.region && !loc.region->hasActiveBody) {
+      loc.region->hasActiveBody = true;
+      activeBodyRegionsScratch.push_back(loc.region);
+      }
+    }
   std::vector<uint8_t> borderDueRegion;
   collectBorderDueRegions(now,borderDueRegion);
 
@@ -894,7 +892,7 @@ void ResidentDistrict::advance(Society::Time now) {
         if(next)
           retired.push_back(std::move(next));
         if(r->due!=std::numeric_limits<Society::Time>::max() && r->due-now<=PrepareLead) {
-          const bool syncPrep = regionHasBody(*r) || regionNearHero(*r);
+          const bool syncPrep = r->hasActiveBody;
           if(syncPrep ? (syncPrepStarts<MaxSyncPrepStartsPerTick) : (asyncPrepStarts<MaxAsyncPrepStartsPerTick)) {
             scheduleRegion(*r,nullptr,now);
             if(syncPrep) ++syncPrepStarts; else ++asyncPrepStarts;
@@ -947,7 +945,7 @@ void ResidentDistrict::advance(Society::Time now) {
           if(next)
             retired.push_back(std::move(next));
           if(r->due!=std::numeric_limits<Society::Time>::max() && r->due-now<=PrepareLead) {
-            const bool syncPrep = regionHasBody(*r) || regionNearHero(*r);
+            const bool syncPrep = r->hasActiveBody;
             if(syncPrep ? (syncPrepStarts<MaxSyncPrepStartsPerTick) : (asyncPrepStarts<MaxAsyncPrepStartsPerTick)) {
               scheduleRegion(*r,nullptr,now);
               if(syncPrep) ++syncPrepStarts; else ++asyncPrepStarts;
@@ -962,7 +960,7 @@ void ResidentDistrict::advance(Society::Time now) {
     const bool needPrepNow = regions.size()>1 && !r->prepared.valid() && !r->readyNext &&
                              r->due!=std::numeric_limits<Society::Time>::max() &&
                              now+PrepareLead>=r->due && now<r->due;
-    const bool syncPrepWork = dueEvent || regionHasBody(*r) || regionNearHero(*r);
+    const bool syncPrepWork = dueEvent || r->hasActiveBody;
     const bool canStartPrep = needPrepNow && !r->isBusy() &&
                               (syncPrepWork ? (syncPrepStarts<MaxSyncPrepStartsPerTick)
                                             : (asyncPrepStarts<MaxAsyncPrepStartsPerTick));
@@ -986,10 +984,10 @@ void ResidentDistrict::advance(Society::Time now) {
       if(syncPrepWork) ++syncPrepStarts; else ++asyncPrepStarts;
       } else if(dueEvent) {
       const bool hasBorderDue = !borderDueRegion.empty() && borderDueRegion[r->regionIndex]!=0;
-      if(needPrepNow && !hasBorderDue && !regionHasBody(*r) && !regionNearHero(*r)) {
+      if(needPrepNow && !hasBorderDue && !r->hasActiveBody) {
         pendingPrep = true;
-        } else if(regions.size()>1 && !regionHasBody(*r) && !hasBorderDue && !regionNearHero(*r)) {
-        bgBatch.push_back(r.get());
+        } else if(regions.size()>1 && !r->hasActiveBody && !hasBorderDue) {
+        bgBatchScratch.push_back(r.get());
         queuedBg = true;
         } else {
         anyWork = true;
@@ -1005,7 +1003,7 @@ void ResidentDistrict::advance(Society::Time now) {
     if(!canStartPrep && regions.size()>1 && !r->prepared.valid() && !r->readyNext &&
        r->due!=std::numeric_limits<Society::Time>::max() &&
        now+PrepareLead>=r->due && now<r->due) {
-      const bool syncTail = regionHasBody(*r) || regionNearHero(*r);
+      const bool syncTail = r->hasActiveBody;
       if(r->isBusy() || queuedBg) {
         pendingPrep = true;
         } else if(syncTail ? (syncPrepStarts<MaxSyncPrepStartsPerTick) : (asyncPrepStarts<MaxAsyncPrepStartsPerTick)) {
@@ -1017,25 +1015,32 @@ void ResidentDistrict::advance(Society::Time now) {
         pendingPrep = true;
         }
       }
-    syncRegionHeaps(*r);
+    if(!queuedBg)
+      syncRegionHeaps(*r);
     }
 
-  if(!bgBatch.empty()) {
+  for(Region* rp:activeBodyRegionsScratch)
+    rp->hasActiveBody = false;
+  activeBodyRegionsScratch.clear();
+
+  if(!bgBatchScratch.empty()) {
     if(bgWave->jobs.empty()) {
-      const size_t chunks = std::min<size_t>(bgBatch.size(),8);
-      const size_t perChunk = (bgBatch.size()+chunks-1)/chunks;
+      const size_t totalBg  = bgBatchScratch.size();
+      const size_t chunks   = std::min<size_t>(totalBg,8);
+      const size_t perChunk = (totalBg+chunks-1)/chunks;
       bgWave->active.clear();
-      bgWave->active.reserve(bgBatch.size());
-      for(Region* rp:bgBatch) {
+      bgWave->active.reserve(totalBg);
+      for(Region* rp:bgBatchScratch) {
         rp->inBgStep = true;
         syncRegionEventHeap(*rp);
         bgWave->active.push_back(rp);
         }
-      for(size_t c=0; c<bgBatch.size(); c+=perChunk) {
-        const size_t end = std::min(bgBatch.size(),c+perChunk);
-        std::vector<Region*> slice(bgBatch.begin()+ptrdiff_t(c),bgBatch.begin()+ptrdiff_t(end));
-        bgWave->jobs.push_back(pool->submit([slice=std::move(slice),now]() {
-          for(Region* rp:slice) {
+      Region* const* activePtr = bgWave->active.data();
+      for(size_t c=0; c<totalBg; c+=perChunk) {
+        const size_t len = std::min(perChunk,totalBg-c);
+        bgWave->jobs.push_back(pool->submit([slicePtr=activePtr+c,len,now]() {
+          for(size_t i=0; i<len; ++i) {
+            Region* rp = slicePtr[i];
             rp->front->advance(now);
             if(rp->due<=now && !rp->prepared.valid() && !rp->readyNext) {
               rp->front->collectMassArrivals();
@@ -1049,6 +1054,8 @@ void ResidentDistrict::advance(Society::Time now) {
       pendingPrep = true;
       }
     }
+
+  lastAdvancePublished = anyPrepared;
 
   if(!retired.empty())
     pool->submitLow([old=std::move(retired)]() {});
@@ -1276,8 +1283,12 @@ bool ResidentDistrict::materializeResidentCore(World& owner, uint32_t globalId, 
       return false;
     }
 
-  const WayPoint* from = owner.findPoint(data.points.name[sample.from],false);
-  const WayPoint* to   = owner.findPoint(data.points.name[sample.to],false);
+  const WayPoint* from = sample.from<r->tpl->wayPoints.size() ? r->tpl->wayPoints[sample.from] : nullptr;
+  const WayPoint* to   = sample.to<r->tpl->wayPoints.size() ? r->tpl->wayPoints[sample.to] : nullptr;
+  if(!from)
+    from = owner.findPoint(data.points.name[sample.from],false);
+  if(!to)
+    to = owner.findPoint(data.points.name[sample.to],false);
   if(!from || !to)
     return false;
 
@@ -1297,7 +1308,11 @@ bool ResidentDistrict::materializeResidentCore(World& owner, uint32_t globalId, 
     }
   const Vec3 side(-dir.z,0.f,dir.x);
 
-  const auto instance = owner.rules().findSymbolIndex(residentInstanceId(globalId));
+  const auto [homeR,homeLocal] = homeLocate(globalId);
+  const uint32_t homeClock = homeR->tpl->clockOf(homeLocal);
+  const auto instance = homeClock<homeR->tpl->clockInstanceSymbols.size()
+    ? homeR->tpl->clockInstanceSymbols[homeClock]
+    : owner.rules().findSymbolIndex(residentInstanceId(globalId));
   const auto* model   = owner.findNpcByInstance(instance);
   if(!model || !model->visualSkeleton()) {
     if(pinned)
@@ -1377,7 +1392,9 @@ bool ResidentDistrict::materializeResidentCore(World& owner, uint32_t globalId, 
       endSec = sim.s.actEnd[i];
     auto end = gtime();
     end.addMilis(uint64_t(std::max<Society::SimTime>(0,endSec))*1000);
-    const auto stateFn = owner.rules().findFunction(data.stateNames.at(sim.s.state[i]));
+    const auto stateFn = sim.s.state[i]<r->tpl->stateFns.size()
+      ? r->tpl->stateFns[sim.s.state[i]]
+      : owner.rules().findFunction(data.stateNames.at(sim.s.state[i]));
     const auto& targetWp = moving ? data.points.name[sim.s.dest[i]] : data.points.name[sim.s.place[i]];
     if(!npc->startState(stateFn,targetWp,end,false)) {
       if(pinned)
@@ -1458,18 +1475,6 @@ void ResidentDistrict::dematerializeResident(World& owner, uint32_t globalId) {
   }
 
 void ResidentDistrict::tick(World& owner) {
-  if(const auto* pl = owner.player()) {
-    const auto hero = pl->position();
-    const auto lo = ChunkId::fromPosition(hero.x-MaterializeRadius,hero.z-MaterializeRadius);
-    const auto hi = ChunkId::fromPosition(hero.x+MaterializeRadius,hero.z+MaterializeRadius);
-    hasHeroCell  = true;
-    heroMinCellX = lo.x-1;
-    heroMaxCellX = hi.x+1;
-    heroMinCellZ = lo.z-1;
-    heroMaxCellZ = hi.z+1;
-    } else {
-    hasHeroCell = false;
-    }
   const auto ms = owner.time().toInt();
   const Society::Time nowSec = ms/1000;
   advance(nowSec);
@@ -1538,7 +1543,7 @@ void ResidentDistrict::tick(World& owner) {
     }
 
   // 3. Automatic materialization of nearby logical residents within MaterializeRadius up to autoMaxBodies.
-  if(autoMaxBodies>0 && bodies.size()<autoMaxBodies) {
+  if(autoMaxBodies>0 && bodies.size()<autoMaxBodies && !lastAdvancePublished) {
     const auto hero = owner.player()->position();
     const auto lo = ChunkId::fromPosition(hero.x-MaterializeRadius,hero.z-MaterializeRadius);
     const auto hi = ChunkId::fromPosition(hero.x+MaterializeRadius,hero.z+MaterializeRadius);
@@ -1546,9 +1551,10 @@ void ResidentDistrict::tick(World& owner) {
     std::vector<Candidate> cands;
     std::vector<uint32_t> groupList;
     for(auto& r:regions) {
+      if(r->isBusy())
+        continue;
       if(r->cachedMaxX<lo.x || r->cachedMinX>hi.x || r->cachedMaxZ<lo.z || r->cachedMinZ>hi.z)
         continue;
-      waitRegionFront(*r);
       auto& tl = *r->front;
       if(tl.maxCellX<lo.x || tl.minCellX>hi.x || tl.maxCellZ<lo.z || tl.minCellZ>hi.z)
         continue;

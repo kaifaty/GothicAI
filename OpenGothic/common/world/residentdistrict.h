@@ -254,7 +254,6 @@ class ResidentDistrict final {
     void syncRegionEventHeap(Region& r) const;
     void syncRegionHeaps(Region& r);
     void recomputeNextWake() const;
-    bool regionNearHero(const Region& r) const;
     void rebuildLinkIndex();
     void rebuildBorderIndices();
     void updateBorderDue(uint32_t residentId, Society::Time dueAt);
@@ -344,9 +343,7 @@ class ResidentDistrict final {
     mutable DueHeap                                   regionTriggerHeap;
     std::vector<uint32_t>                             dueRegionScratch;
     std::vector<uint8_t>                              dueRegionMarks;
-    bool                                              hasHeroCell = false;
-    int32_t                                           heroMinCellX = 0;
-    int32_t                                           heroMaxCellX = -1;
-    int32_t                                           heroMinCellZ = 0;
-    int32_t                                           heroMaxCellZ = -1;
+    std::vector<Region*>                              bgBatchScratch;
+    std::vector<Region*>                              activeBodyRegionsScratch;
+    bool                                              lastAdvancePublished = false;
   };
