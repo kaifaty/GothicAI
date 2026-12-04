@@ -1155,9 +1155,9 @@ bool Interactive::setAnim(Npc* npc, Anim dir) {
   }
 
 void Interactive::setState(int st) {
-  wake();
   if(st==state)
     return;
+  wake();
   for(const auto& p:attPos)
     if(p.user!=nullptr)
       p.user->wakeSociety();

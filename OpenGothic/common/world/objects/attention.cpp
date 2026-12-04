@@ -113,7 +113,7 @@ void Attention::tick(Npc& self, World& world) {
   nextCheck = now + CheckPeriod - (nextCheck==0 ? hash(self.instanceSymbol())%CheckPeriod : 0);
 
   Npc* pl = world.player();
-  if(pl==nullptr || !canLook(self) || self.qDistTo(*pl)>NearHero*NearHero) {
+  if(pl==nullptr || self.qDistTo(*pl)>NearHero*NearHero || !canLook(self)) {
     current = nullptr;
     return;
     }

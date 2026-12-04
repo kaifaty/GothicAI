@@ -103,6 +103,7 @@ class DrawClusters {
     std::vector<Range>             freeList;
     Tempest::StorageBuffer         clustersGpu;
     std::vector<uint32_t>          clustersDurty;
+    std::vector<uint64_t>          clustersDurtyL1;
     std::atomic<uint32_t>          dirtyMinWord     {UINT32_MAX};
     std::atomic<uint32_t>          dirtyMaxWord     {0};
     std::atomic_bool               clustersDurtyBit {false};

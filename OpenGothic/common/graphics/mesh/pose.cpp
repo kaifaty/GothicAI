@@ -247,6 +247,7 @@ void Pose::load(SaveArchive &fin, const AnimationSolver& solver) {
     }
   fin.read(itemUseSt,itemUseDestSt);
   hasEvents = 0;
+  hasNonGroundEvents = 0;
   isFlyCombined = 0;
   hasTransitions = 0;
   hasPfx = 0;
@@ -369,6 +370,7 @@ void Pose::setSkeleton(const Skeleton* sk) {
     recordLogicalInput(LogicalInput::Kind::LayerRemove,&layer,lastUpdate);
   lay.clear();
   hasEvents = 0;
+  hasNonGroundEvents = 0;
   isFlyCombined = 0;
   hasTransitions = 0;
   hasPfx = 0;
@@ -1241,6 +1243,8 @@ void Pose::onAddLayer(Pose::Layer& l, LogicalInput::Cause cause, uint64_t at) {
   l.catchFrom = 0;
   if(hasLayerEvents(l))
     hasEvents++;
+  if(hasLayerNonGroundEvents(l))
+    hasNonGroundEvents++;
   if(l.seq->isFly())
     isFlyCombined++;
   if(l.seq->animCls==Animation::Transition)
@@ -1258,6 +1262,8 @@ void Pose::onRemoveLayer(const Pose::Layer &l, LogicalInput::Cause cause, uint64
     rotation=nullptr;
   if(hasLayerEvents(l))
     hasEvents--;
+  if(hasLayerNonGroundEvents(l))
+    hasNonGroundEvents--;
   if(l.seq->animCls==Animation::Transition)
     hasTransitions--;
   if(l.seq->isFly())
@@ -1303,6 +1309,14 @@ bool Pose::hasLayerEvents(const Pose::Layer& l) {
       l.seq->data->events.size()>0 ||
       l.seq->data->mmStartAni.size()>0 ||
       l.seq->data->gfx.size()>0;
+  }
+
+bool Pose::hasLayerNonGroundEvents(const Pose::Layer& l) {
+  if(l.seq==nullptr)
+    return false;
+  return
+      l.seq->data->events.size()>0 ||
+      l.seq->data->mmStartAni.size()>0;
   }
 
 void Pose::processSfx(AnimationGroundSound &npc, uint64_t tickCount, uint64_t notBefore) {

@@ -445,6 +445,8 @@ void VisualObjects::updateInstance(size_t id, Matrix4x4* pos, bool skipClusterPo
                                            Vec3::dotProduct(z,z)+zx+yz}));
     const auto& spheres = obj.bucketId->staticMesh->meshletSpheres;
     const auto first = obj.iboOff/PackedMesh::MaxInd;
+    uint32_t dirtyFirst = UINT32_MAX;
+    uint32_t dirtyLast  = 0;
     for(uint32_t i=0; i<obj.clusterCount; ++i) {
       const auto& sphere = spheres[first+i];
       Vec4 point(sphere.x,sphere.y,sphere.z,1.f);
@@ -455,9 +457,13 @@ void VisualObjects::updateInstance(size_t id, Matrix4x4* pos, bool skipClusterPo
       if(cluster.pos!=center || cluster.r!=radius) {
         cluster.pos = center;
         cluster.r   = radius;
-        clustersMem.markClusters(obj.clusterId+i);
+        if(dirtyFirst == UINT32_MAX)
+          dirtyFirst = i;
+        dirtyLast = i;
         }
       }
+    if(dirtyFirst != UINT32_MAX)
+      clustersMem.markClusters(obj.clusterId + dirtyFirst, size_t(dirtyLast - dirtyFirst) + 1);
     return;
     }
 

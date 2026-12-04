@@ -52,6 +52,7 @@ class Effect final {
     bool            ownLight(OwnLight& out) const;
 
     void     tick(uint64_t dt);
+    bool     isStatic() const;
 
     void     setActive(bool e);
     void     setLooped(bool l);

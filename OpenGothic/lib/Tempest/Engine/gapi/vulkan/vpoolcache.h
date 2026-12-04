@@ -78,8 +78,11 @@ class VPoolCache {
     VkDescriptorPool allocPool(const LayoutDesc &l);
     VkDescriptorSet  allocDescSet(VkDescriptorPool pool, VkDescriptorSetLayout lay);
     VkDescriptorSet  cacheSet(std::vector<DSet>& entries, std::vector<DSetKey>& keys,
+                              std::vector<uint32_t>& hashTable,
                               VkDescriptorSetLayout setLayout, uint64_t hash,
                               const LayoutDesc& layout, const Bindings& binding);
+    void             insertHash(std::vector<uint32_t>& table, const std::vector<DSetKey>& keys, uint32_t idx);
+    void             rebuildHash(std::vector<uint32_t>& table, const std::vector<DSetKey>& keys);
     void             initDescriptorSet(VkDescriptorSet dset, const Bindings &binding, const LayoutDesc& l);
 
     VDevice&                      dev;
@@ -90,8 +93,10 @@ class VPoolCache {
     std::vector<VkDescriptorPool> cache;
     std::vector<DSet>             descriptors;
     std::vector<DSetKey>          descriptorKeys;
+    std::vector<uint32_t>         descriptorHash;
     std::vector<DSet>             splitDescriptors;
     std::vector<DSetKey>          splitDescriptorKeys;
+    std::vector<uint32_t>         splitDescriptorHash;
   };
 
 }

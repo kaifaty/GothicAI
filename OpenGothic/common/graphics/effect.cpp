@@ -178,6 +178,17 @@ void Effect::tick(uint64_t dt) {
     syncAttachesSingle(pos);
   }
 
+bool Effect::isStatic() const {
+  if(next!=nullptr && !next->isStatic())
+    return false;
+  if(root==nullptr)
+    return true;
+  Vec3 vel = root->emSelfRotVel;
+  if(key!=nullptr)
+    vel = key->emSelfRotVel.value_or(vel);
+  return vel==Vec3();
+  }
+
 void Effect::setActive(bool e) {
   active = e;
   if(next!=nullptr)

@@ -752,13 +752,14 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
   FrameProfile::Scope timing(FrameProfile::Zone::InteractiveTick);
   if(!frozen) {
     bool added = false;
-    {
+    if(hasPendingWakeTick.load(std::memory_order_acquire)) {
       std::lock_guard guard(interactiveWakeLock);
       if(!pendingWakeTick.empty()) {
         activeTickInteractives.insert(activeTickInteractives.end(),pendingWakeTick.begin(),pendingWakeTick.end());
         pendingWakeTick.clear();
         added = true;
         }
+      hasPendingWakeTick.store(false,std::memory_order_release);
       }
     if(added && activeTickInteractives.size()>1) {
       std::sort(activeTickInteractives.begin(),activeTickInteractives.end(),[](const Interactive* a,const Interactive* b){
@@ -769,8 +770,10 @@ void WorldObjects::tick(uint64_t dt, uint64_t dtPlayer) {
     const size_t n = activeTickInteractives.size();
     for(size_t idx=0; idx<n; ++idx) {
       auto* i = activeTickInteractives[idx];
-      if(i->isParked())
+      if(i->isParked()) {
+        i->tick(dt);
         continue;
+        }
       ++ticked;
       i->tick(dt);
       }
@@ -1941,10 +1944,12 @@ void WorldObjects::noteInteractiveWake(Interactive& obj) {
   if(!obj.inActiveTick.exchange(true,std::memory_order_acq_rel)) {
     std::lock_guard guard(interactiveWakeLock);
     pendingWakeTick.push_back(&obj);
+    hasPendingWakeTick.store(true,std::memory_order_release);
     }
   if(!obj.inActiveAnim.exchange(true,std::memory_order_acq_rel)) {
     std::lock_guard guard(interactiveWakeLock);
     pendingWakeAnim.push_back(&obj);
+    hasPendingWakeAnim.store(true,std::memory_order_release);
     }
   }
 
@@ -1952,6 +1957,7 @@ void WorldObjects::noteInteractiveTickActive(Interactive& obj) {
   if(!obj.inActiveTick.exchange(true,std::memory_order_acq_rel)) {
     std::lock_guard guard(interactiveWakeLock);
     pendingWakeTick.push_back(&obj);
+    hasPendingWakeTick.store(true,std::memory_order_release);
     }
   }
 

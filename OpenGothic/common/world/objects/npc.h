@@ -1342,6 +1342,12 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     mutable std::unique_ptr<MeleeShadow> meleeShadow;
     bool                          meleeShadowBody = false;
     bool                          meleeShadowSuspended = false;
+    uint32_t                      quiverCacheInvVer = 0;
+    int                           quiverCacheTaken  = -1;
+    const Item*                   quiverCacheBow    = nullptr;
+    const void*                   quiverCacheBody   = nullptr;
+    const void*                   quiverCacheSkel   = nullptr;
+    bool                          quiverCacheOn     = false;
     // The shadow body posed last and what it was posed from. Equal inputs pose
     // bit-identical capsules, so a body posed in the parallel pass is published
     // as is unless something moved the bones since (a script, a sync on read).

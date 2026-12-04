@@ -342,8 +342,8 @@ class WorldObjects final {
     size_t nextNativeNpc(size_t first, bool persistent, bool idleCadence) const;
     void noteIdleNpcChange(Npc& npc);
     void prepareIdleNpcCadence(uint64_t dt, uint64_t period);
-    size_t clearIdleNpcCadence(uint64_t clock, size_t visited = 0);
-    void parkIdleNpc(Npc& npc);
+    size_t clearIdleNpcCadence(uint64_t clock, size_t visited = 0, size_t* nativeDeferred = nullptr);
+    void parkIdleNpc(Npc& npc, bool nativeCombat);
     void unparkIdleNpc(Npc& npc, uint64_t clock);
     void noteNpcCadence(uint64_t dt);
     uint64_t societyDueStep(const Npc& npc, uint64_t entered) const;
@@ -362,7 +362,7 @@ class WorldObjects final {
     static constexpr size_t IdleAgeSlots = 2*NpcSimTick::MaxPeriodMs+1;
     std::array<std::vector<uint64_t>, NpcSimTick::MaxPeriodMs> idlePhase;
     std::array<std::vector<uint64_t>, IdleAgeSlots> idleAge;
-    std::vector<uint64_t> idleParked, idleReady, societyWalkParked;
+    std::vector<uint64_t> idleParked, idleReady, societyWalkParked, idleNativeParked;
     std::unique_ptr<std::atomic<uint64_t>[]> idleUrgent;
     uint64_t idlePeriod = 0;
     bool idleCadenceInvalid = true;
@@ -427,6 +427,8 @@ class WorldObjects final {
 
     SpaceIndex<Interactive>            interactiveObj;
     std::mutex                         interactiveWakeLock;
+    std::atomic<bool>                  hasPendingWakeTick{false};
+    std::atomic<bool>                  hasPendingWakeAnim{false};
     std::vector<Interactive*>          activeTickInteractives;
     std::vector<Interactive*>          activeAnimInteractives;
     std::vector<Interactive*>          pendingWakeTick;
