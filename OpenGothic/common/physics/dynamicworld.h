@@ -556,14 +556,21 @@ class DynamicWorld final {
     const Cloth&   cloth() const;
     void           setClothEnabled(bool enabled);
     bool           clothEnabled() const;
+    uint64_t       windPeriodMs() const;
+    bool           windEnabled() const;
     uint64_t       geometryEpoch() const;
     uint64_t       landscapeStaticEpoch() const;
     bool           overlapsMovedLandscape(float x, float yTop, float yBot, float z) const;
-    void           setReadOnlyQueries(bool enabled);
+    void           setReadOnlyQueries(bool enabled, bool parallel = true);
     struct ReadOnlyQueryScope final {
       DynamicWorld* world = nullptr;
-      explicit ReadOnlyQueryScope(DynamicWorld* w):world(w) { if(world!=nullptr) world->setReadOnlyQueries(true); }
-      ~ReadOnlyQueryScope() { if(world!=nullptr) world->setReadOnlyQueries(false); }
+      bool          parallel = true;
+      explicit ReadOnlyQueryScope(DynamicWorld* w, bool parallel = true):world(w),parallel(parallel) {
+        if(world!=nullptr) world->setReadOnlyQueries(true,parallel);
+        }
+      ~ReadOnlyQueryScope() {
+        if(world!=nullptr) world->setReadOnlyQueries(false,parallel);
+        }
       };
     // Called after the complete authored vob tree has installed its collisions.
     void           finalizeMovableVobs();
@@ -779,7 +786,8 @@ class DynamicWorld final {
     BBoxBody       bboxObj(BBoxCallback* cb, const asset::Aabb& bbox);
     BBoxBody       bboxObj(BBoxCallback* cb, const Tempest::Vec3& pos, float R);
 
-    void           tick(uint64_t dt);
+    void           tick(uint64_t dt, bool deferCloth = false);
+    void           finishCloth();
 
     struct PhysicsStats {
       float    stepMilliseconds = 0;

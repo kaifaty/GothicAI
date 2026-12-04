@@ -117,7 +117,7 @@ struct CollisionWorld::VirtualCharacter::Impl final : JPH::CharacterContactListe
     // C_Object bodies are CollisionBody wrappers, unlike native ragdoll parts.
     // Interactive furniture/containers are not architectural treads. Doors
     // retain their blocking/perception path and ladders use explicit climbing.
-    if(body.GetObjectLayer()!=DynamicWorld::C_Object)
+    if(logicalCategory(body.GetObjectLayer())!=DynamicWorld::C_Object)
       return false;
     const auto* source = reinterpret_cast<const CollisionBody*>(body.GetUserData());
     return source!=nullptr && source->ptrType()==DynamicWorld::P_Interactive;
@@ -208,7 +208,7 @@ struct CollisionWorld::VirtualCharacter::Impl final : JPH::CharacterContactListe
       return result;
     const auto& body = lock.GetBody();
     result.present = true;
-    result.layer = body.GetObjectLayer();
+    result.layer = logicalCategory(body.GetObjectLayer());
     result.motionType = int(body.GetMotionType());
     result.nativeUserData = uintptr_t(body.GetUserData());
     result.mass = body.IsDynamic() ? 1.f/body.GetMotionProperties()->GetInverseMass() : 0.f;

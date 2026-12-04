@@ -272,6 +272,15 @@ struct DynamicWorld::WorldBodies {
   uint64_t                                      windPeriodMs = 0;
   bool                                          windEnabled = false;
   void onSettingsChanged() { windSettingsDirty = true; }
+  void refreshWindSettings() {
+    if(!windSettingsDirty)
+      return;
+    const float cycle = Settings::getF("ENGINE","zWindCycleTime")+
+                        Settings::getF("ENGINE","zWindCycleTimeVar");
+    windPeriodMs = std::isfinite(cycle) && cycle>0.f ? uint64_t(cycle*1000.f) : 0;
+    windEnabled  = Settings::getI("ENGINE","zWindEnabled")!=0;
+    windSettingsDirty = false;
+    }
   };
 
 DynamicWorld::DynamicWorld(PhysicsHost* owner, const asset::WorldMesh& worldMesh, const asset::WorldMesh* originalCloth)
@@ -797,22 +806,16 @@ std::vector<DynamicWorld::RagdollSupport> DynamicWorld::ragdollSupports(const Ra
   return result;
   }
 
-void DynamicWorld::tick(uint64_t dt) {
+void DynamicWorld::tick(uint64_t dt, bool deferCloth) {
   if(host!=nullptr) {
     world->setBodyImpactEnabled(Settings::physicsFlags().bodyImpactDamage);
-    if(bodies->windSettingsDirty) {
-      const float cycle=Settings::getF("ENGINE","zWindCycleTime")+
-                        Settings::getF("ENGINE","zWindCycleTimeVar");
-      bodies->windPeriodMs=std::isfinite(cycle) && cycle>0.f ? uint64_t(cycle*1000.f) : 0;
-      bodies->windEnabled=Settings::getI("ENGINE","zWindEnabled")!=0;
-      bodies->windSettingsDirty=false;
-      }
+    bodies->refreshWindSettings();
     clothWorld->setWind(WorldWind::sample(host->tickCount(),bodies->windPeriodMs,bodies->windEnabled));
     }
   npcList   ->tickAabbs();
   bulletList->tick(dt);
   if(itemTrace && itemTrace->enabled) itemTrace->sample(*world,true);
-  world     ->tick(dt);
+  world     ->tick(dt,deferCloth);
   if(itemTrace && itemTrace->enabled) itemTrace->sample(*world,false);
   {
     FrameProfile::Scope timing(FrameProfile::Zone::Destruction);
@@ -895,8 +898,23 @@ bool DynamicWorld::overlapsMovedLandscape(float x, float yTop, float yBot, float
   return world->overlapsMovedLandscape(x,yTop,yBot,z);
   }
 
-void DynamicWorld::setReadOnlyQueries(bool enabled) {
-  world->setReadOnlyQueries(enabled);
+void DynamicWorld::finishCloth() {
+  if(world!=nullptr)
+    world->finishCloth();
+  }
+
+uint64_t DynamicWorld::windPeriodMs() const {
+  bodies->refreshWindSettings();
+  return bodies->windPeriodMs;
+  }
+
+bool DynamicWorld::windEnabled() const {
+  bodies->refreshWindSettings();
+  return bodies->windEnabled;
+  }
+
+void DynamicWorld::setReadOnlyQueries(bool enabled, bool parallel) {
+  world->setReadOnlyQueries(enabled,parallel);
   }
 
 DynamicWorld::BodyDigest DynamicWorld::bodyDigest() const {

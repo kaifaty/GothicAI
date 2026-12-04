@@ -382,6 +382,7 @@ uint64_t WorldObjects::societyDueStep(const Npc& npc, uint64_t entered) const {
 // The NPC loop of WorldObjects::tick: Npc::tick of every NPC in the order of npcArr, the far ones at the rate of
 // world/npcsimtick.h. Scripts in a tick may add and remove NPCs; the loop keeps indices, never iterators.
 void WorldObjects::tickNpcs(uint64_t dt, uint64_t dtPlayer, const Npc* pl, bool freeCam, bool frozen) {
+  DynamicWorld::ReadOnlyQueryScope readOnly(owner.physic(),false);
   const auto& cfg      = NpcSimTick::config();
   const bool  profiled = FrameProfile::enabled();
   const bool  societyEarly = owner.societyEarlyTickEnabled();

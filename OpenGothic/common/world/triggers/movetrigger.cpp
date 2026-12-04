@@ -352,9 +352,15 @@ Matrix4x4 MoveTrigger::calcTransform(uint32_t f1, uint32_t f2, float a) const {
   if(lerpType==asset::MoverLerpType::LINEAR) {
     auto& pos1 = moverKeyFrames[f1].position;
     auto& pos2 = moverKeyFrames[f2].position;
-    fr      = mix({moverKeyFrames[f1].position,moverKeyFrames[f1].rotation},
-                  {moverKeyFrames[f2].position,moverKeyFrames[f2].rotation},a);
     forward = {pos2.x-pos1.x,pos2.y-pos1.y,pos2.z-pos1.z};
+    if(autoRotate) {
+      fr.position.x = pos1.x + forward.x*a;
+      fr.position.y = pos1.y + forward.y*a;
+      fr.position.z = pos1.z + forward.z*a;
+      } else {
+      fr = mix({moverKeyFrames[f1].position,moverKeyFrames[f1].rotation},
+               {moverKeyFrames[f2].position,moverKeyFrames[f2].rotation},a);
+      }
     } else {
     auto& kF0 = moverKeyFrames[prevFrame(f1)].position;
     auto& kF1 = moverKeyFrames[f1].position;
@@ -372,7 +378,8 @@ Matrix4x4 MoveTrigger::calcTransform(uint32_t f1, uint32_t f2, float a) const {
     fr.position.x = pos.x;
     fr.position.y = pos.y;
     fr.position.z = pos.z;
-    fr.rotation   = slerp(moverKeyFrames[f1].rotation,moverKeyFrames[f2].rotation,a);
+    if(!autoRotate)
+      fr.rotation = slerp(moverKeyFrames[f1].rotation,moverKeyFrames[f2].rotation,a);
     }
 
   if(!autoRotate)
