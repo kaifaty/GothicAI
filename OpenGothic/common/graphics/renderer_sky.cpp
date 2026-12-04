@@ -160,7 +160,7 @@ void Renderer::prepareClouds(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Worl
 
   const bool resized = sky.cloudHistory[0].w()!=int(hw) || sky.cloudHistory[0].h()!=int(hh) ||
                        sky.cloudHistory[1].w()!=int(hw) || sky.cloudHistory[1].h()!=int(hh);
-  auto& raw   = usesAttachment(sky.cloudRaw,        TextureFormat::RGBA16F, hw, hh);
+  auto  raw   = transientPool.acquire(TextureFormat::RGBA16F, hw, hh, "sky.cloudRaw");
   auto& hist0 = usesAttachment(sky.cloudHistory[0], TextureFormat::RGBA16F, hw, hh);
   auto& hist1 = usesAttachment(sky.cloudHistory[1], TextureFormat::RGBA16F, hw, hh);
   (void)hist0; (void)hist1;
@@ -175,7 +175,7 @@ void Renderer::prepareClouds(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Worl
   const CloudPush push = {int32_t(hw), int32_t(hh), sky.cloudFrame, resetHist ? 1u : 0u};
 
   // Pass 1: direct half-res volumetric cloud raymarch (early-skips geometry-occluded 2x2 depth blocks).
-  cmd.setFramebuffer({{raw, Tempest::Discard, Tempest::Preserve}});
+  cmd.setFramebuffer({{raw.attachment(), Tempest::Discard, Tempest::Preserve}});
   cmd.setDebugMarker("Clouds-march");
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
   cmd.setBinding(1, sky.transLut,       sky.sampler);
@@ -195,7 +195,7 @@ void Renderer::prepareClouds(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Worl
   cmd.setFramebuffer({{nextHist, Tempest::Discard, Tempest::Preserve}});
   cmd.setDebugMarker("Clouds-resolve");
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, raw,      Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(1, raw.attachment(), Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setBinding(2, prevHist, Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setBinding(3, zbuffer,  Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setPushData(&push, sizeof(push));
@@ -490,10 +490,7 @@ void Renderer::drawLightFog(Encoder<CommandBuffer>& cmd, const WorldView& wview)
   // joint-bilateral upsample in light_vol_apply.frag: 4x faster march with razor-sharp full-res silhouettes.
   const uint32_t vw = std::max(1u, uint32_t(zbuffer.w() + 3) / 4u);
   const uint32_t vh = std::max(1u, uint32_t(zbuffer.h() + 3) / 4u);
-  if(sky.volLight.w() != int(vw) || sky.volLight.h() != int(vh)) {
-    Resources::recycle(std::move(sky.volLight));
-    sky.volLight = Resources::device().attachment(TextureFormat::RGBA16F, vw, vh);
-    }
+  auto volLight = transientPool.acquire(TextureFormat::RGBA16F, vw, vh, "sky.volLight");
 
   const float sunY     = wview.sky().sunLight().dir().y;
   const float nightMix = 1.f - VolumetricLights::smoothstep(-0.04f, 0.24f, sunY);
@@ -509,7 +506,7 @@ void Renderer::drawLightFog(Encoder<CommandBuffer>& cmd, const WorldView& wview)
                     (useVsm ? VolumetricLights::FlagHasVsm : 0u);
 
   // Pass 1: Quarter-res additive equi-angular raymarch over frustum-culled point-light volumes.
-  cmd.setFramebuffer({{sky.volLight, Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve}});
+  cmd.setFramebuffer({{volLight.attachment(), Vec4(0.f, 0.f, 0.f, 0.f), Tempest::Preserve}});
   cmd.setDebugMarker("LightFog-march");
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
   cmd.setBinding(3, zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
@@ -535,7 +532,7 @@ void Renderer::drawLightFog(Encoder<CommandBuffer>& cmd, const WorldView& wview)
   cmd.setFramebuffer({{sceneLinear, Tempest::Preserve, Tempest::Preserve}});
   cmd.setDebugMarker("LightFog-apply");
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
-  cmd.setBinding(1, sky.volLight, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(1, volLight.attachment(), Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setBinding(2, zbuffer,      Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setPushData(&apush, sizeof(apush));
   cmd.setPipeline(shaders.lightVolApply);

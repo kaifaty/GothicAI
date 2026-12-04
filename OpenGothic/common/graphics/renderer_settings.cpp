@@ -1,0 +1,565 @@
+#include "renderer.h"
+#include "settings.h"
+#include "gameservices.h"
+
+#include <Tempest/Log>
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <string_view>
+
+#include "graphics/foliagewind.h"
+#include "graphics/grass/grassauto.h"
+#include "graphics/grass/grassparams.h"
+#include "graphics/clothgpu.h"
+#include "graphics/pfx/firehaze.h"
+#include "graphics/pfx/gpuparticles.h"
+
+using namespace Tempest;
+
+uint32_t Renderer::benchVsmLampSides      = 0;
+uint32_t Renderer::benchVsmStudy          = 0;
+uint32_t Renderer::benchSsaoStudy         = 0;
+bool     Renderer::benchClusterLodMask    = false;
+int32_t  Renderer::benchTonemapMode       = -1;
+int32_t  Renderer::benchReflectionsMode   = -1;
+int32_t  Renderer::benchGradingMode       = -1;
+int32_t  Renderer::benchDofMode           = -1;
+float    Renderer::benchDofFocusCm        = 0.f;
+float    Renderer::benchDofStrength       = 1.f;
+int32_t  Renderer::benchSkinSss           = -1;
+float    Renderer::benchSkinSssWidthCm    = 2.6f;
+float    Renderer::benchSkinSssStrength   = 1.f;
+float    Renderer::benchRain              = -1.f;
+float    Renderer::benchWetness           = -1.f;
+int32_t  Renderer::benchParallax          = -1;
+float    Renderer::benchParallaxScaleMul  = 1.f;
+int32_t  Renderer::benchVolumetricLights  = -1;
+float    Renderer::benchVolumetricScale   = 1.f;
+int32_t  Renderer::benchVolumetricClouds  = -1;
+float    Renderer::benchCloudCoverage     = -1.f;
+int32_t  Renderer::benchWaterShore        = -1;
+int32_t  Renderer::benchWaterfalls        = -1;
+int32_t  Renderer::benchWaterfallFlipbook = -1;
+int32_t  Renderer::benchRiverFlow         = -1;
+
+void Renderer::setupSettings() {
+  settings.zEnvMappingEnabled = ::Settings::getI("ENGINE","zEnvMappingEnabled")!=0;
+  settings.zCloudShadowScale  = ::Settings::getI("ENGINE","zCloudShadowScale") !=0;
+  // SSAO and the fog shadow mask cost ~15 ms a frame at 3456x1918 on an M1 Pro (docs/performance.md):
+  // both are traced at half resolution, the depth-aware blur brings SSAO back to full size
+  settings.halfResAoFog       = ::Settings::getI("INTERNAL","halfResAoFog")!=0;
+  settings.zFogRadial         = ::Settings::getI("RENDERER_D3D","zFogRadial")!=0;
+  {
+    // wind
+    settings.zWindEnabled = ::Settings::getI("ENGINE","zWindEnabled")!=0;
+
+    const float period  = ::Settings::getF("ENGINE","zWindCycleTime");
+    const float periodV = ::Settings::getF("ENGINE","zWindCycleTimeVar");
+    settings.windPeriod = uint64_t((period+periodV)*1000.f);
+    if(settings.windPeriod<=0) {
+      settings.windPeriod   = 1;
+      settings.zWindEnabled = false;
+      }
+  }
+
+  // VSM lamps: objects nearer than this to the light along its cube face's axis (its own basket, lantern frame or
+  // candle holder) cast no shadow: they are clipped away from the lamp's faces (main.vert), so a wall behind them still
+  // shadows; the world mesh keeps the projection's near plane alone. 0 or unset: 30 cm. With the light in its flame a
+  // brazier's basket is within it; a man by a torch or a candle on a table still casts a shadow (80 cm took that away)
+  settings.vsmLampNearCm      = ::Settings::getF("INTERNAL","vsmLampNearCm");
+  if(settings.vsmLampNearCm<=0)
+    settings.vsmLampNearCm = 30;
+  // The light near a lamp (light.frag), in units of the lamp's light at its range: as it was up to 0.4 of this limit,
+  // then it bends over and never passes it, so a wall 40 cm from a torch keeps its texture and the flame reads on it.
+  // OPENGOTHIC_LAMP_KNEE=0 gives the bare inverse square back (100 times the light at the range there, a white spot)
+  if(const char* env = std::getenv("OPENGOTHIC_LAMP_KNEE"))
+    settings.lampNearKnee = std::max(0.f, float(std::atof(env)));
+  // VSM lamps: which sides of a surface go into a lamp's cube faces (main.vert, meshShader): 1 the side away from the
+  // light alone (before 2026-11-10: a one-sided floor or wall lit by the lamp let its light through), 2 both sides of
+  // the world mesh alone (2026-11-10), 3 both sides of objects too (0 or unset; since 2026-11-11: a one-sided object
+  // lit by the lamp, a carpet, a fireplace's hood, a net, let its light through).
+  // OPENGOTHIC_VSM_LAMP_SIDES=1|2|3 (test benches) wins over the ini; without mesh shaders always 1
+  // (reports/render-features/2026-11-10-lamp-one-sided, reports/render-features/2026-11-11-lamp-objects-two-sided)
+  {
+    const char* env = std::getenv("OPENGOTHIC_VSM_LAMP_SIDES");
+    const int   v   = env!=nullptr ? std::atoi(env) : ::Settings::getI("INTERNAL","vsmLampSides");
+    settings.vsmLampSides = uint32_t(v>=1 && v<=3 ? v : 3);
+  }
+  // OPENGOTHIC_VSM_STUDY=<bits>: the bench command `vsm study` from the environment, so one binary measures what the
+  // shadow test on a mesh's facets costs (reports/render-features/2026-11-11-facet-shards): 1 the sun reads the
+  // facet's plane over one pixel and 2 the lamps keep it on facets edge-on to them, both as before 2026-11-11; 16 the
+  // lamps' first search without the point's own texels, as before 2026-11-14. The command wins while a scenario runs.
+  if(const char* env = std::getenv("OPENGOTHIC_VSM_STUDY")) {
+    const int v = std::atoi(env);
+    benchVsmStudy = uint32_t(v<0 ? 0 : (v>63 ? 63 : v));
+    Log::i("vsm: study bits = ", benchVsmStudy, " by OPENGOTHIC_VSM_STUDY");
+    }
+  // OPENGOTHIC_SSAO_STUDY=<bits>: the bench command `ssao study` from the environment, for a whole run (one binary
+  // measures both sides, reports/engine/2026-11-13-ssao-behind-camera). The command wins while a scenario runs.
+  if(const char* env = std::getenv("OPENGOTHIC_SSAO_STUDY")) {
+    const int v = std::atoi(env);
+    benchSsaoStudy = uint32_t(v<0 ? 0 : (v>3 ? 3 : v));
+    Log::i("ssao: study bits = ", benchSsaoStudy, " by OPENGOTHIC_SSAO_STUDY");
+    }
+
+  // VSM lamps: the soft PCSS, or hard shadows in one gather (light.frag, VSM_LAMP_HARD). On Metal hard by default:
+  // the PCSS costs ~11 ms GPU indoors on an M1 Pro (reports/render-features/2026-11-05-vsm-mac-hard/README.md).
+  // OPENGOTHIC_VSM_LAMP_SOFT=0|1 (test benches) wins over the ini; the study switches (OPENGOTHIC_VSM_LAMP*,
+  // OPENGOTHIC_VSM_STATS, read in the constructor) take the study shader and its PCSS whatever this says
+  {
+    const char* env = std::getenv("OPENGOTHIC_VSM_LAMP_SOFT");
+    settings.vsmLampSoft = env!=nullptr ? std::string_view(env)!="0" : ::Settings::getI("INTERNAL","vsmLampSoft")!=0;
+    static int logged = -1;
+    if(settings.vsmEnabled && logged!=int(settings.vsmLampSoft)) {
+      logged = int(settings.vsmLampSoft);
+      Log::i("vsm: lamp shadows = ", settings.vsmLampSoft ? "soft (pcss)" : "hard (one gather)",
+             env!=nullptr ? " by OPENGOTHIC_VSM_LAMP_SOFT" : " by [INTERNAL] vsmLampSoft");
+      }
+  }
+  settings.zVidBrightness     = ::Settings::getF("VIDEO","zVidBrightness");
+  settings.zVidContrast       = ::Settings::getF("VIDEO","zVidContrast");
+  settings.zVidGamma          = ::Settings::getF("VIDEO","zVidGamma");
+
+  settings.sunSize            = ::Settings::getF("SKY_OUTDOOR","zSunSize");
+  settings.moonSize           = ::Settings::getF("SKY_OUTDOOR","zMoonSize");
+  if(settings.sunSize<=1)
+    settings.sunSize = 200;
+  if(settings.moonSize<=1)
+    settings.moonSize = 400;
+
+  settings.vidResIndex    = ::Settings::getF("INTERNAL","vidResIndex");
+  // MetalFX spatial upscaling of reduced internal resolution; Lanczos in the tonemapping pass otherwise
+  settings.spatialUpscale = ::Settings::getI("INTERNAL","spatialUpscale")!=0 &&
+                            Resources::device().properties().spatialUpscale;
+  // temporal AA by the camera (docs/graphics-plan.md, step 1a), on by default: -taa 0 or [INTERNAL] taa=0 turn it
+  // off and bring back CMAA2; OPENGOTHIC_TAA=0|1 (test benches) overrides both
+  {
+    bool taa = ::Settings::options().taa && ::Settings::getI("INTERNAL","taa")!=0;
+    if(const char* e = std::getenv("OPENGOTHIC_TAA"))
+      taa = std::string_view(e)!="0";
+    settings.taaEnabled = taa && Resources::device().properties().hasAttachFormat(TextureFormat::RGBA16F);
+    // the sharpening after the resolve (RCAS) and the mip bias of the main view's material textures:
+    // the history averages the jittered samples, which softens; OPENGOTHIC_TAA_SHARPNESS, OPENGOTHIC_TAA_MIP_BIAS
+    // (test benches) override
+    settings.taaSharpness = ::Settings::getF("INTERNAL","taaSharpness");
+    if(const char* e = std::getenv("OPENGOTHIC_TAA_SHARPNESS"))
+      settings.taaSharpness = std::strtof(e, nullptr);
+    settings.taaSharpness = std::clamp(settings.taaSharpness, 0.f, 1.f);
+    settings.taaMipBias   = -0.5f;
+    if(const char* e = std::getenv("OPENGOTHIC_TAA_MIP_BIAS"))
+      settings.taaMipBias = std::clamp(std::strtof(e, nullptr), -2.f, 0.f);
+    static int logged = -1;
+    if(logged!=int(settings.taaEnabled)) {
+      logged = int(settings.taaEnabled);
+      Log::i("render: taa = ", logged, ", sharpness = ", settings.taaSharpness, ", mip bias = ", settings.taaMipBias);
+      }
+  }
+  // motion vectors of objects (graphics plan 1b, reports/render-features/2026-11-10-motion-vectors), on by default:
+  // -mv 0 or [INTERNAL] motionVectors=0 turn them off, OPENGOTHIC_MOTION_VECTORS=0|1 (test benches) overrides
+  // both. OPENGOTHIC_MOTION_VIEW=1 shows the vectors in place of the frame
+  {
+    bool mv = ::Settings::options().motionVectors>=0 ? ::Settings::options().motionVectors!=0
+                                                 : ::Settings::getI("INTERNAL","motionVectors")!=0;
+    if(const char* e = std::getenv("OPENGOTHIC_MOTION_VECTORS"))
+      mv = std::string_view(e)!="0";
+    settings.motionVectors = mv;
+    settings.motionView    = false;
+    if(const char* e = std::getenv("OPENGOTHIC_MOTION_VIEW"))
+      settings.motionView = std::string_view(e)!="0";
+    settings.motionViewPx = 2;
+    if(const char* e = std::getenv("OPENGOTHIC_MOTION_VIEW_PX"))
+      settings.motionViewPx = std::max(std::strtof(e, nullptr), 1e-6f);
+    static int logged = -1;
+    if(logged!=int(settings.motionVectors)) {
+      logged = int(settings.motionVectors);
+      Log::i("render: motion vectors = ", logged, settings.motionView ? ", view = 1" : "");
+      }
+  }
+  // the TAA reactive mask (graphics plan 1v, reports/render-features/2026-11-10-taa-reactive), on by default:
+  // [INTERNAL] taaReactive=0 turns it off, OPENGOTHIC_TAA_REACTIVE=0|1 (test benches) overrides it.
+  // OPENGOTHIC_TAA_REACTIVE_VIEW=1 shows the mask in place of the frame; _MAX and _LREF tune it on a stand
+  {
+    bool on = ::Settings::getI("INTERNAL","taaReactive")!=0;
+    if(const char* e = std::getenv("OPENGOTHIC_TAA_REACTIVE"))
+      on = std::string_view(e)!="0";
+    settings.taaReactive     = on;
+    settings.taaReactiveView = false;
+    if(const char* e = std::getenv("OPENGOTHIC_TAA_REACTIVE_VIEW"))
+      settings.taaReactiveView = std::string_view(e)!="0";
+    settings.taaReactiveMax = 0.9f;
+    if(const char* e = std::getenv("OPENGOTHIC_TAA_REACTIVE_MAX"))
+      settings.taaReactiveMax = std::clamp(std::strtof(e, nullptr), 0.f, 1.f);
+    settings.taaReactiveLref = 0.25f;
+    if(const char* e = std::getenv("OPENGOTHIC_TAA_REACTIVE_LREF"))
+      settings.taaReactiveLref = std::max(std::strtof(e, nullptr), 1e-4f);
+    static int logged = -1;
+    if(logged!=int(settings.taaReactive)) {
+      logged = int(settings.taaReactive);
+      Log::i("render: taa reactive = ", logged, ", max = ", settings.taaReactiveMax, ", lref = ",
+             settings.taaReactiveLref, settings.taaReactiveView ? ", view = 1" : "");
+      }
+  }
+  // Living foliage (reports/engine/2026-11-14-living-foliage), on by default: [INTERNAL] foliage=0 turns it off,
+  // OPENGOTHIC_FOLIAGE=0|wind|light|1 (test benches) overrides it. Read where the buckets are filled (DrawBuckets)
+  {
+    FoliageWind::setSwitch(::Settings::getI("INTERNAL","foliage")!=0);
+    static int logged = -1;
+    if(logged!=int(FoliageWind::enabled())) {
+      logged = int(FoliageWind::enabled());
+      Log::i("render: foliage = ", logged, " (1 wind, 2 light, 3 both)");
+      }
+  }
+  // The grass round the camera (reports/engine/2026-11-14-grass-system): [INTERNAL] grass=0|1|2, 2 by default;
+  // OPENGOTHIC_GRASS=0|1|2|ground (test benches) overrides it. Read where the buckets are filled and by WorldView
+  {
+    Grass::setSwitch(::Settings::getI("INTERNAL","grass"));
+    Grass::setAutoSwitch(::Settings::getI("INTERNAL","grassAuto")!=0,
+                         ::Settings::getI("INTERNAL","grassBend")!=0);
+    static int logged = -1;
+    const auto sw = Grass::enabled();
+    const int  code = int(sw.mode)*8 + int(sw.blades)*4 + int(Grass::autoEnabled())*2 + int(Grass::bendEnabled());
+    if(logged!=code) {
+      logged = code;
+      Log::i("render: grass = ", int(sw.mode), (sw.blades || sw.mode==Grass::Off) ? "" : " (the ground only)",
+             ", auto = ", int(Grass::autoEnabled()), ", bend = ", int(Grass::bendEnabled()));
+      }
+    GpuPfx::setSwitch(::Settings::getI("INTERNAL","gpuParticles")!=0);
+    ClothGpuCfg::setSwitch(::Settings::getI("INTERNAL","clothGpu")!=0);
+    ElementalCfg::setSwitch(::Settings::getI("INTERNAL","elementalField")!=0);
+    FireHaze::setSwitch(::Settings::getI("INTERNAL","fireHaze")!=0);
+  }
+  // SSAO over frames (reports/engine/2026-11-08-ssao-temporal), on by default: OPENGOTHIC_SSAO_HISTORY=0 traces the
+  // whole set of 32 every frame and keeps no history (the same look, at the former cost)
+  {
+    settings.ssaoHistory = true;
+    if(const char* e = std::getenv("OPENGOTHIC_SSAO_HISTORY"))
+      settings.ssaoHistory = std::string_view(e)!="0";
+    static int logged = -1;
+    if(logged!=int(settings.ssaoHistory)) {
+      logged = int(settings.ssaoHistory);
+      Log::i("render: ssao history = ", logged);
+      }
+  }
+  // The temporal upscale (graphics plan 1g, reports/render-features/2026-11-05-upscale). Our own resolve stands in
+  // place of the TAA resolve when the scene is drawn smaller than the frame, on any backend, with TAA:
+  // [INTERNAL] temporalUpscale, on by default where the game draws so by default (Settings::load).
+  // Test benches: OPENGOTHIC_UPSCALE=taau turns it on, =temporal puts MetalFX Temporal there (Metal), any other
+  // value (=off) leaves TAA and the spatial upscale; OPENGOTHIC_RENDER_SCALE=0.5..1 draws the scene at that share of
+  // the frame over vidResIndex; OPENGOTHIC_UPSCALE_MIP_BIAS overrides the mip bias, log2(in/out) - 1;
+  // OPENGOTHIC_TAAU_ALPHA, _KERNEL, _CLIP_TRUST, _GAMMA, _BOX_STATIC, _BOX_MOTION, _MOVE_SHARE, _MOVE_SPEED and
+  // _HIST_SHARP are our resolve's knobs (taau_resolve.frag)
+  {
+    settings.renderScale = 0;
+    if(const char* e = std::getenv("OPENGOTHIC_RENDER_SCALE"))
+      settings.renderScale = std::clamp(std::strtof(e, nullptr), 0.5f, 1.f);
+    settings.temporalUpscale = false;
+    settings.taau            = settings.taaEnabled && ::Settings::getI("INTERNAL","temporalUpscale")!=0;
+    if(const char* e = std::getenv("OPENGOTHIC_UPSCALE")) {
+      settings.temporalUpscale = std::string_view(e)=="temporal" && settings.taaEnabled &&
+                                 Resources::device().properties().temporalUpscale;
+      settings.taau            = std::string_view(e)=="taau" && settings.taaEnabled;
+      }
+    settings.taauAlpha     = 0.2f;
+    settings.taauKernel    = 6.f;
+    settings.taauClipTrust = 4.f;
+    settings.taauGamma   = 1.f;
+    settings.taauBoxStatic = 3.f;
+    settings.taauBoxMotion = 20.f;
+    settings.taauHistSharp = 0.75f;
+    settings.taauMoveShare = 0.2f;
+    settings.taauMoveSpeed = 1.f;
+    settings.taauDepthTol  = 0.01f;
+    settings.taauMoveWeight = 1.f;
+    if(const char* e = std::getenv("OPENGOTHIC_TAAU_MOVE_WEIGHT"))
+      settings.taauMoveWeight = std::clamp(std::strtof(e, nullptr), 0.05f, 100.f);
+    settings.taauDepthClip   = 1.f;
+    settings.taauEdgeBox     = 1.f;
+    settings.taauAntiFlicker = std::clamp(::Settings::getF("INTERNAL","taauAntiFlicker"), 0.f, 4.f);
+    if(const char* e = std::getenv("OPENGOTHIC_TAAU_ANTI_FLICKER"))
+      settings.taauAntiFlicker = std::clamp(std::strtof(e, nullptr), 0.f, 4.f);
+    if(const char* e = std::getenv("OPENGOTHIC_TAAU_DEPTH_TOL"))
+      settings.taauDepthTol = std::clamp(std::strtof(e, nullptr), 0.f, 1.f);
+    if(const char* e = std::getenv("OPENGOTHIC_TAAU_DEPTH_CLIP"))
+      settings.taauDepthClip = std::clamp(std::strtof(e, nullptr), 0.f, 1.f);
+    if(const char* e = std::getenv("OPENGOTHIC_TAAU_EDGE_BOX"))
+      settings.taauEdgeBox = std::clamp(std::strtof(e, nullptr), 0.f, 1.f);
+    if(const char* e = std::getenv("OPENGOTHIC_TAAU_MOVE_SPEED"))
+      settings.taauMoveSpeed = std::clamp(std::strtof(e, nullptr), 0.01f, 64.f);
+    if(const char* e = std::getenv("OPENGOTHIC_TAAU_HIST_SHARP"))
+      settings.taauHistSharp = std::clamp(std::strtof(e, nullptr), 0.f, 2.f);
+    if(const char* e = std::getenv("OPENGOTHIC_TAAU_MOVE_SHARE"))
+      settings.taauMoveShare = std::clamp(std::strtof(e, nullptr), 0.f, 1.f);
+    if(const char* e = std::getenv("OPENGOTHIC_TAAU_BOX_STATIC"))
+      settings.taauBoxStatic = std::clamp(std::strtof(e, nullptr), 1.f, 1000.f);
+    if(const char* e = std::getenv("OPENGOTHIC_TAAU_BOX_MOTION"))
+      settings.taauBoxMotion = std::clamp(std::strtof(e, nullptr), 0.01f, 64.f);
+    if(const char* e = std::getenv("OPENGOTHIC_TAAU_ALPHA"))
+      settings.taauAlpha = std::clamp(std::strtof(e, nullptr), 0.01f, 1.f);
+    if(const char* e = std::getenv("OPENGOTHIC_TAAU_KERNEL"))
+      settings.taauKernel = std::clamp(std::strtof(e, nullptr), 0.f, 16.f);
+    if(const char* e = std::getenv("OPENGOTHIC_TAAU_CLIP_TRUST"))
+      settings.taauClipTrust = std::clamp(std::strtof(e, nullptr), 0.f, 64.f);
+    if(const char* e = std::getenv("OPENGOTHIC_TAAU_GAMMA"))
+      settings.taauGamma = std::clamp(std::strtof(e, nullptr), 0.25f, 4.f);
+    settings.upscaleMipBiasSet = false;
+    if(const char* e = std::getenv("OPENGOTHIC_UPSCALE_MIP_BIAS")) {
+      settings.upscaleMipBiasSet = true;
+      settings.upscaleMipBias    = std::clamp(std::strtof(e, nullptr), -3.f, 0.f);
+      }
+    static bool logged = false;
+    if(!logged && (settings.renderScale>0 || settings.taau || std::getenv("OPENGOTHIC_UPSCALE")!=nullptr)) {
+      logged = true;
+      Log::i("render: upscale = ", settings.temporalUpscale ? "temporal" : (settings.taau ? "taau" : "off"),
+             ", render scale = ",
+             settings.renderScale, settings.upscaleMipBiasSet ? ", mip bias set = " : "",
+             settings.upscaleMipBiasSet ? std::to_string(settings.upscaleMipBias) : std::string());
+      if(settings.taau)
+        Log::i("render: taau alpha = ", settings.taauAlpha, ", kernel = ", settings.taauKernel,
+               ", clip trust = ", settings.taauClipTrust, ", gamma = ", settings.taauGamma,
+               ", box static = ", settings.taauBoxStatic, ", box motion = ", settings.taauBoxMotion,
+               ", move share = ", settings.taauMoveShare, ", move speed = ", settings.taauMoveSpeed,
+               ", hist sharp = ", settings.taauHistSharp, ", move weight = ", settings.taauMoveWeight, ", depth tol = ", settings.taauDepthTol,
+               ", depth clip = ", settings.taauDepthClip, ", edge box = ", settings.taauEdgeBox,
+               ", anti flicker = ", settings.taauAntiFlicker);
+      }
+  }
+  // CMAA2 runs at internal resolution, so it needs a same-size target: native or the upscaler input
+  const bool nativeRes    = settings.vidResIndex==0 && (settings.renderScale==0 || settings.renderScale==1);
+  settings.aaEnabled      = !settings.taaEnabled && (::Settings::options().aaPreset>0) &&
+                            (nativeRes || settings.spatialUpscale);
+  // bloom from the HDR scene before tonemapping; OPENGOTHIC_BLOOM=0 turns it off
+  if(const char* bloom = std::getenv("OPENGOTHIC_BLOOM"))
+    settings.bloomEnabled = std::string_view(bloom)!="0";
+  if(const char* glare = std::getenv("OPENGOTHIC_BLOOM_GLARE")) {
+    float boost = settings.bloomGlare, from = settings.bloomGlareFrom, to = settings.bloomGlareTo;
+    const int n = std::sscanf(glare, "%f,%f,%f", &boost, &from, &to);
+    if(n>=1 && std::isfinite(boost))
+      settings.bloomGlare = std::clamp(boost, 0.f, 100.f);
+    if(n==3 && std::isfinite(from) && std::isfinite(to) && from>=0 && to>from) {
+      settings.bloomGlareFrom = from;
+      settings.bloomGlareTo   = to;
+      }
+    }
+
+  // direct lighting
+  if(settings.vsmEnabled)
+    shadow.directLightPso = &shaders.vsmDirectLight;
+  else if(Shaders::options().doRayQuery && settings.shadowResolution>0)
+    shadow.directLightPso = &shaders.directLightRq;
+  else if(settings.shadowResolution>0)
+    shadow.directLightPso = &shaders.directLightSh;
+  else
+    shadow.directLightPso = &shaders.directLight;
+
+  // point-lights
+  if(settings.vsmEnabled && settings.vsmLampStudy)
+    lights.directLightPso = &shaders.lightsVsmProbe;
+  else if(settings.vsmEnabled && !settings.vsmLampSoft)
+    lights.directLightPso = &shaders.lightsVsmHard;
+  else if(settings.vsmEnabled)
+    lights.directLightPso = &shaders.lightsVsm;
+  else if(Shaders::options().doRayQuery)
+    lights.directLightPso = &shaders.lightsRq;
+  else
+    lights.directLightPso = &shaders.lights;
+
+  const auto gi = settings.giMethod;
+  if(gi==GiMethod::Probes && Shaders::isGi1Supported() && Shaders::options().doRtScene) {
+    settings.giMethod = GiMethod::Probes;
+    }
+  else if(gi==GiMethod::IrrC && Shaders::isGi2Supported() && Shaders::options().doRtScene) {
+    settings.giMethod = GiMethod::IrrC;
+    }
+  else {
+    settings.giMethod = GiMethod::None;
+    }
+
+  // display tonemapper (graphics/tonemapping.h): [INTERNAL] tonemap=agx|aces|agx-base|neutral, OPENGOTHIC_TONEMAP wins
+  settings.tonemapMode   = Tonemap::Mode::Agx;
+  settings.agxLookCustom = false;
+  {
+    const auto iniTm = ::Settings::getS("INTERNAL", "tonemap");
+    Tonemap::parseMode(iniTm, settings.tonemapMode);
+    const char* envTm = std::getenv("OPENGOTHIC_TONEMAP");
+    const bool  fromEnv = envTm!=nullptr && *envTm!='\0' && Tonemap::parseMode(envTm, settings.tonemapMode);
+    settings.agxLook = Tonemap::defaultLook(settings.tonemapMode);
+    if(const char* envLook = std::getenv("OPENGOTHIC_AGX_LOOK"))
+      settings.agxLookCustom = Tonemap::parseLook(envLook, settings.agxLook);
+    Log::i("render: tonemap = ", Tonemap::modeName(settings.tonemapMode),
+           fromEnv ? " by OPENGOTHIC_TONEMAP" : " by [INTERNAL] tonemap",
+           settings.agxLookCustom ? " (custom look)" : "");
+  }
+
+  // water reflections (graphics/reflections.h): [INTERNAL] reflections=auto|rt|rt-only|ssr|sky, OPENGOTHIC_REFLECTIONS wins
+  settings.reflectionsMode = Reflections::Mode::Auto;
+  {
+    const auto iniRefl = ::Settings::getS("INTERNAL", "reflections");
+    Reflections::parseMode(iniRefl, settings.reflectionsMode);
+    const char* envRefl = std::getenv("OPENGOTHIC_REFLECTIONS");
+    const bool  fromEnv = envRefl!=nullptr && *envRefl!='\0' && Reflections::parseMode(envRefl, settings.reflectionsMode);
+    const auto  resolved = Reflections::resolveMode(settings.reflectionsMode, Shaders::options().doRayQuery,
+                                                    settings.zEnvMappingEnabled);
+    Log::i("render: reflections = ", Reflections::modeName(resolved),
+           " (requested ", Reflections::modeName(settings.reflectionsMode),
+           fromEnv ? " by OPENGOTHIC_REFLECTIONS)" : " by [INTERNAL] reflections)");
+  }
+
+  // color grading (graphics/grading.h): [INTERNAL] grading=natural|gothic|vivid|off, OPENGOTHIC_GRADING wins
+  settings.gradingMode = Grading::Mode::Natural;
+  {
+    const auto iniGr = ::Settings::getS("INTERNAL", "grading");
+    Grading::parseMode(iniGr, settings.gradingMode);
+    const char* envGr = std::getenv("OPENGOTHIC_GRADING");
+    const bool  fromEnv = envGr!=nullptr && *envGr!='\0' && Grading::parseMode(envGr, settings.gradingMode);
+    Log::i("render: grading = ", Grading::modeName(settings.gradingMode),
+           fromEnv ? " by OPENGOTHIC_GRADING" : " by [INTERNAL] grading");
+  }
+
+  // dialogue depth of field (graphics/dof.h): [INTERNAL] dof=dialog|off|on, OPENGOTHIC_DOF wins
+  settings.dofMode = Dof::Mode::Dialog;
+  {
+    const auto iniDof = ::Settings::getS("INTERNAL", "dof");
+    Dof::parseMode(iniDof, settings.dofMode);
+    const char* envDof = std::getenv("OPENGOTHIC_DOF");
+    const bool  fromEnv = envDof!=nullptr && *envDof!='\0' && Dof::parseMode(envDof, settings.dofMode);
+    Log::i("render: dof = ", Dof::modeName(settings.dofMode),
+           fromEnv ? " by OPENGOTHIC_DOF" : " by [INTERNAL] dof");
+  }
+
+  // human skin subsurface scattering (graphics/skinsss.h): [INTERNAL] skinSss=1 (0 turns off), OPENGOTHIC_SKIN_SSS wins
+  settings.skinSssEnabled = true;
+  {
+    const auto iniSss = ::Settings::getS("INTERNAL", "skinSss");
+    if(!iniSss.empty())
+      SkinSss::parseSwitch(iniSss, settings.skinSssEnabled);
+    const char* envSss = std::getenv("OPENGOTHIC_SKIN_SSS");
+    const bool  fromEnv = envSss!=nullptr && *envSss!='\0' && SkinSss::parseSwitch(envSss, settings.skinSssEnabled);
+    Log::i("render: skin sss = ", settings.skinSssEnabled ? "on" : "off",
+           fromEnv ? " by OPENGOTHIC_SKIN_SSS" : " by [INTERNAL] skinSss");
+  }
+
+  // rain wet surfaces & puddles (graphics/wetness.h): [INTERNAL] rainWetness=1 (0 turns off), OPENGOTHIC_RAIN_WETNESS wins
+  settings.rainWetnessEnabled = true;
+  {
+    const auto iniWet = ::Settings::getS("INTERNAL", "rainWetness");
+    if(!iniWet.empty())
+      Wetness::parseSwitch(iniWet, settings.rainWetnessEnabled);
+    const char* envWet = std::getenv("OPENGOTHIC_RAIN_WETNESS");
+    const bool  fromEnv = envWet!=nullptr && *envWet!='\0' && Wetness::parseSwitch(envWet, settings.rainWetnessEnabled);
+    Log::i("render: rain wetness = ", settings.rainWetnessEnabled ? "on" : "off",
+           fromEnv ? " by OPENGOTHIC_RAIN_WETNESS" : " by [INTERNAL] rainWetness");
+  }
+
+  // height-map parallax occlusion mapping (graphics/parallax.h, step D4): [INTERNAL] parallax=1, OPENGOTHIC_PARALLAX wins
+  settings.parallaxEnabled = true;
+  {
+    const auto iniPom = ::Settings::getS("INTERNAL", "parallax");
+    if(!iniPom.empty())
+      Parallax::parseSwitch(iniPom, settings.parallaxEnabled);
+    const char* envPom = std::getenv("OPENGOTHIC_PARALLAX");
+    const bool  fromEnv = envPom!=nullptr && *envPom!='\0' && Parallax::parseSwitch(envPom, settings.parallaxEnabled);
+    Log::i("render: parallax = ", settings.parallaxEnabled ? "on" : "off",
+           fromEnv ? " by OPENGOTHIC_PARALLAX" : " by [INTERNAL] parallax");
+  }
+
+  // volumetric point lights in fog (graphics/volumetriclights.h): [INTERNAL] volumetricLights=1, OPENGOTHIC_VOLUMETRIC_LIGHTS wins
+  settings.volumetricLightsEnabled = true;
+  {
+    const auto iniVol = ::Settings::getS("INTERNAL", "volumetricLights");
+    if(!iniVol.empty())
+      VolumetricLights::parseSwitch(iniVol, settings.volumetricLightsEnabled);
+    const char* envVol = std::getenv("OPENGOTHIC_VOLUMETRIC_LIGHTS");
+    const bool  fromEnv = envVol!=nullptr && *envVol!='\0' && VolumetricLights::parseSwitch(envVol, settings.volumetricLightsEnabled);
+    Log::i("render: volumetric lights = ", settings.volumetricLightsEnabled ? "on" : "off",
+           fromEnv ? " by OPENGOTHIC_VOLUMETRIC_LIGHTS" : " by [INTERNAL] volumetricLights");
+  }
+
+  // volumetric 3D clouds, ground shadows & storm sky (graphics/volumetricclouds.h): [INTERNAL] volumetricClouds=1
+  settings.volumetricCloudsEnabled = true;
+  {
+    const auto iniCld = ::Settings::getS("INTERNAL", "volumetricClouds");
+    if(!iniCld.empty())
+      VolumetricClouds::parseSwitch(iniCld, settings.volumetricCloudsEnabled);
+    const char* envCld = std::getenv("OPENGOTHIC_VOLUMETRIC_CLOUDS");
+    const bool  fromEnv = envCld!=nullptr && *envCld!='\0' && VolumetricClouds::parseSwitch(envCld, settings.volumetricCloudsEnabled);
+    Log::i("render: volumetric clouds = ", settings.volumetricCloudsEnabled ? "on" : "off",
+           fromEnv ? " by OPENGOTHIC_VOLUMETRIC_CLOUDS" : " by [INTERNAL] volumetricClouds");
+  }
+
+  // water shoreline foam, caustics & wet shore band (graphics/watershore.h): [INTERNAL] waterShore=1
+  settings.waterShoreEnabled = true;
+  {
+    const auto iniShore = ::Settings::getS("INTERNAL", "waterShore");
+    if(!iniShore.empty())
+      WaterShore::parseSwitch(iniShore, settings.waterShoreEnabled);
+    const int envShore = WaterShore::envOverride();
+    if(envShore>=0)
+      settings.waterShoreEnabled = envShore!=0;
+    Log::i("render: water shore = ", settings.waterShoreEnabled ? "on" : "off",
+           envShore>=0 ? " by OPENGOTHIC_WATER_SHORE" : " by [INTERNAL] waterShore");
+  }
+  setupMotionBlurSettings();
+  setupWaterfallsSettings();
+  setupRiverFlowSettings();
+
+  Log::i("render: ray query = ", int(Shaders::options().doRayQuery), ", meshlets = ", int(Shaders::options().doMeshShading),
+         ", gi = ", int(settings.giMethod), ", aa = ", settings.aaEnabled ? int(::Settings::options().aaPreset) : 0,
+         ", bloom = ", int(settings.bloomEnabled), ", glare = ", settings.bloomGlare, " from ", settings.bloomGlareFrom,
+         " to ", settings.bloomGlareTo);
+  Log::i("render: vsm = ", int(settings.vsmEnabled));
+
+  if(settings.giMethod!=GiMethod::None) {
+    // need a projective shadow, for gi
+    resetShadowmap();
+    }
+
+  resetSkyFog();
+  resetShadowmap();
+  }
+
+void Renderer::toggleVsm() {
+  if(!Shaders::isVsmSupported())
+    return;
+
+  settings.vsmEnabled = !settings.vsmEnabled;
+
+  auto& device = Resources::device();
+  device.waitIdle();
+
+  setupSettings();
+  }
+
+void Renderer::togglePathtrace() {
+  settings.pathTraceEnabled = !settings.pathTraceEnabled;
+  pt.numFrames = 0;
+  setupSettings();
+  }
+
+bool Renderer::useTemporalUpscale(Tempest::Size res, Tempest::Size fullRes) const {
+  return (settings.temporalUpscale || settings.taau) && settings.taaEnabled && res.w<fullRes.w && res.h<fullRes.h;
+  }
+
+float Renderer::internalResolutionScale() const {
+  if(settings.renderScale>0)
+    return settings.renderScale;
+  return Taa::internalScale(settings.vidResIndex, settings.taau);
+  }
+
+Size Renderer::effectResolution() const {
+  if(!settings.halfResAoFog)
+    return zbuffer.size();
+  return Size((zbuffer.w()+1)/2, (zbuffer.h()+1)/2);
+  }
+
+Size Renderer::internalResolution(Tempest::Size src) const {
+  if(settings.renderScale>0)
+    return Size(std::max(1, int(float(src.w)*settings.renderScale)), std::max(1, int(float(src.h)*settings.renderScale)));
+  if(settings.vidResIndex==0)
+     return src;
+  if(settings.vidResIndex==1)
+    return settings.taau ? Size(2*src.w/3, 2*src.h/3) : Size(3*src.w/4, 3*src.h/4);
+  return Size(src.w/2, src.h/2);
+  }
