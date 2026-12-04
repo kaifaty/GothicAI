@@ -34,7 +34,7 @@ vec3 evalAquaticVertexOffset(uint cls, vec3 worldPos, vec3 worldNormal, float ti
     const float ph2 = dot(worldPos.xz, vec2(-0.015, 0.026)) + timeSec * 1.45;
     const float ph3 = dot(worldPos.xz, wdir * 0.032) - timeSec * 2.45;
     const float heave = 1.65 * (0.55 * sin(ph1) + 0.30 * sin(ph2) + 0.15 * sin(ph3));
-    const float layerBias = (cls == AquaticDuckweed) ? -0.6 : 1.4;
+    const float layerBias = (cls == AquaticDuckweed) ? 0.0 : 1.4;
     off.y  += heave + layerBias;
     off.xz += vec2(cos(ph1), sin(ph2)) * (cls == AquaticDuckweed ? 0.75 : 1.15);
 

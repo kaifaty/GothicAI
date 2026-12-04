@@ -26,12 +26,41 @@ sys.path.insert(0, str(SCRIPT_DIR))
 from aquatic_pbr import generate_all_pbr  # noqa: E402
 
 AQUATIC_MESH_KEYS: Tuple[str, ...] = (
+    "OWN_AQ_LILYPAD_A",
+    "OWN_AQ_LILYPAD_B",
+    "OWN_AQ_LILYPAD_C",
+    "OWN_AQ_LOTUS_WHITE",
+    "OWN_AQ_LOTUS_RED",
+    "OWN_AQ_LOTUS_BUD_WHITE",
+    "OWN_AQ_LOTUS_BUD_RED",
+    "OWN_AQ_SEDGE_TUSSOCK",
+    "OWN_AQ_CATTAIL_CLUMP",
+    "OWN_AQ_WATER_BUSH",
+    "NW_NATURE_PLANT_02",
+    "NW_NATURE_DUCKWEED_72P",
+    "NW_NATURE_DUCKWEED_144P",
+)
+
+# Max horizontal reach (meters) enforced against AquaticField::speciesReachCm()!
+SINGLE_SPECIES_MAX_REACH_M: Dict[str, float] = {
+    "OWN_AQ_LILYPAD_A": 1.00,
+    "OWN_AQ_LILYPAD_B": 1.00,
+    "OWN_AQ_LILYPAD_C": 1.00,
+    "OWN_AQ_LOTUS_WHITE": 0.32,
+    "OWN_AQ_LOTUS_RED": 0.32,
+    "OWN_AQ_LOTUS_BUD_WHITE": 0.14,
+    "OWN_AQ_LOTUS_BUD_RED": 0.14,
+    "OWN_AQ_SEDGE_TUSSOCK": 0.65,
+    "OWN_AQ_CATTAIL_CLUMP": 0.68,
+    "OWN_AQ_WATER_BUSH": 0.78,
+    "NW_NATURE_PLANT_02": 1.15,
+}
+
+# Legacy compound keys removed from meshes.json when installing the single-species AquaticField pack.
+LEGACY_COMPOUND_KEYS: Tuple[str, ...] = (
     "NW_NATURE_WATERLILI_WHITE_32P",
     "NW_NATURE_WATERLILI_WHITE_64P",
     "NW_NATURE_WATERLILI_RED_32P",
-    "NW_NATURE_DUCKWEED_72P",
-    "NW_NATURE_DUCKWEED_144P",
-    "NW_NATURE_PLANT_02",
     "NW_NATURE_WATERGRASS_02_100P",
     "NW_NATURE_WATERGRASS_56P",
     "OW_LOB_BUSH_REED_V1",
@@ -140,10 +169,11 @@ def validate_glb(glb_path: Path, valid_materials: set[str]) -> Dict[str, object]
         "materials": used_mats,
         "gltf_min": [round(x, 3) for x in bmin],
         "gltf_max": [round(x, 3) for x in bmax],
+        "max_horiz_extent": round(max(abs(bmin[0]), abs(bmax[0]), abs(bmin[2]), abs(bmax[2])), 3),
     }
 
 
-def merge_json_dict(path: Path, updates: Dict[str, object]) -> None:
+def merge_json_dict(path: Path, updates: Dict[str, object], remove_keys: Tuple[str, ...] = ()) -> None:
     """Merge updates into a JSON object file while preserving unrelated keys."""
     path.parent.mkdir(parents=True, exist_ok=True)
     existing: Dict[str, object] = {}
@@ -151,6 +181,8 @@ def merge_json_dict(path: Path, updates: Dict[str, object]) -> None:
         loaded = json.loads(path.read_text(encoding="utf-8"))
         if isinstance(loaded, dict):
             existing = loaded
+    for key in remove_keys:
+        existing.pop(key, None)
     existing.update(updates)
     path.write_text(json.dumps(existing, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
@@ -209,10 +241,20 @@ def build_aquatic_pack(
             raise FileNotFoundError(f"Expected generated mesh missing: {glb}")
         patch_glb_alpha_mask(glb, VANILLA_SHADER_MATERIALS)
         stats = validate_glb(glb, valid_mats)
+        reach_limit = SINGLE_SPECIES_MAX_REACH_M.get(key)
+        if reach_limit is not None and float(stats["max_horiz_extent"]) > reach_limit + 1e-3:
+            raise ValueError(
+                f"{glb}: horizontal extent {stats['max_horiz_extent']} m exceeds AquaticField limit {reach_limit} m"
+            )
         mesh_map[key] = {"glb": f"aquatic/{key}.glb"}
         report["meshes"][key] = stats
 
-    merge_json_dict(meshes_dir / "meshes.json", mesh_map)
+    for stale_key in LEGACY_COMPOUND_KEYS:
+        stale_glb = aquatic_meshes_dir / f"{stale_key}.glb"
+        if stale_glb.exists():
+            stale_glb.unlink()
+
+    merge_json_dict(meshes_dir / "meshes.json", mesh_map, remove_keys=LEGACY_COMPOUND_KEYS)
     return report
 
 

@@ -102,15 +102,38 @@ def test_validate_glb_checks_attributes_and_material_limits(tmp_path: Path) -> N
         content.validate_glb(bad_mat, valid_mats)
 
 
-def test_merge_json_dict_preserves_existing_keys(tmp_path: Path) -> None:
+def test_merge_json_dict_preserves_existing_keys_and_removes_legacy(tmp_path: Path) -> None:
     target = tmp_path / "meshes.json"
-    target.write_text(json.dumps({"EXISTING_VOB": {"glb": "other/vob.glb"}}) + "\n", encoding="utf-8")
-    content.merge_json_dict(target, {"NW_NATURE_PLANT_02": {"glb": "aquatic/NW_NATURE_PLANT_02.glb"}})
+    target.write_text(
+        json.dumps(
+            {
+                "EXISTING_VOB": {"glb": "other/vob.glb"},
+                "NW_NATURE_WATERLILI_WHITE_32P": {"glb": "aquatic/NW_NATURE_WATERLILI_WHITE_32P.glb"},
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    content.merge_json_dict(
+        target,
+        {"OWN_AQ_LILYPAD_A": {"glb": "aquatic/OWN_AQ_LILYPAD_A.glb"}},
+        remove_keys=content.LEGACY_COMPOUND_KEYS,
+    )
     merged = json.loads(target.read_text(encoding="utf-8"))
     assert merged == {
         "EXISTING_VOB": {"glb": "other/vob.glb"},
-        "NW_NATURE_PLANT_02": {"glb": "aquatic/NW_NATURE_PLANT_02.glb"},
+        "OWN_AQ_LILYPAD_A": {"glb": "aquatic/OWN_AQ_LILYPAD_A.glb"},
     }
+
+
+def test_single_species_keys_and_reach_contract() -> None:
+    own_keys = [k for k in content.AQUATIC_MESH_KEYS if k.startswith("OWN_AQ_")]
+    assert len(own_keys) == 10
+    for k in own_keys:
+        assert k in content.SINGLE_SPECIES_MAX_REACH_M
+        assert content.SINGLE_SPECIES_MAX_REACH_M[k] > 0.0
+    for legacy in content.LEGACY_COMPOUND_KEYS:
+        assert legacy not in content.AQUATIC_MESH_KEYS
 
 
 def test_patch_glb_alpha_mask_sets_mask_mode(tmp_path: Path) -> None:

@@ -336,13 +336,13 @@ def add_lotus_blossom(
     cx, cy, cz = center_g
     rot0 = rng.uniform(0.0, 2.0 * math.pi)
 
-    # 1. Submerged stem
+    # 1. Submerged stem (slender botanical petiole connecting seamlessly into calyx base)
     add_curved_stem(
         mb,
-        top_g=(cx, cy - 0.01, cz),
-        depth=rng.uniform(0.30, 0.52),
-        radius_top=0.015 * scale,
-        radius_bot=0.010 * scale,
+        top_g=(cx, cy + 0.018, cz),
+        depth=rng.uniform(0.35, 0.56),
+        radius_top=0.011 * scale,
+        radius_bot=0.007 * scale,
         drift_x=rng.uniform(-0.10, 0.10),
         drift_z=rng.uniform(-0.10, 0.10),
     )
@@ -582,408 +582,278 @@ def add_cattail_stalk(
 
 
 # ---------------------------------------------------------------------------
-# Cluster / Asset Generators (exact Gothic bboxes & waterlines)
+# Single-Species Botanical Assets (strictly non-intersecting, exact reach)
+#
+# All floating single-species GLBs are centered at (0, 0, 0) with waterline at Y = 0
+# and curved submerged stems extending down into the lakebed.
+# All emergent single-species GLBs have emergence collar at Y = 0, submerged root
+# sheaths extending to Y = -1.05 m, and strictly monotonic concentric leaf tiers
+# so blades never intersect each other internally.
 # ---------------------------------------------------------------------------
 
-def _scatter_non_overlapping(
-    centers: List[Tuple[float, float, float]],
-    x_rad: float,
-    z_rad: float,
-    count: int,
-    r_min: float,
-    r_max: float,
+# Exact max horizontal reach (meters, at scale = 1.0) matching AquaticField::speciesReachCm()!
+SINGLE_SPECIES_MAX_REACH_M: Dict[str, float] = {
+    "OWN_AQ_LILYPAD_A": 1.00,
+    "OWN_AQ_LILYPAD_B": 1.00,
+    "OWN_AQ_LILYPAD_C": 1.00,
+    "OWN_AQ_LOTUS_WHITE": 0.32,
+    "OWN_AQ_LOTUS_RED": 0.32,
+    "OWN_AQ_LOTUS_BUD_WHITE": 0.14,
+    "OWN_AQ_LOTUS_BUD_RED": 0.14,
+    "OWN_AQ_SEDGE_TUSSOCK": 0.65,
+    "OWN_AQ_CATTAIL_CLUMP": 0.68,
+    "OWN_AQ_WATER_BUSH": 0.78,
+    "NW_NATURE_PLANT_02": 1.15,
+}
+
+
+def _add_monotonic_rosette(
+    mb: MeshBuilder,
+    root_y: float,
+    tiers: Sequence[Tuple[int, float, float, float, float, float, float, float]],
     rng: random.Random,
-    sub_colonies: Sequence[Tuple[float, float, float]],
-    gap_factor: float = 0.86,
-) -> List[Tuple[float, float, float]]:
-    """Organic colony-biased scatter with soft non-overlapping spacing."""
-    placed = list(centers)
-    for _ in range(count * 35):
-        if len(placed) >= count:
-            break
-        col_x, col_z, spread = rng.choice(sub_colonies)
-        ang = rng.uniform(0.0, 2.0 * math.pi)
-        dist = spread * (rng.random() ** 0.65)
-        x = col_x + math.cos(ang) * dist
-        z = col_z + math.sin(ang) * dist
-        if abs(x) > x_rad or abs(z) > z_rad:
-            continue
-        rad = rng.uniform(r_min, r_max)
-        ok = True
-        for px, pz, pr in placed:
-            d = math.hypot(x - px, z - pz)
-            if d < (rad + pr) * gap_factor:
-                ok = False
-                break
-        if ok:
-            placed.append((x, z, rad))
-    return placed
+    mat_name: str = "OWN_AQUATIC_WATERGRASS",
+    n_seg: int = 8,
+) -> None:
+    """Build a strictly non-intersecting rosette using disjoint monotonic concentric tiers.
+
+    Each tier tuple:
+        (count, phase_rad, r_start, length, base_width, start_tilt_deg, droop_deg, v_depth)
+    Because r_start, start_tilt_deg, and droop_deg increase strictly across tiers and blades
+    within a tier stay in disjoint angular sectors, no two blades cross inside the tussock.
+    """
+    for count, phase_rad, r_start, length, base_width, start_tilt_deg, droop_deg, v_depth in tiers:
+        step = 2.0 * math.pi / count
+        max_jitter = min(step * 0.10, 0.085)
+        for i in range(count):
+            az = phase_rad + i * step + rng.uniform(-max_jitter, max_jitter)
+            rx = math.cos(az) * r_start
+            rz = math.sin(az) * r_start
+            add_v_blade(
+                mb,
+                root_g=(rx, root_y, rz),
+                azimuth=az,
+                length=length * rng.uniform(0.95, 1.04),
+                base_width=base_width * rng.uniform(0.92, 1.06),
+                start_tilt_deg=start_tilt_deg + rng.uniform(-1.2, 1.2),
+                droop_deg=droop_deg + rng.uniform(-2.0, 2.0),
+                v_depth=v_depth,
+                twist_rad=rng.uniform(-0.18, 0.18),
+                mat_name=mat_name,
+                n_seg=n_seg,
+            )
 
 
-def build_waterlily_cluster(
+def _add_single_lilypad(
     name: str,
-    pad_y: float,
-    x_extent: float,
-    z_extent: float,
-    pad_count: int,
-    blossom_positions: Sequence[Tuple[float, float, float]],
-    bud_positions: Sequence[Tuple[float, float, float]],
-    sub_colonies: Sequence[Tuple[float, float, float]],
-    petal_mat: str,
+    notch_deg: float,
+    aspect: float,
+    rim_curl: float,
+    lobe_freq: int,
     seed: int,
 ) -> bpy.types.Object:
+    """Unit-radius (<= 0.99 m) sculpted 44-seg Nymphaea lily pad at Y = 0 with submerged stem."""
     rng = random.Random(seed)
     mb = MeshBuilder(name)
 
-    # Place blossoms & buds first so we keep tiny clearings around them for realistic framing
-    reserved: List[Tuple[float, float, float]] = []
-    for bx, bz, bscale in blossom_positions:
-        add_lotus_blossom(mb, (bx, pad_y + 0.008, bz), bscale, petal_mat, rng, is_bud=False)
-        reserved.append((bx, bz, 0.28 * bscale))
-    for bx, bz, bscale in bud_positions:
-        add_lotus_blossom(mb, (bx, pad_y + 0.008, bz), bscale, petal_mat, rng, is_bud=True)
-        reserved.append((bx, bz, 0.18 * bscale))
+    base_radius = 0.945 / max(aspect, 1.0)
+    lobe_phase = rng.uniform(0.0, 2.0 * math.pi)
+    notch_half = math.radians(notch_deg)
+    n_ang = 44
+    rings = [
+        (0.002, -0.006, 0.005),
+        (0.14, -0.003, 0.14),
+        (0.36, 0.003, 0.36),
+        (0.62, 0.009, 0.62),
+        (0.84, rim_curl * 0.62, 0.84),
+        (0.96, rim_curl * 0.96, 0.96),
+        (1.00, rim_curl, 0.985),
+        (1.012, rim_curl * 0.18 - 0.015, 1.00),
+    ]
 
-    # Scatter sculpted 3D lily pads organically around the blossoms and sub-colonies
-    all_pads = _scatter_non_overlapping(
-        reserved,
-        x_rad=x_extent - 0.75,
-        z_rad=z_extent - 0.75,
-        count=len(reserved) + pad_count,
-        r_min=0.38,
-        r_max=0.92,
-        rng=rng,
-        sub_colonies=sub_colonies,
-        gap_factor=0.97,
+    verts_2d: List[List[Vector]] = []
+    uvs_2d: List[List[Tuple[float, float]]] = []
+    span = 2.0 * math.pi - 2.0 * notch_half
+    for r_frac, h_base, uv_v in rings:
+        row_v: List[Vector] = []
+        row_uv: List[Tuple[float, float]] = []
+        for ai in range(n_ang + 1):
+            u = ai / n_ang
+            ang = notch_half + u * span
+            cleft_pinch = 1.0 - 0.08 * math.exp(-((u * 10.0) ** 2)) - 0.08 * math.exp(-(((1.0 - u) * 10.0) ** 2))
+            edge_wave = 1.0 + 0.024 * math.sin(ang * lobe_freq + lobe_phase) * (r_frac ** 1.4)
+            rr = base_radius * r_frac * edge_wave * cleft_pinch
+            lx = math.cos(ang) * rr
+            lz = math.sin(ang) * rr * aspect
+            rib_ripple = 0.006 * math.sin(u * 14.0 * math.pi) * math.sin(min(r_frac, 1.0) * math.pi)
+            cleft_lift = 0.009 * (math.exp(-((u * 7.0) ** 2)) + math.exp(-(((1.0 - u) * 7.0) ** 2))) * min(r_frac, 1.0)
+            gy = h_base + rib_ripple + cleft_lift
+            row_v.append(g2b(lx, gy, lz))
+            row_uv.append((u, uv_v))
+        verts_2d.append(row_v)
+        uvs_2d.append(row_uv)
+
+    mb.add_grid(verts_2d, uvs_2d, "OWN_AQUATIC_LILYPAD", wrap_u=False)
+    add_curved_stem(
+        mb,
+        top_g=(0.0, -0.005, 0.0),
+        depth=0.92,
+        radius_top=0.013,
+        radius_bot=0.008,
+        drift_x=rng.uniform(-0.16, 0.16),
+        drift_z=rng.uniform(-0.16, 0.16),
     )
-    for px, pz, prad in all_pads[len(reserved):]:
-        # Tiny vertical variation (±4 mm) so adjacent leaves sit organically on water meniscus
-        py = pad_y + rng.uniform(-0.004, 0.005)
-        add_lily_pad(mb, (px, py, pz), prad, rng.uniform(0.0, 2.0 * math.pi), rng, with_stem=True)
-
     return mb.to_object()
 
 
-def build_nw_waterlili_white_32p() -> bpy.types.Object:
-    # Exact Gothic bbox: [-6.68, -0.41, -6.77] .. [+6.68, +0.41, +6.77], padY = -0.405 m
-    # Original blossoms in [-1.6..+2.1, -3.2..+1.3] — keep prominent lush white blooms right there!
-    blossoms = [
-        (0.15, -0.55, 1.35),
-        (-1.45, -1.65, 1.25),
-        (1.75, -2.10, 1.30),
-        (1.25, 1.05, 1.22),
-        (-0.85, 1.65, 1.18),
-        (-3.25, -0.45, 1.15),
-        (3.15, 0.65, 1.15),
-    ]
-    buds = [
-        (-0.45, -2.45, 1.05),
-        (2.35, -0.65, 1.00),
-        (-2.10, 2.40, 1.02),
-    ]
-    colonies = [
-        (0.2, -0.6, 3.0),
-        (-2.8, -1.4, 2.8),
-        (2.8, 1.2, 2.9),
-        (-1.2, 2.8, 2.6),
-        (2.2, -3.0, 2.5),
-    ]
-    return build_waterlily_cluster(
-        "NW_NATURE_WATERLILI_WHITE_32P",
-        pad_y=-0.313,
-        x_extent=6.4,
-        z_extent=6.4,
-        pad_count=36,
-        blossom_positions=blossoms,
-        bud_positions=buds,
-        sub_colonies=colonies,
-        petal_mat="OWN_AQUATIC_LOTUS_WHITE",
-        seed=202601,
-    )
+def build_own_aq_lilypad_a() -> bpy.types.Object:
+    return _add_single_lilypad("OWN_AQ_LILYPAD_A", notch_deg=8.5, aspect=1.02, rim_curl=0.026, lobe_freq=6, seed=3001)
 
 
-def build_nw_waterlili_white_64p() -> bpy.types.Object:
-    # Exact Gothic bbox: [-10.81, -0.44, -10.20] .. [+10.81, +0.44, +10.20], padY = -0.435 m
-    blossoms = [
-        (0.4, -0.5, 1.40),
-        (-3.2, -2.4, 1.32),
-        (3.6, -2.8, 1.30),
-        (-3.8, 2.9, 1.28),
-        (3.4, 3.1, 1.35),
-        (-0.8, 4.2, 1.20),
-        (0.9, -4.4, 1.22),
-        (-6.2, -0.5, 1.18),
-        (6.4, 0.6, 1.20),
-        (-5.2, -4.8, 1.15),
-        (5.1, 5.2, 1.16),
-    ]
-    buds = [
-        (-1.6, -1.8, 1.05),
-        (2.1, 1.5, 1.08),
-        (-4.8, 1.2, 1.00),
-        (4.8, -1.4, 1.02),
-        (0.2, 6.4, 1.00),
-    ]
-    colonies = [
-        (0.0, 0.0, 4.2),
-        (-5.2, -3.2, 4.0),
-        (5.4, -3.0, 4.0),
-        (-4.8, 4.2, 4.0),
-        (5.0, 4.4, 4.0),
-        (0.0, -6.2, 3.4),
-        (0.0, 6.2, 3.4),
-    ]
-    return build_waterlily_cluster(
-        "NW_NATURE_WATERLILI_WHITE_64P",
-        pad_y=-0.343,
-        x_extent=10.2,
-        z_extent=9.6,
-        pad_count=58,
-        blossom_positions=blossoms,
-        bud_positions=buds,
-        sub_colonies=colonies,
-        petal_mat="OWN_AQUATIC_LOTUS_WHITE",
-        seed=202602,
-    )
+def build_own_aq_lilypad_b() -> bpy.types.Object:
+    return _add_single_lilypad("OWN_AQ_LILYPAD_B", notch_deg=11.5, aspect=0.94, rim_curl=0.030, lobe_freq=5, seed=3002)
 
 
-def build_nw_waterlili_red_32p() -> bpy.types.Object:
-    # Exact Gothic bbox: [-5.41, -0.38, -5.57] .. [+5.41, +0.38, +5.57], padY = -0.375 m
-    # Original blossoms near [-1.4..+2.3, +0.2..+3.7]
-    blossoms = [
-        (0.35, 1.45, 1.38),
-        (-1.15, 0.65, 1.28),
-        (1.85, 2.25, 1.32),
-        (-0.35, 3.10, 1.24),
-        (1.65, -0.85, 1.22),
-        (-2.35, -1.45, 1.18),
-        (0.15, -2.55, 1.20),
+def build_own_aq_lilypad_c() -> bpy.types.Object:
+    return _add_single_lilypad("OWN_AQ_LILYPAD_C", notch_deg=7.5, aspect=1.06, rim_curl=0.022, lobe_freq=7, seed=3003)
+
+
+def build_own_aq_lotus_white() -> bpy.types.Object:
+    rng = random.Random(3004)
+    mb = MeshBuilder("OWN_AQ_LOTUS_WHITE")
+    add_lotus_blossom(mb, (0.0, 0.006, 0.0), scale=1.18, petal_mat="OWN_AQUATIC_LOTUS_WHITE", rng=rng, is_bud=False)
+    return mb.to_object()
+
+
+def build_own_aq_lotus_red() -> bpy.types.Object:
+    rng = random.Random(3005)
+    mb = MeshBuilder("OWN_AQ_LOTUS_RED")
+    add_lotus_blossom(mb, (0.0, 0.006, 0.0), scale=1.18, petal_mat="OWN_AQUATIC_LOTUS_RED", rng=rng, is_bud=False)
+    return mb.to_object()
+
+
+def build_own_aq_lotus_bud_white() -> bpy.types.Object:
+    rng = random.Random(3006)
+    mb = MeshBuilder("OWN_AQ_LOTUS_BUD_WHITE")
+    add_lotus_blossom(mb, (0.0, 0.006, 0.0), scale=1.05, petal_mat="OWN_AQUATIC_LOTUS_WHITE", rng=rng, is_bud=True)
+    return mb.to_object()
+
+
+def build_own_aq_lotus_bud_red() -> bpy.types.Object:
+    rng = random.Random(3007)
+    mb = MeshBuilder("OWN_AQ_LOTUS_BUD_RED")
+    add_lotus_blossom(mb, (0.0, 0.006, 0.0), scale=1.05, petal_mat="OWN_AQUATIC_LOTUS_RED", rng=rng, is_bud=True)
+    return mb.to_object()
+
+
+def build_own_aq_sedge_tussock() -> bpy.types.Object:
+    """Single graceful emergent watergrass/sedge tussock (max reach <= 0.71 m, zero internal crossing).
+
+    Waterline/emergence collar at Y = 0; submerged root sheath extends to Y = -1.05 m.
+    """
+    rng = random.Random(3008)
+    mb = MeshBuilder("OWN_AQ_SEDGE_TUSSOCK")
+
+    for k in range(3):
+        a = k * (2.0 * math.pi / 3.0) + 0.3
+        add_curved_stem(
+            mb,
+            top_g=(math.cos(a) * 0.032, 0.04, math.sin(a) * 0.032),
+            depth=1.08,
+            radius_top=0.022,
+            radius_bot=0.015,
+            drift_x=math.cos(a) * 0.03,
+            drift_z=math.sin(a) * 0.03,
+            mat_name="OWN_AQUATIC_WATERGRASS",
+            n_sides=6,
+            n_rings=4,
+        )
+
+    for k in range(2):
+        a = 0.6 + k * math.pi
+        add_cattail_stalk(
+            mb,
+            root_g=(math.cos(a) * 0.018, -0.35, math.sin(a) * 0.018),
+            height=1.78 + 0.14 * k,
+            lean_azimuth=a,
+            lean_amount=0.14,
+            has_spike=False,
+            rng=rng,
+        )
+
+    tiers = [
+        (5, 0.10, 0.030, 1.44, 0.044, 5.0, 14.0, 0.011),
+        (6, 0.62, 0.058, 1.24, 0.046, 12.0, 24.0, 0.012),
+        (6, 0.12, 0.088, 0.94, 0.042, 20.0, 35.0, 0.011),
     ]
-    buds = [
-        (0.95, 0.55, 1.06),
-        (-1.75, 2.15, 1.02),
-        (2.45, 0.45, 1.04),
+    _add_monotonic_rosette(mb, root_y=-0.18, tiers=tiers, rng=rng, mat_name="OWN_AQUATIC_WATERGRASS", n_seg=8)
+    return mb.to_object()
+
+
+def build_own_aq_cattail_clump() -> bpy.types.Object:
+    """Single upright marsh reed & Typha cattail clump (max reach <= 0.77 m, zero internal crossing)."""
+    rng = random.Random(3009)
+    mb = MeshBuilder("OWN_AQ_CATTAIL_CLUMP")
+
+    stalk_specs = [
+        (0.00, 0.00, 2.65, 0.4, 0.16, True),
+        (0.055, 0.030, 2.38, 2.5, 0.22, True),
+        (-0.048, 0.042, 2.18, 4.6, 0.24, True),
+        (0.020, -0.058, 2.28, 1.4, 0.20, False),
+        (-0.045, -0.038, 1.98, 3.6, 0.20, False),
     ]
-    colonies = [
-        (0.4, 1.5, 2.8),
-        (-2.0, -1.2, 2.6),
-        (2.2, -1.4, 2.5),
-        (-1.6, 2.4, 2.4),
+    for sx, sz, h, laz, lam, spike in stalk_specs:
+        add_cattail_stalk(
+            mb,
+            root_g=(sx, -0.65, sz),
+            height=h + 0.65,
+            lean_azimuth=laz,
+            lean_amount=lam,
+            has_spike=spike,
+            rng=rng,
+        )
+
+    tiers = [
+        (4, 0.25, 0.050, 1.80, 0.054, 4.0, 12.0, 0.014),
+        (6, 0.78, 0.084, 1.46, 0.056, 10.5, 22.0, 0.014),
+        (6, 0.26, 0.116, 1.06, 0.050, 18.5, 32.0, 0.013),
     ]
-    return build_waterlily_cluster(
-        "NW_NATURE_WATERLILI_RED_32P",
-        pad_y=-0.312,
-        x_extent=5.2,
-        z_extent=5.3,
-        pad_count=30,
-        blossom_positions=blossoms,
-        bud_positions=buds,
-        sub_colonies=colonies,
-        petal_mat="OWN_AQUATIC_LOTUS_RED",
-        seed=202603,
-    )
+    _add_monotonic_rosette(mb, root_y=-0.25, tiers=tiers, rng=rng, mat_name="OWN_AQUATIC_WATERGRASS", n_seg=8)
+    return mb.to_object()
+
+
+def build_own_aq_water_bush() -> bpy.types.Object:
+    """Single broad-leaf riparian marsh flag clump (max reach <= 0.89 m, zero internal crossing)."""
+    rng = random.Random(3010)
+    mb = MeshBuilder("OWN_AQ_WATER_BUSH")
+
+    add_cattail_stalk(mb, (0.015, -0.55, 0.010), height=2.25, lean_azimuth=0.8, lean_amount=0.18, has_spike=True, rng=rng)
+    add_cattail_stalk(mb, (-0.025, -0.55, -0.018), height=1.95, lean_azimuth=3.9, lean_amount=0.22, has_spike=False, rng=rng)
+
+    tiers = [
+        (5, 0.15, 0.042, 1.52, 0.078, 6.5, 16.0, 0.018),
+        (6, 0.68, 0.082, 1.30, 0.084, 14.5, 26.0, 0.020),
+        (7, 0.22, 0.122, 1.02, 0.076, 23.0, 36.0, 0.018),
+    ]
+    _add_monotonic_rosette(mb, root_y=-0.20, tiers=tiers, rng=rng, mat_name="OWN_AQUATIC_WATERGRASS", n_seg=8)
+    return mb.to_object()
 
 
 def build_nw_plant_02() -> bpy.types.Object:
     """Sculpted 3D V-ribbed sword-iris / shoreline fan rosette (NW_NATURE_PLANT_02).
 
-    Exact Gothic bbox: X[-1.88..+1.52], Y[-0.19..+1.36], Z[-1.61..+1.89] m.
-    Visible directly behind Xardas's white lilies in the user's screenshot!
+    Refactored to strict monotonic disjoint concentric tiers (zero internal blade intersections!)
+    and bounded strictly within R <= 1.42 m (matching AquaticField obstacle radius 1.55 m).
     """
     rng = random.Random(202604)
     mb = MeshBuilder("NW_NATURE_PLANT_02")
 
-    # Three tightly clustered organic root crowns centered around Gothic (-0.16, -0.18, +0.12)
-    crowns = [
-        (-0.16, -0.18, 0.12, 24, 1.00),
-        (0.28, -0.16, -0.22, 13, 0.86),
-        (-0.52, -0.16, 0.36, 13, 0.84),
+    tiers = [
+        (5, 0.18, 0.045, 1.24, 0.135, 10.0, 20.0, 0.032),
+        (7, 0.62, 0.100, 1.30, 0.145, 22.0, 32.0, 0.034),
+        (9, 0.24, 0.165, 1.20, 0.128, 34.0, 40.0, 0.030),
     ]
-    for cx, cy, cz, n_leaves, sc in crowns:
-        for i in range(n_leaves):
-            # Golden-angle phyllotaxis so leaves radiate naturally with zero X-card symmetry!
-            az = i * 2.399963 + rng.uniform(-0.18, 0.18)
-            layer = i / max(n_leaves - 1, 1)  # 0 = inner upright spear, 1 = outer arching blade
-            r_off = 0.04 + 0.16 * layer
-            rx = cx + math.cos(az) * r_off
-            rz = cz + math.sin(az) * r_off
-            length = (0.95 + 0.72 * layer) * sc * rng.uniform(0.90, 1.12)
-            start_tilt = 10.0 + 38.0 * layer + rng.uniform(-5.0, 5.0)
-            droop = 22.0 + 42.0 * layer + rng.uniform(-6.0, 8.0)
-            width = (0.14 + 0.08 * (1.0 - 0.35 * layer)) * sc * rng.uniform(0.88, 1.14)
-            add_v_blade(
-                mb,
-                root_g=(rx, cy, rz),
-                azimuth=az,
-                length=length,
-                base_width=width,
-                start_tilt_deg=start_tilt,
-                droop_deg=droop,
-                v_depth=0.036 * sc,
-                twist_rad=rng.uniform(-0.35, 0.35),
-                n_seg=9,
-            )
-    return mb.to_object()
-
-
-def _add_sedge_tussock(
-    mb: MeshBuilder,
-    center_g: Tuple[float, float, float],
-    radius: float,
-    height_min: float,
-    height_max: float,
-    blade_count: int,
-    blade_width: float,
-    rng: random.Random,
-) -> None:
-    cx, cy, cz = center_g
-    for i in range(blade_count):
-        az = i * 2.399963 + rng.uniform(-0.22, 0.22)
-        layer = i / max(blade_count - 1, 1)
-        rr = radius * (layer ** 0.7) * rng.uniform(0.75, 1.05)
-        rx = cx + math.cos(az) * rr
-        rz = cz + math.sin(az) * rr
-        length = rng.uniform(height_min, height_max) * (0.85 + 0.30 * layer)
-        start_tilt = 6.0 + 30.0 * layer + rng.uniform(-5.0, 5.0)
-        droop = 20.0 + 48.0 * layer + rng.uniform(-8.0, 10.0)
-        add_v_blade(
-            mb,
-            root_g=(rx, cy, rz),
-            azimuth=az,
-            length=length,
-            base_width=blade_width * rng.uniform(0.82, 1.18),
-            start_tilt_deg=start_tilt,
-            droop_deg=droop,
-            v_depth=blade_width * 0.24,
-            twist_rad=rng.uniform(-0.45, 0.45),
-            n_seg=8,
-        )
-
-
-def build_nw_watergrass_02_100p() -> bpy.types.Object:
-    """Lakeside emergent watergrass & sedge patch (NW_NATURE_WATERGRASS_02_100P).
-
-    Exact Gothic bbox: [-3.63, -1.74, -4.34] .. [+3.63, +1.75, +4.34] m.
-    Roots extend down to -1.45 m so plants remain anchored on sloped pond floors.
-    """
-    rng = random.Random(202605)
-    mb = MeshBuilder("NW_NATURE_WATERGRASS_02_100P")
-
-    tussocks = [
-        (0.0, -1.30, 0.2, 0.65, 2.35, 3.05, 30),
-        (-1.75, -1.35, -1.55, 0.58, 2.15, 2.85, 24),
-        (1.80, -1.35, -1.85, 0.55, 2.10, 2.80, 22),
-        (-1.60, -1.35, 1.95, 0.58, 2.15, 2.90, 24),
-        (1.65, -1.30, 1.85, 0.55, 2.20, 2.85, 22),
-        (-0.20, -1.40, -3.05, 0.48, 2.05, 2.65, 18),
-        (0.35, -1.40, 3.15, 0.48, 2.05, 2.65, 18),
-    ]
-    for tx, ty, tz, rad, hmin, hmax, count in tussocks:
-        _add_sedge_tussock(mb, (tx, ty, tz), rad, hmin, hmax, count, blade_width=0.068, rng=rng)
-        # Add 2 slender rush culms per tussock
-        for _ in range(2):
-            add_cattail_stalk(
-                mb,
-                root_g=(tx + rng.uniform(-rad * 0.4, rad * 0.4), ty, tz + rng.uniform(-rad * 0.4, rad * 0.4)),
-                height=rng.uniform(hmin * 0.92, hmax * 0.96),
-                lean_azimuth=rng.uniform(0.0, 2.0 * math.pi),
-                lean_amount=rng.uniform(0.18, 0.45),
-                has_spike=False,
-                rng=rng,
-            )
-    return mb.to_object()
-
-
-def build_nw_watergrass_56p() -> bpy.types.Object:
-    """Wide Jarkendar / Old World swamp sedge stand (NW_NATURE_WATERGRASS_56P).
-
-    Exact Gothic bbox: [-9.73, -4.79, -12.02] .. [+7.11, +4.43, +11.40] m.
-    """
-    rng = random.Random(202606)
-    mb = MeshBuilder("NW_NATURE_WATERGRASS_56P")
-
-    # 13 broad swamp tussocks covering the original asymmetric footprint
-    tussocks = [
-        (-1.2, -3.2, -0.4, 1.45, 5.4, 7.2, 26),
-        (-5.2, -3.5, -5.8, 1.35, 5.2, 6.8, 22),
-        (2.8, -3.4, -6.2, 1.30, 5.0, 6.6, 20),
-        (-6.0, -3.6, 1.5, 1.35, 5.1, 6.7, 22),
-        (3.8, -3.4, 1.2, 1.30, 5.0, 6.6, 20),
-        (-4.5, -3.5, 7.4, 1.25, 4.9, 6.5, 20),
-        (3.2, -3.5, 7.2, 1.25, 4.9, 6.4, 20),
-        (-1.0, -3.6, -9.2, 1.15, 4.7, 6.2, 18),
-        (-0.8, -3.6, 9.0, 1.15, 4.7, 6.2, 18),
-        (-7.6, -3.7, -2.5, 1.10, 4.6, 6.0, 16),
-        (5.2, -3.7, -2.2, 1.10, 4.6, 6.0, 16),
-        (-2.2, -3.3, 3.8, 1.25, 5.1, 6.8, 20),
-        (1.4, -3.3, -3.6, 1.25, 5.1, 6.8, 20),
-    ]
-    for tx, ty, tz, rad, hmin, hmax, count in tussocks:
-        _add_sedge_tussock(mb, (tx, ty, tz), rad, hmin, hmax, count, blade_width=0.22, rng=rng)
-    return mb.to_object()
-
-
-def build_ow_bush_reed_v1() -> bpy.types.Object:
-    """Tall shoreline Typha cattail & marsh reed stand (OW_LOB_BUSH_REED_V1).
-
-    Exact Gothic bbox: [-2.50, 0.0, -3.74] .. [+2.64, +4.38, +3.94] m.
-    """
-    rng = random.Random(202607)
-    mb = MeshBuilder("OW_LOB_BUSH_REED_V1")
-
-    colonies = [
-        (0.0, -0.08, 0.0, 0.85, 6, 4, 24),
-        (-1.25, -0.08, -1.95, 0.72, 5, 3, 20),
-        (1.30, -0.08, -1.65, 0.72, 5, 3, 20),
-        (-1.15, -0.08, 2.05, 0.75, 6, 3, 20),
-        (1.25, -0.08, 1.90, 0.72, 5, 3, 20),
-    ]
-    for cx, cy, cz, rad, n_stalks, n_cattails, n_blades in colonies:
-        for i in range(n_stalks):
-            a = rng.uniform(0.0, 2.0 * math.pi)
-            rr = rad * (rng.random() ** 0.6)
-            add_cattail_stalk(
-                mb,
-                root_g=(cx + math.cos(a) * rr, cy, cz + math.sin(a) * rr),
-                height=rng.uniform(2.75, 4.25),
-                lean_azimuth=rng.uniform(0.0, 2.0 * math.pi),
-                lean_amount=rng.uniform(0.15, 0.48),
-                has_spike=(i < n_cattails),
-                rng=rng,
-            )
-        _add_sedge_tussock(mb, (cx, cy, cz), rad * 0.95, 1.65, 3.05, n_blades, blade_width=0.11, rng=rng)
-    return mb.to_object()
-
-
-def build_ow_bush_water_v1() -> bpy.types.Object:
-    """Broad-leaf riparian water bush / marsh flag (OW_LOB_BUSH_WATER_V1).
-
-    Exact Gothic bbox: X[-3.86..+0.38], Y[-0.02..+2.48], Z[-1.49..+1.86] m.
-    Note asymmetric Gothic X centered near -1.74 m — handled cleanly via g2b().
-    """
-    rng = random.Random(202608)
-    mb = MeshBuilder("OW_LOB_BUSH_WATER_V1")
-
-    clumps = [
-        (-1.74, -0.04, 0.15, 0.75, 1.65, 2.42, 30, 3),
-        (-2.95, -0.04, -0.45, 0.62, 1.45, 2.15, 24, 2),
-        (-0.55, -0.04, 0.65, 0.60, 1.40, 2.10, 22, 2),
-        (-2.10, -0.04, 0.95, 0.58, 1.35, 2.05, 20, 1),
-    ]
-    for cx, cy, cz, rad, hmin, hmax, n_blades, n_stalks in clumps:
-        _add_sedge_tussock(mb, (cx, cy, cz), rad, hmin, hmax, n_blades, blade_width=0.14, rng=rng)
-        for i in range(n_stalks):
-            a = rng.uniform(0.0, 2.0 * math.pi)
-            rr = rad * 0.5 * rng.random()
-            add_cattail_stalk(
-                mb,
-                root_g=(cx + math.cos(a) * rr, cy, cz + math.sin(a) * rr),
-                height=rng.uniform(1.85, 2.40),
-                lean_azimuth=rng.uniform(0.0, 2.0 * math.pi),
-                lean_amount=rng.uniform(0.15, 0.35),
-                has_spike=(i == 0),
-                rng=rng,
-            )
+    _add_monotonic_rosette(mb, root_y=-0.16, tiers=tiers, rng=rng, mat_name="OWN_AQUATIC_WATERGRASS", n_seg=9)
     return mb.to_object()
 
 
@@ -1025,8 +895,8 @@ def _add_flat_duckweed_disk(
 def build_nw_duckweed_72p() -> bpy.types.Object:
     """Flat, water-hugging duckweed colony replacing 2002 28.4 cm pyramid tents (NW_NATURE_DUCKWEED_72P).
 
-    Places 9 organic flat floating mats at the exact centers of the original 9 Gothic patches
-    at y = -0.105 m (+1.3 cm above calm lake water, strictly beneath floating 3D lily pads).
+    Built flat at Y = 0.0 m so AquaticField snaps every duckweed vob onto exact local WaterShore
+    waterY + 0.6 cm across all worlds (strictly underneath all floating 3D lily pads!).
     """
     rng = random.Random(202609)
     mb = MeshBuilder("NW_NATURE_DUCKWEED_72P")
@@ -1043,33 +913,36 @@ def build_nw_duckweed_72p() -> bpy.types.Object:
         (1.97, -2.08, 2.45),
     ]
     for cx, cz, rad in centers:
-        _add_flat_duckweed_disk(mb, (cx, -0.107, cz), rad, rng)
+        _add_flat_duckweed_disk(mb, (cx, 0.0, cz), rad, rng)
     return mb.to_object(ensure_up_normals=True)
 
 
 def build_nw_duckweed_144p() -> bpy.types.Object:
-    """Flat, water-hugging wide duckweed colony (NW_NATURE_DUCKWEED_144P)."""
+    """Flat, water-hugging wide duckweed colony (NW_NATURE_DUCKWEED_144P, seated at Y = 0.0 m)."""
     rng = random.Random(202610)
     mb = MeshBuilder("NW_NATURE_DUCKWEED_144P")
     for iz in range(3):
         for ix in range(6):
             cx = -18.5 + ix * 7.4 + rng.uniform(-1.2, 1.2)
             cz = -9.5 + iz * 9.5 + rng.uniform(-1.4, 1.4)
-            _add_flat_duckweed_disk(mb, (cx, -0.107, cz), rng.uniform(3.4, 4.4), rng)
+            _add_flat_duckweed_disk(mb, (cx, 0.0, cz), rng.uniform(3.4, 4.4), rng)
     return mb.to_object(ensure_up_normals=True)
 
 
 BUILDERS = {
-    "NW_NATURE_WATERLILI_WHITE_32P": build_nw_waterlili_white_32p,
-    "NW_NATURE_WATERLILI_WHITE_64P": build_nw_waterlili_white_64p,
-    "NW_NATURE_WATERLILI_RED_32P": build_nw_waterlili_red_32p,
+    "OWN_AQ_LILYPAD_A": build_own_aq_lilypad_a,
+    "OWN_AQ_LILYPAD_B": build_own_aq_lilypad_b,
+    "OWN_AQ_LILYPAD_C": build_own_aq_lilypad_c,
+    "OWN_AQ_LOTUS_WHITE": build_own_aq_lotus_white,
+    "OWN_AQ_LOTUS_RED": build_own_aq_lotus_red,
+    "OWN_AQ_LOTUS_BUD_WHITE": build_own_aq_lotus_bud_white,
+    "OWN_AQ_LOTUS_BUD_RED": build_own_aq_lotus_bud_red,
+    "OWN_AQ_SEDGE_TUSSOCK": build_own_aq_sedge_tussock,
+    "OWN_AQ_CATTAIL_CLUMP": build_own_aq_cattail_clump,
+    "OWN_AQ_WATER_BUSH": build_own_aq_water_bush,
+    "NW_NATURE_PLANT_02": build_nw_plant_02,
     "NW_NATURE_DUCKWEED_72P": build_nw_duckweed_72p,
     "NW_NATURE_DUCKWEED_144P": build_nw_duckweed_144p,
-    "NW_NATURE_PLANT_02": build_nw_plant_02,
-    "NW_NATURE_WATERGRASS_02_100P": build_nw_watergrass_02_100p,
-    "NW_NATURE_WATERGRASS_56P": build_nw_watergrass_56p,
-    "OW_LOB_BUSH_REED_V1": build_ow_bush_reed_v1,
-    "OW_LOB_BUSH_WATER_V1": build_ow_bush_water_v1,
 }
 
 
@@ -1145,12 +1018,13 @@ def main() -> None:
     args.out_dir.mkdir(parents=True, exist_ok=True)
 
     preview_meshes = {
-        "NW_NATURE_WATERLILI_WHITE_32P": (Vector((1.0, -1.2, 0.85)), 1.35),
-        "NW_NATURE_WATERLILI_RED_32P": (Vector((1.0, -1.2, 0.85)), 1.35),
+        "OWN_AQ_LILYPAD_A": (Vector((1.0, -1.2, 0.85)), 1.65),
+        "OWN_AQ_LOTUS_WHITE": (Vector((1.0, -1.2, 0.72)), 1.65),
+        "OWN_AQ_LOTUS_RED": (Vector((1.0, -1.2, 0.72)), 1.65),
+        "OWN_AQ_SEDGE_TUSSOCK": (Vector((1.2, -1.2, 0.45)), 1.65),
+        "OWN_AQ_CATTAIL_CLUMP": (Vector((1.2, -1.2, 0.40)), 1.65),
+        "OWN_AQ_WATER_BUSH": (Vector((1.2, -1.2, 0.50)), 1.65),
         "NW_NATURE_PLANT_02": (Vector((1.1, -1.1, 0.65)), 1.65),
-        "NW_NATURE_WATERGRASS_02_100P": (Vector((1.2, -1.2, 0.55)), 1.55),
-        "OW_LOB_BUSH_REED_V1": (Vector((1.2, -1.2, 0.45)), 1.65),
-        "OW_LOB_BUSH_WATER_V1": (Vector((1.2, -1.2, 0.55)), 1.65),
     }
 
     for name in targets:
@@ -1161,27 +1035,20 @@ def main() -> None:
         mesh = obj.data
         verts = len(mesh.vertices)
         polys = len(mesh.polygons)
+        max_r = max((math.hypot(v.co.x, v.co.y) for v in mesh.vertices), default=0.0)
+        limit_r = SINGLE_SPECIES_MAX_REACH_M.get(name)
+        if limit_r is not None and max_r > limit_r + 1e-3:
+            raise SystemExit(f"{name}: horizontal reach {max_r:.3f} m exceeds declared limit {limit_r:.3f} m!")
         out_glb = args.out_dir / f"{name}.glb"
         export_glb(obj, out_glb)
-        print(f"[aquatic_flora_gen] {name}: verts={verts}, faces={polys}, size={out_glb.stat().st_size // 1024} KB")
+        print(
+            f"[aquatic_flora_gen] {name}: verts={verts}, faces={polys}, "
+            f"max_r={max_r:.3f}m, size={out_glb.stat().st_size // 1024} KB"
+        )
 
         if args.preview_dir is not None and name in preview_meshes:
             cam_dir, dmul = preview_meshes[name]
             render_workbench_preview(obj, args.preview_dir / f"{name}_34.png", cam_dir, dmul)
-            if name == "NW_NATURE_WATERLILI_WHITE_32P":
-                # Also render a tight hero close-up of the center lotus blossom + lily pads!
-                cam_data = bpy.data.cameras.new("HeroCam")
-                cam_data.lens = 55.0
-                cam_obj = bpy.data.objects.new("HeroCam", cam_data)
-                bpy.context.scene.collection.objects.link(cam_obj)
-                bpy.context.scene.camera = cam_obj
-                target_pt = g2b(0.15, -0.32, -0.55)
-                cam_obj.location = g2b(1.45, 0.65, -2.05)
-                cam_obj.rotation_euler = (target_pt - cam_obj.location).to_track_quat("-Z", "Y").to_euler()
-                bpy.context.scene.render.filepath = str(args.preview_dir / "hero_lotus_closeup.png")
-                bpy.ops.render.render(write_still=True)
-                bpy.data.objects.remove(cam_obj, do_unlink=True)
-                bpy.data.cameras.remove(cam_data, do_unlink=True)
 
 
 if __name__ == "__main__":

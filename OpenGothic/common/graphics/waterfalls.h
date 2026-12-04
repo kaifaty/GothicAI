@@ -164,10 +164,13 @@ class WaterfallSystem final {
                                std::array<Tempest::Vec4, MaxPlunges>& outDirs);
 
     // Thread-safe chunk / mesh triangle registration (called alongside WaterShore in WorldView).
-    void addChunk     (ChunkId id, const asset::WorldMesh& mesh);
-    void dropChunk    (ChunkId id);
-    void addPackedMesh(const PackedMesh& mesh);
-    void clear        ();
+    void     addChunk     (ChunkId id, const asset::WorldMesh& mesh);
+    void     dropChunk    (ChunkId id);
+    void     addPackedMesh(const PackedMesh& mesh);
+    void     clear        ();
+    uint64_t dataVersion  () const;
+    // Main-thread snapshot of all plunge impact exclusion circles (xyz: baseCenter cm, w: radius cm).
+    std::vector<Tempest::Vec4> plungeCircles();
 
     // Per-frame update: refreshes active basins, nearest wet spray capsule, lake plunge zones & GPU emitters.
     void update(uint8_t fId, const Tempest::Vec3& camPos, bool enabled);

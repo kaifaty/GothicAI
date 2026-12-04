@@ -990,6 +990,25 @@ void WaterfallSystem::clear() {
   ++dataEpoch;
   }
 
+uint64_t WaterfallSystem::dataVersion() const {
+  std::lock_guard<std::mutex> guard(sync);
+  return dataEpoch;
+  }
+
+std::vector<Tempest::Vec4> WaterfallSystem::plungeCircles() {
+  rebuildBasinsIfNeeded();
+  std::vector<Tempest::Vec4> out;
+  for(const auto& b : basins) {
+    if(!b.chutes.empty()) {
+      for(const auto& c : b.chutes)
+        out.emplace_back(c.baseCenter.x, c.baseCenter.y, c.baseCenter.z, c.halfWidthCm + 170.f);
+      } else {
+      out.emplace_back(b.baseCenter.x, b.baseCenter.y, b.baseCenter.z, b.halfWidthCm + 170.f);
+      }
+    }
+  return out;
+  }
+
 void WaterfallSystem::rebuildBasinsIfNeeded() {
   uint64_t epoch = 0;
   std::vector<Waterfalls::TriSample> all;
