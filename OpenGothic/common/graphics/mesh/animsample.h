@@ -2,6 +2,8 @@
 
 #include "asset/modeltypes.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
@@ -61,6 +63,132 @@ Keys   keys(uint64_t ms, float fpsRate, size_t count, bool loop, bool reverse);
 // The pose t of the way from a to b on the curve; before and after are the keys around them as played, null
 // where the clip has none: its first chord then goes on at its speed (no key before a), and it comes to rest at
 // its last key (none after b)
+// Precomputed Hermite weights shared across all bones of one animation frame.
+struct Weights final {
+  float h01 = 0.f;
+  float h10 = 0.f;
+  float h11 = 0.f;
+  bool  isZero = true;
+
+  static inline Weights make(float t) {
+    Weights w;
+    w.isZero = (t==0.f);
+    if(!w.isZero) {
+      const float t2 = t*t, t3 = t2*t;
+      w.h01 = 3.f*t2-2.f*t3;
+      w.h10 = t3-2.f*t2+t;
+      w.h11 = t3-t2;
+      }
+    return w;
+    }
+  };
+
+namespace detail {
+constexpr float TangentLimitSq = 9.f; // 3.f * 3.f (Fritsch, Carlson)
+
+inline asset::Quat normalizeQuat(float qw, float qx, float qy, float qz, const asset::Quat& fallback) {
+  const float len = std::sqrt(qw*qw + qx*qx + qy*qy + qz*qz);
+  if(len>1e-6f)
+    return asset::Quat(qw/len,qx/len,qy/len,qz/len);
+  return fallback;
+  }
+
+inline void tangent3(float in0, float in1, float in2, float out0, float out1, float out2,
+                     float& m0, float& m1, float& m2) {
+  m0 = (in0+out0)*0.5f;
+  m1 = (in1+out1)*0.5f;
+  m2 = (in2+out2)*0.5f;
+  const float len = m0*m0 + m1*m1 + m2*m2;
+  const float in2Sq = in0*in0 + in1*in1 + in2*in2;
+  const float out2Sq = out0*out0 + out1*out1 + out2*out2;
+  const float lim = TangentLimitSq*std::min(in2Sq,out2Sq);
+  if(len>lim) {
+    const float k = std::sqrt(lim/len);
+    m0 *= k; m1 *= k; m2 *= k;
+    }
+  }
+
+inline void tangent4(float in0, float in1, float in2, float in3,
+                     float out0, float out1, float out2, float out3,
+                     float& m0, float& m1, float& m2, float& m3) {
+  m0 = (in0+out0)*0.5f;
+  m1 = (in1+out1)*0.5f;
+  m2 = (in2+out2)*0.5f;
+  m3 = (in3+out3)*0.5f;
+  const float len = m0*m0 + m1*m1 + m2*m2 + m3*m3;
+  const float in2Sq = in0*in0 + in1*in1 + in2*in2 + in3*in3;
+  const float out2Sq = out0*out0 + out1*out1 + out2*out2 + out3*out3;
+  const float lim = TangentLimitSq*std::min(in2Sq,out2Sq);
+  if(len>lim) {
+    const float k = std::sqrt(lim/len);
+    m0 *= k; m1 *= k; m2 *= k; m3 *= k;
+    }
+  }
+}
+
+// Single-pass inline bone sampler using precomputed frame weights (bit-exact with mix()).
+inline Sample mixWeighted(const Sample* before, const Sample& a, const Sample& b, const Sample* after, const Weights& w) {
+  Sample r;
+  if(w.isZero) {
+    r.position = a.position;
+    r.rotation = detail::normalizeQuat(a.rotation.w,a.rotation.x,a.rotation.y,a.rotation.z,a.rotation);
+    return r;
+    }
+
+  if(a.position.x==b.position.x && a.position.y==b.position.y && a.position.z==b.position.z) {
+    r.position = a.position;
+    } else {
+    const float c0 = b.position.x-a.position.x;
+    const float c1 = b.position.y-a.position.y;
+    const float c2 = b.position.z-a.position.z;
+    float m10 = c0, m11 = c1, m12 = c2;
+    if(before!=nullptr)
+      detail::tangent3(a.position.x-before->position.x,a.position.y-before->position.y,a.position.z-before->position.z,
+                       c0,c1,c2,m10,m11,m12);
+    float m20 = 0.f, m21 = 0.f, m22 = 0.f;
+    if(after!=nullptr)
+      detail::tangent3(c0,c1,c2,
+                       after->position.x-b.position.x,after->position.y-b.position.y,after->position.z-b.position.z,
+                       m20,m21,m22);
+    r.position = asset::Vec3(a.position.x + (c0*w.h01 + m10*w.h10 + m20*w.h11),
+                             a.position.y + (c1*w.h01 + m11*w.h10 + m21*w.h11),
+                             a.position.z + (c2*w.h01 + m12*w.h10 + m22*w.h11));
+    }
+
+  const float aw = a.rotation.w, ax = a.rotation.x, ay = a.rotation.y, az = a.rotation.z;
+  float bw = b.rotation.w, bx = b.rotation.x, by = b.rotation.y, bz = b.rotation.z;
+  if(aw*bw + ax*bx + ay*by + az*bz < 0.f) {
+    bw = -bw; bx = -bx; by = -by; bz = -bz;
+    }
+  if(aw==bw && ax==bx && ay==by && az==bz) {
+    r.rotation = detail::normalizeQuat(aw,ax,ay,az,a.rotation);
+    return r;
+    }
+  const float cw = bw-aw, cx = bx-ax, cy = by-ay, cz = bz-az;
+  float m1w = cw, m1x = cx, m1y = cy, m1z = cz;
+  if(before!=nullptr) {
+    float p0 = before->rotation.w, p1 = before->rotation.x, p2 = before->rotation.y, p3 = before->rotation.z;
+    if(aw*p0 + ax*p1 + ay*p2 + az*p3 < 0.f) {
+      p0 = -p0; p1 = -p1; p2 = -p2; p3 = -p3;
+      }
+    detail::tangent4(aw-p0,ax-p1,ay-p2,az-p3,cw,cx,cy,cz,m1w,m1x,m1y,m1z);
+    }
+  float m2w = 0.f, m2x = 0.f, m2y = 0.f, m2z = 0.f;
+  if(after!=nullptr) {
+    float n0 = after->rotation.w, n1 = after->rotation.x, n2 = after->rotation.y, n3 = after->rotation.z;
+    if(bw*n0 + bx*n1 + by*n2 + bz*n3 < 0.f) {
+      n0 = -n0; n1 = -n1; n2 = -n2; n3 = -n3;
+      }
+    detail::tangent4(cw,cx,cy,cz,n0-bw,n1-bx,n2-by,n3-bz,m2w,m2x,m2y,m2z);
+    }
+  r.rotation = detail::normalizeQuat(aw + (cw*w.h01 + m1w*w.h10 + m2w*w.h11),
+                                     ax + (cx*w.h01 + m1x*w.h10 + m2x*w.h11),
+                                     ay + (cy*w.h01 + m1y*w.h10 + m2y*w.h11),
+                                     az + (cz*w.h01 + m1z*w.h10 + m2z*w.h11),
+                                     a.rotation);
+  return r;
+  }
+
 Sample mix(const Sample* before, const Sample& a, const Sample& b, const Sample* after, float t);
 
 // How far the curve through these positions is from the straight line from a to b at t. The body travels along

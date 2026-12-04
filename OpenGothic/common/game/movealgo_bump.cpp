@@ -293,6 +293,8 @@ void MoveAlgo::tickReachSignal(uint64_t dt, const Vec3& origin, const Vec3& disp
   }
 
 Vec3 MoveAlgo::wallStop(const Vec3& displacement) {
+  if(!npc.isPlayer() && !wallStopping)
+    return displacement;
   const uint64_t now    = npc.world().tickCount();
   const float    length = std::hypot(displacement.x,displacement.z);
   const bool     fresh  = Settings::physicsFlags().wallStop && npc.isPlayer() && now>=reach.tick && now-reach.tick<=200;

@@ -50,6 +50,13 @@ Skeleton::Skeleton(const asset::ModelHierarchy& src, const Animation* anim, std:
     if(i.parent==size_t(-1)) {
       i.tr.translate(rootTr);
       }
+  for(const auto& n:nodes) {
+    const float* d = n.tr.data();
+    if(d[3]!=0.f || d[7]!=0.f || d[11]!=0.f || d[15]!=1.f) {
+      nodesAffine = false;
+      break;
+      }
+    }
   std::vector<std::string> nodeNames;
   std::vector<size_t>      nodeParents;
   nodeNames.reserve(nodes.size());

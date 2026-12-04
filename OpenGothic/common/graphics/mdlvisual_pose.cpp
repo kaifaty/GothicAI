@@ -105,6 +105,12 @@ bool MdlVisual::updateLean(Npc& npc, uint64_t dt) {
     return false;
   const float a  = npc.rotationRad();
   in.position = npc.position();
+  if(!in.active && in.grounded && Lean::isEnabled() && dt>0 &&
+     hasLastLeanYaw && lastLeanYaw==a && lean.isSettledAt(in.position) &&
+     !npc.isPlayer() && &npc!=Lean::probeNpc)
+    return false;
+  lastLeanYaw = a;
+  hasLastLeanYaw = true;
   in.forward  = {std::cos(a), 0, std::sin(a)};
   const bool changed = pose.updateLean(in);
   if(npc.isPlayer())
@@ -421,11 +427,18 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
 
   const auto wall = npc.wallReach();
   const bool v2   = Ragdoll::activeRagdollV2();
-  const float yaw = npc.rotationRad();
   const auto ws   = npc.weaponState();
+  const bool wallActive = wall.hands && !wall.person && wall.normal!=Vec3();
+  const bool mayCombatClearance = v2 && Settings::physicsFlags().wallReach && npc.isHuman() &&
+                                  (ws==WeaponState::W1H || ws==WeaponState::W2H ||
+                                   ws==WeaponState::Bow || ws==WeaponState::CBow);
+  if(!wallActive && !mayCombatClearance && !rc.isActive() && !npc.isPlayer() && &npc!=Reach::probeNpc)
+    return false;
+
+  const float yaw = npc.rotationRad();
   Reach::Input in;
   in.dt            = dt;
-  in.active        = wall.hands && !wall.person && wall.normal!=Vec3();
+  in.active        = wallActive;
   in.v2            = v2;
   in.facing        = {std::cos(yaw), 0.f, std::sin(yaw)};
   in.approachSpeed = wall.avgSpeed;
@@ -435,7 +448,7 @@ bool MdlVisual::updateReach(Npc& npc, uint64_t dt) {
 
   // Combat-stance wall clearance (1H/2H/Bow/CBow): pull weapon arm(s) back toward chest near walls,
   // releasing with 0 ms delay the moment an attack, parry or dodge begins.
-  if(v2 && Settings::physicsFlags().wallReach && npc.isHuman()) {
+  if(mayCombatClearance) {
     switch(ws) {
       case WeaponState::W1H:  in.combatStance = Reach::CombatStance::W1H;  break;
       case WeaponState::W2H:  in.combatStance = Reach::CombatStance::W2H;  break;

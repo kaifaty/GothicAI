@@ -234,6 +234,7 @@ void Animation::setupIndex() {
        i.name=="T_2HRUN_2_2H"   || i.name=="T_CBOWRUN_2_CBOW" ||
        i.name=="T_MAGRUN_2_MAG" || i.name=="T_FISTRUN_2_FIST")
       i.next = "";
+    i.reloadAnim   = BowDraw::isReloadAnim(i.name);
     i.standingAnim = i.isIdle() ||
                      i.name=="S_FISTRUN"  || i.name=="S_MAGRUN"  ||
                      i.name=="S_1HRUN"    || i.name=="S_BOWRUN"  ||

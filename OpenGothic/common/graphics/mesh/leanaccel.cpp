@@ -38,7 +38,11 @@ void LeanAccel::step(State& s, float speed, float dt) {
     return;
   const float prev = s.speed;
   s.speed += (speed - s.speed)*lag(dt,SpeedLag);
+  if(speed==0.f && std::abs(s.speed)<1e-3f)
+    s.speed = 0.f;
   s.accel += ((s.speed-prev)/dt - s.accel)*lag(dt,AccelLag);
+  if(s.speed==0.f && prev==0.f && std::abs(s.accel)<1e-2f)
+    s.accel = 0.f;
   }
 
 float LeanAccel::pitch(const State& s) {

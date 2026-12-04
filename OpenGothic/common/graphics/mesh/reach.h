@@ -124,6 +124,11 @@ class Reach final {
       return arms[0].w>0.f || arms[1].w>0.f || arms[0].has || arms[1].has ||
              combatPullW>0.f || (v2Mode && brakeMs>=0.f && brakeMs<=V2BrakeTotalMs);
       }
+    bool   needsApply() const {
+      return valid && (isActive() || pelvisDropCm!=0.f || pelvisBackCm!=0.f ||
+                       torsoYawDeg!=0.f || torsoPitchDeg!=0.f ||
+                       arms[0].combatPullDeg!=0.f || arms[1].combatPullDeg!=0.f);
+      }
     // the shoulder joint of an arm (0 left, 1 right) in a pose
     size_t upperBone(size_t arm) const { return arms[arm].upper; }
     size_t clavicleBone(size_t arm) const { return arms[arm].clavicle; }

@@ -78,6 +78,7 @@ void WorldObjects::noteNpcCellChange(Npc& npc) {
     }
   std::lock_guard guard(npcCellChangeLock);
   npcCellChanges.push_back(&npc);
+  ++npcCellChangeSeq;
   }
 
 void WorldObjects::updateNpcCell(Npc& npc) {
@@ -118,6 +119,9 @@ void WorldObjects::updateNpcCell(Npc& npc) {
       npcBodyCandidates.erase(&npc);
     npc.inNpcBodyCandidates = bodyCandidate;
     npcBodyCandidatesDirty = true;
+    bodyCheckDirty = true;
+    } else if(npc.bodySuspended() && (!hasPrevious || npc.npcCellPosition!=position || npc.npcCellPolicy!=policy)) {
+    bodyCheckDirty = true;
     }
   const bool deferred = npc.hasDeferredAnimation() || npc.societyWalkOwned();
   Tempest::Vec3 lo = position, hi = position;
@@ -199,6 +203,8 @@ void WorldObjects::refreshNpcCells() {
     npcCombat.clear();
     npcBodyCandidates.clear();
     npcBodyCandidatesDirty = true;
+    bodyCheckDirty = true;
+    ++npcCellChangeSeq;
     npcTiersRebuild = true;
     npcPoliciesRebuild = true;
     latePosesDirty = true;
@@ -224,7 +230,7 @@ void WorldObjects::refreshNpcCells() {
   npcCellChanges.clear();
   }
 
-void WorldObjects::collectLatePoses(const AnimationLod::View& view, bool persistent) {
+const std::vector<Npc*>& WorldObjects::collectLatePoses(const AnimationLod::View& view, bool persistent) {
   refreshSocietyDispatch();
   refreshNpcCells();
   const bool viewChanged = !latePoseView || !latePoseView->sameView(view);
@@ -233,11 +239,9 @@ void WorldObjects::collectLatePoses(const AnimationLod::View& view, bool persist
     ++latePoseViewRevision;
     latePosesDirty = true;
     }
-  if(!latePosesDirty && cachedLatePosesPersistent==persistent) {
-    latePoses = cachedLatePoses;
-    return;
-    }
-  latePoses.clear();
+  if(!latePosesDirty && cachedLatePosesPersistent==persistent)
+    return cachedLatePoses;
+  cachedLatePoses.clear();
   for(auto* cellPtr:deferredNpcCells) {
     auto& cell = *cellPtr;
     if(cell.deferred==0)
@@ -266,18 +270,18 @@ void WorldObjects::collectLatePoses(const AnimationLod::View& view, bool persist
       continue;
     for(auto* npc:cell.actors)
       if(npc->societyWalkOwned() || (npc->hasDeferredAnimation() && !npc->hasSocietyAnimationDebt()))
-        latePoses.push_back(npc);
+        cachedLatePoses.push_back(npc);
     }
   // Society can resume a pose for an interaction outside the view.
   for(auto* npc:societyPoseDebts)
     if(!npc->societyWalkOwned() && (!persistent || !npc->societyPoseSuspended))
-      latePoses.push_back(npc);
-  std::sort(latePoses.begin(),latePoses.end(),[](const Npc* a,const Npc* b) {
+      cachedLatePoses.push_back(npc);
+  std::sort(cachedLatePoses.begin(),cachedLatePoses.end(),[](const Npc* a,const Npc* b) {
     return a->societyDispatchIndex<b->societyDispatchIndex;
     });
-  cachedLatePoses = latePoses;
   cachedLatePosesPersistent = persistent;
   latePosesDirty = false;
+  return cachedLatePoses;
   }
 
 void WorldObjects::orderNpcCandidates(const std::unordered_set<Npc*>& candidates) {
