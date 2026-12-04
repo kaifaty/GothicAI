@@ -64,6 +64,7 @@ MATERIAL_PREVIEW_COLORS: Dict[str, Tuple[float, float, float]] = {
     "OWN_AQUATIC_LOTUS_STAMEN": (0.94, 0.72, 0.14),
     "OWN_AQUATIC_WATERGRASS": (0.26, 0.47, 0.16),
     "OWN_AQUATIC_CATTAIL_REED": (0.34, 0.20, 0.11),
+    "NW_MISC_DUCKWEED_01": (0.20, 0.36, 0.10),
 }
 
 
@@ -122,8 +123,14 @@ class MeshBuilder:
                 for loop, uv in zip(face.loops, quv):
                     loop[self.uv_layer].uv = uv
 
-    def to_object(self) -> bpy.types.Object:
-        bmesh.ops.recalc_face_normals(self.bm, faces=self.bm.faces)
+    def to_object(self, ensure_up_normals: bool = False) -> bpy.types.Object:
+        if ensure_up_normals:
+            self.bm.normal_update()
+            for face in self.bm.faces:
+                if face.normal.z < 0.0:
+                    face.normal_flip()
+        else:
+            bmesh.ops.recalc_face_normals(self.bm, faces=self.bm.faces)
         mesh = bpy.data.meshes.new(self.name)
         self.bm.to_mesh(mesh)
         self.bm.free()
@@ -765,7 +772,7 @@ def build_nw_waterlili_red_32p() -> bpy.types.Object:
     ]
     return build_waterlily_cluster(
         "NW_NATURE_WATERLILI_RED_32P",
-        pad_y=-0.318,
+        pad_y=-0.312,
         x_extent=5.2,
         z_extent=5.3,
         pad_count=30,
@@ -980,10 +987,84 @@ def build_ow_bush_water_v1() -> bpy.types.Object:
     return mb.to_object()
 
 
+def _add_flat_duckweed_disk(
+    mb: MeshBuilder,
+    center_g: Tuple[float, float, float],
+    radius: float,
+    rng: random.Random,
+) -> None:
+    """Flat, smoothly subdivided organic duckweed patch resting strictly on water film."""
+    cx, cy, cz = center_g
+    n_ang = 18
+    rings = (0.01, 0.38, 0.72, 1.00)
+    phase = rng.uniform(0.0, 2.0 * math.pi)
+    lobe_f = rng.choice((4, 5, 6))
+    aspect = rng.uniform(0.84, 1.18)
+    # Match Gothic's original NW_MISC_DUCKWEED_01 UV scale (~2.5 m per tile)
+    uv_scale = 0.40
+
+    verts_2d: List[List[Vector]] = []
+    uvs_2d: List[List[Tuple[float, float]]] = []
+    for rf in rings:
+        row_v: List[Vector] = []
+        row_uv: List[Tuple[float, float]] = []
+        for ai in range(n_ang):
+            ang = 2.0 * math.pi * ai / n_ang
+            wobble = 1.0 + 0.14 * math.sin(ang * lobe_f + phase) * (rf ** 1.2)
+            rr = radius * rf * wobble
+            gx = cx + math.cos(ang) * rr
+            gz = cz + math.sin(ang) * rr * aspect
+            row_v.append(g2b(gx, cy, gz))
+            # Soft radial UV inset near outer boundary keeps organic texture coverage
+            row_uv.append((0.5 + (gx - cx) * uv_scale, 0.5 + (gz - cz) * uv_scale))
+        verts_2d.append(row_v)
+        uvs_2d.append(row_uv)
+    mb.add_grid(verts_2d, uvs_2d, "NW_MISC_DUCKWEED_01", wrap_u=True)
+
+
+def build_nw_duckweed_72p() -> bpy.types.Object:
+    """Flat, water-hugging duckweed colony replacing 2002 28.4 cm pyramid tents (NW_NATURE_DUCKWEED_72P).
+
+    Places 9 organic flat floating mats at the exact centers of the original 9 Gothic patches
+    at y = -0.105 m (+1.3 cm above calm lake water, strictly beneath floating 3D lily pads).
+    """
+    rng = random.Random(202609)
+    mb = MeshBuilder("NW_NATURE_DUCKWEED_72P")
+    # Exact 9 patch centers converted from base GLB (gx = -base_x/100, gz = base_z/100)
+    centers = [
+        (6.23, 3.75, 2.55),
+        (6.36, 8.73, 2.50),
+        (5.07, -0.43, 2.45),
+        (1.38, 4.30, 2.65),
+        (1.36, 9.10, 2.55),
+        (0.00, 0.00, 2.60),
+        (3.27, 7.08, 2.50),
+        (3.14, 2.11, 2.55),
+        (1.97, -2.08, 2.45),
+    ]
+    for cx, cz, rad in centers:
+        _add_flat_duckweed_disk(mb, (cx, -0.107, cz), rad, rng)
+    return mb.to_object(ensure_up_normals=True)
+
+
+def build_nw_duckweed_144p() -> bpy.types.Object:
+    """Flat, water-hugging wide duckweed colony (NW_NATURE_DUCKWEED_144P)."""
+    rng = random.Random(202610)
+    mb = MeshBuilder("NW_NATURE_DUCKWEED_144P")
+    for iz in range(3):
+        for ix in range(6):
+            cx = -18.5 + ix * 7.4 + rng.uniform(-1.2, 1.2)
+            cz = -9.5 + iz * 9.5 + rng.uniform(-1.4, 1.4)
+            _add_flat_duckweed_disk(mb, (cx, -0.107, cz), rng.uniform(3.4, 4.4), rng)
+    return mb.to_object(ensure_up_normals=True)
+
+
 BUILDERS = {
     "NW_NATURE_WATERLILI_WHITE_32P": build_nw_waterlili_white_32p,
     "NW_NATURE_WATERLILI_WHITE_64P": build_nw_waterlili_white_64p,
     "NW_NATURE_WATERLILI_RED_32P": build_nw_waterlili_red_32p,
+    "NW_NATURE_DUCKWEED_72P": build_nw_duckweed_72p,
+    "NW_NATURE_DUCKWEED_144P": build_nw_duckweed_144p,
     "NW_NATURE_PLANT_02": build_nw_plant_02,
     "NW_NATURE_WATERGRASS_02_100P": build_nw_watergrass_02_100p,
     "NW_NATURE_WATERGRASS_56P": build_nw_watergrass_56p,

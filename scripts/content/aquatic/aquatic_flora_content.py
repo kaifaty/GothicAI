@@ -29,12 +29,18 @@ AQUATIC_MESH_KEYS: Tuple[str, ...] = (
     "NW_NATURE_WATERLILI_WHITE_32P",
     "NW_NATURE_WATERLILI_WHITE_64P",
     "NW_NATURE_WATERLILI_RED_32P",
+    "NW_NATURE_DUCKWEED_72P",
+    "NW_NATURE_DUCKWEED_144P",
     "NW_NATURE_PLANT_02",
     "NW_NATURE_WATERGRASS_02_100P",
     "NW_NATURE_WATERGRASS_56P",
     "OW_LOB_BUSH_REED_V1",
     "OW_LOB_BUSH_WATER_V1",
 )
+
+# Vanilla base-archive textures kept intentionally without PBR override so shader-level
+# AquaticFlora procedural micro-fronds render them natively.
+VANILLA_SHADER_MATERIALS: set[str] = {"NW_MISC_DUCKWEED_01.TGA"}
 
 MAX_VERTS_PER_PRIMITIVE = 65535
 
@@ -49,6 +55,37 @@ def parse_glb_json(glb_path: Path) -> dict:
     if chunk_type != 0x4E4F534A:  # "JSON"
         raise ValueError(f"{glb_path}: first chunk is not JSON")
     return json.loads(data[20 : 20 + chunk_len].decode("utf-8"))
+
+
+def patch_glb_alpha_mask(glb_path: Path, mask_material_keys: set[str]) -> bool:
+    """Ensure alpha-tested vanilla materials (e.g. NW_MISC_DUCKWEED_01) carry glTF alphaMode=MASK."""
+    data = glb_path.read_bytes()
+    if len(data) < 20 or data[:4] != b"glTF":
+        raise ValueError(f"{glb_path}: not a valid GLB file")
+    version, _length = struct.unpack_from("<II", data, 4)
+    chunk_len, chunk_type = struct.unpack_from("<II", data, 12)
+    if chunk_type != 0x4E4F534A:
+        raise ValueError(f"{glb_path}: first chunk is not JSON")
+    doc = json.loads(data[20 : 20 + chunk_len].decode("utf-8"))
+    rest = data[20 + chunk_len :]
+
+    changed = False
+    for mat in doc.get("materials", []):
+        mname = str(mat.get("name", "")).upper()
+        key = mname if mname.endswith(".TGA") else f"{mname}.TGA"
+        if key in mask_material_keys and mat.get("alphaMode") != "MASK":
+            mat["alphaMode"] = "MASK"
+            mat["alphaCutoff"] = 0.5
+            changed = True
+    if not changed:
+        return False
+
+    json_bytes = json.dumps(doc, separators=(",", ":")).encode("utf-8")
+    json_bytes += b" " * ((-len(json_bytes)) % 4)
+    total_len = 12 + 8 + len(json_bytes) + len(rest)
+    out = b"glTF" + struct.pack("<IIII", version, total_len, len(json_bytes), 0x4E4F534A) + json_bytes + rest
+    glb_path.write_bytes(out)
+    return True
 
 
 def validate_glb(glb_path: Path, valid_materials: set[str]) -> Dict[str, object]:
@@ -162,7 +199,7 @@ def build_aquatic_pack(
             cmd.extend(["--preview-dir", str(preview_dir.resolve())])
         subprocess.run(cmd, check=True)
 
-    valid_mats = set(mat_records.keys())
+    valid_mats = set(mat_records.keys()) | VANILLA_SHADER_MATERIALS
     mesh_map: Dict[str, Dict[str, str]] = {}
     report: Dict[str, object] = {"materials": len(mat_records), "meshes": {}}
 
@@ -170,6 +207,7 @@ def build_aquatic_pack(
         glb = aquatic_meshes_dir / f"{key}.glb"
         if not glb.exists():
             raise FileNotFoundError(f"Expected generated mesh missing: {glb}")
+        patch_glb_alpha_mask(glb, VANILLA_SHADER_MATERIALS)
         stats = validate_glb(glb, valid_mats)
         mesh_map[key] = {"glb": f"aquatic/{key}.glb"}
         report["meshes"][key] = stats

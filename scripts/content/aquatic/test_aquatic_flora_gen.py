@@ -111,3 +111,14 @@ def test_merge_json_dict_preserves_existing_keys(tmp_path: Path) -> None:
         "EXISTING_VOB": {"glb": "other/vob.glb"},
         "NW_NATURE_PLANT_02": {"glb": "aquatic/NW_NATURE_PLANT_02.glb"},
     }
+
+
+def test_patch_glb_alpha_mask_sets_mask_mode(tmp_path: Path) -> None:
+    glb = tmp_path / "duckweed.glb"
+    glb.write_bytes(_make_minimal_glb("NW_MISC_DUCKWEED_01", vert_count=16))
+    assert content.patch_glb_alpha_mask(glb, content.VANILLA_SHADER_MATERIALS) is True
+    doc = content.parse_glb_json(glb)
+    assert doc["materials"][0]["alphaMode"] == "MASK"
+    assert doc["materials"][0]["alphaCutoff"] == 0.5
+    # Second call is a no-op
+    assert content.patch_glb_alpha_mask(glb, content.VANILLA_SHADER_MATERIALS) is False
