@@ -16,6 +16,7 @@
 #include "graphics/landscapestart.h"
 #include "graphics/streamedvisual.h"
 #include "graphics/aquaticflora.h"
+#include "graphics/foliageauto.h"
 #include "graphics/grass/grassfield.h"
 #include "camera.h"
 #include "shaders.h"
@@ -873,6 +874,7 @@ WorldView::~WorldView() {
   // cmd buffers must not be in use
   Resources::device().waitIdle();
   aquatic.clear();
+  forest.clear();
   streaming.reset();
   staticLandChunks.clear();
   staticPages.reset();
@@ -974,6 +976,7 @@ void WorldView::loadCompleteLandscape(const asset::WorldMesh& landscape, const C
   }
 
 void WorldView::startLandscapeStreaming(asset::WorldMesh&& mesh, ChunkResidency& residency, double preloadMs) {
+  Grass::setForestFernsSuppressed(FoliageAuto::enabled() && ForestField::envFieldEnabled() && ForestField::hasSingleSpeciesPack());
   if(Grass::enabled().mode!=Grass::Off && Resources::materialMapsEnabled()) {
     std::vector<ChunkId> ids;
     for(auto& e:residency.table().entries)
@@ -1108,6 +1111,29 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
         };
       }
     aquatic.update(shore, waterfallSys, objGroup, bedQuery, AquaticFlora::enabled());
+    ForestField::GroundQueryFn groundQuery;
+    if(physics != nullptr) {
+      groundQuery = [physics](float x, float z, float refY, float& outGroundY, Vec3& outNormal) {
+        // Query ONLY the terrain mesh (C_Landscape), never fallen logs, boulders, fences or props.
+        const auto land = physics->floorRay(Vec3(x, refY + 140.f, z), 420.f);
+        if(!land.hasCol)
+          return false;
+        // Reject solid rock ledges, stone paving, wooden planks/bridges and water faces.
+        if(land.mat == asset::MaterialGroup::STONE ||
+           land.mat == asset::MaterialGroup::WOOD  ||
+           land.mat == asset::MaterialGroup::METAL ||
+           land.mat == asset::MaterialGroup::WATER)
+          return false;
+        // Reject spots covered by a boulder, fallen log or static prop resting on the terrain.
+        const auto cover = physics->rayStatic(Vec3(x, land.v.y + 95.f, z), Vec3(x, land.v.y + 8.f, z));
+        if(cover.hasCol && cover.v.y > land.v.y + 8.f && cover.v.y < land.v.y + 92.f)
+          return false;
+        outGroundY = land.v.y;
+        outNormal  = land.n;
+        return true;
+        };
+      }
+    forest.update(shore, objGroup, groundQuery, FoliageAuto::enabled());
   }
 
   pfxGroup.setViewerPos(camera.originLwc());

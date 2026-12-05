@@ -22,6 +22,7 @@
 #include "graphics/riverflow.h"
 #include "graphics/aquaticflora.h"
 #include "graphics/aquaticfield.h"
+#include "graphics/forestfield.h"
 #include "graphics/reflections.h"
 #include "graphics/rendergraph.h"
 
@@ -2093,6 +2094,157 @@ void aquaticFieldMath() {
     }
   }
 
+void forestFieldMath() {
+  using HK = ForestField::HabitatKind;
+  using SP = ForestField::Species;
+
+  // 1. All 20 terrestrial undergrowth habitat classifiers & non-forest exclusions
+  require(ForestField::classifyHabitat("NW_NATURE_LONG_BUSH_360P.3DS") == HK::BushHedgerow, "long bush 360p");
+  require(ForestField::classifyHabitat("NW_NATURE_BUSH_120P.MRM") == HK::BushBelt, "bush 120p");
+  require(ForestField::classifyHabitat("NW_NATURE_BUSH_300P.3DS") == HK::BushDense, "bush 300p");
+  require(ForestField::classifyHabitat("NW_NATURE_BUSH_56P.3DS") == HK::BushMedium, "bush 56p");
+  require(ForestField::classifyHabitat("NW_NATURE_BUSH_60P.3DS") == HK::BushCompact, "bush 60p");
+  require(ForestField::classifyHabitat("NW_NATURE_BUSH_01.3DS") == HK::BushCompact, "bush 01");
+  require(ForestField::classifyHabitat("OW_LOB_BUSH_V5.3DS") == HK::BushCompact, "ow_lob v5");
+  require(ForestField::classifyHabitat("OW_LOB_BUSH_V4.3DS") == HK::BushCompact, "ow_lob v4");
+  require(ForestField::classifyHabitat("NW_NATURE_BUSH_25P.3DS") == HK::BushSapling, "bush 25p");
+  require(ForestField::classifyHabitat("OW_NATURE_BUSH_01.3DS") == HK::BushSapling, "ow bush 01");
+  require(ForestField::classifyHabitat("OW_NATURE_BUSH_02.3DS") == HK::BushSprawling, "ow bush 02");
+  require(ForestField::classifyHabitat("OW_LOB_BUSH_V7.3DS") == HK::BushSprawling, "ow_lob v7");
+  require(ForestField::classifyHabitat("NW_NATURE_FARNTEPPICH_306P.3DS") == HK::FernCarpet, "farnteppich 306p");
+  require(ForestField::classifyHabitat("NW_NATURE_FARNTEPPICH_612P.3DS") == HK::FernCarpetLarge, "farnteppich 612p");
+  require(ForestField::classifyHabitat("NW_NATURE_FARN_102P.3DS") == HK::FernCluster, "farn 102p");
+  require(ForestField::classifyHabitat("NW_NATURE_FARN_SMALL_102P.3DS") == HK::FernSmall, "farn small");
+  require(ForestField::classifyHabitat("NW_NATURE_FARN_BIG_01.3DS") == HK::FernBracken, "farn big");
+  require(ForestField::classifyHabitat("NW_NATURE_PLANT_03.3DS") == HK::None, "wheat sheaves excluded from forest");
+  require(ForestField::classifyHabitat("OW_LOB_BUSH_V8.3DS") == HK::FernCreeping, "ow_lob v8");
+  require(ForestField::classifyHabitat("NW_NATURE_GRASSGROUP_01.3DS") == HK::GrassGroup, "grassgroup 01");
+
+  // Aquatic & non-undergrowth meshes must NOT be adopted by ForestField
+  require(ForestField::classifyHabitat("NW_NATURE_WATERLILI_WHITE_32P.3DS") == HK::None, "aquatic lily excluded");
+  require(ForestField::classifyHabitat("OW_LOB_BUSH_REED_V1.3DS") == HK::None, "aquatic reed excluded");
+  require(ForestField::classifyHabitat("NW_NATURE_TREE_01.3DS") == HK::None, "tree not undergrowth habitat");
+  require(ForestField::classifyObstacleRadius("NW_NATURE_TREE_01.3DS") >= 75.f, "tree trunk obstacle radius");
+  require(ForestField::classifyObstacleRadius("NW_NATURE_TANNE_111P.3DS") >= 75.f, "conifer trunk obstacle");
+  require(ForestField::classifyObstacleRadius("NW_NATURE_TREE_STUMP_01.3DS") >= 65.f, "stump obstacle radius");
+  require(ForestField::classifyObstacleRadius("NW_NATURE_BOULDER_01.3DS") >= 85.f, "boulder obstacle radius");
+  require(ForestField::classifyObstacleRadius("NW_CITY_HOUSE_01.3DS") == 0.f, "house not tree obstacle");
+
+  // 2. Heavy stacked-vob thicket + fern carpet + grassgroup + tree trunk + water pond + steep cliff
+  std::vector<ForestField::HabitatInput> habs;
+  for(int i = 0; i < 8; ++i)
+    habs.push_back({Vec3(float(i * 35), 100.f, float((i % 3) * 30)), 0.3f * float(i), 1.0f, HK::BushDense, 0u});
+  habs.push_back({Vec3(450.f, 100.f,  120.f), 0.5f, 1.0f, HK::BushHedgerow, 0u});
+  habs.push_back({Vec3(320.f, 100.f, -420.f), 0.2f, 1.0f, HK::FernCarpet,   0u});
+  habs.push_back({Vec3(120.f, 100.f,  460.f), 0.8f, 1.0f, HK::GrassGroup,   0u});
+
+  std::vector<ForestField::ObstacleInput> obs = {
+    {180.f,  80.f, 75.f, 1u}, // oak tree trunk inside thicket
+    {380.f, -90.f, 65.f, 1u}, // stump inside fern carpet
+    };
+
+  // Gentle 10% forest hillside with a steep cliff strip (x > 650) and a pond around (-120, -180)
+  ForestField::GroundQueryFn groundQ = [](float x, float z, float /*refY*/, float& outY, Vec3& outN) {
+    if(x > 650.f) {
+      outY = 100.f + (x - 650.f) * 2.5f;
+      outN = Vec3(-0.92f, 0.38f, 0.f); // steep cliff (normal.y < MinGroundNormalY)
+      return true;
+      }
+    outY = 100.f + 0.08f * x + 0.05f * z;
+    outN = Vec3(-0.08f, 0.995f, -0.05f);
+    return true;
+    };
+  ForestField::WaterQueryFn waterQ = [](float x, float z, float maxD, float& outWY, float& outD) {
+    const float d = std::max(0.f, std::hypot(x + 120.f, z + 180.f) - 160.f);
+    if(d <= maxD) {
+      outWY = 135.f;
+      outD  = d;
+      return true;
+      }
+    return false;
+    };
+
+  const auto planA = ForestField::plan(habs, obs, groundQ, waterQ);
+  require(planA.size() >= 10u, "planner populates both shrubs and ground ferns/grass");
+
+  size_t shrubsN = 0u, groundN = 0u;
+  for(const auto& p : planA) {
+    if(p.layer == 2u) ++shrubsN; else ++groundN;
+    // Steep cliff rejected
+    require(p.pos.x <= 650.f, "no plant placed on steep cliff");
+    // Water pond rejected
+    require(std::hypot(p.pos.x + 120.f, p.pos.z + 180.f) >= 160.f, "no plant placed inside pond");
+    // Grounded strictly on sloped terrain (shrubs gy - 2 cm; ground rosettes lifted slightly by slope)
+    const float groundY = 100.f + 0.08f * p.pos.x + 0.05f * p.pos.z;
+    const float expectedY = (p.layer == 2u)
+                              ? (groundY - 2.f)
+                              : (groundY + 2.f + p.reachCm * (1.f - 0.995f) * 0.28f);
+    require(std::abs(p.pos.y - expectedY) < 0.1f, "plant seated cleanly on sloped terrain");
+    // Clears every tree trunk & stump obstacle
+    for(const auto& o : obs) {
+      const float gap = (p.layer == 2u) ? ForestField::GapBushToObstacleCm
+                                        : ForestField::GapGroundToObstacleCm;
+      const float dist = std::hypot(p.pos.x - o.x, p.pos.z - o.z);
+      require(dist + 0.01f >= p.reservedCm + o.radiusCm + gap, "zero overlap with tree trunks");
+      }
+    }
+  require(shrubsN >= 3u && groundN >= 6u, "both woody shrubs and ferns/grass coexist cleanly");
+
+  // Strict pairwise core non-overlap across ALL placed shrubs, ferns, and grass tufts (zero trunk/stem clipping even in 8-stack!)
+  for(size_t i = 0; i < planA.size(); ++i) {
+    for(size_t j = i + 1; j < planA.size(); ++j) {
+      const auto& a = planA[i];
+      const auto& b = planA[j];
+      const float dist = std::hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z);
+      require(dist > a.coreCm + b.coreCm + 6.f,
+              "strict core non-overlap + wind sway buffer between every pair of forest plants");
+      }
+    }
+
+  // 2b. Single-bush 1-to-1 scale & position preservation (no invented companion ferns!)
+  {
+    std::vector<ForestField::HabitatInput> solo = {
+      {Vec3(50.f, 100.f, 60.f), 0.f, 1.35f, HK::BushDense, 42u},
+      };
+    const auto soloPlan = ForestField::plan(solo, {}, groundQ, waterQ);
+    require(soloPlan.size() == 1u, "single bush vob produces exactly 1 bush and 0 invented ferns");
+    require(soloPlan[0].species == SP::BushHazel, "NW_NATURE_BUSH_300P preserves drooping mound species");
+    require(soloPlan[0].scale >= 1.25f && soloPlan[0].scale <= 1.50f, "single bush inherits original vob scale");
+    require(std::hypot(soloPlan[0].pos.x - 50.f, soloPlan[0].pos.z - 60.f) < 1e-3f,
+            "single bush anchors strictly at authored vob center");
+  }
+
+  // 2c. Height-priority ordering: a tall 5.4 m BushSapling beats an adjacent 1.5 m BushDense even at larger X!
+  {
+    std::vector<ForestField::HabitatInput> prio = {
+      {Vec3(100.f, 100.f, 100.f), 0.f, 1.0f, HK::BushDense,   1u}, // smaller X, low 1.5 m bush
+      {Vec3(180.f, 100.f, 120.f), 0.f, 1.0f, HK::BushSapling, 2u}, // larger X, tall 5.4 m shrub (82 cm away)
+      };
+    const auto prioPlan = ForestField::plan(prio, {}, groundQ, waterQ);
+    require(!prioPlan.empty() && prioPlan[0].species == SP::BushSapling,
+            "taller BushSapling takes priority over smaller adjacent BushDense regardless of X coordinate");
+  }
+
+  // 3. Determinism independent of habitat load order
+  std::vector<ForestField::HabitatInput> reversed(habs.rbegin(), habs.rend());
+  const auto planB = ForestField::plan(reversed, obs, groundQ, waterQ);
+  require(planA.size() == planB.size(), "reversed habitat order yields identical count");
+  for(size_t i = 0; i < planA.size(); ++i) {
+    require(planA[i].species == planB[i].species &&
+            std::abs(planA[i].pos.x - planB[i].pos.x) < 1e-3f &&
+            std::abs(planA[i].pos.z - planB[i].pos.z) < 1e-3f,
+            "forest planner is 100% deterministic independent of streaming order");
+    }
+
+  // 4. All 12 single-species mesh names & positive reach bounds present
+  for(uint8_t s = 0; s < uint8_t(SP::Count); ++s) {
+    const auto sp = static_cast<SP>(s);
+    require(ForestField::speciesReachCm(sp) > 0.f, "positive forest species reach");
+    require(std::string_view(ForestField::speciesMeshName(sp)).find("OWN_FF_") == 0u,
+            "single-species mesh name prefixed OWN_FF_");
+    }
+  }
+
 int main() {
   try {
     jitterSequence();
@@ -2127,6 +2279,7 @@ int main() {
     renderGraphMath();
     aquaticFloraMath();
     aquaticFieldMath();
+    forestFieldMath();
     std::cout << "{\"test\":\"taa\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }

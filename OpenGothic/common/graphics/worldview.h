@@ -18,6 +18,7 @@
 #include "lightgroup.h"
 #include "houselamps.h"
 #include "aquaticfield.h"
+#include "forestfield.h"
 #include "worlddecaldata.h"
 #include "watershore.h"
 #include "landscapeseamfield.h"
@@ -187,6 +188,9 @@ class WorldView {
     // World-space single-species aquatic flora planner & spatial deconfliction (graphics/aquaticfield.h).
     AquaticField&       aquaticField()       { return aquatic; }
     const AquaticField& aquaticField() const { return aquatic; }
+    // World-space single-species forest undergrowth planner & spatial deconfliction (graphics/forestfield.h).
+    ForestField&        forestField()        { return forest; }
+    const ForestField&  forestField()  const { return forest; }
     // Projected PBR world decals loaded from content/worlds/<WORLD>/decals.d/*.json (step D5).
     const std::vector<WorldDecalData::Decal>& worldDecals() const { return decals; }
     void                setWorldDecals(std::vector<WorldDecalData::Decal> list);
@@ -241,6 +245,7 @@ class WorldView {
 
     MeshObjects   objGroup;
     AquaticField  aquatic; // declared after objGroup so spawned MeshObjects::Mesh destroy before objGroup
+    ForestField   forest;  // declared after objGroup so spawned MeshObjects::Mesh destroy before objGroup
     PfxObjects    pfxGroup;
     std::unique_ptr<Landscape> land;
     std::unique_ptr<LandscapePages>         staticPages;
