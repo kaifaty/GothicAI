@@ -244,7 +244,7 @@ class ResidentDistrict final {
                      bool decisionsEnabled);
 
     void initRegions(std::vector<LoadedRegionSpec> specs, bool decisionsEnabled);
-    void scheduleRegion(Region& r, std::unique_ptr<Timeline> spare, Society::Time now);
+    void scheduleRegion(Region& r, std::shared_ptr<Timeline> spare, Society::Time now);
     void discardRegionPrepared(Region& r);
     void reapRetiredPreps();
     void pollBgWave();

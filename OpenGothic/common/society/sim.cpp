@@ -961,6 +961,7 @@ Sim makeSim(const World& world, const SimConfig& config, SharedCaches* shared) {
 void reset(Sim& sim, uint64_t seed) {
   const auto& w = *sim.world;
   auto& s = sim.s;
+  sim.batchCache.clear();
   sim.seed    = seed;
   sim.drained = 0;
   s.now       = w.startTime();
@@ -1141,6 +1142,7 @@ void restore(Sim& sim, const Snapshot& snapshot) {
     throw std::invalid_argument("society core: the snapshot is of a run with other needs or decisions");
   sim.s       = snapshot.state;
   rebuildPlaces(sim);
+  sim.batchCache.clear();
   sim.seed    = snapshot.seed;
   sim.drained = 0;
   sim.s.queue.reserve(queueCapacity(sim));
@@ -1161,6 +1163,7 @@ void syncActor(Sim& sim, uint32_t npc, const ActorSync& sync) {
   auto& s = sim.s;
   if(npc>=s.place.size() || sync.point>=w.points.size())
     throw std::out_of_range("society core: syncActor npc or point out of range");
+  sim.batchCache.clear();
   if(deciding(sim))
     clearDecisionsForSync(sim,npc);
   const uint32_t prevPlace = s.place[npc];
@@ -1234,6 +1237,7 @@ void setTravelGoal(Sim& sim, uint32_t npc, uint32_t goalPoint) {
   auto& s = sim.s;
   if(npc>=s.place.size() || goalPoint>=w.points.size())
     throw std::out_of_range("society core: setTravelGoal npc or point out of range");
+  sim.batchCache.clear();
   const uint32_t curPoint = moving(s,npc) ? location(sim,npc).from : s.place[npc];
   if(npc>=w.npcs.size())
     s.guests[npc-w.npcs.size()].goalPoint = goalPoint; else
@@ -1257,6 +1261,7 @@ Traveler exportTraveler(Sim& sim, uint32_t npc, uint32_t residentId) {
   auto& s = sim.s;
   if(npc>=s.place.size())
     throw std::out_of_range("society core: exportTraveler npc out of range");
+  sim.batchCache.clear();
   const size_t nNeeds = needCount(w);
   Traveler t;
   t.residentId = residentId;
@@ -1329,6 +1334,7 @@ uint32_t importTraveler(Sim& sim, const Traveler& traveler, uint32_t entryPoint,
   auto& s = sim.s;
   if(entryPoint>=w.points.size() || goalPoint>=w.points.size())
     throw std::out_of_range("society core: importTraveler point out of range");
+  sim.batchCache.clear();
   const size_t nNeeds = needCount(w);
   uint32_t slot = NoNpc;
   if(!s.freeGuests.empty()) {
@@ -1429,6 +1435,7 @@ void returnHome(Sim& sim, uint32_t nativeSlot, const Traveler& traveler, uint32_
   auto& s = sim.s;
   if(nativeSlot>=w.npcs.size() || entryPoint>=w.points.size())
     throw std::out_of_range("society core: returnHome npc or point out of range");
+  sim.batchCache.clear();
   s.travelGoals.erase(nativeSlot);
   if(!s.needSince.empty()) {
     const size_t nNeeds = needCount(w);

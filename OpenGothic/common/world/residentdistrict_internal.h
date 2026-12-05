@@ -28,7 +28,7 @@
 namespace residentdistrict_detail {
 
 constexpr size_t        MassClocks            = 128;
-constexpr Society::Time PrepareLead           = 300; // game seconds (~20 real seconds) for multi-region pre-prepare
+constexpr Society::Time PrepareLead           = 360; // game seconds (~24.8 real seconds) for multi-region pre-prepare
 constexpr uint32_t      NoGroup               = 0xFFFFFFFFu;
 constexpr uint32_t      CheckpointV4          = 4;
 constexpr uint32_t      CheckpointV6          = 6;
@@ -425,6 +425,8 @@ struct ResidentDistrict::Timeline {
       sim.s.batch = Society::DecisionBatch{};
       sim.s.batch.stride = stride;
       }
+    if(sim.batchCache.npc.empty() && sim.batchCache.npc.capacity()>residentdistrict_detail::BatchKeepLimit)
+      sim.batchCache.release();
     if(sim.s.events.empty() && sim.s.events.capacity()>64)
       sim.s.events.shrink_to_fit();
     }
@@ -624,9 +626,9 @@ struct ResidentDistrict::Timeline {
 
 struct ResidentDistrict::Region {
   struct PreparedBatch {
-    std::unique_ptr<Timeline> first;
+    std::shared_ptr<Timeline> first;
     Society::Time             secondDue = std::numeric_limits<Society::Time>::max();
-    std::unique_ptr<Timeline> second;
+    std::shared_ptr<Timeline> second;
     };
 
   size_t                                 templateIndex = 0;
@@ -636,10 +638,10 @@ struct ResidentDistrict::Region {
   std::string                            prefix;
   uint64_t                               seed = 0;
   uint32_t                               idOffset = 0;
-  std::unique_ptr<Timeline>              front;
+  std::shared_ptr<Timeline>              front;
   Society::Time                          due = std::numeric_limits<Society::Time>::max();
   std::future<PreparedBatch>             prepared;
-  std::unique_ptr<Timeline>              readyNext;
+  std::shared_ptr<Timeline>              readyNext;
   Society::Time                          readyNextDue = std::numeric_limits<Society::Time>::max();
   bool                                   inBgStep = false;
   bool                                   hasActiveBody = false;
@@ -740,8 +742,14 @@ struct ResidentDistrict::Region {
   };
 
 struct ResidentDistrict::BgWave {
+  struct BgItem {
+    Region*                   region = nullptr;
+    std::shared_ptr<Timeline> tl;
+    bool                      collectArrivals = false;
+    };
   std::vector<std::future<void>>                  jobs;
-  std::vector<Region*>                            active;
+  std::vector<BgItem>                             active;
+  Society::Time                                   waveNow = 0;
   std::vector<Region*>                            copying;
   std::vector<std::future<Region::PreparedBatch>> retiredPreps;
   };
