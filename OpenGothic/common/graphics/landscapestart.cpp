@@ -2,8 +2,13 @@
 
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/worldview.h"
+#include "loadprobe.h"
 #include "resources.h"
 #include "worldchunkcatalogue.h"
+
+#include <Tempest/Log>
+#include <numeric>
+#include <stdexcept>
 
 LandscapeStart landscapeStart(const asset::WorldMesh& landscape, const ChunkTable& chunks) {
   const auto map=PackedMesh::landscapeMaterialMap(landscape);
@@ -40,4 +45,27 @@ std::unique_ptr<WorldView> streamingWorldView(const asset::WorldMesh& landscape,
     Resources::loadMaterial(landscape.materials[id],true);
   }
   return std::make_unique<WorldView>(start.bounds,skyPreset);
+  }
+
+std::unique_ptr<PackedMesh> packLandscapeChunkMesh(const WorldChunkMesh& chunk,
+                                                   const std::vector<uint32_t>& materials,
+                                                   std::string_view cellFile) {
+  const auto packLegacy = [&]() {
+    std::vector<uint32_t> selected(chunk.mesh.polygons.material_indices.size());
+    std::iota(selected.begin(),selected.end(),uint32_t(0));
+    return std::make_unique<PackedMesh>(chunk.mesh,selected,materials,chunk.vertexIds,chunk.featureIds);
+    };
+  if(chunk.clusterHierarchy) {
+    try {
+      auto packed = std::make_unique<PackedMesh>(chunk,materials);
+      if(LoadProbe::enabled())
+        packed->legacyLandscapeMeshlets = packLegacy()->meshletBounds.size();
+      return packed;
+      }
+    catch(const std::runtime_error& e) {
+      Tempest::Log::e("[cluster-lod] ",std::string(cellFile)," uses ordinary meshlets: ",e.what());
+      return packLegacy();
+      }
+    }
+  return packLegacy();
   }

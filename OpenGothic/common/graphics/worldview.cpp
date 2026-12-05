@@ -13,6 +13,7 @@
 #include <thread>
 
 #include "graphics/mesh/submesh/packedmesh.h"
+#include "graphics/landscapestart.h"
 #include "graphics/streamedvisual.h"
 #include "graphics/aquaticflora.h"
 #include "graphics/grass/grassfield.h"
@@ -622,26 +623,8 @@ struct WorldView::LandscapeStreaming {
     view.shore.addChunk(residency.table().entries[i].id,chunk.mesh);
     view.waterfallSys.addChunk(residency.table().entries[i].id,chunk.mesh);
     view.riverSys.addChunk(residency.table().entries[i].id,chunk.mesh);
-    const auto packLegacy = [&]() {
-      std::vector<uint32_t> selected(chunk.mesh.polygons.material_indices.size());
-      std::iota(selected.begin(),selected.end(),uint32_t(0));
-      return std::make_unique<PackedMesh>(chunk.mesh,selected,materials,chunk.vertexIds,chunk.featureIds);
-      };
     auto out = std::make_unique<PackedChunk>();
-    if(chunk.clusterHierarchy) {
-      try {
-        out->mesh = std::make_unique<PackedMesh>(chunk,materials);
-        if(LoadProbe::enabled())
-          out->mesh->legacyLandscapeMeshlets = packLegacy()->meshletBounds.size();
-        }
-      catch(const std::runtime_error& e) {
-        const auto& cell = residency.table().entries[i];
-        Log::e("[cluster-lod] ",cell.file," uses ordinary meshlets: ",e.what());
-        out->mesh = packLegacy();
-        }
-      } else {
-      out->mesh = packLegacy();
-      }
+    out->mesh = packLandscapeChunkMesh(chunk,materials,residency.table().entries[i].file);
     out->seams = LandscapeSeamField::extractRaw(*out->mesh);
     return out;
     }
@@ -891,11 +874,103 @@ WorldView::~WorldView() {
   Resources::device().waitIdle();
   aquatic.clear();
   streaming.reset();
+  staticLandChunks.clear();
+  staticPages.reset();
   landscapeSeams.clear(&sGlobal);
   hair.reset();
   clothGpu.reset();
   grass.reset();
   vobStreaming.reset();
+  }
+
+void WorldView::loadCompleteLandscape(const asset::WorldMesh& landscape, const ChunkTable& chunks) {
+  const auto started = LoadProbe::now();
+  const auto& source = chunks.source;
+  if(!source || !source->catalogue())
+    throw std::runtime_error("WorldView::loadCompleteLandscape requires a catalogue chunk source");
+  const auto materials = PackedMesh::landscapeMaterialMap(landscape);
+  std::vector<size_t> nonEmpty;
+  nonEmpty.reserve(chunks.entries.size());
+  for(size_t i=0; i<chunks.entries.size(); ++i)
+    if(chunks.entries[i].triangleCount!=0)
+      nonEmpty.push_back(i);
+
+  staticLandChunks.clear();
+  staticPages = std::make_unique<LandscapePages>();
+  staticLandChunks.reserve(nonEmpty.size());
+
+  // Process in bounded parallel waves so peak CPU memory stays small even on x16 worlds.
+  constexpr size_t Batch = 16;
+  struct PackedItem {
+    std::unique_ptr<PackedMesh>  mesh;
+    LandscapeSeamField::RawChunk seams;
+    double                       readMs = 0;
+    std::exception_ptr           error;
+    };
+  double totalReadMs = 0;
+  size_t totalVerts = 0, totalIndices = 0, totalMeshletBytes = 0;
+  std::mutex auxMutex;
+  for(size_t base=0; base<nonEmpty.size(); base+=Batch) {
+    const size_t count = std::min(Batch, nonEmpty.size()-base);
+    std::vector<PackedItem> items(count);
+    auto packOne = [&](size_t k) {
+      const size_t idx = nonEmpty[base+k];
+      auto& it = items[k];
+      try {
+        const auto tRead = LoadProbe::now();
+        WorldChunkMesh chunk;
+        try {
+          chunk = source->readLandscape(idx, false);
+          }
+        catch(...) {
+          chunk = source->readLandscape(idx, true);
+          }
+        it.readMs = LoadProbe::msSince(tRead);
+        if(chunk.mesh.polygons.material_indices.empty())
+          return;
+        const auto cellId = chunks.entries[idx].id;
+        {
+        std::lock_guard guard(auxMutex);
+        shore.addChunk(cellId, chunk.mesh);
+        waterfallSys.addChunk(cellId, chunk.mesh);
+        riverSys.addChunk(cellId, chunk.mesh);
+        }
+        it.mesh  = packLandscapeChunkMesh(chunk, materials, chunks.entries[idx].file);
+        it.seams = LandscapeSeamField::extractRaw(*it.mesh);
+        }
+      catch(...) {
+        it.error = std::current_exception();
+        }
+      };
+    if(count>1u && !Workers::serialExecution())
+      Workers::parallelTasks(count, packOne);
+    else
+      for(size_t k=0; k<count; ++k)
+        packOne(k);
+
+    Resources::TextureLoadScope textureLoadScope(true);
+    for(size_t k=0; k<count; ++k) {
+      auto& it = items[k];
+      totalReadMs += it.readMs;
+      if(it.error)
+        std::rethrow_exception(it.error);
+      if(!it.mesh || it.mesh->indices.empty())
+        continue;
+      const auto& entry = chunks.entries[nonEmpty[base+k]];
+      const Vec3 texturePosition((float(entry.id.x)+0.5f)*ChunkId::Size, 0, (float(entry.id.z)+0.5f)*ChunkId::Size);
+      totalVerts        += it.mesh->vertices.size();
+      totalIndices      += it.mesh->indices.size();
+      totalMeshletBytes += it.mesh->vertices.size()*sizeof(it.mesh->vertices[0]) +
+                           it.mesh->indices.size()*sizeof(it.mesh->indices[0]);
+      staticLandChunks.push_back(std::make_unique<Landscape>(
+        visuals, *it.mesh, *staticPages, texturePosition, &landscapeSeams, &entry.id, &it.seams, false));
+      }
+    }
+  if(LoadProbe::enabled())
+    LoadProbe::mark("landscape_pack", LoadProbe::msSince(started),
+                    "chunks="+std::to_string(staticLandChunks.size())+" read_ms="+std::to_string(totalReadMs)+
+                    " vertices="+std::to_string(totalVerts)+" indices="+std::to_string(totalIndices)+
+                    " meshlet_bytes="+std::to_string(totalMeshletBytes));
   }
 
 void WorldView::startLandscapeStreaming(asset::WorldMesh&& mesh, ChunkResidency& residency, double preloadMs) {

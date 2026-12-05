@@ -319,7 +319,7 @@ WorldBaseResult tryStandaloneWorldData(WorldData::Data& world, asset::WorldMesh&
 } // namespace
 
 void loadWorld(WorldData::Data& world, asset::WorldMesh& worldMesh, std::string_view name, ChunkTable* chunks) {
-  const bool catalogue = chunks!=nullptr && !GameHost::inst().isBenchmarkMode();
+  const bool catalogue = chunks!=nullptr;
   if(Resources::isStandaloneMode()) {
     std::filesystem::path standaloneDir;
     std::error_code ec;
@@ -342,8 +342,8 @@ void loadWorld(WorldData::Data& world, asset::WorldMesh& worldMesh, std::string_
 
   const auto dir = Resources::worldBaseDir(name);
   const auto ownMeshes = Resources::meshReplacementFiles();
-  // The catalogue start serves the streaming landscape; the built-in benchmark's whole landscape still comes from
-  // the stitched mesh (docs/landscape-plan.md, Д3, task 9), as without streaming (startWorldChunks).
+  // The catalogue start serves both streaming and non-streaming (-benchmark, OPENGOTHIC_STREAMING=0) loads
+  // without stitching a whole WorldMesh (docs/landscape-plan.md, Д3, tasks 8–9).
   const auto result = tryWorldData(world,worldMesh,name,dir,Resources::worldOverrideDir(name),Resources::baseArchiveFiles(),
                                    &ownMeshes,chunks,catalogue);
   if(result.replaced) {

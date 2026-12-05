@@ -1,16 +1,18 @@
 #pragma once
 
-// The catalogue start of a world (docs/landscape-plan.md, Д3, task 8): with streaming on and a cooked set, the world
-// load reads no GLB, stitches nothing and builds no whole asset::WorldMesh. Everything the start needs without
-// geometry is in the set's index (worldchunkindex.h: the cells, the stitched totals, the appended materials) and its
-// world cloth bundle (physics/worldclothbundle.h, version 2: what the cloth leaves of each cell — triangle count and
-// bounds — the landscape's bounds and its materials in first use, the surfaces and the original mesh). The geometry
-// of a cell is read only when the residency asks for it, from its .wcb (ChunkMeshSource::readLandscape).
+// The catalogue start of a world (docs/landscape-plan.md, Д3, tasks 8–9): with a cooked set, the world load reads
+// no GLB, stitches nothing and builds no whole asset::WorldMesh — both with streaming on and without streaming
+// (-benchmark, OPENGOTHIC_STREAMING=0). Everything the start needs without geometry is in the set's index
+// (worldchunkindex.h: the cells, the stitched totals, the appended materials) and its world cloth bundle
+// (physics/worldclothbundle.h, version 2: what the cloth leaves of each cell — triangle count and bounds — the
+// landscape's bounds and its materials in first use, the surfaces and the original mesh). The geometry of a cell is
+// read from its .wcb (ChunkMeshSource::readLandscape) either on demand by residency or in parallel batches for the
+// complete non-streaming landscape (WorldView::loadCompleteLandscape).
 //
 // The start is taken (startWorldChunks) when all of these hold; otherwise readWorldChunks runs as before, with the
 // same result and one line "[world-catalogue] <file> not used, the world is read and stitched: <reason>":
-//   - the caller asks for it (not the built-in benchmark, worldbase.cpp) and none of OPENGOTHIC_STREAMING,
-//     OPENGOTHIC_WORLD_CATALOGUE and OPENGOTHIC_WCB is 0 (no line for these; the path without streaming is task 9);
+//   - the caller asks for it (worldbase.cpp) and neither OPENGOTHIC_WORLD_CATALOGUE nor OPENGOTHIC_WCB is 0 (no line
+//     for these);
 //   - the index lies where cookedIndexPath (worldchunkcook.h) puts it without an output directory (no line when it
 //     does not), opens, and names world.json's source world and cells (checkCookedIndex);
 //   - every cell's GLB has the byte length of its index entry, and its .wcb is there;
