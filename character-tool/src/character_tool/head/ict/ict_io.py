@@ -190,3 +190,132 @@ def compute_vertex_normals(V, tris):
     for k in range(3):
         np.add.at(vn, tris[:, k], fn)
     return vn / np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-12)
+
+
+def _gltf_node_matrix(node):
+    if 'matrix' in node:
+        return np.array(node['matrix'], dtype=np.float64).reshape(4, 4).T
+    t = np.array(node.get('translation', [0.0, 0.0, 0.0]), dtype=np.float64)
+    q = np.array(node.get('rotation', [0.0, 0.0, 0.0, 1.0]), dtype=np.float64)
+    s = np.array(node.get('scale', [1.0, 1.0, 1.0]), dtype=np.float64)
+    x, y, z, w = q
+    R = np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+    ], dtype=np.float64)
+    M = np.eye(4, dtype=np.float64)
+    M[:3, :3] = R * s[None, :]
+    M[:3, 3] = t
+    return M
+
+
+def _gltf_read_accessor(gltf, bin_data, acc_idx):
+    acc = gltf['accessors'][acc_idx]
+    bv = gltf['bufferViews'][acc['bufferView']]
+    comp_map = {5120: np.int8, 5121: np.uint8, 5122: np.int16, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
+    ncomp = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[acc['type']]
+    dt = comp_map[acc['componentType']]
+    byte_off = bv.get('byteOffset', 0) + acc.get('byteOffset', 0)
+    stride = bv.get('byteStride', 0)
+    item = np.dtype(dt).itemsize * ncomp
+    count = acc['count']
+    if stride in (0, item):
+        arr = np.frombuffer(bin_data, dtype=dt, count=count * ncomp, offset=byte_off).reshape(count, ncomp)
+    else:
+        arr = np.empty((count, ncomp), dtype=dt)
+        for i in range(count):
+            arr[i] = np.frombuffer(bin_data, dtype=dt, count=ncomp, offset=byte_off + i * stride)
+    return arr.squeeze(-1) if ncomp == 1 else arr
+
+
+def tripo_glb_to_raw(glb_path, out_npz):
+    """Convert a Tripo 3.5 GLB into raw.npz (vertices, faces, color) matching ict_bake.py's exact transform."""
+    import io
+    import struct
+    from PIL import Image
+
+    data = open(glb_path, 'rb').read()
+    jlen = struct.unpack_from('<I', data, 12)[0]
+    gltf = json.loads(data[20:20 + jlen].decode('utf-8'))
+    blen = struct.unpack_from('<I', data, 20 + jlen)[0]
+    bin_data = data[28 + jlen:28 + jlen + blen]
+
+    nodes = gltf.get('nodes', [])
+    parents = {}
+    for pi, n in enumerate(nodes):
+        for ci in n.get('children', []):
+            parents[ci] = pi
+
+    def world_mat(ni):
+        chain = []
+        cur = ni
+        while cur is not None:
+            chain.append(_gltf_node_matrix(nodes[cur]))
+            cur = parents.get(cur)
+        M = np.eye(4, dtype=np.float64)
+        for m in reversed(chain):
+            M = M @ m
+        return M
+
+    # Decode baseColorTexture per material (if present) for linear vertex colors
+    mat_textures = {}
+    for mi, mat in enumerate(gltf.get('materials', [])):
+        pbr = mat.get('pbrMetallicRoughness', {})
+        if 'baseColorTexture' in pbr:
+            tex = gltf['textures'][pbr['baseColorTexture']['index']]
+            im_def = gltf['images'][tex['source']]
+            bv = gltf['bufferViews'][im_def['bufferView']]
+            off = bv.get('byteOffset', 0)
+            raw_bytes = bin_data[off:off + bv['byteLength']]
+            im_rgb = np.asarray(Image.open(io.BytesIO(raw_bytes)).convert('RGB'), dtype=np.float32) / 255.0
+            im_lin = np.where(im_rgb > 0.04045, ((im_rgb + 0.055) / 1.055) ** 2.4, im_rgb / 12.92).astype(np.float32)
+            mat_textures[mi] = im_lin
+
+    all_v, all_f, all_c = [], [], []
+    v_base = 0
+    for ni, node in enumerate(nodes):
+        if 'mesh' not in node:
+            continue
+        M = world_mat(ni)
+        mesh = gltf['meshes'][node['mesh']]
+        for prim in mesh['primitives']:
+            attrs = prim['attributes']
+            pos = _gltf_read_accessor(gltf, bin_data, attrs['POSITION']).astype(np.float64)
+            pos = (pos @ M[:3, :3].T) + M[:3, 3]
+            idx = _gltf_read_accessor(gltf, bin_data, prim['indices']).astype(np.int32).reshape(-1, 3)
+            mi = prim.get('material')
+            if mi in mat_textures and 'TEXCOORD_0' in attrs:
+                uv = _gltf_read_accessor(gltf, bin_data, attrs['TEXCOORD_0']).astype(np.float64)
+                tex = mat_textures[mi]
+                th, tw = tex.shape[:2]
+                u = np.mod(uv[:, 0], 1.0)
+                v = np.mod(uv[:, 1], 1.0)
+                ix = np.clip(np.round(u * (tw - 1)).astype(np.int32), 0, tw - 1)
+                iy = np.clip(np.round(v * (th - 1)).astype(np.int32), 0, th - 1)
+                col = tex[iy, ix]
+            elif 'COLOR_0' in attrs:
+                c0 = _gltf_read_accessor(gltf, bin_data, attrs['COLOR_0']).astype(np.float32)
+                col = c0[:, :3] / (255.0 if c0.max() > 1.5 else 1.0)
+            else:
+                col = np.full((len(pos), 3), 0.5, dtype=np.float32)
+            all_v.append(pos)
+            all_f.append(idx + v_base)
+            all_c.append(col)
+            v_base += len(pos)
+
+    V = np.vstack(all_v)
+    F = np.vstack(all_f).astype(np.int32)
+    C = np.vstack(all_c).astype(np.float32)
+
+    # Exact Tripo GLB (+X forward) -> raw.npz (+Z forward) rotation & 0.96 span normalization (matches ict_bake.py!)
+    V = np.stack([-V[:, 2], V[:, 1], V[:, 0]], axis=1)
+    lo, hi = V.min(0), V.max(0)
+    ctr = 0.5 * (lo + hi)
+    span = float((hi - lo).max())
+    V_raw = ((V - ctr) / max(span, 1e-6) * 0.96).astype(np.float32)
+
+    os.makedirs(os.path.dirname(os.path.abspath(out_npz)), exist_ok=True)
+    np.savez(out_npz, vertices=V_raw, faces=F, color=C)
+    print(f'TRIPO_GLB_TO_RAW: {os.path.basename(glb_path)} -> {out_npz} (verts={len(V_raw)}, tris={len(F)})', flush=True)
+    return out_npz

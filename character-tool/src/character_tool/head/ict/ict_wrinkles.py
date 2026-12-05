@@ -28,7 +28,6 @@ import os
 import sys
 
 import numpy as np
-from PIL import Image
 
 
 def default_wrinkle_zones() -> list[dict]:
@@ -167,6 +166,8 @@ def _soft_ellipse(xs: np.ndarray, ys: np.ndarray, cx: float, cy: float, rx: floa
 
 def generate_ict_wrinkles(out_dir: str, face_size: int = 1024, age: float = 1.0, seed: int = 7) -> dict[str, str]:
     """Generate skin_wrinkle_{mask,normal}.png into out_dir (width = 2*face_size, height = face_size)."""
+    from PIL import Image
+
     os.makedirs(out_dir, exist_ok=True)
     S = int(face_size)
     W_full, H_full = 2 * S, S

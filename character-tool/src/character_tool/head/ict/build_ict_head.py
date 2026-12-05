@@ -57,6 +57,9 @@ def main():
     ict_dir = opt('--ict-dir', '')
     concept_img = opt('--concept', '')
     n_strands = str(opt('--strands', '44200'))
+    wrinkle_age = str(opt('--wrinkle-age', '1.0'))
+    beard_style = str(opt('--beard-style', 'auto'))
+    eye_style = str(opt('--eye-style', 'auto'))
     instance_id = (opt('--instance', 'PC_HERO') or 'PC_HERO').strip().upper()
     slug = (opt('--slug', '') or '').strip().lower()
     if not slug:
@@ -71,8 +74,21 @@ def main():
     os.makedirs(work_dir, exist_ok=True)
     ict_flags = ['--ict-dir', ict_dir] if ict_dir else []
     concept_flags = ['--concept', os.path.abspath(os.path.expanduser(concept_img))] if concept_img else []
-    body_tex_flags = ['--body-tex', os.path.abspath(os.path.expanduser(body_tex))] if body_tex else []
+    body_tex_flags = ['--body-tex', 'none' if body_tex.lower() == 'none' else os.path.abspath(os.path.expanduser(body_tex))] if body_tex else []
+    wrinkle_flags = ['--wrinkle-age', wrinkle_age] if float(wrinkle_age) != 1.0 else []
+    eye_flags = ['--eye-style', eye_style] if eye_style != 'auto' else []
+    beard_flags = ['--beard-style', beard_style] if beard_style != 'auto' else []
     id_flags = ['--instance', instance_id, '--slug', slug]
+
+    # 0. Auto-convert Tripo 3.5 model.glb -> raw.npz when raw.npz is not yet present
+    for d in (full_dir, bald_dir):
+        raw_p = os.path.join(d, 'raw.npz')
+        glb_p = os.path.join(d, 'model.glb')
+        if not os.path.exists(raw_p) and os.path.exists(glb_p):
+            _run([
+                VENV_PY, '-c',
+                f"import sys; sys.path.insert(0, {HERE!r}); import ict_io; ict_io.tripo_glb_to_raw({glb_p!r}, {raw_p!r})",
+            ])
 
     # 1. Fit ICT-FaceKit directly to Tripo 3.5 full + bald (optionally locked to original 2D Concept portrait!)
     if not skip_fit:
@@ -92,7 +108,7 @@ def main():
             os.path.join(bald_dir, 'model.glb'),
             bake_dir, *ict_flags,
         ])
-    _run([VENV_PY, os.path.join(HERE, 'ict_bake.py'), '--compose', work_dir, bake_dir, *body_tex_flags, *ict_flags])
+    _run([VENV_PY, os.path.join(HERE, 'ict_bake.py'), '--compose', work_dir, bake_dir, *body_tex_flags, *wrinkle_flags, *eye_flags, *ict_flags])
 
     # 2b. Export exact final head.glb rest-pose skin (after rest_eye + neck t_tuck + oblique cut) BEFORE grooming
     #     so ALL hair, nape, and facial-hair roots sit strictly on the final exported head mesh (0.0 mm floating gap!)
@@ -113,6 +129,7 @@ def main():
         '--strands', n_strands,
         '--guides-only',
         '--skin-in', os.path.join(bake_dir, 'skin_game.png'),
+        *beard_flags,
         *ict_flags,
     ])
     _run([
@@ -186,7 +203,10 @@ def main():
     }
     json.dump(prof, open(face_json_p, 'w'), indent=2, ensure_ascii=False)
 
-    # 5. Export GRM2 head.groom (24 pts, 16 cohesive Verlet ponytail guides + SkinAttached beard) + pack hair_ramp.dds
+    # 5. Export GRM2 head.groom (24 pts, 16 cohesive Verlet ponytail guides when ponytail present, else static 0-guide + SkinAttached beard)
+    hair_meta = np.load(os.path.join(groom_dir, 'hair_groom.npz'))
+    has_ponytail = bool(hair_meta['has_ponytail']) if 'has_ponytail' in hair_meta else True
+    n_dyn_guides = '16' if has_ponytail else '0'
     cmd_ge = [
         VENV_PY, os.path.join(HEAD_DIR, 'hair', 'groom_export.py'),
         os.path.join(hero_dir, 'head.frame.json'),
@@ -198,7 +218,7 @@ def main():
         '--long-pts', '24',
         '--max-wide', '2.2',
         '--v2',
-        '--guides', '16',
+        '--guides', n_dyn_guides,
         '--material', f'{mat_prefix}_STRANDS.TGA',
         '--head', os.path.join(hero_dir, 'head.glb'),
         '--ramp', os.path.join(groom_dir, 'hair_ramp.png'),

@@ -566,3 +566,12 @@
 - `gothic-hair-render-test` (WBOIT ON + VSM `hair_oit_vsm.frag`): **42/42** проверок (`close 0.55m`: `2200/2200` / `52 000` трис, `diff=28.87`; `wet_rain_open diff=8.95`; `wet_rain_roof meanDiff_vs_open=8.24, meanDiff_vs_forced_dry=0.316`; `wet_water diff=8.98`; `aa_3m frameDiff=0.150`; `skin_jaw +32.8 px, skin_clear diff=0.585`).
 - `gothic-hair-render-test` (`OPENGOTHIC_HAIR_OIT=0`): **42/42** проверок (`aa_3m frameDiff=0.173`, `wet_rain_open diff=13.29`, `skin_jaw +32.4 px`).
 - `gothic-hair-physics-test`: **20/20** (`crosswind tipShiftZ=+6.28 см`, `maxLenErrPct=0.000048 %`, `minCapClearCm=0`, `torso_wind=-0.00141 см`, `teleport=0`, `T2=0`); `engine-platform-link` (**25/25**), `engine-rpg-link` (**26/26**) — ок.
+
+### 2026-12-05 — Седые/светлые волосы и точечные факелы в `hair_oit.frag`
+
+При переносе Ксардаса (`NONE_100_XARDAS`, слоново-серебристые волосы и борода) на GRM2 обнаружились две физические неточности в шейдерах, невидимые на тёмных волосах героя:
+- **`OpenGothic/shader/common.glsl` (`hairMultiScatterTint`):** глубина объёмного затенения `deep` была фиксирована в `0.22` независимо от яркости волос. Для светлых/седых волос без меланина внутреннее рассеяние значительно выше; теперь `deepBase = mix(0.22, 0.58, smoothstep(0.18, 0.72, luma))` (для тёмных волос героя `luma <= 0.18` значение побитово не меняется).
+- **`OpenGothic/shader/hair/hair_oit.frag`:**
+  - Локальные точечные факелы переведены с упрощённого `(1 - d/R)^2` на точную формулу `lighting/light.frag` (`(hairShell(noL) / max(factor, 0.005)) * (1 - factor^2)^2` с коленом `scene.lampNearKnee`), благодаря чему волосы и борода в помещениях с факелами (башня Ксардаса) ловят тот же тёплый свет, что и кожа лица.
+  - Ослабление прямого солнца для лицевой растительности (`isFacial`) масштабируется по яркости волоса (`mix(0.50, 0.96, smoothstep(0.14, 0.55, fLuma))`): тёмная щетина героя сохраняет `0.50`, а седая борода Ксардаса на солнце совпадает по яркости и тону с сединой на голове.
+- Проверки на macOS (Metal): `gothic-hair-render-test` **48/48**, `gothic-hair-physics-test` **20/20**, `gothic-groom-test` **733/733**; живая съёмка `xardas-verify-v4` в башне и на полуденном солнце Хориниса — принята (`reports/content/2026-12-xardas-head/README.md`).

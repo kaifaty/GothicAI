@@ -265,13 +265,16 @@ float hairShade(float reach) {
   }
 
 // Dual-scattering chromatic self-shadowing (Zinke 2008 / Karis 2016):
-// Light penetrating deep hair (low reach) bounces multiple times through keratin pigment, keeping shadowed hair
-// rich and warmly saturated instead of turning cold gray-black, while remaining energy-safe for black/white hair.
+// Light penetrating deep hair (low reach) bounces multiple times through keratin pigment. Dark hair (high melanin)
+// attenuates strongly (deep ~ 0.22), keeping shadowed dark hair rich and warm; melanin-free silver/white hair
+// (high linear albedo) scatters through the volume with much lower absorption (deep ~ 0.58) so it stays bright
+// silvery-white instead of turning muddy slate-grey in shadow or sky ambient.
 vec3 hairMultiScatterTint(vec3 linearAlbedo, float reach) {
-  const float r      = clamp(reach, 0.0, 1.0);
-  const float luma   = max(dot(linearAlbedo, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
-  const vec3  chroma = clamp(linearAlbedo / luma, vec3(0.35), vec3(1.65));
-  const vec3  deep   = clamp(0.22 * mix(vec3(1.0), chroma, 0.70), vec3(0.12), vec3(0.42));
+  const float r        = clamp(reach, 0.0, 1.0);
+  const float luma     = max(dot(linearAlbedo, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
+  const vec3  chroma   = clamp(linearAlbedo / luma, vec3(0.35), vec3(1.65));
+  const float deepBase = mix(0.22, 0.58, smoothstep(0.18, 0.72, luma));
+  const vec3  deep     = clamp(deepBase * mix(vec3(1.0), chroma, 0.70), vec3(0.12), vec3(0.68));
   return mix(deep, vec3(1.0), r);
   }
 
