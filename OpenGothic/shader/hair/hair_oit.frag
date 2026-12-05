@@ -131,6 +131,11 @@ void main() {
     hdr = srgbDecode(mix(vec3(0.10, 0.15, 0.35), vec3(0.25, 0.90, 1.00), wetness)) * scene.exposure;
     } else {
     // 1. Direct sun (Marschner/Karis + Dual Scattering + VSM/cascade shadow)
+    const float fLuma      = dot(linear, vec3(0.2126, 0.7152, 0.0722));
+    // Dark facial stubble (fLuma < 0.14) attenuates direct diffuse wash to stay rich dark brown on sunlit skin;
+    // melanin-free silver/white facial hair (fLuma > 0.45) keeps full white-silver albedo matching sunlit scalp!
+    const float lightMask  = smoothstep(0.14, 0.55, fLuma);
+    const float facialMul  = mix(0.50, 0.96, lightMask);
     vec3 direct = vec3(0.0);
     if(scene.sunDir.y > 0.0) {
       const float noL    = dot(scene.sunDir, n);
@@ -139,11 +144,8 @@ void main() {
       if(sh * shell > 1e-4) {
         const float bl = hairBacklit(noL);
         if(isFacial) {
-          // Short facial bristles sit directly on skin without deep volumetric multi-scatter: attenuate the
-          // 2x scalp HairScatter diffuse wash (keeping crisp keratin R specular at full strength!) and couple
-          // sun falloff to the face normal so sunlit beard never washes out into flat matte light-brown.
-          const float faceSun = mix(0.28, 1.0, clamp(noL, 0.0, 1.0)) * shell;
-          direct = hairBrdf(linear * 0.50, strandDir, view, scene.sunDir, effRandId, bl, effR, reach) * (scene.sunColor * (sh * faceSun));
+          const float faceSun = mix(mix(0.28, 0.55, lightMask), 1.0, clamp(noL, 0.0, 1.0)) * shell;
+          direct = hairBrdf(linear * facialMul, strandDir, view, scene.sunDir, effRandId, bl, effR, reach) * (scene.sunColor * (sh * faceSun));
           } else {
           direct = hairBrdf(linear, strandDir, view, scene.sunDir, effRandId, bl, effR, reach) * (scene.sunColor * (sh * shell));
           }
@@ -151,12 +153,10 @@ void main() {
       }
 
     // 2. Ambient sky + chromatic Dual Scattering + dry keratin / wet water-film sky sheen
-    // Short facial bristles sit directly against skin pores (minimal internal multi-scatter and occluded sky glare),
-    // preventing shadowed beard/stubble from glowing pale dusty-grey over darker shaded cheek/chin skin.
     const vec3  sky      = skyIrradiance(n);
     const vec3  ms       = isFacial ? mix(vec3(1.0), hairMultiScatterTint(linear, reach), 0.22)
                                     : hairMultiScatterTint(linear, reach);
-    const float skyMul   = isFacial ? 0.80 : 0.92;
+    const float skyMul   = isFacial ? mix(0.80, 0.92, lightMask) : 0.92;
     vec3        ambient  = linear * (scene.ambient + sky * skyMul + (n.y * 0.25 + 0.75) * NightAmbient * Fd_Lambert) * ms;
     const float wetH     = hairWetHint(effR);
     const float rOcc     = mix(0.16, 1.0, reach * reach);
@@ -166,15 +166,17 @@ void main() {
     const float envR     = mix(dryR, effR, wetH);
     const vec3  sharpSky = textureSkyLUT(skyViewLut, vec3(0.0, RPlanet, 0.0), refl, scene.sunDir) * scene.GSunIntensity;
     const vec3  envCol   = mix(sharpSky, sky, envR * envR);
-    const float envGain  = mix(0.28 * rOcc, 0.65 * hairShade(reach), wetH) * (isFacial ? 0.20 : 1.0);
+    const float envGain  = mix(0.28 * rOcc, 0.65 * hairShade(reach), wetH) * (isFacial ? mix(0.20, 0.55, lightMask) : 1.0);
     ambient += envCol * materialEnvBrdf(vec3(mix(0.044, 0.032, wetH)), envR, noV) * envGain;
 
     hdr = (direct + ambient) * scene.exposure;
 
-    // 3. Up to 4 nearest local point lights (torches, campfires, spells)
+    // 3. Up to 4 nearest local point lights (torches, campfires, spells) — exact inverse-square + knee formula
+    //    matching lighting/light.frag (lines 547-593, 704-707) so indoor torchlit hair & beard match face skin!
     const HairInstanceGpu hi   = inst[inInstId];
     const uint            lCnt = min(uint(hi.params.w + 0.5), 4u);
     const float           pExp = max(1.0, scene.exposure) * 0.25;
+    const vec3            pAlb = isFacial ? (linear * facialMul) : linear;
     for(uint li = 0u; li < lCnt; ++li) {
       const vec4  lp  = hi.lightPosR[li];
       const vec3  toL = lp.xyz - wPos;
@@ -182,12 +184,21 @@ void main() {
       const float r2  = lp.w * lp.w;
       if(d2 >= r2 || lp.w <= 0.0)
         continue;
-      const float d    = sqrt(max(d2, 1.0));
-      const vec3  ldir = toL / d;
-      const float att  = clamp(1.0 - d / lp.w, 0.0, 1.0);
-      const float fall = att * att;
-      const float bl   = hairBacklit(dot(ldir, n));
-      hdr += hairBrdf(linear, strandDir, view, ldir, effRandId, bl, effR, reach) * (hi.lightCol[li].rgb * fall * pExp);
+      const float d            = sqrt(max(d2, 1.0));
+      const vec3  ldir         = toL / d;
+      const float factor       = d2 / r2;
+      const float smoothFactor = max(1.0 - factor * factor, 0.0);
+      const float noL          = dot(ldir, n);
+      const float shell        = hairShell(noL);
+      float       light        = (shell / max(factor, 0.005)) * (smoothFactor * smoothFactor);
+      if(scene.lampNearKnee > 0.0) {
+        const float limit = scene.lampNearKnee;
+        const float knee  = 0.4 * limit;
+        if(light > knee)
+          light = knee + (limit - knee) * (1.0 - exp(-(light - knee) / (limit - knee)));
+        }
+      const float bl = hairBacklit(noL);
+      hdr += hairBrdf(pAlb, strandDir, view, ldir, effRandId, bl, effR, reach) * (hi.lightCol[li].rgb * (light * pExp));
       }
     }
 

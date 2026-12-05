@@ -163,32 +163,55 @@ def _audit_ear_penetrations(pts, head_tree, P_head, N_head, is_ear, root_free_id
 
 def _write_concept_hair_ramp(H_col_lin, out_png):
     """Build 256x16 concept-matched hair_ramp.png directly from Tripo 3.5's delighted hair shell colors."""
-    # Convert linear RGB -> sRGB and compute clean dark-root -> mid -> warm-highlight ramp
     lum = H_col_lin @ np.array([0.2126, 0.7152, 0.0722])
-    ok = (lum > 0.015) & (lum < 0.35)
+    ok = (lum > 0.015) & (lum < 0.90)
     cols = H_col_lin[ok] if ok.sum() > 200 else H_col_lin
     ql = cols @ np.array([0.2126, 0.7152, 0.0722])
-    c_dark = np.median(cols[ql < np.percentile(ql, 20)], axis=0)
-    c_mid = np.median(cols[(ql >= np.percentile(ql, 35)) & (ql <= np.percentile(ql, 65))], axis=0)
-    c_hi = np.median(cols[ql > np.percentile(ql, 82)], axis=0)
+    med_lum = float(np.median(ql))
+    c_med_raw = np.median(cols, axis=0)
+    chroma_spread = float((c_med_raw.max() - c_med_raw.min()) / max(med_lum, 1e-4))
+    # Linear RGB: dark brown hair has med_lum ~ 0.02..0.06 & spread > 0.30; silver/grey hair has med_lum > 0.085 & spread < 0.22!
+    is_silver_grey = (med_lum > 0.085) and (chroma_spread < 0.22)
 
-    # Calibrate for OpenGothic's hair self-shadowing (vis ~ 0.5-0.8 on outer locks multiplies the ramp!):
-    # IMPORTANT: scale luminance PROPORTIONALLY (never per-channel min-clip to a flat grey, which turns
-    # dark ash-brown into silver/grey hair!). Blend gently toward warm ash-brown chromaticity so hair,
-    # eyebrows, and beard stay rich natural ash-brown (Concept A) with zero grey washout!
-    def _scale_to_lum(c, target_lum):
-        c = np.maximum(c, 1e-4)
-        cur_lum = float(c @ np.array([0.2126, 0.7152, 0.0722]))
-        chroma = c / max(cur_lum, 1e-4)
-        # Concept A natural cool-warm ash-brown (rich dark ash-chestnut root -> medium ash -> luminous sunlit ash-taupe!)
-        ash_chroma = np.array([1.11, 0.98, 0.83], dtype=np.float64)
-        chroma = 0.30 * chroma + 0.70 * ash_chroma
-        chroma /= float(chroma @ np.array([0.2126, 0.7152, 0.0722]))
-        return np.clip(chroma * target_lum, 0.012, 0.88)
+    if is_silver_grey:
+        # Silver / grey / white hair (e.g. Xardas, Vatras, Pyrokar): preserve cool silver-grey chromaticity!
+        c_dark = np.median(cols[ql < np.percentile(ql, 20)], axis=0)
+        c_mid = np.median(cols[(ql >= np.percentile(ql, 35)) & (ql <= np.percentile(ql, 65))], axis=0)
+        c_hi = np.median(cols[ql > np.percentile(ql, 82)], axis=0)
 
-    c0 = _scale_to_lum(c_dark, 0.021)   # sRGB ~ [48, 42, 36] rich deep ash-brown root & beard core
-    c1 = _scale_to_lum(c_mid,  0.128)   # sRGB ~ [116, 103, 90] Concept A medium natural ash-brown
-    c2 = _scale_to_lum(c_hi,   0.385)   # sRGB ~ [192, 174, 154] luminous sunlit ash-taupe crown highlights!
+        def _scale_silver(c, target_lum):
+            c = np.maximum(c, 1e-4)
+            cur_l = float(c @ np.array([0.2126, 0.7152, 0.0722]))
+            ch = c / max(cur_l, 1e-4)
+            # Melanin-free aged silver-white with subtle warm ivory balance (stays crisp white-silver under blue sky & sun!)
+            ivory_silver = np.array([1.03, 1.00, 0.94], dtype=np.float64)
+            ch = 0.25 * ch + 0.75 * ivory_silver
+            ch /= float(ch @ np.array([0.2126, 0.7152, 0.0722]))
+            return np.clip(ch * target_lum, 0.14, 0.96)
+
+        c0 = _scale_silver(c_dark, 0.300)  # sRGB ~ [150, 148, 144] clean pewter-silver depth (never dark grey!)
+        c1 = _scale_silver(c_mid,  0.650)  # sRGB ~ [213, 210, 204] luminous silver-white body
+        c2 = _scale_silver(c_hi,   0.920)  # sRGB ~ [248, 245, 239] bright sunlit white-silver highlights!
+    else:
+        ok_dark = (lum > 0.015) & (lum < 0.35)
+        cols_d = H_col_lin[ok_dark] if ok_dark.sum() > 200 else cols
+        ql_d = cols_d @ np.array([0.2126, 0.7152, 0.0722])
+        c_dark = np.median(cols_d[ql_d < np.percentile(ql_d, 20)], axis=0)
+        c_mid = np.median(cols_d[(ql_d >= np.percentile(ql_d, 35)) & (ql_d <= np.percentile(ql_d, 65))], axis=0)
+        c_hi = np.median(cols_d[ql_d > np.percentile(ql_d, 82)], axis=0)
+
+        def _scale_to_lum(c, target_lum):
+            c = np.maximum(c, 1e-4)
+            cur_lum = float(c @ np.array([0.2126, 0.7152, 0.0722]))
+            chroma = c / max(cur_lum, 1e-4)
+            ash_chroma = np.array([1.11, 0.98, 0.83], dtype=np.float64)
+            chroma = 0.30 * chroma + 0.70 * ash_chroma
+            chroma /= float(chroma @ np.array([0.2126, 0.7152, 0.0722]))
+            return np.clip(chroma * target_lum, 0.012, 0.88)
+
+        c0 = _scale_to_lum(c_dark, 0.021)   # sRGB ~ [48, 42, 36] rich deep ash-brown root & beard core
+        c1 = _scale_to_lum(c_mid,  0.128)   # sRGB ~ [116, 103, 90] Concept A medium natural ash-brown
+        c2 = _scale_to_lum(c_hi,   0.385)   # sRGB ~ [192, 174, 154] luminous sunlit ash-taupe crown highlights!
 
     t = np.linspace(0.0, 1.0, 256)[:, None]
     ramp_lin = np.where(
@@ -199,12 +222,14 @@ def _write_concept_hair_ramp(H_col_lin, out_png):
     ramp_srgb = np.clip(np.clip(ramp_lin, 0.0, 1.0) ** (1.0 / 2.2) * 255.0, 0, 255).astype(np.uint8)
     img = np.repeat(ramp_srgb[None, :, :], 16, axis=0)
     Image.fromarray(img).save(out_png)
+    mode_lbl = 'SILVER-GREY' if is_silver_grey else 'ASH-BROWN'
     print(
-        f'Concept hair ramp -> {out_png} '
-        f'(dark={np.round(c0**(1/2.2)*255)}, mid={np.round(c1**(1/2.2)*255)}, hi={np.round(c2**(1/2.2)*255)})',
+        f'Concept hair ramp [{mode_lbl}] -> {out_png} '
+        f'(med_lum={med_lum:.3f}, spread={chroma_spread:.2f}, '
+        f'dark={np.round(c0**(1/2.2)*255)}, mid={np.round(c1**(1/2.2)*255)}, hi={np.round(c2**(1/2.2)*255)})',
         flush=True,
     )
-    return c0, c1, c2
+    return c0, c1, c2, is_silver_grey
 
 
 def _tint_scalp_under_hair(skin_png_in, skin_png_out, ict, V_m, scalp_v_weight, root_lin):
@@ -294,9 +319,11 @@ def _save_shell_verify(P_head, N_head, is_ear, H_pts, strands_main, beard_pts, o
 
 
 def eval_anatomical_hair_zones(pts, ear_pts, ear_boxes, brow_z, ear_top_z, ear_bot_z,
-                               cut_b=-0.3586, cut_c=-0.0593, normals=None):
+                               cut_b=-0.3586, cut_c=-0.0593, normals=None, shell_pts=None):
     """Evaluate exact anatomical hair zones (Scalp + Nape) with zero shaved ear/nape bands.
 
+    When `shell_pts` (Tripo 3D hair shell points) is provided, the front forehead/temple hairline
+    follows the character's actual 3D hairline (e.g. widow's peak & receded temples) symmetrically!
     Returns (in_hair, in_scalp, in_nape, d_ear) on any 3D points (N, 3) in canonical metres.
     """
     ear_y_min = min(float(ear_boxes['L']['y_min']), float(ear_boxes['R']['y_min']))
@@ -304,14 +331,20 @@ def eval_anatomical_hair_zones(pts, ear_pts, ear_boxes, brow_z, ear_top_z, ear_b
     d_ear, _ = cKDTree(ear_pts).query(pts)
     x, y, z = pts[:, 0], pts[:, 1], pts[:, 2]
     ax = np.abs(x)
-    # 1. Concept-A front forehead & temple bridge (smooth curve from forehead -> temple -> front of upper ear)
+    # 1. Front forehead & temple bridge (smooth curve from forehead -> temple -> front of upper ear)
+    # When shell_pts is supplied (receded/short hair), lower the anatomical safety floor so the character's
+    # exact 3D widow's peak & receded temples come 1:1 from Tripo 3.5's hair shell (never flattened at center)!
     tf = np.clip((y - (-0.088)) / max(ear_y_min - (-0.088), 1e-4), 0.0, 1.0)
     kf_t = np.array([0.00, 0.22, 0.48, 0.78, 1.00], dtype=np.float64)
-    kf_z = np.array([brow_z + 0.036, brow_z + 0.040, brow_z + 0.022, ear_top_z - 0.002, ear_top_z - 0.018], dtype=np.float64)
+    if shell_pts is not None and len(shell_pts) > 200:
+        kf_z = np.array([brow_z + 0.018, brow_z + 0.020, brow_z + 0.016, ear_top_z - 0.006, ear_top_z - 0.020], dtype=np.float64)
+    else:
+        kf_z = np.array([brow_z + 0.036, brow_z + 0.040, brow_z + 0.022, ear_top_z - 0.002, ear_top_z - 0.018], dtype=np.float64)
     z_front = np.interp(tf, kf_t, kf_z)
     # 2. Above ear helix -> smooth drop directly behind rear ear crease -> full natural lower nape on tucked head.glb!
     z_cut = cut_c - cut_b * y
-    z_nape = np.maximum(z_cut + 0.005, (ear_bot_z - 0.016) + 0.008 * (np.clip(ax / 0.058, 0.0, 1.0) ** 1.6))
+    nape_drop = 0.028 if (shell_pts is not None and len(shell_pts) > 200) else 0.016
+    z_nape = np.maximum(z_cut + 0.004, (ear_bot_z - nape_drop) + 0.010 * (np.clip(ax / 0.056, 0.0, 1.0) ** 1.6))
     tb = np.clip((y - (ear_y_max - 0.015)) / 0.015, 0.0, 1.0)
     sb = tb * tb * (3.0 - 2.0 * tb)
     z_over_behind = (1.0 - sb) * (ear_top_z - 0.012) + sb * z_nape
@@ -320,7 +353,16 @@ def eval_anatomical_hair_zones(pts, ear_pts, ear_boxes, brow_z, ear_top_z, ear_b
     # 3. Hair grows right up to 1.8 mm of ear cartilage and covers the FULL sloped tucked lower occiput
     #    (where t_tuck slopes N.z down to -0.82 — never shave the lower nape!), skipping only flat throat ceiling!
     not_underside = (normals[:, 2] >= -0.82) if normals is not None else np.ones(len(pts), dtype=bool)
-    in_hair = (d_ear >= 0.0018) & (z >= z_min) & (z > z_cut + 0.005) & not_underside
+    in_hair = (d_ear >= 0.0018) & (z >= z_min) & (z > z_cut + 0.004) & not_underside
+    # Optional character-specific 3D hair-shell front hairline mask (captures sharp widow's peak & receded temples!)
+    if shell_pts is not None and len(shell_pts) > 200:
+        sh_sym = np.vstack([shell_pts, np.column_stack([-shell_pts[:, 0], shell_pts[:, 1], shell_pts[:, 2]])])
+        sh_tree = cKDTree(sh_sym)
+        d_sh, _ = sh_tree.query(pts)
+        # Apply tight shell hairline gate across forehead & upper temples (y < ear_y_min + 0.012)
+        # so widow's peak & receded temples stay razor-sharp while rear crown, above-ear bridge, and nape stay solid!
+        front_gate = (y < ear_y_min + 0.012) & (z > ear_top_z - 0.014)
+        in_hair = in_hair & ((~front_gate) | (d_sh < 0.0052))
     # 4. Split into overlapping Scalp (upper head/temples/crown/occiput) + Nape (behind-ear & lower occiput)
     in_scalp = in_hair & ((z >= ear_bot_z + 0.014) | (y <= ear_y_max + 0.004))
     in_nape = in_hair & (y >= ear_y_max - 0.014) & (z <= ear_top_z + 0.008)
@@ -340,6 +382,7 @@ def main():
 
     ict_dir = opt('--ict-dir', ict_io.ICT_DEFAULT_DIR)
     skin_in = opt('--skin-in', '')
+    beard_style = opt('--beard-style', 'auto')
     n_main = int(opt('--strands', 38000))
     seed = int(opt('--seed', 7))
     guides_only = '--guides-only' in args
@@ -466,30 +509,42 @@ def main():
     )
     skin_lin_ref = np.median(Cf_s[cheek_box], axis=0) if cheek_box.sum() > 100 else np.array([0.45, 0.28, 0.21])
     skin_lum = float(skin_lin_ref @ np.array([0.2126, 0.7152, 0.0722]))
+    skin_rb = max(float(skin_lin_ref[0] - skin_lin_ref[2]), 0.06)
     lum_f = Cf_s @ np.array([0.2126, 0.7152, 0.0722])
-    # Shirt/collar filter (bright desaturated cloth below lower chin)
-    is_shirt = (Vf_s[:, 2] < chin_p[2] - 0.025) & (lum_f > 0.22) & ((Cf_s[:, 0] - Cf_s[:, 2]) < 0.10)
+    rb_f = Cf_s[:, 0] - Cf_s[:, 2]
+    # Shirt/collar filter (bright desaturated cloth below lower chin) & bare neck/shoulder bust cutout filter
+    is_shirt = (Vf_s[:, 2] < chin_p[2] - 0.025) & (lum_f > 0.22) & (rb_f < 0.10)
+    is_shoulder_skin = (Vf_s[:, 2] < ear_bot_z - 0.022) & (rb_f > skin_rb * 0.42)
 
     # Signed distance of Tripo full vertices relative to ICT head U ears!
     d_f, ii_f = head_tree.query(Vf_s)
     sdf_f = ((Vf_s - P_head[ii_f]) * N_head[ii_f]).sum(axis=1)
 
-    # 3D Scalp Hair Shell H = tripo35_full \ ict_head (strictly above shirt, outside bare face)
+    # 3D Scalp Hair Shell H = tripo35_full \ ict_head (strictly above bare shoulders/shirt, outside bare face)
     in_scalp_zone = (
-        (~is_shirt)
-        & (Vf_s[:, 2] > chin_p[2] - 0.095)
+        (~is_shirt) & (~is_shoulder_skin)
+        & (Vf_s[:, 2] > ear_bot_z - 0.032)
         & (
             (Vf_s[:, 2] > brow_z + 0.014)                 # above brows (forehead hairline & crown)
             | (Vf_s[:, 1] > eye_mid[1] + 0.018)           # temples, sides, behind ears, back, ponytail
         )
     )
-    # Exclude ears themselves from being labeled as hair unless actually protruding > 3 mm or clearly dark hair!
+    # Exclude ears themselves from being labeled as hair unless actually protruding > 3 mm or clearly hair-colored!
+    # Hair color accepts BOTH dark hair (< 0.62*skin_lum) AND silver/grey/white hair (low R-B warmth vs skin)!
     on_ear_f = is_ear[ii_f]
-    is_hair_col = lum_f < skin_lum * 0.62
-    hair_protrude = (sdf_f > 0.0022) & (~on_ear_f | (sdf_f > 0.0045)) & (lum_f < skin_lum * 0.85)
-    hair_thin_edge = (sdf_f > -0.0025) & is_hair_col & (~on_ear_f) & (Vf_s[:, 2] > ear_bot_z)
-    # Also include ponytail hanging below chin_z if behind occiput!
-    in_tail_hang = (~is_shirt) & (Vf_s[:, 1] > backhead_max_y - 0.015) & (sdf_f > 0.004) & (lum_f < skin_lum * 0.78)
+    is_silver_col = (rb_f < skin_rb * 0.40) & (lum_f > skin_lum * 0.32)
+    is_hair_col = (lum_f < skin_lum * 0.62) | is_silver_col
+    hair_protrude = (sdf_f > 0.0022) & (sdf_f < 0.045) & (~on_ear_f | (sdf_f > 0.0045)) & ((lum_f < skin_lum * 0.85) | is_silver_col)
+    hair_thin_edge = (sdf_f > -0.0025) & (sdf_f < 0.035) & is_hair_col & (~on_ear_f) & (Vf_s[:, 2] > ear_bot_z - 0.018)
+    # Also include ponytail hanging behind occiput if truly hair-colored (NOT bare shoulders!) and within 5.5 cm of neck
+    in_tail_hang = (
+        (~is_shirt) & (~is_shoulder_skin)
+        & (Vf_s[:, 1] > backhead_max_y - 0.012)
+        & (Vf_s[:, 2] > chin_p[2] - 0.095) & (Vf_s[:, 2] < ear_top_z + 0.015)
+        & (np.abs(Vf_s[:, 0]) < 0.048)
+        & (sdf_f > 0.006) & (sdf_f < 0.055)
+        & is_hair_col
+    )
     H_mask = (in_scalp_zone & (hair_protrude | hair_thin_edge)) | in_tail_hang
     H_pts = Vf_s[H_mask]
     H_col = Cf_s[H_mask]
@@ -497,8 +552,12 @@ def main():
     H_tree = cKDTree(H_pts)
     print(f'Extracted 3D hair shell: {len(H_pts)} pts, max loft={np.percentile(H_sdf, 99)*1000:.1f} mm', flush=True)
 
-    # Write concept-matched hair_ramp.png directly from Tripo 3.5 hair shell!
-    c_root, c_mid, c_hi = _write_concept_hair_ramp(H_col, os.path.join(out_dir, 'hair_ramp.png'))
+    # Write concept-matched hair_ramp.png strictly from upper crown/scalp hair shell (never lower neck shadows!)
+    crown_col_m = (H_pts[:, 2] > ear_top_z) & (H_sdf < 0.025)
+    c_root, c_mid, c_hi, is_silver_hair = _write_concept_hair_ramp(
+        H_col[crown_col_m] if crown_col_m.sum() > 200 else H_col,
+        os.path.join(out_dir, 'hair_ramp.png'),
+    )
 
     # 3. Auto-detect Ear Regime (TUCKED vs DRAPED) directly from 3D hair shell!
     # Probe the CENTRAL CONCHA / ANTIHELIX (inner 55% of ear Y/Z box) so swept hair touching the top/rear
@@ -535,7 +594,8 @@ def main():
         & (H_pts[:, 2] < ear_top_z + 0.015)
         & (np.abs(H_pts[:, 0]) < 0.055)
     )
-    has_ponytail = int(tail_mask.sum()) > 600
+    tail_hanging = tail_mask & (H_pts[:, 2] < ear_bot_z - 0.025)
+    has_ponytail = (int(tail_mask.sum()) > 600) and (int(tail_hanging.sum()) > 250)
     tail_spine = None
     p_tie = np.array([0.0, backhead_max_y + 0.006, ear_bot_z + 0.012])
     if has_ponytail:
@@ -832,11 +892,16 @@ def main():
         min_head_gap=0.0018, min_ear_gap=0.0028, check_midpoints=True, n_passes=3, root_free_idx=1,
     )
 
+    # Subsample 3D hair shell (~12k pts) so hair_curves_groom can read exact widow's-peak hairline & shell loft
+    shell_sub = H_pts[rng.choice(len(H_pts), min(len(H_pts), 12000), replace=False)].astype(np.float32) if len(H_pts) > 0 else np.zeros((0, 3), dtype=np.float32)
+    use_shell_hl = shell_sub if not has_ponytail else None
+
     # Compute exact anatomical scalp + nape zones on ICT skin vertices (zero shaved ear/nape bands!)
     v_skin = V_m[:skin_end]
     ear_pts_v = v_skin[ear_v_mask]
     v_in_hair, v_in_scalp, v_in_nape, _ = eval_anatomical_hair_zones(
-        v_skin, ear_pts_v, ear_boxes, brow_z, ear_top_z, ear_bot_z, cut_b=cut_b, cut_c=cut_c
+        v_skin, ear_pts_v, ear_boxes, brow_z, ear_top_z, ear_bot_z,
+        cut_b=cut_b, cut_c=cut_c, shell_pts=use_shell_hl,
     )
     v_in_hair &= ~ear_v_mask
     v_in_scalp &= ~ear_v_mask
@@ -883,6 +948,7 @@ def main():
         ear_top_z=np.array(ear_top_z, dtype=np.float32),
         ear_bot_z=np.array(ear_bot_z, dtype=np.float32),
         cut_plane=np.array([0.0, cut_b, 1.0, cut_c], dtype=np.float32),
+        shell_pts=shell_sub,
     )
     print(f'Wrote {guides_npz}: {n_g} master guides, scalp={int(v_in_scalp.sum())}v, nape={int(v_in_nape.sum())}v', flush=True)
 
@@ -893,6 +959,7 @@ def main():
                 ict=ict, V_m=V_m, P_head=P_head, N_head=N_head, is_ear=is_ear,
                 head_tree=head_tree, ear_boxes=ear_boxes, skin_png=skin_in,
                 out_npz=beard_npz, rng=rng, ear_draped=ear_draped, xf=xf,
+                beard_style=beard_style, is_silver=is_silver_hair,
             )
         print(f'GROOM_SHELL (guides-only) DONE -> {out_dir}', flush=True)
         return

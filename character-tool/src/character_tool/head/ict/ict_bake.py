@@ -368,7 +368,7 @@ def _project_concept_front_to_uv(skin_face, fit_dir, ict, xf):
     return blended, edge_corr
 
 
-def _generate_eye_and_mouth_textures(out_dir, fit_dir):
+def _generate_eye_and_mouth_textures(out_dir, fit_dir, eye_style='auto'):
     """Generate crisp concept-matched ICT eyeball texture (M_Sclera outer sphere), teeth, tongue, lashes."""
     from PIL import Image
     from scipy import ndimage
@@ -440,24 +440,48 @@ def _generate_eye_and_mouth_textures(out_dir, fit_dir):
 
         # Desaturate gently (30% toward neutral luminance) so outdoor blue sky ambient never turns eyes electric blue!
         il = float(iris_srgb @ np.array([0.2126, 0.7152, 0.0722]))
-        muted_iris = 0.70 * iris_srgb + 0.30 * np.array([il, il, il], dtype=np.float32)
-        tgt_col = np.clip(muted_iris * np.array([1.15, 1.22, 1.12], dtype=np.float32), 64.0, 152.0)
-        # Subtle warm amber-hazel collarette ring around pupil (gives organic depth!)
-        coll = np.exp(-((rn - 0.41) / 0.13) ** 2)[..., None]
-        warm_col = tgt_col * np.array([1.28, 1.14, 0.78], dtype=np.float32)
-        # Jimenez (2012) concave iris internal light bounce / caustic:
-        # Upper iris (dy < 0) sits deep in lid/cornea shadow; lower iris crescent (dy > 0) glows softly with refracted light!
-        y_norm = np.clip(dy / max(r_dst_iris, 1.0), -1.0, 1.0)
-        caustic = (0.74 + 0.26 * (y_norm + 1.0) * 0.5 + 0.22 * np.clip(y_norm, 0.0, 1.0) ** 1.4)[..., None]
-        # Crisp dark limbal edge fade on outer 15% of iris
-        limb_dark = (1.0 - 0.38 * np.clip((rn - 0.80) / 0.18, 0.0, 1.0) ** 1.5)[..., None]
-        recol = st_ratio[..., None] * (tgt_col[None, None] * (1.0 - 0.34 * coll) + warm_col[None, None] * (0.34 * coll)) * caustic * limb_dark
-        eye_img = eye_img * (1.0 - 0.86 * iris_w[..., None]) + recol * (0.86 * iris_w[..., None])
+        is_pale_icy = (eye_style == 'pale') or (
+            eye_style == 'auto' and (il > 118.0) and (float(iris_srgb[2]) >= float(iris_srgb[0]) - 2.0)
+        )
+        if is_pale_icy:
+            # Pale milky icy-blue necromancer eyes (e.g. Xardas): preserve luminous pale icy stroma + subtle cool limbus
+            # and smoky pale-slate center (still darkest <p3 so eye_material.py --depth detects exact pupil & limbus!)
+            base_icy = np.array([164.0, 192.0, 210.0], dtype=np.float32)
+            sampled_norm = iris_srgb * (182.0 / max(il, 1.0))
+            tgt_col = np.clip(0.65 * base_icy + 0.35 * sampled_norm, 152.0, 212.0)
+            y_norm = np.clip(dy / max(r_dst_iris, 1.0), -1.0, 1.0)
+            caustic = (0.86 + 0.14 * (y_norm + 1.0) * 0.5 + 0.10 * np.clip(y_norm, 0.0, 1.0) ** 1.4)[..., None]
+            st_soft = 0.72 + 0.28 * np.clip(st_ratio, 0.55, 1.35)
+            limb_dark = (1.0 - 0.36 * np.clip((rn - 0.78) / 0.20, 0.0, 1.0) ** 1.4)[..., None]
+            recol = st_soft[..., None] * tgt_col[None, None] * caustic * limb_dark
+            eye_img = eye_img * (1.0 - 0.92 * iris_w[..., None]) + recol * (0.92 * iris_w[..., None])
+            # Subtle smoky-slate cloudy center (darkest in eye so eye_material.py locks onto exact pupil center!)
+            pupil_core = np.clip((0.28 - rn) / 0.08, 0.0, 1.0)[..., None]
+            pupil_grad = (
+                np.array([96.0, 118.0, 134.0], dtype=np.float32)[None, None]
+                + np.array([56.0, 62.0, 66.0], dtype=np.float32)[None, None] * np.clip(rn / 0.28, 0.0, 1.0)[..., None] ** 1.6
+            )
+            eye_img = eye_img * (1.0 - 0.80 * pupil_core) + pupil_grad * (0.80 * pupil_core)
+            print(f'Eye style: PALE ICY NECROMANCER (il={il:.1f}, tgt={tgt_col.round(1)})', flush=True)
+        else:
+            muted_iris = 0.70 * iris_srgb + 0.30 * np.array([il, il, il], dtype=np.float32)
+            tgt_col = np.clip(muted_iris * np.array([1.15, 1.22, 1.12], dtype=np.float32), 64.0, 152.0)
+            # Subtle warm amber-hazel collarette ring around pupil (gives organic depth!)
+            coll = np.exp(-((rn - 0.41) / 0.13) ** 2)[..., None]
+            warm_col = tgt_col * np.array([1.28, 1.14, 0.78], dtype=np.float32)
+            # Jimenez (2012) concave iris internal light bounce / caustic:
+            # Upper iris (dy < 0) sits deep in lid/cornea shadow; lower iris crescent (dy > 0) glows softly with refracted light!
+            y_norm = np.clip(dy / max(r_dst_iris, 1.0), -1.0, 1.0)
+            caustic = (0.74 + 0.26 * (y_norm + 1.0) * 0.5 + 0.22 * np.clip(y_norm, 0.0, 1.0) ** 1.4)[..., None]
+            # Crisp dark limbal edge fade on outer 15% of iris
+            limb_dark = (1.0 - 0.38 * np.clip((rn - 0.80) / 0.18, 0.0, 1.0) ** 1.5)[..., None]
+            recol = st_ratio[..., None] * (tgt_col[None, None] * (1.0 - 0.34 * coll) + warm_col[None, None] * (0.34 * coll)) * caustic * limb_dark
+            eye_img = eye_img * (1.0 - 0.86 * iris_w[..., None]) + recol * (0.86 * iris_w[..., None])
 
-        # Crisp deep jet-black pupil core with gentle center gradient (ensures eye_material's `< p3` finds exact center!)
-        pupil_core = np.clip((0.30 - rn) / 0.05, 0.0, 1.0)[..., None]
-        pupil_grad = (2.0 + 10.0 * np.clip(rn / 0.30, 0.0, 1.0) ** 2)[..., None]
-        eye_img = eye_img * (1.0 - 0.92 * pupil_core) + pupil_grad * (0.92 * pupil_core)
+            # Crisp deep jet-black pupil core with gentle center gradient (ensures eye_material's `< p3` finds exact center!)
+            pupil_core = np.clip((0.30 - rn) / 0.05, 0.0, 1.0)[..., None]
+            pupil_grad = (2.0 + 10.0 * np.clip(rn / 0.30, 0.0, 1.0) ** 2)[..., None]
+            eye_img = eye_img * (1.0 - 0.92 * pupil_core) + pupil_grad * (0.92 * pupil_core)
     else:
         eye_img = np.full((S, S, 3), [210.0, 202.0, 194.0], dtype=np.float32)
 
@@ -555,6 +579,8 @@ def run_compose(argv):
         return v
 
     body_tex = opt('--body-tex', os.path.join(base_cache(), 'textures', 'HUM_BODY_NAKED_V8_C0.dds'))
+    wrinkle_age = float(opt('--wrinkle-age', '1.0'))
+    eye_style = str(opt('--eye-style', 'auto'))
     fit_dir, out_dir = argv[:2]
     W, H = 4096, 2048
     p_full_col = os.path.join(out_dir, 'bake_full_albedo.png')
@@ -688,21 +714,23 @@ def run_compose(argv):
         skin[340:510, 460:1580] = brow_p * (1.0 - 0.14 * is_brow) + (brow_p * np.array([0.74, 0.70, 0.64])[None, None]) * (0.14 * is_brow)
 
     # Neck-rim blend ONLY at the lower neck band of M_Face & M_BackHead (seamless join to HUM_BODY_HERO / HUM_BODY_NAKED!)
-    if os.path.exists(body_tex):
-        b_im = np.asarray(Image.open(body_tex).convert('RGB'), dtype=np.float32)
-        sk_b = (
-            (b_im[..., 0] > 105)
-            & (b_im[..., 0] - b_im[..., 2] > 40)
-            & (b_im[..., 1] > 0.55 * b_im[..., 0])
-            & (b_im[..., 1] < 0.85 * b_im[..., 0])
-        )
-        body_rgb = np.median(b_im[sk_b], axis=0) if sk_b.any() else np.array([150.0, 108.0, 82.0], dtype=np.float32)
-    else:
-        body_rgb = np.array([150.0, 108.0, 82.0], dtype=np.float32)
+    # Pass --body-tex none for high-collared/robed NPCs (e.g. Xardas) to preserve natural aged neck skin & tendons!
+    if body_tex and body_tex.lower() != 'none':
+        if os.path.exists(body_tex):
+            b_im = np.asarray(Image.open(body_tex).convert('RGB'), dtype=np.float32)
+            sk_b = (
+                (b_im[..., 0] > 105)
+                & (b_im[..., 0] - b_im[..., 2] > 40)
+                & (b_im[..., 1] > 0.55 * b_im[..., 0])
+                & (b_im[..., 1] < 0.85 * b_im[..., 0])
+            )
+            body_rgb = np.median(b_im[sk_b], axis=0) if sk_b.any() else np.array([150.0, 108.0, 82.0], dtype=np.float32)
+        else:
+            body_rgb = np.array([150.0, 108.0, 82.0], dtype=np.float32)
 
-    # Lower neck band (y > 0.72 -> 0.94) smoothly matches the active body's neck skin tone
-    rim_w = np.clip((yy_f - 0.72) / 0.22, 0.0, 1.0)[:, None, None]
-    skin = skin * (1.0 - 0.92 * rim_w) + body_rgb[None, None] * (0.92 * rim_w)
+        # Lower neck band (y > 0.72 -> 0.94) smoothly matches the active body's neck skin tone
+        rim_w = np.clip((yy_f - 0.72) / 0.22, 0.0, 1.0)[:, None, None]
+        skin = skin * (1.0 - 0.92 * rim_w) + body_rgb[None, None] * (0.92 * rim_w)
 
     # AAA Skin Micro-Normal: high-pass filter removes low-frequency "lumpy clay" scan ripples from Tripo 3.5
     # on cheeks & forehead while preserving crisp anatomical creases + fine 2-scale procedural skin pores!
@@ -793,10 +821,10 @@ def run_compose(argv):
     Image.fromarray(orm).save(os.path.join(out_dir, 'skin_orm.png'))
 
     # Generate eye, teeth, tongue, lashes maps + canonical 4-zone dynamic facial wrinkle maps
-    _generate_eye_and_mouth_textures(out_dir, fit_dir)
+    _generate_eye_and_mouth_textures(out_dir, fit_dir, eye_style=eye_style)
     import ict_wrinkles
-    ict_wrinkles.generate_ict_wrinkles(out_dir)
-    print(f'ICT_COMPOSE DONE -> {out_dir}', flush=True)
+    ict_wrinkles.generate_ict_wrinkles(out_dir, age=wrinkle_age)
+    print(f'ICT_COMPOSE DONE -> {out_dir} (wrinkle_age={wrinkle_age:.2f}, eye_style={eye_style})', flush=True)
 
 
 def _dilate_uv_map(img_f, mask_b, n_iters=10):

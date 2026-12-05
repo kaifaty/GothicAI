@@ -19,20 +19,32 @@ from scipy.spatial import cKDTree
 
 
 def _smooth_skin_darkness_map(skin_png, ict, V_m, skin_end, face_end, lm68_m):
-    """Build continuous, smooth [0, 1] facial-hair darkness fields over outer skin vertices from skin_game.png."""
+    """Build continuous, smooth [0, 1] facial-hair contrast fields over outer skin vertices from skin_game.png.
+
+    Detects BOTH dark facial hair (lower luminance than cheek skin) AND silver/grey/white facial hair
+    (lower red-blue warmth than cheek skin at non-shadow luminance), so brown/black and silver beards both work!
+    """
     sk_im = np.asarray(Image.open(skin_png).convert('RGB'), dtype=np.float32) / 255.0
     sk_lin = np.where(sk_im > 0.04045, ((sk_im + 0.055) / 1.055) ** 2.4, sk_im / 12.92)
     lum_full = sk_lin @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
-    face_lum = lum_full[:, :lum_full.shape[1] // 2]
-    # Bilaterally balance left/right luminance in M_Face UV (u -> 1 - u): real facial hair density is
+    rb_full = sk_im[..., 0] - sk_im[..., 2]  # warm skin R-B > 0.14; silver/white hair R-B ~ 0.00..0.05
+    fw_half = lum_full.shape[1] // 2
+    face_lum = lum_full[:, :fw_half]
+    face_rb = rb_full[:, :fw_half]
+    # Bilaterally balance left/right in M_Face UV (u -> 1 - u): real facial hair density is
     # anatomically symmetric, whereas 2D concept photo shadows (e.g. dark oral commissure on one side) are not!
     face_lum_sym = 0.80 * 0.5 * (face_lum + face_lum[:, ::-1]) + 0.20 * face_lum
+    face_rb_sym = 0.80 * 0.5 * (face_rb + face_rb[:, ::-1]) + 0.20 * face_rb
     lum_fine = ndimage.gaussian_filter(face_lum_sym, sigma=6.5)
     lum_soft = ndimage.gaussian_filter(face_lum_sym, sigma=20.0)
+    rb_fine = ndimage.gaussian_filter(face_rb_sym, sigma=6.5)
+    rb_soft = ndimage.gaussian_filter(face_rb_sym, sigma=18.0)
     fh, fw = face_lum.shape
 
     v_fine = np.full(skin_end, 0.35, dtype=np.float32)
     v_soft = np.full(skin_end, 0.35, dtype=np.float32)
+    vr_fine = np.full(skin_end, 0.18, dtype=np.float32)
+    vr_soft = np.full(skin_end, 0.18, dtype=np.float32)
     uvs = ict['uvs']
     for pi, pm in enumerate(ict['poly_mats']):
         if pm != 'M_Face':
@@ -44,6 +56,8 @@ def _smooth_skin_darkness_map(skin_png, ict, V_m, skin_end, face_end, lm68_m):
                 iy = int(np.clip(round((1.0 - v) * (fh - 1)), 0, fh - 1))
                 v_fine[vi] = lum_fine[iy, ix]
                 v_soft[vi] = lum_soft[iy, ix]
+                vr_fine[vi] = rb_fine[iy, ix]
+                vr_soft[vi] = rb_soft[iy, ix]
 
     eye_mid = 0.5 * (lm68_m[39] + lm68_m[42])
     nose_base = lm68_m[33]
@@ -53,11 +67,17 @@ def _smooth_skin_darkness_map(skin_png, ict, V_m, skin_end, face_end, lm68_m):
         & (V_m[:face_end, 2] > nose_base[2] + 0.002) & (V_m[:face_end, 2] < eye_mid[2] - 0.012)
     )
     bare_lum = float(np.median(v_fine[:face_end][cheek_m])) if cheek_m.any() else 0.32
+    bare_rb = float(np.median(vr_fine[:face_end][cheek_m])) if cheek_m.any() else 0.18
 
     # Soft-saturate darkness so deep shadow pockets (mouth corners, nasolabial folds) never pile up 3x extra hair!
     dark_fine = np.tanh(np.clip((bare_lum - v_fine) / max(bare_lum, 1e-4), 0.0, 1.0) / 0.36)
     dark_soft = np.tanh(np.clip((bare_lum - v_soft) / max(bare_lum, 1e-4), 0.0, 1.0) / 0.38)
-    return dark_fine, dark_soft
+    # Silver/grey/white facial hair detector: sharp drop in R-B warmth vs bare cheek skin at non-shadow luminance
+    not_shadow_f = np.clip((v_fine - 0.30 * bare_lum) / max(0.35 * bare_lum, 1e-4), 0.0, 1.0)
+    not_shadow_s = np.clip((v_soft - 0.30 * bare_lum) / max(0.35 * bare_lum, 1e-4), 0.0, 1.0)
+    silv_fine = np.tanh(np.clip((bare_rb - vr_fine - 0.025) / max(bare_rb, 0.06), 0.0, 1.0) / 0.38) * not_shadow_f
+    silv_soft = np.tanh(np.clip((bare_rb - vr_soft - 0.025) / max(bare_rb, 0.06), 0.0, 1.0) / 0.40) * not_shadow_s
+    return np.maximum(dark_fine, silv_fine), np.maximum(dark_soft, silv_soft)
 
 
 def _point_to_polyline_dist_xz(pts_xz, poly_xz):
@@ -173,7 +193,7 @@ def _grow_surface_hugging_strands(roots, norms, flow_dirs, lengths, lift_deg, dr
 
 
 def generate_facial_hair(ict, V_m, P_head, N_head, is_ear, head_tree, ear_boxes,
-                         skin_png, out_npz, rng, ear_draped=False, xf=None):
+                         skin_png, out_npz, rng, ear_draped=False, xf=None, beard_style='auto', is_silver=False):
     """Generate seamless AAA multi-zone anatomical facial hair (mustache, unified beard/jaw/stubble/sideburns, brows)."""
     import ict_io
     skin_end = ict_io.PARTS['backhead'][1]
@@ -268,6 +288,25 @@ def generate_facial_hair(ict, V_m, P_head, N_head, is_ear, head_tree, ear_boxes,
     rear_fade = np.clip((ear_lim_y - P_head[:, 1]) / 0.008, 0.0, 1.0) ** 0.85
 
     b_parts, b_rads, b_tints, b_kinds = [], [], [], []
+    is_goatee = (beard_style == 'goatee')
+    is_none_beard = (beard_style == 'none')
+    if beard_style == 'auto':
+        # Auto-detect clean-center-lip goatee (e.g. Xardas) when philtrum center has much less facial hair than chin!
+        phil_m = (
+            (np.abs(P_head[:, 0] - lip_ctr[0]) < 0.009)
+            & (P_head[:, 2] > lip_top_z + 0.001) & (P_head[:, 2] < nose_base[2] - 0.002)
+            & (P_head[:, 1] < eye_mid[1] - 0.005)
+        )
+        chin_m = (
+            (np.abs(P_head[:, 0] - chin_p[0]) < 0.022)
+            & (P_head[:, 2] < lip_bot_z - 0.006) & (P_head[:, 2] > chin_p[2] - 0.005)
+            & (P_head[:, 1] < eye_mid[1])
+        )
+        p_val = float(np.median(d_fine[phil_m])) if phil_m.any() else 0.0
+        c_val = float(np.median(d_fine[chin_m])) if chin_m.any() else 0.0
+        if c_val > 0.35 and p_val < 0.45 * c_val:
+            is_goatee = True
+        print(f'  FacialHair auto-detect: philtrum={p_val:.2f}, chin={c_val:.2f} -> style={"goatee" if is_goatee else "full"}', flush=True)
 
     # ------------------------------------------------------------------
     # ZONE 1: MUSTACHE (independent fine follicles, smoothly feathered up to nose base & balanced left/right!)
@@ -284,13 +323,20 @@ def generate_facial_hair(ict, V_m, P_head, N_head, is_ear, head_tree, ear_boxes,
     nose_feather = np.clip((nose_arch_z - P_head[:, 2]) / 0.0045, 0.0, 1.0) ** 0.75
     # Smooth lateral falloff past mouth corners so mustache blends cleanly into cheek/chin beard without corner blobs
     corner_fade = np.clip((lip_half_w + 0.015 - np.abs(P_head[:, 0] - lip_ctr[0])) / 0.010, 0.0, 1.0)
-    # Balanced density: combine symmetrized photo darkness with a gentle anatomical mustache core so philtrum & corners
-    # stay cohesive and even (no 3x pileup in one corner, no patchy bare spot on the lit side!)
+    # Balanced density: combine symmetrized photo contrast with a gentle anatomical mustache core so philtrum & corners
+    # stay cohesive and even (or carve out clean central philtrum in goatee / horseshoe mode!)
     stache_core = np.clip((d_fine - 0.10) / 0.42, 0.0, 1.0) ** 0.75
     stache_arch = np.exp(-((P_head[:, 0] - lip_ctr[0]) / max(lip_half_w * 1.18, 0.028)) ** 4)
-    w_st = np.where(stache_box, np.maximum(stache_core, 0.52 * stache_arch) * nose_feather * corner_fade, 0.0)
+    if is_none_beard:
+        w_st = np.zeros(len(P_head), dtype=np.float64)
+    elif is_goatee:
+        # Clean-shaven central upper lip, keeping sleek lateral horseshoe sides framing mouth corners into chin!
+        lat_horse = np.clip((np.abs(P_head[:, 0] - lip_ctr[0]) - lip_half_w * 0.46) / 0.010, 0.0, 1.0)
+        w_st = np.where(stache_box, np.maximum(stache_core, 0.45 * stache_arch) * lat_horse * nose_feather * corner_fade, 0.0)
+    else:
+        w_st = np.where(stache_box, np.maximum(stache_core, 0.52 * stache_arch) * nose_feather * corner_fade, 0.0)
     if (w_st > 0.05).sum() > 80:
-        n_ms = 8500
+        n_ms = 4200 if is_goatee else 8500
         idx = rng.choice(len(P_head), n_ms, replace=True, p=w_st / w_st.sum())
         r_ms, n_ms_v = _jitter_roots_continuous(P_head[idx], N_head[idx], head_tree, P_head, N_head, 0.0014, rng)
         dw_ms = w_st[idx]
@@ -318,8 +364,12 @@ def generate_facial_hair(ict, V_m, P_head, N_head, is_ear, head_tree, ear_boxes,
         pts_ms = pts_ms[ok_ms]
         n_ms = len(pts_ms)
         b_parts.append(pts_ms)
-        b_rads.append(rng.uniform(0.000048, 0.000074, size=n_ms).astype(np.float32))
-        t_ms = np.where(rng.random(n_ms) < 0.18, rng.uniform(0.42, 0.72, size=n_ms), rng.uniform(-0.36, 0.42, size=n_ms))
+        if is_silver:
+            b_rads.append(rng.uniform(0.000066, 0.000094, size=n_ms).astype(np.float32))
+            t_ms = np.where(rng.random(n_ms) < 0.30, rng.uniform(0.45, 0.85, size=n_ms), rng.uniform(-0.08, 0.55, size=n_ms))
+        else:
+            b_rads.append(rng.uniform(0.000048, 0.000074, size=n_ms).astype(np.float32))
+            t_ms = np.where(rng.random(n_ms) < 0.18, rng.uniform(0.42, 0.72, size=n_ms), rng.uniform(-0.36, 0.42, size=n_ms))
         b_tints.append(t_ms.astype(np.float32))
         b_kinds.append(np.full(n_ms, 3, dtype=np.int32))
         print(f'  FacialHair mustache: {n_ms} continuous fine strands', flush=True)
@@ -365,18 +415,30 @@ def generate_facial_hair(ict, V_m, P_head, N_head, is_ear, head_tree, ear_boxes,
         * (P_head[:, 1] < eye_mid[1] + 0.002)
     )
     # Longer beard hairs (Zone 2) stay focused on chin, soul patch, and lower jaw ridge — fading smoothly OUT
-    # on mid/upper cheeks & pre-auricular temples so cheeks/temples render as crisp short stubble (Zone 3)!
-    jaw_ridge = np.clip((z_jaw_floor + 0.036 - P_head[:, 2]) / 0.026, 0.0, 1.0)
+    # on mid/upper cheeks & pre-auricular temples so cheeks/temples render cleanly!
+    jaw_ridge = np.clip((z_jaw_floor + (0.024 if is_goatee else 0.036) - P_head[:, 2]) / (0.018 if is_goatee else 0.026), 0.0, 1.0)
     front_jaw_focus = np.clip((ear_front_y - 0.018 - P_head[:, 1]) / 0.045, 0.12, 1.0)
-    base_dens_bd = np.maximum.reduce([
-        0.95 * chin_prominence,
-        0.65 * soul_patch,
-        0.58 * jaw_ridge * front_jaw_focus * (0.45 + 0.55 * np.clip((d_soft - 0.06) / 0.40, 0.0, 1.0)),
-    ])
-    w_bd = np.where(beard_region, base_dens_bd * cheek_fade * jaw_bottom_fade * rear_fade, 0.0)
+    if is_none_beard:
+        w_bd = np.zeros(len(P_head), dtype=np.float64)
+    elif is_goatee:
+        # Sculpted pointed chin goatee + dense soul patch + tight jawline strap (keeping hollow upper cheeks clean!)
+        goatee_v = np.exp(-((P_head[:, 0] - chin_p[0]) / 0.034) ** 2) * np.clip((lip_bot_z - 0.002 - P_head[:, 2]) / 0.014, 0.0, 1.0)
+        base_dens_bd = np.maximum.reduce([
+            1.00 * goatee_v,
+            0.85 * soul_patch,
+            0.52 * jaw_ridge * np.clip((d_fine - 0.08) / 0.35, 0.25, 1.0),
+        ])
+        w_bd = np.where(beard_region, base_dens_bd * cheek_fade * jaw_bottom_fade * rear_fade, 0.0)
+    else:
+        base_dens_bd = np.maximum.reduce([
+            0.95 * chin_prominence,
+            0.65 * soul_patch,
+            0.58 * jaw_ridge * front_jaw_focus * (0.45 + 0.55 * np.clip((d_soft - 0.06) / 0.40, 0.0, 1.0)),
+        ])
+        w_bd = np.where(beard_region, base_dens_bd * cheek_fade * jaw_bottom_fade * rear_fade, 0.0)
 
     if (w_bd > 0.03).sum() > 150:
-        n_bd = 15500
+        n_bd = (24000 if is_silver else 18500) if is_goatee else 15500
         idx = rng.choice(len(P_head), n_bd, replace=True, p=w_bd / w_bd.sum())
         r_bd, n_bd_v = _jitter_roots_continuous(P_head[idx], N_head[idx], head_tree, P_head, N_head, 0.0016, rng)
         dw_bd = w_bd[idx]
@@ -388,24 +450,67 @@ def generate_facial_hair(ict, V_m, P_head, N_head, is_ear, head_tree, ear_boxes,
         )
         n_bd = len(r_bd)
         lat_t = np.clip(np.abs(r_bd[:, 0] - chin_p[0]) / 0.055, 0.0, 1.0)
-        # Anatomical chin & lower-jawline flow: downward over chin, gently downward & slightly forward along cheek/jaw
+        # Anatomical chin & lower-jawline flow: downward converging into pointed goatee tip when is_goatee!
+        inward_x = -r_bd[:, 0] * (5.2 if is_goatee else 1.8) * (1.0 - lat_t) - np.sign(r_bd[:, 0]) * 0.08 * lat_t
         f_bd = np.column_stack([
-            -r_bd[:, 0] * 1.8 * (1.0 - lat_t) - np.sign(r_bd[:, 0]) * 0.08 * lat_t,
-            0.08 * (1.0 - lat_t) - 0.14 * lat_t + np.where(r_bd[:, 2] < z_jaw_r + 0.014, 0.22, 0.0),
-            np.full(n_bd, -0.94),
-        ]) + rng.normal(0.0, 0.13, size=(n_bd, 3))
-        len_bd = (0.0013 + 0.0011 * dw_bd + 0.0011 * cp_bd) * rng.uniform(0.75, 1.22, size=n_bd)
-        pts_bd = _grow_surface_hugging_strands(
-            r_bd, n_bd_v, f_bd, len_bd, rng.uniform(16.0, 26.0, size=n_bd), droop_m=0.00035, curl_amp=0.14,
-            head_tree=head_tree, P_head=P_head, N_head=N_head, n_pts=8, rng=rng,
-            clump_k=0, clump_strength=0.0,
-        )
+            inward_x,
+            (0.04 if is_goatee else 0.08) * (1.0 - lat_t) - 0.14 * lat_t + np.where(r_bd[:, 2] < z_jaw_r + 0.014, 0.18, 0.0),
+            np.full(n_bd, -0.96 if is_goatee else -0.94),
+        ]) + rng.normal(0.0, 0.11 if is_goatee else 0.13, size=(n_bd, 3))
+        if is_goatee:
+            # Pointed sculpted chin goatee: longer 8..18 mm at central chin tip tapering sharply in a V-point
+            # and hanging naturally downward off the lower chin instead of wrapping underneath into the throat!
+            chin_v_x = np.exp(-((r_bd[:, 0] - chin_p[0]) / 0.017) ** 2)
+            chin_v_z = np.clip((lip_bot_z - 0.006 - r_bd[:, 2]) / 0.026, 0.0, 1.0)
+            chin_tip_w = chin_v_x * chin_v_z
+            len_bd = (0.0018 + 0.0016 * dw_bd + 0.0145 * chin_tip_w) * rng.uniform(0.78, 1.22, size=n_bd)
+            # Grow normal surface-hugging strands first, then let the central V-goatee tip hang cleanly downward
+            # converging gently toward X=0 so Xardas gets his iconic sharp necromancer goatee silhouette!
+            pts_bd = _grow_surface_hugging_strands(
+                r_bd, n_bd_v, f_bd, len_bd, rng.uniform(14.0, 24.0, size=n_bd), droop_m=0.0014, curl_amp=0.10,
+                head_tree=head_tree, P_head=P_head, N_head=N_head, n_pts=8, rng=rng,
+                clump_k=0, clump_strength=0.0,
+            )
+            hang_m = chin_tip_w > 0.25
+            if hang_m.any():
+                # Free-hanging V-tuft for central chin strands: root anchored sub-dermally, body drapes straight down & slightly forward
+                r_h = r_bd[hang_m]
+                n_h = n_bd_v[hang_m]
+                l_h = len_bd[hang_m]
+                w_h = chin_tip_w[hang_m]
+                t_u = np.linspace(0.0, 1.0, 8)[None, :, None]
+                # Straight downward-and-slightly-forward pointed tuft converging inward toward x=chin_p[0]
+                dir_h = np.column_stack([
+                    -(r_h[:, 0] - chin_p[0]) * 18.0,
+                    np.full(len(r_h), -0.14),
+                    np.full(len(r_h), -0.98),
+                ]) + rng.normal(0.0, 0.06, size=(len(r_h), 3))
+                dir_h /= np.maximum(np.linalg.norm(dir_h, axis=1, keepdims=True), 1e-9)
+                free_pts = (
+                    (r_h - n_h * 0.00055)[:, None, :]
+                    + dir_h[:, None, :] * (l_h[:, None, None] * t_u)
+                    + n_h[:, None, :] * (0.0014 * np.sin(t_u * np.pi) * w_h[:, None, None])
+                )
+                # Blend smoothly from surface-hugging (edge) to free-hanging pointed V-tip (center)
+                bw = np.clip((w_h - 0.25) / 0.45, 0.0, 1.0)[:, None, None] * (t_u ** 0.85)
+                pts_bd[hang_m] = pts_bd[hang_m] * (1.0 - bw) + free_pts * bw
+        else:
+            len_bd = (0.0013 + 0.0011 * dw_bd + 0.0011 * cp_bd) * rng.uniform(0.75, 1.22, size=n_bd)
+            pts_bd = _grow_surface_hugging_strands(
+                r_bd, n_bd_v, f_bd, len_bd, rng.uniform(16.0, 26.0, size=n_bd), droop_m=0.00035, curl_amp=0.14,
+                head_tree=head_tree, P_head=P_head, N_head=N_head, n_pts=8, rng=rng,
+                clump_k=0, clump_strength=0.0,
+            )
         ok_bd = ~_in_lip_vermilion(pts_bd[:, -1, :], pad_z=0.0005, pad_x=0.0008)
         pts_bd = pts_bd[ok_bd]
         n_bd = len(pts_bd)
         b_parts.append(pts_bd)
-        b_rads.append(rng.uniform(0.000046, 0.000068, size=n_bd).astype(np.float32))
-        t_bd = np.where(rng.random(n_bd) < 0.18, rng.uniform(0.40, 0.70, size=n_bd), rng.uniform(-0.38, 0.40, size=n_bd))
+        if is_silver:
+            b_rads.append(rng.uniform(0.000068, 0.000098, size=n_bd).astype(np.float32))
+            t_bd = np.where(rng.random(n_bd) < 0.32, rng.uniform(0.48, 0.86, size=n_bd), rng.uniform(-0.08, 0.56, size=n_bd))
+        else:
+            b_rads.append(rng.uniform(0.000046, 0.000068, size=n_bd).astype(np.float32))
+            t_bd = np.where(rng.random(n_bd) < 0.18, rng.uniform(0.40, 0.70, size=n_bd), rng.uniform(-0.38, 0.40, size=n_bd))
         b_tints.append(t_bd.astype(np.float32))
         b_kinds.append(np.full(n_bd, 3, dtype=np.int32))
         print(f'  FacialHair chin/soul/front-jaw beard: {n_bd} continuous fine strands', flush=True)
@@ -424,15 +529,27 @@ def generate_facial_hair(ict, V_m, P_head, N_head, is_ear, head_tree, ear_boxes,
         + 0.28 * chin_prominence
         - 0.24 * np.clip((P_head[:, 1] - (-0.040)) / 0.035, 0.0, 1.0) * np.clip((P_head[:, 2] - (ear_bot_z - 0.010)) / 0.032, 0.0, 1.0)
     )
-    # Gentle modulation from Concept skin darkness (keeps natural patchy realism without carving vertical walls!)
+    # Gentle modulation from Concept skin contrast (keeps natural patchy realism without carving vertical walls!)
     photo_mod = 0.65 + 0.45 * np.clip((d_soft - 0.08) / 0.45, 0.0, 1.0)
-    w_vl = np.where(
-        beard_region,
-        np.clip(anat_stubble * photo_mod, 0.0, 1.0) * cheek_fade * jaw_bottom_fade * rear_fade,
-        0.0,
-    )
+    if is_none_beard:
+        w_vl = np.zeros(len(P_head), dtype=np.float64)
+    elif is_goatee:
+        # In goatee mode, restrict short stubble strictly to the lower jawline & pre-auricular sideburn edge (clean gaunt cheeks!)
+        jaw_edge_only = np.clip((z_jaw_floor + 0.022 - P_head[:, 2]) / 0.014, 0.0, 1.0)
+        pre_ear_sb = np.clip((P_head[:, 1] - (ear_front_y - 0.020)) / 0.014, 0.0, 1.0) * np.clip((ear_top_z - P_head[:, 2]) / 0.020, 0.0, 1.0)
+        w_vl = np.where(
+            beard_region,
+            np.maximum(jaw_edge_only, 0.65 * pre_ear_sb) * np.clip((d_fine - 0.06) / 0.30, 0.15, 1.0) * cheek_fade * jaw_bottom_fade * rear_fade,
+            0.0,
+        )
+    else:
+        w_vl = np.where(
+            beard_region,
+            np.clip(anat_stubble * photo_mod, 0.0, 1.0) * cheek_fade * jaw_bottom_fade * rear_fade,
+            0.0,
+        )
     if (w_vl > 0.02).sum() > 150:
-        n_st = 32000
+        n_st = 14000 if is_goatee else 32000
         idx = rng.choice(len(P_head), n_st, replace=True, p=w_vl / w_vl.sum())
         r_st, n_st_v = _jitter_roots_continuous(P_head[idx], N_head[idx], head_tree, P_head, N_head, 0.0016, rng)
         dw_st = w_vl[idx]
@@ -459,8 +576,12 @@ def generate_facial_hair(ict, V_m, P_head, N_head, is_ear, head_tree, ear_boxes,
             clump_k=0, clump_strength=0.0,
         )
         b_parts.append(pts_st)
-        b_rads.append(rng.uniform(0.000038, 0.000058, size=n_st).astype(np.float32))
-        b_tints.append(rng.uniform(-0.34, 0.38, size=n_st).astype(np.float32))
+        if is_silver:
+            b_rads.append(rng.uniform(0.000052, 0.000076, size=n_st).astype(np.float32))
+            b_tints.append(rng.uniform(-0.06, 0.62, size=n_st).astype(np.float32))
+        else:
+            b_rads.append(rng.uniform(0.000038, 0.000058, size=n_st).astype(np.float32))
+            b_tints.append(rng.uniform(-0.34, 0.38, size=n_st).astype(np.float32))
         b_kinds.append(np.full(n_st, 5, dtype=np.int32))
         print(f'  FacialHair continuous anatomical stubble: {n_st} crisp short bristles', flush=True)
 
@@ -567,8 +688,12 @@ def generate_facial_hair(ict, V_m, P_head, N_head, is_ear, head_tree, ear_boxes,
             pts_br[:, s, :] = cur
 
         b_parts.append(pts_br)
-        b_rads.append(rng.uniform(0.000032, 0.000046, size=n_br).astype(np.float32))
-        t_br = np.where(rng.random(n_br) < 0.24, rng.uniform(0.55, 0.90, size=n_br), rng.uniform(0.05, 0.72, size=n_br))
+        if is_silver:
+            b_rads.append(rng.uniform(0.000048, 0.000072, size=n_br).astype(np.float32))
+            t_br = np.where(rng.random(n_br) < 0.32, rng.uniform(0.58, 0.92, size=n_br), rng.uniform(0.08, 0.68, size=n_br))
+        else:
+            b_rads.append(rng.uniform(0.000032, 0.000046, size=n_br).astype(np.float32))
+            t_br = np.where(rng.random(n_br) < 0.24, rng.uniform(0.55, 0.90, size=n_br), rng.uniform(0.05, 0.72, size=n_br))
         b_tints.append(t_br.astype(np.float32))
         b_kinds.append(np.full(n_br, 3, dtype=np.int32))
         print(f'  FacialHair eyebrows: {n_br} live-curved strands locked to Concept brow centerline', flush=True)
