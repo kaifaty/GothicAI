@@ -21,7 +21,7 @@ DrawClusters::DrawClusters() {
 DrawClusters::~DrawClusters() {
   }
 
-uint32_t DrawClusters::alloc(const PackedMesh::Cluster* cx, size_t firstMeshlet, size_t meshletCount, uint16_t bucketId,
+uint32_t DrawClusters::alloc(const PackedMesh::Cluster* cx, size_t firstMeshlet, size_t meshletCount, uint32_t bucketId,
                              uint16_t commandId, std::span<const PackedMesh::ClusterLevel> levels, uint32_t instanceId) {
   if(commandId==uint16_t(-1))
     return uint32_t(-1);
@@ -56,7 +56,7 @@ uint32_t DrawClusters::alloc(const PackedMesh::Cluster* cx, size_t firstMeshlet,
   return uint32_t(ret);
   }
 
-uint32_t DrawClusters::alloc(const Bucket& bucket, size_t firstMeshlet, size_t meshletCount, uint16_t bucketId, uint16_t commandId) {
+uint32_t DrawClusters::alloc(const Bucket& bucket, size_t firstMeshlet, size_t meshletCount, uint32_t bucketId, uint16_t commandId) {
   const auto ret = implAlloc(1);
 
   Cluster& c = clusters[ret];
@@ -115,18 +115,22 @@ bool DrawClusters::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   clustersDurtyBit = false;
 
   std::atomic_thread_fence(std::memory_order_acquire);
-  size_t csize = clusters.size()*sizeof(clusters[0]);
-  csize = (csize + 0xFFF) & size_t(~0xFFF);
+  const size_t needed = clusters.size()*sizeof(clusters[0]);
 
   auto& device = Resources::device();
-  if(clustersGpu.byteSize() == csize) {
+  if(needed <= clustersGpu.byteSize() && !clustersGpu.isEmpty()) {
     patchClusters(cmd, fId);
     return false;
     }
 
+  constexpr size_t Granularity = 256u*1024u;
+  size_t csize = std::max(needed, clustersGpu.byteSize() + clustersGpu.byteSize()/2u);
+  csize = std::max(Granularity, (csize + Granularity - 1u) & ~(Granularity - 1u));
+
   Resources::recycle(std::move(clustersGpu));
   clustersGpu  = device.ssbo(Tempest::Uninitialized, csize);
-  clustersGpu.updateAsync(clusters.data(),0,clusters.size()*sizeof(clusters[0]));
+  if(needed > 0)
+    clustersGpu.updateAsync(clusters.data(),0,needed);
   std::fill(clustersDurty.begin(), clustersDurty.end(), 0x0);
   std::fill(clustersDurtyL1.begin(), clustersDurtyL1.end(), 0x0);
   dirtyMinWord.store(UINT32_MAX, std::memory_order_relaxed);
@@ -502,11 +506,14 @@ void DrawClusters::markClusters(size_t id, size_t count) {
     const uint32_t lo = (b == firstB) ? (firstW & 63u) : 0u;
     const uint32_t hi = (b == lastB && ((lastW + 1u) & 63u) != 0u) ? ((lastW + 1u) & 63u) : 64u;
     const uint64_t bits = (hi == 64u ? ~uint64_t(0) : ((uint64_t(1) << hi) - 1u)) & (~uint64_t(0) << lo);
-    reinterpret_cast<std::atomic<uint64_t>&>(clustersDurtyL1[b]).fetch_or(bits, std::memory_order_relaxed);
+    auto& l1 = reinterpret_cast<std::atomic<uint64_t>&>(clustersDurtyL1[b]);
+    if((l1.load(std::memory_order_relaxed) & bits) != bits)
+      l1.fetch_or(bits, std::memory_order_relaxed);
     }
   uint32_t curMin = dirtyMinWord.load(std::memory_order_relaxed);
   while(firstW < curMin && !dirtyMinWord.compare_exchange_weak(curMin, firstW, std::memory_order_relaxed)) {}
   uint32_t curMax = dirtyMaxWord.load(std::memory_order_relaxed);
   while(lastW > curMax && !dirtyMaxWord.compare_exchange_weak(curMax, lastW, std::memory_order_relaxed)) {}
-  clustersDurtyBit.store(true, std::memory_order_release);
+  if(!clustersDurtyBit.load(std::memory_order_relaxed))
+    clustersDurtyBit.store(true, std::memory_order_release);
   }

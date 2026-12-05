@@ -28,9 +28,10 @@ static uint32_t alignAs(uint32_t sz, uint32_t alignment) {
 
 static void bitSet(std::vector<uint32_t>& b, size_t id) {
   static_assert(sizeof(std::atomic<uint32_t>)==sizeof(uint32_t));
-  auto& bits = b[id/32];
-  id %= 32;
-  reinterpret_cast<std::atomic<uint32_t>&>(bits).fetch_or(1u << id, std::memory_order_relaxed);
+  auto& bits = reinterpret_cast<std::atomic<uint32_t>&>(b[id/32]);
+  const uint32_t mask = 1u << (id % 32);
+  if((bits.load(std::memory_order_relaxed) & mask) != mask)
+    bits.fetch_or(mask, std::memory_order_relaxed);
   }
 
 static void bitSetRange(std::vector<uint32_t>& b, size_t first, size_t count) {
@@ -39,8 +40,9 @@ static void bitSetRange(std::vector<uint32_t>& b, size_t first, size_t count) {
     const size_t offset = first%32;
     const size_t span = std::min(count,32-offset);
     const uint32_t mask = (UINT32_MAX >> (32-span)) << offset;
-    auto& bits = b[first/32];
-    reinterpret_cast<std::atomic<uint32_t>&>(bits).fetch_or(mask, std::memory_order_relaxed);
+    auto& bits = reinterpret_cast<std::atomic<uint32_t>&>(b[first/32]);
+    if((bits.load(std::memory_order_relaxed) & mask) != mask)
+      bits.fetch_or(mask, std::memory_order_relaxed);
     first += span;
     count -= span;
     }
@@ -123,21 +125,38 @@ void InstanceStorage::Id::set(const Tempest::Matrix4x4* mat) {
   if(owner->uploadPending.load(std::memory_order_acquire))
     owner->join();
 
-  auto data = reinterpret_cast<Matrix4x4*>(owner->dataCpu.data() + rgn.begin);
-  const bool identical = rgn.asize==0 || std::memcmp(data,mat,rgn.asize)==0;
+  auto* const dst = owner->dataCpu.data() + rgn.begin;
+  auto* const src = reinterpret_cast<const uint8_t*>(mat);
+  const size_t sz = rgn.asize;
+
+  size_t off = 0;
+  while(off + sizeof(uint64_t) <= sz) {
+    uint64_t a = 0, b = 0;
+    std::memcpy(&a, dst + off, sizeof(uint64_t));
+    std::memcpy(&b, src + off, sizeof(uint64_t));
+    if(a != b)
+      break;
+    off += sizeof(uint64_t);
+    }
+  if(off + sizeof(uint64_t) > sz) {
+    while(off < sz && dst[off] == src[off])
+      ++off;
+    }
+
+  const bool identical = (off == sz);
   if(FrameProfile::enabled()) {
     FrameProfile::add(FrameProfile::Amount::PaletteCalls,1);
-    FrameProfile::add(FrameProfile::Amount::PaletteBytes,rgn.asize);
+    FrameProfile::add(FrameProfile::Amount::PaletteBytes,sz);
     if(identical) {
       FrameProfile::add(FrameProfile::Amount::IdenticalCalls,1);
-      FrameProfile::add(FrameProfile::Amount::IdenticalBytes,rgn.asize);
+      FrameProfile::add(FrameProfile::Amount::IdenticalBytes,sz);
       }
     }
   if(identical)
     return;
-  std::memcpy(data, mat, rgn.asize);
+  std::memcpy(dst + off, src + off, sz - off);
 
-  owner->markDirtyRange(rgn.begin/blockSz,(rgn.asize+blockSz-1)/blockSz);
+  owner->markDirtyRange(rgn.begin/blockSz,(sz+blockSz-1)/blockSz);
   }
 
 void InstanceStorage::Id::set(const Tempest::Matrix4x4& obj, size_t offset) {
@@ -180,7 +199,6 @@ InstanceStorage::InstanceStorage() {
   dataCpu.resize(sizeof(Matrix4x4)); // also avoid null-ssbo
   reinterpret_cast<Matrix4x4*>(dataCpu.data())->identity();
 
-  patchCpu.reserve(4*1024*1024);
   patchBlock.reserve(16*1024);
 
   uploadTh = std::thread([this](){ uploadMain(); });
@@ -393,12 +411,11 @@ InstanceStorage::Plan InstanceStorage::planCommit(size_t gpuCapacity, bool defer
 
 void InstanceStorage::materializePatch() {
   patchCpu.resize(pendingTotalSize);
-  { FrameProfile::Scope z(FrameProfile::Zone::StoragePlanCopy);
-  uint8_t* const payloadDst = patchCpu.data() + pendingHeaderSize;
-  const uint8_t* const cpuSrc = dataCpu.data();
-  for(const auto& sp : copySpans)
-    std::memcpy(payloadDst + sp.src, cpuSrc + sp.dst, sp.size);
+  materializePatchTo(patchCpu.data());
+  }
 
+void InstanceStorage::materializePatchTo(uint8_t* dst) {
+  FrameProfile::Scope z(FrameProfile::Zone::StoragePlanCopy);
   const uint32_t hdrBytes = uint32_t(pendingHeaderSize);
   for(auto& i : patchBlock) {
     // uint's in shader
@@ -407,22 +424,26 @@ void InstanceStorage::materializePatch() {
     i.size /= 4;
     }
   if(pendingHeaderSize>0)
-    std::memcpy(patchCpu.data(), patchBlock.data(), pendingHeaderSize);
+    std::memcpy(dst, patchBlock.data(), pendingHeaderSize);
 
-  auto pack = [this](std::vector<Copy>& list, size_t at) {
+  uint8_t* const payloadDst = dst + pendingHeaderSize;
+  const uint8_t* const cpuSrc = dataCpu.data();
+  for(const auto& sp : copySpans)
+    std::memcpy(payloadDst + sp.src, cpuSrc + sp.dst, sp.size);
+
+  auto pack = [dst](std::vector<Copy>& list, size_t at) {
     for(auto& i:list) {
       // uint's in shader
       i.at   /= 4;
       i.size /= 4;
       }
     if(list.size()>0)
-      std::memcpy(patchCpu.data()+at, list.data(), list.size()*sizeof(Copy));
+      std::memcpy(dst + at, list.data(), list.size()*sizeof(Copy));
     };
   if(pendingSaveSize>0)
     pack(saveBlock,  pendingHeaderSize + pendingPayloadSize);
   if(pendingFreshSize>0)
     pack(freshBlock, pendingHeaderSize + pendingPayloadSize + pendingSaveSize);
-    }
   }
 
 bool InstanceStorage::commit(Encoder<CommandBuffer>& cmd, uint8_t fId) {
@@ -642,9 +663,14 @@ void InstanceStorage::uploadMain() {
     // Execution interval and payload size, deliberately NOT the originating
     // dispatch frame. An async upload may overlap a later render attempt.
     FrameProfile::Scope upload(FrameProfile::Zone::StorageUploadWorker);
-    materializePatch();
-    upload.add(FrameProfile::Amount::UploadBytes,patchCpu.size());
-    patchGpu[fId].update(patchCpu);
+    upload.add(FrameProfile::Amount::UploadBytes, pendingTotalSize);
+    if(auto* mapped = static_cast<uint8_t*>(patchGpu[fId].mappedData())) {
+      materializePatchTo(mapped);
+      patchGpu[fId].flushMapped(0, pendingTotalSize);
+      } else {
+      materializePatch();
+      patchGpu[fId].update(patchCpu);
+      }
     }
 
     lck.lock();

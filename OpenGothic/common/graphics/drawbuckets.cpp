@@ -3,6 +3,7 @@
 
 #include <Tempest/Vec>
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cstdlib>
 #include <unordered_set>
@@ -28,7 +29,7 @@ static size_t roundup(size_t i) {
   return i;
   };
 
-DrawBuckets::Id::Id(DrawBuckets* owner, size_t id):owner(owner), id(uint16_t(id)) {
+DrawBuckets::Id::Id(DrawBuckets* owner, size_t id):owner(owner), id(uint32_t(id)) {
   }
 
 DrawBuckets::Id::Id(Id&& other) noexcept {
@@ -61,6 +62,75 @@ const Tempest::StorageBuffer& DrawBuckets::Bucket::vboBuffer() const {
   return staticMesh!=nullptr ? staticMesh->vboBuffer() : animMesh->vbo;
   }
 
+static uint32_t canonicalFloatBits(float v) {
+  return v==0.f ? 0u : std::bit_cast<uint32_t>(v);
+  }
+
+size_t DrawBuckets::StaticBucketKeyHash::operator()(const StaticBucketKey& k) const noexcept {
+  auto mix = [](uint64_t a, uint64_t b) {
+    return a ^ (b + 0x9e3779b97f4a7c15ull + (a << 6) + (a >> 2));
+    };
+  uint64_t h = uintptr_t(k.mesh);
+  h = mix(h, uintptr_t(k.page));
+  h = mix(h, uintptr_t(k.tex));
+  h = mix(h, uintptr_t(k.normal));
+  h = mix(h, uintptr_t(k.orm));
+  h = mix(h, uint64_t(k.uvScaleBits));
+  h = mix(h, uint64_t(k.landscapeMeta));
+  h = mix(h, uint64_t(k.alpha));
+  return size_t(h);
+  }
+
+size_t DrawBuckets::AnimBucketKeyHash::operator()(const AnimBucketKey& k) const noexcept {
+  auto mix = [](uint64_t a, uint64_t b) {
+    return a ^ (b + 0x9e3779b97f4a7c15ull + (a << 6) + (a >> 2));
+    };
+  uint64_t h = uintptr_t(k.mesh);
+  h = mix(h, uintptr_t(k.tex));
+  h = mix(h, uintptr_t(k.normal));
+  h = mix(h, uintptr_t(k.orm));
+  h = mix(h, uint64_t(k.uvScaleBits));
+  h = mix(h, uint64_t(k.alpha));
+  return size_t(h);
+  }
+
+void DrawBuckets::fillBucketPub(const Bucket& b, BucketPub& pb) {
+  pb = BucketPub();
+  // the mesh buffers by value: Bucket::iboBuffer/vboBuffer resolve the bough page, the static mesh (or its
+  // landscape page) or the anim mesh; the copied handles keep the allocation alive past a streaming teardown
+  if(b.staticMesh!=nullptr || b.animMesh!=nullptr) {
+    pb.ibo = b.iboBuffer();
+    pb.vbo = b.vboBuffer();
+    }
+  if(b.staticMesh!=nullptr) {
+    if(b.staticMesh->morph.index!=nullptr)
+      pb.morphId = *b.staticMesh->morph.index;
+    if(b.staticMesh->morph.samples!=nullptr)
+      pb.morph = *b.staticMesh->morph.samples;
+    }
+  if(b.mat.tex!=nullptr)
+    pb.tex = b.mat.tex->shared();
+  if(b.mat.normal!=nullptr)
+    pb.normal = b.mat.normal->shared();
+  if(b.mat.orm!=nullptr)
+    pb.orm = b.mat.orm->shared();
+  if(b.mat.hasFringe()) {
+    pb.frAlbedo = b.mat.fringe.albedo->shared();
+    pb.frNormal = b.mat.fringe.normal->shared();
+    pb.frOrm    = b.mat.fringe.orm->shared();
+    } else if(b.mat.hasWrinkle()) {
+    pb.frAlbedo = b.mat.wrinkle.mask->shared();
+    pb.frNormal = b.mat.wrinkle.normal->shared();
+    pb.frOrm    = (b.mat.wrinkle.orm!=nullptr ? b.mat.wrinkle.orm : &Resources::fallbackTexture())->shared();
+    }
+  pb.fringeOn = b.mat.hasFringe() || b.mat.hasWrinkle();
+  pb.frames.reserve(b.mat.frames.size());
+  for(const auto* t:b.mat.frames)
+    pb.frames.push_back(t->shared());
+  pb.texAniFPSInv = b.mat.texAniFPSInv;
+  pb.frameAni     = b.mat.hasFrameAnimation();
+  }
+
 void DrawBuckets::publishBuckets() {
   FrameProfile::Scope timing(FrameProfile::Zone::BucketPublish);
   const auto generation = Resources::textureGeneration();
@@ -73,94 +143,84 @@ void DrawBuckets::publishBuckets() {
     const char* env = std::getenv("OPENGOTHIC_BUCKET_SELECTIVE_REFRESH");
     return env==nullptr || env[0]!='0';
     }();
-  if(selective && pubBuckets!=nullptr && !cpuDirty && pubGeneration!=generation && pubBuckets->size()==bucketsCpu.size()) {
-    const auto changes = Resources::textureChanges(pubGeneration);
-    const std::unordered_set<const Texture2d*> changed(changes.begin(),changes.end());
+  // prepareFrame runs after joinRecord: no recording thread is reading pubBuckets during this update.
+  if(selective && pubBuckets!=nullptr) {
     size_t refreshed = 0;
-    for(size_t i=0; i<bucketsCpu.size(); ++i) {
-      const auto& b = bucketsCpu[i];
-      auto& pb = (*pubBuckets)[i];
-      assert(pb.frames.size()==b.mat.frames.size());
-      bool bucketChanged = false;
-      auto refresh = [&](const Texture2d* source, Texture2d& destination) {
-        if(source!=nullptr && changed.find(source)!=changed.end()) {
-          destination = source->shared();
-          bucketChanged = true;
+    const bool texChanged = (pubGeneration!=generation);
+    if(cpuDirty || pubBuckets->size()!=bucketsCpu.size()) {
+      const size_t prevSize = pubBuckets->size();
+      pubBuckets->resize(bucketsCpu.size());
+      for(uint32_t idx : dirtyPubBuckets) {
+        if(idx < bucketsCpu.size()) {
+          fillBucketPub(bucketsCpu[idx], (*pubBuckets)[idx]);
+          ++refreshed;
           }
-        };
-      refresh(b.mat.tex,pb.tex);
-      refresh(b.mat.normal,pb.normal);
-      refresh(b.mat.orm,pb.orm);
-      if(b.mat.hasFringe()) {
-        refresh(b.mat.fringe.albedo,pb.frAlbedo);
-        refresh(b.mat.fringe.normal,pb.frNormal);
-        refresh(b.mat.fringe.orm,pb.frOrm);
-        } else if(b.mat.hasWrinkle()) {
-        refresh(b.mat.wrinkle.mask,pb.frAlbedo);
-        refresh(b.mat.wrinkle.normal,pb.frNormal);
-        refresh(b.mat.wrinkle.orm,pb.frOrm);
         }
-      for(size_t frame=0; frame<b.mat.frames.size(); ++frame)
-        refresh(b.mat.frames[frame],pb.frames[frame]);
-      refreshed += bucketChanged ? 1u : 0u;
+      // If bucketsCpu grew without recording every new index, fill any uninitialized tail slots.
+      for(size_t i=prevSize; i<bucketsCpu.size(); ++i) {
+        if(std::find(dirtyPubBuckets.begin(), dirtyPubBuckets.end(), uint32_t(i))==dirtyPubBuckets.end()) {
+          fillBucketPub(bucketsCpu[i], (*pubBuckets)[i]);
+          ++refreshed;
+          }
+        }
+      dirtyPubBuckets.clear();
+      cpuDirty = false;
       }
-    // prepareFrame runs after joinRecord: no recording thread is reading this vector during a texture-only refresh.
+    if(texChanged) {
+      const auto changes = Resources::textureChanges(pubGeneration);
+      const std::unordered_set<const Texture2d*> changed(changes.begin(),changes.end());
+      for(size_t i=0; i<bucketsCpu.size(); ++i) {
+        const auto& b = bucketsCpu[i];
+        auto& pb = (*pubBuckets)[i];
+        assert(pb.frames.size()==b.mat.frames.size());
+        bool bucketChanged = false;
+        auto refresh = [&](const Texture2d* source, Texture2d& destination) {
+          if(source!=nullptr && changed.find(source)!=changed.end()) {
+            destination = source->shared();
+            bucketChanged = true;
+            }
+          };
+        refresh(b.mat.tex,pb.tex);
+        refresh(b.mat.normal,pb.normal);
+        refresh(b.mat.orm,pb.orm);
+        if(b.mat.hasFringe()) {
+          refresh(b.mat.fringe.albedo,pb.frAlbedo);
+          refresh(b.mat.fringe.normal,pb.frNormal);
+          refresh(b.mat.fringe.orm,pb.frOrm);
+          } else if(b.mat.hasWrinkle()) {
+          refresh(b.mat.wrinkle.mask,pb.frAlbedo);
+          refresh(b.mat.wrinkle.normal,pb.frNormal);
+          refresh(b.mat.wrinkle.orm,pb.frOrm);
+          }
+        for(size_t frame=0; frame<b.mat.frames.size(); ++frame)
+          refresh(b.mat.frames[frame],pb.frames[frame]);
+        refreshed += bucketChanged ? 1u : 0u;
+        }
+      }
     pubGeneration = generation;
     curBuckets = pubBuckets.get();
     FrameProfile::add(FrameProfile::Amount::BucketsRefreshed,refreshed);
     return;
     }
   pubGeneration = generation;
-  auto p = std::make_shared<std::vector<BucketPub>>();
-  p->reserve(bucketsCpu.size());
-  for(const auto& b:bucketsCpu) {
-    BucketPub pb;
-    // the mesh buffers by value: Bucket::iboBuffer/vboBuffer resolve the bough page, the static mesh (or its
-    // landscape page) or the anim mesh; the copied handles keep the allocation alive past a streaming teardown
-    if(b.staticMesh!=nullptr || b.animMesh!=nullptr) {
-      pb.ibo = b.iboBuffer();
-      pb.vbo = b.vboBuffer();
-      }
-    if(b.staticMesh!=nullptr) {
-      if(b.staticMesh->morph.index!=nullptr)
-        pb.morphId = *b.staticMesh->morph.index;
-      if(b.staticMesh->morph.samples!=nullptr)
-        pb.morph = *b.staticMesh->morph.samples;
-      }
-    if(b.mat.tex!=nullptr)
-      pb.tex = b.mat.tex->shared();
-    if(b.mat.normal!=nullptr)
-      pb.normal = b.mat.normal->shared();
-    if(b.mat.orm!=nullptr)
-      pb.orm = b.mat.orm->shared();
-    if(b.mat.hasFringe()) {
-      pb.frAlbedo = b.mat.fringe.albedo->shared();
-      pb.frNormal = b.mat.fringe.normal->shared();
-      pb.frOrm    = b.mat.fringe.orm->shared();
-      } else if(b.mat.hasWrinkle()) {
-      pb.frAlbedo = b.mat.wrinkle.mask->shared();
-      pb.frNormal = b.mat.wrinkle.normal->shared();
-      pb.frOrm    = (b.mat.wrinkle.orm!=nullptr ? b.mat.wrinkle.orm : &Resources::fallbackTexture())->shared();
-      }
-    pb.fringeOn = b.mat.hasFringe() || b.mat.hasWrinkle();
-    pb.frames.reserve(b.mat.frames.size());
-    for(const auto* t:b.mat.frames)
-      pb.frames.push_back(t->shared());
-    pb.texAniFPSInv = b.mat.texAniFPSInv;
-    pb.frameAni     = b.mat.hasFrameAnimation();
-    p->push_back(std::move(pb));
-    }
+  auto p = std::make_shared<std::vector<BucketPub>>(bucketsCpu.size());
+  for(size_t i=0; i<bucketsCpu.size(); ++i)
+    fillBucketPub(bucketsCpu[i], (*p)[i]);
   pubBuckets = std::move(p);
   curBuckets = pubBuckets.get();
+  dirtyPubBuckets.clear();
   cpuDirty   = false;
   FrameProfile::add(FrameProfile::Amount::BucketsRefreshed,pubBuckets->size());
   }
 
 DrawBuckets::Id DrawBuckets::alloc(const Material& mat, const StaticMesh& mesh, const TreeBough::Page* page) {
-  for(size_t i=0; i<bucketsCpu.size(); ++i) {
-    auto& b = bucketsCpu[i];
-    if(b.staticMesh==&mesh && b.boughPage==page && b.mat==mat)
-      return Id(this, i);
+  const StaticBucketKey key{&mesh, page, mat.tex, mat.normal, mat.orm, canonicalFloatBits(mat.uvScale), mat.landscapeMeta, mat.alpha};
+  if(const auto it = staticIndex.find(key); it!=staticIndex.end()) {
+    for(const uint32_t idx : it->second) {
+      auto& b = bucketsCpu[idx];
+      if(b.staticMesh==&mesh && b.boughPage==page && b.mat==mat)
+        return Id(this, idx);
+      }
     }
 
   Bucket bx;
@@ -169,22 +229,30 @@ DrawBuckets::Id DrawBuckets::alloc(const Material& mat, const StaticMesh& mesh, 
   bx.mat        = mat;
 
   bucketsDurtyBit = true;
-  for(size_t i=0;i<bucketsCpu.size();++i)
-    if(bucketsCpu[i].staticMesh==nullptr && bucketsCpu[i].animMesh==nullptr) {
-      bucketsCpu[i] = std::move(bx);
-      cpuDirty = true;
-      return Id(this,i);
-      }
-  bucketsCpu.emplace_back(std::move(bx));
   cpuDirty = true;
-  return Id(this, bucketsCpu.size()-1);
+  uint32_t id = 0;
+  if(!freeBuckets.empty()) {
+    id = freeBuckets.back();
+    freeBuckets.pop_back();
+    bucketsCpu[id] = std::move(bx);
+    } else {
+    id = uint32_t(bucketsCpu.size());
+    bucketsCpu.emplace_back(std::move(bx));
+    }
+  staticIndex[key].push_back(id);
+  meshBuckets[&mesh].push_back(id);
+  dirtyPubBuckets.push_back(id);
+  return Id(this, id);
   }
 
 DrawBuckets::Id DrawBuckets::alloc(const Material& mat, const AnimMesh& mesh) {
-  for(size_t i=0; i<bucketsCpu.size(); ++i) {
-    auto& b = bucketsCpu[i];
-    if(b.animMesh==&mesh && b.mat==mat)
-      return Id(this, i);
+  const AnimBucketKey key{&mesh, mat.tex, mat.normal, mat.orm, canonicalFloatBits(mat.uvScale), mat.alpha};
+  if(const auto it = animIndex.find(key); it!=animIndex.end()) {
+    for(const uint32_t idx : it->second) {
+      auto& b = bucketsCpu[idx];
+      if(b.animMesh==&mesh && b.mat==mat)
+        return Id(this, idx);
+      }
     }
 
   Bucket bx;
@@ -192,19 +260,51 @@ DrawBuckets::Id DrawBuckets::alloc(const Material& mat, const AnimMesh& mesh) {
   bx.mat      = mat;
 
   bucketsDurtyBit = true;
-  bucketsCpu.emplace_back(std::move(bx));
   cpuDirty = true;
-  return Id(this, bucketsCpu.size()-1);
+  uint32_t id = 0;
+  if(!freeBuckets.empty()) {
+    id = freeBuckets.back();
+    freeBuckets.pop_back();
+    bucketsCpu[id] = std::move(bx);
+    } else {
+    id = uint32_t(bucketsCpu.size());
+    bucketsCpu.emplace_back(std::move(bx));
+    }
+  animIndex[key].push_back(id);
+  dirtyPubBuckets.push_back(id);
+  return Id(this, id);
   }
 
 void DrawBuckets::invalidate(const StaticMesh& mesh) {
   spheres.forget(mesh);
-  for(auto& bucket:bucketsCpu)
-    if(bucket.staticMesh==&mesh) {
-      bucket = Bucket();
-      bucketsDurtyBit = true;
-      cpuDirty = true;
+  const auto it = meshBuckets.find(&mesh);
+  if(it==meshBuckets.end())
+    return;
+  for(const uint32_t id : it->second) {
+    auto& b = bucketsCpu[id];
+    if(b.staticMesh!=&mesh)
+      continue;
+    const StaticBucketKey key{b.staticMesh, b.boughPage, b.mat.tex, b.mat.normal, b.mat.orm,
+                              canonicalFloatBits(b.mat.uvScale), b.mat.landscapeMeta, b.mat.alpha};
+    if(const auto sit = staticIndex.find(key); sit!=staticIndex.end()) {
+      auto& vec = sit->second;
+      for(size_t k=0; k<vec.size(); ++k) {
+        if(vec[k]==id) {
+          vec[k] = vec.back();
+          vec.pop_back();
+          break;
+          }
+        }
+      if(vec.empty())
+        staticIndex.erase(sit);
       }
+    b = Bucket();
+    freeBuckets.push_back(id);
+    dirtyPubBuckets.push_back(id);
+    bucketsDurtyBit = true;
+    cpuDirty = true;
+    }
+  meshBuckets.erase(it);
   }
 
 const std::vector<DrawBuckets::Bucket>& DrawBuckets::buckets() const {

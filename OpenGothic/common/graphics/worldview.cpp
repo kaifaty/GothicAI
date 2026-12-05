@@ -1,6 +1,8 @@
 #include "worldview.h"
 
 #include <Tempest/Application>
+#include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
@@ -37,10 +39,10 @@ struct WorldView::VobStreaming : std::enable_shared_from_this<VobStreaming> {
   using Key = std::pair<int32_t,int32_t>;
   ChunkResidency& residency;
   std::map<Key,Chunk> chunks;
-  std::deque<Key> pending;
+  std::vector<Key> pending;
   uint64_t subscription = 0;
-  bool enabled = true, workQueued = false, started = false;
-  ChunkResidency::Clock::time_point firstUpdate, previousUpdate;
+  bool enabled = true, workQueued = false, started = false, firstUpdate = true;
+  ChunkResidency::Clock::time_point firstUpdateTime, previousUpdate;
 
   explicit VobStreaming(ChunkResidency& residency):residency(residency) {
     const auto* flag=std::getenv("OPENGOTHIC_VOB_STREAMING");
@@ -86,10 +88,10 @@ struct WorldView::VobStreaming : std::enable_shared_from_this<VobStreaming> {
     }
 
   void queue(Key id, Chunk& chunk) {
+    chunk.cursor=0;
     if(chunk.queued)
       return;
     chunk.queued=true;
-    chunk.cursor=0;
     pending.push_back(id);
     }
 
@@ -97,47 +99,92 @@ struct WorldView::VobStreaming : std::enable_shared_from_this<VobStreaming> {
     chunk.state=next;
     if(!enabled)
       return;
-    if(next==ChunkResidency::State::Near)
-      for(auto* visual:chunk.visuals)
-        publish(chunk,*visual);
-    else if(next==ChunkResidency::State::Outside)
-      for(auto* visual:chunk.visuals)
-        release(chunk,*visual);
-    else
+    const bool immediate = firstUpdate || residency.viewJumped();
+    if(next==ChunkResidency::State::Near) {
+      if(immediate) {
+        for(auto* visual:chunk.visuals)
+          publish(chunk,*visual);
+        } else {
+        queue(id,chunk);
+        }
+      }
+    else if(next==ChunkResidency::State::Outside) {
+      if(immediate) {
+        for(auto* visual:chunk.visuals)
+          release(chunk,*visual);
+        } else {
+        queue(id,chunk);
+        }
+      }
+    else {
       queue(id,chunk);
+      }
+    }
+
+  size_t pickNextPending() const {
+    size_t bestIdx = 0;
+    uint8_t bestTier = 3;
+    uint32_t bestDist = UINT32_MAX;
+    for(size_t i=0; i<pending.size(); ++i) {
+      const auto key = pending[i];
+      const auto found = chunks.find(key);
+      if(found==chunks.end())
+        return i;
+      const auto st = found->second.state;
+      // Priority: Near publish (0) -> Far publish (1) -> Outside release (2)
+      const uint8_t tier = st==ChunkResidency::State::Near ? 0u : (st==ChunkResidency::State::Far ? 1u : 2u);
+      const uint32_t dist = residency.textureDistance({key.first, key.second});
+      if(tier < bestTier || (tier == bestTier && dist < bestDist)) {
+        bestIdx  = i;
+        bestTier = tier;
+        bestDist = dist;
+        if(bestTier==0 && bestDist==0)
+          break;
+        }
+      }
+    return bestIdx;
     }
 
   void prepare() {
     if(!started) {
-      firstUpdate=previousUpdate=ChunkResidency::Clock::now();
+      firstUpdateTime=previousUpdate=ChunkResidency::Clock::now();
       started=true;
       }
     residency.vobStats().vobPublicationMs=0;
     if(workQueued || pending.empty())
       return;
     workQueued=true;
-    // A frame owns one cooperative slice. Retain only the small cell cursor
-    // between slices so a dense city cell never becomes one long callback.
+    // A frame owns one cooperative slice prioritized by Near -> Far -> Outside and distance.
+    // Retain only the small cell cursor between slices so a dense city cell never stalls a frame.
     residency.enqueue([weak=weak_from_this()](ChunkResidency::Clock::time_point deadline) {
       auto self=weak.lock();
       if(!self)
         return true;
       while(!self->pending.empty() && ChunkResidency::Clock::now()<deadline) {
-        const auto key=self->pending.front();
-        auto found=self->chunks.find(key);
+        const size_t idx = self->pickNextPending();
+        const auto key = self->pending[idx];
+        auto found = self->chunks.find(key);
         if(found==self->chunks.end()) {
-          self->pending.pop_front();
+          self->pending[idx] = self->pending.back();
+          self->pending.pop_back();
           continue;
           }
-        auto& chunk=found->second;
-        if(chunk.state==ChunkResidency::State::Far) {
+        auto& chunk = found->second;
+        if(chunk.state==ChunkResidency::State::Near || chunk.state==ChunkResidency::State::Far) {
           while(chunk.cursor<chunk.visuals.size() && ChunkResidency::Clock::now()<deadline)
             self->publish(chunk,*chunk.visuals[chunk.cursor++]);
           if(chunk.cursor<chunk.visuals.size())
             break;
           }
+        else if(chunk.state==ChunkResidency::State::Outside) {
+          while(chunk.cursor<chunk.visuals.size() && ChunkResidency::Clock::now()<deadline)
+            self->release(chunk,*chunk.visuals[chunk.cursor++]);
+          if(chunk.cursor<chunk.visuals.size())
+            break;
+          }
         chunk.queued=false;
-        self->pending.pop_front();
+        self->pending[idx] = self->pending.back();
+        self->pending.pop_back();
         }
       self->workQueued=false;
       return true;
@@ -147,7 +194,7 @@ struct WorldView::VobStreaming : std::enable_shared_from_this<VobStreaming> {
   void finish() {
     const auto now=ChunkResidency::Clock::now();
     if(!started) {
-      firstUpdate=previousUpdate=now;
+      firstUpdateTime=previousUpdate=now;
       started=true;
       }
     auto& stats=residency.vobStats();
@@ -170,24 +217,38 @@ struct WorldView::VobStreaming : std::enable_shared_from_this<VobStreaming> {
     stats.vobNearMissingSeconds+=double(stats.vobNearMissing)*std::chrono::duration<double>(now-previousUpdate).count();
     previousUpdate=now;
     if(stats.vobPending==0 && stats.vobReadyMs<0)
-      stats.vobReadyMs=std::chrono::duration<double,std::milli>(now-firstUpdate).count();
+      stats.vobReadyMs=std::chrono::duration<double,std::milli>(now-firstUpdateTime).count();
+    firstUpdate=false;
     }
 
-  bool ready() const { return residency.stats().vobPending==0 && !workQueued; }
+  bool ready() const { return residency.stats().vobPending==0 && !workQueued && pending.empty(); }
   std::string waitState() const {
-    return "pending="+std::to_string(residency.stats().vobPending)+" queued="+std::to_string(int(workQueued));
+    return "pending="+std::to_string(residency.stats().vobPending)+" queued="+std::to_string(int(workQueued))+
+           " cells="+std::to_string(pending.size());
     }
   };
 
 struct WorldView::LandscapeStreaming {
+  static constexpr size_t MaxReadyPacks = 8;
+  struct PackedChunk {
+    std::unique_ptr<PackedMesh>  mesh;
+    LandscapeSeamField::RawChunk seams;
+    };
+  struct Job {
+    size_t   index            = 0;
+    uint64_t generation       = 0;
+    bool     nearPriority     = false;
+    bool     retryCurrentFile = false;
+    };
   struct Chunk {
-    std::unique_ptr<Landscape> gpu;
-    std::unique_ptr<PackedMesh> ready;
+    std::unique_ptr<Landscape>   gpu;
+    std::unique_ptr<PackedChunk> ready;
     size_t meshlets=0, legacyMeshlets=0;
     std::exception_ptr error;
     bool failed=false;
     bool nearFailed=false;
     bool failureReported=false;
+    bool queuedRelease=false;
     uint64_t generation=0;
     };
   WorldView& view;
@@ -199,9 +260,11 @@ struct WorldView::LandscapeStreaming {
   std::vector<Chunk> chunks;
   std::mutex mutex;
   std::condition_variable wake;
-  std::deque<std::pair<size_t,uint64_t>> jobs;
+  std::vector<Job> jobs;
+  std::vector<size_t> syncNearBatch;
+  std::deque<size_t> pendingReleases;
   size_t readyCount=0;
-  bool packing=false;
+  size_t activePackers=0;
   size_t releasedSourceBytes=0;
   bool stopping=false;
   bool firstUpdate=true;
@@ -211,7 +274,9 @@ struct WorldView::LandscapeStreaming {
   double initialReadMs=0; // the Near cells' reads within initialPackMs
   double initialUploadMs=0;
   uint64_t subscription=0;
-  std::thread worker;
+  uint64_t viewSubscription=0;
+  std::atomic<int32_t> focusHeroX{0}, focusHeroZ{0}, focusCamX{0}, focusCamZ{0};
+  std::vector<std::thread> workers;
 
   LandscapeStreaming(WorldView& view, asset::WorldMesh&& mesh, ChunkResidency& residency, double preloadMs)
     :view(view),residency(residency),source(residency.table().source),
@@ -230,10 +295,11 @@ struct WorldView::LandscapeStreaming {
                         mesh.polygons.flags.capacity()*sizeof(mesh.polygons.flags[0]);
     mesh={};
     subscription=residency.subscribe([this](ChunkId id, ChunkResidency::State, ChunkResidency::State next) {
-      const auto& entries=this->residency.table().entries;
-      const auto at=std::find_if(entries.begin(),entries.end(),[&](const auto& e) { return e.id==id; });
-      const size_t i=size_t(at-entries.begin());
+      const size_t i=this->residency.indexOf(id);
+      if(i==size_t(-1))
+        return;
       auto& chunk=chunks[i];
+      const bool immediate=firstUpdate || this->residency.viewJumped();
       if(next==ChunkResidency::State::Outside) {
         {
         std::lock_guard guard(mutex);
@@ -241,126 +307,265 @@ struct WorldView::LandscapeStreaming {
         takeReady(chunk);
         }
         if(chunk.gpu) {
-          chunk.gpu.reset();
-          this->residency.recordRelease();
-          }
-        if(this->view.grass)
-          this->view.grass->dropChunk(id);
-        this->view.shore.dropChunk(id);
-        this->view.landscapeSeams.dropChunk(id);
-        this->view.waterfallSys.dropChunk(id);
-        this->view.riverSys.dropChunk(id);
-        }
-      else if(next==ChunkResidency::State::Near && !chunk.gpu) {
-        // Build Near synchronously, including teleports. Invalidate any
-        // queued/in-flight Far result rather than waiting on the worker.
-        std::unique_ptr<PackedMesh> packed;
-        bool retry=false;
-        {
-        std::lock_guard guard(mutex);
-        if(chunk.nearFailed)
-          return;
-        retry=chunk.failed;
-        ++chunk.generation;
-        packed=takeReady(chunk);
-        chunk.error=nullptr;
-        }
-        const auto t=ChunkResidency::Clock::now();
-        try {
-          if(!packed) {
-            if(retry) {
-              packed=pack(i,true);
-              }
-            else {
-              try {
-                packed=pack(i,false,firstUpdate ? &initialReadMs : nullptr);
-                }
-              catch(...) {
-                packed=pack(i,true);
-                }
-              }
+          if(immediate) {
+            releaseChunk(i,true);
+            } else if(!chunk.queuedRelease) {
+            chunk.queuedRelease=true;
+            pendingReleases.push_back(i);
             }
           }
-        catch(...) {
-          {
-          std::lock_guard guard(mutex);
-          chunk.failed=true;
-          chunk.nearFailed=true;
-          }
-          reportFailure(i,std::current_exception());
-          return;
-          }
-        {
-        std::lock_guard guard(mutex);
-        chunk.failed=false;
         }
-        if(firstUpdate)
-          initialPackMs+=std::chrono::duration<double,std::milli>(ChunkResidency::Clock::now()-t).count();
-        publish(i,*packed);
+      else if(next==ChunkResidency::State::Near && !chunk.gpu) {
+        chunk.queuedRelease=false;
+        if(immediate) {
+          syncNearBatch.push_back(i);
+          } else {
+          std::lock_guard guard(mutex);
+          if(chunk.nearFailed)
+            return;
+          if(chunk.ready) {
+            // Already pre-packed off-thread: the WorkBudget callback publishes it on this frame.
+            return;
+            }
+          const bool retry=chunk.failed;
+          chunk.failed=false;
+          chunk.error=nullptr;
+          jobs.push_back({i,++chunk.generation,true,retry});
+          wake.notify_all();
+          }
         }
       else if(next==ChunkResidency::State::Far && !chunk.gpu) {
+        chunk.queuedRelease=false;
         std::lock_guard guard(mutex);
         if(chunk.failed)
           return;
-        jobs.emplace_back(i,++chunk.generation);
+        if(chunk.ready)
+          return;
+        jobs.push_back({i,++chunk.generation,false,false});
         wake.notify_one();
         }
       });
-    worker=std::thread([this] { run(); });
+    viewSubscription=residency.subscribeView([this]() {
+      updateFocusCells();
+      if(!syncNearBatch.empty())
+        flushSyncNearBatch();
+      });
+    const size_t workerCount = Workers::serialExecution() ? 1u :
+      std::clamp<size_t>(size_t(Workers::maxThreads())/2u, 1u, 4u);
+    workers.reserve(workerCount);
+    for(size_t w=0; w<workerCount; ++w)
+      workers.emplace_back([this] { run(); });
     }
 
   ~LandscapeStreaming() {
+    residency.unsubscribe(viewSubscription);
     residency.unsubscribe(subscription);
     {
     std::lock_guard guard(mutex);
     stopping=true;
     }
-    wake.notify_one();
-    worker.join();
+    wake.notify_all();
+    for(auto& w:workers)
+      w.join();
+    }
+
+  void updateFocusCells() {
+    if(!residency.viewKnown())
+      return;
+    const auto h = ChunkId::fromPosition(residency.viewHero().x, residency.viewHero().z);
+    const auto c = ChunkId::fromPosition(residency.viewCamera().x, residency.viewCamera().z);
+    focusHeroX.store(h.x, std::memory_order_relaxed);
+    focusHeroZ.store(h.z, std::memory_order_relaxed);
+    focusCamX.store(c.x, std::memory_order_relaxed);
+    focusCamZ.store(c.z, std::memory_order_relaxed);
+    }
+
+  uint32_t cellDistAtomic(ChunkId id) const {
+    const int64_t hx = focusHeroX.load(std::memory_order_relaxed);
+    const int64_t hz = focusHeroZ.load(std::memory_order_relaxed);
+    const int64_t cx = focusCamX.load(std::memory_order_relaxed);
+    const int64_t cz = focusCamZ.load(std::memory_order_relaxed);
+    const int64_t dh = std::max(std::abs(int64_t(id.x)-hx), std::abs(int64_t(id.z)-hz));
+    const int64_t dc = std::max(std::abs(int64_t(id.x)-cx), std::abs(int64_t(id.z)-cz));
+    return uint32_t(std::min(dh, dc));
+    }
+
+  void releaseChunk(size_t i, bool immediateSeamCommit) {
+    auto& chunk = chunks[i];
+    chunk.queuedRelease = false;
+    if(!chunk.gpu)
+      return;
+    const auto id = residency.table().entries[i].id;
+    chunk.gpu.reset();
+    residency.recordRelease();
+    if(view.grass)
+      view.grass->dropChunk(id);
+    view.shore.dropChunk(id);
+    view.landscapeSeams.dropChunk(id, immediateSeamCommit);
+    view.waterfallSys.dropChunk(id);
+    view.riverSys.dropChunk(id);
+    }
+
+  void flushSyncNearBatch() {
+    std::vector<size_t> batch;
+    batch.swap(syncNearBatch);
+    struct Item {
+      size_t index = 0;
+      bool retry = false;
+      std::unique_ptr<PackedChunk> packed;
+      std::exception_ptr error;
+      double readMs = 0;
+      };
+    std::vector<Item> items;
+    items.reserve(batch.size());
+    std::vector<size_t> toPack;
+    {
+    std::lock_guard guard(mutex);
+    for(const size_t i : batch) {
+      auto& chunk = chunks[i];
+      if(chunk.gpu || chunk.nearFailed || residency.desired(i)!=ChunkResidency::State::Near)
+        continue;
+      Item it;
+      it.index = i;
+      it.retry = chunk.failed;
+      ++chunk.generation;
+      it.packed = takeReady(chunk);
+      chunk.error = nullptr;
+      if(!it.packed)
+        toPack.push_back(items.size());
+      items.push_back(std::move(it));
+      }
+    }
+    if(!toPack.empty()) {
+      const auto t = ChunkResidency::Clock::now();
+      auto packOne = [&](size_t slotIdx) {
+        auto& it = items[toPack[slotIdx]];
+        try {
+          if(it.retry) {
+            it.packed = pack(it.index, true);
+            } else {
+            try {
+              it.packed = pack(it.index, false, firstUpdate ? &it.readMs : nullptr);
+              }
+            catch(...) {
+              it.packed = pack(it.index, true);
+              }
+            }
+          }
+        catch(...) {
+          it.error = std::current_exception();
+          }
+        };
+      if(toPack.size() > 1u && !Workers::serialExecution())
+        Workers::parallelTasks(toPack.size(), packOne);
+      else
+        for(size_t k=0; k<toPack.size(); ++k)
+          packOne(k);
+      if(firstUpdate) {
+        initialPackMs += std::chrono::duration<double,std::milli>(ChunkResidency::Clock::now()-t).count();
+        for(const size_t idx : toPack)
+          initialReadMs += items[idx].readMs;
+        }
+      }
+    for(auto& it : items) {
+      if(it.error) {
+        {
+        std::lock_guard guard(mutex);
+        chunks[it.index].failed = true;
+        chunks[it.index].nearFailed = true;
+        }
+        reportFailure(it.index, it.error);
+        continue;
+        }
+      if(!it.packed)
+        continue;
+      {
+      std::lock_guard guard(mutex);
+      chunks[it.index].failed = false;
+      }
+      publish(it.index, *it.packed, true);
+      }
+    }
+
+  bool hasNearJobLocked() const {
+    for(const auto& j : jobs)
+      if(j.nearPriority)
+        return true;
+    return false;
+    }
+
+  Job popBestJobLocked() {
+    size_t best = 0;
+    uint32_t bestDist = UINT32_MAX;
+    bool bestNear = false;
+    const auto& entries = residency.table().entries;
+    for(size_t k=0; k<jobs.size(); ++k) {
+      const auto& j = jobs[k];
+      const uint32_t d = cellDistAtomic(entries[j.index].id);
+      if(k==0 || (j.nearPriority && !bestNear) || (j.nearPriority==bestNear && d < bestDist)) {
+        best = k;
+        bestNear = j.nearPriority;
+        bestDist = d;
+        }
+      }
+    Job ret = jobs[best];
+    jobs[best] = jobs.back();
+    jobs.pop_back();
+    return ret;
     }
 
   void run() {
     Workers::setThreadName("Landscape packing");
     for(;;) {
-      size_t i;
-      uint64_t generation;
+      Job job;
       {
       std::unique_lock guard(mutex);
-      // Publishing is limited to one package per frame; do not build an
-      // unbounded second copy of the world while that queue catches up.
-      wake.wait(guard,[&] { return stopping || (!jobs.empty() && readyCount==0); });
+      // Bound ready CPU packages to MaxReadyPacks so we stay ahead of Near/Far
+      // transitions without holding an unbounded second copy of the world.
+      wake.wait(guard,[&] {
+        return stopping || (!jobs.empty() && (readyCount < MaxReadyPacks || hasNearJobLocked()));
+        });
       if(stopping)
         return;
-      std::tie(i,generation)=jobs.front();
-      jobs.pop_front();
-      if(chunks[i].generation!=generation || chunks[i].failed)
+      job = popBestJobLocked();
+      if(chunks[job.index].generation!=job.generation || chunks[job.index].failed || chunks[job.index].nearFailed)
         continue;
-      packing=true;
+      ++activePackers;
       }
-      std::unique_ptr<PackedMesh> packed;
+      std::unique_ptr<PackedChunk> packed;
       std::exception_ptr error;
       try {
-        packed=pack(i);
+        if(job.nearPriority && !job.retryCurrentFile) {
+          try {
+            packed = pack(job.index, false);
+            }
+          catch(...) {
+            packed = pack(job.index, true);
+            }
+          } else {
+          packed = pack(job.index, job.retryCurrentFile);
+          }
         }
       catch(...) {
         error=std::current_exception();
         }
       std::lock_guard guard(mutex);
-      if(chunks[i].generation==generation) {
-        chunks[i].ready=std::move(packed);
-        chunks[i].error=error;
-        chunks[i].failed=bool(error);
-        readyCount+=chunks[i].ready!=nullptr;
+      if(chunks[job.index].generation==job.generation) {
+        chunks[job.index].ready=std::move(packed);
+        chunks[job.index].error=error;
+        chunks[job.index].failed=bool(error);
+        if(error && job.nearPriority)
+          chunks[job.index].nearFailed=true;
+        readyCount+=chunks[job.index].ready!=nullptr;
         }
       else
         packed.reset();
-      packing=false;
+      --activePackers;
       }
     }
 
-  // Called with mutex held. Waking the worker here bounds ready CPU packages
-  // to one, without making the frame wait for any packing work.
-  std::unique_ptr<PackedMesh> takeReady(Chunk& chunk) {
+  // Called with mutex held. Waking workers keeps up to MaxReadyPacks ready off-thread.
+  std::unique_ptr<PackedChunk> takeReady(Chunk& chunk) {
     auto packed=std::move(chunk.ready);
     if(packed) {
       --readyCount;
@@ -375,14 +580,15 @@ struct WorldView::LandscapeStreaming {
     for(size_t i=0;i<chunks.size();++i)
       if(residency.desired(i)!=ChunkResidency::State::Outside && !chunks[i].gpu && !chunks[i].failed)
         ++missing;
-    return "packing="+std::to_string(int(packing))+" ready_packs="+std::to_string(readyCount)+
-           " jobs="+std::to_string(jobs.size())+" residency_idle="+std::to_string(int(residency.idle()))+
+    return "packing="+std::to_string(activePackers)+" ready_packs="+std::to_string(readyCount)+
+           " jobs="+std::to_string(jobs.size())+" releases="+std::to_string(pendingReleases.size())+
+           " residency_idle="+std::to_string(int(residency.idle()))+
            " missing_chunks="+std::to_string(missing);
     }
 
   bool ready() {
     std::lock_guard guard(mutex);
-    if(packing || readyCount!=0 || !jobs.empty() || !residency.idle())
+    if(activePackers!=0 || readyCount!=0 || !jobs.empty() || !pendingReleases.empty() || !residency.idle())
       return false;
     for(size_t i=0;i<chunks.size();++i)
       if(residency.desired(i)!=ChunkResidency::State::Outside && !chunks[i].gpu && !chunks[i].failed)
@@ -406,7 +612,7 @@ struct WorldView::LandscapeStreaming {
       }
     }
 
-  std::unique_ptr<PackedMesh> pack(size_t i, bool currentFile=false, double* readMs=nullptr) const {
+  std::unique_ptr<PackedChunk> pack(size_t i, bool currentFile=false, double* readMs=nullptr) const {
     const auto t=ChunkResidency::Clock::now();
     auto chunk=source->catalogue() ? source->readLandscape(i,currentFile) : source->read(i,triangles[i],currentFile);
     if(readMs!=nullptr)
@@ -421,29 +627,35 @@ struct WorldView::LandscapeStreaming {
       std::iota(selected.begin(),selected.end(),uint32_t(0));
       return std::make_unique<PackedMesh>(chunk.mesh,selected,materials,chunk.vertexIds,chunk.featureIds);
       };
+    auto out = std::make_unique<PackedChunk>();
     if(chunk.clusterHierarchy) {
       try {
-        auto packed = std::make_unique<PackedMesh>(chunk,materials);
+        out->mesh = std::make_unique<PackedMesh>(chunk,materials);
         if(LoadProbe::enabled())
-          packed->legacyLandscapeMeshlets = packLegacy()->meshletBounds.size();
-        return packed;
+          out->mesh->legacyLandscapeMeshlets = packLegacy()->meshletBounds.size();
         }
       catch(const std::runtime_error& e) {
         const auto& cell = residency.table().entries[i];
         Log::e("[cluster-lod] ",cell.file," uses ordinary meshlets: ",e.what());
+        out->mesh = packLegacy();
         }
+      } else {
+      out->mesh = packLegacy();
       }
-    return packLegacy();
+    out->seams = LandscapeSeamField::extractRaw(*out->mesh);
+    return out;
     }
 
-  void publish(size_t i, const PackedMesh& packed) {
+  void publish(size_t i, const PackedChunk& packed, bool immediateSeamCommit) {
     const auto t=ChunkResidency::Clock::now();
     const auto id=residency.table().entries[i].id;
     const Vec3 texturePosition((float(id.x)+0.5f)*ChunkId::Size,0,(float(id.z)+0.5f)*ChunkId::Size);
     Resources::TextureLoadScope textureLoadScope(true);
-    chunks[i].gpu=std::make_unique<Landscape>(view.visuals,packed,pages,texturePosition,&view.landscapeSeams,&id);
-    chunks[i].meshlets=packed.meshletBounds.size();
-    chunks[i].legacyMeshlets=packed.clusterLevels.empty() ? packed.meshletBounds.size() : packed.legacyLandscapeMeshlets;
+    const auto& mesh = *packed.mesh;
+    chunks[i].gpu=std::make_unique<Landscape>(view.visuals,mesh,pages,texturePosition,&view.landscapeSeams,&id,
+                                              &packed.seams,immediateSeamCommit);
+    chunks[i].meshlets=mesh.meshletBounds.size();
+    chunks[i].legacyMeshlets=mesh.clusterLevels.empty() ? mesh.meshletBounds.size() : mesh.legacyLandscapeMeshlets;
     const auto ms=std::chrono::duration<double,std::milli>(ChunkResidency::Clock::now()-t).count();
     residency.recordPublication(ms,residency.desired(i)==ChunkResidency::State::Far);
     if(firstUpdate)
@@ -462,25 +674,75 @@ struct WorldView::LandscapeStreaming {
     }
     for(auto& error:errors)
       reportFailure(error.first,error.second);
-    // Exactly one Far publication is admitted each frame. Only complete CPU
-    // packages enter the frame queue; it never waits for the packing worker.
+    // Cooperative frame-budgeted publication & release:
+    //   1. Drain pending Outside releases within budget.
+    //   2. Publish ready Near-ring chunks (always at least one if ready, then within budget).
+    //   3. Publish at most one closest ready Far chunk per frame within budget.
     residency.enqueue([this](ChunkResidency::Clock::time_point deadline) {
-      if(residency.stats().published!=publishedBefore || ChunkResidency::Clock::now()>=deadline)
-        return true;
-      for(size_t i=0;i<chunks.size();++i) {
-        if(chunks[i].gpu || residency.desired(i)!=ChunkResidency::State::Far)
-          continue;
-        std::unique_ptr<PackedMesh> packed;
+      while(!pendingReleases.empty() && ChunkResidency::Clock::now()<deadline) {
+        const size_t i = pendingReleases.front();
+        pendingReleases.pop_front();
+        if(chunks[i].queuedRelease && residency.desired(i)==ChunkResidency::State::Outside)
+          releaseChunk(i,false);
+        else
+          chunks[i].queuedRelease=false;
+        }
+      size_t publishedNear = 0;
+      for(;;) {
+        size_t bestIdx = size_t(-1);
+        uint32_t bestDist = UINT32_MAX;
         {
         std::lock_guard guard(mutex);
-        if(chunks[i].failed)
-          continue;
-        packed=takeReady(chunks[i]);
+        for(size_t i=0;i<chunks.size();++i) {
+          if(chunks[i].gpu || !chunks[i].ready || chunks[i].failed ||
+             residency.desired(i)!=ChunkResidency::State::Near)
+            continue;
+          const uint32_t d = residency.textureDistance(residency.table().entries[i].id);
+          if(d < bestDist) {
+            bestDist = d;
+            bestIdx  = i;
+            }
+          }
+        }
+        if(bestIdx==size_t(-1))
+          break;
+        if(publishedNear>0 && ChunkResidency::Clock::now()>=deadline)
+          break;
+        std::unique_ptr<PackedChunk> packed;
+        {
+        std::lock_guard guard(mutex);
+        packed = takeReady(chunks[bestIdx]);
         }
         if(packed) {
-          publish(i,*packed);
-          break;
+          publish(bestIdx,*packed,true);
+          ++publishedNear;
           }
+        }
+      if(publishedNear>0 || residency.stats().published!=publishedBefore || ChunkResidency::Clock::now()>=deadline)
+        return true;
+      size_t bestFar = size_t(-1);
+      uint32_t bestFarDist = UINT32_MAX;
+      {
+      std::lock_guard guard(mutex);
+      for(size_t i=0;i<chunks.size();++i) {
+        if(chunks[i].gpu || !chunks[i].ready || chunks[i].failed ||
+           residency.desired(i)!=ChunkResidency::State::Far)
+          continue;
+        const uint32_t d = residency.textureDistance(residency.table().entries[i].id);
+        if(d < bestFarDist) {
+          bestFarDist = d;
+          bestFar     = i;
+          }
+        }
+      }
+      if(bestFar!=size_t(-1)) {
+        std::unique_ptr<PackedChunk> packed;
+        {
+        std::lock_guard guard(mutex);
+        packed = takeReady(chunks[bestFar]);
+        }
+        if(packed)
+          publish(bestFar,*packed,false);
         }
       return true;
       });
@@ -495,8 +757,8 @@ struct WorldView::LandscapeStreaming {
     std::lock_guard guard(mutex);
     for(size_t i=0;i<chunks.size();++i) {
       pending+=residency.desired(i)!=ChunkResidency::State::Outside && !chunks[i].gpu && !chunks[i].failed;
-      if(firstUpdate && chunks[i].ready) {
-        const auto& packed=*chunks[i].ready;
+      if(firstUpdate && chunks[i].ready && chunks[i].ready->mesh) {
+        const auto& packed=*chunks[i].ready->mesh;
         readyBytes+=packed.vertices.capacity()*sizeof(packed.vertices[0])+
                     packed.indices.capacity()*sizeof(packed.indices[0])+
                     packed.indices8.capacity()*sizeof(packed.indices8[0])+
@@ -874,7 +1136,7 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
     } else {
     grassBend.prepare(sGlobal, camera.originLwc(), tickCount, false);
     }
-  landscapeSeams.commit(sGlobal);
+  landscapeSeams.commit(sGlobal, !streaming || streaming->ready());
   { FrameProfile::Scope z(FrameProfile::Zone::CommitUbo); sGlobal.commitUbo(fId); }
 
   {

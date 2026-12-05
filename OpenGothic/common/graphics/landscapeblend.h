@@ -46,13 +46,13 @@ constexpr uint32_t GridSide       = 256u;   // 256x256 wrapped spatial hash tabl
 constexpr uint32_t GridBinCm      = 400u;   // 4.0 m cells (same scale as Grass::BorderBin)
 constexpr float    SeamPadCm      = 160.f;  // maximum search padding around a segment (cm)
 constexpr uint32_t MaxBinEntries  = 63u;    // 6-bit count in table entry (offset << 6 | count)
-constexpr uint32_t SeamWords      = 8u;     // 8 uint32 words (32 bytes) per packed segment
+constexpr uint32_t SeamWords      = 9u;     // 9 uint32 words (36 bytes) per packed segment
 constexpr uint16_t MaxMatKey      = 8191u;  // 13-bit canonical texture ID (1..8191)
 
 struct SeamSeg final {
   float    ax = 0.f, ay = 0.f, az = 0.f;
   float    bx = 0.f, by = 0.f, bz = 0.f;
-  uint16_t bucketA = 0, bucketB = 0;
+  uint32_t bucketA = 0, bucketB = 0;
   uint16_t matKeyA = 0, matKeyB = 0;
   Class    clsA    = Class::None;
   Class    clsB    = Class::None;
@@ -61,7 +61,7 @@ struct SeamSeg final {
 struct SeamHit final {
   bool     found       = false;
   float    distCm      = 0.f;
-  uint16_t otherBucket = 0;
+  uint32_t otherBucket = 0;
   uint16_t otherMatKey = 0;
   Class    otherCls    = Class::None;
   bool     symmetric   = false;
@@ -349,11 +349,12 @@ inline float bitsFloat(uint32_t u) {
 // Pack 3D seam segments into the GPU 256x256 wrapped spatial hash grid SSBO.
 // Header (4 words): [GridSide (0 if empty), GridBinCm, segCount, 0]
 // Table  (GridSide*GridSide words): (wordOffset << 6) | count
-// Payload: 8 words per segment instance in each covered bin:
+// Payload: 9 words per segment instance in each covered bin:
 //   [0..2] ax, ay, az (floatBits)
 //   [3..5] bx, by, bz (floatBits)
-//   [6]    bucketA | (bucketB << 16)
-//   [7]    matKeyA | (matKeyB << 13) | (clsA << 26) | (clsB << 29)
+//   [6]    bucketA (32-bit DrawBuckets::Id)
+//   [7]    bucketB (32-bit DrawBuckets::Id)
+//   [8]    matKeyA | (matKeyB << 13) | (clsA << 26) | (clsB << 29)
 inline std::vector<uint32_t> packSeamGrid(std::span<const SeamSeg> segs) {
   if(segs.empty())
     return {0u, GridBinCm, 0u, 0u};
@@ -409,8 +410,7 @@ inline std::vector<uint32_t> packSeamGrid(std::span<const SeamSeg> segs) {
   out.resize(cursor, 0u);
   std::vector<uint32_t> written(cellCount, 0u);
   for(const auto& s : segs) {
-    const uint32_t w6 = uint32_t(s.bucketA) | (uint32_t(s.bucketB) << 16u);
-    const uint32_t w7 = (uint32_t(s.matKeyA) & 0x1FFFu) |
+    const uint32_t w8 = (uint32_t(s.matKeyA) & 0x1FFFu) |
                         ((uint32_t(s.matKeyB) & 0x1FFFu) << 13u) |
                         ((uint32_t(s.clsA) & 0x7u) << 26u) |
                         ((uint32_t(s.clsB) & 0x7u) << 29u);
@@ -426,8 +426,9 @@ inline std::vector<uint32_t> packSeamGrid(std::span<const SeamSeg> segs) {
       out[at + 3u] = fbx;
       out[at + 4u] = fby;
       out[at + 5u] = fbz;
-      out[at + 6u] = w6;
-      out[at + 7u] = w7;
+      out[at + 6u] = s.bucketA;
+      out[at + 7u] = s.bucketB;
+      out[at + 8u] = w8;
       ++written[bin];
       });
     }
@@ -451,14 +452,14 @@ inline SeamHit nearestSeam(std::span<const uint32_t> grid, const Tempest::Vec3& 
   float bestD = limitCm;
 
   for(uint32_t i = 0u; i<count; ++i, at += SeamWords) {
-    const uint32_t w7 = grid[at + 7u];
-    const uint16_t matA = uint16_t(w7 & 0x1FFFu);
-    const uint16_t matB = uint16_t((w7 >> 13u) & 0x1FFFu);
+    const uint32_t w8 = grid[at + 8u];
+    const uint16_t matA = uint16_t(w8 & 0x1FFFu);
+    const uint16_t matB = uint16_t((w8 >> 13u) & 0x1FFFu);
     const bool matchA = (matA==myMatKey);
     const bool matchB = (matB==myMatKey);
     if(!matchA && !matchB)
       continue;
-    const Class otherCls = static_cast<Class>(matchA ? ((w7 >> 29u) & 0x7u) : ((w7 >> 26u) & 0x7u));
+    const Class otherCls = static_cast<Class>(matchA ? ((w8 >> 29u) & 0x7u) : ((w8 >> 26u) & 0x7u));
     const bool otherWorld = isWorldProjected(otherCls);
     // Asymmetric seam (world-projected <-> mesh-UV): only blend on the mesh-UV side (w=1 at edge -> seamless!).
     if(myWorld && !otherWorld)
@@ -466,8 +467,7 @@ inline SeamHit nearestSeam(std::span<const uint32_t> grid, const Tempest::Vec3& 
     if(!otherWorld)
       continue;
     const uint16_t otherMat = matchA ? matB : matA;
-    const uint32_t w6 = grid[at + 6u];
-    const uint16_t otherBucket = uint16_t(matchA ? (w6 >> 16u) : (w6 & 0xFFFFu));
+    const uint32_t otherBucket = matchA ? grid[at + 7u] : grid[at + 6u];
 
     const Tempest::Vec3 a(bitsFloat(grid[at + 0u]), bitsFloat(grid[at + 1u]), bitsFloat(grid[at + 2u]));
     const Tempest::Vec3 b(bitsFloat(grid[at + 3u]), bitsFloat(grid[at + 4u]), bitsFloat(grid[at + 5u]));

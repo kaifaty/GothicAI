@@ -104,6 +104,7 @@ class InstanceStorage {
     size_t commitBytes() const;
     Plan   planCommit(size_t gpuCapacity, bool deferCopy = false);
     void   materializePatch();
+    void   materializePatchTo(uint8_t* dst);
     void   markDirty(size_t blockId);
     void   markDirtyRange(size_t firstBlock, size_t blockCount);
     void   noteDirtyWords(uint32_t firstWord, uint32_t endWord);

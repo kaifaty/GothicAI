@@ -24,11 +24,12 @@ void vsmPairCapRecords(Tempest::Device& device) {
   constexpr uint32_t ObjectMeshlet = 10, SpheresAt = 2; // the object's first meshlet, its mesh's first sphere
   struct Cluster {
     float sphere[4];
-    uint32_t bucketId_commandId, firstMeshlet;
+    uint32_t bucketId, commandId, firstMeshlet;
     int32_t meshletCount;
     uint32_t instanceId;
+    uint32_t pad[3];
     };
-  static_assert(sizeof(Cluster)==32);
+  static_assert(sizeof(Cluster)==48);
   struct Cmd     { uint32_t vertexCount, instanceCount, firstVertex, firstInstance, writeOffset; };
   struct Light   { float pos[3], range, color[3], cookie, sourceSize, nearLimit, padding[2]; }; // LightSource, scene.glsl
   struct Header  { // VsmHeader of vsm_common.glsl
@@ -78,8 +79,8 @@ void vsmPairCapRecords(Tempest::Device& device) {
   for(uint32_t i=0; i<7; ++i)
     std::memcpy(&spheres[(SpheresAt+ObjectMeshlet+i)*4], meshlets[i], sizeof(meshlets[i]));
   const Cluster clusters[2] = {
-    {{0.f, 0.f, 0.f, 400.f}, (0u << 16) | 0u, ObjectMeshlet, 7, 0u},
-    {{32.f, 32.f, 0.f, 20.f}, (1u << 16) | 1u, 77, 1, 0xFFFFFFFFu},
+    {{0.f, 0.f, 0.f, 400.f}, 0u, 0u, ObjectMeshlet, 7, 0u, {}},
+    {{32.f, 32.f, 0.f, 20.f}, 1u, 1u, 77, 1, 0xFFFFFFFFu, {}},
     };
   std::vector<uint32_t> bucket(2*36, 0); // Bucket of scene.glsl, std140: bboxRadius at 10, meshletSpheres at 32
   const float radius = 390.f;
@@ -250,7 +251,7 @@ void vsmPairCapRecords(Tempest::Device& device) {
   // skipped slot names draw 0, which exists: without the filter draw 0 would take it, two pairs instead of one
   {
   std::vector<uint32_t> slots = older;
-  const uint32_t first[3][4] = {{0, ObjectMeshlet, 0, 0}, {0, Old, 0, Skip}, {0xFFFFFFFFu, 77, (1u << 16) | 1u, 0}};
+  const uint32_t first[3][4] = {{0, ObjectMeshlet, 0, 0}, {0, Old, 0, Skip}, {0xFFFFFFFFu, 77, 1u, (1u << 16) | 0u}};
   std::memcpy(slots.data(), first, sizeof(first));
   std::vector<Cmd> counts = zero;
   counts[0].instanceCount = 2;
@@ -579,13 +580,14 @@ void vsmLayoutRecords(Tempest::Device& device) {
   constexpr uint32_t Pool = 64*64;   // the pool's pages, as the game's 8192x8192
   constexpr uint32_t Sun0 = 16;      // the bin of mip 0's centre ring: the lamps' 16 bins come first
   constexpr uint32_t Meshlets = 10;  // of the one cluster, whole in every entry
-  struct Cluster { // Cluster of scene.glsl: 32 bytes; shadow overrides live in the side table
+  struct Cluster { // Cluster of scene.glsl: 48 bytes; shadow overrides live in the side table
     float sphere[4];
-    uint32_t bucketId_commandId, firstMeshlet;
+    uint32_t bucketId, commandId, firstMeshlet;
     int32_t meshletCount;
     uint32_t instanceId;
+    uint32_t pad[3];
     };
-  static_assert(sizeof(Cluster)==32);
+  static_assert(sizeof(Cluster)==48);
   struct Light   { float pos[3], range, color[3], cookie, sourceSize, nearLimit, padding[2]; }; // LightSource, scene.glsl
   struct Entry   { int x, y, mip, w, h; };
   const size_t headerWords = shaders.vsmClear.sizeofBuffer(0, 0)/sizeof(uint32_t);
@@ -633,7 +635,7 @@ void vsmLayoutRecords(Tempest::Device& device) {
 
   // one cluster of the landscape kind (no spheres of its meshlets: whole in each entry), over all of mip 0 and in
   // front of the marked receivers (depth 0.5)
-  const Cluster cluster = {{0.f, 0.f, 0.6f, 1024.f}, 0u, 0, int32_t(Meshlets), 0xFFFFFFFFu};
+  const Cluster cluster = {{0.f, 0.f, 0.6f, 1024.f}, 0u, 0u, 0, int32_t(Meshlets), 0xFFFFFFFFu, {}};
   std::vector<uint32_t> bucket(36, 0);     // Bucket of scene.glsl, std140: meshletSpheres at 32
   bucket[32] = 0xFFFFFFFFu;
   const Light light = {{0.f, 0.f, 0.f}, 1.f, {1.f, 1.f, 1.f}, 0.f, 0.f, 0.f, {0.f, 0.f}};
@@ -860,11 +862,12 @@ void vsmGridAlignRecords(Tempest::Device& device) {
   constexpr uint32_t Slots = 32;
   struct Cluster {
     float sphere[4];
-    uint32_t bucketId_commandId, firstMeshlet;
+    uint32_t bucketId, commandId, firstMeshlet;
     int32_t meshletCount;
     uint32_t instanceId;
+    uint32_t pad[3];
     };
-  static_assert(sizeof(Cluster)==32);
+  static_assert(sizeof(Cluster)==48);
   struct Cmd { uint32_t vertexCount, instanceCount, firstVertex, firstInstance, writeOffset; };
   struct Light { float pos[3], range, color[3], cookie, sourceSize, nearLimit, padding[2]; };
   struct Header {
@@ -883,7 +886,7 @@ void vsmGridAlignRecords(Tempest::Device& device) {
     return (x << 1) | (y << 9) | (mip << 17) | (1u << 24) | (1u << 28);
     };
   const uint32_t entries[2] = {sunEntry(15, 16, 1), sunEntry(16, 16, 1)};
-  const Cluster  cluster    = {{32.f, 64.f, 0.f, 25.f}, (0u << 16) | 0u, 0, 1, 0xFFFFFFFFu};
+  const Cluster  cluster    = {{32.f, 64.f, 0.f, 25.f}, 0u, 0u, 0, 1, 0xFFFFFFFFu, {}};
   std::vector<uint32_t> bucket(36, 0);
   bucket[32] = 0xFFFFFFFFu;
   const float  instance[16] = {};

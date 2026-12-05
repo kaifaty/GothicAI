@@ -138,7 +138,7 @@ bool projectSphere(const vec4 sphere, out vec4 aabb, out float depthMin) {
   }
 
 bool projectInstance(const Cluster cluster, inout bool preciseBox, out vec4 aabb, out float depthMin) {
-  const uint  bId        = cluster.bucketId_commandId >> 16;
+  const uint  bId        = cluster.bucketId;
   const uint  instanceId = cluster.instanceId;
 
   vec3        b[2]       = {bucket[bId].bbox[0].xyz, bucket[bId].bbox[1].xyz};
@@ -283,7 +283,7 @@ void runCluster(const uint clusterId) {
     return; // disabled or deleted
 
   if(push.ownMeshMask != 0u) {
-    const uint bucketId = cluster.bucketId_commandId >> 16;
+    const uint bucketId = cluster.bucketId;
     if(cluster.instanceId == 0xFFFFFFFF || (bucket[bucketId].flags & BK_OWN_MESH) == 0u)
       return;
   }
@@ -293,7 +293,7 @@ void runCluster(const uint clusterId) {
 
 #if defined(TREE_BOUGH_LOD)
   const uint tree = boughEntry(clusterId);
-  const uint command = cluster.bucketId_commandId & 0xffffu;
+  const uint command = cluster.commandId;
   const uint treeCommands = tree==0u ? 0xffffffffu : boughData[tree+1u];
   const bool useBough = tree!=0u && command==(treeCommands & 0xffffu) && pullInstance(cluster.instanceId).deformCount==0u;
   const uint bandWord = cluster.instanceId!=0xffffffffu ? boughBandWord(pullInstance(cluster.instanceId)) : 0u;
@@ -376,8 +376,8 @@ void runCluster(const uint clusterId) {
     cluster = shadowCluster(clusterId, cluster);
 #endif
 
-  const uint commandId  = cluster.bucketId_commandId & 0xFFFF;
-  const uint bucketId   = cluster.bucketId_commandId >> 16;
+  const uint commandId  = cluster.commandId;
+  const uint bucketId   = cluster.bucketId;
   const uint instanceId = cluster.instanceId;
   const uint meshletId  = cluster.firstMeshlet;
 

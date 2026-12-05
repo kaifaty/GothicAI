@@ -579,6 +579,8 @@ namespace Tempest {
         virtual void  update  (const void* data, size_t off, size_t size)=0;
         virtual void  updateAsync(const void* data, size_t off, size_t size) { update(data,off,size); }
         virtual void  read    (      void* data, size_t off, size_t size)=0;
+        virtual void* mappedData() { return nullptr; }
+        virtual void  flushMapped(size_t /*off*/, size_t /*size*/) {}
         };
 
       struct RtGeometry {
