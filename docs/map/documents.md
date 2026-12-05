@@ -4,7 +4,7 @@
 
 | Документ | О чём | Что это |
 |---|---|---|
-| [Ревью PR](../../.claude/skills/gothic-pr-review/SKILL.md) · [игровые проверки и замеры](../../.claude/skills/gothic-test-bench/SKILL.md) | Проектные навыки Claude и Codex для работы с PR GothicAI и игровым стендом. | рабочие процессы |
+| [Ревью PR](../../.claude/skills/gothic-pr-review/SKILL.md) | Проектный навык Claude и Codex для ревью PR GothicAI. | рабочий процесс |
 | [Выбрать issue, исправить и открыть PR](../../.paseo/plugins/playbooks/issue-to-pr.yaml) | В панели Playbooks выберите «Start in a new workspace». Плейбук выберет открытую задачу GothicAI и даст созданному пространству её номер и заголовок. Стрелка в строке запуска откроет это пространство. Отчёт содержит причину выбора, результаты проверок и ссылку на PR. | рабочий процесс |
 | [`development.md`](../development.md) | сборка и запуск из исходников: что где лежит, движок, лаунчер, сервисы, тесты, Windows, готовый архив Linux, выпуск | справочник |
 | [`modding.md`](../modding.md) · [`mods/AGENTS.md`](../../mods/AGENTS.md) · [`sdk/v1/llms.txt`](../../sdk/v1/llms.txt) | руководство по моддингу на Luau (SDK v1.4): быстрый старт, `mod.json`, Data Stage Pass 1/2, песочница и транзакции, Mod-UI v1.4, Mod Hub (`F11`/`Alt+M`), `content/`, проверка, упаковка `.gmod` и публикация в GitHub Mod Store; правила и скилл `.claude/skills/modding/SKILL.md` для агентов + самодостаточный английский справочник `sdk/v1/llms.txt` | сейчас + руководство + журнал |
