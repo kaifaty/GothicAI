@@ -24,6 +24,9 @@
 #include <unordered_set>
 #ifdef __linux__
 #include <sched.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #endif
 
 namespace residentdistrict_detail {
@@ -1057,8 +1060,19 @@ void ResidentDistrict::advance(Society::Time now) {
 
   lastAdvancePublished = anyPrepared;
 
-  if(!retired.empty())
-    pool->submitLow([old=std::move(retired)]() {});
+  if(!retired.empty()) {
+    const bool trimArenas = retired.size()>=32;
+    pool->submitLow([old=std::move(retired),trimArenas]() mutable {
+      old.clear();
+      old.shrink_to_fit();
+#if defined(__linux__) && defined(__GLIBC__)
+      if(trimArenas)
+        malloc_trim(0);
+#else
+      (void)trimArenas;
+#endif
+      });
+    }
 
   if(hasDueBorderWork(now))
     flushBorders(now);
@@ -1113,15 +1127,15 @@ ResidentDistrict::Interest ResidentDistrict::nearby(const World& owner, const st
 
   std::vector<uint32_t> candidates;
   for(auto& r:regions) {
-    if(r->cachedMaxX<lo.x || r->cachedMinX>hi.x || r->cachedMaxZ<lo.z || r->cachedMinZ>hi.z)
+    if(!r->cachedMayOverlap(lo.x,hi.x,lo.z,hi.z))
       continue;
     waitRegionFront(*r);
     auto& tl = *r->front;
-    if(tl.maxCellX<lo.x || tl.minCellX>hi.x || tl.maxCellZ<lo.z || tl.minCellZ>hi.z)
+    if(!tl.mayOverlap(lo.x,hi.x,lo.z,hi.z))
       continue;
     tl.ensureSpatialIndex();
     r->refreshCache();
-    if(tl.maxCellX<lo.x || tl.minCellX>hi.x || tl.maxCellZ<lo.z || tl.minCellZ>hi.z)
+    if(!tl.mayOverlap(lo.x,hi.x,lo.z,hi.z))
       continue;
     if(tl.sim.s.now<nowSec)
       tl.sim.s.now = nowSec;
@@ -1553,14 +1567,14 @@ void ResidentDistrict::tick(World& owner) {
     for(auto& r:regions) {
       if(r->isBusy())
         continue;
-      if(r->cachedMaxX<lo.x || r->cachedMinX>hi.x || r->cachedMaxZ<lo.z || r->cachedMinZ>hi.z)
+      if(!r->cachedMayOverlap(lo.x,hi.x,lo.z,hi.z))
         continue;
       auto& tl = *r->front;
-      if(tl.maxCellX<lo.x || tl.minCellX>hi.x || tl.maxCellZ<lo.z || tl.minCellZ>hi.z)
+      if(!tl.mayOverlap(lo.x,hi.x,lo.z,hi.z))
         continue;
       tl.ensureSpatialIndex();
       r->refreshCache();
-      if(tl.maxCellX<lo.x || tl.minCellX>hi.x || tl.maxCellZ<lo.z || tl.minCellZ>hi.z)
+      if(!tl.mayOverlap(lo.x,hi.x,lo.z,hi.z))
         continue;
       if(tl.sim.s.now<nowSec)
         tl.sim.s.now = nowSec;
@@ -1733,7 +1747,7 @@ ResidentDistrict::MemoryStats ResidentDistrict::memoryStats() const {
     m.stateBytes += stateArrayBytes(tl.sim.s);
     m.queueBytes += tl.sim.s.queue.capacity()*sizeof(Society::Pending)+tl.sim.s.events.capacity()*sizeof(Society::Event);
     m.indexBytes += tl.indexBytes();
-    m.batchBytes += batchBufferBytes(tl.batch)+batchBufferBytes(tl.sim.s.batch)+tl.choices.capacity()*sizeof(Society::Choice);
+    m.batchBytes += batchBufferBytes(tl.sim.s.batch)+tl.choices.capacity()*sizeof(Society::Choice);
     }
   return m;
   }
