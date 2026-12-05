@@ -2,6 +2,8 @@
 
 #include "gothicglb.h"
 #include "physics/worldclothbundle.h"
+#include "physics/worldcollisionbuild.h"
+#include "physics/worldcollisionbundle.h"
 #include "physics/worldcollisionmesh.h"
 #if CONTENT_CONVERT_PACKED_MESH
 #include "graphics/mesh/submesh/packedmesh.h"
@@ -26,6 +28,7 @@ namespace WorldCook {
 
 const char* const usage =
   "       content-convert cook-world|verify-cooked-world <world dir> [--content <override world dir>] [--out <dir>]\n"
+  "       content-convert build-collision <world dir> [--content <override world dir>] [--out <dir>] [--same | --error-cm <cm>]\n"
   "       content-convert time-world <world dir> [--content <dir>] [--out <dir>]\n";
 
 namespace {
@@ -39,6 +42,8 @@ double ms(Clock::time_point a, Clock::time_point b) {
 
 struct Options {
   fs::path world, content, out;
+  bool     same = false;
+  float    errorCm = 5.0f;
   };
 
 std::optional<Options> parse(const std::vector<std::string>& args) {
@@ -46,17 +51,50 @@ std::optional<Options> parse(const std::vector<std::string>& args) {
     return std::nullopt;
   Options o;
   o.world = args[1];
-  for(size_t i=2;i<args.size();i+=2) {
+  for(size_t i=2;i<args.size();) {
+    if(args[i]=="--same") {
+      if(args[0]!="build-collision")
+        return std::nullopt;
+      o.same = true;
+      ++i;
+      continue;
+      }
     if(i+1>=args.size())
       return std::nullopt;
     if(args[i]=="--content")
       o.content = args[i+1];
     else if(args[i]=="--out")
       o.out = args[i+1];
+    else if(args[i]=="--error-cm" && args[0]=="build-collision") {
+      o.errorCm = std::stof(args[i+1]);
+      if(o.errorCm<0.f)
+        return std::nullopt;
+      }
     else
       return std::nullopt;
+    i += 2;
     }
   return o;
+  }
+
+int buildCollision(const Options& o) {
+  CollisionBuildOptions opts;
+  opts.simplify      = !o.same;
+  opts.targetErrorCm = o.errorCm;
+  const auto stats = cookCollisionBundle(o.world,o.content,o.out,opts);
+  const auto colPath = cookedCollisionPath(o.world,o.content,o.out);
+  std::printf("collision bundle %s %s (%s): %llu -> %llu triangles, %llu -> %llu vertices, max_err %.3f cm, "
+              "%llu bytes (%.1f ms)\n",
+              colPath.string().c_str(),stats.written ? "written" : "left unchanged",
+              o.same ? "same" : "coarse",
+              static_cast<unsigned long long>(stats.inputTriangles),
+              static_cast<unsigned long long>(stats.outputTriangles),
+              static_cast<unsigned long long>(stats.inputVertices),
+              static_cast<unsigned long long>(stats.outputVertices),
+              double(stats.maxErrorCm),
+              static_cast<unsigned long long>(stats.bytes),
+              stats.ms);
+  return 0;
   }
 
 int cook(const Options& o) {
@@ -88,6 +126,18 @@ int verify(const Options& o) {
     return 1;
     }
   const auto manifest = readWorldChunkManifest(o.world);
+  const auto colPath = cookedCollisionPath(o.world,o.content,o.out);
+  std::error_code colErr;
+  if(fs::is_regular_file(colPath,colErr)) {
+    const auto idxPath = cookedIndexPath(o.world,o.content,o.out);
+    CookedSet set;
+    set.index       = idxPath;
+    set.indexSha256 = sha256Bytes(gothicglb::readFile(idxPath));
+    set.source      = manifest.source;
+    set.cells       = manifest.cells.size();
+    const auto bundle = CollisionBundle::read(colPath);
+    checkCollisionBundle(bundle,set);
+    }
   std::printf("%s: %zu cooked cells and the index assemble into readWorldChunks' mesh and chunk table; every GLB "
               "matches its chunk's length and SHA-256; v%u hierarchy, texture input and contact sections match rebuilt bytes; "
               "the world cloth bundle equals a fresh island search (%.1f s)\n",
@@ -294,12 +344,13 @@ int timeWorld(const Options& o) {
         const auto collision = worldCollisionInput(table,true);
         if(!collision.mesh)
           throw std::runtime_error("the collision mesh could not be built from the chunk records");
-        if(collision.mesh->polygons.material_indices.size()!=mesh.polygons.material_indices.size())
+        const bool sameMesh = collision.source==WorldCollisionInput::Source::Chunks;
+        if(sameMesh && collision.mesh->polygons.material_indices.size()!=mesh.polygons.material_indices.size())
           throw std::runtime_error("the collision mesh has another triangle count than the landscape");
         collisionTriangles = collision.mesh->polygons.material_indices.size();
         series[Collision].values.push_back(collision.ms);
 #if CONTENT_CONVERT_PACKED_MESH
-        // Both inputs packed as DynamicWorld packs them, each alone and in turns: the same work, the same package.
+        // Both inputs packed as DynamicWorld packs them, each alone and in turns.
         uint64_t digests[2] = {};
         for(int k=0;k<2;++k) {
           const bool landscape = (run+k)%2==0;
@@ -308,7 +359,7 @@ int timeWorld(const Options& o) {
           series[landscape ? PackLandscape : PackCollision].values.push_back(ms(p0,Clock::now()));
           digests[landscape ? 0 : 1] = packedDigest(packed);
           }
-        if(digests[0]!=digests[1])
+        if(sameMesh && digests[0]!=digests[1])
           throw std::runtime_error("PackedMesh PK_Physic of the collision mesh differs from the stitched landscape's");
 #endif
         }
@@ -488,7 +539,8 @@ void clothRoundTrip(const fs::path& dir) {
   }
 
 std::optional<int> run(const std::vector<std::string>& args) {
-  if(args.empty() || (args[0]!="cook-world" && args[0]!="verify-cooked-world" && args[0]!="time-world"))
+  if(args.empty() || (args[0]!="cook-world" && args[0]!="verify-cooked-world" &&
+                      args[0]!="build-collision" && args[0]!="time-world"))
     return std::nullopt;
   const auto options = parse(args);
   if(!options) {
@@ -499,6 +551,8 @@ std::optional<int> run(const std::vector<std::string>& args) {
     return cook(*options);
   if(args[0]=="verify-cooked-world")
     return verify(*options);
+  if(args[0]=="build-collision")
+    return buildCollision(*options);
   return timeWorld(*options);
   }
 

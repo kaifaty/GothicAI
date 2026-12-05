@@ -86,6 +86,9 @@ class ChunkMeshSource {
     ChunkReadCounts reads() const;
     // The cooked set the world was loaded with, if any (worldchunkcookedsource.h).
     const CookedChunkSource& cooked() const;
+    // The world and override directories this chunk source was loaded from.
+    const std::filesystem::path& worldDir() const;
+    const std::filesystem::path& overrideDir() const;
     // Estimated retained container storage, including strings; excludes allocator metadata.
     size_t memoryBytes() const;
 

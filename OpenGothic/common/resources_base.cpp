@@ -1,4 +1,6 @@
 #include "resources.h"
+#include "physics/worldcollisionbundle.h"
+#include "physics/worldcollisionmesh.h"
 #include "resources_internal.h"
 #include "commandline.h"
 #include "contentcensus.h"
@@ -633,6 +635,15 @@ Resources::WayHeightInputs Resources::wayHeightInputs(std::string_view world) {
       };
     if(!collectContentWorld(contentWorld))
       return {};
+    if(collisionMeshEnabled()) {
+      const auto baseWorld = worldBaseDir(world);
+      if(!baseWorld.empty()) {
+        const auto wcolPath = baseWorld/wcol::FileName;
+        std::error_code ec;
+        if(fs::is_regular_file(wcolPath,ec))
+          files.push_back(wcolPath);
+        }
+      }
     for(const auto& extraRoot : extraContentStorage()) {
       const auto extraWorld = worldContentDir(extraRoot, world);
       field(fs::absolute(extraWorld).lexically_normal().generic_string());

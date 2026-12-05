@@ -19,6 +19,7 @@ from pathlib import Path
 class Cell:
     name: str      # '<x>_<z>': the file stem of a string entry, the cell of an object entry
     draw: str      # the draw level 0 file, relative to the world folder
+    collision: str | None = None  # optional role="collision" mesh, relative to the world folder
 
 
 def cells(world: Path | dict) -> list[Cell]:
@@ -39,5 +40,10 @@ def cells(world: Path | dict) -> list[Cell]:
         if len(draw) != 1:
             raise ValueError(f'world.json chunks entry {i}, cell {cell[0]},{cell[1]}: '
                              f'{len(draw)} draw level 0 meshes, expected one')
-        out.append(Cell(f'{cell[0]}_{cell[1]}', draw[0]))
+        collision = [m['file'] for m in entry.get('meshes', [])
+                     if m.get('role') == 'collision']
+        if len(collision) > 1:
+            raise ValueError(f'world.json chunks entry {i}, cell {cell[0]},{cell[1]}: '
+                             f'{len(collision)} collision meshes, expected at most one')
+        out.append(Cell(f'{cell[0]}_{cell[1]}', draw[0], collision[0] if collision else None))
     return out

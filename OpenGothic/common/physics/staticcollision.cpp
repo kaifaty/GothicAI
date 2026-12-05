@@ -7,6 +7,7 @@
 #include "resources.h"
 #include "settings.h"
 #include "worldcloth.h"
+#include "worldcollisionmesh.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 
 #include <chrono>
@@ -30,7 +31,8 @@ StaticCollision::Cache StaticCollision::gameCache(const PhysicsHost& host, bool 
   const auto inputs=Resources::wayHeightInputs(host.name());
   const auto& flags=Settings::physicsFlags();
   out.key={inputs.baseFingerprint,std::filesystem::path(host.name()).stem().string(),inputs.contentFingerprint,
-           uint32_t(flags.cloth)|(uint32_t(flags.movableVobs)<<1)|(uint32_t(split)<<2),clothRules()};
+           uint32_t(flags.cloth)|(uint32_t(flags.movableVobs)<<1)|(uint32_t(split)<<2)|
+           (uint32_t(!collisionMeshEnabled())<<3),clothRules()};
   return out;
   }
 

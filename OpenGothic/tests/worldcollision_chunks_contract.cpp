@@ -18,6 +18,8 @@
 #include "physics/dynamicworld.h"
 #include "physics/worldcloth.h"
 #include "physics/worldclothbundle.h"
+#include "physics/worldcollisionbuild.h"
+#include "physics/worldcollisionbundle.h"
 #include "physics/worldcollisionmesh.h"
 #include "resources.h"
 #include "worldchunkcook.h"
@@ -357,6 +359,242 @@ void fallbacks(const fs::path& root) {
 
 // ---- the base's NEWWORLD: the same bodies from both inputs ----
 
+void setCollisionMeshFlag(bool enabled) {
+  if(enabled)
+    unsetenv("OPENGOTHIC_COLLISION_MESH");
+  else
+    setenv("OPENGOTHIC_COLLISION_MESH","0",1);
+  }
+
+// Builds a dense 2x2-cell (128 m x 128 m) synthetic world spanning x in [0, 12800], z in [0, 12800]
+// with EARTH, STONE, WATER, named sector S:CELLAR and a disable_collision material, subdivided into
+// 16x16 quads per cell (2048 triangles) so Half A (--same) and Half B (coarse <= 5 cm) can be tested.
+asset::WorldMesh makeDenseD4World() {
+  asset::WorldMesh m;
+  auto makeMat = [](const char* name, asset::MaterialGroup grp, bool noCol=false) {
+    asset::Material mat {};
+    mat.name              = name;
+    mat.texture           = "GROUND.TGA";
+    mat.group             = grp;
+    mat.disable_collision = noCol;
+    return mat;
+    };
+  m.materials = {
+    makeMat("MAT_EARTH",   asset::MaterialGroup::EARTH, false),
+    makeMat("MAT_STONE",   asset::MaterialGroup::STONE, false),
+    makeMat("MAT_WATER",   asset::MaterialGroup::WATER, false),
+    makeMat("S:CELLAR",    asset::MaterialGroup::STONE, false),
+    makeMat("MAT_NOCOL",   asset::MaterialGroup::WOOD,  true),
+    };
+  m.features.push_back({{0.f,0.f},0xFFFFFFFFu,{0.f,1.f,0.f}});
+  constexpr int N = 32; // 32x32 quads across 2x2 cells (400 cm per step)
+  constexpr float step = 400.f;
+  m.vertices.reserve(size_t(N+1)*size_t(N+1) + 4);
+  for(int iz=0; iz<=N; ++iz)
+    for(int ix=0; ix<=N; ++ix) {
+      const float x = float(ix)*step;
+      const float z = float(iz)*step;
+      // Gentle slope + subtle 1.5 cm ripple on interior walkable ground (well within 5 cm budget).
+      const bool border = (ix==0 || ix==N || iz==0 || iz==N || ix==N/2 || iz==N/2);
+      const float ripple = border ? 0.f : 1.5f * std::sin(float(ix)*0.9f) * std::cos(float(iz)*0.9f);
+      const float y = (ix<N/2 ? 0.f : 0.1f*(x - float(N/2)*step)) + ripple;
+      m.vertices.push_back({x,y,z});
+      }
+  auto addTri = [&](uint32_t a, uint32_t b, uint32_t c, uint32_t mat) {
+    m.polygons.vertex_indices.push_back(a);
+    m.polygons.vertex_indices.push_back(b);
+    m.polygons.vertex_indices.push_back(c);
+    m.polygons.feature_indices.push_back(0);
+    m.polygons.feature_indices.push_back(0);
+    m.polygons.feature_indices.push_back(0);
+    m.polygons.material_indices.push_back(mat);
+    m.polygons.lightmap_indices.push_back(-1);
+    m.polygons.flags.push_back({});
+    };
+  for(int iz=0; iz<N; ++iz)
+    for(int ix=0; ix<N; ++ix) {
+      uint32_t mat = 0; // EARTH
+      if(ix>=N/2 && iz<N/2)
+        mat = 1; // STONE
+      else if(ix<N/2 && iz>=N/2)
+        mat = 2; // WATER
+      else if(ix>=N/2 && iz>=N/2)
+        mat = 3; // S:CELLAR
+      const uint32_t v00 = uint32_t(iz*(N+1)+ix);
+      const uint32_t v10 = uint32_t(iz*(N+1)+ix+1);
+      const uint32_t v01 = uint32_t((iz+1)*(N+1)+ix);
+      const uint32_t v11 = uint32_t((iz+1)*(N+1)+ix+1);
+      // Gothic world meshes use left-handed CW front-facing winding (PhysicVbo::addIndex swaps 1<->2 for Jolt CCW).
+      addTri(v00,v10,v01,mat);
+      addTri(v10,v11,v01,mat);
+      }
+  // Add a non-collidable overhang quad above the terrain.
+  const uint32_t base = uint32_t(m.vertices.size());
+  m.vertices.push_back({1000.f,500.f,1000.f});
+  m.vertices.push_back({5000.f,500.f,1000.f});
+  m.vertices.push_back({1000.f,500.f,5000.f});
+  m.vertices.push_back({5000.f,500.f,5000.f});
+  addTri(base+0,base+1,base+2,4);
+  addTri(base+1,base+3,base+2,4);
+  return m;
+  }
+
+void d4CollisionContract(const fs::path& root) {
+  const auto dir = root/"d4-dense";
+  const auto mesh = makeDenseD4World();
+  const WorldChunkSource src{"D4TEST.ZEN",12345,0xD4D4D4D4u};
+  writeWorldChunks(mesh,src,dir,ChunkId::Size);
+  cookWorldChunks(dir);
+
+  // 1. Half A ("same mesh first"): collision.wcol with simplify=false must match draw mesh bit-for-bit.
+  {
+    CollisionBuildOptions sameOpts;
+    sameOpts.simplify = false;
+    const auto stats = cookCollisionBundle(dir,{},{},sameOpts);
+    require(stats.written && stats.outputTriangles==stats.inputTriangles && stats.maxErrorCm==0.f,
+            "D4 Half A: --same collision.wcol must preserve exact triangle count and 0 error");
+    const auto loaded = load(dir,{});
+    require(loaded.input.mesh.has_value() && loaded.input.source==WorldCollisionInput::Source::CollisionBundle,
+            "D4 Half A: worldCollisionInput must select CollisionBundle");
+    require(loaded.input.probe().find("input=collision-bundle")!=std::string::npos,
+            "D4 Half A: probe must report input=collision-bundle");
+    const auto packed = comparePacked(loaded.landscape,*loaded.input.mesh);
+    require(packed.difference.empty(),"D4 Half A: PackedMesh PK_Physic must match draw mesh: "+packed.difference);
+    const auto drawProbe = StaticCollisionProbe::probe(loaded.landscape,loaded.cloth.original,loaded.table);
+    const auto colProbe  = StaticCollisionProbe::probe(*loaded.input.mesh,loaded.cloth.original,loaded.table);
+    require(StaticCollisionProbe::sameNavigation(drawProbe.navigation,colProbe.navigation),
+            "D4 Half A: navigation geometry must be byte-identical");
+    require(drawProbe.rays==colProbe.rays,"D4 Half A: all rays must match bit-for-bit");
+  }
+
+  // 2. Half B ("coarse mesh"): simplify=true with 5 cm tolerance must drastically reduce triangles
+  //    while keeping rays within <= 5 cm and preserving materials, water, sectors and 64 m chunk seams.
+  {
+    CollisionBuildOptions coarseOpts;
+    coarseOpts.simplify      = true;
+    coarseOpts.targetErrorCm = 5.0f;
+    const auto stats = cookCollisionBundle(dir,{},{},coarseOpts);
+    require(stats.written && stats.outputTriangles < stats.inputTriangles/4 && stats.maxErrorCm <= 5.0f,
+            "D4 Half B: coarse collision.wcol must reduce triangles >4x within 5 cm error (got "+
+            std::to_string(stats.inputTriangles)+" -> "+std::to_string(stats.outputTriangles)+
+            ", err="+std::to_string(stats.maxErrorCm)+")");
+    const auto loaded = load(dir,{});
+    require(loaded.input.mesh.has_value() && loaded.input.source==WorldCollisionInput::Source::CollisionBundle,
+            "D4 Half B: worldCollisionInput must select coarse CollisionBundle");
+
+    DynamicWorld dwDraw(nullptr,loaded.landscape,&loaded.cloth.original);
+    DynamicWorld dwCoarse(nullptr,*loaded.input.mesh,&loaded.cloth.original);
+    constexpr uint32_t landMask  = 1u<<DynamicWorld::C_Landscape;
+    constexpr uint32_t waterMask = 1u<<DynamicWorld::C_Water;
+    float maxHeightErr = 0.f;
+    size_t checkedRays = 0;
+    auto checkRay = [&](float x, float z, uint32_t mask) {
+      const auto a = StaticCollisionProbe::rayCast(dwDraw,{x,2000.f,z},{x,-500.f,z},mask);
+      const auto b = StaticCollisionProbe::rayCast(dwCoarse,{x,2000.f,z},{x,-500.f,z},mask);
+      require(a.hasHit==b.hasHit,"D4 Half B: ray hit mismatch at ("+std::to_string(x)+","+std::to_string(z)+")");
+      if(a.hasHit) {
+        const float dy = std::abs(a.point.y - b.point.y);
+        maxHeightErr = std::max(maxHeightErr,dy);
+        require(dy<=5.1f,"D4 Half B: ray height error "+std::to_string(dy)+" cm exceeds 5 cm");
+        require(a.material==b.material,"D4 Half B: ray material differs at ("+std::to_string(x)+","+std::to_string(z)+")");
+        const std::string sa = a.sector ? a.sector : "";
+        const std::string sb = b.sector ? b.sector : "";
+        require(sa==sb,"D4 Half B: ray sector differs ('"+sa+"' vs '"+sb+"')");
+        ++checkedRays;
+        }
+      };
+    // Interior grid rays across all 4 material/sector quadrants (staying inside outer rim).
+    for(float x=200.f; x<=12600.f; x+=800.f)
+      for(float z=200.f; z<=12600.f; z+=800.f) {
+        if(std::abs(x-6400.f)<5.f || std::abs(z-6400.f)<5.f)
+          continue; // skip exact material seam line where both sides meet
+        checkRay(x,z,landMask);
+        checkRay(x,z,waterMask);
+        }
+    // 64 m chunk boundary seam check at -1/0/+1 mm away from quadrant junction.
+    for(float along=400.f; along<=6000.f; along+=400.f)
+      for(float off:{-0.1f,0.f,0.1f}) {
+        const auto d = StaticCollisionProbe::rayCast(dwDraw,{6400.f+off,2000.f,along},{6400.f+off,-500.f,along},landMask);
+        const auto r = StaticCollisionProbe::rayCast(dwCoarse,{6400.f+off,2000.f,along},{6400.f+off,-500.f,along},landMask);
+        require(d.hasHit,"D4 Half B: reference draw ray must hit on 64 m chunk border");
+        require(r.hasHit,"D4 Half B: seam crack detected on 64 m chunk border");
+        ++checkedRays;
+        }
+    require(checkedRays>=200,"D4 Half B: expected >=200 checked rays");
+    std::printf("D4 coarse collision.wcol: %llu -> %llu tris, err<=%.2f cm (ray max dy=%.2f cm across %zu rays)\n",
+                static_cast<unsigned long long>(stats.inputTriangles),
+                static_cast<unsigned long long>(stats.outputTriangles),
+                double(stats.maxErrorCm),double(maxHeightErr),checkedRays);
+  }
+
+  // 3. Kill-switch OPENGOTHIC_COLLISION_MESH=0 must bypass collision.wcol and fall back to Chunks.
+  {
+    setCollisionMeshFlag(false);
+    const auto loaded = load(dir,{});
+    setCollisionMeshFlag(true);
+    require(loaded.input.mesh.has_value() && loaded.input.source==WorldCollisionInput::Source::Chunks,
+            "D4 kill-switch: OPENGOTHIC_COLLISION_MESH=0 must fall back to Chunks");
+  }
+
+  // 4. Corrupted collision.wcol must fall back gracefully to Chunks without failing load.
+  {
+    const auto colPath = cookedCollisionPath(dir);
+    const std::string junk = "corrupt-wcol";
+    gothicglb::writeFile(colPath,junk.data(),junk.size());
+    const auto loaded = load(dir,{});
+    require(loaded.input.mesh.has_value() && loaded.input.source==WorldCollisionInput::Source::Chunks,
+            "D4 fallback: corrupted collision.wcol must fall back to Chunks");
+    require(loaded.log.find("[world-collision]")!=std::string::npos,
+            "D4 fallback: corrupted collision.wcol must log a warning");
+    fs::remove(colPath);
+  }
+
+  // 5. Explicit role="collision" GLB in world.json (partial cells + draw fallback for others).
+  {
+    const auto glbDir = root/"d4-role-glb";
+    writeWorldChunks(mesh,src,glbDir,ChunkId::Size);
+    // Write a simplified 2-triangle collision GLB for cell 0_0 (covering x,z in [0,6400], y=0, EARTH).
+    asset::WorldMesh col00;
+    asset::Material earth {};
+    earth.name = "MAT_EARTH";
+    earth.texture = "GROUND.TGA";
+    earth.group = asset::MaterialGroup::EARTH;
+    col00.materials = {earth};
+    col00.vertices = {{0.f,0.f,0.f},{6400.f,0.f,0.f},{0.f,0.f,6400.f},{6400.f,0.f,6400.f}};
+    col00.polygons.vertex_indices = {0,1,2, 1,3,2};
+    col00.polygons.material_indices = {0,0};
+    writeCollisionGlb(col00,glbDir/"chunks/0_0_collision.glb");
+
+    // Rewrite chunks/0_0.glb string entry in world.json to an object entry with role="collision".
+    const auto wjPath = glbDir/"world.json";
+    auto wjBytes = gothicglb::readFile(wjPath);
+    std::string wj(wjBytes.begin(),wjBytes.end());
+    const std::string needle = "\"chunks/0_0.glb\"";
+    const auto pos = wj.find(needle);
+    require(pos!=std::string::npos,"D4 role=collision: expected chunks/0_0.glb in world.json");
+    wj.replace(pos,needle.size(),
+               "{\"cell\":[0,0],\"meshes\":[{\"file\":\"chunks/0_0.glb\",\"role\":\"draw\",\"level\":0},"
+               "{\"file\":\"chunks/0_0_collision.glb\",\"role\":\"collision\"}]}");
+    gothicglb::writeFile(wjPath,wj.data(),wj.size());
+
+    const auto loaded = load(glbDir,{},false);
+    require(loaded.input.mesh.has_value() && loaded.input.source==WorldCollisionInput::Source::CollisionGlb,
+            "D4 role=collision: worldCollisionInput must select CollisionGlb");
+    require(loaded.input.probe().find("input=collision-glb")!=std::string::npos,
+            "D4 role=collision: probe must report input=collision-glb");
+    require(loaded.input.mesh->polygons.material_indices.size() < loaded.landscape.polygons.material_indices.size(),
+            "D4 role=collision: partial collision GLB must reduce triangle count");
+    DynamicWorld dw(nullptr,*loaded.input.mesh,&loaded.cloth.original);
+    const auto r00 = StaticCollisionProbe::rayCast(dw,{3200.f,1000.f,3200.f},{3200.f,-500.f,3200.f},1u<<DynamicWorld::C_Landscape);
+    const auto r11 = StaticCollisionProbe::rayCast(dw,{9600.f,1000.f,9600.f},{9600.f,-500.f,9600.f},1u<<DynamicWorld::C_Landscape);
+    require(r00.hasHit && std::abs(r00.point.y)<0.1f && r00.material==asset::MaterialGroup::EARTH,
+            "D4 role=collision: cell 0_0 ray must hit collision GLB at y=0 EARTH");
+    require(r11.hasHit && r11.sector!=nullptr && std::string(r11.sector)=="S:CELLAR",
+            "D4 role=collision: cell 1_1 without collision GLB must fall back to draw mesh (S:CELLAR)");
+    std::puts("D4 role=collision GLB (partial + draw fallback) passed");
+  }
+  }
+
 // The two DynamicWorlds go through the shared probe (staticcollision_probe.h).
 struct WorldCollisionChunksContract {
   static void compare(const Loaded& loaded) {
@@ -397,14 +635,20 @@ struct WorldCollisionChunksContract {
     }
   };
 
-int main() {
+int main(int argc, char** argv) {
   try {
     TemporaryDirectory temporary;
     fs::create_directories(temporary.path);
+    if(argc==2 && std::string_view(argv[1])=="--d4") {
+      d4CollisionContract(temporary.path);
+      std::puts("World collision D4 contract passed");
+      return EXIT_SUCCESS;
+      }
     clothFixtures(temporary.path);
     stripFixtures(temporary.path);
     collisionFixture(temporary.path);
     fallbacks(temporary.path);
+    d4CollisionContract(temporary.path);
 
     const auto* gothic = std::getenv("GOTHIC_DIR");
     require(gothic!=nullptr && *gothic!='\0',"GOTHIC_DIR must point to a Gothic II installation");

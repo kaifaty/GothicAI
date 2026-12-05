@@ -48,6 +48,7 @@ struct ChunkCell {
   ChunkId                   id;
   std::vector<ChunkMeshRef> meshes; // in manifest order
   const std::string& drawFile() const; // the draw level 0 mesh, the one the reader loads
+  const std::string* collisionFile() const; // the collision mesh, or null when absent
   bool operator==(const ChunkCell&) const = default;
   };
 
