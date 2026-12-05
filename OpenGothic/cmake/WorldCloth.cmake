@@ -11,8 +11,10 @@ configure_file("${BASE_ROOT}/common/physics/clothworlddata.h.in"
   "${CMAKE_CURRENT_BINARY_DIR}/worldcloth-generated/clothworlddata.h" @ONLY)
 target_include_directories(gothic-base-runtime PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/worldcloth-generated")
 target_sources(gothic-base-runtime PRIVATE "${BASE_ROOT}/common/physics/worldcloth.cpp"
-  "${BASE_ROOT}/common/physics/worldclothbundle.cpp" "${BASE_ROOT}/common/physics/worldcollisionmesh.cpp")
-# The island search keeps the game's floating point (it was compiled with Jolt's PUBLIC options): no contraction
-# into fused multiply-adds, so the pins are the same on every machine that cooks or reads a bundle.
+  "${BASE_ROOT}/common/physics/worldclothbundle.cpp" "${BASE_ROOT}/common/physics/worldcollisionmesh.cpp"
+  "${BASE_ROOT}/common/physics/worldcollisionbundle.cpp" "${BASE_ROOT}/common/physics/worldcollisionbuild.cpp")
+target_link_libraries(gothic-base-runtime PRIVATE meshoptimizer)
+# The island search and collision simplification keep deterministic floating point across x86 and ARM.
 set_source_files_properties("${BASE_ROOT}/common/physics/worldcloth.cpp"
+  "${BASE_ROOT}/common/physics/worldcollisionbuild.cpp"
   PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>")

@@ -128,6 +128,13 @@ const std::string& ChunkCell::drawFile() const {
   fail("cell " + cellName(id) + " has no draw level 0 mesh");
   }
 
+const std::string* ChunkCell::collisionFile() const {
+  for(const auto& mesh:meshes)
+    if(mesh.role==ChunkMeshRole::Collision)
+      return &mesh.file;
+  return nullptr;
+  }
+
 WorldCellManifest readWorldChunkManifest(const std::filesystem::path& dir) {
   const auto bytes = readFile(dir/manifestName);
   rapidjson::Document doc;

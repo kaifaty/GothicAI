@@ -1,6 +1,7 @@
 #include "waymatrix.h"
 #include "loadprobe.h"
 #include "wayheights.h"
+#include "physics/worldcollisionmesh.h"
 #include "basestore.h"
 
 #include <Tempest/Log>
@@ -49,7 +50,7 @@ const WayHeights::Profile* WayMatrix::tryGroundProfile(const Tempest::Vec3& from
     const auto& flags=Settings::physicsFlags();
     heightCache=std::make_unique<WayHeights>(cacheRoot,WayHeights::Key{inputs.baseFingerprint,
        std::filesystem::path(world.name()).stem().string(),inputs.contentFingerprint,
-       uint32_t(flags.cloth)|(uint32_t(flags.movableVobs)<<1)});
+       uint32_t(flags.cloth)|(uint32_t(flags.movableVobs)<<1)|(uint32_t(!collisionMeshEnabled())<<3)});
     }
   return heightCache->tryProfile(from,to,stepHeight,slopeCos,*world.physic(),error);
   }
@@ -79,7 +80,9 @@ void WayMatrix::buildIndex() {
     }
   const auto& flags = Settings::physicsFlags();
   WayHeights heights(cacheRoot,{inputs.baseFingerprint,std::filesystem::path(world.name()).stem().string(),
-                               inputs.contentFingerprint,uint32_t(flags.cloth) | (uint32_t(flags.movableVobs)<<1)});
+                               inputs.contentFingerprint,
+                               uint32_t(flags.cloth) | (uint32_t(flags.movableVobs)<<1) |
+                               (uint32_t(!collisionMeshEnabled())<<3)});
   const auto keyed = std::chrono::steady_clock::now();
   indexPoints.clear();
   adjustWaypoints(wayPoints,heights);

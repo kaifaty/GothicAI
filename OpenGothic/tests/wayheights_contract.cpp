@@ -7,6 +7,7 @@
 #include "physics/dynamicworld.h"
 #include "physics/staticcollision.h"
 #include "physics/worldcloth.h"
+#include "physics/worldcollisionmesh.h"
 #include "resources.h"
 #include "settings.h"
 #include "world/wayheights.h"
@@ -347,8 +348,10 @@ struct WayHeightsContract {
     auto& scene=*gothic.world();
     auto& physics=*scene.wdynamic;
     CollisionSnapshot result;
-    if(const auto at=log.find("stage=physics_static "); at!=std::string::npos)
-      result.mark=log.substr(at,log.find('[',at)-at);
+    if(const auto at=log.find("[loadprobe] stage=physics_static "); at!=std::string::npos) {
+      const auto start=at+std::string_view("[loadprobe] ").size();
+      result.mark=log.substr(start,log.find('[',start)-start);
+      }
     for(auto at=log.find("[world-collision]");at!=std::string::npos;at=log.find("[world-collision]",at+1))
       ++result.worldCollisionLines;
     result.stats=physics.staticCollisionLoadStats();
@@ -467,6 +470,7 @@ struct WayHeightsContract {
   static void collisionRun(Gothic& gothic,const fs::path& root) {
     collisionFiles(root/"small");
     Environment wayHeightRays("OPENGOTHIC_WAYHEIGHT_CACHE","0");
+    Environment placedCensus("OPENGOTHIC_PLACED_CENSUS_CACHE","0");
     Environment cacheRoot("OPENGOTHIC_BASE_CACHE",(root/"base-cache").string());
     CollisionSnapshot built;
     {
@@ -500,7 +504,8 @@ struct WayHeightsContract {
             "WorldCloth::Algorithm: got '"+key.clothRules+"', expected '"+clothRulesKey()+"'");
     require(!warm.cache.root.empty() && key.base==inputs.baseFingerprint && key.world=="NEWWORLD" &&
             key.content==inputs.contentFingerprint && key.version==CollisionCache::BakeVersion &&
-            key.collisionFlags==(uint32_t(flags.cloth)|(uint32_t(flags.movableVobs)<<1)|(uint32_t(warm.split)<<2)),
+            key.collisionFlags==(uint32_t(flags.cloth)|(uint32_t(flags.movableVobs)<<1)|(uint32_t(warm.split)<<2)|
+                                 (uint32_t(!collisionMeshEnabled())<<3)),
             "the game's collision key must be the load's base, world, content fingerprint and flags");
     const StaticCollision::Input none=[]() -> const asset::WorldMesh& {
       throw std::runtime_error("the game's key must find the cache without the collision input");
@@ -509,6 +514,81 @@ struct WayHeightsContract {
     std::printf("NEWWORLD collision game key: cloth rules %s, flags %u, the cold load's file taken with it\n",
                 key.clothRules.c_str(),key.collisionFlags);
     collisionCompare(built,warm,"warm");
+    }
+
+  static void d4Parity(Gothic& gothic, const fs::path& root) {
+    Environment wayHeightRays("OPENGOTHIC_WAYHEIGHT_CACHE","0");
+    Environment placedCensus("OPENGOTHIC_PLACED_CENSUS_CACHE","0");
+    Environment cacheRoot("OPENGOTHIC_BASE_CACHE",(root/"base-cache").string());
+    Environment colCache("OPENGOTHIC_COLLISION_CACHE","1");
+    CollisionSnapshot drawCold, drawWarm, meshCold, meshWarm;
+    uintmax_t drawCacheBytes = 0, meshCacheBytes = 0;
+    {
+      Environment off("OPENGOTHIC_COLLISION_MESH","0");
+      drawCold = collisionLoad(gothic,"draw-cold");
+      drawWarm = collisionLoad(gothic,"draw-warm");
+      std::error_code ec;
+      const CollisionCache cc(drawCold.cache.root,drawCold.cache.key);
+      drawCacheBytes = fs::file_size(cc.path(),ec);
+    }
+    {
+      Environment on("OPENGOTHIC_COLLISION_MESH","1");
+      meshCold = collisionLoad(gothic,"d4-cold");
+      meshWarm = collisionLoad(gothic,"d4-warm");
+      std::error_code ec;
+      const CollisionCache cc(meshCold.cache.root,meshCold.cache.key);
+      meshCacheBytes = fs::file_size(cc.path(),ec);
+    }
+    require(drawCold.rays.size()==meshCold.rays.size(),"D4 parity: ray count differs");
+    size_t hitMismatch = 0, matMismatch = 0, secMismatch = 0, hits = 0;
+    size_t gt1 = 0, gt5 = 0;
+    float maxErr = 0.f;
+    std::vector<float> errs;
+    errs.reserve(drawCold.rays.size());
+    for(size_t i=0; i<drawCold.rays.size(); ++i) {
+      const auto& a = drawCold.rays[i];
+      const auto& b = meshCold.rays[i];
+      if(a.hit!=b.hit) {
+        ++hitMismatch;
+        continue;
+        }
+      if(!a.hit)
+        continue;
+      ++hits;
+      const float e = (a.point-b.point).length();
+      errs.push_back(e);
+      maxErr = std::max(maxErr,e);
+      if(e>1.f) ++gt1;
+      if(e>5.f) ++gt5;
+      if(a.material!=b.material) ++matMismatch;
+      if(a.sector!=b.sector) ++secMismatch;
+      }
+    std::sort(errs.begin(),errs.end());
+    auto pct = [&](double p) { return errs.empty() ? 0.f : errs[size_t(double(errs.size()-1)*p)]; };
+    require(drawCold.movement.size()==meshCold.movement.size(),"D4 parity: CV frame count differs");
+    float maxCvPos = 0.f;
+    size_t cvGroundDiff = 0;
+    for(size_t i=0; i<drawCold.movement.size(); ++i) {
+      const auto& a = drawCold.movement[i];
+      const auto& b = meshCold.movement[i];
+      maxCvPos = std::max(maxCvPos,(a.position-b.position).length());
+      if(a.grounded!=b.grounded) ++cvGroundDiff;
+      }
+    std::printf("D4 PARITY SUMMARY:\n"
+                "  draw  cold=%.1f ms (write=%.1f ms), warm read=%.1f ms, cache=%.2f MiB, nav=%zu+%zu tris, mark=%s\n"
+                "  d4    cold=%.1f ms (write=%.1f ms), warm read=%.1f ms, cache=%.2f MiB, nav=%zu+%zu tris, mark=%s\n"
+                "  rays=%zu hits=%zu hitMismatch=%zu matMismatch=%zu secMismatch=%zu | err cm: p50=%.4f p99=%.4f p999=%.4f max=%.4f (>1cm=%zu >5cm=%zu)\n"
+                "  CV frames=%zu maxPosErr=%.4f cm groundDiff=%zu\n",
+                drawCold.stats.buildMs,drawCold.stats.writeMs,drawWarm.stats.readMs,double(drawCacheBytes)/(1024.0*1024.0),
+                drawCold.navigation.triangles.size()/3,drawCold.navigation.waterTriangles.size()/3,drawCold.mark.c_str(),
+                meshCold.stats.buildMs,meshCold.stats.writeMs,meshWarm.stats.readMs,double(meshCacheBytes)/(1024.0*1024.0),
+                meshCold.navigation.triangles.size()/3,meshCold.navigation.waterTriangles.size()/3,meshCold.mark.c_str(),
+                drawCold.rays.size(),hits,hitMismatch,matMismatch,secMismatch,
+                double(pct(0.5)),double(pct(0.99)),double(pct(0.999)),double(maxErr),gt1,gt5,
+                drawCold.movement.size(),double(maxCvPos),cvGroundDiff);
+    require(meshWarm.stats.cacheHit,"D4 parity: warm D4 load must hit cache");
+    require(meshCold.mark.find("input=collision-bundle")!=std::string::npos,
+            "D4 parity: cold D4 load must read collision.wcol (got mark: "+meshCold.mark+")");
     }
 
   static void run(Gothic& gothic, const fs::path& root) {
@@ -541,13 +621,15 @@ struct WayHeightsContract {
 
 int main(int argc, char* argv[]) {
   try {
-    if(argc>2 || (argc==2 && std::string_view(argv[1])!="--baseline" && std::string_view(argv[1])!="--collision"))
-      throw std::runtime_error("usage: gothic-wayheights-contract [--baseline|--collision]");
+    if(argc>2 || (argc==2 && std::string_view(argv[1])!="--baseline" && std::string_view(argv[1])!="--collision" &&
+                  std::string_view(argv[1])!="--d4-parity"))
+      throw std::runtime_error("usage: gothic-wayheights-contract [--baseline|--collision|--d4-parity]");
     const auto* collisionOnly=std::getenv("OPENGOTHIC_COLLISION_CONTRACT_ONLY");
+    const bool d4ParityMode=(argc==2 && std::string_view(argv[1])=="--d4-parity");
     const bool collision=(argc==2 && std::string_view(argv[1])=="--collision") ||
                          (collisionOnly!=nullptr && std::string_view(collisionOnly)=="1");
     // The collision part reads World's physics_static load mark; the probe reads its switch once, before any load.
-    if(collision)
+    if(collision || d4ParityMode)
       setenv("OPENGOTHIC_LOADPROBE","1",1);
     const auto* game=std::getenv("GOTHIC_DIR");
     if(game==nullptr || *game=='\0')
@@ -561,7 +643,12 @@ int main(int argc, char* argv[]) {
     gothic.isNpcInDialogFn=[](const Npc*) { return false; };
     gothic.setupGlobalScripts();
     GameMusic music;
-    if(collision) {
+    if(d4ParityMode) {
+      TemporaryDirectory temporary;
+      WayHeightsContract::d4Parity(gothic,temporary.path);
+      std::puts("D4 parity check passed");
+      }
+    else if(collision) {
       TemporaryDirectory temporary;
       WayHeightsContract::collisionRun(gothic,temporary.path);
       std::puts("Collision cache contract passed");
