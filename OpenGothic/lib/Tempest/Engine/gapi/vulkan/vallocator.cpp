@@ -601,6 +601,33 @@ bool VAllocator::update(VBuffer &dest, const void *mem, size_t offset, size_t si
   return true;
   }
 
+void* VAllocator::mappedData(const VBuffer& buf) const {
+  if(buf.page.page==nullptr)
+    return nullptr;
+  const auto& dmem = buf.page.page->memory;
+  if(dmem.mapped==nullptr)
+    return nullptr;
+  return dmem.mapped + buf.page.offset;
+  }
+
+void VAllocator::flushMapped(VBuffer& buf, size_t offset, size_t size) {
+  if(size==0 || buf.page.page==nullptr)
+    return;
+  auto& page = buf.page;
+  const auto& dmem = page.page->memory;
+  if(dmem.mapped==nullptr || dmem.hostCoherent)
+    return;
+  VkMappedMemoryRange rgn={};
+  rgn.sType  = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+  rgn.memory = dmem.impl;
+  rgn.offset = page.offset + offset;
+  rgn.size   = size;
+  size_t shift = 0;
+  alignRange(rgn,provider.device->props.nonCoherentAtomSize,shift);
+  std::lock_guard<std::mutex> g(page.page->mmapSync);
+  vkFlushMappedMemoryRanges(dev,1,&rgn);
+  }
+
 bool VAllocator::read(VBuffer &src, void *mem, size_t offset, size_t size) {
   if(size==0)
     return true;

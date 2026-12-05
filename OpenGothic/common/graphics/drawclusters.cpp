@@ -506,11 +506,14 @@ void DrawClusters::markClusters(size_t id, size_t count) {
     const uint32_t lo = (b == firstB) ? (firstW & 63u) : 0u;
     const uint32_t hi = (b == lastB && ((lastW + 1u) & 63u) != 0u) ? ((lastW + 1u) & 63u) : 64u;
     const uint64_t bits = (hi == 64u ? ~uint64_t(0) : ((uint64_t(1) << hi) - 1u)) & (~uint64_t(0) << lo);
-    reinterpret_cast<std::atomic<uint64_t>&>(clustersDurtyL1[b]).fetch_or(bits, std::memory_order_relaxed);
+    auto& l1 = reinterpret_cast<std::atomic<uint64_t>&>(clustersDurtyL1[b]);
+    if((l1.load(std::memory_order_relaxed) & bits) != bits)
+      l1.fetch_or(bits, std::memory_order_relaxed);
     }
   uint32_t curMin = dirtyMinWord.load(std::memory_order_relaxed);
   while(firstW < curMin && !dirtyMinWord.compare_exchange_weak(curMin, firstW, std::memory_order_relaxed)) {}
   uint32_t curMax = dirtyMaxWord.load(std::memory_order_relaxed);
   while(lastW > curMax && !dirtyMaxWord.compare_exchange_weak(curMax, lastW, std::memory_order_relaxed)) {}
-  clustersDurtyBit.store(true, std::memory_order_release);
+  if(!clustersDurtyBit.load(std::memory_order_relaxed))
+    clustersDurtyBit.store(true, std::memory_order_release);
   }

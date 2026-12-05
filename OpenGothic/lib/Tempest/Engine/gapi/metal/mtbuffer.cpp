@@ -170,4 +170,16 @@ void MtBuffer::implUpdate(const void *data, size_t off, size_t size) {
   impl->didModifyRange(NS::Range(off,size));
   }
 
+void* MtBuffer::mappedData() {
+  if(impl==nullptr || impl->storageMode()==MTL::StorageModePrivate)
+    return nullptr;
+  return impl->contents();
+  }
+
+void MtBuffer::flushMapped(size_t off, size_t size) {
+  if(impl==nullptr || size==0 || impl->storageMode()!=MTL::StorageModeManaged)
+    return;
+  impl->didModifyRange(NS::Range(off,size));
+  }
+
 #endif

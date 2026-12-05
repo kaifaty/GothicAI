@@ -1050,8 +1050,10 @@ void VisualObjects::setAsGhost(size_t id, bool g) {
   }
 
 void VisualObjects::prepareGlobals(Encoder<CommandBuffer>& enc, uint8_t fId) {
-  instanceMem.commit(enc, fId);
+  // Commit small synchronous cluster patches before waking InstanceStorage's async
+  // direct-mapped upload thread, avoiding concurrent PCIe WC write contention.
   clustersMem.commit(enc, fId);
+  instanceMem.commit(enc, fId);
   drawCmd.commit(enc);
   bucketsMem.commit(enc, fId);
   }
