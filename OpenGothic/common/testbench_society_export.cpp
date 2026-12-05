@@ -31,6 +31,14 @@ using namespace testbench_detail;
 
 namespace {
 
+void setPilotVariable(const char* name, const char* value) {
+#if defined(_WIN32)
+  _putenv_s(name,value);
+#else
+  setenv(name,value,1);
+#endif
+  }
+
 std::pair<uint64_t,uint64_t> processMemoryBytes() {
   uint64_t rss = 0, peak = 0;
 #if defined(__APPLE__)
@@ -310,10 +318,10 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
     const auto path = writeExport(w,name);
     if(path.empty())
       return true;
-    setenv("OPENGOTHIC_SOCIETY_WORLD",path.c_str(),1);
-    setenv("OPENGOTHIC_SOCIETY_PILOT_GROUP","32",1);
-    setenv("OPENGOTHIC_SOCIETY_PILOT_WIDE","1",1);
-    setenv("OPENGOTHIC_SOCIETY_PILOT_EARLY","1",1);
+    setPilotVariable("OPENGOTHIC_SOCIETY_WORLD",path.c_str());
+    setPilotVariable("OPENGOTHIC_SOCIETY_PILOT_GROUP","32");
+    setPilotVariable("OPENGOTHIC_SOCIETY_PILOT_WIDE","1");
+    setPilotVariable("OPENGOTHIC_SOCIETY_PILOT_EARLY","1");
     w.startSocietyProjection(GameSession::clockRate());
     const bool active = w.persistentSocietyEnabled();
     say(std::string("society start: ")+(active ? "permanent pilot active":"projection inactive (world mismatch)"));
