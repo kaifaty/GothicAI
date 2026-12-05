@@ -784,13 +784,22 @@ void applyDecisions(World& w, const std::vector<std::string>& protectedIds) {
 // What the config gives this world: the state rows, each person's decay by traits and guild, the object kinds.
 void applyConfig(World& w, const std::unordered_map<std::string,std::vector<uint8_t>>& cards) {
   const auto& c = w.config;
+  const size_t n = w.npcs.size(), scales = c.scales.size(), needs = c.needs.size();
   w.stateRow.assign(w.stateNames.size(),NoState);
+  w.stateFillMask.assign(w.stateNames.size(),0u);
   for(size_t i=0; i<w.stateNames.size(); ++i) {
     const auto it = std::lower_bound(c.states.name.begin(),c.states.name.end(),w.stateNames[i]);
-    if(it!=c.states.name.end() && *it==w.stateNames[i])
-      w.stateRow[i] = uint16_t(it-c.states.name.begin());
+    if(it!=c.states.name.end() && *it==w.stateNames[i]) {
+      const uint16_t row = uint16_t(it-c.states.name.begin());
+      w.stateRow[i] = row;
+      uint64_t mask = 0;
+      const size_t lim = std::min<size_t>(needs,64);
+      for(size_t k=0; k<lim; ++k)
+        if(c.states.fill[size_t(row)*needs+k]>0)
+          mask |= uint64_t(1u)<<k;
+      w.stateFillMask[i] = mask;
+      }
     }
-  const size_t n = w.npcs.size(), scales = c.scales.size(), needs = c.needs.size();
   w.npcCard.assign(n,0);
   w.npcScale.assign(n*scales,uint8_t(c.middle));
   w.npcDecay.assign(n*needs,0.0);

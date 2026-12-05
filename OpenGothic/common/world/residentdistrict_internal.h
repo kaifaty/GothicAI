@@ -51,6 +51,37 @@ inline uint64_t packCell(int32_t x, int32_t z) {
   return (uint64_t(uint32_t(x))<<32) | uint32_t(z);
   }
 
+// Exact 32x32 chunk occupancy bitmap for x,z in [-16..15] (covers [-1024m..+1024m], zero hash collisions).
+constexpr int32_t CellGridMin  = -16;
+constexpr int32_t CellGridMax  = 15;
+constexpr int32_t CellGridSpan = 32;
+
+inline void markCellMask(std::array<uint64_t,16>& mask, bool& full, int32_t x, int32_t z) noexcept {
+  if(x<CellGridMin || x>CellGridMax || z<CellGridMin || z>CellGridMax) {
+    full = true;
+    return;
+    }
+  const uint32_t bit = uint32_t((z-CellGridMin)*CellGridSpan+(x-CellGridMin));
+  mask[bit>>6] |= uint64_t(1u)<<(bit & 63u);
+  }
+
+inline bool testCellMaskRect(const std::array<uint64_t,16>& mask, bool full,
+                             int32_t loX, int32_t hiX, int32_t loZ, int32_t hiZ) noexcept {
+  if(full)
+    return true;
+  if(loX<CellGridMin || hiX>CellGridMax || loZ<CellGridMin || hiZ>CellGridMax)
+    return true;
+  for(int32_t z=loZ; z<=hiZ; ++z) {
+    const uint32_t rowBase = uint32_t((z-CellGridMin)*CellGridSpan);
+    for(int32_t x=loX; x<=hiX; ++x) {
+      const uint32_t bit = rowBase+uint32_t(x-CellGridMin);
+      if((mask[bit>>6] & (uint64_t(1u)<<(bit & 63u)))!=0)
+        return true;
+      }
+    }
+  return false;
+  }
+
 std::string compressBytes(std::string_view raw);
 std::string decompressBytes(std::string_view compressed, uint32_t rawSize);
 std::vector<Society::Time> computeShifts(const Society::World& data);
@@ -261,7 +292,6 @@ struct ResidentDistrict::Timeline {
 
   const WorldTemplate*                               tpl = nullptr;
   Society::Sim                                       sim;
-  Society::DecisionBatch                             batch;
   std::vector<Society::Choice>                       choices;
   std::vector<Group>                                 groups;
   std::vector<uint32_t>                              freeGroups;
@@ -277,11 +307,14 @@ struct ResidentDistrict::Timeline {
   int32_t                                            maxCellX = std::numeric_limits<int32_t>::min();
   int32_t                                            minCellZ = std::numeric_limits<int32_t>::max();
   int32_t                                            maxCellZ = std::numeric_limits<int32_t>::min();
+  std::array<uint64_t,16>                            cellMask{};
+  bool                                               cellMaskFull = false;
   bool                                               spatialBuilt = false;
   uint64_t                                           prepareNs = 0, batchNs = 0;
 
   Timeline(const WorldTemplate& t, Society::Sim state)
     : tpl(&t), sim(std::move(state)) {
+    Society::reserveQueue(sim);
     recomputeBounds();
     }
 
@@ -294,22 +327,36 @@ struct ResidentDistrict::Timeline {
            (id>=tpl->clockCount() && !Society::isGuestActive(sim,id));
     }
 
-  void expandBoundsForPoint(uint32_t pt, int32_t margin) {
-    const auto& p = sim.world->points.pos[pt];
-    const auto c  = ChunkId::fromPosition(p[0],p[2]);
-    minCellX = std::min(minCellX,c.x-margin);
-    maxCellX = std::max(maxCellX,c.x+margin);
-    minCellZ = std::min(minCellZ,c.z-margin);
-    maxCellZ = std::max(maxCellZ,c.z+margin);
-    }
-
   void noteBoundsForSlot(uint32_t id) {
     if(id>=sim.s.place.size() || isSlotInactive(id))
       return;
     const bool moving = (sim.s.flags[id]&Society::Moving)!=0;
-    expandBoundsForPoint(sim.s.place[id],moving ? 1 : 0);
-    if(moving)
-      expandBoundsForPoint(sim.s.dest[id],1);
+    const auto& p0 = sim.world->points.pos[sim.s.place[id]];
+    const auto c0  = ChunkId::fromPosition(p0[0],p0[2]);
+    if(!moving) {
+      minCellX = std::min(minCellX,c0.x);
+      maxCellX = std::max(maxCellX,c0.x);
+      minCellZ = std::min(minCellZ,c0.z);
+      maxCellZ = std::max(maxCellZ,c0.z);
+      if(!cellMaskFull)
+        residentdistrict_detail::markCellMask(cellMask,cellMaskFull,c0.x,c0.z);
+      return;
+      }
+    const auto& p1 = sim.world->points.pos[sim.s.dest[id]];
+    const auto c1  = ChunkId::fromPosition(p1[0],p1[2]);
+    const int32_t loX = std::min(c0.x,c1.x)-1;
+    const int32_t hiX = std::max(c0.x,c1.x)+1;
+    const int32_t loZ = std::min(c0.z,c1.z)-1;
+    const int32_t hiZ = std::max(c0.z,c1.z)+1;
+    minCellX = std::min(minCellX,loX);
+    maxCellX = std::max(maxCellX,hiX);
+    minCellZ = std::min(minCellZ,loZ);
+    maxCellZ = std::max(maxCellZ,hiZ);
+    if(!cellMaskFull) {
+      for(int32_t x=loX; x<=hiX && !cellMaskFull; ++x)
+        for(int32_t z=loZ; z<=hiZ && !cellMaskFull; ++z)
+          residentdistrict_detail::markCellMask(cellMask,cellMaskFull,x,z);
+      }
     }
 
   void recomputeBounds() {
@@ -317,9 +364,17 @@ struct ResidentDistrict::Timeline {
     maxCellX = std::numeric_limits<int32_t>::min();
     minCellZ = std::numeric_limits<int32_t>::max();
     maxCellZ = std::numeric_limits<int32_t>::min();
+    cellMask = {};
+    cellMaskFull = false;
     const size_t n = sim.s.place.size();
     for(uint32_t i=0; i<n; ++i)
       noteBoundsForSlot(i);
+    }
+
+  bool mayOverlap(int32_t loX, int32_t hiX, int32_t loZ, int32_t hiZ) const noexcept {
+    if(maxCellX<loX || minCellX>hiX || maxCellZ<loZ || minCellZ>hiZ)
+      return false;
+    return residentdistrict_detail::testCellMaskRect(cellMask,cellMaskFull,loX,hiX,loZ,hiZ);
     }
 
   void clearSpatialIndex() {
@@ -351,6 +406,8 @@ struct ResidentDistrict::Timeline {
     maxCellX = std::numeric_limits<int32_t>::min();
     minCellZ = std::numeric_limits<int32_t>::max();
     maxCellZ = std::numeric_limits<int32_t>::min();
+    cellMask = {};
+    cellMaskFull = false;
     const size_t n = sim.s.place.size();
     groupOf.assign(n,residentdistrict_detail::NoGroup);
     prevInGroup.assign(n,Society::NoNpc);
@@ -360,7 +417,9 @@ struct ResidentDistrict::Timeline {
     }
 
   void trimTemporaryBuffers() {
-    residentdistrict_detail::trimBatch(batch,choices);
+    choices.clear();
+    if(choices.capacity()>residentdistrict_detail::BatchKeepLimit)
+      choices.shrink_to_fit();
     if(sim.s.batch.size()==0 && sim.s.batch.menu.capacity()>residentdistrict_detail::BatchKeepLimit*Society::MenuSize) {
       const size_t stride = sim.s.batch.stride;
       sim.s.batch = Society::DecisionBatch{};
@@ -397,10 +456,11 @@ struct ResidentDistrict::Timeline {
       sim.s.now = now;
       return;
       }
+    size_t rows = 0;
     do {
-      Society::advanceToMenu(sim,batch,now);
-      if(batch.size()) {
-        Society::teacher(sim,batch,choices);
+      rows = Society::advanceToMenuInPlace(sim,now);
+      if(rows) {
+        Society::teacher(sim,sim.s.batch,choices);
         Society::act(sim,choices);
         }
       for(const auto& e:Society::drainEvents(sim))
@@ -410,13 +470,8 @@ struct ResidentDistrict::Timeline {
           else
             noteBoundsForSlot(e.npc);
           }
-      } while(batch.size());
-    residentdistrict_detail::trimBatch(batch,choices);
-    if(sim.s.batch.size()==0 && sim.s.batch.menu.capacity()>residentdistrict_detail::BatchKeepLimit*Society::MenuSize) {
-      const size_t stride = sim.s.batch.stride;
-      sim.s.batch = Society::DecisionBatch{};
-      sim.s.batch.stride = stride;
-      }
+      } while(rows);
+    trimTemporaryBuffers();
     }
 
   void collectMassArrivals() {
@@ -523,6 +578,8 @@ struct ResidentDistrict::Timeline {
           maxCellX = std::max(maxCellX,x);
           minCellZ = std::min(minCellZ,z);
           maxCellZ = std::max(maxCellZ,z);
+          if(!cellMaskFull)
+            residentdistrict_detail::markCellMask(cellMask,cellMaskFull,x,z);
           }
         };
       addCell(prev.x,prev.z);
@@ -593,15 +650,25 @@ struct ResidentDistrict::Region {
   mutable uint32_t                       triggerHeapHandle = DueHeap::InvalidHandle;
   Society::Time                          cachedNextEvent = std::numeric_limits<Society::Time>::max();
   int32_t                                cachedMinX = 0, cachedMaxX = -1, cachedMinZ = 0, cachedMaxZ = -1;
+  std::array<uint64_t,16>                cachedCellMask{};
+  bool                                   cachedCellMaskFull = false;
 
   bool isBusy() const { return inBgStep || inPrepCopy; }
 
+  bool cachedMayOverlap(int32_t loX, int32_t hiX, int32_t loZ, int32_t hiZ) const noexcept {
+    if(cachedMaxX<loX || cachedMinX>hiX || cachedMaxZ<loZ || cachedMinZ>hiZ)
+      return false;
+    return residentdistrict_detail::testCellMaskRect(cachedCellMask,cachedCellMaskFull,loX,hiX,loZ,hiZ);
+    }
+
   void refreshCache() {
-    cachedNextEvent = front->nextEventTime();
-    cachedMinX      = front->minCellX;
-    cachedMaxX      = front->maxCellX;
-    cachedMinZ      = front->minCellZ;
-    cachedMaxZ      = front->maxCellZ;
+    cachedNextEvent    = front->nextEventTime();
+    cachedMinX         = front->minCellX;
+    cachedMaxX         = front->maxCellX;
+    cachedMinZ         = front->minCellZ;
+    cachedMaxZ         = front->maxCellZ;
+    cachedCellMask     = front->cellMask;
+    cachedCellMaskFull = front->cellMaskFull;
     }
 
   Society::Time publishWakeTime() const {
