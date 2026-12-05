@@ -332,9 +332,9 @@ std::pair<uint32_t, uint32_t> VisualObjects::Item::meshSlice() const {
   return std::make_pair(obj.iboOff, obj.iboLen);
   }
 
-uint16_t VisualObjects::Item::bucketId() const {
+uint32_t VisualObjects::Item::bucketId() const {
   if(owner==nullptr)
-    return 0xFFFFu;
+    return UINT32_MAX;
   return owner->objects[id].bucketId.toInt();
   }
 
@@ -833,7 +833,7 @@ void VisualObjects::setInstanceHistory(bool enabled) {
   instanceMem.setHistory(enabled);
   }
 
-uint32_t VisualObjects::clusterId(const PackedMesh::Cluster* cx, size_t firstMeshlet, size_t meshletCount, uint16_t bucketId,
+uint32_t VisualObjects::clusterId(const PackedMesh::Cluster* cx, size_t firstMeshlet, size_t meshletCount, uint32_t bucketId,
                                   uint16_t commandId, std::span<const PackedMesh::ClusterLevel> levels, uint32_t instanceId) {
   if(commandId==uint16_t(-1))
     return uint32_t(-1);
@@ -843,7 +843,7 @@ uint32_t VisualObjects::clusterId(const PackedMesh::Cluster* cx, size_t firstMes
   return uint32_t(ret);
   }
 
-uint32_t VisualObjects::clusterId(const DrawBuckets::Bucket& bucket, size_t firstMeshlet, size_t meshletCount, uint16_t bucketId, uint16_t commandId) {
+uint32_t VisualObjects::clusterId(const DrawBuckets::Bucket& bucket, size_t firstMeshlet, size_t meshletCount, uint32_t bucketId, uint16_t commandId) {
   if(commandId==uint16_t(-1))
     return uint32_t(-1);
 

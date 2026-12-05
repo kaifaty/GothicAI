@@ -16,13 +16,15 @@ Landscape::Landscape(VisualObjects& visual, const PackedMesh &packed, LandscapeS
   }
 
 Landscape::Landscape(VisualObjects& visual, const PackedMesh& packed, LandscapePages& pages, const Vec3& texturePosition,
-                     LandscapeSeamField* seams, const ChunkId* chunkId)
+                     LandscapeSeamField* seams, const ChunkId* chunkId,
+                     const LandscapeSeamField::RawChunk* rawSeams, bool immediateSeamCommit)
   :visual(visual),mesh(packed,pages) {
-  init(packed,false,&texturePosition,seams,chunkId);
+  init(packed,false,&texturePosition,seams,chunkId,rawSeams,immediateSeamCommit);
   }
 
 void Landscape::init(const PackedMesh& packed, bool wholeWorld, const Vec3* texturePosition,
-                     LandscapeSeamField* seams, const ChunkId* chunkId) {
+                     LandscapeSeamField* seams, const ChunkId* chunkId,
+                     const LandscapeSeamField::RawChunk* rawSeams, bool immediateSeamCommit) {
   if(packed.indices.empty())
     return;
   auto&      device = Resources::device();
@@ -96,10 +98,14 @@ void Landscape::init(const PackedMesh& packed, bool wholeWorld, const Vec3* text
     }
 
   if(seams!=nullptr) {
-    if(chunkId!=nullptr)
-      seams->addChunk(*chunkId, packed, seamSubs);
-    else
+    if(chunkId!=nullptr) {
+      if(rawSeams!=nullptr)
+        seams->addPrecomputedChunk(*chunkId, *rawSeams, seamSubs, immediateSeamCommit);
+      else
+        seams->addChunk(*chunkId, packed, seamSubs, immediateSeamCommit);
+      } else {
       seams->addWholeWorld(packed, seamSubs);
+      }
     }
 
   for(size_t k=0; k<2; ++k) {

@@ -67,7 +67,7 @@ class TreeBoughRender {
       uint32_t unit = 0; // the vertex path: indices of a node's class; the mesh path: nodes of a workgroup
       };
 
-    uint32_t command(const Material& material, uint16_t bucket, uint32_t unit);
+    uint32_t command(const Material& material, uint32_t bucket, uint32_t unit);
     void registerAsset(const StaticMesh& mesh, Asset& asset);
     void uploadData();
     void uploadReference();

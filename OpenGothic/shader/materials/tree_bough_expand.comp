@@ -233,7 +233,7 @@ void main() {
         }
       }
     barrier();
-    const uint bucket = cluster.bucketId_commandId >> 16u;
+    const uint bucket = cluster.bucketId;
 #ifdef TREE_COVERAGE
     const uint probeId = clusterId+1u;
 #else

@@ -94,13 +94,11 @@ void mainClusters() {
     return; // a slot the meshlets' pass reserved and found no meshlet for (vsm_cull_meshlets.comp)
   const uint  instanceId = cluster.x;
   const uint  meshletId  = cluster.y;
-  const uint  commandId  = cluster.z & 0xFFFF;
-  const uint  bucketId   = cluster.z >> 16;
+  const uint  bucketId   = cluster.z;
+  const uint  commandId  = cluster.w >> 16u;
+  const uint  pageId     = cluster.w & 0x1FFFu;
 #if defined(GEOMETRY_STATS)
-  const uint  pageId     = cluster.w & 0xFFFFu;
-  sumGeometry(cluster.w, pageId, bucketId, meshletId);
-#else
-  const uint  pageId     = cluster.w;
+  sumGeometry((cluster.w & 0xE000u) << 3u, pageId, bucketId, meshletId);
 #endif
 
   uint writeOffset = cmd[commandId].writeOffset;

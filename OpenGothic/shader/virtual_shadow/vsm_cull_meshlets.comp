@@ -65,7 +65,7 @@ Instance pullInstance(uint i) {
 
 // the meshlets of a cluster that cast a shadow: of strands, the first part of the list
 int shadowMeshlets(const Cluster cluster) {
-  if(cluster.instanceId!=0xFFFFFFFF && (bucket[cluster.bucketId_commandId >> 16].flags & BK_STRAND)!=0u)
+  if(cluster.instanceId!=0xFFFFFFFF && (bucket[cluster.bucketId].flags & BK_STRAND)!=0u)
     return strandShadowMeshlets(cluster.meshletCount, pullInstance(cluster.instanceId).fatness);
   return cluster.meshletCount;
   }
@@ -118,12 +118,12 @@ void cullCandidate(const uint c) {
     sPass = 0;
     if(emit) {
       sBase = atomicAdd(vsm.header.meshletCount, cand.z);
-      atomicAdd(cmd[cluster.bucketId_commandId & 0xFFFF].instanceCount, cand.z);
+      atomicAdd(cmd[cluster.commandId].instanceCount, cand.z);
       }
     }
   barrier();
 
-  const uint bId     = cluster.bucketId_commandId >> 16;
+  const uint bId     = cluster.bucketId;
   uint       first   = VSM_NO_SPHERES;
   Instance   obj;
   float      scale   = 1;
@@ -143,16 +143,17 @@ void cullCandidate(const uint c) {
   const uint data  = vsm.pageList[entry];
 #if defined(GEOMETRY_STATS)
   const uint geometry = sc.commandId & VSM_GEOMETRY_MASK;
-  const uint payloadEntry = entry | (lod1 ? ((geometry & VSM_GEOMETRY_PROBE) | VSM_GEOMETRY_COARSE) : geometry);
+  const uint geomBits = (lod1 ? ((geometry & VSM_GEOMETRY_PROBE) | VSM_GEOMETRY_COARSE) : geometry) >> 3u;
+  const uint payloadEntry = (cluster.commandId << 16u) | (geomBits & 0xE000u) | (entry & 0x1FFFu);
 #else
-  const uint payloadEntry = entry;
+  const uint payloadEntry = (cluster.commandId << 16u) | (entry & 0x1FFFu);
 #endif
   for(int i=int(lane); i<count; i+=int(gl_WorkGroupSize.x)) {
     if(first!=VSM_NO_SPHERES && !meshletInEntry(spheres[first + uint(i)], obj, scale, pad, data))
       continue;
     const uint at = atomicAdd(sPass, 1);
     if(emit && at<cand.z)
-      payload[sBase + at] = uvec4(cluster.instanceId, cluster.firstMeshlet + uint(i), cluster.bucketId_commandId, payloadEntry);
+      payload[sBase + at] = uvec4(cluster.instanceId, cluster.firstMeshlet + uint(i), cluster.bucketId, payloadEntry);
     }
   barrier();
 

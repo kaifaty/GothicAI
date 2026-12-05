@@ -158,10 +158,14 @@ struct IndirectCmd {
 
 struct Cluster {
   vec4  sphere;
-  uint  bucketId_commandId;
+  uint  bucketId;
+  uint  commandId;
   uint  firstMeshlet;
   int   meshletCount;
   uint  instanceId;
+  uint  pad0;
+  uint  pad1;
+  uint  pad2;
   };
 
 struct ShadowCluster {
@@ -175,7 +179,7 @@ Cluster applyShadowCluster(Cluster cluster, ShadowCluster sc) {
   if(sc.meshletCount>0) {
     cluster.firstMeshlet = sc.firstMeshlet;
     cluster.meshletCount = sc.meshletCount;
-    cluster.bucketId_commandId = bitfieldInsert(cluster.bucketId_commandId, sc.commandId, 0, 16);
+    cluster.commandId    = sc.commandId & 0xFFFFu;
     }
   return cluster;
   }

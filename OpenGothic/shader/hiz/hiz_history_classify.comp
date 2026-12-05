@@ -160,7 +160,7 @@ void main() {
     return;
 
   const Cluster cluster = clusters[id];
-  const Bucket bucket = buckets[cluster.bucketId_commandId >> 16u];
+  const Bucket bucket = buckets[cluster.bucketId];
   if(push.phase == 0u) {
     uint flags = status[id];
     if((bucket.flags & BK_CANOPY) != 0u)
