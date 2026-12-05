@@ -247,8 +247,10 @@ struct AiBridge::Impl final {
   PlayerVoice                  playerVoice;
   std::unordered_map<std::string,std::string> lastLine;  // npc -> line it speaks (or spoke) last
   std::unordered_set<std::string>             voicing;   // the director's lines the server is asked to voice
-  std::unordered_map<std::string,std::string> originalLines;  // original line sent with `say` -> npc, until it starts
-  std::unordered_map<std::string,std::string> originalTo;     // ...-> the npc it is said to (v15), if not the hero
+  struct OriginalLine {
+    std::string npc, to, wireId;
+    };
+  std::unordered_map<std::string,OriginalLine> originalLines; // archive key -> pending say command
   std::unique_ptr<ChatOverlay> chat;
   Necromancy                   necro;
   // v56: the final card at any end of the game (docs/achievements.md)

@@ -34,7 +34,7 @@ STORYGRAPH = REPO / "OpenGothic" / "ai_bridge" / "storygraph" / "build" / "story
 DEFAULT_OUT = Path.home() / ".local/share/gothic-ai/voices/original"
 TARGET_S = (20.0, 28.0)
 GAP_S = 0.35
-ALGORITHM_VERSION = 3
+ALGORITHM_VERSION = 4
 ORIGINAL_LINES = json.loads(Path(__file__).with_name("original_lines.json").read_text())
 log = logging.getLogger(__name__)
 
@@ -87,7 +87,7 @@ LINE = re.compile(r"(.*)_(\d+)_(\d+)$")
 
 def _wav_name(name: str) -> str:
     # The prepared OU and audio index both preserve the source bytes as U+00xx.
-    return name.encode("latin1").decode("cp1251").upper()
+    return name.encode("latin1").upper().decode("latin1")
 
 
 def speech_index(selected: base.Base) -> dict[str, tuple[base.Base, str]]:

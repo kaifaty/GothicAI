@@ -14,10 +14,10 @@ from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
 
-from gothic_ai.gamedata import base, storygraph
+from gothic_ai.gamedata import base, script_symbol, storygraph
 
 HERO_VOICE = "15"
-_WAV_NAME = re.compile(rb"([A-Za-z0-9_]+)\.WAV")
+_WAV_NAME = re.compile(rb"([A-Za-z0-9_\x80-\xff]+)\.WAV")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
@@ -90,13 +90,13 @@ def lines_from_messages(messages: Iterable[tuple[bytes, str]]) -> dict[str, str]
     lines: dict[str, str] = {}
     for name, text in messages:
         if match := _WAV_NAME.fullmatch(name):
-            lines[match[1].decode("ascii").upper()] = text.strip()
+            lines[match[1].upper().decode("latin1")] = text.strip()
     return lines
 
 
 def npc_dialog_key(symbol: str) -> str:
     """`NONE_100_XARDAS` -> `XARDAS`, `VLK_408_JORA` -> `JORA`: the part after the numeric id."""
-    parts = symbol.upper().split("_")
+    parts = script_symbol(symbol).split("_")
     for i, part in enumerate(parts):
         if part.isdigit():
             return "_".join(parts[i + 1 :])

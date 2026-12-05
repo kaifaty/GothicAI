@@ -227,8 +227,9 @@ void Detail::ImplMacOSApi::onTextInput(Tempest::Window& window, std::string_view
 - (NSArray*)validAttributesForMarkedText { return @[]; }
 - (void)setMarkedText:(id)value selectedRange:(NSRange)range replacementRange:(NSRange)replacement {
   NSString* text = [value isKindOfClass:[NSAttributedString class]] ? [value string] : value;
+  NSString* copy = [text copy];
   [marked release];
-  marked = [text copy];
+  marked = copy;
   selection = range;
   }
 - (void)unmarkText {
@@ -238,9 +239,12 @@ void Detail::ImplMacOSApi::onTextInput(Tempest::Window& window, std::string_view
   }
 - (void)insertText:(id)value replacementRange:(NSRange)replacement {
   NSString* text = [value isKindOfClass:[NSAttributedString class]] ? [value string] : value;
+  [text retain];
   [self unmarkText];
-  if(owner && text.UTF8String)
-    Detail::ImplMacOSApi::onTextInput(*owner,std::string_view(text.UTF8String,[text lengthOfBytesUsingEncoding:NSUTF8StringEncoding]));
+  const char* bytes = text.UTF8String;
+  if(owner && bytes)
+    Detail::ImplMacOSApi::onTextInput(*owner,std::string_view(bytes,[text lengthOfBytesUsingEncoding:NSUTF8StringEncoding]));
+  [text release];
   }
 - (NSAttributedString*)attributedSubstringForProposedRange:(NSRange)range actualRange:(NSRangePointer)actual {
   if(range.location==NSNotFound || range.location>=[marked length])
@@ -263,10 +267,12 @@ void Detail::ImplMacOSApi::onTextInput(Tempest::Window& window, std::string_view
 
 @interface TempestWindowDelegate : NSObject<NSWindowDelegate> {
   @public Tempest::Window* owner;
+  @public TempestTextView* textView;
   @public CVDisplayLinkRef displayLink;
   @public std::atomic_bool hasPendingFrame;
   }
 - (void)dispatchRenderer;
+- (void)detach;
 @end
 
 static CVReturn displayLinkCallback(CVDisplayLinkRef /*displayLink*/,
@@ -295,8 +301,17 @@ static CVReturn displayLinkCallback(CVDisplayLinkRef /*displayLink*/,
   return self;
   }
 
+- (void)detach {
+  owner = nullptr;
+  textView->owner = nullptr;
+  if(displayLink)
+    CVDisplayLinkStop(displayLink);
+  }
+
 - (void)dealloc {
-  CVDisplayLinkStop(displayLink);
+  if(displayLink)
+    CVDisplayLinkRelease(displayLink);
+  [textView release];
   [super dealloc];
   }
 
@@ -311,9 +326,10 @@ static CVReturn displayLinkCallback(CVDisplayLinkRef /*displayLink*/,
 
 - (void)windowDidResignKey:(NSNotification *)notification {
   NSWindow* wnd  = [notification object];
-  TempestTextView* view = (TempestTextView*)wnd.contentView;
-  [view.inputContext discardMarkedText];
-  [view unmarkText];
+  if([textView hasMarkedText]) {
+    [textView.inputContext discardMarkedText];
+    [textView unmarkText];
+    }
   Detail::ImplMacOSApi::onDidResignKey(owner,wnd);
   }
 
@@ -324,7 +340,8 @@ static CVReturn displayLinkCallback(CVDisplayLinkRef /*displayLink*/,
 
 - (void)dispatchRenderer{
   hasPendingFrame.store(false);
-  Detail::ImplMacOSApi::onDisplayLink(owner);
+  if(owner)
+    Detail::ImplMacOSApi::onDisplayLink(owner);
   }
 @end
 
@@ -336,12 +353,12 @@ static SystemApi::Window* createWindow(Tempest::Window *owner,
     styleMask:NSWindowStyleMaskTitled
     backing:NSBackingStoreBuffered
     defer:NO];
+  [wnd setReleasedWhenClosed:NO];
 
   TempestTextView* view = [[TempestTextView alloc] initWithFrame:wnd.contentView.bounds];
   view->owner = owner;
   [wnd setContentView:view];
   [wnd makeFirstResponder:view];
-  [view release];
   [wnd cascadeTopLeftFromPoint:NSMakePoint(20,20)];
   [wnd setTitle:UnlocalizedString(@"Tempest")];
   [wnd makeKeyAndOrderFront:nil];
@@ -365,11 +382,10 @@ static SystemApi::Window* createWindow(Tempest::Window *owner,
 
   TempestWindowDelegate* delegate = [TempestWindowDelegate new];
   delegate->owner = owner;
+  delegate->textView = view;
 
   [wnd setDelegate: delegate];
   [wnd orderFrontRegardless];
-
-  [delegate release];
 
   return reinterpret_cast<SystemApi::Window*>(wnd);
   }
@@ -470,7 +486,12 @@ SystemApi::Window *MacOSApi::implCreateWindow(Tempest::Window *owner, SystemApi:
   }
 
 void MacOSApi::implDestroyWindow(SystemApi::Window *w) {
-  NSWindow* wnd   = reinterpret_cast<NSWindow*>(w);
+  NSWindow* wnd = reinterpret_cast<NSWindow*>(w);
+  TempestWindowDelegate* delegate = (TempestWindowDelegate*)wnd.delegate;
+  [wnd setDelegate:nil];
+  [delegate detach];
+  [wnd close];
+  [delegate release];
   [wnd release];
   }
 
@@ -686,17 +707,20 @@ void MacOSApi::implProcessEvents(SystemApi::AppCallBack&) {
         if(k==key)
           kt = Event::KeyType(Event::K_A+(&k-keyTable));
 
-      TempestTextView* view = (TempestTextView*)wnd.contentView;
-      if(eType==Event::KeyDown && [view hasMarkedText]) {
+      if(eType==Event::KeyDown && [dx->textView hasMarkedText]) {
+        TempestTextView* view = [dx->textView retain];
         [view interpretKeyEvents:@[evt]];
+        [view release];
         return;
         }
       const char32_t shortcut = Utf8Iterator(utf8).next();
       auto k = KeyEvent(kt,shortcut,Event::M_NoModifier,eType);
       if(k.type()==Event::KeyDown) {
+        TempestTextView* view = [dx->textView retain];
         SystemApi::dispatchKeyDown(cb,k,key);
-        if(!(evt.modifierFlags & (NSEventModifierFlagControl|NSEventModifierFlagCommand)))
+        if(view->owner && !(evt.modifierFlags & (NSEventModifierFlagControl|NSEventModifierFlagCommand)))
           [view interpretKeyEvents:@[evt]];
+        [view release];
         } else {
         SystemApi::dispatchKeyUp(cb,k,key);
         }

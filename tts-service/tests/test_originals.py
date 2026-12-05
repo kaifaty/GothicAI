@@ -164,12 +164,15 @@ def test_prepare_reuses_matching_base_and_rebuilds_changes(tmp_path, monkeypatch
     assert built == ids * 3
 
 
-def test_native_speech_reads_manifest_verified_wav(tmp_path):
+@pytest.mark.parametrize("export_version", [1, 2])
+def test_native_speech_reads_manifest_verified_wav(tmp_path, export_version):
     pcm = np.array([-32768, -12345, -1, 0, 1, 12345, 32767], dtype="<i2")
     fmt = struct.pack("<HHIIHH", 1, 1, originals.RATE, originals.RATE * 2, 2, 16)
     payload = wav(fmt, pcm.tobytes())
     digest = hashlib.sha256(payload).hexdigest()
     relative = f"audio/{digest[:2]}/{digest}.wav"
+    raw_ids = [f"DIA_Addon_Saturas_Hallo_wei{ch}tdu_14_00" for ch in ("ß", "ÿ", "\x98")]
+    keys = [f"DIA_ADDON_SATURAS_HALLO_WEI{ch}TDU_14_00" for ch in ("ß", "ÿ", "\x98")]
     index = {
         "format": "gothic-audio",
         "version": 1,
@@ -177,7 +180,7 @@ def test_native_speech_reads_manifest_verified_wav(tmp_path):
         "sounds": {
             "DIA_XARDAS_TEST_14_00.WAV": {"class": "speech", "payload": digest},
             "SOUND.WAV": {"class": "sound", "payload": digest},
-            "DIA_ADDON_SATURAS_WEIßTDU_14_00.WAV": {"class": "speech", "payload": digest},
+            **{key + ".WAV": {"class": "speech", "payload": digest} for key in keys},
         },
     }
     files = {relative: payload, "audio/audio.json": json.dumps(index).encode()}
@@ -201,14 +204,18 @@ def test_native_speech_reads_manifest_verified_wav(tmp_path):
     }))
     with originals.base.Base(tmp_path, tmp_path / "cache") as selected:
         native = originals.speech_index(selected)
-        assert set(native) == {"DIA_XARDAS_TEST_14_00", "DIA_ADDON_SATURAS_WEIЯTDU_14_00"}
+        assert set(native) == {"DIA_XARDAS_TEST_14_00", *keys}
         source = tmp_path / "ou.json"
+        labels = ["Оригинал" if export_version == 1 else "Ёж — Řehoř 🐦", "Другая", "Третья"]
+        messages = [
+            [name + ".WAV", label.encode("cp1251").decode("latin1") if export_version == 1 else label]
+            for name, label in zip(raw_ids, labels, strict=True)
+        ]
         source.write_text(json.dumps({
-            "format": "gothic-ou-messages", "version": 2,
-            "messages": [["DIA_ADDON_SATURAS_WEIÿTDU_14_00.WAV", "Ёж — Řehoř 🐦"]],
+            "format": "gothic-ou-messages", "version": export_version, "messages": messages,
         }), encoding="utf-8")
         texts = originals._texts(selected, source)
-        assert texts == {"DIA_ADDON_SATURAS_WEIЯTDU_14_00": "Ёж — Řehoř 🐦"}
+        assert texts == dict(zip(keys, labels, strict=True))
         assert texts.keys() <= native.keys()
         decoded = np.rint(originals.decode(*native["DIA_XARDAS_TEST_14_00"]) * 32768).astype(np.int32)
         np.testing.assert_array_equal(decoded, pcm)

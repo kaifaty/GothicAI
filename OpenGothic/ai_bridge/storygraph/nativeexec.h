@@ -63,6 +63,8 @@ class NativeExecutionHost {
                                               std::string& error) = 0;
     virtual std::optional<NativeCall> invokeBound(std::string_view name, const std::vector<NativeValue>& args,
                                                   std::string& error);
+    // Explicit original lines require an existing OU key. Old AI_OUTPUT patches can also name a UTF-8 line.
+    virtual void resolveOutputKey(std::string&, bool /*originalLine*/) const {}
     virtual std::string instanceName(NativeInstance) const { return {}; }
   };
 

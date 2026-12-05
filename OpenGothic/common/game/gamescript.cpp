@@ -504,8 +504,10 @@ void GameScript::loadDialogOU() {
   const std::array<std::string,2> names = {prefix + ".BIN", prefix + ".DAT"};
 
   for(auto& OU:names) {
-    if(loadBaseOutputUnits(OU,vmLang,dialogs))
+    if(loadBaseOutputUnits(OU,vmLang,dialogs)) {
+      dialogNames = OutputUnits::indexNames(dialogs);
       return;
+      }
     }
   Log::e("none of Zen-files for OU could be loaded");
   }
@@ -1335,13 +1337,18 @@ std::string_view GameScript::messageFromSvm(std::string_view id, int voice) cons
   return svm->find(id,voice);
   }
 
+std::string_view GameScript::originalMessageName(std::string_view id) const {
+  const auto* block = OutputUnits::originalBlock(dialogs,dialogNames,id);
+  return block ? std::string_view(block->name) : std::string_view{};
+  }
+
 std::string_view GameScript::messageByName(std::string_view id) const {
   std::string_view ext;
   uint32_t         extTime = 0;
   if(auto& fn = Gothic::inst().externalMessageFn; fn && fn(id,ext,extTime))
     return ext;
 
-  auto blk = OutputUnits::blockByName(dialogs,id);
+  const auto* blk = OutputUnits::originalBlock(dialogs,dialogNames,id);
   if(blk == nullptr)
     return "";
   auto msg = OutputUnits::message(*blk);

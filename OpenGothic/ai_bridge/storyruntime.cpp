@@ -403,7 +403,7 @@ std::string StoryRuntime::checkProgram(const storygraph::Program& p, size_t argu
     for(const auto& step : steps) {
       if(!error.empty())
         return;
-      if(step.kind==storygraph::Step::Say && !step.line.empty() && Gothic::inst().messageByName(step.line).empty()) {
+      if(step.kind==storygraph::Step::Say && !step.line.empty() && sc->originalMessageName(step.line).empty()) {
         error = "no original line " + storygraph::ident(step.line);
         return;
         }

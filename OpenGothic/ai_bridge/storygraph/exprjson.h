@@ -21,8 +21,12 @@ ExprP readExpr(const rapidjson::Value& v, std::string& error);
 // "speaker":"self"|"other","line":"DIA_X_15_00"} or with "text" (UTF-8) for a line of its own. Expressions are
 // taken as written, nothing folded: they run as the program says (an `&&` of more terms is computed as the
 // compiler builds it, left to right). `returns`: the function returns a value. Names are not looked up here.
+// Stock catalogs written before AI_OUTPUT declared its line encoding use the original DAT keys.
 // A program with `error` if the form is wrong.
-Program readProgram(const rapidjson::Value& steps, bool returns);
+Program readProgram(const rapidjson::Value& steps, bool returns, bool stockDat = false);
+
+// Recover the original resource bytes from ident(), preserving case. Empty for an unrepresentable name.
+std::string resourceName(std::string_view utf8);
 
 // Recover the original DAT symbol bytes from ident()'s U+00xx representation; uppercase ASCII letters.
 std::string symbolName(std::string_view utf8);

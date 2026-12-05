@@ -260,12 +260,16 @@ std::string DialogGraph::readNode(const rapidjson::Value& v, Node& n) {
     for(auto& l : it->value.GetArray()) {
       Line line;
       line.hero = JsonRead::str(l,"speaker")=="other";
-      line.id   = upper(str(l,"line"));
+      const auto wireId = JsonRead::str(l,"line");
       line.text = JsonRead::str(l,"text");
+      if(!wireId.empty()) {
+        if(sc!=nullptr)
+          line.id = sc->originalMessageName(storygraph::resourceName(wireId));
+        if(line.id.empty())
+          return "add_node line: no original line " + std::string(wireId);
+        }
       if(line.id.empty() && line.text.empty())
         return "add_node line: needs line or text";
-      if(!line.id.empty() && Gothic::inst().messageByName(line.id).empty())
-        return "add_node line: no original line " + line.id;
       n.lines.push_back(std::move(line));
       }
     }

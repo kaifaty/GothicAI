@@ -223,7 +223,7 @@ std::vector<Effect> Builder::effects(const Lifted& l) {
     if(fn=="AI_OUTPUT") {
       f.kind = "line";
       f.exprs = {{"speaker", arg(0)}, {"listener", arg(1)}};
-      auto id = arg(2)->kind==Expr::Str ? arg(2)->text : std::string();
+      auto id = arg(2)->kind==Expr::Str ? datResourceKey(arg(2)->text) : std::string();
       for(auto& c : id)
         c = GothicText::asciiUpper(c);
       f.texts.emplace_back("id", id);
@@ -712,7 +712,7 @@ static std::string effectText(const Effect& e) {
   auto ex = [&e](const char* k) { auto x = e.expr(k); return x ? x->str() : std::string("?"); };
   auto tx = [&e](const char* k) { auto x = e.text(k); return x ? *x : std::string(); };
   const auto& k = e.kind;
-  if(k=="line")          return ex("speaker") + ": «" + tx("text") + "» (" + tx("id") + ")";
+  if(k=="line")          return ex("speaker") + ": «" + tx("text") + "» (" + ident(tx("id")) + ")";
   if(k=="svm")           return ex("speaker") + ": SVM " + tx("svm");
   if(k=="set")           return "set " + ident(tx("var")) + (e.expr("index") ? "[" + ex("index") + "]" : "") + " = " + ex("value");
   if(k=="set_field")     return "set " + ex("of") + "." + tx("field") + (e.expr("index") ? "[" + ex("index") + "]" : "") + " = " + ex("value");

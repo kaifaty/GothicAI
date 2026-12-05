@@ -29,6 +29,7 @@
 #include "frameprofile.h"
 
 #include "storycast.h"
+#include "storygraph/exprjson.h"
 #include "stucklogger.h"
 #include "jsonread.h"
 #include "jsonwriter.h"
@@ -439,7 +440,6 @@ void AiBridge::Impl::onStartLoading() {
   voices.clear();  // the world and its sound device are about to go
   lastLine.clear();
   originalLines.clear();
-  originalTo.clear();
   lines.clear();
   listener.clear();
   thinker.clear();
@@ -678,7 +678,7 @@ bool AiBridge::Impl::onSvmLine(Npc& npc, std::string_view svm, std::string_view 
   send(JsonWriter("svm_line")
          .str("id","svm-"+std::to_string(++svmLines))
          .str("npc",symbol)
-         .str("svm",svm)
+         .str("svm",storygraph::ident(svm))
          .str("text",world->script().messageByName(line))
          .str("target",target!=nullptr ? npcSymbol(*world,*target) : "")
          .boolean("overlay",overlay)
@@ -1463,17 +1463,15 @@ void AiBridge::Impl::onSay(World& world, const rapidjson::Value& msg) {
     }
   if(!LineLibrary::isExternal(line)) {
     // an original line of the game (v8): subtitle and voice come from the game's own files
-    if(Gothic::inst().messageByName(line).empty()) {
+    const auto key = world.script().originalMessageName(storygraph::resourceName(line));
+    if(key.empty()) {
       Log::e("[ai] say: no such line: ",line);
       return;
       }
-    originalLines[line] = symbol;
-    if(!toId.empty())
-      originalTo[line] = toId; else
-      originalTo.erase(line);
+    originalLines[std::string(key)] = {symbol,toId,line};
     if(to!=pl)
       npc->aiPush(AiQueue::aiTurnToNpc(to));  // the body turns to the one it speaks to
-    npc->aiPush(AiQueue::aiOutput(*to,line,0));
+    npc->aiPush(AiQueue::aiOutput(*to,key,0));
     return;
     }
   auto wav   = fromBase64(JsonRead::str(msg,"audio"));
@@ -1981,23 +1979,20 @@ void AiBridge::Impl::onOriginalLine(std::string_view id) {
   auto it = originalLines.find(std::string(id));
   if(it==originalLines.end())
     return;
-  const auto npc = it->second;
-  const auto key = it->first;
+  const auto pending = std::move(it->second);
   originalLines.erase(it);
-  send(JsonWriter("line_started").str("npc",npc).str("line",key).boolean("voiced",true).finish());
-  lastLine[npc] = key;
-  std::string name = npc;
+  send(JsonWriter("line_started").str("npc",pending.npc).str("line",pending.wireId).boolean("voiced",true).finish());
+  lastLine[pending.npc] = pending.wireId;
+  std::string name = pending.npc;
   if(auto world = Gothic::inst().world())
-    if(auto n = npcBySymbol(*world,npc))
+    if(auto n = npcBySymbol(*world,pending.npc))
       name = std::string(n->displayName());
   // said to an npc (v15)
-  if(auto t = originalTo.find(key); t!=originalTo.end()) {
+  if(!pending.to.empty())
     if(auto world = Gothic::inst().world())
-      if(auto n = npcBySymbol(*world,t->second))
+      if(auto n = npcBySymbol(*world,pending.to))
         name += " -> " + std::string(n->displayName());
-    originalTo.erase(t);
-    }
-  const auto text = std::string(Gothic::inst().messageByName(key));
+  const auto text = std::string(Gothic::inst().messageByName(id));
   ensureChat();
   chat->addLine(std::move(name),text,LineLibrary::durationFor(text));
   }

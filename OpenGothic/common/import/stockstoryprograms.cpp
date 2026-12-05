@@ -145,7 +145,7 @@ bool sameExpr(const storygraph::ExprP& a, const storygraph::ExprP& b) {
   if(!a || !b)
     return a==b;
   return a->kind==b->kind && a->value==b->value && a->index==b->index && a->name==b->name && a->text==b->text &&
-         std::equal(a->args.begin(),a->args.end(),b->args.begin(),b->args.end(),sameExpr);
+         a->datOutputKey==b->datOutputKey && std::equal(a->args.begin(),a->args.end(),b->args.begin(),b->args.end(),sameExpr);
   }
 
 bool sameSteps(const std::vector<storygraph::Step>& a, const std::vector<storygraph::Step>& b) {

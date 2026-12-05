@@ -11,12 +11,12 @@
 
 using namespace storygraph;
 
-std::string storygraph::symbolName(std::string_view utf8) {
+std::string storygraph::resourceName(std::string_view utf8) {
   std::string r;
   for(size_t i=0; i<utf8.size(); ++i) {
     auto c = uint8_t(utf8[i]);
     if(c<0x80) {
-      r += GothicText::asciiUpper(char(c));
+      r += char(c);
       continue;
       }
     // two-byte sequences up to U+00FF, the inverse of ident()
@@ -26,6 +26,13 @@ std::string storygraph::symbolName(std::string_view utf8) {
     r += char(cp);
     }
   return r;
+  }
+
+std::string storygraph::symbolName(std::string_view utf8) {
+  auto name = resourceName(utf8);
+  for(auto& c : name)
+    c = GothicText::asciiUpper(c);
+  return name;
   }
 
 namespace {
@@ -193,6 +200,7 @@ struct StepReader final {
   Reader       expr;
   bool         returns = false;
   std::string& error;
+  bool         stockDat;
 
   bool fail(std::string why) {
     if(error.empty())
@@ -229,6 +237,13 @@ struct StepReader final {
         st.call = value(s, "call", at);
         if(st.call==nullptr)
           return false;
+        const bool output = st.call->kind==Expr::Call && st.call->name=="AI_OUTPUT";
+        auto encoding = s.FindMember("line_encoding");
+        if(encoding!=s.MemberEnd() && (!output || !encoding->value.IsString() ||
+           std::string_view(encoding->value.GetString(), encoding->value.GetStringLength())!="windows-1251"))
+          return fail("step " + std::to_string(at) + ": invalid AI_OUTPUT line encoding");
+        if(output && (stockDat || encoding!=s.MemberEnd()))
+          st.call = ex::call(st.call->name, st.call->args, true);
         } else if(kind=="set") {
         st.kind   = Step::Store;
         st.target = value(s, "target", at);
@@ -270,7 +285,7 @@ struct StepReader final {
         auto l = s.FindMember("line");
         auto t = s.FindMember("text");
         if(l!=s.MemberEnd() && l->value.IsString())
-          st.line = symbolName(std::string_view(l->value.GetString(), l->value.GetStringLength()));
+          st.line = resourceName(std::string_view(l->value.GetString(), l->value.GetStringLength()));
         if(t!=s.MemberEnd() && t->value.IsString())
           st.text = std::string(t->value.GetString(), t->value.GetStringLength());
         if(st.line.empty()==st.text.empty())
@@ -307,9 +322,9 @@ struct StepReader final {
 
 }
 
-Program storygraph::readProgram(const rapidjson::Value& v, bool returns) {
+Program storygraph::readProgram(const rapidjson::Value& v, bool returns, bool stockDat) {
   Program    p;
-  StepReader r{Reader{p.error, true}, returns, p.error};
+  StepReader r{Reader{p.error, true}, returns, p.error, stockDat};
   p.returns = returns;
   if(!r.steps(v, p.steps, 0) && p.error.empty())
     p.error = "bad steps";
@@ -335,6 +350,9 @@ void writeSteps(W& w, const std::vector<Step>& steps) {
       case Step::Call:
         w.Key("do"); w.String("call");
         w.Key("call"); writeExprRaw(w, s.call);
+        if(s.call && s.call->datOutputKey) {
+          w.Key("line_encoding"); w.String("windows-1251");
+          }
         break;
       case Step::Store:
         w.Key("do"); w.String("set");

@@ -82,7 +82,7 @@ Catalog StockStoryPrograms::read(const fs::path& base) {
 
     const auto symbol = result.symbols.find(entry.name);
     require(symbol!=result.symbols.end() && symbol->second==entry.id,"story programs: invalid function identity for "+entry.name);
-    entry.program = storygraph::readProgram(row["steps"],entry.returnType!=0);
+    entry.program = storygraph::readProgram(row["steps"],entry.returnType!=0,true);
     require(entry.program.error.empty(),"story programs: malformed function "+entry.name+": "+entry.program.error);
     require(result.programs.emplace(entry.id,std::move(entry)).second,"story programs: duplicate function");
     }

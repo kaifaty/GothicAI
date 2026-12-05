@@ -4,6 +4,9 @@
 
 #include "game/definitions/basescripts.h"
 #include "game/definitions/nativebasecatalog.h"
+#include "gothic.h"
+#include "outputunits.h"
+#include "resources.h"
 #include "storygraph/vocab.h"
 #include "world/objects/npc.h"
 
@@ -206,6 +209,37 @@ class GameScript::StockPrograms::Host final : public NativeExecutionHost {
 
     std::optional<int32_t> symbolIndex(std::string_view name) const override {
       return owner.script.storySymbolIndex(name);
+      }
+
+    void resolveOutputKey(std::string& key, bool originalLine) const override {
+      if(originalLine) {
+        key = owner.script.originalMessageName(key);
+        return;
+        }
+      const auto hasBlock = [&](std::string_view name) {
+        const auto block = OutputUnits::blockByName(owner.script.dialogs,name);
+        return block && block->name==name;
+        };
+      if(hasBlock(key))
+        return;
+
+      std::string original;
+      try {
+        original = datResourceKey(key);
+        }
+      catch(const std::invalid_argument&) {
+        return;
+        }
+      if(!hasBlock(original))
+        return;
+
+      // A runtime line or a WAV may exist independently of the stock subtitle library.
+      std::string_view text;
+      uint32_t time = 0;
+      const auto& external = Gothic::inst().externalMessageFn;
+      if((external && external(key,text,time)) || !Resources::loadSoundBuffer(key+".WAV").isEmpty())
+        return;
+      key = std::move(original);
       }
 
     std::string instanceName(NativeInstance id) const override {

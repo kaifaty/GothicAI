@@ -1221,20 +1221,21 @@ std::string ProgramImport::json() const {
   return s;
   }
 
-// P14, import only: server/src/gothic_ai/gamedata/ou.py parse_ou_bin over the original bytes, before
-// decoding: uppercase stem -> UTF-8 subtitle, last wins. Kept to prove the native message view equal.
+// OU identifiers preserve their original bytes and fold only ASCII letters.
+bool wavStemByte(uint8_t c) {
+  return (c>='A' && c<='Z') || (c>='a' && c<='z') || (c>='0' && c<='9') || c=='_' || c>=0x80;
+  }
+
+// P14, import only: check the native message view against the original bin-safe records.
 std::map<std::string,std::string> originalServerLines(const std::vector<uint8_t>& data) {
-  const auto stem = [](uint8_t c) {
-    return (c>='A' && c<='Z') || (c>='a' && c<='z') || (c>='0' && c<='9') || c=='_';
-    };
   const auto u16 = [&data](size_t at) { return size_t(data[at]) | size_t(data[at+1])<<8; };
   std::map<std::string,std::string> lines;
   const size_t n = data.size();
   for(size_t i=0; i<n;) {
-    // _WAV_ENTRY = \x01(..)([A-Za-z0-9_]+)\.WAV, DOTALL; finditer resumes after each match.
+    // After the length and stem, match the literal .WAV and resume after it.
     if(data[i]!=0x01 || i+3>=n) { ++i; continue; }
     size_t end = i+3;
-    while(end<n && stem(data[end]))
+    while(end<n && wavStemByte(data[end]))
       ++end;
     if(end==i+3 || end+4>n || std::memcmp(data.data()+end,".WAV",4)!=0) { ++i; continue; }
     const size_t matchEnd = end+4;
@@ -1259,8 +1260,7 @@ std::map<std::string,std::string> originalServerLines(const std::vector<uint8_t>
   return lines;
   }
 
-// The same map from the native record: messages in archive order, the server's ASCII WAV-name rule
-// (whole name [A-Za-z0-9_]+\.WAV), UTF-8 text, last wins.
+// The same map from the native record, in archive order. The last matching WAV wins.
 std::map<std::string,std::string> nativeServerLines(const WorldData::ZenFile& library) {
   std::map<std::string,std::string> lines;
   for(const auto& msg:OutputUnits::messagesInArchiveOrder(library)) {
@@ -1268,8 +1268,7 @@ std::map<std::string,std::string> nativeServerLines(const WorldData::ZenFile& li
     if(name.size()<=4 || name.compare(name.size()-4,4,".WAV")!=0)
       continue;
     const auto stem = std::string_view(name).substr(0,name.size()-4);
-    if(!std::all_of(stem.begin(),stem.end(),[](char c) {
-         return (c>='A' && c<='Z') || (c>='a' && c<='z') || (c>='0' && c<='9') || c=='_'; }))
+    if(!std::all_of(stem.begin(),stem.end(),wavStemByte))
       continue;
     lines[upperAscii(std::string(stem))] = msg->text;
     }
