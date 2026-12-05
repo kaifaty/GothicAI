@@ -96,48 +96,83 @@ void GrassField::prepare(uint8_t fId) {
     float   dist   = c.dist;
     int32_t tested = -1;
     bool    inView = true;
-    Draw    dr;
-    auto flush = [&]() {
-      if(dr.count==0)
+    struct SqRange final { uint32_t first = 0, count = 0; };
+    std::array<std::array<SqRange, Grass::CellSquares*Grass::CellSquares>, Grass::MaxSegments> byLink = {};
+    std::array<uint8_t, Grass::MaxSegments> byLinkN = {};
+    uint16_t curSlot = 0;
+    uint8_t  curKind = 0;
+    bool     hasGroup = false;
+    auto flushGroup = [&]() {
+      if(!hasGroup)
         return;
-      dr.instances = spans.finish();
-      st.instances += dr.instances;
-      st.drawn     += dr.count;
-      st.fine      += dr.fine() ? dr.count : 0;
-      st.triangles += size_t(dr.count)*size_t(2*dr.links-1);
-      draws.push_back(dr);
-      dr.count = 0;
+      for(uint8_t l = Grass::MaxSegments; l>=1; --l) {
+        const uint8_t n = byLinkN[l-1];
+        if(n==0)
+          continue;
+        Draw dr;
+        dr.cell  = &c;
+        dr.slot  = curSlot;
+        dr.kind  = curKind;
+        dr.links = l;
+        dr.table = uint32_t(spanCpu.size());
+        spans.reset();
+        for(uint8_t k=0; k<n; ++k) {
+          const auto& r = byLink[l-1][k];
+          spans.add(r.first, r.count);
+          dr.count += r.count;
+          }
+        dr.instances = spans.finish();
+        st.instances += dr.instances;
+        st.drawn     += dr.count;
+        st.fine      += dr.fine() ? dr.count : 0;
+        st.triangles += size_t(dr.count)*size_t(2*dr.links-1);
+        draws.push_back(dr);
+        byLinkN[l-1] = 0;
+        }
+      hasGroup = false;
       };
     const bool allowFlora = Grass::floraEnabled();
+    const float marginCm  = float(Grass::CellMargin/Grass::Unit);
     for(size_t bi=0; bi<c.batches.size(); ++bi) {
       const auto& b    = c.batches[bi];
       if(!allowFlora && Grass::isFloraKind(b.kind))
         continue;
       const bool  fine = b.kind==1;
-      if(dr.count!=0 && (dr.slot!=b.slot || dr.kind!=b.kind))
-        flush();
       if(squares && int32_t(b.square)!=tested) {
         tested = int32_t(b.square);
-        const float sx = float(c.cx)*CellCm + float(b.square/Grass::CellSquares)*SquareCm;
-        const float sz = float(c.cz)*CellCm + float(b.square%Grass::CellSquares)*SquareCm;
-        const float dx = std::max(0.f, std::max(sx - cam.x, cam.x - (sx+SquareCm)));
-        const float dz = std::max(0.f, std::max(sz - cam.z, cam.z - (sz+SquareCm)));
-        dist   = std::sqrt(dx*dx + dz*dz);
+        const uint8_t sqX = b.square/Grass::CellSquares;
+        const uint8_t sqZ = b.square%Grass::CellSquares;
+        const float   sx  = float(c.cx)*CellCm + float(sqX)*SquareCm;
+        const float   sz  = float(c.cz)*CellCm + float(sqZ)*SquareCm;
+        // Exact root bounds for this 2m square: CellMargin only applies on outer cell edges.
+        const float rx0 = sx - (sqX==0 ? marginCm : 0.f);
+        const float rx1 = sx + SquareCm + (sqX==Grass::CellSquares-1 ? marginCm : 0.f);
+        const float rz0 = sz - (sqZ==0 ? marginCm : 0.f);
+        const float rz1 = sz + SquareCm + (sqZ==Grass::CellSquares-1 ? marginCm : 0.f);
         const auto& bounds = c.squareBounds[b.square];
-        const float y0 = float(bounds.minY)/float(Grass::Unit)-10.f;
-        const float y1 = float(bounds.maxY)/float(Grass::Unit)+c.reach;
+        const float ry0 = float(bounds.minY)/float(Grass::Unit);
+        const float ry1 = float(bounds.maxY)/float(Grass::Unit);
+        const float dx  = std::max(0.f, std::max(rx0 - cam.x, cam.x - rx1));
+        const float dy  = std::max(0.f, std::max(ry0 - cam.y, cam.y - ry1));
+        const float dz  = std::max(0.f, std::max(rz0 - cam.z, cam.z - rz1));
+        dist   = std::sqrt(dx*dx + dy*dy + dz*dz);
+        const float sqReach = std::min(c.reach, float(bounds.maxHeightCm) + 8.f);
         inView = dist<=ring.radius && (cellView==Frustrum::T_Full ||
-                 fr.testBbox(Vec3(sx-pad,y0,sz-pad), Vec3(sx+SquareCm+pad,y1,sz+SquareCm+pad))!=Frustrum::T_Invisible);
+                 fr.testBbox(Vec3(rx0-sqReach, ry0-10.f, rz0-sqReach),
+                             Vec3(rx1+sqReach, ry1+sqReach, rz1+sqReach))!=Frustrum::T_Invisible);
         }
       if(!inView || (fine && dist>=FineRadius))
         continue;
-      // the ranks that stand at the nearest of the square (grass.vert)
-      const size_t   rk    = size_t(std::min(256.f, std::ceil(256.f*RankShare*(fine ? FineFull : ring.full)/std::max(dist-RootsBeyond,1.f))));
-      const uint8_t  links = fine ? uint8_t(c.dist<FineFull ? 2 : 1) : segments;
-      const uint8_t* r0    = c.ranks.data()+b.first;
-      const auto     count = uint32_t(std::lower_bound(r0, r0+b.count, rk, [](uint8_t r, size_t lim) { return size_t(r)<lim; }) - r0);
+      // the ranks and segment LOD at the exact nearest 3D point of this 2m square (grass.vert)
+      const float    safeDist = squares ? std::max(dist-1.f, 1.f) : std::max(dist-RootsBeyond, 1.f);
+      const size_t   rk       = size_t(std::min(256.f, std::ceil(256.f*RankShare*(fine ? FineFull : ring.full)/safeDist)));
+      const uint8_t  links    = fine ? uint8_t(dist<FineFull ? 2 : 1) : (squares ? Grass::broadLinks(dist) : segments);
+      const uint8_t* r0       = c.ranks.data()+b.first;
+      const auto     count    = uint32_t(std::lower_bound(r0, r0+b.count, rk, [](uint8_t r, size_t lim) { return size_t(r)<lim; }) - r0);
       if(b.slot>=slotTex.size() || slotTex[b.slot]==nullptr || count==0)
         continue;
+      if(hasGroup && (curSlot!=b.slot || curKind!=b.kind))
+        flushGroup();
       if(waste && !c.cpu.empty()) {
         Grass::WasteRule rule;
         rule.full        = fine ? FineFull   : ring.full;
@@ -160,23 +195,22 @@ void GrassField::prepare(uint8_t fId) {
         wc.dist   = c.dist;
         Grass::countWaste(st.waste, fr, cam, rule, wc, std::span<const Grass::Blade>(c.cpu.data()+b.first, count), links);
         }
-      if(dr.count==0) {
-        dr.cell  = &c;
-        dr.slot  = b.slot;
-        dr.kind  = b.kind;
-        dr.links = links;
-        dr.table = uint32_t(spanCpu.size());
-        spans.reset();
-        }
-      spans.add(b.first, count);
-      dr.count += count;
+      curSlot  = b.slot;
+      curKind  = b.kind;
+      hasGroup = true;
+      auto& n  = byLinkN[links-1];
+      byLink[links-1][n++] = SqRange{b.first, count};
       }
-    flush();
+    flushGroup();
     }
 
   if(!draws.empty()) {
     // The draws keep their original offsets into spanCpu. Stable ordering keeps each cell's batches in order.
     Grass::orderDraws(draws);
+    // Draw pure opaque plain grass (early_fragment_tests, no discard) first in front-to-back order,
+    // followed by rare ears & procedural flora (alpha-test discard) with a single pipeline switch.
+    if(!Grass::orderOff())
+      std::stable_partition(draws.begin(), draws.end(), [](const Draw& d) { return d.kind < Grass::KindEar; });
 
     auto&        device = Resources::device();
     const auto   packAt = std::find(Grass::PackSizes.begin(), Grass::PackSizes.end(), st.pack);
@@ -210,28 +244,38 @@ void GrassField::draw(Encoder<CommandBuffer>& cmd, uint8_t fId, bool historyOwne
     const auto  pack = last.pack;
     const auto& shaders = Shaders::inst();
     const bool cull = Grass::gpuCullEnabled();
-    const auto& grass = cull ? shaders.grassCulled : shaders.grass;
-    cmd.setPipeline(grass[historyOwner]);
-    cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
-    cmd.setBinding(4, cull ? cullGpu[fId].compact : spanGpu[fId]);
-    if(cull)
-      cmd.setBinding(5, cullGpu[fId].windows);
-    if(scene.envFieldTex!=nullptr && !scene.envFieldTex->isEmpty())
-      cmd.setBinding(6, *scene.envFieldTex, Sampler::bilinear(ClampMode::ClampToEdge));
-    else
-      cmd.setBinding(6, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
-    if(scene.grassBendTex!=nullptr && !scene.grassBendTex->isEmpty())
-      cmd.setBinding(7, *scene.grassBendTex, Sampler::bilinear(ClampMode::ClampToEdge));
-    else
-      cmd.setBinding(7, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
-    if(scene.grassBendPrevTex!=nullptr && !scene.grassBendPrevTex->isEmpty())
-      cmd.setBinding(8, *scene.grassBendPrevTex, Sampler::bilinear(ClampMode::ClampToEdge));
-    else
-      cmd.setBinding(8, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
-    const Cell* cellBound = nullptr;
-    size_t      slotBound = size_t(-1);
+    const auto& grass      = cull ? shaders.grassCulled      : shaders.grass;
+    const auto& grassFlora = cull ? shaders.grassFloraCulled : shaders.grassFlora;
+    const Cell* cellBound  = nullptr;
+    size_t      slotBound  = size_t(-1);
+    int         pipeBound  = -1; // 0 = plain opaque (early_fragment_tests), 1 = ears & flora (discard)
+    auto bindPipe = [&](int mode) {
+      cmd.setPipeline((mode==0 ? grass : grassFlora)[historyOwner]);
+      cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+      cmd.setBinding(4, cull ? cullGpu[fId].compact : spanGpu[fId]);
+      if(cull)
+        cmd.setBinding(5, cullGpu[fId].windows);
+      if(scene.envFieldTex!=nullptr && !scene.envFieldTex->isEmpty())
+        cmd.setBinding(6, *scene.envFieldTex, Sampler::bilinear(ClampMode::ClampToEdge));
+      else
+        cmd.setBinding(6, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
+      if(scene.grassBendTex!=nullptr && !scene.grassBendTex->isEmpty())
+        cmd.setBinding(7, *scene.grassBendTex, Sampler::bilinear(ClampMode::ClampToEdge));
+      else
+        cmd.setBinding(7, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
+      if(scene.grassBendPrevTex!=nullptr && !scene.grassBendPrevTex->isEmpty())
+        cmd.setBinding(8, *scene.grassBendPrevTex, Sampler::bilinear(ClampMode::ClampToEdge));
+      else
+        cmd.setBinding(8, Resources::fallbackBlack(), Sampler::bilinear(ClampMode::ClampToEdge));
+      cellBound = nullptr;
+      slotBound = size_t(-1);
+      pipeBound = mode;
+      };
     for(size_t i=0; i<draws.size(); ++i) {
       const auto& dr = draws[i];
+      const int mode = dr.kind < Grass::KindEar ? 0 : 1;
+      if(mode!=pipeBound)
+        bindPipe(mode);
       const auto& c = *dr.cell;
       const auto& p = slotParams[dr.slot];
       Push push;

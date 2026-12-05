@@ -87,7 +87,8 @@ struct Batch final {
   };
 
 struct SquareBounds final {
-  int32_t minY = 0, maxY = 0; // packed roots in world units
+  int32_t  minY = 0, maxY = 0; // packed roots in world units
+  uint16_t maxHeightCm = 0;    // tallest blade in this square, cm (tightens frustum culling AABB)
   };
 
 struct CellBlades final {

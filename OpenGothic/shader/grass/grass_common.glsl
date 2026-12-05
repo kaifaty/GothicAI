@@ -79,14 +79,23 @@ vec3 grassPaintCells(vec2 xz) {
 // The look. A blade takes the colour of the ground under its root (a coarse level of its texture) and is darker
 // at the root and lighter at the tip: the tone grows as the root of the height along it, so the shade sits low
 // in the grass and what the eye meets from the side is the lit upper half
-const float GrassRoughness   = 0.92;
+const float GrassRoughness   = 0.68;
 const float GrassRootShade   = 0.55;                     // of the ground's colour at the root
 const vec3  GrassTipGreen    = vec3(1.10, 1.40, 0.90);   // of it at the tip, by the tuft's dryness
 const vec3  GrassTipStraw    = vec3(1.46, 1.38, 0.96);
 const float GrassRootAo      = 0.35;
-const float GrassWidth       = 1.3;                      // cm at the root, and per step of the blade's four bits
-const float GrassWidthStep   = 0.11;
-const float GrassTaper       = 0.7;                      // of the width is gone at the tip
+const float GrassWidth       = 1.10;                     // cm at the root, and per step of the blade's four bits
+const float GrassWidthStep   = 0.095;
+const float GrassTaper       = 0.7;                      // legacy linear taper factor (kept for non-blade cards)
+
+// Botanical lance-linear width profile along a grass blade: subtle sheath pinch at root (0.86),
+// full organic belly near t=0.22, smooth concave taper to a needle tip without pow(0,y) or smoothstep (C++ test shim).
+float grassBladeProfile(float t) {
+  const float u      = clamp(t, 0.0, 1.0);
+  const float s      = clamp(u * (1.0 / 0.22), 0.0, 1.0);
+  const float sheath = mix(0.86, 1.0, s * s * (3.0 - 2.0 * s));
+  return sheath * (1.0 - u * sqrt(u));
+  }
 // A stalk with an ear (grass_ear.glsl; the record's "kind": "ear"): of the ground's colour too, the stalk as straw,
 // the ear as gold, paler by the tuft's dryness
 const vec3  GrassEarStalk      = vec3(0.95);
