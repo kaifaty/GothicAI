@@ -384,22 +384,24 @@ def make_twig_atlas_pbr(
 
     if variant == "hazel":
         slug = "own-forest-twig-hazel"
-        base_col = np.array([0.145, 0.235, 0.052], dtype=np.float32)
-        mid_col = np.array([0.235, 0.345, 0.078], dtype=np.float32)
-        tip_col = np.array([0.335, 0.440, 0.102], dtype=np.float32)
-        vein_col = np.array([0.370, 0.475, 0.120], dtype=np.float32)
+        # Calibrated directly to original Gothic 2 Khorinis NW_NATURE_LEAVE_01 / LEAVE_03 (H~63 deg warm golden-olive)
+        base_col = np.array([0.175, 0.205, 0.042], dtype=np.float32)
+        mid_col = np.array([0.310, 0.345, 0.078], dtype=np.float32)
+        tip_col = np.array([0.445, 0.455, 0.148], dtype=np.float32)
+        vein_col = np.array([0.470, 0.480, 0.165], dtype=np.float32)
         rough_base = 0.62
         edge_bronze = 0.14
-        leaf_scale = 1.0
+        leaf_scale = 1.04
     else:
         slug = "own-forest-twig-dark"
-        base_col = np.array([0.105, 0.185, 0.045], dtype=np.float32)
-        mid_col = np.array([0.175, 0.275, 0.068], dtype=np.float32)
-        tip_col = np.array([0.255, 0.355, 0.088], dtype=np.float32)
-        vein_col = np.array([0.290, 0.390, 0.105], dtype=np.float32)
+        # Calibrated to Gothic 2 NW_NATURE_BRANCH_07 / MOWOBUSH01 / MOWOBUSH04 (warm deep forest-olive)
+        base_col = np.array([0.115, 0.145, 0.038], dtype=np.float32)
+        mid_col = np.array([0.210, 0.248, 0.068], dtype=np.float32)
+        tip_col = np.array([0.320, 0.345, 0.110], dtype=np.float32)
+        vein_col = np.array([0.350, 0.375, 0.128], dtype=np.float32)
         rough_base = 0.58
-        edge_bronze = 0.28
-        leaf_scale = 0.90
+        edge_bronze = 0.26
+        leaf_scale = 0.94
 
     # 1. Central slightly-wavy woody twig stem + 4 side branchlets
     spine = [
@@ -545,32 +547,33 @@ def make_fern_frond_atlas_pbr(
     rng = np.random.default_rng(9101)
     c = _AtlasCanvas(size, 9101)
 
-    rachis0 = np.array([0.16, 0.24, 0.052], dtype=np.float32)
-    rachis1 = np.array([0.26, 0.37, 0.078], dtype=np.float32)
-    deep_col = np.array([0.135, 0.255, 0.050], dtype=np.float32)
-    lush_col = np.array([0.225, 0.375, 0.076], dtype=np.float32)
-    tip_col = np.array([0.340, 0.475, 0.102], dtype=np.float32)
-    vein_col = np.array([0.345, 0.460, 0.112], dtype=np.float32)
+    # Calibrated directly to original Gothic 2 NW_NATURE_FARN_01 (med RGB 0.35,0.36,0.13; hi80 0.52,0.53,0.26; H=62 deg)
+    rachis0 = np.array([0.220, 0.210, 0.068], dtype=np.float32)
+    rachis1 = np.array([0.340, 0.345, 0.115], dtype=np.float32)
+    deep_col = np.array([0.205, 0.225, 0.055], dtype=np.float32)
+    lush_col = np.array([0.335, 0.355, 0.118], dtype=np.float32)
+    tip_col = np.array([0.475, 0.485, 0.210], dtype=np.float32)
+    vein_col = np.array([0.455, 0.465, 0.190], dtype=np.float32)
 
     # Central gracefully tapered rachis (v = 0.00 .. 0.97)
     spine = [(0.50, 0.0), (0.498, 0.30), (0.503, 0.65), (0.500, 0.96)]
-    rads = [0.011, 0.008, 0.005, 0.002]
+    rads = [0.010, 0.0075, 0.0045, 0.002]
     for i in range(len(spine) - 1):
         c.paint_segment(spine[i], spine[i + 1], rads[i], rads[i + 1], rachis0, rachis1, rough=0.66, ao_val=0.76)
 
-    # 19 pairs of airy curved bilateral pinnae with crisp lacy air gaps between every pair!
-    num_pairs = 19
+    # 23 pairs of airy feathery bilateral pinnae with deeply serrated lacy pinnules matching NW_NATURE_FARN_01
+    num_pairs = 23
     for k in range(num_pairs):
         frac = k / (num_pairs - 1)
-        vy = 0.08 + 0.87 * frac
-        env = math.sin(math.pow(frac, 0.60) * math.pi * 0.94 + 0.18)
-        pinna_len = 0.44 * max(env, 0.08) * float(rng.uniform(0.95, 1.05))
-        pinna_w = max(0.018, min(0.044, pinna_len * (0.145 + 0.035 * (1.0 - frac))))
-        n_lobes = max(4, int(round(pinna_len * 30.0)))
+        vy = 0.07 + 0.88 * frac
+        env = math.sin(math.pow(frac, 0.56) * math.pi * 0.95 + 0.16)
+        pinna_len = 0.45 * max(env, 0.07) * float(rng.uniform(0.95, 1.05))
+        pinna_w = max(0.015, min(0.038, pinna_len * (0.125 + 0.030 * (1.0 - frac))))
+        n_lobes = max(5, int(round(pinna_len * 36.0)))
 
         for sign in (-1.0, 1.0):
-            # Pinnae sweep subtly forward toward frond apex (~16..28 deg)
-            sweep = 0.22 + 0.26 * frac + float(rng.uniform(-0.04, 0.04))
+            # Pinnae sweep gracefully forward toward frond apex (~18..32 deg)
+            sweep = 0.24 + 0.28 * frac + float(rng.uniform(-0.04, 0.04))
             ang = (0.0 + sweep) if sign > 0 else (math.pi - sweep)
             c.paint_serrated_leaf(
                 base=(0.50 + sign * 0.003, vy),
@@ -582,13 +585,13 @@ def make_fern_frond_atlas_pbr(
                 tip_col=tip_col,
                 vein_col=vein_col,
                 teeth=n_lobes,
-                tooth_amp=0.26,  # deep lacy pinnule notches!
+                tooth_amp=0.32,  # deep feathery pinnule notches matching NW_NATURE_FARN_01!
                 tilt_x=sign * 0.16,
                 tilt_y=0.10,
                 shade_mul=float(rng.uniform(0.92, 1.08)),
                 ao_base=0.80 + 0.12 * frac,
                 rough_base=0.62,
-                edge_bronze=0.05,
+                edge_bronze=0.12 + 0.08 * frac,
             )
 
     # Delicate feathered terminal frond apex
@@ -623,9 +626,9 @@ def make_conifer_bough_atlas_pbr(
 
     twig0 = np.array([0.25, 0.17, 0.10], dtype=np.float32)
     twig1 = np.array([0.32, 0.23, 0.14], dtype=np.float32)
-    deep_n = np.array([0.085, 0.155, 0.050], dtype=np.float32)
-    mid_n = np.array([0.145, 0.245, 0.074], dtype=np.float32)
-    spring_n = np.array([0.245, 0.360, 0.098], dtype=np.float32)
+    deep_n = np.array([0.105, 0.145, 0.042], dtype=np.float32)
+    mid_n = np.array([0.195, 0.245, 0.068], dtype=np.float32)
+    spring_n = np.array([0.320, 0.360, 0.108], dtype=np.float32)
 
     def paint_needled_shoot(p0: Tuple[float, float], p1: Tuple[float, float], r0: float, r1: float, n_pairs: int, n_len: float) -> None:
         dx, dy = p1[0] - p0[0], p1[1] - p0[1]
@@ -711,10 +714,10 @@ def make_grass_pbr(out_dir: Path, size: int = 512) -> Dict[str, str]:
     ribs = 0.5 + 0.5 * np.cos((u - 0.5) * 2.0 * math.pi * 12.0 + (n_macro - 0.5) * 0.6)
     keel = np.exp(-(((u - 0.5) * 14.0) ** 2))
 
-    sheath = np.array([0.30, 0.25, 0.10], dtype=np.float32)
-    mid = np.array([0.225, 0.325, 0.082], dtype=np.float32)
-    tip = np.array([0.345, 0.430, 0.115], dtype=np.float32)
-    rib_col = np.array([0.29, 0.39, 0.105], dtype=np.float32)
+    sheath = np.array([0.28, 0.23, 0.09], dtype=np.float32)
+    mid = np.array([0.265, 0.295, 0.088], dtype=np.float32)
+    tip = np.array([0.420, 0.425, 0.155], dtype=np.float32)
+    rib_col = np.array([0.340, 0.355, 0.115], dtype=np.float32)
 
     g1 = _smoothstep(0.02, 0.32, v)
     g2 = _smoothstep(0.55, 0.98, v + (n_macro - 0.5) * 0.15)

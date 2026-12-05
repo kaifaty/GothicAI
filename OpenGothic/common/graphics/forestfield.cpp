@@ -264,20 +264,20 @@ ForestField::Species pickWoodySpecies(ForestField::HabitatKind kind, Rng& rng) {
   const float u = rng.next01();
   switch(kind) {
     case ForestField::HabitatKind::BushSapling:
-      return u < 0.55f ? ForestField::Species::BushSapling : ForestField::Species::BushHazel;
-    case ForestField::HabitatKind::BushSprawling:
-      if(u < 0.45f) return ForestField::Species::BushBramble;
-      if(u < 0.82f) return ForestField::Species::BushHazel;
-      return ForestField::Species::BushLow;
-    case ForestField::HabitatKind::BushCompact:
-      return u < 0.65f ? ForestField::Species::BushLow : ForestField::Species::BushBramble;
-    case ForestField::HabitatKind::BushHedgerow:
-    case ForestField::HabitatKind::BushBelt:
+      return ForestField::Species::BushSapling;
     case ForestField::HabitatKind::BushDense:
+      return ForestField::Species::BushHazel;
+    case ForestField::HabitatKind::BushSprawling:
+      return u < 0.58f ? ForestField::Species::BushBramble : ForestField::Species::BushHazel;
+    case ForestField::HabitatKind::BushCompact:
+      return ForestField::Species::BushLow;
     case ForestField::HabitatKind::BushMedium:
-      if(u < 0.54f) return ForestField::Species::BushHazel;
-      if(u < 0.78f) return ForestField::Species::BushLow;
-      if(u < 0.94f) return ForestField::Species::BushBramble;
+      return u < 0.65f ? ForestField::Species::BushLow : ForestField::Species::BushHazel;
+    case ForestField::HabitatKind::BushBelt:
+      return u < 0.65f ? ForestField::Species::BushSapling : ForestField::Species::BushHazel;
+    case ForestField::HabitatKind::BushHedgerow:
+      if(u < 0.55f) return ForestField::Species::BushSapling;
+      if(u < 0.90f) return ForestField::Species::BushHazel;
       return ForestField::Species::BushConifer;
     default:
       return ForestField::Species::BushHazel;
@@ -288,25 +288,24 @@ ForestField::Species pickGroundSpecies(ForestField::HabitatKind kind, Rng& rng) 
   const float u = rng.next01();
   switch(kind) {
     case ForestField::HabitatKind::FernSmall:
-      return u < 0.78f ? ForestField::Species::FernSmall : ForestField::Species::FernWoodland;
+      return ForestField::Species::FernSmall;
     case ForestField::HabitatKind::FernBracken:
-      return u < 0.62f ? ForestField::Species::FernBracken : ForestField::Species::FernWoodland;
+      return ForestField::Species::FernBracken;
     case ForestField::HabitatKind::FernCreeping:
-      return u < 0.75f ? ForestField::Species::FernCreeping : ForestField::Species::FernSmall;
+      return ForestField::Species::FernCreeping;
+    case ForestField::HabitatKind::FernCluster:
+      return u < 0.78f ? ForestField::Species::FernWoodland : ForestField::Species::FernSmall;
     case ForestField::HabitatKind::FernCarpet:
     case ForestField::HabitatKind::FernCarpetLarge:
-    case ForestField::HabitatKind::FernCluster:
-      if(u < 0.56f) return ForestField::Species::FernWoodland;
-      if(u < 0.84f) return ForestField::Species::FernSmall;
+      if(u < 0.62f) return ForestField::Species::FernWoodland;
+      if(u < 0.86f) return ForestField::Species::FernSmall;
       return ForestField::Species::FernBracken;
     case ForestField::HabitatKind::GrassGroup:
-      if(u < 0.45f) return ForestField::Species::GrassTuftA;
-      if(u < 0.80f) return ForestField::Species::GrassTuftB;
+      if(u < 0.52f) return ForestField::Species::GrassTuftA;
+      if(u < 0.92f) return ForestField::Species::GrassTuftB;
       return ForestField::Species::HerbClump;
     default:
-      if(u < 0.50f) return ForestField::Species::FernSmall;
-      if(u < 0.82f) return ForestField::Species::FernWoodland;
-      return ForestField::Species::HerbClump;
+      return ForestField::Species::FernWoodland;
     }
   }
 
@@ -341,7 +340,7 @@ ForestField::HabitatKind ForestField::classifyHabitat(std::string_view visualNam
     return HabitatKind::FernCluster;
   if(s == "NW_NATURE_FARN_SMALL_102P")
     return HabitatKind::FernSmall;
-  if(s == "NW_NATURE_FARN_BIG_01" || s == "NW_NATURE_PLANT_03")
+  if(s == "NW_NATURE_FARN_BIG_01")
     return HabitatKind::FernBracken;
   if(s == "OW_LOB_BUSH_V8")
     return HabitatKind::FernCreeping;
@@ -389,21 +388,22 @@ bool ForestField::isWoodyHabitat(HabitatKind kind) {
   }
 
 void ForestField::habitatExtentsCm(HabitatKind kind, float& outRx, float& outRz) {
+  // Real 90%-tile outer half-extents of the original Gothic 2 meshes (cm).
   switch(kind) {
-    case HabitatKind::BushHedgerow:    outRx = 250.f; outRz = 700.f; return;
-    case HabitatKind::BushBelt:        outRx = 165.f; outRz = 320.f; return;
-    case HabitatKind::BushDense:       outRx = 160.f; outRz = 160.f; return;
-    case HabitatKind::BushMedium:      outRx = 125.f; outRz = 165.f; return;
-    case HabitatKind::BushCompact:     outRx = 105.f; outRz = 105.f; return;
-    case HabitatKind::BushSapling:     outRx = 195.f; outRz = 175.f; return;
-    case HabitatKind::BushSprawling:   outRx = 250.f; outRz = 215.f; return;
-    case HabitatKind::FernCarpet:      outRx = 460.f; outRz = 580.f; return;
-    case HabitatKind::FernCarpetLarge: outRx = 460.f; outRz = 640.f; return;
-    case HabitatKind::FernCluster:     outRx = 195.f; outRz = 195.f; return;
-    case HabitatKind::FernSmall:       outRx = 175.f; outRz = 175.f; return;
-    case HabitatKind::FernBracken:     outRx = 220.f; outRz = 220.f; return;
-    case HabitatKind::FernCreeping:    outRx = 155.f; outRz = 110.f; return;
-    case HabitatKind::GrassGroup:      outRx = 310.f; outRz = 290.f; return;
+    case HabitatKind::BushHedgerow:    outRx = 230.f; outRz = 640.f; return; // NW_NATURE_LONG_BUSH_360P (4.62 x 12.77 m)
+    case HabitatKind::BushBelt:        outRx = 135.f; outRz = 296.f; return; // NW_NATURE_BUSH_120P (2.70 x 5.93 m)
+    case HabitatKind::BushDense:       outRx = 140.f; outRz = 140.f; return; // NW_NATURE_BUSH_300P (wide drooping mound)
+    case HabitatKind::BushMedium:      outRx = 105.f; outRz = 140.f; return; // NW_NATURE_BUSH_56P (2.08 x 2.80 m)
+    case HabitatKind::BushCompact:     outRx = 85.f;  outRz = 85.f;  return; // NW_NATURE_BUSH_60P/01, OW_LOB_V4/V5
+    case HabitatKind::BushSapling:     outRx = 175.f; outRz = 160.f; return; // NW_NATURE_BUSH_25P (tall airy thicket)
+    case HabitatKind::BushSprawling:   outRx = 210.f; outRz = 180.f; return; // OW_NATURE_BUSH_02, OW_LOB_BUSH_V7
+    case HabitatKind::FernCarpet:      outRx = 385.f; outRz = 550.f; return; // NW_NATURE_FARNTEPPICH_306P (7.5 x 11.0 m)
+    case HabitatKind::FernCarpetLarge: outRx = 365.f; outRz = 550.f; return; // NW_NATURE_FARNTEPPICH_612P (7.0 x 10.8 m)
+    case HabitatKind::FernCluster:     outRx = 175.f; outRz = 175.f; return; // NW_NATURE_FARN_102P
+    case HabitatKind::FernSmall:       outRx = 160.f; outRz = 160.f; return; // NW_NATURE_FARN_SMALL_102P
+    case HabitatKind::FernBracken:     outRx = 200.f; outRz = 200.f; return; // NW_NATURE_FARN_BIG_01
+    case HabitatKind::FernCreeping:    outRx = 145.f; outRz = 95.f;  return; // OW_LOB_BUSH_V8
+    case HabitatKind::GrassGroup:      outRx = 315.f; outRz = 295.f; return; // NW_NATURE_GRASSGROUP_01 (6.5 x 6.2 m)
     case HabitatKind::None:            outRx = 0.f;   outRz = 0.f;   return;
     }
   outRx = 0.f;
@@ -412,18 +412,18 @@ void ForestField::habitatExtentsCm(HabitatKind kind, float& outRx, float& outRz)
 
 float ForestField::speciesReachCm(Species sp) {
   switch(sp) {
-    case Species::FernWoodland: return 92.f;
-    case Species::FernSmall:    return 62.f;
-    case Species::FernBracken:  return 105.f;
-    case Species::FernCreeping: return 72.f;
-    case Species::BushHazel:    return 115.f;
-    case Species::BushLow:      return 90.f;
-    case Species::BushBramble:  return 105.f;
-    case Species::BushSapling:  return 125.f;
-    case Species::BushConifer:  return 95.f;
-    case Species::GrassTuftA:   return 68.f;
-    case Species::GrassTuftB:   return 72.f;
-    case Species::HerbClump:    return 58.f;
+    case Species::FernWoodland: return 135.f;
+    case Species::FernSmall:    return 105.f;
+    case Species::FernBracken:  return 155.f;
+    case Species::FernCreeping: return 82.f;
+    case Species::BushHazel:    return 135.f;
+    case Species::BushLow:      return 95.f;
+    case Species::BushBramble:  return 122.f;
+    case Species::BushSapling:  return 132.f;
+    case Species::BushConifer:  return 96.f;
+    case Species::GrassTuftA:   return 78.f;
+    case Species::GrassTuftB:   return 82.f;
+    case Species::HerbClump:    return 62.f;
     case Species::Count:        return 0.f;
     }
   return 0.f;
@@ -507,20 +507,22 @@ std::vector<ForestField::Placement> ForestField::plan(const std::vector<HabitatI
     hash.insert(Disk{o.x, o.z, o.radiusCm, o.layer});
     }
 
-  // Pass 2: Woody shrubs & saplings.
+  // Pass 2: Woody shrubs & saplings (1-to-1 size & footprint preservation).
   for(const auto& h : sorted) {
     if(!isWoodyHabitat(h.kind))
       continue;
 
-    int targetShrubs = 2;
+    int targetShrubs = 1;
+    bool isSingleBush = true;
+    float baseScaleLo = 0.94f, baseScaleHi = 1.08f;
     switch(h.kind) {
-      case HabitatKind::BushHedgerow:  targetShrubs = 6; break;
-      case HabitatKind::BushBelt:      targetShrubs = 3; break;
-      case HabitatKind::BushSprawling: targetShrubs = 3; break;
-      case HabitatKind::BushDense:     targetShrubs = 2; break;
-      case HabitatKind::BushMedium:    targetShrubs = 2; break;
-      case HabitatKind::BushSapling:   targetShrubs = 2; break;
-      case HabitatKind::BushCompact:   targetShrubs = 1; break;
+      case HabitatKind::BushHedgerow:  targetShrubs = 5; isSingleBush = false; baseScaleLo = 0.95f; baseScaleHi = 1.12f; break;
+      case HabitatKind::BushBelt:      targetShrubs = 2; isSingleBush = false; baseScaleLo = 0.95f; baseScaleHi = 1.10f; break;
+      case HabitatKind::BushSprawling: targetShrubs = 2; isSingleBush = false; baseScaleLo = 0.94f; baseScaleHi = 1.10f; break;
+      case HabitatKind::BushDense:     targetShrubs = 1; isSingleBush = true;  baseScaleLo = 0.95f; baseScaleHi = 1.07f; break;
+      case HabitatKind::BushMedium:    targetShrubs = 1; isSingleBush = true;  baseScaleLo = 0.96f; baseScaleHi = 1.10f; break;
+      case HabitatKind::BushSapling:   targetShrubs = 1; isSingleBush = true;  baseScaleLo = 1.10f; baseScaleHi = 1.26f; break;
+      case HabitatKind::BushCompact:   targetShrubs = 1; isSingleBush = true;  baseScaleLo = 0.88f; baseScaleHi = 1.04f; break;
       default: continue;
       }
 
@@ -532,21 +534,30 @@ std::vector<ForestField::Placement> ForestField::plan(const std::vector<HabitatI
 
     Rng rng(h.seed != 0u ? h.seed : makeHabitatSeed(h.pos, h.kind));
     int placed = 0;
-    const int maxAttempts = targetShrubs * 12;
+    const int maxAttempts = isSingleBush ? 8 : targetShrubs * 14;
     for(int attempt = 0; attempt < maxAttempts && placed < targetShrubs; ++attempt) {
-      float cx = h.pos.x, cz = h.pos.z;
-      if(attempt == 0) {
-        // Always anchor the primary bush directly at Gothic's authored bush center first!
-        cx = h.pos.x;
-        cz = h.pos.z;
-        } else {
-        sampleOrientedEllipse(h, rx, rz, attempt, maxAttempts, rng, cx, cz);
-        }
-
       const Species sp = pickWoodySpecies(h.kind, rng);
-      const float sc   = rng.range(0.90f, 1.22f);
+      const float sc   = std::clamp(scMul * rng.range(baseScaleLo, baseScaleHi), 0.55f, 1.85f);
       const float reach    = speciesReachCm(sp) * sc;
       const float reserved = reach + BushSwayMarginCm;
+
+      float cx = h.pos.x, cz = h.pos.z;
+      if(attempt == 0) {
+        // Anchor primary bush directly at Gothic's authored bush position.
+        cx = h.pos.x;
+        cz = h.pos.z;
+        } else if(isSingleBush) {
+        // Tiny local fallback jitter (<= 55 cm) if exact center hits a boulder/slope; never drift onto roads.
+        const float jRx = std::min(55.f, rx * 0.40f);
+        const float jRz = std::min(55.f, rz * 0.40f);
+        sampleOrientedEllipse(h, jRx, jRz, attempt, maxAttempts, rng, cx, cz);
+        } else {
+        // Inset multi-bush belt/hedgerow centers by plant reach so outer foliage stays inside original bounds.
+        const float cRx = std::max(15.f, rx - reach);
+        const float cRz = std::max(35.f, rz - reach);
+        sampleOrientedEllipse(h, cRx, cRz, attempt, maxAttempts, rng, cx, cz);
+        }
+
       if(!hash.canPlace(cx, cz, reserved, 2u))
         continue;
 
@@ -570,27 +581,21 @@ std::vector<ForestField::Placement> ForestField::plan(const std::vector<HabitatI
       }
     }
 
-  // Pass 3: Ferns, bracken, meadow grass tufts & companion woodland herbs around shrubs.
+  // Pass 3: Ferns, bracken & woodland grass groups (strictly from fern/grass habitats — no invented ferns under bushes).
   for(const auto& h : sorted) {
-    if(h.kind == HabitatKind::None)
+    if(h.kind == HabitatKind::None || isWoodyHabitat(h.kind))
       continue;
 
     int targetGround = 0;
+    bool anchorCenter = false;
     switch(h.kind) {
       case HabitatKind::FernCarpetLarge: targetGround = 14; break;
-      case HabitatKind::FernCarpet:      targetGround = 11; break;
+      case HabitatKind::FernCarpet:      targetGround = 12; break;
       case HabitatKind::GrassGroup:      targetGround = 7;  break;
-      case HabitatKind::FernCluster:     targetGround = 4;  break;
-      case HabitatKind::FernSmall:       targetGround = 4;  break;
-      case HabitatKind::FernBracken:     targetGround = 4;  break;
-      case HabitatKind::FernCreeping:    targetGround = 3;  break;
-      case HabitatKind::BushHedgerow:    targetGround = 4;  break;
-      case HabitatKind::BushBelt:        targetGround = 2;  break;
-      case HabitatKind::BushSprawling:   targetGround = 2;  break;
-      case HabitatKind::BushDense:       targetGround = 1;  break;
-      case HabitatKind::BushMedium:      targetGround = 1;  break;
-      case HabitatKind::BushSapling:     targetGround = 1;  break;
-      case HabitatKind::BushCompact:     targetGround = 1;  break;
+      case HabitatKind::FernCluster:     targetGround = 2; anchorCenter = true; break;
+      case HabitatKind::FernSmall:       targetGround = 2; anchorCenter = true; break;
+      case HabitatKind::FernBracken:     targetGround = 2; anchorCenter = true; break;
+      case HabitatKind::FernCreeping:    targetGround = 2; anchorCenter = true; break;
       default: break;
       }
     if(targetGround <= 0)
@@ -599,20 +604,28 @@ std::vector<ForestField::Placement> ForestField::plan(const std::vector<HabitatI
     float rx = 0.f, rz = 0.f;
     habitatExtentsCm(h.kind, rx, rz);
     const float scMul = std::clamp(h.scale, 0.55f, 1.85f);
-    rx *= scMul * (isWoodyHabitat(h.kind) ? 1.15f : 1.0f);
-    rz *= scMul * (isWoodyHabitat(h.kind) ? 1.15f : 1.0f);
+    rx *= scMul;
+    rz *= scMul;
 
     Rng rng((h.seed != 0u ? h.seed : makeHabitatSeed(h.pos, h.kind)) ^ 0xa0761d6478bd642full);
     int placed = 0;
-    const int maxAttempts = targetGround * 12;
+    const int maxAttempts = targetGround * 14;
     for(int attempt = 0; attempt < maxAttempts && placed < targetGround; ++attempt) {
-      float cx = h.pos.x, cz = h.pos.z;
-      sampleOrientedEllipse(h, rx, rz, attempt, maxAttempts, rng, cx, cz);
-
       const Species sp = pickGroundSpecies(h.kind, rng);
-      const float sc   = rng.range(0.86f, 1.24f);
+      const float sc   = std::clamp(scMul * rng.range(0.92f, 1.12f), 0.55f, 1.85f);
       const float reach    = speciesReachCm(sp) * sc;
       const float reserved = reach + GroundSwayMarginCm;
+
+      float cx = h.pos.x, cz = h.pos.z;
+      if(attempt == 0 && anchorCenter) {
+        cx = h.pos.x;
+        cz = h.pos.z;
+        } else {
+        const float cRx = std::max(25.f, rx - reach * 0.55f);
+        const float cRz = std::max(25.f, rz - reach * 0.55f);
+        sampleOrientedEllipse(h, cRx, cRz, attempt, maxAttempts, rng, cx, cz);
+        }
+
       if(!hash.canPlace(cx, cz, reserved, 3u))
         continue;
 

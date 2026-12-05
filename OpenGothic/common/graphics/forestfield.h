@@ -46,7 +46,7 @@ class ForestField final {
       FernCarpetLarge = 9,  // NW_NATURE_FARNTEPPICH_612P
       FernCluster     = 10, // NW_NATURE_FARN_102P
       FernSmall       = 11, // NW_NATURE_FARN_SMALL_102P
-      FernBracken     = 12, // NW_NATURE_FARN_BIG_01, NW_NATURE_PLANT_03
+      FernBracken     = 12, // NW_NATURE_FARN_BIG_01 (giant woodland bracken)
       FernCreeping    = 13, // OW_LOB_BUSH_V8
       GrassGroup      = 14, // NW_NATURE_GRASSGROUP_01 (tall forest grass + woodland herbs)
       };
@@ -98,14 +98,14 @@ class ForestField final {
     using WaterQueryFn  = std::function<bool(float x, float z, float maxDistCm, float& outWaterY, float& outDistCm)>;
 
     // Minimum clearance margins (cm) enforced between layers in addition to each disk's reservedCm.
-    static constexpr float BushSwayMarginCm      = 14.f; // exceeds foliageAutoBend 13.5 cm cap
-    static constexpr float GroundSwayMarginCm    = 8.f;
+    static constexpr float BushSwayMarginCm      = 8.f;
+    static constexpr float GroundSwayMarginCm    = 3.f;
     static constexpr float GapBushToObstacleCm   = 10.f;
-    static constexpr float GapBushToBushCm       = 8.f;
+    static constexpr float GapBushToBushCm       = 4.f;
     static constexpr float GapGroundToObstacleCm = 8.f;
-    static constexpr float GapGroundToBushCm     = 6.f;
-    static constexpr float GapGroundToGroundCm   = 4.f;
-    static constexpr float MinGroundNormalY      = 0.58f; // reject steep cliffs / walls (> 54 deg)
+    static constexpr float GapGroundToBushCm     = 4.f;
+    static constexpr float GapGroundToGroundCm   = 2.f;
+    static constexpr float MinGroundNormalY      = 0.55f; // reject steep cliffs / walls (> 56 deg)
     static constexpr float MaxHeightJumpCm       = 260.f; // prevent jumping onto roofs / cliff tops
 
     ForestField() = default;

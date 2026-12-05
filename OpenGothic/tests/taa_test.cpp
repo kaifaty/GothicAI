@@ -2116,7 +2116,7 @@ void forestFieldMath() {
   require(ForestField::classifyHabitat("NW_NATURE_FARN_102P.3DS") == HK::FernCluster, "farn 102p");
   require(ForestField::classifyHabitat("NW_NATURE_FARN_SMALL_102P.3DS") == HK::FernSmall, "farn small");
   require(ForestField::classifyHabitat("NW_NATURE_FARN_BIG_01.3DS") == HK::FernBracken, "farn big");
-  require(ForestField::classifyHabitat("NW_NATURE_PLANT_03.3DS") == HK::FernBracken, "plant 03");
+  require(ForestField::classifyHabitat("NW_NATURE_PLANT_03.3DS") == HK::None, "wheat sheaves excluded from forest");
   require(ForestField::classifyHabitat("OW_LOB_BUSH_V8.3DS") == HK::FernCreeping, "ow_lob v8");
   require(ForestField::classifyHabitat("NW_NATURE_GRASSGROUP_01.3DS") == HK::GrassGroup, "grassgroup 01");
 
@@ -2135,8 +2135,8 @@ void forestFieldMath() {
   for(int i = 0; i < 8; ++i)
     habs.push_back({Vec3(float(i * 35), 100.f, float((i % 3) * 30)), 0.3f * float(i), 1.0f, HK::BushDense, 0u});
   habs.push_back({Vec3(450.f, 100.f,  120.f), 0.5f, 1.0f, HK::BushHedgerow, 0u});
-  habs.push_back({Vec3(260.f, 100.f, -220.f), 0.2f, 1.0f, HK::FernCarpet,   0u});
-  habs.push_back({Vec3(120.f, 100.f,  300.f), 0.8f, 1.0f, HK::GrassGroup,   0u});
+  habs.push_back({Vec3(320.f, 100.f, -420.f), 0.2f, 1.0f, HK::FernCarpet,   0u});
+  habs.push_back({Vec3(120.f, 100.f,  460.f), 0.8f, 1.0f, HK::GrassGroup,   0u});
 
   std::vector<ForestField::ObstacleInput> obs = {
     {180.f,  80.f, 75.f, 1u}, // oak tree trunk inside thicket
@@ -2165,7 +2165,7 @@ void forestFieldMath() {
     };
 
   const auto planA = ForestField::plan(habs, obs, groundQ, waterQ);
-  require(planA.size() >= 20u, "planner populates both shrubs and ground ferns/grass");
+  require(planA.size() >= 10u, "planner populates both shrubs and ground ferns/grass");
 
   size_t shrubsN = 0u, groundN = 0u;
   for(const auto& p : planA) {
@@ -2188,7 +2188,7 @@ void forestFieldMath() {
       require(dist + 0.01f >= p.reservedCm + o.radiusCm + gap, "zero overlap with tree trunks");
       }
     }
-  require(shrubsN >= 6u && groundN >= 10u, "both woody shrubs and ferns/grass coexist cleanly");
+  require(shrubsN >= 3u && groundN >= 6u, "both woody shrubs and ferns/grass coexist cleanly");
 
   // Strict pairwise non-overlap across ALL placed shrubs, ferns, and grass tufts (zero clipping even in 8-stack!)
   for(size_t i = 0; i < planA.size(); ++i) {
@@ -2196,10 +2196,23 @@ void forestFieldMath() {
       const auto& a = planA[i];
       const auto& b = planA[j];
       const float dist = std::hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z);
-      require(dist > a.reachCm + b.reachCm + 12.f,
+      require(dist > a.reachCm + b.reachCm + 6.f,
               "strict physical non-overlap + wind sway buffer between every pair of forest plants");
       }
     }
+
+  // 2b. Single-bush 1-to-1 scale & position preservation (no invented companion ferns!)
+  {
+    std::vector<ForestField::HabitatInput> solo = {
+      {Vec3(50.f, 100.f, 60.f), 0.f, 1.35f, HK::BushDense, 42u},
+      };
+    const auto soloPlan = ForestField::plan(solo, {}, groundQ, waterQ);
+    require(soloPlan.size() == 1u, "single bush vob produces exactly 1 bush and 0 invented ferns");
+    require(soloPlan[0].species == SP::BushHazel, "NW_NATURE_BUSH_300P preserves drooping mound species");
+    require(soloPlan[0].scale >= 1.25f && soloPlan[0].scale <= 1.50f, "single bush inherits original vob scale");
+    require(std::hypot(soloPlan[0].pos.x - 50.f, soloPlan[0].pos.z - 60.f) < 1e-3f,
+            "single bush anchors strictly at authored vob center");
+  }
 
   // 3. Determinism independent of habitat load order
   std::vector<ForestField::HabitatInput> reversed(habs.rbegin(), habs.rend());

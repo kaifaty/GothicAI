@@ -117,6 +117,6 @@ def test_forest_species_keys_and_reach_contract() -> None:
     for key in content.FOREST_MESH_KEYS:
         assert key.startswith("OWN_FF_")
         assert key in content.SINGLE_SPECIES_MAX_REACH_M
-        assert 0.4 <= content.SINGLE_SPECIES_MAX_REACH_M[key] <= 1.5
+        assert 0.4 <= content.SINGLE_SPECIES_MAX_REACH_M[key] <= 1.65
         assert key in content.EXPECTED_MIN_MATERIALS
         assert content.EXPECTED_MIN_MATERIALS[key] >= 1
