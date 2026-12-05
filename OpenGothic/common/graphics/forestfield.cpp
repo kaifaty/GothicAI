@@ -223,16 +223,18 @@ bool sampleOrientedEllipse(const ForestField::HabitatInput& h, float rx, float r
   return true;
   }
 
-bool seatOnTerrain(float x, float z, float refY, float slopeWeight, float maxTiltRad,
+bool seatOnTerrain(float x, float z, float refY, float reachCm, bool isGround,
+                   float slopeWeight, float maxTiltRad,
                    const ForestField::GroundQueryFn& groundQuery,
                    const ForestField::WaterQueryFn& waterQuery,
                    float& outY, float& outPitchRad, float& outRollRad) {
   float gy = refY;
   Tempest::Vec3 n(0.f, 1.f, 0.f);
+  const float minNormalY = isGround ? 0.68f : ForestField::MinGroundNormalY;
   if(groundQuery) {
     if(!groundQuery(x, z, refY, gy, n))
       return false;
-    if(n.y < ForestField::MinGroundNormalY)
+    if(n.y < minNormalY)
       return false;
     if(std::abs(gy - refY) > ForestField::MaxHeightJumpCm)
       return false;
@@ -244,9 +246,15 @@ bool seatOnTerrain(float x, float z, float refY, float slopeWeight, float maxTil
       return false;
     }
 
-  outY = gy - 3.f;
-  const float pitch = std::clamp(std::asin(std::clamp(n.z, -0.7f, 0.7f)) * slopeWeight, -maxTiltRad, maxTiltRad);
-  const float roll  = std::clamp(-std::asin(std::clamp(n.x, -0.7f, 0.7f)) * slopeWeight, -maxTiltRad, maxTiltRad);
+  // Ground rosettes (ferns/herbs) lift slightly on slopes so uphill fronds never slice into the terrain
+  // while their central root collar (-18 cm) stays firmly anchored underground.
+  if(isGround)
+    outY = gy + 2.f + reachCm * std::max(0.f, 1.f - n.y) * 0.28f;
+  else
+    outY = gy - 2.f;
+
+  const float pitch = std::clamp(std::asin(std::clamp(n.z, -0.75f, 0.75f)) * slopeWeight, -maxTiltRad, maxTiltRad);
+  const float roll  = std::clamp(-std::asin(std::clamp(n.x, -0.75f, 0.75f)) * slopeWeight, -maxTiltRad, maxTiltRad);
   outPitchRad = pitch;
   outRollRad  = roll;
   return true;
@@ -256,20 +264,20 @@ ForestField::Species pickWoodySpecies(ForestField::HabitatKind kind, Rng& rng) {
   const float u = rng.next01();
   switch(kind) {
     case ForestField::HabitatKind::BushSapling:
-      return u < 0.62f ? ForestField::Species::BushSapling : ForestField::Species::BushHazel;
+      return u < 0.55f ? ForestField::Species::BushSapling : ForestField::Species::BushHazel;
     case ForestField::HabitatKind::BushSprawling:
       if(u < 0.45f) return ForestField::Species::BushBramble;
-      if(u < 0.80f) return ForestField::Species::BushLow;
-      return ForestField::Species::BushConifer;
+      if(u < 0.82f) return ForestField::Species::BushHazel;
+      return ForestField::Species::BushLow;
     case ForestField::HabitatKind::BushCompact:
-      return u < 0.68f ? ForestField::Species::BushLow : ForestField::Species::BushBramble;
+      return u < 0.65f ? ForestField::Species::BushLow : ForestField::Species::BushBramble;
     case ForestField::HabitatKind::BushHedgerow:
     case ForestField::HabitatKind::BushBelt:
     case ForestField::HabitatKind::BushDense:
     case ForestField::HabitatKind::BushMedium:
-      if(u < 0.48f) return ForestField::Species::BushHazel;
-      if(u < 0.74f) return ForestField::Species::BushLow;
-      if(u < 0.90f) return ForestField::Species::BushBramble;
+      if(u < 0.54f) return ForestField::Species::BushHazel;
+      if(u < 0.78f) return ForestField::Species::BushLow;
+      if(u < 0.94f) return ForestField::Species::BushBramble;
       return ForestField::Species::BushConifer;
     default:
       return ForestField::Species::BushHazel;
@@ -349,10 +357,18 @@ float ForestField::classifyObstacleRadius(std::string_view visualName) {
   if(s.find("TREE") != std::string::npos ||
      s.find("TANNE") != std::string::npos ||
      s.find("BAUMSTAMM") != std::string::npos ||
+     s.find("STAMM") != std::string::npos ||
      s.find("PALM") != std::string::npos) {
     if(s.find("STUMP") != std::string::npos)
       return 65.f;
     return 75.f;
+    }
+  if(s.find("BOULDER") != std::string::npos ||
+     s.find("ROCK") != std::string::npos ||
+     s.find("FELS") != std::string::npos ||
+     s.find("STONE") != std::string::npos) {
+    if(s.find("WALL") == std::string::npos && s.find("HOUSE") == std::string::npos)
+      return 85.f;
     }
   return 0.f;
   }
@@ -519,7 +535,8 @@ std::vector<ForestField::Placement> ForestField::plan(const std::vector<HabitatI
     const int maxAttempts = targetShrubs * 12;
     for(int attempt = 0; attempt < maxAttempts && placed < targetShrubs; ++attempt) {
       float cx = h.pos.x, cz = h.pos.z;
-      if(targetShrubs == 1 && attempt == 0) {
+      if(attempt == 0) {
+        // Always anchor the primary bush directly at Gothic's authored bush center first!
         cx = h.pos.x;
         cz = h.pos.z;
         } else {
@@ -527,14 +544,14 @@ std::vector<ForestField::Placement> ForestField::plan(const std::vector<HabitatI
         }
 
       const Species sp = pickWoodySpecies(h.kind, rng);
-      const float sc   = rng.range(0.82f, 1.16f);
+      const float sc   = rng.range(0.90f, 1.22f);
       const float reach    = speciesReachCm(sp) * sc;
       const float reserved = reach + BushSwayMarginCm;
       if(!hash.canPlace(cx, cz, reserved, 2u))
         continue;
 
       float seatY = h.pos.y, pitch = 0.f, roll = 0.f;
-      if(!seatOnTerrain(cx, cz, h.pos.y, 0.28f, 0.28f, groundQuery, waterQuery, seatY, pitch, roll))
+      if(!seatOnTerrain(cx, cz, h.pos.y, reach, false, 0.35f, 0.30f, groundQuery, waterQuery, seatY, pitch, roll))
         continue;
 
       hash.insert(Disk{cx, cz, reserved, 2u});
@@ -600,7 +617,7 @@ std::vector<ForestField::Placement> ForestField::plan(const std::vector<HabitatI
         continue;
 
       float seatY = h.pos.y, pitch = 0.f, roll = 0.f;
-      if(!seatOnTerrain(cx, cz, h.pos.y, 0.55f, 0.42f, groundQuery, waterQuery, seatY, pitch, roll))
+      if(!seatOnTerrain(cx, cz, h.pos.y, reach, true, 0.88f, 0.55f, groundQuery, waterQuery, seatY, pitch, roll))
         continue;
 
       hash.insert(Disk{cx, cz, reserved, 3u});

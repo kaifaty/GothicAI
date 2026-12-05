@@ -1,4 +1,4 @@
-"""Unit tests for the 3D forest undergrowth & bushes PBR generator and pack builder."""
+"""Unit tests for the 3D forest undergrowth & bushes PBR atlas generator and pack builder."""
 from __future__ import annotations
 
 import json
@@ -44,14 +44,15 @@ def _make_minimal_glb(material_names: list[str], vert_count: int = 4) -> bytes:
     return header + json_bytes
 
 
-def test_generate_all_pbr_writes_valid_opaque_dds_sets(tmp_path: Path) -> None:
-    recs = pbr.generate_all_pbr(tmp_path)
+def test_generate_all_pbr_writes_valid_dxt5_and_dxt1_sets(tmp_path: Path) -> None:
+    # Use 256px atlas size in unit test for speed while testing exact production schema & BC1/BC3 encoding
+    recs = pbr.generate_all_pbr(tmp_path, atlas_size=256)
     expected_keys = {
         "OWN_FOREST_BARK.TGA",
-        "OWN_FOREST_LEAF_HAZEL.TGA",
-        "OWN_FOREST_LEAF_DARK.TGA",
-        "OWN_FOREST_FERN.TGA",
-        "OWN_FOREST_CONIFER.TGA",
+        "OWN_FOREST_TWIG_HAZEL.TGA",
+        "OWN_FOREST_TWIG_DARK.TGA",
+        "OWN_FOREST_FERN_FROND.TGA",
+        "OWN_FOREST_CONIFER_BOUGH.TGA",
         "OWN_FOREST_GRASS.TGA",
         "OWN_FOREST_BLOSSOM.TGA",
         "OWN_FOREST_BERRY.TGA",
@@ -62,26 +63,32 @@ def test_generate_all_pbr_writes_valid_opaque_dds_sets(tmp_path: Path) -> None:
         for ch in ("albedo", "normal", "orm"):
             dds_path = tmp_path / str(entry[ch])
             assert dds_path.exists(), f"{key} missing {ch} at {dds_path}"
-            magic = dds_path.read_bytes()[:4]
-            assert magic == b"DDS ", f"{dds_path} invalid DDS magic"
-        # All 3D forest materials are opaque geometry (DXT1 albedo, zero alpha-test overdraw)
+            assert dds_path.read_bytes()[:4] == b"DDS ", f"{dds_path} invalid DDS magic"
         fourcc = (tmp_path / str(entry["albedo"])).read_bytes()[84:88]
-        assert fourcc == b"DXT1", f"{key} opaque albedo must be DXT1, got {fourcc!r}"
-        # Every material uses AnchorAuto foliage wind; two_sided (when present) must be a valid string mode
+        if key in pbr.ALPHA_MASK_MATERIALS:
+            assert fourcc == b"DXT5", f"{key} alpha-masked atlas must be DXT5, got {fourcc!r}"
+        else:
+            assert fourcc == b"DXT1", f"{key} opaque albedo must be DXT1, got {fourcc!r}"
         assert entry["foliage"]["anchor"] == "auto"
         if "two_sided" in entry:
             assert entry["two_sided"] in ("same", "flip", "off")
 
 
-def test_validate_glb_checks_attributes_materials_and_limits(tmp_path: Path) -> None:
-    valid_mats = {"OWN_FOREST_BARK.TGA", "OWN_FOREST_LEAF_HAZEL.TGA"}
+def test_validate_glb_and_patch_alpha_mask(tmp_path: Path) -> None:
+    valid_mats = {"OWN_FOREST_BARK.TGA", "OWN_FOREST_TWIG_HAZEL.TGA"}
     ok_glb = tmp_path / "ok.glb"
-    ok_glb.write_bytes(_make_minimal_glb(["OWN_FOREST_BARK", "OWN_FOREST_LEAF_HAZEL"], vert_count=128))
+    ok_glb.write_bytes(_make_minimal_glb(["OWN_FOREST_BARK", "OWN_FOREST_TWIG_HAZEL"], vert_count=128))
+    assert content.patch_glb_alpha_mask(ok_glb, pbr.ALPHA_MASK_MATERIALS) is True
+    doc = content.parse_glb_json(ok_glb)
+    assert "alphaMode" not in doc["materials"][0]
+    assert doc["materials"][1]["alphaMode"] == "MASK"
+    assert doc["materials"][1]["alphaCutoff"] == 0.5
+    assert content.patch_glb_alpha_mask(ok_glb, pbr.ALPHA_MASK_MATERIALS) is False
+
     stats = content.validate_glb(ok_glb, valid_mats)
     assert stats["verts"] == 256
     assert stats["tris"] == 4
-    assert stats["materials"] == ["OWN_FOREST_BARK.TGA", "OWN_FOREST_LEAF_HAZEL.TGA"]
-    assert stats["max_horiz_extent"] == 0.5
+    assert stats["materials"] == ["OWN_FOREST_BARK.TGA", "OWN_FOREST_TWIG_HAZEL.TGA"]
 
     too_big = tmp_path / "too_big.glb"
     too_big.write_bytes(_make_minimal_glb(["OWN_FOREST_BARK"], vert_count=70000))

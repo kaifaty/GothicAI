@@ -776,11 +776,22 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
     ForestField::GroundQueryFn groundQuery;
     if(physics != nullptr) {
       groundQuery = [physics](float x, float z, float refY, float& outGroundY, Vec3& outNormal) {
-        const auto r = physics->rayStatic(Vec3(x, refY + 160.f, z), Vec3(x, refY - 280.f, z));
-        if(!r.hasCol)
+        // Query ONLY the terrain mesh (C_Landscape), never fallen logs, boulders, fences or props.
+        const auto land = physics->floorRay(Vec3(x, refY + 140.f, z), 420.f);
+        if(!land.hasCol)
           return false;
-        outGroundY = r.v.y;
-        outNormal  = r.n;
+        // Reject solid rock ledges, stone paving, wooden planks/bridges and water faces.
+        if(land.mat == asset::MaterialGroup::STONE ||
+           land.mat == asset::MaterialGroup::WOOD  ||
+           land.mat == asset::MaterialGroup::METAL ||
+           land.mat == asset::MaterialGroup::WATER)
+          return false;
+        // Reject spots covered by a boulder, fallen log or static prop resting on the terrain.
+        const auto cover = physics->rayStatic(Vec3(x, land.v.y + 95.f, z), Vec3(x, land.v.y + 8.f, z));
+        if(cover.hasCol && cover.v.y > land.v.y + 8.f && cover.v.y < land.v.y + 92.f)
+          return false;
+        outGroundY = land.v.y;
+        outNormal  = land.n;
         return true;
         };
       }

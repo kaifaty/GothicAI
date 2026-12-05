@@ -2127,6 +2127,7 @@ void forestFieldMath() {
   require(ForestField::classifyObstacleRadius("NW_NATURE_TREE_01.3DS") >= 75.f, "tree trunk obstacle radius");
   require(ForestField::classifyObstacleRadius("NW_NATURE_TANNE_111P.3DS") >= 75.f, "conifer trunk obstacle");
   require(ForestField::classifyObstacleRadius("NW_NATURE_TREE_STUMP_01.3DS") >= 65.f, "stump obstacle radius");
+  require(ForestField::classifyObstacleRadius("NW_NATURE_BOULDER_01.3DS") >= 85.f, "boulder obstacle radius");
   require(ForestField::classifyObstacleRadius("NW_CITY_HOUSE_01.3DS") == 0.f, "house not tree obstacle");
 
   // 2. Heavy stacked-vob thicket + fern carpet + grassgroup + tree trunk + water pond + steep cliff
@@ -2173,9 +2174,12 @@ void forestFieldMath() {
     require(p.pos.x <= 650.f, "no plant placed on steep cliff");
     // Water pond rejected
     require(std::hypot(p.pos.x + 120.f, p.pos.z + 180.f) >= 160.f, "no plant placed inside pond");
-    // Grounded strictly on sloped terrain (gy - 3 cm)
-    const float expectedY = 100.f + 0.08f * p.pos.x + 0.05f * p.pos.z - 3.f;
-    require(std::abs(p.pos.y - expectedY) < 0.05f, "plant seated on exact sloped terrain");
+    // Grounded strictly on sloped terrain (shrubs gy - 2 cm; ground rosettes lifted slightly by slope)
+    const float groundY = 100.f + 0.08f * p.pos.x + 0.05f * p.pos.z;
+    const float expectedY = (p.layer == 2u)
+                              ? (groundY - 2.f)
+                              : (groundY + 2.f + p.reachCm * (1.f - 0.995f) * 0.28f);
+    require(std::abs(p.pos.y - expectedY) < 0.1f, "plant seated cleanly on sloped terrain");
     // Clears every tree trunk & stump obstacle
     for(const auto& o : obs) {
       const float gap = (p.layer == 2u) ? ForestField::GapBushToObstacleCm

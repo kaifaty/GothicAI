@@ -23,7 +23,7 @@ from typing import Dict, List, Optional, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
-from forest_pbr import generate_all_pbr  # noqa: E402
+from forest_pbr import ALPHA_MASK_MATERIALS, generate_all_pbr  # noqa: E402
 
 FOREST_MESH_KEYS: Tuple[str, ...] = (
     "OWN_FF_FERN_WOODLAND",
@@ -85,6 +85,37 @@ def parse_glb_json(glb_path: Path) -> dict:
     if chunk_type != 0x4E4F534A:  # "JSON"
         raise ValueError(f"{glb_path}: first chunk is not JSON")
     return json.loads(data[20 : 20 + chunk_len].decode("utf-8"))
+
+
+def patch_glb_alpha_mask(glb_path: Path, mask_material_keys: set[str]) -> bool:
+    """Ensure foliage-atlas materials carry glTF alphaMode=MASK and alphaCutoff=0.5."""
+    data = glb_path.read_bytes()
+    if len(data) < 20 or data[:4] != b"glTF":
+        raise ValueError(f"{glb_path}: not a valid GLB file")
+    version, _length = struct.unpack_from("<II", data, 4)
+    chunk_len, chunk_type = struct.unpack_from("<II", data, 12)
+    if chunk_type != 0x4E4F534A:
+        raise ValueError(f"{glb_path}: first chunk is not JSON")
+    doc = json.loads(data[20 : 20 + chunk_len].decode("utf-8"))
+    rest = data[20 + chunk_len :]
+
+    changed = False
+    for mat in doc.get("materials", []):
+        mname = str(mat.get("name", "")).upper()
+        key = mname if mname.endswith(".TGA") else f"{mname}.TGA"
+        if key in mask_material_keys and (mat.get("alphaMode") != "MASK" or mat.get("alphaCutoff") != 0.5):
+            mat["alphaMode"] = "MASK"
+            mat["alphaCutoff"] = 0.5
+            changed = True
+    if not changed:
+        return False
+
+    json_bytes = json.dumps(doc, separators=(",", ":")).encode("utf-8")
+    json_bytes += b" " * ((-len(json_bytes)) % 4)
+    total_len = 12 + 8 + len(json_bytes) + len(rest)
+    out = b"glTF" + struct.pack("<IIII", version, total_len, len(json_bytes), 0x4E4F534A) + json_bytes + rest
+    glb_path.write_bytes(out)
+    return True
 
 
 def validate_glb(glb_path: Path, valid_materials: set[str]) -> Dict[str, object]:
@@ -180,7 +211,7 @@ def build_forest_pack(
     meshes_dir = out_dir / "meshes"
     forest_meshes_dir = meshes_dir / "forest"
 
-    mat_records = generate_all_pbr(materials_dir)
+    mat_records = generate_all_pbr(materials_dir, preview_dir=preview_dir)
     merge_json_dict(materials_dir / "materials.json", mat_records)
 
     if not skip_blender:
@@ -207,6 +238,7 @@ def build_forest_pack(
         glb = forest_meshes_dir / f"{key}.glb"
         if not glb.exists():
             raise FileNotFoundError(f"Expected generated mesh missing: {glb}")
+        patch_glb_alpha_mask(glb, ALPHA_MASK_MATERIALS)
         stats = validate_glb(glb, valid_mats)
         min_mats = EXPECTED_MIN_MATERIALS[key]
         if len(stats["materials"]) < min_mats:

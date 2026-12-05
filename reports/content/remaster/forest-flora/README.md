@@ -64,45 +64,48 @@
 ## 3. Как работает сейчас и результаты замеров
 
 ### 3.1. Компактная библиотека одиночных 3D-видов (`scripts/content/forest/`, `0` Б бинарников в git)
-Генератор `scripts/content/forest/forest_flora_content.py` собирает в `OPENGOTHIC_CONTENT` 8 процедурных непрозрачных PBR DDS-наборов (DXT1 albedo sRGB, DXT5nm normal, ORM с шероховатостью `0,52–0,78`, `"two_sided": "flip"` на листьях/вайях и `"foliage": {"anchor": "auto"}`) и 12 одиночных 3D-мешей в Blender 5.3 (`bmesh`, без нейрогенераторов 3D):
+Генератор `scripts/content/forest/forest_flora_content.py` собирает в `OPENGOTHIC_CONTENT` 8 процедурных PBR DDS-наборов (4 высокодетальных `1024×1024` DXT5-атласа с дилатацией кромок и `cutout_mip_chain` — `OWN_FOREST_TWIG_HAZEL`, `OWN_FOREST_TWIG_DARK`, `OWN_FOREST_FERN_FROND`, `OWN_FOREST_CONIFER_BOUGH` — и 4 непрозрачных DXT1-набора `OWN_FOREST_BARK`, `OWN_FOREST_GRASS`, `OWN_FOREST_BLOSSOM`, `OWN_FOREST_BERRY`; все со `"two_sided": "flip"` на листьях/вайях, шероховатостью `0,52–0,74` и `"foliage": {"anchor": "auto"}`) и 12 одиночных 3D-мешей в Blender 5.3 (`bmesh`, SpeedTree/KCD2-архитектура: настоящий 3D-скелет древесных ветвей + изогнутые 3D-веточки с атласом ~1 500–2 200 резных листьев на куст):
 
 | Ключ GLB | Треуг. | Вершин | Макс. радиус (лимит) | Материалы |
 |---|---:|---:|---:|---|
-| `OWN_FF_FERN_WOODLAND` | 3 176 | 2 996 | 0,887 м (≤ 0,92) | `OWN_FOREST_FERN` |
-| `OWN_FF_FERN_SMALL` | 1 936 | 1 816 | 0,605 м (≤ 0,62) | `OWN_FOREST_FERN` |
-| `OWN_FF_FERN_BRACKEN` | 2 510 | 2 355 | 0,944 м (≤ 1,05) | `OWN_FOREST_BARK`, `OWN_FOREST_FERN` |
-| `OWN_FF_FERN_CREEPING` | 2 136 | 2 004 | 0,669 м (≤ 0,72) | `OWN_FOREST_FERN` |
-| `OWN_FF_BUSH_HAZEL` | 2 378 | 2 368 | 1,134 м (≤ 1,15) | `OWN_FOREST_BARK`, `OWN_FOREST_LEAF_HAZEL` |
-| `OWN_FF_BUSH_LOW` | 1 887 | 1 879 | 0,844 м (≤ 0,90) | `OWN_FOREST_BARK`, `OWN_FOREST_LEAF_DARK` |
-| `OWN_FF_BUSH_BRAMBLE` | 1 680 | 1 704 | 1,008 м (≤ 1,05) | `OWN_FOREST_BARK`, `OWN_FOREST_LEAF_DARK`, `OWN_FOREST_BERRY` |
-| `OWN_FF_BUSH_SAPLING` | 2 415 | 2 461 | 1,151 м (≤ 1,25) | `OWN_FOREST_BARK`, `OWN_FOREST_LEAF_HAZEL` |
-| `OWN_FF_BUSH_CONIFER` | 3 579 | 3 546 | 0,873 м (≤ 0,95) | `OWN_FOREST_BARK`, `OWN_FOREST_CONIFER` |
+| `OWN_FF_FERN_WOODLAND` | 423 | 376 | 0,911 м (≤ 0,92) | `OWN_FOREST_BARK`, `OWN_FOREST_FERN_FROND` |
+| `OWN_FF_FERN_SMALL` | 272 | 250 | 0,584 м (≤ 0,62) | `OWN_FOREST_BARK`, `OWN_FOREST_FERN_FROND` |
+| `OWN_FF_FERN_BRACKEN` | 380 | 345 | 0,963 м (≤ 1,05) | `OWN_FOREST_BARK`, `OWN_FOREST_FERN_FROND` |
+| `OWN_FF_FERN_CREEPING` | 272 | 250 | 0,669 м (≤ 0,72) | `OWN_FOREST_BARK`, `OWN_FOREST_FERN_FROND` |
+| `OWN_FF_BUSH_HAZEL` | 1 138 | 1 180 | 1,095 м (≤ 1,15) | `OWN_FOREST_BARK`, `OWN_FOREST_TWIG_HAZEL` |
+| `OWN_FF_BUSH_LOW` | 924 | 960 | 0,882 м (≤ 0,90) | `OWN_FOREST_BARK`, `OWN_FOREST_TWIG_DARK` |
+| `OWN_FF_BUSH_BRAMBLE` | 1 142 | 1 212 | 1,000 м (≤ 1,05) | `OWN_FOREST_BARK`, `OWN_FOREST_TWIG_DARK`, `OWN_FOREST_BERRY` |
+| `OWN_FF_BUSH_SAPLING` | 1 280 | 1 328 | 1,207 м (≤ 1,25) | `OWN_FOREST_BARK`, `OWN_FOREST_TWIG_HAZEL` |
+| `OWN_FF_BUSH_CONIFER` | 491 | 487 | 0,936 м (≤ 0,95) | `OWN_FOREST_BARK`, `OWN_FOREST_CONIFER_BOUGH` |
 | `OWN_FF_GRASS_TUFT_A` | 612 | 544 | 0,646 м (≤ 0,68) | `OWN_FOREST_GRASS` |
 | `OWN_FF_GRASS_TUFT_B` | 1 032 | 960 | 0,698 м (≤ 0,72) | `OWN_FOREST_GRASS`, `OWN_FOREST_BLOSSOM` |
-| `OWN_FF_HERB_CLUMP` | 472 | 472 | 0,513 м (≤ 0,58) | `OWN_FOREST_LEAF_HAZEL`, `OWN_FOREST_GRASS`, `OWN_FOREST_BLOSSOM` |
+| `OWN_FF_HERB_CLUMP` | 480 | 480 | 0,499 м (≤ 0,58) | `OWN_FOREST_TWIG_HAZEL`, `OWN_FOREST_GRASS`, `OWN_FOREST_BLOSSOM` |
 
-В `NEWWORLD` планировщик `ForestField` разместил **`16 650` деконфликтованых 3D-инстансов** (`2 947` кустов/подроста, `13 703` папоротников/высокотравья/лесных трав) поверх **`3 322` биотопов** (при 0 пересечениях кустов, папоротников, стволов деревьев и воды; 15 редких кустов с `cd_static=1` не тронуты).
+В `NEWWORLD` планировщик `ForestField` разместил **`15 912` деконфликтованых 3D-инстансов** (`2 509` объёмных кустов, `13 403` папоротников/высокотравья/дикоросов) поверх **`3 322` биотопов** (при 0 пересечениях кустов, папоротников, стволов, валунов/брёвен и воды; 15 редких кустов с `cd_static=1` не тронуты).
 
 ### 3.2. Журнал визуальной доводки
-- **Круг 0 (Blender Workbench-превью):** поймали сброс `poly.material_index` при `mesh_data.materials.clear()` (добавили проверку `EXPECTED_MIN_MATERIALS` в валидатор), заменили ромбовидные 4-треугольные листья на изогнутые 8-вершинные / 6-треугольные овальные листья с закруглёнными плечами, подняли кривые травинок до 5 сегментов, добавили внутренние стебли кустам и перистые ветви хвойному кусту.
-- **Круг 1 (первые 1080p-снимки в игре):** в `game.log` обнаружили, что `resources_textures.cpp` принимает `"two_sided": "flip"` (строку), а не булево `true`, а при низкой шероховатости (`0,34–0,44`) листва в тени ловила холодный голубоватый блик неба.
-- **Круг 2 (калибровка палитры и финальные 1080p A/B + 105-кадровый MP4-клип ветра):** перевели 6 листовых материалов на `"two_sided": "flip"`, подняли шероховатость до матово-сатиновой (`0,52–0,72`), сместили тон в тёплую оливково-лесную палитру Хориниса и донастроили плотность папоротников (`FernCarpet` 11, `FernCarpetLarge` 14). Результат проверен в 4 точках (дорога Ксардаса, долина Ксардаса, лес Лобарта, Восточный лес) и в 3,5-секундном клипе `forest_wind_live.mp4`.
+- **Круг 0 (Blender Workbench-превью):** поймали сброс `poly.material_index` при `mesh_data.materials.clear()` (добавили проверку `EXPECTED_MIN_MATERIALS` в валидатор), подняли кривые травинок до 5 сегментов.
+- **Круг 1–2 (первые 1080p-снимки в игре):** исправили `"two_sided": "flip"` и матово-сатиновую шероховатость (`0,52–0,74`) в тёплой оливковой палитре Хориниса.
+- **Круг 3 (переход на AAA-атласы `1024×1024` DXT5 + фиксы размещения по ревью пользователя):**
+  1. Устранили посадку папоротника на камни/брёвна: заменили `rayStatic` на ландшафтный `floorRay` (`C_Landscape`, запрет `STONE`/`WOOD`/`METAL`/`WATER`) + проверку накрытия пропами `rayStatic(y+8..95 см)` + регистрацию валунов/брёвен (`BOULDER`/`ROCK`/`FELS`/`STAMM`, `R = 85 см`) в слое 1.
+  2. Устранили обрезание листьев папоротника землёй на склонах: все листовые вершины вай гарантированно выше `Y = +8…10 см` (в землю уходит только корневище `-18 см`), наклон по нормали поднят до `88%` + компенсация уклона по радиусу.
+  3. Заменили редкие кусты и «маленькое деревце» `OWN_FF_BUSH_SAPLING` на пышные многоствольные объёмные кусты от самой земли (`54–76` изогнутых 3D-веточек с `1024×1024` DXT5-атласом ~1 500–2 200 резных листьев и ягод на куст при в 2–7× меньшем числе треугольников!) и закрепили попытку `attempt == 0` строго в центре исходного куста оригинала.
 
 ### 3.3. Производительность (2560×1440 `quiet`, Ryzen RTX 3080, `OPENGOTHIC_GPU_PASSES=1`)
 Замер в самой плотной 6-видовой точке Восточного леса (`19820, 1360, 1920`, `179` установившихся 3D-кадров, RT + GI + VSM + TAA включены):
 
 | Проход GPU (медиана, мс) | OFF (ванильные карточки) | ON (`ForestField` + `content-forest`) | Дельта |
 |---|---:|---:|---:|
-| `GBuffer` | 0,314 | 0,864 | +0,550 |
-| `VSM-rendering` | 0,314 | 0,379 | +0,065 |
-| `DirectSunLight-VSM` | 0,484 | 0,639 | +0,155 |
-| `RT-TLAS` | 0,260 | 0,359 | +0,099 |
-| `HiZ-history-depth` | 0,096 | 0,158 | +0,061 |
-| `Grass` + `GrassContactMask` *(включается вместе с `materials.json`)* | 0,000 | 0,322 | +0,322 |
-| **GPU TOTAL** | **6,615 (~151,2 FPS)** | **8,068 (~124,0 FPS)** | **+1,453** *(~+1,13 мс чистый `ForestField`)* |
+| `GBuffer` | 0,313 | 0,834 | +0,520 |
+| `VSM-rendering` | 0,313 | 0,303 | −0,010 |
+| `DirectSunLight-VSM` | 0,484 | 0,637 | +0,153 |
+| `RT-TLAS` | 0,263 | 0,376 | +0,114 |
+| `HiZ-history-depth` | 0,097 | 0,163 | +0,066 |
+| `Grass` + `GrassContactMask` *(включается вместе с `materials.json`)* | 0,000 | 0,319 | +0,319 |
+| **GPU TOTAL** | **6,643 (~150,5 FPS)** | **7,956 (~125,7 FPS)** | **+1,313** *(~+0,99 мс чистый `ForestField`)* |
 
 ### 3.4. Проверки
-- `gothic-taa-test`: `16 164` проверки, включая полный набор `forestFieldMath()` — **PASS**.
-- `scripts/check.py run`: `forest/test_forest_flora_gen.py` (`4 passed`) — **PASS**.
+- `gothic-taa-test`: `16 165` проверок, включая полный набор `forestFieldMath()` (включая препятствия валунов/брёвен и посадку розеток на склоне) — **PASS**.
+- `scripts/check.py run --all`: `forest/test_forest_flora_gen.py` (`4 passed`) — **PASS**.
 - `engine-platform-link` (`25` объектов, все `platform`), `engine-rpg-link` (`26` объектов), `engine_layers.py check` (`0` новых нарушений), `debt.py check` (`0` роста техдолга) — **PASS**.
 - `scripts/island.sh` (обязательный прогон слоя `platform`) — **PASS**.
