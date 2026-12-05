@@ -1,4 +1,5 @@
 #include "exprjson.h"
+#include "utils/ascii.h"
 
 #include "exprjsonwrite.h"
 
@@ -15,7 +16,7 @@ std::string storygraph::symbolName(std::string_view utf8) {
   for(size_t i=0; i<utf8.size(); ++i) {
     auto c = uint8_t(utf8[i]);
     if(c<0x80) {
-      r += char(c>='a' && c<='z' ? c-'a'+'A' : c);
+      r += GothicText::asciiUpper(char(c));
       continue;
       }
     // two-byte sequences up to U+00FF, the inverse of ident()
@@ -285,8 +286,7 @@ struct StepReader final {
         if(id!=s.MemberEnd() && id->value.IsString()) {
           st.id.assign(id->value.GetString(), id->value.GetStringLength());
           for(auto& c : st.id)
-            if(c>='a' && c<='z')
-              c = char(c-'a'+'A');
+            c = GothicText::asciiUpper(c);
           if(st.id.empty() || !GothicText::valid(st.id))
             return fail("step " + std::to_string(at) + ": bad choice id");
           }

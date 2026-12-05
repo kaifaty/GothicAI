@@ -1,4 +1,5 @@
 #include "expr.h"
+#include "utils/ascii.h"
 
 #include "vocab.h"
 
@@ -89,8 +90,7 @@ std::string storygraph::ident(std::string_view name) {
 
 static std::string lower(std::string s) {
   for(auto& c : s)
-    if(c>='A' && c<='Z')
-      c = char(c-'A'+'a');
+    c = GothicText::asciiLower(c);
   return s;
   }
 

@@ -22,7 +22,8 @@ def _ready_base(tmp_path, monkeypatch, text="Привет, герой!", explici
             "object_id": 0, "class": "zCCSBlock", "name": "TEST", "block": {
                 "object_id": 1, "class": "zCCSAtomicBlock", "message": {
                     "object_id": 2, "class": "oCMsgConversation",
-                    "name": "DIA_TEST_14_00.WAV", "text": text.encode("cp1251").decode("latin1") if ou_version == 1 else text,
+                    "name": "DIA_TEST_14_00.WAV",
+                    "text": text.encode("cp1251").decode("latin1") if ou_version == 1 else text,
                 },
             },
         }],

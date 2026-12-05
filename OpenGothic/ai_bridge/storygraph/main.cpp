@@ -44,7 +44,7 @@
 #include <rapidjson/document.h>
 
 #include <algorithm>
-#include <cctype>
+#include "utils/ascii.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -64,7 +64,7 @@ namespace storygraph {
 
 static std::string upper(std::string s) {
   for(auto& c : s)
-    c = char(std::toupper(uint8_t(c)));
+    c = GothicText::asciiUpper(c);
   return s;
   }
 

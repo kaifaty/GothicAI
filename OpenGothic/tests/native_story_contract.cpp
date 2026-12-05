@@ -2616,7 +2616,30 @@ void nativeSpellContract(Gothic& gothic, const std::filesystem::path& caseDir) {
   reactiveMagicNative(*gothic.world());
   }
 
+void storyProgramTextContract() {
+  rapidjson::Document steps;
+  steps.Parse(R"([{"do":"choice","id":"dir_след_鸟","text":"Łódź 🦊","steps":[
+    {"do":"say","speaker":"self","line":"dia_weiß"},
+    {"do":"say","speaker":"other","text":"旅人 e\u0301 👩🏽‍🚀"}]}])");
+  const auto check=[](const storygraph::Program& program) {
+    require(program.error.empty(),program.error.c_str());
+    require(program.steps.size()==1 && program.steps[0].then.size()==2,"expected a choice with two lines");
+    const auto& choice=program.steps[0];
+    require(choice.id=="DIR_след_鸟" && choice.text=="Łódź 🦊","choice ID and text must retain Unicode");
+    require(choice.then[0].line=="DIA_WEI\xdf","stock speech IDs must recover their original DAT bytes");
+    require(choice.then[1].text=="旅人 e\u0301 👩🏽‍🚀","spoken text must preserve the committed code points");
+    };
+  const auto program=storygraph::readProgram(steps,false);
+  check(program);
+  const auto wire=storygraph::toJson(program);
+  require(!steps.Parse<rapidjson::kParseValidateEncodingFlag>(wire.data(),wire.size()).HasParseError(),
+          "serialized dialog steps must be valid UTF-8 JSON");
+  require(steps[0]["steps"][0]["line"]=="DIA_WEIß","stock speech IDs must use U+00xx over the wire");
+  check(storygraph::readProgram(steps,false));
+  }
+
 void nativeStoryGraphContract(const std::filesystem::path& caseDir) {
+  storyProgramTextContract();
   using Contract = NpcDefinitionContract;
   constexpr auto stock = "DIA_ADDON_CAVALORN_LETSKILLBANDITS";
   constexpr auto actorName = "BAU_4300_ADDON_CAVALORN";

@@ -8,7 +8,7 @@
 #include <zenkit/vobs/Misc.hh>
 #include <zenkit/world/WayNet.hh>
 
-#include <cctype>
+#include "utils/ascii.h"
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -22,7 +22,7 @@ static constexpr int32_t  Far        = std::numeric_limits<int32_t>::max();
 
 static std::string upper(std::string s) {
   for(auto& c : s)
-    c = char(std::toupper(uint8_t(c)));
+    c = GothicText::asciiUpper(c);
   return s;
   }
 

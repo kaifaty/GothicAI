@@ -1,4 +1,5 @@
 #include "model.h"
+#include "utils/ascii.h"
 
 #include <algorithm>
 
@@ -224,7 +225,7 @@ std::vector<Effect> Builder::effects(const Lifted& l) {
       f.exprs = {{"speaker", arg(0)}, {"listener", arg(1)}};
       auto id = arg(2)->kind==Expr::Str ? arg(2)->text : std::string();
       for(auto& c : id)
-        c = char(std::toupper(uint8_t(c)));
+        c = GothicText::asciiUpper(c);
       f.texts.emplace_back("id", id);
       auto it = lines.find(id);
       if(it!=lines.end())

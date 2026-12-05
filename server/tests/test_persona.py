@@ -57,7 +57,7 @@ def game_dir(tmp_path: Path, monkeypatch) -> Path:
     lines = _lines("BABERA", "16", 6) + [("DIA_BABERA_TALK0_15_01", "Что нового?")]
     lines += _lines("EDDA", "17", 6) + _lines("MATTEO", "09", 6) + _lines("HILDA", "17", 6)
     (tmp_path / "game").mkdir()
-    messages = [(f"{name}.WAV".encode("ascii"), text.encode("cp1251")) for name, text in lines]
+    messages = [(f"{name}.WAV".encode("ascii"), text) for name, text in lines]
     monkeypatch.setattr(ou, "native_messages", lambda game: messages)
     return tmp_path / "game"
 

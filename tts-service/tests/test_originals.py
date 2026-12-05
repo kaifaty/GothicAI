@@ -120,7 +120,8 @@ def test_prepare_reuses_matching_base_and_rebuilds_changes(tmp_path, monkeypatch
         assert argv[1] == str(selected)
         assert kwargs["env"]["OPENGOTHIC_BASE"] == str(selected)
         exports.append(argv)
-        return SimpleNamespace(stdout=json.dumps({"format": "gothic-ou-messages", "version": 2, "messages": messages}).encode())
+        payload = {"format": "gothic-ou-messages", "version": 2, "messages": messages}
+        return SimpleNamespace(stdout=json.dumps(payload).encode())
 
     monkeypatch.setattr(originals.subprocess, "run", export)
     monkeypatch.setattr(originals, "speech_index", lambda selected: {})
