@@ -149,16 +149,17 @@ jobs:
         env:
           OPENGOTHIC_BASE_CACHE: ${{ runner.temp }}\base-cache  # a throwaway cache, nothing in AppData
         run: |
+          [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
           $convert = Join-Path $env:GITHUB_WORKSPACE 'OpenGothic\build\opengothic\content-convert.exe'
           & $convert --self-test
           if ($LASTEXITCODE) { throw "content-convert --self-test failed with exit code $LASTEXITCODE" }
-          $empty = Join-Path $env:RUNNER_TEMP 'no-game'
+          $empty = Join-Path $env:RUNNER_TEMP 'Игры Götik 🙂'
           New-Item -ItemType Directory -Force -Path $empty | Out-Null
           $out = & $convert resolve $empty 2>&1 | Out-String
           $code = $LASTEXITCODE
           Write-Host $out
           if ($code -eq 0) { throw 'content-convert resolve accepted a folder without Gothic II' }
-          if ($out -notmatch 'no ready base for') { throw "content-convert resolve: unexpected failure (exit code $code)" }
+          if (-not $out.Contains("no ready base for $empty")) { throw "content-convert resolve lost the Unicode path or failed unexpectedly (exit code $code)" }
           # the expected failure passed: the runner would otherwise end the step with it
           exit 0
 

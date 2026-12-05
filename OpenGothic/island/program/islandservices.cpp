@@ -1,4 +1,5 @@
 #include "islandservices.h"
+#include "utils/utf8path.h"
 
 #include <charconv>
 #include <cmath>
@@ -6,7 +7,7 @@
 namespace island {
 
 Arguments::Arguments(const std::filesystem::path& root)
-  : path(root.string()), argv{"engine-island", "-g", path.c_str()}, cmd(int(argv.size()), argv.data()) {
+  : path(FileUtil::pathToUtf8(root)), argv{"engine-island", "-g", path.c_str()}, cmd(int(argv.size()), argv.data()) {
   }
 
 Options::Options(const std::filesystem::path& root) {

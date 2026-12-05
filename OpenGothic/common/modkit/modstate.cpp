@@ -213,7 +213,7 @@ std::string ModStateStore::serializeModJson(std::string_view modId) const {
 
 bool ModStateStore::deserializeModJson(const std::string& modId, std::string_view jsonText, std::string& error) {
   rapidjson::Document doc;
-  doc.Parse(jsonText.data(), jsonText.size());
+  doc.Parse<rapidjson::kParseValidateEncodingFlag>(jsonText.data(), jsonText.size());
   if(doc.HasParseError() || !doc.IsObject()) {
     error = "Invalid mod state JSON for '" + modId + "'";
     return false;
@@ -252,7 +252,7 @@ std::string ModStateStore::serializeOnceJson() const {
 
 bool ModStateStore::deserializeOnceJson(std::string_view jsonText, std::string& error) {
   rapidjson::Document doc;
-  doc.Parse(jsonText.data(), jsonText.size());
+  doc.Parse<rapidjson::kParseValidateEncodingFlag>(jsonText.data(), jsonText.size());
   if(doc.HasParseError() || !doc.IsObject()) {
     error = "Invalid mods/once.json";
     return false;
@@ -299,7 +299,7 @@ std::string ModStateStore::serializeQuestsJson() const {
 
 bool ModStateStore::deserializeQuestsJson(std::string_view jsonText, std::string& error) {
   rapidjson::Document doc;
-  doc.Parse(jsonText.data(), jsonText.size());
+  doc.Parse<rapidjson::kParseValidateEncodingFlag>(jsonText.data(), jsonText.size());
   if(doc.HasParseError() || !doc.IsArray()) {
     error = "Invalid mods/quests.json";
     return false;
@@ -350,7 +350,7 @@ std::string ModStateStore::serializeReputationJson() const {
 
 bool ModStateStore::deserializeReputationJson(std::string_view jsonText, std::string& error) {
   rapidjson::Document doc;
-  doc.Parse(jsonText.data(), jsonText.size());
+  doc.Parse<rapidjson::kParseValidateEncodingFlag>(jsonText.data(), jsonText.size());
   if(doc.HasParseError() || !doc.IsObject()) {
     error = "Invalid mods/reputation.json";
     return false;
@@ -388,7 +388,7 @@ std::string ModStateStore::serializeFactsJson() const {
 
 bool ModStateStore::deserializeFactsJson(std::string_view jsonText, std::string& error) {
   rapidjson::Document doc;
-  doc.Parse(jsonText.data(), jsonText.size());
+  doc.Parse<rapidjson::kParseValidateEncodingFlag>(jsonText.data(), jsonText.size());
   if(doc.HasParseError() || !doc.IsArray()) {
     error = "Invalid mods/facts.json";
     return false;

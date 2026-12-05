@@ -188,7 +188,7 @@ def _russian(ok: bool) -> Check:
 
 
 def _base_cyrillic_share(selected: base.Base) -> float:
-    """OU JSON preserves each original single-byte character as its Latin-1 code point."""
+    """Measure the subtitles of the selected library in its declared format."""
     index = selected.json("outputunits/outputunits.json")
     if index["format"] != "gothic-outputunits" or index["version"] != 1:
         raise ValueError("invalid output units index")
@@ -202,13 +202,16 @@ def _base_cyrillic_share(selected: base.Base) -> float:
     if index["records"][record] != hashlib.sha256(raw).hexdigest():
         raise ValueError("output units record identity differs")
     library = json.loads(raw)
-    if library["format"] != 1 or library["kind"] != "cutscene_library":
+    if library["format"] not in (1, 2) or library["kind"] != "cutscene_library":
         raise ValueError("invalid output units library")
 
     def texts(value):
         if isinstance(value, dict):
             if value.get("class") == "oCMsgConversation":
-                yield value["text"].encode("latin1")
+                text = value["text"]
+                if library["format"] == 1:
+                    text = text.encode("latin1").decode("cp1251", "replace")
+                yield text
             else:
                 for child in value.values():
                     yield from texts(child)
@@ -216,7 +219,9 @@ def _base_cyrillic_share(selected: base.Base) -> float:
             for child in value:
                 yield from texts(child)
 
-    return _cyrillic_share(b"".join(texts(library["blocks"])))
+    text = "".join(texts(library["blocks"])).lower()
+    cyrillic = sum("а" <= char <= "я" or char == "ё" for char in text)
+    return cyrillic / max(sum(char.isalpha() for char in text), 1)
 
 
 async def providers(config: Config, transport: httpx.AsyncBaseTransport | None = None) -> dict[str, Any]:

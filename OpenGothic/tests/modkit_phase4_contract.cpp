@@ -280,6 +280,30 @@ void testProtectedPhase4ArgsAndMetamethodResults() {
   {
     std::ofstream f(trickyDir / "scripts" / "main.luau");
     f << R"(
+local valid, why = pcall(ui.register_panel, { id = "bad_label", title = string.char(255) })
+assert(not valid and string.find(why, "UTF-8", 1, true))
+assert(ui.register_panel({ id = "unicode_label", title = "Ёж — «Ł» 🙂" }))
+
+local badKey = string.char(255)
+local key = "label" .. string.char(0) .. "ёж"
+assert(not pcall(state.set, badKey, 1))
+assert(not pcall(log.info, badKey) and not pcall(log.warn, badKey))
+events.on("test:error_text", function() error("Ёж" .. badKey .. "🙂") end)
+events.on("test:state_keys", function()
+  state.set("label", 3)
+  assert(world.transaction(function(tx)
+    assert(not pcall(tx.set_state, tx, badKey, 2))
+    assert(not pcall(tx.once, tx, badKey, function() end))
+    assert(not pcall(tx.emit_event, tx, "test:labels", {[badKey] = 1}))
+    tx:once(key, function() tx:set_state(key, 4) end)
+    tx:emit_event("test:labels", {label = 5, [key] = 6})
+  end))
+end)
+events.on("test:labels", function(labels)
+  assert(labels.label == 5 and labels[key] == 6)
+  state.set("delivered", true)
+end)
+
 hooks.register("damage.calculate", function(ctx)
   if ctx.weapon_id == "hang_mt" then
     return setmetatable({}, { __index = function() while true do end end })
@@ -320,7 +344,7 @@ end)
 
 hooks.register("item.tooltip", function(_ctx)
   return setmetatable({
-    setmetatable({ label = "Raw", value = "Steel" }, { __index = function() while true do end end })
+    setmetatable({ label = "Raw", value = "Ёж — «Ł» 🙂" }, { __index = function() while true do end end })
   }, { __index = function() error("escaped_tip") end })
 end)
 )";
@@ -365,6 +389,17 @@ end)
   modkit::HeadlessWorldAdapter world(reg);
   const auto hero   = world.addActor("PC_HERO", true);
   const auto target = world.addActor("BDT_1", false);
+
+  host.emitEvent(world, {"test:state_keys", {}});
+  modkit::ModStateStore restored;
+  const std::string key = std::string("label\0", 6) + "ёж";
+  require(restored.deserializeModJson("a_tricky", host.stateStore().serializeModJson("a_tricky"), err), err);
+  require(restored.deserializeOnceJson(host.stateStore().serializeOnceJson(), err), err);
+  require(restored.get("a_tricky", "label") == modkit::ItemPropValue(int64_t(3)) &&
+          restored.get("a_tricky", key) == modkit::ItemPropValue(int64_t(4)) &&
+          restored.get("a_tricky", "delivered") == modkit::ItemPropValue(true) &&
+          restored.hasOnceKey("a_tricky", key) && !restored.hasOnceKey("a_tricky", "label"),
+          "Luau and saved JSON must preserve distinct UTF-8 keys containing NUL");
 
   // 1. damage.calculate: malicious __index (infinite loop + error) and bad types
   modkit::DamageHookInput dmgIn;
@@ -460,7 +495,7 @@ end)
   // 5. item.tooltip: malicious __index + OOM via item props + recovery
   const auto rawUid = world.giveItem(hero, "gothic:itmiswordraw", 1, std::nullopt);
   const auto tipOk = host.evaluateItemTooltip(world, hero, rawUid);
-  require(tipOk.size() == 1 && tipOk[0].label == "Raw" && tipOk[0].value == "Steel",
+  require(tipOk.size() == 1 && tipOk[0].label == "Raw" && tipOk[0].value == "Ёж — «Ł» 🙂",
           "item.tooltip malicious __index must decode raw label/value without hanging or throwing");
 
   modkit::ItemInstanceProps hugeProps;
@@ -473,6 +508,13 @@ end)
   const auto tipRec = host.evaluateItemTooltip(world, hero, rawUid);
   require(tipRec.size() == 1 && tipRec[0].label == "Raw",
           "next valid item.tooltip after OOM must succeed");
+
+  host.emitEvent(world, {"test:error_text", {}});
+  bool hasDiagnostic = false;
+  for(const auto& st : host.statuses())
+    if(st.id == "a_tricky")
+      hasDiagnostic = st.lastError.ends_with("Ёж�🙂");
+  require(hasDiagnostic, "Luau error text must preserve Unicode around an invalid byte");
 
   std::filesystem::remove_all(tmpDir, ec);
   std::puts("PASS: Phase 4 protected args/results (OOM + malicious __index across all 4 hooks)");

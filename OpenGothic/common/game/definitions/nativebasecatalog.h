@@ -12,7 +12,8 @@
 
 namespace NativeBaseCatalog {
 
-inline constexpr int catalogVersion = 8;
+inline constexpr int catalogVersion = 9;
+inline constexpr int oldestCatalogVersion = 8;
 inline constexpr uint32_t directorCapacity = 1024;
 
 struct State {

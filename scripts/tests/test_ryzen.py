@@ -2057,7 +2057,7 @@ remote() { "$@"; }
     def test_storygraph_digest_tracks_engine_and_converter_sources(self):
         # storygraph links base and video import from the engine tree, so it
         # shares the engine digest: OpenGothic plus scripts/convert.
-        inputs = ['OpenGothic/ai_bridge/storygraph/main.cpp', 'OpenGothic/ai_bridge/textcodec.cpp',
+        inputs = ['OpenGothic/ai_bridge/storygraph/main.cpp', 'OpenGothic/common/utils/utf8.h',
                   'OpenGothic/lib/ZenKit/src/Archive.cc', 'OpenGothic/common/basestore.cpp',
                   'OpenGothic/game/main.cpp', 'scripts/convert/main.cpp', 'scripts/ryzen-build.sh']
         for relative in inputs:

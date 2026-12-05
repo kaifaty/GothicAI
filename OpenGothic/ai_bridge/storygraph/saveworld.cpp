@@ -1,4 +1,5 @@
 #include "saveworld.h"
+#include "utils/utf8.h"
 
 #include "daedalus/vm.h"
 #include <zenkit/SaveGame.hh>
@@ -387,7 +388,7 @@ bool SaveWorld::load(const fs::path& dir, std::string& error) {
     error = e.what();
     return false;
     }
-  title  = sg.metadata.title;
+  title  = GothicText::fromWindows1251(sg.metadata.title,true);
   world  = upper(fs::path(sg.metadata.world).stem().string());
   day    = sg.state.day;
   hour   = sg.state.hour;

@@ -43,6 +43,7 @@
 #include "dmusic/sourcefile.h"
 #include "programdata.h"
 #include "outputunits.h"
+#include "utils/utf8.h"
 #include "utils/gthfont.h"
 #include "utils/fileutil.h"
 
@@ -927,7 +928,7 @@ struct BaseContentContract {
     GthFont expected(oracle,&atlas,Tempest::Color(1.f));
     GthFont actual(loaded,&atlas,Tempest::Color(1.f));
     const std::vector<std::string> samples={"", "Gothic II", "one  two three", " leading spaces",
-      "line\n   indented\n", "\n", "longwordwithoutspaces", "trailing  ", "\x80\xC0\xDF\xFF"};
+      "line\n   indented\n", "\n", "longwordwithoutspaces", "trailing  ", "ЂАЯя"};
     for(const float scale:{0.f,.03125f,.5f,1.f,1.25f,2.f}) {
       expected.setScale(scale);
       actual.setScale(scale);
@@ -937,6 +938,12 @@ struct BaseContentContract {
       int width=0;
       for(const char c:std::string_view("Gothic II"))
         width+=int(float(source.glyphs[uint8_t(c)].width)*scale);
+      // The original Russian FNT maps these UTF-8 letters to slots 0xC0, 0xDF and 0xFF.
+      const int russianWidth=int(float(source.glyphs[0xc0].width)*scale) +
+                             int(float(source.glyphs[0xdf].width)*scale) +
+                             int(float(source.glyphs[0xff].width)*scale);
+      if(source.glyphs[0xc0].width && source.glyphs[0xdf].width && source.glyphs[0xff].width)
+        equal(actual.textSize("АЯя").w,russianWidth,field+" independent Cyrillic advances");
       const auto plain=actual.textSize("Gothic II");
       equal(plain.w,width,field+" independently summed advances");
       equal(plain.h,height,field+" single-line height");
@@ -2285,7 +2292,7 @@ struct BaseContentContract {
         const auto& x=static_cast<const zenkit::ConversationMessageEvent&>(*a);
         const auto& y=static_cast<const asset::ConversationMessageEvent&>(*b);
         modelField(x.type,y.type,field+".type");
-        modelField(x.text,y.text,field+".text bytes");
+        modelField(GothicText::fromWindows1251(x.text,true),y.text,field+".subtitle");
         modelField(x.name,y.name,field+".audio name bytes");
         modelField(x.high_priority,y.high_priority,field+".high_priority");
         modelField(x.used,y.used,field+".used");
@@ -2389,7 +2396,7 @@ struct BaseContentContract {
       for(size_t i=0;i<originalMessages.size();++i) {
         require(forward.at(originalMessages[i].get())==ownMessages[i].get(),field+": server message order/alias differs");
         modelField(originalMessages[i]->name,ownMessages[i]->name,field+" server audio bytes");
-        modelField(originalMessages[i]->text,ownMessages[i]->text,field+" server text bytes");
+        modelField(GothicText::fromWindows1251(originalMessages[i]->text,true),ownMessages[i]->text,field+" server subtitle");
         }
       messages+=ownMessages.size();
       const auto sorted=OutputUnits::sortedBlocks(native);

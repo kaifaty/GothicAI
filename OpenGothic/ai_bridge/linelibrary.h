@@ -22,7 +22,7 @@ class LineLibrary final {
     struct Line final {
       std::string id;
       std::string npc;   // script symbol of the speaker
-      std::string text;  // game codepage
+      std::string text;  // UTF-8
       uint32_t    time    = 0;
       bool        started = false;
       std::vector<uint8_t> wav;  // empty: subtitles only

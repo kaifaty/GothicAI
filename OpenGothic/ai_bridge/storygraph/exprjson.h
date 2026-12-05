@@ -24,7 +24,7 @@ ExprP readExpr(const rapidjson::Value& v, std::string& error);
 // A program with `error` if the form is wrong.
 Program readProgram(const rapidjson::Value& steps, bool returns);
 
-// UTF-8 symbol name (as ident() writes it) -> the DAT's Windows-1252, uppercase; empty if it can't be one
+// Recover the original DAT symbol bytes from ident()'s U+00xx representation; uppercase ASCII letters.
 std::string symbolName(std::string_view utf8);
 
 }

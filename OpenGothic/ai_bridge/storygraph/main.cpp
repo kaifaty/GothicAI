@@ -257,6 +257,7 @@ static int run(int argc, char** argv) {
   auto programData = ProgramData::readProgram(record,&programSha);
   if(programSha!=source->recordSha256)
     throw std::runtime_error("selected program record identity differs from its index");
+  storygraph::decodeScriptText(programData);
   auto script = daedalus::DaedalusScript::from_program(std::move(programData));
   daedalus::register_all_script_classes(script);
   daedalus::DaedalusVm vm(std::move(script), daedalus::DaedalusVmExecutionFlag::ALLOW_NULL_INSTANCE_ACCESS);

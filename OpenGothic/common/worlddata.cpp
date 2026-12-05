@@ -1,4 +1,5 @@
 #include "worlddata.h"
+#include "definitionjson.h"
 #include "gothicglb.h"
 
 #include <rapidjson/error/en.h>
@@ -935,7 +936,7 @@ template<class IO> void fields(IO& io, VZoneFog& v) {
 
 template<class IO> void fields(IO& io, ConversationMessageEvent& v) {
   io("type",v.type);
-  io("text",v.text);
+  io.subtitle(v.text);
   io("name",v.name);
   io("high_priority",v.high_priority);
   io("used",v.used);
@@ -1124,7 +1125,7 @@ std::shared_ptr<Object> makeObject(const std::string& name) {
   }
 
 struct WriteContext { std::unordered_map<const Object*,uint64_t> objects; };
-struct ReadContext { std::unordered_map<uint64_t,std::shared_ptr<Object>> objects; };
+struct ReadContext { std::unordered_map<uint64_t,std::shared_ptr<Object>> objects; bool legacySubtitles = false; };
 
 struct JsonWriter {
   static constexpr bool reading = false;
@@ -1136,6 +1137,9 @@ struct JsonWriter {
     out+=jsonString(name)+":";
     try { out+=value(v); }
     catch(const std::exception& e) { fail(std::string(name)+": "+e.what()); }
+    }
+  void subtitle(const std::string& text) {
+    out += ",\"text\":" + gothicglb::jsonUtf8String(text);
     }
   template<class T> std::string record(T& v) {
     JsonWriter writer{context,{}};
@@ -1199,6 +1203,11 @@ struct JsonReader {
   static constexpr bool reading = true;
   ReadContext& context;
   const Json& in;
+
+  void subtitle(std::string& text) {
+    const auto& value = member(in,"text");
+    text = context.legacySubtitles ? GothicText::fromWindows1251(DefinitionJson::bytes(value),true) : DefinitionJson::string(value);
+    }
 
   template<class T> void operator()(const char* name, T& v) {
     try { value(member(in,name),v); }
@@ -1309,7 +1318,8 @@ rapidjson::Document document(const std::vector<uint8_t>& bytes, const std::strin
           ": "+rapidjson::GetParseError_En(d.GetParseError()));
   require(d.IsObject(),what+": expected object");
   const auto& version=member(d,"format");
-  require(version.IsInt() && version.GetInt()==1,what+": unsupported format");
+  require(version.IsInt() && (version.GetInt()==1 || (version.GetInt()==2 && d.HasMember("kind") &&
+          d["kind"]=="cutscene_library")),what+": unsupported format");
   return d;
   }
 rapidjson::Document document(const fs::path& path) {
@@ -1318,9 +1328,9 @@ rapidjson::Document document(const fs::path& path) {
 void writeJson(const fs::path& path, const std::string& text) {
   gothicglb::writeFile(path,text.data(),text.size());
   }
-JsonWriter header(WriteContext& ctx, WorldChunkSource& source) {
+JsonWriter header(WriteContext& ctx, WorldChunkSource& source,int format=1) {
   JsonWriter w{ctx,{}};
-  int format=1; w("format",format); w("source",source);
+  w("format",format); w("source",source);
   return w;
   }
 void sameSource(const WorldChunkSource& a, const WorldChunkSource& b) {
@@ -1637,7 +1647,7 @@ size_t vobCount(const std::vector<std::shared_ptr<asset::VirtualObject>>& vobs) 
   }
 void writeZen(const ZenFile& data, const fs::path& file) {
   auto& d=const_cast<ZenFile&>(data);
-  WriteContext ctx; auto w=header(ctx,d.source);
+  WriteContext ctx; auto w=header(ctx,d.source,d.kind=="cutscene_library" ? 2 : 1);
   w("kind",d.kind);
   if(d.kind=="world" || d.kind=="cameras") {
     w("vobs",d.vobs); w("waynet",d.waynet);
@@ -1655,6 +1665,7 @@ ZenFile readZen(const fs::path& file) {
   }
 ZenFile parseZen(const std::vector<uint8_t>& bytes, const std::string& what) {
   auto doc=document(bytes,what); ReadContext ctx; JsonReader r{ctx,doc};
+  ctx.legacySubtitles = doc["format"]==1;
   ZenFile d; r("source",d.source); r("kind",d.kind);
   if(d.kind=="world" || d.kind=="cameras") {
     r("vobs",d.vobs); r("waynet",d.waynet);

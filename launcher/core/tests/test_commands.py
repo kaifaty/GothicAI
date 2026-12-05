@@ -261,7 +261,7 @@ def test_content_without_materials_is_not_enabled(tmp_path, monkeypatch, exists)
 
 def test_latest_save(tmp_path):
     assert latest_save(tmp_path) is None
-    for i, (slot, version) in enumerate([("1", 57), ("0", 57), ("12", 58), ("13", 56), ("14", 59)]):
+    for i, (slot, version) in enumerate([("1", 57), ("0", 58), ("12", 59), ("13", 56), ("14", 60)]):
         p = tmp_path / f"save_slot_{slot}.sav"
         with ZipFile(p, "w") as archive:
             archive.writestr("header", b"OpenGothic/Save\0" + version.to_bytes(2, "little"))
@@ -355,6 +355,11 @@ def test_find_layout_lists_everything_missing(config, tmp_path, monkeypatch):
     config.set("tts.provider", "inworld")
     for name in ("server", "tts"):
         assert by_name(services(config, layout, PORTS, tmp_path))[name].env["OPENGOTHIC_BASE"] == str(native)
+    version_file.write_text("8\n7\n")
+    assert commands.prepared_game_environment(binary, settings)["OPENGOTHIC_BASE"] == str(native)
+    version_file.write_text("6\n5\n")
+    with pytest.raises(RuntimeError, match="native catalog version is 7, game requires 5 through 6"):
+        commands.prepared_game_environment(binary, settings)
     version_file.write_text("8\n")
     with pytest.raises(LaunchError, match="native catalog version is 7, game requires 8"):
         find_layout(config)

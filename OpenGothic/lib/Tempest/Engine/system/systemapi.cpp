@@ -1,5 +1,8 @@
 #include "systemapi.h"
 
+#include <algorithm>
+#include <string>
+
 #include "api/windowsapi.h"
 #include "api/x11api.h"
 #include "api/macosapi.h"
@@ -143,6 +146,21 @@ void SystemApi::dispatchMouseMove(Tempest::Window &cb, MouseEvent &e) {
 
 void SystemApi::dispatchMouseWheel(Tempest::Window &cb, MouseEvent &e) {
   dispatcher.dispatchMouseWheel(cb,e);
+  }
+
+void SystemApi::dispatchTextInput(Tempest::Window& cb, std::string_view text) {
+  // Navigation, Return and Backspace are already delivered as physical keys.
+  const auto isControl = [](unsigned char c) { return c<0x20 || c==0x7f; };
+  std::string filtered;
+  if(std::any_of(text.begin(),text.end(),isControl)) {
+    filtered.assign(text);
+    filtered.erase(std::remove_if(filtered.begin(),filtered.end(),isControl),filtered.end());
+    text = filtered;
+    }
+  if(text.empty())
+    return;
+  TextInputEvent event(text);
+  dispatcher.dispatchTextInput(cb,event);
   }
 
 void SystemApi::dispatchKeyDown(Tempest::Window &cb, KeyEvent &e, uint32_t scancode) {

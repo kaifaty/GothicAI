@@ -293,7 +293,7 @@ const StatusEffectDef* ContentRegistry::findStatusEffect(std::string_view canoni
 
 bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view jsonText, std::string& error) {
   rapidjson::Document doc;
-  doc.Parse(jsonText.data(), jsonText.size());
+  doc.Parse<rapidjson::kParseValidateEncodingFlag>(jsonText.data(), jsonText.size());
   if(doc.HasParseError() || !doc.IsObject()) {
     error = "Invalid v2 data JSON for mod '" + modId + "'";
     return false;

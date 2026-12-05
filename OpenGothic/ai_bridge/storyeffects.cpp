@@ -2,13 +2,13 @@
 
 #include <Tempest/Log>
 
-#include <cctype>
 #include <optional>
 #include <utility>
 #include <vector>
 
 #include "game/gamescript.h"
 #include "game/inventory.h"
+#include "utils/ascii.h"
 #include "world/objects/interactive.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
@@ -16,7 +16,6 @@
 
 #include "jsonread.h"
 #include "npcchests.h"
-#include "textcodec.h"
 
 using namespace Tempest;
 using storygraph::StoryArgument;
@@ -24,7 +23,7 @@ using storygraph::StoryArgument;
 static std::string upper(std::string_view s) {
   std::string r(s);
   for(auto& c:r)
-    c = char(std::toupper(static_cast<unsigned char>(c)));
+    c = GothicText::asciiUpper(c);
   return r;
   }
 
@@ -73,8 +72,8 @@ std::string StoryEffect::read(const rapidjson::Value& x, GameScript* script, Sto
   e.reason = upper(JsonRead::str(x,"reason"));
   e.attitude = upper(JsonRead::str(x,"attitude"));
   e.info   = upper(JsonRead::str(x,"info"));
-  e.topic  = TextCodec::fromUtf8(JsonRead::str(x,"topic"));
-  e.text   = TextCodec::fromUtf8(JsonRead::str(x,"text"));
+  e.topic  = JsonRead::str(x,"topic");
+  e.text   = JsonRead::str(x,"text");
   e.status = upper(JsonRead::str(x,"status"));
   e.target  = upper(JsonRead::str(x,"npc"));
   e.routine = upper(JsonRead::str(x,"routine"));

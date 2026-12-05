@@ -36,11 +36,11 @@ auto readArray(const Json& value, Decode decode) {
   return result;
   }
 
-NativeBaseCatalog::InitialValue readInitialValue(std::string_view kind, const Json& value) {
+NativeBaseCatalog::InitialValue readInitialValue(std::string_view kind, const Json& value,bool legacy) {
   using NativeBaseCatalog::Alias;
   if(kind=="int")    return readArray(value,integer);
   if(kind=="float")  return readArray(value,[](const Json& entry) { return std::bit_cast<float>(number(entry)); });
-  if(kind=="string") return readArray(value,bytes);
+  if(kind=="string") return readArray(value,[legacy](const Json& entry) { return displayText(entry,legacy); });
   require((kind=="npc" || kind=="item") && value.IsNull(),"invalid initial state alias");
   return kind=="npc" ? Alias::Npc : Alias::Item;
   }
@@ -226,7 +226,7 @@ Json writeValueRow(uint32_t id,std::string_view name,const NativeBaseCatalog::In
         return "float";
         }
       else {
-        for(const auto& entry : value) values.PushBack(text(encode(entry),alloc),alloc);
+        for(const auto& entry : value) values.PushBack(text(entry,alloc),alloc);
         return "string";
         }
       }
@@ -261,7 +261,7 @@ NativeBaseCatalog::Selection NativeBaseCatalog::read(const std::filesystem::path
     const auto doc = DefinitionJson::read(file);
     object(doc,{"format","version","fight_catalog","language","director_first_id","npc_states","initial_session_state",
                 "npc_archetypes","item_archetypes","dialog_infos","named_constants","routines","item_callbacks","npc_callbacks","npc_constructor"});
-    require(string(doc["format"])==format && integer(doc["version"])==catalogVersion,"unsupported native base catalog");
+    require(string(doc["format"])==format && (integer(doc["version"])==oldestCatalogVersion || integer(doc["version"])==catalogVersion),"unsupported native base catalog");
     Selection selection;
     selection.fight=string(doc["fight_catalog"]);
     selection.language=integer(doc["language"]);
@@ -278,7 +278,7 @@ NativeBaseCatalog::Selection NativeBaseCatalog::read(const std::filesystem::path
     selection.initialState.reserve(initialState.Size());
     for(const auto& row : initialState.GetArray()) {
       require(row.IsArray() && row.Size()==4,"invalid initial state row");
-      selection.initialState.push_back({number(row[0]),bytes(row[1]),readInitialValue(string(row[2]),row[3])});
+      selection.initialState.push_back({number(row[0]),bytes(row[1]),readInitialValue(string(row[2]),row[3],doc["version"]==oldestCatalogVersion)});
       }
     selection.identities={
       readIdentities(doc["npc_archetypes"]),
@@ -290,7 +290,7 @@ NativeBaseCatalog::Selection NativeBaseCatalog::read(const std::filesystem::path
     for(const auto& row : constants.GetArray()) {
       require(row.IsArray() && row.Size()==4,"invalid named constant row");
       auto name=bytes(row[1]);
-      Constant value{number(row[0]),readInitialValue(string(row[2]),row[3])};
+      Constant value{number(row[0]),readInitialValue(string(row[2]),row[3],doc["version"]==oldestCatalogVersion)};
       require(selection.constants.emplace(std::move(name),std::move(value)).second,"duplicate named constant");
       }
     selection.routines=readIdentities(doc["routines"]);

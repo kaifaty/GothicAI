@@ -650,6 +650,10 @@ void Widget::mouseWheelEvent(MouseEvent &e) {
   e.ignore();
   }
 
+void Widget::textInputEvent(TextInputEvent& e) {
+  e.ignore();
+  }
+
 void Widget::keyDownEvent(KeyEvent &e) {
   e.ignore();
   }

@@ -1,11 +1,11 @@
 #pragma once
 
 #include <algorithm>
-#include <cctype>
 #include <string>
 #include <string_view>
 
 #include "game/gamescript.h"
+#include "utils/ascii.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 
@@ -16,7 +16,7 @@ inline constexpr float GiveRange = 350;  // cm: an npc hands an item over from t
 inline std::string upper(std::string_view s) {
   std::string r(s);
   for(auto& c:r)
-    c = char(std::toupper(static_cast<unsigned char>(c)));
+    c = GothicText::asciiUpper(c);
   return r;
   }
 

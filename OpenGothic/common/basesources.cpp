@@ -9,6 +9,7 @@
 #include "dmusic/musicrecord.h"
 #include "musicnative.h"
 #include "outputunits.h"
+#include "utils/utf8.h"
 #include "programdata.h"
 #include "asset/fromzenkit.h"
 #include "sha256.h"
@@ -1221,7 +1222,7 @@ std::string ProgramImport::json() const {
   }
 
 // P14, import only: server/src/gothic_ai/gamedata/ou.py parse_ou_bin over the original bytes, before
-// decoding: upper stem -> raw text bytes, last wins. Kept to prove the native message view equal.
+// decoding: uppercase stem -> UTF-8 subtitle, last wins. Kept to prove the native message view equal.
 std::map<std::string,std::string> originalServerLines(const std::vector<uint8_t>& data) {
   const auto stem = [](uint8_t c) {
     return (c>='A' && c<='Z') || (c>='a' && c<='z') || (c>='0' && c<='9') || c=='_';
@@ -1250,7 +1251,7 @@ std::map<std::string,std::string> originalServerLines(const std::vector<uint8_t>
     for(ptrdiff_t s=ptrdiff_t(hashPos)-3; s>stop; --s) {
       const auto at = size_t(s);
       if(data[at]==0x01 && u16(at+1)==hashPos-at-3) {
-        lines[upperAscii(name)] = std::string(reinterpret_cast<const char*>(data.data()+at+3),hashPos-at-3);
+        lines[upperAscii(name)] = GothicText::fromWindows1251({reinterpret_cast<const char*>(data.data()+at+3),hashPos-at-3},true);
         break;
         }
       }
@@ -1259,8 +1260,7 @@ std::map<std::string,std::string> originalServerLines(const std::vector<uint8_t>
   }
 
 // The same map from the native record: messages in archive order, the server's ASCII WAV-name rule
-// (whole name [A-Za-z0-9_]+\.WAV), raw text, last wins. The server applies exactly this to the
-// native messages, then its own cp1251 decode and strip.
+// (whole name [A-Za-z0-9_]+\.WAV), UTF-8 text, last wins.
 std::map<std::string,std::string> nativeServerLines(const WorldData::ZenFile& library) {
   std::map<std::string,std::string> lines;
   for(const auto& msg:OutputUnits::messagesInArchiveOrder(library)) {

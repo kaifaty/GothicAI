@@ -1,4 +1,5 @@
 #include "gamemenu.h"
+#include "utils/utf8.h"
 #include "gamemusic.h"
 
 #include <Tempest/Painter>
@@ -249,17 +250,13 @@ struct GameMenu::SavNameDialog : Dialog {
       return;
       }
     if(e.key==Event::K_Back && text.size()>0) {
-      text.pop_back();
-      return;
+      text.resize(GothicText::prevGrapheme(text,text.size()));
       }
+    }
 
-    char ch[2] = {'\0','\0'};
-    if(('a'<=e.code && e.code<='z') || ('A'<=e.code && e.code<='Z')  ||
-       ('0'<=e.code && e.code<='9') || e.code==' ' || e.code=='.')
-      ch[0] = char(e.code);
-    if(ch[0]=='\0')
-      return;
-    text = text + ch;
+  void textInputEvent(TextInputEvent& e) override {
+    text.append(e.text);
+    update();
     }
 
   void paintEvent (PaintEvent&) override {}

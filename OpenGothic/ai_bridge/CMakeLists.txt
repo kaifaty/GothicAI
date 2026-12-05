@@ -15,7 +15,6 @@ FetchContent_Declare(ixwebsocket
 FetchContent_MakeAvailable(ixwebsocket)
 
 file(GLOB AIBRIDGE_SOURCES CONFIGURE_DEPENDS "*.h" "*.cpp")
-list(REMOVE_ITEM AIBRIDGE_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/textcodec.cpp)
 
 add_library(AiBridge STATIC ${AIBRIDGE_SOURCES})
 target_compile_definitions(AiBridge PRIVATE GOTHIC_NATIVE_V3=1)

@@ -1,8 +1,9 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <cstring>
-#include <cctype>
+#include "ascii.h"
 
 namespace FileExt {
   inline bool hasExt(std::string_view s,const char* extIn) {
@@ -15,8 +16,8 @@ namespace FileExt {
     if(s[off-1]!='.')
       return false;
     for(size_t i=0;i<l;++i) {
-      char a = char(std::tolower(s[off+i]));
-      char b = char(std::tolower(extIn[i]));
+      char a = GothicText::asciiLower(s[off+i]);
+      char b = GothicText::asciiLower(extIn[i]);
       if(a!=b)
         return false;
       }
@@ -24,20 +25,7 @@ namespace FileExt {
     }
 
   inline bool hasExt(const char* s,const char* extIn) {
-    const size_t ssize = std::strlen(s);
-    const size_t l     = std::strlen(extIn);
-    if(l+1>ssize)
-      return false;
-    const size_t off = ssize-l;
-    if(s[off-1]!='.')
-      return false;
-    for(size_t i=0;i<l;++i) {
-      char a = char(std::tolower(s[off+i]));
-      char b = char(std::tolower(extIn[i]));
-      if(a!=b)
-        return false;
-      }
-    return true;
+    return hasExt(std::string_view(s),extIn);
     }
 
   inline bool exchangeExt(std::string& s,const char* extIn,const char* extOut) {

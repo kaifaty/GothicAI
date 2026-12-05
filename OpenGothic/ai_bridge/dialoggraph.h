@@ -26,8 +26,8 @@ class World;
 // The director may filter stock dialogs, replace their native programs or add its own dialogs.
 class DialogGraph final {
   public:
-    // send: a message to the server; addLine: registers a runtime line (npc symbol, text in the game
-    // codepage) and returns its id; rt: what programs and conditions run on, shared with the triggers
+    // send: a message to the server; addLine: registers a runtime line (npc symbol, UTF-8 text) and returns its id;
+    // rt: what programs and conditions run on, shared with the triggers
     DialogGraph(std::function<void(std::string&&)> send,
                 std::function<std::string(const std::string&,const std::string&)> addLine,
                 StoryRuntime& rt);
@@ -66,13 +66,13 @@ class DialogGraph final {
     struct Line final {
       bool        hero = false;   // spoken by the hero ("other"), else by the npc
       std::string id;             // an original line (DIA_..._15_00), or empty
-      std::string text;           // a line of its own, game codepage
+      std::string text;           // a line of its own, UTF-8
       };
     // a dialog made by the director
     struct Node final {
       std::string                       id;
       std::string                       npc;          // script symbol
-      std::string                       description;  // game codepage
+      std::string                       description;  // UTF-8
       int32_t                           nr = 0;
       bool                              important = false, permanent = false;
       storygraph::ExprP                 condition;    // nullptr: always
@@ -84,7 +84,7 @@ class DialogGraph final {
     struct Choice final {
       std::string                       id;
       std::string                       node;         // the dialog that offers it
-      std::string                       text;         // game codepage
+      std::string                       text;         // UTF-8
       std::vector<storygraph::Step>     steps;        // run when the hero picks it
       };
     // a program of the director in place of a script function's own (op "program")

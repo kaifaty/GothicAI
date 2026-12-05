@@ -1,11 +1,9 @@
 #include "expr.h"
 
-#include "textcodec.h"
 #include "vocab.h"
 
 #include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <set>
 
 using namespace storygraph;
@@ -75,7 +73,7 @@ bool Expr::isBool() const {
   return false;
   }
 
-std::string storygraph::ident(const std::string& name) {
+std::string storygraph::ident(std::string_view name) {
   std::string r;
   for(char ch : name) {
     auto c = uint8_t(ch);
@@ -91,7 +89,8 @@ std::string storygraph::ident(const std::string& name) {
 
 static std::string lower(std::string s) {
   for(auto& c : s)
-    c = char(std::tolower(uint8_t(c)));
+    if(c>='A' && c<='Z')
+      c = char(c-'A'+'a');
   return s;
   }
 
@@ -111,12 +110,12 @@ std::string Expr::str() const {
     case Int:
       return name.empty() ? std::to_string(value) : ident(name);
     case Str:
-      return "\"" + TextCodec::toUtf8(text) + "\"";
+      return "\"" + text + "\"";
     case Var:
       return ident(name) + (index>=0 ? "[" + std::to_string(index) + "]" : "");
     case Field: {
       std::string idx = index<0 ? "" : "[" + (text.empty() ? std::to_string(index) : ident(text)) + "]";
-      return args[0]->str() + "." + lower(name) + idx;
+      return args[0]->str() + "." + ident(lower(name)) + idx;
       }
     case Inst:
       return (name=="SELF" || name=="OTHER" || name=="HERO") ? lower(name) : ident(name);

@@ -607,9 +607,6 @@ class Deal:
             his.append(DealTerm(item="", count=0, text=f"Срок: {self.task.when()}"))
         if self.meet:
             his.append(DealTerm(item="", count=0, text=f"Встреча: {self.meet.text()}"))
-        # the game's codepage (cp1251) has no "×": the window would show "?"
-        mine = [t.model_copy(update={"text": t.text.replace("×", "x")}) for t in mine]
-        his = [t.model_copy(update={"text": t.text.replace("×", "x")}) for t in his]
         return DealShowCmd(deal=self.id, version=self.version, npc=self.npc, npc_gives=mine, hero_gives=his)
 
     def effects(self) -> list[dict[str, Any]]:

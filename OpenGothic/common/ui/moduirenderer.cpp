@@ -41,24 +41,6 @@ Color toneAccentColor(modkit::PanelTone tone, float alpha) {
   return Color(0.76f, 0.60f, 0.28f, alpha);
   }
 
-std::string elideText(const GthFont& fnt, std::string_view text, int maxW) {
-  if(maxW <= 0 || text.empty() || fnt.textSize(text).w <= maxW)
-    return std::string(text);
-  static constexpr std::string_view ell = "...";
-  const int ellW = fnt.textSize(ell).w;
-  if(maxW <= ellW)
-    return std::string(ell);
-  std::string out(text);
-  while(!out.empty() && fnt.textSize(out).w + ellW > maxW) {
-    while(!out.empty() && (uint8_t(out.back()) & 0xC0u) == 0x80u)
-      out.pop_back();
-    if(!out.empty())
-      out.pop_back();
-    }
-  out += ell;
-  return out;
-  }
-
 std::string formatSliderValue(float v, std::string_view unit) {
   char buf[64] = {};
   const float rounded = std::round(v);
@@ -382,7 +364,7 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
         const int titleBase = cy + int(fHi.pixelSize());
         if(cy >= clipTop && titleBase <= clipBottom) {
           const auto& tf = (node.tone == modkit::PanelTone::Warn) ? fRed : fHi;
-          tf.drawText(p, innerX, titleBase, elideText(tf, node.title, innerW));
+          tf.drawText(p, innerX, titleBase, tf.elideText(node.title, innerW));
           p.setBrush(Brush(toneAccentColor(node.tone, 0.35f), Painter::Alpha));
           p.drawRect(innerX, titleBase + int(4 * scale), innerW, ruleH);
           }
@@ -407,7 +389,7 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
         const int availH = std::max(int(fnt.pixelSize()), std::min(h, clipBottom - y));
         fnt.drawText(p, x, y + int(fnt.pixelSize()), w, availH, node.text, align);
         } else {
-        const std::string line = elideText(fnt, node.text, w);
+        const std::string line = fnt.elideText(node.text, w);
         const int tw = fnt.textSize(line).w;
         int tx = x;
         if(node.align == modkit::UiAlign::Center)
@@ -429,13 +411,13 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
       const int baseY    = y + (h + int(fNorm.pixelSize())) / 2 - int(1 * scale);
       if(!node.value.empty()) {
         const int vw = std::min(w / 2 + int(40 * scale), valFnt.textSize(node.value).w);
-        const std::string valTxt = elideText(valFnt, node.value, vw);
+        const std::string valTxt = valFnt.elideText(node.value, vw);
         const int realVw = valFnt.textSize(valTxt).w;
         const int maxLblW = std::max(int(36 * scale), w - realVw - int(8 * scale));
-        lblFnt.drawText(p, x, baseY, elideText(lblFnt, node.label, maxLblW));
+        lblFnt.drawText(p, x, baseY, lblFnt.elideText(node.label, maxLblW));
         valFnt.drawText(p, x + w - realVw, baseY, valTxt);
         } else {
-        lblFnt.drawText(p, x, baseY, elideText(lblFnt, node.label, w));
+        lblFnt.drawText(p, x, baseY, lblFnt.elideText(node.label, w));
         }
       break;
       }
@@ -454,10 +436,10 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
           const int tw = vf.textSize(node.text).w;
           const int maxLblW = std::max(int(32 * scale), w - tw - int(8 * scale));
           if(!node.label.empty())
-            fNorm.drawText(p, x, baseY, elideText(fNorm, node.label, maxLblW));
+            fNorm.drawText(p, x, baseY, fNorm.elideText(node.label, maxLblW));
           vf.drawText(p, x + w - tw, baseY, node.text);
           } else {
-          fNorm.drawText(p, x, baseY, elideText(fNorm, node.label, w));
+          fNorm.drawText(p, x, baseY, fNorm.elideText(node.label, w));
           }
         trackY = y + int(fNorm.pixelSize()) + int(4 * scale);
         }
@@ -486,7 +468,7 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
       const auto& bf = toneFont(node.tone, fNorm, fHi, fRed);
       const int padX = int((ctx.compact ? 8 : 10) * scale);
       const int maxTxtW = std::max(int(24 * scale), w - padX * 2);
-      const std::string txt = elideText(bf, node.text, maxTxtW);
+      const std::string txt = bf.elideText(node.text, maxTxtW);
       const int tw = bf.textSize(txt).w;
       const int bw = std::min(w, tw + padX * 2);
       int bx = x;
@@ -526,7 +508,7 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
                 sel ? toneAccentColor(node.tone, 0.72f) : Color(0.62f, 0.50f, 0.34f, 0.35f));
 
       const auto& bf = !node.enabled ? fRed : ((sel || hov) ? fHi : toneFont(node.tone, fNorm, fHi, fRed));
-      const std::string lbl = elideText(bf, node.label.empty() ? node.id : node.label, std::max(1, w - int(12 * scale)));
+      const std::string lbl = bf.elideText(node.label.empty() ? node.id : node.label, std::max(1, w - int(12 * scale)));
       const int lw = bf.textSize(lbl).w;
       const int baseY = y + (h + int(bf.pixelSize())) / 2 - int(1 * scale);
       bf.drawText(p, x + (w - lw) / 2, baseY, lbl);
@@ -647,7 +629,7 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
         std::string caption = opt.label;
         if(!opt.badge.empty())
           caption += " (" + opt.badge + ")";
-        caption = elideText(tf, caption, std::max(1, tw - int(12 * scale)));
+        caption = tf.elideText(caption, std::max(1, tw - int(12 * scale)));
         const int cw = tf.textSize(caption).w;
         const int baseY = y + (h + int(tf.pixelSize())) / 2 - int(2 * scale);
         tf.drawText(p, tx + (tw - cw) / 2, baseY, caption);
@@ -720,12 +702,12 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
         if(!rightTxt.empty()) {
           const auto& rf = !opt.enabled ? fRed : (isSelected ? fHi : fNorm);
           const int rw = std::min(innerW / 2, rf.textSize(rightTxt).w);
-          const std::string rElided = elideText(rf, rightTxt, rw);
+          const std::string rElided = rf.elideText(rightTxt, rw);
           const int realRw = rf.textSize(rElided).w;
           rf.drawText(p, innerX + innerW - rightPad - realRw, baseY, rElided);
           maxLblW = std::max(int(36 * scale), innerW - realRw - int(22 * scale));
           }
-        lf.drawText(p, innerX + int(8 * scale), baseY, elideText(lf, opt.label, maxLblW));
+        lf.drawText(p, innerX + int(8 * scale), baseY, lf.elideText(opt.label, maxLblW));
 
         if(ctx.controlHits != nullptr && !node.id.empty()) {
           ControlHit hit;
@@ -771,7 +753,7 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
       const auto& lf = !node.enabled ? fRed : (sel || hov ? fHi : fNorm);
       const int lblBase = y + (h + int(lf.pixelSize())) / 2 - int(1 * scale);
       const int maxLblW = std::max(int(40 * scale), swX - x - int(14 * scale));
-      lf.drawText(p, x + int(6 * scale), lblBase, elideText(lf, node.label, maxLblW));
+      lf.drawText(p, x + int(6 * scale), lblBase, lf.elideText(node.label, maxLblW));
 
       const Color trackCol = !node.enabled
           ? Color(0.14f, 0.10f, 0.10f, 0.65f)
@@ -820,7 +802,7 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
       const int rw = vf.textSize(readout).w;
       const int maxLblW = std::max(int(40 * scale), w - rw - int(10 * scale));
       const auto& lf = !node.enabled ? fRed : (sel || hov ? fHi : fNorm);
-      lf.drawText(p, x, baseY, elideText(lf, node.label, maxLblW));
+      lf.drawText(p, x, baseY, lf.elideText(node.label, maxLblW));
       vf.drawText(p, x + w - rw, baseY, readout);
 
       const int trackH = int(12 * scale);
@@ -878,7 +860,7 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
       int boxY = y;
       if(!node.label.empty()) {
         const auto& lf = !node.enabled ? fRed : (editing || sel ? fHi : fNorm);
-        lf.drawText(p, x, y + int(lf.pixelSize()), elideText(lf, node.label, w));
+        lf.drawText(p, x, y + int(lf.pixelSize()), lf.elideText(node.label, w));
         boxY = y + int(fNorm.pixelSize()) + int(4 * scale);
         }
       const int boxH = std::max(int(fNorm.pixelSize()) + int(10 * scale), y + h - boxY);
@@ -901,7 +883,7 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
       const int baseY = boxY + (boxH + int(fNorm.pixelSize())) / 2 - int(1 * scale);
 
       if(!shown.empty()) {
-        const std::string txt = elideText(fHi, shown, maxTW);
+        const std::string txt = fHi.elideText(shown, maxTW);
         fHi.drawText(p, x + padX, baseY, txt);
         if(editing && ctx.caretVisible) {
           const int cx = x + padX + fHi.textSize(txt).w + int(1 * scale);
@@ -911,7 +893,7 @@ void ModUiRenderer::paintNode(PaintContext& ctx, const modkit::UiNode& node,
           }
         } else {
         if(!node.placeholder.empty()) {
-          const std::string ph = elideText(fNorm, node.placeholder, maxTW);
+          const std::string ph = fNorm.elideText(node.placeholder, maxTW);
           fNorm.drawText(p, x + padX, baseY, ph);
           }
         if(editing && ctx.caretVisible) {

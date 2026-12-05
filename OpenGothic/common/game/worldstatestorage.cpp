@@ -1,4 +1,5 @@
 #include "worldstatestorage.h"
+#include "utils/ascii.h"
 
 #include <Tempest/MemWriter>
 #include <Tempest/MemReader>
@@ -27,8 +28,8 @@ bool WorldStateStorage::compareName(std::string_view n) const {
   if(n.size()!=name.size())
     return false;
   for(size_t i=0; i<n.size(); ++i) {
-    auto a = std::tolower(n[i]);
-    auto b = std::tolower(name[i]);
+    auto a = GothicText::asciiLower(n[i]);
+    auto b = GothicText::asciiLower(name[i]);
     if(a!=b)
       return false;
     }

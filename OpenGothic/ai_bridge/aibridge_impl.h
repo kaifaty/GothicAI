@@ -157,7 +157,7 @@ struct AiBridge::Impl final {
   void onSay(World& world, const rapidjson::Value& msg);
   // the director's lines (story graph) get the npc's voice from the server (v26)
   void askVoice(const std::string& line, const std::string& npc, const std::string& text);
-  // a line of the director's own (npc symbol, text in the game codepage): a runtime line, voiced; its id
+  // a line of the director's own (npc symbol, UTF-8 text): a runtime line, voiced; its id
   std::string storyLine(const std::string& npc, const std::string& text);
   // a graph_patch message: the operations in order, the triggers' to the triggers; the ones not applied
   std::vector<std::string> applyPatch(const rapidjson::Value& msg);

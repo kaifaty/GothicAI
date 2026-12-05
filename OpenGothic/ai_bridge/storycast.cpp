@@ -10,12 +10,13 @@
 #include <rapidjson/writer.h>
 
 #include "game/gamescript.h"
+#include "utils/ascii.h"
 #include "world/objects/npc.h"
 #include "world/waypoint.h"
 #include "world/world.h"
 
+#include "exprjson.h"
 #include "jsonread.h"
-#include "textcodec.h"
 
 using namespace Tempest;
 
@@ -24,7 +25,7 @@ namespace {
 std::string upper(std::string_view s) {
   std::string r(s);
   for(auto& c:r)
-    c = char(std::toupper(static_cast<unsigned char>(c)));
+    c = GothicText::asciiUpper(c);
   return r;
   }
 
@@ -59,7 +60,7 @@ bool clock(std::string_view s, gtime& t) {
 std::string read(World& world, const rapidjson::Value& msg, Description& d) {
   auto& script = world.script();
   d.like = upper(JsonRead::str(msg,"like"));
-  d.name = TextCodec::fromUtf8(JsonRead::str(msg,"name"));
+  d.name = JsonRead::str(msg,"name");
   if(d.name.empty())
     return "needs a name";
   const auto at = JsonRead::str(msg,"at");
@@ -67,7 +68,7 @@ std::string read(World& world, const rapidjson::Value& msg, Description& d) {
   if(d.at==nullptr)
     return "no waypoint " + std::string(at);
   if(auto g = upper(JsonRead::str(msg,"guild")); !g.empty()) {
-    d.guild = script.intConstant(g);
+    d.guild = script.intConstant(storygraph::symbolName(g));
     if(!d.guild)
       return "no guild " + g;
     }
@@ -77,13 +78,13 @@ std::string read(World& world, const rapidjson::Value& msg, Description& d) {
     const auto gender = upper(JsonRead::str(look,"gender"));
     const auto face   = upper(JsonRead::str(look,"face"));
     const auto skin   = upper(JsonRead::str(look,"skin"));
-    const auto genderId = script.intConstant(gender);
+    const auto genderId = script.intConstant(storygraph::symbolName(gender));
     if(!genderId)
       return "look: no gender " + gender;
-    const auto faceId = script.intConstant(face);
+    const auto faceId = script.intConstant(storygraph::symbolName(face));
     if(!faceId)
       return "look: no face " + face;
-    const auto skinId = script.intConstant(skin);
+    const auto skinId = script.intConstant(storygraph::symbolName(skin));
     if(!skinId)
       return "look: no skin " + skin;
     auto head = std::string(JsonRead::str(look,"head"));

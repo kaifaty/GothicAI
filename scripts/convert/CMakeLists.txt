@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.20)
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 project(gothic_content_convert LANGUAGES C CXX)
+if(MSVC)
+  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /utf-8")
+endif()
 set(CMAKE_CXX_STANDARD 20)
 set(ZK_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 set(ZK_ENABLE_ASAN OFF CACHE BOOL "" FORCE)
@@ -32,6 +35,12 @@ add_executable(content-convert convert.cpp stressbase.cpp stressmeshes.cpp world
   ../../OpenGothic/common/gltfmeshcolor.cpp
   ../../OpenGothic/common/world/voblayer.cpp ../../OpenGothic/common/world/movablevobs.cpp
   ../../OpenGothic/common/game/definitions/particlecontent.cpp)
+if(WIN32)
+  target_link_libraries(content-convert PRIVATE shell32)
+endif()
+if(MSVC)
+  target_sources(content-convert PRIVATE ../../OpenGothic/cmake/utf8.manifest)
+endif()
 set_property(SOURCE treenanitecook.cpp APPEND PROPERTY COMPILE_OPTIONS
   "$<IF:$<CXX_COMPILER_ID:MSVC>,/fp:precise,-ffp-contract=off>")
 get_filename_component(VOB_LAYER_MOVABLE_CSV "${CMAKE_CURRENT_SOURCE_DIR}/../../OpenGothic/data/movable-vobs.csv" ABSOLUTE)

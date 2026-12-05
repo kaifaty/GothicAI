@@ -2,10 +2,10 @@
 
 #include <charconv>
 #include <cstdint>
-#include <cctype>
 #include <type_traits>
 
 #include "utils/string_frm.h"
+#include "utils/utf8.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 #include "world/objects/item.h"
@@ -31,27 +31,11 @@
 #include "settings.h"
 
 static bool startsWith(std::string_view str, std::string_view needle) {
-  if(needle.size()>str.size())
-    return false;
-  for(size_t i=0; i<needle.size(); ++i) {
-    int n = std::tolower(needle[i]);
-    int s = std::tolower(str   [i]);
-    if(n!=s)
-      return false;
-    }
-  return true;
+  return needle.size()<=str.size() && GothicText::commonIdentifierPrefix(str,needle).size()==needle.size();
   }
 
 static bool compareNoCase(std::string_view sa, std::string_view sb) {
-  if(sa.size()!=sb.size())
-    return false;
-  for(size_t i=0; i<sa.size(); ++i) {
-    int a = std::tolower(sa[i]);
-    int b = std::tolower(sb[i]);
-    if(a!=b)
-      return false;
-    }
-  return true;
+  return sa.size()==sb.size() && startsWith(sa,sb);
   }
 
 template<class T>
@@ -1101,18 +1085,10 @@ std::string_view Marvin::completeInstanceName(std::string_view inp, bool& fullwo
       fullword = true;
       return;
       }
-    if(name.size()>match.size())
-      name = name.substr(0,match.size());
-    for(size_t i=0; i<name.size(); ++i) {
-      int n = std::tolower(name [i]);
-      int m = std::tolower(match[i]);
-      if(m!=n) {
-        name     = name.substr(0,i);
-        fullword = false;
-        break;
-        }
-      }
-    match = name;
+    const auto prefix = GothicText::commonIdentifierPrefix(name,match);
+    if(prefix.size()<std::min(name.size(),match.size()))
+      fullword = false;
+    match = prefix;
     };
   for(const auto& npc:catalog->identities.npcs) consider(npc.name);
   for(const auto& item:catalog->identities.items) consider(item.name);

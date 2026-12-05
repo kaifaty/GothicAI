@@ -7,22 +7,24 @@ zero Gothic II files, SIL OFL 1.1 font glyphs + CC0 procedural UI/sky textures).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
+import unicodedata
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+# The Apple TTC and the OFL release of this face carry different licenses.
+FONT_SHA256 = "a4951fade06ff8f09b7673aa81ffb65a8cd409e24d3289a6dc670bc4dda2557a"
 FONT_CANDIDATES = (
-    "/System/Library/Fonts/Supplemental/PTSerif.ttc",
+    "PT_Serif-Web-Regular.ttf",
     "/usr/share/fonts/truetype/paratype/PTSerif-Regular.ttf",
-    "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
-    "/usr/share/fonts/TTF/DejaVuSerif.ttf",
 )
 
 EXTRA_CODEPOINTS = (
     0x2013, 0x2014, 0x2018, 0x2019, 0x201C, 0x201D,
-    0x2022, 0x2026, 0x2116,
+    0x2022, 0x2026, 0x20AC, 0x2116, 0xFFFD,
     0x2190, 0x2191, 0x2192, 0x2193,
     0x25B2, 0x25B6, 0x25BC, 0x25C0,
     0x2713, 0x2715,
@@ -34,23 +36,48 @@ def codepoints() -> list[int]:
     cps.extend(range(0x0020, 0x007F))  # Basic Latin
     cps.extend(range(0x00A0, 0x0100))  # Latin-1 Supplement
     cps.extend(range(0x0400, 0x0460))  # Cyrillic (incl. Yo/yo and East/South Slavic)
+    # Include every printable letter and punctuation mark found in Central-European and Russian data.
+    for encoding in ("cp1250", "cp1251", "cp1252"):
+        cps.extend(map(ord, bytes(range(0x80, 0x100)).decode(encoding, errors="ignore")))
     cps.extend(EXTRA_CODEPOINTS)
     return sorted(set(cps))
 
 
 def find_font_path(explicit: str | None) -> Path:
-    if explicit:
-        p = Path(explicit)
-        if not p.is_file():
-            raise FileNotFoundError(f"Font not found: {p}")
-        return p
-    for candidate in FONT_CANDIDATES:
-        p = Path(candidate)
-        if p.is_file():
-            return p
-    raise FileNotFoundError(
-        "No open TTF/TTC font found; pass --font /path/to/PTSerif.ttc or DejaVuSerif.ttf"
+    for candidate in ([explicit] if explicit else FONT_CANDIDATES):
+        path = Path(candidate)
+        if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == FONT_SHA256:
+            return path
+    raise ValueError(
+        "Pass --font with the OFL release of PT_Serif-Web-Regular.ttf linked in assets/engine-core/LICENSE.md"
     )
+
+
+def symbol_mask(ch: str):
+    """UI symbols absent from PT Serif. Coordinates are in a 16 px design box."""
+    from PIL import Image, ImageDraw
+
+    if ch not in "←↑→↓▲▶▼◀✓✕�":
+        return None
+    box = Image.new("L", (16, 16), 0)
+    draw = ImageDraw.Draw(box)
+    if ch in "→↑←↓":
+        draw.line([(2, 8), (13, 8), (8, 3)], fill=255, width=2)
+        draw.line([(13, 8), (8, 13)], fill=255, width=2)
+        return box.rotate(90 * "→↑←↓".index(ch))
+    if ch in "▶▲◀▼":
+        draw.polygon([(3, 2), (14, 8), (3, 14)], fill=255)
+        return box.rotate(90 * "▶▲◀▼".index(ch))
+    if ch == "✓":
+        draw.line([(1, 9), (6, 14), (14, 2)], fill=255, width=2)
+    elif ch == "✕":
+        draw.line([(3, 3), (12, 12)], fill=255, width=2)
+        draw.line([(3, 12), (12, 3)], fill=255, width=2)
+    else:
+        draw.polygon([(8, 0), (15, 8), (8, 15), (0, 8)], fill=255)
+        draw.line([(8, 4), (8, 9)], fill=0, width=2)
+        draw.point((8, 12), fill=0)
+    return box
 
 
 def build_font_atlas(out_dir: Path, font_path: Path, px_size: int = 18) -> None:
@@ -73,7 +100,11 @@ def build_font_atlas(out_dir: Path, font_path: Path, px_size: int = 18) -> None:
 
     for cp in codepoints():
         ch = chr(cp)
-        adv = max(1, round(font.getlength(ch)))
+        # PT Serif has the bases and combining grave but not these four precomposed glyphs.
+        if ch in "ЀЍѐѝ":
+            ch = unicodedata.normalize("NFD", ch)
+        symbol = symbol_mask(ch)
+        adv = symbol.width if symbol is not None else max(1, round(font.getlength(ch)))
         bbox = draw.textbbox((0, 0), ch, font=font)
         gw = max(adv, bbox[2] - min(0, bbox[0])) + 2
         if x + gw + pad >= atlas_w:
@@ -86,7 +117,10 @@ def build_font_atlas(out_dir: Path, font_path: Path, px_size: int = 18) -> None:
         mask_img = Image.new("L", (gw, line_height), 0)
         mask_draw = ImageDraw.Draw(mask_img)
         offset_x = max(0, -bbox[0])
-        mask_draw.text((offset_x, 2), ch, fill=255, font=font)
+        if symbol is None:
+            mask_draw.text((offset_x, 2), ch, fill=255, font=font)
+        else:
+            mask_img.paste(symbol, (0, max(0, ascent + 2 - symbol.height)))
         white = Image.new("RGBA", (gw, line_height), (255, 255, 255, 255))
         atlas.paste(white, (x, y), mask_img)
 
@@ -104,7 +138,7 @@ def build_font_atlas(out_dir: Path, font_path: Path, px_size: int = 18) -> None:
 
     meta = {
         "format": 1,
-        "name": f"EngineCore-{font_path.stem}-{px_size}",
+        "name": f"EngineCore-{px_size}",
         "license": "SIL Open Font License 1.1",
         "texture": "engine_font.png",
         "height": line_height,
@@ -786,7 +820,7 @@ def build_humanoid_animations(out_dir: Path) -> Path:
 def main(argv: Iterable[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Build assets/engine-core open asset package.")
     parser.add_argument("--out", default="assets/engine-core", help="Output directory")
-    parser.add_argument("--font", default=None, help="Explicit TTF/TTC font path")
+    parser.add_argument("--font", default=None, help="Path to the OFL PT_Serif-Web-Regular.ttf (see assets/engine-core/LICENSE.md)")
     parser.add_argument("--animations-only", action="store_true", help="Only regenerate animations/humanoid_base.json")
     args = parser.parse_args(list(argv) if argv is not None else None)
 

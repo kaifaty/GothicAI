@@ -15,7 +15,6 @@
 #include "gothic.h"
 #include "resources.h"
 #include "world/benchhooks.h"
-#include "textcodec.h"
 
 using namespace Tempest;
 
@@ -35,10 +34,10 @@ const GthFont& font(Resources::FontType type, float px) {
   }
 
 std::string sinceDay(const FateCard& c) {
-  auto s = TextCodec::fromUtf8("Глава ") + std::to_string(c.chapter) +
-           TextCodec::fromUtf8(", день ") + std::to_string(c.day);
+  auto s = "Глава " + std::to_string(c.chapter) +
+           ", день " + std::to_string(c.day);
   if(c.count>0)
-    s += TextCodec::fromUtf8(". В летописи: ") + std::to_string(c.count);
+    s += ". В летописи: " + std::to_string(c.count);
   return s;
   }
 
@@ -71,7 +70,7 @@ class FateEnd::Screen final : public Tempest::UiOverlay {
       update();
       }
     void setWaiting() {
-      waiting = TextCodec::fromUtf8("Летописец подводит итог...");
+      waiting = "Летописец подводит итог...";
       update();
       }
     void set(float b, float c, float p, float k) {
@@ -156,7 +155,7 @@ class FateEnd::Screen final : public Tempest::UiOverlay {
       veil(pt,0,0,w(),h(),1.f-shownCard);
       if(keyHint>0.f) {
         auto& hint = font(Resources::FontType::Disabled,side/50.f);
-        const auto txt = TextCodec::fromUtf8("Любая клавиша - главное меню");
+        const auto txt = "Любая клавиша - главное меню";
         hint.drawText(pt,0,h()-hint.pixelSize(),w(),0,txt,AlignHCenter);
         veil(pt,0,h()-2*hint.pixelSize(),w(),2*hint.pixelSize(),1.f-keyHint);
         }

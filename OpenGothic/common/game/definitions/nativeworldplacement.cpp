@@ -67,7 +67,7 @@ Definitions Definitions::load(const std::filesystem::path& base,std::string_view
 
     const auto doc = read(file);
     object(doc,{"version","program_sha256","dragon_island","addon_chapter_4","rooms","dragon_arrival"});
-    require(integer(at(doc,"version"))==1 && string(at(doc,"program_sha256"))==programSha,"invalid version or source");
+    require((integer(at(doc,"version"))==1 || integer(at(doc,"version"))==2) && string(at(doc,"program_sha256"))==programSha,"invalid version or source");
 
     const auto spawns = [&](const Json& rows,size_t count,bool onlyNpc) {
       require(rows.IsArray() && rows.Size()==count,"invalid spawn list");
@@ -88,7 +88,7 @@ Definitions Definitions::load(const std::filesystem::path& base,std::string_view
     ret.dragonIsland = spawns(at(doc,"dragon_island"),raw.dragonIsland.size(),false);
     ret.addonChapter4 = spawns(at(doc,"addon_chapter_4"),PlacementDefinitions::Library::addonChapter4Count,true);
     require(!ret.dragonIsland.empty(),"missing Dragon Island placement");
-    ret.dragonArrival = bytes(at(doc,"dragon_arrival"));
+    ret.dragonArrival = displayText(at(doc,"dragon_arrival"),doc["version"]==1);
     require(!ret.dragonArrival.empty(),"missing Dragon Island arrival text");
 
     const auto room = [](const Json& value) {

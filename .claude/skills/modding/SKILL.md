@@ -31,7 +31,7 @@ description: Designing, building, debugging, visually verifying, and packaging G
    ```
 2. Соблюдай жёсткие инварианты:
    - **`<mod_id>`** — `^[a-z][a-z0-9_]{0,63}$`. Все ID сущностей, панелей, HUD, настроек, хоткеев и пользовательских событий начинай с `<mod_id>:`.
-   - **Шрифт Gothic (CP1251):** никогда не пиши длинное тире `—` (`U+2014`), «умные» кавычки или эмодзи в строках, которые выводятся в игровом UI (`title`, `label`, `text`, `toast`, `description` панелей/настроек/диалогов). Используй ASCII `-`.
+   - Передавай строки игрового UI в UTF-8. При работе с новой письменностью проверь покрытие игрового и запасного атласов на кадре.
    - **Песочница и бюджеты:** память ≤ `8 МиБ`, обычный коллбэк ≤ `2.0 мс`, read-only хуки (`damage.calculate`, `spell.cast`, `item.tooltip`) ≤ `0.25 мс`. Внутри read-only хуков **нельзя** вызывать `world.transaction` или `state.set` — выноси мутации (охлаждение клинка, износ, счётчики, тосты) в события `modkit:combat_hit` / `modkit:spell_cast`.
    - **Транзакции и состояние:** любые изменения мира делай только внутри `world.transaction(function(tx) ... end)`. В `ModState` (`state.set`/`tx:set_state`) сохраняй только скаляры (`number | boolean | string`). Не пиши руками в ключи `cfg:*` и `hotkey:*` — ими управляет `ui.*`.
    - **Идемпотентность `mod reload`:** все вызовы `hooks.register`, `events.on`, `ui.register_panel`, `ui.register_setting`, `ui.register_hotkey` размещай на верхнем уровне `scripts/main.luau`. При изменении формата сохраняемых ключей повышай `state_schema` в `mod.json` и добавляй `scripts/migrations.luau`.
@@ -58,7 +58,7 @@ description: Designing, building, debugging, visually verifying, and packaging G
    ```
    Проверь, что нет ошибок загрузки, конфликтов, нарушений namespace и fault'ов при старте.
 3. **Проверка в живой игре и скриншоты (для любого мода с UI, крафтом или ассетами):**
-   - Для изменений встроенных примеров или Mod-UI прогони `python3 scripts/check_modkit_ui.py --host local --no-build` и **глазами проверь полученные PNG** в `.bench-out/modkit-ui/` (читаемость текста, отсутствие битых глифов CP1251, верстка, 3D-превью, отсутствие перекрытий).
+   - Для изменений встроенных примеров или Mod-UI прогони `python3 scripts/check_modkit_ui.py --host local --no-build` и **глазами проверь полученные PNG** в `.bench-out/modkit-ui/` (читаемость текста, отображение знаков UTF-8, верстка, 3D-превью, отсутствие перекрытий).
    - Для нового мода проверь загрузку в игре с `--mods <mods_dir>`, открытие панели через Mod Hub (`F11` / `Alt+M`) и `mod reload` без ошибок в логе.
 4. **Проверка упаковки `.gmod`:**
    ```bash

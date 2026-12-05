@@ -85,7 +85,7 @@ std::shared_ptr<asset::CutsceneBlock> blockByName(const std::vector<std::shared_
 // CutsceneBlock::get_message: follows nested blocks; nullptr for a null nested block or a null message.
 std::shared_ptr<asset::ConversationMessageEvent> message(const asset::CutsceneBlock& block);
 // The server's view: every message object once (aliases visited once), depth-first from the roots in
-// archive order, i.e. in archive definition order. Raw name/text bytes; consumers apply their own rules.
+// archive order, i.e. in archive definition order. Audio names retain their original bytes and subtitles are UTF-8.
 std::vector<std::shared_ptr<asset::ConversationMessageEvent>> messagesInArchiveOrder(const WorldData::ZenFile& library);
 
 }

@@ -27,7 +27,7 @@ class Necromancy final {
   public:
     struct Card final {
       std::string image;  // a picture file (png, jpg), drawn whole above the words; empty: words only
-      std::string title;  // in the game's codepage
+      std::string title;  // in UTF-8
       std::string text;
       };
 

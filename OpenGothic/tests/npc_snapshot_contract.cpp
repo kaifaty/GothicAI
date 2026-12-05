@@ -1,4 +1,5 @@
 #include "npcsnapshot.h"
+#include "utils/utf8.h"
 #include "npc_definition_fixture.h"
 #include "daedalus/classes.h"
 #include "daedalus/vm.h"
@@ -435,6 +436,11 @@ void runtimeItems(const NpcSnapshot::Program& p,const fs::path& base) {
     auto* boundSymbol=records->find_symbol_by_index(symbol.index());
     const bool usedRecord=ItemDefinitionRuntime::initialize(*records,actual,boundSymbol,definitions);
     auto expected=original->init_instance<IItem>(original->find_symbol_by_index(symbol.index()));
+    if(usedRecord) {
+      expected->name=GothicText::fromWindows1251(expected->name);
+      expected->description=GothicText::fromWindows1251(expected->description);
+      for(auto& label:expected->text) label=GothicText::fromWindows1251(label);
+      }
     sameItem(*expected,*actual,symbol.name());
     check(usedRecord==library.items.contains(symbol.name()),symbol.name()+": captured item uses runtime definition");
     check(actual->symbol_index()==expected->symbol_index(),symbol.name()+": symbol binding is preserved");

@@ -9,6 +9,7 @@ from typing import Any
 
 from .chronicle import Chronicle, Fact
 from .game import GameError, GameLink
+from .gamedata import script_symbol
 from .gamedata.storygraph import QUEST_STATES, StoryGraph
 from .protocol import DialogChosen, GameMessage, Loading, Session
 
@@ -118,7 +119,7 @@ class QuestLog:
         elif isinstance(message, Session):
             self._on_session()
         elif isinstance(message, DialogChosen) and not message.made and self._active:
-            quests = self._writers.get(message.node.upper(), ())
+            quests = self._writers.get(script_symbol(message.node), ())
             if quests:
                 ready = asyncio.get_running_loop().time() + self.settle_s
                 for var in quests:

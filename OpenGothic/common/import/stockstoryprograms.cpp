@@ -65,7 +65,7 @@ void writeCatalog(const std::filesystem::path& base, const Catalog& catalog) {
   put(doc,"program_sha256",text(stockProgram,alloc),alloc);
   put(doc,"symbols",writeTable(catalog.symbols,alloc,[](auto value) { return Json(value); }),alloc);
   put(doc,"integers",writeTable(catalog.integers,alloc,[](auto value) { return Json(value); }),alloc);
-  put(doc,"strings",writeTable(catalog.strings,alloc,[&](const auto& value) { return text(encode(value),alloc); }),alloc);
+  put(doc,"strings",writeTable(catalog.strings,alloc,[&](const auto& value) { return text(value,alloc); }),alloc);
   Json programs(rapidjson::kArrayType);
   for(const auto& [id,entry] : catalog.programs) {
     Json row(rapidjson::kObjectType);
@@ -269,6 +269,7 @@ void BaseImport::convertStockStoryPrograms(const std::filesystem::path& base) {
   std::filesystem::create_directories(metadata.parent_path());
   ProgramData::writeSymbolMetadata(metadata,source.sha256,source.data);
 
+  storygraph::decodeScriptText(source.data);
   auto script = DaedalusScript::from_program(std::move(source.data));
   std::vector<ScriptSymbolCatalog::Entry> symbols;
   symbols.reserve(script.symbols().size());

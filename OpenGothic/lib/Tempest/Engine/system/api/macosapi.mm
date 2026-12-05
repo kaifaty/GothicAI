@@ -10,7 +10,7 @@
 
 #include <Tempest/Window>
 #include <Tempest/Log>
-#include <Tempest/TextCodec>
+#include <Tempest/Utf8Iterator>
 
 using namespace Tempest;
 
@@ -207,6 +207,60 @@ void Detail::ImplMacOSApi::onDidResignKey(void* hwnd, void* w) {
   MacOSApi::dispatchFocus(*cb, e);
   }
 
+void Detail::ImplMacOSApi::onTextInput(Tempest::Window& window, std::string_view text) {
+  MacOSApi::dispatchTextInput(window,text);
+  }
+
+// Cocoa delivers committed text (including dead-key sequences and IME candidates) here.
+@interface TempestTextView : NSView<NSTextInputClient> {
+  @public Tempest::Window* owner;
+  NSString* marked;
+  NSRange selection;
+  }
+@end
+
+@implementation TempestTextView
+- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)hasMarkedText { return [marked length]!=0; }
+- (NSRange)markedRange { return [self hasMarkedText] ? NSMakeRange(0,[marked length]) : NSMakeRange(NSNotFound,0); }
+- (NSRange)selectedRange { return selection; }
+- (NSArray*)validAttributesForMarkedText { return @[]; }
+- (void)setMarkedText:(id)value selectedRange:(NSRange)range replacementRange:(NSRange)replacement {
+  NSString* text = [value isKindOfClass:[NSAttributedString class]] ? [value string] : value;
+  [marked release];
+  marked = [text copy];
+  selection = range;
+  }
+- (void)unmarkText {
+  [marked release];
+  marked = nil;
+  selection = NSMakeRange(0,0);
+  }
+- (void)insertText:(id)value replacementRange:(NSRange)replacement {
+  NSString* text = [value isKindOfClass:[NSAttributedString class]] ? [value string] : value;
+  [self unmarkText];
+  if(owner && text.UTF8String)
+    Detail::ImplMacOSApi::onTextInput(*owner,std::string_view(text.UTF8String,[text lengthOfBytesUsingEncoding:NSUTF8StringEncoding]));
+  }
+- (NSAttributedString*)attributedSubstringForProposedRange:(NSRange)range actualRange:(NSRangePointer)actual {
+  if(range.location==NSNotFound || range.location>=[marked length])
+    return nil;
+  range = NSIntersectionRange(range,NSMakeRange(0,[marked length]));
+  if(actual) *actual = range;
+  return [[[NSAttributedString alloc] initWithString:[marked substringWithRange:range]] autorelease];
+  }
+- (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(NSRangePointer)actual {
+  if(actual) *actual = range;
+  return [self.window convertRectToScreen:[self convertRect:NSMakeRect(8,8,1,18) toView:nil]];
+  }
+- (NSUInteger)characterIndexForPoint:(NSPoint)point { return NSNotFound; }
+- (void)doCommandBySelector:(SEL)selector { /* Commands are dispatched as physical keys. */ }
+- (void)dealloc {
+  [marked release];
+  [super dealloc];
+  }
+@end
+
 @interface TempestWindowDelegate : NSObject<NSWindowDelegate> {
   @public Tempest::Window* owner;
   @public CVDisplayLinkRef displayLink;
@@ -257,6 +311,9 @@ static CVReturn displayLinkCallback(CVDisplayLinkRef /*displayLink*/,
 
 - (void)windowDidResignKey:(NSNotification *)notification {
   NSWindow* wnd  = [notification object];
+  TempestTextView* view = (TempestTextView*)wnd.contentView;
+  [view.inputContext discardMarkedText];
+  [view unmarkText];
   Detail::ImplMacOSApi::onDidResignKey(owner,wnd);
   }
 
@@ -280,6 +337,11 @@ static SystemApi::Window* createWindow(Tempest::Window *owner,
     backing:NSBackingStoreBuffered
     defer:NO];
 
+  TempestTextView* view = [[TempestTextView alloc] initWithFrame:wnd.contentView.bounds];
+  view->owner = owner;
+  [wnd setContentView:view];
+  [wnd makeFirstResponder:view];
+  [view release];
   [wnd cascadeTopLeftFromPoint:NSMakePoint(20,20)];
   [wnd setTitle:UnlocalizedString(@"Tempest")];
   [wnd makeKeyAndOrderFront:nil];
@@ -624,11 +686,20 @@ void MacOSApi::implProcessEvents(SystemApi::AppCallBack&) {
         if(k==key)
           kt = Event::KeyType(Event::K_A+(&k-keyTable));
 
-      auto u16 = TextCodec::toUtf16(utf8); // TODO: remove dynamic allocation
-      auto k   = KeyEvent(kt,uint32_t(u16.size()>0 ? u16[0] : 0),Event::M_NoModifier,eType);
-      if(k.type()==Event::KeyDown)
-        SystemApi::dispatchKeyDown(cb,k,key); else
+      TempestTextView* view = (TempestTextView*)wnd.contentView;
+      if(eType==Event::KeyDown && [view hasMarkedText]) {
+        [view interpretKeyEvents:@[evt]];
+        return;
+        }
+      const char32_t shortcut = Utf8Iterator(utf8).next();
+      auto k = KeyEvent(kt,shortcut,Event::M_NoModifier,eType);
+      if(k.type()==Event::KeyDown) {
+        SystemApi::dispatchKeyDown(cb,k,key);
+        if(!(evt.modifierFlags & (NSEventModifierFlagControl|NSEventModifierFlagCommand)))
+          [view interpretKeyEvents:@[evt]];
+        } else {
         SystemApi::dispatchKeyUp(cb,k,key);
+        }
       return;
       }
     case NSEventTypeFlagsChanged: {

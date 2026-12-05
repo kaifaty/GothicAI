@@ -1,4 +1,5 @@
 #include "gamescript.h"
+
 #include "gamescript_programs.h"
 #include "world/npcactivityprobe.h"
 
@@ -22,6 +23,7 @@
 #include "modkit/modhost.h"
 #include "modkit/worldadapter.h"
 #include "utils/string_frm.h"
+#include "utils/utf8.h"
 #include "world/objects/npc.h"
 #include "world/objects/item.h"
 #include "world/objects/interactive.h"
@@ -557,7 +559,7 @@ void GameScript::saveQuests(Serialize &fout) {
   }
 
 void GameScript::loadQuests(Serialize& fin) {
-  quests.load(fin);
+  quests.load(fin,owner.modHost().stateStore());
   uint32_t sz=0;
   fin.read(sz);
   for(size_t i=0;i<sz;++i){
@@ -1367,7 +1369,7 @@ uint32_t GameScript::messageTime(std::string_view id) const {
     time = uint32_t(s.timeLength());
     } else {
     auto txt = messageByName(id);
-    time = uint32_t(float(txt.length())*viewTimePerChar);
+    time = uint32_t(float(GothicText::count(txt))*viewTimePerChar);
     time = std::min(time, 16000u);
     }
   return time;

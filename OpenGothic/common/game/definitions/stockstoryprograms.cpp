@@ -49,13 +49,13 @@ Catalog StockStoryPrograms::read(const fs::path& base) {
   const auto path = section(base);
   const auto doc = DefinitionJson::read(path);
   object(doc,{"format","version","program_sha256","symbols","integers","strings","programs"});
-  require(string(doc["format"])==format && integer(doc["version"])==version &&
+  require(string(doc["format"])==format && (integer(doc["version"])==1 || integer(doc["version"])==version) &&
           string(doc["program_sha256"])==stockProgram,"story programs: invalid format or source in "+path.string());
 
   Catalog result;
   readTable(result.symbols,doc["symbols"],number);
   readTable(result.integers,doc["integers"],integer);
-  readTable(result.strings,doc["strings"],bytes);
+  readTable(result.strings,doc["strings"],[&](const Json& value) { return displayText(value,doc["version"]==1); });
   std::set<uint32_t> ids;
   for(const auto& [name,id] : result.symbols)
     require(ids.insert(id).second,"story programs: duplicate symbol identity for "+name);

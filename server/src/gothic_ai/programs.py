@@ -18,6 +18,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
+from .gamedata import script_symbol
 from .gamedata.storygraph import Expr, walk
 from .gamedata.storygraph import render as render_expr
 
@@ -61,7 +62,7 @@ def effects(steps: list[Step] | None) -> list[dict[str, Any]]:
                 said = {"id": s.get("line", ""), "text": s.get("text", "")}
                 out.append({"do": "line", "speaker": speaker, **said})
     for e in exprs_of(steps):
-        name = str(e[1]).upper() if len(e) > 1 else ""
+        name = script_symbol(str(e[1])) if len(e) > 1 else ""
         if e[0] == "fn" and name == CHAPTER_CHANGE:
             out.append({"do": "chapter", "chapter": e[2] if len(e) > 2 else None})
         elif e[0] == "fn" and name == "B_GIVEPLAYERXP" and len(e) > 2:
@@ -75,7 +76,7 @@ def _given(e: Expr) -> tuple[str, int | None] | None:
     """What the hero gets from the npc: B_GiveInvItems(self, other, item, n) or CreateInvItems(other, item,
     n), `hero` for `other` too (a trigger's program, where other may be someone else); the count None if it
     is not a number."""
-    name = str(e[1]).upper() if len(e) > 1 else ""
+    name = script_symbol(str(e[1])) if len(e) > 1 else ""
     hero = (["inst", "OTHER"], ["inst", "HERO"])
     if (
         e[0] == "fn"
@@ -120,7 +121,7 @@ def names(steps: list[Step] | None) -> set[str]:
     out: set[str] = set()
     for e in exprs_of(steps):
         if e[0] in ("var", "sym", "call", "fn") or (e[0] == "inst" and e[1] not in ("SELF", "OTHER", "HERO")):
-            out.add(str(e[1]).upper())
+            out.add(script_symbol(str(e[1])))
     return out
 
 

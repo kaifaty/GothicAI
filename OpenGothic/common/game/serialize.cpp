@@ -1,6 +1,7 @@
 #include "serialize.h"
 
 #include "savegameheader.h"
+#include "utils/utf8.h"
 #include "world/world.h"
 #include "world/fplock.h"
 #include "world/waypoint.h"
@@ -106,7 +107,7 @@ void Serialize::implWrite(const NpcRecord& h) {
   write(h.wp,h.exp,h.exp_next,h.lp,h.bodystate_interruptable_override,h.no_focus);
   }
 
-void Serialize::readNpc(NpcRecord& h) {
+void Serialize::readNpc(NpcRecord& h, RecordSource source) {
   read(h.id,h.name,h.slot,h.effect, reinterpret_cast<int32_t&>(h.type));
   read(reinterpret_cast<int32_t&>(h.flags));
   read(h.attribute,h.hitchance,h.protection,h.damage);
@@ -117,6 +118,9 @@ void Serialize::readNpc(NpcRecord& h) {
   read(h.spawnpoint,h.spawn_delay,h.senses,h.senses_range);
   read(h.aivar);
   read(h.wp,h.exp,h.exp_next,h.lp,h.bodystate_interruptable_override,h.no_focus);
+  if(version()<Utf8Text && source==RecordSource::Gothic)
+    for(auto& name : h.name)
+      name = GothicText::fromWindows1251(name,true);
   }
 
 void Serialize::implWrite(const ItemRecord& h) {
@@ -131,7 +135,7 @@ void Serialize::implWrite(const ItemRecord& h) {
   write(h.inv_zbias,h.inv_rot_x,h.inv_rot_y,h.inv_rot_z,h.inv_animate);
   }
 
-void Serialize::readItem(ItemRecord& h) {
+void Serialize::readItem(ItemRecord& h, RecordSource source) {
   read(h.id,h.name,h.name_id,h.hp,h.hp_max,h.main_flag);
   read(reinterpret_cast<int32_t&>(h.flags),h.weight,h.value,h.damage_type,h.damage_total,h.damage);
   read(h.wear,h.protection,h.nutrition,h.cond_atr,h.cond_value,h.change_atr,h.change_value,h.magic);
@@ -141,6 +145,12 @@ void Serialize::readItem(ItemRecord& h) {
   read(h.munition,h.spell,h.range,h.mag_circle);
   read(h.description,h.text,h.count);
   read(h.inv_zbias,h.inv_rot_x,h.inv_rot_y,h.inv_rot_z,h.inv_animate);
+  if(version()<Utf8Text && source==RecordSource::Gothic) {
+    h.name = GothicText::fromWindows1251(h.name,true);
+    h.description = GothicText::fromWindows1251(h.description,true);
+    for(auto& line : h.text)
+      line = GothicText::fromWindows1251(line,true);
+    }
   }
 
 void Serialize::implWrite(const FpLock &fp) {

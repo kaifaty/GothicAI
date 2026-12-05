@@ -86,7 +86,7 @@ MANAGED_ENV = (
 FOREIGN_ENV = ("VIRTUAL_ENV",)  # the launcher's own venv: `uv run` of a service would warn and ignore it
 SAVE_RE = re.compile(r"save_slot_(\d+)\.sav")
 SAVE_TAG = b"OpenGothic/Save\0"
-SAVE_VERSION = 58  # SaveArchive::Current
+SAVE_VERSION = 59  # SaveArchive::Current
 MIN_SAVE_VERSION = 57  # SaveArchive::MinVersion
 
 
@@ -404,10 +404,14 @@ def prepared_game_environment(
         version = marker["catalog_version"]
         version_file = game_bin.resolve().with_name("native-catalog-version.txt")
         try:
-            expected = int(version_file.read_text(encoding="ascii"))
+            versions = [int(line) for line in version_file.read_text(encoding="ascii").splitlines()]
+            if len(versions) not in (1, 2) or not 0 < versions[-1] <= versions[0]:
+                raise ValueError("invalid catalog version range")
+            newest, oldest = versions[0], versions[-1]
         except (OSError, ValueError) as error:
             raise RuntimeError(f"missing game catalog version in {version_file}") from error
-        if version != expected:
+        if not oldest <= version <= newest:
+            expected = str(newest) if oldest == newest else f"{oldest} through {newest}"
             raise RuntimeError(
                 f"base {selected.path}: native catalog version is {version}, game requires {expected}"
             )

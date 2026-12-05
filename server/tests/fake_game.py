@@ -191,7 +191,7 @@ class FakeGame:
     async def run(self, url: str) -> None:
         async with connect(url) as ws:
             self.ws = ws
-            await self.send(type="hello", protocol=self.protocol, client="fake", codepage="cp1251")
+            await self.send(type="hello", protocol=self.protocol, client="fake", codepage="utf-8")
             if self.branch is not None:
                 await self.send(type="session", branch=self.branch, reason="new_game")
             await self.send(type="world_loaded", world="NEWWORLD.ZEN")

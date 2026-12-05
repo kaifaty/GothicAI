@@ -85,6 +85,11 @@ PREFIXES = ("DIA_ADDON_", "DIA_")  # cutscenes (INTRO_/OUTRO_) carry music and r
 LINE = re.compile(r"(.*)_(\d+)_(\d+)$")
 
 
+def _wav_name(name: str) -> str:
+    # The prepared OU and audio index both preserve the source bytes as U+00xx.
+    return name.encode("latin1").decode("cp1251").upper()
+
+
 def speech_index(selected: base.Base) -> dict[str, tuple[base.Base, str]]:
     """Line name -> verified native WAV; the importer already selected each sound's winner."""
     index = selected.json("audio/audio.json")
@@ -95,8 +100,7 @@ def speech_index(selected: base.Base) -> dict[str, tuple[base.Base, str]]:
         if sound["class"] != "speech" or not name.endswith(".WAV"):
             continue
         payload = index["payloads"][sound["payload"]]
-        # Native strings preserve source bytes as Latin-1; the previous VDF reader used cp1251.
-        key = name.encode("latin1").decode("cp1251").upper()[:-4]
+        key = _wav_name(name)[:-4]
         out[key] = (selected, "audio/" + payload["file"])
     if not out:
         raise RuntimeError(f"no speech WAVs in base {selected.path}")
@@ -448,14 +452,19 @@ def _texts(selected: base.Base, ou: Path | None) -> dict[str, str]:
         except (OSError, subprocess.SubprocessError) as error:
             detail = (getattr(error, "stderr", b"") or b"").decode(errors="replace").strip()
             raise RuntimeError(f"native OU reader failed: {error}: {detail[-1000:]}") from error
-    messages = json.loads(raw)["messages"]
+    export = json.loads(raw)
+    if export.get("format") != "gothic-ou-messages" or export.get("version") not in (1, 2):
+        raise RuntimeError("unsupported OU message export")
+    messages = export["messages"]
     if not messages:
         raise RuntimeError(f"no OU speech texts in base {selected.path}")
     texts = {}
     for name, text in messages:
-        name = name.encode("latin1").decode("ascii", "replace").upper()
+        name = _wav_name(name)
         if name.endswith(".WAV"):
-            texts[name[:-4]] = text.encode("latin1").decode("cp1251", "replace").strip()
+            if export["version"] == 1:
+                text = text.encode("latin1").decode("cp1251", "replace")
+            texts[name[:-4]] = text.strip()
     if not texts:
         raise RuntimeError(f"no OU speech texts in base {selected.path}")
     return texts

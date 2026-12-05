@@ -120,7 +120,7 @@ def test_prepare_reuses_matching_base_and_rebuilds_changes(tmp_path, monkeypatch
         assert argv[1] == str(selected)
         assert kwargs["env"]["OPENGOTHIC_BASE"] == str(selected)
         exports.append(argv)
-        return SimpleNamespace(stdout=json.dumps({"messages": messages}).encode())
+        return SimpleNamespace(stdout=json.dumps({"format": "gothic-ou-messages", "version": 2, "messages": messages}).encode())
 
     monkeypatch.setattr(originals.subprocess, "run", export)
     monkeypatch.setattr(originals, "speech_index", lambda selected: {})
@@ -201,6 +201,14 @@ def test_native_speech_reads_manifest_verified_wav(tmp_path):
     with originals.base.Base(tmp_path, tmp_path / "cache") as selected:
         native = originals.speech_index(selected)
         assert set(native) == {"DIA_XARDAS_TEST_14_00", "DIA_ADDON_SATURAS_WEIЯTDU_14_00"}
+        source = tmp_path / "ou.json"
+        source.write_text(json.dumps({
+            "format": "gothic-ou-messages", "version": 2,
+            "messages": [["DIA_ADDON_SATURAS_WEIÿTDU_14_00.WAV", "Ёж — Řehoř 🐦"]],
+        }), encoding="utf-8")
+        texts = originals._texts(selected, source)
+        assert texts == {"DIA_ADDON_SATURAS_WEIЯTDU_14_00": "Ёж — Řehoř 🐦"}
+        assert texts.keys() <= native.keys()
         decoded = np.rint(originals.decode(*native["DIA_XARDAS_TEST_14_00"]) * 32768).astype(np.int32)
         np.testing.assert_array_equal(decoded, pcm)
 

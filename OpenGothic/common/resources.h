@@ -8,6 +8,7 @@
 
 #include "asset/staticmesh.h"
 #include "asset/modeltypes.h"
+#include "utils/gthfont.h"
 #include "basestore.h"
 #include "audiodata.h"
 #include "musicdata.h"
@@ -40,7 +41,6 @@ class AttachBinder;
 class RenderRig;
 class RenderRigIndex;
 class PfxEmitterMesh;
-class GthFont;
 class ContentCensus;
 struct ChunkTable;
 class ChunkResidency;
@@ -836,5 +836,12 @@ class Resources final {
 
     std::recursive_mutex                                              syncFont;
     std::unordered_map<FontK,std::unique_ptr<GthFont>,Hash>           gothicFnt;
+    Tempest::Texture2d                                                builtinFontTexture;
+    std::unique_ptr<GthFont>                                          builtinFont;
+    GthFont::Ink                                                      builtinFontInk;
+    std::map<std::filesystem::path,GthFont::Ink>                      fontInk;
+    void                                                              attachBuiltinFont(GthFont& font, FontType type,
+                                                                                        const std::filesystem::path& atlas,
+                                                                                        const std::filesystem::path& metadata);
     std::unique_ptr<GthFont>                                          implLoadUtf8Font(FontType type, float scale);
   };
