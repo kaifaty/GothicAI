@@ -39,6 +39,11 @@ Nearby::Index finalizeNearbyIndex(const World& w, std::vector<Nearby::Item>&& so
     ++idx.kindBegin[size_t(it.kind)+1];
   for(size_t k=1; k<=numKinds; ++k)
     idx.kindBegin[k] += idx.kindBegin[k-1];
+  idx.presentKindsMask = 0;
+  const size_t maskLim = std::min<size_t>(numKinds,64);
+  for(size_t k=0; k<maskLim; ++k)
+    if(idx.kindBegin[k]<idx.kindBegin[k+1])
+      idx.presentKindsMask |= uint64_t(1u)<<k;
   idx.kindItems.resize(idx.items.size());
   thread_local std::vector<uint32_t> writePos;
   writePos.assign(idx.kindBegin.begin(),idx.kindBegin.begin()+ptrdiff_t(numKinds));
@@ -652,9 +657,21 @@ inline Access targetAccessFast(const World& w, uint32_t npc, uint32_t guild, uin
   return acc;
   }
 
+struct RowNeedMemo {
+  Time   forecastRun = -1;
+  bool   valid       = false;
+  bool   hasUnder    = false;
+  double now[8]{};
+  double decay[8]{};
+  double under[8]{};
+  };
+
 // The menu of one row: the routine, then the options within the travel limit (docs/society-sim.md, «Меню»).
-// Returns the anchor run start when forecast in a free entry found a critical need (-1 otherwise).
-Time buildRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
+// Populates `memo` (when needCount <= 8) so buildBatchInPlace can hand precomputed (now, decay, under) to teacherScores.
+void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b, RowNeedMemo& memo) {
+  memo.forecastRun = -1;
+  memo.valid       = false;
+  memo.hasUnder    = false;
   auto& s = sim.s;
   const auto& w = *sim.world;
   const auto& d = dec(sim);
@@ -709,15 +726,15 @@ Time buildRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
   // A few of each kind are enough: the nearest allowed leads, the rest only fill the menu. The closed ones do not use
   // up a kind's allowed places (a full bed nearby must not hide a free one farther away), and fill at most two slots.
   constexpr uint8_t PerKind = 4, ClosedPerKind = 2;
+  const size_t numKinds = w.config.objectKinds.size();
   if(reach>=0 && (offset==0 || reach>=2*offset)) {
     // Fast per-kind CSR scan: visits only the short prefix of each kind needed to hit PerKind / first allowed,
     // then restores exact global (cm, target, kind) order by original rank.
     const int64_t maxItCm = reach-offset;
-    const size_t numKinds = w.config.objectKinds.size();
-    for(uint16_t kind=0; kind<numKinds; ++kind) {
+    const auto scanKind = [&](uint16_t kind) {
       const uint32_t kb = idx.kindBegin[kind], ke = idx.kindBegin[size_t(kind)+1];
       if(kb==ke || int64_t(idx.kindItems[kb].cm)>maxItCm)
-        continue;
+        return;
       const auto& kg = w.config.objectKinds.guilds[kind];
       const bool gMay = kg.empty() || std::binary_search(kg.begin(),kg.end(),npcG);
       const uint16_t kState = w.kindState[kind];
@@ -775,11 +792,11 @@ Time buildRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
               break;
             }
           }
-        continue;
+        return;
         }
       // Outdoors, own rooms, places: the nearest allowed one of each such kind this NPC may use.
       if(!gMay || !holdOk)
-        continue;
+        return;
       for(uint32_t p=kb; p<ke; ++p) {
         const auto& ki = idx.kindItems[p];
         if(int64_t(ki.cm)>maxItCm)
@@ -814,15 +831,26 @@ Time buildRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
         cands.push_back({o,ki.rank,true});
         break;
         }
+      };
+    if(numKinds<=64) {
+      uint64_t km = idx.presentKindsMask;
+      while(km!=0) {
+        const uint16_t kind = uint16_t(std::countr_zero(km));
+        km &= km-1;
+        scanKind(kind);
+        }
+      } else {
+      for(uint16_t kind=0; kind<numKinds; ++kind)
+        scanKind(kind);
       }
     if(cands.size()>1)
       std::sort(cands.begin(),cands.end(),[](const Cand& a, const Cand& b) { return a.rank<b.rank; });
     } else if(reach>=0) {
     // Rare edge case: freepoint origin with very small remaining travel budget (reach < 2 * offset).
     thread_local std::vector<uint8_t> seen, allowedOf, closedOf;
-    seen.assign(w.config.objectKinds.size(),0);
-    allowedOf.assign(w.config.objectKinds.size(),0);
-    closedOf.assign(w.config.objectKinds.size(),0);
+    seen.assign(numKinds,0);
+    allowedOf.assign(numKinds,0);
+    closedOf.assign(numKinds,0);
     const auto consider = [&](OptionType type, uint16_t kind, uint32_t object, uint32_t point, Access acc, Time travel) {
       Option o;
       o.type   = type;
@@ -886,19 +914,34 @@ Time buildRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
     };
   // The leaders of the kinds that fill a need in want (low, critical, or forecast critical in the next anchor run)
   // go first: with more kinds than slots a far bed must not lose its place to a near chair.
-  double underStack[8];
   thread_local std::vector<double> underVec;
   std::span<double> under;
   if(n<=8) {
-    under = {underStack,n};
+    const bool inactive = (s.flags[npc] & NeedInactive)!=0;
+    const bool nMoving  = (s.flags[npc] & NeedMoving)!=0;
+    const uint16_t nState = s.needState[npc];
+    const Time nSince = s.needSince[npc];
+    const size_t baseIdx = size_t(npc)*n;
+    for(size_t k=0; k<n; ++k) {
+      const double dk = needDecay(sim,npc,k);
+      memo.decay[k] = dk;
+      const double rk = inactive ? 0.0 : needRate(w,k,dk,nState,nMoving);
+      memo.now[k]   = needLevelAt(s.needLevel[baseIdx+k],rk,nSince,s.now);
+      memo.under[k] = 0.0;
+      }
+    under = {memo.under,n};
+    if(h==Hold::Free) {
+      memo.forecastRun = forecastWith(sim,npc,{memo.now,n},{memo.decay,n},under);
+      memo.hasUnder    = memo.forecastRun>=0;
+      }
+    memo.valid = true;
     } else {
     underVec.resize(n);
     under = underVec;
+    if(h==Hold::Free)
+      memo.forecastRun = forecast(sim,npc,under); else
+      std::fill(under.begin(),under.end(),0.0);
     }
-  Time forecastRun = -1;
-  if(h==Hold::Free)
-    forecastRun = forecast(sim,npc,under); else
-    std::fill(under.begin(),under.end(),0.0);
   uint64_t wantMask = 0;
   if(useMask) {
     for(size_t k=0; k<n; ++k)
@@ -913,16 +956,37 @@ Time buildRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
         return true;
     return false;
     };
-  thread_local std::vector<uint8_t> lead, taken;
-  lead.assign(w.config.objectKinds.size(),0);
-  taken.assign(cands.size(),0);
-  for(int pass=0; pass<2; ++pass)
-    for(size_t i=0; i<cands.size(); ++i)
-      if(cands[i].ok && !lead[cands[i].o.kind] && (pass==1 || wanted(cands[i].o.state))) {
-        lead[cands[i].o.kind] = 1;
-        taken[i] = 1;
-        add(cands[i]);
+  uint8_t takenBuf[256];
+  thread_local std::vector<uint8_t> leadVec, takenVec;
+  uint8_t* taken = nullptr;
+  if(cands.size()<=256) {
+    std::fill_n(takenBuf,cands.size(),uint8_t(0));
+    taken = takenBuf;
+    } else {
+    takenVec.assign(cands.size(),0);
+    taken = takenVec.data();
+    }
+  if(numKinds<=64) {
+    uint64_t leadMask = 0;
+    for(int pass=0; pass<2; ++pass)
+      for(size_t i=0; i<cands.size(); ++i) {
+        const uint64_t kb = uint64_t(1u)<<cands[i].o.kind;
+        if(cands[i].ok && (leadMask & kb)==0 && (pass==1 || wanted(cands[i].o.state))) {
+          leadMask |= kb;
+          taken[i] = 1;
+          add(cands[i]);
+          }
         }
+    } else {
+    leadVec.assign(numKinds,0);
+    for(int pass=0; pass<2; ++pass)
+      for(size_t i=0; i<cands.size(); ++i)
+        if(cands[i].ok && !leadVec[cands[i].o.kind] && (pass==1 || wanted(cands[i].o.state))) {
+          leadVec[cands[i].o.kind] = 1;
+          taken[i] = 1;
+          add(cands[i]);
+          }
+    }
   for(size_t i=0; i<cands.size(); ++i)
     if(cands[i].ok && !taken[i])
       add(cands[i]);
@@ -936,19 +1000,29 @@ Time buildRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
   const Nearby::Index* homeIdx = nullptr;
   const int64_t homeGraphCm = home!=NoPoint ? w.points.graphCm[home] : 0;
   const uint32_t homeComp   = home!=NoPoint ? w.points.component[home] : 0;
+  uint32_t lastPt = NoPoint;
+  Time     lastBack = 0;
   for(size_t j=1; j<count; ++j) {
     auto& o = b.menu[at+j];
+    if(o.point==lastPt) {
+      o.back = lastBack;
+      continue;
+      }
     if(home==NoPoint || o.point==home || near(w,o.point,home) || w.points.component[o.point]!=homeComp) {
       o.back = 0;
+      lastPt = o.point;
+      lastBack = 0;
       continue;
       }
     if(!homeIdx)
       homeIdx = &sim.nearbyIndexAt(w.points.graph[home]);
     const int32_t c = homeIdx->findPointCm(o.point);
-    o.back = c>=0 ? travelSeconds(homeGraphCm+c,speed,w.clockRate) : FarBack;
+    const Time back = c>=0 ? travelSeconds(homeGraphCm+c,speed,w.clockRate) : FarBack;
+    o.back = back;
+    lastPt = o.point;
+    lastBack = back;
     }
   b.count.push_back(uint8_t(count));
-  return forecastRun;
   }
 
 }
@@ -1299,12 +1373,21 @@ void onActivity(Sim& sim, uint32_t npc) {
 size_t buildBatchInPlace(Sim& sim) {
   auto& s = sim.s;
   auto& b = s.batch;
+  auto& cache = sim.batchCache;
   b.clear();
   b.stride = dec(sim).menu;
+  cache.clear();
+  const size_t nNeeds = needCount(*sim.world);
+  const bool trackCache = nNeeds<=8;
+  if(trackCache) {
+    cache.at        = s.now;
+    cache.needWidth = nNeeds;
+    }
   thread_local std::vector<uint32_t> asked;
   asked.swap(s.asked);
   s.asked.clear();
   std::sort(asked.begin(),asked.end());
+  RowNeedMemo memo;
   for(auto npc:asked) {
     const uint8_t cause = s.want[npc];
     s.want[npc] = 0;
@@ -1318,18 +1401,26 @@ size_t buildBatchInPlace(Sim& sim) {
       }
     b.npc.push_back(npc);
     b.cause.push_back(cause);
-    const Time forecastRun = buildRow(sim,npc,b);
+    buildRow(sim,npc,b,memo);
     // A decision in a free entry already sees the forecast of the next anchor run: no second ask for it.
-    if(forecastRun>=0)
-      s.forecastFor[npc] = toSimTime(forecastRun);
+    if(memo.forecastRun>=0)
+      s.forecastFor[npc] = toSimTime(memo.forecastRun);
     const size_t row = b.npc.size()-1, K = b.stride;
     uint32_t allowed = 0;
     for(size_t j=0; j<b.count[row]; ++j)
       allowed += b.mask[row*K+j];
     emit(sim,EventKind::DecisionRequested,npc,cause,b.count[row],allowed);
     ++s.decisions;
-    if(allowed>1)
+    if(allowed>1) {
+      if(trackCache && memo.valid) {
+        cache.npc.push_back(npc);
+        cache.hasUnder.push_back(memo.hasUnder ? 1u : 0u);
+        cache.now.insert(cache.now.end(),memo.now,memo.now+nNeeds);
+        cache.decay.insert(cache.decay.end(),memo.decay,memo.decay+nNeeds);
+        cache.under.insert(cache.under.end(),memo.under,memo.under+nNeeds);
+        }
       continue;
+      }
     // Only the routine is allowed: the core answers itself.
     b.npc.pop_back();
     b.cause.pop_back();
@@ -1341,6 +1432,8 @@ size_t buildBatchInPlace(Sim& sim) {
     decided(sim,npc);
     }
   asked.clear();
+  if(b.size()==0)
+    cache.clear();
   return b.size();
   }
 
@@ -1365,6 +1458,7 @@ void applyChoices(Sim& sim, std::span<const Choice> choices) {
       throw std::logic_error("society core: the choice of "+sim.world->npcs.key[c.npc]+", option "+
                              std::to_string(c.option)+", is out of its mask");
     }
+  sim.batchCache.clear();
   thread_local DecisionBatch rows;
   rows.clear();
   std::swap(rows,b);
@@ -1532,29 +1626,41 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
     now = nowVec.data(); h = hVec.data(); decay = decayVec.data(); under = underVec.data();
     seen = seenVec.data(); routineRate = routineRateVec.data(); afterWalk = afterWalkVec.data();
     }
+  const auto& cache = sim.batchCache;
+  const bool canUseCache = cache.at==s.now && cache.needWidth==n && cache.npc.size()==b.size();
   for(size_t r=0; r<b.size(); ++r) {
     const uint32_t npc = b.npc[r];
-    const bool inactive = (s.flags[npc] & NeedInactive)!=0;
-    const bool nMoving  = (s.flags[npc] & NeedMoving)!=0;
-    const uint16_t nState = s.needState[npc];
-    const Time nSince = s.needSince[npc];
-    const size_t baseIdx = size_t(npc)*n;
-    for(size_t k=0; k<n; ++k) {
-      const double dk = needDecay(sim,npc,k);
-      decay[k] = dk;
-      const double rk = inactive ? 0.0 : needRate(w,k,dk,nState,nMoving);
-      now[k]   = needLevelAt(s.needLevel[baseIdx+k],rk,nSince,s.now);
-      }
-    // Foresight: in a free entry, a need that would be critical in the next anchor run counts at its forecast low,
-    // so what fills it now is worth what it saves there.
     const auto held = Society::detail::hold(sim,npc);
     bool hasUnder = false;
-    if(held==Society::detail::Hold::Free) {
-      const Time fr = Society::detail::forecastWith(sim,npc,{now,n},{decay,n},{under,n});
-      hasUnder = fr>=0;
+    if(canUseCache && cache.npc[r]==npc) {
+      const size_t off = r*n;
+      for(size_t k=0; k<n; ++k) {
+        now[k]   = cache.now[off+k];
+        decay[k] = cache.decay[off+k];
+        under[k] = cache.under[off+k];
+        }
+      hasUnder = cache.hasUnder[r]!=0;
       } else {
-      for(size_t k=0; k<n; ++k)
-        under[k] = 0.0;
+      const bool inactive = (s.flags[npc] & NeedInactive)!=0;
+      const bool nMoving  = (s.flags[npc] & NeedMoving)!=0;
+      const uint16_t nState = s.needState[npc];
+      const Time nSince = s.needSince[npc];
+      const size_t baseIdx = size_t(npc)*n;
+      for(size_t k=0; k<n; ++k) {
+        const double dk = needDecay(sim,npc,k);
+        decay[k] = dk;
+        const double rk = inactive ? 0.0 : needRate(w,k,dk,nState,nMoving);
+        now[k]   = needLevelAt(s.needLevel[baseIdx+k],rk,nSince,s.now);
+        }
+      // Foresight: in a free entry, a need that would be critical in the next anchor run counts at its forecast low,
+      // so what fills it now is worth what it saves there.
+      if(held==Society::detail::Hold::Free) {
+        const Time fr = Society::detail::forecastWith(sim,npc,{now,n},{decay,n},{under,n});
+        hasUnder = fr>=0;
+        } else {
+        for(size_t k=0; k<n; ++k)
+          under[k] = 0.0;
+        }
       }
     const auto mode = Mode(s.mode[npc]);
     const bool anchored = held==Society::detail::Hold::Anchor;
@@ -1659,25 +1765,53 @@ void teacher(Sim& sim, const DecisionBatch& b, std::vector<Choice>& out) {
   scores.assign(b.size()*K,0.f);
   teacherScores(sim,b,scores);
   out.clear();
+  out.reserve(b.size());
+  const size_t maxTop = std::max<size_t>(1,d.top);
   thread_local std::vector<uint16_t> order;
   for(size_t r=0; r<b.size(); ++r) {
-    order.clear();
-    for(uint16_t j=0; j<b.count[r]; ++j)
-      if(b.mask[r*K+j])
-        order.push_back(j);
     const float* sc = scores.data()+r*K;
-    std::stable_sort(order.begin(),order.end(),[&](uint16_t x, uint16_t y) { return sc[x]>sc[y]; });
-    const size_t top = std::min<size_t>(d.top,order.size());
-    uint16_t pick = order[0];
+    const uint8_t* maskRow = b.mask.data()+r*K;
+    const uint16_t cnt = b.count[r];
+    uint16_t bestStack[8];
+    const uint16_t* topIdx = nullptr;
+    size_t top = 0;
+    if(maxTop<=8) {
+      size_t bestCount = 0;
+      for(uint16_t j=0; j<cnt; ++j) {
+        if(!maskRow[j])
+          continue;
+        const float sj = sc[j];
+        if(bestCount==maxTop && !(sj>sc[bestStack[maxTop-1]]))
+          continue;
+        size_t pos = bestCount<maxTop ? bestCount++ : maxTop-1;
+        while(pos>0 && sj>sc[bestStack[pos-1]]) {
+          bestStack[pos] = bestStack[pos-1];
+          --pos;
+          }
+        bestStack[pos] = j;
+        }
+      top = std::min<size_t>(d.top,bestCount);
+      topIdx = bestStack;
+      } else {
+      order.clear();
+      for(uint16_t j=0; j<cnt; ++j)
+        if(maskRow[j])
+          order.push_back(j);
+      std::stable_sort(order.begin(),order.end(),[&](uint16_t x, uint16_t y) { return sc[x]>sc[y]; });
+      top = std::min<size_t>(d.top,order.size());
+      topIdx = order.data();
+      }
+    uint16_t pick = topIdx[0];
     if(d.temperature>0 && top>1) {
       double weight[MenuSize] = {}, sum = 0;
+      const double s0 = double(sc[topIdx[0]]);
       for(size_t i=0; i<top; ++i) {
-        weight[i] = std::exp((double(sc[order[i]])-double(sc[order[0]]))/d.temperature);
+        weight[i] = std::exp((double(sc[topIdx[i]])-s0)/d.temperature);
         sum += weight[i];
         }
       double u = sim.s.rng.unit()*sum;
       for(size_t i=0; i<top; ++i) {
-        pick = order[i];
+        pick = topIdx[i];
         if(u<weight[i])
           break;
         u -= weight[i];

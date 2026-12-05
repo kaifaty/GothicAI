@@ -704,6 +704,7 @@ class Nearby {
       std::vector<KindItem>  kindItems;
       std::vector<PointSlot> pointSlots;
       uint32_t               pointMask = 0;
+      uint64_t               presentKindsMask = 0;
 
       int32_t findPointCm(uint32_t pt) const noexcept {
         if(pointSlots.empty())
@@ -850,6 +851,37 @@ class SharedCaches {
     std::unique_ptr<std::atomic<uint8_t>[]>                          nearbyDone;
   };
 
+// Transient per-batch row cache populated by buildBatchInPlace and consumed by teacherScores.
+// Never serialized and intentionally left empty when a Sim is copied (0 bytes overhead in PrepareLead).
+struct BatchRowCache {
+  Time                  at        = -1;
+  size_t                needWidth = 0;
+  std::vector<uint32_t> npc;
+  std::vector<double>   now;
+  std::vector<double>   decay;
+  std::vector<double>   under;
+  std::vector<uint8_t>  hasUnder;
+
+  BatchRowCache() = default;
+  BatchRowCache(const BatchRowCache&) {}
+  BatchRowCache& operator=(const BatchRowCache&) { clear(); return *this; }
+  BatchRowCache(BatchRowCache&&) noexcept = default;
+  BatchRowCache& operator=(BatchRowCache&&) noexcept = default;
+
+  void clear() {
+    at = -1;
+    needWidth = 0;
+    npc.clear();
+    now.clear();
+    decay.clear();
+    under.clear();
+    hasUnder.clear();
+    }
+  void release() {
+    *this = BatchRowCache{};
+    }
+  };
+
 struct Sim {
   const World*  world  = nullptr;
   SharedCaches* shared = nullptr; // optional shared waynet/nearby cache across regions of the same World
@@ -858,6 +890,7 @@ struct Sim {
   Paths         paths;
   Nearby        nearby;
   PlaceIndex    places;
+  BatchRowCache batchCache;
   uint64_t      seed = 0;
   size_t        drained = 0;
   explicit Sim(const World& w, SharedCaches* caches = nullptr)

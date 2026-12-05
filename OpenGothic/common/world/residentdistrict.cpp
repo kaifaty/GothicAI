@@ -63,9 +63,9 @@ std::vector<Society::Time> computeShifts(const Society::World& data) {
   std::map<Society::Time,size_t> frequency;
   for(uint32_t i=0; i<data.npcs.size(); ++i) {
     std::set<Society::Time> times;
-    if(data.npcs.timelineBegin[i+1]-data.npcs.timelineBegin[i]>1)
-      for(auto k=data.npcs.timelineBegin[i]; k<data.npcs.timelineBegin[i+1]; ++k)
-        times.insert(Society::Time(data.npcs.timelineMinute[k])*60);
+    // Only heavy state-begin shifts (StartDelay after routine end) require background PrepareLead cloning.
+    // Trivial RoutineChange boundaries (timelineMinute*60, ~0.12 ms/region) run non-blockingly in bgWave
+    // without allocating an extra 1M-resident chained copy.
     for(auto k=data.npcs.routineBegin[i]; k<data.npcs.routineBegin[i+1]; ++k)
       times.insert((Society::Time(data.routines.end[k])*60+Society::StartDelay)%Society::DaySeconds);
     for(auto t:times)
@@ -403,7 +403,7 @@ void ResidentDistrict::initRegions(std::vector<LoadedRegionSpec> specs, bool dec
     if(spec.checkpoint.empty())
       Society::drainEvents(sim); else
       Society::deserialize(sim,spec.checkpoint);
-    r->front = std::make_unique<Timeline>(*r->tpl,std::move(sim));
+    r->front = std::make_shared<Timeline>(*r->tpl,std::move(sim));
     r->front->collectMassArrivals();
     r->due = r->nextMassDeadline(r->front->sim.s.now);
     r->refreshCache();
@@ -580,12 +580,34 @@ void ResidentDistrict::pollBgWave() {
       }
   for(auto& f:bgWave->jobs)
     f.get();
-  for(Region* rp:bgWave->active) {
-    rp->inBgStep = false;
-    syncRegionHeaps(*rp);
+  std::vector<std::shared_ptr<Timeline>> stale;
+  for(auto& item:bgWave->active) {
+    Region* rp = item.region;
+    if(rp->front==item.tl) {
+      if(item.collectArrivals && rp->due<=bgWave->waveNow && !rp->prepared.valid() && !rp->readyNext)
+        rp->due = rp->nextMassDeadline(bgWave->waveNow);
+      rp->refreshCache();
+      rp->inBgStep = false;
+      syncRegionHeaps(*rp);
+      } else if(item.tl) {
+      stale.push_back(std::move(item.tl));
+      }
     }
   bgWave->jobs.clear();
   bgWave->active.clear();
+  if(!stale.empty() && !stopping.load()) {
+    const bool trimArenas = stale.size()>=32;
+    pool->submitLow([old=std::move(stale),trimArenas]() mutable {
+      old.clear();
+      old.shrink_to_fit();
+#if defined(__linux__) && defined(__GLIBC__)
+      if(trimArenas)
+        malloc_trim(0);
+#else
+      (void)trimArenas;
+#endif
+      });
+    }
   recomputeNextWake();
   }
 
@@ -594,12 +616,23 @@ void ResidentDistrict::syncBgWave() const {
     return;
   for(auto& f:bgWave->jobs)
     f.get();
-  for(Region* rp:bgWave->active) {
-    rp->inBgStep = false;
-    syncRegionEventHeap(*rp);
+  std::vector<std::shared_ptr<Timeline>> stale;
+  for(auto& item:bgWave->active) {
+    Region* rp = item.region;
+    if(rp->front==item.tl) {
+      if(item.collectArrivals && rp->due<=bgWave->waveNow && !rp->prepared.valid() && !rp->readyNext)
+        rp->due = rp->nextMassDeadline(bgWave->waveNow);
+      rp->refreshCache();
+      rp->inBgStep = false;
+      syncRegionEventHeap(*rp);
+      } else if(item.tl) {
+      stale.push_back(std::move(item.tl));
+      }
     }
   bgWave->jobs.clear();
   bgWave->active.clear();
+  if(!stale.empty() && !stopping.load())
+    pool->submitLow([old=std::move(stale)]() mutable { old.clear(); });
   recomputeNextWake();
   }
 
@@ -614,7 +647,7 @@ bool ResidentDistrict::regionHasBody(const Region& r) const {
   return false;
   }
 
-void ResidentDistrict::scheduleRegion(Region& r, std::unique_ptr<Timeline> spare, Society::Time now) {
+void ResidentDistrict::scheduleRegion(Region& r, std::shared_ptr<Timeline> spare, Society::Time now) {
   r.due = r.nextMassDeadline(now);
   if(r.due==std::numeric_limits<Society::Time>::max()) {
     syncRegionHeaps(r);
@@ -622,7 +655,7 @@ void ResidentDistrict::scheduleRegion(Region& r, std::unique_ptr<Timeline> spare
     }
   const Society::Time target = r.due;
   auto tpl = r.tpl;
-  const auto runPrep = [this,target,tpl](std::unique_ptr<Timeline> bank) -> Region::PreparedBatch {
+  const auto runPrep = [this,target,tpl](std::shared_ptr<Timeline> bank) -> Region::PreparedBatch {
     Region::PreparedBatch out;
     const auto start = Clock::now();
     while(bank->sim.s.now<target-1 && !stopping.load())
@@ -642,7 +675,7 @@ void ResidentDistrict::scheduleRegion(Region& r, std::unique_ptr<Timeline> spare
     const Society::Time follow = Region::nextMassDeadlineFor(*tpl,out.first->massArrivals,target);
     if(!stopping.load() && follow!=std::numeric_limits<Society::Time>::max() && follow-target<=ChainWindow) {
       const auto start2 = Clock::now();
-      auto bank2 = std::make_unique<Timeline>(*tpl,out.first->sim);
+      auto bank2 = std::make_shared<Timeline>(*tpl,out.first->sim);
       while(bank2->sim.s.now<follow-1 && !stopping.load())
         bank2->advance(std::min(follow-1,bank2->sim.s.now+600));
       if(!stopping.load()) {
@@ -682,12 +715,13 @@ void ResidentDistrict::scheduleRegion(Region& r, std::unique_ptr<Timeline> spare
     r.prepCopyReady = prom->get_future().share();
     r.inPrepCopy = true;
     bgWave->copying.push_back(&r);
-    const Timeline* srcFront = r.front.get();
-    auto fn = [runPrep,tpl=std::move(tpl),srcFront,prom=std::move(prom)]() mutable {
+    std::shared_ptr<Timeline> srcFront = r.front;
+    auto fn = [runPrep,tpl=std::move(tpl),srcFront=std::move(srcFront),prom=std::move(prom)]() mutable {
       CopySignal signal{std::move(prom)};
       Society::Sim simCopy = srcFront->sim;
+      srcFront.reset();
       signal.release();
-      return runPrep(std::make_unique<Timeline>(*tpl,std::move(simCopy)));
+      return runPrep(std::make_shared<Timeline>(*tpl,std::move(simCopy)));
       };
     r.prepared = urgent ? pool->submitHigh(std::move(fn)) : pool->submitLow(std::move(fn));
     syncRegionHeaps(r);
@@ -695,7 +729,7 @@ void ResidentDistrict::scheduleRegion(Region& r, std::unique_ptr<Timeline> spare
     }
   Society::Sim simCopy = r.front->sim;
   auto fn = [runPrep,tpl=std::move(tpl),simCopy=std::move(simCopy)]() mutable {
-    return runPrep(std::make_unique<Timeline>(*tpl,std::move(simCopy)));
+    return runPrep(std::make_shared<Timeline>(*tpl,std::move(simCopy)));
     };
   r.prepared = urgent ? pool->submitHigh(std::move(fn)) : pool->submitLow(std::move(fn));
   syncRegionHeaps(r);
@@ -828,7 +862,7 @@ void ResidentDistrict::advance(Society::Time now) {
   size_t asyncPrepStarts = 0;
   constexpr size_t MaxSyncPrepStartsPerTick  = 8;
   constexpr size_t MaxAsyncPrepStartsPerTick = 64;
-  std::vector<std::unique_ptr<Timeline>> retired;
+  std::vector<std::shared_ptr<Timeline>> retired;
   bgBatchScratch.clear();
   activeBodyRegionsScratch.clear();
   for(const auto& [bid,_]:bodies) {
@@ -874,8 +908,12 @@ void ResidentDistrict::advance(Society::Time now) {
     if(!publish && !dueEvent && !needTriggerPrep)
       continue;
 
-    if(publish)
-      waitRegionFront(*r);
+    if(publish && r->inPrepCopy) {
+      if(r->prepCopyReady.valid())
+        r->prepCopyReady.wait();
+      r->prepCopyReady = {};
+      r->inPrepCopy = false;
+      }
 
     const uint64_t before = r->isBusy() ? 0 : r->front->sim.s.processed;
     if(publishReady) {
@@ -884,6 +922,7 @@ void ResidentDistrict::advance(Society::Time now) {
       auto next = std::move(r->readyNext);
       r->readyNextDue = std::numeric_limits<Society::Time>::max();
       r->front.swap(next);
+      r->inBgStep = false;
       r->refreshCache();
       stats.prepareNs = std::max(stats.prepareNs,r->front->prepareNs);
       stats.batchNs   = std::max(stats.batchNs,r->front->batchNs);
@@ -917,6 +956,7 @@ void ResidentDistrict::advance(Society::Time now) {
         stats.waitNs += nsSince(waitStart);
       auto next = std::move(batch.first);
       r->front.swap(next);
+      r->inBgStep = false;
       r->refreshCache();
       stats.prepareNs = std::max(stats.prepareNs,r->front->prepareNs);
       stats.batchNs   = std::max(stats.batchNs,r->front->batchNs);
@@ -1033,23 +1073,22 @@ void ResidentDistrict::advance(Society::Time now) {
       const size_t perChunk = (totalBg+chunks-1)/chunks;
       bgWave->active.clear();
       bgWave->active.reserve(totalBg);
+      bgWave->waveNow = now;
       for(Region* rp:bgBatchScratch) {
         rp->inBgStep = true;
         syncRegionEventHeap(*rp);
-        bgWave->active.push_back(rp);
+        const bool collectArr = rp->due<=now && !rp->prepared.valid() && !rp->readyNext;
+        bgWave->active.push_back({rp,rp->front,collectArr});
         }
-      Region* const* activePtr = bgWave->active.data();
+      BgWave::BgItem* activePtr = bgWave->active.data();
       for(size_t c=0; c<totalBg; c+=perChunk) {
         const size_t len = std::min(perChunk,totalBg-c);
         bgWave->jobs.push_back(pool->submit([slicePtr=activePtr+c,len,now]() {
           for(size_t i=0; i<len; ++i) {
-            Region* rp = slicePtr[i];
-            rp->front->advance(now);
-            if(rp->due<=now && !rp->prepared.valid() && !rp->readyNext) {
-              rp->front->collectMassArrivals();
-              rp->due = rp->nextMassDeadline(now);
-              }
-            rp->refreshCache();
+            auto& item = slicePtr[i];
+            item.tl->advance(now);
+            if(item.collectArrivals)
+              item.tl->collectMassArrivals();
             }
           }));
         }
