@@ -218,8 +218,8 @@ void mainWater(vec4 t) {
 
 void main() {
 #if defined(MAT_CLUSTER_LEVEL)
-  bucketId = materialRef & 0xffffu;
-  uint clusterLevel = DRAW_MATERIAL_REF >> 16u;
+  bucketId = DRAW_MATERIAL_REF & 0x00FFFFFFu;
+  uint clusterLevel = DRAW_MATERIAL_REF >> 24u;
 #endif
   vec4 t = diffuseTex();
 #if (MESH_TYPE!=T_PFX)

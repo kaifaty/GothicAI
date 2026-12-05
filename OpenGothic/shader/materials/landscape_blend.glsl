@@ -15,7 +15,7 @@ const uint LS_ROCK            = 3u;
 const uint LS_ROCK_STRIP      = 4u; // STEIN_02: painted top grass, pure rock body v in [0.41, 0.97]
 const uint LS_ROCK_STRIP_BOTH = 5u; // STEIN_04/WALL_TRANS: top+bottom grass, pure rock body v in [0.36, 0.70]
 
-const uint LS_SEAM_WORDS = 8u;
+const uint LS_SEAM_WORDS = 9u;
 const uint LS_OWN_GROUND_MASK = BK_GROUND | BK_VERGE | BK_TRACK;
 
 // Quilez biplanar parameters (aligned with material_projection.glsl)
@@ -376,16 +376,15 @@ bool lsNearestSeam(vec3 pos, uint myMatKey, uint myCls, bool myOwnGround, bool c
   bool found = false;
 
   for(uint i = 0u; i < count; ++i, at += LS_SEAM_WORDS) {
-    const uint w7 = landscapeSeams[at + 7u];
-    const uint matA = w7 & 0x1FFFu;
-    const uint matB = (w7 >> 13u) & 0x1FFFu;
+    const uint w8 = landscapeSeams[at + 8u];
+    const uint matA = w8 & 0x1FFFu;
+    const uint matB = (w8 >> 13u) & 0x1FFFu;
     const bool matchA = (matA == myMatKey);
     const bool matchB = (matB == myMatKey);
     if(!matchA && !matchB)
       continue;
-    const uint otherCls = matchA ? ((w7 >> 29u) & 0x7u) : ((w7 >> 26u) & 0x7u);
-    const uint w6 = landscapeSeams[at + 6u];
-    const uint otherBucket = matchA ? (w6 >> 16u) : (w6 & 0xFFFFu);
+    const uint otherCls = matchA ? ((w8 >> 29u) & 0x7u) : ((w8 >> 26u) & 0x7u);
+    const uint otherBucket = matchA ? landscapeSeams[at + 7u] : landscapeSeams[at + 6u];
     const bool otherOwnGround = (bucket[otherBucket].flags & LS_OWN_GROUND_MASK) != 0u;
     // Skip meadow<->road pairs already handled by grassOwnGround (BK_GROUND/BK_VERGE/BK_TRACK).
     if(myOwnGround && otherOwnGround)

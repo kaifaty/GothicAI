@@ -466,7 +466,7 @@ void main() {
 #else
   uint materialRef     = task.z;
 #if defined(MAT_CLUSTER_LEVEL)
-  materialRef |= task.w << 16u;
+  materialRef |= (task.w & 0x3Fu) << 24u;
 #endif
 #if defined(MAT_MOTION) || (MESH_TYPE==T_LANDSCAPE && defined(MAT_CLUSTER_LEVEL))
   // The probe uses the existing flat output to recover both the bucket and cluster.

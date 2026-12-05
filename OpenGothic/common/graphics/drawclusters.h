@@ -24,13 +24,14 @@ class DrawClusters {
     struct alignas(16) Cluster final {
       Tempest::Vec3 pos;
       float         r            = 0;
-      uint16_t      commandId    = 0;
-      uint16_t      bucketId     = 0;
+      uint32_t      bucketId     = 0;
+      uint32_t      commandId    = 0;
       uint32_t      firstMeshlet = 0;
       uint32_t      meshletCount = 0;
       uint32_t      instanceId   = 0;
+      uint32_t      pad[3]       = {};
       };
-    static_assert(sizeof(Cluster)==32);
+    static_assert(sizeof(Cluster)==48);
 
     struct alignas(16) ShadowCluster final {
       uint32_t firstMeshlet = 0;
@@ -55,9 +56,9 @@ class DrawClusters {
     void     setHistoryStatic(size_t id);
     void     bumpHistory(size_t id);
 
-    uint32_t alloc(const PackedMesh::Cluster* cluster, size_t firstMeshlet, size_t meshletCount, uint16_t bucketId,
+    uint32_t alloc(const PackedMesh::Cluster* cluster, size_t firstMeshlet, size_t meshletCount, uint32_t bucketId,
                    uint16_t commandId, std::span<const PackedMesh::ClusterLevel> levels, uint32_t instanceId);
-    uint32_t alloc(const Bucket&  bucket,  size_t firstMeshlet, size_t meshletCount, uint16_t bucketId, uint16_t commandId);
+    uint32_t alloc(const Bucket&  bucket,  size_t firstMeshlet, size_t meshletCount, uint32_t bucketId, uint16_t commandId);
     void     free(uint32_t id, uint32_t numCluster);
 
     bool     commit(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);

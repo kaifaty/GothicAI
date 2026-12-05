@@ -225,7 +225,7 @@ void gatherMeshlets(uint pageData) {
       continue;
     const uint at = atomicAdd(numMeshlets, cluster.meshletCount);
     for(uint r=0; r<cluster.meshletCount && r<meshletList.length(); ++r) {
-      meshletList[at + r] =  uvec3(cluster.instanceId, cluster.firstMeshlet+r, cluster.bucketId_commandId);
+      meshletList[at + r] =  uvec3(cluster.instanceId, cluster.firstMeshlet+r, cluster.bucketId);
       }
     }
   barrier();
@@ -255,7 +255,7 @@ void processMeshlet(const uint instanceId, const uint meshletId, const uint buck
 void processMeshlets() {
   for(uint i=0; i<numMeshlets; ++i) {
     const uvec3 m = meshletList[i];
-    processMeshlet(m.x, m.y, m.z >> 16, gl_LocalInvocationIndex);
+    processMeshlet(m.x, m.y, m.z, gl_LocalInvocationIndex);
     barrier();
     }
   }

@@ -65,7 +65,7 @@ TreeBoughRender::~TreeBoughRender() {
     demandProxyTextures(*mesh->treeBough,false);
   }
 
-uint32_t TreeBoughRender::command(const Material& material, uint16_t bucket, uint32_t unit) {
+uint32_t TreeBoughRender::command(const Material& material, uint32_t bucket, uint32_t unit) {
   const bool bindless = Shaders::options().doBindless && !material.hasFrameAnimation();
   const uint32_t bucketId = bindless ? uint32_t(-1) : bucket;
   const auto pso = Shaders::inst().materialPipeline(material, DrawCommands::Static,

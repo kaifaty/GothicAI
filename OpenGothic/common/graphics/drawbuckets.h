@@ -55,7 +55,7 @@ class DrawBuckets {
         Id& operator = (Id&& other) noexcept;
         ~Id();
 
-        uint16_t toInt() const { return id; }
+        uint32_t toInt() const { return id; }
 
         Bucket& operator *  () { return  owner->bucketsCpu[id]; }
         Bucket* operator -> () { return &owner->bucketsCpu[id]; }
@@ -64,7 +64,7 @@ class DrawBuckets {
         Id(DrawBuckets* owner, size_t id);
 
         DrawBuckets* owner = nullptr;
-        uint16_t     id    = 0;
+        uint32_t     id    = 0;
       friend class DrawBuckets;
       };
 
@@ -207,7 +207,41 @@ class DrawBuckets {
     // (Material::Layers) are two entries one after the other, the sward's first
     std::vector<std::array<const Tempest::Texture2d*,3>> fringeMaps;
 
+    struct StaticBucketKey {
+      const StaticMesh*         mesh          = nullptr;
+      const TreeBough::Page*    page          = nullptr;
+      const Tempest::Texture2d* tex           = nullptr;
+      const Tempest::Texture2d* normal        = nullptr;
+      const Tempest::Texture2d* orm           = nullptr;
+      uint32_t                  uvScaleBits   = 0;
+      uint32_t                  landscapeMeta = 0;
+      Material::AlphaFunc       alpha         = Material::AlphaTest;
+      bool operator==(const StaticBucketKey&) const = default;
+      };
+    struct StaticBucketKeyHash {
+      size_t operator()(const StaticBucketKey& k) const noexcept;
+      };
+    struct AnimBucketKey {
+      const AnimMesh*           mesh        = nullptr;
+      const Tempest::Texture2d* tex         = nullptr;
+      const Tempest::Texture2d* normal      = nullptr;
+      const Tempest::Texture2d* orm         = nullptr;
+      uint32_t                  uvScaleBits = 0;
+      Material::AlphaFunc       alpha       = Material::AlphaTest;
+      bool operator==(const AnimBucketKey&) const = default;
+      };
+    struct AnimBucketKeyHash {
+      size_t operator()(const AnimBucketKey& k) const noexcept;
+      };
+
+    static void              fillBucketPub(const Bucket& b, BucketPub& pb);
+
     std::vector<Bucket>      bucketsCpu;
+    std::unordered_map<StaticBucketKey, std::vector<uint32_t>, StaticBucketKeyHash> staticIndex;
+    std::unordered_map<AnimBucketKey,   std::vector<uint32_t>, AnimBucketKeyHash>   animIndex;
+    std::unordered_map<const StaticMesh*, std::vector<uint32_t>>                    meshBuckets;
+    std::vector<uint32_t>    freeBuckets;
+    std::vector<uint32_t>    dirtyPubBuckets;
     std::shared_ptr<std::vector<BucketPub>> pubBuckets;
     const std::vector<BucketPub>* curBuckets = nullptr;
     uint64_t                 pubGeneration = 0;

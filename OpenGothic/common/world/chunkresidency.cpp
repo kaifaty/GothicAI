@@ -90,6 +90,8 @@ void ChunkResidency::update(const Tempest::Vec3& hero, const Tempest::Vec3& came
   counters.far=0;
   counters.outside=0;
   size_t transitions=0;
+  std::vector<std::pair<uint64_t,std::shared_ptr<Listener>>> listenerSnapshot;
+  bool listenerSnapshotBuilt=false;
   for(size_t i=0;i<states.size();++i) {
     const auto& chunk=chunks.entries[i];
     const auto previous=states[i];
@@ -119,11 +121,15 @@ void ChunkResidency::update(const Tempest::Vec3& hero, const Tempest::Vec3& came
       ++counters.transitionsNear;
     if(next==State::Far || previous==State::Far)
       ++counters.transitionsFar;
-    // Snapshot ownership without copying callable state. A listener can
-    // unsubscribe during dispatch while its active call remains alive.
+    // Snapshot ownership once per update without copying std::map on every transition.
     if(!listeners.empty()) {
-      const auto callbacks=listeners;
-      for(const auto& listener:callbacks)
+      if(!listenerSnapshotBuilt) {
+        listenerSnapshot.reserve(listeners.size());
+        for(const auto& l:listeners)
+          listenerSnapshot.emplace_back(l.first,l.second);
+        listenerSnapshotBuilt=true;
+        }
+      for(const auto& listener:listenerSnapshot)
         if(listeners.find(listener.first)!=listeners.end())
           (*listener.second)(chunk.id,previous,next);
       }

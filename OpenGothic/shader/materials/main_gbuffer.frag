@@ -437,10 +437,10 @@ void main() {
   bucketId = historyTask.z;
   uint clusterLevel = historyTask.w >> 24u;
 #elif defined(MAT_CLUSTER_LEVEL)
-  bucketId = materialRef & 0xffffu;
-  uint clusterLevel = DRAW_MATERIAL_REF >> 16u;
+  bucketId = DRAW_MATERIAL_REF & 0x00FFFFFFu;
+  uint clusterLevel = DRAW_MATERIAL_REF >> 24u;
 #elif defined(MAT_MOTION)
-  bucketId = materialRef;
+  bucketId = DRAW_MATERIAL_REF;
 #endif
 #if defined(MAT_CLUSTER_LEVEL) && !defined(HISTORY_PAYLOAD) && !defined(TREE_BOUGH_CARDS)
   uint probeCluster = 0u;

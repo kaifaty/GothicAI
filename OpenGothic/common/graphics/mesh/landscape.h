@@ -5,17 +5,18 @@
 #include <Tempest/UniformBuffer>
 
 #include "graphics/visualobjects.h"
+#include "graphics/landscapeseamfield.h"
 #include "graphics/mesh/submesh/staticmesh.h"
 
 class PackedMesh;
-class LandscapeSeamField;
 struct ChunkId;
 
 class Landscape final {
   public:
     Landscape(VisualObjects& visual, const PackedMesh& wmesh, LandscapeSeamField* seams = nullptr);
     Landscape(VisualObjects& visual, const PackedMesh& wmesh, LandscapePages& pages, const Tempest::Vec3& texturePosition,
-              LandscapeSeamField* seams = nullptr, const ChunkId* chunkId = nullptr);
+              LandscapeSeamField* seams = nullptr, const ChunkId* chunkId = nullptr,
+              const LandscapeSeamField::RawChunk* rawSeams = nullptr, bool immediateSeamCommit = true);
     ~Landscape();
 
     void setVisible(bool visible);
@@ -23,7 +24,8 @@ class Landscape final {
 
   private:
     void init(const PackedMesh& packed, bool wholeWorld, const Tempest::Vec3* texturePosition = nullptr,
-              LandscapeSeamField* seams = nullptr, const ChunkId* chunkId = nullptr);
+              LandscapeSeamField* seams = nullptr, const ChunkId* chunkId = nullptr,
+              const LandscapeSeamField::RawChunk* rawSeams = nullptr, bool immediateSeamCommit = true);
     using Item = VisualObjects::Item;
 
     struct Block {

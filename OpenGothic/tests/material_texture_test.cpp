@@ -3259,13 +3259,17 @@ void textureBudgetLevels(Tempest::Device& device, const Fixture& fixture) {
   unsetenv("OPENGOTHIC_TEXTURE_MIP_RESERVE");
   }
 
+#include "draw_buckets_d5_test.h"
+
 int main(int argc, char** argv) {
   try {
     const bool crownOnly = argc==2 && std::string_view(argv[1])=="--crown-light";
     const bool grassHintOnly = argc==2 && std::string_view(argv[1])=="--grass-hint";
     const bool sidesOnly = (argc==2 || argc==3) && std::string_view(argv[1])=="--two-sided";
     const bool giHashOnly = argc==2 && std::string_view(argv[1])=="--gi-probe-hash";
-    if(!crownOnly && !grassHintOnly && !sidesOnly && !giHashOnly) {
+    const bool d5BucketsOnly = argc==2 && std::string_view(argv[1])=="--d5-buckets";
+    const bool vsmOnly = argc==2 && std::string_view(argv[1])=="--vsm";
+    if(!crownOnly && !grassHintOnly && !sidesOnly && !giHashOnly && !d5BucketsOnly && !vsmOnly) {
       ddsMipTails();
       textureLevelMaths();
       textureFlowMaths();
@@ -3282,6 +3286,16 @@ int main(int argc, char** argv) {
     CommandLine commandLine(0,nullptr);
     Tempest::VulkanApi api;
     Tempest::Device device(api);
+    if(d5BucketsOnly) {
+      drawBuckets32BitO1(device);
+      std::cout << "{\"test\":\"d5_buckets\",\"passed\":true,\"assertions\":" << assertions << "}\n";
+      return 0;
+      }
+    if(vsmOnly) {
+      vsmRecords(device);
+      std::cout << "{\"test\":\"vsm\",\"passed\":true,\"assertions\":" << assertions << "}\n";
+      return 0;
+      }
     if(giHashOnly) {
       giProbeHashRecords(device);
       std::cout << "{\"test\":\"gi_probe_hash\",\"passed\":true,\"assertions\":" << assertions << "}\n";
@@ -3313,6 +3327,7 @@ int main(int argc, char** argv) {
     crownLightPixels(device,fixture);
     grassHintPixels(device,fixture);
     vsmRecords(device);
+    drawBuckets32BitO1(device);
     lightsBvhRecords(device);
     giProbeHashRecords(device);
     grassRecords(device,fixture);
