@@ -33,9 +33,11 @@ class Camera;
 class ParticleFx;
 class PackedMesh;
 class ChunkResidency;
+class LandscapePages;
 class StreamedVisual;
 class GrassField;
 struct ChunkId;
+struct ChunkTable;
 namespace asset { struct WorldMesh; }
 
 class WorldView {
@@ -47,6 +49,8 @@ class WorldView {
     ~WorldView();
 
     void startLandscapeStreaming(asset::WorldMesh&& mesh, ChunkResidency& residency, double preloadMs);
+    // Loads every non-empty landscape chunk from the catalogue (.wcb) into paged GPU storage without stitching a whole WorldMesh (Д3 task 9).
+    void loadCompleteLandscape(const asset::WorldMesh& landscape, const ChunkTable& chunks);
     void startVobStreaming(ChunkResidency& residency);
     void addVob(StreamedVisual& visual, ChunkId id);
     void removeVob(StreamedVisual& visual, bool release = true);
@@ -239,6 +243,8 @@ class WorldView {
     AquaticField  aquatic; // declared after objGroup so spawned MeshObjects::Mesh destroy before objGroup
     PfxObjects    pfxGroup;
     std::unique_ptr<Landscape> land;
+    std::unique_ptr<LandscapePages>         staticPages;
+    std::vector<std::unique_ptr<Landscape>> staticLandChunks;
     std::unique_ptr<Landscape> originalCloth;
     std::filesystem::path       worldContent; // of the content's world: the ground it gives to the grass
     std::unique_ptr<GrassField> grass; // before `streaming`: the packing gives it the chunks

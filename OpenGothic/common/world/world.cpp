@@ -186,6 +186,11 @@ World::World(GameSession& game, GameRules& rules, std::string_view file, bool st
           // Initially used materials are decoded before publishing landscape chunks.
           view=streamingWorldView(worldMesh,chunks,wname);
           }
+        else if(chunks.source && chunks.source->catalogue()) {
+          // Non-streaming complete landscape (-benchmark, OPENGOTHIC_STREAMING=0) from .wcb without a whole WorldMesh (Д3 task 9).
+          view=streamingWorldView(worldMesh,chunks,wname);
+          view->loadCompleteLandscape(worldMesh,chunks);
+          }
         else {
           PackedMesh vmesh(worldMesh,PackedMesh::PK_VisualLnd);
           if(LoadProbe::enabled())
