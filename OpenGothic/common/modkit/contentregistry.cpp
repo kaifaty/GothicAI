@@ -148,7 +148,7 @@ std::string_view ContentRegistry::namespaceOf(std::string_view id) noexcept {
 
 bool ContentRegistry::parseManifestJson(std::string_view jsonText, ModManifest& out, std::string& error) {
   rapidjson::Document doc;
-  doc.Parse(jsonText.data(), jsonText.size());
+  doc.Parse<rapidjson::kParseValidateEncodingFlag>(jsonText.data(), jsonText.size());
   if(doc.HasParseError() || !doc.IsObject()) {
     error = "Invalid mod.json: expected JSON object";
     return false;
@@ -546,7 +546,7 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
     return false;
     }
   rapidjson::Document doc;
-  doc.Parse(jsonText.data(), jsonText.size());
+  doc.Parse<rapidjson::kParseValidateEncodingFlag>(jsonText.data(), jsonText.size());
   if(doc.HasParseError() || !doc.IsObject()) {
     error = "Invalid data JSON for mod '" + modId + "'";
     return false;
@@ -803,7 +803,7 @@ bool ContentRegistry::applyPatchesJson(const std::string& modId, std::string_vie
     return false;
     }
   rapidjson::Document doc;
-  doc.Parse(jsonText.data(), jsonText.size());
+  doc.Parse<rapidjson::kParseValidateEncodingFlag>(jsonText.data(), jsonText.size());
   if(doc.HasParseError() || !doc.IsObject()) {
     error = "Invalid patch JSON for mod '" + modId + "'";
     return false;
@@ -1084,7 +1084,7 @@ bool ContentRegistry::buildSaveRemap(std::string_view savedManifestJson,
   missingArchetypes.clear();
 
   rapidjson::Document doc;
-  doc.Parse(savedManifestJson.data(), savedManifestJson.size());
+  doc.Parse<rapidjson::kParseValidateEncodingFlag>(savedManifestJson.data(), savedManifestJson.size());
   if(doc.HasParseError() || !doc.IsObject()) {
     error = "Invalid saved mods/manifest.json";
     return false;

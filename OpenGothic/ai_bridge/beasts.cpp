@@ -17,7 +17,6 @@
 #include "jsonread.h"
 #include "jsonwriter.h"
 #include "npcfind.h"
-#include "textcodec.h"
 
 namespace {
 
@@ -515,7 +514,7 @@ void BeastWatch::report(World& world, Npc& hero, uint64_t now) {
       continue;
     j.object()
      .str("id",idOf(world,npc,w))
-     .str("name",TextCodec::toUtf8(npc.displayName()))
+     .str("name",npc.displayName())
      .num("distance",std::round(double(d)))
      .str("state",stateOf(world,npc,w,hero))
      .integer("hp",npc.attribute(ATR_HITPOINTS))

@@ -553,10 +553,10 @@ def native_program_reader(tmp_path_factory):
     )
     executable = directory / "reader"
     subprocess.run(
-        [compiler, "-std=c++20", "-O0", "-I", str(bridge / "storygraph"), "-I", str(bridge),
+        [compiler, "-std=c++20", "-O0", "-I", str(bridge / "storygraph"), "-I", str(bridge.parent / "common"),
          "-isystem", str(bridge.parent / "lib" / "rapidjson" / "include"), str(source),
          str(bridge / "storygraph" / "exprjson.cpp"), str(bridge / "storygraph" / "expr.cpp"),
-         str(bridge / "textcodec.cpp"), "-o", str(executable)],
+         "-o", str(executable)],
         check=True, capture_output=True, text=True, timeout=60,
     )
     return executable

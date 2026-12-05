@@ -2616,7 +2616,98 @@ void nativeSpellContract(Gothic& gothic, const std::filesystem::path& caseDir) {
   reactiveMagicNative(*gothic.world());
   }
 
+void storyProgramTextContract() {
+  rapidjson::Document steps;
+  steps.Parse(R"([{"do":"choice","id":"dir_след_鸟","text":"Łódź 🦊","steps":[
+    {"do":"say","speaker":"self","line":"dia_weiß"},
+    {"do":"say","speaker":"other","text":"旅人 e\u0301 👩🏽‍🚀"}]}])");
+  const auto check=[](const storygraph::Program& program) {
+    require(program.error.empty(),program.error.c_str());
+    require(program.steps.size()==1 && program.steps[0].then.size()==2,"expected a choice with two lines");
+    const auto& choice=program.steps[0];
+    require(choice.id=="DIR_след_鸟" && choice.text=="Łódź 🦊","choice ID and text must retain Unicode");
+    require(choice.then[0].line=="dia_wei\xdf","stock speech IDs must recover their original DAT bytes");
+    require(choice.then[1].text=="旅人 e\u0301 👩🏽‍🚀","spoken text must preserve the committed code points");
+    };
+  const auto program=storygraph::readProgram(steps,false);
+  check(program);
+  const auto wire=storygraph::toJson(program);
+  require(!steps.Parse<rapidjson::kParseValidateEncodingFlag>(wire.data(),wire.size()).HasParseError(),
+          "serialized dialog steps must be valid UTF-8 JSON");
+  require(steps[0]["steps"][0]["line"]=="dia_weiß","stock speech IDs must use U+00xx over the wire");
+  check(storygraph::readProgram(steps,false));
+  }
+
+void stockSpeechKeyContract(GameScript& script, DialogGraph& graph, Npc& speaker, Npc& listener) {
+  const auto fn=script.storyScriptFunctionId("DIA_ADDON_SATURAS_HALLO_WEI\xdfTDU");
+  const auto* source=fn ? script.preparedStockProgram(*fn) : nullptr;
+  require(source && !source->steps.empty(),"expected Saturas's stock speech program");
+  auto firstLine=*source;
+  firstLine.steps.resize(1);
+  auto& queue=NpcDefinitionContract::queue(speaker);
+  const int previousOrder=NpcDefinitionContract::outputOrder(script);
+  const auto queuedKey=[&](const storygraph::Program& program) {
+    const auto result=script.runStoryProgram(program,&speaker,&listener);
+    require(result.ok && queue.size()==1,"AI_OUTPUT must queue a single line");
+    auto line=queue.pop();
+    require(line.act==AI_Output && line.target==&listener,"expected a speech action for the listener");
+    return line.s0;
+    };
+  const auto key=queuedKey(firstLine);
+  require(key=="DIA_Addon_Saturas_Hallo_wei\xdftdu_14_00",
+          "the queued speech ID must match the bytes of the original archive");
+  const auto voice=Resources::loadSoundBuffer(key+".WAV");
+  require(voice.timeLength()>0 && script.messageTime(key)==voice.timeLength() &&
+          !script.messageByName(key).empty(),"the original WAV and subtitle must resolve for the same speech ID");
+  rapidjson::Document patch;
+  const auto wire=storygraph::toJson(firstLine);
+  require(!patch.Parse<rapidjson::kParseValidateEncodingFlag>(wire.data(),wire.size()).HasParseError() &&
+          queuedKey(storygraph::readProgram(patch,false))==key,
+          "reapplying the exported stock step must select the same WAV");
+  patch[0].RemoveMember("line_encoding");
+  const auto legacy=storygraph::readProgram(patch,false);
+  require(queuedKey(legacy)==key,
+          "an earlier server's unmarked stock step must still select the original WAV");
+  auto& external=Gothic::inst().externalMessageFn;
+  auto previousExternal=std::move(external);
+  const std::string utf8="DIA_Addon_Saturas_Hallo_weiЯtdu_14_00";
+  external=[&](std::string_view id,std::string_view& text,uint32_t& time) {
+    if(id!=utf8)
+      return false;
+    text="Runtime line";
+    time=1000;
+    return true;
+    };
+  const auto withExternal=queuedKey(legacy);
+  external=std::move(previousExternal);
+  require(withExternal==utf8,"an existing UTF-8 runtime line must take precedence over a legacy equivalent");
+  patch.Parse(R"([{"do":"say","speaker":"self","line":"DIA_ADDON_SATURAS_HALLO_WEIßTDU_14_00"}])");
+  require(queuedKey(storygraph::readProgram(patch,false))==key,
+          "an explicit stock line must accept the old uppercase spelling and recover the mixed-case archive key");
+  const auto xardas=script.messageByName("DIA_Xardas_TODO_14_01");
+  require(!xardas.empty() && script.messageByName("DIA_XARDAS_TODO_14_01")==xardas,
+          "an uppercase client key must select the subtitle that matches its WAV");
+  require(script.messageByName(key+"0").empty(),"a missing line must never select the next subtitle");
+  patch.Parse(R"({"op":"add_node","node":{"id":"DIR_SPEECH_KEY","npc":"BAU_4300_ADDON_CAVALORN",
+    "description":"Stock speech","lines":[{"speaker":"self","line":"DIA_Addon_Saturas_Hallo_weißtdu_14_00"}]}})");
+  const auto error=graph.applyOp(patch);
+  require(error.empty(),error.c_str());
+  GameScript::DlgChoice dialog;
+  dialog.external="DIR_SPEECH_KEY";
+  Gothic::inst().dialogExtraExecFn(dialog,listener,speaker);
+  require(queue.size()==1 && queue.pop().s0==key,"the dialog line must queue the same archive key");
+  graph.clear();
+  rapidjson::Document synthetic;
+  synthetic.Parse(R"([{"do":"call","call":["call","AI_OUTPUT",["inst","SELF"],["inst","OTHER"],["str","Test_я"]]}])");
+  const auto authored=storygraph::readProgram(synthetic,false);
+  const auto dat=storygraph::readProgram(synthetic,false,true);
+  require(queuedKey(dat)=="Test_\xff" && queuedKey(authored)=="Test_я",
+          "a DAT resource key must recover byte 0xff and the same authored UTF-8 argument must stay intact");
+  NpcDefinitionContract::outputOrder(script)=previousOrder;
+  }
+
 void nativeStoryGraphContract(const std::filesystem::path& caseDir) {
+  storyProgramTextContract();
   using Contract = NpcDefinitionContract;
   constexpr auto stock = "DIA_ADDON_CAVALORN_LETSKILLBANDITS";
   constexpr auto actorName = "BAU_4300_ADDON_CAVALORN";
@@ -2686,6 +2777,7 @@ void nativeStoryGraphContract(const std::filesystem::path& caseDir) {
     std::vector<std::string> chosen;
     StoryRuntime runtime(nullptr);
     DialogGraph graph([](std::string&&) {},nullptr,runtime);
+    stockSpeechKeyContract(script,graph,*actor,*hero);
     graph.chosen=[&](Npc& speaker,const std::string& node) {
       require(&speaker==actor,"the StoryGraph event must name Cavalorn");
       chosen.push_back(node);

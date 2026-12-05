@@ -157,7 +157,7 @@ struct AiBridge::Impl final {
   void onSay(World& world, const rapidjson::Value& msg);
   // the director's lines (story graph) get the npc's voice from the server (v26)
   void askVoice(const std::string& line, const std::string& npc, const std::string& text);
-  // a line of the director's own (npc symbol, text in the game codepage): a runtime line, voiced; its id
+  // a line of the director's own (npc symbol, UTF-8 text): a runtime line, voiced; its id
   std::string storyLine(const std::string& npc, const std::string& text);
   // a graph_patch message: the operations in order, the triggers' to the triggers; the ones not applied
   std::vector<std::string> applyPatch(const rapidjson::Value& msg);
@@ -247,8 +247,10 @@ struct AiBridge::Impl final {
   PlayerVoice                  playerVoice;
   std::unordered_map<std::string,std::string> lastLine;  // npc -> line it speaks (or spoke) last
   std::unordered_set<std::string>             voicing;   // the director's lines the server is asked to voice
-  std::unordered_map<std::string,std::string> originalLines;  // original line sent with `say` -> npc, until it starts
-  std::unordered_map<std::string,std::string> originalTo;     // ...-> the npc it is said to (v15), if not the hero
+  struct OriginalLine {
+    std::string npc, to, wireId;
+    };
+  std::unordered_map<std::string,OriginalLine> originalLines; // archive key -> pending say command
   std::unique_ptr<ChatOverlay> chat;
   Necromancy                   necro;
   // v56: the final card at any end of the game (docs/achievements.md)

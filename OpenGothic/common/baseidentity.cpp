@@ -324,10 +324,23 @@ bool digestString(const rapidjson::Value& value) {
          std::string_view(value.GetString(),64).find_first_not_of("0123456789abcdef")==std::string_view::npos;
   }
 
+// The two verified v8 importer formats and the last pre-UTF-8 importer share the legacy text schemas.
+bool knownLegacyCatalog(const rapidjson::Value& value) {
+  const auto binding=value.FindMember("native_script_base");
+  if(binding==value.MemberEnd() || !binding->value.IsObject()) return false;
+  const auto& native=binding->value;
+  if(!native.HasMember("version") || native["version"]!=3 ||
+     !native.HasMember("catalog_version") || native["catalog_version"]!=8) return false;
+  const auto& hash=value["format_sha256"];
+  return hash=="19c93e48619df43ba42796138c747c8bb455287a666bc30f88f513555aa39635" ||
+         hash=="bc054b4cd9c66ff23e4003072871ebd3b377b21199a0f4c1c0e2a5e5d1a28dc2" ||
+         hash=="a8debacf30b8d3bf85a7993a771ed6a4bab94beb09b2f036b4e31f495c69ca45";
+  }
+
 void checkIdentity(const rapidjson::Value& value) {
   require(value.IsObject() && value.HasMember("format") && value["format"]=="gothic-base" &&
           value.HasMember("version") && value["version"]==2 && value.HasMember("format_sha256") &&
-          value["format_sha256"]==BaseFormatSha256,"base importer format differs");
+          (value["format_sha256"]==BaseFormatSha256 || knownLegacyCatalog(value)),"base importer format differs");
   require(value.HasMember("fingerprint") && digestString(value["fingerprint"]),"invalid base fingerprint");
   require(value.HasMember("archives") && value["archives"].IsArray(),"invalid base archives");
   for(const auto& a:value["archives"].GetArray())

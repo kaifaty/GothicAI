@@ -410,14 +410,14 @@ std::vector<uint32_t> corpus(const NpcSnapshot::Program& program) {
 using DefinitionJson::text;
 using DefinitionJson::put;
 using DefinitionJson::encode;
-Json valueJson(const Value& value,Allocator& allocator) {
+Json valueJson(const Value& value,Allocator& allocator,bool display=false) {
   Json json(rapidjson::kObjectType);
   const char* type=nullptr;
   Json data;
   switch(value.kind) {
     case Value::Kind::Int: type="int"; data.SetInt(value.integer); break;
     case Value::Kind::Float: type="float"; data.SetDouble(value.real); break;
-    case Value::Kind::String: type="string"; data=text(encode(value.text),allocator); break;
+    case Value::Kind::String: type="string"; data=text(display ? GothicText::fromWindows1251(value.text) : encode(value.text),allocator); break;
     case Value::Kind::Symbol: type="symbol"; data=text(value.text,allocator); break;
     case Value::Kind::Self: type="self"; break;
     case Value::Kind::Null: type="null"; break;
@@ -439,7 +439,7 @@ Json recordJson(const std::string& symbol,const Capture& capture,Allocator& allo
     if(const auto* field=std::get_if<Field>(&step)) {
       put(value,"field",text(field->binding,allocator),allocator);
       put(value,"index",Json(field->index),allocator);
-      put(value,"value",valueJson(field->value,allocator),allocator);
+      put(value,"value",valueJson(field->value,allocator,field->binding=="C_NPC.NAME"),allocator);
       }
     else if(const auto* write=std::get_if<GlobalIntWrite>(&step)) {
       put(value,"global",text(write->binding,allocator),allocator);
@@ -462,10 +462,10 @@ Json recordJson(const std::string& symbol,const Capture& capture,Allocator& allo
 Json envelope(const NpcSnapshot::Program& program,Allocator& allocator) {
   Json json(rapidjson::kObjectType);
   put(json,"format",text("gothic-npc-definitions",allocator),allocator);
-  put(json,"version",Json(program.sha256==TalentWriteProgram ? 2 : 1),allocator);
+  put(json,"version",Json(3),allocator);
   put(json,"program_name",text(program.name,allocator),allocator);
   put(json,"program_sha256",text(program.sha256,allocator),allocator);
-  put(json,"string_encoding",text("unicode-byte-mapping",allocator),allocator);
+  put(json,"string_encoding",text("utf-8-display",allocator),allocator);
   return json;
   }
 using DefinitionJson::difference;

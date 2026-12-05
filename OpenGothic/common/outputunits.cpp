@@ -269,6 +269,27 @@ std::shared_ptr<asset::CutsceneBlock> blockByName(const std::vector<std::shared_
   return *result;
   }
 
+NameIndex indexNames(const std::vector<std::shared_ptr<asset::CutsceneBlock>>& sorted) {
+  NameIndex names;
+  names.reserve(sorted.size());
+  for(const auto& block : sorted) {
+    auto [it, inserted] = names.emplace(upperAscii(block->name),block.get());
+    if(!inserted && it->second && it->second->name!=block->name)
+      it->second = nullptr;
+    }
+  return names;
+  }
+
+const asset::CutsceneBlock* originalBlock(const std::vector<std::shared_ptr<asset::CutsceneBlock>>& sorted,
+                                          const NameIndex& names, std::string_view name) {
+  if(name.empty())
+    return nullptr;
+  if(auto exact = blockByName(sorted,name); exact && exact->name==name)
+    return exact.get();
+  auto it = names.find(upperAscii(name));
+  return it!=names.end() ? it->second : nullptr;
+  }
+
 std::shared_ptr<asset::ConversationMessageEvent> message(const asset::CutsceneBlock& block) {
   // zenkit::CutsceneBlock::get_message.
   const auto* cur = &block;

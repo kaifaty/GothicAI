@@ -133,7 +133,7 @@ class Query final {
         case Expr::Sym:
           if(auto id = host.symbolIndex(e.name))
             return Value::integer(*id);
-          return fail("no symbol " + e.name);
+          return fail("no symbol " + storygraph::ident(e.name));
         case Expr::Param:
           if(e.index<0 || size_t(e.index)>=params.size())
             return fail("no parameter " + std::to_string(e.index));
@@ -169,13 +169,13 @@ class Query final {
           return fail("script functions nested too deep");
         const auto entry = helpers.find(e.name);
         if(entry==helpers.end() || !entry->second.body || !entry->second.notLifted.empty())
-          return fail("script function not lifted: " + e.name);
+          return fail("script function not lifted: " + storygraph::ident(e.name));
         helper = &entry->second;
         }
       else {
         fn = host.findFunction(e.name);
         if(!fn || !host.acceptsCall(e.name,true))
-          return fail("no engine function " + e.name);
+          return fail("no engine function " + storygraph::ident(e.name));
         if(fn->parameters.size()!=e.args.size())
           return fail("wrong argument count: " + e.str());
         }
@@ -187,7 +187,7 @@ class Query final {
         if(!value)
           return std::nullopt;
         if(fn && value->type!=fn->parameters[i])
-          return fail("argument " + std::to_string(i) + " of " + e.name + " has the wrong type");
+          return fail("argument " + std::to_string(i) + " of " + storygraph::ident(e.name) + " has the wrong type");
         args.push_back(std::move(*value));
         }
       return helper!=nullptr ? eval(*helper->body,args,depth+1) : host.invoke(e.name,args,why);
@@ -368,21 +368,21 @@ std::string StoryRuntime::checkExpr(const ExprP& e) {
       case Expr::Var:
       case Expr::Inst:
         if(!host->hasVariable(querySlot(x).name,x.kind==Expr::Inst))
-          error = "no variable " + x.name;
+          error = "no variable " + storygraph::ident(x.name);
         break;
       case Expr::Sym:
         if(!host->symbolIndex(x.name))
-          error = "no symbol " + x.name;
+          error = "no symbol " + storygraph::ident(x.name);
         break;
       case Expr::Call:
         if(const auto fn = host->findFunction(x.name); !fn || !host->acceptsCall(x.name,true))
-          error = "no engine function " + x.name;
+          error = "no engine function " + storygraph::ident(x.name);
         else if(fn->parameters.size()!=x.args.size())
-          error = x.name + " takes " + std::to_string(fn->parameters.size()) + " arguments";
+          error = storygraph::ident(x.name) + " takes " + std::to_string(fn->parameters.size()) + " arguments";
         break;
       case Expr::Fn:
         if(const auto& helper = preparedHelpers.at(x.name); helper.params!=x.args.size())
-          error = x.name + " takes " + std::to_string(helper.params) + " arguments";
+          error = storygraph::ident(x.name) + " takes " + std::to_string(helper.params) + " arguments";
         break;
       default:
         break;
@@ -403,13 +403,13 @@ std::string StoryRuntime::checkProgram(const storygraph::Program& p, size_t argu
     for(const auto& step : steps) {
       if(!error.empty())
         return;
-      if(step.kind==storygraph::Step::Say && !step.line.empty() && Gothic::inst().messageByName(step.line).empty()) {
-        error = "no original line " + step.line;
+      if(step.kind==storygraph::Step::Say && !step.line.empty() && sc->originalMessageName(step.line).empty()) {
+        error = "no original line " + storygraph::ident(step.line);
         return;
         }
       if(step.kind==storygraph::Step::Store && step.target->kind!=Expr::Field &&
          !sc->storySlotWritable(step.target->name)) {
-        error = "store to the constant " + step.target->name;
+        error = "store to the constant " + storygraph::ident(step.target->name);
         return;
         }
       checkContents(step.then);
@@ -440,6 +440,8 @@ std::optional<storygraph::NativeValue> StoryRuntime::evaluate(const ExprP& e, st
     *instanceName = host->instanceName(result->inst);
     if(instanceName->empty())
       *instanceName = "?";
+    else if(!instanceName->starts_with(OwnSymbols::Prefix))
+      *instanceName = storygraph::ident(*instanceName);
     }
   return result;
   }

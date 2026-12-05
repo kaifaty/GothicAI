@@ -44,7 +44,7 @@
 #include <rapidjson/document.h>
 
 #include <algorithm>
-#include <cctype>
+#include "utils/ascii.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -64,7 +64,7 @@ namespace storygraph {
 
 static std::string upper(std::string s) {
   for(auto& c : s)
-    c = char(std::toupper(uint8_t(c)));
+    c = GothicText::asciiUpper(c);
   return s;
   }
 
@@ -257,6 +257,7 @@ static int run(int argc, char** argv) {
   auto programData = ProgramData::readProgram(record,&programSha);
   if(programSha!=source->recordSha256)
     throw std::runtime_error("selected program record identity differs from its index");
+  storygraph::decodeScriptText(programData);
   auto script = daedalus::DaedalusScript::from_program(std::move(programData));
   daedalus::register_all_script_classes(script);
   daedalus::DaedalusVm vm(std::move(script), daedalus::DaedalusVmExecutionFlag::ALLOW_NULL_INSTANCE_ACCESS);

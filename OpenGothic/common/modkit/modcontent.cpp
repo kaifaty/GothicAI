@@ -1,6 +1,7 @@
 #include "modcontent.h"
 
 #include "worldadapter.h"
+#include "utils/utf8path.h"
 
 #include <rapidjson/document.h>
 
@@ -20,7 +21,7 @@ namespace {
 bool readTextFile(const std::filesystem::path& path, std::string& out, std::string& error) {
   std::ifstream in(path, std::ios::binary);
   if(!in) {
-    error = "Failed to open file: " + path.string();
+    error = "Failed to open file: " + FileUtil::pathToUtf8(path);
     return false;
     }
   out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
@@ -120,10 +121,8 @@ std::set<std::string> disabledModIdsFromEnv() {
 
 std::filesystem::path activeModsRoot(std::string_view cliModsDir) {
   if(!cliModsDir.empty())
-    return std::filesystem::path(cliModsDir);
-  if(const char* envMods = std::getenv("OPENGOTHIC_MODS"); envMods != nullptr && *envMods != '\0')
-    return std::filesystem::path(envMods);
-  return {};
+    return FileUtil::pathFromUtf8(cliModsDir);
+  return FileUtil::envPath("OPENGOTHIC_MODS");
   }
 
 bool discoverMods(const std::filesystem::path& modsRoot,
@@ -146,7 +145,7 @@ bool discoverMods(const std::filesystem::path& modsRoot,
       entries.push_back(entry.path());
     }
   if(ec) {
-    error = "Failed to scan mods directory '" + modsRoot.string() + "': " + ec.message();
+    error = "Failed to scan mods directory '" + FileUtil::pathToUtf8(modsRoot) + "': " + ec.message();
     return false;
     }
   std::sort(entries.begin(), entries.end());
@@ -199,7 +198,7 @@ bool resolveStandaloneGame(std::string_view gameSpec,
     if(!ContentRegistry::parseManifestJson(text, m, error))
       return false;
     if(m.kind != ModKind::Game || !m.game.has_value()) {
-      error = "Package at '" + dir.string() + "' is not a standalone game (expected kind=\"game\")";
+      error = "Package at '" + FileUtil::pathToUtf8(dir) + "' is not a standalone game (expected kind=\"game\")";
       return false;
       }
     outGameManifest = std::move(m);
@@ -209,7 +208,7 @@ bool resolveStandaloneGame(std::string_view gameSpec,
     return true;
     };
 
-  const std::filesystem::path directPath{std::string(gameSpec)};
+  const auto directPath = FileUtil::pathFromUtf8(gameSpec);
   if(std::filesystem::is_directory(directPath, ec) &&
      std::filesystem::is_regular_file(directPath / "mod.json", ec)) {
     return tryDir(directPath);
@@ -224,7 +223,7 @@ bool resolveStandaloneGame(std::string_view gameSpec,
   for(const auto& root : roots) {
     if(!std::filesystem::is_directory(root, ec))
       continue;
-    const auto direct = root / std::string(gameSpec);
+    const auto direct = root / directPath;
     if(std::filesystem::is_directory(direct, ec) &&
        std::filesystem::is_regular_file(direct / "mod.json", ec)) {
       return tryDir(direct);
@@ -263,15 +262,12 @@ std::filesystem::path findEngineCoreDir(std::string_view cliEngineCoreDir) {
     };
 
   if(!cliEngineCoreDir.empty()) {
-    std::filesystem::path p{std::string(cliEngineCoreDir)};
+    const auto p = FileUtil::pathFromUtf8(cliEngineCoreDir);
     if(validCore(p))
       return std::filesystem::weakly_canonical(p, ec);
     }
-  if(const char* env = std::getenv("OPENGOTHIC_ENGINE_CORE"); env != nullptr && *env != '\0') {
-    std::filesystem::path p{env};
-    if(validCore(p))
-      return std::filesystem::weakly_canonical(p, ec);
-    }
+  if(const auto p = FileUtil::envPath("OPENGOTHIC_ENGINE_CORE"); validCore(p))
+    return std::filesystem::weakly_canonical(p, ec);
 
   std::filesystem::path cur = std::filesystem::current_path(ec);
   for(int depth = 0; depth < 6 && !cur.empty(); ++depth) {
@@ -289,7 +285,7 @@ std::filesystem::path findEngineCoreDir(std::string_view cliEngineCoreDir) {
 bool parseSavedGameId(std::string_view savedManifestJson, std::string& outGameId) {
   outGameId.clear();
   rapidjson::Document doc;
-  doc.Parse(savedManifestJson.data(), savedManifestJson.size());
+  doc.Parse<rapidjson::kParseValidateEncodingFlag>(savedManifestJson.data(), savedManifestJson.size());
   if(doc.HasParseError() || !doc.IsObject())
     return false;
   auto it = doc.FindMember("game_id");
@@ -338,7 +334,7 @@ bool parseSavedModsJson(std::string_view savedManifestJson,
                         std::string& error) {
   outMods.clear();
   rapidjson::Document doc;
-  doc.Parse(savedManifestJson.data(), savedManifestJson.size());
+  doc.Parse<rapidjson::kParseValidateEncodingFlag>(savedManifestJson.data(), savedManifestJson.size());
   if(doc.HasParseError() || !doc.IsObject()) {
     error = "Invalid saved mods/manifest.json";
     return false;

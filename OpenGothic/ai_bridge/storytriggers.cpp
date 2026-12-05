@@ -3,9 +3,9 @@
 #include <Tempest/Log>
 
 #include <algorithm>
-#include <cctype>
 
 #include "game/gamescript.h"
+#include "utils/ascii.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 
@@ -28,7 +28,7 @@ constexpr uint64_t DeathsMs = 500;  // how often deaths are looked for
 std::string upper(std::string_view s) {
   std::string r(s);
   for(auto& c:r)
-    c = char(std::toupper(static_cast<unsigned char>(c)));
+    c = GothicText::asciiUpper(c);
   return r;
   }
 

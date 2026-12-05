@@ -7,6 +7,7 @@ namespace Tempest {
 namespace Detail {
 class ImplMacOSApi {
   public:
+    static void onTextInput(Tempest::Window& window, std::string_view text);
     static void onDisplayLink(void* hwnd);
     static void onDidResize(void* hwnd, void* w);
     static void onDidBecomeKey(void* hwnd, void* w);

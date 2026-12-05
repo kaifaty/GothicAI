@@ -1,5 +1,7 @@
 #include "speechcues.h"
 
+#include "utils/utf8.h"
+
 #include "facerig.h"
 
 #include <algorithm>
@@ -9,11 +11,6 @@
 
 namespace {
 
-bool isSpace(char c) {
-  // the separators of Python's str.split() that a game codepage line can hold (0xA0: a no-break space)
-  return c==' ' || c=='\t' || c=='\n' || c=='\r' || c=='\v' || c=='\f' || uint8_t(c)==0xA0;
-  }
-
 int64_t ms(float s) {
   return int64_t(std::llround(double(s)*1000.0));
   }
@@ -21,10 +18,13 @@ int64_t ms(float s) {
 }
 
 SpeechCues::Plan::Plan(std::string_view text) {
-  chars = uint32_t(text.size());
-  for(size_t i=0; i<text.size(); ++i)
-    if(!isSpace(text[i]) && (i==0 || isSpace(text[i-1])))
-      wordChar.push_back(uint32_t(i));
+  bool previousSpace = true;
+  for(size_t offset=0; offset<text.size(); ++chars) {
+    const bool space = GothicText::isSpace(GothicText::next(text,offset));
+    if(!space && previousSpace)
+      wordChar.push_back(chars);
+    previousSpace = space;
+    }
   words.resize(wordChar.size());
   }
 

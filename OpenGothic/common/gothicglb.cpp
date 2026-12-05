@@ -60,8 +60,12 @@ uint32_t bits(float v) {
 // Gothic strings are single-byte (Windows-125x). JSON needs UTF-8: each byte
 // becomes the code point of the same value, and back, so names survive byte for byte.
 std::string jsonString(std::string_view s) {
+  return jsonUtf8String(bytesToUtf8(s));
+  }
+
+std::string jsonUtf8String(std::string_view s) {
   std::string out = "\"";
-  for(const char ch:bytesToUtf8(s)) {
+  for(const char ch:s) {
     const auto c = static_cast<unsigned char>(ch);
     if(c=='"' || c=='\\') {
       out.push_back('\\');

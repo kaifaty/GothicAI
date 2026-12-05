@@ -11,18 +11,19 @@ from gothic_launcher.settings import Config, Secrets, Settings
 NO_CREDITS = "You have no credits remaining. Please add credits to continue using the service."
 
 
-def _ready_base(tmp_path, monkeypatch, text="Привет, герой!", explicit=False, native=False):
+def _ready_base(tmp_path, monkeypatch, text="Привет, герой!", explicit=False, native=False, ou_version=1):
     game = tmp_path / "game-settings"
     (game / "system").mkdir(parents=True)
     (game / "system/Gothic.ini").write_text("[GAME]\n")
     directory = tmp_path / "base"
     directory.mkdir()
     library = json.dumps({
-        "format": 1, "kind": "cutscene_library", "blocks": [{
+        "format": ou_version, "kind": "cutscene_library", "blocks": [{
             "object_id": 0, "class": "zCCSBlock", "name": "TEST", "block": {
                 "object_id": 1, "class": "zCCSAtomicBlock", "message": {
                     "object_id": 2, "class": "oCMsgConversation",
-                    "name": "DIA_TEST_14_00.WAV", "text": text.encode("cp1251").decode("latin1"),
+                    "name": "DIA_TEST_14_00.WAV",
+                    "text": text.encode("cp1251").decode("latin1") if ou_version == 1 else text,
                 },
             },
         }],
@@ -83,12 +84,12 @@ def test_base_helper_matches_server_contract():
     ).read_bytes()
 
 
-@pytest.mark.parametrize("explicit", [False, True])
+@pytest.mark.parametrize("explicit,ou_version", [(False, 1), (True, 2)])
 @pytest.mark.parametrize("text,russian", [("Привет, герой!", True), ("Hello, hero!", False)])
 def test_ready_base_without_installation_checks_ou_and_never_opens_game_files(
-    tmp_path, monkeypatch, explicit, text, russian,
+    tmp_path, monkeypatch, explicit, ou_version, text, russian,
 ):
-    game, directory, _ = _ready_base(tmp_path, monkeypatch, text, explicit)
+    game, directory, _ = _ready_base(tmp_path, monkeypatch, text, explicit, ou_version=ou_version)
     original = Path.open
 
     def guarded(path, *args, **kwargs):

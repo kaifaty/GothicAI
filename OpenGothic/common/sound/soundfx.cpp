@@ -1,9 +1,9 @@
 #include <cstdlib>
 #include "soundfx.h"
 #include "gameservices.h"
+#include "utils/ascii.h"
 
 #include <Tempest/Log>
-#include <cctype>
 
 #include "resources.h"
 #include "utils/string_frm.h"
@@ -24,7 +24,7 @@ SoundFx::SoundFx(std::string_view s) {
   // lowcase?
   std::string name = std::string(s);
   for(auto& i:name)
-    i = char(std::toupper(i));
+    i = GothicText::asciiUpper(i);
 
   implLoad(name);
   if(inst.size()!=0)

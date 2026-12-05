@@ -84,7 +84,10 @@ Json readDocumentCalls(DaedalusVm& vm,const DaedalusSymbol& fn,const StaticDocum
     require(name=="DOC_SHOW" || !types.empty(),"unexpected document action "+name);
     std::vector<Json> values;
     for(auto it=types.rbegin();it!=types.rend();++it) {
-      if(*it=='s') values.push_back(text(DefinitionJson::encode(vm.pop_string()),allocator));
+      if(*it=='s') {
+        const auto value=vm.pop_string();
+        values.push_back(text(ItemDefinitions::printsText(name) ? GothicText::fromWindows1251(value) : DefinitionJson::encode(value),allocator));
+        }
       else values.emplace_back(vm.pop_int());
       }
     require(vm.pop_int()==documentId,"document action used a different handle in "+fn.name());

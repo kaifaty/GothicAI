@@ -49,7 +49,7 @@ NpcDefinitions::Value value(const Json& json) {
   else throw std::runtime_error("unsupported value type "+type);
   return result;
   }
-NpcDefinitions::Step step(const Json& json,bool allowTalentWrites) {
+NpcDefinitions::Step step(const Json& json,bool allowTalentWrites,bool legacy) {
   require(json.IsObject(),"step must be an object");
   if(json.HasMember("global")) {
     NpcDefinitions::GlobalIntWrite write;
@@ -70,7 +70,14 @@ NpcDefinitions::Step step(const Json& json,bool allowTalentWrites) {
     const auto& index=at(json,"index");
     require(index.IsUint() && index.GetUint()<=std::numeric_limits<uint16_t>::max(),"expected uint16 field index");
     field.index=uint16_t(index.GetUint());
-    field.value=value(at(json,"value"));
+    const auto& packed=at(json,"value");
+    if(field.binding=="C_NPC.NAME") {
+      require(string(at(packed,"type"))=="string" && packed.MemberCount()==2,"invalid NPC name");
+      field.value.kind=NpcDefinitions::Value::Kind::String;
+      field.value.text=DefinitionJson::displayText(at(packed,"value"),legacy);
+      } else {
+      field.value=value(packed);
+      }
     require(json.MemberCount()==3,"unexpected field step member");
     return field;
     }
@@ -103,11 +110,12 @@ NpcDefinitions::Library NpcDefinitions::read(const std::filesystem::path& base,
     require(!doc.HasParseError(),"invalid JSON");
     require(string(at(doc,"format"))=="gothic-npc-definitions","unsupported format");
     const auto& version=at(doc,"version");
-    const bool talentWrites=version.IsInt() && version.GetInt()==2 && programSha256==TalentWriteProgram;
-    require((version.IsInt() && version.GetInt()==1) || talentWrites,"unsupported version");
+    const bool legacy=version.IsInt() && (version.GetInt()==1 || version.GetInt()==2);
+    const bool talentWrites=version.IsInt() && version.GetInt()>=2 && programSha256==TalentWriteProgram;
+    require(version.IsInt() && (version.GetInt()==1 || (talentWrites && version.GetInt()==2) || version.GetInt()==3),"unsupported version");
     require(!string(at(doc,"program_name")).empty(),"empty program name");
     require(string(at(doc,"program_sha256"))==programSha256,"program SHA differs");
-    require(string(at(doc,"string_encoding"))=="unicode-byte-mapping","unsupported string encoding");
+    require(string(at(doc,"string_encoding"))==(legacy ? "unicode-byte-mapping" : "utf-8-display"),"unsupported string encoding");
     const auto& records=at(doc,"records");
     require(records.IsArray(),"records must be an array");
     require(doc.MemberCount()==6,"unexpected envelope field");
@@ -132,7 +140,7 @@ NpcDefinitions::Library NpcDefinitions::read(const std::filesystem::path& base,
         Definition definition;
         const bool allowTalentWrites=talentWrites && writesPlayerTalents(name);
         for(const auto& json:steps.GetArray()) {
-          try { definition.steps.push_back(step(json,allowTalentWrites)); }
+          try { definition.steps.push_back(step(json,allowTalentWrites,legacy)); }
           catch(const std::exception& e) { throw std::runtime_error("step "+std::to_string(definition.steps.size()+1)+": "+e.what()); }
           }
         result.npcs.emplace(name,std::move(definition));

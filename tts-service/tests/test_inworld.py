@@ -662,7 +662,7 @@ async def test_cached_originals_are_ready_before_source_export_finishes(
     monkeypatch.setenv("STORYGRAPH_TOOL", __file__)
     monkeypatch.setattr(source, "CHARACTERS", {XARDAS.id: source.CHARACTERS[XARDAS.id]})
     monkeypatch.setattr(source, "speech_index", lambda game: {})
-    messages = [["DIA_XARDAS_TEST_14_00.WAV", "Synthetic line."]]
+    messages = [["DIA_XARDAS_TEST_14_00.WAV", "Synthetic line — Łódź."]]
     export_started, release_export = asyncio.Event(), threading.Event()
     loop = asyncio.get_running_loop()
     blocked = False
@@ -671,7 +671,8 @@ async def test_cached_originals_are_ready_before_source_export_finishes(
         if blocked:
             loop.call_soon_threadsafe(export_started.set)
             assert release_export.wait(5)
-        return SimpleNamespace(stdout=json.dumps({"messages": messages}).encode())
+        payload = {"format": "gothic-ou-messages", "version": 2, "messages": messages}
+        return SimpleNamespace(stdout=json.dumps(payload, ensure_ascii=False).encode())
 
     built = []
 

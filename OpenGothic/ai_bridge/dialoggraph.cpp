@@ -3,12 +3,12 @@
 #include <Tempest/Log>
 
 #include <algorithm>
-#include <cctype>
 #include <cstdlib>
 #include <utility>
 
 #include "commandline.h"
 #include "gothic.h"
+#include "utils/ascii.h"
 #include "world/aiqueue.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
@@ -17,7 +17,6 @@
 
 #include "jsonread.h"
 #include "jsonwriter.h"
-#include "textcodec.h"
 
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
@@ -31,7 +30,7 @@ namespace {
 std::string upper(std::string_view s) {
   std::string r(s);
   for(auto& c:r)
-    c = char(std::toupper(static_cast<unsigned char>(c)));
+    c = GothicText::asciiUpper(c);
   return r;
   }
 
@@ -231,7 +230,7 @@ std::string DialogGraph::applyOp(const rapidjson::Value& op) {
 std::string DialogGraph::readNode(const rapidjson::Value& v, Node& n) {
   n.id          = upper(str(v,"id"));
   n.npc         = upper(str(v,"npc"));
-  n.description = TextCodec::fromUtf8(JsonRead::str(v,"description"));
+  n.description = JsonRead::str(v,"description");
   n.nr          = int32_t(JsonRead::integer(v,"nr",0));
   n.important   = JsonRead::boolean(v,"important",false);
   n.permanent   = JsonRead::boolean(v,"permanent",false) && !n.important;
@@ -241,7 +240,7 @@ std::string DialogGraph::readNode(const rapidjson::Value& v, Node& n) {
     return "add_node: a dialog the player picks needs a description";
   auto* sc = rt.script();
   if(sc!=nullptr) {
-    if(sc->storySymbolIndex(n.id))
+    if(sc->storySymbolIndex(n.id.starts_with(OwnSymbols::Prefix) ? n.id : storygraph::symbolName(n.id)))
       return "add_node: " + n.id + " is a script symbol";
     if(!sc->storyNpcId(n.npc))
       return "add_node: no npc " + n.npc;
@@ -261,12 +260,16 @@ std::string DialogGraph::readNode(const rapidjson::Value& v, Node& n) {
     for(auto& l : it->value.GetArray()) {
       Line line;
       line.hero = JsonRead::str(l,"speaker")=="other";
-      line.id   = upper(str(l,"line"));
-      line.text = TextCodec::fromUtf8(JsonRead::str(l,"text"));
+      const auto wireId = JsonRead::str(l,"line");
+      line.text = JsonRead::str(l,"text");
+      if(!wireId.empty()) {
+        if(sc!=nullptr)
+          line.id = sc->originalMessageName(storygraph::resourceName(wireId));
+        if(line.id.empty())
+          return "add_node line: no original line " + std::string(wireId);
+        }
       if(line.id.empty() && line.text.empty())
         return "add_node line: needs line or text";
-      if(!line.id.empty() && Gothic::inst().messageByName(line.id).empty())
-        return "add_node line: no original line " + line.id;
       n.lines.push_back(std::move(line));
       }
     }
@@ -304,15 +307,16 @@ std::string DialogGraph::readNode(const rapidjson::Value& v, Node& n) {
 
 std::optional<uint32_t> DialogGraph::functionOf(GameScript& script, const std::string& node, bool condition,
                                                 std::string& error) const {
-  if(auto fn = script.storyDialogFunction(node,condition))
+  const auto symbol = storygraph::symbolName(node);
+  if(auto fn = script.storyDialogFunction(symbol,condition))
     return fn;
-  const auto kind = script.storySymbolKind(node);
+  const auto kind = script.storySymbolKind(symbol);
   if(kind==GameScript::SymbolKind::Info) {
     error = node + " has no " + (condition ? "condition" : "information");
     return std::nullopt;
     }
   if(!condition)
-    if(auto id = script.storyScriptFunctionId(node))
+    if(auto id = script.storyScriptFunctionId(symbol))
       return id; // A stock choice.
   error = "no dialog or choice " + node;
   return std::nullopt;
@@ -359,8 +363,8 @@ void DialogGraph::check(const daedalus::IInfo& info, bool visible) {
     return;
   differ++;
   if(reported.insert("check:" + name).second) {
-    differences.push_back(name);
-    Log::e("[story] check: ",name," actual ",int(visible),", model ",
+    differences.push_back(storygraph::ident(name));
+    Log::e("[story] check: ",differences.back()," actual ",int(visible),", model ",
            r ? std::to_string(r->i) : "? (" + error + ")",": ",e->str());
     }
   }
@@ -373,7 +377,7 @@ void DialogGraph::onFilter(const daedalus::IInfo& info, bool& visible) {
   auto* sc = rt.script();
   if(sc==nullptr)
     return;
-  const auto name = std::string(sc->storyDialogName(info.symbol_index()));
+  const auto name = storygraph::ident(sc->storyDialogName(info.symbol_index()));
   if(disabled.count(name)) {
     visible = false;
     return;
@@ -396,7 +400,7 @@ void DialogGraph::onFilter(const daedalus::IInfo& info, bool& visible) {
 
 bool DialogGraph::onChoiceFilter(const daedalus::IInfo&, int32_t fn) {
   auto* sc = rt.script();
-  return disabled.empty() || sc==nullptr || disabled.count(std::string(sc->storyProgramName(uint32_t(fn))))==0;
+  return disabled.empty() || sc==nullptr || disabled.count(storygraph::ident(sc->storyProgramName(uint32_t(fn))))==0;
   }
 
 void DialogGraph::onExtra(const daedalus::INpc& npc, bool important, std::vector<GameScript::DlgChoice>& out) {
@@ -507,7 +511,7 @@ bool DialogGraph::onScript(uint32_t fn, int32_t& result) {
   replacedRuns++;
   if(!r.ok) {
     runErrors++;
-    Log::e("[story] program for ",sc->storyProgramName(fn),": ",r.error);
+    Log::e("[story] program for ",storygraph::ident(sc->storyProgramName(fn)),": ",r.error);
     }
   result = r.returned.type==storygraph::NativeValue::Int ? r.returned.i : 0;
   return true;
@@ -518,9 +522,11 @@ void DialogGraph::onChosen(const GameScript::DlgChoice& dlg, Npc& player, Npc& n
   if(sc==nullptr || &player==&npc)
     return;
   std::string node = dlg.external;
-  if(node.empty() && dlg.handle!=nullptr)
-    node = dlg.scriptFn==uint32_t(dlg.handle->information) ? sc->storyDialogName(dlg.handle->symbol_index())
-                                                          : sc->storyProgramName(dlg.scriptFn);
+  if(node.empty() && dlg.handle!=nullptr) {
+    const auto symbol = dlg.scriptFn==uint32_t(dlg.handle->information) ? sc->storyDialogName(dlg.handle->symbol_index())
+                                                                       : sc->storyProgramName(dlg.scriptFn);
+    node = storygraph::ident(symbol);
+    }
   const auto npcName = sc->storyNpcName(npc.instanceSymbol());
   if(node.empty() || npcName.empty())
     return;
@@ -544,7 +550,7 @@ std::vector<std::string> DialogGraph::offered(World& world, Npc& npc) {
     for(auto& ch : npc.dialogChoices(*player,{},important)) {
       std::string id = ch.external;
       if(id.empty() && ch.handle!=nullptr)
-        id = sc.storyDialogName(ch.handle->symbol_index());
+        id = storygraph::ident(sc.storyDialogName(ch.handle->symbol_index()));
       if(!id.empty() && std::find(ret.begin(),ret.end(),id)==ret.end())
         ret.push_back(id);
       }
@@ -562,7 +568,7 @@ bool DialogGraph::choose(World& world, Npc& npc, std::string_view node, std::str
   const auto id = upper(node);
   for(bool important : {true,false}) {
     for(auto& ch : npc.dialogChoices(*player,{},important)) {
-      if(ch.external==id || (ch.handle!=nullptr && sc.storyDialogName(ch.handle->symbol_index())==id)) {
+      if(ch.external==id || (ch.handle!=nullptr && storygraph::ident(sc.storyDialogName(ch.handle->symbol_index()))==id)) {
         Gothic::inst().dialogExec(ch,*player,npc);
         return true;
         }
@@ -596,7 +602,7 @@ std::vector<std::pair<std::string,std::string>> DialogGraph::choices(World& worl
   dlg.external = upper(node);
   // as the dialog menu asks after the lines
   for(auto& ch : Gothic::inst().updateDialog(dlg,*player,npc))
-    ret.emplace_back(ch.external.empty() ? std::to_string(ch.scriptFn) : ch.external, TextCodec::toUtf8(ch.title));
+    ret.emplace_back(ch.external.empty() ? std::to_string(ch.scriptFn) : ch.external, ch.title);
   return ret;
   }
 
@@ -618,11 +624,7 @@ bool DialogGraph::evaluate(World& world, Npc* npc, const rapidjson::Value& expr,
   switch(r->type) {
     case storygraph::NativeValue::Int:   w.Int(r->i);    break;
     case storygraph::NativeValue::Float: w.Double(r->f); break;
-    case storygraph::NativeValue::Str: {
-      auto s = TextCodec::toUtf8(r->s);
-      w.String(s.data(),rapidjson::SizeType(s.size()));
-      break;
-      }
+    case storygraph::NativeValue::Str:   w.String(r->s.data(),rapidjson::SizeType(r->s.size())); break;
     case storygraph::NativeValue::Inst:
       if(r->inst!=0)
         w.String(instanceName.data(),rapidjson::SizeType(instanceName.size()));
@@ -706,7 +708,7 @@ std::string DialogGraph::program(std::string_view node, std::string_view part, b
     p       = &scripts;
     }
   if(!p->error.empty()) {
-    error = std::string(sc->storyProgramName(*fn)) + " is not a program: " + p->error;
+    error = storygraph::ident(sc->storyProgramName(*fn)) + " is not a program: " + p->error;
     return {};
     }
   auto steps = storygraph::toJson(*p);
@@ -714,7 +716,7 @@ std::string DialogGraph::program(std::string_view node, std::string_view part, b
   rapidjson::Writer<rapidjson::StringBuffer> w(buf);
   w.StartObject();
   w.Key("node");    w.String(id.c_str(),rapidjson::SizeType(id.size()));
-  auto name = storygraph::ident(std::string(sc->storyProgramName(*fn)));
+  auto name = storygraph::ident(sc->storyProgramName(*fn));
   w.Key("fn");      w.String(name.c_str(),rapidjson::SizeType(name.size()));
   w.Key("returns"); w.Bool(p->returns);
   w.Key("patched"); w.Bool(patched);

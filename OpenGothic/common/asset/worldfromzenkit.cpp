@@ -1,5 +1,7 @@
 #include "fromzenkit.h"
 #include "gothicglb.h"
+#include "outputunits.h"
+#include "utils/utf8.h"
 #include <zenkit/Archive.hh>
 #include <zenkit/CutsceneLibrary.hh>
 #include <zenkit/Stream.hh>
@@ -1043,6 +1045,8 @@ void loadCutsceneLibrary(const std::vector<std::byte>& bytes, const WorldChunkSo
   std::sort(sorted.begin(),sorted.end(),[](auto const& a, auto const& b) { return a->name < b->name; });
   const auto difference=textDifference(libraryText(library->blocks),libraryText(sorted),source.world+" sorted library");
   require(difference.empty(),difference);
+  for(const auto& message:OutputUnits::messagesInArchiveOrder(out))
+    message->text = GothicText::fromWindows1251(message->text,true);
   }
 
 void selfTest(const fs::path& dir) {

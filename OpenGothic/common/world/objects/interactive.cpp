@@ -1,4 +1,5 @@
 #include "interactive.h"
+#include "utils/ascii.h"
 #include "loadprobe.h"
 
 #include <Tempest/Painter>
@@ -55,7 +56,7 @@ Interactive::Interactive(Vob* parent, World &world, const asset::VMovableObject&
     }
 
   for(auto& i:owner)
-    i = char(std::toupper(i));
+    i = GothicText::asciiUpper(i);
 
   if(vobType==asset::VirtualObjectType::oCMobDoor) {
     auto& door = reinterpret_cast<const asset::VDoor&>(vob);
@@ -108,9 +109,9 @@ Interactive::Interactive(Vob* parent, World &world, const asset::VMovableObject&
   if(isLadder() && !mdlVisual.empty()) {
     // NOTE: there must be else way to determinate steps count, but for now - we parse filename
     size_t at = mdlVisual.size()-1;
-    while(at>0 && !std::isdigit(mdlVisual[at]))
+    while(at>0 && (mdlVisual[at]<'0' || mdlVisual[at]>'9'))
       --at;
-    while(at>0 && std::isdigit(mdlVisual[at-1]))
+    while(at>0 && (mdlVisual[at-1]>='0' && mdlVisual[at-1]<='9'))
       --at;
     stepsCount = std::atoi(mdlVisual.c_str()+at);
     stateNum   = stepsCount;

@@ -40,6 +40,15 @@ static WORD get_Button_WPARAM(WPARAM lp) {
   return ((DWORD_PTR(lp)) >> 16) & 0xffff;
   }
 
+static void appendRepeated(std::string& text, uint32_t scalar, uint16_t count) {
+  char bytes[5];
+  TextCodec::toUtf8(scalar,bytes);
+  const std::string_view encoded(bytes);
+  text.reserve(text.size() + encoded.size()*count);
+  for(uint16_t i=0; i<count; ++i)
+    text.append(encoded);
+  }
+
 static float dpiToUiScale(UINT dpi){
   return float(dpi) / float(USER_DEFAULT_SCREEN_DPI);
   }
@@ -135,7 +144,7 @@ WindowsApi::WindowsApi() {
   winClass.hbrBackground = nullptr; // (HBRUSH)GetStockObject(BLACK_BRUSH);
   winClass.lpszMenuName  = nullptr;
   winClass.cbClsExtra    = 0;
-  winClass.cbWndExtra    = 0;
+  winClass.cbWndExtra    = sizeof(LONG_PTR); // pending WM_CHAR high surrogate and its repeat count
 
   if(RegisterClassExW(&winClass)==0)
     throw std::system_error(Tempest::SystemErrc::InvalidWindowClass);
@@ -230,12 +239,12 @@ void WindowsApi::implProcessEvents(SystemApi::AppCallBack& cb) {
   if(isExit.load())
     return;
   MSG msg={};
-  if(PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE)) {
+  if(PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
     if( msg.message==WM_QUIT ) { // check for a quit message
       isExit.store(true);  // if found, quit app
       } else {
       TranslateMessage(&msg);
-      DispatchMessage(&msg);
+      DispatchMessageW(&msg);
       }
     std::this_thread::yield();
     } else {
@@ -409,7 +418,13 @@ long long WindowsApi::windowProc(void *_hWnd, uint32_t msg, const unsigned long 
         }
 
       SetCursor(SystemApi::cursorShape(*cb));
-      if(wParam==WA_INACTIVE) {
+      if(LOWORD(wParam)==WA_INACTIVE) {
+        const auto pending = uint32_t(SetWindowLongPtrW(hWnd,0,0));
+        if(pending!=0) {
+          std::string text;
+          appendRepeated(text,0xfffd,HIWORD(pending));
+          SystemApi::dispatchTextInput(*cb,text);
+          }
         FocusEvent e(false, Event::UnknownReason);
         SystemApi::dispatchFocus(*cb, e);
         } else {
@@ -480,6 +495,32 @@ long long WindowsApi::windowProc(void *_hWnd, uint32_t msg, const unsigned long 
       SystemApi::dispatchMouseWheel(*cb,e);
       break;
       }
+    case WM_UNICHAR:
+    case WM_CHAR: {
+      if(msg==WM_UNICHAR && wParam==UNICODE_NOCHAR)
+        return TRUE;
+      uint32_t scalar = uint32_t(wParam);
+      uint16_t repeats = LOWORD(lParam);
+      if(repeats==0)
+        repeats = 1;
+      const bool high = msg==WM_CHAR && scalar>=0xd800 && scalar<=0xdbff;
+      const LONG_PTR next = high ? LONG_PTR(scalar | (uint32_t(repeats)<<16)) : 0;
+      const auto pending = uint32_t(SetWindowLongPtrW(hWnd,0,next));
+      std::string text;
+      if(pending!=0) {
+        if(msg==WM_CHAR && scalar>=0xdc00 && scalar<=0xdfff) {
+          scalar = 0x10000 + ((LOWORD(pending)-0xd800u)<<10) + (scalar-0xdc00);
+          if(HIWORD(pending)>repeats)
+            repeats = HIWORD(pending);
+          } else {
+          appendRepeated(text,0xfffd,HIWORD(pending));
+          }
+        }
+      if(!high)
+        appendRepeated(text,scalar,repeats);
+      SystemApi::dispatchTextInput(*cb,text);
+      break;
+      }
     case WM_SYSKEYDOWN:
     case WM_KEYDOWN:
     case WM_SYSKEYUP:
@@ -547,13 +588,18 @@ void WindowsApi::handleKeyEvent(Tempest::Window* cb, uint32_t msg, const unsigne
   BYTE kboard[256]={};
   GetKeyboardState(kboard);
   WCHAR buf[2]={};
-  if(vkCode!=VK_ESCAPE)
-    ToUnicode(uint32_t(vkCode),0,kboard,buf,2,0);
+  uint32_t shortcut = 0;
+  // Bit 2 keeps the input method's dead-key state for TranslateMessage.
+  const int count = vkCode==VK_ESCAPE ? 0 : ToUnicode(uint32_t(vkCode),uint32_t(lParam>>16)&0xff,kboard,buf,2,4);
+  if(count>0 && (buf[0]<0xd800 || buf[0]>0xdfff))
+    shortcut = buf[0];
+  else if(count==2 && buf[0]>=0xd800 && buf[0]<=0xdbff && buf[1]>=0xdc00 && buf[1]<=0xdfff)
+    shortcut = 0x10000+(uint32_t(buf[0]-0xd800)<<10)+uint32_t(buf[1]-0xdc00);
 
   uint32_t scan = MapVirtualKeyW(uint32_t(wParam),MAPVK_VK_TO_VSC);
 
   Tempest::KeyEvent e(Event::KeyType(key),
-                      uint32_t(buf[0]),
+                      shortcut,
                       Event::M_NoModifier,
                       (msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN) ? Event::KeyDown : Event::KeyUp);
   if(msg==WM_KEYDOWN || msg==WM_SYSKEYDOWN)

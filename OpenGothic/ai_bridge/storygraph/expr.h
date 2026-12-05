@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace storygraph {
@@ -11,7 +12,7 @@ struct Expr;
 using ExprP = std::shared_ptr<const Expr>;
 
 // An expression lifted from Daedalus bytecode. Names are script symbols as stored in the DAT (uppercase,
-// Windows-1252), strings are in the game codepage. Expressions are immutable; `key` is computed once and
+// byte-exact), string values use UTF-8. Expressions are immutable; `key` is computed once and
 // is equal for equal expressions.
 struct Expr final {
   enum Kind : uint8_t {
@@ -31,6 +32,7 @@ struct Expr final {
     };
 
   Kind               kind  = Unknown;
+  bool               datOutputKey = false; // AI_OUTPUT takes the original DAT bytes for its line key
   int32_t            value = 0;
   int32_t            index = -1;
   std::string        name;
@@ -56,7 +58,7 @@ namespace ex {
   ExprP sym(std::string name);
   ExprP param(int32_t i);
   ExprP local(std::string name);
-  ExprP call(std::string name, std::vector<ExprP> args);
+  ExprP call(std::string name, std::vector<ExprP> args, bool datOutputKey = false);
   ExprP fn(std::string name, std::vector<ExprP> args);
   ExprP unknown(std::string why);
   ExprP cases(std::vector<ExprP> guardsAndValues);
@@ -82,7 +84,10 @@ namespace ex {
     }
   }
 
-// Windows-1252 symbol name -> UTF-8
-std::string ident(const std::string& name);
+// Reversible U+00xx representation of a DAT symbol name in JSON.
+std::string ident(std::string_view name);
+
+// Recover an original resource key from a decoded stock DAT string (including the original case).
+std::string datResourceKey(std::string_view utf8);
 
 }

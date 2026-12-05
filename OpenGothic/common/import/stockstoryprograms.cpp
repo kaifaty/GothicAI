@@ -65,7 +65,7 @@ void writeCatalog(const std::filesystem::path& base, const Catalog& catalog) {
   put(doc,"program_sha256",text(stockProgram,alloc),alloc);
   put(doc,"symbols",writeTable(catalog.symbols,alloc,[](auto value) { return Json(value); }),alloc);
   put(doc,"integers",writeTable(catalog.integers,alloc,[](auto value) { return Json(value); }),alloc);
-  put(doc,"strings",writeTable(catalog.strings,alloc,[&](const auto& value) { return text(encode(value),alloc); }),alloc);
+  put(doc,"strings",writeTable(catalog.strings,alloc,[&](const auto& value) { return text(value,alloc); }),alloc);
   Json programs(rapidjson::kArrayType);
   for(const auto& [id,entry] : catalog.programs) {
     Json row(rapidjson::kObjectType);
@@ -145,7 +145,7 @@ bool sameExpr(const storygraph::ExprP& a, const storygraph::ExprP& b) {
   if(!a || !b)
     return a==b;
   return a->kind==b->kind && a->value==b->value && a->index==b->index && a->name==b->name && a->text==b->text &&
-         std::equal(a->args.begin(),a->args.end(),b->args.begin(),b->args.end(),sameExpr);
+         a->datOutputKey==b->datOutputKey && std::equal(a->args.begin(),a->args.end(),b->args.begin(),b->args.end(),sameExpr);
   }
 
 bool sameSteps(const std::vector<storygraph::Step>& a, const std::vector<storygraph::Step>& b) {
@@ -269,6 +269,7 @@ void BaseImport::convertStockStoryPrograms(const std::filesystem::path& base) {
   std::filesystem::create_directories(metadata.parent_path());
   ProgramData::writeSymbolMetadata(metadata,source.sha256,source.data);
 
+  storygraph::decodeScriptText(source.data);
   auto script = DaedalusScript::from_program(std::move(source.data));
   std::vector<ScriptSymbolCatalog::Entry> symbols;
   symbols.reserve(script.symbols().size());

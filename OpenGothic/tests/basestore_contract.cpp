@@ -1,4 +1,5 @@
 #include "baseimport.h"
+#include "utils/utf8.h"
 #include "basestoreimport.h"
 #include "commandline.h"
 #include "daedalus/script.h"
@@ -215,6 +216,9 @@ void fingerprintSelection(const fs::path& root) {
   require(BaseStore::resolve(game,{},observe,{},catalogProfile).path==catalogPath,
           "catalog must select its native pointer without installation data");
   setenv("OPENGOTHIC_BASE",catalogPath.c_str(),1);
+  const BaseStore::Profile compatible{.projectedOnly=true,.catalogVersion=catalogVersion+1,.oldestCatalogVersion=catalogVersion};
+  require(BaseStore::resolve(game,{},observe,{},compatible).path==catalogPath,
+          "a compatible reader must validate the original catalog version and projection fingerprint");
   for(const char* payload:{"definitions/program-symbols.json","programs/programs.json","overlay/GOTHIC.DAT"}) {
     write(catalogPath/payload,"{}");
     rejectCatalog("legacy script artifact");
@@ -533,7 +537,7 @@ std::string cutsceneArchive(bool library, bool populated=false) {
     auto lib=std::make_shared<zenkit::CutsceneLibrary>();
     if(populated) {
       auto nested=std::make_shared<zenkit::CutsceneBlock>();
-      nested->name="NESTED";
+      nested->name="NESTED_\xff";
       auto shared=std::get<0>(nested->block)->message;
       shared->type=0xfedcba98;
       shared->name="AUDIO_7.WAV";
@@ -798,11 +802,11 @@ void syntheticSources(const fs::path& game) {
           library.blocks.size()==5 && library.blocks[0]->name=="Z_BLOCK" && library.blocks[1]->name=="A_BLOCK",
           "native OU must hash the actual decoded record and preserve archive root order");
   const auto nested=std::get<1>(library.blocks[0]->block);
-  require(nested==std::get<1>(library.blocks[1]->block),"native OU must preserve shared nested references");
+  require(nested->name=="NESTED_\xff" && nested==std::get<1>(library.blocks[1]->block),"native OU must preserve shared nested references");
   const auto rawMessage=OutputUnits::message(*library.blocks[0]);
   require(rawMessage && rawMessage->type==0xfedcba98 && rawMessage->name=="AUDIO_7.WAV" &&
-          rawMessage->text==std::string(" \x98\xa0raw\0tail ",12) && rawMessage->high_priority && rawMessage->used && rawMessage->deleted &&
-          !OutputUnits::message(*library.blocks.back()),"native OU must preserve raw bytes, audio/block distinction, save flags and null messages");
+          rawMessage->text==std::string(" �\u00A0raw\0tail ",15) && rawMessage->high_priority && rawMessage->used && rawMessage->deleted &&
+          !OutputUnits::message(*library.blocks.back()),"native OU must decode legacy subtitles and preserve audio/block distinction, save flags and null messages");
   const auto ownMessages=OutputUnits::messagesInArchiveOrder(library);
   require(ownMessages.size()==3 && ownMessages[0]==rawMessage && ownMessages[1]->text=="first duplicate" &&
           ownMessages[2]->text=="last duplicate","native server messages must keep archive order and visit aliases once");
@@ -819,11 +823,22 @@ void syntheticSources(const fs::path& game) {
   for(size_t i=0;i<sortedOu.size();++i) {
     const auto a=legacyLibrary->blocks[i]->get_message();
     const auto b=OutputUnits::message(*sortedOu[i]);
-    require(legacyLibrary->blocks[i]->name==sortedOu[i]->name && bool(a)==bool(b) && (!a || a->text==b->text),
+    require(legacyLibrary->blocks[i]->name==sortedOu[i]->name && bool(a)==bool(b) && (!a || GothicText::fromWindows1251(a->text,true)==b->text),
             "synthetic duplicate roots must retain the original platform std::sort order");
     }
   const auto recordFile=units.path(*engineOu);
   const auto nativeBytes=read(recordFile);
+  {
+    auto modern=OutputUnits::readLibrary(recordFile);
+    auto message=OutputUnits::message(*modern.blocks[0]);
+    message->name="KEY_\xff.WAV";
+    message->text="Ёж — Řehoř 🐦";
+    const auto file=game.parent_path()/"unicode-outputunits.json";
+    OutputUnits::writeLibrary(modern,file);
+    const auto loaded=OutputUnits::message(*OutputUnits::readLibrary(file).blocks[0]);
+    require(loaded && loaded->name==message->name && loaded->text==message->text &&
+            read(file).find(message->text)!=std::string::npos,"native OU must retain the audio key and serialize UTF-8 subtitles");
+    }
   fs::remove(recordFile);
   bool ouRejected=false;
   try { (void)OutputUnits::readLibrary(recordFile); } catch(const std::runtime_error&) { ouRejected=true; }

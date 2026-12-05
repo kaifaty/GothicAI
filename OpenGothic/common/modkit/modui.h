@@ -1,5 +1,7 @@
 #pragma once
 
+#include "utils/utf8.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -343,10 +345,7 @@ namespace detail {
 inline void truncateUtf8(std::string& s, size_t maxBytes) {
   if(s.size() <= maxBytes)
     return;
-  size_t len = maxBytes;
-  while(len > 0 && (uint8_t(s[len]) & 0xC0u) == 0x80u)
-    --len;
-  s.resize(len);
+  s.resize(GothicText::prevGrapheme(s,maxBytes+1));
   }
 
 inline void sanitizeUiNodeList(std::vector<UiNode>& nodes, uint32_t depth,

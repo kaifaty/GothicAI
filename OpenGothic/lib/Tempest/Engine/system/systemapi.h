@@ -6,6 +6,7 @@
 
 #include <memory>
 #include <cstdint>
+#include <string_view>
 
 namespace Tempest {
 
@@ -113,6 +114,7 @@ class SystemApi {
     static void      dispatchMouseMove (Tempest::Window& cb, MouseEvent& e);
     static void      dispatchMouseWheel(Tempest::Window& cb, MouseEvent& e);
 
+    static void      dispatchTextInput (Tempest::Window& cb, std::string_view text);
     static void      dispatchKeyDown   (Tempest::Window& cb, KeyEvent& e, uint32_t scancode);
     static void      dispatchKeyUp     (Tempest::Window& cb, KeyEvent& e, uint32_t scancode);
 

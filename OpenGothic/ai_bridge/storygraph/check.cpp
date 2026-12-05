@@ -5,6 +5,7 @@
 // difference is an error of the lifting, whatever the engine answers.
 
 #include "check.h"
+#include "bytecode.h"
 #include "effects.h"
 #include "eval.h"
 #include "execcheck.h"
@@ -12,7 +13,6 @@
 #include "programdata.h"
 #include "saveworld.h"
 #include "snapshot.h"
-#include "textcodec.h"
 
 #include "daedalus/vm.h"
 #include <zenkit/Logger.hh>
@@ -122,7 +122,7 @@ bool checkSave(const char* datPath, const Model& m, const fs::path& dir, const c
     }
 
   std::printf("== %s: \"%s\", %s, day %d %02d:%02d, KAPITEL %d\n", dir.filename().string().c_str(),
-              TextCodec::toUtf8(world.title).c_str(), world.world.c_str(), world.day, world.hour, world.minute, world.kapitel);
+              world.title.c_str(), world.world.c_str(), world.day, world.hour, world.minute, world.kapitel);
   std::string worlds;
   for(auto& w : world.worlds)
     worlds += (worlds.empty() ? "" : ", ") + w;
@@ -350,6 +350,7 @@ std::unique_ptr<daedalus::DaedalusVm> loadVm(const char* datPath) {
   auto program = ProgramData::readProgram(file,&actual);
   if(expected==index.programs.end() || actual!=expected->second)
     throw std::runtime_error("program record identity differs from its index");
+  decodeScriptText(program);
   auto script = daedalus::DaedalusScript::from_program(std::move(program));
   daedalus::register_all_script_classes(script);
   return std::make_unique<daedalus::DaedalusVm>(std::move(script),

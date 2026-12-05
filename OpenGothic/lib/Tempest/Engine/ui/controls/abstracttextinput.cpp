@@ -2,7 +2,7 @@
 
 #include <Tempest/Painter>
 #include <Tempest/Application>
-#include <Tempest/TextCodec>
+#include <Tempest/Utf8Iterator>
 
 using namespace Tempest;
 
@@ -186,36 +186,38 @@ void AbstractTextInput::keyEventImpl(KeyEvent& e) {
     if(selS==selE)
       end = textM.advance(selS, e.key==Event::K_Delete ? 1 : -1);
     if(textM.isValid(end)) {
+      const auto begin = std::min(selS,end);
       stk.push(textM, new TextModel::CommandErase(selS,end));
-      if(selS==selE)
-        selS = textM.advance(selS, e.key==Event::K_Delete ? 0 : -1);
-      selE = selS;
+      selS = selE = begin;
       onTextChanged(textM);
       onTextEdited(textM);
       }
     update();
     }
-  else if(e.code!=0) {
-    char t[3] = {};
-    if(e.key==Event::K_Return) {
-      t[0] = '\n';
-      } else {
-      TextCodec::toUtf8(e.code,t);
-      }
-    if(selS==selE) {
-      stk.push(textM, new TextModel::CommandInsert(t,selS));
-      selS = textM.advance(selS,1);
-      } else {
-      if(selE<selS)
-        std::swap(selE,selS);
-      stk.push(textM, new TextModel::CommandReplace(t,selS,selE));
-      selS = textM.advance(selS,1);
-      }
-    selE = selS;
-    onTextChanged(textM);
-    onTextEdited(textM);
-    update();
+  else if(e.key==Event::K_Return) {
+    TextInputEvent newline("\n");
+    textInputEvent(newline);
     }
+  }
+
+void AbstractTextInput::textInputEvent(TextInputEvent& e) {
+  if(e.text.empty())
+    return;
+  if(selS==selE) {
+    stk.push(textM,new TextModel::CommandInsert(e.text,selS));
+    } else {
+    if(selE<selS)
+      std::swap(selE,selS);
+    stk.push(textM,new TextModel::CommandReplace(e.text,selS,selE));
+    }
+  int32_t chars = 0;
+  for(Utf8Iterator it(e.text);it.hasData();++it)
+    ++chars;
+  selS = textM.advance(selS,chars);
+  selE = selS;
+  onTextChanged(textM);
+  onTextEdited(textM);
+  update();
   }
 
 void AbstractTextInput::paintEvent(PaintEvent &e) {

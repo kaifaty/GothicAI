@@ -3,9 +3,9 @@
 #include <Tempest/Log>
 #include <cstring>
 #include <sstream>
-#include <cctype>
 
 #include "utils/fileutil.h"
+#include "utils/utf8path.h"
 
 using namespace Tempest;
 
@@ -30,10 +30,7 @@ IniFile::IniFile(std::u16string_view file) {
     return;
   fileName = std::u16string(file);
   if(!FileUtil::exists(fileName)) {
-    char name[256] = {};
-    size_t li = fileName.find_last_of('/') + 1;
-    for(size_t i=li; i<255 && i<file.size(); ++i)
-      name[i-li] = char(file.data()[i]);
+    const auto name = FileUtil::pathToUtf8(std::filesystem::path(fileName).filename());
     Log::e("no \"", name, "\" file in path - using default settings");
     return;
     }
@@ -161,7 +158,7 @@ void IniFile::implLine(std::istream &s) {
 
 char IniFile::implSpace(std::istream &s) {
   char ch=char(s.peek());
-  while(std::isspace(ch) && !s.eof()){
+  while(ch==' ' || (ch>='\t' && ch<='\r')){
     s.get(ch);
     ch=char(s.peek());
     }

@@ -1,4 +1,5 @@
 #include "worldcook.h"
+#include "utils/utf8path.h"
 
 #include "gothicglb.h"
 #include "physics/worldclothbundle.h"
@@ -54,7 +55,7 @@ std::optional<Options> parse(const std::vector<std::string>& args) {
   if(args.size()<2)
     return std::nullopt;
   Options o;
-  o.world = args[1];
+  o.world = FileUtil::pathFromUtf8(args[1]);
   for(size_t i=2;i<args.size();) {
     if(args[i]=="--same") {
       if(args[0]!="build-collision")
@@ -66,9 +67,9 @@ std::optional<Options> parse(const std::vector<std::string>& args) {
     if(i+1>=args.size())
       return std::nullopt;
     if(args[i]=="--content")
-      o.content = args[i+1];
+      o.content = FileUtil::pathFromUtf8(args[i+1]);
     else if(args[i]=="--out")
-      o.out = args[i+1];
+      o.out = FileUtil::pathFromUtf8(args[i+1]);
     else if(args[i]=="--error-cm" && (args[0]=="build-collision" || args[0]=="build-far-tiles")) {
       o.errorCm = std::stof(args[i+1]);
       if(o.errorCm<0.f)

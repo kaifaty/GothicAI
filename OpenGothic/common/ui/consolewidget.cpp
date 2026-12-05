@@ -6,6 +6,7 @@
 
 #include "mainwindow.h"
 #include "utils/gthfont.h"
+#include "utils/utf8.h"
 #include "resources.h"
 #include "gothic.h"
 #include "build.h"
@@ -36,6 +37,8 @@ struct ConsoleWidget::Overlay : public Tempest::UiOverlay {
     owner.keyDownEvent(e);
     e.accept();
     }
+
+  void textInputEvent(TextInputEvent& e) override { owner.textInputEvent(e); }
 
   void keyRepeatEvent(Tempest::KeyEvent& e) override {
     owner.keyRepeatEvent(e);
@@ -144,13 +147,11 @@ void ConsoleWidget::keyDownEvent(KeyEvent& e) {
     }
 
   if(e.key==Event::K_Left) {
-    if (cursPos>0)
-      cursPos--;
+    cursPos = GothicText::prevGrapheme(log.back(),cursPos);
     return;
     }
   if(e.key==Event::K_Right) {
-    if(cursPos<log.back().size())
-      cursPos++;
+    cursPos = GothicText::nextGrapheme(log.back(),cursPos);
     return;
     }
   if(e.key==Event::K_Up) {
@@ -188,13 +189,17 @@ void ConsoleWidget::keyDownEvent(KeyEvent& e) {
 
   if(e.key==Event::K_Back) {
     if(0<cursPos && cursPos<=log.back().size()) {
-      log.back().erase(--cursPos,1);
+      const size_t start = GothicText::prevGrapheme(log.back(),cursPos);
+      log.back().erase(start,cursPos-start);
+      cursPos = start;
+      alignCursorAfterEdit();
       }
     return;
     }
   if(e.key==Event::K_Delete) {
     if(log.back().size()>cursPos) {
-      log.back().erase(cursPos,1);
+      log.back().erase(cursPos,GothicText::nextGrapheme(log.back(),cursPos)-cursPos);
+      alignCursorAfterEdit();
       }
     return;
     }
@@ -216,17 +221,20 @@ void ConsoleWidget::keyDownEvent(KeyEvent& e) {
       currCmd = "";
       histPos = size_t(-1);
       }
-    return;
     }
+  }
 
-  char ch = '\0';
-  if(('a'<=e.code && e.code<='z') || ('A'<=e.code && e.code<='Z')  ||
-     ('0'<=e.code && e.code<='9') || e.code==' ' || e.code=='.' || e.code=='_' || e.code=='-')
-    ch = char(e.code);
-  if(ch=='\0')
-    return;
-  log.back().insert(cursPos,1,ch);
-  cursPos++;
+void ConsoleWidget::textInputEvent(TextInputEvent& e) {
+  log.back().insert(cursPos,e.text);
+  cursPos += e.text.size();
+  alignCursorAfterEdit();
+  update();
+  }
+
+void ConsoleWidget::alignCursorAfterEdit() {
+  // Insertion or removal can join clusters on either side of the edit.
+  if(cursPos!=log.back().size() && cursPos!=0)
+    cursPos = GothicText::nextGrapheme(log.back(),GothicText::prevGrapheme(log.back(),cursPos));
   }
 
 void ConsoleWidget::keyRepeatEvent(KeyEvent& e) {

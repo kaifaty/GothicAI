@@ -6,7 +6,7 @@ Commands:
   validate <mods_dir>                   Validate manifests, data/patches, and Luau scripts.
   check <mods_dir>                      Full check: manifests, content/ JSON, C++ runner & optional luau-analyze.
   test <mods_dir>                       Run headless vertical-slice test via gothic-mod-runner.
-  inspect-save <save_path> [--json]     Inspect modkit sections inside a v58 .sav archive.
+  inspect-save <save_path> [--json]     Inspect modkit sections inside a .sav archive.
   sdk-export <out_dir>                  Export SDK v2 Luau types & Markdown reference.
   build-world <scene.glb> --out <dir>   Build a standalone world package from a Blender/glTF .glb scene.
   pack <mod_dir> <out_zip>              Package a validated mod directory into a deterministic .gmod/.zip archive.
@@ -672,7 +672,7 @@ def main(argv: list[str] | None = None) -> int:
     p_test.add_argument("mods_dir", help="Directory containing mods to test")
     p_test.set_defaults(func=cmd_test)
 
-    p_save = sub.add_parser("inspect-save", help="Inspect modkit sections inside a v58 .sav archive")
+    p_save = sub.add_parser("inspect-save", help="Inspect modkit sections inside a .sav archive")
     p_save.add_argument("save_path", help="Path to save_slot_N.sav")
     p_save.add_argument("--json", action="store_true", help="Emit full structured JSON")
     p_save.set_defaults(func=cmd_inspect_save)

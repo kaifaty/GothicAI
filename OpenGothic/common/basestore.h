@@ -43,6 +43,7 @@ struct Profile {
   void           (*validateProgramMetadata)(const std::filesystem::path&, std::string_view)=nullptr;
   // A production catalog profile selects ready data only. Converter callers can supply a projection recipe.
   int              catalogVersion=0;
+  int              oldestCatalogVersion=0;
   };
 inline constexpr int nativeProjectionVersion=2;
 bool isNativeProjection(const std::filesystem::path& base);

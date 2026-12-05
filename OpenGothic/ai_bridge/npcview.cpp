@@ -19,7 +19,6 @@
 
 #include "jsonwriter.h"
 #include "npcfind.h"
-#include "textcodec.h"
 
 namespace {
 
@@ -46,10 +45,6 @@ void key(Writer& w, std::string_view k) {
 void str(Writer& w, std::string_view k, std::string_view v) {
   key(w,k);
   w.String(v.data(),rapidjson::SizeType(v.size()));
-  }
-
-void utf8(Writer& w, std::string_view k, std::string_view v) {
-  str(w,k,TextCodec::toUtf8(v));
   }
 
 std::string itemSymbol(World& world, size_t cls) {
@@ -162,14 +157,14 @@ void writeItem(Writer& w, World& world, std::string_view k, const Item* it) {
   key(w,k);
   w.StartObject();
   str(w,"item",itemSymbol(world,it->clsId()));
-  utf8(w,"name",it->displayName());
+  str(w,"name",it->displayName());
   w.EndObject();
   }
 
 // what one can tell about a person or creature by looking at it
 void writeLook(Writer& w, World& world, Npc& self, Npc& other, float dist) {
   str(w,"id",npcId(world,other));
-  utf8(w,"name",other.displayName());
+  str(w,"name",other.displayName());
   str(w,"kind",other.isDead() ? "body" : (other.guild()>=GIL_SEPERATOR_HUM ? "monster" : "human"));
   w.Key("guild");    w.Int(int(other.guild()));
   w.Key("distance"); w.Double(std::round(double(dist)));
@@ -225,7 +220,7 @@ void writeItems(Writer& w, World& world, Npc& npc, float range) {
   for(auto& t:things) {
     w.StartObject();
     str(w,"item",itemSymbol(world,t.it->clsId()));
-    utf8(w,"name",t.it->displayName());
+    str(w,"name",t.it->displayName());
     w.Key("count");    w.Uint64(uint64_t(t.it->count()));
     w.Key("distance"); w.Double(std::round(double(t.dist)));
     if(pl!=nullptr) {
@@ -291,7 +286,7 @@ void writeView(Writer& w, World& world, Npc& npc) {
   Npc* pl = world.player();
   w.StartObject();
   str(w,"npc",npcId(world,npc));
-  utf8(w,"name",npc.displayName());
+  str(w,"name",npc.displayName());
   if(auto wp = npc.currentWayPoint())
     str(w,"waypoint",wp->name);
   if(auto wp = world.findWayPoint(npc.position()))
@@ -318,7 +313,7 @@ void writeView(Writer& w, World& world, Npc& npc) {
   w.Key("others_damage_range"); w.Double(npc.perceptionRange(PERC_ASSESSOTHERSDAMAGE));
   str(w,"body",body(npc));
   if(auto mob = npc.interactive())
-    utf8(w,"mob",mobName(world,mob->focusName()));
+    str(w,"mob",mobName(world,mob->focusName()));
   str(w,"weapon",weapon(npc));
   writeItem(w,world,"in_hands",npc.inventory().stateSlotItem());
   w.Key("hp");     w.Int(npc.attribute(ATR_HITPOINTS));

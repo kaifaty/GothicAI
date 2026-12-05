@@ -1,5 +1,6 @@
 #include "savegameheader.h"
 #include "serialize.h"
+#include "utils/utf8.h"
 
 #include <cstring>
 #include <stdexcept>
@@ -57,6 +58,9 @@ SaveGameHeader::SaveGameHeader(Serialize &fin) {
   if(!isCompatible())
     return;
   fin.read(name,world);
+  // Older slot labels could also be supplied directly by a standalone game.
+  if(version<SaveArchive::Utf8Text && !GothicText::valid(name))
+    name = GothicText::fromWindows1251(name,true);
   readTm(fin,pcTime);
   fin.read(wrldTime,playTime,isGothic2);
   }

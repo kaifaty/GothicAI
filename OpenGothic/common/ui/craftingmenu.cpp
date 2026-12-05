@@ -21,31 +21,6 @@
 
 using namespace Tempest;
 
-namespace {
-
-std::string elideText(const GthFont& fnt, std::string_view text, int maxW) {
-  if(maxW <= 0 || text.empty())
-    return {};
-  if(fnt.textSize(text).w <= maxW)
-    return std::string(text);
-  const std::string_view dots = "...";
-  const int dotsW = fnt.textSize(dots).w;
-  if(dotsW >= maxW)
-    return std::string(dots);
-  size_t lo = 0;
-  size_t hi = text.size();
-  while(lo < hi) {
-    const size_t mid = lo + (hi - lo + 1) / 2;
-    if(fnt.textSize(text.substr(0, mid)).w + dotsW <= maxW)
-      lo = mid;
-    else
-      hi = mid - 1;
-    }
-  return std::string(text.substr(0, lo)) + "...";
-  }
-
-} // namespace
-
 CraftingMenu::CraftingMenu(const KeyCodec& key)
   : keycodec(key) {
   setFocusPolicy(NoFocus);
@@ -485,7 +460,7 @@ void CraftingMenu::paintEvent(PaintEvent& e) {
     const auto& rfnt     = (idx==selected) ? fntHi : (st.craftable ? fntNorm : fntRed);
     const int   titleX   = l.leftX + int(10*scale);
     const int   maxTitleW = std::max(int(40*scale), badgeX - titleX - int(8*scale));
-    const std::string title = elideText(rfnt, rec->title.empty() ? rec->id : rec->title, maxTitleW);
+    const std::string title = rfnt.elideText(rec->title.empty() ? rec->id : rec->title, maxTitleW);
     const int   th       = rfnt.textSize(title).h;
     const int   ty       = ry + (l.lineH + th)/2 - int(2*scale);
     rfnt.drawText(p, titleX, ty, title);
@@ -518,7 +493,7 @@ void CraftingMenu::paintEvent(PaintEvent& e) {
     const std::string modTag = rec->ownerMod;
     const int modTagW = modTag.empty() ? 0 : fntNorm.textSize(modTag).w;
     const int maxRecTitleW = std::max(int(80*scale), l.rightW - (modTagW > 0 ? modTagW + int(10*scale) : 0));
-    const std::string recTitle = elideText(fntHi, rec->title.empty() ? rec->id : rec->title, maxRecTitleW);
+    const std::string recTitle = fntHi.elideText(rec->title.empty() ? rec->id : rec->title, maxRecTitleW);
     fntHi.drawText(p, l.rightX, cy, recTitle);
     if(!modTag.empty())
       fntNorm.drawText(p, l.rightX + l.rightW - modTagW, cy, modTag);
@@ -581,10 +556,10 @@ void CraftingMenu::paintEvent(PaintEvent& e) {
       const std::string catChip = cat;
       const int catW = catChip.empty() ? 0 : fntHi.textSize(catChip).w;
       if(!catChip.empty() && availW > catW + int(110*scale)) {
-        fntNorm.drawText(p, l.rightX, cy, elideText(fntNorm, line, availW - catW - int(8*scale)));
+        fntNorm.drawText(p, l.rightX, cy, fntNorm.elideText(line, availW - catW - int(8*scale)));
         fntHi.drawText(p, l.rightX + availW - catW, cy, catChip);
         } else {
-        fntNorm.drawText(p, l.rightX, cy, elideText(fntNorm, line, availW));
+        fntNorm.drawText(p, l.rightX, cy, fntNorm.elideText(line, availW));
         if(!catChip.empty() && cy + l.lineH <= statsLimitY) {
           cy += l.lineH - int(2*scale);
           fntHi.drawText(p, l.rightX, cy, catChip);
@@ -603,10 +578,10 @@ void CraftingMenu::paintEvent(PaintEvent& e) {
         if(!sr.value.empty()) {
           const int vw = fntHi.textSize(sr.value).w;
           const int maxLblW = std::max(int(50*scale), availW - vw - int(10*scale));
-          fntNorm.drawText(p, l.rightX, cy, elideText(fntNorm, sr.label, maxLblW));
+          fntNorm.drawText(p, l.rightX, cy, fntNorm.elideText(sr.label, maxLblW));
           fntHi.drawText(p, l.rightX + availW - vw, cy, sr.value);
           } else {
-          fntNorm.drawText(p, l.rightX, cy, elideText(fntNorm, sr.label, availW));
+          fntNorm.drawText(p, l.rightX, cy, fntNorm.elideText(sr.label, availW));
           }
         cy += l.lineH - int(2*scale);
         }
@@ -654,7 +629,7 @@ void CraftingMenu::paintEvent(PaintEvent& e) {
         const auto& ifnt = ok ? fntNorm : fntRed;
         const int countW = ifnt.textSize(countStr).w;
         const int maxNameW = std::max(int(60*scale), l.rightW - countW - int(10*scale));
-        ifnt.drawText(p, l.rightX + int(6*scale), cy, elideText(ifnt, leftOss.str(), maxNameW));
+        ifnt.drawText(p, l.rightX + int(6*scale), cy, ifnt.elideText(leftOss.str(), maxNameW));
         ifnt.drawText(p, l.rightX + l.rightW - countW, cy, countStr);
         cy += l.lineH;
         }
@@ -666,7 +641,7 @@ void CraftingMenu::paintEvent(PaintEvent& e) {
         const int rw = tfnt.textSize(toolRight).w;
         const int maxToolW = std::max(int(60*scale), l.rightW - rw - int(10*scale));
         tfnt.drawText(p, l.rightX + int(6*scale), cy,
-                      elideText(tfnt, "Tool: " + displayNameForItem(rec->requiresTool), maxToolW));
+                      tfnt.elideText("Tool: " + displayNameForItem(rec->requiresTool), maxToolW));
         tfnt.drawText(p, l.rightX + l.rightW - rw, cy, toolRight);
         cy += l.lineH;
         }
@@ -676,10 +651,10 @@ void CraftingMenu::paintEvent(PaintEvent& e) {
     const int statusY = contentBottom - int(4*scale);
     if(!statusText.empty()) {
       const auto& sfnt = statusError ? fntRed : fntHi;
-      sfnt.drawText(p, l.rightX, statusY, elideText(sfnt, statusText, l.rightW));
+      sfnt.drawText(p, l.rightX, statusY, sfnt.elideText(statusText, l.rightW));
       } else if(!st.craftable) {
       const std::string msg = st.reason.empty() ? "Cannot craft" : st.reason;
-      fntRed.drawText(p, l.rightX, statusY, elideText(fntRed, msg, l.rightW));
+      fntRed.drawText(p, l.rightX, statusY, fntRed.elideText(msg, l.rightW));
       } else if(st.batches > 1) {
       fntHi.drawText(p, l.rightX, statusY,
                      "Ready to craft (up to " + std::to_string(st.batches) + "x)");

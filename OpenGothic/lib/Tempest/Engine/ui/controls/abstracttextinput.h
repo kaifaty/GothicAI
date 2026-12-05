@@ -40,6 +40,7 @@ class AbstractTextInput : public Tempest::Widget {
     void              mouseUpEvent  (Tempest::MouseEvent& e) override;
     void              mouseMoveEvent(Tempest::MouseEvent& e) override;
 
+    void              textInputEvent(TextInputEvent& e) override;
     void              keyDownEvent  (Tempest::KeyEvent &event) override;
     void              keyRepeatEvent(Tempest::KeyEvent &event) override;
     void              keyUpEvent    (Tempest::KeyEvent &event) override;

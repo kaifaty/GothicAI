@@ -43,6 +43,8 @@ Catalog captureMenu(const asset::ProgramRecord& program) {
     const auto item = std::make_shared<daedalus::IMenuItem>();
     owner = item.get();
     vm.init_instance(item,&symbol);
+    for(auto& label : item->text)
+      label = GothicText::fromWindows1251(label);
     catalog.items.emplace(symbol.name(),*item);
     });
 

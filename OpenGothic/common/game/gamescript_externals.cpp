@@ -1,9 +1,9 @@
 #include "gamescript.h"
+#include "utils/ascii.h"
 
 #include <Tempest/Log>
 
 #include <algorithm>
-#include <cctype>
 #include <limits>
 
 #include "basestore.h"
@@ -919,7 +919,7 @@ void GameScript::snd_play(std::string_view fileS) {
 
   std::string file {fileS};
   for(auto& c:file)
-    c = char(std::toupper(c));
+    c = GothicText::asciiUpper(c);
   Gothic::inst().emitGlobalSound(file);
   }
 
@@ -932,7 +932,7 @@ void GameScript::snd_play3d(std::shared_ptr<daedalus::INpc> npcRef, std::string_
   if(npc==nullptr)
     return;
   for(auto& c:file)
-    c = char(std::toupper(c));
+    c = GothicText::asciiUpper(c);
   auto sfx = ::Sound(*owner.world(),::Sound::T_3D,file,npc->centerPosition(),0.f,false);
   sfx.play();
   }

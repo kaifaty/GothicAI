@@ -24,7 +24,7 @@ WorldData::ZenFile storygraph::readOuLibrary(const OutputUnits::Index& index, co
   }
 
 int storygraph::printOuMessages(const OutputUnits::Index& index) {
-  std::string text = "{\"format\":\"gothic-ou-messages\",\"version\":1,\"source\":";
+  std::string text = "{\"format\":\"gothic-ou-messages\",\"version\":2,\"source\":";
   const auto* source = index.serverOuPy();
   if(source==nullptr) {
     text += "null,\"native_sha256\":null,\"messages\":null}";
@@ -39,7 +39,7 @@ int storygraph::printOuMessages(const OutputUnits::Index& index) {
       if(!first)
         text += ',';
       first = false;
-      text += '['+gothicglb::jsonString(message->name)+','+gothicglb::jsonString(message->text)+']';
+      text += '['+gothicglb::jsonString(message->name)+','+gothicglb::jsonUtf8String(message->text)+']';
       }
     text += "]}";
     }

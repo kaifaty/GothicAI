@@ -77,7 +77,7 @@ struct Model final {
   const Node* node(const std::string& id) const;
   };
 
-// lines of OU.BIN: line name (uppercase) -> subtitle in the game codepage
+// lines of OU.BIN: line name (uppercase) -> UTF-8 subtitle
 using LineTexts = std::unordered_map<std::string,std::string>;
 
 Model       buildModel(daedalus::DaedalusVm& vm, const Bytecode& code, const Lifter& lifter, const LineTexts& lines);

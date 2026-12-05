@@ -23,6 +23,7 @@ from typing import Any
 
 from .chronicle import Chronicle
 from .game import GameLink
+from .gamedata import script_symbol
 from .gamedata.storygraph import Expr
 from .protocol import GameMessage, TriggerFired
 
@@ -53,7 +54,7 @@ def trigger(
     if npc:
         op["npc"] = npc.upper()
     if node:
-        op["node"] = node.upper()
+        op["node"] = script_symbol(node)
     if repeat:
         op["repeat"] = True
     if world:
@@ -71,7 +72,7 @@ def removal(id: str) -> Op:
 
 def npc(symbol: str) -> Expr:
     """An npc by its script symbol, as the scripts get it (Hlp_GetNpc)."""
-    return ["call", "HLP_GETNPC", ["sym", symbol.upper()]]
+    return ["call", "HLP_GETNPC", ["sym", script_symbol(symbol)]]
 
 
 def fired(id: str) -> Expr:

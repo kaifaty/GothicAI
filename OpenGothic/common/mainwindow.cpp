@@ -728,6 +728,13 @@ void MainWindow::mouseWheelEvent(MouseEvent &event) {
     camera->changeZoom(event.delta);
   }
 
+void MainWindow::textInputEvent(TextInputEvent& event) {
+  if(modPanel.isActive())
+    modPanel.textInputEvent(event);
+  else
+    event.ignore();
+  }
+
 void MainWindow::keyDownEvent(KeyEvent &event) {
   if(video.isActive()){
     event.accept();
@@ -736,6 +743,12 @@ void MainWindow::keyDownEvent(KeyEvent &event) {
       uiKeyUp=&video;
       return;
       }
+    }
+
+  if(modPanel.isActive() && modPanel.isEditingText()) {
+    modPanel.keyDownEvent(event);
+    uiKeyUp = &modPanel;
+    return;
     }
 
   const bool isModHubKey = (event.key == Event::K_F11) ||

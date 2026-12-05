@@ -105,11 +105,11 @@ rapidjson::Document NativeWorldPlacement::prepare(const std::filesystem::path& b
   surface.PushBack(room(byName("$54427"),seekers),alloc);
   region("INIT_SUB_SURFACE",std::move(surface),Json(rapidjson::kArrayType));
 
-  put(out,"version",Json(1),alloc);
+  put(out,"version",Json(2),alloc);
   put(out,"program_sha256",text(programSha,alloc),alloc);
   put(out,"dragon_island",spawns(data.dragonIsland),alloc);
   put(out,"addon_chapter_4",spawns(data.addonChapter4),alloc);
   put(out,"rooms",std::move(regions),alloc);
-  put(out,"dragon_arrival",stringValue(byName("$53061")),alloc);
+  put(out,"dragon_arrival",text(GothicText::fromWindows1251(byName("$53061").get_string()),alloc),alloc);
   return out;
   }

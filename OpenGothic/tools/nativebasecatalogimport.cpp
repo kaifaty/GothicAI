@@ -151,7 +151,7 @@ std::vector<NativeBaseCatalog::InitialRow> NativeBaseCatalog::prepareInitialStat
     switch(type) {
       case Type::INT:    rows.push_back({symbol.index(),name,values([&](uint16_t i) { return symbol.get_int(i); })}); break;
       case Type::FLOAT:  rows.push_back({symbol.index(),name,values([&](uint16_t i) { return symbol.get_float(i); })}); break;
-      case Type::STRING: rows.push_back({symbol.index(),name,values([&](uint16_t i) { return symbol.get_string(i); })}); break;
+      case Type::STRING: rows.push_back({symbol.index(),name,values([&](uint16_t i) { return GothicText::fromWindows1251(symbol.get_string(i)); })}); break;
       default: break;
       }
     }
@@ -175,7 +175,7 @@ NativeBaseCatalog::Constants NativeBaseCatalog::prepareConstants(const daedalus:
     switch(symbol.type()) {
       case INT: data=values.operator()<int32_t>([&](uint16_t i) { return symbol.get_int(i); }); break;
       case FLOAT: data=values.operator()<float>([&](uint16_t i) { return symbol.get_float(i); }); break;
-      case STRING: data=values.operator()<std::string>([&](uint16_t i) { return symbol.get_string(i); }); break;
+      case STRING: data=values.operator()<std::string>([&](uint16_t i) { return GothicText::fromWindows1251(symbol.get_string(i)); }); break;
       default: continue;
       }
     DefinitionJson::require(result.emplace(symbol.name(),Constant{symbol.index(),std::move(data)}).second,
@@ -229,7 +229,7 @@ NativeBaseCatalog::Constants NativeBaseCatalog::prepareConstants(const daedalus:
     DefinitionJson::require(symbol && symbol->is_const() && symbol->is_generated() &&
                             symbol->type()==STRING && symbol->count()==1,
                             "invalid stock literal for "+std::string(key));
-    DefinitionJson::require(result.emplace(key,Constant{symbol->index(),std::vector<std::string>{symbol->get_string()}}).second,
+    DefinitionJson::require(result.emplace(key,Constant{symbol->index(),std::vector<std::string>{GothicText::fromWindows1251(symbol->get_string())}}).second,
                             "duplicate stock literal "+std::string(key));
     }
   return result;

@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from gothic_ai.gamedata import base
+from gothic_ai.gamedata import base, script_symbol
 
 log = logging.getLogger(__name__)
 
@@ -114,7 +114,7 @@ class StoryGraph:
     quests: dict[str, Quest]
 
     def node(self, id: str) -> Node:
-        return self.nodes[id.upper()]
+        return self.nodes[script_symbol(id)]
 
     def quest(self, var: str) -> Quest:
         return self.quests[var.upper()]

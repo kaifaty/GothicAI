@@ -267,7 +267,7 @@ ExprP Lifter::resolve(const State& s, const ExprP& e) const {
   if(e->kind==Expr::Var || e->kind==Expr::Field || e->kind==Expr::Inst) {
     auto c = clobbered.find(e->name);
     if(c!=clobbered.end())
-      return ex::unknown(e->str() + " after " + c->second);
+      return ex::unknown(e->str() + " after " + ident(c->second));
     }
   return unstored(e);
   }
@@ -306,7 +306,7 @@ ExprP Lifter::pushVar(const State& s, const daedalus::DaedalusSymbol& sym, int32
       case DaedalusDataType::INSTANCE:
         return ex::inst(sym.name());
       default:
-        return ex::unknown("constant " + sym.name());
+        return ex::unknown("constant " + ident(sym.name()));
       }
     }
   if(sym.is_member()) {
