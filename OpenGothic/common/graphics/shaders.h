@@ -84,7 +84,8 @@ class Shaders {
     Tempest::RenderPipeline  bloodDecal, bloodDecalAlbedo; // with and without the ORM target
     // Projected PBR world decals (world detail plan step D5): DBuffer box pass + G-buffer composite
     Tempest::RenderPipeline  worldDecal, worldDecalApply;
-    Tempest::RenderPipeline  grass[2], grassCulled[2];      // indexed by whether the G-buffer writes history owners
+    Tempest::RenderPipeline  grass[2], grassCulled[2];      // plain opaque blades (early_fragment_tests), indexed by historyOwner
+    Tempest::RenderPipeline  grassFlora[2], grassFloraCulled[2]; // ears & procedural flora (alpha discard), indexed by historyOwner
     Tempest::ComputePipeline grassCull, grassCullFinish;
     Tempest::ComputePipeline grassContactMask;
     Tempest::ComputePipeline grassBend;

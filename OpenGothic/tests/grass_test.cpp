@@ -708,6 +708,8 @@ void placementGround() {
       const auto i = Grass::decode(onGentle.blades[k],0,0,onGentle.minY);
       require(std::abs(double(i.y)-double(i.x)*double(tanOf(20)))<=8.0, "a root stands on the slope");
       require(bounds.minY<=i.y && i.y<=bounds.maxY, "the square's height range covers its root");
+      require(float(bounds.maxHeightCm)>=i.height && bounds.maxHeightCm<=64u,
+              "the square's maxHeightCm covers its blades");
       }
     }
   // by the share of the way to the limit left: 0.525 at 30 degrees of 25 to 35. The level meadow keeps every node
