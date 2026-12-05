@@ -96,15 +96,15 @@ inline asset::Quat normalizeQuat(float qw, float qx, float qy, float qz, const a
   const float len = std::sqrt(qw*qw + qx*qx + qy*qy + qz*qz);
   if(len>1e-6f) {
 #if defined(__SSE2__)
-    alignas(16) float out[4];
+    asset::Quat out;
     const __m128 q = _mm_set_ps(qz, qy, qx, qw);
-    _mm_store_ps(out, _mm_div_ps(q, _mm_set1_ps(len)));
-    return asset::Quat(out[0], out[1], out[2], out[3]);
+    _mm_storeu_ps(&out.w, _mm_div_ps(q, _mm_set1_ps(len)));
+    return out;
 #elif defined(__ARM_NEON) && defined(__aarch64__)
-    alignas(16) float out[4];
+    asset::Quat out;
     const float32x4_t q = {qw, qx, qy, qz};
-    vst1q_f32(out, vdivq_f32(q, vdupq_n_f32(len)));
-    return asset::Quat(out[0], out[1], out[2], out[3]);
+    vst1q_f32(&out.w, vdivq_f32(q, vdupq_n_f32(len)));
+    return out;
 #else
     return asset::Quat(qw/len,qx/len,qy/len,qz/len);
 #endif

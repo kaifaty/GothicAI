@@ -96,6 +96,8 @@ static SyncStage toSyncStage(PipelineStage s, bool read) {
   }
 
 void ResourceState::onUavUsage(const Usage& u, PipelineStage st, bool host) {
+  if(u.read==NonUniqResId::I_None && u.write==NonUniqResId::I_None && !host)
+    return;
   for(PipelineStage p = PipelineStage::S_First; p<PipelineStage::S_Count; p = PipelineStage(p+1)) {
     if((uavWrite[st].depend[p] & u.write)!=0) {
       // WaW - execution+cache
@@ -202,8 +204,17 @@ ResourceState::ImgState& ResourceState::findImg(AbstractGraphicsApi::Texture* im
   }
 
 void ResourceState::flush(AbstractGraphicsApi::CommandBuffer& cmd) {
-  if(imgState.empty() && uavDstBarrier==SyncStage::None)
+  if(imgState.empty()) {
+    if(uavDstBarrier==SyncStage::None)
+      return;
+    AbstractGraphicsApi::SyncDesc d;
+    d.prev = uavSrcBarrier;
+    d.next = uavDstBarrier;
+    uavSrcBarrier = SyncStage::None;
+    uavDstBarrier = SyncStage::None;
+    cmd.barrier(d, nullptr, 0);
     return;
+    }
   AbstractGraphicsApi::BarrierDesc barrier[MaxBarriers];
   uint8_t                          barrierCnt = 0;
 
@@ -246,9 +257,13 @@ void ResourceState::flush(AbstractGraphicsApi::CommandBuffer& cmd) {
     uavDstBarrier = SyncStage::None;
     }
 
+  bool anyDefault = false;
   for(auto& i:imgState) {
-    if(i.next==i.last)
+    if(i.next==i.last) {
+      if(i.last==ResourceLayout::Default)
+        anyDefault = true;
       continue;
+      }
     auto& b = barrier[barrierCnt];
     b.swapchain = i.sw;
     b.swId      = i.sw!=nullptr  ? i.id : uint32_t(-1);
@@ -260,15 +275,19 @@ void ResourceState::flush(AbstractGraphicsApi::CommandBuffer& cmd) {
     ++barrierCnt;
 
     i.last      = i.next;
+    if(i.last==ResourceLayout::Default)
+      anyDefault = true;
     if(barrierCnt==MaxBarriers) {
       emitBarriers(cmd,d,barrier,barrierCnt);
       barrierCnt = 0;
       }
     }
 
-  std::erase_if(imgState, [](const ImgState& img) {
-    return img.last==ResourceLayout::Default;
-    });
+  if(anyDefault) {
+    std::erase_if(imgState, [](const ImgState& img) {
+      return img.last==ResourceLayout::Default;
+      });
+    }
 
   emitBarriers(cmd,d,barrier,barrierCnt);
   }

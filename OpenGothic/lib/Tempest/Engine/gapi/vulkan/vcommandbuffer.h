@@ -184,6 +184,8 @@ class VCommandBuffer:public AbstractGraphicsApi::CommandBuffer {
       bool         host          = false;
       uint32_t     dirtyGraphics = ~uint32_t(0);
       uint32_t     dirtyCompute  = ~uint32_t(0);
+      uint32_t     syncedRead    = 0;
+      uint32_t     syncedWrite   = 0;
       };
 
     VDevice&                                device;
