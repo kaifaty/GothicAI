@@ -42,17 +42,17 @@ FOREST_MESH_KEYS: Tuple[str, ...] = (
 
 # Max horizontal reach (meters) enforced against ForestField::speciesReachCm()!
 SINGLE_SPECIES_MAX_REACH_M: Dict[str, float] = {
-    "OWN_FF_FERN_WOODLAND": 1.35,
-    "OWN_FF_FERN_SMALL": 1.05,
-    "OWN_FF_FERN_BRACKEN": 1.55,
-    "OWN_FF_FERN_CREEPING": 0.82,
-    "OWN_FF_BUSH_HAZEL": 1.35,
-    "OWN_FF_BUSH_LOW": 0.95,
-    "OWN_FF_BUSH_BRAMBLE": 1.22,
-    "OWN_FF_BUSH_SAPLING": 1.32,
-    "OWN_FF_BUSH_CONIFER": 0.96,
-    "OWN_FF_GRASS_TUFT_A": 0.78,
-    "OWN_FF_GRASS_TUFT_B": 0.82,
+    "OWN_FF_FERN_WOODLAND": 1.48,
+    "OWN_FF_FERN_SMALL": 1.25,
+    "OWN_FF_FERN_BRACKEN": 1.65,
+    "OWN_FF_FERN_CREEPING": 0.86,
+    "OWN_FF_BUSH_HAZEL": 1.45,
+    "OWN_FF_BUSH_LOW": 1.00,
+    "OWN_FF_BUSH_BRAMBLE": 1.26,
+    "OWN_FF_BUSH_SAPLING": 1.55,
+    "OWN_FF_BUSH_CONIFER": 0.98,
+    "OWN_FF_GRASS_TUFT_A": 0.80,
+    "OWN_FF_GRASS_TUFT_B": 0.84,
     "OWN_FF_HERB_CLUMP": 0.62,
 }
 

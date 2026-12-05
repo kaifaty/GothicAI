@@ -2190,14 +2190,14 @@ void forestFieldMath() {
     }
   require(shrubsN >= 3u && groundN >= 6u, "both woody shrubs and ferns/grass coexist cleanly");
 
-  // Strict pairwise non-overlap across ALL placed shrubs, ferns, and grass tufts (zero clipping even in 8-stack!)
+  // Strict pairwise core non-overlap across ALL placed shrubs, ferns, and grass tufts (zero trunk/stem clipping even in 8-stack!)
   for(size_t i = 0; i < planA.size(); ++i) {
     for(size_t j = i + 1; j < planA.size(); ++j) {
       const auto& a = planA[i];
       const auto& b = planA[j];
       const float dist = std::hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z);
-      require(dist > a.reachCm + b.reachCm + 6.f,
-              "strict physical non-overlap + wind sway buffer between every pair of forest plants");
+      require(dist > a.coreCm + b.coreCm + 6.f,
+              "strict core non-overlap + wind sway buffer between every pair of forest plants");
       }
     }
 
@@ -2212,6 +2212,17 @@ void forestFieldMath() {
     require(soloPlan[0].scale >= 1.25f && soloPlan[0].scale <= 1.50f, "single bush inherits original vob scale");
     require(std::hypot(soloPlan[0].pos.x - 50.f, soloPlan[0].pos.z - 60.f) < 1e-3f,
             "single bush anchors strictly at authored vob center");
+  }
+
+  // 2c. Height-priority ordering: a tall 5.4 m BushSapling beats an adjacent 1.5 m BushDense even at larger X!
+  {
+    std::vector<ForestField::HabitatInput> prio = {
+      {Vec3(100.f, 100.f, 100.f), 0.f, 1.0f, HK::BushDense,   1u}, // smaller X, low 1.5 m bush
+      {Vec3(180.f, 100.f, 120.f), 0.f, 1.0f, HK::BushSapling, 2u}, // larger X, tall 5.4 m shrub (82 cm away)
+      };
+    const auto prioPlan = ForestField::plan(prio, {}, groundQ, waterQ);
+    require(!prioPlan.empty() && prioPlan[0].species == SP::BushSapling,
+            "taller BushSapling takes priority over smaller adjacent BushDense regardless of X coordinate");
   }
 
   // 3. Determinism independent of habitat load order

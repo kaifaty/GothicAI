@@ -68,20 +68,20 @@
 
 | Ключ GLB | Треуг. | Вершин | Макс. радиус (лимит) | Материалы |
 |---|---:|---:|---:|---|
-| `OWN_FF_FERN_WOODLAND` | 423 | 376 | 1,342 м (≤ 1,35) | `OWN_FOREST_BARK`, `OWN_FOREST_FERN_FROND` |
-| `OWN_FF_FERN_SMALL` | 348 | 310 | 1,027 м (≤ 1,05) | `OWN_FOREST_BARK`, `OWN_FOREST_FERN_FROND` |
-| `OWN_FF_FERN_BRACKEN` | 380 | 345 | 1,405 м (≤ 1,55) | `OWN_FOREST_BARK`, `OWN_FOREST_FERN_FROND` |
-| `OWN_FF_FERN_CREEPING` | 272 | 250 | 0,761 м (≤ 0,82) | `OWN_FOREST_BARK`, `OWN_FOREST_FERN_FROND` |
-| `OWN_FF_BUSH_HAZEL` | 1 280 | 1 328 | 1,293 м (≤ 1,35) | `OWN_FOREST_BARK`, `OWN_FOREST_TWIG_HAZEL` |
-| `OWN_FF_BUSH_LOW` | 972 | 1 008 | 0,933 м (≤ 0,95) | `OWN_FOREST_BARK`, `OWN_FOREST_TWIG_DARK` |
-| `OWN_FF_BUSH_BRAMBLE` | 1 226 | 1 296 | 1,169 м (≤ 1,22) | `OWN_FOREST_BARK`, `OWN_FOREST_TWIG_DARK`, `OWN_FOREST_BERRY` |
-| `OWN_FF_BUSH_SAPLING` | 1 388 | 1 436 | 1,264 м (≤ 1,32) | `OWN_FOREST_BARK`, `OWN_FOREST_TWIG_HAZEL` |
-| `OWN_FF_BUSH_CONIFER` | 491 | 487 | 0,936 м (≤ 0,96) | `OWN_FOREST_BARK`, `OWN_FOREST_CONIFER_BOUGH` |
-| `OWN_FF_GRASS_TUFT_A` | 612 | 544 | 0,742 м (≤ 0,78) | `OWN_FOREST_GRASS` |
-| `OWN_FF_GRASS_TUFT_B` | 1 032 | 960 | 0,797 м (≤ 0,82) | `OWN_FOREST_GRASS`, `OWN_FOREST_BLOSSOM` |
+| `OWN_FF_FERN_WOODLAND` | 447 | 397 | 1,466 м (≤ 1,48) | `OWN_FOREST_BARK`, `OWN_FOREST_FERN_FROND` |
+| `OWN_FF_FERN_SMALL` | 420 | 373 | 1,228 м (≤ 1,25) | `OWN_FOREST_BARK`, `OWN_FOREST_FERN_FROND` |
+| `OWN_FF_FERN_BRACKEN` | 380 | 345 | 1,610 м (≤ 1,65) | `OWN_FOREST_BARK`, `OWN_FOREST_FERN_FROND` |
+| `OWN_FF_FERN_CREEPING` | 272 | 250 | 0,799 м (≤ 0,86) | `OWN_FOREST_BARK`, `OWN_FOREST_FERN_FROND` |
+| `OWN_FF_BUSH_HAZEL` | 1 340 | 1 388 | 1,381 м (≤ 1,45) | `OWN_FOREST_BARK`, `OWN_FOREST_TWIG_HAZEL` |
+| `OWN_FF_BUSH_LOW` | 996 | 1 032 | 0,984 м (≤ 1,00) | `OWN_FOREST_BARK`, `OWN_FOREST_TWIG_DARK` |
+| `OWN_FF_BUSH_BRAMBLE` | 1 250 | 1 320 | 1,232 м (≤ 1,26) | `OWN_FOREST_BARK`, `OWN_FOREST_TWIG_DARK`, `OWN_FOREST_BERRY` |
+| `OWN_FF_BUSH_SAPLING` | 1 566 | 1 620 | 1,469 м (≤ 1,55) | `OWN_FOREST_BARK`, `OWN_FOREST_TWIG_HAZEL` |
+| `OWN_FF_BUSH_CONIFER` | 491 | 487 | 0,936 м (≤ 0,98) | `OWN_FOREST_BARK`, `OWN_FOREST_CONIFER_BOUGH` |
+| `OWN_FF_GRASS_TUFT_A` | 612 | 544 | 0,761 м (≤ 0,80) | `OWN_FOREST_GRASS` |
+| `OWN_FF_GRASS_TUFT_B` | 1 032 | 960 | 0,817 м (≤ 0,84) | `OWN_FOREST_GRASS`, `OWN_FOREST_BLOSSOM` |
 | `OWN_FF_HERB_CLUMP` | 480 | 480 | 0,499 м (≤ 0,62) | `OWN_FOREST_TWIG_HAZEL`, `OWN_FOREST_GRASS`, `OWN_FOREST_BLOSSOM` |
 
-В `NEWWORLD` планировщик `ForestField` разместил **`9 759` деконфликтованых 3D-инстансов** (`1 416` объёмных кустов, `8 343` папоротников/высокотравья) поверх **`3 243` биотопов** (19 лесных архетипов; 79 снопов пшеницы `NW_NATURE_PLANT_03` и 15 редких кустов с `cd_static=1` не тронуты; 0 пересечений между растениями, стволами, валунами/брёвнами и водой).
+В `NEWWORLD` планировщик `ForestField` разместил **`16 598` деконфликтованых 3D-инстансов** (`1 811` объёмных кустов, `14 787` папоротников/высокотравья) поверх **`3 243` биотопов** (19 лесных архетипов; 79 снопов пшеницы `NW_NATURE_PLANT_03` и 15 редких кустов с `cd_static=1` не тронуты; 0 пересечений стволов/корней, валунов/брёвен и воды).
 
 ### 3.2. Журнал визуальной доводки
 - **Круг 0 (Blender Workbench-превью):** поймали сброс `poly.material_index` при `mesh_data.materials.clear()` (добавили проверку `EXPECTED_MIN_MATERIALS` в валидатор), подняли кривые травинок до 5 сегментов.
@@ -95,6 +95,11 @@
   2. Перекалибровали все 4 DXT5-атласа (`OWN_FOREST_TWIG_HAZEL/DARK`, `OWN_FOREST_FERN_FROND` с 23 парами мелкорассечённых перьев, `OWN_FOREST_CONIFER_BOUGH`) и `OWN_FOREST_GRASS` под тёплую оливково-золотую палитру Хориниса.
   3. Привели габариты и силуэты 3D-видов к оригиналу: поникающий широкий куст `BUSH_HAZEL` (`2,7 × 1,45 м` для `BUSH_300P`), высокий многоствольный `BUSH_SAPLING` (`2,6 × 2,85 м` для `BUSH_25P`/`120P`), полноразмерные фонтанные папоротники (`2,1–3,1 м` размаха вместо прежних `1,2–1,8 м`), высокое лесное разнотравье `GRASS_TUFT_A/B` (`1,35–1,55 м`).
   4. Перевели одиночные кусты на замену 1-в-1 с наследованием `vob.scale`, убрали выдуманные «подселённые» папоротники вокруг чистых кустов и вписали центры изгородей (`BUSH_120P`/`LONG_BUSH_360P`) с отступом на радиус куста, чтобы крона не вылезала на дороги.
+- **Круг 5 (v6 — разбор первопричин по проекции vob’ов и восстановление 100 % объёма и высот):**
+  1. **Приоритет по высоте (`habitatPriority`):** высокие `NW_NATURE_BUSH_25P` (`5,38 м`) и `BUSH_120P` (`4,23 м`) теперь сажаются раньше низких `BUSH_300P` (`1,47 м`), чтобы низкий сосед слева по `X` никогда не вытеснял высокий куст.
+  2. **Разделение ядра и кроны (`BushCoreRatio = 0,64`, `GroundCoreRatio = 0,56`):** стволы и корни гарантированно не пересекаются, а крайние ветви и перья папоротников естественно смыкаются в плотный исходный объём Готики; для поваленных брёвен (`STAMM`) радиус диска снижен до `45 см` (посадка сверху всё равно запрещена `floorRay` + `rayStatic`), чтобы папоротники снова росли вплотную к бревну.
+  3. **Честная 1-в-1 высота в Blender:** `OWN_FF_FERN_SMALL` поднят с `0,74 м` до `1,23 м` (`FARN_SMALL_102P`), `OWN_FF_FERN_WOODLAND` — с `0,96 м` до `1,52 м` (`FARN_102P`/`FARNTEPPICH`), `OWN_FF_FERN_BRACKEN` — до `2,08 м` (`FARN_BIG_01`), `OWN_FF_BUSH_SAPLING` — до `4,32 м` (до `~5,3 м` на `BUSH_25P`).
+  4. **Подавление плоского шейдерного `GrassFlora::KindFern`:** при активном 3D-пакете `ForestField` в `grassflora.h` (`Grass::setForestFernsSuppressed`) отключаются полузарытые шейдерные папоротники травы (цветы `KindFlower` и рогоз `KindCattail` сохранены).
 
 ### 3.3. Производительность (2560×1440 `quiet`, Ryzen RTX 3080, `OPENGOTHIC_GPU_PASSES=1`)
 Замер в самой плотной 6-видовой точке Восточного леса (`19820, 1360, 1920`, `179` установившихся 3D-кадров, RT + GI + VSM + TAA включены):
@@ -110,7 +115,8 @@
 | **GPU TOTAL** | **6,643 (~150,5 FPS)** | **7,956 (~125,7 FPS)** | **+1,313** *(~+0,99 мс чистый `ForestField`)* |
 
 ### 3.4. Проверки
-- `gothic-taa-test`: `15 989` проверок, включая полный набор `forestFieldMath()` (включая препятствия валунов/брёвен, посадку розеток на склоне, исключение пшеницы `NW_NATURE_PLANT_03` и 1-в-1 сохранение `scale`/позиции одиночных кустов) — **PASS**.
+- `gothic-taa-test`: `16 315` проверок, включая полный набор `forestFieldMath()` (приоритет по высоте, непересечение ядер, препятствия валунов/брёвен, посадку розеток на склоне, исключение пшеницы `NW_NATURE_PLANT_03` и 1-в-1 сохранение `scale`/позиции одиночных кустов) — **PASS**.
+- `gothic-grass-test`: `23 020 660` проверок — **PASS**.
 - `scripts/check.py run --all`: `forest/test_forest_flora_gen.py` (`4 passed`) — **PASS**.
 - `engine-platform-link` (`25` объектов, все `platform`), `engine-rpg-link` (`26` объектов), `engine_layers.py check` (`0` новых нарушений), `debt.py check` (`0` роста техдолга) — **PASS**.
 - `scripts/island.sh` (обязательный прогон слоя `platform`) — **PASS**.

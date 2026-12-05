@@ -90,19 +90,23 @@ class ForestField final {
       float         rollRad    = 0.f;
       float         scale      = 1.f;
       float         reachCm    = 0.f; // physical leaf/branch tip horizontal radius (cm)
-      float         reservedCm = 0.f; // reachCm + wind-sway safety buffer (cm)
+      float         coreCm     = 0.f; // dense trunk/crown core horizontal radius (cm)
+      float         reservedCm = 0.f; // coreCm + wind-sway safety buffer (cm)
       uint8_t       layer      = 3u;  // 2 = woody shrub/sapling, 3 = fern/grass/herb
       };
 
     using GroundQueryFn = std::function<bool(float x, float z, float refY, float& outGroundY, Tempest::Vec3& outNormal)>;
     using WaterQueryFn  = std::function<bool(float x, float z, float maxDistCm, float& outWaterY, float& outDistCm)>;
 
-    // Minimum clearance margins (cm) enforced between layers in addition to each disk's reservedCm.
-    static constexpr float BushSwayMarginCm      = 8.f;
+    // Minimum clearance margins (cm) enforced between layers in addition to each disk's reservedCm (coreCm + sway).
+    // Separating dense core radius from outer leaf tips prevents trunk/stem overlap while preserving lush full-volume canopies.
+    static constexpr float BushCoreRatio         = 0.64f;
+    static constexpr float GroundCoreRatio       = 0.56f;
+    static constexpr float BushSwayMarginCm      = 6.f;
     static constexpr float GroundSwayMarginCm    = 3.f;
-    static constexpr float GapBushToObstacleCm   = 10.f;
+    static constexpr float GapBushToObstacleCm   = 8.f;
     static constexpr float GapBushToBushCm       = 4.f;
-    static constexpr float GapGroundToObstacleCm = 8.f;
+    static constexpr float GapGroundToObstacleCm = 6.f;
     static constexpr float GapGroundToBushCm     = 4.f;
     static constexpr float GapGroundToGroundCm   = 2.f;
     static constexpr float MinGroundNormalY      = 0.55f; // reject steep cliffs / walls (> 56 deg)

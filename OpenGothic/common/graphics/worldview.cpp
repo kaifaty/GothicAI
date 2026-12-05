@@ -639,6 +639,7 @@ WorldView::~WorldView() {
   }
 
 void WorldView::startLandscapeStreaming(asset::WorldMesh&& mesh, ChunkResidency& residency, double preloadMs) {
+  Grass::setForestFernsSuppressed(FoliageAuto::enabled() && ForestField::envFieldEnabled() && ForestField::hasSingleSpeciesPack());
   if(Grass::enabled().mode!=Grass::Off && Resources::materialMapsEnabled()) {
     std::vector<ChunkId> ids;
     for(auto& e:residency.table().entries)

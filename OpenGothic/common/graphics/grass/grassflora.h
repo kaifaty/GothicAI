@@ -54,6 +54,21 @@ inline std::atomic<int>& benchFloraState() {
   return v;
   }
 
+// When the 3D ForestField single-species pack is active, suppress flat shader KindFern blades so
+// half-buried procedural ferns on forest slopes never clash with true slope-seated 3D lacy ferns.
+inline std::atomic<bool>& forestFernsSuppressedState() {
+  static std::atomic<bool> v{false};
+  return v;
+  }
+
+inline void setForestFernsSuppressed(bool suppressed) {
+  forestFernsSuppressedState().store(suppressed, std::memory_order_relaxed);
+  }
+
+inline bool forestFernsSuppressed() {
+  return forestFernsSuppressedState().load(std::memory_order_relaxed);
+  }
+
 inline bool parseFloraBool(std::string_view raw, bool& out) {
   std::string s;
   s.reserve(raw.size());
@@ -194,7 +209,7 @@ inline FloraPick pickFlora(FloraStyle style, int32_t xUnits, int32_t zUnits, uin
       }
     case FloraStyle::Forest: {
       // Shady arched woodland fern rosettes in forest pockets (~8..15% inside pockets) + rare pale woodland anemones.
-      if(patchB > 116u) {
+      if(!forestFernsSuppressed() && patchB > 116u) {
         const uint32_t fernProb = 72u + ((patchB - 116u) * 86u) / 140u; // ~7%..15.4% inside fern pockets
         if(roll < fernProb) {
           out.kind    = KindFern;
@@ -219,7 +234,7 @@ inline FloraPick pickFlora(FloraStyle style, int32_t xUnits, int32_t zUnits, uin
           return out;
           }
         }
-      if(patchB > 132u && roll >= 512u && roll < 576u) {
+      if(!forestFernsSuppressed() && patchB > 132u && roll >= 512u && roll < 576u) {
         out.kind    = KindFern;
         out.species = uint8_t((fh >> 18) & 15u);
         return out;

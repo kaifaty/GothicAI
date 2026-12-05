@@ -26,17 +26,17 @@ import bmesh
 from mathutils import Vector
 
 SINGLE_SPECIES_MAX_REACH_M: Dict[str, float] = {
-    "OWN_FF_FERN_WOODLAND": 1.35,
-    "OWN_FF_FERN_SMALL": 1.05,
-    "OWN_FF_FERN_BRACKEN": 1.55,
-    "OWN_FF_FERN_CREEPING": 0.82,
-    "OWN_FF_BUSH_HAZEL": 1.35,
-    "OWN_FF_BUSH_LOW": 0.95,
-    "OWN_FF_BUSH_BRAMBLE": 1.22,
-    "OWN_FF_BUSH_SAPLING": 1.32,
-    "OWN_FF_BUSH_CONIFER": 0.96,
-    "OWN_FF_GRASS_TUFT_A": 0.78,
-    "OWN_FF_GRASS_TUFT_B": 0.82,
+    "OWN_FF_FERN_WOODLAND": 1.48,
+    "OWN_FF_FERN_SMALL": 1.25,
+    "OWN_FF_FERN_BRACKEN": 1.65,
+    "OWN_FF_FERN_CREEPING": 0.86,
+    "OWN_FF_BUSH_HAZEL": 1.45,
+    "OWN_FF_BUSH_LOW": 1.00,
+    "OWN_FF_BUSH_BRAMBLE": 1.26,
+    "OWN_FF_BUSH_SAPLING": 1.55,
+    "OWN_FF_BUSH_CONIFER": 0.98,
+    "OWN_FF_GRASS_TUFT_A": 0.80,
+    "OWN_FF_GRASS_TUFT_B": 0.84,
     "OWN_FF_HERB_CLUMP": 0.62,
 }
 
@@ -544,18 +544,18 @@ def _build_volumetric_bush(
 # ---------------------------------------------------------------------------
 
 def build_fern_woodland(bm: bmesh.types.BMesh, uv: bmesh.types.BMLayerItem, mats: Dict[str, int]) -> None:
-    """OWN_FF_FERN_WOODLAND: lush 17-frond full-scale Gothic woodland fern fountain (<= 1.35 m, H ~1.25 m, leaves >= +0.12 m)."""
+    """OWN_FF_FERN_WOODLAND: lush 18-frond 1:1 Gothic woodland fern fountain (<= 1.48 m, H ~1.60 m, leaves >= +0.16 m)."""
     rng = random.Random(101)
     m_fern = mats["OWN_FOREST_FERN_FROND"]
     m_bark = mats["OWN_FOREST_BARK"]
     # Short underground woody rhizome crown so fern stays rooted on slopes
-    add_tapered_tube(bm, uv, m_bark, [Vector((0.0, -0.20, 0.0)), Vector((0.0, 0.07, 0.0))], [0.048, 0.032], sides=5, cap_tip=True)
+    add_tapered_tube(bm, uv, m_bark, [Vector((0.0, -0.22, 0.0)), Vector((0.0, 0.08, 0.0))], [0.052, 0.036], sides=5, cap_tip=True)
 
     tiers = [
         # (count, phase, len_range, width_ratio, elev_deg, droop_deg, min_leaf_y)
-        (5, 0.00, (0.94, 1.12), 0.43, (68.0, 78.0), (28.0, 38.0), 0.18),
-        (6, 0.35, (1.16, 1.34), 0.44, (48.0, 58.0), (38.0, 48.0), 0.14),
-        (6, 0.72, (1.26, 1.44), 0.45, (34.0, 42.0), (34.0, 42.0), 0.12),
+        (6, 0.00, (1.42, 1.66), 0.42, (74.0, 82.0), (24.0, 32.0), 0.24),
+        (6, 0.35, (1.58, 1.82), 0.43, (56.0, 64.0), (34.0, 42.0), 0.18),
+        (6, 0.72, (1.64, 1.88), 0.44, (40.0, 48.0), (32.0, 40.0), 0.16),
     ]
     for count, phase, l_rng, w_rat, e_rng, d_rng, min_ly in tiers:
         for i in range(count):
@@ -563,13 +563,13 @@ def build_fern_woodland(bm: bmesh.types.BMesh, uv: bmesh.types.BMLayerItem, mats
             flen = rng.uniform(*l_rng)
             add_curved_fern_frond(
                 bm, uv, m_fern,
-                root_g=Vector((math.cos(az) * 0.030, 0.05, math.sin(az) * 0.030)),
+                root_g=Vector((math.cos(az) * 0.035, 0.06, math.sin(az) * 0.035)),
                 azim=az,
                 length=flen,
                 width=flen * w_rat * rng.uniform(0.92, 1.08),
                 elev_rad=math.radians(rng.uniform(*e_rng)),
                 droop_rad=math.radians(rng.uniform(*d_rng)),
-                cup=0.048,
+                cup=0.056,
                 twist_rad=rng.uniform(-0.22, 0.22),
                 segs=6,
                 min_leaf_y=min_ly,
@@ -577,15 +577,16 @@ def build_fern_woodland(bm: bmesh.types.BMesh, uv: bmesh.types.BMLayerItem, mats
 
 
 def build_fern_small(bm: bmesh.types.BMesh, uv: bmesh.types.BMLayerItem, mats: Dict[str, int]) -> None:
-    """OWN_FF_FERN_SMALL: full-size Gothic NW_NATURE_FARN_SMALL_102P rosette (<= 1.05 m, H ~0.95 m, leaves >= +0.10 m)."""
+    """OWN_FF_FERN_SMALL: 1:1 Gothic NW_NATURE_FARN_SMALL_102P rosette (<= 1.25 m, H ~1.35 m, leaves >= +0.14 m)."""
     rng = random.Random(102)
     m_fern = mats["OWN_FOREST_FERN_FROND"]
     m_bark = mats["OWN_FOREST_BARK"]
-    add_tapered_tube(bm, uv, m_bark, [Vector((0.0, -0.18, 0.0)), Vector((0.0, 0.06, 0.0))], [0.038, 0.026], sides=4, cap_tip=True)
+    add_tapered_tube(bm, uv, m_bark, [Vector((0.0, -0.20, 0.0)), Vector((0.0, 0.07, 0.0))], [0.044, 0.030], sides=4, cap_tip=True)
 
     tiers = [
-        (5, 0.15, (0.72, 0.88), 0.44, (64.0, 76.0), (26.0, 36.0), 0.14),
-        (9, 0.55, (0.90, 1.10), 0.45, (36.0, 46.0), (32.0, 42.0), 0.10),
+        (5, 0.10, (1.18, 1.38), 0.43, (72.0, 80.0), (24.0, 32.0), 0.20),
+        (6, 0.42, (1.32, 1.50), 0.44, (54.0, 62.0), (32.0, 40.0), 0.16),
+        (6, 0.78, (1.34, 1.54), 0.44, (38.0, 46.0), (30.0, 38.0), 0.14),
     ]
     for count, phase, l_rng, w_rat, e_rng, d_rng, min_ly in tiers:
         for i in range(count):
@@ -593,13 +594,13 @@ def build_fern_small(bm: bmesh.types.BMesh, uv: bmesh.types.BMLayerItem, mats: D
             flen = rng.uniform(*l_rng)
             add_curved_fern_frond(
                 bm, uv, m_fern,
-                root_g=Vector((math.cos(az) * 0.024, 0.04, math.sin(az) * 0.024)),
+                root_g=Vector((math.cos(az) * 0.028, 0.05, math.sin(az) * 0.028)),
                 azim=az,
                 length=flen,
                 width=flen * w_rat,
                 elev_rad=math.radians(rng.uniform(*e_rng)),
                 droop_rad=math.radians(rng.uniform(*d_rng)),
-                cup=0.038,
+                cup=0.048,
                 twist_rad=rng.uniform(-0.18, 0.18),
                 segs=6,
                 min_leaf_y=min_ly,
@@ -607,7 +608,7 @@ def build_fern_small(bm: bmesh.types.BMesh, uv: bmesh.types.BMLayerItem, mats: D
 
 
 def build_fern_bracken(bm: bmesh.types.BMesh, uv: bmesh.types.BMLayerItem, mats: Dict[str, int]) -> None:
-    """OWN_FF_FERN_BRACKEN: giant Gothic NW_NATURE_FARN_BIG_01 bracken fountain (<= 1.55 m, H ~1.65 m)."""
+    """OWN_FF_FERN_BRACKEN: giant 1:1 Gothic NW_NATURE_FARN_BIG_01 bracken (<= 1.65 m, H ~2.10 m)."""
     rng = random.Random(103)
     m_fern = mats["OWN_FOREST_FERN_FROND"]
     m_bark = mats["OWN_FOREST_BARK"]
@@ -615,38 +616,38 @@ def build_fern_bracken(bm: bmesh.types.BMesh, uv: bmesh.types.BMLayerItem, mats:
     for i in range(stalks):
         az = (2.0 * math.pi * i / stalks) + rng.uniform(-0.16, 0.16)
         rd = Vector((math.cos(az), 0.0, math.sin(az)))
-        h = rng.uniform(1.05, 1.38)
-        lean = rng.uniform(0.24, 0.38)
-        p0 = rd * 0.05 + Vector((0.0, -0.22, 0.0))
+        h = rng.uniform(1.45, 1.82)
+        lean = rng.uniform(0.28, 0.42)
+        p0 = rd * 0.05 + Vector((0.0, -0.24, 0.0))
         p1 = rd * (lean * 0.45) + Vector((0.0, h * 0.54, 0.0))
         p2 = rd * lean + Vector((0.0, h, 0.0))
-        add_tapered_tube(bm, uv, m_bark, [p0, p1, p2], [0.018, 0.013, 0.008], sides=4, cap_tip=False)
-        for sub_ang, sub_len in ((0.0, 1.05), (-0.78, 0.80), (0.78, 0.80)):
+        add_tapered_tube(bm, uv, m_bark, [p0, p1, p2], [0.020, 0.015, 0.009], sides=4, cap_tip=False)
+        for sub_ang, sub_len in ((0.0, 1.22), (-0.78, 0.94), (0.78, 0.94)):
             add_curved_fern_frond(
                 bm, uv, m_fern,
                 root_g=p2,
                 azim=az + sub_ang,
                 length=sub_len * rng.uniform(0.92, 1.06),
                 width=sub_len * 0.46,
-                elev_rad=math.radians(rng.uniform(22.0, 32.0)),
+                elev_rad=math.radians(rng.uniform(24.0, 34.0)),
                 droop_rad=math.radians(rng.uniform(36.0, 46.0)),
-                cup=0.044,
+                cup=0.050,
                 twist_rad=rng.uniform(-0.14, 0.14),
                 segs=5,
-                min_leaf_y=0.28,
+                min_leaf_y=0.30,
             )
 
 
 def build_fern_creeping(bm: bmesh.types.BMesh, uv: bmesh.types.BMLayerItem, mats: Dict[str, int]) -> None:
-    """OWN_FF_FERN_CREEPING: low spreading woodland fern matching OW_LOB_BUSH_V8 (<= 0.82 m, H ~0.46 m)."""
+    """OWN_FF_FERN_CREEPING: low spreading woodland fern matching OW_LOB_BUSH_V8 (<= 0.86 m, H ~0.48 m)."""
     rng = random.Random(104)
     m_fern = mats["OWN_FOREST_FERN_FROND"]
     m_bark = mats["OWN_FOREST_BARK"]
     add_tapered_tube(bm, uv, m_bark, [Vector((0.0, -0.16, 0.0)), Vector((0.0, 0.04, 0.0))], [0.032, 0.022], sides=4, cap_tip=True)
 
     tiers = [
-        (5, 0.20, (0.50, 0.62), 0.45, (42.0, 52.0), (24.0, 32.0), 0.10),
-        (8, 0.65, (0.68, 0.82), 0.45, (24.0, 32.0), (22.0, 28.0), 0.08),
+        (5, 0.20, (0.54, 0.66), 0.45, (42.0, 52.0), (24.0, 32.0), 0.10),
+        (8, 0.65, (0.72, 0.86), 0.45, (24.0, 32.0), (22.0, 28.0), 0.08),
     ]
     for count, phase, l_rng, w_rat, e_rng, d_rng, min_ly in tiers:
         for i in range(count):
@@ -668,17 +669,17 @@ def build_fern_creeping(bm: bmesh.types.BMesh, uv: bmesh.types.BMLayerItem, mats
 
 
 def build_bush_hazel(bm: bmesh.types.BMesh, uv: bmesh.types.BMLayerItem, mats: Dict[str, int]) -> None:
-    """OWN_FF_BUSH_HAZEL: wide cascading drooping Khorinis mound bush matching NW_NATURE_BUSH_300P (~2.7 m wide, ~1.45 m tall)."""
+    """OWN_FF_BUSH_HAZEL: wide cascading drooping Khorinis mound bush matching NW_NATURE_BUSH_300P (~2.9 m wide, ~1.55 m tall)."""
     _build_volumetric_bush(
         bm, uv,
         bark_mat=mats["OWN_FOREST_BARK"],
         twig_mat=mats["OWN_FOREST_TWIG_HAZEL"],
         seed=201,
-        radius_m=1.32,
-        height_m=1.45,
+        radius_m=1.42,
+        height_m=1.38,
         num_stems=8,
-        twig_cards=76,
-        card_len_range=(0.58, 0.86),
+        twig_cards=80,
+        card_len_range=(0.62, 0.90),
         card_w_ratio=0.90,
         skirt_y=0.10,
         arching_canes=True,
@@ -687,34 +688,34 @@ def build_bush_hazel(bm: bmesh.types.BMesh, uv: bmesh.types.BMLayerItem, mats: D
 
 
 def build_bush_low(bm: bmesh.types.BMesh, uv: bmesh.types.BMLayerItem, mats: Dict[str, int]) -> None:
-    """OWN_FF_BUSH_LOW: compact roadside woodland bush matching NW_NATURE_BUSH_56P/60P/01 (~1.9 m wide, ~1.50 m tall)."""
+    """OWN_FF_BUSH_LOW: compact roadside woodland bush matching NW_NATURE_BUSH_56P/60P/01 (~2.0 m wide, ~1.65 m tall)."""
     _build_volumetric_bush(
         bm, uv,
         bark_mat=mats["OWN_FOREST_BARK"],
         twig_mat=mats["OWN_FOREST_TWIG_DARK"],
         seed=202,
-        radius_m=0.93,
-        height_m=1.50,
+        radius_m=0.98,
+        height_m=1.55,
         num_stems=6,
-        twig_cards=58,
-        card_len_range=(0.48, 0.68),
+        twig_cards=60,
+        card_len_range=(0.50, 0.72),
         card_w_ratio=0.88,
         skirt_y=0.12,
     )
 
 
 def build_bush_bramble(bm: bmesh.types.BMesh, uv: bmesh.types.BMLayerItem, mats: Dict[str, int]) -> None:
-    """OWN_FF_BUSH_BRAMBLE: wide sprawling arching blackberry thicket matching OW_NATURE_BUSH_02 (~2.4 m wide, ~1.35 m tall)."""
+    """OWN_FF_BUSH_BRAMBLE: wide sprawling arching blackberry thicket matching OW_NATURE_BUSH_02 (~2.5 m wide, ~1.40 m tall)."""
     _build_volumetric_bush(
         bm, uv,
         bark_mat=mats["OWN_FOREST_BARK"],
         twig_mat=mats["OWN_FOREST_TWIG_DARK"],
         seed=203,
-        radius_m=1.19,
-        height_m=1.35,
+        radius_m=1.24,
+        height_m=1.40,
         num_stems=7,
-        twig_cards=66,
-        card_len_range=(0.54, 0.78),
+        twig_cards=68,
+        card_len_range=(0.56, 0.80),
         card_w_ratio=0.88,
         skirt_y=0.12,
         berry_mat=mats["OWN_FOREST_BERRY"],
@@ -724,19 +725,19 @@ def build_bush_bramble(bm: bmesh.types.BMesh, uv: bmesh.types.BMLayerItem, mats:
 
 
 def build_bush_sapling(bm: bmesh.types.BMesh, uv: bmesh.types.BMLayerItem, mats: Dict[str, int]) -> None:
-    """OWN_FF_BUSH_SAPLING: tall airy multi-stem woodland thicket matching NW_NATURE_BUSH_25P / 120P (~2.6 m wide, ~2.85 m tall)."""
+    """OWN_FF_BUSH_SAPLING: tall 1:1 multi-stem woodland shrub matching NW_NATURE_BUSH_25P (5.38 m) & 120P (4.23 m)."""
     _build_volumetric_bush(
         bm, uv,
         bark_mat=mats["OWN_FOREST_BARK"],
         twig_mat=mats["OWN_FOREST_TWIG_HAZEL"],
         seed=204,
-        radius_m=1.30,
-        height_m=2.85,
-        num_stems=8,
-        twig_cards=84,
-        card_len_range=(0.64, 0.96),
+        radius_m=1.52,
+        height_m=4.10,
+        num_stems=9,
+        twig_cards=96,
+        card_len_range=(0.76, 1.12),
         card_w_ratio=0.90,
-        skirt_y=0.22,
+        skirt_y=0.28,
     )
 
 

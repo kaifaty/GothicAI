@@ -11,6 +11,7 @@
 #include <unordered_map>
 
 #include "graphics/aquaticflora.h"
+#include "graphics/grass/grassflora.h"
 #include "graphics/watershore.h"
 #include "resources.h"
 
@@ -260,6 +261,28 @@ bool seatOnTerrain(float x, float z, float refY, float reachCm, bool isGround,
   return true;
   }
 
+int habitatPriority(ForestField::HabitatKind kind) {
+  // Taller/larger archetypes place FIRST so a low foreground bush never kills an adjacent 4-5 m shrub.
+  switch(kind) {
+    case ForestField::HabitatKind::BushSapling:     return 100; // NW_NATURE_BUSH_25P (5.38 m tall!)
+    case ForestField::HabitatKind::BushHedgerow:    return 90;  // NW_NATURE_LONG_BUSH_360P (4.23 m)
+    case ForestField::HabitatKind::BushBelt:        return 85;  // NW_NATURE_BUSH_120P (4.23 m)
+    case ForestField::HabitatKind::BushSprawling:   return 70;
+    case ForestField::HabitatKind::BushDense:       return 60;  // NW_NATURE_BUSH_300P (1.47 m)
+    case ForestField::HabitatKind::BushMedium:      return 55;
+    case ForestField::HabitatKind::BushCompact:     return 50;
+    case ForestField::HabitatKind::FernBracken:     return 45;  // NW_NATURE_FARN_BIG_01 (2.33 m)
+    case ForestField::HabitatKind::FernCarpetLarge: return 40;
+    case ForestField::HabitatKind::FernCarpet:      return 35;
+    case ForestField::HabitatKind::FernCluster:     return 30;
+    case ForestField::HabitatKind::FernSmall:       return 25;
+    case ForestField::HabitatKind::FernCreeping:    return 20;
+    case ForestField::HabitatKind::GrassGroup:      return 15;
+    case ForestField::HabitatKind::None:            return 0;
+    }
+  return 0;
+  }
+
 ForestField::Species pickWoodySpecies(ForestField::HabitatKind kind, Rng& rng) {
   const float u = rng.next01();
   switch(kind) {
@@ -353,10 +376,14 @@ float ForestField::classifyObstacleRadius(std::string_view visualName) {
   const std::string s = AquaticFlora::detail::toUpperStem(visualName);
   if(s.empty())
     return 0.f;
+  if(s.find("BAUMSTAMM") != std::string::npos ||
+     s.find("STAMM") != std::string::npos) {
+    // Fallen logs are already excluded on top by floorRay + rayStatic cover check; keep a modest core disk
+    // so forest ferns can still grow right beside the log instead of being pushed 2 m away.
+    return 45.f;
+    }
   if(s.find("TREE") != std::string::npos ||
      s.find("TANNE") != std::string::npos ||
-     s.find("BAUMSTAMM") != std::string::npos ||
-     s.find("STAMM") != std::string::npos ||
      s.find("PALM") != std::string::npos) {
     if(s.find("STUMP") != std::string::npos)
       return 65.f;
@@ -412,17 +439,17 @@ void ForestField::habitatExtentsCm(HabitatKind kind, float& outRx, float& outRz)
 
 float ForestField::speciesReachCm(Species sp) {
   switch(sp) {
-    case Species::FernWoodland: return 135.f;
-    case Species::FernSmall:    return 105.f;
-    case Species::FernBracken:  return 155.f;
-    case Species::FernCreeping: return 82.f;
-    case Species::BushHazel:    return 135.f;
-    case Species::BushLow:      return 95.f;
-    case Species::BushBramble:  return 122.f;
-    case Species::BushSapling:  return 132.f;
-    case Species::BushConifer:  return 96.f;
-    case Species::GrassTuftA:   return 78.f;
-    case Species::GrassTuftB:   return 82.f;
+    case Species::FernWoodland: return 148.f;
+    case Species::FernSmall:    return 125.f;
+    case Species::FernBracken:  return 165.f;
+    case Species::FernCreeping: return 86.f;
+    case Species::BushHazel:    return 145.f;
+    case Species::BushLow:      return 100.f;
+    case Species::BushBramble:  return 126.f;
+    case Species::BushSapling:  return 155.f;
+    case Species::BushConifer:  return 98.f;
+    case Species::GrassTuftA:   return 80.f;
+    case Species::GrassTuftB:   return 84.f;
     case Species::HerbClump:    return 62.f;
     case Species::Count:        return 0.f;
     }
@@ -490,6 +517,9 @@ std::vector<ForestField::Placement> ForestField::plan(const std::vector<HabitatI
 
   std::vector<HabitatInput> sorted = rawHabitats;
   std::sort(sorted.begin(), sorted.end(), [](const HabitatInput& a, const HabitatInput& b) {
+    const int pa = habitatPriority(a.kind);
+    const int pb = habitatPriority(b.kind);
+    if(pa != pb) return pa > pb;
     const int64_t ax = int64_t(std::llround(double(a.pos.x)));
     const int64_t bx = int64_t(std::llround(double(b.pos.x)));
     if(ax != bx) return ax < bx;
@@ -516,13 +546,13 @@ std::vector<ForestField::Placement> ForestField::plan(const std::vector<HabitatI
     bool isSingleBush = true;
     float baseScaleLo = 0.94f, baseScaleHi = 1.08f;
     switch(h.kind) {
-      case HabitatKind::BushHedgerow:  targetShrubs = 5; isSingleBush = false; baseScaleLo = 0.95f; baseScaleHi = 1.12f; break;
-      case HabitatKind::BushBelt:      targetShrubs = 2; isSingleBush = false; baseScaleLo = 0.95f; baseScaleHi = 1.10f; break;
+      case HabitatKind::BushHedgerow:  targetShrubs = 6; isSingleBush = false; baseScaleLo = 0.95f; baseScaleHi = 1.12f; break;
+      case HabitatKind::BushBelt:      targetShrubs = 3; isSingleBush = false; baseScaleLo = 0.95f; baseScaleHi = 1.10f; break;
       case HabitatKind::BushSprawling: targetShrubs = 2; isSingleBush = false; baseScaleLo = 0.94f; baseScaleHi = 1.10f; break;
-      case HabitatKind::BushDense:     targetShrubs = 1; isSingleBush = true;  baseScaleLo = 0.95f; baseScaleHi = 1.07f; break;
+      case HabitatKind::BushDense:     targetShrubs = 1; isSingleBush = true;  baseScaleLo = 0.95f; baseScaleHi = 1.08f; break;
       case HabitatKind::BushMedium:    targetShrubs = 1; isSingleBush = true;  baseScaleLo = 0.96f; baseScaleHi = 1.10f; break;
-      case HabitatKind::BushSapling:   targetShrubs = 1; isSingleBush = true;  baseScaleLo = 1.10f; baseScaleHi = 1.26f; break;
-      case HabitatKind::BushCompact:   targetShrubs = 1; isSingleBush = true;  baseScaleLo = 0.88f; baseScaleHi = 1.04f; break;
+      case HabitatKind::BushSapling:   targetShrubs = 1; isSingleBush = true;  baseScaleLo = 1.12f; baseScaleHi = 1.24f; break;
+      case HabitatKind::BushCompact:   targetShrubs = 1; isSingleBush = true;  baseScaleLo = 0.90f; baseScaleHi = 1.05f; break;
       default: continue;
       }
 
@@ -539,7 +569,8 @@ std::vector<ForestField::Placement> ForestField::plan(const std::vector<HabitatI
       const Species sp = pickWoodySpecies(h.kind, rng);
       const float sc   = std::clamp(scMul * rng.range(baseScaleLo, baseScaleHi), 0.55f, 1.85f);
       const float reach    = speciesReachCm(sp) * sc;
-      const float reserved = reach + BushSwayMarginCm;
+      const float core     = reach * BushCoreRatio;
+      const float reserved = core + BushSwayMarginCm;
 
       float cx = h.pos.x, cz = h.pos.z;
       if(attempt == 0) {
@@ -553,8 +584,8 @@ std::vector<ForestField::Placement> ForestField::plan(const std::vector<HabitatI
         sampleOrientedEllipse(h, jRx, jRz, attempt, maxAttempts, rng, cx, cz);
         } else {
         // Inset multi-bush belt/hedgerow centers by plant reach so outer foliage stays inside original bounds.
-        const float cRx = std::max(15.f, rx - reach);
-        const float cRz = std::max(35.f, rz - reach);
+        const float cRx = std::max(15.f, rx - reach * 0.80f);
+        const float cRz = std::max(35.f, rz - reach * 0.80f);
         sampleOrientedEllipse(h, cRx, cRz, attempt, maxAttempts, rng, cx, cz);
         }
 
@@ -574,6 +605,7 @@ std::vector<ForestField::Placement> ForestField::plan(const std::vector<HabitatI
       p.rollRad    = roll  + rng.range(-0.04f, 0.04f);
       p.scale      = sc;
       p.reachCm    = reach;
+      p.coreCm     = core;
       p.reservedCm = reserved;
       p.layer      = 2u;
       out.push_back(p);
@@ -589,13 +621,13 @@ std::vector<ForestField::Placement> ForestField::plan(const std::vector<HabitatI
     int targetGround = 0;
     bool anchorCenter = false;
     switch(h.kind) {
-      case HabitatKind::FernCarpetLarge: targetGround = 14; break;
-      case HabitatKind::FernCarpet:      targetGround = 12; break;
-      case HabitatKind::GrassGroup:      targetGround = 7;  break;
-      case HabitatKind::FernCluster:     targetGround = 2; anchorCenter = true; break;
-      case HabitatKind::FernSmall:       targetGround = 2; anchorCenter = true; break;
-      case HabitatKind::FernBracken:     targetGround = 2; anchorCenter = true; break;
-      case HabitatKind::FernCreeping:    targetGround = 2; anchorCenter = true; break;
+      case HabitatKind::FernCarpetLarge: targetGround = 18; break;
+      case HabitatKind::FernCarpet:      targetGround = 16; break;
+      case HabitatKind::GrassGroup:      targetGround = 8;  break;
+      case HabitatKind::FernCluster:     targetGround = 4; anchorCenter = true; break;
+      case HabitatKind::FernSmall:       targetGround = 4; anchorCenter = true; break;
+      case HabitatKind::FernBracken:     targetGround = 4; anchorCenter = true; break;
+      case HabitatKind::FernCreeping:    targetGround = 3; anchorCenter = true; break;
       default: break;
       }
     if(targetGround <= 0)
@@ -614,15 +646,16 @@ std::vector<ForestField::Placement> ForestField::plan(const std::vector<HabitatI
       const Species sp = pickGroundSpecies(h.kind, rng);
       const float sc   = std::clamp(scMul * rng.range(0.92f, 1.12f), 0.55f, 1.85f);
       const float reach    = speciesReachCm(sp) * sc;
-      const float reserved = reach + GroundSwayMarginCm;
+      const float core     = reach * GroundCoreRatio;
+      const float reserved = core + GroundSwayMarginCm;
 
       float cx = h.pos.x, cz = h.pos.z;
       if(attempt == 0 && anchorCenter) {
         cx = h.pos.x;
         cz = h.pos.z;
         } else {
-        const float cRx = std::max(25.f, rx - reach * 0.55f);
-        const float cRz = std::max(25.f, rz - reach * 0.55f);
+        const float cRx = std::max(25.f, rx - core * 0.70f);
+        const float cRz = std::max(25.f, rz - core * 0.70f);
         sampleOrientedEllipse(h, cRx, cRz, attempt, maxAttempts, rng, cx, cz);
         }
 
@@ -642,6 +675,7 @@ std::vector<ForestField::Placement> ForestField::plan(const std::vector<HabitatI
       p.rollRad    = roll  + rng.range(-0.05f, 0.05f);
       p.scale      = sc;
       p.reachCm    = reach;
+      p.coreCm     = core;
       p.reservedCm = reserved;
       p.layer      = 3u;
       out.push_back(p);
@@ -736,6 +770,7 @@ void ForestField::update(const WaterShore& shore, MeshObjects& objGroup,
     }
 
   const bool active = foliageAutoEnabled && envFieldEnabled() && packAvailable;
+  Grass::setForestFernsSuppressed(active);
   if(!active) {
     if(builtActive || !spawned.empty()) {
       spawned.clear();
