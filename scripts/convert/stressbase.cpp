@@ -11,6 +11,8 @@
 #include "physics/worldcollisionbundle.h"
 #include "worldchunkcook.h"
 #include "worldchunksruntime.h"
+#include "worldfartilebuild.h"
+#include "worldfartilebundle.h"
 
 #include <rapidjson/document.h>
 #include <rapidjson/stringbuffer.h>
@@ -33,7 +35,7 @@ namespace fs = std::filesystem;
 namespace StressBase {
 
 const char* const usage =
-  "       content-convert stress-base <ready base> <out dir> --subdivide 0..3 [--meshes 0..3] [--no-collision-mesh]\n"
+  "       content-convert stress-base <ready base> <out dir> --subdivide 0..3 [--meshes 0..3] [--no-collision-mesh] [--no-far-tiles]\n"
   "       content-convert verify-stress-base <source base> <stress copy>\n";
 
 namespace {
@@ -113,7 +115,7 @@ bool writtenWorldFile(const fs::path& relative, const std::set<std::string>& wor
      ++it==relative.end())
     return false;
   return *it=="chunks" || *it=="world.json" || *it=="unreferenced.bin" ||
-         *it==wci::FileName || *it==wcl::FileName || *it==wcol::FileName;
+         *it==wci::FileName || *it==wcl::FileName || *it==wcol::FileName || *it==wft::FileName;
   }
 
 // writeWorldChunks leaves out the archive index the import adds after it (baseimport.cpp,
@@ -154,7 +156,8 @@ void checkSource(const fs::path& base, BaseImport::Identity& identity) {
   require(BaseImport::matches(base,identity,false,&reason),"the source base is not ready: "+reason);
   }
 
-int build(const fs::path& baseArg, const fs::path& outArg, int subdivide, int meshLevel, bool buildCollisionMesh = true) {
+int build(const fs::path& baseArg, const fs::path& outArg, int subdivide, int meshLevel,
+          bool buildCollisionMesh = true, bool buildFarTiles = true) {
   const auto started = std::chrono::steady_clock::now();
   require(subdivide>=0 && subdivide<=maxSubdivide,"--subdivide must be 0..3");
   require(meshLevel>=0 && meshLevel<=maxSubdivide,"--meshes must be 0..3");
@@ -266,6 +269,15 @@ int build(const fs::path& baseArg, const fs::path& outArg, int subdivide, int me
                   << " triangles, " << col.inputVertices << " -> " << col.outputVertices
                   << " vertices, max_err " << std::fixed << std::setprecision(3) << col.maxErrorCm
                   << " cm, " << col.bytes << " bytes (" << std::setprecision(1) << col.ms << " ms)" << std::endl;
+        }
+      if(buildFarTiles && subdivide>0) {
+        FarTileBuildOptions fopts;
+        const auto ft = cookFarTileBundle(out/"worlds"/c.name,{},{},fopts);
+        std::cout << c.name << " fartiles.wft: " << ft.tileCount << " tiles (" << ft.cellCount << " cells), "
+                  << ft.inputTriangles << " -> " << ft.outputTriangles << " triangles, "
+                  << ft.inputVertices << " -> " << ft.outputVertices << " vertices, max_err "
+                  << std::fixed << std::setprecision(3) << ft.maxErrorCm << " cm, "
+                  << ft.bytes << " bytes (" << std::setprecision(1) << ft.ms << " ms)" << std::endl;
         }
       }
 
@@ -708,14 +720,20 @@ std::optional<int> run(const std::vector<std::string>& args) {
   if(args.empty())
     return std::nullopt;
   if(args[0]=="stress-base") {
-    // --subdivide N is required, --meshes M is optional and defaults to N, --no-collision-mesh skips collision.wcol.
+    // --subdivide N is required, --meshes M is optional and defaults to N.
     std::map<std::string,int> levels;
     bool buildCollisionMesh = true;
+    bool buildFarTiles      = true;
     bool ok = args.size()>=5;
     for(size_t i=3; ok && i<args.size();) {
       const auto& flag = args[i];
       if(flag=="--no-collision-mesh") {
         buildCollisionMesh = false;
+        ++i;
+        continue;
+        }
+      if(flag=="--no-far-tiles") {
+        buildFarTiles = false;
         ++i;
         continue;
         }
@@ -736,7 +754,8 @@ std::optional<int> run(const std::vector<std::string>& args) {
       return 2;
       }
     const int n = levels["--subdivide"];
-    return build(args[1],args[2],n,levels.count("--meshes")!=0 ? levels["--meshes"] : n,buildCollisionMesh);
+    return build(args[1],args[2],n,levels.count("--meshes")!=0 ? levels["--meshes"] : n,
+                 buildCollisionMesh,buildFarTiles);
     }
   if(args[0]=="verify-stress-base") {
     if(args.size()!=3) {

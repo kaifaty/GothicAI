@@ -258,6 +258,15 @@ void CookedChunkSource::setResident(size_t cell, bool resident) const {
     }
   }
 
+void CookedChunkSource::evictHierarchy(size_t cell) const {
+  if(cell>=residentHierarchies.size())
+    return;
+  std::lock_guard lock(residencyMutex);
+  auto& state = residentHierarchies[cell];
+  state.generation += 2;
+  state.chunk.reset();
+  }
+
 std::shared_ptr<const CookedChunk> CookedChunkSource::clusterHierarchy(size_t cell) const {
   if(residentHierarchies.empty())
     return {};
