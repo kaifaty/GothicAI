@@ -52,21 +52,62 @@ inline bool setBenchPack(std::string_view text) {
   return true;
   }
 
+// Extended link modes stored at the tail of packIndices(pack):
+//   1..4: regular tapered strips (2*s + 1 verts, 2*s - 1 tris)
+//   5:    3 crossed 2-segment curved 3D cards (18 verts, 12 tris) — near 3D wildflowers/forbs/panicles
+//   6:    2 crossed 1-segment curved 3D cards (8 verts,  4 tris)  — mid/far 3D flora LOD
+//   7:    6-segment silky-smooth tapered grass blade (13 verts, 11 tris) — ultra-near (<4.5 m) eliminates polygonal kinks
+constexpr uint8_t Flora3DNearLink = 5;
+constexpr uint8_t Flora3DFarLink  = 6;
+constexpr uint8_t UltraNearLink   = 7;
+constexpr uint8_t MaxLinkModes    = 7;
+
+constexpr size_t packTrisPerBlade(uint8_t links) {
+  if(links == Flora3DNearLink)
+    return 12;
+  if(links == Flora3DFarLink)
+    return 4;
+  if(links == UltraNearLink)
+    return 11;
+  return size_t(2*links - 1);
+  }
+
+constexpr size_t packVertsPerBlade(uint8_t links) {
+  if(links == Flora3DNearLink)
+    return 18;
+  if(links == Flora3DFarLink)
+    return 8;
+  if(links == UltraNearLink)
+    return 13;
+  return size_t(2*links + 1);
+  }
+
 constexpr size_t packIndexCount(uint8_t links, uint32_t pack) {
-  return size_t(2*links-1)*3*pack;
+  return packTrisPerBlade(links)*3*pack;
   }
 
 constexpr size_t packIndexOffset(uint8_t links, uint32_t pack) {
-  size_t at = 0;
-  for(uint8_t s=MaxSegments; s>links; --s)
-    at += packIndexCount(s, pack);
+  if(links <= MaxSegments) {
+    size_t at = 0;
+    for(uint8_t s=MaxSegments; s>links; --s)
+      at += packIndexCount(s, pack);
+    return at;
+    }
+  size_t at = packIndexOffset(0, pack);
+  if(links == Flora3DNearLink)
+    return at;
+  at += packIndexCount(Flora3DNearLink, pack);
+  if(links == Flora3DFarLink)
+    return at;
+  at += packIndexCount(Flora3DFarLink, pack);
   return at;
   }
 
 inline std::vector<uint16_t> packIndices(uint32_t pack) {
-  static_assert(PackSizes.back()*(2*MaxSegments+1)-1 <= std::numeric_limits<uint16_t>::max());
+  static_assert(PackSizes.back()*packVertsPerBlade(Flora3DNearLink)-1 <= std::numeric_limits<uint16_t>::max());
   std::vector<uint16_t> index;
-  index.reserve(packIndexOffset(0, pack));
+  index.reserve(packIndexOffset(0, pack) + packIndexCount(Flora3DNearLink, pack)
+                + packIndexCount(Flora3DFarLink, pack) + packIndexCount(UltraNearLink, pack));
   for(uint8_t s=MaxSegments; s>=1; --s) {
     for(uint32_t copy=0; copy<pack; ++copy) {
       const uint32_t first = copy*(2*s+1);
@@ -79,6 +120,39 @@ inline std::vector<uint16_t> packIndices(uint32_t pack) {
       const uint16_t tip[] = {uint16_t(v), uint16_t(v+1), uint16_t(v+2)};
       index.insert(index.end(), std::begin(tip), std::end(tip));
       }
+    }
+  // Mode 5 (Flora3DNearLink): 3 crossed curved 2-segment cards per plant (6 verts, 4 tris each -> 18 verts, 12 tris)
+  for(uint32_t copy=0; copy<pack; ++copy) {
+    const uint32_t base = copy*18u;
+    for(uint32_t card=0; card<3u; ++card) {
+      const uint32_t c0 = base + card*6u;
+      for(uint32_t seg=0; seg<2u; ++seg) {
+        const uint32_t v = c0 + seg*2u;
+        const uint16_t quad[] = {uint16_t(v), uint16_t(v+1), uint16_t(v+2), uint16_t(v+1), uint16_t(v+3), uint16_t(v+2)};
+        index.insert(index.end(), std::begin(quad), std::end(quad));
+        }
+      }
+    }
+  // Mode 6 (Flora3DFarLink): 2 crossed curved 1-segment cards per plant (4 verts, 2 tris each -> 8 verts, 4 tris)
+  for(uint32_t copy=0; copy<pack; ++copy) {
+    const uint32_t base = copy*8u;
+    for(uint32_t card=0; card<2u; ++card) {
+      const uint32_t v = base + card*4u;
+      const uint16_t quad[] = {uint16_t(v), uint16_t(v+1), uint16_t(v+2), uint16_t(v+1), uint16_t(v+3), uint16_t(v+2)};
+      index.insert(index.end(), std::begin(quad), std::end(quad));
+      }
+    }
+  // Mode 7 (UltraNearLink): 6-segment silky-smooth tapered grass blade (13 verts, 11 tris) for <4.5 m close-up
+  for(uint32_t copy=0; copy<pack; ++copy) {
+    const uint32_t first = copy*13u;
+    for(uint32_t k=0; k<5u; ++k) {
+      const uint32_t v = first+2*k;
+      const uint16_t quad[] = {uint16_t(v), uint16_t(v+1), uint16_t(v+2), uint16_t(v+1), uint16_t(v+3), uint16_t(v+2)};
+      index.insert(index.end(), std::begin(quad), std::end(quad));
+      }
+    const uint32_t v = first+10u;
+    const uint16_t tip[] = {uint16_t(v), uint16_t(v+1), uint16_t(v+2)};
+    index.insert(index.end(), std::begin(tip), std::end(tip));
     }
   return index;
   }

@@ -287,7 +287,13 @@ void main(void) {
   vec3  shadowNormal = normal;
   if(((orm.a>0.5 && !isFlat) || (scene.viewFlags2 & VF2_FOLIAGE_AUTO)!=0u) && isGBufFoliage(diff.a)) {
     const vec4 pos = worldPos(d);
-    through = foliageThrough(ormG.b, normal, normalize(scene.camPos - pos.xyz/pos.w), scene.sunDir);
+    const vec3 viewDir = normalize(scene.camPos - pos.xyz/pos.w);
+    through = foliageThrough(ormG.b, normal, viewDir, scene.sunDir);
+    if(isGBufGrass(diff.a)) {
+      // Thin grass blades transmit warm diffuse sunlight even under side/overhead sun (prevents dark backlit silhouettes)
+      const float backNdotL = max(-dot(scene.sunDir, normal), 0.0);
+      through += ormG.b * backNdotL * 0.45;
+      }
     if(through>0.0 && dot(scene.sunDir,normal)<0.0) {
       shadowNormal = -normal;
 #if defined(VIRTUAL_SHADOW)

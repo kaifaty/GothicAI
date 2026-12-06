@@ -81,8 +81,8 @@ vec3 grassPaintCells(vec2 xz) {
 // in the grass and what the eye meets from the side is the lit upper half
 const float GrassRoughness   = 0.62;
 const float GrassRootShade   = 0.30;                     // deep turf grounding at the soil line
-const vec3  GrassTipGreen    = vec3(1.06, 1.24, 0.80);   // natural olive-green tip (no neon lime cast)
-const vec3  GrassTipStraw    = vec3(1.38, 1.26, 0.82);
+const vec3  GrassTipGreen    = vec3(0.96, 1.24, 0.70);   // vibrant living meadow green tip (zero chalky washout)
+const vec3  GrassTipStraw    = vec3(1.18, 1.04, 0.56);   // warm golden-ochre hay tip (never bleached white)
 const float GrassRootAo      = 0.24;
 const float GrassWidth       = 1.04;                     // cm at the root, and per step of the blade's four bits
 const float GrassWidthStep   = 0.085;

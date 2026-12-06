@@ -54,11 +54,12 @@ layout(location = 3) out vec3 outPrevStatic; // as Varyings of materials_common.
 layout(location = 4) out vec3 outPrevDelta;
 layout(location = 5) out vec3 outRoot;       // on a ground with its own layers: the sward under the root
 #if defined(GRASS_PLAIN)
-layout(location = 6) out float outSide;      // -0.5..+0.5 across the blade width (0 at tip) for midrib & edge shading
+layout(location = 6) out vec4  outBlade;     // x: atlas U (4 strips), y: t along blade, z: side (-0.5..+0.5), w: tex weight
 #else
-layout(location = 6) out vec4 outEar;        // a stalk's ear (grassEarCard): cm across, the share of its length, how close, its length
+layout(location = 6) out vec4  outEar;       // ear/procedural flora, or 3D flora atlas (x=U, y=V, z=2.0, w=species)
 #endif
-layout(location = 7) out vec4 outEnv;        // EnvField: r=fireHeat, g=burn, b=frost, a=updraft
+layout(location = 7) out vec4  outEnv;       // EnvField: r=fireHeat, g=burn, b=frost, a=updraft
+layout(location = 8) out vec3  outTangent;   // analytical width tangent for noise-free tangent-space normal map
 
 out gl_PerVertex {
   vec4 gl_Position;
@@ -112,16 +113,19 @@ Tilt bladeTilt(vec2 fwd, float lean0, float height, float tuft, float own, float
   Tilt r;
   const float rest = tan(lean0);
   if(archScale > 0.0) {
-    // Natural cantilever blade curve: smooth curvature distributed across all 4 links (no polygonal knee kinks),
-    // with ~22% of taller blades arching cleanly to horizontal / gentle overhang (~90..102 deg).
-    const float hFlex     = clamp((height - 4.0) / 22.0, 0.28, 1.30);
+    // Natural cantilever blade curve with organic 3D sideways curl (breaks rigid parallel-quill alignment).
+    // Short shoots fan wildly in all directions; tall blades arch smoothly to horizontal / gentle overhang (~105 deg).
+    const float hFlex     = clamp((height - 3.0) / 22.0, 0.34, 1.35);
     const float randArch  = fract(own * 7.31 + tuft * 3.17);
     const float randDroop = fract(own * 13.73 + tuft * 5.41);
-    const float extraOver = randDroop > 0.78 ? 0.30 * (randDroop - 0.78) * 4.54 : 0.0;
-    r.a     = fwd * (rest * 0.24);
-    r.b     = fwd * (rest * 0.60) + bendVec;
-    r.c     = fwd * (rest * 0.45 + 0.30 * archScale * hFlex * (0.45 + 0.95 * randArch));
-    r.droop = archScale * hFlex * (0.16 + 0.34 * randArch + extraOver);
+    const float randCurl  = fract(own * 19.87 + tuft * 11.23) - 0.5;
+    const float extraOver = randDroop > 0.78 ? 0.24 * (randDroop - 0.78) * 4.54 : 0.0;
+    const vec2  sideDir   = vec2(-fwd.y, fwd.x);
+    const vec2  curlVec   = sideDir * (randCurl * archScale * (0.28 + 0.38 * hFlex));
+    r.a     = fwd * (rest * 0.26);
+    r.b     = fwd * (rest * 0.58) + curlVec * 0.50 + bendVec;
+    r.c     = fwd * (rest * 0.42 + 0.28 * archScale * hFlex * (0.45 + 0.90 * randArch)) + curlVec;
+    r.droop = archScale * hFlex * (0.15 + 0.30 * randArch + extraOver);
     } else {
     r.a     = fwd * (rest * 0.35);
     r.b     = fwd * (rest * 0.9) + bendVec;
@@ -172,7 +176,7 @@ vec3 bladeDir(Tilt tilt, float t) {
     return normalize(vec3(v.x, 1.0, v.y));
     }
   const float r   = length(v);
-  const float ang = min(atan(r) + tilt.droop * t * (0.45 + 0.55 * t), 1.78);
+  const float ang = min(atan(r) + tilt.droop * t * (0.45 + 0.55 * t), 1.66);
   const vec2  hd  = r > 1e-4 ? v / r : vec2(1.0, 0.0);
   const float sA  = sin(ang);
   return vec3(hd.x * sA, cos(ang), hd.y * sA);
@@ -215,24 +219,26 @@ void hideBlade() {
   outPrevDelta  = vec3(0);
   outRoot       = vec3(0);
 #if defined(GRASS_PLAIN)
-  outSide       = 0.0;
+  outBlade      = vec4(0);
 #else
   outEar        = vec4(0);
 #endif
   outEnv        = vec4(0);
+  outTangent    = vec3(1,0,0);
   }
 
 void main() {
   const uint inst     = uint(gl_InstanceIndex);
   const bool isPacked = push.pack!=1u;
-  const int n = int(push.segments);
+  const int  n        = int(push.segments & 0xFFu);
+  const bool bladeTex = (push.segments & 0x100u)!=0u;
+  const int  verts    = (n == 5) ? 18 : ((n == 6) ? 8 : ((n == 7) ? 13 : (2*n + 1)));
   int vertex = gl_VertexIndex;
   uint bladeIndex;
 #if defined(GRASS_GPU_CULL)
   const uvec2 window = windows[push.table];
   uint at = inst*push.pack;
   if(isPacked) {
-    const int verts = 2*n+1;
     const int copy  = vertex/verts;
     vertex -= copy*verts;
     at += uint(copy);
@@ -255,7 +261,6 @@ void main() {
   const uint bladeOffset = span[at+1u];
   bladeIndex = inst + bladeOffset;
   if(isPacked) {
-    const int verts = 2*n+1;
     const int copy  = vertex/verts;
     vertex -= copy*verts;
     bladeIndex = inst*push.pack + uint(copy) + bladeOffset;
@@ -267,8 +272,8 @@ void main() {
 #endif
   const uvec4 b = blade[bladeIndex];
 
-  const vec3  root   = grassBladeRoot(b, push.origin.xyz);
-  const float lean0  = radians(8.0 + float(b.x >> 28)*(40.0/15.0));
+  vec3        root   = grassBladeRoot(b, push.origin.xyz);
+  float       lean0  = radians(8.0 + float(b.x >> 28)*(40.0/15.0));
   const float rank   = grassBladeRank(b);
   const float facing = float(b.z & 0xFFu)*(6.2831853/256.0);
   const float tuft   = float((b.z >> 8) & 0xFFu)/256.0;
@@ -276,6 +281,10 @@ void main() {
   const vec3  gn     = vec3(gxz.x, sqrt(max(1.0 - dot(gxz,gxz), 0.04)), gxz.y);
   const vec2  uv     = vec2(float(b.w & 0xFFFu), float((b.w >> 12) & 0xFFFu))/4096.0;
   const float dry    = float(b.w >> 28)/15.0;
+#if defined(GRASS_PLAIN)
+  const GrassRosette ros = grassMicroRosette(root, gn, push.kind, rank, tuft);
+  root = ros.root;
+#endif
 #if !defined(GRASS_PLAIN)
   const bool  ear    = push.kind==GrassKindEar;
   const bool  flower = push.kind==GrassKindFlower;
@@ -287,6 +296,10 @@ void main() {
   const vec4  ring = grassBladeRing(push.shape, scene.grassRing);
   const float d    = distance(root, scene.camPos);
   float       height = grassBladeHeight(b, push.kind, rank, ring, d);
+#if defined(GRASS_PLAIN)
+  // Coherent tussock height + taller upright heart / shorter fanning outer rim inside each micro-rosette
+  height *= ros.hScale * mix(1.08, 0.84, ros.rim);
+#endif
   const uint  partsOff = grassPartsOff(ring.w);
 #if !defined(GRASS_GPU_CULL)
   if(!grassBladeGrown(height, ring, partsOff)) {
@@ -297,17 +310,31 @@ void main() {
   const float depth     = (scene.viewProject*vec4(root,1.0)).w;
   const float widen     = grassBladeWiden(d, ring.x), thin = grassBladeThin(depth, scene.project[1][1], scene.screenRes.y);
   const float nearMask  = 1.0 - smoothstep(280.0, 1150.0, d);
-  // Up close (< 11 m), genuine slender botanical grass proportions (~20:1..38:1); smoothly restores full coverage far away
-  const float nearSlim  = mix(1.0, push.shape.x>0.0 ? 0.72 : mix(0.56, 0.74, clamp((height - 10.0)/26.0, 0.0, 1.0)), nearMask);
+  // Height-proportional slender near width: short 6..12 cm shoots become delicate narrow sprouts (never stubby
+  // porcupine quills!), while tall blades stay graceful ribbons and far coverage restores to 1.0x beyond 11.5 m.
+  const float hSlim     = mix(0.32, 0.74, clamp((height - 5.0)/24.0, 0.0, 1.0));
+  const float nearSlim  = mix(1.0, push.shape.x>0.0 ? mix(0.48, 0.74, clamp((height - 4.0)/12.0, 0.0, 1.0)) : hSlim, nearMask);
   const float width     = max(grassBladeWidth(b, push.shape)*nearSlim*widen, thin);
 
-  // the vertex: two at each link, one at the tip
-  int   k    = min(vertex >> 1, n);
-  float t    = float(k)/float(n);
-  float side = k==n ? 0.0 : ((vertex & 1)==0 ? -0.5 : 0.5);
+  // the vertex: two at each link, one at the tip (mode 7 = 6 smooth segments within 4.5 m)
+  const int nSeg = (n == 7) ? 6 : min(n, 4);
+  int   k    = min(vertex >> 1, nSeg);
+  float t    = float(k)/float(nSeg);
+  float side = k==nSeg ? 0.0 : ((vertex & 1)==0 ? -0.5 : 0.5);
 
-  // the strip's width is never edge-on to the eye (relaxed near the camera for true 3D depth instead of flat stickers)
-  const vec2  fwd   = vec2(cos(facing), sin(facing));
+  // Organic rosette outward fan for plain grass: outer blades fan radially away from the tussock crown
+  // with extra outward lean, while inner shoots arch taller and fuller — breaks isolated grid/quill alignment.
+#if defined(GRASS_PLAIN)
+  const float shortMask = 1.0 - smoothstep(10.0, 22.0, height);
+  const float splayHash = fract(rank * 37.19 + tuft * 13.43) - 0.5;
+  const float rosAng    = atan(ros.outDir.y, ros.outDir.x) + splayHash * mix(0.95, 1.85, shortMask);
+  const vec2  rosFwd    = vec2(cos(rosAng), sin(rosAng));
+  const vec2  origFwd   = vec2(cos(facing), sin(facing));
+  const vec2  fwd       = normalize(mix(origFwd, rosFwd, push.kind == 1u ? 0.55 : mix(0.65, 0.92, ros.rim)));
+  lean0                 = clamp(lean0 + radians(mix(-3.0, 14.0, ros.rim) + shortMask * 5.0), radians(6.0), radians(56.0));
+#else
+  const vec2  fwd       = vec2(cos(facing), sin(facing));
+#endif
   const vec2  eye   = normalize(scene.camPos.xz - root.xz + vec2(1e-3,0.0));
   const vec2  perp  = vec2(-eye.y, eye.x);
   const vec2  s0    = vec2(-fwd.y, fwd.x);
@@ -333,9 +360,14 @@ void main() {
   const Tilt  tilt  = bladeTilt(fwd, lean0, height, tuft, rank, still, archScale, windE, scene.foliagePhase,
                                 scene.foliageSwing, loc, root, bendCur);
   vec3        dir   = bladeDir(tilt, t);
-  vec3        stem  = bladePoint(tilt, k, n, height);
-  float       across = (n==1) ? width : (k==n ? 0.0 : max(width * grassBladeProfile(t), thin * mix(0.95, 0.58, t)));
+  vec3        stem  = bladePoint(tilt, k, nSeg, height);
+  float       across = (nSeg==1) ? width : (k==nSeg ? 0.0 : max(width * grassBladeProfile(t), thin * mix(0.95, 0.58, t)));
 #if !defined(GRASS_PLAIN)
+  const bool  flora3d = flower && bladeTex && (n == 5 || n == 6);
+  vec3        floraOff = vec3(0.0);
+  float       floraHScale = 1.0;
+  vec3        floraCardUp = vec3(0.0, 1.0, 0.0);
+  outTangent = sideV;
   // a stalk with an ear: its own nodes and widths, the ear hangs over by the blade's three bits
   const float droop = mix(GrassEarDroopMin, GrassEarDroopMax, float((b.w >> 24) & 0xFu)/7.0);
   // seen close a stalk of four links has its ear as a card (grassEarCard)
@@ -354,6 +386,57 @@ void main() {
     across= e.width;
     sideV = grassEarAxis(dir, scene.camPos - (root+stem), sideV);
     outEar = vec4(side*across, (t-GrassEarFrom)/(1.0-GrassEarFrom), close, height*(1.0-GrassEarFrom));
+    } else if(flora3d) {
+    // 3D cupped botanical bouquet (mode 5: 3 curved 2-seg cards at 0/120/240 deg; mode 6: 2 curved 1-seg cards)
+    const uint  sp       = b.w >> 28;
+    const int   vPerCard = (n == 5) ? 6 : 4;
+    const int   nSegs    = (n == 5) ? 2 : 1;
+    const int   card     = vertex / vPerCard;
+    const int   cv       = vertex - card * vPerCard;
+    const int   row      = cv >> 1;
+    const int   col      = cv & 1;
+    k    = row;
+    t    = float(row) / float(nSegs);
+    side = (col == 0) ? -0.5 : 0.5;
+
+    const bool  isBroadleaf = (sp == 10u || sp == 11u);
+    const bool  isPanicle   = (sp == 15u);
+    const float sizeJit     = 0.84 + 0.34 * float((b.w >> 24) & 0xFu) / 15.0;
+    const float cardHash    = fract(rank * 31.73 + float(card) * 0.371 + tuft * 7.13);
+    const float yawStep     = (n == 5) ? 2.0943951 : 1.5707963;
+    const float yaw         = facing + float(card) * yawStep + (cardHash - 0.5) * 0.30;
+    const vec3  cardT       = vec3(cos(yaw), 0.0, sin(yaw));
+    const vec3  cardOut     = vec3(-sin(yaw), 0.0, cos(yaw));
+
+    floraHScale             = sizeJit * (card == 0 ? 1.06 : (card == 1 ? 0.96 : 0.86));
+    const float cardH       = height * floraHScale;
+    const float aspect      = isBroadleaf ? 0.86 : (isPanicle ? 0.44 : 0.52);
+    const float cardW       = max(cardH * aspect, thin * 2.0);
+    // Outward chalice bow: keeps flowers & broadleaf rosettes volumetric even when viewed from steep overhead angles
+    const float outA        = isBroadleaf ? 0.28 : (isPanicle ? 0.10 : 0.15);
+    const float outB        = isBroadleaf ? 0.32 : (isPanicle ? 0.22 : 0.17);
+    const float outBend     = (outA * t + outB * t * t) * cardH;
+    const float outSlope    = outA + 2.0 * outB * t;
+    // Slight per-card radial crown offset + backward edge cupping so cards never slice in a flat artificial '+' cross
+    const float crownOff    = (n == 5 ? 1.15 : 0.65) * (isBroadleaf ? 1.45 : 1.0);
+    const float cupBack     = -0.055 * cardW * (abs(side) * 2.0);
+    floraOff                = cardOut * (crownOff + outBend + cupBack);
+
+    dir         = bladeDir(tilt, t);
+    stem        = bladePointAt(tilt, t, max(row, 1), cardH) + floraOff;
+    across      = cardW;
+    sideV       = cardT;
+    floraCardUp = normalize(dir + cardOut * outSlope);
+
+    const bool  flipU   = (card == 1);
+    const float uLocal  = flipU ? (1.0 - float(col)) : float(col);
+    const int   cell    = grassFlora3dCell(sp);
+    const float cellCol = float(cell & 3);
+    const float cellRow = float(cell >> 2);
+    const float atlasU  = (cellCol + mix(0.015, 0.985, uLocal)) * 0.25;
+    const float atlasV  = (cellRow + mix(0.010, 0.990, 1.0 - t)) * 0.50;
+    outTangent          = flipU ? -cardT : cardT;
+    outEar              = vec4(atlasU, atlasV, 2.0, float(sp));
     } else if(flower) {
     const float closeFl = 1.0 - smoothstep(1400.0, 2800.0, d);
     const float headW   = max(GrassFlowerCardWidth * (0.72 + 0.38 * float((b.w >> 24) & 0xFu) / 15.0) * mix(0.65, 1.0, closeFl), thin);
@@ -395,7 +478,7 @@ void main() {
     }
 #else
   // Gentle spiral twist around the blade tangent in the near zone (peaks mid-blade, never twists tip edge-on)
-  if(n >= 2 && nearMask > 0.001) {
+  if(nSeg >= 2 && nearMask > 0.001) {
     const float twHash = fract(rank * 17.37 + tuft * 9.13);
     const float twSign = twHash >= 0.5 ? 1.0 : -1.0;
     const float twAng  = nearMask * twSign * mix(0.20, 0.62, fract(twHash * 2.0)) * t * (1.25 - 0.35 * t);
@@ -407,7 +490,7 @@ void main() {
       sideV = sOrtho * cos(twAng) + bNorm * sin(twAng);
       }
     }
-  outSide = side;
+  outTangent = sideV;
 #endif
   const vec3  off   = sideV*(side*across);
   const vec3  pos   = root + stem + off;
@@ -428,11 +511,13 @@ void main() {
 #if !defined(GRASS_PLAIN)
     if(ear)
       stemPrev = grassEarPoint(tiltP, fwd, droop, k, n, top, heightPrev);
+    else if(flora3d)
+      stemPrev = bladePointAt(tiltP, t, max(k, 1), heightPrev * floraHScale) + floraOff;
     else if(flower || cat)
       stemPrev = bladePointAt(tiltP, t, max(k, 1), heightPrev);
     else
 #endif
-      stemPrev = bladePoint(tiltP, k, n, heightPrev);
+      stemPrev = bladePoint(tiltP, k, nSeg, heightPrev);
     const vec3 prev  = root + stemPrev + off;
     outPrevStatic = (scene.reprojectClip*clip).xyw;
     outPrevDelta  = (scene.viewProjectPrev*vec4(prev - pos,0.0)).xyw;
@@ -456,29 +541,50 @@ void main() {
   vec3 rootCol   = own ? textureLod(sward, root.xz*push.swardK, max(float(textureQueryLevels(sward)) - 6.0, 0.0)).rgb : groundCol;
   float bladeDry = dry;
 #if defined(GRASS_PLAIN)
-  // Per-blade biological diversity inside every tuft: intermix young dark-green shoots, olive mature blades,
-  // and ~15% individual dry/straw stems (mean tint ~1.00 so distant meadow tone is unchanged)
+  // Per-blade biological diversity inside every tuft: intermix young dark-green shoots, lush mature blades,
+  // and ~10% warm golden-straw stems (mean tint ~1.00 so distant meadow tone stays rich and never washes white)
   const float colHash1  = fract(rank * 29.13 + tuft * 11.71 + facing * 1.37);
   const float colHash2  = fract(rank * 43.71 + tuft * 23.19);
-  bladeDry              = colHash1 > 0.85 ? max(dry, mix(0.65, 1.0, (colHash1 - 0.85) * (1.0 / 0.15)))
-                        : (colHash1 < 0.18 ? dry * 0.35 : clamp(dry + (colHash1 - 0.5) * 0.24, 0.0, 1.0));
-  const float valJitter = mix(0.86, 1.13, colHash2);
-  const vec3  hueShift  = mix(vec3(0.95, 1.03, 0.94), vec3(1.06, 0.98, 0.90), colHash1);
+  bladeDry              = colHash1 > 0.90 ? max(dry, mix(0.55, 0.88, (colHash1 - 0.90) * (1.0 / 0.10)))
+                        : (colHash1 < 0.22 ? dry * 0.28 : clamp(dry * 0.85 + (colHash1 - 0.5) * 0.18, 0.0, 0.85));
+  const float valJitter = mix(0.84, 1.12, colHash2);
+  const vec3  hueShift  = mix(vec3(0.92, 1.05, 0.90), vec3(1.05, 0.99, 0.86), colHash1);
   const vec3  bladeTint = mix(vec3(1.0), hueShift * valJitter, 0.45 + 0.55 * nearMask);
   groundCol *= bladeTint;
   rootCol   *= mix(1.0, valJitter, 0.35);
+  // Select 1 of 4 botanical PBR blade strips: strip 3 for senescent dry stalks, strips 0..2 for green/mature blades
+  const float stripIdx  = bladeDry > 0.76 ? 3.0 : (colHash2 < 0.44 ? 0.0 : (colHash2 < 0.76 ? 1.0 : 2.0));
+  const float atlasU    = (stripIdx + mix(0.10, 0.90, side + 0.5)) * 0.25;
+  outBlade              = vec4(atlasU, t, side, bladeTex ? 1.0 : 0.0);
 #endif
   outColor = vec4(groundCol, kindCode);
   outRoot  = rootCol;
   outShade = vec4(t, push.translucency, bladeDry, GrassLeanSheen*min(lean/(0.5*GrassLeanMaxTan), 1.0));
   outEnv   = env;
 
-  // Seamless ground-normal match at the root, transitioning to the twisted V-folded blade normal toward the tip
+  // Two-sided thin-leaf normal: face camera hemisphere for guaranteed noV>0 waxy GGX specular, with an upward
+  // sky-dome bias so upright blades catch overhead sun brightly without collapsing into dark silhouettes.
   vec3 face = cross(sideV, dir);
-  if(face.y<0.0)
+#if defined(GRASS_PLAIN)
+  const vec3 toCam = scene.camPos - pos;
+  if(dot(face, toCam) < 0.0)
     face = -face;
-  face = normalize(face + sideV*(side*2.15));
-  const float bladeN = mix(0.18, 0.72, t);
+  face = normalize(face + vec3(0.0, 0.72, 0.0) + sideV*(side*1.85));
+  const float bladeN = mix(0.22, 0.64, t);
+#else
+  float bladeN = mix(0.20, 0.52, t);
+  if(flora3d) {
+    face = normalize(cross(sideV, floraCardUp));
+    if(dot(face, scene.camPos - pos) < 0.0)
+      face = -face;
+    face = normalize(face + vec3(0.0, 0.35, 0.0));
+    bladeN = mix(0.35, 0.88, smoothstep(0.0, 0.30, t));
+    } else {
+    if(face.y < 0.0)
+      face = -face;
+    face = normalize(face + sideV*(side*1.55));
+    }
+#endif
   outNormal = normalize(mix(gn, face, bladeN) - vec3(tilt.lean.x, 0.0, tilt.lean.y)*(t*GrassNormalLean*0.5));
   if((partsOff & GrassPartNormal)!=0u)
     outNormal = gn;
