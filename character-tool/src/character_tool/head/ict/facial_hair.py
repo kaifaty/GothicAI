@@ -196,6 +196,60 @@ def _grow_surface_hugging_strands(roots, norms, flow_dirs, lengths, lift_deg, dr
     return pts
 
 
+def _barber_trim_mustache_strands(pts, ux_s, uz_s, lip_xmin, lip_xmax, wing_floor_z, rng,
+                                  overhang_m=0.0007, jitter_m=0.0005, min_len_m=0.0014):
+    """Barber-trim long combed mustache strands cleanly along the upper-lip vermilion border and wing floor.
+
+    Instead of deleting whole follicles whose tips reach the upper lip (which leaves bald holes and forces
+    stubby 2 mm fuzz), smoothly clip each strand at its exact intersection with the upper-lip curve (with
+    organic per-hair scissor feathering) and resample all k points evenly from root to trimmed tip.
+    """
+    n, k = pts.shape[:2]
+    if n == 0:
+        return pts, np.zeros(0, dtype=bool)
+    overhang = overhang_m + rng.normal(0.0, jitter_m, size=n)
+    wing_lim = wing_floor_z + rng.normal(0.0, jitter_m * 1.4, size=n)
+
+    px = pts[:, :, 0]
+    pz = pts[:, :, 2]
+    in_mouth_x = (px >= lip_xmin - 0.0006) & (px <= lip_xmax + 0.0006)
+    z_lip = np.interp(px, ux_s, uz_s) - overhang[:, None]
+    # Inside mouth X-span: trim along upper-lip contour; outside (descending wings): trim cleanly at wing floor
+    z_lim = np.where(in_mouth_x, z_lip, wing_lim[:, None])
+    signed = pz - z_lim  # >= 0 above trim line, < 0 crossed past trim line
+
+    out = pts.copy()
+    keep = np.ones(n, dtype=bool)
+    # Only process strands that actually cross below z_lim at any point s >= 1 (fast vectorized pre-filter)
+    crossed = np.any(signed[:, 1:] < 0.0, axis=1)
+    idxs = np.nonzero(crossed)[0]
+    t_grid = np.linspace(0.0, 1.0, k)
+    for i in idxs:
+        si = signed[i]
+        # Root itself is already below the trim line inside the mouth -> drop
+        if si[0] < -0.0004 and in_mouth_x[i, 0]:
+            keep[i] = False
+            continue
+        p = pts[i]
+        seg = np.linalg.norm(np.diff(p, axis=0), axis=1)
+        cum = np.concatenate([[0.0], np.cumsum(seg)])
+        # Find first point s >= 1 that crosses below trim line
+        bad_s = np.nonzero(si[1:] < 0.0)[0]
+        if len(bad_s) == 0:
+            continue
+        j = int(bad_s[0]) + 1
+        d0, d1 = float(si[j - 1]), float(si[j])
+        frac = float(np.clip(d0 / max(d0 - d1, 1e-9), 0.0, 1.0)) if d0 > 0.0 else 0.0
+        s_cut = float(cum[j - 1] + frac * seg[j - 1])
+        if s_cut < min_len_m:
+            keep[i] = False
+            continue
+        tq = t_grid * s_cut
+        for c in range(3):
+            out[i, :, c] = np.interp(tq, cum, p[:, c])
+    return out[keep], keep
+
+
 def generate_facial_hair(ict, V_m, P_head, N_head, is_ear, head_tree, ear_boxes,
                          skin_png, out_npz, rng, ear_draped=False, xf=None, beard_style='auto', is_silver=False):
     """Generate seamless AAA multi-zone anatomical facial hair (mustache, unified beard/jaw/stubble/sideburns, brows)."""
@@ -220,13 +274,16 @@ def generate_facial_hair(ict, V_m, P_head, N_head, is_ear, head_tree, ear_boxes,
     ear_top_z = max(ear_boxes['L']['z_max'], ear_boxes['R']['z_max'])
     ear_bot_z = min(ear_boxes['L']['z_min'], ear_boxes['R']['z_min'])
 
-    # Continuous darkness fields sampled from Concept-projected 4K skin atlas
+    # Continuous darkness fields sampled from Concept-projected 4K skin atlas (4-NN inverse-distance
+    # interpolation eliminates 2-3 mm Voronoi stair-steps on high-res facial hair boundaries!)
     v_tree = cKDTree(V_m[:skin_end])
     dark_fine_v, dark_soft_v, dark_crisp_v = _smooth_skin_darkness_map(skin_png, ict, V_m, skin_end, face_end, lm68_m)
-    _, ph_vi = v_tree.query(P_head)
-    d_fine = dark_fine_v[ph_vi]
-    d_soft = dark_soft_v[ph_vi]
-    d_crisp = dark_crisp_v[ph_vi]
+    ph_vd, ph_vi4 = v_tree.query(P_head, k=4)
+    ph_vw = 1.0 / np.maximum(ph_vd, 1e-5)
+    ph_vw /= ph_vw.sum(axis=1, keepdims=True)
+    d_fine = (dark_fine_v[ph_vi4] * ph_vw).sum(axis=1)
+    d_soft = (dark_soft_v[ph_vi4] * ph_vw).sum(axis=1)
+    d_crisp = (dark_crisp_v[ph_vi4] * ph_vw).sum(axis=1)
 
     # True 3D anatomical mandibular jawline floor z_jaw_true(y):
     # NOTE: ICT lm68[2..4] climbs almost vertically up the 2D cheek silhouette to mid-ear (which previously
@@ -320,20 +377,23 @@ def generate_facial_hair(ict, V_m, P_head, N_head, is_ear, head_tree, ear_boxes,
     # ------------------------------------------------------------------
     # ZONE 1: MUSTACHE (independent fine follicles, smoothly feathered up to nose base & balanced left/right!)
     # ------------------------------------------------------------------
-    stache_z_ceil = (nose_arch_z - 0.0032) if is_mustache_only else nose_arch_z
-    stache_z_floor = (lip_bot_z - 0.014) if is_mustache_only else (lip_ctr[2] - 0.009)
+    stache_z_ceil = (nose_arch_z - 0.0028) if is_mustache_only else nose_arch_z
+    # In groomed mustache-only mode (horseshoe/chevron), wings terminate cleanly right at the bottom of the
+    # lower lip (matching Concept A) instead of drooping toward the chin!
+    stache_z_floor = (lip_bot_z + 0.0005) if is_mustache_only else (lip_ctr[2] - 0.009)
+    stache_max_hw = (lip_half_w + 0.0102) if is_mustache_only else (lip_half_w + 0.014)
     stache_box = (
         (~is_ear) & (~in_lips) & (~in_nostrils)
         & (P_head[:, 2] <= stache_z_ceil)
         & (P_head[:, 2] >= stache_z_floor)
-        & (np.abs(P_head[:, 0] - lip_ctr[0]) < lip_half_w + 0.014)
+        & (np.abs(P_head[:, 0] - lip_ctr[0]) < stache_max_hw)
         & (P_head[:, 1] < eye_mid[1] + 0.002)
         & (N_head[:, 1] < -0.15)
     )
-    # Smooth feathered fade over 4.5 mm directly under the nose arch (zero ruler-flat horizontal cut!)
-    nose_feather = np.clip((stache_z_ceil - P_head[:, 2]) / (0.0022 if is_mustache_only else 0.0045), 0.0, 1.0) ** 0.75
-    # Smooth lateral falloff past mouth corners so mustache blends cleanly into cheek/chin beard without corner blobs
-    corner_fade = np.clip((lip_half_w + 0.014 - np.abs(P_head[:, 0] - lip_ctr[0])) / 0.008, 0.0, 1.0)
+    # Smooth feathered fade directly under the nose arch (zero ruler-flat horizontal cut!)
+    nose_feather = np.clip((stache_z_ceil - P_head[:, 2]) / (0.0020 if is_mustache_only else 0.0045), 0.0, 1.0) ** 0.75
+    # Smooth lateral falloff past mouth corners so mustache blends cleanly without cheek/nasolabial blobs
+    corner_fade = np.clip((stache_max_hw - np.abs(P_head[:, 0] - lip_ctr[0])) / (0.0055 if is_mustache_only else 0.008), 0.0, 1.0)
     # Balanced density: combine symmetrized photo contrast with a gentle anatomical mustache core so philtrum & corners
     # stay cohesive and even (or carve out clean central philtrum in goatee / horseshoe mode!)
     stache_core = np.clip((d_fine - 0.10) / 0.42, 0.0, 1.0) ** 0.75
@@ -341,30 +401,45 @@ def generate_facial_hair(ict, V_m, P_head, N_head, is_ear, head_tree, ear_boxes,
     if is_none_beard:
         w_st = np.zeros(len(P_head), dtype=np.float64)
     elif is_mustache_only:
-        # Sleek groomed horseshoe mustache (e.g. Diego): strict dark-hair gate (d_crisp > 0.78, rejecting dark
-        # nasolabial crease shadows at ~0.65-0.72!) + tight upper-lip reach so ZERO speckles grow on the cheeks!
-        ms_thr = 0.56 if is_silver else 0.78
-        ms_src = d_fine if is_silver else d_crisp
-        below_lip = P_head[:, 2] < lip_ctr[2] - 0.001
-        wing_gate = np.where(
+        # Sleek groomed horseshoe/chevron mustache (e.g. Diego):
+        # 1. Use smooth 4-NN interpolated Concept darkness (eliminates 2-3 mm vertex stair-step bumps!).
+        # 2. Tight corner-hugging lip exclusion (pad_z=0.3 mm, pad_x=0.3 mm) removes concave corner notches.
+        # 3. Clean wing taper down to lip_bot_z - 2.2 mm keeps horseshoe tips sleek & sharp (never droopy blobs!).
+        ms_thr = 0.54 if is_silver else 0.78
+        ms_src = d_fine if is_silver else (0.68 * d_crisp + 0.32 * d_fine)
+        abs_dx_p = np.abs(P_head[:, 0] - lip_ctr[0])
+        # Taper outer wing width gracefully as it descends below mouth corners so tips end pointed & sleek
+        drop_below_corner = np.clip((lip_ctr[2] - P_head[:, 2]) / max(lip_ctr[2] - stache_z_floor, 0.007), 0.0, 1.0)
+        wing_outer_lim = lip_half_w + 0.0092 - 0.0036 * (drop_below_corner ** 1.30)
+        wing_outer_fade = np.clip((wing_outer_lim - abs_dx_p) / 0.0030, 0.0, 1.0)
+        wing_floor_fade = np.clip((P_head[:, 2] - stache_z_floor) / 0.0026, 0.0, 1.0) ** 0.75
+        below_lip = P_head[:, 2] < lip_ctr[2] - 0.0005
+        # Hug mouth corners tightly (lip_half_w - 0.4 mm) instead of carving a wide bald scoop at the commissure!
+        wing_inner_gate = np.where(
             below_lip,
-            np.clip((np.abs(P_head[:, 0] - lip_ctr[0]) - lip_half_w * 0.82) / 0.0035, 0.0, 1.0)
-            * np.clip((ms_src - ms_thr) / (1.0 - ms_thr), 0.0, 1.0) ** 1.2,
-            np.clip((ms_src - ms_thr) / (1.0 - ms_thr), 0.0, 1.0) ** 1.2,
+            np.clip((abs_dx_p - (lip_half_w - 0.0004)) / 0.0024, 0.0, 1.0),
+            1.0,
         )
-        # Allow mustache roots cleanly down to 0.5 mm above the upper-lip border (zero pale gap under mustache!)
-        in_lips_ms = _in_lip_vermilion(P_head, pad_z=0.0005, pad_x=0.0010)
-        stache_box_ms = stache_box | ((~is_ear) & (~in_lips_ms) & (~in_nostrils) & (P_head[:, 2] <= stache_z_ceil) & (P_head[:, 2] >= lip_ctr[2] - 0.001) & (np.abs(P_head[:, 0] - lip_ctr[0]) < lip_half_w + 0.012) & (P_head[:, 1] < eye_mid[1] + 0.002) & (N_head[:, 1] < -0.15))
-        w_st = np.where(stache_box_ms, wing_gate * nose_feather * corner_fade, 0.0)
+        dark_gate = np.clip((ms_src - ms_thr) / (1.0 - ms_thr), 0.0, 1.0) ** 1.05
+        in_lips_ms = _in_lip_vermilion(P_head, pad_z=0.0003, pad_x=0.0003)
+        stache_box_ms = (
+            (~is_ear) & (~in_lips_ms) & (~in_nostrils)
+            & (P_head[:, 2] <= stache_z_ceil)
+            & (P_head[:, 2] >= stache_z_floor)
+            & (abs_dx_p < stache_max_hw)
+            & (P_head[:, 1] < eye_mid[1] + 0.002)
+            & (N_head[:, 1] < -0.15)
+        )
+        w_st = np.where(stache_box_ms, dark_gate * wing_inner_gate * wing_outer_fade * wing_floor_fade * nose_feather * corner_fade, 0.0)
         # 3D morphological opening + largest connected component filter: eliminates ALL isolated dark
         # speckle/pimple dots in the nasolabial fold & beside mouth corners while preserving the solid mustache!
-        act_idx = np.nonzero(w_st > 0.05)[0]
+        act_idx = np.nonzero(w_st > 0.04)[0]
         if len(act_idx) > 80:
             from scipy.sparse.csgraph import connected_components
 
             act_pts = P_head[act_idx]
             at = cKDTree(act_pts)
-            nbr_cnt = np.array([len(x) for x in at.query_ball_point(act_pts, 0.0026)])
+            nbr_cnt = np.array([len(x) for x in at.query_ball_point(act_pts, 0.0025)])
             dense_local = nbr_cnt >= 4
             if int(dense_local.sum()) > 60:
                 keep_idx = act_idx[dense_local]
@@ -376,6 +451,13 @@ def generate_facial_hair(ict, V_m, P_head, N_head, is_ear, head_tree, ear_boxes,
                 clean_mask = np.zeros(len(P_head), dtype=bool)
                 clean_mask[keep_idx[klab == main_lab]] = True
                 w_st = np.where(clean_mask, w_st, 0.0)
+                # Compute smooth distance-from-bare-skin edge weight (excluding lips) for natural upper-arch feathering!
+                bare_skin_mask = (~clean_mask) & (~in_lips_ms) & (~is_ear) & (P_head[:, 1] < eye_mid[1] + 0.010)
+                if bare_skin_mask.any():
+                    d_to_bare = np.zeros(len(P_head), dtype=np.float64)
+                    d_to_bare[clean_mask], _ = cKDTree(P_head[bare_skin_mask]).query(P_head[clean_mask])
+                    edge_ramp = np.clip(0.18 + 0.82 * (d_to_bare / 0.0030), 0.0, 1.0)
+                    w_st = np.where(clean_mask, np.maximum(w_st, 0.48 * edge_ramp) * edge_ramp, 0.0)
     elif is_goatee:
         # Clean-shaven central upper lip, keeping sleek lateral horseshoe sides framing mouth corners into chin!
         lat_horse = np.clip((np.abs(P_head[:, 0] - lip_ctr[0]) - lip_half_w * 0.46) / 0.010, 0.0, 1.0)
@@ -383,17 +465,25 @@ def generate_facial_hair(ict, V_m, P_head, N_head, is_ear, head_tree, ear_boxes,
     else:
         w_st = np.where(stache_box, np.maximum(stache_core, 0.52 * stache_arch) * nose_feather * corner_fade, 0.0)
     if (w_st > 0.05).sum() > 80:
-        n_ms = 20000 if is_mustache_only else (4200 if is_goatee else 8500)
+        n_ms = 17500 if is_mustache_only else (4200 if is_goatee else 8500)
         idx = rng.choice(len(P_head), n_ms, replace=True, p=w_st / w_st.sum())
-        jit_r = 0.00055 if is_mustache_only else 0.0014
+        jit_r = 0.00050 if is_mustache_only else 0.0014
         r_ms, n_ms_v = _jitter_roots_continuous(P_head[idx], N_head[idx], head_tree, P_head, N_head, jit_r, rng)
         dw_ms = w_st[idx]
         nose_arch_r = nose_base[2] - 0.0008 + 0.0032 * np.clip(np.abs(r_ms[:, 0] - nose_base[0]) / max(nose_w, 0.012), 0.0, 1.5) ** 2
         if is_mustache_only:
-            _, r_vi = v_tree.query(r_ms)
-            r_dark = dark_fine_v[r_vi] if is_silver else dark_crisp_v[r_vi]
-            r_thr = 0.54 if is_silver else 0.80
-            keep_r = (~_in_lip_vermilion(r_ms, pad_z=0.0004, pad_x=0.0008)) & (r_ms[:, 2] <= nose_arch_r - 0.0028) & (r_dark >= r_thr)
+            r_vd, r_vi4 = v_tree.query(r_ms, k=4)
+            r_vw = 1.0 / np.maximum(r_vd, 1e-5)
+            r_vw /= r_vw.sum(axis=1, keepdims=True)
+            r_dark_src = dark_fine_v if is_silver else (0.68 * dark_crisp_v + 0.32 * dark_fine_v)
+            r_dark = (r_dark_src[r_vi4] * r_vw).sum(axis=1)
+            r_thr = 0.52 if is_silver else 0.77
+            keep_r = (
+                (~_in_lip_vermilion(r_ms, pad_z=0.0002, pad_x=0.0003))
+                & (r_ms[:, 2] <= nose_arch_r - 0.0026)
+                & (r_ms[:, 2] >= stache_z_floor)
+                & (r_dark >= r_thr)
+            )
         else:
             keep_r = (~_in_lip_vermilion(r_ms, pad_z=0.0012, pad_x=0.0014)) & (r_ms[:, 2] <= nose_arch_r)
         r_ms, n_ms_v, dw_ms = r_ms[keep_r], n_ms_v[keep_r], dw_ms[keep_r]
@@ -401,9 +491,9 @@ def generate_facial_hair(ict, V_m, P_head, N_head, is_ear, head_tree, ear_boxes,
             from scipy.sparse.csgraph import connected_components
 
             rt = cKDTree(r_ms)
-            # Strip sparse fringe hairs & upper-wing speckle dots (< 30 roots in 2.0 mm) & keep single cohesive mustache!
+            # Strip sparse fringe speckles (< 18 roots in 2.0 mm) & keep single cohesive mustache body!
             rcnt = np.array([len(x) - 1 for x in rt.query_ball_point(r_ms, 0.0020)])
-            dense_r = rcnt >= 30
+            dense_r = rcnt >= 18
             if int(dense_r.sum()) > 500:
                 r_ms, n_ms_v, dw_ms = r_ms[dense_r], n_ms_v[dense_r], dw_ms[dense_r]
                 rt2 = cKDTree(r_ms)
@@ -417,21 +507,42 @@ def generate_facial_hair(ict, V_m, P_head, N_head, is_ear, head_tree, ear_boxes,
         lat = np.clip(np.abs(dx) / max(lip_half_w, 0.020), 0.0, 1.0)
         sx = np.sign(dx + rng.normal(0.0, 0.001, size=n_ms))
         if is_mustache_only:
-            # Sleek, flatly combed silky horseshoe grain hugging upper lip & tapering cleanly at lower tips
-            in_tail = np.clip((lip_ctr[2] - r_ms[:, 2]) / 0.009, 0.0, 1.0)
+            # AAA Groomed Combed Horseshoe/Chevron Mustache:
+            # - Long overlapping 5.5-9.8 mm combed strands (shingled like roof tiles -> silky flow, zero Velcro dots!)
+            # - Shorter 3.0-4.8 mm transition hairs along the top arch & pointed wing tips for soft pore feathering
+            # - Live outward arch sweep (22-34 deg across upper lip) converging downward into sleek tapered wings
+            # - Pillowy 3D lift (13-21 deg in lush core, 7-11 deg at rims) for authentic self-shadowing & volume
+            # - Subtle directional micro-clumping (280 locks, 0.28 strength) + exact barber-trim along upper lip!
+            in_tail = np.clip((lip_ctr[2] + 0.002 - r_ms[:, 2]) / max(lip_ctr[2] + 0.002 - stache_z_floor, 0.008), 0.0, 1.0)
+            z_top_ms = (
+                nose_base[2] - 0.0030 + 0.0030 * np.clip(np.abs(r_ms[:, 0] - nose_base[0]) / max(nose_w, 0.012), 0.0, 1.5) ** 2
+            )
+            # Distance down from top arch (0 at top feather edge -> 1 inside lush core)
+            t_from_top = np.clip((z_top_ms - r_ms[:, 2]) / 0.0042, 0.0, 1.0)
+            # Gentle inward convergence on outer wing perimeter so wing edges stay sleek & never splay onto cheeks
+            outer_wing_t = np.clip((np.abs(dx) - (lip_half_w + 0.0050)) / 0.0055, 0.0, 1.0)
+            lat_sweep = (0.09 + 0.42 * (lat ** 0.85)) * (1.0 - 0.82 * in_tail) - 0.14 * outer_wing_t * (0.4 + 0.6 * in_tail)
             f_ms = np.column_stack([
-                sx * (0.12 + 0.36 * lat * (1.0 - 0.85 * in_tail)),
-                np.full(n_ms, 0.06),
-                -(0.98 - 0.18 * lat * (1.0 - 0.88 * in_tail)),
-            ]) + rng.normal(0.0, 0.035, size=(n_ms, 3))
-            z_top_ms = float(nose_base[2]) - 0.0032
-            t_vert = np.clip((z_top_ms - r_ms[:, 2]) / max(z_top_ms - lip_top_z, 0.008), 0.0, 1.0)
-            tail_taper = 1.0 - 0.38 * np.clip((lip_ctr[2] - 0.004 - r_ms[:, 2]) / 0.009, 0.0, 1.0)
-            len_ms = (0.0012 + 0.0020 * (0.35 + 0.65 * t_vert) * (0.55 + 0.45 * dw_ms)) * tail_taper * rng.uniform(0.84, 1.14, size=n_ms)
+                sx * lat_sweep,
+                np.full(n_ms, 0.08),
+                -(0.98 - 0.20 * lat * (1.0 - 0.85 * in_tail)),
+            ]) + rng.normal(0.0, 0.042, size=(n_ms, 3))
+            # Natural groomed lengths: 2.6 mm feathered top border -> 5.8-8.8 mm silky overlapping curtain -> 2.8-4.5 mm sleek wing tips
+            core_w = np.clip(dw_ms, 0.18, 1.0) * (0.38 + 0.62 * t_from_top)
+            tail_len_taper = 1.0 - 0.52 * (in_tail ** 1.15)
+            len_ms = (0.0026 + 0.0062 * core_w) * tail_len_taper * rng.uniform(0.82, 1.18, size=n_ms)
+            # Natural 3D arch volume: 11-18 deg emergence in dense center, flatter 6-10 deg at upper border & wing tips
+            lift_core = (6.2 + 10.5 * core_w * (1.0 - 0.45 * in_tail)) + rng.uniform(-1.5, 2.2, size=n_ms)
             pts_ms = _grow_surface_hugging_strands(
-                r_ms, n_ms_v, f_ms, len_ms, rng.uniform(5.0, 9.5, size=n_ms), droop_m=0.00020, curl_amp=0.04,
+                r_ms, n_ms_v, f_ms, len_ms, lift_core, droop_m=0.00048, curl_amp=0.055,
                 head_tree=head_tree, P_head=P_head, N_head=N_head, n_pts=8, rng=rng,
-                clump_k=0, clump_strength=0.0,
+                clump_k=min(240, max(n_ms // 45, 0)), clump_strength=0.22,
+            )
+            # Barber-trim strands cleanly along the upper lip vermilion border & wing floor with organic scissor feathering!
+            pts_ms, _ = _barber_trim_mustache_strands(
+                pts_ms, ux_s, uz_s, lip_xmin, lip_xmax,
+                wing_floor_z=stache_z_floor - 0.0006, rng=rng,
+                overhang_m=0.0006, jitter_m=0.00065, min_len_m=0.0014,
             )
         else:
             f_ms = np.column_stack([
@@ -447,16 +558,23 @@ def generate_facial_hair(ict, V_m, P_head, N_head, is_ear, head_tree, ear_boxes,
                 head_tree=head_tree, P_head=P_head, N_head=N_head, n_pts=8, rng=rng,
                 clump_k=0, clump_strength=0.0,
             )
-        ok_ms = ~_in_lip_vermilion(pts_ms[:, -1, :], pad_z=0.0003, pad_x=0.0005)
-        pts_ms = pts_ms[ok_ms]
+            ok_ms = ~_in_lip_vermilion(pts_ms[:, -1, :], pad_z=0.0003, pad_x=0.0005)
+            pts_ms = pts_ms[ok_ms]
         n_ms = len(pts_ms)
         b_parts.append(pts_ms)
         if is_silver:
             b_rads.append(rng.uniform(0.000066, 0.000094, size=n_ms).astype(np.float32))
             t_ms = np.where(rng.random(n_ms) < 0.30, rng.uniform(0.45, 0.85, size=n_ms), rng.uniform(-0.08, 0.55, size=n_ms))
         elif is_mustache_only:
-            b_rads.append(rng.uniform(0.000038, 0.000056, size=n_ms).astype(np.float32))
-            t_ms = np.where(rng.random(n_ms) < 0.12, rng.uniform(-0.10, 0.20, size=n_ms), rng.uniform(-0.75, -0.15, size=n_ms))
+            # Fine crisp individual mustache fibers (72-104 um) with subtle charcoal-to-espresso highlight variation
+            # so combed strands separate visually under sunlight instead of merging into a flat black bar!
+            b_rads.append(rng.uniform(0.000036, 0.000052, size=n_ms).astype(np.float32))
+            u_m = rng.random(n_ms)
+            t_ms = np.where(
+                u_m < 0.08,
+                rng.uniform(0.40, 0.80, size=n_ms),
+                np.where(u_m < 0.30, rng.uniform(-0.15, 0.40, size=n_ms), rng.uniform(-0.74, -0.15, size=n_ms)),
+            )
         else:
             b_rads.append(rng.uniform(0.000048, 0.000074, size=n_ms).astype(np.float32))
             t_ms = np.where(rng.random(n_ms) < 0.18, rng.uniform(0.42, 0.72, size=n_ms), rng.uniform(-0.36, 0.42, size=n_ms))
