@@ -85,14 +85,14 @@ struct StripSpec final {
   };
 
 constexpr std::array<StripSpec, Strips> Specs = {{
-  // 0: Lush meadow fescue — smooth natural vascular ribs, soft satin cuticle (0.48..0.78, zero white sky glare)
-  { 6.0f, 0.56f, 0.36f, 0.48f, 0.78f, 0.88f, 0.28f, 0.12f, 0.16f, 0.00f, -0.02f, 0x1357u },
-  // 1: Broad woodland sedge — deep central V-keel, smooth ribbed veins, micro-flecks, soft satin cuticle
-  { 5.0f, 0.70f, 0.44f, 0.52f, 0.82f, 0.84f, 0.34f, 0.16f, 0.32f, 0.00f, -0.04f, 0x2468u },
+  // 0: Lush meadow fescue — natural central keel + subtle organic vascular fibers (no harsh corduroy rails)
+  { 6.0f, 0.54f, 0.16f, 0.48f, 0.78f, 0.88f, 0.28f, 0.12f, 0.16f, 0.00f, -0.02f, 0x1357u },
+  // 1: Broad woodland sedge — pronounced central V-keel, gentle natural ribbing, micro-flecks, soft satin cuticle
+  { 5.0f, 0.66f, 0.20f, 0.52f, 0.82f, 0.84f, 0.34f, 0.16f, 0.32f, 0.00f, -0.04f, 0x2468u },
   // 2: Warm mature meadow grass — sunlit olive-gold streaking, weathered edges & upper tip
-  { 5.5f, 0.56f, 0.40f, 0.54f, 0.82f, 0.74f, 0.58f, 0.30f, 0.28f, 0.00f,  0.03f, 0x3579u },
+  { 5.5f, 0.52f, 0.18f, 0.54f, 0.82f, 0.74f, 0.58f, 0.30f, 0.28f, 0.00f,  0.03f, 0x3579u },
   // 3: Dry senescent straw stalk — fibrous golden ridges, stem node ring, matte rough papery surface
-  { 6.5f, 0.42f, 0.44f, 0.72f, 0.94f, 0.22f, 0.86f, 0.52f, 0.24f, 0.38f,  0.06f, 0x468Au },
+  { 6.5f, 0.40f, 0.22f, 0.72f, 0.94f, 0.22f, 0.86f, 0.52f, 0.24f, 0.38f,  0.06f, 0x468Au },
   }};
 
 }
@@ -132,7 +132,7 @@ BladeAtlasPixmaps buildBladeAtlas() {
         const float u    = clamp01((uRaw - 0.10f) / 0.80f);
 
         // Organic warp so longitudinal veins never look like synthetic machine-ruled sine bars
-        const float warp   = (fbm(u * 2.5f, v * 4.5f, sp.seed + 11u, 2) - 0.5f) * 0.032f;
+        const float warp   = (fbm(u * 2.5f, v * 4.5f, sp.seed + 11u, 2) - 0.5f) * 0.045f;
         const float uW     = clamp01(u + warp);
         const float sideW  = uW * 2.f - 1.f;
         const float auW    = std::abs(sideW);
@@ -186,25 +186,25 @@ BladeAtlasPixmaps buildBladeAtlas() {
                       + ripple
                       + 0.22f * nodeRing;
 
-        // Neutral-mean albedo modulation around 1.0 (bold tactile botanical contrast that survives AgX tonemapping)
+        // Neutral-mean albedo modulation around 1.0 (organic leaf texture + central keel, subtle vascular veins)
         float mod = 1.0f
-                  + 0.26f * (ridge - 0.46f)
-                  + 0.22f * (fiber - 0.5f)
-                  + 0.18f * (mottle - 0.5f)
+                  + 0.10f * (ridge - 0.46f)
+                  + 0.20f * (fiber - 0.5f)
+                  + 0.20f * (mottle - 0.5f)
                   + 0.10f * (grain - 0.5f)
-                  - 0.22f * keel
-                  + 0.10f * smoothstepF(0.65f, 0.98f, auW)
+                  - 0.20f * keel
+                  + 0.08f * smoothstepF(0.65f, 0.98f, auW)
                   - 0.22f * sheath
                   - 0.28f * nodeRing
                   - 0.32f * spot;
 
         // Slight chlorophyll/warmth spectral shift per fiber & ridge (kept balanced around 1.0)
         const float rM = mod * (1.0f + sp.warmth + 0.06f * (mottle - 0.5f) + 0.10f * spot);
-        const float gM = mod * (1.0f - 0.25f * sp.warmth + 0.05f * (ridge - 0.5f) - 0.06f * spot);
+        const float gM = mod * (1.0f - 0.25f * sp.warmth + 0.02f * (ridge - 0.5f) - 0.06f * spot);
         const float bM = mod * (1.0f - 0.70f * sp.warmth - 0.08f * (mottle - 0.5f) - 0.12f * spot);
 
         // Micro-AO, cuticle roughness, translucency (SSS)
-        const float ao    = clamp01(1.0f - 0.34f * keel - 0.16f * (1.f - ridge) - 0.30f * sheath - 0.18f * nodeRing);
+        const float ao    = clamp01(1.0f - 0.30f * keel - 0.06f * (1.f - ridge) - 0.30f * sheath - 0.18f * nodeRing);
         const float rough = clamp01(mixF(sp.troughRough, sp.baseRough, 0.65f * ridge + 0.35f * (1.f - keel))
                                   + 0.12f * (fiber - 0.5f) + 0.18f * sheath + 0.22f * dryMask + 0.14f * spot);
         const float sss   = clamp01(mixF(0.45f, 1.0f, smoothstepF(0.12f, 0.92f, auW))

@@ -28,8 +28,9 @@
 | Непрозрачный шейдер `GRASS_PLAIN` (`early_fragment_tests`, без `discard` и `inEar`) для обычной травы, флора вторым батчем | PR #2054 | `OPENGOTHIC_GRASS_PLAIN=0` |
 | Число звеньев (`links`) выбирается по расстоянию квадрата 2 м, а не клетки 8 м | PR #2054 | `OPENGOTHIC_GRASS_SQUARE_LINKS=0` |
 | Точный 3D-бокс корней и `SquareBounds::maxHeightCm` квадрата 2 м вместо запаса клетки `CellMargin + reach` | PR #2054 | `OPENGOTHIC_GRASS_TIGHT=0` |
-| PBR-атлас травинок `1024×1024` (4 полосы: Albedo/Normal/ORM, `Sampler::anisotrophy`, `early_fragment_tests`), 2×2 Voronoi микро-розетки `Ø 3–7 см` и 5-ярусная высота до ~55–60 см | `feat/grass-pbr-flora` | `OPENGOTHIC_GRASS_BLADE_TEX=0` |
-| 3D-разнотравье луга (`KindFlower`, 3/2 скрещённые изогнутые карточки в `packIndices`, 8 видов из Blender 5.3.0 Cycles `2048×2048` в `materials/grass_flora/`, закреплённый mip 0 в `loadOptionalLinearTexture`) | `feat/grass-pbr-flora` | `OPENGOTHIC_GRASS_FLORA_3D=0` |
+| PBR-атлас травинок `1024×1024` (4 полосы: Albedo/Normal/ORM, `Sampler::anisotrophy`, `early_fragment_tests`), 2×2 Voronoi микро-розетки `Ø 3–7 см` и 5-ярусная высота до ~55–60 см | PR #2087 | `OPENGOTHIC_GRASS_BLADE_TEX=0` |
+| 3D-разнотравье луга (`KindFlower`, 3/2 скрещённые изогнутые карточки в `packIndices`, 8 видов из Blender 5.3.0 Cycles `2048×2048` в `materials/grass_flora/`, закреплённый mip 0 в `loadOptionalLinearTexture`) | PR #2087 | `OPENGOTHIC_GRASS_FLORA_3D=0` |
+| GPU Multi-Blade Clump Folding (`Clump3MacroLink` 3×14 / `Clump3UltraLink` 3×7 / `Clump3NearLink` 5+4+4 на `0–5,5 м` луга, `Clump2MacroLink` 2×12 / `Clump2NearLink` 2×6 / `Clump2MidLink` 2×2 до `14 м`; проективный UV трапеции без диагонального излома, `0 Б` доп. RAM) + бархатный дёрн и синхронные 2D-волны ветра на дальних холмах | `feat/grass-lush-sea` | `OPENGOTHIC_GRASS_CLUMP_FOLD=0`, `OPENGOTHIC_GRASS_VELVET_GROUND=0` |
 
 ### Числа на 2026-11-19
 

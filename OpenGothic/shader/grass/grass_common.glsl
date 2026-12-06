@@ -30,6 +30,7 @@ const uint GrassPartPaint       = 64u;
 const uint GrassPartHide        = 128u;
 const uint GrassPartCover       = 256u; // the paint of the meadow's own ground (grass_layers.glsl): sward green, earth red
 const uint GrassPartBands       = 512u; // the ground of the grass painted by the bands of its distance (grassPaintFarBand)
+const uint GrassPartVelvetGround = 1024u; // disable chlorophyll turf bounce & 2D velvet wind waves on far hills
 const uint GrassPartLayers      = 4096u; // a ground with its own layers as a painted ground: no layers, its blades as there
 const uint GrassPartCells       = 8192u;
 const uint GrassPartTrack       = 16384u; // a road with `track` as with its `verge` alone
@@ -111,7 +112,9 @@ const float GrassEarDroopMax   = 2.1445;
 // (none) to GrassGrazeFrom (whole), and by the distance: the shade between the blades is a thing of the close view,
 // gone from where the blades start to thin to half of the distance where they start to go (grass_ground.glsl)
 const float GrassGroundShade = 0.72;
+const vec3  GrassGroundChlorophyll = vec3(0.66, 0.82, 0.56); // lush green ambient bounce in root shadow between tufts
 const vec3  GrassFarTint     = vec3(1.00, 1.10, 0.74);
+const vec3  GrassVelvetFarTint = vec3(0.92, 1.16, 0.64);     // lush sunlit velvet meadow hills (OPENGOTHIC_GRASS_VELVET_GROUND)
 // of a ground with its own layers (grass_layers.glsl): the shade between the blades is in part baked into its
 // sward, and its fine blades cover less of it than broad ones. At 0.74 the nearest ground came out at 0.83 to 0.88
 // of the meadow with broad blades (reports/engine/2026-11-14-meadow-ground, "Вторая попытка")

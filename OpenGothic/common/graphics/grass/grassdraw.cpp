@@ -133,6 +133,7 @@ void GrassField::prepare(uint8_t fId) {
       };
     const bool allowFlora = Grass::floraEnabled();
     const bool useFlora3d = !Grass::flora3dOff() && floraAlbedo!=nullptr;
+    const bool clumpFold  = !Grass::clumpFoldOff();
     const bool tight      = !Grass::tightOff();
     const bool sqLinks    = !Grass::squareLinksOff();
     const float marginCm  = float(Grass::CellMargin/Grass::Unit);
@@ -182,12 +183,36 @@ void GrassField::prepare(uint8_t fId) {
       const size_t   rk       = size_t(std::min(256.f, std::ceil(256.f*RankShare*(fine ? FineFull : ring.full)/safeDist)));
       const bool     byLinkSq = squares && sqLinks;
       const float    lodDist  = byLinkSq ? dist : c.dist;
-      const uint8_t  links    = fine ? uint8_t(lodDist<FineFull ? 2 : 1) :
-                                (useFlora3d && b.kind==Grass::KindFlower
-                                  ? uint8_t(lodDist<1400.f ? Grass::Flora3DNearLink : Grass::Flora3DFarLink)
-                                  : (b.kind==0 && byLinkSq && lodDist<450.f
-                                      ? Grass::UltraNearLink
-                                      : (byLinkSq ? Grass::broadLinks(dist) : segments)));
+      uint8_t links = 0;
+      if(fine) {
+        links = uint8_t(lodDist<80.f ? Grass::UltraNearLink : (lodDist<220.f ? 4 : (lodDist<FineFull ? 2 : 1)));
+        } else if(useFlora3d && b.kind==Grass::KindFlower) {
+        links = uint8_t(lodDist<1400.f ? Grass::Flora3DNearLink : Grass::Flora3DFarLink);
+        } else if(b.kind==0 && byLinkSq) {
+        const auto& sp = slotParams[b.slot];
+        const auto  fl = static_cast<Grass::FloraStyle>(sp.flora);
+        const bool  lushMeadow = (fl==Grass::FloraStyle::Meadow || fl==Grass::FloraStyle::Swamp ||
+                                 (fl==Grass::FloraStyle::None && sp.density>=0.85f));
+        const bool  woodland   = (fl==Grass::FloraStyle::Forest);
+        if(clumpFold && lushMeadow && lodDist<60.f)
+          links = Grass::Clump3MacroLink;
+        else if(clumpFold && lushMeadow && lodDist<180.f)
+          links = Grass::Clump3UltraLink;
+        else if(clumpFold && lushMeadow && lodDist<550.f)
+          links = Grass::Clump3NearLink;
+        else if(clumpFold && woodland && lodDist<60.f)
+          links = Grass::Clump2MacroLink;
+        else if(clumpFold && woodland && lodDist<240.f)
+          links = Grass::Clump2NearLink;
+        else if(clumpFold && (lushMeadow || woodland) && lodDist<1400.f)
+          links = Grass::Clump2MidLink;
+        else if(lodDist<450.f)
+          links = Grass::UltraNearLink;
+        else
+          links = Grass::broadLinks(dist);
+        } else {
+        links = byLinkSq ? Grass::broadLinks(dist) : segments;
+        }
       const uint8_t* r0       = c.ranks.data()+b.first;
       const auto     count    = uint32_t(std::lower_bound(r0, r0+b.count, rk, [](uint8_t r, size_t lim) { return size_t(r)<lim; }) - r0);
       if(b.slot>=slotTex.size() || slotTex[b.slot]==nullptr || count==0)
