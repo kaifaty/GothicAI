@@ -6,6 +6,7 @@
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/grass/grassauto.h"
 #include "graphics/landscapeseamfield.h"
+#include "graphics/rtproxyblas.h"
 #include "graphics/shaders.h"
 
 using namespace Tempest;
@@ -81,17 +82,20 @@ void Landscape::init(const PackedMesh& packed, bool wholeWorld, const Vec3* text
     if(seams!=nullptr && lsCls!=LandscapeBlend::Class::None && lsMatKey!=0u && !b.mesh.isEmpty())
       seamSubs[i] = {b.mesh.bucketId(), lsMatKey, lsCls};
 
-    const auto rtLength = hierarchy ? sub.clusterL0Length : sub.iboLength;
+    const bool useProxy = hierarchy && RtProxyBlas::enabled() && sub.rtProxyLength>0;
+    const auto rtOffset = useProxy ? sub.rtProxyOffset : sub.iboOffset;
+    const auto rtLength = useProxy ? sub.rtProxyLength : (hierarchy ? sub.clusterL0Length : sub.iboLength);
     if(inRays && !b.mesh.isEmpty() && rtLength>0) {
       if(RtScene::isMergedLandscape(material,RtScene::Landscape)) {
         const size_t k = material.alpha==Material::Solid ? 0 : 1;
-        rtBuild[k].push_back(mesh.rtGeometry(sub.iboOffset,rtLength));
-        rtGeom [k].push_back({material.tex,&mesh.vboBuffer(),&mesh.rtIbo(),mesh.rtFirstIndex(sub.iboOffset),rtLength});
+        rtBuild[k].push_back(mesh.rtGeometry(rtOffset,rtLength));
+        rtGeom [k].push_back({material.tex,&mesh.vboBuffer(),&mesh.rtIbo(),mesh.rtFirstIndex(rtOffset),rtLength});
         }
       else if(RtScene::isSupported(material,RtScene::Landscape)) {
         // water: a slot of its own, its object finds the BLAS by the submesh's slice
+        mesh.sub[i].rtOffset = rtOffset;
         mesh.sub[i].rtLength = rtLength;
-        mesh.sub[i].blas = device.blas({mesh.rtGeometry(sub.iboOffset,rtLength)});
+        mesh.sub[i].blas = device.blas({mesh.rtGeometry(rtOffset,rtLength)});
         }
       }
     blocks.emplace_back(std::move(b));

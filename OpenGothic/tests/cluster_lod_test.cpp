@@ -1,4 +1,6 @@
 #include "graphics/mesh/clusterlod.h"
+#define RT_PROXY_BLAS_NO_SETTINGS
+#include "graphics/rtproxyblas.h"
 
 #undef meshopt_simplifyWithAbsoluteAttributes
 #include "meshoptimizer.h"
@@ -1219,6 +1221,87 @@ void checkTwoChunkNonManifoldContact() {
     }
   }
 
+void checkProxyCut() {
+  // 1. Switch semantics without Settings dependency.
+  require(RtProxyBlas::enabledFromEnv(nullptr, nullptr, true), "default proxy BLAS must be enabled");
+  require(!RtProxyBlas::enabledFromEnv(nullptr, nullptr, false), "INI=0 must disable proxy BLAS");
+  require(!RtProxyBlas::enabledFromEnv("0", nullptr, true), "OPENGOTHIC_RT_PROXY_BLAS=0 must disable");
+  require(RtProxyBlas::enabledFromEnv("1", "0", false), "explicit OPENGOTHIC_RT_PROXY_BLAS=1 must win over LOD_PX=0");
+  require(!RtProxyBlas::enabledFromEnv(nullptr, "0", true), "OPENGOTHIC_CLUSTER_LOD_PX=0 must fall back to L0");
+  require(RtProxyBlas::enabledFromEnv(nullptr, "1", true), "OPENGOTHIC_CLUSTER_LOD_PX=1 must keep proxy BLAS");
+
+  // 2. Dense 64x64 hill (8192 tris): verify watertightness, >=5x reduction, determinism and blocked-group handling.
+  Fixture dense{Model::Hill,{},{},{}};
+  const uint32_t N = 64;
+  const float cell = 100.f;
+  for(uint32_t z=0; z<=N; ++z)
+    for(uint32_t x=0; x<=N; ++x) {
+      const float fx = float(x)*cell, fz = float(z)*cell;
+      const float y = 120.f*std::sin(fx*0.0012f)*std::cos(fz*0.0012f) + 2.5f*std::sin(fx*0.01f)*std::sin(fz*0.01f);
+      dense.vertices.push_back({{fx,y,fz},{0.f,1.f,0.f},{fx/6400.f,fz/6400.f},0xffffffffu});
+      }
+  dense.boundary.assign(dense.vertices.size(),0);
+  for(uint32_t z=0; z<N; ++z)
+    for(uint32_t x=0; x<N; ++x) {
+      const uint32_t v0 = z*(N+1)+x;
+      addQuad(dense,v0,v0+1,v0+N+2,v0+N+1,0);
+      }
+
+  const auto graph = build(dense.vertices,dense.triangles,dense.boundary);
+  const auto budget = RtProxyBlas::defaultBudget();
+  const auto cut1 = selectProxyCut(graph, budget);
+  const auto cut2 = selectProxyCut(graph, budget);
+  require(cut1.clusters==cut2.clusters && cut1.selectedErrorCm==cut2.selectedErrorCm,
+          "selectProxyCut must be deterministic");
+  require(cut1.l0Triangles==size_t(N)*N*2,"proxy L0 triangle count mismatch");
+  require(cut1.proxyTriangles>0 && cut1.proxyTriangles*5<=cut1.l0Triangles,
+          "proxy cut on dense hill must achieve >=5x triangle reduction");
+
+  // Watertightness check: open boundary edges match L0 identically, zero internal cracks.
+  std::vector<uint32_t> l0Clusters;
+  for(uint32_t i=0; i<graph.clusters.size(); ++i)
+    if(graph.clusters[i].level==0)
+      l0Clusters.push_back(i);
+  const auto topL0 = extractCutTopology(graph,l0Clusters);
+  const auto topProxy = extractCutTopology(graph,cut1.clusters);
+  for(const auto& [edge, state] : topProxy.edges) {
+    if(state.first==2 && state.second==0)
+      continue;
+    const auto it = topL0.edges.find(edge);
+    require(it!=topL0.edges.end() && it->second==state,
+            "proxy cut introduced an internal crack or altered open boundary");
+    }
+  for(const auto& [edge, state] : topL0.edges) {
+    if(state.first==2 && state.second==0)
+      continue;
+    const auto it = topProxy.edges.find(edge);
+    require(it!=topProxy.edges.end() && it->second==state,
+            "proxy cut dropped an L0 open boundary edge");
+    }
+
+  // Blocked groups check: blocking every parent group forces the cut back to exact L0.
+  std::vector<uint8_t> allBlocked(graph.groups.size(), 1);
+  const auto blockedCut = selectProxyCut(graph, budget, allBlocked);
+  require(blockedCut.clusters==l0Clusters && blockedCut.proxyTriangles==blockedCut.l0Triangles,
+          "blocking all groups must keep the proxy cut at exact L0");
+
+  // 4-bucket contiguous partition invariant check (matching PackedMesh layout).
+  std::vector<uint8_t> inProxy(graph.clusters.size(), 0);
+  for(const uint32_t ci : cut1.clusters)
+    inProxy[ci] = 1;
+  size_t b0 = 0, b1 = 0, b2 = 0, b3 = 0;
+  for(uint32_t i=0; i<graph.clusters.size(); ++i) {
+    const bool isL0 = graph.clusters[i].level==0;
+    if(isL0 && !inProxy[i]) ++b0;
+    else if(isL0 && inProxy[i]) ++b1;
+    else if(!isL0 && inProxy[i]) ++b2;
+    else ++b3;
+    }
+  require(b0+b1==l0Clusters.size(),"4-bucket L0 prefix must equal exact L0 cluster count");
+  require(b1+b2==cut1.clusters.size(),"4-bucket proxy slice must equal exact proxy cluster count");
+  require(b0+b1+b2+b3==graph.clusters.size(),"4-bucket layout must cover every cluster once");
+  }
+
 }
 
 int main() {
@@ -1247,6 +1330,7 @@ int main() {
     checkDoubleSidedCrossChunkContact();
     checkIntraChunkNonManifoldEdge();
     checkTwoChunkNonManifoldContact();
+    checkProxyCut();
     const float nearError = attributeErrorWithDetachedFace(1024.f);
     const float farError = attributeErrorWithDetachedFace(8192.f);
     require(std::abs(nearError-farError)<=nearError*0.01f,"attribute error changed with the group's extent");

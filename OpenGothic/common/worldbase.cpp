@@ -87,8 +87,24 @@ WorldBaseResult tryWorldData(WorldData::Data& world, asset::WorldMesh& worldMesh
       LoadProbe::mark("voblayer",LoadProbe::msSince(probeT));
     ChunkTable chunkTable;
     probeT = LoadProbe::now();
-    auto mesh = chunks==nullptr ? readWorldChunks(dir,overrideDir) :
-                                  startWorldChunks(dir,overrideDir,manifest,chunkTable,catalogue);
+    // Only route cooked chunk / far-tile / collision lookup through overrideDir when it actually overrides
+    // chunk geometry or provides its own chunks.wci; vob-only or empty content directories use the base's cooked set.
+    std::filesystem::path chunkOverrideDir;
+    if(!overrideDir.empty()) {
+      std::error_code ec;
+      if(std::filesystem::is_regular_file(overrideDir/"chunks.wci", ec)) {
+        chunkOverrideDir = overrideDir;
+        } else {
+        for(const auto& chunk : manifest.chunks) {
+          if(std::filesystem::exists(overrideDir/chunk, ec)) {
+            chunkOverrideDir = overrideDir;
+            break;
+            }
+          }
+        }
+      }
+    auto mesh = chunks==nullptr ? readWorldChunks(dir,chunkOverrideDir) :
+                                  startWorldChunks(dir,chunkOverrideDir,manifest,chunkTable,catalogue);
     if(chunkTable.source)
       chunkTable.source->cooked().configureClusterLod(!Settings::has("INTERNAL","clusterLod") ||
                                                       Settings::getI("INTERNAL","clusterLod")!=0);
