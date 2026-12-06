@@ -132,6 +132,8 @@ void GrassField::prepare(uint8_t fId) {
       hasGroup = false;
       };
     const bool allowFlora = Grass::floraEnabled();
+    const bool tight      = !Grass::tightOff();
+    const bool sqLinks    = !Grass::squareLinksOff();
     const float marginCm  = float(Grass::CellMargin/Grass::Unit);
     for(size_t bi=0; bi<c.batches.size(); ++bi) {
       const auto& b    = c.batches[bi];
@@ -152,21 +154,34 @@ void GrassField::prepare(uint8_t fId) {
         const auto& bounds = c.squareBounds[b.square];
         const float ry0 = float(bounds.minY)/float(Grass::Unit);
         const float ry1 = float(bounds.maxY)/float(Grass::Unit);
-        const float dx  = std::max(0.f, std::max(rx0 - cam.x, cam.x - rx1));
-        const float dy  = std::max(0.f, std::max(ry0 - cam.y, cam.y - ry1));
-        const float dz  = std::max(0.f, std::max(rz0 - cam.z, cam.z - rz1));
-        dist   = std::sqrt(dx*dx + dy*dy + dz*dz);
-        const float sqReach = std::min(c.reach, float(bounds.maxHeightCm) + 8.f);
-        inView = dist<=ring.radius && (cellView==Frustrum::T_Full ||
-                 fr.testBbox(Vec3(rx0-sqReach, ry0-10.f, rz0-sqReach),
-                             Vec3(rx1+sqReach, ry1+sqReach, rz1+sqReach))!=Frustrum::T_Invisible);
+        if(tight) {
+          // every root of the square is in [rx0,rx1]x[ry0,ry1]x[rz0,rz1], so no root is nearer than `dist`. A blade
+          // reaches no further from its root than its length, and half its strip across: the widest is a fern's
+          // frond (15.5 cm), a far blade is widened by d/full (grassBladeWiden)
+          const float dx  = std::max(0.f, std::max(rx0 - cam.x, cam.x - rx1));
+          const float dy  = std::max(0.f, std::max(ry0 - cam.y, cam.y - ry1));
+          const float dz  = std::max(0.f, std::max(rz0 - cam.z, cam.z - rz1));
+          dist   = std::sqrt(dx*dx + dy*dy + dz*dz);
+          const float sqReach = std::min(c.reach, float(bounds.maxHeightCm) + 10.f + 0.002f*dist);
+          inView = dist<=ring.radius && (cellView==Frustrum::T_Full ||
+                   fr.testBbox(Vec3(rx0-sqReach, ry0-10.f, rz0-sqReach),
+                               Vec3(rx1+sqReach, ry1+sqReach, rz1+sqReach))!=Frustrum::T_Invisible);
+          } else {
+          const float dx = std::max(0.f, std::max(sx - cam.x, cam.x - (sx+SquareCm)));
+          const float dz = std::max(0.f, std::max(sz - cam.z, cam.z - (sz+SquareCm)));
+          dist   = std::sqrt(dx*dx + dz*dz);
+          inView = dist<=ring.radius && (cellView==Frustrum::T_Full ||
+                   fr.testBbox(Vec3(sx-pad,ry0-10.f,sz-pad), Vec3(sx+SquareCm+pad,ry1+c.reach,sz+SquareCm+pad))!=Frustrum::T_Invisible);
+          }
         }
       if(!inView || (fine && dist>=FineRadius))
         continue;
       // the ranks and segment LOD at the exact nearest 3D point of this 2m square (grass.vert)
-      const float    safeDist = squares ? std::max(dist-1.f, 1.f) : std::max(dist-RootsBeyond, 1.f);
+      const float    safeDist = (squares && tight) ? std::max(dist-1.f, 1.f) : std::max(dist-RootsBeyond, 1.f);
       const size_t   rk       = size_t(std::min(256.f, std::ceil(256.f*RankShare*(fine ? FineFull : ring.full)/safeDist)));
-      const uint8_t  links    = fine ? uint8_t(dist<FineFull ? 2 : 1) : (squares ? Grass::broadLinks(dist) : segments);
+      const bool     byLinkSq = squares && sqLinks;
+      const uint8_t  links    = fine ? uint8_t((byLinkSq ? dist : c.dist)<FineFull ? 2 : 1) :
+                                       (byLinkSq ? Grass::broadLinks(dist) : segments);
       const uint8_t* r0       = c.ranks.data()+b.first;
       const auto     count    = uint32_t(std::lower_bound(r0, r0+b.count, rk, [](uint8_t r, size_t lim) { return size_t(r)<lim; }) - r0);
       if(b.slot>=slotTex.size() || slotTex[b.slot]==nullptr || count==0)
@@ -209,7 +224,7 @@ void GrassField::prepare(uint8_t fId) {
     Grass::orderDraws(draws);
     // Draw pure opaque plain grass (early_fragment_tests, no discard) first in front-to-back order,
     // followed by rare ears & procedural flora (alpha-test discard) with a single pipeline switch.
-    if(!Grass::orderOff())
+    if(!Grass::orderOff() && !Grass::plainOff())
       std::stable_partition(draws.begin(), draws.end(), [](const Draw& d) { return d.kind < Grass::KindEar; });
 
     auto&        device = Resources::device();
@@ -273,7 +288,7 @@ void GrassField::draw(Encoder<CommandBuffer>& cmd, uint8_t fId, bool historyOwne
       };
     for(size_t i=0; i<draws.size(); ++i) {
       const auto& dr = draws[i];
-      const int mode = dr.kind < Grass::KindEar ? 0 : 1;
+      const int mode = (dr.kind < Grass::KindEar && !Grass::plainOff()) ? 0 : 1;
       if(mode!=pipeBound)
         bindPipe(mode);
       const auto& c = *dr.cell;
