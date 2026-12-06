@@ -113,7 +113,7 @@ foreach(source zenkitlog daedalus/vm daedalus/vm_bytecode daedalus/script daedal
                utils/fileutil dmusic/sourcefile dmusic/riff dmusic/segment dmusic/track dmusic/style dmusic/band
                dmusic/reference dmusic/info dmusic/pattern musicdata dmusic/musicrecord dmusic/dlscollection dmusic/wave dmusic/soundfont
                dmusic/hydra dmusic/directmusic dmusic/directmusicimport dmusic/dlsruntime dmusic/dxmusicsource dmusic/mixer dmusic/music dmusic/patternlist dmusic/styleruntime dmusic/waveruntime
-               import/musicrender
+               import/musicrender import/basegothicexport
                videodata videoimport bink/video bink/frame)
   list(REMOVE_ITEM OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/${source}.cpp")
 endforeach()

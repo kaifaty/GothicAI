@@ -1582,11 +1582,11 @@ struct BaseContentContract {
       };
 
     registerIfExists("C_GILVALUES",    daedalus::IGuildValues::register_);
-    registerIfExists("C_NPC",          daedalus::INpc::register_);
+    registerIfExists("C_NPC",          daedalus::registerNpcInstance);
     registerIfExists("C_MISSION",      daedalus::IMission::register_);
-    registerIfExists("C_ITEM",         daedalus::IItem::register_);
+    registerIfExists("C_ITEM",         daedalus::registerItemInstance);
     registerIfExists("C_FOCUS",        daedalus::IFocus::register_);
-    registerIfExists("C_INFO",         daedalus::IInfo::register_);
+    registerIfExists("C_INFO",         daedalus::registerDialogInstance);
     registerIfExists("C_ITEMREACT",    daedalus::IItemReact::register_);
     registerIfExists("C_SPELL",        daedalus::ISpell::register_);
     registerOpaque  ("C_SVM"); // structure is very customizable, so better to use type-less mapping

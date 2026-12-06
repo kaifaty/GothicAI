@@ -110,7 +110,55 @@ void readStringArray(const rapidjson::Value& obj, const char* field, std::vector
     }
   }
 
+template<class Map>
+typename Map::const_iterator findWithAlias(const Map& map, std::string_view id) {
+  if(auto it = map.find(id); it != map.end())
+    return it;
+  if(const auto alias = ContentRegistry::canonicalAliasId(id); !alias.empty())
+    return map.find(alias);
+  return map.end();
+  }
+
 } // namespace
+
+std::string ContentRegistry::canonicalAliasId(std::string_view id) {
+  static constexpr std::string_view kLegacy = "gothic:";
+  static constexpr std::string_view kBase   = "base_gothic:";
+  if(id.size() > kLegacy.size() && id.compare(0, kLegacy.size(), kLegacy) == 0)
+    return std::string(kBase) + std::string(id.substr(kLegacy.size()));
+  if(id.size() > kBase.size() && id.compare(0, kBase.size(), kBase) == 0)
+    return std::string(kLegacy) + std::string(id.substr(kBase.size()));
+  return {};
+  }
+
+std::string ContentRegistry::resolveCanonicalId(std::string_view id) const {
+  auto existsExact = [&](std::string_view candidate) -> bool {
+    if(candidate.empty())
+      return false;
+    return itemsById.find(candidate)      != itemsById.end()
+        || recipesById.find(candidate)    != recipesById.end()
+        || questsById.find(candidate)     != questsById.end()
+        || dialogsById.find(candidate)    != dialogsById.end()
+        || factionsById.find(candidate)   != factionsById.end()
+        || worldsById.find(candidate)     != worldsById.end()
+        || npcsById.find(candidate)       != npcsById.end()
+        || mobsById.find(candidate)       != mobsById.end()
+        || spellsById.find(candidate)     != spellsById.end()
+        || statusesById.find(candidate)   != statusesById.end()
+        || tradesById.find(candidate)     != tradesById.end()
+        || trophiesById.find(candidate)   != trophiesById.end()
+        || placementsById.find(candidate) != placementsById.end()
+        || routinesById.find(candidate)   != routinesById.end()
+        || activitiesById.find(candidate) != activitiesById.end()
+        || stringsById.find(candidate)    != stringsById.end()
+        || (hasRulesDef && candidate == activeRulesDef.id);
+    };
+  if(existsExact(id))
+    return std::string(id);
+  if(const auto alias = canonicalAliasId(id); existsExact(alias))
+    return alias;
+  return std::string(id);
+  }
 
 bool ContentRegistry::isValidNamespace(std::string_view ns) noexcept {
   if(ns.empty() || ns.size() > 64)
@@ -351,6 +399,10 @@ bool ContentRegistry::registerStockItem(std::string canonicalId, uint32_t fixedI
     error = "Duplicate item ID: " + canonicalId;
     return false;
     }
+  if(const auto alias = canonicalAliasId(canonicalId); !alias.empty() && itemsById.find(alias) != itemsById.end()) {
+    error = "Duplicate item alias ID: " + canonicalId;
+    return false;
+    }
   if(itemIdByRuntime.find(fixedId) != itemIdByRuntime.end()) {
     error = "Duplicate stock item runtime ID: " + std::to_string(fixedId);
     return false;
@@ -381,6 +433,10 @@ bool ContentRegistry::registerItem(ItemArchetype def, std::string& error) {
     }
   if(itemsById.find(def.id) != itemsById.end()) {
     error = "Duplicate item ID: " + def.id;
+    return false;
+    }
+  if(const auto alias = canonicalAliasId(def.id); !alias.empty() && itemsById.find(alias) != itemsById.end()) {
+    error = "Duplicate item alias ID: " + def.id;
     return false;
     }
   if(def.ownerMod.empty())
@@ -532,6 +588,16 @@ bool ContentRegistry::registerFaction(FactionDef def, std::string& error) {
     error = "Duplicate faction ID: " + def.id;
     return false;
     }
+  if(const auto alias = canonicalAliasId(def.id); !alias.empty()) {
+    if(auto it = factionsById.find(alias); it != factionsById.end()) {
+      if(it->second.ownerMod == "gothic" && (def.ownerMod == "base_gothic" || namespaceOf(def.id) == "base_gothic")) {
+        factionsById.erase(it);
+        } else {
+        error = "Duplicate faction alias ID: " + def.id;
+        return false;
+        }
+      }
+    }
   if(def.ownerMod.empty())
     def.ownerMod = std::string(ns);
   if(def.name.empty())
@@ -620,6 +686,8 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
         }
       if(auto it = itVal.FindMember("stackable"); it != itVal.MemberEnd() && it->value.IsBool())
         def.stackable = it->value.GetBool();
+      if(auto it = itVal.FindMember("disabled"); it != itVal.MemberEnd() && it->value.IsBool())
+        def.disabled = it->value.GetBool();
       readStringArray(itVal, "ai_tags", def.aiTags);
       if(auto it = itVal.FindMember("default_props"); it != itVal.MemberEnd()) {
         ItemInstanceProps p;
@@ -627,8 +695,28 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
           return false;
         def.defaultProps = std::move(p);
         }
-      if(!registerItem(std::move(def), error))
+      if(auto rtIt = itVal.FindMember("runtime_id"); rtIt != itVal.MemberEnd()) {
+        if(modId != "base_gothic") {
+          error = "Only 'base_gothic' may specify explicit runtime_id for item '" + def.id + "'";
+          return false;
+          }
+        if(!rtIt->value.IsUint()) {
+          error = "Item 'runtime_id' must be an unsigned integer for '" + def.id + "'";
+          return false;
+          }
+        const uint32_t fixedId = rtIt->value.GetUint();
+        const std::string itemKey = def.id;
+        if(!registerStockItem(itemKey, fixedId, std::move(def.record), error))
+          return false;
+        if(auto insIt = itemsById.find(itemKey); insIt != itemsById.end()) {
+          insIt->second.stackable    = def.stackable;
+          insIt->second.defaultProps = std::move(def.defaultProps);
+          insIt->second.aiTags       = std::move(def.aiTags);
+          insIt->second.disabled     = def.disabled;
+          }
+        } else if(!registerItem(std::move(def), error)) {
         return false;
+        }
       }
     }
 
@@ -688,6 +776,8 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
         if(auto m = it->value.FindMember("compute_props"); m != it->value.MemberEnd() && m->value.IsString())
           def.computePropsHook.assign(m->value.GetString(), m->value.GetStringLength());
         }
+      if(auto it = rVal.FindMember("disabled"); it != rVal.MemberEnd() && it->value.IsBool())
+        def.disabled = it->value.GetBool();
       if(!registerRecipe(std::move(def), error))
         return false;
       }
@@ -718,6 +808,8 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
           if(t.IsString())
             def.aiTags.emplace_back(t.GetString(), t.GetStringLength());
         }
+      if(auto it = qVal.FindMember("disabled"); it != qVal.MemberEnd() && it->value.IsBool())
+        def.disabled = it->value.GetBool();
       if(!registerQuest(std::move(def), error))
         return false;
       }
@@ -770,6 +862,8 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
             def.lines.push_back(std::move(line));
           }
         }
+      if(auto it = dVal.FindMember("disabled"); it != dVal.MemberEnd() && it->value.IsBool())
+        def.disabled = it->value.GetBool();
       if(!registerDialog(std::move(def), error))
         return false;
       }
@@ -789,153 +883,44 @@ bool ContentRegistry::loadDataJson(const std::string& modId, std::string_view js
         def.name.assign(it->value.GetString(), it->value.GetStringLength());
       if(auto it = fVal.FindMember("description"); it != fVal.MemberEnd() && it->value.IsString())
         def.description.assign(it->value.GetString(), it->value.GetStringLength());
+      if(auto it = fVal.FindMember("disabled"); it != fVal.MemberEnd() && it->value.IsBool())
+        def.disabled = it->value.GetBool();
       if(!registerFaction(std::move(def), error))
         return false;
       }
     }
-  return loadV2DataJson(modId, jsonText, error);
-  }
-
-bool ContentRegistry::applyPatchesJson(const std::string& modId, std::string_view jsonText,
-                                       std::vector<std::string>& warnings, std::string& error) {
-  if(frozen) {
-    error = "ContentRegistry is frozen";
+  if(!loadV2DataJson(modId, jsonText, error))
     return false;
-    }
-  rapidjson::Document doc;
-  doc.Parse<rapidjson::kParseValidateEncodingFlag>(jsonText.data(), jsonText.size());
-  if(doc.HasParseError() || !doc.IsObject()) {
-    error = "Invalid patch JSON for mod '" + modId + "'";
-    return false;
-    }
-  auto pIt = doc.FindMember("patches");
-  if(pIt == doc.MemberEnd() || !pIt->value.IsArray()) {
-    error = "Patch file missing array 'patches'";
-    return false;
-    }
-
-  auto noteField = [&](const std::string& target, const std::string& field) {
-    auto key = std::make_pair(target, field);
-    if(auto prev = patchProvenance.find(key); prev != patchProvenance.end() && prev->second != modId) {
-      warnings.push_back("Patch conflict on " + target + "." + field + ": '" + modId +
-                         "' overwrites '" + prev->second + "'");
-      }
-    patchProvenance[std::move(key)] = modId;
-    };
-
-  for(const auto& patch : pIt->value.GetArray()) {
-    if(!patch.IsObject()) {
-      error = "Patch entry must be an object";
-      return false;
-      }
-    auto tIt  = patch.FindMember("target");
-    auto opIt = patch.FindMember("op");
-    if(tIt == patch.MemberEnd() || !tIt->value.IsString() ||
-       opIt == patch.MemberEnd() || !opIt->value.IsString()) {
-      error = "Patch entry requires string 'target' and 'op'";
-      return false;
-      }
-    const std::string target(tIt->value.GetString(), tIt->value.GetStringLength());
-    const std::string_view op(opIt->value.GetString(), opIt->value.GetStringLength());
-
-    if(auto itemIt = itemsById.find(target); itemIt != itemsById.end()) {
-      auto& arch = itemIt->second;
-      if(op == "merge") {
-        auto valIt = patch.FindMember("set");
-        if(valIt == patch.MemberEnd() || !valIt->value.IsObject()) {
-          error = "Patch 'merge' on item '" + target + "' requires object 'set'";
-          return false;
-          }
-        for(auto m = valIt->value.MemberBegin(); m != valIt->value.MemberEnd(); ++m) {
-          const std::string field(m->name.GetString(), m->name.GetStringLength());
-          noteField(target, field);
-          if(field == "base_value" && m->value.IsInt())
-            arch.record.value = m->value.GetInt();
-          else if(field == "name" && m->value.IsString())
-            arch.record.name.assign(m->value.GetString(), m->value.GetStringLength());
-          else if(field == "description" && m->value.IsString())
-            arch.record.description.assign(m->value.GetString(), m->value.GetStringLength());
-          else if(field == "stackable" && m->value.IsBool()) {
-            arch.stackable = m->value.GetBool();
-            if(!arch.stackable) {
-              if(!arch.defaultProps) arch.defaultProps = ItemInstanceProps{};
-              arch.defaultProps->unique = true;
-              }
-            }
-          else {
-            error = "Unsupported item patch field '" + field + "' on '" + target + "'";
-            return false;
-            }
-          }
-        } else {
-        error = "Unsupported item patch op '" + std::string(op) + "' on '" + target + "'";
-        return false;
-        }
-      continue;
-      }
-
-    if(auto recIt = recipesById.find(target); recIt != recipesById.end()) {
-      auto& rec = recIt->second;
-      if(op == "add_ingredient") {
-        auto itemM  = patch.FindMember("item");
-        auto countM = patch.FindMember("count");
-        if(itemM == patch.MemberEnd() || !itemM->value.IsString()) {
-          error = "Patch 'add_ingredient' requires string 'item'";
-          return false;
-          }
-        RecipeIngredient ri;
-        ri.itemId.assign(itemM->value.GetString(), itemM->value.GetStringLength());
-        ri.count = (countM != patch.MemberEnd() && countM->value.IsUint()) ? countM->value.GetUint() : 1u;
-        noteField(target, "ingredients");
-        rec.ingredients.push_back(std::move(ri));
-        } else if(op == "remove_ingredient") {
-        auto itemM = patch.FindMember("item");
-        if(itemM == patch.MemberEnd() || !itemM->value.IsString()) {
-          error = "Patch 'remove_ingredient' requires string 'item'";
-          return false;
-          }
-        const std::string_view rm(itemM->value.GetString(), itemM->value.GetStringLength());
-        noteField(target, "ingredients");
-        rec.ingredients.erase(
-          std::remove_if(rec.ingredients.begin(), rec.ingredients.end(),
-                         [&](const RecipeIngredient& x) { return x.itemId == rm; }),
-          rec.ingredients.end());
-        } else {
-        error = "Unsupported recipe patch op '" + std::string(op) + "' on '" + target + "'";
-        return false;
-        }
-      continue;
-      }
-
-    error = "Patch target not found: '" + target + "'";
-    return false;
-    }
-  return true;
+  return loadDomainsJson(modId, jsonText, error);
   }
 
 bool ContentRegistry::freeze(std::string& error) {
   if(frozen)
     return true;
   for(const auto& [id, rec] : recipesById) {
-    if(!rec.requiresTool.empty() && itemsById.find(rec.requiresTool) == itemsById.end()) {
+    if(rec.disabled)
+      continue;
+    if(!rec.requiresTool.empty() && findItem(rec.requiresTool) == nullptr) {
       error = "Recipe '" + id + "' references unknown tool '" + rec.requiresTool + "'";
       return false;
       }
     for(const auto& ing : rec.ingredients) {
-      if(ing.count == 0 || itemsById.find(ing.itemId) == itemsById.end()) {
+      if(ing.count == 0 || findItem(ing.itemId) == nullptr) {
         error = "Recipe '" + id + "' references invalid ingredient '" + ing.itemId + "'";
         return false;
         }
       }
     for(const auto& out : rec.outputs) {
-      if(out.count == 0 || itemsById.find(out.itemId) == itemsById.end()) {
+      if(out.count == 0 || findItem(out.itemId) == nullptr) {
         error = "Recipe '" + id + "' references invalid output '" + out.itemId + "'";
         return false;
         }
       }
     }
   for(const auto& [id, dlg] : dialogsById) {
-    if(!dlg.requiresQuest.empty() && questsById.find(dlg.requiresQuest) == questsById.end()) {
+    if(dlg.disabled)
+      continue;
+    if(!dlg.requiresQuest.empty() && findQuest(dlg.requiresQuest) == nullptr) {
       error = "Dialog '" + id + "' references unknown quest '" + dlg.requiresQuest + "'";
       return false;
       }
@@ -954,6 +939,8 @@ bool ContentRegistry::freeze(std::string& error) {
     }
   if(!validateV2Freeze(error))
     return false;
+  if(!validateDomainsFreeze(error))
+    return false;
   frozen = true;
   return true;
   }
@@ -961,6 +948,7 @@ bool ContentRegistry::freeze(std::string& error) {
 void ContentRegistry::clear() {
   frozen        = false;
   clearV2();
+  clearDomains();
   nextModItemId = ModItemIdBase;
   itemsById.clear();
   itemIdByRuntime.clear();
@@ -969,10 +957,11 @@ void ContentRegistry::clear() {
   dialogsById.clear();
   factionsById.clear();
   patchProvenance.clear();
+  patchHistoryLog.clear();
   }
 
 const ItemArchetype* ContentRegistry::findItem(std::string_view canonicalId) const {
-  auto it = itemsById.find(canonicalId);
+  auto it = findWithAlias(itemsById, canonicalId);
   return it != itemsById.end() ? &it->second : nullptr;
   }
 
@@ -990,7 +979,7 @@ std::optional<uint32_t> ContentRegistry::runtimeIdOfItem(std::string_view canoni
   }
 
 const RecipeDef* ContentRegistry::findRecipe(std::string_view canonicalId) const {
-  auto it = recipesById.find(canonicalId);
+  auto it = findWithAlias(recipesById, canonicalId);
   return it != recipesById.end() ? &it->second : nullptr;
   }
 
@@ -1006,24 +995,24 @@ std::vector<const RecipeDef*> ContentRegistry::recipesForStation(std::string_vie
     };
   std::vector<const RecipeDef*> out;
   for(const auto& [id, rec] : recipesById) {
-    if(eqIgnoreCase(rec.stationScheme, stationScheme))
+    if(!rec.disabled && eqIgnoreCase(rec.stationScheme, stationScheme))
       out.push_back(&rec);
     }
   return out;
   }
 
 const QuestDef* ContentRegistry::findQuest(std::string_view canonicalId) const {
-  auto it = questsById.find(canonicalId);
+  auto it = findWithAlias(questsById, canonicalId);
   return it != questsById.end() ? &it->second : nullptr;
   }
 
 const DialogDef* ContentRegistry::findDialog(std::string_view canonicalId) const {
-  auto it = dialogsById.find(canonicalId);
+  auto it = findWithAlias(dialogsById, canonicalId);
   return it != dialogsById.end() ? &it->second : nullptr;
   }
 
 const FactionDef* ContentRegistry::findFaction(std::string_view canonicalId) const {
-  auto it = factionsById.find(canonicalId);
+  auto it = findWithAlias(factionsById, canonicalId);
   return it != factionsById.end() ? &it->second : nullptr;
   }
 
@@ -1033,7 +1022,7 @@ std::vector<const DialogDef*> ContentRegistry::dialogsForNpc(std::string_view np
     ch = char(std::toupper(static_cast<unsigned char>(ch)));
   std::vector<const DialogDef*> out;
   for(const auto& [id, dlg] : dialogsById) {
-    if(dlg.npc == upperNpc)
+    if(!dlg.disabled && dlg.npc == upperNpc)
       out.push_back(&dlg);
     }
   std::sort(out.begin(), out.end(), [](const DialogDef* a, const DialogDef* b) {
@@ -1044,75 +1033,13 @@ std::vector<const DialogDef*> ContentRegistry::dialogsForNpc(std::string_view np
   return out;
   }
 
-std::string ContentRegistry::serializeManifestJson(const std::vector<ModManifest>& activeMods,
-                                                   std::string_view gameId) const {
-  rapidjson::StringBuffer sb;
-  rapidjson::Writer<rapidjson::StringBuffer> w(sb);
-  w.StartObject();
-  w.Key("format");
-  w.Int(ManifestFormat);
-  if(!gameId.empty()) {
-    w.Key("game_id");
-    w.String(gameId.data(), rapidjson::SizeType(gameId.size()));
+std::vector<PatchProvenanceRecord> ContentRegistry::patchConflicts() const {
+  std::vector<PatchProvenanceRecord> conflicts;
+  for(const auto& rec : patchHistoryLog) {
+    if(!rec.previousModId.empty() && rec.previousModId != rec.modId)
+      conflicts.push_back(rec);
     }
-  w.Key("mods");
-  w.StartArray();
-  for(const auto& m : activeMods) {
-    w.StartObject();
-    w.Key("id");           w.String(m.id.data(), rapidjson::SizeType(m.id.size()));
-    w.Key("version");      w.String(m.version.data(), rapidjson::SizeType(m.version.size()));
-    w.Key("state_schema"); w.Uint(m.stateSchema);
-    w.EndObject();
-    }
-  w.EndArray();
-  w.Key("registry_map");
-  w.StartObject();
-  for(const auto& [id, item] : itemsById) {
-    w.Key(id.data(), rapidjson::SizeType(id.size()));
-    w.Uint(item.runtimeId);
-    }
-  w.EndObject();
-  w.EndObject();
-  return std::string(sb.GetString(), sb.GetSize());
-  }
-
-bool ContentRegistry::buildSaveRemap(std::string_view savedManifestJson,
-                                     std::unordered_map<uint32_t, uint32_t>& oldToNew,
-                                     std::vector<std::string>& missingArchetypes,
-                                     std::string& error) const {
-  oldToNew.clear();
-  missingArchetypes.clear();
-
-  rapidjson::Document doc;
-  doc.Parse<rapidjson::kParseValidateEncodingFlag>(savedManifestJson.data(), savedManifestJson.size());
-  if(doc.HasParseError() || !doc.IsObject()) {
-    error = "Invalid saved mods/manifest.json";
-    return false;
-    }
-  auto fmtIt = doc.FindMember("format");
-  if(fmtIt == doc.MemberEnd() || !fmtIt->value.IsInt() || fmtIt->value.GetInt() != ManifestFormat) {
-    error = "Unsupported mods/manifest.json format";
-    return false;
-    }
-  auto mapIt = doc.FindMember("registry_map");
-  if(mapIt == doc.MemberEnd() || !mapIt->value.IsObject()) {
-    error = "Saved mods/manifest.json missing object 'registry_map'";
-    return false;
-    }
-  for(auto m = mapIt->value.MemberBegin(); m != mapIt->value.MemberEnd(); ++m) {
-    if(!m->value.IsUint()) {
-      error = "Invalid runtime ID in saved registry_map";
-      return false;
-      }
-    const std::string_view canonicalId(m->name.GetString(), m->name.GetStringLength());
-    const uint32_t savedId = m->value.GetUint();
-    if(const auto* cur = findItem(canonicalId)) {
-      oldToNew[savedId] = cur->runtimeId;
-      } else {
-      missingArchetypes.emplace_back(canonicalId);
-      }
-    }
-  return true;
+  return conflicts;
   }
 
 } // namespace modkit

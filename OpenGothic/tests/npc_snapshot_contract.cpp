@@ -278,7 +278,7 @@ void routineDefinitions(const fs::path& dir) {
     NpcRoutineTable::add(table,gtime(sh,sm),gtime(eh,em),state,point==known.name ? &known : nullptr,point);
     };
   auto script=DaedalusScript::from_program(p.data);
-  INpc::register_(script);
+  daedalus::registerNpcInstance(script);
   const auto routineId=script.find_symbol_by_name("RTN_START_123")->index();
   const auto stateId=script.find_symbol_by_name("ZS_ROUTINE")->index();
   NativeBaseCatalog::Selection catalog;
@@ -406,14 +406,14 @@ void sameItem(IItem& expected,IItem& actual,const std::string& symbol) {
   }
 std::unique_ptr<DaedalusVm> itemVm(const NpcSnapshot::Program& p) {
   auto script=DaedalusScript::from_program(p.data);
-  IItem::register_(script);
+  daedalus::registerItemInstance(script);
   return std::make_unique<DaedalusVm>(std::move(script));
   }
 void runtimeItems(const NpcSnapshot::Program& p,const fs::path& base) {
   auto library=ItemDefinitions::read(base,p.sha256);
   auto script=DaedalusScript::from_program(p.data);
   auto definitions=ItemDefinitionRuntime::load(base,script,p.sha256);
-  IItem::register_(script);
+  daedalus::registerItemInstance(script);
   auto records=std::make_unique<DaedalusVm>(std::move(script));
   size_t captured=0,fallback=0;
   for(auto& symbol:records->symbols()) {
@@ -507,7 +507,7 @@ void npcDefinitions(const fs::path& dir) {
         "NPC definitions are byte-identical across fresh imports");
   {
     auto script=DaedalusScript::from_program(program.data);
-    INpc::register_(script); IItem::register_(script);
+    daedalus::registerNpcInstance(script); daedalus::registerItemInstance(script);
     DaedalusVm vm(std::move(script));
     auto definitions=NpcDefinitionRuntime::resolve(library,vm);
     auto npc=std::make_shared<INpc>();
@@ -578,7 +578,7 @@ void npcDefinitions(const fs::path& dir) {
         if(text=="TEST_WP")
           text.clear();
     auto script=DaedalusScript::from_program(std::move(metadata));
-    INpc::register_(script);
+    daedalus::registerNpcInstance(script);
     auto vm=DaedalusVm::without_legacy_dispatcher(std::move(script));
     auto definitions=NpcDefinitionRuntime::resolve(library,vm);
     auto* captured=vm.find_symbol_by_name("NPC_NO_ID");
@@ -775,7 +775,7 @@ void helperDefinitions(const fs::path& dir) {
     // A prepared helper still works when neither bytecode nor a VM external is registered.
     using Value=NpcHelperDefinitions::Value;
     auto script=DaedalusScript::from_program(program.data);
-    INpc::register_(script);
+    daedalus::registerNpcInstance(script);
     auto vm=DaedalusVm::without_legacy_dispatcher(std::move(script));
     const auto records=NpcHelperRuntime::resolve(library,vm);
     const auto ambient=vm.find_symbol_by_name("B_CREATEAMBIENTINV")->index();
@@ -1059,7 +1059,7 @@ void itemDefinitions(const fs::path& dir) {
   }
 void npcLayout(const NpcSnapshot::Program& program) {
   auto script=DaedalusScript::from_program(program.data);
-  INpc::register_(script); IItem::register_(script);
+  daedalus::registerNpcInstance(script); daedalus::registerItemInstance(script);
   DaedalusVm vm(std::move(script));
   auto npc=vm.allocate_instance<INpc>("NPC_TEST");
   auto item=vm.allocate_instance<IItem>("IT_TEST");
@@ -1191,7 +1191,7 @@ std::string recordLayout(Instance& instance,Record& record,DaedalusVm& vm,Visit 
   }
 void itemLayout(const NpcSnapshot::Program& program) {
   auto script=DaedalusScript::from_program(program.data);
-  IItem::register_(script);
+  daedalus::registerItemInstance(script);
   DaedalusVm vm(std::move(script));
   auto item=vm.allocate_instance<IItem>("IT_TEST");
   auto& record=static_cast<ItemRecord&>(*item);

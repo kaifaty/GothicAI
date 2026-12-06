@@ -136,8 +136,8 @@ class Runner {
     Capture capture(uint32_t id,const std::map<uint32_t,std::string>& deferred) const {
       Capture result;
       auto script=DaedalusScript::from_program(program.data);
-      if(script.find_symbol_by_name("C_NPC")) INpc::register_(script);
-      if(script.find_symbol_by_name("C_ITEM")) IItem::register_(script);
+      if(script.find_symbol_by_name("C_NPC")) daedalus::registerNpcInstance(script);
+      if(script.find_symbol_by_name("C_ITEM")) daedalus::registerItemInstance(script);
       DaedalusVm vm(std::move(script));
       const auto* root=vm.find_symbol_by_index(id);
       require(root!=nullptr,"missing placement symbol "+std::to_string(id));

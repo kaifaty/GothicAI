@@ -2,6 +2,7 @@
 
 #include "itemprops.h"
 #include "modnarrative.h"
+#include "modv2_domains.h"
 #include "modv2schemas.h"
 #include "world/records/itemrecord.h"
 
@@ -52,6 +53,7 @@ struct ItemArchetype final {
   bool                             stackable = true;
   std::optional<ItemInstanceProps> defaultProps;
   std::vector<std::string>         aiTags;
+  bool                             disabled = false;
   std::string                      ownerMod;
   };
 
@@ -76,6 +78,7 @@ struct RecipeDef final {
   std::vector<RecipeOutput>     outputs;
   std::string                   canCraftHook;
   std::string                   computePropsHook;
+  bool                          disabled = false;
   std::string                   ownerMod;
   };
 
@@ -92,6 +95,8 @@ class ContentRegistry final {
     static bool isValidNamespace(std::string_view ns) noexcept;
     static bool isValidCanonicalId(std::string_view id) noexcept;
     static std::string_view namespaceOf(std::string_view id) noexcept;
+    static std::string canonicalAliasId(std::string_view id);
+    std::string resolveCanonicalId(std::string_view id) const;
 
     // Deterministic topological load-order resolution:
     // base_gothic first -> explicit dependencies -> loadAfter -> lexicographical by mod id.
@@ -103,9 +108,11 @@ class ContentRegistry final {
 
     bool isFrozen() const noexcept { return frozen; }
 
-    // Registers a stock Gothic II item with its fixed catalog numeric ID (namespace "gothic:<lower>").
+    // Registers a stock Gothic II item/NPC/spell with its fixed catalog numeric ID.
     bool registerStockItem(std::string canonicalId, uint32_t fixedId, ItemRecord record, std::string& error);
-    // Registers baseline stock Gothic II factions (`gothic:*`) as the start of `base_gothic` migration.
+    bool registerStockNpc(std::string canonicalId, uint32_t fixedId, NpcArchetypeDef def, std::string& error);
+    bool registerStockSpell(std::string canonicalId, int32_t fixedId, SpellDef def, std::string& error);
+    // Registers baseline stock Gothic II factions (`gothic:*` / `base_gothic:*`).
     void registerStockBase();
 
     // Data Stage Pass 1: register new mod-owned item/recipe/quest/dialog/faction in the mod's own namespace.
@@ -122,6 +129,14 @@ class ContentRegistry final {
     bool registerSpell(SpellDef def, std::string& error);
     bool registerStatusEffect(StatusEffectDef def, std::string& error);
     bool mergeRules(const RulesDef& def, std::string& error);
+
+    // Phase M2 unified Data Stage Pass 1: trades, trophies, placements, routines, activities, strings.
+    bool registerTrade(TradeDef def, std::string& error);
+    bool registerTrophy(TrophyDef def, std::string& error);
+    bool registerPlacement(PlacementDef def, std::string& error);
+    bool registerRoutine(RoutineDef def, std::string& error);
+    bool registerActivity(ActivityDef def, std::string& error);
+    bool registerString(StringEntryDef def, std::string& error);
 
     // Data Stage Pass 1 JSON loader (`data/*.json`: {"items", "recipes", "quests", "dialogs", "factions"}).
     bool loadDataJson(const std::string& modId, std::string_view jsonText, std::string& error);
@@ -161,6 +176,20 @@ class ContentRegistry final {
     const RulesDef&        rules() const noexcept { return activeRulesDef; }
     bool                   hasCustomRules() const noexcept { return hasRulesDef; }
 
+    // Phase M2 unified domain read-only lookups.
+    const TradeDef*                  findTrade(std::string_view canonicalId) const;
+    std::vector<const TradeDef*>     tradesForTrader(std::string_view traderIdOrSymbol) const;
+    const TrophyDef*                 findTrophy(std::string_view canonicalId) const;
+    std::vector<const TrophyDef*>    trophiesForTarget(std::string_view targetOrSpecies) const;
+    const PlacementDef*              findPlacement(std::string_view canonicalId) const;
+    std::vector<const PlacementDef*> placementsForWorld(std::string_view worldIdOrName) const;
+    const RoutineDef*                findRoutine(std::string_view canonicalId) const;
+    std::vector<const RoutineDef*>   routinesForNpc(std::string_view npcIdOrSymbol) const;
+    const ActivityDef*               findActivity(std::string_view canonicalId) const;
+    const StringEntryDef*            findString(std::string_view canonicalId) const;
+    std::string_view                 findStringText(std::string_view canonicalId,
+                                                    std::string_view locale = "default") const;
+
     const std::map<std::string, ItemArchetype,   std::less<>>& items()    const noexcept { return itemsById; }
     const std::map<std::string, RecipeDef,       std::less<>>& recipes()  const noexcept { return recipesById; }
     const std::map<std::string, QuestDef,        std::less<>>& quests()   const noexcept { return questsById; }
@@ -171,6 +200,12 @@ class ContentRegistry final {
     const std::map<std::string, MobDef,          std::less<>>& mobs()     const noexcept { return mobsById; }
     const std::map<std::string, SpellDef,        std::less<>>& spells()   const noexcept { return spellsById; }
     const std::map<std::string, StatusEffectDef, std::less<>>& statusEffects() const noexcept { return statusesById; }
+    const std::map<std::string, TradeDef,        std::less<>>& trades()     const noexcept { return tradesById; }
+    const std::map<std::string, TrophyDef,       std::less<>>& trophies()   const noexcept { return trophiesById; }
+    const std::map<std::string, PlacementDef,    std::less<>>& placements() const noexcept { return placementsById; }
+    const std::map<std::string, RoutineDef,      std::less<>>& routines()   const noexcept { return routinesById; }
+    const std::map<std::string, ActivityDef,     std::less<>>& activities() const noexcept { return activitiesById; }
+    const std::map<std::string, StringEntryDef,  std::less<>>& strings()    const noexcept { return stringsById; }
 
     size_t itemCount()    const noexcept { return itemsById.size(); }
     size_t recipeCount()  const noexcept { return recipesById.size(); }
@@ -182,6 +217,15 @@ class ContentRegistry final {
     size_t mobCount()     const noexcept { return mobsById.size(); }
     size_t spellCount()        const noexcept { return spellsById.size(); }
     size_t statusEffectCount() const noexcept { return statusesById.size(); }
+    size_t tradeCount()        const noexcept { return tradesById.size(); }
+    size_t trophyCount()       const noexcept { return trophiesById.size(); }
+    size_t placementCount()    const noexcept { return placementsById.size(); }
+    size_t routineCount()      const noexcept { return routinesById.size(); }
+    size_t activityCount()     const noexcept { return activitiesById.size(); }
+    size_t stringCount()       const noexcept { return stringsById.size(); }
+
+    const std::vector<PatchProvenanceRecord>& patchHistory() const noexcept { return patchHistoryLog; }
+    std::vector<PatchProvenanceRecord>        patchConflicts() const;
 
     // Serializes active mod manifests and the canonical string->runtimeId map (`mods/manifest.json`).
     std::string serializeManifestJson(const std::vector<ModManifest>& activeMods,
@@ -194,11 +238,20 @@ class ContentRegistry final {
                         std::unordered_map<uint32_t, uint32_t>& oldToNew,
                         std::vector<std::string>& missingArchetypes,
                         std::string& error) const;
+    bool buildSaveRemap(std::string_view savedManifestJson,
+                        std::unordered_map<uint32_t, uint32_t>& oldToNewItems,
+                        std::unordered_map<uint32_t, uint32_t>& oldToNewNpcs,
+                        std::vector<std::string>& missingArchetypes,
+                        std::string& error) const;
 
   private:
     bool loadV2DataJson(const std::string& modId, std::string_view jsonText, std::string& error);
     bool validateV2Freeze(std::string& error) const;
     void clearV2();
+
+    bool loadDomainsJson(const std::string& modId, std::string_view jsonText, std::string& error);
+    bool validateDomainsFreeze(std::string& error) const;
+    void clearDomains();
 
     bool frozen = false;
     uint32_t nextModItemId  = ModItemIdBase;
@@ -220,8 +273,15 @@ class ContentRegistry final {
     std::map<std::string, StatusEffectDef, std::less<>> statusesById;
     RulesDef                                            activeRulesDef{};
     bool                                                hasRulesDef = false;
+    std::map<std::string, TradeDef,       std::less<>>  tradesById;
+    std::map<std::string, TrophyDef,      std::less<>>  trophiesById;
+    std::map<std::string, PlacementDef,   std::less<>>  placementsById;
+    std::map<std::string, RoutineDef,     std::less<>>  routinesById;
+    std::map<std::string, ActivityDef,    std::less<>>  activitiesById;
+    std::map<std::string, StringEntryDef, std::less<>>  stringsById;
     // Tracks last modifier per (targetId, field) to emit deterministic multi-mod conflict warnings.
     std::map<std::pair<std::string, std::string>, std::string> patchProvenance;
+    std::vector<PatchProvenanceRecord>                         patchHistoryLog;
   };
 
 } // namespace modkit
