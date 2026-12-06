@@ -944,10 +944,19 @@ def _ablate_section(on_sec, off_sec):
 
 def compare_lod_runs(lod_on_summary, lod_off_summary):
     """Compare OPENGOTHIC_CLUSTER_LOD=1 vs 0 runs with explicit V_HiZ confound note."""
-    common_segments = [s for s in lod_on_summary["segments"] if s in lod_off_summary["segments"]]
+    on_segments = lod_on_summary["segments"]
+    off_segments = lod_off_summary["segments"]
+    on_keys = set(on_segments)
+    off_keys = set(off_segments)
+    if not on_keys or not off_keys or on_keys != off_keys:
+        raise ValueError(
+            "cannot compare mismatched or empty LOD ablation segments: "
+            f"lod_on ({lod_on_summary['run_dir']})={sorted(on_keys)}, "
+            f"lod_off ({lod_off_summary['run_dir']})={sorted(off_keys)}"
+        )
     segments = {
-        seg: _ablate_section(lod_on_summary["segments"][seg], lod_off_summary["segments"][seg])
-        for seg in common_segments
+        seg: _ablate_section(on_segments[seg], off_segments[seg])
+        for seg in on_segments
     }
     return {
         "lod_on_dir": lod_on_summary["run_dir"],

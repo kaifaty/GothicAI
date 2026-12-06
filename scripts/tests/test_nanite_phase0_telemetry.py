@@ -352,6 +352,42 @@ def test_cli_paired_lod_off_ablation_and_confound_note(tmp_path):
     assert "+0.250 / +0.250" in md_text
 
 
+def test_compare_lod_runs_rejects_mismatched_and_empty_segments(tmp_path):
+    market_dir = tmp_path / "market_lod1"
+    forest_dir = tmp_path / "forest_lod0"
+    _make_base_run(market_dir, segment="perf-market/view-1")
+    _make_base_run(forest_dir, segment="perf-forest/view-1")
+
+    market_sum = npt.summarize_run(market_dir)
+    forest_sum = npt.summarize_run(forest_dir)
+
+    with pytest.raises(ValueError, match="mismatched or empty LOD ablation segments"):
+        npt.compare_lod_runs(market_sum, forest_sum)
+
+    empty_on = dict(market_sum, segments={})
+    empty_off = dict(forest_sum, segments={})
+    with pytest.raises(ValueError, match="mismatched or empty LOD ablation segments"):
+        npt.compare_lod_runs(empty_on, forest_sum)
+    with pytest.raises(ValueError, match="mismatched or empty LOD ablation segments"):
+        npt.compare_lod_runs(market_sum, empty_off)
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT_PATH),
+            "summarize",
+            str(market_dir),
+            "--lod-off-dir",
+            str(forest_dir),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode != 0
+    assert "mismatched or empty LOD ablation segments" in proc.stderr
+
+
 def test_run_perf_1440p_ps1_contracts():
     assert PS1_PATH.is_file()
     text = PS1_PATH.read_text(encoding="utf-8")
@@ -411,3 +447,19 @@ def test_run_perf_1440p_ps1_contracts():
     assert re.search(r"\$frameProfileReady\s*=.*\$frameProfilePath.*Length\s*-gt\s*0", text)
     assert re.search(r"\$gpuProfileReady\s*=.*\$gpuProfilePath.*Length\s*-gt\s*0", text)
     assert "($exitCode -ne 0 -and -not $postBenchExitAllowed) -or -not $benchDone" in text
+
+    # Pre-run stale cleanup removes streaming, perf, events, and cadence sidecars.
+    stale_block = re.search(
+        r"foreach\s*\(\$stale\s+in\s+@\((.*?)\)\)",
+        text,
+        flags=re.DOTALL,
+    )
+    assert stale_block is not None, "missing $stale cleanup block"
+    stale_list = stale_block.group(1)
+    for artifact in (
+        "streaming.csv",
+        "perf.csv",
+        "events.jsonl",
+        "frameprofile.csv.cadence.csv",
+    ):
+        assert f"'{artifact}'" in stale_list, f"missing {artifact} in $stale cleanup list"

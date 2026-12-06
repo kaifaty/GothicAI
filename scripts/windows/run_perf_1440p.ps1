@@ -154,6 +154,12 @@ foreach ($stale in @(
     (Join-Path $outResolved 'frameprofile.csv'),
     (Join-Path $outResolved 'frameprofile.csv.gpu.csv'),
     (Join-Path $outResolved 'frameprofile.csv.texture.csv'),
+    (Join-Path $outResolved 'frameprofile.csv.cadence.csv'),
+    (Join-Path $outResolved 'streaming.csv'),
+    (Join-Path $outResolved 'perf.csv'),
+    (Join-Path $outResolved 'events.jsonl'),
+    (Join-Path $outResolved 'perf_report.md'),
+    (Join-Path $outResolved 'perf_report.json'),
     (Join-Path $runDir 'log.txt')
 )) {
     if (Test-Path -LiteralPath $stale) {
