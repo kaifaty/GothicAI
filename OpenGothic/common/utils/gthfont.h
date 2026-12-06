@@ -10,15 +10,22 @@
 #include <string>
 #include <vector>
 
+namespace GothicText { enum class Codepage : uint8_t; }
+
 class GthFont final {
   public:
+    // Visible top and baseline of a capital in line-height units and its opaque ink.
+    struct Ink {
+      float       top = 0, bottom = 0;
+      asset::Vec3 rgb{1.f};
+      };
     struct UnicodeGlyph final {
       uint32_t         codepoint = 0;
       asset::FontGlyph glyph{};
       };
 
     GthFont();
-    GthFont(asset::Font data, const Tempest::Texture2d* texture, const Tempest::Color &cl);
+    GthFont(const asset::Font& data, GothicText::Codepage codepage, const Tempest::Texture2d* texture, const Tempest::Color& cl);
     GthFont(uint32_t height, std::vector<UnicodeGlyph> unicodeGlyphs, const Tempest::Texture2d* texture, const Tempest::Color& cl);
     GthFont(const GthFont&) = default;
     GthFont(GthFont&&)      = default;
@@ -32,9 +39,16 @@ class GthFont final {
                                  std::vector<UnicodeGlyph>& outGlyphs,
                                  std::string& error);
 
-    bool isUnicode() const noexcept { return unicode != nullptr && !unicode->empty(); }
+    static bool parseUtf8FontJson(std::string_view text, const std::string& source,
+                                  uint32_t& outHeight, std::string& outTextureName,
+                                  std::vector<UnicodeGlyph>& outGlyphs, std::string& error);
+    Ink measureInk(const Tempest::Pixmap& pixels) const;
+    void setFallback(const GthFont& font, const Tempest::Color& tint,
+                     Ink ownInk, Ink otherInk);
+    bool isUnicode() const noexcept { return primary!=nullptr; }
     int  pixelSize() const;
     void setScale(float s);
+    std::string elideText(std::string_view text, int maxWidth) const;
 
     void drawText(Tempest::Painter& p, int x, int y, int w, int h, std::string_view txt, Tempest::AlignFlag align, int firstLine=0) const;
     void drawText(Tempest::Painter& p, int x, int y, std::string_view txt) const;
@@ -46,18 +60,26 @@ class GthFont final {
     auto lineCount(int w, std::string_view txt) const -> int32_t;
 
   private:
-    std::shared_ptr<asset::Font>               pfnt;
-    std::shared_ptr<std::vector<UnicodeGlyph>> unicode;
-    const Tempest::Texture2d*                  tex       = nullptr;
-    uint32_t                                   fntHeight = 0;
-    float                                      scale     = 0;
-    Tempest::Color                             color;
+    struct Atlas {
+      uint32_t                   height = 0;
+      std::vector<UnicodeGlyph>  glyphs;
+      const Tempest::Texture2d*  texture = nullptr;
 
-    const asset::FontGlyph* findUnicodeGlyph(uint32_t cp) const noexcept;
-    const uint8_t* getLine(const uint8_t* txt, const uint8_t* end, int bw, int &width) const;
-    const uint8_t* getWord(const uint8_t* txt, const uint8_t* end, int &width, int &space) const;
+      const asset::FontGlyph* find(uint32_t cp) const;
+      };
+    struct Glyph {
+      const Atlas*            atlas;
+      const asset::FontGlyph* metrics;
+      int                     advance;
+      };
+    std::shared_ptr<const Atlas> primary, fallback;
+    Tempest::Color               color, fallbackColor;
+    float                        fallbackWidth = 1.f, fallbackHeight = 1.f, fallbackTop = 0.f;
+    float                        scale = 1.f;
+    int                          height = 0;
 
-    static bool    isSpace(uint8_t ch);
-    Tempest::Size  processText(Tempest::Painter* p, int x, int y, int w, int h, std::string_view txt, Tempest::AlignFlag align, int firstLine) const;
+    Glyph       glyph(uint32_t cp) const;
+    int         lineWidth(std::string_view text, Tempest::Painter* p=nullptr, int x=0, int y=0) const;
+    size_t      lineEnd(std::string_view text, int width) const;
+    Tempest::Size processText(Tempest::Painter* p, int x, int y, int w, int h, std::string_view txt, Tempest::AlignFlag align, int firstLine) const;
   };
-

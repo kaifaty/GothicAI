@@ -20,7 +20,6 @@
 #include "game/definitions/definitiontypes.h"
 #include "game/definitions/baseprogram.h"
 #include "game/definitions/basescripts.h"
-#include "game/definitions/stockstoryprograms.h"
 #include "game/definitions/symbolcatalog.h"
 #include "gamebasecontent.h"
 #include "gothic.h"
@@ -43,6 +42,7 @@
 #include "dmusic/sourcefile.h"
 #include "programdata.h"
 #include "outputunits.h"
+#include "utils/utf8.h"
 #include "utils/gthfont.h"
 #include "utils/fileutil.h"
 
@@ -916,7 +916,7 @@ struct BaseContentContract {
       }
     }
 
-  static void fontLayout(const zenkit::Font& source, const asset::Font& loaded, const std::string& name) {
+  static void fontLayout(const zenkit::Font& source, const asset::Font& loaded, const std::string& name, GothicText::Codepage page) {
     // Build the old layout input directly from the independent parser, without fromZenKit.
     asset::Font oracle;
     oracle.name=source.name;
@@ -924,10 +924,13 @@ struct BaseContentContract {
     for(const auto& glyph:source.glyphs)
       oracle.glyphs.push_back({glyph.width,{{glyph.uv[0].x,glyph.uv[0].y},{glyph.uv[1].x,glyph.uv[1].y}}});
     Tempest::Texture2d atlas;
-    GthFont expected(oracle,&atlas,Tempest::Color(1.f));
-    GthFont actual(loaded,&atlas,Tempest::Color(1.f));
+    GthFont expected(oracle,page,&atlas,Tempest::Color(1.f));
+    GthFont actual(loaded,page,&atlas,Tempest::Color(1.f));
+    const bool polish=page==GothicText::Codepage::Windows1250;
+    const auto letters=polish ? "Łłż" : "АЯя";
+    const auto slots=polish ? std::array{0xa3u,0xb3u,0xbfu} : std::array{0xc0u,0xdfu,0xffu};
     const std::vector<std::string> samples={"", "Gothic II", "one  two three", " leading spaces",
-      "line\n   indented\n", "\n", "longwordwithoutspaces", "trailing  ", "\x80\xC0\xDF\xFF"};
+      "line\n   indented\n", "\n", "longwordwithoutspaces", "trailing  ", letters};
     for(const float scale:{0.f,.03125f,.5f,1.f,1.25f,2.f}) {
       expected.setScale(scale);
       actual.setScale(scale);
@@ -937,6 +940,11 @@ struct BaseContentContract {
       int width=0;
       for(const char c:std::string_view("Gothic II"))
         width+=int(float(source.glyphs[uint8_t(c)].width)*scale);
+      int localizedWidth=0;
+      for(const auto slot : slots)
+        localizedWidth+=int(float(source.glyphs[slot].width)*scale);
+      if(std::ranges::all_of(slots,[&](auto slot) { return source.glyphs[slot].width!=0; }))
+        equal(actual.textSize(letters).w,localizedWidth,field+" independent localized advances");
       const auto plain=actual.textSize("Gothic II");
       equal(plain.w,width,field+" independently summed advances");
       equal(plain.h,height,field+" single-line height");
@@ -954,7 +962,7 @@ struct BaseContentContract {
       }
     }
 
-  static size_t fonts(const fs::path& base, const Resources& resources) {
+  static size_t fonts(const fs::path& base, const Resources& resources, GothicText::Codepage page) {
     const auto index=json(base/"fonts/fonts.json");
     require(index.HasMember("format") && index["format"].IsString() &&
             std::string_view(index["format"].GetString())=="gothic-fonts" && index["version"]==1,
@@ -991,8 +999,9 @@ struct BaseContentContract {
         }
       const auto stem=name.substr(0,name.size()-4);
       require(atlas==stem+".TGA",name+": atlas must come from the requested FNT stem");
-      require(resources.baseTextures.files.count(stem)==1,name+": atlas must reference an existing base texture");
-      fontLayout(source,loaded,name);
+      const bool sourceAtlas=sourceVfs().find(stem+"-C.TEX") || sourceVfs().find(stem+".TGA");
+      require(resources.baseTextures.files.contains(stem)==sourceAtlas,name+": atlas availability differs from the original");
+      fontLayout(source,loaded,name,page);
       }
     std::printf("Fonts: %zu equal to independently parsed FNTs; every ordered glyph, UV bit, name, height and atlas equal; scaled sizes, wrapping and line counts equal\n",names.size());
     return names.size();
@@ -1272,7 +1281,7 @@ struct BaseContentContract {
       equal(raw.size()-end,source.trailingBytes,field+" trailing bytes");
       auto native=daedalus::DaedalusScript::from_program(record);
       programSymbols(original,record,native,field);
-      if(digest==StockStoryPrograms::stockProgram) {
+      if(NativeBaseCatalog::gameProfile(digest)!=nullptr) {
         using Kind = ScriptSymbolCatalog::Kind;
         const auto catalog = ScriptSymbolCatalog::load(base,digest);
         require(catalog!=nullptr,"verified Gothic program needs the non-executable symbol catalog");
@@ -2252,7 +2261,7 @@ struct BaseContentContract {
   static void outputUnitFields(const std::shared_ptr<zenkit::Object>& a, const std::shared_ptr<asset::Object>& b,
                                std::map<const zenkit::Object*,const asset::Object*>& forward,
                                std::map<const asset::Object*,const zenkit::Object*>& reverse,
-                               const std::string& field) {
+                               GothicText::Codepage page,const std::string& field) {
     require(bool(a)==bool(b),field+": null object differs");
     if(!a) return;
     const auto [old,inserted]=forward.emplace(a.get(),b.get());
@@ -2267,9 +2276,9 @@ struct BaseContentContract {
         modelField(x.name,y.name,field+".name");
         equal(x.block.index(),y.block.index(),field+".variant");
         if(x.block.index()==0)
-          outputUnitFields(std::get<0>(x.block),std::get<0>(y.block),forward,reverse,field+".atomic");
+          outputUnitFields(std::get<0>(x.block),std::get<0>(y.block),forward,reverse,page,field+".atomic");
         else
-          outputUnitFields(std::get<1>(x.block),std::get<1>(y.block),forward,reverse,field+".nested");
+          outputUnitFields(std::get<1>(x.block),std::get<1>(y.block),forward,reverse,page,field+".nested");
         break;
         }
       case zenkit::ObjectType::zCCSAtomicBlock: {
@@ -2277,7 +2286,7 @@ struct BaseContentContract {
         const auto& x=static_cast<const zenkit::CutsceneAtomicBlock&>(*a);
         const auto& y=static_cast<const asset::CutsceneAtomicBlock&>(*b);
         modelField(x.synchronized,y.synchronized,field+".synchronized");
-        outputUnitFields(x.message,y.message,forward,reverse,field+".message");
+        outputUnitFields(x.message,y.message,forward,reverse,page,field+".message");
         break;
         }
       case zenkit::ObjectType::oCMsgConversation: {
@@ -2285,7 +2294,7 @@ struct BaseContentContract {
         const auto& x=static_cast<const zenkit::ConversationMessageEvent&>(*a);
         const auto& y=static_cast<const asset::ConversationMessageEvent&>(*b);
         modelField(x.type,y.type,field+".type");
-        modelField(x.text,y.text,field+".text bytes");
+        modelField(GothicText::fromLegacy(page,x.text,true),y.text,field+".subtitle");
         modelField(x.name,y.name,field+".audio name bytes");
         modelField(x.high_priority,y.high_priority,field+".high_priority");
         modelField(x.used,y.used,field+".used");
@@ -2302,6 +2311,8 @@ struct BaseContentContract {
     std::set<std::string> records;
     for(const auto& source:index.sources) {
       const auto field="OU "+source.origin+":"+source.path;
+      const auto* profile=NativeBaseCatalog::outputUnitProfile(source.sha256);
+      const auto page=profile ? profile->textEncoding : GothicText::Codepage::Windows1251;
       std::unique_ptr<zenkit::Read> input;
       if(source.origin=="host") {
         require(source.archive.empty(),field+": host archive provenance");
@@ -2371,7 +2382,7 @@ struct BaseContentContract {
       std::map<const zenkit::Object*,const asset::Object*> forward;
       std::map<const asset::Object*,const zenkit::Object*> reverse;
       for(size_t i=0;i<ordered.size();++i)
-        outputUnitFields(ordered[i],native.blocks[i],forward,reverse,field+" archive root "+std::to_string(i));
+        outputUnitFields(ordered[i],native.blocks[i],forward,reverse,page,field+" archive root "+std::to_string(i));
       nodes+=forward.size(); roots+=ordered.size();
       // Derive the server's raw message view independently from the original, with aliases visited once.
       std::vector<std::shared_ptr<zenkit::ConversationMessageEvent>> originalMessages;
@@ -2389,14 +2400,14 @@ struct BaseContentContract {
       for(size_t i=0;i<originalMessages.size();++i) {
         require(forward.at(originalMessages[i].get())==ownMessages[i].get(),field+": server message order/alias differs");
         modelField(originalMessages[i]->name,ownMessages[i]->name,field+" server audio bytes");
-        modelField(originalMessages[i]->text,ownMessages[i]->text,field+" server text bytes");
+        modelField(GothicText::fromLegacy(page,originalMessages[i]->text,true),ownMessages[i]->text,field+" server subtitle");
         }
       messages+=ownMessages.size();
       const auto sorted=OutputUnits::sortedBlocks(native);
       equal(original->blocks.size(),sorted.size(),field+" sorted roots");
       forward.clear(); reverse.clear();
       for(size_t i=0;i<sorted.size();++i)
-        outputUnitFields(original->blocks[i],sorted[i],forward,reverse,field+" sorted root "+std::to_string(i));
+        outputUnitFields(original->blocks[i],sorted[i],forward,reverse,page,field+" sorted root "+std::to_string(i));
       std::set<std::string> requests{""};
       for(size_t i=0;i<original->blocks.size();++i) {
         const auto& key=original->blocks[i]->name;
@@ -3176,12 +3187,7 @@ struct BaseContentContract {
     }
 
   static void audioRuntime(const fs::path& base, const fs::path& temporary, const fs::path& censusPath) {
-    // Start with a valid base before adding the synthetic audio integrity fixtures.
-    const auto fixtureBase=temporary/"audio-runtime-base";
-    fs::create_directories(fixtureBase/"audio");
-    linkBaseParts(base,fixtureBase,{"audio"});
-    fs::copy(base/"audio",fixtureBase/"audio",fs::copy_options::recursive);
-    setenv("OPENGOTHIC_BASE",fixtureBase.c_str(),1);
+    setenv("OPENGOTHIC_BASE",base.c_str(),1);
     Resources resources;
     Gothic gothic;
     require(Resources::isHeadless(),"audio integration must remain CPU-only");
@@ -3208,7 +3214,7 @@ struct BaseContentContract {
     const auto zeroPcm=pcm(2,{});
     const std::vector<uint8_t> tiny={'b','a','d'};
     resources.baseAudio={};
-    resources.baseAudio.dir=fixtureBase/"audio";
+    resources.baseAudio.dir=temporary/"audio-runtime-base/audio";
     const auto add=[&](const char* request,const std::vector<uint8_t>& raw,const char* cls,const char* path) {
       AudioData::Sound sound;
       sound.payload=BaseImport::sha256(std::string_view(reinterpret_cast<const char*>(raw.data()),raw.size()));
@@ -3568,9 +3574,16 @@ struct BaseContentContract {
     std::printf("Archive order: %zu entries equal to independent legacy scan, including mods\n",expected.size());
     }
 
-  static void run(const fs::path& base, const fs::path& runtime, const fs::path& temporary) {
+  static void run(const fs::path& source, const fs::path& runtime, const fs::path& temporary) {
     archiveOrder();
     censusSource(temporary/"source-census.json");
+    // The offline oracle needs both the original program records and Gothic's selected runtime catalog.
+    const auto base=temporary/"oracle-base";
+    fs::create_directories(base/"definitions");
+    linkBaseParts(source,base,{"definitions"});
+    linkBaseParts(source/"definitions",base/"definitions",{});
+    fs::create_symlink(NativeBaseCatalog::section(runtime),NativeBaseCatalog::section(base));
+    setenv("OPENGOTHIC_BASE",base.c_str(),1);
     setenv("OPENGOTHIC_CONTENT","",1);
     setenv("OPENGOTHIC_TEXTURES","",1);
     const auto censusPath=temporary/"census.json";
@@ -3587,7 +3600,7 @@ struct BaseContentContract {
     require(!resources.baseTextures.files.empty() && !resources.baseMeshes.files.empty() && !resources.baseModels.files.empty() && !resources.baseFonts.files.empty(),
             "texture, mesh, model and font indices must contain files");
     modelCount=models(base);
-    fontCount=fonts(base,resources);
+    fontCount=fonts(base,resources,NativeBaseCatalog::read(runtime).profile->textEncoding);
     programIdentityPrecedence();
     programs(base,censusPath);
     modelFixtures(temporary);

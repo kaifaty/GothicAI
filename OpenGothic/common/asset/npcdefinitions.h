@@ -1,5 +1,7 @@
 #pragma once
 
+#include "stocklanguage.h"
+
 #include <cstdint>
 #include <map>
 #include <string>
@@ -8,8 +10,6 @@
 #include <vector>
 
 namespace NpcDefinitions {
-inline constexpr auto TalentWriteProgram =
-    std::string_view("a1918ecb7239b6f48cb98dda5e6ff7eb7ab8099085b3d7adec603c1431de641c");
 
 inline bool writesPlayerTalents(std::string_view npc) {
   return npc=="PC_BANDIT" || npc=="PC_E3MAGE" || npc=="PC_E3PALADIN" || npc=="PC_ITEMFELLER" ||

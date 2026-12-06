@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <functional>
 #include <initializer_list>
+#include <span>
 #include <stdexcept>
 
 ItemDefinitionRuntime::Definitions ItemDefinitionRuntime::resolveNative(const ItemDefinitions::Library& library,
@@ -64,7 +65,7 @@ using namespace ItemDefinitionRuntime;
 struct StockEffectBindings {
   std::function<uint32_t(std::string_view)> callback;
   std::function<uint32_t(std::string_view)> flag;
-  std::function<int32_t(std::string_view)> constant;
+  std::function<int32_t(std::string_view,std::string_view)> constant;
   };
 
 void registerRestoreEffects(Definitions& definitions, const StockEffectBindings& bindings) {
@@ -121,9 +122,9 @@ void registerRestoreEffects(Definitions& definitions, const StockEffectBindings&
     };
   for(const auto& row : stock) {
     const auto function = bindings.callback(row.callback);
-    RestoreEffect effect{{row.attribute,bindings.constant(row.amount)},{}};
+    RestoreEffect effect{{row.attribute,bindings.constant(row.amount,row.callback)},{}};
     if(!row.secondAmount.empty())
-      effect.second=RestoreChange{row.secondAttribute,bindings.constant(row.secondAmount)};
+      effect.second=RestoreChange{row.secondAttribute,bindings.constant(row.secondAmount,row.callback)};
     if(!definitions.restoreEffects.emplace(function,effect).second)
       throw std::runtime_error("stock item restore: duplicate callback "+std::string(row.callback));
     }
@@ -161,7 +162,7 @@ void registerRestoreEffects(Definitions& definitions, const StockEffectBindings&
     };
   for(const auto& [callback,attribute,dose,refill]:permanent) {
     const auto* name=std::get_if<std::string_view>(&dose);
-    const auto amount=name ? bindings.constant(*name) : std::get<int32_t>(dose);
+    const auto amount=name ? bindings.constant(*name,callback) : std::get<int32_t>(dose);
     PermanentAttributeEffect effect{{attribute,amount},refill};
     if(!definitions.permanentAttributeEffects.emplace(bindings.callback(callback),effect).second)
       throw std::runtime_error("stock permanent item attribute: invalid callback "+std::string(callback));
@@ -206,7 +207,8 @@ void registerFightSkillEffects(Definitions& definitions, const StockEffectBindin
   const auto bindWeapons = [&](std::string_view hand, Talent talent, std::initializer_list<int> bonuses) {
     for(const auto bonus : bonuses) {
       const auto suffix = (bonus<10 ? "0" : "")+std::to_string(bonus);
-      bind(std::string(hand).append(suffix),talent,bindings.constant("WAFFENBONUS_"+suffix),true);
+      const auto callback=std::string(hand).append(suffix);
+      bind(callback,talent,bindings.constant("WAFFENBONUS_"+suffix,callback),true);
       }
     };
   // The remaining generic tiers have no stock item bindings.
@@ -224,9 +226,16 @@ void registerEquipmentStatEffects(Definitions& definitions, const StockEffectBin
     decltype(EquipmentStatChange::stat) stat;
     std::string_view amount;
     };
+  struct Changes {
+    Change values[5]{};
+    size_t count;
+    consteval Changes(std::initializer_list<Change> source) : count(source.size()) {
+      std::copy(source.begin(),source.end(),values);
+      }
+    };
   static constexpr struct Pair {
     std::string_view callback;
-    std::initializer_list<Change> changes;
+    Changes changes;
     } stock[] = {
     {"ITAM_PROT_EDGE_01", {{PROT_EDGE, "AM_PROTEDGE"}, {PROT_BLUNT, "AM_PROTEDGE"}}},
     {"ITAM_PROT_FIRE_01", {{PROT_FIRE, "AM_PROTFIRE"}}},
@@ -283,26 +292,29 @@ void registerEquipmentStatEffects(Definitions& definitions, const StockEffectBin
     {"ITRI_MANA_02", {{maxMana,"RI_MANA02"}, {mana,"RI_MANA02"}}},
     {"ITRI_TENGRON", {{maxHp,"RI_HP"}, {hp,"RI_HP"}}},
     };
-  const auto bind = [&](std::string_view callback,bool equip,std::initializer_list<Change> source) {
+  const auto bind = [&](std::string_view callback,bool equip,std::span<const Change> source) {
     std::vector<EquipmentStatChange> changes;
     changes.reserve(source.size());
-    for(const auto& [stat,amount] : source)
-      changes.push_back({stat,bindings.constant(amount)});
     const auto name = std::string(equip ? "EQUIP_" : "UNEQUIP_").append(callback);
+    for(const auto& [stat,amount] : source)
+      changes.push_back({stat,bindings.constant(amount,name)});
     if(!definitions.equipmentStatEffects.emplace(bindings.callback(name),EquipmentStatEffect{std::move(changes),equip}).second)
       throw std::runtime_error("stock equipment stat: invalid callback "+name);
     };
   for(const auto& row : stock)
     for(bool equip : {true,false})
-      bind(row.callback,equip,row.changes);
-  bind("ITAM_HP_MANA_01",true, {{hp,"AM_HPMANA_HP"}, {maxHp,"AM_HPMANA_HP"},
+      bind(row.callback,equip,{row.changes.values,row.changes.count});
+  const auto bindMixed = [&](std::string_view callback,bool equip,std::initializer_list<Change> changes) {
+    bind(callback,equip,{changes.begin(),changes.size()});
+    };
+  bindMixed("ITAM_HP_MANA_01",true, {{hp,"AM_HPMANA_HP"}, {maxHp,"AM_HPMANA_HP"},
                                {mana,"AM_HPMANA_MANA"}, {maxMana,"AM_HPMANA_MANA"}});
-  bind("ITAM_HP_MANA_01",false,{{maxMana,"AM_HPMANA_MANA"}, {maxHp,"AM_HPMANA_HP"},
+  bindMixed("ITAM_HP_MANA_01",false,{{maxMana,"AM_HPMANA_MANA"}, {maxHp,"AM_HPMANA_HP"},
                                {hp,"AM_HPMANA_HP"}, {mana,"AM_HPMANA_MANA"}});
-  bind("ITRI_HP_MANA_01",true, {{mana,"RI_HPMANA_MANA"}, {maxMana,"RI_HPMANA_MANA"},
+  bindMixed("ITRI_HP_MANA_01",true, {{mana,"RI_HPMANA_MANA"}, {maxMana,"RI_HPMANA_MANA"},
                                {hp,"RI_HPMANA_HP"}, {maxHp,"RI_HPMANA_HP"}});
   // The stock ring subtracts its health bonus from current mana when removed.
-  bind("ITRI_HP_MANA_01",false,{{maxMana,"RI_HPMANA_MANA"}, {maxHp,"RI_HPMANA_HP"},
+  bindMixed("ITRI_HP_MANA_01",false,{{maxMana,"RI_HPMANA_MANA"}, {maxHp,"RI_HPMANA_HP"},
                                {hp,"RI_HPMANA_HP"}, {mana,"RI_HPMANA_HP"}});
   }
 
@@ -329,11 +341,11 @@ void ItemDefinitionRuntime::registerStockEffects(Definitions& definitions, const
         return row->id;
     throw std::runtime_error("missing native item effect state "+std::string(name));
     };
-  const auto constant=[&](std::string_view name) {
+  const auto constant=[&](std::string_view name,std::string_view effect) {
     if(const auto* value=NativeBaseCatalog::findConstant(catalog,name))
       if(const auto* values=std::get_if<std::vector<int32_t>>(&value->values); values!=nullptr && values->size()==1)
         return values->front();
-    throw std::runtime_error("missing native item effect constant "+std::string(name));
+    throw std::runtime_error("missing native item effect constant '"+std::string(name)+"' for "+std::string(effect));
     };
   bindStockEffects(definitions,{callback,flag,constant});
   }

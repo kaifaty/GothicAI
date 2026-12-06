@@ -16,7 +16,6 @@
 #include "jsonwriter.h"
 #include "stuckprogress.h"
 #include "world/benchhooks.h"
-#include "textcodec.h"
 #include "world/objects/interactive.h"
 #include "world/objects/npc.h"
 #include "world/waypoint.h"
@@ -151,7 +150,7 @@ struct StuckLogger::Impl final {
       const auto change = walker.progress.update(now,point(p),gameTime);
       if(change==StuckProgress::Detected) {
         walker.symbol = symbol(*world,*npc);
-        walker.name = TextCodec::toUtf8(npc->displayName());
+        walker.name = npc->displayName();
         walker.processPolicy = int(npc->processPolicy());
         const auto origin = walker.progress.position();
         if(const auto* wp = world->findWayPoint(Tempest::Vec3{origin.x,origin.y,origin.z}))

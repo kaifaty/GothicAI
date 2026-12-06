@@ -3,7 +3,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
-export type Check = { id: string; ok: boolean; title: string; detail: string };
+export type Check = { id: string; ok: boolean | null; title: string; detail: string };
 export type Part = { enabled: boolean; providers: Check[] };
 export type Providers = { brain: Part; voice: Part; speech: Part };
 
@@ -124,7 +124,7 @@ export type JournalEntry = {
 };
 
 export type Mic = { index: number; name: string; default: boolean };
-export type FoundGame = { path: string; ok: boolean; checks: Check[] };
+export type FoundGame = { path: string; ok: boolean | null; checks: Check[] };
 export type VoiceResult = { text: string; provider: string; audio_s: number; latency_s: number };
 export type SpeechResult = { text: string; provider: string; first_chunk_s: number; audio_s: number; latency_s: number };
 

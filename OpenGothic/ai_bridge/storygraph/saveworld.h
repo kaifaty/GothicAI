@@ -26,7 +26,7 @@ namespace storygraph {
 // 0, "" or null and are counted, so a check run shows how much of the world it actually exercised.
 class SaveWorld final : public Externals {
   public:
-    explicit SaveWorld(daedalus::DaedalusVm& vm);
+    SaveWorld(daedalus::DaedalusVm& vm, GothicText::Codepage encoding);
 
     // false and `error` when the script state can't be read; worlds that can't be read are skipped
     // (`worldErrors`), their npcs are then missing
@@ -75,6 +75,7 @@ class SaveWorld final : public Externals {
     std::shared_ptr<daedalus::IItem> equipped(const Npc* n, uint32_t category);
 
     daedalus::DaedalusVm&                                vm;
+    GothicText::Codepage                               textEncoding;
     std::vector<Npc>                                   npcs;
     std::unordered_map<uint32_t,size_t>                bySymbol;
     std::unordered_map<const daedalus::DaedalusInstance*,size_t> byScript;

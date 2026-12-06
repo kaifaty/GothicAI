@@ -480,6 +480,7 @@ struct ChunkMeshSource::Impl {
   size_t featureCount = 0;
   CookedChunkSource cooked; // the cells' .wcb files, when the world is cooked beside its GLBs
   std::shared_ptr<const WorldCatalogue> catalogue; // a catalogue start's; its GLB reads take the catalogue's ids
+  std::filesystem::path dir, overrideDir;
   };
 
 size_t ChunkMeshSource::memoryBytes() const {
@@ -518,6 +519,10 @@ const WorldCatalogue* ChunkMeshSource::catalogue() const { return impl->catalogu
 
 const CookedChunkSource& ChunkMeshSource::cooked() const { return impl->cooked; }
 
+const std::filesystem::path& ChunkMeshSource::worldDir() const { return impl->dir; }
+
+const std::filesystem::path& ChunkMeshSource::overrideDir() const { return impl->overrideDir; }
+
 std::shared_ptr<const ChunkMeshSource> ChunkMeshSource::fromCatalogue(std::shared_ptr<const WorldCatalogue> catalogue,
                                                                       std::vector<WorldChunkFile> files,
                                                                       std::vector<asset::Material> materials,
@@ -529,6 +534,8 @@ std::shared_ptr<const ChunkMeshSource> ChunkMeshSource::fromCatalogue(std::share
   source->vertexCount  = index.header().vertices;
   source->featureCount = index.header().features;
   source->catalogue    = std::move(catalogue);
+  source->dir          = set.dir;
+  source->overrideDir  = set.overrideDir;
   source->cooked.loadCatalogue(std::move(index),std::move(set),manifest);
   return std::shared_ptr<const ChunkMeshSource>(new ChunkMeshSource(std::move(source)));
   }
@@ -617,6 +624,10 @@ asset::WorldMesh ChunkMeshSource::readStitched(const std::filesystem::path& dir,
   const auto manifest = readWorldChunkManifest(dir);
   ChunkTable table;
   auto source=chunks!=nullptr ? std::make_shared<ChunkMeshSource::Impl>() : nullptr;
+  if(source!=nullptr) {
+    source->dir         = dir;
+    source->overrideDir = overrideDir;
+    }
   if(chunks!=nullptr) {
     if(manifest.chunkSize!=ChunkId::Size)
       fail("runtime chunks require a 64 m grid");

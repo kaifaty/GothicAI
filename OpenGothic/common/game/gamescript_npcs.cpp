@@ -500,7 +500,7 @@ void GameScript::loadNativeNpcGlobals() {
     return;
 
   bindRuntimeVariable("KAPITEL",storyChapter);
-  auto globals = NpcWorldData::loadGlobals(Resources::baseDir());
+  auto globals = NpcWorldData::loadGlobals(Resources::baseDir(),baseNativeCatalog()->profile->gameSha256);
   if(!globals)
     throw std::runtime_error("missing native NPC global bindings");
 
@@ -521,7 +521,7 @@ void GameScript::loadNativeMonsterAttitudes() {
   if(!nativeRoutineProgram)
     return;
 
-  auto rules = NpcWorldData::loadAttitudes(Resources::baseDir());
+  auto rules = NpcWorldData::loadAttitudes(Resources::baseDir(),baseNativeCatalog()->profile->gameSha256);
   if(!rules)
     throw std::runtime_error("missing native monster attitudes");
 

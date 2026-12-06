@@ -1,5 +1,7 @@
 import hashlib
 import json
+import re
+from dataclasses import replace
 from pathlib import Path
 
 import httpx
@@ -11,18 +13,21 @@ from gothic_launcher.settings import Config, Secrets, Settings
 NO_CREDITS = "You have no credits remaining. Please add credits to continue using the service."
 
 
-def _ready_base(tmp_path, monkeypatch, text="Привет, герой!", explicit=False, native=False):
+def _ready_base(tmp_path, monkeypatch, text="Привет, герой!", explicit=False, native=False,
+                ou_version=1, catalog=None, source_sha=None, program_pair=None, language=-1,
+                polish_media=False, bad_media=None):
     game = tmp_path / "game-settings"
     (game / "system").mkdir(parents=True)
     (game / "system/Gothic.ini").write_text("[GAME]\n")
     directory = tmp_path / "base"
     directory.mkdir()
     library = json.dumps({
-        "format": 1, "kind": "cutscene_library", "blocks": [{
+        "format": ou_version, "kind": "cutscene_library", "blocks": [{
             "object_id": 0, "class": "zCCSBlock", "name": "TEST", "block": {
                 "object_id": 1, "class": "zCCSAtomicBlock", "message": {
                     "object_id": 2, "class": "oCMsgConversation",
-                    "name": "DIA_TEST_14_00.WAV", "text": text.encode("cp1251").decode("latin1"),
+                    "name": "DIA_TEST_14_00.WAV",
+                    "text": text.encode("cp1251").decode("latin1") if ou_version == 1 else text,
                 },
             },
         }],
@@ -32,22 +37,56 @@ def _ready_base(tmp_path, monkeypatch, text="Привет, герой!", explici
         f"outputunits/{record}.json": library,
         "outputunits/outputunits.json": json.dumps({
             "format": "gothic-outputunits", "version": 1,
-            "server": {"ou_py": 0}, "sources": [{"record": record}], "records": {record: record},
+            "server": {"ou_py": None if (catalog and catalog["version"] >= 10) or program_pair else 0},
+            "sources": [{"record": record, "sha256": source_sha}], "records": {record: record},
+            "selections": [{"language": language, "source": 0}],
         }).encode(),
         "unread-payload.bin": b"payload",
     }
+    if polish_media:
+        font = "FONT_OLD_10_WHITE"
+        fonts = {f"{font}.FNT": f"{font}.FNT.json"}
+        textures = {font: f"{font}.dds"}
+        files["fonts/fonts.json"] = json.dumps({"fonts": fonts}).encode()
+        files["textures/textures.json"] = json.dumps({"textures": textures}).encode()
+        for marker, path in (
+            ("POLISH_FONT", f"fonts/{font}.FNT.json"), ("POLISH_GLYPHS", f"fonts/{font}.FNT.bin"),
+            ("POLISH_ATLAS", f"textures/{font}.dds"),
+        ):
+            content = marker.encode()
+            monkeypatch.setattr(checks, marker, hashlib.sha256(content).hexdigest())
+            files[path] = b"foreign pixels" if bad_media == "atlas" and marker == "POLISH_ATLAS" else content
+        voice = hashlib.sha256(b"Polish voice").hexdigest()
+        monkeypatch.setattr(checks, "POLISH_VOICE", voice)
+        wav = f"{voice[:2]}/{voice}.wav"
+        files["audio/audio.json"] = json.dumps({
+            "sounds": {"DIA_LOBART_MOREWORK_05_01.WAV": {"payload": voice, "source_sha256": voice}},
+            "payloads": {voice: {"file": wav, "size": len(b"Polish voice")}},
+        }).encode()
+        sample = b"foreign voice" if bad_media == "voice" else b"Polish voice"
+        files[f"audio/{wav}"] = sample
+    if program_pair:
+        game_record, menu_record = program_pair
+        files["programs/programs.json"] = json.dumps({
+            "format": "gothic-programs", "version": 1,
+            "sources": [{"program": "g"}, {"program": "m"}], "programs": {"g": game_record, "m": menu_record},
+            "selections": [{"language": language, "request": "GOTHIC.DAT", "source": 0},
+                           {"language": language, "request": "MENU.DAT", "source": 1}],
+        }).encode()
     fingerprint = "a" * 64
     metadata = {"format": "gothic-base", "version": 2}
-    if native:
+    if native or catalog:
         files["storygraph/story.json"] = b"{}"
-        files["definitions/native-catalog.json"] = b'{"format":"gothic-native-base-catalog","version":7}'
+        catalog = catalog or {"format": "gothic-native-base-catalog", "version": 7}
+        version = catalog["version"]
+        files["definitions/native-catalog.json"] = json.dumps(catalog, separators=(",", ":")).encode()
         metadata["native_script_base"] = {
             "version": 3,
-            "catalog_version": 7,
+            "catalog_version": version,
             "source_fingerprint": "a" * 64,
             "source_manifest_sha256": "b" * 64,
         }
-        fingerprint_source = f"native-script-base-v3\ncatalog-v7\n{'a' * 64}\n{'b' * 64}".encode()
+        fingerprint_source = f"native-script-base-v3\ncatalog-v{version}\n{'a' * 64}\n{'b' * 64}".encode()
         fingerprint = hashlib.sha256(fingerprint_source).hexdigest()
     for name, raw in files.items():
         path = directory / name
@@ -69,7 +108,9 @@ def _ready_base(tmp_path, monkeypatch, text="Привет, герой!", explici
     pointer.parent.mkdir(parents=True)
     pointer.write_text(json.dumps({
         "version": 1, "gothic": str(game.resolve()),
-        "native_base" if native else "base": {"path": str(directory.resolve()), "fingerprint": fingerprint},
+        "native_base" if native or catalog else "base": {
+            "path": str(directory.resolve()), "fingerprint": fingerprint,
+        },
     }))
     monkeypatch.setenv("OPENGOTHIC_BASE_CACHE", str(cache))
     monkeypatch.setenv("OPENGOTHIC_BASE", str(directory) if explicit else "")
@@ -83,12 +124,36 @@ def test_base_helper_matches_server_contract():
     ).read_bytes()
 
 
-@pytest.mark.parametrize("explicit", [False, True])
+def test_launcher_profiles_match_the_native_converter():
+    header = Path(__file__).resolve().parents[3] / "OpenGothic/common/stocklanguage.h"
+    source = header.read_text()
+    registered = re.search(r"\bprofiles\[\]\s*=\s*\{([^}]*)\}", source)
+    assert registered
+    definitions = {
+        symbol: (name, f"windows-{page}", game, menu, ou)
+        for symbol, name, page, game, menu, ou in re.findall(
+            r'\bProfile\s+(\w+)\s*=\s*\{\s*"([^"]+)",\s*GothicText::Codepage::Windows(\d+),\s*'
+            r'"([0-9a-f]{64})",\s*"([0-9a-f]{64})",\s*"([0-9a-f]{64})"\s*\}', source,
+        )
+    }
+    assert {definitions[s] for s in re.findall(r"&\s*(\w+)", registered[1])} == {
+        (name, p.encoding, p.game_record, p.menu_record, p.ou) for name, p in checks.STOCK_LANGUAGES.items()
+    }
+    store = header.parent.joinpath("basestore.cpp").read_text()
+    assert dict(re.findall(r'check\("([^"]+)",\s*"([0-9a-f]{64})"\)', store)) == {
+        "fonts/FONT_OLD_10_WHITE.FNT.json": checks.POLISH_FONT,
+        "fonts/FONT_OLD_10_WHITE.FNT.bin": checks.POLISH_GLYPHS,
+        "textures/FONT_OLD_10_WHITE.dds": checks.POLISH_ATLAS,
+    }
+    assert checks.POLISH_VOICE in store
+
+
+@pytest.mark.parametrize("explicit,ou_version", [(False, 1), (True, 2)])
 @pytest.mark.parametrize("text,russian", [("Привет, герой!", True), ("Hello, hero!", False)])
 def test_ready_base_without_installation_checks_ou_and_never_opens_game_files(
-    tmp_path, monkeypatch, explicit, text, russian,
+    tmp_path, monkeypatch, explicit, ou_version, text, russian,
 ):
-    game, directory, _ = _ready_base(tmp_path, monkeypatch, text, explicit)
+    game, directory, _ = _ready_base(tmp_path, monkeypatch, text, explicit, ou_version=ou_version)
     original = Path.open
 
     def guarded(path, *args, **kwargs):
@@ -98,24 +163,112 @@ def test_ready_base_without_installation_checks_ou_and_never_opens_game_files(
 
     monkeypatch.setattr(Path, "open", guarded)
     items = checks.game_folder(game)
-    assert [item.id for item in items] == ["base", "russian"]
+    assert [item.id for item in items] == ["base", "russian" if russian else "localization"]
     assert items[0].ok and items[0].title == "База игры готова" and items[0].detail == "a" * 64
     assert items[1].ok is russian
+
+
+def _stock_installation(game, monkeypatch, edition="gothic2-notr-ru"):
+    (game / "Data").mkdir(parents=True)
+    (game / "Data/Worlds.vdf").touch()
+    (game / "Data/Addon.vdf").touch()
+    compiled = game / "_work/Data/Scripts/_compiled"
+    compiled.mkdir(parents=True)
+    (compiled / "GOTHIC.DAT").write_bytes(b"game")
+    (compiled / "MENU.DAT").write_bytes(b"menu")
+    ou = game / checks.OU_PATH
+    ou.parent.mkdir(parents=True)
+    lines = ("Привет, герой!".encode("cp1251") if edition == "gothic2-notr-ru" else "Cześć!".encode("cp1250"))
+    ou.write_bytes(lines)
+    profile = checks.STOCK_LANGUAGES[edition]
+    monkeypatch.setitem(checks.STOCK_LANGUAGES, edition, replace(
+        profile, raw_game=hashlib.sha256(b"game").hexdigest(), raw_menu=hashlib.sha256(b"menu").hexdigest(),
+        ou=hashlib.sha256(lines).hexdigest(),
+    ))
+    return game
 
 
 def test_installation_without_base_promises_first_launch_import(tmp_path, monkeypatch):
     monkeypatch.setenv("OPENGOTHIC_BASE", "")
     monkeypatch.setenv("OPENGOTHIC_BASE_CACHE", str(tmp_path / "cache"))
-    game = tmp_path / "game"
-    (game / "Data").mkdir(parents=True)
-    (game / "Data/Worlds.vdf").touch()
-    (game / "Data/Addon.vdf").touch()
-    ou = game / checks.OU_PATH
-    ou.parent.mkdir(parents=True)
-    ou.write_bytes("Привет, герой!".encode("cp1251"))
+    game = _stock_installation(tmp_path / "game", monkeypatch)
     items = checks.game_folder(game)
     assert all(item.ok for item in items)
     assert items[0].title == "Лаунчер подготовит базу перед запуском (несколько минут)"
+    # The directory selects a source. The files identify its language, even in Scripts_PL.
+    localized = game / "_work/Data/Scripts_PL"
+    localized.mkdir()
+    (game / "_work/Data/Scripts/_compiled").rename(localized / "_compiled")
+    (game / checks.OU_PATH).rename(localized / "ou.dat")
+    assert checks.game_folder(game)[-1].id == "russian"
+    (localized / "ou.dat").write_bytes("Сохрани мои старые субтитры.".encode("cp1251"))
+    assert checks.game_folder(game)[-1].ok
+    (localized / "ou.dat").write_bytes("Zażółć gęślą jaźń".encode("cp1250"))
+    assert not checks.game_folder(game)[-1].ok
+
+
+def test_first_polish_install_can_prepare_before_media_is_verified(tmp_path, monkeypatch):
+    monkeypatch.setenv("OPENGOTHIC_BASE", "")
+    monkeypatch.setenv("OPENGOTHIC_BASE_CACHE", str(tmp_path / "cache"))
+    game = _stock_installation(tmp_path / "game", monkeypatch, "gothic2-notr-pl")
+    items = checks.game_folder(game)
+    assert items[-1].id == "polish" and items[-1].ok is None
+    assert checks.game_status(items) is None
+    (game / "Data/Addon.vdf").unlink()
+    assert checks.game_status(checks.game_folder(game)) is False
+
+
+@pytest.mark.parametrize("edition", checks.STOCK_LANGUAGES)
+@pytest.mark.parametrize("mismatch", [None, "game_sha256", "menu_sha256", "text_encoding", "profile", "ou"])
+def test_v10_checks_selected_game_menu_and_ou_without_loose_server_files(
+    tmp_path, monkeypatch, edition, mismatch,
+):
+    profile = checks.STOCK_LANGUAGES[edition]
+    catalog = {
+        "format": "gothic-native-base-catalog", "version": 10, "language": -1, "profile": edition,
+        "text_encoding": profile.encoding,
+        "game_sha256": profile.game_record, "menu_sha256": profile.menu_record,
+        "output_units_sha256": profile.ou,
+    }
+    if mismatch and mismatch != "ou":
+        catalog[mismatch] = "unknown"
+    game, _, _ = _ready_base(
+        tmp_path, monkeypatch, ou_version=2, catalog=catalog, polish_media=edition.endswith("-pl"),
+        source_sha="0" * 64 if mismatch == "ou" else profile.ou,
+    )
+    check = checks.game_folder(game)[-1]
+    assert check.ok == (mismatch is None)
+    assert check.id == (profile.check.id if mismatch is None else "localization")
+
+
+@pytest.mark.parametrize("text,accepted", [("Новая реплика!", True), ("Zażółć gęślą jaźń", False)])
+def test_v10_preserves_custom_russian_subtitles(tmp_path, monkeypatch, text, accepted):
+    profile = checks.STOCK_LANGUAGES["gothic2-notr-ru"]
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    catalog = {
+        "format": "gothic-native-base-catalog", "version": 10, "language": -1, "profile": "gothic2-notr-ru",
+        "text_encoding": profile.encoding, "game_sha256": profile.game_record,
+        "menu_sha256": profile.menu_record, "output_units_sha256": digest,
+    }
+    game, _, _ = _ready_base(tmp_path, monkeypatch, text=text, ou_version=2, catalog=catalog,
+                             source_sha=digest)
+    assert checks.game_folder(game)[-1].ok is accepted
+
+
+@pytest.mark.parametrize("mismatch", [None, "game", "ou", "atlas", "voice"])
+def test_full_base_selects_only_the_registered_polish_edition(tmp_path, monkeypatch, mismatch):
+    profile = checks.STOCK_LANGUAGES["gothic2-notr-pl"]
+    russian = checks.STOCK_LANGUAGES["gothic2-notr-ru"]
+    game_record = russian.game_record if mismatch == "game" else profile.game_record
+    game, _, _ = _ready_base(
+        tmp_path, monkeypatch, text="Zażółć gęślą jaźń", ou_version=2, language=2,
+        source_sha=russian.ou if mismatch == "ou" else profile.ou,
+        program_pair=(game_record, profile.menu_record),
+        polish_media=True, bad_media=mismatch,
+    )
+    check = checks.game_folder(game)[-1]
+    assert check.ok == (mismatch is None)
+    assert check.id == ("localization" if mismatch in ("ou", "game") else "polish")
 
 
 def test_missing_installation_or_foreign_pointer_requests_one_time_installation(tmp_path, monkeypatch):

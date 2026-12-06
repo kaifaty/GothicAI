@@ -185,18 +185,17 @@ void retainNpcRoots(Roots& roots, const NpcDefinitions::Library& npcs,
 }
 
 std::vector<uint32_t> RuntimeBindings::collect(const std::filesystem::path& base,
-                                               const asset::ProgramRecord& source) {
+                                               std::string_view sha, const asset::ProgramRecord& source) {
   Roots roots(source);
   for(const auto name : RuntimeBindingLiteralNames)
     roots.keepName(name);
-  for(const auto& [name,id] : StockStoryPrograms::read(base).symbols)
+  for(const auto& [name,id] : StockStoryPrograms::read(base,sha).symbols)
     roots.keep(id);
   retainStoryQueryRoots(roots,DefinitionJson::read(base/"storygraph/story.json"));
 
-  const auto sha = StockStoryPrograms::stockProgram;
   retainPlacementRoots(roots,PlacementDefinitions::read(base,sha));
   retainNpcRoots(roots,NpcDefinitions::read(base,sha),NpcHelperDefinitions::read(base,sha));
-  for(const auto& group : QuestClosureData::read(base)) {
+  for(const auto& group : QuestClosureData::read(base,sha)) {
     for(const auto& row : group.rows)
       roots.keep(row.topic);
     if(group.guildRule)

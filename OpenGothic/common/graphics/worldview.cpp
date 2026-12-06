@@ -13,12 +13,16 @@
 #include <thread>
 
 #include "graphics/mesh/submesh/packedmesh.h"
+#include "graphics/landscapefartiles.h"
+#include "graphics/landscapestart.h"
 #include "graphics/streamedvisual.h"
 #include "graphics/aquaticflora.h"
+#include "graphics/foliageauto.h"
 #include "graphics/grass/grassfield.h"
 #include "camera.h"
 #include "shaders.h"
 #include "world/chunkresidency.h"
+#include "worldchunkcookedsource.h"
 #include "loadprobe.h"
 #include "frameprofile.h"
 #include "utils/workers.h"
@@ -239,6 +243,10 @@ struct WorldView::LandscapeStreaming {
     uint64_t generation       = 0;
     bool     nearPriority     = false;
     bool     retryCurrentFile = false;
+    bool     isFarTile        = false;
+    // A Far cell of a live far tile in Detail mode: its tile waits for it, so it is packed with Near
+    // priority, but a failure does not mark it nearFailed.
+    bool     swapPriority     = false;
     };
   struct Chunk {
     std::unique_ptr<Landscape>   gpu;
@@ -248,7 +256,9 @@ struct WorldView::LandscapeStreaming {
     bool failed=false;
     bool nearFailed=false;
     bool failureReported=false;
+    bool queued=false;
     bool queuedRelease=false;
+    bool hiddenForSwap=false;
     uint64_t generation=0;
     };
   WorldView& view;
@@ -258,11 +268,13 @@ struct WorldView::LandscapeStreaming {
   std::vector<uint32_t> materials;
   LandscapePages pages;
   std::vector<Chunk> chunks;
+  std::unique_ptr<LandscapeFarTiles> farTiles;
   std::mutex mutex;
   std::condition_variable wake;
   std::vector<Job> jobs;
   std::vector<size_t> syncNearBatch;
   std::deque<size_t> pendingReleases;
+  std::deque<size_t> pendingTileReleases;
   size_t readyCount=0;
   size_t activePackers=0;
   size_t releasedSourceBytes=0;
@@ -294,9 +306,10 @@ struct WorldView::LandscapeStreaming {
                         mesh.polygons.lightmap_indices.capacity()*sizeof(mesh.polygons.lightmap_indices[0])+
                         mesh.polygons.flags.capacity()*sizeof(mesh.polygons.flags[0]);
     mesh={};
+    farTiles=LandscapeFarTiles::tryCreate(*source,chunks.size());
     subscription=residency.subscribe([this](ChunkId id, ChunkResidency::State, ChunkResidency::State next) {
       const size_t i=this->residency.indexOf(id);
-      if(i==size_t(-1))
+      if(i==size_t(-1) || cellManagedByFarTile(i))
         return;
       auto& chunk=chunks[i];
       const bool immediate=firstUpdate || this->residency.viewJumped();
@@ -304,6 +317,7 @@ struct WorldView::LandscapeStreaming {
         {
         std::lock_guard guard(mutex);
         ++chunk.generation;
+        chunk.queued=false;
         takeReady(chunk);
         }
         if(chunk.gpu) {
@@ -321,32 +335,26 @@ struct WorldView::LandscapeStreaming {
           syncNearBatch.push_back(i);
           } else {
           std::lock_guard guard(mutex);
-          if(chunk.nearFailed)
+          if(chunk.nearFailed || chunk.ready)
             return;
-          if(chunk.ready) {
-            // Already pre-packed off-thread: the WorkBudget callback publishes it on this frame.
-            return;
-            }
           const bool retry=chunk.failed;
           chunk.failed=false;
           chunk.error=nullptr;
-          jobs.push_back({i,++chunk.generation,true,retry});
-          wake.notify_all();
+          enqueueCellJobLocked(i,true,retry);
           }
         }
       else if(next==ChunkResidency::State::Far && !chunk.gpu) {
         chunk.queuedRelease=false;
         std::lock_guard guard(mutex);
-        if(chunk.failed)
+        if(chunk.failed || chunk.ready)
           return;
-        if(chunk.ready)
-          return;
-        jobs.push_back({i,++chunk.generation,false,false});
-        wake.notify_one();
+        enqueueCellJobLocked(i,false,false);
         }
       });
     viewSubscription=residency.subscribeView([this]() {
       updateFocusCells();
+      if(farTiles)
+        reconcileFarTiles();
       if(!syncNearBatch.empty())
         flushSyncNearBatch();
       });
@@ -390,6 +398,220 @@ struct WorldView::LandscapeStreaming {
     return uint32_t(std::min(dh, dc));
     }
 
+  bool cellManagedByFarTile(size_t i) const {
+    return farTiles!=nullptr && farTiles->tileOfCell(i)!=LandscapeFarTiles::NoTile;
+    }
+
+  bool cellWantedAsDetail(size_t i) const {
+    if(residency.desired(i)==ChunkResidency::State::Outside)
+      return false;
+    if(!cellManagedByFarTile(i))
+      return true;
+    const auto& tile = farTiles->tile(farTiles->tileOfCell(i));
+    return tile.mode==FarTileMode::Detail || tile.failed;
+    }
+
+  // A Far cell its live far tile is waiting for before it can give way (see farTileSwapReady).
+  bool swapCritical(size_t i) const {
+    if(!cellManagedByFarTile(i) || residency.desired(i)==ChunkResidency::State::Outside)
+      return false;
+    const auto& tile = farTiles->tile(farTiles->tileOfCell(i));
+    return tile.gpu!=nullptr && (tile.mode==FarTileMode::Detail || tile.failed);
+    }
+
+  void releaseTile(size_t ti, bool immediateSeamCommit) {
+    auto& tile = farTiles->tile(ti);
+    tile.queuedRelease = false;
+    if(!tile.gpu)
+      return;
+    const auto& m = farTiles->meta(ti);
+    tile.gpu.reset();
+    residency.recordRelease();
+    view.landscapeSeams.dropChunk(LandscapeFarTiles::seamChunkId(m.tileX,m.tileZ), immediateSeamCommit);
+    }
+
+  std::unique_ptr<LandscapeFarTiles::PackedTile> takeReadyTile(LandscapeFarTiles::Tile& tile) {
+    auto packed = std::move(tile.ready);
+    if(packed) {
+      --readyCount;
+      wake.notify_one();
+      }
+    return packed;
+    }
+
+  void enqueueCellJobLocked(size_t i, bool nearPriority, bool retry, bool swapPriority = false) {
+    if(chunks[i].queued) {
+      if(nearPriority || swapPriority) {
+        for(auto& j : jobs)
+          if(!j.isFarTile && j.index==i) {
+            j.nearPriority = j.nearPriority || nearPriority;
+            j.swapPriority = j.swapPriority || swapPriority;
+            wake.notify_all();
+            break;
+            }
+        }
+      return;
+      }
+    chunks[i].queued = true;
+    jobs.push_back({i,++chunks[i].generation,nearPriority,retry,false,swapPriority});
+    if(nearPriority || swapPriority)
+      wake.notify_all();
+    else
+      wake.notify_one();
+    }
+
+  void enqueueTileJobLocked(size_t ti) {
+    auto& tile = farTiles->tile(ti);
+    if(tile.queued || tile.ready || tile.gpu || tile.failed)
+      return;
+    tile.queued = true;
+    jobs.push_back({ti,++tile.generation,false,false,true});
+    wake.notify_one();
+    }
+
+  void revealTileCells(size_t ti) {
+    for(const uint32_t c : farTiles->cellsOf(ti)) {
+      if(chunks[c].gpu && chunks[c].hiddenForSwap) {
+        chunks[c].gpu->setVisible(true);
+        chunks[c].hiddenForSwap = false;
+        }
+      }
+    }
+
+  void tryCompleteDetailSwap(size_t ti) {
+    if(!farTiles)
+      return;
+    auto& tile = farTiles->tile(ti);
+    if(!tile.gpu || (tile.mode!=FarTileMode::Detail && !tile.failed))
+      return;
+    std::vector<FarTileChildState> children;
+    children.reserve(farTiles->cellsOf(ti).size());
+    for(const uint32_t c : farTiles->cellsOf(ti)) {
+      FarTileChildState s;
+      s.outside = residency.desired(c)==ChunkResidency::State::Outside;
+      s.ready   = chunks[c].gpu!=nullptr || chunks[c].failed;
+      children.push_back(s);
+      }
+    if(farTileSwapReady(children)) {
+      releaseTile(ti,true);
+      revealTileCells(ti);
+      }
+    }
+
+  void reconcileFarTiles() {
+    const bool immediate = firstUpdate || residency.viewJumped();
+    for(size_t ti=0; ti<farTiles->tileCount(); ++ti) {
+      auto& tile = farTiles->tile(ti);
+      const auto nextMode = farTiles->evaluate(ti,residency);
+      tile.mode = nextMode;
+      if(nextMode==FarTileMode::Outside) {
+        {
+        std::lock_guard guard(mutex);
+        ++tile.generation;
+        tile.queued = false;
+        takeReadyTile(tile);
+        for(const uint32_t c : farTiles->cellsOf(ti)) {
+          ++chunks[c].generation;
+          chunks[c].queued = false;
+          takeReady(chunks[c]);
+          }
+        }
+        if(tile.gpu) {
+          if(immediate)
+            releaseTile(ti,true);
+          else if(!tile.queuedRelease) {
+            tile.queuedRelease = true;
+            pendingTileReleases.push_back(ti);
+            }
+          }
+        for(const uint32_t c : farTiles->cellsOf(ti)) {
+          chunks[c].hiddenForSwap = false;
+          if(chunks[c].gpu) {
+            if(immediate)
+              releaseChunk(c,true);
+            else if(!chunks[c].queuedRelease) {
+              chunks[c].queuedRelease = true;
+              pendingReleases.push_back(c);
+              }
+            }
+          }
+        }
+      else if(nextMode==FarTileMode::FarTile && !tile.failed) {
+        tile.queuedRelease = false;
+        {
+        std::lock_guard guard(mutex);
+        for(const uint32_t c : farTiles->cellsOf(ti)) {
+          ++chunks[c].generation;
+          chunks[c].queued = false;
+          takeReady(chunks[c]);
+          }
+        if(!tile.gpu)
+          enqueueTileJobLocked(ti);
+        }
+        if(tile.gpu) {
+          for(const uint32_t c : farTiles->cellsOf(ti)) {
+            chunks[c].hiddenForSwap = false;
+            if(chunks[c].gpu) {
+              releaseChunk(c,immediate);
+              source->cooked().evictHierarchy(c);
+              }
+            }
+          }
+        }
+      else {
+        {
+        std::lock_guard guard(mutex);
+        ++tile.generation;
+        tile.queued = false;
+        takeReadyTile(tile);
+        }
+        // A live tile stays until every non-Outside cell is published, also after a teleport:
+        // its Far cells were never resident, so dropping it early would show holes.
+        const bool swapPending = tile.gpu!=nullptr;
+        for(const uint32_t c : farTiles->cellsOf(ti)) {
+          const auto st = residency.desired(c);
+          if(st==ChunkResidency::State::Outside) {
+            {
+            std::lock_guard guard(mutex);
+            ++chunks[c].generation;
+            chunks[c].queued = false;
+            takeReady(chunks[c]);
+            }
+            chunks[c].hiddenForSwap = false;
+            if(chunks[c].gpu) {
+              if(immediate)
+                releaseChunk(c,true);
+              else if(!chunks[c].queuedRelease) {
+                chunks[c].queuedRelease = true;
+                pendingReleases.push_back(c);
+                }
+              }
+            }
+          else if(!chunks[c].gpu) {
+            chunks[c].queuedRelease = false;
+            if(st==ChunkResidency::State::Near && immediate) {
+              syncNearBatch.push_back(c);
+              } else {
+              std::lock_guard guard(mutex);
+              if(st==ChunkResidency::State::Near) {
+                if(!chunks[c].nearFailed && !chunks[c].ready) {
+                  const bool retry = chunks[c].failed;
+                  chunks[c].failed = false;
+                  chunks[c].error  = nullptr;
+                  enqueueCellJobLocked(c,true,retry);
+                  }
+                }
+              else if(!chunks[c].failed && !chunks[c].ready) {
+                enqueueCellJobLocked(c,false,false,swapPending);
+                }
+              }
+            }
+          }
+        tryCompleteDetailSwap(ti);
+        }
+      }
+    }
+
   void releaseChunk(size_t i, bool immediateSeamCommit) {
     auto& chunk = chunks[i];
     chunk.queuedRelease = false;
@@ -429,6 +651,7 @@ struct WorldView::LandscapeStreaming {
       it.index = i;
       it.retry = chunk.failed;
       ++chunk.generation;
+      chunk.queued = false;
       it.packed = takeReady(chunk);
       chunk.error = nullptr;
       if(!it.packed)
@@ -489,7 +712,7 @@ struct WorldView::LandscapeStreaming {
 
   bool hasNearJobLocked() const {
     for(const auto& j : jobs)
-      if(j.nearPriority)
+      if(j.nearPriority || j.swapPriority)
         return true;
     return false;
     }
@@ -499,12 +722,20 @@ struct WorldView::LandscapeStreaming {
     uint32_t bestDist = UINT32_MAX;
     bool bestNear = false;
     const auto& entries = residency.table().entries;
+    const int32_t stride = farTiles ? int32_t(farTiles->farBundle().header().tileCells) : 4;
     for(size_t k=0; k<jobs.size(); ++k) {
       const auto& j = jobs[k];
-      const uint32_t d = cellDistAtomic(entries[j.index].id);
-      if(k==0 || (j.nearPriority && !bestNear) || (j.nearPriority==bestNear && d < bestDist)) {
+      uint32_t d = UINT32_MAX;
+      if(j.isFarTile) {
+        const auto& m = farTiles->meta(j.index);
+        d = cellDistAtomic({m.tileX*stride + stride/2, m.tileZ*stride + stride/2});
+        } else {
+        d = cellDistAtomic(entries[j.index].id);
+        }
+      const bool urgent = j.nearPriority || j.swapPriority;
+      if(k==0 || (urgent && !bestNear) || (urgent==bestNear && d < bestDist)) {
         best = k;
-        bestNear = j.nearPriority;
+        bestNear = urgent;
         bestDist = d;
         }
       }
@@ -528,10 +759,44 @@ struct WorldView::LandscapeStreaming {
       if(stopping)
         return;
       job = popBestJobLocked();
-      if(chunks[job.index].generation!=job.generation || chunks[job.index].failed || chunks[job.index].nearFailed)
-        continue;
+      if(job.isFarTile) {
+        auto& tile = farTiles->tile(job.index);
+        if(tile.generation!=job.generation || tile.failed) {
+          tile.queued = false;
+          continue;
+          }
+        } else {
+        auto& chunk = chunks[job.index];
+        if(chunk.generation!=job.generation || chunk.failed || chunk.nearFailed) {
+          chunk.queued = false;
+          continue;
+          }
+        }
       ++activePackers;
       }
+      if(job.isFarTile) {
+        std::unique_ptr<LandscapeFarTiles::PackedTile> packedTile;
+        std::exception_ptr error;
+        try {
+          packedTile = farTiles->packTile(job.index);
+          }
+        catch(...) {
+          error = std::current_exception();
+          }
+        std::lock_guard guard(mutex);
+        auto& tile = farTiles->tile(job.index);
+        if(tile.generation==job.generation) {
+          tile.queued = false;
+          tile.ready  = std::move(packedTile);
+          tile.error  = error;
+          tile.failed = bool(error);
+          readyCount += tile.ready!=nullptr;
+          } else {
+          packedTile.reset();
+          }
+        --activePackers;
+        continue;
+        }
       std::unique_ptr<PackedChunk> packed;
       std::exception_ptr error;
       try {
@@ -551,6 +816,7 @@ struct WorldView::LandscapeStreaming {
         }
       std::lock_guard guard(mutex);
       if(chunks[job.index].generation==job.generation) {
+        chunks[job.index].queued=false;
         chunks[job.index].ready=std::move(packed);
         chunks[job.index].error=error;
         chunks[job.index].failed=bool(error);
@@ -574,26 +840,55 @@ struct WorldView::LandscapeStreaming {
     return packed;
     }
 
+  size_t countPendingLocked() const {
+    size_t missing = 0;
+    for(size_t i=0;i<chunks.size();++i)
+      if(cellWantedAsDetail(i) && !chunks[i].gpu && !chunks[i].failed)
+        ++missing;
+    if(farTiles) {
+      for(size_t ti=0; ti<farTiles->tileCount(); ++ti) {
+        const auto& tile = farTiles->tile(ti);
+        if(tile.mode==FarTileMode::FarTile && !tile.failed)
+          missing += (tile.gpu==nullptr);
+        else if((tile.mode==FarTileMode::Detail || tile.failed) && tile.gpu!=nullptr)
+          ++missing;
+        }
+      }
+    return missing;
+    }
+
   std::string waitState() {
     std::lock_guard guard(mutex);
-    size_t missing=0;
-    for(size_t i=0;i<chunks.size();++i)
-      if(residency.desired(i)!=ChunkResidency::State::Outside && !chunks[i].gpu && !chunks[i].failed)
-        ++missing;
+    const size_t missing = countPendingLocked();
     return "packing="+std::to_string(activePackers)+" ready_packs="+std::to_string(readyCount)+
-           " jobs="+std::to_string(jobs.size())+" releases="+std::to_string(pendingReleases.size())+
+           " jobs="+std::to_string(jobs.size())+" releases="+std::to_string(pendingReleases.size()+pendingTileReleases.size())+
            " residency_idle="+std::to_string(int(residency.idle()))+
            " missing_chunks="+std::to_string(missing);
     }
 
   bool ready() {
     std::lock_guard guard(mutex);
-    if(activePackers!=0 || readyCount!=0 || !jobs.empty() || !pendingReleases.empty() || !residency.idle())
+    if(activePackers!=0 || readyCount!=0 || !jobs.empty() || !pendingReleases.empty() ||
+       !pendingTileReleases.empty() || !residency.idle())
       return false;
-    for(size_t i=0;i<chunks.size();++i)
-      if(residency.desired(i)!=ChunkResidency::State::Outside && !chunks[i].gpu && !chunks[i].failed)
-        return false;
-    return true;
+    return countPendingLocked()==0;
+    }
+
+  void reportTileFailure(size_t ti, std::exception_ptr error) {
+    auto& tile = farTiles->tile(ti);
+    if(tile.failureReported)
+      return;
+    tile.failureReported = true;
+    const auto& m = farTiles->meta(ti);
+    try {
+      std::rethrow_exception(error);
+      }
+    catch(const std::exception& e) {
+      Log::e("[world-far-tiles] tile ",m.tileX,",",m.tileZ," packing failed: ",e.what()," — falling back to per-cell Far");
+      }
+    catch(...) {
+      Log::e("[world-far-tiles] tile ",m.tileX,",",m.tileZ," packing failed: unknown exception");
+      }
     }
 
   void reportFailure(size_t i, std::exception_ptr error) {
@@ -622,26 +917,8 @@ struct WorldView::LandscapeStreaming {
     view.shore.addChunk(residency.table().entries[i].id,chunk.mesh);
     view.waterfallSys.addChunk(residency.table().entries[i].id,chunk.mesh);
     view.riverSys.addChunk(residency.table().entries[i].id,chunk.mesh);
-    const auto packLegacy = [&]() {
-      std::vector<uint32_t> selected(chunk.mesh.polygons.material_indices.size());
-      std::iota(selected.begin(),selected.end(),uint32_t(0));
-      return std::make_unique<PackedMesh>(chunk.mesh,selected,materials,chunk.vertexIds,chunk.featureIds);
-      };
     auto out = std::make_unique<PackedChunk>();
-    if(chunk.clusterHierarchy) {
-      try {
-        out->mesh = std::make_unique<PackedMesh>(chunk,materials);
-        if(LoadProbe::enabled())
-          out->mesh->legacyLandscapeMeshlets = packLegacy()->meshletBounds.size();
-        }
-      catch(const std::runtime_error& e) {
-        const auto& cell = residency.table().entries[i];
-        Log::e("[cluster-lod] ",cell.file," uses ordinary meshlets: ",e.what());
-        out->mesh = packLegacy();
-        }
-      } else {
-      out->mesh = packLegacy();
-      }
+    out->mesh = packLandscapeChunkMesh(chunk,materials,residency.table().entries[i].file);
     out->seams = LandscapeSeamField::extractRaw(*out->mesh);
     return out;
     }
@@ -656,14 +933,48 @@ struct WorldView::LandscapeStreaming {
                                               &packed.seams,immediateSeamCommit);
     chunks[i].meshlets=mesh.meshletBounds.size();
     chunks[i].legacyMeshlets=mesh.clusterLevels.empty() ? mesh.meshletBounds.size() : mesh.legacyLandscapeMeshlets;
+    if(farTiles) {
+      const uint32_t ti = farTiles->tileOfCell(i);
+      if(ti!=LandscapeFarTiles::NoTile && farTiles->tile(ti).gpu) {
+        chunks[i].gpu->setVisible(false);
+        chunks[i].hiddenForSwap = true;
+        tryCompleteDetailSwap(ti);
+        }
+      }
     const auto ms=std::chrono::duration<double,std::milli>(ChunkResidency::Clock::now()-t).count();
     residency.recordPublication(ms,residency.desired(i)==ChunkResidency::State::Far);
     if(firstUpdate)
       initialUploadMs+=ms;
     }
 
+  void publishTile(size_t ti, const LandscapeFarTiles::PackedTile& packed) {
+    const auto t = ChunkResidency::Clock::now();
+    const auto& m = farTiles->meta(ti);
+    const auto seamId = LandscapeFarTiles::seamChunkId(m.tileX,m.tileZ);
+    const Vec3 texPos = farTiles->texturePosition(ti);
+    Resources::TextureLoadScope textureLoadScope(true);
+    auto& tile = farTiles->tile(ti);
+    tile.gpu = std::make_unique<Landscape>(view.visuals,*packed.mesh,pages,texPos,&view.landscapeSeams,&seamId,
+                                           &packed.seams,false);
+    tile.meshlets = packed.mesh->meshletBounds.size();
+    for(const uint32_t c : farTiles->cellsOf(ti)) {
+      {
+      std::lock_guard guard(mutex);
+      ++chunks[c].generation;
+      chunks[c].queued = false;
+      takeReady(chunks[c]);
+      }
+      chunks[c].hiddenForSwap = false;
+      releaseChunk(c,false);
+      source->cooked().evictHierarchy(c);
+      }
+    const auto ms = std::chrono::duration<double,std::milli>(ChunkResidency::Clock::now()-t).count();
+    residency.recordPublication(ms,true);
+    }
+
   void prepare() {
     std::vector<std::pair<size_t,std::exception_ptr>> errors;
+    std::vector<std::pair<size_t,std::exception_ptr>> tileErrors;
     {
     std::lock_guard guard(mutex);
     for(size_t i=0;i<chunks.size();++i)
@@ -671,21 +982,43 @@ struct WorldView::LandscapeStreaming {
         errors.emplace_back(i,std::move(chunks[i].error));
         chunks[i].error=nullptr;
         }
+    if(farTiles) {
+      for(size_t ti=0;ti<farTiles->tileCount();++ti) {
+        auto& tile = farTiles->tile(ti);
+        if(tile.error) {
+          tileErrors.emplace_back(ti,std::move(tile.error));
+          tile.error = nullptr;
+          }
+        }
+      }
     }
     for(auto& error:errors)
       reportFailure(error.first,error.second);
+    if(!tileErrors.empty()) {
+      for(auto& error:tileErrors)
+        reportTileFailure(error.first,error.second);
+      reconcileFarTiles();
+      }
     // Cooperative frame-budgeted publication & release:
-    //   1. Drain pending Outside releases within budget.
+    //   1. Drain pending Outside releases (cells and far tiles) within budget.
     //   2. Publish ready Near-ring chunks (always at least one if ready, then within budget).
-    //   3. Publish at most one closest ready Far chunk per frame within budget.
+    //   3. Publish at most one closest ready Far chunk or Far tile per frame within budget.
     residency.enqueue([this](ChunkResidency::Clock::time_point deadline) {
       while(!pendingReleases.empty() && ChunkResidency::Clock::now()<deadline) {
         const size_t i = pendingReleases.front();
         pendingReleases.pop_front();
-        if(chunks[i].queuedRelease && residency.desired(i)==ChunkResidency::State::Outside)
+        if(chunks[i].queuedRelease && !cellWantedAsDetail(i))
           releaseChunk(i,false);
         else
           chunks[i].queuedRelease=false;
+        }
+      while(!pendingTileReleases.empty() && ChunkResidency::Clock::now()<deadline) {
+        const size_t ti = pendingTileReleases.front();
+        pendingTileReleases.pop_front();
+        if(farTiles && farTiles->tile(ti).queuedRelease && farTiles->tile(ti).mode==FarTileMode::Outside)
+          releaseTile(ti,false);
+        else if(farTiles)
+          farTiles->tile(ti).queuedRelease = false;
         }
       size_t publishedNear = 0;
       for(;;) {
@@ -694,8 +1027,11 @@ struct WorldView::LandscapeStreaming {
         {
         std::lock_guard guard(mutex);
         for(size_t i=0;i<chunks.size();++i) {
-          if(chunks[i].gpu || !chunks[i].ready || chunks[i].failed ||
-             residency.desired(i)!=ChunkResidency::State::Near)
+          if(chunks[i].gpu || !chunks[i].ready || chunks[i].failed)
+            continue;
+          // Far cells a live tile waits for publish with the Near ring, so the swap completes
+          // within a few frames instead of one Far cell per frame.
+          if(residency.desired(i)!=ChunkResidency::State::Near && !swapCritical(i))
             continue;
           const uint32_t d = residency.textureDistance(residency.table().entries[i].id);
           if(d < bestDist) {
@@ -714,7 +1050,7 @@ struct WorldView::LandscapeStreaming {
         packed = takeReady(chunks[bestIdx]);
         }
         if(packed) {
-          publish(bestIdx,*packed,true);
+          publish(bestIdx,*packed,residency.desired(bestIdx)==ChunkResidency::State::Near);
           ++publishedNear;
           }
         }
@@ -722,11 +1058,13 @@ struct WorldView::LandscapeStreaming {
         return true;
       size_t bestFar = size_t(-1);
       uint32_t bestFarDist = UINT32_MAX;
+      size_t bestTile = size_t(-1);
+      float  bestTileDistCm = std::numeric_limits<float>::infinity();
       {
       std::lock_guard guard(mutex);
       for(size_t i=0;i<chunks.size();++i) {
         if(chunks[i].gpu || !chunks[i].ready || chunks[i].failed ||
-           residency.desired(i)!=ChunkResidency::State::Far)
+           !cellWantedAsDetail(i) || residency.desired(i)!=ChunkResidency::State::Far)
           continue;
         const uint32_t d = residency.textureDistance(residency.table().entries[i].id);
         if(d < bestFarDist) {
@@ -734,8 +1072,22 @@ struct WorldView::LandscapeStreaming {
           bestFar     = i;
           }
         }
+      if(farTiles) {
+        for(size_t ti=0;ti<farTiles->tileCount();++ti) {
+          const auto& tile = farTiles->tile(ti);
+          if(tile.gpu || !tile.ready || tile.failed || tile.mode!=FarTileMode::FarTile)
+            continue;
+          const float d = farTiles->focusDistanceCm(ti,residency.viewHero(),residency.viewCamera());
+          if(d < bestTileDistCm) {
+            bestTileDistCm = d;
+            bestTile       = ti;
+            }
+          }
+        }
       }
-      if(bestFar!=size_t(-1)) {
+      const bool pickCell = bestFar!=size_t(-1) &&
+                            (bestTile==size_t(-1) || float(bestFarDist)*float(ChunkId::Size) <= bestTileDistCm);
+      if(pickCell) {
         std::unique_ptr<PackedChunk> packed;
         {
         std::lock_guard guard(mutex);
@@ -743,6 +1095,15 @@ struct WorldView::LandscapeStreaming {
         }
         if(packed)
           publish(bestFar,*packed,false);
+        }
+      else if(bestTile!=size_t(-1)) {
+        std::unique_ptr<LandscapeFarTiles::PackedTile> packedTile;
+        {
+        std::lock_guard guard(mutex);
+        packedTile = takeReadyTile(farTiles->tile(bestTile));
+        }
+        if(packedTile && farTiles->tile(bestTile).mode==FarTileMode::FarTile)
+          publishTile(bestTile,*packedTile);
         }
       return true;
       });
@@ -755,15 +1116,17 @@ struct WorldView::LandscapeStreaming {
     size_t readyBytes=0;
     {
     std::lock_guard guard(mutex);
-    for(size_t i=0;i<chunks.size();++i) {
-      pending+=residency.desired(i)!=ChunkResidency::State::Outside && !chunks[i].gpu && !chunks[i].failed;
-      if(firstUpdate && chunks[i].ready && chunks[i].ready->mesh) {
-        const auto& packed=*chunks[i].ready->mesh;
-        readyBytes+=packed.vertices.capacity()*sizeof(packed.vertices[0])+
-                    packed.indices.capacity()*sizeof(packed.indices[0])+
-                    packed.indices8.capacity()*sizeof(packed.indices8[0])+
-                    packed.meshletBounds.capacity()*sizeof(packed.meshletBounds[0])+
-                    packed.clusterLevels.capacity()*sizeof(packed.clusterLevels[0]);
+    pending = countPendingLocked();
+    if(firstUpdate) {
+      for(size_t i=0;i<chunks.size();++i) {
+        if(chunks[i].ready && chunks[i].ready->mesh) {
+          const auto& packed=*chunks[i].ready->mesh;
+          readyBytes+=packed.vertices.capacity()*sizeof(packed.vertices[0])+
+                      packed.indices.capacity()*sizeof(packed.indices[0])+
+                      packed.indices8.capacity()*sizeof(packed.indices8[0])+
+                      packed.meshletBounds.capacity()*sizeof(packed.meshletBounds[0])+
+                      packed.clusterLevels.capacity()*sizeof(packed.clusterLevels[0]);
+          }
         }
       }
     }
@@ -772,10 +1135,13 @@ struct WorldView::LandscapeStreaming {
     residency.setLandscapePages(pageStats.occupiedBytes,pageStats.freeBytes,pageStats.retiredBytes,pageStats.pageCount);
     if((firstUpdate || (wasPending && pending==0)) && LoadProbe::enabled()) {
       size_t nearMeshlets=0, nearLevels=0, nearLegacy=0, meshlets=0, levels=0, legacy=0;
+      size_t detailCells=0, detailMeshlets=0, liveTiles=0, coveredCells=0, tileMeshlets=0;
       for(size_t i=0; i<chunks.size(); ++i) {
         const auto& cell = chunks[i];
         if(!cell.gpu)
           continue;
+        ++detailCells;
+        detailMeshlets += cell.meshlets;
         meshlets += cell.meshlets;
         levels += cell.gpu->levelRecordCount();
         legacy += cell.legacyMeshlets;
@@ -783,6 +1149,18 @@ struct WorldView::LandscapeStreaming {
           nearMeshlets += cell.meshlets;
           nearLevels += cell.gpu->levelRecordCount();
           nearLegacy += cell.legacyMeshlets;
+          }
+        }
+      if(farTiles) {
+        for(size_t ti=0; ti<farTiles->tileCount(); ++ti) {
+          const auto& tile = farTiles->tile(ti);
+          if(!tile.gpu)
+            continue;
+          ++liveTiles;
+          coveredCells += farTiles->cellsOf(ti).size();
+          tileMeshlets += tile.meshlets;
+          meshlets += tile.meshlets;
+          legacy += tile.meshlets;
           }
         }
       const size_t geometryStride = PackedMesh::MaxVert*sizeof(PackedMesh::Vertex)+PackedMesh::MaxPrim*4+
@@ -795,11 +1173,16 @@ struct WorldView::LandscapeStreaming {
              " live_legacy_meshlets=",legacy," level_record_bytes=",sizeof(PackedMesh::ClusterLevel));
       Log::i("[cluster-lod] level_buffer_bytes_prior_frame=",view.visuals.clusters().levelBufferBytes(),
              " reserved_geom_bytes=",pageStats.occupiedBytes+pageStats.freeBytes+pageStats.retiredBytes);
+      if(farTiles) {
+        Log::i("[world-far-tiles] live_tiles=",liveTiles," covered_cells=",coveredCells,
+               " tile_meshlets=",tileMeshlets," detail_cells=",detailCells," detail_meshlets=",detailMeshlets);
+        }
       }
     wasPending = pending!=0;
     if(firstUpdate) {
       if(LoadProbe::enabled()) {
-        size_t sourceBytes=source->memoryBytes()+materials.capacity()*sizeof(materials[0]);
+        size_t sourceBytes=source->memoryBytes()+materials.capacity()*sizeof(materials[0])+
+                           (farTiles ? farTiles->memoryBytes() : 0);
         for(const auto& list:triangles)
           sourceBytes+=list.capacity()*sizeof(list[0]);
         LoadProbe::mark("landscape_pack",initialPackMs,"near_chunks="+std::to_string(residency.stats().near)+" read_ms="+std::to_string(initialReadMs));
@@ -890,7 +1273,10 @@ WorldView::~WorldView() {
   // cmd buffers must not be in use
   Resources::device().waitIdle();
   aquatic.clear();
+  forest.clear();
   streaming.reset();
+  staticLandChunks.clear();
+  staticPages.reset();
   landscapeSeams.clear(&sGlobal);
   hair.reset();
   clothGpu.reset();
@@ -898,7 +1284,98 @@ WorldView::~WorldView() {
   vobStreaming.reset();
   }
 
+void WorldView::loadCompleteLandscape(const asset::WorldMesh& landscape, const ChunkTable& chunks) {
+  const auto started = LoadProbe::now();
+  const auto& source = chunks.source;
+  if(!source || !source->catalogue())
+    throw std::runtime_error("WorldView::loadCompleteLandscape requires a catalogue chunk source");
+  const auto materials = PackedMesh::landscapeMaterialMap(landscape);
+  std::vector<size_t> nonEmpty;
+  nonEmpty.reserve(chunks.entries.size());
+  for(size_t i=0; i<chunks.entries.size(); ++i)
+    if(chunks.entries[i].triangleCount!=0)
+      nonEmpty.push_back(i);
+
+  staticLandChunks.clear();
+  staticPages = std::make_unique<LandscapePages>();
+  staticLandChunks.reserve(nonEmpty.size());
+
+  // Process in bounded parallel waves so peak CPU memory stays small even on x16 worlds.
+  constexpr size_t Batch = 16;
+  struct PackedItem {
+    std::unique_ptr<PackedMesh>  mesh;
+    LandscapeSeamField::RawChunk seams;
+    double                       readMs = 0;
+    std::exception_ptr           error;
+    };
+  double totalReadMs = 0;
+  size_t totalVerts = 0, totalIndices = 0, totalMeshletBytes = 0;
+  std::mutex auxMutex;
+  for(size_t base=0; base<nonEmpty.size(); base+=Batch) {
+    const size_t count = std::min(Batch, nonEmpty.size()-base);
+    std::vector<PackedItem> items(count);
+    auto packOne = [&](size_t k) {
+      const size_t idx = nonEmpty[base+k];
+      auto& it = items[k];
+      try {
+        const auto tRead = LoadProbe::now();
+        WorldChunkMesh chunk;
+        try {
+          chunk = source->readLandscape(idx, false);
+          }
+        catch(...) {
+          chunk = source->readLandscape(idx, true);
+          }
+        it.readMs = LoadProbe::msSince(tRead);
+        if(chunk.mesh.polygons.material_indices.empty())
+          return;
+        const auto cellId = chunks.entries[idx].id;
+        {
+        std::lock_guard guard(auxMutex);
+        shore.addChunk(cellId, chunk.mesh);
+        waterfallSys.addChunk(cellId, chunk.mesh);
+        riverSys.addChunk(cellId, chunk.mesh);
+        }
+        it.mesh  = packLandscapeChunkMesh(chunk, materials, chunks.entries[idx].file);
+        it.seams = LandscapeSeamField::extractRaw(*it.mesh);
+        }
+      catch(...) {
+        it.error = std::current_exception();
+        }
+      };
+    if(count>1u && !Workers::serialExecution())
+      Workers::parallelTasks(count, packOne);
+    else
+      for(size_t k=0; k<count; ++k)
+        packOne(k);
+
+    Resources::TextureLoadScope textureLoadScope(true);
+    for(size_t k=0; k<count; ++k) {
+      auto& it = items[k];
+      totalReadMs += it.readMs;
+      if(it.error)
+        std::rethrow_exception(it.error);
+      if(!it.mesh || it.mesh->indices.empty())
+        continue;
+      const auto& entry = chunks.entries[nonEmpty[base+k]];
+      const Vec3 texturePosition((float(entry.id.x)+0.5f)*ChunkId::Size, 0, (float(entry.id.z)+0.5f)*ChunkId::Size);
+      totalVerts        += it.mesh->vertices.size();
+      totalIndices      += it.mesh->indices.size();
+      totalMeshletBytes += it.mesh->vertices.size()*sizeof(it.mesh->vertices[0]) +
+                           it.mesh->indices.size()*sizeof(it.mesh->indices[0]);
+      staticLandChunks.push_back(std::make_unique<Landscape>(
+        visuals, *it.mesh, *staticPages, texturePosition, &landscapeSeams, &entry.id, &it.seams, false));
+      }
+    }
+  if(LoadProbe::enabled())
+    LoadProbe::mark("landscape_pack", LoadProbe::msSince(started),
+                    "chunks="+std::to_string(staticLandChunks.size())+" read_ms="+std::to_string(totalReadMs)+
+                    " vertices="+std::to_string(totalVerts)+" indices="+std::to_string(totalIndices)+
+                    " meshlet_bytes="+std::to_string(totalMeshletBytes));
+  }
+
 void WorldView::startLandscapeStreaming(asset::WorldMesh&& mesh, ChunkResidency& residency, double preloadMs) {
+  Grass::setForestFernsSuppressed(FoliageAuto::enabled() && ForestField::envFieldEnabled() && ForestField::hasSingleSpeciesPack());
   if(Grass::enabled().mode!=Grass::Off && Resources::materialMapsEnabled()) {
     std::vector<ChunkId> ids;
     for(auto& e:residency.table().entries)
@@ -1033,6 +1510,29 @@ void WorldView::preFrameUpdate(const Camera& camera, uint64_t tickCount, uint8_t
         };
       }
     aquatic.update(shore, waterfallSys, objGroup, bedQuery, AquaticFlora::enabled());
+    ForestField::GroundQueryFn groundQuery;
+    if(physics != nullptr) {
+      groundQuery = [physics](float x, float z, float refY, float& outGroundY, Vec3& outNormal) {
+        // Query ONLY the terrain mesh (C_Landscape), never fallen logs, boulders, fences or props.
+        const auto land = physics->floorRay(Vec3(x, refY + 140.f, z), 420.f);
+        if(!land.hasCol)
+          return false;
+        // Reject solid rock ledges, stone paving, wooden planks/bridges and water faces.
+        if(land.mat == asset::MaterialGroup::STONE ||
+           land.mat == asset::MaterialGroup::WOOD  ||
+           land.mat == asset::MaterialGroup::METAL ||
+           land.mat == asset::MaterialGroup::WATER)
+          return false;
+        // Reject spots covered by a boulder, fallen log or static prop resting on the terrain.
+        const auto cover = physics->rayStatic(Vec3(x, land.v.y + 95.f, z), Vec3(x, land.v.y + 8.f, z));
+        if(cover.hasCol && cover.v.y > land.v.y + 8.f && cover.v.y < land.v.y + 92.f)
+          return false;
+        outGroundY = land.v.y;
+        outNormal  = land.n;
+        return true;
+        };
+      }
+    forest.update(shore, objGroup, groundQuery, FoliageAuto::enabled());
   }
 
   pfxGroup.setViewerPos(camera.originLwc());

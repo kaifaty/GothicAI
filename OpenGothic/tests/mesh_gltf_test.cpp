@@ -2392,6 +2392,33 @@ void landscapeLifetime(const Fixture& fixture, Tempest::Device& device) {
           residency.stats().landscapePageUsedBytes==packed.vertices.size()*sizeof(packed.vertices[0])+packed.indices8.size(),
           "the catalogue start must publish the Near chunk from its .wcb into the same page range");
   }
+  {
+  // Д3 task 9: non-streaming complete landscape (OPENGOTHIC_STREAMING=0) from the catalogue without a stitched WorldMesh.
+  const auto* prev = std::getenv("OPENGOTHIC_STREAMING");
+  const std::string prevVal = prev ? prev : "";
+  setenv("OPENGOTHIC_STREAMING","0",1);
+  try {
+    ChunkTable nonStreamTable;
+    auto landscape=startWorldChunks(directory,{},readWorldChunkManifest(directory),nonStreamTable,true);
+    (void)WorldCloth::extract(landscape,&nonStreamTable);
+    require(nonStreamTable.source && nonStreamTable.source->catalogue() && landscape.polygons.material_indices.empty(),
+            "OPENGOTHIC_STREAMING=0 must still take the catalogue start without stitching a whole WorldMesh");
+    require(ChunkResidency::create(nonStreamTable)==nullptr,
+            "OPENGOTHIC_STREAMING=0 must not create ChunkResidency");
+    const auto made=streamingWorldView(landscape,nonStreamTable,"CONTRACT.ZEN");
+    auto& view=*made;
+    view.loadCompleteLandscape(landscape,nonStreamTable);
+    require(view.landscapeReady() && nonStreamTable.source->reads().cooked==1,
+            "loadCompleteLandscape must publish every non-empty chunk from its .wcb");
+    }
+  catch(...) {
+    if(prev) setenv("OPENGOTHIC_STREAMING",prevVal.c_str(),1);
+    else unsetenv("OPENGOTHIC_STREAMING");
+    throw;
+    }
+  if(prev) setenv("OPENGOTHIC_STREAMING",prevVal.c_str(),1);
+  else unsetenv("OPENGOTHIC_STREAMING");
+  }
   device.waitIdle();
   for(uint8_t frame=0;frame<Resources::MaxFramesInFlight;++frame)
     Resources::resetRecycled(frame);
@@ -3016,6 +3043,9 @@ void maskBc1Policy(const Fixture& fixture) {
     require(&red!=&font && red.textSize("A B")==font.textSize("A B") &&
             &unscaled!=&font && unscaled.textSize("A B")==Tempest::Size(29,17),
             "font cache keys must retain both type and exact scale");
+    require(unscaled.textSize("Ł").w>0 && unscaled.textSize("Ł")!=unscaled.textSize("🙂") &&
+            font.textSize("Ł")==red.textSize("Ł"),
+            "a stock font must draw the embedded Polish glyph with the selected scale across tints");
     const auto& hi=Resources::font("ORIGINAL.extra.tga",Resources::FontType::Hi,1.f);
     require(hi.textSize(1,"A B")==Tempest::Size(3,50) && hi.textSize("A B")==Tempest::Size(9,25),
             "Hi requests must use their own native metrics and atlas");

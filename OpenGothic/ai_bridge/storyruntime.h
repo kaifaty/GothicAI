@@ -18,7 +18,7 @@ class Npc;
 // The director's programs, read-only queries and story variables shared by dialogs and triggers.
 class StoryRuntime final {
   public:
-    // ownLine registers a runtime line (npc symbol, text in the game codepage) and returns its id.
+    // ownLine registers a runtime line (npc symbol, UTF-8 text) and returns its id.
     explicit StoryRuntime(std::function<std::string(const std::string&,const std::string&)> ownLine);
     ~StoryRuntime();
 

@@ -46,7 +46,6 @@ from .commands import (
     default_game_bin,
     find_layout,
     game,
-    latest_save,
     load_config,
     new_log_dir,
     preparation,
@@ -97,10 +96,10 @@ def _up(args: argparse.Namespace, session: SessionFile) -> int:
     ports = DEFAULT_PORTS if args.no_game else Ports.free()
     log_dir = new_log_dir()
     save = args.save
-    if args.continue_:
-        save = latest_save(layout.game_home)
+    if args.continue_ and (layout.stock_program or layout.standalone_game):
+        home, save = checks.game_saves(layout)
         if save is None:
-            print(f"no compatible saves in {layout.game_home}: starting with the menu")
+            print(f"no compatible saves in {home}: starting with the menu")
     _warn_login(config)
     print(f"logs: {log_dir}")
     if sys.platform == "linux":
@@ -118,6 +117,7 @@ def _up(args: argparse.Namespace, session: SessionFile) -> int:
         preparation=(
             preparation(layout.game_bin, layout.game_dir, log_dir, game_proc.env) if game_proc else None
         ),
+        continue_after_prepare=args.continue_ and layout.standalone_game is None,
     )
     return asyncio.run(_run(sup))
 
@@ -299,7 +299,7 @@ def _choose_game(config: Config, given: str | None) -> Path | None:
         candidates = list(dict.fromkeys([*current, *checks.find_games()]))
         found = bool(candidates)
     for folder in candidates:
-        problems = [c for c in checks.game_folder(folder) if not c.ok]
+        problems = [c for c in checks.game_folder(folder) if c.ok is False]
         if not problems:
             return folder
         print(f"Папка {folder} не подходит:")
@@ -349,7 +349,7 @@ def _ask_inworld_key(config: Config) -> None:
 def _preflight(config: Config) -> int:
     """What is still missing before `up`: one plain line each, with what to run; 0 when nothing is."""
     s, hint, missing = config.settings, _setup_hint(config), []
-    if s.game.dir is None or not all(c.ok for c in checks.game_folder(s.game.dir)):
+    if s.game.dir is None or checks.game_status(checks.game_folder(s.game.dir)) is False:
         missing.append(f"Папка игры не выбрана или не подходит. Запустите {hint}.")
     try:
         repo, _ = tools(config)
@@ -738,11 +738,11 @@ def main() -> None:
             case "setup":
                 code = setup(args)
             case "check":
-                from .checks import game_folder
+                from .checks import game_folder, game_status
 
                 items = game_folder(args.dir if args.dir is not None else _config().settings.game.dir)
                 print(json.dumps([item.plain() for item in items], ensure_ascii=False))
-                code = 0 if all(item.ok for item in items) else 1
+                code = 1 if game_status(items) is False else 0
             case _:
                 code = 2
     except (SettingsError, LaunchError, AlreadyRunning, ModError) as err:

@@ -34,6 +34,7 @@ uint32_t bits(float v);
 
 // Gothic strings are single-byte: each byte maps to the code point of the same value.
 std::string jsonString(std::string_view s);
+std::string jsonUtf8String(std::string_view s);
 std::string jsonFloat(float v); // 9 significant digits: every float round-trips
 std::string jsonVec2(const asset::Vec2& v);
 

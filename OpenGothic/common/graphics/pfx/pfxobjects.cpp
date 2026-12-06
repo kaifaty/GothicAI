@@ -209,12 +209,18 @@ bool PfxObjects::isInPfxRange(const Vec3& pos) const {
   }
 
 void PfxObjects::preFrameUpdate(uint8_t fId) {
+  bool erased = false;
   for(auto i=bucket.begin(), end = bucket.end(); i!=end; ) {
     if(i->isEmpty()) {
       i = bucket.erase(i);
+      erased = true;
       } else {
       ++i;
       }
+    }
+  if(erased) {
+    for(auto& pb : pubBucket)
+      pb.b = nullptr;
     }
 
   for(auto& i:bucket)
@@ -237,6 +243,8 @@ void PfxObjects::preFrameUpdate(uint8_t fId) {
     if(idx==pubBucket.size())
       pubBucket.emplace_back();
     auto& pb = pubBucket[idx++];
+    if(pb.b == &i)
+      continue;
     pb.b              = &i;
     pb.d.alpha        = i.decl.visMaterial.alpha;
     pb.d.texAniFPSInv = i.decl.visMaterial.texAniFPSInv;

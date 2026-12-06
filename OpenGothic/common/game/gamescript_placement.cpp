@@ -2,7 +2,6 @@
 
 #include "game/definitions/basescripts.h"
 #include "game/definitions/nativebasecatalog.h"
-#include "game/definitions/stockstoryprograms.h"
 #include "resources.h"
 
 #include <algorithm>
@@ -57,7 +56,7 @@ void GameScript::loadNativeWorldEntry() {
   for(const auto& [name,field]:ghostFlags)
     bindRuntimeVariable(name,ghostProgress.*field);
   nativeWorldPlacement = NativeWorldPlacement::Definitions::load(Resources::baseDir(),
-                                                                 StockStoryPrograms::stockProgram,*catalog);
+                                                                 catalog->profile->gameSha256,*catalog);
   }
 
 NativeValue GameScript::nativeWorldActor(const ScriptVars::Object& actor) {

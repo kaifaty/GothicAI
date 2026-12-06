@@ -85,6 +85,8 @@ class CookedChunkSource {
     // Set at world load, before reads. A recognized environment value takes precedence over the INI.
     void configureClusterLod(bool enabled) const;
     void setResident(size_t cell, bool resident) const;
+    // Drops cached .wcb hierarchy bytes for a cell (e.g. when covered by a far tile) while preserving residency parity.
+    void evictHierarchy(size_t cell) const;
     std::shared_ptr<const CookedChunk> clusterHierarchy(size_t cell) const;
     // Cell i from its .wcb, or from glb() when the cooked path cannot be taken
     // or currentFile is set. Throws, naming the file, for a source ordinal past

@@ -22,7 +22,7 @@ class World;
 // - card: the card comes up; after a moment a key ends the game.
 class FateEnd final {
   public:
-    // kind (death, wrath, finale), the killer's symbol and name in the game's codepage; the answer comes
+    // kind (death, wrath, finale), the killer's symbol and name in UTF-8; the answer comes
     // once, on the main thread
     using Ask = std::function<void(std::string kind, std::string killer, std::string name,
                                    std::function<void(const FateCard&)> answer)>;

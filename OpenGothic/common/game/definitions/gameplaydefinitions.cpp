@@ -50,14 +50,14 @@ Record readRecord(const Json& row, std::string_view name) {
 
 }
 
-std::shared_ptr<const GameplayDefinitions> GameplayDefinitions::load(const std::filesystem::path& base) {
-  const auto path = section(base);
+std::shared_ptr<const GameplayDefinitions> GameplayDefinitions::load(const std::filesystem::path& base, std::string_view programSha) {
+  const auto path = section(base,programSha);
   if(!std::filesystem::exists(path))
     return {};
   auto rows = DefinitionJson::read(path);
   object(rows,{"format","version","program_sha256","instances"});
   require(string(rows["format"])==format && integer(rows["version"])==version &&
-          string(rows["program_sha256"])==stockProgram && rows["instances"].IsObject(),
+          string(rows["program_sha256"])==programSha && rows["instances"].IsObject(),
           "gameplay definitions: invalid format or program in "+path.string());
   return std::shared_ptr<const GameplayDefinitions>(new GameplayDefinitions(std::move(rows)));
   }

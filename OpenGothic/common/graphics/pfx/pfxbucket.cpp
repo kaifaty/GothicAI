@@ -943,21 +943,7 @@ void PfxBucket::buildSsbo(bool readOnlyLights) {
     decalSsboDirty = false;
     }
 
-  bool anyLive = false;
-  for(const auto& p : block) {
-    if(p.count!=0) {
-      anyLive = true;
-      break;
-      }
-    }
-  if(!anyLive) {
-    if(!pfxCpu.empty()) {
-      pfxCpu.clear();
-      dirtyGpuMask = (1u << Resources::MaxFramesInFlight) - 1u;
-      }
-    return;
-    }
-  dirtyGpuMask = (1u << Resources::MaxFramesInFlight) - 1u;
+  const bool wasEmpty = pfxCpu.empty();
   pfxCpu.clear();
 
   // smoke and steam (blended, lit in the forward pass) take the light of the fires next to them
@@ -965,13 +951,19 @@ void PfxBucket::buildSsbo(bool readOnlyLights) {
   auto& lights = scratchNearLights;
   lights.clear();
 
-  auto  colorS          = decl.visTexColorStart;
-  auto  colorE          = decl.visTexColorEnd;
-  auto  visSizeStart    = decl.visSizeStart;
-  auto  visSizeEndScale = decl.visSizeEndScale;
-  auto  visAlphaStart   = decl.visAlphaStart;
-  auto  visAlphaEnd     = decl.visAlphaEnd;
-  auto  visAlphaFunc    = decl.visMaterial.alpha;
+  const auto  colorS          = decl.visTexColorStart;
+  const auto  colorE          = decl.visTexColorEnd;
+  const auto  visSizeStart    = decl.visSizeStart;
+  const auto  visSizeEndScale = decl.visSizeEndScale;
+  const auto  visAlphaStart   = decl.visAlphaStart;
+  const auto  visAlphaEnd     = decl.visAlphaEnd;
+  const auto  visAlphaFunc    = decl.visMaterial.alpha;
+  const bool  hasFlip         = decl.flipFrames>0;
+  const float flipFramesF     = float(decl.flipFrames);
+  const float flipFpsScale    = decl.flipFps * 0.001f;
+  const uint32_t flipBitsBase = hasFlip
+                                  ? ((1u << 6) | (uint32_t(decl.flipCols-1) << 7) | (uint32_t(decl.flipRows-1) << 10))
+                                  : 0u;
 
   for(auto& p:block) {
     if(p.count==0)
@@ -1034,25 +1026,24 @@ void PfxBucket::buildSsbo(bool readOnlyLights) {
       std::memcpy(&colorU32,&color,4);
       buildBilboard(px,p,ps, colorU32, szX,szY,szZ);
       px.colorB = (lit && !lights.empty()) ? packRgb9e5(pointLightAt(lights, px.pos)) : 0;
-      if(decl.flipFrames>0) {
+      if(hasFlip) {
         // the atlas frame by the particle's age (a steady one: by its emitter's clock) from its own start frame
         // (a hash of its slot and birth time)
-        const uint32_t seed   = uint32_t(pId+p.offset)*2654435761u ^ uint32_t(ps.maxLife)*40503u;
-        const float    frames = float(decl.flipFrames);
-        const float    age    = decl.flipSteady ? float(p.timeTotal%3600000u) : float(ps.maxLife-ps.life);
+        const uint32_t seed  = uint32_t(pId+p.offset)*2654435761u ^ uint32_t(ps.maxLife)*40503u;
+        const float    age   = decl.flipSteady ? float(p.timeTotal%3600000u) : float(ps.maxLife-ps.life);
         // once: the whole atlas over the particle's life, from the first frame, the last one held
-        const float    t      = decl.flipOnce ? std::min(age/float(std::max<uint16_t>(ps.maxLife,1))*frames, frames-1.f)
-                                              : age*decl.flipFps/1000.f + float(seed%997u)/997.f*frames;
-        const float    f      = std::fmod(t, frames);
-        const uint32_t f0     = uint32_t(f)%decl.flipFrames;
-        const uint32_t f1     = decl.flipOnce ? std::min<uint32_t>(f0+1,decl.flipFrames-1u) : (f0+1)%decl.flipFrames;
-        const uint32_t blend  = uint32_t((f-std::floor(f))*127.f+0.5f);
-        px.bits0 |= 1u << 6;
-        px.bits0 |= uint32_t(decl.flipCols-1) << 7 | uint32_t(decl.flipRows-1) << 10;
-        px.bits0 |= f0 << 13 | f1 << 19 | blend << 25;
+        const float    t     = decl.flipOnce ? std::min(age/float(std::max<uint16_t>(ps.maxLife,1))*flipFramesF, flipFramesF-1.f)
+                                             : age*flipFpsScale + float(seed%997u)*(1.f/997.f)*flipFramesF;
+        const uint32_t ti    = uint32_t(t);
+        const uint32_t f0    = ti % decl.flipFrames;
+        const uint32_t f1    = decl.flipOnce ? std::min<uint32_t>(f0+1,decl.flipFrames-1u) : (f0+1)%decl.flipFrames;
+        const uint32_t blend = uint32_t((t - float(ti))*127.f + 0.5f);
+        px.bits0 |= flipBitsBase | (f0 << 13) | (f1 << 19) | (blend << 25);
         }
       }
     }
+  if(!pfxCpu.empty() || !wasEmpty)
+    dirtyGpuMask = (1u << Resources::MaxFramesInFlight) - 1u;
   }
 
 void PfxBucket::buildSsboTrails() {
@@ -1159,6 +1150,15 @@ void PfxBucket::preFrameUpdate(const SceneGlobals& scene, uint8_t fId) {
   auto& device = Resources::device();
   const uint32_t fBit = 1u << fId;
 
+  const auto uploadMapped = [](StorageBuffer& ssbo, const void* src, size_t bytes) {
+    if(auto* mapped = ssbo.mappedData()) {
+      std::memcpy(mapped, src, bytes);
+      ssbo.flushMapped(0, bytes);
+      } else {
+      ssbo.updateAsync(src, 0, bytes);
+      }
+    };
+
   if(item[fId].pMain!=nullptr || item[fId].pShadow!=nullptr) {
     // hidden staging under the hood
     auto& ssbo = item[fId].pfxGpu;
@@ -1183,11 +1183,11 @@ void PfxBucket::preFrameUpdate(const SceneGlobals& scene, uint8_t fId) {
       } else {
       if(cpuBytes>ssbo.byteSize()) {
         ssbo = device.ssbo(BufferHeap::Upload, Tempest::Uninitialized, nextPfxCapacity(cpuBytes));
-        ssbo.updateAsync(pfxCpu.data(), 0, cpuBytes);
+        uploadMapped(ssbo, pfxCpu.data(), cpuBytes);
         forceUpdate[fId] = false;
         dirtyGpuMask &= ~fBit;
         } else if((dirtyGpuMask & fBit)!=0 || forceUpdate[fId]) {
-        ssbo.updateAsync(pfxCpu.data(), 0, cpuBytes);
+        uploadMapped(ssbo, pfxCpu.data(), cpuBytes);
         forceUpdate[fId] = false;
         dirtyGpuMask &= ~fBit;
         }
@@ -1201,7 +1201,7 @@ void PfxBucket::preFrameUpdate(const SceneGlobals& scene, uint8_t fId) {
     if(trlBytes>0) {
       if(trlBytes>ssbo.byteSize())
         ssbo = device.ssbo(BufferHeap::Upload, Tempest::Uninitialized, nextPfxCapacity(trlBytes));
-      ssbo.updateAsync(trlCpu.data(), 0, trlBytes);
+      uploadMapped(ssbo, trlCpu.data(), trlBytes);
       }
     }
   }

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 from .chronicle import Chronicle, Fact
 from .dialogue import KILLERS
 from .game import GameError, GameLink
+from .gamedata import script_symbol
 from .llm import Tool, ToolCall
 from .protocol import (
     GameMessage,
@@ -123,9 +124,9 @@ class Parley:
             for op in [*self.patches.static, *self.patches.ops()]:
                 # an add_node's node is the whole dialog (amends, the director's quests): it frees nothing
                 if op.get("op") in {"disable", "remove_node"}:
-                    disabled.add(op["node"].upper())
+                    disabled.add(script_symbol(op["node"]))
                 elif op.get("op") == "enable":
-                    disabled.discard(op["node"].upper())
+                    disabled.discard(script_symbol(op["node"]))
         return not any(n.important and n.id not in disabled for n in self.graph.dialogs_of(npc))
 
     def _encounters(self) -> list[Fact]:

@@ -2,6 +2,7 @@
 
 #include "modhost.h"
 #include "utils/deadlineheap.h"
+#include "utils/utf8.h"
 
 #include <lua.h>
 #include <lualib.h>
@@ -46,6 +47,16 @@ struct ModHost::ModRuntime final {
 
 namespace detail {
 
+// Luau strings can contain arbitrary bytes; fields exported as UI text or JSON are UTF-8.
+inline std::string_view checkedText(lua_State* L, int index) {
+  size_t size = 0;
+  const char* bytes = luaL_checklstring(L, index, &size);
+  const std::string_view text(bytes, size);
+  if(!GothicText::valid(text))
+    luaL_error(L, "expected valid UTF-8 text");
+  return text;
+  }
+
 inline void pushPropValue(lua_State* L, const ItemPropValue& v) {
   switch(v.index()) {
     case 0:
@@ -82,12 +93,35 @@ inline bool readLuaPropValue(lua_State* L, int idx, ItemPropValue& out) {
     return true;
     }
   if(t == LUA_TSTRING) {
-    size_t len = 0;
-    const char* s = lua_tolstring(L, idx, &len);
-    out = std::string(s, len);
+    out = std::string(checkedText(L, idx));
     return true;
     }
   return false;
+  }
+
+inline void pushPropertyTable(lua_State* L, const std::map<std::string, ItemPropValue>& payload) {
+  lua_newtable(L);
+  for(const auto& [k, v] : payload) {
+    lua_pushlstring(L, k.data(), k.size());
+    pushPropValue(L, v);
+    lua_rawset(L, -3);
+    }
+  }
+
+inline void readPropertyTable(lua_State* L, int idx, std::map<std::string, ItemPropValue>& out) {
+  if(!lua_istable(L, idx))
+    return;
+  const int absIdx = idx < 0 ? (lua_gettop(L) + idx + 1) : idx;
+  lua_pushnil(L);
+  while(lua_next(L, absIdx) != 0) {
+    if(lua_type(L, -2) == LUA_TSTRING) {
+      const auto key = checkedText(L, -2);
+      ItemPropValue pv;
+      if(readLuaPropValue(L, -1, pv))
+        out.emplace(std::string(key), std::move(pv));
+      }
+    lua_pop(L, 1);
+    }
   }
 
 inline void pushItemProps(lua_State* L, const ItemInstanceProps& p) {
@@ -113,11 +147,7 @@ inline void pushItemProps(lua_State* L, const ItemInstanceProps& p) {
     lua_rawsetfield(L, -2, "unique");
     }
   if(!p.custom.empty()) {
-    lua_newtable(L);
-    for(const auto& [k, v] : p.custom) {
-      pushPropValue(L, v);
-      lua_rawsetfield(L, -2, k.c_str());
-      }
+    pushPropertyTable(L, p.custom);
     lua_rawsetfield(L, -2, "custom");
     }
   }
@@ -143,11 +173,8 @@ inline bool rawFieldBool(lua_State* L, int tblIdx, const char* key, bool& out) {
 inline bool rawFieldString(lua_State* L, int tblIdx, const char* key, std::string& out) {
   lua_rawgetfield(L, tblIdx, key);
   const bool ok = (lua_type(L, -1) == LUA_TSTRING);
-  if(ok) {
-    size_t len = 0;
-    const char* s = lua_tolstring(L, -1, &len);
-    out.assign(s, len);
-    }
+  if(ok)
+    out.assign(checkedText(L, -1));
   lua_pop(L, 1);
   return ok;
   }
@@ -172,20 +199,7 @@ inline bool readLuaItemProps(lua_State* L, int idx, ItemInstanceProps& out) {
     out.unique = flag;
 
   lua_rawgetfield(L, absIdx, "custom");
-  if(lua_istable(L, -1)) {
-    const int customIdx = lua_gettop(L);
-    lua_pushnil(L);
-    while(lua_next(L, customIdx) != 0) {
-      if(lua_type(L, -2) == LUA_TSTRING) {
-        size_t klen = 0;
-        const char* kstr = lua_tolstring(L, -2, &klen);
-        ItemPropValue pv;
-        if(readLuaPropValue(L, -1, pv))
-          out.custom.emplace(std::string(kstr, klen), std::move(pv));
-        }
-      lua_pop(L, 1);
-      }
-    }
+  readPropertyTable(L, -1, out.custom);
   lua_pop(L, 1);
   return true;
   }
@@ -223,7 +237,10 @@ inline std::string popLuaError(lua_State* L, int status = LUA_ERRRUN) {
   if(lua_type(L, -1) == LUA_TSTRING) {
     size_t len = 0;
     const char* msg = lua_tolstring(L, -1, &len);
-    out = msg ? std::string(msg, len) : std::string("unknown Luau error");
+    const std::string_view text(msg, len);
+    out.reserve(len);
+    for(size_t offset = 0; offset < text.size();)
+      GothicText::append(out, GothicText::next(text, offset));
     } else {
     out = status == LUA_ERRMEM ? std::string("not enough memory") : std::string("non-string Luau error");
     }

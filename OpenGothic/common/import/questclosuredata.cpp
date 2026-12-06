@@ -2,7 +2,7 @@
 
 #include "daedalus/script.h"
 #include "definitionjson.h"
-#include "game/definitions/gameplaydefinitions.h"
+#include "stocklanguage.h"
 #include "game/definitions/questclosuredata.h"
 #include "npcsnapshot.h"
 
@@ -82,10 +82,10 @@ Groups capture(const daedalus::DaedalusScript& script) {
 
 void BaseImport::convertQuestClosures(const std::filesystem::path& base) {
   auto source = NpcSnapshot::load(base);
-  if(source.sha256!=GameplayDefinitions::stockProgram)
+  if(NativeBaseCatalog::gameProfile(source.sha256)==nullptr)
     return;
   const auto script = daedalus::DaedalusScript::from_program(std::move(source.data));
   const auto expected = capture(script);
-  QuestClosureData::write(base,expected);
-  require(QuestClosureData::read(base)==expected,"quest closure rows differ after reading");
+  QuestClosureData::write(base,source.sha256,expected);
+  require(QuestClosureData::read(base,source.sha256)==expected,"quest closure rows differ after reading");
   }

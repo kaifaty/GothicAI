@@ -1,6 +1,7 @@
 #include "baseimport.h"
 #include "game/definitions/gameplaydefinitions.h"
 #include "npcsnapshot.h"
+#include "stocklanguage.h"
 
 #include "daedalus/classes.h"
 #include "daedalus/vm.h"
@@ -51,7 +52,7 @@ void capture(DaedalusVm& vm, Json& rows, std::string_view name, Allocator& alloc
 
 void BaseImport::convertGameplayDefinitions(const std::filesystem::path& base) {
   auto program = NpcSnapshot::load(base);
-  if(program.sha256!=GameplayDefinitions::stockProgram)
+  if(NativeBaseCatalog::gameProfile(program.sha256)==nullptr)
     return;
 
   auto script = DaedalusScript::from_program(std::move(program.data));
@@ -85,7 +86,7 @@ void BaseImport::convertGameplayDefinitions(const std::filesystem::path& base) {
   put(document,"program_sha256",text(program.sha256,allocator),allocator);
   put(document,"instances",std::move(rows),allocator);
 
-  const auto path = GameplayDefinitions::section(base);
+  const auto path = GameplayDefinitions::section(base,program.sha256);
   std::filesystem::create_directories(path.parent_path());
   DefinitionJson::write(path,document);
   }

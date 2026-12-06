@@ -4,7 +4,6 @@
 #include "game/gamerules.h"
 #include "game/gamescript_daystats.h"
 #include "game/definitions/basescripts.h"
-#include "game/definitions/gameplaydefinitions.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "resources.h"
 #include "utils/jsonescape.h"
@@ -183,7 +182,7 @@ bool NpcDayMeasurement::start(World& w, const NpcDayJournal::Options& options, s
               ",\"start_world_ms\":"+std::to_string(w.time().toInt());
     if(options.scriptProbe) {
       if(const auto* catalog=baseNativeCatalog()) {
-        const auto routines=RoutineDefinitions::read(Resources::baseDir(),GameplayDefinitions::stockProgram);
+        const auto routines=RoutineDefinitions::read(Resources::baseDir(),catalog->profile->gameSha256);
         m->stats=std::make_shared<DayScriptStats>(routines,DayScriptStats::Metric::NativePhases);
         for(const auto& state:catalog->states)
           m->stats->registerBeastState(state.name);

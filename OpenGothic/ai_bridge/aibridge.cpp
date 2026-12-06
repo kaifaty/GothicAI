@@ -3,7 +3,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
@@ -21,6 +20,7 @@
 #include "game/serialize.h"
 #include "commandline.h"
 #include "physics/physicsnoise.h"
+#include "utils/ascii.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 #include "world/worldsound.h"
@@ -29,13 +29,13 @@
 #include "frameprofile.h"
 
 #include "storycast.h"
+#include "storygraph/exprjson.h"
 #include "stucklogger.h"
 #include "jsonread.h"
 #include "jsonwriter.h"
 #include "linecues.h"
 #include "modbridge.h"
 #include "npcfind.h"
-#include "textcodec.h"
 #include "voicebuffer.h"
 #include "base64.h"
 #include "world/benchhooks.h"
@@ -69,14 +69,14 @@ std::string_view moodFace(std::string_view mood) {
 std::string lower(std::string_view s) {
   std::string r(s);
   for(auto& c:r)
-    c = char(std::tolower(static_cast<unsigned char>(c)));
+    c = GothicText::asciiLower(c);
   return r;
   }
 
 std::string upperSymbol(std::string_view s) {
   std::string r(s);
   for(auto& c:r)
-    c = char(std::toupper(static_cast<unsigned char>(c)));
+    c = GothicText::asciiUpper(c);
   return r;
   }
 
@@ -366,7 +366,7 @@ void AiBridge::Impl::processInbound(World* world, Inbound& in) {
         JsonWriter hello("hello");
         hello.integer("protocol",ProtocolVersion)
              .str("client","opengothic-ai-bridge")
-             .str("codepage","cp1251")
+             .str("codepage","utf-8")
              .raw("body_net",BodyEnginePolicy::netStatusJson());
         ModBridge::appendHelloWorldPack(hello,world);
         send(hello.finish());
@@ -386,7 +386,7 @@ void AiBridge::Impl::processInbound(World* world, Inbound& in) {
       BodyController::disconnect("");
       if(connected) {
         Log::i("[ai] disconnected: ",in.text);
-        Gothic::inst().onPrint(TextCodec::fromUtf8("Связь с ИИ-сервером потеряна"));
+        Gothic::inst().onPrint("Связь с ИИ-сервером потеряна");
         // nobody drives the npc's anymore: hand them back to their routines, threats to their scripts
         if(world!=nullptr) {
           if(auto* pl = world->player())
@@ -440,7 +440,6 @@ void AiBridge::Impl::onStartLoading() {
   voices.clear();  // the world and its sound device are about to go
   lastLine.clear();
   originalLines.clear();
-  originalTo.clear();
   lines.clear();
   listener.clear();
   thinker.clear();
@@ -679,8 +678,8 @@ bool AiBridge::Impl::onSvmLine(Npc& npc, std::string_view svm, std::string_view 
   send(JsonWriter("svm_line")
          .str("id","svm-"+std::to_string(++svmLines))
          .str("npc",symbol)
-         .str("svm",svm)
-         .str("text",TextCodec::toUtf8(world->script().messageByName(line)))
+         .str("svm",storygraph::ident(svm))
+         .str("text",world->script().messageByName(line))
          .str("target",target!=nullptr ? npcSymbol(*world,*target) : "")
          .boolean("overlay",overlay)
          .finish());
@@ -700,7 +699,7 @@ std::string_view AiBridge::Impl::npcOwner(std::string_view symbol) const {
 
 void AiBridge::Impl::handle(World* world, const std::string& text) {
   rapidjson::Document doc;
-  doc.Parse(text.c_str(),text.size());
+  doc.Parse<rapidjson::kParseValidateEncodingFlag>(text.data(),text.size());
   if(doc.HasParseError() || !doc.IsObject()) {
     Log::e("[ai] malformed message: ",text);
     return;
@@ -909,7 +908,7 @@ void AiBridge::Impl::handle(World* world, const std::string& text) {
     // the reply as it is generated: shown right away, its lines voice it later
     ensureChat();
     const auto symbol = JsonRead::str(doc,"npc");
-    const auto text   = TextCodec::fromUtf8(JsonRead::str(doc,"text"));
+    const auto text   = std::string(JsonRead::str(doc,"text"));
     Npc*       npc    = npcBySymbol(*world,symbol);
     chat->upsertLine(JsonRead::str(doc,"reply"),
                      npc!=nullptr ? std::string(npc->displayName()) : std::string(symbol),
@@ -939,8 +938,8 @@ void AiBridge::Impl::handle(World* world, const std::string& text) {
   else if(type=="feat_toast") {
     // a feat of the hero (v53): a quiet toast, nothing answers it
     ensureChat();
-    chat->showFeat(TextCodec::fromUtf8(JsonRead::str(doc,"title")),
-                   TextCodec::fromUtf8(JsonRead::str(doc,"text")),
+    chat->showFeat(std::string(JsonRead::str(doc,"title")),
+                   std::string(JsonRead::str(doc,"text")),
                    std::string(JsonRead::str(doc,"icon")));
     refreshChronicle();  // a new feat or a shown epilogue: the diary's copy follows
     }
@@ -1162,8 +1161,8 @@ bool AiBridge::Impl::onRaiseDead(World& world, const rapidjson::Value& msg, std:
   Necromancy::Card card;
   if(auto it = msg.FindMember("card"); it!=msg.MemberEnd() && it->value.IsObject()) {
     card.image = std::string(JsonRead::str(it->value,"image"));
-    card.title = TextCodec::fromUtf8(JsonRead::str(it->value,"title"));
-    card.text  = TextCodec::fromUtf8(JsonRead::str(it->value,"text"));
+    card.title = JsonRead::str(it->value,"title");
+    card.text  = JsonRead::str(it->value,"text");
     }
   auto spell = upperSymbol(JsonRead::str(msg,"spell"));
   if(spell.empty())
@@ -1246,7 +1245,7 @@ bool AiBridge::Impl::onConsoleCommand(std::string_view cmd, std::string& reply) 
       }
     Necromancy::Card card;
     card.image = args.size()>4 ? args[4] : "";
-    card.title = TextCodec::fromUtf8("Конец");
+    card.title = "Конец";
     const auto spell = args.size()>3 ? upperSymbol(args[3]) : std::string("SPL_SKULL");
     reply = necro.start(*world,*npc,std::move(card),spell,err) ? "necro " + spell : err;
     return true;
@@ -1286,7 +1285,7 @@ bool AiBridge::Impl::onConsoleCommand(std::string_view cmd, std::string& reply) 
   if(sub=="dialogs" && args.size()>2) {
     auto symbol = args[2];
     for(auto& c : symbol)
-      c = char(std::toupper(static_cast<unsigned char>(c)));
+      c = GothicText::asciiUpper(c);
     Npc* npc = npcBySymbol(*world,symbol);
     if(npc==nullptr) {
       reply = "no npc " + args[2];
@@ -1390,7 +1389,7 @@ void AiBridge::requestFateCard(std::string kind, std::string killer, std::string
   const auto req = "fate_card:"+std::to_string(++bridge.fateCardRequests);
   bridge.fateCardCallbacks.emplace(req,std::move(callback));
   bridge.send(JsonWriter("fate_end").str("req",req).str("kind",kind).str("killer",killer)
-                .str("name",TextCodec::toUtf8(name)).finish());
+                .str("name",name).finish());
   }
 
 void AiBridge::Impl::askVoice(const std::string& line, const std::string& npc, const std::string& text) {
@@ -1403,9 +1402,9 @@ void AiBridge::Impl::askVoice(const std::string& line, const std::string& npc, c
   voicing.insert(line);
   send(JsonWriter("line_voice")
          .str("npc",npc)
-         .str("name",TextCodec::toUtf8(who->displayName()))
+         .str("name",who->displayName())
          .str("line",line)
-         .str("text",TextCodec::toUtf8(text))
+         .str("text",text)
          .finish());
   }
 
@@ -1464,24 +1463,22 @@ void AiBridge::Impl::onSay(World& world, const rapidjson::Value& msg) {
     }
   if(!LineLibrary::isExternal(line)) {
     // an original line of the game (v8): subtitle and voice come from the game's own files
-    if(Gothic::inst().messageByName(line).empty()) {
+    const auto key = world.script().originalMessageName(storygraph::resourceName(line));
+    if(key.empty()) {
       Log::e("[ai] say: no such line: ",line);
       return;
       }
-    originalLines[line] = symbol;
-    if(!toId.empty())
-      originalTo[line] = toId; else
-      originalTo.erase(line);
+    originalLines[std::string(key)] = {symbol,toId,line};
     if(to!=pl)
       npc->aiPush(AiQueue::aiTurnToNpc(to));  // the body turns to the one it speaks to
-    npc->aiPush(AiQueue::aiOutput(*to,line,0));
+    npc->aiPush(AiQueue::aiOutput(*to,key,0));
     return;
     }
   auto wav   = fromBase64(JsonRead::str(msg,"audio"));
   auto voice = std::shared_ptr<VoiceBuffer>();
   if(JsonRead::boolean(msg,"stream",false))
     voice = std::make_shared<VoiceBuffer>(uint32_t(JsonRead::integer(msg,"rate",24000)));
-  lines.add(line,symbol,TextCodec::fromUtf8(JsonRead::str(msg,"text")),std::move(wav),std::move(voice),
+  lines.add(line,symbol,std::string(JsonRead::str(msg,"text")),std::move(wav),std::move(voice),
             std::string(JsonRead::str(msg,"reply")));
   lines.find(line)->mood   = std::string(JsonRead::str(msg,"mood"));
   // its gestures and leak (v61)
@@ -1616,14 +1613,14 @@ void AiBridge::Impl::onChatStatus(World& world, const rapidjson::Value& msg) {
   if(status=="thinking") {
     Npc* npc = npcBySymbol(world,JsonRead::str(msg,"npc"));
     if(npc!=nullptr)
-      chat->setStatus(std::string(npc->displayName()) + TextCodec::fromUtf8(" думает..."));
+      chat->setStatus(std::string(npc->displayName()) + " думает...");
     }
   else if(status=="recognizing")
-    chat->setStatus(TextCodec::fromUtf8("Распознаю речь..."));
+    chat->setStatus("Распознаю речь...");
   else if(status=="notice" || status=="error") {
     chat->setPartial("");
-    const auto detail = TextCodec::fromUtf8(JsonRead::str(msg,"detail"));
-    chat->setStatus(status=="error" ? TextCodec::fromUtf8("Ошибка: ") + detail : detail);
+    const auto detail = std::string(JsonRead::str(msg,"detail"));
+    chat->setStatus(status=="error" ? "Ошибка: " + detail : detail);
     }
   else
     chat->setStatus("");
@@ -1632,7 +1629,7 @@ void AiBridge::Impl::onChatStatus(World& world, const rapidjson::Value& msg) {
 void AiBridge::Impl::onTranscript(const rapidjson::Value& msg) {
   // what the player says: partial while he speaks, the final one as his line, to whom the server decided
   ensureChat();
-  const auto text = TextCodec::fromUtf8(JsonRead::str(msg,"text"));
+  const auto text = std::string(JsonRead::str(msg,"text"));
   if(!JsonRead::boolean(msg,"final",true)) {
     chat->setPartial(text);
     // his words came: the one listening may nod
@@ -1647,11 +1644,11 @@ void AiBridge::Impl::onTranscript(const rapidjson::Value& msg) {
   chat->setStatus("");
   if(text.empty())
     return;
-  std::string who = TextCodec::fromUtf8("Ты");
+  std::string who = "Ты";
   const auto  to  = JsonRead::str(msg,"to_name");
   Bench::aiHeard(JsonRead::str(msg,"text"),to);
   if(!to.empty())
-    who += " -> " + TextCodec::fromUtf8(to);
+    who.append(" -> ").append(to);
   const auto time = LineLibrary::durationFor(text);
   chat->addLine(std::move(who),text,time);
 
@@ -1680,9 +1677,9 @@ void AiBridge::Impl::onHush(World& world, const rapidjson::Value& msg) {
   if(chat!=nullptr) {
     // the subtitle keeps what was said: of a reply, or of a line said on its own (v15)
     if(!reply.empty())
-      chat->cut(reply,TextCodec::fromUtf8(JsonRead::str(msg,"said"))); else
+      chat->cut(reply,std::string(JsonRead::str(msg,"said"))); else
     if(!lineId.empty())
-      chat->cut(lineId,TextCodec::fromUtf8(JsonRead::str(msg,"said")));
+      chat->cut(lineId,std::string(JsonRead::str(msg,"said")));
     }
   // the npc it was said to listens no more
   if(auto* l = lineId.empty() ? nullptr : lines.find(lineId); l!=nullptr && !l->to.empty())
@@ -1699,7 +1696,7 @@ void AiBridge::Impl::ensureChat() {
   chat->onPttStart  = [this]() { sendPtt("ptt_start"); };
   chat->onPttStop   = [this]() {
     sendPtt("ptt_stop");
-    chat->setStatus(TextCodec::fromUtf8("Распознаю речь..."));
+    chat->setStatus("Распознаю речь...");
     };
   chat->onPttCancel = [this]() { sendPtt("ptt_cancel"); };
   chat->canDeal     = [this]() {
@@ -1725,7 +1722,7 @@ void AiBridge::Impl::onDealShow(World& world, const rapidjson::Value& msg) {
         ChatOverlay::DealLine l;
         l.item  = std::string(JsonRead::str(x,"item"));
         l.count = int32_t(JsonRead::integer(x,"count",1));
-        l.text  = TextCodec::fromUtf8(JsonRead::str(x,"text"));
+        l.text  = JsonRead::str(x,"text");
         out.push_back(std::move(l));
         }
     return out;
@@ -1758,7 +1755,7 @@ std::string AiBridge::Impl::dealJson() {
     return "null";
   auto&      d = chat->shownDeal();
   JsonWriter j("deal_window");
-  j.str("deal",d.id).integer("version",d.version).str("npc",TextCodec::toUtf8(d.npc));
+  j.str("deal",d.id).integer("version",d.version).str("npc",d.npc);
   j.array("missing");
   for(auto& l:d.heroGives)
     if(l.missing)
@@ -1766,11 +1763,11 @@ std::string AiBridge::Impl::dealJson() {
   j.endArray();
   j.array("npc_gives");
   for(auto& l:d.npcGives)
-    j.item(TextCodec::toUtf8(l.text));
+    j.item(l.text);
   j.endArray();
   j.array("hero_gives");
   for(auto& l:d.heroGives)
-    j.item(TextCodec::toUtf8(l.text));
+    j.item(l.text);
   j.endArray();
   j.boolean("sent",d.sent);
   return j.finish();
@@ -1783,7 +1780,7 @@ bool AiBridge::Impl::canSpeak() {
   if(pl==nullptr || gothic.isPause() || gothic.isInDialog() || pl->isDown())
     return false;
   if(!connected) {
-    gothic.onPrint(TextCodec::fromUtf8("ИИ-сервер не подключён"));
+    gothic.onPrint("ИИ-сервер не подключён");
     return false;
     }
   return true;
@@ -1803,7 +1800,7 @@ void AiBridge::Impl::submitChat(const std::string& text) {
     return;
   // shown once the server has decided whom it is said to (transcript)
   JsonWriter j("player_text");
-  j.str("text",TextCodec::toUtf8(text));
+  j.str("text",text);
   if(auto focus = focusSymbol(*world); !focus.empty())
     j.str("focus",focus);
   send(j.finish());
@@ -1933,7 +1930,7 @@ void AiBridge::Impl::onLineStarted(const LineLibrary::Line& line) {
   Npc*        npc   = world!=nullptr ? npcBySymbol(*world,line.npc) : nullptr;
   Npc*        to    = world!=nullptr && !line.to.empty() ? npcBySymbol(*world,line.to) : nullptr;
   std::string name  = npc!=nullptr ? std::string(npc->displayName()) : line.npc;
-  Bench::aiLine(line.npc,TextCodec::toUtf8(name),TextCodec::toUtf8(line.text),line.time,line.to,line.filler);
+  Bench::aiLine(line.npc,name,line.text,line.time,line.to,line.filler);
   // the face while the line is said, and a moment after (v8); the hands go with the mood too
   if(npc!=nullptr) {
     npc->setTalkMood(line.mood,line.id,line.time+MoodHoldMs);
@@ -1982,23 +1979,20 @@ void AiBridge::Impl::onOriginalLine(std::string_view id) {
   auto it = originalLines.find(std::string(id));
   if(it==originalLines.end())
     return;
-  const auto npc = it->second;
-  const auto key = it->first;
+  const auto pending = std::move(it->second);
   originalLines.erase(it);
-  send(JsonWriter("line_started").str("npc",npc).str("line",key).boolean("voiced",true).finish());
-  lastLine[npc] = key;
-  std::string name = npc;
+  send(JsonWriter("line_started").str("npc",pending.npc).str("line",pending.wireId).boolean("voiced",true).finish());
+  lastLine[pending.npc] = pending.wireId;
+  std::string name = pending.npc;
   if(auto world = Gothic::inst().world())
-    if(auto n = npcBySymbol(*world,npc))
+    if(auto n = npcBySymbol(*world,pending.npc))
       name = std::string(n->displayName());
   // said to an npc (v15)
-  if(auto t = originalTo.find(key); t!=originalTo.end()) {
+  if(!pending.to.empty())
     if(auto world = Gothic::inst().world())
-      if(auto n = npcBySymbol(*world,t->second))
+      if(auto n = npcBySymbol(*world,pending.to))
         name += " -> " + std::string(n->displayName());
-    originalTo.erase(t);
-    }
-  const auto text = std::string(Gothic::inst().messageByName(key));
+  const auto text = std::string(Gothic::inst().messageByName(id));
   ensureChat();
   chat->addLine(std::move(name),text,LineLibrary::durationFor(text));
   }

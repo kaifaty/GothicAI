@@ -7,6 +7,7 @@
 #include "settings.h"
 #include "game/definitions/basescripts.h"
 #include "outputunits.h"
+#include "utils/utf8.h"
 #include "resources.h"
 #include "sha256.h"
 #include "worldbase.h"
@@ -295,7 +296,7 @@ struct WorldDataContract {
     auto& script=*session->script();
     auto oldMessage=std::move(gothic.externalMessageFn);
     auto oldSound=std::move(gothic.externalSoundFn);
-    require(script.messageByName((*named)->name)==message->text,"messageByName must retain raw native OU bytes");
+    require(script.messageByName((*named)->name)==message->text,"messageByName must retain the native UTF-8 subtitle");
     require(script.messageByName("")==(first!=nullptr ? std::string_view(first->text) : std::string_view{}),
             "messageByName must retain lower_bound's first result");
     // Fixed mono PCM16 at 1000 Hz; zero frames selects the existing text-duration fallback.
@@ -331,9 +332,9 @@ struct WorldDataContract {
     const auto* time=script.getVm().find_symbol_by_name("VIEW_TIME_PER_CHAR");
     float perChar=time!=nullptr ? time->get_float() : 550.f;
     if(perChar<=0.f) perChar=550.f;
-    const auto expected=std::min(uint32_t(float(message->text.length())*perChar),16000u);
+    const auto expected=std::min(uint32_t(float(GothicText::count(message->text))*perChar),16000u);
     require(script.messageTime((*named)->name)==expected && soundCalls==2 &&
-            soundRequest==(*named)->name+".WAV","messageTime must retain capped raw-byte text duration fallback");
+            soundRequest==(*named)->name+".WAV","messageTime must retain capped character-based subtitle duration");
     gothic.externalMessageFn=std::move(oldMessage);
     gothic.externalSoundFn=std::move(oldSound);
     std::puts("OU messages: native byte text, external text/duration priority, requested WAV id and text fallback verified");

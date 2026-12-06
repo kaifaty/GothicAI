@@ -65,32 +65,8 @@ bool aiCommand(const std::string& cmd, std::string& reply) {
   return fn && fn(cmd,reply);
   }
 
-// an npc's name as the player sees it, for the log and events.jsonl (UTF-8): the game's strings are cp1251
-// (the russian localization). The engine has no codec (ai_bridge's TextCodec is above it); a name only
-// needs the letters, other bytes above ASCII become '?'
 std::string nameUtf8(const Npc& n) {
-  std::string r;
-  for(char ch:n.displayName()) {
-    const auto b = uint8_t(ch);
-    if(b<0x80) {
-      r += ch;
-      continue;
-      }
-    uint32_t cp = '?';
-    if(b>=0xC0)
-      cp = 0x410 + (uint32_t(b) - 0xC0);  // А..я
-    else if(b==0xA8)
-      cp = 0x401;                         // Ё
-    else if(b==0xB8)
-      cp = 0x451;                         // ё
-    if(cp<0x80) {
-      r += char(cp);
-      continue;
-      }
-    r += char(0xC0 | (cp>>6));
-    r += char(0x80 | (cp & 0x3F));
-    }
-  return r;
+  return std::string(n.displayName());
   }
 
 const char* gazeSource(Gaze::Source s) {

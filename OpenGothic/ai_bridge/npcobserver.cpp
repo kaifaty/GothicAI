@@ -4,7 +4,6 @@
 #include <Tempest/Log>
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <queue>
@@ -17,6 +16,7 @@
 #include "gothic.h"
 #include "physics/dynamicworld.h"
 #include "physics/physicsnoise.h"
+#include "utils/ascii.h"
 #include "world/benchhooks.h"
 #include "world/aiqueue.h"
 #include "world/movablevobs.h"
@@ -28,7 +28,6 @@
 #include "jsonread.h"
 #include "jsonwriter.h"
 #include "npcfind.h"
-#include "textcodec.h"
 
 namespace {
 
@@ -63,7 +62,7 @@ constexpr uint64_t VerdictMs      = 5000;   // a verdict covers repeats of the s
 std::string upper(std::string_view s) {
   std::string r(s);
   for(auto& c:r)
-    c = char(std::toupper(static_cast<unsigned char>(c)));
+    c = GothicText::asciiUpper(c);
   return r;
   }
 
@@ -329,7 +328,7 @@ void NpcObserver::emitRoster(World& world) {
       cameClose.push_back({symbol,dist});
     j.object()
        .str("id",symbol)
-       .str("name",TextCodec::toUtf8(npc.displayName()))
+       .str("name",npc.displayName())
        .integer("guild",int64_t(npc.guild()))
        .num("distance",double(dist))
        .boolean("in_view",inView(*pl,npc,dist))
@@ -369,7 +368,7 @@ void NpcObserver::armedApproach(World& world, Npc& self, std::string_view symbol
     const auto otherId = npcId(world,other);
     if(otherId.empty() || throttled(symbol,"npc_threat/"+otherId,world.tickCount(),ArmedThreatPeriodMs))
       return;
-    emitEvent(symbol,"npc_threat",otherId,dist,"you",TextCodec::toUtf8(other.displayName()));
+    emitEvent(symbol,"npc_threat",otherId,dist,"you",other.displayName());
     });
   }
 
@@ -406,11 +405,11 @@ void NpcObserver::perception(World& world, Npc& self, Npc& other, Npc* victim, P
   if(seen.about==&self)
     detail = "you"; else
   if(seen.about!=nullptr)
-    detail = seen.about->isPlayer() ? "PLAYER" : TextCodec::toUtf8(seen.about->displayName());
+    detail = seen.about->isPlayer() ? "PLAYER" : seen.about->displayName();
   const double dist = std::sqrt(double(self.qDistTo(other)));
   // monster_killed: `victim` is the monster's symbol, the threats from it are over
   const auto victimId = seen.kind=="monster_killed" ? npcId(world,*seen.about) : std::string();
-  emitEvent(symbol,seen.kind,otherId,dist,detail,other.isPlayer() ? "" : TextCodec::toUtf8(other.displayName()),
+  emitEvent(symbol,seen.kind,otherId,dist,detail,other.isPlayer() ? "" : other.displayName(),
             victimId);
   }
 
@@ -439,7 +438,7 @@ void NpcObserver::physicsNoise(World& world, Npc& self, const PhysicsNoise& nois
     if(!other.empty()) {
       j.str("other",other);
       if(!noise.culprit->isPlayer())
-        j.str("other_name",TextCodec::toUtf8(noise.culprit->displayName()));
+        j.str("other_name",noise.culprit->displayName());
       }
     }
   Bench::physicsNoiseBridgeEvent(self,world.tickCount());
@@ -521,14 +520,14 @@ bool NpcObserver::intercept(World& world, Npc& self, Npc& other, Npc* victim, Pe
   h.at     = now;
   JsonWriter j("perception_held");
   j.str("hold",h.id).str("npc",symbol).str("kind",seen.kind).str("other",otherId)
-   .str("other_name",TextCodec::toUtf8(other.displayName()))
+   .str("other_name",other.displayName())
    .num("distance",std::sqrt(double(self.qDistTo(other))));
   if(!h.deed.empty())
     j.str("deed",h.deed);
   if(seen.about==&self)
     j.str("detail","you"); else
   if(seen.about!=nullptr)
-    j.str("detail",seen.about->isPlayer() ? "PLAYER" : TextCodec::toUtf8(seen.about->displayName()));
+    j.str("detail",seen.about->isPlayer() ? "PLAYER" : seen.about->displayName());
   emit(j.finish());
   held.push_back(std::move(h));
   return true;

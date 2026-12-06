@@ -79,6 +79,7 @@ void   routinePlace(Sim& sim, uint32_t npc);
 void   arrivedChosen(Sim& sim, uint32_t npc);
 void   onActivity(Sim& sim, uint32_t npc);
 // The rows of the NPCs asked at this second; the ones whose only allowed option is the routine are answered here.
+size_t buildBatchInPlace(Sim& sim);
 size_t buildBatch(Sim& sim, DecisionBatch& out);
 void   applyChoices(Sim& sim, std::span<const Choice> choices);
 

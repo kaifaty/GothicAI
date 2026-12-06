@@ -17,7 +17,7 @@ using namespace Tempest;
 
 // The «Летопись» tab of the diary (MENU_LOG): the hero's feats of this branch and his other fates by
 // save fork (docs/achievements.md). The game scripts know nothing of it: the tab and its list are copies
-// of the diary's own «Общее» items, added when the diary opens. Texts are in the game codepage (cp1251).
+// of the diary's own «Общее» items, added when the diary opens.
 
 namespace {
 constexpr float       scriptDiv     = 8192.0f;  // the scripts' menu units, as in gamemenu.cpp
@@ -25,16 +25,15 @@ constexpr const char* SelChronicle  = "MENU_ITEM_SEL_CHRONICLE";
 constexpr const char* ListChronicle = "MENU_ITEM_LIST_CHRONICLE";
 constexpr const char* Chronicle     = "CHRONICLE";
 
-constexpr const char* TabTitle  = "\xcb\xe5\xf2\xee\xef\xe8\xf1\xfc";  // Летопись
-constexpr const char* TabInfo   = "\xcf\xee\xf1\xf2\xf3\xef\xea\xe8 \xe3\xe5\xf0\xee\xff \xe8 \xe5\xe3\xee "
-                                  "\xe4\xf0\xf3\xe3\xe8\xe5 \xf1\xf3\xe4\xfc\xe1\xfb";  // Поступки героя и его другие судьбы
-constexpr const char* Others    = "\xc4\xf0\xf3\xe3\xe8\xe5 \xf1\xf3\xe4\xfc\xe1\xfb";  // Другие судьбы
-constexpr const char* Chapter   = "\xc3\xeb\xe0\xe2\xe0 ";  // Глава
-constexpr const char* Day       = ", \xe4\xe5\xed\xfc ";  // , день
-constexpr const char* Empty     = "\xcb\xe5\xf2\xee\xef\xe8\xf1\xfc \xef\xee\xea\xe0 \xef\xf3\xf1\xf2\xe0.";  // Летопись пока пуста.
-constexpr const char* OtherFate = "\xc4\xf0\xf3\xe3\xe0\xff \xf1\xf3\xe4\xfc\xe1\xe0: \xe3\xeb\xe0\xe2\xe0 ";  // Другая судьба: глава
-constexpr const char* EndMark   = "\xc8\xf2\xee\xe3: ";  // Итог:
-constexpr const char* Killer    = ". \xd3\xe1\xe8\xe9\xf6\xe0: ";  // . Убийца:
+constexpr const char* TabTitle  = "Летопись";
+constexpr const char* TabInfo   = "Поступки героя и его другие судьбы";
+constexpr const char* Others    = "Другие судьбы";
+constexpr const char* Chapter   = "Глава ";
+constexpr const char* Day       = ", день ";
+constexpr const char* Empty     = "Летопись пока пуста.";
+constexpr const char* OtherFate = "Другая судьба: глава ";
+constexpr const char* EndMark   = "Итог: ";
+constexpr const char* Killer    = ". Убийца: ";
 
 std::string when(const char* prefix, int64_t chapter, int64_t day) {
   return std::string(prefix) + std::to_string(chapter) + Day + std::to_string(day);
@@ -43,10 +42,10 @@ std::string when(const char* prefix, int64_t chapter, int64_t day) {
 // how another fate ended, as the line under its name
 std::string howEnded(const ChronicleEnd& e) {
   if(e.kind=="wrath")
-    return "\xc3\xed\xe5\xe2 \xca\xf1\xe0\xf0\xe4\xe0\xf1\xe0";  // Гнев Ксардаса
+    return "Гнев Ксардаса";
   if(e.kind=="finale")
-    return "\xd4\xe8\xed\xe0\xeb \xe8\xe3\xf0\xfb";  // Финал игры
-  std::string s = "\xd1\xec\xe5\xf0\xf2\xfc \xe3\xe5\xf0\xee\xff";  // Смерть героя
+    return "Финал игры";
+  std::string s = "Смерть героя";
   if(!e.name.empty())
     s += Killer + e.name;
   return s;

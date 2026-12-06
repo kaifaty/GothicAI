@@ -140,6 +140,8 @@ add_license() {  # <source file> <relative path under licenses/>
   licenses+=("$2")
 }
 add_license "$ROOT/OpenGothic/LICENSE" OpenGothic/LICENSE
+add_license "$ROOT/assets/engine-core/fonts/OFL.txt" ptserif/OFL.txt
+add_license "$ROOT/OpenGothic/common/utils/Unicode-LICENSE.txt" unicode/Unicode-LICENSE.txt
 add_license "$ROOT/OpenGothic/lib/VENDORED.md" OpenGothic/lib/VENDORED.md
 while IFS= read -r -d '' file; do
   if grep -Eiq "$LICENSE_NAME" <<< "$(basename "$file")"; then

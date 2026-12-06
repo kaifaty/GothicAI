@@ -257,6 +257,7 @@ struct World {
   // The config and what it gives this world (empty without a file).
   Config                   config;
   std::vector<uint16_t>    stateRow;         // by state: its row in config.states, NoState when the table has none
+  std::vector<uint64_t>    stateFillMask;    // by state: bit k set iff config.states.fill[stateRow[s]*needs + k] > 0 (for k < 64)
   std::vector<uint8_t>     npcCard;          // by NPC: 1 when characters.json has its card
   std::vector<uint8_t>     npcScale;         // [npc × scales]: the card's values, `middle` without a card
   std::vector<double>      npcDecay;         // [npc × needs]: decay per game second by traits and guild, before the
@@ -695,13 +696,38 @@ class Nearby {
     Nearby() = default;
     explicit Nearby(const World& world);
     struct Item { int32_t cm; uint32_t target; uint16_t kind; };
-    const std::vector<Item>& at(uint32_t waynetPoint);
+    struct KindItem { int32_t cm; uint32_t target; uint32_t rank; };
+    struct PointSlot { uint32_t point = NoPoint; int32_t cm = -1; };
+    struct Index {
+      std::vector<Item>      items;
+      std::vector<uint32_t>  kindBegin;
+      std::vector<KindItem>  kindItems;
+      std::vector<PointSlot> pointSlots;
+      uint32_t               pointMask = 0;
+      uint64_t               presentKindsMask = 0;
+
+      int32_t findPointCm(uint32_t pt) const noexcept {
+        if(pointSlots.empty())
+          return -1;
+        uint32_t i = uint32_t((uint64_t(pt)*0x9e3779b97f4a7c15ull)>>32) & pointMask;
+        for(;;) {
+          const auto& e = pointSlots[i];
+          if(e.point==pt)
+            return e.cm;
+          if(e.point==NoPoint)
+            return -1;
+          i = (i+1) & pointMask;
+          }
+        }
+      };
+    const std::vector<Item>& at(uint32_t waynetPoint) { return indexAt(waynetPoint).items; }
+    const Index&             indexAt(uint32_t waynetPoint);
     size_t built() const { return builtCount; }
 
   private:
-    const World*                         world;
+    const World*                         world = nullptr;
     int64_t                              reach = 0;
-    std::vector<std::vector<Item>>       lists;
+    std::vector<Index>                   lists;
     std::vector<uint8_t>                 done;
     std::vector<int64_t>                 dist;
     std::vector<uint32_t>                stamp;
@@ -807,7 +833,8 @@ class SharedCaches {
     int64_t                      length(uint32_t from, uint32_t to);
     const std::vector<uint32_t>& route(uint32_t from, uint32_t to);
     Paths::Sample                sample(uint32_t from, uint32_t to, double fraction);
-    const std::vector<Nearby::Item>& nearbyAt(uint32_t waynetPoint);
+    const std::vector<Nearby::Item>& nearbyAt(uint32_t waynetPoint) { return nearbyIndexAt(waynetPoint).items; }
+    const Nearby::Index&             nearbyIndexAt(uint32_t waynetPoint);
 
   private:
     int64_t search(uint32_t from, uint32_t to, std::vector<uint32_t>* points = nullptr) const;
@@ -820,8 +847,39 @@ class SharedCaches {
     std::shared_mutex                                                routeMu;
     std::unordered_map<uint64_t,std::unique_ptr<std::vector<uint32_t>>> routeCache;
     std::mutex                                                       nearbyMu;
-    std::vector<std::vector<Nearby::Item>>                           nearbyLists;
+    std::vector<Nearby::Index>                                       nearbyLists;
     std::unique_ptr<std::atomic<uint8_t>[]>                          nearbyDone;
+  };
+
+// Transient per-batch row cache populated by buildBatchInPlace and consumed by teacherScores.
+// Never serialized and intentionally left empty when a Sim is copied (0 bytes overhead in PrepareLead).
+struct BatchRowCache {
+  Time                  at        = -1;
+  size_t                needWidth = 0;
+  std::vector<uint32_t> npc;
+  std::vector<double>   now;
+  std::vector<double>   decay;
+  std::vector<double>   under;
+  std::vector<uint8_t>  hasUnder;
+
+  BatchRowCache() = default;
+  BatchRowCache(const BatchRowCache&) {}
+  BatchRowCache& operator=(const BatchRowCache&) { clear(); return *this; }
+  BatchRowCache(BatchRowCache&&) noexcept = default;
+  BatchRowCache& operator=(BatchRowCache&&) noexcept = default;
+
+  void clear() {
+    at = -1;
+    needWidth = 0;
+    npc.clear();
+    now.clear();
+    decay.clear();
+    under.clear();
+    hasUnder.clear();
+    }
+  void release() {
+    *this = BatchRowCache{};
+    }
   };
 
 struct Sim {
@@ -832,6 +890,7 @@ struct Sim {
   Paths         paths;
   Nearby        nearby;
   PlaceIndex    places;
+  BatchRowCache batchCache;
   uint64_t      seed = 0;
   size_t        drained = 0;
   explicit Sim(const World& w, SharedCaches* caches = nullptr)
@@ -843,6 +902,7 @@ struct Sim {
   const std::vector<uint32_t>&     pathRoute(uint32_t from, uint32_t to)  { return shared ? shared->route(from,to) : paths.route(from,to); }
   Paths::Sample                    pathSample(uint32_t from, uint32_t to, double f) { return shared ? shared->sample(from,to,f) : paths.sample(from,to,f); }
   const std::vector<Nearby::Item>& nearbyAt(uint32_t g) { return shared ? shared->nearbyAt(g) : nearby.at(g); }
+  const Nearby::Index&             nearbyIndexAt(uint32_t g) { return shared ? shared->nearbyIndexAt(g) : nearby.indexAt(g); }
   };
 
 Sim      makeSim(const World& world, const SimConfig& config, SharedCaches* shared = nullptr);
@@ -855,6 +915,10 @@ void     reset(Sim& sim, uint64_t seed);
 size_t   advance(Sim& sim, DecisionBatch& out, Time horizon);
 // Same stops and menus as advance, without encoding own/options. The rule-based teacher reads the menu directly.
 size_t   advanceToMenu(Sim& sim, DecisionBatch& out, Time horizon);
+// Same as advanceToMenu, leaving the built menu in `sim.s.batch` without copying it to an external buffer.
+size_t   advanceToMenuInPlace(Sim& sim, Time horizon);
+// Ensures `sim.s.queue` has capacity for the deterministic compaction limit (avoids 2x vector growth after copy).
+void     reserveQueue(Sim& sim);
 // Fills only the feature arrays of a batch built at the current second. Does not change the simulation or its RNG.
 void     encode(const Sim& sim, DecisionBatch& batch);
 // The choices for the rows of the last batch, one per row in its order. A choice out of its row's mask is a logic

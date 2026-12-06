@@ -1,7 +1,6 @@
 #include "deathtrophydefinitions.h"
 
 #include "definitionjson.h"
-#include "gameplaydefinitions.h"
 
 namespace {
 using namespace DefinitionJson;
@@ -10,8 +9,8 @@ constexpr std::string_view format = "gothic-death-trophies";
 constexpr int version = 1;
 constexpr std::array matchNames{"instance","actor_species","self_species"};
 
-std::filesystem::path section(const std::filesystem::path& base) {
-  return base/"definitions"/GameplayDefinitions::stockProgram/"death-trophies.json";
+std::filesystem::path section(const std::filesystem::path& base, std::string_view programSha256) {
+  return base/"definitions"/programSha256/"death-trophies.json";
   }
 
 Trophies readTrophies(const Json& rows, bool allowChance, size_t& grantCount) {
@@ -73,8 +72,8 @@ Json encodeTrophies(const Trophies& trophies, Allocator& allocator) {
   }
 }
 
-std::optional<Catalog> DeathTrophyDefinitions::load(const std::filesystem::path& base) {
-  const auto path = section(base);
+std::optional<Catalog> DeathTrophyDefinitions::load(const std::filesystem::path& base, std::string_view programSha256) {
+  const auto path = section(base,programSha256);
   if(!std::filesystem::exists(path))
     return std::nullopt;
 
@@ -82,7 +81,7 @@ std::optional<Catalog> DeathTrophyDefinitions::load(const std::filesystem::path&
     const auto document = DefinitionJson::read(path);
     object(document,{"format","version","program_sha256","taught","unconditional","randomized"});
     require(string(document["format"])==format && integer(document["version"])==version &&
-            string(document["program_sha256"])==GameplayDefinitions::stockProgram,
+            string(document["program_sha256"])==programSha256,
             "invalid death trophy format or stock program");
 
     Catalog catalog;
@@ -120,12 +119,12 @@ std::optional<Catalog> DeathTrophyDefinitions::load(const std::filesystem::path&
     }
   }
 
-void DeathTrophyDefinitions::write(const std::filesystem::path& base, const Catalog& catalog) {
+void DeathTrophyDefinitions::write(const std::filesystem::path& base, std::string_view programSha256, const Catalog& catalog) {
   rapidjson::Document document(rapidjson::kObjectType);
   auto& allocator = document.GetAllocator();
   put(document,"format",text(format,allocator),allocator);
   put(document,"version",Json(version),allocator);
-  put(document,"program_sha256",text(GameplayDefinitions::stockProgram,allocator),allocator);
+  put(document,"program_sha256",text(programSha256,allocator),allocator);
   Json taught(rapidjson::kArrayType);
   for(const auto& talent : catalog.taught) {
     Json row(rapidjson::kObjectType);
@@ -147,7 +146,7 @@ void DeathTrophyDefinitions::write(const std::filesystem::path& base, const Cata
     randomized.PushBack(row,allocator);
     }
   put(document,"randomized",std::move(randomized),allocator);
-  const auto path = section(base);
+  const auto path = section(base,programSha256);
   std::filesystem::create_directories(path.parent_path());
   DefinitionJson::write(path,document);
   }

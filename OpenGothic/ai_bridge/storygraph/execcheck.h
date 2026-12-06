@@ -59,7 +59,7 @@ class ExecCheck final {
       };
 
     // the VM is bound to engine() by the caller, before any instance is built
-    ExecCheck(daedalus::DaedalusVm& vm, Externals& world);
+    ExecCheck(daedalus::DaedalusVm& vm, Externals& world, GothicText::Codepage encoding);
     ~ExecCheck();
 
     Externals&     engine();

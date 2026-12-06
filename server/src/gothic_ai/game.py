@@ -19,6 +19,7 @@ from websockets.asyncio.server import ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
+from .gamedata import script_symbol
 from .protocol import (
     PROTOCOL_VERSION,
     ActionCmd,
@@ -1053,7 +1054,7 @@ class GameLink:
     ) -> dict[str, Any]:
         """The program a dialog's function runs now, or the scripts' own (StoryProgramCmd): {node, fn,
         returns, patched, steps}."""
-        cmd = StoryProgramCmd(req=self._next_id("s"), node=node.upper(), part=part, own=own)
+        cmd = StoryProgramCmd(req=self._next_id("s"), node=script_symbol(node), part=part, own=own)
         return dict((await self._request(cmd, timeout)).value or {})
 
     async def story_tag(self, tag: str, npcs: list[str], timeout: float = 5.0) -> int:
@@ -1069,12 +1070,12 @@ class GameLink:
     async def choose_dialog(self, npc: str, node: str, timeout: float = 5.0) -> None:
         """Play a dialog the npc offers as if the player chose it (game in -devmode)."""
         await self._request(
-            DebugCmd(req=self._next_id("r"), cmd="choose", npc=npc.upper(), node=node.upper()), timeout
+            DebugCmd(req=self._next_id("r"), cmd="choose", npc=npc.upper(), node=script_symbol(node)), timeout
         )
 
     async def dialog_choices(self, npc: str, node: str, timeout: float = 5.0) -> list[dict[str, str]]:
         """The choices dialog `node` offers after its lines, as the dialog window asks (game in -devmode)."""
-        cmd = DebugCmd(req=self._next_id("r"), cmd="choices", npc=npc.upper(), node=node.upper())
+        cmd = DebugCmd(req=self._next_id("r"), cmd="choices", npc=npc.upper(), node=script_symbol(node))
         return list((await self._request(cmd, timeout)).value or [])
 
     async def start_talk(self, npc: str, timeout: float = 5.0) -> None:

@@ -21,11 +21,11 @@
 
 void GameScript::loadNativeDeathTrophies() {
   using namespace DeathTrophyDefinitions;
-  nativeDeathTrophies=load(Resources::baseDir());
+  const auto& catalog=*baseNativeCatalog();
+  nativeDeathTrophies=load(Resources::baseDir(),catalog.profile->gameSha256);
   if(!nativeDeathTrophies)
     throw std::runtime_error("missing native death trophy definitions");
 
-  const auto& catalog=*baseNativeCatalog();
   const auto* talent=std::get_if<ScriptVars::Array<int32_t>>(runtimeState.find("PLAYER_TALENT_TAKEANIMALTROPHY"));
   if(talent==nullptr)
     throw std::runtime_error("missing trophy talent state");

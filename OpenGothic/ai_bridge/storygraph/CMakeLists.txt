@@ -9,6 +9,9 @@ cmake_minimum_required(VERSION 3.21)
 project(StoryGraph LANGUAGES C CXX)
 
 if(PROJECT_IS_TOP_LEVEL)
+  if(MSVC)
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /utf-8")
+  endif()
   set(CMAKE_CXX_STANDARD 20)
   set(CMAKE_CXX_STANDARD_REQUIRED ON)
   if(NOT CMAKE_BUILD_TYPE)
@@ -40,7 +43,6 @@ add_library(StoryGraphRuntime STATIC
   predicates.cpp predicates.h
   nativeexec.cpp nativeexec.h execcore.h
   program.h vocab.h
-  ../textcodec.cpp ../textcodec.h
   ../../common/game/definitions/stockstoryprograms.cpp ../../common/game/definitions/stockstoryprograms.h)
 target_include_directories(StoryGraphRuntime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_include_directories(StoryGraphRuntime PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../common)
@@ -80,10 +82,14 @@ if(NOT MSVC)
   target_compile_options(storygraph PRIVATE -Wall -Wconversion -Werror)
 endif()
 
-# The server's reader only needs the prepared output-unit catalogue.
+# A full base uses its program index to select the same language as the game.
 add_executable(storygraph-ou EXCLUDE_FROM_ALL oumain.cpp oumessages.cpp ../../common/basestore.cpp)
+if(MSVC)
+  target_sources(storygraph PRIVATE ../../cmake/utf8.manifest)
+  target_sources(storygraph-ou PRIVATE ../../cmake/utf8.manifest)
+endif()
 target_include_directories(storygraph-ou SYSTEM PRIVATE ../../lib/rapidjson/include)
-target_link_libraries(storygraph-ou PRIVATE gothic-base-runtime gothic-video-runtime)
+target_link_libraries(storygraph-ou PRIVATE gothic-program-codec gothic-base-runtime gothic-video-runtime)
 if(NOT MSVC)
   target_compile_options(storygraph-ou PRIVATE -Wall -Wconversion -Werror)
 endif()

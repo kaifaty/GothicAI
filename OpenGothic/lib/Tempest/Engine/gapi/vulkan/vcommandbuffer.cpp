@@ -479,6 +479,8 @@ void VCommandBuffer::beginRendering(const FrameBufferDesc& fbo, size_t fboSize, 
   bindings.host          = false;
   bindings.dirtyGraphics = ~uint32_t(0);
   bindings.dirtyCompute  = ~uint32_t(0);
+  bindings.syncedRead    = 0;
+  bindings.syncedWrite   = 0;
   boundDrawPipeline      = VK_NULL_HANDLE;
   boundDrawSet           = VK_NULL_HANDLE;
   boundDrawSetLayout     = VK_NULL_HANDLE;
@@ -672,13 +674,26 @@ void VCommandBuffer::setPushData(const void* data, size_t size) {
   }
 
 void VCommandBuffer::handleSync(const ShaderReflection::LayoutDesc& lay, const ShaderReflection::SyncDesc& sync, PipelineStage st) {
+  uint32_t readMask  = lay.active & sync.read;
+  uint32_t writeMask = lay.active & sync.write;
   if(st!=PipelineStage::S_Graphics) {
     bindings.read  = NonUniqResId::I_None;
     bindings.write = NonUniqResId::I_None;
     bindings.host  = false;
+    } else {
+    readMask  &= ~bindings.syncedRead;
+    writeMask &= ~bindings.syncedWrite;
     }
 
-  for(uint32_t mask=lay.active; mask!=0; mask &= mask-1) {
+  uint32_t mask = readMask | writeMask;
+  if(mask==0)
+    return;
+  if(st==PipelineStage::S_Graphics) {
+    bindings.syncedRead  |= readMask;
+    bindings.syncedWrite |= writeMask;
+    }
+
+  for(; mask!=0; mask &= mask-1) {
     const size_t i         = std::countr_zero(mask);
     NonUniqResId nonUniqId = NonUniqResId::I_None;
     auto         data      = bindings.data[i];
@@ -721,9 +736,9 @@ void VCommandBuffer::handleSync(const ShaderReflection::LayoutDesc& lay, const S
         break;
       }
 
-    if(sync.read & (1u<<i))
+    if(readMask & (1u<<i))
       bindings.read |= nonUniqId;
-    if(sync.write & (1u<<i))
+    if(writeMask & (1u<<i))
       bindings.write |= nonUniqId;
     }
   }
@@ -921,6 +936,8 @@ void VCommandBuffer::setBinding(size_t id, AbstractGraphicsApi::Texture *tex, ui
   bindings.array        &= ~bit;
   bindings.dirtyGraphics |= bit;
   bindings.dirtyCompute  |= bit;
+  bindings.syncedRead    &= ~bit;
+  bindings.syncedWrite   &= ~bit;
   }
 
 void VCommandBuffer::setBinding(size_t id, AbstractGraphicsApi::Buffer *buf, size_t offset) {
@@ -933,6 +950,8 @@ void VCommandBuffer::setBinding(size_t id, AbstractGraphicsApi::Buffer *buf, siz
   bindings.array        &= ~bit;
   bindings.dirtyGraphics |= bit;
   bindings.dirtyCompute  |= bit;
+  bindings.syncedRead    &= ~bit;
+  bindings.syncedWrite   &= ~bit;
   }
 
 void VCommandBuffer::setBinding(size_t id, AbstractGraphicsApi::DescArray *arr) {
@@ -943,6 +962,8 @@ void VCommandBuffer::setBinding(size_t id, AbstractGraphicsApi::DescArray *arr) 
   bindings.array        |= bit;
   bindings.dirtyGraphics |= bit;
   bindings.dirtyCompute  |= bit;
+  bindings.syncedRead    &= ~bit;
+  bindings.syncedWrite   &= ~bit;
   }
 
 void VCommandBuffer::setBinding(size_t id, AbstractGraphicsApi::AccelerationStructure* tlas) {
@@ -953,6 +974,8 @@ void VCommandBuffer::setBinding(size_t id, AbstractGraphicsApi::AccelerationStru
   bindings.array        &= ~bit;
   bindings.dirtyGraphics |= bit;
   bindings.dirtyCompute  |= bit;
+  bindings.syncedRead    &= ~bit;
+  bindings.syncedWrite   &= ~bit;
   }
 
 void VCommandBuffer::setBinding(size_t id, const Sampler &smp) {
@@ -963,6 +986,8 @@ void VCommandBuffer::setBinding(size_t id, const Sampler &smp) {
   bindings.array        &= ~bit;
   bindings.dirtyGraphics |= bit;
   bindings.dirtyCompute  |= bit;
+  bindings.syncedRead    &= ~bit;
+  bindings.syncedWrite   &= ~bit;
   }
 
 void VCommandBuffer::draw(const AbstractGraphicsApi::Buffer* ivbo, size_t stride, size_t voffset, size_t vsize,
@@ -1580,6 +1605,8 @@ void VCommandBuffer::newChunk() {
   pushData.durty         = true;
   bindings.dirtyGraphics = ~uint32_t(0);
   bindings.dirtyCompute  = ~uint32_t(0);
+  bindings.syncedRead    = 0;
+  bindings.syncedWrite   = 0;
   pushDescriptors.onNextCmdChunk();
   }
 

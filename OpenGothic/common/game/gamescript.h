@@ -276,6 +276,7 @@ class GameScript final : public GameRules {
 
     std::string_view spellCastAnim(Npc& npc, Item&  fn) override;
     std::string_view messageFromSvm(std::string_view id,int voice) const override;
+    std::string_view originalMessageName(std::string_view id) const;
     std::string_view messageByName (std::string_view id) const;
     uint32_t         messageTime   (std::string_view id) const override;
 
@@ -987,6 +988,7 @@ class GameScript final : public GameRules {
     std::set<std::pair<size_t,size_t>>                          dlgKnownInfos;
     std::vector<std::shared_ptr<daedalus::IInfo>>                 dialogsInfo;
     std::vector<std::shared_ptr<asset::CutsceneBlock>>           dialogs;
+    std::unordered_map<std::string,const asset::CutsceneBlock*>  dialogNames;
     std::unordered_map<size_t,AiState>                          aiStates;
     std::unique_ptr<AiOuputPipe>                                aiDefaultPipe;
 

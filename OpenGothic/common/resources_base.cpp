@@ -1,4 +1,6 @@
 #include "resources.h"
+#include "physics/worldcollisionbundle.h"
+#include "physics/worldcollisionmesh.h"
 #include "resources_internal.h"
 #include "commandline.h"
 #include "contentcensus.h"
@@ -10,9 +12,12 @@
 #include "graphics/mesh/renderrig.h"
 #include "utils/fileext.h"
 #include "utils/gthfont.h"
+#include "utils/utf8path.h"
 #include "utils/userhome.h"
+#include "enginefontdata.h"
 
 #include <Tempest/Log>
+#include <Tempest/MemReader>
 #include <Tempest/TextCodec>
 
 #include <algorithm>
@@ -475,6 +480,47 @@ std::filesystem::path Resources::contentDir() {
   return {};
   }
 
+namespace {
+Tempest::Color unicodeFontColor(Resources::FontType type) {
+  using Type = Resources::FontType;
+  switch(type) {
+    case Type::Normal:   return Tempest::Color(0.92f, 0.90f, 0.84f, 1.f);
+    case Type::Hi:       return Tempest::Color(0.98f, 0.84f, 0.44f, 1.f);
+    case Type::Disabled: return Tempest::Color(0.62f, 0.62f, 0.62f, 0.65f);
+    case Type::Yellow:   return Tempest::Color(1.00f, 0.92f, 0.25f, 1.f);
+    case Type::Red:      return Tempest::Color(0.95f, 0.28f, 0.24f, 1.f);
+    }
+  return Tempest::Color(1.f);
+  }
+}
+
+void Resources::attachBuiltinFont(GthFont& font, FontType type, const std::filesystem::path& atlas,
+                                  const std::filesystem::path& metadata) {
+  if(!builtinFont) {
+    const std::string_view json(reinterpret_cast<const char*>(engineFontJson),sizeof(engineFontJson));
+    uint32_t height = 0;
+    std::string textureName, error;
+    std::vector<GthFont::UnicodeGlyph> glyphs;
+    if(!GthFont::parseUtf8FontJson(json,"embedded engine_font.json",height,textureName,glyphs,error))
+      throw std::runtime_error(error);
+    Tempest::MemReader reader(engineFontPng,sizeof(engineFontPng));
+    const Tempest::Pixmap bitmap(reader);
+    builtinFontTexture = dev->texture(bitmap,false);
+    builtinFont = std::make_unique<GthFont>(height,std::move(glyphs),&builtinFontTexture,Tempest::Color(1.f));
+    builtinFontInk = builtinFont->measureInk(bitmap);
+    }
+  auto [it,firstLoad] = fontInk.try_emplace(metadata);
+  if(firstLoad && !atlas.empty()) {
+    try {
+      it->second = font.measureInk(Tempest::Pixmap(atlas.u16string()));
+      }
+    catch(const std::exception& e) {
+      Log::e("font: cannot measure reference glyph in ",FileUtil::pathToUtf8(atlas),": ",e.what());
+      }
+    }
+  font.setFallback(*builtinFont,unicodeFontColor(type),it->second,builtinFontInk);
+  }
+
 std::unique_ptr<GthFont> Resources::implLoadUtf8Font(FontType type, float scale) {
   std::error_code ec;
   const auto extra = extraContentDirs();
@@ -490,12 +536,12 @@ std::unique_ptr<GthFont> Resources::implLoadUtf8Font(FontType type, float scale)
       Log::e("utf8 font: ", err);
       continue;
       }
-    const auto texPath = jsonPath.parent_path() / texName;
+    const auto texPath = jsonPath.parent_path() / FileUtil::pathFromUtf8(texName);
     if(!std::filesystem::is_regular_file(texPath, ec)) {
-      Log::e("utf8 font: missing atlas texture ", texPath.string());
+      Log::e("utf8 font: missing atlas texture ", FileUtil::pathToUtf8(texPath));
       continue;
       }
-    const std::string cacheKey = "@utf8:" + texPath.generic_string();
+    const std::string cacheKey = "@utf8:" + FileUtil::pathToUtf8(texPath);
     const Tempest::Texture2d* texture = nullptr;
     {
       std::lock_guard<std::recursive_mutex> guard(sync);
@@ -503,7 +549,7 @@ std::unique_ptr<GthFont> Resources::implLoadUtf8Font(FontType type, float scale)
         texture = found->second.get();
         } else if(dev != nullptr) {
         try {
-          Tempest::Pixmap pm(texPath.string());
+          Tempest::Pixmap pm(texPath.u16string());
           if(!pm.isEmpty()) {
             auto uploaded = std::make_unique<Tempest::Texture2d>(dev->texture(pm, false));
             texture = uploaded.get();
@@ -511,21 +557,14 @@ std::unique_ptr<GthFont> Resources::implLoadUtf8Font(FontType type, float scale)
             }
           }
         catch(const std::exception& e) {
-          Log::e("utf8 font: failed to load texture ", texPath.string(), ": ", e.what());
+          Log::e("utf8 font: failed to load texture ", FileUtil::pathToUtf8(texPath), ": ", e.what());
           }
         }
     }
     if(texture == nullptr)
       continue;
-    Tempest::Color color(0.92f, 0.90f, 0.84f, 1.f);
-    switch(type) {
-      case FontType::Normal:   color = Tempest::Color(0.92f, 0.90f, 0.84f, 1.f); break;
-      case FontType::Hi:       color = Tempest::Color(0.98f, 0.84f, 0.44f, 1.f); break;
-      case FontType::Disabled: color = Tempest::Color(0.62f, 0.62f, 0.62f, 0.65f); break;
-      case FontType::Yellow:   color = Tempest::Color(1.00f, 0.92f, 0.25f, 1.f); break;
-      case FontType::Red:      color = Tempest::Color(0.95f, 0.28f, 0.24f, 1.f); break;
-      }
-    auto ptr = std::make_unique<GthFont>(height, std::move(glyphs), texture, color);
+    auto ptr = std::make_unique<GthFont>(height, std::move(glyphs), texture, unicodeFontColor(type));
+    attachBuiltinFont(*ptr,type,texPath,jsonPath);
     ptr->setScale(scale);
     return ptr;
     }
@@ -633,6 +672,15 @@ Resources::WayHeightInputs Resources::wayHeightInputs(std::string_view world) {
       };
     if(!collectContentWorld(contentWorld))
       return {};
+    if(collisionMeshEnabled()) {
+      const auto baseWorld = worldBaseDir(world);
+      if(!baseWorld.empty()) {
+        const auto wcolPath = baseWorld/wcol::FileName;
+        std::error_code ec;
+        if(fs::is_regular_file(wcolPath,ec))
+          files.push_back(wcolPath);
+        }
+      }
     for(const auto& extraRoot : extraContentStorage()) {
       const auto extraWorld = worldContentDir(extraRoot, world);
       field(fs::absolute(extraWorld).lexically_normal().generic_string());

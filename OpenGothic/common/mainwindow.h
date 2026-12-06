@@ -67,6 +67,7 @@ class MainWindow : public Tempest::Window {
     void mouseMoveEvent (Tempest::MouseEvent& event) override;
     void mouseWheelEvent(Tempest::MouseEvent& event) override;
 
+    void textInputEvent (Tempest::TextInputEvent& event) override;
     void keyDownEvent   (Tempest::KeyEvent&   event) override;
     void keyRepeatEvent (Tempest::KeyEvent&   event) override;
     void keyUpEvent     (Tempest::KeyEvent&   event) override;

@@ -35,7 +35,7 @@ from .common import (
     wait_message,
 )
 from .live import LiveSuite
-from .questlog import ACCEPT, TAKE, TITLE
+from .questlog import ACCEPT, TAKE
 from .showrunner import Errand, trace_live_builders
 from .story import play_book_chain
 
@@ -232,7 +232,8 @@ async def vanilla_line(
     if not made:
         return _logged(results)
     check("quest_requires", made[0].requires == REQUIRES, made[0].requires)
-    check("giver_knows", TITLE in made[0].knows and RUEBEN not in made[0].knows, made[0].knows)
+    title = quests.graph.quest(RUEBEN).topics["TOPIC_RUEBEN"]
+    check("giver_knows", title in made[0].knows and RUEBEN not in made[0].knows, made[0].knows)
     await link.debug("skip_important", near=giver)
     check("give_open", questbook.give_node(made[0]) in await link.offered_dialogs(giver))
     played = await play_book_chain(link, director.book, made)

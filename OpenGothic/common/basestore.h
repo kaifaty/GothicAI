@@ -43,11 +43,15 @@ struct Profile {
   void           (*validateProgramMetadata)(const std::filesystem::path&, std::string_view)=nullptr;
   // A production catalog profile selects ready data only. Converter callers can supply a projection recipe.
   int              catalogVersion=0;
+  int              oldestCatalogVersion=0;
   };
 inline constexpr int nativeProjectionVersion=2;
-bool isNativeProjection(const std::filesystem::path& base);
+// Zero for a combined base; otherwise the verified native_script_base version.
+int projectionVersion(const std::filesystem::path& base);
 // Lease and verify an explicit prepared base for asset readers, without selecting a game profile.
 Selection openPreparedBase(const std::filesystem::path& base, BaseImport::Identity& identity);
+// Verify the selected native font, atlas and voice line for the stock Polish release.
+void verifyPolishMedia(const std::filesystem::path& base);
 // Legacy definition artifacts are kept only in offline bases.
 bool isFullSymbolFile(const std::filesystem::path& relative);
 bool isLegacyScriptFile(const std::filesystem::path& relative);

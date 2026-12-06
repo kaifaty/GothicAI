@@ -21,7 +21,7 @@ struct Step final {
   std::vector<Step> then, otherwise;   // If; Choice: `then` runs when the hero picks it
   bool              hero = false;      // Say: the hero ("other") says it, else the npc ("self")
   std::string       line;              // Say: an original line (DIA_..._15_00), or empty
-  std::string       text;              // Say: a line of its own; Choice: its text in the menu; game codepage
+  std::string       text;              // UTF-8 dialogue text for Say or a menu label for Choice
   std::string       id;                // Choice: its id (the dialog's id and its number, DIR_X.1, if not given)
   };
 

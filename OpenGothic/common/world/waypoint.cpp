@@ -1,16 +1,16 @@
 #include "waypoint.h"
+#include "utils/ascii.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <cctype>
 
 using namespace Tempest;
 
 static std::string upcaseof(std::string_view src) {
   auto ret = std::string(src);
   for(auto& i:ret)
-    i=char(std::toupper(i));
+    i=GothicText::asciiUpper(i);
   return ret;
   }
 

@@ -1,4 +1,5 @@
 #include "npcsnapshot.h"
+#include "utils/utf8.h"
 #include "npc_definition_fixture.h"
 #include "daedalus/classes.h"
 #include "daedalus/vm.h"
@@ -12,6 +13,7 @@
 #include "game/npcdefinitionruntime.h"
 #include "game/placementdefinitionruntime.h"
 #include "../tools/itemdefinitionimport.h"
+#include "game/definitions/dialoginfodata.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "routinedefinitions.h"
 #include "game/routinedefinitionruntime.h"
@@ -172,7 +174,7 @@ NpcSnapshot::Program itemProgram() {
       using T=std::remove_reference_t<decltype(value)>;
       if constexpr(std::is_same_v<T,std::string>) {
         auto constant=f.symbol("TEXT_"+std::to_string(number++),Type::STRING,1,Flag::CONST);
-        f.p.symbols[constant].string_values[0]=std::string(name)+std::to_string(index)+std::string("\0\x80\xff",3);
+        f.p.symbols[constant].string_values[0]=std::string(name)+std::to_string(index)+std::string("\0\xb9\x9f",3);
         f.op(Op::PUSHV,constant);
         }
       else {
@@ -435,6 +437,11 @@ void runtimeItems(const NpcSnapshot::Program& p,const fs::path& base) {
     auto* boundSymbol=records->find_symbol_by_index(symbol.index());
     const bool usedRecord=ItemDefinitionRuntime::initialize(*records,actual,boundSymbol,definitions);
     auto expected=original->init_instance<IItem>(original->find_symbol_by_index(symbol.index()));
+    if(usedRecord) {
+      expected->name=GothicText::fromLegacy(p.textEncoding,expected->name);
+      expected->description=GothicText::fromLegacy(p.textEncoding,expected->description);
+      for(auto& label:expected->text) label=GothicText::fromLegacy(p.textEncoding,label);
+      }
     sameItem(*expected,*actual,symbol.name());
     check(usedRecord==library.items.contains(symbol.name()),symbol.name()+": captured item uses runtime definition");
     check(actual->symbol_index()==expected->symbol_index(),symbol.name()+": symbol binding is preserved");
@@ -944,6 +951,7 @@ void placementDefinitions(const fs::path& dir) {
 
 void itemDefinitions(const fs::path& dir) {
   auto p=itemProgram();
+  p.textEncoding=GothicText::Codepage::Windows1250;
   const auto base=dir/"definitions-fixture";
   const auto file=base/"definitions"/p.sha256/"items.json";
   NpcSnapshot::writeItems(p,file);
@@ -964,6 +972,9 @@ void itemDefinitions(const fs::path& dir) {
     check(foundWriter,std::string(name)+": global-writing item remains in definitions");
     }
   const auto library=ItemDefinitions::read(base,p.sha256);
+  const auto& item=library.items.at("IT_RECORD_TEST").record;
+  check(item.name.ends_with("ąź") && item.description.ends_with("ąź") && item.text[0].ends_with("ąź") &&
+        item.visual.ends_with("\xb9\x9f"),"Polish item labels decode to UTF-8 and visual asset names retain their bytes");
   auto vm=itemVm(p);
   auto definitions=ItemDefinitionRuntime::resolve(library,*vm);
   auto nativeLibrary=library;
@@ -1833,7 +1844,7 @@ void realHelpers(const NpcSnapshot::Program& program,const fs::path& base) {
   const auto helpers=NpcHelperDefinitions::read(base,program.sha256);
   check(helpers.helpers.size()==6 && helpers.uncaptured.empty(),"the installed corpus captures all six helper forms");
   const auto definitions=NpcDefinitions::read(base,program.sha256);
-  if(program.sha256==NpcDefinitions::TalentWriteProgram &&
+  if(NativeBaseCatalog::gameProfile(program.sha256)!=nullptr &&
      read(base/"definitions"/program.sha256/"npcs.json")["version"].GetInt()==2) {
     check(definitions.npcs.size()==1001 && definitions.uncaptured.size()==1 && definitions.uncaptured.contains("ITEMHOSHI"),
           "the verified NPC corpus captures the seven talent constructors and keeps Itemhoshi in the VM");
@@ -1869,6 +1880,33 @@ void realHelpers(const NpcSnapshot::Program& program,const fs::path& base) {
   std::cout<<"Real helpers: "<<helpers.helpers.size()<<" captured, "<<helpers.uncaptured.size()<<" VM fallbacks; "<<total<<" deferred calls removed\n";
   }
 
+void dialogFields(const fs::path& base,const std::string& programSha) {
+  DialogInfoData::write(base,programSha,{{42,{{5,std::string("Zażółć")}}}});
+  const auto file=DialogInfoData::section(base,programSha);
+  auto doc=read(file);
+  const auto verify=[&](std::string_view expected) {
+    const auto rows=DialogInfoData::load(base,programSha);
+    check(rows && rows->at(42).at(0).member==5 && std::get<std::string>(rows->at(42).at(0).value)==expected,
+          "dialog description resolves to its native field and UTF-8 text");
+    };
+  verify("Zażółć");
+  auto& field=doc["instances"][0][1][0];
+  field[0].SetUint(1592);
+  doc["version"].SetInt(2);
+  write(file,doc);
+  verify("Zażółć");
+  doc["version"].SetInt(1);
+  field[1].SetString("¸"); // U+00B8 is the old byte projection of Russian ё.
+  write(file,doc);
+  verify("ё");
+  doc["program_sha256"].SetString("other-program");
+  write(file,doc);
+  bool rejected=false;
+  try { (void)DialogInfoData::load(base,programSha); }
+  catch(const std::runtime_error&) { rejected=true; }
+  check(rejected,"dialog data rejects a record from another game program");
+  }
+
 void fixture(const fs::path& dir) {
   auto p=Fixture().make();
   npcLayout(p);
@@ -1877,6 +1915,7 @@ void fixture(const fs::path& dir) {
   guildLayout();
   spellLayout();
   itemDefinitions(dir);
+  dialogFields(dir/"dialog-definitions",p.sha256);
   npcDefinitions(dir);
   helperDefinitions(dir);
   placementDefinitions(dir);

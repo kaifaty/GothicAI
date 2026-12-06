@@ -14,8 +14,7 @@ TextModel::CommandInsert::CommandInsert(std::string_view txtIn, TextModel::Curso
   : where(where) {
   size_t l = txtIn.size();
   if(l<=2) {
-    txtShort[0] = txtIn[0];
-    txtShort[1] = txtIn[1];
+    txtIn.copy(txtShort,l);
     } else {
     txt = txtIn;
     }
@@ -28,11 +27,8 @@ void TextModel::CommandInsert::redo(TextModel& subj) {
   }
 
 void TextModel::CommandInsert::undo(TextModel& subj) {
-  if(txtShort[0]=='\0') {
-    subj.erase(where,txt.size());
-    } else {
-    subj.erase(where,std::strlen(txtShort));
-    }
+  const auto bytes = txtShort[0]=='\0' ? txt.size() : std::strlen(txtShort);
+  subj.erase(where,subj.cursorCast(subj.cursorCast(where)+bytes));
   }
 
 
@@ -42,8 +38,7 @@ TextModel::CommandReplace::CommandReplace(std::string_view txtIn, TextModel::Cur
     std::swap(begin,end);
   size_t l = txtIn.size();
   if(l<=2) {
-    txtShort[0] = txtIn[0];
-    txtShort[1] = txtIn[1];
+    txtIn.copy(txtShort,l);
     } else {
     txt = txtIn;
     }
@@ -62,7 +57,7 @@ void TextModel::CommandReplace::undo(TextModel& subj) {
     t = txt.data();
 
   size_t l = std::strlen(t);
-  auto   e = subj.advance(begin,int(l));
+  auto   e = subj.cursorCast(subj.cursorCast(begin)+l);
   subj.replace(prev.data(), begin,e);
   }
 
@@ -93,13 +88,15 @@ void TextModel::CommandErase::undo(TextModel& subj) {
 
 TextModel::TextModel(std::string_view str)
   :txt(str.size() + 1){
-  std::memcpy(txt.data(), str.data(), txt.size());
+  str.copy(txt.data(),str.size());
+  txt.back() = 0;
   buildIndex();
   }
 
 void TextModel::setText(std::string_view str) {
   txt.resize(str.size() + 1);
-  std::memcpy(txt.data(), str.data(), txt.size());
+  str.copy(txt.data(),str.size());
+  txt.back() = 0;
   buildIndex();
   sz.actual=false;
   }
@@ -178,11 +175,10 @@ TextModel::Cursor TextModel::advance(TextModel::Cursor src, int32_t offset) cons
   size_t c = cursorCast(src);
   if(offset>0) {
     const char* str = txt.data()+c, *end = txt.data()+txt.size()-(txt.size() ? 1 : 0);
-    for(int32_t i=0;i<offset && str<end;++i) {
-      const auto l = Detail::utf8LetterLength(str);
-      str+=l;
-      }
-    return cursorCast(std::distance(txt.data(),str));
+    Utf8Iterator it(str,size_t(end-str));
+    for(int32_t i=0;i<offset && it.hasData();++i)
+      it.next();
+    return cursorCast(c+it.pos());
     } else {
     offset = -offset;
     const char* str = txt.data()+c, *begin = txt.data();

@@ -3,6 +3,8 @@
 #include "vocab.h"
 
 #include "daedalus/script.h"
+#include "asset/program.h"
+#include "utils/utf8.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -10,6 +12,13 @@
 using namespace storygraph;
 using daedalus::DaedalusDataType;
 using daedalus::DaedalusOpcode;
+
+// DAT symbol names are byte-exact lookup keys; literal values enter the story VM as Unicode.
+void storygraph::decodeScriptText(asset::ProgramRecord& program, GothicText::Codepage encoding) {
+  for(auto& symbol : program.symbols)
+    for(auto& value : symbol.string_values)
+      value = GothicText::fromLegacy(encoding,value,true);
+  }
 
 // functions, instances and prototypes are constants; variables of these types only hold references
 static bool hasCode(const daedalus::DaedalusSymbol& s) {
@@ -37,8 +46,8 @@ static bool isStore(DaedalusOpcode op) {
     }
   }
 
-Bytecode::Bytecode(const daedalus::DaedalusScript& script)
-  :script(script) {
+Bytecode::Bytecode(const daedalus::DaedalusScript& script, GothicText::Codepage encoding)
+  :textEncoding(encoding), script(script) {
   for(auto& s : script.symbols()) {
     if(hasCode(s)) {
       starts.push_back(s.address());

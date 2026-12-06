@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -27,7 +28,69 @@ Nearby::Nearby(const World& w) : world(&w) {
     }
   }
 
-const std::vector<Nearby::Item>& Nearby::at(uint32_t g) {
+namespace {
+
+Nearby::Index finalizeNearbyIndex(const World& w, std::vector<Nearby::Item>&& sortedItems) {
+  Nearby::Index idx;
+  idx.items = std::move(sortedItems);
+  const size_t numKinds = w.config.objectKinds.size();
+  idx.kindBegin.assign(numKinds+1,0u);
+  for(const auto& it:idx.items)
+    ++idx.kindBegin[size_t(it.kind)+1];
+  for(size_t k=1; k<=numKinds; ++k)
+    idx.kindBegin[k] += idx.kindBegin[k-1];
+  idx.presentKindsMask = 0;
+  const size_t maskLim = std::min<size_t>(numKinds,64);
+  for(size_t k=0; k<maskLim; ++k)
+    if(idx.kindBegin[k]<idx.kindBegin[k+1])
+      idx.presentKindsMask |= uint64_t(1u)<<k;
+  idx.kindItems.resize(idx.items.size());
+  thread_local std::vector<uint32_t> writePos;
+  writePos.assign(idx.kindBegin.begin(),idx.kindBegin.begin()+ptrdiff_t(numKinds));
+  for(uint32_t rank=0; rank<idx.items.size(); ++rank) {
+    const auto& it = idx.items[rank];
+    idx.kindItems[writePos[it.kind]++] = {it.cm,it.target,rank};
+    }
+
+  thread_local std::vector<uint32_t> ptStamp;
+  thread_local uint32_t ptRound = 0;
+  thread_local std::vector<Nearby::PointSlot> uniq;
+  if(ptStamp.size()!=w.points.size()) {
+    ptStamp.assign(w.points.size(),0u);
+    ptRound = 0;
+    }
+  if(++ptRound==0) {
+    std::fill(ptStamp.begin(),ptStamp.end(),0u);
+    ptRound = 1;
+    }
+  uniq.clear();
+  for(const auto& it:idx.items) {
+    const uint32_t id = targetId(it.target);
+    const uint32_t pt = targetIsPoint(it.target) ? id : w.objects.waypoint[id];
+    if(ptStamp[pt]!=ptRound) {
+      ptStamp[pt] = ptRound;
+      uniq.push_back({pt,it.cm});
+      }
+    }
+  if(!uniq.empty()) {
+    size_t cap = 16;
+    while(cap<uniq.size()*2)
+      cap <<= 1;
+    idx.pointSlots.assign(cap,Nearby::PointSlot{NoPoint,-1});
+    idx.pointMask = uint32_t(cap-1);
+    for(const auto& u:uniq) {
+      uint32_t s = uint32_t((uint64_t(u.point)*0x9e3779b97f4a7c15ull)>>32) & idx.pointMask;
+      while(idx.pointSlots[s].point!=NoPoint)
+        s = (s+1) & idx.pointMask;
+      idx.pointSlots[s] = u;
+      }
+    }
+  return idx;
+  }
+
+}
+
+const Nearby::Index& Nearby::indexAt(uint32_t g) {
   if(done[g])
     return lists[g];
   done[g] = 1;
@@ -64,22 +127,23 @@ const std::vector<Nearby::Item>& Nearby::at(uint32_t g) {
         }
       }
     }
-  auto& list = lists[g];
+  std::vector<Item> built;
   for(auto u:visited)
     for(uint32_t k=w.targetBegin[u]; k<w.targetBegin[u+1]; ++k) {
       const uint32_t t = w.targets[k];
       // A freepoint is its near_waypoint and the straight segment to it, as Paths::length sums it.
       const int64_t cm = dist[u]+(targetIsPoint(t) ? w.points.graphCm[targetId(t)] : 0);
       if(cm<=reach)
-        list.push_back({int32_t(cm),t,w.targetKind[k]});
+        built.push_back({int32_t(cm),t,w.targetKind[k]});
       }
-  std::sort(list.begin(),list.end(),[](const Item& a, const Item& b) {
+  std::sort(built.begin(),built.end(),[](const Item& a, const Item& b) {
     return a.cm!=b.cm ? a.cm<b.cm : a.target!=b.target ? a.target<b.target : a.kind<b.kind;
     });
-  return list;
+  lists[g] = finalizeNearbyIndex(w,std::move(built));
+  return lists[g];
   }
 
-const std::vector<Nearby::Item>& SharedCaches::nearbyAt(uint32_t g) {
+const Nearby::Index& SharedCaches::nearbyIndexAt(uint32_t g) {
   if(nearbyDone[g].load(std::memory_order_acquire)!=0)
     return nearbyLists[g];
   struct Scratch {
@@ -137,9 +201,10 @@ const std::vector<Nearby::Item>& SharedCaches::nearbyAt(uint32_t g) {
   std::sort(built.begin(),built.end(),[](const Nearby::Item& a, const Nearby::Item& b) {
     return a.cm!=b.cm ? a.cm<b.cm : a.target!=b.target ? a.target<b.target : a.kind<b.kind;
     });
+  Nearby::Index indexed = finalizeNearbyIndex(w,std::move(built));
   std::lock_guard lock(nearbyMu);
   if(nearbyDone[g].load(std::memory_order_relaxed)==0) {
-    nearbyLists[g] = std::move(built);
+    nearbyLists[g] = std::move(indexed);
     nearbyDone[g].store(1,std::memory_order_release);
     }
   return nearbyLists[g];
@@ -285,12 +350,10 @@ bool nextAnchorRun(const Sim& sim, uint32_t npc, AnchorRun& run) {
 
 // The lowest level need k reaches by the end of that run: its free entry's state until the run, then each anchor
 // entry's state as it is done at its point (into bed is asleep).
-double forecastLow(const Sim& sim, uint32_t npc, size_t k, const AnchorRun& run) {
+double forecastLowWith(const Sim& sim, uint32_t npc, size_t k, double levelNow, double decay, const AnchorRun& run) {
   const auto& w = *sim.world;
   const auto& s = sim.s;
-  const double decay = needDecay(sim,npc,k);
-  double level = needLevel(sim,npc,k);
-  level = needLevelAt(level,needRate(w,k,decay,entryState(sim,npc,s.entry[npc]),false),s.now,run.begin);
+  double level = needLevelAt(levelNow,needRate(w,k,decay,entryState(sim,npc,s.entry[npc]),false),s.now,run.begin);
   double low = level;
   for(size_t j=0; j<run.pieces; ++j) {
     auto state = run.piece[j].second;
@@ -305,7 +368,8 @@ double forecastLow(const Sim& sim, uint32_t npc, size_t k, const AnchorRun& run)
 
 // The needs of a decider in a free entry that would be critical in its next anchor run: by how much the forecast low
 // is under the level now (0 for the others). Returns the run's start, -1 when none would be.
-Time forecast(const Sim& sim, uint32_t npc, std::span<double> under) {
+Time forecastWith(const Sim& sim, uint32_t npc, std::span<const double> levelNow, std::span<const double> decay,
+                  std::span<double> under) {
   const auto& w = *sim.world;
   const size_t n = needCount(w);
   std::fill(under.begin(),under.end(),0.0);
@@ -314,9 +378,36 @@ Time forecast(const Sim& sim, uint32_t npc, std::span<double> under) {
     return -1;
   bool any = false;
   for(size_t k=0; k<n; ++k) {
-    const double low = forecastLow(sim,npc,k,run);
+    const double low = forecastLowWith(sim,npc,k,levelNow[k],decay[k],run);
     if(low<=w.config.needs.critical[k]) {
-      under[k] = low-needLevel(sim,npc,k);
+      under[k] = low-levelNow[k];
+      any = true;
+      }
+    }
+  return any ? run.begin : -1;
+  }
+
+Time forecast(const Sim& sim, uint32_t npc, std::span<double> under) {
+  const auto& w = *sim.world;
+  const auto& s = sim.s;
+  const size_t n = needCount(w);
+  std::fill(under.begin(),under.end(),0.0);
+  AnchorRun run;
+  if(s.entry[npc]==NoEntry || !nextAnchorRun(sim,npc,run))
+    return -1;
+  const bool inactive = (s.flags[npc] & NeedInactive)!=0;
+  const bool nMoving  = (s.flags[npc] & NeedMoving)!=0;
+  const uint16_t nState = s.needState[npc];
+  const Time nSince = s.needSince[npc];
+  const size_t base = size_t(npc)*n;
+  bool any = false;
+  for(size_t k=0; k<n; ++k) {
+    const double decay = needDecay(sim,npc,k);
+    const double rate  = inactive ? 0.0 : needRate(w,k,decay,nState,nMoving);
+    const double cur   = needLevelAt(s.needLevel[base+k],rate,nSince,s.now);
+    const double low   = forecastLowWith(sim,npc,k,cur,decay,run);
+    if(low<=w.config.needs.critical[k]) {
+      under[k] = low-cur;
       any = true;
       }
     }
@@ -461,6 +552,56 @@ void startChosen(Sim& sim, uint32_t npc, const Option& o) {
 // [least, longest] of its kind: the least is min_dwell_min, but never over the longest. A state that fills nothing
 // lasts its kind's longest time. In an anchor entry the activity only takes the needs it fills out of danger: it
 // lasts until each of them that is low or critical is above low. `full`: the target comes first.
+inline Time durationWith(const Sim& sim, uint16_t kind, uint16_t state, const double* levels,
+                         const double* decay, size_t n, bool anchored, bool& full) {
+  const auto& w = *sim.world;
+  const Time longest = Time(w.config.objectKinds.minutes[kind])*60;
+  const Time least   = std::min(dec(sim).minDwell,longest);
+  const auto row = w.stateRow[state];
+  if(row==NoState) {
+    full = false;
+    return longest;
+    }
+  const bool asleep = w.config.states.asleep[row]!=0;
+  const double* fillRow = w.config.states.fill.data()+size_t(row)*n;
+  const auto& needs = w.config.needs;
+  Time t = -1;
+  if(n<=64 && !w.stateFillMask.empty()) {
+    uint64_t fmask = w.stateFillMask[state];
+    while(fmask!=0) {
+      const size_t k = size_t(std::countr_zero(fmask));
+      fmask &= fmask-1;
+      double rate = asleep && needs.awakeOnly[k] ? 0.0 : -decay[k];
+      rate += fillRow[k];
+      const double low  = needs.low[k];
+      const double goal = anchored ? (levels[k]<=low ? low : levels[k]) : 1.0;
+      double need = 0;
+      if(levels[k]<goal || (anchored && levels[k]<=low))
+        need = rate>0 ? std::floor((goal-levels[k])/rate)+1 : 1e18;
+      t = std::max(t,Time(std::min(need,1e15)));
+      }
+    } else {
+    for(size_t k=0; k<n; ++k) {
+      if(!(fillRow[k]>0))
+        continue;
+      double rate = asleep && needs.awakeOnly[k] ? 0.0 : -decay[k];
+      rate += fillRow[k];
+      const double low  = needs.low[k];
+      const double goal = anchored ? (levels[k]<=low ? low : levels[k]) : 1.0;
+      double need = 0;
+      if(levels[k]<goal || (anchored && levels[k]<=low))
+        need = rate>0 ? std::floor((goal-levels[k])/rate)+1 : 1e18;
+      t = std::max(t,Time(std::min(need,1e15)));
+      }
+    }
+  if(t<0) {
+    full = false;
+    return longest;
+    }
+  full = t<=longest;
+  return std::clamp(t,least,longest);
+  }
+
 Time duration(const Sim& sim, uint32_t npc, uint16_t kind, uint16_t state, std::span<const double> levels, bool anchored,
               bool& full) {
   const auto& w = *sim.world;
@@ -505,8 +646,32 @@ Time walk(Sim& sim, uint32_t npc, uint32_t from, uint32_t to) {
   return cm<0 ? 0 : travelSeconds(cm,npcWalkSpeed(sim,npc),w.clockRate);
   }
 
+inline Access targetAccessFast(const World& w, uint32_t npc, uint32_t guild, uint32_t target, KindAt at) {
+  if(at==KindAt::Outdoors || at==KindAt::Places)
+    return Access::Public;
+  const uint32_t id = targetId(target);
+  const auto acc = targetIsPoint(target) ? accessForGuild(npc,guild,w.pointOwnerNpc[id],w.pointOwnerGuild[id])
+                                         : accessForGuild(npc,guild,w.objectOwnerNpc[id],w.objectOwnerGuild[id]);
+  if(at==KindAt::OwnRooms)
+    return acc==Access::Own || acc==Access::Guild ? acc : Access::Other;
+  return acc;
+  }
+
+struct RowNeedMemo {
+  Time   forecastRun = -1;
+  bool   valid       = false;
+  bool   hasUnder    = false;
+  double now[8]{};
+  double decay[8]{};
+  double under[8]{};
+  };
+
 // The menu of one row: the routine, then the options within the travel limit (docs/society-sim.md, «Меню»).
-void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
+// Populates `memo` (when needCount <= 8) so buildBatchInPlace can hand precomputed (now, decay, under) to teacherScores.
+void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b, RowNeedMemo& memo) {
+  memo.forecastRun = -1;
+  memo.valid       = false;
+  memo.hasUnder    = false;
   auto& s = sim.s;
   const auto& w = *sim.world;
   const auto& d = dec(sim);
@@ -531,31 +696,26 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
   b.mask[at] = 1;
 
   // Candidates nearest first; the nearest allowed of every kind leads, an outdoor kind offers only that one.
-  struct Cand { Option o; bool ok; };
+  struct Cand { Option o; uint32_t rank; bool ok; };
   thread_local std::vector<Cand> cands;
-  thread_local std::vector<uint8_t> seen;
   cands.clear();
-  seen.assign(w.config.objectKinds.size(),0);
-  const auto& list = sim.nearbyAt(w.points.graph[origin]);
+  const auto& idx = sim.nearbyIndexAt(w.points.graph[origin]);
   const int64_t offset = w.points.graphCm[origin];
   const double  speed  = npcWalkSpeed(sim,npc);
   const bool    actPoint = mode==Mode::Chosen;
-  const auto consider = [&](OptionType type, uint16_t kind, uint32_t object, uint32_t point, Access acc, Time travel) {
-    Option o;
-    o.type   = type;
-    o.access = acc;
-    o.kind   = kind;
-    o.state  = w.kindState[kind];
-    o.point  = point;
-    o.object = object;
-    o.travel = ahead+travel;
-    const bool mine = (actPoint && OptionType(s.actType[npc])==type && s.actKind[npc]==kind && s.actPoint[npc]==point &&
-                       s.actObject[npc]==object) || s.routineTarget[npc]==targetOf(type,object,point);
-    o.use = uint32_t(holders(s,type,object,point))-(mine ? 1u : 0u);
-    const bool ok = acc!=Access::Other && guildMay(sim,npc,kind) && o.use<w.config.objectKinds.capacity[kind] &&
-                    o.travel<=d.travelLimit && (h==Hold::Free || fillsCritical(sim,npc,o.state));
-    cands.push_back({o,ok});
-    return ok;
+  const uint32_t npcG = npcGuild(sim,npc);
+  const size_t n = needCount(w);
+  const bool useMask = n<=64 && !w.stateFillMask.empty();
+  uint64_t critMask = 0;
+  if(h!=Hold::Free && useMask) {
+    for(size_t k=0; k<n; ++k)
+      if(getNeedZone(s,n,npc,k)==2)
+        critMask |= uint64_t(1u)<<k;
+    }
+  const auto fillsCritFast = [&](uint16_t state) -> bool {
+    if(state==NoState)
+      return false;
+    return useMask ? ((w.stateFillMask[state] & critMask)!=0) : fillsCritical(sim,npc,state);
     };
   // The limit holds for the whole walk from where the NPC is: the rest of a walk under way, then from its end. The
   // longest walk within what is left, in cm (travelSeconds rounds to the second), so the scan compares integers.
@@ -566,46 +726,183 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
   // A few of each kind are enough: the nearest allowed leads, the rest only fill the menu. The closed ones do not use
   // up a kind's allowed places (a full bed nearby must not hide a free one farther away), and fill at most two slots.
   constexpr uint8_t PerKind = 4, ClosedPerKind = 2;
-  thread_local std::vector<uint8_t> allowedOf, closedOf;
-  allowedOf.assign(w.config.objectKinds.size(),0);
-  closedOf.assign(w.config.objectKinds.size(),0);
-  for(const auto& it:list) {
-    const uint32_t id = targetId(it.target);
-    const uint32_t point = targetIsPoint(it.target) ? id : w.objects.waypoint[id];
-    const int64_t cm = point==origin ? 0 : offset+it.cm;
-    // Nearest first: the first one past the limit ends the list. Within NearPointCm it is done where it stands (a
-    // walk is never shorter than the straight line, so only short walks can be that near).
-    if(cm>reach)
-      break;
-    const auto kind = it.kind;
-    const auto travel = [&]() { return cm<=NearPointCm && near(w,point,origin) ? Time(0) : travelSeconds(cm,speed,w.clockRate); };
-    const auto type = targetIsPoint(it.target) ? OptionType::Point : OptionType::Object;
-    const auto object = targetIsPoint(it.target) ? NoObject : id;
-    if(KindAt(w.config.objectKinds.at[kind])==KindAt::Listed) {
-      if(allowedOf[kind]>=PerKind)
+  const size_t numKinds = w.config.objectKinds.size();
+  if(reach>=0 && (offset==0 || reach>=2*offset)) {
+    // Fast per-kind CSR scan: visits only the short prefix of each kind needed to hit PerKind / first allowed,
+    // then restores exact global (cm, target, kind) order by original rank.
+    const int64_t maxItCm = reach-offset;
+    const auto scanKind = [&](uint16_t kind) {
+      const uint32_t kb = idx.kindBegin[kind], ke = idx.kindBegin[size_t(kind)+1];
+      if(kb==ke || int64_t(idx.kindItems[kb].cm)>maxItCm)
+        return;
+      const auto& kg = w.config.objectKinds.guilds[kind];
+      const bool gMay = kg.empty() || std::binary_search(kg.begin(),kg.end(),npcG);
+      const uint16_t kState = w.kindState[kind];
+      const bool holdOk = h==Hold::Free || fillsCritFast(kState);
+      const uint32_t cap = w.config.objectKinds.capacity[kind];
+      const auto kAt = KindAt(w.config.objectKinds.at[kind]);
+      if(kAt==KindAt::Listed) {
+        const bool canAllow = gMay && holdOk;
+        uint8_t allowed = 0, closed = 0;
+        for(uint32_t p=kb; p<ke; ++p) {
+          const auto& ki = idx.kindItems[p];
+          if(int64_t(ki.cm)>maxItCm)
+            break;
+          const uint32_t id = targetId(ki.target);
+          const bool isPt = targetIsPoint(ki.target);
+          const uint32_t point = isPt ? id : w.objects.waypoint[id];
+          const auto type = isPt ? OptionType::Point : OptionType::Object;
+          const uint32_t object = isPt ? NoObject : id;
+          const Access acc = targetAccessFast(w,npc,npcG,ki.target,kAt);
+          const bool mine = (actPoint && OptionType(s.actType[npc])==type && s.actKind[npc]==kind &&
+                             s.actPoint[npc]==point && s.actObject[npc]==object) || s.routineTarget[npc]==ki.target;
+          const uint32_t use = uint32_t(holders(s,type,object,point))-(mine ? 1u : 0u);
+          const bool prelimOk = canAllow && acc!=Access::Other && use<cap;
+          if(!prelimOk && closed>=ClosedPerKind)
+            continue;
+          const int64_t cm = point==origin ? 0 : offset+ki.cm;
+          const Time travel = cm<=NearPointCm && near(w,point,origin) ? Time(0) : travelSeconds(cm,speed,w.clockRate);
+          const Time totalTravel = ahead+travel;
+          const bool ok = prelimOk && totalTravel<=d.travelLimit;
+          if(ok) {
+            Option o;
+            o.type   = type;
+            o.access = acc;
+            o.kind   = kind;
+            o.state  = kState;
+            o.point  = point;
+            o.object = object;
+            o.travel = totalTravel;
+            o.use    = use;
+            cands.push_back({o,ki.rank,true});
+            if(++allowed>=PerKind)
+              break;
+            } else if(closed<ClosedPerKind) {
+            Option o;
+            o.type   = type;
+            o.access = acc;
+            o.kind   = kind;
+            o.state  = kState;
+            o.point  = point;
+            o.object = object;
+            o.travel = totalTravel;
+            o.use    = use;
+            cands.push_back({o,ki.rank,false});
+            if(++closed>=ClosedPerKind && !canAllow)
+              break;
+            }
+          }
+        return;
+        }
+      // Outdoors, own rooms, places: the nearest allowed one of each such kind this NPC may use.
+      if(!gMay || !holdOk)
+        return;
+      for(uint32_t p=kb; p<ke; ++p) {
+        const auto& ki = idx.kindItems[p];
+        if(int64_t(ki.cm)>maxItCm)
+          break;
+        const Access acc = targetAccessFast(w,npc,npcG,ki.target,kAt);
+        if(acc==Access::Other)
+          continue;
+        const uint32_t id = targetId(ki.target);
+        const bool isPt = targetIsPoint(ki.target);
+        const uint32_t point = isPt ? id : w.objects.waypoint[id];
+        const auto type = isPt ? OptionType::Point : OptionType::Object;
+        const uint32_t object = isPt ? NoObject : id;
+        const bool mine = (actPoint && OptionType(s.actType[npc])==type && s.actKind[npc]==kind &&
+                           s.actPoint[npc]==point && s.actObject[npc]==object) || s.routineTarget[npc]==ki.target;
+        const uint32_t use = uint32_t(holders(s,type,object,point))-(mine ? 1u : 0u);
+        if(use>=cap)
+          continue;
+        const int64_t cm = point==origin ? 0 : offset+ki.cm;
+        const Time travel = cm<=NearPointCm && near(w,point,origin) ? Time(0) : travelSeconds(cm,speed,w.clockRate);
+        const Time totalTravel = ahead+travel;
+        if(totalTravel>d.travelLimit)
+          continue;
+        Option o;
+        o.type   = type;
+        o.access = acc;
+        o.kind   = kind;
+        o.state  = kState;
+        o.point  = point;
+        o.object = object;
+        o.travel = totalTravel;
+        o.use    = use;
+        cands.push_back({o,ki.rank,true});
+        break;
+        }
+      };
+    if(numKinds<=64) {
+      uint64_t km = idx.presentKindsMask;
+      while(km!=0) {
+        const uint16_t kind = uint16_t(std::countr_zero(km));
+        km &= km-1;
+        scanKind(kind);
+        }
+      } else {
+      for(uint16_t kind=0; kind<numKinds; ++kind)
+        scanKind(kind);
+      }
+    if(cands.size()>1)
+      std::sort(cands.begin(),cands.end(),[](const Cand& a, const Cand& b) { return a.rank<b.rank; });
+    } else if(reach>=0) {
+    // Rare edge case: freepoint origin with very small remaining travel budget (reach < 2 * offset).
+    thread_local std::vector<uint8_t> seen, allowedOf, closedOf;
+    seen.assign(numKinds,0);
+    allowedOf.assign(numKinds,0);
+    closedOf.assign(numKinds,0);
+    const auto consider = [&](OptionType type, uint16_t kind, uint32_t object, uint32_t point, Access acc, Time travel) {
+      Option o;
+      o.type   = type;
+      o.access = acc;
+      o.kind   = kind;
+      o.state  = w.kindState[kind];
+      o.point  = point;
+      o.object = object;
+      o.travel = ahead+travel;
+      const bool mine = (actPoint && OptionType(s.actType[npc])==type && s.actKind[npc]==kind && s.actPoint[npc]==point &&
+                         s.actObject[npc]==object) || s.routineTarget[npc]==targetOf(type,object,point);
+      o.use = uint32_t(holders(s,type,object,point))-(mine ? 1u : 0u);
+      const bool ok = acc!=Access::Other && guildMay(sim,npc,kind) && o.use<w.config.objectKinds.capacity[kind] &&
+                      o.travel<=d.travelLimit && (h==Hold::Free || fillsCritFast(o.state));
+      cands.push_back({o,0u,ok});
+      return ok;
+      };
+    for(const auto& it:idx.items) {
+      const uint32_t id = targetId(it.target);
+      const uint32_t point = targetIsPoint(it.target) ? id : w.objects.waypoint[id];
+      const int64_t cm = point==origin ? 0 : offset+it.cm;
+      if(cm>reach)
+        break;
+      const auto kind = it.kind;
+      const auto travel = [&]() { return cm<=NearPointCm && near(w,point,origin) ? Time(0) : travelSeconds(cm,speed,w.clockRate); };
+      const auto type = targetIsPoint(it.target) ? OptionType::Point : OptionType::Object;
+      const auto object = targetIsPoint(it.target) ? NoObject : id;
+      if(KindAt(w.config.objectKinds.at[kind])==KindAt::Listed) {
+        if(allowedOf[kind]>=PerKind)
+          continue;
+        if(consider(type,kind,object,point,targetAccess(sim,npc,it.target,kind),travel()))
+          ++allowedOf[kind];
+        else if(closedOf[kind]<ClosedPerKind)
+          ++closedOf[kind];
+        else
+          cands.pop_back();
         continue;
-      if(consider(type,kind,object,point,targetAccess(sim,npc,it.target,kind),travel()))
-        ++allowedOf[kind];
-      else if(closedOf[kind]<ClosedPerKind)
-        ++closedOf[kind];
-      else
+        }
+      if(seen[kind])
+        continue;
+      if(!guildMay(sim,npc,kind)) {
+        seen[kind] = 1;
+        continue;
+        }
+      const auto acc = targetAccess(sim,npc,it.target,kind);
+      if(acc==Access::Other)
+        continue;
+      consider(type,kind,object,point,acc,travel());
+      if(cands.back().ok)
+        seen[kind] = 1; else
         cands.pop_back();
-      continue;
       }
-    // Outdoors, own rooms, places: the nearest allowed one of each such kind this NPC may use.
-    if(seen[kind])
-      continue;
-    if(!guildMay(sim,npc,kind)) {
-      seen[kind] = 1;
-      continue;
-      }
-    const auto acc = targetAccess(sim,npc,it.target,kind);
-    if(acc==Access::Other)
-      continue;
-    consider(type,kind,object,point,acc,travel());
-    if(cands.back().ok)
-      seen[kind] = 1; else
-      cands.pop_back();
     }
   size_t count = 1;
   const auto add = [&](const Cand& c) {
@@ -617,28 +914,79 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
     };
   // The leaders of the kinds that fill a need in want (low, critical, or forecast critical in the next anchor run)
   // go first: with more kinds than slots a far bed must not lose its place to a near chair.
-  const size_t n = needCount(w);
-  thread_local std::vector<double> under;
-  under.resize(n);
-  if(h==Hold::Free)
-    forecast(sim,npc,under); else
-    std::fill(under.begin(),under.end(),0.0);
+  thread_local std::vector<double> underVec;
+  std::span<double> under;
+  if(n<=8) {
+    const bool inactive = (s.flags[npc] & NeedInactive)!=0;
+    const bool nMoving  = (s.flags[npc] & NeedMoving)!=0;
+    const uint16_t nState = s.needState[npc];
+    const Time nSince = s.needSince[npc];
+    const size_t baseIdx = size_t(npc)*n;
+    for(size_t k=0; k<n; ++k) {
+      const double dk = needDecay(sim,npc,k);
+      memo.decay[k] = dk;
+      const double rk = inactive ? 0.0 : needRate(w,k,dk,nState,nMoving);
+      memo.now[k]   = needLevelAt(s.needLevel[baseIdx+k],rk,nSince,s.now);
+      memo.under[k] = 0.0;
+      }
+    under = {memo.under,n};
+    if(h==Hold::Free) {
+      memo.forecastRun = forecastWith(sim,npc,{memo.now,n},{memo.decay,n},under);
+      memo.hasUnder    = memo.forecastRun>=0;
+      }
+    memo.valid = true;
+    } else {
+    underVec.resize(n);
+    under = underVec;
+    if(h==Hold::Free)
+      memo.forecastRun = forecast(sim,npc,under); else
+      std::fill(under.begin(),under.end(),0.0);
+    }
+  uint64_t wantMask = 0;
+  if(useMask) {
+    for(size_t k=0; k<n; ++k)
+      if(getNeedZone(s,n,npc,k)>0 || under[k]<0)
+        wantMask |= uint64_t(1u)<<k;
+    }
   const auto wanted = [&](uint16_t state) {
+    if(useMask)
+      return state!=NoState && (w.stateFillMask[state] & wantMask)!=0;
     for(size_t k=0; k<n; ++k)
       if((getNeedZone(s,n,npc,k)>0 || under[k]<0) && fills(w,state,k))
         return true;
     return false;
     };
-  thread_local std::vector<uint8_t> lead, taken;
-  lead.assign(w.config.objectKinds.size(),0);
-  taken.assign(cands.size(),0);
-  for(int pass=0; pass<2; ++pass)
-    for(size_t i=0; i<cands.size(); ++i)
-      if(cands[i].ok && !lead[cands[i].o.kind] && (pass==1 || wanted(cands[i].o.state))) {
-        lead[cands[i].o.kind] = 1;
-        taken[i] = 1;
-        add(cands[i]);
+  uint8_t takenBuf[256];
+  thread_local std::vector<uint8_t> leadVec, takenVec;
+  uint8_t* taken = nullptr;
+  if(cands.size()<=256) {
+    std::fill_n(takenBuf,cands.size(),uint8_t(0));
+    taken = takenBuf;
+    } else {
+    takenVec.assign(cands.size(),0);
+    taken = takenVec.data();
+    }
+  if(numKinds<=64) {
+    uint64_t leadMask = 0;
+    for(int pass=0; pass<2; ++pass)
+      for(size_t i=0; i<cands.size(); ++i) {
+        const uint64_t kb = uint64_t(1u)<<cands[i].o.kind;
+        if(cands[i].ok && (leadMask & kb)==0 && (pass==1 || wanted(cands[i].o.state))) {
+          leadMask |= kb;
+          taken[i] = 1;
+          add(cands[i]);
+          }
         }
+    } else {
+    leadVec.assign(numKinds,0);
+    for(int pass=0; pass<2; ++pass)
+      for(size_t i=0; i<cands.size(); ++i)
+        if(cands[i].ok && !leadVec[cands[i].o.kind] && (pass==1 || wanted(cands[i].o.state))) {
+          leadVec[cands[i].o.kind] = 1;
+          taken[i] = 1;
+          add(cands[i]);
+          }
+    }
   for(size_t i=0; i<cands.size(); ++i)
     if(cands[i].ok && !taken[i])
       add(cands[i]);
@@ -647,42 +995,33 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b) {
       add(cands[i]);
 
   // The walk back from each option's place to the routine's point (Option::back), as walk() counts the routine's own
-  // walk: the lengths come from the Nearby list of the routine's point (the waynet is symmetric), not a search of
-  // their own; a place not in it is farther than its reach.
+  // walk: O(1) lookup in the Nearby::Index point table of the routine's point.
   const uint32_t home = r.point;
-  thread_local std::vector<int64_t> backCm; // by point: -1 not asked, -2 asked and not found yet, else the length
-  if(backCm.size()!=w.points.size())
-    backCm.assign(w.points.size(),-1);
-  size_t left = 0;
-  for(size_t j=1; j<count; ++j) {
-    auto& c = backCm[b.menu[at+j].point];
-    if(c==-1) {
-      c = -2;
-      ++left;
-      }
-    }
-  if(home!=NoPoint && left>0)
-    for(const auto& it:sim.nearbyAt(w.points.graph[home])) {
-      const uint32_t id = targetId(it.target);
-      auto& c = backCm[targetIsPoint(it.target) ? id : w.objects.waypoint[id]];
-      if(c!=-2)
-        continue;
-      c = it.cm;
-      if(--left==0)
-        break;
-      }
+  const Nearby::Index* homeIdx = nullptr;
+  const int64_t homeGraphCm = home!=NoPoint ? w.points.graphCm[home] : 0;
+  const uint32_t homeComp   = home!=NoPoint ? w.points.component[home] : 0;
+  uint32_t lastPt = NoPoint;
+  Time     lastBack = 0;
   for(size_t j=1; j<count; ++j) {
     auto& o = b.menu[at+j];
-    const int64_t c = backCm[o.point];
-    if(home==NoPoint || o.point==home || near(w,o.point,home) || w.points.component[o.point]!=w.points.component[home])
+    if(o.point==lastPt) {
+      o.back = lastBack;
+      continue;
+      }
+    if(home==NoPoint || o.point==home || near(w,o.point,home) || w.points.component[o.point]!=homeComp) {
       o.back = 0;
-    else if(c>=0)
-      o.back = travelSeconds(w.points.graphCm[home]+c,speed,w.clockRate);
-    else
-      o.back = FarBack;
+      lastPt = o.point;
+      lastBack = 0;
+      continue;
+      }
+    if(!homeIdx)
+      homeIdx = &sim.nearbyIndexAt(w.points.graph[home]);
+    const int32_t c = homeIdx->findPointCm(o.point);
+    const Time back = c>=0 ? travelSeconds(homeGraphCm+c,speed,w.clockRate) : FarBack;
+    o.back = back;
+    lastPt = o.point;
+    lastBack = back;
     }
-  for(size_t j=1; j<count; ++j)
-    backCm[b.menu[at+j].point] = -1;
   b.count.push_back(uint8_t(count));
   }
 
@@ -856,12 +1195,32 @@ void onSegment(Sim& sim, uint32_t npc) {
   if(modeOf(s,npc)!=Mode::Routine || (s.flags[npc] & PendingStart) || s.want[npc]!=0 || s.entry[npc]==NoEntry ||
      hold(sim,npc)!=Hold::Free)
     return;
-  thread_local std::vector<double> under;
-  under.resize(needCount(*sim.world));
-  const Time run = forecast(sim,npc,under);
-  if(run<0 || s.forecastFor[npc]==toSimTime(run))
+  AnchorRun run;
+  if(!nextAnchorRun(sim,npc,run))
     return;
-  s.forecastFor[npc] = toSimTime(run);
+  const SimTime runBegin = toSimTime(run.begin);
+  if(s.forecastFor[npc]==runBegin)
+    return;
+  const auto& w = *sim.world;
+  const size_t n = needCount(w);
+  const bool inactive = (s.flags[npc] & NeedInactive)!=0;
+  const bool nMoving  = (s.flags[npc] & NeedMoving)!=0;
+  const uint16_t nState = s.needState[npc];
+  const Time nSince = s.needSince[npc];
+  const size_t base = size_t(npc)*n;
+  bool any = false;
+  for(size_t k=0; k<n; ++k) {
+    const double decay = needDecay(sim,npc,k);
+    const double rate  = inactive ? 0.0 : needRate(w,k,decay,nState,nMoving);
+    const double cur   = needLevelAt(s.needLevel[base+k],rate,nSince,s.now);
+    if(forecastLowWith(sim,npc,k,cur,decay,run)<=w.config.needs.critical[k]) {
+      any = true;
+      break;
+      }
+    }
+  if(!any)
+    return;
+  s.forecastFor[npc] = runBegin;
   ask(sim,npc,CauseForecast);
   }
 
@@ -1011,15 +1370,24 @@ void onActivity(Sim& sim, uint32_t npc) {
   scheduleActivity(sim,npc);
   }
 
-size_t buildBatch(Sim& sim, DecisionBatch& out) {
+size_t buildBatchInPlace(Sim& sim) {
   auto& s = sim.s;
   auto& b = s.batch;
+  auto& cache = sim.batchCache;
   b.clear();
   b.stride = dec(sim).menu;
+  cache.clear();
+  const size_t nNeeds = needCount(*sim.world);
+  const bool trackCache = nNeeds<=8;
+  if(trackCache) {
+    cache.at        = s.now;
+    cache.needWidth = nNeeds;
+    }
   thread_local std::vector<uint32_t> asked;
   asked.swap(s.asked);
   s.asked.clear();
   std::sort(asked.begin(),asked.end());
+  RowNeedMemo memo;
   for(auto npc:asked) {
     const uint8_t cause = s.want[npc];
     s.want[npc] = 0;
@@ -1033,22 +1401,26 @@ size_t buildBatch(Sim& sim, DecisionBatch& out) {
       }
     b.npc.push_back(npc);
     b.cause.push_back(cause);
-    buildRow(sim,npc,b);
+    buildRow(sim,npc,b,memo);
     // A decision in a free entry already sees the forecast of the next anchor run: no second ask for it.
-    if(hold(sim,npc)==Hold::Free) {
-      thread_local std::vector<double> under;
-      under.resize(needCount(*sim.world));
-      if(const Time run = forecast(sim,npc,under); run>=0)
-        s.forecastFor[npc] = toSimTime(run);
-      }
+    if(memo.forecastRun>=0)
+      s.forecastFor[npc] = toSimTime(memo.forecastRun);
     const size_t row = b.npc.size()-1, K = b.stride;
     uint32_t allowed = 0;
     for(size_t j=0; j<b.count[row]; ++j)
       allowed += b.mask[row*K+j];
     emit(sim,EventKind::DecisionRequested,npc,cause,b.count[row],allowed);
     ++s.decisions;
-    if(allowed>1)
+    if(allowed>1) {
+      if(trackCache && memo.valid) {
+        cache.npc.push_back(npc);
+        cache.hasUnder.push_back(memo.hasUnder ? 1u : 0u);
+        cache.now.insert(cache.now.end(),memo.now,memo.now+nNeeds);
+        cache.decay.insert(cache.decay.end(),memo.decay,memo.decay+nNeeds);
+        cache.under.insert(cache.under.end(),memo.under,memo.under+nNeeds);
+        }
       continue;
+      }
     // Only the routine is allowed: the core answers itself.
     b.npc.pop_back();
     b.cause.pop_back();
@@ -1060,7 +1432,14 @@ size_t buildBatch(Sim& sim, DecisionBatch& out) {
     decided(sim,npc);
     }
   asked.clear();
-  out = b;
+  if(b.size()==0)
+    cache.clear();
+  return b.size();
+  }
+
+size_t buildBatch(Sim& sim, DecisionBatch& out) {
+  buildBatchInPlace(sim);
+  out = sim.s.batch;
   return out.size();
   }
 
@@ -1079,8 +1458,10 @@ void applyChoices(Sim& sim, std::span<const Choice> choices) {
       throw std::logic_error("society core: the choice of "+sim.world->npcs.key[c.npc]+", option "+
                              std::to_string(c.option)+", is out of its mask");
     }
-  const auto rows = std::move(b);
-  b = DecisionBatch();
+  sim.batchCache.clear();
+  thread_local DecisionBatch rows;
+  rows.clear();
+  std::swap(rows,b);
   b.stride = K;
   const auto apply = [&](size_t r) {
     const uint32_t npc = rows.npc[r];
@@ -1112,6 +1493,9 @@ void applyChoices(Sim& sim, std::span<const Choice> choices) {
     apply(r);
     decided(sim,rows.npc[r]);
     }
+  rows.clear();
+  if(rows.menu.capacity()>4096*MenuSize)
+    rows = DecisionBatch{};
   }
 
 }
@@ -1138,44 +1522,146 @@ double drive(const World& w, std::span<const double> h) {
 
 namespace {
 
-// Levels after `dt` game seconds at the rates of `state` (standing) or walking.
-void run(const World& w, std::span<const double> decay, uint16_t state, bool walking, Time dt, std::vector<double>& h) {
+template<size_t StaticN>
+inline void runRatesN(const double* rates, Time dt, double* h, size_t dynN) {
   if(dt<=0)
     return;
-  for(size_t k=0; k<h.size(); ++k)
-    h[k] = needLevelAt(h[k],needRate(w,k,decay[k],state,walking),0,dt);
+  const size_t n = StaticN!=0 ? StaticN : dynN;
+  const double dtf = double(dt);
+  for(size_t k=0; k<n; ++k) {
+    const double change = rates[k]*dtf;
+    const double v      = h[k]+change;
+    h[k] = std::clamp(v,0.0,1.0);
+    }
   }
 
-}
+template<size_t StaticN>
+inline void runWalkN(const double* decay, Time dt, double* h, size_t dynN) {
+  if(dt<=0)
+    return;
+  const size_t n = StaticN!=0 ? StaticN : dynN;
+  const double dtf = double(dt);
+  for(size_t k=0; k<n; ++k) {
+    const double change = (-decay[k])*dtf;
+    const double v      = h[k]+change;
+    h[k] = std::clamp(v,0.0,1.0);
+    }
+  }
 
-void teacherScores(const Sim& sim, const DecisionBatch& b, std::span<float> scores) {
+template<size_t StaticN>
+inline void runStandingN(const World& w, const double* decay, uint16_t state, Time dt, double* h, size_t dynN) {
+  if(dt<=0)
+    return;
+  const size_t n = StaticN!=0 ? StaticN : dynN;
+  const auto& c   = w.config;
+  const auto  row = state==NoState ? NoState : w.stateRow[state];
+  const double dtf = double(dt);
+  if(row==NoState) {
+    for(size_t k=0; k<n; ++k) {
+      const double change = (-decay[k])*dtf;
+      const double v      = h[k]+change;
+      h[k] = std::clamp(v,0.0,1.0);
+      }
+    return;
+    }
+  const bool asleep = c.states.asleep[row]!=0;
+  const double* fillRow = c.states.fill.data()+size_t(row)*n;
+  const uint8_t* awakeOnly = c.needs.awakeOnly.data();
+  for(size_t k=0; k<n; ++k) {
+    double rate = asleep && awakeOnly[k] ? 0.0 : -decay[k];
+    rate += fillRow[k];
+    const double change = rate*dtf;
+    const double v      = h[k]+change;
+    h[k] = std::clamp(v,0.0,1.0);
+    }
+  }
+
+template<size_t StaticN>
+inline double aheadDriveN(const Config::Decisions& d, const double* x, const double* under,
+                          bool hasUnder, bool fastNM, size_t dynN) {
+  const size_t n = StaticN!=0 ? StaticN : dynN;
+  const double* weights = d.weight.data();
+  double sum = 0.0;
+  if(fastNM) {
+    for(size_t k=0; k<n; ++k) {
+      const double hk = hasUnder ? std::clamp(x[k]+under[k],0.0,1.0) : x[k];
+      const double dx = std::abs(1.0-hk);
+      const double x2 = dx*dx;
+      const double p  = x2*x2;
+      const double term = weights[k]*p;
+      sum += term;
+      }
+    return std::sqrt(sum);
+    }
+  for(size_t k=0; k<n; ++k) {
+    const double hk = hasUnder ? std::clamp(x[k]+under[k],0.0,1.0) : x[k];
+    const double dx = std::abs(1.0-hk);
+    const double p  = d.n==4 ? ((dx*dx)*(dx*dx)) : std::pow(dx,d.n);
+    const double term = weights[k]*p;
+    sum += term;
+    }
+  return d.m==2 ? std::sqrt(sum) : std::pow(sum,1.0/d.m);
+  }
+
+template<size_t StaticN>
+void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> scores, size_t dynN) {
   const auto& w = *sim.world;
   const auto& s = sim.s;
   const auto& d = w.config.decisions;
-  const size_t K = b.stride, n = needCount(w);
-  if(scores.size()<b.size()*K)
-    throw std::invalid_argument("society core: the teacher's scores need [rows × K] slots");
-  thread_local std::vector<double> now, h, decay, under, seen;
+  const size_t K = b.stride;
+  const size_t n = StaticN!=0 ? StaticN : dynN;
+  const bool fastNM = (d.n==4.0 && d.m==2.0);
+  double nowBuf[8], hBuf[8], decayBuf[8], underBuf[8], seenBuf[8], routineRateBuf[8], afterWalkBuf[8];
+  thread_local std::vector<double> nowVec, hVec, decayVec, underVec, seenVec, routineRateVec, afterWalkVec;
+  double *now, *h, *decay, *under, *seen, *routineRate, *afterWalk;
+  if constexpr(StaticN!=0 && StaticN<=8) {
+    now = nowBuf; h = hBuf; decay = decayBuf; under = underBuf;
+    seen = seenBuf; routineRate = routineRateBuf; afterWalk = afterWalkBuf;
+    } else if(n<=8) {
+    now = nowBuf; h = hBuf; decay = decayBuf; under = underBuf;
+    seen = seenBuf; routineRate = routineRateBuf; afterWalk = afterWalkBuf;
+    } else {
+    nowVec.resize(n); hVec.resize(n); decayVec.resize(n); underVec.resize(n);
+    seenVec.resize(n); routineRateVec.resize(n); afterWalkVec.resize(n);
+    now = nowVec.data(); h = hVec.data(); decay = decayVec.data(); under = underVec.data();
+    seen = seenVec.data(); routineRate = routineRateVec.data(); afterWalk = afterWalkVec.data();
+    }
+  const auto& cache = sim.batchCache;
+  const bool canUseCache = cache.at==s.now && cache.needWidth==n && cache.npc.size()==b.size();
   for(size_t r=0; r<b.size(); ++r) {
     const uint32_t npc = b.npc[r];
-    now.resize(n);
-    decay.resize(n);
-    for(size_t k=0; k<n; ++k) {
-      now[k]   = needLevel(sim,npc,k);
-      decay[k] = needDecay(sim,npc,k);
-      }
-    // Foresight: in a free entry, a need that would be critical in the next anchor run counts at its forecast low,
-    // so what fills it now is worth what it saves there.
     const auto held = Society::detail::hold(sim,npc);
-    under.resize(n);
-    if(held==Society::detail::Hold::Free)
-      Society::detail::forecast(sim,npc,under); else
-      std::fill(under.begin(),under.end(),0.0);
-    const auto ahead = [&](std::vector<double>& x) {
-      for(size_t k=0; k<n; ++k)
-        x[k] = std::clamp(x[k]+under[k],0.0,1.0);
-      return drive(w,x);
-      };
+    bool hasUnder = false;
+    if(canUseCache && cache.npc[r]==npc) {
+      const size_t off = r*n;
+      for(size_t k=0; k<n; ++k) {
+        now[k]   = cache.now[off+k];
+        decay[k] = cache.decay[off+k];
+        under[k] = cache.under[off+k];
+        }
+      hasUnder = cache.hasUnder[r]!=0;
+      } else {
+      const bool inactive = (s.flags[npc] & NeedInactive)!=0;
+      const bool nMoving  = (s.flags[npc] & NeedMoving)!=0;
+      const uint16_t nState = s.needState[npc];
+      const Time nSince = s.needSince[npc];
+      const size_t baseIdx = size_t(npc)*n;
+      for(size_t k=0; k<n; ++k) {
+        const double dk = needDecay(sim,npc,k);
+        decay[k] = dk;
+        const double rk = inactive ? 0.0 : needRate(w,k,dk,nState,nMoving);
+        now[k]   = needLevelAt(s.needLevel[baseIdx+k],rk,nSince,s.now);
+        }
+      // Foresight: in a free entry, a need that would be critical in the next anchor run counts at its forecast low,
+      // so what fills it now is worth what it saves there.
+      if(held==Society::detail::Hold::Free) {
+        const Time fr = Society::detail::forecastWith(sim,npc,{now,n},{decay,n},{under,n});
+        hasUnder = fr>=0;
+        } else {
+        for(size_t k=0; k<n; ++k)
+          under[k] = 0.0;
+        }
+      }
     const auto mode = Mode(s.mode[npc]);
     const bool anchored = held==Society::detail::Hold::Anchor;
     // The routine's state as it is done at its point: into bed is asleep there (FollowStates).
@@ -1183,21 +1669,43 @@ void teacherScores(const Sim& sim, const DecisionBatch& b, std::span<float> scor
     uint16_t routineState = r0.state;
     if(routineState!=NoState && w.followState[routineState]!=NoState)
       routineState = w.followState[routineState];
+    for(size_t k=0; k<n; ++k)
+      routineRate[k] = needRate(w,k,decay[k],routineState,false);
+    // Precompute post-walk state once when r0.travel <= d.horizon (every span >= d.horizon walks the full r0.travel).
+    const bool fixedWalk = r0.travel<=d.horizon;
+    if(fixedWalk) {
+      for(size_t k=0; k<n; ++k)
+        afterWalk[k] = now[k];
+      runWalkN<StaticN>(decay,r0.travel,afterWalk,n);
+      }
     // The drive after `span` seconds of the routine: its walk, then its state.
     const auto routineOver = [&](Time span) {
-      seen = now;
-      const Time walkT = std::min(r0.travel,span);
-      run(w,decay,NoState,true,walkT,seen);
-      run(w,decay,routineState,false,span-walkT,seen);
-      return ahead(seen);
+      if(fixedWalk) {
+        for(size_t k=0; k<n; ++k)
+          seen[k] = afterWalk[k];
+        runRatesN<StaticN>(routineRate,span-r0.travel,seen,n);
+        } else {
+        for(size_t k=0; k<n; ++k)
+          seen[k] = now[k];
+        const Time walkT = std::min(r0.travel,span);
+        runWalkN<StaticN>(decay,walkT,seen,n);
+        runRatesN<StaticN>(routineRate,span-walkT,seen,n);
+        }
+      return aheadDriveN<StaticN>(d,seen,under,hasUnder,fastNM,n);
       };
     const double base = routineOver(d.horizon);
+    Time   lastSpan  = d.horizon;
+    double lastRBase = base;
+    const size_t cnt = b.count[r];
+    const Option* menuRow = b.menu.data()+r*K;
+    const uint8_t* maskRow = b.mask.data()+r*K;
+    float* scoreRow = scores.data()+r*K;
     for(size_t j=0; j<K; ++j) {
-      auto& out = scores[r*K+j];
+      auto& out = scoreRow[j];
       out = -std::numeric_limits<float>::infinity();
-      if(j>=b.count[r] || !b.mask[r*K+j])
+      if(j>=cnt || !maskRow[j])
         continue;
-      const auto& o = b.menu[r*K+j];
+      const auto& o = menuRow[j];
       if(o.type==OptionType::Routine) {
         out = float(mode!=Mode::Chosen ? d.inertia : 0.0);
         continue;
@@ -1205,26 +1713,49 @@ void teacherScores(const Sim& sim, const DecisionBatch& b, std::span<float> scor
       // The walk, the activity, then the routine as the routine option itself goes — the walk back to its point (only
       // decay; the rest of the window when longer), then its state — over the window: at least the walk and an hour
       // of the activity, so a far place gets its due; against the routine over the same window.
-      h = now;
-      run(w,decay,NoState,true,o.travel,h);
+      for(size_t k=0; k<n; ++k)
+        h[k] = now[k];
+      runWalkN<StaticN>(decay,o.travel,h,n);
       bool full = false;
-      const Time dur  = Society::detail::duration(sim,npc,o.kind,o.state,h,anchored,full);
+      const Time dur  = Society::detail::durationWith(sim,o.kind,o.state,h,decay,n,anchored,full);
       const Time span = std::max(d.horizon,o.travel+std::min(dur,d.horizon));
       const Time act  = std::min(dur,span-o.travel);
-      run(w,decay,o.state,false,act,h);
+      runStandingN<StaticN>(w,decay,o.state,act,h,n);
       const Time rest = span-o.travel-act;
       const Time back = std::min(o.back,rest);
-      run(w,decay,NoState,true,back,h);
-      run(w,decay,routineState,false,rest-back,h);
+      runWalkN<StaticN>(decay,back,h,n);
+      runRatesN<StaticN>(routineRate,rest-back,h,n);
       const bool current = mode==Mode::Chosen && OptionType(s.actType[npc])==o.type && s.actKind[npc]==o.kind &&
                            s.actPoint[npc]==o.point && s.actObject[npc]==o.object;
-      double score = (span==d.horizon ? base : routineOver(span))-ahead(h);
+      double rBase;
+      if(span==d.horizon) {
+        rBase = base;
+        } else if(span==lastSpan) {
+        rBase = lastRBase;
+        } else {
+        rBase = routineOver(span);
+        lastSpan = span;
+        lastRBase = rBase;
+        }
+      double score = rBase-aheadDriveN<StaticN>(d,h,under,hasUnder,fastNM,n);
       score -= d.travelCost*double(o.travel);
       if(current)
         score += d.inertia;
       out = float(score);
       }
     }
+  }
+
+}
+
+void teacherScores(const Sim& sim, const DecisionBatch& b, std::span<float> scores) {
+  const size_t n = needCount(*sim.world);
+  if(scores.size()<b.size()*b.stride)
+    throw std::invalid_argument("society core: the teacher's scores need [rows × K] slots");
+  if(n==7)
+    teacherScoresImpl<7>(sim,b,scores,7);
+  else
+    teacherScoresImpl<0>(sim,b,scores,n);
   }
 
 void teacher(Sim& sim, const DecisionBatch& b, std::vector<Choice>& out) {
@@ -1234,25 +1765,53 @@ void teacher(Sim& sim, const DecisionBatch& b, std::vector<Choice>& out) {
   scores.assign(b.size()*K,0.f);
   teacherScores(sim,b,scores);
   out.clear();
+  out.reserve(b.size());
+  const size_t maxTop = std::max<size_t>(1,d.top);
   thread_local std::vector<uint16_t> order;
   for(size_t r=0; r<b.size(); ++r) {
-    order.clear();
-    for(uint16_t j=0; j<b.count[r]; ++j)
-      if(b.mask[r*K+j])
-        order.push_back(j);
     const float* sc = scores.data()+r*K;
-    std::stable_sort(order.begin(),order.end(),[&](uint16_t x, uint16_t y) { return sc[x]>sc[y]; });
-    const size_t top = std::min<size_t>(d.top,order.size());
-    uint16_t pick = order[0];
+    const uint8_t* maskRow = b.mask.data()+r*K;
+    const uint16_t cnt = b.count[r];
+    uint16_t bestStack[8];
+    const uint16_t* topIdx = nullptr;
+    size_t top = 0;
+    if(maxTop<=8) {
+      size_t bestCount = 0;
+      for(uint16_t j=0; j<cnt; ++j) {
+        if(!maskRow[j])
+          continue;
+        const float sj = sc[j];
+        if(bestCount==maxTop && !(sj>sc[bestStack[maxTop-1]]))
+          continue;
+        size_t pos = bestCount<maxTop ? bestCount++ : maxTop-1;
+        while(pos>0 && sj>sc[bestStack[pos-1]]) {
+          bestStack[pos] = bestStack[pos-1];
+          --pos;
+          }
+        bestStack[pos] = j;
+        }
+      top = std::min<size_t>(d.top,bestCount);
+      topIdx = bestStack;
+      } else {
+      order.clear();
+      for(uint16_t j=0; j<cnt; ++j)
+        if(maskRow[j])
+          order.push_back(j);
+      std::stable_sort(order.begin(),order.end(),[&](uint16_t x, uint16_t y) { return sc[x]>sc[y]; });
+      top = std::min<size_t>(d.top,order.size());
+      topIdx = order.data();
+      }
+    uint16_t pick = topIdx[0];
     if(d.temperature>0 && top>1) {
       double weight[MenuSize] = {}, sum = 0;
+      const double s0 = double(sc[topIdx[0]]);
       for(size_t i=0; i<top; ++i) {
-        weight[i] = std::exp((double(sc[order[i]])-double(sc[order[0]]))/d.temperature);
+        weight[i] = std::exp((double(sc[topIdx[i]])-s0)/d.temperature);
         sum += weight[i];
         }
       double u = sim.s.rng.unit()*sum;
       for(size_t i=0; i<top; ++i) {
-        pick = order[i];
+        pick = topIdx[i];
         if(u<weight[i])
           break;
         u -= weight[i];

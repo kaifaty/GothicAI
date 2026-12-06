@@ -2,6 +2,7 @@
 
 #include <Tempest/Size>
 #include <cstdint>
+#include <string_view>
 
 namespace Tempest {
 
@@ -40,6 +41,7 @@ class Event {
       Close,
       Polish,
       Gesture,
+      TextInput,
 
       Custom = 512
       };
@@ -274,6 +276,13 @@ class KeyEvent: public Event {
     const KeyType  key      = K_NoKey;
     const uint32_t code     = 0;
     const Modifier modifier = M_NoModifier;
+  };
+
+// A committed UTF-8 string from the platform input method, valid during dispatch.
+class TextInputEvent : public Event {
+  public:
+    explicit TextInputEvent(std::string_view text) : text(text) { setType(TextInput); }
+    const std::string_view text;
   };
 
 class FocusEvent: public Event {

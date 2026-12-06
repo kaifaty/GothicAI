@@ -1,11 +1,13 @@
 #include "gamesession.h"
+#include "utils/ascii.h"
 #include "bodycontroller.h"
 #include "savegameheader.h"
+#include "game/definitions/basescripts.h"
+#include "stocklanguage.h"
 
 #include <Tempest/Log>
 #include <Tempest/MemReader>
 #include <Tempest/MemWriter>
-#include <cctype>
 #include <cstdlib>
 
 #include "utils/string_frm.h"
@@ -217,9 +219,7 @@ GameSession::GameSession(Serialize &fin)
   }
 
 GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules) {
-  SaveGameHeader hdr;
-  fin.setEntry("header");
-  fin.read(hdr);
+  const auto hdr=SaveGameHeader::load(fin,customRules ? nullptr : &baseStockProfile());
   hdr.requireCompatible();
   fin.setGlobalVersion(hdr.version);
 
@@ -358,6 +358,11 @@ void GameSession::save(Serialize &fout, std::string_view name, const Pixmap& scr
   hdr.playTime  = ticks;
   hdr.isGothic2 = 2;
 
+  if(vm!=nullptr) {
+    const auto sha=baseStockProfile().gameSha256;
+    fout.setEntry(SaveGameHeader::StockProgramEntry);
+    fout.writeBytes(sha.data(),sha.size());
+    }
   fout.setEntry("header");
   fout.write(hdr);
   {
@@ -607,7 +612,7 @@ void GameSession::tick(uint64_t dt) {
 
   if(!chWorld.zen.empty()) {
     for(auto& c:chWorld.zen)
-      c = char(std::tolower(c));
+      c = GothicText::asciiLower(c);
     size_t beg = chWorld.zen.rfind('\\');
     size_t end = chWorld.zen.rfind('.');
 

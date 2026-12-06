@@ -25,7 +25,7 @@
 //   A new version replaces the shown one and marks what changed.
 // - a feat of the hero (v53, docs/achievements.md): a quiet toast in the top-left corner, its picture, title
 //   and line on the parchment of the game's letters, a few seconds, no sound. Several wait their turn.
-// All strings are in the game codepage.
+// All strings are in UTF-8.
 class ChatOverlay final : public Tempest::UiOverlay {
   public:
     ChatOverlay();
@@ -92,6 +92,7 @@ class ChatOverlay final : public Tempest::UiOverlay {
 
   protected:
     void paintEvent    (Tempest::PaintEvent& e) override;
+    void textInputEvent(Tempest::TextInputEvent& e) override;
     void keyDownEvent  (Tempest::KeyEvent&   e) override;
     void keyRepeatEvent(Tempest::KeyEvent&   e) override;
     void keyUpEvent    (Tempest::KeyEvent&   e) override;
@@ -113,7 +114,9 @@ class ChatOverlay final : public Tempest::UiOverlay {
     void paintFeat(Tempest::Painter& p);
     bool featOnScreen();
     bool hasVisibleContent() const;
-    void pttPress(char pendingChar);
+    void insertText(std::string_view text);
+    void snapCursor();
+    void pttPress();
     void pttRelease();
     void pttReset();
 
@@ -124,7 +127,7 @@ class ChatOverlay final : public Tempest::UiOverlay {
     bool               tDown       = false;  // T is held (and was taken by the overlay)
     bool               recording   = false;  // held past the delay: the player is speaking
     uint64_t           tDownAt     = 0;
-    char               tPendingChar = '\0';  // typed if it turns out to be a short tap
+    std::string        tPendingText;  // committed layout text of a short T tap
     std::string        input;
     size_t             cursor = 0;
     std::string        status;

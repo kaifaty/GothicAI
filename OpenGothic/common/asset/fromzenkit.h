@@ -9,6 +9,8 @@
 #include "worldmesh.h"
 #include "worlddata.h"
 
+namespace GothicText { enum class Codepage : uint8_t; }
+
 namespace zenkit {
 struct DaedalusProgramRecord;
 class Font;
@@ -71,7 +73,8 @@ bool loadZen(const std::vector<std::byte>& bytes, const WorldChunkSource& source
 // the shared graph copy and checked back; then the bytes are parsed again with ZenKit's own reader and
 // std::sort of the roots by name must give exactly CutsceneLibrary::blocks. Throws on a root that is not
 // zCCSLib, a null root and any parse or comparison error.
-void loadCutsceneLibrary(const std::vector<std::byte>& bytes, const WorldChunkSource& source, ZenFile& out);
+void loadCutsceneLibrary(const std::vector<std::byte>& bytes, const WorldChunkSource& source, ZenFile& out,
+                         GothicText::Codepage page);
 // Converter contract, including all supported archive classes and graph references.
 void selfTest(const std::filesystem::path& dir);
 }

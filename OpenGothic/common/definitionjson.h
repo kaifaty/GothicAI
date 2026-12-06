@@ -1,5 +1,7 @@
 #pragma once
 
+#include "utils/utf8.h"
+
 #include <rapidjson/document.h>
 #include <rapidjson/prettywriter.h>
 #include <rapidjson/stringbuffer.h>
@@ -71,6 +73,10 @@ inline std::string bytes(const Json& value) {
       }
     }
   return out;
+  }
+// Old catalogues represented source bytes as U+00xx; new display fields contain Unicode.
+inline std::string displayText(const Json& value, bool legacy) {
+  return legacy ? GothicText::fromWindows1251(bytes(value)) : string(value);
   }
 inline Json text(std::string_view value, Allocator& allocator) {
   return Json(value.data(),rapidjson::SizeType(value.size()),allocator);

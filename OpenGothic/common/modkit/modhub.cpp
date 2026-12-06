@@ -21,11 +21,8 @@ namespace {
 std::string readLuaStr(lua_State* L, int tblIdx, const char* key) {
   std::string out;
   lua_getfield(L, tblIdx, key);
-  if(lua_type(L, -1) == LUA_TSTRING) {
-    size_t l = 0;
-    const char* s = lua_tolstring(L, -1, &l);
-    out.assign(s, l);
-    }
+  if(lua_type(L, -1) == LUA_TSTRING)
+    out.assign(detail::checkedText(L, -1));
   lua_pop(L, 1);
   return out;
   }

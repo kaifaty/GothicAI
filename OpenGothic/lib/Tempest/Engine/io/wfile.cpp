@@ -15,36 +15,26 @@
 
 using namespace Tempest;
 
-WFile::WFile(const char *name) {
 #ifdef __WINDOWS__
-  std::wstring path;
-  const int len = MultiByteToWideChar(CP_UTF8,0,name,-1,nullptr,0);
-  if(len>1){
-    path.resize(size_t(len-1));
-    MultiByteToWideChar(CP_UTF8,0,name,-1,&path[0],int(path.size()));
-    }
-  handle = implOpen(path.c_str());
-#else
-  handle = implOpen(name);
-#endif
+WFile::WFile(const char* name):WFile(std::string_view(name)) {
   }
 
 WFile::WFile(std::string_view name) {
-#ifdef __WINDOWS__
-  std::wstring path;
-  const int len = MultiByteToWideChar(CP_UTF8,0,name.data(),int(name.size())+1,nullptr,0);
-  if(len>1){
-    path.resize(size_t(len-1));
-    MultiByteToWideChar(CP_UTF8,0,name.data(),int(name.size())+1,&path[0],int(path.size()));
-    }
-  handle = implOpen(path.c_str());
+  const auto path = TextCodec::toUtf16(name);
+  handle = implOpen(reinterpret_cast<const wchar_t*>(path.c_str()));
+  }
 #else
+WFile::WFile(const char* name) {
+  handle = implOpen(name);
+  }
+
+WFile::WFile(std::string_view name) {
   Detail::SmallArray<char,256> path(name.size()+1);
-  std::memcpy(path.get(), name.data(), name.size()*sizeof(char));
+  std::memcpy(path.get(),name.data(),name.size());
   path[name.size()] = '\0';
   handle = implOpen(path.get());
-#endif
   }
+#endif
 
 WFile::WFile(const char16_t *path) {
 #ifdef __WINDOWS__

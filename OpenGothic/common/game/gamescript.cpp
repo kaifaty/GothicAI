@@ -1,4 +1,5 @@
 #include "gamescript.h"
+
 #include "gamescript_programs.h"
 #include "world/npcactivityprobe.h"
 
@@ -22,6 +23,7 @@
 #include "modkit/modhost.h"
 #include "modkit/worldadapter.h"
 #include "utils/string_frm.h"
+#include "utils/utf8.h"
 #include "world/objects/npc.h"
 #include "world/objects/item.h"
 #include "world/objects/interactive.h"
@@ -402,7 +404,10 @@ void GameScript::initCommon() {
 
   bindExternal("exitsession",                    &GameScript::exitsession);
 
-  const auto gameplay = GameplayDefinitions::load(Resources::baseDir());
+  const auto* catalog = baseNativeCatalog();
+  const auto gameplay = GameplayDefinitions::load(Resources::baseDir(),catalog->profile->gameSha256);
+  if(!gameplay)
+    throw BaseStore::Error("native base is missing gameplay definitions");
   spells = std::make_unique<SpellDefinitions>(*gameplay);
   svm    = std::make_unique<SvmDefinitions>(gameplay);
   cFocusNorm  = gameplay->focus("FOCUS_NORMAL");
@@ -416,7 +421,6 @@ void GameScript::initCommon() {
   ZS_Attack            = aiState(findSymbolIndex("ZS_Attack")).funcIni;
   ZS_MM_Attack         = aiState(findSymbolIndex("ZS_MM_Attack")).funcIni;
 
-  const auto* catalog = baseNativeCatalog();
   const auto constant = [&]<class T>(std::string_view name) -> const std::vector<T>& {
     const auto* entry = NativeBaseCatalog::findConstant(*catalog,name);
     const auto* values = entry==nullptr ? nullptr : std::get_if<std::vector<T>>(&entry->values);
@@ -502,8 +506,10 @@ void GameScript::loadDialogOU() {
   const std::array<std::string,2> names = {prefix + ".BIN", prefix + ".DAT"};
 
   for(auto& OU:names) {
-    if(loadBaseOutputUnits(OU,vmLang,dialogs))
+    if(loadBaseOutputUnits(OU,vmLang,dialogs)) {
+      dialogNames = OutputUnits::indexNames(dialogs);
       return;
+      }
     }
   Log::e("none of Zen-files for OU could be loaded");
   }
@@ -557,7 +563,7 @@ void GameScript::saveQuests(Serialize &fout) {
   }
 
 void GameScript::loadQuests(Serialize& fin) {
-  quests.load(fin);
+  quests.load(fin,owner.modHost().stateStore());
   uint32_t sz=0;
   fin.read(sz);
   for(size_t i=0;i<sz;++i){
@@ -1333,13 +1339,18 @@ std::string_view GameScript::messageFromSvm(std::string_view id, int voice) cons
   return svm->find(id,voice);
   }
 
+std::string_view GameScript::originalMessageName(std::string_view id) const {
+  const auto* block = OutputUnits::originalBlock(dialogs,dialogNames,id);
+  return block ? std::string_view(block->name) : std::string_view{};
+  }
+
 std::string_view GameScript::messageByName(std::string_view id) const {
   std::string_view ext;
   uint32_t         extTime = 0;
   if(auto& fn = Gothic::inst().externalMessageFn; fn && fn(id,ext,extTime))
     return ext;
 
-  auto blk = OutputUnits::blockByName(dialogs,id);
+  const auto* blk = OutputUnits::originalBlock(dialogs,dialogNames,id);
   if(blk == nullptr)
     return "";
   auto msg = OutputUnits::message(*blk);
@@ -1367,7 +1378,7 @@ uint32_t GameScript::messageTime(std::string_view id) const {
     time = uint32_t(s.timeLength());
     } else {
     auto txt = messageByName(id);
-    time = uint32_t(float(txt.length())*viewTimePerChar);
+    time = uint32_t(float(GothicText::count(txt))*viewTimePerChar);
     time = std::min(time, 16000u);
     }
   return time;

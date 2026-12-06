@@ -3,6 +3,7 @@
 #include "modkit/itemprops.h"
 #include "commandline.h"
 #include "game/gamesession.h"
+#include "game/definitions/scriptvars.h"
 #include "game/inventory.h"
 #include "game/savegameheader.h"
 #include "game/serialize.h"
@@ -10,6 +11,7 @@
 #include "gothic.h"
 #include "resources.h"
 #include "savearchive.h"
+#include "stocklanguage.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
@@ -20,10 +22,13 @@
 #include <Tempest/Pixmap>
 
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <string>
@@ -372,36 +377,177 @@ void testDataStageAndSaveRemap() {
   }
 
 void testSaveHeaderCompatibility() {
-  require(SaveArchive::Current==58 && SaveArchive::MinVersion==57,
-          "SaveArchive must target v58 with v57 backward compatibility");
+  require(SaveArchive::Current==59 && SaveArchive::MinVersion==57,
+          "SaveArchive must target v59 and accept v57 and v58");
 
-  const auto roundTrip = [](uint16_t ver) {
-    std::vector<uint8_t> bytes;
+  using NativeBaseCatalog::Profile;
+  std::vector<uint8_t> bytes;
+  const auto roundTrip = [&](uint16_t ver, std::string name, std::string_view stored = {},
+                            const Profile* active = nullptr) {
+    bytes.clear();
     {
       Tempest::MemWriter wr{bytes};
       Serialize out{wr};
       SaveGameHeader hdr;
       hdr.version   = ver;
-      hdr.name      = "Test";
+      hdr.name      = std::move(name);
       hdr.world     = "NEWWORLD.ZEN";
       hdr.isGothic2 = 2;
       out.setEntry("header");
       out.write(hdr);
+      // GameSession stores the visited world count immediately after this header.
+      out.write(uint16_t(3));
+      if(!stored.empty()) {
+        out.setEntry(SaveGameHeader::StockProgramEntry);
+        out.writeBytes(stored.data(),stored.size());
+        }
     }
     Tempest::MemReader rd{bytes};
     Serialize in{rd};
-    require(in.setEntry("header"),"header entry must exist");
-    SaveGameHeader loaded;
-    in.read(loaded);
+    auto loaded=SaveGameHeader::load(in,active);
+    if(loaded.isCompatible()) {
+      uint16_t count=0;
+      in.read(count);
+      require(count==3,"checking the stock program must preserve the session header position");
+      }
     return loaded;
     };
 
-  require(!roundTrip(56).isCompatible(),"v56 must be rejected");
-  require(roundTrip(57).isCompatible(),"v57 must remain backward-compatible");
-  require(roundTrip(58).isCompatible(),"v58 must be compatible");
-  require(!roundTrip(59).isCompatible(),"v59 must be rejected");
+  require(!roundTrip(56,"").isCompatible(),"v56 must be rejected");
+  require(roundTrip(57,"\xa8").name=="Ё","v57 Gothic slot label must decode from CP1251");
+  require(roundTrip(58,"Дорога 雪").name=="Дорога 雪","v58 standalone slot label must keep its UTF-8");
+  require(roundTrip(59,"Ёж — 雪").name=="Ёж — 雪","v59 UTF-8 slot label must round-trip");
+  require(!roundTrip(60,"").isCompatible(),"future save must be rejected");
+  const auto& ru=NativeBaseCatalog::russian;
+  const auto& pl=NativeBaseCatalog::polish;
+  for(const auto* profile:{&ru,&pl}) {
+    const auto* other=profile==&ru ? &pl : &ru;
+    require(roundTrip(59,"",profile->gameSha256,profile).isCompatible(),"same stock program must load");
+    const auto foreign=roundTrip(59,"",profile->gameSha256,other);
+    require(!foreign.isCompatible() && foreign.incompatibility().find("Gothic II edition")!=std::string::npos,
+            "a foreign stock program must be diagnosed before loading");
+    }
+  for(uint16_t version=57;version<=59;++version) {
+    require(roundTrip(version,"",{},&ru).isCompatible(),"unmarked stock saves must load in Russian");
+    require(!roundTrip(version,"",{},&pl).isCompatible(),"unmarked stock saves cannot bind Polish symbol IDs");
+    }
+  require(!roundTrip(59,"",std::string(65,'0'),&ru).isCompatible(),"malformed stock markers must be refused");
+  require(roundTrip(59,"",pl.gameSha256).isCompatible(),"standalone compatibility remains independent of stock IDs");
 
-  std::puts("PASS: SaveGameHeader v57/v58 compatibility");
+  const auto path=std::filesystem::temp_directory_path()/
+                  ("gothic-slot-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".sav");
+  const auto encoded=path.u8string();
+  const std::string slot(encoded.begin(),encoded.end());
+  SaveGameHeader::requireWritable(slot,&ru);
+  roundTrip(59,"Polish slot",pl.gameSha256);
+  {
+    std::ofstream out(path,std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bytes.data()),std::streamsize(bytes.size()));
+    require(bool(out),"stock overwrite test must write an existing slot");
+  }
+  bool refused=false;
+  try {
+    SaveGameHeader::requireWritable(slot,&ru);
+    std::ofstream overwrite(path,std::ios::binary|std::ios::trunc);
+    }
+  catch(const std::runtime_error&) { refused=true; }
+  {
+    std::ifstream in(path,std::ios::binary);
+    const std::vector<uint8_t> after{std::istreambuf_iterator<char>(in),{}};
+    require(refused && after==bytes,"a refused overwrite must preserve every byte of the other edition's save");
+  }
+  SaveGameHeader::requireWritable(slot,&pl);
+  SaveGameHeader::requireWritable(slot,nullptr);
+  std::filesystem::remove(path);
+  }
+
+void testSavedText() {
+  // These bytes form valid UTF-8 (А) and valid Windows-1251 (Рђ).
+  const std::string ambiguous = "\xd0\x90";
+  const std::string oldTopic = "\xd2\xe5\xec\xe0";
+  modkit::ModStateStore mods;
+  auto& mod = mods.startQuest("mod:road","Пепельный тракт",modkit::QuestSection::Mission,"mod",0);
+  mod.entries.push_back(ambiguous);
+  QuestLog before;
+  before.add(oldTopic,QuestLog::Mission);
+  before.addEntry(oldTopic,ambiguous);
+  before.add(mod.title,QuestLog::Mission);
+  before.addEntry(mod.title,ambiguous);
+  before.addEntry(mod.title,"\xa8"); // Gothic may add a line to a mod topic.
+
+  ItemRecord item{};
+  item.name = ambiguous;
+  item.description = "\xa8";
+  item.text[2] = "\x98"; // Unassigned CP1251 byte in a legacy display field.
+  item.visual = ambiguous;
+  NpcRecord npc{};
+  npc.name[0] = ambiguous;
+  npc.wp = ambiguous;
+  std::vector<uint8_t> bytes;
+  {
+    Tempest::MemWriter wr{bytes};
+    Serialize out{wr};
+    out.setEntry("game/quests");
+    before.save(out);
+    out.setEntry(ScriptVars::StateEntry);
+    ScriptVars::writeRow(out,{42,std::vector<std::string>{"\xa8",ambiguous}});
+    out.setEntry("records");
+    out.write(item,npc);
+    out.setEntry("mod-records");
+    item.description = "Свиток 雪";
+    item.text[2] = "Ёж";
+    out.write(item,npc);
+  }
+  Tempest::MemReader rd{bytes};
+  Serialize in{rd};
+  in.setGlobalVersion(58);
+  in.setEntry("game/quests");
+  QuestLog journal;
+  journal.load(in,mods);
+  journal.addEntry("Тема","продолжение");
+  require(journal.questCount()==2 && journal.quest(0).entry==std::vector<std::string>{"Рђ","продолжение"},
+          "a legacy topic must keep its identity and decode ambiguous Gothic bytes");
+  require(journal.quest(1).name==mod.title && journal.quest(1).entry==std::vector<std::string>{"А","Ё"},
+          "mod-owned UTF-8 and native entries in one legacy topic must load independently");
+  in.setEntry(ScriptVars::StateEntry);
+  const auto row = ScriptVars::readRow(in);
+  require(row.id==42 && std::get<std::vector<std::string>>(row.value)==std::vector<std::string>{"Ё","Рђ"},
+          "Gothic string state must retain the symbol ID and decode all values");
+
+  // Visited worlds are independent archives: their version can predate the slot header.
+  in.setGlobalVersion(SaveArchive::Current);
+  in.setVersion(57);
+  in.setEntry("records");
+  ItemRecord loadedItem{};
+  NpcRecord loadedNpc{};
+  in.readItem(loadedItem);
+  in.readNpc(loadedNpc);
+  require(loadedItem.name=="Рђ" && loadedItem.description=="Ё" && loadedItem.text[2]=="�" &&
+          loadedItem.visual==ambiguous && loadedNpc.name[0]=="Рђ" && loadedNpc.wp==ambiguous,
+          "old world text must migrate using its local version while resource and waypoint keys remain intact");
+  in.setEntry("mod-records");
+  in.readItem(loadedItem,Serialize::RecordSource::Mod);
+  in.readNpc(loadedNpc,Serialize::RecordSource::Mod);
+  require(loadedItem.name==ambiguous && loadedItem.description=="Свиток 雪" && loadedItem.text[2]=="Ёж" &&
+          loadedNpc.name[0]==ambiguous,
+          "legacy mod items and standalone NPCs must keep their UTF-8");
+
+  std::vector<uint8_t> resaved;
+  {
+    Tempest::MemWriter wr{resaved};
+    Serialize out{wr};
+    out.setEntry("game/quests");
+    journal.save(out);
+  }
+  Tempest::MemReader fresh{resaved};
+  Serialize current{fresh};
+  current.setEntry("game/quests");
+  QuestLog restored;
+  restored.load(current,mods);
+  require(restored.quest(0).name=="Тема" && restored.quest(0).entry==journal.quest(0).entry &&
+          restored.quest(1).name==mod.title && restored.quest(1).entry==journal.quest(1).entry,
+          "saving a migrated journal and loading it again must preserve all text");
+  std::puts("PASS: UTF-8 saves, legacy Gothic and mod text, and visited world versions");
   }
 
 void testLiveWorldPhase1(const std::filesystem::path& caseDir) {
@@ -524,7 +670,7 @@ void testLiveWorldPhase1(const std::filesystem::path& caseDir) {
           "split transfer must clone ItemInstanceProps onto Xardas's blade");
   const auto xardasBladeUid = xardasBlade->uid();
 
-  // Save full session to v58 and inspect entries.
+  // Save full session to a current slot and inspect entries.
   std::vector<uint8_t> saveBytes;
   {
     Tempest::MemWriter wr{saveBytes};
@@ -537,15 +683,15 @@ void testLiveWorldPhase1(const std::filesystem::path& caseDir) {
     Tempest::MemReader rd{saveBytes.data(),saveBytes.size()};
     Serialize          in{rd};
     SaveGameHeader     hdr;
-    require(in.setEntry("header"),"v58 save must contain header");
+    require(in.setEntry("header"),"current save must contain header");
     in.read(hdr);
-    require(hdr.version==58 && hdr.isCompatible(),"save header version must be 58");
-    require(in.setEntry("game/modkit-ids"),"v58 save must contain game/modkit-ids");
-    require(in.setEntry("mods/manifest.json"),"v58 save must contain mods/manifest.json");
-    require(in.setEntry("worlds/NEWWORLD.ZEN/entity-ids"),"v58 save must contain worlds/NEWWORLD.ZEN/entity-ids");
+    require(hdr.version==SaveArchive::Current && hdr.isCompatible(),"save header version must match the writer");
+    require(in.setEntry("game/modkit-ids"),"current save must contain game/modkit-ids");
+    require(in.setEntry("mods/manifest.json"),"current save must contain mods/manifest.json");
+    require(in.setEntry("worlds/NEWWORLD.ZEN/entity-ids"),"current save must contain worlds/NEWWORLD.ZEN/entity-ids");
   }
 
-  // Reload v58 into a fresh GameSession and verify every ID, O(1) index, and ItemInstanceProps!
+  // Reload the slot into a fresh GameSession and verify every ID, O(1) index, and ItemInstanceProps!
   gothic.clearGame().reset();
   {
     Tempest::MemReader rd{saveBytes.data(),saveBytes.size()};
@@ -556,37 +702,37 @@ void testLiveWorldPhase1(const std::filesystem::path& caseDir) {
   world  = gothic.world();
   hero   = world!=nullptr ? world->player() : nullptr;
   require(world!=nullptr && hero!=nullptr,"reloaded world and hero must be valid");
-  require(hero->entityId()==heroEntId,"hero EntityId must survive v58 reload");
-  require(world->findNpcByEntityId(heroEntId)==hero,"O(1) hero lookup must work after v58 reload");
+  require(hero->entityId()==heroEntId,"hero EntityId must survive reload");
+  require(world->findNpcByEntityId(heroEntId)==hero,"O(1) hero lookup must work after reload");
 
   xardas = world->findNpcByEntityId(xardasEntId);
-  require(xardas!=nullptr && xardas->entityId()==xardasEntId,"O(1) Xardas lookup must survive v58 reload");
+  require(xardas!=nullptr && xardas->entityId()==xardasEntId,"O(1) Xardas lookup must survive reload");
 
   sampleMob = world->findInteractiveByEntityId(mobEntId);
   require(sampleMob!=nullptr && sampleMob->entityId()==mobEntId,
-          "O(1) Interactive lookup must survive v58 reload");
+          "O(1) Interactive lookup must survive reload");
 
   worldSword = world->findItemByEntityId(worldItemEntId);
   require(worldSword!=nullptr && worldSword->uid()==worldItemUid &&
           worldSword->props()!=nullptr && worldSword->props()->equalsCanonical(worldProps),
-          "WorldItem EntityId, ItemUid, and ItemInstanceProps must survive v58 reload");
+          "WorldItem EntityId, ItemUid, and ItemInstanceProps must survive reload");
 
   auto* reloadedHot  = hero->getItemByUid(hotUid);
   auto* reloadedCold = hero->getItemByUid(coldUid);
   require(reloadedHot!=nullptr && reloadedCold!=nullptr && reloadedHot!=reloadedCold,
-          "both distinct stacks must survive v58 reload with their original ItemUids");
+          "both distinct stacks must survive reload with their original ItemUids");
   require(reloadedHot->count()==1 && reloadedHot->props()!=nullptr &&
           reloadedHot->props()->equalsCanonical(hotProps),
-          "hot stack props must survive v58 reload");
+          "hot stack props must survive reload");
   require(reloadedCold->count()==1 && reloadedCold->props()!=nullptr &&
           reloadedCold->props()->equalsCanonical(coldProps),
-          "cold stack props must survive v58 reload");
+          "cold stack props must survive reload");
 
   auto* reloadedXardasBlade = xardas->getItemByUid(xardasBladeUid);
   require(reloadedXardasBlade!=nullptr && reloadedXardasBlade->count()==1 &&
           reloadedXardasBlade->props()!=nullptr &&
           reloadedXardasBlade->props()->equalsCanonical(hotProps),
-          "Xardas split stack ItemUid and props must survive v58 reload");
+          "Xardas split stack ItemUid and props must survive reload");
 
   // Generator must keep allocating strictly monotonic IDs past all restored IDs.
   const auto freshEnt = world->allocEntityId();
@@ -597,7 +743,7 @@ void testLiveWorldPhase1(const std::filesystem::path& caseDir) {
           "restored IdGenerator must allocate ItemUids strictly above existing IDs");
 
   gothic.clearGame().reset();
-  std::puts("PASS: Live NEWWORLD.ZEN Phase 1 contract (stacking, transferByUid, O(1) EntityId, v58 save/reload)");
+  std::puts("PASS: Live NEWWORLD.ZEN Phase 1 contract (stacking, transferByUid, O(1) EntityId, current save/reload)");
   }
 
 } // namespace
@@ -608,6 +754,7 @@ int main(int argc, const char** argv) {
   testLoadOrderAndValidation();
   testDataStageAndSaveRemap();
   testSaveHeaderCompatibility();
+  testSavedText();
   if(argc==3 && std::string_view(argv[1])=="--world") {
     testLiveWorldPhase1(argv[2]);
     }

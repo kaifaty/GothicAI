@@ -80,7 +80,7 @@ def test_native_chronicle_parser_contract(tmp_path):
          "-I", str(bridge), "-I", str(engine / "common"),
          "-isystem", str(engine / "lib" / "rapidjson" / "include"),
          str(bridge / "tests" / "chronicle_contract.cpp"), str(bridge / "chronicledata.cpp"),
-         str(bridge / "textcodec.cpp"), "-o", str(executable)],
+         "-o", str(executable)],
         check=True, capture_output=True, text=True, timeout=60,
     )
     checked = subprocess.run([str(executable)], check=True, capture_output=True, text=True, timeout=10)

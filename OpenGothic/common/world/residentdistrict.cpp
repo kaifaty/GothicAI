@@ -24,6 +24,9 @@
 #include <unordered_set>
 #ifdef __linux__
 #include <sched.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #endif
 
 namespace residentdistrict_detail {
@@ -60,9 +63,9 @@ std::vector<Society::Time> computeShifts(const Society::World& data) {
   std::map<Society::Time,size_t> frequency;
   for(uint32_t i=0; i<data.npcs.size(); ++i) {
     std::set<Society::Time> times;
-    if(data.npcs.timelineBegin[i+1]-data.npcs.timelineBegin[i]>1)
-      for(auto k=data.npcs.timelineBegin[i]; k<data.npcs.timelineBegin[i+1]; ++k)
-        times.insert(Society::Time(data.npcs.timelineMinute[k])*60);
+    // Only heavy state-begin shifts (StartDelay after routine end) require background PrepareLead cloning.
+    // Trivial RoutineChange boundaries (timelineMinute*60, ~0.12 ms/region) run non-blockingly in bgWave
+    // without allocating an extra 1M-resident chained copy.
     for(auto k=data.npcs.routineBegin[i]; k<data.npcs.routineBegin[i+1]; ++k)
       times.insert((Society::Time(data.routines.end[k])*60+Society::StartDelay)%Society::DaySeconds);
     for(auto t:times)
@@ -400,7 +403,7 @@ void ResidentDistrict::initRegions(std::vector<LoadedRegionSpec> specs, bool dec
     if(spec.checkpoint.empty())
       Society::drainEvents(sim); else
       Society::deserialize(sim,spec.checkpoint);
-    r->front = std::make_unique<Timeline>(*r->tpl,std::move(sim));
+    r->front = std::make_shared<Timeline>(*r->tpl,std::move(sim));
     r->front->collectMassArrivals();
     r->due = r->nextMassDeadline(r->front->sim.s.now);
     r->refreshCache();
@@ -577,12 +580,34 @@ void ResidentDistrict::pollBgWave() {
       }
   for(auto& f:bgWave->jobs)
     f.get();
-  for(Region* rp:bgWave->active) {
-    rp->inBgStep = false;
-    syncRegionHeaps(*rp);
+  std::vector<std::shared_ptr<Timeline>> stale;
+  for(auto& item:bgWave->active) {
+    Region* rp = item.region;
+    if(rp->front==item.tl) {
+      if(item.collectArrivals && rp->due<=bgWave->waveNow && !rp->prepared.valid() && !rp->readyNext)
+        rp->due = rp->nextMassDeadline(bgWave->waveNow);
+      rp->refreshCache();
+      rp->inBgStep = false;
+      syncRegionHeaps(*rp);
+      } else if(item.tl) {
+      stale.push_back(std::move(item.tl));
+      }
     }
   bgWave->jobs.clear();
   bgWave->active.clear();
+  if(!stale.empty() && !stopping.load()) {
+    const bool trimArenas = stale.size()>=32;
+    pool->submitLow([old=std::move(stale),trimArenas]() mutable {
+      old.clear();
+      old.shrink_to_fit();
+#if defined(__linux__) && defined(__GLIBC__)
+      if(trimArenas)
+        malloc_trim(0);
+#else
+      (void)trimArenas;
+#endif
+      });
+    }
   recomputeNextWake();
   }
 
@@ -591,12 +616,23 @@ void ResidentDistrict::syncBgWave() const {
     return;
   for(auto& f:bgWave->jobs)
     f.get();
-  for(Region* rp:bgWave->active) {
-    rp->inBgStep = false;
-    syncRegionEventHeap(*rp);
+  std::vector<std::shared_ptr<Timeline>> stale;
+  for(auto& item:bgWave->active) {
+    Region* rp = item.region;
+    if(rp->front==item.tl) {
+      if(item.collectArrivals && rp->due<=bgWave->waveNow && !rp->prepared.valid() && !rp->readyNext)
+        rp->due = rp->nextMassDeadline(bgWave->waveNow);
+      rp->refreshCache();
+      rp->inBgStep = false;
+      syncRegionEventHeap(*rp);
+      } else if(item.tl) {
+      stale.push_back(std::move(item.tl));
+      }
     }
   bgWave->jobs.clear();
   bgWave->active.clear();
+  if(!stale.empty() && !stopping.load())
+    pool->submitLow([old=std::move(stale)]() mutable { old.clear(); });
   recomputeNextWake();
   }
 
@@ -611,7 +647,7 @@ bool ResidentDistrict::regionHasBody(const Region& r) const {
   return false;
   }
 
-void ResidentDistrict::scheduleRegion(Region& r, std::unique_ptr<Timeline> spare, Society::Time now) {
+void ResidentDistrict::scheduleRegion(Region& r, std::shared_ptr<Timeline> spare, Society::Time now) {
   r.due = r.nextMassDeadline(now);
   if(r.due==std::numeric_limits<Society::Time>::max()) {
     syncRegionHeaps(r);
@@ -619,15 +655,18 @@ void ResidentDistrict::scheduleRegion(Region& r, std::unique_ptr<Timeline> spare
     }
   const Society::Time target = r.due;
   auto tpl = r.tpl;
-  const auto runPrep = [this,target,tpl](std::unique_ptr<Timeline> bank) -> Region::PreparedBatch {
+  const auto runPrep = [this,target,tpl](std::shared_ptr<Timeline> bank) -> Region::PreparedBatch {
     Region::PreparedBatch out;
     const auto start = Clock::now();
+    bank->boundsDeferred = !bank->spatialBuilt;
     while(bank->sim.s.now<target-1 && !stopping.load())
-      bank->advance(std::min(target-1,bank->sim.s.now+600));
+      bank->advance(std::min(target-1,bank->sim.s.now+600),false);
     if(!stopping.load()) {
       const auto started = Clock::now();
-      bank->advance(target);
+      bank->advance(target,false);
       bank->batchNs = nsSince(started);
+      if(!bank->spatialBuilt)
+        bank->recomputeBounds();
       bank->collectMassArrivals();
       bank->trimTemporaryBuffers();
       bank->prepareNs = nsSince(start);
@@ -639,13 +678,14 @@ void ResidentDistrict::scheduleRegion(Region& r, std::unique_ptr<Timeline> spare
     const Society::Time follow = Region::nextMassDeadlineFor(*tpl,out.first->massArrivals,target);
     if(!stopping.load() && follow!=std::numeric_limits<Society::Time>::max() && follow-target<=ChainWindow) {
       const auto start2 = Clock::now();
-      auto bank2 = std::make_unique<Timeline>(*tpl,out.first->sim);
+      auto bank2 = std::make_shared<Timeline>(*tpl,out.first->sim,true);
       while(bank2->sim.s.now<follow-1 && !stopping.load())
-        bank2->advance(std::min(follow-1,bank2->sim.s.now+600));
+        bank2->advance(std::min(follow-1,bank2->sim.s.now+600),false);
       if(!stopping.load()) {
         const auto started2 = Clock::now();
-        bank2->advance(follow);
+        bank2->advance(follow,false);
         bank2->batchNs = nsSince(started2);
+        bank2->recomputeBounds();
         bank2->collectMassArrivals();
         bank2->trimTemporaryBuffers();
         bank2->prepareNs = nsSince(start2);
@@ -679,12 +719,13 @@ void ResidentDistrict::scheduleRegion(Region& r, std::unique_ptr<Timeline> spare
     r.prepCopyReady = prom->get_future().share();
     r.inPrepCopy = true;
     bgWave->copying.push_back(&r);
-    const Timeline* srcFront = r.front.get();
-    auto fn = [runPrep,tpl=std::move(tpl),srcFront,prom=std::move(prom)]() mutable {
+    std::shared_ptr<Timeline> srcFront = r.front;
+    auto fn = [runPrep,tpl=std::move(tpl),srcFront=std::move(srcFront),prom=std::move(prom)]() mutable {
       CopySignal signal{std::move(prom)};
       Society::Sim simCopy = srcFront->sim;
+      srcFront.reset();
       signal.release();
-      return runPrep(std::make_unique<Timeline>(*tpl,std::move(simCopy)));
+      return runPrep(std::make_shared<Timeline>(*tpl,std::move(simCopy),true));
       };
     r.prepared = urgent ? pool->submitHigh(std::move(fn)) : pool->submitLow(std::move(fn));
     syncRegionHeaps(r);
@@ -692,7 +733,7 @@ void ResidentDistrict::scheduleRegion(Region& r, std::unique_ptr<Timeline> spare
     }
   Society::Sim simCopy = r.front->sim;
   auto fn = [runPrep,tpl=std::move(tpl),simCopy=std::move(simCopy)]() mutable {
-    return runPrep(std::make_unique<Timeline>(*tpl,std::move(simCopy)));
+    return runPrep(std::make_shared<Timeline>(*tpl,std::move(simCopy),true));
     };
   r.prepared = urgent ? pool->submitHigh(std::move(fn)) : pool->submitLow(std::move(fn));
   syncRegionHeaps(r);
@@ -795,6 +836,7 @@ void ResidentDistrict::advance(Society::Time now) {
       Region* rp = r.get();
       jobs.push_back(pool->submit([rp,now]() {
         rp->front->clearSpatialIndex();
+        rp->front->boundsDeferred = true;
         rp->front->advance(now);
         rp->front->recomputeBounds();
         rp->front->collectMassArrivals();
@@ -825,7 +867,7 @@ void ResidentDistrict::advance(Society::Time now) {
   size_t asyncPrepStarts = 0;
   constexpr size_t MaxSyncPrepStartsPerTick  = 8;
   constexpr size_t MaxAsyncPrepStartsPerTick = 64;
-  std::vector<std::unique_ptr<Timeline>> retired;
+  std::vector<std::shared_ptr<Timeline>> retired;
   bgBatchScratch.clear();
   activeBodyRegionsScratch.clear();
   for(const auto& [bid,_]:bodies) {
@@ -871,8 +913,12 @@ void ResidentDistrict::advance(Society::Time now) {
     if(!publish && !dueEvent && !needTriggerPrep)
       continue;
 
-    if(publish)
-      waitRegionFront(*r);
+    if(publish && r->inPrepCopy) {
+      if(r->prepCopyReady.valid())
+        r->prepCopyReady.wait();
+      r->prepCopyReady = {};
+      r->inPrepCopy = false;
+      }
 
     const uint64_t before = r->isBusy() ? 0 : r->front->sim.s.processed;
     if(publishReady) {
@@ -881,6 +927,7 @@ void ResidentDistrict::advance(Society::Time now) {
       auto next = std::move(r->readyNext);
       r->readyNextDue = std::numeric_limits<Society::Time>::max();
       r->front.swap(next);
+      r->inBgStep = false;
       r->refreshCache();
       stats.prepareNs = std::max(stats.prepareNs,r->front->prepareNs);
       stats.batchNs   = std::max(stats.batchNs,r->front->batchNs);
@@ -914,6 +961,7 @@ void ResidentDistrict::advance(Society::Time now) {
         stats.waitNs += nsSince(waitStart);
       auto next = std::move(batch.first);
       r->front.swap(next);
+      r->inBgStep = false;
       r->refreshCache();
       stats.prepareNs = std::max(stats.prepareNs,r->front->prepareNs);
       stats.batchNs   = std::max(stats.batchNs,r->front->batchNs);
@@ -1030,23 +1078,22 @@ void ResidentDistrict::advance(Society::Time now) {
       const size_t perChunk = (totalBg+chunks-1)/chunks;
       bgWave->active.clear();
       bgWave->active.reserve(totalBg);
+      bgWave->waveNow = now;
       for(Region* rp:bgBatchScratch) {
         rp->inBgStep = true;
         syncRegionEventHeap(*rp);
-        bgWave->active.push_back(rp);
+        const bool collectArr = rp->due<=now && !rp->prepared.valid() && !rp->readyNext;
+        bgWave->active.push_back({rp,rp->front,collectArr});
         }
-      Region* const* activePtr = bgWave->active.data();
+      BgWave::BgItem* activePtr = bgWave->active.data();
       for(size_t c=0; c<totalBg; c+=perChunk) {
         const size_t len = std::min(perChunk,totalBg-c);
         bgWave->jobs.push_back(pool->submit([slicePtr=activePtr+c,len,now]() {
           for(size_t i=0; i<len; ++i) {
-            Region* rp = slicePtr[i];
-            rp->front->advance(now);
-            if(rp->due<=now && !rp->prepared.valid() && !rp->readyNext) {
-              rp->front->collectMassArrivals();
-              rp->due = rp->nextMassDeadline(now);
-              }
-            rp->refreshCache();
+            auto& item = slicePtr[i];
+            item.tl->advance(now);
+            if(item.collectArrivals)
+              item.tl->collectMassArrivals();
             }
           }));
         }
@@ -1057,8 +1104,19 @@ void ResidentDistrict::advance(Society::Time now) {
 
   lastAdvancePublished = anyPrepared;
 
-  if(!retired.empty())
-    pool->submitLow([old=std::move(retired)]() {});
+  if(!retired.empty()) {
+    const bool trimArenas = retired.size()>=32;
+    pool->submitLow([old=std::move(retired),trimArenas]() mutable {
+      old.clear();
+      old.shrink_to_fit();
+#if defined(__linux__) && defined(__GLIBC__)
+      if(trimArenas)
+        malloc_trim(0);
+#else
+      (void)trimArenas;
+#endif
+      });
+    }
 
   if(hasDueBorderWork(now))
     flushBorders(now);
@@ -1093,6 +1151,8 @@ ResidentDistrict::Interest ResidentDistrict::nearby(const World& owner, const st
   const auto nowMs = owner.time().toInt();
   const Society::Time nowSec = nowMs/1000;
   advance(nowSec);
+  const auto loOcc = OccupancyCell::fromPosition(center[0]-radius,center[2]-radius);
+  const auto hiOcc = OccupancyCell::fromPosition(center[0]+radius,center[2]+radius);
   const auto lo = ChunkId::fromPosition(center[0]-radius,center[2]-radius);
   const auto hi = ChunkId::fromPosition(center[0]+radius,center[2]+radius);
 
@@ -1113,15 +1173,15 @@ ResidentDistrict::Interest ResidentDistrict::nearby(const World& owner, const st
 
   std::vector<uint32_t> candidates;
   for(auto& r:regions) {
-    if(r->cachedMaxX<lo.x || r->cachedMinX>hi.x || r->cachedMaxZ<lo.z || r->cachedMinZ>hi.z)
+    if(!r->cachedMayOverlap(loOcc.x,hiOcc.x,loOcc.z,hiOcc.z))
       continue;
     waitRegionFront(*r);
     auto& tl = *r->front;
-    if(tl.maxCellX<lo.x || tl.minCellX>hi.x || tl.maxCellZ<lo.z || tl.minCellZ>hi.z)
+    if(!tl.mayOverlap(loOcc.x,hiOcc.x,loOcc.z,hiOcc.z))
       continue;
     tl.ensureSpatialIndex();
     r->refreshCache();
-    if(tl.maxCellX<lo.x || tl.minCellX>hi.x || tl.maxCellZ<lo.z || tl.minCellZ>hi.z)
+    if(!tl.mayOverlap(loOcc.x,hiOcc.x,loOcc.z,hiOcc.z))
       continue;
     if(tl.sim.s.now<nowSec)
       tl.sim.s.now = nowSec;
@@ -1543,25 +1603,56 @@ void ResidentDistrict::tick(World& owner) {
     }
 
   // 3. Automatic materialization of nearby logical residents within MaterializeRadius up to autoMaxBodies.
-  if(autoMaxBodies>0 && bodies.size()<autoMaxBodies && !lastAdvancePublished) {
+  if(autoMaxBodies>0 && bodies.size()<autoMaxBodies && !lastAdvancePublished && !regions.empty()) {
     const auto hero = owner.player()->position();
+    const auto loOcc = OccupancyCell::fromPosition(hero.x-MaterializeRadius,hero.z-MaterializeRadius);
+    const auto hiOcc = OccupancyCell::fromPosition(hero.x+MaterializeRadius,hero.z+MaterializeRadius);
     const auto lo = ChunkId::fromPosition(hero.x-MaterializeRadius,hero.z-MaterializeRadius);
     const auto hi = ChunkId::fromPosition(hero.x+MaterializeRadius,hero.z+MaterializeRadius);
+    if(loOcc.x!=lastMatLoX || hiOcc.x!=lastMatHiX || loOcc.z!=lastMatLoZ || hiOcc.z!=lastMatHiZ) {
+      materializeScanCursor = 0;
+      lastMatLoX = loOcc.x;
+      lastMatHiX = hiOcc.x;
+      lastMatLoZ = loOcc.z;
+      lastMatHiZ = hiOcc.z;
+      }
     struct Candidate { double dist2; uint32_t globalId; };
     std::vector<Candidate> cands;
     std::vector<uint32_t> groupList;
-    for(auto& r:regions) {
+    const size_t nRegions = regions.size();
+    const size_t startIdx = materializeScanCursor % nRegions;
+    size_t spatialBuilds = 0;
+    size_t overlapScanned = 0;
+    bool budgetHit = false;
+    size_t nextCursor = 0;
+    for(size_t step=0; step<nRegions; ++step) {
+      const size_t idx = (startIdx+step) % nRegions;
+      auto& r = regions[idx];
       if(r->isBusy())
         continue;
-      if(r->cachedMaxX<lo.x || r->cachedMinX>hi.x || r->cachedMaxZ<lo.z || r->cachedMinZ>hi.z)
+      if(!r->cachedMayOverlap(loOcc.x,hiOcc.x,loOcc.z,hiOcc.z))
         continue;
       auto& tl = *r->front;
-      if(tl.maxCellX<lo.x || tl.minCellX>hi.x || tl.maxCellZ<lo.z || tl.minCellZ>hi.z)
+      if(!tl.mayOverlap(loOcc.x,hiOcc.x,loOcc.z,hiOcc.z))
         continue;
-      tl.ensureSpatialIndex();
-      r->refreshCache();
-      if(tl.maxCellX<lo.x || tl.minCellX>hi.x || tl.maxCellZ<lo.z || tl.minCellZ>hi.z)
-        continue;
+      if(!tl.spatialBuilt) {
+        if(spatialBuilds>=MaxSpatialBuildsPerTick) {
+          budgetHit = true;
+          nextCursor = idx;
+          break;
+          }
+        tl.ensureSpatialIndex();
+        ++spatialBuilds;
+        r->refreshCache();
+        if(!tl.mayOverlap(loOcc.x,hiOcc.x,loOcc.z,hiOcc.z))
+          continue;
+        }
+      if(overlapScanned>=MaxOverlapRegionsPerTick) {
+        budgetHit = true;
+        nextCursor = idx;
+        break;
+        }
+      ++overlapScanned;
       if(tl.sim.s.now<nowSec)
         tl.sim.s.now = nowSec;
       if(tl.groupStamp.size()<tl.groups.size())
@@ -1625,6 +1716,7 @@ void ResidentDistrict::tick(World& owner) {
       if(cands.size()>=autoMaxBodies*8)
         break;
       }
+    materializeScanCursor = budgetHit ? nextCursor : 0;
     std::sort(cands.begin(),cands.end(),[](const Candidate& a, const Candidate& b) {
       return a.dist2!=b.dist2 ? a.dist2<b.dist2 : a.globalId<b.globalId;
       });
@@ -1733,7 +1825,7 @@ ResidentDistrict::MemoryStats ResidentDistrict::memoryStats() const {
     m.stateBytes += stateArrayBytes(tl.sim.s);
     m.queueBytes += tl.sim.s.queue.capacity()*sizeof(Society::Pending)+tl.sim.s.events.capacity()*sizeof(Society::Event);
     m.indexBytes += tl.indexBytes();
-    m.batchBytes += batchBufferBytes(tl.batch)+batchBufferBytes(tl.sim.s.batch)+tl.choices.capacity()*sizeof(Society::Choice);
+    m.batchBytes += batchBufferBytes(tl.sim.s.batch)+tl.choices.capacity()*sizeof(Society::Choice);
     }
   return m;
   }

@@ -41,21 +41,22 @@ void checkType(uint32_t type, bool allowVoid) {
 
 }
 
-fs::path StockStoryPrograms::section(const fs::path& base) {
-  return base/"definitions"/stockProgram/"story-programs.json";
+fs::path StockStoryPrograms::section(const fs::path& base, std::string_view program) {
+  return base/"definitions"/program/"story-programs.json";
   }
 
-Catalog StockStoryPrograms::read(const fs::path& base) {
-  const auto path = section(base);
+Catalog StockStoryPrograms::read(const fs::path& base, std::string_view program) {
+  require(NativeBaseCatalog::gameProfile(program)!=nullptr,"story programs: unsupported game program");
+  const auto path = section(base,program);
   const auto doc = DefinitionJson::read(path);
   object(doc,{"format","version","program_sha256","symbols","integers","strings","programs"});
-  require(string(doc["format"])==format && integer(doc["version"])==version &&
-          string(doc["program_sha256"])==stockProgram,"story programs: invalid format or source in "+path.string());
+  require(string(doc["format"])==format && (integer(doc["version"])==1 || integer(doc["version"])==version) &&
+          string(doc["program_sha256"])==program,"story programs: invalid format or source in "+path.string());
 
   Catalog result;
   readTable(result.symbols,doc["symbols"],number);
   readTable(result.integers,doc["integers"],integer);
-  readTable(result.strings,doc["strings"],bytes);
+  readTable(result.strings,doc["strings"],[&](const Json& value) { return displayText(value,doc["version"]==1); });
   std::set<uint32_t> ids;
   for(const auto& [name,id] : result.symbols)
     require(ids.insert(id).second,"story programs: duplicate symbol identity for "+name);
@@ -82,7 +83,7 @@ Catalog StockStoryPrograms::read(const fs::path& base) {
 
     const auto symbol = result.symbols.find(entry.name);
     require(symbol!=result.symbols.end() && symbol->second==entry.id,"story programs: invalid function identity for "+entry.name);
-    entry.program = storygraph::readProgram(row["steps"],entry.returnType!=0);
+    entry.program = storygraph::readProgram(row["steps"],entry.returnType!=0,true);
     require(entry.program.error.empty(),"story programs: malformed function "+entry.name+": "+entry.program.error);
     require(result.programs.emplace(entry.id,std::move(entry)).second,"story programs: duplicate function");
     }

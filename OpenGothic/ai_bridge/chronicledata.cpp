@@ -1,7 +1,6 @@
 #include "chronicledata.h"
 
 #include "jsonread.h"
-#include "textcodec.h"
 
 #include <utility>
 
@@ -16,14 +15,14 @@ std::vector<ChronicleFeat> feats(const rapidjson::Value& object, const char* key
       continue;
     ChronicleFeat feat;
     feat.id        = JsonRead::str(value,"id");
-    feat.title     = TextCodec::fromUtf8(JsonRead::str(value,"title"));
-    feat.text      = TextCodec::fromUtf8(JsonRead::str(value,"text"));
+    feat.title     = JsonRead::str(value,"title");
+    feat.text      = JsonRead::str(value,"text");
     feat.category  = JsonRead::str(value,"category");
     feat.chapter   = JsonRead::integer(value,"chapter",1);
     feat.day       = JsonRead::integer(value,"day",0);
     feat.engraving = JsonRead::str(value,"engraving");
     feat.icon      = JsonRead::str(value,"icon");
-    feat.epilogue  = TextCodec::fromUtf8(JsonRead::str(value,"epilogue"));
+    feat.epilogue  = JsonRead::str(value,"epilogue");
     result.push_back(std::move(feat));
     }
   return result;
@@ -39,9 +38,9 @@ std::vector<ChronicleEnd> ends(const rapidjson::Value& object) {
       continue;
     ChronicleEnd end;
     end.kind    = JsonRead::str(value,"kind");
-    end.title   = TextCodec::fromUtf8(JsonRead::str(value,"title"));
-    end.text    = TextCodec::fromUtf8(JsonRead::str(value,"text"));
-    end.name    = TextCodec::fromUtf8(JsonRead::str(value,"name"));
+    end.title   = JsonRead::str(value,"title");
+    end.text    = JsonRead::str(value,"text");
+    end.name    = JsonRead::str(value,"name");
     end.chapter = JsonRead::integer(value,"chapter",1);
     end.day     = JsonRead::integer(value,"day",0);
     result.push_back(std::move(end));
@@ -52,7 +51,7 @@ std::vector<ChronicleEnd> ends(const rapidjson::Value& object) {
 
 ChronicleData parseChronicle(std::string_view json) {
   rapidjson::Document doc;
-  doc.Parse(json.data(),json.size());
+  doc.Parse<rapidjson::kParseValidateEncodingFlag>(json.data(),json.size());
   if(doc.HasParseError() || !doc.IsObject())
     return {};
   ChronicleData result;
@@ -75,13 +74,13 @@ ChronicleData parseChronicle(std::string_view json) {
 
 FateCard parseFateCard(std::string_view json) {
   rapidjson::Document doc;
-  doc.Parse(json.data(),json.size());
+  doc.Parse<rapidjson::kParseValidateEncodingFlag>(json.data(),json.size());
   if(doc.HasParseError() || !doc.IsObject())
     return {};
   FateCard result;
   result.off     = JsonRead::boolean(doc,"off",false);
-  result.title   = TextCodec::fromUtf8(JsonRead::str(doc,"title"));
-  result.text    = TextCodec::fromUtf8(JsonRead::str(doc,"text"));
+  result.title   = JsonRead::str(doc,"title");
+  result.text    = JsonRead::str(doc,"text");
   result.feats   = feats(doc,"feats");
   result.chapter = JsonRead::integer(doc,"chapter",1);
   result.day     = JsonRead::integer(doc,"day",0);

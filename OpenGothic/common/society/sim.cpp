@@ -489,15 +489,23 @@ bool hasNeeds(const Sim& sim, uint32_t npc) {
 // The zone of each need at `now` on the current segment; every threshold passed since the journal last said is
 // written now, in order (low before critical going down, critical before low going up), need by need. A decider's
 // need that falls may ask for a decision (decide.cpp).
-void crossings(Sim& sim, uint32_t npc) {
+void crossingsWith(Sim& sim, uint32_t npc, std::span<const double> decay, double* outLevels) {
   auto& s = sim.s;
   const auto& w = *sim.world;
   const size_t n = needCount(w);
   const bool asks = deciding(sim) && decides(sim,npc);
+  const bool inactive = (s.flags[npc] & NeedInactive)!=0;
+  const bool nMoving  = (s.flags[npc] & NeedMoving)!=0;
+  const uint16_t nState = s.needState[npc];
+  const Time nSince = s.needSince[npc];
+  const uint32_t state = s.state[npc]==NoState ? 0xFFFFu : s.state[npc];
+  const size_t base = size_t(npc)*n;
   for(size_t k=0; k<n; ++k) {
-    const size_t i = size_t(npc)*n+k;
-    const auto zone = needZone(w,k,needLevelAt(s.needLevel[i],needRate(sim,npc,k),s.needSince[npc],s.now));
-    const uint32_t state = s.state[npc]==NoState ? 0xFFFFu : s.state[npc];
+    const double rate = inactive ? 0.0 : needRate(w,k,decay[k],nState,nMoving);
+    const double lv   = needLevelAt(s.needLevel[base+k],rate,nSince,s.now);
+    if(outLevels)
+      outLevels[k] = lv;
+    const auto zone = needZone(w,k,lv);
     uint8_t cur = getNeedZone(s,n,npc,k);
     while(cur<zone) {
       ++cur;
@@ -514,17 +522,31 @@ void crossings(Sim& sim, uint32_t npc) {
     }
   }
 
+void crossings(Sim& sim, uint32_t npc) {
+  const size_t n = needCount(*sim.world);
+  double decayBuf[8];
+  thread_local std::vector<double> decayVec;
+  std::span<double> decay = n<=8 ? std::span<double>(decayBuf,n) : (decayVec.resize(n), std::span<double>(decayVec));
+  for(size_t k=0; k<n; ++k)
+    decay[k] = needDecay(sim,npc,k);
+  crossingsWith(sim,npc,decay,nullptr);
+  }
+
 // The NPC's need event: at the first crossing of any need, or earlier when one is queued already (it then finds
 // nothing, and the next one is queued). An earlier event is never replaced by a later one.
-void scheduleNeed(Sim& sim, uint32_t npc) {
+void scheduleNeedWith(Sim& sim, uint32_t npc, std::span<const double> decay) {
   auto& s = sim.s;
   const auto& w = *sim.world;
   const size_t n = needCount(w);
+  const bool inactive = (s.flags[npc] & NeedInactive)!=0;
+  const bool nMoving  = (s.flags[npc] & NeedMoving)!=0;
+  const uint16_t nState = s.needState[npc];
+  const Time nSince = s.needSince[npc];
+  const size_t base = size_t(npc)*n;
   Time next = std::numeric_limits<Time>::max();
   for(size_t k=0; k<n; ++k) {
-    const size_t i = size_t(npc)*n+k;
-    next = std::min(next,needCrossing(w,k,s.needLevel[i],needRate(sim,npc,k),s.needSince[npc],
-                                      getNeedZone(s,n,npc,k),s.now));
+    const double rate = inactive ? 0.0 : needRate(w,k,decay[k],nState,nMoving);
+    next = std::min(next,needCrossing(w,k,s.needLevel[base+k],rate,nSince,getNeedZone(s,n,npc,k),s.now));
     }
   if(next>=NeverSimTime || (s.needSeq[npc]!=0 && s.needAt[npc]<=next))
     return;
@@ -533,21 +555,41 @@ void scheduleNeed(Sim& sim, uint32_t npc) {
   }
 
 // A new segment from now: the levels so far, the rates of what the NPC does now.
-void segment(Sim& sim, uint32_t npc) {
+void segmentWith(Sim& sim, uint32_t npc, std::span<const double> decay, const double* preLevels) {
   auto& s = sim.s;
   const auto& w = *sim.world;
   const size_t n = needCount(w);
   const bool walking = moving(s,npc);
-  for(size_t k=0; k<n; ++k) {
-    const size_t i = size_t(npc)*n+k;
-    s.needLevel[i] = needLevelAt(s.needLevel[i],needRate(sim,npc,k),s.needSince[npc],s.now);
+  const size_t base = size_t(npc)*n;
+  if(preLevels) {
+    for(size_t k=0; k<n; ++k)
+      s.needLevel[base+k] = preLevels[k];
+    } else {
+    const bool inactive = (s.flags[npc] & NeedInactive)!=0;
+    const bool nMoving  = (s.flags[npc] & NeedMoving)!=0;
+    const uint16_t nState = s.needState[npc];
+    const Time nSince = s.needSince[npc];
+    for(size_t k=0; k<n; ++k) {
+      const double rate = inactive ? 0.0 : needRate(w,k,decay[k],nState,nMoving);
+      s.needLevel[base+k] = needLevelAt(s.needLevel[base+k],rate,nSince,s.now);
+      }
     }
   s.needState[npc] = s.state[npc];
   s.flags[npc]     = uint8_t((s.flags[npc] & ~(NeedMoving | NeedInactive)) | (walking ? NeedMoving : 0));
   s.needSince[npc] = toSimTime(s.now);
-  scheduleNeed(sim,npc);
+  scheduleNeedWith(sim,npc,decay);
   if(deciding(sim) && decides(sim,npc))
     onSegment(sim,npc);
+  }
+
+void segment(Sim& sim, uint32_t npc) {
+  const size_t n = needCount(*sim.world);
+  double decayBuf[8];
+  thread_local std::vector<double> decayVec;
+  std::span<double> decay = n<=8 ? std::span<double>(decayBuf,n) : (decayVec.resize(n), std::span<double>(decayVec));
+  for(size_t k=0; k<n; ++k)
+    decay[k] = needDecay(sim,npc,k);
+  segmentWith(sim,npc,decay,nullptr);
   }
 
 // The events that can change what a person does (its state, standing or on the way): the ends of its needs' segments.
@@ -558,8 +600,14 @@ bool changesRate(EventKind kind) {
 
 void onNeed(Sim& sim, uint32_t npc) {
   sim.s.needSeq[npc] = 0;
-  crossings(sim,npc);
-  scheduleNeed(sim,npc);
+  const size_t n = needCount(*sim.world);
+  double decayBuf[8];
+  thread_local std::vector<double> decayVec;
+  std::span<double> decay = n<=8 ? std::span<double>(decayBuf,n) : (decayVec.resize(n), std::span<double>(decayVec));
+  for(size_t k=0; k<n; ++k)
+    decay[k] = needDecay(sim,npc,k);
+  crossingsWith(sim,npc,decay,nullptr);
+  scheduleNeedWith(sim,npc,decay);
   }
 
 // The NPC stands where its entry wants it: a state with a follow-on passes to it after SettleDelay.
@@ -708,6 +756,47 @@ void rebaseQueue(State& s) {
   std::make_heap(s.queue.begin(),s.queue.end(),later);
   }
 
+void compactQueue(State& s) {
+  size_t w = 0;
+  const size_t n = s.queue.size();
+  const bool hasNeed = !s.needSeq.empty();
+  const bool hasDec  = !s.mode.empty();
+  for(size_t i=0; i<n; ++i) {
+    const Pending& p = s.queue[i];
+    bool live = true;
+    const Seq key = p.seq+1;
+    switch(p.kind) {
+      case Pending::RoutineChange:
+      case Pending::Begin:
+        live = true;
+        break;
+      case Pending::Arrival:
+      case Pending::Settle:
+        live = s.bodySeq[p.npc]==key;
+        break;
+      case Pending::Need:
+        live = hasNeed && s.needSeq[p.npc]==key;
+        break;
+      case Pending::Activity:
+        live = hasDec && s.actSeq[p.npc]==key;
+        break;
+      case Pending::Recheck:
+        live = hasDec && s.recheckSeq[p.npc]==key;
+        break;
+      }
+    if(live) {
+      if(w!=i)
+        s.queue[w] = p;
+      ++w;
+      }
+    }
+  if(w<n) {
+    s.processed += uint64_t(n-w);
+    s.queue.resize(w);
+    std::make_heap(s.queue.begin(),s.queue.end(),later);
+    }
+  }
+
 }
 
 SimTime toSimTime(Time t) {
@@ -721,6 +810,9 @@ SimTime toSimTime(Time t) {
 Seq push(State& s, Time t, uint32_t npc, Pending::Kind kind) {
   if(s.queueSeq>=0xF0000000u)
     rebaseQueue(s);
+  const size_t limit = std::max<size_t>(64,(s.needSince.empty() ? 3 : !s.mode.empty() ? 6 : 4)*s.place.size());
+  if(s.queue.size()==limit || s.queue.size()==limit*2)
+    compactQueue(s);
   const Seq id = s.queueSeq++;
   ++s.seq;
   s.queue.push_back({toSimTime(t),id,npc,kind});
@@ -737,11 +829,20 @@ void pushBody(State& s, Time t, uint32_t npc, Pending::Kind kind) {
 // now come first, a new segment starts after the event.
 void emit(Sim& sim, EventKind kind, uint32_t npc, uint8_t reason, uint32_t a, uint32_t b, Time c) {
   const bool needs = changesRate(kind) && hasNeeds(sim,npc);
-  if(needs)
-    crossings(sim,npc);
+  if(!needs) {
+    record(sim,kind,npc,reason,a,b,c);
+    return;
+    }
+  const size_t n = needCount(*sim.world);
+  double decayBuf[8], levelBuf[8];
+  thread_local std::vector<double> decayVec, levelVec;
+  std::span<double> decay  = n<=8 ? std::span<double>(decayBuf,n) : (decayVec.resize(n), std::span<double>(decayVec));
+  double*           levels = n<=8 ? levelBuf : (levelVec.resize(n), levelVec.data());
+  for(size_t k=0; k<n; ++k)
+    decay[k] = needDecay(sim,npc,k);
+  crossingsWith(sim,npc,decay,levels);
   record(sim,kind,npc,reason,a,b,c);
-  if(needs)
-    segment(sim,npc);
+  segmentWith(sim,npc,decay,levels);
   }
 
 uint32_t entryPoint(const Sim& sim, uint32_t npc, uint16_t e) {
@@ -860,6 +961,7 @@ Sim makeSim(const World& world, const SimConfig& config, SharedCaches* shared) {
 void reset(Sim& sim, uint64_t seed) {
   const auto& w = *sim.world;
   auto& s = sim.s;
+  sim.batchCache.clear();
   sim.seed    = seed;
   sim.drained = 0;
   s.now       = w.startTime();
@@ -934,9 +1036,7 @@ size_t advance(Sim& sim, DecisionBatch& out, Time horizon) {
   return rows;
   }
 
-size_t advanceToMenu(Sim& sim, DecisionBatch& out, Time horizon) {
-  out.clear();
-  out.stride = sim.world->config.decisions.menu;
+size_t advanceToMenuInPlace(Sim& sim, Time horizon) {
   if(!sim.s.batch.npc.empty())
     throw std::logic_error("society core: advance before act answered the last batch");
   compact(sim);
@@ -952,8 +1052,8 @@ size_t advanceToMenu(Sim& sim, DecisionBatch& out, Time horizon) {
       builtAt = s.now;
       if(builds>1000)
         throw std::logic_error("society core: decisions keep asking for more at one second");
-      if(buildBatch(sim,out)>0)
-        return out.size();
+      if(buildBatchInPlace(sim)>0)
+        return s.batch.size();
       continue;
       }
     if(!more)
@@ -994,7 +1094,23 @@ size_t advanceToMenu(Sim& sim, DecisionBatch& out, Time horizon) {
       onSettle(sim,p.npc);
     }
   s.now = std::max(s.now,horizon);
-  return out.size();
+  return 0;
+  }
+
+size_t advanceToMenu(Sim& sim, DecisionBatch& out, Time horizon) {
+  out.clear();
+  out.stride = sim.world->config.decisions.menu;
+  const size_t rows = advanceToMenuInPlace(sim,horizon);
+  if(rows>0)
+    out = sim.s.batch;
+  return rows;
+  }
+
+void reserveQueue(Sim& sim) {
+  const size_t n = sim.s.place.size();
+  const size_t cap = std::max<size_t>(64,(sim.s.needSince.empty() ? 3 : deciding(sim) ? 6 : 4)*n);
+  if(sim.s.queue.capacity()<cap)
+    sim.s.queue.reserve(cap);
   }
 
 void act(Sim& sim, std::span<const Choice> choices) {
@@ -1026,6 +1142,7 @@ void restore(Sim& sim, const Snapshot& snapshot) {
     throw std::invalid_argument("society core: the snapshot is of a run with other needs or decisions");
   sim.s       = snapshot.state;
   rebuildPlaces(sim);
+  sim.batchCache.clear();
   sim.seed    = snapshot.seed;
   sim.drained = 0;
   sim.s.queue.reserve(queueCapacity(sim));
@@ -1046,6 +1163,7 @@ void syncActor(Sim& sim, uint32_t npc, const ActorSync& sync) {
   auto& s = sim.s;
   if(npc>=s.place.size() || sync.point>=w.points.size())
     throw std::out_of_range("society core: syncActor npc or point out of range");
+  sim.batchCache.clear();
   if(deciding(sim))
     clearDecisionsForSync(sim,npc);
   const uint32_t prevPlace = s.place[npc];
@@ -1119,6 +1237,7 @@ void setTravelGoal(Sim& sim, uint32_t npc, uint32_t goalPoint) {
   auto& s = sim.s;
   if(npc>=s.place.size() || goalPoint>=w.points.size())
     throw std::out_of_range("society core: setTravelGoal npc or point out of range");
+  sim.batchCache.clear();
   const uint32_t curPoint = moving(s,npc) ? location(sim,npc).from : s.place[npc];
   if(npc>=w.npcs.size())
     s.guests[npc-w.npcs.size()].goalPoint = goalPoint; else
@@ -1142,6 +1261,7 @@ Traveler exportTraveler(Sim& sim, uint32_t npc, uint32_t residentId) {
   auto& s = sim.s;
   if(npc>=s.place.size())
     throw std::out_of_range("society core: exportTraveler npc out of range");
+  sim.batchCache.clear();
   const size_t nNeeds = needCount(w);
   Traveler t;
   t.residentId = residentId;
@@ -1214,6 +1334,7 @@ uint32_t importTraveler(Sim& sim, const Traveler& traveler, uint32_t entryPoint,
   auto& s = sim.s;
   if(entryPoint>=w.points.size() || goalPoint>=w.points.size())
     throw std::out_of_range("society core: importTraveler point out of range");
+  sim.batchCache.clear();
   const size_t nNeeds = needCount(w);
   uint32_t slot = NoNpc;
   if(!s.freeGuests.empty()) {
@@ -1314,6 +1435,7 @@ void returnHome(Sim& sim, uint32_t nativeSlot, const Traveler& traveler, uint32_
   auto& s = sim.s;
   if(nativeSlot>=w.npcs.size() || entryPoint>=w.points.size())
     throw std::out_of_range("society core: returnHome npc or point out of range");
+  sim.batchCache.clear();
   s.travelGoals.erase(nativeSlot);
   if(!s.needSince.empty()) {
     const size_t nNeeds = needCount(w);

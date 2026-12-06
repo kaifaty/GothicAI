@@ -529,6 +529,7 @@ void deserialize(Sim& sim, std::string_view bytes) {
   validateQueue(state,w,sim.config.decisions);
   sim.s = std::move(state);
   detail::rebuildPlaces(sim);
+  sim.batchCache.clear();
   sim.seed = seed;
   sim.drained = 0;
   }

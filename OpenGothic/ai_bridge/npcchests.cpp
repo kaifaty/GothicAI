@@ -11,13 +11,13 @@
 #include <rapidjson/writer.h>
 
 #include "game/inventory.h"
+#include "utils/ascii.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/waypoint.h"
 #include "world/world.h"
 
-#include "textcodec.h"
 
 namespace {
 
@@ -26,7 +26,7 @@ constexpr float HomeRange = 1500;  // cm: a chest nobody owns this close to a po
 std::string upper(std::string_view s) {
   std::string out(s);
   for(auto& c:out)
-    c = char(std::toupper(static_cast<unsigned char>(c)));
+    c = GothicText::asciiUpper(c);
   return out;
   }
 
@@ -69,7 +69,7 @@ void writeStart(World& world, Interactive& chest, rapidjson::Writer<rapidjson::S
     const auto id = script.findItemInstance(inst);
     if(!id)
       continue;
-    const auto name = TextCodec::toUtf8(script.itemNameForQuery(*id).value_or(""));
+    const auto name = script.itemNameForQuery(*id).value_or("");
     w.StartObject();
     w.Key("item");  w.String(inst.data(),rapidjson::SizeType(inst.size()));
     w.Key("name");  w.String(name.data(),rapidjson::SizeType(name.size()));
@@ -83,7 +83,7 @@ void writeItems(World& world, Interactive& chest, rapidjson::Writer<rapidjson::S
   w.StartArray();
   for(auto it = chest.inventory().iterator(Inventory::T_Ransack); it.isValid(); ++it) {
     const auto sym  = world.script().storyItemName(uint32_t(it->clsId()));
-    const auto name = TextCodec::toUtf8(it->displayName());
+    const auto name = it->displayName();
     w.StartObject();
     w.Key("item");  w.String(sym.data(),rapidjson::SizeType(sym.size()));
     w.Key("name");  w.String(name.data(),rapidjson::SizeType(name.size()));
