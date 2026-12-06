@@ -442,11 +442,13 @@ async def lore_cmd(args: argparse.Namespace) -> int:
         return 2
     people = lore.people_of(data.get("people", []), book)
     out = Path(args.out)
+    names_en = {}
     done: dict[str, list[dict[str, Any]]] = {}
     if await asyncio.to_thread(out.exists):
         kept = json.loads(await asyncio.to_thread(out.read_text, encoding="utf-8"))
         if kept.get("version") == lore.VERSION:
             done = dict(kept.get("npcs", {}))
+            names_en = kept.get("names_en", {})
     wanted = [n.upper() for n in args.who] if args.who else sorted(people)
     npcs = [n for n in wanted if graph.dialogs_of(n)]
     for n in npcs if args.who else []:
@@ -455,7 +457,10 @@ async def lore_cmd(args: argparse.Namespace) -> int:
     print(f"{len(npcs)} npc's with dialogs, {len([n for n in npcs if n in done])} done already", flush=True)
 
     def save(facts: dict[str, list[dict[str, Any]]]) -> None:
-        text = json.dumps(lore.file(world, facts, people), ensure_ascii=False, indent=1)
+        book_data = lore.file(world, facts, people)
+        if names_en:
+            book_data["names_en"] = names_en
+        text = json.dumps(book_data, ensure_ascii=False, indent=1)
         out.write_text(text, encoding="utf-8")
 
     llm = _backend(args)

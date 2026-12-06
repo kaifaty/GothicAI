@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Literal
 
 import httpx
 
-from .commands import Proc, child_env, latest_save, prepared_game_base, stock_game_home
+from .commands import Proc, child_env, latest_save, prepared_game_base, stock_game_home, stock_language
 from .state import SessionFile
 
 if TYPE_CHECKING:
@@ -184,6 +184,8 @@ class Supervisor:
                     except RuntimeError as error:
                         self.on_event(Event("prepare", "failed", str(error)))
                         return 1
+                    for service in self.services:
+                        service.env["GOTHIC_DUB_LANG"] = stock_language(program)
                     self.game = replace(self.game, cwd=stock_game_home(self.game.cwd, program))
                     if self.continue_after_prepare:
                         slot = latest_save(self.game.cwd, program)

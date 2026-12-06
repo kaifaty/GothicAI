@@ -39,6 +39,7 @@ CHECK_TEXT = "Да."
 # en-US voices)
 PREVIEW_TEXTS = {
     "ru": "Ты снова здесь. Значит, Иннос ещё не отвернулся от тебя. Слушай внимательно, у нас мало времени.",
+    "pl": "Znowu tu jesteś. Innos wciąż nad tobą czuwa. Słuchaj uważnie, mamy mało czasu.",
     "en": "You're back. So Innos hasn't turned away from you yet. Listen carefully, we don't have much time.",
 }
 
@@ -55,10 +56,10 @@ class InworldTTS:
         self,
         model: str = "inworld-tts-2",
         voice: str | None = None,
-        language: str = "ru-RU",
+        language: str | None = None,
         rate: str | int = 24000,
         delivery: str | None = None,
-        cache: str | Path = DEFAULT_CACHE,
+        cache: str | Path | None = None,
         base_url: str = "https://api.inworld.ai",
         api_key_env: str = "INWORLD_API_KEY",
         timeout: str | float = 10.0,
@@ -68,11 +69,15 @@ class InworldTTS:
     ) -> None:
         self.model = model
         self.voice = voice
-        self.language = language
+        lang = os.environ.get("GAME_LANG") or os.getenv("GOTHIC_DUB_LANG", "ru")
+        self.language = language or {"pl": "pl-PL", "ru": "ru-RU"}[lang]
         self.rate = int(rate)
         self.delivery = delivery  # STABLE / BALANCED / CREATIVE (TTS-2 only)
         self.timestamps = timestamps in (True, "1", "true", "yes")
-        self.cache = Path(cache)
+        default_cache = DEFAULT_CACHE
+        if self.language == "pl-PL":
+            default_cache = DEFAULT_CACHE.with_stem("inworld-voices-pl")
+        self.cache = Path(cache) if cache is not None else default_cache
         self.base_url = base_url.rstrip("/")
         self.api_key_env = api_key_env
         # npc's are often silent for minutes, and a new connection adds its TCP+TLS handshake (~0.25 s) to
@@ -108,7 +113,7 @@ class InworldTTS:
         (404). The free voice list is no such check: an account without credits still gets it, and the
         next line paid for a 402 round trip before the fallback spoke."""
         self._start_keeper()
-        check = self._body(CHECK_TEXT, CHECK_VOICE, "")
+        check = self._body("Tak." if self.language == "pl-PL" else CHECK_TEXT, CHECK_VOICE, "")
         resp = await self._request("POST", "/tts/v1/voice:stream", json=check)
         status, detail = resp.status_code, resp.text
         if status == 200 or (status == 404 and "Unknown voice" in detail):

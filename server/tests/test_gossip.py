@@ -18,6 +18,7 @@ from gothic_ai.chronicle import Chronicle
 from gothic_ai.crime_react import CrimeReact
 from gothic_ai.crimes import Crimes
 from gothic_ai.dialogue import DialogueManager, SceneLine
+from gothic_ai.gamedata import speech_instruction
 from gothic_ai.gossip import INSTRUCTIONS, GossipDesk
 from gothic_ai.journal import Journal
 from gothic_ai.llm import FakeBackend, FakeStep, ToolCall
@@ -271,7 +272,7 @@ async def test_scene_instead_of_a_silent_pass(tmp_path):
     ]
     # one call, with the two names for speakers
     ((instructions, request, tools),) = g.llm.calls
-    assert instructions == INSTRUCTIONS and g.llm.cache_keys == ["gossip"]
+    assert instructions == INSTRUCTIONS + "\n" + speech_instruction() and g.llm.cache_keys == ["gossip"]
     assert tools[0].parameters["properties"]["lines"]["items"]["properties"]["speaker"]["enum"] == [
         "Лобарт",
         "Хильда",

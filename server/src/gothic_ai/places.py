@@ -701,18 +701,17 @@ class PlaceBook:
             return place.entrances[0]
         return min(place.entrances, key=lambda e: math.dist(pos, e.pos))
 
-    def ways_in_ru(self, place: Place) -> str | None:
-        """Where its ways in are, by the places outside them: «вход — на ступенях на дороге от башни
-        Ксардаса»."""
+    def entrances_text(self, place: Place) -> str | None:
+        """Describe the entrances by the places outside them."""
         sides = []
         for e in place.entrances:
-            out = self.get(e.side) if e.side else None
-            sides.append(out.where_ru if out is not None else "с краю")
+            outside = self.get(e.side) if e.side else None
+            sides.append(outside.where_en if outside else "at the edge")
         if not sides:
             return None
-        return ("вход — " if len(sides) == 1 else "входы — ") + "; ".join(dict.fromkeys(sides))
+        return ("entrance: " if len(sides) == 1 else "entrances: ") + "; ".join(dict.fromkeys(sides))
 
-    def line_ru(
+    def description(
         self,
         place: Place,
         d_cm: float,
@@ -722,15 +721,14 @@ class PlaceBook:
         *,
         mine: bool = False,
     ) -> str:
-        """A place for the conversational model: «XARDAS_BANDITS — пещера бандитов…: пещера, 25 м, слева от
-        героя; вход — на ступенях…» (`mine`: «25 м от тебя»)."""
-        parts = [place.kind_ru, f"{max(1, round(d_cm / 100))} м" + (" от тебя" if mine else "")]
+        """Describe the distance, bearing relative to the hero, and entrances for the model."""
+        parts = [place.kind_en, f"{max(1, round(d_cm / 100))} m" + (" from you" if mine else "")]
         if hero is not None and ahead is not None and right is not None:
             way = self.way_in(place, hero)
             at = way.pos if way is not None else place.center
             if at is not None:
-                parts.append(SIDES[side_of(hero, ahead, right, at)])
-        text = f"{place.id} — {place.ru}: {', '.join(parts)}"
-        if ways := self.ways_in_ru(place):
+                parts.append(f"{side_of(hero, ahead, right, at)} relative to the hero")
+        text = f"{place.id} — {place.en}: {', '.join(parts)}"
+        if ways := self.entrances_text(place):
             text += f"; {ways}"
         return text

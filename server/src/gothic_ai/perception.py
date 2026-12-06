@@ -123,54 +123,54 @@ ROOMS = {  # whose room it is, by the scripts' room guilds
 
 # what someone does, by script state: of others (3rd person), of the npc itself (2nd person)
 DOING = {
-    "ZS_STAND_ARMSCROSSED": ("стоит, скрестив руки", "стоишь, скрестив руки"),
-    "ZS_STAND_GUARDING": ("стоит на страже", "стоишь на страже"),
-    "ZS_GUARD_PASSAGE": ("охраняет проход", "охраняешь проход"),
-    "ZS_STAND_EATING": ("ест", "ешь"),
-    "ZS_STAND_DRINKING": ("пьёт", "пьёшь"),
-    "ZS_STAND_SWEEPING": ("подметает", "подметаешь"),
-    "ZS_STAND_WP": ("стоит", "стоишь"),
-    "ZS_SIT_BENCH": ("сидит на скамье", "сидишь на скамье"),
-    "ZS_SIT_CHAIR": ("сидит на стуле", "сидишь на стуле"),
-    "ZS_SIT_THRONE": ("сидит на троне", "сидишь на троне"),
-    "ZS_SIT_CAMPFIRE": ("сидит у костра", "сидишь у костра"),
-    "ZS_SIT_GROUND": ("сидит на земле", "сидишь на земле"),
-    "ZS_SLEEP": ("спит", "спишь"),
-    "ZS_SLEEP_GROUND": ("спит на земле", "спишь на земле"),
-    "ZS_GOTOBED": ("спит", "спишь"),
-    "ZS_SMALLTALK": ("болтает", "болтаешь"),
-    "ZS_READ_BOOKSTAND": ("читает у книжной стойки", "читаешь у книжной стойки"),
-    "ZS_POTION_ALCHEMY": ("варит зелья", "варишь зелья"),
-    "ZS_PRACTICE_MAGIC": ("упражняется в магии", "упражняешься в магии"),
-    "ZS_PRACTICE_SWORD": ("упражняется с мечом", "упражняешься с мечом"),
-    "ZS_SMITH_FIRE": ("работает у горна", "работаешь у горна"),
-    "ZS_SMITH_ANVIL": ("куёт на наковальне", "куёшь на наковальне"),
-    "ZS_SMITH_COOL": ("закаляет клинок", "закаляешь клинок"),
-    "ZS_SMITH_SHARP": ("точит клинок", "точишь клинок"),
-    "ZS_COOK_CAULDRON": ("готовит у котла", "готовишь у котла"),
-    "ZS_COOK_STOVE": ("готовит у плиты", "готовишь у плиты"),
-    "ZS_COOK_PAN": ("жарит на сковороде", "жаришь на сковороде"),
-    "ZS_ROAST_SCAVENGER": ("жарит мясо", "жаришь мясо"),
-    "ZS_PICK_FIELD": ("работает в поле", "работаешь в поле"),
-    "ZS_PICK_FP": ("работает в поле", "работаешь в поле"),
-    "ZS_RAKE_FP": ("работает граблями", "работаешь граблями"),
-    "ZS_PICK_ORE": ("добывает руду", "добываешь руду"),
-    "ZS_RAKE_FIP": ("работает граблями", "работаешь граблями"),
-    "ZS_PRAY_INNOS": ("молится Инносу", "молишься Инносу"),
-    "ZS_PRAY_INNOS_FP": ("молится Инносу", "молишься Инносу"),
-    "ZS_PRAY_SLEEPER": ("молится Спящему", "молишься Спящему"),
-    "ZS_PLAY_LUTE": ("играет на лютне", "играешь на лютне"),
-    "ZS_STOMP_HERB": ("толчёт травы", "толчёшь травы"),
-    "ZS_SAW": ("пилит", "пилишь"),
-    "ZS_REPAIR_HUT": ("чинит хижину", "чинишь хижину"),
-    "ZS_WASH_FP": ("умывается", "умываешься"),
-    "ZS_TALK": ("разговаривает", "разговариваешь"),
-    "ZS_ATTACK": ("дерётся", "дерёшься"),
-    "ZS_FLEE": ("убегает", "убегаешь"),
-    "ZS_FOLLOW_PLAYER": ("идёт за героем", "идёшь за героем"),
-    "ZS_GUIDE_PLAYER": ("ведёт героя", "ведёшь героя"),
-    "ZS_UNCONSCIOUS": ("лежит без сознания", "лежишь без сознания"),
-    "ZS_DEAD": ("мёртв", "мёртв"),
+    "ZS_STAND_ARMSCROSSED": ("стоит, скрестив руки", "стоишь, скрестив руки", "stand with arms crossed"),
+    "ZS_STAND_GUARDING": ("стоит на страже", "стоишь на страже", "stand guard"),
+    "ZS_GUARD_PASSAGE": ("охраняет проход", "охраняешь проход", "guard the passage"),
+    "ZS_STAND_EATING": ("ест", "ешь", "eat"),
+    "ZS_STAND_DRINKING": ("пьёт", "пьёшь", "drink"),
+    "ZS_STAND_SWEEPING": ("подметает", "подметаешь", "sweep"),
+    "ZS_STAND_WP": ("стоит", "стоишь", "stand"),
+    "ZS_SIT_BENCH": ("сидит на скамье", "сидишь на скамье", "sit on a bench"),
+    "ZS_SIT_CHAIR": ("сидит на стуле", "сидишь на стуле", "sit on a chair"),
+    "ZS_SIT_THRONE": ("сидит на троне", "сидишь на троне", "sit on a throne"),
+    "ZS_SIT_CAMPFIRE": ("сидит у костра", "сидишь у костра", "sit at the campfire"),
+    "ZS_SIT_GROUND": ("сидит на земле", "сидишь на земле", "sit on the ground"),
+    "ZS_SLEEP": ("спит", "спишь", "sleep"),
+    "ZS_SLEEP_GROUND": ("спит на земле", "спишь на земле", "sleep on the ground"),
+    "ZS_GOTOBED": ("спит", "спишь", "sleep"),
+    "ZS_SMALLTALK": ("болтает", "болтаешь", "chat"),
+    "ZS_READ_BOOKSTAND": ("читает у книжной стойки", "читаешь у книжной стойки", "read at a bookstand"),
+    "ZS_POTION_ALCHEMY": ("варит зелья", "варишь зелья", "brew potions"),
+    "ZS_PRACTICE_MAGIC": ("упражняется в магии", "упражняешься в магии", "practice magic"),
+    "ZS_PRACTICE_SWORD": ("упражняется с мечом", "упражняешься с мечом", "practice swordplay"),
+    "ZS_SMITH_FIRE": ("работает у горна", "работаешь у горна", "work at the forge"),
+    "ZS_SMITH_ANVIL": ("куёт на наковальне", "куёшь на наковальне", "hammer at the anvil"),
+    "ZS_SMITH_COOL": ("закаляет клинок", "закаляешь клинок", "quench a blade"),
+    "ZS_SMITH_SHARP": ("точит клинок", "точишь клинок", "sharpen a blade"),
+    "ZS_COOK_CAULDRON": ("готовит у котла", "готовишь у котла", "cook at the cauldron"),
+    "ZS_COOK_STOVE": ("готовит у плиты", "готовишь у плиты", "cook at the stove"),
+    "ZS_COOK_PAN": ("жарит на сковороде", "жаришь на сковороде", "cook in a pan"),
+    "ZS_ROAST_SCAVENGER": ("жарит мясо", "жаришь мясо", "roast meat"),
+    "ZS_PICK_FIELD": ("работает в поле", "работаешь в поле", "work in the field"),
+    "ZS_PICK_FP": ("работает в поле", "работаешь в поле", "work in the field"),
+    "ZS_RAKE_FP": ("работает граблями", "работаешь граблями", "rake"),
+    "ZS_PICK_ORE": ("добывает руду", "добываешь руду", "mine ore"),
+    "ZS_RAKE_FIP": ("работает граблями", "работаешь граблями", "rake"),
+    "ZS_PRAY_INNOS": ("молится Инносу", "молишься Инносу", "pray to Innos"),
+    "ZS_PRAY_INNOS_FP": ("молится Инносу", "молишься Инносу", "pray to Innos"),
+    "ZS_PRAY_SLEEPER": ("молится Спящему", "молишься Спящему", "pray to the Sleeper"),
+    "ZS_PLAY_LUTE": ("играет на лютне", "играешь на лютне", "play the lute"),
+    "ZS_STOMP_HERB": ("толчёт травы", "толчёшь травы", "grind herbs"),
+    "ZS_SAW": ("пилит", "пилишь", "saw wood"),
+    "ZS_REPAIR_HUT": ("чинит хижину", "чинишь хижину", "repair a hut"),
+    "ZS_WASH_FP": ("умывается", "умываешься", "wash"),
+    "ZS_TALK": ("разговаривает", "разговариваешь", "talk"),
+    "ZS_ATTACK": ("дерётся", "дерёшься", "fight"),
+    "ZS_FLEE": ("убегает", "убегаешь", "flee"),
+    "ZS_FOLLOW_PLAYER": ("идёт за героем", "идёшь за героем", "follow the hero"),
+    "ZS_GUIDE_PLAYER": ("ведёт героя", "ведёшь героя", "guide the hero"),
+    "ZS_UNCONSCIOUS": ("лежит без сознания", "лежишь без сознания", "lie unconscious"),
+    "ZS_DEAD": ("мёртв", "мёртв", "lie dead"),
 }
 BODY = {  # by the body, when the state says nothing
     "walk": ("идёт", "идёшь"),
@@ -359,7 +359,7 @@ class PerceptionDesk:
             where = [f"{_m(trace.distance)} м"]
             place = self.places.of(trace.waypoint) if self.places is not None and trace.waypoint else None
             if place is not None:
-                where.append(place.where_ru)
+                where.append(place.where_en)
             elif trace.waypoint:
                 where.append(f"у точки {trace.waypoint}")
             if trace.hero_cm is not None and trace.hero_cm <= AT_FEET_CM:
@@ -403,24 +403,24 @@ class PerceptionDesk:
         return self.places.of(view.waypoint, view.nearest_waypoint) if self.places is not None else None
 
     def _place(self, view: NpcView) -> str:
-        roof = "под крышей" if view.indoors else "под открытым небом"
-        if view.indoors and view.room_guild in ROOMS:
-            roof += f" (это помещение {ROOMS[view.room_guild]})"
+        roof = "indoors" if view.indoors else "outdoors"
+        if view.indoors and view.room_guild in _EN_ROOMS:
+            roof += f" (in the {_EN_ROOMS[view.room_guild]} quarters)"
         if (place := self.place(view)) is not None:
-            line = f"Ты {place.where_ru}, {roof}."
+            line = f"You are {place.where_en}, {roof}."
         else:
             wp = view.waypoint or view.nearest_waypoint
-            line = f"Ты {roof}" + (f", у точки {wp}" if wp else "") + "."
-        if view.state in DOING:  # what it does, said as one says it; else what it uses
-            line += f" Ты {DOING[view.state][1]}."
+            line = f"You are {roof}" + (f", at waypoint {wp}" if wp else "") + "."
+        if view.state in DOING:
+            line += f" You {DOING[view.state][2]}."
         elif view.body == "mob" and view.mob:
-            line += f" Ты занят: {view.mob}."
-        elif doing := _doing(view.state, view.body, 1):
-            line += f" Ты {doing}."
+            line += f" You are using {view.mob}."
+        elif view.body in BODY:
+            line += f" Current movement: {view.body}."
         if view.weapon in WEAPON:
-            line += " Твоё оружие наготове." if view.weapon != "magic" else " Ты держишь заклинание наготове."
+            line += " Your spell is ready." if view.weapon == "magic" else " Your weapon is ready."
         if view.in_hands:
-            line += f" В руках у тебя: {view.in_hands.name}."
+            line += f" In your hands: {view.in_hands.name}."
         return line
 
     def _hero(self, view: NpcView, snap: Snapshot | None) -> str | None:

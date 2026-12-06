@@ -26,6 +26,7 @@ SECRETS_FILE = "secrets.toml"
 # variables of the repository's `.env` (see .env.example) and the settings they become
 ENV_KEYS = {
     "GOTHIC_DIR": "game.dir",
+    "GAME_LANG": "game.language",
     "OPENGOTHIC_GAME": "game.profile",
     "GOTHIC_AI_CHAT_SCALE": "game.chat_scale",
     "GOTHIC_AI_LLM": "llm.backend",
@@ -58,6 +59,9 @@ class _Section(BaseModel):
 
 
 class GameSettings(_Section):
+    language: Literal["ru", "pl"] | None = Field(
+        None, title="Язык разговора", description="Пусто: язык издания Gothic II"
+    )
     dir: Path | None = Field(
         None, title="Папка игры",
         description="Каталог настроек с готовой базой; для первого импорта — установленная Gothic II",
@@ -267,6 +271,7 @@ class Settings(_Section):
 class Secrets(_Section):
     openai_api_key: str | None = Field(None, title="Ключ OpenAI", json_schema_extra={"secret": True})
     inworld_api_key: str | None = Field(None, title="Ключ Inworld", json_schema_extra={"secret": True})
+    tripo_api_key: str | None = Field(None, title="Ключ Tripo", json_schema_extra={"secret": True})
 
 
 @dataclass

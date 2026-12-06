@@ -326,6 +326,10 @@ class Fact:
     ru: str
     en: str
 
+    @property
+    def text(self) -> str:
+        return self.en or self.ru  # Older world packs may supply only the original text.
+
 
 def npc_pos(
     npc: str, link: GameLink, book: PlaceBook | None, desk: PerceptionDesk | None
@@ -387,6 +391,7 @@ class Lore:
             if isinstance(f, dict) and f.get("ru")
         ]
         self.names: dict[str, str] = {k.upper(): str(v) for k, v in data.get("names", {}).items()}
+        self.names_en = {k.upper(): str(v) for k, v in data.get("names_en", {}).items()}
 
     @classmethod
     def load(
@@ -462,8 +467,8 @@ class Lore:
                 shown.append((d, f))
         if not shown:
             return None
-        lines = [f"- {f.ru}" for _, f in sorted(shown, key=lambda df: df[0])[:SHOWN_MAX]]
-        return "Что ты знаешь о местах и людях вокруг:\n" + "\n".join(lines)
+        lines = [f"- {f.text}" for _, f in sorted(shown, key=lambda df: df[0])[:SHOWN_MAX]]
+        return "What you know about nearby places and people:\n" + "\n".join(lines)
 
     def recall(self, npc: str, query: str) -> str | None:
         """Its facts the query's words meet, of their places' names too."""
@@ -472,14 +477,14 @@ class Lore:
             return None
         scored = []
         for i, f in enumerate(self.known(npc)):
-            text = f.ru
+            text = f"{f.text} {f.ru}"
             if self.book is not None and f.place and (p := self.book.get(f.place)) is not None:
-                text += " " + p.ru
+                text += f" {p.en} {p.ru}"
             score = len(words & roots(text))
             if score:
                 scored.append((-score, i, f))
         if not scored:
             return None
-        return "Ты знаешь о местах и людях:\n" + "\n".join(
-            f"- {f.ru}" for _, _, f in sorted(scored)[:RECALLED]
+        return "You know this about local places and people:\n" + "\n".join(
+            f"- {f.text}" for _, _, f in sorted(scored)[:RECALLED]
         )

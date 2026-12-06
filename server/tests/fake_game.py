@@ -641,7 +641,7 @@ class ClaimScript:
         allowed: Collection[str] | None = None,
         cache_key: str | None = None,
     ) -> AsyncIterator[LLMEvent]:
-        if self.others is not None and self.only is not None and f"по имени {self.only}" not in instructions:
+        if self.others is not None and self.only is not None and f"You are {self.only}," not in instructions:
             async for event in self.others.stream(
                 instructions=instructions,
                 messages=messages,

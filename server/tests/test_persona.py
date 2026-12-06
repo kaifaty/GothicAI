@@ -93,7 +93,7 @@ def test_the_voice_order(game_dir):
     assert personas.get("VLK_1_NOBODY", "Никто").voice == DEFAULT_VOICE
     # the card still makes the persona, as before
     p = personas.get(TRADER, "Маттео")
-    assert cards[TRADER].ru in p.instructions and p.traits == "A proud, tight-fisted market trader."
+    assert cards[TRADER].en in p.instructions and p.traits == "A proud, tight-fisted market trader."
     assert "Реплика matteo номер" in p.instructions  # with its own lines
 
 
@@ -252,21 +252,21 @@ def test_brief_labels_the_card_as_its_own(game_dir):
     cards = {TRADER: _card(TRADER, "Маттео"), BABERA: _card(BABERA, "Бабера")}
     personas = PersonaProvider(game_dir, cards)
     brief = personas.brief(TRADER, "Маттео").split("\n")
-    assert brief[0] == "Карточка Маттео (написана для него самого: «ты» — это Маттео):"
-    assert brief[1] == cards[TRADER].ru and brief[2] == cards[TRADER].traits_ru()
-    assert brief[3] == "Так Маттео говорит в игре:"
+    assert brief[0] == "Character card for Маттео (“you” refers to Маттео):"
+    assert brief[1] == cards[TRADER].en and brief[2] == cards[TRADER].traits_en()
+    assert brief[3] == "Examples of Маттео's speech:"
     samples = brief[4:]
     assert len(samples) == BRIEF_SAMPLES and all(s.startswith("- Реплика matteo номер") for s in samples)
     assert personas.brief(TRADER, "Маттео") == "\n".join(brief)  # the same every time: the prompt caches
 
-    assert personas.brief(BABERA, "Бабера").startswith("Карточка Бабера (написана для неё самой: «ты» —")
+    assert personas.brief(BABERA, "Бабера").startswith("Character card for Бабера (“you” refers to Бабера):")
     assert "Что нового?" not in personas.brief(BABERA, "Бабера")  # not the hero's line
     # no card, no game: its name only; a hand-written biography goes first
     assert PersonaProvider(None, {}).brief(VINO, "Вино").split("\n") == [
-        "Карточка Вино (написана для него самого: «ты» — это Вино):",
-        "Ты — Вино, житель острова Хоринис.",
+        "Character card for Вино (“you” refers to Вино):",
+        "You are Вино, a resident of Khorinis.",
     ]
-    assert "некромант" in PersonaProvider(None, {}).brief("NONE_100_XARDAS", "Ксардас")
+    assert "necromancer" in PersonaProvider(None, {}).brief("NONE_100_XARDAS", "Ксардас")
 
 
 async def test_the_tts_gets_each_npcs_own_voice(game_dir):

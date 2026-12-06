@@ -394,7 +394,8 @@ class Control:
         config = self._config()
         if not config.settings.voice.enabled:
             raise RequestError("Голосовой ввод выключен в настройках")
-        layout, ports = self._tool_layout(config), Ports.free()
+        program = await asyncio.to_thread(checks.preview_program, config)
+        layout, ports = self._tool_layout(config, program), Ports.free()
         argv = self._server_argv(layout, "voice-test", "--json", "--seconds", f"{seconds:g}")
         argv += ["--asr-url", f"ws://127.0.0.1:{ports.asr}"]
         if config.settings.voice.mic_device:
@@ -410,7 +411,8 @@ class Control:
                     result.update(msg)
 
         async with self._service_for_test(config, layout, ports, "asr"):
-            await _run("voice-test", argv, stdout=line)
+            env = {"GAME_LANG": checks.conversation_language(config, program)}
+            await _run("voice-test", argv, env=env, stdout=line)
         if "error" in result or "text" not in result:
             raise RequestError(result.get("error", "Проверка не удалась: voice-test ничего не ответил"))
         return result
@@ -420,8 +422,11 @@ class Control:
         config = self._config()
         if not config.settings.tts.enabled:
             raise RequestError("Озвучка выключена в настройках")
-        layout, ports = self._tool_layout(config), Ports.free()
+        program = await asyncio.to_thread(checks.preview_program, config)
+        layout, ports = self._tool_layout(config, program), Ports.free()
         argv = self._server_argv(layout, "speech-test", "--json", "--tts-url", f"ws://127.0.0.1:{ports.tts}")
+        if checks.conversation_language(config, program) == "pl":
+            argv += ["--text", "Czekałem na ciebie. Musimy porozmawiać."]
         if config.settings.game.dir:
             argv += ["--game-dir", str(config.settings.game.dir)]
         out: list[str] = []
@@ -435,11 +440,12 @@ class Control:
             raise RequestError(result["error"])
         return result
 
-    def _tool_layout(self, config: Config) -> Layout:
+    def _tool_layout(self, config: Config, program: str | None = None) -> Layout:
         """The repository and uv are enough for the checks: the game need not be built yet."""
         repo, uv = tools(config)
         game_dir = config.settings.game.dir or Path()
-        return Layout(repo, uv, Path(), game_dir, config.settings.paths.game_home or GAME_HOME)
+        return Layout(repo, uv, Path(), game_dir, config.settings.paths.game_home or GAME_HOME,
+                      stock_program=program)
 
     @staticmethod
     def _server_argv(layout: Layout, *args: str) -> list[str]:

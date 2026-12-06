@@ -10,12 +10,12 @@ import os
 import sys
 from pathlib import Path
 
-from . import originals
+from . import base, originals
 from .audio import to_wav
 from .loudness import TARGET_LUFS, Leveler
 from .providers import PROVIDERS, TtsError, TtsProvider, Voice, make_provider
 from .providers.inworld import InworldTTS
-from .service import DEFAULT_ORIGINAL_VOICES, ORIGINAL_SAMPLES, TtsService, load_original_voices
+from .service import DEFAULT_ORIGINAL_VOICES, ORIGINAL_SAMPLES, TtsService, dub_language, load_original_voices
 from .synthesizer import Synthesizer
 
 log = logging.getLogger("gothic_tts")
@@ -131,7 +131,7 @@ async def clone_originals(args: argparse.Namespace) -> int:
             try:
                 audio = await asyncio.to_thread(Path(voice.sample).read_bytes)
                 digest = hashlib.sha1(audio).hexdigest()[:16]
-                expected = ORIGINAL_SAMPLES.get(cid)
+                expected = ORIGINAL_SAMPLES.get(cid) if dub_language() == "ru" else None
                 if expected is not None and digest != expected:
                     log.warning(
                         "original voice %s sample hash %s differs from expected %s; "
@@ -208,12 +208,12 @@ def main() -> None:
     p.add_argument("--port", type=int, default=47820)
     p.add_argument("--no-warmup", action="store_true")
     p.add_argument("--game-dir", type=Path, help="Gothic II folder for automatic original voice preparation")
-    p.add_argument("--original-voices-dir", type=Path, default=DEFAULT_ORIGINAL_VOICES)
+    p.add_argument("--original-voices-dir", type=Path)
     p.add_argument("--no-original-voices", action="store_true")
     _add_provider_args(p)
 
     p = sub.add_parser("clone-originals", help="prepare the original game voices in Inworld")
-    p.add_argument("--dir", type=Path, default=DEFAULT_ORIGINAL_VOICES)
+    p.add_argument("--dir", type=Path)
     p.add_argument("--game-dir", type=Path, help="Gothic II folder for original voice snapshots")
     p.add_argument("ids", metavar="ID", nargs="*")
 
@@ -230,6 +230,21 @@ def main() -> None:
     _add_provider_args(p)
 
     args = parser.parse_args()
+    if args.command in ("serve", "clone-originals"):
+        # Standalone CLI use has no launcher to supply the installed dub.
+        if args.game_dir and not os.getenv("GOTHIC_DUB_LANG"):
+            try:
+                with base.resolve(args.game_dir) as selected:
+                    catalog = "definitions/native-catalog.json"
+                    profile = selected.json(catalog).get("profile") if selected.has_file(catalog) else None
+                    os.environ["GOTHIC_DUB_LANG"] = "pl" if profile == "gothic2-notr-pl" else "ru"
+            except RuntimeError as err:
+                log.debug("Game edition unavailable: %s", err)
+        default_dir = DEFAULT_ORIGINAL_VOICES / "pl" if dub_language() == "pl" else DEFAULT_ORIGINAL_VOICES
+        if args.command == "serve":
+            args.original_voices_dir = args.original_voices_dir or default_dir
+        else:
+            args.dir = args.dir or default_dir
     logging.basicConfig(
         level=logging.DEBUG if args.verbose else logging.INFO,
         format="%(asctime)s %(levelname).1s %(name)s: %(message)s",

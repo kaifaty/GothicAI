@@ -27,7 +27,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from .gamedata.storygraph import QUEST_STATES, Expr, Node, Quest, StoryGraph, walk
-from .npc_tools import guild_name
 from .validator import Patches
 
 if TYPE_CHECKING:
@@ -62,11 +61,17 @@ AMBIENT = {
 _AMBIENT_ID = re.compile(r"DIA_(?:ADDON_)?([A-Z_]+?)_(\d+)_")
 _WORDS = re.compile(r"\w+")
 
+GUILD_ROLES = (
+    "unaffiliated", "paladin", "militia member", "citizen", "Fire Mage", "novice",
+    "dragon hunter", "mercenary", "farmer", "bandit", "convict", "Seeker",
+    "local resident", "pirate", "Water Mage",
+)
+
 STATE_WORDS = {
-    "running": "идёт",
-    "success": "выполнено",
-    "failed": "провалено",
-    "obsolete": "больше не нужно",
+    "running": "in progress",
+    "success": "completed",
+    "failed": "failed",
+    "obsolete": "obsolete",
 }
 
 TOLD_MAX, OPEN_MAX, QUESTS_MAX, RUMORS_MAX = 10, 12, 6, 2
@@ -251,7 +256,7 @@ class Atoms:
                     self.add(graph, graph.functions.get(fn, {}).get("body"), seen)
 
 
-Line = tuple[str, str, bool]  # who ("Ты" | "Герой" | "Кто-то"), subtitle, said for sure
+Line = tuple[str, str, bool]  # who ("You" | "Hero" | "Someone"), subtitle, said for sure
 
 
 @dataclass
@@ -267,7 +272,7 @@ class Topic:
 
     def said(self) -> str:
         """What the npc says for sure: no lines that wait for the hero's items, guild, the time..."""
-        return " ".join(text for who, text, sure in self.lines if who == "Ты" and sure)
+        return " ".join(text for who, text, sure in self.lines if who == "You" and sure)
 
 
 @dataclass
@@ -361,7 +366,7 @@ class Knowledge:
         if not scored:
             return None
         parts = [_recall_text(t) for _, _, t in sorted(scored, key=lambda s: (s[0], s[1]))]
-        return "Ты знаешь:\n" + "\n\n".join(parts[:RECALL_NODES])
+        return "You know:\n" + "\n\n".join(parts[:RECALL_NODES])
 
     # --- the index ----------------------------------------------------------------------------
 
@@ -446,7 +451,7 @@ class Knowledge:
             for t in topics
             if "_STANDARD" in t.node.id
             for who, text, sure in t.lines
-            if who == "Ты"
+            if who == "You"
         ]
         rumors = list(dict.fromkeys(text for _, text in sorted(news, key=lambda n: n[0])))
         return View(
@@ -519,53 +524,54 @@ def brief(view: View) -> str:
     """The gist for the situation: kept short, the topics in full come through recall."""
     chapter = view.state.chapter
     out = [
-        "Что ты знаешь"
-        + (f" (сейчас глава {chapter}; что будет дальше, ты не знаешь)" if chapter else "")
+        "What you know"
+        + (f" (chapter {chapter}; you do not know what happens next)" if chapter else "")
         + ":"
     ]
     if view.guild:
-        out.append(f"Ты — {guild_name(view.guild)}.")
+        role = GUILD_ROLES[view.guild] if 0 <= view.guild < len(GUILD_ROLES) else "creature"
+        out.append(f"Your role: {role}.")
     if view.told:
-        out.append("Ты уже говорил с героем (он это слышал):")
+        out.append("Things you have already told the hero:")
         out += [_topic_line(t, GIST_TOLD) for t in view.told[:TOLD_MAX]]
     if view.open:
-        out.append("Если герой спросит или скажет такое, тебе есть что ответить:")
+        out.append("Topics you can discuss if the hero brings them up:")
         topics = [t for t in view.open if t.sure or t.node.description]  # what it might start: unsaid
         out += [_topic_line(t, GIST_OPEN) for t in topics[:OPEN_MAX]]
     if view.quests:
-        out.append("Дела, о которых ты знаешь:")
+        out.append("Quests you know about:")
         for title, word, gist in view.quests:
-            out.append(f"- «{title}»: {word}" + (f". Суть: {gist}" if gist else ""))
+            out.append(f"- «{title}»: {word}" + (f". Details: {gist}" if gist else ""))
     if view.rumors:
-        out.append("Что говорят вокруг: " + " ".join(f"«{r}»" for r in view.rumors))
+        out.append("Local rumors: " + " ".join(f"«{r}»" for r in view.rumors))
     if len(out) == 1:
-        return out[0] + " ничего особенного, только то, что видишь вокруг."
-    out.append("Подробности тем — через recall.")
+        return out[0] + " only what you can see around you."
+    out.append("Use recall for more detail.")
     return "\n".join(out)
 
 
 def _topic_line(topic: Topic, limit: int) -> str:
     node = topic.node
-    head = f"«{_asked(node)}»" if node.description else "(ты заговариваешь сам)"
+    head = f"«{_asked(node)}»" if node.description else "(you start the conversation)"
     said = topic.said() if topic.sure else ""
     return f"- {head} — {_cut(said, limit)}" if said else f"- {head}"
 
 
 def _recall_text(topic: Topic) -> str:
     node = topic.node
-    kind = "герой это уже слышал от тебя" if topic.told else "ты можешь это рассказать"
+    kind = "the hero has already heard this from you" if topic.told else "you can tell the hero this"
     if node.npc == AMBIENT_NPC:
-        kind = "так говорят такие, как ты"
-    head = f"[«{_asked(node)}» — {kind}]" if node.description else f"[ты заговариваешь сам — {kind}]"
+        kind = "people like you say this"
+    head = f"[«{_asked(node)}» — {kind}]" if node.description else f"[you start the conversation — {kind}]"
     lines = [f"{who}: «{text}»" for who, text, _ in topic.lines]
     for choice, said in topic.choices:
         words = [
-            f"«{text}»" if who == "Ты" else f"{who}: «{text}»"
+            f"«{text}»" if who == "You" else f"{who}: «{text}»"
             for who, text, _ in said
-            if not (who == "Герой" and text == choice.description)
+            if not (who == "Hero" and text == choice.description)
         ]
         if words:
-            lines.append(f"Если герой ответит «{choice.description}», ты: " + " ".join(words))
+            lines.append(f"If the hero answers «{choice.description}», you say: " + " ".join(words))
     return _cut(head + "\n" + "\n".join(lines), RECALL_NODE_CHARS)
 
 
@@ -589,10 +595,10 @@ def _lines(node: Node, partial: Partial) -> list[Line]:
 def _speaker(e: Any) -> str:
     match e:
         case ["inst", "OTHER" | "HERO"]:
-            return "Герой"
+            return "Hero"
         case ["inst", "SELF"]:
-            return "Ты"
-    return "Кто-то"
+            return "You"
+    return "Someone"
 
 
 def _asked(node: Node) -> str:
