@@ -191,14 +191,7 @@ void emitVsmCutCluster(const VsmCutCluster c) {
     payload[at] = uvec4(inst.instanceId, c.pagedMeshletId, inst.bucketId, (commandId << 16u) | (entry & 0x1FFFu));
     }
   }
-
-void main() {
-  const uint cutCount = min(bvhIndirect[7], vsmCutClusters.length());
-  const uint stride = gl_NumWorkGroups.x * 64u;
-  for(uint idx = gl_GlobalInvocationID.x; idx < cutCount; idx += stride)
-    emitVsmCutCluster(vsmCutClusters[idx]);
-  }
-#else
+#endif
 
 void evalOneCluster(const uint pagedInstIdx,
                     const PagedInstance inst,
@@ -320,6 +313,17 @@ void evalOneCluster(const uint pagedInstIdx,
 
   const uint pagedMeshletId = CLUSTER_PAGE_FLAG_BIT | ((poolSlot & 0x1FFFFFu) << 10u) | (localIdx & 0x3FFu);
 #if defined(VSM)
+#if defined(VSM_EMIT)
+  // Overflow fallback: vsmCutClusters[] exceeded capacity during demand pass, so emit admitted
+  // pairs directly from visibleLeaves[] without dropping any admitted shadow caster.
+  VsmCutCluster rec;
+  rec.pagedInstIdx   = pagedInstIdx;
+  rec.pagedMeshletId = pagedMeshletId;
+  rec.reserved0      = 0u;
+  rec.reserved1      = 0u;
+  rec.bounds         = bounds;
+  emitVsmCutCluster(rec);
+#else
   // Pass 0 (count demand) + cache hitting cut clusters for Pass 1 (VSM_EMIT).
   const uvec2 slice = vsmInstSlice[pagedInstIdx];
   const bool useSlice = (slice.x != INVALID_INDEX);
@@ -362,8 +366,13 @@ void evalOneCluster(const uint pagedInstIdx,
       vsmCutClusters[at] = rec;
       const uint groups = min(((at + 1u) + 63u) >> 6u, push.maxGroupsX);
       atomicMax(bvhIndirect[4], groups);
+      } else {
+      // Cache overflow -> flag fallback to full visibleLeaves[] scan in VSM_EMIT.
+      atomicMax(bvhIndirect[9], 1u);
+      atomicMax(bvhIndirect[4], bvhIndirect[0]);
       }
     }
+#endif
 #else
   if((push.flags & 1u) != 0u && globalPageId < pagePriority.length())
     atomicOr(pagePriority[globalPageId], 0x80000000u);
@@ -405,6 +414,16 @@ void evalLeafCluster(const uvec4 lf, const uint ci, const bool forceL0, const bo
   }
 
 void main() {
+#if defined(VSM) && defined(VSM_EMIT)
+  if(bvhIndirect[9] == 0u) {
+    const uint cutCount = min(bvhIndirect[7], vsmCutClusters.length());
+    const uint stride = gl_NumWorkGroups.x * 64u;
+    for(uint idx = gl_GlobalInvocationID.x; idx < cutCount; idx += stride)
+      emitVsmCutCluster(vsmCutClusters[idx]);
+    return;
+    }
+#endif
+
   const bool forceL0  = !(push.lodHeight > 0.0) || !(abs(push.lodProjection) > 0.0) || !(push.lodPx > 0.0);
   const bool forceTop = !forceL0 && (floatBitsToUint(push.lodPx) == INFINITY_BITS);
   const uint leafCount = min(bvhIndirect[3], visibleLeaves.length());
@@ -434,4 +453,3 @@ void main() {
       evalLeafCluster(lf, ci, forceL0, forceTop);
     }
   }
-#endif

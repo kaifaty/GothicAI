@@ -235,13 +235,13 @@ void ClusterPagePool::ensureDummyBuffers() const {
   dummySsbo_ = Resources::device().ssbo(zero, sizeof(zero));
   }
 
-void ClusterPagePool::ensureBvhScratchBuffers(bool forVsm) {
+void ClusterPagePool::ensureBvhScratchBuffers(bool forVsm, uint32_t minVsmCuts) {
   auto& device = Resources::device();
   if(bvhIndirectGpu_.isEmpty()) {
     const uint32_t initCtrl[16] = {
       0u, 1u, 1u, 0u, // [0..2] eval dispatchIndirect, [3] leafCount
       0u, 1u, 1u, 0u, // [4..6] vsmEmit dispatchIndirect, [7] vsmCutCount
-      0u, 0u, 0u, 0u, // [8] vsmInstPagesCursor
+      0u, 0u, 0u, 0u, // [8] vsmInstPagesCursor, [9] vsmCutOverflow
       0u, 0u, 0u, 0u,
       };
     bvhIndirectZeroGpu_ = device.ssbo(initCtrl, sizeof(initCtrl));
@@ -259,9 +259,11 @@ void ClusterPagePool::ensureBvhScratchBuffers(bool forVsm) {
     constexpr size_t MaxVsmInstPages = 262144u; // 1 MiB
     if(vsmInstPagesGpu_.isEmpty())
       vsmInstPagesGpu_ = device.ssbo(BufferHeap::Device, Uninitialized, MaxVsmInstPages * sizeof(uint32_t));
-    constexpr size_t MaxVsmCutClusters = 262144u; // 8 MiB
-    if(vsmCutClustersGpu_.isEmpty())
-      vsmCutClustersGpu_ = device.ssbo(BufferHeap::Device, Uninitialized, MaxVsmCutClusters * 32u);
+    const size_t cutBytes = std::max<size_t>(262144u, size_t(minVsmCuts)) * 32u;
+    if(vsmCutClustersGpu_.byteSize() < cutBytes) {
+      Resources::recycle(std::move(vsmCutClustersGpu_));
+      vsmCutClustersGpu_ = device.ssbo(BufferHeap::Device, Uninitialized, cutBytes);
+      }
     }
   }
 
@@ -1112,7 +1114,7 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
   const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
 
   if(useBvh) {
-    ensureBvhScratchBuffers(true);
+    ensureBvhScratchBuffers(true, pairCap);
     struct BvhPush {
       uint32_t instCount;
       float    znear;

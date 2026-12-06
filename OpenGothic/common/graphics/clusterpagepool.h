@@ -413,7 +413,7 @@ class ClusterPagePool final {
 
     void unregisterAsset(uint32_t assetId);
     void ensureDummyBuffers() const;
-    void ensureBvhScratchBuffers(bool forVsm);
+    void ensureBvhScratchBuffers(bool forVsm, uint32_t minVsmCuts = 0u);
     void ensurePoolCapacity(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint32_t neededSlots);
     void ioWorkerLoop();
     void stopIoWorker();
