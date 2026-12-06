@@ -244,6 +244,9 @@ struct WorldView::LandscapeStreaming {
     bool     nearPriority     = false;
     bool     retryCurrentFile = false;
     bool     isFarTile        = false;
+    // A Far cell of a live far tile in Detail mode: its tile waits for it, so it is packed with Near
+    // priority, but a failure does not mark it nearFailed.
+    bool     swapPriority     = false;
     };
   struct Chunk {
     std::unique_ptr<Landscape>   gpu;
@@ -408,6 +411,14 @@ struct WorldView::LandscapeStreaming {
     return tile.mode==FarTileMode::Detail || tile.failed;
     }
 
+  // A Far cell its live far tile is waiting for before it can give way (see farTileSwapReady).
+  bool swapCritical(size_t i) const {
+    if(!cellManagedByFarTile(i) || residency.desired(i)==ChunkResidency::State::Outside)
+      return false;
+    const auto& tile = farTiles->tile(farTiles->tileOfCell(i));
+    return tile.gpu!=nullptr && (tile.mode==FarTileMode::Detail || tile.failed);
+    }
+
   void releaseTile(size_t ti, bool immediateSeamCommit) {
     auto& tile = farTiles->tile(ti);
     tile.queuedRelease = false;
@@ -428,12 +439,13 @@ struct WorldView::LandscapeStreaming {
     return packed;
     }
 
-  void enqueueCellJobLocked(size_t i, bool nearPriority, bool retry) {
+  void enqueueCellJobLocked(size_t i, bool nearPriority, bool retry, bool swapPriority = false) {
     if(chunks[i].queued) {
-      if(nearPriority) {
+      if(nearPriority || swapPriority) {
         for(auto& j : jobs)
           if(!j.isFarTile && j.index==i) {
-            j.nearPriority = true;
+            j.nearPriority = j.nearPriority || nearPriority;
+            j.swapPriority = j.swapPriority || swapPriority;
             wake.notify_all();
             break;
             }
@@ -441,8 +453,8 @@ struct WorldView::LandscapeStreaming {
       return;
       }
     chunks[i].queued = true;
-    jobs.push_back({i,++chunks[i].generation,nearPriority,retry,false});
-    if(nearPriority)
+    jobs.push_back({i,++chunks[i].generation,nearPriority,retry,false,swapPriority});
+    if(nearPriority || swapPriority)
       wake.notify_all();
     else
       wake.notify_one();
@@ -472,21 +484,15 @@ struct WorldView::LandscapeStreaming {
     auto& tile = farTiles->tile(ti);
     if(!tile.gpu || (tile.mode!=FarTileMode::Detail && !tile.failed))
       return;
-    bool allReady = true, anyNear = false, allNearReady = true;
+    std::vector<FarTileChildState> children;
+    children.reserve(farTiles->cellsOf(ti).size());
     for(const uint32_t c : farTiles->cellsOf(ti)) {
-      const auto st = residency.desired(c);
-      if(st==ChunkResidency::State::Outside)
-        continue;
-      const bool ready = chunks[c].gpu!=nullptr || chunks[c].failed;
-      if(!ready)
-        allReady = false;
-      if(st==ChunkResidency::State::Near) {
-        anyNear = true;
-        if(!ready)
-          allNearReady = false;
-        }
+      FarTileChildState s;
+      s.outside = residency.desired(c)==ChunkResidency::State::Outside;
+      s.ready   = chunks[c].gpu!=nullptr || chunks[c].failed;
+      children.push_back(s);
       }
-    if(allReady || (anyNear && allNearReady)) {
+    if(farTileSwapReady(children)) {
       releaseTile(ti,true);
       revealTileCells(ti);
       }
@@ -559,10 +565,9 @@ struct WorldView::LandscapeStreaming {
         tile.queued = false;
         takeReadyTile(tile);
         }
-        if(immediate && tile.gpu) {
-          releaseTile(ti,true);
-          revealTileCells(ti);
-          }
+        // A live tile stays until every non-Outside cell is published, also after a teleport:
+        // its Far cells were never resident, so dropping it early would show holes.
+        const bool swapPending = tile.gpu!=nullptr;
         for(const uint32_t c : farTiles->cellsOf(ti)) {
           const auto st = residency.desired(c);
           if(st==ChunkResidency::State::Outside) {
@@ -597,7 +602,7 @@ struct WorldView::LandscapeStreaming {
                   }
                 }
               else if(!chunks[c].failed && !chunks[c].ready) {
-                enqueueCellJobLocked(c,false,false);
+                enqueueCellJobLocked(c,false,false,swapPending);
                 }
               }
             }
@@ -707,7 +712,7 @@ struct WorldView::LandscapeStreaming {
 
   bool hasNearJobLocked() const {
     for(const auto& j : jobs)
-      if(j.nearPriority)
+      if(j.nearPriority || j.swapPriority)
         return true;
     return false;
     }
@@ -727,9 +732,10 @@ struct WorldView::LandscapeStreaming {
         } else {
         d = cellDistAtomic(entries[j.index].id);
         }
-      if(k==0 || (j.nearPriority && !bestNear) || (j.nearPriority==bestNear && d < bestDist)) {
+      const bool urgent = j.nearPriority || j.swapPriority;
+      if(k==0 || (urgent && !bestNear) || (urgent==bestNear && d < bestDist)) {
         best = k;
-        bestNear = j.nearPriority;
+        bestNear = urgent;
         bestDist = d;
         }
       }
@@ -1021,8 +1027,11 @@ struct WorldView::LandscapeStreaming {
         {
         std::lock_guard guard(mutex);
         for(size_t i=0;i<chunks.size();++i) {
-          if(chunks[i].gpu || !chunks[i].ready || chunks[i].failed ||
-             residency.desired(i)!=ChunkResidency::State::Near)
+          if(chunks[i].gpu || !chunks[i].ready || chunks[i].failed)
+            continue;
+          // Far cells a live tile waits for publish with the Near ring, so the swap completes
+          // within a few frames instead of one Far cell per frame.
+          if(residency.desired(i)!=ChunkResidency::State::Near && !swapCritical(i))
             continue;
           const uint32_t d = residency.textureDistance(residency.table().entries[i].id);
           if(d < bestDist) {
@@ -1041,7 +1050,7 @@ struct WorldView::LandscapeStreaming {
         packed = takeReady(chunks[bestIdx]);
         }
         if(packed) {
-          publish(bestIdx,*packed,true);
+          publish(bestIdx,*packed,residency.desired(bestIdx)==ChunkResidency::State::Near);
           ++publishedNear;
           }
         }

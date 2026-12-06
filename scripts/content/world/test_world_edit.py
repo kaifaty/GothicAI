@@ -244,7 +244,8 @@ def edited_chunk(tmp_path, lift):
 def test_publication_removes_the_index_first_and_writes_it_last(tmp_path, monkeypatch, capsys, objects):
     base_world, set_world = cooked_world(tmp_path, objects)
     convert = fake_converter(tmp_path / 'bin')
-    for name, data in (('chunks.wci', b'old index'), ('cloth.wcl', b'old cloth'), ('chunks/0_0.wcb', b'old'),
+    for name, data in (('chunks.wci', b'old index'), ('cloth.wcl', b'old cloth'),
+                       ('fartiles.wft', b'old far tiles'), ('chunks/0_0.wcb', b'old'),
                        ('chunks/1_0.wcb', b'no GLB beside it')):
         (set_world / name).parent.mkdir(parents=True, exist_ok=True)
         (set_world / name).write_bytes(data)
@@ -256,23 +257,29 @@ def test_publication_removes_the_index_first_and_writes_it_last(tmp_path, monkey
     assert ops[0] == ('remove', set_world / 'chunks.wci') and ops[1] == ('write', target)
     assert ops[-1] == ('write', set_world / 'chunks.wci')
     assert set(ops[2:-1]) == {('write', set_world / 'chunks/0_0.wcb'), ('remove', set_world / 'chunks/1_0.wcb'),
-                              ('write', set_world / 'cloth.wcl')}
+                              ('write', set_world / 'cloth.wcl'), ('write', set_world / 'fartiles.wft')}
     index = (set_world / 'chunks.wci').read_bytes()
     assert (set_world / 'chunks/0_0.wcb').read_bytes() == fake_wcb(target)
     assert index[3:] == hashlib.sha256(fake_wcb(target) + fake_wcb(base_world / 'chunks/1_0.glb')).digest()
     assert sorted(p.relative_to(set_world).as_posix() for p in set_world.rglob('*')) == \
-        ['chunks', 'chunks.wci', 'chunks/0_0.glb', 'chunks/0_0.wcb', 'cloth.wcl']
+        ['chunks', 'chunks.wci', 'chunks/0_0.glb', 'chunks/0_0.wcb', 'cloth.wcl', 'fartiles.wft']
     # publishing the same again changes nothing, the index stays
     ops.clear()
     again = world_cook.Publication(base_world, set_world, convert, 'cook it')
     assert again.finish() == 0 and ops == []
-    assert '.wcb 0 written, 1 left as they were; cloth bundle left; index left' in capsys.readouterr().out
+    assert '.wcb 0 written, 1 left as they were; cloth bundle left; far tiles left; index left' in capsys.readouterr().out
     # a .wcb of the set that is not the cook's: the index goes before it is rewritten and comes back last
     (set_world / 'chunks/0_0.wcb').write_bytes(b'changed by hand')
     assert world_cook.Publication(base_world, set_world, convert, 'cook it').finish() == 0
     assert ops == [('remove', set_world / 'chunks.wci'), ('write', set_world / 'chunks/0_0.wcb'),
                    ('write', set_world / 'chunks.wci')]
     assert (set_world / 'chunks/0_0.wcb').read_bytes() == fake_wcb(target)
+    # a stale fartiles.wft is rewritten before the index comes back last
+    ops.clear()
+    (set_world / 'fartiles.wft').write_bytes(b'stale far tiles')
+    assert world_cook.Publication(base_world, set_world, convert, 'cook it').finish() == 0
+    assert ops == [('remove', set_world / 'chunks.wci'), ('write', set_world / 'fartiles.wft'),
+                   ('write', set_world / 'chunks.wci')]
 
 
 def test_without_a_converter_the_glb_is_published_and_no_stale_index_is_left(tmp_path, monkeypatch, capsys):
@@ -336,7 +343,7 @@ def test_a_published_edit_of_the_base_passes_verify_cooked_world(tmp_path, capsy
     # a scratch copy of the world: its files as links, the chunks a folder of its own for the base's .wcb
     world_dir = tmp_path / 'base/worlds/NEWWORLD'
     for path in source.rglob('*'):
-        if path.is_file() and path.suffix not in ('.wcb', '.wci', '.wcl'):
+        if path.is_file() and path.suffix not in ('.wcb', '.wci', '.wcl', '.wft'):
             (world_dir / path.relative_to(source)).parent.mkdir(parents=True, exist_ok=True)
             (world_dir / path.relative_to(source)).symlink_to(path)
 
@@ -344,6 +351,7 @@ def test_a_published_edit_of_the_base_passes_verify_cooked_world(tmp_path, capsy
         result = subprocess.run([str(convert), *map(str, args)], capture_output=True, text=True, check=False)
         assert result.returncode == 0, result.stderr
     run('cook-world', world_dir)        # the base's own cook, beside its GLBs
+    assert (world_dir / 'fartiles.wft').is_file()
     set_world = tmp_path / 'staging/test-1/worlds/NEWWORLD'
     edited = tmp_path / 'edited.glb'
     add_triangle(world_dir / 'chunks/1_-1.glb', edited)
@@ -351,7 +359,7 @@ def test_a_published_edit_of_the_base_passes_verify_cooked_world(tmp_path, capsy
     publication.write(edited, set_world / 'chunks/1_-1.glb')
     assert publication.finish() == 0, capsys.readouterr()
     assert sorted(p.name for p in set_world.rglob('*') if p.is_file()) == ['1_-1.glb', '1_-1.wcb', 'chunks.wci',
-                                                                            'cloth.wcl']
+                                                                            'cloth.wcl', 'fartiles.wft']
     run('verify-cooked-world', world_dir, '--content', set_world)
     # a cook of the set in one folder: its unedited cells are the base's own, its edited cell the published one
     run('cook-world', world_dir, '--content', set_world, '--out', tmp_path / 'all')

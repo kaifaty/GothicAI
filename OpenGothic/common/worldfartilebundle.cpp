@@ -447,6 +447,10 @@ size_t FarTileBundle::memoryBytes() const {
   }
 
 void checkFarTileBundle(const FarTileBundle& bundle, const CookedSet& set) {
+  // A cell whose GLB changed after cooking reads its current GLB, so tiles cooked from the old
+  // geometry would show pre-edit terrain at Far distances (as worldclothbundle.cpp rejects too).
+  if(!set.stale.empty())
+    fail(bundle.name()+" belongs to a cooked set with a changed chunk: "+set.stale);
   const auto& h = bundle.header();
   if(h.worldSize!=set.source.size || h.worldCrc32!=set.source.crc32)
     fail(bundle.name()+" names another source world than "+set.source.world);

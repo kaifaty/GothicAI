@@ -95,14 +95,14 @@
 
 - **Выключатели и откат:**
   - `OPENGOTHIC_FAR_TILES=0` (или `[INTERNAL] farTiles=0`) выключает дальние плитки.
-  - При `OPENGOTHIC_CLUSTER_LOD=0` (если `OPENGOTHIC_FAR_TILES` не задан явно в `1`) или `OPENGOTHIC_CLUSTER_LOD_PX=0` дальние плитки тоже выключены, чтобы эталон L0 не смешивался с плитками.
-  - Отсутствующий `fartiles.wft` — тихий откат к покусковому `Far`; битый/устаревший — одна строка `[world-far-tiles]` в лог и откат.
+  - `OPENGOTHIC_CLUSTER_LOD_PX=0` (эталон L0) выключает плитки всегда, даже при явном `OPENGOTHIC_FAR_TILES=1`. `OPENGOTHIC_CLUSTER_LOD=0` выключает их, если `OPENGOTHIC_FAR_TILES` не задан явно в `1`.
+  - Отсутствующий `fartiles.wft` — тихий откат к покусковому `Far`; битый или устаревший файл, а также запечённый набор с изменённым после запекания GLB куска (`CookedSet::stale`, как у ткани и коллизии) — одна строка `[world-far-tiles]` в лог и откат.
 - **Режимы плитки (гистерезис):**
   - `DetailEnterDist = 192 м` (3 куска), `DetailExitDist = 256 м` (4 куска) от 3D AABB плитки до ближайшего из `{hero, camera}` (и любая плитка с хотя бы одним `Near`-куском всегда `Detail`).
   - `Outside`: все куски плитки в `Outside`.
   - `FarTile`: не `Outside` и не `Detail` (все куски вне ближней детальной зоны, хотя бы один в `Far`).
 - **Атомарный обмен без дыр и Z-fighting:**
-  - `FarTile → Detail`: `tile.gpu` остаётся видимой; детальные куски пакуются на воркерах и публикуются **скрытыми** (`setVisible(false)`). В кадре, когда готов последний резидентный кусок плитки (или на телепорте — все `Near`-куски), в один шаг удаляется `tile.gpu` и всем детальным кускам вызывается `setVisible(true)`.
+  - `FarTile → Detail`: `tile.gpu` остаётся видимой; детальные куски пакуются на воркерах и публикуются **скрытыми** (`setVisible(false)`). Только когда опубликован (или упал в откат) каждый кусок плитки не в `Outside` — `Near` и `Far`, в том числе после телепорта, — в один шаг удаляется `tile.gpu` и всем детальным кускам вызывается `setVisible(true)` (`farTileSwapReady`). Пока плитка ждёт, её `Far`-куски пакуются и публикуются с приоритетом ближнего кольца (`swapPriority`), а не по одному за кадр.
   - `Detail → FarTile`: детальные куски остаются видимыми, пока на воркере пакуется `tile`. В кадре публикации `tile.gpu` детальные куски плитки сразу выгружаются и вызывают `CookedChunkSource::evictHierarchy(cell)` для освобождения CPU-байт `.wcb`.
   - `LandscapeStreaming::ready()` и `pending` учитывают готовность плиток и незавершённые обмены.
 
@@ -187,3 +187,43 @@
 ### 5. Геймплейный паритет (`dev-ubuntu`)
 
 - `BENCH_HOST=dev-ubuntu bash scripts/bench.sh npc-day-parity`: **PASS** (`exit 0`, 202 с, точные счётчики боя `12869 / 1267 / 2`).
+
+### 6. Исправления по ревью Codex (#2055)
+
+Ревью Codex пришло после мержа #2055. Все три замечания подтвердились по коду и исправлены следующим PR:
+
+- **P1, дыры при обмене.** Плитка снималась, как только были готовы её `Near`-куски, и сразу при телепорте, хотя `Far`-куски той же плитки ещё паковались и публиковались по одному за кадр. Теперь плитка уходит, только когда готов каждый кусок не в `Outside` (`farTileSwapReady`, контракт `testSwapWaitsForEveryCell`). Ожидающие `Far`-куски идут с приоритетом ближнего кольца.
+- **P1, изменённый GLB куска.** `checkFarTileBundle` не смотрел на `CookedSet::stale`: после правки GLB с теми же итогами меша старые плитки показывали бы вдали геометрию до правки. Теперь такой набор отклоняется, как у `cloth.wcl` и `collision.wcol`.
+- **P2, эталон L0.** Явный `OPENGOTHIC_FAR_TILES=1` обходил защиту `OPENGOTHIC_CLUSTER_LOD_PX=0`. Проверка порога теперь идёт первой; сочетание покрыто контрактом.
+
+### 7. Интеграция в `cook-world` и `world_cook.py` (2026-12-06)
+
+- `content-convert cook-world` теперь собирает `fartiles.wft` автоматически после `cookWorldChunks` (отключается `--no-far-tiles`), а `content-convert stress-base` строит его при любом `subdivide` (включая `×1`, отключается `--no-far-tiles`). `verify-cooked-world` проверяет `fartiles.wft` вместе с `.wcb` и `cloth.wcl`.
+- `scripts/content/world/world_cook.py` (`world_edit.py build` / `build-region` / `cook`) публикует `fartiles.wft` атомарно до записи `chunks.wci`, пропускает запись при совпадении байт и удаляет файл без конвертера или при очистке набора. Проверено `test_world_edit.py` (включая реальный `cook-world` + `verify-cooked-world` на `NEWWORLD`).
+- Побитный кросс-платформенный детерминизм ARM64 (`AppleClang`) ↔ x86-64 (`GCC 15.2`): `NEWWORLD ×1` (`31 102 872` байт, 37 плиток) и `NEWWORLD g16` (`97 766 616` байт, 43 плитки, `2 110 378` треуг., `max_err 14,996 см`) совпали до байта.
+
+### 8. Замер Metal на Mac (Apple M1 Pro, 16-core GPU, Metal 4, `1280×720` / Retina `2560×1440`, 2026-12-06)
+
+#### `NEWWORLD g16` (`streaming-flythrough`, `FAR_TILES=0` → `=1`)
+
+| Метрика (Metal, Apple M1 Pro) | `FAR_TILES=0` | `FAR_TILES=1` | Эффект |
+|---|---:|---:|---:|
+| `LandscapePages` used (`live_geom_bytes`) | 576,2 МиБ | **305,6 – 347,1 МиБ** | **−39,8% … −47,0%** |
+| `LandscapePages` reserved / страниц | 581,1 МиБ (52 стр.) | **352,6 – 391,7 МиБ (32–35 стр.)** | **−32,6% … −39,3%** |
+| GPU working set (`tex_device_usage_bytes`, `run`/`fly`) | 1 245,4 / 1 245,5 МиБ | **1 015,6 / 1 052,9 МиБ** | **−229,8 / −192,6 МиБ** |
+| Живые мешлеты (`live_meshlets`) | 236 017 | **125 160 – 141 053** (`tile_meshlets = 13 595 – 16 401`) | **−40,2% … −47,0%** |
+| `level_buffer_bytes` | 12,46 МБ | **7,36 МБ** | **−40,9%** |
+| Обмены `FarTile ↔ Detail` (`run` / `fly`) | 0 | 51 / 50 (`p50 = 0,36 / 0,23 мс`, `p99 = 5,22 / 2,13 мс`) | без дыр |
+| Кадр `appcadence` p50 / p95 / p99 | 15,01 / 16,77 / 21,10 мс (69,6 FPS) | **14,36 / 18,21 / 24,94 мс (68,2 FPS)** | на уровне контроля |
+
+На **`NEWWORLD ×1` (Metal):** `LandscapePages` used `50,4 → 38,6–40,6 МиБ` (`−19,4% … −23,4%`), страниц `6 → 5`, `live_meshlets` `20 649 → 15 791–16 428`, `level_buffer_bytes` `1,28 → 0,87 МБ` (`−32,0%`), `appcadence` p50 `16,67 → 13,36 мс` (`59,1 → 74,5 FPS`), обмены `p99 = 1,21 / 1,38 мс`.
+
+#### Детерминированный `streaming-shots` и приёмка вида (`g16` Metal)
+
+- `perf-market` `MAE = 0,000/255`, `perf-harbour` `0,000/255` (`max = 0,0`), `perf-forest` `0,000/255` (`max = 0,0`), `perf-island` (панорама 300–800 м) **`MAE = 0,008/255`** (`px>20 = 0,00%`), `perf-market-teleport` (кадр сразу после телепорта за 200 км без `streaming wait`) **`MAE = 0,000/255`** (0 дыр).
+- **Приёмка вида пользователем (2026-12-06):** приняты пары панорам (`perf-island-det-pair.png`, `perf-market-teleport-det-pair.png`, `pano-far-pair.png`, `pano-near-pair.png`) и склеенные клипы облёта (`fly-pullback-pair.mp4`, `fly-route-pair.mp4`) в `~/.local/share/gothic-ai/d6-far-tiles-mac/accept/`.
+
+### 9. Проверка MSVC x64 (`ryzen-win`) и самостоятельного острова (2026-12-06)
+
+- **`ryzen-win` (Windows 11 x64, MSVC 19.50 / Ninja, RTX 3080 Vulkan):** все затронутые файлы (`worldfartilebundle.cpp`, `worldfartilebuild.cpp`, `landscapefartiles.cpp`, `worldview.cpp`, `worldcook.cpp`, `stressbase.cpp`), `engine-platform-link.exe`, `engine-island.exe` (28 объектов проверены, включая `worldfartilebundle.cpp.obj`) и `gothic-fartiles-contract.exe` собраны без ошибок; `gothic-fartiles-contract.exe` — **OK**; `engine-island.exe` прогнан на RTX 3080 Vulkan (521 кадр, медиана 2 мс, p95 2 мс; остановка на `shot` из-за Session 0 без интерактивного рабочего стола). На `main` при сборке MSVC также выявлены три сторонние регрессии (`Tempest/Engine/ui/dialog.h`, `common/society/combat.h:86`, `common/testbench_society_export.cpp:313` — не относятся к этой задаче).
+- **MacBook (`AppleClang` ARM64):** `gothic-island-program-test` — **PASS** (`835` проверок, `passed: true`), `engine-island` и `engine-platform-link` — 28/29 объектов проверены, `engine_layers.py` и ZenKit guard (605 TU) — PASS.

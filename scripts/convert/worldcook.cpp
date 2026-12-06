@@ -30,7 +30,8 @@ namespace fs = std::filesystem;
 namespace WorldCook {
 
 const char* const usage =
-  "       content-convert cook-world|verify-cooked-world <world dir> [--content <override world dir>] [--out <dir>]\n"
+  "       content-convert cook-world <world dir> [--content <override world dir>] [--out <dir>] [--no-far-tiles]\n"
+  "       content-convert verify-cooked-world <world dir> [--content <override world dir>] [--out <dir>]\n"
   "       content-convert build-collision <world dir> [--content <override world dir>] [--out <dir>] [--same | --error-cm <cm>]\n"
   "       content-convert build-far-tiles <world dir> [--content <override world dir>] [--out <dir>] [--tile-cells N] [--error-cm <cm>]\n"
   "       content-convert time-world <world dir> [--content <dir>] [--out <dir>]\n";
@@ -47,6 +48,7 @@ double ms(Clock::time_point a, Clock::time_point b) {
 struct Options {
   fs::path world, content, out;
   bool     same = false;
+  bool     noFarTiles = false;
   float    errorCm = -1.0f;
   uint32_t tileCells = 4;
   };
@@ -61,6 +63,13 @@ std::optional<Options> parse(const std::vector<std::string>& args) {
       if(args[0]!="build-collision")
         return std::nullopt;
       o.same = true;
+      ++i;
+      continue;
+      }
+    if(args[i]=="--no-far-tiles") {
+      if(args[0]!="cook-world")
+        return std::nullopt;
+      o.noFarTiles = true;
       ++i;
       continue;
       }
@@ -145,6 +154,22 @@ int cook(const Options& o) {
               cookedClothPath(o.world,o.content,o.out).string().c_str(),stats.clothWritten ? "written" : "left unchanged",
               stats.clothSurfaces,static_cast<unsigned long long>(stats.clothTriangles),
               static_cast<unsigned long long>(stats.clothBytes));
+  if(!o.noFarTiles) {
+    FarTileBuildOptions ftOpts;
+    const auto ft = cookFarTileBundle(o.world,o.content,o.out,ftOpts);
+    const auto ftPath = cookedFarTilesPath(o.world,o.content,o.out);
+    std::printf("far tiles bundle %s %s (%ux%u): %u tiles (%u cells), %llu -> %llu triangles, %llu -> %llu vertices, "
+                "max_err %.3f cm, %llu bytes (%.1f ms)\n",
+                ftPath.string().c_str(),ft.written ? "written" : "left unchanged",
+                ftOpts.tileCells,ftOpts.tileCells,ft.tileCount,ft.cellCount,
+                static_cast<unsigned long long>(ft.inputTriangles),
+                static_cast<unsigned long long>(ft.outputTriangles),
+                static_cast<unsigned long long>(ft.inputVertices),
+                static_cast<unsigned long long>(ft.outputVertices),
+                double(ft.maxErrorCm),
+                static_cast<unsigned long long>(ft.bytes),
+                ft.ms);
+    }
   return 0;
   }
 
