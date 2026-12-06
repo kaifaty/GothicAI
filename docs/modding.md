@@ -1,6 +1,6 @@
 # Моддинг GothicAI (SDK v1.4)
 
-Руководство для авторов модов и разработчиков движка. Для быстрой работы ИИ-агентов есть короткие правила [`mods/AGENTS.md`](../mods/AGENTS.md), скилл [`.claude/skills/modding/SKILL.md`](../.claude/skills/modding/SKILL.md) и самодостаточный английский справочник для внешних агентов [`sdk/v1/llms.txt`](../sdk/v1/llms.txt) вместе с [`sdk/v1/gothic_sdk.d.luau`](../sdk/v1/gothic_sdk.d.luau) и [`sdk/v1/api-v1.md`](../sdk/v1/api-v1.md).
+Руководство для авторов модов и разработчиков движка. Для быстрой работы ИИ-агентов есть короткие правила [`mods/AGENTS.md`](../mods/AGENTS.md), скилл [`.agents/skills/modding/SKILL.md`](../.agents/skills/modding/SKILL.md) и самодостаточный английский справочник для внешних агентов [`sdk/v1/llms.txt`](../sdk/v1/llms.txt) вместе с [`sdk/v1/gothic_sdk.d.luau`](../sdk/v1/gothic_sdk.d.luau) и [`sdk/v1/api-v1.md`](../sdk/v1/api-v1.md).
 
 ## Как работает сейчас
 

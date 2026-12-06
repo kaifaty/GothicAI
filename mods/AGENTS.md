@@ -1,6 +1,6 @@
 # mods/ — Модкит на Luau и каталог модов
 
-Полное руководство — [`docs/modding.md`](../docs/modding.md), справочник API и типы — [`sdk/v1/api-v1.md`](../sdk/v1/api-v1.md) и [`sdk/v1/gothic_sdk.d.luau`](../sdk/v1/gothic_sdk.d.luau), самодостаточная памятка для внешних агентов (EN) — [`sdk/v1/llms.txt`](../sdk/v1/llms.txt), пошаговый скилл — [`.claude/skills/modding/SKILL.md`](../.claude/skills/modding/SKILL.md). Общие правила репозитория — корневой [`AGENTS.md`](../AGENTS.md).
+Полное руководство — [`docs/modding.md`](../docs/modding.md), справочник API и типы — [`sdk/v1/api-v1.md`](../sdk/v1/api-v1.md) и [`sdk/v1/gothic_sdk.d.luau`](../sdk/v1/gothic_sdk.d.luau), самодостаточная памятка для внешних агентов (EN) — [`sdk/v1/llms.txt`](../sdk/v1/llms.txt), пошаговый скилл — [`.agents/skills/modding/SKILL.md`](../.agents/skills/modding/SKILL.md). Общие правила репозитория — корневой [`AGENTS.md`](../AGENTS.md).
 
 - **Пространства имён и валидация:** каждый мод создаёт сущности (`items`, `recipes`, `quests`, `dialogs`, `factions`, панели, HUD, настройки, хоткеи, события) строго под своим префиксом `<mod_id>:*`. Правки чужих сущностей делаются только через `patches/*.json` (Data Stage Pass 2), а не копированием JSON.
 - **Проверка после любой правки мода или каталога:**

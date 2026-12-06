@@ -46,7 +46,7 @@ description: Own animations of moves for the Gothic AI game (combat port, step 6
 | Петля по ключевым позам готовой петли (решение пользователя 2026-11-10: ходьба, потом бег — по позам Gothic) | `scripts/content/anim/loop_keys.py --clip HUMANS-S_WALKL.MAN --keys 2,4,8` → `kimodo_moves.py` → `run_kimodo.sh`; резать `loop_cycle.py --period`. Запрос словами даёт прохожего, актёр — себя; позы Gothic держат осанку и руки. Ходьбе хватает 4 ключей на цикл, бегу нужно 6 (`--keys 6`): при 4 таз подпрыгивает вдвое выше, чем у Gothic, как бы ключи ни стояли. Бегу Gothic — ещё `--symmetric`: его левый и правый шаг разные (корпус откидывается назад и наклоняется вперёд раз в цикл, грудь развёрнута), ключи копируют это один в один |
 | Записи живого актёра 100STYLE (CC BY 4.0): 100 стилей ходьбы и бега, BVH 60 кадров/с | архив на хранилище `anim/100style/100STYLE.zip`; перевод — `scripts/content/anim/bvh_to_soma.py --straighten 2.5`, дальше как образец Kimodo (`retarget_soma.py --src-fps 60`). Актёр гуляет медленно (0,8–1,1 м/с) и кругами: бери отрезки с наименьшим поворотом, темп поднимай не больше чем на четверть |
 | Перенос, доводка, слой правок, упаковка | `scripts/content/anim/`: `retarget_soma.py`, `finish.py`, `fix_layer.py`, `content_pack.py`, `blender/gothic_rig.py` |
-| Скрипты этого скилла | `.claude/skills/own-animations/scripts/`, таблица ниже |
+| Скрипты этого скилла | `.agents/skills/own-animations/scripts/`, таблица ниже |
 | Модели базы | `B=$(ls -td ~/.cache/gothic-ai/base/*/models \| head -1)`; путь печатает и `scripts/bench.sh` (`base: cache …`) |
 | Контент игры на Mac | `~/.local/share/gothic-ai/content/models/` |
 | Записи, листы, ролики, замеры | хранилище `/Volumes/shared/gothic-ai/anim/<дата>-<задача>/` с `README.md`. Кадры и `.blend` с телом Готики — оригинальный контент, в git их нет |
@@ -94,7 +94,7 @@ description: Own animations of moves for the Gothic AI game (combat port, step 6
 
 ```sh
 B=$(ls -td ~/.cache/gothic-ai/base/*/models | head -1)
-S=.claude/skills/own-animations/scripts
+S=.agents/skills/own-animations/scripts
 W=<черновик>/<задача>
 ```
 

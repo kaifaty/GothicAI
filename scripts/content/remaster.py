@@ -23,7 +23,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 MODEL_MAPS = {'normal', 'roughness', 'ao'}   # maps a model bake may bring with its albedo
-TEMPLATES = ROOT / '.claude/skills/remaster/templates'
+TEMPLATES = ROOT / '.agents/skills/remaster/templates'
 DEFAULTS = ROOT / 'docs/remaster-defaults.md'
 MAX_EDGE = 2576
 MAX_TOKENS = 4784

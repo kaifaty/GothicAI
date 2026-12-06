@@ -1,6 +1,6 @@
 """How a body is carried in a run, its start and its stops on BIP01: how low, how far it leans, knees and arms.
 
-    python3 .claude/skills/own-animations/scripts/posture_cues.py <base models> [--series] LABEL=<clip.MAN.json>[:a,b] ...
+    python3 .agents/skills/own-animations/scripts/posture_cues.py <base models> [--series] LABEL=<clip.MAN.json>[:a,b] ...
 
 Give the stance (S_RUN) as one of the clips: the run is read against it. The model looks along +Z, Y is up, cm.
 A table per clip, or with --series every frame of each clip (speed, pelvis height, lean, knees, elbows, arms):

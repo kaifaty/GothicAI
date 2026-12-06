@@ -1,6 +1,6 @@
 """What makes a run or walk loop read as a man's or a woman's gait, and how much power it shows, on BIP01.
 
-    python3 .claude/skills/own-animations/scripts/gait_cues.py <base models> LABEL=<loop.MAN.json> ...
+    python3 .agents/skills/own-animations/scripts/gait_cues.py <base models> LABEL=<loop.MAN.json> ...
 
 One cycle of each loop (the last frame is the first again, moved by the travel). Compare with Gothic's own male and
 female runs: G=$B/HUMANS-S_RUNL.MAN.json BABE=$B/HUMANS_BABE-S_RUNL.MAN.json. On 2026-11-09 loop A was rejected as
