@@ -195,29 +195,38 @@ def load_vob_state(
     world: str,
     content: Path | None,
     target_layer_name: str | None,
-) -> tuple[dict[int, VobNode], set[int], dict[int, str], list[LayerAddedVob], list[dict]]:
+) -> tuple[dict[int, VobNode], dict[int, tuple[float, float, float]], set[int], dict[int, str], list[LayerAddedVob], list[dict]]:
     """Load base vobs.json (or content override) and replay earlier vobs.d layers (`filename < target_layer_name`).
 
-    Returns `(by_id, removed_ids, moved_by_earlier, added_vobs, layer_summaries)`. `by_id` keeps every node
-    (including removed ones so caller can distinguish `removed_by_earlier_layer` from `unknown_id`); `removed_ids`
-    lists IDs removed before `target_layer_name`; `moved_by_earlier` maps IDs already moved by an earlier layer to
-    that layer's filename so we never double-shift or clobber manual moves.
+    Returns `(by_id, base_positions, removed_ids, moved_by_earlier, added_vobs, layer_summaries)`. `base_positions`
+    always stores the positions from `<base>/worlds/<WORLD>/vobs.json` so A-side ground sampling and target heights
+    never double-count vertical displacement already applied in a content `vobs.json` override.
     """
-    path = base / 'worlds' / world / 'vobs.json'
+    base_path = base / 'worlds' / world / 'vobs.json'
+    path = base_path
     source = 'base'
-    if content is not None and (content / 'worlds' / world / 'vobs.json').is_file():
+    has_override = content is not None and (content / 'worlds' / world / 'vobs.json').is_file()
+    if has_override:
         path, source = content / 'worlds' / world / 'vobs.json', 'content vobs.json'
     roots = [_parse_vob_node(o, source) for o in json.loads(path.read_text(encoding='utf-8'))['vobs']
              if o.get('id') is not None]
     by_id: dict[int, VobNode] = {}
     _index_nodes(roots, by_id)
+    if has_override:
+        base_roots = [_parse_vob_node(o, 'base') for o in json.loads(base_path.read_text(encoding='utf-8'))['vobs']
+                      if o.get('id') is not None]
+        base_by_id: dict[int, VobNode] = {}
+        _index_nodes(base_roots, base_by_id)
+        base_positions = {vid: node.position for vid, node in base_by_id.items()}
+    else:
+        base_positions = {vid: node.position for vid, node in by_id.items()}
     removed: set[int] = set()
     moved_by_earlier: dict[int, str] = {}
     added: list[LayerAddedVob] = []
     layers: list[dict] = []
     ldir = content / 'worlds' / world / 'vobs.d' if content is not None else None
     if ldir is None or not ldir.is_dir():
-        return by_id, removed, moved_by_earlier, added, layers
+        return by_id, base_positions, removed, moved_by_earlier, added, layers
     for f in sorted(ldir.glob('*.json')):
         if target_layer_name is not None and f.name == target_layer_name:
             continue
@@ -268,7 +277,7 @@ def load_vob_state(
                 moved_by_earlier[m['id']] = f.name
             row['moved'] = len(move)
         layers.append(row)
-    return by_id, removed, moved_by_earlier, added, layers
+    return by_id, base_positions, removed, moved_by_earlier, added, layers
 
 
 def movable_class(node: VobNode, rules: list[MovableRule]) -> str | None:
@@ -358,6 +367,7 @@ def _candidates_live(
     content: Path,
     region: set[tuple[int, int]] | None,
     by_id: dict[int, VobNode],
+    base_positions: dict[int, tuple[float, float, float]],
     removed: set[int],
     added: list[LayerAddedVob],
     tolerance_m: float,
@@ -372,31 +382,38 @@ def _candidates_live(
     else:
         inspect = set(region)
     load = walk.ring(inspect)
-    colA_tree = _load_columns(base, world, None, load)
-    colB_tree = _load_columns(base, world, content, load)
 
     active_base = [n for i, n in sorted(by_id.items()) if i not in removed]
-    entries: list[tuple[int | None, str | None, str, str, str, tuple[float, float, float]]] = []
+    entries: list[tuple[int | None, str | None, str, str, str, tuple[float, float, float], tuple[float, float, float]]] = []
+    orig_chunks: set[tuple[int, int]] = set()
     for n in active_base:
         ch = _chunk_of_pos(n.position)
         if ch in inspect:
-            entries.append((n.id, None, n.source, n.vob_class, n.visual_name.upper(), n.position))
+            pos_a = base_positions.get(n.id, n.position)
+            orig_ch = _chunk_of_pos(pos_a)
+            if orig_ch not in load:
+                orig_chunks.add(orig_ch)
+            entries.append((n.id, None, n.source, n.vob_class, n.visual_name.upper(), n.position, pos_a))
     for a in added:
         ch = _chunk_of_pos(a.position)
         if ch in inspect:
-            entries.append((None, a.key, a.source, a.kind, a.visual, a.position))
+            entries.append((None, a.key, a.source, a.kind, a.visual, a.position, a.position))
     if not entries:
         return [], sorted(walk.chunk_name(c) for c in changed), 0
 
-    pos_m = np.array([e[5] for e in entries], dtype=np.float64) / 100.0
-    gx, gz = -pos_m[:, 0], pos_m[:, 2]
-    ga, _ = colA_tree.column(gx, gz).below(pos_m[:, 1] + walk.OBJECT_REACH_M)
-    gb, _ = colB_tree.column(gx, gz).below(pos_m[:, 1] + walk.OBJECT_REACH_M)
+    load_a = load | walk.ring(orig_chunks) if orig_chunks else load
+    colA_tree = _load_columns(base, world, None, load_a)
+    colB_tree = _load_columns(base, world, content, load)
+
+    pos_b_m = np.array([e[5] for e in entries], dtype=np.float64) / 100.0
+    pos_a_m = np.array([e[6] for e in entries], dtype=np.float64) / 100.0
+    ga, _ = colA_tree.column(-pos_a_m[:, 0], pos_a_m[:, 2]).below(pos_a_m[:, 1] + walk.OBJECT_REACH_M)
+    gb, _ = colB_tree.column(-pos_b_m[:, 0], pos_b_m[:, 2]).below(pos_b_m[:, 1] + walk.OBJECT_REACH_M)
     d = gb - ga
     shifted = (np.abs(d) > tolerance_m) | (np.isfinite(ga) != np.isfinite(gb))
     out: list[dict] = []
     for idx in np.nonzero(shifted)[0]:
-        vid, key, source, kind, visual, pos_cm = entries[int(idx)]
+        vid, key, source, kind, visual, pos_cm, _ = entries[int(idx)]
         ch = _chunk_of_pos(pos_cm)
         out.append({
             'id': vid,
@@ -490,7 +507,9 @@ def plan_reseat(
             )
 
     rules = load_movable_rules(movable_csv)
-    by_id, removed, moved_by_earlier, added, layers = load_vob_state(base, world, content, target_layer_name)
+    by_id, base_positions, removed, moved_by_earlier, added, layers = load_vob_state(
+        base, world, content, target_layer_name
+    )
 
     if pre_candidates is not None:
         candidates = pre_candidates
@@ -499,7 +518,7 @@ def plan_reseat(
     else:
         assert content is not None
         candidates, content_chunks, inspected = _candidates_live(
-            base, world, content, region, by_id, removed, added, tolerance_m
+            base, world, content, region, by_id, base_positions, removed, added, tolerance_m
         )
 
     moves: list[dict] = []
@@ -555,7 +574,11 @@ def plan_reseat(
             skip(cand, 'ground_appeared')
             continue
         delta_m = float(gb) - float(ga)
-        if abs(delta_m) <= tolerance_m:
+        ox, oy, oz = node.position
+        base_y = base_positions.get(vid, node.position)[1]
+        ny = base_y + delta_m * 100.0
+        residual_m = (ny - oy) / 100.0
+        if abs(delta_m) <= tolerance_m or abs(residual_m) <= tolerance_m:
             continue
         if max_shift_m > 0.0 and math.isfinite(max_shift_m) and abs(delta_m) > max_shift_m:
             skip(cand, 'exceeds_max_shift')
@@ -568,8 +591,6 @@ def plan_reseat(
         if rot_err is not None or rot_out is None:
             skip(cand, rot_err or 'non_orthonormal_rotation')
             continue
-        ox, oy, oz = node.position
-        ny = oy + delta_m * 100.0
         new_pos = [round(ox, 2), round(ny, 2), round(oz, 2)]
         moves.append({'id': vid, 'position': new_pos, 'rotation': rot_out})
         moved_rows.append({
@@ -581,7 +602,7 @@ def plan_reseat(
             'new_position_cm': new_pos,
             'ground_a_m': walk.r(float(ga)),
             'ground_b_m': walk.r(float(gb)),
-            'change_m': walk.r(delta_m),
+            'change_m': walk.r(residual_m),
             'rotation_orthonormalized': orthonormalized,
         })
 

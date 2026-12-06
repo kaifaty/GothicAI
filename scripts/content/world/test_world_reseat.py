@@ -350,6 +350,38 @@ def test_objects_report_generated_with_target_layer_applied_is_rejected(tmp_path
         reseat.plan_reseat(base, 'TEST', content, objects_path=legacy_objects)
 
 
+def test_content_vobs_json_override_does_not_double_shift(tmp_path):
+    # Base: ground at 0, id 10 and id 11 both at y=0.
+    base = build_base(tmp_path / 'base', [
+        make_vob(10, 'NW_NATURE_TANNE_75P.3DS', (250.0, 0.0, 250.0)),
+        make_vob(11, 'NW_NATURE_TANNE_75P.3DS', (550.0, 0.0, 550.0)),
+    ])
+    content = tmp_path / 'content'
+    chunk(content / 'worlds' / 'TEST' / 'chunks' / '0_0.glb', *tiles(raised({(2, 2), (5, 5)}, 0.20)))
+    # Content vobs.json override partially raised id 10 to 10 cm (needs +10 cm more -> 20 cm),
+    # and fully raised id 11 to 20 cm (already seated -> should emit no move).
+    (content / 'worlds' / 'TEST' / 'vobs.json').write_text(json.dumps({
+        'format': 1,
+        'vobs': [
+            make_vob(10, 'NW_NATURE_TANNE_75P.3DS', (250.0, 10.0, 250.0)),
+            make_vob(11, 'NW_NATURE_TANNE_75P.3DS', (550.0, 20.0, 550.0)),
+        ],
+    }))
+
+    # Report-based mode must land id 10 at 20 cm (not 30 cm) and skip id 11.
+    walk_out = tmp_path / 'walk_out'
+    assert walk.main(['TEST', '--base', str(base), '--content', str(content), '--out', str(walk_out)]) == 0
+    obj_layer, obj_rep = reseat.plan_reseat(base, 'TEST', content,
+                                            objects_path=walk_out / 'TEST_walk_objects.json')
+    assert [m['id'] for m in obj_layer['move']] == [10]
+    assert obj_layer['move'][0]['position'] == [250.0, 20.0, 250.0]
+    assert obj_rep['moved'][0]['change_m'] == 0.1
+
+    # Live mode must match report-based mode identically.
+    live_layer, _ = reseat.plan_reseat(base, 'TEST', content)
+    assert live_layer == obj_layer
+
+
 def test_real_newworld_chunk_reseat_verified_by_content_convert(tmp_path):
     try:
         base = reseat.census.resolve_base(None)
