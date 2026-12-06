@@ -356,6 +356,26 @@ def generate_facial_hair(ict, V_m, P_head, N_head, is_ear, head_tree, ear_boxes,
         in_lips_ms = _in_lip_vermilion(P_head, pad_z=0.0005, pad_x=0.0010)
         stache_box_ms = stache_box | ((~is_ear) & (~in_lips_ms) & (~in_nostrils) & (P_head[:, 2] <= stache_z_ceil) & (P_head[:, 2] >= lip_ctr[2] - 0.001) & (np.abs(P_head[:, 0] - lip_ctr[0]) < lip_half_w + 0.012) & (P_head[:, 1] < eye_mid[1] + 0.002) & (N_head[:, 1] < -0.15))
         w_st = np.where(stache_box_ms, wing_gate * nose_feather * corner_fade, 0.0)
+        # 3D morphological opening + largest connected component filter: eliminates ALL isolated dark
+        # speckle/pimple dots in the nasolabial fold & beside mouth corners while preserving the solid mustache!
+        act_idx = np.nonzero(w_st > 0.05)[0]
+        if len(act_idx) > 80:
+            from scipy.sparse.csgraph import connected_components
+
+            act_pts = P_head[act_idx]
+            at = cKDTree(act_pts)
+            nbr_cnt = np.array([len(x) for x in at.query_ball_point(act_pts, 0.0026)])
+            dense_local = nbr_cnt >= 4
+            if int(dense_local.sum()) > 60:
+                keep_idx = act_idx[dense_local]
+                kt = cKDTree(P_head[keep_idx])
+                kg = kt.sparse_distance_matrix(kt, max_distance=0.0022, output_type='coo_matrix')
+                _, klab = connected_components(kg, directed=False)
+                kcnt = np.bincount(klab)
+                main_lab = int(np.argmax(kcnt))
+                clean_mask = np.zeros(len(P_head), dtype=bool)
+                clean_mask[keep_idx[klab == main_lab]] = True
+                w_st = np.where(clean_mask, w_st, 0.0)
     elif is_goatee:
         # Clean-shaven central upper lip, keeping sleek lateral horseshoe sides framing mouth corners into chin!
         lat_horse = np.clip((np.abs(P_head[:, 0] - lip_ctr[0]) - lip_half_w * 0.46) / 0.010, 0.0, 1.0)
@@ -372,11 +392,26 @@ def generate_facial_hair(ict, V_m, P_head, N_head, is_ear, head_tree, ear_boxes,
         if is_mustache_only:
             _, r_vi = v_tree.query(r_ms)
             r_dark = dark_fine_v[r_vi] if is_silver else dark_crisp_v[r_vi]
-            r_thr = 0.54 if is_silver else 0.76
+            r_thr = 0.54 if is_silver else 0.80
             keep_r = (~_in_lip_vermilion(r_ms, pad_z=0.0004, pad_x=0.0008)) & (r_ms[:, 2] <= nose_arch_r - 0.0028) & (r_dark >= r_thr)
         else:
             keep_r = (~_in_lip_vermilion(r_ms, pad_z=0.0012, pad_x=0.0014)) & (r_ms[:, 2] <= nose_arch_r)
         r_ms, n_ms_v, dw_ms = r_ms[keep_r], n_ms_v[keep_r], dw_ms[keep_r]
+        if is_mustache_only and len(r_ms) > 500:
+            from scipy.sparse.csgraph import connected_components
+
+            rt = cKDTree(r_ms)
+            # Strip sparse fringe hairs & upper-wing speckle dots (< 30 roots in 2.0 mm) & keep single cohesive mustache!
+            rcnt = np.array([len(x) - 1 for x in rt.query_ball_point(r_ms, 0.0020)])
+            dense_r = rcnt >= 30
+            if int(dense_r.sum()) > 500:
+                r_ms, n_ms_v, dw_ms = r_ms[dense_r], n_ms_v[dense_r], dw_ms[dense_r]
+                rt2 = cKDTree(r_ms)
+                rg2 = rt2.sparse_distance_matrix(rt2, max_distance=0.0014, output_type='coo_matrix')
+                _, rlab = connected_components(rg2, directed=False)
+                rmain = int(np.argmax(np.bincount(rlab)))
+                keep_c = rlab == rmain
+                r_ms, n_ms_v, dw_ms = r_ms[keep_c], n_ms_v[keep_c], dw_ms[keep_c]
         n_ms = len(r_ms)
         dx = r_ms[:, 0] - lip_ctr[0]
         lat = np.clip(np.abs(dx) / max(lip_half_w, 0.020), 0.0, 1.0)

@@ -1725,12 +1725,19 @@ void MdlVisual::rebindAttaches(LazyItemAttach& mesh, const Skeleton& to) {
   }
 
 void MdlVisual::syncAttaches() {
-  syncAttaches(head);
+  const auto headMatFor = [&](size_t boneId) {
+    auto p = boneId<skInst->boneCount() ? attachMatrix(boneId) : pos;
+    return headMesh()!=nullptr ? uniformHeadFrame(p) : p;
+    };
+  if(!head.view.isEmpty())
+    head.view.setObjMatrix(headMatFor(head.boneId));
   if(groomRig) {
-    syncAttaches(groomRig->groom);
-    syncAttaches(groomRig->hairV2);
+    if(!groomRig->groom.view.isEmpty())
+      groomRig->groom.view.setObjMatrix(headMatFor(groomRig->groom.boneId));
+    if(!groomRig->hairV2.view.isEmpty())
+      groomRig->hairV2.view.setObjMatrix(headMatFor(groomRig->hairV2.boneId));
     if(!groomRig->hairV2.view.isEmpty() && groomRig->hairV2.view.hasGuides() && skeleton!=nullptr && skInst!=nullptr) {
-      const auto headMat = groomRig->hairV2.boneId<skInst->boneCount() ? attachMatrix(groomRig->hairV2.boneId) : pos;
+      const auto headMat = headMatFor(groomRig->hairV2.boneId);
       HairCapsuleGpu caps[HairSimParamsGpu::MaxCapsules];
       const uint32_t nCaps = HairPhysics::buildCapsules(
           skeleton->skeletonProfile(),
@@ -2076,7 +2083,7 @@ void MdlVisual::updateEyes(Npc& npc, uint64_t now) {
   auto& fs = *faceState;
   Eyes::Input in;
   in.now      = now;
-  in.head     = renderedBone(head.boneId);
+  in.head     = headMesh()!=nullptr ? uniformHeadFrame(renderedBone(head.boneId)) : renderedBone(head.boneId);
   in.target   = fs.lookSource!=Gaze::Source::None;
   in.at       = fs.lookAt;
   // Gaze aims the head at one's head bone, the eyes go to its eyes (the bone is at the neck)

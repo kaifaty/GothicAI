@@ -315,8 +315,12 @@ class LikenessEngine:
         fr = self.detect_face(render_rgb)
         id_cos = float(np.dot(fc.embedding, fr.embedding))
 
-        aligned_c, mat_c = align_portrait_by_eyes(concept_rgb, fc.kps5, PORTRAIT_SIZE)
-        aligned_r, mat_r = align_portrait_by_eyes(render_rgb, fr.kps5, PORTRAIT_SIZE)
+        # Use high-precision 2d106det eye centers (192x192 face crop) instead of coarse 640px SCRFD kps5
+        # so IPD alignment never introduces a 5-7% head-scale error on 50/50 splits & parsing area metrics!
+        eyes_c = np.vstack([fc.lm106[33:43].mean(axis=0), fc.lm106[87:97].mean(axis=0)])
+        eyes_r = np.vstack([fr.lm106[33:43].mean(axis=0), fr.lm106[87:97].mean(axis=0)])
+        aligned_c, mat_c = align_portrait_by_eyes(concept_rgb, eyes_c, PORTRAIT_SIZE)
+        aligned_r, mat_r = align_portrait_by_eyes(render_rgb, eyes_r, PORTRAIT_SIZE)
         lm_c_al = transform_points_2d(fc.lm106, mat_c)
         lm_r_al = transform_points_2d(fr.lm106, mat_r)
 
@@ -355,7 +359,8 @@ class LikenessEngine:
     def analyze(self, rgb: np.ndarray) -> dict[str, Any]:
         """Single-image face detection + parsing + landmarks summary."""
         det = self.detect_face(rgb)
-        aligned, mat = align_portrait_by_eyes(rgb, det.kps5, PORTRAIT_SIZE)
+        eyes = np.vstack([det.lm106[33:43].mean(axis=0), det.lm106[87:97].mean(axis=0)])
+        aligned, mat = align_portrait_by_eyes(rgb, eyes, PORTRAIT_SIZE)
         lm_al = transform_points_2d(det.lm106, mat)
         seg = self._parse_face(aligned)
         return {

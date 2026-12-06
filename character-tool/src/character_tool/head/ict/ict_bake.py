@@ -841,25 +841,115 @@ def run_compose(argv):
     neck_soft = np.clip((yy_f - 0.72) / 0.16, 0.0, 1.0)
     nrm_gain[:, :2048] = age_gain * (1.0 - 0.55 * neck_soft[:, None])
     nrm_gain[:, 2048:] = 0.38
-    rng = np.random.default_rng(1)
-    # Two-scale realistic skin pores (fine cellular pores + weathered micro grain) + subtle vertical lip striae
-    noise_a = rng.standard_normal((H, W)).astype(np.float32)
-    noise_b = rng.standard_normal((H, W)).astype(np.float32)
-    pore_scale = float(np.clip(wrinkle_age, 0.85, 1.30))
-    pore_u = (ndimage.gaussian_filter(noise_a, 0.9) * 0.036 + ndimage.gaussian_filter(noise_b, 2.4) * 0.022) * pore_scale
-    pore_v = (ndimage.gaussian_filter(np.roll(noise_a, 1, axis=0), 0.9) * 0.036 + ndimage.gaussian_filter(np.roll(noise_b, 1, axis=1), 2.4) * 0.022) * pore_scale
-    lip_striae = ndimage.gaussian_filter(rng.standard_normal((H, 2048)).astype(np.float32), (8.0, 1.4)) * 0.042 * lip_seam_ell
-    pore_u[:, :2048] = pore_u[:, :2048] * (1.0 - 0.7 * lip_seam_ell) + lip_striae
-    pore_v[:, :2048] = pore_v[:, :2048] * (1.0 - 0.7 * lip_seam_ell)
-    nx = np.clip(nx_hp * nrm_gain + pore_u, -0.95, 0.95)
-    ny = np.clip(ny_hp * nrm_gain + pore_v, -0.95, 0.95)
     # Smooth ONLY tight inner eyelid slits & nostril pinholes (keep under-eye bags, crow's feet, nasolabial folds crisp!)
     lid_sm = np.maximum(
         np.exp(-((nx_g - 712.0) / 108.0) ** 2 - ((ny_g - 592.0) / 42.0) ** 2),
         np.exp(-((nx_g - 1336.0) / 108.0) ** 2 - ((ny_g - 592.0) / 42.0) ** 2),
     ).astype(np.float32)
+
+    rng = np.random.default_rng(1)
+    pore_scale = float(np.clip(wrinkle_age, 0.85, 1.35))
+
+    # 1. Hair-masked multi-scale skin wrinkle & grain heightfield extracted directly from the 2K face albedo
+    #    (preserves Concept A's true forehead creases, glabella frown lines, crow's feet, under-eye folds & pores
+    #    in 3D tangent normal space so lighting & grazing angles catch real skin micro-relief instead of flat paint!)
+    face_lum = (skin[:, :2048] @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)).astype(np.float32)
+    face_lum_lo = np.maximum(ndimage.gaussian_filter(face_lum, 28.0), 25.0)
+    face_rel = (face_lum / face_lum_lo) - 1.0
+    # Strict hair/beard/eyebrow exclusion: only bare skin pixels with luminance near local skin tone
+    skin_detail_gate = (
+        bare_face_nrm_w[..., 0]
+        * (1.0 - lid_sm)
+        * (1.0 - lip_seam_ell)
+        * np.clip((face_rel + 0.26) / 0.14, 0.0, 1.0)
+        * np.clip((0.76 - yy_f[:, None]) / 0.10, 0.0, 1.0)
+    ).astype(np.float32)
+    h_wrinkle_c = np.clip(
+        ndimage.gaussian_filter(face_rel, 1.4) - ndimage.gaussian_filter(face_rel, 8.5),
+        -0.14, 0.12,
+    ) * skin_detail_gate
+    h_grain_c = np.clip(
+        ndimage.gaussian_filter(face_rel, 0.7) - ndimage.gaussian_filter(face_rel, 2.3),
+        -0.08, 0.08,
+    ) * skin_detail_gate
+
+    # 2. Anatomically-zoned conservative cellular pore dimple heightfield (true inward pores + smooth ridges!)
+    z_fine = rng.standard_normal((H, 2048)).astype(np.float32)
+    z_med = rng.standard_normal((H, 2048)).astype(np.float32)
+    hf_pore = ndimage.gaussian_filter(z_fine, 1.2) - ndimage.gaussian_filter(z_fine, 2.6)
+    hm_pore = ndimage.gaussian_filter(z_med, 2.5) - ndimage.gaussian_filter(z_med, 5.2)
+    # Asymmetric concave dimples (pores dip inward; ridges stay smooth)
+    h_pore_cell = (
+        -np.power(np.clip(-hf_pore, 0.0, 2.6), 1.35) * 0.55
+        + hm_pore * 0.28
+    ).astype(np.float32)
+    # Anatomical pore strength in ICT canonical M_Face UV (2048x2048): stronger on nose & medial cheeks
+    nose_tzone = np.exp(-((nx_g - 1024.0) / 145.0) ** 2 - ((ny_g - 804.0) / 190.0) ** 2)
+    cheek_med = np.maximum(
+        np.exp(-((nx_g - 790.0) / 170.0) ** 2 - ((ny_g - 865.0) / 160.0) ** 2),
+        np.exp(-((nx_g - 1258.0) / 170.0) ** 2 - ((ny_g - 865.0) / 160.0) ** 2),
+    )
+    under_eye = np.maximum(
+        np.exp(-((nx_g - 712.0) / 150.0) ** 2 - ((ny_g - 650.0) / 70.0) ** 2),
+        np.exp(-((nx_g - 1336.0) / 150.0) ** 2 - ((ny_g - 650.0) / 70.0) ** 2),
+    )
+    pore_zone = (
+        (0.75 + 0.65 * nose_tzone + 0.45 * cheek_med)
+        * (1.0 - 0.55 * under_eye)
+        * (1.0 - lid_sm)
+        * (1.0 - lip_seam_ell)
+        * np.clip((0.78 - yy_f[:, None]) / 0.12, 0.0, 1.0)
+    ).astype(np.float32)
+
+    # Combine physical micro-heightfields and take analytical gradient (-dH/dx, -dH/dy)
+    concept_boost = 1.0 if has_concept_proj else 0.65
+    h_face_detail = (
+        h_wrinkle_c * (2.60 * concept_boost)
+        + h_grain_c * (1.75 * concept_boost)
+        + h_pore_cell * (0.145 * pore_zone)
+    ) * pore_scale
+    det_gx = -ndimage.gaussian_filter(h_face_detail, 0.75, order=[0, 1])
+    det_gy = -ndimage.gaussian_filter(h_face_detail, 0.75, order=[1, 0])
+    # Subtle vertical lip micro-striae strictly on lip vermilion
+    lip_h = ndimage.gaussian_filter(rng.standard_normal((H, 2048)).astype(np.float32), (9.0, 1.5)) * 0.065 * lip_seam_ell
+    det_gx = det_gx + (-ndimage.gaussian_filter(lip_h, 0.7, order=[0, 1]))
+    det_nx = np.clip(det_gx, -0.45, 0.45)
+    det_ny = np.clip(det_gy, -0.45, 0.45)
+    det_nz = np.sqrt(np.maximum(1.0 - det_nx * det_nx - det_ny * det_ny, 0.05))
+
+    # Backhead soft skin grain (low frequency, no harsh noise)
+    bh_h = ndimage.gaussian_filter(rng.standard_normal((H, 2048)).astype(np.float32), 2.0) * 0.045
+    bh_nx = np.clip(-ndimage.gaussian_filter(bh_h, 0.8, order=[0, 1]), -0.20, 0.20)
+    bh_ny = np.clip(-ndimage.gaussian_filter(bh_h, 0.8, order=[1, 0]), -0.20, 0.20)
+
+    # Reoriented Normal Mapping (RNM) blend: rotates micro-pores & fine Concept wrinkles onto macro Tripo relief!
+    bx = np.clip(nx_hp * nrm_gain, -0.92, 0.92)
+    by = np.clip(ny_hp * nrm_gain, -0.92, 0.92)
+    bz = np.sqrt(np.maximum(1.0 - bx * bx - by * by, 0.04))
+
+    dnx_full = np.concatenate([det_nx, bh_nx], axis=1)
+    dny_full = np.concatenate([det_ny, bh_ny], axis=1)
+    dnz_full = np.concatenate([det_nz, np.sqrt(np.maximum(1.0 - bh_nx * bh_nx - bh_ny * bh_ny, 0.1))], axis=1)
+
+    tx, ty, tz = bx, by, bz + 1.0
+    ux, uy, uz = -dnx_full, -dny_full, dnz_full
+    tdotu = tx * ux + ty * uy + tz * uz
+    rx = tx * tdotu - ux * tz
+    ry = ty * tdotu - uy * tz
+    rz = tz * tdotu - uz * tz
+    rlen = np.maximum(np.sqrt(rx * rx + ry * ry + rz * rz), 1e-6)
+    nx = np.clip(rx / rlen, -0.95, 0.95)
+    ny = np.clip(ry / rlen, -0.95, 0.95)
     nx[:, :2048] *= (1.0 - 0.82 * lid_sm)
     ny[:, :2048] *= (1.0 - 0.82 * lid_sm)
+
+    # Fine pore & Concept wrinkle cavity map for 2K skin_orm.png (AO + micro-roughness breakup!)
+    detail_cav = np.clip(
+        np.clip(-h_wrinkle_c * 5.2, 0.0, 1.0) * 0.72
+        + np.clip(-h_grain_c * 6.5, 0.0, 1.0) * 0.28
+        + np.clip(-h_pore_cell * 0.75 * pore_zone, 0.0, 1.0) * 0.38,
+        0.0, 1.0,
+    ).astype(np.float32)
 
     # Geometric crease/wrinkle cavity map from normal divergence (d(nx)/dx + d(ny)/dy):
     # Combine fine creases (sigma=1.6) + broader anatomical folds like nasolabial & mentolabial creases (sigma=4.2),
@@ -908,38 +998,51 @@ def run_compose(argv):
     # Save skin_game.png (clean 4K delighted Tripo 3.5 face + matched ears/backhead!)
     Image.fromarray(np.clip(np.round(skin), 0, 255).astype(np.uint8)).save(os.path.join(out_dir, 'skin_game.png'))
 
-    # Save skin_orm.png (1024x512: R=cavity AO, G=realistic satin-matte weathered skin roughness)
-    oh, ow = 512, 1024
-    rough = np.full((oh, ow), 0.64, dtype=np.float32)
+    # Save high-res skin_orm.png (2048x1024 -> 1024x1024 face: R=cavity AO, G=micro-broken skin roughness!)
+    oh, ow = 1024, 2048
+    os_f = oh / 512.0  # 2.0x relative to legacy 512x512 canonical face coords
+    rough = np.full((oh, ow), 0.59, dtype=np.float32)
     gy, gx = np.mgrid[:oh, :ow]
-    # Exact ICT M_Face UV coordinates (512x512 left half = 0.25x of 2048x2048):
+    # Exact ICT M_Face UV coordinates scaled to 1024x1024 left half:
     # forehead (256,120), eyes (178/334,148), nose_tip (256,201), actual ICT lips (256,289.2)!
-    rough -= 0.07 * np.exp(-((gx - 256.0) / 36.0) ** 2 - ((gy - 201.0) / 46.0) ** 2)   # gentle nose T-zone sheen
-    rough -= 0.03 * np.exp(-((gx - 256.0) / 88.0) ** 2 - ((gy - 120.0) / 36.0) ** 2)   # calm matte-satin forehead (zero sun blowout!)
-    rough -= 0.08 * np.exp(-((gx - 256.0) / 46.0) ** 2 - ((gy - 289.2) / 16.0) ** 2)   # natural weathered satin lips (zero shiny lipstick glare!)
-    # Moist tear-line / waterline & caruncle sheen around both eyelid openings (adds live ocular rim highlight!)
-    rough -= 0.30 * np.exp(-((gx - 178.0) / 26.0) ** 2 - ((gy - 148.0) / 11.0) ** 2)
-    rough -= 0.30 * np.exp(-((gx - 334.0) / 26.0) ** 2 - ((gy - 148.0) / 11.0) ** 2)
-    # Deep nostril cavity AO + matte interior (exact 0.25x coords of M_Face UV (938.5/1109.5, 908.0))
+    rough -= 0.08 * np.exp(-((gx - 256.0 * os_f) / (36.0 * os_f)) ** 2 - ((gy - 201.0 * os_f) / (46.0 * os_f)) ** 2)   # nose T-zone sheen
+    rough -= 0.04 * np.exp(-((gx - 256.0 * os_f) / (88.0 * os_f)) ** 2 - ((gy - 120.0 * os_f) / (36.0 * os_f)) ** 2)   # forehead micro-satin
+    rough -= 0.08 * np.exp(-((gx - 256.0 * os_f) / (46.0 * os_f)) ** 2 - ((gy - 289.2 * os_f) / (16.0 * os_f)) ** 2)   # weathered satin lips
+    # Moist tear-line / waterline & caruncle sheen around both eyelid openings
+    rough -= 0.28 * np.exp(-((gx - 178.0 * os_f) / (26.0 * os_f)) ** 2 - ((gy - 148.0 * os_f) / (11.0 * os_f)) ** 2)
+    rough -= 0.28 * np.exp(-((gx - 334.0 * os_f) / (26.0 * os_f)) ** 2 - ((gy - 148.0 * os_f) / (11.0 * os_f)) ** 2)
+    # Deep nostril cavity AO + matte interior
     nos_cav_orm = np.maximum(
-        np.exp(-(((gx - 234.6) / 7.8) ** 2 + ((gy - 227.0) / 5.8) ** 2) ** 1.3),
-        np.exp(-(((gx - 277.4) / 7.8) ** 2 + ((gy - 227.0) / 5.8) ** 2) ** 1.3),
+        np.exp(-(((gx - 234.6 * os_f) / (7.8 * os_f)) ** 2 + ((gy - 227.0 * os_f) / (5.8 * os_f)) ** 2) ** 1.3),
+        np.exp(-(((gx - 277.4 * os_f) / (7.8 * os_f)) ** 2 + ((gy - 227.0 * os_f) / (5.8 * os_f)) ** 2) ** 1.3),
     ).astype(np.float32)
-    # Clean horizontal lip-closing seam AO (gives firm, crisp, defined mouth line without Cycles normal noise!)
-    lip_seam_ao = np.exp(-(((gx - 256.0) / 44.0) ** 2 + ((gy - 289.2) / 3.8) ** 2) ** 1.3).astype(np.float32)
-    rough = np.maximum(rough, 0.94 * nos_cav_orm)
-    # Backhead & neck rim matte (0.86)
-    rough[:, 512:] = 0.86
-    rough[int(0.86 * oh):, :] = 0.86
-    # Downsample geometric crease cavity map to ORM resolution (512x512 left half) for crisp sunlit wrinkle & nasolabial AO!
+    lip_seam_ao = np.exp(-(((gx - 256.0 * os_f) / (44.0 * os_f)) ** 2 + ((gy - 289.2 * os_f) / (3.8 * os_f)) ** 2) ** 1.3).astype(np.float32)
+    # Downsample macro geometric crease cavity & fine pore/wrinkle cavity to 1024x1024 face ORM!
     cav_orm = np.zeros((oh, ow), dtype=np.float32)
-    cav_orm[:, :512] = np.asarray(
-        Image.fromarray(np.clip(np.round(crease_cav * 255.0), 0, 255).astype(np.uint8)).resize((512, oh), Image.BILINEAR),
+    cav_orm[:, :oh] = np.asarray(
+        Image.fromarray(np.clip(np.round(crease_cav * 255.0), 0, 255).astype(np.uint8)).resize((oh, oh), Image.BILINEAR),
         dtype=np.float32,
     ) / 255.0
+    det_cav_orm = np.zeros((oh, ow), dtype=np.float32)
+    det_cav_orm[:, :oh] = np.asarray(
+        Image.fromarray(np.clip(np.round(detail_cav * 255.0), 0, 255).astype(np.uint8)).resize((oh, oh), Image.BILINEAR),
+        dtype=np.float32,
+    ) / 255.0
+    # Micro-roughness breakup: pores & wrinkle valleys are rougher (+0.15 matte), ridges stay livelier satin -> tactile specular!
+    rough = rough + 0.15 * det_cav_orm + 0.10 * cav_orm
+    rough = np.maximum(rough, 0.94 * nos_cav_orm)
+    # Backhead & neck rim matte (0.86)
+    rough[:, oh:] = 0.86
+    rough[int(0.86 * oh):, :] = 0.86
     cav_ao_str = float(np.clip(0.34 * wrinkle_age, 0.0, 0.46))
+    det_ao_str = float(np.clip(0.28 * wrinkle_age, 0.0, 0.36))
     orm = np.zeros((oh, ow, 3), dtype=np.uint8)
-    ao_val = (1.0 - 0.90 * nos_cav_orm) * (1.0 - cav_ao_str * cav_orm) * (1.0 - 0.30 * lip_seam_ao)
+    ao_val = (
+        (1.0 - 0.90 * nos_cav_orm)
+        * (1.0 - cav_ao_str * cav_orm)
+        * (1.0 - det_ao_str * det_cav_orm)
+        * (1.0 - 0.30 * lip_seam_ao)
+    )
     orm[..., 0] = np.clip(np.round(255.0 * ao_val), 12, 255).astype(np.uint8)
     orm[..., 1] = np.clip(np.round(np.clip(rough, 0.22, 0.95) * 255.0), 0, 255).astype(np.uint8)
     Image.fromarray(orm).save(os.path.join(out_dir, 'skin_orm.png'))

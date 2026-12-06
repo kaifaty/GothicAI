@@ -750,8 +750,8 @@ void Renderer::prepareFrame(Tempest::Attachment& result, Encoder<CommandBuffer>&
     const bool active = sssOn && !captureLandscapeDepth && !settings.pathTraceEnabled && treeProbe==nullptr;
     wview.setSkinSss(active);
     sss.activeThisFrame = active;
-    sss.widthCm         = (benchSkinSss>=0 && benchSkinSssWidthCm>0.1f) ? benchSkinSssWidthCm : 2.6f;
-    sss.strength        = (benchSkinSss>=0) ? benchSkinSssStrength : 1.f;
+    sss.widthCm         = (benchSkinSss>=0 && benchSkinSssWidthCm>0.1f) ? benchSkinSssWidthCm : SkinSss::DefaultWidthCm;
+    sss.strength        = (benchSkinSss>=0) ? benchSkinSssStrength : SkinSss::DefaultStrength;
     }
 
   static bool updFr = true;

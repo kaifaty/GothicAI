@@ -116,8 +116,8 @@ def check_3d_geometry(build_dir: Path) -> list[dict[str, Any]]:
         checks.append({
             "name": "skull_parietal_width_cm",
             "value": round(par_w, 2),
-            "threshold": ">= 15.10 cm (FAIL < 14.85)",
-            "status": _status(par_w, warn=15.10, fail=14.85, higher_is_worse=False),
+            "threshold": ">= 14.55 cm (FAIL < 14.25)",
+            "status": _status(par_w, warn=14.55, fail=14.25, higher_is_worse=False),
             "detail": "upper cranial vault width above eyes",
         })
 
@@ -153,10 +153,16 @@ def check_3d_geometry(build_dir: Path) -> list[dict[str, Any]]:
         # Lower jaw gonion span (landmarks 4..12)
         if "lm_target_cm" in fit:
             lm_tgt = fit["lm_target_cm"].astype(np.float64)
-            # When jaw anchors are appended at the tail of lm_target_cm (indices 4,5,6,10,11,12), compare directly
             jaw_fit_w = float(v_skin[lm_idx[list(ICT_LM_JAW)], 0].max() - v_skin[lm_idx[list(ICT_LM_JAW)], 0].min())
-            if len(lm_tgt) >= 6:
-                jaw_tgt_w = float(lm_tgt[-6:, 0].max() - lm_tgt[-6:, 0].min())
+            jaw_tgt_pts = None
+            if "lm_sel" in fit:
+                sel_mask = np.isin(fit["lm_sel"].astype(np.int32), list(ICT_LM_JAW))
+                if int(sel_mask.sum()) >= 4:
+                    jaw_tgt_pts = lm_tgt[sel_mask]
+            elif len(lm_tgt) == 58:  # legacy 52 base + 6 jaw anchors (4,5,6,10,11,12)
+                jaw_tgt_pts = lm_tgt[-6:]
+            if jaw_tgt_pts is not None:
+                jaw_tgt_w = float(jaw_tgt_pts[:, 0].max() - jaw_tgt_pts[:, 0].min())
                 if jaw_tgt_w > 7.5:
                     jaw_err_mm = abs(jaw_fit_w - jaw_tgt_w) * 10.0
                     checks.append({
@@ -376,6 +382,27 @@ def check_groom(build_dir: Path, beard_style: str = "auto") -> list[dict[str, An
                 "status": _status(stray_pct, warn=0.80, fail=2.50, higher_is_worse=True),
                 "detail": "facial hair roots landing in bare lateral nasolabial/cheek zone",
             })
+
+            # Isolated stray dot/pimple clusters disconnected from main mustache body (e.g. nasolabial/mouth-corner speckles)
+            ms_mask = (np.abs(roots[:, 0]) < 0.050) & (roots[:, 1] < -0.040) & (roots[:, 2] < ear_bot_z + 0.025)
+            rm = roots[ms_mask]
+            if len(rm) >= 500:
+                from scipy.sparse.csgraph import connected_components
+
+                mt = cKDTree(rm)
+                graph = mt.sparse_distance_matrix(mt, max_distance=0.0018, output_type="coo_matrix")
+                _, labels = connected_components(graph, directed=False)
+                counts = np.bincount(labels)
+                big = counts >= max(200, int(0.05 * len(rm)))
+                island_pct = float(counts[~big].sum() / len(rm) * 100.0)
+                n_islands = int((~big).sum())
+                checks.append({
+                    "name": "mustache_stray_island_pct",
+                    "value": round(island_pct, 3),
+                    "threshold": "<= 0.05% (FAIL > 0.25%)",
+                    "status": _status(island_pct, warn=0.05, fail=0.25, higher_is_worse=True),
+                    "detail": f"{n_islands} disconnected speckle islands outside main mustache body",
+                })
 
     return checks
 

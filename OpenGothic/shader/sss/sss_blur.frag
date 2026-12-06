@@ -115,7 +115,7 @@ void main() {
           // so only reject sharp depth silhouettes and strictly back-facing faces (not gently curved triangles).
           const float wDepth = exp(-abs(sZ - linZ) * push.depthFalloff);
           const vec3  sNorm  = normalFetch(gbufNormal, sp);
-          const float wNorm  = smoothstep(-0.35, 0.15, dot(cNorm, sNorm));
+          const float wNorm  = smoothstep(0.15, 0.70, dot(cNorm, sNorm));
           const float w      = wDepth * wNorm;
           if(w > 0.001) {
             const vec3 sIrrad = min(fetchIrradiance(sp, sDiff.rgb), capHi);

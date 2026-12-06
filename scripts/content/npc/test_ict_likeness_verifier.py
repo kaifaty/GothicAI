@@ -71,12 +71,12 @@ def _make_fake_groom(build_dir: Path, *, tie_z_rel_cm: float = -0.3, stray_cheek
         tie_center=np.array([0.0, 0.09, ear_bot_z + tie_z_rel_cm / 100.0], dtype=np.float32),
     )
 
-    bpts = np.zeros((100, 8, 3), dtype=np.float32)
-    bpts[:, :, 0] = 0.015  # clean central mustache
+    bpts = np.zeros((600, 8, 3), dtype=np.float32)
+    bpts[:, :, 0] = np.linspace(-0.015, 0.015, 600)[:, None]  # contiguous central mustache (0.05 mm spacing)
     bpts[:, :, 1] = -0.08
     bpts[:, :, 2] = ear_bot_z
     if stray_cheek:
-        bpts[:15, :, 0] = 0.042  # 15% stray mustache roots in bare nasolabial cheek zone
+        bpts[:30, :, 0] = 0.042  # 5% stray mustache roots in bare nasolabial cheek zone (also detached island)
     np.savez(gdir / "beard_groom.npz", pts=bpts)
 
 
@@ -132,12 +132,14 @@ def test_groom_sanitizer_catches_high_tie_and_stray_mustache(tmp_path: Path) -> 
     res_ok = {c["name"]: c for c in geom.check_groom(ok_dir, beard_style="mustache")}
     assert res_ok["ponytail_tie_rel_earlobe_cm"]["status"] == "PASS"
     assert res_ok["mustache_stray_cheek_pct"]["status"] == "PASS"
+    assert res_ok["mustache_stray_island_pct"]["status"] == "PASS"
 
     bad_dir = tmp_path / "bad"
     _make_fake_groom(bad_dir, tie_z_rel_cm=3.5, stray_cheek=True)
     res_bad = {c["name"]: c for c in geom.check_groom(bad_dir, beard_style="mustache")}
     assert res_bad["ponytail_tie_rel_earlobe_cm"]["status"] == "FAIL"
     assert res_bad["mustache_stray_cheek_pct"]["status"] == "FAIL"
+    assert res_bad["mustache_stray_island_pct"]["status"] == "FAIL"
 
 
 def test_run_verification_writes_json_md_and_sheet(tmp_path: Path) -> None:
@@ -169,12 +171,19 @@ def test_run_verification_writes_json_md_and_sheet(tmp_path: Path) -> None:
             "elapsed_ms": 180.0,
             "landmarks_geom": {
                 "nme_all_ipd": 0.04,
-                "proportions": {"lower_jaw_width_ratio": 0.99, "eye_lr_height_asym_ipd": 0.005},
+                "group_nme_ipd": {"jaw": 0.03},
+                "proportions": {
+                    "lower_jaw_width_ratio": 0.99,
+                    "eye_to_chin_ratio": 1.00,
+                    "eye_lr_height_asym_ipd": 0.005,
+                },
             },
             "parsing": {
                 "part_iou": {"hair": 0.78, "eyes": 0.74, "lips": 0.72},
                 "forehead_skin_leak": 0.03,
                 "cheek_hair_leak": 0.0,
+                "head_area_ratio": 1.00,
+                "head_width_ratio": 0.99,
                 "color_lab": {
                     "skin": {"delta_e": 5.2, "chroma_de": 0.54, "delta_l": 1.0, "delta_a": 0.5, "delta_b": 0.2},
                     "lips": {"delta_e": 6.1, "chroma_de": 0.0, "delta_l": -1.0, "delta_a": 0.0, "delta_b": 0.0},
@@ -209,6 +218,26 @@ def test_run_verification_writes_json_md_and_sheet(tmp_path: Path) -> None:
     assert (out_dir / "likeness_report.md").is_file()
     assert (out_dir / "likeness_audit_sheet.jpg").is_file()
     assert json.loads((out_dir / "likeness_report.json").read_text())["verdict"] == "PASS"
+
+    # Regression check: -10% chin squash and narrowed head silhouette must FAIL proportion gates
+    def _squashed_remote(_url, _c, _r, *, return_overlays=True):
+        d = _fake_remote(_url, _c, _r, return_overlays=return_overlays)
+        d["landmarks_geom"]["proportions"]["eye_to_chin_ratio"] = 0.90
+        d["parsing"]["head_width_ratio"] = 0.86
+        return d
+
+    rep_bad = verify_likeness.run_verification(
+        stage="in-game",
+        concept_path=concept_p,
+        render_path=render_p,
+        out_dir=tmp_path / "out_squashed",
+        url="http://fake.local:47836",
+        remote_fn=_squashed_remote,
+    )
+    by_name = {c["name"]: c for c in rep_bad["checks"]}
+    assert rep_bad["verdict"] == "FAIL"
+    assert by_name["lm_chin_height_ratio_dev"]["status"] == "FAIL"
+    assert by_name["parsing_head_width_ratio_dev"]["status"] == "FAIL"
 
 
 def test_stage_input_validation_and_no_fit_verify_fallback(tmp_path: Path) -> None:

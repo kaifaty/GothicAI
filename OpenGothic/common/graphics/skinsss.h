@@ -18,8 +18,13 @@ struct Tap {
   Tempest::Vec3 weight; // RGB diffusion weight; w[0] + 2*sum(w[1..5]) == (1, 1, 1)
   };
 
+// Tighter default diffusion span (1.0 cm full span, 0.55 blend) preserves 4K pore/wrinkle relief and specular
+// micro-glint on weathered faces while keeping warm dermal translucency across smooth cheeks.
+inline constexpr float DefaultWidthCm  = 1.0f;
+inline constexpr float DefaultStrength = 0.55f;
+
 // Exact Gaussian-CDF-integrated 11-tap (center + 5 symmetric pairs) 3-Gaussian human skin diffusion profile
-// over halfWidth = 13.0 mm (2.6 cm full span): epidermis 0.45 mm, upper dermis 1.60 mm, deep hemoglobin 4.60 mm.
+// (normalized offsets over [0, 1] of halfWidthCm): epidermis 0.45 mm, upper dermis 1.60 mm, deep hemoglobin 4.60 mm.
 inline const std::array<Tap, 6> Kernel = {{
   {0.00f, {0.31126f, 0.51081f, 0.70239f}},
   {0.12f, {0.15992f, 0.16044f, 0.10972f}},
@@ -46,8 +51,8 @@ inline Push makePush(uint32_t passIndex,
                      uint32_t widthPx,
                      uint32_t heightPx,
                      float    projY,
-                     float    widthCm = 2.6f,
-                     float    strength = 1.f) {
+                     float    widthCm = DefaultWidthCm,
+                     float    strength = DefaultStrength) {
   (void)widthPx;
   Push p;
   const float h            = std::max(float(heightPx), 1.f);

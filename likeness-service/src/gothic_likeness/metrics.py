@@ -261,10 +261,35 @@ def compute_parsing_and_color_metrics(
             "render_lab": [round(float(v), 1) for v in med_r],
         }
 
+    # Overall head silhouette scale relative to IPD (catches small/narrow skull or shortened chin!)
+    head_labels = (SEG_SKIN, SEG_NOSE, SEG_L_EYE, SEG_R_EYE, SEG_L_BROW, SEG_R_BROW,
+                   SEG_L_EAR, SEG_R_EAR, SEG_MOUTH, SEG_U_LIP, SEG_L_LIP, SEG_HAIR)
+    head_c = np.isin(seg_c, head_labels)
+    head_r = np.isin(seg_r, head_labels)
+    head_area_ratio = (
+        round(float(head_r.sum()) / max(float(head_c.sum()), 1.0), 4)
+        if int(head_c.sum()) > 500
+        else None
+    )
+    widths_c, widths_r = [], []
+    for row_y in range(int(0.20 * h), int(0.76 * h), 4):
+        xc = np.nonzero(head_c[row_y])[0]
+        xr = np.nonzero(head_r[row_y])[0]
+        if len(xc) > 20 and len(xr) > 20:
+            widths_c.append(int(xc[-1] - xc[0]))
+            widths_r.append(int(xr[-1] - xr[0]))
+    head_width_ratio = (
+        round(float(np.median(widths_r)) / max(float(np.median(widths_c)), 1.0), 4)
+        if len(widths_c) >= 10
+        else None
+    )
+
     return {
         "part_iou": ious,
         "forehead_skin_leak": forehead_skin_leak,
         "cheek_hair_leak": cheek_hair_leak,
+        "head_area_ratio": head_area_ratio,
+        "head_width_ratio": head_width_ratio,
         "color_lab": color_metrics,
     }
 
@@ -303,12 +328,22 @@ def compute_landmark_geometry(
     lip_h_c, lip_h_r = _span_y(c, LM106_GROUPS["lips"]), _span_y(r, LM106_GROUPS["lips"])
     nose_h_c, nose_h_r = _span_y(c, LM106_GROUPS["nose"]), _span_y(r, LM106_GROUPS["nose"])
 
+    el_i, er_i = LM106_GROUPS["eye_left_img"], LM106_GROUPS["eye_right_img"]
+    eye_y_c = 0.5 * (float(c[el_i, 1].mean()) + float(c[er_i, 1].mean()))
+    eye_y_r = 0.5 * (float(r[el_i, 1].mean()) + float(r[er_i, 1].mean()))
+    chin_h_c = max(float(c[LM106_GROUPS["jaw"], 1].max()) - eye_y_c, 1.0)
+    chin_h_r = max(float(r[LM106_GROUPS["jaw"], 1].max()) - eye_y_r, 1.0)
+    lip_drop_c = max(float(c[LM106_GROUPS["lips"], 1].mean()) - eye_y_c, 1.0)
+    lip_drop_r = max(float(r[LM106_GROUPS["lips"], 1].mean()) - eye_y_r, 1.0)
+
     return {
         "nme_all_ipd": round(float(dists.mean()), 4),
         "group_nme_ipd": group_nme,
         "proportions": {
             "jaw_width_ratio": round(jaw_r / max(jaw_c, 1e-6), 4),
             "lower_jaw_width_ratio": round(low_jaw_r / max(low_jaw_c, 1e-6), 4),
+            "eye_to_chin_ratio": round(chin_h_r / chin_h_c, 4),
+            "eye_to_lip_ratio": round(lip_drop_r / lip_drop_c, 4),
             "lip_width_ratio": round(lip_w_r / max(lip_w_c, 1e-6), 4),
             "lip_height_ratio": round(lip_h_r / max(lip_h_c, 1e-6), 4),
             "nose_height_ratio": round(nose_h_r / max(nose_h_c, 1e-6), 4),

@@ -640,3 +640,46 @@ bool MdlVisual::isAimSteady() const {
 bool MdlVisual::isAimValid() const {
   return skInst->aimIk().isValid() && Aim::isEnabled();
   }
+
+namespace MdlVisualInternal {
+
+Tempest::Matrix4x4 uniformHeadFrame(const Tempest::Matrix4x4& m) {
+  const Vec3  c0{m.at(0,0), m.at(0,1), m.at(0,2)};
+  const Vec3  c1{m.at(1,0), m.at(1,1), m.at(1,2)};
+  const Vec3  c2{m.at(2,0), m.at(2,1), m.at(2,2)};
+  const float l0 = c0.length();
+  const float l1 = c1.length();
+  const float l2 = c2.length();
+  if(!(l0 > 1e-5f && l1 > 1e-5f && l2 > 1e-5f))
+    return m;
+  const float maxL = std::max({l0, l1, l2});
+  const float minL = std::min({l0, l1, l2});
+  const float shear = std::abs(Vec3::dotProduct(c0, c1)) +
+                      std::abs(Vec3::dotProduct(c1, c2)) +
+                      std::abs(Vec3::dotProduct(c2, c0));
+  if(maxL - minL <= 1e-4f * maxL && shear <= 1e-4f * maxL * maxL)
+    return m;
+  const float det = Vec3::dotProduct(c0, Vec3::crossProduct(c1, c2));
+  if(!std::isfinite(det) || std::abs(det) < 1e-12f)
+    return m;
+  const float s = std::cbrt(std::abs(det));
+  const Vec3  ux = c0 / l0;
+  Vec3        uz = c2 - ux * Vec3::dotProduct(ux, c2);
+  const float lz = uz.length();
+  if(!(lz > 1e-5f))
+    return m;
+  uz /= lz;
+  Vec3 uy = Vec3::crossProduct(uz, ux);
+  if(Vec3::dotProduct(uy, c1) < 0.f)
+    uy = -uy;
+  Matrix4x4  out = m;
+  const Vec3 nx  = ux * s;
+  const Vec3 ny  = uy * s;
+  const Vec3 nz  = uz * s;
+  out.set(0, 0, nx.x); out.set(0, 1, nx.y); out.set(0, 2, nx.z);
+  out.set(1, 0, ny.x); out.set(1, 1, ny.y); out.set(1, 2, ny.z);
+  out.set(2, 0, nz.x); out.set(2, 1, nz.y); out.set(2, 2, nz.z);
+  return out;
+  }
+
+}
