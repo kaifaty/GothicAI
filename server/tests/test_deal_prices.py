@@ -38,9 +38,9 @@ async def test_npc_sees_prices_before_barter_and_in_the_open_offer():
         await dialogue.say_as_player(XARDAS, "Дам меч и двадцать золотых за два эликсира.")
         assert "appraise_deal" in {tool.name for tool in llm.calls[0][2]}
         situation = next(
-            m.content for m in llm.calls[0][1] if isinstance(m, Message) and "Твой инвентарь" in m.content
+            m.content for m in llm.calls[0][1] if isinstance(m, Message) and "Your inventory" in m.content
         )
-        assert "×3 (цена за штуку — 80 зол.)" in situation and SWORD not in situation
+        assert "×3 (80 gold each)" in situation and SWORD not in situation
         quote = next(m.output for m in llm.calls[1][1] if isinstance(m, ToolResult) and m.call_id == "quote")
         assert "Эликсир лечения ×2 по 80 зол. = 160 зол." in quote
         assert "Меч ×1 по 3000 зол. = 3000 зол." in quote

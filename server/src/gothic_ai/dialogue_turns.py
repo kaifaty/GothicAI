@@ -26,6 +26,7 @@ from .game import GameError
 from .llm import Item, LLMError, Message, Tool, ToolCall, ToolChoice, ToolResult
 from .protocol import ChatTextCmd, Snapshot
 from .quest_tools import AMEND
+from .talk_text import notice
 from .trace import CallTrace, TurnTrace
 from .turn import MAX_STEPS, ToolOutcome, go_on, refusal_note, tool_choice, tool_output
 
@@ -69,7 +70,7 @@ class DialogueTurnsMixin:
             # a bug, not the model: logged now (conv.reply keeps the task), and the chat does not keep
             # "<npc> думает..." for good
             log.exception("%s: the %s turn failed", conv.npc, kind)
-            await self._status(conv, "error", f"сбой сервера ({type(err).__name__})")
+            await self._status(conv, "error", notice("server_error", error=type(err).__name__))
         finally:
             if self.floor is not None:
                 self.floor.done(conv.npc)
@@ -219,7 +220,7 @@ class DialogueTurnsMixin:
             if conv.cut is not None:  # the hero interrupted: only what was said counts
                 said, conv.cut = conv.cut, None
                 self._commit(conv, trigger, kind, state, said)
-                self._note(conv, "Герой перебил тебя" + ("" if said else ", ты не успел ничего сказать"))
+                self._note(conv, "The hero interrupted you" + ("" if said else " before you could speak"))
                 trace.close("interrupted")
                 raise
             self._commit(conv, trigger, kind, state)  # the npc remembers what it already said
@@ -446,7 +447,7 @@ class DialogueTurnsMixin:
             conv.new_meeting = False
             if conv.memory.entries or conv.memory.summary:
                 when = game_time(self.link.snapshots.get(conv.npc))
-                self._note(conv, f"Новая встреча с героем{f', {when}' if when else ''}")
+                self._note(conv, f"You meet the hero again{f', {when}' if when else ''}")
         if not brief:
             for ext in self.extensions:
                 try:
@@ -472,9 +473,9 @@ class DialogueTurnsMixin:
         if not brief and self.fights_hero(conv.npc):
             situation_text += "\n" + FIGHTS_HERO
         if body:
-            situation_text += f"\nТвоё тело сейчас: {body} — это уже происходит, не противоречь этому."
+            situation_text += f"\nCurrent action: {body}. You are already doing this; speak accordingly."
         if conv.pending:  # events that came during the last turn
-            situation_text += "\nТолько что: " + "; ".join(c.strip("[]") for c in conv.pending) + "."
+            situation_text += "\nRecent events: " + "; ".join(c.strip("[]") for c in conv.pending) + "."
             if not brief:
                 conv.pending = []
         return situation_text, snap, sight

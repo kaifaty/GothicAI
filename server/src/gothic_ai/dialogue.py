@@ -693,7 +693,8 @@ class DialogueManager(
             npc=conv.npc, reply=(conv.reply_id or None) if replying else None, said=spoken or None,
         )))
         if not running and replying:
-            self._note(conv, f"Герой перебил тебя{f'; ты успел сказать: «{spoken}»' if spoken else ''}")
+            detail = f"; you had already said: «{spoken}»" if spoken else ""
+            self._note(conv, "The hero interrupted you" + detail)
         return True
 
     def _reset_overlay(self, conv: Conversation) -> None:
@@ -1271,7 +1272,7 @@ class DialogueManager(
                 await asyncio.sleep(max(0.0, (last_at or 0) + line_duration(last_text) - time.monotonic()))
                 break
             await asyncio.sleep(0.2)
-        self._note(conv, "Ты закончил разговор")
+        self._note(conv, "You ended the conversation")
         if self.on_end is not None:
             self.on_end(conv.npc)
 

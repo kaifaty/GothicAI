@@ -7,15 +7,15 @@ from tests.fake_game import FakeGame
 def test_situation_lists_what_the_npc_perceives():
     snap = Snapshot.model_validate(FakeGame().snapshot("NONE_100_XARDAS"))
     text = render_situation(snap)
-    assert "день 1, 08:00" in text
-    assert "Гильдия героя: без гильдии" in text and "Оружие: Палка" in text
+    assert "day 1, 08:00" in text
+    assert "The hero is a commoner without a guild" in text and "Weapon: Палка" in text
     assert "Эликсир лечения (ITPO_HEALTH_01) ×3" in text
     assert "Двуручник" not in text  # equipped items are not offered
-    assert "Диего (6 м)" in text
+    assert "Диего (6 m)" in text
 
 
 def test_situation_without_snapshot():
-    assert render_situation(None) == "[Обстановка неизвестна]"
+    assert render_situation(None) == "[Situation unknown]"
 
 
 def test_tools_are_strict_json_schemas():
@@ -33,14 +33,14 @@ def test_situation_shows_the_intent_and_its_possible_targets():
     text = render_situation(
         snap, Intent("follow_hero", attitude="friendly", agenda="wants the hero to see Hagen")
     )
-    assert "Твоё намерение: цель — идти за героем; отношение к герою — дружеское" in text
-    assert "agenda — wants the hero to see Hagen" in text
-    assert "PLAYER (герой)" in text and "PC_THIEF (Диего, 6 м)" in text and "NW_XARDAS_TOWER_04" in text
+    assert "Your intent: You want to follow the hero. Your attitude toward the hero is friendly" in text
+    assert "What you want from the hero: wants the hero to see Hagen" in text
+    assert "PLAYER (the hero)" in text and "PC_THIEF (Диего, 6 m)" in text and "NW_XARDAS_TOWER_04" in text
 
 
 def test_a_brief_situation_is_what_the_npc_perceives_without_its_belongings_and_targets():
     """For a line in a fight (the quick model): the moment, not what the npc could act on."""
     snap = Snapshot.model_validate(FakeGame().snapshot("NONE_100_XARDAS"))
     text = render_situation(snap, Intent("fight", target="PLAYER", attitude="hostile"), brief=True)
-    assert "день 1, 08:00" in text and "Диего (6 м)" in text and "Твоё намерение: цель — драться" in text
-    assert "Эликсир лечения" not in text and "Цели для намерения" not in text
+    assert "day 1, 08:00" in text and "Диего (6 m)" in text and "Your intent: You want to fight" in text
+    assert "Эликсир лечения" not in text and "Available targets" not in text

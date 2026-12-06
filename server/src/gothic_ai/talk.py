@@ -737,7 +737,7 @@ class TalkDesk:
             return  # the hero turned to someone else meanwhile
         if self._refused(npc):
             return
-        body = POSTURE_OPTIONS[choice].ru if choice else None
+        body = POSTURE_OPTIONS[choice].text if choice else None
         self.dialogue.say_as_player(npc, text, overlay=choice not in (None, "listen"), body=body)
 
     async def _snapshot(self, npc: str) -> None:

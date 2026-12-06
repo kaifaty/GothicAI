@@ -83,24 +83,12 @@ GESTURE_OPTIONS: dict[str, Option] = {
     "dismiss": Option("wave it off dismissively", (("play_ani", {"name": "T_FORGETIT"}),)),
 }
 GESTURE_COOLDOWN_S = 10.0
-# carried out by talk.py (holding the body, following); `ru` goes into the conversational model's situation
+# TalkDesk also passes the selected action to the conversational model.
 POSTURE_OPTIONS: dict[str, Option] = {
-    "listen": Option(
-        "stop what you are doing, turn to the hero and listen",
-        threshold=0.4,
-        ru="ты остановился, повернулся к герою и слушаешь",
-    ),
-    "keep_working": Option(
-        "keep doing what you are doing and answer without stopping",
-        threshold=0.4,
-        ru="ты не прерываешь своё занятие и отвечаешь, не останавливаясь",
-    ),
-    "walk_with": Option(
-        "walk along with the hero while you talk", threshold=0.6, ru="ты идёшь рядом с героем"
-    ),
-    "leave": Option(
-        "turn away and go about your business", threshold=0.6, ru="ты отвернулся и уходишь по своим делам"
-    ),
+    "listen": Option("stop what you are doing, turn to the hero and listen", threshold=0.4),
+    "keep_working": Option("keep doing what you are doing and answer without stopping", threshold=0.4),
+    "walk_with": Option("walk along with the hero while you talk", threshold=0.6),
+    "leave": Option("turn away and go about your business", threshold=0.6),
 }
 
 

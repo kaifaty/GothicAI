@@ -391,4 +391,4 @@ def game_time(snap: Snapshot | None) -> str | None:
     if snap is None:
         return None
     w = snap.world
-    return f"день {w.day + 1}, {w.hour:02d}:{w.minute:02d}"
+    return f"day {w.day + 1}, {w.hour:02d}:{w.minute:02d}"

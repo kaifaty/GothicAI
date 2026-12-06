@@ -11,6 +11,7 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from .brain.situation import GUILD_ROLES
 from .contracts import GOLD
 from .executor import ATTITUDES, GOALS, Intent, describe_targets
 from .game import GameError, GameLink
@@ -163,14 +164,14 @@ def guild_name(guild: int) -> str:
 def light(hour: int) -> str:
     """The part of the day, as one says it."""
     if 5 <= hour < 10:
-        return "утро"
+        return "morning"
     if 10 <= hour < 18:
-        return "день"
-    return "вечер" if 18 <= hour < 22 else "ночь"
+        return "daytime"
+    return "evening" if 18 <= hour < 22 else "night"
 
 
 def _metres(cm: float) -> str:
-    return f"{max(1, round(cm / 100))} м"
+    return f"{max(1, round(cm / 100))} m"
 
 
 def render_situation(
@@ -182,19 +183,19 @@ def render_situation(
     model, dialogue.py), without the inventory and the targets of intents: only words, no acts."""
     if snap is None:
         if sight is None:
-            return "[Обстановка неизвестна]" + (f"\nТвоё намерение: {intent.describe()}." if intent else "")
+            return "[Situation unknown]" + (f"\nYour intent: {intent.describe_en()}" if intent else "")
         # a free npc nobody asked a snapshot of: what it sees is all there is
         seen = [sight.place, *([sight.hero] if sight.hero else []), sight.people]
         seen += [sight.ground] if sight.ground else []
         seen += [sight.traces] if sight.traces else []
-        intent_line = [f"Твоё намерение: {intent.describe()}."] if intent else []
-        return "\n".join(["[Обстановка — видна только тебе, герою её не пересказывай]", *seen, *intent_line])
+        intent_line = [f"Your intent: {intent.describe_en()}"] if intent else []
+        return "\n".join(["[Situation (private; do not recite it to the hero)]", *seen, *intent_line])
     w, npc, pl = snap.world, snap.npc, snap.player
     lines = [
-        "[Обстановка — видна только тебе, герою её не пересказывай]",
-        f"Время: день {w.day + 1}, {w.hour:02d}:{w.minute:02d}"
+        "[Situation (private; do not recite it to the hero)]",
+        f"Time: day {w.day + 1}, {w.hour:02d}:{w.minute:02d}"
         + (f", {light(w.hour)}." if sight else ".")
-        + ("" if sight else f" Ты у точки {npc.waypoint or npc.nearest_waypoint or 'неизвестно где'}."),
+        + ("" if sight else f" Your waypoint is {npc.waypoint or npc.nearest_waypoint or 'unknown'}."),
     ]
     if sight is not None:
         lines.append(sight.place)
@@ -202,18 +203,19 @@ def render_situation(
             lines.append(sight.hero)
     elif pl is not None:
         lines.append(
-            f"Герой в {_metres(pl.distance)} от тебя. Гильдия героя: {guild_name(pl.guild)}. "
-            f"Доспех: {pl.armor or 'нет'}. Оружие: {pl.melee or 'нет'}"
+            f"The hero is {_metres(pl.distance)} away. "
+            f"The hero is {GUILD_ROLES.get(pl.guild, 'a creature')}. "
+            f"Armor: {pl.armor or 'none'}. Weapon: {pl.melee or 'none'}"
             f"{f', {pl.ranged}' if pl.ranged else ''}."
-            + (f" Здоровье героя: {pl.hp}/{pl.hp_max}." if pl.hp is not None and pl.hp_max else "")
+            + (f" Hero health: {pl.hp}/{pl.hp_max}." if pl.hp is not None and pl.hp_max else "")
         )
     if not brief:
         items = [
             f"{it.name} ({it.item}) ×{it.count}"
-            + (f" (цена за штуку — {it.value} зол.)" if it.item != GOLD and it.value is not None else "")
+            + (f" ({it.value} gold each)" if it.item != GOLD and it.value is not None else "")
             for it in npc.inventory if not it.equipped
         ]
-        lines.append("Твой инвентарь: " + ("; ".join(items) if items else "пусто") + ".")
+        lines.append("Your inventory: " + ("; ".join(items) if items else "empty") + ".")
     if sight is not None:
         lines.append(sight.people)
         if sight.ground:
@@ -221,12 +223,12 @@ def render_situation(
         if sight.traces:
             lines.append(sight.traces)
     else:
-        near = [f"{o.name} ({_metres(o.distance)}{', мёртв' if o.dead else ''})" for o in snap.nearby_npcs]
-        lines.append("Рядом: " + (", ".join(near) if near else "никого") + ".")
-    lines.append("Сейчас ты идёшь за героем." if npc.following else "Сейчас ты стоишь на месте.")
+        near = [f"{o.name} ({_metres(o.distance)}{', dead' if o.dead else ''})" for o in snap.nearby_npcs]
+        lines.append("Nearby: " + (", ".join(near) if near else "nobody") + ".")
+    lines.append("You are following the hero." if npc.following else "You are standing still.")
     if intent is not None:
-        lines.append(f"Твоё намерение: {intent.describe()}.")
+        lines.append(f"Your intent: {intent.describe_en()}")
         if not brief:
             targets = sight.targets if sight is not None and sight.targets else None
-            lines.append(f"Цели для намерения (target): {describe_targets(snap, targets)}.")
+            lines.append(f"Available targets (target): {describe_targets(snap, targets)}.")
     return "\n".join(lines)

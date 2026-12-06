@@ -263,7 +263,7 @@ async def test_a_free_npc_standing_about_stops_and_listens():
     say = next(m for m in fake.received if m["type"] == "say")
     assert "overlay" not in say  # standing, with gestures
     situation = llm.calls[0][1][-2].content
-    assert "Твоё тело сейчас: ты остановился, повернулся к герою и слушаешь" in situation
+    assert "Current action: stop what you are doing, turn to the hero and listen" in situation
 
 
 async def test_an_npc_can_open_the_conversation():
@@ -331,7 +331,7 @@ async def test_the_hero_interrupts_the_npc():
     history = [m.content for m in dialogue.conversations[XARDAS].history]
     assert history[0] == "Расскажи о драконах"
     assert history[1] == hush["said"]  # only what it said
-    assert history[2] == "[Герой перебил тебя]"
+    assert history[2] == "[The hero interrupted you]"
 
 
 async def test_witnesses_remember_what_they_heard():
@@ -495,7 +495,7 @@ async def test_an_npc_held_for_a_scene_listens_to_the_hero():
     assert "overlay" not in say  # it stands and listens, not an answer on the move
     assert not any("posture" in c["questions"] for c in decider.calls)
     situation = llm.calls[0][1][-2].content
-    assert "Твоё тело сейчас: ты остановился, повернулся к герою и слушаешь" in situation
+    assert "Current action: stop what you are doing, turn to the hero and listen" in situation
     assert ended == [(HILDA, "walked_away")]
     assert (
         dialogue.conversations[HILDA].history[-1].content
