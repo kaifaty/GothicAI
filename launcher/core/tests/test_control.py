@@ -112,7 +112,7 @@ async def test_state_and_settings(setup):
     c, window, tmp_path = setup
     state = await call(c, "state")
     assert state["configured"] and state["problems"] == [] and state["session"] is None
-    assert state["secrets"] == {"openai_api_key": False, "inworld_api_key": False}
+    assert state["secrets"] == {"openai_api_key": False, "inworld_api_key": False, "tripo_api_key": False}
 
     state = await call(c, "settings.set", key="secrets.inworld_api_key", value="iw-secret")
     assert state["secrets"]["inworld_api_key"] is True and "iw-secret" not in json.dumps(state)

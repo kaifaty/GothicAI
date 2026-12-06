@@ -271,6 +271,7 @@ class Settings(_Section):
 class Secrets(_Section):
     openai_api_key: str | None = Field(None, title="Ключ OpenAI", json_schema_extra={"secret": True})
     inworld_api_key: str | None = Field(None, title="Ключ Inworld", json_schema_extra={"secret": True})
+    tripo_api_key: str | None = Field(None, title="Ключ Tripo", json_schema_extra={"secret": True})
 
 
 @dataclass
