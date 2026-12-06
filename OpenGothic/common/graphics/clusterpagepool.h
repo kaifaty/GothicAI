@@ -379,6 +379,7 @@ class ClusterPagePool final {
       uint32_t                              rootPageCount      = 0;
       uint32_t                              clusterCount       = 0;
       uint32_t                              groupCount         = 0;
+      uint32_t                              bvhLeafCount       = 0;
       std::vector<ClusterPages::PageHeader> pages;
       std::vector<uint32_t>                 pageDeps;
       };
@@ -413,7 +414,7 @@ class ClusterPagePool final {
 
     void unregisterAsset(uint32_t assetId);
     void ensureDummyBuffers() const;
-    void ensureBvhScratchBuffers(bool forVsm, uint32_t minVsmCuts = 0u);
+    void ensureBvhScratchBuffers(bool forVsm, uint32_t minLeaves = 0u, uint32_t minVsmCuts = 0u);
     void ensurePoolCapacity(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint32_t neededSlots);
     void ioWorkerLoop();
     void stopIoWorker();
@@ -430,8 +431,10 @@ class ClusterPagePool final {
     std::vector<uint32_t>        groupChildPageCpu_;
     std::vector<ClusterPages::BvhNode> bvhNodesCpu_;
     struct OwnerTaskRange {
-      uint32_t first = 0;
-      uint32_t count = 0;
+      uint32_t first         = 0;
+      uint32_t count         = 0;
+      uint64_t maxLeaves     = 0;
+      uint32_t maxInstLeaves = 0;
       };
 
     std::vector<GpuInstance>     instancesCpu_;

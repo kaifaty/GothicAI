@@ -415,7 +415,7 @@ void evalLeafCluster(const uvec4 lf, const uint ci, const bool forceL0, const bo
 
 void main() {
 #if defined(VSM) && defined(VSM_EMIT)
-  if(bvhIndirect[9] == 0u) {
+  if(bvhIndirect[9] == 0u && (push.flags & 32u) == 0u) {
     const uint cutCount = min(bvhIndirect[7], vsmCutClusters.length());
     const uint stride = gl_NumWorkGroups.x * 64u;
     for(uint idx = gl_GlobalInvocationID.x; idx < cutCount; idx += stride)

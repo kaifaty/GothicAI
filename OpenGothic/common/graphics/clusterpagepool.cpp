@@ -235,7 +235,7 @@ void ClusterPagePool::ensureDummyBuffers() const {
   dummySsbo_ = Resources::device().ssbo(zero, sizeof(zero));
   }
 
-void ClusterPagePool::ensureBvhScratchBuffers(bool forVsm, uint32_t minVsmCuts) {
+void ClusterPagePool::ensureBvhScratchBuffers(bool forVsm, uint32_t minLeaves, uint32_t minVsmCuts) {
   auto& device = Resources::device();
   if(bvhIndirectGpu_.isEmpty()) {
     const uint32_t initCtrl[16] = {
@@ -247,9 +247,11 @@ void ClusterPagePool::ensureBvhScratchBuffers(bool forVsm, uint32_t minVsmCuts) 
     bvhIndirectZeroGpu_ = device.ssbo(initCtrl, sizeof(initCtrl));
     bvhIndirectGpu_     = device.ssbo(BufferHeap::Device, Uninitialized, sizeof(initCtrl));
     }
-  constexpr size_t MaxBvhLeaves = 262144u; // 4 MiB -> up to 2M visible clusters per view
-  if(bvhLeavesGpu_.isEmpty())
-    bvhLeavesGpu_ = device.ssbo(BufferHeap::Device, Uninitialized, MaxBvhLeaves * 16u);
+  const size_t leafBytes = std::max<size_t>(262144u, size_t(minLeaves)) * 16u;
+  if(bvhLeavesGpu_.byteSize() < leafBytes) {
+    Resources::recycle(std::move(bvhLeavesGpu_));
+    bvhLeavesGpu_ = device.ssbo(BufferHeap::Device, Uninitialized, leafBytes);
+    }
   if(forVsm) {
     const size_t sliceBytes = std::max<size_t>(1024u, instancesCpu_.size()) * 8u;
     if(vsmInstSliceGpu_.byteSize() < sliceBytes) {
@@ -341,6 +343,12 @@ std::shared_ptr<ClusterPagePool::Asset> ClusterPagePool::registerAsset(MeshClust
       ioThread_ = std::thread(&ClusterPagePool::ioWorkerLoop, this);
   }
 
+  uint32_t bvhLeafCount = 0u;
+  for(const auto& node : meta.bvhNodes)
+    for(const auto& ch : node.children)
+      if(ch.isValid() && ch.isLeaf())
+        ++bvhLeafCount;
+
   AssetRecord rec;
   rec.alive              = true;
   rec.filePath           = std::move(meta.filePath);
@@ -353,6 +361,7 @@ std::shared_ptr<ClusterPagePool::Asset> ClusterPagePool::registerAsset(MeshClust
   rec.rootPageCount      = meta.rootPageCount;
   rec.clusterCount       = meta.clusterCount;
   rec.groupCount         = uint32_t(meta.groups.size());
+  rec.bvhLeafCount       = bvhLeafCount;
   rec.pages              = std::move(meta.pages);
   rec.pageDeps           = std::move(meta.pageDeps);
   assets_.push_back(std::move(rec));
@@ -800,6 +809,8 @@ void ClusterPagePool::prepareFrame(Encoder<CommandBuffer>& cmd, uint8_t fId) {
         }
       for(const void* tag : uniqueOwners) {
         const uint32_t first = uint32_t(ownerInstIdsCpu_.size());
+        uint64_t totalLeaves = 0u;
+        uint32_t maxInstLeaves = 0u;
         for(uint32_t instIdx=0; instIdx<instancesCpu_.size(); ++instIdx) {
           const auto& gi = instancesCpu_[instIdx];
           if((gi.flags & 1u) == 0u || gi.assetId >= assets_.size() || !assets_[gi.assetId].alive)
@@ -808,10 +819,13 @@ void ClusterPagePool::prepareFrame(Encoder<CommandBuffer>& cmd, uint8_t fId) {
           if(instTag != tag)
             continue;
           ownerInstIdsCpu_.push_back(instIdx);
+          const uint32_t lc = assets_[gi.assetId].bvhLeafCount;
+          totalLeaves += lc;
+          maxInstLeaves = std::max(maxInstLeaves, lc);
           }
         const uint32_t count = uint32_t(ownerInstIdsCpu_.size()) - first;
         if(count > 0u)
-          ownerInstRanges_[tag] = {first, count};
+          ownerInstRanges_[tag] = {first, count, totalLeaves, maxInstLeaves};
         }
       ownerInstDirty_ = false;
       if(!ownerInstIdsCpu_.empty()) {
@@ -923,7 +937,8 @@ void ClusterPagePool::cullView(const void* ownerTag,
   const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
 
   if(useBvh) {
-    ensureBvhScratchBuffers(false);
+    ensureBvhScratchBuffers(false, range.maxInstLeaves);
+    const uint64_t leafCap = uint64_t(bvhLeavesGpu_.byteSize() / 16u);
     struct BvhPush {
       uint32_t instCount;
       float    znear;
@@ -957,65 +972,91 @@ void ClusterPagePool::cullView(const void* ownerTag,
         };
     static_assert(sizeof(BvhPush) == 80);
 
-    // Reset indirect dispatch counters in 1 workgroup (<1 us).
-    cmd.setFramebuffer({});
-    cmd.setBinding(0, bvhIndirectGpu_);
-    cmd.setBinding(1, bvhIndirectZeroGpu_);
-    cmd.setPipeline(Shaders::inst().copyBuf);
-    cmd.dispatchThreads(16u);
+    auto runBatch = [&](uint32_t batchFirst, uint32_t batchCount) {
+      // Reset indirect dispatch counters in 1 workgroup (<1 us).
+      cmd.setFramebuffer({});
+      cmd.setBinding(0, bvhIndirectGpu_);
+      cmd.setBinding(1, bvhIndirectZeroGpu_);
+      cmd.setPipeline(Shaders::inst().copyBuf);
+      cmd.dispatchThreads(16u);
 
-    // Pass 1: workgroup-parallel 4-way BVH traversal -> visibleLeaves[] + bvhIndirect[0..3].
-    cmd.setBinding(0, scene.uboGlobal[viewId]);
-    cmd.setBinding(1, instanceSsbo);
-    cmd.setBinding(2, bucketSsbo);
-    cmd.setBinding(3, instancesGpu_);
-    cmd.setBinding(4, ownerInstIdsGpu_);
-    cmd.setBinding(5, pageTableGpu_);
-    cmd.setBinding(6, bvhNodesGpu_);
-    cmd.setBinding(7, bvhIndirectGpu_);
-    cmd.setBinding(8, bvhLeavesGpu_);
-    if(withHiZ && hiZ != nullptr)
-      cmd.setBinding(9, *hiZ, Sampler::nearest(ClampMode::ClampToEdge));
-    cmd.setPipeline((withHiZ && hiZ != nullptr) ? Shaders::inst().clusterBvhTraverseHiZ
-                                                : Shaders::inst().clusterBvhTraverse);
-    if(ordered) {
-      cmd.setPushData(push);
-      cmd.dispatch(1u, 1u, 1u);
-      } else {
-      for(uint32_t off = 0u; off < range.count; off += maxGroupsX) {
-        const uint32_t chunk = std::min(maxGroupsX, range.count - off);
-        push.instCount  = chunk;
-        push.instOffset = range.first + off;
+      // Pass 1: workgroup-parallel 4-way BVH traversal -> visibleLeaves[] + bvhIndirect[0..3].
+      cmd.setBinding(0, scene.uboGlobal[viewId]);
+      cmd.setBinding(1, instanceSsbo);
+      cmd.setBinding(2, bucketSsbo);
+      cmd.setBinding(3, instancesGpu_);
+      cmd.setBinding(4, ownerInstIdsGpu_);
+      cmd.setBinding(5, pageTableGpu_);
+      cmd.setBinding(6, bvhNodesGpu_);
+      cmd.setBinding(7, bvhIndirectGpu_);
+      cmd.setBinding(8, bvhLeavesGpu_);
+      if(withHiZ && hiZ != nullptr)
+        cmd.setBinding(9, *hiZ, Sampler::nearest(ClampMode::ClampToEdge));
+      cmd.setPipeline((withHiZ && hiZ != nullptr) ? Shaders::inst().clusterBvhTraverseHiZ
+                                                  : Shaders::inst().clusterBvhTraverse);
+      if(ordered) {
+        push.instCount  = batchCount;
+        push.instOffset = batchFirst;
         cmd.setPushData(push);
-        cmd.dispatch(chunk, 1u, 1u);
+        cmd.dispatch(1u, 1u, 1u);
+        } else {
+        for(uint32_t off = 0u; off < batchCount; off += maxGroupsX) {
+          const uint32_t chunk = std::min(maxGroupsX, batchCount - off);
+          push.instCount  = chunk;
+          push.instOffset = batchFirst + off;
+          cmd.setPushData(push);
+          cmd.dispatch(chunk, 1u, 1u);
+          }
         }
-      }
 
-    // Pass 2: load-balanced leaf cluster evaluation across all GPU SMs via dispatchIndirect.
-    push.instCount  = range.count;
-    push.instOffset = range.first;
-    cmd.setBinding(0,  scene.uboGlobal[viewId]);
-    cmd.setBinding(1,  visClusters);
-    cmd.setBinding(2,  instanceSsbo);
-    cmd.setBinding(3,  bucketSsbo);
-    cmd.setBinding(4,  indirectCmd);
-    cmd.setBinding(5,  instancesGpu_);
-    cmd.setBinding(6,  poolGpu_);
-    cmd.setBinding(7,  pageTableGpu_);
-    cmd.setBinding(8,  groupChildPageGpu_);
-    cmd.setBinding(9,  bvhIndirectGpu_);
-    cmd.setBinding(10, bvhLeavesGpu_);
-    cmd.setBinding(11, pagePriorityGpu_);
-    if(withHiZ && hiZ != nullptr)
-      cmd.setBinding(12, *hiZ, Sampler::nearest(ClampMode::ClampToEdge));
-    cmd.setBinding(13, cmdCaps);
-    cmd.setPushData(push);
-    cmd.setPipeline((withHiZ && hiZ != nullptr) ? Shaders::inst().clusterBvhEvalHiZ
-                                                : Shaders::inst().clusterBvhEval);
-    if(ordered)
-      cmd.dispatch(1u, 1u, 1u);
-    else
-      cmd.dispatchIndirect(bvhIndirectGpu_, 0u);
+      // Pass 2: load-balanced leaf cluster evaluation across all GPU SMs via dispatchIndirect.
+      push.instCount  = batchCount;
+      push.instOffset = batchFirst;
+      cmd.setBinding(0,  scene.uboGlobal[viewId]);
+      cmd.setBinding(1,  visClusters);
+      cmd.setBinding(2,  instanceSsbo);
+      cmd.setBinding(3,  bucketSsbo);
+      cmd.setBinding(4,  indirectCmd);
+      cmd.setBinding(5,  instancesGpu_);
+      cmd.setBinding(6,  poolGpu_);
+      cmd.setBinding(7,  pageTableGpu_);
+      cmd.setBinding(8,  groupChildPageGpu_);
+      cmd.setBinding(9,  bvhIndirectGpu_);
+      cmd.setBinding(10, bvhLeavesGpu_);
+      cmd.setBinding(11, pagePriorityGpu_);
+      if(withHiZ && hiZ != nullptr)
+        cmd.setBinding(12, *hiZ, Sampler::nearest(ClampMode::ClampToEdge));
+      cmd.setBinding(13, cmdCaps);
+      cmd.setPushData(push);
+      cmd.setPipeline((withHiZ && hiZ != nullptr) ? Shaders::inst().clusterBvhEvalHiZ
+                                                  : Shaders::inst().clusterBvhEval);
+      if(ordered)
+        cmd.dispatch(1u, 1u, 1u);
+      else
+        cmd.dispatchIndirect(bvhIndirectGpu_, 0u);
+      };
+
+    if(range.maxLeaves <= leafCap) {
+      runBatch(range.first, range.count);
+      } else {
+      // Partition instances into overflow-free batches so visibleLeaves[] can never truncate.
+      uint32_t batchStart = range.first;
+      uint64_t batchLeaves = 0u;
+      const uint32_t rangeEnd = range.first + range.count;
+      for(uint32_t i = range.first; i < rangeEnd; ++i) {
+        const uint32_t instIdx = ownerInstIdsCpu_[i];
+        const uint32_t assetId = instancesCpu_[instIdx].assetId;
+        const uint32_t lc = (assetId < assets_.size()) ? assets_[assetId].bvhLeafCount : 0u;
+        if(i > batchStart && batchLeaves + lc > leafCap) {
+          runBatch(batchStart, i - batchStart);
+          batchStart = i;
+          batchLeaves = 0u;
+          }
+        batchLeaves += lc;
+        }
+      if(batchStart < rangeEnd)
+        runBatch(batchStart, rangeEnd - batchStart);
+      }
     return;
     }
 
@@ -1114,7 +1155,8 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
   const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
 
   if(useBvh) {
-    ensureBvhScratchBuffers(true, pairCap);
+    ensureBvhScratchBuffers(true, range.maxInstLeaves, pairCap);
+    const uint64_t leafCap = uint64_t(bvhLeavesGpu_.byteSize() / 16u);
     struct BvhPush {
       uint32_t instCount;
       float    znear;
@@ -1148,15 +1190,13 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
         };
     static_assert(sizeof(BvhPush) == 80);
 
-    cmd.setFramebuffer({});
-    if(!emit) {
-      // Pass 0a: reset indirect counters.
+    auto runVsmTraverse = [&](uint32_t batchFirst, uint32_t batchCount) {
+      cmd.setFramebuffer({});
       cmd.setBinding(0, bvhIndirectGpu_);
       cmd.setBinding(1, bvhIndirectZeroGpu_);
       cmd.setPipeline(Shaders::inst().copyBuf);
       cmd.dispatchThreads(16u);
 
-      // Pass 0b: per-instance VSM page list + 4-way BVH traversal -> visibleLeaves[].
       cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Vsm]);
       cmd.setBinding(1,  instanceSsbo);
       cmd.setBinding(2,  bucketSsbo);
@@ -1171,17 +1211,16 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
       cmd.setBinding(11, vsmInstSliceGpu_);
       cmd.setBinding(12, vsmInstPagesGpu_);
       cmd.setPipeline(Shaders::inst().clusterBvhTraverseVsm);
-      for(uint32_t off = 0u; off < range.count; off += maxGroupsX) {
-        const uint32_t chunk = std::min(maxGroupsX, range.count - off);
+      for(uint32_t off = 0u; off < batchCount; off += maxGroupsX) {
+        const uint32_t chunk = std::min(maxGroupsX, batchCount - off);
         push.instCount  = chunk;
-        push.instOffset = range.first + off;
+        push.instOffset = batchFirst + off;
         cmd.setPushData(push);
         cmd.dispatch(chunk, 1u, 1u);
         }
+      };
 
-      // Pass 0c: load-balanced leaf eval -> pairDemand[bin] + compact vsmCutClusters[].
-      push.instCount  = range.count;
-      push.instOffset = range.first;
+    auto bindVsmEval = [&]() {
       cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Vsm]);
       cmd.setBinding(1,  vsmClusters);
       cmd.setBinding(2,  instanceSsbo);
@@ -1198,30 +1237,54 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
       cmd.setBinding(13, vsmInstSliceGpu_);
       cmd.setBinding(14, vsmInstPagesGpu_);
       cmd.setBinding(15, vsmCutClustersGpu_);
-      cmd.setPushData(push);
-      cmd.setPipeline(Shaders::inst().clusterBvhEvalVsm);
-      cmd.dispatchIndirect(bvhIndirectGpu_, 0u);
+      };
+
+    if(range.maxLeaves <= leafCap) {
+      cmd.setFramebuffer({});
+      if(!emit) {
+        runVsmTraverse(range.first, range.count);
+        push.instCount  = range.count;
+        push.instOffset = range.first;
+        bindVsmEval();
+        cmd.setPushData(push);
+        cmd.setPipeline(Shaders::inst().clusterBvhEvalVsm);
+        cmd.dispatchIndirect(bvhIndirectGpu_, 0u);
+        } else {
+        // Direct indirect dispatch over compact hitting cut clusters (with automatic overflow fallback to visibleLeaves[]).
+        bindVsmEval();
+        cmd.setPushData(push);
+        cmd.setPipeline(Shaders::inst().clusterBvhEvalVsmEmit);
+        cmd.dispatchIndirect(bvhIndirectGpu_, 16u);
+        }
       } else {
-      // Pass 1 (emit): direct indirect dispatch over compact hitting cut clusters only (zero BVH re-walk!).
-      cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Vsm]);
-      cmd.setBinding(1,  vsmClusters);
-      cmd.setBinding(2,  instanceSsbo);
-      cmd.setBinding(3,  bucketSsbo);
-      cmd.setBinding(4,  indirectCmd);
-      cmd.setBinding(5,  instancesGpu_);
-      cmd.setBinding(6,  poolGpu_);
-      cmd.setBinding(7,  pageTableGpu_);
-      cmd.setBinding(8,  groupChildPageGpu_);
-      cmd.setBinding(9,  bvhIndirectGpu_);
-      cmd.setBinding(10, bvhLeavesGpu_);
-      cmd.setBinding(11, vsmPageList);
-      cmd.setBinding(12, lights);
-      cmd.setBinding(13, vsmInstSliceGpu_);
-      cmd.setBinding(14, vsmInstPagesGpu_);
-      cmd.setBinding(15, vsmCutClustersGpu_);
-      cmd.setPushData(push);
-      cmd.setPipeline(Shaders::inst().clusterBvhEvalVsmEmit);
-      cmd.dispatchIndirect(bvhIndirectGpu_, 16u);
+      // Multi-batch overflow-free path when an owner's possible leaf count exceeds leafCap.
+      if(emit)
+        push.flags |= 32u; // force direct emission from each batch's visibleLeaves[]
+      uint32_t batchStart = range.first;
+      uint64_t batchLeaves = 0u;
+      const uint32_t rangeEnd = range.first + range.count;
+      auto flushVsmBatch = [&](uint32_t bf, uint32_t bc) {
+        runVsmTraverse(bf, bc);
+        push.instCount  = bc;
+        push.instOffset = bf;
+        bindVsmEval();
+        cmd.setPushData(push);
+        cmd.setPipeline(emit ? Shaders::inst().clusterBvhEvalVsmEmit : Shaders::inst().clusterBvhEvalVsm);
+        cmd.dispatchIndirect(bvhIndirectGpu_, 0u);
+        };
+      for(uint32_t i = range.first; i < rangeEnd; ++i) {
+        const uint32_t instIdx = ownerInstIdsCpu_[i];
+        const uint32_t assetId = instancesCpu_[instIdx].assetId;
+        const uint32_t lc = (assetId < assets_.size()) ? assets_[assetId].bvhLeafCount : 0u;
+        if(i > batchStart && batchLeaves + lc > leafCap) {
+          flushVsmBatch(batchStart, i - batchStart);
+          batchStart = i;
+          batchLeaves = 0u;
+          }
+        batchLeaves += lc;
+        }
+      if(batchStart < rangeEnd)
+        flushVsmBatch(batchStart, rangeEnd - batchStart);
       }
     return;
     }
