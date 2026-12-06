@@ -23,7 +23,7 @@
     void s.settings.game.dir; // again whenever the folder changes
     void call<Check[]>("check.game").then((c) => (gameChecks = c));
   });
-  const gameReady = $derived(gameChecks.length > 0 && gameChecks.every((c) => c.ok));
+  const gameReady = $derived(gameChecks.length > 0 && gameChecks.every((c) => c.ok !== false));
   // copies found in Steam libraries and Wine bottles, offered while no folder is chosen
   let found = $state<FoundGame[] | null>(null);
   $effect(() => {
@@ -67,7 +67,7 @@
   <main>
     {#if step === 0}
       <h1 class="display">Где лежит игра</h1>
-      <p class="muted">Нужна своя копия Gothic II с аддоном «Ночь Ворона» и русской локализацией. Файлы игры лаунчер не меняет.</p>
+      <p class="muted">Нужна своя копия Gothic II с аддоном «Ночь Ворона». Файлы игры лаунчер не меняет.</p>
       <Setting key="game.dir" kind="folder" title="Папка игры" description="" />
       {#if !s.settings.game.dir && found}
         {#if found.length}
@@ -75,7 +75,9 @@
             {#each found as f (f.path)}
               <li>
                 <span class="mono selectable">{f.path.replace(/^\/Users\/[^/]+/, "~")}</span>
-                <span class="chip" class:bad={!f.ok}>{f.ok ? "подходит" : "не всё на месте"}</span>
+                <span class="chip" class:bad={f.ok === false} class:idle={f.ok === null}>
+                  {f.ok === null ? "нужна подготовка" : f.ok ? "подходит" : "не всё на месте"}
+                </span>
                 <button class="btn btn-ghost" onclick={() => launcher.set("game.dir", f.path)}>Использовать</button>
               </li>
             {/each}
@@ -87,7 +89,11 @@
       <ul class="checks panel" aria-label="Проверка папки">
         {#each gameChecks as c (c.id)}
           <li>
-            <Icon name={c.ok ? "check" : "cross"} size={20} color={c.ok ? "var(--ok)" : "var(--bad)"} />
+            {#if c.ok === null}
+              <Icon name="folder" size={20} color="var(--text-3)" />
+            {:else}
+              <Icon name={c.ok ? "check" : "cross"} size={20} color={c.ok ? "var(--ok)" : "var(--bad)"} />
+            {/if}
             <div><div class="title">{c.title}</div><div class="faint">{c.detail}</div></div>
           </li>
         {/each}

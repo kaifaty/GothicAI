@@ -74,7 +74,6 @@ from .commands import (
     child_env,
     find_layout,
     game,
-    latest_save,
     load_config,
     new_log_dir,
     preparation,
@@ -161,7 +160,7 @@ class Control:
         self.update_task: asyncio.Task[None] | None = None
         self._update_checked = False
         self._status_lock = asyncio.Lock()  # no status subprocess may outlive release of the install lock
-        self._state_layout: tuple[list[str], Path] | None = None
+        self._state_layout: tuple[list[str], Path, dict[str, Any] | None] | None = None
         self.methods: dict[str, Callable[..., Awaitable[Any]]] = {
             "state": self.state,
             "schema": self.schema,
@@ -222,18 +221,21 @@ class Control:
         config = self._config()
         if self.updating is not None:
             assert self._state_layout is not None
-            problems, game_home = self._state_layout
+            problems, game_home, last_save = self._state_layout
         else:
             try:
                 layout = find_layout(config)
                 problems: list[str] = []
-                game_home = layout.game_home
+                game_home, save = checks.game_saves(layout)
             except LaunchError as err:
                 problems = str(err).splitlines()
                 game_home = config.settings.paths.game_home or GAME_HOME
-            self._state_layout = problems, game_home
-        save = latest_save(game_home)
-        save_file = game_home / f"save_slot_{save}.sav" if save is not None else None
+                save = None
+            last_save = None
+            if save is not None:
+                with contextlib.suppress(FileNotFoundError):
+                    last_save = {"slot": save, "time": (game_home / f"save_slot_{save}.sav").stat().st_mtime}
+            self._state_layout = problems, game_home, last_save
         configured = (
             config.settings.game.dir is not None or bool(config.settings.game.profile)
         ) and not problems
@@ -243,7 +245,7 @@ class Control:
             "settings": config.settings.model_dump(mode="json"),
             "secrets": {name: bool(value) for name, value in config.secrets.model_dump().items()},
             "signed_in": checks.CHATGPT_TOKENS.is_file(),
-            "last_save": {"slot": save, "time": save_file.stat().st_mtime} if save_file else None,
+            "last_save": last_save,
             "session": self.session,
             "journal": list(self.journal),
             "update": self.update,
@@ -371,9 +373,9 @@ class Control:
         for folder in found:
             items = await asyncio.to_thread(checks.game_folder, folder)
             out.append(
-                {"path": str(folder), "ok": all(c.ok for c in items), "checks": [c.plain() for c in items]}
+                {"path": str(folder), "ok": checks.game_status(items), "checks": [c.plain() for c in items]}
             )
-        return sorted(out, key=lambda f: not f["ok"])
+        return sorted(out, key=lambda f: (f["ok"] is False, f["ok"] is None))
 
     async def mics(self) -> list[dict[str, Any]]:
         self._not_updating()
@@ -520,7 +522,9 @@ class Control:
         except Exception:
             lock.release()
             raise
-        save = latest_save(layout.game_home) if mode == "continue" else None
+        save = None
+        if mode == "continue" and (layout.stock_program or layout.standalone_game):
+            save = checks.game_saves(layout)[1]
         ports = Ports.free()
         log_dir = self.session_log_dir or new_log_dir(self.log_root)
         self.journal.clear()
@@ -567,6 +571,7 @@ class Control:
                     self._on_event,
                     session=lock,
                     preparation=preparation(layout.game_bin, layout.game_dir, log_dir, game_proc.env),
+                    continue_after_prepare=mode == "continue" and layout.standalone_game is None,
                 )
                 if sys.platform == "linux":
                     self.session["voice_enabled"] = config.settings.voice.enabled
@@ -622,7 +627,10 @@ class Control:
         if self.session is not None:
             svc = self.session["services"].setdefault(e.proc, {})
             svc.update(state=e.kind, detail=e.detail)
-            if e.data:
+            if e.proc == "prepare" and e.kind == "ready" and e.data and "save" in e.data:
+                self.session["save"] = e.data["save"]
+                self.write({"event": "session", "data": self.session})
+            elif e.data:
                 svc["health"] = e.data
             if e.kind == "failed" and (e.proc != "queue" or self.session["failed"] is None):
                 self.session["failed"] = {"proc": e.proc, "detail": e.detail}

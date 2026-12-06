@@ -186,8 +186,8 @@ void GameScript::loadNativeAmbientInfos() {
         apply(i);
       }
     };
-  const auto ambientData = DialogInfoData::loadAmbient(Resources::baseDir());
   const auto* catalog = baseNativeCatalog();
+  const auto ambientData = DialogInfoData::loadAmbient(Resources::baseDir(),catalog->profile->gameSha256);
   if(!ambientData)
     throw BaseStore::Error("native base is missing stock ambient dialog bindings");
   struct Binding {
@@ -235,14 +235,12 @@ void GameScript::loadNativeAmbientInfos() {
 
 void GameScript::readDialogInfos() {
   const auto* catalog = baseNativeCatalog();
-  const auto rows = DialogInfoData::load(Resources::baseDir());
+  const auto rows = DialogInfoData::load(Resources::baseDir(),catalog->profile->gameSha256);
   if(!rows)
     throw BaseStore::Error("native base is missing stock dialog definitions");
 
   using Info = DialogInstance;
-  // Member IDs in the verified stock program that supplies dialog-infos.json.
-  constexpr uint32_t firstMember = 1587;
-  static constexpr std::array<int32_t Info::*,8> members = {
+  static constexpr std::array<int32_t Info::*,DialogInfoData::memberNames.size()> members = {
     &Info::npc, &Info::nr, &Info::important, &Info::condition, &Info::information,
     nullptr, // DESCRIPTION holds text or a lesson expression.
     &Info::trade, &Info::permanent
@@ -285,10 +283,7 @@ void GameScript::readDialogInfos() {
     if(fields==rows->end())
       throw BaseStore::Error("dialog infos: missing instance "+name);
     for(const auto& field : fields->second) {
-      const auto member = field.member-firstMember;
-      if(member>=members.size())
-        throw BaseStore::Error("dialog infos: invalid member for "+name);
-      if(const auto number = members[member]) {
+      if(const auto number = members[field.member]) {
         const auto* value = std::get_if<int32_t>(&field.value);
         if(value==nullptr)
           throw BaseStore::Error("dialog infos: invalid numeric field for "+name);

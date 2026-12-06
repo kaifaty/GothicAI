@@ -1,5 +1,7 @@
 #pragma once
 
+#include "stocklanguage.h"
+
 #include "menurecord.h"
 
 #include <filesystem>
@@ -11,7 +13,7 @@
 
 namespace MenuDefinitions {
 
-inline constexpr std::string_view stockProgram = "a0f9f1552dbdd5e83587e5c1031b3ae5f734bb438dcd2bbb9aa7e45c045ce8a7";
+inline constexpr std::string_view stockProgram = NativeBaseCatalog::russian.menuSha256;
 
 struct Action {
   enum class Kind { Video, ApplyVideoOptions, ApplyPerformanceOptions };

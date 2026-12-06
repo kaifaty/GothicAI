@@ -41,16 +41,17 @@ void checkType(uint32_t type, bool allowVoid) {
 
 }
 
-fs::path StockStoryPrograms::section(const fs::path& base) {
-  return base/"definitions"/stockProgram/"story-programs.json";
+fs::path StockStoryPrograms::section(const fs::path& base, std::string_view program) {
+  return base/"definitions"/program/"story-programs.json";
   }
 
-Catalog StockStoryPrograms::read(const fs::path& base) {
-  const auto path = section(base);
+Catalog StockStoryPrograms::read(const fs::path& base, std::string_view program) {
+  require(NativeBaseCatalog::gameProfile(program)!=nullptr,"story programs: unsupported game program");
+  const auto path = section(base,program);
   const auto doc = DefinitionJson::read(path);
   object(doc,{"format","version","program_sha256","symbols","integers","strings","programs"});
   require(string(doc["format"])==format && (integer(doc["version"])==1 || integer(doc["version"])==version) &&
-          string(doc["program_sha256"])==stockProgram,"story programs: invalid format or source in "+path.string());
+          string(doc["program_sha256"])==program,"story programs: invalid format or source in "+path.string());
 
   Catalog result;
   readTable(result.symbols,doc["symbols"],number);

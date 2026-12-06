@@ -23,9 +23,8 @@ WorldData::ZenFile storygraph::readOuLibrary(const OutputUnits::Index& index, co
   return library;
   }
 
-int storygraph::printOuMessages(const OutputUnits::Index& index) {
+int storygraph::printOuMessages(const OutputUnits::Index& index, const OutputUnits::Source* source) {
   std::string text = "{\"format\":\"gothic-ou-messages\",\"version\":2,\"source\":";
-  const auto* source = index.serverOuPy();
   if(source==nullptr) {
     text += "null,\"native_sha256\":null,\"messages\":null}";
     } else {
@@ -66,7 +65,20 @@ int storygraph::printPreparedOuMessages(const std::filesystem::path& base) {
     archives.emplace_back(archive["name"].GetString(),archive["size"].GetUint64());
   std::sort(archives.begin(),archives.end());
   const auto index = readOuIndex(selection.path,archives);
-  if(const auto* source = index.serverOuPy())
+  const auto* source = index.serverOuPy();
+  const auto projection = metadata.FindMember("native_script_base");
+  if(projection!=metadata.MemberEnd() && projection->value.HasMember("catalog_version") &&
+     DefinitionJson::integer(projection->value["catalog_version"])>=10) {
+    constexpr auto path = "definitions/native-catalog.json";
+    requireBound(path);
+    const auto catalog = DefinitionJson::read(selection.path/path);
+    DefinitionJson::require(DefinitionJson::at(catalog,"version")==projection->value["catalog_version"],
+                            "output units: native catalog version differs from the selected base");
+    source = index.selected(DefinitionJson::integer(DefinitionJson::at(catalog,"language")));
+    if(source==nullptr || source->sha256!=DefinitionJson::string(DefinitionJson::at(catalog,"output_units_sha256")))
+      throw std::runtime_error("selected output units differ from the native language catalog");
+    }
+  if(source!=nullptr)
     requireBound(index.path(*source).lexically_relative(selection.path).generic_string());
-  return printOuMessages(index);
+  return printOuMessages(index,source);
   }

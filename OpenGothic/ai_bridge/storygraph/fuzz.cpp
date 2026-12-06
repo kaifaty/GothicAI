@@ -243,11 +243,11 @@ struct Fuzz final {
   std::unique_ptr<FuzzWorld>          world;
   std::string                         vmFault;
 
-  bool open(const char* datPath, const std::function<void(daedalus::DaedalusVm&, FuzzWorld&)>& bind) {
+  bool open(CheckSource source, const std::function<void(daedalus::DaedalusVm&, FuzzWorld&)>& bind) {
     zenkit::Logger::use_logger([](zenkit::LogLevel, const std::string&){});
-    vm = loadVm(datPath);
+    vm = loadVm(source);
     if(vm==nullptr) {
-      std::fprintf(stderr, "can't open %s\n", datPath);
+      std::fprintf(stderr, "can't open %s\n", source.path);
       return false;
       }
     world = std::make_unique<FuzzWorld>(*vm);
@@ -272,9 +272,9 @@ struct Fuzz final {
 
 namespace storygraph {
 
-int fuzzConditions(const char* datPath, const Model& m, uint32_t rounds, const char* only, bool verbose) {
+int fuzzConditions(CheckSource source, const Model& m, uint32_t rounds, const char* only, bool verbose) {
   Fuzz fz;
-  if(!fz.open(datPath, [](daedalus::DaedalusVm& v, FuzzWorld& w){ bindExternals(v, w); }))
+  if(!fz.open(source, [](daedalus::DaedalusVm& v, FuzzWorld& w){ bindExternals(v, w); }))
     return 1;
   auto&        vm      = fz.vm;
   FuzzWorld&   world   = *fz.world;
@@ -299,7 +299,7 @@ int fuzzConditions(const char* datPath, const Model& m, uint32_t rounds, const c
   std::printf("JSON round trip: %zu conditions, %zu differ\n", roundTrips, roundTripErrors);
 
   // the model asks the engine through the VM, as the bridge does in the game
-  Bytecode              code(*vm);
+  Bytecode              code(*vm,source.encoding);
   VmExternals           engine(*vm);
   Evaluator             ev(*vm, m.helpers, engine);
   std::vector<Mismatch> found;
@@ -392,10 +392,10 @@ int fuzzConditions(const char* datPath, const Model& m, uint32_t rounds, const c
   return found.empty() && modelFails==0 && roundTripErrors==0 ? 0 : 1;
   }
 
-int fuzzEffects(const char* datPath, const Model& m, uint32_t rounds, const char* only, bool verbose) {
+int fuzzEffects(CheckSource source, const Model& m, uint32_t rounds, const char* only, bool verbose) {
   std::unique_ptr<EffectCheck> fx;
   Fuzz fz;
-  bool ok = fz.open(datPath, [&fx](daedalus::DaedalusVm& v, FuzzWorld& w) {
+  bool ok = fz.open(source, [&fx](daedalus::DaedalusVm& v, FuzzWorld& w) {
     fx = std::make_unique<EffectCheck>(v, w);
     bindExternals(v, fx->engine());
     });
@@ -403,7 +403,7 @@ int fuzzEffects(const char* datPath, const Model& m, uint32_t rounds, const char
     return 1;
   auto&       vm    = fz.vm;
   FuzzWorld&  world = *fz.world;
-  Bytecode    code(*vm);
+  Bytecode    code(*vm,source.encoding);
   VmExternals engine(*vm);
   Evaluator   ev(*vm, m.helpers, engine);
   EffectTotals t;
@@ -442,18 +442,18 @@ int fuzzEffects(const char* datPath, const Model& m, uint32_t rounds, const char
   return t.differ==0 ? 0 : 1;
   }
 
-int fuzzExec(const char* datPath, const Model& m, uint32_t rounds, const char* only, bool verbose) {
+int fuzzExec(CheckSource source, const Model& m, uint32_t rounds, const char* only, bool verbose) {
   std::unique_ptr<ExecCheck> xc;
   Fuzz fz;
-  bool ok = fz.open(datPath, [&xc](daedalus::DaedalusVm& v, FuzzWorld& w) {
-    xc = std::make_unique<ExecCheck>(v, w);
+  bool ok = fz.open(source, [&xc,source](daedalus::DaedalusVm& v, FuzzWorld& w) {
+    xc = std::make_unique<ExecCheck>(v, w, source.encoding);
     bindExternals(v, xc->engine());
     });
   if(!ok)
     return 1;
   auto&       vm    = fz.vm;
   FuzzWorld&  world = *fz.world;
-  Bytecode    code(*vm);
+  Bytecode    code(*vm,source.encoding);
   xc->vmFault = &fz.vmFault;
   xc->npcOf   = [&world](uint32_t s) -> std::shared_ptr<daedalus::DaedalusInstance> { return world.npc(s); };
   // every npc is built now: built during a run, its constructor would change the state of that run only

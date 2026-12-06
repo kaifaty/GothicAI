@@ -2,17 +2,23 @@
 
 #include <Tempest/Pixmap>
 #include <string>
+#include <string_view>
 
 #include "gametime.h"
 
 class Serialize;
+namespace NativeBaseCatalog { struct Profile; }
 
 class SaveGameHeader final {
   public:
     SaveGameHeader() = default;
     SaveGameHeader(Serialize& fin);
 
+    static constexpr char StockProgramEntry[] = "game/stock-program.sha256";
+    static SaveGameHeader load(Serialize& fin,const NativeBaseCatalog::Profile* active);
+    static void requireWritable(std::string_view slot,const NativeBaseCatalog::Profile* active);
     bool isCompatible() const;
+    std::string incompatibility() const;
     void requireCompatible() const;
     void save(Serialize& fout) const;
 
@@ -26,5 +32,6 @@ class SaveGameHeader final {
 
   private:
     static const char tag[];
+    bool stockProgramMatches = true;
   };
 

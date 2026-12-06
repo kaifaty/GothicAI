@@ -26,8 +26,8 @@ static std::string upper(std::string s) {
   return s;
   }
 
-SaveWorld::SaveWorld(daedalus::DaedalusVm& vm)
-  :vm(vm) {
+SaveWorld::SaveWorld(daedalus::DaedalusVm& vm, GothicText::Codepage encoding)
+  :vm(vm), textEncoding(encoding) {
   if(auto* s = vm.find_symbol_by_name("ZS_TALK"))
     zsTalk = int32_t(s->index());
   addHandlers();
@@ -388,7 +388,7 @@ bool SaveWorld::load(const fs::path& dir, std::string& error) {
     error = e.what();
     return false;
     }
-  title  = GothicText::fromWindows1251(sg.metadata.title,true);
+  title  = GothicText::fromLegacy(textEncoding,sg.metadata.title,true);
   world  = upper(fs::path(sg.metadata.world).stem().string());
   day    = sg.state.day;
   hour   = sg.state.hour;

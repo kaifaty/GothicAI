@@ -26,7 +26,7 @@
 #include "basestoreimport.h"
 #include "check.h"
 #include "execcheck.h"
-#include "game/definitions/stockstoryprograms.h"
+#include "game/definitions/nativebasecatalog.h"
 #include "gothicglb.h"
 #include "graphjson.h"
 #include "lifter.h"
@@ -35,6 +35,7 @@
 #include "program.h"
 #include "programdata.h"
 #include "game/definitions/runtimebindings.h"
+#include "stocklanguage.h"
 #include "vocab.h"
 
 #include "daedalus/vm.h"
@@ -226,15 +227,21 @@ static int run(int argc, char** argv) {
     std::fprintf(stderr,"%.*s\n",int(message.size()),message.data());
     };
   const auto* explicitBase = std::getenv("OPENGOTHIC_BASE");
-  const bool nativeOu = ouMessages && explicitBase && *explicitBase && !BaseStore::metadataAuditEnabled() &&
-                        BaseStore::isNativeProjection(explicitBase);
-  const BaseStore::Profile nativeProfile{.stockProgram=StockStoryPrograms::stockProgram, .projectedOnly=true,
-                                         .validateProgramMetadata=RuntimeBindings::validate};
-  auto base = nativeOu ? BaseStore::resolve(gothic,mounted,progress,{},nativeProfile)
-                       : BaseStore::ensure(gothic,mounted,progress);
+  const int projection = ouMessages && explicitBase && *explicitBase && !BaseStore::metadataAuditEnabled()
+                           ? BaseStore::projectionVersion(explicitBase) : 0;
+  // Version 2 was only published for the original Russian program and its runtime bindings.
+  const BaseStore::Profile nativeProfile = projection==BaseStore::nativeProjectionVersion
+      ? BaseStore::Profile{.stockProgram=NativeBaseCatalog::russian.gameSha256,.projectedOnly=true,
+                           .validateProgramMetadata=RuntimeBindings::validate}
+      : BaseStore::Profile{.projectedOnly=true,.catalogVersion=NativeBaseCatalog::catalogVersion,
+                           .oldestCatalogVersion=NativeBaseCatalog::oldestCatalogVersion};
+  auto base = projection ? BaseStore::resolve(gothic,mounted,progress,{},nativeProfile)
+                         : BaseStore::ensure(gothic,mounted,progress);
   if(importOutput!=nullptr)
     std::cout.rdbuf(importOutput);
   zenkit::Logger::set(zenkit::LogLevel::INFO,{});
+  if(projection)
+    return printPreparedOuMessages(base.path);
   const auto identity = BaseImport::readIdentity(base.path);
   rapidjson::Document metadata;
   metadata.Parse(identity.json.data(),identity.json.size());
@@ -243,27 +250,33 @@ static int run(int argc, char** argv) {
     archives.emplace_back(archive["name"].GetString(),archive["size"].GetUint64());
   std::sort(archives.begin(),archives.end());
   const auto ouIndex = readOuIndex(base.path,archives);
-  if(ouMessages)
-    return printOuMessages(ouIndex);
   const auto index = ProgramData::readIndex(base.path/"programs");
   if(index.archives!=archives)
     throw std::runtime_error("program index archives differ from the selected base");
-  const auto* source = directory ? index.server() : index.findHost(fs::absolute(input).lexically_relative(gothic).generic_string());
-  if(source==nullptr || source->origin!="host")
-    throw std::runtime_error("selected host program is missing from the base");
+  const auto stock = directory || ouMessages ? ProgramData::stockSelection(index,ouIndex) : std::nullopt;
+  if(ouMessages)
+    return printOuMessages(ouIndex,stock ? stock->output : ouIndex.serverOuPy());
+  const auto* source = directory ? (stock ? stock->game : index.server())
+                                 : index.findHost(fs::absolute(input).lexically_relative(gothic).generic_string());
+  if(source==nullptr)
+    throw std::runtime_error("selected program is missing from the base");
   const auto record = index.path(*source);
   const auto recordPath = record.string();
   std::string programSha;
   auto programData = ProgramData::readProgram(record,&programSha);
   if(programSha!=source->recordSha256)
     throw std::runtime_error("selected program record identity differs from its index");
-  storygraph::decodeScriptText(programData);
+  const auto* profile = NativeBaseCatalog::gameProfile(programSha);
+  if(profile==nullptr)
+    profile = NativeBaseCatalog::menuProfile(programSha);
+  const auto encoding = profile ? profile->textEncoding : GothicText::Codepage::Windows1251;
+  storygraph::decodeScriptText(programData,encoding);
   auto script = daedalus::DaedalusScript::from_program(std::move(programData));
   daedalus::register_all_script_classes(script);
   daedalus::DaedalusVm vm(std::move(script), daedalus::DaedalusVmExecutionFlag::ALLOW_NULL_INSTANCE_ACCESS);
   vm.register_default_external([](const daedalus::DaedalusSymbol&){});
   const daedalus::DaedalusScript& dat = vm;
-  Bytecode code(dat);
+  Bytecode code(dat,encoding);
 
   if(disasm!=nullptr)
     return code.print(upper(disasm)) ? 0 : 1;
@@ -301,7 +314,7 @@ static int run(int argc, char** argv) {
     lines = loadLines(OutputUnits::readLibrary(ou,&ouNativeSha));
     } else {
     const auto relative = fs::path(source->path).parent_path().parent_path()/"CONTENT"/"CUTSCENE"/"OU.BIN";
-    if(const auto* ouSource = ouIndex.findHost(relative.generic_string())) {
+    if(const auto* ouSource = stock ? stock->output : ouIndex.findHost(relative.generic_string())) {
       lines = loadLines(readOuLibrary(ouIndex,*ouSource,ouNativeSha));
       ouSourceSha = ouSource->sha256;
       }
@@ -313,16 +326,17 @@ static int run(int argc, char** argv) {
   Model  m = buildModel(vm, code, lifter, lines);
 
   if(!saves.empty() || fuzz>0) {
+    const CheckSource checkSource{recordPath.c_str(),encoding};
     auto id = node ? upper(node) : std::string();
     int  r  = 0;
     if(!saves.empty())
-      r |= checkSaves(recordPath.c_str(), m, saves, node ? id.c_str() : nullptr, verbose, effects, exec);
+      r |= checkSaves(checkSource, m, saves, node ? id.c_str() : nullptr, verbose, effects, exec);
     if(fuzz>0 && exec)
-      r |= fuzzExec(recordPath.c_str(), m, fuzz, node ? id.c_str() : nullptr, verbose);
+      r |= fuzzExec(checkSource, m, fuzz, node ? id.c_str() : nullptr, verbose);
     else if(fuzz>0 && effects)
-      r |= fuzzEffects(recordPath.c_str(), m, fuzz, node ? id.c_str() : nullptr, verbose);
+      r |= fuzzEffects(checkSource, m, fuzz, node ? id.c_str() : nullptr, verbose);
     else if(fuzz>0)
-      r |= fuzzConditions(recordPath.c_str(), m, fuzz, node ? id.c_str() : nullptr, verbose);
+      r |= fuzzConditions(checkSource, m, fuzz, node ? id.c_str() : nullptr, verbose);
     return r;
     }
   if(node!=nullptr) {

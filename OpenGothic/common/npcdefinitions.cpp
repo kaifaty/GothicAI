@@ -111,7 +111,7 @@ NpcDefinitions::Library NpcDefinitions::read(const std::filesystem::path& base,
     require(string(at(doc,"format"))=="gothic-npc-definitions","unsupported format");
     const auto& version=at(doc,"version");
     const bool legacy=version.IsInt() && (version.GetInt()==1 || version.GetInt()==2);
-    const bool talentWrites=version.IsInt() && version.GetInt()>=2 && programSha256==TalentWriteProgram;
+    const bool talentWrites=version.IsInt() && version.GetInt()>=2 && NativeBaseCatalog::gameProfile(programSha256)!=nullptr;
     require(version.IsInt() && (version.GetInt()==1 || (talentWrites && version.GetInt()==2) || version.GetInt()==3),"unsupported version");
     require(!string(at(doc,"program_name")).empty(),"empty program name");
     require(string(at(doc,"program_sha256"))==programSha256,"program SHA differs");

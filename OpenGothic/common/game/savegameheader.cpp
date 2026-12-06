@@ -1,7 +1,11 @@
 #include "savegameheader.h"
 #include "serialize.h"
+#include "stocklanguage.h"
 #include "utils/utf8.h"
 
+#include <Tempest/File>
+#include <array>
+#include <filesystem>
 #include <cstring>
 #include <stdexcept>
 
@@ -65,15 +69,52 @@ SaveGameHeader::SaveGameHeader(Serialize &fin) {
   fin.read(wrldTime,playTime,isGothic2);
   }
 
+static constexpr std::string_view differentEdition = "Save belongs to a different Gothic II edition";
+
+static bool matchesStockProgram(Serialize& fin,const NativeBaseCatalog::Profile& active) {
+  const auto size=fin.entrySize(SaveGameHeader::StockProgramEntry);
+  if(!size) {
+    // Only the Russian stock program shipped before saves recorded their program identity.
+    return active.gameSha256==NativeBaseCatalog::russian.gameSha256;
+    }
+  std::array<char,64> sha{};
+  if(*size!=sha.size() || !fin.setEntry(SaveGameHeader::StockProgramEntry))
+    return false;
+  fin.readBytes(sha.data(),sha.size());
+  return std::string_view(sha.data(),sha.size())==active.gameSha256;
+  }
+
+void SaveGameHeader::requireWritable(std::string_view slot,const NativeBaseCatalog::Profile* active) {
+  if(active==nullptr || !std::filesystem::exists(std::u8string(slot.begin(),slot.end())))
+    return;
+  Tempest::RFile file(slot);
+  Serialize archive(file);
+  if(!matchesStockProgram(archive,*active))
+    throw std::runtime_error(std::string(differentEdition));
+  }
+
+SaveGameHeader SaveGameHeader::load(Serialize& fin,const NativeBaseCatalog::Profile* active) {
+  const bool matches=active==nullptr || matchesStockProgram(fin,*active);
+  fin.setEntry("header");
+  SaveGameHeader header(fin);
+  header.stockProgramMatches=matches;
+  return header;
+  }
+
 bool SaveGameHeader::isCompatible() const {
-  return version>=Serialize::MinVersion && version<=Serialize::Current;
+  return version>=Serialize::MinVersion && version<=Serialize::Current && stockProgramMatches;
+  }
+
+std::string SaveGameHeader::incompatibility() const {
+  if(version<Serialize::MinVersion || version>Serialize::Current)
+    return "Unsupported save version "+std::to_string(version)+
+           " (expected "+std::to_string(Serialize::MinVersion)+"-"+std::to_string(Serialize::Current)+")";
+  return stockProgramMatches ? std::string{} : std::string(differentEdition);
   }
 
 void SaveGameHeader::requireCompatible() const {
   if(!isCompatible())
-    throw std::runtime_error("Unsupported save version "+std::to_string(version)+
-                             " (expected "+std::to_string(Serialize::MinVersion)+"-"+
-                             std::to_string(Serialize::Current)+")");
+    throw std::runtime_error(incompatibility());
   }
 
 void SaveGameHeader::save(Serialize &fout) const {

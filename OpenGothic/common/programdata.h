@@ -15,6 +15,9 @@
 #include <string_view>
 #include <vector>
 
+namespace OutputUnits { struct Source; struct Index; }
+namespace NativeBaseCatalog { struct Profile; }
+
 namespace ProgramData {
 
 // One physical origin of a .DAT that the import looked at.
@@ -63,6 +66,17 @@ struct Index {
   std::filesystem::path path(const Source& source) const;
   // findVfs, findHost and server throw std::runtime_error when the matched source is skipped.
   };
+
+// The first complete stock set selected for the same engine language, including archive-only installs.
+struct StockSelection {
+  const NativeBaseCatalog::Profile* profile;
+  const Source* game;
+  const Source* menu;
+  const OutputUnits::Source* output;
+  int language;
+  };
+
+std::optional<StockSelection> stockSelection(const Index& index, const OutputUnits::Index& units);
 
 const Source* fightProgram(const Index& index);
 const Source* cameraProgram(const Index& index);

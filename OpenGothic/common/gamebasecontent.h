@@ -8,6 +8,8 @@
 #include <utility>
 #include <vector>
 
+namespace GothicText { enum class Codepage : uint8_t; }
+
 // The game's own families of the selected base, which the platform does not read: for Gothic the
 // Daedalus programs and the dialog line library (game/definitions/basescripts.cpp). As with GameServices,
 // the game's object registers itself on construction. Resources::loadBase calls it on the step of base
@@ -32,6 +34,7 @@ class GameBaseContent {
     virtual void validate(const Files& archives, const LooseCheck& validateLoose) const = 0;
     // GAME.language of the selected base; -1 when there is none.
     virtual int language() const = 0;
+    virtual GothicText::Codepage textEncoding() const = 0;
 
   protected:
     GameBaseContent();

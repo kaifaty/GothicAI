@@ -1,3 +1,4 @@
+#include "asset/fromzenkit.h"
 #include "baseimport.h"
 #include "utils/utf8.h"
 #include "basestoreimport.h"
@@ -208,6 +209,10 @@ void fingerprintSelection(const fs::path& root) {
   write(catalogPath/"storygraph/story.json","{}");
   write(catalogPath/"outputunits/outputunits.json","{}");
   writeBaseFixture(catalogPath,catalog);
+  require(BaseStore::projectionVersion(base)==0 &&
+          BaseStore::projectionVersion(projected)==BaseStore::nativeProjectionVersion &&
+          BaseStore::projectionVersion(catalogPath)==3,
+          "the OU reader must distinguish source, runtime bindings and catalog projections");
   unsetenv("OPENGOTHIC_BASE");
   setenv("OPENGOTHIC_BASE_FINGERPRINT",catalog.fingerprint.c_str(),1);
   require(BaseStore::resolve(game,{},observe,{},catalogProfile).path==catalogPath,
@@ -541,7 +546,7 @@ std::string cutsceneArchive(bool library, bool populated=false) {
       auto shared=std::get<0>(nested->block)->message;
       shared->type=0xfedcba98;
       shared->name="AUDIO_7.WAV";
-      shared->text=std::string(" \x98\xa0raw\0tail ",12);
+      shared->text=std::string(" \x98\xb9raw\0tail ",12);
       shared->high_priority=true; shared->used=true; shared->deleted=true;
       for(const char* name:{"Z_BLOCK","A_BLOCK"}) {
         auto root=std::make_shared<zenkit::CutsceneBlock>();
@@ -805,7 +810,7 @@ void syntheticSources(const fs::path& game) {
   require(nested->name=="NESTED_\xff" && nested==std::get<1>(library.blocks[1]->block),"native OU must preserve shared nested references");
   const auto rawMessage=OutputUnits::message(*library.blocks[0]);
   require(rawMessage && rawMessage->type==0xfedcba98 && rawMessage->name=="AUDIO_7.WAV" &&
-          rawMessage->text==std::string(" �\u00A0raw\0tail ",15) && rawMessage->high_priority && rawMessage->used && rawMessage->deleted &&
+          rawMessage->text==std::string(" �№raw\0tail ",16) && rawMessage->high_priority && rawMessage->used && rawMessage->deleted &&
           !OutputUnits::message(*library.blocks.back()),"native OU must decode legacy subtitles and preserve audio/block distinction, save flags and null messages");
   const auto ownMessages=OutputUnits::messagesInArchiveOrder(library);
   require(ownMessages.size()==3 && ownMessages[0]==rawMessage && ownMessages[1]->text=="first duplicate" &&
@@ -816,6 +821,12 @@ void syntheticSources(const fs::path& game) {
           "OU lookup must preserve absent-name successor behavior before, between and after roots");
   const auto rawLibraryBytes=std::vector<std::byte>(reinterpret_cast<const std::byte*>(archiveOu.data()),
                                                    reinterpret_cast<const std::byte*>(archiveOu.data())+archiveOu.size());
+  WorldData::ZenFile polish;
+  WorldData::loadCutsceneLibrary(rawLibraryBytes,library.source,polish,GothicText::Codepage::Windows1250);
+  const auto polishMessage=OutputUnits::message(*polish.blocks[0]);
+  require(polishMessage && polishMessage->text==std::string(" �ąraw\0tail ",15) &&
+          polishMessage->name==rawMessage->name && std::get<1>(polish.blocks[0]->block)->name==nested->name,
+          "Polish OU decodes subtitles and retains original audio and block identifiers");
   auto legacyStream=zenkit::Read::from(&rawLibraryBytes);
   auto legacyArchive=zenkit::ReadArchive::from(legacyStream.get());
   const auto legacyLibrary=legacyArchive->read_object<zenkit::CutsceneLibrary>(zenkit::GameVersion::GOTHIC_2);

@@ -9,7 +9,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from gothic_launcher import cli, commands
+from gothic_launcher import checks, cli, commands
 from gothic_launcher.commands import (
     LaunchError,
     Layout,
@@ -261,22 +261,38 @@ def test_content_without_materials_is_not_enabled(tmp_path, monkeypatch, exists)
 
 def test_latest_save(tmp_path):
     assert latest_save(tmp_path) is None
-    for i, (slot, version) in enumerate([("1", 57), ("0", 58), ("12", 59), ("13", 56), ("14", 60)]):
+    russian = checks.STOCK_LANGUAGES["gothic2-notr-ru"].game_record
+    polish = checks.STOCK_LANGUAGES["gothic2-notr-pl"].game_record
+    slots = [
+        ("1", 57, None),
+        ("0", 58, polish),
+        ("11", 59, russian),
+        ("12", 59, polish + "\n"),
+        ("13", 56, polish),
+        ("14", 60, polish),
+    ]
+    for i, (slot, version, program) in enumerate(slots):
         p = tmp_path / f"save_slot_{slot}.sav"
         with ZipFile(p, "w") as archive:
             archive.writestr("header", b"OpenGothic/Save\0" + version.to_bytes(2, "little"))
+            if program is not None:
+                archive.writestr("game/stock-program.sha256", program.encode("ascii"))
         os.utime(p, (time.time() + i, time.time() + i))
     corrupt = tmp_path / "save_slot_15.sav"
     corrupt.write_bytes(b"broken archive")
     os.utime(corrupt, (time.time() + 10, time.time() + 10))
     (tmp_path / "save_slot_x.sav").write_bytes(b"")
     assert latest_save(tmp_path) == "12"
-    # Backward-compatible v57 save is still accepted when it is the newest valid slot.
+    assert latest_save(tmp_path, russian) == "11"
+    assert latest_save(tmp_path, polish) == "0"
+    # Unmarked saves predate the Polish program. Standalone games still use only the version.
     v57 = tmp_path / "save_slot_7.sav"
     with ZipFile(v57, "w") as archive:
         archive.writestr("header", b"OpenGothic/Save\0" + (57).to_bytes(2, "little"))
     os.utime(v57, (time.time() + 20, time.time() + 20))
     assert latest_save(tmp_path) == "7"
+    assert latest_save(tmp_path, russian) == "7"
+    assert latest_save(tmp_path, polish) == "0"
 
 
 def test_the_inherited_environment_cannot_override_the_settings(monkeypatch):

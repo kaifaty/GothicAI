@@ -1,5 +1,5 @@
 #include "tradeinventorydata.h"
-#include "gameplaydefinitions.h"
+#include "definitionjson.h"
 
 namespace {
 using namespace DefinitionJson;
@@ -7,8 +7,8 @@ using namespace TradeInventoryData;
 constexpr std::string_view format = "gothic-trade-inventory";
 constexpr int version = 1;
 
-std::filesystem::path section(const std::filesystem::path& base) {
-  return base/"definitions"/GameplayDefinitions::stockProgram/"trade-inventory.json";
+std::filesystem::path section(const std::filesystem::path& base, std::string_view programSha) {
+  return base/"definitions"/programSha/"trade-inventory.json";
   }
 
 uint32_t id(const Json& value) {
@@ -116,14 +116,14 @@ Json writeStock(const Stock& value, Allocator& allocator) {
   }
 }
 
-std::optional<TradeInventoryData::Record> TradeInventoryData::load(const std::filesystem::path& base) {
-  const auto path = section(base);
+std::optional<TradeInventoryData::Record> TradeInventoryData::load(const std::filesystem::path& base, std::string_view programSha) {
+  const auto path = section(base,programSha);
   if(!std::filesystem::exists(path))
     return std::nullopt;
   const auto document = read(path);
   object(document,{"format","version","program_sha256","hero","runes","junk","traders","restocks","defeated","stock"});
   require(string(document["format"])==format && integer(document["version"])==version &&
-          string(document["program_sha256"])==GameplayDefinitions::stockProgram,"trade inventory: invalid format or program");
+          string(document["program_sha256"])==programSha,"trade inventory: invalid format or program");
 
   const auto remove = [](const Json& value) {
     row(value,2);
@@ -149,7 +149,7 @@ std::optional<TradeInventoryData::Record> TradeInventoryData::load(const std::fi
   return record;
   }
 
-void TradeInventoryData::write(const std::filesystem::path& base, const Record& record) {
+void TradeInventoryData::write(const std::filesystem::path& base, std::string_view programSha, const Record& record) {
   rapidjson::Document document(rapidjson::kObjectType);
   auto& allocator = document.GetAllocator();
   const auto writePair = [](const auto& value, Allocator& alloc) {
@@ -160,7 +160,7 @@ void TradeInventoryData::write(const std::filesystem::path& base, const Record& 
     };
   put(document,"format",text(format,allocator),allocator);
   put(document,"version",Json(version),allocator);
-  put(document,"program_sha256",text(GameplayDefinitions::stockProgram,allocator),allocator);
+  put(document,"program_sha256",text(programSha,allocator),allocator);
   put(document,"hero",Json(record.hero),allocator);
   put(document,"runes",writeList(record.runes,allocator,writePair),allocator);
   put(document,"junk",writeList(record.junk,allocator,writePair),allocator);
@@ -168,7 +168,7 @@ void TradeInventoryData::write(const std::filesystem::path& base, const Record& 
   put(document,"restocks",writeList(record.restocks,allocator,writePair),allocator);
   put(document,"defeated",writeList(record.defeated,allocator,[](uint32_t value, Allocator&) { return Json(value); }),allocator);
   put(document,"stock",writeList(record.stock,allocator,writeStock),allocator);
-  const auto path = section(base);
+  const auto path = section(base,programSha);
   std::filesystem::create_directories(path.parent_path());
   DefinitionJson::write(path,document);
   }

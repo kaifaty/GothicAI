@@ -8,6 +8,7 @@
 #include "outputunits.h"
 #include "resources.h"
 #include "storygraph/vocab.h"
+#include "utils/codepage.h"
 #include "world/objects/npc.h"
 
 #include <algorithm>
@@ -225,7 +226,8 @@ class GameScript::StockPrograms::Host final : public NativeExecutionHost {
 
       std::string original;
       try {
-        original = datResourceKey(key);
+        const auto* catalog = baseNativeCatalog();
+        original = datResourceKey(key,catalog ? catalog->profile->textEncoding : GothicText::Codepage::Windows1251);
         }
       catch(const std::invalid_argument&) {
         return;

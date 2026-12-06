@@ -404,7 +404,10 @@ void GameScript::initCommon() {
 
   bindExternal("exitsession",                    &GameScript::exitsession);
 
-  const auto gameplay = GameplayDefinitions::load(Resources::baseDir());
+  const auto* catalog = baseNativeCatalog();
+  const auto gameplay = GameplayDefinitions::load(Resources::baseDir(),catalog->profile->gameSha256);
+  if(!gameplay)
+    throw BaseStore::Error("native base is missing gameplay definitions");
   spells = std::make_unique<SpellDefinitions>(*gameplay);
   svm    = std::make_unique<SvmDefinitions>(gameplay);
   cFocusNorm  = gameplay->focus("FOCUS_NORMAL");
@@ -418,7 +421,6 @@ void GameScript::initCommon() {
   ZS_Attack            = aiState(findSymbolIndex("ZS_Attack")).funcIni;
   ZS_MM_Attack         = aiState(findSymbolIndex("ZS_MM_Attack")).funcIni;
 
-  const auto* catalog = baseNativeCatalog();
   const auto constant = [&]<class T>(std::string_view name) -> const std::vector<T>& {
     const auto* entry = NativeBaseCatalog::findConstant(*catalog,name);
     const auto* values = entry==nullptr ? nullptr : std::get_if<std::vector<T>>(&entry->values);

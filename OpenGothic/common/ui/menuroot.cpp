@@ -6,6 +6,7 @@
 #include "contentcensus.h"
 #include "ui/gamemenu.h"
 #include "gothic.h"
+#include "game/definitions/basescripts.h"
 #include "resources.h"
 #include "settings.h"
 
@@ -46,7 +47,7 @@ void MenuRoot::initSettings() {
   if(lang==menuLanguage && records.has_value())
     return;
 
-  constexpr auto sha = MenuDefinitions::stockProgram;
+  const auto sha = baseStockProfile().menuSha256;
   const auto base = Resources::baseDir();
   const auto section = MenuDefinitions::section(base,sha);
   try {

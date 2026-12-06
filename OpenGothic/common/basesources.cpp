@@ -13,6 +13,7 @@
 #include "programdata.h"
 #include "asset/fromzenkit.h"
 #include "sha256.h"
+#include "stocklanguage.h"
 #include "dmusic/segment.h"
 #include "dmusic/sourcefile.h"
 #include "dmusic/style.h"
@@ -1227,7 +1228,7 @@ bool wavStemByte(uint8_t c) {
   }
 
 // P14, import only: check the native message view against the original bin-safe records.
-std::map<std::string,std::string> originalServerLines(const std::vector<uint8_t>& data) {
+std::map<std::string,std::string> originalServerLines(const std::vector<uint8_t>& data, GothicText::Codepage encoding) {
   const auto u16 = [&data](size_t at) { return size_t(data[at]) | size_t(data[at+1])<<8; };
   std::map<std::string,std::string> lines;
   const size_t n = data.size();
@@ -1252,7 +1253,7 @@ std::map<std::string,std::string> originalServerLines(const std::vector<uint8_t>
     for(ptrdiff_t s=ptrdiff_t(hashPos)-3; s>stop; --s) {
       const auto at = size_t(s);
       if(data[at]==0x01 && u16(at+1)==hashPos-at-3) {
-        lines[upperAscii(name)] = GothicText::fromWindows1251({reinterpret_cast<const char*>(data.data()+at+3),hashPos-at-3},true);
+        lines[upperAscii(name)] = GothicText::fromLegacy(encoding,{reinterpret_cast<const char*>(data.data()+at+3),hashPos-at-3},true);
         break;
         }
       }
@@ -1287,8 +1288,9 @@ std::string printable(const std::string& s) {
   }
 
 // Fails unless the old server scanner and the native message view give the same complete map.
-void requireServerView(const std::vector<uint8_t>& original, const WorldData::ZenFile& library, const std::string& what) {
-  const auto expected = originalServerLines(original);
+void requireServerView(const std::vector<uint8_t>& original, const WorldData::ZenFile& library, const std::string& what,
+                       GothicText::Codepage encoding) {
+  const auto expected = originalServerLines(original,encoding);
   const auto actual   = nativeServerLines(library);
   if(expected==actual)
     return;
@@ -1314,6 +1316,13 @@ void requireServerView(const std::vector<uint8_t>& original, const WorldData::Ze
                            std::to_string(expected.size())+" scanner lines, "+std::to_string(actual.size())+
                            " native, "+std::to_string(onlyOld)+" only scanner, "+std::to_string(onlyNative)+
                            " only native, "+std::to_string(different)+" different; first "+first);
+  }
+
+// Individual library inspection also accepts custom OU files. Keep their historical decoding
+// unless the caller specifies the source code page. Native projections validate the whole profile.
+GothicText::Codepage outputUnitEncoding(std::string_view sha256) {
+  const auto* profile=NativeBaseCatalog::outputUnitProfile(sha256);
+  return profile ? profile->textEncoding : GothicText::Codepage::Windows1251;
   }
 
 // P14: every origin GameScript::loadDialogOU, the server or storygraph can take the dialog line library
@@ -1429,7 +1438,7 @@ void OutputUnitsImport::add(const Key& key, const std::string& archive, std::vec
     const auto name = upper(fs::path(key.second).filename().string());
     const WorldChunkSource source{name,bytes.size(),worldChunkCrc32(bytes.data(),bytes.size())};
     WorldData::ZenFile library;
-    WorldData::loadCutsceneLibrary(raw,source,library);
+    WorldData::loadCutsceneLibrary(raw,source,library,outputUnitEncoding(d.sha256));
     e.library = std::move(library);
     e.bytes = std::move(bytes);
     }
@@ -1565,7 +1574,7 @@ std::string OutputUnitsImport::run(const fs::path& outDir, bool verify) {
   if(serverOuPy) {
     auto& e = sources.at(*serverOuPy);
     if(e.library)
-      requireServerView(e.bytes,*e.library,serverOuPy->second);
+      requireServerView(e.bytes,*e.library,serverOuPy->second,outputUnitEncoding(e.sha256));
     }
 
   size_t libraries = 0;
@@ -2370,7 +2379,7 @@ int convertOutputUnits(const fs::path& gothic, const fs::path& out, bool verifyO
   return 0;
   }
 
-int convertOutputUnitsFile(const fs::path& source, const fs::path& record) {
+int convertOutputUnitsFile(const fs::path& source, const fs::path& record, std::optional<GothicText::Codepage> encoding) {
   auto in = zenkit::Read::from(source);
   require(in!=nullptr,"cannot open "+source.string());
   std::vector<uint8_t> bytes;
@@ -2379,7 +2388,7 @@ int convertOutputUnitsFile(const fs::path& source, const fs::path& record) {
                                    reinterpret_cast<const std::byte*>(bytes.data())+bytes.size());
   const WorldChunkSource origin{upper(source.filename().string()),bytes.size(),worldChunkCrc32(bytes.data(),bytes.size())};
   WorldData::ZenFile library;
-  WorldData::loadCutsceneLibrary(raw,origin,library);
+  WorldData::loadCutsceneLibrary(raw,origin,library,encoding.value_or(outputUnitEncoding(d.sha256)));
   const auto identity = OutputUnits::writeLibrary(library,record);
   std::string actual;
   const auto back = OutputUnits::readLibrary(record,&actual);

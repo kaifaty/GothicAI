@@ -95,6 +95,13 @@ void visitMessages(const asset::CutsceneBlock& block, std::set<const asset::Obje
   }
 }
 
+const Source* Index::selected(int language) const {
+  for(const auto& row : selections)
+    if(row.language==language && row.source && sources.at(*row.source).skipped.empty())
+      return &sources.at(*row.source);
+  return nullptr;
+  }
+
 const Source* Index::findVfs(std::string_view request, std::string_view* step) const {
   if(auto it=vfs.find(upperAscii(trimTrailing(request))); it!=vfs.end()) {
     if(step!=nullptr) *step = "vfs_find_request";

@@ -30,6 +30,7 @@
 #include "world/objects/npc.h"
 #include "game/serialize.h"
 #include "game/savegameheader.h"
+#include "game/definitions/basescripts.h"
 #include "game/simulationstep.h"
 #include "game/globaleffects.h"
 #include "utils/gthfont.h"
@@ -1596,9 +1597,7 @@ void MainWindow::loadGame(std::string_view slot) {
   try {
     Tempest::RFile file(slot);
     Serialize      archive(file);
-    SaveGameHeader header;
-    archive.setEntry("header");
-    archive.read(header);
+    const auto header=SaveGameHeader::load(archive,Gothic::inst().isStandaloneGame() ? nullptr : &baseStockProfile());
     header.requireCompatible();
     }
   catch(const std::exception& e) {
@@ -1646,6 +1645,16 @@ void MainWindow::saveGame(std::string_view slot, std::string_view name) {
   if(auto w = Gothic::inst().world(); w!=nullptr && w->currentCs()!=nullptr)
     return;
 
+  const auto* profile=Gothic::inst().isStandaloneGame() ? nullptr : &baseStockProfile();
+  try {
+    SaveGameHeader::requireWritable(slot,profile);
+    }
+  catch(const std::exception& e) {
+    Log::e("saving error: ",e.what());
+    Gothic::inst().onPrint(e.what());
+    return;
+    }
+
   auto tex  = renderer.screenshoot(cmdId);
   auto lres = Attachment();
 
@@ -1674,11 +1683,13 @@ void MainWindow::saveGame(std::string_view slot, std::string_view name) {
   auto& thumb = lres.isEmpty() ? tex : lres;
   auto  pm    = device.readPixels(textureCast<const Texture2d&>(thumb));
 
-  Gothic::inst().startSave(std::move(textureCast<Texture2d&>(tex)),[slot=std::string(slot),name=std::string(name),pm](std::unique_ptr<GameSession>&& game){
+  Gothic::inst().startSave(std::move(textureCast<Texture2d&>(tex)),[slot=std::string(slot),name=std::string(name),pm,profile](std::unique_ptr<GameSession>&& game){
     if(!game)
       return std::move(game);
 
     {
+    // The UI preflight preceded the screenshot and worker handoff. Recheck the target before truncating it.
+    SaveGameHeader::requireWritable(slot,profile);
     Tempest::WFile  f(slot);
     Serialize      s(f);
     game->save(s,name,pm);

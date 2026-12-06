@@ -320,7 +320,8 @@ class Builder final {
                 if(auto* r = script.find_symbol_by_index(uint32_t(a->value)))
                   a = ex::sym(r->name());
               }
-            auto call = op.op==DaedalusOpcode::BE ? ex::call(callee->name(), std::move(args), callee->name()=="AI_OUTPUT")
+            const auto encoding = callee->name()=="AI_OUTPUT" ? std::optional{code.textEncoding} : std::nullopt;
+            auto call = op.op==DaedalusOpcode::BE ? ex::call(callee->name(), std::move(args), encoding)
                                                   : ex::fn  (callee->name(), std::move(args));
             Draft d;
             d.step.kind = Step::Call;

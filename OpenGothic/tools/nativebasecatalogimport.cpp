@@ -9,7 +9,6 @@
 #include "game/definitions/menudefinitions.h"
 #include "game/definitions/musicdefinitiondata.h"
 #include "game/definitions/sfxdefinitiondata.h"
-#include "game/definitions/stockstoryprograms.h"
 #include "itemdefinitions.h"
 #include "npcdefinitions.h"
 #include "outputunits.h"
@@ -22,14 +21,6 @@
 
 namespace {
 
-const ProgramData::Source* programAt(const ProgramData::Index& index, std::string_view name, int language) {
-  const auto row = std::ranges::find_if(index.selections,[&](const auto& entry) {
-    return entry.request==name && entry.language==language && entry.source &&
-           index.sources.at(*entry.source).skipped.empty();
-    });
-  return row!=index.selections.end() ? &index.sources.at(*row->source) : nullptr;
-  }
-
 template<class Captured, class Uncaptured>
 void verifyArchetypes(const std::vector<NativeBaseCatalog::Identity>& identities,
                       const Captured& captured, const Uncaptured& uncaptured, std::string_view family) {
@@ -41,13 +32,14 @@ void verifyArchetypes(const std::vector<NativeBaseCatalog::Identity>& identities
             "native "+std::string(family)+" has no prepared definition for "+identity.name);
   }
 
-void verifyIdentities(const std::filesystem::path& base, const NativeBaseCatalog::Identities& identities) {
-  const auto npcs = NpcDefinitions::read(base,StockStoryPrograms::stockProgram);
+void verifyIdentities(const std::filesystem::path& base, const NativeBaseCatalog::Identities& identities,
+                      const NativeBaseCatalog::Profile& profile) {
+  const auto npcs = NpcDefinitions::read(base,profile.gameSha256);
   verifyArchetypes(identities.npcs,npcs.npcs,npcs.uncaptured,"NPC");
-  const auto items = ItemDefinitions::read(base,StockStoryPrograms::stockProgram);
+  const auto items = ItemDefinitions::read(base,profile.gameSha256);
   verifyArchetypes(identities.items,items.items,items.uncaptured,"item");
   // The prepared dialog records already own the fields and their numeric keys.
-  const auto dialogs = DialogInfoData::load(base);
+  const auto dialogs = DialogInfoData::load(base,profile.gameSha256);
   DefinitionJson::require(dialogs && dialogs->size()==identities.dialogs.size(),
                           "native dialog identity count differs from prepared definitions");
   for(const auto& identity : identities.dialogs)
@@ -59,30 +51,15 @@ void verifyIdentities(const std::filesystem::path& base, const NativeBaseCatalog
 NativeBaseCatalog::Selection NativeBaseCatalog::prepare(const ProgramData::Index& programs,
                                                          const OutputUnits::Index& outputUnits) {
   using DefinitionJson::require;
-  int language = -1;
-  for(int candidate=-1; candidate<8; ++candidate) {
-    if(programAt(programs,"GOTHIC.DAT",candidate)==nullptr)
-      continue;
-    const auto hasOutput = std::ranges::any_of(outputUnits.selections,[&](const auto& row) {
-      return row.language==candidate && row.source && outputUnits.sources.at(*row.source).skipped.empty();
-      });
-    if(hasOutput) {
-      language = candidate;
-      break;
-      }
-    }
-
-  const auto* gameplay = programAt(programs,"GOTHIC.DAT",language);
-  require(gameplay!=nullptr && gameplay->recordSha256==StockStoryPrograms::stockProgram,
-          "native base needs the stock game catalog for the selected language");
-  const auto* menu = programAt(programs,"MENU.DAT",language);
-  require(menu!=nullptr && menu->recordSha256==MenuDefinitions::stockProgram,
-          "native base needs the stock menu catalog for the selected language");
   const auto* fight = ProgramData::fightProgram(programs);
   require(fight!=nullptr,"native base needs a fight catalog");
+  const auto stock=ProgramData::stockSelection(programs,outputUnits);
+  require(stock.has_value(),"no supported native language profile matches the selected GOTHIC.DAT, MENU.DAT and output units");
   Selection selection;
+  selection.profile=stock->profile;
+  selection.outputUnitSha256=stock->output->sha256;
   selection.fight=fight->recordSha256;
-  selection.language=language;
+  selection.language=stock->language;
   return selection;
   }
 
@@ -119,7 +96,7 @@ std::vector<NativeBaseCatalog::State> NativeBaseCatalog::prepareStates(const dae
   return states;
   }
 
-std::vector<NativeBaseCatalog::InitialRow> NativeBaseCatalog::prepareInitialState(const daedalus::DaedalusScript& program) {
+std::vector<NativeBaseCatalog::InitialRow> NativeBaseCatalog::prepareInitialState(const daedalus::DaedalusScript& program, GothicText::Codepage page) {
   using Type = daedalus::DaedalusDataType;
   const auto* npcClass=program.find_symbol_by_name("C_NPC");
   const auto* itemClass=program.find_symbol_by_name("C_ITEM");
@@ -151,14 +128,14 @@ std::vector<NativeBaseCatalog::InitialRow> NativeBaseCatalog::prepareInitialStat
     switch(type) {
       case Type::INT:    rows.push_back({symbol.index(),name,values([&](uint16_t i) { return symbol.get_int(i); })}); break;
       case Type::FLOAT:  rows.push_back({symbol.index(),name,values([&](uint16_t i) { return symbol.get_float(i); })}); break;
-      case Type::STRING: rows.push_back({symbol.index(),name,values([&](uint16_t i) { return GothicText::fromWindows1251(symbol.get_string(i)); })}); break;
+      case Type::STRING: rows.push_back({symbol.index(),name,values([&](uint16_t i) { return GothicText::fromLegacy(page,symbol.get_string(i)); })}); break;
       default: break;
       }
     }
   return rows;
   }
 
-NativeBaseCatalog::Constants NativeBaseCatalog::prepareConstants(const daedalus::DaedalusScript& program) {
+NativeBaseCatalog::Constants NativeBaseCatalog::prepareConstants(const daedalus::DaedalusScript& program, GothicText::Codepage page) {
   using enum daedalus::DaedalusDataType;
   Constants result;
   for(const auto& symbol : program.symbols()) {
@@ -175,7 +152,7 @@ NativeBaseCatalog::Constants NativeBaseCatalog::prepareConstants(const daedalus:
     switch(symbol.type()) {
       case INT: data=values.operator()<int32_t>([&](uint16_t i) { return symbol.get_int(i); }); break;
       case FLOAT: data=values.operator()<float>([&](uint16_t i) { return symbol.get_float(i); }); break;
-      case STRING: data=values.operator()<std::string>([&](uint16_t i) { return GothicText::fromWindows1251(symbol.get_string(i)); }); break;
+      case STRING: data=values.operator()<std::string>([&](uint16_t i) { return GothicText::fromLegacy(page,symbol.get_string(i)); }); break;
       default: continue;
       }
     DefinitionJson::require(result.emplace(symbol.name(),Constant{symbol.index(),std::move(data)}).second,
@@ -229,14 +206,14 @@ NativeBaseCatalog::Constants NativeBaseCatalog::prepareConstants(const daedalus:
     DefinitionJson::require(symbol && symbol->is_const() && symbol->is_generated() &&
                             symbol->type()==STRING && symbol->count()==1,
                             "invalid stock literal for "+std::string(key));
-    DefinitionJson::require(result.emplace(key,Constant{symbol->index(),std::vector<std::string>{GothicText::fromWindows1251(symbol->get_string())}}).second,
+    DefinitionJson::require(result.emplace(key,Constant{symbol->index(),std::vector<std::string>{GothicText::fromLegacy(page,symbol->get_string())}}).second,
                             "duplicate stock literal "+std::string(key));
     }
   return result;
   }
 
 NativeBaseCatalog::Identities NativeBaseCatalog::prepareIdentities(daedalus::DaedalusScript& program,
-                                                                    const std::filesystem::path& base) {
+                                                                    const std::filesystem::path& base, const Profile& profile) {
   const auto declarations = [&](std::string_view cls) {
     std::vector<Identity> result;
     program.enumerate_instances_by_class_name(cls,[&](const auto& symbol) {
@@ -246,14 +223,14 @@ NativeBaseCatalog::Identities NativeBaseCatalog::prepareIdentities(daedalus::Dae
     return result;
     };
   Identities result{declarations("C_NPC"),declarations("C_ITEM"),declarations("C_INFO")};
-  verifyIdentities(base,result);
+  verifyIdentities(base,result,profile);
   return result;
   }
 
 std::vector<NativeBaseCatalog::Identity> NativeBaseCatalog::prepareRoutines(const daedalus::DaedalusScript& program,
-                                                                         const std::filesystem::path& base) {
+                                                                         const std::filesystem::path& base, const Profile& profile) {
   using DefinitionJson::require;
-  const auto library=RoutineDefinitions::read(base,StockStoryPrograms::stockProgram);
+  const auto library=RoutineDefinitions::read(base,profile.gameSha256);
   require(library.uncaptured.empty(),"native routine catalog has uncaptured routines");
   std::vector<Identity> routines;
   routines.reserve(library.routines.size());
@@ -268,9 +245,9 @@ std::vector<NativeBaseCatalog::Identity> NativeBaseCatalog::prepareRoutines(cons
   }
 
 std::vector<NativeBaseCatalog::Identity> NativeBaseCatalog::prepareItemCallbacks(const daedalus::DaedalusScript& program,
-                                                                                const std::filesystem::path& base) {
+                                                                                const std::filesystem::path& base, const Profile& profile) {
   using DefinitionJson::require;
-  const auto library=ItemDefinitions::read(base,StockStoryPrograms::stockProgram);
+  const auto library=ItemDefinitions::read(base,profile.gameSha256);
   std::set<std::string,std::less<>> names;
   for(const auto& [item,definition] : library.items)
     for(const auto& [field,references] : definition.symbols)
@@ -324,7 +301,7 @@ std::vector<NativeBaseCatalog::Identity> NativeBaseCatalog::prepareNpcCallbacks(
   }
 
 NativeBaseCatalog::NpcConstructorBindings NativeBaseCatalog::prepareNpcConstructor(const daedalus::DaedalusScript& program,
-                                                                                    const std::filesystem::path& base) {
+                                                                                    const std::filesystem::path& base, const Profile& profile) {
   using DefinitionJson::require;
   using Type = daedalus::DaedalusDataType;
   const auto tagged=[](Type type) {
@@ -337,7 +314,7 @@ NativeBaseCatalog::NpcConstructorBindings NativeBaseCatalog::prepareNpcConstruct
       default: throw std::runtime_error("unsupported NPC constructor binding type");
       }
     };
-  const auto library=NpcDefinitions::read(base,StockStoryPrograms::stockProgram);
+  const auto library=NpcDefinitions::read(base,profile.gameSha256);
   NpcConstructorBindings result;
   for(const auto& [name,npc] : library.npcs) {
     for(const auto& step : npc.steps) {
@@ -370,16 +347,17 @@ void NativeBaseCatalog::verify(const std::filesystem::path& base, const Selectio
   using DefinitionJson::require;
   require(!std::filesystem::exists(base/"programs"),"native catalog base contains the program directory");
   const auto selected = read(base);
-  require(selected.fight==expected.fight && selected.language==expected.language &&
+  require(selected.profile==expected.profile && selected.outputUnitSha256==expected.outputUnitSha256 &&
+          selected.fight==expected.fight && selected.language==expected.language &&
           selected.directorFirstId==expected.directorFirstId && selected.states==expected.states &&
           selected.initialState==expected.initialState && selected.identities==expected.identities &&
           selected.constants==expected.constants && selected.routines==expected.routines &&
           selected.itemCallbacks==expected.itemCallbacks && selected.npcCallbacks==expected.npcCallbacks &&
           selected.npcConstructor==expected.npcConstructor,
           "native catalog selection differs from its source");
-  verifyIdentities(base,selected.identities);
+  verifyIdentities(base,selected.identities,*selected.profile);
   require(!FightDefinitions::read(base,selected.fight).empty(),"native catalog base has no fight tactics");
-  require(MenuDefinitions::read(base,MenuDefinitions::stockProgram).menus.contains("MENU_MAIN"),
+  require(MenuDefinitions::read(base,selected.profile->menuSha256).menus.contains("MENU_MAIN"),
           "native catalog base has no main menu");
   (void)CameraDefinitionData::read(base,CameraDefinitionData::stockProgram);
   (void)SfxDefinitionData::read(base,SfxDefinitionData::stockProgram);

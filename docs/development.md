@@ -92,7 +92,7 @@ cd server && uv run gothic-ai llm-test "Кто ты?"
 uv tool install --editable launcher/core
 ```
 
-Один раз указать папку игры (для первого импорта — установленную Gothic II с аддоном и русской локализацией):
+Один раз указать папку игры (для первого импорта — русскую или польскую Gothic II с аддоном «Ночь Ворона»):
 
 ```bash
 gothic-launcher config set game.dir "/Volumes/DevSSD/Dev/games/Gothic II"

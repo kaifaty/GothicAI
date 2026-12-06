@@ -2,9 +2,12 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+namespace GothicText { enum class Codepage : uint8_t; }
 
 namespace storygraph {
 
@@ -32,7 +35,7 @@ struct Expr final {
     };
 
   Kind               kind  = Unknown;
-  bool               datOutputKey = false; // AI_OUTPUT takes the original DAT bytes for its line key
+  std::optional<GothicText::Codepage> outputKeyEncoding; // original bytes expected by AI_OUTPUT
   int32_t            value = 0;
   int32_t            index = -1;
   std::string        name;
@@ -58,7 +61,7 @@ namespace ex {
   ExprP sym(std::string name);
   ExprP param(int32_t i);
   ExprP local(std::string name);
-  ExprP call(std::string name, std::vector<ExprP> args, bool datOutputKey = false);
+  ExprP call(std::string name, std::vector<ExprP> args, std::optional<GothicText::Codepage> outputKeyEncoding = {});
   ExprP fn(std::string name, std::vector<ExprP> args);
   ExprP unknown(std::string why);
   ExprP cases(std::vector<ExprP> guardsAndValues);
@@ -88,6 +91,6 @@ namespace ex {
 std::string ident(std::string_view name);
 
 // Recover an original resource key from a decoded stock DAT string (including the original case).
-std::string datResourceKey(std::string_view utf8);
+std::string datResourceKey(std::string_view utf8, GothicText::Codepage encoding);
 
 }

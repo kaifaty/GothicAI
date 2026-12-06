@@ -132,7 +132,7 @@ async def test_state_and_settings(setup):
 async def test_game_folder_check(setup):
     c, window, tmp_path = setup
     items = {i["id"]: i for i in await call(c, "check.game")}
-    assert items["archives"]["ok"] and not items["addon"]["ok"] and not items["russian"]["ok"]
+    assert items["archives"]["ok"] and not items["addon"]["ok"] and not items["localization"]["ok"]
     items = await call(c, "check.game", dir=str(tmp_path / "nowhere"))
     assert items[0]["id"] == "folder" and not items[0]["ok"]
 
@@ -751,22 +751,56 @@ def test_prepare_cli_selects_installation_without_starting_services(setup, monke
 
 
 def test_up_prepares_before_starting_the_game(setup, monkeypatch):
-    c, window, root = setup
-    monkeypatch.setattr(cli, "_config", c._config)
+    from gothic_launcher import checks
+    from tests.test_checks import _ready_base, _stock_installation
+
+    c, _, root = setup
+    source = _stock_installation(root / "loose", monkeypatch)
+    config = c._config()
+    config.set("game.dir", str(source))
+    monkeypatch.setattr(cli, "_config", lambda: config)
     monkeypatch.setattr(cli, "SessionFile", lambda: SessionFile(root / "up-session.json"))
     monkeypatch.setattr(cli, "new_log_dir", lambda: root / "up-logs")
     monkeypatch.setattr(cli, "services", lambda *args, **kwargs: [])
     monkeypatch.setattr(sys, "platform", "darwin")
+    profile = checks.STOCK_LANGUAGES["gothic2-notr-pl"]
+    _, base, _ = _ready_base(root / "converted", monkeypatch, text="Cześć!", ou_version=2,
+                            source_sha=profile.ou, polish_media=True, catalog={
+        "format": "gothic-native-base-catalog", "version": 10, "language": -1, "profile": "gothic2-notr-pl",
+        "text_encoding": profile.encoding, "game_sha256": profile.game_record,
+        "menu_sha256": profile.menu_record, "output_units_sha256": profile.ou,
+    })
+    (root / "native-catalog-version.txt").write_text("10\n8\n")
+    game_home = root / "home"
+    polish_home = game_home / "saves" / "pl"
+    polish_home.mkdir(parents=True)
+    quicksave = game_home / "save_slot_0.sav"
+    with zipfile.ZipFile(quicksave, "w") as save:
+        save.writestr("header", commands.SAVE_TAG + (59).to_bytes(2, "little"))
+    original = quicksave.read_bytes()
+    with zipfile.ZipFile(polish_home / "save_slot_7.sav", "w") as save:
+        save.writestr("header", commands.SAVE_TAG + (59).to_bytes(2, "little"))
+        save.writestr("game/stock-program.sha256", profile.game_record)
+    layout = commands.find_layout(config)
+    assert layout.stock_program is None
+    assert checks.game_saves(layout) == (game_home, "0")
+
     trace = root / "order"
     (root / "content-convert").write_text(
-        f"#!/bin/sh\nprintf '%s\\n' \"$1 $2\" >> '{trace}'\n"
+        f"#!/bin/sh\nprintf '%s\\n' \"$1 $2\" >> '{trace}'\nprintf '%s\\n' '{base}'\n"
     )
-    (root / "Gothic2Notr").write_text(f"#!/bin/sh\necho game >> '{trace}'\n")
-    monkeypatch.setattr(sys, "argv", ["gothic-launcher", "up", "--smoke"])
+    (root / "Gothic2Notr").write_text(
+        f"#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$OPENGOTHIC_BASE\" \"$@\" >> '{trace}'\n"
+        "printf 'Polish quicksave' > save_slot_0.sav\n"
+    )
+    monkeypatch.setattr(sys, "argv", ["gothic-launcher", "up", "--continue", "--smoke"])
     with pytest.raises(SystemExit) as result:
         cli.main()
     assert result.value.code == 0
-    assert trace.read_text().splitlines() == [f"resolve {root / 'Gothic II'}", "game"]
+    assert trace.read_text().splitlines() == [f"resolve {source}", str(polish_home), str(base),
+                                              "-g", str(source), "-save", "7"]
+    assert (polish_home / "save_slot_0.sav").read_bytes() == b"Polish quicksave"
+    assert quicksave.read_bytes() == original
 
 
 @pytest.fixture

@@ -99,7 +99,7 @@ if ((code == 3)); then
   picked="${picked#\"}"; picked="${picked%\"}"; picked="${picked#\'}"; picked="${picked%\'}"
   if [[ "$picked" == "~"* ]]; then picked="$HOME${picked#\~}"; fi
   if [[ -z "$picked" ]]; then
-    say "Папка игры не выбрана. Установите русскую Gothic II Gold через Steam и запустите ./Setup-GothicAI.sh ещё раз."
+    say "Папка игры не выбрана. Установите Gothic II Gold на русском или польском языке через Steam и запустите ./Setup-GothicAI.sh ещё раз."
     exit 2
   fi
   launcher setup --game-dir "$picked" ${options[@]+"${options[@]}"}

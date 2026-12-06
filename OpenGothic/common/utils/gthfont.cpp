@@ -17,12 +17,13 @@
 using namespace Tempest;
 
 namespace {
-std::vector<GthFont::UnicodeGlyph> gothicGlyphs(const asset::Font& font) {
+std::vector<GthFont::UnicodeGlyph> gothicGlyphs(const asset::Font& font, GothicText::Codepage codepage) {
   std::vector<GthFont::UnicodeGlyph> glyphs;
   for(size_t slot=0; slot<std::min<size_t>(font.glyphs.size(),256); ++slot) {
     // Some slots in Gothic's FNT have zero advance and no ink (including Ё in the stock Russian font).
-    if(GothicText::windows1251Codepoint(uint8_t(slot))!=0xfffd && font.glyphs[slot].width>0)
-      glyphs.push_back({GothicText::windows1251Codepoint(uint8_t(slot)),font.glyphs[slot]});
+    const auto cp = GothicText::codepoint(codepage,uint8_t(slot));
+    if(cp!=0xfffd && font.glyphs[slot].width>0)
+      glyphs.push_back({cp,font.glyphs[slot]});
     }
   return glyphs;
   }
@@ -30,8 +31,8 @@ std::vector<GthFont::UnicodeGlyph> gothicGlyphs(const asset::Font& font) {
 
 GthFont::GthFont() = default;
 
-GthFont::GthFont(asset::Font data, const Texture2d* texture, const Color& cl)
-  :GthFont(data.height,gothicGlyphs(data),texture,cl) {
+GthFont::GthFont(const asset::Font& data, GothicText::Codepage codepage, const Texture2d* texture, const Color& cl)
+  :GthFont(data.height,gothicGlyphs(data,codepage),texture,cl) {
   }
 
 GthFont::GthFont(uint32_t h, std::vector<UnicodeGlyph> glyphs, const Texture2d* texture, const Color& cl)

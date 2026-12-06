@@ -20,7 +20,7 @@
   "sync_failed": "Не удалось подготовить {0}. Проверьте интернет и запустите Setup-GothicAI.cmd ещё раз.",
   "pick_game": "Выберите папку Gothic II: в ней лежат папки Data и _work",
   "pick_game_typed": "Вставьте путь к папке Gothic II и нажмите Enter (пусто: отмена)",
-  "no_game_folder": "Папка игры не выбрана. Установите русскую Gothic II Gold через Steam и запустите Setup-GothicAI.cmd ещё раз.",
+  "no_game_folder": "Папка игры не выбрана. Установите Gothic II Gold на русском или польском языке через Steam и запустите Setup-GothicAI.cmd ещё раз.",
   "setup_done": "Готово. Запускайте игру: Start-GothicAI.cmd.",
   "setup_incomplete": "Настройка не закончена: что осталось, написано выше.",
   "run_setup_first": "Сначала запустите Setup-GothicAI.cmd.",

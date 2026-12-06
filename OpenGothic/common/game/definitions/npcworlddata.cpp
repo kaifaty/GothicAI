@@ -1,5 +1,5 @@
 #include "npcworlddata.h"
-#include "gameplaydefinitions.h"
+#include "definitionjson.h"
 
 namespace {
 using namespace DefinitionJson;
@@ -7,33 +7,33 @@ constexpr std::string_view globalsFormat = "gothic-npc-world-globals";
 constexpr std::string_view attitudesFormat = "gothic-monster-attitudes";
 constexpr int version = 1;
 
-std::filesystem::path section(const std::filesystem::path& base, std::string_view name) {
-  return base/"definitions"/GameplayDefinitions::stockProgram/name;
+std::filesystem::path section(const std::filesystem::path& base, std::string_view programSha, std::string_view name) {
+  return base/"definitions"/programSha/name;
   }
 
-void validate(const Json& document, std::string_view format) {
+void validate(const Json& document, std::string_view format, std::string_view programSha) {
   require(string(document["format"])==format && integer(document["version"])==version &&
-          string(document["program_sha256"])==GameplayDefinitions::stockProgram,
+          string(document["program_sha256"])==programSha,
           "NPC world data: invalid format or stock program");
   }
 
-rapidjson::Document header(std::string_view format) {
+rapidjson::Document header(std::string_view format, std::string_view programSha) {
   rapidjson::Document document(rapidjson::kObjectType);
   auto& allocator = document.GetAllocator();
   put(document,"format",text(format,allocator),allocator);
   put(document,"version",Json(version),allocator);
-  put(document,"program_sha256",text(GameplayDefinitions::stockProgram,allocator),allocator);
+  put(document,"program_sha256",text(programSha,allocator),allocator);
   return document;
   }
 }
 
-std::optional<NpcWorldData::Globals> NpcWorldData::loadGlobals(const std::filesystem::path& base) {
-  const auto path = section(base,"npc-world-globals.json");
+std::optional<NpcWorldData::Globals> NpcWorldData::loadGlobals(const std::filesystem::path& base, std::string_view programSha) {
+  const auto path = section(base,programSha,"npc-world-globals.json");
   if(!std::filesystem::exists(path))
     return std::nullopt;
   const auto document = read(path);
   object(document,{"format","version","program_sha256","unset_chapter","default_chapter","bindings"});
-  validate(document,globalsFormat);
+  validate(document,globalsFormat,programSha);
   require(document["bindings"].IsArray(),"NPC world globals: missing alias rows");
   Globals result;
   result.unsetChapter = integer(document["unset_chapter"]);
@@ -46,13 +46,13 @@ std::optional<NpcWorldData::Globals> NpcWorldData::loadGlobals(const std::filesy
   return result;
   }
 
-std::optional<std::vector<NpcWorldData::AttitudeRule>> NpcWorldData::loadAttitudes(const std::filesystem::path& base) {
-  const auto path = section(base,"monster-attitudes.json");
+std::optional<std::vector<NpcWorldData::AttitudeRule>> NpcWorldData::loadAttitudes(const std::filesystem::path& base, std::string_view programSha) {
+  const auto path = section(base,programSha,"monster-attitudes.json");
   if(!std::filesystem::exists(path))
     return std::nullopt;
   const auto document = read(path);
   object(document,{"format","version","program_sha256","rules"});
-  validate(document,attitudesFormat);
+  validate(document,attitudesFormat,programSha);
   require(document["rules"].IsArray(),"Monster attitudes: missing rule rows");
 
   std::vector<AttitudeRule> result;
@@ -64,8 +64,8 @@ std::optional<std::vector<NpcWorldData::AttitudeRule>> NpcWorldData::loadAttitud
   return result;
   }
 
-void NpcWorldData::write(const std::filesystem::path& base, const Globals& globals, const std::vector<AttitudeRule>& attitudes) {
-  auto aliases = header(globalsFormat);
+void NpcWorldData::write(const std::filesystem::path& base, std::string_view programSha, const Globals& globals, const std::vector<AttitudeRule>& attitudes) {
+  auto aliases = header(globalsFormat,programSha);
   auto& aliasAllocator = aliases.GetAllocator();
   Json bindings(rapidjson::kArrayType);
   for(const auto& [source,target] : globals.bindings) {
@@ -78,7 +78,7 @@ void NpcWorldData::write(const std::filesystem::path& base, const Globals& globa
   put(aliases,"default_chapter",Json(globals.defaultChapter),aliasAllocator);
   put(aliases,"bindings",std::move(bindings),aliasAllocator);
 
-  auto monsters = header(attitudesFormat);
+  auto monsters = header(attitudesFormat,programSha);
   auto& monsterAllocator = monsters.GetAllocator();
   Json rules(rapidjson::kArrayType);
   for(const auto& rule : attitudes) {
@@ -90,8 +90,8 @@ void NpcWorldData::write(const std::filesystem::path& base, const Globals& globa
     }
   put(monsters,"rules",std::move(rules),monsterAllocator);
 
-  const auto aliasPath = section(base,"npc-world-globals.json");
+  const auto aliasPath = section(base,programSha,"npc-world-globals.json");
   std::filesystem::create_directories(aliasPath.parent_path());
   DefinitionJson::write(aliasPath,aliases);
-  DefinitionJson::write(section(base,"monster-attitudes.json"),monsters);
+  DefinitionJson::write(section(base,programSha,"monster-attitudes.json"),monsters);
   }

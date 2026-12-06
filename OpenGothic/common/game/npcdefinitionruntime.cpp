@@ -132,7 +132,7 @@ NpcDefinitionRuntime::Definitions NpcDefinitionRuntime::resolve(const NpcDefinit
           }
         else if(const auto* write=std::get_if<NpcDefinitions::GlobalIntWrite>(&step)) {
           const auto* binding=script.find_symbol_by_name(write->binding);
-          if(library.programSha256!=NpcDefinitions::TalentWriteProgram || !NpcDefinitions::writesPlayerTalents(name) ||
+          if(NativeBaseCatalog::gameProfile(library.programSha256)==nullptr || !NpcDefinitions::writesPlayerTalents(name) ||
              !binding || !NpcDefinitions::isPlayerTalentArray(binding->name()) ||
              binding->is_member() || binding->is_const() || binding->type()!=Type::INT || write->index>=binding->count())
             throw std::runtime_error("invalid NPC global write "+write->binding+"["+std::to_string(write->index)+"]");
@@ -210,7 +210,7 @@ NpcDefinitionRuntime::Definitions NpcDefinitionRuntime::load(const std::filesyst
         else if(const auto* write=std::get_if<NpcDefinitions::GlobalIntWrite>(&step)) {
           const auto entry=globals.find(write->binding);
           const auto* values=entry==globals.end() ? nullptr : std::get_if<std::vector<int32_t>>(&entry->second->value);
-          if(sha256!=NpcDefinitions::TalentWriteProgram || !NpcDefinitions::writesPlayerTalents(name) ||
+          if(NativeBaseCatalog::gameProfile(sha256)==nullptr || !NpcDefinitions::writesPlayerTalents(name) ||
              !values || write->index>=values->size())
             throw std::runtime_error("invalid NPC global write "+write->binding+"["+std::to_string(write->index)+"]");
           steps.emplace_back(GlobalIntWrite{entry->second->id,write->index,write->value});

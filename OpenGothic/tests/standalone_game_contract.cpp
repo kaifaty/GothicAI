@@ -162,6 +162,14 @@ void testTextBoundaries() {
     CHECK(GothicText::asciiUpper(byte)==byte && GothicText::asciiLower(byte)==byte);
   CHECK(GothicText::fromWindows1251("\xA8\xB8\x97")=="Ёё—");
   CHECK(GothicText::fromWindows1251("\x98",true)=="\uFFFD");
+  const auto pl = GothicText::Codepage::Windows1250;
+  CHECK(GothicText::fromLegacy(pl,"Za\xbf\xf3\xb3\xe6 g\xea\x9cl\xb9 ja\x9f\xf1")=="Zażółć gęślą jaźń");
+  CHECK(GothicText::fromLegacy(pl,"\x81",true)=="\uFFFD");
+  bool rejected = false;
+  try { (void)GothicText::fromLegacy(pl,"\x81"); }
+  catch(const std::invalid_argument&) { rejected = true; }
+  CHECK(rejected);
+  CHECK(GothicText::fromLegacy(pl,"\xb9")=="ą" && GothicText::fromWindows1251("\xb9")=="№");
   CHECK(GothicText::valid("🙂\uFFFD") && GothicText::count("🙂\uFFFD")==2);
   CHECK(!GothicText::valid("\xed\xa0\x80") && !GothicText::valid("\xf0\x9f"));
   CHECK(!GothicText::valid("\xc0\x80") && !GothicText::valid("\xf4\x90\x80\x80"));
@@ -212,8 +220,9 @@ void testUtf8Font(const fs::path& repoRoot) {
   CHECK(glyphs.size() >= 280);
 
   int fallbackWidth = 0;
-  const std::u32string missing = U"Ёё—«»…Łąć";
-  for(char32_t codepoint : missing) {
+  const std::string missing = "Ёё—«»…ĄĆĘŁŃÓŚŹŻąćęłńóśźż";
+  for(size_t offset=0; offset<missing.size();) {
+    const auto codepoint = GothicText::next(missing,offset);
     const auto glyph = std::find_if(glyphs.begin(),glyphs.end(),[codepoint](const GthFont::UnicodeGlyph& g) {
       return g.codepoint==codepoint;
       });
@@ -231,11 +240,19 @@ void testUtf8Font(const fs::path& repoRoot) {
   asset::Font original{"test",height,{}};
   original.glyphs.resize(256);
   original.glyphs[0xC0].width = 11;  // А in the Russian FNT
-  GthFont gothic(std::move(original),nullptr,Tempest::Color(1.f));
+  original.glyphs[0xA3].width = 21;  // Ł in Windows-1250, Ј in Windows-1251
+  original.glyphs[0xB9].width = 22;  // ą in Windows-1250, № in Windows-1251
+  GthFont polish(original,GothicText::Codepage::Windows1250,nullptr,Tempest::Color(1.f));
+  polish.setFallback(font,Tempest::Color(1.f),{},{});
+  CHECK(polish.textSize("Ł").w==21);
+  CHECK(polish.textSize("ą").w==22);
+  CHECK(polish.textSize("źА")==font.textSize("źА"));
+  GthFont gothic(original,GothicText::Codepage::Windows1251,nullptr,Tempest::Color(1.f));
   gothic.setFallback(font,Tempest::Color(1.f),{},{});
-  CHECK(gothic.textSize("АЁё—«»…Łąć")==Tempest::Size(11+fallbackWidth,int(height)));
+  CHECK(gothic.textSize("Ј№").w==43);
+  CHECK(gothic.textSize("А"+missing)==Tempest::Size(11+fallbackWidth,int(height)));
   gothic.setScale(2.f);
-  CHECK(gothic.textSize("АЁё—«»…Łąć")==Tempest::Size(2*(11+fallbackWidth),2*int(height)));
+  CHECK(gothic.textSize("А"+missing)==Tempest::Size(2*(11+fallbackWidth),2*int(height)));
   CHECK(gothic.lineCount(22,"А Ёё")==2);
   const auto shortWidth = gothic.textSize("АŁ...").w;
   CHECK(gothic.elideText("АŁЁёжик идёт",shortWidth)=="АŁ...");
@@ -257,7 +274,7 @@ void testUtf8Font(const fs::path& repoRoot) {
   customA.glyph.width = 8;
   GthFont custom(2*height,{customA},nullptr,Tempest::Color(1.f));
   custom.setFallback(font,Tempest::Color(1.f),{},{});
-  CHECK(custom.textSize("AЁё—«»…Łąć")==Tempest::Size(8+2*fallbackWidth,2*int(height)));
+  CHECK(custom.textSize("A"+missing)==Tempest::Size(8+2*fallbackWidth,2*int(height)));
 
   const auto szAscii = font.textSize("Hello World");
   const auto szCyr   = font.textSize("Привет, мир! Готика");

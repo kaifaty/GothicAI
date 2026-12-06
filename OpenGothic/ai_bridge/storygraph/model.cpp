@@ -223,7 +223,7 @@ std::vector<Effect> Builder::effects(const Lifted& l) {
     if(fn=="AI_OUTPUT") {
       f.kind = "line";
       f.exprs = {{"speaker", arg(0)}, {"listener", arg(1)}};
-      auto id = arg(2)->kind==Expr::Str ? datResourceKey(arg(2)->text) : std::string();
+      auto id = arg(2)->kind==Expr::Str ? datResourceKey(arg(2)->text,code.textEncoding) : std::string();
       for(auto& c : id)
         c = GothicText::asciiUpper(c);
       f.texts.emplace_back("id", id);

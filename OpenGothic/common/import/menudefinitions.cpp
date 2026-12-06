@@ -3,17 +3,17 @@
 #include "daedalus/classes.h"
 #include "daedalus/vm.h"
 #include "definitionjson.h"
+#include "stocklanguage.h"
 #include "game/definitions/menudefinitions.h"
 #include "programdata.h"
 
-#include <algorithm>
 #include <stdexcept>
 
 namespace {
 using namespace MenuDefinitions;
 using DefinitionJson::require;
 
-Catalog captureMenu(const asset::ProgramRecord& program) {
+Catalog captureMenu(const asset::ProgramRecord& program,GothicText::Codepage page) {
   auto script = daedalus::DaedalusScript::from_program(program);
   daedalus::IMenu::register_(script);
   daedalus::IMenuItem::register_(script);
@@ -44,7 +44,7 @@ Catalog captureMenu(const asset::ProgramRecord& program) {
     owner = item.get();
     vm.init_instance(item,&symbol);
     for(auto& label : item->text)
-      label = GothicText::fromWindows1251(label);
+      label = GothicText::fromLegacy(page,label);
     catalog.items.emplace(symbol.name(),*item);
     });
 
@@ -88,18 +88,15 @@ Catalog captureMenu(const asset::ProgramRecord& program) {
 
 void BaseImport::convertMenuDefinitions(const std::filesystem::path& base) {
   const auto index = ProgramData::readIndex(base/"programs");
-  const auto it = std::ranges::find_if(index.selections,[&](const auto& choice) {
-    return choice.request=="MENU.DAT" && choice.source &&
-           index.sources[*choice.source].recordSha256==MenuDefinitions::stockProgram;
-    });
-  if(it==index.selections.end())
-    return;
-  const auto& source = index.sources[*it->source];
-  std::string sha;
-  const auto program = ProgramData::readProgram(index.path(source),&sha);
-  require(sha==source.recordSha256,"menu definitions: program record differs from index");
-
-  const auto expected = captureMenu(program);
-  MenuDefinitions::write(base,sha,expected);
-  require(MenuDefinitions::read(base,sha)==expected,"menu definitions differ after reading");
+  for(const auto& [name,sha] : index.programs) {
+    const auto* profile=NativeBaseCatalog::menuProfile(sha);
+    if(!profile)
+      continue;
+    std::string actual;
+    const auto program=ProgramData::readProgram(index.dir/(name+".json"),&actual);
+    require(actual==sha,"menu definitions: program record differs from index");
+    const auto expected=captureMenu(program,profile->textEncoding);
+    MenuDefinitions::write(base,sha,expected);
+    require(MenuDefinitions::read(base,sha)==expected,"menu definitions differ after reading");
+    }
   }
