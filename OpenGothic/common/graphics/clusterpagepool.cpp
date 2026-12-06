@@ -844,10 +844,21 @@ void ClusterPagePool::cullView(const void* ownerTag,
   if(withHiZ && hiZ != nullptr)
     cmd.setBinding(11, *hiZ, Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setBinding(12, cmdCaps);
-  cmd.setPushData(push);
   cmd.setPipeline((withHiZ && hiZ != nullptr) ? Shaders::inst().clusterPageCullHiZ
                                               : Shaders::inst().clusterPageCull);
-  cmd.dispatch(ordered ? 1u : range.count, 1u, 1u);
+  if(ordered) {
+    cmd.setPushData(push);
+    cmd.dispatch(1u, 1u, 1u);
+    } else {
+    const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
+    for(uint32_t off = 0u; off < range.count; off += maxGroupsX) {
+      const uint32_t chunk = std::min(maxGroupsX, range.count - off);
+      push.taskCount  = chunk;
+      push.taskOffset = range.first + off;
+      cmd.setPushData(push);
+      cmd.dispatch(chunk, 1u, 1u);
+      }
+    }
   }
 
 void ClusterPagePool::cullVsm(const void* ownerTag,
@@ -912,9 +923,15 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
   cmd.setBinding(9,  groupChildPageGpu_);
   cmd.setBinding(10, vsmPageList);
   cmd.setBinding(11, lights);
-  cmd.setPushData(push);
   cmd.setPipeline(Shaders::inst().clusterPageCullVsm);
-  cmd.dispatch(range.count, 1u, 1u);
+  const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
+  for(uint32_t off = 0u; off < range.count; off += maxGroupsX) {
+    const uint32_t chunk = std::min(maxGroupsX, range.count - off);
+    push.taskCount  = chunk;
+    push.taskOffset = range.first + off;
+    cmd.setPushData(push);
+    cmd.dispatch(chunk, 1u, 1u);
+    }
   }
 
 void ClusterPagePool::recordFeedbackReadback(Encoder<CommandBuffer>& cmd, uint8_t fId) {

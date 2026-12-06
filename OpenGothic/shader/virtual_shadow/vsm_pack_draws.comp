@@ -25,14 +25,22 @@ layout(binding = 6, std430) buffer Geometry { uvec4 geometry[VSM_GEOMETRY_ROWS];
 #if defined(PASS1)
 layout(binding = 7, std430) readonly buffer Offsets    { uint primitiveOffset[]; };
 layout(binding = 8, std430) readonly buffer Primitives { uint primitiveCount[];  };
+layout(binding = 9, std430) readonly buffer PagePool   { uint pagePoolWords[];   };
 shared uvec4 geometrySum[VSM_GEOMETRY_ROWS];
 
 void sumGeometry(uint entry, uint pageId, uint bucketId, uint meshletId) {
   const uint data  = vsm.pageList[pageId];
   const uint light = vsmPageIsOmni(data) ? VSM_PAGE_MIPS : uint(unpackVsmPageInfo(data).z);
   const uint row   = light*VSM_GEOMETRY_CLASSES + bitfieldExtract(entry, 16, 2);
-  const uint base  = primitiveOffset[bucketId];
-  const uint prims = (meshletId & 0x80000000u)!=0u ? 64u : (base==0xFFFFFFFFu ? 0u : primitiveCount[base+meshletId]);
+  uint prims = 0u;
+  if((meshletId & 0x80000000u)!=0u) {
+    const uint pageBase = ((meshletId >> 10u) & 0x1FFFFFu) * 16384u;
+    const uint clWord   = pageBase + pagePoolWords[pageBase + 3u] + (meshletId & 0x3FFu) * 16u;
+    prims = (pagePoolWords[clWord + 7u] >> 24u) & 0xFFu;
+    } else {
+    const uint base = primitiveOffset[bucketId];
+    prims = base==0xFFFFFFFFu ? 0u : primitiveCount[base+meshletId];
+    }
   atomicAdd(geometrySum[row].x, 1u);
   atomicAdd(geometrySum[row].y, prims);
   if((entry & VSM_GEOMETRY_PROBE)!=0u) {

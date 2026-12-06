@@ -860,6 +860,7 @@ void DrawCommands::visibilityVsm(Encoder<CommandBuffer>& cmd, const StorageBuffe
     cmd.setBinding(6, *geometryStats);
     cmd.setBinding(7, buckets.primitiveOffsetTable());
     cmd.setBinding(8, buckets.primitiveCountTable());
+    cmd.setBinding(9, ClusterPagePool::inst().poolSsbo());
     }
   cmd.setPipeline(geometryStats!=nullptr ? shaders.vsmPackDraw1Stats : shaders.vsmPackDraw1);
   cmd.dispatch((cap+127)/128); // vsm_pack_draws.comp: 128 threads; TODO: indirect
