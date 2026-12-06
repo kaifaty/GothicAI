@@ -5,10 +5,15 @@
 #include "scene.glsl"
 #include "common.glsl"
 #include "grass/grass_common.glsl"
+#if defined(GRASS_PLAIN)
+// Pure opaque plain grass blades: zero discard enables hardware Early-Z / Hi-Z rejection on front-to-back draws.
+layout(early_fragment_tests) in;
+#else
 #define GRASS_EAR_PIXEL 1
 #define GRASS_FLORA_PIXEL 1
 #include "grass/grass_ear.glsl"
 #include "grass/grass_flora.glsl"
+#endif
 
 // A blade's pixel in the G-buffer (reports/engine/2026-11-14-grass-system): GBufGrassBits (GBufFoliageBit plus
 // GBufWindowBit, common.glsl — translucency in the channel of metal, and distinct from opaque `foliage`), an own
@@ -25,7 +30,11 @@ layout(location = 2) in vec4 inShade;     // the share of the blade's length, of
 layout(location = 3) in vec3 inPrevStatic;
 layout(location = 4) in vec3 inPrevDelta;
 layout(location = 5) in vec3 inRoot;      // on a ground with its own layers: the sward under the root
+#if defined(GRASS_PLAIN)
+layout(location = 6) in float inSide;     // -0.5..+0.5 across blade width for midrib & translucent edge shading
+#else
 layout(location = 6) in vec4 inEar;       // a stalk's ear seen close (grassEarCard)
+#endif
 layout(location = 7) in vec4 inEnv;       // EnvField: r=fireHeat, g=burn, b=frost, a=updraft
 
 layout(location = 0) out vec4 outDiffuse;
@@ -41,15 +50,39 @@ void main() {
   // of one link far away has the tone of a blade of four
   const uint  partsOff = grassPartsOff(scene.grassRing.w);
   const float t        = clamp(inShade.x, 0.0, 1.0);
-  const bool  isEar    = inColor.a > 1.5 && inColor.a < 2.5;
-  const bool  isFlora  = inColor.a > 2.5;
-
-  float earShade = 1.0;
   vec3  color;
   float ao;
   float through = inShade.y;
   float rough   = GrassRoughness;
   float ormA    = 1.0;
+
+#if defined(GRASS_PLAIN)
+  const float tone         = grassTone(t);
+  const vec3  tip          = (partsOff & GrassPartTip)!=0u ? vec3(1.0) : mix(GrassTipGreen, GrassTipStraw, inShade.z);
+  const float root         = (partsOff & GrassPartRoot)!=0u ? 1.0 : GrassRootShade;
+  const float uAcross      = clamp(abs(inSide) * 2.0, 0.0, 1.0);
+  // Auto-LOD botanical surface detail: central midrib keel, 6 parallel longitudinal veins, and subtle chlorophyll mottle.
+  // Smoothly fades to 0 via fwidth(inSide) below ~3 px blade width so distant grass has zero shimmer or aliasing.
+  const float detailW      = 1.0 - smoothstep(0.08, 0.36, fwidth(inSide));
+  const float midribCrease = exp(-uAcross * uAcross * 18.0);
+  const float veins        = sin(inSide * 37.69911) * 0.5 + 0.5;
+  const float mottle       = sin(t * 13.0 + inShade.z * 23.0) * 0.5 + 0.5;
+  const float acrossShade  = 1.0 + detailW * (0.08 * (veins - 0.5) - 0.11 * midribCrease
+                                            + 0.06 * smoothstep(0.60, 1.0, uAcross) + 0.05 * (mottle - 0.5));
+  color   = inColor.a>0.5 ? mix(inRoot*root, inColor.rgb*tip, tone) : inColor.rgb*mix(vec3(root), tip, tone);
+  // Subtle sun-parched / straw-tinted extreme tip on a share of blades (breaks synthetic uniform vector tips)
+  const float dryTip       = smoothstep(0.76, 1.0, t) * (0.16 + 0.52 * inShade.z) * detailW;
+  const vec3  parchedCol   = vec3(dot(color, vec3(0.30, 0.59, 0.11))) * vec3(1.22, 1.04, 0.64);
+  color   = mix(color, parchedCol, dryTip);
+  color   = min(color*(acrossShade*(1.0 + inShade.w*t)), vec3(1.0));
+  ao      = (partsOff & GrassPartRootAo)!=0u ? 1.0 : mix(GrassRootAo, 1.0, tone);
+  rough   = mix(0.80, GrassRoughness - 0.12 * (1.0 - midribCrease), tone);
+  rough   = clamp(rough + detailW * (0.07 * (1.0 - veins) + 0.16 * dryTip), 0.44, 0.92);
+  through = clamp(inShade.y * mix(0.82, 1.18, smoothstep(0.15, 0.95, uAcross)) * (1.0 - 0.45 * dryTip), 0.0, 1.0);
+#else
+  const bool  isEar    = inColor.a > 1.5 && inColor.a < 2.5;
+  const bool  isFlora  = inColor.a > 2.5;
+  float earShade = 1.0;
 
   if(isFlora) {
     bool kept = false;
@@ -79,6 +112,7 @@ void main() {
     color   = min(color*(earShade*(1.0 + inShade.w*t)), vec3(1.0));
     ao      = (partsOff & GrassPartRootAo)!=0u ? 1.0 : mix(GrassRootAo, 1.0, tone);
     }
+#endif
   // Stage 3 EnvField response on grass blades: charred stubble + ember tips on fire, crisp white-blue frost on freeze
   if(inEnv.g > 0.01 || inEnv.r > 0.01) {
     color    = mix(color, vec3(0.04, 0.035, 0.03), clamp(inEnv.g * 0.92, 0.0, 0.92));

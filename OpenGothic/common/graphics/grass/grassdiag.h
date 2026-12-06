@@ -83,6 +83,36 @@ inline bool squaresOff() {
   return value;
   }
 
+// The measures of reports/render-features/2026-12-05-grass-shape-opt, each with its own switch for the pair of its
+// measure. OPENGOTHIC_GRASS_PLAIN=0: plain blades go through the shader of the ears and flora (with `discard`), as
+// before the split
+inline bool plainOff() {
+  static const bool value = [] {
+    const char* e = std::getenv("OPENGOTHIC_GRASS_PLAIN");
+    return e!=nullptr && e[0]=='0' && e[1]=='\0';
+    }();
+  return value;
+  }
+
+// OPENGOTHIC_GRASS_SQUARE_LINKS=0: the links of a blade are its cell's, not its 2 m square's
+inline bool squareLinksOff() {
+  static const bool value = [] {
+    const char* e = std::getenv("OPENGOTHIC_GRASS_SQUARE_LINKS");
+    return e!=nullptr && e[0]=='0' && e[1]=='\0';
+    }();
+  return value;
+  }
+
+// OPENGOTHIC_GRASS_TIGHT=0: a square's view box and its nearest point as before: the cell's margin and reach on
+// every side, the distance along the ground less a metre
+inline bool tightOff() {
+  static const bool value = [] {
+    const char* e = std::getenv("OPENGOTHIC_GRASS_TIGHT");
+    return e!=nullptr && e[0]=='0' && e[1]=='\0';
+    }();
+  return value;
+  }
+
 // OPENGOTHIC_GRASS_FINE=0: the short sward keeps its broad blades where the record asks for fine ones
 inline bool fineOff() {
   static const bool value = [] {
