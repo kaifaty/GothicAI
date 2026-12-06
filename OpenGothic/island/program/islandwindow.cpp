@@ -5,6 +5,7 @@
 #include "islandview.h"
 #include "islandworld.h"
 
+#include "graphics/shaders.h"
 #include "physics/dynamicworld.h"
 
 #include <Tempest/Application>
@@ -192,7 +193,7 @@ void Window::render() {
     else {
       const uint64_t due = now-started;
       uint64_t n = 0;
-      while(time+stepLength()<=due && n<MaxStepsPerFrame) {
+      while(time+stepLength()<=due && n<MaxStepsPerFrame && !control->finished(time)) {
         step();
         ++n;
         }
@@ -205,16 +206,29 @@ void Window::render() {
     events.observe(time, hero);
     Resources::resetRecycled(cmdId);
 
+    const bool shotDue = script && nextShot<script->shots().size() && script->shots()[nextShot].time<=time;
+    auto& output = target();
+    // Swapchain images cannot be read back. On a windowed shot, draw once and present the same pixels.
+    Attachment shot;
+    if(shotDue && offscreen.isEmpty())
+      shot = device.attachment(TextureFormat::RGBA8, output.size());
+    auto& frame = shot.isEmpty() ? output : shot;
+
     CommandBuffer& cmd = commands[cmdId];
     {
     auto enc = cmd.startEncoding(device);
-    renderer.draw(target(), enc, cmdId, view.view(), camera);
+    renderer.draw(frame, enc, cmdId, view.view(), camera);
+    if(!shot.isEmpty()) {
+      enc.setFramebuffer({{output, Discard, Preserve}});
+      enc.setBinding(0, shot, Sampler::nearest());
+      enc.setPipeline(Shaders::inst().copy);
+      enc.draw(nullptr, 0, 3);
+      }
     }
     sync = device.submit(cmd);
-    const bool shotDue = script && nextShot<script->shots().size() && script->shots()[nextShot].time<=time;
     if(!flags.capture.empty() || shotDue) {
       sync.wait();
-      save(device.readPixels(target()));
+      save(device.readPixels(frame));
       }
     if(offscreen.isEmpty())
       device.present(swapchain);
