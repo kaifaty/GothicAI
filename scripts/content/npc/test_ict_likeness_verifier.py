@@ -348,6 +348,54 @@ def test_3d_geometry_uses_exported_head_rest_skin_for_eyelids(tmp_path: Path, mo
     assert "skull_above_over_face_below" not in c_no_lm
 
 
+def test_3d_geometry_jaw_width_matches_exported_lm_sel(tmp_path: Path, monkeypatch) -> None:
+    pytest.importorskip("scipy")
+    import ict_io
+
+    ict_dir = tmp_path / "ict"
+    ict_dir.mkdir()
+    lm_idx = list(range(68))
+    (ict_dir / "vertex_indices.json").write_text(json.dumps({"idx_to_landmark_verts": lm_idx}))
+    monkeypatch.setenv("ICT_FACEKIT_DIR", str(ict_dir))
+
+    n_total = ict_io.PARTS["lashes_r"][1]
+    v_cm = np.zeros((n_total, 3), dtype=np.float32)
+    eye_l_a, eye_l_b = ict_io.PARTS["eye_l"]
+    eye_r_a, eye_r_b = ict_io.PARTS["eye_r"]
+    v_cm[eye_l_a:eye_l_b] = [3.1, 3.6, 8.0]
+    v_cm[eye_l_a, 0] += 1.3
+    v_cm[eye_r_a:eye_r_b] = [-3.1, 3.6, 8.0]
+    v_cm[eye_r_a, 0] -= 1.3
+    v_cm[70], v_cm[71], v_cm[72] = [-7.5, 7.0, 0.0], [7.5, 7.0, 0.0], [0.0, 14.5, 0.0]
+    v_cm[8] = [0.0, -7.8, 7.0]
+
+    # Exported lm_sel matching updated ict_fit.py ([8] + 17..67 + [3, 5, 7, 9, 11, 13])
+    jaw_sel = [3, 5, 7, 9, 11, 13]
+    lm_sel = np.array([8] + list(range(17, 68)) + jaw_sel, dtype=np.int32)
+    jaw_xs = {3: -6.2, 5: -5.4, 7: -3.0, 9: 3.0, 11: 5.4, 13: 6.2}
+    for k, x in jaw_xs.items():
+        v_cm[k] = [x, -5.0, 4.0]
+    lm_tgt = v_cm[lm_sel].copy()
+
+    bdir_ok = tmp_path / "jaw_ok"
+    bdir_ok.mkdir()
+    np.savez(bdir_ok / "ict_fitted.npz", verts_cm=v_cm, verts_pca_cm=v_cm.copy(), lm_target_cm=lm_tgt, lm_sel=lm_sel)
+    c_ok = {c["name"]: c for c in geom.check_3d_geometry(bdir_ok)}
+    assert "jaw_angle_width_err_mm" in c_ok
+    assert c_ok["jaw_angle_width_err_mm"]["status"] == "PASS"
+
+    # Narrow fitted jaw by 12 mm total (6 mm per side) against target -> must FAIL!
+    v_narrow = v_cm.copy()
+    for k in jaw_sel:
+        v_narrow[k, 0] *= 11.2 / 12.4
+    bdir_bad = tmp_path / "jaw_bad"
+    bdir_bad.mkdir()
+    np.savez(bdir_bad / "ict_fitted.npz", verts_cm=v_narrow, verts_pca_cm=v_narrow.copy(), lm_target_cm=lm_tgt, lm_sel=lm_sel)
+    c_bad = {c["name"]: c for c in geom.check_3d_geometry(bdir_bad)}
+    assert c_bad["jaw_angle_width_err_mm"]["status"] == "FAIL"
+    assert c_bad["jaw_angle_width_err_mm"]["value"] == pytest.approx(12.0, abs=0.2)
+
+
 def test_2d_eye_lines_detects_large_iris_shift_with_fixed_lid_landmarks() -> None:
     pytest.importorskip("scipy")
     yy, xx = np.mgrid[:512, :512]

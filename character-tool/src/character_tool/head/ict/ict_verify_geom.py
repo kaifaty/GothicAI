@@ -27,7 +27,8 @@ import eye_lines  # noqa: E402
 import ict_io  # noqa: E402
 
 # Canonical ICT-FaceKit iBUG-68 landmark vertex indices (standard fixed ICT topology)
-ICT_LM_JAW = (4, 5, 6, 10, 11, 12)
+ICT_LM_JAW_LEGACY = (4, 5, 6, 10, 11, 12)
+ICT_LM_JAW_CONTOUR = (3, 4, 5, 6, 7, 9, 10, 11, 12, 13)
 ICT_LM_EYE_R = slice(36, 42)
 ICT_LM_EYE_L = slice(42, 48)
 ICT_LM_CHIN = 8
@@ -150,18 +151,22 @@ def check_3d_geometry(build_dir: Path) -> list[dict[str, Any]]:
 
     # 4. Jaw angle width vs target landmarks & eyelid rim Laplacian spike (catches Diego v9!)
     if lm_idx is not None:
-        # Lower jaw gonion span (landmarks 4..12)
+        # Lower jaw gonion span (using exact exported jaw anchors when lm_sel is present)
         if "lm_target_cm" in fit:
             lm_tgt = fit["lm_target_cm"].astype(np.float64)
-            jaw_fit_w = float(v_skin[lm_idx[list(ICT_LM_JAW)], 0].max() - v_skin[lm_idx[list(ICT_LM_JAW)], 0].min())
+            jaw_ids: list[int] | None = None
             jaw_tgt_pts = None
             if "lm_sel" in fit:
-                sel_mask = np.isin(fit["lm_sel"].astype(np.int32), list(ICT_LM_JAW))
+                lm_sel_arr = fit["lm_sel"].astype(np.int32)
+                sel_mask = np.isin(lm_sel_arr, list(ICT_LM_JAW_CONTOUR))
                 if int(sel_mask.sum()) >= 4:
+                    jaw_ids = lm_sel_arr[sel_mask].tolist()
                     jaw_tgt_pts = lm_tgt[sel_mask]
             elif len(lm_tgt) == 58:  # legacy 52 base + 6 jaw anchors (4,5,6,10,11,12)
+                jaw_ids = list(ICT_LM_JAW_LEGACY)
                 jaw_tgt_pts = lm_tgt[-6:]
-            if jaw_tgt_pts is not None:
+            if jaw_ids is not None and jaw_tgt_pts is not None:
+                jaw_fit_w = float(v_skin[lm_idx[jaw_ids], 0].max() - v_skin[lm_idx[jaw_ids], 0].min())
                 jaw_tgt_w = float(jaw_tgt_pts[:, 0].max() - jaw_tgt_pts[:, 0].min())
                 if jaw_tgt_w > 7.5:
                     jaw_err_mm = abs(jaw_fit_w - jaw_tgt_w) * 10.0
