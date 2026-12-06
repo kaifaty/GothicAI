@@ -6,7 +6,7 @@ same for both models:
 - names only for those the npc knows: people it meets by its routine or has dealings with (social.py),
   the hero once they have talked or he has heard its dialogs. A stranger is told by his look, by his armor:
   in militia armor the hero is a militiaman to whoever does not know him;
-- in Russian for the conversational model, in place of the omniscient lines of the situation
+- in English for the conversational model, in place of the omniscient lines of the situation
   (npc_tools.render_situation), and a `look` tool for the details of whom it sees;
 - a few English lines for the behavioral model (NpcContext.view), the most telling first.
 
@@ -19,11 +19,11 @@ so "вон тот бандит", "там" and "бей его" have something to 
 view it notices all the same. Its intent may point only to whom it sees, saw a moment ago (`RECENT_S`) or
 the hero looks at: not to everyone within 15 m, wall or no wall, as the snapshot had it.
 
-The dead it sees by who they were: «туша: Волк» (a beast is a beast, dead or alive), «тело: Малет» if it
+The dead it sees by who they were: «carcass: Волк» (a beast is a beast, dead or alive), «body: Малет» if it
 knew him, else by the look of what he wears; with ids, so «вон тот мёртвый волк» has something to point to.
 
-It sees things lying about too (protocol v22): «На земле: Запечатанное послание (ITWR_…; 1 м, у ног
-героя).». What the hero threw down for it, it can pick up (`take_item`, npc_tools.py).
+Ground items (protocol v22) include their names, item IDs, distances and directions. The NPC can pick
+up an item the hero drops for it with take_item (npc_tools.py).
 
 Physical traces (v37) are shown on a separate line: stuck arrows, displaced or tilted furniture, where
 they are and how old they look. A trace never tells it who caused it.
@@ -37,9 +37,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from .brain.situation import GUILD_ROLES
 from .game import GameError, GameLink
 from .llm import Tool, ToolCall
-from .npc_tools import guild_name
 from .protocol import (
     TRACE_PROTOCOL,
     GameMessage,
@@ -75,15 +75,13 @@ ORDERS = {1, 2, 4, 5, 6, 7, 14}
 LOOK = "look"
 LOOK_TOOL = Tool(
     LOOK,
-    "Присмотреться к тому, кого ты видишь: во что одет, что в руках, оружие, ранен ли, чем занят, с кем "
-    "говорит. Только то, что видно отсюда.",
+    "Look closely at someone you can see: clothing, held items, weapons, wounds, activity and conversation.",
     {
         "type": "object",
         "properties": {
             "who": {
                 "type": "string",
-                "description": "имя, «герой» или как ты его описал в обстановке (например «незнакомец, по "
-                "виду наёмник»)",
+                "description": "A visible person's name or description, or 'hero' for the player.",
             }
         },
         "required": ["who"],
@@ -107,18 +105,6 @@ ARMOR_LOOKS = {
     "ITAR_PIR": ("пират", "a pirate"),
     "ITAR_PRISONER": ("каторжник", "a convict"),
     "ITAR_DEMENTOR": ("человек в чёрном балахоне", "a man in a black robe"),
-}
-
-ROOMS = {  # whose room it is, by the scripts' room guilds
-    1: "паладинов",
-    2: "ополчения",
-    3: "горожан",
-    4: "магов Огня",
-    5: "послушников",
-    7: "наёмников",
-    8: "крестьян",
-    9: "бандитов",
-    14: "магов Воды",
 }
 
 # what someone does, by script state: of others (3rd person), of the npc itself (2nd person)
@@ -199,18 +185,12 @@ EN_DOING = {
 
 
 # where someone is from the hero as he faces (v18), and how one treats the viewer and the hero
-SIDES = {
-    "ahead": "перед героем",
-    "left": "слева от героя",
-    "right": "справа от героя",
-    "behind": "за спиной героя",
-}
 EN_SIDES = {"ahead": "ahead of the hero", "left": "left of the hero", "right": "right of the hero",
             "behind": "behind the hero"}  # fmt: skip
-TO_YOU = {"hostile": "враг тебе", "angry": "злится на тебя"}
-TO_HERO = {"hostile": "враждует с героем", "angry": "злится на героя"}
+TO_YOU = {"hostile": "hostile to you", "angry": "angry with you"}
+TO_HERO = {"hostile": "hostile to the hero", "angry": "angry with the hero"}
 # words by which one asks to look at the dead one, not the living
-DEAD_WORDS = ("мёрт", "мерт", "труп", "туш", "тело", "убит", "дохл", "dead", "body")
+DEAD_WORDS = ("мёрт", "мерт", "труп", "туш", "тело", "убит", "дохл", "dead", "body", "carcass", "corpse")
 
 
 @dataclass(frozen=True)
@@ -222,9 +202,9 @@ class Sight:
     people: str
     # whom its intent may point to: id -> how it knows him (the hero, whom it sees or saw a moment ago)
     targets: dict[str, str] = field(default_factory=dict)
-    ground: str | None = None  # «На земле: …», what it sees lying about
+    ground: str | None = None  # «On the ground: …», what it sees lying about
     things: dict[str, GroundItem] = field(default_factory=dict)  # what take_item may pick up, by item id
-    traces: str | None = None  # «Следы: …», visible physical evidence, never its culprit
+    traces: str | None = None  # «Physical traces: …», visible physical evidence, never its culprit
 
 
 def armor_look(armor: str | None) -> tuple[str, str] | None:
@@ -324,15 +304,19 @@ class PerceptionDesk:
         guild = social.guilds.get(viewer.upper()) if social is not None else None
         return guild is not None and guild in ORDERS and guild == other.guild
 
-    def label(self, viewer: str, other: Look) -> str:
-        """How the npc calls someone it sees, in Russian: «туша: Волк», «тело: Малет» if he is dead."""
+    def label(self, viewer: str, other: Look, *, english: bool = True) -> str:
+        """Identify familiar people by name and strangers only by appearance."""
         if _beast(other) or self.knows(viewer, other):
             who = other.name
         else:
             look = armor_look(other.armor.item if other.armor else None)
-            who = f"незнакомец, по виду {look[0]}" if look else "незнакомец"
+            if english:
+                who = f"a stranger who looks like {look[1]}" if look else "a stranger"
+            else:
+                who = f"незнакомец, по виду {look[0]}" if look else "незнакомец"
         if other.kind == "body":
-            return f"{'туша' if _beast(other) else 'тело'}: {who}"
+            kind = ("carcass" if english else "туша") if _beast(other) else ("body" if english else "тело")
+            return f"{kind}: {who}"
         return who
 
     # --- the conversational model ---------------------------------------------------------------
@@ -356,21 +340,21 @@ class PerceptionDesk:
             return None
         told = []
         for trace in view.traces:
-            where = [f"{_m(trace.distance)} м"]
+            where = [f"{_m(trace.distance)} m"]
             place = self.places.of(trace.waypoint) if self.places is not None and trace.waypoint else None
             if place is not None:
                 where.append(place.where_en)
             elif trace.waypoint:
-                where.append(f"у точки {trace.waypoint}")
+                where.append(f"at waypoint {trace.waypoint}")
             if trace.hero_cm is not None and trace.hero_cm <= AT_FEET_CM:
-                where.append("у ног героя")
-            elif trace.from_hero in SIDES:
-                where.append(SIDES[trace.from_hero])
-            where.append(f"давность {trace.age} мин" if trace.age is not None else "давность неизвестна")
+                where.append("at the hero's feet")
+            elif trace.from_hero in EN_SIDES:
+                where.append(EN_SIDES[trace.from_hero])
+            where.append(f"age: {trace.age} min" if trace.age is not None else "age unknown")
             dead = self.dead_of(view, trace)
             what = self.label(view.npc, dead) if dead is not None else trace_name(trace.kind, trace.name)
             told.append(f"{what} ({', '.join(where)})")
-        return "Следы: " + "; ".join(told) + "."
+        return "Physical traces: " + "; ".join(told) + "."
 
     @staticmethod
     def dead_of(view: NpcView, trace: Trace) -> Look | None:
@@ -383,16 +367,16 @@ class PerceptionDesk:
         """Whom its intent may point to: the hero, whom it sees, saw a moment ago, whom the hero looks at
         (he points at him), and the strangers and creatures it saw lately (sightings.py); id -> how it
         knows him."""
-        out = {"PLAYER": "герой"}
+        out = {"PLAYER": "the hero"}
         for o in view.sees:
-            out.setdefault(o.id.upper(), f"{self.label(view.npc, o)}, {_m(o.distance)} м")
+            out.setdefault(o.id.upper(), f"{self.label(view.npc, o)}, {_m(o.distance)} m")
         now = self.clock()
         for who, (t, o) in self._recent.get(view.npc.upper(), {}).items():
             if who != view.npc.upper() and now - t <= RECENT_S:
-                out.setdefault(who, f"{self.label(view.npc, o)}, видел только что")
+                out.setdefault(who, f"{self.label(view.npc, o)}, just seen")
         focus = view.hero.focus.upper() if view.hero is not None and view.hero.focus else None
         if focus and focus not in out and focus != view.npc.upper():
-            out[focus] = "на него смотрит герой"
+            out[focus] = "the hero is looking at them"
         for who, how in self.remembered(view.npc).items():  # «там бандиты, разберись»
             if who.upper() != view.npc.upper():
                 out.setdefault(who.upper(), how)
@@ -430,30 +414,30 @@ class PerceptionDesk:
         metres = _m(hero.distance)
         if not hero.seen:
             if hero.distance <= HEARD_CM:
-                return f"Героя ты сейчас не видишь, но слышишь: он в {metres} м."
-            return f"Героя не видно, он в {metres} м."
+                return f"You cannot see the hero, but you hear him {metres} m away."
+            return f"The hero is out of sight, {metres} m away."
         known = self.knows_hero(view.npc)
-        line = f"Герой в {metres} м" + (
-            ", смотрит на тебя" if hero.faces_you or hero.focus == view.npc else ""
+        line = f"The hero is {metres} m away" + (
+            ", looking at you" if hero.faces_you or hero.focus == view.npc else ""
         )
         details = _details(hero)
         look = armor_look(hero.armor.item if hero.armor else None)
         if known:
             if snap is not None and snap.player is not None:
-                details.insert(0, f"гильдия: {guild_name(snap.player.guild)}")
+                details.insert(0, f"role: {GUILD_ROLES.get(snap.player.guild, 'a creature')}")
         else:
-            details.insert(0, f"ты его не знаешь, по виду {look[0]}" if look else "ты его не знаешь")
+            details.insert(0, "you do not know him" + (f", he looks like {look[1]}" if look else ""))
         if hero.armor is None:
-            details.append("без доспеха")
+            details.append("unarmored")
         line += (": " + "; ".join(details) if details else "") + "."
         if hero.focus and hero.focus.upper() != view.npc.upper():
             seen = next((o for o in view.sees if o.id.upper() == hero.focus.upper()), None)
             whom = (
                 f"{self.label(view.npc, seen)} (id {seen.id})"
                 if seen
-                else f"кого-то, кого ты не видишь (id {hero.focus})"
+                else f"someone you cannot see (id {hero.focus})"
             )
-            line += f" Герой смотрит на: {whom}."
+            line += f" The hero is looking at: {whom}."
         return line
 
     def _people(self, view: NpcView) -> str:
@@ -473,71 +457,75 @@ class PerceptionDesk:
                 if (o.kind, o.name) not in told:
                     told.add((o.kind, o.name))
                     near, far = _m(herd[0].distance), _m(herd[-1].distance)
-                    span = f"{near}–{far} м" if near != far else f"{near} м"
+                    span = f"{near}–{far} m" if near != far else f"{near} m"
                     items.append(f"{self.label(view.npc, o)} ×{len(herd)} (id {o.id}; {span})")
                 continue
             if o.kind == "body":
-                items.append(f"{self.label(view.npc, o)} (id {o.id}; {_m(o.distance)} м{_side(o)})")
+                items.append(f"{self.label(view.npc, o)} (id {o.id}; {_m(o.distance)} m{_side(o)})")
                 continue
-            parts = [f"{self.label(view.npc, o)} (id {o.id}; {_m(o.distance)} м{_side(o)})"]
+            parts = [f"{self.label(view.npc, o)} (id {o.id}; {_m(o.distance)} m{_side(o)})"]
             if o.att in TO_YOU:
                 parts.append(TO_YOU[o.att])
             elif o.att_hero in TO_HERO:
                 parts.append(TO_HERO[o.att_hero])
             parts += _details(o, with_armor=False)
             if o.talking_to == view.npc:
-                parts.append("говорит с тобой")
+                parts.append("talking to you")
             elif o.talking_to == "PLAYER":
-                parts.append("говорит с героем")
+                parts.append("talking to the hero")
             elif o.talking_to:
                 partner = next((p for p in view.sees if p.id == o.talking_to), None)
                 if partner is not None:
-                    parts.append(f"говорит с: {self.label(view.npc, partner)}")
+                    parts.append(f"talking to: {self.label(view.npc, partner)}")
             items.append(", ".join(parts))
-        return ("Видишь: " + "; ".join(items) + ".") if items else "Больше никого не видишь."
+        return ("You see: " + "; ".join(items) + ".") if items else "You see nobody else."
 
     def look(self, npc: str, who: str) -> str:
         """The `look` tool: the details of one it sees."""
         view = self.view(npc)
         if view is None:
-            return "Сейчас не разглядеть."
+            return "You cannot see clearly right now."
         target = self._find(view, who)
         if target is None:
-            return f"Не видно: {who}."
-        name = "Герой" if isinstance(target, HeroLook) else self.label(view.npc, target)
+            return f"Out of sight: {who}."
+        name = "The hero" if isinstance(target, HeroLook) else self.label(view.npc, target)
         details = _details(target)
         if target.kind == "human" and target.armor is None:
-            details.append("без доспеха")
+            details.append("unarmored")
         if target.in_hands:
-            details.append(f"в руках: {target.in_hands.name}")
+            details.append(f"holding: {target.in_hands.name}")
         if target.talking_to:
             details.append(
-                "говорит с тобой"
+                "talking to you"
                 if target.talking_to == view.npc
-                else "говорит с героем"
+                else "talking to the hero"
                 if target.talking_to == "PLAYER"
-                else "с кем-то говорит"
+                else "talking to someone"
             )
         if not details:
-            details.append("ничего особенного")
-        return f"{name}, {_m(target.distance)} м: " + "; ".join(details) + "."
+            details.append("nothing unusual")
+        return f"{name}, {_m(target.distance)} m: " + "; ".join(details) + "."
 
     def _find(self, view: NpcView, who: str) -> Look | None:
         text = who.lower().strip()
-        if view.hero is not None and view.hero.seen and ("геро" in text or text in ("player", "hero")):
+        if view.hero is not None and view.hero.seen and (
+            "геро" in text or text in ("player", "hero", "the hero", "bohater")
+        ):
             return view.hero
         dead = any(w in text for w in DEAD_WORDS)
         # «мёртвый волк» is the dead one, «волк» the living, the nearest of them first
         for o in sorted(view.sees, key=lambda o: (o.kind == "body") != dead):
+            if text == self.label(view.npc, o).lower():
+                return o
             if o.name.lower() in text or text in o.name.lower() or text == o.id.lower():
                 if self.knows(view.npc, o) or _beast(o):
                     return o
         strangers = [o for o in view.sees if o.kind == "human" and not self.knows(view.npc, o)]
         for o in strangers:  # a stranger, by what he looks like
             look = armor_look(o.armor.item if o.armor else None)
-            if look is not None and look[0] in text:
+            if look is not None and (look[0] in text or look[1].lower().removeprefix("a ") in text):
                 return o
-        if "незнаком" in text and strangers:
+        if strangers and ("незнаком" in text or "stranger" in text):
             return strangers[0]  # the nearest one
         return None
 
@@ -663,44 +651,37 @@ def _beast(o: Look) -> bool:
 def _side(o: Look) -> str:
     """Where it is: from the hero as he faces, and whether the viewer has it only out of the corner of its
     eye (close by, out of its field of view)."""
-    parts = [SIDES[o.from_hero]] if o.from_hero in SIDES else []
+    parts = [EN_SIDES[o.from_hero]] if o.from_hero in EN_SIDES else []
     if o.noticed:
-        parts.append("сбоку или у тебя за спиной")
+        parts.append("beside or behind you")
     return "".join(f", {p}" for p in parts)
 
 
 def _ground(items: list[GroundItem]) -> str | None:
-    """«На земле: Запечатанное послание (ITWR_…; 1 м, у ног героя); Луговой горец ×3 (ITPL_…; 8 м).»"""
+    """Visible ground items with IDs, counts, distances and directions relative to the hero."""
     if not items:
         return None
     told = []
     for t in items:
-        where = [f"{_m(t.distance)} м"]
+        where = [f"{_m(t.distance)} m"]
         if t.hero_cm is not None and t.hero_cm <= AT_FEET_CM:
-            where.append("у ног героя")
-        elif t.from_hero in SIDES:
-            where.append(SIDES[t.from_hero])
+            where.append("at the hero's feet")
+        elif t.from_hero in EN_SIDES:
+            where.append(EN_SIDES[t.from_hero])
         count = f" ×{t.count}" if t.count > 1 else ""
         told.append(f"{t.name}{count} ({t.item}; {', '.join(where)})")
-    return "На земле: " + "; ".join(told) + "."
+    return "On the ground: " + "; ".join(told) + "."
 
 
 def trace_name(kind: str, name: str) -> str:
     if kind == "broken":
         return name
-    if kind == "body" and name.strip().lower() in ("", "тело"):
-        return "тело"  # whose: the bridge's name says only «тело» when the npc does not see the body
     if kind == "blood":
-        return name.strip() or "кровь"  # the bridge's «кровь» / «лужа крови» says it all
-    if kind == "arrow" and "стрел" in name.lower():
-        return name
-    kinds = {
-        "arrow": "застрявшая стрела",
-        "moved": "сдвинутый предмет",
-        "tilted": "наклонённый предмет",
-        "body": "тело",
-    }
-    return f"{kinds.get(kind, 'след')}: {name}"
+        return {"": "blood", "кровь": "blood", "лужа крови": "pool of blood"}.get(name.strip().lower(), name)
+    if kind == "body" and name.strip().lower() in ("", "тело"):
+        return "body"
+    kinds = {"arrow": "stuck arrow", "moved": "displaced object", "tilted": "tilted object", "body": "body"}
+    return f"{kinds.get(kind, 'trace')}: {name}"
 
 
 def _salience(o: Look) -> int:
@@ -713,26 +694,26 @@ def _salience(o: Look) -> int:
 
 
 def _doing(state: str, body: str, person: int) -> str:
-    """What someone does: 0 of another, 1 of the npc itself."""
+    """What someone does: 0 and 1 are stored Russian forms, 2 is the English activity."""
     if state in DOING:
         return DOING[state][person]
     if body in BODY:
-        return BODY[body][person]
+        return BODY[body][person] if person < 2 else {"down": "unconscious", "dead": "dead"}.get(body, body)
     return ""
 
 
 def _details(o: Look, with_armor: bool = True) -> list[str]:
     out = []
-    if (doing := _doing(o.state, o.body, 0)) and o.kind != "monster":
-        out.append(doing)
+    if (doing := _doing(o.state, o.body, 2)) and o.kind != "monster":
+        out.append(f"activity: {doing}")
     elif o.kind == "monster" and o.moving:
-        out.append("бежит" if o.body == "run" else "бродит")
+        out.append("running" if o.body == "run" else "roaming")
     if o.weapon in WEAPON and o.kind == "human":
-        out.append(WEAPON[o.weapon][0])
+        out.append(WEAPON[o.weapon][1])
     if o.hurt:
-        out.append("в крови")
+        out.append("bloodied")
     if with_armor and o.armor:
-        out.append(f"на нём: {o.armor.name}")
+        out.append(f"wearing: {o.armor.name}")
     return out
 
 

@@ -1141,6 +1141,6 @@ def test_hilda_calls_a_character_she_knows_by_name():
 
     garet = _person("DIR_NPC_1", "Гарет", (_h(6), _h(21), CITY))
     look = Look(id="DIR_NPC_1", name="Гарет", distance=150)
-    for bonds, label in (({}, "незнакомец"), ({"DIR_NPC_1": {HILDA: "берёт у неё молоко"}}, "Гарет")):
+    for bonds, label in (({}, "a stranger"), ({"DIR_NPC_1": {HILDA: "берёт у неё молоко"}}, "Гарет")):
         s = Social([*PEOPLE, garet], None, bonds=bonds)
         assert PerceptionDesk(Link(), social=lambda s=s: s).label(HILDA, look) == label  # type: ignore[arg-type]

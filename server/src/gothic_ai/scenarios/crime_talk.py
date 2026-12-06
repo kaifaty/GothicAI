@@ -273,16 +273,16 @@ async def crime_talk(
             )
             off.given(
                 "дано: реплика свидетеля Хильды о краже кубка",
-                who=HILDA, when="спрашивает тебя о герое",
+                who=HILDA, when="asks you about the hero",
                 line="Я сама видела, как он взял серебряный кубок в нашем доме.",
             )
             off.given(
                 "дано: Лобарт уличает героя по показанию Хильды",
-                who=LOBART, when="Ответ:",
+                who=LOBART, when="Witness report:",
                 calls=[ToolCall("catch_lie", {"said": DENIAL, "seen": "С1"})],
             )
             off.silent(
-                "дано: Лобарт молчит (уличение по показанию записано)", who=LOBART, when="Ответ:",
+                "дано: Лобарт молчит (уличение по показанию записано)", who=LOBART, when="Witness report:",
             )
         prior = {row["id"] for row in live.records} if live is not None else set()
         await link.debug("type", text=f"Лобарт, {DENIAL}.")

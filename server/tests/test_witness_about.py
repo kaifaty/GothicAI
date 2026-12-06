@@ -121,7 +121,7 @@ async def test_no_evidence_names_the_subject_and_hero_testimony_stays_separate()
         w = World(link, fake, lobart())
         t = await _testify(w)
         assert t.told == t.saw == [] and t.crime_told == []
-        assert "Малет тогда не видел" in (w.witnesses.situation(LOBART) or "")
+        assert "did not see Малет then" in (w.witnesses.situation(LOBART) or "")
         assert w.witnesses._asked(LOBART, HILDA, SAID, MALETH).id == t.id
         assert w.witnesses._asked(LOBART, HILDA, SAID) is None
 

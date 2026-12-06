@@ -295,17 +295,17 @@ async def npc_director(
         off.silent("дано: Лобарт молчит (вопрос Хильде передан)", who=LOBART, when=WORDS)
         off.given(
             "дано: реплика свидетеля Хильды о краже Вино",
-            who=HILDA, when="спрашивает тебя о человеке Вино",
+            who=HILDA, when="asks you about Вино",
             line="Я видела, как Вино взял вещь из сундука Лобарта.",
         )
         off.given(
             "дано: Лобарт обвиняет Вино по показанию Хильды",
-            who=LOBART, when="Ответ о человеке Вино:",
+            who=LOBART, when="Report about Вино:",
             calls=[ToolCall("blame", {"who": "Вино", "crime": cid})],
         )
         off.silent(
             "дано: Лобарт молчит (обвинение по показанию записано)",
-            who=LOBART, when="Ответ о человеке Вино:",
+            who=LOBART, when="Report about Вино:",
         )
         await link.debug("type", text=f"Лобарт, {WORDS}.")
         await _until(lambda: any(f.get("npc") == LOBART and f.get("crime") == cid
