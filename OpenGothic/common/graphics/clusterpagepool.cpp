@@ -46,6 +46,13 @@ void uploadBuffer(Encoder<CommandBuffer>& cmd, StorageBuffer& dst, const void* d
   if(byteSize==0)
     return;
   auto& device = Resources::device();
+  const size_t words = byteSize / sizeof(uint32_t);
+  const size_t maxCopyWords = std::max<size_t>(64u, size_t(device.properties().compute.maxGroups.x) * 64u);
+  if(words > maxCopyWords) {
+    Resources::recycle(std::move(dst));
+    dst = device.ssbo(data, byteSize);
+    return;
+    }
   if(dst.byteSize()<byteSize || dst.byteSize()>=2*byteSize) {
     Resources::recycle(std::move(dst));
     dst = device.ssbo(Uninitialized, byteSize);
@@ -54,7 +61,7 @@ void uploadBuffer(Encoder<CommandBuffer>& cmd, StorageBuffer& dst, const void* d
   cmd.setBinding(0, dst);
   cmd.setBinding(1, staging);
   cmd.setPipeline(Shaders::inst().copyBuf);
-  cmd.dispatchThreads(byteSize / sizeof(uint32_t));
+  cmd.dispatchThreads(words);
   Resources::recycle(std::move(staging));
   }
 
