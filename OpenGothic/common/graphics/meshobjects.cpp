@@ -43,7 +43,10 @@ MeshObjects::Item MeshObjects::implGet(const StaticMesh &mesh, const StaticMesh:
       Tempest::Log::e("texture not found: \"",s.texName,"\"");
     return MeshObjects::Item();
     }
-  return parent->get(mesh,mat,s.iboOffset,s.iboLength,staticDraw);
+  const uint32_t subIndex = (&s >= mesh.sub.data() && &s < mesh.sub.data() + mesh.sub.size())
+                                ? uint32_t(&s - mesh.sub.data())
+                                : uint32_t(-1);
+  return parent->get(mesh,mat,s.iboOffset,s.iboLength,staticDraw,subIndex);
   }
 
 const Tempest::Texture2d *MeshObjects::solveTex(const Tempest::Texture2d *def, std::string_view format, int32_t v, int32_t c) {

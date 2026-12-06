@@ -531,7 +531,7 @@ void VisualObjects::updateRtSlot(RtScene& out, Object& obj) {
 
 VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& mat,
                                        size_t iboOff, size_t iboLen,
-                                       bool staticDraw) {
+                                       bool staticDraw, uint32_t subIndex) {
   LoadProbe::Vobs::Scope probe("draw_instance");
   std::lock_guard<std::recursive_mutex> guard(textureSync);
   // return Item();
@@ -558,10 +558,14 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
   obj.bucketId  = bucketsMem.alloc(mat, mesh);
   uint32_t pagedSubIndex = uint32_t(-1);
   if(mesh.pagedAsset!=nullptr && (obj.type==DrawCommands::Static || obj.type==DrawCommands::Movable)) {
-    for(size_t si=0; si<mesh.sub.size() && si<mesh.pagedAsset->submeshMaxClusters.size(); ++si) {
-      if(mesh.sub[si].iboOffset==iboOff && mesh.sub[si].iboLength==iboLen) {
-        pagedSubIndex = uint32_t(si);
-        break;
+    if(subIndex < mesh.pagedAsset->submeshMaxClusters.size()) {
+      pagedSubIndex = subIndex;
+      } else {
+      for(size_t si=0; si<mesh.sub.size() && si<mesh.pagedAsset->submeshMaxClusters.size(); ++si) {
+        if(mesh.sub[si].iboOffset==iboOff && mesh.sub[si].iboLength==iboLen) {
+          pagedSubIndex = uint32_t(si);
+          break;
+          }
         }
       }
     }
