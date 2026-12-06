@@ -1,5 +1,7 @@
 #pragma once
 
+#include "stocklanguage.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -12,7 +14,7 @@
 
 namespace NativeBaseCatalog {
 
-inline constexpr int catalogVersion = 9;
+inline constexpr int catalogVersion = 10;
 inline constexpr int oldestCatalogVersion = 8;
 inline constexpr uint32_t directorCapacity = 1024;
 
@@ -77,6 +79,8 @@ struct NpcConstructorBindings {
   };
 
 struct Selection {
+  const Profile* profile = &russian;
+  std::string outputUnitSha256;  // Original selected library; absent from v8/v9.
   std::string fight;
   int language = -1;
   uint32_t directorFirstId = 0;

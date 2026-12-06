@@ -406,8 +406,12 @@ def lifted_gate_steps(node, part):
     return steps
 
 
-@pytest.mark.parametrize("npc", ["MIL_310_STADTWACHE", "MIL_333_STADTWACHE"])
-def test_real_gate_warns_known_thief_and_allows_previous_visitor_after_payment(real_graph, npc):
+@pytest.mark.parametrize("npc, theft_line_suffix", [
+    ("MIL_310_STADTWACHE", "07_04"), ("MIL_333_STADTWACHE", "06_04"),
+])
+def test_real_gate_warns_known_thief_and_allows_previous_visitor_after_payment(
+    real_graph, npc, theft_line_suffix,
+):
     vm = GateVM(npc)
     first = real_graph.nodes[f"DIA_{npc}_FIRSTWARN"]
     condition = city_entry_program(first.id, "condition", lifted_gate_steps(first, "condition"))
@@ -420,10 +424,7 @@ def test_real_gate_warns_known_thief_and_allows_previous_visitor_after_payment(r
     assert vm.execute(condition) == 1
     assert vm.fields[(npc, "AIVAR", 14)] == 0
     vm.execute(info)
-    theft_line = next(
-        e["id"] for e in first.effects if e.get("text") == "Мы не потерпим здесь грязных воров!"
-    )
-    assert theft_line in vm.lines
+    assert f"{first.id}_{theft_line_suffix}" in vm.lines
 
     # Native GrantAbsolution clears these projections at its call site, before runtime polling.
     vm.variables.update(projection_values("city", []))
@@ -437,8 +438,12 @@ def test_real_gate_warns_known_thief_and_allows_previous_visitor_after_payment(r
     assert vm.execute(permit) == 1
 
 
-@pytest.mark.parametrize("npc", ["MIL_305_TORWACHE", "PAL_205_TORWACHE"])
-def test_upper_gate_keeps_native_first_warning_without_law_and_blocks_known_thief(real_graph, npc):
+@pytest.mark.parametrize("npc, theft_line_suffix", [
+    ("MIL_305_TORWACHE", "03_02"), ("PAL_205_TORWACHE", "12_02"),
+])
+def test_upper_gate_keeps_native_first_warning_without_law_and_blocks_known_thief(
+    real_graph, npc, theft_line_suffix,
+):
     first = real_graph.nodes[f"DIA_{npc}_FIRSTWARN"]
     admission = real_graph.nodes[f"DIA_{npc}_PASSASMIL"]
     assert first.id in city_entry_nodes(real_graph)
@@ -463,8 +468,7 @@ def test_upper_gate_keeps_native_first_warning_without_law_and_blocks_known_thie
     assert vm.fields[(npc, "AIVAR", 14)] == 0
     assert vm.execute(admission_condition) == 0
     vm.execute(city_entry_program(first.id, "information", lifted_gate_steps(first, "information")))
-    theft_line = next(e["id"] for e in first.effects if "воров" in e.get("text", ""))
-    assert theft_line in vm.lines
+    assert f"{first.id}_{theft_line_suffix}" in vm.lines
 
 
 @pytest.mark.parametrize("suffix", ["BRIBE", "PASSIERSCHEIN", "ZUMSCHMIED", "CONSTANTINO", "PERM"])

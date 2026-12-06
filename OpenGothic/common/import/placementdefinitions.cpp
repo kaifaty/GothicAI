@@ -4,9 +4,9 @@
 #include "asset/placementdefinitions.h"
 #include "daedalus/classes.h"
 #include "daedalus/vm.h"
-#include "game/definitions/gameplaydefinitions.h"
 #include "game/placementdefinitionruntime.h"
 #include "programdata.h"
+#include "stocklanguage.h"
 
 #include <rapidjson/document.h>
 #include <rapidjson/prettywriter.h>
@@ -656,7 +656,7 @@ Json triggerInserts(const DaedalusScript& script,Allocator& allocator) {
 
 Json envelope(const NpcSnapshot::Program& program,Allocator& allocator) {
   Json json(rapidjson::kObjectType);
-  const bool stock=program.sha256==GameplayDefinitions::stockProgram;
+  const bool stock=NativeBaseCatalog::gameProfile(program.sha256)!=nullptr;
   put(json,"format",text("gothic-placement-definitions",allocator),allocator);
   put(json,"version",Json(stock ? 7 : 1),allocator);
   put(json,"program_name",text(program.name,allocator),allocator);

@@ -1004,7 +1004,8 @@ bool loadZen(const std::vector<std::byte>& bytes, const WorldChunkSource& source
   return true;
   }
 
-void loadCutsceneLibrary(const std::vector<std::byte>& bytes, const WorldChunkSource& source, ZenFile& out) {
+void loadCutsceneLibrary(const std::vector<std::byte>& bytes, const WorldChunkSource& source, ZenFile& out,
+                         GothicText::Codepage page) {
   out=ZenFile{};
   out.source=source;
   out.kind="cutscene_library";
@@ -1046,7 +1047,7 @@ void loadCutsceneLibrary(const std::vector<std::byte>& bytes, const WorldChunkSo
   const auto difference=textDifference(libraryText(library->blocks),libraryText(sorted),source.world+" sorted library");
   require(difference.empty(),difference);
   for(const auto& message:OutputUnits::messagesInArchiveOrder(out))
-    message->text = GothicText::fromWindows1251(message->text,true);
+    message->text = GothicText::fromLegacy(page,message->text,true);
   }
 
 void selfTest(const fs::path& dir) {

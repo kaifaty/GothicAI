@@ -1,5 +1,7 @@
 #pragma once
 
+#include "stocklanguage.h"
+
 #include "storygraph/program.h"
 
 #include <cstdint>
@@ -15,7 +17,7 @@ namespace StockStoryPrograms {
 inline constexpr std::string_view format = "gothic-stock-story-programs";
 inline constexpr int version = 2;
 
-inline constexpr std::string_view stockProgram = "a1918ecb7239b6f48cb98dda5e6ff7eb7ab8099085b3d7adec603c1431de641c";
+inline constexpr std::string_view stockProgram = NativeBaseCatalog::russian.gameSha256;
 
 struct Entry {
   uint32_t id = 0;
@@ -33,7 +35,7 @@ struct Catalog {
   std::map<std::string,std::string,std::less<>> strings;
   };
 
-std::filesystem::path section(const std::filesystem::path& base);
-Catalog read(const std::filesystem::path& base);
+std::filesystem::path section(const std::filesystem::path& base, std::string_view program);
+Catalog read(const std::filesystem::path& base, std::string_view program);
 
 }

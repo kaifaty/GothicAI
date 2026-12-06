@@ -72,7 +72,7 @@ std::optional<StaticDocument> staticDocument(const DaedalusVm& vm,const Daedalus
   }
 
 Json readDocumentCalls(DaedalusVm& vm,const DaedalusSymbol& fn,const StaticDocument& doc,
-                       int32_t documentId,DefinitionJson::Allocator& allocator) {
+                       int32_t documentId,GothicText::Codepage page,DefinitionJson::Allocator& allocator) {
   Json calls(rapidjson::kArrayType);
   vm.register_default_external_custom([&](DaedalusVm& vm,DaedalusSymbol& symbol) {
     const auto& name=symbol.name();
@@ -86,7 +86,7 @@ Json readDocumentCalls(DaedalusVm& vm,const DaedalusSymbol& fn,const StaticDocum
     for(auto it=types.rbegin();it!=types.rend();++it) {
       if(*it=='s') {
         const auto value=vm.pop_string();
-        values.push_back(text(ItemDefinitions::printsText(name) ? GothicText::fromWindows1251(value) : DefinitionJson::encode(value),allocator));
+        values.push_back(text(ItemDefinitions::printsText(name) ? GothicText::fromLegacy(page,value) : DefinitionJson::encode(value),allocator));
         }
       else values.emplace_back(vm.pop_int());
       }
@@ -119,8 +119,8 @@ size_t writeItemDocuments(const fs::path& items,const NpcSnapshot::Program& prog
     const auto doc=staticDocument(vm,*fn);
     if(!doc)
       continue;
-    auto calls=readDocumentCalls(vm,*fn,*doc,17,allocator);
-    const auto retry=readDocumentCalls(vm,*fn,*doc,931,allocator);
+    auto calls=readDocumentCalls(vm,*fn,*doc,17,program.textEncoding,allocator);
+    const auto retry=readDocumentCalls(vm,*fn,*doc,931,program.textEncoding,allocator);
     require(calls==retry,"document values depend on the allocated handle in "+name);
     Json entry(rapidjson::kObjectType);
     put(entry,"handle",text(doc->handle->name(),allocator),allocator);
@@ -156,10 +156,7 @@ int BaseImport::convertItemDefinitions(const fs::path& base) {
   const auto index=ProgramData::readIndex(base/"programs");
   size_t total=0,captured=0,programs=0,documents=0;
   for(const auto& [name,sha]:index.programs) {
-    NpcSnapshot::Program program;
-    program.name=name;
-    program.data=ProgramData::readProgram(index.dir/(name+".json"),&program.sha256);
-    if(program.sha256!=sha) throw std::runtime_error("item definitions: program SHA differs: "+name);
+    const auto program=NpcSnapshot::readProgram(index.dir/(name+".json"),name,sha);
     auto script=daedalus::DaedalusScript::from_program(program.data);
     bool hasItems=false;
     if(script.find_symbol_by_name("C_ITEM"))
@@ -174,7 +171,7 @@ int BaseImport::convertItemDefinitions(const fs::path& base) {
     captured+=counts.captured;
     if(NpcSnapshot::verifyItems(program,file)!=0)
       throw std::runtime_error("item definitions: constructor comparison failed: "+name);
-    if(program.sha256==NpcDefinitions::TalentWriteProgram)
+    if(NativeBaseCatalog::gameProfile(program.sha256)!=nullptr)
       documents+=writeItemDocuments(file,program);
     }
   const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count();

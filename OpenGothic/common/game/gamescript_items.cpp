@@ -1,7 +1,6 @@
 #include "gamescript.h"
 
 #include "basestore.h"
-#include "game/definitions/gameplaydefinitions.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "game/definitions/basescripts.h"
 #include "gothic.h"
@@ -15,7 +14,7 @@
 
 void GameScript::loadNativeDefinitions(const NativeBaseCatalog::Selection& catalog) {
   const auto& base = Resources::baseDir();
-  const auto sha = GameplayDefinitions::stockProgram;
+  const auto sha = catalog.profile->gameSha256;
   itemDefinitions = ItemDefinitionRuntime::loadNative(base,catalog,sha);
   routineDefinitions = RoutineDefinitionRuntime::load(base,catalog,sha);
   npcDefinitions = NpcDefinitionRuntime::load(base,catalog,sha);

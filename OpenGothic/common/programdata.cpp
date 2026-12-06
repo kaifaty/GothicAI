@@ -1,5 +1,7 @@
 #include "programdata.h"
 #include "gothicglb.h"
+#include "stocklanguage.h"
+#include "outputunits.h"
 #include "programdatajson.h"
 
 #include <algorithm>
@@ -87,6 +89,26 @@ const Source* Index::findHost(std::string_view relativePath) const {
       index = source;
       }
   return found==nullptr ? nullptr : selected(*this,index,relativePath);
+  }
+
+std::optional<StockSelection> stockSelection(const Index& index, const OutputUnits::Index& units) {
+  const auto programAt=[&](std::string_view name,int language) -> const Source* {
+    for(const auto& row : index.selections)
+      if(row.request==name && row.language==language && row.source && index.sources.at(*row.source).skipped.empty())
+        return &index.sources.at(*row.source);
+    return nullptr;
+    };
+  for(int language=-1; language<8; ++language) {
+    const auto* game=programAt("GOTHIC.DAT",language);
+    const auto* menu=programAt("MENU.DAT",language);
+    const auto* output=units.selected(language);
+    if(!game || !menu || !output)
+      continue;
+    const auto* profile=NativeBaseCatalog::gameProfile(game->recordSha256);
+    if(profile && profile->menuSha256==menu->recordSha256 && NativeBaseCatalog::matchesOutputUnits(*profile,output->sha256))
+      return StockSelection{profile,game,menu,output,language};
+    }
+  return std::nullopt;
   }
 
 const Source* Index::server() const {

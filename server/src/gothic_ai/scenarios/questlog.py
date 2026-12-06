@@ -20,7 +20,6 @@ if TYPE_CHECKING:
 
 TAKE = "DIA_LOBART_WORKNOW"
 ACCEPT = "DIA_LOBART_WORKNOW_OK"
-TITLE = "Убрать поле репы"
 
 
 async def questlog(
@@ -50,6 +49,7 @@ async def questlog(
     if link.session is None:
         await wait_message(link, Session, timeout=10)
     await _until(lambda: RUEBEN in service.states, 15)
+    title = service.graph.quest(RUEBEN).topics["TOPIC_RUEBEN"]
 
     # Make the script's own offer available without replacing its condition or information program.
     # An isolated e2e branch can safely reset a supplied save which has already started this quest.
@@ -101,7 +101,7 @@ async def questlog(
         and len(taken) == 1
         and taken[0].get("from") == "open"
         and taken[0].get("to") == "running"
-        and taken[0].get("title") == TITLE
+        and taken[0].get("title") == title
         and taken[0].get("node") == ACCEPT
         and taken[0].get("npc") == LOBART
         and taken[0].get("giver") == LOBART
@@ -131,7 +131,7 @@ async def questlog(
         LOBART,
         [
             {"do": "set", "var": RUEBEN, "value": 2},
-            {"do": "journal", "topic": TITLE, "status": "LOG_SUCCESS", "text": "Репа собрана."},
+            {"do": "journal", "topic": title, "status": "LOG_SUCCESS", "text": ""},
         ],
     )
     changed = await _until(lambda: len(facts()) > before, 37)

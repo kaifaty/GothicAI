@@ -100,6 +100,16 @@ void SaveArchive::closeEntry() {
     throw std::runtime_error("unable to write entry in game archive");
   }
 
+std::optional<uint64_t> SaveArchive::entrySize(const char* name) {
+  const int id=mz_zip_reader_locate_file(&impl,name,nullptr,0);
+  if(id<0)
+    return std::nullopt;
+  mz_zip_archive_file_stat stat{};
+  if(!mz_zip_reader_file_stat(&impl,mz_uint(id),&stat))
+    throw std::runtime_error("unable to read entry size in game archive");
+  return stat.m_uncomp_size;
+  }
+
 bool SaveArchive::implSetEntry(std::string_view fname) {
   size_t prefix = 0;
   if(fout!=nullptr) {

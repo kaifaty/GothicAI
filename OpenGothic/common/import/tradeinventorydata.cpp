@@ -2,7 +2,8 @@
 #include "npcsnapshot.h"
 
 #include "daedalus/script.h"
-#include "game/definitions/gameplaydefinitions.h"
+#include "definitionjson.h"
+#include "stocklanguage.h"
 #include "game/definitions/tradeinventorydata.h"
 
 namespace {
@@ -286,9 +287,9 @@ Record capture(const daedalus::DaedalusScript& script) {
 
 void BaseImport::convertTradeInventory(const std::filesystem::path& base) {
   auto source = NpcSnapshot::load(base);
-  if(source.sha256!=GameplayDefinitions::stockProgram)
+  if(NativeBaseCatalog::gameProfile(source.sha256)==nullptr)
     return;
 
   const auto script = daedalus::DaedalusScript::from_program(std::move(source.data));
-  TradeInventoryData::write(base,capture(script));
+  TradeInventoryData::write(base,source.sha256,capture(script));
   }

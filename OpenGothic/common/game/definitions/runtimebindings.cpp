@@ -3,6 +3,8 @@
 #include "daedalus/script.h"
 #include "definitionjson.h"
 #include "programdata.h"
+#include "stocklanguage.h"
+#include "outputunits.h"
 #include "runtimebindingroots.h"
 
 #include <algorithm>
@@ -126,8 +128,10 @@ asset::ProgramRecord RuntimeBindings::read(const fs::path& base, std::string_vie
 
 void RuntimeBindings::validate(const fs::path& base, std::string_view stockProgram) {
   const auto index = ProgramData::readIndex(base/"programs");
-  const auto* game = index.server();
-  require(game!=nullptr && game->recordSha256==stockProgram,"native game requires the stock program identity");
+  const auto units = OutputUnits::readIndex(base/"outputunits");
+  const auto stock = ProgramData::stockSelection(index,units);
+  require(stock && stock->game->recordSha256==stockProgram,
+          "native game requires the stock program identity");
   const auto file = path(base,stockProgram);
   const auto relative = file.lexically_relative(base).generic_string();
   const auto manifest = DefinitionJson::read(base/"base-files.json");

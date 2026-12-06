@@ -10,6 +10,8 @@
 #include <string>
 #include <vector>
 
+namespace GothicText { enum class Codepage : uint8_t; }
+
 class GthFont final {
   public:
     // Visible top and baseline of a capital in line-height units and its opaque ink.
@@ -23,7 +25,7 @@ class GthFont final {
       };
 
     GthFont();
-    GthFont(asset::Font data, const Tempest::Texture2d* texture, const Tempest::Color &cl);
+    GthFont(const asset::Font& data, GothicText::Codepage codepage, const Tempest::Texture2d* texture, const Tempest::Color& cl);
     GthFont(uint32_t height, std::vector<UnicodeGlyph> unicodeGlyphs, const Tempest::Texture2d* texture, const Tempest::Color& cl);
     GthFont(const GthFont&) = default;
     GthFont(GthFont&&)      = default;

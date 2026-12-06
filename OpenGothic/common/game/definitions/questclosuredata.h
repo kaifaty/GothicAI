@@ -37,8 +37,8 @@ inline constexpr std::array names{
 inline constexpr std::array counts{101u,18u,87u};
 using Groups = std::array<Group,names.size()>;
 
-std::filesystem::path section(const std::filesystem::path& base);
-Groups read(const std::filesystem::path& base);
-void write(const std::filesystem::path& base, const Groups& groups);
+std::filesystem::path section(const std::filesystem::path& base, std::string_view programSha);
+Groups read(const std::filesystem::path& base, std::string_view programSha);
+void write(const std::filesystem::path& base, std::string_view programSha, const Groups& groups);
 
 }

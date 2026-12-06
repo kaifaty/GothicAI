@@ -2,15 +2,17 @@
 #include "npcsnapshot.h"
 
 #include "daedalus/script.h"
+#include "definitionjson.h"
 #include "game/definitions/dialoginfodata.h"
-#include "game/definitions/gameplaydefinitions.h"
+#include "stocklanguage.h"
 
 namespace {
 using Op = daedalus::DaedalusOpcode;
 using Type = daedalus::DaedalusDataType;
 using DefinitionJson::require;
 
-std::vector<DialogInfoData::Write> capture(const daedalus::DaedalusScript& script, const daedalus::DaedalusSymbol& symbol) {
+std::vector<DialogInfoData::Write> capture(const daedalus::DaedalusScript& script, const daedalus::DaedalusSymbol& symbol,
+                                           GothicText::Codepage page) {
   const auto valid = [&](bool value) {
     require(value,"dialog infos: unsupported constructor "+symbol.name());
     };
@@ -60,7 +62,7 @@ std::vector<DialogInfoData::Write> capture(const daedalus::DaedalusScript& scrip
       valid(std::ranges::find(teachers,symbol.name())!=std::end(teachers) && talent && skill &&
             costCall.op==Op::BL && costCall.address==script.find_symbol_by_name("B_GETLEARNCOSTTALENT")->address() &&
             textCall.op==Op::BL && textCall.address==script.find_symbol_by_name("B_BUILDLEARNSTRING")->address());
-      lesson = DialogInfoData::Lesson{*talent,*skill,GothicText::fromWindows1251(constant->get_string())};
+      lesson = DialogInfoData::Lesson{*talent,*skill,GothicText::fromLegacy(page,constant->get_string())};
       target = next();
       }
 
@@ -69,12 +71,15 @@ std::vector<DialogInfoData::Write> capture(const daedalus::DaedalusScript& scrip
     valid(member!=nullptr && member->parent()==parent->index() && member->is_member() &&
           !member->is_const() && member->count()==1 && (source.op!=Op::PUSHV || constant!=nullptr));
     auto& field = fields.emplace_back();
-    field.member = member->index();
+    const auto& names = DialogInfoData::memberNames;
+    const auto slot = std::ranges::find(names,member->name());
+    valid(slot!=names.end());
+    field.member = uint32_t(slot-names.begin());
     if(member->type()==Type::STRING && store==Op::MOVS && constant && constant->type()==Type::STRING) {
       if(lesson)
         field.value = std::move(*lesson);
       else
-        field.value = GothicText::fromWindows1251(constant->get_string());
+        field.value = GothicText::fromLegacy(page,constant->get_string());
       }
     else if(!lesson && member->type()==Type::INT && store==Op::MOVI && (!constant || constant->type()==Type::INT))
       field.value = constant ? constant->get_int() : source.immediate;
@@ -130,17 +135,17 @@ DialogInfoData::AmbientBindings captureAmbient(const daedalus::DaedalusScript& s
 
 void BaseImport::convertDialogInfos(const std::filesystem::path& base) {
   auto source = NpcSnapshot::load(base);
-  if(source.sha256!=GameplayDefinitions::stockProgram)
+  if(NativeBaseCatalog::gameProfile(source.sha256)==nullptr)
     return;
 
   auto script = daedalus::DaedalusScript::from_program(std::move(source.data));
   DialogInfoData::Rows rows;
   script.enumerate_instances_by_class_name("C_INFO",[&](const auto& symbol) {
-    rows.emplace(symbol.index(),capture(script,symbol));
+    rows.emplace(symbol.index(),capture(script,symbol,source.textEncoding));
     });
   require(rows.size()==4139,"dialog infos: incomplete stock catalogue");
-  DialogInfoData::write(base,rows);
+  DialogInfoData::write(base,source.sha256,rows);
   const auto ambient = captureAmbient(script);
-  DialogInfoData::writeAmbient(base,ambient);
-  require(DialogInfoData::loadAmbient(base)==ambient,"dialog infos: ambient bindings differ after reading");
+  DialogInfoData::writeAmbient(base,source.sha256,ambient);
+  require(DialogInfoData::loadAmbient(base,source.sha256)==ambient,"dialog infos: ambient bindings differ after reading");
   }

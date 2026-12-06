@@ -238,12 +238,15 @@ struct StepReader final {
         if(st.call==nullptr)
           return false;
         const bool output = st.call->kind==Expr::Call && st.call->name=="AI_OUTPUT";
-        auto encoding = s.FindMember("line_encoding");
-        if(encoding!=s.MemberEnd() && (!output || !encoding->value.IsString() ||
-           std::string_view(encoding->value.GetString(), encoding->value.GetStringLength())!="windows-1251"))
-          return fail("step " + std::to_string(at) + ": invalid AI_OUTPUT line encoding");
-        if(output && (stockDat || encoding!=s.MemberEnd()))
-          st.call = ex::call(st.call->name, st.call->args, true);
+        const auto encoding = s.FindMember("line_encoding");
+        if(encoding!=s.MemberEnd()) {
+          if(!output || (encoding->value!="windows-1250" && encoding->value!="windows-1251"))
+            return fail("step " + std::to_string(at) + ": invalid AI_OUTPUT line encoding");
+          const auto page = encoding->value=="windows-1250" ? GothicText::Codepage::Windows1250 : GothicText::Codepage::Windows1251;
+          st.call = ex::call(st.call->name, st.call->args, page);
+          } else if(output && stockDat) {
+          st.call = ex::call(st.call->name, st.call->args, GothicText::Codepage::Windows1251);
+          }
         } else if(kind=="set") {
         st.kind   = Step::Store;
         st.target = value(s, "target", at);
@@ -350,8 +353,8 @@ void writeSteps(W& w, const std::vector<Step>& steps) {
       case Step::Call:
         w.Key("do"); w.String("call");
         w.Key("call"); writeExprRaw(w, s.call);
-        if(s.call && s.call->datOutputKey) {
-          w.Key("line_encoding"); w.String("windows-1251");
+        if(s.call && s.call->outputKeyEncoding) {
+          w.Key("line_encoding"); w.String(*s.call->outputKeyEncoding==GothicText::Codepage::Windows1250 ? "windows-1250" : "windows-1251");
           }
         break;
       case Step::Store:

@@ -1259,10 +1259,9 @@ void GameMenu::updateSavTitle(GameMenu::Item& sel) {
   try {
     RFile     fin(fname);
     Serialize reader(fin);
-    reader.setEntry("header");
-    reader.read(hdr);
+    hdr=SaveGameHeader::load(reader,Gothic::inst().isStandaloneGame() ? nullptr : &baseStockProfile());
     if(!hdr.isCompatible()) {
-      sel.handle->text[0] = "Incompatible save version";
+      sel.handle->text[0] = hdr.incompatibility();
       return;
       }
     if(id!=0 || sel.handle->text[0].empty())

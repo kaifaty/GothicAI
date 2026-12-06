@@ -79,7 +79,7 @@ list(APPEND BASE_FORMAT_INPUTS common/game/definitions/symbolcatalog.h common/ga
   ai_bridge/storygraph/bytecode.h ai_bridge/storygraph/bytecode.cpp
   ai_bridge/storygraph/program.h ai_bridge/storygraph/program.cpp ai_bridge/storygraph/vocab.h
   ai_bridge/storygraph/expr.h ai_bridge/storygraph/expr.cpp ai_bridge/storygraph/exprjson.h ai_bridge/storygraph/exprjson.cpp ai_bridge/storygraph/exprjsonwrite.h
-  common/utils/utf8.h common/utils/ascii.h)
+  common/stocklanguage.h common/utils/codepage.h common/utils/utf8.h common/utils/ascii.h)
 list(APPEND BASE_FORMAT_INPUTS ai_bridge/storygraph/graphjson.h ai_bridge/storygraph/graphjson.cpp
   ai_bridge/storygraph/lifter.h ai_bridge/storygraph/lifter.cpp
   ai_bridge/storygraph/model.h ai_bridge/storygraph/model.cpp

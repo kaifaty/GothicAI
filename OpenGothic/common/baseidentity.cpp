@@ -324,14 +324,18 @@ bool digestString(const rapidjson::Value& value) {
          std::string_view(value.GetString(),64).find_first_not_of("0123456789abcdef")==std::string_view::npos;
   }
 
-// The two verified v8 importer formats and the last pre-UTF-8 importer share the legacy text schemas.
+// Read only the native projections whose historical importer formats have been verified.
 bool knownLegacyCatalog(const rapidjson::Value& value) {
   const auto binding=value.FindMember("native_script_base");
   if(binding==value.MemberEnd() || !binding->value.IsObject()) return false;
   const auto& native=binding->value;
-  if(!native.HasMember("version") || native["version"]!=3 ||
-     !native.HasMember("catalog_version") || native["catalog_version"]!=8) return false;
+  if(!native.HasMember("version") || native["version"]!=3 || !native.HasMember("catalog_version"))
+    return false;
   const auto& hash=value["format_sha256"];
+  if(native["catalog_version"]==9)
+    return hash=="3f005e347d9b43f2291c3c3223234610fd1c23073b160fb8a98656acdcda6bae";
+  if(native["catalog_version"]!=8)
+    return false;
   return hash=="19c93e48619df43ba42796138c747c8bb455287a666bc30f88f513555aa39635" ||
          hash=="bc054b4cd9c66ff23e4003072871ebd3b377b21199a0f4c1c0e2a5e5d1a28dc2" ||
          hash=="a8debacf30b8d3bf85a7993a771ed6a4bab94beb09b2f036b4e31f495c69ca45";

@@ -2,8 +2,8 @@
 
 #include "daedalus/script.h"
 #include "game/definitions/deathtrophydefinitions.h"
-#include "game/definitions/gameplaydefinitions.h"
 #include "npcsnapshot.h"
+#include "stocklanguage.h"
 
 #include <stdexcept>
 
@@ -162,11 +162,11 @@ Catalog capture(const DaedalusScript& script) {
 
 void BaseImport::convertDeathTrophies(const std::filesystem::path& base) {
   auto source = NpcSnapshot::load(base);
-  if(source.sha256!=GameplayDefinitions::stockProgram)
+  if(NativeBaseCatalog::gameProfile(source.sha256)==nullptr)
     return;
   const auto script = DaedalusScript::from_program(std::move(source.data));
   const auto catalog = capture(script);
-  DeathTrophyDefinitions::write(base,catalog);
-  if(DeathTrophyDefinitions::load(base)!=catalog)
+  DeathTrophyDefinitions::write(base,source.sha256,catalog);
+  if(DeathTrophyDefinitions::load(base,source.sha256)!=catalog)
     throw std::runtime_error("Stock death trophy catalog differs after reading");
   }

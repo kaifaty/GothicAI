@@ -2,7 +2,8 @@
 #include "npcsnapshot.h"
 
 #include "daedalus/script.h"
-#include "game/definitions/gameplaydefinitions.h"
+#include "definitionjson.h"
+#include "stocklanguage.h"
 #include "game/definitions/npcworlddata.h"
 
 namespace {
@@ -74,9 +75,9 @@ std::vector<NpcWorldData::AttitudeRule> captureAttitudes(const daedalus::Daedalu
 
 void BaseImport::convertNpcWorldData(const std::filesystem::path& base) {
   auto source = NpcSnapshot::load(base);
-  if(source.sha256!=GameplayDefinitions::stockProgram)
+  if(NativeBaseCatalog::gameProfile(source.sha256)==nullptr)
     return;
 
   const auto script = daedalus::DaedalusScript::from_program(std::move(source.data));
-  NpcWorldData::write(base,captureGlobals(script),captureAttitudes(script));
+  NpcWorldData::write(base,source.sha256,captureGlobals(script),captureAttitudes(script));
   }

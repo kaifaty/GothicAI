@@ -11,6 +11,7 @@
 #include "gothic.h"
 #include "resources.h"
 #include "savearchive.h"
+#include "stocklanguage.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
@@ -21,10 +22,13 @@
 #include <Tempest/Pixmap>
 
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <string>
@@ -376,8 +380,11 @@ void testSaveHeaderCompatibility() {
   require(SaveArchive::Current==59 && SaveArchive::MinVersion==57,
           "SaveArchive must target v59 and accept v57 and v58");
 
-  const auto roundTrip = [](uint16_t ver, std::string name) {
-    std::vector<uint8_t> bytes;
+  using NativeBaseCatalog::Profile;
+  std::vector<uint8_t> bytes;
+  const auto roundTrip = [&](uint16_t ver, std::string name, std::string_view stored = {},
+                            const Profile* active = nullptr) {
+    bytes.clear();
     {
       Tempest::MemWriter wr{bytes};
       Serialize out{wr};
@@ -388,12 +395,21 @@ void testSaveHeaderCompatibility() {
       hdr.isGothic2 = 2;
       out.setEntry("header");
       out.write(hdr);
+      // GameSession stores the visited world count immediately after this header.
+      out.write(uint16_t(3));
+      if(!stored.empty()) {
+        out.setEntry(SaveGameHeader::StockProgramEntry);
+        out.writeBytes(stored.data(),stored.size());
+        }
     }
     Tempest::MemReader rd{bytes};
     Serialize in{rd};
-    require(in.setEntry("header"),"header entry must exist");
-    SaveGameHeader loaded;
-    in.read(loaded);
+    auto loaded=SaveGameHeader::load(in,active);
+    if(loaded.isCompatible()) {
+      uint16_t count=0;
+      in.read(count);
+      require(count==3,"checking the stock program must preserve the session header position");
+      }
     return loaded;
     };
 
@@ -402,6 +418,47 @@ void testSaveHeaderCompatibility() {
   require(roundTrip(58,"Дорога 雪").name=="Дорога 雪","v58 standalone slot label must keep its UTF-8");
   require(roundTrip(59,"Ёж — 雪").name=="Ёж — 雪","v59 UTF-8 slot label must round-trip");
   require(!roundTrip(60,"").isCompatible(),"future save must be rejected");
+  const auto& ru=NativeBaseCatalog::russian;
+  const auto& pl=NativeBaseCatalog::polish;
+  for(const auto* profile:{&ru,&pl}) {
+    const auto* other=profile==&ru ? &pl : &ru;
+    require(roundTrip(59,"",profile->gameSha256,profile).isCompatible(),"same stock program must load");
+    const auto foreign=roundTrip(59,"",profile->gameSha256,other);
+    require(!foreign.isCompatible() && foreign.incompatibility().find("Gothic II edition")!=std::string::npos,
+            "a foreign stock program must be diagnosed before loading");
+    }
+  for(uint16_t version=57;version<=59;++version) {
+    require(roundTrip(version,"",{},&ru).isCompatible(),"unmarked stock saves must load in Russian");
+    require(!roundTrip(version,"",{},&pl).isCompatible(),"unmarked stock saves cannot bind Polish symbol IDs");
+    }
+  require(!roundTrip(59,"",std::string(65,'0'),&ru).isCompatible(),"malformed stock markers must be refused");
+  require(roundTrip(59,"",pl.gameSha256).isCompatible(),"standalone compatibility remains independent of stock IDs");
+
+  const auto path=std::filesystem::temp_directory_path()/
+                  ("gothic-slot-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+".sav");
+  const auto encoded=path.u8string();
+  const std::string slot(encoded.begin(),encoded.end());
+  SaveGameHeader::requireWritable(slot,&ru);
+  roundTrip(59,"Polish slot",pl.gameSha256);
+  {
+    std::ofstream out(path,std::ios::binary);
+    out.write(reinterpret_cast<const char*>(bytes.data()),std::streamsize(bytes.size()));
+    require(bool(out),"stock overwrite test must write an existing slot");
+  }
+  bool refused=false;
+  try {
+    SaveGameHeader::requireWritable(slot,&ru);
+    std::ofstream overwrite(path,std::ios::binary|std::ios::trunc);
+    }
+  catch(const std::runtime_error&) { refused=true; }
+  {
+    std::ifstream in(path,std::ios::binary);
+    const std::vector<uint8_t> after{std::istreambuf_iterator<char>(in),{}};
+    require(refused && after==bytes,"a refused overwrite must preserve every byte of the other edition's save");
+  }
+  SaveGameHeader::requireWritable(slot,&pl);
+  SaveGameHeader::requireWritable(slot,nullptr);
+  std::filesystem::remove(path);
   }
 
 void testSavedText() {

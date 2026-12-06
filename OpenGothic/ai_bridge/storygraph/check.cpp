@@ -100,18 +100,18 @@ std::string shorten(std::string s, size_t n) {
   }
 
 // one save: false if it could not be read
-bool checkSave(const char* datPath, const Model& m, const fs::path& dir, const char* traceNode, bool verbose,
+bool checkSave(CheckSource source, const Model& m, const fs::path& dir, const char* traceNode, bool verbose,
                bool effects, bool exec, Totals& t, EffectTotals& et, ExecTotals& xt) {
-  auto vm = loadVm(datPath);
+  auto vm = loadVm(source);
   if(vm==nullptr) {
-    std::fprintf(stderr, "can't open %s\n", datPath);
+    std::fprintf(stderr, "can't open %s\n", source.path);
     return false;
     }
-  SaveWorld world(*vm);
+  SaveWorld world(*vm,source.encoding);
   std::unique_ptr<EffectCheck> fx;
   std::unique_ptr<ExecCheck>   xc;
   if(exec)
-    xc = std::make_unique<ExecCheck>(*vm, world);
+    xc = std::make_unique<ExecCheck>(*vm, world, source.encoding);
   else if(effects)
     fx = std::make_unique<EffectCheck>(*vm, world);
   bindExternals(*vm, xc ? xc->engine() : fx ? fx->engine() : world);
@@ -342,22 +342,22 @@ bool checkSave(const char* datPath, const Model& m, const fs::path& dir, const c
 
 namespace storygraph {
 
-std::unique_ptr<daedalus::DaedalusVm> loadVm(const char* datPath) {
-  const fs::path file(datPath);
+std::unique_ptr<daedalus::DaedalusVm> loadVm(CheckSource source) {
+  const fs::path file(source.path);
   const auto index = ProgramData::readIndex(file.parent_path());
   const auto expected = index.programs.find(file.stem().string());
   std::string actual;
   auto program = ProgramData::readProgram(file,&actual);
   if(expected==index.programs.end() || actual!=expected->second)
     throw std::runtime_error("program record identity differs from its index");
-  decodeScriptText(program);
+  decodeScriptText(program,source.encoding);
   auto script = daedalus::DaedalusScript::from_program(std::move(program));
   daedalus::register_all_script_classes(script);
   return std::make_unique<daedalus::DaedalusVm>(std::move(script),
                                               daedalus::DaedalusVmExecutionFlag::ALLOW_NULL_INSTANCE_ACCESS);
   }
 
-int checkSaves(const char* datPath, const Model& m, const std::vector<std::string>& saves, const char* traceNode,
+int checkSaves(CheckSource source, const Model& m, const std::vector<std::string>& saves, const char* traceNode,
                bool verbose, bool effects, bool exec) {
   // member access on null instances is normal in the scripts and logged by ZenKit on every call
   zenkit::Logger::use_logger([](zenkit::LogLevel, const std::string&){});
@@ -365,7 +365,7 @@ int checkSaves(const char* datPath, const Model& m, const std::vector<std::strin
   EffectTotals et;
   ExecTotals   xt;
   for(auto& s : saves)
-    checkSave(datPath, m, fs::path(s), traceNode, verbose, effects, exec, t, et, xt);
+    checkSave(source, m, fs::path(s), traceNode, verbose, effects, exec, t, et, xt);
   if(exec) {
     std::printf("total: %zu saves\n", t.saves);
     xt.print("all saves", false);

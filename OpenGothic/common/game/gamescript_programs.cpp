@@ -51,10 +51,10 @@ auto nativeStoryIdentity(const NativeBaseCatalog::Selection& catalog, Key key)
 }
 
 GameScript::StockPrograms::StockPrograms(GameScript& script)
-  : script(script), prepared(StockStoryPrograms::read(Resources::baseDir())) {
+  : script(script), prepared(StockStoryPrograms::read(Resources::baseDir(),baseStockProfile().gameSha256)) {
   if(auto* census = Resources::contentCensus()) {
     const auto base = Resources::baseDir();
-    const auto section = StockStoryPrograms::section(base);
+    const auto section = StockStoryPrograms::section(base,baseStockProfile().gameSha256);
     census->replaced("GOTHIC.DAT:story-programs","base/"+section.lexically_relative(base).generic_string());
     }
   }

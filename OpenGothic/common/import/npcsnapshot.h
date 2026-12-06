@@ -1,6 +1,7 @@
 #pragma once
 
 #include "asset/program.h"
+#include "utils/codepage.h"
 #include <filesystem>
 #include <string>
 
@@ -8,7 +9,9 @@ namespace NpcSnapshot {
 struct Program {
   asset::ProgramRecord data;
   std::string name, sha256;
+  GothicText::Codepage textEncoding = GothicText::Codepage::Windows1251;
   };
+Program readProgram(const std::filesystem::path& path,const std::string& name,const std::string& expectedSha);
 Program load(const std::filesystem::path& base);
 // No installation, world or base writes. Incomplete entries are retained with their reason.
 void write(const Program& program, const std::filesystem::path& output);

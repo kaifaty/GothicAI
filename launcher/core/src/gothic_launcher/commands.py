@@ -88,6 +88,8 @@ SAVE_RE = re.compile(r"save_slot_(\d+)\.sav")
 SAVE_TAG = b"OpenGothic/Save\0"
 SAVE_VERSION = 59  # SaveArchive::Current
 MIN_SAVE_VERSION = 57  # SaveArchive::MinVersion
+LEGACY_STOCK_PROGRAM = "a1918ecb7239b6f48cb98dda5e6ff7eb7ab8099085b3d7adec603c1431de641c"
+POLISH_STOCK_PROGRAM = "ba64515104cd3c0d77e047c7ee2727d6c6ec423d9932e0071a8c9cc639cd6240"
 
 
 class LaunchError(Exception):
@@ -121,6 +123,7 @@ class Layout:
     standalone_game: Path | None = None  # standalone RPG package (--game <dir>)
     standalone_game_id: str | None = None
     world_pack: Path | None = None  # standalone AI WorldPack (--world-pack <dir>)
+    stock_program: str | None = None  # canonical GOTHIC.DAT identity of the selected native base
 
 
 @dataclass(frozen=True)
@@ -183,7 +186,7 @@ def find_layout(config: Config) -> Layout:
     except LaunchError as err:
         problems.append(str(err))
         repo, uv = repo_dir(config) or Path(), Path("uv")
-    game_bin = paths.game_bin or default_game_bin(repo)
+    game_bin = (paths.game_bin or default_game_bin(repo)).absolute()
     if not os.access(game_bin, os.X_OK):
         problems.append(f"the game is not built: no {game_bin} (see README, «Сборка и запуск»)")
     mods_root = effective_mods_dir(config.settings.mods.dir)
@@ -191,7 +194,10 @@ def find_layout(config: Config) -> Layout:
     standalone_game_id: str | None = None
     world_pack: Path | None = None
     game_dir = config.settings.game.dir
+    if game_dir is not None:
+        game_dir = game_dir.absolute()  # children run in the log directory or the edition's save directory
     game_env: dict[str, str] = {}
+    stock_program = None
 
     profile = config.settings.game.profile
     if profile and profile.strip() and profile.strip().lower() != "gothic2":
@@ -242,13 +248,24 @@ def find_layout(config: Config) -> Layout:
         can_prepare = converter.is_file() and os.access(converter, os.X_OK)
         explicit = game_env.get("OPENGOTHIC_BASE") or os.environ.get("OPENGOTHIC_BASE")
         pinned = not ryzen_settings and os.environ.get("OPENGOTHIC_BASE_FINGERPRINT")
-        try:
-            game_env.update(prepared_game_environment(game_bin, game_dir, game_env))
-        except RuntimeError as error:
-            if explicit or pinned or not can_prepare:
-                problems.append(str(error))
-            elif not _has_child(game_dir, "data") and not game_env.get("OPENGOTHIC_BASE_FINGERPRINT"):
-                problems.append(f"select an installed Gothic II folder once: {error}")
+        installed = not (explicit or pinned) and _has_child(game_dir, "data")
+        # Steam replaces files in place. Let the converter validate the installation snapshot
+        # before choosing its game and save slots, even when the path has a cached native base.
+        if not (installed and can_prepare):
+            try:
+                selected, stock_program = prepared_game_base(game_bin, game_dir, game_env)
+                if installed:
+                    from .checks import loose_stock_program
+
+                    if loose_stock_program(game_dir) != stock_program:
+                        raise RuntimeError(f"cannot confirm the cached edition: add {converter} to prepare "
+                                           "this installation or select a prepared base with OPENGOTHIC_BASE")
+                game_env["OPENGOTHIC_BASE"] = str(selected)
+            except (OSError, RuntimeError) as error:
+                if explicit or pinned or not can_prepare:
+                    problems.append(str(error))
+                elif not game_env.get("OPENGOTHIC_BASE_FINGERPRINT"):
+                    problems.append(f"select an installed Gothic II folder once: {error}")
     if problems:
         raise LaunchError("\n".join(problems))
     if standalone_game is not None:
@@ -274,6 +291,7 @@ def find_layout(config: Config) -> Layout:
         standalone_game,
         standalone_game_id,
         world_pack,
+        stock_program,
     )
 
 
@@ -380,28 +398,44 @@ def content_converter(game_bin: Path) -> Path:
     return game_bin.parent / ("content-convert.exe" if sys.platform == "win32" else "content-convert")
 
 
-def prepared_game_environment(
+def native_catalog(selected: base.Base) -> dict:
+    """Read the catalog bound to the source fingerprint and manifest of the selected native base."""
+    marker = selected.native_profile
+    required = ("definitions/native-catalog.json", "storygraph/story.json", "outputunits/outputunits.json")
+    if (
+        not isinstance(marker, dict)
+        or marker.get("version") != 3
+        or type(marker.get("catalog_version")) is not int
+        or marker["catalog_version"] <= 0
+        or not all(re.fullmatch(r"[0-9a-f]{64}", str(marker.get(key)))
+                   for key in ("source_fingerprint", "source_manifest_sha256"))
+        or not all(selected.has_file(name) and (selected.path / name).is_file() for name in required)
+    ):
+        raise RuntimeError(f"base {selected.path} needs a prepared native v3 profile")
+    version = marker["catalog_version"]
+    source = (
+        f"native-script-base-v3\ncatalog-v{version}\n"
+        f"{marker['source_fingerprint']}\n{marker['source_manifest_sha256']}"
+    )
+    if hashlib.sha256(source.encode()).hexdigest() != selected.fingerprint:
+        raise RuntimeError(f"base {selected.path}: native profile fingerprint differs")
+    catalog = selected.json(required[0])
+    if (not isinstance(catalog, dict) or catalog.get("format") != "gothic-native-base-catalog"
+            or catalog.get("version") != version):
+        raise RuntimeError(f"base {selected.path}: native catalog version differs")
+    return catalog
+
+
+def prepared_game_base(
     game_bin: Path, game_dir: Path, env: dict[str, str] | None = None,
-) -> dict[str, str]:
-    """Keep the game and its services on the same prepared native base."""
+) -> tuple[Path, str]:
+    """Resolve the base accepted by the binary and the program that owns its save slots."""
+    program = None
+
     def verify(selected: base.Base) -> None:
-        marker = selected.native_profile
-        required = (
-            "definitions/native-catalog.json",
-            "storygraph/story.json",
-            "outputunits/outputunits.json",
-        )
-        if (
-            not isinstance(marker, dict)
-            or marker.get("version") != 3
-            or type(marker.get("catalog_version")) is not int
-            or marker["catalog_version"] <= 0
-            or not all(re.fullmatch(r"[0-9a-f]{64}", str(marker.get(key)))
-                       for key in ("source_fingerprint", "source_manifest_sha256"))
-            or not all(selected.has_file(name) and (selected.path / name).is_file() for name in required)
-        ):
-            raise RuntimeError(f"base {selected.path} needs a prepared native v3 profile")
-        version = marker["catalog_version"]
+        nonlocal program
+        catalog = native_catalog(selected)
+        version = catalog["version"]
         version_file = game_bin.resolve().with_name("native-catalog-version.txt")
         try:
             versions = [int(line) for line in version_file.read_text(encoding="ascii").splitlines()]
@@ -415,20 +449,22 @@ def prepared_game_environment(
             raise RuntimeError(
                 f"base {selected.path}: native catalog version is {version}, game requires {expected}"
             )
-        source = (
-            f"native-script-base-v3\ncatalog-v{version}\n"
-            f"{marker['source_fingerprint']}\n{marker['source_manifest_sha256']}"
-        )
-        if hashlib.sha256(source.encode()).hexdigest() != selected.fingerprint:
-            raise RuntimeError(f"base {selected.path}: native profile fingerprint differs")
-        catalog = selected.json(required[0])
-        if (not isinstance(catalog, dict) or catalog.get("format") != "gothic-native-base-catalog"
-                or catalog.get("version") != version):
-            raise RuntimeError(f"base {selected.path}: native catalog version differs")
+        program = LEGACY_STOCK_PROGRAM if version < 10 else catalog.get("game_sha256")
+        if program not in (LEGACY_STOCK_PROGRAM, POLISH_STOCK_PROGRAM):
+            raise RuntimeError(f"base {selected.path}: unknown native stock program")
 
     environ = child_env({**base_cache_env(), **(env or {})})
     with base.resolve(game_dir, verify_native=verify, environ=environ) as selected:
-        return {"OPENGOTHIC_BASE": str(selected.path)}
+        assert program is not None
+        return selected.path, program
+
+
+def prepared_game_environment(
+    game_bin: Path, game_dir: Path, env: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Keep the game and its services on the same prepared native base."""
+    selected, _ = prepared_game_base(game_bin, game_dir, env)
+    return {"OPENGOTHIC_BASE": str(selected)}
 
 
 def storygraph_tool(repo: Path) -> Path:
@@ -548,7 +584,8 @@ def game(config: Config, layout: Layout, ports: Ports, save: str | None = None, 
         env["GOTHIC_AI_CHAT_SCALE"] = f"{s.chat_scale:g}"
     if config.settings.llm.body_net is not None:
         env["OPENGOTHIC_BODY_NET"] = str(config.settings.llm.body_net)
-    return Proc("game", argv, layout.game_home, env, restart=False, stamp=True)
+    return Proc("game", argv, stock_game_home(layout.game_home, layout.stock_program), env,
+                restart=False, stamp=True)
 
 
 def preparation(
@@ -579,8 +616,13 @@ def preparation(
     return Proc("prepare", [str(converter), "resolve", str(game_dir)], cwd, env or {}, restart=False)
 
 
-def latest_save(game_home: Path) -> str | None:
-    """Slot of the newest save supported by this build (quick save is slot 0)."""
+def stock_game_home(root: Path, program: str | None) -> Path:
+    # The engine writes numbered slots, including F5, relative to its working directory.
+    return root / "saves" / "pl" if program == POLISH_STOCK_PROGRAM else root
+
+
+def latest_save(game_home: Path, stock_program: str | None = None) -> str | None:
+    """Newest slot readable by this build and, for Gothic II, by its selected stock program."""
     latest: tuple[float, str] | None = None
     header_len = len(SAVE_TAG) + 2
     for path in game_home.glob("save_slot_*.sav"):
@@ -593,10 +635,21 @@ def latest_save(game_home: Path) -> str | None:
                 continue
             with zipfile.ZipFile(path) as archive, archive.open("header") as header:
                 raw = header.read(header_len)
-                if len(raw) == header_len and raw.startswith(SAVE_TAG):
-                    version = int.from_bytes(raw[len(SAVE_TAG) :], "little")
-                    if MIN_SAVE_VERSION <= version <= SAVE_VERSION:
-                        latest = modified, slot.group(1)
+                if len(raw) != header_len or not raw.startswith(SAVE_TAG):
+                    continue
+                version = int.from_bytes(raw[len(SAVE_TAG):], "little")
+                if not MIN_SAVE_VERSION <= version <= SAVE_VERSION:
+                    continue
+                if stock_program is not None:
+                    try:
+                        marker = archive.getinfo("game/stock-program.sha256")
+                    except KeyError:
+                        if stock_program != LEGACY_STOCK_PROGRAM:
+                            continue
+                    else:
+                        if marker.file_size != 64 or archive.read(marker) != stock_program.encode("ascii"):
+                            continue
+                latest = modified, slot.group(1)
         except (OSError, KeyError, RuntimeError, zipfile.BadZipFile, zlib.error):
             continue
     return latest[1] if latest else None

@@ -6,6 +6,7 @@
 #include "resources.h"
 #include "resources_internal.h"
 #include "contentcensus.h"
+#include "utils/utf8.h"
 
 #include <Tempest/Log>
 
@@ -24,8 +25,15 @@ namespace {
 class BaseScripts final : public GameBaseContent {
   public:
     void index(const std::filesystem::path& root) override {
-      nativeCatalog = NativeBaseCatalog::read(root);
-      baseOutputUnits = OutputUnits::readIndex(root/"outputunits");
+      auto catalog = NativeBaseCatalog::read(root);
+      auto units = OutputUnits::readIndex(root/"outputunits");
+      if(!catalog.outputUnitSha256.empty()) {
+        const auto* selected = units.selected(catalog.language);
+        if(!selected || selected->sha256!=catalog.outputUnitSha256)
+          throw std::runtime_error("selected output units differ from the native language profile");
+        }
+      nativeCatalog = std::move(catalog);
+      baseOutputUnits = std::move(units);
       }
 
     void validate(const Files& validationArchives, const LooseCheck& validateLoose) const override {
@@ -37,6 +45,10 @@ class BaseScripts final : public GameBaseContent {
 
     int language() const override {
       return nativeCatalog ? nativeCatalog->language : -1;
+      }
+
+    GothicText::Codepage textEncoding() const override {
+      return nativeCatalog ? nativeCatalog->profile->textEncoding : GothicText::Codepage::Windows1251;
       }
 
     OutputUnits::Index baseOutputUnits;
@@ -52,6 +64,12 @@ std::string_view baseFightCatalog() {
 
 const NativeBaseCatalog::Selection* baseNativeCatalog() {
   return scripts.nativeCatalog ? &*scripts.nativeCatalog : nullptr;
+  }
+
+const NativeBaseCatalog::Profile& baseStockProfile() {
+  if(!scripts.nativeCatalog)
+    throw std::runtime_error("missing native language profile");
+  return *scripts.nativeCatalog->profile;
   }
 
 const OutputUnits::Index& baseOutputUnitsIndex() {

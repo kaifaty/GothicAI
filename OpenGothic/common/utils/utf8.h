@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ascii.h"
+#include "codepage.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -91,34 +92,20 @@ inline bool isSpace(uint32_t cp) {
          cp==0x2028 || cp==0x2029 || cp==0x202f || cp==0x205f || cp==0x3000;
   }
 
-inline uint32_t windows1251Codepoint(uint8_t byte) {
-  constexpr uint16_t symbols[] = {
-    0x0402,0x0403,0x201a,0x0453,0x201e,0x2026,0x2020,0x2021,
-    0x20ac,0x2030,0x0409,0x2039,0x040a,0x040c,0x040b,0x040f,
-    0x0452,0x2018,0x2019,0x201c,0x201d,0x2022,0x2013,0x2014,
-    0xfffd,0x2122,0x0459,0x203a,0x045a,0x045c,0x045b,0x045f,
-    0x00a0,0x040e,0x045e,0x0408,0x00a4,0x0490,0x00a6,0x00a7,
-    0x0401,0x00a9,0x0404,0x00ab,0x00ac,0x00ad,0x00ae,0x0407,
-    0x00b0,0x00b1,0x0406,0x0456,0x0491,0x00b5,0x00b6,0x00b7,
-    0x0451,0x2116,0x0454,0x00bb,0x0458,0x0405,0x0455,0x0457,
-    };
-  if(byte<0x80)
-    return byte;
-  if(byte>=0xc0)
-    return 0x0410u+(byte-0xc0u);
-  return symbols[byte-0x80u];
-  }
-
-inline std::string fromWindows1251(std::string_view bytes, bool replaceUndefined=false) {
+inline std::string fromLegacy(Codepage page, std::string_view bytes, bool replaceUndefined=false) {
   std::string text;
   text.reserve(bytes.size());
   for(char ch:bytes) {
-    const auto cp = windows1251Codepoint(uint8_t(ch));
+    const auto cp = codepoint(page,uint8_t(ch));
     if(cp==0xfffd && !replaceUndefined)
-      throw std::invalid_argument("undefined Windows-1251 byte 0x98");
+      throw std::invalid_argument(page==Codepage::Windows1250 ? "undefined Windows-1250 byte" : "undefined Windows-1251 byte 0x98");
     append(text,cp);
     }
   return text;
+  }
+
+inline std::string fromWindows1251(std::string_view bytes, bool replaceUndefined=false) {
+  return fromLegacy(Codepage::Windows1251,bytes,replaceUndefined);
   }
 
 namespace Detail {

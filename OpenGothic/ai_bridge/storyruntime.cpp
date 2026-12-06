@@ -8,7 +8,8 @@
 #include "definitionjson.h"
 #include "execcore.h"
 #include "exprjson.h"
-#include "game/definitions/stockstoryprograms.h"
+#include "game/definitions/basescripts.h"
+#include "stocklanguage.h"
 #include "game/gamescript.h"
 #include "gothic.h"
 #include "resources.h"
@@ -34,7 +35,7 @@ PreparedQueries readPreparedQueries() {
   const auto graph = DefinitionJson::read(path);
   const auto& sources = at(graph,"sources");
   require(integer(at(graph,"version"))==1 &&
-          string(at(sources,"program_native_sha256"))==StockStoryPrograms::stockProgram,
+          string(at(sources,"program_native_sha256"))==baseStockProfile().gameSha256,
           "prepared story graph differs from the active stock program");
 
   const auto& functions = at(graph,"functions");

@@ -36,7 +36,7 @@
 //       The dialog line library (OU.BIN/OU.DAT) of every engine, server and storygraph choice as
 //       WorldData ZenFile records of kind cutscene_library (common/outputunits.h); the import fails
 //       when the server's native message view differs from its original scanner.
-//   content-convert outputunits-file <OU.BIN|OU.DAT> <record.json>
+//   content-convert outputunits-file <OU.BIN|OU.DAT> <record.json> [windows-1250|windows-1251]
 //       One external library to a native record, e.g. for storygraph --ou. Import only.
 //   content-convert audio|verify-audio <gothic dir> <dir>
 //       Every .WAV/.OGG request of the runtime VFS copied byte for byte (common/audiodata.h);
@@ -77,9 +77,6 @@
 
 #include "baseimport.h"
 #include "utils/utf8path.h"
-#ifdef _WIN32
-#include "utils/windowsargs.h"
-#endif
 #include "baseformat.h"
 #include "basestoreimport.h"
 #include "videodata.h"
@@ -159,6 +156,13 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#include "utils/windowsargs.h"
+// Win32 macros also expand scoped names used by ZenKit and Daedalus.
+#undef CONST
+#undef ERROR
+#endif
+
 namespace fs = std::filesystem;
 
 void runClusterLodCensus(const fs::path& world, const fs::path& output);
@@ -211,9 +215,13 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
   require(!metadata.HasMember("no_programs_fixture") && !metadata.HasMember("native_script_base"),
           "projection source must contain the program records");
   const auto index=ProgramData::readIndex(base/"programs");
-  const auto* game=index.server();
-  require(game && game->origin=="host" && game->recordSha256==StockStoryPrograms::stockProgram,
-          "projection requires the stock game program identity");
+  const auto units=OutputUnits::readIndex(base/"outputunits");
+  const auto stock=ProgramData::stockSelection(index,units);
+  require(stock.has_value(),"projection requires a supported stock game, menu and dialogue set");
+  const auto* game=stock->game;
+  const auto* sourceProfile=stock->profile;
+  if(native && sourceProfile==&NativeBaseCatalog::polish)
+    BaseStore::verifyPolishMedia(base);
 
   std::string sourceManifest;
   const auto manifest=fixtureJson(base/"base-files.json",&sourceManifest);
@@ -257,17 +265,8 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
          EffectDefinitionData::particleSection,EffectDefinitionData::readParticles);
   verify(ProgramData::visualFxProgram(index),EffectDefinitionData::stockVisualProgram,"VisualFx.dat",
          EffectDefinitionData::visualSection,EffectDefinitionData::readVisuals);
-  bool menuSelected=false;
-  for(const auto& choice:index.selections) {
-    if(choice.request!="MENU.DAT" || !choice.source)
-      continue;
-    require(index.sources[*choice.source].recordSha256==MenuDefinitions::stockProgram,
-            "projection source has a non-stock MENU.DAT selection");
-    menuSelected=true;
-    }
-  require(menuSelected,"projection source has no MENU.DAT selection");
-  bound(MenuDefinitions::section(base,MenuDefinitions::stockProgram));
-  require(MenuDefinitions::read(base,MenuDefinitions::stockProgram).menus.contains("MENU_MAIN"),
+  bound(MenuDefinitions::section(base,sourceProfile->menuSha256));
+  require(MenuDefinitions::read(base,sourceProfile->menuSha256).menus.contains("MENU_MAIN"),
           "projection source has no MENU_MAIN definition");
 
   for(const auto& [name, sha]:index.programs) {
@@ -276,7 +275,7 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
             "projection source does not bind both program record files: "+path);
     }
 
-  auto program=NpcSnapshot::load(base);
+  auto program=NpcSnapshot::readProgram(index.path(*game),game->program,game->recordSha256);
   require(program.sha256==game->recordSha256,"projection requires the stock runtime program selection");
   std::optional<NativeBaseCatalog::Selection> catalogs;
   rapidjson::Document worldPlacement;
@@ -285,17 +284,17 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
     bound(base/"definitions"/program.sha256/"routines.json");
     bound(base/"definitions"/program.sha256/"items.json");
     bound(base/"definitions"/program.sha256/"npcs.json");
-    catalogs=NativeBaseCatalog::prepare(index,OutputUnits::readIndex(base/"outputunits"));
+    catalogs=NativeBaseCatalog::prepare(index,units);
     auto script=daedalus::DaedalusScript::from_program(std::move(program.data));
     catalogs->directorFirstId=NativeBaseCatalog::prepareDirectorFirstId(script);
     catalogs->states=NativeBaseCatalog::prepareStates(script);
-    catalogs->initialState=NativeBaseCatalog::prepareInitialState(script);
-    catalogs->constants=NativeBaseCatalog::prepareConstants(script);
-    catalogs->identities=NativeBaseCatalog::prepareIdentities(script,base);
-    catalogs->routines=NativeBaseCatalog::prepareRoutines(script,base);
-    catalogs->itemCallbacks=NativeBaseCatalog::prepareItemCallbacks(script,base);
+    catalogs->initialState=NativeBaseCatalog::prepareInitialState(script,catalogs->profile->textEncoding);
+    catalogs->constants=NativeBaseCatalog::prepareConstants(script,catalogs->profile->textEncoding);
+    catalogs->identities=NativeBaseCatalog::prepareIdentities(script,base,*catalogs->profile);
+    catalogs->routines=NativeBaseCatalog::prepareRoutines(script,base,*catalogs->profile);
+    catalogs->itemCallbacks=NativeBaseCatalog::prepareItemCallbacks(script,base,*catalogs->profile);
     catalogs->npcCallbacks=NativeBaseCatalog::prepareNpcCallbacks(script);
-    catalogs->npcConstructor=NativeBaseCatalog::prepareNpcConstructor(script,base);
+    catalogs->npcConstructor=NativeBaseCatalog::prepareNpcConstructor(script,base,*catalogs->profile);
     bound(base/"definitions"/program.sha256/"placement.json");
     worldPlacement=NativeWorldPlacement::prepare(base,program.sha256,script);
     }
@@ -354,7 +353,7 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
       require(!items.items.empty() && !items.documents.empty() && !npcs.npcs.empty() && !routines.routines.empty(),
               "native base has missing gameplay definitions");
       } else if(native) {
-      RuntimeBindings::write(out,program.sha256,program.data,RuntimeBindings::collect(out,program.data));
+      RuntimeBindings::write(out,program.sha256,program.data,RuntimeBindings::collect(out,program.sha256,program.data));
       const auto file=RuntimeBindings::path(out,program.sha256);
       kept.emplace(file.lexically_relative(out).generic_string(),BaseImport::sha256File(file));
       } else {
@@ -393,11 +392,12 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
 
 BaseStore::Selection resolveNativeBase(const fs::path& gothic, const BaseImport::Files& archives,
                                       const BaseImport::Progress& progress, bool explicitBase) {
-  const BaseStore::Profile profile{.projectedOnly=true,.catalogVersion=NativeBaseCatalog::catalogVersion};
+  const BaseStore::Profile profile{.projectedOnly=true,.catalogVersion=NativeBaseCatalog::catalogVersion,
+                                   .oldestCatalogVersion=explicitBase ? NativeBaseCatalog::oldestCatalogVersion : NativeBaseCatalog::catalogVersion};
   if(explicitBase)
     return BaseStore::resolve(gothic,archives,progress,{},profile);
 
-  // Settings-only launches can supply the fingerprint of the ready combined base.
+  // Reuse a catalog pinned by fingerprint or still matching the installation snapshot.
   try {
     return BaseStore::resolve(gothic,archives,progress,{},profile);
     }
@@ -579,6 +579,19 @@ int selfTest() {
   rejected = false;
   try { FontData::readFont(file); } catch(const std::exception&) { rejected = true; }
   require(rejected,"unsupported font record version must be rejected");
+
+  const auto media=dir/"mixed-polish-media";
+  fs::create_directories(media/"fonts");
+  std::ofstream(media/"fonts/fonts.json") << R"({"fonts":{"FONT_OLD_10_WHITE.FNT":"FONT_OLD_10_WHITE.FNT.json"}})";
+  asset::Font foreignFont;
+  foreignFont.name="FONT_OLD_10_WHITE.TGA";
+  foreignFont.height=18;
+  foreignFont.glyphs.resize(256);
+  FontData::writeFont(foreignFont,foreignFont.name,media/"fonts/FONT_OLD_10_WHITE.FNT.json");
+  std::string reason;
+  try { BaseStore::verifyPolishMedia(media); } catch(const std::runtime_error& e) { reason=e.what(); }
+  require(reason.find("incompatible media: fonts/FONT_OLD_10_WHITE.FNT.bin")!=std::string::npos,
+          "Polish font selection accepted another glyph table under the original name");
   }
 
   // A program record: generated name, raw string bytes with \0 and \xFF, float bits (NaN payload,
@@ -669,8 +682,9 @@ int selfTest() {
     b->name = std::move(name); b->block = inner;
     return b;
     };
-  const std::string nestedText = "\x98 nested\xA0";
-  auto shared = block("DIA_B_NESTED",atomic(msg(nestedText,"DIA_B_NESTED_01_01.WAV")));
+  const std::string nestedBytes = "\x98\xB9 nested\xA0";
+  const std::string nestedText = "�№ nested\xC2\xA0";
+  auto shared = block("DIA_B_NESTED",atomic(msg(nestedBytes,"DIA_B_NESTED_01_01.WAV")));
   auto library = std::make_shared<zenkit::CutsceneLibrary>();
   library->blocks = {block("DIA_C_02_01",atomic(msg(std::string("c\0d",3),"DIA_C_02_01.WAV"))),
                      block("DIA_A_01_01",atomic(msg("first","DIA_A_01_01.WAV"))),
@@ -688,7 +702,7 @@ int selfTest() {
   const auto ouFile = dir/"OU.BIN";
   gothicglb::writeFile(ouFile,bytes.data(),bytes.size());
   WorldData::ZenFile own;
-  WorldData::loadCutsceneLibrary(bytes,{"OU.BIN",bytes.size(),worldChunkCrc32(bytes.data(),bytes.size())},own);
+  WorldData::loadCutsceneLibrary(bytes,{"OU.BIN",bytes.size(),worldChunkCrc32(bytes.data(),bytes.size())},own,GothicText::Codepage::Windows1251);
   const auto names = [](const std::vector<std::shared_ptr<asset::CutsceneBlock>>& blocks) {
     std::string out;
     for(const auto& b:blocks) out += b->name+";";
@@ -722,6 +736,9 @@ int selfTest() {
   require(BaseImport::convertOutputUnitsFile(ouFile,dir/"ou-file.json")==0 &&
           WorldData::compareZen(own,OutputUnits::readLibrary(dir/"ou-file.json")).empty(),
           "one-file conversion must give the same record");
+  require(BaseImport::convertOutputUnitsFile(ouFile,dir/"ou-file-pl.json",GothicText::Codepage::Windows1250)==0 &&
+          OutputUnits::messagesInArchiveOrder(OutputUnits::readLibrary(dir/"ou-file-pl.json")).back()->text=="�ą nested\xC2\xA0",
+          "Polish single-file OU conversion must decode Windows-1250 before serializing Unicode");
   fs::resize_file(record,fs::file_size(record)-2);
   rejected = false;
   try { OutputUnits::readLibrary(record); } catch(const std::exception&) { rejected = true; }
@@ -1117,20 +1134,58 @@ int selfTest() {
   // Native catalog selection keeps the matching locale and the selected fight identity.
   {
   ProgramData::Index programs;
-  programs.sources.resize(3);
+  programs.sources.resize(4);
   programs.sources[0].recordSha256=StockStoryPrograms::stockProgram;
   programs.sources[1].recordSha256=MenuDefinitions::stockProgram;
   programs.sources[2].recordSha256=BaseImport::sha256("synthetic fight tactics");
+  programs.sources[3].recordSha256=BaseImport::sha256("unrelated menu");
   programs.vfs.emplace("FIGHT.DAT",2);
   programs.selections={
     {"GOTHIC.DAT",-1,{}, {},0},
+    {"MENU.DAT",-1,{}, {},3},
     {"GOTHIC.DAT", 3,{}, {},0},
     {"MENU.DAT",3,{}, {},1},
     };
   OutputUnits::Index units;
   units.sources.resize(1);
+  units.sources[0].sha256=NativeBaseCatalog::russian.outputUnitSha256;
+  units.selections.push_back({-1,{}, {}, {},0});
   units.selections.push_back({3,{}, {}, {},0});
   auto expectedCatalog=NativeBaseCatalog::prepare(programs,units);
+  {
+  const auto& pl=NativeBaseCatalog::polish;
+  const auto& ru=NativeBaseCatalog::russian;
+  units.sources[0].sha256=pl.outputUnitSha256;
+  require(!ProgramData::stockSelection(programs,units),"Russian programs accepted Polish dialogue");
+  programs.sources[0].recordSha256=pl.gameSha256;
+  require(!ProgramData::stockSelection(programs,units),"Polish game accepted a Russian menu");
+  programs.sources[1].recordSha256=pl.menuSha256;
+  const auto polish=NativeBaseCatalog::prepare(programs,units);
+  require(polish.profile==&pl && polish.language==3 && polish.profile->textEncoding==GothicText::Codepage::Windows1250,
+          "Polish programs and dialogue select Windows-1250");
+  units.sources[0].sha256=ru.outputUnitSha256;
+  require(!ProgramData::stockSelection(programs,units),"Polish programs accepted Russian dialogue");
+  units.sources[0].sha256=BaseImport::sha256("unverified Polish dialogue");
+  require(!ProgramData::stockSelection(programs,units),"Polish programs accepted unknown dialogue");
+  programs.sources[0].recordSha256=ru.gameSha256;
+  programs.sources[1].recordSha256=ru.menuSha256;
+  }
+  units.sources[0].sha256=BaseImport::sha256("custom Russian dialogue");
+  const auto custom=NativeBaseCatalog::prepare(programs,units);
+  require(custom.profile==&NativeBaseCatalog::russian && custom.outputUnitSha256==units.sources[0].sha256,
+          "native catalog preserves custom output units for the original Russian DAT pair");
+  for(auto* identity : {&programs.sources[0].recordSha256,&programs.sources[1].recordSha256}) {
+    auto savedIdentity=*identity;
+    *identity=BaseImport::sha256("unregistered localization");
+    bool accepted=false;
+    try {
+      (void)NativeBaseCatalog::prepare(programs,units);
+      accepted=true;
+      }
+    catch(const std::runtime_error&) {}
+    require(!accepted,"native catalog accepted a mixed game, menu and dialogue set");
+    *identity=std::move(savedIdentity);
+    }
   expectedCatalog.directorFirstId=502;
   expectedCatalog.states={
     {7,"ZS_TEST",8,9},
@@ -1143,7 +1198,7 @@ int selfTest() {
   expectedCatalog.initialState={
     {20,"INTS",std::vector<int32_t>{0,-1,12}},
     {21,"REALS",std::vector<float>{-0.f,1.25f}},
-    {22,"STRINGS",std::vector<std::string>{"",std::string("text\xFF",5)}},
+    {22,"STRINGS",std::vector<std::string>{"","Miłość"}},
     {23,"ACTOR",NativeBaseCatalog::Alias::Npc},
     {24,"ITEM",NativeBaseCatalog::Alias::Item},
     };
@@ -1159,9 +1214,17 @@ int selfTest() {
   expectedCatalog.npcConstructor.members={{"C_NPC.ID",{450,1,ConstructorType::Integer}}};
   expectedCatalog.npcConstructor.calls={{"CREATEINVITEM",{451,false,{ConstructorType::Instance,ConstructorType::Integer}}}};
   const auto output=dir/"native-catalog";
+  auto plCatalog=expectedCatalog;
+  plCatalog.profile=&NativeBaseCatalog::polish;
+  plCatalog.outputUnitSha256=plCatalog.profile->outputUnitSha256;
+  NativeBaseCatalog::write(output,plCatalog);
+  const auto restored=NativeBaseCatalog::read(output);
+  require(restored.profile==plCatalog.profile && restored.outputUnitSha256==plCatalog.outputUnitSha256,
+          "Polish catalog provenance round trip");
   NativeBaseCatalog::write(output,expectedCatalog);
   const auto catalog=NativeBaseCatalog::read(output);
-  require(catalog.fight==programs.sources[2].recordSha256 && catalog.language==3 && catalog.states==expectedCatalog.states &&
+  require(catalog.profile==expectedCatalog.profile && catalog.outputUnitSha256==expectedCatalog.outputUnitSha256 &&
+          catalog.fight==programs.sources[2].recordSha256 && catalog.language==3 && catalog.states==expectedCatalog.states &&
           catalog.directorFirstId==expectedCatalog.directorFirstId &&
           catalog.initialState==expectedCatalog.initialState && catalog.identities==expectedCatalog.identities &&
           catalog.constants==expectedCatalog.constants && catalog.routines==expectedCatalog.routines &&
@@ -1171,6 +1234,25 @@ int selfTest() {
           "native catalog identities, language, NPC phases, constants, routines, callbacks, constructors and initial state round trip");
   const auto stateFile=NativeBaseCatalog::section(output);
   auto invalid=DefinitionJson::read(stateFile);
+  {
+  invalid["text_encoding"].SetString("windows-1250");
+  DefinitionJson::write(stateFile,invalid);
+  bool accepted=false;
+  try {
+    (void)NativeBaseCatalog::read(output);
+    accepted=true;
+    }
+  catch(const std::runtime_error&) {}
+  require(!accepted,"native catalog accepted a code page belonging to a different profile");
+  for(const auto field : {"profile","text_encoding","game_sha256","menu_sha256","output_units_sha256"})
+    invalid.RemoveMember(field);
+  invalid["version"].SetInt(9);
+  DefinitionJson::write(stateFile,invalid);
+  const auto previous=NativeBaseCatalog::read(output);
+  require(previous.outputUnitSha256.empty() && previous.profile==catalog.profile && previous.initialState==catalog.initialState,"legacy v9 UTF-8 text and profile");
+  NativeBaseCatalog::write(output,catalog);
+  invalid=DefinitionJson::read(stateFile);
+  }
   invalid["npc_states"][0][2].SetNull();
   DefinitionJson::write(stateFile,invalid);
   bool rejected=false;
@@ -1358,8 +1440,15 @@ int main(int argc, char** argv) {
       return BaseImport::convertPrograms(path(1),path(2),args[0]=="verify-programs");
     if(args.size()==3 && (args[0]=="outputunits" || args[0]=="verify-outputunits"))
       return BaseImport::convertOutputUnits(path(1),path(2),args[0]=="verify-outputunits");
-    if(args.size()==3 && args[0]=="outputunits-file")
-      return BaseImport::convertOutputUnitsFile(path(1),path(2));
+    if((args.size()==3 || args.size()==4) && args[0]=="outputunits-file") {
+      std::optional<GothicText::Codepage> encoding;
+      if(args.size()==4) {
+        if(args[3]=="windows-1250") encoding=GothicText::Codepage::Windows1250;
+        else if(args[3]=="windows-1251") encoding=GothicText::Codepage::Windows1251;
+        else throw std::runtime_error("outputunits-file expects windows-1250 or windows-1251");
+        }
+      return BaseImport::convertOutputUnitsFile(path(1),path(2),encoding);
+      }
     if(args.size()==3 && (args[0]=="audio" || args[0]=="verify-audio"))
       return BaseImport::convertAudio(path(1),path(2),args[0]=="verify-audio");
     if(args.size()==3 && (args[0]=="music" || args[0]=="verify-music"))
@@ -1428,7 +1517,7 @@ int main(int argc, char** argv) {
                  "       content-convert npc-snapshot|verify-npc-snapshot <ready base> <dir>\n"
                  "       content-convert programs|verify-programs <gothic dir> <dir>\n"
                  "       content-convert outputunits|verify-outputunits <gothic dir> <dir>\n"
-                 "       content-convert outputunits-file <OU.BIN|OU.DAT> <record.json>\n"
+                 "       content-convert outputunits-file <OU.BIN|OU.DAT> <record.json> [windows-1250|windows-1251]\n"
                  "       content-convert audio|verify-audio <gothic dir> <dir>\n"
                  "       content-convert music|verify-music <gothic dir> <dir>\n"
                  "       content-convert videos|verify-videos <gothic dir> <dir>\n"

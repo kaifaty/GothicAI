@@ -29,7 +29,9 @@ static ExprP make(Expr&& e) {
     case Expr::Sym:     k = "y:" + e.name; break;
     case Expr::Param:   k = "p:" + std::to_string(e.index); break;
     case Expr::Local:   k = "l:" + e.name; break;
-    case Expr::Call:    k = (e.datOutputKey ? "c/dat:" : "c:") + e.name; break;
+    case Expr::Call:
+      k = (e.outputKeyEncoding==GothicText::Codepage::Windows1250 ? "c/1250:" : e.outputKeyEncoding ? "c/dat:" : "c:") + e.name;
+      break;
     case Expr::Fn:      k = "F:" + e.name; break;
     case Expr::Op:      k = "o:" + e.name; break;
     case Expr::Cases:   k = "k:"; break;
@@ -89,7 +91,7 @@ std::string storygraph::ident(std::string_view name) {
   return r;
   }
 
-std::string storygraph::datResourceKey(std::string_view utf8) {
+std::string storygraph::datResourceKey(std::string_view utf8, GothicText::Codepage encoding) {
   if(!GothicText::valid(utf8))
     throw std::invalid_argument("invalid UTF-8 in a DAT resource key");
   std::string bytes;
@@ -101,10 +103,10 @@ std::string storygraph::datResourceKey(std::string_view utf8) {
       continue;
       }
     uint16_t byte = 0x80;
-    while(byte<=0xff && GothicText::windows1251Codepoint(uint8_t(byte))!=cp)
+    while(byte<=0xff && GothicText::codepoint(encoding,uint8_t(byte))!=cp)
       ++byte;
-    if(byte>0xff)
-      throw std::invalid_argument("character outside Windows-1251 in a DAT resource key");
+    if(byte>0xff || (cp==0xfffd && encoding==GothicText::Codepage::Windows1250))
+      throw std::invalid_argument("character without a unique byte in the DAT resource key encoding");
     bytes.push_back(char(byte));
     }
   return bytes;
@@ -217,12 +219,12 @@ ExprP ex::param(int32_t i) {
   return make(std::move(e));
   }
 
-ExprP ex::call(std::string name, std::vector<ExprP> args, bool datOutputKey) {
+ExprP ex::call(std::string name, std::vector<ExprP> args, std::optional<GothicText::Codepage> outputKeyEncoding) {
   Expr e;
   e.kind = Expr::Call;
   e.name = std::move(name);
   e.args = std::move(args);
-  e.datOutputKey = datOutputKey;
+  e.outputKeyEncoding = outputKeyEncoding;
   return make(std::move(e));
   }
 ExprP ex::fn  (std::string name, std::vector<ExprP> args) { return make(Expr::Fn,   std::move(name), std::move(args)); }

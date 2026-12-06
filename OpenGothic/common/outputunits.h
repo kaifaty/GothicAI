@@ -62,6 +62,7 @@ struct Index {
   const Source* findHost(std::string_view relativePath) const;
   // The file server/src/gothic_ai/gamedata/ou.py find_ou_file selects; nullptr when there is none.
   const Source* serverOuPy() const;
+  const Source* selected(int language) const;
   // The record file of a library source; throws for a skipped source.
   std::filesystem::path path(const Source& source) const;
   };

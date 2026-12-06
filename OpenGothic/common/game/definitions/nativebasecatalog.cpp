@@ -15,6 +15,10 @@ namespace {
 using namespace DefinitionJson;
 
 constexpr std::string_view format = "gothic-native-base-catalog";
+std::string_view encodingName(GothicText::Codepage encoding) {
+  return encoding==GothicText::Codepage::Windows1250 ? "windows-1250" : "windows-1251";
+  }
+
 uint32_t number(const Json& value) {
   require(value.IsUint(),"expected a native catalog uint32");
   return value.GetUint();
@@ -137,6 +141,8 @@ void validateValues(const NativeBaseCatalog::InitialValue& values,bool allowAlia
   }
 
 void validate(const NativeBaseCatalog::Selection& selection) {
+  require(selection.profile && NativeBaseCatalog::gameProfile(selection.profile->gameSha256)==selection.profile,
+          "unknown native base language profile");
   require(selection.fight.size()==64 && std::ranges::all_of(selection.fight,[](char c) {
     return (c>='0' && c<='9') || (c>='a' && c<='f');
     }),"invalid fight catalog identity");
@@ -258,11 +264,28 @@ std::filesystem::path NativeBaseCatalog::section(const std::filesystem::path& ba
 NativeBaseCatalog::Selection NativeBaseCatalog::read(const std::filesystem::path& base) {
   const auto file = section(base);
   try {
-    const auto doc = DefinitionJson::read(file);
+    auto doc = DefinitionJson::read(file);
+    require(doc.IsObject() && doc.HasMember("version"),"missing native catalog version");
+    const auto version=integer(doc["version"]);
+    require(version>=oldestCatalogVersion && version<=catalogVersion,"unsupported native base catalog");
+    Selection selection;
+    if(version>=10) {
+      constexpr const char* profileFields[]={"profile","text_encoding","game_sha256","menu_sha256","output_units_sha256"};
+      for(const auto field : profileFields)
+        require(doc.HasMember(field),"missing native catalog field "+std::string(field));
+      const auto* profile=gameProfile(string(doc["game_sha256"]));
+      require(profile && profile->menuSha256==string(doc["menu_sha256"]) &&
+              profile->name==string(doc["profile"]) && encodingName(profile->textEncoding)==string(doc["text_encoding"]),
+              "unsupported or mismatched native language profile");
+      selection.profile=profile;
+      selection.outputUnitSha256=string(doc["output_units_sha256"]);
+      require(matchesOutputUnits(*profile,selection.outputUnitSha256),"output units differ from native language profile");
+      for(const auto field : profileFields)
+        doc.RemoveMember(field);
+      }
     object(doc,{"format","version","fight_catalog","language","director_first_id","npc_states","initial_session_state",
                 "npc_archetypes","item_archetypes","dialog_infos","named_constants","routines","item_callbacks","npc_callbacks","npc_constructor"});
-    require(string(doc["format"])==format && (integer(doc["version"])==oldestCatalogVersion || integer(doc["version"])==catalogVersion),"unsupported native base catalog");
-    Selection selection;
+    require(string(doc["format"])==format,"unsupported native base catalog");
     selection.fight=string(doc["fight_catalog"]);
     selection.language=integer(doc["language"]);
     selection.directorFirstId=number(doc["director_first_id"]);
@@ -278,7 +301,7 @@ NativeBaseCatalog::Selection NativeBaseCatalog::read(const std::filesystem::path
     selection.initialState.reserve(initialState.Size());
     for(const auto& row : initialState.GetArray()) {
       require(row.IsArray() && row.Size()==4,"invalid initial state row");
-      selection.initialState.push_back({number(row[0]),bytes(row[1]),readInitialValue(string(row[2]),row[3],doc["version"]==oldestCatalogVersion)});
+      selection.initialState.push_back({number(row[0]),bytes(row[1]),readInitialValue(string(row[2]),row[3],version==oldestCatalogVersion)});
       }
     selection.identities={
       readIdentities(doc["npc_archetypes"]),
@@ -290,7 +313,7 @@ NativeBaseCatalog::Selection NativeBaseCatalog::read(const std::filesystem::path
     for(const auto& row : constants.GetArray()) {
       require(row.IsArray() && row.Size()==4,"invalid named constant row");
       auto name=bytes(row[1]);
-      Constant value{number(row[0]),readInitialValue(string(row[2]),row[3],doc["version"]==oldestCatalogVersion)};
+      Constant value{number(row[0]),readInitialValue(string(row[2]),row[3],version==oldestCatalogVersion)};
       require(selection.constants.emplace(std::move(name),std::move(value)).second,"duplicate named constant");
       }
     selection.routines=readIdentities(doc["routines"]);
@@ -317,10 +340,16 @@ const NativeBaseCatalog::Constant* NativeBaseCatalog::findConstant(const Selecti
 
 void NativeBaseCatalog::write(const std::filesystem::path& base, const Selection& selection) {
   validate(selection);
+  require(matchesOutputUnits(*selection.profile,selection.outputUnitSha256),"output units differ from native language profile");
   rapidjson::Document doc(rapidjson::kObjectType);
   auto& alloc = doc.GetAllocator();
   put(doc,"format",text(format,alloc),alloc);
   put(doc,"version",Json(catalogVersion),alloc);
+  put(doc,"profile",text(selection.profile->name,alloc),alloc);
+  put(doc,"text_encoding",text(encodingName(selection.profile->textEncoding),alloc),alloc);
+  put(doc,"game_sha256",text(selection.profile->gameSha256,alloc),alloc);
+  put(doc,"menu_sha256",text(selection.profile->menuSha256,alloc),alloc);
+  put(doc,"output_units_sha256",text(selection.outputUnitSha256,alloc),alloc);
   put(doc,"fight_catalog",text(selection.fight,alloc),alloc);
   put(doc,"language",Json(selection.language),alloc);
   put(doc,"director_first_id",Json(selection.directorFirstId),alloc);

@@ -1,4 +1,5 @@
 #include "resources.h"
+#include "gamebasecontent.h"
 #include "gameservices.h"
 #include "resources_internal.h"
 #include "loadprobe.h"
@@ -54,6 +55,7 @@
 #include "graphics/material.h"
 #include "utils/fileext.h"
 #include "utils/gthfont.h"
+#include "utils/utf8.h"
 
 #include "contentcensus.h"
 #include "gltfmesh.h"
@@ -1407,7 +1409,9 @@ GthFont &Resources::implLoadFont(std::string_view name, FontType type, const flo
     throw;
     }
   const auto* texture = Resources::loadTexture(tex);
-  auto ptr   = std::make_unique<GthFont>(std::move(data),texture,color);
+  const auto* game = GameBaseContent::inst();
+  const auto codepage = game ? game->textEncoding() : GothicText::Codepage::Windows1251;
+  auto ptr = std::make_unique<GthFont>(data,codepage,texture,color);
   std::filesystem::path atlas;
   {
     std::lock_guard lock(sync);

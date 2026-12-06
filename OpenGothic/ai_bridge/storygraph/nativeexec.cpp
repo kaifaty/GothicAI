@@ -401,8 +401,8 @@ std::optional<NativeInterpreter::Item> NativeInterpreter::call(const Expr& e) {
     std::string error;
     if(e.name=="AI_OUTPUT" && args.size()==3 && args[2].type==NativeValue::Str) {
       auto& key = args[2].s;
-      if(e.datOutputKey)
-        key = datResourceKey(key);
+      if(e.outputKeyEncoding)
+        key = datResourceKey(key,*e.outputKeyEncoding);
       else if(std::any_of(key.begin(),key.end(),[](char c) { return uint8_t(c)>=0x80; }))
         host.resolveOutputKey(key,false);
       }
