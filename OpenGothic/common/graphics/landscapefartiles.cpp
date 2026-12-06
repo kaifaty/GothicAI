@@ -56,7 +56,24 @@ FarTileMode evaluateFarTileMode(FarTileMode previous,
   return d<=limit ? FarTileMode::Detail : FarTileMode::FarTile;
   }
 
+bool farTileSwapReady(std::span<const FarTileChildState> children) {
+  for(const auto& c : children)
+    if(!c.outside && !c.ready)
+      return false;
+  return true;
+  }
+
 bool LandscapeFarTiles::enabled() {
+  // L0-only reference captures (OPENGOTHIC_CLUSTER_LOD_PX=0) win over everything, an explicit
+  // OPENGOTHIC_FAR_TILES=1 included: simplified tiles must never reach an L0 reference image.
+  const char* px = std::getenv("OPENGOTHIC_CLUSTER_LOD_PX");
+  if(px!=nullptr && *px!='\0') {
+    char* end = nullptr;
+    const float v = std::strtof(px,&end);
+    if(end!=px && (*end=='\0') && v<=0.f)
+      return false;
+    }
+
   bool explicitFlag = false;
   if(envFlag("OPENGOTHIC_FAR_TILES",explicitFlag))
     return explicitFlag;
@@ -71,15 +88,6 @@ bool LandscapeFarTiles::enabled() {
   if((clod==nullptr || *clod=='\0') && Settings::has("INTERNAL","clusterLod") &&
      Settings::getI("INTERNAL","clusterLod")==0)
     return false;
-
-  // Protect L0-only reference captures (OPENGOTHIC_CLUSTER_LOD_PX=0).
-  const char* px = std::getenv("OPENGOTHIC_CLUSTER_LOD_PX");
-  if(px!=nullptr && *px!='\0') {
-    char* end = nullptr;
-    const float v = std::strtof(px,&end);
-    if(end!=px && (*end=='\0') && v<=0.f)
-      return false;
-    }
 
   return true;
   }

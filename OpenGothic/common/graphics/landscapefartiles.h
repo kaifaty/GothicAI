@@ -43,6 +43,18 @@ FarTileMode evaluateFarTileMode(FarTileMode previous,
                                 const Tempest::Vec3& hero, const Tempest::Vec3& camera,
                                 const FarTileHysteresis& cfg = {});
 
+// One detail cell of a far tile as the swap sees it: Outside cells do not count, the others must be
+// published (or have failed and so fall back) before the tile may go.
+struct FarTileChildState {
+  bool outside = false;
+  bool ready   = false;
+  };
+
+// A live far tile gives way to its detail cells only when every cell that is not Outside is ready,
+// Far ones included: Near cells publish first, so releasing on them alone would show holes where
+// the remaining Far cells are still packing (Codex review of #2055).
+bool farTileSwapReady(std::span<const FarTileChildState> children);
+
 class LandscapeFarTiles final {
   public:
     static constexpr uint32_t NoTile = 0xFFFFFFFFu;

@@ -271,7 +271,7 @@ int build(const fs::path& baseArg, const fs::path& outArg, int subdivide, int me
                   << " vertices, max_err " << std::fixed << std::setprecision(3) << col.maxErrorCm
                   << " cm, " << col.bytes << " bytes (" << std::setprecision(1) << col.ms << " ms)" << std::endl;
         }
-      if(buildFarTiles && subdivide>0) {
+      if(buildFarTiles) {
         FarTileBuildOptions fopts;
         const auto ft = cookFarTileBundle(out/"worlds"/c.name,{},{},fopts);
         std::cout << c.name << " fartiles.wft: " << ft.tileCount << " tiles (" << ft.cellCount << " cells), "

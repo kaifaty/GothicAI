@@ -92,6 +92,7 @@ for entry in json.loads((world / 'world.json').read_text())['chunks']:
     (out / file).with_suffix('.wcb').write_bytes(data)
     index.update(data)
 (out / 'cloth.wcl').write_bytes(b'WCL' + index.digest())
+(out / 'fartiles.wft').write_bytes(b'WFT' + index.digest())
 (out / 'chunks.wci').write_bytes(b'WCI' + index.digest())
 '''
 

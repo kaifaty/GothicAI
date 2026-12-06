@@ -287,6 +287,17 @@ void testBuildAndBoundaries() {
   require(threw, "checkFarTileBundle must reject mismatched indexSha256");
   }
 
+  {
+  // A chunk GLB changed after cooking (same totals, other length): the cell reads its current GLB,
+  // so the tiles cooked from the old geometry must not be used.
+  auto staleSet = set;
+  staleSet.stale = "0_0.glb had 10 bytes at world load, the index lists the cell with a GLB of 9 bytes";
+  bool threw = false;
+  try { checkFarTileBundle(hdrDisk,staleSet); }
+  catch(const std::exception&) { threw = true; }
+  require(threw, "checkFarTileBundle must reject a cooked set with a stale chunk");
+  }
+
   // Verify corrupted bytes are rejected cleanly.
   {
   auto bad = bytes1;
@@ -361,7 +372,25 @@ void testHysteresisAndKillSwitches() {
   setEnvVar("OPENGOTHIC_CLUSTER_LOD_PX", "0");
   require(!LandscapeFarTiles::enabled(), "OPENGOTHIC_CLUSTER_LOD_PX=0 must disable far tiles for L0 masks");
 
+  setEnvVar("OPENGOTHIC_FAR_TILES", "1");
+  require(!LandscapeFarTiles::enabled(),
+          "OPENGOTHIC_CLUSTER_LOD_PX=0 must win over explicit OPENGOTHIC_FAR_TILES=1 (L0 reference captures)");
+
+  setEnvVar("OPENGOTHIC_FAR_TILES", nullptr);
   setEnvVar("OPENGOTHIC_CLUSTER_LOD_PX", nullptr);
+  }
+
+void testSwapWaitsForEveryCell() {
+  using S = FarTileChildState;
+  // Near cells published, a Far cell still packing: the tile must stay (no holes).
+  const S nearDoneFarPending[] = {{false,true},{false,true},{false,false},{true,false}};
+  require(!farTileSwapReady(nearDoneFarPending), "tile must stay while any non-Outside cell is unpublished");
+  // Every non-Outside cell ready (failed cells count as ready): swap.
+  const S allReady[] = {{false,true},{false,true},{true,false},{true,false}};
+  require(farTileSwapReady(allReady), "tile must give way when every non-Outside cell is ready");
+  // Only Outside cells: nothing to wait for.
+  const S allOutside[] = {{true,false},{true,false}};
+  require(farTileSwapReady(allOutside), "Outside cells must not hold the tile");
   }
 
 }
@@ -370,6 +399,7 @@ int main() {
   try {
     testBuildAndBoundaries();
     testHysteresisAndKillSwitches();
+    testSwapWaitsForEveryCell();
     std::cout << "gothic-fartiles-contract: OK\n";
     return 0;
     }
