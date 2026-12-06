@@ -9,7 +9,7 @@
 #include "utils/string_frm.h"
 
 SoundFx::SoundVar::SoundVar(const Def::SoundEffect& sfx, Tempest::Sound &&snd)
-  :snd(std::move(snd)),vol(float(sfx.vol)/127.f),loop(sfx.loop){
+  :snd(std::move(snd)),vol(float(sfx.vol)/127.f),loop(sfx.loop!=0){
   }
 
 SoundFx::SoundVar::SoundVar(const float vol, Tempest::Sound &&snd)
@@ -18,6 +18,8 @@ SoundFx::SoundVar::SoundVar(const float vol, Tempest::Sound &&snd)
 
 SoundFx::SoundFx(std::string_view s) {
   debugName = std::string(s);
+  if(s.empty())
+    return;
   implLoad(s);
   if(inst.size()!=0)
     return;
@@ -26,15 +28,27 @@ SoundFx::SoundFx(std::string_view s) {
   for(auto& i:name)
     i = GothicText::asciiUpper(i);
 
-  implLoad(name);
-  if(inst.size()!=0)
-    return;
+  if(name!=s) {
+    implLoad(name);
+    if(inst.size()!=0)
+      return;
+    }
 
-  if(name.rfind(".WAV")==name.size()-4) {
-    auto snd = Resources::loadSoundBuffer(name);
-    if(snd.isEmpty())
-      Tempest::Log::d("unable to load sound fx: ",name); else
-      inst.emplace_back(1.f,std::move(snd));
+  const auto slash  = s.find_last_of("/\\");
+  const auto base   = (slash==std::string_view::npos) ? s : s.substr(slash+1);
+  const bool isWav  = name.size()>=4 && name.compare(name.size()-4, 4, ".WAV")==0;
+  const bool isOgg  = name.size()>=4 && name.compare(name.size()-4, 4, ".OGG")==0;
+  const bool noExt  = base.find('.')==std::string_view::npos;
+
+  if(isWav || isOgg || noExt) {
+    auto snd = Resources::loadSoundBuffer(s);
+    if(!snd.isEmpty()) {
+      inst.emplace_back(127.f,std::move(snd));
+      } else if(name!=s) {
+      auto upperSnd = Resources::loadSoundBuffer(name);
+      if(!upperSnd.isEmpty())
+        inst.emplace_back(127.f,std::move(upperSnd));
+      }
     }
 
   if(inst.size()==0)

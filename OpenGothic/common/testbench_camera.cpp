@@ -977,13 +977,13 @@ bool cameraCommand(const CameraContext& ctx,const std::string& line,const std::v
     bool on = true;
     if(a[1]=="default") {
       Renderer::benchSkinSss         = -1;
-      Renderer::benchSkinSssWidthCm  = 2.6f;
-      Renderer::benchSkinSssStrength = 1.f;
+      Renderer::benchSkinSssWidthCm  = SkinSss::DefaultWidthCm;
+      Renderer::benchSkinSssStrength = SkinSss::DefaultStrength;
       }
     else if(SkinSss::parseSwitch(a[1], on)) {
       Renderer::benchSkinSss         = on ? 1 : 0;
-      Renderer::benchSkinSssWidthCm  = a.size()>2 ? std::clamp(num(a, 2, 2.6f), 0.2f, 6.0f) : 2.6f;
-      Renderer::benchSkinSssStrength = a.size()>3 ? std::clamp(num(a, 3, 1.f), 0.f, 2.f) : 1.f;
+      Renderer::benchSkinSssWidthCm  = a.size()>2 ? std::clamp(num(a, 2, SkinSss::DefaultWidthCm), 0.2f, 6.0f) : SkinSss::DefaultWidthCm;
+      Renderer::benchSkinSssStrength = a.size()>3 ? std::clamp(num(a, 3, SkinSss::DefaultStrength), 0.f, 2.f) : SkinSss::DefaultStrength;
       }
     }
   else if(c=="rain" && a.size()>1) {

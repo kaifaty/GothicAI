@@ -29,7 +29,7 @@ set(BASE_SOURCES
   common/import/tradeinventorydata.cpp common/game/definitions/tradeinventorydata.cpp
   common/import/stockstoryprograms.cpp common/game/definitions/symbolcatalog.cpp
   common/import/deathtrophydefinitions.cpp common/game/definitions/deathtrophydefinitions.cpp
-  common/dmusic/directmusicimport.cpp common/dmusic/dlsruntime.cpp common/dmusic/styleruntime.cpp common/dmusic/waveruntime.cpp)
+  common/dmusic/directmusic.cpp common/dmusic/directmusicimport.cpp common/dmusic/dlsruntime.cpp common/dmusic/mixer.cpp common/dmusic/music.cpp common/dmusic/patternlist.cpp common/dmusic/styleruntime.cpp common/dmusic/waveruntime.cpp common/import/musicrender.cpp)
 set(BASE_NATIVE_IO
   lib/Tempest/Engine/io/rfile.cpp lib/Tempest/Engine/io/idevice.cpp lib/Tempest/Engine/utility/dir.cpp
   lib/Tempest/Engine/utility/textcodec.cpp lib/Tempest/Engine/exceptions/exception.cpp
@@ -58,7 +58,7 @@ list(APPEND BASE_FORMAT_INPUTS ${BASE_SOURCES} ${BASE_NATIVE_IO}
   common/gothicglb.h common/gltfmesh.h common/utils/fileutil.h common/dmusic/sourcefile.h common/dmusic/riff.h common/dmusic/segment.h
   common/dmusic/track.h common/dmusic/style.h common/dmusic/band.h common/dmusic/reference.h common/dmusic/info.h common/dmusic/pattern.h
   common/dmusic/structs.h common/dmusic/dlscollection.h common/dmusic/wave.h common/dmusic/soundfont.h common/dmusic/hydra.h
-  common/musicdata.h common/dmusic/musicrecord.h common/musicnative.h lib/TinySoundFont/tsf.h lib/Tempest/Engine/sound/sound.h
+  common/musicdata.h common/dmusic/musicrecord.h common/dmusic/directmusic.h common/dmusic/mixer.h common/dmusic/music.h common/dmusic/patternlist.h common/import/musicrender.h common/musicnative.h lib/TinySoundFont/tsf.h lib/Tempest/Engine/sound/sound.h
   lib/Tempest/Engine/include/Tempest/Sound lib/Tempest/Engine/include/Tempest/MemReader lib/Tempest/Engine/include/Tempest/MemWriter
   lib/Tempest/Engine/include/Tempest/ODevice lib/Tempest/Engine/include/Tempest/Log
   lib/Tempest/Engine/system/platform.h lib/Tempest/Engine/include/Tempest/File lib/Tempest/Engine/include/Tempest/Dir

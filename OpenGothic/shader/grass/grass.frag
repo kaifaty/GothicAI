@@ -40,7 +40,7 @@ layout(location = 3) in vec3 inPrevStatic;
 layout(location = 4) in vec3 inPrevDelta;
 layout(location = 5) in vec3 inRoot;      // on a ground with its own layers: the sward under the root
 #if defined(GRASS_PLAIN)
-layout(location = 6) in vec4  inBlade;    // x: atlas U, y: t along blade, z: side (-0.5..+0.5), w: tex enabled
+layout(location = 6) in vec4  inBlade;    // x: side*uvW (projective), y: t along blade, z: uvW, w: stripIdx+1 (0=procedural)
 #else
 layout(location = 6) in vec4  inEar;      // ear/procedural flora, or 3D flora atlas (x=U, y=V, z=2.0, w=species)
 #endif
@@ -74,10 +74,12 @@ void main() {
   color = inColor.a>0.5 ? mix(inRoot*root, inColor.rgb*tip, tone) : inColor.rgb*mix(vec3(root), tip, tone);
   ao    = (partsOff & GrassPartRootAo)!=0u ? 1.0 : mix(GrassRootAo, 1.0, tone);
 
-  if(inBlade.w > 0.001) {
-    // PBR botanical grass blade atlas (512x512, 4 strips): neutral-mean albedo modulation, tangent-space vascular
-    // normal relief, cuticle roughness, micro-AO, edge translucency, and organic dry-tip / margin weathering.
-    const vec2  uvB  = inBlade.xy;
+  const float inSide = clamp(inBlade.x / max(inBlade.z, 1e-4), -0.5, 0.5);
+  if(inBlade.w > 0.5) {
+    // PBR botanical grass blade atlas (1024x1024, 4 strips) with projective trapezoid UV (zero diagonal quad shear):
+    // neutral-mean albedo modulation, tangent-space vascular normal relief, cuticle roughness, micro-AO & dry tips.
+    const float stripIdx = floor(inBlade.w - 0.5);
+    const vec2  uvB      = vec2((stripIdx + mix(0.10, 0.90, inSide + 0.5)) * 0.25, inBlade.y);
     const vec4  texA = texture(bladeAlbedo, uvB);
     const vec3  texN = texture(bladeNormal, uvB).xyz * 2.0 - 1.0;
     const vec4  texO = texture(bladeOrm,    uvB);
@@ -87,7 +89,7 @@ void main() {
     if(tLen > 1e-3 && (partsOff & GrassPartNormal)==0u) {
       T /= tLen;
       const vec3  B    = cross(N, T);
-      const float nStr = 1.20 * mix(0.42, 1.0, t);
+      const float nStr = 0.95 * mix(0.42, 1.0, t);
       N = normalize(N + (T * texN.x + B * texN.y) * nStr);
       }
     color *= texA.rgb * 2.0;
@@ -100,7 +102,6 @@ void main() {
     through = clamp(inShade.y * mix(0.55, 1.32, texO.b) * (1.0 - 0.50 * dryMix), 0.0, 1.0);
     } else {
     // Fallback procedural shading when OPENGOTHIC_GRASS_BLADE_TEX=0
-    const float inSide       = inBlade.z;
     const float uAcross      = clamp(abs(inSide) * 2.0, 0.0, 1.0);
     const float detailW      = 1.0 - smoothstep(0.08, 0.36, fwidth(inSide));
     const float midribCrease = exp(-uAcross * uAcross * 18.0);

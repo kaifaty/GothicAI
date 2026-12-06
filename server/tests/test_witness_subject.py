@@ -39,7 +39,7 @@ async def test_known_cover_annotates_candidates_and_testimony_without_changing_e
         situation = w.witnesses.situation(LOBART) or ""
         warning = w.witnesses.people_knowledge.warning(LOBART, HILDA)
         assert warning and "Хильда" in warning
-        candidates, rows = situation.split("Что тебе рассказали", 1)
+        candidates, rows = situation.split("What others told you", 1)
         assert warning in candidates
         assert warning in rows
         assert w.witnesses.told(LOBART, "С1") == evidence

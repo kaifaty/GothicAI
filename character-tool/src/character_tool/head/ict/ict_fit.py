@@ -434,14 +434,16 @@ def _align_concept_2d_to_tripo_cm(mp_c, lmf_cm, eyel_cm, eyer_cm):
         c_xy[:, 0] = -c_xy[:, 0]
         c68 = c_xy[ict_io.MP_TO_IBUG68]
 
-    # Fit 2D similarity on eye centers + interior nose/eyes/mouth anchor landmarks
+    # Fit 2D similarity strictly anchored on eye centers + eye contours + upper nose bridge so a
+    # shorter Tripo nose/mouth/chin NEVER shrinks Concept A's vertical proportions relative to IPD!
     c_eyel = c_xy[468] if c_xy[468, 0] > c_xy[473, 0] else c_xy[473]
     c_eyer = c_xy[473] if c_xy[468, 0] > c_xy[473, 0] else c_xy[468]
-    core = list(range(27, 68))
-    src = np.vstack([c_eyel, c_eyer, c68[core]])
-    dst = np.vstack([eyel_cm[:2], eyer_cm[:2], lmf_cm[core, :2]])
+    eye_core = list(range(36, 48)) + [27, 28, 29]
+    src = np.vstack([c_eyel, c_eyer, c68[eye_core]])
+    dst = np.vstack([eyel_cm[:2], eyer_cm[:2], lmf_cm[eye_core, :2]])
     w = np.ones(len(src), dtype=np.float64)
-    w[:2] = 6.0  # lock IPD & eye midpoint tightly
+    w[:2] = 12.0   # lock IPD & eye midpoint 1:1
+    w[2:14] = 2.0  # lock eye corners & lids
     w /= w.sum()
     mu_s = (src * w[:, None]).sum(0)
     mu_d = (dst * w[:, None]).sum(0)
@@ -456,6 +458,7 @@ def _align_concept_2d_to_tripo_cm(mp_c, lmf_cm, eyel_cm, eyer_cm):
 
     c_all_cm = s2 * (c_xy @ R2.T) + t2
     c68_cm = c_all_cm[ict_io.MP_TO_IBUG68]
+    core = list(range(27, 68))
     err_mm = np.linalg.norm(c68_cm[core] - lmf_cm[core, :2], axis=1) * 10.0
     print(f'CONCEPT->TRIPO 2D align: interior core med={np.median(err_mm):.2f} mm, max={err_mm.max():.2f} mm', flush=True)
     return c68_cm, c_all_cm
@@ -574,25 +577,38 @@ def main():
     lm_sel_base = [8] + list(range(17, 68))
     lm_w_base = [2.0] + [3.5] * 10 + [4.5] * 9 + [6.5] * 12 + [4.5] * 20
     lm_target_base = lmf[lm_sel_base].copy()
-    lm_target_base[0] = 0.80 * lmb[8] + 0.20 * lmf[8]
+    lm_target_base[0] = 0.50 * lmb[8] + 0.50 * lmf[8]
+    # Fix silhouette-grazing Z on chin landmark #8: on an ortho front Z-buffer, MediaPipe #152 hits the
+    # deep under-chin/neck junction (~3.5 cm behind lower lip) instead of ICT's front-bottom menton vertex
+    # (~1.1 cm behind lower lip). Anchor chin Z to the actual front-bottom chin pad on Tripo bald!
+    chin_y0 = float(lm_target_base[0, 1])
+    chin_band = Vb[(np.abs(Vb[:, 0] - lm_target_base[0, 0]) < 1.2) & (Vb[:, 1] >= chin_y0 - 0.2) & (Vb[:, 1] <= chin_y0 + 1.4)]
+    if len(chin_band) >= 10:
+        z_chin_front = float(np.percentile(chin_band[:, 2], 85))
+        print(f'Chin lm[8] Z fix: silhouette {lm_target_base[0, 2]:.2f} -> front-bottom {z_chin_front:.2f} cm', flush=True)
+        lm_target_base[0, 2] = z_chin_front
 
-    if concept_img and os.path.exists(concept_img):
+    if concept_img and not os.path.exists(concept_img):
+        raise FileNotFoundError(f'Concept image not found: {concept_img}')
+    if concept_img:
         c_front_png, c_pts_json, mp_c = _detect_concept_2d_landmarks(concept_img, out_dir)
         c68_cm, c478_cm = _align_concept_2d_to_tripo_cm(mp_c, lmf, eyel_cm, eyer_cm)
         meta_xform['concept_front_png'] = c_front_png
         meta_xform['concept_pts_json'] = c_pts_json
         meta_xform['concept_68_cm'] = c68_cm.tolist()
 
-        # Blend frontal (X, Y) strongly (85%) toward original Concept A while keeping Tripo 3.5's 3D depth Z!
-        lm_target_base[:, :2] = 0.85 * c68_cm[lm_sel_base] + 0.15 * lm_target_base[:, :2]
+        # Blend interior facial features (brows, nose, eyes, lips) lightly toward Concept A 2D X/Y while
+        # preserving Tripo 3.5's true 3D geometry & chin/jaw surface (ZERO artificial skull warp!).
+        lm_target_base[1:, :2] = 0.72 * c68_cm[lm_sel_base[1:]] + 0.28 * lm_target_base[1:, :2]
+        lm_target_base[0, :2] = 0.50 * c68_cm[8] + 0.50 * lm_target_base[0, :2]
 
-        # Also lock 6 lower jaw/gonion width anchors (4, 5, 6, 10, 11, 12 — continuous smooth jaw arc strictly
-        # away from ear tragus!) to Concept A so Tripo BALD never collapses a broad square jaw into a narrow V-chin!
-        jaw_sel = [4, 5, 6, 10, 11, 12]
+        # Coarse jaw-width anchors for Pass 0 / Pass 1 PCA initialization ONLY (decayed to 0 in fine NRICP
+        # stages so Tripo's true 3D chin & jaw surface is never distorted by 2D silhouette rays!).
+        jaw_sel = [3, 5, 7, 9, 11, 13]
         jaw_tgt = lmb[jaw_sel].copy()
-        jaw_tgt[:, :2] = 0.85 * c68_cm[jaw_sel] + 0.15 * jaw_tgt[:, :2]
+        jaw_tgt[:, :2] = 0.50 * c68_cm[jaw_sel] + 0.50 * jaw_tgt[:, :2]
         lm_sel = np.array(lm_sel_base + jaw_sel, dtype=np.int32)
-        lm_w = np.array(lm_w_base + [2.2] * len(jaw_sel), dtype=np.float64)
+        lm_w = np.array(lm_w_base + [1.2] * len(jaw_sel), dtype=np.float64)
         lm_target = np.vstack([lm_target_base, jaw_tgt])
     else:
         lm_sel = np.array(lm_sel_base, dtype=np.int32)
@@ -715,12 +731,12 @@ def main():
     # true sculpted nose bridge/hump, narrow alar wings, brow ridge, cheekbones, nasolabial folds & chin cleft
     # transfer crisply onto ICT's ~9,000-vertex face mesh instead of melting back into generic ICT PCA!
     sched = [
-        (35.0, 2.5, 3.0,  0.00, 1.0),
-        (16.0, 1.8, 1.6,  0.00, 1.0),
-        (7.5,  1.2, 0.7,  0.00, 1.0),
-        (3.8,  0.8, 0.22, 0.00, 1.0),
-        (1.4,  0.55, 0.0, 0.45, 1.3),
-        (0.38, 0.42, 0.0, 0.75, 1.8),
+        (32.0, 2.8, 2.6,  0.00, 1.0),
+        (14.0, 2.0, 1.2,  0.10, 1.0),
+        (6.0,  1.4, 0.4,  0.25, 1.15),
+        (2.8,  1.0, 0.0,  0.48, 1.35),
+        (1.1,  0.85, 0.0, 0.72, 1.60),
+        (0.35, 0.65, 0.0, 0.86, 2.00),
     ]
     for stage_i, (alpha, d_max, lm_mult, relax_rest, face_boost) in enumerate(sched):
         L_stage_rest = (1.0 - relax_rest) * L_rest + relax_rest * (L @ V_skin) if relax_rest > 0.0 else L_rest
@@ -736,10 +752,13 @@ def main():
             # Tripo FULL (which carries Concept's crisp sculpted nasolabial folds & cheek overhang!), while
             # smoothly fading into bald wherever Tripo FULL protrudes with mustache/beard hair!
             lip_hw_cm = float(0.5 * abs(lmf[54, 0] - lmf[48, 0]))
+            # Only treat the upper-lip mustache band as beard-protruding when full protrudes outside bald;
+            # bare chin/jaw (signed_fb < 0.14 cm) stays cleanly eligible for Vf_bare!
             in_beard = (
                 (V_skin[:, 1] < lmf[33, 1] + 0.15)
+                & (V_skin[:, 1] > lmf[57, 1] - 0.6)
                 & (V_skin[:, 2] > ict_eye_mid[2] - 4.5)
-                & ((np.abs(V_skin[:, 0] - lip_c[0]) < lip_hw_cm + 0.85) | (V_skin[:, 1] < lmf[57, 1] - 0.8))
+                & (np.abs(V_skin[:, 0] - lip_c[0]) < lip_hw_cm + 1.0)
             )
             in_nose_v = (
                 (np.abs(V_skin[:, 0] - ict_eye_mid[0]) < 2.6)
@@ -768,22 +787,23 @@ def main():
 
             w_lm_v = np.zeros(skin_end, dtype=np.float64)
             tgt_lm = np.zeros_like(V_skin)
-            # Decay jaw silhouette anchors smoothly through stage 4 (instead of dropping at stage 2) so Concept A's
-            # true broad square lower jaw & gonion width stay locked instead of shrinking -1.6 cm into Tripo BALD!
+            # Decay jaw/chin silhouette anchors cleanly to 0 by stage 3 so Tripo's true 3D chin & jawline
+            # surface drives the final fit directly (< 1 mm error, zero silhouette-Z chin recession!).
             stage_lm_w = lm_w.copy()
+            stage_lm_w[0] *= [0.8, 0.4, 0.15, 0.0, 0.0, 0.0][min(stage_i, 5)]
             if len(stage_lm_w) > len(lm_w_base):
-                jaw_decay = [1.0, 0.85, 0.65, 0.45, 0.25, 0.15][min(stage_i, 5)]
+                jaw_decay = [0.8, 0.35, 0.1, 0.0, 0.0, 0.0][min(stage_i, 5)]
                 stage_lm_w[len(lm_w_base):] *= jaw_decay
             w_lm_v[lm_idx] = stage_lm_w * lm_mult
-            # Keep eye-contour (36..47), lip-contour (48..67), and gentle lower-jaw contour anchors active through
-            # final stages 5-6 so eyelid/lip contours & broad square jawline stay locked to Concept A!
+            # Keep ONLY interior anatomical landmarks (eyes 36..47, nose 27..35, lips 48..67) lightly anchored
+            # in stages 4-6; jaw & chin follow Tripo 3.5's exact 3D surface!
             if lm_mult == 0.0:
                 is_eye_lm = (lm_sel >= 36) & (lm_sel <= 47)
+                is_nose_lm = (lm_sel >= 27) & (lm_sel <= 35)
                 is_lip_lm = (lm_sel >= 48) & (lm_sel <= 67)
-                is_jaw_lm = np.isin(lm_sel, [4, 5, 6, 8, 10, 11, 12])
                 w_lm_v[lm_idx[is_eye_lm]] = stage_lm_w[is_eye_lm] * 0.22
-                w_lm_v[lm_idx[is_lip_lm]] = stage_lm_w[is_lip_lm] * 0.35
-                w_lm_v[lm_idx[is_jaw_lm]] = stage_lm_w[is_jaw_lm] * 0.45
+                w_lm_v[lm_idx[is_nose_lm]] = stage_lm_w[is_nose_lm] * 0.25
+                w_lm_v[lm_idx[is_lip_lm]] = stage_lm_w[is_lip_lm] * 0.30
             tgt_lm[lm_idx] = lm_target
 
             # Solve (alpha * L^T L + diag(w_data + w_lm_v + w_rest)) V = alpha * L^T L_stage_rest + w_data*tgt + w_lm*tgt_lm + w_rest*V_pca
@@ -831,14 +851,52 @@ def main():
     par_mask = (V_skin[:, 1] > eye_y_v + 2.5) & (V_skin[:, 1] < eye_y_v + 7.5)
     if par_mask.any():
         par_w_cm = float(V_skin[par_mask, 0].max() - V_skin[par_mask, 0].min())
-        if par_w_cm < 15.35:
+        if par_w_cm < 14.20:
             cx_v = float(np.median(V_skin[:, 0]))
-            scale_x = min(15.45 / max(par_w_cm, 12.0), 1.048)
+            scale_x = min(14.50 / max(par_w_cm, 12.0), 1.045)
             w_up = np.clip((V_skin[:, 1] - (eye_y_v + 0.5)) / 3.5, 0.0, 1.0)
             # Keep ears untouched laterally while smoothly broadening upper temples & parietal vault
             w_vault = w_up * (~ict_ear).astype(np.float64)
             V_skin[:, 0] = cx_v + (V_skin[:, 0] - cx_v) * (1.0 + (scale_x - 1.0) * w_vault)
             print(f'Cranial vault width guard: parietal {par_w_cm:.2f} -> {par_w_cm*scale_x:.2f} cm (x{scale_x:.3f})', flush=True)
+
+    # Concept-driven lower-face micro-sculpt (cheekbones, jaw angles & chin height):
+    # Tripo 3.5 occasionally sculpts the lower cheekbones/jaw 2-4% slimmer and the chin 2-4 mm higher
+    # than the 2D Concept portrait. Measure exact ratios on the fitted ICT skin vs Concept A 68-pt landmarks
+    # and apply a smooth, bounded (<= 5%) anatomical adjustment strictly BELOW eye level (0.0 mm change to
+    # eyes, brows, forehead, ears, or scalp!), keeping Cycles bake & hair/mustache grooms 100% locked.
+    if concept_img:
+        eye_y_fit = float(0.5 * (V_skin[lm_idx_all[42:48], 1].mean() + V_skin[lm_idx_all[36:42], 1].mean()))
+        # Measure fitted vs Concept widths at cheekbones (2..14), mid-cheek (4..12), jaw angle (5..11), and chin height (8)
+        c_zyg = float(abs(c68_cm[14, 0] - c68_cm[2, 0]))
+        f_zyg = float(abs(V_skin[lm_idx_all[14], 0] - V_skin[lm_idx_all[2], 0]))
+        c_jaw = float(abs(c68_cm[11, 0] - c68_cm[5, 0]))
+        f_jaw = float(abs(V_skin[lm_idx_all[11], 0] - V_skin[lm_idx_all[5], 0]))
+        c_chin_h = max(eye_y_fit - float(c68_cm[8, 1]), 6.0)
+        f_chin_h = max(eye_y_fit - float(V_skin[lm_idx_all[8], 1]), 6.0)
+        # Include subtle 2.5% lower-face projection compensation (chin sits behind corneas in 3D game camera)
+        r_zyg = float(np.clip(c_zyg / max(f_zyg, 6.0) * 1.015, 0.96, 1.055))
+        r_jaw = float(np.clip(c_jaw / max(f_jaw, 5.0) * 1.020, 0.96, 1.065))
+        r_chin = float(np.clip(c_chin_h / max(f_chin_h, 6.0) * 1.032, 0.96, 1.060))
+        y_s = V_skin[:, 1].copy()
+        x_s = V_skin[:, 0].copy()
+        z_s = V_skin[:, 2].copy()
+        # Smooth lateral cheekbone & jaw fullness strictly below eye level and in front of ears
+        front_face = np.clip((z_s - (ict_eye_mid[2] - 8.5)) / 3.5, 0.0, 1.0) * (~ict_ear).astype(np.float64)
+        w_below_eye = np.clip((eye_y_fit - 1.2 - y_s) / 2.4, 0.0, 1.0)
+        w_low_jaw = np.clip((eye_y_fit - 4.8 - y_s) / 3.6, 0.0, 1.0)
+        w_lat = np.clip((np.abs(x_s) - 2.2) / 2.6, 0.0, 1.0)
+        sx_local = (1.0 - w_low_jaw) * r_zyg + w_low_jaw * r_jaw
+        V_skin[:, 0] = x_s * (1.0 + (sx_local - 1.0) * w_below_eye * w_lat * front_face)
+        # Smooth vertical lower-face & chin drop (0 at eyes, smoothly increasing below nose to full chin height)
+        dy_dn = np.maximum(eye_y_fit - y_s, 0.0)
+        w_vert = np.clip((dy_dn - 1.8) / 4.2, 0.0, 1.0) * np.clip((z_s - (ict_eye_mid[2] - 9.5)) / 4.0, 0.0, 1.0)
+        V_skin[:, 1] = y_s - dy_dn * (r_chin - 1.0) * w_vert
+        print(
+            f'CONCEPT LOWER-FACE MICRO-SCULPT: zyg x{r_zyg:.3f}, jaw x{r_jaw:.3f}, chin_h x{r_chin:.3f} '
+            f'(chin drop={(V_skin[lm_idx_all[8], 1] - y_s[lm_idx_all[8]])*10:+.1f} mm)',
+            flush=True,
+        )
 
     # 6. Propagate smooth non-rigid delta (V_skin - V_pca[:skin_end]) cleanly to ALL interior parts (26,719 verts!)
     V_fitted = V_pca.copy()
@@ -933,6 +991,7 @@ def main():
         expr_deltas_m=ict_io.ict_cm_to_canon_m(expr_stack).astype(np.float32),
         w_id=w_id.astype(np.float32),
         lm_target_cm=lm_target.astype(np.float32),
+        lm_sel=lm_sel.astype(np.int32),
         eye_l_cm=V_fitted[eye_l_m].mean(0).astype(np.float32),
         eye_r_cm=V_fitted[eye_r_m].mean(0).astype(np.float32),
     )

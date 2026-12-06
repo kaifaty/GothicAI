@@ -56,11 +56,23 @@ inline bool setBenchPack(std::string_view text) {
 //   1..4: regular tapered strips (2*s + 1 verts, 2*s - 1 tris)
 //   5:    3 crossed 2-segment curved 3D cards (18 verts, 12 tris) — near 3D wildflowers/forbs/panicles
 //   6:    2 crossed 1-segment curved 3D cards (8 verts,  4 tris)  — mid/far 3D flora LOD
-//   7:    6-segment silky-smooth tapered grass blade (13 verts, 11 tris) — ultra-near (<4.5 m) eliminates polygonal kinks
+//   7:    6-segment silky-smooth tapered grass blade (13 verts, 11 tris) — ultra-near (<4.5 m)
+//   8:    3-blade fanned GPU clump (5-seg hero + 2x 4-seg companions = 29 verts, 23 tris) — near meadow (1.8..5.5 m)
+//   9:    2-blade fanned GPU pair  (2x 2-seg blades = 10 verts, 6 tris) — mid-near meadow (5.5..14 m) / forest (2.4..14 m)
+//   10:   3-blade ultra-near smooth clump (3x 7-seg blades = 45 verts, 39 tris) — close meadow (0.6..1.8 m)
+//   11:   2-blade near smooth pair (2x 6-seg blades = 26 verts, 22 tris) — close forest (0.6..2.4 m)
+//   12:   3-blade macro spline clump (3x 14-seg blades = 87 verts, 81 tris) — macro meadow (<0.6 m sq -> 0..2.6 m)
+//   13:   2-blade macro spline pair (2x 12-seg blades = 50 verts, 46 tris) — macro forest (<0.6 m sq -> 0..2.6 m)
 constexpr uint8_t Flora3DNearLink = 5;
 constexpr uint8_t Flora3DFarLink  = 6;
 constexpr uint8_t UltraNearLink   = 7;
-constexpr uint8_t MaxLinkModes    = 7;
+constexpr uint8_t Clump3NearLink  = 8;
+constexpr uint8_t Clump2MidLink   = 9;
+constexpr uint8_t Clump3UltraLink = 10;
+constexpr uint8_t Clump2NearLink  = 11;
+constexpr uint8_t Clump3MacroLink = 12;
+constexpr uint8_t Clump2MacroLink = 13;
+constexpr uint8_t MaxLinkModes    = 13;
 
 constexpr size_t packTrisPerBlade(uint8_t links) {
   if(links == Flora3DNearLink)
@@ -69,6 +81,18 @@ constexpr size_t packTrisPerBlade(uint8_t links) {
     return 4;
   if(links == UltraNearLink)
     return 11;
+  if(links == Clump3NearLink)
+    return 23; // 9 (5-seg) + 7 (4-seg) + 7 (4-seg)
+  if(links == Clump2MidLink)
+    return 6;  // 3 (2-seg) + 3 (2-seg) — 2x density at ~0 extra triangles vs single 3/4-seg blade!
+  if(links == Clump3UltraLink)
+    return 39; // 13 (7-seg) + 13 (7-seg) + 13 (7-seg)
+  if(links == Clump2NearLink)
+    return 22; // 11 (6-seg) + 11 (6-seg)
+  if(links == Clump3MacroLink)
+    return 81; // 27 (14-seg) x 3 — sub-pixel sagitta (<0.4 px) in 4K macro close-up
+  if(links == Clump2MacroLink)
+    return 46; // 23 (12-seg) x 2 — sub-pixel smooth woodland macro tufts
   return size_t(2*links - 1);
   }
 
@@ -79,6 +103,18 @@ constexpr size_t packVertsPerBlade(uint8_t links) {
     return 8;
   if(links == UltraNearLink)
     return 13;
+  if(links == Clump3NearLink)
+    return 29; // 11 (5-seg) + 9 (4-seg) + 9 (4-seg)
+  if(links == Clump2MidLink)
+    return 10; // 5 (2-seg) + 5 (2-seg)
+  if(links == Clump3UltraLink)
+    return 45; // 15 (7-seg) + 15 (7-seg) + 15 (7-seg)
+  if(links == Clump2NearLink)
+    return 26; // 13 (6-seg) + 13 (6-seg)
+  if(links == Clump3MacroLink)
+    return 87; // 29 (14-seg) x 3
+  if(links == Clump2MacroLink)
+    return 50; // 25 (12-seg) x 2
   return size_t(2*links + 1);
   }
 
@@ -94,32 +130,28 @@ constexpr size_t packIndexOffset(uint8_t links, uint32_t pack) {
     return at;
     }
   size_t at = packIndexOffset(0, pack);
-  if(links == Flora3DNearLink)
-    return at;
-  at += packIndexCount(Flora3DNearLink, pack);
-  if(links == Flora3DFarLink)
-    return at;
-  at += packIndexCount(Flora3DFarLink, pack);
+  for(uint8_t m = Flora3DNearLink; m < links; ++m)
+    at += packIndexCount(m, pack);
   return at;
   }
 
 inline std::vector<uint16_t> packIndices(uint32_t pack) {
-  static_assert(PackSizes.back()*packVertsPerBlade(Flora3DNearLink)-1 <= std::numeric_limits<uint16_t>::max());
+  static_assert(PackSizes.back()*packVertsPerBlade(Clump3MacroLink)-1 <= std::numeric_limits<uint16_t>::max());
   std::vector<uint16_t> index;
-  index.reserve(packIndexOffset(0, pack) + packIndexCount(Flora3DNearLink, pack)
-                + packIndexCount(Flora3DFarLink, pack) + packIndexCount(UltraNearLink, pack));
-  for(uint8_t s=MaxSegments; s>=1; --s) {
-    for(uint32_t copy=0; copy<pack; ++copy) {
-      const uint32_t first = copy*(2*s+1);
-      for(uint32_t k=0; k+1<s; ++k) {
-        const uint32_t v = first+2*k;
-        const uint16_t quad[] = {uint16_t(v), uint16_t(v+1), uint16_t(v+2), uint16_t(v+1), uint16_t(v+3), uint16_t(v+2)};
-        index.insert(index.end(), std::begin(quad), std::end(quad));
-        }
-      const uint32_t v = first+2*(s-1);
-      const uint16_t tip[] = {uint16_t(v), uint16_t(v+1), uint16_t(v+2)};
-      index.insert(index.end(), std::begin(tip), std::end(tip));
+  index.reserve(packIndexOffset(MaxLinkModes, pack) + packIndexCount(MaxLinkModes, pack));
+  auto appendStrip = [&](uint32_t first, uint32_t segs) {
+    for(uint32_t k=0; k+1<segs; ++k) {
+      const uint32_t v = first + 2*k;
+      const uint16_t quad[] = {uint16_t(v), uint16_t(v+1), uint16_t(v+2), uint16_t(v+1), uint16_t(v+3), uint16_t(v+2)};
+      index.insert(index.end(), std::begin(quad), std::end(quad));
       }
+    const uint32_t v = first + 2*(segs-1);
+    const uint16_t tip[] = {uint16_t(v), uint16_t(v+1), uint16_t(v+2)};
+    index.insert(index.end(), std::begin(tip), std::end(tip));
+    };
+  for(uint8_t s=MaxSegments; s>=1; --s) {
+    for(uint32_t copy=0; copy<pack; ++copy)
+      appendStrip(copy*(2*s+1), s);
     }
   // Mode 5 (Flora3DNearLink): 3 crossed curved 2-segment cards per plant (6 verts, 4 tris each -> 18 verts, 12 tris)
   for(uint32_t copy=0; copy<pack; ++copy) {
@@ -143,16 +175,46 @@ inline std::vector<uint16_t> packIndices(uint32_t pack) {
       }
     }
   // Mode 7 (UltraNearLink): 6-segment silky-smooth tapered grass blade (13 verts, 11 tris) for <4.5 m close-up
+  for(uint32_t copy=0; copy<pack; ++copy)
+    appendStrip(copy*13u, 6u);
+  // Mode 8 (Clump3NearLink): 3-blade GPU clump (5-seg hero + two 4-seg companions = 29 verts, 23 tris)
   for(uint32_t copy=0; copy<pack; ++copy) {
-    const uint32_t first = copy*13u;
-    for(uint32_t k=0; k<5u; ++k) {
-      const uint32_t v = first+2*k;
-      const uint16_t quad[] = {uint16_t(v), uint16_t(v+1), uint16_t(v+2), uint16_t(v+1), uint16_t(v+3), uint16_t(v+2)};
-      index.insert(index.end(), std::begin(quad), std::end(quad));
-      }
-    const uint32_t v = first+10u;
-    const uint16_t tip[] = {uint16_t(v), uint16_t(v+1), uint16_t(v+2)};
-    index.insert(index.end(), std::begin(tip), std::end(tip));
+    const uint32_t base = copy*29u;
+    appendStrip(base,       5u);
+    appendStrip(base + 11u, 4u);
+    appendStrip(base + 20u, 4u);
+    }
+  // Mode 9 (Clump2MidLink): 2-blade GPU pair (two 2-seg blades = 10 verts, 6 tris)
+  for(uint32_t copy=0; copy<pack; ++copy) {
+    const uint32_t base = copy*10u;
+    appendStrip(base,      2u);
+    appendStrip(base + 5u, 2u);
+    }
+  // Mode 10 (Clump3UltraLink): 3-blade ultra-near smooth clump (three 7-seg blades = 45 verts, 39 tris)
+  for(uint32_t copy=0; copy<pack; ++copy) {
+    const uint32_t base = copy*45u;
+    appendStrip(base,       7u);
+    appendStrip(base + 15u, 7u);
+    appendStrip(base + 30u, 7u);
+    }
+  // Mode 11 (Clump2NearLink): 2-blade near smooth pair (two 6-seg blades = 26 verts, 22 tris)
+  for(uint32_t copy=0; copy<pack; ++copy) {
+    const uint32_t base = copy*26u;
+    appendStrip(base,       6u);
+    appendStrip(base + 13u, 6u);
+    }
+  // Mode 12 (Clump3MacroLink): 3-blade macro spline clump (three 14-seg blades = 87 verts, 81 tris)
+  for(uint32_t copy=0; copy<pack; ++copy) {
+    const uint32_t base = copy*87u;
+    appendStrip(base,       14u);
+    appendStrip(base + 29u, 14u);
+    appendStrip(base + 58u, 14u);
+    }
+  // Mode 13 (Clump2MacroLink): 2-blade macro spline pair (two 12-seg blades = 50 verts, 46 tris)
+  for(uint32_t copy=0; copy<pack; ++copy) {
+    const uint32_t base = copy*50u;
+    appendStrip(base,       12u);
+    appendStrip(base + 25u, 12u);
     }
   return index;
   }

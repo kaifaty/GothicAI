@@ -177,20 +177,18 @@ void ContentCensus::audioLoaded(std::string_view request, const AudioData::Sound
   catch(...) { Tempest::Log::e("census: unable to record base audio"); }
   }
 
-void ContentCensus::musicLoaded(std::string_view provider, std::string_view request,
-                               const MusicData::Source& source, const MusicData::Outcome& outcome) noexcept {
+void ContentCensus::musicLoaded(std::string_view request, const MusicData::Track& track) noexcept {
   try {
     MusicSelection entry;
-    entry.provider = provider;
     entry.request = request;
-    entry.kind = source.kind;
-    entry.record = "base/music/"+outcome.record;
-    entry.sha256 = outcome.identity;
-    entry.sourceOrigin = source.origin;
-    entry.sourcePath = source.path;
-    entry.sourceArchive = source.archive;
-    entry.sourceSha256 = source.sha256;
-    entry.sourceSize = source.size;
+    entry.payloadFile = "base/music/"+track.file;
+    entry.payloadSha256 = track.sha256;
+    entry.size = track.size;
+    entry.sourceOrigin = track.origin;
+    entry.sourcePath = track.path;
+    entry.sourceArchive = track.archive;
+    entry.sourceSha256 = track.sourceSha256;
+    entry.sourceSize = track.sourceSize;
     std::lock_guard<std::mutex> guard(sync);
     musicSelections.push_back(std::move(entry));
     }
@@ -247,9 +245,9 @@ bool ContentCensus::write() noexcept {
       }
     for(const auto& entry:musicSelections) {
       json.StartObject();
-      json.Key("name"); string(basename(entry.sourcePath));
+      json.Key("name"); string(basename(entry.sourcePath.empty() ? entry.request : entry.sourcePath));
       json.Key("kind"); string("basemusic");
-      json.Key("replacement"); string(entry.record+".json");
+      json.Key("replacement"); string(entry.payloadFile);
       json.Key("opens"); json.Uint64(1);
       json.EndObject();
       }
@@ -378,20 +376,18 @@ bool ContentCensus::write() noexcept {
     json.EndObject();
     json.Key("runtime_music");
     json.StartObject();
-    json.Key("coverage"); string("verified_base_record_reads");
+    json.Key("coverage"); string("verified_base_payload_reads");
     json.Key("complete_corpus"); json.Bool(false);
     json.Key("selections");
     json.StartArray();
     for(const auto& entry:musicSelections) {
       json.StartObject();
-      json.Key("provider"); string(entry.provider);
       json.Key("request"); string(entry.request);
-      json.Key("kind"); string(entry.kind);
-      json.Key("record");
+      json.Key("payload");
       json.StartObject();
-      json.Key("json"); string(entry.record+".json");
-      json.Key("bin"); string(entry.record+".bin");
-      json.Key("sha256"); string(entry.sha256);
+      json.Key("file"); string(entry.payloadFile);
+      json.Key("size"); json.Uint64(entry.size);
+      json.Key("sha256"); string(entry.payloadSha256);
       json.EndObject();
       json.Key("imported_source");
       json.StartObject();

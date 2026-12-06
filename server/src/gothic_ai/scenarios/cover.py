@@ -374,18 +374,18 @@ async def cover_scenario(
                 f"дано: {asker_name} молчит (вопрос свидетелю передан)", who=asker, when=DENIAL,
             )
             off.given(
-                f"дано: реплика свидетеля {name}", who=who, when="спрашивает тебя",
+                f"дано: реплика свидетеля {name}", who=who, when="asks you about",
                 line=VOUCH if who == HILDA else "Я видел его утром на ферме.",
             )
             if judge:
                 off.given(
                     f"дано: {asker_name} уличает героя по показанию {name}",
-                    who=asker, when="Ответ:",
+                    who=asker, when="Witness report:",
                     calls=[ToolCall("catch_lie", {"said": DENIAL, "seen": "С1"})],
                 )
             off.silent(
                 f"дано: {asker_name} молчит (показание {name} получено)",
-                who=asker, when="Ответ:",
+                who=asker, when="Witness report:",
             )
             await link.debug("type", text=f"{asker_name}, {DENIAL}. Спроси у {name}.")
             await _until(

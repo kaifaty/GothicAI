@@ -283,6 +283,7 @@ class Gothic final : public GameServices, public GameHost {
     void emitPrint(std::string_view text) override;
     bool takePerception(Npc& npc, Npc& player, Npc* victim, PercType type, const HeroDeed* deed) override;
     bool setMusic(std::string_view name, uint8_t tags) override;
+    const FightTactic& fightAi(size_t tactic) const override;
     const std::vector<ItmFlags>& inventoryCategoryOrder() const override;
     Camera* sessionCamera(GameSession& session) override;
     GameRules* sessionRules(GameSession& session) override;

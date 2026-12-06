@@ -113,7 +113,7 @@ async def broken_memory(
                 who=LOBART, when=said,
             )
         else:
-            sid, _ = _trace_evidence_line(situation, observation)
+            sid, _ = _trace_evidence_line(situation, observation, sightings.place_text)
             off.given(
                 "дано: Лобарт уличает героя по свежим обломкам забора",
                 who=LOBART, when=said,
@@ -211,8 +211,8 @@ async def broken_memory(
     control_observed = sightings.mind(LOBART).traces[f"TRACE:{control.id}:broken"]
     await asyncio.sleep(5)  # the debris predates the hero's first arrival by a game minute
     prompt = await deny()
-    sid, line = _trace_evidence_line(prompt, control_observed)
-    check("control_in_request", bool(sid) and "Следы, которые ты видел" in prompt, line)
+    sid, line = _trace_evidence_line(prompt, control_observed, sightings.place_text)
+    check("control_in_request", bool(sid) and "Traces you saw" in prompt, line)
     talk.end("gone")
 
     await link.debug("time", hour=9, minute=0)
@@ -275,16 +275,16 @@ async def broken_memory(
     ):
         return _logged(results)
     observed = sightings.mind(LOBART).traces[f"TRACE:{broken.id}:broken"]
-    sid, line = _trace_evidence_line(sightings.situation(LOBART) or "", observed)
+    sid, line = _trace_evidence_line(sightings.situation(LOBART) or "", observed, sightings.place_text)
     check("trace_memory", bool(sid) and bool(line), line)
     prompt = await deny(observed)
-    sid, line = _trace_evidence_line(prompt, observed)
+    sid, line = _trace_evidence_line(prompt, observed, sightings.place_text)
     fresh = re.search(
         rf"{re.escape(trace_name(observed.trace_kind, observed.name))} "
-        rf"\([^)]*{re.escape(observed.places[0])}[^)]*давность [0-5] мин\)",
+        rf"\([^)]*{re.escape(sightings.place_text(observed.places[0]))}[^)]*age: [0-5] min\)",
         prompt,
     )
-    check("trace_in_request", bool(sid) and "Следы, которые ты видел" in prompt and bool(fresh), line)
+    check("trace_in_request", bool(sid) and "Traces you saw" in prompt and bool(fresh), line)
     hero_ids = [
         key
         for key, s in sightings._shown.get(LOBART, {}).items()
@@ -293,13 +293,13 @@ async def broken_memory(
     hero_lines = [
         line for line in prompt.splitlines() if any(line.startswith(f"- {key}:") for key in hero_ids)
     ]
-    check("hero_in_request", any("ферм" in line for line in hero_lines), hero_lines)
+    check("hero_in_request", any("farm" in line.casefold() for line in hero_lines), hero_lines)
     await _until(lambda: bool(chronicle.facts("caught")), 15)
     caught = chronicle.facts("caught")
     check(
         "caught",
         len(caught) == 1
-        and bool(_trace_evidence_line(f"- В1: {caught[0].get('how', '')}", observed)[0])
+        and bool(_trace_evidence_line(f"- В1: {caught[0].get('how', '')}", observed, sightings.place_text)[0])
         and "сам видел:" in caught[0].get("how", ""),
         caught,
     )

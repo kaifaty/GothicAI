@@ -1,12 +1,7 @@
 #pragma once
 
-// P16: adaptive music (SGT/STY/DLS) as own parsed records for both existing providers, and the
-// music/music.json index mapping each provider's original selection to them.
-//
-// Records: music/<projection>/<kind>/<BIN_SHA>.json + .bin, projection "gk" (what GothicKit's parser
-// produced, see common/musicnative.h) or "dx8" (what the Dx8 Riff constructors produced, encoded here),
-// kind "segment" | "style" | "dls". Record key "<projection>/<kind>/<BIN_SHA>"; record identity =
-// SHA-256(JSON bytes || BIN bytes). The imported original SHA-256 is provenance only.
+// M1-B: music/music.json v2 index and verified audio payloads (.wav / .ogg),
+// with zero dmusic dependency at runtime.
 
 #include "baseidentity.h"
 
@@ -20,50 +15,44 @@
 
 namespace MusicData {
 
-// One provider's import outcome for a source: exactly one of a record key or a failure.
-// GK failure = the DmResult name the old parser returned (never "SUCCESS"); Dx8 failure = the old
-// constructor's exception text (an empty text is still a failure).
-struct Outcome {
-  std::string                record;     // "<projection>/<kind>/<BIN_SHA>", empty on failure
-  std::string                identity;   // record identity, empty on failure
-  std::optional<std::string> failure;
-  };
-
-struct Source {
-  std::string origin;          // "host" | "archive"
-  std::string path;            // host: relative to the installation ('/'); archive: full VFS path
-  std::string archive;         // upper VDF name when origin=="archive"
-  uint64_t    size = 0;
-  std::string sha256;          // original bytes: imported provenance only
-  std::string kind;            // "segment" | "style" | "dls"
-  Outcome     gk, dx8;
+struct Track {
+  std::string                file;         // "<two hex>/<sha256>.<wav|ogg>", empty on failure
+  std::string                sha256;       // SHA-256 of payload bytes, empty on failure
+  uint64_t                   size = 0;     // payload bytes (0 on failure)
+  uint32_t                   sampleRate = 0;
+  uint16_t                   channels = 0;
+  uint64_t                   durationMs = 0;
+  uint64_t                   loopStartMs = 0;
+  uint64_t                   loopEndMs = 0;
+  std::string                origin;       // "host" | "archive"
+  std::string                path;         // host: relative to installation; archive: full VFS path
+  std::string                archive;      // upper VDF name when origin=="archive"
+  uint64_t                   sourceSize = 0;
+  std::string                sourceSha256; // original .SGT bytes provenance
+  std::optional<std::string> failure;      // non-null when offline render failed
   };
 
 struct Index {
-  std::filesystem::path             dir;
-  BaseImport::Files                 archives;    // (upper name, size), sorted
-  BaseImport::Files                 looseFiles;  // (relative path, size) of every host source
-  std::map<std::string,std::string> records;     // record key -> identity
-  std::vector<Source>               sources;
-  std::map<std::string,size_t>      gk;          // ASCII-upper VFS basename -> source
-  std::map<std::string,size_t>      dx8;         // installation-relative host path -> source
+  std::filesystem::path              dir;
+  BaseImport::Files                  archives;   // (upper name, size), sorted
+  BaseImport::Files                  looseFiles; // (relative path, size) of every host source
+  std::map<std::string, Track>       tracks;     // ASCII-upper .SGT basename -> Track
+  std::map<std::string, std::string> byHostPath; // ASCII-upper host path -> key in tracks
 
-  // The GothicKit resolver's lookup (Resources' gothicAssets.find), as zenkit::Vfs::find matches names:
-  // trailing whitespace trimmed, ASCII case ignored, exact name. nullptr = not found.
-  const Source* findGk(std::string_view name) const;
-  // A Dx8 host file the caller's openSourceFile-equivalent loop selected, relative to the installation:
-  // exact, else the only ASCII-case-insensitive match (ambiguity throws). nullptr = not in the base.
-  const Source* findDx8(std::string_view relativePath) const;
+  // Lookup by .SGT basename (case-insensitive, trailing whitespace trimmed) or host-relative path.
+  const Track* find(std::string_view fileOrName) const;
   };
 
-// dir/music.json only (no record is opened). Strict members, exclusive outcomes, record keys present in
-// "records", host paths relative without "..". Throws std::runtime_error("music data: <file>: <reason>").
+// Reads dir/music.json (format "gothic-music", version 2). Throws std::runtime_error on invalid JSON/schema.
 Index readIndex(const std::filesystem::path& dir);
 
-// One read of the record's JSON and BIN; requires the JSON's projection, kind and fixed sibling buffer to
-// match `key`, byte_length == BIN size and SHA-256(JSON||BIN) == index.records[key] before returning the
-// BIN bytes. Throws std::runtime_error("music data: <key>: <reason>").
-std::vector<uint8_t> readRecord(const Index& index, std::string_view key);
+// Validates file existence, byte size and SHA-256 of track.file and reads payload bytes into `out`.
+// Throws std::runtime_error on failure and clears `out`.
+void readPayload(const Index& index, const Track& track, std::string_view request, std::vector<uint8_t>& out);
+
+// Streams track.file to verify byte size and SHA-256 without retaining payload bytes in memory,
+// returning the full verified file path. Throws std::runtime_error on failure.
+std::filesystem::path verifyPayloadFile(const Index& index, const Track& track, std::string_view request);
 
 void require(bool ok, const std::string& reason);
 

@@ -1289,7 +1289,7 @@ async def noise_scenario(
             bool(sounds)
             and bool(saved)
             and clock in words
-            and any(f"слышал грохот {s.place}" in words for s in sounds),
+            and any(f"heard a crash {sightings.place_text(s.place)}" in words for s in sounds),
             f"heard {len(sounds)}, saved {len(saved)}, game_minute {event.time}, clock {clock}, "
             f"places {[s.place for s in sounds]}",
         )

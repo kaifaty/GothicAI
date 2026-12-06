@@ -27,6 +27,21 @@ std::vector<GthFont::UnicodeGlyph> gothicGlyphs(const asset::Font& font, GothicT
     }
   return glyphs;
   }
+
+int ttfGlyphAdvance(const Tempest::Font& f, uint32_t cp) {
+  if(cp=='\r')
+    return 0;
+  const auto& lg = f.letterGeometry(char32_t(cp));
+  if(lg.advance.x>0 || !lg.size.isEmpty() || cp=='\n' || cp=='\t')
+    return lg.advance.x;
+  const auto& rep = f.letterGeometry(char32_t(0xFFFD));
+  if(rep.advance.x>0 || !rep.size.isEmpty())
+    return rep.advance.x;
+  const auto& qm = f.letterGeometry(char32_t('?'));
+  if(qm.advance.x>0 || !qm.size.isEmpty())
+    return qm.advance.x;
+  return 0;
+  }
 }
 
 GthFont::GthFont() = default;
@@ -42,6 +57,16 @@ GthFont::GthFont(uint32_t h, std::vector<UnicodeGlyph> glyphs, const Texture2d* 
     });
   primary = std::make_shared<Atlas>(Atlas{std::max(1u,h),std::move(glyphs),texture});
   setScale(1.f);
+  }
+
+GthFont::GthFont(Tempest::Font font, float basePixelSize, const Color& cl)
+  :color(cl) {
+  if(!font.isEmpty()) {
+    ttf         = std::make_shared<const Tempest::Font>(std::move(font));
+    ttfBaseSize = std::max(1.f,basePixelSize);
+    ttfScaled   = *ttf;
+    setScale(1.f);
+    }
   }
 
 bool GthFont::readUtf8FontJson(const std::filesystem::path& file,
@@ -211,8 +236,23 @@ int GthFont::pixelSize() const {
   return height;
   }
 
+Tempest::Font::Metrics GthFont::metrics() const {
+  if(ttf)
+    return ttfScaled.metrics();
+  if(primary)
+    return {height,0};
+  return {};
+  }
+
 void GthFont::setScale(float s) {
   scale = s;
+  if(ttf) {
+    const float px = std::max(1.f,ttfBaseSize*scale);
+    ttfScaled = *ttf;
+    ttfScaled.setPixelSize(px);
+    height = int(px);
+    return;
+    }
   height = primary ? int(std::max(1.f,float(primary->height)*scale)) : 0;
   }
 
@@ -238,6 +278,20 @@ std::string GthFont::elideText(std::string_view text, int maxWidth) const {
 
 // Both measurement and painting use the advance of the atlas that actually supplies each glyph.
 int GthFont::lineWidth(std::string_view text, Painter* p, int x, int y) const {
+  if(ttf) {
+    int width = 0;
+    const auto trimmed = text.substr(0,text.find('\0'));
+    for(size_t i=0; i<trimmed.size();) {
+      const uint32_t cp = GothicText::next(trimmed,i);
+      width += ttfGlyphAdvance(ttfScaled,cp);
+      }
+    if(p!=nullptr && !trimmed.empty()) {
+      const auto m = ttfScaled.metrics();
+      const int baseline = y+(m.ascent>0 ? m.ascent : height);
+      p->drawText(x,baseline,trimmed);
+      }
+    return width;
+    }
   int width = 0;
   const Atlas* bound = nullptr;
   for(size_t i=0; i<text.size() && text[i]!='\0';) {
@@ -310,17 +364,38 @@ Size GthFont::processText(Painter* p, int x, int y, int width, int maxHeight, st
   }
 
 void GthFont::drawText(Painter& p, int x, int y, int w, int h, std::string_view text, AlignFlag align, int firstLine) const {
-  if(!primary || text.empty())
+  if((!primary && !ttf) || text.empty())
     return;
   const auto brush = p.brush();
+  if(ttf) {
+    const auto savedFont = p.font();
+    p.setBrush(Brush(color));
+    p.setFont(ttfScaled);
+    processText(&p,x,y,w,h,text,align,firstLine);
+    p.setFont(savedFont);
+    p.setBrush(brush);
+    return;
+    }
   processText(&p,x,y,w,h,text,align,firstLine);
   p.setBrush(brush);
   }
 
 void GthFont::drawText(Painter& p, int x, int y, std::string_view text) const {
-  if(!primary || text.empty())
+  if((!primary && !ttf) || text.empty())
     return;
   const auto brush = p.brush();
+  if(ttf) {
+    const auto savedFont = p.font();
+    p.setBrush(Brush(color));
+    p.setFont(ttfScaled);
+    if(text.find('\n')==text.npos)
+      lineWidth(text,&p,x,y-height);
+    else
+      processText(&p,x,y,std::numeric_limits<int>::max(),0,text,NoAlign,0);
+    p.setFont(savedFont);
+    p.setBrush(brush);
+    return;
+    }
   if(text.find('\n')==text.npos)
     lineWidth(text,&p,x,y-height);
   else
@@ -354,7 +429,7 @@ Size GthFont::textSize(const uint8_t* b, const uint8_t* e) const {
   }
 
 Size GthFont::textSize(int w, std::string_view text) const {
-  return primary ? processText(nullptr,0,0,w,0,text,NoAlign,0) : Size();
+  return (primary || ttf) ? processText(nullptr,0,0,w,0,text,NoAlign,0) : Size();
   }
 
 int32_t GthFont::lineCount(int w, std::string_view text) const {

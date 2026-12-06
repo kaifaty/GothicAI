@@ -46,7 +46,7 @@ HELP = """commands (npc defaults to the last attached one):
   fates             this fate and the other fates, grouped by the save fork
   claims            quests of the scripts the hero said were done: believed, lies, found out
   know [npc] [query]  what the npc knows of the world now (M6), and what recall finds for the query
-  see [npc]         what the npc perceives now: in Russian for its words, in English for its body
+  see [npc]         what the NPC perceives now, for dialogue and behavior
   seen [npc] [query]  what the npc saw itself: the hero's sightings, the people it knows (and recall)
   witness [npc]     whom the npc may ask about the hero, its questions under way and what it was told
   trust [npc]       what the npc knows of the hero's word: lies, rumors, claims that were true

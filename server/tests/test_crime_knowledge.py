@@ -43,7 +43,7 @@ async def knowledge():
     memory = MemoryStore(":memory:")
     chronicle = Chronicle(link, memory)  # type: ignore[arg-type]
     crimes = Crimes(link, chronicle, places=BOOK, names=lambda npc: NAMES.get(npc, npc))  # type: ignore[arg-type]
-    desk = SimpleNamespace(on_view=[])
+    desk = SimpleNamespace(on_view=[], places=BOOK)
     sightings = Sightings(link, memory, desk, chronicle, crimes=crimes)  # type: ignore[arg-type]
     crimes.sightings = sightings
     yield SimpleNamespace(

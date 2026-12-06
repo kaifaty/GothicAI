@@ -35,11 +35,26 @@ static uint64_t frameClamp(int32_t frame,uint32_t first,uint32_t numFrames,uint3
   return uint64_t(frame)-first;
   }
 
-Animation::Animation(asset::ModelScript& p, std::string_view name, const bool ignoreErrChunks) {
+Animation::Animation(asset::ModelScript& p, std::string_view name, const bool ignoreErrChunks)
+  :Animation(p,name,ignoreErrChunks,std::vector<asset::ModelAnimation>{}) {
+  }
+
+Animation::Animation(asset::ModelScript& p, std::string_view name, const bool ignoreErrChunks,
+                     const std::vector<asset::ModelAnimation>& preloadedOverrides) {
+  (void)ignoreErrChunks;
   ref = std::move(p.aliases);
 
   for(auto& ani : p.animations) {
-    auto& data = loadMAN(ani, std::string(name) + '-' + ani.name + ".MAN");
+    auto preIt = std::find_if(preloadedOverrides.begin(), preloadedOverrides.end(),
+                              [&](const asset::ModelAnimation& m) { return m.name == ani.name; });
+    Sequence* seqPtr = nullptr;
+    if(preIt != preloadedOverrides.end()) {
+      sequences.emplace_back(ani, *preIt);
+      seqPtr = &sequences.back();
+      } else {
+      seqPtr = &loadMAN(ani, std::string(name) + '-' + ani.name + ".MAN");
+      }
+    auto& data = *seqPtr;
     data.data->sfx = std::move(ani.sfx);
     data.data->gfx = std::move(ani.sfx_ground);
     data.data->events = std::move(ani.events);
@@ -50,10 +65,10 @@ Animation::Animation(asset::ModelScript& p, std::string_view name, const bool ig
       static_cast<asset::MdsParticleEffect&>(data.data->pfx[i]) = std::move(ani.pfx[i]);
       }
     for(size_t i=0; i<ani.pfx_stop.size(); ++i) {
-      auto& p = data.data->pfx[i + ani.pfx.size()];
-      p.index = ani.pfx_stop[i].index;
-      p.frame = ani.pfx_stop[i].frame;
-      p.pfxStop = true;
+      auto& pf = data.data->pfx[i + ani.pfx.size()];
+      pf.index = ani.pfx_stop[i].index;
+      pf.frame = ani.pfx_stop[i].frame;
+      pf.pfxStop = true;
       }
 
     std::stable_sort(data.data->pfx.begin(), data.data->pfx.end(), [](const MdsParticleEffect& l, const MdsParticleEffect& r) {
@@ -62,12 +77,12 @@ Animation::Animation(asset::ModelScript& p, std::string_view name, const bool ig
     }
 
   for(auto& co : p.combinations) {
-    string_frm name(co.model, 1+(co.last_frame-1)/2);
+    string_frm cname(co.model, 1+(co.last_frame-1)/2);
 
     bool found=false;
     for(size_t r=0;r<sequences.size();++r) { // reverse search: expect to find animations right before aniComb
       auto& i = sequences[sequences.size()-r-1];
-      if(i.askName==name) {
+      if(i.askName==cname) {
         auto d = i.data;
         sequences.emplace_back();
         Animation::Sequence& ani = sequences.back();
@@ -86,7 +101,7 @@ Animation::Animation(asset::ModelScript& p, std::string_view name, const bool ig
       }
 
     if(!found) {
-      Log::d("comb not found: ", co.name," -> ", co.model, "(", name, ")"); // error
+      Log::d("comb not found: ", co.name," -> ", co.model, "(", cname, ")"); // error
       }
     }
 
@@ -110,6 +125,19 @@ Animation::Animation(asset::ModelScript& p, std::string_view, const std::vector<
     seq.data->gfx = std::move(ani.sfx_ground);
     seq.data->events = std::move(ani.events);
     seq.data->mmStartAni = std::move(ani.morph);
+
+    seq.data->pfx.resize(ani.pfx.size() + ani.pfx_stop.size());
+    for(size_t i=0; i<ani.pfx.size(); ++i)
+      static_cast<asset::MdsParticleEffect&>(seq.data->pfx[i]) = std::move(ani.pfx[i]);
+    for(size_t i=0; i<ani.pfx_stop.size(); ++i) {
+      auto& pf = seq.data->pfx[i + ani.pfx.size()];
+      pf.index = ani.pfx_stop[i].index;
+      pf.frame = ani.pfx_stop[i].frame;
+      pf.pfxStop = true;
+      }
+    std::stable_sort(seq.data->pfx.begin(), seq.data->pfx.end(), [](const MdsParticleEffect& l, const MdsParticleEffect& r) {
+      return l.frame < r.frame;
+      });
     }
   mesh = std::move(p.meshes);
   meshDef = std::move(p.skeleton);
@@ -824,15 +852,19 @@ void Animation::AnimData::setupEvents(float fpsRate) {
 
   int hasOptFrame = std::numeric_limits<int>::max();
   for(size_t i=0; i<events.size(); ++i)
-    if(events[i].type==asset::MdsEventType::OPTIMAL_FRAME) {
+    if(events[i].type==asset::MdsEventType::OPTIMAL_FRAME && !events[i].frames.empty()) {
       hasOptFrame = std::min(hasOptFrame, events[i].frames[0]);
       }
 
-  for(size_t i=0; i<events.size(); ++i)
-    if(events[i].type==asset::MdsEventType::OPTIMAL_FRAME && events[i].frames[0]!=hasOptFrame) {
+  for(size_t i=0; i<events.size(); ) {
+    if(events[i].type==asset::MdsEventType::OPTIMAL_FRAME &&
+       (events[i].frames.empty() || events[i].frames[0]!=hasOptFrame)) {
       events[i] = std::move(events.back());
       events.pop_back();
+      } else {
+      ++i;
       }
+    }
 
   for(auto& r:events) {
     if(r.type==asset::MdsEventType::HIT_END)

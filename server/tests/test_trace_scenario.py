@@ -3,7 +3,8 @@ import pytest
 from gothic_ai.scenarios.common import _trace_evidence_line
 from gothic_ai.sightings import Sighting
 
-FARM = "во дворе фермы Лобарта"
+FARM = "in Lobart's farmyard"
+PLACES = {"во дворе фермы Лобарта": FARM}
 AT_9_07 = 1440 + 9 * 60 + 7
 
 
@@ -13,50 +14,50 @@ def arrow_observation() -> Sighting:
         "Стена",
         AT_9_07,
         AT_9_07,
-        [FARM],
+        list(PLACES),
         trace_kind="arrow",
     )
 
 
 @pytest.mark.parametrize("hero_rows", [1, 3])
 def test_trace_evidence_uses_actual_number_after_hero_and_older_wall_trace(hero_rows):
-    hero = [f"- В{i}: сегодня 09:00, только что — {FARM}; без доспеха." for i in range(1, hero_rows + 1)]
-    old = f"- В{hero_rows + 1}: сегодня 08:03, около часа назад — застрявшая стрела: Стена; {FARM}."
+    hero = [f"- В{i}: today 09:00, just now — {FARM}; unarmored." for i in range(1, hero_rows + 1)]
+    old = f"- В{hero_rows + 1}: today 08:03, about an hour ago — stuck arrow: Стена; {FARM}."
     sid = f"В{hero_rows + 2}"
-    expected = f"- {sid}: сегодня 09:07, только что — застрявшая стрела: Стена; {FARM}."
+    expected = f"- {sid}: today 09:07, just now — stuck arrow: Стена; {FARM}."
     prompt = "\n".join(
         [
-            "Что ты видел сам, своими глазами (не с чужих слов):",
-            "Героя:",
+            "What you saw firsthand:",
+            "The hero:",
             *hero,
-            "Следы, которые ты видел:",
+            "Traces you saw:",
             old,
             expected,
         ]
     )
 
-    assert _trace_evidence_line(prompt, arrow_observation()) == (sid, expected)
+    assert _trace_evidence_line(prompt, arrow_observation(), PLACES.__getitem__) == (sid, expected)
 
 
 def test_trace_evidence_rejects_time_name_and_place_scattered_across_lines():
     prompt = "\n".join(
         [
-            "Героя:",
-            f"- В1: сегодня 09:07, только что — {FARM}; без доспеха.",
-            "Следы, которые ты видел:",
-            f"- В2: сегодня 08:03, около часа назад — застрявшая стрела: Стена; {FARM}.",
-            "- В3: сегодня 09:07, только что — застрявшая стрела: Стена; на ферме Онара.",
-            f"- В4: сегодня 09:07, только что — сдвинутый предмет: Стол; {FARM}.",
+            "The hero:",
+            f"- В1: today 09:07, just now — {FARM}; unarmored.",
+            "Traces you saw:",
+            f"- В2: today 08:03, about an hour ago — stuck arrow: Стена; {FARM}.",
+            "- В3: today 09:07, just now — stuck arrow: Стена; on Onar's farm.",
+            f"- В4: today 09:07, just now — displaced object: Стол; {FARM}.",
         ]
     )
 
-    assert _trace_evidence_line(prompt, arrow_observation()) == ("", "")
+    assert _trace_evidence_line(prompt, arrow_observation(), PLACES.__getitem__) == ("", "")
 
 
 def test_a_hero_sighting_at_the_same_time_and_place_is_not_trace_evidence():
-    prompt = f"Героя:\n- В1: сегодня 09:07, только что — {FARM}; с оружием наголо."
+    prompt = f"The hero:\n- В1: today 09:07, just now — {FARM}; weapon drawn."
 
-    assert _trace_evidence_line(prompt, arrow_observation()) == ("", "")
+    assert _trace_evidence_line(prompt, arrow_observation(), PLACES.__getitem__) == ("", "")
 
 
 def test_broken_evidence_uses_its_own_line_after_hero_and_older_debris():
@@ -65,19 +66,19 @@ def test_broken_evidence_uses_its_own_line_after_hero_and_older_debris():
         "сломанный забор",
         AT_9_07,
         AT_9_07,
-        [FARM],
+        list(PLACES),
         trace_kind="broken",
     )
-    expected = f"- В3: сегодня 09:07, только что — сломанный забор; {FARM}; давность при наблюдении 1 мин."
+    expected = f"- В3: today 09:07, just now — сломанный забор; {FARM}; age when seen: 1 min."
     prompt = "\n".join(
         [
-            "Героя:",
-            f"- В1: сегодня 09:07, только что — {FARM}; с оружием наголо.",
-            "Следы, которые ты видел:",
-            f"- В2: сегодня 08:03, около часа назад — сломанный забор; {FARM}; "
-            "давность при наблюдении 2 мин.",
+            "The hero:",
+            f"- В1: today 09:07, just now — {FARM}; weapon drawn.",
+            "Traces you saw:",
+            f"- В2: today 08:03, about an hour ago — сломанный забор; {FARM}; "
+            "age when seen: 2 min.",
             expected,
         ]
     )
 
-    assert _trace_evidence_line(prompt, observed) == ("В3", expected)
+    assert _trace_evidence_line(prompt, observed, PLACES.__getitem__) == ("В3", expected)

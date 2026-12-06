@@ -81,9 +81,9 @@
 - место вложенного эмиттера в корзине частиц — `graphics/pfx/pfxslot.*` (`PfxSlot`), `PfxEmitter` держит его последним членом;
 - загрузка мира и наложение `vobtrees.d` — свободные функции RPG `loadWorld` и `loadVobBundle` в `common/worldbase.*`; `Resources::loadVobBundle` принимает читатель слоя.
 
-Паспорт базы — `common/baseidentity.*` (платформа): типы `BaseImport::Identity`, `Files`, `RuntimeArchive`, опознание установки, чтение и сверка `base.json`; `baseimport.h` включает его и держит функции импорта. Кодек Dx8-записей музыки `encodeDx8` / `decodeDx8*` — в `common/dmusic/musicrecord.*` (Готика), индекс и записи музыки — в `musicdata.*`.
+Паспорт базы — `common/baseidentity.*` (платформа): типы `BaseImport::Identity`, `Files`, `RuntimeArchive`, опознание установки, чтение и сверка `base.json`; `baseimport.h` включает его и держит функции импорта. Индекс музыки `MusicData` v2 — `musicdata.*` (без `dmusic`); `common/dmusic/*` и `musicrender.*` перенесены в `import`, а рантайм (`gamemusic.*`) играет потоковые `.ogg`/`.wav` без `libdmusic`.
 
-Шаг 8.4: провайдер музыки Dx8 — в Готике, `common/dmusic/dxmusicsource.*` (`loadDxMusic`, `DirectMusic` на поколение `Resources::generation()`); `Resources::readDxMusic` отдаёт байты записей базы. `Resources(Device&, Audio::Off)` не открывает звук; `Resources::loadDefaultTexture()` — `DEFAULT.TGA` из базы, без базы — шахматка в коде.
+Шаги 8.4 / M1: `Resources` (`resources_{media,font,video,anim}.cpp`) обслуживает единый стек `contentDirs()`/`modDataDirs()` (звуки, музыка, шрифты `.ttf`/UTF-8, видео `GVIDEO2`, переопределения анимаций) и `GameHost::fightAi`. `Resources(Device&, Audio::Off)` не открывает звук; `Resources::loadDefaultTexture()` — `DEFAULT.TGA` из базы, без базы — шахматка в коде.
 
 Общие исходники `gothic-base-runtime` для игры, `content-convert` и отдельной сборки StoryGraph перечислены в `cmake/BaseRuntime.cmake`. Цель `storygraph-ou` читает готовый каталог реплик. Выпуски Linux и Windows устанавливают её по пути `storygraph`, который используют сервер и TTS. [Сборка и запуск](../development.md)
 

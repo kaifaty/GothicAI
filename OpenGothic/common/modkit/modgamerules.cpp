@@ -497,7 +497,10 @@ Damage ModGameRules::rangeDamageValue(Npc& npc) {
   }
 
 int32_t ModGameRules::damageTypeMask(Npc&) { return 1 << PROT_EDGE; }
-const FightTactic& ModGameRules::fightAi(size_t) { return defaultTactic; }
+const FightTactic& ModGameRules::fightAi(size_t tactic) {
+  (void)defaultTactic;
+  return GameHost::inst().fightAi(tactic);
+  }
 float ModGameRules::attackFinishDistance() { return 160.f; }
 
 const SpellRecord& ModGameRules::spellDesc(int32_t spellId) {

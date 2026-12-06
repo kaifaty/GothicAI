@@ -65,6 +65,9 @@ namespace MdlVisualInternal {
 
 bool inverseBasis(const Tempest::Matrix4x4& m, double inverse[3][3]);
 bool validRenderFrame(const Tempest::Matrix4x4& m);
+// Strip non-uniform lateral body scale (Gothic II B_SetNpcVisual 1.1/0.9 X scale) and shear from a head bone
+// frame while preserving exact volume (isotropic cbrt(|det|)), orientation, and translation.
+Tempest::Matrix4x4 uniformHeadFrame(const Tempest::Matrix4x4& m);
 // thinking of an answer: the point aside and up of the one it talks to (TalkGestures::eyesAside), turned around
 // `head` by yaw (+ to the left as Gaze turns) and pitch, radians
 Tempest::Vec3 asidePoint(const Tempest::Vec3& head, const Tempest::Vec3& target, float yaw, float pitch);

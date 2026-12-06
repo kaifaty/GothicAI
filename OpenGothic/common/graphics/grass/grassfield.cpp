@@ -453,7 +453,8 @@ void GrassField::update() {
     takeBorder();
   if(!blades)
     return;
-  scene.setGrassRing(Vec4(ring.full, ring.fadeFrom, ring.radius, 1.f + 2.f*float(Grass::partsOff())));
+  const uint32_t parts = Grass::partsOff() | (Grass::velvetGroundOff() ? uint32_t(Grass::PartVelvetGround) : 0u);
+  scene.setGrassRing(Vec4(ring.full, ring.fadeFrom, ring.radius, 1.f + 2.f*float(parts)));
   const Vec3    cam = scene.camPos();
   const int32_t ccx = int32_t(std::floor(cam.x/CellCm)), ccz = int32_t(std::floor(cam.z/CellCm));
   const int32_t r   = int32_t(std::ceil(ring.radius/CellCm));
