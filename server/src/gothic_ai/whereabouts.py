@@ -12,6 +12,7 @@ nearest of the kind within WHERE_CM.
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
@@ -140,12 +141,15 @@ class Whereabouts:
         words = roots(what)
         view = self.desk.view(npc) if self.desk is not None else None
         for o in view.sees if view is not None else ():
-            if _names(q, words, o.name):
+            if self._person_matches(q, words, o.id, o.name):
                 place = self.book.of(o.waypoint) if self.book is not None and o.waypoint else None
                 at = f" — {place.where_en} ({place.id})" if place is not None else ""
                 return f"{o.name} is in sight, {round(o.distance / 100)} m away{at}."
         for s in reversed(self.sightings.mind(npc).sightings if self.sightings is not None else []):
-            hit = ("геро" in q or "hero" in q) if s.who == HERO else _names(q, words, s.name)
+            if s.who == HERO:
+                hit = "геро" in q or "hero" in q
+            else:
+                hit = self._person_matches(q, words, s.who, s.name)
             if not hit:
                 continue
             who = "the hero" if s.who == HERO else s.name
@@ -156,13 +160,19 @@ class Whereabouts:
             return line + f" — {place.where_en}.\n" + self.place(npc, place, here)
         return self._known(npc, q, words, here)
 
+    def _person_matches(self, query: str, words: set[str], npc: str, name: str) -> bool:
+        if query == npc.lower() or _names(query, words, name):
+            return True
+        alias = self.lore.names_en.get(npc.upper()) if self.lore else None
+        return bool(alias and re.search(rf"\b{re.escape(alias.lower())}\b", query))
+
     def _known(self, npc: str, q: str, words: set[str], here: Sequence[float] | None) -> str | None:
         """Whom it has not seen but knows of from its dialogs (lore.py): «где Ватрас?»."""
         if self.lore is None:
             return None
         for f in self.lore.known(npc):
             for who in f.who:
-                if not _names(q, words, self.lore.names.get(who, "")):
+                if not self._person_matches(q, words, who, self.lore.names.get(who, "")):
                     continue
                 facts = self.lore.of_person(npc, who)
                 text = "You have not seen them recently, but you know: " + " ".join(x.text for x in facts)

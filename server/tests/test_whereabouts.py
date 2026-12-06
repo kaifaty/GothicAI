@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+from gothic_ai.lore import Lore
 from gothic_ai.places import PlaceBook
 from gothic_ai.protocol import Look, NpcView, PlayerState
 from gothic_ai.sightings import HERO, Mind, Sighting
@@ -81,7 +82,13 @@ def test_someone_in_sight_or_last_seen():
     brago = Sighting("BDT_1014_BANDIT_L", "Браго", 480, 540, place_ids=["XARDAS_BANDITS"])
     hero = Sighting(HERO, "Я", 590, 600, places=["у костра"])
     where = _where(sightings=[brago, hero])
+    where.lore = Lore.load(where.book, None)
     answer = where.where(CAVALORN, "Браго")
+    assert where.where(CAVALORN, "Where is Brago?") == answer
+    assert where.where(CAVALORN, brago.who) == answer
+    visible = _where(sees=[Look(id=brago.who, name=brago.name, distance=800)])
+    visible.lore = where.lore
+    assert "is in sight" in visible.where(CAVALORN, "Brago")
     assert answer.startswith(
         "You last saw Браго about an hour ago — in the bandits' cave"
     )

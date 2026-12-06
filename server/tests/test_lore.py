@@ -65,6 +65,7 @@ FACTS = {
             _fact("DIA_LOBART_HALLO", None, [VINO], "Вино работает на поле."),
         ]
     },
+    "names_en": {VINO: "Vino"},
     "names": {HILDA: "Хильда", ANDRE: "Андре", VINO: "Вино"},
 }
 
@@ -171,4 +172,5 @@ def test_where_tells_what_it_knows_of_a_place_and_of_someone_not_seen(graph):  #
     field = where.where(LOBART, "FARM1_FIELD")
     assert field.splitlines()[-1] == "You know: Turnips grow."
     vino = where.where(LOBART, "где Вино?")
+    assert where.where(LOBART, "Where is Vino?") == vino
     assert vino == "You have not seen them recently, but you know: Вино работает на поле."

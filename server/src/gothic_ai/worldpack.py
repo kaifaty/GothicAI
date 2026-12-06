@@ -532,6 +532,7 @@ def _clone_lore(data: dict[str, Any] | None) -> dict[str, Any] | None:
         "world": data.get("world", ""),
         "npcs": {k: [dict(item) for item in items] for k, items in data.get("npcs", {}).items()},
         "names": dict(data.get("names", {})),
+        "names_en": dict(data.get("names_en", {})),
         "world_facts": [dict(item) for item in data.get("world_facts", ())],
     }
 
@@ -544,6 +545,7 @@ def _merge_lore(base: dict[str, Any] | None, overlay: dict[str, Any] | None) -> 
         "world": str(overlay.get("world", "")),
         "npcs": {},
         "names": {},
+        "names_en": {},
         "world_facts": [],
     }
     if overlay.get("world"):
@@ -559,8 +561,9 @@ def _merge_lore(base: dict[str, Any] | None, overlay: dict[str, Any] | None) -> 
         item = dict(raw)
         item.setdefault("dialog", "")
         merged["world_facts"].append(item)
-    for npc, name in (overlay.get("names") or {}).items():
-        merged["names"][str(npc).upper()] = str(name)
+    for key in ("names", "names_en"):
+        for npc, name in (overlay.get(key) or {}).items():
+            merged[key][str(npc).upper()] = str(name)
     return merged
 
 

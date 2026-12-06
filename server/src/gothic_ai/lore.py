@@ -391,6 +391,7 @@ class Lore:
             if isinstance(f, dict) and f.get("ru")
         ]
         self.names: dict[str, str] = {k.upper(): str(v) for k, v in data.get("names", {}).items()}
+        self.names_en = {k.upper(): str(v) for k, v in data.get("names_en", {}).items()}
 
     @classmethod
     def load(
