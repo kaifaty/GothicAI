@@ -70,6 +70,19 @@ void Shaders::compileGrassShaders(bool historySupported) {
     fsHistory = device.shader(history.data, history.len);
     grass[1] = device.pipeline(Triangles, state, vs, fsHistory);
     }
+
+  const auto floraVert = GothicShader::get("grass_flora.vert.sprv");
+  const auto floraFrag = GothicShader::get("grass_flora.frag.sprv");
+  const auto vsFlora = device.shader(floraVert.data, floraVert.len);
+  const auto fsFlora = device.shader(floraFrag.data, floraFrag.len);
+  Shader fsFloraHistory;
+  grassFlora[0] = device.pipeline(Triangles, state, vsFlora, fsFlora);
+  if(historySupported) {
+    const auto floraHistory = GothicShader::get("grass_flora_hist.frag.sprv");
+    fsFloraHistory = device.shader(floraHistory.data, floraHistory.len);
+    grassFlora[1] = device.pipeline(Triangles, state, vsFlora, fsFloraHistory);
+    }
+
   grassContactMask = computeShader("grass_contact_mask.comp.sprv");
   grassBend        = computeShader("grass_bend.comp.sprv");
   if(Grass::gpuCullEnabled()) {
@@ -78,6 +91,13 @@ void Shaders::compileGrassShaders(bool historySupported) {
     grassCulled[0] = device.pipeline(Triangles, state, vsCompact, fs);
     if(historySupported)
       grassCulled[1] = device.pipeline(Triangles, state, vsCompact, fsHistory);
+
+    const auto floraCompact = GothicShader::get("grass_flora_cull.vert.sprv");
+    const auto vsFloraCompact = device.shader(floraCompact.data, floraCompact.len);
+    grassFloraCulled[0] = device.pipeline(Triangles, state, vsFloraCompact, fsFlora);
+    if(historySupported)
+      grassFloraCulled[1] = device.pipeline(Triangles, state, vsFloraCompact, fsFloraHistory);
+
     grassCull = computeShader(Grass::wasteOn() ? "grass_cull_stats.comp.sprv" : "grass_cull.comp.sprv");
     grassCullFinish = computeShader("grass_cull_finish.comp.sprv");
     }

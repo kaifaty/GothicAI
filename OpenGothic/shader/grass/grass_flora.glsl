@@ -66,21 +66,22 @@ GrassFloraVertex grassFlowerVertex(int vertex, int n, float stemW, float headW) 
     }
   r.k    = min(vertex >> 1, n);
   r.side = single ? 0.0 : ((vertex & 1) == 0 ? -0.5 : 0.5);
-  // Node layout: 0=root, 1=mid-stem, 2=blossom bottom, 3=blossom mid-top (full width), 4=blossom apex
+  // Node layout: 0=root, 1=upper stem just under calyx, 2=blossom bottom, 3=blossom mid-top, 4=blossom apex.
+  // v in [-2..-1]: constant-width stalk (n==4); v in [-1..0]: linearly widening stemW->headW transition (all LODs).
   if(n == 4) {
-    if(r.k == 0)      { r.t = 0.00; r.width = stemW;         r.cardUV = vec2(r.side * 2.0, -1.0); }
-    else if(r.k == 1) { r.t = 0.68; r.width = stemW * 0.9;   r.cardUV = vec2(r.side * 2.0, -0.05); }
-    else if(r.k == 2) { r.t = 0.73; r.width = headW;         r.cardUV = vec2(r.side * 2.0,  0.00); }
+    if(r.k == 0)      { r.t = 0.00; r.width = stemW;         r.cardUV = vec2(r.side * 2.0, -2.00); }
+    else if(r.k == 1) { r.t = 0.72; r.width = stemW * 0.84;  r.cardUV = vec2(r.side * 2.0, -1.00); }
+    else if(r.k == 2) { r.t = 0.74; r.width = headW;         r.cardUV = vec2(r.side * 2.0,  0.00); }
     else if(r.k == 3) { r.t = 0.97; r.width = headW;         r.cardUV = vec2(r.side * 2.0,  0.90); }
     else              { r.t = 1.00; r.width = headW * 0.35;  r.cardUV = vec2(0.0,           1.00); }
     } else if(n == 3) {
-    if(r.k == 0)      { r.t = 0.00; r.width = stemW;         r.cardUV = vec2(r.side * 2.0, -1.0); }
+    if(r.k == 0)      { r.t = 0.00; r.width = stemW;         r.cardUV = vec2(r.side * 2.0, -1.00); }
     else if(r.k == 1) { r.t = 0.72; r.width = headW;         r.cardUV = vec2(r.side * 2.0,  0.00); }
     else if(r.k == 2) { r.t = 0.96; r.width = headW;         r.cardUV = vec2(r.side * 2.0,  0.90); }
     else              { r.t = 1.00; r.width = headW * 0.35;  r.cardUV = vec2(0.0,           1.00); }
     } else {
-    if(r.k == 0)      { r.t = 0.00; r.width = stemW;         r.cardUV = vec2(r.side * 2.0, -1.0); }
-    else if(r.k == 1) { r.t = 0.74; r.width = headW;         r.cardUV = vec2(r.side * 2.0,  0.10); }
+    if(r.k == 0)      { r.t = 0.00; r.width = stemW;         r.cardUV = vec2(r.side * 2.0, -1.00); }
+    else if(r.k == 1) { r.t = 0.74; r.width = headW;         r.cardUV = vec2(r.side * 2.0,  0.00); }
     else              { r.t = 1.00; r.width = headW * 0.40;  r.cardUV = vec2(0.0,           1.00); }
     }
   return r;
@@ -135,13 +136,18 @@ bool grassFlowerCard(vec4 f, vec3 groundCol, out vec3 colOut, out float roughOut
   const float close = f.z;
   const int   sp    = int(f.w + 0.5);
 
-  // Below the blossom head: slender green stem.
-  if(v < 0.02) {
-    if(abs(u) > mix(0.28, 0.13, close))
+  // Below the blossom head: continuous constant-width stalk across all LODs (fixes floating blossoms).
+  // v <= -1.0: constant-width stemW stalk (n==4); v in (-1..0): linear stemW->headW trapezoid (all LODs).
+  if(v < 0.0) {
+    const float halfU = v <= -1.0 ? 0.86 : (0.86 / mix(8.0, 1.0, -v));
+    if(abs(u) > halfU)
       return false;
-    colOut     = groundCol * vec3(0.75, 1.02, 0.68);
-    roughOut   = 0.82;
-    throughOut = 0.55;
+    const float cyl   = sqrt(max(1.0 - (u / halfU) * (u / halfU), 0.10));
+    const float stemT = v <= -1.0 ? (v + 2.0) : (1.0 + v);
+    const float rootK = mix(0.45, 1.0, smoothstep(0.0, 0.55, stemT));
+    colOut     = groundCol * vec3(0.68, 0.96, 0.56) * ((0.76 + 0.24 * cyl) * rootK);
+    roughOut   = 0.76;
+    throughOut = 0.52;
     return true;
     }
 
@@ -199,8 +205,17 @@ bool grassFlowerCard(vec4 f, vec3 groundCol, out vec3 colOut, out float roughOut
   const float rot    = float(sp) * 0.91;
   const float wave   = 0.5 + 0.5 * cos(a * petals + rot);
   const float maxR   = mix(0.82, (1.0 - petalAmp) + petalAmp * pow(wave, 0.65), close);
-  if(r > maxR)
+  if(r > maxR) {
+    // Upper stalk & tiny green calyx connecting seamlessly into the lower edge of the blossom (no floating gap)
+    if(v < 0.34 && abs(u) < mix(0.11, 0.08, v * 3.0)) {
+      const float cyl = sqrt(max(1.0 - (u / 0.11) * (u / 0.11), 0.15));
+      colOut     = groundCol * vec3(0.64, 0.92, 0.52) * (0.76 + 0.24 * cyl);
+      roughOut   = 0.74;
+      throughOut = 0.45;
+      return true;
+      }
     return false;
+    }
 
   // Soft petal shading: brighter toward tips, subtle radial crease between petals, distinct pollen heart.
   const float crease = mix(0.84, 1.06, wave);

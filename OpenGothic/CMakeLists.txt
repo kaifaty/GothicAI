@@ -562,6 +562,16 @@ if(UNIX)
   add_custom_target(check-world-decals
     COMMAND $<TARGET_FILE:gothic-world-decals-test>
     DEPENDS gothic-world-decals-test USES_TERMINAL)
+  # Standalone GLB & Cluster-LOD (.clod) mesh impostor CPU + optional GPU contract (Step D6, task 6).
+  add_executable(gothic-mesh-impostor-test EXCLUDE_FROM_ALL tests/mesh_impostor_test.cpp)
+  target_link_libraries(gothic-mesh-impostor-test PRIVATE OpenGothic)
+  target_include_directories(gothic-mesh-impostor-test SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+  target_compile_options(gothic-mesh-impostor-test PRIVATE -Wall -Wconversion -Werror)
+  add_custom_target(check-mesh-impostor
+    COMMAND $<TARGET_FILE:gothic-mesh-impostor-test>
+    COMMAND $<TARGET_FILE:gothic-mesh-impostor-test> --check-switch impostors-off
+    COMMAND $<TARGET_FILE:gothic-mesh-impostor-test> --check-switch levels-off
+    DEPENDS gothic-mesh-impostor-test USES_TERMINAL)
   # Next-gen GRM2 hair CPU format/LOD/skin/physics contract and live GPU contracts (Metal / Vulkan, no Gothic base).
   add_executable(gothic-groom-test EXCLUDE_FROM_ALL
     tests/groom_test.cpp

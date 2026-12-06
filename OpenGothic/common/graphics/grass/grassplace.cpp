@@ -718,7 +718,7 @@ CellBlades buildCell(const CellInput& in) {
     });
   ret.minY = minY;
   ret.maxY = maxY;
-  ret.squareBounds.fill({maxY,minY});
+  ret.squareBounds.fill({maxY,minY,0});
   ret.blades.resize(raw.size());
   for(size_t i=0; i<raw.size(); ++i) {
     const Raw& r = raw[i];
@@ -732,6 +732,8 @@ CellBlades buildCell(const CellInput& in) {
     const int32_t y = rootHeight(packedY,minY);
     bounds.minY = std::min(bounds.minY,y);
     bounds.maxY = std::max(bounds.maxY,y);
+    const uint16_t hCm = uint16_t(std::ceil(float(r.height)*heightStep(r.kind)));
+    bounds.maxHeightCm = std::max(bounds.maxHeightCm, hCm);
     if(ret.batches.empty() || ret.batches.back().slot!=r.slot || ret.batches.back().kind!=r.kind ||
        ret.batches.back().square!=r.square)
       ret.batches.push_back(Batch{r.slot,r.kind,r.square,uint32_t(i),0});

@@ -53,18 +53,24 @@ layout(location = 2) out vec4 outShade;      // the share of the blade's length,
 layout(location = 3) out vec3 outPrevStatic; // as Varyings of materials_common.glsl
 layout(location = 4) out vec3 outPrevDelta;
 layout(location = 5) out vec3 outRoot;       // on a ground with its own layers: the sward under the root
+#if defined(GRASS_PLAIN)
+layout(location = 6) out float outSide;      // -0.5..+0.5 across the blade width (0 at tip) for midrib & edge shading
+#else
 layout(location = 6) out vec4 outEar;        // a stalk's ear (grassEarCard): cm across, the share of its length, how close, its length
+#endif
 layout(location = 7) out vec4 outEnv;        // EnvField: r=fireHeat, g=burn, b=frost, a=updraft
 
 out gl_PerVertex {
   vec4 gl_Position;
   };
 
-// The tilt of the blade off the vertical grows along it: tilt(t) = a + b*t, in the world's x and z
+// The tilt of the blade off the vertical grows along it: tilt(t) = a + b*t + c*t*t, in the world's x and z
 struct Tilt {
-  vec2 a;
-  vec2 b;
-  vec2 lean; // of b: the wind's lean alone
+  vec2  a;
+  vec2  b;
+  vec2  c;
+  vec2  lean;   // of b: the wind's lean alone
+  float droop;  // >0 enables true polar gravity droop (tall tips can arch past horizontal to ~123 deg)
   };
 
 // Interactive radial parting around the hero's feet (fallback when multi-actor GPU bend grid is inactive).
@@ -100,12 +106,28 @@ vec2 sampleGrassBendGrid(sampler2D bendTex, vec4 grid, vec3 root, vec4 fallbackB
   }
 
 // loc: the lean's pressure, the swing's share and the flutter's pressure of the place (foliageFrontAt)
-Tilt bladeTilt(vec2 fwd, float lean0, float height, float tuft, float own, float still,
+// archScale: >0 enables natural gravity drooping arch along the upper blade (0 for stiff stalks/flora)
+Tilt bladeTilt(vec2 fwd, float lean0, float height, float tuft, float own, float still, float archScale,
                vec4 wind, vec4 phase, vec4 swingOf, vec3 loc, vec3 root, vec2 bendVec) {
   Tilt r;
   const float rest = tan(lean0);
-  r.a    = fwd*(rest*0.35);
-  r.b    = fwd*(rest*0.9) + bendVec;
+  if(archScale > 0.0) {
+    // Natural cantilever blade curve: smooth curvature distributed across all 4 links (no polygonal knee kinks),
+    // with ~22% of taller blades arching cleanly to horizontal / gentle overhang (~90..102 deg).
+    const float hFlex     = clamp((height - 4.0) / 22.0, 0.28, 1.30);
+    const float randArch  = fract(own * 7.31 + tuft * 3.17);
+    const float randDroop = fract(own * 13.73 + tuft * 5.41);
+    const float extraOver = randDroop > 0.78 ? 0.30 * (randDroop - 0.78) * 4.54 : 0.0;
+    r.a     = fwd * (rest * 0.24);
+    r.b     = fwd * (rest * 0.60) + bendVec;
+    r.c     = fwd * (rest * 0.45 + 0.30 * archScale * hFlex * (0.45 + 0.95 * randArch));
+    r.droop = archScale * hFlex * (0.16 + 0.34 * randArch + extraOver);
+    } else {
+    r.a     = fwd * (rest * 0.35);
+    r.b     = fwd * (rest * 0.9) + bendVec;
+    r.c     = vec2(0.0);
+    r.droop = 0.0;
+    }
   r.lean = vec2(0);
   if(wind.w<=0.0 || push.wind<=0.0)
     return r;
@@ -120,6 +142,8 @@ Tilt bladeTilt(vec2 fwd, float lean0, float height, float tuft, float own, float
                        GrassLeanMaxTan - sw);
   r.lean = dir*max(tl,0.0);
   r.b   += r.lean;
+  if(archScale > 0.0)
+    r.c += r.lean * 0.25;
 
   // the swing: the blade's own about its lean, by its length; a tuft swings as one body, each blade a little late
   if(sw>0.0) {
@@ -140,11 +164,18 @@ Tilt bladeTilt(vec2 fwd, float lean0, float height, float tuft, float own, float
 
 // The link's direction at t of the blade's length
 vec3 bladeDir(Tilt tilt, float t) {
-  vec2 v = tilt.a + tilt.b*t;
-  const float l = length(v);
-  if(l>2.4)
-    v *= 2.4/l;
-  return normalize(vec3(v.x, 1.0, v.y));
+  vec2 v = tilt.a + (tilt.b + tilt.c * t) * t;
+  if(tilt.droop <= 0.0) {
+    const float l = length(v);
+    if(l>3.0)
+      v *= 3.0/l;
+    return normalize(vec3(v.x, 1.0, v.y));
+    }
+  const float r   = length(v);
+  const float ang = min(atan(r) + tilt.droop * t * (0.45 + 0.55 * t), 1.78);
+  const vec2  hd  = r > 1e-4 ? v / r : vec2(1.0, 0.0);
+  const float sA  = sin(ang);
+  return vec3(hd.x * sA, cos(ang), hd.y * sA);
   }
 
 // The point at link k of n: the links keep their length, so does the blade
@@ -156,6 +187,7 @@ vec3 bladePoint(Tilt tilt, int k, int n, float height) {
   return p*(height*step);
   }
 
+#if !defined(GRASS_PLAIN)
 // Smooth integration up to an arbitrary normalized height tEnd in [0..1] (used by non-uniform flora stalks).
 vec3 bladePointAt(Tilt tilt, float tEnd, int steps, float height) {
   if(tEnd <= 0.0)
@@ -171,6 +203,7 @@ vec3 bladePointAt(Tilt tilt, float tEnd, int steps, float height) {
 #define GRASS_EAR_SHAPE 1
 #define GRASS_FLORA_SHAPE 1
 #include "grass/grass_ear.glsl"
+#endif
 #include "grass/grass_blade.glsl"
 
 void hideBlade() {
@@ -181,7 +214,11 @@ void hideBlade() {
   outPrevStatic = vec3(0,0,1);
   outPrevDelta  = vec3(0);
   outRoot       = vec3(0);
+#if defined(GRASS_PLAIN)
+  outSide       = 0.0;
+#else
   outEar        = vec4(0);
+#endif
   outEnv        = vec4(0);
   }
 
@@ -239,11 +276,13 @@ void main() {
   const vec3  gn     = vec3(gxz.x, sqrt(max(1.0 - dot(gxz,gxz), 0.04)), gxz.y);
   const vec2  uv     = vec2(float(b.w & 0xFFFu), float((b.w >> 12) & 0xFFFu))/4096.0;
   const float dry    = float(b.w >> 28)/15.0;
+#if !defined(GRASS_PLAIN)
   const bool  ear    = push.kind==GrassKindEar;
   const bool  flower = push.kind==GrassKindFlower;
   const bool  fern   = push.kind==GrassKindFern;
   const bool  cat    = push.kind==GrassKindCattail;
   const bool  flora  = flower || fern || cat;
+#endif
 
   const vec4  ring = grassBladeRing(push.shape, scene.grassRing);
   const float d    = distance(root, scene.camPos);
@@ -255,22 +294,26 @@ void main() {
     return;
     }
 #endif
-  const float depth = (scene.viewProject*vec4(root,1.0)).w;
-  const float widen = grassBladeWiden(d, ring.x), thin = grassBladeThin(depth, scene.project[1][1], scene.screenRes.y);
-  const float width = max(grassBladeWidth(b, push.shape)*widen, thin);
+  const float depth     = (scene.viewProject*vec4(root,1.0)).w;
+  const float widen     = grassBladeWiden(d, ring.x), thin = grassBladeThin(depth, scene.project[1][1], scene.screenRes.y);
+  const float nearMask  = 1.0 - smoothstep(280.0, 1150.0, d);
+  // Up close (< 11 m), genuine slender botanical grass proportions (~20:1..38:1); smoothly restores full coverage far away
+  const float nearSlim  = mix(1.0, push.shape.x>0.0 ? 0.72 : mix(0.56, 0.74, clamp((height - 10.0)/26.0, 0.0, 1.0)), nearMask);
+  const float width     = max(grassBladeWidth(b, push.shape)*nearSlim*widen, thin);
 
   // the vertex: two at each link, one at the tip
   int   k    = min(vertex >> 1, n);
   float t    = float(k)/float(n);
   float side = k==n ? 0.0 : ((vertex & 1)==0 ? -0.5 : 0.5);
 
-  // the strip's width is never edge-on to the eye
+  // the strip's width is never edge-on to the eye (relaxed near the camera for true 3D depth instead of flat stickers)
   const vec2  fwd   = vec2(cos(facing), sin(facing));
   const vec2  eye   = normalize(scene.camPos.xz - root.xz + vec2(1e-3,0.0));
   const vec2  perp  = vec2(-eye.y, eye.x);
   const vec2  s0    = vec2(-fwd.y, fwd.x);
   const float sp    = dot(s0,perp);
-  const vec2  s1    = normalize(eye*(dot(s0,eye)*0.3) + perp*((sp>=0.0 ? 1.0 : -1.0)*max(abs(sp),0.35)));
+  const float edgeMin = mix(0.35, 0.22, nearMask);
+  const vec2  s1    = normalize(eye*(dot(s0,eye)*0.3) + perp*((sp>=0.0 ? 1.0 : -1.0)*max(abs(sp), edgeMin)));
   vec3        sideV = vec3(s1.x, 0.0, s1.y);
 
   const vec4  env   = sampleEnvFieldLod(envFieldMap, scene.envField, root.xz);
@@ -282,13 +325,19 @@ void main() {
   const float still = (1.0 - smoothstep(GrassStillFrom, GrassStillTo, d)) * (1.0 - 0.90 * env.b);
   const vec3  loc   = foliageFrontAt(root.z, scene.foliageFront.xy, scene.foliageFrontK, scene.foliageWind, scene.foliageSwing);
   const vec4  windE = vec4(scene.foliageWind.xy, scene.foliageWind.z * (1.0 - 0.85 * env.b), scene.foliageWind.w);
-  const Tilt  tilt  = bladeTilt(fwd, lean0, height, tuft, rank, still, windE, scene.foliagePhase,
+#if defined(GRASS_PLAIN)
+  const float archScale = push.shape.x > 0.0 ? 0.35 : 1.0;
+#else
+  const float archScale = (ear || flora) ? 0.0 : (push.shape.x > 0.0 ? 0.35 : 1.0);
+#endif
+  const Tilt  tilt  = bladeTilt(fwd, lean0, height, tuft, rank, still, archScale, windE, scene.foliagePhase,
                                 scene.foliageSwing, loc, root, bendCur);
-  // a stalk with an ear: its own nodes and widths, the ear hangs over by the blade's three bits
-  const float droop = mix(GrassEarDroopMin, GrassEarDroopMax, float((b.w >> 24) & 0xFu)/7.0);
   vec3        dir   = bladeDir(tilt, t);
   vec3        stem  = bladePoint(tilt, k, n, height);
-  float       across= width*(1.0 - GrassTaper*t); // cm: the strip at the vertex
+  float       across = (n==1) ? width : (k==n ? 0.0 : max(width * grassBladeProfile(t), thin * mix(0.95, 0.58, t)));
+#if !defined(GRASS_PLAIN)
+  // a stalk with an ear: its own nodes and widths, the ear hangs over by the blade's three bits
+  const float droop = mix(GrassEarDroopMin, GrassEarDroopMax, float((b.w >> 24) & 0xFu)/7.0);
   // seen close a stalk of four links has its ear as a card (grassEarCard)
   const float close = ear && n==4 ? 1.0 - smoothstep(GrassEarNearFrom, GrassEarNearTo, d) : 0.0;
   const float top   = mix(GrassEarTopFar, GrassEarTopNear, close);
@@ -344,6 +393,22 @@ void main() {
     sideV  = grassEarAxis(dir, scene.camPos - (root + stem), sideV);
     outEar = vec4(fv.cardUV, closeCt, float(b.w >> 28));
     }
+#else
+  // Gentle spiral twist around the blade tangent in the near zone (peaks mid-blade, never twists tip edge-on)
+  if(n >= 2 && nearMask > 0.001) {
+    const float twHash = fract(rank * 17.37 + tuft * 9.13);
+    const float twSign = twHash >= 0.5 ? 1.0 : -1.0;
+    const float twAng  = nearMask * twSign * mix(0.20, 0.62, fract(twHash * 2.0)) * t * (1.25 - 0.35 * t);
+    vec3 sOrtho = sideV - dir * dot(sideV, dir);
+    const float sLen = length(sOrtho);
+    if(sLen > 1e-3) {
+      sOrtho /= sLen;
+      const vec3 bNorm = cross(dir, sOrtho);
+      sideV = sOrtho * cos(twAng) + bNorm * sin(twAng);
+      }
+    }
+  outSide = side;
+#endif
   const vec3  off   = sideV*(side*across);
   const vec3  pos   = root + stem + off;
 
@@ -357,14 +422,16 @@ void main() {
     float      squashPrev = 0.0;
     const vec2 bendPrev   = sampleGrassBendGrid(grassBendPrev, scene.grassBendGridPrev, root, scene.grassBenderPrev, squashPrev);
     const float heightPrev = baseHeight * (1.0 - 0.22 * squashPrev);
-    const Tilt tiltP = bladeTilt(fwd, lean0, heightPrev, tuft, rank, still, windEP, scene.foliagePhasePrev,
+    const Tilt tiltP = bladeTilt(fwd, lean0, heightPrev, tuft, rank, still, archScale, windEP, scene.foliagePhasePrev,
                                  scene.foliageSwingPrev, locP, root, bendPrev);
     vec3 stemPrev;
+#if !defined(GRASS_PLAIN)
     if(ear)
       stemPrev = grassEarPoint(tiltP, fwd, droop, k, n, top, heightPrev);
     else if(flower || cat)
       stemPrev = bladePointAt(tiltP, t, max(k, 1), heightPrev);
     else
+#endif
       stemPrev = bladePoint(tiltP, k, n, heightPrev);
     const vec3 prev  = root + stemPrev + off;
     outPrevStatic = (scene.reprojectClip*clip).xyw;
@@ -380,20 +447,39 @@ void main() {
   // the sward it stands in
   const bool  own  = push.swardK>0.0 && (partsOff & GrassPartLayers)==0u;
   const float lean = length(tilt.lean);
+#if defined(GRASS_PLAIN)
+  const float kindCode = own ? 1.0 : 0.0;
+#else
   const float kindCode = ear ? 2.0 : (flower ? 3.0 : (fern ? 4.0 : (cat ? 5.0 : (own ? 1.0 : 0.0))));
-  outColor = vec4(textureLod(ground, uv, max(float(textureQueryLevels(ground)) - 6.0, 0.0)).rgb, kindCode);
-  outRoot  = own ? textureLod(sward, root.xz*push.swardK, max(float(textureQueryLevels(sward)) - 6.0, 0.0)).rgb : outColor.rgb;
-  outShade = vec4(t, push.translucency, dry, GrassLeanSheen*min(lean/(0.5*GrassLeanMaxTan), 1.0));
+#endif
+  vec3 groundCol = textureLod(ground, uv, max(float(textureQueryLevels(ground)) - 6.0, 0.0)).rgb;
+  vec3 rootCol   = own ? textureLod(sward, root.xz*push.swardK, max(float(textureQueryLevels(sward)) - 6.0, 0.0)).rgb : groundCol;
+  float bladeDry = dry;
+#if defined(GRASS_PLAIN)
+  // Per-blade biological diversity inside every tuft: intermix young dark-green shoots, olive mature blades,
+  // and ~15% individual dry/straw stems (mean tint ~1.00 so distant meadow tone is unchanged)
+  const float colHash1  = fract(rank * 29.13 + tuft * 11.71 + facing * 1.37);
+  const float colHash2  = fract(rank * 43.71 + tuft * 23.19);
+  bladeDry              = colHash1 > 0.85 ? max(dry, mix(0.65, 1.0, (colHash1 - 0.85) * (1.0 / 0.15)))
+                        : (colHash1 < 0.18 ? dry * 0.35 : clamp(dry + (colHash1 - 0.5) * 0.24, 0.0, 1.0));
+  const float valJitter = mix(0.86, 1.13, colHash2);
+  const vec3  hueShift  = mix(vec3(0.95, 1.03, 0.94), vec3(1.06, 0.98, 0.90), colHash1);
+  const vec3  bladeTint = mix(vec3(1.0), hueShift * valJitter, 0.45 + 0.55 * nearMask);
+  groundCol *= bladeTint;
+  rootCol   *= mix(1.0, valJitter, 0.35);
+#endif
+  outColor = vec4(groundCol, kindCode);
+  outRoot  = rootCol;
+  outShade = vec4(t, push.translucency, bladeDry, GrassLeanSheen*min(lean/(0.5*GrassLeanMaxTan), 1.0));
   outEnv   = env;
 
-  // Three quarters the ground's normal, a quarter the blade's own, rounded across it; the lean turns it against
-  // the wind, as the faces of the blades that lie over turn up: grass under a gust differs in tone from grass
-  // that stands, also where the lean is under a pixel
+  // Seamless ground-normal match at the root, transitioning to the twisted V-folded blade normal toward the tip
   vec3 face = cross(sideV, dir);
   if(face.y<0.0)
     face = -face;
-  face = normalize(face + sideV*(side*1.2));
-  outNormal = normalize(gn*0.75 + face*0.25 - vec3(tilt.lean.x, 0.0, tilt.lean.y)*(t*GrassNormalLean*0.5));
+  face = normalize(face + sideV*(side*2.15));
+  const float bladeN = mix(0.18, 0.72, t);
+  outNormal = normalize(mix(gn, face, bladeN) - vec3(tilt.lean.x, 0.0, tilt.lean.y)*(t*GrassNormalLean*0.5));
   if((partsOff & GrassPartNormal)!=0u)
     outNormal = gn;
   // the vertex stage's cost by difference: everything above is done, and the vertex leaves by the right plane

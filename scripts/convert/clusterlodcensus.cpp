@@ -533,7 +533,7 @@ std::vector<OwnMesh> ownMeshes(const fs::path& root, size_t* skipped = nullptr) 
       reject("invalid GLB path for \""+key+"\" in "+index.string());
       continue;
       }
-    meshes.push_back({key,path,value.HasMember("levels") || value.HasMember("impostor")});
+    meshes.push_back({key,path,value.HasMember("levels")});
     }
   return meshes;
   }

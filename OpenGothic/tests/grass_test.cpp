@@ -489,7 +489,12 @@ void environmentFallbacks() {
     if(child==0) {
       try {
         require(setenv("OPENGOTHIC_GRASS_ORDER","0",1)==0, "cannot set grass order switch");
+        require(setenv("OPENGOTHIC_GRASS_PLAIN","0",1)==0 &&
+                setenv("OPENGOTHIC_GRASS_SQUARE_LINKS","0",1)==0 &&
+                setenv("OPENGOTHIC_GRASS_TIGHT","0",1)==0, "cannot set grass optimization switches");
         drawOrder(true);
+        require(Grass::plainOff() && Grass::squareLinksOff() && Grass::tightOff(),
+                "grass optimization switches must turn off with =0");
         const int result = links==nullptr ? unsetenv("OPENGOTHIC_GRASS_LINKS") : setenv("OPENGOTHIC_GRASS_LINKS",links,1);
         require(result==0, "cannot configure grass link thresholds");
         size_t errors = 0;
@@ -513,6 +518,8 @@ void environmentFallbacks() {
     require(waitpid(child,&status,0)==child && WIFEXITED(status) && WEXITSTATUS(status)==0,
             std::string("grass environment test failed for ")+(links==nullptr ? "unset thresholds" : links));
     }
+  require(!Grass::plainOff() && !Grass::squareLinksOff() && !Grass::tightOff(),
+          "grass optimization switches must default to enabled");
   }
 
 // ---- the placement ----
@@ -708,6 +715,8 @@ void placementGround() {
       const auto i = Grass::decode(onGentle.blades[k],0,0,onGentle.minY);
       require(std::abs(double(i.y)-double(i.x)*double(tanOf(20)))<=8.0, "a root stands on the slope");
       require(bounds.minY<=i.y && i.y<=bounds.maxY, "the square's height range covers its root");
+      require(float(bounds.maxHeightCm)>=i.height && bounds.maxHeightCm<=64u,
+              "the square's maxHeightCm covers its blades");
       }
     }
   // by the share of the way to the limit left: 0.525 at 30 degrees of 25 to 35. The level meadow keeps every node
