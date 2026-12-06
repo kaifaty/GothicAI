@@ -174,6 +174,12 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options = {});
 
 // Validate structural integrity of a built or deserialized Asset.
 bool validate(const Asset& asset);
+// Validate BVH bounds/leaf indices and reject cycles (used by validate() and streaming metadata readers).
+bool validateBvh(std::span<const BvhNode> bvhNodes, std::span<const PageHeader> pages);
+// Validate one compressed page buffer in isolation (used by async streaming disk workers).
+bool validatePageBytes(std::span<const uint8_t> pageBytes, uint32_t expectedPageId,
+                       uint32_t expectedClusterCount, float expectedPositionStep,
+                       uint32_t groupCount, uint32_t totalClusterCount);
 
 // Decode one cluster from raw page bytes into vertices (<= 64) and local triangle indices (<= 192).
 struct DecodedCluster {

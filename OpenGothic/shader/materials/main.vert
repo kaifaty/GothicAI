@@ -10,6 +10,9 @@
 
 #include "materials_common.glsl"
 #include "vertex_process.glsl"
+#if ((MESH_TYPE==T_LANDSCAPE) || (MESH_TYPE==T_OBJ)) && !defined(TREE_BOUGH_CARDS)
+#include "cluster_page_decode.glsl"
+#endif
 
 #if !defined(GL_VERTEX_SHADER)
 #extension GL_EXT_mesh_shader : enable
@@ -258,6 +261,10 @@ uvec2 boughBandShadow(uint instanceId, uint bucketId, vec3 pos, out vec2 cell) {
 
 #if !defined(TREE_BOUGH_CARDS)
 uvec2 processMeshlet(const uint meshletId, const uint bucketId) {
+#if (MESH_TYPE==T_LANDSCAPE) || (MESH_TYPE==T_OBJ)
+  if(isPagedMeshlet(meshletId))
+    return pagedProcessMeshlet(meshletId);
+#endif
 #if defined(BINDLESS)
   nonuniformEXT uint bId = bucketId;
 #else
@@ -284,6 +291,10 @@ uvec2 processMeshlet(const uint meshletId, const uint bucketId) {
   }
 
 uvec3 processPrimitive(const uint meshletId, const uint bucketId, const uint outId) {
+#if (MESH_TYPE==T_LANDSCAPE) || (MESH_TYPE==T_OBJ)
+  if(isPagedMeshlet(meshletId))
+    return pagedProcessPrimitive(meshletId, outId);
+#endif
 #if defined(BINDLESS)
   nonuniformEXT uint bId = bucketId;
 #else
@@ -308,6 +319,8 @@ vec4  processVertex(out Varyings var, uint instanceOffset, const uint meshletId,
 #endif
 #if (MESH_TYPE==T_PFX)
   const Vertex vert = pullVertex(instanceOffset);
+#elif ((MESH_TYPE==T_LANDSCAPE) || (MESH_TYPE==T_OBJ)) && !defined(TREE_BOUGH_CARDS)
+  const Vertex vert = isPagedMeshlet(meshletId) ? pagedPullVertex(meshletId, laneID) : pullVertex(bucketId, vboOffset);
 #else
   const Vertex vert = pullVertex(bucketId, vboOffset);
 #endif

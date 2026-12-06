@@ -1,0 +1,146 @@
+#ifndef CLUSTER_PAGE_DECODE_GLSL
+#define CLUSTER_PAGE_DECODE_GLSL
+
+// GPU decoder for compressed 64 KiB ClusterPages (Phase 1.2/1.3).
+// Matches OpenGothic/common/graphics/mesh/clusterpages.{h,cpp} bit-for-bit.
+//
+// Paged meshletId encoding in payload[].y:
+//   bit 31:     1 (CLUSTER_PAGE_FLAG_BIT)
+//   bits 10..30: poolSlot (21 bits, up to 2,097,151 x 64 KiB slots)
+//   bits  0..9:  localClusterIndex (0..1023)
+
+const uint CLUSTER_PAGE_FLAG_BIT = 0x80000000u;
+const uint CLUSTER_PAGE_WORDS    = 16384u; // 65536 / 4
+const uint CLUSTER_OCT_BITS      = 8u;
+const uint CLUSTER_OCT_MAX       = 255u;
+const uint CLUSTER_FLAG_GREY_RGB = 1u;
+
+bool isPagedMeshlet(const uint meshletId) {
+  return (meshletId & CLUSTER_PAGE_FLAG_BIT) != 0u;
+  }
+
+uint pagedPoolSlot(const uint meshletId) {
+  return (meshletId >> 10u) & 0x1FFFFFu;
+  }
+
+uint pagedLocalCluster(const uint meshletId) {
+  return meshletId & 0x3FFu;
+  }
+
+uint pagedReadBits(const uint baseWord, const uint bitOffset, const uint bitCount) {
+  if(bitCount == 0u)
+    return 0u;
+  const uint wordIdx = baseWord + (bitOffset >> 5u);
+  const uint shift   = bitOffset & 31u;
+  uint val = clusterPageWords[wordIdx] >> shift;
+  if(shift + bitCount > 32u)
+    val |= (clusterPageWords[wordIdx + 1u] << (32u - shift));
+  const uint mask = bitCount >= 32u ? 0xFFFFFFFFu : ((1u << bitCount) - 1u);
+  return val & mask;
+  }
+
+vec3 pagedDecodeOctNormal8x2(const uint packed) {
+  const float ox = (float(packed & CLUSTER_OCT_MAX) / float(CLUSTER_OCT_MAX)) * 2.0 - 1.0;
+  const float oy = (float((packed >> CLUSTER_OCT_BITS) & CLUSTER_OCT_MAX) / float(CLUSTER_OCT_MAX)) * 2.0 - 1.0;
+  const float oz = 1.0 - abs(ox) - abs(oy);
+  vec3 n = vec3(ox, oy, oz);
+  if(oz < 0.0) {
+    const vec2 s = vec2(ox >= 0.0 ? 1.0 : -1.0, oy >= 0.0 ? 1.0 : -1.0);
+    n.xy = (1.0 - abs(vec2(oy, ox))) * s;
+    }
+  return normalize(n);
+  }
+
+uint pagedClusterHeaderWord(const uint meshletId, out uint pageBaseWord) {
+  pageBaseWord = pagedPoolSlot(meshletId) * CLUSTER_PAGE_WORDS;
+  const uint clusterTableWordOffset = clusterPageWords[pageBaseWord + 3u];
+  return pageBaseWord + clusterTableWordOffset + pagedLocalCluster(meshletId) * 16u;
+  }
+
+uvec2 pagedProcessMeshlet(const uint meshletId) {
+  uint pageBaseWord;
+  const uint clWord = pagedClusterHeaderWord(meshletId, pageBaseWord);
+  const uint materialAndCounts = clusterPageWords[clWord + 7u];
+  const uint vertCount = (materialAndCounts >> 16u) & 0xFFu;
+  const uint primCount = (materialAndCounts >> 24u) & 0xFFu;
+  return uvec2(vertCount, primCount);
+  }
+
+uvec3 pagedProcessPrimitive(const uint meshletId, const uint primId) {
+  uint pageBaseWord;
+  const uint clWord = pagedClusterHeaderWord(meshletId, pageBaseWord);
+  const uint colorBitsAndStride = clusterPageWords[clWord + 10u];
+  const uint dataOffsets        = clusterPageWords[clWord + 15u];
+  const uint idxDeltaBits       = (colorBitsAndStride >> 24u) & 0xFu;
+  const uint iWordOff           = pageBaseWord + ((dataOffsets >> 16u) & 0xFFFFu);
+  const uint triBitStride       = 6u + idxDeltaBits * 2u;
+  const uint baseBit            = primId * triBitStride;
+  const uint i0 = pagedReadBits(iWordOff, baseBit, 6u);
+  const uint i1 = (i0 + pagedReadBits(iWordOff, baseBit + 6u, idxDeltaBits)) & 63u;
+  const uint i2 = (i0 + pagedReadBits(iWordOff, baseBit + 6u + idxDeltaBits, idxDeltaBits)) & 63u;
+  return uvec3(i0, i1, i2);
+  }
+
+#if (MESH_TYPE==T_LANDSCAPE) || (MESH_TYPE==T_OBJ)
+Vertex pagedPullVertex(const uint meshletId, const uint vertId) {
+  uint pageBaseWord;
+  const uint clWord = pagedClusterHeaderWord(meshletId, pageBaseWord);
+
+  const float posStep = uintBitsToFloat(clusterPageWords[pageBaseWord + 4u]);
+  const ivec3 qOrigin = ivec3(int(clusterPageWords[clWord + 4u]),
+                              int(clusterPageWords[clWord + 5u]),
+                              int(clusterPageWords[clWord + 6u]));
+  const uint bitCounts          = clusterPageWords[clWord + 9u];
+  const uint colorBitsAndStride = clusterPageWords[clWord + 10u];
+  const uint baseColor          = clusterPageWords[clWord + 11u];
+  const ivec2 qUvOrigin         = ivec2(int(clusterPageWords[clWord + 12u]),
+                                        int(clusterPageWords[clWord + 13u]));
+  const float uvStep            = uintBitsToFloat(clusterPageWords[clWord + 14u]);
+  const uint vWordOff           = pageBaseWord + (clusterPageWords[clWord + 15u] & 0xFFFFu);
+
+  const uint pbX = bitCounts & 0x1Fu;
+  const uint pbY = (bitCounts >> 5u) & 0x1Fu;
+  const uint pbZ = (bitCounts >> 10u) & 0x1Fu;
+  const uint ubU = (bitCounts >> 15u) & 0x1Fu;
+  const uint ubV = (bitCounts >> 20u) & 0x1Fu;
+
+  const uint cbR     = colorBitsAndStride & 0xFu;
+  const uint cbG     = (colorBitsAndStride >> 4u) & 0xFu;
+  const uint cbB     = (colorBitsAndStride >> 8u) & 0xFu;
+  const uint cbA     = (colorBitsAndStride >> 12u) & 0xFu;
+  const uint vStride = (colorBitsAndStride >> 16u) & 0xFFu;
+  const uint cFlags  = (colorBitsAndStride >> 28u) & 0xFu;
+
+  uint bit = vertId * vStride;
+  const uint dx  = pagedReadBits(vWordOff, bit, pbX); bit += pbX;
+  const uint dy  = pagedReadBits(vWordOff, bit, pbY); bit += pbY;
+  const uint dz  = pagedReadBits(vWordOff, bit, pbZ); bit += pbZ;
+  const uint oct = pagedReadBits(vWordOff, bit, CLUSTER_OCT_BITS * 2u); bit += CLUSTER_OCT_BITS * 2u;
+  const uint du  = pagedReadBits(vWordOff, bit, ubU); bit += ubU;
+  const uint dv  = pagedReadBits(vWordOff, bit, ubV); bit += ubV;
+  const uint dr  = pagedReadBits(vWordOff, bit, cbR); bit += cbR;
+  const uint dg  = pagedReadBits(vWordOff, bit, cbG); bit += cbG;
+  const uint db  = pagedReadBits(vWordOff, bit, cbB); bit += cbB;
+  const uint da  = pagedReadBits(vWordOff, bit, cbA);
+
+  const uint baseR = baseColor & 0xFFu;
+  const uint baseG = (baseColor >> 8u) & 0xFFu;
+  const uint baseB = (baseColor >> 16u) & 0xFFu;
+  const uint baseA = (baseColor >> 24u) & 0xFFu;
+  const bool greyRgb = (cFlags & CLUSTER_FLAG_GREY_RGB) != 0u;
+  const uint rr = (baseR + dr) & 0xFFu;
+  const uint gg = greyRgb ? rr : ((baseG + dg) & 0xFFu);
+  const uint bb = greyRgb ? rr : ((baseB + db) & 0xFFu);
+  const uint aa = (baseA + da) & 0xFFu;
+
+  Vertex ret;
+  // Exact int32 lattice addition before float conversion guarantees zero cracks across clusters/chunks.
+  ret.pos    = vec3(qOrigin + ivec3(int(dx), int(dy), int(dz))) * posStep;
+  ret.normal = pagedDecodeOctNormal8x2(oct);
+  ret.uv     = vec2(qUvOrigin + ivec2(int(du), int(dv))) * uvStep;
+  ret.color  = rr | (gg << 8u) | (bb << 16u) | (aa << 24u);
+  return ret;
+  }
+#endif
+
+#endif

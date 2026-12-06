@@ -1,0 +1,22 @@
+#version 450
+
+layout(local_size_x = 64) in;
+
+const uint CLUSTER_PAGE_WORDS = 16384u; // 65536 / 4
+
+layout(push_constant, std430) uniform Push {
+  uint pageCount;
+  } push;
+
+layout(binding = 0, std430) writeonly buffer Pool    { uint poolWords[]; };
+layout(binding = 1, std430) readonly  buffer Staging { uint srcWords[];  };
+layout(binding = 2, std430) readonly  buffer Slots   { uint dstSlots[];  };
+
+void main() {
+  const uint pageIdx = gl_WorkGroupID.y;
+  const uint wordIdx = gl_GlobalInvocationID.x;
+  if(pageIdx >= push.pageCount || wordIdx >= CLUSTER_PAGE_WORDS)
+    return;
+  const uint dstSlot = dstSlots[pageIdx];
+  poolWords[dstSlot * CLUSTER_PAGE_WORDS + wordIdx] = srcWords[pageIdx * CLUSTER_PAGE_WORDS + wordIdx];
+  }

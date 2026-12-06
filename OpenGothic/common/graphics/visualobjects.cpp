@@ -11,6 +11,7 @@
 #include <cstdlib>
 
 #include "graphics/mesh/submesh/animmesh.h"
+#include "graphics/clusterpagepool.h"
 #include "frameprofile.h"
 #include "graphics/foliagefadeinterval.h"
 #include "graphics/meshlevels.h"
@@ -139,10 +140,14 @@ void VisualObjects::Item::setVisible(bool visible) {
     return;
   obj.visible = visible;
   const bool perMeshlet = obj.type==DrawCommands::Landscape || obj.clusterLod;
-  const uint32_t meshletCount = visible ? (perMeshlet ? 1u : owner->drawnMeshlets(obj).second) : 0u;
+  const uint32_t meshletCount = (visible && obj.pagedInstanceId==uint32_t(-1))
+                                    ? (perMeshlet ? 1u : owner->drawnMeshlets(obj).second)
+                                    : 0u;
   for(uint32_t i=0;i<obj.clusterCount;++i)
     owner->clustersMem[obj.clusterId+i].meshletCount = meshletCount;
   owner->clustersMem.markClusters(obj.clusterId,obj.clusterCount);
+  if(obj.pagedInstanceId!=uint32_t(-1))
+    ClusterPagePool::inst().setInstanceActive(obj.pagedInstanceId, visible && !obj.level.impostor());
   owner->updateRtAs(id);
   }
 
@@ -549,7 +554,17 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
   obj.iboOff    = uint32_t(iboOff);
   obj.iboLen    = uint32_t(iboLen);
   obj.bucketId  = bucketsMem.alloc(mat, mesh);
-  obj.cmdId     = drawCmd.commandId(mat, obj.type, obj.bucketId.toInt());
+  uint32_t pagedSubIndex = uint32_t(-1);
+  if(mesh.pagedAsset!=nullptr && (obj.type==DrawCommands::Static || obj.type==DrawCommands::Movable)) {
+    for(size_t si=0; si<mesh.sub.size() && si<mesh.pagedAsset->submeshMaxClusters.size(); ++si) {
+      if(mesh.sub[si].iboOffset==iboOff && mesh.sub[si].iboLength==iboLen) {
+        pagedSubIndex = uint32_t(si);
+        break;
+        }
+      }
+    }
+  obj.cmdId = drawCmd.commandId(mat, obj.type, obj.bucketId.toInt());
+  const bool usePaged = pagedSubIndex!=uint32_t(-1) && obj.cmdId!=uint16_t(-1);
   obj.alpha     = mat.alpha;
   obj.timeShift = -scene.tickCount;
 
@@ -558,6 +573,13 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
 
   obj.objInstance = instanceMem.alloc(sizeof(InstanceDesc));
   const auto instanceId = obj.objInstance.offsetId<InstanceDesc>();
+  if(usePaged) {
+    obj.pagedMainCmdId      = obj.cmdId;
+    obj.pagedPayloadReserve = mesh.pagedAsset->submeshMaxClusters[pagedSubIndex];
+    drawCmd.addClusters(obj.pagedMainCmdId, obj.pagedPayloadReserve);
+    obj.pagedInstanceId     = ClusterPagePool::inst().addInstance(
+        *mesh.pagedAsset, instanceId, obj.bucketId.toInt(), obj.pagedMainCmdId, pagedSubIndex, false);
+    }
   const auto firstMeshlet = iboOff/PackedMesh::MaxInd;
   const auto meshletCount = iboLen/PackedMesh::MaxInd;
   if(meshletCount>0 && !mesh.clusterLevels.empty()) {
@@ -570,6 +592,10 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     } else {
     obj.clusterId = clusterId(*obj.bucketId, firstMeshlet, meshletCount, obj.bucketId.toInt(), obj.cmdId);
     clustersMem[obj.clusterId].instanceId = instanceId;
+    if(usePaged) {
+      clustersMem[obj.clusterId].meshletCount = 0u;
+      clustersMem.markClusters(obj.clusterId);
+      }
     }
   if(type==DrawCommands::Static && FoliageTree::isTree(mat.foliage)) {
     for(uint32_t i=0; i<obj.clusterCount; ++i)
@@ -774,6 +800,10 @@ void VisualObjects::free(size_t id) {
   const uint32_t meshletCount = (obj.iboLen/PackedMesh::MaxInd);
 
   drawCmd.addClusters(obj.cmdId, -meshletCount);
+  if(obj.pagedInstanceId!=uint32_t(-1))
+    ClusterPagePool::inst().removeInstance(obj.pagedInstanceId);
+  if(obj.pagedMainCmdId!=uint16_t(-1) && obj.pagedPayloadReserve>0)
+    drawCmd.addClusters(obj.pagedMainCmdId, -obj.pagedPayloadReserve);
   if(obj.impostorShadowCmd!=uint16_t(-1))
     setImpostorShadow(obj, false);
   drawCmd.removeBough(obj.clusterId);
@@ -1461,6 +1491,13 @@ void VisualObjects::preFrameUpdateLevels() {
     if(level==obj.level && c.commandId==command && shadowLevel==obj.shadowLevel &&
        sc.commandId==shadowCommand)
       continue;
+    if(obj.pagedInstanceId!=uint32_t(-1)) {
+      if(level.impostor()!=obj.level.impostor())
+        ClusterPagePool::inst().setInstanceActive(obj.pagedInstanceId, obj.visible && !level.impostor());
+      obj.level = level;
+      obj.shadowLevel = shadowLevel;
+      continue;
+      }
     obj.level = level;
     obj.shadowLevel = shadowLevel;
     const auto range = drawnMeshlets(obj);

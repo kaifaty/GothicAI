@@ -19,6 +19,7 @@
 #include <iomanip>
 #include <limits>
 
+#include "graphics/clusterpagepool.h"
 #include "graphics/grasscontact.h"
 #include "graphics/meshlevels.h"
 #include "camera.h"
@@ -874,7 +875,10 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     return;
     }
 
-  { FrameProfile::Scope z(FrameProfile::Zone::VisibilityCpu); wview.visibilityPass(cmd, 0); }
+  { FrameProfile::Scope z(FrameProfile::Zone::VisibilityCpu);
+    ClusterPagePool::inst().prepareFrame(cmd, fId);
+    wview.visibilityPass(cmd, 0);
+    }
   if(!captureLandscapeDepth) {
     FrameProfile::Scope z(FrameProfile::Zone::SkyPrepare);
     prepareSky(cmd, wview);
@@ -908,6 +912,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
                            usesAttachment(treeHistory.winners, TextureFormat::R32U, zbuffer.size())), fId);
   { FrameProfile::Scope z(FrameProfile::Zone::VisibilityCpu);
   wview.visibilityPass(cmd, 1, history);
+  ClusterPagePool::inst().recordFeedbackReadback(cmd, fId);
   if(treeProbe==nullptr && !captureLandscapeDepth)
     wview.visibilityStats(cmd, fId);
     }

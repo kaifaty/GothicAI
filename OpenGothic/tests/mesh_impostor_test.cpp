@@ -316,8 +316,8 @@ void runCpuTests(const Fixture& fx) {
     Resources resources;
     const auto* proto = Resources::loadMesh("own_prop.3ds");
     require(proto!=nullptr && proto->attach.size()==1, "own_prop.3ds must load");
-    return std::tuple{!proto->attach[0].clusterLevels.empty(), proto->attach[0].levels.size(),
-                      proto->attach[0].impostor.px};
+    return std::tuple{!proto->attach[0].clusterLevels.empty() || proto->attach[0].pagedAsset!=nullptr,
+                      proto->attach[0].levels.size(), proto->attach[0].impostor.px};
     };
 
   // 1. Rigid .clod mesh + top-level impostor: both active, level-0 rtSlice preserved, pickLevel hysteresis works.
@@ -327,10 +327,12 @@ void runCpuTests(const Fixture& fx) {
     const auto* proto = Resources::loadMesh("own_prop.3ds");
     require(proto!=nullptr && proto->attach.size()==1, ".clod mesh with top-level impostor must load");
     const auto& mesh = proto->attach[0];
-    require(!mesh.clusterLevels.empty() && mesh.levels.empty() && mesh.impostor.px==48.f,
+    require((!mesh.clusterLevels.empty() || mesh.pagedAsset!=nullptr) && mesh.levels.empty() && mesh.impostor.px==48.f,
             "top-level impostor must load alongside .clod hierarchy");
-    require(mesh.sub[0].rtLength > 0 && mesh.sub[0].rtLength < mesh.sub[0].iboLength,
-            ".clod mesh with impostor must keep level-0 rtSlice");
+    require(mesh.sub[0].rtLength > 0 &&
+            (mesh.pagedAsset!=nullptr ? mesh.sub[0].rtLength <= mesh.sub[0].iboLength
+                                      : mesh.sub[0].rtLength < mesh.sub[0].iboLength),
+            ".clod mesh with impostor must keep rtSlice");
     const auto before   = mesh.pickLevel(0, 48.f, true);
     const auto entered  = mesh.pickLevel(before.stage, 47.9f, true);
     const auto held     = mesh.pickLevel(entered.stage, 52.7f, true);
@@ -403,7 +405,7 @@ void runSwitchCheck(const Fixture& fx, std::string_view mode) {
     const auto* proto = Resources::loadMesh("own_prop.3ds");
     require(proto!=nullptr && proto->attach.size()==1, "own_prop.3ds must load with OPENGOTHIC_IMPOSTORS=0");
     const auto& mesh = proto->attach[0];
-    require(!mesh.clusterLevels.empty() && mesh.impostor.px==0.f,
+    require((!mesh.clusterLevels.empty() || mesh.pagedAsset!=nullptr) && mesh.impostor.px==0.f,
             "OPENGOTHIC_IMPOSTORS=0 must disable top-level impostor while keeping .clod");
     return;
     }
@@ -413,7 +415,7 @@ void runSwitchCheck(const Fixture& fx, std::string_view mode) {
     const auto* proto = Resources::loadMesh("own_prop.3ds");
     require(proto!=nullptr && proto->attach.size()==1, "own_prop.3ds must load with OPENGOTHIC_MESH_LEVELS=0");
     const auto& mesh = proto->attach[0];
-    require(!mesh.clusterLevels.empty() && mesh.impostor.px==48.f,
+    require((!mesh.clusterLevels.empty() || mesh.pagedAsset!=nullptr) && mesh.impostor.px==48.f,
             "OPENGOTHIC_MESH_LEVELS=0 must keep top-level impostor and .clod active");
     return;
     }
@@ -443,7 +445,7 @@ void runGpuTest(const Fixture& fx) {
     const auto* winProto = Resources::loadMesh("own_win_prop.3ds");
     require(winProto!=nullptr && winProto->attach.size()==1, "own_win_prop.3ds must load with window material");
     const auto& winMesh = winProto->attach[0];
-    require(!winMesh.clusterLevels.empty() && winMesh.impostor.px==0.f,
+    require((!winMesh.clusterLevels.empty() || winMesh.pagedAsset!=nullptr) && winMesh.impostor.px==0.f,
             "emissive/window material must reject top-level impostor while keeping .clod");
   }
 

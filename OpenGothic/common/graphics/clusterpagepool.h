@@ -1,0 +1,446 @@
+#pragma once
+
+#include "graphics/mesh/clusterpages.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <span>
+#include <vector>
+
+// Pure CPU LRU & DAG-prefix residency policy core (testable without GPU / Tempest).
+// Guarantees:
+//   1. Hard pool slot cap (never exceeds maxSlots).
+//   2. Root pages are pinned and never evicted.
+//   3. DAG prefix invariant: a page is installed only if all of its dependencies are resident,
+//      and a page is evicted only when residentChildCount == 0 (leaf-first LRU).
+//   4. Fence safety: a slot is evicted only if lastUsedFrame + fenceLag < currentFrame.
+class ClusterPageLru {
+  public:
+    static constexpr uint32_t InvalidSlot = ClusterPages::InvalidIndex;
+
+    struct PageMeta {
+      bool                  active             = false;
+      bool                  isRoot             = false;
+      uint32_t              slot               = InvalidSlot;
+      uint32_t              residentChildCount = 0;
+      uint64_t              lastUsedFrame      = 0;
+      std::vector<uint32_t> deps; // global page IDs that must be resident before this page
+      };
+
+    struct SlotMeta {
+      uint32_t globalPageId  = InvalidSlot;
+      uint64_t lastUsedFrame = 0;
+      };
+
+    explicit ClusterPageLru(uint32_t maxSlots = 6144u, uint64_t fenceLag = 3u)
+      : maxSlots_(std::max<uint32_t>(1u, maxSlots)), fenceLag_(fenceLag) {}
+
+    void reset(uint32_t maxSlots) {
+      maxSlots_ = std::max<uint32_t>(1u, maxSlots);
+      pages_.clear();
+      slots_.clear();
+      freeSlots_.clear();
+      residentCount_ = 0;
+      rootResidentCount_ = 0;
+      evictionCount_ = 0;
+      }
+
+    uint32_t maxSlots()          const { return maxSlots_; }
+    uint32_t allocatedSlots()    const { return uint32_t(slots_.size()); }
+    uint32_t residentCount()     const { return residentCount_; }
+    uint32_t rootResidentCount() const { return rootResidentCount_; }
+    uint64_t evictionCount()     const { return evictionCount_; }
+    uint32_t pageTableSize()     const { return uint32_t(pages_.size()); }
+
+    uint32_t registerPage(bool isRoot, std::vector<uint32_t> deps) {
+      const uint32_t id = uint32_t(pages_.size());
+      PageMeta pm;
+      pm.active = true;
+      pm.isRoot = isRoot;
+      pm.deps   = std::move(deps);
+      pages_.push_back(std::move(pm));
+      return id;
+      }
+
+    void unregisterPage(uint32_t globalPageId) {
+      if(globalPageId >= pages_.size())
+        return;
+      auto& p = pages_[globalPageId];
+      if(!p.active)
+        return;
+      if(p.slot != InvalidSlot) {
+        const uint32_t s = p.slot;
+        for(uint32_t dep : p.deps) {
+          if(dep < pages_.size() && pages_[dep].residentChildCount > 0u)
+            --pages_[dep].residentChildCount;
+          }
+        slots_[s].globalPageId = InvalidSlot;
+        freeSlots_.push_back(s);
+        p.slot = InvalidSlot;
+        if(residentCount_ > 0u) --residentCount_;
+        if(p.isRoot && rootResidentCount_ > 0u) --rootResidentCount_;
+        }
+      p.active = false;
+      p.deps.clear();
+      }
+
+    bool isResident(uint32_t globalPageId) const {
+      return globalPageId < pages_.size() && pages_[globalPageId].active && pages_[globalPageId].slot != InvalidSlot;
+      }
+
+    uint32_t slotOf(uint32_t globalPageId) const {
+      return isResident(globalPageId) ? pages_[globalPageId].slot : InvalidSlot;
+      }
+
+    bool depsResident(uint32_t globalPageId) const {
+      if(globalPageId >= pages_.size() || !pages_[globalPageId].active)
+        return false;
+      for(uint32_t dep : pages_[globalPageId].deps)
+        if(!isResident(dep))
+          return false;
+      return true;
+      }
+
+    void touch(uint32_t globalPageId, uint64_t frame) {
+      if(!isResident(globalPageId))
+        return;
+      auto& p = pages_[globalPageId];
+      if(p.lastUsedFrame >= frame)
+        return;
+      p.lastUsedFrame = frame;
+      slots_[p.slot].lastUsedFrame = frame;
+      for(uint32_t dep : p.deps)
+        touch(dep, frame);
+      }
+
+    // Acquire a slot (from free list, pool growth up to maxSlots_, or fence-safe leaf LRU eviction)
+    // and install globalPageId into it. Returns InvalidSlot if deps are not resident or pool is
+    // saturated with pinned/in-flight slots.
+    uint32_t install(uint32_t globalPageId, uint64_t frame, uint32_t* evictedGlobalPageOut = nullptr) {
+      if(evictedGlobalPageOut)
+        *evictedGlobalPageOut = InvalidSlot;
+      if(globalPageId >= pages_.size() || !pages_[globalPageId].active)
+        return InvalidSlot;
+      auto& p = pages_[globalPageId];
+      if(p.slot != InvalidSlot) {
+        touch(globalPageId, frame);
+        return p.slot;
+        }
+      if(!depsResident(globalPageId))
+        return InvalidSlot;
+
+      uint32_t slot = InvalidSlot;
+      if(!freeSlots_.empty()) {
+        slot = freeSlots_.back();
+        freeSlots_.pop_back();
+        }
+      else if(slots_.size() < maxSlots_) {
+        slot = uint32_t(slots_.size());
+        slots_.push_back({InvalidSlot, 0u});
+        }
+      else {
+        // Leaf-first fence-safe LRU eviction.
+        uint64_t bestFrame = std::numeric_limits<uint64_t>::max();
+        uint32_t victimSlot = InvalidSlot;
+        for(uint32_t s = 0; s < slots_.size(); ++s) {
+          const uint32_t gid = slots_[s].globalPageId;
+          if(gid == InvalidSlot || gid >= pages_.size())
+            continue;
+          const auto& cand = pages_[gid];
+          if(cand.isRoot || cand.residentChildCount != 0u)
+            continue;
+          if(cand.lastUsedFrame + fenceLag_ >= frame)
+            continue;
+          if(std::find(p.deps.begin(), p.deps.end(), gid) != p.deps.end())
+            continue;
+          if(cand.lastUsedFrame < bestFrame) {
+            bestFrame = cand.lastUsedFrame;
+            victimSlot = s;
+            }
+          }
+        if(victimSlot == InvalidSlot)
+          return InvalidSlot;
+        const uint32_t victimPage = slots_[victimSlot].globalPageId;
+        auto& vp = pages_[victimPage];
+        for(uint32_t dep : vp.deps) {
+          if(dep < pages_.size() && pages_[dep].residentChildCount > 0u)
+            --pages_[dep].residentChildCount;
+          }
+        vp.slot = InvalidSlot;
+        if(residentCount_ > 0u) --residentCount_;
+        ++evictionCount_;
+        if(evictedGlobalPageOut)
+          *evictedGlobalPageOut = victimPage;
+        slot = victimSlot;
+        }
+
+      p.slot = slot;
+      p.lastUsedFrame = frame;
+      slots_[slot].globalPageId = globalPageId;
+      slots_[slot].lastUsedFrame = frame;
+      for(uint32_t dep : p.deps)
+        ++pages_[dep].residentChildCount;
+      ++residentCount_;
+      if(p.isRoot)
+        ++rootResidentCount_;
+      return slot;
+      }
+
+    // Verify DAG prefix invariant across all active pages (for contracts/debug).
+    bool checkInvariants() const {
+      if(slots_.size() > maxSlots_ || residentCount_ > maxSlots_)
+        return false;
+      for(uint32_t gid = 0; gid < pages_.size(); ++gid) {
+        const auto& p = pages_[gid];
+        if(!p.active || p.slot == InvalidSlot)
+          continue;
+        if(p.slot >= slots_.size() || slots_[p.slot].globalPageId != gid)
+          return false;
+        for(uint32_t dep : p.deps)
+          if(!isResident(dep))
+            return false;
+        }
+      return true;
+      }
+
+    const std::vector<PageMeta>& pages() const { return pages_; }
+
+  private:
+    uint32_t              maxSlots_          = 6144u;
+    uint64_t              fenceLag_          = 3u;
+    std::vector<PageMeta> pages_;
+    std::vector<SlotMeta> slots_;
+    std::vector<uint32_t> freeSlots_;
+    uint32_t              residentCount_     = 0;
+    uint32_t              rootResidentCount_ = 0;
+    uint64_t              evictionCount_     = 0;
+  };
+
+#ifndef CLUSTER_PAGE_POOL_CPU_ONLY
+
+#include <Tempest/CommandBuffer>
+#include <Tempest/StorageBuffer>
+#include <Tempest/Texture2d>
+#include <Tempest/Vec>
+
+#include <atomic>
+#include <condition_variable>
+#include <filesystem>
+#include <mutex>
+#include <thread>
+
+#include "graphics/sceneglobals.h"
+#include "meshclusterlod.h"
+
+struct ClusterPageAsset {
+  uint32_t              assetId         = ClusterPages::InvalidIndex;
+  uint32_t              pageTableOffset = 0;
+  uint32_t              groupOffset     = 0;
+  uint32_t              bvhNodeOffset   = 0;
+  uint32_t              pageCount       = 0;
+  uint32_t              rootPageCount   = 0;
+  uint32_t              clusterCount    = 0;
+  std::vector<uint32_t> submeshMaxClusters; // max clusters per submesh material
+  ~ClusterPageAsset();
+  };
+
+class ClusterPagePool final {
+  public:
+    static constexpr uint32_t InvalidInstance = ClusterPages::InvalidIndex;
+    static constexpr uint32_t FramesInFlight  = 3u;
+    using Asset = ClusterPageAsset;
+
+    struct Stats {
+      size_t   poolCapacityBytes = 0;
+      size_t   poolBudgetBytes   = 0;
+      uint32_t residentPages     = 0;
+      uint32_t rootPages         = 0;
+      uint32_t streamingPages    = 0;
+      uint32_t activeInstances   = 0;
+      uint32_t activePageTasks   = 0;
+      uint32_t pendingIoRequests = 0;
+      uint64_t totalUploads      = 0;
+      uint64_t totalEvictions    = 0;
+      };
+
+    // Mirrors PagedInstance in cluster_page_cull.comp (48 bytes, std430).
+    struct alignas(16) GpuInstance {
+      uint32_t assetId         = 0;
+      uint32_t instanceId      = ClusterPages::InvalidIndex;
+      uint32_t bucketId        = 0;
+      uint32_t commandId       = 0;
+      uint32_t materialIndex   = ClusterPages::InvalidIndex;
+      uint32_t bvhRootNode     = 0;
+      uint32_t pageTableOffset = 0;
+      uint32_t groupOffset     = 0;
+      uint32_t pageCount       = 0;
+      uint32_t rootPageCount   = 0;
+      uint32_t flags           = 0; // bit0=active, bit1=landscape
+      uint32_t reserved        = 0;
+      };
+    static_assert(sizeof(GpuInstance) == 48);
+
+    static bool             enabled();
+    static uint32_t         poolBudgetMb();
+    static ClusterPagePool& inst();
+    // Decodes ONLY the Root Pages of a .clod v3 metadata into a lightweight proxy ClusterLod::Graph
+    // (for RT Proxy BLAS, shadowOnly proxy, and bounding box — zero Streaming Pages decoded).
+    static ClusterLod::Graph decodeRootProxyGraph(const MeshClusterLod::PagedMetadata& meta,
+                                                  size_t submeshCount,
+                                                  std::vector<uint32_t>& submeshMaxClustersOut);
+
+    ClusterPagePool();
+    ~ClusterPagePool();
+    ClusterPagePool(const ClusterPagePool&) = delete;
+    ClusterPagePool& operator=(const ClusterPagePool&) = delete;
+
+    std::shared_ptr<Asset> registerAsset(MeshClusterLod::PagedMetadata&& meta,
+                                         std::vector<uint32_t> submeshMaxClusters);
+
+    uint32_t addInstance(const Asset& asset, uint32_t instanceId, uint32_t bucketId,
+                         uint32_t commandId, uint32_t materialIndex, bool isLandscape = false);
+    void     setInstanceActive(uint32_t pagedInstanceId, bool active);
+    void     removeInstance(uint32_t pagedInstanceId);
+
+    bool     hasActiveInstances() const;
+    Stats    stats() const;
+
+    const Tempest::StorageBuffer& poolSsbo() const;
+    const Tempest::StorageBuffer& bvhNodesSsbo() const;
+    const Tempest::StorageBuffer& pageTableSsbo() const;
+    const Tempest::StorageBuffer& groupChildPageSsbo() const;
+    const Tempest::StorageBuffer& instancesSsbo() const;
+
+    // Frame lifecycle (called from Renderer / DrawCommands).
+    void prepareFrame(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
+    void cullView(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                  const SceneGlobals& scene,
+                  SceneGlobals::VisCamera viewId,
+                  const Tempest::StorageBuffer& visClusters,
+                  const Tempest::StorageBuffer& indirectCmd,
+                  const Tempest::StorageBuffer& cmdCaps,
+                  const Tempest::StorageBuffer& instanceSsbo,
+                  const Tempest::StorageBuffer& bucketSsbo,
+                  const Tempest::Texture2d* hiZ,
+                  bool withHiZ,
+                  bool emitFeedback,
+                  float lodPx,
+                  float lodProjection,
+                  float lodHeight,
+                  const Tempest::Vec4& lodCamera,
+                  const Tempest::Vec4& lodForwardAndGuard,
+                  uint32_t lodDebug);
+    void cullVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                 const SceneGlobals& scene,
+                 const Tempest::StorageBuffer& vsmClusters,
+                 const Tempest::StorageBuffer& indirectCmd,
+                 const Tempest::StorageBuffer& instanceSsbo,
+                 const Tempest::StorageBuffer& bucketSsbo,
+                 const Tempest::StorageBuffer& vsmPageList,
+                 const Tempest::StorageBuffer& lights,
+                 uint32_t pairCap,
+                 float lodPx,
+                 float lodProjection,
+                 float lodHeight,
+                 const Tempest::Vec4& lodCamera,
+                 const Tempest::Vec4& lodForwardAndGuard);
+    void recordFeedbackReadback(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
+    void resetDevice();
+
+  private:
+    friend struct ClusterPageAsset;
+    struct AssetRecord {
+      bool                                  alive              = false;
+      std::filesystem::path                 filePath;
+      uint64_t                              pageBlobFileOffset = 0;
+      float                                 positionStep       = ClusterPages::MinObjectPositionStep;
+      uint32_t                              pageTableOffset    = 0;
+      uint32_t                              groupOffset        = 0;
+      uint32_t                              bvhNodeOffset      = 0;
+      uint32_t                              pageCount          = 0;
+      uint32_t                              rootPageCount      = 0;
+      uint32_t                              clusterCount       = 0;
+      uint32_t                              groupCount         = 0;
+      std::vector<ClusterPages::PageHeader> pages;
+      std::vector<uint32_t>                 pageDeps;
+      };
+
+    struct IoRequest {
+      uint32_t globalPageId = 0;
+      uint32_t assetId      = 0;
+      uint32_t localPageId  = 0;
+      uint32_t priority     = 0;
+      std::filesystem::path filePath;
+      uint64_t fileOffset   = 0;
+      uint32_t byteSize     = 0;
+      uint32_t expectedClusters = 0;
+      float    expectedPosStep  = 0.f;
+      uint32_t groupCount       = 0;
+      uint32_t totalClusters    = 0;
+      };
+
+    struct CompletedPage {
+      uint32_t             globalPageId = 0;
+      bool                 isRoot       = false;
+      std::vector<uint8_t> bytes; // exactly PageSizeBytes (65536), zero-padded
+      };
+
+    struct alignas(16) PageTask {
+      uint32_t pagedInstIdx = 0;
+      uint32_t localPageId  = 0;
+      uint32_t poolSlot     = 0;
+      uint32_t globalPageId = 0;
+      };
+    static_assert(sizeof(PageTask) == 16);
+
+    void unregisterAsset(uint32_t assetId);
+    void ensureDummyBuffers() const;
+    void ensurePoolCapacity(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint32_t neededSlots);
+    void ioWorkerLoop();
+    void stopIoWorker();
+
+    mutable std::mutex           mutex_;
+    ClusterPageLru               lru_;
+    uint64_t                     frameIndex_        = 0;
+    uint32_t                     poolCapacitySlots_ = 0;
+    uint64_t                     totalUploads_      = 0;
+    uint32_t                     lastTaskCount_     = 0;
+
+    std::vector<AssetRecord>     assets_;
+    std::vector<uint32_t>        pageTableCpu_;
+    std::vector<uint32_t>        groupChildPageCpu_;
+    std::vector<ClusterPages::BvhNode> bvhNodesCpu_;
+    std::vector<GpuInstance>     instancesCpu_;
+    std::vector<uint32_t>        freeInstances_;
+    std::vector<uint8_t>         pageInFlight_;
+    std::vector<PageTask>        pageTasksCpu_;
+
+    bool                         pageTableDirty_      = false;
+    bool                         groupChildPageDirty_ = false;
+    bool                         bvhNodesDirty_       = false;
+    bool                         instancesDirty_      = false;
+
+    mutable Tempest::StorageBuffer dummySsbo_;
+    Tempest::StorageBuffer       poolGpu_;
+    Tempest::StorageBuffer       pageTableGpu_;
+    Tempest::StorageBuffer       groupChildPageGpu_;
+    Tempest::StorageBuffer       bvhNodesGpu_;
+    Tempest::StorageBuffer       instancesGpu_;
+    Tempest::StorageBuffer       pageTasksGpu_;
+    Tempest::StorageBuffer       pagePriorityGpu_;
+    Tempest::StorageBuffer       feedbackRead_[FramesInFlight];
+    uint32_t                     feedbackReadWords_[FramesInFlight] = {};
+    bool                         feedbackWritten_[FramesInFlight]   = {};
+
+    // Background disk streaming worker.
+    std::mutex                   ioMutex_;
+    std::condition_variable      ioCv_;
+    bool                         ioStop_ = false;
+    std::vector<IoRequest>       ioPending_;
+    std::vector<CompletedPage>   ioCompleted_;
+    std::thread                  ioThread_;
+  };
+
+#endif

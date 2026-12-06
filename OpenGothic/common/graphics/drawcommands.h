@@ -145,8 +145,9 @@ class DrawCommands {
       L_FringeOrm    = 25,
       L_GrassBorder    = 26, // the meadows' borders with a verge, bindless only (shader/grass/grass_border.glsl)
       L_LandscapeSeam  = 27, // natural terrain 3D seam grid, bindless landscape G-buffer (shader/materials/landscape_blend.glsl)
-      L_WaterfallFluid = 28, // 1024x1024 GPU-generated curl-advected fluid filament & normal map
-      L_WaterfallFoam  = 29, // 1024x1024 GPU-generated lacy spider-web bubble foam & normal map
+      L_WaterfallFluid  = 28, // 1024x1024 GPU-generated curl-advected fluid filament & normal map
+      L_WaterfallFoam   = 29, // 1024x1024 GPU-generated lacy spider-web bubble foam & normal map
+      L_ClusterPagePool = 30, // Fixed-cap 64 KiB compressed cluster page pool (Nanite Phase 1.3)
       L_EnvField       = 26, // 128x128 RGBA8 ElementalField clipmap (WATER/FORWARD only; disjoint with GBUFFER-only L_GrassBorder)
       L_RiverFlow      = 23, // 128x128 RGBA8 LOD1 river flow/rapids map (WATER only; disjoint with GBUFFER L_FringeMain)
       L_RiverSim       = 24, // 256x256 RGBA16F LOD0 2.5D wave/wake sim (WATER only; disjoint with GBUFFER L_FringeNormal)
@@ -245,6 +246,7 @@ class DrawCommands {
     Tempest::StorageBuffer   vsmCandidates; // vsm_visibility_pass.comp: a cluster and a page entry, for the meshlets' pass
     // Shared per-frame cluster LOD cut (cluster_lod_cut.comp), read by HiZ, main, shadow and VSM visibility passes.
     Tempest::StorageBuffer   clusterCut, noClusterCut;
+    Tempest::StorageBuffer   cmdCapsGpu;
 
     // the frame profile's counters of the main view (visibility_stats.comp): the GPU's sums, and per frame slot their
     // host-visible copy and whether it holds a frame not read yet
