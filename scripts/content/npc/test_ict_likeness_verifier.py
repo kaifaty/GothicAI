@@ -259,3 +259,56 @@ def test_stage_input_validation_and_no_fit_verify_fallback(tmp_path: Path) -> No
     assert not called
     assert rep["inputs"]["render"] is None
     assert rep["verdict"] in ("PASS", "WARN")
+
+
+def test_3d_geometry_uses_exported_head_rest_skin_for_eyelids(tmp_path: Path, monkeypatch) -> None:
+    pytest.importorskip("scipy")
+    import ict_io
+
+    # Provide a minimal local ICT_FACEKIT_DIR so landmark-dependent eyelid checks run in CI without game assets
+    ict_dir = tmp_path / "ict"
+    ict_dir.mkdir()
+    lm_idx = list(range(68))
+    (ict_dir / "vertex_indices.json").write_text(json.dumps({"idx_to_landmark_verts": lm_idx}))
+    monkeypatch.setenv("ICT_FACEKIT_DIR", str(ict_dir))
+
+    n_total = ict_io.PARTS["lashes_r"][1]
+    skin_end = ict_io.PARTS["backhead"][1]
+    v_cm = np.zeros((n_total, 3), dtype=np.float32)
+    # Place eyeballs at (+/-3.1, 3.6, 8.0) cm with radius ~1.3 cm
+    eye_l_a, eye_l_b = ict_io.PARTS["eye_l"]
+    eye_r_a, eye_r_b = ict_io.PARTS["eye_r"]
+    v_cm[eye_l_a:eye_l_b] = [3.1, 3.6, 8.0]
+    v_cm[eye_l_a, 0] += 1.3
+    v_cm[eye_r_a:eye_r_b] = [-3.1, 3.6, 8.0]
+    v_cm[eye_r_a, 0] -= 1.3
+    # Parietal vault width 15.4 cm above eyes and balanced vertical proportion
+    v_cm[70] = [-7.7, 7.0, 0.0]
+    v_cm[71] = [7.7, 7.0, 0.0]
+    v_cm[72] = [0.0, 14.5, 0.0]
+    v_cm[8] = [0.0, -7.8, 7.0]  # chin landmark
+    # Symmetric eyelid openings in intermediate ict_fitted.npz (both 8.0 mm tall)
+    for base, sx in ((36, -3.1), (42, 3.1)):
+        v_cm[base + 0] = [sx - 1.0, 3.6, 8.8]
+        v_cm[base + 1] = [sx - 0.3, 4.0, 8.9]
+        v_cm[base + 2] = [sx + 0.3, 4.0, 8.9]
+        v_cm[base + 3] = [sx + 1.0, 3.6, 8.8]
+        v_cm[base + 4] = [sx + 0.3, 3.2, 8.9]
+        v_cm[base + 5] = [sx - 0.3, 3.2, 8.9]
+
+    bdir = tmp_path / "build"
+    bdir.mkdir()
+    np.savez(bdir / "ict_fitted.npz", verts_cm=v_cm, verts_pca_cm=v_cm.copy())
+
+    # Without head_rest_skin.npz, eyelids are symmetric -> PASS
+    c_fit = {c["name"]: c for c in geom.check_3d_geometry(bdir)}
+    assert c_fit["eyelid_opening_lr_asym_mm"]["status"] == "PASS"
+
+    # Introduce an export-time 2.5 mm right upper-lid droop ONLY in head_rest_skin.npz -> must FAIL!
+    v_rest_cm = v_cm[:skin_end].copy()
+    v_rest_cm[37, 1] -= 0.25
+    v_rest_cm[38, 1] -= 0.25
+    np.savez(bdir / "head_rest_skin.npz", V_skin_rest=ict_io.ict_cm_to_canon_m(v_rest_cm).astype(np.float32))
+    c_rest = {c["name"]: c for c in geom.check_3d_geometry(bdir)}
+    assert c_rest["eyelid_opening_lr_asym_mm"]["status"] == "FAIL"
+    assert c_rest["eyelid_opening_lr_asym_mm"]["value"] == pytest.approx(2.5, abs=0.05)

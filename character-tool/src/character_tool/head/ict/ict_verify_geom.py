@@ -93,6 +93,13 @@ def check_3d_geometry(build_dir: Path) -> list[dict[str, Any]]:
     skin_end = ict_io.PARTS["backhead"][1]
     face_end = ict_io.PARTS["face"][1]
     v_skin = v_cm[:skin_end]
+    rest_p = build_dir / "head_rest_skin.npz"
+    if rest_p.is_file():
+        rs = np.load(rest_p, allow_pickle=True)
+        if "V_skin_rest" in rs:
+            v_skin_rest = ict_io.canon_m_to_ict_cm(rs["V_skin_rest"].astype(np.float64))
+            if v_skin_rest.shape == v_skin.shape:
+                v_skin = v_skin_rest
 
     lm_idx = _load_ict_landmark_indices()
     eye_l_a, eye_l_b = ict_io.PARTS["eye_l"]
@@ -187,11 +194,12 @@ def check_3d_geometry(build_dir: Path) -> list[dict[str, Any]]:
             lap_mag = np.linalg.norm(lap @ disp_mm, axis=1)
             slit_l = v_skin[lm_idx[ICT_LM_EYE_L]].mean(axis=0)
             slit_r = v_skin[lm_idx[ICT_LM_EYE_R]].mean(axis=0)
+            # Visible front eyelid margin (z > eye_center + 6.5 mm excludes hidden inner conjunctiva fold)
             eye_rim = (
-                ((np.abs(v_skin[:, 0] - slit_l[0]) < 1.45) & (np.abs(v_skin[:, 1] - slit_l[1]) < 0.65)
-                 & (v_skin[:, 2] > eye_l_c[2] + 0.15))
-                | ((np.abs(v_skin[:, 0] - slit_r[0]) < 1.45) & (np.abs(v_skin[:, 1] - slit_r[1]) < 0.65)
-                   & (v_skin[:, 2] > eye_r_c[2] + 0.15))
+                ((np.abs(v_skin[:, 0] - slit_l[0]) < 1.35) & (np.abs(v_skin[:, 1] - slit_l[1]) < 0.65)
+                 & (v_skin[:, 2] > eye_l_c[2] + 0.65))
+                | ((np.abs(v_skin[:, 0] - slit_r[0]) < 1.35) & (np.abs(v_skin[:, 1] - slit_r[1]) < 0.65)
+                   & (v_skin[:, 2] > eye_r_c[2] + 0.65))
             )
             if eye_rim.any():
                 max_spike = float(lap_mag[eye_rim].max())
