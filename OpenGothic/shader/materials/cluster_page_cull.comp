@@ -212,12 +212,14 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
   const bool hasTransform = (inst.instanceId != INVALID_INDEX);
   mat4x3 mat;
   float objScale = 1.0;
+  float fatnessPad = 0.0;
   if(hasTransform) {
     Instance obj = pullInstance(inst.instanceId);
     if((bucket[inst.bucketId].flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
       applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
     mat = obj.mat;
     objScale = clusterLodScale(mat);
+    fatnessPad = abs(obj.fatness);
     }
 
   const bool forceL0  = !(push.lodHeight > 0.0) || !(abs(push.lodProjection) > 0.0) || !(push.lodPx > 0.0);
@@ -265,7 +267,7 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
                        uintBitsToFloat(pageWords[clWord + 2u]),
                        uintBitsToFloat(pageWords[clWord + 3u]));
     if(hasTransform)
-      bounds = vec4(mat * vec4(bounds.xyz, 1.0), bounds.w * objScale);
+      bounds = vec4(mat * vec4(bounds.xyz, 1.0), bounds.w * objScale + fatnessPad);
 #if !defined(VSM)
     if(!frustumSphereTest(bounds))
       continue;
@@ -333,7 +335,10 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
     const uint pagedMeshletId = CLUSTER_PAGE_FLAG_BIT | ((task.poolSlot & 0x1FFFFFu) << 10u) | (localIdx & 0x3FFu);
     const uint commandId = inst.commandId;
 #if defined(VSM)
-    // Match the exact V_Main LOD cut in VSM pages -> zero self-shadowing mismatch.
+    // Match the exact V_Main LOD cut in VSM pages and participate in the shared bin admission budget:
+    // flags bit0 == 0 -> count demand into vsm.header.pairDemand[bin] before admission;
+    // flags bit0 == 1 -> emit pairs only for admitted bins (vsm.header.admitBits).
+    const bool vsmEmit = (push.flags & 1u) != 0u;
     vec4 sunAabb = vec4(0.0);
     float sunDepthMax = 0.0;
     const bool sunOk = vsmProjectSphere(scene.viewProject, bounds, sunAabb, sunDepthMax);
@@ -342,14 +347,26 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
     for(uint entry = 0u; entry < pageCount; ++entry) {
       const uint data = vsm.pageList[entry];
       bool hit = false;
+      uint bin = 0u;
       if(vsmPageIsOmni(data)) {
         const uvec2 light = unpackLightId(data);
         hit = vsmOmniFaceTest(bounds, lights[light.x].pos, lights[light.x].range, light.y);
+        if(hit)
+          bin = vsmLampBin(length(lights[light.x].pos - scene.camPos));
         } else if(sunOk) {
         const ivec3 page = unpackVsmPageInfo(data);
-        hit = vsmEntryOverlap(vsmPageTableBox(sunAabb, uint(page.z), scene.vsmPageOrigin), page, unpackVsmPageSize(data));
+        const ivec2 sz = unpackVsmPageSize(data);
+        hit = vsmEntryOverlap(vsmPageTableBox(sunAabb, uint(page.z), scene.vsmPageOrigin), page, sz);
+        if(hit)
+          bin = vsmSunBin(page, sz);
         }
       if(!hit)
+        continue;
+      if(!vsmEmit) {
+        atomicAdd(vsm.header.pairDemand[bin], 1u);
+        continue;
+        }
+      if((vsm.header.admitBits[bin / 32u] & (1u << (bin % 32u))) == 0u)
         continue;
       const uint at = atomicAdd(vsm.header.meshletCount, 1u);
       if(at >= pairCap)

@@ -587,15 +587,24 @@ void ClusterPagePool::prepareFrame(Encoder<CommandBuffer>& cmd, uint8_t fId) {
         toQueue.push_back(std::move(r));
         };
 
-      // Queue missing ancestor deps first (with higher priority) so prefix invariant resolves fast.
+      // Recursively queue the full transitive ancestor closure (oldest ancestors first)
+      // so DAG prefix dependencies from off-screen sibling branches never deadlock deferred completions.
+      auto enqueueWithDeps = [&](auto& self, uint32_t gid, uint32_t prio, uint32_t depth) -> void {
+        if(depth > 64u || toQueue.size() >= 128u || gid >= pageInFlight_.size())
+          return;
+        if(lru_.isResident(gid))
+          return;
+        if(gid < lru_.pages().size()) {
+          for(uint32_t dep : lru_.pages()[gid].deps)
+            self(self, dep, std::min<uint32_t>(0x7FFFFFFFu, prio + 1024u), depth + 1u);
+          }
+        enqueueOne(gid, prio);
+        };
+
       for(const auto& [prio, gid] : requests) {
         if(toQueue.size() >= 128u)
           break;
-        if(gid < lru_.pages().size()) {
-          for(uint32_t dep : lru_.pages()[gid].deps)
-            enqueueOne(dep, std::min<uint32_t>(0x7FFFFFFFu, prio + 1024u));
-          }
-        enqueueOne(gid, prio);
+        enqueueWithDeps(enqueueWithDeps, gid, prio, 0u);
         }
 
       if(!toQueue.empty()) {
@@ -851,6 +860,7 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
                               const StorageBuffer& vsmPageList,
                               const StorageBuffer& lights,
                               uint32_t pairCap,
+                              bool emit,
                               float lodPx,
                               float lodProjection,
                               float lodHeight,
@@ -881,7 +891,7 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
       lodPx,
       lodProjection,
       lodHeight,
-      0u,
+      emit ? 1u : 0u,
       range.first,
       pairCap,
       lodCamera,

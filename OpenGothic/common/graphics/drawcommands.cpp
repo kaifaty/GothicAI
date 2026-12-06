@@ -811,18 +811,34 @@ void DrawCommands::visibilityVsm(Encoder<CommandBuffer>& cmd, const StorageBuffe
   cmd.setBinding(8, *scene.vsmPageList);
   cmd.setBinding(9, view.vsmClusters);
   cmd.setPipeline(geometryStats!=nullptr ? shaders.vsmCullMeshletsStats : shaders.vsmCullMeshlets);
+  const bool hasPagedVsm = ClusterPagePool::inst().hasActiveInstances(&owner);
+  const LodPush pagedVsmLod = hasPagedVsm ? clusterLodView(true, scene) : LodPush{};
   for(cull.emit=0; cull.emit<2; ++cull.emit) {
+    if(cull.emit==1 && hasPagedVsm) {
+      // Restore vsmCullMeshlets bindings after paged pass 0 before running admission + pass 1.
+      cmd.setBinding(T_Scene,    scene.uboGlobal[SceneGlobals::V_Vsm]);
+      cmd.setBinding(T_Payload,  vsmCandidates);
+      cmd.setBinding(T_Instance, owner.instanceSsbo());
+      cmd.setBinding(T_Bucket,   buckets.ssbo());
+      cmd.setBinding(T_Indirect, view.indirectCmd);
+      cmd.setBinding(T_Clusters, clusters.ssbo());
+      cmd.setBinding(T_Lights,   *scene.lights);
+      cmd.setBinding(7, buckets.meshletSpheres());
+      cmd.setBinding(8, *scene.vsmPageList);
+      cmd.setBinding(9, view.vsmClusters);
+      cmd.setBinding(12, clusters.shadowIndicesSsbo());
+      cmd.setBinding(13, clusters.shadowsSsbo());
+      cmd.setPipeline(geometryStats!=nullptr ? shaders.vsmCullMeshletsStats : shaders.vsmCullMeshlets);
+      }
     cmd.setPushData(cull);
     cmd.dispatch(VsmCullGroups);
-    }
-
-  if(ClusterPagePool::inst().hasActiveInstances(&owner)) {
-    const LodPush lod = clusterLodView(true, scene);
-    ClusterPagePool::inst().cullVsm(&owner, cmd, scene, view.vsmClusters, view.indirectCmd,
-                                    owner.instanceSsbo(), buckets.ssbo(),
-                                    *scene.vsmPageList, *scene.lights, cap,
-                                    lod.thresholdPx, lod.projection, lod.height,
-                                    lod.camera, lod.forwardAndGuard);
+    if(hasPagedVsm) {
+      ClusterPagePool::inst().cullVsm(&owner, cmd, scene, view.vsmClusters, view.indirectCmd,
+                                      owner.instanceSsbo(), buckets.ssbo(),
+                                      *scene.vsmPageList, *scene.lights, cap, cull.emit!=0u,
+                                      pagedVsmLod.thresholdPx, pagedVsmLod.projection, pagedVsmLod.height,
+                                      pagedVsmLod.camera, pagedVsmLod.forwardAndGuard);
+      }
     }
 
   cmd.setBinding(1, view.vsmClusters);

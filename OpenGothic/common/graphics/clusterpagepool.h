@@ -355,6 +355,7 @@ class ClusterPagePool final {
                  const Tempest::StorageBuffer& vsmPageList,
                  const Tempest::StorageBuffer& lights,
                  uint32_t pairCap,
+                 bool emit,
                  float lodPx,
                  float lodProjection,
                  float lodHeight,
