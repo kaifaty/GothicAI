@@ -769,6 +769,33 @@ static std::vector<std::pair<std::filesystem::path,float>> meshLevelFiles(const 
   return levels;
   }
 
+static float parseImpostorMaps(const rapidjson::Value& maps, const rapidjson::Value& pxOwner,
+                               const std::filesystem::path& root, float maxPx,
+                               std::array<std::filesystem::path,3>& files, std::string& error) {
+  const double px = pxOwner.IsObject() && pxOwner.HasMember("px") && pxOwner["px"].IsNumber()
+                    ? pxOwner["px"].GetDouble() : -1.0;
+  if(!(px>0.0) || !std::isfinite(px) || px>1e6 || (maxPx>0.f && !(float(px)<maxPx))) {
+    error = maxPx>0.f ? "px must be positive and less than the last GLB level's px"
+                      : "px must be a positive number of pixels";
+    return 0.f;
+    }
+  constexpr const char* names[] = {"albedo","surface","orm"};
+  for(size_t i=0; i<files.size(); ++i) {
+    if(!maps.IsObject() || !maps.HasMember(names[i]) || !maps[names[i]].IsString()) {
+      error = std::string("expected a DDS path for ")+names[i];
+      return 0.f;
+      }
+    const auto& field = maps[names[i]];
+    const std::string path(field.GetString(),field.GetStringLength());
+    if(!contentPath(path,"DDS")) {
+      error = "invalid DDS path \""+path+"\"";
+      return 0.f;
+      }
+    files[i] = (root/path).lexically_normal();
+    }
+  return float(px);
+  }
+
 static float meshImpostorFiles(const rapidjson::Value& levels, const std::filesystem::path& root, float previous,
                                std::array<std::filesystem::path,3>& files, std::string& error) {
   for(auto it=levels.Begin(); it!=levels.End(); ++it) {
@@ -778,27 +805,7 @@ static float meshImpostorFiles(const rapidjson::Value& levels, const std::filesy
       error = "expected one impostor after the last GLB level";
       return 0.f;
       }
-    const auto& maps = (*it)["impostor"];
-    const float px = it->HasMember("px") && (*it)["px"].IsNumber() ? (*it)["px"].GetFloat() : 0.f;
-    if(!(px>0.f && px<previous)) {
-      error = "px must be positive and less than the last GLB level's px";
-      return 0.f;
-      }
-    constexpr const char* names[] = {"albedo","surface","orm"};
-    for(size_t i=0; i<files.size(); ++i) {
-      if(!maps.IsObject() || !maps.HasMember(names[i]) || !maps[names[i]].IsString()) {
-        error = std::string("expected a DDS path for ")+names[i];
-        return 0.f;
-        }
-      const auto& field = maps[names[i]];
-      const std::string path(field.GetString(),field.GetStringLength());
-      if(!contentPath(path,"DDS")) {
-        error = "invalid DDS path \""+path+"\"";
-        return 0.f;
-        }
-      files[i] = (root/path).lexically_normal();
-      }
-    return px;
+    return parseImpostorMaps((*it)["impostor"],*it,root,previous,files,error);
     }
   return 0.f;
   }
@@ -878,6 +885,17 @@ void Resources::indexMeshOverrides() {
       else {
         mesh.impostor.px = meshImpostorFiles(levels,root,mesh.levels.empty() ? 0.f : mesh.levels.back().second,
                                             mesh.impostor.files,error);
+        if(!error.empty())
+          Log::e("meshes: the impostor of \"",key,"\" is not used: ",error);
+        }
+      }
+    if(entry.value.HasMember("impostor")) {
+      if(mesh.hasLevels) {
+        Log::e("meshes: the impostor of \"",key,"\" is not used: top-level impostor cannot be combined with levels");
+        } else {
+        std::string error;
+        const auto& imp = entry.value["impostor"];
+        mesh.impostor.px = parseImpostorMaps(imp,imp,root,0.f,mesh.impostor.files,error);
         if(!error.empty())
           Log::e("meshes: the impostor of \"",key,"\" is not used: ",error);
         }

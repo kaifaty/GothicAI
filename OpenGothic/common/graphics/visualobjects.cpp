@@ -606,8 +606,11 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     objectsTree.insert(id);
     treeIdsDirty = true;
     }
-  // levels of detail (meshlevels.h): the cluster draws its submesh's slice of the level the main view picks
-  if(!obj.clusterLod && !mesh.levels.empty() && type!=DrawCommands::Morph)
+  // levels of detail (meshlevels.h): the cluster draws its submesh's slice of the level the main view picks,
+  // or a standalone/cluster-LOD static mesh switches between its 3D geometry and its far impostor card
+  const bool hasDiscreteLevels = !obj.clusterLod && !mesh.levels.empty() && type!=DrawCommands::Morph;
+  const bool hasDirectImpostor = type==DrawCommands::Static && mesh.levels.empty() && mesh.impostor.px>0.f;
+  if(hasDiscreteLevels || hasDirectImpostor)
     for(size_t i=0; i<mesh.sub.size() && i<NoLevels; ++i)
       if(mesh.sub[i].iboOffset==iboOff && mesh.sub[i].iboLength==iboLen) {
         obj.levelSub = uint8_t(i);
@@ -1028,8 +1031,11 @@ void VisualObjects::setAsGhost(size_t id, bool g) {
   if(obj.impostorShadowCmd!=uint16_t(-1))
     setImpostorShadow(obj, false);
 
-  mat.alpha   = g ? Material::Ghost : obj.alpha;
-  obj.isGhost = g;
+  mat.alpha       = g ? Material::Ghost : obj.alpha;
+  obj.isGhost     = g;
+  obj.level       = {};
+  obj.shadowLevel = 0;
+  obj.lodKey      = 0;
   ++obj.posStamp; // the level cache's shadow path changed
 
   if(bx.staticMesh!=nullptr)
@@ -1223,7 +1229,8 @@ std::pair<uint32_t,uint32_t> VisualObjects::drawnMeshlets(Object& obj) {
 
 void VisualObjects::setImpostorShadow(Object& obj, bool enable) {
   const auto& mesh = *obj.bucketId->staticMesh;
-  const auto count = mesh.levelMeshlets(obj.iboOff, obj.iboLen, mesh.levels.size()).second;
+  const auto count = obj.clusterLod ? obj.clusterCount
+                                    : mesh.levelMeshlets(obj.iboOff, obj.iboLen, mesh.levels.size()).second;
   if(enable) {
     obj.impostorShadowCmd = drawCmd.commandId(obj.bucketId->mat, obj.type, obj.bucketId.toInt(), true);
     if(obj.impostorShadowCmd!=uint16_t(-1))
@@ -1322,7 +1329,7 @@ void VisualObjects::preFrameUpdateLevels() {
     if(hit && !levelsVerify) {
       if(cached(level, shadowLevel, joint, sunFlags, shadowCoarse))
         impostorDraws.push_back(id);
-      if(obj.levelSub==0 && !level.impostor())
+      if(obj.levelSub==0 && !level.impostor() && !obj.clusterLod)
         ++count[level.glb];
       FrameProfile::add(FrameProfile::Amount::LevelsSkipped,1);
       }
@@ -1406,7 +1413,7 @@ void VisualObjects::preFrameUpdateLevels() {
         if(!obj.bandInstance.isEmpty())
           obj.bandInstance.set(&joint, offsetof(InstanceDesc,animPtr), sizeof(joint));
         }
-      if(obj.levelSub==0 && !level.impostor())
+      if(obj.levelSub==0 && !level.impostor() && !obj.clusterLod)
         ++count[level.glb];
       const bool pushFull = drawImpostor(level,joint);
       if(pushFull)
@@ -1427,8 +1434,22 @@ void VisualObjects::preFrameUpdateLevels() {
       FrameProfile::add(FrameProfile::Amount::LevelsComputed,1);
     }
     auto& c = clustersMem[obj.clusterId];
-    auto  sc = clustersMem.shadow(obj.clusterId);
     const auto command = level.impostor() ? obj.impostorShadowCmd : obj.cmdId;
+    if(obj.clusterLod) {
+      if(level==obj.level && c.commandId==command)
+        continue;
+      obj.level = level;
+      obj.shadowLevel = shadowLevel;
+      if(c.commandId!=command) {
+        for(uint32_t k=0; k<obj.clusterCount; ++k) {
+          clustersMem.bumpHistory(obj.clusterId+k);
+          clustersMem[obj.clusterId+k].commandId = command;
+          }
+        clustersMem.markClusters(obj.clusterId, obj.clusterCount);
+        }
+      continue;
+      }
+    auto  sc = clustersMem.shadow(obj.clusterId);
     const bool separateShadow = shadowLevel!=level.glb;
     uint32_t shadowCommand = separateShadow ? obj.cmdId : (sc.commandId & 0xFFFFu);
     shadowCommand |= sunFlags;

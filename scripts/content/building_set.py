@@ -475,6 +475,20 @@ def compose(name: str, parts: list[str], without: tuple[str, ...] = ()) -> dict:
                 sidecar = Path(entry['glb']).with_suffix(suffix)
                 if (staging / part / 'meshes' / sidecar).is_file():
                     take(part, 'meshes', sidecar)
+            if isinstance(entry.get('impostor'), dict):
+                for layer in ('albedo', 'surface', 'orm'):
+                    path = entry['impostor'].get(layer)
+                    if isinstance(path, str):
+                        take(part, 'meshes', Path(path))
+            for level in entry.get('levels') or ():
+                if isinstance(level, dict):
+                    if isinstance(level.get('glb'), str):
+                        take(part, 'meshes', Path(level['glb']))
+                    if isinstance(level.get('impostor'), dict):
+                        for layer in ('albedo', 'surface', 'orm'):
+                            path = level['impostor'].get(layer)
+                            if isinstance(path, str):
+                                take(part, 'meshes', Path(path))
             mesh_index[visual] = entry
         for chunk in chunks[part]:
             take(part, 'worlds', chunk)

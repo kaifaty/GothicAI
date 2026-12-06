@@ -376,7 +376,7 @@ std::pair<uint32_t,uint32_t> StaticMesh::levelMeshlets(size_t iboOffset, size_t 
 
 MeshLevels::Selection StaticMesh::pickLevel(uint8_t previous, float height, bool allowImpostor) const {
   const size_t glbs = std::min(levels.size(), MeshLevels::MaxLevels);
-  const bool card = allowImpostor && glbs>0 && impostor.px>0.f;
+  const bool card = allowImpostor && impostor.px>0.f;
   float px[MeshLevels::MaxLevels+1] = {};
   for(size_t i=0; i<glbs; ++i)
     px[i] = levels[i].px;

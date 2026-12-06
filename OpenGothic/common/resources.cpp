@@ -713,7 +713,7 @@ void Resources::implLoadMeshImpostor(std::string_view key, const MeshImpostor& s
       const auto& mat = sub.material;
       if(!mat.isSolid() || (graphics && mat.tex==nullptr) || mat.hasFrameAnimation() ||
          mat.hasUvAnimation() || mat.hasProjection() || mat.antitile!=Material::Antitile::Off ||
-         mat.emissive>0.f || mat.hair || mat.strand || mat.eye)
+         mat.emissive>0.f || mat.window.on || mat.hair || mat.strand || mat.eye)
         throw std::runtime_error("unsupported material "+sub.texName);
       }
     if(graphics && !device().properties().hasSamplerFormat(TextureFormat::DXT5))
@@ -972,7 +972,8 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name) {
     auto ret = std::make_unique<ProtoMesh>(std::move(packed),name,true,visual ? &*visual : nullptr);
     auto& mesh = ret->attach[0];
     mesh.ownMesh = replaced;
-    if(source!=nullptr && !mesh.levels.empty() && source->impostor.px>0.f && MeshLevels::impostorsEnabled())
+    if(source!=nullptr && (!mesh.levels.empty() || !source->hasLevels) &&
+       source->impostor.px>0.f && MeshLevels::impostorsEnabled())
       implLoadMeshImpostor(key,source->impostor,mesh);
     if(source!=nullptr && !source->hierarchy.empty() && mesh.clusterLevels.empty() && TreeBough::enabled())
       TreeBough::attach(mesh,source->hierarchy);
