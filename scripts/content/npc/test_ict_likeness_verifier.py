@@ -396,6 +396,37 @@ def test_3d_geometry_jaw_width_matches_exported_lm_sel(tmp_path: Path, monkeypat
     assert c_bad["jaw_angle_width_err_mm"]["value"] == pytest.approx(12.0, abs=0.2)
 
 
+def test_barber_trim_mustache_clips_at_upper_lip_and_preserves_wings() -> None:
+    pytest.importorskip("scipy")
+    import facial_hair
+
+    rng = np.random.default_rng(1)
+    ux = np.array([-0.025, 0.0, 0.025], dtype=np.float64)
+    uz = np.array([-0.030, -0.028, -0.030], dtype=np.float64)
+    wing_floor_z = -0.045
+
+    # 3 strands of 8 points each:
+    #   [0] central 10 mm strand rooted at z=-0.022 growing down to -0.032 (crosses upper lip at -0.028) -> clipped, NOT dropped!
+    #   [1] outer wing 12 mm strand at x=+0.030 growing from -0.030 to -0.042 (above wing floor) -> untouched!
+    #   [2] root already on upper lip (z=-0.0282) -> shorter than min_len_m -> dropped!
+    t = np.linspace(0.0, 1.0, 8)
+    s0 = np.column_stack([np.zeros(8), np.full(8, -0.09), -0.022 - 0.010 * t])
+    s1 = np.column_stack([np.full(8, 0.030), np.full(8, -0.08), -0.030 - 0.012 * t])
+    s2 = np.column_stack([np.zeros(8), np.full(8, -0.09), -0.0282 - 0.005 * t])
+    pts = np.stack([s0, s1, s2], axis=0)
+
+    trimmed, keep = facial_hair._barber_trim_mustache_strands(
+        pts, ux, uz, lip_xmin=-0.025, lip_xmax=0.025, wing_floor_z=wing_floor_z,
+        rng=rng, overhang_m=0.0006, jitter_m=0.0, min_len_m=0.0014,
+    )
+    assert keep.tolist() == [True, True, False]
+    assert trimmed.shape == (2, 8, 3)
+    # Central strand clipped cleanly at z = -0.028 - 0.0006 = -0.0286
+    assert trimmed[0, -1, 2] == pytest.approx(-0.0286, abs=1e-4)
+    # Wing strand outside mouth X-span keeps its full 12 mm descending length
+    assert trimmed[1, -1, 2] == pytest.approx(-0.042, abs=1e-4)
+
+
 def test_2d_eye_lines_detects_large_iris_shift_with_fixed_lid_landmarks() -> None:
     pytest.importorskip("scipy")
     yy, xx = np.mgrid[:512, :512]
