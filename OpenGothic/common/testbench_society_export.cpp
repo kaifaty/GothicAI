@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cstdlib>
 #include <fstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #if defined(__APPLE__)
@@ -30,6 +31,16 @@ using namespace testbench_detail;
 // path; without this command the game is unchanged.
 
 namespace {
+
+void setSocietyEnv(const char* name, const char* value) {
+#ifdef _WIN32
+  const auto error = _putenv_s(name,value);
+#else
+  const auto error = setenv(name,value,1);
+#endif
+  if(error!=0)
+    throw std::runtime_error(std::string("cannot set ")+name);
+  }
 
 std::pair<uint64_t,uint64_t> processMemoryBytes() {
   uint64_t rss = 0, peak = 0;
@@ -310,10 +321,10 @@ bool societyExportCommand(const std::vector<std::string>& a, World& w) {
     const auto path = writeExport(w,name);
     if(path.empty())
       return true;
-    setenv("OPENGOTHIC_SOCIETY_WORLD",path.c_str(),1);
-    setenv("OPENGOTHIC_SOCIETY_PILOT_GROUP","32",1);
-    setenv("OPENGOTHIC_SOCIETY_PILOT_WIDE","1",1);
-    setenv("OPENGOTHIC_SOCIETY_PILOT_EARLY","1",1);
+    setSocietyEnv("OPENGOTHIC_SOCIETY_WORLD",path.c_str());
+    setSocietyEnv("OPENGOTHIC_SOCIETY_PILOT_GROUP","32");
+    setSocietyEnv("OPENGOTHIC_SOCIETY_PILOT_WIDE","1");
+    setSocietyEnv("OPENGOTHIC_SOCIETY_PILOT_EARLY","1");
     w.startSocietyProjection(GameSession::clockRate());
     const bool active = w.persistentSocietyEnabled();
     say(std::string("society start: ")+(active ? "permanent pilot active":"projection inactive (world mismatch)"));
