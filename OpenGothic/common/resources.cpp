@@ -5,7 +5,6 @@
 #include "loadprobe.h"
 #include "basestore.h"
 #include "commandline.h"
-#include "musicnative.h"
 
 #include <Tempest/MemReader>
 #include <Tempest/File>
@@ -65,7 +64,6 @@
 #include "worlddata.h"
 #include "utils/string_frm.h"
 
-#include <dmusic.h>
 #include <optional>
 #include <unordered_map>
 
@@ -153,34 +151,6 @@ Resources::Resources(Tempest::Device &device, Audio audio)
   fbImg   = device.image2d(TextureFormat::R32U,1,1);
   fbImg3d = device.image3d(TextureFormat::RGBA8,1,1,1);
   fbPageTbl = device.image3d(TextureFormat::R32U,1,1,1);
-
-  // Set up the DirectMusic loader
-  DmResult rv = DmLoader_create(&dmLoader, DmLoader_DOWNLOAD);
-  if(rv != DmResult_SUCCESS) {
-    Log::e("Failed to created DmLoader object. Out of memory?");
-    }
-
-  DmLoaderFactory gkSource;
-  gkSource.segment = [](void* ctx, const char* name, DmSegment** out) {
-    *out = nullptr;
-    std::vector<uint8_t> bytes;
-    const auto result = static_cast<Resources*>(ctx)->readGkMusic(name,"segment",bytes);
-    return result==DmResult_SUCCESS ? MusicNative_segment(bytes.data(),bytes.size(),out) : result;
-    };
-  gkSource.style = [](void* ctx, const char* name, DmStyle** out) {
-    *out = nullptr;
-    std::vector<uint8_t> bytes;
-    const auto result = static_cast<Resources*>(ctx)->readGkMusic(name,"style",bytes);
-    return result==DmResult_SUCCESS ? MusicNative_style(bytes.data(),bytes.size(),out) : result;
-    };
-  gkSource.dls = [](void* ctx, const char* name, DmDls** out) {
-    *out = nullptr;
-    std::vector<uint8_t> bytes;
-    const auto result = static_cast<Resources*>(ctx)->readGkMusic(name,"dls",bytes);
-    return result==DmResult_SUCCESS ? MusicNative_dls(bytes.data(),bytes.size(),out) : result;
-    };
-  if(dmLoader!=nullptr && DmLoader_setFactory(dmLoader,&gkSource,this)!=DmResult_SUCCESS)
-    throw std::runtime_error("unable to configure native music loader");
   }
 
 Resources::~Resources() {
@@ -189,8 +159,6 @@ Resources::~Resources() {
       reload->pending.wait();
   textureReloads.clear();
   stopVideoBase();
-  if(dmLoader!=nullptr)
-    DmLoader_release(dmLoader);
   writeCensus();
   ResourcesInternal::resetModDataDirs();
   inst=nullptr;
@@ -1138,73 +1106,6 @@ ProtoMesh* Resources::implDecalMesh(const asset::VisualDecal& decal) {
   return ret;
   }
 
-std::vector<uint8_t> Resources::readMusicRecord(std::string_view provider, std::string_view request,
-                                                const char* kind, const MusicData::Source& source) {
-  try {
-    if(source.kind!=kind)
-      throw std::runtime_error("music data: requested kind differs from indexed source: "+std::string(request));
-    const auto& outcome = provider=="gk" ? source.gk : source.dx8;
-    auto bytes = MusicData::readRecord(baseMusic,outcome.record);
-    if(census) census->musicLoaded(provider,request,source,outcome);
-    return bytes;
-    }
-  catch(const std::exception& error) {
-    if(census) census->missing(request,error.what());
-    try { Log::e("base: ",error.what()); } catch(...) {}
-    throw;
-    }
-  }
-
-DmResult Resources::readGkMusic(std::string_view name, const char* kind, std::vector<uint8_t>& bytes) noexcept {
-  bytes.clear();
-  try {
-    const auto* source = baseMusic.findGk(name);
-    if(source==nullptr)
-      return DmResult_NOT_FOUND;
-    if(source->gk.failure) {
-      static constexpr std::array<std::string_view,7> results = {
-        "SUCCESS","INVALID_ARGUMENT","INVALID_STATE","MEMORY_EXHAUSTED","NOT_FOUND","FILE_CORRUPT","MUTEX_ERROR"
-        };
-      for(size_t i=1;i<results.size();++i)
-        if(*source->gk.failure==results[i])
-          return static_cast<DmResult>(i);
-      return DmResult_FILE_CORRUPT;
-      }
-    bytes = readMusicRecord("gk",name,kind,*source);
-    return DmResult_SUCCESS;
-    }
-  catch(const std::bad_alloc&) { return DmResult_MEMORY_EXHAUSTED; }
-  catch(...) { return DmResult_FILE_CORRUPT; }
-  }
-
-std::vector<uint8_t> Resources::readDxMusic(const std::vector<std::u16string>& paths, const char16_t* name,
-                                          const char* kind) {
-  // The index is read-only during playback and each read opens its own files.
-  for(const auto& path:paths) {
-    auto file=std::filesystem::path(path)/name;
-    if(file.is_absolute()) file=file.lexically_relative(std::filesystem::path(CommandLine::inst().rootPath()));
-    const auto* source=inst->baseMusic.findDx8(file.lexically_normal().generic_string());
-    if(source==nullptr) continue;
-    if(source->dx8.failure)
-      throw std::runtime_error(*source->dx8.failure);
-    return inst->readMusicRecord("dx8",Tempest::TextCodec::toUtf8(name),kind,*source);
-    }
-  if(inst->census) inst->census->missing(Tempest::TextCodec::toUtf8(name),"music data: missing from base index");
-  throw std::runtime_error("file not found");
-  }
-
-DmSegment* Resources::implLoadMusicSegment(char const* name) {
-  if(isHeadless())
-    return nullptr;
-  DmSegment* sgt = nullptr;
-  DmResult rv = DmLoader_getSegment(dmLoader, name, &sgt);
-  if(rv != DmResult_SUCCESS) {
-    Log::e("Music segment not found: ", name);
-    return nullptr;
-    }
-  return sgt;
-  }
-
 Material Resources::loadMaterial(const asset::Material& src, bool enableAlphaTest, bool requireAlphaTest) {
   return Material(src,enableAlphaTest,requireAlphaTest);
   }
@@ -1348,11 +1249,6 @@ asset::MorphMesh Resources::loadMorphData(std::string_view name) {
 Tempest::Sound Resources::loadSoundBuffer(std::string_view name) {
   std::lock_guard<std::recursive_mutex> g(inst->sync);
   return inst->implLoadSoundBuffer(name);
-  }
-
-DmSegment* Resources::loadMusicSegment(char const* name) {
-  std::lock_guard<std::recursive_mutex> g(inst->sync);
-  return inst->implLoadMusicSegment(name);
   }
 
 const ProtoMesh* Resources::decalMesh(const asset::VisualDecal& decal) {

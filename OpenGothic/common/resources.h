@@ -13,7 +13,6 @@
 #include "audiodata.h"
 #include "musicdata.h"
 #include "asset/worldtypes.h"
-#include <dmusic.h>
 
 #include <tuple>
 #include <string_view>
@@ -343,9 +342,6 @@ class Resources final {
     static asset::MorphMesh           loadMorphData(std::string_view name);
     static Tempest::Sound            loadSoundBuffer(std::string_view name);
 
-    static std::vector<uint8_t>      readDxMusic(const std::vector<std::u16string>& paths, const char16_t* name,
-                                               const char* kind);
-    static DmSegment*                loadMusicSegment(char const* name);
     static std::unique_ptr<VideoData::Reader> loadVideo(std::string_view name);
     static void                      startVideoBase();
     static void                      videoFrameRead(std::string_view name);
@@ -571,10 +567,6 @@ class Resources final {
     std::unique_ptr<Animation> implLoadAnimation(std::string name);
     ProtoMesh*            implDecalMesh(const asset::VisualDecal& decal);
     Tempest::Sound        implLoadSoundBuffer(std::string_view name);
-    DmSegment*            implLoadMusicSegment(char const* name);
-    DmResult              readGkMusic(std::string_view name, const char* kind, std::vector<uint8_t>& bytes) noexcept;
-    std::vector<uint8_t>  readMusicRecord(std::string_view provider, std::string_view request,
-                                        const char* kind, const MusicData::Source& source);
     GthFont&              implLoadFont(std::string_view fname, FontType type, const float scale);
     PfxEmitterMesh*       implLoadEmiterMesh(std::string_view name);
     const VobTree*        implLoadVobBundle(std::string_view name, bool (*readLayer)(VobTree&,std::string_view));
@@ -613,7 +605,6 @@ class Resources final {
     std::unique_ptr<Tempest::SoundDevice> sound;
 
     std::recursive_mutex              sync;
-    DmLoader*                         dmLoader = nullptr;
     std::unique_ptr<ContentCensus>     census;
 
     std::vector<uint8_t>              fBuff;

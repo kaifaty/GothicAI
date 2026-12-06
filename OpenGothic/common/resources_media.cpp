@@ -238,6 +238,10 @@ std::filesystem::path Resources::resolveMusicAsset(std::string_view fileOrName, 
   if(fileOrName.empty())
     return {};
 
+  std::vector<std::string> safeSegments;
+  if(!parseSafeRelativeSegments(fileOrName, false, safeSegments))
+    return {};
+
   const bool hasExt = hasAnyExtensionInBasename(fileOrName);
   const bool isSgt  = FileExt::hasExt(fileOrName, "SGT");
   const auto dirs   = contentDirs();
@@ -263,11 +267,40 @@ std::filesystem::path Resources::resolveMusicAsset(std::string_view fileOrName, 
         }
       }
     if(!found.empty()) {
+      const std::string src = FileUtil::pathToUtf8(found.generic_string());
       if(resolvedSource != nullptr)
-        *resolvedSource = FileUtil::pathToUtf8(found.generic_string());
+        *resolvedSource = src;
+      if(inst != nullptr && inst->census != nullptr)
+        inst->census->replaced(fileOrName, src);
       return found;
       }
     }
+
+  if(inst != nullptr && !isStandaloneMode()) {
+    if(const auto* track = inst->baseMusic.find(fileOrName)) {
+      if(track->failure) {
+        Tempest::Log::e("base: music \"", fileOrName, "\": ", *track->failure);
+        if(inst->census != nullptr)
+          inst->census->missing(fileOrName, *track->failure);
+        return {};
+        }
+      try {
+        auto verified = MusicData::verifyPayloadFile(inst->baseMusic, *track, fileOrName);
+        if(inst->census != nullptr)
+          inst->census->musicLoaded(fileOrName, *track);
+        if(resolvedSource != nullptr)
+          *resolvedSource = "base/music/" + track->file;
+        return verified;
+        }
+      catch(const std::exception& error) {
+        Tempest::Log::e("base: ", error.what());
+        if(inst->census != nullptr)
+          inst->census->missing(fileOrName, error.what());
+        return {};
+        }
+      }
+    }
+
   return {};
   }
 

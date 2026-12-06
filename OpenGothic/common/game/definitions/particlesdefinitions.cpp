@@ -11,17 +11,19 @@
 using namespace Tempest;
 
 ParticlesDefinitions::ParticlesDefinitions() {
-  if(Resources::isStandaloneMode())
-    return;
-  const auto base=Resources::baseDir();
-  catalog=ParticleContent::openStockCatalog(base);
-  const auto section=EffectDefinitionData::particleSection(base,EffectDefinitionData::stockParticleProgram);
-  if(!catalog)
-    throw BaseStore::Error(section.string()+": particles require the supported prepared catalog");
+  if(Resources::isStandaloneMode()) {
+    catalog.emplace(EffectDefinitionData::Particles{});
+    } else {
+    const auto base=Resources::baseDir();
+    catalog=ParticleContent::openStockCatalog(base);
+    const auto section=EffectDefinitionData::particleSection(base,EffectDefinitionData::stockParticleProgram);
+    if(!catalog)
+      throw BaseStore::Error(section.string()+": particles require the supported prepared catalog");
 
-  if(auto* census=Resources::contentCensus())
-    census->replaced("ParticleFx.dat","base/"+section.lexically_relative(base).generic_string());
-  content=ParticleContent::load(*catalog,Resources::contentDirs());
+    if(auto* census=Resources::contentCensus())
+      census->replaced("ParticleFx.dat","base/"+section.lexically_relative(base).generic_string());
+    }
+  content=ParticleContent::load(*catalog,Resources::contentDirs(),Resources::modDataDirs());
   for(const auto& error:content.errors) Log::e("particles: skipped ",error);
   }
 

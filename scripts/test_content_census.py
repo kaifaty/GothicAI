@@ -115,7 +115,7 @@ def test_base_resources_are_separate_from_own_replacements():
     speech = {"name": "DIA_X_7.WAV", "kind": "basespeech",
               "replacement": "base/audio/cd/speech.wav", "opens": 1}
     music = {"name": "THEME.SGT", "kind": "basemusic",
-             "replacement": "base/music/gk/segment/record.json", "opens": 1}
+             "replacement": "base/music/ef/theme.wav", "opens": 1}
     video = {"name": "SHIP.BIK", "kind": "basevideo",
              "replacement": "base/videos/SHIP.BIK.gvideo", "opens": 1377}
     models = [{"name": name, "kind": "basemodel",
@@ -130,7 +130,7 @@ def test_base_resources_are_separate_from_own_replacements():
                           dict(program, name="gothic.dat"), replacement("gothic.dat", "script"),
                           dict(sound, name="hit.wav"), replacement("hit.wav", "sound"),
                           dict(speech, name="dia_x_7.wav"), replacement("dia_x_7.wav", "speech"),
-                          dict(music, name="theme.sgt", replacement="base/music/dx8/segment/record.json"), replacement("theme.sgt", "music"),
+                          dict(music, name="theme.sgt", replacement="base/music/ef/theme.wav"), replacement("theme.sgt", "music"),
                           dict(video, name="ship.bik"), replacement("ship.bik", "video"),
                           *[replacement(row["name"].lower(), kind) for row, kind in
                             zip(models, ("model", "skeleton", "anim", "morph"))]]),

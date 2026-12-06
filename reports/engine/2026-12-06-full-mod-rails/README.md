@@ -284,3 +284,4 @@ M2 (gothic-base-import → пакет base_gothic + единые схемы Cont
 ## 8. Журнал исполнения
 
 - **2026-12-06 — План оформлен и утверждён:** зафиксированы аудит слоёв (`90f3775b1`), матрица покрытия ресурсов, дорожная карта M1–M6 и 3 архитектурных решения (раздел 7). Следующий шаг — **Phase M1**.
+- **2026-12-06 — Phase M1 реализована (`feat/mod-rails-m1`):** все медиа- и системные ассеты переведены в единый стек `Resources::contentDirs()` / `modDataDirs()` (звуки/SFX, музыка `.ogg`/`.wav`, `VisualFX`, `Particles`, `Cameras`, `FightAi`, шрифты `.ttf`/UTF-8, видео `GVIDEO2`, переопределения анимаций поверх glTF и `.MDS`/`.MDH`); `libdmusic` и `TinySoundFont` полностью удалены из игрового рантайма и перенесены в офлайн-слой `import` (`MusicImport` → `MusicData` v2 `.wav` через `Dx8::Mixer`), `bink` подтверждён отсутствующим в рантайме; добавлен и пройден контракт `gothic-modkit-assets-contract` (standalone + `ashvale_demo` + G2 overlay). Следующий шаг — **Phase M2**.

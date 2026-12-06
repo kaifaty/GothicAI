@@ -169,6 +169,8 @@ class Animation final {
 
 
     Animation(asset::ModelScript &p, std::string_view name, bool ignoreErrChunks);
+    Animation(asset::ModelScript &p, std::string_view name, bool ignoreErrChunks,
+              const std::vector<asset::ModelAnimation>& preloadedOverrides);
     Animation(asset::ModelScript &p, std::string_view name, const std::vector<asset::ModelAnimation>& preloaded);
 
     const Sequence*    sequence(std::string_view name) const;

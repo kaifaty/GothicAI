@@ -52,14 +52,35 @@ std::string modelKey(std::string_view name) {
   }
 
 bool contentPath(const std::string& path, const char* ext) {
-  const std::filesystem::path relative(path);
-  if(path.empty() || path.find('\0')!=std::string::npos || relative.is_absolute() ||
-     relative.has_root_name() || !FileExt::hasExt(path,ext))
+  if(path.empty() || path.find('\0')!=std::string::npos)
+    return false;
+
+  std::string norm(path);
+  std::replace(norm.begin(), norm.end(), '\\', '/');
+  if(norm.front()=='/' || norm.back()=='/')
+    return false;
+  if(norm.size()>=2 && std::isalpha(static_cast<unsigned char>(norm[0])) && norm[1]==':')
+    return false;
+
+  size_t pos = 0;
+  while(pos<norm.size()) {
+    size_t slash = norm.find('/', pos);
+    if(slash==std::string::npos)
+      slash = norm.size();
+    const std::string_view seg(norm.data()+pos, slash-pos);
+    if(seg.empty() || seg=="." || seg=="..")
+      return false;
+    pos = slash+1;
+    }
+
+  const std::filesystem::path relative = FileUtil::pathFromUtf8(norm);
+  if(relative.is_absolute() || relative.has_root_name() || relative.has_root_directory())
     return false;
   for(const auto& part:relative)
-    if(part=="..")
+    if(part==".." || part==".")
       return false;
-  return true;
+
+  return FileExt::hasExt(norm,ext);
   }
 
 bool contentGlbPath(const std::string& path) {
@@ -165,7 +186,7 @@ void Resources::loadBase(BaseStore::Profile profile) {
     if(inst->baseMusic.archives!=validationArchives)
       throw std::runtime_error("selected base archives differ from music base index: "+inst->baseMusic.dir.string());
     validateLoose(inst->baseMusic.looseFiles,"music");
-    Log::i("base: ",inst->baseMusic.records.size()," music records from \"",inst->baseMusic.dir.string(),"\"");
+    Log::i("base: ",inst->baseMusic.tracks.size()," music tracks from \"",inst->baseMusic.dir.string(),"\"");
     }
   catch(const std::exception& e) { throw BaseStore::Error(e.what()); }
   }
@@ -608,6 +629,26 @@ Resources::WayHeightInputs Resources::wayHeightInputs(std::string_view world) {
     }
   }
 
+static bool isContainedInRoot(const std::filesystem::path& candidate,
+                              const std::filesystem::path& root) {
+  std::error_code ec;
+  if(!std::filesystem::exists(root, ec))
+    return true;
+  const auto rootCanon = std::filesystem::weakly_canonical(root, ec);
+  if(ec || rootCanon.empty())
+    return false;
+  const auto candCanon = std::filesystem::weakly_canonical(candidate, ec);
+  if(ec || candCanon.empty())
+    return false;
+  const auto rel = candCanon.lexically_relative(rootCanon);
+  if(rel.empty() || rel.is_absolute())
+    return false;
+  for(const auto& part : rel)
+    if(part=="..")
+      return false;
+  return true;
+  }
+
 void Resources::indexCharacterHeads() {
   for(const auto& content : contentDirs()) {
     const auto root=content/"characters";
@@ -630,7 +671,8 @@ void Resources::indexCharacterHeads() {
         }
       const auto& value=entry.value["head"];
       const std::string path(value.GetString(),value.GetStringLength());
-      if(!contentGlbPath(path)) {
+      const auto headFile=(root/path).lexically_normal();
+      if(!contentGlbPath(path) || !isContainedInRoot(headFile,root)) {
         Log::e("characters: invalid head path for \"",key,"\": expected a relative .glb path without '..'");
         continue;
         }
@@ -639,23 +681,25 @@ void Resources::indexCharacterHeads() {
       if(entry.value.HasMember("face")) {
         const auto& f=entry.value["face"];
         const std::string facePath=f.IsString() ? std::string(f.GetString(),f.GetStringLength()) : std::string();
-        if(!f.IsString() || !contentPath(facePath,"JSON"))
+        const auto faceCandidate=(root/facePath).lexically_normal();
+        if(!f.IsString() || !contentPath(facePath,"JSON") || !isContainedInRoot(faceCandidate,root))
           Log::e("characters: invalid face path for \"",key,"\": expected a relative .json path without '..'"); else
-          face=(root/facePath).lexically_normal();
+          face=faceCandidate;
         }
       // the strands of the head (scripts/content/npc/hair/groom_export.py): hair and beard drawn as ribbons
       std::filesystem::path groom;
       if(entry.value.HasMember("groom")) {
         const auto& g=entry.value["groom"];
         const std::string groomPath=g.IsString() ? std::string(g.GetString(),g.GetStringLength()) : std::string();
-        if(!g.IsString() || !contentPath(groomPath,"GROOM"))
+        const auto groomCandidate=(root/groomPath).lexically_normal();
+        if(!g.IsString() || !contentPath(groomPath,"GROOM") || !isContainedInRoot(groomCandidate,root))
           Log::e("characters: invalid groom path for \"",key,"\": expected a relative .groom path without '..'"); else
-          groom=(root/groomPath).lexically_normal();
+          groom=groomCandidate;
         }
       for(auto& c:key)
         c=char(std::toupper(uint8_t(c)));
       auto& head=characterHeads[std::move(key)];
-      head.file=(root/path).lexically_normal();
+      head.file=headFile;
       head.face=std::move(face);
       head.groom=std::move(groom);
       }

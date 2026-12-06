@@ -8,6 +8,7 @@
 #include "graphics/mesh/animretarget.h"
 #include "graphics/mesh/renderrig.h"
 #include "utils/fileext.h"
+#include "utils/utf8path.h"
 
 #include <Tempest/Log>
 
@@ -23,6 +24,8 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #if defined(__GNUC__)
@@ -43,6 +46,113 @@ using ResourcesInternal::wayHeightFileStamp;
 namespace ModelData { asset::ModelScript readScriptOverlay(const std::filesystem::path& file); }
 
 namespace {
+
+struct ClipOverrideSpec {
+  std::string           skeletonKey;
+  std::string           targetClip; // empty => merge all clips from library
+  std::string           sourceClip; // optional explicit source clip name
+  std::filesystem::path libPath;
+  bool                  replace = false;
+  };
+
+struct AnimOverrideRegistry {
+  std::mutex sync;
+  std::unordered_map<std::string, std::vector<ClipOverrideSpec>> bySkeleton;
+  std::unordered_set<std::string>                                replaceAllPaths;
+  std::unordered_map<std::string, std::string>                   singleClipRenamePaths;
+  std::unordered_set<std::string>                                ambiguousRenamePaths;
+  };
+
+AnimOverrideRegistry& animOverrideRegistry() {
+  static AnimOverrideRegistry reg;
+  return reg;
+  }
+
+std::string stripLastExtUpper(std::string_view name) {
+  const auto sep = name.find_last_of("/\\");
+  if(sep != std::string_view::npos)
+    name.remove_prefix(sep + 1);
+  const auto dot = name.find_last_of('.');
+  if(dot != std::string_view::npos && dot > 0)
+    name = name.substr(0, dot);
+  return Resources::toUpperAscii(name);
+  }
+
+bool isSafeRelativeAnimPath(std::string_view raw, std::filesystem::path& outRel) {
+  outRel.clear();
+  if(raw.empty() || raw.find('\0') != std::string_view::npos)
+    return false;
+  std::string norm(raw);
+  std::replace(norm.begin(), norm.end(), '\\', '/');
+  while(norm.size() >= 2 && norm[0] == '.' && norm[1] == '/')
+    norm.erase(0, 2);
+  if(norm.empty() || norm == "." || norm.front() == '/' || norm.back() == '/')
+    return false;
+  if(norm.size() >= 2 && std::isalpha(static_cast<unsigned char>(norm[0])) && norm[1] == ':')
+    return false;
+  const auto rel = FileUtil::pathFromUtf8(norm);
+  if(rel.is_absolute() || rel.has_root_name() || rel.has_root_directory())
+    return false;
+  for(const auto& part : rel) {
+    if(part == ".." || part == ".")
+      return false;
+    }
+  const std::string ext = Resources::toUpperAscii(FileUtil::pathToUtf8(rel.extension()));
+  if(ext != ".GLB" && ext != ".JSON")
+    return false;
+  outRel = rel;
+  return true;
+  }
+
+bool isContainedInRoot(const std::filesystem::path& candidate,
+                       const std::filesystem::path& rootCanon) {
+  std::error_code ec;
+  const auto candCanon = std::filesystem::weakly_canonical(candidate, ec);
+  if(ec || candCanon.empty())
+    return false;
+  const auto rel = candCanon.lexically_relative(rootCanon);
+  if(rel.empty() || rel.is_absolute())
+    return false;
+  for(const auto& part : rel) {
+    if(part == "..")
+      return false;
+    }
+  return true;
+  }
+
+std::filesystem::path resolveSafeAnimFile(const std::filesystem::path& layerSubDir,
+                                          std::string_view contentSubDir,
+                                          std::string_view rawPath) {
+  std::filesystem::path rel;
+  if(!isSafeRelativeAnimPath(rawPath, rel))
+    return {};
+  std::error_code ec;
+  auto rootCanon = std::filesystem::weakly_canonical(layerSubDir, ec);
+  if(ec || rootCanon.empty())
+    rootCanon = layerSubDir.lexically_normal();
+  const auto candidate = (layerSubDir / rel).lexically_normal();
+  if(std::filesystem::is_regular_file(candidate, ec) && !ec && isContainedInRoot(candidate, rootCanon))
+    return candidate;
+  return Resources::resolveContentFile(contentSubDir, FileUtil::pathToUtf8(rel));
+  }
+
+void recordRenameHint(AnimOverrideRegistry& reg,
+                      const std::filesystem::path& libPath,
+                      const std::string& targetClip) {
+  if(targetClip.empty() || libPath.empty())
+    return;
+  const std::string norm = libPath.lexically_normal().generic_string();
+  if(reg.ambiguousRenamePaths.count(norm) != 0)
+    return;
+  if(auto it = reg.singleClipRenamePaths.find(norm); it != reg.singleClipRenamePaths.end()) {
+    if(it->second != targetClip) {
+      reg.singleClipRenamePaths.erase(it);
+      reg.ambiguousRenamePaths.insert(norm);
+      }
+    } else {
+    reg.singleClipRenamePaths.emplace(norm, targetClip);
+    }
+  }
 
 // "levels" of a record of meshes.json (graphics/meshlevels.h): up to MaxLevels {"glb": <path>, "px": <pixels>}, px
 // falling, each GLB a file. A fault in those records discards the GLB levels. The optional last stage is read separately.
@@ -150,7 +260,199 @@ std::unique_ptr<Animation> Resources::implLoadAnimation(std::string name) {
     asset::ModelScript own {};
     if(!loadModelScriptData(name,own))
       return nullptr;
-    return std::unique_ptr<Animation>{new Animation(own,name.substr(0,name.size()-4),false)};
+
+    const std::string stem = name.substr(0,name.size()-4);
+
+    std::vector<std::string> candidateSkeletonKeys;
+    auto pushSkelKey = [&](std::string k) {
+      if(!k.empty() && std::find(candidateSkeletonKeys.begin(), candidateSkeletonKeys.end(), k) == candidateSkeletonKeys.end())
+        candidateSkeletonKeys.push_back(std::move(k));
+      };
+    pushSkelKey(stripLastExtUpper(stem));
+    if(!own.skeleton.name.empty())
+      pushSkelKey(stripLastExtUpper(own.skeleton.name));
+    for(const auto& m : own.meshes)
+      pushSkelKey(stripLastExtUpper(m));
+
+    std::vector<ClipOverrideSpec> matchingSpecs;
+    {
+      auto& reg = animOverrideRegistry();
+      std::lock_guard<std::mutex> lock(reg.sync);
+      for(const auto& skelKey : candidateSkeletonKeys) {
+        if(auto it = reg.bySkeleton.find(skelKey); it != reg.bySkeleton.end()) {
+          for(const auto& spec : it->second)
+            matchingSpecs.push_back(spec);
+          }
+        }
+    }
+
+    if(matchingSpecs.empty() || !AnimRetarget::enabled())
+      return std::unique_ptr<Animation>{new Animation(own,stem,false)};
+
+    // Address resources.cpp:1058-1074 ordering: loadAnimation runs before loadHierarchyData,
+    // so resolve the target .MDH/.MDL hierarchy here before retargeting override clips.
+    asset::ModelHierarchy dstHierarchy {};
+    auto tryLoadHierarchy = [&](std::string_view base) -> bool {
+      if(base.empty())
+        return false;
+      std::string mdhName(base);
+      FileExt::assignExt(mdhName, "MDH");
+      if(loadHierarchyData(mdhName, dstHierarchy) && !dstHierarchy.nodes.empty())
+        return true;
+      std::string mdlName(base);
+      FileExt::assignExt(mdlName, "MDL");
+      asset::Model mdl {};
+      if(loadModelData(mdlName, mdl) && !mdl.hierarchy.nodes.empty()) {
+        dstHierarchy = std::move(mdl.hierarchy);
+        return true;
+        }
+      return false;
+      };
+
+    bool hasHierarchy = false;
+    if(!own.skeleton.name.empty())
+      hasHierarchy = tryLoadHierarchy(own.skeleton.name);
+    if(!hasHierarchy)
+      hasHierarchy = tryLoadHierarchy(stem);
+    for(const auto& m : own.meshes) {
+      if(hasHierarchy)
+        break;
+      hasHierarchy = tryLoadHierarchy(m);
+      }
+    if(!hasHierarchy) {
+      if(const size_t us = stem.find('_'); us != std::string::npos && us > 0)
+        hasHierarchy = tryLoadHierarchy(stem.substr(0, us));
+      }
+    if(!hasHierarchy && toUpperAscii(stem).rfind("HUMANS", 0) == 0)
+      hasHierarchy = tryLoadHierarchy("HUM_BODY_NAKED0");
+
+    if(!hasHierarchy) {
+      Log::e("animations: unable to resolve target hierarchy for \"", name, "\"; preserving base clips");
+      return std::unique_ptr<Animation>{new Animation(own,stem,false)};
+      }
+
+    const auto dstProfile = AnimRetarget::detectProfileForHierarchy(dstHierarchy);
+
+    // Snapshot original headers before scaling so higher-priority overrides never double-scale events.
+    std::unordered_map<std::string, size_t> baseHeaderIndex;
+    for(size_t i = 0; i < own.animations.size(); ++i)
+      baseHeaderIndex.try_emplace(toUpperAscii(own.animations[i].name), i);
+    const std::vector<asset::MdsAnimation> originalHeaders = own.animations;
+
+    // Process lowest-to-highest priority, trying to load & retarget each candidate cleanly;
+    // malformed files log a diagnostic and preserve lower-priority or base clips.
+    std::unordered_map<std::string, asset::ModelAnimation> resolvedClips;
+
+    auto applySpecClip = [&](const GltfAnimationLibrary& lib,
+                             size_t srcClipIdx,
+                             const std::string& targetClip,
+                             const std::filesystem::path& libPath,
+                             bool replace) {
+      const auto baseIt = baseHeaderIndex.find(targetClip);
+      const bool existsInBase = (baseIt != baseHeaderIndex.end());
+      if(existsInBase && !replace)
+        return;
+
+      auto retargeted = AnimRetarget::retargetClip(lib, srcClipIdx, dstHierarchy, dstProfile);
+      if(!retargeted.has_value()) {
+        Log::e("animations: unable to retarget clip \"", targetClip, "\" from \"",
+               FileUtil::pathToUtf8(libPath), "\" onto \"", stem, "\"");
+        return;
+        }
+
+      if(existsInBase) {
+        const size_t hdrIdx = baseIt->second;
+        asset::MdsAnimation hdr = originalHeaders[hdrIdx];
+        asset::ModelAnimation baseMan {};
+        uint32_t oldFrames = hdr.last_frame >= hdr.first_frame
+                                 ? uint32_t(hdr.last_frame - hdr.first_frame + 1)
+                                 : 1u;
+        if(loadAnimationData(stem + "-" + hdr.name + ".MAN", baseMan) && baseMan.frame_count > 0)
+          oldFrames = baseMan.frame_count;
+
+        const bool usingOverrideEvents =
+            (hdr.events.empty() && srcClipIdx < lib.headers.size() && !lib.headers[srcClipIdx].events.empty());
+        if(usingOverrideEvents) {
+          std::vector<asset::MdsEventTag> overrideEvents = lib.headers[srcClipIdx].events;
+          const int32_t newLast = int32_t(retargeted->frame_count > 0 ? retargeted->frame_count - 1 : 0);
+          for(auto& tag : overrideEvents) {
+            tag.frame = std::clamp<int32_t>(tag.frame, 0, newLast);
+            for(int32_t& f : tag.frames)
+              f = std::clamp<int32_t>(f, 0, newLast);
+            if(!tag.frames.empty())
+              tag.frame = tag.frames.front();
+            }
+          AnimRetarget::scaleMdsEventsForClip(hdr, oldFrames, retargeted->frame_count, retargeted->fps);
+          hdr.events = std::move(overrideEvents);
+          } else {
+          AnimRetarget::scaleMdsEventsForClip(hdr, oldFrames, retargeted->frame_count, retargeted->fps);
+          }
+        retargeted->name  = hdr.name;
+        retargeted->layer = hdr.layer;
+        own.animations[hdrIdx] = std::move(hdr);
+        resolvedClips[retargeted->name] = std::move(*retargeted);
+        if(inst->census)
+          inst->census->replaced(stem + "-" + own.animations[hdrIdx].name + ".MAN",
+                                 FileUtil::pathToUtf8(libPath.generic_string()));
+        } else {
+        const bool aliasConflict = std::any_of(own.aliases.begin(), own.aliases.end(),
+                                               [&](const auto& a) { return toUpperAscii(a.name) == targetClip; });
+        if(aliasConflict) {
+          Log::e("animations: skip new clip \"", targetClip, "\" that conflicts with an existing alias in \"", stem, "\"");
+          return;
+          }
+        asset::MdsAnimation hdr = srcClipIdx < lib.headers.size() ? lib.headers[srcClipIdx] : asset::MdsAnimation{};
+        hdr.name        = targetClip;
+        hdr.first_frame = 0;
+        hdr.last_frame  = int32_t(retargeted->frame_count > 0 ? retargeted->frame_count - 1 : 0);
+        hdr.fps         = retargeted->fps;
+        retargeted->name  = targetClip;
+        retargeted->layer = hdr.layer;
+        baseHeaderIndex[targetClip] = own.animations.size();
+        own.animations.push_back(std::move(hdr));
+        resolvedClips[targetClip] = std::move(*retargeted);
+        }
+      };
+
+    for(const auto& spec : matchingSpecs) {
+      const auto* lib = implLoadAnimationLibrary(spec.libPath);
+      if(lib == nullptr || lib->clips.empty())
+        continue;
+
+      if(!spec.targetClip.empty()) {
+        size_t foundIdx = size_t(-1);
+        const std::string& wantSrc = !spec.sourceClip.empty() ? spec.sourceClip : spec.targetClip;
+        for(size_t i = 0; i < lib->clips.size(); ++i) {
+          if(toUpperAscii(lib->clips[i].name) == wantSrc) {
+            foundIdx = i;
+            break;
+            }
+          }
+        if(foundIdx == size_t(-1) && spec.sourceClip.empty() && lib->clips.size() == 1)
+          foundIdx = 0;
+        if(foundIdx == size_t(-1)) {
+          Log::e("animations: clip \"", wantSrc, "\" not found in \"", FileUtil::pathToUtf8(spec.libPath), "\"");
+          continue;
+          }
+        applySpecClip(*lib, foundIdx, spec.targetClip, spec.libPath, true);
+        } else {
+        for(size_t i = 0; i < lib->clips.size(); ++i) {
+          const bool rep = spec.replace || lib->overrideClips ||
+                           (i < lib->clipReplace.size() && lib->clipReplace[i]);
+          const std::string targetClip = toUpperAscii(
+              i < lib->headers.size() ? lib->headers[i].name : lib->clips[i].name);
+          if(!targetClip.empty())
+            applySpecClip(*lib, i, targetClip, spec.libPath, rep);
+          }
+        }
+      }
+
+    std::vector<asset::ModelAnimation> preloadedOverrides;
+    preloadedOverrides.reserve(resolvedClips.size());
+    for(auto& [_, clip] : resolvedClips)
+      preloadedOverrides.push_back(std::move(clip));
+
+    return std::unique_ptr<Animation>{new Animation(own, stem, false, preloadedOverrides)};
     }
 
   return nullptr;
@@ -262,99 +564,395 @@ void Resources::indexContentModels() {
   }
 
 void Resources::indexMeshOverrides() {
-  for(const auto& baseRoot : contentDirs()) {
+  auto& reg = animOverrideRegistry();
+  {
+    std::lock_guard<std::mutex> lock(reg.sync);
+    reg.bySkeleton.clear();
+    reg.replaceAllPaths.clear();
+    reg.singleClipRenamePaths.clear();
+    reg.ambiguousRenamePaths.clear();
+  }
+
+  const auto dirs = contentDirs();
+
+  // Process each content layer lowest-to-highest so higher-priority mods always win
+  // regardless of whether overrides are declared in meshes.json or animations/.
+  for(const auto& baseRoot : dirs) {
     const auto root = baseRoot / "meshes";
-    std::ifstream file(root/"meshes.json",std::ios::binary);
-    if(!file)
-      continue;
-    const std::string text{std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
-    rapidjson::Document table;
-    table.Parse<rapidjson::kParseValidateEncodingFlag>(text.data(),text.size());
-    if(table.HasParseError() || !table.IsObject()) {
-      Log::e("meshes: invalid meshes.json in \"",root.string(),"\"");
-      continue;
+    std::error_code meshEc;
+    if(std::ifstream file(root/"meshes.json",std::ios::binary); file) {
+      auto meshRootCanon = std::filesystem::weakly_canonical(root, meshEc);
+      if(meshEc || meshRootCanon.empty())
+        meshRootCanon = root.lexically_normal();
+
+      const std::string text{std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>()};
+      rapidjson::Document table;
+      table.Parse<rapidjson::kParseValidateEncodingFlag>(text.data(),text.size());
+      if(table.HasParseError() || !table.IsObject()) {
+        Log::e("meshes: invalid meshes.json in \"",root.string(),"\"");
+        } else {
+        size_t count = 0;
+        for(const auto& entry:table.GetObject()) {
+          std::string key(entry.name.GetString(),entry.name.GetStringLength());
+          if(key.empty() || key.find('\0')!=std::string::npos || key.find_first_of("/\\")!=std::string::npos ||
+             std::filesystem::path(key).has_extension() || !entry.value.IsObject()) {
+            Log::e("meshes: invalid entry \"",key,"\"");
+            continue;
+            }
+          for(auto& c:key)
+            c = char(std::toupper(uint8_t(c)));
+
+          const bool hasGlb = entry.value.HasMember("glb");
+          const bool hasAnimOnly = !hasGlb && (entry.value.HasMember("animations") || entry.value.HasMember("overrides"));
+          if(hasGlb && !entry.value["glb"].IsString()) {
+            Log::e("meshes: invalid glb entry \"",key,"\"");
+            continue;
+            }
+          if(!hasGlb && !hasAnimOnly) {
+            Log::e("meshes: invalid entry \"",key,"\"");
+            continue;
+            }
+
+          const bool meshOverrideClips =
+              (entry.value.HasMember("overrideClips") && entry.value["overrideClips"].IsBool() && entry.value["overrideClips"].GetBool()) ||
+              (entry.value.HasMember("replace") && entry.value["replace"].IsBool() && entry.value["replace"].GetBool());
+
+          std::vector<ClipOverrideSpec> meshClipSpecs;
+          std::vector<std::filesystem::path> meshAnims;
+          bool useDefaultAnims = true;
+
+          auto addAnimPath = [&](const rapidjson::Value& item, bool itemReplace) {
+            std::string ap;
+            bool rep = itemReplace || meshOverrideClips;
+            if(item.IsString()) {
+              ap.assign(item.GetString(), item.GetStringLength());
+              } else if(item.IsObject()) {
+              for(const char* f : {"path", "file", "glb", "json"}) {
+                if(item.HasMember(f) && item[f].IsString()) {
+                  ap.assign(item[f].GetString(), item[f].GetStringLength());
+                  break;
+                  }
+                }
+              if((item.HasMember("replace") && item["replace"].IsBool() && item["replace"].GetBool()) ||
+                 (item.HasMember("overrideClips") && item["overrideClips"].IsBool() && item["overrideClips"].GetBool()))
+                rep = true;
+              }
+            const auto resolved = (root/ap).lexically_normal();
+            if((contentPath(ap,"JSON") || contentPath(ap,"GLB")) && isContainedInRoot(resolved, meshRootCanon)) {
+              meshAnims.push_back(resolved);
+              meshClipSpecs.push_back({key, "", "", resolved, rep});
+              if(rep) {
+                std::lock_guard<std::mutex> lock(reg.sync);
+                reg.replaceAllPaths.insert(resolved.lexically_normal().generic_string());
+                }
+              } else {
+              Log::e("meshes: invalid animations path for \"",key,"\"");
+              }
+            };
+
+          if(entry.value.HasMember("animations")) {
+            const auto& animField = entry.value["animations"];
+            if(animField.IsBool()) {
+              useDefaultAnims = animField.GetBool();
+              } else if(animField.IsString() || animField.IsObject()) {
+              addAnimPath(animField, false);
+              } else if(animField.IsArray()) {
+              for(rapidjson::SizeType ai = 0; ai < animField.Size(); ++ai)
+                addAnimPath(animField[ai], false);
+              } else {
+              Log::e("meshes: invalid animations field for \"",key,"\"");
+              }
+            }
+
+          if(entry.value.HasMember("overrides")) {
+            const auto& ov = entry.value["overrides"];
+            if(!ov.IsObject()) {
+              Log::e("meshes: invalid overrides object for \"", key, "\"");
+              } else {
+              for(auto m = ov.MemberBegin(); m != ov.MemberEnd(); ++m) {
+                const std::string clipName = toUpperAscii(std::string_view(m->name.GetString(), m->name.GetStringLength()));
+                if(clipName.empty())
+                  continue;
+                std::string ap;
+                std::string srcClip;
+                if(m->value.IsString()) {
+                  ap.assign(m->value.GetString(), m->value.GetStringLength());
+                  } else if(m->value.IsObject()) {
+                  for(const char* f : {"file", "path", "glb", "json"}) {
+                    if(m->value.HasMember(f) && m->value[f].IsString()) {
+                      ap.assign(m->value[f].GetString(), m->value[f].GetStringLength());
+                      break;
+                      }
+                    }
+                  for(const char* c : {"sourceClip", "clip"}) {
+                    if(m->value.HasMember(c) && m->value[c].IsString()) {
+                      srcClip = toUpperAscii(std::string_view(m->value[c].GetString(), m->value[c].GetStringLength()));
+                      break;
+                      }
+                    }
+                  }
+                const auto resolved = (root / ap).lexically_normal();
+                if((contentPath(ap, "JSON") || contentPath(ap, "GLB")) && isContainedInRoot(resolved, meshRootCanon)) {
+                  meshAnims.push_back(resolved);
+                  meshClipSpecs.push_back({key, clipName, srcClip, resolved, true});
+                  std::lock_guard<std::mutex> lock(reg.sync);
+                  reg.replaceAllPaths.insert(resolved.lexically_normal().generic_string());
+                  recordRenameHint(reg, resolved, clipName);
+                  } else {
+                  Log::e("meshes: invalid override path for \"", key, "\" clip \"", clipName, "\"");
+                  }
+                }
+              }
+            }
+
+          if(!meshClipSpecs.empty()) {
+            std::lock_guard<std::mutex> lock(reg.sync);
+            auto& dst = reg.bySkeleton[key];
+            dst.insert(dst.end(), meshClipSpecs.begin(), meshClipSpecs.end());
+            }
+
+          if(!hasGlb) {
+            if(auto it = meshOverrides.find(key); it != meshOverrides.end()) {
+              for(const auto& ap : meshAnims) {
+                if(std::find(it->second.animations.begin(), it->second.animations.end(), ap) == it->second.animations.end())
+                  it->second.animations.push_back(ap);
+                }
+              }
+            ++count;
+            continue;
+            }
+
+          const auto& value = entry.value["glb"];
+          const std::string path(value.GetString(),value.GetStringLength());
+          const std::filesystem::path relative(path);
+          const auto meshFile=(root/relative).lexically_normal();
+          if(!contentGlbPath(path) || !isContainedInRoot(meshFile, meshRootCanon)) {
+            Log::e("meshes: invalid glb path for \"",key,"\"");
+            continue;
+            }
+          MeshOverride mesh = {
+            meshFile,
+            (std::filesystem::path("meshes")/relative).lexically_normal().generic_string(),
+            wayHeightFileStamp(meshFile)
+            };
+          mesh.animations = std::move(meshAnims);
+          mesh.useDefaultAnimations = useDefaultAnims;
+
+          if(entry.value.HasMember("hierarchy")) {
+            const auto& hVal = entry.value["hierarchy"];
+            const auto hPath = hVal.IsString() ? std::string(hVal.GetString(),hVal.GetStringLength()) : std::string();
+            const auto hFile = (root/hPath).lexically_normal();
+            if(contentPath(hPath,"JSON") && isContainedInRoot(hFile, meshRootCanon))
+              mesh.hierarchy = hFile;
+            else
+              Log::e("meshes: invalid hierarchy path for \"",key,"\"");
+            }
+          if(entry.value.HasMember("levels")) {
+            mesh.hasLevels = true;
+            std::string error;
+            const auto& levels = entry.value["levels"];
+            mesh.levels = meshLevelFiles(levels,root,error);
+            if(!error.empty())
+              Log::e("meshes: the levels of \"",key,"\" are not used: ",error);
+            else {
+              mesh.impostor.px = meshImpostorFiles(levels,root,mesh.levels.empty() ? 0.f : mesh.levels.back().second,
+                                                  mesh.impostor.files,error);
+              if(!error.empty())
+                Log::e("meshes: the impostor of \"",key,"\" is not used: ",error);
+              }
+            }
+          if(entry.value.HasMember("impostor")) {
+            if(mesh.hasLevels) {
+              Log::e("meshes: the impostor of \"",key,"\" is not used: top-level impostor cannot be combined with levels");
+              } else {
+              std::string error;
+              const auto& imp = entry.value["impostor"];
+              mesh.impostor.px = parseImpostorMaps(imp,imp,root,0.f,mesh.impostor.files,error);
+              if(!error.empty())
+                Log::e("meshes: the impostor of \"",key,"\" is not used: ",error);
+              }
+            }
+          meshOverrides[std::move(key)] = std::move(mesh);
+          ++count;
+          }
+        Log::i("meshes: ",count," entries from \"",root.string(),"\"");
+        }
       }
-    size_t count = 0;
-    for(const auto& entry:table.GetObject()) {
-    std::string key(entry.name.GetString(),entry.name.GetStringLength());
-    if(key.empty() || key.find('\0')!=std::string::npos || key.find_first_of("/\\")!=std::string::npos ||
-       std::filesystem::path(key).has_extension() || !entry.value.IsObject() ||
-       !entry.value.HasMember("glb") || !entry.value["glb"].IsString()) {
-      Log::e("meshes: invalid entry \"",key,"\"");
+
+    // Same-layer content/animations/overrides.json and <SKELETON>__<CLIP>.{glb,json}.
+    const auto animDir = baseRoot / "animations";
+    std::error_code ec;
+    if(!std::filesystem::is_directory(animDir, ec) || ec)
       continue;
+    auto animRootCanon = std::filesystem::weakly_canonical(animDir, ec);
+    if(ec || animRootCanon.empty())
+      animRootCanon = animDir.lexically_normal();
+
+    auto registerClipSpec = [&](const std::string& skelKey,
+                                const std::string& clipName,
+                                const std::string& srcClip,
+                                const std::filesystem::path& resolvedPath,
+                                bool replace) {
+      if(skelKey.empty() || resolvedPath.empty())
+        return;
+      {
+        std::lock_guard<std::mutex> lock(reg.sync);
+        reg.bySkeleton[skelKey].push_back({skelKey, clipName, srcClip, resolvedPath, replace});
+        if(replace)
+          reg.replaceAllPaths.insert(resolvedPath.lexically_normal().generic_string());
+        if(!clipName.empty())
+          recordRenameHint(reg, resolvedPath, clipName);
       }
-    const auto& value = entry.value["glb"];
-    const std::string path(value.GetString(),value.GetStringLength());
-    const std::filesystem::path relative(path);
-    if(!contentGlbPath(path)) {
-      Log::e("meshes: invalid glb path for \"",key,"\"");
-      continue;
-      }
-    for(auto& c:key)
-      c = char(std::toupper(uint8_t(c)));
-    const auto meshFile=(root/relative).lexically_normal();
-    MeshOverride mesh = {
-      meshFile,
-      (std::filesystem::path("meshes")/relative).lexically_normal().generic_string(),
-      wayHeightFileStamp(meshFile)
+      if(auto it = meshOverrides.find(skelKey); it != meshOverrides.end()) {
+        if(std::find(it->second.animations.begin(), it->second.animations.end(), resolvedPath) == it->second.animations.end())
+          it->second.animations.push_back(resolvedPath);
+        }
       };
-    if(entry.value.HasMember("hierarchy")) {
-      const auto& hVal = entry.value["hierarchy"];
-      const auto hPath = hVal.IsString() ? std::string(hVal.GetString(),hVal.GetStringLength()) : std::string();
-      if(contentPath(hPath,"JSON"))
-        mesh.hierarchy = (root/hPath).lexically_normal();
-      else
-        Log::e("meshes: invalid hierarchy path for \"",key,"\"");
-      }
-    if(entry.value.HasMember("animations")) {
-      const auto& animField = entry.value["animations"];
-      auto addAnimPath = [&](const rapidjson::Value& item) {
-        const auto ap = item.IsString() ? std::string(item.GetString(), item.GetStringLength()) : std::string();
-        if(contentPath(ap,"JSON") || contentPath(ap,"GLB"))
-          mesh.animations.push_back((root/ap).lexically_normal());
-        else
-          Log::e("meshes: invalid animations path for \"",key,"\"");
-        };
-      if(animField.IsBool()) {
-        mesh.useDefaultAnimations = animField.GetBool();
-        } else if(animField.IsString()) {
-        addAnimPath(animField);
-        } else if(animField.IsArray()) {
-        for(rapidjson::SizeType ai = 0; ai < animField.Size(); ++ai)
-          addAnimPath(animField[ai]);
+
+    const auto overridesJson = animDir / "overrides.json";
+    if(std::filesystem::is_regular_file(overridesJson, ec) && !ec && isContainedInRoot(overridesJson, animRootCanon)) {
+      std::ifstream in(overridesJson, std::ios::binary);
+      if(!in) {
+        Log::e("animations: cannot read \"", FileUtil::pathToUtf8(overridesJson), "\"");
         } else {
-        Log::e("meshes: invalid animations field for \"",key,"\"");
+        const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        rapidjson::Document doc;
+        doc.Parse<rapidjson::kParseValidateEncodingFlag>(text.data(), text.size());
+        if(doc.HasParseError() || !doc.IsObject()) {
+          Log::e("animations: invalid overrides.json in \"", FileUtil::pathToUtf8(overridesJson), "\"");
+          } else {
+          auto parseClipEntry = [&](const std::string& skelKey,
+                                    const std::string& clipName,
+                                    const rapidjson::Value& val) {
+            std::string relPath;
+            std::string srcClip;
+            bool replace = true;
+            if(val.IsString()) {
+              relPath.assign(val.GetString(), val.GetStringLength());
+              } else if(val.IsObject()) {
+              for(const char* f : {"file", "path", "glb", "json"}) {
+                if(val.HasMember(f) && val[f].IsString()) {
+                  relPath.assign(val[f].GetString(), val[f].GetStringLength());
+                  break;
+                  }
+                }
+              for(const char* c : {"sourceClip", "clip"}) {
+                if(val.HasMember(c) && val[c].IsString()) {
+                  srcClip = toUpperAscii(std::string_view(val[c].GetString(), val[c].GetStringLength()));
+                  break;
+                  }
+                }
+              if(val.HasMember("replace") && val["replace"].IsBool())
+                replace = val["replace"].GetBool();
+              }
+            const auto resolved = resolveSafeAnimFile(animDir, "animations", relPath);
+            if(resolved.empty()) {
+              Log::e("animations: invalid or missing override path \"", relPath, "\" for \"",
+                     skelKey, "::", clipName, "\" in \"", FileUtil::pathToUtf8(overridesJson), "\"");
+              return;
+              }
+            registerClipSpec(skelKey, clipName, srcClip, resolved, replace);
+            };
+
+          if(doc.HasMember("overrides") && doc["overrides"].IsArray()) {
+            for(const auto& item : doc["overrides"].GetArray()) {
+              if(!item.IsObject() || !item.HasMember("skeleton") || !item["skeleton"].IsString() ||
+                 !item.HasMember("clip") || !item["clip"].IsString()) {
+                Log::e("animations: invalid array override entry in \"", FileUtil::pathToUtf8(overridesJson), "\"");
+                continue;
+                }
+              const std::string skelKey = stripLastExtUpper(
+                  std::string_view(item["skeleton"].GetString(), item["skeleton"].GetStringLength()));
+              const std::string clipName = toUpperAscii(
+                  std::string_view(item["clip"].GetString(), item["clip"].GetStringLength()));
+              if(!skelKey.empty() && !clipName.empty())
+                parseClipEntry(skelKey, clipName, item);
+              }
+            } else {
+            const rapidjson::Value* mapObj = &doc;
+            if(doc.HasMember("skeletons") && doc["skeletons"].IsObject())
+              mapObj = &doc["skeletons"];
+            else if(doc.HasMember("overrides") && doc["overrides"].IsObject())
+              mapObj = &doc["overrides"];
+
+            for(auto sm = mapObj->MemberBegin(); sm != mapObj->MemberEnd(); ++sm) {
+              const std::string_view rawKey(sm->name.GetString(), sm->name.GetStringLength());
+              if(mapObj == &doc && (rawKey == "format" || rawKey == "version"))
+                continue;
+              const std::string skelKey = stripLastExtUpper(rawKey);
+              if(skelKey.empty() || !sm->value.IsObject())
+                continue;
+              const auto& skelObj = sm->value;
+              const bool skelReplace =
+                  (skelObj.HasMember("overrideClips") && skelObj["overrideClips"].IsBool() && skelObj["overrideClips"].GetBool()) ||
+                  (skelObj.HasMember("replace") && skelObj["replace"].IsBool() && skelObj["replace"].GetBool());
+              if(skelObj.HasMember("animations")) {
+                auto regLib = [&](const rapidjson::Value& libVal) {
+                  std::string relPath;
+                  bool rep = skelReplace;
+                  if(libVal.IsString())
+                    relPath.assign(libVal.GetString(), libVal.GetStringLength());
+                  else if(libVal.IsObject()) {
+                    for(const char* f : {"file", "path", "glb", "json"}) {
+                      if(libVal.HasMember(f) && libVal[f].IsString()) {
+                        relPath.assign(libVal[f].GetString(), libVal[f].GetStringLength());
+                        break;
+                        }
+                      }
+                    if(libVal.HasMember("replace") && libVal["replace"].IsBool() && libVal["replace"].GetBool())
+                      rep = true;
+                    }
+                  const auto resolved = resolveSafeAnimFile(animDir, "animations", relPath);
+                  if(resolved.empty()) {
+                    Log::e("animations: invalid or missing animations path \"", relPath, "\" for \"", skelKey, "\"");
+                    return;
+                    }
+                  registerClipSpec(skelKey, "", "", resolved, rep);
+                  };
+                if(skelObj["animations"].IsArray()) {
+                  for(const auto& item : skelObj["animations"].GetArray())
+                    regLib(item);
+                  } else {
+                  regLib(skelObj["animations"]);
+                  }
+                }
+              const rapidjson::Value& clipMap =
+                  (skelObj.HasMember("clips") && skelObj["clips"].IsObject()) ? skelObj["clips"] : skelObj;
+              for(auto cm = clipMap.MemberBegin(); cm != clipMap.MemberEnd(); ++cm) {
+                const std::string_view rawClip(cm->name.GetString(), cm->name.GetStringLength());
+                if(&clipMap == &skelObj && (rawClip == "animations" || rawClip == "overrideClips" || rawClip == "replace"))
+                  continue;
+                const std::string clipName = toUpperAscii(rawClip);
+                if(!clipName.empty())
+                  parseClipEntry(skelKey, clipName, cm->value);
+                }
+              }
+            }
+          }
         }
       }
-    if(entry.value.HasMember("levels")) {
-      mesh.hasLevels = true;
-      std::string error;
-      const auto& levels = entry.value["levels"];
-      mesh.levels = meshLevelFiles(levels,root,error);
-      if(!error.empty())
-        Log::e("meshes: the levels of \"",key,"\" are not used: ",error);
-      else {
-        mesh.impostor.px = meshImpostorFiles(levels,root,mesh.levels.empty() ? 0.f : mesh.levels.back().second,
-                                            mesh.impostor.files,error);
-        if(!error.empty())
-          Log::e("meshes: the impostor of \"",key,"\" is not used: ",error);
-        }
+
+    std::vector<std::filesystem::path> files;
+    for(const auto& entry : std::filesystem::directory_iterator(animDir, ec)) {
+      if(ec)
+        break;
+      std::error_code fileEc;
+      if(entry.is_regular_file(fileEc) && !fileEc && isContainedInRoot(entry.path(), animRootCanon))
+        files.push_back(entry.path());
       }
-    if(entry.value.HasMember("impostor")) {
-      if(mesh.hasLevels) {
-        Log::e("meshes: the impostor of \"",key,"\" is not used: top-level impostor cannot be combined with levels");
-        } else {
-        std::string error;
-        const auto& imp = entry.value["impostor"];
-        mesh.impostor.px = parseImpostorMaps(imp,imp,root,0.f,mesh.impostor.files,error);
-        if(!error.empty())
-          Log::e("meshes: the impostor of \"",key,"\" is not used: ",error);
-        }
+    std::sort(files.begin(), files.end());
+    for(const auto& p : files) {
+      const std::string ext = toUpperAscii(FileUtil::pathToUtf8(p.extension()));
+      if(ext != ".GLB" && ext != ".JSON")
+        continue;
+      const std::string stemUpper = toUpperAscii(FileUtil::pathToUtf8(p.stem()));
+      const size_t sep = stemUpper.find("__");
+      if(sep == std::string::npos || sep == 0 || sep + 2 >= stemUpper.size())
+        continue;
+      const std::string skelKey  = stemUpper.substr(0, sep);
+      const std::string clipName = stemUpper.substr(sep + 2);
+      registerClipSpec(skelKey, clipName, "", p.lexically_normal(), true);
       }
-      meshOverrides[std::move(key)] = std::move(mesh);
-      ++count;
-      }
-    Log::i("meshes: ",count," entries from \"",root.string(),"\"");
     }
   }
 
@@ -365,6 +963,20 @@ const GltfAnimationLibrary* Resources::implLoadAnimationLibrary(const std::files
     return it->second.get();
   try {
     auto lib = std::make_unique<GltfAnimationLibrary>(AnimRetarget::loadLibrary(path));
+    {
+      auto& reg = animOverrideRegistry();
+      std::lock_guard<std::mutex> lock(reg.sync);
+      if(reg.replaceAllPaths.count(key) != 0)
+        lib->overrideClips = true;
+      if(auto rit = reg.singleClipRenamePaths.find(key); rit != reg.singleClipRenamePaths.end()) {
+        const std::string& targetClip = rit->second;
+        if(lib->clips.size() == 1 && !lib->headers.empty() && toUpperAscii(lib->clips[0].name) != targetClip) {
+          lib->clips[0].name   = targetClip;
+          lib->headers[0].name = targetClip;
+          lib->overrideClips   = true;
+          }
+        }
+    }
     const auto* ptr = lib.get();
     animLibCache.emplace(key, std::move(lib));
     Log::i("animations: loaded ", ptr->clips.size(), " clips from \"", path.string(), "\"");

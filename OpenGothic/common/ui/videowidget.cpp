@@ -296,7 +296,7 @@ void VideoWidget::tick() {
 
   try {
     auto read=Resources::loadVideo(filename);
-    if(!read || Settings::getI("GAME", "scaleVideos")<0) {
+    if(!read || (Settings::exists() && Settings::getI("GAME", "scaleVideos")<0)) {
       stopVideo();
       return;
       }

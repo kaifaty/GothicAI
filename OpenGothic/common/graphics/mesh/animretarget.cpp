@@ -41,6 +41,8 @@ using gltf_skin_internal::toUpperAscii;
 
 constexpr const char* ErrPrefix = "anim retarget: ";
 constexpr float DefaultBakeFps = 30.f;
+constexpr float MaxClipDurationSec = 3600.f;
+constexpr uint32_t MaxClipFrameCount = 240000u;
 
 std::atomic<bool>& enabledFlag() {
   static std::atomic<bool> flag{[]() {
@@ -308,18 +310,6 @@ asset::MdsAnimation defaultHeaderForClip(const std::string& clipName, uint32_t f
   return hdr;
   }
 
-SkeletonProfile detectProfileForHierarchy(const asset::ModelHierarchy& hierarchy) {
-  std::vector<std::string> names;
-  std::vector<size_t>      parents;
-  names.reserve(hierarchy.nodes.size());
-  parents.reserve(hierarchy.nodes.size());
-  for(const auto& n : hierarchy.nodes) {
-    names.push_back(n.name);
-    parents.push_back(n.parent_index < 0 ? SkeletonProfile::Invalid : size_t(n.parent_index));
-    }
-  return SkeletonProfile::detect(names, parents);
-  }
-
 struct BindPoseCache {
   std::vector<Mat3d>  localR;
   std::vector<Vec3d>  localT;
@@ -450,6 +440,70 @@ void setEnabled(bool e) {
   enabledFlag().store(e, std::memory_order_relaxed);
   }
 
+SkeletonProfile detectProfileForHierarchy(const asset::ModelHierarchy& hierarchy) {
+  std::vector<std::string> names;
+  std::vector<size_t>      parents;
+  names.reserve(hierarchy.nodes.size());
+  parents.reserve(hierarchy.nodes.size());
+  for(const auto& n : hierarchy.nodes) {
+    names.push_back(n.name);
+    parents.push_back(n.parent_index < 0 ? SkeletonProfile::Invalid : size_t(n.parent_index));
+    }
+  return SkeletonProfile::detect(names, parents);
+  }
+
+void scaleMdsEventsForClip(asset::MdsAnimation& hdr, uint32_t oldFrames, uint32_t newFrames, float newFps) {
+  if(newFrames == 0)
+    return;
+  const int32_t oldFirst = hdr.first_frame;
+  const int32_t newLast  = int32_t(newFrames - 1);
+  const uint32_t denom   = std::max(1u, oldFrames);
+  const double ratio     = double(newFrames) / double(denom);
+
+  auto scaleLocal = [&](int32_t local) -> int32_t {
+    const int64_t scaled = std::llround(double(local) * ratio);
+    return int32_t(std::clamp<int64_t>(scaled, 0, int64_t(newLast)));
+    };
+
+  for(auto& tag : hdr.events) {
+    if(tag.type == asset::MdsEventType::HIT_END ||
+       tag.type == asset::MdsEventType::PARRY_FRAME ||
+       tag.type == asset::MdsEventType::COMBO_WINDOW) {
+      for(int32_t& f : tag.frames)
+        f = scaleLocal(f);
+      tag.frame = tag.frames.empty() ? scaleLocal(tag.frame - oldFirst) : tag.frames.front();
+      } else if(tag.type == asset::MdsEventType::OPTIMAL_FRAME) {
+      for(int32_t& f : tag.frames) {
+        const int32_t local = (f < oldFirst) ? (f - 1) : (f - oldFirst);
+        f = scaleLocal(local);
+        }
+      tag.frame = tag.frames.empty() ? scaleLocal(tag.frame - oldFirst) : tag.frames.front();
+      } else {
+      tag.frame = scaleLocal(tag.frame - oldFirst);
+      for(int32_t& f : tag.frames)
+        f = scaleLocal(f - oldFirst);
+      }
+    }
+
+  for(auto& s : hdr.sfx)
+    s.frame = scaleLocal(s.frame - oldFirst);
+  for(auto& g : hdr.sfx_ground)
+    g.frame = scaleLocal(g.frame - oldFirst);
+  for(auto& p : hdr.pfx)
+    p.frame = scaleLocal(p.frame - oldFirst);
+  for(auto& p : hdr.pfx_stop)
+    p.frame = scaleLocal(p.frame - oldFirst);
+  for(auto& m : hdr.morph)
+    m.frame = scaleLocal(m.frame - oldFirst);
+  for(auto& t : hdr.tremors)
+    t.frame = scaleLocal(t.frame - oldFirst);
+
+  hdr.first_frame = 0;
+  hdr.last_frame  = newLast;
+  if(newFps > 0.f)
+    hdr.fps = newFps;
+  }
+
 GltfAnimationLibrary loadLibraryJson(const std::filesystem::path& path) {
   std::ifstream file(path, std::ios::binary);
   if(!file)
@@ -480,6 +534,9 @@ GltfAnimationLibrary loadLibraryJson(const std::filesystem::path& path) {
     reject("skeleton exceeds MAX_NUM_SKELETAL_NODES");
 
   GltfAnimationLibrary lib;
+  if((doc.HasMember("overrideClips") && doc["overrideClips"].IsBool() && doc["overrideClips"].GetBool()) ||
+     (doc.HasMember("replace") && doc["replace"].IsBool() && doc["replace"].GetBool()))
+    lib.overrideClips = true;
   const size_t numBones = skelArr.Size();
   lib.hierarchy.nodes.resize(numBones);
   std::vector<std::array<float, 3>> bindT(numBones, {0.f, 0.f, 0.f});
@@ -587,7 +644,7 @@ GltfAnimationLibrary loadLibraryJson(const std::filesystem::path& path) {
         if(!jt["times"][k].IsNumber())
           reject("non-numeric keyframe time in clip \"" + clipName + "\"");
         const float tv = float(jt["times"][k].GetDouble());
-        if(!std::isfinite(tv) || tv < 0.f || (!times.empty() && tv < times.back()))
+        if(!std::isfinite(tv) || tv < 0.f || tv > MaxClipDurationSec || (!times.empty() && tv < times.back()))
           reject("invalid or non-monotonic keyframe time in clip \"" + clipName + "\"");
         times.push_back(tv);
         }
@@ -625,9 +682,10 @@ GltfAnimationLibrary loadLibraryJson(const std::filesystem::path& path) {
       animNodes.push_back(uint32_t(idx));
     std::sort(animNodes.begin(), animNodes.end());
 
-    const uint32_t frameCount = duration <= 1e-5f
-                                    ? 1u
-                                    : std::max<uint32_t>(2u, uint32_t(std::ceil(double(duration) * double(fps))) + 1u);
+    const double rawFramesD = duration <= 1e-5f ? 1.0 : std::max(2.0, std::ceil(double(duration) * double(fps)) + 1.0);
+    if(!std::isfinite(rawFramesD) || rawFramesD > double(MaxClipFrameCount))
+      reject("frame count exceeds limit in clip \"" + clipName + "\"");
+    const uint32_t frameCount = uint32_t(rawFramesD);
 
     auto hdr = defaultHeaderForClip(clipName, frameCount);
     if(jc.HasMember("layer")) {
@@ -699,8 +757,10 @@ GltfAnimationLibrary loadLibraryJson(const std::filesystem::path& path) {
         }
       }
 
+    const bool clipReplace = jc.HasMember("replace") && jc["replace"].IsBool() && jc["replace"].GetBool();
     lib.headers.push_back(std::move(hdr));
     lib.clips.push_back(std::move(man));
+    lib.clipReplace.push_back(clipReplace);
     }
 
   return lib;
@@ -857,9 +917,16 @@ GltfAnimationLibrary loadLibraryGlb(const std::filesystem::path& path) {
         nc.rotation = ch.sampler;
       const size_t cnt = ch.sampler->input->count;
       if(cnt > 0) {
-        float lastT = 0.f;
-        if(cgltf_accessor_read_float(ch.sampler->input, cnt - 1, &lastT, 1) && std::isfinite(lastT))
-          duration = std::max(duration, lastT);
+        float prevT = 0.f;
+        for(size_t ti = 0; ti < cnt; ++ti) {
+          float curT = 0.f;
+          if(!cgltf_accessor_read_float(ch.sampler->input, ti, &curT, 1) ||
+             !std::isfinite(curT) || curT < 0.f || curT > MaxClipDurationSec ||
+             (ti > 0 && curT < prevT))
+            reject("invalid keyframe timestamp in GLB: " + path.string());
+          prevT = curT;
+          }
+        duration = std::max(duration, prevT);
         }
       }
     if(targeted.empty())
@@ -872,9 +939,10 @@ GltfAnimationLibrary loadLibraryGlb(const std::filesystem::path& path) {
     std::sort(animNodes.begin(), animNodes.end());
 
     const float fps = DefaultBakeFps;
-    const uint32_t frameCount = duration <= 1e-5f
-                                    ? 1u
-                                    : std::max<uint32_t>(2u, uint32_t(std::ceil(double(duration) * double(fps))) + 1u);
+    const double rawFramesD = duration <= 1e-5f ? 1.0 : std::max(2.0, std::ceil(double(duration) * double(fps)) + 1.0);
+    if(!std::isfinite(rawFramesD) || rawFramesD > double(MaxClipFrameCount))
+      reject("frame count exceeds limit in GLB: " + path.string());
+    const uint32_t frameCount = uint32_t(rawFramesD);
 
     std::string clipName = (ganim.name != nullptr && ganim.name[0] != '\0')
                                ? toUpperAscii(decodedString(ganim.name))
@@ -905,6 +973,7 @@ GltfAnimationLibrary loadLibraryGlb(const std::filesystem::path& path) {
 
     lib.headers.push_back(std::move(hdr));
     lib.clips.push_back(std::move(man));
+    lib.clipReplace.push_back(false);
     }
 
   if(lib.clips.empty())
@@ -935,6 +1004,101 @@ std::optional<asset::ModelAnimation> retargetClip(const GltfAnimationLibrary& sr
   const size_t dstN = dstHierarchy.nodes.size();
   const auto srcBind = buildBindPoseCache(src.hierarchy);
   const auto dstBind = buildBindPoseCache(dstHierarchy);
+
+  // Fast-path: if source and destination skeletons share exact/case-insensitive bone names,
+  // parent names, and bind-pose transforms (< 1e-3), remap tracks directly without role loss.
+  {
+    std::unordered_map<std::string, size_t> dstByUpper;
+    dstByUpper.reserve(dstN);
+    for(size_t d = 0; d < dstN; ++d)
+      dstByUpper.try_emplace(toUpperAscii(dstHierarchy.nodes[d].name), d);
+
+    auto sameVec = [](const Vec3d& a, const Vec3d& b) {
+      return std::fabs(a.x - b.x) < 1e-2 && std::fabs(a.y - b.y) < 1e-2 && std::fabs(a.z - b.z) < 1e-2;
+      };
+    auto sameRot = [](const Mat3d& a, const Mat3d& b) {
+      for(int c = 0; c < 3; ++c)
+        for(int r = 0; r < 3; ++r)
+          if(std::fabs(a.m[c][r] - b.m[c][r]) > 1e-3)
+            return false;
+      return true;
+      };
+
+    std::vector<std::pair<uint32_t, size_t>> directMap;
+    directMap.reserve(srcClip.node_indices.size());
+    bool directOk = true;
+    auto checkChainMatches = [&](size_t si, size_t di) -> bool {
+      size_t curS = si, curD = di;
+      for(size_t depth = 0; depth <= srcN; ++depth) {
+        if(toUpperAscii(src.hierarchy.nodes[curS].name) != toUpperAscii(dstHierarchy.nodes[curD].name) ||
+           !sameVec(srcBind.localT[curS], dstBind.localT[curD]) ||
+           !sameRot(srcBind.localR[curS], dstBind.localR[curD]))
+          return false;
+        const int16_t sp = src.hierarchy.nodes[curS].parent_index;
+        const int16_t dp = dstHierarchy.nodes[curD].parent_index;
+        if(sp < 0 && dp < 0)
+          return true;
+        if(sp < 0 || dp < 0 || size_t(sp) >= srcN || size_t(dp) >= dstN)
+          return false;
+        curS = size_t(sp);
+        curD = size_t(dp);
+        }
+      return false;
+      };
+    for(size_t k = 0; k < srcClip.node_indices.size(); ++k) {
+      const uint32_t si = srcClip.node_indices[k];
+      if(si >= srcN) {
+        directOk = false;
+        break;
+        }
+      const auto it = dstByUpper.find(toUpperAscii(src.hierarchy.nodes[si].name));
+      if(it == dstByUpper.end()) {
+        directOk = false;
+        break;
+        }
+      const size_t di = it->second;
+      if(!checkChainMatches(si, di)) {
+        directOk = false;
+        break;
+        }
+      directMap.emplace_back(uint32_t(di), k);
+      }
+
+    if(directOk && !directMap.empty()) {
+      std::sort(directMap.begin(), directMap.end(), [](const auto& a, const auto& b) {
+        return a.first < b.first;
+        });
+      bool uniqueDst = true;
+      for(size_t m = 1; m < directMap.size(); ++m)
+        if(directMap[m].first == directMap[m - 1].first) {
+          uniqueDst = false;
+          break;
+          }
+      if(uniqueDst) {
+        asset::ModelAnimation out{};
+        out.name         = srcClip.name;
+        out.layer        = srcClip.layer;
+        out.frame_count  = srcClip.frame_count;
+        out.node_count   = uint32_t(directMap.size());
+        out.fps          = srcClip.fps;
+        out.node_indices.resize(directMap.size());
+        for(size_t m = 0; m < directMap.size(); ++m)
+          out.node_indices[m] = directMap[m].first;
+        out.samples.resize(size_t(out.frame_count) * directMap.size());
+        const size_t srcNodeCount = srcClip.node_indices.size();
+        for(uint32_t f = 0; f < out.frame_count; ++f) {
+          const size_t srcBase = size_t(f) * srcNodeCount;
+          const size_t dstBase = size_t(f) * directMap.size();
+          for(size_t m = 0; m < directMap.size(); ++m) {
+            const size_t srcK = directMap[m].second;
+            if(srcBase + srcK < srcClip.samples.size())
+              out.samples[dstBase + m] = srcClip.samples[srcBase + srcK];
+            }
+          }
+        return out;
+        }
+      }
+  }
 
   // Ordered role list: Pelvis before Root (when Root==Pelvis on rootless rigs), Chest before Spine1
   // (so 2-spine <-> 3-spine rigs map chest-to-chest without double bending).
@@ -975,6 +1139,28 @@ std::optional<asset::ModelAnimation> retargetClip(const GltfAnimationLibrary& sr
   if(!src.profile.isHumanoid() && !dstProfile.isHumanoid()) {
     for(BoneRole r : QuadrupedExtraRoles)
       tryMapRole(r);
+    }
+
+  // Fallback for non-humanoid / custom-bone skeletons: map matching bone names when no roles matched.
+  bool anyRoleMapped = false;
+  for(size_t d = 0; d < dstN; ++d) {
+    if(dstToSrc[d] != Invalid) {
+      anyRoleMapped = true;
+      break;
+      }
+    }
+  if(!anyRoleMapped) {
+    std::unordered_map<std::string, size_t> srcByUpper;
+    srcByUpper.reserve(srcN);
+    for(size_t s = 0; s < srcN; ++s)
+      srcByUpper.try_emplace(toUpperAscii(src.hierarchy.nodes[s].name), s);
+    for(size_t d = 0; d < dstN; ++d) {
+      const auto it = srcByUpper.find(toUpperAscii(dstHierarchy.nodes[d].name));
+      if(it != srcByUpper.end() && !srcUsed[it->second]) {
+        dstToSrc[d] = it->second;
+        srcUsed[it->second] = true;
+        }
+      }
     }
 
   const size_t srcRoot   = src.profile.find(BoneRole::Root);
@@ -1177,7 +1363,9 @@ std::optional<asset::ModelAnimation> retargetClip(const GltfAnimationLibrary& sr
   return out;
   }
 
-size_t mergeLibrary(GltfSkinnedModel& targetModel, const GltfAnimationLibrary& library) {
+size_t mergeLibrary(GltfSkinnedModel& targetModel,
+                    const GltfAnimationLibrary& library,
+                    bool replaceExisting) {
   if(!enabled() || library.clips.empty() || targetModel.hierarchy.nodes.empty())
     return 0;
 
@@ -1186,20 +1374,58 @@ size_t mergeLibrary(GltfSkinnedModel& targetModel, const GltfAnimationLibrary& l
   // If the target GLB had 0 embedded clips and only a synthesized 1-frame S_RUN placeholder,
   // allow the library's S_RUN (or IDLE) to replace it cleanly.
   bool replacedSynth = false;
-  std::unordered_set<std::string> present;
+  std::unordered_map<std::string, size_t> presentHeaderIdx;
   if(!targetModel.synthesizedIdleOnly) {
-    for(const auto& a : targetModel.script.animations)
-      present.insert(a.name);
+    for(size_t h = 0; h < targetModel.script.animations.size(); ++h)
+      presentHeaderIdx.try_emplace(targetModel.script.animations[h].name, h);
     }
 
   size_t added = 0;
   for(size_t i = 0; i < library.clips.size() && i < library.headers.size(); ++i) {
     const auto& clipName = library.headers[i].name;
-    if(present.count(clipName) != 0)
+    const bool shouldReplace = replaceExisting || library.overrideClips ||
+                               (i < library.clipReplace.size() && library.clipReplace[i]);
+    const auto existingIt = presentHeaderIdx.find(clipName);
+    if(existingIt != presentHeaderIdx.end() && !shouldReplace)
       continue;
+
     auto retargeted = retargetClip(library, i, targetModel.hierarchy, dstProfile);
     if(!retargeted.has_value())
       continue;
+
+    if(existingIt != presentHeaderIdx.end()) {
+      auto& dstHdr = targetModel.script.animations[existingIt->second];
+      const uint32_t oldFrames = dstHdr.last_frame >= dstHdr.first_frame
+                                     ? uint32_t(dstHdr.last_frame - dstHdr.first_frame + 1)
+                                     : 1u;
+      if(!library.headers[i].events.empty()) {
+        std::vector<asset::MdsEventTag> overrideEvents = library.headers[i].events;
+        const int32_t newLast = int32_t(retargeted->frame_count > 0 ? retargeted->frame_count - 1 : 0);
+        for(auto& tag : overrideEvents) {
+          tag.frame = std::clamp<int32_t>(tag.frame, 0, newLast);
+          for(int32_t& f : tag.frames)
+            f = std::clamp<int32_t>(f, 0, newLast);
+          if(!tag.frames.empty())
+            tag.frame = tag.frames.front();
+          }
+        dstHdr.events.clear();
+        scaleMdsEventsForClip(dstHdr, oldFrames, retargeted->frame_count, retargeted->fps);
+        dstHdr.events = std::move(overrideEvents);
+        } else {
+        scaleMdsEventsForClip(dstHdr, oldFrames, retargeted->frame_count, retargeted->fps);
+        }
+      retargeted->name  = dstHdr.name;
+      retargeted->layer = dstHdr.layer;
+
+      auto animIt = std::find_if(targetModel.animations.begin(), targetModel.animations.end(),
+                                 [&](const asset::ModelAnimation& m) { return m.name == clipName; });
+      if(animIt != targetModel.animations.end())
+        *animIt = std::move(*retargeted);
+      else
+        targetModel.animations.push_back(std::move(*retargeted));
+      ++added;
+      continue;
+      }
 
     if(targetModel.synthesizedIdleOnly && !replacedSynth && (clipName == "S_RUN" || clipName == "IDLE")) {
       if(!targetModel.script.animations.empty() && targetModel.script.animations.front().name == "S_RUN")
@@ -1211,9 +1437,9 @@ size_t mergeLibrary(GltfSkinnedModel& targetModel, const GltfAnimationLibrary& l
       replacedSynth = true;
       }
 
+    presentHeaderIdx[clipName] = targetModel.script.animations.size();
     targetModel.script.animations.push_back(library.headers[i]);
     targetModel.animations.push_back(std::move(*retargeted));
-    present.insert(clipName);
     ++added;
     }
 
