@@ -18,6 +18,7 @@
 #include "resources.h"
 
 class LandscapeRange;
+struct ClusterPageAsset;
 namespace MeshLevels { struct Selection; }
 
 // Pages keep their buffers and addresses while individual chunk ranges recycle.
@@ -154,6 +155,7 @@ class StaticMesh {
     // object's meshlets by them (graphics/meshletspheres.h); empty for the landscape and meshes without them
     std::vector<Tempest::Vec4>      meshletSpheres;
     std::vector<PackedMesh::ClusterLevel> clusterLevels;
+    std::shared_ptr<ClusterPageAsset>     pagedAsset;
     bool                            ownMesh = false; // a static replacement from meshes.json
 
   private:

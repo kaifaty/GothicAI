@@ -9,6 +9,7 @@
 
 #include "graphics/foliagetree.h"
 #include "graphics/mesh/submesh/packedmesh.h"
+#include "graphics/clusterpagepool.h"
 #include "graphics/meshlevels.h"
 #include "graphics/rtproxyblas.h"
 #include "graphics/shaders.h"
@@ -218,6 +219,7 @@ StaticMesh& StaticMesh::operator=(StaticMesh&& other) {
   treeBough=std::move(other.treeBough);
   meshletSpheres=std::move(other.meshletSpheres);
   clusterLevels=std::move(other.clusterLevels);
+  pagedAsset=std::move(other.pagedAsset);
   ownMesh=other.ownMesh;
   pageRange=std::move(other.pageRange);
   treeHiZBoxes=std::move(other.treeHiZBoxes);

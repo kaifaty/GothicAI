@@ -1036,6 +1036,94 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
   return asset;
   }
 
+bool validatePageBytes(std::span<const uint8_t> pageBytes, uint32_t expectedPageId,
+                       uint32_t expectedClusterCount, float expectedPositionStep,
+                       uint32_t groupCount, uint32_t totalClusterCount) {
+  if(pageBytes.size() < sizeof(InPageHeader) || pageBytes.size() > PageSizeBytes ||
+     (pageBytes.size() % PageAlignBytes) != 0u)
+    return false;
+  InPageHeader hdr {};
+  std::memcpy(&hdr, pageBytes.data(), sizeof(hdr));
+  if(hdr.clusterCount != expectedClusterCount || hdr.pageId != expectedPageId ||
+     hdr.positionStep != expectedPositionStep)
+    return false;
+  const uint32_t words = uint32_t(pageBytes.size() / 4u);
+  if(hdr.groupTableWordOffset > words ||
+     size_t(hdr.groupTableWordOffset) + size_t(hdr.groupCount) * (sizeof(InPageGroup) / 4u) > words ||
+     hdr.clusterTableWordOffset > words ||
+     size_t(hdr.clusterTableWordOffset) + size_t(hdr.clusterCount) * (sizeof(InPageCluster) / 4u) > words ||
+     hdr.clusterIdsWordOffset > words ||
+     size_t(hdr.clusterIdsWordOffset) + size_t(hdr.clusterCount) > words)
+    return false;
+  const uint8_t* pagePtr = pageBytes.data();
+  for(uint32_t g = 0; g < hdr.groupCount; ++g) {
+    InPageGroup ig {};
+    std::memcpy(&ig, pagePtr + size_t(hdr.groupTableWordOffset) * 4u + size_t(g) * sizeof(ig), sizeof(ig));
+    if(ig.globalGroupIndex >= groupCount)
+      return false;
+    }
+  for(uint32_t ci = 0; ci < hdr.clusterCount; ++ci) {
+    InPageCluster cl {};
+    std::memcpy(&cl, pagePtr + size_t(hdr.clusterTableWordOffset) * 4u + size_t(ci) * sizeof(cl), sizeof(cl));
+    if(!validInPageCluster(cl, hdr.groupCount, words))
+      return false;
+    uint32_t globalIdx = 0;
+    std::memcpy(&globalIdx, pagePtr + size_t(hdr.clusterIdsWordOffset + ci) * 4u, 4u);
+    if(globalIdx >= totalClusterCount)
+      return false;
+    }
+  return true;
+  }
+
+bool validateBvh(std::span<const BvhNode> bvhNodes, std::span<const PageHeader> pages) {
+  if(bvhNodes.empty())
+    return false;
+  for(const auto& node : bvhNodes) {
+    for(const auto& ch : node.children) {
+      if(!ch.isValid())
+        continue;
+      if(ch.isLeaf()) {
+        const uint32_t pid = ch.leafPageId();
+        const uint32_t start = ch.leafClusterStart();
+        const uint32_t cnt = ch.leafClusterCount();
+        if(pid >= pages.size() || cnt == 0u || start + cnt > pages[pid].clusterCount)
+          return false;
+        } else {
+        if(ch.childIndex >= bvhNodes.size())
+          return false;
+        }
+      }
+    }
+  // Reject any cycle in the BVH (iterative 3-color DFS from every node, O(V + E)).
+  std::vector<uint8_t> color(bvhNodes.size(), 0u); // 0=unvisited, 1=visiting, 2=done
+  std::vector<std::pair<uint32_t, uint32_t>> dfsStack;
+  dfsStack.reserve(bvhNodes.size());
+  for(uint32_t startNode = 0; startNode < bvhNodes.size(); ++startNode) {
+    if(color[startNode] != 0u)
+      continue;
+    color[startNode] = 1u;
+    dfsStack.emplace_back(startNode, 0u);
+    while(!dfsStack.empty()) {
+      auto& [nIdx, childSlot] = dfsStack.back();
+      if(childSlot >= BvhArity) {
+        color[nIdx] = 2u;
+        dfsStack.pop_back();
+        continue;
+        }
+      const auto& ch = bvhNodes[nIdx].children[childSlot++];
+      if(!ch.isValid() || ch.isLeaf())
+        continue;
+      if(color[ch.childIndex] == 1u)
+        return false; // cycle detected
+      if(color[ch.childIndex] == 0u) {
+        color[ch.childIndex] = 1u;
+        dfsStack.emplace_back(ch.childIndex, 0u);
+        }
+      }
+    }
+  return true;
+  }
+
 bool validate(const Asset& asset) {
   if(asset.empty())
     return asset.clusterCount == 0u && asset.rootPageCount == 0u &&
@@ -1063,85 +1151,15 @@ bool validate(const Asset& asset) {
     for(uint32_t i = 0; i < ph.depCount; ++i)
       if(asset.pageDeps[ph.depOffset + i] >= asset.pages.size())
         return false;
-    InPageHeader hdr {};
-    std::memcpy(&hdr, asset.pageBlob.data() + ph.blobOffset, sizeof(hdr));
-    if(hdr.clusterCount != ph.clusterCount || hdr.pageId != pageId || hdr.positionStep != asset.positionStep)
+    std::span<const uint8_t> pageBytes(asset.pageBlob.data() + ph.blobOffset, ph.byteSize);
+    if(!validatePageBytes(pageBytes, pageId, ph.clusterCount, asset.positionStep,
+                          uint32_t(asset.groups.size()), asset.clusterCount))
       return false;
-    const uint32_t words = ph.byteSize / 4u;
-    if(hdr.groupTableWordOffset > words ||
-       size_t(hdr.groupTableWordOffset) + size_t(hdr.groupCount) * (sizeof(InPageGroup) / 4u) > words ||
-       hdr.clusterTableWordOffset > words ||
-       size_t(hdr.clusterTableWordOffset) + size_t(hdr.clusterCount) * (sizeof(InPageCluster) / 4u) > words ||
-       hdr.clusterIdsWordOffset > words ||
-       size_t(hdr.clusterIdsWordOffset) + size_t(hdr.clusterCount) > words)
-      return false;
-    const uint8_t* pagePtr = asset.pageBlob.data() + ph.blobOffset;
-    for(uint32_t g = 0; g < hdr.groupCount; ++g) {
-      InPageGroup ig {};
-      std::memcpy(&ig, pagePtr + size_t(hdr.groupTableWordOffset) * 4u + size_t(g) * sizeof(ig), sizeof(ig));
-      if(ig.globalGroupIndex >= asset.groups.size())
-        return false;
-      }
-    for(uint32_t ci = 0; ci < hdr.clusterCount; ++ci) {
-      InPageCluster cl {};
-      std::memcpy(&cl, pagePtr + size_t(hdr.clusterTableWordOffset) * 4u + size_t(ci) * sizeof(cl), sizeof(cl));
-      if(!validInPageCluster(cl, hdr.groupCount, words))
-        return false;
-      uint32_t globalIdx = 0;
-      std::memcpy(&globalIdx, pagePtr + size_t(hdr.clusterIdsWordOffset + ci) * 4u, 4u);
-      if(globalIdx >= asset.clusterCount)
-        return false;
-      }
     totalClusters += ph.clusterCount;
     }
   if(totalClusters != asset.clusterCount)
     return false;
-  if(asset.bvhNodes.empty())
-    return false;
-  for(const auto& node : asset.bvhNodes) {
-    for(const auto& ch : node.children) {
-      if(!ch.isValid())
-        continue;
-      if(ch.isLeaf()) {
-        const uint32_t pid = ch.leafPageId();
-        const uint32_t start = ch.leafClusterStart();
-        const uint32_t cnt = ch.leafClusterCount();
-        if(pid >= asset.pages.size() || cnt == 0u || start + cnt > asset.pages[pid].clusterCount)
-          return false;
-        } else {
-        if(ch.childIndex >= asset.bvhNodes.size())
-          return false;
-        }
-      }
-    }
-  // Reject any cycle in the BVH (iterative 3-color DFS from every node, O(V + E)).
-  std::vector<uint8_t> color(asset.bvhNodes.size(), 0u); // 0=unvisited, 1=visiting, 2=done
-  std::vector<std::pair<uint32_t, uint32_t>> dfsStack;
-  dfsStack.reserve(asset.bvhNodes.size());
-  for(uint32_t startNode = 0; startNode < asset.bvhNodes.size(); ++startNode) {
-    if(color[startNode] != 0u)
-      continue;
-    color[startNode] = 1u;
-    dfsStack.emplace_back(startNode, 0u);
-    while(!dfsStack.empty()) {
-      auto& [nIdx, childSlot] = dfsStack.back();
-      if(childSlot >= BvhArity) {
-        color[nIdx] = 2u;
-        dfsStack.pop_back();
-        continue;
-        }
-      const auto& ch = asset.bvhNodes[nIdx].children[childSlot++];
-      if(!ch.isValid() || ch.isLeaf())
-        continue;
-      if(color[ch.childIndex] == 1u)
-        return false; // cycle detected
-      if(color[ch.childIndex] == 0u) {
-        color[ch.childIndex] = 1u;
-        dfsStack.emplace_back(ch.childIndex, 0u);
-        }
-      }
-    }
-  return true;
+  return validateBvh(asset.bvhNodes, asset.pages);
   }
 
 bool decodeCluster(std::span<const uint8_t> pageBytes, uint32_t localClusterIndex, DecodedCluster& out) {

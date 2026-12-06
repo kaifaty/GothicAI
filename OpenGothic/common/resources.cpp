@@ -50,6 +50,8 @@
 #include "graphics/mesh/animation.h"
 #include "graphics/mesh/attachbinder.h"
 #include "graphics/mesh/bowdraw.h"
+#include "graphics/clusterpagepool.h"
+#include "graphics/rtproxyblas.h"
 #include "graphics/material.h"
 #include "utils/fileext.h"
 #include "utils/gthfont.h"
@@ -160,6 +162,7 @@ Resources::~Resources() {
   textureReloads.clear();
   stopVideoBase();
   writeCensus();
+  ClusterPagePool::inst().resetDevice();
   ResourcesInternal::resetModDataDirs();
   inst=nullptr;
   }
@@ -796,6 +799,7 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name) {
 
     PackedMesh packed(zmsh,PackedMesh::PK_Visual,replaced,colors.empty() ? nullptr : &colors);
     std::optional<PackedMesh> visual;
+    std::shared_ptr<ClusterPageAsset> pagedAsset;
     const MeshOverride* source = nullptr;
     std::string key;
     if(replaced) {
@@ -840,13 +844,42 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name) {
                   }
                 }
               if(rigid) {
-                auto graph = MeshClusterLod::read(source->file,source->sourceSize,source->sourceCrc32,zmsh,locked);
-                if(!graph) {
-                  Log::e("meshes: cluster hierarchy for \"",key,"\" is not used: stale or invalid .clod file");
+                const bool anyLocked = std::ranges::any_of(locked, [](uint8_t v){ return v != 0u; });
+                if(ClusterPagePool::enabled() && RtProxyBlas::enabled() && !anyLocked) {
+                  if(auto meta = MeshClusterLod::readPagedMetadata(source->file,source->sourceSize,source->sourceCrc32)) {
+                    const bool multiLevel = meta->pages.size() > meta->rootPageCount ||
+                                            std::ranges::any_of(meta->pages,[](const auto& p){ return p.maxLevel > 0; });
+                    if(multiLevel) {
+                      std::vector<uint32_t> submeshMaxClusters;
+                      const auto rootGraph = ClusterPagePool::decodeRootProxyGraph(*meta, zmsh.sub_meshes.size(), submeshMaxClusters);
+                      if(!rootGraph.clusters.empty()) {
+                        for(size_t si=0; si<packed.subMeshes.size() && si<submeshMaxClusters.size(); ++si) {
+                          const uint32_t l0 = uint32_t(packed.subMeshes[si].iboLength / PackedMesh::MaxInd);
+                          submeshMaxClusters[si] = std::min(meta->clusterCount, std::max<uint32_t>(16u, (l0 * 3u) / 2u));
+                          }
+                        pagedAsset = ClusterPagePool::inst().registerAsset(std::move(*meta), std::move(submeshMaxClusters));
+                        if(pagedAsset) {
+                          visual.emplace(zmsh, rootGraph);
+                          visual->clusterLevels.clear();
+                          for(size_t si=0; si<visual->subMeshes.size() && si<packed.subMeshes.size(); ++si)
+                            visual->subMeshes[si].texel = packed.subMeshes[si].texel;
+                          Log::i("[cluster-pool] paged mesh ",key,": ",uint64_t(pagedAsset->pageCount),
+                                 " pages (root=",uint64_t(pagedAsset->rootPageCount),", clusters=",
+                                 uint64_t(pagedAsset->clusterCount),")");
+                          }
+                        }
+                      }
+                    }
                   }
-                else if(std::ranges::any_of(graph->clusters, [](const auto& c) { return c.level!=0; })) {
-                  visual.emplace(zmsh,*graph);
-                  Log::i("[cluster-lod] mesh ",key,": ",uint64_t(graph->clusters.size())," clusters");
+                if(!pagedAsset) {
+                  auto graph = MeshClusterLod::read(source->file,source->sourceSize,source->sourceCrc32,zmsh,locked);
+                  if(!graph) {
+                    Log::e("meshes: cluster hierarchy for \"",key,"\" is not used: stale or invalid .clod file");
+                    }
+                  else if(std::ranges::any_of(graph->clusters, [](const auto& c) { return c.level!=0; })) {
+                    visual.emplace(zmsh,*graph);
+                    Log::i("[cluster-lod] mesh ",key,": ",uint64_t(graph->clusters.size())," clusters");
+                    }
                   }
                 }
               }
@@ -860,6 +893,7 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name) {
     auto ret = std::make_unique<ProtoMesh>(std::move(packed),name,true,visual ? &*visual : nullptr);
     auto& mesh = ret->attach[0];
     mesh.ownMesh = replaced;
+    mesh.pagedAsset = std::move(pagedAsset);
     if(source!=nullptr && (!mesh.levels.empty() || !source->hasLevels) &&
        source->impostor.px>0.f && MeshLevels::impostorsEnabled())
       implLoadMeshImpostor(key,source->impostor,mesh);

@@ -2,6 +2,8 @@
 #include "graphics/mesh/clusterpages.h"
 #define RT_PROXY_BLAS_NO_SETTINGS
 #include "graphics/rtproxyblas.h"
+#define CLUSTER_PAGE_POOL_CPU_ONLY
+#include "graphics/clusterpagepool.h"
 
 #undef meshopt_simplifyWithAbsoluteAttributes
 #include "meshoptimizer.h"
@@ -1619,6 +1621,84 @@ void checkClusterPages() {
             << " ratioWcb=" << ratioColored << "x ratioClod=" << ratioClod << "x\n";
   }
 
+void checkClusterPageLru() {
+  // Multi-level page DAG under tight 6-slot budget (2 pinned roots + 4 streaming slots).
+  ClusterPageLru lru(6u, 3u);
+  const uint32_t root0 = lru.registerPage(true, {});
+  const uint32_t root1 = lru.registerPage(true, {});
+  const uint32_t midA  = lru.registerPage(false, {root0});
+  const uint32_t midB  = lru.registerPage(false, {root0, root1});
+  const uint32_t midC  = lru.registerPage(false, {root1});
+  const uint32_t leafA = lru.registerPage(false, {midA});
+  const uint32_t leafB = lru.registerPage(false, {midA, midB});
+  const uint32_t leafC = lru.registerPage(false, {midB});
+  const uint32_t leafD = lru.registerPage(false, {midC});
+  const std::array<uint32_t, 9> allPages = {root0, root1, midA, midB, midC, leafA, leafB, leafC, leafD};
+
+  // Installing a child before its dependency must be rejected.
+  require(lru.install(midA, 1u) == ClusterPageLru::InvalidSlot,
+          "LRU must reject installing a page whose dependency is not resident");
+  require(lru.install(root0, 1u) != ClusterPageLru::InvalidSlot, "root0 install failed");
+  require(lru.install(root1, 1u) != ClusterPageLru::InvalidSlot, "root1 install failed");
+  require(lru.install(leafA, 1u) == ClusterPageLru::InvalidSlot,
+          "LRU must reject installing leafA before midA");
+
+  // Fill remaining 4 slots: midA, midB, leafA, leafB.
+  require(lru.install(midA, 1u) != ClusterPageLru::InvalidSlot, "midA install failed");
+  require(lru.install(midB, 1u) != ClusterPageLru::InvalidSlot, "midB install failed");
+  require(lru.install(leafA, 1u) != ClusterPageLru::InvalidSlot, "leafA install failed");
+  require(lru.install(leafB, 2u) != ClusterPageLru::InvalidSlot, "leafB install failed");
+  require(lru.residentCount() == 6u && lru.allocatedSlots() == 6u, "pool must be full at 6 slots");
+  require(lru.checkInvariants(), "LRU invariants failed after fill");
+
+  // Fence lag = 3: at frame 4, pages last used at frame 1 (1 + 3 >= 4) cannot be evicted yet.
+  require(lru.install(midC, 4u) == ClusterPageLru::InvalidSlot,
+          "LRU evicted a page still inside the in-flight fence lag window");
+
+  // At frame 5, leafA (lastUsed=1, 1+3 < 5, residentChildCount=0) is the oldest leaf and must be evicted
+  // BEFORE midA (which still has leafB as a resident child).
+  uint32_t evicted = ClusterPageLru::InvalidSlot;
+  require(lru.install(midC, 5u, &evicted) != ClusterPageLru::InvalidSlot, "midC install at frame 5 failed");
+  require(evicted == leafA, "LRU must evict oldest resident leaf (leafA), never an internal ancestor");
+  require(lru.isResident(root0) && lru.isResident(root1) && lru.isResident(midA) && lru.isResident(midB),
+          "LRU broke DAG prefix or evicted a pinned root");
+  require(lru.checkInvariants(), "LRU invariants failed after eviction");
+
+  // 600-frame randomized stress loop exercising touches, installs, leaf-first evictions, and reloads.
+  std::mt19937 rng(0xC1057E8u);
+  uint64_t installs = 0;
+  for(uint64_t frame = 10u; frame < 610u; ++frame) {
+    // Touch 2 random resident pages (propagates to dependencies).
+    for(int t = 0; t < 2; ++t)
+      lru.touch(allPages[rng() % allPages.size()], frame);
+    // Request 2 random streaming pages.
+    for(int r = 0; r < 2; ++r) {
+      const uint32_t cand = allPages[2u + (rng() % (allPages.size() - 2u))];
+      if(!lru.isResident(cand) && lru.depsResident(cand)) {
+        if(lru.install(cand, frame) != ClusterPageLru::InvalidSlot)
+          ++installs;
+        }
+      }
+    require(lru.allocatedSlots() <= 6u && lru.residentCount() <= 6u, "LRU exceeded hard maxSlots cap");
+    require(lru.isResident(root0) && lru.isResident(root1), "LRU evicted a pinned root page");
+    require(lru.checkInvariants(), "LRU violated DAG prefix invariant during stress loop");
+    }
+  require(lru.evictionCount() > 20u && installs > 20u,
+          "LRU stress loop did not exercise repeated evictions and reloads");
+
+  // Root budget reservation guard prevents oversubscribing pinned root pages.
+  require(lru.reservedRoots() == 2u && lru.canReserveRoots(4u) && !lru.canReserveRoots(5u),
+          "LRU must reject root reservations that exceed maxSlots");
+
+  // Unregistering leaves before ancestors cleanly frees all slots.
+  for(size_t i = allPages.size(); i > 0; --i)
+    lru.unregisterPage(allPages[i - 1u]);
+  require(lru.residentCount() == 0u && lru.rootResidentCount() == 0u && lru.reservedRoots() == 0u && lru.checkInvariants(),
+          "LRU unregisterPage left dangling residency counts");
+
+  std::cout << "cluster-page-lru: installs=" << installs << " evictions=" << lru.evictionCount() << '\n';
+  }
+
 }
 
 int main() {
@@ -1649,6 +1729,7 @@ int main() {
     checkTwoChunkNonManifoldContact();
     checkProxyCut();
     checkClusterPages();
+    checkClusterPageLru();
     const float nearError = attributeErrorWithDetachedFace(1024.f);
     const float farError = attributeErrorWithDetachedFace(8192.f);
     require(std::abs(nearError-farError)<=nearError*0.01f,"attribute error changed with the group's extent");

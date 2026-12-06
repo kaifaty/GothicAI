@@ -339,6 +339,95 @@ std::optional<PagedFile> readPaged(const std::filesystem::path& glb, size_t glbS
   return std::nullopt;
   }
 
+std::optional<PagedMetadata> readPagedMetadata(const std::filesystem::path& glb, size_t glbSize, uint32_t glbCrc32) {
+  const auto path = pathFor(glb);
+  std::ifstream file(path,std::ios::binary|std::ios::ate);
+  if(!file)
+    return std::nullopt;
+  const auto size = file.tellg();
+  if(size<std::streamoff(sizeof(HeaderV3)) || !file.seekg(0))
+    return std::nullopt;
+  HeaderV3 h {};
+  if(!file.read(reinterpret_cast<char*>(&h),sizeof(h)))
+    return std::nullopt;
+  if(h.magic!=std::array<char,4>{'G','C','L','D'} || h.version!=CurrentVersion ||
+     h.loaderVersion!=LoaderVersion || h.builderVersion!=BuilderVersion ||
+     h.glbSize!=glbSize || h.glbCrc32!=glbCrc32 || h.pageSize!=ClusterPages::PageSizeBytes)
+    return std::nullopt;
+  if(!(h.positionStep>0.f) || !std::isfinite(h.positionStep))
+    return std::nullopt;
+  if(h.totalPageCount==0u || h.rootPageCount==0u || h.rootPageCount>h.totalPageCount || h.bvhNodeCount==0u)
+    return std::nullopt;
+
+  const uint64_t metaSize =
+    uint64_t(h.groupCount)*sizeof(Group) +
+    uint64_t(h.groupCount)*sizeof(uint32_t) +
+    uint64_t(h.bvhNodeCount)*sizeof(ClusterPages::BvhNode) +
+    uint64_t(h.totalPageCount)*sizeof(ClusterPages::PageHeader) +
+    uint64_t(h.depCount)*sizeof(uint32_t);
+  const uint64_t payloadSize = metaSize + uint64_t(h.pageBlobBytes);
+  if(payloadSize!=uint64_t(size)-sizeof(HeaderV3) || metaSize>std::numeric_limits<size_t>::max())
+    return std::nullopt;
+
+  std::vector<uint8_t> metaBuf((size_t(metaSize)));
+  if(!file.read(reinterpret_cast<char*>(metaBuf.data()),std::streamsize(metaBuf.size())))
+    return std::nullopt;
+
+  PagedMetadata out;
+  out.filePath           = path;
+  out.pageBlobFileOffset = sizeof(HeaderV3) + metaSize;
+  out.positionStep       = h.positionStep;
+  out.rootPageCount      = h.rootPageCount;
+  out.clusterCount       = h.clusterCount;
+
+  const auto* p = metaBuf.data();
+  get(p,out.groups,h.groupCount);
+  get(p,out.groupChildPage,h.groupCount);
+  get(p,out.bvhNodes,h.bvhNodeCount);
+  get(p,out.pages,h.totalPageCount);
+  get(p,out.pageDeps,h.depCount);
+
+  // Validate page headers, deps, and compute contiguous Root Pages prefix size.
+  uint64_t rootEnd = 0;
+  uint64_t totalClusters = 0;
+  for(uint32_t pid=0; pid<out.pages.size(); ++pid) {
+    const auto& ph = out.pages[pid];
+    if(ph.byteSize<sizeof(ClusterPages::InPageHeader) || ph.byteSize>ClusterPages::PageSizeBytes ||
+       (ph.byteSize%ClusterPages::PageAlignBytes)!=0u ||
+       (ph.blobOffset%ClusterPages::PageAlignBytes)!=0u ||
+       ph.blobOffset>h.pageBlobBytes || ph.byteSize>h.pageBlobBytes-ph.blobOffset ||
+       ph.depOffset>out.pageDeps.size() || ph.depCount>out.pageDeps.size()-ph.depOffset)
+      return std::nullopt;
+    for(uint32_t d=0; d<ph.depCount; ++d)
+      if(out.pageDeps[ph.depOffset+d]>=out.pages.size())
+        return std::nullopt;
+    if(pid<out.rootPageCount)
+      rootEnd = std::max(rootEnd, ph.blobOffset + ph.byteSize);
+    totalClusters += ph.clusterCount;
+    }
+  if(totalClusters!=out.clusterCount || rootEnd>h.pageBlobBytes)
+    return std::nullopt;
+  for(uint32_t g : out.groupChildPage)
+    if(g!=ClusterPages::InvalidIndex && g>=out.pages.size())
+      return std::nullopt;
+  if(!ClusterPages::validateBvh(out.bvhNodes, out.pages))
+    return std::nullopt;
+
+  out.rootPagesBlob.resize(size_t(rootEnd));
+  if(rootEnd>0 && !file.read(reinterpret_cast<char*>(out.rootPagesBlob.data()),std::streamsize(rootEnd)))
+    return std::nullopt;
+
+  // Validate Root Pages strictly before returning (Streaming Pages validate upon async load).
+  for(uint32_t pid=0; pid<out.rootPageCount; ++pid) {
+    const auto& ph = out.pages[pid];
+    std::span<const uint8_t> pageBytes(out.rootPagesBlob.data()+ph.blobOffset, ph.byteSize);
+    if(!ClusterPages::validatePageBytes(pageBytes, pid, ph.clusterCount, out.positionStep,
+                                        uint32_t(out.groups.size()), out.clusterCount))
+      return std::nullopt;
+    }
+  return out;
+  }
+
 std::optional<Graph> read(const std::filesystem::path& glb, size_t glbSize, uint32_t glbCrc32,
                           const asset::StaticMesh& mesh, std::span<const uint8_t> twoSided) {
   const auto bytes = readAllBytes(pathFor(glb));

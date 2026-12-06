@@ -76,3 +76,33 @@
 | Щели на стыках кластеров и соседних чанков (`gothic-cluster-lod-test`) | **0** внутренних щелей, **16/16** побитово совпавших рёбер на стыке двух независимо квантованных чанков |
 | Паритет 4-арного BVH (`selectCutBvh == selectCut`) и частичный стриминг | Побитовое совпадение по всем 24 ракурсам/порогам; 0 трещин/дыр/двойных отрисовок на каждом шаге фаззинга префиксного стриминга |
 | Контракты Mac & Windows + Python | `gothic-cluster-lod-test` (ARM64 + x64), `gothic-wcb-contract` (403 чанка + v6 откат), `gothic-wcb-source-contract`, `gothic-mesh-impostor-test` (`46/46` + v2/v3 `.clod`), `gothic-island-content-test` (`42 588`), `gothic-island-program-test` (`835`), `engine-{platform,rpg}-link`, `scripts/check.py run` (`56/56`) |
+
+---
+
+## Шаг 1.3 — GPU `ClusterPagePool` и асинхронный LRU-стриминг
+
+### Реализация
+1. **Ядро LRU и DAG-префикса (`ClusterPageLru`) + рантайм [`clusterpagepool.h`](../../../OpenGothic/common/graphics/clusterpagepool.h) / [`clusterpagepool.cpp`](../../../OpenGothic/common/graphics/clusterpagepool.cpp):**
+   - Строгий потолок слотов (`OPENGOTHIC_CLUSTER_POOL_MB` / `[INTERNAL] clusterPoolMb`, по умолчанию `384 МиБ`, `64 КБ` на слот, ступенчатый рост от `32 МиБ` до бюджета), закреплённые `Root`-страницы (не вытесняются), префиксный инвариант DAG (`depsResident`, `residentChildCount`, запрет вытеснения собственных зависимостей при установке) и fence-безопасное листовое LRU-вытеснение (`lastUsedFrame + FramesInFlight < frame`).
+   - Выключатель `OPENGOTHIC_CLUSTER_STREAMING=0|1` / `[INTERNAL] clusterStreaming=0|1` (по умолчанию `1`).
+   - Чтение метаданных + только `Root`-страниц с диска (`MeshClusterLod::readPagedMetadata` в [`meshclusterlod.{h,cpp}`](../../../OpenGothic/common/meshclusterlod.cpp)): на старте ни одна `Streaming`-страница не грузится в CPU RAM; для `RtScene` BLAS и `bbox` строится лёгкий прокси `PackedMesh` только из `Root`-страниц.
+   - Фоновый поток `ioThread_` читает запрашиваемые `Streaming`-страницы с диска по смещению `pageBlobFileOffset + ph.blobOffset`, валидирует каждую страницу через `ClusterPages::validatePageBytes` и передаёт в `prepareFrame` (не более `32` потоковых страниц за кадр через `cluster_page_upload.comp`, нулевые синхронные остановки; чтение GPU feedback через кольцевой `BufferHeap::Readback` с лагом `FramesInFlight = 3`).
+2. **Единый GPU-декодер и куллинг всех проходов (`V_HiZ`, `V_Main`, `V_Shadow0/1`, `V_Vsm`):**
+   - Битовая упаковка `meshletId = 0x80000000u | (poolSlot << 10) | localCluster` и привязка `L_ClusterPagePool = 30` ([`materials_common.glsl`](../../../OpenGothic/shader/materials/materials_common.glsl), [`cluster_page_decode.glsl`](../../../OpenGothic/shader/materials/cluster_page_decode.glsl), [`main.vert`](../../../OpenGothic/shader/materials/main.vert)) работают без новых пермутаций шейдеров и одинаково для Vulkan Mesh Shaders и Mac Metal Vertex Shaders.
+   - [`cluster_page_cull.comp`](../../../OpenGothic/shader/materials/cluster_page_cull.comp) (варианты `cluster_page_cull`, `cluster_page_cull_hiz` с точным `packHiZ` / `hiZTileSize`, `cluster_page_cull_vsm`) оценивает срез LOD, отмечает горячие страницы и приоритет экранной ошибки в `pagePriority[]`, бесшовно откатывается на резидентного предка при неготовом ребёнке (`0` дыр, `0` трещин) и подаёт тот же срез в `V_Vsm` и каскады теней (исключая переполнение `vsmPairCap` и самозатенение от грубого прокси).
+
+### Замеры (`ryzen-win`, RTX 3080, `2560×1440` Vulkan, `highpoly-nanite.bench` 84M+ треуг.)
+
+| Вариант (`.clod` v3, `proxy=1`) | `nvidia-smi` peak / mean | CPU RAM (`working set` / `private`) | Резидентно в пуле | Загрузки / вытеснения | `AppCadence` p50 / p99 / max | `view-1` GPU / `Vis` p99 | `view-2` GPU / `Vis` p99 | `view-3` GPU / `Vis` p99 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `STREAMING=0` (полные VBO/IBO) | `5 356 / 4 579` MiB | `3 048 / 6 416` MiB | — | — | `14,41 / 20,74 / 87,33` мс | `12,07` / `0,887` мс | `14,90` / `0,897` мс | `15,31` / `0,921` мс |
+| **`STREAMING=1`, `POOL_MB=384`** | **`4 387 / 3 916` MiB (`−969`)** | **`1 807 / 4 294` MiB (`−1 241 / −2 122`)** | `1 424` стр. (`89 MiB`, cap `128 MiB`) | `1 424` / `0` | `15,65 / 23,84 / 87,31` мс | **`9,97` / `0,306` мс** | `16,89` / `0,458` мс | `15,94` / `0,467` мс |
+| **`STREAMING=1`, `POOL_MB=32` (LRU-стресс)** | **`4 354 / 3 911` MiB (`−1 002`)** | **`1 823 / 4 236` MiB (`−1 225 / −2 180`)** | `512 / 512` стр. (**`32 MiB`** жёсткий лимит) | **`1 654` / `1 142`** | `14,54 / 21,76 / 89,91` мс | **`10,17` / `0,311` мс** | `15,36` / `0,342` мс | `16,32` / `0,350` мс |
+
+- **Итог к Фазе 0 (`5 847 МиБ` VRAM):** суммарная экономия Шагов 1.1–1.3 составила **`−1 460 МиБ` VRAM** (`5 847 → 4 387 МиБ`) и **`−2 122 МиБ` виртуальной памяти CPU** (`6 416 → 4 294 МиБ`) при `0` OOM, `0` дыр/трещин и отсутствии пиков `AppCadence` (`87,31` vs `87,33 мс`).
+- **Визуальный контроль (парные 1440p кадры `highpoly-shots.bench`):** `pool32` (с 301–1142 живыми LRU-вытеснениями) vs `pool384` — `MAE = 0,95/255` (`p95 = 4/255`), `0` дыр и щелей; попутно перевод VSM на срез пула устранил переполнение `vsmPairCap` (`524 288`), из-за которого в `STREAMING=0` пропадали тени 12 высокополигональных скал и стен (что и объясняет рост `VSM-rendering` `0,87 → 4,15 мс` — тени реально растеризуются, их кэширование закрывается на Фазе 3.3).
+- **Мотивация Шага 1.4:** при `pool384` (`17 088` резидентных `PageTask`) время `Visibility` p99 составляет `0,458–0,467 мс` (против `0,342–0,350 мс` при `6 144` задачах в `pool32`), что прямо снимается иерархическим GPU BVH-обходом в Шаге 1.4 (`≤ 0,35 мс` p99 независимо от числа страниц).
+
+### Проверки Шага 1.3
+- **Mac (AppleClang ARM64 + Apple M1 Pro Metal):** `gothic-cluster-lod-test` (включая 600-кадровый стресс `checkClusterPageLru`: `installs=124, evictions=125`, жёсткий лимит, root-пининг, DAG-префикс, fence-лаг), `gothic-mesh-impostor-test --gpu` (**61/61** — живая отрисовка потокового `.clod` v3 на Metal с подгрузкой с диска + переключение на импостер), `gothic-wcb-contract`, `gothic-island-content-test` (`42 588`), `gothic-island-program-test`, `engine-{platform,rpg}-link`, `scripts/engine_layers.py`, `scripts/debt.py check`, `scripts/check.py run` (`12/12`).
+- **Windows (`ryzen-win`, RTX 3080, MSVC x64):** `gothic-cluster-lod-test.exe` (ARM64 == x64), `highpoly-nanite.bench` (`pool384`, `pool32`, `stream0`), `highpoly-shots.bench` (визуальная приёмка), `NEWWORLD g16` (`streaming-flythrough.bench`, `oom=False`, `exit=0`).

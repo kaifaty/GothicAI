@@ -1,0 +1,435 @@
+#version 450
+
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_GOOGLE_include_directive : enable
+#extension GL_EXT_control_flow_attributes : enable
+
+#include "common.glsl"
+#include "scene.glsl"
+#define CLUSTER_LOD_SCALE_ONLY
+#include "materials/cluster_lod.glsl"
+#if defined(VSM)
+#include "virtual_shadow/vsm_common.glsl"
+#include "virtual_shadow/vsm_cull.glsl"
+#endif
+
+layout(local_size_x = 64) in;
+
+const uint CLUSTER_PAGE_FLAG_BIT = 0x80000000u;
+const uint CLUSTER_PAGE_WORDS    = 16384u;
+const uint NO_LOCAL_GROUP        = 0xFFFFu;
+const uint INVALID_INDEX         = 0xFFFFFFFFu;
+const uint INFINITY_BITS         = 0x7F800000u;
+
+struct PagedInstance {
+  uint assetId;
+  uint instanceId;
+  uint bucketId;
+  uint commandId;
+  uint materialIndex;
+  uint bvhRootNode;
+  uint pageTableOffset;
+  uint groupOffset;
+  uint pageCount;
+  uint rootPageCount;
+  uint flags;      // bit0=active, bit1=landscape, bit2=canopy
+  uint reserved;
+  };
+
+// One workgroup per (pagedInstanceIdx, localPageId) resident page task.
+struct PageTask {
+  uint pagedInstIdx;
+  uint localPageId;
+  uint poolSlot;
+  uint globalPageId;
+  };
+
+layout(push_constant, std430) uniform UboPush {
+  uint  taskCount;
+  float znear;
+  float lodPx;
+  float lodProjection;
+  float lodHeight;
+  uint  flags;       // bit0=emitFeedback, bit1=lodDebug, bit2=useHistory, bit3=mainOrHiZ, bit4=ordered
+  uint  taskOffset;  // first task index in pageTasks[] for this owner
+  uint  pairCap;     // VSM pair cap (unused outside VSM)
+  vec4  lodCamera;
+  vec4  lodForwardAndGuard;
+  } push;
+
+layout(binding = 0, std140) uniform           UboScene        { SceneDesc     scene;            };
+layout(binding = 1, std430) writeonly buffer  SsboGlob        { uvec4         payload[];        };
+layout(binding = 2, std430) readonly  buffer  Mem             { uint          instanceMem[];    };
+layout(binding = 3, std140) readonly  buffer  Bbo             { Bucket        bucket[];         };
+layout(binding = 4, std430) buffer            IndirectBuf     { IndirectCmd   cmd[];            };
+layout(binding = 5, std430) readonly  buffer  PagedInstBuf    { PagedInstance pagedInstances[]; };
+layout(binding = 6, std430) readonly  buffer  PageTaskBuf     { PageTask      pageTasks[];      };
+layout(binding = 7, std430) readonly  buffer  PoolWordsBuf    { uint          pageWords[];      };
+layout(binding = 8, std430) readonly  buffer  PageTableBuf    { uint          pageTable[];      };
+layout(binding = 9, std430) readonly  buffer  GroupChildBuf   { uint          groupChildPage[]; };
+#if defined(VSM)
+layout(binding = 10, std430) buffer           PagesBuf        { VsmHeader header; uint pageList[]; } vsm;
+layout(binding = 11, std430) readonly buffer  LightsBuf       { LightSource   lights[];         };
+#else
+layout(binding = 10, std430) buffer           FeedbackBuf     { uint          pagePriority[];   };
+#if defined(HIZ)
+layout(binding = 11)        uniform sampler2D hiZ;
+#endif
+layout(binding = 12, std430) readonly buffer  CmdCapBuf       { uint          cmdCap[];         };
+#endif
+
+Instance pullInstance(uint i) {
+  i *= 16u;
+  Instance ret;
+  ret.mat[0][0] = uintBitsToFloat(instanceMem[i + 0u]);
+  ret.mat[0][1] = uintBitsToFloat(instanceMem[i + 1u]);
+  ret.mat[0][2] = uintBitsToFloat(instanceMem[i + 2u]);
+  ret.mat[1][0] = uintBitsToFloat(instanceMem[i + 3u]);
+  ret.mat[1][1] = uintBitsToFloat(instanceMem[i + 4u]);
+  ret.mat[1][2] = uintBitsToFloat(instanceMem[i + 5u]);
+  ret.mat[2][0] = uintBitsToFloat(instanceMem[i + 6u]);
+  ret.mat[2][1] = uintBitsToFloat(instanceMem[i + 7u]);
+  ret.mat[2][2] = uintBitsToFloat(instanceMem[i + 8u]);
+  ret.mat[3][0] = uintBitsToFloat(instanceMem[i + 9u]);
+  ret.mat[3][1] = uintBitsToFloat(instanceMem[i + 10u]);
+  ret.mat[3][2] = uintBitsToFloat(instanceMem[i + 11u]);
+  ret.fatness   = uintBitsToFloat(instanceMem[i + 12u]);
+  ret.animPtr   = instanceMem[i + 13u];
+  ret.deformPtr = instanceMem[i + 14u];
+  ret.deformCount = instanceMem[i + 15u];
+  return ret;
+  }
+
+float pagedProjectError(vec4 sphere, float errorCm) {
+  precise vec3 offset = sphere.xyz - push.lodCamera.xyz;
+  precise float distanceSq = offset.x * offset.x + offset.y * offset.y + offset.z * offset.z;
+  precise float nearDistance = max(sqrt(distanceSq) - sphere.w, 1.0);
+  precise float scale = 0.5 * abs(push.lodProjection) * push.lodHeight;
+  precise float errorPx = errorCm / nearDistance * scale;
+  return errorPx;
+  }
+
+bool pagedClipsFar(vec4 sphere) {
+  if(push.lodCamera.w <= 0.0)
+    return false;
+  precise vec3 offset = sphere.xyz - push.lodCamera.xyz;
+  const vec3 forward = push.lodForwardAndGuard.xyz;
+  precise float depth = offset.x * forward.x + offset.y * forward.y + offset.z * forward.z;
+  const float guard = push.lodForwardAndGuard.w;
+  return depth + sphere.w >= push.lodCamera.w - guard && depth - sphere.w <= push.lodCamera.w + guard;
+  }
+
+bool frustumSphereTest(vec4 sphere) {
+  for(int i = 0; i < 6; ++i) {
+    if(dot(vec4(sphere.xyz, 1.0), scene.frustrum[i]) < -sphere.w)
+      return false;
+    }
+  return true;
+  }
+
+#if defined(HIZ)
+float hiZFetch(in ivec2 ibbox[2]) {
+  if(ibbox[0] == ibbox[1])
+    return texelFetch(hiZ, ibbox[0], 0).x;
+  const uint sz  = max(uint(ibbox[1].x - ibbox[0].x), uint(ibbox[1].y - ibbox[0].y));
+  const int  mip = findMSB(sz - 1u) + 1;
+  ibbox[0].x >>= mip;
+  ibbox[0].y >>= mip;
+  const ivec2 hiZsize = textureSize(hiZ, mip);
+  float z = texelFetchOffset(hiZ, ibbox[0], mip, ivec2(0, 0)).x;
+  if(ibbox[0].x + 1 < hiZsize.x)
+    z = max(z, texelFetchOffset(hiZ, ibbox[0], mip, ivec2(1, 0)).x);
+  if(ibbox[0].y + 1 < hiZsize.y)
+    z = max(z, texelFetchOffset(hiZ, ibbox[0], mip, ivec2(0, 1)).x);
+  if(ibbox[0].x + 1 < hiZsize.x && ibbox[0].y + 1 < hiZsize.y)
+    z = max(z, texelFetchOffset(hiZ, ibbox[0], mip, ivec2(1, 1)).x);
+  return z;
+  }
+
+bool projectSphere(const vec4 sphere, out vec4 aabb, out float depthMin) {
+  const vec3 c = (scene.view * vec4(sphere.xyz, 1.0)).xyz;
+  const float R = sphere.w;
+  if(c.z - R < push.znear) {
+    depthMin = 0.0;
+    aabb = vec4(0.0, 0.0, 1.0, 1.0);
+    return true;
+    }
+  const float z = c.z - R;
+  depthMin = scene.project[3][2] / z + scene.project[2][2];
+
+  const vec3 cr = c * R;
+  const float czr2 = c.z * c.z - R * R;
+  const float vx = sqrt(c.x * c.x + czr2);
+  const float minx = (vx * c.x - cr.z) / (vx * c.z + cr.x);
+  const float maxx = (vx * c.x + cr.z) / (vx * c.z - cr.x);
+  const float vy = sqrt(c.y * c.y + czr2);
+  const float miny = (vy * c.y - cr.z) / (vy * c.z + cr.y);
+  const float maxy = (vy * c.y + cr.z) / (vy * c.z - cr.y);
+
+  aabb = vec4(minx * scene.project[0][0], miny * scene.project[1][1],
+              maxx * scene.project[0][0], maxy * scene.project[1][1]);
+  aabb = aabb * 0.5 + vec4(0.5);
+  if(depthMin > 0.0)
+    aabb += scene.project[2].xyxy * 0.5;
+  return true;
+  }
+
+bool hiZTest(vec4 sbbox, float depthMin) {
+  if(depthMin <= 0.0)
+    return true;
+  const ivec2 hiZsize = textureSize(hiZ, 0);
+  ivec2 ibbox[2];
+  ibbox[0] = ivec2(sbbox.xy * scene.screenRes) / scene.hiZTileSize;
+  ibbox[1] = ivec2(sbbox.zw * scene.screenRes) / scene.hiZTileSize;
+  ibbox[0] = clamp(ibbox[0], ivec2(0), hiZsize - ivec2(1));
+  ibbox[1] = clamp(ibbox[1], ivec2(0), hiZsize - ivec2(1));
+  const float bz = min(packHiZ(depthMin), 1.0);
+  return !(bz > hiZFetch(ibbox));
+  }
+#endif
+
+void runTask(const uint localTask, const uint laneStart, const uint laneStride) {
+  const PageTask task = pageTasks[push.taskOffset + localTask];
+  const PagedInstance inst = pagedInstances[task.pagedInstIdx];
+  if((inst.flags & 1u) == 0u)
+    return;
+  // Shadow-only instances (e.g. paged meshes currently drawn via an impostor card) skip V_Main/V_HiZ
+  // while continuing to cast shadows in V_Shadow0/1 and V_Vsm.
+  if((inst.flags & 4u) != 0u && (push.flags & 8u) != 0u)
+    return;
+
+  // Canopy filter in HiZ occluder pass.
+  const uint noCanopy = VF_HIZ | VF_HIZ_NO_CANOPY;
+  if(inst.instanceId != INVALID_INDEX && (scene.viewFlags & noCanopy) == noCanopy &&
+     (bucket[inst.bucketId].flags & BK_CANOPY) != 0u)
+    return;
+
+  const uint pageBaseWord = task.poolSlot * CLUSTER_PAGE_WORDS;
+  const uint clusterCount = pageWords[pageBaseWord + 0u];
+  const uint groupTableWordOffset   = pageBaseWord + pageWords[pageBaseWord + 2u];
+  const uint clusterTableWordOffset = pageBaseWord + pageWords[pageBaseWord + 3u];
+
+  const bool hasTransform = (inst.instanceId != INVALID_INDEX);
+  mat4x3 mat;
+  float objScale = 1.0;
+  float fatnessPad = 0.0;
+  if(hasTransform) {
+    Instance obj = pullInstance(inst.instanceId);
+    if((bucket[inst.bucketId].flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
+      applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
+    mat = obj.mat;
+    objScale = clusterLodScale(mat);
+    fatnessPad = abs(obj.fatness);
+    }
+
+  const bool forceL0  = !(push.lodHeight > 0.0) || !(abs(push.lodProjection) > 0.0) || !(push.lodPx > 0.0);
+  const bool forceTop = !forceL0 && (floatBitsToUint(push.lodPx) == INFINITY_BITS);
+
+  for(uint localIdx = laneStart; localIdx < clusterCount; localIdx += laneStride) {
+    const uint clWord = clusterTableWordOffset + localIdx * 16u;
+    const uint materialAndCounts = pageWords[clWord + 7u];
+    const uint clMaterial = materialAndCounts & 0xFFFFu;
+    if(inst.materialIndex != INVALID_INDEX && clMaterial != inst.materialIndex)
+      continue;
+
+    // 1. Evaluate parent group (did our coarser ancestor refine down to us?).
+    const uint groupRefs = pageWords[clWord + 8u];
+    const uint lRef = groupRefs & 0xFFFFu;
+    const uint lPar = (groupRefs >> 16u) & 0xFFFFu;
+
+    const uint parWord = groupTableWordOffset + lPar * 6u;
+    const uint parErrBits = pageWords[parWord + 4u];
+    const bool parTerminal = (parErrBits == INFINITY_BITS);
+    bool parentActive = parTerminal;
+    if(!parTerminal && !forceTop) {
+      if(forceL0) {
+        parentActive = true;
+        } else {
+        vec4 parSphere = vec4(uintBitsToFloat(pageWords[parWord + 0u]),
+                              uintBitsToFloat(pageWords[parWord + 1u]),
+                              uintBitsToFloat(pageWords[parWord + 2u]),
+                              uintBitsToFloat(pageWords[parWord + 3u]));
+        float parErrCm = uintBitsToFloat(parErrBits);
+        if(hasTransform) {
+          parSphere = vec4(mat * vec4(parSphere.xyz, 1.0), parSphere.w * objScale);
+          parErrCm *= objScale;
+          }
+        parentActive = pagedClipsFar(parSphere) || (pagedProjectError(parSphere, parErrCm) > push.lodPx);
+        }
+      }
+    if(!parentActive)
+      continue;
+
+    // 2. Evaluate refined group first (using conservative descendant bounds refSphere) so a
+    //    non-resident finer group extending into view still emits streaming feedback even when
+    //    its simplified parent cluster alone is outside the frustum or occluded.
+    bool refinedActive = false;
+    if(lRef != NO_LOCAL_GROUP && !forceTop) {
+      const uint refWord = groupTableWordOffset + lRef * 6u;
+      const uint refErrBits = pageWords[refWord + 4u];
+      const uint refGlobalGroup = pageWords[refWord + 5u];
+      vec4 refSphere = vec4(uintBitsToFloat(pageWords[refWord + 0u]),
+                            uintBitsToFloat(pageWords[refWord + 1u]),
+                            uintBitsToFloat(pageWords[refWord + 2u]),
+                            uintBitsToFloat(pageWords[refWord + 3u]));
+      float refErrCm = uintBitsToFloat(refErrBits);
+      if(hasTransform) {
+        refSphere = vec4(mat * vec4(refSphere.xyz, 1.0), refSphere.w * objScale);
+        refErrCm *= objScale;
+        }
+      bool wantsRefine = forceL0;
+      float errPx = 1024.0;
+      if(!forceL0) {
+        const bool farClip = pagedClipsFar(refSphere);
+        errPx = farClip ? 4096.0 : pagedProjectError(refSphere, refErrCm);
+        wantsRefine = farClip || (errPx > push.lodPx);
+        }
+      if(wantsRefine) {
+        const uint childLocalPage = groupChildPage[inst.groupOffset + refGlobalGroup];
+        if(childLocalPage == INVALID_INDEX) {
+          refinedActive = true;
+          } else {
+          const uint childGlobalPage = inst.pageTableOffset + childLocalPage;
+          if(pageTable[childGlobalPage] != INVALID_INDEX) {
+            refinedActive = true;
+#if !defined(VSM)
+            // Mark child page touched when its descendant bounds are visible so LRU keeps active subtrees hot.
+            if((push.flags & 1u) != 0u && childGlobalPage < pagePriority.length()) {
+              const vec4 refVisBounds = vec4(refSphere.xyz, refSphere.w + fatnessPad);
+              bool refVisible = frustumSphereTest(refVisBounds);
+#if defined(HIZ)
+              if(refVisible) {
+                vec4 refAabb;
+                float refDepthMin;
+                projectSphere(refVisBounds, refAabb, refDepthMin);
+                refVisible = hiZTest(refAabb, refDepthMin);
+                }
+#endif
+              if(refVisible)
+                atomicOr(pagePriority[childGlobalPage], 0x80000000u);
+              }
+#endif
+            } else {
+#if !defined(VSM)
+            // Child Streaming Page not resident yet -> test conservative descendant bounds and
+            // request it with screen-error priority while keeping this coarse cluster as fallback.
+            if((push.flags & 1u) != 0u && childGlobalPage < pagePriority.length()) {
+              const vec4 refVisBounds = vec4(refSphere.xyz, refSphere.w + fatnessPad);
+              bool refVisible = frustumSphereTest(refVisBounds);
+#if defined(HIZ)
+              if(refVisible) {
+                vec4 refAabb;
+                float refDepthMin;
+                projectSphere(refVisBounds, refAabb, refDepthMin);
+                refVisible = hiZTest(refAabb, refDepthMin);
+                }
+#endif
+              if(refVisible) {
+                const uint prio = clamp(uint(errPx * 64.0), 1u, 0x7FFFFFFFu);
+                atomicMax(pagePriority[childGlobalPage], prio);
+                }
+              }
+#endif
+            refinedActive = false;
+            }
+          }
+        }
+      }
+    if(refinedActive)
+      continue;
+
+    // 3. Coarse cluster visibility test (frustum + Hi-Z) before emitting draw payload.
+    vec4 bounds = vec4(uintBitsToFloat(pageWords[clWord + 0u]),
+                       uintBitsToFloat(pageWords[clWord + 1u]),
+                       uintBitsToFloat(pageWords[clWord + 2u]),
+                       uintBitsToFloat(pageWords[clWord + 3u]));
+    if(hasTransform)
+      bounds = vec4(mat * vec4(bounds.xyz, 1.0), bounds.w * objScale + fatnessPad);
+#if !defined(VSM)
+    if(!frustumSphereTest(bounds))
+      continue;
+#if defined(HIZ)
+    vec4 aabb;
+    float depthMin;
+    projectSphere(bounds, aabb, depthMin);
+    if(!hiZTest(aabb, depthMin))
+      continue;
+#endif
+#endif
+
+    const uint pagedMeshletId = CLUSTER_PAGE_FLAG_BIT | ((task.poolSlot & 0x1FFFFFu) << 10u) | (localIdx & 0x3FFu);
+    const uint commandId = inst.commandId;
+#if defined(VSM)
+    // Match the exact V_Main LOD cut in VSM pages and participate in the shared bin admission budget:
+    // flags bit0 == 0 -> count demand into vsm.header.pairDemand[bin] before admission;
+    // flags bit0 == 1 -> emit pairs only for admitted bins (vsm.header.admitBits).
+    const bool vsmEmit = (push.flags & 1u) != 0u;
+    vec4 sunAabb = vec4(0.0);
+    float sunDepthMax = 0.0;
+    const bool sunOk = vsmProjectSphere(scene.viewProject, bounds, sunAabb, sunDepthMax);
+    const uint pageCount = vsm.header.pageCount;
+    const uint pairCap = push.pairCap;
+    for(uint entry = 0u; entry < pageCount; ++entry) {
+      const uint data = vsm.pageList[entry];
+      bool hit = false;
+      uint bin = 0u;
+      if(vsmPageIsOmni(data)) {
+        const uvec2 light = unpackLightId(data);
+        hit = vsmOmniFaceTest(bounds, lights[light.x].pos, lights[light.x].range, light.y);
+        if(hit)
+          bin = vsmLampBin(length(lights[light.x].pos - scene.camPos));
+        } else if(sunOk) {
+        const ivec3 page = unpackVsmPageInfo(data);
+        const ivec2 sz = unpackVsmPageSize(data);
+        hit = vsmEntryOverlap(vsmPageTableBox(sunAabb, uint(page.z), scene.vsmPageOrigin), page, sz);
+        if(hit)
+          bin = vsmSunBin(page, sz);
+        }
+      if(!hit)
+        continue;
+      if(!vsmEmit) {
+        atomicAdd(vsm.header.pairDemand[bin], 1u);
+        continue;
+        }
+      if((vsm.header.admitBits[bin / 32u] & (1u << (bin % 32u))) == 0u)
+        continue;
+      const uint at = atomicAdd(vsm.header.meshletCount, 1u);
+      if(at >= pairCap)
+        break;
+      atomicAdd(cmd[commandId].instanceCount, 1u);
+      payload[at] = uvec4(inst.instanceId, pagedMeshletId, inst.bucketId, (commandId << 16u) | (entry & 0x1FFFu));
+      }
+#else
+    // 4. Mark current page as actively used for LRU, then emit into DrawCommands payload[].
+    if((push.flags & 1u) != 0u && task.globalPageId < pagePriority.length())
+      atomicOr(pagePriority[task.globalPageId], 0x80000000u);
+
+    const uint cap = commandId < cmdCap.length() ? cmdCap[commandId] : 0u;
+    const uint slot = atomicAdd(cmd[commandId].instanceCount, 1u);
+    if(slot >= cap) {
+      atomicMin(cmd[commandId].instanceCount, cap);
+      continue;
+      }
+    const uint writeOffset = cmd[commandId].writeOffset + slot;
+    const uint level = (pageWords[clWord + 9u] >> 25u) & 0x7Fu;
+    const uint debugLevel = (push.flags & 2u) != 0u ? (level + 1u) : 0u;
+    const uint payloadW = (push.flags & 4u) != 0u ? (debugLevel << 24u) : debugLevel;
+    payload[writeOffset] = uvec4(inst.instanceId, pagedMeshletId, inst.bucketId, payloadW);
+#endif
+    }
+  }
+
+void main() {
+  if((push.flags & 16u) != 0u) {
+    // Deterministic visibility ordering (bench `deterministic on`): single-thread canonical emission.
+    if(gl_GlobalInvocationID.x != 0u)
+      return;
+    for(uint t = 0u; t < push.taskCount; ++t)
+      runTask(t, 0u, 1u);
+    return;
+    }
+  const uint localTask = gl_WorkGroupID.x;
+  if(localTask >= push.taskCount)
+    return;
+  runTask(localTask, gl_LocalInvocationID.x, 64u);
+  }

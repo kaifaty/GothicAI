@@ -83,7 +83,7 @@ bool clusterLodEvaluate(uint clusterId, uint instanceId, out uint level) {
                            clusterLodClipsFar(record.parentBounds));
   }
 
-#else
+#elif !defined(CLUSTER_LOD_SCALE_ONLY)
 
 // One word per cluster selected once per frame by cluster_lod_cut.comp:
 // 0 = culled by the LOD cut, 1 = visible without hierarchy (level 0), N+2 = visible at hierarchy level N (level N+1).

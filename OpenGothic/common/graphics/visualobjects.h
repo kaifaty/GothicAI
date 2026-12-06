@@ -93,7 +93,8 @@ class VisualObjects final {
     VisualObjects(const SceneGlobals& globals, const std::pair<Tempest::Vec3, Tempest::Vec3>& bbox);
     ~VisualObjects();
 
-    Item   get(const StaticMesh& mesh, const Material& mat, size_t iboOffset, size_t iboLength, bool staticDraw);
+    Item   get(const StaticMesh& mesh, const Material& mat, size_t iboOffset, size_t iboLength, bool staticDraw,
+               uint32_t subIndex = uint32_t(-1));
     Item   get(const AnimMesh& mesh,   const Material& mat, size_t iboOff, size_t iboLen, const InstanceStorage::Id& anim);
     // texturePosition: a landscape package's chunk; texel: its triangles' UV density and world bounds
     Item   get(const StaticMesh& mesh, const Material& mat, size_t iboOff, size_t iboLen, const PackedMesh::Cluster* cluster, DrawCommands::Type type,
@@ -213,6 +214,9 @@ class VisualObjects final {
       DrawBuckets::Id     bucketId;
       uint16_t            cmdId     = uint16_t(-1);
       uint16_t            impostorShadowCmd = uint16_t(-1);
+      uint16_t            pagedMainCmdId    = uint16_t(-1);
+      uint32_t            pagedInstanceId   = uint32_t(-1);
+      uint32_t            pagedPayloadReserve = 0;
       uint32_t            clusterId = 0;
       uint32_t            clusterCount = 1;
       uint64_t            timeShift = 0;

@@ -55,8 +55,9 @@ const uint L_VsmPageTbl = 19; // the sun's virtual shadow map in the forward pas
 const uint L_VsmPageAtlas = 20;
 const uint L_InstancePrev = 21; // instanceMem after the previous frame (InstanceStorage::ssboPrev), motion vectors
 const uint L_FogOcc     = 22; // the sun's bits along the ray of the volumetric fog (fog3d.comp), for the fog under GI
-const uint L_WaterfallFluid = 28; // 1024x1024 GPU-generated curl-advected fluid filament & normal map
-const uint L_WaterfallFoam  = 29; // 1024x1024 GPU-generated lacy spider-web bubble foam & normal map
+const uint L_WaterfallFluid  = 28; // 1024x1024 GPU-generated curl-advected fluid filament & normal map
+const uint L_WaterfallFoam   = 29; // 1024x1024 GPU-generated lacy spider-web bubble foam & normal map
+const uint L_ClusterPagePool = 30; // Fixed-cap 64 KiB compressed cluster page pool (Nanite Phase 1.3)
 const uint L_EnvField       = 26; // 128x128 RGBA8 ElementalField clipmap (WATER/FORWARD only; disjoint with GBUFFER-only L_GrassBorder)
 const uint L_RiverFlow      = 23; // 128x128 RGBA8 LOD1 river flow/rapids map (WATER only; disjoint with GBUFFER L_FringeMain)
 const uint L_RiverSim       = 24; // 256x256 RGBA16F LOD0 2.5D wave/wake sim (WATER only; disjoint with GBUFFER L_FringeNormal)
@@ -176,6 +177,9 @@ layout(binding = L_InstancePrev, std430) readonly buffer MemPrev { uint instance
 #if (MESH_TYPE!=T_PFX)
 layout(binding = L_Ibo,      std430) readonly buffer Ibo  { uint    indexes [];    } ibo[];
 layout(binding = L_Vbo,      std430) readonly buffer Vbo  { float   vertices[];    } vbo[];
+#endif
+#if ((MESH_TYPE==T_LANDSCAPE) || (MESH_TYPE==T_OBJ)) && !defined(TREE_BOUGH_CARDS)
+layout(binding = L_ClusterPagePool, std430) readonly buffer ClusterPagePoolBuf { uint clusterPageWords[]; };
 #endif
 
 #if defined(GL_FRAGMENT_SHADER) && defined(MAT_UV)

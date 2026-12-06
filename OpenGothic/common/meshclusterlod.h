@@ -32,8 +32,27 @@ struct PagedFile {
   ClusterPages::Asset asset;
   };
 
+// Lightweight v3 metadata + Root Pages only (leaves Streaming Pages on disk for async LRU streaming).
+struct PagedMetadata {
+  std::filesystem::path          filePath;
+  uint64_t                       pageBlobFileOffset = 0;
+  float                          positionStep       = ClusterPages::MinObjectPositionStep;
+  uint32_t                       rootPageCount      = 0;
+  uint32_t                       clusterCount       = 0;
+  std::vector<ClusterLod::Group> groups;
+  std::vector<uint32_t>          groupChildPage;
+  std::vector<ClusterPages::BvhNode>    bvhNodes;
+  std::vector<ClusterPages::PageHeader> pages;
+  std::vector<uint32_t>          pageDeps;
+  std::vector<uint8_t>           rootPagesBlob; // contiguous bytes of pages[0 .. rootPageCount-1]
+  };
+
 // Reads a v3 .clod directly into ClusterPages::Asset (or upgrades a v2 .clod in memory).
 std::optional<PagedFile> readPaged(const std::filesystem::path& glb, size_t glbSize, uint32_t glbCrc32);
+
+// Reads ONLY v3 header, BVH/page metadata and Root Pages from disk (0 streaming pages read into RAM).
+// Returns std::nullopt for missing, stale, v2 or invalid files.
+std::optional<PagedMetadata> readPagedMetadata(const std::filesystem::path& glb, size_t glbSize, uint32_t glbCrc32);
 
 // A missing, stale or invalid file leaves the mesh on the ordinary draw path.
 // Reads both v3 (decoding compressed pages) and legacy v2 files.
