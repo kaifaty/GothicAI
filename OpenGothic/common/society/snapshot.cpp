@@ -52,8 +52,8 @@ struct Writer {
     for(const auto& p:data) {
       scalar(p.time);
       scalar(p.seq);
-      scalar(p.npc);
-      scalar(uint8_t(p.kind));
+      scalar(p.npc());
+      scalar(uint8_t(p.kind()));
       }
     }
   };
@@ -88,13 +88,16 @@ struct Reader {
     require(count<=bytes.size()/QueueRecordBytesV2,"truncated event queue");
     data.resize(size_t(count));
     for(auto& p:data) {
+      SimTime time = 0;
+      Seq seq = 0;
+      uint32_t npc = 0;
       uint8_t kind = 0;
-      scalar(p.time);
-      scalar(p.seq);
-      scalar(p.npc);
+      scalar(time);
+      scalar(seq);
+      scalar(npc);
       scalar(kind);
-      require(kind<=Pending::Recheck,"unknown event kind");
-      p.kind = Pending::Kind(kind);
+      require(kind<=Pending::Recheck && npc<=Pending::MaxNpc,"unknown event kind");
+      p = Pending::make(time,seq,npc,Pending::Kind(kind));
       }
     }
 
@@ -104,18 +107,46 @@ struct Reader {
     for(auto& p:data) {
       Time t = 0;
       uint64_t seq = 0;
+      uint32_t npc = 0;
       uint8_t kind = 0;
       scalar(t);
       scalar(seq);
-      scalar(p.npc);
+      scalar(npc);
       scalar(kind);
-      require(kind<=Pending::Recheck && t>=0 && t<=MaxTime && seq<=std::numeric_limits<Seq>::max(),"invalid v1 event");
-      p.time = SimTime(t);
-      p.seq  = Seq(seq);
-      p.kind = Pending::Kind(kind);
+      require(kind<=Pending::Recheck && npc<=Pending::MaxNpc && t>=0 && t<=MaxTime &&
+              seq<=std::numeric_limits<Seq>::max(),"invalid v1 event");
+      p = Pending::make(SimTime(t),Seq(seq),npc,Pending::Kind(kind));
       }
     }
   };
+
+bool validTime(Time t) {
+  return t>=0 && t<=MaxTime;
+  }
+
+void packChosenActivities(State& s, size_t choosing,
+                          const std::vector<uint8_t>& actType, const std::vector<uint16_t>& actKind,
+                          const std::vector<uint32_t>& actPoint, const std::vector<uint32_t>& actObject,
+                          const std::vector<SimTime>& actBegin, const std::vector<SimTime>& actMin,
+                          const std::vector<SimTime>& actEnd, const std::vector<uint8_t>& actFinish) {
+  s.actSlot.assign(choosing,NoActSlot);
+  s.chosenActs.clear();
+  s.freeActSlots.clear();
+  for(size_t i=0; i<choosing; ++i) {
+    require(actType[i]<=uint8_t(OptionType::Point) && actFinish[i]<=uint8_t(FinishReason::AboveLow),
+            "invalid or unsettled decision state");
+    require((actBegin[i]==NoSimTime || (validTime(actBegin[i]) && actBegin[i]<=s.now)) &&
+            (actMin[i]==NeverSimTime || validTime(actMin[i])) &&
+            (actEnd[i]==NeverSimTime || validTime(actEnd[i])),"invalid activity time");
+    if(s.mode[i]!=uint8_t(Mode::Chosen)) {
+      require(actKind[i]==NoKind,"invalid inactive activity");
+      continue;
+      }
+    s.actSlot[i] = uint32_t(s.chosenActs.size());
+    s.chosenActs.push_back({actPoint[i],actObject[i],actBegin[i],actMin[i],actEnd[i],
+                            actKind[i],actType[i],actFinish[i]});
+    }
+  }
 
 template<class Codec, class S>
 void transferV2(Codec& io, S& s, const World& w, bool decisions, size_t npcs) {
@@ -153,14 +184,55 @@ void transferV2(Codec& io, S& s, const World& w, bool decisions, size_t npcs) {
   io.array(s.mode,choosing);
   io.array(s.want,choosing);
   io.array(s.deferred,choosing);
-  io.array(s.actType,choosing);
-  io.array(s.actKind,choosing);
-  io.array(s.actPoint,choosing);
-  io.array(s.actObject,choosing);
-  io.array(s.actBegin,choosing);
-  io.array(s.actMin,choosing);
-  io.array(s.actEnd,choosing);
-  io.array(s.actFinish,choosing);
+  if constexpr(std::is_same_v<Codec,Writer>) {
+    require(s.actSlot.size()==choosing,"state size does not match the world");
+    for(size_t i=0; i<choosing; ++i) {
+      const auto* a = chosenActivity(s,uint32_t(i));
+      io.scalar(a ? a->type : uint8_t(0));
+      }
+    for(size_t i=0; i<choosing; ++i) {
+      const auto* a = chosenActivity(s,uint32_t(i));
+      io.scalar(a ? a->kind : NoKind);
+      }
+    for(size_t i=0; i<choosing; ++i) {
+      const auto* a = chosenActivity(s,uint32_t(i));
+      io.scalar(a ? a->point : NoPoint);
+      }
+    for(size_t i=0; i<choosing; ++i) {
+      const auto* a = chosenActivity(s,uint32_t(i));
+      io.scalar(a ? a->object : NoObject);
+      }
+    for(size_t i=0; i<choosing; ++i) {
+      const auto* a = chosenActivity(s,uint32_t(i));
+      io.scalar(a ? a->begin : NoSimTime);
+      }
+    for(size_t i=0; i<choosing; ++i) {
+      const auto* a = chosenActivity(s,uint32_t(i));
+      io.scalar(a ? a->minEnd : NeverSimTime);
+      }
+    for(size_t i=0; i<choosing; ++i) {
+      const auto* a = chosenActivity(s,uint32_t(i));
+      io.scalar(a ? a->end : NeverSimTime);
+      }
+    for(size_t i=0; i<choosing; ++i) {
+      const auto* a = chosenActivity(s,uint32_t(i));
+      io.scalar(a ? a->finish : uint8_t(FinishReason::MaxTime));
+      }
+    } else {
+    std::vector<uint8_t>  actType, actFinish;
+    std::vector<uint16_t> actKind;
+    std::vector<uint32_t> actPoint, actObject;
+    std::vector<SimTime>  actBegin, actMin, actEnd;
+    io.array(actType,choosing);
+    io.array(actKind,choosing);
+    io.array(actPoint,choosing);
+    io.array(actObject,choosing);
+    io.array(actBegin,choosing);
+    io.array(actMin,choosing);
+    io.array(actEnd,choosing);
+    io.array(actFinish,choosing);
+    packChosenActivities(s,choosing,actType,actKind,actPoint,actObject,actBegin,actMin,actEnd,actFinish);
+    }
   io.array(s.actSeq,choosing);
   io.array(s.recheckSeq,choosing);
   io.array(s.objectUse,decisions ? w.objects.size() : 0);
@@ -256,14 +328,21 @@ void readV1(Reader& io, State& s, const World& w, bool decisions) {
   io.array(s.mode,choosing);
   io.array(s.want,choosing);
   io.array(s.deferred,choosing);
-  io.array(s.actType,choosing);
-  io.array(s.actKind,choosing);
-  io.array(s.actPoint,choosing);
-  io.array(s.actObject,choosing);
-  readTimeArr(s.actBegin,choosing,true,false);
-  readTimeArr(s.actMin,choosing,false,true);
-  readTimeArr(s.actEnd,choosing,false,true);
-  io.array(s.actFinish,choosing);
+  {
+    std::vector<uint8_t>  actType, actFinish;
+    std::vector<uint16_t> actKind;
+    std::vector<uint32_t> actPoint, actObject;
+    std::vector<SimTime>  actBegin, actMin, actEnd;
+    io.array(actType,choosing);
+    io.array(actKind,choosing);
+    io.array(actPoint,choosing);
+    io.array(actObject,choosing);
+    readTimeArr(actBegin,choosing,true,false);
+    readTimeArr(actMin,choosing,false,true);
+    readTimeArr(actEnd,choosing,false,true);
+    io.array(actFinish,choosing);
+    packChosenActivities(s,choosing,actType,actKind,actPoint,actObject,actBegin,actMin,actEnd,actFinish);
+  }
   readSeqArr(s.actSeq,choosing);
   readSeqArr(s.recheckSeq,choosing);
   io.array(s.objectUse,decisions ? w.objects.size() : 0);
@@ -273,10 +352,6 @@ void readV1(Reader& io, State& s, const World& w, bool decisions) {
   io.array(s.routineWait,choosing);
   readTimeArr(s.forecastFor,choosing,true,false);
   io.queueV1(s.queue,s.seq-s.processed);
-  }
-
-bool validTime(Time t) {
-  return t>=0 && t<=MaxTime;
   }
 
 bool slotHasNeeds(const State& s, const World& w, uint32_t i) {
@@ -298,33 +373,34 @@ void validateQueue(const State& s, const World& w, bool decisions) {
   std::vector<Seq> serial;
   serial.reserve(s.queue.size());
   for(const auto& p:s.queue) {
-    require(p.npc<total && validTime(p.time) && p.time>=s.now && p.seq<s.queueSeq,"invalid scheduled event");
+    const uint32_t i = p.npc();
+    const auto kind = p.kind();
+    require(i<total && validTime(p.time) && p.time>=s.now && p.seq<s.queueSeq,"invalid scheduled event");
     serial.push_back(p.seq);
-    const auto i = p.npc;
     const auto key = p.seq+1;
-    if(p.kind==Pending::Arrival || p.kind==Pending::Settle) {
+    if(kind==Pending::Arrival || kind==Pending::Settle) {
       if(s.bodySeq[i]==key) {
         const bool moving = (s.flags[i] & Moving)!=0;
-        require((p.kind==Pending::Arrival)==moving && (!moving || s.arrive[i]==p.time),"invalid body event");
+        require((kind==Pending::Arrival)==moving && (!moving || s.arrive[i]==p.time),"invalid body event");
         active[i] |= Body;
         }
       }
-    else if(p.kind==Pending::Need) {
+    else if(kind==Pending::Need) {
       require(!s.needSeq.empty() && (s.needSeq[i]!=key || slotHasNeeds(s,w,i)),"unexpected need event");
       if(s.needSeq[i]==key) {
         require(s.needAt[i]==p.time,"invalid need event time");
         active[i] |= Need;
         }
       }
-    else if(p.kind==Pending::Activity || p.kind==Pending::Recheck) {
+    else if(kind==Pending::Activity || kind==Pending::Recheck) {
       require(decisions && (i<w.npcs.size() ? decides(w,i) : (s.guests[i-w.npcs.size()].flags & Guest::Decider)!=0),
               "unexpected decision event");
-      if(p.kind==Pending::Activity && s.actSeq[i]==key)
+      if(kind==Pending::Activity && s.actSeq[i]==key)
         active[i] |= Activity;
-      if(p.kind==Pending::Recheck && s.recheckSeq[i]==key)
+      if(kind==Pending::Recheck && s.recheckSeq[i]==key)
         active[i] |= Recheck;
       }
-    else if(p.kind==Pending::RoutineChange)
+    else if(kind==Pending::RoutineChange)
       require(i<w.npcs.size() && w.entryCount(i)!=0,"unexpected routine event");
     }
   std::sort(serial.begin(),serial.end());
@@ -380,14 +456,11 @@ void validateActors(const State& s, const World& w, bool decisions) {
       }
     if(!decisions)
       continue;
-    require(s.mode[i]<=uint8_t(Mode::Chosen) && s.want[i]==0 && s.routineWait[i]<=1 &&
-            s.actType[i]<=uint8_t(OptionType::Point) && s.actFinish[i]<=uint8_t(FinishReason::AboveLow),
+    require(s.mode[i]<=uint8_t(Mode::Chosen) && s.want[i]==0 && s.routineWait[i]<=1,
             "invalid or unsettled decision state");
     require(!s.routineWait[i] || (s.state[i]!=NoState && s.mode[i]==uint8_t(Mode::Routine) &&
             s.routineTarget[i]==NoObject && !(s.flags[i]&Moving)),"invalid routine waiter");
-    require((s.actBegin[i]==NoSimTime || (validTime(s.actBegin[i]) && s.actBegin[i]<=s.now)) &&
-            (s.actMin[i]==NeverSimTime || validTime(s.actMin[i])) && (s.actEnd[i]==NeverSimTime || validTime(s.actEnd[i])) &&
-            (s.forecastFor[i]==NoSimTime || validTime(s.forecastFor[i])),"invalid activity time");
+    require(s.forecastFor[i]==NoSimTime || validTime(s.forecastFor[i]),"invalid activity time");
     const auto held = s.routineTarget[i];
     if(held!=NoObject) {
       const auto id = targetId(held);
@@ -400,19 +473,25 @@ void validateActors(const State& s, const World& w, bool decisions) {
     else
       require(s.routineKind[i]==NoKind,"invalid routine reservation kind");
     if(s.mode[i]!=uint8_t(Mode::Chosen)) {
-      require(s.actKind[i]==NoKind && s.actSeq[i]==0 && s.deferred[i]==0,"invalid inactive activity");
+      require(s.actSlot[i]==NoActSlot && s.actSeq[i]==0 && s.deferred[i]==0,"invalid inactive activity");
       continue;
       }
-    require(slotDecides(s,w,i) && s.actPoint[i]<points.size() && s.actKind[i]<kindCount,"invalid chosen activity");
-    if(s.actType[i]==uint8_t(OptionType::Object)) {
-      const auto id = s.actObject[i];
-      require(id<objects.size() && w.objectKind[id]==s.actKind[i] && w.objects.waypoint[id]==s.actPoint[i],
+    require(s.actSlot[i]<s.chosenActs.size(),"invalid chosen activity slot");
+    const auto& act = s.chosenActs[s.actSlot[i]];
+    require(act.type<=uint8_t(OptionType::Point) && act.finish<=uint8_t(FinishReason::AboveLow) &&
+            (act.begin==NoSimTime || (validTime(act.begin) && act.begin<=s.now)) &&
+            (act.minEnd==NeverSimTime || validTime(act.minEnd)) &&
+            (act.end==NeverSimTime || validTime(act.end)),"invalid activity time");
+    require(slotDecides(s,w,i) && act.point<points.size() && act.kind<kindCount,"invalid chosen activity");
+    if(act.type==uint8_t(OptionType::Object)) {
+      const auto id = act.object;
+      require(id<objects.size() && w.objectKind[id]==act.kind && w.objects.waypoint[id]==act.point,
               "invalid chosen object");
       ++objects[id];
       }
     else {
-      require(s.actType[i]==uint8_t(OptionType::Point) && s.actObject[i]==NoObject,"invalid chosen point");
-      ++points[s.actPoint[i]];
+      require(act.type==uint8_t(OptionType::Point) && act.object==NoObject,"invalid chosen point");
+      ++points[act.point];
       }
     }
   require(std::equal(points.begin(),points.end(),s.pointUse.begin()) &&
@@ -529,7 +608,7 @@ void deserialize(Sim& sim, std::string_view bytes) {
   validateQueue(state,w,sim.config.decisions);
   sim.s = std::move(state);
   detail::rebuildPlaces(sim);
-  sim.batchCache.clear();
+  sim.sameSecCache.clear();
   sim.seed = seed;
   sim.drained = 0;
   }

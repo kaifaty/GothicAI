@@ -577,6 +577,8 @@ void segmentWith(Sim& sim, uint32_t npc, std::span<const double> decay, const do
   s.needState[npc] = s.state[npc];
   s.flags[npc]     = uint8_t((s.flags[npc] & ~(NeedMoving | NeedInactive)) | (walking ? NeedMoving : 0));
   s.needSince[npc] = toSimTime(s.now);
+  if(sim.sameSecCache.at==s.now)
+    sim.sameSecCache.invalidate(npc);
   scheduleNeedWith(sim,npc,decay);
   if(deciding(sim) && decides(sim,npc))
     onSegment(sim,npc);
@@ -741,14 +743,15 @@ void rebaseQueue(State& s) {
     const Seq oldKey = p.seq+1;
     const Seq newSeq = next++;
     const Seq newKey = newSeq+1;
-    const uint32_t i = p.npc;
-    if((p.kind==Pending::Arrival || p.kind==Pending::Settle) && s.bodySeq[i]==oldKey)
+    const uint32_t i = p.npc();
+    const auto kind  = p.kind();
+    if((kind==Pending::Arrival || kind==Pending::Settle) && s.bodySeq[i]==oldKey)
       s.bodySeq[i] = newKey;
-    else if(p.kind==Pending::Need && !s.needSeq.empty() && s.needSeq[i]==oldKey)
+    else if(kind==Pending::Need && !s.needSeq.empty() && s.needSeq[i]==oldKey)
       s.needSeq[i] = newKey;
-    else if(p.kind==Pending::Activity && !s.actSeq.empty() && s.actSeq[i]==oldKey)
+    else if(kind==Pending::Activity && !s.actSeq.empty() && s.actSeq[i]==oldKey)
       s.actSeq[i] = newKey;
-    else if(p.kind==Pending::Recheck && !s.recheckSeq.empty() && s.recheckSeq[i]==oldKey)
+    else if(kind==Pending::Recheck && !s.recheckSeq.empty() && s.recheckSeq[i]==oldKey)
       s.recheckSeq[i] = newKey;
     p.seq = newSeq;
     }
@@ -765,23 +768,24 @@ void compactQueue(State& s) {
     const Pending& p = s.queue[i];
     bool live = true;
     const Seq key = p.seq+1;
-    switch(p.kind) {
+    const uint32_t npc = p.npc();
+    switch(p.kind()) {
       case Pending::RoutineChange:
       case Pending::Begin:
         live = true;
         break;
       case Pending::Arrival:
       case Pending::Settle:
-        live = s.bodySeq[p.npc]==key;
+        live = s.bodySeq[npc]==key;
         break;
       case Pending::Need:
-        live = hasNeed && s.needSeq[p.npc]==key;
+        live = hasNeed && s.needSeq[npc]==key;
         break;
       case Pending::Activity:
-        live = hasDec && s.actSeq[p.npc]==key;
+        live = hasDec && s.actSeq[npc]==key;
         break;
       case Pending::Recheck:
-        live = hasDec && s.recheckSeq[p.npc]==key;
+        live = hasDec && s.recheckSeq[npc]==key;
         break;
       }
     if(live) {
@@ -815,7 +819,7 @@ Seq push(State& s, Time t, uint32_t npc, Pending::Kind kind) {
     compactQueue(s);
   const Seq id = s.queueSeq++;
   ++s.seq;
-  s.queue.push_back({toSimTime(t),id,npc,kind});
+  s.queue.push_back(Pending::make(toSimTime(t),id,npc,kind));
   std::push_heap(s.queue.begin(),s.queue.end(),later);
   return id;
   }
@@ -890,7 +894,7 @@ void follow(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
   const auto& w = *sim.world;
   const bool chosen = deciding(sim) && s.mode[npc]==uint8_t(Mode::Chosen);
-  const uint32_t target = chosen ? s.actPoint[npc] : entryPoint(sim,npc,s.stateEntry[npc]);
+  const uint32_t target = chosen ? chosenActivity(s,npc)->point : entryPoint(sim,npc,s.stateEntry[npc]);
   const auto there = [&]() {
     if(chosen)
       arrivedChosen(sim,npc); else
@@ -961,7 +965,7 @@ Sim makeSim(const World& world, const SimConfig& config, SharedCaches* shared) {
 void reset(Sim& sim, uint64_t seed) {
   const auto& w = *sim.world;
   auto& s = sim.s;
-  sim.batchCache.clear();
+  sim.sameSecCache.clear();
   sim.seed    = seed;
   sim.drained = 0;
   s.now       = w.startTime();
@@ -1061,39 +1065,47 @@ size_t advanceToMenuInPlace(Sim& sim, Time horizon) {
     std::pop_heap(s.queue.begin(),s.queue.end(),later);
     const Pending p = s.queue.back();
     s.queue.pop_back();
+    if(sim.sameSecCache.at!=-1 && sim.sameSecCache.at!=p.time)
+      sim.sameSecCache.clear();
     s.now = p.time;
     ++s.processed;
-    if(p.kind==Pending::RoutineChange) {
-      onRoutineChange(sim,p.npc);
+    const uint32_t npc = p.npc();
+    const auto kind    = p.kind();
+    if(sim.sameSecCache.at==s.now)
+      sim.sameSecCache.invalidate(npc);
+    if(kind==Pending::RoutineChange) {
+      onRoutineChange(sim,npc);
       continue;
       }
-    if(p.kind==Pending::Begin) {
-      onBegin(sim,p.npc);
+    if(kind==Pending::Begin) {
+      onBegin(sim,npc);
       continue;
       }
-    if(p.kind==Pending::Need) {
-      if(s.needSeq[p.npc]==p.seq+1)
-        onNeed(sim,p.npc);
+    if(kind==Pending::Need) {
+      if(s.needSeq[npc]==p.seq+1)
+        onNeed(sim,npc);
       continue;
       }
-    if(p.kind==Pending::Activity) {
-      if(s.actSeq[p.npc]==p.seq+1)
-        onActivity(sim,p.npc);
+    if(kind==Pending::Activity) {
+      if(s.actSeq[npc]==p.seq+1)
+        onActivity(sim,npc);
       continue;
       }
-    if(p.kind==Pending::Recheck) {
-      if(s.recheckSeq[p.npc]==p.seq+1)
-        onRecheck(sim,p.npc);
+    if(kind==Pending::Recheck) {
+      if(s.recheckSeq[npc]==p.seq+1)
+        onRecheck(sim,npc);
       continue;
       }
     // A body event replaced by a later one is skipped.
-    if(s.bodySeq[p.npc]!=p.seq+1)
+    if(s.bodySeq[npc]!=p.seq+1)
       continue;
-    if(p.kind==Pending::Arrival)
-      onArrival(sim,p.npc); else
-      onSettle(sim,p.npc);
+    if(kind==Pending::Arrival)
+      onArrival(sim,npc); else
+      onSettle(sim,npc);
     }
   s.now = std::max(s.now,horizon);
+  if(sim.sameSecCache.at!=-1 && sim.sameSecCache.at!=s.now)
+    sim.sameSecCache.clear();
   return 0;
   }
 
@@ -1142,7 +1154,7 @@ void restore(Sim& sim, const Snapshot& snapshot) {
     throw std::invalid_argument("society core: the snapshot is of a run with other needs or decisions");
   sim.s       = snapshot.state;
   rebuildPlaces(sim);
-  sim.batchCache.clear();
+  sim.sameSecCache.clear();
   sim.seed    = snapshot.seed;
   sim.drained = 0;
   sim.s.queue.reserve(queueCapacity(sim));
@@ -1163,7 +1175,7 @@ void syncActor(Sim& sim, uint32_t npc, const ActorSync& sync) {
   auto& s = sim.s;
   if(npc>=s.place.size() || sync.point>=w.points.size())
     throw std::out_of_range("society core: syncActor npc or point out of range");
-  sim.batchCache.clear();
+  sim.sameSecCache.clear();
   if(deciding(sim))
     clearDecisionsForSync(sim,npc);
   const uint32_t prevPlace = s.place[npc];
@@ -1237,7 +1249,7 @@ void setTravelGoal(Sim& sim, uint32_t npc, uint32_t goalPoint) {
   auto& s = sim.s;
   if(npc>=s.place.size() || goalPoint>=w.points.size())
     throw std::out_of_range("society core: setTravelGoal npc or point out of range");
-  sim.batchCache.clear();
+  sim.sameSecCache.clear();
   const uint32_t curPoint = moving(s,npc) ? location(sim,npc).from : s.place[npc];
   if(npc>=w.npcs.size())
     s.guests[npc-w.npcs.size()].goalPoint = goalPoint; else
@@ -1261,7 +1273,7 @@ Traveler exportTraveler(Sim& sim, uint32_t npc, uint32_t residentId) {
   auto& s = sim.s;
   if(npc>=s.place.size())
     throw std::out_of_range("society core: exportTraveler npc out of range");
-  sim.batchCache.clear();
+  sim.sameSecCache.clear();
   const size_t nNeeds = needCount(w);
   Traveler t;
   t.residentId = residentId;
@@ -1334,7 +1346,7 @@ uint32_t importTraveler(Sim& sim, const Traveler& traveler, uint32_t entryPoint,
   auto& s = sim.s;
   if(entryPoint>=w.points.size() || goalPoint>=w.points.size())
     throw std::out_of_range("society core: importTraveler point out of range");
-  sim.batchCache.clear();
+  sim.sameSecCache.clear();
   const size_t nNeeds = needCount(w);
   uint32_t slot = NoNpc;
   if(!s.freeGuests.empty()) {
@@ -1366,14 +1378,7 @@ uint32_t importTraveler(Sim& sim, const Traveler& traveler, uint32_t entryPoint,
       s.mode.push_back(uint8_t(Mode::Routine));
       s.want.push_back(0);
       s.deferred.push_back(0);
-      s.actType.push_back(0);
-      s.actKind.push_back(NoKind);
-      s.actPoint.push_back(NoPoint);
-      s.actObject.push_back(NoObject);
-      s.actBegin.push_back(NoSimTime);
-      s.actMin.push_back(NeverSimTime);
-      s.actEnd.push_back(NeverSimTime);
-      s.actFinish.push_back(uint8_t(FinishReason::MaxTime));
+      s.actSlot.push_back(NoActSlot);
       s.actSeq.push_back(0);
       s.recheckSeq.push_back(0);
       s.routineTarget.push_back(NoObject);
@@ -1435,7 +1440,7 @@ void returnHome(Sim& sim, uint32_t nativeSlot, const Traveler& traveler, uint32_
   auto& s = sim.s;
   if(nativeSlot>=w.npcs.size() || entryPoint>=w.points.size())
     throw std::out_of_range("society core: returnHome npc or point out of range");
-  sim.batchCache.clear();
+  sim.sameSecCache.clear();
   s.travelGoals.erase(nativeSlot);
   if(!s.needSince.empty()) {
     const size_t nNeeds = needCount(w);

@@ -44,6 +44,7 @@ constexpr uint16_t NoState = 0xFFFFu;
 constexpr uint32_t NoObject = 0xFFFFFFFFu;
 constexpr uint32_t NoNpc    = 0xFFFFFFFFu;
 constexpr uint32_t AbsentNpc = 0xFFFFFFFEu; // an owner named in the export who is not among its NPCs
+constexpr uint32_t NoActSlot = 0xFFFFFFFFu;
 
 // Walking time in game seconds for a path of `lengthCm`: the export gives the walk speed in cm per second of the
 // world's tick and the clock runs `gameSecondsPerRealSecond` (14.5) game seconds per such second, so
@@ -558,11 +559,31 @@ struct Pending {
   // Activity: a chosen activity's end or the end of its least time with a decision deferred; Recheck: a decider's
   // check whether a need in want is still not filled by what it does (decisions.recheck after its last decision).
   enum Kind : uint8_t { RoutineChange = 0, Arrival = 1, Begin = 2, Settle = 3, Need = 4, Activity = 5, Recheck = 6 };
-  SimTime  time = 0;
-  Seq      seq  = 0;
-  uint32_t npc  = 0;
-  Kind     kind = RoutineChange;
+  static constexpr uint32_t MaxNpc = (1u<<29)-1u;
+  SimTime  time    = 0;
+  Seq      seq     = 0;
+  uint32_t npcKind = 0; // low 29 bits: npc index (< 536M/region); high 3 bits: Kind (0..6)
+
+  static constexpr Pending make(SimTime t, Seq s, uint32_t n, Kind k) noexcept {
+    return {t, s, (n & MaxNpc) | (uint32_t(k)<<29)};
+    }
+  constexpr uint32_t npc() const noexcept { return npcKind & MaxNpc; }
+  constexpr Kind     kind() const noexcept { return Kind(npcKind>>29); }
   };
+static_assert(sizeof(Pending)==12,"Pending queue entry must stay 12 bytes");
+
+// Sparse payload for an NPC currently in Mode::Chosen (only ~4-11% of residents are chosen at any time).
+struct ChosenActivity {
+  uint32_t point  = NoPoint;
+  uint32_t object = NoObject;
+  SimTime  begin  = NoSimTime;                        // when it began at its place, NoSimTime on the way
+  SimTime  minEnd = NeverSimTime;                     // its least time is over, NeverSimTime none
+  SimTime  end    = NeverSimTime;                     // its end: setpoint, AboveLow, or longest time
+  uint16_t kind   = NoKind;
+  uint8_t  type   = 0;                                // OptionType
+  uint8_t  finish = uint8_t(FinishReason::MaxTime);   // FinishReason at end
+  };
+static_assert(sizeof(ChosenActivity)==24,"ChosenActivity must stay 24 bytes");
 
 enum NpcFlag : uint8_t {
   Moving       = 1,  // on the way: from `place` to `dest`, arrives at `arrive`
@@ -637,17 +658,13 @@ struct State {
   std::vector<Seq>      needSeq;       // by NPC: the sequence number + 1 of its need event in force, 0 for none
   std::vector<SimTime>  needAt;        // by NPC: that event's time (never later than the first crossing)
   // Decisions, only with SimConfig::decisions (empty otherwise), by NPC unless said:
-  std::vector<uint8_t>  mode;          // Mode
-  std::vector<uint8_t>  want;          // Cause bits asked at this second, 0 for none
-  std::vector<uint8_t>  deferred;      // Cause bits held until the chosen activity's least time is over
-  std::vector<uint8_t>  actType;       // the chosen activity: OptionType, kind, where, the object
-  std::vector<uint16_t> actKind;
-  std::vector<uint32_t> actPoint, actObject;
-  std::vector<SimTime>  actBegin;      // when it began at its place, NoSimTime on the way
-  std::vector<SimTime>  actMin;        // its least time is over, NeverSimTime none
-  std::vector<SimTime>  actEnd;        // its end: needs at the setpoint or its kind's longest time, NeverSimTime none
-  std::vector<uint8_t>  actFinish;     // the FinishReason at actEnd: Setpoint, AboveLow (an anchor entry) or MaxTime
-  std::vector<Seq>      actSeq;        // the sequence number + 1 of its activity event in force, 0 for none
+  std::vector<uint8_t>        mode;          // Mode
+  std::vector<uint8_t>        want;          // Cause bits asked at this second, 0 for none
+  std::vector<uint8_t>        deferred;      // Cause bits held until the chosen activity's least time is over
+  std::vector<uint32_t>       actSlot;       // index in chosenActs while Mode::Chosen, NoActSlot otherwise
+  std::vector<ChosenActivity> chosenActs;    // sparse pool of active chosen activities
+  std::vector<uint32_t>       freeActSlots;  // recycled indices in chosenActs
+  std::vector<Seq>            actSeq;        // the sequence number + 1 of its activity event in force, 0 for none
   std::vector<Seq>      recheckSeq;    // the sequence number + 1 of its recheck event in force, 0 for none
   std::vector<uint16_t> objectUse;     // by object: holders — the routine's users, chosen activities, reservations
   std::vector<uint16_t> pointUse;      // by point: the same
@@ -677,6 +694,42 @@ inline void    setNeedZone(State& s, size_t needs, uint32_t npc, size_t k, uint8
   auto& byte = s.needZones[size_t(npc)*stride+(k>>2)];
   const uint8_t shift = uint8_t((k&3)*2);
   byte = uint8_t((byte & ~(3u<<shift)) | ((z&3u)<<shift));
+  }
+
+inline const ChosenActivity* chosenActivity(const State& s, uint32_t npc) noexcept {
+  const uint32_t slot = s.actSlot[npc];
+  return slot==NoActSlot ? nullptr : &s.chosenActs[slot];
+  }
+inline ChosenActivity* chosenActivity(State& s, uint32_t npc) noexcept {
+  const uint32_t slot = s.actSlot[npc];
+  return slot==NoActSlot ? nullptr : &s.chosenActs[slot];
+  }
+inline ChosenActivity& allocChosenActivity(State& s, uint32_t npc) {
+  uint32_t slot = s.actSlot[npc];
+  if(slot==NoActSlot) {
+    if(!s.freeActSlots.empty()) {
+      slot = s.freeActSlots.back();
+      s.freeActSlots.pop_back();
+      } else {
+      slot = uint32_t(s.chosenActs.size());
+      s.chosenActs.emplace_back();
+      }
+    s.actSlot[npc] = slot;
+    }
+  s.chosenActs[slot] = ChosenActivity{};
+  return s.chosenActs[slot];
+  }
+inline void freeChosenActivity(State& s, uint32_t npc) noexcept {
+  const uint32_t slot = s.actSlot[npc];
+  if(slot==NoActSlot)
+    return;
+  s.chosenActs[slot] = ChosenActivity{};
+  s.actSlot[npc] = NoActSlot;
+  s.freeActSlots.push_back(slot);
+  if(s.freeActSlots.size()==s.chosenActs.size()) {
+    s.chosenActs.clear();
+    s.freeActSlots.clear();
+    }
   }
 
 struct Snapshot {
@@ -814,6 +867,7 @@ struct PlaceIndex {
   std::vector<uint32_t>                       available;
 
   void     clear();
+  void     trim();
   void     addChosen(uint32_t target, uint32_t npc);
   void     removeChosen(uint32_t target, uint32_t npc);
   bool     hasChosen(uint32_t target) const noexcept;
@@ -851,48 +905,88 @@ class SharedCaches {
     std::unique_ptr<std::atomic<uint8_t>[]>                          nearbyDone;
   };
 
-// Transient per-batch row cache populated by buildBatchInPlace and consumed by teacherScores.
-// Never serialized and intentionally left empty when a Sim is copied (0 bytes overhead in PrepareLead).
-struct BatchRowCache {
-  Time                  at        = -1;
-  size_t                needWidth = 0;
-  std::vector<uint32_t> npc;
-  std::vector<double>   now;
-  std::vector<double>   decay;
-  std::vector<double>   under;
-  std::vector<uint8_t>  hasUnder;
+// Transient same-second memoization cache populated by buildBatchInPlace and teacher() and reused across
+// same-second ActionFailed::Taken retry batches. Never serialized, left empty on Sim copy (0 bytes in PrepareLead),
+// and released by trimTemporaryBuffers() (0 bytes in steady state).
+struct SameSecondCache {
+  struct ScoreItem {
+    Time     travel    = 0;
+    Time     back      = 0;
+    double   baseScore = 0.0;
+    uint16_t kind      = NoKind;
+    uint16_t state     = NoState;
+    };
+  struct ScoreChunk {
+    static constexpr uint32_t Cap = 8;
+    ScoreItem items[Cap];
+    uint32_t  count = 0;
+    uint32_t  next  = NoNpc;
+    };
+  struct Entry {
+    uint32_t npc          = NoNpc;
+    Time     forecastRun  = -1;
+    SimTime  needSince    = NoSimTime;
+    uint16_t needState    = NoState;
+    uint16_t entry        = NoEntry;
+    uint16_t r0State      = NoState;
+    uint8_t  flags        = 0; // NeedInactive | NeedMoving
+    uint8_t  held         = 0;
+    uint8_t  hasUnder     = 0;
+    uint8_t  routineReady = 0;
+    uint8_t  fixedWalk    = 0;
+    Time     r0Travel     = 0;
+    double   base         = 0.0;
+    double   now[8]{};
+    double   decay[8]{};
+    double   under[8]{};
+    double   routineRate[8]{};
+    double   afterWalk[8]{};
+    uint32_t scoreHead    = NoNpc;
+    };
 
-  BatchRowCache() = default;
-  BatchRowCache(const BatchRowCache&) {}
-  BatchRowCache& operator=(const BatchRowCache&) { clear(); return *this; }
-  BatchRowCache(BatchRowCache&&) noexcept = default;
-  BatchRowCache& operator=(BatchRowCache&&) noexcept = default;
+  Time                    at        = -1;
+  size_t                  needWidth = 0;
+  std::vector<uint32_t>   slotOf;
+  std::vector<uint32_t>   touched;
+  std::vector<Entry>      entries;
+  std::vector<ScoreChunk> scoreChunks;
+
+  SameSecondCache() = default;
+  SameSecondCache(const SameSecondCache&) {}
+  SameSecondCache& operator=(const SameSecondCache&) { clear(); return *this; }
+  SameSecondCache(SameSecondCache&&) noexcept = default;
+  SameSecondCache& operator=(SameSecondCache&&) noexcept = default;
 
   void clear() {
+    for(uint32_t npc:touched)
+      if(npc<slotOf.size())
+        slotOf[npc] = NoNpc;
+    touched.clear();
+    entries.clear();
+    scoreChunks.clear();
     at = -1;
     needWidth = 0;
-    npc.clear();
-    now.clear();
-    decay.clear();
-    under.clear();
-    hasUnder.clear();
+    }
+  void invalidate(uint32_t npc) noexcept {
+    if(npc<slotOf.size())
+      slotOf[npc] = NoNpc;
     }
   void release() {
-    *this = BatchRowCache{};
+    *this = SameSecondCache{};
     }
   };
 
 struct Sim {
-  const World*  world  = nullptr;
-  SharedCaches* shared = nullptr; // optional shared waynet/nearby cache across regions of the same World
-  SimConfig     config;
-  State         s;
-  Paths         paths;
-  Nearby        nearby;
-  PlaceIndex    places;
-  BatchRowCache batchCache;
-  uint64_t      seed = 0;
-  size_t        drained = 0;
+  const World*    world  = nullptr;
+  SharedCaches*   shared = nullptr; // optional shared waynet/nearby cache across regions of the same World
+  SimConfig       config;
+  State           s;
+  Paths           paths;
+  Nearby          nearby;
+  PlaceIndex      places;
+  SameSecondCache sameSecCache;
+  uint64_t        seed = 0;
+  size_t          drained = 0;
   explicit Sim(const World& w, SharedCaches* caches = nullptr)
     : world(&w), shared(caches),
       paths(caches ? Paths{} : Paths(w)),

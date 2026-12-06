@@ -159,16 +159,17 @@ void append(std::string& out, Sim& sim) {
       if(s.mode[i]!=uint8_t(Mode::Chosen)) {
         out += ",routine,-";
         } else {
+        const auto* act = chosenActivity(s,i);
         out += ",need,";
-        out += w.config.objectKinds.id[s.actKind[i]];
+        out += w.config.objectKinds.id[act->kind];
         out += ':';
-        if(OptionType(s.actType[i])==OptionType::Object) {
-          const auto& vob = w.objects.vob[s.actObject[i]];
+        if(OptionType(act->type)==OptionType::Object) {
+          const auto& vob = w.objects.vob[act->object];
           if(vob.empty())
-            out += "#"+std::to_string(s.actObject[i]); else
+            out += "#"+std::to_string(act->object); else
             clean(out,vob);
           } else {
-          clean(out,w.points.name[s.actPoint[i]]);
+          clean(out,w.points.name[act->point]);
           }
         }
       }

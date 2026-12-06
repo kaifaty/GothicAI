@@ -467,8 +467,10 @@ struct ResidentDistrict::Timeline {
       sim.s.batch = Society::DecisionBatch{};
       sim.s.batch.stride = stride;
       }
-    if(sim.batchCache.npc.empty() && sim.batchCache.npc.capacity()>residentdistrict_detail::BatchKeepLimit)
-      sim.batchCache.release();
+    if(sim.s.batch.size()==0 && (!sim.sameSecCache.slotOf.empty() || !sim.sameSecCache.entries.empty() ||
+                                 !sim.sameSecCache.scoreChunks.empty()))
+      sim.sameSecCache.release();
+    sim.places.trim();
     if(sim.s.events.empty() && sim.s.events.capacity()>64)
       sim.s.events.shrink_to_fit();
     }

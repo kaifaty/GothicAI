@@ -229,6 +229,31 @@ void PlaceIndex::clear() {
   available.clear();
   }
 
+void PlaceIndex::trim() {
+  if(waiterBySlot.empty()) {
+    std::vector<WaiterSlot>().swap(waiterPool);
+    std::vector<uint32_t>().swap(freeWaiterSlots);
+    std::unordered_map<uint64_t,uint32_t>().swap(waiterBySlot);
+    std::unordered_map<uint32_t,SmallUintVec>().swap(waitersByTarget);
+    std::vector<uint32_t>().swap(waitingHead);
+    std::vector<WaitLink>().swap(waitLinks);
+    std::vector<uint32_t>().swap(freeWaitLinks);
+    std::vector<uint32_t>().swap(available);
+    } else {
+    if(waitingHead.capacity()>waitingHead.size()+64)
+      waitingHead.shrink_to_fit();
+    if(freeWaitLinks.empty() && freeWaitLinks.capacity()>64)
+      std::vector<uint32_t>().swap(freeWaitLinks);
+    }
+  if(chosen.empty()) {
+    std::unordered_map<uint32_t,SmallUintVec>().swap(chosen);
+    } else {
+    for(auto& [_,v]:chosen)
+      if(v.spill.empty() && v.spill.capacity()>0)
+        std::vector<uint32_t>().swap(v.spill);
+    }
+  }
+
 void PlaceIndex::addChosen(uint32_t target, uint32_t npc) {
   chosen[target].insertSorted(npc);
   }
@@ -344,6 +369,9 @@ void PlaceIndex::removeWaiter(uint32_t npc) {
     waitingHead.clear();
     waitLinks.clear();
     freeWaitLinks.clear();
+    waiterPool.clear();
+    freeWaiterSlots.clear();
+    available.clear();
     }
   }
 
@@ -408,7 +436,8 @@ void rebuildPlaces(Sim& sim) {
   const auto& w = *sim.world;
   for(uint32_t id=0; id<s.mode.size(); ++id) {
     if(Mode(s.mode[id])==Mode::Chosen) {
-      const auto t = targetOf(OptionType(s.actType[id]),s.actObject[id],s.actPoint[id]);
+      const auto* act = chosenActivity(s,id);
+      const auto t = targetOf(OptionType(act->type),act->object,act->point);
       sim.places.addChosen(t,id);
       }
     if(!s.routineWait[id])
