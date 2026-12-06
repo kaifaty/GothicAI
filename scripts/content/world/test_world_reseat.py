@@ -382,6 +382,63 @@ def test_content_vobs_json_override_does_not_double_shift(tmp_path):
     assert live_layer == obj_layer
 
 
+def test_objects_report_with_content_requires_explicit_content_flag(tmp_path):
+    base = build_base(tmp_path / 'base', [make_vob(10, 'NW_NATURE_TANNE_75P.3DS', (250.0, 0.0, 250.0))])
+    content = tmp_path / 'content'
+    chunk(content / 'worlds' / 'TEST' / 'chunks' / '0_0.glb', *tiles(raised({(5, 5)}, 0.20)))
+    # Content overrides horizontal position of id 10 from (250, 250) to (550, 550).
+    (content / 'worlds' / 'TEST' / 'vobs.json').write_text(json.dumps({
+        'format': 1,
+        'vobs': [make_vob(10, 'NW_NATURE_TANNE_75P.3DS', (550.0, 0.0, 550.0))],
+    }))
+    walk_out = tmp_path / 'walk_out'
+    assert walk.main(['TEST', '--base', str(base), '--content', str(content), '--out', str(walk_out)]) == 0
+    objects_json = walk_out / 'TEST_walk_objects.json'
+
+    # Omitting --content must be rejected instead of silently falling back to base (250, 250).
+    with pytest.raises(ValueError, match='pass --content'):
+        reseat.plan_reseat(base, 'TEST', None, objects_path=objects_json)
+
+    # With --content, the relocated horizontal coordinates (550, 550) are preserved.
+    layer, _ = reseat.plan_reseat(base, 'TEST', content, objects_path=objects_json)
+    assert layer['move'][0]['position'] == [550.0, 20.0, 550.0]
+
+
+def test_refuses_symlinks_in_content_layer_path(tmp_path):
+    base = build_base(tmp_path / 'base', [make_vob(7, 'NW_NATURE_TANNE_75P.3DS', (1050.0, 0.0, 350.0))])
+    content = tmp_path / 'content'
+    chunk(content / 'worlds' / 'TEST' / 'chunks' / '0_0.glb', *tiles(raised({(10, 3)}, 0.20)))
+    victim = tmp_path / 'victim.txt'
+    victim.write_text('do-not-touch', encoding='utf-8')
+
+    # Case 1: symlink at vobs.d/reseat.json pointing outside content.
+    vobs_d = content / 'worlds' / 'TEST' / 'vobs.d'
+    vobs_d.mkdir(parents=True)
+    link_file = vobs_d / 'reseat.json'
+    link_file.symlink_to(victim)
+    with pytest.raises(ValueError, match='symlink'):
+        reseat.main(['TEST', '--base', str(base), '--content', str(content)])
+    assert victim.read_text(encoding='utf-8') == 'do-not-touch'
+
+    # Case 2: symlinked vobs.d directory pointing outside content.
+    link_file.unlink()
+    vobs_d.rmdir()
+    outside_dir = tmp_path / 'outside'
+    outside_dir.mkdir()
+    vobs_d.symlink_to(outside_dir)
+    with pytest.raises(ValueError, match='symlink'):
+        reseat.main(['TEST', '--base', str(base), '--content', str(content)])
+    assert not (outside_dir / 'reseat.json').exists()
+
+    # Case 3: explicit --out symlink target is also refused.
+    vobs_d.unlink()
+    out_link = tmp_path / 'out_link.json'
+    out_link.symlink_to(victim)
+    with pytest.raises(ValueError, match='symlink'):
+        reseat.main(['TEST', '--base', str(base), '--content', str(content), '--out', str(out_link)])
+    assert victim.read_text(encoding='utf-8') == 'do-not-touch'
+
+
 def test_real_newworld_chunk_reseat_verified_by_content_convert(tmp_path):
     try:
         base = reseat.census.resolve_base(None)

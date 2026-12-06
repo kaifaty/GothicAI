@@ -27,10 +27,13 @@ With `--verify`, runs `content-convert check-vob-layer` on the emitted layer and
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import math
+import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -446,8 +449,105 @@ def _candidates_from_objects(
     return rows, doc
 
 
-def _read_existing_moves(path: Path | None) -> list[dict]:
-    if path is None or not path.is_file():
+def _safe_rel_name(name: str, label: str) -> str:
+    if not name or name in ('.', '..') or Path(name).name != name or '/' in name or '\\' in name:
+        raise ValueError(f'invalid {label} {name!r}')
+    return name
+
+
+def _write_text_nofollow(parent_fd: int, filename: str, text: str) -> None:
+    """Create or replace `filename` inside `parent_fd` without following symlinks."""
+    _safe_rel_name(filename, 'filename')
+    try:
+        st = os.lstat(filename, dir_fd=parent_fd)
+    except FileNotFoundError:
+        st = None
+    if st is not None and not stat.S_ISREG(st.st_mode):
+        raise ValueError(f'refusing to write non-regular or symlinked target {filename!r}')
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0)
+    try:
+        fd = os.open(filename, flags, 0o644, dir_fd=parent_fd)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.EMLINK):
+            raise ValueError(f'refusing to write through symlink {filename!r}') from exc
+        raise
+    with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+        handle.write(text)
+
+
+def _open_subdir_nofollow(root_fd: int, parts: tuple[str, ...], create: bool) -> int:
+    """Walk/create relative directory components under `root_fd` with O_NOFOLLOW at every hop."""
+    cur_fd = os.dup(root_fd)
+    dir_flags = os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0) | getattr(os, 'O_NOFOLLOW', 0)
+    try:
+        for part in parts:
+            _safe_rel_name(part, 'path component')
+            try:
+                nxt = os.open(part, dir_flags, dir_fd=cur_fd)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                os.mkdir(part, 0o755, dir_fd=cur_fd)
+                nxt = os.open(part, dir_flags, dir_fd=cur_fd)
+            except OSError as exc:
+                if exc.errno in (errno.ELOOP, errno.ENOTDIR, errno.EMLINK):
+                    raise ValueError(f'refusing symlink or non-directory component {part!r}') from exc
+                raise
+            os.close(cur_fd)
+            cur_fd = nxt
+        return cur_fd
+    except Exception:
+        os.close(cur_fd)
+        raise
+
+
+def write_layer_file(layer_path: Path, text: str, *, content_root: Path | None = None, world: str | None = None) -> None:
+    """Write layer JSON safely, refusing symlinks at the target and (under content_root) every relative component."""
+    if content_root is not None and world is not None:
+        resolved_root = content_root.resolve(strict=True)
+        rel = Path('worlds') / _safe_rel_name(world, 'world') / 'vobs.d' / _safe_rel_name(layer_path.name, 'layer')
+        root_fd = os.open(resolved_root, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
+        try:
+            vobs_d_fd = _open_subdir_nofollow(root_fd, rel.parts[:-1], create=True)
+            try:
+                _write_text_nofollow(vobs_d_fd, rel.name, text)
+            finally:
+                os.close(vobs_d_fd)
+        finally:
+            os.close(root_fd)
+        if not layer_path.resolve(strict=True).is_relative_to(resolved_root):
+            raise ValueError(f'layer path {layer_path} escapes content root {resolved_root}')
+        return
+    if layer_path.is_symlink():
+        raise ValueError(f'refusing to write through symlink {layer_path}')
+    layer_path.parent.mkdir(parents=True, exist_ok=True)
+    parent_fd = os.open(layer_path.parent.resolve(strict=True), os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
+    try:
+        _write_text_nofollow(parent_fd, layer_path.name, text)
+    finally:
+        os.close(parent_fd)
+
+
+def _read_existing_moves(path: Path | None, *, content_root: Path | None = None) -> list[dict]:
+    if path is None:
+        return []
+    if path.is_symlink():
+        raise ValueError(f'refusing symlinked layer file {path}')
+    if content_root is not None:
+        resolved_root = content_root.resolve(strict=True)
+        try:
+            rel_parts = path.relative_to(content_root).parts
+        except ValueError:
+            rel_parts = None
+        if rel_parts is not None:
+            cur = content_root
+            for part in rel_parts:
+                cur = cur / part
+                if cur.is_symlink():
+                    raise ValueError(f'refusing symlinked path component {cur}')
+            if path.exists() and not path.resolve(strict=True).is_relative_to(resolved_root):
+                raise ValueError(f'layer path {path} escapes content root {resolved_root}')
+    if not path.is_file():
         return []
     try:
         doc = json.loads(path.read_text(encoding='utf-8'))
@@ -483,11 +583,16 @@ def plan_reseat(
         raise ValueError('either --content or --objects is required')
     if existing_layer_path is None and content is not None and target_layer_name is not None:
         existing_layer_path = content / 'worlds' / world / 'vobs.d' / target_layer_name
-    existing_moves = _read_existing_moves(existing_layer_path)
+    existing_moves = _read_existing_moves(existing_layer_path, content_root=content)
 
     pre_candidates: list[dict] | None = None
     if objects_path is not None:
         pre_candidates, objects_doc = _candidates_from_objects(objects_path, world, region)
+        if content is None and objects_doc.get('content'):
+            raise ValueError(
+                f'{objects_path}: walk report was generated for content folder {objects_doc["content"]!r}; '
+                f'pass --content so vobs.json overrides and earlier vobs.d layers are preserved'
+            )
         applied_layers = objects_doc.get('applied_move_layers')
         if target_layer_name is not None and isinstance(applied_layers, list) and target_layer_name in applied_layers:
             raise ValueError(
@@ -775,6 +880,10 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
 
     base = census.resolve_base(a.base)
+    try:
+        _safe_rel_name(a.world, 'world')
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
     if not (base / 'worlds' / a.world / 'vobs.json').is_file():
         raise SystemExit(f'no world {a.world} in {base}')
     if a.objects is None and a.content is None:
@@ -783,12 +892,14 @@ def main(argv=None) -> int:
         raise SystemExit(f'no content folder {a.content}')
     if a.objects is not None and not a.objects.is_file():
         raise SystemExit(f'no objects file {a.objects}')
+    write_under_content = False
     if a.out is None:
         if a.content is None:
             raise SystemExit('pass --out when --content is not given')
         if Path(a.layer).name != a.layer or not a.layer.endswith('.json'):
             raise SystemExit(f'invalid --layer name {a.layer!r}: expected a plain .json filename')
         layer_path = a.content / 'worlds' / a.world / 'vobs.d' / a.layer
+        write_under_content = True
     else:
         layer_path = a.out
 
@@ -805,8 +916,12 @@ def main(argv=None) -> int:
 
     rc = 0
     if not a.dry_run:
-        layer_path.parent.mkdir(parents=True, exist_ok=True)
-        layer_path.write_text(_format_layer(layer_doc), encoding='utf-8')
+        write_layer_file(
+            layer_path,
+            _format_layer(layer_doc),
+            content_root=a.content if write_under_content else None,
+            world=a.world if write_under_content else None,
+        )
         if a.verify:
             ok, output = verify_layer(base, a.world, layer_path, a.content, a.converter)
             report['verified'] = {'ok': ok, 'output': output}
