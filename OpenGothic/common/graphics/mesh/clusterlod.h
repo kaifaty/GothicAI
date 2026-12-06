@@ -162,4 +162,28 @@ struct View {
 float projectError(const Group& group, const View& view);
 std::vector<uint32_t> selectCut(const Graph& graph, const View& view, float thresholdPx);
 
+struct ProxyBudget {
+  float  targetRatio  = 0.05f; // target proxy triangles <= 5% of L0
+  float  minErrorCm   = 8.0f;  // always collapse details with error <= 8 cm
+  float  maxErrorCm   = std::numeric_limits<float>::infinity(); // allow up to coarsest valid DAG cut
+  size_t minTriangles = 128;   // do not push error above minErrorCm once below this count
+  };
+
+struct ProxyCut {
+  std::vector<uint32_t> clusters;       // sorted cluster indices forming a watertight cut
+  float                 selectedErrorCm = 0.f;
+  size_t                l0Triangles     = 0;
+  size_t                proxyTriangles  = 0;
+  };
+
+// Selects a deterministic, watertight world-space error cut for ray-tracing proxy BLAS,
+// respecting optional blocked group flags (parallel to groups).
+ProxyCut selectProxyCut(std::span<const Cluster> clusters, std::span<const Group> groups,
+                        const ProxyBudget& budget = {}, std::span<const uint8_t> blockedGroups = {});
+
+inline ProxyCut selectProxyCut(const Graph& graph, const ProxyBudget& budget = {},
+                               std::span<const uint8_t> blockedGroups = {}) {
+  return selectProxyCut(graph.clusters, graph.groups, budget, blockedGroups);
+  }
+
 }

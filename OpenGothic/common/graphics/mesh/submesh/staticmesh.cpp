@@ -10,6 +10,7 @@
 #include "graphics/foliagetree.h"
 #include "graphics/mesh/submesh/packedmesh.h"
 #include "graphics/meshlevels.h"
+#include "graphics/rtproxyblas.h"
 #include "graphics/shaders.h"
 
 struct LandscapePages::State {
@@ -272,8 +273,10 @@ void StaticMesh::initSubMeshes(const PackedMesh& mesh) {
     sub[i].iboOffset = mesh.subMeshes[i].iboOffset;
     sub[i].iboLength = mesh.subMeshes[i].iboLength;
     sub[i].texel     = mesh.subMeshes[i].texel;
-    sub[i].rtOffset  = sub[i].iboOffset;
-    sub[i].rtLength  = clusterLevels.empty() ? sub[i].iboLength : mesh.subMeshes[i].clusterL0Length;
+    const bool useProxy = !clusterLevels.empty() && RtProxyBlas::enabled() && mesh.subMeshes[i].rtProxyLength>0;
+    sub[i].rtOffset  = useProxy ? mesh.subMeshes[i].rtProxyOffset : sub[i].iboOffset;
+    sub[i].rtLength  = useProxy ? mesh.subMeshes[i].rtProxyLength
+                                : (clusterLevels.empty() ? sub[i].iboLength : mesh.subMeshes[i].clusterL0Length);
     }
   bbox.assign(mesh.bbox());
   drawn = bbox;

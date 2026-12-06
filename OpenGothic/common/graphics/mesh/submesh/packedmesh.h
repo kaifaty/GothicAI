@@ -42,7 +42,9 @@ class PackedMesh {
       bool             alphaTest = true;
       bool             alphaTestRequired = false;
       TexelDensity     texel;  // its triangles' lowest UV density and bounds, for the texture's mip level
-      size_t           clusterL0Length = 0; // prefix of a cluster hierarchy's index slice used by rays
+      size_t           clusterL0Length = 0; // prefix of a cluster hierarchy's index slice used by L0 rays/seams
+      size_t           rtProxyOffset   = 0; // contiguous proxy cut slice within [iboOffset, iboOffset+iboLength)
+      size_t           rtProxyLength   = 0; // 0 when no cluster hierarchy is present
       };
 
     struct Cluster final {

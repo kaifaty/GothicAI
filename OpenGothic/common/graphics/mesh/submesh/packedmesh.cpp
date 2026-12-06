@@ -16,6 +16,10 @@
 
 #include "game/compatibility/phoenix.h"
 #include "graphics/mesh/clusterlod.h"
+#ifndef RT_PROXY_BLAS_NO_SETTINGS
+#define RT_PROXY_BLAS_NO_SETTINGS
+#endif
+#include "graphics/rtproxyblas.h"
 #include "worldchunkbinary.h"
 #include "worldchunksruntime.h"
 
@@ -501,7 +505,7 @@ PackedMesh::PackedMesh(const WorldChunkMesh& source, std::span<const uint32_t> m
     };
 
   std::vector<uint64_t> excluded;
-  std::vector<bool> blocked(hierarchy.groups.size());
+  std::vector<uint8_t> blocked(hierarchy.groups.size(), 0);
 #ifndef CONTENT_CONVERT_PACKED_MESH
   // The base's texture classification is baked. A replacement texture or
   // material map can still turn an opaque surface into a card at runtime.
@@ -517,7 +521,7 @@ PackedMesh::PackedMesh(const WorldChunkMesh& source, std::span<const uint32_t> m
       rigid = int8_t(material.alpha==Material::AlphaTest || material.twoSided!=Material::TwoSided::Off);
       }
     if(rigid!=0)
-      blocked[c.parentGroup] = true;
+      blocked[c.parentGroup] = 1;
     }
 #endif
 
@@ -550,7 +554,7 @@ PackedMesh::PackedMesh(const WorldChunkMesh& source, std::span<const uint32_t> m
         if(found==missing.end())
           continue;
         excluded[i] |= uint64_t(1)<<t;
-        blocked[c.parentGroup] = true;
+        blocked[c.parentGroup] = 1;
         if(--found->second==0)
           missing.erase(found);
         }
@@ -561,7 +565,7 @@ PackedMesh::PackedMesh(const WorldChunkMesh& source, std::span<const uint32_t> m
 
   // A replacement of an excluded or rigid face would undo the level-0
   // decision. Walk the transitions from children to parents.
-  if(std::ranges::any_of(blocked, [](bool value) { return value; })) {
+  if(std::ranges::any_of(blocked, [](uint8_t value) { return value!=0; })) {
     std::vector<std::pair<uint32_t,uint32_t>> parents;
     for(const auto& c:hierarchy.clusters)
       if(c.level!=0)
@@ -569,8 +573,14 @@ PackedMesh::PackedMesh(const WorldChunkMesh& source, std::span<const uint32_t> m
     std::sort(parents.begin(),parents.end());
     for(const auto& [child,parent]:parents)
       if(blocked[child])
-        blocked[parent] = true;
+        blocked[parent] = 1;
     }
+
+  const auto proxyCut = ClusterLod::selectProxyCut(hierarchy.clusters, hierarchy.groups,
+                                                   RtProxyBlas::defaultBudget(), blocked);
+  std::vector<uint8_t> inProxy(hierarchy.clusters.size(), 0);
+  for(const uint32_t ci : proxyCut.clusters)
+    inProxy[ci] = 1;
 
   // Reuse the landscape packer's vertex layout, winding and both index encodings.
   asset::WorldMesh geometry;
@@ -625,15 +635,27 @@ PackedMesh::PackedMesh(const WorldChunkMesh& source, std::span<const uint32_t> m
     clusterLevels.push_back(level);
     };
 
+  // Four-bucket contiguous layout per submesh:
+  //   [L0 && !proxy] [L0 && proxy] [!L0 && proxy] [!L0 && !proxy]
+  // Keeps BOTH L0 ([iboOffset, +clusterL0Length)) and the RT proxy cut ([rtProxyOffset, +rtProxyLength))
+  // contiguous with zero duplicated vertices or indices.
   for(const auto& [material,ids]:byMaterial) {
     SubMesh sub;
     sub.iboOffset = indices.size();
     for(const auto i:ids)
-      if(hierarchy.clusters[i].level==0)
+      if(hierarchy.clusters[i].level==0 && !inProxy[i])
+        append(i);
+    sub.rtProxyOffset = indices.size();
+    for(const auto i:ids)
+      if(hierarchy.clusters[i].level==0 && inProxy[i])
         append(i);
     sub.clusterL0Length = indices.size()-sub.iboOffset;
     for(const auto i:ids)
-      if(hierarchy.clusters[i].level!=0)
+      if(hierarchy.clusters[i].level!=0 && inProxy[i])
+        append(i);
+    sub.rtProxyLength = indices.size()-sub.rtProxyOffset;
+    for(const auto i:ids)
+      if(hierarchy.clusters[i].level!=0 && !inProxy[i])
         append(i);
     sub.iboLength = indices.size()-sub.iboOffset;
     if(sub.iboLength==0)
@@ -689,9 +711,14 @@ PackedMesh::PackedMesh(const asset::StaticMesh& mesh, const ClusterLod::Graph& g
     colors.push_back(v.color);
     }
 
-  std::vector<std::vector<const ClusterLod::Cluster*>> byMaterial(mesh.sub_meshes.size());
-  for(const auto& c:graph.clusters)
-    byMaterial[c.material].push_back(&c);
+  const auto proxyCut = ClusterLod::selectProxyCut(graph, RtProxyBlas::defaultBudget());
+  std::vector<uint8_t> inProxy(graph.clusters.size(), 0);
+  for(const uint32_t ci : proxyCut.clusters)
+    inProxy[ci] = 1;
+
+  std::vector<std::vector<uint32_t>> byMaterial(mesh.sub_meshes.size());
+  for(uint32_t ci=0; ci<graph.clusters.size(); ++ci)
+    byMaterial[graph.clusters[ci].material].push_back(ci);
   const auto sphere = [](const ClusterLod::Sphere& s) {
     return Vec4(s.center[0],s.center[1],s.center[2],s.radius);
     };
@@ -728,13 +755,21 @@ PackedMesh::PackedMesh(const asset::StaticMesh& mesh, const ClusterLod::Graph& g
     sub.alphaTest = sub.material.alpha_func!=asset::AlphaFunction::NONE;
     sub.alphaTestRequired = sub.alphaTest;
     sub.iboOffset = indices.size();
-    for(const auto* c:byMaterial[i])
-      if(c->level==0)
-        append(*c);
+    for(const uint32_t ci:byMaterial[i])
+      if(graph.clusters[ci].level==0 && !inProxy[ci])
+        append(graph.clusters[ci]);
+    sub.rtProxyOffset = indices.size();
+    for(const uint32_t ci:byMaterial[i])
+      if(graph.clusters[ci].level==0 && inProxy[ci])
+        append(graph.clusters[ci]);
     sub.clusterL0Length = indices.size()-sub.iboOffset;
-    for(const auto* c:byMaterial[i])
-      if(c->level!=0)
-        append(*c);
+    for(const uint32_t ci:byMaterial[i])
+      if(graph.clusters[ci].level!=0 && inProxy[ci])
+        append(graph.clusters[ci]);
+    sub.rtProxyLength = indices.size()-sub.rtProxyOffset;
+    for(const uint32_t ci:byMaterial[i])
+      if(graph.clusters[ci].level!=0 && !inProxy[ci])
+        append(graph.clusters[ci]);
     sub.iboLength = indices.size()-sub.iboOffset;
     sub.texel = TexelDensity::measure(vertices.data(),vertices.size(),indices.data(),sub.iboOffset,sub.clusterL0Length);
     }

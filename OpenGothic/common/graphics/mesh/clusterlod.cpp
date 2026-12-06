@@ -1029,4 +1029,96 @@ std::vector<uint32_t> selectCut(const Graph& graph, const View& view, float thre
   return selected;
   }
 
+ProxyCut selectProxyCut(std::span<const Cluster> clusters, std::span<const Group> groups,
+                        const ProxyBudget& budget, std::span<const uint8_t> blockedGroups) {
+  ProxyCut out;
+  if(clusters.empty() || groups.empty())
+    return out;
+
+  const auto isBlocked = [&](uint32_t groupId) -> bool {
+    return groupId < blockedGroups.size() && blockedGroups[groupId] != 0;
+    };
+  const auto skippedCluster = [&](const Cluster& c) -> bool {
+    return c.level != 0 && c.refinedGroup != NoGroup && isBlocked(c.refinedGroup);
+    };
+  const auto effectiveParentError = [&](const Cluster& c) -> float {
+    if(c.parentGroup >= groups.size() || isBlocked(c.parentGroup))
+      return Infinity;
+    return groups[c.parentGroup].errorCm;
+    };
+  const auto ownError = [&](const Cluster& c) -> float {
+    if(c.refinedGroup == NoGroup || c.refinedGroup >= groups.size())
+      return 0.f;
+    return groups[c.refinedGroup].errorCm;
+    };
+
+  for(const auto& c : clusters)
+    if(c.level == 0)
+      out.l0Triangles += c.triangleCount;
+  if(out.l0Triangles == 0)
+    return out;
+
+  const float minErr = std::isfinite(budget.minErrorCm) ? std::max(0.f, budget.minErrorCm) : 0.f;
+  const float maxErr = std::isnan(budget.maxErrorCm) ? Infinity : std::max(minErr, budget.maxErrorCm);
+  const float ratio  = std::isfinite(budget.targetRatio) ? std::clamp(budget.targetRatio, 0.f, 1.f) : 0.05f;
+  const size_t targetTris = std::max(budget.minTriangles,
+                                     size_t(std::ceil(double(out.l0Triangles) * double(ratio))));
+
+  std::vector<float> candidates;
+  candidates.push_back(minErr);
+  for(const auto& c : clusters) {
+    if(skippedCluster(c))
+      continue;
+    const float pe = effectiveParentError(c);
+    if(std::isfinite(pe) && pe > minErr && pe <= maxErr)
+      candidates.push_back(pe);
+    }
+  std::sort(candidates.begin(), candidates.end());
+  candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+  if(std::isinf(maxErr))
+    candidates.push_back(Infinity);
+
+  const auto inCut = [&](const Cluster& c, float threshold) -> bool {
+    if(skippedCluster(c))
+      return false;
+    const float pe = effectiveParentError(c);
+    if(std::isinf(threshold))
+      return std::isinf(pe);
+    return ownError(c) <= threshold && (std::isinf(pe) || pe > threshold);
+    };
+
+  const auto countTris = [&](float threshold) -> size_t {
+    size_t total = 0;
+    for(const auto& c : clusters)
+      if(inCut(c, threshold))
+        total += c.triangleCount;
+    return total;
+    };
+
+  // Every accepted DAG group replacement strictly shrinks triangle count, so countTris(T)
+  // is monotonically non-increasing in T. Find the smallest T meeting targetTris.
+  size_t lo = 0;
+  size_t hi = candidates.size() - 1;
+  if(countTris(candidates[hi]) > targetTris) {
+    lo = hi;
+    } else {
+    while(lo < hi) {
+      const size_t mid = lo + (hi - lo) / 2;
+      if(countTris(candidates[mid]) <= targetTris)
+        hi = mid;
+      else
+        lo = mid + 1;
+      }
+    }
+
+  out.selectedErrorCm = candidates[lo];
+  for(uint32_t i = 0; i < clusters.size(); ++i) {
+    if(inCut(clusters[i], out.selectedErrorCm)) {
+      out.clusters.push_back(i);
+      out.proxyTriangles += clusters[i].triangleCount;
+      }
+    }
+  return out;
+  }
+
 }
