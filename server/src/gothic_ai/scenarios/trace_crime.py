@@ -256,12 +256,12 @@ async def trace_crime(
         )
         off.given(
             "дано: реплика свидетеля Хильды о краже кубка",
-            who=HILDA, when="спрашивает тебя о герое",
+            who=HILDA, when="asks you about the hero",
             line="Я сама видела, как он взял серебряный кубок в нашем доме.",
         )
         off.silent(
             "дано: Лобарт молчит (показание Хильды получено до отрицания кражи)",
-            who=LOBART, when="Ответ:",
+            who=LOBART, when="Witness report:",
         )
         await link.debug("type", text=f"Лобарт, {ASK}.")
         await _until(lambda: any(cid in f.get("crime_told", []) for f in facts("testimony")), 60)
@@ -358,7 +358,7 @@ async def trace_crime(
         await _until(lambda: LOBART in talk.people and talk.people[LOBART].distance < 800, 10)
         await desk.fresh(LOBART)
         prompt = await dialogue.situation(LOBART, "Лобарт")
-        sid, debris_line = _trace_evidence_line(prompt, observed)
+        sid, debris_line = _trace_evidence_line(prompt, observed, sightings.place_text)
         told_ids = re.findall(r"^- (С\d+):", prompt, re.MULTILINE)
         told = next((s for s in told_ids if (t := witnesses.told(LOBART, s)) and t.crime == cid), "")
         told_lines = [
@@ -398,7 +398,7 @@ async def trace_crime(
             len(rows) == 1
             and row.get("status") == "completed"
             and bool(sid)
-            and bool(re.search(r"давность при наблюдении [0-5] мин", debris_line))
+            and bool(re.search(r"age when seen: [0-5] min", debris_line))
             and bool(told_lines),
             {"turn": row.get("id"), "debris": debris_line, "testimony": told_lines},
         )
@@ -415,7 +415,9 @@ async def trace_crime(
             len(debris_facts) == 1
             and "crime" not in debris_facts[0]
             and "сам видел:" in debris_facts[0].get("how", "")
-            and bool(_trace_evidence_line(f"- В1: {debris_facts[0].get('how', '')}", observed)[0]),
+            and bool(_trace_evidence_line(
+                f"- В1: {debris_facts[0].get('how', '')}", observed, sightings.place_text,
+            )[0]),
             debris_facts,
         )
         check(

@@ -57,7 +57,7 @@ def store():
 
 
 def blood_line(w: World) -> str:
-    return next((row for row in (w.seen.situation(LOBART) or "").splitlines() if "кровь" in row), "")
+    return next((row for row in (w.seen.situation(LOBART) or "").splitlines() if "blood" in row), "")
 
 
 def test_v60_blood_trace_parses():
@@ -95,7 +95,7 @@ async def test_an_older_bridge_has_no_blood_traces(store, protocol):
     desk = PerceptionDesk(w.link, social=Social, places=BOOK, clock=Clock())  # type: ignore[arg-type]
     desk._store(found_view(AT_8 + 60, physical_trace(), blood()))
     sight = desk.sight(LOBART)
-    assert sight is not None and ("кровь (" in (sight.traces or "")) == newer
+    assert sight is not None and ("blood (" in (sight.traces or "")) == newer
     await asyncio.gather(*w.seen._background, *w.chronicle._background)
 
 
@@ -130,8 +130,8 @@ async def test_the_first_sight_of_blood_is_one_find_and_suspicion_of_those_seen_
     ]
     assert w.crimes.known(LOBART) == []  # a suspicion without a deed id is no knowledge of a real deed
     line = blood_line(w)
-    assert "пролита примерно за 20 мин до того" in line and "здесь кого-то ранили" in line
-    assert "герой, Хильда" in line and "подозрение, не доказательство" in line
+    assert "spilled about 20 min earlier" in line and "someone was hurt here" in line
+    assert "the hero, Хильда" in line and "suspicion, not proof" in line
     await asyncio.gather(*w.seen._background, *w.chronicle._background)
 
 
@@ -180,11 +180,11 @@ async def test_no_suspicion_of_an_attack_without_evidence(store, case):
     line = blood_line(w)
     context = w.stimuli()[0][2]["context"]
     if case == "witnessed":
-        assert "ты видел это сам" in line and "saw the fight" in context
+        assert "you saw it yourself" in line and "saw the fight" in context
     else:
-        assert "кто и кого — не знаешь" in line and context == ""
+        assert "you do not know who was involved" in line and context == ""
     if case == "unknown_age":
-        assert "когда пролита — не знаешь" in line and w.finds[0].bled is None
+        assert "time of spill unknown" in line and w.finds[0].bled is None
     await asyncio.gather(*w.seen._background, *w.chronicle._background)
 
 

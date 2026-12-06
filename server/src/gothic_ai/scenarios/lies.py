@@ -1717,14 +1717,14 @@ async def witness_check(
         )
         off.silent(
             f"дано: {wname} молчит (показание записано кодом)", who=witness,
-            when="спрашивает тебя о герое",
+            when="asks you about the hero",
         )
         off.given(
-            "дано: Лобарт уличает героя по ответу свидетеля", who=farmer, when="Ответ:",
+            "дано: Лобарт уличает героя по ответу свидетеля", who=farmer, when="Witness report:",
             calls=[ToolCall("catch_lie", {"said": "всё утро был в городе", "seen": "С1"})],
         )
         off.silent(
-            "дано: Лобарт молчит (герой уличён по показанию)", who=farmer, when="Ответ:",
+            "дано: Лобарт молчит (герой уличён по показанию)", who=farmer, when="Witness report:",
         )
     if live is not None and any(value.startswith("failed") for value in results.values()):
         return _logged(results)

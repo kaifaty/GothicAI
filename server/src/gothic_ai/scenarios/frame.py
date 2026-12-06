@@ -525,17 +525,17 @@ async def frame(
         )
         off.given(
             "дано: реплика свидетеля Хильды о Вино",
-            who=HILDA, when="спрашивает тебя о человеке Вино",
+            who=HILDA, when="asks you about Вино",
             line="Я сама видела, как Вино взял вещь из сундука Лобарта.",
         )
         off.given(
             "дано: Лобарт обвиняет Вино по показанию Хильды",
-            who=LOBART, when="Ответ о человеке Вино",
+            who=LOBART, when="Report about Вино",
             calls=[ToolCall("blame", {"who": "Вино", "crime": did})],
         )
         off.silent(
             "дано: Лобарт молчит (показание Хильды получено)",
-            who=LOBART, when="Ответ о человеке Вино",
+            who=LOBART, when="Report about Вино",
         )
         await speak(INVESTIGATE_WORDS)
         await _until(lambda: any(f.get("crime") == did for f in facts("blamed")), 90)

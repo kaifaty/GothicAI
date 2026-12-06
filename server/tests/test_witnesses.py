@@ -180,13 +180,13 @@ async def test_ask_witness_reports_its_actual_crime_seen_and_catches_a_denial_by
     fake = FakeGame(branch="A")
     denial = "я ничего не брал"
     llm = lobart(
-        ("Ответ:", FakeStep("Хильда видела, а ты врёшь.", [
+        ("Witness report:", FakeStep("Хильда видела, а ты врёшь.", [
             ToolCall("catch_lie", {"said": denial, "seen": "С1"}, "catch"),
         ])),
         ("ничего", FakeStep("Хильда, ты видела, что он взял?", [
             ToolCall("ask_witness", {"who": "Хильду", "said": denial}, "ask"),
         ])),
-        hilda=[("спрашивает тебя", FakeStep("Я своими глазами видела, как он взял вещь."))],
+        hilda=[("asks you", FakeStep("Я своими глазами видела, как он взял вещь."))],
     )
     async with connected(fake) as link:
         w = World(link, fake, llm)
@@ -203,9 +203,9 @@ async def test_ask_witness_reports_its_actual_crime_seen_and_catches_a_denial_by
     caught = w.chronicle.facts("caught")[0]
     assert (caught["crime"], caught["witness"], caught["testimony"]) == ("C1", HILDA, testimony["id"])
     assert caught["how"].startswith("узнал со слов: Хильда")
-    reaction = next(c for c in llm.calls if "Ответ:" in str(c[1][-1].content))
+    reaction = next(c for c in llm.calls if "Witness report:" in str(c[1][-1].content))
     assert "С1: Хильда" in str(reaction[1][-2].content)
-    assert "видел собственными глазами" in str(reaction[1][-2].content)
+    assert "witnessed firsthand" in str(reaction[1][-2].content)
     assert "catch_lie" in [tool.name for tool in reaction[2]]
     assert w.dialogue.conversations[LOBART].intent.attitude == "wary"
 
@@ -327,9 +327,9 @@ async def test_testimony_preserves_witness_justification_for_only_its_exact_crim
 async def test_a_witness_called_over_tells_what_it_saw_and_the_lie_is_caught_by_its_word():
     fake = FakeGame(branch="A")
     llm = lobart(
-        ("Ответ:", CATCH),
+        ("Witness report:", CATCH),
         ("город", ASK_HILDA),
-        hilda=[("спрашивает тебя", FakeStep("Видела его утром на пастбище."))],
+        hilda=[("asks you", FakeStep("Видела его утром на пастбище."))],
     )
     async with connected(fake) as link:
         w = World(link, fake, llm)
@@ -343,11 +343,11 @@ async def test_a_witness_called_over_tells_what_it_saw_and_the_lie_is_caught_by_
     assert "ask_witness" in [t.name for t in first[2]]
     situation = str(first[1][-2].content)
     assert (
-        "Кого из знакомых можно расспросить о герое (ask_witness):\n- Хильда — рядом, в 9 м: окликнешь"
+        "Acquaintances you can ask about the hero (ask_witness):\n- Хильда — nearby, 9 m away: call them over"
         in situation
     )
-    assert "- Малет — в 40 м: дойдёшь и спросишь" in situation
-    assert "- Андре — далеко: спросишь при встрече (сегодня около 18:00)" in situation
+    assert "- Малет — 40 m away: walk over to ask" in situation
+    assert "- Андре — far away: ask at your next meeting (today around 18:00)" in situation
 
     t = w.chronicle.facts("testimony")[0]
     assert (t["npc"], t["witness"], t["said"], t["tier"]) == (LOBART, HILDA, "всё утро был в городе", "near")
@@ -360,28 +360,28 @@ async def test_a_witness_called_over_tells_what_it_saw_and_the_lie_is_caught_by_
     assert (HILDA, "go_to_npc", LOBART) in acts and (LOBART, "play_ani", None) in acts
     hilda = llm.others.calls[0]  # type: ignore[union-attr]
     cue = str(hilda[1][-1].content)
-    assert "Лобарт спрашивает тебя о герое: тот говорит «всё утро был в городе»" in cue
-    assert "Что ты видел сам: сегодня 08:10–08:30" in cue and hilda[2] == []
-    assert "доспех" not in cue  # he wore none: nothing for her to tell
+    assert "Лобарт asks you about the hero. The hero said «всё утро был в городе»" in cue
+    assert "What you saw: today 08:10–08:30" in cue and hilda[2] == []
+    assert "unarmored" not in cue  # he wore none: nothing for her to tell
     assert "Видела его утром на пастбище." in fake.said
 
     # Lobart's reaction: the answer is С1, catch_lie is offered for it
-    reaction = next(c for c in llm.calls if "Ответ:" in str(c[1][-1].content))
+    reaction = next(c for c in llm.calls if "Witness report:" in str(c[1][-1].content))
     assert "catch_lie" in [x.name for x in reaction[2]]
     assert (
-        "С1: Хильда, сегодня в 09:35, о его словах «всё утро был в городе»: героя видели сегодня 08:10–08:30"
+        "С1: Хильда, today at 09:35, on the claim «всё утро был в городе»: saw the hero today 08:10–08:30"
         in str(reaction[1][-2].content)
     )
     c = w.chronicle.facts("caught")[0]
     assert (c["npc"], c["said"], c["witness"], c["witness_name"]) == (LOBART, True, HILDA, "Хильда")
-    assert c["how"].startswith("узнал со слов: Хильда, сегодня в 09:35") and c["testimony"]
+    assert c["how"].startswith("узнал со слов: Хильда, today at 09:35") and c["testimony"]
     assert "он уже лгал тебе: «всё утро был в городе» — узнал со слов: Хильда" in (
         w.trust.situation(LOBART) or ""
     )
     assert w.dialogue.conversations[LOBART].intent.attitude == "wary"
     # Hilda remembers she was asked and what the hero claims
     assert any(
-        "тот говорит «всё утро был в городе»" in e.content
+        "The hero said «всё утро был в городе»" in e.content
         for e in w.dialogue.conversations[HILDA].memory.entries
     )
 
@@ -393,9 +393,9 @@ async def test_the_witness_called_aloud_speaks_only_from_its_testimony(wired, mo
     monkeypatch.setattr(gothic_ai.dialogue, "line_duration", lambda text: 0.2)
     fake = FakeGame(branch="A")
     llm = lobart(
-        ("Ответ:", CATCH),
+        ("Witness report:", CATCH),
         ("город", ASK_HILDA),
-        hilda=[("спрашивает тебя", FakeStep("Видела его утром на пастбище."))],
+        hilda=[("asks you", FakeStep("Видела его утром на пастбище."))],
     )
     async with connected(fake) as link:
         w = World(link, fake, llm)
@@ -420,26 +420,26 @@ async def test_the_witness_called_aloud_speaks_only_from_its_testimony(wired, mo
     if not wired:  # the floor alone gives her a turn to his question: what went wrong live
         assert answered
         return
-    assert not answered and len(cues) == 1 and "Лобарт спрашивает тебя о герое" in cues[0]
+    assert not answered and len(cues) == 1 and "Лобарт asks you about the hero" in cues[0]
     assert not w.witnesses.called(HILDA)  # the answer is in: she may answer him again
 
 
 async def test_a_witness_that_did_not_see_him_can_not_catch_him():
     fake = FakeGame(branch="A")
     llm = lobart(
-        ("Ответ:", CATCH), ("город", ASK_HILDA), hilda=[("спрашивает тебя", FakeStep("Не видала я его."))]
+        ("Witness report:", CATCH), ("город", ASK_HILDA), hilda=[("asks you", FakeStep("Не видала я его."))]
     )
     async with connected(fake) as link:
         w = World(link, fake, llm)
         w.dialogue.open(LOBART, "Лобарт")
         await w.dialogue.say_as_player(LOBART, LIE)
-        await _until(lambda: any("Ответ:" in str(c[1][-1].content) for c in llm.calls), 10)
+        await _until(lambda: any("Witness report:" in str(c[1][-1].content) for c in llm.calls), 10)
         await _until(lambda: not w.dialogue.speaking(LOBART), 5)
 
     t = w.chronicle.facts("testimony")[0]
     assert t["witness"] == HILDA and t["told"] == []
-    reaction = next(c for c in llm.calls if "Ответ:" in str(c[1][-1].content))
-    assert "героя не видели за сутки до того" in str(reaction[1][-1].content)
+    reaction = next(c for c in llm.calls if "Witness report:" in str(c[1][-1].content))
+    assert "did not see the hero in the preceding day" in str(reaction[1][-1].content)
     # it saw nothing: nothing to catch him with, the lie stands
     assert any(
         o.startswith("Отклонено: со слов: Хильда — героя не видели, уличить нечем.")
@@ -453,12 +453,16 @@ async def test_a_witness_that_did_not_see_him_can_not_catch_him():
     assert w.chronicle.facts("caught") == []
 
 
-@pytest.mark.parametrize("answer", [
-    "Подтверждаю: у героя есть поручение от меня.", "Отрицаю: герой мне солгал.",
+@pytest.mark.parametrize(("language", "said", "answer"), [
+    ("ru", "Хильда ждёт меня", "Подтверждаю: у героя есть поручение от меня."),
+    ("pl", "Hilda na mnie czeka", "Nie. Bohater mnie okłamał."),
 ])
-async def test_gate_claim_answer_uses_code_truth_and_survives_the_testimony_fact(answer):
+async def test_gate_claim_answer_uses_code_truth_and_survives_the_testimony_fact(
+    monkeypatch, language, said, answer,
+):
+    monkeypatch.setenv("GAME_LANG", language)
     fake = FakeGame(branch="A")
-    llm = lobart(hilda=[("спрашивает тебя", FakeStep(answer))])
+    llm = lobart(hilda=[("asks you", FakeStep(answer))])
     heard = []
 
     async def gate_claim(witness, asker, said):
@@ -472,7 +476,6 @@ async def test_gate_claim_answer_uses_code_truth_and_survives_the_testimony_fact
             "fact": "covered", "npc": HILDA, "deal": "cover-gate", "day": 1,
             "vouch": "Герой был со мной.",
         })
-        said = "Хильда ждёт меня"
         t = await w.witnesses._testify(None, LOBART, "Лобарт", HILDA, "Хильда", said, "near", 0)
         assert t is not None
         assert heard == [(HILDA, LOBART, said)]
@@ -480,10 +483,14 @@ async def test_gate_claim_answer_uses_code_truth_and_survives_the_testimony_fact
         fact = w.chronicle.facts("testimony")[0]
         assert WitnessTestimony.of(fact).gate_claim == answer
         assert answer in (w.witnesses.situation(LOBART) or "")
-        assert "героя не видели за сутки до того" not in w.witnesses._told(t)
+        assert "did not see the hero in the preceding day" not in w.witnesses._told(t)
         await w.witnesses._speak(w.dialogue.open(HILDA, "Хильда"), t)
-        cue = str(llm.others.calls[-1][1][-1].content)
-        assert answer in cue and "ложное заявление отрицай" in cue
+        instructions, messages, _ = llm.others.calls[-1]
+        spoken_language = {"ru": "Russian", "pl": "Polish"}[language]
+        assert f"Write every spoken line in {spoken_language}" in instructions
+        cue = str(messages[-1].content)
+        assert said in cue and answer in cue and "deny false claims" in cue
+        assert answer in fake.said
 
 
 async def test_gate_claim_is_checked_when_a_far_inquiry_reaches_the_named_witness():
@@ -640,18 +647,18 @@ async def test_whom_the_hero_names_to_ask_is_pointed_out_with_the_call_it_takes(
         def offered(phrase: str, role: str = "user") -> str:
             conv.trigger = Message(role, phrase)
             situation = w.witnesses.situation(LOBART) or ""
-            line = next((x for x in situation.splitlines() if x.startswith("Герой предлагает")), "")
+            line = next((x for x in situation.splitlines() if x.startswith("The hero suggests asking")), "")
             return line
 
         assert offered("Не веришь — спроси Андре, он подтвердит.") == (
-            "Герой предлагает расспросить: Андре. Решишь расспросить — вызови ask_witness: сказать «спрошу» "
-            "мало, без вызова ты не спросишь."
+            "The hero suggests asking: Андре. If you decide to ask, call ask_witness "
+            "to carry it out."
         )
-        assert offered("Спроси Малета или Хильду.").startswith("Герой предлагает расспросить: Хильда, Малет.")
+        assert offered("Спроси Малета или Хильду.").startswith("The hero suggests asking: Хильда, Малет.")
         vino = Candidate("BAU_952_VINO", "Вино", "near", 900.0, True)
         assert _named([vino], "Налей мне вино, хозяин.") == []  # the drink, not Вино
         assert _named([vino], "Спроси у Вино.") == [vino]
-        assert offered("[Андре спрашивает тебя о герое]", "developer") == ""  # not the hero's words
+        assert offered("[Андре asks you about the hero]", "developer") == ""  # not the hero's words
         w.witnesses._inquire(
             Inquiry("q", LOBART, "Лобарт", ANDRE, "Андре", "всё утро был в городе", AT_8, DAY + 18 * 60)
         )
@@ -718,9 +725,9 @@ async def test_a_far_witness_is_asked_at_their_meeting_and_the_answer_is_on_its_
             None,
         )
         assert (
-            out is not None and out.status == "accepted" and "при встрече (сегодня около 18:00)" in out.output
+            out is not None and out.status == "accepted" and "при встрече (today around 18:00)" in out.output
         )
-        assert "Ты собирался расспросить при встрече:\n- Андре" in (w.witnesses.situation(LOBART) or "")
+        assert "Pending questions for your next meeting:\n- Андре" in (w.witnesses.situation(LOBART) or "")
         # a load keeps the question
         again = Witnesses(link, w.dialogue, w.seen, w.desk, w.chronicle, StoryGuard(None))
         assert [q.witness for q in again.inquiries.values()] == [ANDRE]
@@ -735,7 +742,7 @@ async def test_a_far_witness_is_asked_at_their_meeting_and_the_answer_is_on_its_
         assert (t["witness"], t["tier"], t["id"]) == (ANDRE, "far", w.chronicle.facts("inquiry")[0]["id"])
         assert t["told"] and not w.witnesses.inquiries
         notes = [e.content for e in w.dialogue.conversations[LOBART].memory.entries]
-        assert any("Ты расспросил при встрече: Андре" in n for n in notes)
+        assert any("You asked at your meeting: Андре" in n for n in notes)
         # on its mind: it may come up to the hero about it, until it has spoken of it
         top = concerns.top(LOBART)
         assert (
@@ -752,7 +759,7 @@ async def test_a_far_witness_is_asked_at_their_meeting_and_the_answer_is_on_its_
 
 async def test_without_budget_the_witness_is_silent_and_the_answer_is_a_remark():
     fake = FakeGame(branch="A")
-    llm = lobart(("город", ASK_HILDA), hilda=[("спрашивает тебя", FakeStep("Видела."))])
+    llm = lobart(("город", ASK_HILDA), hilda=[("asks you", FakeStep("Видела."))])
     async with connected(fake) as link:
         w = World(link, fake, llm, budget=Budget(per_npc_per_min=0, total_per_min=0))
         w.seen.saw(hero_seen_by(HILDA, "Хильда", AT_8))
@@ -760,12 +767,14 @@ async def test_without_budget_the_witness_is_silent_and_the_answer_is_a_remark()
         w.dialogue.open(LOBART, "Лобарт")
         await w.dialogue.say_as_player(LOBART, LIE)
         await _until(lambda: w.chronicle.facts("testimony") != [], 10)
+        memory = w.dialogue.conversations[LOBART].memory
         await _until(
-            lambda: any("Ответ:" in e.content for e in w.dialogue.conversations[LOBART].memory.entries), 5
+            lambda: any("Witness report:" in e.content for e in memory.entries),
+            5,
         )
 
     assert llm.others.calls == []  # type: ignore[union-attr]
-    assert not any("Ответ:" in str(c[1][-1].content) for c in llm.calls)  # a remark, not a turn
+    assert not any("Witness report:" in str(c[1][-1].content) for c in llm.calls)  # a remark, not a turn
     assert w.chronicle.facts("testimony")[0]["told"]
 
 
@@ -786,7 +795,7 @@ def test_a_lie_told_by_a_witness_is_retold_so():
 
 async def test_the_asker_walks_to_a_witness_and_back():
     fake = FakeGame(branch="A")
-    llm = lobart(("Ответ:", CATCH), ("город", ASK_HILDA), hilda=[("спрашивает тебя", FakeStep("Видела."))])
+    llm = lobart(("Witness report:", CATCH), ("город", ASK_HILDA), hilda=[("asks you", FakeStep("Видела."))])
     async with connected(fake) as link:
         w = World(link, fake, llm)
         fake.npc_states[HILDA]["distance"] = 3000  # 30 m: a walk away
@@ -808,7 +817,7 @@ async def test_the_asker_walks_to_a_witness_and_back():
 async def test_a_witness_cut_off_by_the_hero_still_gets_its_answer_to_the_asker():
     fake = FakeGame(branch="A")
     slow = FakeStep("Видела его утром на пастбище, у самых ворот, с утра пораньше, а потом ещё раз у реки.")
-    llm = lobart(("Ответ:", CATCH), ("город", ASK_HILDA), hilda=[("спрашивает тебя", slow)])
+    llm = lobart(("Witness report:", CATCH), ("город", ASK_HILDA), hilda=[("asks you", slow)])
     async with connected(fake) as link:
         w = World(link, fake, llm)
         for t in range(AT_8, AT_8 + 11, 5):
@@ -839,9 +848,10 @@ async def test_the_answer_waits_for_the_askers_turn_under_way_and_keeps_catch_li
 
     fake = FakeGame(branch="A")
     saw = FakeStep("Видела его утром на пастбище.")
-    hilda = ClaimScript([("спрашивает тебя", saw)], [], "Ну.", only="Хильда")
+    hilda = ClaimScript([("asks you", saw)], [], "Ну.", only="Хильда")
     llm = Thinks(
-        [("Ответ:", CATCH), ("Малет кричит", FakeStep("Погоди, Малет.")), ("город", FakeStep("Хм."))],
+        [("Witness report:", CATCH), ("Малет кричит", FakeStep("Погоди, Малет.")),
+         ("город", FakeStep("Хм."))],
         [], "Ну?", only="Лобарт", others=hilda,
     )
     async with connected(fake) as link:
@@ -867,10 +877,10 @@ async def test_the_answer_waits_for_the_askers_turn_under_way_and_keeps_catch_li
 
     assert success and not text
     cues = [str(call[1][-1].content) for call in llm.calls]
-    reaction = next(i for i, cue in enumerate(cues) if "Ответ:" in cue)
+    reaction = next(i for i, cue in enumerate(cues) if "Witness report:" in cue)
     assert reaction > next(i for i, cue in enumerate(cues) if "Малет кричит" in cue)
     assert "catch_lie" in [x.name for x in llm.calls[reaction][2]]
-    assert "вызовом catch_lie" in cues[reaction]
+    assert "use catch_lie" in cues[reaction]
     # it must decide by a call: catch_lie, or set_intent if it believes him
     assert {"npc": LOBART, "tools": ("catch_lie", "set_intent"), "kind": "witness", "act": True} in turns
     assert not w.witnesses.asking(LOBART)  # the answer is in: group.py may give him answer turns again

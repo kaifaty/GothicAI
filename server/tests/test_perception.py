@@ -78,21 +78,23 @@ def test_lobart_sees_whom_it_knows_by_name_and_strangers_by_their_look():
     assert sight.place == "You are outdoors, at waypoint NW_FARM1_OUT_01. You stand with arms crossed."
     # the hero in militia armor, to one that does not know him, is a militiaman
     assert sight.hero == (
-        "Герой в 4 м, смотрит на тебя: ты его не знаешь, по виду ополченец; на нём: Лёгкий доспех ополчения."
+        "The hero is 4 m away, looking at you: you do not know him, he looks like a militiaman; "
+        "wearing: Лёгкий доспех ополчения."
     )
     assert sight.people == (
-        "Видишь: Хильда (id BAU_951_HILDA; 6 м), готовит у котла; незнакомец, по виду наёмник "
-        "(id SLD_800_X; 15 м), оружие наголо; Волк (id WOLF; 18 м), бежит; "
-        "тело: Малет (id BAU_954_MALETH; 10 м)."
+        "You see: Хильда (id BAU_951_HILDA; 6 m), activity: cook at the cauldron; a stranger who "
+        "looks like a mercenary "
+        "(id SLD_800_X; 15 m), a weapon drawn; Волк (id WOLF; 18 m), running; "
+        "body: Малет (id BAU_954_MALETH; 10 m)."
     )
 
 
 def test_the_hero_it_knows_and_the_hero_it_only_hears():
     known = desk([lobarts_view()], knows_hero=True).sight(LOBART)
-    assert known is not None and known.hero is not None and "не знаешь" not in known.hero
+    assert known is not None and known.hero is not None and "do not know" not in known.hero
     unseen = lobarts_view(look("PLAYER", "Я", 9, seen=False))
     sight = desk([unseen]).sight(LOBART)
-    assert sight is not None and sight.hero == "Героя ты сейчас не видишь, но слышишь: он в 9 м."
+    assert sight is not None and sight.hero == "You cannot see the hero, but you hear him 9 m away."
 
 
 def test_the_view_replaces_the_omniscient_lines_of_the_situation():
@@ -102,18 +104,19 @@ def test_the_view_replaces_the_omniscient_lines_of_the_situation():
     text = render_situation(snap, None, sight)
     assert "Nearby:" not in text and "The hero is a commoner" not in text
     assert "Your waypoint is" not in text.split("\n")[1]
-    assert "Видишь: Хильда" in text and text.split("\n")[1].endswith(", morning.")
+    assert "You see: Хильда" in text and text.split("\n")[1].endswith(", morning.")
     assert "Your inventory:" in text  # what it has, as before
     # a free npc nobody asked a snapshot of: what it sees is all there is
-    assert "Видишь: Хильда" in render_situation(None, None, sight)
+    assert "You see: Хильда" in render_situation(None, None, sight)
 
 
 def test_look_tells_only_what_is_seen():
     d = desk([lobarts_view()])
-    assert d.look(LOBART, "герой") == ("Герой, 4 м: на нём: Лёгкий доспех ополчения.")
-    assert d.look(LOBART, "Хильда").startswith("Хильда, 6 м: готовит у котла; без доспеха")
-    assert d.look(LOBART, "незнакомец, по виду наёмник").startswith("незнакомец, по виду наёмник, 15 м")
-    assert d.look(LOBART, "Вино") == "Не видно: Вино."
+    assert d.look(LOBART, "герой") == ("The hero, 4 m: wearing: Лёгкий доспех ополчения.")
+    assert d.look(LOBART, "Хильда").startswith("Хильда, 6 m: activity: cook at the cauldron; unarmored")
+    stranger = "a stranger who looks like a mercenary"
+    assert d.look(LOBART, stranger).startswith(f"{stranger}, 15 m")
+    assert d.look(LOBART, "Вино") == "Out of sight: Вино."
 
 
 def test_english_lines_for_the_behavioral_model_danger_first():
@@ -160,20 +163,21 @@ async def test_in_a_turn_the_npc_sees_and_can_look_closer():
         await _until(lambda: perception.view(LOBART) is not None)
 
     situation = str(llm.calls[0][1][-2].content)
-    assert "ты его не знаешь, по виду ополченец" in situation and "Видишь: Хильда" not in situation  # no ties
+    assert "you do not know him, he looks like a militiaman" in situation
+    assert "You see: Хильда" not in situation  # no ties
     assert "look" in [t.name for t in llm.calls[0][2]]
     assert "take_item" not in [t.name for t in llm.calls[0][2]]  # nothing on the ground
     result = next(i for i in llm.calls[1][1] if isinstance(i, ToolResult))
-    assert result.output.startswith("Герой, 4 м")
+    assert result.output.startswith("The hero, 4 m")
 
 
 def test_a_herd_is_told_once_and_creatures_draw_no_weapons():
     sheep = [look("SHEEP", "Овца", m, kind="monster", guild=40, weapon="fists") for m in (6, 9, 14)]
     sight = desk([lobarts_view(None, *sheep)]).sight(LOBART)
-    assert sight is not None and sight.people == "Видишь: Овца ×3 (id SHEEP; 6–14 м)."
+    assert sight is not None and sight.people == "You see: Овца ×3 (id SHEEP; 6–14 m)."
     bare = lobarts_view(look("PLAYER", "Я", 3, seen=True))
     sight = desk([bare]).sight(LOBART)
-    assert sight is not None and sight.hero == "Герой в 3 м: ты его не знаешь; без доспеха."
+    assert sight is not None and sight.hero == "The hero is 3 m away: you do not know him; unarmored."
 
 
 def test_the_dead_are_told_by_who_they_were():
@@ -187,12 +191,13 @@ def test_the_dead_are_told_by_who_they_were():
     )])  # fmt: skip
     sight = d.sight(LOBART)
     assert sight is not None and sight.people == (
-        "Видишь: Волк (id WOLF_1; 12 м, перед героем), враг тебе; туша: Волк ×2 (id WOLF_2; 6–9 м); "
-        "тело: незнакомец, по виду бандит (id BDT_1; 7 м)."
+        "You see: Волк (id WOLF_1; 12 m, ahead of the hero), hostile to you; carcass: Волк ×2 "
+        "(id WOLF_2; 6–9 m); "
+        "body: a stranger who looks like a bandit (id BDT_1; 7 m)."
     )
-    assert sight.targets["WOLF_2"] == "туша: Волк, 6 м"  # its intent may point to it
-    assert d.look(LOBART, "мёртвый волк").startswith("туша: Волк, 6 м: мёртв")
-    assert d.look(LOBART, "волк").startswith("Волк, 12 м")
+    assert sight.targets["WOLF_2"] == "carcass: Волк, 6 m"  # its intent may point to it
+    assert d.look(LOBART, "мёртвый волк").startswith("carcass: Волк, 6 m: activity: dead")
+    assert d.look(LOBART, "волк").startswith("Волк, 12 m")
     assert d.english(LOBART)[2:] == (  # the live wolf first, then the nearest of the dead
         "A dead Волк lies 6 m away, left of the hero.",
         "The body of a stranger who looks like a bandit lies 7 m away.",
@@ -222,9 +227,10 @@ def test_where_each_is_from_the_hero_and_who_is_an_enemy():
     sight = d.sight(CAVALORN)
     assert sight is not None
     assert sight.people == (
-        "Видишь: незнакомец, по виду бандит (id BDT_1015_BANDIT_L; 7 м, перед героем), враждует с героем; "
-        "незнакомец, по виду бандит (id BDT_1014_BANDIT_L; 10 м, слева от героя, сбоку или у тебя за "
-        "спиной), враг тебе, сидит у костра."
+        "You see: a stranger who looks like a bandit (id BDT_1015_BANDIT_L; 7 m, ahead of the "
+        "hero), hostile to the hero; "
+        "a stranger who looks like a bandit (id BDT_1014_BANDIT_L; 10 m, left of the hero, beside or behind "
+        "you), hostile to you, activity: sit at the campfire."
     )
     english = " ".join(d.english(CAVALORN))
     assert "hostile to you, left of the hero" not in english  # the order: where, then what
@@ -235,11 +241,13 @@ def test_where_each_is_from_the_hero_and_who_is_an_enemy():
 def test_whom_the_hero_looks_at():
     sight = desk([cavalorns_view(brago(), focus=BRAGO)]).sight(CAVALORN)
     assert sight is not None and sight.hero is not None
-    assert sight.hero.endswith("Герой смотрит на: незнакомец, по виду бандит (id BDT_1014_BANDIT_L).")
+    assert sight.hero.endswith(
+        "The hero is looking at: a stranger who looks like a bandit (id BDT_1014_BANDIT_L)."
+    )
     # one it does not see: still a target, the hero points at him
     sight = desk([cavalorns_view(focus=BANDIT)]).sight(CAVALORN)
-    assert sight is not None and sight.targets[BANDIT] == "на него смотрит герой"
-    assert "кого-то, кого ты не видишь (id BDT_1015_BANDIT_L)" in (sight.hero or "")
+    assert sight is not None and sight.targets[BANDIT] == "the hero is looking at them"
+    assert "someone you cannot see (id BDT_1015_BANDIT_L)" in (sight.hero or "")
 
 
 def test_its_intent_points_only_to_whom_it_sees_or_saw_a_moment_ago():
@@ -249,8 +257,8 @@ def test_its_intent_points_only_to_whom_it_sees_or_saw_a_moment_ago():
     d._store(NpcView.model_validate(cavalorns_view()))  # it turned away: Brago out of sight
     sight = d.sight(CAVALORN)
     assert sight is not None and sight.targets == {
-        "PLAYER": "герой",
-        BRAGO: "незнакомец, по виду бандит, видел только что",
+        "PLAYER": "the hero",
+        BRAGO: "a stranger who looks like a bandit, just seen",
     }
     fight = Intent("fight", BRAGO, "friendly")
     assert check_intent(fight, None, sight.targets)[0] == fight
@@ -259,11 +267,11 @@ def test_its_intent_points_only_to_whom_it_sees_or_saw_a_moment_ago():
     clock.t += RECENT_S
     d._store(NpcView.model_validate(cavalorns_view()))
     sight = d.sight(CAVALORN)
-    assert sight is not None and sight.targets == {"PLAYER": "герой"}
+    assert sight is not None and sight.targets == {"PLAYER": "the hero"}
     # what it saw lately stays a target (step M2: sightings.py): «там бандиты, разберись»
-    d.remembered = lambda npc: {BRAGO: "незнакомец, по виду бандит, видел 20 минут назад — в пещере бандитов"}
+    d.remembered = lambda npc: {BRAGO: "a bandit last seen inside the bandits' cave"}
     sight = d.sight(CAVALORN)
-    assert sight is not None and sight.targets[BRAGO].endswith("видел 20 минут назад — в пещере бандитов")
+    assert sight is not None and sight.targets[BRAGO].endswith("inside the bandits' cave")
 
 
 LETTER = "ITWR_SATURASFIRSTMESSAGE_ADDON_SEALED"
@@ -292,8 +300,8 @@ def test_things_lying_about():
     view = {**lobarts_view(), "items": [letter(), herbs]}
     sight = desk([view]).sight(LOBART)
     assert sight is not None and sight.ground == (
-        f"На земле: Запечатанное послание ({LETTER}; 2 м, у ног героя); "
-        "Лечебная трава ×3 (ITPL_HEALTH_HERB_01; 8 м, слева от героя)."
+        f"On the ground: Запечатанное послание ({LETTER}; 2 m, at the hero's feet); "
+        "Лечебная трава ×3 (ITPL_HEALTH_HERB_01; 8 m, left of the hero)."
     )
     assert set(sight.things) == {LETTER, "ITPL_HEALTH_HERB_01"}
     assert sight.ground in render_situation(None, None, sight)
@@ -304,7 +312,7 @@ def test_things_lying_about():
     assert (
         nothing is not None
         and nothing.ground is None
-        and "На земле" not in render_situation(None, None, nothing)
+        and "On the ground" not in render_situation(None, None, nothing)
     )
 
 
@@ -333,8 +341,9 @@ def test_visible_physical_traces_in_both_world_picture_paths():
     perception = desk([view])
     sight = perception.sight(LOBART)
     assert sight is not None and sight.traces == (
-        "Следы: сдвинутый предмет: Стол (5 м, у точки NW_FARM1_OUT_02, слева от героя, давность 17 мин); "
-        "застрявшая стрела: Стена (3 м, у точки NW_FARM1_OUT_02, перед героем, давность 2 мин)."
+        "Physical traces: displaced object: Стол (5 m, at waypoint NW_FARM1_OUT_02, left of the "
+        "hero, age: 17 min); "
+        "stuck arrow: Стена (3 m, at waypoint NW_FARM1_OUT_02, ahead of the hero, age: 2 min)."
     )
     snap = NpcSnapshot.model_validate(FakeGame().snapshot(LOBART))
     for snapshot in (None, snap):
@@ -363,10 +372,10 @@ def test_broken_trace_world_picture_names_the_remains_without_a_culprit(age):
     ]}])
     sight = perception.sight(LOBART)
     assert sight is not None
-    age_words = f"{age} мин" if age is not None else "неизвестна"
+    age_words = f"age: {age} min" if age is not None else "age unknown"
     assert sight.traces == (
-        "Следы: обломки ящика (5 м, у точки NW_FARM1_OUT_02, слева от героя, "
-        f"давность {age_words})."
+        "Physical traces: обломки ящика (5 m, at waypoint NW_FARM1_OUT_02, left of the hero, "
+        f"{age_words})."
     )
     assert sight.traces in render_situation(None, None, sight)
     english_age = f"age {age} game minutes" if age is not None else "age unknown"
@@ -451,7 +460,7 @@ async def test_the_full_view_refreshes_the_turns_dynamic_tools(mode):
         )
 
     assert herb not in quick.calls[0][1][-2].content
-    assert "На земле: Лечебная трава (ITPL_HEALTH_HERB_01; 7 м)." in llm.calls[0][1][-2].content
+    assert "On the ground: Лечебная трава (ITPL_HEALTH_HERB_01; 7 m)." in llm.calls[0][1][-2].content
     assert "take_item" in {t.name for t in llm.calls[0][2]}  # allowed, not just the tool registry
     assert len(llm.calls) == 1
     assert [(m["action"], m["args"]) for m in fake.received if m["type"] == "action"] == [
@@ -527,7 +536,7 @@ async def test_ground_and_take_item_use_the_same_turn_view(view_change, requeste
             await _until(lambda: any("поднял" in m.content for m in conv.history if m.role == "developer"))
 
     situation = llm.calls[0][1][-2].content
-    assert "На земле: Лечебная трава (ITPL_HEALTH_HERB_01; 7 м, перед героем)." in situation
+    assert "On the ground: Лечебная трава (ITPL_HEALTH_HERB_01; 7 m, ahead of the hero)." in situation
     assert "ITPL_MUSHROOM_01" not in situation
     acts = [(m["action"], m["args"]) for m in fake.received if m["type"] == "action"]
     if requested == herb:

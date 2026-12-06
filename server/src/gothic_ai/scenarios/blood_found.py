@@ -240,7 +240,7 @@ async def blood_found(
             (
                 row
                 for row in (sightings.situation(LOBART) or "").splitlines()
-                if "кровь" in row and "здесь кого-то ранили" in row and "герой" in row
+                if "blood" in row and "someone was hurt here" in row and "the hero" in row
             ),
             "",
         )
@@ -272,7 +272,7 @@ async def blood_found(
             (
                 row
                 for row in (sightings.situation(LOBART) or "").splitlines()
-                if "кровь" in row and "кто и кого — не знаешь" in row
+                if "blood" in row and "you do not know who was involved" in row
             ),
             "",
         )
