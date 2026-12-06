@@ -480,9 +480,13 @@ def check_ground(A: State, B: State, region, tol: float, cell: float = 1.0):
             'chunks': sorted(rows.values(), key=lambda w: w['chunk'])}
 
 
-def check_objects(base: Path, world: str, content: Path | None, A: State, B: State, region):
-    vobs, layers = census.load_vobs(base, world, content)
-    base_vobs, _ = census.load_vobs(base, world, None)
+def check_objects(base: Path, world: str, content: Path | None, A: State, B: State, region,
+                  vobs_data=None):
+    if vobs_data is None:
+        vobs, layers = census.load_vobs(base, world, content)
+        base_vobs, _ = census.load_vobs(base, world, None)
+    else:
+        vobs, layers, base_vobs = vobs_data
     base_pos = {v.id: v.position for v in base_vobs if v.id is not None}
     pos = np.array([v.position for v in vobs], np.float64).reshape(-1, 3) / 100.0
     chunks = chunk_of(pos[:, 0], pos[:, 2])
@@ -530,13 +534,25 @@ def walk_check(base: Path, world: str, content: Path | None, region=None, path_t
                ground_tol: float = 0.30) -> dict:
     t0, c0 = time.time(), time.process_time()
     net = read_waynet(base, world)
+    vobs, layers = census.load_vobs(base, world, content)
+    base_vobs, _ = census.load_vobs(base, world, None)
     load = None
+    load_a = None
     if region is not None:      # the region, and every chunk an edge taken by the region passes, with a ring
         sc = net.sample_chunks()
         taken = np.repeat(net.edges_in(region), np.diff(net.seg))
         load = ring(set(region) | {(int(x), int(z)) for x, z in np.unique(sc[taken], axis=0)})
+        base_pos = {v.id: v.position for v in base_vobs if v.id is not None}
+        orig_chunks: set[tuple[int, int]] = set()
+        for v in vobs:
+            if v.id is not None and v.id in base_pos and census.vob_chunk(v) in region:
+                orig = (int(math.floor(base_pos[v.id][0] / (census.CHUNK_M * 100))),
+                        int(math.floor(base_pos[v.id][2] / (census.CHUNK_M * 100))))
+                if orig not in load:
+                    orig_chunks.add(orig)
+        load_a = load | ring(orig_chunks) if orig_chunks else load
     sea = census.sea_level(base, world)
-    A = load_state(base, world, None, load, sea)
+    A = load_state(base, world, None, load_a, sea)
     B = load_state(base, world, content, load, sea)
     changed = {f.coords for f in B.mesh.files if f.from_content and (region is None or f.coords in region)}
     R = {'world': world, 'base': str(base), 'content': str(content) if content else None,
@@ -549,7 +565,7 @@ def walk_check(base: Path, world: str, content: Path | None, region=None, path_t
     R['waypoints'], grounds = check_waypoints(net, A, B, region, path_tol)
     R['edges'] = check_edges(net, grounds, A, B, region, path_tol)
     R['ground'] = check_ground(A, B, region, ground_tol)
-    R['objects'] = check_objects(base, world, content, A, B, region)
+    R['objects'] = check_objects(base, world, content, A, B, region, vobs_data=(vobs, layers, base_vobs))
     R['slope_histogram'] = slope_histogram(A, B, changed)
     w, e, g = R['waypoints'], R['edges'], R['ground']
     R['failures'] = {'waypoints_over_tolerance': len(w['over_tolerance']),
@@ -710,9 +726,11 @@ def main(argv=None) -> int:
         a.out.mkdir(parents=True, exist_ok=True)
         (a.out / f'{a.world}_walk.md').write_text(text)
         (a.out / f'{a.world}_walk.json').write_text(json.dumps(R, indent=1, default=float))
+        applied_move_layers = [L['file'] for L in R['objects']['vob_layers'] if not L['rejected'] and L['moved']]
         (a.out / f'{a.world}_walk_objects.json').write_text(json.dumps(
             {'world': a.world, 'base': R['base'], 'content': R['content'],
-             'tolerance_m': OBJECT_TOLERANCE_M, 'objects': R['objects']['moved']}, indent=1))
+             'tolerance_m': OBJECT_TOLERANCE_M, 'applied_move_layers': applied_move_layers,
+             'objects': R['objects']['moved']}, indent=1))
     return 0 if R['passed'] else 1
 
 

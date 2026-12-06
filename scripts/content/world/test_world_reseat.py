@@ -288,6 +288,68 @@ def test_dry_run_and_report_output(tmp_path, capsys):
     assert 'dry-run (not written)' in capsys.readouterr().out
 
 
+def test_partial_region_update_preserves_existing_moves_outside_region(tmp_path):
+    # Two chunks: 0_0 (x 0..64 m) with id 10, and 2_0 (x 128..192 m) with id 20.
+    base = make_world(tmp_path / 'base', {
+        '0_0': [square(0, 0, 16, y=0.0)],
+        '2_0': [square(128, 0, 16, y=0.0)],
+    })
+    waynet(base)
+    vobs = [
+        make_vob(10, 'NW_NATURE_TANNE_75P.3DS', (500.0, 0.0, 500.0)),
+        make_vob(20, 'NW_NATURE_TANNE_75P.3DS', (13300.0, 0.0, 500.0)),
+    ]
+    (base / 'worlds' / 'TEST' / 'vobs.json').write_text(json.dumps({'format': 1, 'vobs': vobs}))
+    content = tmp_path / 'content'
+    chunk(content / 'worlds' / 'TEST' / 'chunks' / '0_0.glb', square(0, 0, 16, y=0.20))
+    chunk(content / 'worlds' / 'TEST' / 'chunks' / '2_0.glb', square(128, 0, 16, y=0.35))
+
+    # First run covers whole world -> writes both id 10 and id 20.
+    assert reseat.main(['TEST', '--base', str(base), '--content', str(content)]) == 0
+    layer_file = content / 'worlds' / 'TEST' / 'vobs.d' / 'reseat.json'
+    assert {m['id']: m['position'][1] for m in json.loads(layer_file.read_text())['move']} == {10: 20.0, 20: 35.0}
+
+    # Edit only chunk 0_0 further to +0.40 m and update only --chunks 0_0.
+    chunk(content / 'worlds' / 'TEST' / 'chunks' / '0_0.glb', square(0, 0, 16, y=0.40))
+    rep_dir = tmp_path / 'rep'
+    assert reseat.main(['TEST', '--base', str(base), '--content', str(content),
+                        '--chunks', '0_0', '--report', str(rep_dir)]) == 0
+    # id 10 is updated to 40 cm AND id 20 (outside 0_0) is preserved at 35 cm!
+    assert {m['id']: m['position'][1] for m in json.loads(layer_file.read_text())['move']} == {10: 40.0, 20: 35.0}
+    rep = json.loads((rep_dir / 'TEST_reseat.json').read_text())
+    assert (rep['moved_count'], rep['retained_count'], rep['total_layer_moves']) == (1, 1, 2)
+
+
+def test_objects_report_generated_with_target_layer_applied_is_rejected(tmp_path):
+    base = build_base(tmp_path / 'base', [make_vob(7, 'NW_NATURE_TANNE_75P.3DS', (1050.0, -10.0, 350.0))])
+    content = tmp_path / 'content'
+    chunk(content / 'worlds' / 'TEST' / 'chunks' / '0_0.glb', *tiles(raised({(10, 3)}, 0.20)))
+
+    # Apply reseat.json first.
+    assert reseat.main(['TEST', '--base', str(base), '--content', str(content)]) == 0
+    layer_file = content / 'worlds' / 'TEST' / 'vobs.d' / 'reseat.json'
+    before_bytes = layer_file.read_bytes()
+
+    # Now rerun walk_check (which sees id 7 already re-seated and records applied_move_layers=['reseat.json']).
+    walk_out = tmp_path / 'walk_after'
+    assert walk.main(['TEST', '--base', str(base), '--content', str(content), '--out', str(walk_out)]) == 0
+    fresh_objects = walk_out / 'TEST_walk_objects.json'
+    doc = json.loads(fresh_objects.read_text())
+    assert doc['objects'] == [] and doc['applied_move_layers'] == ['reseat.json']
+
+    # Passing that fresh report back into reseat must fail instead of wiping reseat.json!
+    with pytest.raises(ValueError, match='already applied'):
+        reseat.plan_reseat(base, 'TEST', content, objects_path=fresh_objects)
+    assert layer_file.read_bytes() == before_bytes
+
+    # Even a legacy report without applied_move_layers is rejected when overwriting an existing non-empty layer.
+    doc.pop('applied_move_layers')
+    legacy_objects = tmp_path / 'legacy_objects.json'
+    legacy_objects.write_text(json.dumps(doc))
+    with pytest.raises(ValueError, match='already has 1 moves'):
+        reseat.plan_reseat(base, 'TEST', content, objects_path=legacy_objects)
+
+
 def test_real_newworld_chunk_reseat_verified_by_content_convert(tmp_path):
     try:
         base = reseat.census.resolve_base(None)

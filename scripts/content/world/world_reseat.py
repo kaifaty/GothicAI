@@ -418,7 +418,7 @@ def _candidates_from_objects(
     objects_path: Path,
     world: str,
     region: set[tuple[int, int]] | None,
-) -> list[dict]:
+) -> tuple[list[dict], dict]:
     doc = json.loads(objects_path.read_text(encoding='utf-8'))
     if doc.get('world') and doc['world'] != world:
         raise ValueError(f'{objects_path}: objects file is for {doc["world"]}, expected {world}')
@@ -426,7 +426,18 @@ def _candidates_from_objects(
     if region is not None:
         names = {walk.chunk_name(c) for c in region}
         rows = [o for o in rows if o.get('chunk') in names]
-    return rows
+    return rows, doc
+
+
+def _read_existing_moves(path: Path | None) -> list[dict]:
+    if path is None or not path.is_file():
+        return []
+    try:
+        doc = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return []
+    moves = doc.get('move')
+    return list(moves) if isinstance(moves, list) else []
 
 
 # --- Core reseat planner
@@ -439,18 +450,45 @@ def plan_reseat(
     region: set[tuple[int, int]] | None = None,
     objects_path: Path | None = None,
     target_layer_name: str | None = DEFAULT_LAYER,
+    existing_layer_path: Path | None = None,
     tolerance_m: float = DEFAULT_TOLERANCE_M,
     max_shift_m: float = DEFAULT_MAX_SHIFT_M,
     movable_csv: Path = MOVABLE_VOBS_CSV,
 ) -> tuple[dict, dict]:
     """Compute the vob layer JSON dict and a detailed report dict.
 
-    Returns `(layer_doc, report)`. Does not write any files.
+    Returns `(layer_doc, report)`. Does not write any files. When `region` is given and an existing target layer
+    already holds moves outside `region`, those out-of-region moves are preserved (provided their base IDs remain
+    active and untouched by earlier layers).
     """
     t0 = time.time()
     if objects_path is None and content is None:
         raise ValueError('either --content or --objects is required')
-    pre_candidates = _candidates_from_objects(objects_path, world, region) if objects_path is not None else None
+    if existing_layer_path is None and content is not None and target_layer_name is not None:
+        existing_layer_path = content / 'worlds' / world / 'vobs.d' / target_layer_name
+    existing_moves = _read_existing_moves(existing_layer_path)
+
+    pre_candidates: list[dict] | None = None
+    if objects_path is not None:
+        pre_candidates, objects_doc = _candidates_from_objects(objects_path, world, region)
+        applied_layers = objects_doc.get('applied_move_layers')
+        if target_layer_name is not None and isinstance(applied_layers, list) and target_layer_name in applied_layers:
+            raise ValueError(
+                f'{objects_path}: walk report was generated with layer {target_layer_name!r} already applied; '
+                f'run world_reseat.py directly against --content for idempotent re-seating, or regenerate the '
+                f'walk report without {target_layer_name!r}'
+            )
+        if (applied_layers is None and existing_moves and content is not None
+                and existing_layer_path is not None
+                and existing_layer_path.parent.resolve() == (content / 'worlds' / world / 'vobs.d').resolve()
+                and objects_doc.get('content') is not None
+                and Path(objects_doc['content']).resolve() == content.resolve()):
+            raise ValueError(
+                f'{objects_path}: target layer {existing_layer_path.name!r} already has {len(existing_moves)} '
+                f'moves in {content}; run world_reseat.py directly against --content instead of a report that '
+                f'may already reflect it'
+            )
+
     rules = load_movable_rules(movable_csv)
     by_id, removed, moved_by_earlier, added, layers = load_vob_state(base, world, content, target_layer_name)
 
@@ -547,6 +585,22 @@ def plan_reseat(
             'rotation_orthonormalized': orthonormalized,
         })
 
+    retained_count = 0
+    if region is not None and existing_moves:
+        new_ids = {m['id'] for m in moves}
+        for entry in existing_moves:
+            vid = entry.get('id')
+            if (not isinstance(vid, int) or isinstance(vid, bool) or vid in new_ids
+                    or vid in removed or vid in moved_by_earlier):
+                continue
+            node = by_id.get(vid)
+            if node is None:
+                continue
+            if _chunk_of_pos(node.position) not in region:
+                moves.append(entry)
+                new_ids.add(vid)
+                retained_count += 1
+
     moves.sort(key=lambda m: m['id'])
     moved_rows.sort(key=lambda row: (-abs(row['change_m']), row['id']))
     skipped_rows.sort(key=lambda row: (row['reason'], -(abs(row['change_m']) if row['change_m'] is not None else 1e9),
@@ -567,7 +621,9 @@ def plan_reseat(
             'max_shift_m': max_shift_m if math.isfinite(max_shift_m) and max_shift_m > 0 else None,
         },
         'inspected': inspected,
-        'moved_count': len(moves),
+        'moved_count': len(moved_rows),
+        'retained_count': retained_count,
+        'total_layer_moves': len(moves),
         'skipped_count': len(skipped_rows),
         'skipped_by_reason': dict(sorted(reasons.items())),
         'moved': moved_rows,
@@ -626,8 +682,9 @@ def markdown(R: dict, layer_path: Path | None = None, dry_run: bool = False) -> 
         out.append(f'Layer `{layer_path}` ({status}).')
     lim = R['limits']
     max_s = f'{lim["max_shift_m"]} m' if lim['max_shift_m'] is not None else 'none'
+    retained_note = f', retained outside region {R["retained_count"]:,}' if R.get('retained_count') else ''
     out.append(f'Limits: tolerance {lim["tolerance_m"]} m, max shift {max_s}. '
-               f'Inspected {R["inspected"]:,}; **moved {R["moved_count"]:,}**, '
+               f'Inspected {R["inspected"]:,}; **moved {R["moved_count"]:,}**{retained_note}, '
                f'skipped {R["skipped_count"]:,}.\n')
 
     if R['moved']:
@@ -720,6 +777,7 @@ def main(argv=None) -> int:
         region=region,
         objects_path=a.objects,
         target_layer_name=layer_path.name,
+        existing_layer_path=layer_path,
         tolerance_m=a.tolerance,
         max_shift_m=a.max_shift,
     )
