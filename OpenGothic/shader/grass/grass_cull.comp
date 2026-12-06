@@ -100,10 +100,10 @@ uint classifyBlade(const Draw draw, const uvec4 b) {
                           : (flora ? grassFloraMaxWidth(draw.kind) : grassBladeWidth(b, draw.shape));
   const float halfWidth = GrassCullHalfWidthScale*max(width*widen, thin);
   // All links, including those of an ear, clamp the tilt tangent to 2.4. Their total horizontal
-  // reach is bounded under any wind. Plain blades can shift up to 7.5 cm XZ / 5 cm Y in micro-rosettes;
-  // ears and 3D flora cards can extend vertically and horizontally.
-  const float rosPadXZ = draw.kind <= 1u ? 8.0 : 0.0;
-  const float rosPadY  = draw.kind <= 1u ? 5.0 : 0.0;
+  // reach is bounded under any wind. Plain blades can shift up to 7.5 cm XZ / 5 cm Y in micro-rosettes
+  // plus 5.6 cm XZ / 4 cm Y in 3x/2x GPU clump folding; ears and 3D flora cards extend vertically too.
+  const float rosPadXZ = draw.kind <= 1u ? 14.0 : 0.0;
+  const float rosPadY  = draw.kind <= 1u ? 7.0 : 0.0;
   const float reach = GrassCullHorizontalReach*height + halfWidth + rosPadXZ;
   const vec3 extent = vec3(reach, (ear || flora) ? halfWidth : rosPadY, reach);
   vec3 lo = root - extent;

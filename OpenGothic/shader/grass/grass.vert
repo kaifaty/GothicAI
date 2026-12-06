@@ -54,7 +54,7 @@ layout(location = 3) out vec3 outPrevStatic; // as Varyings of materials_common.
 layout(location = 4) out vec3 outPrevDelta;
 layout(location = 5) out vec3 outRoot;       // on a ground with its own layers: the sward under the root
 #if defined(GRASS_PLAIN)
-layout(location = 6) out vec4  outBlade;     // x: atlas U (4 strips), y: t along blade, z: side (-0.5..+0.5), w: tex weight
+layout(location = 6) out vec4  outBlade;     // x: side*uvW (projective), y: t along blade, z: uvW, w: stripIdx+1 (0=procedural)
 #else
 layout(location = 6) out vec4  outEar;       // ear/procedural flora, or 3D flora atlas (x=U, y=V, z=2.0, w=species)
 #endif
@@ -137,12 +137,13 @@ Tilt bladeTilt(vec2 fwd, float lean0, float height, float tuft, float own, float
     return r;
   const vec2 dir = wind.xy, across = vec2(-wind.y, wind.x);
 
-  // the lean: the place's pressure on a rod of this length, and the two waves as a ripple on it
+  // the lean: the place's pressure on a rod of this length, and coherent 2D rolling meadow wind waves
   const float w1 = sin(6.2831853*(fract(root.z/FoliageWave1Length) - phase.x));
   const float w2 = sin(6.2831853*(fract(dot(root.xz,FoliageWave2Dir)/FoliageWave2Length) - phase.y));
   const float g  = FoliageWave1Share*w1 + FoliageWave2Share*w2;
+  const float waveAmp = archScale > 0.0 ? mix(0.16, 0.34, clamp(push.wind, 0.0, 1.0)) : FoliageWaveSwing;
   const float sw = min(push.wind*loc.y*GrassSwingK, FoliageSwingMaxTan)*2.0*still;
-  const float tl = min(2.0*tan(min(grassLeanAngle(height)*loc.x*push.wind*(FoliageWaveSteady + FoliageWaveSwing*g), 1.2)),
+  const float tl = min(2.0*tan(min(grassLeanAngle(height)*loc.x*push.wind*((1.0 - waveAmp) + waveAmp*g), 1.2)),
                        GrassLeanMaxTan - sw);
   r.lean = dir*max(tl,0.0);
   r.b   += r.lean;
@@ -232,7 +233,9 @@ void main() {
   const bool isPacked = push.pack!=1u;
   const int  n        = int(push.segments & 0xFFu);
   const bool bladeTex = (push.segments & 0x100u)!=0u;
-  const int  verts    = (n == 5) ? 18 : ((n == 6) ? 8 : ((n == 7) ? 13 : (2*n + 1)));
+  const int  verts    = (n == 5) ? 18 : ((n == 6) ? 8 : ((n == 7) ? 13 : ((n == 8) ? 29 :
+                        ((n == 9) ? 10 : ((n == 10) ? 45 : ((n == 11) ? 26 : ((n == 12) ? 87 :
+                        ((n == 13) ? 50 : (2*n + 1)))))))));
   int vertex = gl_VertexIndex;
   uint bladeIndex;
 #if defined(GRASS_GPU_CULL)
@@ -272,19 +275,62 @@ void main() {
 #endif
   const uvec4 b = blade[bladeIndex];
 
+  // Decode GPU multi-blade clump folding:
+  //   mode 8  (Clump3NearLink):  5+4+4 segs   (29 verts, 1.8..5.5 m meadow)
+  //   mode 9  (Clump2MidLink):   2+2 segs     (10 verts, 5.5..14 m meadow / 2.4..14 m forest)
+  //   mode 10 (Clump3UltraLink): 7+7+7 segs   (45 verts, 0.6..1.8 m meadow)
+  //   mode 11 (Clump2NearLink):  6+6 segs     (26 verts, 0.6..2.4 m forest)
+  //   mode 12 (Clump3MacroLink): 14+14+14 segs (87 verts, <0.6 m sq -> 0..2.6 m meadow, sub-pixel sagitta)
+  //   mode 13 (Clump2MacroLink): 12+12 segs   (50 verts, <0.6 m sq -> 0..2.6 m forest)
+  int subBlade = 0;
+  int nSeg     = (n == 7) ? 6 : min(n, 4);
+  if(n == 8) {
+    if(vertex < 11)      { subBlade = 0; nSeg = 5; }
+    else if(vertex < 20) { subBlade = 1; nSeg = 4; vertex -= 11; }
+    else                 { subBlade = 2; nSeg = 4; vertex -= 20; }
+    } else if(n == 9) {
+    if(vertex < 5)       { subBlade = 0; nSeg = 2; }
+    else                 { subBlade = 1; nSeg = 2; vertex -= 5; }
+    } else if(n == 10) {
+    if(vertex < 15)      { subBlade = 0; nSeg = 7; }
+    else if(vertex < 30) { subBlade = 1; nSeg = 7; vertex -= 15; }
+    else                 { subBlade = 2; nSeg = 7; vertex -= 30; }
+    } else if(n == 11) {
+    if(vertex < 13)      { subBlade = 0; nSeg = 6; }
+    else                 { subBlade = 1; nSeg = 6; vertex -= 13; }
+    } else if(n == 12) {
+    if(vertex < 29)      { subBlade = 0; nSeg = 14; }
+    else if(vertex < 58) { subBlade = 1; nSeg = 14; vertex -= 29; }
+    else                 { subBlade = 2; nSeg = 14; vertex -= 58; }
+    } else if(n == 13) {
+    if(vertex < 25)      { subBlade = 0; nSeg = 12; }
+    else                 { subBlade = 1; nSeg = 12; vertex -= 25; }
+    }
+
   vec3        root   = grassBladeRoot(b, push.origin.xyz);
   float       lean0  = radians(8.0 + float(b.x >> 28)*(40.0/15.0));
   const float rank   = grassBladeRank(b);
-  const float facing = float(b.z & 0xFFu)*(6.2831853/256.0);
+  float       facing = float(b.z & 0xFFu)*(6.2831853/256.0);
   const float tuft   = float((b.z >> 8) & 0xFFu)/256.0;
   const vec2  gxz    = vec2(float((b.z >> 16) & 0xFFu) - 128.0, float(b.z >> 24) - 128.0)/127.0;
   const vec3  gn     = vec3(gxz.x, sqrt(max(1.0 - dot(gxz,gxz), 0.04)), gxz.y);
   const vec2  uv     = vec2(float(b.w & 0xFFFu), float((b.w >> 12) & 0xFFFu))/4096.0;
   const float dry    = float(b.w >> 28)/15.0;
+  const float bladeRank = subBlade == 0 ? rank : fract(rank * 3.713 + float(subBlade) * 0.38196601 + tuft * 1.618034);
 #if defined(GRASS_PLAIN)
   const GrassRosette ros = grassMicroRosette(root, gn, push.kind, rank, tuft);
   root = ros.root;
 #endif
+  if(subBlade > 0) {
+    // Organic fanned crown offset (2.4..5.6 cm) projected onto local terrain plane gn — triples near meadow density at 0 extra RAM
+    const float subAng = facing + float(subBlade) * 2.0943951 + (bladeRank - 0.5) * 1.15;
+    const float subRad = mix(2.4, 5.6, fract(bladeRank * 7.13 + tuft * 3.31));
+    const vec2  subOff = vec2(cos(subAng), sin(subAng)) * subRad;
+    const float subDy  = clamp(-dot(subOff, gn.xz) / max(gn.y, 0.35), -4.0, 4.0);
+    root  += vec3(subOff.x, subDy, subOff.y);
+    facing = subAng;
+    lean0  = clamp(lean0 + radians(mix(3.0, 14.0, bladeRank)), radians(6.0), radians(58.0));
+    }
 #if !defined(GRASS_PLAIN)
   const bool  ear    = push.kind==GrassKindEar;
   const bool  flower = push.kind==GrassKindFlower;
@@ -300,6 +346,11 @@ void main() {
   // Coherent tussock height + taller upright heart / shorter fanning outer rim inside each micro-rosette
   height *= ros.hScale * mix(1.08, 0.84, ros.rim);
 #endif
+  if(subBlade > 0) {
+    // Distinct companion height + seamless pop-free distance fade right before Clump3Near (5.5 m) / Clump2Mid (14 m) switch
+    const float subFade = (subBlade == 2) ? smoothstep(545.0, 400.0, d) : smoothstep(1390.0, 1020.0, d);
+    height *= mix(0.66, 1.18, fract(bladeRank * 13.37 + tuft * 5.71)) * subFade;
+    }
   const uint  partsOff = grassPartsOff(ring.w);
 #if !defined(GRASS_GPU_CULL)
   if(!grassBladeGrown(height, ring, partsOff)) {
@@ -316,8 +367,7 @@ void main() {
   const float nearSlim  = mix(1.0, push.shape.x>0.0 ? mix(0.48, 0.74, clamp((height - 4.0)/12.0, 0.0, 1.0)) : hSlim, nearMask);
   const float width     = max(grassBladeWidth(b, push.shape)*nearSlim*widen, thin);
 
-  // the vertex: two at each link, one at the tip (mode 7 = 6 smooth segments within 4.5 m)
-  const int nSeg = (n == 7) ? 6 : min(n, 4);
+  // the vertex: two at each link, one at the tip (nSeg set above for modes 1..9)
   int   k    = min(vertex >> 1, nSeg);
   float t    = float(k)/float(nSeg);
   float side = k==nSeg ? 0.0 : ((vertex & 1)==0 ? -0.5 : 0.5);
@@ -326,11 +376,11 @@ void main() {
   // with extra outward lean, while inner shoots arch taller and fuller — breaks isolated grid/quill alignment.
 #if defined(GRASS_PLAIN)
   const float shortMask = 1.0 - smoothstep(10.0, 22.0, height);
-  const float splayHash = fract(rank * 37.19 + tuft * 13.43) - 0.5;
+  const float splayHash = fract(bladeRank * 37.19 + tuft * 13.43) - 0.5;
   const float rosAng    = atan(ros.outDir.y, ros.outDir.x) + splayHash * mix(0.95, 1.85, shortMask);
   const vec2  rosFwd    = vec2(cos(rosAng), sin(rosAng));
   const vec2  origFwd   = vec2(cos(facing), sin(facing));
-  const vec2  fwd       = normalize(mix(origFwd, rosFwd, push.kind == 1u ? 0.55 : mix(0.65, 0.92, ros.rim)));
+  const vec2  fwd       = normalize(mix(origFwd, rosFwd, subBlade > 0 ? 0.35 : (push.kind == 1u ? 0.55 : mix(0.65, 0.92, ros.rim))));
   lean0                 = clamp(lean0 + radians(mix(-3.0, 14.0, ros.rim) + shortMask * 5.0), radians(6.0), radians(56.0));
 #else
   const vec2  fwd       = vec2(cos(facing), sin(facing));
@@ -357,7 +407,7 @@ void main() {
 #else
   const float archScale = (ear || flora) ? 0.0 : (push.shape.x > 0.0 ? 0.35 : 1.0);
 #endif
-  const Tilt  tilt  = bladeTilt(fwd, lean0, height, tuft, rank, still, archScale, windE, scene.foliagePhase,
+  const Tilt  tilt  = bladeTilt(fwd, lean0, height, tuft, bladeRank, still, archScale, windE, scene.foliagePhase,
                                 scene.foliageSwing, loc, root, bendCur);
   vec3        dir   = bladeDir(tilt, t);
   vec3        stem  = bladePoint(tilt, k, nSeg, height);
@@ -478,11 +528,13 @@ void main() {
     }
 #else
   // Gentle spiral twist around the blade tangent in the near zone (peaks mid-blade, never twists tip edge-on)
+  const vec3 sideVBase = sideV;
+  float      twAng     = 0.0;
   if(nSeg >= 2 && nearMask > 0.001) {
-    const float twHash = fract(rank * 17.37 + tuft * 9.13);
+    const float twHash = fract(bladeRank * 17.37 + tuft * 9.13);
     const float twSign = twHash >= 0.5 ? 1.0 : -1.0;
-    const float twAng  = nearMask * twSign * mix(0.20, 0.62, fract(twHash * 2.0)) * t * (1.25 - 0.35 * t);
-    vec3 sOrtho = sideV - dir * dot(sideV, dir);
+    twAng = nearMask * twSign * mix(0.20, 0.62, fract(twHash * 2.0)) * t * (1.25 - 0.35 * t);
+    vec3 sOrtho = sideVBase - dir * dot(sideVBase, dir);
     const float sLen = length(sOrtho);
     if(sLen > 1e-3) {
       sOrtho /= sLen;
@@ -505,9 +557,10 @@ void main() {
     float      squashPrev = 0.0;
     const vec2 bendPrev   = sampleGrassBendGrid(grassBendPrev, scene.grassBendGridPrev, root, scene.grassBenderPrev, squashPrev);
     const float heightPrev = baseHeight * (1.0 - 0.22 * squashPrev);
-    const Tilt tiltP = bladeTilt(fwd, lean0, heightPrev, tuft, rank, still, archScale, windEP, scene.foliagePhasePrev,
+    const Tilt tiltP = bladeTilt(fwd, lean0, heightPrev, tuft, bladeRank, still, archScale, windEP, scene.foliagePhasePrev,
                                  scene.foliageSwingPrev, locP, root, bendPrev);
     vec3 stemPrev;
+    vec3 offPrev = off;
 #if !defined(GRASS_PLAIN)
     if(ear)
       stemPrev = grassEarPoint(tiltP, fwd, droop, k, n, top, heightPrev);
@@ -516,9 +569,20 @@ void main() {
     else if(flower || cat)
       stemPrev = bladePointAt(tiltP, t, max(k, 1), heightPrev);
     else
+#else
+    if(nSeg >= 2 && nearMask > 0.001) {
+      const vec3 dirP = bladeDir(tiltP, t);
+      vec3 sOrthoP = sideVBase - dirP * dot(sideVBase, dirP);
+      const float sLenP = length(sOrthoP);
+      if(sLenP > 1e-3) {
+        sOrthoP /= sLenP;
+        const vec3 bNormP = cross(dirP, sOrthoP);
+        offPrev = (sOrthoP * cos(twAng) + bNormP * sin(twAng)) * (side * across);
+        }
+      }
 #endif
       stemPrev = bladePoint(tiltP, k, nSeg, heightPrev);
-    const vec3 prev  = root + stemPrev + off;
+    const vec3 prev  = root + stemPrev + offPrev;
     outPrevStatic = (scene.reprojectClip*clip).xyw;
     outPrevDelta  = (scene.viewProjectPrev*vec4(prev - pos,0.0)).xyw;
     } else {
@@ -543,8 +607,8 @@ void main() {
 #if defined(GRASS_PLAIN)
   // Per-blade biological diversity inside every tuft: intermix young dark-green shoots, lush mature blades,
   // and ~10% warm golden-straw stems (mean tint ~1.00 so distant meadow tone stays rich and never washes white)
-  const float colHash1  = fract(rank * 29.13 + tuft * 11.71 + facing * 1.37);
-  const float colHash2  = fract(rank * 43.71 + tuft * 23.19);
+  const float colHash1  = fract(bladeRank * 29.13 + tuft * 11.71 + facing * 1.37);
+  const float colHash2  = fract(bladeRank * 43.71 + tuft * 23.19);
   bladeDry              = colHash1 > 0.90 ? max(dry, mix(0.55, 0.88, (colHash1 - 0.90) * (1.0 / 0.10)))
                         : (colHash1 < 0.22 ? dry * 0.28 : clamp(dry * 0.85 + (colHash1 - 0.5) * 0.18, 0.0, 0.85));
   const float valJitter = mix(0.84, 1.12, colHash2);
@@ -552,14 +616,17 @@ void main() {
   const vec3  bladeTint = mix(vec3(1.0), hueShift * valJitter, 0.45 + 0.55 * nearMask);
   groundCol *= bladeTint;
   rootCol   *= mix(1.0, valJitter, 0.35);
-  // Select 1 of 4 botanical PBR blade strips: strip 3 for senescent dry stalks, strips 0..2 for green/mature blades
+  // Select 1 of 4 botanical PBR blade strips: strip 3 for senescent dry stalks, strips 0..2 for green/mature blades.
+  // Pass homogeneous projective width coordinate (side * uvW, uvW) to eliminate diagonal UV shear across tapered/twisted quads.
   const float stripIdx  = bladeDry > 0.76 ? 3.0 : (colHash2 < 0.44 ? 0.0 : (colHash2 < 0.76 ? 1.0 : 2.0));
-  const float atlasU    = (stripIdx + mix(0.10, 0.90, side + 0.5)) * 0.25;
-  outBlade              = vec4(atlasU, t, side, bladeTex ? 1.0 : 0.0);
+  const float uvW       = max(across, 0.06 * width);
+  outBlade              = vec4(side * uvW, t, uvW, bladeTex ? (stripIdx + 1.0) : 0.0);
 #endif
+  const float waveCrest = 0.5 + 0.5 * foliageWaves(root, scene.foliagePhase);
   outColor = vec4(groundCol, kindCode);
   outRoot  = rootCol;
-  outShade = vec4(t, push.translucency, bladeDry, GrassLeanSheen*min(lean/(0.5*GrassLeanMaxTan), 1.0));
+  outShade = vec4(t, push.translucency, bladeDry,
+                  GrassLeanSheen*min(lean/(0.5*GrassLeanMaxTan), 1.0)*(0.70 + 0.60*waveCrest));
   outEnv   = env;
 
   // Two-sided thin-leaf normal: face camera hemisphere for guaranteed noV>0 waxy GGX specular, with an upward

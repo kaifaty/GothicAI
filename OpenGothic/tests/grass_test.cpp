@@ -461,11 +461,17 @@ void packIndices() {
           "single-blade indices must keep the original topology and order for links 1..4");
   const size_t extSingle = Grass::packIndexCount(Grass::Flora3DNearLink, 1)
                          + Grass::packIndexCount(Grass::Flora3DFarLink, 1)
-                         + Grass::packIndexCount(Grass::UltraNearLink, 1);
+                         + Grass::packIndexCount(Grass::UltraNearLink, 1)
+                         + Grass::packIndexCount(Grass::Clump3NearLink, 1)
+                         + Grass::packIndexCount(Grass::Clump2MidLink, 1)
+                         + Grass::packIndexCount(Grass::Clump3UltraLink, 1)
+                         + Grass::packIndexCount(Grass::Clump2NearLink, 1)
+                         + Grass::packIndexCount(Grass::Clump3MacroLink, 1)
+                         + Grass::packIndexCount(Grass::Clump2MacroLink, 1);
   for(const uint32_t pack:Grass::PackSizes) {
     const auto indices = Grass::packIndices(pack);
     require(indices.size()==(legacy.size()+extSingle)*pack,
-            "the index buffer must hold links 1..4 plus 3D flora and ultra-near 6-seg layouts per pack");
+            "the index buffer must hold links 1..4 plus 3D flora, ultra-near and clump-fold layouts per pack");
     size_t base = 0;
     for(uint8_t links=Grass::MaxSegments; links>0; --links) {
       const size_t vertices = 2u*links+1;
@@ -485,8 +491,11 @@ void packIndices() {
         }
       base += count;
       }
-    // Verify 3D flora near (mode 5), far (mode 6), and ultra-near 6-seg blade (mode 7) index slices
-    for(const uint8_t fl : {Grass::Flora3DNearLink, Grass::Flora3DFarLink, Grass::UltraNearLink}) {
+    // Verify extended index slices: 3D flora (5, 6), ultra-near 6-seg (7), and 3x/2x GPU clump folding (8..13)
+    for(const uint8_t fl : {Grass::Flora3DNearLink, Grass::Flora3DFarLink, Grass::UltraNearLink,
+                            Grass::Clump3NearLink, Grass::Clump2MidLink,
+                            Grass::Clump3UltraLink, Grass::Clump2NearLink,
+                            Grass::Clump3MacroLink, Grass::Clump2MacroLink}) {
       const size_t start = Grass::packIndexOffset(fl, pack);
       const size_t count = Grass::packIndexCount(fl, pack);
       const size_t verts = Grass::packVertsPerBlade(fl);
@@ -536,8 +545,9 @@ void environmentFallbacks() {
             std::string("grass environment test failed for ")+(links==nullptr ? "unset thresholds" : links));
     }
   require(!Grass::plainOff() && !Grass::squareLinksOff() && !Grass::tightOff() &&
-          !Grass::bladeTexOff() && !Grass::flora3dOff(),
-          "grass optimization and PBR flora switches must default to enabled");
+          !Grass::bladeTexOff() && !Grass::flora3dOff() &&
+          !Grass::clumpFoldOff() && !Grass::velvetGroundOff(),
+          "grass optimization, PBR flora and lush-sea switches must default to enabled");
   }
 
 void bladeAtlas() {
