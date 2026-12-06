@@ -1,6 +1,6 @@
 """A standing loop on BIP01: the pose it holds and how much life it has.
 
-    python3 .claude/skills/own-animations/scripts/stance_cues.py <base models> LABEL=<clip.MAN.json> ...
+    python3 .agents/skills/own-animations/scripts/stance_cues.py <base models> LABEL=<clip.MAN.json> ...
 
 The model looks along +Z, its right hand is at +X, Y is up, centimetres. A stance is a loop in place: the last frame
 repeats the first, so the cycle is frames 0..N-2. Printed per clip:

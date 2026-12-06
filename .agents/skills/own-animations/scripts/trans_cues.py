@@ -1,6 +1,6 @@
 """A transition between a stance and a moving loop on BIP01: how it meets both ends and what the feet do.
 
-    python3 .claude/skills/own-animations/scripts/trans_cues.py <base models> [--from REC[:FRAME]] [--to REC[:FRAME]] \
+    python3 .agents/skills/own-animations/scripts/trans_cues.py <base models> [--from REC[:FRAME]] [--to REC[:FRAME]] \
         [--frames a,b] [--to-speed CM_S] LABEL=<clip.MAN.json> ...
 
 A start (T_RUN_2_RUNL) begins on the stance and ends where the loop begins; a stop (T_RUNL_2_RUN, T_RUNR_2_RUN)

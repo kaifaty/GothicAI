@@ -1,6 +1,6 @@
 """What makes a walk loop read as weighty and a man's own rather than a passer-by's or a model's, on BIP01.
 
-    python3 .claude/skills/own-animations/scripts/walk_cues.py <base models> LABEL=<loop.MAN.json> ...
+    python3 .agents/skills/own-animations/scripts/walk_cues.py <base models> LABEL=<loop.MAN.json> ...
 
 One cycle of each loop (the last frame is the first again, moved by the travel); the model looks along +Z, Y is up,
 centimetres. The cues come from reports/content/2026-11-hero-locomotion, «Ходьба отвергнута»:

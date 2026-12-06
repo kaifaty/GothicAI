@@ -1,7 +1,7 @@
 """Find the flaws of a walk or run loop, or of a start or stop, that the user's eye caught in clips - before a clip
 is filmed. Every check is a number on BIP01 with a limit; a clip is judged beside a reference, Gothic's own loop.
 
-    python3 .claude/skills/own-animations/scripts/gait_defects.py <base models> [--loop] [--stance REC] \
+    python3 .agents/skills/own-animations/scripts/gait_defects.py <base models> [--loop] [--stance REC] \
         [--ref LABEL=<clip.MAN.json>] LABEL=<clip.MAN.json> ...
 
 `--loop`: the last frame is the first again, moved by the travel (it is dropped and the frames wrap). The floor is
