@@ -638,7 +638,6 @@ def main():
     p_tie = np.array([0.0, backhead_max_y + 0.006, ear_bot_z + 0.012])
     if has_ponytail:
         tp = H_pts[tail_mask]
-        tp_sdf = H_sdf[tail_mask]
         # True free-hanging tail points strictly behind the nape (excludes bare lower neck/collar at y < backhead_max_y)
         tp_free = tp[tp[:, 1] > backhead_max_y + 0.002]
         z_lo = float(np.percentile(tp_free[:, 2], 3)) if len(tp_free) > 60 else float(np.percentile(tp[:, 2], 2))

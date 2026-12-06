@@ -1192,7 +1192,6 @@ def _run_finish_stage(groom_dir, seed):
     cut_b = float(g['cut_plane'][1]) if 'cut_plane' in g else -0.3586
     cut_c = float(g['cut_plane'][3]) if 'cut_plane' in g else -0.0593
     shell_pts = g['shell_pts'].astype(np.float64) if 'shell_pts' in g and len(g['shell_pts']) > 0 else None
-    crown_loft_m = float(g['crown_loft_m']) if 'crown_loft_m' in g else 0.012
     use_shell_hl = shell_pts
     ear_pts = V_skin[ear_v_mask] if ear_v_mask.any() else P_head[is_ear]
     ph_hair, ph_scalp, ph_nape, ph_d_ear = eval_anatomical_hair_zones(

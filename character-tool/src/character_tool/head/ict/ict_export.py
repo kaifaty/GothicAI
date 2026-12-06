@@ -459,9 +459,9 @@ def main():
         # Seat rotated pupil pole at TRUE anatomical eye position inside the palpebral fissure:
         #   - Horizontally: 56% from inner canthus -> outer canthus (0.44*ic + 0.56*oc) because the medial
         #     caruncle extends ~3 mm inward of the globe (50% mid+inward jammed irises against the tear duct!)
-        #   - Vertically: pre-blink canthal axis + 0.9 mm UP (-0.0009 in -X=up) so the upper lid drapes ~20%
+        #   - Vertically: pre-blink canthal axis + 0.4 mm UP (-0.0004 in -X=up) so the upper lid drapes ~20%
         #     over the top of the iris while the lower lid kisses the bottom edge (zero lower scleral show!)
-        #   - Depth: snug +0.85 mm seat inside the fitted eyelid curvature (NOT +2.2 mm back in a dark gap!)
+        #   - Depth: clean +2.0 mm orbit seat inside the fitted eyelid curvature (zero inner-lid collision!)
         anat_z = 0.44 * V_exp[lm_all_e[ic_i], 2] + 0.56 * V_exp[lm_all_e[oc_i], 2]
         anat_x = pre_blink_eye_x[mat_nm] - 0.0004
         ep[:, 0] += float(np.clip(anat_x - p_pole[0], -0.0032, 0.0032))
