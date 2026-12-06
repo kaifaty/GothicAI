@@ -396,11 +396,11 @@ def eval_anatomical_hair_zones(pts, ear_pts, ear_boxes, brow_z, ear_top_z, ear_b
         sh_sym = np.vstack([sh_c, sh_mir])
         sh_tree = cKDTree(sh_sym)
         d_sh, _ = sh_tree.query(pts)
-        # Apply crisp shell hairline gate across forehead (6.8 mm -> lush V-shaped widow's peak at Concept A's
-        # exact lower forehead height without receding gap!) and 7.2 mm along side temples so sides stay 100% solid!
+        # Crisp shell hairline gate: 5.2 mm across forehead (matches Concept A's arched hairline without low
+        # overhang!) and 7.6 mm along side temples so temples stay 100% solid!
         front_forehead = (y < ear_y_min - 0.012) & (z > ear_bot_z + 0.010)
         front_temple = (y >= ear_y_min - 0.012) & (y < ear_y_min + 0.014) & (z > ear_bot_z + 0.010)
-        in_hair = in_hair & ((~front_forehead) | (d_sh < 0.0068)) & ((~front_temple) | (d_sh < 0.0072))
+        in_hair = in_hair & ((~front_forehead) | (d_sh < 0.0052)) & ((~front_temple) | (d_sh < 0.0076))
     # 4. Split into overlapping Scalp (upper head/temples/crown/occiput) + Nape (behind-ear & lower occiput)
     in_scalp = in_hair & ((z >= ear_bot_z + 0.014) | (y <= ear_y_max + 0.004))
     in_nape = in_hair & (y >= ear_y_max - 0.014) & (z <= ear_top_z + 0.008)

@@ -203,9 +203,9 @@ def _trace_guides_to_tie(roots, k_pts, tie_center, head_tree, P_head, N_head, is
             front_wave_t = np.clip((0.020 - nxt[:, 1]) / 0.075, 0.0, 1.0) * np.clip((nxt[:, 2] - (ear_top_z + 0.014)) / 0.045, 0.0, 1.0)
             temple_full_t = np.clip((np.abs(nxt[:, 0]) - 0.046) / 0.024, 0.0, 1.0) * np.clip((0.040 - nxt[:, 1]) / 0.055, 0.0, 1.0) * np.clip((nxt[:, 2] - (ear_top_z - 0.014)) / 0.032, 0.0, 1.0)
             rear_t = np.clip((nxt[:, 1] - (tie_center[1] - 0.072)) / 0.062, 0.0, 1.0)
-            side_loft = max(min(0.0074, crown_loft_m * 0.92), 0.0062)
-            base_top = max(crown_loft_m * 0.95 - side_loft, 0.0018)
-            front_lift = 0.0045 * front_wave_t + 0.0014 * temple_full_t
+            side_loft = max(min(0.0090, crown_loft_m * 0.96), 0.0074)
+            base_top = max(crown_loft_m * 1.05 - side_loft, 0.0026)
+            front_lift = 0.0048 * front_wave_t + 0.0032 * temple_full_t
             tgt_loft = ((side_loft + base_top * crown_t + front_lift) * (1.0 - 0.84 * rear_t) + 0.0012 * rear_t) * depth_f
             ramp_root = min(s / 2.8, 1.0)
             loft_w = (1.0 - w_free[:, 0]) * ramp_root
@@ -421,14 +421,14 @@ def _build_ponytail_guides(tie_center, tie_axis, tail_spine, disk_r=0.0062, n_gu
             # Sleek Concept-A compact low-nape tail (~8 cm): exits tight dark band at ~30 deg backward-down,
             # flares naturally into a clean feathered brush silhouette (zero limp vertical sausage!)
             free_t = np.clip((s_dist - 0.006) / max(tail_len - 0.006, 0.04), 0.0, 1.0)
-            flare = 1.0 + 1.45 * np.power(free_t, 0.72) * (1.0 - 0.22 * (free_t ** 2.2))
-            loose_mul = np.where(is_loose_g, 1.12, 1.0)
-            rad_side = np.where(s_dist <= 0.006, 1.0, flare * 1.08 * loose_mul)
-            rad_back = np.where(s_dist <= 0.006, 1.0, flare * 1.18 * loose_mul)
+            flare = 1.0 + 1.25 * np.power(free_t, 0.72) * (1.0 - 0.36 * (free_t ** 2.0))
+            loose_mul = np.where(is_loose_g, 1.10, 1.0)
+            rad_side = np.where(s_dist <= 0.006, 1.0, flare * 1.05 * loose_mul)
+            rad_back = np.where(s_dist <= 0.006, 1.0, flare * 1.14 * loose_mul)
             s_col = np.minimum(s_dist, 0.006)
             s_free = np.maximum(s_dist - 0.006, 0.0)
-            # Gentle gravity curve from 30 deg exit toward ~22 deg at tips (stays angled away from neck!)
-            grav_dir = ax * 0.78 + down * 0.22
+            # Sleek ~28-32 deg low-nape brush trajectory tapering cleanly away from neck
+            grav_dir = ax * 0.72 + down * 0.28
             grav_dir /= max(float(np.linalg.norm(grav_dir)), 1e-9)
             p_ctr = (
                 tie_center[None, :]
