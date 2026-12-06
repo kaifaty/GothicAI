@@ -260,8 +260,85 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
     if(!parentActive)
       continue;
 
-    // 2. Frustum + Hi-Z test BEFORE emitting feedback or payload so off-screen / occluded clusters
-    //    neither draw nor waste streaming bandwidth!
+    // 2. Evaluate refined group first (using conservative descendant bounds refSphere) so a
+    //    non-resident finer group extending into view still emits streaming feedback even when
+    //    its simplified parent cluster alone is outside the frustum or occluded.
+    bool refinedActive = false;
+    if(lRef != NO_LOCAL_GROUP && !forceTop) {
+      const uint refWord = groupTableWordOffset + lRef * 6u;
+      const uint refErrBits = pageWords[refWord + 4u];
+      const uint refGlobalGroup = pageWords[refWord + 5u];
+      vec4 refSphere = vec4(uintBitsToFloat(pageWords[refWord + 0u]),
+                            uintBitsToFloat(pageWords[refWord + 1u]),
+                            uintBitsToFloat(pageWords[refWord + 2u]),
+                            uintBitsToFloat(pageWords[refWord + 3u]));
+      float refErrCm = uintBitsToFloat(refErrBits);
+      if(hasTransform) {
+        refSphere = vec4(mat * vec4(refSphere.xyz, 1.0), refSphere.w * objScale);
+        refErrCm *= objScale;
+        }
+      bool wantsRefine = forceL0;
+      float errPx = 1024.0;
+      if(!forceL0) {
+        const bool farClip = pagedClipsFar(refSphere);
+        errPx = farClip ? 4096.0 : pagedProjectError(refSphere, refErrCm);
+        wantsRefine = farClip || (errPx > push.lodPx);
+        }
+      if(wantsRefine) {
+        const uint childLocalPage = groupChildPage[inst.groupOffset + refGlobalGroup];
+        if(childLocalPage == INVALID_INDEX) {
+          refinedActive = true;
+          } else {
+          const uint childGlobalPage = inst.pageTableOffset + childLocalPage;
+          if(pageTable[childGlobalPage] != INVALID_INDEX) {
+            refinedActive = true;
+#if !defined(VSM)
+            // Mark child page touched when its descendant bounds are visible so LRU keeps active subtrees hot.
+            if((push.flags & 1u) != 0u && childGlobalPage < pagePriority.length()) {
+              const vec4 refVisBounds = vec4(refSphere.xyz, refSphere.w + fatnessPad);
+              bool refVisible = frustumSphereTest(refVisBounds);
+#if defined(HIZ)
+              if(refVisible) {
+                vec4 refAabb;
+                float refDepthMin;
+                projectSphere(refVisBounds, refAabb, refDepthMin);
+                refVisible = hiZTest(refAabb, refDepthMin);
+                }
+#endif
+              if(refVisible)
+                atomicOr(pagePriority[childGlobalPage], 0x80000000u);
+              }
+#endif
+            } else {
+#if !defined(VSM)
+            // Child Streaming Page not resident yet -> test conservative descendant bounds and
+            // request it with screen-error priority while keeping this coarse cluster as fallback.
+            if((push.flags & 1u) != 0u && childGlobalPage < pagePriority.length()) {
+              const vec4 refVisBounds = vec4(refSphere.xyz, refSphere.w + fatnessPad);
+              bool refVisible = frustumSphereTest(refVisBounds);
+#if defined(HIZ)
+              if(refVisible) {
+                vec4 refAabb;
+                float refDepthMin;
+                projectSphere(refVisBounds, refAabb, refDepthMin);
+                refVisible = hiZTest(refAabb, refDepthMin);
+                }
+#endif
+              if(refVisible) {
+                const uint prio = clamp(uint(errPx * 64.0), 1u, 0x7FFFFFFFu);
+                atomicMax(pagePriority[childGlobalPage], prio);
+                }
+              }
+#endif
+            refinedActive = false;
+            }
+          }
+        }
+      }
+    if(refinedActive)
+      continue;
+
+    // 3. Coarse cluster visibility test (frustum + Hi-Z) before emitting draw payload.
     vec4 bounds = vec4(uintBitsToFloat(pageWords[clWord + 0u]),
                        uintBitsToFloat(pageWords[clWord + 1u]),
                        uintBitsToFloat(pageWords[clWord + 2u]),
@@ -279,58 +356,6 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
       continue;
 #endif
 #endif
-
-    // 3. Evaluate refined group (do we want finer children, and is their Streaming Page resident?).
-    bool refinedActive = false;
-    if(lRef != NO_LOCAL_GROUP && !forceTop) {
-      const uint refWord = groupTableWordOffset + lRef * 6u;
-      const uint refErrBits = pageWords[refWord + 4u];
-      const uint refGlobalGroup = pageWords[refWord + 5u];
-      bool wantsRefine = forceL0;
-      float errPx = 1024.0;
-      if(!forceL0) {
-        vec4 refSphere = vec4(uintBitsToFloat(pageWords[refWord + 0u]),
-                              uintBitsToFloat(pageWords[refWord + 1u]),
-                              uintBitsToFloat(pageWords[refWord + 2u]),
-                              uintBitsToFloat(pageWords[refWord + 3u]));
-        float refErrCm = uintBitsToFloat(refErrBits);
-        if(hasTransform) {
-          refSphere = vec4(mat * vec4(refSphere.xyz, 1.0), refSphere.w * objScale);
-          refErrCm *= objScale;
-          }
-        const bool farClip = pagedClipsFar(refSphere);
-        errPx = farClip ? 4096.0 : pagedProjectError(refSphere, refErrCm);
-        wantsRefine = farClip || (errPx > push.lodPx);
-        }
-      if(wantsRefine) {
-        const uint childLocalPage = groupChildPage[inst.groupOffset + refGlobalGroup];
-        if(childLocalPage == INVALID_INDEX) {
-          refinedActive = true;
-          } else {
-          const uint childGlobalPage = inst.pageTableOffset + childLocalPage;
-          if(pageTable[childGlobalPage] != INVALID_INDEX) {
-            refinedActive = true;
-#if !defined(VSM)
-            // Mark child page touched too so LRU keeps active subtrees hot.
-            if((push.flags & 1u) != 0u && childGlobalPage < pagePriority.length())
-              atomicOr(pagePriority[childGlobalPage], 0x80000000u);
-#endif
-            } else {
-#if !defined(VSM)
-            // Child Streaming Page not resident yet -> request it with screen-error priority
-            // and keep drawing this coarse cluster seamlessly (0 holes, 0 cracks)!
-            if((push.flags & 1u) != 0u && childGlobalPage < pagePriority.length()) {
-              const uint prio = clamp(uint(errPx * 64.0), 1u, 0x7FFFFFFFu);
-              atomicMax(pagePriority[childGlobalPage], prio);
-              }
-#endif
-            refinedActive = false;
-            }
-          }
-        }
-      }
-    if(refinedActive)
-      continue;
 
     const uint pagedMeshletId = CLUSTER_PAGE_FLAG_BIT | ((task.poolSlot & 0x1FFFFFu) << 10u) | (localIdx & 0x3FFu);
     const uint commandId = inst.commandId;
