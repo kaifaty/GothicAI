@@ -112,7 +112,8 @@ file(GLOB_RECURSE OPENGOTHIC_SOURCES "common/*.h" "common/*.cpp")
 foreach(source zenkitlog daedalus/vm daedalus/vm_bytecode daedalus/script daedalus/classes baseidentity basestoreimport sha256 baseimport basesources import/npcsnapshot import/itemdefinitions itemdefinitions import/routinedefinitions routinedefinitions import/npcdefinitions npcdefinitions import/placementdefinitions placementdefinitions import/activitydefinitions activitydefinitions worldchunks worldchunksruntime worldchunkmanifest worldchunkbinary worldchunkindex worldchunkcook worldchunkassemble worldchunkcookedsource worldchunkcatalogue worldfartilebundle worldfartilebuild physics/worldcloth physics/worldclothbundle physics/worldcollisionmesh physics/worldcollisionbundle physics/worldcollisionbuild worlddata modeldata fontdata programdata import/programcodec outputunits audiodata basemesh gothicglb gltfmesh asset/fromzenkit asset/worldfromzenkit asset/modelfromzenkit asset/programfromzenkit
                utils/fileutil dmusic/sourcefile dmusic/riff dmusic/segment dmusic/track dmusic/style dmusic/band
                dmusic/reference dmusic/info dmusic/pattern musicdata dmusic/musicrecord dmusic/dlscollection dmusic/wave dmusic/soundfont
-               dmusic/hydra dmusic/directmusicimport dmusic/dlsruntime dmusic/styleruntime dmusic/waveruntime
+               dmusic/hydra dmusic/directmusic dmusic/directmusicimport dmusic/dlsruntime dmusic/dxmusicsource dmusic/mixer dmusic/music dmusic/patternlist dmusic/styleruntime dmusic/waveruntime
+               import/musicrender
                videodata videoimport bink/video bink/frame)
   list(REMOVE_ITEM OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/${source}.cpp")
 endforeach()
@@ -234,16 +235,11 @@ set(ZK_ENABLE_DEPRECATION      OFF CACHE INTERNAL "")
 
 add_subdirectory(lib/ZenKit)
 
-# dmusic
+# dmusic (import-only: excluded from game runtime)
 set(DM_BUILD_STATIC            ON  CACHE INTERNAL "")
 set(DM_ENABLE_ASAN             OFF CACHE INTERNAL "")
 
-add_subdirectory(lib/dmusic)
-target_link_libraries(${PROJECT_NAME} dmusic)
-
-# TinySoundFont
-add_definitions(-DTSF_NO_STDIO)
-include_directories(lib/TinySoundFont)
+add_subdirectory(lib/dmusic EXCLUDE_FROM_ALL)
 
 # Rapidjson
 include_directories(lib/rapidjson/include)
@@ -262,6 +258,13 @@ if(OPENGOTHIC_ENABLE_FRAME_PROFILE)
 endif()
 include_directories(lib/Tempest/Engine/include)
 target_link_libraries(${PROJECT_NAME} Tempest)
+if(TEMPEST_BUILD_AUDIO)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE TEMPEST_BUILD_AUDIO)
+endif()
+target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/lib/Tempest/Engine/thirdparty/minivorbis")
+if(WIN32)
+  target_link_libraries(${PROJECT_NAME} minivorbis)
+endif()
 
 # zip
 include_directories(lib/miniz)
@@ -1220,6 +1223,19 @@ endif()
 add_custom_target(check-gltf-skin
   COMMAND $<TARGET_FILE:gothic-gltf-skin-test>
   DEPENDS gothic-gltf-skin-test USES_TERMINAL)
+
+# Phase M1 modkit asset independence contract (sounds, music, VFX, particles, cameras, FightAi, fonts, video, anim overrides).
+add_executable(gothic-modkit-assets-contract EXCLUDE_FROM_ALL tests/modkit_assets_contract.cpp)
+target_link_libraries(gothic-modkit-assets-contract PRIVATE OpenGothic)
+target_include_directories(gothic-modkit-assets-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(gothic-modkit-assets-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_compile_definitions(gothic-modkit-assets-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-assets-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-assets
+  COMMAND $<TARGET_FILE:gothic-modkit-assets-contract>
+  DEPENDS gothic-modkit-assets-contract USES_TERMINAL)
 
 # installation
 install(TARGETS Gothic2Notr DESTINATION bin)

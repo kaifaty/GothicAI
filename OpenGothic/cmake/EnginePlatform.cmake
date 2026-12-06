@@ -31,7 +31,7 @@ target_include_directories(engine-platform SYSTEM PRIVATE "${CMAKE_CURRENT_SOURC
 # libraries and the two mixed runtimes. SOURCE_DIR alone would reject miniz, which is
 # created in the root directory. New dependencies require an intentional review here.
 set(platform_allowed_dependencies
-  GothicShaders edd_dbg dmusic Tempest miniz zlibstatic Recast Detour Jolt
+  GothicShaders edd_dbg Tempest miniz minivorbis zlibstatic Recast Detour Jolt
   shlwapi DbgHelp ws2_32 -lpthread -ldl "-framework AppKit"
   gothic-base-runtime gothic-video-runtime)
 get_target_property(platform_dependencies OpenGothic LINK_LIBRARIES)

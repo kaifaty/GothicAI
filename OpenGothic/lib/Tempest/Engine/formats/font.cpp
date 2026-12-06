@@ -103,33 +103,64 @@ struct FontElement::LetterTable {
 struct FontElement::Impl {
   enum { MIN_BUF_SZ=512 };
 
+  static bool validateFontBuffer(const uint8_t* bytes, size_t byteSize, int& outOffset) {
+    outOffset = 0;
+    if(bytes==nullptr || byteSize<12)
+      return false;
+    if(bytes[0]=='t' && bytes[1]=='t' && bytes[2]=='c' && bytes[3]=='f' && byteSize<16)
+      return false;
+    if(stbtt_GetNumberOfFonts(bytes)<=0)
+      return false;
+    const int off = stbtt_GetFontOffsetForIndex(bytes, 0);
+    if(off<0 || size_t(off)+12>byteSize)
+      return false;
+    const size_t numTables = (size_t(bytes[off+4])<<8) | size_t(bytes[off+5]);
+    if(size_t(off)+12+numTables*16>byteSize)
+      return false;
+    outOffset = off;
+    return true;
+    }
+
   template<class String>
   Impl(String filename) {
     if(filename.empty())
       return;
 
     RFile file(filename);
-    size = uint32_t(file.size());
+    const size_t fileSize = file.size();
+    if(fileSize<12)
+      throw std::system_error(Tempest::SystemErrc::UnableToLoadAsset);
+    size = fileSize;
     data = new uint8_t[size];
 
     if(file.read(data,size)!=size) {
       delete[] data;
+      data = nullptr;
+      size = 0;
       throw std::system_error(Tempest::SystemErrc::UnableToLoadAsset);
       }
-    if(stbtt_InitFont(&info,data,0)==0) {
+    int fontOffset = 0;
+    if(!validateFontBuffer(data,size,fontOffset) || stbtt_InitFont(&info,data,fontOffset)==0) {
       delete[] data;
+      data = nullptr;
+      size = 0;
       throw std::system_error(Tempest::SystemErrc::UnableToLoadAsset);
       }
     stbtt_GetFontVMetrics(&info,&metrics0.ascent,&metrics0.descent,&lineGap);
     }
 
   Impl(const void *d, size_t sz) {
+    if(d==nullptr || sz<12)
+      throw std::system_error(Tempest::SystemErrc::UnableToLoadAsset);
     size = sz;
     data = new uint8_t[size];
     std::memcpy(data, d, size);
 
-    if(stbtt_InitFont(&info,data,0)==0) {
+    int fontOffset = 0;
+    if(!validateFontBuffer(data,size,fontOffset) || stbtt_InitFont(&info,data,fontOffset)==0) {
       delete[] data;
+      data = nullptr;
+      size = 0;
       throw std::system_error(Tempest::SystemErrc::UnableToLoadAsset);
       }
     stbtt_GetFontVMetrics(&info,&metrics0.ascent,&metrics0.descent,&lineGap);

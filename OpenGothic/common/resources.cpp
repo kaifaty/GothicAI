@@ -5,8 +5,6 @@
 #include "loadprobe.h"
 #include "basestore.h"
 #include "commandline.h"
-#include "musicnative.h"
-#include "videodata.h"
 
 #include <Tempest/MemReader>
 #include <Tempest/File>
@@ -63,29 +61,17 @@
 #include "meshclusterlod.h"
 #include "basemesh.h"
 #include "modeldata.h"
-#include "fontdata.h"
 #include "worlddata.h"
 #include "utils/string_frm.h"
 
-#include <dmusic.h>
 #include <optional>
 #include <unordered_map>
 
 using namespace Tempest;
 using ResourcesInternal::modelKey;
 
-namespace ModelData { asset::ModelScript readScriptOverlay(const std::filesystem::path& file); }
-
 Resources* Resources::inst=nullptr;
 std::atomic<uint64_t> Resources::instGeneration{0};
-
-struct Resources::VideoBase {
-  std::shared_ptr<std::atomic_bool> cancelled=std::make_shared<std::atomic_bool>(false);
-  std::mutex sync;
-  BaseStore::Selection selection;
-  std::map<std::string,std::filesystem::path> files;
-  bool ready=false;
-  };
 
 namespace ResourcesInternal {
 std::string censusSourcePath(const std::filesystem::path& source) {
@@ -165,34 +151,6 @@ Resources::Resources(Tempest::Device &device, Audio audio)
   fbImg   = device.image2d(TextureFormat::R32U,1,1);
   fbImg3d = device.image3d(TextureFormat::RGBA8,1,1,1);
   fbPageTbl = device.image3d(TextureFormat::R32U,1,1,1);
-
-  // Set up the DirectMusic loader
-  DmResult rv = DmLoader_create(&dmLoader, DmLoader_DOWNLOAD);
-  if(rv != DmResult_SUCCESS) {
-    Log::e("Failed to created DmLoader object. Out of memory?");
-    }
-
-  DmLoaderFactory gkSource;
-  gkSource.segment = [](void* ctx, const char* name, DmSegment** out) {
-    *out = nullptr;
-    std::vector<uint8_t> bytes;
-    const auto result = static_cast<Resources*>(ctx)->readGkMusic(name,"segment",bytes);
-    return result==DmResult_SUCCESS ? MusicNative_segment(bytes.data(),bytes.size(),out) : result;
-    };
-  gkSource.style = [](void* ctx, const char* name, DmStyle** out) {
-    *out = nullptr;
-    std::vector<uint8_t> bytes;
-    const auto result = static_cast<Resources*>(ctx)->readGkMusic(name,"style",bytes);
-    return result==DmResult_SUCCESS ? MusicNative_style(bytes.data(),bytes.size(),out) : result;
-    };
-  gkSource.dls = [](void* ctx, const char* name, DmDls** out) {
-    *out = nullptr;
-    std::vector<uint8_t> bytes;
-    const auto result = static_cast<Resources*>(ctx)->readGkMusic(name,"dls",bytes);
-    return result==DmResult_SUCCESS ? MusicNative_dls(bytes.data(),bytes.size(),out) : result;
-    };
-  if(dmLoader!=nullptr && DmLoader_setFactory(dmLoader,&gkSource,this)!=DmResult_SUCCESS)
-    throw std::runtime_error("unable to configure native music loader");
   }
 
 Resources::~Resources() {
@@ -200,80 +158,10 @@ Resources::~Resources() {
     if(reload->pending.valid())
       reload->pending.wait();
   textureReloads.clear();
-  if(videoBase) videoBase->cancelled->store(true);
-  if(videoWorker.joinable()) videoWorker.join();
-  if(videoBase && videoBase->selection.publication.valid()) videoBase->selection.publication.wait();
-  if(dmLoader!=nullptr)
-    DmLoader_release(dmLoader);
+  stopVideoBase();
   writeCensus();
+  ResourcesInternal::resetModDataDirs();
   inst=nullptr;
-  }
-
-void Resources::startVideoBase() {
-  if(inst->dev==nullptr) return;
-  std::lock_guard<std::mutex> guard(inst->videoStartSync);
-  if(inst->videoBase) return;
-  inst->videoBase=std::make_shared<VideoBase>();
-  const auto state=inst->videoBase;
-  const auto gothic=std::filesystem::path(CommandLine::inst().rootPath());
-  const auto mainBase=inst->automaticBase.path;
-  inst->videoWorker=std::thread([state,gothic,mainBase] {
-    try {
-      auto selection=BaseStore::resolveVideos(gothic,mainBase,[](std::string_view message) {
-        // Background selection diagnostics do not use the application's log callback.
-        std::fprintf(stderr,"%.*s\n",int(message.size()),message.data());
-        },state->cancelled);
-      std::map<std::string,std::filesystem::path> files;
-      for(const auto& entry:VideoData::readIndex(selection.path)) files.emplace(entry.source.name,selection.path/entry.file);
-      std::lock_guard<std::mutex> guard(state->sync);
-      state->selection=std::move(selection);
-      state->files=std::move(files);
-      state->ready=true;
-      }
-    catch(const std::exception& error) {
-      if(!state->cancelled->load()) std::fprintf(stderr,"video base: preparation failed: %s\n",error.what());
-      std::lock_guard<std::mutex> guard(state->sync);
-      state->ready=true;
-      }
-    });
-  }
-
-std::unique_ptr<VideoData::Reader> Resources::loadVideo(std::string_view name) {
-  startVideoBase();
-  std::string key(name);
-  for(auto& c:key) c=char(std::toupper(static_cast<unsigned char>(c)));
-  std::filesystem::path path;
-  bool ready=false;
-  if(inst->videoBase) {
-    std::lock_guard<std::mutex> guard(inst->videoBase->sync);
-    ready=inst->videoBase->ready;
-    auto found=inst->videoBase->files.find(key);
-    if(found==inst->videoBase->files.end()) found=inst->videoBase->files.find(key+".BIK");
-    if(found!=inst->videoBase->files.end()) path=found->second;
-    }
-  if(path.empty()) {
-    if(std::filesystem::path(key).extension().empty()) key+=".BIK";
-    // Requested by GOTHIC.DAT, with no source in the supported installation.
-    static constexpr std::string_view absentFromInstallation[]={"ADDON_TITLE.BIK"};
-    const bool absent=std::find(std::begin(absentFromInstallation),std::end(absentFromInstallation),key)!=std::end(absentFromInstallation);
-    const char* reason=absent ? "absent from installation" :
-                       ready ? "missing from video base" : "video base is still preparing";
-    Log::i("video skipped: \"",name,"\": ",reason);
-    if(inst->census) inst->census->missing(key,reason);
-    return {};
-    }
-  return std::make_unique<VideoData::Reader>(path);
-  }
-
-void Resources::videoFrameRead(std::string_view name) {
-  if(!inst->census || !inst->videoBase) return;
-  std::string key(name);
-  for(auto& c:key) c=char(std::toupper(static_cast<unsigned char>(c)));
-  std::lock_guard<std::mutex> guard(inst->videoBase->sync);
-  auto found=inst->videoBase->files.find(key);
-  if(found==inst->videoBase->files.end()) found=inst->videoBase->files.find(key+".BIK");
-  if(found!=inst->videoBase->files.end())
-    inst->census->replaced(found->first,"base/videos/"+found->second.filename().string());
   }
 
 Tempest::Device& Resources::device() {
@@ -1022,28 +910,10 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name) {
     try {
       auto loaded = loadGltfSkinnedModel(it->second.file);
       if(AnimRetarget::enabled()) {
-        for(const auto& libPath : it->second.animations) {
-          if(const auto* lib = implLoadAnimationLibrary(libPath))
-            AnimRetarget::mergeLibrary(loaded, *lib);
-          }
-        if(it->second.useDefaultAnimations) {
-          std::vector<std::string> nodeNames;
-          std::vector<size_t>      nodeParents;
-          nodeNames.reserve(loaded.hierarchy.nodes.size());
-          nodeParents.reserve(loaded.hierarchy.nodes.size());
-          for(const auto& n : loaded.hierarchy.nodes) {
-            nodeNames.push_back(n.name);
-            nodeParents.push_back(n.parent_index < 0 ? SkeletonProfile::Invalid : size_t(n.parent_index));
-            }
-          const auto profile = SkeletonProfile::detect(nodeNames, nodeParents);
-          if(profile.isHumanoid()) {
-            const auto defPath = defaultHumanoidAnimLibrary();
-            if(!defPath.empty()) {
-              if(const auto* lib = implLoadAnimationLibrary(defPath))
-                AnimRetarget::mergeLibrary(loaded, *lib);
-              }
-            }
-          }
+        ResourcesInternal::applyGltfMeshAnimations(
+            loaded, key, it->second.animations, it->second.useDefaultAnimations,
+            [this](const std::filesystem::path& p) { return implLoadAnimationLibrary(p); },
+            [this]() { return defaultHumanoidAnimLibrary(); });
         }
       auto [proto, anim] = buildGltfSkinnedProtoMesh(std::move(loaded), name, key);
       animCache[name] = std::move(anim);
@@ -1218,215 +1088,6 @@ ProtoMesh* Resources::implDecalMesh(const asset::VisualDecal& decal) {
   return ret;
   }
 
-std::unique_ptr<Animation> Resources::implLoadAnimation(std::string name) {
-  if(name.size()<4)
-    return nullptr;
-
-  FileExt::exchangeExt(name,"MDS","MSB");
-
-  if(FileExt::hasExt(name,"MSB") || FileExt::hasExt(name,"MDS")) {
-    asset::ModelScript own {};
-    if(!loadModelScriptData(name,own))
-      return nullptr;
-    return std::unique_ptr<Animation>{new Animation(own,name.substr(0,name.size()-4),false)};
-    }
-
-  return nullptr;
-  }
-
-std::vector<uint8_t> Resources::readMusicRecord(std::string_view provider, std::string_view request,
-                                                const char* kind, const MusicData::Source& source) {
-  try {
-    if(source.kind!=kind)
-      throw std::runtime_error("music data: requested kind differs from indexed source: "+std::string(request));
-    const auto& outcome = provider=="gk" ? source.gk : source.dx8;
-    auto bytes = MusicData::readRecord(baseMusic,outcome.record);
-    if(census) census->musicLoaded(provider,request,source,outcome);
-    return bytes;
-    }
-  catch(const std::exception& error) {
-    if(census) census->missing(request,error.what());
-    try { Log::e("base: ",error.what()); } catch(...) {}
-    throw;
-    }
-  }
-
-DmResult Resources::readGkMusic(std::string_view name, const char* kind, std::vector<uint8_t>& bytes) noexcept {
-  bytes.clear();
-  try {
-    const auto* source = baseMusic.findGk(name);
-    if(source==nullptr)
-      return DmResult_NOT_FOUND;
-    if(source->gk.failure) {
-      static constexpr std::array<std::string_view,7> results = {
-        "SUCCESS","INVALID_ARGUMENT","INVALID_STATE","MEMORY_EXHAUSTED","NOT_FOUND","FILE_CORRUPT","MUTEX_ERROR"
-        };
-      for(size_t i=1;i<results.size();++i)
-        if(*source->gk.failure==results[i])
-          return static_cast<DmResult>(i);
-      return DmResult_FILE_CORRUPT;
-      }
-    bytes = readMusicRecord("gk",name,kind,*source);
-    return DmResult_SUCCESS;
-    }
-  catch(const std::bad_alloc&) { return DmResult_MEMORY_EXHAUSTED; }
-  catch(...) { return DmResult_FILE_CORRUPT; }
-  }
-
-std::vector<uint8_t> Resources::readDxMusic(const std::vector<std::u16string>& paths, const char16_t* name,
-                                          const char* kind) {
-  // The index is read-only during playback and each read opens its own files.
-  for(const auto& path:paths) {
-    auto file=std::filesystem::path(path)/name;
-    if(file.is_absolute()) file=file.lexically_relative(std::filesystem::path(CommandLine::inst().rootPath()));
-    const auto* source=inst->baseMusic.findDx8(file.lexically_normal().generic_string());
-    if(source==nullptr) continue;
-    if(source->dx8.failure)
-      throw std::runtime_error(*source->dx8.failure);
-    return inst->readMusicRecord("dx8",Tempest::TextCodec::toUtf8(name),kind,*source);
-    }
-  if(inst->census) inst->census->missing(Tempest::TextCodec::toUtf8(name),"music data: missing from base index");
-  throw std::runtime_error("file not found");
-  }
-
-DmSegment* Resources::implLoadMusicSegment(char const* name) {
-  if(isHeadless())
-    return nullptr;
-  DmSegment* sgt = nullptr;
-  DmResult rv = DmLoader_getSegment(dmLoader, name, &sgt);
-  if(rv != DmResult_SUCCESS) {
-    Log::e("Music segment not found: ", name);
-    return nullptr;
-    }
-  return sgt;
-  }
-
-Tempest::Sound Resources::implLoadSoundBuffer(std::string_view name) {
-  if(name.empty())
-    return Tempest::Sound();
-
-  auto& external = GameServices::inst().externalSoundFn;
-  if(!(external && external(name,fBuff))) {
-    const auto* source = baseAudio.find(name);
-    if(source==nullptr)
-      return Tempest::Sound();
-    try {
-      AudioData::readPayload(baseAudio,*source,name,fBuff);
-      }
-    catch(const std::exception& error) {
-      Log::e("base: ",error.what());
-      if(census) census->missing(name,error.what());
-      return Tempest::Sound();
-      }
-    if(census) census->audioLoaded(name,*source);
-    }
-  try {
-    Tempest::MemReader rd(fBuff.data(),fBuff.size());
-    return Tempest::Sound(rd);
-    }
-  catch(...) {
-    auto cname = std::string (name);
-    Log::e("unable to load sound \"",cname,"\"");
-    return Tempest::Sound();
-    }
-  }
-
-GthFont &Resources::implLoadFont(std::string_view name, FontType type, const float scale) {
-  if(isHeadless())
-    throw std::logic_error("font access in headless simulation");
-  std::lock_guard<std::recursive_mutex> g(inst->syncFont);
-
-  auto key   = FontK(std::string(name), type, scale);
-  auto it    = gothicFnt.find(key);
-  if(it!=gothicFnt.end())
-    return *(*it).second;
-
-  std::string_view file = name;
-  for(size_t i=0; i<name.size();++i) {
-    if(name[i]=='.') {
-      file = name.substr(0, i);
-      break;
-      }
-    }
-
-  string_frm tex, fnt;
-  switch(type) {
-    case FontType::Normal:
-    case FontType::Disabled:
-    case FontType::Yellow:
-    case FontType::Red:
-      tex = string_frm(file,".tga");
-      fnt = string_frm(file,".fnt");
-      break;
-    case FontType::Hi:
-      tex = string_frm(file,"_hi.tga");
-      fnt = string_frm(file,"_hi.fnt");
-      break;
-    }
-
-  auto color = Tempest::Color(1.f);
-  switch(type) {
-    case FontType::Normal:
-    case FontType::Hi:
-      color = Tempest::Color(1.f);
-      break;
-    case FontType::Disabled:
-      color = Tempest::Color(1.f,1.f,1.f,0.6f);
-      break;
-    case FontType::Yellow:
-      color = Tempest::Color(1.f,1.f,0.1f,1.f);
-      //color = Tempest::Color(0.81f,0.78f,0.01f,1.f);
-      break;
-    case FontType::Red:
-      color = Tempest::Color(1.f,0.f,0.f,1.f);
-      break;
-    }
-
-  std::string fntKey(fnt.begin(),fnt.end());
-  for(auto& c:fntKey)
-    c = char(std::toupper(static_cast<unsigned char>(c)));
-  const auto entry = baseFonts.files.find(fntKey);
-  if(entry == baseFonts.files.end()) {
-    if(auto utf8 = implLoadUtf8Font(type, scale)) {
-      GthFont* f = utf8.get();
-      gothicFnt[key] = std::move(utf8);
-      return *f;
-      }
-    Log::e("failed to open resource: ", fnt);
-    if(census) census->missing(fnt,"missing from base index");
-    // throw std::runtime_error("failed to open resource: " + std::string{fnt});
-    auto ptr   = std::make_unique<GthFont>();
-    GthFont* f = ptr.get();
-    gothicFnt[key] = std::move(ptr);
-    return *f;
-    }
-
-  asset::Font data;
-  try {
-    data = FontData::readFont(baseFonts.dir/entry->second);
-    }
-  catch(const std::exception& error) {
-    if(census) census->missing(fnt,error.what());
-    throw;
-    }
-  const auto* texture = Resources::loadTexture(tex);
-  const auto* game = GameBaseContent::inst();
-  const auto codepage = game ? game->textEncoding() : GothicText::Codepage::Windows1251;
-  auto ptr = std::make_unique<GthFont>(data,codepage,texture,color);
-  std::filesystem::path atlas;
-  {
-    std::lock_guard lock(sync);
-    if(const auto source = textureRecords.find(texture); source!=textureRecords.end())
-      atlas = source->second.source;
-    }
-  attachBuiltinFont(*ptr,type,atlas,baseFonts.dir/entry->second);
-  GthFont* f = ptr.get();
-  f->setScale(scale);
-  if(census) census->replaced(fnt,"base/fonts/"+entry->second);
-  gothicFnt[key] = std::move(ptr);
-  return *f;
-  }
-
 Material Resources::loadMaterial(const asset::Material& src, bool enableAlphaTest, bool requireAlphaTest) {
   return Material(src,enableAlphaTest,requireAlphaTest);
   }
@@ -1553,55 +1214,6 @@ bool Resources::loadModelData(std::string_view name, asset::Model& out) {
   return loadModelRecord(name,out,ModelData::readModel);
   }
 
-bool Resources::loadModelScriptData(std::string_view name, asset::ModelScript& out) {
-  LoadProbe::Vobs::Scope probe("mesh_read");
-  const auto file = baseModelFile(name);
-  if(file.empty()) {
-    const auto content = inst->contentModels.find(modelKey(name));
-    if(isStandaloneMode() && content!=inst->contentModels.end()) {
-      out = ModelData::readScript(content->second);
-      return true;
-      }
-    return false;
-    }
-  try {
-    out = ModelData::readScript(file);
-    }
-  catch(const std::exception& error) {
-    if(inst->census) inst->census->missing(name,error.what());
-    throw;
-    }
-  if(inst->census) inst->census->replaced(name,"base/models/"+file.filename().string());
-  const auto content = inst->contentModels.find(modelKey(name));
-  if(content!=inst->contentModels.end()) {
-    try {
-      auto overlay = ModelData::readScriptOverlay(content->second);
-      for(const auto& animation:overlay.animations)
-        if(std::any_of(out.aliases.begin(),out.aliases.end(),[&](const auto& alias) { return alias.name==animation.name; }))
-          throw std::runtime_error("overlay animation changes kind: "+animation.name);
-      for(const auto& alias:overlay.aliases)
-        if(std::any_of(out.animations.begin(),out.animations.end(),[&](const auto& animation) { return animation.name==alias.name; }))
-          throw std::runtime_error("overlay alias changes kind: "+alias.name);
-      const auto merge = [](auto& base, auto& additions) {
-        for(auto& entry:additions) {
-          const auto found = std::find_if(base.begin(),base.end(),[&](const auto& old) {
-            return old.name==entry.name;
-            });
-          if(found==base.end()) base.push_back(std::move(entry));
-          else *found = std::move(entry);
-          }
-        };
-      merge(out.animations,overlay.animations);
-      merge(out.aliases,overlay.aliases);
-      if(inst->census) inst->census->replaced(name,content->second.generic_string());
-      }
-    catch(const std::exception& error) {
-      Log::e("content models: skipping \"",std::filesystem::absolute(content->second).string(),"\": ",error.what());
-      }
-    }
-  return true;
-  }
-
 bool Resources::loadAnimationData(std::string_view name, asset::ModelAnimation& out) {
   LoadProbe::Requests::add(1,name);
   return loadModelRecord(name,out,ModelData::readAnimation);
@@ -1619,11 +1231,6 @@ asset::MorphMesh Resources::loadMorphData(std::string_view name) {
 Tempest::Sound Resources::loadSoundBuffer(std::string_view name) {
   std::lock_guard<std::recursive_mutex> g(inst->sync);
   return inst->implLoadSoundBuffer(name);
-  }
-
-DmSegment* Resources::loadMusicSegment(char const* name) {
-  std::lock_guard<std::recursive_mutex> g(inst->sync);
-  return inst->implLoadMusicSegment(name);
   }
 
 const ProtoMesh* Resources::decalMesh(const asset::VisualDecal& decal) {

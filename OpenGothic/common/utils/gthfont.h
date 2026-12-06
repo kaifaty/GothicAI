@@ -2,6 +2,7 @@
 
 #include "asset/font.h"
 
+#include <Tempest/Font>
 #include <Tempest/Painter>
 
 #include <cstdint>
@@ -27,6 +28,7 @@ class GthFont final {
     GthFont();
     GthFont(const asset::Font& data, GothicText::Codepage codepage, const Tempest::Texture2d* texture, const Tempest::Color& cl);
     GthFont(uint32_t height, std::vector<UnicodeGlyph> unicodeGlyphs, const Tempest::Texture2d* texture, const Tempest::Color& cl);
+    GthFont(Tempest::Font font, float basePixelSize, const Tempest::Color& cl);
     GthFont(const GthFont&) = default;
     GthFont(GthFont&&)      = default;
 
@@ -45,8 +47,9 @@ class GthFont final {
     Ink measureInk(const Tempest::Pixmap& pixels) const;
     void setFallback(const GthFont& font, const Tempest::Color& tint,
                      Ink ownInk, Ink otherInk);
-    bool isUnicode() const noexcept { return primary!=nullptr; }
+    bool isUnicode() const noexcept { return primary!=nullptr || ttf!=nullptr; }
     int  pixelSize() const;
+    Tempest::Font::Metrics metrics() const;
     void setScale(float s);
     std::string elideText(std::string_view text, int maxWidth) const;
 
@@ -72,8 +75,11 @@ class GthFont final {
       const asset::FontGlyph* metrics;
       int                     advance;
       };
-    std::shared_ptr<const Atlas> primary, fallback;
-    Tempest::Color               color, fallbackColor;
+    std::shared_ptr<const Atlas>         primary, fallback;
+    std::shared_ptr<const Tempest::Font> ttf;
+    Tempest::Font                        ttfScaled;
+    float                                ttfBaseSize = 0.f;
+    Tempest::Color                       color, fallbackColor;
     float                        fallbackWidth = 1.f, fallbackHeight = 1.f, fallbackTop = 0.f;
     float                        scale = 1.f;
     int                          height = 0;
