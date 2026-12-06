@@ -87,6 +87,12 @@ std::vector<std::filesystem::path> resolveModContentDirs(const std::filesystem::
                                                          const std::set<std::string>& disabledIds,
                                                          std::string& error);
 
+// Returns existing `<mod>/data` directories in topological load order (lowest priority first,
+// later mods override earlier mods).
+std::vector<std::filesystem::path> resolveModDataDirs(const std::filesystem::path& modsRoot,
+                                                      const std::set<std::string>& disabledIds,
+                                                      std::string& error);
+
 // Parses the `mods` array from a v58 save's `mods/manifest.json`.
 bool parseSavedModsJson(std::string_view savedManifestJson,
                         std::vector<SavedModEntry>& outMods,

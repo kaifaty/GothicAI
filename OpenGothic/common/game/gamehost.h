@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "camera.h"
+#include "game/fighttactic.h"
 #include "gametime.h"
 #include "rpgvocabulary.h"
 
@@ -74,6 +75,11 @@ class GameHost {
     virtual SoundFx* loadSoundWavFx(std::string_view) { return nullptr; }
     virtual void emitGlobalSound(const Tempest::Sound&) {}
     virtual bool setMusic(std::string_view, uint8_t) { return false; }
+    virtual const FightTactic& fightAi(size_t tactic) const {
+      (void)tactic;
+      static const FightTactic empty{};
+      return empty;
+      }
 
     virtual const std::vector<ItmFlags>& inventoryCategoryOrder() const {
       static const std::vector<ItmFlags> empty;

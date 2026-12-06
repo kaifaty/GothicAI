@@ -329,6 +329,24 @@ std::vector<std::filesystem::path> resolveModContentDirs(const std::filesystem::
   return out;
   }
 
+std::vector<std::filesystem::path> resolveModDataDirs(const std::filesystem::path& modsRoot,
+                                                      const std::set<std::string>& disabledIds,
+                                                      std::string& error) {
+  std::vector<ModManifest> ordered;
+  std::map<std::string, std::filesystem::path> dirByMod;
+  if(!discoverMods(modsRoot, disabledIds, ordered, dirByMod, error))
+    return {};
+
+  std::vector<std::filesystem::path> out;
+  std::error_code ec;
+  for(const auto& m : ordered) {
+    const auto dataRoot = dirByMod.at(m.id) / "data";
+    if(std::filesystem::is_directory(dataRoot, ec))
+      out.push_back(dataRoot);
+    }
+  return out;
+  }
+
 bool parseSavedModsJson(std::string_view savedManifestJson,
                         std::vector<SavedModEntry>& outMods,
                         std::string& error) {

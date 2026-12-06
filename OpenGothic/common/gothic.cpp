@@ -85,10 +85,15 @@ Gothic::Gothic() {
 
     Resources::setStandaloneMode(true);
     std::vector<std::filesystem::path> layers;
+    std::vector<std::filesystem::path> dataLayers;
     layers.push_back(coreDir);
     std::error_code ec;
+    if(const auto coreData = coreDir / "data"; std::filesystem::is_directory(coreData, ec))
+      dataLayers.push_back(coreData);
     if(const auto gameContent = standaloneDir / "content"; std::filesystem::is_directory(gameContent, ec))
       layers.push_back(gameContent);
+    if(const auto gameData = standaloneDir / "data"; std::filesystem::is_directory(gameData, ec))
+      dataLayers.push_back(gameData);
     if(const auto modsRoot = modkit::activeModsRoot(CommandLine::inst().modsDir()); !modsRoot.empty()) {
       std::string modErr;
       auto addonDirs = modkit::resolveModContentDirs(modsRoot, modkit::disabledModIdsFromEnv(), modErr);
@@ -96,8 +101,16 @@ Gothic::Gothic() {
         Log::e("[modkit] content stack error (", modsRoot.string(), "): ", modErr);
       for(auto& d : addonDirs)
         layers.push_back(std::move(d));
+
+      std::string dataErr;
+      auto addonDataDirs = modkit::resolveModDataDirs(modsRoot, modkit::disabledModIdsFromEnv(), dataErr);
+      if(!dataErr.empty() && dataErr != modErr)
+        Log::e("[modkit] data stack error (", modsRoot.string(), "): ", dataErr);
+      for(auto& d : addonDataDirs)
+        dataLayers.push_back(std::move(d));
       }
     Resources::setExtraContentDirs(std::move(layers));
+    Resources::setModDataDirs(std::move(dataLayers));
     Log::i("standalone game: ", standaloneGame->id, " (", standaloneGameTitle(), "), world=", wrldDef,
            ", engine-core=", coreDir.string());
 
@@ -165,8 +178,15 @@ Gothic::Gothic() {
     else if(!modContentDirs.empty())
       Log::i("[modkit] mounted ", modContentDirs.size(), " mod content layer(s) from ", modsRoot.string());
     Resources::setExtraContentDirs(std::move(modContentDirs));
+
+    std::string dataErr;
+    auto modDataDirs = modkit::resolveModDataDirs(modsRoot, modkit::disabledModIdsFromEnv(), dataErr);
+    if(!dataErr.empty() && dataErr != modErr)
+      Log::e("[modkit] data stack error (", modsRoot.string(), "): ", dataErr);
+    Resources::setModDataDirs(std::move(modDataDirs));
     } else {
     Resources::setExtraContentDirs({});
+    Resources::setModDataDirs({});
     }
 
   Resources::loadBase({.projectedOnly=true,.catalogVersion=NativeBaseCatalog::catalogVersion,
@@ -673,6 +693,14 @@ bool Gothic::isInDialog() const {
 
 const FightAi& Gothic::fai() {
   return *instance->fight;
+  }
+
+const FightTactic& Gothic::fightAi(size_t tactic) const {
+  if(fight==nullptr) {
+    static const FightTactic empty{};
+    return empty;
+    }
+  return (*fight)[tactic];
   }
 
 const SoundDefinitions& Gothic::sfx() {

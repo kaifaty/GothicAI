@@ -393,6 +393,13 @@ class Resources final {
     static std::vector<std::filesystem::path> contentDirs();
     static void                               setExtraContentDirs(std::vector<std::filesystem::path> dirs);
     static std::vector<std::filesystem::path> extraContentDirs();
+    static void                               setModDataDirs(std::vector<std::filesystem::path> dirs);
+    static const std::vector<std::filesystem::path>& modDataDirs();
+    static std::string                        toUpperAscii(std::string_view text);
+    static std::filesystem::path              resolveContentFile(std::string_view subDir, std::string_view rawPath);
+    static std::vector<std::filesystem::path> resolveContentFiles(std::string_view subDir, std::string_view rawPath);
+    static std::filesystem::path              resolveMusicAsset(std::string_view fileOrName,
+                                                                std::string* resolvedSource = nullptr);
     static std::filesystem::path              worldOverrideDir(std::string_view world);
     static std::vector<std::filesystem::path> worldOverrideDirs(std::string_view world);
     struct WayHeightInputs {
@@ -442,6 +449,7 @@ class Resources final {
     std::shared_ptr<VideoBase> videoBase;
     std::mutex videoStartSync;
     std::thread videoWorker;
+    void stopVideoBase();
     void indexBaseContent();
     void indexContentModels();
     void indexRenderRigs(const std::filesystem::path& file);
@@ -840,8 +848,10 @@ class Resources final {
     std::unique_ptr<GthFont>                                          builtinFont;
     GthFont::Ink                                                      builtinFontInk;
     std::map<std::filesystem::path,GthFont::Ink>                      fontInk;
+    static Tempest::Color                                             unicodeFontColor(FontType type);
     void                                                              attachBuiltinFont(GthFont& font, FontType type,
                                                                                         const std::filesystem::path& atlas,
                                                                                         const std::filesystem::path& metadata);
     std::unique_ptr<GthFont>                                          implLoadUtf8Font(FontType type, float scale);
+    std::unique_ptr<GthFont>                                          implLoadModFont(std::string_view name, FontType type, float scale);
   };
