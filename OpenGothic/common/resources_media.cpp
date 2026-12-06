@@ -16,6 +16,7 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -24,6 +25,11 @@
 namespace {
 
 std::vector<std::filesystem::path>& modDataStorage() {
+  static std::vector<std::filesystem::path> dirs;
+  return dirs;
+  }
+
+std::vector<std::filesystem::path>& packageDirStorage() {
   static std::vector<std::filesystem::path> dirs;
   return dirs;
   }
@@ -177,6 +183,7 @@ bool readSoundFileBytes(const std::filesystem::path& path, std::vector<uint8_t>&
 
 void ResourcesInternal::resetModDataDirs() {
   modDataStorage().clear();
+  packageDirStorage().clear();
   }
 
 void Resources::setModDataDirs(std::vector<std::filesystem::path> dirs) {
@@ -190,6 +197,19 @@ void Resources::setModDataDirs(std::vector<std::filesystem::path> dirs) {
 
 const std::vector<std::filesystem::path>& Resources::modDataDirs() {
   return modDataStorage();
+  }
+
+void Resources::setPackageDirs(std::vector<std::filesystem::path> dirs) {
+  auto& storage = packageDirStorage();
+  storage.clear();
+  for(auto& d : dirs) {
+    if(!d.empty())
+      storage.push_back(std::move(d));
+    }
+  }
+
+const std::vector<std::filesystem::path>& Resources::packageDirs() {
+  return packageDirStorage();
   }
 
 std::string Resources::toUpperAscii(std::string_view text) {
@@ -232,9 +252,22 @@ std::vector<std::filesystem::path> Resources::resolveContentFiles(std::string_vi
   return out;
   }
 
-std::filesystem::path Resources::resolveMusicAsset(std::string_view fileOrName, std::string* resolvedSource) {
+std::filesystem::path Resources::resolveMusicAsset(std::string_view fileOrName,
+                                                   uint32_t* outLoopStartMs,
+                                                   uint32_t* outLoopEndMs) {
+  return resolveMusicAsset(fileOrName, static_cast<std::string*>(nullptr), outLoopStartMs, outLoopEndMs);
+  }
+
+std::filesystem::path Resources::resolveMusicAsset(std::string_view fileOrName,
+                                                   std::string* resolvedSource,
+                                                   uint32_t* outLoopStartMs,
+                                                   uint32_t* outLoopEndMs) {
   if(resolvedSource != nullptr)
     resolvedSource->clear();
+  if(outLoopStartMs != nullptr)
+    *outLoopStartMs = 0;
+  if(outLoopEndMs != nullptr)
+    *outLoopEndMs = 0;
   if(fileOrName.empty())
     return {};
 
@@ -290,6 +323,15 @@ std::filesystem::path Resources::resolveMusicAsset(std::string_view fileOrName, 
           inst->census->musicLoaded(fileOrName, *track);
         if(resolvedSource != nullptr)
           *resolvedSource = "base/music/" + track->file;
+        auto clampMs = [](uint64_t ms) -> uint32_t {
+          return ms > std::numeric_limits<uint32_t>::max()
+                   ? std::numeric_limits<uint32_t>::max()
+                   : static_cast<uint32_t>(ms);
+          };
+        if(outLoopStartMs != nullptr)
+          *outLoopStartMs = clampMs(track->loopStartMs);
+        if(outLoopEndMs != nullptr)
+          *outLoopEndMs = clampMs(track->loopEndMs);
         return verified;
         }
       catch(const std::exception& error) {

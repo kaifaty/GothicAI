@@ -204,9 +204,99 @@ void loadCamerasJsonFile(const fs::path& file, std::vector<std::pair<std::string
     }
   }
 
+bool sameNormalizedPath(const fs::path& a, const fs::path& b) {
+  if(a.empty() || b.empty())
+    return false;
+  return a.lexically_normal() == b.lexically_normal();
+  }
+
 void loadCameraOverlays(std::vector<std::pair<std::string, Def::Camera>>& cameras) {
-  const auto contentDirs = Resources::contentDirs();
-  const auto& dataDirs   = Resources::modDataDirs();
+  const auto baseContentDir = Resources::contentDir();
+  const auto contentDirs    = Resources::contentDirs();
+  const auto& dataDirs      = Resources::modDataDirs();
+  const auto& packageDirs   = Resources::packageDirs();
+
+  if(!packageDirs.empty()) {
+    std::vector<bool> usedContent(contentDirs.size(), false);
+    std::vector<bool> usedData(dataDirs.size(), false);
+
+    auto markContent = [&](const fs::path& dir) {
+      for(size_t i = 0; i < contentDirs.size(); ++i) {
+        if(sameNormalizedPath(contentDirs[i], dir))
+          usedContent[i] = true;
+        }
+      };
+    auto markData = [&](const fs::path& dir) {
+      for(size_t i = 0; i < dataDirs.size(); ++i) {
+        if(sameNormalizedPath(dataDirs[i], dir))
+          usedData[i] = true;
+        }
+      };
+
+    if(!baseContentDir.empty()) {
+      bool covered = false;
+      for(const auto& pkg : packageDirs) {
+        if(sameNormalizedPath(pkg, baseContentDir) || sameNormalizedPath(pkg / "content", baseContentDir)) {
+          covered = true;
+          break;
+          }
+        }
+      if(!covered) {
+        loadCamerasJsonFile(baseContentDir / "cameras.json", cameras);
+        markContent(baseContentDir);
+        }
+      }
+
+    std::error_code ec;
+    for(const auto& pkgRoot : packageDirs) {
+      if(pkgRoot.empty())
+        continue;
+      const fs::path pkgData = pkgRoot / "data";
+      bool hasData = fs::is_directory(pkgData, ec) && !ec;
+      for(size_t i = 0; !hasData && i < dataDirs.size(); ++i) {
+        if(sameNormalizedPath(dataDirs[i], pkgData))
+          hasData = true;
+        }
+      if(hasData) {
+        loadCamerasJsonFile(pkgData / "cameras.json", cameras);
+        markData(pkgData);
+        }
+
+      bool directContent = false;
+      for(size_t i = 0; i < contentDirs.size(); ++i) {
+        if(sameNormalizedPath(contentDirs[i], pkgRoot)) {
+          directContent = true;
+          break;
+          }
+        }
+      if(directContent) {
+        loadCamerasJsonFile(pkgRoot / "cameras.json", cameras);
+        markContent(pkgRoot);
+        }
+
+      const fs::path pkgContent = pkgRoot / "content";
+      bool hasContent = fs::is_directory(pkgContent, ec) && !ec;
+      for(size_t i = 0; !hasContent && i < contentDirs.size(); ++i) {
+        if(sameNormalizedPath(contentDirs[i], pkgContent))
+          hasContent = true;
+        }
+      if(hasContent) {
+        loadCamerasJsonFile(pkgContent / "cameras.json", cameras);
+        markContent(pkgContent);
+        }
+      }
+
+    for(size_t i = 0; i < contentDirs.size(); ++i) {
+      if(!usedContent[i] && !contentDirs[i].empty())
+        loadCamerasJsonFile(contentDirs[i] / "cameras.json", cameras);
+      }
+    for(size_t i = 0; i < dataDirs.size(); ++i) {
+      if(!usedData[i] && !dataDirs[i].empty())
+        loadCamerasJsonFile(dataDirs[i] / "cameras.json", cameras);
+      }
+    return;
+    }
+
   std::vector<bool> usedData(dataDirs.size(), false);
 
   for(const auto& contentRoot : contentDirs) {

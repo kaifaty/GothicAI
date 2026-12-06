@@ -23,7 +23,8 @@ ParticlesDefinitions::ParticlesDefinitions() {
     if(auto* census=Resources::contentCensus())
       census->replaced("ParticleFx.dat","base/"+section.lexically_relative(base).generic_string());
     }
-  content=ParticleContent::load(*catalog,Resources::contentDirs(),Resources::modDataDirs());
+  content=ParticleContent::load(*catalog,Resources::contentDirs(),Resources::modDataDirs(),
+                                Resources::packageDirs(),Resources::contentDir());
   for(const auto& error:content.errors) Log::e("particles: skipped ",error);
   }
 

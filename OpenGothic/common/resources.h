@@ -391,11 +391,18 @@ class Resources final {
     static std::vector<std::filesystem::path> extraContentDirs();
     static void                               setModDataDirs(std::vector<std::filesystem::path> dirs);
     static const std::vector<std::filesystem::path>& modDataDirs();
+    static void                               setPackageDirs(std::vector<std::filesystem::path> dirs);
+    static const std::vector<std::filesystem::path>& packageDirs();
     static std::string                        toUpperAscii(std::string_view text);
     static std::filesystem::path              resolveContentFile(std::string_view subDir, std::string_view rawPath);
     static std::vector<std::filesystem::path> resolveContentFiles(std::string_view subDir, std::string_view rawPath);
     static std::filesystem::path              resolveMusicAsset(std::string_view fileOrName,
-                                                                std::string* resolvedSource = nullptr);
+                                                                uint32_t* outLoopStartMs = nullptr,
+                                                                uint32_t* outLoopEndMs = nullptr);
+    static std::filesystem::path              resolveMusicAsset(std::string_view fileOrName,
+                                                                std::string* resolvedSource,
+                                                                uint32_t* outLoopStartMs = nullptr,
+                                                                uint32_t* outLoopEndMs = nullptr);
     static std::filesystem::path              worldOverrideDir(std::string_view world);
     static std::vector<std::filesystem::path> worldOverrideDirs(std::string_view world);
     struct WayHeightInputs {

@@ -119,8 +119,19 @@ MusicDefinitions::MusicDefinitions() {
       }
     }
 
-  const auto contentDirs = Resources::contentDirs();
-  const auto dataDirs    = Resources::modDataDirs();
+  auto normDir = [](const fs::path& p) -> fs::path {
+    if(p.empty())
+      return {};
+    fs::path n = p.lexically_normal();
+    while(n.filename().empty() && n != n.root_path())
+      n = n.parent_path();
+    return n;
+    };
+
+  const auto& pkgDirs     = Resources::packageDirs();
+  const auto  contentDirs = Resources::contentDirs();
+  const auto& dataDirs    = Resources::modDataDirs();
+  std::vector<bool> usedContent(contentDirs.size(), false);
   std::vector<bool> usedData(dataDirs.size(), false);
 
   auto applyDataDir = [&](const fs::path& dataDir) {
@@ -152,17 +163,66 @@ MusicDefinitions::MusicDefinitions() {
       overlayFile(file);
     };
 
-  for(const auto& contentRoot : contentDirs) {
-    if(contentRoot.empty())
-      continue;
-    const fs::path pkgRoot = (contentRoot.filename() == "content") ? contentRoot.parent_path() : contentRoot;
+  auto markUsedContent = [&](const fs::path& target) {
+    const fs::path normTarget = normDir(target);
+    for(size_t i = 0; i < contentDirs.size(); ++i) {
+      if(!usedContent[i] && normDir(contentDirs[i]) == normTarget)
+        usedContent[i] = true;
+      }
+    };
+
+  auto markUsedData = [&](const fs::path& target) {
+    const fs::path normTarget = normDir(target);
     for(size_t i = 0; i < dataDirs.size(); ++i) {
-      if(!usedData[i] && dataDirs[i].filename() == "data" && dataDirs[i].parent_path() == pkgRoot) {
+      if(!usedData[i] && normDir(dataDirs[i]) == normTarget)
+        usedData[i] = true;
+      }
+    };
+
+  if(!pkgDirs.empty()) {
+    const fs::path baseContent = normDir(Resources::contentDir());
+    if(!baseContent.empty()) {
+      bool coveredByPkg = false;
+      for(const auto& pkgRoot : pkgDirs) {
+        const fs::path normPkg = normDir(pkgRoot);
+        if(!normPkg.empty() && normDir(normPkg / "content") == baseContent) {
+          coveredByPkg = true;
+          break;
+          }
+        }
+      if(!coveredByPkg) {
+        applyContentDir(baseContent);
+        markUsedContent(baseContent);
+        }
+      }
+
+    for(const auto& pkgRoot : pkgDirs) {
+      const fs::path normPkg = normDir(pkgRoot);
+      if(normPkg.empty())
+        continue;
+      const fs::path pkgData    = normDir(normPkg / "data");
+      const fs::path pkgContent = normDir(normPkg / "content");
+      applyDataDir(pkgData);
+      markUsedData(pkgData);
+      applyContentDir(pkgContent);
+      markUsedContent(pkgContent);
+      }
+    }
+
+  for(size_t c = 0; c < contentDirs.size(); ++c) {
+    if(usedContent[c] || contentDirs[c].empty())
+      continue;
+    const fs::path normContent = normDir(contentDirs[c]);
+    const fs::path pkgRoot     = (normContent.filename() == "content") ? normDir(normContent.parent_path()) : normContent;
+    for(size_t i = 0; i < dataDirs.size(); ++i) {
+      const fs::path normData = normDir(dataDirs[i]);
+      if(!usedData[i] && normData.filename() == "data" && normDir(normData.parent_path()) == pkgRoot) {
         applyDataDir(dataDirs[i]);
         usedData[i] = true;
         }
       }
-    applyContentDir(contentRoot);
+    applyContentDir(contentDirs[c]);
+    usedContent[c] = true;
     }
 
   for(size_t i = 0; i < dataDirs.size(); ++i) {

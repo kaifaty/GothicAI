@@ -22,6 +22,8 @@ std::string canonicalName(std::string_view name);
 Result load(const std::vector<std::filesystem::path>& contentRoots,
             const std::vector<std::filesystem::path>& dataRoots,
             const std::unordered_map<std::string, Def::EffectBase>* stockEffects = nullptr,
-            const std::unordered_map<std::string, Def::ParticleEffectEmitKey>* stockKeys = nullptr);
+            const std::unordered_map<std::string, Def::ParticleEffectEmitKey>* stockKeys = nullptr,
+            const std::vector<std::filesystem::path>& packageRoots = {},
+            const std::filesystem::path& baseContentDir = {});
 
 } // namespace VisualFxContent

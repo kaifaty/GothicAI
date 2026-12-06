@@ -598,15 +598,22 @@ bool StreamMusicProvider::playFile(const std::filesystem::path& path,
 
 void StreamMusicProvider::prepareTheme(const ThemeRequest& request) {
   std::string resolvedSource;
-  const auto path = Resources::resolveMusicAsset(request.theme.file, &resolvedSource);
+  uint32_t trackLoopStartMs = 0;
+  uint32_t trackLoopEndMs   = 0;
+  const auto path = Resources::resolveMusicAsset(request.theme.file, &resolvedSource,
+                                                 &trackLoopStartMs, &trackLoopEndMs);
   if(path.empty())
     throw std::runtime_error("music asset not found: " + request.theme.file);
+
+  const bool hasExplicitBounds    = (request.loopStartMs != 0 || request.loopEndMs != 0);
+  const uint64_t effectiveStartMs = hasExplicitBounds ? request.loopStartMs : uint64_t(trackLoopStartMs);
+  const uint64_t effectiveEndMs   = hasExplicitBounds ? request.loopEndMs   : uint64_t(trackLoopEndMs);
 
   auto stream = openMusicStream(path,
                                 request.theme.vol,
                                 request.theme.loop != 0,
-                                request.loopStartMs,
-                                request.loopEndMs);
+                                effectiveStartMs,
+                                effectiveEndMs);
   if(!stream)
     throw std::runtime_error("unable to decode music asset: " + FileUtil::pathToUtf8(path));
 
@@ -624,8 +631,8 @@ void StreamMusicProvider::prepareTheme(const ThemeRequest& request) {
   std::lock_guard<std::mutex> guard(pendingSync);
   if(request.version == requestVersion && isEnabled()) {
     next->sameFile = (!activePath.empty() && activePath == key &&
-                      request.loopStartMs == activeLoopStartMs &&
-                      request.loopEndMs == activeLoopEndMs);
+                      effectiveStartMs == activeLoopStartMs &&
+                      effectiveEndMs == activeLoopEndMs);
     ready.swap(next);
     }
   }

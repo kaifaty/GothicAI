@@ -55,7 +55,8 @@ VisualFxDefinitions::VisualFxDefinitions() {
       }
     }
 
-  auto loaded = VisualFxContent::load(Resources::contentDirs(),Resources::modDataDirs(),&effects,&keys);
+  auto loaded = VisualFxContent::load(Resources::contentDirs(),Resources::modDataDirs(),&effects,&keys,
+                                      Resources::packageDirs(),Resources::contentDir());
   for(const auto& error : loaded.errors)
     Log::e("visualfx: skipped ",error);
   for(auto& [name,effect] : loaded.effects)

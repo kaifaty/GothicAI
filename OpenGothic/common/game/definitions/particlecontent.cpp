@@ -325,7 +325,19 @@ Result load(const Catalog& catalog, const std::vector<fs::path>& contentRoots) {
 
 Result load(const Catalog& catalog, const std::vector<fs::path>& contentRoots,
             const std::vector<fs::path>& dataRoots) {
+  return load(catalog, contentRoots, dataRoots, {}, {});
+  }
+
+Result load(const Catalog& catalog, const std::vector<fs::path>& contentRoots,
+            const std::vector<fs::path>& dataRoots,
+            const std::vector<fs::path>& packageRoots,
+            const fs::path& baseContentDir) {
   Result result;
+
+  auto sameNormalizedPath = [](const fs::path& a, const fs::path& b) {
+    if(a.empty() || b.empty()) return false;
+    return a.lexically_normal() == b.lexically_normal();
+    };
 
   auto loadFile = [&](const fs::path& file, std::set<std::string>& rootEffects, bool strictRoot) {
     try {
@@ -533,6 +545,93 @@ Result load(const Catalog& catalog, const std::vector<fs::path>& contentRoots,
     for(const auto& file:files)
       loadFile(file, rootEffects, true);
     };
+
+  if(!packageRoots.empty()) {
+    std::vector<bool> usedContent(contentRoots.size(), false);
+    std::vector<bool> usedData(dataRoots.size(), false);
+
+    auto markContent = [&](const fs::path& dir) {
+      for(size_t i=0; i<contentRoots.size(); ++i) {
+        if(sameNormalizedPath(contentRoots[i], dir))
+          usedContent[i] = true;
+        }
+      };
+    auto markData = [&](const fs::path& dir) {
+      for(size_t i=0; i<dataRoots.size(); ++i) {
+        if(sameNormalizedPath(dataRoots[i], dir))
+          usedData[i] = true;
+        }
+      };
+
+    if(!baseContentDir.empty()) {
+      bool covered = false;
+      for(const auto& pkg : packageRoots) {
+        if(sameNormalizedPath(pkg, baseContentDir) || sameNormalizedPath(pkg/"content", baseContentDir)) {
+          covered = true;
+          break;
+          }
+        }
+      if(!covered) {
+        std::set<std::string> rootEffects;
+        loadContentDir(baseContentDir, rootEffects);
+        markContent(baseContentDir);
+        }
+      }
+
+    std::error_code ec;
+    for(const auto& pkgRoot : packageRoots) {
+      if(pkgRoot.empty()) continue;
+      std::set<std::string> rootEffects;
+
+      const fs::path pkgData = pkgRoot/"data";
+      bool hasData = fs::is_directory(pkgData, ec) && !ec;
+      for(size_t i=0; !hasData && i<dataRoots.size(); ++i) {
+        if(sameNormalizedPath(dataRoots[i], pkgData))
+          hasData = true;
+        }
+      if(hasData) {
+        loadDataFile(pkgData, rootEffects);
+        markData(pkgData);
+        }
+
+      bool directContent = false;
+      for(size_t i=0; i<contentRoots.size(); ++i) {
+        if(sameNormalizedPath(contentRoots[i], pkgRoot)) {
+          directContent = true;
+          break;
+          }
+        }
+      if(directContent) {
+        loadContentDir(pkgRoot, rootEffects);
+        markContent(pkgRoot);
+        }
+
+      const fs::path pkgContent = pkgRoot/"content";
+      bool hasContent = fs::is_directory(pkgContent, ec) && !ec;
+      for(size_t i=0; !hasContent && i<contentRoots.size(); ++i) {
+        if(sameNormalizedPath(contentRoots[i], pkgContent))
+          hasContent = true;
+        }
+      if(hasContent) {
+        loadContentDir(pkgContent, rootEffects);
+        markContent(pkgContent);
+        }
+      }
+
+    for(size_t i=0; i<contentRoots.size(); ++i) {
+      if(!usedContent[i] && !contentRoots[i].empty()) {
+        std::set<std::string> rootEffects;
+        loadContentDir(contentRoots[i], rootEffects);
+        }
+      }
+    for(size_t i=0; i<dataRoots.size(); ++i) {
+      if(!usedData[i] && !dataRoots[i].empty()) {
+        std::set<std::string> rootEffects;
+        loadDataFile(dataRoots[i], rootEffects);
+        }
+      }
+    return result;
+    }
 
   std::vector<bool> usedData(dataRoots.size(), false);
   for(const auto& contentRoot : contentRoots) {

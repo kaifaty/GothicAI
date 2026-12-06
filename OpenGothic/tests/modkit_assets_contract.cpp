@@ -24,6 +24,7 @@
 #define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
 #include "miniz.h"
 
+#include "baseidentity.h"
 #include "commandline.h"
 #include "game/definitions/cameradefinitions.h"
 #include "game/definitions/fightaidefinitions.h"
@@ -51,8 +52,20 @@
 #include <Tempest/Log>
 #include <Tempest/Sound>
 
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+#include <rapidjson/document.h>
+#include <rapidjson/stringbuffer.h>
+#include <rapidjson/writer.h>
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -65,6 +78,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -489,6 +503,75 @@ void writeWav16(const fs::path& path, double freqHz, double durationSec, uint32_
     const uint16_t u = uint16_t(pcm);
     for(uint16_t c = 0; c < channels; ++c)
       put16(u);
+    }
+  writeBinaryFile(path, buf.data(), buf.size());
+  }
+
+struct WavSegment {
+  uint32_t frames;
+  double   freqHz;
+  int16_t  amplitude;
+  };
+
+void writeSegmentedWav16(const fs::path& path,
+                         uint32_t sampleRate,
+                         uint16_t channels,
+                         const std::vector<WavSegment>& segments) {
+  uint32_t totalFrames = 0;
+  for(const auto& seg : segments)
+    totalFrames += seg.frames;
+
+  const uint32_t dataSize   = totalFrames * uint32_t(channels) * 2u;
+  const uint32_t riffSize   = 36u + dataSize;
+  const uint32_t byteRate   = sampleRate * uint32_t(channels) * 2u;
+  const uint16_t blockAlign = uint16_t(channels * 2u);
+
+  std::vector<uint8_t> buf;
+  buf.reserve(44u + dataSize);
+  auto putBytes = [&](const void* p, size_t n) {
+    const auto* b = static_cast<const uint8_t*>(p);
+    buf.insert(buf.end(), b, b + n);
+    };
+  auto put16 = [&](uint16_t v) {
+    buf.push_back(uint8_t(v & 0xFFu));
+    buf.push_back(uint8_t((v >> 8) & 0xFFu));
+    };
+  auto put32 = [&](uint32_t v) {
+    buf.push_back(uint8_t(v & 0xFFu));
+    buf.push_back(uint8_t((v >> 8) & 0xFFu));
+    buf.push_back(uint8_t((v >> 16) & 0xFFu));
+    buf.push_back(uint8_t((v >> 24) & 0xFFu));
+    };
+
+  putBytes("RIFF", 4);
+  put32(riffSize);
+  putBytes("WAVE", 4);
+  putBytes("fmt ", 4);
+  put32(16u);
+  put16(1u);
+  put16(channels);
+  put32(sampleRate);
+  put32(byteRate);
+  put16(blockAlign);
+  put16(16u);
+  putBytes("data", 4);
+  put32(dataSize);
+
+  constexpr double twoPi = 6.28318530717958647692;
+  uint32_t cursor = 0;
+  for(const auto& seg : segments) {
+    for(uint32_t i = 0; i < seg.frames; ++i, ++cursor) {
+      int16_t pcm = 0;
+      if(seg.amplitude != 0) {
+        const double s = std::sin(twoPi * seg.freqHz * double(cursor) / double(sampleRate));
+        pcm = int16_t(std::lround(s * double(seg.amplitude)));
+        if(pcm == 0)
+          pcm = seg.amplitude > 0 ? 1 : -1;
+        }
+      const uint16_t u = uint16_t(pcm);
+      for(uint16_t c = 0; c < channels; ++c)
+        put16(u);
+      }
     }
   writeBinaryFile(path, buf.data(), buf.size());
   }
@@ -2003,8 +2086,11 @@ void testStandaloneMode(const fs::path& repoRoot, const fs::path& tmpRoot) {
   writeWav16(gameDir / "content" / "sounds" / "base_tone.wav", 330.0, 0.1, 44100, 1);
 
   writeModAFixture(modADir);
-  // Lower-priority mod_a animation override that mod_b/content/meshes/meshes.json must win over
+  // Lower-priority mod_a animation overrides:
+  //  - S_CROSSPREC (overridden by mod_b/content/meshes/meshes.json)
+  //  - S_STACKED_ADD (added by mod_a absent from base .MDS, then replaced by mod_b)
   writeSyntheticAnimJson(modADir / "content" / "animations" / "TESTHUM__S_CROSSPREC.json", "S_CROSSPREC", 15, 30.f, false);
+  writeSyntheticAnimJson(modADir / "content" / "animations" / "TESTHUM__S_STACKED_ADD.json", "S_STACKED_ADD", 12, 30.f, false);
 
   writeTextFile(modBDir / "mod.json",
                 R"({"id":"mod_b","version":"1.0.0","sdk_api":"^2.0","dependencies":["mod_a"],"state_schema":1})");
@@ -2013,9 +2099,11 @@ void testStandaloneMode(const fs::path& repoRoot, const fs::path& tmpRoot) {
   // Animation overrides in mod_b:
   // (a) Standalone glTF skinned model + clip override + adversarial paths via content/meshes/meshes.json
   //     AND higher-priority meshes.json override winning over mod_a/content/animations/TESTHUM__S_CROSSPREC.json
+  //     AND single-clip sourceClip rename hint ("Walk" -> "S_WALK_RENAME")
   writeSyntheticHumanoidSkinnedGlb(modBDir / "content" / "meshes" / "HUMANS_MOD.glb", "S_RUN", 4, 0.3f);
   writeSyntheticAnimOnlyGlb(modBDir / "content" / "meshes" / "override_s_run.glb", "IGNORED_SRC_NAME", 18, 1.4f);
   writeSyntheticAnimOnlyGlb(modBDir / "content" / "meshes" / "cross_prec_override.glb", "IGNORED_CROSS", 26, 1.0f);
+  writeSyntheticAnimOnlyGlb(modBDir / "content" / "meshes" / "walk_single.glb", "Walk", 24, 1.1f);
   writeTextFile(modBDir / "content" / "meshes" / "meshes.json", R"({
   "HUMANS_MOD": {
     "glb": "HUMANS_MOD.glb",
@@ -2029,17 +2117,19 @@ void testStandaloneMode(const fs::path& repoRoot, const fs::path& tmpRoot) {
   },
   "TESTHUM": {
     "overrides": {
-      "S_CROSSPREC": "cross_prec_override.glb"
+      "S_CROSSPREC": "cross_prec_override.glb",
+      "S_WALK_RENAME": { "file": "walk_single.glb", "sourceClip": "Walk" }
     }
   }
 })");
 
   // (b) Standalone .MDH / .MDS / .MAN skeleton clip replacement + proportional frame-event scaling
-  //     + override-authored events (not double-scaled) + symlink escape rejection + invalid fallback
+  //     + override-authored events (not double-scaled) + stacked add+replace + symlink escape + invalid fallback
   writeSyntheticMdhMdsMan(modBDir / "content" / "models");
   writeSyntheticAnimOnlyGlb(modBDir / "content" / "animations" / "TESTHUM__S_1HATTACK.glb", "S_1HATTACK", 30, 1.5f);
   writeSyntheticAnimOnlyGlb(modBDir / "content" / "animations" / "TESTHUM__S_2HATTACK.glb", "S_2HATTACK", 20, 1.2f);
   writeSyntheticAnimJson(modBDir / "content" / "animations" / "TESTHUM__S_AUTHORED_EV.json", "S_AUTHORED_EV", 40, 30.f, true);
+  writeSyntheticAnimJson(modBDir / "content" / "animations" / "TESTHUM__S_STACKED_ADD.json", "S_STACKED_ADD", 22, 30.f, true);
   const fs::path outsideAnim = root / "outside_symlink_targets" / "outside_anim.glb";
   writeSyntheticAnimOnlyGlb(outsideAnim, "S_SYMLINK_ESC", 24, 1.3f);
   (void)tryCreateSymlink(outsideAnim, modBDir / "content" / "animations" / "TESTHUM__S_SYMLINK_ESC.glb");
@@ -2175,10 +2265,129 @@ void testStandaloneMode(const fs::path& repoRoot, const fs::path& tmpRoot) {
       // Symlink pointing outside mod root in content/animations/ must be rejected, preserving 10-frame base clip
       const auto* symEsc = anim->sequence("S_SYMLINK_ESC");
       CHECK(symEsc != nullptr && symEsc->data != nullptr && symEsc->data->numFrames == 10u);
+
+      // Codex #2095: stacked added+replaced MDS clip (mod_a adds S_STACKED_ADD 12f, mod_b replaces with 22f) -> zero OOB, mod_b wins
+      const auto* stacked = anim->sequence("S_STACKED_ADD");
+      CHECK(stacked != nullptr && stacked->data != nullptr && stacked->data->numFrames == 22u);
+
+      // Codex #2095: sourceClip single-clip rename hint ("Walk" -> "S_WALK_RENAME", 24f)
+      const auto* walkRenamed = anim->sequence("S_WALK_RENAME");
+      CHECK(walkRenamed != nullptr && walkRenamed->data != nullptr && walkRenamed->data->numFrames == 24u);
       }
   }
 
   std::cout << "PASS: Standalone mode (zero G2 files: SFX, music, VFX, particles, cameras, FightAi, fonts, video, anim overrides)\n";
+  }
+
+// Codex #2095: low-priority data-only mod_a (no content/ dir) vs high-priority content-only mod_b (no data/ dir)
+// via Resources::packageDirs() across SoundDefinitions, MusicDefinitions, CameraDefinitions, and FightAi.
+void testPackageDirsDataVsContent(const fs::path& repoRoot, const fs::path& tmpRoot) {
+  const fs::path root       = tmpRoot / "pkg_dirs_data_vs_content";
+  const fs::path gameDir    = root / "game";
+  const fs::path modsDir    = root / "mods";
+  const fs::path modADir    = modsDir / "data_only_mod_a";
+  const fs::path modBDir    = modsDir / "content_only_mod_b";
+  const fs::path engineCore = repoRoot / "assets" / "engine-core";
+
+  fs::remove_all(root);
+  fs::create_directories(gameDir / "data");
+  writeTextFile(gameDir / "mod.json", R"({
+  "id": "pkg_prec_game",
+  "version": "1.0.0",
+  "sdk_api": "^2.0",
+  "kind": "game",
+  "title": "PackageDirs Precedence Test",
+  "game": { "entry_world": "MEADOW.ZEN", "start_waypoint": "WP_START" },
+  "state_schema": 1
+})");
+
+  // mod_a: data/ ONLY, zero content/ directory
+  writeTextFile(modADir / "mod.json",
+                R"({"id":"data_only_mod_a","version":"1.0.0","sdk_api":"^2.0","state_schema":1})");
+  writeTextFile(modADir / "data" / "sfx.json", R"({
+  "SFX_PKG_PREC": { "file": "mod_b_tone.wav", "vol": 40 }
+})");
+  writeTextFile(modADir / "data" / "music.json", R"({
+  "MUS_PKG_PREC": { "file": "mod_b_theme.wav", "vol": 0.25 }
+})");
+  writeTextFile(modADir / "data" / "cameras.json", R"({
+  "CAMMODDIALOG": { "bestRange": 2.0, "minRange": 1.0, "maxRange": 4.0, "targetOffsetY": 110.0 }
+})");
+  writeTextFile(modADir / "data" / "fight_ai.json", R"({
+  "tactics": {
+    "77": { "my_w_focus": ["NONE", "NONE"], "my_w_runto": ["NONE"] }
+  }
+})");
+  CHECK(!fs::exists(modADir / "content"));
+
+  // mod_b: content/ ONLY, depends on data_only_mod_a, zero data/ directory
+  writeTextFile(modBDir / "mod.json",
+                R"({"id":"content_only_mod_b","version":"1.0.0","sdk_api":"^2.0","dependencies":["data_only_mod_a"],"state_schema":1})");
+  writeWav16(modBDir / "content" / "sounds" / "mod_b_tone.wav", 440.0, 0.1, 44100, 1);
+  writeTextFile(modBDir / "content" / "sfx.d" / "01_pkg.json", R"({
+  "SFX_PKG_PREC": { "file": "mod_b_tone.wav", "vol": 115 }
+})");
+  writeWav16(modBDir / "content" / "music" / "mod_b_theme.wav", 660.0, 0.2, 44100, 2);
+  writeTextFile(modBDir / "content" / "music.d" / "01_pkg.json", R"({
+  "MUS_PKG_PREC": { "file": "mod_b_theme.wav", "vol": 0.95 }
+})");
+  writeTextFile(modBDir / "content" / "cameras.json", R"({
+  "CAMMODDIALOG": { "bestRange": 5.5, "minRange": 2.5, "maxRange": 8.5, "targetOffsetY": 175.0 }
+})");
+  writeTextFile(modBDir / "content" / "fight_ai.json", R"({
+  "tactics": {
+    "77": { "my_w_focus": ["ATTACK", "PARRY"], "my_w_runto": ["RUN", "STRAFE"] }
+  }
+})");
+  CHECK(!fs::exists(modBDir / "data"));
+
+  setEnvVar("OPENGOTHIC_BASE", nullptr);
+  setEnvVar("OPENGOTHIC_CONTENT", nullptr);
+  setEnvVar("OPENGOTHIC_MODS", nullptr);
+  setEnvVar("OPENGOTHIC_GAME", nullptr);
+  setEnvVar("OPENGOTHIC_ENGINE_CORE", nullptr);
+
+  const std::string gameArg = gameDir.string();
+  const std::string modsArg = modsDir.string();
+  const std::string coreArg = engineCore.string();
+  const char* argv[] = {
+    "gothic-modkit-assets-contract",
+    "--game", gameArg.c_str(),
+    "--mods", modsArg.c_str(),
+    "--engine-core", coreArg.c_str(),
+    "-nomenu",
+    "-nointro",
+    };
+
+  CommandLine cmd(int(sizeof(argv) / sizeof(argv[0])), argv);
+  Resources resources;
+  Gothic gothic;
+  gothic.setupGlobalScripts();
+  auto rules = gothic.createStandaloneRules();
+
+  // Verify Resources::packageDirs() places data-only mod_a before content-only mod_b
+  const auto& pkgs = Resources::packageDirs();
+  size_t idxA = size_t(-1), idxB = size_t(-1);
+  for(size_t i = 0; i < pkgs.size(); ++i) {
+    std::error_code ec;
+    if(fs::equivalent(pkgs[i], modADir, ec))
+      idxA = i;
+    else if(fs::equivalent(pkgs[i], modBDir, ec))
+      idxB = i;
+    }
+  CHECK(idxA != size_t(-1) && idxB != size_t(-1) && idxA < idxB);
+
+  // Content-only mod_b must win over data-only mod_a in ALL 4 domains
+  CHECK(Gothic::sfx()["SFX_PKG_PREC"].vol == 115);
+  const auto* mus = Gothic::musicDef()["MUS_PKG_PREC"];
+  CHECK(mus != nullptr && std::fabs(mus->vol - 0.95f) < 1e-4f);
+  CHECK(std::fabs(Gothic::cameraDef().dialogCam().best_range - 5.5f) < 1e-4f);
+  CHECK(std::fabs(Gothic::cameraDef().dialogCam().target_offset_y - 175.f) < 1e-4f);
+  CHECK(Gothic::fai()[77].my_w_focus.move[0] == Def::FightMove::ATTACK);
+  CHECK(Gothic::fai()[77].my_w_focus.move[1] == Def::FightMove::PARRY);
+  CHECK(rules != nullptr && rules->fightAi(77).my_w_focus.move[0] == Def::FightMove::ATTACK);
+
+  std::cout << "PASS: Resources::packageDirs() precedence (data-only mod_a < content-only mod_b across SFX/music/cameras/FightAi)\n";
   }
 
 void testAshvaleOverlayMode(const fs::path& repoRoot, const fs::path& tmpRoot) {
@@ -2269,33 +2478,257 @@ void testG2OverlayMode(const fs::path& repoRoot, const fs::path& tmpRoot, const 
     "-nointro",
     };
 
-  CommandLine cmd(int(sizeof(argv) / sizeof(argv[0])), argv);
-  CHECK(!cmd.isStandaloneGame());
-
-  Resources resources;
-  Gothic gothic;
-  gothic.setupGlobalScripts();
-
-  CHECK(!gothic.isStandaloneGame());
-  CHECK(!Resources::isStandaloneMode());
-
-  verifyLoadedOverlayDefinitions(gothic, nullptr, modADir, modBDir, true);
-
-  // Verify G2 HUMANS.MDS T_JUMPB clip replacement + event scaling while keeping stock clips intact
+  fs::path g2BaseDir;
   {
-    const Animation* humans = Resources::loadAnimation("HUMANS.MDS");
-    CHECK(humans != nullptr);
-    if(humans != nullptr) {
-      const auto* jumpB = humans->sequence("T_JUMPB");
-      CHECK(jumpB != nullptr && jumpB->data != nullptr);
-      if(jumpB != nullptr && jumpB->data != nullptr)
-        CHECK(jumpB->data->numFrames == 28u);
-      const auto* runS = humans->sequence("S_RUN");
-      CHECK(runS != nullptr && runS->data != nullptr && runS->data->numFrames > 1u);
-      }
+    CommandLine cmd(int(sizeof(argv) / sizeof(argv[0])), argv);
+    CHECK(!cmd.isStandaloneGame());
+
+    Resources resources;
+    Gothic gothic;
+    gothic.setupGlobalScripts();
+
+    CHECK(!gothic.isStandaloneGame());
+    CHECK(!Resources::isStandaloneMode());
+
+    verifyLoadedOverlayDefinitions(gothic, nullptr, modADir, modBDir, true);
+
+    // Verify G2 HUMANS.MDS T_JUMPB clip replacement + event scaling while keeping stock clips intact
+    {
+      const Animation* humans = Resources::loadAnimation("HUMANS.MDS");
+      CHECK(humans != nullptr);
+      if(humans != nullptr) {
+        const auto* jumpB = humans->sequence("T_JUMPB");
+        CHECK(jumpB != nullptr && jumpB->data != nullptr);
+        if(jumpB != nullptr && jumpB->data != nullptr)
+          CHECK(jumpB->data->numFrames == 28u);
+        const auto* runS = humans->sequence("S_RUN");
+        CHECK(runS != nullptr && runS->data != nullptr && runS->data->numFrames > 1u);
+        }
+    }
+
+    g2BaseDir = Resources::baseDir();
+    std::cout << "PASS: G2 BaseStore + mod overlay (ORIGINAL_HI.tga empty preserved, MusicData v2, SFX/VFX/camera/FightAi/font/video/HUMANS.MDS)\n";
   }
 
-  std::cout << "PASS: G2 BaseStore + mod overlay (ORIGINAL_HI.tga empty preserved, MusicData v2, SFX/VFX/camera/FightAi/font/video/HUMANS.MDS)\n";
+  // Codex #2095: StreamMusicProvider::prepareTheme applies imported MusicData::Track loopStartMs/loopEndMs
+  // when MusicDefinitions theme loop bounds are {0, 0}, while explicit non-zero theme bounds still override.
+  if(!g2BaseDir.empty() && fs::is_directory(g2BaseDir / "music")) {
+    const fs::path srcBase = g2BaseDir;
+    const fs::path clonedBase = srcBase.parent_path() / "gothic_modkit_loop_base_tmp";
+    struct ClonedBaseGuard {
+      fs::path dir;
+      ~ClonedBaseGuard() { std::error_code ec; fs::remove_all(dir, ec); }
+      } guard{clonedBase};
+    fs::remove_all(clonedBase);
+    fs::create_directories(clonedBase / "music");
+
+    for(const auto& entry : fs::recursive_directory_iterator(srcBase)) {
+      const auto rel = entry.path().lexically_relative(srcBase);
+      if(rel == "base.json" || rel == "base-files.json" || rel == fs::path("music") / "music.json")
+        continue;
+      const auto dst = clonedBase / rel;
+      std::error_code ec;
+      if(entry.is_directory(ec)) {
+        fs::create_directories(dst, ec);
+        } else {
+        fs::create_directories(dst.parent_path(), ec);
+        fs::create_hard_link(entry.path(), dst, ec);
+        if(ec) {
+          ec.clear();
+          fs::copy_file(entry.path(), dst, fs::copy_options::overwrite_existing, ec);
+          }
+        }
+      }
+
+    const fs::path tmpWav = tmpRoot / "imp_loop_track.wav";
+    // 1.0 s WAV @ 44100 Hz stereo:
+    //   0..150 ms   (6615 fr):  marker tone amp 2000
+    //   150..350 ms (8820 fr):  loud tone amp 16000  <-- track.loopStartMs=150..loopEndMs=350
+    //   350..600 ms (11025 fr): SILENCE amp 0
+    //   600..850 ms (11025 fr): loud tone amp 16000  <-- explicit override 600..850
+    //   850..1000ms (6615 fr):  SILENCE amp 0
+    writeSegmentedWav16(tmpWav, 44100u, 2u, {
+      { 6615u,  330.0,  2000 },
+      { 8820u,  440.0, 16000 },
+      { 11025u,   0.0,     0 },
+      { 11025u, 880.0, 16000 },
+      { 6615u,    0.0,     0 },
+      });
+
+    std::ifstream wavIn(tmpWav, std::ios::binary);
+    const std::string wavBytes{std::istreambuf_iterator<char>(wavIn), std::istreambuf_iterator<char>()};
+    Sha256 digest;
+    digest.update(wavBytes.data(), wavBytes.size());
+    const std::string sha = digest.finish();
+    const std::string relPayload = sha.substr(0, 2) + "/" + sha + ".wav";
+    const fs::path dstPayload = clonedBase / "music" / relPayload;
+    fs::create_directories(dstPayload.parent_path());
+    fs::copy_file(tmpWav, dstPayload, fs::copy_options::overwrite_existing);
+
+    std::ifstream idxIn(srcBase / "music" / "music.json", std::ios::binary);
+    std::string idxText{std::istreambuf_iterator<char>(idxIn), std::istreambuf_iterator<char>()};
+    const auto tracksPos = idxText.find("\"tracks\":{");
+    CHECK(tracksPos != std::string::npos);
+    if(tracksPos != std::string::npos) {
+      const std::string injected =
+          "\"IMP_LOOP_TEST.SGT\":{\"file\":\"" + relPayload + "\",\"sha256\":\"" + sha + "\","
+          "\"size\":" + std::to_string(wavBytes.size()) + ","
+          "\"sampleRate\":44100,\"channels\":2,\"durationMs\":1000,"
+          "\"loopStartMs\":150,\"loopEndMs\":350,\"origin\":\"archive\","
+          "\"path\":\"MUSIC\\\\IMP_LOOP_TEST.SGT\",\"archive\":\"GOTHIC.VDF\","
+          "\"sourceSize\":" + std::to_string(wavBytes.size()) + ","
+          "\"sourceSha256\":\"" + sha + "\",\"failure\":null},";
+      idxText.insert(tracksPos + 10u, injected);
+      writeTextFile(clonedBase / "music" / "music.json", idxText);
+
+      // Update cloned base-files.json and base.json manifest metadata in-place (zero 4 GB copy)
+      {
+        Sha256 idxHash;
+        idxHash.update(idxText.data(), idxText.size());
+        const std::string idxSha = idxHash.finish();
+
+        std::ifstream bfIn(srcBase / "base-files.json", std::ios::binary);
+        std::string bfText{std::istreambuf_iterator<char>(bfIn), std::istreambuf_iterator<char>()};
+        rapidjson::Document bfDoc;
+        bfDoc.Parse(bfText.data(), bfText.size());
+        CHECK(!bfDoc.HasParseError() && bfDoc.IsObject() && bfDoc.HasMember("files") && bfDoc["files"].IsArray());
+        for(auto& row : bfDoc["files"].GetArray()) {
+          if(row.HasMember("path") && std::string_view(row["path"].GetString()) == "music/music.json") {
+            row["size"].SetUint64(uint64_t(idxText.size()));
+            row["sha256"].SetString(idxSha.c_str(), rapidjson::SizeType(idxSha.size()), bfDoc.GetAllocator());
+            }
+          }
+        {
+          rapidjson::Value added(rapidjson::kObjectType);
+          const std::string rel = "music/" + relPayload;
+          added.AddMember("path", rapidjson::Value(rel.c_str(), bfDoc.GetAllocator()), bfDoc.GetAllocator());
+          added.AddMember("size", rapidjson::Value(uint64_t(wavBytes.size())), bfDoc.GetAllocator());
+          added.AddMember("sha256", rapidjson::Value(sha.c_str(), bfDoc.GetAllocator()), bfDoc.GetAllocator());
+          bfDoc["files"].PushBack(added, bfDoc.GetAllocator());
+        }
+        std::sort(bfDoc["files"].Begin(), bfDoc["files"].End(),
+                  [](const rapidjson::Value& a, const rapidjson::Value& b) {
+                    return std::string_view(a["path"].GetString(), a["path"].GetStringLength()) <
+                           std::string_view(b["path"].GetString(), b["path"].GetStringLength());
+                  });
+        rapidjson::StringBuffer bfBuf;
+        rapidjson::Writer<rapidjson::StringBuffer> bfWriter(bfBuf);
+        bfDoc.Accept(bfWriter);
+        const std::string_view bfOut(bfBuf.GetString(), bfBuf.GetSize());
+        writeTextFile(clonedBase / "base-files.json", bfOut);
+
+        Sha256 bfHash;
+        bfHash.update(bfOut.data(), bfOut.size());
+        const std::string bfSha = bfHash.finish();
+
+        std::ifstream bIn(srcBase / "base.json", std::ios::binary);
+        std::string bText{std::istreambuf_iterator<char>(bIn), std::istreambuf_iterator<char>()};
+        rapidjson::Document bDoc;
+        bDoc.Parse(bText.data(), bText.size());
+        CHECK(!bDoc.HasParseError() && bDoc.IsObject() && bDoc.HasMember("manifest") && bDoc["manifest"].IsObject());
+        bDoc["manifest"]["size"].SetUint64(uint64_t(bfOut.size()));
+        bDoc["manifest"]["sha256"].SetString(bfSha.c_str(), rapidjson::SizeType(bfSha.size()), bDoc.GetAllocator());
+        rapidjson::StringBuffer bBuf;
+        rapidjson::Writer<rapidjson::StringBuffer> bWriter(bBuf);
+        bDoc.Accept(bWriter);
+        writeTextFile(clonedBase / "base.json", std::string_view(bBuf.GetString(), bBuf.GetSize()));
+      }
+
+      const fs::path loopCacheDir = tmpRoot / "loop_base_cache";
+      fs::remove_all(loopCacheDir);
+      fs::create_directories(loopCacheDir);
+      const char* prevBaseCacheEnv = std::getenv("OPENGOTHIC_BASE_CACHE");
+      const std::string prevBaseCache = prevBaseCacheEnv != nullptr ? std::string(prevBaseCacheEnv) : std::string();
+      struct EnvRestoreGuard {
+        bool hadCache;
+        std::string cacheVal;
+        ~EnvRestoreGuard() {
+          setEnvVar("OPENGOTHIC_BASE", nullptr);
+          setEnvVar("OPENGOTHIC_BASE_CACHE", hadCache ? cacheVal.c_str() : nullptr);
+          }
+        } envGuard{prevBaseCacheEnv != nullptr, prevBaseCache};
+
+      setEnvVar("OPENGOTHIC_BASE_CACHE", loopCacheDir.string().c_str());
+      setEnvVar("OPENGOTHIC_BASE", clonedBase.string().c_str());
+      setEnvVar("OPENGOTHIC_CONTENT", nullptr);
+      setEnvVar("OPENGOTHIC_MODS", nullptr);
+
+      const char* loopArgv[] = {"gothic-modkit-assets-contract", "-g", g2Str.c_str(), "-nomenu", "-nointro"};
+      CommandLine loopCmd(int(sizeof(loopArgv) / sizeof(loopArgv[0])), loopArgv);
+      Resources loopResources;
+      Gothic    loopGothic;
+
+      uint32_t outStart = 0, outEnd = 0;
+      std::string resolvedSrc;
+      const fs::path resolved = Resources::resolveMusicAsset("IMP_LOOP_TEST.SGT", &resolvedSrc, &outStart, &outEnd);
+      CHECK(!resolved.empty() && outStart == 150u && outEnd == 350u);
+
+      Def::MusicTheme theme{};
+      theme.file         = "IMP_LOOP_TEST.SGT";
+      theme.vol          = 1.0f;
+      theme.loop         = 1;
+      theme.transtype    = Def::MusicTransitionEffect::NONE;
+      theme.transsubtype = Def::MusicTransitionType::IMMEDIATE;
+
+      auto waitForAudioStart = [](StreamMusicProvider& prov, std::vector<int16_t>& buf) {
+        for(int attempt = 0; attempt < 200; ++attempt) {
+          prov.renderSound(buf.data(), 512u);
+          for(size_t i = 0; i < 1024u; ++i) {
+            if(buf[i] != 0)
+              return true;
+            }
+          std::this_thread::sleep_for(std::chrono::milliseconds(5));
+          }
+        return false;
+        };
+
+      StreamMusicProvider provider(44100u, 2u);
+      std::vector<int16_t> chunk(4096u * 2u, 0);
+
+      // Case A: theme bounds {0, 0} -> falls back to MusicData::Track 150..350 ms; zero silent windows over ~1.1 s.
+      provider.playTheme(theme, GameMusic::Day, 0u, 0u);
+      CHECK(waitForAudioStart(provider, chunk));
+      int silentWindowsCaseA = 0;
+      for(int w = 0; w < 12; ++w) {
+        provider.renderSound(chunk.data(), 4096u);
+        int32_t peak = 0;
+        for(int16_t s : chunk)
+          peak = std::max(peak, std::abs(int32_t(s)));
+        if(peak == 0)
+          ++silentWindowsCaseA;
+        }
+      CHECK(silentWindowsCaseA == 0);
+
+      // Case B: stop & reload with explicit non-zero theme bounds {600, 850}.
+      // Must observe the 350..600 ms silent gap (>= 1 silent window), then loop cleanly inside 600..850 ms (0 silent tail windows).
+      provider.stopTheme();
+      provider.renderSound(chunk.data(), 512u);
+      provider.playTheme(theme, GameMusic::Day, 600u, 850u);
+      CHECK(waitForAudioStart(provider, chunk));
+      int silentWindowsGap = 0;
+      for(int w = 0; w < 9; ++w) {
+        provider.renderSound(chunk.data(), 4096u);
+        int32_t peak = 0;
+        for(int16_t s : chunk)
+          peak = std::max(peak, std::abs(int32_t(s)));
+        if(peak == 0)
+          ++silentWindowsGap;
+        }
+      int silentWindowsTail = 0;
+      for(int w = 0; w < 10; ++w) {
+        provider.renderSound(chunk.data(), 4096u);
+        int32_t peak = 0;
+        for(int16_t s : chunk)
+          peak = std::max(peak, std::abs(int32_t(s)));
+        if(peak == 0)
+          ++silentWindowsTail;
+        }
+      CHECK(silentWindowsGap >= 1);
+      CHECK(silentWindowsTail == 0);
+
+      std::cout << "PASS: Imported MusicData::Track loopStartMs/loopEndMs fallback & explicit theme override\n";
+      }
+    }
   }
 
 } // namespace
@@ -2322,6 +2755,7 @@ int main(int argc, char** argv) {
 
     if(!g2Only) {
       testStandaloneMode(repoRoot, tmpRoot);
+      testPackageDirsDataVsContent(repoRoot, tmpRoot);
       testAshvaleOverlayMode(repoRoot, tmpRoot);
       }
     if(!g2Path.empty())

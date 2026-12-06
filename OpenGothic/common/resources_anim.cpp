@@ -138,10 +138,16 @@ std::filesystem::path resolveSafeAnimFile(const std::filesystem::path& layerSubD
 
 void recordRenameHint(AnimOverrideRegistry& reg,
                       const std::filesystem::path& libPath,
-                      const std::string& targetClip) {
-  if(targetClip.empty() || libPath.empty())
+                      const std::string& targetClip,
+                      const std::string& sourceClip) {
+  if(libPath.empty())
     return;
   const std::string norm = libPath.lexically_normal().generic_string();
+  if(!sourceClip.empty() || targetClip.empty()) {
+    reg.singleClipRenamePaths.erase(norm);
+    reg.ambiguousRenamePaths.insert(norm);
+    return;
+    }
   if(reg.ambiguousRenamePaths.count(norm) != 0)
     return;
   if(auto it = reg.singleClipRenamePaths.find(norm); it != reg.singleClipRenamePaths.end()) {
@@ -362,16 +368,19 @@ std::unique_ptr<Animation> Resources::implLoadAnimation(std::string name) {
 
       if(existsInBase) {
         const size_t hdrIdx = baseIt->second;
-        asset::MdsAnimation hdr = originalHeaders[hdrIdx];
+        const bool isOriginalMds = hdrIdx < originalHeaders.size();
+        asset::MdsAnimation hdr = isOriginalMds ? originalHeaders[hdrIdx] : own.animations[hdrIdx];
         asset::ModelAnimation baseMan {};
         uint32_t oldFrames = hdr.last_frame >= hdr.first_frame
                                  ? uint32_t(hdr.last_frame - hdr.first_frame + 1)
                                  : 1u;
-        if(loadAnimationData(stem + "-" + hdr.name + ".MAN", baseMan) && baseMan.frame_count > 0)
+        if(isOriginalMds && loadAnimationData(stem + "-" + hdr.name + ".MAN", baseMan) && baseMan.frame_count > 0)
           oldFrames = baseMan.frame_count;
 
+        const bool hasOverrideEvents =
+            (srcClipIdx < lib.headers.size() && !lib.headers[srcClipIdx].events.empty());
         const bool usingOverrideEvents =
-            (hdr.events.empty() && srcClipIdx < lib.headers.size() && !lib.headers[srcClipIdx].events.empty());
+            hasOverrideEvents && (!isOriginalMds || hdr.events.empty());
         if(usingOverrideEvents) {
           std::vector<asset::MdsEventTag> overrideEvents = lib.headers[srcClipIdx].events;
           const int32_t newLast = int32_t(retargeted->frame_count > 0 ? retargeted->frame_count - 1 : 0);
@@ -382,6 +391,7 @@ std::unique_ptr<Animation> Resources::implLoadAnimation(std::string name) {
             if(!tag.frames.empty())
               tag.frame = tag.frames.front();
             }
+          hdr.events.clear();
           AnimRetarget::scaleMdsEventsForClip(hdr, oldFrames, retargeted->frame_count, retargeted->fps);
           hdr.events = std::move(overrideEvents);
           } else {
@@ -697,7 +707,7 @@ void Resources::indexMeshOverrides() {
                   meshClipSpecs.push_back({key, clipName, srcClip, resolved, true});
                   std::lock_guard<std::mutex> lock(reg.sync);
                   reg.replaceAllPaths.insert(resolved.lexically_normal().generic_string());
-                  recordRenameHint(reg, resolved, clipName);
+                  recordRenameHint(reg, resolved, clipName, srcClip);
                   } else {
                   Log::e("meshes: invalid override path for \"", key, "\" clip \"", clipName, "\"");
                   }
@@ -800,8 +810,8 @@ void Resources::indexMeshOverrides() {
         reg.bySkeleton[skelKey].push_back({skelKey, clipName, srcClip, resolvedPath, replace});
         if(replace)
           reg.replaceAllPaths.insert(resolvedPath.lexically_normal().generic_string());
-        if(!clipName.empty())
-          recordRenameHint(reg, resolvedPath, clipName);
+        if(!clipName.empty() || !srcClip.empty())
+          recordRenameHint(reg, resolvedPath, clipName, srcClip);
       }
       if(auto it = meshOverrides.find(skelKey); it != meshOverrides.end()) {
         if(std::find(it->second.animations.begin(), it->second.animations.end(), resolvedPath) == it->second.animations.end())
