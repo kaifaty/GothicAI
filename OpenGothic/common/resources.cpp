@@ -53,6 +53,7 @@
 #include "graphics/mesh/attachbinder.h"
 #include "graphics/mesh/bowdraw.h"
 #include "graphics/clusterpagepool.h"
+#include "graphics/rtproxyblas.h"
 #include "graphics/material.h"
 #include "utils/fileext.h"
 #include "utils/gthfont.h"
@@ -955,7 +956,8 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name) {
                   }
                 }
               if(rigid) {
-                if(ClusterPagePool::enabled()) {
+                const bool anyLocked = std::ranges::any_of(locked, [](uint8_t v){ return v != 0u; });
+                if(ClusterPagePool::enabled() && RtProxyBlas::enabled() && !anyLocked) {
                   if(auto meta = MeshClusterLod::readPagedMetadata(source->file,source->sourceSize,source->sourceCrc32)) {
                     const bool multiLevel = meta->pages.size() > meta->rootPageCount ||
                                             std::ranges::any_of(meta->pages,[](const auto& p){ return p.maxLevel > 0; });
@@ -963,19 +965,20 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name) {
                       std::vector<uint32_t> submeshMaxClusters;
                       const auto rootGraph = ClusterPagePool::decodeRootProxyGraph(*meta, zmsh.sub_meshes.size(), submeshMaxClusters);
                       if(!rootGraph.clusters.empty()) {
-                        visual.emplace(zmsh, rootGraph);
-                        visual->clusterLevels.clear();
-                        for(size_t si=0; si<visual->subMeshes.size() && si<packed.subMeshes.size(); ++si) {
-                          visual->subMeshes[si].texel = packed.subMeshes[si].texel;
-                          if(si < submeshMaxClusters.size()) {
-                            const uint32_t l0 = uint32_t(packed.subMeshes[si].iboLength / PackedMesh::MaxInd);
-                            submeshMaxClusters[si] = std::min(meta->clusterCount, std::max<uint32_t>(16u, (l0 * 3u) / 2u));
-                            }
+                        for(size_t si=0; si<packed.subMeshes.size() && si<submeshMaxClusters.size(); ++si) {
+                          const uint32_t l0 = uint32_t(packed.subMeshes[si].iboLength / PackedMesh::MaxInd);
+                          submeshMaxClusters[si] = std::min(meta->clusterCount, std::max<uint32_t>(16u, (l0 * 3u) / 2u));
                           }
                         pagedAsset = ClusterPagePool::inst().registerAsset(std::move(*meta), std::move(submeshMaxClusters));
-                        Log::i("[cluster-pool] paged mesh ",key,": ",uint64_t(pagedAsset->pageCount),
-                               " pages (root=",uint64_t(pagedAsset->rootPageCount),", clusters=",
-                               uint64_t(pagedAsset->clusterCount),")");
+                        if(pagedAsset) {
+                          visual.emplace(zmsh, rootGraph);
+                          visual->clusterLevels.clear();
+                          for(size_t si=0; si<visual->subMeshes.size() && si<packed.subMeshes.size(); ++si)
+                            visual->subMeshes[si].texel = packed.subMeshes[si].texel;
+                          Log::i("[cluster-pool] paged mesh ",key,": ",uint64_t(pagedAsset->pageCount),
+                                 " pages (root=",uint64_t(pagedAsset->rootPageCount),", clusters=",
+                                 uint64_t(pagedAsset->clusterCount),")");
+                          }
                         }
                       }
                     }

@@ -242,6 +242,12 @@ const StorageBuffer& ClusterPagePool::instancesSsbo() const {
 std::shared_ptr<ClusterPagePool::Asset> ClusterPagePool::registerAsset(MeshClusterLod::PagedMetadata&& meta,
                                                                        std::vector<uint32_t> submeshMaxClusters) {
   std::lock_guard<std::mutex> lk(mutex_);
+  if(!lru_.canReserveRoots(meta.rootPageCount)) {
+    Log::i("[cluster-pool] root budget exhausted (", uint64_t(lru_.reservedRoots()), "+",
+           uint64_t(meta.rootPageCount), " > ", uint64_t(lru_.maxSlots()),
+           " slots); falling back to resident mesh");
+    return nullptr;
+    }
 
   const uint32_t assetId         = uint32_t(assets_.size());
   const uint32_t pageTableOffset = lru_.pageTableSize();
@@ -330,7 +336,7 @@ void ClusterPagePool::unregisterAsset(uint32_t assetId) {
   pageTableDirty_ = true;
   }
 
-uint32_t ClusterPagePool::addInstance(const Asset& asset, uint32_t instanceId, uint32_t bucketId,
+uint32_t ClusterPagePool::addInstance(const void* ownerTag, const Asset& asset, uint32_t instanceId, uint32_t bucketId,
                                       uint32_t commandId, uint32_t materialIndex, bool isLandscape) {
   std::lock_guard<std::mutex> lk(mutex_);
   uint32_t id = InvalidInstance;
@@ -340,6 +346,7 @@ uint32_t ClusterPagePool::addInstance(const Asset& asset, uint32_t instanceId, u
     } else {
     id = uint32_t(instancesCpu_.size());
     instancesCpu_.emplace_back();
+    instanceOwners_.push_back(nullptr);
     }
   GpuInstance gi {};
   gi.assetId         = asset.assetId;
@@ -354,8 +361,21 @@ uint32_t ClusterPagePool::addInstance(const Asset& asset, uint32_t instanceId, u
   gi.rootPageCount   = asset.rootPageCount;
   gi.flags           = 1u | (isLandscape ? 2u : 0u);
   instancesCpu_[id]  = gi;
+  instanceOwners_[id] = ownerTag;
   instancesDirty_    = true;
   return id;
+  }
+
+void ClusterPagePool::updateInstanceBinding(uint32_t pagedInstanceId, uint32_t bucketId, uint32_t commandId) {
+  std::lock_guard<std::mutex> lk(mutex_);
+  if(pagedInstanceId >= instancesCpu_.size())
+    return;
+  auto& gi = instancesCpu_[pagedInstanceId];
+  if(gi.bucketId != bucketId || gi.commandId != commandId) {
+    gi.bucketId  = bucketId;
+    gi.commandId = commandId;
+    instancesDirty_ = true;
+    }
   }
 
 void ClusterPagePool::setInstanceActive(uint32_t pagedInstanceId, bool active) {
@@ -376,15 +396,21 @@ void ClusterPagePool::removeInstance(uint32_t pagedInstanceId) {
     return;
   instancesCpu_[pagedInstanceId].flags = 0u;
   instancesCpu_[pagedInstanceId].assetId = ClusterPages::InvalidIndex;
+  if(pagedInstanceId < instanceOwners_.size())
+    instanceOwners_[pagedInstanceId] = nullptr;
   freeInstances_.push_back(pagedInstanceId);
   instancesDirty_ = true;
   }
 
-bool ClusterPagePool::hasActiveInstances() const {
+bool ClusterPagePool::hasActiveInstances(const void* ownerTag) const {
   std::lock_guard<std::mutex> lk(mutex_);
-  for(const auto& gi : instancesCpu_)
-    if((gi.flags & 1u) != 0u)
-      return true;
+  for(size_t i=0; i<instancesCpu_.size(); ++i) {
+    if((instancesCpu_[i].flags & 1u) == 0u)
+      continue;
+    if(ownerTag != nullptr && (i >= instanceOwners_.size() || instanceOwners_[i] != ownerTag))
+      continue;
+    return true;
+    }
   return false;
   }
 
@@ -660,18 +686,38 @@ void ClusterPagePool::prepareFrame(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     instancesDirty_ = false;
     }
 
-  // Build compact list of (pagedInstIdx, localPageId, poolSlot, globalPageId) for currently resident pages.
+  // Build owner-partitioned compact list of (pagedInstIdx, localPageId, poolSlot, globalPageId)
+  // so distinct VisualObjects owners (world vs inventory preview) only cull their own instances.
   pageTasksCpu_.clear();
+  ownerTaskRanges_.clear();
+  std::vector<const void*> uniqueOwners;
   for(uint32_t instIdx=0; instIdx<instancesCpu_.size(); ++instIdx) {
     const auto& gi = instancesCpu_[instIdx];
     if((gi.flags & 1u) == 0u || gi.assetId >= assets_.size() || !assets_[gi.assetId].alive)
       continue;
-    for(uint32_t lp=0; lp<gi.pageCount; ++lp) {
-      const uint32_t gid = gi.pageTableOffset + lp;
-      const uint32_t slot = pageTableCpu_[gid];
-      if(slot != ClusterPages::InvalidIndex)
-        pageTasksCpu_.push_back({instIdx, lp, slot, gid});
+    const void* tag = instIdx < instanceOwners_.size() ? instanceOwners_[instIdx] : nullptr;
+    if(std::find(uniqueOwners.begin(), uniqueOwners.end(), tag) == uniqueOwners.end())
+      uniqueOwners.push_back(tag);
+    }
+  for(const void* tag : uniqueOwners) {
+    const uint32_t first = uint32_t(pageTasksCpu_.size());
+    for(uint32_t instIdx=0; instIdx<instancesCpu_.size(); ++instIdx) {
+      const auto& gi = instancesCpu_[instIdx];
+      if((gi.flags & 1u) == 0u || gi.assetId >= assets_.size() || !assets_[gi.assetId].alive)
+        continue;
+      const void* instTag = instIdx < instanceOwners_.size() ? instanceOwners_[instIdx] : nullptr;
+      if(instTag != tag)
+        continue;
+      for(uint32_t lp=0; lp<gi.pageCount; ++lp) {
+        const uint32_t gid = gi.pageTableOffset + lp;
+        const uint32_t slot = pageTableCpu_[gid];
+        if(slot != ClusterPages::InvalidIndex)
+          pageTasksCpu_.push_back({instIdx, lp, slot, gid});
+        }
       }
+    const uint32_t count = uint32_t(pageTasksCpu_.size()) - first;
+    if(count > 0u)
+      ownerTaskRanges_[tag] = {first, count};
     }
   lastTaskCount_ = uint32_t(pageTasksCpu_.size());
   if(!pageTasksCpu_.empty()) {
@@ -693,7 +739,8 @@ void ClusterPagePool::prepareFrame(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     }
   }
 
-void ClusterPagePool::cullView(Encoder<CommandBuffer>& cmd,
+void ClusterPagePool::cullView(const void* ownerTag,
+                               Encoder<CommandBuffer>& cmd,
                                const SceneGlobals& scene,
                                SceneGlobals::VisCamera viewId,
                                const StorageBuffer& visClusters,
@@ -711,28 +758,33 @@ void ClusterPagePool::cullView(Encoder<CommandBuffer>& cmd,
                                const Vec4& lodForwardAndGuard,
                                uint32_t lodDebug) {
   std::lock_guard<std::mutex> lk(mutex_);
-  if(lastTaskCount_ == 0u || poolGpu_.isEmpty() || pageTasksGpu_.isEmpty() || instancesGpu_.isEmpty())
+  if(poolGpu_.isEmpty() || pageTasksGpu_.isEmpty() || instancesGpu_.isEmpty())
     return;
+  const auto it = ownerTaskRanges_.find(ownerTag);
+  if(it == ownerTaskRanges_.end() || it->second.count == 0u)
+    return;
+  const OwnerTaskRange range = it->second;
 
+  const uint32_t flags = (emitFeedback ? 1u : 0u) | ((lodDebug & 1u) << 1u) | ((lodDebug & 2u) << 1u);
   struct Push {
     uint32_t taskCount;
     float    znear;
     float    lodPx;
     float    lodProjection;
     float    lodHeight;
-    uint32_t emitFeedback;
-    uint32_t lodDebug;
-    uint32_t reserved;
+    uint32_t flags;
+    uint32_t taskOffset;
+    uint32_t pairCap;
     Vec4     lodCamera;
     Vec4     lodForwardAndGuard;
     } push = {
-      lastTaskCount_,
+      range.count,
       scene.znear,
       lodPx,
       lodProjection,
       lodHeight,
-      emitFeedback ? 1u : 0u,
-      lodDebug,
+      flags,
+      range.first,
       0u,
       lodCamera,
       lodForwardAndGuard,
@@ -757,10 +809,11 @@ void ClusterPagePool::cullView(Encoder<CommandBuffer>& cmd,
   cmd.setPushData(push);
   cmd.setPipeline((withHiZ && hiZ != nullptr) ? Shaders::inst().clusterPageCullHiZ
                                               : Shaders::inst().clusterPageCull);
-  cmd.dispatch(lastTaskCount_, 1u, 1u);
+  cmd.dispatch(range.count, 1u, 1u);
   }
 
-void ClusterPagePool::cullVsm(Encoder<CommandBuffer>& cmd,
+void ClusterPagePool::cullVsm(const void* ownerTag,
+                              Encoder<CommandBuffer>& cmd,
                               const SceneGlobals& scene,
                               const StorageBuffer& vsmClusters,
                               const StorageBuffer& indirectCmd,
@@ -775,8 +828,12 @@ void ClusterPagePool::cullVsm(Encoder<CommandBuffer>& cmd,
                               const Vec4& lodCamera,
                               const Vec4& lodForwardAndGuard) {
   std::lock_guard<std::mutex> lk(mutex_);
-  if(lastTaskCount_ == 0u || poolGpu_.isEmpty() || pageTasksGpu_.isEmpty() || instancesGpu_.isEmpty())
+  if(poolGpu_.isEmpty() || pageTasksGpu_.isEmpty() || instancesGpu_.isEmpty())
     return;
+  const auto it = ownerTaskRanges_.find(ownerTag);
+  if(it == ownerTaskRanges_.end() || it->second.count == 0u)
+    return;
+  const OwnerTaskRange range = it->second;
 
   struct Push {
     uint32_t taskCount;
@@ -784,19 +841,19 @@ void ClusterPagePool::cullVsm(Encoder<CommandBuffer>& cmd,
     float    lodPx;
     float    lodProjection;
     float    lodHeight;
-    uint32_t emitFeedback;
-    uint32_t lodDebug;
+    uint32_t flags;
+    uint32_t taskOffset;
     uint32_t pairCap;
     Vec4     lodCamera;
     Vec4     lodForwardAndGuard;
     } push = {
-      lastTaskCount_,
+      range.count,
       scene.znear,
       lodPx,
       lodProjection,
       lodHeight,
       0u,
-      0u,
+      range.first,
       pairCap,
       lodCamera,
       lodForwardAndGuard,
@@ -818,7 +875,7 @@ void ClusterPagePool::cullVsm(Encoder<CommandBuffer>& cmd,
   cmd.setBinding(11, lights);
   cmd.setPushData(push);
   cmd.setPipeline(Shaders::inst().clusterPageCullVsm);
-  cmd.dispatch(lastTaskCount_, 1u, 1u);
+  cmd.dispatch(range.count, 1u, 1u);
   }
 
 void ClusterPagePool::recordFeedbackReadback(Encoder<CommandBuffer>& cmd, uint8_t fId) {

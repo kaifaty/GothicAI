@@ -649,12 +649,12 @@ void DrawCommands::visibilityPass(Encoder<CommandBuffer>& cmd, int pass, bool us
 
     if((viewport==SceneGlobals::V_HiZ || viewport==SceneGlobals::V_Main ||
         viewport==SceneGlobals::V_Shadow0 || viewport==SceneGlobals::V_Shadow1) &&
-       !cmdCapsGpu.isEmpty() && ClusterPagePool::inst().hasActiveInstances()) {
+       !cmdCapsGpu.isEmpty() && ClusterPagePool::inst().hasActiveInstances(&owner)) {
       const LodPush lod = clusterLodView(true, scene);
       const uint32_t pagedDebug = viewport==SceneGlobals::V_Main
                                       ? (clusterLodDebug(true) | (useHistory ? 2u : 0u))
                                       : 0u;
-      ClusterPagePool::inst().cullView(cmd, scene, viewport, view.visClusters, view.indirectCmd,
+      ClusterPagePool::inst().cullView(&owner, cmd, scene, viewport, view.visClusters, view.indirectCmd,
                                        cmdCapsGpu, owner.instanceSsbo(), buckets.ssbo(),
                                        viewport==SceneGlobals::V_Main ? scene.hiZ : nullptr,
                                        viewport==SceneGlobals::V_Main,
@@ -816,9 +816,9 @@ void DrawCommands::visibilityVsm(Encoder<CommandBuffer>& cmd, const StorageBuffe
     cmd.dispatch(VsmCullGroups);
     }
 
-  if(ClusterPagePool::inst().hasActiveInstances()) {
+  if(ClusterPagePool::inst().hasActiveInstances(&owner)) {
     const LodPush lod = clusterLodView(true, scene);
-    ClusterPagePool::inst().cullVsm(cmd, scene, view.vsmClusters, view.indirectCmd,
+    ClusterPagePool::inst().cullVsm(&owner, cmd, scene, view.vsmClusters, view.indirectCmd,
                                     owner.instanceSsbo(), buckets.ssbo(),
                                     *scene.vsmPageList, *scene.lights, cap,
                                     lod.thresholdPx, lod.projection, lod.height,

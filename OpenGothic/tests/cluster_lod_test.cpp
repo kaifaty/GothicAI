@@ -1686,10 +1686,14 @@ void checkClusterPageLru() {
   require(lru.evictionCount() > 20u && installs > 20u,
           "LRU stress loop did not exercise repeated evictions and reloads");
 
+  // Root budget reservation guard prevents oversubscribing pinned root pages.
+  require(lru.reservedRoots() == 2u && lru.canReserveRoots(4u) && !lru.canReserveRoots(5u),
+          "LRU must reject root reservations that exceed maxSlots");
+
   // Unregistering leaves before ancestors cleanly frees all slots.
   for(size_t i = allPages.size(); i > 0; --i)
     lru.unregisterPage(allPages[i - 1u]);
-  require(lru.residentCount() == 0u && lru.rootResidentCount() == 0u && lru.checkInvariants(),
+  require(lru.residentCount() == 0u && lru.rootResidentCount() == 0u && lru.reservedRoots() == 0u && lru.checkInvariants(),
           "LRU unregisterPage left dangling residency counts");
 
   std::cout << "cluster-page-lru: installs=" << installs << " evictions=" << lru.evictionCount() << '\n';

@@ -44,6 +44,7 @@ class ClusterPageLru {
       freeSlots_.clear();
       residentCount_ = 0;
       rootResidentCount_ = 0;
+      reservedRoots_ = 0;
       evictionCount_ = 0;
       }
 
@@ -51,6 +52,8 @@ class ClusterPageLru {
     uint32_t allocatedSlots()    const { return uint32_t(slots_.size()); }
     uint32_t residentCount()     const { return residentCount_; }
     uint32_t rootResidentCount() const { return rootResidentCount_; }
+    uint32_t reservedRoots()     const { return reservedRoots_; }
+    bool     canReserveRoots(uint32_t count) const { return count <= maxSlots_ && reservedRoots_ <= maxSlots_ - count; }
     uint64_t evictionCount()     const { return evictionCount_; }
     uint32_t pageTableSize()     const { return uint32_t(pages_.size()); }
 
@@ -61,6 +64,8 @@ class ClusterPageLru {
       pm.isRoot = isRoot;
       pm.deps   = std::move(deps);
       pages_.push_back(std::move(pm));
+      if(isRoot)
+        ++reservedRoots_;
       return id;
       }
 
@@ -70,6 +75,8 @@ class ClusterPageLru {
       auto& p = pages_[globalPageId];
       if(!p.active)
         return;
+      if(p.isRoot && reservedRoots_ > 0u)
+        --reservedRoots_;
       if(p.slot != InvalidSlot) {
         const uint32_t s = p.slot;
         for(uint32_t dep : p.deps) {
@@ -215,6 +222,7 @@ class ClusterPageLru {
     std::vector<uint32_t> freeSlots_;
     uint32_t              residentCount_     = 0;
     uint32_t              rootResidentCount_ = 0;
+    uint32_t              reservedRoots_     = 0;
     uint64_t              evictionCount_     = 0;
   };
 
@@ -230,6 +238,7 @@ class ClusterPageLru {
 #include <filesystem>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 
 #include "graphics/sceneglobals.h"
 #include "meshclusterlod.h"
@@ -299,12 +308,13 @@ class ClusterPagePool final {
     std::shared_ptr<Asset> registerAsset(MeshClusterLod::PagedMetadata&& meta,
                                          std::vector<uint32_t> submeshMaxClusters);
 
-    uint32_t addInstance(const Asset& asset, uint32_t instanceId, uint32_t bucketId,
+    uint32_t addInstance(const void* ownerTag, const Asset& asset, uint32_t instanceId, uint32_t bucketId,
                          uint32_t commandId, uint32_t materialIndex, bool isLandscape = false);
+    void     updateInstanceBinding(uint32_t pagedInstanceId, uint32_t bucketId, uint32_t commandId);
     void     setInstanceActive(uint32_t pagedInstanceId, bool active);
     void     removeInstance(uint32_t pagedInstanceId);
 
-    bool     hasActiveInstances() const;
+    bool     hasActiveInstances(const void* ownerTag = nullptr) const;
     Stats    stats() const;
 
     const Tempest::StorageBuffer& poolSsbo() const;
@@ -315,7 +325,8 @@ class ClusterPagePool final {
 
     // Frame lifecycle (called from Renderer / DrawCommands).
     void prepareFrame(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
-    void cullView(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+    void cullView(const void* ownerTag,
+                  Tempest::Encoder<Tempest::CommandBuffer>& cmd,
                   const SceneGlobals& scene,
                   SceneGlobals::VisCamera viewId,
                   const Tempest::StorageBuffer& visClusters,
@@ -332,7 +343,8 @@ class ClusterPagePool final {
                   const Tempest::Vec4& lodCamera,
                   const Tempest::Vec4& lodForwardAndGuard,
                   uint32_t lodDebug);
-    void cullVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+    void cullVsm(const void* ownerTag,
+                 Tempest::Encoder<Tempest::CommandBuffer>& cmd,
                  const SceneGlobals& scene,
                  const Tempest::StorageBuffer& vsmClusters,
                  const Tempest::StorageBuffer& indirectCmd,
@@ -412,10 +424,17 @@ class ClusterPagePool final {
     std::vector<uint32_t>        pageTableCpu_;
     std::vector<uint32_t>        groupChildPageCpu_;
     std::vector<ClusterPages::BvhNode> bvhNodesCpu_;
+    struct OwnerTaskRange {
+      uint32_t first = 0;
+      uint32_t count = 0;
+      };
+
     std::vector<GpuInstance>     instancesCpu_;
+    std::vector<const void*>     instanceOwners_;
     std::vector<uint32_t>        freeInstances_;
     std::vector<uint8_t>         pageInFlight_;
     std::vector<PageTask>        pageTasksCpu_;
+    std::unordered_map<const void*, OwnerTaskRange> ownerTaskRanges_;
 
     bool                         pageTableDirty_      = false;
     bool                         groupChildPageDirty_ = false;

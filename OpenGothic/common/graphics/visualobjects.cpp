@@ -578,7 +578,7 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     obj.pagedPayloadReserve = mesh.pagedAsset->submeshMaxClusters[pagedSubIndex];
     drawCmd.addClusters(obj.pagedMainCmdId, obj.pagedPayloadReserve);
     obj.pagedInstanceId     = ClusterPagePool::inst().addInstance(
-        *mesh.pagedAsset, instanceId, obj.bucketId.toInt(), obj.pagedMainCmdId, pagedSubIndex, false);
+        this, *mesh.pagedAsset, instanceId, obj.bucketId.toInt(), obj.pagedMainCmdId, pagedSubIndex, false);
     }
   const auto firstMeshlet = iboOff/PackedMesh::MaxInd;
   const auto meshletCount = iboLen/PackedMesh::MaxInd;
@@ -1074,12 +1074,22 @@ void VisualObjects::setAsGhost(size_t id, bool g) {
 
   obj.cmdId = drawCmd.commandId(mat, cx.type, obj.bucketId.toInt());
   drawCmd.addClusters(obj.cmdId, +meshletCount);
+  if(obj.pagedInstanceId!=uint32_t(-1)) {
+    if(obj.pagedMainCmdId!=uint16_t(-1) && obj.pagedPayloadReserve>0)
+      drawCmd.addClusters(obj.pagedMainCmdId, -obj.pagedPayloadReserve);
+    obj.pagedMainCmdId = obj.cmdId;
+    if(obj.pagedMainCmdId!=uint16_t(-1) && obj.pagedPayloadReserve>0)
+      drawCmd.addClusters(obj.pagedMainCmdId, +obj.pagedPayloadReserve);
+    ClusterPagePool::inst().updateInstanceBinding(obj.pagedInstanceId, obj.bucketId.toInt(), obj.pagedMainCmdId);
+    }
   if(!g && obj.type==DrawCommands::Static && obj.levelSub!=NoLevels && obj.bucketId->staticMesh->impostor.px>0.f)
     setImpostorShadow(obj, true);
 
   for(size_t i=0; i<obj.clusterCount; ++i) {
     clustersMem[obj.clusterId + i].commandId = obj.cmdId;
     clustersMem[obj.clusterId + i].bucketId  = obj.bucketId.toInt();
+    if(obj.pagedInstanceId!=uint32_t(-1))
+      clustersMem[obj.clusterId + i].meshletCount = 0u;
     }
   clustersMem.markClusters(obj.clusterId,obj.clusterCount);
   updateRtAs(id); // a ghost leaves the ray scene

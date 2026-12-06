@@ -50,9 +50,9 @@ layout(push_constant, std430) uniform UboPush {
   float lodPx;
   float lodProjection;
   float lodHeight;
-  uint  emitFeedback;
-  uint  lodDebug;
-  uint  reserved;
+  uint  flags;       // bit0=emitFeedback, bit1=lodDebug, bit2=useHistory
+  uint  taskOffset;  // first task index in pageTasks[] for this owner
+  uint  pairCap;     // VSM pair cap (unused outside VSM)
   vec4  lodCamera;
   vec4  lodForwardAndGuard;
   } push;
@@ -78,22 +78,26 @@ layout(binding = 11)        uniform sampler2D hiZ;
 layout(binding = 12, std430) readonly buffer  CmdCapBuf       { uint          cmdCap[];         };
 #endif
 
-mat4x3 pullInstanceMat(uint i) {
+Instance pullInstance(uint i) {
   i *= 16u;
-  mat4x3 m;
-  m[0][0] = uintBitsToFloat(instanceMem[i + 0u]);
-  m[0][1] = uintBitsToFloat(instanceMem[i + 1u]);
-  m[0][2] = uintBitsToFloat(instanceMem[i + 2u]);
-  m[1][0] = uintBitsToFloat(instanceMem[i + 3u]);
-  m[1][1] = uintBitsToFloat(instanceMem[i + 4u]);
-  m[1][2] = uintBitsToFloat(instanceMem[i + 5u]);
-  m[2][0] = uintBitsToFloat(instanceMem[i + 6u]);
-  m[2][1] = uintBitsToFloat(instanceMem[i + 7u]);
-  m[2][2] = uintBitsToFloat(instanceMem[i + 8u]);
-  m[3][0] = uintBitsToFloat(instanceMem[i + 9u]);
-  m[3][1] = uintBitsToFloat(instanceMem[i + 10u]);
-  m[3][2] = uintBitsToFloat(instanceMem[i + 11u]);
-  return m;
+  Instance ret;
+  ret.mat[0][0] = uintBitsToFloat(instanceMem[i + 0u]);
+  ret.mat[0][1] = uintBitsToFloat(instanceMem[i + 1u]);
+  ret.mat[0][2] = uintBitsToFloat(instanceMem[i + 2u]);
+  ret.mat[1][0] = uintBitsToFloat(instanceMem[i + 3u]);
+  ret.mat[1][1] = uintBitsToFloat(instanceMem[i + 4u]);
+  ret.mat[1][2] = uintBitsToFloat(instanceMem[i + 5u]);
+  ret.mat[2][0] = uintBitsToFloat(instanceMem[i + 6u]);
+  ret.mat[2][1] = uintBitsToFloat(instanceMem[i + 7u]);
+  ret.mat[2][2] = uintBitsToFloat(instanceMem[i + 8u]);
+  ret.mat[3][0] = uintBitsToFloat(instanceMem[i + 9u]);
+  ret.mat[3][1] = uintBitsToFloat(instanceMem[i + 10u]);
+  ret.mat[3][2] = uintBitsToFloat(instanceMem[i + 11u]);
+  ret.fatness   = uintBitsToFloat(instanceMem[i + 12u]);
+  ret.animPtr   = instanceMem[i + 13u];
+  ret.deformPtr = instanceMem[i + 14u];
+  ret.deformCount = instanceMem[i + 15u];
+  return ret;
   }
 
 float pagedProjectError(vec4 sphere, float errorCm) {
@@ -185,11 +189,11 @@ bool hiZTest(vec4 sbbox, float depthMin) {
 #endif
 
 void main() {
-  const uint taskIdx = gl_WorkGroupID.x;
-  if(taskIdx >= push.taskCount)
+  const uint localTask = gl_WorkGroupID.x;
+  if(localTask >= push.taskCount)
     return;
 
-  const PageTask task = pageTasks[taskIdx];
+  const PageTask task = pageTasks[push.taskOffset + localTask];
   const PagedInstance inst = pagedInstances[task.pagedInstIdx];
   if((inst.flags & 1u) == 0u)
     return;
@@ -209,7 +213,10 @@ void main() {
   mat4x3 mat;
   float objScale = 1.0;
   if(hasTransform) {
-    mat = pullInstanceMat(inst.instanceId);
+    Instance obj = pullInstance(inst.instanceId);
+    if((bucket[inst.bucketId].flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
+      applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
+    mat = obj.mat;
     objScale = clusterLodScale(mat);
     }
 
@@ -303,14 +310,14 @@ void main() {
             refinedActive = true;
 #if !defined(VSM)
             // Mark child page touched too so LRU keeps active subtrees hot.
-            if(push.emitFeedback != 0u && childGlobalPage < pagePriority.length())
+            if((push.flags & 1u) != 0u && childGlobalPage < pagePriority.length())
               atomicOr(pagePriority[childGlobalPage], 0x80000000u);
 #endif
             } else {
 #if !defined(VSM)
             // Child Streaming Page not resident yet -> request it with screen-error priority
             // and keep drawing this coarse cluster seamlessly (0 holes, 0 cracks)!
-            if(push.emitFeedback != 0u && childGlobalPage < pagePriority.length()) {
+            if((push.flags & 1u) != 0u && childGlobalPage < pagePriority.length()) {
               const uint prio = clamp(uint(errPx * 64.0), 1u, 0x7FFFFFFFu);
               atomicMax(pagePriority[childGlobalPage], prio);
               }
@@ -331,7 +338,7 @@ void main() {
     float sunDepthMax = 0.0;
     const bool sunOk = vsmProjectSphere(scene.viewProject, bounds, sunAabb, sunDepthMax);
     const uint pageCount = vsm.header.pageCount;
-    const uint pairCap = push.reserved;
+    const uint pairCap = push.pairCap;
     for(uint entry = 0u; entry < pageCount; ++entry) {
       const uint data = vsm.pageList[entry];
       bool hit = false;
@@ -352,7 +359,7 @@ void main() {
       }
 #else
     // 4. Mark current page as actively used for LRU, then emit into DrawCommands payload[].
-    if(push.emitFeedback != 0u && task.globalPageId < pagePriority.length())
+    if((push.flags & 1u) != 0u && task.globalPageId < pagePriority.length())
       atomicOr(pagePriority[task.globalPageId], 0x80000000u);
 
     const uint cap = commandId < cmdCap.length() ? cmdCap[commandId] : 0u;
@@ -363,8 +370,8 @@ void main() {
       }
     const uint writeOffset = cmd[commandId].writeOffset + slot;
     const uint level = (pageWords[clWord + 9u] >> 25u) & 0x7Fu;
-    const uint debugLevel = (push.lodDebug & 1u) != 0u ? (level + 1u) : 0u;
-    const uint payloadW = (push.lodDebug & 2u) != 0u ? (debugLevel << 24u) : debugLevel;
+    const uint debugLevel = (push.flags & 2u) != 0u ? (level + 1u) : 0u;
+    const uint payloadW = (push.flags & 4u) != 0u ? (debugLevel << 24u) : debugLevel;
     payload[writeOffset] = uvec4(inst.instanceId, pagedMeshletId, inst.bucketId, payloadW);
 #endif
     }
