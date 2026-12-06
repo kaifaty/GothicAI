@@ -647,7 +647,7 @@ class Renderer final {
       RenderGraph::TransientPool::ScopedAttachment output;
       float                     blend           = 0.f;
       float                     focusDistCm     = 180.f;
-      float                     strength        = SkinSss::DefaultStrength;
+      float                     strength        = 1.f;
       uint64_t                  lastTick        = 0;
       bool                      activeThisFrame = false;
       } dof;
@@ -663,7 +663,7 @@ class Renderer final {
 
     struct {
       float                     widthCm         = SkinSss::DefaultWidthCm;
-      float                     strength        = 1.f;
+      float                     strength        = SkinSss::DefaultStrength;
       bool                      activeThisFrame = false;
       } sss;
 

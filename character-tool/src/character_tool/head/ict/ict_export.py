@@ -462,8 +462,8 @@ def main():
             ep = (ep - c_e) @ R_eye.T + c_e
             p_pole = (p_pole - c_e) @ R_eye.T + c_e
         # Seat rotated pupil pole at TRUE anatomical eye position inside the palpebral fissure:
-        #   - Horizontally: 53.5% from inner canthus -> outer canthus (0.465*ic + 0.535*oc) matching true
-        #     human/Concept iris seating (~0.536-0.542) without inflating IPD by +2 mm!
+        #   - Horizontally: 52.5% from inner canthus -> outer canthus (0.475*ic + 0.525*oc) matching true
+        #     human/Concept iris seating without inflating IPD!
         #   - Vertically: pre-blink canthal axis + 0.4 mm UP (-0.0004 in -X=up) so the upper lid drapes ~20%
         #     over the top of the iris while the lower lid kisses the bottom edge (zero lower scleral show!)
         #   - Depth: clean +2.0 mm orbit seat inside the fitted eyelid curvature (zero inner-lid collision!)

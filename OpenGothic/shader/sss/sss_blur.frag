@@ -111,8 +111,8 @@ void main() {
         const float sZ     = linearDepth(sDepth, scene.clipInfo);
         const bool  sValid = (push.passIndex==0u) || ((push.pxHalfPerInvZ / max(sZ, 1.0)) >= push.minStepPx);
         if(sValid) {
-          // Jimenez 2015 depth-driven bilateral weight: photons scatter through volume around curved noses/cheeks,
-          // so only reject sharp depth silhouettes and strictly back-facing faces (not gently curved triangles).
+          // Bilateral depth + normal guard: reject depth silhouettes and sharp wrinkle/crease walls
+          // so 4K normal-mapped forehead creases and pores stay crisp while smooth cheeks scatter warmly.
           const float wDepth = exp(-abs(sZ - linZ) * push.depthFalloff);
           const vec3  sNorm  = normalFetch(gbufNormal, sp);
           const float wNorm  = smoothstep(0.15, 0.70, dot(cNorm, sNorm));
