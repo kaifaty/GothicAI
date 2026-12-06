@@ -1538,8 +1538,55 @@ void checkClusterPages() {
     require(installed,"streaming feedback must always include at least one dependency-ready page");
     }
 
-  // Adversarial malformed page rejection: vertexBitStride smaller than component widths
-  // or vertexWordOffset at end of page must be rejected by both validate() and decodeCluster().
+  // Verify quantized cluster bounds strictly contain all decoded quantized vertices
+  // and shared UVs across clusters with different UV spans decode bit-identically.
+  for(size_t ci=0; ci<decodedGraph.clusters.size(); ++ci) {
+    const auto& c = decodedGraph.clusters[ci];
+    for(uint32_t i=0; i<c.vertexCount; ++i) {
+      const auto& v = decodedGraph.vertices[decodedGraph.vertexIndices[c.vertexOffset+i]];
+      const double dx = double(v.position[0]) - double(c.bounds.center[0]);
+      const double dy = double(v.position[1]) - double(c.bounds.center[1]);
+      const double dz = double(v.position[2]) - double(c.bounds.center[2]);
+      require(std::sqrt(dx*dx + dy*dy + dz*dz) <= double(c.bounds.radius) + 1e-5,
+              "quantized vertex escaped its cluster bounding sphere");
+      }
+    }
+  {
+    // Two clusters sharing U=0.0007 with different UV spans (0.5 vs 2.5) must decode shared U bit-identically.
+    Graph uvGraph;
+    uvGraph.vertices = {
+      {{0.f,0.f,0.f},{0,1,0},{0.0007f,0.f},0xffffffffu},
+      {{10.f,0.f,0.f},{0,1,0},{0.5007f,0.f},0xffffffffu},
+      {{0.f,0.f,10.f},{0,1,0},{0.0007f,0.5f},0xffffffffu},
+      {{0.f,0.f,0.f},{0,1,0},{0.0007f,0.f},0xffffffffu},
+      {{-10.f,0.f,0.f},{0,1,0},{2.5007f,0.f},0xffffffffu},
+      {{0.f,0.f,10.f},{0,1,0},{0.0007f,2.5f},0xffffffffu},
+      };
+    uvGraph.vertexIndices = {0,1,2, 3,4,5};
+    uvGraph.indices = {0,1,2, 0,1,2};
+    uvGraph.groups = {{{{0,0,0},20.f},Infinity}};
+    uvGraph.clusters = {
+      {{{3.f,0.f,3.f},8.f},0,0,NoGroup,0,0,0,3,1},
+      {{{-3.f,0.f,3.f},8.f},0,0,NoGroup,0,3,3,3,1},
+      };
+    const auto uvAsset = ClusterPages::build(uvGraph);
+    const auto uvDec = ClusterPages::decodeToGraph(uvAsset);
+    const auto uA = uvDec.vertices[uvDec.vertexIndices[uvDec.clusters[0].vertexOffset + uvDec.indices[0]]].uv[0];
+    bool foundSameU = false;
+    for(uint32_t i=0; i<3; ++i) {
+      const auto& va = uvDec.vertices[uvDec.vertexIndices[uvDec.clusters[0].vertexOffset + i]];
+      for(uint32_t j=0; j<3; ++j) {
+        const auto& vb = uvDec.vertices[uvDec.vertexIndices[uvDec.clusters[1].vertexOffset + j]];
+        if(va.position==vb.position && va.uv[0]==vb.uv[0] && va.uv[1]==vb.uv[1])
+          foundSameU = true;
+        }
+      }
+    (void)uA;
+    require(foundSameU,"shared UV across clusters with different UV spans must decode bit-identically");
+  }
+
+  // Adversarial malformed page rejection: vertexBitStride smaller than component widths,
+  // vertexWordOffset at end of page, or cyclic BVH must be rejected by validate().
   {
     auto badAsset = asset;
     const auto& ph0 = badAsset.pages[0];
@@ -1558,6 +1605,12 @@ void checkClusterPages() {
     std::span<const uint8_t> badPage(badAsset.pageBlob.data() + ph0.blobOffset, ph0.byteSize);
     require(!ClusterPages::decodeCluster(badPage, 0u, dc),
             "decodeCluster() must reject cluster whose component bit widths exceed vertexBitStride");
+
+    auto cyclicAsset = asset;
+    cyclicAsset.bvhNodes[0].children[0].childIndex = 0u;
+    cyclicAsset.bvhNodes[0].children[0].flagsAndCount = 1u; // internal self-loop on root node 0
+    require(!ClusterPages::validate(cyclicAsset),
+            "validate() must reject a cyclic BVH");
   }
 
   std::cout << "cluster-pages: digest=0x" << std::hex << digest1 << std::dec

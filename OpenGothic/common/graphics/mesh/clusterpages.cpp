@@ -54,28 +54,13 @@ float choosePositionStep(const ClusterLod::Graph& graph, const BuildOptions& opt
   return nextPow2Step(maxAbs, step, double(1u << 29u));
   }
 
-float chooseUvStep(std::span<const ClusterLod::Vertex> verts, float minUvStep) {
-  double minU = std::numeric_limits<double>::infinity();
-  double maxU = -std::numeric_limits<double>::infinity();
-  double minV = std::numeric_limits<double>::infinity();
-  double maxV = -std::numeric_limits<double>::infinity();
+float chooseUvStep(const ClusterLod::Graph& graph, float minUvStep) {
   double maxAbs = 0.0;
-  for(const auto& v : verts) {
-    const double u = double(v.uv[0]);
-    const double w = double(v.uv[1]);
-    minU = std::min(minU, u);
-    maxU = std::max(maxU, u);
-    minV = std::min(minV, w);
-    maxV = std::max(maxV, w);
-    maxAbs = std::max(maxAbs, std::max(std::fabs(u), std::fabs(w)));
-    }
-  const double span = std::max(maxU - minU, maxV - minV);
-  if(!(span > 0.0))
-    return minUvStep;
-  // Keep cluster UV deltas within 10 bits (~0.1% of cluster UV span, <= 0.5 texel on 1K)
-  // and absolute quantized UV within 2^29.
-  const float stepSpan = nextPow2Step(span, minUvStep, double((1u << 10u) - 1u));
-  return nextPow2Step(maxAbs, stepSpan, double(1u << 29u));
+  for(const auto& v : graph.vertices)
+    maxAbs = std::max(maxAbs, std::max(std::fabs(double(v.uv[0])), std::fabs(double(v.uv[1]))));
+  // One consistent asset-wide power-of-two UV lattice so shared UVs across adjacent clusters
+  // always decode bit-identically (zero texture seams), keeping |qUv| <= 2^29 for int32_t.
+  return nextPow2Step(maxAbs, minUvStep, double(1u << 29u));
   }
 
 // Deterministic bit writer into a uint32_t word stream.
@@ -226,7 +211,7 @@ struct EncodedCluster {
   };
 
 EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t clusterIdx,
-                                float posStep, float minUvStep) {
+                                float posStep, float uvStep) {
   const auto& c = graph.clusters[clusterIdx];
   if(c.vertexCount == 0u || c.vertexCount > ClusterLod::MaxVertices ||
      c.triangleCount == 0u || c.triangleCount > ClusterLod::MaxTriangles ||
@@ -314,7 +299,6 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
       }
     }
 
-  const float uvStep = chooseUvStep(verts, minUvStep);
   int32_t minUv[2] = {std::numeric_limits<int32_t>::max(), std::numeric_limits<int32_t>::max()};
   int32_t maxUv[2] = {std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::min()};
   std::vector<std::array<int32_t, 2>> qUv(c.vertexCount);
@@ -371,7 +355,19 @@ EncodedCluster encodeOneCluster(const ClusterLod::Graph& graph, uint32_t cluster
   EncodedCluster enc;
   enc.globalClusterIndex = clusterIdx;
   enc.source = c;
-  enc.header.bounds = c.bounds;
+  // Expand the cluster's bounding sphere to strictly enclose all decoded quantized vertices
+  // so frustum/Hi-Z/VSM culling never rejects a cluster whose quantized vertex moved outward.
+  ClusterLod::Sphere quantBounds = c.bounds;
+  double maxQuantDist = double(c.bounds.radius);
+  for(uint32_t i = 0; i < c.vertexCount; ++i) {
+    const double qx = double(dequantizeCoord(qPos[i][0], posStep)) - double(quantBounds.center[0]);
+    const double qy = double(dequantizeCoord(qPos[i][1], posStep)) - double(quantBounds.center[1]);
+    const double qz = double(dequantizeCoord(qPos[i][2], posStep)) - double(quantBounds.center[2]);
+    maxQuantDist = std::max(maxQuantDist, std::sqrt(qx * qx + qy * qy + qz * qz));
+    }
+  if(maxQuantDist > double(quantBounds.radius))
+    quantBounds.radius = std::nextafter(float(maxQuantDist), Infinity);
+  enc.header.bounds = quantBounds;
   enc.header.qOrigin[0] = minQ[0];
   enc.header.qOrigin[1] = minQ[1];
   enc.header.qOrigin[2] = minQ[2];
@@ -696,20 +692,21 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
     return asset;
 
   asset.positionStep = choosePositionStep(graph, options);
+  const float uvStep = chooseUvStep(graph, options.minUvStep);
   asset.clusterCount = uint32_t(graph.clusters.size());
   asset.groups       = graph.groups;
   asset.groupChildPage.assign(graph.groups.size(), InvalidIndex);
 
-  // 1. Encode every cluster deterministically on the global position grid.
+  // 1. Encode every cluster deterministically on the global position & UV lattices.
   std::vector<EncodedCluster> encoded;
   encoded.reserve(graph.clusters.size());
   ClusterLod::Point bmin = {Infinity, Infinity, Infinity};
   ClusterLod::Point bmax = {-Infinity, -Infinity, -Infinity};
   for(uint32_t i = 0; i < graph.clusters.size(); ++i) {
-    encoded.push_back(encodeOneCluster(graph, i, asset.positionStep, options.minUvStep));
+    encoded.push_back(encodeOneCluster(graph, i, asset.positionStep, uvStep));
     for(size_t a = 0; a < 3; ++a) {
-      bmin[a] = std::min(bmin[a], graph.clusters[i].bounds.center[a]);
-      bmax[a] = std::max(bmax[a], graph.clusters[i].bounds.center[a]);
+      bmin[a] = std::min(bmin[a], encoded.back().header.bounds.center[a]);
+      bmax[a] = std::max(bmax[a], encoded.back().header.bounds.center[a]);
       }
     }
 
@@ -930,7 +927,7 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
       hdr.dataOffsets = (vOff & 0xFFFFu) | ((iOff & 0xFFFFu) << 16u);
       pageClusters[localIdx] = hdr;
       pageClusterIds[localIdx] = e.globalClusterIndex;
-      pageBounds = mergeSpheres(pageBounds, e.source.bounds);
+      pageBounds = mergeSpheres(pageBounds, e.header.bounds);
       }
 
     // Pad total page bytes to 16-byte alignment.
@@ -1015,8 +1012,9 @@ Asset build(const ClusterLod::Graph& graph, const BuildOptions& options) {
       leaf.clusterCount     = cnt;
       leaf.levelBand        = draft.isRoot ? 0xFFFFu : draft.maxLevel;
       for(uint32_t k = 0; k < cnt; ++k) {
-        const auto& c = encoded[order[start + k]].source;
-        leaf.bounds = mergeSpheres(leaf.bounds, c.bounds);
+        const auto& encCluster = encoded[order[start + k]];
+        const auto& c = encCluster.source;
+        leaf.bounds = mergeSpheres(leaf.bounds, encCluster.header.bounds);
         const auto& pg = graph.groups[c.parentGroup];
         leaf.lodBounds = mergeSpheres(leaf.lodBounds, pg.bounds);
         leaf.maxParentErrorCm = std::max(leaf.maxParentErrorCm, pg.errorCm);
@@ -1113,6 +1111,33 @@ bool validate(const Asset& asset) {
         } else {
         if(ch.childIndex >= asset.bvhNodes.size())
           return false;
+        }
+      }
+    }
+  // Reject any cycle in the BVH (iterative 3-color DFS from every node, O(V + E)).
+  std::vector<uint8_t> color(asset.bvhNodes.size(), 0u); // 0=unvisited, 1=visiting, 2=done
+  std::vector<std::pair<uint32_t, uint32_t>> dfsStack;
+  dfsStack.reserve(asset.bvhNodes.size());
+  for(uint32_t startNode = 0; startNode < asset.bvhNodes.size(); ++startNode) {
+    if(color[startNode] != 0u)
+      continue;
+    color[startNode] = 1u;
+    dfsStack.emplace_back(startNode, 0u);
+    while(!dfsStack.empty()) {
+      auto& [nIdx, childSlot] = dfsStack.back();
+      if(childSlot >= BvhArity) {
+        color[nIdx] = 2u;
+        dfsStack.pop_back();
+        continue;
+        }
+      const auto& ch = asset.bvhNodes[nIdx].children[childSlot++];
+      if(!ch.isValid() || ch.isLeaf())
+        continue;
+      if(color[ch.childIndex] == 1u)
+        return false; // cycle detected
+      if(color[ch.childIndex] == 0u) {
+        color[ch.childIndex] = 1u;
+        dfsStack.emplace_back(ch.childIndex, 0u);
         }
       }
     }
