@@ -345,5 +345,10 @@ class ResidentDistrict final {
     std::vector<uint8_t>                              dueRegionMarks;
     std::vector<Region*>                              bgBatchScratch;
     std::vector<Region*>                              activeBodyRegionsScratch;
+    size_t                                            materializeScanCursor = 0;
+    int32_t                                           lastMatLoX = std::numeric_limits<int32_t>::max();
+    int32_t                                           lastMatHiX = std::numeric_limits<int32_t>::min();
+    int32_t                                           lastMatLoZ = std::numeric_limits<int32_t>::max();
+    int32_t                                           lastMatHiZ = std::numeric_limits<int32_t>::min();
     bool                                              lastAdvancePublished = false;
   };

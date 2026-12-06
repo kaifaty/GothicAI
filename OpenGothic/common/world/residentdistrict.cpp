@@ -658,12 +658,15 @@ void ResidentDistrict::scheduleRegion(Region& r, std::shared_ptr<Timeline> spare
   const auto runPrep = [this,target,tpl](std::shared_ptr<Timeline> bank) -> Region::PreparedBatch {
     Region::PreparedBatch out;
     const auto start = Clock::now();
+    bank->boundsDeferred = !bank->spatialBuilt;
     while(bank->sim.s.now<target-1 && !stopping.load())
-      bank->advance(std::min(target-1,bank->sim.s.now+600));
+      bank->advance(std::min(target-1,bank->sim.s.now+600),false);
     if(!stopping.load()) {
       const auto started = Clock::now();
-      bank->advance(target);
+      bank->advance(target,false);
       bank->batchNs = nsSince(started);
+      if(!bank->spatialBuilt)
+        bank->recomputeBounds();
       bank->collectMassArrivals();
       bank->trimTemporaryBuffers();
       bank->prepareNs = nsSince(start);
@@ -675,13 +678,14 @@ void ResidentDistrict::scheduleRegion(Region& r, std::shared_ptr<Timeline> spare
     const Society::Time follow = Region::nextMassDeadlineFor(*tpl,out.first->massArrivals,target);
     if(!stopping.load() && follow!=std::numeric_limits<Society::Time>::max() && follow-target<=ChainWindow) {
       const auto start2 = Clock::now();
-      auto bank2 = std::make_shared<Timeline>(*tpl,out.first->sim);
+      auto bank2 = std::make_shared<Timeline>(*tpl,out.first->sim,true);
       while(bank2->sim.s.now<follow-1 && !stopping.load())
-        bank2->advance(std::min(follow-1,bank2->sim.s.now+600));
+        bank2->advance(std::min(follow-1,bank2->sim.s.now+600),false);
       if(!stopping.load()) {
         const auto started2 = Clock::now();
-        bank2->advance(follow);
+        bank2->advance(follow,false);
         bank2->batchNs = nsSince(started2);
+        bank2->recomputeBounds();
         bank2->collectMassArrivals();
         bank2->trimTemporaryBuffers();
         bank2->prepareNs = nsSince(start2);
@@ -721,7 +725,7 @@ void ResidentDistrict::scheduleRegion(Region& r, std::shared_ptr<Timeline> spare
       Society::Sim simCopy = srcFront->sim;
       srcFront.reset();
       signal.release();
-      return runPrep(std::make_shared<Timeline>(*tpl,std::move(simCopy)));
+      return runPrep(std::make_shared<Timeline>(*tpl,std::move(simCopy),true));
       };
     r.prepared = urgent ? pool->submitHigh(std::move(fn)) : pool->submitLow(std::move(fn));
     syncRegionHeaps(r);
@@ -729,7 +733,7 @@ void ResidentDistrict::scheduleRegion(Region& r, std::shared_ptr<Timeline> spare
     }
   Society::Sim simCopy = r.front->sim;
   auto fn = [runPrep,tpl=std::move(tpl),simCopy=std::move(simCopy)]() mutable {
-    return runPrep(std::make_shared<Timeline>(*tpl,std::move(simCopy)));
+    return runPrep(std::make_shared<Timeline>(*tpl,std::move(simCopy),true));
     };
   r.prepared = urgent ? pool->submitHigh(std::move(fn)) : pool->submitLow(std::move(fn));
   syncRegionHeaps(r);
@@ -832,6 +836,7 @@ void ResidentDistrict::advance(Society::Time now) {
       Region* rp = r.get();
       jobs.push_back(pool->submit([rp,now]() {
         rp->front->clearSpatialIndex();
+        rp->front->boundsDeferred = true;
         rp->front->advance(now);
         rp->front->recomputeBounds();
         rp->front->collectMassArrivals();
@@ -1146,6 +1151,8 @@ ResidentDistrict::Interest ResidentDistrict::nearby(const World& owner, const st
   const auto nowMs = owner.time().toInt();
   const Society::Time nowSec = nowMs/1000;
   advance(nowSec);
+  const auto loOcc = OccupancyCell::fromPosition(center[0]-radius,center[2]-radius);
+  const auto hiOcc = OccupancyCell::fromPosition(center[0]+radius,center[2]+radius);
   const auto lo = ChunkId::fromPosition(center[0]-radius,center[2]-radius);
   const auto hi = ChunkId::fromPosition(center[0]+radius,center[2]+radius);
 
@@ -1166,15 +1173,15 @@ ResidentDistrict::Interest ResidentDistrict::nearby(const World& owner, const st
 
   std::vector<uint32_t> candidates;
   for(auto& r:regions) {
-    if(!r->cachedMayOverlap(lo.x,hi.x,lo.z,hi.z))
+    if(!r->cachedMayOverlap(loOcc.x,hiOcc.x,loOcc.z,hiOcc.z))
       continue;
     waitRegionFront(*r);
     auto& tl = *r->front;
-    if(!tl.mayOverlap(lo.x,hi.x,lo.z,hi.z))
+    if(!tl.mayOverlap(loOcc.x,hiOcc.x,loOcc.z,hiOcc.z))
       continue;
     tl.ensureSpatialIndex();
     r->refreshCache();
-    if(!tl.mayOverlap(lo.x,hi.x,lo.z,hi.z))
+    if(!tl.mayOverlap(loOcc.x,hiOcc.x,loOcc.z,hiOcc.z))
       continue;
     if(tl.sim.s.now<nowSec)
       tl.sim.s.now = nowSec;
@@ -1596,25 +1603,56 @@ void ResidentDistrict::tick(World& owner) {
     }
 
   // 3. Automatic materialization of nearby logical residents within MaterializeRadius up to autoMaxBodies.
-  if(autoMaxBodies>0 && bodies.size()<autoMaxBodies && !lastAdvancePublished) {
+  if(autoMaxBodies>0 && bodies.size()<autoMaxBodies && !lastAdvancePublished && !regions.empty()) {
     const auto hero = owner.player()->position();
+    const auto loOcc = OccupancyCell::fromPosition(hero.x-MaterializeRadius,hero.z-MaterializeRadius);
+    const auto hiOcc = OccupancyCell::fromPosition(hero.x+MaterializeRadius,hero.z+MaterializeRadius);
     const auto lo = ChunkId::fromPosition(hero.x-MaterializeRadius,hero.z-MaterializeRadius);
     const auto hi = ChunkId::fromPosition(hero.x+MaterializeRadius,hero.z+MaterializeRadius);
+    if(loOcc.x!=lastMatLoX || hiOcc.x!=lastMatHiX || loOcc.z!=lastMatLoZ || hiOcc.z!=lastMatHiZ) {
+      materializeScanCursor = 0;
+      lastMatLoX = loOcc.x;
+      lastMatHiX = hiOcc.x;
+      lastMatLoZ = loOcc.z;
+      lastMatHiZ = hiOcc.z;
+      }
     struct Candidate { double dist2; uint32_t globalId; };
     std::vector<Candidate> cands;
     std::vector<uint32_t> groupList;
-    for(auto& r:regions) {
+    const size_t nRegions = regions.size();
+    const size_t startIdx = materializeScanCursor % nRegions;
+    size_t spatialBuilds = 0;
+    size_t overlapScanned = 0;
+    bool budgetHit = false;
+    size_t nextCursor = 0;
+    for(size_t step=0; step<nRegions; ++step) {
+      const size_t idx = (startIdx+step) % nRegions;
+      auto& r = regions[idx];
       if(r->isBusy())
         continue;
-      if(!r->cachedMayOverlap(lo.x,hi.x,lo.z,hi.z))
+      if(!r->cachedMayOverlap(loOcc.x,hiOcc.x,loOcc.z,hiOcc.z))
         continue;
       auto& tl = *r->front;
-      if(!tl.mayOverlap(lo.x,hi.x,lo.z,hi.z))
+      if(!tl.mayOverlap(loOcc.x,hiOcc.x,loOcc.z,hiOcc.z))
         continue;
-      tl.ensureSpatialIndex();
-      r->refreshCache();
-      if(!tl.mayOverlap(lo.x,hi.x,lo.z,hi.z))
-        continue;
+      if(!tl.spatialBuilt) {
+        if(spatialBuilds>=MaxSpatialBuildsPerTick) {
+          budgetHit = true;
+          nextCursor = idx;
+          break;
+          }
+        tl.ensureSpatialIndex();
+        ++spatialBuilds;
+        r->refreshCache();
+        if(!tl.mayOverlap(loOcc.x,hiOcc.x,loOcc.z,hiOcc.z))
+          continue;
+        }
+      if(overlapScanned>=MaxOverlapRegionsPerTick) {
+        budgetHit = true;
+        nextCursor = idx;
+        break;
+        }
+      ++overlapScanned;
       if(tl.sim.s.now<nowSec)
         tl.sim.s.now = nowSec;
       if(tl.groupStamp.size()<tl.groups.size())
@@ -1678,6 +1716,7 @@ void ResidentDistrict::tick(World& owner) {
       if(cands.size()>=autoMaxBodies*8)
         break;
       }
+    materializeScanCursor = budgetHit ? nextCursor : 0;
     std::sort(cands.begin(),cands.end(),[](const Candidate& a, const Candidate& b) {
       return a.dist2!=b.dist2 ? a.dist2<b.dist2 : a.globalId<b.globalId;
       });
