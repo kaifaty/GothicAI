@@ -83,7 +83,10 @@ DEBRIS, DEBRIS_TAG = '.debris.glb', 'GOTHIC_FRACTURE 3'
 CLUSTER_LOD = '.clod'
 # Match the format, GLB loader and builder revisions in OpenGothic/common/meshclusterlod.cpp.
 CLOD_HEADER = struct.Struct('<4s11I')
+CLOD_V3_HEADER = struct.Struct('<4s14If')
 CLOD_SIGNATURE = (b'GCLD', 2, 1, 1)
+CLOD_V3_SIGNATURE = (b'GCLD', 3, 1, 1)
+CLOD_V3_PAGE_SIZE = 65536
 SIDECARS = (*CACHES, DEBRIS, CLUSTER_LOD)
 CACHE_COMMANDS = {suffix: args[3] for suffix, args in CACHES.items()} | {CLUSTER_LOD: 'content-convert cook-mesh-lod'}
 MODES = ('target', 'group', 'match')
@@ -546,14 +549,38 @@ def compose(name: str, parts: list[str], without: tuple[str, ...] = ()) -> dict:
 
 
 def fresh_clod(glb: Path, cache: Path) -> bool:
+    file_size = cache.stat().st_size
     with cache.open('rb') as stream:
-        header = stream.read(CLOD_HEADER.size)
-        if len(header) != CLOD_HEADER.size:
+        prefix = stream.read(8)
+        if len(prefix) != 8:
             return False
-        magic, version, loader, builder, size, crc, payload_crc, *counts = CLOD_HEADER.unpack(header)
-        if (magic, version, loader, builder) != CLOD_SIGNATURE or size != glb.stat().st_size:
+        magic, version = struct.unpack('<4sI', prefix)
+        stream.seek(0)
+        if magic != b'GCLD':
             return False
-        if sum(count * stride for count, stride in zip(counts, (36, 4, 1, 48, 20))) != cache.stat().st_size - CLOD_HEADER.size:
+        if version == 2:
+            header = stream.read(CLOD_HEADER.size)
+            if len(header) != CLOD_HEADER.size:
+                return False
+            magic, version, loader, builder, size, crc, payload_crc, *counts = CLOD_HEADER.unpack(header)
+            if (magic, version, loader, builder) != CLOD_SIGNATURE or size != glb.stat().st_size:
+                return False
+            if sum(count * stride for count, stride in zip(counts, (36, 4, 1, 48, 20))) != file_size - CLOD_HEADER.size:
+                return False
+        elif version == 3:
+            header = stream.read(CLOD_V3_HEADER.size)
+            if len(header) != CLOD_V3_HEADER.size:
+                return False
+            (magic, version, loader, builder, size, crc, payload_crc, page_size, _root_pages,
+             total_pages, bvh_nodes, groups, _clusters, deps, page_blob_bytes, _pos_step) = CLOD_V3_HEADER.unpack(header)
+            if (magic, version, loader, builder) != CLOD_V3_SIGNATURE or size != glb.stat().st_size:
+                return False
+            if page_size != CLOD_V3_PAGE_SIZE:
+                return False
+            expected_payload = groups * 24 + bvh_nodes * 192 + total_pages * 48 + deps * 4 + page_blob_bytes
+            if expected_payload != file_size - CLOD_V3_HEADER.size:
+                return False
+        else:
             return False
         actual_crc = 0
         for chunk in iter(lambda: stream.read(1 << 20), b''):

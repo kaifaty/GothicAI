@@ -116,7 +116,9 @@ foreach(source zenkitlog daedalus/vm daedalus/vm_bytecode daedalus/script daedal
                videodata videoimport bink/video bink/frame)
   list(REMOVE_ITEM OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/${source}.cpp")
 endforeach()
-list(REMOVE_ITEM OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/graphics/mesh/clusterlod.cpp")
+list(REMOVE_ITEM OPENGOTHIC_SOURCES
+  "${CMAKE_CURRENT_SOURCE_DIR}/common/graphics/mesh/clusterlod.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/common/graphics/mesh/clusterpages.cpp")
 list(REMOVE_ITEM OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/npchelperdefinitions.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/common/asset/npchelperdefinitions.cpp" "${CMAKE_CURRENT_SOURCE_DIR}/common/import/npchelperdefinitions.cpp")
 list(REMOVE_ITEM OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/game/definitions/fightdefinitiondata.cpp"
@@ -248,7 +250,7 @@ include_directories(lib/rapidjson/include)
 target_include_directories(${PROJECT_NAME} SYSTEM PRIVATE lib/rapidjson/include)
 
 # Tempest
-if(WIN32)
+if(WIN32 AND NOT OPENGOTHIC_ENABLE_FRAME_PROFILE)
   set(TEMPEST_BUILD_SHARED ON  CACHE INTERNAL "")
 else()
   set(TEMPEST_BUILD_SHARED OFF CACHE INTERNAL "")
@@ -305,7 +307,10 @@ if(NOT MSVC)
   target_compile_options(gothic-fade-interval-test PRIVATE -Wall -Wconversion -Werror -ffp-contract=off)
 endif()
 # Compile the builder with a replaceable simplifier call in the CPU test only.
-add_executable(gothic-cluster-lod-test EXCLUDE_FROM_ALL tests/cluster_lod_test.cpp common/graphics/mesh/clusterlod.cpp)
+add_executable(gothic-cluster-lod-test EXCLUDE_FROM_ALL
+  tests/cluster_lod_test.cpp
+  common/graphics/mesh/clusterlod.cpp
+  common/graphics/mesh/clusterpages.cpp)
 target_include_directories(gothic-cluster-lod-test PRIVATE common)
 target_link_libraries(gothic-cluster-lod-test PRIVATE meshoptimizer)
 target_compile_definitions(gothic-cluster-lod-test PRIVATE

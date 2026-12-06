@@ -825,6 +825,7 @@ CookedWorldStats cookWorldChunks(const fs::path& dir, const fs::path& overrideDi
     const auto hierarchy = buildHierarchy(data.positions,data.features,data.triangles,materialInput.locked,data.contacts);
     data.hierarchy = hierarchy.view();
     data.textureInput = materialInput.summary;
+    data.clusterPages = buildChunkClusterPages(data.positions,data.features,data.hierarchy);
     const auto encoded = encodeCookedChunk(data);
     if(writeCookedFile(cookedChunkPath(dir,overrideDir,entry.file,outDir),encoded,removeIndex))
       ++stats.written;
@@ -1001,7 +1002,7 @@ std::string verifyCookedWorld(const fs::path& dir, const fs::path& overrideDir, 
     const auto& chunk = world.cells[i];
     const auto& file = world.manifest.cells[i].drawFile();
     const auto glb = chunkGlbPath(dir,overrideDir,file);
-    if(chunk.version()==wcb::Version) {
+    if(chunk.version()>=wcb::MinHierarchyVersion) {
       try {
         const auto source = recoverIndexedChunk(glb,world.index,i,world.manifest.materials);
         std::vector<asset::Material> cellMaterials;

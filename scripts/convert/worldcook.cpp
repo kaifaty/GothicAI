@@ -479,7 +479,7 @@ int timeWorld(const Options& o) {
     for(const auto i:nearCells) {
       const auto chunk = CookedChunk::read(wcbs[i],true);
       checkCookedCell(chunk,i,manifest,nearIndex,glbs[i]);
-      if(chunk.version()==wcb::Version) {
+      if(chunk.version()>=wcb::MinHierarchyVersion) {
         nearHierarchyBytes += chunk.hierarchy().byteSize();
         nearHierarchyStorage += sizeof(CookedChunk)+chunk.byteSize();
         }

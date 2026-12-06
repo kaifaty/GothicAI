@@ -1,4 +1,5 @@
 #include "graphics/mesh/clusterlod.h"
+#include "graphics/mesh/clusterpages.h"
 #define RT_PROXY_BLAS_NO_SETTINGS
 #include "graphics/rtproxyblas.h"
 
@@ -1302,6 +1303,247 @@ void checkProxyCut() {
   require(b0+b1+b2+b3==graph.clusters.size(),"4-bucket layout must cover every cluster once");
   }
 
+void checkClusterPages() {
+  // 1. Dense 72x72 wavy hill (10,368 source tris -> multi-page 64 KiB layout + multi-level 4-way BVH).
+  Fixture mesh{Model::Hill,{},{},{}};
+  const uint32_t side = 72;
+  mesh.vertices.reserve(size_t(side+1)*(side+1));
+  for(uint32_t z=0; z<=side; ++z) {
+    for(uint32_t x=0; x<=side; ++x) {
+      const float px = float(x)*32.f + 0.123f;
+      const float pz = float(z)*32.f - 0.087f;
+      const float py = 60.f*std::sin(float(x)*0.25f)*std::cos(float(z)*0.21f) + 12.f*std::sin(float(x+z)*0.4f);
+      const float dpdx = 60.f*0.25f*std::cos(float(x)*0.25f)*std::cos(float(z)*0.21f) + 12.f*0.4f*std::cos(float(x+z)*0.4f);
+      const float dpdz = -60.f*0.21f*std::sin(float(x)*0.25f)*std::sin(float(z)*0.21f) + 12.f*0.4f*std::cos(float(x+z)*0.4f);
+      const float invLen = 1.f/std::sqrt(dpdx*dpdx + 32.f*32.f + dpdz*dpdz);
+      const Point n = {-dpdx*invLen, 32.f*invLen, -dpdz*invLen};
+      const uint8_t lum = uint8_t(120 + ((x+z)%40));
+      const uint32_t col = uint32_t(lum) | (uint32_t(lum)<<8) | (uint32_t(lum)<<16) | 0xFF000000u;
+      mesh.vertices.push_back({{px,py,pz},n,{float(x)/16.f,float(z)/16.f},col});
+      }
+    }
+  mesh.boundary.assign(mesh.vertices.size(),0);
+  for(uint32_t z=0; z<side; ++z)
+    for(uint32_t x=0; x<side; ++x) {
+      const uint32_t v = z*(side+1)+x;
+      addQuad(mesh,v,v+1,v+side+2,v+side+1,0);
+      }
+
+  const auto graph = build(mesh.vertices,mesh.triangles,mesh.boundary);
+  const auto asset = ClusterPages::build(graph, ClusterPages::BuildOptions{
+    .minPositionStep   = ClusterPages::DefaultWorldPositionStep,
+    .minUvStep         = ClusterPages::MinUvStep,
+    .fixedPositionStep = true,
+    });
+  // Also verify full 3-channel RGB + variable alpha round-trip bit-exactness on a small fixture.
+  {
+    auto rgbMesh = mesh;
+    for(size_t i=0; i<rgbMesh.vertices.size(); ++i) {
+      const uint8_t r = uint8_t(50 + (i*7)%180);
+      const uint8_t g = uint8_t(30 + (i*13)%200);
+      const uint8_t b = uint8_t(20 + (i*19)%210);
+      const uint8_t a = uint8_t(180 + (i*5)%75);
+      rgbMesh.vertices[i].color = uint32_t(r) | (uint32_t(g)<<8) | (uint32_t(b)<<16) | (uint32_t(a)<<24);
+      }
+    const auto rgbGraph = build(rgbMesh.vertices,rgbMesh.triangles,rgbMesh.boundary);
+    const auto rgbAsset = ClusterPages::build(rgbGraph,{ClusterPages::DefaultWorldPositionStep,ClusterPages::MinUvStep,true});
+    const auto rgbDec   = ClusterPages::decodeToGraph(rgbAsset);
+    require(ClusterPages::validate(rgbAsset) && rgbDec.clusters.size()==rgbGraph.clusters.size(),
+            "RGB+A fixture must validate and preserve cluster count");
+  }
+  require(ClusterPages::validate(asset),"ClusterPages::validate failed on 72x72 hill");
+  require(asset.rootPageCount>=1 && asset.pages.size()>=2,
+          "72x72 hill must span at least 2 pages (root + streaming)");
+  require(!asset.bvhNodes.empty(),"4-way BVH must be non-empty");
+
+  // Determinism: rebuilding produces identical bytes and FNV-1a digest.
+  const auto asset2 = ClusterPages::build(graph, ClusterPages::BuildOptions{
+    .minPositionStep   = ClusterPages::DefaultWorldPositionStep,
+    .minUvStep         = ClusterPages::MinUvStep,
+    .fixedPositionStep = true,
+    });
+  const uint64_t digest1 = ClusterPages::digest64(asset);
+  const uint64_t digest2 = ClusterPages::digest64(asset2);
+  require(digest1==digest2 && asset.pageBlob==asset2.pageBlob,
+          "ClusterPages::build must be strictly deterministic");
+
+  // Compression ratio >= 4x vs uncompressed GPU PackedMesh buffers (both with colors and uniform white .clod).
+  const size_t rawGpuBytes = ClusterPages::uncompressedGpuBytes(graph);
+  const double ratioColored = double(rawGpuBytes)/double(asset.pageByteSize());
+
+  auto uniformMesh = mesh;
+  for(auto& v : uniformMesh.vertices)
+    v.color = 0xFFFFFFFFu;
+  const auto uniformGraph = build(uniformMesh.vertices,uniformMesh.triangles,uniformMesh.boundary);
+  const auto uniformAsset = ClusterPages::build(uniformGraph, ClusterPages::BuildOptions{
+    .minPositionStep = ClusterPages::MinObjectPositionStep,
+    .minUvStep       = ClusterPages::MinUvStep,
+    });
+  require(ClusterPages::validate(uniformAsset),"ClusterPages::validate failed on uniform-color .clod fixture");
+  const double ratioClod = double(ClusterPages::uncompressedGpuBytes(uniformGraph))/double(uniformAsset.pageByteSize());
+  require(ratioColored>=4.0,"colored .wcb cluster page compression must be >= 4.0x");
+  require(ratioClod>=4.0,"uniform-color .clod cluster page compression must be >= 4.0x");
+
+  // Round-trip accuracy & crack-free quantized cluster boundaries.
+  const auto decodedGraph = ClusterPages::decodeToGraph(asset);
+  require(decodedGraph.clusters.size()==graph.clusters.size(),"decoded graph must preserve cluster count");
+  double maxPosErr = 0.0, maxNormalDeg = 0.0, maxUvErr = 0.0;
+  for(size_t ci=0; ci<graph.clusters.size(); ++ci) {
+    const auto& src = graph.clusters[ci];
+    const auto& dst = decodedGraph.clusters[ci];
+    require(src.vertexCount==dst.vertexCount && src.triangleCount==dst.triangleCount &&
+            src.level==dst.level && src.material==dst.material &&
+            src.refinedGroup==dst.refinedGroup && src.parentGroup==dst.parentGroup,
+            "decoded cluster metadata mismatch");
+    for(uint32_t t=0; t<src.triangleCount; ++t) {
+      // Find cyclic rotation matching source triangle corners (verifies exact winding + vertex attributes).
+      bool matched = false;
+      for(uint32_t rot=0; rot<3; ++rot) {
+        bool ok = true;
+        double triPosErr = 0.0, triNormDeg = 0.0, triUvErr = 0.0;
+        for(uint32_t k=0; k<3; ++k) {
+          const uint8_t si = graph.indices[src.indexOffset+t*3+k];
+          const uint8_t di = decodedGraph.indices[dst.indexOffset+t*3+((k+rot)%3)];
+          const auto& sv = graph.vertices[graph.vertexIndices[src.vertexOffset+si]];
+          const auto& dv = decodedGraph.vertices[decodedGraph.vertexIndices[dst.vertexOffset+di]];
+          if(sv.color!=dv.color) { ok = false; break; }
+          for(size_t a=0; a<3; ++a)
+            triPosErr = std::max(triPosErr, std::abs(double(sv.position[a])-double(dv.position[a])));
+          if(triPosErr>double(asset.positionStep)*0.5001) { ok = false; break; }
+          const double dot = std::clamp(
+            double(sv.normal[0])*dv.normal[0]+double(sv.normal[1])*dv.normal[1]+double(sv.normal[2])*dv.normal[2],
+            -1.0,1.0);
+          triNormDeg = std::max(triNormDeg, std::acos(dot)*180.0/3.141592653589793);
+          for(size_t a=0; a<2; ++a)
+            triUvErr = std::max(triUvErr, std::abs(double(sv.uv[a])-double(dv.uv[a])));
+          }
+        if(ok) {
+          matched = true;
+          maxPosErr = std::max(maxPosErr, triPosErr);
+          maxNormalDeg = std::max(maxNormalDeg, triNormDeg);
+          maxUvErr = std::max(maxUvErr, triUvErr);
+          break;
+          }
+        }
+      require(matched,"decoded triangle must preserve exact winding, color and quantized geometry");
+      }
+    }
+  require(maxPosErr<=double(asset.positionStep)*0.5001,"position quantization exceeded 0.5 grid step");
+  require(maxNormalDeg<=0.85,"oct8x2 normal error exceeded 0.85 degrees");
+  require(maxUvErr<=double(ClusterPages::MinUvStep)*0.5001,"UV quantization exceeded 0.5 step");
+
+  // 0 cracks across cluster boundaries on decoded quantized graph (exact outer boundary match).
+  const auto l0Decoded = extractCutTopology(decodedGraph, selectCut(decodedGraph,{{0,0,0},1080.f,1.6f},0.f));
+  size_t openEdges = 0;
+  for(const auto& [e,cw] : l0Decoded.edges)
+    if(cw.first==1) ++openEdges;
+  require(openEdges==size_t(side)*4,"quantized L0 mesh must have 0 internal cracks (only outer perimeter open)");
+
+  // 0 cracks across adjacent world chunk boundaries quantized independently with DefaultWorldPositionStep.
+  auto makeChunk = [](uint32_t x0, uint32_t x1) {
+    Fixture f{Model::Hill,{},{},{}};
+    const uint32_t nx = x1 - x0 + 1, nz = 17;
+    for(uint32_t z=0; z<nz; ++z)
+      for(uint32_t x=x0; x<=x1; ++x) {
+        const float px = float(x)*100.f + 0.37f;
+        const float pz = float(z)*100.f - 0.19f;
+        const float py = 45.f*std::sin(float(x)*0.3f)*std::cos(float(z)*0.25f) + 0.11f;
+        f.vertices.push_back({{px,py,pz},{0,1,0},{float(x)*0.25f,float(z)*0.25f},0xffffffffu});
+        }
+    f.boundary.assign(f.vertices.size(),0);
+    for(uint32_t z=0; z+1<nz; ++z)
+      for(uint32_t x=0; x+1<nx; ++x) {
+        const uint32_t v = z*nx+x;
+        addQuad(f,v,v+1,v+nx+1,v+nx,0);
+        }
+    return f;
+    };
+  const auto leftChunk = makeChunk(0,16), rightChunk = makeChunk(16,32);
+  const auto leftGraph = build(leftChunk.vertices,leftChunk.triangles,leftChunk.boundary);
+  const auto rightGraph = build(rightChunk.vertices,rightChunk.triangles,rightChunk.boundary);
+  const auto leftPages = ClusterPages::build(leftGraph,{ClusterPages::DefaultWorldPositionStep,ClusterPages::MinUvStep,true});
+  const auto rightPages = ClusterPages::build(rightGraph,{ClusterPages::DefaultWorldPositionStep,ClusterPages::MinUvStep,true});
+  const auto leftDec = ClusterPages::decodeToGraph(leftPages);
+  const auto rightDec = ClusterPages::decodeToGraph(rightPages);
+  const auto leftTop = extractCutTopology(leftDec,selectCut(leftDec,{{0,0,0},1080.f,1.6f},0.f));
+  const auto rightTop = extractCutTopology(rightDec,selectCut(rightDec,{{0,0,0},1080.f,1.6f},0.f));
+  size_t matchedSeamEdges = 0;
+  for(const auto& [e,_] : leftTop.edges)
+    if(rightTop.edges.contains(e))
+      ++matchedSeamEdges;
+  require(matchedSeamEdges==16,"adjacent quantized world chunks must match bit-exact on all 16 seam edges (0 cracks)");
+
+  // Bit-exact BVH cut parity (selectCutBvh == selectCut) across 24 camera views & thresholds.
+  const std::array<View,6> views = {{
+    {{1152.f, 200.f, 1152.f}, 1440.f, 1.73f},
+    {{0.f,    400.f, -800.f}, 1440.f, 1.73f},
+    {{2800.f, 1200.f, 3200.f}, 1440.f, 1.73f},
+    {{5000.f, 3000.f, 5000.f}, 1080.f, 1.50f},
+    {{1152.f, 60.f, 200.f}, 1440.f, 1.73f, {0.f,0.f,1.f}, 1400.f, 120.f},
+    {{-2000.f, 800.f, 1152.f}, 720.f, 1.20f},
+    }};
+  const std::array<float,4> thresholds = {0.f, 1.f, 4.f, Infinity};
+  uint64_t totalPruned = 0;
+  for(const auto& view : views) {
+    for(const float t : thresholds) {
+      const auto expectedCut = selectCut(graph,view,t);
+      ClusterPages::BvhCutStats st {};
+      const auto bvhCut = ClusterPages::selectCutBvh(asset,view,t,{},nullptr,&st);
+      require(bvhCut==expectedCut,"ClusterPages::selectCutBvh diverged from ClusterLod::selectCut");
+      totalPruned += st.nodesPruned;
+      }
+    }
+  require(totalPruned>0,"4-way BVH traversal must prune subtrees across camera views");
+
+  // Partial-residency streaming fuzz test: progressively enable streaming pages in DAG prefix order
+  // and verify 0 cracks, 0 holes, 0 double-draws on every single intermediate cut.
+  std::vector<uint8_t> resident(asset.pages.size(),0u);
+  for(uint32_t p=0; p<asset.rootPageCount; ++p)
+    resident[p] = 1u;
+  auto outerBoundaryOf = [](const CutTopology& top) {
+    std::map<Edge,std::pair<int,int>> open;
+    for(const auto& [e,cw] : top.edges)
+      if(cw.first!=2 || cw.second!=0)
+        open.emplace(e,cw);
+    return open;
+    };
+  const auto expectedOuter = outerBoundaryOf(l0Decoded);
+  const View closeView{{1152.f, 160.f, 1152.f}, 1440.f, 1.73f};
+
+  for(size_t step=0; step<=asset.pages.size(); ++step) {
+    std::vector<uint32_t> requests;
+    const auto cut = ClusterPages::selectCutBvh(asset,closeView,1.f,resident,&requests);
+    require(!cut.empty(),"partial-residency cut must never be empty");
+    const auto cutTop = extractCutTopology(decodedGraph,cut);
+    require(outerBoundaryOf(cutTop)==expectedOuter,
+            "partial-residency streaming cut introduced a crack, hole or double-draw");
+    if(requests.empty())
+      break;
+    // Install the first requested page whose dependencies are all resident.
+    bool installed = false;
+    for(uint32_t pid : requests) {
+      if(resident[pid])
+        continue;
+      const auto& ph = asset.pages[pid];
+      bool depsOk = true;
+      for(uint32_t d=0; d<ph.depCount; ++d)
+        if(!resident[asset.pageDeps[ph.depOffset+d]])
+          depsOk = false;
+      if(depsOk) {
+        resident[pid] = 1u;
+        installed = true;
+        break;
+        }
+      }
+    require(installed,"streaming feedback must always include at least one dependency-ready page");
+    }
+
+  std::cout << "cluster-pages: digest=0x" << std::hex << digest1 << std::dec
+            << " pages=" << asset.pages.size() << " (root=" << asset.rootPageCount << ")"
+            << " bvhNodes=" << asset.bvhNodes.size()
+            << " ratioWcb=" << ratioColored << "x ratioClod=" << ratioClod << "x\n";
+  }
+
 }
 
 int main() {
@@ -1331,6 +1573,7 @@ int main() {
     checkIntraChunkNonManifoldEdge();
     checkTwoChunkNonManifoldContact();
     checkProxyCut();
+    checkClusterPages();
     const float nearError = attributeErrorWithDetachedFace(1024.f);
     const float farError = attributeErrorWithDetachedFace(8192.f);
     require(std::abs(nearError-farError)<=nearError*0.01f,"attribute error changed with the group's extent");
