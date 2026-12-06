@@ -105,8 +105,9 @@ def _extract_submesh(ict, V_all, expr_names, expr_all, mat_set, uv_remap_fn, ver
     return V_loc, polys_v, polys_uv_flat, uv_flat, shapes
 
 
-def _build_cloth_hair_tie(p_tie_exp, axis_exp, scale_s, mat, r_inner_m=0.0102):
-    """Build a realistic 3-turn wrapped medieval woven cloth hair-tie band + back knot & short cloth ends."""
+def _build_cloth_hair_tie(p_tie_exp, axis_exp, scale_s, mat, r_inner_m=0.0102, sleek_band=False):
+    """Build a realistic medieval hair-tie band: either sleek tight 2-turn dark cord (sleek_band=True, e.g. Diego)
+    or 3-turn wrapped woven cloth strip + back knot & short cloth ends (Hero)."""
     ax = np.asarray(axis_exp, dtype=np.float64)
     ax /= max(float(np.linalg.norm(ax)), 1e-9)
     # In export space: +y_bl is BACKWARD (+y_canon, facing away from neck), +x_bl is DOWN (-z_canon)
@@ -162,62 +163,65 @@ def _build_cloth_hair_tie(p_tie_exp, axis_exp, scale_s, mat, r_inner_m=0.0102):
                         faces.append((ci, va, vb))
                     uvs_face.append([(0.5, 0.5), (0.6, 0.5), (0.5, 0.6)])
 
-    # 1. Three tightly overlapping diagonal cloth-strip coils wrapped snugly OUTSIDE the tilted ponytail waist!
+    # 1. Hair-tie coils wrapped snugly OUTSIDE the tilted ponytail waist!
     n_u = 36
     r_base = r_inner_m * scale_s
-    band_half_w = 0.0034 * scale_s
-    thick_half = 0.0017 * scale_s
-    for coil_i, (z_off_mm, tilt_mm, r_add_mm) in enumerate([(-4.4, 1.5, 0.0), (0.0, -1.4, 0.65), (4.4, 1.3, 0.25)]):
+    if sleek_band:
+        # Tight discreet 2-turn thin black cord/leather wrap (~5.2 mm total height, zero bulky knot or flaps!)
+        band_half_w = 0.0016 * scale_s
+        thick_half = 0.0010 * scale_s
+        coils = [(-1.5, 0.4, 0.0), (1.5, -0.4, 0.20)]
+    else:
+        band_half_w = 0.0034 * scale_s
+        thick_half = 0.0017 * scale_s
+        coils = [(-4.4, 1.5, 0.0), (0.0, -1.4, 0.65), (4.4, 1.3, 0.25)]
+    for coil_i, (z_off_mm, tilt_mm, r_add_mm) in enumerate(coils):
         rc_list, n1_list, n2_list, r1_list, r2_list = [], [], [], [], []
         for iu in range(n_u):
             th = (iu / float(n_u)) * 2.0 * np.pi
             rad_dir = np.cos(th) * e1 + np.sin(th) * e2
-            # Natural cloth overlap bulge at back center (th ~ 0 -> e1) + subtle rustic crease
             dth_back = np.arctan2(np.sin(th), np.cos(th))
-            knot_bulge = 0.0016 * np.exp(-(dth_back ** 2) / 0.22) * scale_s
-            wrinkle = 0.00035 * np.sin(th * 3.0 + coil_i * 1.7) * scale_s
+            knot_bulge = (0.0004 if sleek_band else 0.0016) * np.exp(-(dth_back ** 2) / 0.22) * scale_s
+            wrinkle = (0.00012 if sleek_band else 0.00035) * np.sin(th * 3.0 + coil_i * 1.7) * scale_s
             zc = (z_off_mm * 0.001 + tilt_mm * 0.001 * np.sin(th + coil_i * 1.1)) * scale_s
             rc = r_base + thick_half + r_add_mm * 0.001 * scale_s + wrinkle + knot_bulge
             rc_list.append(p_tie_exp + ax * zc + rad_dir * rc)
             n1_list.append(rad_dir)
             n2_list.append(ax)
-            r1_list.append(thick_half + 0.0005 * np.exp(-(dth_back ** 2) / 0.25) * scale_s)
+            r1_list.append(thick_half + (0.00015 if sleek_band else 0.0005) * np.exp(-(dth_back ** 2) / 0.25) * scale_s)
             r2_list.append(band_half_w)
         _add_tube(rc_list, n1_list, n2_list, r1_list, r2_list, n_v=8, closed_u=True, u_scale=3.0)
 
-    # 2. Central back cloth knot & two short rustic cloth-strip ends draped gently down the back of the tail!
-    knot_ctr = p_tie_exp + e1 * (r_base + thick_half * 2.1 + 0.0018 * scale_s)
-    # Compact folded knot loop
-    k_pts, k_n1, k_n2, k_r1, k_r2 = [], [], [], [], []
-    for iu in range(10):
-        t = iu / 9.0
-        ang = (t - 0.5) * np.pi * 1.15
-        p_k = knot_ctr + e2 * (np.sin(ang) * 0.0052 * scale_s) + ax * (np.sin(ang * 2.0) * 0.0016 * scale_s) + e1 * (np.cos(ang) * 0.0022 * scale_s)
-        k_pts.append(p_k)
-        k_n1.append(e1)
-        k_n2.append(ax)
-        k_r1.append(0.0020 * scale_s)
-        k_r2.append(0.0034 * scale_s)
-    _add_tube(k_pts, k_n1, k_n2, k_r1, k_r2, n_v=8, closed_u=False, u_scale=1.0)
+    if not sleek_band:
+        # 2. Central back cloth knot & two short rustic cloth-strip ends draped gently down the back of the tail!
+        knot_ctr = p_tie_exp + e1 * (r_base + thick_half * 2.1 + 0.0018 * scale_s)
+        k_pts, k_n1, k_n2, k_r1, k_r2 = [], [], [], [], []
+        for iu in range(10):
+            t = iu / 9.0
+            ang = (t - 0.5) * np.pi * 1.15
+            p_k = knot_ctr + e2 * (np.sin(ang) * 0.0052 * scale_s) + ax * (np.sin(ang * 2.0) * 0.0016 * scale_s) + e1 * (np.cos(ang) * 0.0022 * scale_s)
+            k_pts.append(p_k)
+            k_n1.append(e1)
+            k_n2.append(ax)
+            k_r1.append(0.0020 * scale_s)
+            k_r2.append(0.0034 * scale_s)
+        _add_tube(k_pts, k_n1, k_n2, k_r1, k_r2, n_v=8, closed_u=False, u_scale=1.0)
 
-    # Two short asymmetric tied cloth tails (15 mm & 21 mm) tucked naturally against the back of the ponytail
-    for side_sgn, tail_len_m, splay_m in ((-1.0, 0.017, 0.0065), (+1.0, 0.023, 0.0050)):
-        t_pts, t_n1, t_n2, t_r1, t_r2 = [], [], [], [], []
-        n_seg = 9
-        for iu in range(n_seg):
-            u = iu / float(n_seg - 1)
-            # Emerge from knot, drape cleanly OUTSIDE the ponytail surface (+ax), slight twist & organic sway
-            r_out = r_base + thick_half * 2.1 + (0.0062 + 0.0052 * np.sin(u * np.pi * 0.78)) * scale_s
-            side_off = side_sgn * (0.0022 + splay_m * (u ** 0.85)) * scale_s
-            z_drop = (0.001 + tail_len_m * u) * scale_s
-            p_t = p_tie_exp + e1 * r_out + e2 * side_off + ax * z_drop
-            t_pts.append(p_t)
-            t_n1.append(e1)
-            t_n2.append(e2)
-            # Flattened ribbon cross-section (1.2 mm thick x 3.2-4.0 mm wide, slightly tapered at cut tip)
-            t_r1.append((0.0010 + 0.0003 * (1.0 - u)) * scale_s)
-            t_r2.append((0.0026 + 0.0014 * np.sin(u * np.pi * 0.8) - 0.0008 * (u ** 2)) * scale_s)
-        _add_tube(t_pts, t_n1, t_n2, t_r1, t_r2, n_v=8, closed_u=False, u_scale=1.5)
+        for side_sgn, tail_len_m, splay_m in ((-1.0, 0.017, 0.0065), (+1.0, 0.023, 0.0050)):
+            t_pts, t_n1, t_n2, t_r1, t_r2 = [], [], [], [], []
+            n_seg = 9
+            for iu in range(n_seg):
+                u = iu / float(n_seg - 1)
+                r_out = r_base + thick_half * 2.1 + (0.0062 + 0.0052 * np.sin(u * np.pi * 0.78)) * scale_s
+                side_off = side_sgn * (0.0022 + splay_m * (u ** 0.85)) * scale_s
+                z_drop = (0.001 + tail_len_m * u) * scale_s
+                p_t = p_tie_exp + e1 * r_out + e2 * side_off + ax * z_drop
+                t_pts.append(p_t)
+                t_n1.append(e1)
+                t_n2.append(e2)
+                t_r1.append((0.0010 + 0.0003 * (1.0 - u)) * scale_s)
+                t_r2.append((0.0026 + 0.0014 * np.sin(u * np.pi * 0.8) - 0.0008 * (u ** 2)) * scale_s)
+            _add_tube(t_pts, t_n1, t_n2, t_r1, t_r2, n_v=8, closed_u=False, u_scale=1.5)
 
     me = bpy.data.meshes.new('hair')
     me.from_pydata(verts, [], faces)
@@ -247,7 +251,7 @@ def _save_rgba_png_bpy(arr_u8, path):
     bpy.data.images.remove(im)
 
 
-def _write_hair_tie_textures(out_dir):
+def _write_hair_tie_textures(out_dir, dark_cord=False):
     """Generate 256x256 weathered medieval woven cloth albedo, normal (DXT5), and matte ORM."""
     sz = 256
     y, x = np.mgrid[:sz, :sz].astype(np.float32)
@@ -257,9 +261,9 @@ def _write_hair_tie_textures(out_dir):
     crease = 0.70 * np.sin(y * 2.0 * np.pi / 36.0 + 0.45 * np.sin(x * 2.0 * np.pi / 64.0))
     grain = rng.normal(0.0, 0.22, size=(sz, sz)).astype(np.float32)
     h = 0.42 * weave + 0.45 * crease + 0.13 * grain
-    # Grounded weathered medieval dark leather/linen-brown wrap (matches Concept A Profile without looking bright beige!)
-    base = np.array([86.0, 70.0, 55.0], dtype=np.float32)
-    alb = np.clip(base[None, None, :] * (1.0 + 0.28 * h[..., None]), 26.0, 148.0).astype(np.uint8)
+    # Deep matte charcoal-black cord for jet-black hair (e.g. Diego) vs weathered medieval leather/linen-brown wrap (Hero)
+    base = np.array([22.0, 21.0, 21.0], dtype=np.float32) if dark_cord else np.array([86.0, 70.0, 55.0], dtype=np.float32)
+    alb = np.clip(base[None, None, :] * (1.0 + 0.24 * h[..., None]), 12.0 if dark_cord else 26.0, 148.0).astype(np.uint8)
     alpha_full = np.full((sz, sz, 1), 255, dtype=np.uint8)
     _save_rgba_png_bpy(np.concatenate([alb, alpha_full], axis=-1), os.path.join(out_dir, 'hair_tie.png'))
     # Tangent normal in OpenGothic DXT5 layout (R,G,B = Y, A = X <= 254)
@@ -287,20 +291,26 @@ def main():
         i = argv.index('--skin')
         skin_override = os.path.abspath(os.path.expanduser(argv[i + 1]))
         del argv[i:i + 2]
-    instance_id = 'PC_HERO'
+    instance_raw = 'PC_HERO'
     if '--instance' in argv:
         i = argv.index('--instance')
-        instance_id = argv[i + 1].strip().upper()
+        instance_raw = argv[i + 1].strip().upper()
         del argv[i:i + 2]
+    instance_ids = [s.strip().upper() for s in instance_raw.split(',') if s.strip()] or ['PC_HERO']
     slug = ''
     if '--slug' in argv:
         i = argv.index('--slug')
         slug = argv[i + 1].strip().lower()
         del argv[i:i + 2]
     if not slug:
-        slug = 'hero' if instance_id == 'PC_HERO' else instance_id.lower()
+        slug = 'hero' if instance_ids[0] == 'PC_HERO' else instance_ids[0].lower()
     mat_folder = 'head' if slug == 'hero' else f'head_{slug}'
     mat_prefix = f'OWN_{slug.upper()}_HEAD'
+    head_scale = 1.16
+    if '--head-scale' in argv:
+        i = argv.index('--head-scale')
+        head_scale = float(argv[i + 1])
+        del argv[i:i + 2]
     rest_skin_only = '--rest-skin-only' in argv
     if rest_skin_only:
         argv.remove('--rest-skin-only')
@@ -330,9 +340,9 @@ def main():
         scale_oral = np.array([0.80, 0.80, 0.76], dtype=np.float64)
         lip_u = V_m[lm_oral[62]]
         mx_ctr = 0.5 * float(V_m[lm_oral[48], 0] + V_m[lm_oral[54], 0])
-        # Seat 4.4 mm canon (+Y = back, *1.16 = 5.1 mm behind inner upper lip!) and 3.4 mm below inner upper lip
-        # midline so upper incisors frame the upper half of open speech cleanly (never hidden above upper lip!)
-        inc_tgt_m = np.array([mx_ctr, float(lip_u[1]) + 0.0044, float(lip_u[2]) - 0.0034], dtype=np.float64)
+        # Seat 5.9 mm canon (+Y = back, *1.16 = 6.8 mm behind inner upper lip!) and 2.6 mm below inner upper lip
+        # midline so upper incisors stay hidden during closed-jaw S_ANGRY sneer while framing open speech cleanly!
+        inc_tgt_m = np.array([mx_ctr, float(lip_u[1]) + 0.0059, float(lip_u[2]) - 0.0026], dtype=np.float64)
         V_m[g_a:t_b] = (oral_canon - inc_raw_m[None, :]) * scale_oral[None, :] + inc_tgt_m[None, :]
         raw_exprs = ict_io.load_ict_expressions(ict_dir)
         for si, sn in enumerate(expr_names):
@@ -353,10 +363,11 @@ def main():
     face_end = ict_io.PARTS['face'][1]
     top = float(V_m[:skin_end, 2].max())
     nose = float(V_m[:face_end, 1].min())   # face looks along -Y
-    S = 1.16
+    S = head_scale
+    top_offset = 1.0 + max(0.0, (1.16 - S) * 18.0)
 
     def to_export(c):
-        up = (c[..., 2] - top) * 100.0 * S + g_max[0] - 1.0
+        up = (c[..., 2] - top) * 100.0 * S + g_max[0] - top_offset
         fwd = (nose - c[..., 1]) * 100.0 * S + g_max[2]
         across = c[..., 0] * 100.0 * S + 0.5 * (g_min[1] + g_max[1])
         return np.stack([-up, -fwd, across], axis=-1) / 100.0
@@ -366,13 +377,18 @@ def main():
     # Linear part of to_export: dx_exp = (-dz_m, +dy_m, +dx_m) * S
     expr_exp = np.stack([-expr_m[..., 2], expr_m[..., 1], expr_m[..., 0]], axis=-1) * S
 
-    # Balanced alert Concept-A masculine gaze (22% blink + 22% squint + 18% browDown -> alert, clear, focused
-    # without looking sleepy, upper lid gently kisses top 20% of iris, smooth taut lower lid!)
+    # Preserve each character's exact Concept/Tripo fitted brow & eyelid expression (apply calm almond
+    # rest-drape with firm lower lid via eyeSquint=0.09 & ZERO forced browDown so 100% of expressions stay intact!).
+    # Record pre-blink eye corner axis first so eyeball vertical seating stays locked to true orbital center!
+    lm_all_e = np.asarray(ict['vi']['idx_to_landmark_verts'], dtype=np.int32)
+    pre_blink_eye_x = {
+        'M_ScleraLeft':  float(0.5 * (V_exp[lm_all_e[42], 0] + V_exp[lm_all_e[45], 0])),
+        'M_ScleraRight': float(0.5 * (V_exp[lm_all_e[39], 0] + V_exp[lm_all_e[36], 0])),
+    }
     name_to_idx = {str(n): i for i, n in enumerate(expr_names)}
     rest_eye = np.zeros_like(V_exp)
-    for k_nm, w_rest in (('eyeBlinkLeft', 0.22), ('eyeBlinkRight', 0.22),
-                         ('eyeSquintLeft', 0.22), ('eyeSquintRight', 0.22),
-                         ('browDownLeft', 0.18), ('browDownRight', 0.18)):
+    for k_nm, w_rest in (('eyeBlinkLeft', 0.18), ('eyeBlinkRight', 0.18),
+                         ('eyeSquintLeft', 0.09), ('eyeSquintRight', 0.09)):
         if k_nm in name_to_idx:
             si = name_to_idx[k_nm]
             rest_eye += w_rest * expr_exp[si]
@@ -386,10 +402,9 @@ def main():
 
     # Seat & aim eyeballs cleanly inside the fitted eyelid openings:
     # ICT-FaceKit's neutral M_Sclera UV (0.5, 0.5) pupil axis diverges outward by ~6 deg each (~12 deg exotropia!)
-    # and pitches ~5 deg down, which produces a classic "absent / thousand-yard stare" in close-up portraits!
-    # Compute the TRUE optical axis from M_Sclera vertices near UV (0.5, 0.5) and rotate each eyeball rigidly
-    # around its sphere center into natural conversational convergence (~1.8 deg inward, level 0 deg pitch!).
-    lm_all_e = np.asarray(ict['vi']['idx_to_landmark_verts'], dtype=np.int32)
+    # and pitches ~5 deg down. Compute the TRUE optical axis from M_Sclera vertices near UV (0.5, 0.5) and
+    # rotate each eyeball rigidly around its sphere center into clean straight-ahead parallel rest gaze (0 deg
+    # yaw; OpenGothic's runtime gaze rig handles target convergence dynamically!).
     uvs_raw = ict['uvs']
     for (ea, eb), mat_nm, lm_sl, ic_i, oc_i, sgn_in in (
         ((eye_l_a, eye_l_b), 'M_ScleraLeft',  slice(42, 48), 42, 45, -1.0),  # eye_L (+Z export): inward is -Z
@@ -417,9 +432,9 @@ def main():
         cur_ax = p_pole - c_e
         cur_ax /= max(np.linalg.norm(cur_ax), 1e-9)
         # Desired gaze axis in Blender export space (x=-up, y=-fwd, z=+across):
-        # forward = (0, -1, 0), inward yaw = 1.8 deg toward nose, level pitch = +0.5 deg up
-        yaw_in = np.radians(1.8) * sgn_in
-        pitch_up = np.radians(0.5)
+        # forward = (0, -1, 0), strictly parallel rest gaze (0.0 deg yaw -> zero cross-eyed bias!)
+        yaw_in = 0.0
+        pitch_up = np.radians(0.8)
         tgt_ax = np.array([-np.sin(pitch_up), -np.cos(pitch_up) * np.cos(yaw_in), np.cos(pitch_up) * np.sin(yaw_in)])
         tgt_ax /= np.linalg.norm(tgt_ax)
         v_cr = np.cross(cur_ax, tgt_ax)
@@ -441,30 +456,41 @@ def main():
             R_eye = np.eye(3) + K + (K @ K) * ((1.0 - c_dt) / (s_cr * s_cr))
             ep = (ep - c_e) @ R_eye.T + c_e
             p_pole = (p_pole - c_e) @ R_eye.T + c_e
-        # Center rotated pupil pole vertically & horizontally on eyelid slit midpoint, and seat eyeball
-        # 2.0 mm deeper inside the orbit (+y_bl = -fwd) so lower & upper eyelids drape smoothly OVER the ball!
-        slit_mid = 0.5 * (V_exp[lm_all_e[ic_i]] + V_exp[lm_all_e[oc_i]])
-        lid_up = float(V_exp[lm_all_e[lm_sl], 0].mean())
-        ep[:, 0] += float(np.clip(lid_up - p_pole[0], -0.0025, 0.0025))
-        ep[:, 1] += 0.0022   # +2.2 mm back into orbit (zero corneal poke-through on lower/upper lid!)
-        ep[:, 2] += float(np.clip((slit_mid[2] + 0.0005 * sgn_in) - p_pole[2], -0.0025, 0.0025))
+        # Seat rotated pupil pole at TRUE anatomical eye position inside the palpebral fissure:
+        #   - Horizontally: 56% from inner canthus -> outer canthus (0.44*ic + 0.56*oc) because the medial
+        #     caruncle extends ~3 mm inward of the globe (50% mid+inward jammed irises against the tear duct!)
+        #   - Vertically: pre-blink canthal axis + 0.4 mm UP (-0.0004 in -X=up) so the upper lid drapes ~20%
+        #     over the top of the iris while the lower lid kisses the bottom edge (zero lower scleral show!)
+        #   - Depth: clean +2.0 mm orbit seat inside the fitted eyelid curvature (zero inner-lid collision!)
+        anat_z = 0.44 * V_exp[lm_all_e[ic_i], 2] + 0.56 * V_exp[lm_all_e[oc_i], 2]
+        anat_x = pre_blink_eye_x[mat_nm] - 0.0004
+        ep[:, 0] += float(np.clip(anat_x - p_pole[0], -0.0032, 0.0032))
+        ep[:, 1] += 0.0020   # clean anatomical orbit seat (zero inner-lid lining collision & zero lower-lid shadow trough!)
+        ep[:, 2] += float(np.clip(anat_z - p_pole[2], -0.0032, 0.0032))
         V_exp[ea:eb] = ep
 
-    # Final strict 0-penetration guard on rest-pose eyelids (M_Face outer skin): ensure EVERY eyelid vertex
-    # sits strictly >= 0.45 mm OUTSIDE the actual seated eyeball sphere (zero iris poking through lower lid!)
+    # Final strict 0-penetration guard on rest-pose OUTER eyelids (M_Face front-facing skin ONLY):
+    # NEVER push backward-facing inner conjunctiva / posterior lid-lining vertices (Vn_y >= -0.25) forward
+    # in front of the iris (which otherwise pops a 1-vertex skin tab down over the top of the iris!).
+    tris_f = ict['tris_v'][(ict['tri_mats'] == 'M_Face') & (ict['tris_v'] < face_end).all(1)]
+    Vn_face = ict_io.compute_vertex_normals(V_exp[:face_end], tris_f)
+    front_skin_v = Vn_face[:, 1] < -0.25  # in Blender export space, -Y_bl is forward!
     for ea, eb in ((eye_l_a, eye_l_b), (eye_r_a, eye_r_b)):
         ep = V_exp[ea:eb]
         A_s = np.c_[2.0 * ep, np.ones(len(ep))]
         x_s = np.linalg.lstsq(A_s, (ep ** 2).sum(1), rcond=None)[0]
         c_e = x_s[:3]
         r_e = float(np.linalg.norm(ep - c_e, axis=1).max())
+        r_clr = r_e + 0.00040
         rel_f = V_exp[:face_end] - c_e
         d_f = np.linalg.norm(rel_f, axis=1)
-        # Front hemisphere of eyeball only (y_bl < c_e[1] + 0.003 means in front of equator)
-        hit = (d_f < r_e + 0.0005) & (V_exp[:face_end, 1] < c_e[1] + 0.003)
+        hit = front_skin_v & (d_f < r_clr) & (V_exp[:face_end, 1] < c_e[1] - 0.001)
         if hit.any():
-            u_h = rel_f[hit] / np.maximum(d_f[hit, None], 1e-9)
-            V_exp[:face_end][hit] = c_e + u_h * (r_e + 0.00055)
+            dx_h = rel_f[hit, 0]
+            dz_h = rel_f[hit, 2]
+            rem2 = np.maximum(r_clr * r_clr - dx_h * dx_h - dz_h * dz_h, 0.0)
+            y_out = c_e[1] - np.sqrt(rem2)
+            V_exp[:face_end][hit, 1] = np.minimum(V_exp[:face_end][hit, 1], y_out)
 
     # Compute exact oblique lower-hull neck cut plane from HUM_HEAD_PONY.MMB:
     # Gothic's original head has NO neck: its underside rises from chin (fwd=+10.7, up=-2.23) up to
@@ -491,7 +517,7 @@ def main():
     chin_exp = to_export(V_m[lm_all[8]])
     chin_up = float(-chin_exp[0] * 100.0)
     chin_fwd = float(-chin_exp[1] * 100.0)
-    front_up = min(float(_pt[:, 1].min()) - 0.2, chin_up - 0.85)
+    front_up = min(float(_pt[:, 1].min()) - 0.2, chin_up - 1.30)
     CUT_B = (front_up - float(rear_pt[1])) / max(chin_fwd - float(rear_pt[0]), 4.0)
     CUT_B = float(np.clip(CUT_B, -0.44, -0.22))
     CUT_A = float(rear_pt[1]) - CUT_B * float(rear_pt[0])
@@ -521,7 +547,7 @@ def main():
         acr_new = 0.5 * (g_min[1] + g_max[1]) + dacr * f_pull
         V_exp[:skin_end, 1] = -fwd_new / 100.0
         V_exp[:skin_end, 2] = acr_new / 100.0
-    CUT_C = top + CUT_B * nose + (CUT_A + CUT_B * g_max[2] - (g_max[0] - 1.0)) / (100.0 * S)
+    CUT_C = top + CUT_B * nose + (CUT_A + CUT_B * g_max[2] - (g_max[0] - top_offset)) / (100.0 * S)
     print(f'ICT_EXPORT CUT: up = {CUT_A:.2f} {CUT_B:+.3f}*fwd cm (rear={rear_pt[0]:.1f},{rear_pt[1]:.1f} chin={chin_fwd:.1f},{chin_up:.1f})', flush=True)
 
     # Save exact final head.glb rest-pose skin vertices (after rest_eye, eyelid guard, AND t_tuck!) back in
@@ -533,7 +559,7 @@ def main():
     V_skin_rest = np.stack([
         (acr_fin - 0.5 * (g_min[1] + g_max[1])) / (100.0 * S),
         nose - (fwd_fin - g_max[2]) / (100.0 * S),
-        top + (up_fin - (g_max[0] - 1.0)) / (100.0 * S),
+        top + (up_fin - (g_max[0] - top_offset)) / (100.0 * S),
     ], axis=-1).astype(np.float32)
     h_above_cut_m = ((up_fin - (CUT_A + CUT_B * fwd_fin)) / (100.0 * S)).astype(np.float32)
     rest_npz = os.path.join(fit_dir, 'head_rest_skin.npz')
@@ -615,11 +641,12 @@ def main():
         ax_e = p_nxt_e - p_tie_e
         if np.linalg.norm(ax_e) < 1e-5:
             ax_e = to_export((tie_c + np.array([0.0, 0.0, -0.05]))[None, :])[0] - p_tie_e
+        sleek_tie = (tie_r < 0.0085)
         tie_mat = bpy.data.materials.new(f'{mat_prefix}_HAIR_TIE')
-        ob_tie = _build_cloth_hair_tie(p_tie_e, ax_e, S, tie_mat, r_inner_m=tie_r)
+        ob_tie = _build_cloth_hair_tie(p_tie_e, ax_e, S, tie_mat, r_inner_m=tie_r, sleek_band=sleek_tie)
         ob_tie.select_set(True)
         has_hair_tie = True
-        print(f'PART hair_tie: verts={len(ob_tie.data.vertices):5d}, tris={len(ob_tie.data.polygons)*2:5d} (r={tie_r*1000:.1f}mm cloth wrap)', flush=True)
+        print(f'PART hair_tie: verts={len(ob_tie.data.vertices):5d}, tris={len(ob_tie.data.polygons)*2:5d} (r={tie_r*1000:.1f}mm {"sleek dark band" if sleek_tie else "cloth wrap"})', flush=True)
 
     # Export GLB
     hero_dir = os.path.join(content_root, 'characters', slug)
@@ -727,7 +754,15 @@ def main():
         if os.path.exists(p_opt):
             shutil.copyfile(p_opt, os.path.join(png_dir, opt_map))
     if has_hair_tie:
-        _write_hair_tie_textures(png_dir)
+        # Match dark cord tie automatically when the character's hair ramp is jet-black
+        dark_cord = False
+        ramp_p = os.path.join(fit_dir, 'groom', 'hair_ramp.png')
+        if os.path.exists(ramp_p):
+            im_r = bpy.data.images.load(ramp_p, check_existing=False)
+            pix_r = np.asarray(im_r.pixels[:], dtype=np.float32).reshape(-1, 4)[:, :3]
+            dark_cord = float(np.median(pix_r)) < 0.28
+            bpy.data.images.remove(im_r)
+        _write_hair_tie_textures(png_dir, dark_cord=dark_cord)
     subprocess.run([TEXPACK, png_dir, dds_dir], check=True)
     shutil.rmtree(png_dir)
 
@@ -772,8 +807,9 @@ def main():
         hero_entry['groom'] = f'{slug}/head.groom'
         mat_json[f'{mat_prefix}_STRANDS.TGA'] = {'albedo': f'{mat_folder}/hair_ramp.dds', 'hair': True, 'strand': True}
     json.dump(mat_json, open(os.path.join(content_root, 'materials', 'materials.json'), 'w'), indent=2)
-    json.dump({instance_id: hero_entry}, open(os.path.join(content_root, 'characters', 'characters.json'), 'w'), indent=2)
-    print(f'ICT_EXPORT DONE ({instance_id} -> {slug}) -> {content_root}', flush=True)
+    chars_json = {iid: dict(hero_entry) for iid in instance_ids}
+    json.dump(chars_json, open(os.path.join(content_root, 'characters', 'characters.json'), 'w'), indent=2)
+    print(f'ICT_EXPORT DONE ({",".join(instance_ids)} -> {slug}) -> {content_root}', flush=True)
 
 
 if __name__ == '__main__':

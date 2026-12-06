@@ -120,7 +120,7 @@ def _make_ponytail_emitter_sleeve(tie_center, tie_axis, radius=0.0064, height=0.
 
 
 def _trace_guides_to_tie(roots, k_pts, tie_center, head_tree, P_head, N_head, is_ear,
-                         ear_boxes, ear_top_z, ear_front_y, head_top_z, mode, rng):
+                         ear_boxes, ear_top_z, ear_front_y, head_top_z, mode, rng, crown_loft_m=0.012):
     """Integrate smooth anatomical guides from Scalp or Nape roots terminating strictly inside the 7 mm tie core."""
     from scipy.spatial import cKDTree
     from groom_shell import _enforce_head_ear_sdf, _resample
@@ -190,19 +190,26 @@ def _trace_guides_to_tie(roots, k_pts, tie_center, head_tree, P_head, N_head, is
 
             nxt = cur + step_dir * np.minimum(ds, dist_t)[:, None]
 
-            # Natural Concept-A loft envelope built directly into the guides:
-            #   - Forehead, upper temples & crown: relaxed 9.5..12.0 mm brushed-back volume
-            #   - Right above & behind ear: sleek 3.0..3.8 mm pressed tightly against skull
-            #   - Rear occiput approaching tie: pulls sleekly flat (1.2 mm) straight down into the cloth tie!
+            # True anatomical hair-volume profile matching Concept A front & profile:
+            #   - Front swept-back forehead wave (y < +0.5 cm, z > ear_top_z): fuller 10.5..12.5 mm lift so the
+            #     profile forehead rises vertically into a strong masculine hairline corner (ZERO sloped cone!)
+            #   - Lateral temples above ears (|x| > 5.0 cm, y < +3.5 cm): full 6.8..7.8 mm side fullness (matching
+            #     Tripo FULL's 15.5 mm/2 per-side temple thickness so front view frames the face straight & broad!)
+            #   - Rear crown/occiput (y > +2.5 cm): sleek 5.5..7.5 mm tapering smoothly straight into the low-nape tie!
             _, hi2 = head_tree.query(nxt)
             ph2, nh2 = P_head[hi2], N_head[hi2]
             sdf2 = ((nxt - ph2) * nh2).sum(axis=1)
-            crown_t = np.clip((nxt[:, 2] - (ear_top_z + 0.008)) / 0.048, 0.0, 1.0)
-            rear_t = np.clip((nxt[:, 1] - (tie_center[1] - 0.088)) / 0.065, 0.0, 1.0)
-            tgt_loft = ((0.0032 + 0.0082 * crown_t) * (1.0 - 0.84 * rear_t) + 0.0012 * rear_t) * depth_f
-            ramp_root = min(s / 3.5, 1.0)
+            crown_t = np.clip((nxt[:, 2] - (ear_top_z + 0.006)) / 0.048, 0.0, 1.0)
+            front_wave_t = np.clip((0.020 - nxt[:, 1]) / 0.075, 0.0, 1.0) * np.clip((nxt[:, 2] - (ear_top_z + 0.014)) / 0.045, 0.0, 1.0)
+            temple_full_t = np.clip((np.abs(nxt[:, 0]) - 0.046) / 0.024, 0.0, 1.0) * np.clip((0.040 - nxt[:, 1]) / 0.055, 0.0, 1.0) * np.clip((nxt[:, 2] - (ear_top_z - 0.014)) / 0.032, 0.0, 1.0)
+            rear_t = np.clip((nxt[:, 1] - (tie_center[1] - 0.072)) / 0.062, 0.0, 1.0)
+            side_loft = max(min(0.0074, crown_loft_m * 0.92), 0.0062)
+            base_top = max(crown_loft_m * 0.95 - side_loft, 0.0018)
+            front_lift = 0.0045 * front_wave_t + 0.0014 * temple_full_t
+            tgt_loft = ((side_loft + base_top * crown_t + front_lift) * (1.0 - 0.84 * rear_t) + 0.0012 * rear_t) * depth_f
+            ramp_root = min(s / 2.8, 1.0)
             loft_w = (1.0 - w_free[:, 0]) * ramp_root
-            nxt += ((tgt_loft - sdf2) * 0.56 * loft_w)[:, None] * nh2
+            nxt += ((tgt_loft - sdf2) * 0.58 * loft_w)[:, None] * nh2
         else:
             # Nape mode: pull TAUTLY upward & inward hugging lower occiput/mastoid straight into tie (zero sticking-out wisps!)
             w_free = np.clip((0.055 - dist_t) / 0.042, 0.0, 1.0)[:, None]
@@ -392,10 +399,13 @@ def _build_ponytail_guides(tie_center, tie_axis, tail_spine, disk_r=0.0062, n_gu
     lock_wave_ph = np.linspace(0.0, 2.0 * np.pi, n_locks, endpoint=False)[lock_id]
     lock_curl_sgn = np.array([1.0, -0.9, 0.8, -1.0, 0.9, -0.8, 0.7, -0.7], dtype=np.float64)[lock_id]
 
-    # Classic Concept-A lush wavy Gothic ponytail length (~12.0 cm layered wavy locks)
-    tail_len = 0.120
-    if len(tail_spine) >= 2:
-        sp_len = float(abs(tie_center[2] - tail_spine[-1, 2]))
+    # Auto-detect compact low-nape brush ponytail (e.g. Diego ~7.5-8.5 cm angled ~30 deg backward-down!)
+    # vs long wavy Hero ponytail (~12 cm)!
+    sp_len = float(abs(tie_center[2] - tail_spine[-1, 2])) if len(tail_spine) >= 2 else 0.120
+    is_compact_tail = sp_len < 0.095
+    if is_compact_tail:
+        tail_len = float(np.clip(sp_len + 0.008, 0.072, 0.088))
+    else:
         tail_len = float(np.clip(sp_len + 0.036, 0.114, 0.128))
 
     guides = np.empty((n_guides, k_pts, 3), dtype=np.float64)
@@ -403,11 +413,38 @@ def _build_ponytail_guides(tie_center, tie_axis, tail_spine, disk_r=0.0062, n_gu
     len_var = lock_len_mul * rng.uniform(0.95, 1.04, size=n_guides)
     ind_ph = rng.uniform(-0.35, 0.35, size=n_guides)
     down = np.array([0.0, 0.0, -1.0], dtype=np.float64)
-    # 9% slightly looser outer wavy locks (adds authentic organic texture like Concept A Profile without brush fuzz!)
     is_loose_g = rng.random(n_guides) < 0.09
 
     for j, t in enumerate(t_arr):
         s_dist = t * tail_len * len_var
+        if is_compact_tail:
+            # Sleek Concept-A compact low-nape tail (~8 cm): exits tight dark band at ~30 deg backward-down,
+            # flares naturally into a clean feathered brush silhouette (zero limp vertical sausage!)
+            free_t = np.clip((s_dist - 0.006) / max(tail_len - 0.006, 0.04), 0.0, 1.0)
+            flare = 1.0 + 1.45 * np.power(free_t, 0.72) * (1.0 - 0.22 * (free_t ** 2.2))
+            loose_mul = np.where(is_loose_g, 1.12, 1.0)
+            rad_side = np.where(s_dist <= 0.006, 1.0, flare * 1.08 * loose_mul)
+            rad_back = np.where(s_dist <= 0.006, 1.0, flare * 1.18 * loose_mul)
+            s_col = np.minimum(s_dist, 0.006)
+            s_free = np.maximum(s_dist - 0.006, 0.0)
+            # Gentle gravity curve from 30 deg exit toward ~22 deg at tips (stays angled away from neck!)
+            grav_dir = ax * 0.78 + down * 0.22
+            grav_dir /= max(float(np.linalg.norm(grav_dir)), 1e-9)
+            p_ctr = (
+                tie_center[None, :]
+                + ax[None, :] * (-0.002 + s_col)[:, None]
+                + grav_dir[None, :] * s_free[:, None]
+            )
+            wave_env = np.sin(free_t * np.pi * 0.90)
+            p_ctr[:, 0] += np.sin(free_t * 3.4 + lock_wave_ph + ind_ph) * 0.0018 * wave_env
+            p_ctr[:, 1] += (0.0035 * np.sin(free_t * np.pi * 0.85))
+            # Mild feathering lock cohesion toward tips so tail reads as silky separated brush tips
+            lock_pull = 0.22 * wave_env + 0.14 * (free_t ** 1.6)
+            lx = g_xy[:, 0] * (1.0 - lock_pull) + lock_pts[lock_id, 0] * lock_pull
+            ly = g_xy[:, 1] * (1.0 - lock_pull) + lock_pts[lock_id, 1] * lock_pull
+            guides[:, j, :] = p_ctr + (lx * rad_back)[:, None] * e_back[None, :] + (ly * rad_side)[:, None] * e_side[None, :]
+            continue
+
         free_t = np.clip((s_dist - 0.009) / max(tail_len - 0.009, 0.05), 0.0, 1.0)
         # TRUE Concept-A TEARDROP-WAVE BLOOM:
         #   - Inside cloth tie (s <= 9 mm): tight r <= 6.2 mm
@@ -473,7 +510,8 @@ def _run_prepare_stage(groom_dir, seed):
     cut_b = float(g['cut_plane'][1]) if 'cut_plane' in g else -0.3586
     cut_c = float(g['cut_plane'][3]) if 'cut_plane' in g else -0.0593
     shell_pts = g['shell_pts'].astype(np.float64) if 'shell_pts' in g and len(g['shell_pts']) > 0 else None
-    use_shell_hl = shell_pts if not has_ponytail else None
+    crown_loft_m = float(g['crown_loft_m']) if 'crown_loft_m' in g else 0.012
+    use_shell_hl = shell_pts
 
     ear_boxes = {}
     for side in ('L', 'R'):
@@ -492,14 +530,18 @@ def _run_prepare_stage(groom_dir, seed):
     ear_pts = V_skin[ear_v_mask] if ear_v_mask.any() else P_head[is_ear]
     in_hair_sub, in_scalp_sub, in_nape_sub, _ = eval_anatomical_hair_zones(
         V_sub, ear_pts, ear_boxes, brow_z, ear_top_z, ear_bot_z,
-        cut_b=cut_b, cut_c=cut_c, normals=N_sub, shell_pts=use_shell_hl,
+        cut_b=cut_b, cut_c=cut_c, normals=N_sub, shell_pts=use_shell_hl, has_ponytail=has_ponytail,
     )
     # Continuous inward distance from bare skin -> smooth hairline feathering on BOTH Scalp & Nape!
     bare_pts = V_sub[~in_hair_sub]
     d_edge_sub = np.zeros(len(V_sub), dtype=np.float64)
     if len(bare_pts) > 0 and in_hair_sub.any():
         d_edge_sub[in_hair_sub], _ = cKDTree(bare_pts).query(V_sub[in_hair_sub])
-    dens_sub = np.where(in_hair_sub, np.clip(0.26 + 0.74 * (d_edge_sub / 0.0070), 0.0, 1.0) ** 0.78, 0.0)
+    # Lush dense 1.5 mm hairline density feather (0.88 -> 1.0) + 2.3x forehead hairline & widow's peak boost so
+    # the front hairline is 100% thick & opaque right to the skin edge (zero see-through comb-over gaps!)
+    dens_base = np.clip(0.88 + 0.12 * (d_edge_sub / 0.0015), 0.0, 1.0)
+    front_rim = in_hair_sub & (V_sub[:, 1] < ear_front_y - 0.004) & (d_edge_sub < 0.022)
+    dens_sub = np.where(in_hair_sub, np.where(front_rim, dens_base * 2.30, dens_base), 0.0)
 
     def _extract_submesh(v_mask, dens_v):
         # Include any triangle with >= 2 vertices inside the anatomical zone (eliminates 6 mm border erosion!)
@@ -520,23 +562,38 @@ def _run_prepare_stage(groom_dir, seed):
     nape_roots = P_head[nri] + N_head[nri] * 0.0002
 
     if has_ponytail:
-        # 2. Exact symmetric low-nape cloth-tie center, seated snugly against occiput & tilted ~15 deg along hair flow!
-        tie_center = np.array([0.0, max(float(p_tie[1]) - 0.0055, 0.0855), float(p_tie[2]) - 0.0125], dtype=np.float64)
-        tie_axis = np.array([0.0, 0.24, -0.9708], dtype=np.float64)
-        tie_axis /= np.linalg.norm(tie_axis)
-        tie_r_cloth = 0.0096  # sleek 9.6 mm cloth inner radius -> 3.4 mm clearance outside 6.2 mm hair core!
-        disk_v, disk_t, disk_uv = _make_ponytail_emitter_sleeve(tie_center, tie_axis, radius=0.0062, height=0.009)
+        # 2. Exact symmetric low-nape hair-tie center seated snugly at the occipital base (earlobe level)!
+        sp_len_det = float(abs(p_tie[2] - tail_spine[-1, 2])) if len(tail_spine) >= 2 else 0.120
+        is_compact_pt = sp_len_det < 0.095
+        if is_compact_pt:
+            # Compact low-nape ponytail (e.g. Diego): sit low at earlobe level (ear_bot_z .. +1.2 cm),
+            # exiting ~30 deg backward-down through a tight sleek 7.4 mm dark band!
+            z_tie = float(np.clip(p_tie[2], ear_bot_z - 0.008, ear_bot_z + 0.012))
+            y_tie = max(float(p_tie[1]) - 0.002, 0.088)
+            tie_center = np.array([0.0, y_tie, z_tie], dtype=np.float64)
+            tie_axis = np.array([0.0, 0.50, -0.866], dtype=np.float64)
+            tie_axis /= np.linalg.norm(tie_axis)
+            disk_r_pt = 0.0052
+            tie_r_cloth = 0.0074  # sleek tight dark band matching Concept A!
+            disk_v, disk_t, disk_uv = _make_ponytail_emitter_sleeve(tie_center, tie_axis, radius=disk_r_pt, height=0.006)
+        else:
+            tie_center = np.array([0.0, max(float(p_tie[1]) - 0.0055, 0.0855), float(p_tie[2]) - 0.0125], dtype=np.float64)
+            tie_axis = np.array([0.0, 0.24, -0.9708], dtype=np.float64)
+            tie_axis /= np.linalg.norm(tie_axis)
+            disk_r_pt = 0.0062
+            tie_r_cloth = 0.0096  # sleek 9.6 mm cloth inner radius -> 3.4 mm clearance outside 6.2 mm hair core!
+            disk_v, disk_t, disk_uv = _make_ponytail_emitter_sleeve(tie_center, tie_axis, radius=disk_r_pt, height=0.009)
 
         # 3. Trace clean 3-system master guides!
         guides_scalp = _trace_guides_to_tie(
             scalp_roots, 24, tie_center, head_tree, P_head, N_head, is_ear,
-            ear_boxes, ear_top_z, ear_front_y, head_top_z, mode='scalp', rng=rng,
+            ear_boxes, ear_top_z, ear_front_y, head_top_z, mode='scalp', rng=rng, crown_loft_m=crown_loft_m,
         )
         guides_nape = _trace_guides_to_tie(
             nape_roots, 16, tie_center, head_tree, P_head, N_head, is_ear,
-            ear_boxes, ear_top_z, ear_front_y, head_top_z, mode='nape', rng=rng,
+            ear_boxes, ear_top_z, ear_front_y, head_top_z, mode='nape', rng=rng, crown_loft_m=crown_loft_m,
         )
-        guides_tail = _build_ponytail_guides(tie_center, tie_axis, tail_spine, disk_r=0.0062, n_guides=128, k_pts=24, rng=rng)
+        guides_tail = _build_ponytail_guides(tie_center, tie_axis, tail_spine, disk_r=disk_r_pt, n_guides=128, k_pts=24, rng=rng)
     else:
         # Short / medium combed-back mode (no ponytail, no cloth tie): 2 static systems tapering cleanly to nape!
         tie_center = np.zeros(3, dtype=np.float64)
@@ -861,10 +918,12 @@ def _run_blender_stage(groom_dir, target_strands, seed):
     guides_tail = p['guides_tail'].astype(np.float64)
     has_ponytail = bool(p['has_ponytail']) if 'has_ponytail' in p else (len(guides_tail) > 0)
 
-    # Lush dense strand budget (3-system when ponytail present, or sleek dense 2-system short swept hair!)
-    n_tgt_scalp = max(int(target_strands * (0.92 if has_ponytail else 0.96)), 25500)
-    n_tgt_nape = max(int(target_strands * (0.34 if has_ponytail else 0.36)), 9200)
-    n_tgt_tail = max(int(target_strands * 0.45), 12500) if has_ponytail else 0
+    # Lush dense strand budget: for compact ~8 cm tails (tie_radius < 8.5 mm), allocate more full-length strands
+    # to Scalp & forehead hairline while keeping a crisp dense tail!
+    is_compact_pt_bl = has_ponytail and (float(p['tie_radius']) < 0.0085)
+    n_tgt_scalp = max(int(target_strands * (1.02 if is_compact_pt_bl else (0.92 if has_ponytail else 0.96))), 25500)
+    n_tgt_nape = max(int(target_strands * (0.28 if is_compact_pt_bl else (0.34 if has_ponytail else 0.36))), 8500)
+    n_tgt_tail = max(int(target_strands * (0.24 if is_compact_pt_bl else 0.45)), 7200) if has_ponytail else 0
 
     _clear_scene()
     ngs = _load_hair_node_assets()
@@ -1113,9 +1172,11 @@ def _run_finish_stage(groom_dir, seed):
     strands_scalp = _embed_roots_subdermal(strands_scalp, embed_m=0.0009, exit_m=0.0005)
     strands_nape = _embed_roots_subdermal(strands_nape, embed_m=0.0009, exit_m=0.0004)
     if has_ponytail:
-        strands_scalp = _lock_endpoints_inside_tie(strands_scalp, tie_ctr, r_max=0.0066, z_floor_off=-0.002, z_band=0.026)
-        strands_nape = _lock_endpoints_inside_tie(strands_nape, tie_ctr, r_max=0.0064, z_floor_off=-0.001, z_band=0.030)
-        strands_tail = _lock_tail_roots_inside_tie(strands_tail, tie_ctr, tie_ax, r_max=0.0070, collar_z_lo=-0.010)
+        r_lock_s = min(0.0066, max(tie_rad_out - 0.0018, 0.0052))
+        r_lock_t = min(0.0070, max(tie_rad_out - 0.0020, 0.0050))
+        strands_scalp = _lock_endpoints_inside_tie(strands_scalp, tie_ctr, r_max=r_lock_s, z_floor_off=-0.002, z_band=0.026)
+        strands_nape = _lock_endpoints_inside_tie(strands_nape, tie_ctr, r_max=r_lock_s - 0.0002, z_floor_off=-0.001, z_band=0.030)
+        strands_tail = _lock_tail_roots_inside_tie(strands_tail, tie_ctr, tie_ax, r_max=r_lock_t, collar_z_lo=-0.007 if tie_rad_out < 0.0085 else -0.010)
 
     e_hit_s, h_hit_s, n_tot_s = _audit_ear_penetrations(strands_scalp, head_tree, P_head, N_head, is_ear)
     e_hit_n, h_hit_n, n_tot_n = _audit_ear_penetrations(strands_nape, head_tree, P_head, N_head, is_ear)
@@ -1131,11 +1192,11 @@ def _run_finish_stage(groom_dir, seed):
     cut_b = float(g['cut_plane'][1]) if 'cut_plane' in g else -0.3586
     cut_c = float(g['cut_plane'][3]) if 'cut_plane' in g else -0.0593
     shell_pts = g['shell_pts'].astype(np.float64) if 'shell_pts' in g and len(g['shell_pts']) > 0 else None
-    use_shell_hl = shell_pts if not has_ponytail else None
+    use_shell_hl = shell_pts
     ear_pts = V_skin[ear_v_mask] if ear_v_mask.any() else P_head[is_ear]
     ph_hair, ph_scalp, ph_nape, ph_d_ear = eval_anatomical_hair_zones(
         P_head, ear_pts, ear_boxes, brow_z, ear_top_z, ear_bot_z,
-        cut_b=cut_b, cut_c=cut_c, normals=N_head, shell_pts=use_shell_hl,
+        cut_b=cut_b, cut_c=cut_c, normals=N_head, shell_pts=use_shell_hl, has_ponytail=has_ponytail,
     )
     ph_hair &= ~is_ear
     bare_ph = P_head[~ph_hair]

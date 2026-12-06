@@ -170,8 +170,9 @@ def _write_concept_hair_ramp(H_col_lin, out_png):
     med_lum = float(np.median(ql))
     c_med_raw = np.median(cols, axis=0)
     chroma_spread = float((c_med_raw.max() - c_med_raw.min()) / max(med_lum, 1e-4))
-    # Linear RGB: dark brown hair has med_lum ~ 0.02..0.06 & spread > 0.30; silver/grey hair has med_lum > 0.085 & spread < 0.22!
+    # Linear RGB: jet-black hair has med_lum < 0.027; medium brown ~ 0.028..0.080; silver/grey > 0.085 & spread < 0.22!
     is_silver_grey = (med_lum > 0.085) and (chroma_spread < 0.22)
+    is_jet_black = (not is_silver_grey) and (med_lum < 0.027)
 
     if is_silver_grey:
         # Silver / grey / white hair (e.g. Xardas, Vatras, Pyrokar): preserve cool silver-grey chromaticity!
@@ -192,6 +193,29 @@ def _write_concept_hair_ramp(H_col_lin, out_png):
         c0 = _scale_silver(c_dark, 0.300)  # sRGB ~ [150, 148, 144] clean pewter-silver depth (never dark grey!)
         c1 = _scale_silver(c_mid,  0.650)  # sRGB ~ [213, 210, 204] luminous silver-white body
         c2 = _scale_silver(c_hi,   0.920)  # sRGB ~ [248, 245, 239] bright sunlit white-silver highlights!
+    elif is_jet_black:
+        # Jet-black / raven-black hair (e.g. Diego, Milten, Lee): deep melanin-rich neutral-espresso black
+        # with realistic dark charcoal body & crisp neutral sunlit sheen (never forced into medium brown!).
+        ok_blk = (lum > 0.002) & (lum < 0.20)
+        cols_b = H_col_lin[ok_blk] if ok_blk.sum() > 200 else cols
+        ql_b = cols_b @ np.array([0.2126, 0.7152, 0.0722])
+        c_dark = np.median(cols_b[ql_b < np.percentile(ql_b, 20)], axis=0)
+        c_mid = np.median(cols_b[(ql_b >= np.percentile(ql_b, 35)) & (ql_b <= np.percentile(ql_b, 65))], axis=0)
+        c_hi = np.median(cols_b[ql_b > np.percentile(ql_b, 82)], axis=0)
+
+        def _scale_black(c, target_lum):
+            c = np.maximum(c, 1e-4)
+            cur_l = float(c @ np.array([0.2126, 0.7152, 0.0722]))
+            ch = c / max(cur_l, 1e-4)
+            # Natural human raven-black: barely warm charcoal (no plastic blue tint, no brown shift)
+            raven = np.array([1.02, 1.00, 0.96], dtype=np.float64)
+            ch = 0.25 * ch + 0.75 * raven
+            ch /= float(ch @ np.array([0.2126, 0.7152, 0.0722]))
+            return np.clip(ch * target_lum, 0.005, 0.40)
+
+        c0 = _scale_black(c_dark, 0.0025)  # sRGB ~ [16, 16, 17] deep coal-black root & mustache core
+        c1 = _scale_black(c_mid,  0.0080)  # sRGB ~ [28, 28, 29] glossy jet-black strand body (never ash-grey in sun!)
+        c2 = _scale_black(c_hi,   0.0280)  # sRGB ~ [50, 50, 51] subtle dark-graphite sunlit sheen
     else:
         ok_dark = (lum > 0.015) & (lum < 0.35)
         cols_d = H_col_lin[ok_dark] if ok_dark.sum() > 200 else cols
@@ -222,7 +246,7 @@ def _write_concept_hair_ramp(H_col_lin, out_png):
     ramp_srgb = np.clip(np.clip(ramp_lin, 0.0, 1.0) ** (1.0 / 2.2) * 255.0, 0, 255).astype(np.uint8)
     img = np.repeat(ramp_srgb[None, :, :], 16, axis=0)
     Image.fromarray(img).save(out_png)
-    mode_lbl = 'SILVER-GREY' if is_silver_grey else 'ASH-BROWN'
+    mode_lbl = 'SILVER-GREY' if is_silver_grey else ('JET-BLACK' if is_jet_black else 'ASH-BROWN')
     print(
         f'Concept hair ramp [{mode_lbl}] -> {out_png} '
         f'(med_lum={med_lum:.3f}, spread={chroma_spread:.2f}, '
@@ -258,11 +282,17 @@ def _tint_scalp_under_hair(skin_png_in, skin_png_out, ict, V_m, scalp_v_weight, 
         y0, y1 = int(ys.min()), int(ys.max()) + 1
         mask[y0:y1, x0:x1] = np.maximum(mask[y0:y1, x0:x1], wv)
 
-    # Soft feather tucked slightly inside root footprint (erode=5 -> zero dark grey halo ahead of hairline!)
-    mask = ndimage.gaussian_filter(ndimage.grey_erosion(mask, size=5), sigma=11.0)
+    # Soft feather tucked cleanly under root footprint: dark/black hair gets deep dark root under-tint
+    # (floor 22 sRGB, erode=1, sigma=4.5, blend=0.78) so bright tan scalp never glows through the forehead hairline!
+    is_dark_hair = float(np.mean(root_lin)) < 0.04
+    erode_sz = 1 if is_dark_hair else 5
+    blur_sig = 4.5 if is_dark_hair else 11.0
+    mask = ndimage.gaussian_filter(ndimage.grey_erosion(mask, size=erode_sz), sigma=blur_sig)
     mask = np.clip(mask, 0.0, 1.0)[..., None]
-    root_srgb = np.clip(root_lin ** (1.0 / 2.2) * 255.0, 56.0, 118.0).astype(np.float32)
-    out = im * (1.0 - 0.52 * mask) + root_srgb[None, None] * (0.52 * mask)
+    root_floor = 22.0 if is_dark_hair else 56.0
+    blend_w = 0.78 if is_dark_hair else 0.52
+    root_srgb = np.clip(root_lin ** (1.0 / 2.2) * 255.0, root_floor, 118.0).astype(np.float32)
+    out = im * (1.0 - blend_w * mask) + root_srgb[None, None] * (blend_w * mask)
     Image.fromarray(np.clip(np.round(out), 0, 255).astype(np.uint8)).save(skin_png_out)
     print(f'Tinted scalp root footprint -> {skin_png_out} (covered {(mask[...,0] > 0.2).mean()*100:.1f}% of atlas)', flush=True)
 
@@ -319,7 +349,7 @@ def _save_shell_verify(P_head, N_head, is_ear, H_pts, strands_main, beard_pts, o
 
 
 def eval_anatomical_hair_zones(pts, ear_pts, ear_boxes, brow_z, ear_top_z, ear_bot_z,
-                               cut_b=-0.3586, cut_c=-0.0593, normals=None, shell_pts=None):
+                               cut_b=-0.3586, cut_c=-0.0593, normals=None, shell_pts=None, has_ponytail=True):
     """Evaluate exact anatomical hair zones (Scalp + Nape) with zero shaved ear/nape bands.
 
     When `shell_pts` (Tripo 3D hair shell points) is provided, the front forehead/temple hairline
@@ -332,18 +362,18 @@ def eval_anatomical_hair_zones(pts, ear_pts, ear_boxes, brow_z, ear_top_z, ear_b
     x, y, z = pts[:, 0], pts[:, 1], pts[:, 2]
     ax = np.abs(x)
     # 1. Front forehead & temple bridge (smooth curve from forehead -> temple -> front of upper ear)
-    # When shell_pts is supplied (receded/short hair), lower the anatomical safety floor so the character's
-    # exact 3D widow's peak & receded temples come 1:1 from Tripo 3.5's hair shell (never flattened at center)!
+    # When shell_pts is supplied, lower the anatomical safety floor so the character's exact 3D
+    # widow's peak & receded temples come 1:1 from Tripo 3.5's hair shell (never flattened at center)!
     tf = np.clip((y - (-0.088)) / max(ear_y_min - (-0.088), 1e-4), 0.0, 1.0)
     kf_t = np.array([0.00, 0.22, 0.48, 0.78, 1.00], dtype=np.float64)
     if shell_pts is not None and len(shell_pts) > 200:
-        kf_z = np.array([brow_z + 0.018, brow_z + 0.020, brow_z + 0.016, ear_top_z - 0.006, ear_top_z - 0.020], dtype=np.float64)
+        kf_z = np.array([brow_z + 0.014, brow_z + 0.018, brow_z + 0.012, ear_bot_z + 0.016, ear_bot_z + 0.014], dtype=np.float64)
     else:
         kf_z = np.array([brow_z + 0.036, brow_z + 0.040, brow_z + 0.022, ear_top_z - 0.002, ear_top_z - 0.018], dtype=np.float64)
     z_front = np.interp(tf, kf_t, kf_z)
     # 2. Above ear helix -> smooth drop directly behind rear ear crease -> full natural lower nape on tucked head.glb!
     z_cut = cut_c - cut_b * y
-    nape_drop = 0.028 if (shell_pts is not None and len(shell_pts) > 200) else 0.016
+    nape_drop = 0.016 if has_ponytail else 0.028
     z_nape = np.maximum(z_cut + 0.004, (ear_bot_z - nape_drop) + 0.010 * (np.clip(ax / 0.056, 0.0, 1.0) ** 1.6))
     tb = np.clip((y - (ear_y_max - 0.015)) / 0.015, 0.0, 1.0)
     sb = tb * tb * (3.0 - 2.0 * tb)
@@ -354,15 +384,23 @@ def eval_anatomical_hair_zones(pts, ear_pts, ear_boxes, brow_z, ear_top_z, ear_b
     #    (where t_tuck slopes N.z down to -0.82 — never shave the lower nape!), skipping only flat throat ceiling!
     not_underside = (normals[:, 2] >= -0.82) if normals is not None else np.ones(len(pts), dtype=bool)
     in_hair = (d_ear >= 0.0018) & (z >= z_min) & (z > z_cut + 0.004) & not_underside
-    # Optional character-specific 3D hair-shell front hairline mask (captures sharp widow's peak & receded temples!)
+    # Optional character-specific 3D hair-shell front hairline mask (captures sharp widow's peak, receded temples & sideburns!)
+    # Mirror shell_pts around the head's true X midline (not 0.0) so Left/Right temples stay 100% symmetric!
     if shell_pts is not None and len(shell_pts) > 200:
-        sh_sym = np.vstack([shell_pts, np.column_stack([-shell_pts[:, 0], shell_pts[:, 1], shell_pts[:, 2]])])
+        cx_pts = float(np.median(pts[:, 0]))
+        cx_sh = float(np.median(shell_pts[:, 0]))
+        sh_c = shell_pts.copy()
+        sh_c[:, 0] = (sh_c[:, 0] - cx_sh) + cx_pts
+        sh_mir = sh_c.copy()
+        sh_mir[:, 0] = 2.0 * cx_pts - sh_c[:, 0]
+        sh_sym = np.vstack([sh_c, sh_mir])
         sh_tree = cKDTree(sh_sym)
         d_sh, _ = sh_tree.query(pts)
-        # Apply tight shell hairline gate across forehead & upper temples (y < ear_y_min + 0.012)
-        # so widow's peak & receded temples stay razor-sharp while rear crown, above-ear bridge, and nape stay solid!
-        front_gate = (y < ear_y_min + 0.012) & (z > ear_top_z - 0.014)
-        in_hair = in_hair & ((~front_gate) | (d_sh < 0.0052))
+        # Apply crisp shell hairline gate across forehead (6.8 mm -> lush V-shaped widow's peak at Concept A's
+        # exact lower forehead height without receding gap!) and 7.2 mm along side temples so sides stay 100% solid!
+        front_forehead = (y < ear_y_min - 0.012) & (z > ear_bot_z + 0.010)
+        front_temple = (y >= ear_y_min - 0.012) & (y < ear_y_min + 0.014) & (z > ear_bot_z + 0.010)
+        in_hair = in_hair & ((~front_forehead) | (d_sh < 0.0068)) & ((~front_temple) | (d_sh < 0.0072))
     # 4. Split into overlapping Scalp (upper head/temples/crown/occiput) + Nape (behind-ear & lower occiput)
     in_scalp = in_hair & ((z >= ear_bot_z + 0.014) | (y <= ear_y_max + 0.004))
     in_nape = in_hair & (y >= ear_y_max - 0.014) & (z <= ear_top_z + 0.008)
@@ -600,12 +638,18 @@ def main():
     p_tie = np.array([0.0, backhead_max_y + 0.006, ear_bot_z + 0.012])
     if has_ponytail:
         tp = H_pts[tail_mask]
-        z_lo = float(np.percentile(tp[:, 2], 2))
-        # Find narrowest X-spread slice near upper ponytail (tie collar!)
+        # True free-hanging tail points strictly behind the nape (excludes bare lower neck/collar at y < backhead_max_y)
+        tp_free = tp[tp[:, 1] > backhead_max_y + 0.002]
+        z_lo = float(np.percentile(tp_free[:, 2], 3)) if len(tp_free) > 60 else float(np.percentile(tp[:, 2], 2))
+        # Find narrowest X-spread tie waist STRICTLY in the anatomical low-nape band (ear_bot_z - 2.5 cm .. +2.2 cm)
+        # where the ponytail genuinely protrudes behind the occiput (NEVER the rounded upper occiput cap at ear_top_z!)
         best_w, best_p = 1e9, p_tie.copy()
-        for zz in np.linspace(ear_bot_z - 0.025, ear_top_z + 0.005, 16):
-            sl = tp[np.abs(tp[:, 2] - zz) < 0.009]
+        for zz in np.linspace(ear_bot_z - 0.025, ear_bot_z + 0.022, 16):
+            m_sl = np.abs(tp[:, 2] - zz) < 0.008
+            sl = tp[m_sl]
             if len(sl) < 25:
+                continue
+            if float(np.percentile(sl[:, 1], 90)) < backhead_max_y + 0.010:
                 continue
             xw = float(np.percentile(sl[:, 0], 90) - np.percentile(sl[:, 0], 10))
             if xw < best_w:
@@ -616,9 +660,9 @@ def main():
         p_tie[1] = max(p_tie[1], backhead_max_y + 0.003)
         z_grid = np.linspace(p_tie[2], min(z_lo, p_tie[2] - 0.05), 14)
         spine_pts = [p_tie.copy()]
-        spine_rad = [float(np.clip(best_w * 0.42, 0.009, 0.018))]
+        spine_rad = [float(np.clip(best_w * 0.42, 0.008, 0.016))]
         for zz in z_grid[1:]:
-            sl = tp[np.abs(tp[:, 2] - zz) < 0.012]
+            sl = tp_free[np.abs(tp_free[:, 2] - zz) < 0.012] if len(tp_free) > 60 else tp[np.abs(tp[:, 2] - zz) < 0.012]
             if len(sl) >= 20:
                 c = np.median(sl, axis=0)
                 c[0] *= 0.30
@@ -892,16 +936,21 @@ def main():
         min_head_gap=0.0018, min_ear_gap=0.0028, check_midpoints=True, n_passes=3, root_free_idx=1,
     )
 
-    # Subsample 3D hair shell (~12k pts) so hair_curves_groom can read exact widow's-peak hairline & shell loft
-    shell_sub = H_pts[rng.choice(len(H_pts), min(len(H_pts), 12000), replace=False)].astype(np.float32) if len(H_pts) > 0 else np.zeros((0, 3), dtype=np.float32)
-    use_shell_hl = shell_sub if not has_ponytail else None
+    # Subsample SKIN-PROJECTED 3D hair footprint (~12k pts ON ICT skin, 0 mm loft offset!) so
+    # eval_anatomical_hair_zones captures exact widow's peak, thick temples & sideburns with ZERO bald notches!
+    H_proj_pool = H_on_head_pts[proj_valid] if proj_valid.sum() > 200 else H_on_head_pts
+    shell_sub = (
+        H_proj_pool[rng.choice(len(H_proj_pool), min(len(H_proj_pool), 12000), replace=False)].astype(np.float32)
+        if len(H_proj_pool) > 0 else np.zeros((0, 3), dtype=np.float32)
+    )
+    use_shell_hl = shell_sub
 
     # Compute exact anatomical scalp + nape zones on ICT skin vertices (zero shaved ear/nape bands!)
     v_skin = V_m[:skin_end]
     ear_pts_v = v_skin[ear_v_mask]
     v_in_hair, v_in_scalp, v_in_nape, _ = eval_anatomical_hair_zones(
         v_skin, ear_pts_v, ear_boxes, brow_z, ear_top_z, ear_bot_z,
-        cut_b=cut_b, cut_c=cut_c, shell_pts=use_shell_hl,
+        cut_b=cut_b, cut_c=cut_c, shell_pts=use_shell_hl, has_ponytail=has_ponytail,
     )
     v_in_hair &= ~ear_v_mask
     v_in_scalp &= ~ear_v_mask
@@ -920,12 +969,14 @@ def main():
         _tint_scalp_under_hair(skin_in, os.path.join(out_dir, 'skin_game_roots.png'), ict, V_m, scalp_v_w, c_root)
     hairline_density_v = np.where(v_in_hair, np.clip(0.24 + 0.76 * (d_edge_v / 0.0065), 0.0, 1.0) ** 0.80, 0.0).astype(np.float32)
 
+    crown_loft_m = float(np.clip(H_pts[:, 2].max() - V_m[:skin_end, 2].max(), 0.0045, 0.016)) if len(H_pts) > 0 else 0.012
     guides_npz = os.path.join(out_dir, 'master_guides.npz')
     np.savez(
         guides_npz,
         guides=guides_28.astype(np.float32),
         V_skin=v_skin.astype(np.float32),
         Vn_skin=Vn_skin.astype(np.float32),
+        crown_loft_m=np.array(crown_loft_m, dtype=np.float32),
         tris_skin=tris_skin.astype(np.int32),
         ear_v_mask=ear_v_mask.astype(np.bool_),
         v_in_scalp=v_in_scalp.astype(np.bool_),

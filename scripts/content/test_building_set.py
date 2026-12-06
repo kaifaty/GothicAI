@@ -559,3 +559,21 @@ def test_an_edit_of_the_original_says_so():
     derived = building_set.source_input('NW_X.TGA', {'tool': 'scripts/content/edit_texture.py'})
     assert 'original texture NW_X.TGA' in derived and 'derivative' in derived
     assert 'no original texture pixels' in building_set.source_input('NW_X.TGA', {'tool': 'scripts/content/slate_bake.py'})
+
+
+def test_entry_maps_includes_wrinkle_maps():
+    entry = {
+        'albedo': 'head_diego/skin.dds',
+        'normal': 'head_diego/skin_normal.dds',
+        'orm': 'head_diego/skin_orm.dds',
+        'skin': True,
+        'wrinkle': {
+            'mask': 'head_diego/skin_wrinkle_mask.dds',
+            'normal': 'head_diego/skin_wrinkle_normal.dds',
+            'strength': 1.0,
+            'cavity': 0.18,
+        },
+    }
+    maps = building_set.entry_maps(entry)
+    assert 'head_diego/skin_wrinkle_mask.dds' in maps
+    assert 'head_diego/skin_wrinkle_normal.dds' in maps
