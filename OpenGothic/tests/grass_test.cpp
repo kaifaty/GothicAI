@@ -7,6 +7,7 @@
 #include "graphics/foliagefront.h"
 #include "graphics/grass/grassauto.h"
 #include "graphics/grass/grassbend.h"
+#include "graphics/grass/grassbladeatlas.h"
 #include "graphics/grass/grassdiag.h"
 #include "graphics/grass/grassfield.h"
 #include "graphics/grass/grassflora.h"
@@ -455,10 +456,16 @@ void packIndices() {
     0,1,2, 1,3,2, 2,3,4,
     0,1,2,
     };
-  require(Grass::packIndices(1)==legacy, "single-blade indices must keep the original topology and order");
+  const auto single = Grass::packIndices(1);
+  require(single.size()>=legacy.size() && std::equal(legacy.begin(), legacy.end(), single.begin()),
+          "single-blade indices must keep the original topology and order for links 1..4");
+  const size_t extSingle = Grass::packIndexCount(Grass::Flora3DNearLink, 1)
+                         + Grass::packIndexCount(Grass::Flora3DFarLink, 1)
+                         + Grass::packIndexCount(Grass::UltraNearLink, 1);
   for(const uint32_t pack:Grass::PackSizes) {
     const auto indices = Grass::packIndices(pack);
-    require(indices.size()==legacy.size()*pack, "the index buffer must have one strip per blade in each pack");
+    require(indices.size()==(legacy.size()+extSingle)*pack,
+            "the index buffer must hold links 1..4 plus 3D flora and ultra-near 6-seg layouts per pack");
     size_t base = 0;
     for(uint8_t links=Grass::MaxSegments; links>0; --links) {
       const size_t vertices = 2u*links+1;
@@ -478,6 +485,15 @@ void packIndices() {
         }
       base += count;
       }
+    // Verify 3D flora near (mode 5), far (mode 6), and ultra-near 6-seg blade (mode 7) index slices
+    for(const uint8_t fl : {Grass::Flora3DNearLink, Grass::Flora3DFarLink, Grass::UltraNearLink}) {
+      const size_t start = Grass::packIndexOffset(fl, pack);
+      const size_t count = Grass::packIndexCount(fl, pack);
+      const size_t verts = Grass::packVertsPerBlade(fl);
+      require(start+count<=indices.size(), "extended index slice must fit inside packed IBO");
+      for(size_t i=0; i<count; ++i)
+        require(indices[start+i]<pack*verts, "extended index must stay within packed vertex range");
+      }
     }
   }
 
@@ -491,9 +507,10 @@ void environmentFallbacks() {
         require(setenv("OPENGOTHIC_GRASS_ORDER","0",1)==0, "cannot set grass order switch");
         require(setenv("OPENGOTHIC_GRASS_PLAIN","0",1)==0 &&
                 setenv("OPENGOTHIC_GRASS_SQUARE_LINKS","0",1)==0 &&
-                setenv("OPENGOTHIC_GRASS_TIGHT","0",1)==0, "cannot set grass optimization switches");
+                setenv("OPENGOTHIC_GRASS_TIGHT","0",1)==0 &&
+                setenv("OPENGOTHIC_GRASS_BLADE_TEX","0",1)==0, "cannot set grass optimization switches");
         drawOrder(true);
-        require(Grass::plainOff() && Grass::squareLinksOff() && Grass::tightOff(),
+        require(Grass::plainOff() && Grass::squareLinksOff() && Grass::tightOff() && Grass::bladeTexOff(),
                 "grass optimization switches must turn off with =0");
         const int result = links==nullptr ? unsetenv("OPENGOTHIC_GRASS_LINKS") : setenv("OPENGOTHIC_GRASS_LINKS",links,1);
         require(result==0, "cannot configure grass link thresholds");
@@ -518,8 +535,38 @@ void environmentFallbacks() {
     require(waitpid(child,&status,0)==child && WIFEXITED(status) && WEXITSTATUS(status)==0,
             std::string("grass environment test failed for ")+(links==nullptr ? "unset thresholds" : links));
     }
-  require(!Grass::plainOff() && !Grass::squareLinksOff() && !Grass::tightOff(),
-          "grass optimization switches must default to enabled");
+  require(!Grass::plainOff() && !Grass::squareLinksOff() && !Grass::tightOff() &&
+          !Grass::bladeTexOff() && !Grass::flora3dOff(),
+          "grass optimization and PBR flora switches must default to enabled");
+  }
+
+void bladeAtlas() {
+  const auto atlas = Grass::buildBladeAtlas();
+  require(atlas.albedo.w()==1024 && atlas.albedo.h()==1024 &&
+          atlas.normal.w()==1024 && atlas.normal.h()==1024 &&
+          atlas.orm.w()==1024    && atlas.orm.h()==1024,
+          "built-in PBR grass blade atlas must be 1024x1024 across albedo/normal/orm");
+  const auto* alb = reinterpret_cast<const uint8_t*>(atlas.albedo.data());
+  const auto* nrm = reinterpret_cast<const uint8_t*>(atlas.normal.data());
+  const auto* orm = reinterpret_cast<const uint8_t*>(atlas.orm.data());
+  for(uint32_t s=0; s<4; ++s) {
+    double sumLuma = 0.0, nxSpread = 0.0;
+    uint8_t minRough = 255, maxRough = 0;
+    size_t cnt = 0;
+    for(uint32_t y=154; y<870; ++y)
+      for(uint32_t x=s*256+28; x<s*256+228; ++x) {
+        const size_t i = (size_t(y)*1024u + x)*4u;
+        sumLuma  += 0.30*alb[i+0] + 0.59*alb[i+1] + 0.11*alb[i+2];
+        nxSpread += std::abs(int(nrm[i+0]) - 128);
+        minRough  = std::min(minRough, orm[i+1]);
+        maxRough  = std::max(maxRough, orm[i+1]);
+        ++cnt;
+        }
+    const double meanLuma = sumLuma / double(cnt);
+    require(meanLuma >= 120.0 && meanLuma <= 136.0, "blade atlas strip albedo must stay neutral-mean (~128 = 1.0x)");
+    require(nxSpread / double(cnt) >= 12.0,         "blade atlas strip normal must carry real vascular relief");
+    require(maxRough > minRough + 25,               "blade atlas strip roughness must vary between cuticle and grooves");
+    }
   }
 
 // ---- the placement ----
@@ -1449,6 +1496,7 @@ void autoBiomes() {
 int main() {
   try {
     environmentFallbacks();
+    bladeAtlas();
     records();
     bucketBits();
     switches();

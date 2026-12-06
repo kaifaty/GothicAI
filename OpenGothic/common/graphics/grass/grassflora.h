@@ -180,35 +180,51 @@ inline FloraPick pickFlora(FloraStyle style, int32_t xUnits, int32_t zUnits, uin
 
   switch(style) {
     case FloraStyle::Meadow: {
-      // Natural wildflower pockets: ~1.5..5.5% scattered blossoms inside blooming pockets (~95% stays lush green grass!).
-      if(patchA > 136u) {
-        const uint32_t prob = 14u + ((patchA - 136u) * 44u) / 120u; // ~1.4%..5.7% inside pockets
+      // Natural wildflower pockets (~1.1% average): delicate 3D bouquets nestled among lush green meadow grass.
+      if(patchA > 142u) {
+        const uint32_t prob = 8u + ((patchA - 142u) * 24u) / 114u; // ~0.8%..3.1% inside blooming pockets
         if(roll < prob) {
           out.kind = KindFlower;
-          // Smoothly blended species dominance + 25% natural companion mixing so patches never look like sharp tiles.
           const uint32_t pick = (spMix < 64u) ? ((spMix * 4u) & 0xFFu) : spField;
-          if(pick < 118u)      out.species = uint8_t(0u + subVar);  // chamomile / oxeye daisy (dominant)
-          else if(pick < 194u) out.species = uint8_t(4u + subVar);  // meadow buttercup
-          else if(pick < 238u) out.species = uint8_t(8u + subVar);  // dusty wild clover / knapweed
-          else                 out.species = uint8_t(12u + subVar); // rare field poppy / cornflower accent
+          if(pick < 118u)      out.species = uint8_t(0u + subVar);  // 0..1: daisy, 2..3: white yarrow umbel
+          else if(pick < 194u) out.species = uint8_t(4u + subVar);  // 4..7: meadow buttercup
+          else if(pick < 238u) out.species = uint8_t(8u + (subVar & 1u)); // 8..9: red clover / knapweed
+          else                 out.species = uint8_t(12u + (subVar == 3u ? 1u : subVar)); // 12/14: cornflower, 13: poppy
           return out;
           }
+        }
+      // Low broadleaf clover & ribwort plantain ground rosettes across meadows (~1.1% overall) filling bare turf gaps.
+      if(patchB > 96u && roll >= 948u && roll < 963u) {
+        out.kind    = KindFlower;
+        out.species = uint8_t(10u + (subVar & 1u)); // 10..11: broadleaf clover & plantain rosette
+        return out;
+        }
+      // Tall airy wild meadow grass panicles / seedheads (~0.9% overall) rising above the main grass canopy.
+      if(patchB > 108u && roll >= 963u && roll < 976u) {
+        out.kind    = KindFlower;
+        out.species = 15u; // 15: wild oat/fescue seedhead panicle
+        return out;
         }
       return out;
       }
     case FloraStyle::Transition: {
-      if(patchA > 152u) {
-        const uint32_t prob = 10u + ((patchA - 152u) * 32u) / 104u; // ~1.0%..4.1%
+      if(patchA > 158u) {
+        const uint32_t prob = 6u + ((patchA - 158u) * 18u) / 98u;
         if(roll < prob) {
           out.kind = KindFlower;
           out.species = (spField < 156u) ? uint8_t(0u + subVar) : uint8_t(4u + subVar);
           return out;
           }
         }
+      if(patchB > 132u && roll >= 956u && roll < 966u) {
+        out.kind    = KindFlower;
+        out.species = 10u; // roadside broadleaf plantain/clover
+        return out;
+        }
       return out;
       }
     case FloraStyle::Forest: {
-      // Shady arched woodland fern rosettes in forest pockets (~8..15% inside pockets) + rare pale woodland anemones.
+      // Shady arched woodland fern rosettes in forest pockets (~8..15% inside pockets) + sparse woodland anemones & broadleaf.
       if(!forestFernsSuppressed() && patchB > 116u) {
         const uint32_t fernProb = 72u + ((patchB - 116u) * 86u) / 140u; // ~7%..15.4% inside fern pockets
         if(roll < fernProb) {
@@ -217,9 +233,14 @@ inline FloraPick pickFlora(FloraStyle style, int32_t xUnits, int32_t zUnits, uin
           return out;
           }
         }
-      if(patchA > 168u && roll >= 968u && roll < 996u) {
+      if(patchA > 176u && roll >= 978u && roll < 992u) {
         out.kind    = KindFlower;
-        out.species = uint8_t(0u + subVar); // sparse pale ivory woodland anemone / wood sorrel
+        out.species = uint8_t(0u + (subVar & 1u)); // sparse pale ivory woodland anemone / wood sorrel
+        return out;
+        }
+      if(patchA > 152u && roll >= 956u && roll < 968u) {
+        out.kind    = KindFlower;
+        out.species = 10u; // sparse shady broadleaf woodland clover / herb tuft
         return out;
         }
       return out;
@@ -249,7 +270,7 @@ inline FloraPick pickFlora(FloraStyle style, int32_t xUnits, int32_t zUnits, uin
     case FloraStyle::Dry: {
       if(patchA > 172u && roll < 22u) {
         out.kind    = KindFlower;
-        out.species = uint8_t(4u + subVar); // sparse hardy steppe yarrow
+        out.species = (subVar < 2u) ? uint8_t(2u + subVar) : 15u; // hardy steppe yarrow & dry grass panicles
         return out;
         }
       return out;

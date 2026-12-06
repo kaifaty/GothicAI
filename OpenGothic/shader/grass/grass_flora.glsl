@@ -36,12 +36,26 @@ float grassKindHeightStep(uint kind) {
 // Shared maximum strip width for conservative GPU culling bounds (grass_cull.comp).
 float grassFloraMaxWidth(uint kind) {
   if(kind == GrassKindFlower)
-    return GrassFlowerCardWidth;
+    return 26.0; // covers 3D multi-card wildflowers, broadleaf clover/plantain clumps, and grass panicles
   if(kind == GrassKindFern)
     return GrassFernMaxWidth;
   if(kind == GrassKindCattail)
     return GrassCattailHeadWidth;
   return 0.0;
+  }
+
+// Map Grass::Blade species (tint 0..15) to 4x2 Blender Cycles PBR flora atlas cell (0..7):
+//   0: oxeye daisy, 1: buttercup, 2: red clover, 3: cornflower,
+//   4: red poppy,   5: broadleaf clover/plantain, 6: yarrow umbel, 7: wild grass panicle
+int grassFlora3dCell(uint sp) {
+  if(sp <= 1u) return 0;
+  if(sp <= 3u) return 6;
+  if(sp <= 7u) return 1;
+  if(sp <= 9u) return 2;
+  if(sp <= 11u) return 5;
+  if(sp == 13u) return 4;
+  if(sp == 15u) return 7;
+  return 3;
   }
 
 #if defined(GRASS_FLORA_SHAPE)

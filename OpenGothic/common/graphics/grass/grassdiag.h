@@ -113,6 +113,26 @@ inline bool tightOff() {
   return value;
   }
 
+// OPENGOTHIC_GRASS_BLADE_TEX=0: plain grass blades skip the PBR blade atlas (albedo/normal/ORM) and fall back to
+// purely procedural shading (reports/render-features/2026-12-06-grass-pbr-flora)
+inline bool bladeTexOff() {
+  static const bool value = [] {
+    const char* e = std::getenv("OPENGOTHIC_GRASS_BLADE_TEX");
+    return e!=nullptr && e[0]=='0' && e[1]=='\0';
+    }();
+  return value;
+  }
+
+// OPENGOTHIC_GRASS_FLORA_3D=0: wildflowers & meadow forbs fall back to procedural 2D SDF cards instead of
+// 3D crossed curved bouquets mapped to the Blender Cycles-baked PBR flora atlas.
+inline bool flora3dOff() {
+  static const bool value = [] {
+    const char* e = std::getenv("OPENGOTHIC_GRASS_FLORA_3D");
+    return e!=nullptr && e[0]=='0' && e[1]=='\0';
+    }();
+  return value;
+  }
+
 // OPENGOTHIC_GRASS_FINE=0: the short sward keeps its broad blades where the record asks for fine ones
 inline bool fineOff() {
   static const bool value = [] {

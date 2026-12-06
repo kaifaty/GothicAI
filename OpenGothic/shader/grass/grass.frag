@@ -22,6 +22,15 @@ layout(early_fragment_tests) in;
 layout(binding = 0, std140) uniform UboScene {
   SceneDesc scene;
   };
+#if defined(GRASS_PLAIN)
+layout(binding = 9)  uniform sampler2D bladeAlbedo;
+layout(binding = 10) uniform sampler2D bladeNormal;
+layout(binding = 11) uniform sampler2D bladeOrm;
+#else
+layout(binding = 9)  uniform sampler2D floraAlbedo;
+layout(binding = 10) uniform sampler2D floraNormal;
+layout(binding = 11) uniform sampler2D floraOrm;
+#endif
 
 layout(location = 0) in vec4 inColor;     // the painted ground under the root; w: 1 on a ground with its own layers,
                                           // 2 a stalk with an ear
@@ -31,11 +40,12 @@ layout(location = 3) in vec3 inPrevStatic;
 layout(location = 4) in vec3 inPrevDelta;
 layout(location = 5) in vec3 inRoot;      // on a ground with its own layers: the sward under the root
 #if defined(GRASS_PLAIN)
-layout(location = 6) in float inSide;     // -0.5..+0.5 across blade width for midrib & translucent edge shading
+layout(location = 6) in vec4  inBlade;    // x: atlas U, y: t along blade, z: side (-0.5..+0.5), w: tex enabled
 #else
-layout(location = 6) in vec4 inEar;       // a stalk's ear seen close (grassEarCard)
+layout(location = 6) in vec4  inEar;      // ear/procedural flora, or 3D flora atlas (x=U, y=V, z=2.0, w=species)
 #endif
-layout(location = 7) in vec4 inEnv;       // EnvField: r=fireHeat, g=burn, b=frost, a=updraft
+layout(location = 7) in vec4  inEnv;      // EnvField: r=fireHeat, g=burn, b=frost, a=updraft
+layout(location = 8) in vec3  inTangent;  // analytical width tangent for noise-free tangent-space normal map
 
 layout(location = 0) out vec4 outDiffuse;
 layout(location = 1) out uint outNormal;
@@ -51,52 +61,111 @@ void main() {
   const uint  partsOff = grassPartsOff(scene.grassRing.w);
   const float t        = clamp(inShade.x, 0.0, 1.0);
   vec3  color;
+  vec3  N       = normalize(inNormal);
   float ao;
   float through = inShade.y;
   float rough   = GrassRoughness;
   float ormA    = 1.0;
 
 #if defined(GRASS_PLAIN)
-  const float tone         = grassTone(t);
-  const vec3  tip          = (partsOff & GrassPartTip)!=0u ? vec3(1.0) : mix(GrassTipGreen, GrassTipStraw, inShade.z);
-  const float root         = (partsOff & GrassPartRoot)!=0u ? 1.0 : GrassRootShade;
-  const float uAcross      = clamp(abs(inSide) * 2.0, 0.0, 1.0);
-  // Auto-LOD botanical surface detail: central midrib keel, 6 parallel longitudinal veins, and subtle chlorophyll mottle.
-  // Smoothly fades to 0 via fwidth(inSide) below ~3 px blade width so distant grass has zero shimmer or aliasing.
-  const float detailW      = 1.0 - smoothstep(0.08, 0.36, fwidth(inSide));
-  const float midribCrease = exp(-uAcross * uAcross * 18.0);
-  const float veins        = sin(inSide * 37.69911) * 0.5 + 0.5;
-  const float mottle       = sin(t * 13.0 + inShade.z * 23.0) * 0.5 + 0.5;
-  const float acrossShade  = 1.0 + detailW * (0.08 * (veins - 0.5) - 0.11 * midribCrease
-                                            + 0.06 * smoothstep(0.60, 1.0, uAcross) + 0.05 * (mottle - 0.5));
-  color   = inColor.a>0.5 ? mix(inRoot*root, inColor.rgb*tip, tone) : inColor.rgb*mix(vec3(root), tip, tone);
-  // Subtle sun-parched / straw-tinted extreme tip on a share of blades (breaks synthetic uniform vector tips)
-  const float dryTip       = smoothstep(0.76, 1.0, t) * (0.16 + 0.52 * inShade.z) * detailW;
-  const vec3  parchedCol   = vec3(dot(color, vec3(0.30, 0.59, 0.11))) * vec3(1.22, 1.04, 0.64);
-  color   = mix(color, parchedCol, dryTip);
-  color   = min(color*(acrossShade*(1.0 + inShade.w*t)), vec3(1.0));
-  ao      = (partsOff & GrassPartRootAo)!=0u ? 1.0 : mix(GrassRootAo, 1.0, tone);
-  rough   = mix(0.80, GrassRoughness - 0.12 * (1.0 - midribCrease), tone);
-  rough   = clamp(rough + detailW * (0.07 * (1.0 - veins) + 0.16 * dryTip), 0.44, 0.92);
-  through = clamp(inShade.y * mix(0.82, 1.18, smoothstep(0.15, 0.95, uAcross)) * (1.0 - 0.45 * dryTip), 0.0, 1.0);
+  const float tone = grassTone(t);
+  const vec3  tip  = (partsOff & GrassPartTip)!=0u ? vec3(1.0) : mix(GrassTipGreen, GrassTipStraw, inShade.z);
+  const float root = (partsOff & GrassPartRoot)!=0u ? 1.0 : GrassRootShade;
+  color = inColor.a>0.5 ? mix(inRoot*root, inColor.rgb*tip, tone) : inColor.rgb*mix(vec3(root), tip, tone);
+  ao    = (partsOff & GrassPartRootAo)!=0u ? 1.0 : mix(GrassRootAo, 1.0, tone);
+
+  if(inBlade.w > 0.001) {
+    // PBR botanical grass blade atlas (512x512, 4 strips): neutral-mean albedo modulation, tangent-space vascular
+    // normal relief, cuticle roughness, micro-AO, edge translucency, and organic dry-tip / margin weathering.
+    const vec2  uvB  = inBlade.xy;
+    const vec4  texA = texture(bladeAlbedo, uvB);
+    const vec3  texN = texture(bladeNormal, uvB).xyz * 2.0 - 1.0;
+    const vec4  texO = texture(bladeOrm,    uvB);
+    // Analytical tangent frame along blade width (T) and blade length (B) — zero dFdx/dFdy quad-block noise
+    vec3 T = inTangent - N * dot(inTangent, N);
+    const float tLen = length(T);
+    if(tLen > 1e-3 && (partsOff & GrassPartNormal)==0u) {
+      T /= tLen;
+      const vec3  B    = cross(N, T);
+      const float nStr = 1.20 * mix(0.42, 1.0, t);
+      N = normalize(N + (T * texN.x + B * texN.y) * nStr);
+      }
+    color *= texA.rgb * 2.0;
+    const float dryMix = clamp(texO.a * (0.28 + 0.52 * inShade.z), 0.0, 0.78);
+    const vec3  dryCol = vec3(dot(color, vec3(0.30, 0.59, 0.11))) * vec3(1.04, 0.86, 0.42);
+    color   = min(mix(color, dryCol, dryMix) * (1.0 + inShade.w * t), vec3(1.0));
+    ao     *= mix(1.0, texO.r, (partsOff & GrassPartRootAo)!=0u ? 0.0 : 1.0);
+    // Soft botanical satin cuticle (0.48..0.94): catches subtle warm sun sheen without turning silvery-white from sky reflection!
+    rough   = clamp(mix(0.80, texO.g, mix(0.35, 1.0, smoothstep(0.05, 0.55, t))), 0.48, 0.94);
+    through = clamp(inShade.y * mix(0.55, 1.32, texO.b) * (1.0 - 0.50 * dryMix), 0.0, 1.0);
+    } else {
+    // Fallback procedural shading when OPENGOTHIC_GRASS_BLADE_TEX=0
+    const float inSide       = inBlade.z;
+    const float uAcross      = clamp(abs(inSide) * 2.0, 0.0, 1.0);
+    const float detailW      = 1.0 - smoothstep(0.08, 0.36, fwidth(inSide));
+    const float midribCrease = exp(-uAcross * uAcross * 18.0);
+    const float veins        = sin(inSide * 37.69911) * 0.5 + 0.5;
+    const float mottle       = sin(t * 13.0 + inShade.z * 23.0) * 0.5 + 0.5;
+    const float acrossShade  = 1.0 + detailW * (0.08 * (veins - 0.5) - 0.11 * midribCrease
+                                              + 0.06 * smoothstep(0.60, 1.0, uAcross) + 0.05 * (mottle - 0.5));
+    const float dryTip       = smoothstep(0.76, 1.0, t) * (0.16 + 0.52 * inShade.z) * detailW;
+    const vec3  parchedCol   = vec3(dot(color, vec3(0.30, 0.59, 0.11))) * vec3(1.22, 1.04, 0.64);
+    color   = mix(color, parchedCol, dryTip);
+    color   = min(color*(acrossShade*(1.0 + inShade.w*t)), vec3(1.0));
+    rough   = mix(0.80, GrassRoughness - 0.12 * (1.0 - midribCrease), tone);
+    rough   = clamp(rough + detailW * (0.07 * (1.0 - veins) + 0.16 * dryTip), 0.44, 0.92);
+    through = clamp(inShade.y * mix(0.82, 1.18, smoothstep(0.15, 0.95, uAcross)) * (1.0 - 0.45 * dryTip), 0.0, 1.0);
+    }
 #else
   const bool  isEar    = inColor.a > 1.5 && inColor.a < 2.5;
   const bool  isFlora  = inColor.a > 2.5;
   float earShade = 1.0;
 
   if(isFlora) {
-    bool kept = false;
-    if(inColor.a < 3.5)
-      kept = grassFlowerCard(inEar, inColor.rgb, color, rough, through);
-    else if(inColor.a < 4.5)
-      kept = grassFernCard(inEar, inColor.rgb, color, rough, through);
-    else
-      kept = grassCattailCard(inEar, inColor.rgb, color, rough, through);
-    if(!kept)
-      discard;
-    const float tone = grassTone(t);
-    color = min(color * (1.0 + inShade.w * t), vec3(1.0));
-    ao    = (partsOff & GrassPartRootAo)!=0u ? 1.0 : mix(GrassRootAo, 1.0, tone);
+    if(inColor.a < 3.5 && inEar.z > 1.5) {
+      // 3D curved bouquet mapped to Blender Cycles-baked 2048x2048 PBR meadow flora atlas (slight negative LOD bias keeps petals crisp)
+      const vec4 texA = texture(floraAlbedo, inEar.xy, -0.35);
+      if(texA.a < 0.5)
+        discard;
+      const vec3 texN = texture(floraNormal, inEar.xy, -0.35).xyz * 2.0 - 1.0;
+      const vec4 texO = texture(floraOrm,    inEar.xy, -0.35);
+
+      // Reconstruct analytical card tangent frame (T = width right, B = stem up, N = camera-facing card normal)
+      vec3 T = inTangent - N * dot(inTangent, N);
+      const float tLen = length(T);
+      if(tLen > 1e-3 && (partsOff & GrassPartNormal)==0u) {
+        T /= tLen;
+        vec3 B = cross(N, T);
+        if(B.y < 0.0)
+          B = -B;
+        N = normalize(T * texN.x + B * texN.y + N * max(texN.z, 0.25));
+        N = normalize(N + vec3(0.0, 0.22, 0.0));
+        }
+
+      // Harmonize green foliage & stems gently with local ground luminance/tone while keeping blossoms true to species
+      const float isGreenFoliage = smoothstep(0.01, 0.07, texA.g - max(texA.r, texA.b));
+      const float gLuma  = max(dot(inColor.rgb, vec3(0.30, 0.59, 0.11)), 0.04);
+      const float harmK  = clamp(gLuma / 0.14, 0.55, 1.35);
+      const vec3  folCol = mix(texA.rgb * harmK, texA.rgb * (0.55 + 0.45 * (inColor.rgb / max(gLuma, 0.06)) * harmK), 0.42);
+      const float rootK  = (partsOff & GrassPartRoot)!=0u ? 1.0 : mix(0.46, 1.0, smoothstep(0.0, 0.26, t));
+      color   = min(mix(texA.rgb, folCol, isGreenFoliage) * rootK * (1.0 + inShade.w * t), vec3(1.0));
+      rough   = clamp(texO.g, 0.22, 0.94);
+      through = clamp(texO.b, 0.10, 0.92);
+      ao      = (partsOff & GrassPartRootAo)!=0u ? 1.0 : mix(GrassRootAo, 1.0, grassTone(t)) * texO.r;
+      } else {
+      bool kept = false;
+      if(inColor.a < 3.5)
+        kept = grassFlowerCard(inEar, inColor.rgb, color, rough, through);
+      else if(inColor.a < 4.5)
+        kept = grassFernCard(inEar, inColor.rgb, color, rough, through);
+      else
+        kept = grassCattailCard(inEar, inColor.rgb, color, rough, through);
+      if(!kept)
+        discard;
+      const float tone = grassTone(t);
+      color = min(color * (1.0 + inShade.w * t), vec3(1.0));
+      ao    = (partsOff & GrassPartRootAo)!=0u ? 1.0 : mix(GrassRootAo, 1.0, tone);
+      }
     } else {
     // seen close an ear is its grains and awns, the rest of its card is empty
     if(isEar && !grassEarCard(inEar, inShade.z, earShade))
@@ -136,7 +205,7 @@ void main() {
     through = 0.0;
     }
   outDiffuse = vec4(color, float(GBufGrassBits)/255.0);
-  outNormal  = (scene.viewFlags & VF_TREE_OCCLUSION_PROBE)!=0u ? 0u : encodeNormal(normalize(inNormal));
+  outNormal  = (scene.viewFlags & VF_TREE_OCCLUSION_PROBE)!=0u ? 0u : encodeNormal(N);
   outOrm     = vec4(ao, rough, through, ormA);
 #if defined(HISTORY_OWNER)
   outHistoryOwner = 0u;

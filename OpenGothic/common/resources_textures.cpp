@@ -1680,8 +1680,31 @@ const Texture2d* Resources::loadOptionalLinearTexture(std::string_view relPath) 
   for(char& c : ext)
     c = char(std::tolower(static_cast<unsigned char>(c)));
   std::lock_guard<std::recursive_mutex> g(inst->sync);
-  if(ext==".dds")
-    return inst->implLoadMaterialTexture(resolved.string(), TextureKind::Orm);
+  if(ext==".dds") {
+    const std::string key = "opt_lin_dds:" + resolved.string();
+    if(auto it = inst->materialTextureCache.find(key); it!=inst->materialTextureCache.end())
+      return it->second.get();
+    std::unique_ptr<Texture2d> texture;
+    try {
+      // Global shader atlases (waterfalls, grass blade/flora PBR) have no mesh streaming owner: load full mip 0 pinned.
+      TextureData data = decodeBaseTexture(resolved.string(), false, 0);
+      if(data.pixmap.format()!=TextureFormat::DXT5 && data.pixmap.format()!=TextureFormat::DXT1) {
+        Log::e("materials: unsupported linear DDS format in \"", resolved.generic_string(), "\"");
+        } else {
+        data.useMipmap = data.pixmap.mipCount()>1;
+        data.source    = resolved.string();
+        texture = std::make_unique<Texture2d>(device().texture(data.pixmap, data.useMipmap));
+        inst->trackTexture(texture.get(), data, TextureKind::Orm, true);
+        inst->textureRecords.at(texture.get()).sourceKind = TextureSource::Material;
+        }
+      }
+    catch(...) {
+      Log::e("materials: unable to load linear DDS \"", resolved.generic_string(), "\"");
+      }
+    const auto* ret = texture.get();
+    inst->materialTextureCache.emplace(key, std::move(texture));
+    return ret;
+    }
   const std::string key = "opt_lin_img:" + resolved.string();
   if(auto it = inst->materialTextureCache.find(key); it!=inst->materialTextureCache.end())
     return it->second.get();

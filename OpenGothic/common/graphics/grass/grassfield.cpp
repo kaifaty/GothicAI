@@ -9,6 +9,7 @@
 #include <string>
 
 #include "graphics/grass/grassauto.h"
+#include "graphics/grass/grassbladeatlas.h"
 #include "graphics/grass/grassdiag.h"
 #include "graphics/sceneglobals.h"
 #include "graphics/shaders.h"
@@ -46,6 +47,32 @@ GrassField::GrassField(SceneGlobals& scene, std::vector<ChunkId> ids, const std:
     world.insert(key(i.x,i.z));
 
   packBuffers.front() = Resources::device().ibo(Grass::packIndices(1));
+
+  if(blades && !Resources::isHeadless()) {
+    auto loadOpt = [](std::string_view stem) -> const Texture2d* {
+      if(const auto* t = Resources::loadOptionalLinearTexture(std::string(stem) + ".dds"))
+        return t;
+      return Resources::loadOptionalLinearTexture(std::string(stem) + ".png");
+      };
+    bladeAlbedo = loadOpt("grass_blade/albedo");
+    bladeNormal = loadOpt("grass_blade/normal");
+    bladeOrm    = loadOpt("grass_blade/orm");
+    if(bladeAlbedo==nullptr || bladeNormal==nullptr || bladeOrm==nullptr) {
+      const auto built = Grass::buildBladeAtlas();
+      auto&      dev   = Resources::device();
+      if(bladeAlbedo==nullptr) { bladeAlbedoOwn = dev.texture(built.albedo, true); bladeAlbedo = &bladeAlbedoOwn; }
+      if(bladeNormal==nullptr) { bladeNormalOwn = dev.texture(built.normal, true); bladeNormal = &bladeNormalOwn; }
+      if(bladeOrm==nullptr)    { bladeOrmOwn    = dev.texture(built.orm,    true); bladeOrm    = &bladeOrmOwn;    }
+      }
+    floraAlbedo = loadOpt("grass_flora/albedo");
+    floraNormal = loadOpt("grass_flora/normal");
+    floraOrm    = loadOpt("grass_flora/orm");
+    if(floraAlbedo==nullptr || floraNormal==nullptr || floraOrm==nullptr) {
+      floraAlbedo = nullptr;
+      floraNormal = nullptr;
+      floraOrm    = nullptr;
+      }
+    }
 
   // six more maps a ground: with bindless textures alone (DrawBuckets::commit)
   layers = Shaders::options().doBindless;
@@ -406,7 +433,7 @@ void GrassField::upload(Cell& c, Done&& d) {
   if(c.count==0)
     return;
   c.batches = std::move(d.blades.batches);
-  c.reach   = 80.f;
+  c.reach   = 96.f;
   for(const auto& b:c.batches) {
     if(b.kind==Grass::KindEar)
       c.reach = std::max(c.reach, Grass::EarTop);

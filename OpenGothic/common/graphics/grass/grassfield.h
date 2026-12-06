@@ -246,6 +246,15 @@ class GrassField final {
     std::vector<uint32_t>               spanCpu;
     Tempest::StorageBuffer              spanGpu[2];      // by the frame in flight (Resources::MaxFramesInFlight)
     Tempest::StorageBuffer              indirectGpu[2];
+    const Tempest::Texture2d*           bladeAlbedo = nullptr;
+    const Tempest::Texture2d*           bladeNormal = nullptr;
+    const Tempest::Texture2d*           bladeOrm    = nullptr;
+    Tempest::Texture2d                  bladeAlbedoOwn;
+    Tempest::Texture2d                  bladeNormalOwn;
+    Tempest::Texture2d                  bladeOrmOwn;
+    const Tempest::Texture2d*           floraAlbedo = nullptr;
+    const Tempest::Texture2d*           floraNormal = nullptr;
+    const Tempest::Texture2d*           floraOrm    = nullptr;
     struct CullFrame final {
       Tempest::DescriptorArray cells;
       Tempest::StorageBuffer   draws, blocks, compact, windows, stats;
