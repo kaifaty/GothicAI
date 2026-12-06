@@ -173,10 +173,17 @@ class Supervisor:
                 if path.is_absolute() and (path / "base.json").is_file():
                     self._prepared_base = result
                 selection = None
-                if self.game is not None and self._prepared_base is not None and "-g" in self.game.argv:
-                    _, program = prepared_game_base(
-                        Path(self.game.argv[0]), path, {**self.game.env, "OPENGOTHIC_BASE": result}
-                    )
+                if self.game is not None and "-g" in self.game.argv:
+                    if self._prepared_base is None:
+                        self.on_event(Event("prepare", "failed", "Converter did not return a prepared base path"))
+                        return 1
+                    try:
+                        _, program = prepared_game_base(
+                            Path(self.game.argv[0]), path, {**self.game.env, "OPENGOTHIC_BASE": result}
+                        )
+                    except RuntimeError as error:
+                        self.on_event(Event("prepare", "failed", str(error)))
+                        return 1
                     self.game = replace(self.game, cwd=stock_game_home(self.game.cwd, program))
                     if self.continue_after_prepare:
                         slot = latest_save(self.game.cwd, program)

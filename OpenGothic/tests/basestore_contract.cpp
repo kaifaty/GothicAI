@@ -196,9 +196,9 @@ void fingerprintSelection(const fs::path& root) {
 
   constexpr int catalogVersion=7;
   const BaseStore::Profile catalogProfile{.projectedOnly=true,.catalogVersion=catalogVersion};
-  const auto rejectCatalog=[&](std::string_view expected) {
+  const auto rejectCatalog=[&](std::string_view expected, const BaseImport::Files& mounted={}) {
     std::string error;
-    try { (void)BaseStore::resolve(game,{},observe,{},catalogProfile); }
+    try { (void)BaseStore::resolve(game,mounted,observe,{},catalogProfile); }
     catch(const std::exception& e) { error=e.what(); }
     require(error.find(expected)!=std::string::npos,"native catalog must reject "+std::string(expected)+": "+error);
     };
@@ -231,6 +231,19 @@ void fingerprintSelection(const fs::path& root) {
     if(fs::path(payload).parent_path()=="programs") fs::remove(catalogPath/"programs");
     }
   unsetenv("OPENGOTHIC_BASE");
+  setenv("OPENGOTHIC_BASE_STORE","",1);
+  const auto archive=game/"Data/FIXTURE.VDF";
+  fs::create_directories(archive.parent_path());
+  fs::copy_file(source/"Data/FIXTURE.VDF",archive);
+  BaseImport::Files mounted{{"FIXTURE.VDF",fs::file_size(archive)}};
+  require(BaseStore::resolve(game,mounted,observe,{},catalogProfile,&catalog).path==catalogPath,
+          "preparing a catalog must bind the pointer to the installation snapshot");
+  identifies=0;
+  require(BaseStore::resolve(game,mounted,observe,{},catalogProfile).path==catalogPath && identifies==0,
+          "an unchanged installation must reuse the native catalog without hashing the sources");
+  writeVdf(archive,{{"FIXTURE.TXT","different edition in the same installation"}},1000000001);
+  mounted.front().second=fs::file_size(archive);
+  rejectCatalog("no ready native base projection",mounted);
   std::cout << "fingerprint selection: cache/store, pointer, corrupt and legacy payload refusal, explicit precedence; direct base has no current pointer/lock\n";
   }
 

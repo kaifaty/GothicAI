@@ -397,7 +397,7 @@ BaseStore::Selection resolveNativeBase(const fs::path& gothic, const BaseImport:
   if(explicitBase)
     return BaseStore::resolve(gothic,archives,progress,{},profile);
 
-  // Settings-only launches can supply the fingerprint of the ready combined base.
+  // Reuse a catalog pinned by fingerprint or still matching the installation snapshot.
   try {
     return BaseStore::resolve(gothic,archives,progress,{},profile);
     }

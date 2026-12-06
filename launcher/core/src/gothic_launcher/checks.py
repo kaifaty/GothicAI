@@ -25,8 +25,10 @@ from .commands import (
     LEGACY_STOCK_PROGRAM,
     POLISH_STOCK_PROGRAM,
     Layout,
+    base_cache_env,
     latest_save,
     native_catalog,
+    prepared_game_base,
     stock_game_home,
 )
 from .settings import Config
@@ -226,10 +228,16 @@ def game_folder(folder: Path | None) -> list[Check]:
     """What the game needs from the folder; one check per thing a player can fix."""
     if folder is None:
         return [Check("folder", False, "Папка игры", "Укажите папку установленной Gothic II один раз")]
+    env = {**os.environ, **base_cache_env()}
+    pinned = env.get("OPENGOTHIC_BASE_FINGERPRINT")
+    data = _child(folder, "data")
+    loose = None
     try:
-        selected = base.resolve(folder)
+        selected = base.resolve(folder, verify_native=native_catalog if pinned else None, environ=env)
     except RuntimeError as error:
         base_error = str(error)
+        if env.get("OPENGOTHIC_BASE") or pinned:
+            return [Check("base", False, "Не удалось выбрать базу игры", base_error)]
     else:
         with selected:
             checks = [Check("base", True, "База игры готова", selected.fingerprint)]
@@ -237,9 +245,15 @@ def game_folder(folder: Path | None) -> list[Check]:
                 checks.append(_base_localization(selected))
             except (RuntimeError, ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
                 checks.append(Check("localization", False, "Язык игры", str(error)))
-            return checks
-    data = _child(folder, "data")
-    if not folder.is_dir() or data is None:
+            if env.get("OPENGOTHIC_BASE") or pinned or data is None:
+                return checks
+            try:
+                loose = _installation_language(folder)
+            except OSError as error:
+                loose = Check("localization", False, "Язык игры", str(error))
+            if loose is None or loose.id == checks[-1].id:
+                return checks
+    if data is None:
         return [Check("folder", False, "Папка игры",
                       f"Укажите папку установленной Gothic II один раз. {base_error}")]
     archives = sorted(p.name for p in data.iterdir() if p.suffix.lower() == ".vdf")
@@ -258,7 +272,11 @@ def game_folder(folder: Path | None) -> list[Check]:
         ),
     ]
     try:
-        checks.append(_installation_language(folder))
+        checks.append(loose or _installation_language(folder) or Check(
+            "localization", False, "Язык игры",
+            "Не удалось подтвердить издание по файлам GOTHIC.DAT, MENU.DAT и OU. "
+            "Если они в архивах VDF, укажите папку игры в команде gothic-launcher prepare.",
+        ))
     except OSError as error:
         checks.append(Check("localization", False, "Язык игры", str(error)))
     return checks
@@ -505,7 +523,7 @@ def _child(folder: Path, name: str) -> Path | None:
         return None
 
 
-def _installation_language(folder: Path) -> Check:
+def _installation_language(folder: Path) -> Check | None:
     @cache
     def file(parent: str | None, relative: str) -> Path | None:
         if parent is None:
@@ -525,6 +543,7 @@ def _installation_language(folder: Path) -> Check:
             return hashlib.file_digest(stream, "sha256").hexdigest()
 
     # Loose-file priority matches the converter: ordinary before localized for each request.
+    complete = False
     for language in ("", "EN", "DE", "PL", "RU", "FR", "ES", "IT", "CZ"):
         localized = f"{SCRIPTS}_{language}" if language else None
         game = file(SCRIPTS, "_compiled/GOTHIC.DAT") or file(localized, "_compiled/GOTHIC.DAT")
@@ -532,6 +551,7 @@ def _installation_language(folder: Path) -> Check:
         ou = (file(CUTSCENE, "OU.BIN") or file(localized, "OU.BIN") or
               file(CUTSCENE, "OU.DAT") or file(localized, "OU.DAT"))
         if game is not None and menu is not None and ou is not None:
+            complete = True
             pair = (digest(game), digest(menu))
             ou_sha = digest(ou)
             for profile in STOCK_LANGUAGES.values():
@@ -542,9 +562,17 @@ def _installation_language(folder: Path) -> Check:
                                          "Шрифты и озвучку лаунчер проверит при подготовке базы")
                         return profile.check
                     return _russian_subtitles(ou.read_bytes().decode("cp1251", errors="replace"))
-    return Check("localization", False, "Язык игры",
-                 "Не удалось подтвердить издание по файлам GOTHIC.DAT, MENU.DAT и OU. "
-                 "Если они в архивах VDF, укажите папку игры в команде gothic-launcher prepare.")
+    return _unknown_language() if complete else None
+
+
+def loose_stock_program(folder: Path) -> str | None:
+    language = _installation_language(folder)
+    if language is None:
+        return None
+    for profile in STOCK_LANGUAGES.values():
+        if profile.check.id == language.id:
+            return profile.game_record
+    raise RuntimeError("Unrecognized Gothic II scripts and dialogue in this installation")
 
 
 def game_saves(layout: Layout) -> tuple[Path, str | None]:
@@ -555,10 +583,12 @@ def game_saves(layout: Layout) -> tuple[Path, str | None]:
     if program is None and not layout.game_env.get("OPENGOTHIC_BASE"):
         # First-run preview. The converter selects the authoritative program before starting the game.
         try:
-            language = _installation_language(layout.game_dir)
-        except OSError:
+            program = loose_stock_program(layout.game_dir)
+            if program is None:
+                # Installations with packed scripts can preview the last prepared selection.
+                _, program = prepared_game_base(layout.game_bin, layout.game_dir, layout.game_env)
+        except (OSError, RuntimeError):
             return layout.game_home, None
-        program = next((p.game_record for p in STOCK_LANGUAGES.values() if p.check.id == language.id), None)
     home = stock_game_home(layout.game_home, program)
     return home, latest_save(home, program) if program is not None else None
 

@@ -82,14 +82,14 @@ if(NOT MSVC)
   target_compile_options(storygraph PRIVATE -Wall -Wconversion -Werror)
 endif()
 
-# The server's reader only needs the prepared output-unit catalogue.
+# A full base uses its program index to select the same language as the game.
 add_executable(storygraph-ou EXCLUDE_FROM_ALL oumain.cpp oumessages.cpp ../../common/basestore.cpp)
 if(MSVC)
   target_sources(storygraph PRIVATE ../../cmake/utf8.manifest)
   target_sources(storygraph-ou PRIVATE ../../cmake/utf8.manifest)
 endif()
 target_include_directories(storygraph-ou SYSTEM PRIVATE ../../lib/rapidjson/include)
-target_link_libraries(storygraph-ou PRIVATE gothic-base-runtime gothic-video-runtime)
+target_link_libraries(storygraph-ou PRIVATE gothic-program-codec gothic-base-runtime gothic-video-runtime)
 if(NOT MSVC)
   target_compile_options(storygraph-ou PRIVATE -Wall -Wconversion -Werror)
 endif()

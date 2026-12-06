@@ -459,6 +459,35 @@ def test_native_ou_metadata_and_overrides_preserve_the_graph(ready_base, tmp_pat
     assert json.loads(exported_without_installation.stdout) == exported
 
 
+@pytest.mark.parametrize("with_programs", [True, False], ids=["stock-selection", "legacy-ou-only"])
+def test_prepared_base_selects_stock_or_legacy_ou(ready_base, tmp_path, monkeypatch, with_programs):
+    if not ready_base.has_file("programs/programs.json"):
+        pytest.skip("needs a full base with a program index")
+    units = ready_base.json("outputunits/outputunits.json")
+    source_sha = ready_base.json(storygraph.PREPARED_GRAPH)["sources"]["ou_source_sha256"]
+    source = next(row for row in units["sources"] if row["sha256"] == source_sha and row["record"])
+    record = f"outputunits/{source['record']}.json"
+    # A stock install can lack the server's exact-case path. An OU-only base has just its legacy choice.
+    units["server"]["ou_py"] = None if with_programs else units["sources"].index(source)
+    files = {
+        "outputunits/outputunits.json": json.dumps(units).encode(),
+        record: ready_base.read(record),
+        "sources/sources.json": ready_base.read("sources/sources.json"),
+    }
+    if with_programs:
+        files["programs/programs.json"] = ready_base.read("programs/programs.json")
+    directory = _ready_base(tmp_path, monkeypatch, dict(sorted(files.items())))
+    metadata = json.loads((ready_base.path / "base.json").read_bytes())
+    metadata["manifest"] = json.loads((directory / "base.json").read_bytes())["manifest"]
+    (directory / "base.json").write_text(json.dumps(metadata), encoding="utf-8")
+    result = subprocess.run(
+        [str(TOOL), str(directory), "--ou-messages"], check=True, capture_output=True, timeout=1800
+    )
+    exported = json.loads(result.stdout)
+    assert exported["source"] and exported["source"]["sha256"] == source_sha
+    assert exported["native_sha256"] == source["record"] and exported["messages"]
+
+
 def test_storygraph_rejects_raw_ou(ready_base, original_install, tmp_path):
     source = ready_base.json("sources/sources.json")["server"]["storygraph_ou"]["path"]
     selected = original_install / source

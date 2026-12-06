@@ -808,8 +808,9 @@ BaseStore::Selection BaseStore::resolve(const fs::path& gothic, const BaseImport
   const bool directBase=!explicitBase.empty() && fs::weakly_canonical(explicitBase)==fs::weakly_canonical(gothic);
   std::unique_ptr<Current> current;
   if(!directBase) current=std::make_unique<Current>(cache,gothic);
-  // A ready catalog is self-contained. Only the converter building a projection has source files to identify.
-  const bool installed=!directBase && (profile.catalogVersion==0 || projected!=nullptr) && hasInstallation(gothic);
+  // Automatic preparation supplies the mounted archives even when it first probes a ready catalog.
+  const bool checkSource=profile.catalogVersion==0 || projected || (explicitBase.empty() && !mounted.empty());
+  const bool installed=!directBase && checkSource && hasInstallation(gothic);
   const auto snapshot=installed ? BaseImport::snapshot(gothic,mounted) : std::string();
   BaseImport::Identity identity;
   fs::path pointed;

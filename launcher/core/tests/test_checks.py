@@ -37,7 +37,7 @@ def _ready_base(tmp_path, monkeypatch, text="Привет, герой!", explici
         f"outputunits/{record}.json": library,
         "outputunits/outputunits.json": json.dumps({
             "format": "gothic-outputunits", "version": 1,
-            "server": {"ou_py": None if catalog or program_pair else 0},
+            "server": {"ou_py": None if (catalog and catalog["version"] >= 10) or program_pair else 0},
             "sources": [{"record": record, "sha256": source_sha}], "records": {record: record},
             "selections": [{"language": language, "source": 0}],
         }).encode(),

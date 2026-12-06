@@ -248,14 +248,24 @@ def find_layout(config: Config) -> Layout:
         can_prepare = converter.is_file() and os.access(converter, os.X_OK)
         explicit = game_env.get("OPENGOTHIC_BASE") or os.environ.get("OPENGOTHIC_BASE")
         pinned = not ryzen_settings and os.environ.get("OPENGOTHIC_BASE_FINGERPRINT")
-        try:
-            selected, stock_program = prepared_game_base(game_bin, game_dir, game_env)
-            game_env["OPENGOTHIC_BASE"] = str(selected)
-        except RuntimeError as error:
-            if explicit or pinned or not can_prepare:
-                problems.append(str(error))
-            elif not _has_child(game_dir, "data") and not game_env.get("OPENGOTHIC_BASE_FINGERPRINT"):
-                problems.append(f"select an installed Gothic II folder once: {error}")
+        installed = not (explicit or pinned) and _has_child(game_dir, "data")
+        # Steam replaces files in place. Let the converter validate the installation snapshot
+        # before choosing its game and save slots, even when the path has a cached native base.
+        if not (installed and can_prepare):
+            try:
+                selected, stock_program = prepared_game_base(game_bin, game_dir, game_env)
+                if installed:
+                    from .checks import loose_stock_program
+
+                    if loose_stock_program(game_dir) != stock_program:
+                        raise RuntimeError(f"cannot confirm the cached edition: add {converter} to prepare "
+                                           "this installation or select a prepared base with OPENGOTHIC_BASE")
+                game_env["OPENGOTHIC_BASE"] = str(selected)
+            except (OSError, RuntimeError) as error:
+                if explicit or pinned or not can_prepare:
+                    problems.append(str(error))
+                elif not game_env.get("OPENGOTHIC_BASE_FINGERPRINT"):
+                    problems.append(f"select an installed Gothic II folder once: {error}")
     if problems:
         raise LaunchError("\n".join(problems))
     if standalone_game is not None:
