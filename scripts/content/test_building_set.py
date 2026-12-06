@@ -230,6 +230,27 @@ def test_compose_brings_a_props_meshes_and_shared_atlas(tmp_path, monkeypatch):
         building_set.compose('two-barrels', ['barrel-1', 'roofs-1', 'barrel-2'])
 
 
+def test_compose_carries_top_level_impostor_atlases(tmp_path, monkeypatch):
+    monkeypatch.setenv('GOTHIC_AI_DATA', str(tmp_path))
+    staged(tmp_path, 'roofs-1', {'ROOF_01.TGA': 'roofs-1-roof-01'})
+    staged_prop(tmp_path, 'barrel-1')
+    part_meshes = tmp_path / 'content-staging/barrel-1/meshes'
+    impostor = {}
+    for layer in ('albedo', 'surface', 'orm'):
+        rel = f'barrel-1/model.impostor-{layer}-0123456789abcdef.dds'
+        (part_meshes / rel).write_bytes(f'dds {layer}'.encode())
+        impostor[layer] = rel
+    index = json.loads((part_meshes / 'meshes.json').read_text())
+    index['NW_HARBOUR_BARREL_01']['impostor'] = {**impostor, 'px': 48}
+    (part_meshes / 'meshes.json').write_text(json.dumps(index))
+
+    building_set.compose('city-impostor', ['roofs-1', 'barrel-1'])
+    out = tmp_path / 'content-staging/city-impostor/meshes'
+    assert json.loads((out / 'meshes.json').read_text())['NW_HARBOUR_BARREL_01']['impostor'] == {**impostor, 'px': 48}
+    for layer, rel in impostor.items():
+        assert (out / rel).read_bytes() == f'dds {layer}'.encode()
+
+
 def test_compose_carries_a_parts_licences_once(tmp_path, monkeypatch):
     monkeypatch.setenv('GOTHIC_AI_DATA', str(tmp_path))
     for name, prefix in (('chairs-1', 'CHAIR'), ('beds-1', 'BED')):

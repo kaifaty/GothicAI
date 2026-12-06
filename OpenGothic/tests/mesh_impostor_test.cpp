@@ -1,0 +1,681 @@
+// Standalone GLB & Cluster-LOD (.clod) mesh impostor contract (Step D6, task 6:
+// reports/engine/2026-12-06-mesh-impostors/README.md).
+//
+// Asset-free CPU contract (default) verifies:
+//   1. Standalone GLB with top-level "impostor" loads without "levels" and switches via pickLevel() with hysteresis;
+//   2. Rigid .clod mesh with top-level "impostor" loads both clusterLevels and impostor, keeps level-0 rtSlice;
+//   3. Validation rejects "levels" + top-level "impostor" conflict, bad px, path escape, bad DDS size, window material;
+//   4. Orthogonal switches: OPENGOTHIC_IMPOSTORS=0 keeps .clod; OPENGOTHIC_MESH_LEVELS=0 keeps top-level impostor;
+//      OPENGOTHIC_CLUSTER_LOD=0 keeps top-level impostor as standalone GLB.
+//
+// Optional --gpu flag renders a .clod + top-level impostor static object through the real WorldView + Renderer
+// (Apple Metal / Vulkan, no Gothic base) and verifies VisualObjects transitions between .clod and impostor card.
+
+#include "platform_services.h"
+
+#include "camera.h"
+#include "gltfmesh.h"
+#include "meshclusterlod.h"
+#include "resources.h"
+#include "graphics/mesh/protomesh.h"
+#include "graphics/mesh/submesh/staticmesh.h"
+#include "graphics/meshlevels.h"
+#include "graphics/renderer.h"
+#include "graphics/visualobjects.h"
+#include "graphics/worldview.h"
+
+#include <Tempest/CommandBuffer>
+#include <Tempest/Device>
+#include <Tempest/Fence>
+#include <Tempest/Pixmap>
+#if defined(__APPLE__)
+#include <Tempest/MetalApi>
+#else
+#include <Tempest/VulkanApi>
+#endif
+
+#include <miniz.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <unistd.h>
+
+namespace {
+size_t assertions = 0;
+
+void require(bool condition, const std::string& message) {
+  ++assertions;
+  if(!condition)
+    throw std::runtime_error(message);
+  }
+
+void textFile(const std::filesystem::path& path, std::string_view text) {
+  std::filesystem::create_directories(path.parent_path());
+  std::ofstream out(path, std::ios::binary);
+  out.write(text.data(), std::streamsize(text.size()));
+  require(bool(out), "unable to write " + path.string());
+  }
+
+void word(std::vector<uint8_t>& out, uint32_t value) {
+  for(int i=0; i<4; ++i)
+    out.push_back(uint8_t(value >> (8*i)));
+  }
+
+void real(std::vector<uint8_t>& out, float value) {
+  uint32_t bits = 0;
+  std::memcpy(&bits, &value, sizeof(bits));
+  word(out, bits);
+  }
+
+void writeDxt5Dds(const std::filesystem::path& path, uint32_t width, uint32_t height, uint32_t mipCount,
+                  uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+  std::filesystem::create_directories(path.parent_path());
+  const uint16_t c = uint16_t(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+  std::array<uint8_t,16> blk{};
+  blk[0]  = a;
+  blk[1]  = a;
+  blk[8]  = uint8_t(c & 0xFFu);
+  blk[9]  = uint8_t(c >> 8u);
+  blk[10] = blk[8];
+  blk[11] = blk[9];
+
+  size_t payloadBytes = 0;
+  uint32_t mw = width, mh = height;
+  for(uint32_t m=0; m<mipCount; ++m) {
+    payloadBytes += size_t((mw + 3u) / 4u) * size_t((mh + 3u) / 4u) * 16u;
+    mw = std::max(1u, mw / 2u);
+    mh = std::max(1u, mh / 2u);
+    }
+
+  std::vector<uint8_t> bytes(128 + payloadBytes, 0);
+  auto putWord = [&](size_t at, uint32_t v) {
+    for(size_t i=0; i<4; ++i)
+      bytes[at*4 + i] = uint8_t(v >> (i*8));
+    };
+  putWord(0,  0x20534444u); // "DDS "
+  putWord(1,  124u);
+  putWord(2,  0xA1007u);    // CAPS | HEIGHT | WIDTH | PIXELFORMAT | MIPMAPCOUNT | LINEARSIZE
+  putWord(3,  height);
+  putWord(4,  width);
+  putWord(5,  ((width + 3u) / 4u) * ((height + 3u) / 4u) * 16u);
+  putWord(7,  mipCount);
+  putWord(19, 32u);
+  putWord(20, 4u);          // DDPF_FOURCC
+  putWord(21, 0x35545844u); // "DXT5"
+  putWord(27, 0x401008u);   // COMPLEX | TEXTURE | MIPMAP
+
+  for(size_t off=128; off<bytes.size(); off+=16)
+    std::memcpy(bytes.data() + off, blk.data(), 16);
+
+  std::ofstream out(path, std::ios::binary);
+  out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+  require(bool(out), "unable to write DDS " + path.string());
+  }
+
+// Builds a simplifiable vertical grid GLB (side x side vertices) in metres so MeshClusterLod produces >= 2 levels.
+void writeGridGlb(const std::filesystem::path& path, std::string_view matName, uint16_t side,
+                  std::string_view alphaMode = "OPAQUE") {
+  std::filesystem::create_directories(path.parent_path());
+  std::vector<uint8_t> bin;
+  const uint32_t vCount = uint32_t(side) * uint32_t(side);
+  const float span = 2.0f; // 2 metres = 200 cm tall
+  for(uint16_t y=0; y<side; ++y)
+    for(uint16_t x=0; x<side; ++x) {
+      real(bin, (float(x) / float(side - 1) - 0.5f) * span);
+      real(bin, (float(y) / float(side - 1)) * span);
+      real(bin, 0.f);
+      }
+  const size_t normOff = bin.size();
+  for(uint32_t i=0; i<vCount; ++i) {
+    real(bin, 0.f); real(bin, 0.f); real(bin, 1.f);
+    }
+  const size_t uvOff = bin.size();
+  for(uint16_t y=0; y<side; ++y)
+    for(uint16_t x=0; x<side; ++x) {
+      real(bin, float(x) / float(side - 1));
+      real(bin, float(y) / float(side - 1));
+      }
+  const size_t idxOff = bin.size();
+  std::vector<uint16_t> idx;
+  for(uint16_t y=1; y<side; ++y)
+    for(uint16_t x=1; x<side; ++x) {
+      const uint16_t v = uint16_t(y * side + x);
+      const uint16_t l = uint16_t(v - 1);
+      const uint16_t b = uint16_t(v - side);
+      const uint16_t c = uint16_t(b - 1);
+      idx.push_back(c); idx.push_back(v); idx.push_back(l);
+      idx.push_back(c); idx.push_back(b); idx.push_back(v);
+      }
+  for(uint16_t i:idx) {
+    bin.push_back(uint8_t(i & 0xFFu));
+    bin.push_back(uint8_t(i >> 8u));
+    }
+  const size_t idxLen = idx.size() * 2u;
+  const size_t binLen = bin.size();
+  while(bin.size()%4!=0)
+    bin.push_back(0);
+
+  const std::string matExtra = alphaMode=="BLEND" ? ",\"extras\":{\"group\":\"WATER\"}" : "";
+  std::string json =
+    "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],"
+    "\"buffers\":[{\"byteLength\":" + std::to_string(binLen) + "}],"
+    "\"bufferViews\":["
+      "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":" + std::to_string(normOff) + "},"
+      "{\"buffer\":0,\"byteOffset\":" + std::to_string(normOff) + ",\"byteLength\":" + std::to_string(uvOff - normOff) + "},"
+      "{\"buffer\":0,\"byteOffset\":" + std::to_string(uvOff) + ",\"byteLength\":" + std::to_string(idxOff - uvOff) + "},"
+      "{\"buffer\":0,\"byteOffset\":" + std::to_string(idxOff) + ",\"byteLength\":" + std::to_string(idxLen) + "}"
+    "],"
+    "\"accessors\":["
+      "{\"bufferView\":0,\"componentType\":5126,\"count\":" + std::to_string(vCount) + ",\"type\":\"VEC3\","
+        "\"min\":[-1.0,0.0,0.0],\"max\":[1.0,2.0,0.0]},"
+      "{\"bufferView\":1,\"componentType\":5126,\"count\":" + std::to_string(vCount) + ",\"type\":\"VEC3\"},"
+      "{\"bufferView\":2,\"componentType\":5126,\"count\":" + std::to_string(vCount) + ",\"type\":\"VEC2\"},"
+      "{\"bufferView\":3,\"componentType\":5123,\"count\":" + std::to_string(idx.size()) + ",\"type\":\"SCALAR\"}"
+    "],"
+    "\"materials\":[{\"name\":\"" + std::string(matName) + "\",\"alphaMode\":\"" + std::string(alphaMode) + "\"" + matExtra + "}],"
+    "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},"
+      "\"indices\":3,\"material\":0,\"mode\":4}]}]}";
+  while(json.size()%4!=0)
+    json += ' ';
+
+  std::vector<uint8_t> out;
+  word(out, 0x46546c67u);
+  word(out, 2u);
+  word(out, uint32_t(12 + 8 + json.size() + 8 + bin.size()));
+  word(out, uint32_t(json.size()));
+  word(out, 0x4e4f534au);
+  out.insert(out.end(), json.begin(), json.end());
+  word(out, uint32_t(bin.size()));
+  word(out, 0x004e4942u);
+  out.insert(out.end(), bin.begin(), bin.end());
+
+  std::ofstream file(path, std::ios::binary);
+  file.write(reinterpret_cast<const char*>(out.data()), std::streamsize(out.size()));
+  require(bool(file), "unable to write GLB " + path.string());
+  }
+
+struct Fixture {
+  std::filesystem::path root;
+  std::filesystem::path content;
+  std::filesystem::path glb;
+  std::filesystem::path standaloneGlb;
+  std::filesystem::path winGlb;
+  std::filesystem::path blendGlb;
+  std::filesystem::path clod;
+  std::filesystem::path winClod;
+  std::filesystem::path lodGlb;
+  std::filesystem::path atlasAlbedo;
+  std::filesystem::path atlasSurface;
+  std::filesystem::path atlasOrm;
+  std::filesystem::path atlasBad;
+
+  Fixture() {
+    root = std::filesystem::temp_directory_path() / ("gothic-mesh-impostor-" + std::to_string(::getpid()));
+    std::filesystem::remove_all(root);
+    content = root / "content";
+    glb = content / "meshes/prop/grid.glb";
+    standaloneGlb = content / "meshes/prop/standalone.glb";
+    winGlb = content / "meshes/prop/grid-win.glb";
+    blendGlb = content / "meshes/prop/grid-blend.glb";
+    clod = content / "meshes/prop/grid.clod";
+    winClod = content / "meshes/prop/grid-win.clod";
+    lodGlb = content / "meshes/prop/lod1.glb";
+    atlasAlbedo = content / "meshes/prop/atlas-albedo.dds";
+    atlasSurface = content / "meshes/prop/atlas-surface.dds";
+    atlasOrm = content / "meshes/prop/atlas-orm.dds";
+    atlasBad = content / "meshes/prop/atlas-bad.dds";
+
+    std::filesystem::create_directories(root / "game");
+    writeDxt5Dds(content / "materials/wood.dds", 8, 8, 1, 180, 120, 70, 255);
+    writeDxt5Dds(content / "materials/orm.dds", 8, 8, 1, 255, 190, 0, 255);
+    writeDxt5Dds(atlasAlbedo, MeshLevels::ImpostorAtlasSize, MeshLevels::ImpostorAtlasSize,
+                 MeshLevels::ImpostorMipCount, 40, 210, 80, 255);
+    // Surface: octahedral normal (0, 1, 0) -> (128, 128), zero flags, mid-plane depth (a=128 -> 0.0).
+    writeDxt5Dds(atlasSurface, MeshLevels::ImpostorAtlasSize, MeshLevels::ImpostorAtlasSize,
+                 MeshLevels::ImpostorMipCount, 128, 128, 0, 128);
+    // ORM: ao=1.0, roughness=0.78, metallic=0.0, class_code=1 (solid PBR, a=85 -> 1/3).
+    writeDxt5Dds(atlasOrm, MeshLevels::ImpostorAtlasSize, MeshLevels::ImpostorAtlasSize,
+                 MeshLevels::ImpostorMipCount, 255, 200, 0, 85);
+    writeDxt5Dds(atlasBad, 64, 64, 1, 40, 210, 80, 255);
+
+    writeGridGlb(glb, "OWN_IMPOSTOR_WOOD", 21);
+    writeGridGlb(standaloneGlb, "OWN_IMPOSTOR_WOOD", 6);
+    writeGridGlb(winGlb, "OWN_IMPOSTOR_WIN", 21);
+    writeGridGlb(blendGlb, "OWN_IMPOSTOR_WOOD", 6, "BLEND");
+    writeGridGlb(lodGlb, "OWN_IMPOSTOR_WOOD", 4);
+
+    // Build real .clod cluster hierarchies beside grid.glb and grid-win.glb.
+    auto buildClod = [](const std::filesystem::path& src, const std::filesystem::path& dst) {
+      std::vector<uint8_t> bytes;
+      const auto mesh = loadGltfMesh(src, &bytes);
+      const auto crc = uint32_t(mz_crc32(0, bytes.data(), bytes.size()));
+      const std::array<uint8_t,1> locked = {0};
+      const auto graph = MeshClusterLod::build(mesh, {}, locked);
+      require(std::ranges::any_of(graph.clusters, [](const auto& c) { return c.level > 0; }),
+              "grid fixture must simplify into >= 2 cluster LOD levels");
+      MeshClusterLod::write(src, bytes.size(), crc, graph);
+      require(std::filesystem::is_regular_file(dst), ".clod sidecar must be written");
+      };
+    buildClod(glb, clod);
+    buildClod(winGlb, winClod);
+
+    textFile(content / "materials/materials.json",
+             R"({"OWN_IMPOSTOR_WOOD.TGA":{"albedo":"wood.dds","orm":"orm.dds"},)"
+             R"("OWN_IMPOSTOR_WIN.TGA":{"albedo":"wood.dds","orm":"orm.dds","emissive":0.5,"window":{}}})");
+    }
+
+  ~Fixture() {
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    }
+
+  void setMeshes(std::string_view json) const {
+    textFile(content / "meshes/meshes.json", json);
+    }
+
+  void mount() const {
+    ::setenv("OPENGOTHIC_CONTENT", content.c_str(), 1);
+    }
+  };
+
+void runCpuTests(const Fixture& fx) {
+  fx.mount();
+  const auto topImpostor = [](int px, std::string_view albedo = "prop/atlas-albedo.dds") {
+    return R"(,"impostor":{"albedo":")" + std::string(albedo) +
+           R"(","surface":"prop/atlas-surface.dds","orm":"prop/atlas-orm.dds","px":)" + std::to_string(px) + "}";
+    };
+  const auto load = [&]() {
+    Resources resources;
+    const auto* proto = Resources::loadMesh("own_prop.3ds");
+    require(proto!=nullptr && proto->attach.size()==1, "own_prop.3ds must load");
+    return std::tuple{!proto->attach[0].clusterLevels.empty(), proto->attach[0].levels.size(),
+                      proto->attach[0].impostor.px};
+    };
+
+  // 1. Rigid .clod mesh + top-level impostor: both active, level-0 rtSlice preserved, pickLevel hysteresis works.
+  fx.setMeshes(R"({"OWN_PROP":{"glb":"prop/grid.glb")" + topImpostor(48) + "}}");
+  {
+    Resources resources;
+    const auto* proto = Resources::loadMesh("own_prop.3ds");
+    require(proto!=nullptr && proto->attach.size()==1, ".clod mesh with top-level impostor must load");
+    const auto& mesh = proto->attach[0];
+    require(!mesh.clusterLevels.empty() && mesh.levels.empty() && mesh.impostor.px==48.f,
+            "top-level impostor must load alongside .clod hierarchy");
+    require(mesh.sub[0].rtLength > 0 && mesh.sub[0].rtLength < mesh.sub[0].iboLength,
+            ".clod mesh with impostor must keep level-0 rtSlice");
+    const auto before   = mesh.pickLevel(0, 48.f, true);
+    const auto entered  = mesh.pickLevel(before.stage, 47.9f, true);
+    const auto held     = mesh.pickLevel(entered.stage, 52.7f, true);
+    const auto returned = mesh.pickLevel(held.stage, 48.f * MeshLevels::Hysteresis, true);
+    require(before==MeshLevels::Selection{0,0} && !before.impostor() &&
+            entered==MeshLevels::Selection{1,0} && entered.impostor() &&
+            held==entered && returned==before,
+            "top-level impostor must enter below px and return after hysteresis");
+    require(mesh.pickLevel(held.stage, 47.9f, false)==before,
+            "disabled top-level impostor must stay in 3D");
+  }
+
+  // 2. Standalone GLB (no .clod) + top-level impostor.
+  std::filesystem::rename(fx.clod, fx.clod.string() + ".bak");
+  fx.setMeshes(R"({"OWN_PROP":{"glb":"prop/grid.glb")" + topImpostor(36) + "}}");
+  {
+    const auto [clustered, levels, px] = load();
+    require(!clustered && levels==0 && px==36.f, "standalone GLB must load top-level impostor without .clod or levels");
+  }
+  std::filesystem::rename(fx.clod.string() + ".bak", fx.clod);
+
+  // 3. Invalid top-level impostors (bad px, path escape, bad DDS size) must be rejected without breaking .clod.
+  for(int badPx : {0, -10}) {
+    fx.setMeshes(R"({"OWN_PROP":{"glb":"prop/grid.glb")" + topImpostor(badPx) + "}}");
+    const auto [clustered, levels, px] = load();
+    require(clustered && levels==0 && px==0.f, "non-positive top-level impostor px must be rejected");
+    }
+  fx.setMeshes(R"({"OWN_PROP":{"glb":"prop/grid.glb","impostor":{"albedo":"../atlas.dds","surface":"prop/atlas-surface.dds","orm":"prop/atlas-orm.dds","px":48}}})");
+  {
+    const auto [clustered, levels, px] = load();
+    require(clustered && levels==0 && px==0.f, "escaping DDS path must be rejected");
+  }
+  fx.setMeshes(R"({"OWN_PROP":{"glb":"prop/grid.glb")" + topImpostor(48, "prop/atlas-bad.dds") + "}}");
+  {
+    const auto [clustered, levels, px] = load();
+    require(clustered && levels==0 && px==0.f, "wrong atlas dimensions must be rejected");
+  }
+
+  // 4. Conflict with discrete "levels": top-level impostor rejected, discrete levels preserved.
+  fx.setMeshes(R"({"OWN_PROP":{"glb":"prop/grid.glb","levels":[{"glb":"prop/lod1.glb","px":80}])" + topImpostor(48) + "}}");
+  {
+    const auto [clustered, levels, px] = load();
+    require(!clustered && levels==1 && px==0.f, "top-level impostor combined with levels must be rejected while keeping levels");
+  }
+
+  // 5. Transparent (BLEND) material must be rejected by implLoadMeshImpostor.
+  fx.setMeshes(R"({"OWN_PROP":{"glb":"prop/grid-blend.glb")" + topImpostor(48) + "}}");
+  {
+    const auto [clustered, levels, px] = load();
+    require(!clustered && levels==0 && px==0.f, "transparent BLEND material must reject top-level impostor");
+  }
+
+  // 6. Orthogonal switch: OPENGOTHIC_CLUSTER_LOD=0 keeps top-level impostor as standalone GLB.
+  ::setenv("OPENGOTHIC_CLUSTER_LOD", "0", 1);
+  fx.setMeshes(R"({"OWN_PROP":{"glb":"prop/grid.glb")" + topImpostor(48) + "}}");
+  {
+    const auto [clustered, levels, px] = load();
+    require(!clustered && levels==0 && px==48.f, "disabling cluster LOD must keep top-level impostor");
+  }
+  ::unsetenv("OPENGOTHIC_CLUSTER_LOD");
+  }
+
+void runSwitchCheck(const Fixture& fx, std::string_view mode) {
+  fx.mount();
+  fx.setMeshes(R"({"OWN_PROP":{"glb":"prop/grid.glb","impostor":{)"
+               R"("albedo":"prop/atlas-albedo.dds","surface":"prop/atlas-surface.dds","orm":"prop/atlas-orm.dds","px":48}}})");
+  if(mode=="impostors-off") {
+    ::setenv("OPENGOTHIC_IMPOSTORS", "0", 1);
+    Resources resources;
+    const auto* proto = Resources::loadMesh("own_prop.3ds");
+    require(proto!=nullptr && proto->attach.size()==1, "own_prop.3ds must load with OPENGOTHIC_IMPOSTORS=0");
+    const auto& mesh = proto->attach[0];
+    require(!mesh.clusterLevels.empty() && mesh.impostor.px==0.f,
+            "OPENGOTHIC_IMPOSTORS=0 must disable top-level impostor while keeping .clod");
+    return;
+    }
+  if(mode=="levels-off") {
+    ::setenv("OPENGOTHIC_MESH_LEVELS", "0", 1);
+    Resources resources;
+    const auto* proto = Resources::loadMesh("own_prop.3ds");
+    require(proto!=nullptr && proto->attach.size()==1, "own_prop.3ds must load with OPENGOTHIC_MESH_LEVELS=0");
+    const auto& mesh = proto->attach[0];
+    require(!mesh.clusterLevels.empty() && mesh.impostor.px==48.f,
+            "OPENGOTHIC_MESH_LEVELS=0 must keep top-level impostor and .clod active");
+    return;
+    }
+  throw std::runtime_error("unknown --check-switch mode: " + std::string(mode));
+  }
+
+void runGpuTest(const Fixture& fx) {
+  fx.mount();
+  fx.setMeshes(R"({"OWN_PROP":{"glb":"prop/grid.glb","impostor":{)"
+               R"("albedo":"prop/atlas-albedo.dds","surface":"prop/atlas-surface.dds","orm":"prop/atlas-orm.dds","px":48}},)"
+               R"("OWN_STANDALONE":{"glb":"prop/standalone.glb","impostor":{)"
+               R"("albedo":"prop/atlas-albedo.dds","surface":"prop/atlas-surface.dds","orm":"prop/atlas-orm.dds","px":48}},)"
+               R"("OWN_WIN_PROP":{"glb":"prop/grid-win.glb","impostor":{)"
+               R"("albedo":"prop/atlas-albedo.dds","surface":"prop/atlas-surface.dds","orm":"prop/atlas-orm.dds","px":48}}})");
+
+#if defined(__APPLE__)
+  Tempest::MetalApi api;
+#else
+  Tempest::VulkanApi api;
+#endif
+  Tempest::Device device(api);
+  Resources resources(device, Resources::Audio::Off);
+  platform::Services services(fx.root / "game");
+
+  // Verify GPU-side material rejection for emissive/window materials while preserving .clod.
+  {
+    const auto* winProto = Resources::loadMesh("own_win_prop.3ds");
+    require(winProto!=nullptr && winProto->attach.size()==1, "own_win_prop.3ds must load with window material");
+    const auto& winMesh = winProto->attach[0];
+    require(!winMesh.clusterLevels.empty() && winMesh.impostor.px==0.f,
+            "emissive/window material must reject top-level impostor while keeping .clod");
+  }
+
+  {
+  WorldView view(std::pair{Tempest::Vec3{-1000, -100, -1000}, Tempest::Vec3{1000, 500, 1000}}, "IMPOSTOR.ZEN");
+  auto item = view.addStaticView("OWN_PROP.3DS");
+  item.setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+
+  Camera camera;
+  camera.setViewport(256, 256);
+  camera.setPosition({0.f, 100.f, 400.f});
+  camera.setAngles({0.f, -90.f});
+  {
+    auto ndc = Tempest::Vec3{0.f, 100.f, 0.f};
+    camera.viewProj().project(ndc);
+    require(std::abs(ndc.x) < 0.05f && std::abs(ndc.y) < 0.05f && ndc.z > 0.f && ndc.z < 1.f,
+            "camera must point directly at OWN_PROP center");
+  }
+
+  services.game.view = &view;
+  services.game.cam  = &camera;
+
+  Renderer renderer;
+  renderer.onWorldChanged();
+  auto frame = device.attachment(Tempest::TextureFormat::RGBA8, 256, 256);
+
+  uint32_t step = 0;
+  auto drawFrames = [&](VisualObjects::BenchImpostors mode, Tempest::Vec3 camPos) {
+    VisualObjects::benchImpostors = mode;
+    camera.setPosition(camPos);
+    renderer.onWorldChanged();
+    for(int i=0; i<4; ++i) {
+      const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+      Resources::resetRecycled(fId);
+      Resources::updateTextures(nullptr);
+      services.game.ticks += 16;
+      Tempest::CommandBuffer cmd;
+      {
+        auto enc = cmd.startEncoding(device);
+        renderer.draw(frame, enc, fId, view, camera);
+      }
+      device.submit(cmd).wait();
+      }
+    auto pix = device.readPixels(frame);
+    if(pix.format()!=Tempest::TextureFormat::RGBA8)
+      pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+    return pix;
+    };
+
+  // Close camera: Off draws 3D .clod (wood brown); Force switches the .clod object to the green impostor atlas.
+  const auto img3d    = drawFrames(VisualObjects::BenchImpostors::Off,   {0.f, 100.f, 400.f});
+  const auto imgForce = drawFrames(VisualObjects::BenchImpostors::Force, {0.f, 100.f, 400.f});
+  // Far camera (z=1600 -> ~34 px < 48 px): Auto transitions automatically to green impostor, then back to 3D close up.
+  const auto imgFar   = drawFrames(VisualObjects::BenchImpostors::Auto, {0.f, 100.f, 1600.f});
+  const auto imgBack  = drawFrames(VisualObjects::BenchImpostors::Auto, {0.f, 100.f, 400.f});
+
+  // Check green dominance inside the central 96x96 window covering the prop (wood 180,120,70 vs atlas 40,210,80).
+  auto greenExcess = [](const Tempest::Pixmap& p, uint32_t lo, uint32_t hi) {
+    const auto* d = reinterpret_cast<const uint8_t*>(p.data());
+    int count = 0;
+    for(uint32_t y=lo; y<hi; ++y)
+      for(uint32_t x=lo; x<hi; ++x) {
+        const size_t o = (size_t(y) * p.w() + x) * 4u;
+        if(int(d[o+1]) - int(d[o+0]) > 25)
+          ++count;
+        }
+    return count;
+    };
+  auto centerRgb = [](const Tempest::Pixmap& p) {
+    const auto* d = reinterpret_cast<const uint8_t*>(p.data());
+    const size_t o = (size_t(128) * p.w() + 128) * 4u;
+    return std::array<int,3>{d[o], d[o+1], d[o+2]};
+    };
+  const int g3d = greenExcess(img3d, 80, 176);
+  const int gForce = greenExcess(imgForce, 80, 176);
+  const int gFar = greenExcess(imgFar, 112, 144);
+  const int gBack = greenExcess(imgBack, 80, 176);
+  const auto c3d = centerRgb(img3d);
+  const auto cForce = centerRgb(imgForce);
+  const auto cFar = centerRgb(imgFar);
+  const auto cBack = centerRgb(imgBack);
+  std::cout << "GPU .clod center rgb: 3d=(" << c3d[0] << "," << c3d[1] << "," << c3d[2] << ") "
+            << "force=(" << cForce[0] << "," << cForce[1] << "," << cForce[2] << ") "
+            << "far_auto=(" << cFar[0] << "," << cFar[1] << "," << cFar[2] << ") "
+            << "back=(" << cBack[0] << "," << cBack[1] << "," << cBack[2] << ")\n";
+  std::cout << "GPU .clod green-excess: 3d=" << g3d << " force=" << gForce
+            << " far_auto=" << gFar << " back=" << gBack << "\n";
+  require(c3d[0] > c3d[2] + 15, "3D .clod frame must show the warm brown wood mesh, not background sky");
+  require(cBack[0] > cBack[2] + 15, "returned 3D .clod frame must restore the warm brown wood mesh");
+  require(g3d < 50 && gForce > 4000, "forcing impostor on a .clod object must draw the green impostor atlas card");
+  require(gFar > 100 && cFar[1] > cFar[0] + 25, "Auto mode at far distance must switch .clod to the impostor card");
+  require(gBack < 50, "returning close from far impostor must restore the 3D .clod mesh");
+
+  // Also verify standalone GLB (no .clod) switches cleanly between 3D and impostor on GPU.
+  item = view.addStaticView("OWN_STANDALONE.3DS");
+  item.setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+  const auto s3d    = drawFrames(VisualObjects::BenchImpostors::Off,   {0.f, 100.f, 400.f});
+  const auto sForce = drawFrames(VisualObjects::BenchImpostors::Force, {0.f, 100.f, 400.f});
+  const auto sFar   = drawFrames(VisualObjects::BenchImpostors::Auto,  {0.f, 100.f, 1600.f});
+  const auto sBack  = drawFrames(VisualObjects::BenchImpostors::Auto,  {0.f, 100.f, 400.f});
+  const int sg3d = greenExcess(s3d, 80, 176);
+  const int sgForce = greenExcess(sForce, 80, 176);
+  const int sgFar = greenExcess(sFar, 112, 144);
+  const int sgBack = greenExcess(sBack, 80, 176);
+  std::cout << "GPU standalone green-excess: 3d=" << sg3d << " force=" << sgForce
+            << " far_auto=" << sgFar << " back=" << sgBack << "\n";
+  require(sg3d < 50 && sgForce > 4000, "standalone GLB must draw impostor card when forced");
+  require(sgFar > 100 && sgBack < 50, "standalone GLB must switch automatically to impostor far away and back close up");
+  VisualObjects::benchImpostors = VisualObjects::BenchImpostors::Auto;
+  device.waitIdle();
+  }
+  }
+
+void renderPropPair(const std::filesystem::path& contentDir, const std::string& visual,
+                    const std::filesystem::path& outPng, float distMult) {
+  Fixture fx;
+  ::setenv("OPENGOTHIC_CONTENT", std::filesystem::absolute(contentDir).c_str(), 1);
+  platform::Arguments arguments(fx.root / "game");
+
+#if defined(__APPLE__)
+  Tempest::MetalApi api;
+#else
+  Tempest::VulkanApi api;
+#endif
+  Tempest::Device device(api);
+  Resources resources(device, Resources::Audio::Off);
+  platform::Services services(fx.root / "game");
+
+  const auto* proto = Resources::loadMesh(visual + ".3DS");
+  require(proto!=nullptr && !proto->attach.empty(), "unable to load " + visual);
+  const auto& mesh = proto->attach[0];
+  require(mesh.impostor.px > 0.f, visual + " must have a loaded impostor");
+  const auto center = (mesh.bbox.bbox[0] + mesh.bbox.bbox[1]) * 0.5f;
+  const auto radius = std::max(10.f, (mesh.bbox.bbox[1] - mesh.bbox.bbox[0]).length() * 0.5f);
+  std::cout << "render-pair " << visual << ": submeshes=" << mesh.sub.size()
+            << " clusterLod=" << (!mesh.clusterLevels.empty()) << " impostorPx=" << mesh.impostor.px
+            << " radius=" << radius << "\n";
+
+  {
+  WorldView view(std::pair{Tempest::Vec3{-5000, -500, -5000}, Tempest::Vec3{5000, 5000, 5000}}, "PROP_PAIR.ZEN");
+  auto item = view.addStaticView(visual + ".3DS");
+  item.setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+
+  constexpr uint32_t W = 512, H = 512;
+  Camera camera;
+  camera.setViewport(W, H);
+  // 3/4 elevated view looking directly at bbox center.
+  const float dist = radius * distMult;
+  camera.setPosition(center + Tempest::Vec3{dist * 0.65f, dist * 0.40f, dist * 0.65f});
+  camera.setAngles({22.f, -135.f});
+
+  services.game.view = &view;
+  services.game.cam  = &camera;
+
+  Renderer renderer;
+  renderer.onWorldChanged();
+  auto frame = device.attachment(Tempest::TextureFormat::RGBA8, W, H);
+  uint32_t step = 0;
+
+  auto capture = [&](VisualObjects::BenchImpostors mode) {
+    VisualObjects::benchImpostors = mode;
+    renderer.onWorldChanged();
+    for(int i=0; i<6; ++i) {
+      const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+      Resources::resetRecycled(fId);
+      Resources::updateTextures(nullptr);
+      services.game.ticks += 16;
+      Tempest::CommandBuffer cmd;
+      {
+        auto enc = cmd.startEncoding(device);
+        renderer.draw(frame, enc, fId, view, camera);
+      }
+      device.submit(cmd).wait();
+      }
+    auto pix = device.readPixels(frame);
+    if(pix.format()!=Tempest::TextureFormat::RGBA8)
+      pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+    return pix;
+    };
+
+  const auto shot3d = capture(VisualObjects::BenchImpostors::Off);
+  const auto shotImp = capture(VisualObjects::BenchImpostors::Force);
+  VisualObjects::benchImpostors = VisualObjects::BenchImpostors::Auto;
+
+  Tempest::Pixmap pair(W * 2u, H, Tempest::TextureFormat::RGBA8);
+  auto* dst = reinterpret_cast<uint8_t*>(pair.data());
+  const auto* s0 = reinterpret_cast<const uint8_t*>(shot3d.data());
+  const auto* s1 = reinterpret_cast<const uint8_t*>(shotImp.data());
+  for(uint32_t y=0; y<H; ++y) {
+    std::memcpy(dst + size_t(y) * W * 8u,          s0 + size_t(y) * W * 4u, W * 4u);
+    std::memcpy(dst + size_t(y) * W * 8u + W * 4u, s1 + size_t(y) * W * 4u, W * 4u);
+    }
+  std::filesystem::create_directories(outPng.parent_path());
+  pair.save(outPng.string().c_str());
+  std::cout << "saved " << outPng.string() << "\n";
+  device.waitIdle();
+  }
+  }
+
+} // namespace
+
+int main(int argc, const char** argv) {
+  bool gpu = false;
+  std::string switchMode;
+  std::filesystem::path renderContent;
+  std::string renderVisual;
+  std::filesystem::path renderOut;
+  float renderDist = 3.0f;
+  for(int i=1; i<argc; ++i) {
+    if(std::string_view(argv[i]) == "--gpu")
+      gpu = true;
+    else if(std::string_view(argv[i]) == "--check-switch" && i+1<argc)
+      switchMode = argv[++i];
+    else if(std::string_view(argv[i]) == "--render-pair" && i+3<argc) {
+      renderContent = argv[++i];
+      renderVisual  = argv[++i];
+      renderOut     = argv[++i];
+      if(i+1<argc && argv[i+1][0]!='-')
+        renderDist = std::stof(argv[++i]);
+      }
+    else {
+      std::cerr << "usage: " << argv[0]
+                << " [--gpu] [--check-switch impostors-off|levels-off] [--render-pair <content> <visual> <out.png> [dist_mult]]\n";
+      return 2;
+      }
+    }
+  try {
+    if(!renderVisual.empty()) {
+      renderPropPair(renderContent, renderVisual, renderOut, renderDist);
+      return 0;
+      }
+    Fixture fx;
+    platform::Arguments arguments(fx.root / "game");
+    if(!switchMode.empty()) {
+      runSwitchCheck(fx, switchMode);
+      std::cout << "gothic-mesh-impostor-test (" << switchMode << "): OK (" << assertions << " assertions)\n";
+      return 0;
+      }
+    runCpuTests(fx);
+    if(gpu)
+      runGpuTest(fx);
+    std::cout << "gothic-mesh-impostor-test: OK (" << assertions << " assertions"
+              << (gpu ? ", +GPU" : "") << ")\n";
+    return 0;
+    }
+  catch(const std::exception& error) {
+    std::cerr << "gothic-mesh-impostor-test: FAILED: " << error.what() << "\n";
+    return 1;
+    }
+  }

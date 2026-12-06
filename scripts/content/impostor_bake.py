@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Bake an own mesh's last triangle level and append its impostor to the set.
+"""Bake an own mesh (standalone GLB, .clod, or final level of `levels`) into an octahedral impostor atlas.
 
     uv run --no-project --with numpy --with scipy --with pillow python \
-        scripts/content/impostor_bake.py SET OWN_TREE_FIR_A_4 --px 49
+        scripts/content/impostor_bake.py SET VISUAL [VISUAL ...] --px 48 [--source REL.glb]
 
-SET contains meshes/meshes.json and materials/materials.json. The bake reads
-the mesh's UV-mapped albedo, normal and ORM DDS, with the same cutout, sidedness
-and foliage inputs as the G-buffer. It renders at rest in Gothic local axes.
-The frame grid and packed channels match shader/materials/impostor.*.
+SET contains meshes/meshes.json and materials/materials.json. The bake reads the mesh's UV-mapped albedo, normal
+and ORM DDS, with the same cutout, sidedness and foliage inputs as the G-buffer. It renders at rest in Gothic local
+axes; the frame grid and packed channels match shader/materials/impostor.*.
+
+For meshes with discrete `levels`, the impostor is appended to `levels` below the final GLB threshold. For rigid
+standalone or `.clod` meshes without `levels`, the impostor is written to the top-level `"impostor"` field with
+`"px"` so the engine keeps `.clod` active in near/mid range and switches to the card below `--px`.
 """
 from __future__ import annotations
 
@@ -18,6 +21,7 @@ import importlib.util
 import io
 import json
 import math
+import os
 import re
 import struct
 from dataclasses import dataclass
@@ -110,7 +114,16 @@ def path_in(root: Path, name: str) -> Path:
     path = Path(name)
     if not name or path.is_absolute() or '..' in path.parts:
         raise ValueError(f'{name!r}: expected a path inside {root}')
-    return root / path
+    resolved_root = root.resolve()
+    cur = root
+    for part in path.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            raise ValueError(f'{name!r}: refusing symlink component {cur}')
+    candidate = root / path
+    if candidate.exists() and not candidate.resolve().is_relative_to(resolved_root):
+        raise ValueError(f'{name!r}: resolved path escapes {resolved_root}')
+    return candidate
 
 
 def dds_mips(path: Path) -> list[np.ndarray]:
@@ -327,6 +340,8 @@ def bake_atlases(primitives: list[Primitive]) -> tuple[bytes, ...]:
 
 
 def atomic_write(path: Path, data: bytes) -> None:
+    if path.is_symlink():
+        raise ValueError(f'{path}: refusing to overwrite symlink')
     with NamedTemporaryFile(dir=path.parent, prefix=path.name + '.', delete=False) as output:
         tmp = Path(output.name)
         try:
@@ -337,24 +352,63 @@ def atomic_write(path: Path, data: bytes) -> None:
             tmp.unlink(missing_ok=True)
 
 
-def bake(content: Path, visual: str, px: float) -> dict:
+def _referenced_impostor_paths(records: dict) -> set[Path]:
+    refs: set[Path] = set()
+    for rec in records.values():
+        if not isinstance(rec, dict):
+            continue
+        levels = rec.get('levels')
+        if isinstance(levels, list) and levels and isinstance(levels[-1], dict):
+            imp = levels[-1].get('impostor')
+            if isinstance(imp, dict):
+                for layer in LAYERS:
+                    p = imp.get(layer)
+                    if isinstance(p, str):
+                        refs.add(Path(p))
+        top = rec.get('impostor')
+        if isinstance(top, dict):
+            for layer in LAYERS:
+                p = top.get(layer)
+                if isinstance(p, str):
+                    refs.add(Path(p))
+    return refs
+
+
+def bake(content: Path, visual: str, px: float, source_glb: str | None = None) -> dict:
     # Lock a stable file beside the index, whose inode changes on each atomic write.
-    with (content / 'meshes' / 'meshes.json.lock').open('a') as lock:
+    lock_path = content / 'meshes' / 'meshes.json.lock'
+    if lock_path.is_symlink():
+        raise ValueError(f'{lock_path}: refusing to follow symlink lock file')
+    flags = os.O_CREAT | os.O_APPEND | os.O_WRONLY | getattr(os, 'O_NOFOLLOW', 0)
+    fd = os.open(lock_path, flags, 0o644)
+    with os.fdopen(fd, 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return _bake(content, visual, px)
+        return _bake(content, visual, px, source_glb=source_glb)
 
 
-def _bake(content: Path, visual: str, px: float) -> dict:
+def _bake(content: Path, visual: str, px: float, source_glb: str | None = None) -> dict:
     meshes = content / 'meshes'
     index = meshes / 'meshes.json'
+    if index.is_symlink():
+        raise ValueError(f'{index}: refusing to follow symlink index')
     records = json.loads(index.read_text())
     record = records[visual]
-    levels = record['levels']
-    previous = levels.pop()['impostor'] if levels and 'impostor' in levels[-1] else {}
-    if not levels or not math.isfinite(px) or not 0 < px < levels[-1]['px']:
-        raise ValueError('the impostor threshold must be positive and below the final triangle level')
+    has_levels = 'levels' in record
+    if has_levels and 'impostor' in record:
+        raise ValueError(f'{visual}: top-level impostor cannot be combined with levels')
     full = path_in(meshes, record['glb'])
-    coarse = path_in(meshes, levels[-1]['glb'])
+    if has_levels:
+        levels = record['levels']
+        previous = levels.pop()['impostor'] if levels and isinstance(levels[-1], dict) and 'impostor' in levels[-1] else {}
+        if not levels or not math.isfinite(px) or not 0 < px < levels[-1]['px']:
+            raise ValueError('the impostor threshold must be positive and below the final triangle level')
+        coarse = path_in(meshes, source_glb or levels[-1]['glb'])
+    else:
+        if not math.isfinite(px) or not 0 < px <= 1e6:
+            raise ValueError('the impostor threshold must be positive and at most 1e6 pixels')
+        prev_top = record.get('impostor')
+        previous = {k: prev_top[k] for k in LAYERS if isinstance(prev_top, dict) and k in prev_top}
+        coarse = path_in(meshes, source_glb or record['glb'])
     positions = np.concatenate([part[0] for part in mesh_primitives(full)])
     low, high = positions.min(axis=0), positions.max(axis=0)
     center = (low + high) * .5
@@ -367,14 +421,20 @@ def _bake(content: Path, visual: str, px: float) -> dict:
     atlases = {}
     for name, data in zip(LAYERS, atlas_bytes):
         path = full.with_name(f'{full.stem}.impostor-{name}-{hashes[name][:16]}.dds')
+        if path.is_symlink():
+            raise ValueError(f'{path}: refusing to overwrite symlink')
         if not path.exists() or path.read_bytes() != data:
             atomic_write(path, data)
         atlases[name] = path.relative_to(meshes).as_posix()
-    levels.append(dict(impostor=atlases, px=px))
+    if has_levels:
+        levels.append({'impostor': atlases, 'px': px})
+        mode = 'levels'
+    else:
+        record['impostor'] = {**atlases, 'px': px}
+        mode = 'top-level'
     atomic_write(index, (json.dumps(records, indent=2) + '\n').encode())
     if previous and full.parent.resolve().is_relative_to(meshes.resolve()):
-        referenced = {Path(path) for record in records.values() if record.get('levels')
-                      for path in record['levels'][-1].get('impostor', {}).values()}
+        referenced = _referenced_impostor_paths(records)
         for layer in LAYERS:
             if layer not in previous:
                 continue
@@ -383,9 +443,9 @@ def _bake(content: Path, visual: str, px: float) -> dict:
                 continue
             path = meshes / relative
             pattern = re.escape(f'{full.stem}.impostor-{layer}-') + r'[0-9a-f]{16}\.dds'
-            if path.parent == full.parent and re.fullmatch(pattern, path.name):
+            if not path.is_symlink() and path.parent == full.parent and re.fullmatch(pattern, path.name):
                 path.unlink(missing_ok=True)
-    return dict(visual=visual, source=coarse.relative_to(meshes).as_posix(), px=px, atlases=atlases,
+    return dict(visual=visual, mode=mode, source=coarse.relative_to(meshes).as_posix(), px=px, atlases=atlases,
                 sha256=hashes, size=FRAMES * TILE, frames=FRAMES**2, mips=MIPS,
                 triangles=sum(len(prim.positions) for prim in primitives))
 
@@ -393,10 +453,14 @@ def _bake(content: Path, visual: str, px: float) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('set', type=Path)
-    parser.add_argument('visual')
-    parser.add_argument('--px', type=float, required=True)
+    parser.add_argument('visuals', nargs='+', help='one or more visual keys from meshes/meshes.json')
+    parser.add_argument('--px', type=float, required=True, help='screen-height threshold in pixels')
+    parser.add_argument('--source', help='optional relative GLB inside meshes/ to rasterize instead of the default')
     args = parser.parse_args()
-    print(json.dumps(bake(args.set, args.visual, args.px), indent=2))
+    if args.source and len(args.visuals) > 1:
+        raise SystemExit('--source can only be used with a single visual')
+    results = [bake(args.set, visual, args.px, source_glb=args.source) for visual in args.visuals]
+    print(json.dumps(results[0] if len(results) == 1 else results, indent=2))
 
 
 if __name__ == '__main__':
