@@ -17,13 +17,18 @@
 #include "resources.h"
 #include "ui/standalonemenu.h"
 #include "utils/gthfont.h"
+#include "utils/utf8.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 #include "worldchunks.h"
 
 #include <Tempest/MemReader>
 #include <Tempest/MemWriter>
+#include <Tempest/EventDispatcher>
+#include <Tempest/LineEdit>
+#include <Tempest/TextCodec>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -136,6 +141,65 @@ void prepareStandalonePackage(const fs::path& repoRoot, const fs::path& outDir) 
     throw std::runtime_error("writeWorldChunks produced zero chunks");
   }
 
+void testTextBoundaries() {
+  // Cursor offsets are bytes. Each selection below is one visible editing unit.
+  const std::vector<std::string> clusters = {"ё", "e\u0301", "👩🏽‍🚀", "🇵🇱", "क्ष", "\r\n", "Z"};
+  std::string text;
+  for(const auto& cluster:clusters)
+    text += cluster;
+  size_t cursor = 0;
+  for(const auto& cluster:clusters) {
+    const auto after = GothicText::nextGrapheme(text,cursor);
+    CHECK(text.substr(cursor,after-cursor)==cluster);
+    CHECK(GothicText::prevGrapheme(text,after)==cursor);
+    cursor = after;
+    }
+  CHECK(cursor==text.size());
+  CHECK(GothicText::commonIdentifierPrefix("NPC_Алхимик","npc_Актёр")=="NPC_А");
+  CHECK(GothicText::commonIdentifierPrefix("ID_Ё","id_ё")=="ID_");
+  const std::string opaque = "öЁ\xff";
+  for(char byte : opaque)
+    CHECK(GothicText::asciiUpper(byte)==byte && GothicText::asciiLower(byte)==byte);
+  CHECK(GothicText::fromWindows1251("\xA8\xB8\x97")=="Ёё—");
+  CHECK(GothicText::fromWindows1251("\x98",true)=="\uFFFD");
+  CHECK(GothicText::valid("🙂\uFFFD") && GothicText::count("🙂\uFFFD")==2);
+  CHECK(!GothicText::valid("\xed\xa0\x80") && !GothicText::valid("\xf0\x9f"));
+  CHECK(!GothicText::valid("\xc0\x80") && !GothicText::valid("\xf4\x90\x80\x80"));
+  }
+
+void testCommittedText() {
+  Tempest::LineEdit edit;
+  Tempest::EventDispatcher dispatch;
+  edit.setText("AB");
+  edit.setSelection(1,1);
+  Tempest::KeyEvent physical(Tempest::Event::K_E,'e',Tempest::Event::M_NoModifier);
+  dispatch.dispatchKeyDown(edit,physical,18);
+  CHECK(std::string_view(edit.text().c_str())=="AB");
+  Tempest::TextInputEvent commit("ё🙂e\u0301");
+  dispatch.dispatchTextInput(edit,commit);
+  CHECK(std::string_view(edit.text().c_str())=="Aё🙂e\u0301B");
+  Tempest::TextInputEvent next("!");
+  dispatch.dispatchTextInput(edit,next);
+  CHECK(std::string_view(edit.text().c_str())=="Aё🙂e\u0301!B");
+  edit.setText("A🙂B");
+  edit.setSelection(5,5);
+  Tempest::KeyEvent back(Tempest::Event::K_Back);
+  dispatch.dispatchKeyDown(edit,back,51);
+  CHECK(std::string_view(edit.text().c_str())=="AB" && edit.selectionStart()==edit.text().charAt(1));
+
+  Tempest::TextModel model("AB");
+  Tempest::TextModel::CommandInsert insert(commit.text,model.charAt(1));
+  insert.redo(model);
+  insert.undo(model);
+  CHECK(std::string_view(model.c_str())=="AB");
+  CHECK(Tempest::TextCodec::toUtf8(Tempest::TextCodec::toUtf16(commit.text))==commit.text);
+  const char16_t dangling = 0xd802;
+  CHECK(Tempest::TextCodec::toUtf8(std::u16string_view(&dangling,1))=="\uFFFD");
+  std::string field = "Ё👩🏽‍🚀Z";
+  modkit::detail::truncateUtf8(field,8);
+  CHECK(field=="Ё");
+  }
+
 void testUtf8Font(const fs::path& repoRoot) {
   const fs::path jsonPath = repoRoot / "assets" / "engine-core" / "fonts" / "engine_font.json";
   uint32_t height = 0;
@@ -147,9 +211,53 @@ void testUtf8Font(const fs::path& repoRoot) {
   CHECK(texName == "engine_font.png");
   CHECK(glyphs.size() >= 280);
 
+  int fallbackWidth = 0;
+  const std::u32string missing = U"Ёё—«»…Łąć";
+  for(char32_t codepoint : missing) {
+    const auto glyph = std::find_if(glyphs.begin(),glyphs.end(),[codepoint](const GthFont::UnicodeGlyph& g) {
+      return g.codepoint==codepoint;
+      });
+    CHECK(glyph!=glyphs.end());
+    if(glyph==glyphs.end())
+      continue;
+    CHECK(glyph->glyph.width>0);
+    fallbackWidth += glyph->glyph.width;
+    }
+
   GthFont font(height, std::move(glyphs), nullptr, Tempest::Color(1.f));
   CHECK(font.isUnicode());
   CHECK(font.pixelSize() == int(height));
+
+  asset::Font original{"test",height,{}};
+  original.glyphs.resize(256);
+  original.glyphs[0xC0].width = 11;  // А in the Russian FNT
+  GthFont gothic(std::move(original),nullptr,Tempest::Color(1.f));
+  gothic.setFallback(font,Tempest::Color(1.f),{},{});
+  CHECK(gothic.textSize("АЁё—«»…Łąć")==Tempest::Size(11+fallbackWidth,int(height)));
+  gothic.setScale(2.f);
+  CHECK(gothic.textSize("АЁё—«»…Łąć")==Tempest::Size(2*(11+fallbackWidth),2*int(height)));
+  CHECK(gothic.lineCount(22,"А Ёё")==2);
+  const auto shortWidth = gothic.textSize("АŁ...").w;
+  CHECK(gothic.elideText("АŁЁёжик идёт",shortWidth)=="АŁ...");
+
+  Tempest::Pixmap glyphImage(8,8,Tempest::TextureFormat::RGBA8);
+  auto* pixels = static_cast<uint8_t*>(glyphImage.data());
+  std::fill_n(pixels,glyphImage.dataSize(),uint8_t(0));
+  for(size_t y=2;y<6;++y)
+    std::fill_n(pixels+y*8*4,4,uint8_t(255));
+  GthFont caps(16,{{U'E',{15,{{0.f,0.f},{1.f,1.f}}}}},nullptr,Tempest::Color(1.f));
+  const auto capInk = caps.measureInk(glyphImage);
+  CHECK(capInk.top==0.25f && capInk.bottom==0.75f);
+  const auto bitmap = Tempest::Pixmap((jsonPath.parent_path()/texName).u16string());
+  caps.setFallback(font,Tempest::Color(1.f),capInk,font.measureInk(bitmap));
+  CHECK(caps.textSize("Ё").w==int(15.f*float(font.textSize("Ё").w)/float(font.textSize("E").w)));
+
+  // A package can supply a font with a different height and a partial glyph set.
+  GthFont::UnicodeGlyph customA{U'A',{}};
+  customA.glyph.width = 8;
+  GthFont custom(2*height,{customA},nullptr,Tempest::Color(1.f));
+  custom.setFallback(font,Tempest::Color(1.f),{},{});
+  CHECK(custom.textSize("AЁё—«»…Łąć")==Tempest::Size(8+2*fallbackWidth,2*int(height)));
 
   const auto szAscii = font.textSize("Hello World");
   const auto szCyr   = font.textSize("Привет, мир! Готика");
@@ -159,6 +267,11 @@ void testUtf8Font(const fs::path& repoRoot) {
   CHECK(szCyr.w > 60 && szCyr.h == int(height));
   CHECK(szLat1.w > 50 && szLat1.h == int(height));
   CHECK(szBad.w > 10);
+
+  // Reserving space for the ellipsis must never keep only the base of a decomposed letter.
+  const auto clipWidth = font.textSize("Ёe...").w;
+  CHECK(font.elideText("Ёe\u0301 широкий текст",clipWidth)=="Ё...");
+  CHECK(font.elideText("Ёлочка",font.textSize(".").w)==".");
 
   const int32_t lines = font.lineCount(80, "Привет мир добро пожаловать в открытый движок");
   CHECK(lines >= 2);
@@ -325,6 +438,8 @@ int main(int argc, char** argv) {
 
   const fs::path tmpDir = fs::temp_directory_path() / "gothic_phase_r1_empty_game";
   try {
+    testTextBoundaries();
+    testCommittedText();
     testUtf8Font(repoRoot);
     testManifestAndLoadOrder(repoRoot);
     testStandaloneMenu();

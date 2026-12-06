@@ -1,4 +1,5 @@
 #include "sky.h"
+#include "utils/ascii.h"
 #include "settings.h"
 
 #include <Tempest/Application>
@@ -6,7 +7,6 @@
 #include <Tempest/Platform>
 #include <Tempest/Fence>
 
-#include <cctype>
 
 #include "utils/string_frm.h"
 #include "resources.h"
@@ -183,7 +183,7 @@ const Texture2d* Sky::implSkyTexture(std::string_view name, bool day, size_t id)
       tex = string_frm("SKYNIGHT_",name,"_LAYER",int(id),"_A0.TGA");
     }
   for(auto& i:tex)
-    i = char(std::toupper(i));
+    i = GothicText::asciiUpper(i);
 
   auto r = Resources::loadTexture(tex, true);
   if(r==&Resources::fallbackTexture())

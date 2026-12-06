@@ -35,6 +35,7 @@ void BaseImport::convertStoryGraph(const std::filesystem::path& base) {
   if(lines.empty())
     return;
 
+  storygraph::decodeScriptText(program);
   auto script = daedalus::DaedalusScript::from_program(std::move(program));
   daedalus::register_all_script_classes(script);
   daedalus::DaedalusVm vm(std::move(script),daedalus::DaedalusVmExecutionFlag::ALLOW_NULL_INSTANCE_ACCESS);

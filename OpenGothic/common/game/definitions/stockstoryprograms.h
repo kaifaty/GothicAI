@@ -13,7 +13,7 @@
 namespace StockStoryPrograms {
 
 inline constexpr std::string_view format = "gothic-stock-story-programs";
-inline constexpr int version = 1;
+inline constexpr int version = 2;
 
 inline constexpr std::string_view stockProgram = "a1918ecb7239b6f48cb98dda5e6ff7eb7ab8099085b3d7adec603c1431de641c";
 

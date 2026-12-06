@@ -1,7 +1,7 @@
 #include "world.h"
+#include "utils/ascii.h"
 #include <functional>
 #include <future>
-#include <cctype>
 #include <algorithm>
 #include <cmath>
 #include <chrono>
@@ -2435,7 +2435,7 @@ bool World::hasScript() const {
 void World::assignRoomToGuild(std::string_view r, int32_t guildId) {
   auto room = std::string(r);
   for(auto& i:room)
-    i = char(std::toupper(i));
+    i = GothicText::asciiUpper(i);
 
   if(auto rx=portalAt(room)){
     rx->guild=guildId;

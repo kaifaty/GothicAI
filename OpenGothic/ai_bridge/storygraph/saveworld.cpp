@@ -1,4 +1,5 @@
 #include "saveworld.h"
+#include "utils/utf8.h"
 
 #include "daedalus/vm.h"
 #include <zenkit/SaveGame.hh>
@@ -7,7 +8,7 @@
 #include <zenkit/vobs/Misc.hh>
 #include <zenkit/world/WayNet.hh>
 
-#include <cctype>
+#include "utils/ascii.h"
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -21,7 +22,7 @@ static constexpr int32_t  Far        = std::numeric_limits<int32_t>::max();
 
 static std::string upper(std::string s) {
   for(auto& c : s)
-    c = char(std::toupper(uint8_t(c)));
+    c = GothicText::asciiUpper(c);
   return s;
   }
 
@@ -387,7 +388,7 @@ bool SaveWorld::load(const fs::path& dir, std::string& error) {
     error = e.what();
     return false;
     }
-  title  = sg.metadata.title;
+  title  = GothicText::fromWindows1251(sg.metadata.title,true);
   world  = upper(fs::path(sg.metadata.world).stem().string());
   day    = sg.state.day;
   hour   = sg.state.hour;

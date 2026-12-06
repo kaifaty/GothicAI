@@ -425,6 +425,10 @@ void timingCases(const FaceProfile& p) {
   require(words.words.size()==5 && words.wordChar[0]==2 && words.wordChar[2]==10 && words.chars==27,
           "the words must be split by whitespace");
 
+  Plan utf8Words("Руна\u00a0ёж 🦊");
+  require(utf8Words.wordChar==std::vector<uint32_t>{0,5,8} && utf8Words.chars==9,
+          "speech timing uses Unicode whitespace and character offsets");
+
   // say.words: an upper gesture 0.1 s before its word
   auto plan = std::make_shared<Plan>("one two three four");
   plan->cues = {{"flash",2,0}};

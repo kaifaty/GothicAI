@@ -1,11 +1,11 @@
 #include "gamesession.h"
+#include "utils/ascii.h"
 #include "bodycontroller.h"
 #include "savegameheader.h"
 
 #include <Tempest/Log>
 #include <Tempest/MemReader>
 #include <Tempest/MemWriter>
-#include <cctype>
 #include <cstdlib>
 
 #include "utils/string_frm.h"
@@ -607,7 +607,7 @@ void GameSession::tick(uint64_t dt) {
 
   if(!chWorld.zen.empty()) {
     for(auto& c:chWorld.zen)
-      c = char(std::tolower(c));
+      c = GothicText::asciiLower(c);
     size_t beg = chWorld.zen.rfind('\\');
     size_t end = chWorld.zen.rfind('.');
 

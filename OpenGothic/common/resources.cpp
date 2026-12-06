@@ -1408,6 +1408,13 @@ GthFont &Resources::implLoadFont(std::string_view name, FontType type, const flo
     }
   const auto* texture = Resources::loadTexture(tex);
   auto ptr   = std::make_unique<GthFont>(std::move(data),texture,color);
+  std::filesystem::path atlas;
+  {
+    std::lock_guard lock(sync);
+    if(const auto source = textureRecords.find(texture); source!=textureRecords.end())
+      atlas = source->second.source;
+    }
+  attachBuiltinFont(*ptr,type,atlas,baseFonts.dir/entry->second);
   GthFont* f = ptr.get();
   f->setScale(scale);
   if(census) census->replaced(fnt,"base/fonts/"+entry->second);

@@ -76,6 +76,10 @@
 // The output is Gothic content: it never goes into git.
 
 #include "baseimport.h"
+#include "utils/utf8path.h"
+#ifdef _WIN32
+#include "utils/windowsargs.h"
+#endif
 #include "baseformat.h"
 #include "basestoreimport.h"
 #include "videodata.h"
@@ -177,7 +181,7 @@ rapidjson::Document fixtureJson(const fs::path& file, std::string* sha=nullptr) 
   const std::string_view raw(reinterpret_cast<const char*>(bytes.data()),bytes.size());
   rapidjson::Document doc;
   doc.Parse(raw.data(),raw.size());
-  require(!doc.HasParseError() && doc.IsObject(),"invalid JSON: "+file.string());
+  require(!doc.HasParseError() && doc.IsObject(),"invalid JSON: "+FileUtil::pathToUtf8(file));
   if(sha!=nullptr)
     *sha=BaseImport::sha256(raw);
   return doc;
@@ -194,9 +198,9 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
   const auto relative=out.lexically_relative(base);
   require(relative.empty() || *relative.begin()=="..","projection output must be outside the source base");
   if(temporary)
-    require(fs::is_directory(out) && fs::is_empty(out),"projection needs an empty temporary output: "+out.string());
+    require(fs::is_directory(out) && fs::is_empty(out),"projection needs an empty temporary output: "+FileUtil::pathToUtf8(out));
   else
-    require(!fs::exists(out),"projection output already exists: "+out.string());
+    require(!fs::exists(out),"projection output already exists: "+FileUtil::pathToUtf8(out));
 
   auto identity=BaseImport::readIdentity(base);
   std::string rejection;
@@ -326,11 +330,11 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
     }
 
   if(!temporary)
-    require(fs::create_directories(out),"cannot create projection output: "+out.string());
+    require(fs::create_directories(out),"cannot create projection output: "+FileUtil::pathToUtf8(out));
   try {
     for(const auto& [path, sha]:kept) {
       const auto from=base/path;
-      require(from==fs::canonical(from),"projection source contains a symbolic link: "+from.string());
+      require(from==fs::canonical(from),"projection source contains a symbolic link: "+FileUtil::pathToUtf8(from));
       const auto target=out/path;
       fs::create_directories(target.parent_path());
       fs::copy_file(from,target);
@@ -383,7 +387,7 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
     }
   if(!temporary)
     std::cout << (v3 ? "Native game base v3: " : native ? "Native script base v2: " : "No-programs fixture: ")
-              << out.string()
+              << FileUtil::pathToUtf8(out)
               << " (" << identity.fingerprint << ", " << programs.size() << " program files omitted).\n";
   }
 
@@ -1236,7 +1240,12 @@ int main(int argc, char** argv) {
       std::cerr << "ZenKit " << component << ": " << message << '\n';
       BaseImport::onZenkitLog(level,component,message);
       });
+#ifdef _WIN32
+    const auto args=FileUtil::windowsArguments(1);
+#else
     const std::vector<std::string> args(argv+1,argv+argc);
+#endif
+    const auto path=[&](size_t i) { return FileUtil::pathFromUtf8(args[i]); };
     if(args.size()==1 && args[0]=="formats") {
       std::cout << "{\"base\":\"" << BaseFormatSha256 << "\",\"videos\":\"" << VideoData::formatSha256()
                 << "\",\"script_base\":\"native\",\"catalog_version\":" << NativeBaseCatalog::catalogVersion << "}\n";
@@ -1246,7 +1255,7 @@ int main(int argc, char** argv) {
       return selfTest();
     if(args.size()==5 && args[0]=="stress-base" && args[3]=="--meshes" &&
        args[4].size()==1 && args[4][0]>='0' && args[4][0]<='3') {
-      stressOwnMeshContent(args[1],args[2],args[4][0]-'0');
+      stressOwnMeshContent(path(1),path(2),args[4][0]-'0');
       return 0;
       }
     if(const auto stress=StressBase::run(args)) return *stress;
@@ -1256,7 +1265,7 @@ int main(int argc, char** argv) {
         std::cerr << "usage: content-convert cook-tree-nanite <glb|firg> <materials.json> <out> [rig.json]\n";
         return 2;
         }
-      cookTreeNanite(args[1],args[2],args[3],args.size()==5 ? std::filesystem::path(args[4]) : std::filesystem::path{});
+      cookTreeNanite(path(1),path(2),path(3),args.size()==5 ? path(4) : std::filesystem::path{});
       return 0;
       }
     if(!args.empty() && (args[0]=="cook-mesh-lod" || (args.size()>=2 && args[0]=="cluster-lod-census" && args[1]=="--meshes"))) {
@@ -1266,14 +1275,14 @@ int main(int argc, char** argv) {
       fs::path output;
       for(size_t i=first; i<args.size(); ++i) {
         if(!cook && i+2==args.size() && args[i]=="--out" && !args[i+1].empty()) {
-          output = args[i+1];
+          output = path(i+1);
           break;
           }
         if(args[i].empty() || args[i].starts_with("--")) {
           roots.clear();
           break;
           }
-        roots.emplace_back(args[i]);
+        roots.push_back(path(i));
         }
       if(roots.empty()) {
         std::cerr << "usage: " << clusterLodCensusUsage;
@@ -1287,11 +1296,11 @@ int main(int argc, char** argv) {
         std::cerr << "usage: " << clusterLodCensusUsage;
         return 2;
         }
-      runClusterLodCensus(args[1],args.size()==4 ? fs::path(args[3]) : fs::path());
+      runClusterLodCensus(path(1),args.size()==4 ? path(3) : fs::path());
       return 0;
       }
     if(args.size()==3 && args[0]=="check-particles") {
-      const auto result=ParticleContent::check(args[1],args[2]);
+      const auto result=ParticleContent::check(path(1),path(2));
       for(const auto& error:result.errors)
         std::cerr << error << '\n';
       if(!result.errors.empty()) return 1;
@@ -1300,9 +1309,9 @@ int main(int argc, char** argv) {
       }
     if((args.size()==3 || args.size()==4) && (args[0]=="check-vob-layer" || args[0]=="check-vob-tree")) {
       std::vector<std::shared_ptr<asset::VirtualObject>> tree;
-      const auto content=args.size()==4 ? fs::path(args[3]) : fs::path();
-      const auto result=args[0]=="check-vob-tree" ? VobLayer::readTree(tree,args[1],args[2],ParticleContent::nameChecker(),content)
-                                                  : VobLayer::check(args[1],args[2],ParticleContent::nameChecker(),content);
+      const auto content=args.size()==4 ? path(3) : fs::path();
+      const auto result=args[0]=="check-vob-tree" ? VobLayer::readTree(tree,path(1),path(2),ParticleContent::nameChecker(),content)
+                                                  : VobLayer::check(path(1),path(2),ParticleContent::nameChecker(),content);
       for(const auto& error:result.errors)
         std::cerr << error << '\n';
       if(!result.errors.empty()) return 1;
@@ -1311,53 +1320,54 @@ int main(int argc, char** argv) {
       return 0;
       }
     if(args.size()==4 && args[0]=="world")
-      return BaseImport::convertWorld(args[1],args[2],args[3]);
+      return BaseImport::convertWorld(path(1),args[2],path(3));
     if(args.size()==3 && args[0]=="base") {
-      BaseImport::build(args[1],args[2]);
+      BaseImport::build(path(1),path(2));
       return 0;
       }
     if(args.size()==3 && args[0]=="native-base-v3") {
-      prepareProgramProjection(args[1],args[2],ProgramProjection::NativeCatalogs);
+      prepareProgramProjection(path(1),path(2),ProgramProjection::NativeCatalogs);
       return 0;
       }
     if(args.size()==3 && (args[0]=="no-programs-fixture" || args[0]=="native-base")) {
-      prepareProgramProjection(args[1],args[2],args[0]=="native-base" ? ProgramProjection::Native
+      prepareProgramProjection(path(1),path(2),args[0]=="native-base" ? ProgramProjection::Native
                                                                     : ProgramProjection::TestFixture);
       return 0;
       }
     if(args.size()==3 && (args[0]=="zen" || args[0]=="verify-zen"))
-      return BaseImport::convertZen(args[1],args[2],args[0]=="verify-zen");
+      return BaseImport::convertZen(path(1),path(2),args[0]=="verify-zen");
     if(args.size()==3 && (args[0]=="meshes" || args[0]=="verify-meshes"))
-      return BaseImport::convertMeshes(args[1],args[2],args[0]=="verify-meshes");
+      return BaseImport::convertMeshes(path(1),path(2),args[0]=="verify-meshes");
     if(args.size()==3 && (args[0]=="models" || args[0]=="verify-models"))
-      return BaseImport::convertModels(args[1],args[2],args[0]=="verify-models");
+      return BaseImport::convertModels(path(1),path(2),args[0]=="verify-models");
     if(args.size()==3 && (args[0]=="fonts" || args[0]=="verify-fonts"))
-      return BaseImport::convertFonts(args[1],args[2],args[0]=="verify-fonts");
+      return BaseImport::convertFonts(path(1),path(2),args[0]=="verify-fonts");
     if(args.size()==3 && (args[0]=="npc-snapshot" || args[0]=="verify-npc-snapshot")) {
-      const auto base = fs::weakly_canonical(args[1]);
-      const auto output = fs::weakly_canonical(args[2]);
+      const auto base = fs::weakly_canonical(path(1));
+      const auto output = fs::weakly_canonical(path(2));
       const auto relative = output.lexically_relative(base);
       if(relative.empty() || *relative.begin()!="..")
         throw std::runtime_error("NPC snapshot output must be outside the base");
       const auto program = NpcSnapshot::load(base);
       if(args[0]=="verify-npc-snapshot")
-        return NpcSnapshot::verify(program,args[2])==0 ? 0 : 1;
-      NpcSnapshot::write(program,args[2]);
+        return NpcSnapshot::verify(program,path(2))==0 ? 0 : 1;
+      NpcSnapshot::write(program,path(2));
       return 0;
       }
     if(args.size()==3 && (args[0]=="programs" || args[0]=="verify-programs"))
-      return BaseImport::convertPrograms(args[1],args[2],args[0]=="verify-programs");
+      return BaseImport::convertPrograms(path(1),path(2),args[0]=="verify-programs");
     if(args.size()==3 && (args[0]=="outputunits" || args[0]=="verify-outputunits"))
-      return BaseImport::convertOutputUnits(args[1],args[2],args[0]=="verify-outputunits");
+      return BaseImport::convertOutputUnits(path(1),path(2),args[0]=="verify-outputunits");
     if(args.size()==3 && args[0]=="outputunits-file")
-      return BaseImport::convertOutputUnitsFile(args[1],args[2]);
+      return BaseImport::convertOutputUnitsFile(path(1),path(2));
     if(args.size()==3 && (args[0]=="audio" || args[0]=="verify-audio"))
-      return BaseImport::convertAudio(args[1],args[2],args[0]=="verify-audio");
+      return BaseImport::convertAudio(path(1),path(2),args[0]=="verify-audio");
     if(args.size()==3 && (args[0]=="music" || args[0]=="verify-music"))
-      return BaseImport::convertMusic(args[1],args[2],args[0]=="verify-music");
+      return BaseImport::convertMusic(path(1),path(2),args[0]=="verify-music");
     if(args.size()==3 && (args[0]=="videos" || args[0]=="verify-videos"))
-      return VideoData::convert(args[1],args[2],args[0]=="verify-videos");
+      return VideoData::convert(path(1),path(2),args[0]=="verify-videos");
     if(args.size()==2 && (args[0]=="resolve-base" || args[0]=="resolve" || args[0]=="resolve-videos")) {
+      const auto installation=path(1);
       // Importers also write detailed reports to cout. Keep stdout exclusively for the result path.
       struct StdoutRedirect {
         std::streambuf* original;
@@ -1372,12 +1382,12 @@ int main(int argc, char** argv) {
         const auto* explicitBase=std::getenv("OPENGOTHIC_BASE");
         const auto* fingerprint=std::getenv("OPENGOTHIC_BASE_FINGERPRINT");
         if((explicitBase && *explicitBase) || !fingerprint || !*fingerprint)
-          for(const auto& archive:BaseImport::runtimeArchives(args[1]))
+          for(const auto& archive:BaseImport::runtimeArchives(installation))
             if(!archive.mod) archives.emplace_back(archive.name,archive.size);
         if(args[0]=="resolve")
-          base=resolveNativeBase(args[1],archives,progress,explicitBase && *explicitBase);
+          base=resolveNativeBase(installation,archives,progress,explicitBase && *explicitBase);
         else
-          base=BaseStore::ensure(args[1],archives,progress);
+          base=BaseStore::ensure(installation,archives,progress);
         if(base.publication.valid()) base.publication.get();
         selected=base.path;
         }
@@ -1387,7 +1397,7 @@ int main(int argc, char** argv) {
         std::cerr << "video base: disabled by OPENGOTHIC_VIDEOS_FINGERPRINT\n";
       else if(args[0]!="resolve-base") {
         try {
-          auto videos=BaseStore::ensureVideos(args[1],progress);
+          auto videos=BaseStore::ensureVideos(installation,progress);
           if(videos.publication.valid()) videos.publication.get();
           if(args[0]=="resolve-videos") selected=videos.path;
           else if(VideoData::readIndex(videos.path).empty())
@@ -1398,16 +1408,15 @@ int main(int argc, char** argv) {
           std::cerr << "video base: warning: " << error.what() << '\n';
           }
         }
-      const auto path=selected.u8string();
-      output << std::string_view(reinterpret_cast<const char*>(path.data()),path.size()) << std::endl;
+      output << FileUtil::pathToUtf8(selected) << std::endl;
       return 0;
       }
     if(args.size()==3 && (args[0]=="sources" || args[0]=="verify-sources"))
-      return BaseImport::convertSources(args[1],args[2],args[0]=="verify-sources");
+      return BaseImport::convertSources(path(1),path(2),args[0]=="verify-sources");
     if(args.size()==3 && (args[0]=="textures" || args[0]=="verify-textures"))
-      return BaseImport::convertTextures(args[1],args[2],args[0]=="verify-textures");
+      return BaseImport::convertTextures(path(1),path(2),args[0]=="verify-textures");
     if((args.size()==4 || args.size()==5) && args[0]=="verify-world") {
-      return BaseImport::verifyWorld(args[1],args[2],args[3],args.size()==5 ? fs::path(args[4]) : fs::path());
+      return BaseImport::verifyWorld(path(1),args[2],path(3),args.size()==5 ? path(4) : fs::path());
       }
     std::cerr << "usage: content-convert world|verify-world <gothic dir> <WORLD.ZEN> <dir> [override]\n"
                  "       content-convert check-vob-layer <base world dir> <layer.json> [content dir]\n"

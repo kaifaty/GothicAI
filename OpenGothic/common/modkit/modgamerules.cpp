@@ -331,7 +331,7 @@ auto ModGameRules::loadNpc(Serialize& fin, Npc* owner, uint32_t& kind) -> std::s
   uint32_t symbol = 0;
   fin.read(symbol);
   kind = symbol;
-  fin.readNpc(*rec);
+  fin.readNpc(*rec,Serialize::RecordSource::Mod);
   if(owner != nullptr)
     npcOwners[rec.get()] = owner;
   return rec;
@@ -393,7 +393,7 @@ auto ModGameRules::loadItem(Serialize& fin, Item&, uint32_t& kind) -> std::share
     symbol = config.remapSavedItemId(symbol);
   kind = symbol;
   auto rec = createItem(symbol);
-  fin.readItem(*rec);
+  fin.readItem(*rec,Serialize::RecordSource::Mod);
   return rec;
   }
 

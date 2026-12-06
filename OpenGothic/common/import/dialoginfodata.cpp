@@ -60,7 +60,7 @@ std::vector<DialogInfoData::Write> capture(const daedalus::DaedalusScript& scrip
       valid(std::ranges::find(teachers,symbol.name())!=std::end(teachers) && talent && skill &&
             costCall.op==Op::BL && costCall.address==script.find_symbol_by_name("B_GETLEARNCOSTTALENT")->address() &&
             textCall.op==Op::BL && textCall.address==script.find_symbol_by_name("B_BUILDLEARNSTRING")->address());
-      lesson = DialogInfoData::Lesson{*talent,*skill,constant->get_string()};
+      lesson = DialogInfoData::Lesson{*talent,*skill,GothicText::fromWindows1251(constant->get_string())};
       target = next();
       }
 
@@ -74,7 +74,7 @@ std::vector<DialogInfoData::Write> capture(const daedalus::DaedalusScript& scrip
       if(lesson)
         field.value = std::move(*lesson);
       else
-        field.value = constant->get_string();
+        field.value = GothicText::fromWindows1251(constant->get_string());
       }
     else if(!lesson && member->type()==Type::INT && store==Op::MOVI && (!constant || constant->type()==Type::INT))
       field.value = constant ? constant->get_int() : source.immediate;

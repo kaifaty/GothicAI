@@ -78,7 +78,6 @@ LAYER_RULES: list[tuple[str, str]] = [
     ("ai_bridge/storygraph/execcheck", "tools"),
     ("ai_bridge/storygraph/snapshot", "tools"),
     ("ai_bridge/storygraph/*", "gothic"),
-    ("ai_bridge/textcodec", "gothic"),
     # Benches, training tools and side executables.
     ("common/testbench*", "tools"),
     ("common/navbench", "tools"),

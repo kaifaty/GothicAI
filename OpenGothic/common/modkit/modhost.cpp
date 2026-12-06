@@ -42,31 +42,6 @@ bool readTextFile(const std::filesystem::path& path, std::string& out, std::stri
   return true;
   }
 
-void pushPayloadTable(lua_State* L, const std::map<std::string, ItemPropValue>& payload) {
-  lua_newtable(L);
-  for(const auto& [k, v] : payload) {
-    pushPropValue(L, v);
-    lua_rawsetfield(L, -2, k.c_str());
-    }
-  }
-
-void readPayloadTable(lua_State* L, int idx, std::map<std::string, ItemPropValue>& out) {
-  if(!lua_istable(L, idx))
-    return;
-  const int absIdx = idx < 0 ? (lua_gettop(L) + idx + 1) : idx;
-  lua_pushnil(L);
-  while(lua_next(L, absIdx) != 0) {
-    if(lua_type(L, -2) == LUA_TSTRING) {
-      size_t klen = 0;
-      const char* kstr = lua_tolstring(L, -2, &klen);
-      ItemPropValue pv;
-      if(readLuaPropValue(L, -1, pv))
-        out.emplace(std::string(kstr, klen), std::move(pv));
-      }
-    lua_pop(L, 1);
-    }
-  }
-
 } // namespace
 
 void ModHost::Watchdog::start() {
@@ -249,13 +224,12 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
   lua_newtable(L);
   pushFn([](lua_State* s) -> int {
     auto* rt = runtimeFromUpvalue(s);
-    size_t len = 0;
-    const char* name = luaL_checklstring(s, 1, &len);
+    const auto name = detail::checkedText(s, 1);
     luaL_checktype(s, 2, LUA_TFUNCTION);
     lua_pushvalue(s, 2);
     const int ref = lua_ref(s, -1);
     lua_pop(s, 1);
-    rt->eventRefs[std::string(name, len)].push_back(ref);
+    rt->eventRefs[std::string(name)].push_back(ref);
     if(rt->host->currentWorld != nullptr)
       rt->host->rebuildFastFlags();
     return 0;
@@ -286,9 +260,8 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
   lua_newtable(L);
   pushFn([](lua_State* s) -> int {
     auto* rt = runtimeFromUpvalue(s);
-    size_t len = 0;
-    const char* key = luaL_checklstring(s, 1, &len);
-    const auto val = rt->host->state.get(rt->manifest.id, std::string_view(key, len));
+    const auto key = detail::checkedText(s, 1);
+    const auto val = rt->host->state.get(rt->manifest.id, key);
     if(!val.has_value()) {
       lua_pushnil(s);
       return 1;
@@ -302,16 +275,15 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
     auto* rt = runtimeFromUpvalue(s);
     if(rt->host->inReadOnlyHook)
       luaL_error(s, "state.set is forbidden inside a read-only synchronous hook");
-    size_t len = 0;
-    const char* key = luaL_checklstring(s, 1, &len);
+    const auto key = detail::checkedText(s, 1);
     if(lua_isnil(s, 2)) {
-      rt->host->state.erase(rt->manifest.id, std::string_view(key, len));
+      rt->host->state.erase(rt->manifest.id, key);
       return 0;
       }
     ItemPropValue pv;
     if(!readLuaPropValue(s, 2, pv))
       luaL_error(s, "state.set: value must be scalar (number, boolean, string)");
-    rt->host->state.set(rt->manifest.id, std::string(key, len), std::move(pv));
+    rt->host->state.set(rt->manifest.id, std::string(key), std::move(pv));
     return 0;
     }, "state.set");
   lua_setfield(L, -2, "set");
@@ -439,18 +411,16 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
   lua_newtable(L);
   pushFn([](lua_State* s) -> int {
     auto* rt = runtimeFromUpvalue(s);
-    size_t len = 0;
-    const char* msg = luaL_checklstring(s, 1, &len);
-    rt->host->logLines.push_back("[info:" + rt->manifest.id + "] " + std::string(msg, len));
+    const auto msg = detail::checkedText(s, 1);
+    rt->host->logLines.push_back("[info:" + rt->manifest.id + "] " + std::string(msg));
     return 0;
     }, "log.info");
   lua_setfield(L, -2, "info");
 
   pushFn([](lua_State* s) -> int {
     auto* rt = runtimeFromUpvalue(s);
-    size_t len = 0;
-    const char* msg = luaL_checklstring(s, 1, &len);
-    rt->host->logLines.push_back("[warn:" + rt->manifest.id + "] " + std::string(msg, len));
+    const auto msg = detail::checkedText(s, 1);
+    rt->host->logLines.push_back("[warn:" + rt->manifest.id + "] " + std::string(msg));
     return 0;
     }, "log.warn");
   lua_setfield(L, -2, "warn");
@@ -576,12 +546,11 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
       auto* m = runtimeFromUpvalue(ls);
       auto* tx = m->host->currentTx;
       if(!tx) luaL_error(ls, "transaction expired");
-      size_t len = 0;
-      const char* key = luaL_checklstring(ls, 2, &len);
+      const auto key = detail::checkedText(ls, 2);
       ItemPropValue pv;
       if(!readLuaPropValue(ls, 3, pv))
         luaL_error(ls, "tx:set_state: value must be scalar");
-      tx->addSetState(std::string(key, len), std::move(pv));
+      tx->addSetState(std::string(key), std::move(pv));
       return 0;
       }, "set_state");
 
@@ -589,15 +558,13 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
       auto* m = runtimeFromUpvalue(ls);
       auto* tx = m->host->currentTx;
       if(!tx) luaL_error(ls, "transaction expired");
-      size_t len = 0;
-      const char* key = luaL_checklstring(ls, 2, &len);
+      const auto key = detail::checkedText(ls, 2);
       luaL_checktype(ls, 3, LUA_TFUNCTION);
-      const std::string_view keySv(key, len);
-      if(m->host->state.hasOnceKey(m->manifest.id, keySv) || tx->hasPendingOnceKey(keySv)) {
+      if(m->host->state.hasOnceKey(m->manifest.id, key) || tx->hasPendingOnceKey(key)) {
         lua_pushboolean(ls, 0);
         return 1;
         }
-      tx->addOnceKey(std::string(keySv));
+      tx->addOnceKey(std::string(key));
       lua_pushvalue(ls, 3);
       lua_call(ls, 0, 0);
       lua_pushboolean(ls, 1);
@@ -608,12 +575,11 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
       auto* m = runtimeFromUpvalue(ls);
       auto* tx = m->host->currentTx;
       if(!tx) luaL_error(ls, "transaction expired");
-      size_t len = 0;
-      const char* evName = luaL_checklstring(ls, 2, &len);
+      const auto evName = detail::checkedText(ls, 2);
       std::map<std::string, ItemPropValue> payload;
       if(lua_istable(ls, 3))
-        readPayloadTable(ls, 3, payload);
-      tx->addEmitEvent(std::string(evName, len), std::move(payload));
+        detail::readPropertyTable(ls, 3, payload);
+      tx->addEmitEvent(std::string(evName), std::move(payload));
       return 0;
       }, "emit_event");
 
@@ -621,9 +587,7 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
       auto* m = runtimeFromUpvalue(ls);
       auto* tx = m->host->currentTx;
       if(!tx) luaL_error(ls, "transaction expired");
-      size_t len = 0;
-      const char* msg = luaL_checklstring(ls, 2, &len);
-      tx->addToast(std::string(msg, len));
+      tx->addToast(std::string(detail::checkedText(ls, 2)));
       return 0;
       }, "toast");
 
@@ -634,11 +598,8 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
       size_t qlen = 0;
       const char* qid = luaL_checklstring(ls, 2, &qlen);
       std::string title;
-      if(lua_isstring(ls, 3)) {
-        size_t tlen = 0;
-        const char* ts = lua_tolstring(ls, 3, &tlen);
-        title.assign(ts, tlen);
-        }
+      if(lua_isstring(ls, 3))
+        title.assign(detail::checkedText(ls, 3));
       QuestSection sec = QuestSection::Mission;
       if(lua_isstring(ls, 4)) {
         size_t slen = 0;
@@ -655,10 +616,9 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
       auto* m = runtimeFromUpvalue(ls);
       auto* tx = m->host->currentTx;
       if(!tx) luaL_error(ls, "transaction expired");
-      size_t qlen = 0, elen = 0;
+      size_t qlen = 0;
       const char* qid   = luaL_checklstring(ls, 2, &qlen);
-      const char* entry = luaL_checklstring(ls, 3, &elen);
-      tx->addQuestEntry(std::string(qid, qlen), std::string(entry, elen));
+      tx->addQuestEntry(std::string(qid, qlen), std::string(detail::checkedText(ls, 3)));
       lua_pushboolean(ls, 1);
       return 1;
       }, "quest_entry");
@@ -706,38 +666,26 @@ void ModHost::bindSdkGlobals(ModRuntime& mod, lua_State* L) {
       auto* m = runtimeFromUpvalue(ls);
       auto* tx = m->host->currentTx;
       if(!tx) luaL_error(ls, "transaction expired");
-      size_t flen = 0, tlen = 0;
-      const char* fid  = luaL_checklstring(ls, 2, &flen);
-      const char* text = luaL_checklstring(ls, 3, &tlen);
       ModFact fact;
-      fact.factId.assign(fid, flen);
-      fact.text.assign(text, tlen);
+      fact.factId.assign(detail::checkedText(ls, 2));
+      fact.text.assign(detail::checkedText(ls, 3));
       fact.scope = "global";
       if(lua_istable(ls, 4)) {
         lua_getfield(ls, 4, "scope");
-        if(lua_isstring(ls, -1)) {
-          size_t l = 0;
-          const char* sVal = lua_tolstring(ls, -1, &l);
-          fact.scope.assign(sVal, l);
-          }
+        if(lua_isstring(ls, -1))
+          fact.scope.assign(detail::checkedText(ls, -1));
         lua_pop(ls, 1);
         lua_getfield(ls, 4, "subject");
-        if(lua_isstring(ls, -1)) {
-          size_t l = 0;
-          const char* sVal = lua_tolstring(ls, -1, &l);
-          fact.subject.assign(sVal, l);
-          }
+        if(lua_isstring(ls, -1))
+          fact.subject.assign(detail::checkedText(ls, -1));
         lua_pop(ls, 1);
         lua_getfield(ls, 4, "tags");
         if(lua_istable(ls, -1)) {
           const int n = lua_objlen(ls, -1);
           for(int i = 1; i <= n; ++i) {
             lua_rawgeti(ls, -1, i);
-            if(lua_isstring(ls, -1)) {
-              size_t l = 0;
-              const char* tag = lua_tolstring(ls, -1, &l);
-              fact.tags.emplace_back(tag, l);
-              }
+            if(lua_isstring(ls, -1))
+              fact.tags.emplace_back(detail::checkedText(ls, -1));
             lua_pop(ls, 1);
             }
           }
@@ -1113,7 +1061,7 @@ void ModHost::emitEvent(IWorldAdapter& world, const ModEvent& evt, uint32_t dept
       invokeProtected(
         *mod, fnRef, 0, config.cpuBudgetUs,
         [](lua_State* s, void* ud) -> int {
-          pushPayloadTable(s, *static_cast<const std::map<std::string, ItemPropValue>*>(ud));
+          detail::pushPropertyTable(s, *static_cast<const std::map<std::string, ItemPropValue>*>(ud));
           return 1;
           },
         nullptr, payloadPtr);
@@ -1187,9 +1135,7 @@ bool ModHost::canCraftRecipe(IWorldAdapter& world, EntityId crafter, EntityId st
           c->allowed = lua_isnil(s, baseIdx) ? true : (lua_toboolean(s, baseIdx) != 0);
           if(!c->allowed) {
             if(lua_type(s, baseIdx + 1) == LUA_TSTRING) {
-              size_t len = 0;
-              const char* msg = lua_tolstring(s, baseIdx + 1, &len);
-              c->reason.assign(msg, len);
+              c->reason.assign(detail::checkedText(s, baseIdx + 1));
               } else {
               c->reason = "Blocked by recipe.can_craft";
               }
@@ -1624,13 +1570,13 @@ bool ModHost::runMigrationIfNeeded(ModRuntime& mod, uint32_t savedSchema, std::s
       }
     lua_pushnumber(s, double(c->savedSchema));
     lua_pushnumber(s, double(c->targetSchema));
-    pushPayloadTable(s, *c->input);
+    detail::pushPropertyTable(s, *c->input);
     return 3;
     };
   call.readResult = [](lua_State* s, void* ud, int baseIdx) {
     auto* c = static_cast<MigrateCtx*>(ud);
     if(lua_istable(s, baseIdx)) {
-      readPayloadTable(s, baseIdx, c->migrated);
+      detail::readPropertyTable(s, baseIdx, c->migrated);
       c->hasMigrated = true;
       }
     };

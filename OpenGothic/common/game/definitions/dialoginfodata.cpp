@@ -4,7 +4,7 @@
 namespace {
 using namespace DefinitionJson;
 constexpr std::string_view format = "gothic-dialog-infos";
-constexpr int version = 1;
+constexpr int version = 2;
 constexpr std::string_view ambientFormat = "gothic-ambient-dialog-infos";
 
 std::filesystem::path ambientSection(const std::filesystem::path& base) {
@@ -28,7 +28,7 @@ std::optional<DialogInfoData::Rows> DialogInfoData::load(const std::filesystem::
 
   const auto document = read(path);
   object(document,{"format","version","program_sha256","instances"});
-  require(string(document["format"])==format && integer(document["version"])==version &&
+  require(string(document["format"])==format && (integer(document["version"])==1 || integer(document["version"])==version) &&
           string(document["program_sha256"])==GameplayDefinitions::stockProgram && document["instances"].IsArray(),
           "dialog infos: invalid format or program in "+path.string());
 
@@ -45,10 +45,10 @@ std::optional<DialogInfoData::Rows> DialogInfoData::load(const std::filesystem::
       if(data.IsInt())
         value = integer(data);
       else if(data.IsString())
-        value = bytes(data);
+        value = displayText(data,document["version"]==1);
       else {
         require(data.IsArray() && data.Size()==3,"dialog infos: invalid lesson");
-        value = Lesson{integer(data[0]),integer(data[1]),bytes(data[2])};
+        value = Lesson{integer(data[0]),integer(data[1]),displayText(data[2],document["version"]==1)};
         }
       }
     }
@@ -67,13 +67,13 @@ void DialogInfoData::write(const std::filesystem::path& base, const Rows& rows) 
       if(const auto* number = std::get_if<int32_t>(&field.value))
         member.PushBack(Json(*number),allocator);
       else if(const auto* title = std::get_if<std::string>(&field.value))
-        member.PushBack(text(encode(*title),allocator),allocator);
+        member.PushBack(text(*title,allocator),allocator);
       else {
         const auto& lesson = std::get<Lesson>(field.value);
         Json value(rapidjson::kArrayType);
         value.PushBack(Json(lesson.talent),allocator);
         value.PushBack(Json(lesson.skill),allocator);
-        value.PushBack(text(encode(lesson.title),allocator),allocator);
+        value.PushBack(text(lesson.title,allocator),allocator);
         member.PushBack(value,allocator);
         }
       writes.PushBack(member,allocator);
@@ -100,7 +100,7 @@ std::optional<DialogInfoData::AmbientBindings> DialogInfoData::loadAmbient(const
   try {
     const auto document = read(path);
     object(document,{"format","version","program_sha256","bindings"});
-    require(string(document["format"])==ambientFormat && integer(document["version"])==version &&
+    require(string(document["format"])==ambientFormat && integer(document["version"])==1 &&
             string(document["program_sha256"])==GameplayDefinitions::stockProgram &&
             document["bindings"].IsObject(),"invalid ambient dialog format");
     AmbientBindings bindings;
@@ -127,7 +127,7 @@ void DialogInfoData::writeAmbient(const std::filesystem::path& base, const Ambie
   rapidjson::Document document(rapidjson::kObjectType);
   auto& alloc = document.GetAllocator();
   put(document,"format",text(ambientFormat,alloc),alloc);
-  put(document,"version",Json(version),alloc);
+  put(document,"version",Json(1),alloc);
   put(document,"program_sha256",text(GameplayDefinitions::stockProgram,alloc),alloc);
   Json records(rapidjson::kObjectType);
   for(const auto& [name,binding] : bindings) {

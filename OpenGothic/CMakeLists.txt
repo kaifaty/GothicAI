@@ -51,7 +51,12 @@ file(STRINGS "${nativeCatalogHeader}" nativeCatalogVersion REGEX "^inline conste
 if(NOT nativeCatalogVersion MATCHES "catalogVersion = ([1-9][0-9]*)")
   message(FATAL_ERROR "The native catalog version is missing")
 endif()
-file(GENERATE OUTPUT "$<TARGET_FILE_DIR:Gothic2Notr>/native-catalog-version.txt" CONTENT "${CMAKE_MATCH_1}\n")
+set(nativeCatalogCurrent "${CMAKE_MATCH_1}")
+file(STRINGS "${nativeCatalogHeader}" oldestCatalogVersion REGEX "^inline constexpr int oldestCatalogVersion = [1-9][0-9]*;")
+if(NOT oldestCatalogVersion MATCHES "oldestCatalogVersion = ([1-9][0-9]*)")
+  message(FATAL_ERROR "The oldest supported native catalog version is missing")
+endif()
+file(GENERATE OUTPUT "$<TARGET_FILE_DIR:Gothic2Notr>/native-catalog-version.txt" CONTENT "${nativeCatalogCurrent}\n${CMAKE_MATCH_1}\n")
 
 if(MSVC)
   add_definitions(-D_USE_MATH_DEFINES)
@@ -61,7 +66,7 @@ if(MSVC)
   # std::stable_sort of Jolt's 16-byte aligned contacts (physics/collisionworld.cpp) needs the conforming
   # aligned_storage; without this MSVC stops with C2338 instead of choosing a layout silently
   add_definitions(-D_ENABLE_EXTENDED_ALIGNED_STORAGE)
-  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /wd4800")
+  set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /utf-8 /wd4800")
 endif()
 
 if(NOT MSVC)
@@ -173,6 +178,17 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/data/cloth-vobs.csv" CLOTH_VOBS_DATA)
 configure_file(common/graphics/clothdata.h.in generated/clothdata.h @ONLY)
 target_include_directories(${PROJECT_NAME} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+
+# Gothic's bitmap fonts have empty Unicode slots. Embed the open atlas with the executable so
+# a game launched from a save directory or an installed binary can render the missing glyphs.
+set(engine_font_dir "${CMAKE_CURRENT_SOURCE_DIR}/../assets/engine-core/fonts")
+foreach(extension json png)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${engine_font_dir}/engine_font.${extension}")
+  file(READ "${engine_font_dir}/engine_font.${extension}" bytes HEX)
+  string(REGEX REPLACE "(..)" "0x\\1,\n" "font_${extension}" "${bytes}")
+endforeach()
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/enginefontdata.h" CONTENT
+  "constexpr unsigned char engineFontJson[] = {@font_json@};\nconstexpr unsigned char engineFontPng[] = {@font_png@};\n" @ONLY)
 
 # The census builder digest is generated at build time, without reconfiguring
 # after an implementation edit. Only placedcensuscache.cpp includes the header.
@@ -392,6 +408,10 @@ endif()
 target_sources(Gothic2Notr PRIVATE game/main.cpp)
 if(WIN32)
   target_sources(Gothic2Notr PRIVATE icon.rc)
+  target_link_libraries(Gothic2Notr PRIVATE shell32)
+endif()
+if(MSVC)
+  target_sources(Gothic2Notr PRIVATE cmake/utf8.manifest)
 endif()
 target_link_libraries(Gothic2Notr PRIVATE OpenGothic)
 
@@ -1188,6 +1208,8 @@ add_custom_target(check-gltf-skin
 
 # installation
 install(TARGETS Gothic2Notr DESTINATION bin)
+install(FILES "${engine_font_dir}/OFL.txt" DESTINATION share/licenses/OpenGothic/ptserif)
+install(FILES common/utils/Unicode-LICENSE.txt DESTINATION share/licenses/OpenGothic/unicode)
 install(FILES "$<TARGET_FILE_DIR:Gothic2Notr>/native-catalog-version.txt" DESTINATION bin)
 
 include(cmake/ZenKitGuard.cmake)

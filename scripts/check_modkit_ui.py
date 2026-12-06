@@ -5,8 +5,8 @@ Runs two deterministic bench passes via `scripts/bench.sh`:
   1. `modkit-crafting-ui.bench` with `mods/examples` (excluding `faulty_listener`):
      opens CraftingMenu at Harad's anvil with 4x ItMiSwordRaw, verifies 3D preview draws,
      captures `craft_ready.png`, crafts twice (`craft_after_1.png`, `craft_empty.png`),
-     asserts inventory counts (2x ember_blade, 0x itmiswordraw), and saves v58 `save_slot_7.sav`.
-  2. `modkit-save-mismatch-ui.bench` loading that v58 save with `ember_smithing` disabled:
+     asserts inventory counts (2x ember_blade, 0x itmiswordraw), and writes `save_slot_7.sav`.
+  2. `modkit-save-mismatch-ui.bench` loading that save with `ember_smithing` disabled:
      verifies the `[modkit] save mod mismatch` log and captures `save_mismatch_banner.png`.
   3. `modkit-ui-v11.bench` with `mods/examples` (excluding `faulty_listener`):
      forges & equips Ember Blade, opens `ember_combat:smith_codex` (v1.1 declarative widget tree +
@@ -85,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
     ui_v11_out = out_root / "ui-v11"
     mods_dir = ROOT / "mods/examples"
 
-    # Pass 1: CraftingMenu 3D preview + craft flow + v58 save
+    # Pass 1: CraftingMenu 3D preview + craft flow and save
     _run_bench(
         "modkit-crafting-ui",
         craft_out,
@@ -122,12 +122,12 @@ def main(argv: list[str] | None = None) -> int:
             f"Expected 3 visually distinct CraftingMenu screenshots, got digests {d1}, {d2}, {d3}"
         )
 
-    saved_v58 = craft_out / "run/save_slot_7.sav"
-    if not saved_v58.is_file():
-        raise AssertionError(f"Pass 1 did not produce v58 save: {saved_v58}")
+    saved_slot = craft_out / "run/save_slot_7.sav"
+    if not saved_slot.is_file():
+        raise AssertionError(f"Pass 1 did not produce the save: {saved_slot}")
 
     inspect_res = subprocess.run(
-        [sys.executable, str(ROOT / "scripts/gothic_mod.py"), "inspect-save", str(saved_v58)],
+        [sys.executable, str(ROOT / "scripts/gothic_mod.py"), "inspect-save", str(saved_slot)],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -135,15 +135,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     if inspect_res.returncode != 0 or "ember_smithing" not in inspect_res.stdout:
         raise AssertionError(
-            f"Saved v58 inspection failed ({inspect_res.returncode}): {inspect_res.stdout}\n{inspect_res.stderr}"
+            f"Save inspection failed ({inspect_res.returncode}): {inspect_res.stdout}\n{inspect_res.stderr}"
         )
 
-    # Pass 2: Load v58 save with ember_smithing disabled -> verify mismatch log & on-screen warning banner
+    # Pass 2: Load the save with ember_smithing disabled -> verify mismatch log & on-screen warning banner
     _run_bench(
         "modkit-save-mismatch-ui",
         mismatch_out,
         {
-            "SAVE": str(saved_v58),
+            "SAVE": str(saved_slot),
             "OPENGOTHIC_MODS": str(mods_dir),
             "OPENGOTHIC_MODS_DISABLED": "faulty_listener,ember_smithing,forge_trial,ember_combat",
         },

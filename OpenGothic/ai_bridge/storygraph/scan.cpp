@@ -3,7 +3,6 @@
 
 #include "bytecode.h"
 #include "expr.h"
-#include "textcodec.h"
 #include "vocab.h"
 
 #include "daedalus/vm.h"
@@ -126,7 +125,7 @@ int storygraph::scanDialogs(daedalus::DaedalusVm& vm, const Bytecode& code, cons
       auto* npc  = dat.find_symbol_by_index(uint32_t(info->npc));
       std::fprintf(tsv, "%s\t%s\t%d\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%u\t%zu\n",
                    self ? ident(self->name()).c_str() : "?", npc ? ident(npc->name()).c_str() : "?",
-                   info->important, info->permanent, info->trade, TextCodec::toUtf8(info->description).c_str(),
+                   info->important, info->permanent, info->trade, info->description.c_str(),
                    join(c.externals).c_str(), join(c.calls).c_str(), join(c.reads).c_str(), join(c.members).c_str(),
                    join(c.infos).c_str(), join(e.externals).c_str(), join(e.calls).c_str(), join(e.writes).c_str(),
                    e.outputs, seen.size());

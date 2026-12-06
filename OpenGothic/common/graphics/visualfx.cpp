@@ -1,8 +1,8 @@
 #include "visualfx.h"
+#include "utils/ascii.h"
 #include "gameservices.h"
 
 #include <Tempest/Log>
-#include <cctype>
 
 #include "utils/parser.h"
 
@@ -107,7 +107,7 @@ VisualFx::VisualFx(const Def::EffectBase& fx,
   secsPerDamage            = fx.secs_per_damage;
 
   for(auto& c:emTrjOriginNode)
-    c = char(std::toupper(c));
+    c = GothicText::asciiUpper(c);
 
   for(int i=0; i<int(SpellFxKey::Count); ++i) {
     if(!keyDefs[size_t(i)])

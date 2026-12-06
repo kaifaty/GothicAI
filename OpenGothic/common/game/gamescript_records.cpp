@@ -378,11 +378,12 @@ auto GameScript::loadItem(Serialize& fin, Item& owner, uint32_t& kind) -> std::s
   item->user_ptr = &owner;
   uint32_t symbol = 0;
   fin.read(symbol);
-  if(symbol>=modkit::ContentRegistry::ModItemIdBase)
+  const bool modItem = symbol>=modkit::ContentRegistry::ModItemIdBase;
+  if(modItem)
     symbol = this->owner.remapSavedItemId(symbol);
   bindPreparedItem(item,symbol);
   kind = item->symbol_index();
-  fin.readItem(*item);
+  fin.readItem(*item,modItem ? Serialize::RecordSource::Mod : Serialize::RecordSource::Gothic);
   return item;
   }
 

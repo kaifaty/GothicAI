@@ -1,5 +1,9 @@
+#include "commandline.h"
 #include "settings.h"
 #include "utils/inifile.h"
+#include "utils/utf8path.h"
+
+#include <Tempest/File>
 
 #include <cstdlib>
 #include <filesystem>
@@ -41,7 +45,9 @@ struct Changes {
 int main() {
   try {
     Fixture fixture;
-    const auto systemIni = fixture.root/"system.ini";
+    const auto game = fixture.root/u8"Игры"/u8"Götik 🙂";
+    std::filesystem::create_directories(game/"system");
+    const auto systemIni = game/"system"/u8"Дополнение.ini";
     const auto userIni = fixture.root/"user.ini";
     {
       std::ofstream system(systemIni);
@@ -53,8 +59,30 @@ int main() {
       require(bool(system) && bool(user),"write temporary ini files");
     }
 
+    {
+      const auto file = game/u8"Ёж Götik 🙂.txt";
+      const auto name = FileUtil::pathToUtf8(file);
+      const auto padded = name+"unused";
+      const auto view = std::string_view(padded).substr(0,name.size());
+      {
+        Tempest::WFile output(view);
+        require(output.write("x",1)==1,"write file through a Unicode path view");
+      }
+      require(std::filesystem::is_regular_file(file),"bounded UTF-8 view creates the intended file");
+      char byte = 0;
+      Tempest::RFile input(view);
+      require(input.read(&byte,1)==1 && byte=='x',"read file through a Unicode path view");
+    }
+
     Settings settings;
-    settings.load(systemIni.u16string(),userIni.u16string());
+    const auto gamePath = FileUtil::pathToUtf8(game);
+    const char* args[] = {"gothic-settings-test","-g",gamePath.c_str(),"-game:Дополнение.ini","--mods","Моды/Ёж"};
+    CommandLine commandLine(6,args);
+    require(commandLine.rootPath()==game.u16string()+u"/","-g preserves Unicode including supplementary characters");
+    require(commandLine.modPath()==systemIni.u16string(),"-game locates the Unicode file under the installation");
+    require(FileUtil::pathFromUtf8(commandLine.modsDir())==std::filesystem::absolute(u8"Моды/Ёж"),
+            "--mods preserves a relative Unicode path when making it absolute");
+    settings.load(commandLine.modPath(),userIni.u16string());
     // Gothic owns these refresh points: its settings handler and the start of a world tick.
     settings.onSettingsChanged.bind(&settings,&Settings::refreshPhysicsFlags);
     settings.refreshPhysicsFlags();

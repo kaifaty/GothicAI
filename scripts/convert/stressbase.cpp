@@ -1,4 +1,5 @@
 #include "stressbase.h"
+#include "utils/utf8path.h"
 #include "stressmeshes.h"
 
 #include "baseimport.h"
@@ -754,7 +755,7 @@ std::optional<int> run(const std::vector<std::string>& args) {
       return 2;
       }
     const int n = levels["--subdivide"];
-    return build(args[1],args[2],n,levels.count("--meshes")!=0 ? levels["--meshes"] : n,
+    return build(FileUtil::pathFromUtf8(args[1]),FileUtil::pathFromUtf8(args[2]),n,levels.count("--meshes")!=0 ? levels["--meshes"] : n,
                  buildCollisionMesh,buildFarTiles);
     }
   if(args[0]=="verify-stress-base") {
@@ -762,7 +763,7 @@ std::optional<int> run(const std::vector<std::string>& args) {
       std::cerr << "usage:\n" << usage;
       return 2;
       }
-    return verify(args[1],args[2]);
+    return verify(FileUtil::pathFromUtf8(args[1]),FileUtil::pathFromUtf8(args[2]));
     }
   return std::nullopt;
   }

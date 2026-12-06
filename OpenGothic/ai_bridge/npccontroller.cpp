@@ -4,7 +4,6 @@
 #include <Tempest/Log>
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -13,6 +12,7 @@
 #include "game/inventory.h"
 #include "modkit/contentregistry.h"
 #include "modkit/itemprops.h"
+#include "utils/ascii.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "physics/dynamicworld.h"
@@ -28,7 +28,6 @@
 #include "npcchests.h"
 #include "npcfind.h"
 #include "npcview.h"
-#include "textcodec.h"
 
 namespace {
 
@@ -56,7 +55,7 @@ constexpr uint64_t StateStartMs     = 3000;  // fight/flee: the script state mus
 std::string upper(std::string_view s) {
   std::string r(s);
   for(auto& c:r)
-    c = char(std::toupper(static_cast<unsigned char>(c)));
+    c = GothicText::asciiUpper(c);
   return r;
   }
 
@@ -216,7 +215,7 @@ bool NpcController::attach(World& world, std::string_view symbolName, std::strin
 
   emit(JsonWriter("attached")
          .str("npc",symbol)
-         .str("name",TextCodec::toUtf8(npc->displayName()))
+         .str("name",npc->displayName())
          .finish());
   emitSnapshot(world,npcs.back());
   return true;
@@ -863,7 +862,7 @@ bool NpcController::giveItem(World& world, Controlled& c, const Action& a, std::
 
   if(target->isPlayer()) {
     std::string msg = name + ": ";
-    msg += count==1 ? scriptString(world,"PRINT_ITEMERHALTEN","\xef\xf0\xe5\xe4\xec\xe5\xf2 \xef\xee\xeb\xf3\xf7\xe5\xed")
+    msg += count==1 ? scriptString(world,"PRINT_ITEMERHALTEN","предмет получен")
                     : std::to_string(count) + " " + scriptString(world,"PRINT_ITEMSERHALTEN","items");
     Gothic::inst().onPrint(msg);
     }
@@ -1132,7 +1131,7 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
 
   j.object("npc")
      .str("id",symbol)
-     .str("name",TextCodec::toUtf8(npc.displayName()));
+     .str("name",npc.displayName());
   writePos(j,"pos",pos);
   j.num("rot",double(npc.rotation()))
    .integer("hp",npc.attribute(ATR_HITPOINTS))
@@ -1192,7 +1191,7 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
   for(auto it = npc.inventory().iterator(Inventory::T_Inventory); it.isValid() && n<InventoryLimit; ++it, ++n) {
     j.object()
        .str("item",itemSymbol(world,it->clsId()))
-       .str("name",TextCodec::toUtf8(it->displayName()))
+       .str("name",it->displayName())
        .integer("count",int64_t(it.count()))
        .integer("value",it->cost())
        .boolean("equipped",it.isEquipped());
@@ -1208,11 +1207,11 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
     auto& inv = const_cast<Inventory&>(pl->inventory());
     auto  equipment = [&](std::string_view key, Item* it) {
       if(it!=nullptr)
-        j.str(key,TextCodec::toUtf8(it->displayName())); else
+        j.str(key,it->displayName()); else
         j.null(key);
       };
     j.object("player")
-       .str("name",TextCodec::toUtf8(pl->displayName()))
+       .str("name",pl->displayName())
        .str("animations",pl->animNames())
        .boolean("kneeling",pl->isPlayerKneeling());
     writePos(j,"pos",pl->position());
@@ -1244,7 +1243,7 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
         ++mn;
         j.object()
            .str("item",itemSymbol(world,it->clsId()))
-           .str("name",TextCodec::toUtf8(it->displayName()))
+           .str("name",it->displayName())
            .integer("count",int64_t(it.count()))
            .boolean("equipped",it.isEquipped());
         writeModMeta(*it);
@@ -1268,7 +1267,7 @@ void NpcController::emitSnapshot(World& world, Npc& npc, std::string_view symbol
   for(auto& o:near) {
     j.object()
        .str("id",npcId(world,*o.npc))
-       .str("name",TextCodec::toUtf8(o.npc->displayName()))
+       .str("name",o.npc->displayName())
        .num("distance",double(o.dist))
        .integer("guild",int64_t(o.npc->guild()))
        .boolean("dead",o.npc->isDead())

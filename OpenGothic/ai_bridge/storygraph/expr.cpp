@@ -1,11 +1,11 @@
 #include "expr.h"
+#include "utils/ascii.h"
+#include "utils/utf8.h"
 
-#include "textcodec.h"
 #include "vocab.h"
 
 #include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <set>
 
 using namespace storygraph;
@@ -29,7 +29,7 @@ static ExprP make(Expr&& e) {
     case Expr::Sym:     k = "y:" + e.name; break;
     case Expr::Param:   k = "p:" + std::to_string(e.index); break;
     case Expr::Local:   k = "l:" + e.name; break;
-    case Expr::Call:    k = "c:" + e.name; break;
+    case Expr::Call:    k = (e.datOutputKey ? "c/dat:" : "c:") + e.name; break;
     case Expr::Fn:      k = "F:" + e.name; break;
     case Expr::Op:      k = "o:" + e.name; break;
     case Expr::Cases:   k = "k:"; break;
@@ -75,7 +75,7 @@ bool Expr::isBool() const {
   return false;
   }
 
-std::string storygraph::ident(const std::string& name) {
+std::string storygraph::ident(std::string_view name) {
   std::string r;
   for(char ch : name) {
     auto c = uint8_t(ch);
@@ -89,9 +89,30 @@ std::string storygraph::ident(const std::string& name) {
   return r;
   }
 
+std::string storygraph::datResourceKey(std::string_view utf8) {
+  if(!GothicText::valid(utf8))
+    throw std::invalid_argument("invalid UTF-8 in a DAT resource key");
+  std::string bytes;
+  bytes.reserve(utf8.size());
+  for(size_t i=0; i<utf8.size();) {
+    const auto cp = GothicText::next(utf8,i);
+    if(cp<0x80) {
+      bytes.push_back(char(cp));
+      continue;
+      }
+    uint16_t byte = 0x80;
+    while(byte<=0xff && GothicText::windows1251Codepoint(uint8_t(byte))!=cp)
+      ++byte;
+    if(byte>0xff)
+      throw std::invalid_argument("character outside Windows-1251 in a DAT resource key");
+    bytes.push_back(char(byte));
+    }
+  return bytes;
+  }
+
 static std::string lower(std::string s) {
   for(auto& c : s)
-    c = char(std::tolower(uint8_t(c)));
+    c = GothicText::asciiLower(c);
   return s;
   }
 
@@ -111,12 +132,12 @@ std::string Expr::str() const {
     case Int:
       return name.empty() ? std::to_string(value) : ident(name);
     case Str:
-      return "\"" + TextCodec::toUtf8(text) + "\"";
+      return "\"" + text + "\"";
     case Var:
       return ident(name) + (index>=0 ? "[" + std::to_string(index) + "]" : "");
     case Field: {
       std::string idx = index<0 ? "" : "[" + (text.empty() ? std::to_string(index) : ident(text)) + "]";
-      return args[0]->str() + "." + lower(name) + idx;
+      return args[0]->str() + "." + ident(lower(name)) + idx;
       }
     case Inst:
       return (name=="SELF" || name=="OTHER" || name=="HERO") ? lower(name) : ident(name);
@@ -196,7 +217,14 @@ ExprP ex::param(int32_t i) {
   return make(std::move(e));
   }
 
-ExprP ex::call(std::string name, std::vector<ExprP> args) { return make(Expr::Call, std::move(name), std::move(args)); }
+ExprP ex::call(std::string name, std::vector<ExprP> args, bool datOutputKey) {
+  Expr e;
+  e.kind = Expr::Call;
+  e.name = std::move(name);
+  e.args = std::move(args);
+  e.datOutputKey = datOutputKey;
+  return make(std::move(e));
+  }
 ExprP ex::fn  (std::string name, std::vector<ExprP> args) { return make(Expr::Fn,   std::move(name), std::move(args)); }
 ExprP ex::cases(std::vector<ExprP> gv)                    { return make(Expr::Cases, {}, std::move(gv)); }
 

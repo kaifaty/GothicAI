@@ -32,6 +32,7 @@ class ModPanelMenu : public Tempest::Widget {
       }
     void onWorldChanged();
     bool isActive() const { return active; }
+    bool isEditingText() const { return !editingInputId.empty(); }
     const std::string& activePanelId() const { return currentSpec.id; }
     bool hasPreview() const { return hasItemPreview; }
     void tick(uint64_t dt);
@@ -43,6 +44,7 @@ class ModPanelMenu : public Tempest::Widget {
     uint32_t    previewDrawCount() const { return previewDraws; }
     std::string statusSummary() const;
 
+    void textInputEvent (Tempest::TextInputEvent& e) override;
     void keyDownEvent   (Tempest::KeyEvent&   e) override;
     void keyRepeatEvent (Tempest::KeyEvent&   e) override;
     void keyUpEvent     (Tempest::KeyEvent&   e) override;

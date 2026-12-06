@@ -388,7 +388,7 @@ def test_native_ou_metadata_and_overrides_preserve_the_graph(ready_base, tmp_pat
     exported = json.loads(result.stdout)
     source = index["sources"][index["server"]["ou_py"]]
     record = ready_base.path / "outputunits" / f"{source['record']}.json"
-    assert exported["format"] == "gothic-ou-messages" and exported["version"] == 1
+    assert exported["format"] == "gothic-ou-messages" and exported["version"] == 2
     assert exported["source"] == {"path": source["path"], "sha256": source["sha256"]}
     assert exported["source"] == {
         "path": provenance["ou_py"]["path"], "sha256": provenance["ou_py"]["sha256"]

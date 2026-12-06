@@ -65,8 +65,8 @@ def tree(tmp_path):
         write(root, relative, "#!/usr/bin/env bash\n")
         (root / relative).chmod(0o755)
     for relative in ("START_HERE.linux.ru.md", "LICENSE", "scripts/linux/common.sh", "OpenGothic/LICENSE",
-                     "OpenGothic/lib/VENDORED.md", "OpenGothic/lib/ZenKit/LICENSE",
-                     "OpenGothic/build/_deps/ixwebsocket-src/LICENSE.txt"):
+                     "OpenGothic/lib/VENDORED.md", "OpenGothic/lib/ZenKit/LICENSE", "assets/engine-core/fonts/OFL.txt",
+                     "OpenGothic/common/utils/Unicode-LICENSE.txt", "OpenGothic/build/_deps/ixwebsocket-src/LICENSE.txt"):
         write(root, relative)
     for project in ("launcher/core", "server", "asr-service", "tts-service", "libs/chatgpt-auth"):
         for relative in ("pyproject.toml", "uv.lock", ".python-version", "src/pkg/__init__.py"):
@@ -120,6 +120,8 @@ def test_packs_the_game_with_its_manifest_and_checksums(tree):
     assert members[engine + "Gothic2Notr"].mode & 0o111
     assert members["GothicAI-test/tools/uv/uv"].mode & 0o111
     assert "GothicAI-test/licenses/ixwebsocket/LICENSE.txt" in members
+    assert "GothicAI-test/licenses/ptserif/OFL.txt" in members
+    assert "GothicAI-test/licenses/unicode/Unicode-LICENSE.txt" in members
     assert not [name for name in members if "/tests/" in name or name.endswith(".pyc")]
     manifest = json.loads((dist / "GothicAI-test.manifest.json").read_text(encoding="utf-8"))
     assert {entry["path"] for entry in manifest["files"]} == {

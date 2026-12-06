@@ -181,7 +181,7 @@ async def test_kill_task_paid_when_he_comes_back():
         await _until(lambda: any(m["type"] == "deal_show" for m in fake.deals))
         shown = [m for m in fake.deals if m["type"] == "deal_show"][-1]
         assert [t["text"] for t in shown["hero_gives"]] == [
-            "Поручение: убить: волки x2",
+            "Поручение: убить: волки ×2",
             "Срок: до конца дня 5",
         ]
         assert [t["text"] for t in shown["npc_gives"]] == ["За поручение: Страх", "За поручение: опыт +500"]

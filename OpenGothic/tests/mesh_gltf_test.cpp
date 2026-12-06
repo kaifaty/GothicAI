@@ -3043,6 +3043,9 @@ void maskBc1Policy(const Fixture& fixture) {
     require(&red!=&font && red.textSize("A B")==font.textSize("A B") &&
             &unscaled!=&font && unscaled.textSize("A B")==Tempest::Size(29,17),
             "font cache keys must retain both type and exact scale");
+    require(unscaled.textSize("Ł").w>0 && unscaled.textSize("Ł")!=unscaled.textSize("🙂") &&
+            font.textSize("Ł")==red.textSize("Ł"),
+            "a stock font must draw the embedded Polish glyph with the selected scale across tints");
     const auto& hi=Resources::font("ORIGINAL.extra.tga",Resources::FontType::Hi,1.f);
     require(hi.textSize(1,"A B")==Tempest::Size(3,50) && hi.textSize("A B")==Tempest::Size(9,25),
             "Hi requests must use their own native metrics and atlas");

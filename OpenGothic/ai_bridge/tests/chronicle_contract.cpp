@@ -1,5 +1,4 @@
 #include "chronicledata.h"
-#include "textcodec.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -21,7 +20,7 @@ int main() {
 
   const auto data = parseChronicle(R"({
     "type":"chronicle", "req":"chronicle:1",
-    "fate":[{"id":"hero-1","title":"Твоё слово","text":"Герой сдержал обещание.",
+    "fate":[{"id":"hero-1","title":"Твоё слово — «Łódź» 🦊","text":"Герой сдержал обещание.",
              "category":"mercy","chapter":3,"day":12,"engraving":"/tmp/летопись/engraving.jpg",
              "icon":"/tmp/летопись/icon.png","epilogue":"Позже его узнали в городе."}],
     "others":[
@@ -39,14 +38,14 @@ int main() {
   require(data.fate.size()==1,"current fate is parsed");
   const auto& feat = data.fate[0];
   require(feat.id=="hero-1" && feat.category=="mercy","feat identity and category are preserved");
-  require(feat.title==std::string("\xD2\xE2\xEE\xE5 \xF1\xEB\xEE\xE2\xEE"),
-          "Cyrillic title uses Windows-1251 and the game's yo fallback");
-  require(TextCodec::toUtf8(feat.text)=="Герой сдержал обещание.","Cyrillic text uses the game codepage");
+  require(feat.title=="Твоё слово — «Łódź» 🦊",
+          "the title retains typography and non-Windows-1251 characters");
+  require(feat.text=="Герой сдержал обещание.","Cyrillic text retains UTF-8");
   require(feat.chapter==3 && feat.day==12,"feat chapter and day are parsed");
   require(feat.engraving=="/tmp/летопись/engraving.jpg" && feat.icon=="/tmp/летопись/icon.png",
           "asset paths retain their UTF-8 bytes");
-  require(TextCodec::toUtf8(feat.epilogue)=="Позже его узнали в городе.",
-          "shown epilogue is converted to the game codepage");
+  require(feat.epilogue=="Позже его узнали в городе.",
+          "shown epilogue retains UTF-8");
   require(data.others.size()==2,"both forks are parsed");
   require(data.others[0].chapter==2 && data.others[0].day==7 &&
           data.others[1].chapter==1 && data.others[1].day==2,"fork dates retain server order");
@@ -54,16 +53,16 @@ int main() {
   require(data.others[0].feats[0].id=="other-1" && data.others[0].feats[1].id=="other-2" &&
           data.others[1].feats[0].id=="early","entry order is preserved");
   require(data.others[0].feats[0].epilogue.empty(),"an unshown epilogue remains empty");
-  require(TextCodec::toUtf8(data.others[0].feats[1].epilogue)=="О нем заговорили.",
-          "other fates receive converted epilogues");
+  require(data.others[0].feats[1].epilogue=="О нём заговорили.",
+          "other fates retain their original epilogues");
   require(data.others[0].feats[0].engraving.empty() && data.others[0].feats[0].icon.empty(),
           "missing pictures remain empty");
   require(data.others[0].ends.size()==1 && data.others[1].ends.empty(),
           "endings stay in their fork and a missing list remains empty");
   const auto& end = data.others[0].ends[0];
   require(end.kind=="death" && end.chapter==3 && end.day==11,"ending kind and date are parsed");
-  require(TextCodec::toUtf8(end.title)=="Нес слово" && TextCodec::toUtf8(end.text)=="Герой пал в бою." &&
-          TextCodec::toUtf8(end.name)=="Петр","ending display text uses the game codepage");
+  require(end.title=="Нёс слово" && end.text=="Герой пал в бою." &&
+          end.name=="Пётр","ending display text retains UTF-8");
 
   const auto emptyCard = parseFateCard(R"({"type":"fate_card","req":"empty"})");
   require(!emptyCard.off && emptyCard.title.empty() && emptyCard.text.empty() && emptyCard.feats.empty(),
@@ -74,26 +73,26 @@ int main() {
           "disabled card is parsed");
 
   const auto card = parseFateCard(R"({
-    "type":"fate_card","req":"fate_card:1","title":"Твое слово","text":"Герой прошёл свой путь.",
+    "type":"fate_card","req":"fate_card:1","title":"Твоё слово — «Łódź» 🦊","text":"Герой прошёл свой путь.",
     "chapter":6,"day":42,"count":7,"feats":[
-      {"id":"first","title":"Твоё слово","text":"Герой сдержал обещание.","category":"word",
+      {"id":"first","title":"Твоё слово — «Łódź» 🦊","text":"Герой сдержал обещание.","category":"word",
        "chapter":2,"day":3,"engraving":"/tmp/летопись/engraving.jpg","icon":"/tmp/летопись/icon.png",
        "epilogue":"Позже его узнали в городе."},
       {"id":"second","title":"Второй шаг","text":"Он продолжил путь.","category":"survival",
        "chapter":3,"day":15,"engraving":"","icon":"","epilogue":""},
       {"id":"third","title":"Последний шаг","text":"Он покинул эти земли.","category":"oath",
        "chapter":6,"day":42,"engraving":"","icon":"","epilogue":""}]})");
-  require(!card.off && card.title==std::string("\xD2\xE2\xEE\xE5 \xF1\xEB\xEE\xE2\xEE"),
-          "card title uses Windows-1251");
-  require(TextCodec::toUtf8(card.text)=="Герой прошел свой путь.","card text uses the game codepage");
+  require(!card.off && card.title=="Твоё слово — «Łódź» 🦊",
+          "card title retains UTF-8");
+  require(card.text=="Герой прошёл свой путь.","card text retains UTF-8");
   require(card.chapter==6 && card.day==42 && card.count==7,"card dates and full feat count are parsed");
   require(card.feats.size()==3,"three best feats are parsed");
   require(card.feats[0].id=="first" && card.feats[1].id=="second" && card.feats[2].id=="third",
           "best feats retain chronicle order");
-  require(card.feats[0].title==std::string("\xD2\xE2\xEE\xE5 \xF1\xEB\xEE\xE2\xEE") &&
-          TextCodec::toUtf8(card.feats[0].text)=="Герой сдержал обещание." &&
-          TextCodec::toUtf8(card.feats[0].epilogue)=="Позже его узнали в городе.",
-          "best feat display text uses the game codepage");
+  require(card.feats[0].title=="Твоё слово — «Łódź» 🦊" &&
+          card.feats[0].text=="Герой сдержал обещание." &&
+          card.feats[0].epilogue=="Позже его узнали в городе.",
+          "best feat display text retains UTF-8");
   require(card.feats[0].engraving=="/tmp/летопись/engraving.jpg" &&
           card.feats[0].icon=="/tmp/летопись/icon.png","best feat paths retain UTF-8");
   require(card.feats[1].engraving.empty() && card.feats[1].icon.empty() && card.feats[1].epilogue.empty(),

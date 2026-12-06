@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING, Any
 from . import triggers
 from .chronicle import Chronicle, Fact
 from .game import GameError, GameLink
+from .gamedata import script_symbol
 from .gamedata.storygraph import QUEST_STATES, Expr, StoryGraph
 from .journal import Journal
 from .llm import Tool, ToolCall
@@ -268,7 +269,7 @@ def _requirement(condition: dict[str, Any]) -> Expr:
         case "quest":
             return _quest_state(condition["quest"], condition["state"])
         case "knows":
-            return ["call", "NPC_KNOWSINFO", ["inst", "HERO"], ["sym", condition["node"].upper()]]
+            return ["call", "NPC_KNOWSINFO", ["inst", "HERO"], ["sym", script_symbol(condition["node"])]]
         case "chapter":
             return [">=", ["var", "KAPITEL"], _int(condition["chapter"])]
     raise ValueError(f"unknown requirement: {condition!r}")
@@ -574,7 +575,7 @@ def _vanilla(condition: dict[str, Any], ground: Ground) -> list[str]:
             if now in (LOG_SUCCESS, LOG_FAILED, LOG_OBSOLETE) and now != VANILLA_STATES[state]:
                 return [f"квест {quest} уже закрыт ({QUEST_STATES[now]}): состояние {state} недостижимо"]
         case "knows":
-            node = str(condition.get("node", "")).upper()
+            node = script_symbol(str(condition.get("node", "")))
             dialog = story.graph.nodes.get(node)
             if dialog is None:
                 return [f"нет ванильного диалога {node} в графе"]

@@ -1,5 +1,7 @@
 #include "linelibrary.h"
 
+#include "utils/utf8.h"
+
 #include <algorithm>
 #include <cstring>
 
@@ -36,7 +38,7 @@ uint32_t LineLibrary::wavDuration(const std::vector<uint8_t>& wav) {
 
 uint32_t LineLibrary::durationFor(std::string_view text) {
   // ~15 characters per second of reading, plus a breath
-  const auto t = 800 + 65*uint32_t(text.size());
+  const auto t = 800 + 65*uint32_t(GothicText::count(text));
   return std::clamp<uint32_t>(t, 1500, 12000);
   }
 

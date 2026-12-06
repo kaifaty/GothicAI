@@ -1,4 +1,5 @@
 #include "gothic.h"
+#include "utils/ascii.h"
 #include "settings.h"
 #include "loadprobe.h"
 
@@ -168,7 +169,8 @@ Gothic::Gothic() {
     Resources::setExtraContentDirs({});
     }
 
-  Resources::loadBase({.projectedOnly=true,.catalogVersion=NativeBaseCatalog::catalogVersion});
+  Resources::loadBase({.projectedOnly=true,.catalogVersion=NativeBaseCatalog::catalogVersion,
+                       .oldestCatalogVersion=NativeBaseCatalog::oldestCatalogVersion});
 
   Settings::inst().onSettingsChanged.bind(this,&Gothic::setupSettings);
   setupSettings();
@@ -1022,7 +1024,7 @@ void Gothic::doc_setlevel(int handle, std::string_view level) {
     str = str.substr(bg+1);
 
   for(auto& i:str)
-    i = char(std::tolower(i));
+    i = GothicText::asciiLower(i);
 
   if(auto w = world()) {
     doc->showPlayer = (w->name()==str);

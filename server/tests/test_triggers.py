@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 from gothic_ai import triggers
 from gothic_ai.chronicle import Chronicle
 from gothic_ai.memory import MemoryStore
@@ -80,6 +82,13 @@ def test_the_validator_takes_a_trigger(graph):  # noqa: F811
     # the dialog event names a dialog there is
     talk = triggers.trigger("DIR_Q1_TOLD", triggers.DIALOG, [], npc=HILDA, node="DIR_NOWHERE")
     assert why(talk) == ["нет такого диалога: DIR_NOWHERE"]
+    # Stock DAT identifiers carry bytes through U+00xx. Uppercasing ß as SS would lose the dialog.
+    stock = "DIA_ADDON_SATURAS_HALLO_WEIßTDU"
+    graph.nodes[stock] = replace(graph.node("DIA_HILDA_HALLO"), id=stock)
+    mixed = "dia_addon_saturas_hallo_weißtdu"
+    assert graph.node(mixed).id == stock
+    heard = triggers.trigger("DIR_Q1_TOLD", triggers.DIALOG, [], node=mixed)
+    assert heard["node"] == stock and why(heard) == []
 
 
 async def test_the_chronicle_hears_a_trigger_fire():

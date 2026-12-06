@@ -29,6 +29,10 @@
 #include <cstdlib>
 #include <string_view>
 
+#ifdef _WIN32
+#include "utils/windowsargs.h"
+#endif
+
 std::string_view selectDevice(const Tempest::AbstractGraphicsApi& api) {
   auto d = api.devices();
 
@@ -93,6 +97,16 @@ static void setupPipelineCache() {
   }
 
 int main(int argc,const char** argv) {
+#ifdef _WIN32
+  const auto arguments=FileUtil::windowsArguments();
+  argc=int(arguments.size());
+  std::vector<const char*> pointers;
+  pointers.reserve(arguments.size()+1);
+  for(const auto& argument:arguments)
+    pointers.push_back(argument.c_str());
+  pointers.push_back(nullptr);
+  argv=pointers.data();
+#endif
   TestBench::install();
   try {
     static Tempest::WFile logFile("log.txt");

@@ -3,7 +3,6 @@
 #include <Tempest/Log>
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -15,12 +14,14 @@
 #include "game/bodycontroller.h"
 #include "game/inventory.h"
 #include "physics/dynamicworld.h"
+#include "utils/ascii.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
 
 #include "chesttake.h"
+#include "exprjson.h"
 #include "jsonread.h"
 #include "jsonwriter.h"
 #include "knockout.h"
@@ -29,7 +30,6 @@
 #include "npcsteal.h"
 #include "npcview.h"
 #include "storyeffects.h"
-#include "textcodec.h"
 
 using namespace Tempest;
 
@@ -41,7 +41,7 @@ constexpr uint64_t ReportMs = 1000;  // how often tags are reported
 std::string upper(std::string_view s) {
   std::string r(s);
   for(auto& c:r)
-    c = char(std::toupper(static_cast<unsigned char>(c)));
+    c = GothicText::asciiUpper(c);
   return r;
   }
 
@@ -377,7 +377,7 @@ std::string StoryWorld::nearby(World& world, const rapidjson::Value& msg) {
     if(d>radius)
       continue;
     auto sym  = symbolOf(world,*n);
-    auto name = TextCodec::toUtf8(n->displayName());
+    auto name = n->displayName();
     w.StartObject();
     w.Key("npc");      w.String(sym.data(),rapidjson::SizeType(sym.size()));
     w.Key("name");     w.String(name.data(),rapidjson::SizeType(name.size()));
@@ -400,7 +400,8 @@ std::string StoryWorld::state(World& world, const rapidjson::Value& msg) {
   w.Key("vars");
   w.StartObject();
   eachString(msg,"vars",[&](const std::string& name) {
-    if(const auto value = script.globalIntSymbol(name)) {
+    const auto symbol = name.starts_with(OwnSymbols::Prefix) ? name : storygraph::symbolName(name);
+    if(const auto value = script.globalIntSymbol(symbol)) {
       key(name);
       w.Int(*value);
       }
@@ -417,7 +418,7 @@ std::string StoryWorld::state(World& world, const rapidjson::Value& msg) {
     w.Key("state");
     w.String(n==nullptr ? "absent" : n->isDead() ? "dead" : "alive");
     if(n!=nullptr) {
-      auto display = TextCodec::toUtf8(n->displayName());
+      auto display = n->displayName();
       w.Key("name");
       w.String(display.data(),rapidjson::SizeType(display.size()));
       // v48: authoritative positions for a batch of far NPCs, without running their bodies.
@@ -440,7 +441,7 @@ std::string StoryWorld::state(World& world, const rapidjson::Value& msg) {
   w.StartObject();
   if(pl!=nullptr) {
     eachString(msg,"knows",[&](const std::string& name) {
-      if(const auto known = script.queryNpcKnowsInfo(*pl,name)) {
+      if(const auto known = script.queryNpcKnowsInfo(*pl,storygraph::symbolName(name))) {
         key(name);
         w.Bool(*known);
         }
@@ -451,7 +452,8 @@ std::string StoryWorld::state(World& world, const rapidjson::Value& msg) {
   w.Key("symbols");
   w.StartObject();
   eachString(msg,"symbols",[&](const std::string& name) {
-    if(const auto kind = script.storySymbolKind(name)) {
+    const auto symbol = name.starts_with(OwnSymbols::Prefix) ? name : storygraph::symbolName(name);
+    if(const auto kind = script.storySymbolKind(symbol)) {
       key(name);
       const auto label = symbolKindName(*kind);
       w.String(label.data(),rapidjson::SizeType(label.size()));
@@ -467,9 +469,8 @@ std::string StoryWorld::state(World& world, const rapidjson::Value& msg) {
     if(!id)
       return;
     if(const auto display = script.itemNameForQuery(*id)) {
-      const auto text = TextCodec::toUtf8(*display);
       key(name);
-      w.String(text.data(),rapidjson::SizeType(text.size()));
+      w.String(display->data(),rapidjson::SizeType(display->size()));
       }
     if(const auto val = script.itemValueForQuery(*id))
       itemValues.emplace_back(name,*val);
@@ -510,7 +511,7 @@ std::string StoryWorld::people(World& world) {
     if(n==nullptr || n->isPlayer() || n->isDead() || n->isMonster())
       continue;
     auto sym  = symbolOf(world,*n);
-    auto name = TextCodec::toUtf8(n->displayName());
+    auto name = n->displayName();
     w.StartObject();
     w.Key("npc");   str(sym);
     w.Key("name");  str(name);
@@ -563,7 +564,7 @@ void StoryWorld::tick(World& world) {
         // whoever the hero killed, person or creature (v17): an npc's contract may count it. One of his
         // companions killed counts too (v30), as the scripts give him the experience for it (ZS_Dead)
         JsonWriter k("hero_kill");
-        k.str("npc",symbolOf(world,*n)).str("name",TextCodec::toUtf8(n->displayName()))
+        k.str("npc",symbolOf(world,*n)).str("name",n->displayName())
          .integer("guild",int64_t(n->guild())).boolean("monster",n->isMonster());
         send(k.finish());
         }
@@ -574,7 +575,7 @@ void StoryWorld::tick(World& world) {
         if(std::find(list.begin(),list.end(),n)!=list.end())
           tag = t;
       JsonWriter j("npc_died");
-      j.str("npc",symbolOf(world,*n)).str("name",TextCodec::toUtf8(n->displayName()));
+      j.str("npc",symbolOf(world,*n)).str("name",n->displayName());
       if(!tag.empty())
         j.str("tag",tag);
       j.str("killer",by==nullptr ? std::string() : by->isPlayer() ? std::string("PLAYER") : symbolOf(world,*by));

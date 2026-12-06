@@ -10,10 +10,9 @@
 #include <vector>
 
 #include "utils/gthfont.h"
+#include "utils/utf8.h"
 #include "gothic.h"
 #include "resources.h"
-
-#include "textcodec.h"
 
 using namespace Tempest;
 
@@ -46,7 +45,7 @@ std::string fitTail(const GthFont& font, std::string text, int width) {
     return text;
   while(!text.empty() && font.textSize("..."+text).w>width) {
     const size_t sp = text.find(' ',1);
-    text.erase(0,sp==std::string::npos ? 1 : sp);
+    text.erase(0,sp==std::string::npos ? GothicText::nextGrapheme(text,0) : sp);
     }
   return "..."+text;
   }
@@ -84,11 +83,50 @@ void ChatOverlay::setPartial(std::string text) {
   update();
   }
 
-void ChatOverlay::pttPress(char pendingChar) {
+void ChatOverlay::insertText(std::string_view text) {
+  size_t remaining = MaxInput-GothicText::count(input);
+  size_t end = 0;
+  while(end<text.size()) {
+    const size_t next = GothicText::nextGrapheme(text,end);
+    const size_t length = GothicText::count(text.substr(end,next-end));
+    if(length>remaining)
+      break;
+    remaining -= length;
+    end = next;
+    }
+  if(end==0)
+    return;
+  input.insert(cursor,text.substr(0,end));
+  cursor += end;
+  snapCursor();
+  }
+
+void ChatOverlay::snapCursor() {
+  // Insertion and deletion can both join clusters on either side of the edit.
+  if(cursor>0 && cursor<input.size())
+    cursor = GothicText::nextGrapheme(input,GothicText::prevGrapheme(input,cursor));
+  }
+
+void ChatOverlay::textInputEvent(TextInputEvent& e) {
+  if(!active) {
+    if(tDown) e.accept(); else e.ignore();
+    return;
+    }
+  e.accept();
+  if(tDown) {
+    if(!recording)
+      tPendingText += e.text;
+    return;
+    }
+  insertText(e.text);
+  update();
+  }
+
+void ChatOverlay::pttPress() {
   partial.clear();
   tDown        = true;
   tDownAt      = Application::tickCount();
-  tPendingChar = pendingChar;
+  tPendingText.clear();
   if(onPttStart)
     onPttStart();
   }
@@ -97,7 +135,7 @@ void ChatOverlay::pttRelease() {
   if(!tDown)
     return;
   const bool spoke = recording;
-  const char typed = tPendingChar;
+  const auto typed = std::move(tPendingText);
   pttReset();
   if(spoke) {
     if(onPttStop)
@@ -111,17 +149,14 @@ void ChatOverlay::pttRelease() {
     openInput();  // a short tap: type instead of speaking
     return;
     }
-  if(typed!='\0' && input.size()<MaxInput) {
-    input.insert(cursor,1,typed);
-    ++cursor;
-    }
+  insertText(typed);
   update();
   }
 
 void ChatOverlay::pttReset() {
   tDown        = false;
   recording    = false;
-  tPendingChar = '\0';
+  tPendingText.clear();
   }
 
 void ChatOverlay::addLine(std::string speaker, std::string text, uint32_t showMs) {
@@ -285,7 +320,7 @@ void ChatOverlay::paintEvent(PaintEvent& e) {
   }
 
 static uint64_t featShowMs(const std::string& text) {
-  return std::min(FeatMaxMs, FeatBaseMs + FeatPerCharMs*text.size()) + FeatFadeInMs + FeatFadeOutMs;
+  return std::min(FeatMaxMs, FeatBaseMs + FeatPerCharMs*GothicText::count(text)) + FeatFadeInMs + FeatFadeOutMs;
   }
 
 void ChatOverlay::showFeat(std::string title, std::string text, std::string icon) {
@@ -410,14 +445,14 @@ void ChatOverlay::paintDeal(Painter& p) {
   const int      thin  = std::max(1,int(scale+0.5f));
   const Color    inkCl = Color(0.22f,0.13f,0.05f,0.9f);
 
-  static const std::string title   = TextCodec::fromUtf8("Сделка");
-  static const std::string gives   = TextCodec::fromUtf8(" дает");
-  static const std::string youGive = TextCodec::fromUtf8("Ты даешь");
-  static const std::string nothing = TextCodec::fromUtf8("ничего");
-  static const std::string accept  = TextCodec::fromUtf8("Принять");
-  static const std::string decline = TextCodec::fromUtf8("Отказаться");
-  static const std::string lacking = TextCodec::fromUtf8("не хватает");
-  static const std::string waiting = TextCodec::fromUtf8("Ждем ответа...");
+  static const std::string title   = "Сделка";
+  static const std::string gives   = " дает";
+  static const std::string youGive = "Ты даешь";
+  static const std::string nothing = "ничего";
+  static const std::string accept  = "Принять";
+  static const std::string decline = "Отказаться";
+  static const std::string lacking = "не хватает";
+  static const std::string waiting = "Ждем ответа...";
 
   const bool  missing = std::any_of(deal.heroGives.begin(),deal.heroGives.end(),[](const DealLine& l){
     return l.missing;
@@ -551,13 +586,13 @@ void ChatOverlay::paintChat(Painter& p) {
     }
 
   if(recording) {
-    static const std::string label = TextCodec::fromUtf8("Запись: ");
-    static const std::string speak = TextCodec::fromUtf8("говорите... отпустите T, чтобы сказать");
+    static const std::string label = "Запись: ";
+    static const std::string speak = "говорите... отпустите T, чтобы сказать";
     rec.drawText(p,x0+pad,y+lineH,label+fitTail(rec,partial.empty() ? speak : partial,textW-rec.textSize(label).w));
     y += lineH;
     }
   else if(!partial.empty()) {
-    static const std::string label = TextCodec::fromUtf8("Распознаю: ");
+    static const std::string label = "Распознаю: ";
     hint.drawText(p,x0+pad,y+lineH,label+fitTail(hint,partial,textW-hint.textSize(label).w));
     y += lineH;
     }
@@ -584,7 +619,7 @@ void ChatOverlay::keyDownEvent(KeyEvent& e) {
     if(plainT && (tDown || (canSpeak && canSpeak()))) {
       e.accept();
       if(!tDown)
-        pttPress('\0');  // held, it is push-to-talk right away; a short tap opens the input line
+        pttPress();  // held, it is push-to-talk right away; a short tap opens the input line
       return;
       }
     // Y accepts the deal in the window, N declines it; while the input line is open they are letters
@@ -612,7 +647,7 @@ void ChatOverlay::keyDownEvent(KeyEvent& e) {
     return;
   if(plainT && input.empty()) {
     // a word may start with this letter: decided on release (short tap) or after the hold delay
-    pttPress(TextCodec::encode(e.code));
+    pttPress();
     return;
     }
   edit(e);
@@ -661,21 +696,22 @@ void ChatOverlay::edit(KeyEvent& e) {
         onSubmit(txt);
       return;
       }
-    case Event::K_Back:
-      if(cursor>0)
-        input.erase(--cursor,1);
+    case Event::K_Back: {
+      const auto start = GothicText::prevGrapheme(input,cursor);
+      input.erase(start,cursor-start);
+      cursor = start;
+      snapCursor();
       break;
+      }
     case Event::K_Delete:
-      if(cursor<input.size())
-        input.erase(cursor,1);
+      input.erase(cursor,GothicText::nextGrapheme(input,cursor)-cursor);
+      snapCursor();
       break;
     case Event::K_Left:
-      if(cursor>0)
-        --cursor;
+      cursor = GothicText::prevGrapheme(input,cursor);
       break;
     case Event::K_Right:
-      if(cursor<input.size())
-        ++cursor;
+      cursor = GothicText::nextGrapheme(input,cursor);
       break;
     case Event::K_Home:
       cursor = 0;
@@ -683,16 +719,8 @@ void ChatOverlay::edit(KeyEvent& e) {
     case Event::K_End:
       cursor = input.size();
       break;
-    default: {
-      if(e.code<32 || (e.modifier & (Event::M_Ctrl|Event::M_Command))!=0)
-        break;
-      const char c = TextCodec::encode(e.code);
-      if(c!='\0' && input.size()<MaxInput) {
-        input.insert(cursor,1,c);
-        ++cursor;
-        }
-      break;
-      }
+    default:
+      return;
     }
   update();
   }

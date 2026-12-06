@@ -2,11 +2,12 @@
 
 #ifdef __UNIX__
 #include <Tempest/Event>
-#include <Tempest/TextCodec>
+#include <Tempest/Utf8Iterator>
 #include <Tempest/Window>
 #include <Tempest/Log>
 
 #include <atomic>
+#include <clocale>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -256,19 +257,21 @@ X11Api::X11Api() {
   XInitThreads();
   XrmInitialize();
   dpy = XOpenDisplay(nullptr);
+  if(dpy==nullptr)
+    return;
 
-  if(dpy != nullptr) {
-    root = DefaultRootWindow(dpy);
-    // A held key repeats as KeyPress alone, without a synthetic KeyRelease before each repeat:
-    // the dispatcher then reports KeyRepeat, as on macOS, and a held key (push-to-talk) stays held.
-    Bool detectable = False;
-    XkbSetDetectableAutoRepeat(dpy, True, &detectable);
-    if(!detectable)
-      Log::i("X11: no detectable key autorepeat, dropping paired releases instead");
-    }
+  root = DefaultRootWindow(dpy);
+  // A held key repeats as KeyPress alone, without a synthetic KeyRelease before each repeat:
+  // the dispatcher then reports KeyRepeat, as on macOS, and a held key (push-to-talk) stays held.
+  Bool detectable = False;
+  XkbSetDetectableAutoRepeat(dpy, True, &detectable);
+  if(!detectable)
+    Log::i("X11: no detectable key autorepeat, dropping paired releases instead");
 
   // X input method setup, only strictly necessary for intl key text
   // loads the XMODIFIERS environment variable to see what IME to use
+  const std::string previousLocale = std::setlocale(LC_CTYPE,nullptr);
+  std::setlocale(LC_CTYPE,"");
   XSetLocaleModifiers("");
 
   xim = XOpenIM(dpy, 0, 0, 0);
@@ -277,6 +280,8 @@ X11Api::X11Api() {
     XSetLocaleModifiers("@im=none");
     xim = XOpenIM(dpy, 0, 0, 0);
     }
+  // XOpenIM binds the locale to the input method. Keep the game's identifier rules independent of it.
+  std::setlocale(LC_CTYPE,previousLocale.c_str());
   }
 
 X11Api::~X11Api() {
@@ -387,21 +392,25 @@ SystemApi::Window *X11Api::implCreateWindow(Tempest::Window *owner, uint32_t w, 
 
   auto ret = reinterpret_cast<SystemApi::Window*>(win.ptr());
   impl->onCreateWindow(ret, owner, positioned, windowX, windowY);
+
+  // X input context, you can have multiple for text boxes etc, but having a
+  // single one is the easiest.
+  XIC xic = xim==nullptr ? nullptr : XCreateIC(xim,
+                      XNInputStyle,   XIMPreeditNothing | XIMStatusNothing,
+                      XNClientWindow, win.wnd,
+                      XNFocusWindow,  win.wnd,
+                      nullptr);
+  if(xic!=nullptr) {
+    long filterEvents = 0;
+    if(XGetICValues(xic,XNFilterEvents,&filterEvents,nullptr)==nullptr)
+      XSelectInput(dpy,win,swa.event_mask | filterEvents);
+    }
+  impl->setXIC(ret, xic);
   XMapWindow(dpy, win);
   XSync(dpy,False);
   if(positioned) {
     Log::i("[window] requested client size=",w,"x",h," position=",windowX,",",windowY);
     }
-
-  // X input context, you can have multiple for text boxes etc, but having a
-  // single one is the easiest.
-  XIC xic = XCreateIC(xim,
-                      XNInputStyle,   XIMPreeditNothing | XIMStatusNothing,
-                      XNClientWindow, win,
-                      XNFocusWindow,  win,
-                      NULL);
-  XSetICFocus(xic);
-  impl->setXIC(ret, xic);
 
   if(owner!=nullptr)
     alignGeometry(win.ptr(),*owner);
@@ -644,6 +653,8 @@ void X11Api::implProcessEvents(SystemApi::AppCallBack &cb) {
   if(dpy!=nullptr && XPending(dpy)>0) {
     XEvent xev={};
     XNextEvent(dpy, &xev);
+    if(XFilterEvent(&xev,None))
+      return;
 
     HWND hWnd = xev.xclient.window;
     auto it = impl->findWindow(hWnd.ptr());
@@ -730,11 +741,15 @@ void X11Api::implProcessEvents(SystemApi::AppCallBack &cb) {
         break;
         }
       case FocusIn: {
+        if(it->xic!=nullptr)
+          XSetICFocus(it->xic);
         FocusEvent e(true, Event::UnknownReason);
         SystemApi::dispatchFocus(cb, e);
         break;
         }
       case FocusOut: {
+        if(it->xic!=nullptr)
+          XUnsetICFocus(it->xic);
         FocusEvent e(false, Event::UnknownReason);
         SystemApi::dispatchFocus(cb, e);
         break;
@@ -764,31 +779,41 @@ void X11Api::implProcessEvents(SystemApi::AppCallBack &cb) {
           if(next.type==KeyPress && next.xkey.keycode==xev.xkey.keycode && next.xkey.time==xev.xkey.time)
             break;
           }
-        KeySym ksym = XLookupKeysym(&xev.xkey,0);
-        XIC    xic  = impl->xicOf(hWnd.ptr());
-
-        char txt[64]={};
-        if(xic!=nullptr) {
-          XEvent xev2 = xev;
-          xev2.type = KeyPress; // HACK: Their behavior when a client passes a KeyRelease event is undefined.
-          Status status = {};
-          Xutf8LookupString(xic, &xev2.xkey, txt, sizeof(txt)-1, &ksym, &status);
-          if(status == XBufferOverflow) {
-            txt[0] = '\0';
-            }
-          // XLookupString(&xev.xkey, txt, sizeof(txt)-1, ksym, nullptr );
+        const KeySym keysym = XLookupKeysym(&xev.xkey,0);
+        const auto key = Event::KeyType(SystemApi::translateKey(keysym));
+        const uint32_t scan = xev.xkey.keycode;
+        if(xev.type==KeyRelease) {
+          KeyEvent e(key,0,Event::M_NoModifier,Event::KeyUp);
+          SystemApi::dispatchKeyUp(cb,e,scan);
+          break;
           }
 
-        auto u16 = TextCodec::toUtf16(txt); // TODO: remove dynamic allocation
-        auto key = SystemApi::translateKey(ksym);
-
-        uint32_t scan = xev.xkey.keycode;
-        // printf("%s\n",txt);
-
-        Tempest::KeyEvent e(Event::KeyType(key),uint32_t(u16.size()>0 ? u16[0] : 0),Event::M_NoModifier,(xev.type==KeyPress) ? Event::KeyDown : Event::KeyUp);
-        if(xev.type==KeyPress)
-          SystemApi::dispatchKeyDown(cb,e,scan); else
-          SystemApi::dispatchKeyUp  (cb,e,scan);
+        char buffer[64];
+        std::string longCommit;
+        std::string_view text;
+        if(it->xic!=nullptr) {
+          Status status;
+          KeySym symbol;
+          int n = Xutf8LookupString(it->xic,&xev.xkey,buffer,sizeof(buffer),&symbol,&status);
+          if(status==XBufferOverflow) {
+            longCommit.resize(size_t(n));
+            n = Xutf8LookupString(it->xic,&xev.xkey,longCommit.data(),n,&symbol,&status);
+            }
+          if(status==XLookupChars || status==XLookupBoth)
+            text = std::string_view(longCommit.empty() ? buffer : longCommit.data(),size_t(n));
+          } else {
+          KeySym symbol;
+          const int n = XLookupString(&xev.xkey,buffer,sizeof(buffer),&symbol,nullptr);
+          if(n==1 && uint8_t(buffer[0])<0x80)
+            text = std::string_view(buffer,1);
+          }
+        const uint32_t shortcut = Utf8Iterator(text).next();
+        KeyEvent e(key,shortcut,Event::M_NoModifier,Event::KeyDown);
+        // XIM can produce a synthetic commit without a physical key.
+        if(scan!=0)
+          SystemApi::dispatchKeyDown(cb,e,scan);
+        if((xev.xkey.state&ControlMask)==0 || (xev.xkey.state&Mod5Mask)!=0)
+          SystemApi::dispatchTextInput(cb,text);
         break;
         }
       }

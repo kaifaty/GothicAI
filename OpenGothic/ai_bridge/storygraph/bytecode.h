@@ -11,7 +11,11 @@ namespace daedalus {
   class DaedalusSymbol;
   }
 
+namespace asset { struct ProgramRecord; }
+
 namespace storygraph {
+
+void decodeScriptText(asset::ProgramRecord& program);
 
 // What a script function touches, as seen in its own bytecode. Script functions it calls are listed,
 // not followed. Writes are "may write": the bytecode is read as a whole, branches are not resolved.

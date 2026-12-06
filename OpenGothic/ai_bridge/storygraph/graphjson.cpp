@@ -5,7 +5,7 @@
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
 
-#include <cctype>
+#include "utils/ascii.h"
 
 storygraph::LineTexts storygraph::loadLines(const WorldData::ZenFile& library) {
   LineTexts lines;
@@ -13,7 +13,7 @@ storygraph::LineTexts storygraph::loadLines(const WorldData::ZenFile& library) {
     if(auto message = OutputUnits::message(*block)) {
       auto name = block->name;
       for(auto& c : name)
-        c = char(std::toupper(uint8_t(c)));
+        c = GothicText::asciiUpper(c);
       lines[std::move(name)] = message->text;
       }
     }

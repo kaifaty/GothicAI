@@ -1,4 +1,5 @@
 #include "basestore.h"
+#include "utils/utf8path.h"
 #include "runtimebindingroots.h"
 #include "videodata.h"
 #include <rapidjson/document.h>
@@ -121,7 +122,11 @@ bool fingerprintName(std::string_view name) {
   }
 
 fs::path storeRoot() {
+#ifdef _WIN32
+  if(const auto* env=_wgetenv(L"OPENGOTHIC_BASE_STORE")) return env;
+#else
   if(const auto* env=std::getenv("OPENGOTHIC_BASE_STORE")) return env;
+#endif
 #ifdef __APPLE__
   const fs::path shared="/Volumes/shared/gothic-ai";
 #else
@@ -142,20 +147,7 @@ bool hasInstallation(const fs::path& gothic) {
 // The Python readers (base.py) name and compare pointer paths as str(Path.resolve()) in UTF-8. On Windows
 // that is the native format, and a narrow path string would be in the ANSI code page instead.
 std::string pointerPath(const fs::path& path) {
-#ifdef _WIN32
-  const auto text=fs::weakly_canonical(path).u8string();
-  return std::string(reinterpret_cast<const char*>(text.data()),text.size());
-#else
-  return fs::weakly_canonical(path).generic_string();
-#endif
-  }
-
-fs::path pointedPath(std::string_view text) {
-#ifdef _WIN32
-  return fs::path(std::u8string(reinterpret_cast<const char8_t*>(text.data()),text.size()));
-#else
-  return fs::path(text);
-#endif
+  return FileUtil::pathToUtf8(fs::weakly_canonical(path));
   }
 
 // Only pointer I/O holds this lock; imports keep their independent cache locks.
@@ -178,7 +170,7 @@ class Current {
       if(snapshot && *snapshot!=part["snapshot"].GetString()) return false;
       identity={part["fingerprint"].GetString(),part["identity"].GetString()};
       if(!fingerprintName(identity.fingerprint)) return false;
-      path=pointedPath({part["path"].GetString(),part["path"].GetStringLength()});
+      path=FileUtil::pathFromUtf8({part["path"].GetString(),part["path"].GetStringLength()});
       return path.is_absolute();
       }
 
@@ -206,12 +198,13 @@ class Current {
       rapidjson::StringBuffer bytes;
       rapidjson::Writer<rapidjson::StringBuffer> writer(bytes);
       json.Accept(writer);
-      const fs::path temporary=file.string()+".tmp-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+      auto temporary=file;
+      temporary += ".tmp-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
       try {
         std::ofstream output(temporary,std::ios::binary|std::ios::trunc);
         output.write(bytes.GetString(),std::streamsize(bytes.GetSize()));
         output.close();
-        if(!output) throw std::runtime_error("cannot write current base pointer: "+temporary.string());
+        if(!output) throw std::runtime_error("cannot write current base pointer: "+FileUtil::pathToUtf8(temporary));
         fs::rename(temporary,file);
         }
       catch(...) { std::error_code error; fs::remove(temporary,error); throw; }
@@ -238,7 +231,7 @@ class Current {
   };
 
 std::runtime_error missingBase(const fs::path& gothic, const std::string& reason={}) {
-  return std::runtime_error("no ready base for "+gothic.string()+
+  return std::runtime_error("no ready base for "+FileUtil::pathToUtf8(gothic)+
     "; start through the launcher or run content-convert resolve <game directory>"+(reason.empty() ? "" : ": "+reason));
   }
 
@@ -280,15 +273,16 @@ std::string nativeCatalogSalt(int catalogVersion) {
   }
 
 std::string_view nativeCatalogSource(const BaseImport::Identity& identity, const rapidjson::Value& binding,
-                                     int catalogVersion=0) {
+                                     int catalogVersion=0,int oldestVersion=0) {
   if(!binding.IsObject() || !binding.HasMember("catalog_version") || !binding["catalog_version"].IsInt() ||
      binding["catalog_version"].GetInt()<=0 ||
-     (catalogVersion>0 && binding["catalog_version"].GetInt()!=catalogVersion))
+     (catalogVersion>0 && (binding["catalog_version"].GetInt()>catalogVersion ||
+                          binding["catalog_version"].GetInt()<(oldestVersion>0 ? oldestVersion : catalogVersion))))
     throw std::runtime_error("invalid projected base catalog version");
   return projectionSource(identity,binding,catalogProjectionVersion,nativeCatalogSalt(binding["catalog_version"].GetInt()));
   }
 
-bool requireRunnableBase(const BaseImport::Identity& identity, BaseStore::Profile profile) {
+int requireRunnableBase(const BaseImport::Identity& identity, BaseStore::Profile profile) {
   rapidjson::Document doc;
   doc.Parse(identity.json.c_str());
   if(doc.IsObject() && doc.HasMember("no_programs_fixture"))
@@ -299,8 +293,8 @@ bool requireRunnableBase(const BaseImport::Identity& identity, BaseStore::Profil
     return false;
     }
   if(profile.catalogVersion>0) {
-    nativeCatalogSource(identity,doc["native_script_base"],profile.catalogVersion);
-    return true;
+    nativeCatalogSource(identity,doc["native_script_base"],profile.catalogVersion,profile.oldestCatalogVersion);
+    return doc["native_script_base"]["catalog_version"].GetInt();
     }
   if(profile.stockProgram.empty())
     throw std::runtime_error("this prepared base has no executable program records required by this offline operation");
@@ -329,10 +323,10 @@ rapidjson::Document sourceIdentity(const BaseImport::Identity& identity) {
 
 void requireNoProgramPayloads(const fs::path& base) {
   if(!fs::is_regular_file(base/"programs/programs.json"))
-    throw std::runtime_error("projected base has no program index: "+base.string());
+    throw std::runtime_error("projected base has no program index: "+FileUtil::pathToUtf8(base));
   for(const auto& entry : fs::directory_iterator(base/"programs"))
     if(entry.path().filename()!="programs.json" || !entry.is_regular_file() || entry.is_symlink())
-      throw std::runtime_error("projected base contains a program payload: "+entry.path().string());
+      throw std::runtime_error("projected base contains a program payload: "+FileUtil::pathToUtf8(entry.path()));
   }
 
 void requireNativeCatalogFiles(const fs::path& base, int catalogVersion) {
@@ -375,15 +369,14 @@ bool matchesBase(const fs::path& base, const BaseImport::Identity& identity, Bas
     return true;
   try {
     if(profile.catalogVersion>0) {
-      requireRunnableBase(identity,profile);
-      requireNativeCatalogFiles(base,profile.catalogVersion);
+      requireNativeCatalogFiles(base,requireRunnableBase(identity,profile));
       return true;
       }
     if(requireRunnableBase(identity,profile)) {
       requireNoProgramPayloads(base);
       for(const auto& entry : fs::recursive_directory_iterator(base/"definitions"))
         if(BaseStore::isFullSymbolFile(entry.path().lexically_relative(base)))
-          throw std::runtime_error("native base contains a full symbol table: "+entry.path().string());
+          throw std::runtime_error("native base contains a full symbol table: "+FileUtil::pathToUtf8(entry.path()));
       }
     if(profile.validateProgramMetadata==nullptr)
       throw std::runtime_error("native base profile requires a runtime bindings validator");
@@ -423,7 +416,7 @@ VideoData::Identity readVideoIdentity(const fs::path& directory) {
   json.Parse(bytes.c_str());
   if(json.HasParseError() || !json.IsObject() || !json.HasMember("fingerprint") ||
      !json["fingerprint"].IsString() || !json.HasMember("identity") || !json["identity"].IsString())
-    throw std::runtime_error("invalid video base identity: "+(directory/"videos.json").string());
+    throw std::runtime_error("invalid video base identity: "+FileUtil::pathToUtf8(directory/"videos.json"));
   return {json["fingerprint"].GetString(),json["identity"].GetString()};
   }
 
@@ -440,7 +433,7 @@ bool videoMatches(const fs::path& directory, const VideoData::Identity& identity
     // readIndex preserves the existing index checksum/structure error for rejection diagnostics.
     VideoData::readIndex(directory);
     if(VideoData::matches(directory,identity,false,cancelled)) return true;
-    reason="video identity or payload presence/size differs: "+directory.string();
+    reason="video identity or payload presence/size differs: "+FileUtil::pathToUtf8(directory);
     }
   catch(const std::exception& error) { reason=error.what(); }
   return false;
@@ -466,7 +459,7 @@ void removeVideoDirectory(const fs::path& path, const std::atomic_bool* cancelle
 void removeInterrupted(const fs::path& root, const std::string& fingerprint={}, const std::atomic_bool* cancelled=nullptr) {
   for(const auto& entry:fs::directory_iterator(root)) {
     checkVideoCancelled(cancelled);
-    const auto name=entry.path().filename().string();
+    const auto name=FileUtil::pathToUtf8(entry.path().filename());
     if(name.size()>69 && fingerprintName(std::string_view(name).substr(0,64)) &&
        name.compare(64,5,".tmp-")==0 && name.find_first_not_of("0123456789",69)==std::string::npos &&
        (fingerprint.empty() || name.compare(0,64,fingerprint)==0) && entry.is_directory()) {
@@ -480,7 +473,8 @@ struct Temporary {
   fs::path path;
   const std::atomic_bool* cancelled=nullptr;
   explicit Temporary(const fs::path& destination, const std::atomic_bool* cancelled=nullptr):cancelled(cancelled) {
-    path=destination.string()+".tmp-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    path=destination;
+    path += ".tmp-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
     if(!fs::create_directory(path)) throw std::runtime_error("base temporary directory already exists");
     }
   ~Temporary() {
@@ -555,7 +549,7 @@ void prune(const fs::path& cache, const fs::path& current, const std::atomic_boo
   std::vector<fs::directory_entry> older;
   for(const auto& entry:fs::directory_iterator(cache)) {
     checkVideoCancelled(cancelled);
-    const auto name=entry.path().filename().string();
+    const auto name=FileUtil::pathToUtf8(entry.path().filename());
     if(entry.path()==current || !entry.is_directory() || !fingerprintName(name)) continue;
     older.push_back(entry);
     }
@@ -761,7 +755,7 @@ BaseStore::Selection BaseStore::resolve(const fs::path& gothic, const BaseImport
         Selection selected{destination,std::make_shared<Lock>(cache/(identity.fingerprint+".use"),Lock::Shared),{}};
         try { prune(cache,destination); }
         catch(const std::exception& error) { log(std::string("base cache cleanup: ")+error.what()); }
-        log(std::string("base: ")+(source==destination ? "cache " : "store ")+destination.string());
+        log(std::string("base: ")+(source==destination ? "cache " : "store ")+FileUtil::pathToUtf8(destination));
         return selected;
         }
       catch(const std::exception& error) { rejection=error.what(); }
@@ -861,7 +855,7 @@ BaseStore::Selection BaseStore::resolve(const fs::path& gothic, const BaseImport
     const auto ready=[](const fs::path& root) {
       std::error_code error;
       for(const auto& entry:fs::directory_iterator(root,error))
-        if(fingerprintName(entry.path().filename().string()) && fs::is_regular_file(entry.path()/"base.json",error))
+        if(fingerprintName(FileUtil::pathToUtf8(entry.path().filename())) && fs::is_regular_file(entry.path()/"base.json",error))
           return true;
       return false;
       };
@@ -881,12 +875,13 @@ BaseStore::Selection BaseStore::resolve(const fs::path& gothic, const BaseImport
       }
     else upload=false;
     const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count();
-    log(std::string("base: ")+source+" "+destination.string()+" ("+std::to_string(ms)+" ms)");
+    log(std::string("base: ")+source+" "+FileUtil::pathToUtf8(destination)+" ("+std::to_string(ms)+" ms)");
     if(upload && publicationEnabled && !store.empty()) {
       // The worker owns a lease too: pruning cannot remove its source while copying.
       std::packaged_task<void()> publication([store,destination,identity,lease=selected.lease,
                                             stockProgram=std::string(profile.stockProgram),projectedOnly=profile.projectedOnly,
-                                            validateProgramMetadata=profile.validateProgramMetadata,catalogVersion=profile.catalogVersion] {
+                                            validateProgramMetadata=profile.validateProgramMetadata,catalogVersion=profile.catalogVersion,
+                                            oldestCatalogVersion=profile.oldestCatalogVersion] {
         const auto started=std::chrono::steady_clock::now();
         try {
           const auto root=store/"base";
@@ -895,12 +890,12 @@ BaseStore::Selection BaseStore::resolve(const fs::path& gothic, const BaseImport
           removeInterrupted(root,identity.fingerprint);
           const auto stored=root/identity.fingerprint;
           std::string reason;
-          if(matchesBase(stored,identity,{stockProgram,projectedOnly,validateProgramMetadata,catalogVersion},reason)) return;
+          if(matchesBase(stored,identity,{stockProgram,projectedOnly,validateProgramMetadata,catalogVersion,oldestCatalogVersion},reason)) return;
           copy(destination,stored,identity);
           const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-started).count();
           // The worker may outlive Resources and Tempest's logging callback.
           std::fprintf(stderr,"base: published to store %s (%lld ms, background)\n",
-                       stored.string().c_str(),static_cast<long long>(ms));
+                       FileUtil::pathToUtf8(stored).c_str(),static_cast<long long>(ms));
           }
         catch(const std::exception& e) { std::fprintf(stderr,"base: store publication failed: %s\n",e.what()); }
         });
@@ -999,7 +994,7 @@ BaseStore::Selection BaseStore::resolveVideos(const fs::path& gothic, const fs::
         try { prune(cache,destination,cancelled.get()); }
         catch(const std::exception& error) { log(std::string("video base cache cleanup: ")+error.what()); }
         checkVideoCancelled(cancelled.get());
-        log(std::string("video base: ")+(source==destination ? "cache " : "store ")+destination.string());
+        log(std::string("video base: ")+(source==destination ? "cache " : "store ")+FileUtil::pathToUtf8(destination));
         return selected;
         }
       catch(const std::exception& error) { rejection=error.what(); }
@@ -1018,7 +1013,7 @@ BaseStore::Selection BaseStore::resolveVideos(const fs::path& gothic, const fs::
   if(reused && !videoMatches(pointed,identity,cancelled.get(),rejection)) reused=false;
   checkVideoCancelled(cancelled.get());
   if(!installed && !reused && (identify || mainBase.empty()))
-    throw std::runtime_error("no ready video base for "+gothic.string()+": "+
+    throw std::runtime_error("no ready video base for "+FileUtil::pathToUtf8(gothic)+": "+
                              (rejection.empty() ? "missing from video base" : rejection));
   if(!reused) {
     log("video base: identifying installation");
@@ -1042,7 +1037,7 @@ BaseStore::Selection BaseStore::resolveVideos(const fs::path& gothic, const fs::
     try { prune(cache,destination,cancelled.get()); }
     catch(const std::exception& e) { log(std::string("video base cache cleanup: ")+e.what()); }
     const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count();
-    log(std::string("video base: ")+source+" "+destination.string()+" ("+std::to_string(ms)+" ms)");
+    log(std::string("video base: ")+source+" "+FileUtil::pathToUtf8(destination)+" ("+std::to_string(ms)+" ms)");
     if(upload && !store.empty()) {
       std::packaged_task<void()> publication([store,destination,identity,cancelled,lease=selected.lease] {
         const auto started=std::chrono::steady_clock::now();
@@ -1076,7 +1071,7 @@ BaseStore::Selection BaseStore::resolveVideos(const fs::path& gothic, const fs::
           }
           const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-started).count();
           std::fprintf(stderr,"video base: %s %s (%lld ms, background)\n",
-                       present ? "verified store" : "published to store",stored.string().c_str(),static_cast<long long>(ms));
+                       present ? "verified store" : "published to store",FileUtil::pathToUtf8(stored).c_str(),static_cast<long long>(ms));
           }
         catch(const std::exception& e) { std::fprintf(stderr,"video base: store publication failed: %s\n",e.what()); }
         });
@@ -1134,7 +1129,7 @@ BaseStore::Selection BaseStore::resolveVideos(const fs::path& gothic, const fs::
       }
     }
   checkVideoCancelled(cancelled.get());
-  if(!import) throw std::runtime_error("no ready video base for "+gothic.string()+"; run content-convert resolve <game directory>");
+  if(!import) throw std::runtime_error("no ready video base for "+FileUtil::pathToUtf8(gothic)+"; run content-convert resolve <game directory>");
   Temporary temporary(destination,cancelled.get());
   log("video base: importing installation");
   import(temporary.path);

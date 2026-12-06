@@ -12,42 +12,11 @@
 #include "modkit/worldadapter.h"
 #include "resources.h"
 #include "utils/gthfont.h"
+#include "utils/utf8.h"
 #include "utils/keycodec.h"
 #include "world/world.h"
 
 using namespace Tempest;
-
-namespace {
-
-void appendUtf8Codepoint(std::string& dst, uint32_t cp, size_t maxBytes) {
-  char buf[4] = {};
-  size_t len = 0;
-  if(cp >= 0x20u && cp <= 0x7Eu) {
-    buf[0] = char(cp);
-    len = 1;
-    } else if(cp >= 0x80u && cp <= 0x7FFu) {
-    buf[0] = char(0xC0u | (cp >> 6));
-    buf[1] = char(0x80u | (cp & 0x3Fu));
-    len = 2;
-    } else if(cp >= 0x800u && cp <= 0xFFFFu) {
-    buf[0] = char(0xE0u | (cp >> 12));
-    buf[1] = char(0x80u | ((cp >> 6) & 0x3Fu));
-    buf[2] = char(0x80u | (cp & 0x3Fu));
-    len = 3;
-    }
-  if(len > 0 && dst.size() + len <= maxBytes)
-    dst.append(buf, len);
-  }
-
-void popLastUtf8Char(std::string& s) {
-  if(s.empty())
-    return;
-  s.pop_back();
-  while(!s.empty() && (uint8_t(s.back()) & 0xC0u) == 0x80u)
-    s.pop_back();
-  }
-
-} // namespace
 
 ModPanelMenu::ModPanelMenu(const KeyCodec& key)
   : keycodec(key) {
@@ -486,17 +455,11 @@ void ModPanelMenu::keyDownEvent(KeyEvent& e) {
       return;
       }
     if(e.key == Event::K_Back) {
-      popLastUtf8Char(draftInputText);
+      draftInputText.resize(GothicText::prevGrapheme(draftInputText,draftInputText.size()));
       caretClockMs = 0;
       update();
       e.accept();
       return;
-      }
-    if(e.code >= 0x20u && e.code != 0x7Fu) {
-      appendUtf8Codepoint(draftInputText, uint32_t(e.code),
-                          size_t(std::clamp(draftMaxLength, 1, modkit::UiLimits::MaxInputLength)));
-      caretClockMs = 0;
-      update();
       }
     e.accept();
     return;
@@ -552,6 +515,22 @@ void ModPanelMenu::keyDownEvent(KeyEvent& e) {
     return;
     }
   e.accept();
+  }
+
+void ModPanelMenu::textInputEvent(TextInputEvent& e) {
+  if(editingInputId.empty()) {
+    e.ignore();
+    return;
+    }
+  const size_t limit = size_t(std::clamp(draftMaxLength,1,modkit::UiLimits::MaxInputLength));
+  std::string edited = draftInputText;
+  edited.append(e.text);
+  modkit::detail::truncateUtf8(edited,limit);
+  if(edited.size()>draftInputText.size()) {
+    draftInputText = std::move(edited);
+    caretClockMs = 0;
+    update();
+    }
   }
 
 void ModPanelMenu::keyRepeatEvent(KeyEvent& e) {

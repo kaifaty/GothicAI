@@ -4,6 +4,9 @@
 
 #include "game/definitions/basescripts.h"
 #include "game/definitions/nativebasecatalog.h"
+#include "gothic.h"
+#include "outputunits.h"
+#include "resources.h"
 #include "storygraph/vocab.h"
 #include "world/objects/npc.h"
 
@@ -90,7 +93,7 @@ template<class Record>
 std::optional<NativeValue> readRecordField(const Record& record, const NativeSlot& slot, std::string& error) {
   if(const auto* field = recordField<Record>(slot.name); field!=nullptr && slot.index<field->size)
     return field->read(record,slot.index);
-  error = "Invalid member field or index: "+std::string(slot.name);
+  error = "Invalid member field or index: "+ident(slot.name);
   return std::nullopt;
   }
 
@@ -102,7 +105,7 @@ bool writeRecordField(Record& record, const NativeSlot& slot, const NativeValue&
       return true;
       }
     }
-  error = "Invalid member field, index or value: "+std::string(slot.name);
+  error = "Invalid member field, index or value: "+ident(slot.name);
   return false;
   }
 
@@ -152,7 +155,7 @@ void GameScript::applyNpcConstructorField(NpcRecord& npc, const NpcDefinitionRun
     case Kind::Float:  value = NativeValue::real(input.real); break;
     case Kind::String: value = NativeValue::str(input.text); break;
     case Kind::Null:   value = NativeValue::integer(0); break;
-    case Kind::Self:   throw std::runtime_error("Invalid NPC constructor instance field: "+field.name);
+    case Kind::Self:   throw std::runtime_error("Invalid NPC constructor instance field: "+ident(field.name));
     }
   std::string error;
   if(!writeRecordField(npc,NativeSlot{NativeSlot::Member,field.name,field.index},value,error))
@@ -208,6 +211,37 @@ class GameScript::StockPrograms::Host final : public NativeExecutionHost {
       return owner.script.storySymbolIndex(name);
       }
 
+    void resolveOutputKey(std::string& key, bool originalLine) const override {
+      if(originalLine) {
+        key = owner.script.originalMessageName(key);
+        return;
+        }
+      const auto hasBlock = [&](std::string_view name) {
+        const auto block = OutputUnits::blockByName(owner.script.dialogs,name);
+        return block && block->name==name;
+        };
+      if(hasBlock(key))
+        return;
+
+      std::string original;
+      try {
+        original = datResourceKey(key);
+        }
+      catch(const std::invalid_argument&) {
+        return;
+        }
+      if(!hasBlock(original))
+        return;
+
+      // A runtime line or a WAV may exist independently of the stock subtitle library.
+      std::string_view text;
+      uint32_t time = 0;
+      const auto& external = Gothic::inst().externalMessageFn;
+      if((external && external(key,text,time)) || !Resources::loadSoundBuffer(key+".WAV").isEmpty())
+        return;
+      key = std::move(original);
+      }
+
     std::string instanceName(NativeInstance id) const override {
       if(auto value = resolveInstance(id))
         return std::string(owner.script.storySymbolName(value->symbol_index()));
@@ -221,7 +255,7 @@ class GameScript::StockPrograms::Host final : public NativeExecutionHost {
           return StoryRecordFields::readNull(slot.name);
         std::optional<NativeValue> result;
         if(!StoryRecordFields::visit(context.get(),[&](const auto& record) { result=readRecordField(record,slot,error); }))
-          error = "Invalid member context: "+std::string(slot.name);
+          error = "Invalid member context: "+ident(slot.name);
         return result;
         }
       try {
@@ -258,20 +292,20 @@ class GameScript::StockPrograms::Host final : public NativeExecutionHost {
         error = e.what();
         return std::nullopt;
         }
-      error = "Unknown native story slot "+std::string(slot.name);
+      error = "Unknown native story slot "+ident(slot.name);
       return std::nullopt;
       }
 
     bool write(const NativeSlot& slot, const NativeValue& value, std::string& error) override {
       if(!effects) {
-        error = "Cannot write story slot "+std::string(slot.name);
+        error = "Cannot write story slot "+ident(slot.name);
         return false;
         }
       if(slot.kind==NativeSlot::Member) {
         const auto context = resolveInstance(slot.context);
         bool written = false;
         if(!StoryRecordFields::visit(context.get(),[&](auto& record) { written=writeRecordField(record,slot,value,error); }))
-          error = "Invalid member context: "+std::string(slot.name);
+          error = "Invalid member context: "+ident(slot.name);
         return written;
         }
       if(slot.kind==NativeSlot::Instance && slot.index==0 && value.type==NativeValue::Inst) {
@@ -291,10 +325,10 @@ class GameScript::StockPrograms::Host final : public NativeExecutionHost {
       if(auto* state = owner.script.runtimeState.find(slot.name)) {
         if(writeState(*state,slot,value))
           return true;
-        error = "Invalid value for runtime field "+std::string(slot.name);
+        error = "Invalid value for runtime field "+ident(slot.name);
         return false;
         }
-      error = "Cannot write native story slot "+std::string(slot.name);
+      error = "Cannot write native story slot "+ident(slot.name);
       return false;
       }
 
@@ -322,7 +356,7 @@ class GameScript::StockPrograms::Host final : public NativeExecutionHost {
       if(!fn || fn->program!=nullptr ||
          !std::equal(args.begin(),args.end(),fn->parameters.begin(),fn->parameters.end(),
                      [](const NativeValue& actual, NativeValue::Type expected) { return actual.type==expected; })) {
-        error = "Unknown native story operation "+std::string(name);
+        error = "Unknown native story operation "+ident(name);
         return std::nullopt;
         }
       const auto key = nativeOperationName(name);
@@ -348,18 +382,18 @@ class GameScript::StockPrograms::Host final : public NativeExecutionHost {
           return direct->second.call(args,resolve,bindValue);
           }
         catch(const std::exception& ex) {
-          error = "Native function " + key + " failed: " + ex.what();
+          error = "Native function " + ident(key) + " failed: " + ex.what();
           return std::nullopt;
           }
         }
-      error = "Missing native story operation "+key;
+      error = "Missing native story operation "+ident(key);
       return std::nullopt;
       }
 
     NativeInterpreter::Result run(std::string_view name, const std::vector<NativeValue>& args) {
       const auto fn = findFunction(name);
       if(!fn || fn->parameters.size()!=args.size())
-        return {false,"Unavailable story function or wrong signature: "+std::string(name),{},false};
+        return {false,"Unavailable story function or wrong signature: "+ident(name),{},false};
 
       std::vector<ExprP> parameters;
       parameters.reserve(args.size());
@@ -464,7 +498,7 @@ bool GameScript::StockPrograms::run(uint32_t id, int32_t& result, bool* failed) 
   if(failed!=nullptr)
     *failed = !run.ok;
   if(!run.ok)
-    Tempest::Log::e("[story] program ",name,": ",run.error);
+    Tempest::Log::e("[story] program ",ident(name),": ",run.error);
   result = run.returned.type==NativeValue::Int ? run.returned.i : 0;
   return run.started;
   }
@@ -472,7 +506,7 @@ bool GameScript::StockPrograms::run(uint32_t id, int32_t& result, bool* failed) 
 ScriptVars::Object& GameScript::storyActorSlot(std::string_view name) {
   if(auto* object = storyOwnedInstance(name))
     return *object;
-  throw std::runtime_error("Missing runtime story actor "+std::string(name));
+  throw std::runtime_error("Missing runtime story actor "+ident(name));
   }
 
 std::pair<Npc*,Npc*> GameScript::storyActors() {

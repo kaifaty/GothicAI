@@ -25,8 +25,8 @@ struct StoryEffect final {
   std::string target;   // routine: the npc whose routine changes (instance symbol), empty: this npc;
                         // give with to=npc (v39): the npc that gets it
   std::string routine;  // routine: its name in the scripts (Rtn_<name>_<id>), e.g. START
-  std::string topic;    // journal: topic, game codepage
-  std::string text;     // journal: entry, game codepage
+  std::string topic;    // journal: topic, UTF-8
+  std::string text;     // journal: entry, UTF-8
   std::string status;   // journal: LOG_RUNNING (default), LOG_SUCCESS, LOG_FAILED, LOG_OBSOLETE
   std::string reason;   // attack: AR_* constant (default AR_NONE: until the hero is down, not to death)
   std::string attitude; // calm: ATT_* constant, how it treats the hero from now on (default ATT_NEUTRAL; v20)

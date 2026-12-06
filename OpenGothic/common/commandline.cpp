@@ -1,7 +1,6 @@
 #include "commandline.h"
 
 #include <Tempest/Log>
-#include <Tempest/TextCodec>
 #include <cstdlib>
 #include <cstring>
 #include <cassert>
@@ -10,6 +9,7 @@
 
 #include "utils/installdetect.h"
 #include "utils/fileutil.h"
+#include "utils/utf8path.h"
 #include "utils/string_frm.h"
 
 using namespace Tempest;
@@ -58,13 +58,10 @@ CommandLine::CommandLine(int argc, const char** argv) {
   if(const char* eye = std::getenv("OPENGOTHIC_EYE"); eye!=nullptr && *eye!='\0')
     isEye = boolArg(eye);
   // OPENGOTHIC_MODS=<dir>: mod directory for the Modkit runtime; --mods <dir> wins
-  if(const char* mods = std::getenv("OPENGOTHIC_MODS"); mods!=nullptr && *mods!='\0')
-    modsPath = mods;
+  modsPath = pathToUtf8(envPath("OPENGOTHIC_MODS"));
   // OPENGOTHIC_GAME=<path_or_id>: standalone RPG game package; --game <path_or_id> wins
-  if(const char* g = std::getenv("OPENGOTHIC_GAME"); g!=nullptr && *g!='\0')
-    gameSpec = g;
-  if(const char* ec = std::getenv("OPENGOTHIC_ENGINE_CORE"); ec!=nullptr && *ec!='\0')
-    engineCore = ec;
+  gameSpec = pathToUtf8(envPath("OPENGOTHIC_GAME"));
+  engineCore = pathToUtf8(envPath("OPENGOTHIC_ENGINE_CORE"));
   if(argc<1)
     return;
 
@@ -79,7 +76,7 @@ CommandLine::CommandLine(int argc, const char** argv) {
     else if(arg=="-g") {
       ++i;
       if(i<argc)
-        gpath.assign(argv[i],argv[i]+std::strlen(argv[i]));
+        gpath = pathFromUtf8(argv[i]).u16string();
       }
     else if(arg=="-devmode") {
       // http://www.gothic-library.ru/publ/marvin/1-1-0-547
@@ -215,11 +212,11 @@ CommandLine::CommandLine(int argc, const char** argv) {
 
   if(!modsPath.empty()) {
     std::error_code ec;
-    std::filesystem::path mp(modsPath);
+    const auto mp = pathFromUtf8(modsPath);
     if(mp.is_relative()) {
       auto absPath = std::filesystem::absolute(mp, ec);
       if(!ec)
-        modsPath = absPath.lexically_normal().string();
+        modsPath = pathToUtf8(absPath.lexically_normal());
       }
     }
 
@@ -240,7 +237,7 @@ CommandLine::CommandLine(int argc, const char** argv) {
   if(gpath.size()>0 && gpath.back()!='/')
     gpath.push_back('/');
 
-  gmod    = TextCodec::toUtf16(mod);
+  gmod = pathFromUtf8(mod).u16string();
   if(!gmod.empty())
     gmod = nestedPath({u"system",gmod.c_str()},Dir::FT_File);
   }

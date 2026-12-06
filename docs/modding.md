@@ -4,14 +4,14 @@
 
 ## Как работает сейчас
 
-- **Назначение:** безопасный модкит без правки C++ и Daedalus: декларативные данные (`items`, `recipes`, `quests`, `dialogs`, `factions`, `patches`), изолированные скрипты на **Luau** (`SDK v1.4.0`), нативные интерфейсы (`CraftingMenu`, `ModPanelMenu`, `ModHudOverlay`, встроенный In-Game Mod Hub `gothic:mod_hub`), визуальные ассеты `content/` поверх VFS, сохранения v58 с миграциями `ModState`, детерминированные пакеты `.gmod` и бесплатный каталог-стор на GitHub Releases (`mods-catalog`).
+- **Назначение:** безопасный модкит без правки C++ и Daedalus: декларативные данные (`items`, `recipes`, `quests`, `dialogs`, `factions`, `patches`), изолированные скрипты на **Luau** (`SDK v1.4.0`), нативные интерфейсы (`CraftingMenu`, `ModPanelMenu`, `ModHudOverlay`, встроенный In-Game Mod Hub `gothic:mod_hub`), визуальные ассеты `content/` поверх VFS, сохранения v59 с миграциями `ModState`, детерминированные пакеты `.gmod` и бесплатный каталог-стор на GitHub Releases (`mods-catalog`).
 - **Модули:** движок — `OpenGothic/common/modkit/*`, `OpenGothic/common/ui/{craftingmenu,modpanelmenu,modhudoverlay,moduirenderer}.*`, `OpenGothic/common/resources_base.cpp`, `OpenGothic/tools/mod_runner.cpp`; CLI и упаковка — `scripts/gothic_mod.py`, `scripts/check_modkit_ui.py`; реестр и CI каталога — `mods/community-catalog.json`, `.github/workflows/mods-catalog.yml`; лаунчер — `launcher/core/src/gothic_launcher/{mods,catalog}.py`, `launcher/app/src/components/ModsPanel.svelte`; эталонные примеры — `mods/examples/{ember_smithing,guild_renown,forge_trial,ember_combat}`.
 - **Выключатели:**
   - Движок: `--mods <папка>` или `OPENGOTHIC_MODS=<папка>` (без пути модкит неактивен); `OPENGOTHIC_MODS_DISABLED=id1,id2` отключает выбранные моды; `--game <папка_или_id>` (или `OPENGOTHIC_GAME`) + `--engine-core <папка>` запускают самостоятельную RPG (`kind: "game"`) без установки Gothic II и `OPENGOTHIC_BASE`.
   - Лаунчер: `mods.enabled` (`--no-mods` при отключении), `mods.dir`, `mods.disabled`, `mods.catalog_url` (по умолчанию `github:kaifaty/GothicAI`).
   - В игре: `F11` / `Alt+M` открывает Mod Hub; консоль Marvin: `mod list`, `mod reload`, `mod disable <id>`, `mod enable <id>`, `mod craft <id>`, `mod panel <id>`, `mod hub`.
 - **Проверки:** `python3 scripts/gothic_mod.py validate|check|test`, `gothic-mod-runner`, C++ контракты `gothic-modkit-phase1..5-contract`, визуальная скриншотная приёмка `scripts/check_modkit_ui.py`, Python-тесты `scripts/tests/test_gothic_mod.py`, `launcher/core/tests/{test_mods,test_catalog}.py`.
-- **Ограничения:** нет произвольных шейдеров/C++-плагинов; каждый мод ограничен `8 МиБ` RAM и CPU-бюджетом (`2.0 мс` на коллбэк, `0.25 мс` на синхронные read-only хуки `damage.calculate`/`spell.cast`/`item.tooltip`); шрифт Gothic (CP1251) не содержит Unicode-тире `—` и типографских символов — в игровом UI используется ASCII `-` или кириллица/латиница.
+- **Ограничения:** нет произвольных шейдеров/C++-плагинов; каждый мод ограничен `8 МиБ` RAM и CPU-бюджетом (`2.0 мс` на коллбэк, `0.25 мс` на синхронные read-only хуки `damage.calculate`/`spell.cast`/`item.tooltip`); текст интерфейса хранится в UTF-8, покрытие знаков зависит от основного и запасного атласов.
 
 ---
 
@@ -81,7 +81,7 @@ python3 scripts/gothic_mod.py check ./my_mods
 - **`id`**: `^[a-z][a-z0-9_]{0,63}$`. Все создаваемые модом сущности обязаны использовать префикс `<mod_id>:` (например, `ember_smithing:ember_blade`). Префикс `gothic:` зарезервирован за базовой игрой.
 - **`sdk_api`**: версия SDK (`"1.0.0"`, `"^1.4"`). Несовместимая мажорная версия отклоняется при загрузке.
 - **Детерминированный порядок загрузки:** топологическая сортировка по `dependencies` (жёсткая зависимость) и `load_after` (мягкая, если мод установлен), при равенстве — лексикографически по `id`. Циклы и активные `conflicts` отклоняются.
-- **`state_schema`**: целое число `>= 1`. Если в сохранении v58 версия меньше текущей, движок вызовет `migrate(from_schema, to_schema, state)` из `scripts/migrations.luau`.
+- **`state_schema`**: целое число `>= 1`. Если в сохранении версия меньше текущей, движок вызовет `migrate(from_schema, to_schema, state)` из `scripts/migrations.luau`.
 - **`kind`** *(опционально)*: `"mod"` (по умолчанию — аддон поверх игры) или `"game"` (самостоятельная RPG, запускаемая флагом `--game <папка_или_id>` без файлов Gothic II). Для `kind: "game"` обязателен объект `"game": { "entry_world": "ASHVALE.ZEN", "title": "...", "start_waypoint": "WP_ASH_START", "player_archetype": "ashvale_demo:hero", "ai_pack": "ai" }`, а в сохранениях v58+ записывается `"game_id"`. Примеры — [`mods/examples/empty_game/`](../mods/examples/empty_game/README.md) и полноценный вертикальный срез [`mods/examples/ashvale_demo/`](../mods/examples/ashvale_demo/README.md).
 
 ---
@@ -151,7 +151,7 @@ python3 scripts/gothic_mod.py check ./my_mods
    - `ui.register_hotkey({ id, label, default_key?, panel_id? })` — переназначаемая клавиша в `ModState` (`hotkey:<id>`, до `6` на мод / `24` всего). При нажатии шлёт `modkit:hotkey` и, если задан `panel_id`, сама открывает/закрывает панель.
    - **Разрешённый пул из 24 бесконфликтных клавиш:** `F6`–`F10`, `Alt+1`–`Alt+9`, `Alt+G`, `Alt+H`, `Alt+J`, `Alt+K`, `Alt+L`, `Alt+N`, `Alt+P`, `Alt+R`, `Alt+U`, `Alt+Y`.
 
-> **Важно про шрифт Gothic (CP1251):** битовый шрифт игры не содержит длинного тире `—` (`U+2014`) и редких Unicode-символов (в меню они рисуются как кракозябры). Используйте обычный дефис `-` и стандартную латиницу/кириллицу.
+> Пишите строки UI в UTF-8. Движок рисует знакомые буквы оригинальным шрифтом Gothic и использует запасной атлас для недостающих, включая `Ёё«»—…№`. Редкий символ вне обоих атласов получит глиф замены. Значение строки в скрипте сохраняется.
 
 ---
 
@@ -174,7 +174,7 @@ python3 scripts/gothic_mod.py check ./my_mods
    python3 scripts/gothic_mod.py check ./my_mods
    python3 scripts/gothic_mod.py test ./my_mods
    ```
-2. **Инспекция сохранений v58:**
+2. **Инспекция сохранений с данными модов:**
    ```bash
    python3 scripts/gothic_mod.py inspect-save ~/.local/share/OpenGothic/save_slot_1.sav --json
    ```
@@ -258,3 +258,4 @@ python3 scripts/gothic_mod.py validate-catalog mods/community-catalog.json
   - Декларативные схемы `data/{worlds,npcs,mobs,spells,rules}.json`, транзакционные `tx:spawn_npc`/`despawn_npc`/`spawn_item`/`teleport`/`set_time`/`set_weather`/`set_camera_mode`/`play_sound`, запросы `query.entity_pos`/`entities_in_radius`/`time_of_day`/`world_id`/`level`/`rules`/`spell`/`npc_archetype`, события `modkit:world_loaded`/`zone_enter`/`zone_exit`/`npc_death`/`interact`/`level_up`/`tick` и read-only хуки `combat.formula` и `level.up`.
   - Конвейер `python3 scripts/gothic_mod.py build-world <scene.glb> --out <dir>` (`gothic-mod-runner --build-world` + запасной Python-режим): нарезка чанков `.glb`, проверка коллизий Jolt, запекание `navmesh.bin` через Recast/Detour, извлечение маркеров `START`/`WP_*`/`FP_*`/`ZONE_*`/`SPAWN_*`/`MOB_*`/`LIGHT_*` и генерация `data/worlds.json` ([план RPG-движка](../reports/engine/2026-11-30-standalone-rpg-engine/README.md)).
 - **2026-11-30 — Полная защита границ host → Luau (#1881):** `ModHost::invokeProtected` оборачивает в один защищённый `lua_pcall` с watchdog подготовку аргументов, вызов коллбэка и raw-декодирование результатов (`lua_rawgetfield`/`lua_rawsetfield`/`lua_rawgeti`, строгие проверки `lua_type`), изолируя OOM при передаче данных и вредоносные `__index`-метаметоды.
+- **2026-12-05.** Сохранения v59 записывают игровой текст в UTF-8. При чтении v57 и v58 движок сверяет заголовки и строки журнала с сохранёнными квестами модов, чтобы сохранить их исходный UTF-8. Остальной текст штатного журнала декодируется из Windows-1251. [Устройство сохранений](map/engine-streaming.md)

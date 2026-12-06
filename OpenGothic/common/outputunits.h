@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace OutputUnits {
@@ -82,10 +83,15 @@ std::vector<std::shared_ptr<asset::CutsceneBlock>> sortedBlocks(const WorldData:
 // name returns its successor; nullptr past the end.
 std::shared_ptr<asset::CutsceneBlock> blockByName(const std::vector<std::shared_ptr<asset::CutsceneBlock>>& sorted,
                                                   std::string_view name);
+// Borrowed from the loaded block list. A null entry marks ambiguous ASCII case variants.
+using NameIndex = std::unordered_map<std::string,const asset::CutsceneBlock*>;
+NameIndex indexNames(const std::vector<std::shared_ptr<asset::CutsceneBlock>>& sorted);
+const asset::CutsceneBlock* originalBlock(const std::vector<std::shared_ptr<asset::CutsceneBlock>>& sorted,
+                                          const NameIndex& names, std::string_view name);
 // CutsceneBlock::get_message: follows nested blocks; nullptr for a null nested block or a null message.
 std::shared_ptr<asset::ConversationMessageEvent> message(const asset::CutsceneBlock& block);
 // The server's view: every message object once (aliases visited once), depth-first from the roots in
-// archive order, i.e. in archive definition order. Raw name/text bytes; consumers apply their own rules.
+// archive order, i.e. in archive definition order. Audio names retain their original bytes and subtitles are UTF-8.
 std::vector<std::shared_ptr<asset::ConversationMessageEvent>> messagesInArchiveOrder(const WorldData::ZenFile& library);
 
 }

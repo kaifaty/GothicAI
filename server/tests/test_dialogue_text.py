@@ -43,7 +43,7 @@ def test_pure_sounds_include_stretched_interjections(text):
     assert is_pure_sound(text)
 
 
-@pytest.mark.parametrize("text", ["Хм, двести золотых?", "Ишь ты!", "", "—", "Твоё невежество!"])
+@pytest.mark.parametrize("text", ["Хм, двести золотых?", "Хм, 王?", "Ишь ты!", "", "—", "Твоё невежество!"])
 def test_meaningful_first_words_are_not_pure_sounds(text):
     assert not is_pure_sound(text)
 
@@ -182,19 +182,19 @@ def test_long_brackets_and_unclosed_ones_are_text():
     assert _run(MoodTags(), "Цена [пять") == ["Цена ", "[пять"]
 
 
-def test_game_text_drops_markdown_and_non_cp1251():
-    assert to_game_text("**Ксардас** смотрит 🔥 на тебя…  «Иди»") == "Ксардас смотрит на тебя… «Иди»"
+def test_game_text_preserves_unicode_and_drops_markdown():
+    assert to_game_text("**Ксардас** смотрит 🔥 на тебя…  «Иди»") == "Ксардас смотрит 🔥 на тебя… «Иди»"
 
 
-_WAV_ENTRY = re.compile(rb"\x01(..)([A-Za-z0-9_]+)\.WAV", re.DOTALL)
+_WAV_ENTRY = re.compile(rb"\x01(..)([A-Za-z0-9_\x80-\xff]+)\.WAV", re.DOTALL)
 _MAX_TEXT = 4096
 
 
 def parse_ou_bin(data: bytes, encoding: str = "cp1251") -> dict[str, str]:
-    """The former production scanner, retained unchanged as an independent legacy oracle."""
+    """Scan original bin-safe records independently of the native message reader."""
     lines: dict[str, str] = {}
     for m in _WAV_ENTRY.finditer(data):
-        name = m.group(2).decode("ascii")
+        name = m.group(2)
         if int.from_bytes(m.group(1), "little") != len(name) + 4:
             continue
         hash_pos = m.start() - 5
@@ -202,7 +202,7 @@ def parse_ou_bin(data: bytes, encoding: str = "cp1251") -> dict[str, str]:
             continue
         text = _string_ending_at(data, hash_pos)
         if text is not None:
-            lines[name.upper()] = text.decode(encoding, "replace").strip()
+            lines[name.upper().decode("latin1")] = text.decode(encoding, "replace").strip()
     return lines
 
 
@@ -215,7 +215,7 @@ def _string_ending_at(data: bytes, end: int) -> bytes | None:
 
 def _binsafe_line(name: str, text: str | bytes) -> bytes:
     raw = text.encode("cp1251") if isinstance(text, str) else text
-    wav = f"{name}.WAV".encode()
+    wav = f"{name}.WAV".encode("latin1")
     return (
         b"\x01\x05\x00ATOMB"
         + b"\x01"
@@ -238,16 +238,23 @@ def test_parse_ou_bin_reads_subtitles_by_line_name():
         ),
         (b"DIA_Xardas_Empty_14_03.WAV", b"\xa0 \t\r\n"),
         (b"DIA_Xardas_Lower_14_04.wav", b"ignored"),
+        (b"DIA_Addon_Saturas_Hallo_wei\xdftdu_14_00.WAV", b"first"),
+        (b"DIA_Addon_Saturas_Hallo_wei\xfftdu_14_00.WAV", b"second"),
+        (b"DIA_Addon_Saturas_Hallo_wei\x98tdu_14_00.WAV", b"third"),
     ]
     data = b"ZenGin Archive\nEND\n" + b"".join(
-        _binsafe_line(name[:-4].decode("ascii"), text) if name.endswith(b".WAV") else b""
+        _binsafe_line(name[:-4].decode("latin1"), text) if name.endswith(b".WAV") else b""
         for name, text in messages
     )
     lines = parse_ou_bin(data)
-    assert lines_from_messages(messages) == lines == {
+    native = lines_from_messages((name, text.decode("cp1251", "replace")) for name, text in messages)
+    assert native == lines == {
         "DIA_XARDAS_HELLO_14_01": "Наконец-то.\ufffd",
         "DIA_XARDAS_HELLO_15_02": "Что случилось?",
         "DIA_XARDAS_EMPTY_14_03": "",
+        "DIA_ADDON_SATURAS_HALLO_WEIßTDU_14_00": "first",
+        "DIA_ADDON_SATURAS_HALLO_WEIÿTDU_14_00": "second",
+        "DIA_ADDON_SATURAS_HALLO_WEI\x98TDU_14_00": "third",
     }
     # hero (voice 15) lines are not the npc's
     assert npc_lines(lines, "NONE_100_XARDAS") == [("DIA_XARDAS_HELLO_14_01", "Наконец-то.\ufffd")]
@@ -258,7 +265,8 @@ def test_native_text_is_not_reparsed_as_binsafe():
     name = b"DIA_Xardas_Hello_14_01.WAV"
     for raw, scanned in [(b"prefix\x01\x01\x00x", {"DIA_XARDAS_HELLO_14_01": "x"}), (b"x" * 4100, {})]:
         assert parse_ou_bin(_binsafe_line(name[:-4].decode("ascii"), raw)) == scanned
-        assert lines_from_messages([(name, raw)]) == {"DIA_XARDAS_HELLO_14_01": raw.decode("cp1251")}
+        text = raw.decode("cp1251")
+        assert lines_from_messages([(name, text)]) == {"DIA_XARDAS_HELLO_14_01": text}
 
 
 def _ou_export(messages):
@@ -346,10 +354,15 @@ def native_ou(tmp_path, monkeypatch):
     return tmp_path / "game", tool
 
 
-def test_native_ou_boundary_preserves_raw_bytes_and_empty_source(native_ou, monkeypatch):
+def test_native_ou_boundary_decodes_legacy_and_preserves_unicode(native_ou, monkeypatch):
     game, tool = native_ou
     raw = b"\x00\x98\xa0\xff"
-    exports = [_ou_export([["DIA_X_14_01.WAV", raw.decode("latin1")]]), _ou_export([])]
+    name = "DIA_Addon_Saturas_Hallo_weißtdu_14_00.WAV"
+    exports = [
+        _ou_export([[name, raw.decode("latin1")]]),
+        {**_ou_export([[name, "Ёж — Řehoř 🌙"]]), "version": 2},
+        _ou_export([]),
+    ]
 
     def read(cmd, **kwargs):
         assert cmd == [str(tool), str(game.parent / "base"), "--ou-messages"]
@@ -358,7 +371,8 @@ def test_native_ou_boundary_preserves_raw_bytes_and_empty_source(native_ou, monk
         return subprocess.CompletedProcess(cmd, 0, json.dumps(exports.pop(0)).encode(), b"progress on stderr")
 
     monkeypatch.setattr(ou.subprocess, "run", read)
-    assert ou.native_messages(game) == [(b"DIA_X_14_01.WAV", raw)]
+    assert ou.native_messages(game) == [(name.encode("latin1"), raw.decode("cp1251", "replace"))]
+    assert ou.native_messages(game) == [(name.encode("latin1"), "Ёж — Řehoř 🌙")]
     assert ou.load_npc_lines(game, "NONE_100_XARDAS") == []
 
 
@@ -381,7 +395,7 @@ def test_native_ou_failures_are_explicit(native_ou, monkeypatch, failure):
             raise subprocess.TimeoutExpired(cmd, 1800, stderr=b"import timeout")
         data = _ou_export([])
         if failure == "version":
-            data["version"] = 2
+            data["version"] = 3
         elif failure == "unicode":
             data["messages"] = [["DIA_X_14_01.WAV", "\u0100"]]
         elif failure == "null":

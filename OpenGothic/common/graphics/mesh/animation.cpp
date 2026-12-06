@@ -1,9 +1,9 @@
 #include <unordered_set>
+#include "utils/ascii.h"
 #include "animation.h"
 #include "bowdraw.h"
 
 #include <Tempest/Log>
-#include <cctype>
 #include <cmath>
 
 #include "utils/string_frm.h"
@@ -188,9 +188,9 @@ void Animation::setupIndex() {
 
   for(auto& sq:sequences) {
     for(auto& i:sq.name)
-      i = char(std::toupper(i));
+      i = GothicText::asciiUpper(i);
     for(auto& i:sq.next)
-      i = char(std::toupper(i));
+      i = GothicText::asciiUpper(i);
     }
 
   // the reload from the quiver (own content, OPENGOTHIC_QUIVERRELOAD): its clip plays as T_BOWRELOAD, so the tempo,
