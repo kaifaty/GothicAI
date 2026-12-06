@@ -236,12 +236,12 @@ MainWindow::~MainWindow() {
   takeWidget(&mobileUi);
 #endif
   removeAllWidgets();
-  // unload
-  Gothic::inst().setGame(std::unique_ptr<GameSession>());
   FrameProfile::flush();
 #ifdef OPENGOTHIC_ENABLE_APP_CADENCE
   AppCadence::flush();
 #endif
+  // unload
+  Gothic::inst().setGame(std::unique_ptr<GameSession>());
   }
 
 float MainWindow::uiScale() const {
