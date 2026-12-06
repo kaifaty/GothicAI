@@ -1,0 +1,57 @@
+[project]
+name = "gothic-likeness"
+version = "0.1.0"
+description = "HTTP character face likeness evaluator (ArcFace + 106-pt landmarks + SegFormer Face Parsing + DINOv2)"
+requires-python = ">=3.12"
+dependencies = [
+    "aiohttp>=3.13.3",
+    "httpx>=0.28.1",
+    "numpy>=2.4.2",
+    "pillow>=11.0.0",
+    "scipy>=1.14.0",
+]
+
+[project.optional-dependencies]
+gpu = [
+    "onnxruntime-gpu[cuda,cudnn]>=1.20.0; sys_platform == 'linux'",
+    "torch>=2.5.0",
+    "transformers>=4.46.0",
+    "huggingface-hub>=0.26.0",
+]
+cpu = [
+    "onnxruntime>=1.20.0",
+    "torch>=2.5.0",
+    "transformers>=4.46.0",
+    "huggingface-hub>=0.26.0",
+]
+
+[project.scripts]
+gothic-likeness = "gothic_likeness.cli:main"
+
+[tool.uv]
+conflicts = [[{ extra = "gpu" }, { extra = "cpu" }]]
+
+[tool.uv.build-backend]
+module-name = "gothic_likeness"
+
+[build-system]
+requires = ["uv_build>=0.10.4,<0.11.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "pytest-asyncio>=1.4.0",
+    "ruff>=0.17.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]

@@ -213,6 +213,9 @@ def test_first_polish_install_can_prepare_before_media_is_verified(tmp_path, mon
     game = _stock_installation(tmp_path / "game", monkeypatch, "gothic2-notr-pl")
     items = checks.game_folder(game)
     assert items[-1].id == "polish" and items[-1].ok is None
+    cfg = Config.load(tmp_path)
+    cfg.settings.game.dir = game
+    assert checks.conversation_language(cfg, checks.preview_program(cfg)) == "pl"
     assert checks.game_status(items) is None
     (game / "Data/Addon.vdf").unlink()
     assert checks.game_status(checks.game_folder(game)) is False
@@ -374,9 +377,15 @@ async def test_inworld_wrong_key(api, tmp_path, part):
     assert [r.method for r in inworld_requests(api)] == ["POST"]
 
 
-async def test_inworld_unknown_answer_falls_back_to_the_voice_list(api, tmp_path, part):
+@pytest.mark.parametrize("language,locale", [("ru", "ru-RU"), ("pl", "pl-PL")])
+async def test_inworld_unknown_answer_falls_back_to_the_voice_list(api, tmp_path, part, language, locale):
     api.stream = (400, {"code": 3, "message": "something new"})
-    found = await provider(api, config(tmp_path, part), part)
+    cfg = config(tmp_path, part)
+    cfg.set("game.language", language)
+    found = await provider(api, cfg, part)
+    probe, voices = inworld_requests(api)
+    assert json.loads(probe.content)["language"] == locale
+    assert voices.url.params["filter"] == f"language={language}"
     assert (found["ok"], found["detail"]) == (True, "Доступен")
     assert [(r.method, r.url.path) for r in inworld_requests(api)] == [
         ("POST", "/tts/v1/voice:stream"),

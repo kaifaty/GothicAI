@@ -30,6 +30,7 @@ from .commands import (
     native_catalog,
     prepared_game_base,
     stock_game_home,
+    stock_language,
 )
 from .settings import Config
 
@@ -393,16 +394,32 @@ def _base_localization(selected: base.Base) -> Check:
     return _russian_subtitles(" ".join(texts(library["blocks"])))
 
 
+def preview_program(config: Config) -> str | None:
+    game = config.settings.game
+    if game.dir and (not game.profile or game.profile.strip().lower() == "gothic2"):
+        if any(c.id == "polish" and c.ok is not False for c in game_folder(game.dir)):
+            return POLISH_STOCK_PROGRAM
+    return None
+
+
+def conversation_language(config: Config, program: str | None) -> str:
+    return config.settings.game.language or os.environ.get("GAME_LANG") or stock_language(program)
+
+
 async def providers(config: Config, transport: httpx.AsyncBaseTransport | None = None) -> dict[str, Any]:
     """For each part (brain, voice, speech): its primary and fallback provider and whether they answer."""
     s = config.settings
+    lang = s.game.language or os.environ.get("GAME_LANG")
+    if not lang:
+        lang = stock_language(await asyncio.to_thread(preview_program, config))
     async with httpx.AsyncClient(timeout=TIMEOUT_S, trust_env=False, transport=transport) as http:
         brain = asyncio.create_task(_llm(config, http))
         voice = asyncio.gather(
-            *(_asr(name, config, http) for name in (s.voice.provider, s.voice.fallback) if name != "none")
+            *(_asr(name, config, http, lang) for name in (s.voice.provider, s.voice.fallback)
+              if name != "none")
         )
         speech = asyncio.gather(
-            *(_tts(name, config, http) for name in (s.tts.provider, s.tts.fallback) if name != "none")
+            *(_tts(name, config, http, lang) for name in (s.tts.provider, s.tts.fallback) if name != "none")
         )
         llm_check, asr_checks, tts_checks = await asyncio.gather(brain, voice, speech)
     return {
@@ -429,11 +446,11 @@ async def _llm(config: Config, http: httpx.AsyncClient) -> Check:
             return Check(llm.backend, True, "Заглушка", "Ответы без модели, для проверок")
 
 
-async def _asr(name: str, config: Config, http: httpx.AsyncClient) -> Check:
+async def _asr(name: str, config: Config, http: httpx.AsyncClient, lang: str) -> Check:
     provider = name.partition(":")[0]
     match provider:
         case "inworld":
-            return await _inworld(config.secrets.inworld_api_key, http)
+            return await _inworld(config.secrets.inworld_api_key, http, lang)
         case "voxtral":
             url = (config.settings.voice.voxtral_url or DEFAULT_VOXTRAL_URL).rstrip("/")
             return await _http("voxtral", "Voxtral на своём сервере", f"{url}/health", http)
@@ -446,11 +463,11 @@ async def _asr(name: str, config: Config, http: httpx.AsyncClient) -> Check:
             return Check(provider, True, name, "Не проверяется")
 
 
-async def _tts(name: str, config: Config, http: httpx.AsyncClient) -> Check:
+async def _tts(name: str, config: Config, http: httpx.AsyncClient, lang: str) -> Check:
     provider = name.partition(":")[0]
     match provider:
         case "inworld":
-            return await _inworld(config.secrets.inworld_api_key, http)
+            return await _inworld(config.secrets.inworld_api_key, http, lang)
         case "voxcpm":
             url = config.settings.tts.voxcpm_url or DEFAULT_VOXCPM_URL
             return await _tcp("voxcpm", "VoxCPM2 на своём сервере", url)
@@ -461,14 +478,15 @@ async def _tts(name: str, config: Config, http: httpx.AsyncClient) -> Check:
             return Check(provider, True, name, "Не проверяется")
 
 
-async def _inworld(key: str | None, http: httpx.AsyncClient) -> Check:
+async def _inworld(key: str | None, http: httpx.AsyncClient, lang: str) -> Check:
     """The key and the credits, at no cost. The free voice list is no such check: an account without
     credits still gets it, while every line is refused with 402."""
     if not key:
         return Check("inworld", False, "Inworld", "Ключ не задан")
     auth = {"Authorization": f"Basic {key}"}
     try:
-        resp = await http.post(INWORLD_STREAM, json=INWORLD_CHECK, headers=auth)
+        probe = {**INWORLD_CHECK, "text": "Tak.", "language": "pl-PL"} if lang == "pl" else INWORLD_CHECK
+        resp = await http.post(INWORLD_STREAM, json=probe, headers=auth)
         status = resp.status_code
         if status == 200 or (status == 404 and "Unknown voice" in resp.text):
             return Check("inworld", True, "Inworld", "Доступен")  # refused for the voice alone
@@ -476,7 +494,7 @@ async def _inworld(key: str | None, http: httpx.AsyncClient) -> Check:
             return Check("inworld", False, "Inworld", "Нет кредитов: пополните счёт Inworld")
         if status not in (401, 403) and status < 500:
             # an answer this check does not know (Inworld changed?): the voice list decides, as before
-            resp = await http.get(INWORLD_VOICES, params={"filter": "language=ru"}, headers=auth)
+            resp = await http.get(INWORLD_VOICES, params={"filter": f"language={lang}"}, headers=auth)
             status = resp.status_code
     except httpx.HTTPError as err:
         return Check("inworld", False, "Inworld", f"Не отвечает: {type(err).__name__}")

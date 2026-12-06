@@ -184,7 +184,7 @@ async def cave_scenario(
             calls=[ToolCall("go_to", {"place": "XARDAS_BANDITS"})],
         )
         off.silent("дано: Кавалорн молчит (поручение идти передано)", who=npc, when="зайди в пещеру")
-        off.silent("дано: Кавалорн молчит (пришёл в пещеру)", who=npc, when="пришёл первым")
+        off.silent("дано: Кавалорн молчит (пришёл в пещеру)", who=npc, when="You arrived first")
     try:
         await link.debug("player_equip", item="ITAR_PAL_H")  # the bandits by the steps may fall on him
     except GameError as err:
@@ -223,20 +223,20 @@ async def cave_scenario(
     await link.snapshot(npc, fresh=True)
     log.info("cave: %s by the steps: %s, %.1f m from the hero", npc, there, dist())
     situation = talk.orders.situation(npc) if talk.orders is not None else None
-    line = next((x for x in (situation or "").splitlines() if x.startswith("Места рядом")), "")
-    cave = next((part for part in line.split("; XARDAS") if "пещера бандитов" in part), "")
+    line = next((x for x in (situation or "").splitlines() if x.startswith("Nearby places")), "")
+    cave = next((part for part in line.split("; XARDAS") if "Bandits' cave" in part), "")
     check(
         "listed",
-        "пещера бандитов" in cave
-        and ": пещера," in cave
-        and any(side in cave for side in SIDES.values())
-        and "вход — на ступенях" in line,
+        "Bandits' cave" in cave
+        and ": cave," in cave
+        and any(f"{side} relative to the hero" in cave for side in SIDES)
+        and "entrance: on the steps" in cave,
         line or "no places around",
     )
-    answer = whereabouts.where(npc, "пещера")
+    answer = whereabouts.where(npc, "cave")
     check(
         "where",
-        answer.startswith("XARDAS_BANDITS — ") and "вход — на ступенях" in answer and "Рядом:" in answer,
+        answer.startswith("XARDAS_BANDITS — ") and "entrance: on the steps" in answer and "Nearby:" in answer,
         answer.replace("\n", " / "),
     )
 
@@ -318,13 +318,13 @@ async def knows_scenario(
 
     await knowledge.prepare(npc)
     cave = [f for f in lore.known(npc) if f.place == "XARDAS_BANDITS"]
-    check("known", bool(cave), cave[0].ru if cave else [f.ru for f in lore.known(npc)])
+    check("known", bool(cave), cave[0].text if cave else [f.text for f in lore.known(npc)])
 
     situation = await dialogue.situation(npc, "Кавалорн")
     known = knowledge.situation(npc) or ""
-    check("situation", bool(cave) and cave[0].ru in situation and known in situation, situation)
-    answer = whereabouts.where(npc, "пещера")
-    check("where", "Ты знаешь:" in answer and bool(cave) and cave[0].ru in answer, answer.split("\n")[-1])
+    check("situation", bool(cave) and cave[0].text in situation and known in situation, situation)
+    answer = whereabouts.where(npc, "cave")
+    check("where", "You know:" in answer and bool(cave) and cave[0].text in answer, answer.split("\n")[-1])
     if live is not None:
         text = "Кавалорн, что тут поблизости опасного?"
         talk.hear(text, npc, {"via": "scenario"})
@@ -468,7 +468,7 @@ async def remembers_scenario(
         calls=[ToolCall("go_to", {"place": "XARDAS_BANDITS"})],
     )
     off.silent("дано: Кавалорн молчит (поручение идти передано)", who=npc, when="пещеру первым")
-    off.silent("дано: Кавалорн молчит (пришёл в пещеру)", who=npc, when="пришёл первым")
+    off.silent("дано: Кавалорн молчит (пришёл в пещеру)", who=npc, when="You arrived first")
     off.given(
         "дано: Кавалорн дерётся с Браго", who=npc, when="разберись",
         calls=[ToolCall("set_intent", {

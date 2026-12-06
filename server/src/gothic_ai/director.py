@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 from .chronicle import Chronicle, Fact
 from .game import GameError, GameLink
+from .gamedata import speech_instruction
 from .gamedata.storygraph import Expr, Node, StoryGraph, render, walk
 from .journal import Journal
 from .llm import LLMBackend, LLMError, Message, Tool, ToolCall, open_ahead
@@ -57,41 +58,28 @@ NEARBY_CM = 3000  # who stood near the dead: candidates to take its ending over
 MAX_SUCCESSORS = 8
 ATTEMPTS = 2
 
-INSTRUCTIONS = """\
-Ты — режиссёр сюжета Gothic II. Код следит за миром и зовёт тебя, когда квест героя остался без концовки: \
-например, умер тот, кому надо сдать работу. Предложи ремонт, как сделал бы сценарист оригинальной игры: \
-бережно к её миру, людям и тону.
-
-Ремонт бывает двух видов:
-- handover: концовку берёт на себя другой живой NPC из списка кандидатов — тот, кому это естественно: \
-родня, напарник, хозяин того же дела, тот, кто был рядом. Ты пишешь строку героя для меню диалога \
-(description), короткий разговор (lines: 2–5 реплик; hero — герой, npc — преемник, он говорит своим голосом \
-и знает о смерти), выбираешь эффекты концовки по id из сводки (награда не больше исходной, можно меньше, \
-если так честнее) и две записи в журнал героя от первого лица: journal_now — что он узнаёт сразу (о смерти и \
-к кому теперь идти), journal_done — после сдачи. Эффект-«вариант ответа» — это выбор героя в меню после \
-разговора, как в оригинале (например, золото или скидка): выбери те варианты, что преемнику естественно \
-предложить, и, если нужно, напиши его ответ на каждый (answers: id варианта и одна реплика). Вариант, \
-который обещает то, что мог дать только умерший, не бери. То, что даёт вариант, преемник отдаёт в ответе \
-на него, а не раньше, в разговоре.
-- close: если передать концовку некому или это нелепо, квест закрывается (status: obsolete — потерял смысл, \
-failed — провален), с записью journal_now.
-
-Преемник — из списка кандидатов, эффекты — только из сводки. Речь — по-русски, в духе Gothic: просто, \
-грубовато, без пафоса и современных слов. Не выдумывай событий, которых нет в сводке. Ответ — один вызов \
-propose_repair."""
+INSTRUCTIONS = """You write quest repairs for Gothic II. A quest has lost its ending, for example because its
+recipient died. Respect the game's world, characters and tone. Choose one of two repairs.
+handover: choose a living successor from the candidates whose relationship or occupation fits. Write a
+menu description and 2–5 lines between hero and successor. The successor knows about the death. Select
+only listed effect IDs. Rewards may be lower, never higher. Write journal_now about the death and whom to
+visit, and journal_done after completion, both in the hero's first person. Answer choices are presented
+after the conversation. Select only choices the successor can fulfill. For each answers entry give its ID
+and a response. Grant that choice's reward in its answer, not before.
+close: if no credible successor exists, mark the ending obsolete or failed and write journal_now.
+Use plain, rough language without modern expressions. Do not invent events. Return one propose_repair call."""
 
 PROPOSE_TOOL = Tool(
     PROPOSE,
-    "Предложить ремонт квеста, оставшегося без концовки. Код проверит предложение и применит его или вернёт "
-    "причины отказа.",
+    "Propose a repair for a quest that lost its ending. Invalid proposals receive validation errors.",
     {
         "type": "object",
         "properties": {
             "kind": {"type": "string", "enum": ["handover", "close"]},
-            "ending": {"type": "string", "description": "id концовки из сводки; для close пусто"},
+            "ending": {"type": "string", "description": "Ending ID from the brief, empty for close"},
             "npc": {
                 "type": "string",
-                "description": "символ преемника из списка кандидатов; для close пусто",
+                "description": "Successor ID from the candidates, empty for close",
             },
             "description": {
                 "type": "string",
@@ -109,10 +97,10 @@ PROPOSE_TOOL = Tool(
                     "additionalProperties": False,
                 },
             },
-            "effects": {"type": "array", "items": {"type": "string"}, "description": "id эффектов: E1, E2…"},
+            "effects": {"type": "array", "items": {"type": "string"}, "description": "Effect IDs (E1, E2)"},
             "answers": {
                 "type": "array",
-                "description": "ответ преемника на вариант ответа героя; можно пусто",
+                "description": "Successor responses to player choices, if needed",
                 "items": {
                     "type": "object",
                     "properties": {"effect": {"type": "string"}, "text": {"type": "string"}},
@@ -120,10 +108,10 @@ PROPOSE_TOOL = Tool(
                     "additionalProperties": False,
                 },
             },
-            "status": {"type": "string", "enum": ["obsolete", "failed"], "description": "для close"},
+            "status": {"type": "string", "enum": ["obsolete", "failed"], "description": "For close"},
             "journal_now": {"type": "string"},
-            "journal_done": {"type": "string", "description": "для handover"},
-            "reason": {"type": "string", "description": "почему так, одной фразой"},
+            "journal_done": {"type": "string", "description": "For handover"},
+            "reason": {"type": "string", "description": "Reason in one sentence"},
         },
         "required": [
             "kind",
@@ -285,7 +273,8 @@ class RepairModel:
         calls: list[ToolCall] = []
         try:
             async for ev in self.llm.stream(
-                instructions=INSTRUCTIONS, messages=messages, tools=[PROPOSE_TOOL], cache_key=CACHE_KEY
+                instructions=INSTRUCTIONS + "\n" + speech_instruction(),
+                messages=messages, tools=[PROPOSE_TOOL], cache_key=CACHE_KEY
             ):
                 if isinstance(ev, ToolCall) and ev.name == PROPOSE:
                     calls.append(ev)

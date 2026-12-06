@@ -832,7 +832,7 @@ async def test_the_answer_waits_for_the_askers_turn_under_way_and_keeps_catch_li
         """Lobart thinks a second over Maleth's shout: his turn is under way when Hilda answers."""
 
         async def stream(self, **kw):
-            if "по имени Лобарт" in kw["instructions"] and "Малет кричит" in str(kw["messages"][-1].content):
+            if "You are Лобарт," in kw["instructions"] and "Малет кричит" in str(kw["messages"][-1].content):
                 await asyncio.sleep(1.0)
             async for event in super().stream(**kw):
                 yield event

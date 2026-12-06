@@ -671,8 +671,8 @@ async def test_a_single_errand_uses_book_goals_and_one_atomic_patch(graph):  # n
         [fact] = chains.chronicle.facts("chain")
         assert fact["quests"] == [quest.id] and fact["roles"] == {}
         instructions, messages, _ = llm.calls[0]
-        assert "одно поручение" in instructions and "2–3" not in instructions
-        assert "разыгрывать сам замысел" in instructions
+        assert "one errand" in instructions and "2–3" not in instructions
+        assert "Follow the premise" in instructions
         assert premise in messages[0].content and "Число квестов: ровно 1" in messages[0].content
         assert "у него пропала" not in messages[0].content
 

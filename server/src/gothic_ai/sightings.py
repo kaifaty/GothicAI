@@ -784,14 +784,17 @@ def _observed_when(time: int, now: int) -> str:
     return f"сегодня {_hhmm(time)}, только что" if words == "сейчас" else words
 
 
-def ago(minutes: int) -> str:
+def ago(minutes: int, *, english: bool = False) -> str:
     if minutes < 3:
-        return "только что"
+        return "just now" if english else "только что"
     if minutes < 50:
-        return f"{max(5, round(minutes / 5) * 5)} минут назад"
+        rounded = max(5, round(minutes / 5) * 5)
+        return f"{rounded} minutes ago" if english else f"{rounded} минут назад"
     if minutes < 90:
-        return "около часа назад"
+        return "about an hour ago" if english else "около часа назад"
     h = round(minutes / 60)
+    if english:
+        return f"{h} hours ago"
     return f"{h} {_plural(h, 'час', 'часа', 'часов')} назад"
 
 

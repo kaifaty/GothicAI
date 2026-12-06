@@ -35,6 +35,7 @@ from .budget import Budget
 from .chronicle import Chronicle, Fact
 from .dialogue import DialogueManager, SceneLine, ScenePlay, mood_of, to_game_text
 from .game import GameError, GameLink
+from .gamedata import speech_instruction
 from .incidents import classify
 from .journal import Journal
 from .llm import LLMError, Message, Tool, ToolCall, open_ahead, with_deadlines
@@ -144,15 +145,13 @@ class Scene:
 # --- the model -------------------------------------------------------------------------------------
 
 LINES = "lines"
-INSTRUCTIONS = (
-    "Ты пишешь короткую сцену для Gothic II: Ночь Ворона. Двое жителей Хориниса говорят между собой рядом с "
-    "безымянным героем, как написал бы сценарист игры. Первый, рассказчик, передаёт второму новость о "
-    "герое; второй отвечает в своём характере. Говорят своими голосами, по-русски, просто, в духе Gothic: по "
-    "одному-два предложения на реплику, без ремарок, без имён в начале реплики. Они знают, где стоит герой "
-    "и видит ли он их: сплетничать при нём, понизить голос (quiet), намекнуть или замять — решает их "
-    "характер. Не выдумывай ничего сверх новости и того, что о них сказано. 2–4 реплики по очереди, первая "
-    "— рассказчика. Ответ — только вызов lines."
-)
+INSTRUCTIONS = """Write a short scene between two residents of Khorinis standing near the Nameless Hero.
+The storyteller passes on the supplied news about the hero. The listener answers in character. Give them
+distinct voices, plain and rough in the style of Gothic. Write one or two sentences per line, without
+stage directions or speaker labels. They know where the hero is and whether he can see them. Their
+personalities determine whether they whisper (quiet), hint, drop the subject or gossip openly.
+Use only the news and supplied character facts. Return one lines call with two to four alternating lines,
+the storyteller first."""
 NO_CALL = "ответ — вызов lines"
 
 
@@ -170,14 +169,14 @@ def lines_tool(labels: tuple[str, str]) -> Tool:
     }
     return Tool(
         LINES,
-        "Реплики сцены по очереди, первая — рассказчика.",
+        "Alternating dialogue lines, storyteller first.",
         {
             "type": "object",
             "properties": {
                 "lines": {"type": "array", "items": line},
                 "quiet": {
                     "type": "boolean",
-                    "description": "они понизили голос: не хотят, чтобы герой слышал",
+                    "description": "They lower their voices so the hero will not hear them",
                 },
                 "reason": {"type": "string"},
             },
@@ -266,7 +265,8 @@ class SceneModel:
         calls: list[ToolCall] = []
         try:
             events = llm.stream(
-                instructions=INSTRUCTIONS, messages=messages, tools=[lines_tool(labels)], cache_key=CACHE_KEY
+                instructions=INSTRUCTIONS + "\n" + speech_instruction(),
+                messages=messages, tools=[lines_tool(labels)], cache_key=CACHE_KEY
             )
             async for ev in with_deadlines(
                 events, first_s=self.dialogue.llm_first_s, idle_s=self.dialogue.llm_idle_s, name=llm.name

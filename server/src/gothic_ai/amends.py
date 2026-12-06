@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING, Any
 
 from .chronicle import Chronicle, Fact
 from .game import GameError, GameLink
+from .gamedata import speech_instruction
 from .gamedata.storygraph import Node, StoryGraph
 from .journal import Journal
 from .llm import LLMBackend, LLMError, Message, Tool, ToolCall, open_ahead
@@ -62,27 +63,17 @@ CACHE_KEY = (
 STAKES = {"join": "принимает в гильдию", "work": "даёт работу", "teach": "учит", "trade": "торгует"}
 SKIP = ("PICKPOCKET", "EXIT", "PETZ", "PMSCHULDEN")  # the scripts' own crime and pickpocket dialogs
 
-INSTRUCTIONS = """\
-Ты — режиссёр сюжета Gothic II. Код следит за миром и зовёт тебя, когда о лжи героя узнал человек, с которым \
-у героя есть дела, или пострадавший узнал, что герой обокрал или ударил его. Реши, как этот человек \
-поступит, — как сделал бы сценарист оригинальной игры: в характере, бережно к миру и тону.
-
-- amends: он требует загладить вину. Пока герой не заплатит, он закрывает для него свои дела — те из \
-списка, которые ему естественно закрыть (close, по id; можно не все). Ты пишешь разговор, который он начнёт \
-сам (lines: 2–6 реплик; npc — он, hero — герой): что он слышал и от кого, что требует. Расплата — золото \
-(gold, не больше предела из сводки; 0 — достаточно повиниться) ему самому (to: self) или обманутому \
-(to: victim), строка героя в меню (description, до 60 знаков, например «Вот штраф — 50 золотых»), разговор \
-при расплате (amends_lines: 1–4 реплики), название темы журнала (title) и две записи от первого лица: \
-journal_now — что от героя требуют, journal_done — что он заплатил.
-- none: ему всё равно или это не его дело. Остальные поля пустые.
-
-Для дела (crime) пострадавший требует возместить ущерб: gold от 1 до предела сводки, с учётом цены \
-вещи или тяжести нападения. Если у него нет доступных дел, close может быть пустым; важный разговор \
-и оплата остаются. Он знает только то, что видел или слышал по сводке. По подозрению виновным не объявляй.
-
-Строго по сводке: не выдумывай, чего человек не знает. Тот, кто знает со слухов, может и сомневаться. \
-Речь — по-русски, в духе Gothic: просто, грубовато, без пафоса и современных слов. Ответ — один вызов \
-propose_amends."""
+INSTRUCTIONS = """You write scenes for Gothic II. An NPC has heard of the hero's lie, theft or assault.
+Decide how they react based on the supplied evidence, their character and what they could reasonably know.
+amends: choose which of their listed services to suspend, by ID. Write 2–6 lines for a conversation
+initiated by the NPC: what they heard, from whom, and what they demand. Choose gold up to the limit
+(zero allows an apology), payable to self or victim. Provide a menu description of up to 60 characters,
+1–4 amends_lines for payment, a journal title and first-person journal_now and journal_done entries.
+For a crime, require at least one gold up to the stated limit, reflecting value or injury. If no service
+is available, close may be empty and the confrontation and payment still happen.
+none: if the NPC does not care or it is none of their business, leave the other fields empty.
+A suspicion is not proof and a secondhand report may be doubted. Use plain, rough language fitting the
+world. Return one propose_amends call."""
 
 _LINES = {
     "type": "array",
@@ -101,7 +92,7 @@ PROPOSE_TOOL = Tool(
         "type": "object",
         "properties": {
             "kind": {"type": "string", "enum": ["amends", "none"]},
-            "close": {"type": "array", "items": {"type": "string"}, "description": "id его дел из сводки"},
+            "close": {"type": "array", "items": {"type": "string"}, "description": "Service IDs"},
             "lines": _LINES,
             "to": {"type": "string", "enum": ["self", "victim"]},
             "gold": {"type": "integer"},
@@ -110,7 +101,7 @@ PROPOSE_TOOL = Tool(
             "title": {"type": "string"},
             "journal_now": {"type": "string"},
             "journal_done": {"type": "string"},
-            "reason": {"type": "string", "description": "почему так, одной фразой"},
+            "reason": {"type": "string", "description": "Reason in one sentence"},
         },
         "required": [
             "kind",
@@ -295,7 +286,8 @@ class AmendsModel:
         calls: list[ToolCall] = []
         try:
             async for ev in self.llm.stream(
-                instructions=INSTRUCTIONS, messages=messages, tools=[PROPOSE_TOOL], cache_key=CACHE_KEY
+                instructions=INSTRUCTIONS + "\n" + speech_instruction(),
+                messages=messages, tools=[PROPOSE_TOOL], cache_key=CACHE_KEY
             ):
                 if isinstance(ev, ToolCall) and ev.name == PROPOSE:
                     calls.append(ev)

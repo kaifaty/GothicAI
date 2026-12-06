@@ -124,11 +124,11 @@ class LawRules:
 @dataclass(frozen=True)
 class WorldMeta:
     game_id: str = "gothic2"
-    title: str = "Gothic 2: Ночь Ворона (остров Хоринис)"
-    setting_ru: str = "в мире Gothic 2: Ночь Ворона (остров Хоринис)"
-    hero_intro_ru: str = "С тобой говорит главный герой — безымянный герой."
-    resident_fallback_ru: str = "житель острова Хоринис"
-    world_boundary_ru: str = "мира Готики"
+    title: str = "Gothic II: Night of the Raven (island of Khorinis)"
+    setting: str = "in the world of Gothic II: Night of the Raven (island of Khorinis)"
+    hero_intro: str = "You are speaking to the Nameless Hero."
+    resident_fallback: str = "a resident of Khorinis"
+    world_boundary: str = "the world of Gothic"
     is_gothic_default: bool = True
 
 
@@ -210,10 +210,10 @@ class WorldPack:
         base_meta = WorldMeta(
             game_id=inferred_id,
             title=inferred_title,
-            setting_ru=f"в мире {inferred_title}",
-            hero_intro_ru="С тобой говорит главный герой.",
-            resident_fallback_ru=f"житель мира {inferred_title}",
-            world_boundary_ru=f"мира {inferred_title}",
+            setting=f"in the world of {inferred_title}",
+            hero_intro="You are speaking to the hero.",
+            resident_fallback=f"a resident of {inferred_title}",
+            world_boundary=f"the world of {inferred_title}",
             is_gothic_default=False,
         )
         meta = _merge_world_meta(base_meta, root / "world.json")
@@ -332,10 +332,10 @@ def resolve_session_pack(env_pack: WorldPack | None, hello: Hello | None) -> Wor
             meta=WorldMeta(
                 game_id=hello.game_id,
                 title=title,
-                setting_ru=f"в мире {title}",
-                hero_intro_ru="С тобой говорит главный герой.",
-                resident_fallback_ru=f"житель мира {title}",
-                world_boundary_ru=f"мира {title}",
+                setting=f"in the world of {title}",
+                hero_intro="You are speaking to the hero.",
+                resident_fallback=f"a resident of {title}",
+                world_boundary=f"the world of {title}",
                 is_gothic_default=False,
             ),
             root=Path("."),
@@ -396,16 +396,20 @@ def _merge_world_meta(base: WorldMeta, path: Path) -> WorldMeta:
     title = str(data.get("title") or base.title)
     game_id = str(data.get("id") or data.get("game_id") or base.game_id)
     is_gothic = bool(data.get("is_gothic_default", base.is_gothic_default))
-    setting_default = base.setting_ru if title == base.title else f"в мире {title}"
-    resident_default = base.resident_fallback_ru if title == base.title else f"житель мира {title}"
-    boundary_default = base.world_boundary_ru if title == base.title else f"мира {title}"
+    setting_default = base.setting if title == base.title else f"in the world of {title}"
+    resident_default = base.resident_fallback if title == base.title else f"a resident of {title}"
+    boundary_default = base.world_boundary if title == base.title else f"the world of {title}"
     return WorldMeta(
         game_id=game_id,
         title=title,
-        setting_ru=str(data.get("setting_ru") or setting_default),
-        hero_intro_ru=str(data.get("hero_intro_ru") or base.hero_intro_ru),
-        resident_fallback_ru=str(data.get("resident_fallback_ru") or resident_default),
-        world_boundary_ru=str(data.get("world_boundary_ru") or boundary_default),
+        setting=str(data.get("setting_en") or data.get("setting_ru") or setting_default),
+        hero_intro=str(data.get("hero_intro_en") or data.get("hero_intro_ru") or base.hero_intro),
+        resident_fallback=str(
+            data.get("resident_fallback_en") or data.get("resident_fallback_ru") or resident_default
+        ),
+        world_boundary=str(
+            data.get("world_boundary_en") or data.get("world_boundary_ru") or boundary_default
+        ),
         is_gothic_default=is_gothic,
     )
 
@@ -528,6 +532,7 @@ def _clone_lore(data: dict[str, Any] | None) -> dict[str, Any] | None:
         "world": data.get("world", ""),
         "npcs": {k: [dict(item) for item in items] for k, items in data.get("npcs", {}).items()},
         "names": dict(data.get("names", {})),
+        "names_en": dict(data.get("names_en", {})),
         "world_facts": [dict(item) for item in data.get("world_facts", ())],
     }
 
@@ -540,6 +545,7 @@ def _merge_lore(base: dict[str, Any] | None, overlay: dict[str, Any] | None) -> 
         "world": str(overlay.get("world", "")),
         "npcs": {},
         "names": {},
+        "names_en": {},
         "world_facts": [],
     }
     if overlay.get("world"):
@@ -555,8 +561,9 @@ def _merge_lore(base: dict[str, Any] | None, overlay: dict[str, Any] | None) -> 
         item = dict(raw)
         item.setdefault("dialog", "")
         merged["world_facts"].append(item)
-    for npc, name in (overlay.get("names") or {}).items():
-        merged["names"][str(npc).upper()] = str(name)
+    for key in ("names", "names_en"):
+        for npc, name in (overlay.get(key) or {}).items():
+            merged[key][str(npc).upper()] = str(name)
     return merged
 
 

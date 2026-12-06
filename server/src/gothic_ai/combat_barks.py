@@ -30,14 +30,10 @@ REPLY_S = 1.2
 NPC_GAP_S = 5.0
 WORLD_GAP_S = 1.5
 FIGHT_S = 20.0
-HUMILIATE_HINT = (
-    "[Сейчас: {target} сдался тебе и стоит перед тобой на коленях, а ты мочишься на него. "
-    "Скажи одну короткую издевательскую фразу до восьми слов — как сказал бы ты.]"
-)
-HINT = (
-    "[Сейчас бой: {event}. Вырвется одна короткая фраза до шести слов — как у тебя, "
-    "по характеру и по тому, как идёт бой. Ругнуться можно, если ты так говоришь.]"
-)
+HUMILIATE_HINT = """[{target} surrendered and is kneeling while you urinate on them. Mock them in character
+in one short line of at most eight words.]"""
+HINT = """[During the fight: {event}. Blurt out one in-character line of at most six words that fits
+the moment. Swear only if you normally would.]"""
 
 
 @dataclass

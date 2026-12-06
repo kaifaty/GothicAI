@@ -237,11 +237,11 @@ def test_what_lobart_knows_in_chapter_1(graph):
     ]
     # hidden: the reward for a quest not begun, what waits for Andre, chapter 3 and what waits for it
     text = brief(view)
-    assert "сейчас глава 1; что будет дальше, ты не знаешь" in text
-    assert "Ты — крестьянин." in text
+    assert "chapter 1; you do not know what happens next" in text
+    assert "Your role: farmer." in text
     assert "- «Я ищу работу.» — Могу предложить поденную работу: собрать репу за амбаром." in text
     assert "- «Есть ещё работа?» — Сначала собери репу." in text
-    assert "Что говорят вокруг: «Онар нанял наёмников.»" in text  # his guild's talk, this chapter's
+    assert "Local rumors: «Онар нанял наёмников.»" in text  # his guild's talk, this chapter's
     for later in ("Орки", "драконы", "Андре", "Отнеси", "бандитов", "КОНЕЦ"):
         assert later not in text
 
@@ -254,7 +254,7 @@ def test_after_the_hero_took_the_job(graph):
         ("DIA_LOBART_RUEBENRUNNING", False),  # waits for the turnips the hero brings
     ]
     text = brief(view)
-    assert "«Убрать поле репы»: идёт. Суть: Лобарт хочет, чтобы я собрал репу." in text
+    assert "«Убрать поле репы»: in progress. Details: Лобарт хочет, чтобы я собрал репу." in text
     assert "- «Вот твоя репа!»\n" in text  # it waits for the turnips: the topic, not what he'd say then
 
 
@@ -269,9 +269,9 @@ def test_chapter_3(graph):
 def test_recall_gives_the_topic_in_full(graph):
     k, _ = _view(graph, knows={"DIA_LOBART_HALLO", "DIA_LOBART_WORKNOW"}, MIS_LOBART_RUEBEN=1)
     found = k.recall(LOBART, "сколько репы собрать?")
-    assert found is not None and found.startswith("Ты знаешь:\n[«Я ищу работу.» — герой это уже слышал")
-    assert "Ты: «Могу предложить поденную работу: собрать репу за амбаром.»" in found
-    assert "Если герой ответит «Хорошо...», ты: «Двадцать штук, не меньше.»" in found
+    assert found is not None and found.startswith("You know:\n[«Я ищу работу.» — the hero has already heard")
+    assert "You: «Могу предложить поденную работу: собрать репу за амбаром.»" in found
+    assert "If the hero answers «Хорошо...», you say: «Двадцать штук, не меньше.»" in found
     assert k.recall(LOBART, "драконы") is None  # chapter 3 talk: not yet
 
 
@@ -380,12 +380,12 @@ async def test_the_npc_knows_in_its_turn_and_recalls_the_rest(graph):
         await _until(lambda: len(llm.calls) == 2)
 
     situation = str(llm.calls[0][1][-2].content)
-    assert "Что ты знаешь (сейчас глава 1" in situation
-    assert "«Убрать поле репы»: идёт" in situation
+    assert "What you know (chapter 1" in situation
+    assert "«Убрать поле репы»: in progress" in situation
     asked = next(m for m in fake.story if m["type"] == "story_eval")["exprs"]
     assert ["field", ["inst", "SELF"], "GUILD"] in asked and ["field", ["inst", "OTHER"], "GUILD"] in asked
     result = next(i for i in llm.calls[1][1] if isinstance(i, ToolResult))
-    assert "Ты знаешь:\n[«Я ищу работу.»" in result.output
+    assert "You know:\n[«Я ищу работу.»" in result.output
 
 
 @pytest.fixture(scope="module")

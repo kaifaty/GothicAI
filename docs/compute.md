@@ -56,6 +56,8 @@
 
 ## План и журнал
 
+6 декабря 2026: развёрнут HTTP-сервис автоматической оценки похожести голов NPC [`gothic-likeness`](../likeness-service/README.md) на dev-ubuntu (:47836, ядра 2–11, установка — `scripts/deploy-gpu.sh likeness`, отключение — `systemctl --user disable --now gothic-likeness`, адрес — `GOTHIC_LIKENESS_URL`). На GPU работают InsightFace `buffalo_l` (`det_10g` + `w600k_r50` ArcFace + `2d106det`, ONNX Runtime CUDA), SegFormer `jonathandinu/face-parsing` (`fp16`) и `facebook/dinov2-small` (`fp16`): `1 234 МиБ` (`1,20 ГиБ`) VRAM, `165–205 мс` на пару с Mac через Tailscale. На Mac работает тонкий клиент `verify_likeness.py` и локальный CPU-санитайзер геометрии/текстур/грума ([отчёт и калибровка](../reports/content/2026-12-likeness-verifier/README.md)).
+
 9 ноября 2026: событие `finished` в журнале `gq` пишет ещё `swap_peak` из `memory.swap.peak`. Семь бенчей, упёршихся в объявленный предел с `oom_kill` 0, нельзя было разобрать: утечка, ушедшая в своп (на Ryzen он 36 ГБ), или кэш ([разбор](../reports/compute/2026-11-09-offscreen-bench/README.md#итог)).
 
 9 ноября 2026: в `gq` добавлены столбцы окна (`display_columns` профиля `ryzen`, флаг `--display-column`) и метка раскладки `--display-layout`; бенч с окном из `ryzen.sh` больше не берёт всё окно, а встаёт в свой столбец рядом с другой игрой. Подготовка объявляет 10 ГБ вместо 12, бенч — 3 ГБ видеопамяти вместо 4. [Причины и замеры](ryzen.md#план-и-журнал).

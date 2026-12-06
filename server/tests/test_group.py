@@ -244,7 +244,7 @@ async def test_a_phrase_to_several_goes_to_the_conversation():
 
 
 class ByName:
-    """A scripted model for each npc: the one whose «Ты — {name}» its instructions have."""
+    """A scripted model for each npc: the one whose «You are {name}» its instructions have."""
 
     name = "fake"
 
@@ -259,7 +259,7 @@ class ByName:
         pass
 
     def stream(self, *, instructions: str, **kw):
-        name = next(n for n in self.by if f"Ты — {n}" in instructions)
+        name = next(n for n in self.by if f"You are {n}," in instructions)
         self.order.append(name)
         return self.by[name].stream(instructions=instructions, **kw)
 

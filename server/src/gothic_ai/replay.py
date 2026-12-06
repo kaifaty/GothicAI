@@ -51,6 +51,9 @@ def _quick_context(record: dict[str, Any]) -> tuple[list[Item], str]:
     )
     if situation is None:
         situation = added[situation_at]["content"].split(SOUND_SAID.split("{}", 1)[0], 1)[0]
+        # Older traces embed the Russian prompt markers instead of storing the situation separately.
+        situation = situation.split("\nТы уже сказал вслух: «", 1)[0]
+        situation = situation.removesuffix("\nСейчас горячо: ответь сразу, одной-двумя короткими фразами.")
         situation = situation.removesuffix("\n" + QUICK_HINT).rstrip()
     history = [item for data in added[:situation_at] if (item := item_from_json(data)) is not None]
     return history, situation

@@ -531,17 +531,17 @@ async def test_a_companion_goes_ahead_to_a_place_near_and_says_what_is_there():
     finally:
         await cm.__aexit__(None, None, None)
 
-    situation = next(m.content for m in llm.calls[0][1] if "Места рядом" in m.content)
-    places = next(line for line in situation.splitlines() if line.startswith("Места рядом"))
+    situation = next(m.content for m in llm.calls[0][1] if "Nearby places" in m.content)
+    places = next(line for line in situation.splitlines() if line.startswith("Nearby places"))
     # not the tower it is in, not the far farm; its kind, which way from the hero, its way in
-    assert places.endswith(": CAVE — пещера бандитов: пещера, 4 м, перед героем; вход — в башне.")
+    assert places.endswith(": CAVE — cave: cave, 4 m, ahead relative to the hero; entrance: in the tower.")
     assert any(t.name == "go_to" for t in llm.calls[0][2])
     walk = next(m for m in fake.received if m["type"] == "action" and m["action"] == "go_to_waypoint")
     assert walk["args"]["pos"] == [500, 2, 3]
     assert walk["args"]["points"] == ["NW_XARDAS_STAIRS_01", "NW_XARDAS_TOWER_04"]
     assert talk.orders.standing[GORN].kind == "go"  # it waits there for the hero
     cue = llm.calls[1][1][-1].content
-    assert "ты пришёл первым — в пещере бандитов" in cue
+    assert "You arrived first and are waiting for the hero in the cave" in cue
 
 
 async def test_set_on_one_it_saw_a_while_ago_it_goes_there_first():

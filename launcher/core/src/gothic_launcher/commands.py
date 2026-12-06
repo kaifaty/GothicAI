@@ -481,6 +481,10 @@ def storygraph_env(layout: Layout) -> dict[str, str]:
     return {"STORYGRAPH_TOOL": str(storygraph_tool(layout.repo))}
 
 
+def stock_language(program: str | None) -> str:
+    return "pl" if program == POLISH_STOCK_PROGRAM else "ru"
+
+
 def services(config: Config, layout: Layout, ports: Ports, cwd: Path) -> list[Proc]:
     """In start order: ASR and TTS (when on), then the AI server that uses them."""
     s, keys = config.settings, config.secrets
@@ -553,6 +557,10 @@ def services(config: Config, layout: Layout, ports: Ports, cwd: Path) -> list[Pr
     procs.append(
         _service(layout, "server", "server", "gothic-ai", server_args, server_env, ports.server, cwd)
     )
+    for proc in procs:
+        proc.env["GOTHIC_DUB_LANG"] = stock_language(layout.stock_program)
+        if s.game.language:
+            proc.env["GAME_LANG"] = s.game.language
     return procs
 
 

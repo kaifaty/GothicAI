@@ -4,6 +4,10 @@
 
 ## Как работает сейчас
 
+В `secrets.toml` можно хранить и `tripo_api_key` для генератора 3D-моделей Tripo. Для запуска игры этот ключ необязателен.
+
+The launcher uses the installed Russian or Polish edition for speech recognition and Inworld synthesis. Override the spoken language with `game.language` or `GAME_LANG` (`ru` or `pl`). Voice samples still come from the installed dub. Polish snapshots use `voices/original/pl`; the Russian snapshot directory stays compatible with existing installs. Inworld STT supports Polish. Voxtral skips unsupported languages and requires a Polish-capable fallback.
+
 На Mac приложение `Gothic AI.app`, а на Ryzen Linux-приложение Tauri запускает Python-ядро, а оно — ASR, TTS, ИИ-сервер и игру. Окно на обеих системах показывает настройки, готовность сервисов и журнал, позволяет войти в ChatGPT через системный браузер, выбрать папку игры и проверить микрофон. Ядро выбирает свободные порты, ждёт `/health` сервисов и останавливает свои процессы после выхода из игры или лаунчера. Настройки — `~/.config/gothic-ai/settings.toml`, ключи — отдельный `secrets.toml`, вход ChatGPT — отдельный `chatgpt.json`. Логи Mac остаются в `~/Library/Logs/GothicAI/`, Linux — в `~/.local/state/gothic-ai/logs/`.
 
 `game.dir` может указывать на каталог только с настройками. При готовой базе `gothic-launcher check` показывает её отпечаток. Для каталога v10 лаунчер сверяет профиль, кодировку, записи GOTHIC.DAT и MENU.DAT и выбранную библиотеку OU. У польской базы он также проверяет выбранный шрифт, его текстуру и оригинальную озвучку Лобарта. У готовых русских баз v8 и v9 сохраняется проверка текста субтитров. При первом запуске по исходной установке лаунчер сверяет доступные DAT и OU с известным изданием. Для польского оригинала мастер разрешает продолжить и сообщает, что проверит шрифт и речь при подготовке базы. Правила подготовки базы приведены в [описании импорта](asset-migration.md).
@@ -208,6 +212,10 @@ Gothic AI.app / Gothic AI Linux (Tauri, launcher/app)
 **Иконка** — логотип YouTube-канала: красная восковая печать с нашей «G». От 48 px — фото печати на пергаменте, как на аватаре канала; в 16–32 px — плоская печать из брендбука на том же пергаменте. Плитка держит сетку macOS: 824 px со скруглением 184 на холсте 1024. В строке меню Mac — шаблон: силуэт печати с прорезанной «G», в трее Linux — цветная плоская печать. Все файлы `src-tauri/icons/` собирает [`icons-src/build.py`](../launcher/app/icons-src/build.py) из двух исходников рядом с ним; команда — в начале скрипта.
 
 ## План и журнал
+
+2026-12-06. Лаунчер открывает настройки с ключом Tripo и сохраняет его при записи остальных настроек.
+
+2026-12-06. The launcher passes the stock edition to the AI voice services, including after first-run import. Inworld diagnostics follow the conversation language (#2074).
 
 2026-12-06. Диагностика распознаёт русское и польское издания. Для польского издания лаунчер проверяет программы, субтитры, шрифт и голос Лобарта. Польские слоты хранятся в `saves/pl/`. «Продолжить» проверяет отметку программы в сохранении, в том числе после первой подготовки установки.
 

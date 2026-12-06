@@ -279,7 +279,7 @@ async def test_workspace_list_failure_designs_voice(api, tmp_path, caplog) -> No
         await p.aclose()
 
 
-async def test_voice_designed_in_its_language(api, tmp_path) -> None:
+async def test_voice_designed_in_its_language(api, tmp_path, monkeypatch) -> None:
     """An English voice (the shorts' dub) is designed on an English script; the language is part of the
     voice, so the same id in another language is designed again."""
     english = _provider(api, tmp_path, language="en-US")
@@ -293,6 +293,15 @@ async def test_voice_designed_in_its_language(api, tmp_path) -> None:
     assert ru["languageCode"] == "ru-RU" and ru["previewText"] == PREVIEW_TEXTS["ru"]
     first, second = api.streams()
     assert first["language"] == "en-US" and second["language"] == "ru-RU"
+    monkeypatch.setenv("GOTHIC_DUB_LANG", "pl")
+    polish = _provider(api, tmp_path)
+    try:
+        await _speak(polish)
+        assert api.streams()[-1]["language"] == "pl-PL"
+        assert any(body.get("previewText") == PREVIEW_TEXTS["pl"] for _, _, body in api.requests
+                   if isinstance(body, dict))
+    finally:
+        await polish.aclose()
 
 
 async def test_voice_cloned_from_a_recording_speaks_the_providers_language(api, tmp_path) -> None:
