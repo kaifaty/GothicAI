@@ -65,15 +65,10 @@ AT_HIM = ("threaten", "attack", "listen", "calm")
 FOR_WOLVES = frozenset({"halt"})
 
 TONES = ("calm", "command", "threat", "hostile", "other")
-TONE_INSTRUCTIONS = """Человек говорит дикому волку, который рычит на него или нападает. Волк не понимает \
-слов: он слышит только тон и намерение. Как прозвучала фраза для волка? Ответь одним словом:
-calm — успокаивает, ласково, миролюбиво, обещает не трогать, просит пропустить («Тихо, тихо, хороший», \
-«Я тебя не трону, я мимо пройду»);
-command — короткая твёрдая команда, как собаке («Стой!», «Фу!», «Сидеть!», «Место!»);
-threat — грозно прогоняет, пугает («Пошёл вон!», «Брысь!», «Убирайся отсюда!»);
-hostile — злость, оскорбления, вызов, угроза убить («Иди сюда, тварь!», «Я тебя прикончу!»);
-other — ничего из этого (вопрос, разговор не о волке).
-Только одно слово из списка, без пояснений."""
+TONE_INSTRUCTIONS = """A human is speaking to a growling or attacking wild wolf. The wolf hears tone
+and intent without understanding words. Return one label only: calm for reassurance, affection or a peaceful
+request to pass; command for a short, firm order; threat for intimidation; hostile for anger,
+insults, challenges or threats to kill; other for a question or unrelated talk."""
 
 # the rules: stems a word starts with, whole words, phrases
 _HOSTILE = (

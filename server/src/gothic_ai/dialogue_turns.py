@@ -420,8 +420,8 @@ class DialogueTurnsMixin:
         if quick_line is None:
             said = " ".join(s for s in (sound, state.text.strip()) if s)
             situation_text += (
-                f"\nТы уже сказал вслух: «{said}». Новых слов не нужно: реши, что ты делаешь, и сделай это "
-                "инструментами, если нужно."
+                f"\nYou already said aloud: «{said}». Do not speak again. Decide what to do and "
+                "call a tool if needed."
             )
         else:
             situation_text += "\n" + PARALLEL_ACT_HINT

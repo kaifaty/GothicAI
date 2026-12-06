@@ -321,10 +321,10 @@ class DialogueManager(
                 async with asyncio.timeout(SVM_REPLY_S):
                     warm = getattr(self.quick, "prewarm", None)
                     if warm is not None:
-                        await warm(instructions="Ответь одним словом.", messages=[])
+                        await warm(instructions="Reply with one word.", messages=[])
                     else:
                         async with aclosing(self.quick.stream(
-                            instructions="Ответь одним словом.", messages=[], tools=[],
+                            instructions="Reply with one word.", messages=[], tools=[],
                         )) as events:
                             async for event in events:
                                 if isinstance(event, TextDelta) and event.text.strip():

@@ -1652,7 +1652,7 @@ async def m6_knows(
     result = knowledge.recall(npc, "Глаз Инноса") or ""
     check(
         "in_the_turn",
-        "Что ты знаешь (сейчас глава 1" in text and "Ты знаешь:" in result and "Глаз Инноса" in result,
+        "What you know (chapter 1" in text and "You know:" in result and "Глаз Инноса" in result,
         f"{len(text)} chars known, recall {len(result)} chars: {result[:120]!r}",
     )
 
@@ -1678,7 +1678,7 @@ async def m6_knows(
     text = await dialogue.situation(farmer, "Лобарт")
     check(
         "farmer",
-        "Ты — житель окрестностей." in text and "«Я ищу работу.»" in text and "Что говорят вокруг" in text,
+        "Your role: local resident." in text and "«Я ищу работу.»" in text and "Local rumors" in text,
         f"{len(text)} chars known",
     )
     log.info("what %s knows:\n%s", farmer, text)

@@ -270,8 +270,8 @@ def test_default_worldpack_matches_gothic_khorinis() -> None:
 
     personas = PersonaProvider(None, world_pack=pack)
     xardas = personas.get("NONE_100_XARDAS", "Ксардас")
-    assert "Gothic 2: Ночь Ворона (остров Хоринис)" in xardas.instructions
-    assert "мира Готики" in xardas.instructions
+    assert "Gothic II: Night of the Raven (island of Khorinis)" in xardas.instructions
+    assert "the world of Gothic" in xardas.instructions
 
 
 def test_hello_v68_protocol_fields_and_backwards_compat() -> None:
@@ -692,7 +692,7 @@ async def test_full_session_with_standalone_worldpack_dialogue_modfact_and_rewin
             assert "Готик" not in instructions1
             context1 = "\n".join(str(getattr(m, "content", m)) for m in messages1)
             assert "Горн кузницы Эшвейла снова разожжён." in context1
-            assert "Уголь для кузницы Бран берёт у Миры" in context1
+            assert "Bran buys charcoal from Mira at the inn." in context1
 
             # Wait briefly for Turn 1 memory commit to finish, then save checkpoint.
             for _ in range(40):

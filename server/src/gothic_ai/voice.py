@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import re
 import time
 import wave
@@ -24,6 +23,7 @@ from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import WebSocketException
 
 from .game import GameError, GameLink
+from .gamedata import session_language
 from .journal import Journal
 from .protocol import (
     ChatStatus,
@@ -96,7 +96,7 @@ class AsrClient:
     ) -> AsrSession:
         """Start an utterance: feed audio as it is recorded, then `finish` or `cancel` it."""
         await self._lock.acquire()
-        language = lang or os.environ.get("GAME_LANG") or os.getenv("GOTHIC_DUB_LANG", "ru")
+        language = lang or session_language()
         session = AsrSession(self, rate, language, on_partial, hints)
         await session.begin()
         return session

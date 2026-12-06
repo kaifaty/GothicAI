@@ -85,7 +85,7 @@ async def test_old_messages_are_folded_into_a_summary(monkeypatch):
         await _until(lambda: conv.memory.summary != "")
 
     instructions, messages, tools = llm.calls[-1]
-    assert "память персонажа" in instructions and not tools
+    assert "Write in English in the second person" in instructions and not tools
     assert "Вопрос 0" in messages[0].content and "Вопрос 2" in messages[0].content
     assert [e.content for e in conv.memory.entries] == ["Вопрос 3", "Герой много спрашивал о драконах."]
     assert conv.history[0].role == "developer" and "драконах" in conv.history[0].content

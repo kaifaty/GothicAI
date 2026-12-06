@@ -35,15 +35,15 @@ WHERE_CM = 20000.0  # a place named or of a kind is looked for this near (200 m)
 SEEN_THERE = 4  # whom it saw in a place, at most
 WHERE_TOOL = Tool(
     WHERE,
-    "Вспомнить, где место или человек: какого рода место, далеко ли и в какой стороне от героя, где в него "
-    "вход, что рядом, кого ты там видел; где ты видел человека последний раз.",
+    "Recall where a place or person is: its kind, direction and distance from the hero, entrances, "
+    "nearby places, and who you last saw there.",
     {
         "type": "object",
         "properties": {
             "what": {
                 "type": "string",
-                "description": "место — id из «Мест рядом», название («таверна») или род («пещера»); или кто "
-                "— имя, «бандиты»",
+                "description": "A place ID, name or kind (such as cave), or the name or description "
+                "of a person.",
             }
         },
         "required": ["what"],
@@ -51,7 +51,7 @@ WHERE_TOOL = Tool(
     },
 )
 # the kinds by the roots of their Russian words: «пещеру» -> cave
-_KIND_ROOTS = {r: kind for kind, (ru, _) in KINDS.items() for r in roots(ru)}
+_KIND_ROOTS = {r: kind for kind, names in KINDS.items() for r in roots(" ".join(names))}
 
 
 class Whereabouts:
@@ -100,9 +100,9 @@ class Whereabouts:
     def where(self, npc: str, what: str) -> str:
         """The answer to `where{what}` for the npc."""
         if self.book is None:
-            return "Ты не знаешь здешних мест."
+            return "You are unfamiliar with this area."
         if not what:
-            return "Скажи, какое место или кого ищешь."
+            return "Specify a place or a person."
         here = npc_pos(npc, self.link, self.book, self.desk)
         if (place := self.book.get(what)) is not None:
             return self.place(npc, place, here)
@@ -110,7 +110,7 @@ class Whereabouts:
             return person
         if (place := self.named(what, here)) is not None:
             return self.place(npc, place, here)
-        return f"Ты не знаешь поблизости такого места: «{what}». И не видел недавно никого с таким именем."
+        return f"You know no nearby place called {what!r} and have seen no one by that name recently."
 
     def place(self, npc: str, place: Place, here: Sequence[float] | None) -> str:
         """A place in words: its kind, how far and which way, its ways in, what is next to it, whom the npc
@@ -118,19 +118,20 @@ class Whereabouts:
         assert self.book is not None
         if here is not None:
             hero, ahead, right = self._hero()
-            text = self.book.line_ru(place, self.book.distance(place, here), hero, ahead, right, mine=True)
+            distance = self.book.distance(place, here)
+            text = self.book.description(place, distance, hero, ahead, right, mine=True)
         else:
-            text = f"{place.id} — {place.ru}: {place.kind_ru}"
-            if ways := self.book.ways_in_ru(place):
+            text = f"{place.id} — {place.en}: {place.kind_en}"
+            if ways := self.book.entrances_text(place):
                 text += f"; {ways}"
-        lines = [text + ("; под крышей." if place.inside else ".")]
+        lines = [text + ("; indoors." if place.inside else ".")]
         near = [n for n in (self.book.get(i) for i in place.neighbours) if n is not None]
         if near:
-            lines.append("Рядом: " + "; ".join(f"{n.ru} ({n.id})" for n in near[:4]) + ".")
+            lines.append("Nearby: " + "; ".join(f"{n.en} ({n.id})" for n in near[:4]) + ".")
         if seen := self._seen_in(npc, place):
-            lines.append("Ты там видел: " + "; ".join(seen) + ".")
+            lines.append("You saw: " + "; ".join(seen) + ".")
         if self.lore is not None and (known := self.lore.of_place(npc, place.id)):
-            lines.append("Ты знаешь: " + " ".join(f.ru for f in known))
+            lines.append("You know: " + " ".join(f.text for f in known))
         return "\n".join(lines)
 
     def person(self, npc: str, what: str, here: Sequence[float] | None) -> str | None:
@@ -141,18 +142,18 @@ class Whereabouts:
         for o in view.sees if view is not None else ():
             if _names(q, words, o.name):
                 place = self.book.of(o.waypoint) if self.book is not None and o.waypoint else None
-                at = f" — {place.where_ru} ({place.id})" if place is not None else ""
-                return f"{o.name} у тебя на виду, в {round(o.distance / 100)} м{at}."
+                at = f" — {place.where_en} ({place.id})" if place is not None else ""
+                return f"{o.name} is in sight, {round(o.distance / 100)} m away{at}."
         for s in reversed(self.sightings.mind(npc).sightings if self.sightings is not None else []):
-            hit = "геро" in q if s.who == HERO else _names(q, words, s.name)
+            hit = ("геро" in q or "hero" in q) if s.who == HERO else _names(q, words, s.name)
             if not hit:
                 continue
-            who = "героя" if s.who == HERO else s.name
-            line = f"Последний раз ты видел {who} {ago(max(0, self.sightings.now - s.end))}"
+            who = "the hero" if s.who == HERO else s.name
+            line = f"You last saw {who} {ago(max(0, self.sightings.now - s.end), english=True)}"
             place = self.book.get(s.place_ids[-1]) if self.book is not None and s.place_ids else None
             if place is None:
                 return line + (f" — {s.places[-1]}." if s.places else ".")
-            return line + f" — {place.where_ru}.\n" + self.place(npc, place, here)
+            return line + f" — {place.where_en}.\n" + self.place(npc, place, here)
         return self._known(npc, q, words, here)
 
     def _known(self, npc: str, q: str, words: set[str], here: Sequence[float] | None) -> str | None:
@@ -164,7 +165,7 @@ class Whereabouts:
                 if not _names(q, words, self.lore.names.get(who, "")):
                     continue
                 facts = self.lore.of_person(npc, who)
-                text = "Сам ты его недавно не видел, но знаешь: " + " ".join(x.ru for x in facts)
+                text = "You have not seen them recently, but you know: " + " ".join(x.text for x in facts)
                 place = next((self.book.get(x.place) for x in facts if x.place), None) if self.book else None
                 return text + ("\n" + self.place(npc, place, here) if place is not None else "")
         return None
@@ -177,7 +178,7 @@ class Whereabouts:
         places = self.book.near(here, WHERE_CM, len(self.book.places)) if here is not None else []
         best: tuple[int, float, Place] | None = None
         for p, d in places:
-            score = len(words & roots(p.ru))
+            score = len(words & roots(p.ru + " " + p.en))
             if score and (best is None or (score, -d) > (best[0], -best[1])):
                 best = (score, d, p)
         kind = next((_KIND_ROOTS[w] for w in words if w in _KIND_ROOTS), None)
@@ -199,8 +200,8 @@ class Whereabouts:
             if place.id not in s.place_ids or s.who in told:
                 continue
             told.add(s.who)
-            who = "героя" if s.who == HERO else (f"тело: {s.name}" if "dead" in s.notable else s.name)
-            out.append(f"{who} — {ago(max(0, self.sightings.now - s.end))}")
+            who = "the hero" if s.who == HERO else (f"body: {s.name}" if "dead" in s.notable else s.name)
+            out.append(f"{who} — {ago(max(0, self.sightings.now - s.end), english=True)}")
             if len(out) >= SEEN_THERE:
                 break
         return out

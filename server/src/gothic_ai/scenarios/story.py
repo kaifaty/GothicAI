@@ -2305,7 +2305,7 @@ async def cast_person(
         return _logged(results)
 
     persona = dialogue.personas.get(me, spec.name)
-    parts = (GARET.ru, GARET.past, GARET.knows[0], GARET.ties[0].how)
+    parts = (GARET.en, GARET.past, GARET.knows[0], GARET.ties[0].how)
     check(
         "persona",
         all(t in persona.instructions for t in parts)

@@ -17,6 +17,7 @@ from .authoring import ATTEMPTS, Author, Spot
 from .authoring import Brief as AuthorBrief
 from .casting import KINDS, Casting
 from .game import GameError
+from .gamedata import speech_instruction
 from .llm import LLMBackend, LLMError, Message, Tool, ToolCall, open_ahead
 from .people_knowledge import PeopleKnowledge, rumor_subject
 from .places import Place
@@ -36,45 +37,28 @@ NEW_PEOPLE = (
     "опираются (у кого вещь, с кем говорить, кого убить)."
 )
 
-INSTRUCTIONS = """\
-Ты — сценарист Gothic II. Придумай для заказчика из сводки {assignment}.
-Заказчик один. Квесты открываются по порядку после сдачи предыдущего; after и id ставит код.
-Пиши просто, грубовато, в характере заказчика. Не повторяй его прежние поручения.
-Цели квестов должны разыгрывать сам замысел (premise), а не подменять его пропажей вещи.
-«Пропало — найди» подходит только тогда, когда замысел и есть пропажа.
-
-Ответ — один вызов propose_chain, три части: cast, quests, reason.
-cast — новые люди, нужные истории: role (короткий id латиницей), kind из списка, place из сводки,
-count, about (кто он, одной фразой), carries (id вещей из сводки, по одному экземпляру).
-count=1 — человек с именем: другую модель попросит код придумать его личность.
-count=2..8 — только безымянные bandit, в месте с разрешением «бандиты: да», на разных точках.
-Не поселяй bandit в доме, дворе, на улице или там, где стоит чей-либо распорядок.
-Готовые роли повтора оставь с прежними kind/place/count/about/carries: второй раз их не ставят.
-
-quests — описания книги: title, give (description, lines, remember), stages (journal, goals),
-done_journal, knows (что заказчик знает), asked (что просит), gold, xp, days, late_journal.
-Награда КАЖДОГО квеста в пределах сводки. Срок days=0, если он не нужен.
-give.description и talk.description — строка героя в меню, до 80 знаков.
-Реплика lines: speaker hero или npc, text. Записи журнала — от первого лица героя.
-В каждой стадии 1–4 цели, всего 1–5 стадий. Последняя стадия заканчивается ровно одним bring или talk.
-Цели: kind, npc, item, count, place, radius, npcs, days, crime, talk, journal.
-- reach: place из сводки с разрешением «дойти: да» (вейпоинт выберет код)
-  ИЛИ npc роли/заказчика/жителя сводки;
-  radius от 200 до 3000 см, обычно 500;
-- have: вещь item, count; npc — её держатель (у новой роли она обязана быть в carries),
-  или place — код положит вещь там при начале стадии;
-- kill: npcs — список role, убить ВСЕХ персонажей каждой роли; чужих NPC убивать нельзя;
-- bring: item и count принести npc после have, либо place, где код положит вещь;
-- talk: разговор с npc;
-- wait: days от 1 до 7;
-- blame: crime — id дела NPC из сводки; убедить заказчика, кто вор. Код проверит, что
-  заказчик принял обвинение через blame; истинность обвинения не является условием цели.
-npc — giver (заказчик), role человека с count=1 или id NPC из сводки. Не выдумывай других людей и вещей.
-Роли bandit враждебны герою: к ним нельзя обращаться с talk или bring.
-Для bring/talk нужен talk: description — строка героя в меню, lines — разговор, remember — память NPC.
-Неиспользуемые строки заполняй "", списки [], count=1, radius=500, days=0, talk=null.
-Цепочка должна проходиться по порядку; не отправляй разговаривать с уже убитым человеком.
-"""
+INSTRUCTIONS = """Write {assignment} for one Gothic II quest giver. Quests unlock in order after hand-in.
+The code sets after and id. Follow the premise and the giver's character. Avoid repeating earlier jobs.
+Use a lost item only if the premise actually involves one. Return one propose_chain call:
+- cast: short Latin role ID, kind, place, count, one-sentence about and a list of unique carried item IDs.
+  count=1 creates a named individual whose personality will be written separately. Counts 2–8 are for
+  nameless bandits at distinct points in an allowed camp. Do not place bandits in homes, yards, streets
+  or occupied routines. Preserve existing roles exactly. They are not spawned again.
+- quests: title, give (description, lines, remember), stages (journal, goals), done_journal, knows, asked,
+  gold, xp, days and late_journal. Respect each quest's reward limit. Use days=0 for no deadline.
+  Menu descriptions are the hero's line, up to 80 characters. Each dialogue line has speaker (hero or npc)
+  and text. Journal entries are first person. Provide 1–5 stages with 1–4 goals each. End the last stage
+  with exactly one bring or talk. Stages must be playable in order. Never require speaking to the dead.
+- reason: why the chain fits.
+Use goal fields kind, npc, item, count, place, radius, npcs, days, crime, talk and journal:
+reach targets an allowed place or a named NPC, using radius 200–3000 cm (normally 500).
+have names an item, count and holder (for a new role, the item must be in carries), or a place where it
+will spawn at the start of the stage. kill targets all members of the specified new roles only.
+bring delivers item and count to an NPC after have or specifies a place where the item will spawn.
+talk targets an NPC. For bring and talk supply the hero's menu line, dialogue and NPC memory in talk.
+wait lasts 1–7 days. blame uses a listed NPC crime ID: convincing the giver completes it, even falsely.
+Use giver, a named count=1 role or a listed resident ID as npc. Hostile bandits cannot receive bring or
+talk. Use empty strings and lists, count=1, radius=500, days=0 and talk=null for unused fields."""
 
 
 class Input(BaseModel):
@@ -245,13 +229,13 @@ class ChainModel:
             )
         calls = []
         assignment = (
-            "одно поручение, ровно один квест"
+            "one errand consisting of exactly one quest"
             if brief.quest_count == 1
-            else f"одну связанную цепочку из {brief.quest_count or '2–3'} квестов"
+            else f"one linked chain of {brief.quest_count or '2–3'} quests"
         )
         try:
             async for event in self.llm.stream(
-                instructions=INSTRUCTIONS.format(assignment=assignment),
+                instructions=INSTRUCTIONS.format(assignment=assignment) + "\n" + speech_instruction(),
                 messages=messages,
                 tools=[PROPOSE_TOOL],
                 cache_key=CACHE_KEY,

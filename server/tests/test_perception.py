@@ -75,7 +75,7 @@ def desk(views: list[dict], knows_hero: bool = False, clock: Clock | None = None
 def test_lobart_sees_whom_it_knows_by_name_and_strangers_by_their_look():
     sight = desk([lobarts_view()]).sight(LOBART)
     assert sight is not None
-    assert sight.place == "Ты под открытым небом, у точки NW_FARM1_OUT_01. Ты стоишь, скрестив руки."
+    assert sight.place == "You are outdoors, at waypoint NW_FARM1_OUT_01. You stand with arms crossed."
     # the hero in militia armor, to one that does not know him, is a militiaman
     assert sight.hero == (
         "Герой в 4 м, смотрит на тебя: ты его не знаешь, по виду ополченец; на нём: Лёгкий доспех ополчения."

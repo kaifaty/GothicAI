@@ -107,11 +107,11 @@ STAY = frozenset({"halt", "wait", "go"})
 GO_TO = "go_to"
 GO_TO_TOOL = Tool(
     GO_TO,
-    "Пойти первым в место рядом (из «Мест рядом» в обстановке) и ждать там героя. Тело пойдёт после твоей "
-    "реплики; придёшь — расскажешь, что там. Кто нападёт по дороге, с тем подерёшься сам.",
+    "Go ahead to a nearby place and wait for the hero. You will leave after speaking and report what you "
+    "find when you arrive. You will defend yourself along the way.",
     {
         "type": "object",
-        "properties": {"place": {"type": "string", "description": "id места из «Мест рядом»"}},
+        "properties": {"place": {"type": "string", "description": "Place ID from Nearby places"}},
         "required": ["place"],
         "additionalProperties": False,
     },
@@ -759,17 +759,17 @@ class Orders:
         if not self.companion(npc):
             return None
         lines = [
-            "Ты идёшь с героем. В драке тело само защищает его и тебя; напасть на кого-то — set_intent "
-            "с целью fight и его id из целей."
+            "You follow the hero and automatically defend the hero and yourself. To attack, "
+            "use set_intent with goal fight and a target ID."
         ]
         if (near := self.nearby(npc)) and self.places is not None:
             snap = self.link.snapshots.get(npc.upper())
             hero = snap.player if snap is not None else None
             axes = (hero.pos, hero.ahead, hero.right) if hero is not None else ()
-            listed = "; ".join(self.places.line_ru(p, d, *axes) for p, d in near)
-            lines.append(f"Места рядом (go_to — пойти туда первым и ждать героя): {listed}.")
+            listed = "; ".join(self.places.description(p, d, *axes) for p, d in near)
+            lines.append(f"Nearby places (go_to: go ahead and wait for the hero): {listed}.")
         if (standing := self.standing.get(npc.upper())) is not None and standing.kind == "go":
-            lines.append(f"Ты пошёл первым и ждёшь героя: {standing.where}.")
+            lines.append(f"You went ahead and are waiting for the hero {standing.where}.")
         return "\n".join(lines)
 
     all_tools: tuple[Tool, ...] = (GO_TO_TOOL,)
@@ -783,25 +783,25 @@ class Orders:
         if call.name != GO_TO:
             return None
         if not self.companion(conv.npc):
-            return ToolOutcome("Отклонено: ты не идёшь с героем.", "rejected")
+            return ToolOutcome("Rejected: you are not following the hero.", "rejected")
         place = self._within(conv.npc, str(call.arguments.get("place", "")).strip().upper())
         if place is None:
-            listed = ", ".join(f"{p.id} ({p.ru})" for p, _ in self.nearby(conv.npc)) or "нет"
-            return ToolOutcome(f"Отклонено: такого места рядом нет. Места рядом: {listed}.", "rejected")
+            listed = ", ".join(f"{p.id} ({p.en})" for p, _ in self.nearby(conv.npc)) or "none"
+            return ToolOutcome(f"Rejected: unknown nearby place. Nearby places: {listed}.", "rejected")
         self.journal.add(
             "action", npc=conv.npc, name=conv.persona.name, action=GO_TO, arguments={"place": place.id}
         )
         log.info("%s goes ahead to %s", conv.npc, place.id)
-        standing = self.standing[conv.npc] = Standing("go", where=place.where_ru)
+        standing = self.standing[conv.npc] = Standing("go", where=place.where_en)
         dialogue.after_speech(conv, lambda: self._go(conv.npc, conv.persona.name, place, standing))
-        return ToolOutcome(f"Принято: пойдёшь {place.where_ru} после реплики.", "accepted")
+        return ToolOutcome(f"Accepted: after speaking you will go to {place.en}.", "accepted")
 
     async def _go(self, npc: str, name: str, place: Place, standing: Standing) -> tuple[str, bool]:
         """Walk to the place ahead of the hero and wait there; on arrival, say what is there."""
         if not self._current(npc, standing):
             return "", True  # an order came first
         if not await self.talk.hold(npc, "order"):
-            return "Ты не смог пойти: тебя не отпускают", False
+            return "You could not leave.", False
         assert place.center is not None
         status = await self._act(
             npc,
@@ -817,7 +817,7 @@ class Orders:
             return "", True
         if failed(status):
             await self._resume(npc, standing)
-            return f"Ты не дошёл ({status}) и вернулся к герою.", False
+            return f"You could not reach your destination ({status}) and returned to the hero.", False
         # it stays facing the way it came in, into the place: turned to the hero, it would have whoever is
         # there at its back (Cavalorn saw nobody in the bandits' cave, 2026-10-13)
         if await self._look_around(npc, place, standing) is None:
@@ -826,10 +826,10 @@ class Orders:
         self._spawn(self._meet(npc, standing))
         self.dialogue.event_turn(
             npc,
-            f"[Событие: ты пришёл первым — {place.where_ru} — и ждёшь героя. Скажи ему, что здесь.]",
+            f"[You arrived first and are waiting for the hero {place.where_en}. Tell the hero what you see.]",
             overlay=True,
         )
-        return f"Ты дошёл: {place.where_ru}.", True
+        return f"You arrived {place.where_en}.", True
 
     async def _look_around(self, npc: str, place: Place, standing: Standing) -> bool | None:
         """Walk on through the place's other points until it sees someone there, a few at most: from its

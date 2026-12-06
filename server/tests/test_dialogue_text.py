@@ -26,12 +26,8 @@ from gothic_ai.persona import pick_samples, render_instructions
 
 
 def test_first_words_hint_has_no_examples_and_asks_for_a_reaction_to_the_point():
-    assert REACT_HINT == (
-        "Герой только что это сказал. Отреагируй вслух сразу, одной короткой фразой до восьми слов, "
-        "как вырвалось бы само. Зацепись за главное в его словах: переспроси это, оцени или покажи, "
-        "как ты к этому относишься. Ответ по существу скажешь следом: не начинай его и ничего не обещай. "
-        "На приветствие и прощание, или если сразу сказать нечего, напиши только «—»."
-    )
+    assert "at most eight words" in REACT_HINT and "main point" in REACT_HINT
+    assert "full answer comes next" in REACT_HINT and "return only —" in REACT_HINT
 
 
 @pytest.mark.parametrize(
@@ -415,12 +411,15 @@ def test_npc_dialog_key():
     assert npc_dialog_key("PC_Hero") == "HERO"
 
 
-def test_persona_prompt_contains_samples_and_is_deterministic():
+@pytest.mark.parametrize(("lang", "spoken"), [("ru", "Russian"), ("pl", "Polish")])
+def test_persona_prompt_contains_samples_and_is_deterministic(monkeypatch, lang, spoken):
+    monkeypatch.setenv("GAME_LANG", lang)
     samples = pick_samples([f"Реплика номер {i}, достаточно длинная для образца." for i in range(100)], n=5)
     assert len(samples) == 5
     a = render_instructions("NONE_100_XARDAS", "Ксардас", samples)
     assert a == render_instructions("NONE_100_XARDAS", "Ксардас", samples)
-    assert "некромант" in a and samples[0] in a
+    assert "necromancer" in a and samples[0] in a
+    assert f"Write every spoken line in {spoken}" in a
 
 
 def test_first_line_can_go_out_alone():

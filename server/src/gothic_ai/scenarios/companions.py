@@ -2085,7 +2085,7 @@ async def companion_scenario(
         "дано: Кавалорн идёт в пещеру первым", who=npc, when="пещеру первым", calls=[go],
     )
     off.silent("дано: Кавалорн молчит (поручение идти передано)", who=npc, when="пещеру первым")
-    off.silent("дано: Кавалорн молчит (пришёл в пещеру)", who=npc, when="пришёл первым")
+    off.silent("дано: Кавалорн молчит (пришёл в пещеру)", who=npc, when="You arrived first")
     off.given(
         "дано: бандит ставит ультиматум о плате за проход", who=bandit, when="отойди с дороги",
         calls=[ToolCall("ultimatum", {
