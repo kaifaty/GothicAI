@@ -1,0 +1,42 @@
+# High-Poly World stress stand (Phase 0, step 0.2):
+# 56 seamless GLB tiles (7M unique tris/assembly, 84M source tris across 12 assemblies)
+# placed in Khorinis harbour via worlds/NEWWORLD/vobs.d/highpoly-nanite.json.
+# Run with OPENGOTHIC_CONTENT=<out from highpoly_bench_assets.py>.
+seed 73013
+cheat god
+world-check NEWWORLD.ZEN
+set time 12 0
+cadence normal
+overlay off
+ui off
+view full
+cam lift off
+goto pos 5391 320 -5822
+
+# 1. Close-up (3-4 m) on the hero complex #0 corner: 4M cobblestone plaza + 1M ashlar wall + 2M cliff.
+# Stresses GBuffer 2x2 quad overdraw on subpixel triangles and orm.a POM (< 8 m).
+cam at 5250 520 -6700 5550 400 -7000
+streaming wait
+wait 10000
+perf sample perf-highpoly/view-1-closeup
+wait 8000
+perf stop
+
+# 2. Flythrough (10 s) sweeping across the 84M-triangle harbour complex toward Khorinis city.
+# Stresses cluster_lod_cut, visibility_pass, VSM, RT-TLAS and streaming.
+cam at -15000 3500 -1000 5000 600 -4500
+streaming wait
+wait 10000
+perf sample perf-highpoly/view-2-flythrough
+cam fly 4200 1800 -5500 9500 500 3000 10000
+wait 10000
+perf stop
+
+# 3. Elevated overview overlooking dense Khorinis city and the high-poly harbour complex simultaneously.
+# Stresses full-scene cluster_lod_cut, GBuffer, VSM, GI and peak VRAM.
+cam at -6000 7500 9500 4500 400 -1500
+streaming wait
+wait 10000
+perf sample perf-highpoly/view-3-dense-city
+wait 8000
+perf stop
