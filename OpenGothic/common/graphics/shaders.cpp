@@ -136,6 +136,13 @@ void Shaders::compileShaders() noexcept {
   clusterPageCull     = computeShader("cluster_page_cull.comp.sprv");
   clusterPageCullHiZ  = computeShader("cluster_page_cull_hiz.comp.sprv");
   clusterPageCullVsm  = computeShader("cluster_page_cull_vsm.comp.sprv");
+  clusterBvhTraverse    = computeShader("cluster_bvh_traverse.comp.sprv");
+  clusterBvhTraverseHiZ = computeShader("cluster_bvh_traverse_hiz.comp.sprv");
+  clusterBvhTraverseVsm = computeShader("cluster_bvh_traverse_vsm.comp.sprv");
+  clusterBvhEval        = computeShader("cluster_bvh_eval.comp.sprv");
+  clusterBvhEvalHiZ     = computeShader("cluster_bvh_eval_hiz.comp.sprv");
+  clusterBvhEvalVsm     = computeShader("cluster_bvh_eval_vsm.comp.sprv");
+  clusterBvhEvalVsmEmit = computeShader("cluster_bvh_eval_vsm_emit.comp.sprv");
   visibilityPassSh    = computeShader("visibility_pass.comp.sprv");
   visibilityPassHiZ   = computeShader("visibility_pass_hiz.comp.sprv");
   visibilityPassHiZCr = computeShader("visibility_pass_hiz_cr.comp.sprv");

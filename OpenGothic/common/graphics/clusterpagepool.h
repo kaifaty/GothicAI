@@ -292,6 +292,7 @@ class ClusterPagePool final {
     static_assert(sizeof(GpuInstance) == 48);
 
     static bool             enabled();
+    static bool             bvhEnabled();
     static uint32_t         poolBudgetMb();
     static ClusterPagePool& inst();
     // Decodes ONLY the Root Pages of a .clod v3 metadata into a lightweight proxy ClusterLod::Graph
@@ -412,6 +413,7 @@ class ClusterPagePool final {
 
     void unregisterAsset(uint32_t assetId);
     void ensureDummyBuffers() const;
+    void ensureBvhScratchBuffers(bool forVsm);
     void ensurePoolCapacity(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint32_t neededSlots);
     void ioWorkerLoop();
     void stopIoWorker();
@@ -438,11 +440,15 @@ class ClusterPagePool final {
     std::vector<uint8_t>         pageInFlight_;
     std::vector<PageTask>        pageTasksCpu_;
     std::unordered_map<const void*, OwnerTaskRange> ownerTaskRanges_;
+    std::vector<uint32_t>        ownerInstIdsCpu_;
+    std::unordered_map<const void*, OwnerTaskRange> ownerInstRanges_;
 
     bool                         pageTableDirty_      = false;
     bool                         groupChildPageDirty_ = false;
     bool                         bvhNodesDirty_       = false;
     bool                         instancesDirty_      = false;
+    bool                         ownerInstDirty_      = false;
+    bool                         pageTasksValid_      = false;
 
     mutable Tempest::StorageBuffer dummySsbo_;
     Tempest::StorageBuffer       poolGpu_;
@@ -451,6 +457,13 @@ class ClusterPagePool final {
     Tempest::StorageBuffer       bvhNodesGpu_;
     Tempest::StorageBuffer       instancesGpu_;
     Tempest::StorageBuffer       pageTasksGpu_;
+    Tempest::StorageBuffer       ownerInstIdsGpu_;
+    Tempest::StorageBuffer       bvhIndirectGpu_;
+    Tempest::StorageBuffer       bvhIndirectZeroGpu_;
+    Tempest::StorageBuffer       bvhLeavesGpu_;
+    Tempest::StorageBuffer       vsmInstSliceGpu_;
+    Tempest::StorageBuffer       vsmInstPagesGpu_;
+    Tempest::StorageBuffer       vsmCutClustersGpu_;
     Tempest::StorageBuffer       pagePriorityGpu_;
     Tempest::StorageBuffer       feedbackRead_[FramesInFlight];
     uint32_t                     feedbackReadWords_[FramesInFlight] = {};
