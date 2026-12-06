@@ -17,10 +17,13 @@
 #include "gltfmesh.h"
 #include "meshclusterlod.h"
 #include "resources.h"
+#include "graphics/clusterpagepool.h"
 #include "graphics/mesh/protomesh.h"
 #include "graphics/mesh/submesh/staticmesh.h"
 #include "graphics/meshlevels.h"
 #include "graphics/renderer.h"
+#include "graphics/sceneglobals.h"
+#include "graphics/shaders.h"
 #include "graphics/visualobjects.h"
 #include "graphics/worldview.h"
 
@@ -46,9 +49,11 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include <unistd.h>
@@ -555,6 +560,267 @@ void runGpuTest(const Fixture& fx) {
   require(sg3d < 50 && sgForce > 4000, "standalone GLB must draw impostor card when forced");
   require(sgFar > 100 && sgBack < 50, "standalone GLB must switch automatically to impostor far away and back close up");
   VisualObjects::benchImpostors = VisualObjects::BenchImpostors::Auto;
+  device.waitIdle();
+  }
+
+  // Step 1.4 contract: bit-exact GPU BVH traversal (cluster_bvh_cull.comp) cut parity vs
+  // GPU flat page-task traversal (cluster_page_cull.comp) AND CPU oracles
+  // (ClusterPages::selectCutBvh & ClusterLod::selectCut) on real GPU hardware.
+  {
+  // Build a 40x40 displaced grid (3200 triangles) so ClusterPages::build produces multiple
+  // 64 KiB pages (Root + Streaming) and a multi-level 4-way BVH.
+  std::vector<ClusterLod::Vertex> verts;
+  constexpr uint32_t N = 40u;
+  verts.reserve((N + 1u) * (N + 1u));
+  for(uint32_t y = 0; y <= N; ++y) {
+    for(uint32_t x = 0; x <= N; ++x) {
+      const float fx = (float(x) / float(N) - 0.5f) * 800.f;
+      const float fy = (float(y) / float(N) - 0.5f) * 800.f;
+      const float fz = 32.f * std::sin(fx * 0.025f) * std::cos(fy * 0.025f) +
+                       10.f * std::sin((fx + fy) * 0.07f);
+      ClusterLod::Vertex v {};
+      v.position = {fx, fy, fz};
+      v.normal   = {0.f, 0.f, 1.f};
+      v.uv       = {float(x) / float(N), float(y) / float(N)};
+      v.color    = 0xFFFFFFFFu;
+      verts.push_back(v);
+      }
+    }
+  std::vector<ClusterLod::Triangle> tris;
+  tris.reserve(N * N * 2u);
+  for(uint32_t y = 0; y < N; ++y) {
+    for(uint32_t x = 0; x < N; ++x) {
+      const uint32_t i0 = y * (N + 1u) + x;
+      const uint32_t i1 = i0 + 1u;
+      const uint32_t i2 = i0 + (N + 1u);
+      const uint32_t i3 = i2 + 1u;
+      tris.push_back({{i0, i1, i2}, 0u, false});
+      tris.push_back({{i1, i3, i2}, 0u, false});
+      }
+    }
+  std::vector<uint8_t> boundary(verts.size(), 0u);
+  const auto graph = ClusterLod::build(verts, tris, boundary);
+  require(graph.clusters.size() >= 64u, "BVH parity mesh must produce a multi-level cluster graph");
+
+  const auto dummyGlb = fx.root / "bvh_parity.glb";
+  const std::string dummyPayload = "bvh-parity-glb-placeholder";
+  {
+    std::ofstream out(dummyGlb, std::ios::binary);
+    out.write(dummyPayload.data(), std::streamsize(dummyPayload.size()));
+  }
+  const uint32_t dummyCrc = uint32_t(mz_crc32(MZ_CRC32_INIT,
+                                              reinterpret_cast<const unsigned char*>(dummyPayload.data()),
+                                              dummyPayload.size()));
+  MeshClusterLod::write(dummyGlb, dummyPayload.size(), dummyCrc, graph, MeshClusterLod::CurrentVersion);
+
+  auto pagedFile = MeshClusterLod::readPaged(dummyGlb, dummyPayload.size(), dummyCrc);
+  auto pagedMeta = MeshClusterLod::readPagedMetadata(dummyGlb, dummyPayload.size(), dummyCrc);
+  require(pagedFile.has_value() && pagedMeta.has_value(), "BVH parity .clod v3 must load cleanly");
+  const auto& cpuAsset = pagedFile->asset;
+  require(cpuAsset.pages.size() >= 2u && cpuAsset.bvhNodes.size() >= 2u,
+          "BVH parity asset must have >=2 pages and multi-node 4-way BVH");
+
+  auto& pool = ClusterPagePool::inst();
+  auto poolAsset = pool.registerAsset(std::move(*pagedMeta), {uint32_t(graph.clusters.size())});
+  require(poolAsset != nullptr, "ClusterPagePool::registerAsset must succeed for BVH parity asset");
+
+  const int parityOwnerTag = 0x50415249;
+  const uint32_t pagedInstId = pool.addInstance(&parityOwnerTag, *poolAsset,
+                                                ClusterPages::InvalidIndex, 0u, 0u,
+                                                ClusterPages::InvalidIndex, false);
+  require(pagedInstId != ClusterPagePool::InvalidInstance, "ClusterPagePool::addInstance must succeed");
+
+  struct IndirectCmdCpu {
+    uint32_t vertexCount   = 0;
+    uint32_t instanceCount = 0;
+    uint32_t firstVertex   = 0;
+    uint32_t firstInstance = 0;
+    uint32_t writeOffset   = 0;
+    };
+  const uint32_t maxClusters = uint32_t(graph.clusters.size()) + 16u;
+  const uint32_t cmdCapVal = maxClusters;
+  auto cmdCapsGpu   = device.ssbo(&cmdCapVal, sizeof(cmdCapVal));
+  const uint32_t zeroPad[64] = {};
+  auto dummyInstGpu = device.ssbo(zeroPad, sizeof(zeroPad));
+  auto dummyBktGpu  = device.ssbo(zeroPad, sizeof(zeroPad));
+  auto visGpu       = device.ssbo(Tempest::BufferHeap::Device, Tempest::Uninitialized, size_t(maxClusters) * 16u);
+  auto visRead      = device.ssbo(Tempest::BufferHeap::Readback, Tempest::Uninitialized, size_t(maxClusters) * 16u);
+  auto indGpu       = device.ssbo(Tempest::BufferHeap::Device, Tempest::Uninitialized, sizeof(IndirectCmdCpu));
+  auto indRead      = device.ssbo(Tempest::BufferHeap::Readback, Tempest::Uninitialized, sizeof(IndirectCmdCpu));
+
+  SceneGlobals scene;
+  constexpr uint32_t W = 1280u, H = 720u;
+  constexpr float zNear = 10.f, zFar = 50000.f;
+  Camera parityCam;
+  parityCam.setViewport(W, H);
+  parityCam.setAngles({0.f, 0.f});
+
+  uint32_t pStep = 0;
+  auto setupScene = [&](Tempest::Vec3 camPos, float yawDeg) {
+    parityCam.setPosition(camPos);
+    parityCam.setAngles({0.f, yawDeg});
+    const auto viewM = parityCam.view();
+    const auto projM = parityCam.projective();
+    Tempest::Matrix4x4 sh[2] = {Tempest::Matrix4x4::mkIdentity(), Tempest::Matrix4x4::mkIdentity()};
+    scene.setViewProject(viewM, projM, zNear, zFar, sh);
+    };
+
+  // Stream all pages of our parity asset into residency (uses real async IO + GPU feedback).
+  ::setenv("OPENGOTHIC_CLUSTER_BVH", "1", 1);
+  setupScene({0.f, 0.f, -2000.f}, 0.f);
+  for(int iter = 0; iter < 40; ++iter) {
+    const uint8_t fId = uint8_t((pStep++) % Resources::MaxFramesInFlight);
+    Resources::resetRecycled(fId);
+    const IndirectCmdCpu clearInd {};
+    auto clearSrc = device.ssbo(Tempest::BufferHeap::Upload, &clearInd, sizeof(clearInd));
+    scene.commitUbo(fId);
+    Tempest::CommandBuffer cmd;
+    {
+      auto enc = cmd.startEncoding(device);
+      pool.prepareFrame(enc, fId);
+      enc.setFramebuffer({});
+      enc.setBinding(0, indGpu);
+      enc.setBinding(1, clearSrc);
+      enc.setPipeline(Shaders::inst().copyBuf);
+      enc.dispatchThreads(sizeof(IndirectCmdCpu) / 4u);
+      pool.cullView(&parityOwnerTag, enc, scene, SceneGlobals::V_Main,
+                    visGpu, indGpu, cmdCapsGpu, dummyInstGpu, dummyBktGpu,
+                    nullptr, false, true, 0.f, parityCam.projective().at(1, 1), float(H),
+                    Tempest::Vec4(0.f, 0.f, -2000.f, 0.f), Tempest::Vec4(0.f, 0.f, 1.f, 0.f),
+                    0u, false);
+      pool.recordFeedbackReadback(enc, fId);
+    }
+    device.submit(cmd).wait();
+    Resources::recycle(std::move(clearSrc));
+
+    // Check if all pages of poolAsset are resident via pageTableSsbo readback.
+    std::vector<uint32_t> pt(poolAsset->pageTableOffset + poolAsset->pageCount, ClusterPages::InvalidIndex);
+    device.readBytes(pool.pageTableSsbo(), pt.data(), pt.size() * sizeof(uint32_t));
+    bool allRes = true;
+    for(uint32_t p = 0; p < poolAsset->pageCount; ++p)
+      if(pt[poolAsset->pageTableOffset + p] == ClusterPages::InvalidIndex)
+        allRes = false;
+    if(allRes)
+      break;
+    ::usleep(10000);
+    }
+
+  std::vector<uint32_t> pageTableSnap(poolAsset->pageTableOffset + poolAsset->pageCount, ClusterPages::InvalidIndex);
+  device.readBytes(pool.pageTableSsbo(), pageTableSnap.data(), pageTableSnap.size() * sizeof(uint32_t));
+  std::unordered_map<uint32_t, uint32_t> slotToLocalPage;
+  for(uint32_t lp = 0; lp < poolAsset->pageCount; ++lp) {
+    const uint32_t sl = pageTableSnap[poolAsset->pageTableOffset + lp];
+    require(sl != ClusterPages::InvalidIndex, "all parity asset pages must become resident on GPU");
+    slotToLocalPage[sl] = lp;
+    }
+
+  auto runGpuCut = [&](bool useBvh, bool ordered, Tempest::Vec3 camPos, float yawDeg, float lodPx) -> std::vector<uint32_t> {
+    ::setenv("OPENGOTHIC_CLUSTER_BVH", useBvh ? "1" : "0", 1);
+    setupScene(camPos, yawDeg);
+    const uint8_t fId = uint8_t((pStep++) % Resources::MaxFramesInFlight);
+    Resources::resetRecycled(fId);
+    const IndirectCmdCpu clearInd {};
+    auto clearSrc = device.ssbo(Tempest::BufferHeap::Upload, &clearInd, sizeof(clearInd));
+    scene.commitUbo(fId);
+    Tempest::CommandBuffer cmd;
+    {
+      auto enc = cmd.startEncoding(device);
+      pool.prepareFrame(enc, fId);
+      enc.setFramebuffer({});
+      enc.setBinding(0, indGpu);
+      enc.setBinding(1, clearSrc);
+      enc.setPipeline(Shaders::inst().copyBuf);
+      enc.dispatchThreads(sizeof(IndirectCmdCpu) / 4u);
+      pool.cullView(&parityOwnerTag, enc, scene, SceneGlobals::V_Main,
+                    visGpu, indGpu, cmdCapsGpu, dummyInstGpu, dummyBktGpu,
+                    nullptr, false, false, lodPx, parityCam.projective().at(1, 1), float(H),
+                    Tempest::Vec4(camPos.x, camPos.y, camPos.z, 0.f), Tempest::Vec4(0.f, 0.f, 1.f, 0.f),
+                    0u, ordered);
+      enc.setFramebuffer({});
+      enc.setBinding(0, indRead);
+      enc.setBinding(1, indGpu);
+      enc.setPipeline(Shaders::inst().copyBuf);
+      enc.dispatchThreads(sizeof(IndirectCmdCpu) / 4u);
+      enc.setBinding(0, visRead);
+      enc.setBinding(1, visGpu);
+      enc.setPipeline(Shaders::inst().copyBuf);
+      enc.dispatchThreads(size_t(maxClusters) * 4u);
+    }
+    device.submit(cmd).wait();
+    Resources::recycle(std::move(clearSrc));
+
+    IndirectCmdCpu indOut {};
+    device.readBytes(indRead, &indOut, sizeof(indOut));
+    require(indOut.instanceCount <= maxClusters, "GPU emitted cluster count must fit capacity");
+    std::vector<uint32_t> raw(size_t(indOut.instanceCount) * 4u);
+    if(!raw.empty())
+      device.readBytes(visRead, raw.data(), raw.size() * sizeof(uint32_t));
+
+    std::vector<uint32_t> globalIds;
+    globalIds.reserve(indOut.instanceCount);
+    for(uint32_t i = 0; i < indOut.instanceCount; ++i) {
+      const uint32_t packed = raw[size_t(i) * 4u + 1u];
+      require((packed & 0x80000000u) != 0u, "emitted pagedMeshletId must have paged flag bit set");
+      const uint32_t slot     = (packed >> 10u) & 0x1FFFFFu;
+      const uint32_t localIdx = packed & 0x3FFu;
+      const auto it = slotToLocalPage.find(slot);
+      require(it != slotToLocalPage.end(), "emitted poolSlot must map to a parity asset page");
+      const auto& ph = cpuAsset.pages[it->second];
+      std::span<const uint8_t> pageBytes(cpuAsset.pageBlob.data() + ph.blobOffset, ph.byteSize);
+      ClusterPages::InPageHeader hdr {};
+      std::memcpy(&hdr, pageBytes.data(), sizeof(hdr));
+      require(localIdx < hdr.clusterCount, "emitted localIdx must be in bounds");
+      uint32_t gid = 0;
+      std::memcpy(&gid, pageBytes.data() + size_t(hdr.clusterIdsWordOffset + localIdx) * 4u, 4u);
+      globalIds.push_back(gid);
+      }
+    std::sort(globalIds.begin(), globalIds.end());
+    const auto dupIt = std::adjacent_find(globalIds.begin(), globalIds.end());
+    require(dupIt == globalIds.end(), "GPU cut must not emit duplicate clusters");
+    return globalIds;
+    };
+
+  struct ParityCase {
+    Tempest::Vec3 camPos;
+    float         yawDeg;
+    float         lodPx;
+    bool          fullInFrustum;
+    };
+  const float kInf = std::numeric_limits<float>::infinity();
+  const ParityCase cases[] = {
+    {{0.f, 0.f, -2000.f},  0.f, 0.0f, true},  // forceL0
+    {{0.f, 0.f, -2000.f},  0.f, 0.5f, true},  // fine cut
+    {{0.f, 0.f, -2500.f},  0.f, 1.0f, true},  // mid cut
+    {{0.f, 0.f, -3500.f},  0.f, 2.0f, true},  // coarse cut
+    {{0.f, 0.f, -6000.f},  0.f, 4.0f, true},  // very coarse cut
+    {{0.f, 0.f, -2500.f},  0.f, kInf, true},  // forceTop
+    {{650.f, 0.f, -900.f}, 0.f, 1.0f, false}, // partial frustum culling
+    {{-500.f, 300.f, -1100.f}, 25.f, 1.5f, false}, // angled frustum culling
+    };
+
+  for(const auto& tc : cases) {
+    const auto gpuBvhPar = runGpuCut(true,  false, tc.camPos, tc.yawDeg, tc.lodPx);
+    const auto gpuBvhOrd = runGpuCut(true,  true,  tc.camPos, tc.yawDeg, tc.lodPx);
+    const auto gpuFlat   = runGpuCut(false, true,  tc.camPos, tc.yawDeg, tc.lodPx);
+    require(gpuBvhPar == gpuBvhOrd, "GPU BVH parallel must match GPU BVH ordered bit-for-bit");
+    require(gpuBvhPar == gpuFlat,   "GPU BVH must match GPU flat page-task culler bit-for-bit");
+    if(tc.fullInFrustum) {
+      ClusterLod::View lv {};
+      lv.camera             = {tc.camPos.x, tc.camPos.y, tc.camPos.z};
+      lv.verticalProjection = parityCam.projective().at(1, 1);
+      lv.viewportHeight     = float(H);
+      const auto cpuBvh  = ClusterPages::selectCutBvh(cpuAsset, lv, tc.lodPx);
+      const auto cpuFlat = ClusterLod::selectCut(graph, lv, tc.lodPx);
+      require(cpuBvh == cpuFlat,   "CPU selectCutBvh must match CPU ClusterLod::selectCut");
+      require(gpuBvhPar == cpuBvh, "GPU cluster_bvh_cull.comp must match CPU selectCutBvh oracle bit-for-bit");
+      }
+    }
+  std::cout << "GPU BVH cut parity: OK (8 views, pages=" << cpuAsset.pages.size()
+            << ", bvhNodes=" << cpuAsset.bvhNodes.size()
+            << ", clusters=" << graph.clusters.size() << ")\n";
+
+  ::setenv("OPENGOTHIC_CLUSTER_BVH", "1", 1);
+  pool.removeInstance(pagedInstId);
   device.waitIdle();
   }
   }

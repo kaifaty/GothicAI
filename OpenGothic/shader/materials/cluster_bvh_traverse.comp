@@ -1,0 +1,496 @@
+#version 450
+
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_GOOGLE_include_directive : enable
+#extension GL_EXT_control_flow_attributes : enable
+
+#include "common.glsl"
+#include "scene.glsl"
+#define CLUSTER_LOD_SCALE_ONLY
+#include "materials/cluster_lod.glsl"
+#if defined(VSM)
+#include "virtual_shadow/vsm_common.glsl"
+#include "virtual_shadow/vsm_cull.glsl"
+#endif
+#include "materials/cluster_bvh_common.glsl"
+
+// Pass 1 of 2-Pass Indirect GPU Cluster BVH Culling:
+//   - 1 workgroup (64 lanes = 16 BVH nodes x 4 children) per active PagedInstance.
+//   - Traverses ONLY the 4-way BVH (zero pageWords[] reads!), pruning by maxParentErrorCm,
+//     frustum/Hi-Z (or per-instance VSM page list), and residency in pageTable[].
+//   - Emits surviving resident leaves into visibleLeaves[] and updates bvhIndirect[0..3]
+//     so Pass 2 (cluster_bvh_eval.comp) runs via dispatchIndirect across all GPU SMs!
+layout(local_size_x = 64) in;
+
+const uint STACK_CAP             = 512u;
+const uint STACK_DRAIN_THRESHOLD = 256u;
+const uint LEAF_Q_CAP            = 128u;
+const uint LEAF_Q_FLUSH          = 64u;
+const uint INST_PAGE_CAP         = 128u;
+
+layout(binding = 0, std140) uniform           UboScene        { SceneDesc     scene;            };
+layout(binding = 1, std430) readonly  buffer  Mem             { uint          instanceMem[];    };
+layout(binding = 2, std140) readonly  buffer  Bbo             { Bucket        bucket[];         };
+layout(binding = 3, std430) readonly  buffer  PagedInstBuf    { PagedInstance pagedInstances[]; };
+layout(binding = 4, std430) readonly  buffer  OwnerInstBuf    { uint          ownerInstIds[];   };
+layout(binding = 5, std430) readonly  buffer  PageTableBuf    { uint          pageTable[];      };
+layout(binding = 6, std430) readonly  buffer  BvhNodesBuf     { BvhNode       bvhNodes[];       };
+layout(binding = 7, std430) buffer            IndirectCtrlBuf { uint          bvhIndirect[];    };
+layout(binding = 8, std430) writeonly buffer  VisibleLeafBuf  { uvec4         visibleLeaves[];  };
+#if defined(VSM)
+layout(binding = 9,  std430) readonly buffer  PagesBuf        { VsmHeader header; uint pageList[]; } vsm;
+layout(binding = 10, std430) readonly buffer  LightsBuf       { LightSource   lights[];         };
+layout(binding = 11, std430) writeonly buffer InstSliceBuf    { uvec2         vsmInstSlice[];   };
+layout(binding = 12, std430) writeonly buffer InstPagesBuf    { uint          vsmInstPages[];   };
+#elif defined(HIZ)
+layout(binding = 9)          uniform sampler2D hiZ;
+#endif
+
+shared uint  sStack[STACK_CAP];
+shared uint  sStackTop;
+shared uvec4 sLeafQ[LEAF_Q_CAP]; // (poolSlot, clusterStart, clusterCount, globalPageId)
+shared uint  sLeafCount;
+shared uint  sGlobalLeafBase;
+#if defined(VSM)
+shared uint  sInstPages[INST_PAGE_CAP];
+shared uint  sInstPageCount;
+shared uint  sInstPageBase;
+#endif
+
+Instance pullInstance(uint i) {
+  i *= 16u;
+  Instance ret;
+  ret.mat[0][0] = uintBitsToFloat(instanceMem[i + 0u]);
+  ret.mat[0][1] = uintBitsToFloat(instanceMem[i + 1u]);
+  ret.mat[0][2] = uintBitsToFloat(instanceMem[i + 2u]);
+  ret.mat[1][0] = uintBitsToFloat(instanceMem[i + 3u]);
+  ret.mat[1][1] = uintBitsToFloat(instanceMem[i + 4u]);
+  ret.mat[1][2] = uintBitsToFloat(instanceMem[i + 5u]);
+  ret.mat[2][0] = uintBitsToFloat(instanceMem[i + 6u]);
+  ret.mat[2][1] = uintBitsToFloat(instanceMem[i + 7u]);
+  ret.mat[2][2] = uintBitsToFloat(instanceMem[i + 8u]);
+  ret.mat[3][0] = uintBitsToFloat(instanceMem[i + 9u]);
+  ret.mat[3][1] = uintBitsToFloat(instanceMem[i + 10u]);
+  ret.mat[3][2] = uintBitsToFloat(instanceMem[i + 11u]);
+  ret.fatness   = uintBitsToFloat(instanceMem[i + 12u]);
+  ret.animPtr   = instanceMem[i + 13u];
+  ret.deformPtr = instanceMem[i + 14u];
+  ret.deformCount = instanceMem[i + 15u];
+  return ret;
+  }
+
+#if !defined(VSM)
+bool frustumSphereTest(vec4 sphere) {
+  for(int i = 0; i < 6; ++i) {
+    if(dot(vec4(sphere.xyz, 1.0), scene.frustrum[i]) < -sphere.w)
+      return false;
+    }
+  return true;
+  }
+
+#if defined(HIZ)
+float hiZFetch(in ivec2 ibbox[2]) {
+  if(ibbox[0] == ibbox[1])
+    return texelFetch(hiZ, ibbox[0], 0).x;
+  const uint sz  = max(uint(ibbox[1].x - ibbox[0].x), uint(ibbox[1].y - ibbox[0].y));
+  const int  mip = findMSB(sz - 1u) + 1;
+  ibbox[0].x >>= mip;
+  ibbox[0].y >>= mip;
+  const ivec2 hiZsize = textureSize(hiZ, mip);
+  float z = texelFetchOffset(hiZ, ibbox[0], mip, ivec2(0, 0)).x;
+  if(ibbox[0].x + 1 < hiZsize.x)
+    z = max(z, texelFetchOffset(hiZ, ibbox[0], mip, ivec2(1, 0)).x);
+  if(ibbox[0].y + 1 < hiZsize.y)
+    z = max(z, texelFetchOffset(hiZ, ibbox[0], mip, ivec2(0, 1)).x);
+  if(ibbox[0].x + 1 < hiZsize.x && ibbox[0].y + 1 < hiZsize.y)
+    z = max(z, texelFetchOffset(hiZ, ibbox[0], mip, ivec2(1, 1)).x);
+  return z;
+  }
+
+bool projectSphere(const vec4 sphere, out vec4 aabb, out float depthMin) {
+  const vec3 c = (scene.view * vec4(sphere.xyz, 1.0)).xyz;
+  const float R = sphere.w;
+  if(c.z - R < push.znear) {
+    depthMin = 0.0;
+    aabb = vec4(0.0, 0.0, 1.0, 1.0);
+    return true;
+    }
+  const float z = c.z - R;
+  depthMin = scene.project[3][2] / z + scene.project[2][2];
+
+  const vec3 cr = c * R;
+  const float czr2 = c.z * c.z - R * R;
+  const float vx = sqrt(c.x * c.x + czr2);
+  const float minx = (vx * c.x - cr.z) / (vx * c.z + cr.x);
+  const float maxx = (vx * c.x + cr.z) / (vx * c.z - cr.x);
+  const float vy = sqrt(c.y * c.y + czr2);
+  const float miny = (vy * c.y - cr.z) / (vy * c.z + cr.y);
+  const float maxy = (vy * c.y + cr.z) / (vy * c.z - cr.y);
+
+  aabb = vec4(minx * scene.project[0][0], miny * scene.project[1][1],
+              maxx * scene.project[0][0], maxy * scene.project[1][1]);
+  aabb = aabb * 0.5 + vec4(0.5);
+  if(depthMin > 0.0)
+    aabb += scene.project[2].xyxy * 0.5;
+  return true;
+  }
+
+bool hiZTest(vec4 sbbox, float depthMin) {
+  if(depthMin <= 0.0)
+    return true;
+  const ivec2 hiZsize = textureSize(hiZ, 0);
+  ivec2 ibbox[2];
+  ibbox[0] = ivec2(sbbox.xy * scene.screenRes) / scene.hiZTileSize;
+  ibbox[1] = ivec2(sbbox.zw * scene.screenRes) / scene.hiZTileSize;
+  ibbox[0] = clamp(ibbox[0], ivec2(0), hiZsize - ivec2(1));
+  ibbox[1] = clamp(ibbox[1], ivec2(0), hiZsize - ivec2(1));
+  const float bz = min(packHiZ(depthMin), 1.0);
+  return !(bz > hiZFetch(ibbox));
+  }
+#endif
+
+bool sphereVisible(const vec4 sphere) {
+  if(!frustumSphereTest(sphere))
+    return false;
+#if defined(HIZ)
+  vec4 aabb;
+  float depthMin;
+  projectSphere(sphere, aabb, depthMin);
+  if(!hiZTest(aabb, depthMin))
+    return false;
+#endif
+  return true;
+  }
+#else
+bool vsmTestEntry(const vec4 sphere, const bool sunOk, const vec4 sunAabb, const uint entry) {
+  const uint data = vsm.pageList[entry];
+  if(vsmPageIsOmni(data)) {
+    const uvec2 light = unpackLightId(data);
+    return vsmOmniFaceTest(sphere, lights[light.x].pos, lights[light.x].range, light.y);
+    }
+  if(!sunOk)
+    return false;
+  const ivec3 page = unpackVsmPageInfo(data);
+  const ivec2 sz = unpackVsmPageSize(data);
+  return vsmEntryOverlap(vsmPageTableBox(sunAabb, uint(page.z), scene.vsmPageOrigin), page, sz);
+  }
+
+bool vsmAnyOverlapLocal(const vec4 sphere, const uint instPagesCount) {
+  vec4 sunAabb = vec4(0.0);
+  float sunDepthMax = 0.0;
+  const bool sunOk = vsmProjectSphere(scene.viewProject, sphere, sunAabb, sunDepthMax);
+  if(instPagesCount <= INST_PAGE_CAP) {
+    for(uint i = 0u; i < instPagesCount; ++i) {
+      if(vsmTestEntry(sphere, sunOk, sunAabb, sInstPages[i]))
+        return true;
+      }
+    return false;
+    }
+  const uint pageCount = vsm.header.pageCount;
+  for(uint entry = 0u; entry < pageCount; ++entry) {
+    if(vsmTestEntry(sphere, sunOk, sunAabb, entry))
+      return true;
+    }
+  return false;
+  }
+#endif
+
+bool childMaySurvive(const BvhChild ch,
+                     const bool hasTransform,
+                     const mat4x3 mat,
+                     const float objScale,
+                     const float fatnessPad,
+                     const bool forceL0,
+                     const bool forceTop,
+                     const uint instPagesCount) {
+  if(ch.flagsAndCount == 0u)
+    return false;
+
+  const uint maxParErrBits = floatBitsToUint(ch.maxParentErrorCm);
+  const bool maxParInf = (maxParErrBits == INFINITY_BITS);
+  if(forceTop && !maxParInf)
+    return false;
+
+  vec4 lodBnd = ch.lodBounds;
+  float maxParErrCm = ch.maxParentErrorCm;
+  if(hasTransform) {
+    lodBnd = vec4(mat * vec4(lodBnd.xyz, 1.0), lodBnd.w * objScale);
+    maxParErrCm *= objScale;
+    }
+
+  if(!forceL0 && !forceTop && !maxParInf && !pagedClipsFar(lodBnd)) {
+    const float upperParentErr = pagedProjectError(lodBnd, maxParErrCm);
+    if(upperParentErr * 1.0001 < push.lodPx)
+      return false;
+    }
+
+  vec4 visBnd = ch.bounds;
+  if(hasTransform)
+    visBnd = vec4(mat * vec4(visBnd.xyz, 1.0), visBnd.w * objScale + fatnessPad);
+  else
+    visBnd.w += fatnessPad;
+
+#if defined(VSM)
+  return vsmAnyOverlapLocal(visBnd, instPagesCount);
+#else
+  if(sphereVisible(visBnd))
+    return true;
+  if((push.flags & 1u) != 0u) {
+    const vec4 visLodBnd = vec4(lodBnd.xyz, lodBnd.w + fatnessPad);
+    return sphereVisible(visLodBnd);
+    }
+  return false;
+#endif
+  }
+
+bool loadInstanceState(const PagedInstance inst,
+                       out bool hasTransform,
+                       out mat4x3 mat,
+                       out float objScale,
+                       out float fatnessPad) {
+  hasTransform = false;
+  mat = mat4x3(1.0);
+  objScale = 1.0;
+  fatnessPad = 0.0;
+  if((inst.flags & 1u) == 0u || inst.bvhRootNode == INVALID_INDEX)
+    return false;
+  if((inst.flags & 4u) != 0u && (push.flags & 8u) != 0u)
+    return false;
+  const uint noCanopy = VF_HIZ | VF_HIZ_NO_CANOPY;
+  if(inst.instanceId != INVALID_INDEX && (scene.viewFlags & noCanopy) == noCanopy &&
+     (bucket[inst.bucketId].flags & BK_CANOPY) != 0u)
+    return false;
+#if defined(VSM)
+  if(vsm.header.pageCount == 0u)
+    return false;
+#endif
+  hasTransform = (inst.instanceId != INVALID_INDEX);
+  if(hasTransform) {
+    Instance obj = pullInstance(inst.instanceId);
+    if((bucket[inst.bucketId].flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
+      applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
+    mat = obj.mat;
+    objScale = clusterLodScale(mat);
+    fatnessPad = abs(obj.fatness);
+    }
+  return true;
+  }
+
+void flushLeavesToGlobal(const uint leafCnt, const uint tid, const uint pagedInstIdx) {
+  if(tid == 0u) {
+    const uint base = atomicAdd(bvhIndirect[3], leafCnt);
+    sGlobalLeafBase = base;
+    const uint cap = visibleLeaves.length();
+    const uint writtenEnd = min(base + leafCnt, cap);
+    if(writtenEnd > base) {
+      const uint groups = min((writtenEnd + 7u) >> 3u, push.maxGroupsX);
+      atomicMax(bvhIndirect[0], groups);
+      }
+    }
+  barrier();
+  const uint base = sGlobalLeafBase;
+  const uint cap = visibleLeaves.length();
+  for(uint i = tid; i < leafCnt; i += 64u) {
+    if(base + i < cap) {
+      const uvec4 lf = sLeafQ[i];
+      visibleLeaves[base + i] = uvec4(pagedInstIdx, (lf.x << 10u) | (lf.y & 0x3FFu), lf.z, lf.w);
+      }
+    }
+  }
+
+#if !defined(VSM)
+void runInstanceOrdered(const uint pagedInstIdx, const bool forceL0, const bool forceTop) {
+  const PagedInstance inst = pagedInstances[pagedInstIdx];
+  bool hasTransform;
+  mat4x3 mat;
+  float objScale;
+  float fatnessPad;
+  if(!loadInstanceState(inst, hasTransform, mat, objScale, fatnessPad))
+    return;
+
+  const uint cap = visibleLeaves.length();
+  uint sp = 0u;
+  sStack[sp++] = inst.bvhRootNode;
+  while(sp > 0u) {
+    const uint nodeIdx = sStack[--sp];
+    const BvhNode node = bvhNodes[nodeIdx];
+    for(int k = 0; k < 4; ++k) {
+      const BvhChild ch = node.children[k];
+      if((ch.flagsAndCount & BVH_LEAF_BIT) == 0u)
+        continue;
+      if(!childMaySurvive(ch, hasTransform, mat, objScale, fatnessPad, forceL0, forceTop, 0u))
+        continue;
+      const uint localPage = ch.childIndex >> 10u;
+      const uint globalPage = inst.pageTableOffset + localPage;
+      const uint poolSlot = pageTable[globalPage];
+      if(poolSlot == INVALID_INDEX)
+        continue;
+      const uint at = bvhIndirect[3];
+      bvhIndirect[3] = at + 1u;
+      if(at < cap) {
+        visibleLeaves[at] = uvec4(pagedInstIdx, (poolSlot << 10u) | (ch.childIndex & 0x3FFu),
+                                  ch.flagsAndCount & 0xFFFFu, globalPage);
+        }
+      }
+    for(int k = 3; k >= 0; --k) {
+      const BvhChild ch = node.children[k];
+      if(ch.flagsAndCount == 0u || (ch.flagsAndCount & BVH_LEAF_BIT) != 0u)
+        continue;
+      if(!childMaySurvive(ch, hasTransform, mat, objScale, fatnessPad, forceL0, forceTop, 0u))
+        continue;
+      if(sp < STACK_CAP)
+        sStack[sp++] = inst.bvhRootNode + ch.childIndex;
+      }
+    }
+  }
+#endif
+
+void main() {
+  const bool forceL0  = !(push.lodHeight > 0.0) || !(abs(push.lodProjection) > 0.0) || !(push.lodPx > 0.0);
+  const bool forceTop = !forceL0 && (floatBitsToUint(push.lodPx) == INFINITY_BITS);
+
+#if !defined(VSM)
+  if((push.flags & 16u) != 0u) {
+    if(gl_GlobalInvocationID.x != 0u)
+      return;
+    for(uint i = 0u; i < push.instCount; ++i)
+      runInstanceOrdered(ownerInstIds[push.instOffset + i], forceL0, forceTop);
+    return;
+    }
+#endif
+
+  const uint instSlot = gl_WorkGroupID.x;
+  if(instSlot >= push.instCount)
+    return;
+
+  const uint pagedInstIdx = ownerInstIds[push.instOffset + instSlot];
+  const PagedInstance inst = pagedInstances[pagedInstIdx];
+  bool hasTransform;
+  mat4x3 mat;
+  float objScale;
+  float fatnessPad;
+  if(!loadInstanceState(inst, hasTransform, mat, objScale, fatnessPad))
+    return;
+
+  const uint tid = gl_LocalInvocationID.x;
+  uint instPagesCount = 0u;
+#if defined(VSM)
+  // Build compact per-instance overlapping VSM page list in 64-wide parallel.
+  // Turns O(nodes * 300 pages) into O(nodes * 2..8 pages) and skips off-shadow instances in 1 us!
+  if(tid == 0u)
+    sInstPageCount = 0u;
+  barrier();
+
+  vec4 instBounds = vec4(0.0, 0.0, 0.0, -1.0);
+  const BvhNode rootNode = bvhNodes[inst.bvhRootNode];
+  for(int k = 0; k < 4; ++k) {
+    if(rootNode.children[k].flagsAndCount != 0u)
+      instBounds = mergeBoundingSpheres(instBounds, rootNode.children[k].bounds);
+    }
+  if(instBounds.w < 0.0)
+    return;
+  if(hasTransform)
+    instBounds = vec4(mat * vec4(instBounds.xyz, 1.0), instBounds.w * objScale + fatnessPad);
+  else
+    instBounds.w += fatnessPad;
+
+  vec4 rootSunAabb = vec4(0.0);
+  float rootSunDepthMax = 0.0;
+  const bool rootSunOk = vsmProjectSphere(scene.viewProject, instBounds, rootSunAabb, rootSunDepthMax);
+  const uint totalVsmPages = vsm.header.pageCount;
+  for(uint entry = tid; entry < totalVsmPages; entry += 64u) {
+    if(vsmTestEntry(instBounds, rootSunOk, rootSunAabb, entry)) {
+      const uint idx = atomicAdd(sInstPageCount, 1u);
+      if(idx < INST_PAGE_CAP)
+        sInstPages[idx] = entry;
+      }
+    }
+  barrier();
+
+  instPagesCount = sInstPageCount;
+  if(instPagesCount == 0u)
+    return;
+
+  if(tid == 0u) {
+    if(instPagesCount <= INST_PAGE_CAP) {
+      const uint base = atomicAdd(bvhIndirect[8], instPagesCount);
+      if(base + instPagesCount <= vsmInstPages.length()) {
+        sInstPageBase = base;
+        vsmInstSlice[pagedInstIdx] = uvec2(base, instPagesCount);
+        } else {
+        sInstPageBase = INVALID_INDEX;
+        vsmInstSlice[pagedInstIdx] = uvec2(INVALID_INDEX, totalVsmPages);
+        }
+      } else {
+      sInstPageBase = INVALID_INDEX;
+      vsmInstSlice[pagedInstIdx] = uvec2(INVALID_INDEX, totalVsmPages);
+      }
+    }
+  barrier();
+
+  const uint pageBase = sInstPageBase;
+  if(pageBase != INVALID_INDEX) {
+    for(uint i = tid; i < instPagesCount; i += 64u)
+      vsmInstPages[pageBase + i] = sInstPages[i];
+    }
+#endif
+
+  if(tid == 0u) {
+    sStack[0]  = inst.bvhRootNode;
+    sStackTop  = 1u;
+    sLeafCount = 0u;
+    }
+  barrier();
+
+  const uint nodeSlot  = tid >> 2u;
+  const uint childSlot = tid & 3u;
+
+  for(;;) {
+    const uint sp = sStackTop;
+    if(sp == 0u)
+      break;
+    const uint batch = (sp >= STACK_DRAIN_THRESHOLD) ? 1u : min(sp, 16u);
+    const uint base  = sp - batch;
+    uint nodeIdx = 0u;
+    if(nodeSlot < batch)
+      nodeIdx = sStack[base + nodeSlot];
+    barrier();
+    if(tid == 0u)
+      sStackTop = base;
+    barrier();
+
+    if(nodeSlot < batch) {
+      const BvhChild ch = bvhNodes[nodeIdx].children[childSlot];
+      if(childMaySurvive(ch, hasTransform, mat, objScale, fatnessPad, forceL0, forceTop, instPagesCount)) {
+        if((ch.flagsAndCount & BVH_LEAF_BIT) != 0u) {
+          const uint localPage = ch.childIndex >> 10u;
+          const uint globalPage = inst.pageTableOffset + localPage;
+          const uint poolSlot = pageTable[globalPage];
+          if(poolSlot != INVALID_INDEX) {
+            const uint qIdx = atomicAdd(sLeafCount, 1u);
+            if(qIdx < LEAF_Q_CAP)
+              sLeafQ[qIdx] = uvec4(poolSlot, ch.childIndex & 0x3FFu, ch.flagsAndCount & 0xFFFFu, globalPage);
+            }
+          } else {
+          const uint dst = atomicAdd(sStackTop, 1u);
+          if(dst < STACK_CAP)
+            sStack[dst] = inst.bvhRootNode + ch.childIndex;
+          }
+        }
+      }
+    barrier();
+
+    const uint leafCnt = sLeafCount;
+    if(leafCnt >= LEAF_Q_FLUSH) {
+      flushLeavesToGlobal(min(leafCnt, LEAF_Q_CAP), tid, pagedInstIdx);
+      barrier();
+      if(tid == 0u)
+        sLeafCount = 0u;
+      barrier();
+      }
+    }
+
+  const uint remLeaves = sLeafCount;
+  if(remLeaves > 0u)
+    flushLeavesToGlobal(min(remLeaves, LEAF_Q_CAP), tid, pagedInstIdx);
+  }

@@ -106,3 +106,45 @@
 ### Проверки Шага 1.3
 - **Mac (AppleClang ARM64 + Apple M1 Pro Metal):** `gothic-cluster-lod-test` (включая 600-кадровый стресс `checkClusterPageLru`: `installs=124, evictions=125`, жёсткий лимит, root-пининг, DAG-префикс, fence-лаг), `gothic-mesh-impostor-test --gpu` (**61/61** — живая отрисовка потокового `.clod` v3 на Metal с подгрузкой с диска + переключение на импостер), `gothic-wcb-contract`, `gothic-island-content-test` (`42 588`), `gothic-island-program-test`, `engine-{platform,rpg}-link`, `scripts/engine_layers.py`, `scripts/debt.py check`, `scripts/check.py run` (`12/12`).
 - **Windows (`ryzen-win`, RTX 3080, MSVC x64):** `gothic-cluster-lod-test.exe` (ARM64 == x64), `highpoly-nanite.bench` (`pool384`, `pool32`, `stream0`), `highpoly-shots.bench` (визуальная приёмка), `NEWWORLD g16` (`streaming-flythrough.bench`, `oom=False`, `exit=0`).
+
+---
+
+## Шаг 1.4 — 2-проходный Indirect GPU Cluster BVH Traversal
+
+**Цель:** заменить плоский линейный обход `pageTasks[]` (`cluster_page_cull.comp`) на иерархический обход 4-арного BVH на GPU (`OPENGOTHIC_CLUSTER_BVH=1` / `[INTERNAL] clusterBvh=1`, откат `=0` на шаг 1.3) с равномерной загрузкой всех SM, отсечением по `maxParentErrorCm` / frustum / Hi-Z / VSM и побитовым паритетом разреза с CPU-оракулами.
+
+### Архитектура и ключевые модули
+
+- **Двухпроходный indirect-конвейер (убирает дисбаланс нагрузки 1 воркгруппа/инстанс и `O(clusters × 300 VSM pages)`):**
+  - `OpenGothic/shader/materials/cluster_bvh_common.glsl` — общие структуры `PagedInstance`, `BvhNode`/`BvhChild`, `VsmCutCluster`, `pagedProjectError`, `pagedClipsFar`, `mergeBoundingSpheres`.
+  - `OpenGothic/shader/materials/cluster_bvh_traverse.comp` (`base`, `-DHIZ`, `-DVSM`) — **Проход 1**: 1 воркгруппа (`64` потока = `16` узлов BVH × `4` ребёнка) на активный `PagedInstance`, локальный стек `4 KiB` shared memory без глобальных спинлоков (дренаж 1 узел/шаг при `sp >= 256` исключает переполнение), обход только BVH (0 чтений `pageWords[]`), запись выживших резидентных листьев в `bvhLeavesGpu_` + lock-free обновление `bvhIndirect[0..3]` (`atomicMax`). В `-DVSM` 64 потока сначала собирают компактный список пересекаемых VSM-страниц инстанса (`2–8` вместо ~`300`) в `vsmInstSliceGpu_` / `vsmInstPagesGpu_` и мгновенно пропускают инстансы вне теней.
+  - `OpenGothic/shader/materials/cluster_bvh_eval.comp` (`base`, `-DHIZ`, `-DVSM`, `-DVSM -DVSM_EMIT`) — **Проход 2** через `cmd.dispatchIndirect(bvhIndirectGpu_, 0)`: равномерно раздаёт выжившие листья по всем SM GPU (`8` листьев × `8` кластеров = `64` потока/воркгруппу). Для `VSM` проход `emit=0` считает `pairDemand[bin]` по компактному списку страниц инстанса и кэширует попадающие кластеры активного разреза в `vsmCutClustersGpu_`; проход `emit=1` запускает `dispatchIndirect(bvhIndirectGpu_, 16)` напрямую по `vsmCutClustersGpu_` без повторного обхода BVH.
+  - Режим `ordered` (`deterministic on`): оба прохода идут детерминированно в 1 поток по каноническому порядку детей `0..3`.
+- **Zero-rebuild CPU `prepareFrame` (`OpenGothic/common/graphics/clusterpagepool.{h,cpp}`):** при `bvhEnabled()` список активных инстансов по владельцу (`ownerInstIdsGpu_`) пересобирается только при `ownerInstDirty_` (0 пересборок и 0 загрузок `pageTasks` на кадр).
+
+### Замеры `ryzen-win` (`RTX 3080`, `2560×1440` Vulkan, `highpoly-84m` — 84M+ треуг.)
+
+| Режим (`highpoly-84m`, 1440p) | VRAM пик / ср. (МиБ) | AppCadence кадров (30 с) | `view-1` GPU p50 / p99 | `view-2` GPU p50 / p99 | `view-3` GPU p50 / p99 | `Visibility` (per-pass p50 / p95 / p99, мс) | `VSM-visibility` (p50 / p99, мс) |
+|---|---:|---:|---:|---:|---:|---|---|
+| Шаг 1.3 flat (`BVH=0, POOL=384`) | `4 462 / 4 012` | `1 820` (`60,7 FPS`) | `10,74 / 11,18` | `21,15 / 23,34` | `19,00 / 19,75` | v1 `0,037/0,040/0,318`<br>v2 `0,163/0,448/0,457`<br>v3 `0,169/0,459/0,462` | v1 `1,168 / 1,240`<br>v2 `9,208 / 11,601`<br>v3 `5,742 / 6,061` |
+| **Шаг 1.4 BVH (`BVH=1, POOL=384`)** | **`4 326 / 3 844`** (`−1 521` к Фазе 0) | **`2 558` (`85,3 FPS`, `+40,5%`)** | **`9,86 / 11,03`** (`101,4 FPS`) | **`11,91 / 12,93`** (`−43,7%`) | **`13,42 / 13,92`** (`−29,4%`) | v1 **`0,067/0,074/0,341`**<br>v2 **`0,082/0,353/0,397`**<br>v3 **`0,085/0,088/0,344`** | v1 **`0,406 / 0,422`** (`2,9×`)<br>v2 **`0,629 / 1,449`** (`14,6×`)<br>v3 **`0,634 / 0,655`** (`9,1×`) |
+| **Шаг 1.4 BVH LRU-стресс (`BVH=1, POOL=32`)** | **`4 333 / 3 858`** (`1 641` загр., `1 129` эвик., `0 OOM`) | **`2 451` (`81,7 FPS`)** | **`10,20 / 10,57`** | **`12,99 / 14,01`** | **`14,05 / 14,50`** | v1 **`0,063/0,071/0,355`**<br>v2 **`0,076/0,348/0,375`**<br>v3 **`0,092/0,357/0,384`** | v1 **`0,421 / 0,437`**<br>v2 **`0,639 / 1,876`**<br>v3 **`0,671 / 0,698`** |
+
+- **Обратная совместимость `NEWWORLD g16` (`streaming-flythrough.bench`, 1440p):** `fly GPU p50 = 8,63 мс`, `run GPU p50 = 7,80 мс` (`128 FPS`), `Visibility p50 = 0,045 мс / p99 = 0,301 мс`, `VRAM пик 4 541 МиБ`, `oom=False`, `exit=0`.
+- **Визуальная приёмка (`highpoly-shots.bench`, `bvh1` vs `bvh0`, 1440p):** все скалы, стены, площади, Хоринис, отражения и VSM-тени совпадают на 100 % без дыр, трещин и пропавших теней (межкадровая разница только от анимации облаков/воды/ветра).
+
+### Проверки шага 1.4 и итог Фазы 1
+
+- **MacBook ARM64 Metal:** `gothic-mesh-impostor-test --gpu` (**2 956 проверок, +GPU**: живой рендер `.clod` v3 + импостеры и побитовый GPU-контракт `GPU BVH parallel == GPU BVH ordered == GPU Flat == CPU selectCutBvh == CPU ClusterLod::selectCut` на 8 ракурсах, включая `forceL0`, `forceTop` и частичный frustum), `gothic-cluster-lod-test`, `gothic-island-content-test` (`42 588` проверок), `gothic-island-program-test` (`835` проверок), `scripts/engine_layers.py` (`0` нарушений `platform`), `scripts/debt.py check`, `scripts/check.py run` (`6/6`).
+- **Windows (`ryzen-win`, RTX 3080, MSVC x64):** `gothic-cluster-lod-test.exe` (`0xdd9f85bc5ab1d0c3`), `engine-rpg-link` / layer guards, 6 прогонов 1440p (`highpoly-84m`, `highpoly-shots`, `NEWWORLD g16`).
+- **Linux (`dev-ubuntu`, GCC x64):** финальный 24-часовой headless `npc-day-parity` (`1 053` NPC, `178 759` тиков, `304 317` строк, `181,9 с`, `ok=true`, `Worst events: none`).
+
+### Сводка всей Фазы 1 (`highpoly-84m`, `2560×1440` RTX 3080)
+
+| Этап | PR | VRAM пик (МиБ) | RtScene BLAS (МиБ) | `Visibility` p50 (v2/v3, мс) | `VSM-visibility` p50 (v2/v3, мс) | `view-2 / view-3` GPU p50 (мс) |
+|---|---|---:|---:|---:|---:|---:|
+| Фаза 0 (база `.clod` v2, L0 BLAS) | #2086 | `5 847` | `539,9` | `0,733 / 0,893` | `4,356` (v3) | `— / 14,11` |
+| Шаг 1.1 (RT Fallback Proxy BLAS) | #2089 | `5 404` (`−443`) | **`86,7`** (`6,23×`) | `—` | `—` | — |
+| Шаг 1.2 (64 КБ страницы + 4-way BVH) | #2090 | `4,36×` сжатие `.clod` | `86,7` | — | — | — |
+| Шаг 1.3 (`ClusterPagePool` + LRU, flat) | #2094 | `4 387` (`−1 460`) | `86,7` | `0,163 / 0,169` | `9,208 / 5,742` | `21,15 / 19,00` |
+| **Шаг 1.4 (2-Pass Indirect GPU BVH)** | **#2099** | **`4 326` (`−1 521`)** | **`86,7`** | **`0,082 / 0,085`** | **`0,629 / 0,634`** | **`11,91 / 13,42`** |
