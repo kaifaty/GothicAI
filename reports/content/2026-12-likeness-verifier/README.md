@@ -21,17 +21,17 @@
 | 2. Semantic Face Parsing + Цвет | `jonathandinu/face-parsing` (SegFormer CelebAMask-HQ, 19 классов, `fp16`) | `dev-ubuntu` | ~350 МБ | Per-part IoU (`hair`, `eyes`, `brows`, `lips`, `nose`, `skin`), просвечивание лба, паразитные волосы на щеках, CIELAB ΔE по зонам |
 | 3. Локальный рельеф и детали | `facebook/dinov2-small` (`fp16`, `448×448` → сетка патч-токенов `32×32`) | `dev-ubuntu` | ~150 МБ | Локальный патч-косинус по зонам (`eyes`, `nasolabial`, `lips_mustache`, `forehead_hairline`, `global`) |
 | 4. 3D-геометрия, текстуры, грум | `ict_verify_geom.py` + переиспользование `eye_lines.fit_iris` и пропорций `skull_check` / `head_measures` | Mac / CPU | 0 | `parietal`/`bizygomatic`/`jaw` 3D, всплеск вершин век, 0-penetration глаз, `IrisX/Y`, `skin_normal`/`skin_orm` санитайзер, `tie_z`, паразитные пряди |
-| 5. Grounded VLM-отчёт | `verify_likeness.py` (`likeness_report.json`, `likeness_report.md`, `likeness_audit_sheet.jpg`) | Mac / CPU | 0 | Таблица `PASS / WARN / FAIL` + визуальный лист наложений (концепт / 50-50 / рендер / face-parsing / 4× зоны) |
+| 5. Grounded VLM-отчёт | `verify_likeness.py` (`likeness_report.json`, `likeness_report.md`, `likeness_audit_sheet.jpg`) | Mac / CPU | 0 | Таблица `PASS / WARN / FAIL` + визуальный лист наложений (концепт / 50-50 / рендер / face-parsing / 3 увеличенные зоны) |
 
 Суммарный измеренный бюджет видеопамяти сервиса на `dev-ubuntu`: **`1 234 МиБ` (`1,20 ГиБ` VRAM)**, время инференса пары изображений — **`162–360 мс`**.
 
 ## Два гейта проверки
 
-1. **`--stage pre-game`** (сразу после `build_ict_head.py`, без запуска игры, ~3–5 с):
-   - 3D-геометрия по `ict_fitted.npz` / `head_rest_skin.npz` / `xform.json`;
+1. **`--stage pre-game`** (сразу после `build_ict_head.py`, без запуска игры, ~2–3 с):
+   - 3D-геометрия по `ict_fitted.npz` / `head_rest_skin.npz`;
    - санитайзер `bake/skin_normal.png`, `bake/skin_orm.png`, `bake/eye.png`;
-   - санитайзер `groom/master_guides.npz` и `groom/strands.npz` (узел хвоста `tie_z`, паразитные пряди в носогубной зоне, плотность передней кромки);
-   - при доступном `GOTHIC_LIKENESS_URL`: 2D-сравнение `concept_front.png` против `fit_verify.jpg`.
+   - санитайзер `groom/master_guides.npz`, `groom/hair_groom.npz` и `groom/beard_groom.npz` (узел хвоста `tie_z`, коллизии с ушами, паразитные пряди в носогубной зоне);
+   - опционально: 2D-сравнение через `GOTHIC_LIKENESS_URL`, только если явно передан `--render <портрет готовой головы>` (диагностический коллаж `fit_verify.jpg` автоматически не отправляется).
 2. **`--stage in-game`** (после `scripts/bench.sh`, ~3–5 с):
    - нейросетевая оценка `concept_front.png` против игрового кадра (`front`, опционально `3/4`, `profile`, `back`, `dusk`, `angry`);
    - 2D-геометрия глаз через `eye_lines.fit_iris` поверх 106 точек (раскрытие, `IrisX/Y`, симметрия L/R, цвет радужки);

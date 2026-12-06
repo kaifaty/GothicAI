@@ -209,3 +209,53 @@ def test_run_verification_writes_json_md_and_sheet(tmp_path: Path) -> None:
     assert (out_dir / "likeness_report.md").is_file()
     assert (out_dir / "likeness_audit_sheet.jpg").is_file()
     assert json.loads((out_dir / "likeness_report.json").read_text())["verdict"] == "PASS"
+
+
+def test_stage_input_validation_and_no_fit_verify_fallback(tmp_path: Path) -> None:
+    pytest.importorskip("scipy")
+    concept_p = tmp_path / "concept.jpg"
+    render_p = tmp_path / "render.jpg"
+    Image.fromarray(np.full((64, 64, 3), 140, dtype=np.uint8)).save(concept_p)
+    Image.fromarray(np.full((64, 64, 3), 140, dtype=np.uint8)).save(render_p)
+
+    # Empty check list must never silently PASS
+    assert verify_likeness.overall_verdict([]) == "FAIL"
+
+    # Missing required inputs per stage raise ValueError
+    with pytest.raises(ValueError, match="--build-dir"):
+        verify_likeness.run_verification(stage="pre-game", concept_path=concept_p, out_dir=tmp_path / "o1")
+    with pytest.raises(ValueError, match="--render"):
+        verify_likeness.run_verification(stage="in-game", concept_path=concept_p, out_dir=tmp_path / "o2")
+    with pytest.raises(ValueError, match="--render"):
+        bdir = tmp_path / "b_missing_render"
+        bdir.mkdir()
+        verify_likeness.run_verification(
+            stage="both", concept_path=concept_p, build_dir=bdir, out_dir=tmp_path / "o3",
+        )
+    with pytest.raises(ValueError, match="--build-dir"):
+        verify_likeness.run_verification(
+            stage="both", concept_path=concept_p, render_path=render_p, out_dir=tmp_path / "o4",
+        )
+
+    # Pre-game must NOT auto-send diagnostic fit_verify.jpg collage to GPU service
+    bdir = tmp_path / "b_with_fit_verify"
+    _make_fake_textures(bdir)
+    Image.fromarray(np.full((64, 64, 3), 100, dtype=np.uint8)).save(bdir / "fit_verify.jpg")
+    called = False
+
+    def _boom_remote(*_a, **_kw):
+        nonlocal called
+        called = True
+        raise AssertionError("remote_fn must not be called on fit_verify.jpg")
+
+    rep = verify_likeness.run_verification(
+        stage="pre-game",
+        concept_path=concept_p,
+        build_dir=bdir,
+        out_dir=tmp_path / "o5",
+        url="http://fake.local:47836",
+        remote_fn=_boom_remote,
+    )
+    assert not called
+    assert rep["inputs"]["render"] is None
+    assert rep["verdict"] in ("PASS", "WARN")

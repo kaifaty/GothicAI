@@ -195,6 +195,8 @@ def evaluate_neural_checks(
 
 
 def overall_verdict(checks: list[dict[str, Any]]) -> str:
+    if not checks:
+        return "FAIL"
     statuses = [c.get("status", "PASS") for c in checks]
     if "FAIL" in statuses:
         return "FAIL"
@@ -312,6 +314,17 @@ def run_verification(
     no_remote: bool = False,
     remote_fn=call_remote_compare,
 ) -> dict[str, Any]:
+    if stage in ("pre-game", "both"):
+        if build_dir is None or not build_dir.is_dir():
+            raise ValueError(f"--stage {stage} requires an existing --build-dir")
+    if stage in ("in-game", "both"):
+        if render_path is None or not render_path.is_file():
+            raise ValueError(f"--stage {stage} requires an existing --render image")
+    if render_path is not None and not render_path.is_file():
+        raise ValueError(f"--render image not found: {render_path}")
+    if not concept_path.is_file():
+        raise ValueError(f"--concept image not found: {concept_path}")
+
     out_dir.mkdir(parents=True, exist_ok=True)
     checks: list[dict[str, Any]] = []
     remote_raw: dict[str, Any] | None = None
@@ -323,13 +336,8 @@ def run_verification(
         checks.extend(geom.check_textures(build_dir, eye_style=eye_style))
         checks.extend(geom.check_groom(build_dir, beard_style=beard_style))
 
-    # 2. Remote neural comparison (dev-ubuntu GPU service)
+    # 2. Remote neural comparison (dev-ubuntu GPU service) — only on an explicit finished portrait render
     target_img = render_path
-    if target_img is None and stage == "pre-game" and build_dir is not None:
-        cand = build_dir / "fit_verify.jpg"
-        if cand.is_file():
-            target_img = cand
-
     resolved_url = None if no_remote else discover_likeness_url(url)
     if target_img is not None and resolved_url:
         remote_raw = remote_fn(resolved_url, concept_path, target_img, return_overlays=True)
@@ -392,6 +400,11 @@ def main() -> None:
     parser.add_argument("--no-fail-exit", action="store_true", help="Exit 0 even when verdict is FAIL")
     args = parser.parse_args()
 
+    if args.stage in ("pre-game", "both") and not args.build_dir:
+        parser.error(f"--stage {args.stage} requires --build-dir")
+    if args.stage in ("in-game", "both") and not args.render:
+        parser.error(f"--stage {args.stage} requires --render")
+
     try:
         report = run_verification(
             stage=args.stage,
@@ -404,6 +417,8 @@ def main() -> None:
             url=args.url,
             no_remote=args.no_remote,
         )
+    except ValueError as exc:
+        parser.error(str(exc))
     except urllib.error.URLError as exc:
         sys.exit(f"verify_likeness: GPU likeness service unreachable: {exc}")
 
