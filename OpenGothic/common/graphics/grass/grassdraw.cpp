@@ -162,7 +162,7 @@ void GrassField::prepare(uint8_t fId) {
           const float dy  = std::max(0.f, std::max(ry0 - cam.y, cam.y - ry1));
           const float dz  = std::max(0.f, std::max(rz0 - cam.z, cam.z - rz1));
           dist   = std::sqrt(dx*dx + dy*dy + dz*dz);
-          const float sqReach = std::min(c.reach, float(bounds.maxHeightCm) + 10.f + 0.002f*dist);
+          const float sqReach = std::min(c.reach, float(bounds.maxHeightCm)*1.52f + 10.f + 0.002f*dist);
           inView = dist<=ring.radius && (cellView==Frustrum::T_Full ||
                    fr.testBbox(Vec3(rx0-sqReach, ry0-10.f, rz0-sqReach),
                                Vec3(rx1+sqReach, ry1+sqReach, rz1+sqReach))!=Frustrum::T_Invisible);
