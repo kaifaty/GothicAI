@@ -77,9 +77,18 @@ def test_metrics_parsing_color_and_forehead_leak() -> None:
     assert res["part_iou"]["eyes"] == 1.0
     assert res["part_iou"]["hair"] is not None and res["part_iou"]["hair"] < 1.0
     assert res["forehead_skin_leak"] is not None and res["forehead_skin_leak"] > 0.5
+    assert res["head_area_ratio"] == pytest.approx(1.0, abs=1e-4)
+    assert res["head_width_ratio"] == pytest.approx(1.0, abs=1e-4)
     assert res["color_lab"]["skin"]["delta_l"] > 15.0  # detects skin whitening
     ov = render_parsing_overlay(c, r, seg_c, seg_r)
     assert ov.shape == (PORTRAIT_SIZE, PORTRAIT_SIZE, 3)
+
+    # Narrowed head silhouette must reduce both head_area_ratio and head_width_ratio
+    seg_narrow = np.zeros_like(seg_c)
+    seg_narrow[:, 64:448] = seg_c[:, 64:448]
+    res_narrow = compute_parsing_and_color_metrics(c, r, seg_c, seg_narrow)
+    assert res_narrow["head_area_ratio"] == pytest.approx(0.75, abs=0.02)
+    assert res_narrow["head_width_ratio"] == pytest.approx(0.75, abs=0.02)
 
 
 def test_metrics_align_landmarks_and_dinov2() -> None:
@@ -91,10 +100,19 @@ def test_metrics_align_landmarks_and_dinov2() -> None:
     lm_c = np.zeros((106, 2), dtype=np.float64)
     lm_c[:, 0] = np.linspace(150.0, 360.0, 106)
     lm_c[:, 1] = np.linspace(150.0, 400.0, 106)
+    # Eyes at y=220, lips at y=320, chin tip (lm[0]) at y=420 for height ratios
+    lm_c[33:43, 1] = 220.0
+    lm_c[87:97, 1] = 220.0
+    lm_c[52:72, 1] = 320.0
+    lm_c[0] = [256.0, 420.0]
     lm_r = lm_c.copy()
     lm_r[0:33, 0] = 256.0 + (lm_c[0:33, 0] - 256.0) * 0.85  # narrowed jaw
+    lm_r[0, 1] = 220.0 + (420.0 - 220.0) * 0.90  # -10% chin squash
+    lm_r[52:72, 1] = 220.0 + (320.0 - 220.0) * 0.95
     geom = compute_landmark_geometry(lm_c, lm_r)
     assert geom["proportions"]["jaw_width_ratio"] == pytest.approx(0.85, abs=0.01)
+    assert geom["proportions"]["eye_to_chin_ratio"] == pytest.approx(0.90, abs=0.01)
+    assert geom["proportions"]["eye_to_lip_ratio"] == pytest.approx(0.95, abs=0.01)
 
     rng = np.random.default_rng(7)
     cls_v = rng.normal(size=(384,))

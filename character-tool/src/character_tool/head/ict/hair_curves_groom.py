@@ -203,9 +203,9 @@ def _trace_guides_to_tie(roots, k_pts, tie_center, head_tree, P_head, N_head, is
             front_wave_t = np.clip((0.020 - nxt[:, 1]) / 0.075, 0.0, 1.0) * np.clip((nxt[:, 2] - (ear_top_z + 0.014)) / 0.045, 0.0, 1.0)
             temple_full_t = np.clip((np.abs(nxt[:, 0]) - 0.046) / 0.024, 0.0, 1.0) * np.clip((0.040 - nxt[:, 1]) / 0.055, 0.0, 1.0) * np.clip((nxt[:, 2] - (ear_top_z - 0.014)) / 0.032, 0.0, 1.0)
             rear_t = np.clip((nxt[:, 1] - (tie_center[1] - 0.072)) / 0.062, 0.0, 1.0)
-            side_loft = max(min(0.0090, crown_loft_m * 0.96), 0.0074)
-            base_top = max(crown_loft_m * 1.05 - side_loft, 0.0026)
-            front_lift = 0.0048 * front_wave_t + 0.0032 * temple_full_t
+            side_loft = max(min(0.0102, crown_loft_m * 1.00), 0.0082)
+            base_top = max(crown_loft_m * 1.06 - side_loft, 0.0026)
+            front_lift = 0.0046 * front_wave_t + 0.0044 * temple_full_t
             tgt_loft = ((side_loft + base_top * crown_t + front_lift) * (1.0 - 0.84 * rear_t) + 0.0012 * rear_t) * depth_f
             ramp_root = min(s / 2.8, 1.0)
             loft_w = (1.0 - w_free[:, 0]) * ramp_root

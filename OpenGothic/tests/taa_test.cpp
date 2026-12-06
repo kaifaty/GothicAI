@@ -787,17 +787,20 @@ void skinSssMath() {
             "outer taps must scatter red > green > blue");
     }
 
-  // 3. Bit-identical pxHalfPerInvZ across Pass 0 (H) and Pass 1 (V) so early-out thresholds match identically.
-  const auto pH = SkinSss::makePush(0u, 1920u, 1080u, 1.732f, 2.6f, 1.f);
-  const auto pV = SkinSss::makePush(1u, 1920u, 1080u, 1.732f, 2.6f, 1.f);
-  require(pH.pxHalfPerInvZ == pV.pxHalfPerInvZ && pH.pxHalfPerInvZ > 1000.f,
+  // 3. Single-source defaults and bit-identical pxHalfPerInvZ across Pass 0 (H) and Pass 1 (V).
+  require(std::abs(SkinSss::DefaultWidthCm - 1.0f) < 1e-6f &&
+          std::abs(SkinSss::DefaultStrength - 0.55f) < 1e-6f,
+          "default SSS widthCm=1.0 and strength=0.55 preserve 4K normal wrinkles");
+  const auto pH = SkinSss::makePush(0u, 1920u, 1080u, 1.732f, SkinSss::DefaultWidthCm, SkinSss::DefaultStrength);
+  const auto pV = SkinSss::makePush(1u, 1920u, 1080u, 1.732f, SkinSss::DefaultWidthCm, SkinSss::DefaultStrength);
+  require(pH.pxHalfPerInvZ == pV.pxHalfPerInvZ && pH.pxHalfPerInvZ > 400.f,
           "H and V passes must share bit-identical pixel span");
   require(pH.passIndex==0u && pV.passIndex==1u && pH.minStepPx==pV.minStepPx, "pass indices and minStepPx match");
-  // Distant NPC (~40 m = 4000 cm) must fall below minStepPx (~0.30 < 0.35) and skip extra fetches.
+  // Distant NPC (~40 m = 4000 cm) must fall below minStepPx (< 0.35) and skip extra fetches.
   require(pH.pxHalfPerInvZ / 4000.f < pH.minStepPx, "distant NPC early-out");
-  // Close-up portrait (100 cm) must have rich ~12 px half-span.
+  // Close-up portrait (100 cm) must have crisp ~4.7 px half-span (preserves forehead creases and pores).
   const float closePx = pH.pxHalfPerInvZ / 100.f;
-  require(closePx > 10.f && closePx < 15.f, "portrait scatter span in expected range: " + std::to_string(closePx));
+  require(closePx > 4.f && closePx < 6.f, "portrait scatter span in expected range: " + std::to_string(closePx));
 
   // 4. Gothic skin texture auto-detection: matches heads and bare bodies, rejects armor/stone/wood/water.
   require(SkinSss::isGothicSkinTexture("HUM_HEAD_V9_C0.TGA"), "hero head skin");

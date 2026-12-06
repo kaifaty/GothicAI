@@ -365,6 +365,11 @@ def main():
     nose = float(V_m[:face_end, 1].min())   # face looks along -Y
     S = head_scale
     top_offset = 1.0 + max(0.0, (1.16 - S) * 18.0)
+    # Anchor head vertical seating to chin height if tall skull/elongated chin would otherwise sink into armor collar
+    lm_all_top = np.asarray(ict['vi']['idx_to_landmark_verts'], dtype=np.int32)
+    chin_up_raw = (float(V_m[lm_all_top[8], 2]) - top) * 100.0 * S + g_max[0] - top_offset
+    if chin_up_raw < g_min[0] - 0.5:
+        top_offset -= min(g_min[0] - 0.5 - chin_up_raw, 1.8)
 
     def to_export(c):
         up = (c[..., 2] - top) * 100.0 * S + g_max[0] - top_offset
@@ -457,12 +462,12 @@ def main():
             ep = (ep - c_e) @ R_eye.T + c_e
             p_pole = (p_pole - c_e) @ R_eye.T + c_e
         # Seat rotated pupil pole at TRUE anatomical eye position inside the palpebral fissure:
-        #   - Horizontally: 56% from inner canthus -> outer canthus (0.44*ic + 0.56*oc) because the medial
-        #     caruncle extends ~3 mm inward of the globe (50% mid+inward jammed irises against the tear duct!)
+        #   - Horizontally: 52.5% from inner canthus -> outer canthus (0.475*ic + 0.525*oc) matching true
+        #     human/Concept iris seating without inflating IPD!
         #   - Vertically: pre-blink canthal axis + 0.4 mm UP (-0.0004 in -X=up) so the upper lid drapes ~20%
         #     over the top of the iris while the lower lid kisses the bottom edge (zero lower scleral show!)
         #   - Depth: clean +2.0 mm orbit seat inside the fitted eyelid curvature (zero inner-lid collision!)
-        anat_z = 0.44 * V_exp[lm_all_e[ic_i], 2] + 0.56 * V_exp[lm_all_e[oc_i], 2]
+        anat_z = 0.475 * V_exp[lm_all_e[ic_i], 2] + 0.525 * V_exp[lm_all_e[oc_i], 2]
         anat_x = pre_blink_eye_x[mat_nm] - 0.0004
         ep[:, 0] += float(np.clip(anat_x - p_pole[0], -0.0032, 0.0032))
         ep[:, 1] += 0.0020   # clean anatomical orbit seat (zero inner-lid lining collision & zero lower-lid shadow trough!)

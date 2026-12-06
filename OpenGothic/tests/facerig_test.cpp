@@ -27,6 +27,7 @@
 // (AnimSample) takes the clip's speed from the curve; the gestures the bench names (TalkGestures::setPicks).
 // CPU only: no device, no game data.
 #include "graphics/eyeshader.h"
+#include "graphics/mdlvisual_internal.h"
 #include "graphics/skinwrinkle.h"
 #include "graphics/mesh/animblend.h"
 #include "graphics/mesh/eyeblink.h"
@@ -3005,6 +3006,60 @@ void skinWrinkleShaderMathCases() {
   require(!parseObj(R"({"mask":"m.dds","normal":"n.dds","unknown":1})", p), "unknown key rejected");
   }
 
+void uniformHeadFrameCases() {
+  using namespace Tempest;
+  using MdlVisualInternal::uniformHeadFrame;
+  auto col = [](const Matrix4x4& m, int c) {
+    return Vec3(m.at(c, 0), m.at(c, 1), m.at(c, 2));
+    };
+  auto checkOrthoScale = [&](const Matrix4x4& out, float expectedScale, const Vec3& expectedPos, const char* label) {
+    const Vec3 c0 = col(out, 0), c1 = col(out, 1), c2 = col(out, 2);
+    require(close(c0.length(), expectedScale, 1e-4f) &&
+            close(c1.length(), expectedScale, 1e-4f) &&
+            close(c2.length(), expectedScale, 1e-4f),
+            std::string(label) + ": isotropic column lengths");
+    require(std::abs(Vec3::dotProduct(c0, c1)) < 1e-4f &&
+            std::abs(Vec3::dotProduct(c1, c2)) < 1e-4f &&
+            std::abs(Vec3::dotProduct(c2, c0)) < 1e-4f,
+            std::string(label) + ": orthogonal basis columns");
+    const float det = Vec3::dotProduct(c0, Vec3::crossProduct(c1, c2));
+    require(det > 0.f && close(det, expectedScale * expectedScale * expectedScale, 1e-4f),
+            std::string(label) + ": positive volume-preserving determinant");
+    const Vec3 pos(out.at(3, 0), out.at(3, 1), out.at(3, 2));
+    require(close(pos.x, expectedPos.x, 1e-5f) &&
+            close(pos.y, expectedPos.y, 1e-5f) &&
+            close(pos.z, expectedPos.z, 1e-5f),
+            std::string(label) + ": translation preserved");
+    };
+
+  // 1. Identity and uniform isotropic scale stay untouched.
+  const Matrix4x4 id = Matrix4x4::mkIdentity();
+  checkOrthoScale(uniformHeadFrame(id), 1.f, Vec3(0, 0, 0), "identity");
+
+  Matrix4x4 uni = Matrix4x4::mkIdentity();
+  uni.translate(Vec3(5.f, 160.f, -12.f));
+  uni.rotateOY(33.f);
+  uni.scale(1.5f, 1.5f, 1.5f);
+  checkOrthoScale(uniformHeadFrame(uni), 1.5f, Vec3(5.f, 160.f, -12.f), "uniform 1.5x");
+
+  // 2. Gothic II B_SetNpcVisual Mdl_SetModelScale(1.1, 1.0, 1.0) on strong NPCs (Diego) and (0.9, 1.0, 1.0) on thin NPCs (Xardas).
+  for(float sx : {1.1f, 0.9f}) {
+    Matrix4x4 body = Matrix4x4::mkIdentity();
+    body.translate(Vec3(10.f, 165.f, -20.f));
+    body.scale(sx, 1.f, 1.f);
+    body.rotateOY(45.f);  // rotated head under non-uniform body scale introduces shear
+    body.rotateOZ(-18.f);
+    const Matrix4x4 fixed = uniformHeadFrame(body);
+    checkOrthoScale(fixed, std::cbrt(sx), Vec3(10.f, 165.f, -20.f), sx > 1.f ? "strong 1.1x" : "thin 0.9x");
+    }
+
+  // 3. Degenerate zero-column matrix returns safely without NaN.
+  Matrix4x4 deg = Matrix4x4::mkIdentity();
+  deg.set(0, 0, 0.f);
+  const Matrix4x4 degOut = uniformHeadFrame(deg);
+  require(std::isfinite(degOut.at(0, 0)) && degOut.at(0, 0) == 0.f, "degenerate matrix safe no-op");
+  }
+
 int main() {
   try {
     const auto head    = makeHead();
@@ -3033,6 +3088,7 @@ int main() {
     gesturePickCases();
     correctiveAndWrinkleCases();
     skinWrinkleShaderMathCases();
+    uniformHeadFrameCases();
     }
   catch(const std::exception& e) {
     std::cerr << "facerig test: FAIL: " << e.what() << " (after " << assertions << " checks)\n";

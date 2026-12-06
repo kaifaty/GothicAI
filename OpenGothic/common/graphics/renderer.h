@@ -662,8 +662,8 @@ class Renderer final {
       } motionBlur;
 
     struct {
-      float                     widthCm         = 2.6f;
-      float                     strength        = 1.f;
+      float                     widthCm         = SkinSss::DefaultWidthCm;
+      float                     strength        = SkinSss::DefaultStrength;
       bool                      activeThisFrame = false;
       } sss;
 

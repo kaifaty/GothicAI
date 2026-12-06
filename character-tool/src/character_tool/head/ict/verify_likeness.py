@@ -46,12 +46,16 @@ DEFAULT_THRESHOLDS: dict[str, tuple[float, float, bool]] = {
     "parsing_lips_iou": (0.50, 0.36, False),
     "parsing_forehead_skin_leak": (0.18, 0.35, True),
     "parsing_cheek_hair_leak": (0.04, 0.12, True),
+    "parsing_head_area_ratio_dev": (0.08, 0.13, True),
+    "parsing_head_width_ratio_dev": (0.055, 0.085, True),
     "color_skin_chroma_de": (9.0, 15.0, True),
     "color_skin_delta_e": (22.0, 32.0, True),
     "color_lips_delta_e": (20.0, 30.0, True),
     "color_hair_delta_e": (20.0, 30.0, True),
     "lm_nme_all_ipd": (0.085, 0.130, True),
-    "lm_jaw_width_ratio_dev": (0.09, 0.15, True),
+    "lm_jaw_nme_ipd": (0.085, 0.115, True),
+    "lm_chin_height_ratio_dev": (0.045, 0.070, True),
+    "lm_jaw_width_ratio_dev": (0.055, 0.085, True),
     "lm_eye_lr_height_asym_ipd": (0.025, 0.045, True),
 }
 
@@ -161,6 +165,12 @@ def evaluate_neural_checks(
         _add(f"parsing_{pkey}_iou", ious.get(pkey), f"SegFormer {pkey} mask IoU")
     _add("parsing_forehead_skin_leak", parsing.get("forehead_skin_leak"), "bare skin inside Concept forehead hair band")
     _add("parsing_cheek_hair_leak", parsing.get("cheek_hair_leak"), "hair/beard pixels on Concept bare cheek")
+    if parsing.get("head_area_ratio") is not None:
+        har = float(parsing["head_area_ratio"])
+        _add("parsing_head_area_ratio_dev", abs(har - 1.0), f"render/concept IPD-aligned head mask area = {har:.3f}")
+    if parsing.get("head_width_ratio") is not None:
+        hwr = float(parsing["head_width_ratio"])
+        _add("parsing_head_width_ratio_dev", abs(hwr - 1.0), f"render/concept IPD-aligned head width = {hwr:.3f}")
 
     clab = parsing.get("color_lab") or {}
     skin_info = clab.get("skin")
@@ -181,7 +191,13 @@ def evaluate_neural_checks(
 
     lmg = remote.get("landmarks_geom") or {}
     _add("lm_nme_all_ipd", lmg.get("nme_all_ipd"), "106-pt NME / IPD")
+    gnme = lmg.get("group_nme_ipd") or {}
+    if "jaw" in gnme:
+        _add("lm_jaw_nme_ipd", gnme["jaw"], "33-pt jaw+chin contour NME / IPD")
     props = lmg.get("proportions") or {}
+    if "eye_to_chin_ratio" in props:
+        ecr = float(props["eye_to_chin_ratio"])
+        _add("lm_chin_height_ratio_dev", abs(ecr - 1.0), f"render/concept eye-to-chin height = {ecr:.3f}")
     if "lower_jaw_width_ratio" in props:
         _add(
             "lm_jaw_width_ratio_dev",

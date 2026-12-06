@@ -98,7 +98,18 @@
 
 ![Аудит-лист калибровки: Ксардас v4 против концепта A](img/xardas-v4-audit-sheet.jpg)
 
+### 4. Закрытие ложных `PASS` и доводка Диего до v14c (2026-12-06)
+
+- **Точное выравнивание по глазам (`2d106det`):** `likeness-service/src/gothic_likeness/engine.py` переведён с грубого SCRFD `kps5` (дававшего `+6,7 %` ошибку IPD на игровых кадрах) на средние центры глаз `lm106[33:43]` и `lm106[87:97]`.
+- **Новые метрики пропорций и чистоты усов:** в `metrics.py` добавлены `head_area_ratio`, `head_width_ratio`, `eye_to_chin_ratio`, `eye_to_lip_ratio`; в `verify_likeness.py` добавлены гейты `parsing_head_area_ratio_dev`, `parsing_head_width_ratio_dev`, `lm_jaw_nme_ipd`, `lm_chin_height_ratio_dev`; в `ict_verify_geom.py` добавлена проверка `mustache_stray_island_pct` (`cKDTree` + связные компоненты `1,8 мм`).
+- **Исправление 3D-пайплайна и движка под Диего v14c:**
+  - `OpenGothic` (`MdlVisualInternal::uniformHeadFrame`): убрано боковое растяжение/сжатие кастомных glTF-голов от `B_SetNpcVisual` `Mdl_SetModelScale(1.1/0.9, 1.0, 1.0)` (дававшее `−10 %` сплющивание подбородка на сильных NPC вроде `PC_THIEFOW`).
+  - `ict_fit.py`: исправлен баг `lm[8]` (силуэтный Z подбородка `7,72 → 10,18 см`), ослаблена жёсткость NRICP на челюсти (медиана `0,05 мм`), добавлена строгая проверка существования `--concept` (`FileNotFoundError`) и точечный скульпт скул/челюсти/подбородка по концепту (`99,0–100,2 %` совпадение силуэта на 50%-наложении при `180 см`).
+  - `ict_bake.py`: 2-полосный RNM-микрорельеф морщин/пор с концепта в `4096×2048` `skin_normal.png` + перевод `skin_orm.png` на `2048×1024` с микро-AO и модуляцией шероховатости.
+  - `facial_hair.py`: 3D-морфологическая очистка и фильтр связных компонент `1,4 мм` для `is_mustache_only` (`0,0 %` островков, `0,151 %` cheek stray).
+- **Итог на Диего v14c (`cam face 180 0 -1`):** `13/13` pre-game `PASS`, `lm_nme_all = 0.0246`, `lm_jaw_nme = 0.0203`, `head_area = 1.002`, `head_width = 0.989`, `jaw_width = 1.010`, `eye_to_chin = 1.000`, `hair_iou = 0.851`, `identity_cosine = 0.577`.
+
 ### Артефакты вне git
 
-- Изолированная staging-сборка Диего v11b (без перезаписи активного игрового набора `working-43`): `~/.local/share/gothic-ai/content-staging/diego-head-v11b/`.
+- Изолированная staging-сборка Диего v14c и активный игровой набор `working-44`: `~/.local/share/gothic-ai/content-staging/diego-head-v14c/`.
 - Кэш весов `InsightFace buffalo_l` и HuggingFace-моделей `gothic-likeness` на `dev-ubuntu`: `~/.cache/gothic-ai/likeness/` и `~/.cache/huggingface/`.
