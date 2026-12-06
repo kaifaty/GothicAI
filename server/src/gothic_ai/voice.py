@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import time
 import wave
@@ -89,17 +90,18 @@ class AsrClient:
     async def open(
         self,
         rate: int,
-        lang: str = "ru",
+        lang: str | None = None,
         on_partial: PartialCallback | None = None,
         hints: list[str] | None = None,
     ) -> AsrSession:
         """Start an utterance: feed audio as it is recorded, then `finish` or `cancel` it."""
         await self._lock.acquire()
-        session = AsrSession(self, rate, lang, on_partial, hints)
+        language = lang or os.environ.get("GAME_LANG") or os.getenv("GOTHIC_DUB_LANG", "ru")
+        session = AsrSession(self, rate, language, on_partial, hints)
         await session.begin()
         return session
 
-    async def recognize(self, pcm: bytes, rate: int, lang: str = "ru") -> Recognized:
+    async def recognize(self, pcm: bytes, rate: int, lang: str | None = None) -> Recognized:
         session = await self.open(rate, lang)
         await session.feed(pcm)
         return await session.finish()
@@ -289,7 +291,7 @@ class VoiceInput:
         source: AudioSource,
         asr: AsrClient,
         *,
-        lang: str = "ru",
+        lang: str | None = None,
         journal: Journal | None = None,
         files: bool = False,
         player_face: bool = True,

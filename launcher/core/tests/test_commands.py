@@ -88,6 +88,12 @@ def test_services_get_their_settings_and_find_each_other(config, tmp_path):
         "--loudness=-16",
     ]
     assert tts.env["INWORLD_API_KEY"] == "iw-secret"
+    assert server.env["GOTHIC_DUB_LANG"] == "ru"
+    config.set("game.language", "ru")
+    polish = replace(LAYOUT, stock_program=commands.POLISH_STOCK_PROGRAM)
+    for service in services(config, polish, PORTS, tmp_path):
+        assert service.env["GOTHIC_DUB_LANG"] == "pl"
+        assert service.env["GAME_LANG"] == "ru"
     assert server.health == "http://127.0.0.1:50001/health" and server.cwd == tmp_path
     args = server.argv
     assert args[args.index("--asr-url") + 1] == "ws://127.0.0.1:50002"

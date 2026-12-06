@@ -55,6 +55,10 @@ ORIGINAL_LOOKUP_TIMEOUT_S = 15.0
 LOCAL_ORIGINS = [None, re.compile(r"ws://(?:127\.0\.0\.1|localhost|\[::1\])(?::[0-9]+)?")]
 
 
+def dub_language() -> str:
+    return os.environ.get("GOTHIC_DUB_LANG") or os.getenv("GAME_LANG", "ru")
+
+
 def load_original_voices(directory: str | Path = DEFAULT_ORIGINAL_VOICES) -> dict[str, Voice]:
     """Index snapshots by instance ID; aliases share the canonical clone's cache key."""
     directory = Path(directory).expanduser()
@@ -129,6 +133,8 @@ class TtsService:
             or not os.environ.get(provider.api_key_env)
         ):
             return
+        if dub_language() != "ru":
+            return  # Bundled sample hashes belong to the Russian release.
         try:
             async with asyncio.timeout(ORIGINAL_LOOKUP_TIMEOUT_S):
                 for cid, (_, _, aliases) in originals.CHARACTERS.items():
@@ -201,7 +207,7 @@ class TtsService:
             try:
                 audio = await asyncio.to_thread(Path(voice.sample).read_bytes)
                 digest = hashlib.sha1(audio).hexdigest()[:16]
-                expected = ORIGINAL_SAMPLES.get(cid)
+                expected = ORIGINAL_SAMPLES.get(cid) if dub_language() == "ru" else None
                 if expected is not None and digest != expected:
                     log.warning(
                         "original voices: %s: sample hash %s differs from expected %s; "

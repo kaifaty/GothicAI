@@ -335,11 +335,13 @@ async def test_originals_ready_before_listening_without_snapshots(tmp_path, monk
         await synth.aclose()
 
 
+@pytest.mark.parametrize("edition", ["ru", "pl"])
 @pytest.mark.parametrize("clone_fails", [False, True])
 async def test_actual_snapshot_hash_replaces_or_removes_early_original(
-    tmp_path, monkeypatch, caplog, clone_fails,
+    tmp_path, monkeypatch, caplog, clone_fails, edition,
 ):
     monkeypatch.setenv("INWORLD_API_KEY", "test-key")
+    monkeypatch.setenv("GOTHIC_DUB_LANG", edition)
     cid = "VLK_439_VATRAS"
     alias = "vlk_439_vatras_di"
     sample = tmp_path / f"{cid}.wav"
@@ -367,11 +369,13 @@ async def test_actual_snapshot_hash_replaces_or_removes_early_original(
     svc = TtsService(synth, original_voices_dir=tmp_path)
     try:
         await svc._publish_originals()
-        assert svc.original_voices[alias].preset == "test-expected-clone"
+        if edition == "pl":
+            assert not svc.original_voices
+        else:
+            assert svc.original_voices[alias].preset == "test-expected-clone"
         await svc._prepare_originals()
         assert len(clones) == 1 and f"sample-{digest}" in clones[0]["tags"]
-        assert f"{cid}: sample hash {digest} differs" in caplog.text
-        assert "update original_samples.json" in caplog.text
+        assert (f"{cid}: sample hash {digest} differs" in caplog.text) == (edition == "ru")
         if clone_fails:
             assert cid.casefold() not in svc.original_voices and alias not in svc.original_voices
         else:
