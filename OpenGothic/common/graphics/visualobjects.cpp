@@ -146,8 +146,10 @@ void VisualObjects::Item::setVisible(bool visible) {
   for(uint32_t i=0;i<obj.clusterCount;++i)
     owner->clustersMem[obj.clusterId+i].meshletCount = meshletCount;
   owner->clustersMem.markClusters(obj.clusterId,obj.clusterCount);
-  if(obj.pagedInstanceId!=uint32_t(-1))
-    ClusterPagePool::inst().setInstanceActive(obj.pagedInstanceId, visible && !obj.level.impostor());
+  if(obj.pagedInstanceId!=uint32_t(-1)) {
+    ClusterPagePool::inst().setInstanceActive(obj.pagedInstanceId, visible);
+    ClusterPagePool::inst().setInstanceShadowOnly(obj.pagedInstanceId, obj.level.impostor());
+    }
   owner->updateRtAs(id);
   }
 
@@ -1503,7 +1505,7 @@ void VisualObjects::preFrameUpdateLevels() {
       continue;
     if(obj.pagedInstanceId!=uint32_t(-1)) {
       if(level.impostor()!=obj.level.impostor())
-        ClusterPagePool::inst().setInstanceActive(obj.pagedInstanceId, obj.visible && !level.impostor());
+        ClusterPagePool::inst().setInstanceShadowOnly(obj.pagedInstanceId, level.impostor());
       obj.level = level;
       obj.shadowLevel = shadowLevel;
       continue;

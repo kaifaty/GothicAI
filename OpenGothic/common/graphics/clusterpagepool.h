@@ -312,6 +312,7 @@ class ClusterPagePool final {
                          uint32_t commandId, uint32_t materialIndex, bool isLandscape = false);
     void     updateInstanceBinding(uint32_t pagedInstanceId, uint32_t bucketId, uint32_t commandId);
     void     setInstanceActive(uint32_t pagedInstanceId, bool active);
+    void     setInstanceShadowOnly(uint32_t pagedInstanceId, bool shadowOnly);
     void     removeInstance(uint32_t pagedInstanceId);
 
     bool     hasActiveInstances(const void* ownerTag = nullptr) const;
@@ -342,7 +343,8 @@ class ClusterPagePool final {
                   float lodHeight,
                   const Tempest::Vec4& lodCamera,
                   const Tempest::Vec4& lodForwardAndGuard,
-                  uint32_t lodDebug);
+                  uint32_t lodDebug,
+                  bool ordered = false);
     void cullVsm(const void* ownerTag,
                  Tempest::Encoder<Tempest::CommandBuffer>& cmd,
                  const SceneGlobals& scene,

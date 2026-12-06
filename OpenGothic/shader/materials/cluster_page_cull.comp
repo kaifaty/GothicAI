@@ -50,7 +50,7 @@ layout(push_constant, std430) uniform UboPush {
   float lodPx;
   float lodProjection;
   float lodHeight;
-  uint  flags;       // bit0=emitFeedback, bit1=lodDebug, bit2=useHistory
+  uint  flags;       // bit0=emitFeedback, bit1=lodDebug, bit2=useHistory, bit3=mainOrHiZ, bit4=ordered
   uint  taskOffset;  // first task index in pageTasks[] for this owner
   uint  pairCap;     // VSM pair cap (unused outside VSM)
   vec4  lodCamera;
@@ -188,14 +188,14 @@ bool hiZTest(vec4 sbbox, float depthMin) {
   }
 #endif
 
-void main() {
-  const uint localTask = gl_WorkGroupID.x;
-  if(localTask >= push.taskCount)
-    return;
-
+void runTask(const uint localTask, const uint laneStart, const uint laneStride) {
   const PageTask task = pageTasks[push.taskOffset + localTask];
   const PagedInstance inst = pagedInstances[task.pagedInstIdx];
   if((inst.flags & 1u) == 0u)
+    return;
+  // Shadow-only instances (e.g. paged meshes currently drawn via an impostor card) skip V_Main/V_HiZ
+  // while continuing to cast shadows in V_Shadow0/1 and V_Vsm.
+  if((inst.flags & 4u) != 0u && (push.flags & 8u) != 0u)
     return;
 
   // Canopy filter in HiZ occluder pass.
@@ -223,7 +223,7 @@ void main() {
   const bool forceL0  = !(push.lodHeight > 0.0) || !(abs(push.lodProjection) > 0.0) || !(push.lodPx > 0.0);
   const bool forceTop = !forceL0 && (floatBitsToUint(push.lodPx) == INFINITY_BITS);
 
-  for(uint localIdx = gl_LocalInvocationID.x; localIdx < clusterCount; localIdx += 64u) {
+  for(uint localIdx = laneStart; localIdx < clusterCount; localIdx += laneStride) {
     const uint clWord = clusterTableWordOffset + localIdx * 16u;
     const uint materialAndCounts = pageWords[clWord + 7u];
     const uint clMaterial = materialAndCounts & 0xFFFFu;
@@ -375,4 +375,19 @@ void main() {
     payload[writeOffset] = uvec4(inst.instanceId, pagedMeshletId, inst.bucketId, payloadW);
 #endif
     }
+  }
+
+void main() {
+  if((push.flags & 16u) != 0u) {
+    // Deterministic visibility ordering (bench `deterministic on`): single-thread canonical emission.
+    if(gl_GlobalInvocationID.x != 0u)
+      return;
+    for(uint t = 0u; t < push.taskCount; ++t)
+      runTask(t, 0u, 1u);
+    return;
+    }
+  const uint localTask = gl_WorkGroupID.x;
+  if(localTask >= push.taskCount)
+    return;
+  runTask(localTask, gl_LocalInvocationID.x, 64u);
   }

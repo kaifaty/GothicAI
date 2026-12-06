@@ -660,7 +660,7 @@ void DrawCommands::visibilityPass(Encoder<CommandBuffer>& cmd, int pass, bool us
                                        viewport==SceneGlobals::V_Main,
                                        viewport==SceneGlobals::V_Main,
                                        lod.thresholdPx, lod.projection, lod.height,
-                                       lod.camera, lod.forwardAndGuard, pagedDebug);
+                                       lod.camera, lod.forwardAndGuard, pagedDebug, ordered);
       }
     }
   }

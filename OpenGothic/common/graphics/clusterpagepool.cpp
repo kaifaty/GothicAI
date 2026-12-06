@@ -390,6 +390,18 @@ void ClusterPagePool::setInstanceActive(uint32_t pagedInstanceId, bool active) {
     }
   }
 
+void ClusterPagePool::setInstanceShadowOnly(uint32_t pagedInstanceId, bool shadowOnly) {
+  std::lock_guard<std::mutex> lk(mutex_);
+  if(pagedInstanceId >= instancesCpu_.size())
+    return;
+  const uint32_t nextFlags = shadowOnly ? (instancesCpu_[pagedInstanceId].flags | 4u)
+                                        : (instancesCpu_[pagedInstanceId].flags & ~4u);
+  if(instancesCpu_[pagedInstanceId].flags != nextFlags) {
+    instancesCpu_[pagedInstanceId].flags = nextFlags;
+    instancesDirty_ = true;
+    }
+  }
+
 void ClusterPagePool::removeInstance(uint32_t pagedInstanceId) {
   std::lock_guard<std::mutex> lk(mutex_);
   if(pagedInstanceId >= instancesCpu_.size())
@@ -443,10 +455,21 @@ void ClusterPagePool::ensurePoolCapacity(Encoder<CommandBuffer>& cmd, uint32_t n
   auto& device = Resources::device();
   auto newPool = device.ssbo(Uninitialized, size_t(nextSlots) * ClusterPages::PageSizeBytes);
   if(poolCapacitySlots_ > 0u && !poolGpu_.isEmpty()) {
+    // 2D page-wise copy via clusterPageUpload (X=256, Y=oldSlots <= 32768) stays strictly within
+    // DirectX 12's 65,535 compute workgroup limit per dimension.
+    std::vector<uint32_t> identitySlots(poolCapacitySlots_);
+    for(uint32_t s = 0; s < poolCapacitySlots_; ++s)
+      identitySlots[s] = s;
+    auto slotBuf = device.ssbo(BufferHeap::Upload, identitySlots.data(), identitySlots.size() * sizeof(uint32_t));
+    const uint32_t copyPages = poolCapacitySlots_;
+    cmd.setFramebuffer({});
     cmd.setBinding(0, newPool);
     cmd.setBinding(1, poolGpu_);
-    cmd.setPipeline(Shaders::inst().copyBuf);
-    cmd.dispatchThreads(size_t(poolCapacitySlots_) * ClusterPages::PageSizeWords);
+    cmd.setBinding(2, slotBuf);
+    cmd.setPushData(&copyPages, sizeof(copyPages));
+    cmd.setPipeline(Shaders::inst().clusterPageUpload);
+    cmd.dispatch(ClusterPages::PageSizeWords / 64u, copyPages, 1u);
+    Resources::recycle(std::move(slotBuf));
     Resources::recycle(std::move(poolGpu_));
     }
   poolGpu_           = std::move(newPool);
@@ -756,7 +779,8 @@ void ClusterPagePool::cullView(const void* ownerTag,
                                float lodHeight,
                                const Vec4& lodCamera,
                                const Vec4& lodForwardAndGuard,
-                               uint32_t lodDebug) {
+                               uint32_t lodDebug,
+                               bool ordered) {
   std::lock_guard<std::mutex> lk(mutex_);
   if(poolGpu_.isEmpty() || pageTasksGpu_.isEmpty() || instancesGpu_.isEmpty())
     return;
@@ -765,7 +789,12 @@ void ClusterPagePool::cullView(const void* ownerTag,
     return;
   const OwnerTaskRange range = it->second;
 
-  const uint32_t flags = (emitFeedback ? 1u : 0u) | ((lodDebug & 1u) << 1u) | ((lodDebug & 2u) << 1u);
+  const bool mainOrHiZ = (viewId == SceneGlobals::V_Main || viewId == SceneGlobals::V_HiZ);
+  const uint32_t flags = (emitFeedback ? 1u : 0u) |
+                         ((lodDebug & 1u) << 1u) |
+                         ((lodDebug & 2u) << 1u) |
+                         (mainOrHiZ ? 8u : 0u) |
+                         (ordered ? 16u : 0u);
   struct Push {
     uint32_t taskCount;
     float    znear;
@@ -809,7 +838,7 @@ void ClusterPagePool::cullView(const void* ownerTag,
   cmd.setPushData(push);
   cmd.setPipeline((withHiZ && hiZ != nullptr) ? Shaders::inst().clusterPageCullHiZ
                                               : Shaders::inst().clusterPageCull);
-  cmd.dispatch(range.count, 1u, 1u);
+  cmd.dispatch(ordered ? 1u : range.count, 1u, 1u);
   }
 
 void ClusterPagePool::cullVsm(const void* ownerTag,
