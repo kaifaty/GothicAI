@@ -53,14 +53,13 @@ struct ClipOverrideSpec {
   std::string           sourceClip; // optional explicit source clip name
   std::filesystem::path libPath;
   bool                  replace = false;
+  uint64_t              order = 0;
   };
 
 struct AnimOverrideRegistry {
   std::mutex sync;
   std::unordered_map<std::string, std::vector<ClipOverrideSpec>> bySkeleton;
-  std::unordered_set<std::string>                                replaceAllPaths;
-  std::unordered_map<std::string, std::string>                   singleClipRenamePaths;
-  std::unordered_set<std::string>                                ambiguousRenamePaths;
+  std::unordered_map<std::string, std::vector<ClipOverrideSpec>> byMeshKey;
   };
 
 AnimOverrideRegistry& animOverrideRegistry() {
@@ -134,30 +133,6 @@ std::filesystem::path resolveSafeAnimFile(const std::filesystem::path& layerSubD
   if(std::filesystem::is_regular_file(candidate, ec) && !ec && isContainedInRoot(candidate, rootCanon))
     return candidate;
   return Resources::resolveContentFile(contentSubDir, FileUtil::pathToUtf8(rel));
-  }
-
-void recordRenameHint(AnimOverrideRegistry& reg,
-                      const std::filesystem::path& libPath,
-                      const std::string& targetClip,
-                      const std::string& sourceClip) {
-  if(libPath.empty())
-    return;
-  const std::string norm = libPath.lexically_normal().generic_string();
-  if(!sourceClip.empty() || targetClip.empty()) {
-    reg.singleClipRenamePaths.erase(norm);
-    reg.ambiguousRenamePaths.insert(norm);
-    return;
-    }
-  if(reg.ambiguousRenamePaths.count(norm) != 0)
-    return;
-  if(auto it = reg.singleClipRenamePaths.find(norm); it != reg.singleClipRenamePaths.end()) {
-    if(it->second != targetClip) {
-      reg.singleClipRenamePaths.erase(it);
-      reg.ambiguousRenamePaths.insert(norm);
-      }
-    } else {
-    reg.singleClipRenamePaths.emplace(norm, targetClip);
-    }
   }
 
 // "levels" of a record of meshes.json (graphics/meshlevels.h): up to MaxLevels {"glb": <path>, "px": <pixels>}, px
@@ -291,6 +266,10 @@ std::unique_ptr<Animation> Resources::implLoadAnimation(std::string name) {
           }
         }
     }
+    std::stable_sort(matchingSpecs.begin(), matchingSpecs.end(),
+                     [](const ClipOverrideSpec& a, const ClipOverrideSpec& b) {
+                       return a.order < b.order;
+                       });
 
     if(matchingSpecs.empty() || !AnimRetarget::enabled())
       return std::unique_ptr<Animation>{new Animation(own,stem,false)};
@@ -578,12 +557,11 @@ void Resources::indexMeshOverrides() {
   {
     std::lock_guard<std::mutex> lock(reg.sync);
     reg.bySkeleton.clear();
-    reg.replaceAllPaths.clear();
-    reg.singleClipRenamePaths.clear();
-    reg.ambiguousRenamePaths.clear();
+    reg.byMeshKey.clear();
   }
 
   const auto dirs = contentDirs();
+  uint64_t nextOrder = 0;
 
   // Process each content layer lowest-to-highest so higher-priority mods always win
   // regardless of whether overrides are declared in meshes.json or animations/.
@@ -650,11 +628,7 @@ void Resources::indexMeshOverrides() {
             const auto resolved = (root/ap).lexically_normal();
             if((contentPath(ap,"JSON") || contentPath(ap,"GLB")) && isContainedInRoot(resolved, meshRootCanon)) {
               meshAnims.push_back(resolved);
-              meshClipSpecs.push_back({key, "", "", resolved, rep});
-              if(rep) {
-                std::lock_guard<std::mutex> lock(reg.sync);
-                reg.replaceAllPaths.insert(resolved.lexically_normal().generic_string());
-                }
+              meshClipSpecs.push_back({key, "", "", resolved, rep, nextOrder++});
               } else {
               Log::e("meshes: invalid animations path for \"",key,"\"");
               }
@@ -704,10 +678,7 @@ void Resources::indexMeshOverrides() {
                 const auto resolved = (root / ap).lexically_normal();
                 if((contentPath(ap, "JSON") || contentPath(ap, "GLB")) && isContainedInRoot(resolved, meshRootCanon)) {
                   meshAnims.push_back(resolved);
-                  meshClipSpecs.push_back({key, clipName, srcClip, resolved, true});
-                  std::lock_guard<std::mutex> lock(reg.sync);
-                  reg.replaceAllPaths.insert(resolved.lexically_normal().generic_string());
-                  recordRenameHint(reg, resolved, clipName, srcClip);
+                  meshClipSpecs.push_back({key, clipName, srcClip, resolved, true, nextOrder++});
                   } else {
                   Log::e("meshes: invalid override path for \"", key, "\" clip \"", clipName, "\"");
                   }
@@ -727,6 +698,9 @@ void Resources::indexMeshOverrides() {
                 if(std::find(it->second.animations.begin(), it->second.animations.end(), ap) == it->second.animations.end())
                   it->second.animations.push_back(ap);
                 }
+              std::lock_guard<std::mutex> lock(reg.sync);
+              auto& meshDst = reg.byMeshKey[key];
+              meshDst.insert(meshDst.end(), meshClipSpecs.begin(), meshClipSpecs.end());
               }
             ++count;
             continue;
@@ -782,6 +756,10 @@ void Resources::indexMeshOverrides() {
                 Log::e("meshes: the impostor of \"",key,"\" is not used: ",error);
               }
             }
+          {
+            std::lock_guard<std::mutex> lock(reg.sync);
+            reg.byMeshKey[key] = std::move(meshClipSpecs);
+          }
           meshOverrides[std::move(key)] = std::move(mesh);
           ++count;
           }
@@ -805,13 +783,12 @@ void Resources::indexMeshOverrides() {
                                 bool replace) {
       if(skelKey.empty() || resolvedPath.empty())
         return;
+      const ClipOverrideSpec spec{skelKey, clipName, srcClip, resolvedPath, replace, nextOrder++};
       {
         std::lock_guard<std::mutex> lock(reg.sync);
-        reg.bySkeleton[skelKey].push_back({skelKey, clipName, srcClip, resolvedPath, replace});
-        if(replace)
-          reg.replaceAllPaths.insert(resolvedPath.lexically_normal().generic_string());
-        if(!clipName.empty() || !srcClip.empty())
-          recordRenameHint(reg, resolvedPath, clipName, srcClip);
+        reg.bySkeleton[skelKey].push_back(spec);
+        if(meshOverrides.find(skelKey) != meshOverrides.end())
+          reg.byMeshKey[skelKey].push_back(spec);
       }
       if(auto it = meshOverrides.find(skelKey); it != meshOverrides.end()) {
         if(std::find(it->second.animations.begin(), it->second.animations.end(), resolvedPath) == it->second.animations.end())
@@ -973,20 +950,6 @@ const GltfAnimationLibrary* Resources::implLoadAnimationLibrary(const std::files
     return it->second.get();
   try {
     auto lib = std::make_unique<GltfAnimationLibrary>(AnimRetarget::loadLibrary(path));
-    {
-      auto& reg = animOverrideRegistry();
-      std::lock_guard<std::mutex> lock(reg.sync);
-      if(reg.replaceAllPaths.count(key) != 0)
-        lib->overrideClips = true;
-      if(auto rit = reg.singleClipRenamePaths.find(key); rit != reg.singleClipRenamePaths.end()) {
-        const std::string& targetClip = rit->second;
-        if(lib->clips.size() == 1 && !lib->headers.empty() && toUpperAscii(lib->clips[0].name) != targetClip) {
-          lib->clips[0].name   = targetClip;
-          lib->headers[0].name = targetClip;
-          lib->overrideClips   = true;
-          }
-        }
-    }
     const auto* ptr = lib.get();
     animLibCache.emplace(key, std::move(lib));
     Log::i("animations: loaded ", ptr->clips.size(), " clips from \"", path.string(), "\"");
@@ -996,6 +959,77 @@ const GltfAnimationLibrary* Resources::implLoadAnimationLibrary(const std::files
     Log::e("animations: unable to load library \"", path.string(), "\": ", error.what());
     animLibCache.emplace(key, nullptr);
     return nullptr;
+    }
+  }
+
+void ResourcesInternal::applyGltfMeshAnimations(
+    GltfSkinnedModel& loaded,
+    std::string_view key,
+    const std::vector<std::filesystem::path>& fallbackAnimations,
+    bool useDefaultAnimations,
+    const std::function<const GltfAnimationLibrary*(const std::filesystem::path&)>& loadLib,
+    const std::function<std::filesystem::path()>& defaultHumanoidLib) {
+  const std::string keyUpper = Resources::toUpperAscii(key);
+  std::vector<ClipOverrideSpec> specs;
+  {
+    auto& reg = animOverrideRegistry();
+    std::lock_guard<std::mutex> lock(reg.sync);
+    if(auto it = reg.byMeshKey.find(keyUpper); it != reg.byMeshKey.end())
+      specs = it->second;
+  }
+  if(specs.empty() && !fallbackAnimations.empty()) {
+    uint64_t ord = 0;
+    for(const auto& p : fallbackAnimations)
+      specs.push_back({keyUpper, "", "", p, false, ord++});
+    }
+  std::stable_sort(specs.begin(), specs.end(),
+                   [](const ClipOverrideSpec& a, const ClipOverrideSpec& b) {
+                     return a.order < b.order;
+                     });
+
+  for(const auto& spec : specs) {
+    const auto* lib = loadLib(spec.libPath);
+    if(lib == nullptr || lib->clips.empty())
+      continue;
+    if(!spec.targetClip.empty()) {
+      size_t foundIdx = size_t(-1);
+      const std::string& wantSrc = !spec.sourceClip.empty() ? spec.sourceClip : spec.targetClip;
+      for(size_t i = 0; i < lib->clips.size(); ++i) {
+        if(Resources::toUpperAscii(lib->clips[i].name) == wantSrc) {
+          foundIdx = i;
+          break;
+          }
+        }
+      if(foundIdx == size_t(-1) && spec.sourceClip.empty() && lib->clips.size() == 1)
+        foundIdx = 0;
+      if(foundIdx == size_t(-1)) {
+        Log::e("animations: clip \"", wantSrc, "\" not found in \"", FileUtil::pathToUtf8(spec.libPath), "\"");
+        continue;
+        }
+      GltfAnimationLibrary singleLib;
+      singleLib.hierarchy     = lib->hierarchy;
+      singleLib.profile       = lib->profile;
+      singleLib.overrideClips = spec.replace;
+      singleLib.headers.push_back(foundIdx < lib->headers.size() ? lib->headers[foundIdx] : asset::MdsAnimation{});
+      singleLib.clips.push_back(lib->clips[foundIdx]);
+      singleLib.headers[0].name = spec.targetClip;
+      singleLib.clips[0].name   = spec.targetClip;
+      singleLib.clipReplace.push_back(spec.replace);
+      AnimRetarget::mergeLibrary(loaded, singleLib, spec.replace);
+      } else {
+      AnimRetarget::mergeLibrary(loaded, *lib, spec.replace);
+      }
+    }
+
+  if(useDefaultAnimations) {
+    const auto profile = AnimRetarget::detectProfileForHierarchy(loaded.hierarchy);
+    if(profile.isHumanoid()) {
+      const auto defPath = defaultHumanoidLib();
+      if(!defPath.empty()) {
+        if(const auto* lib = loadLib(defPath))
+          AnimRetarget::mergeLibrary(loaded, *lib, false);
+        }
+      }
     }
   }
 

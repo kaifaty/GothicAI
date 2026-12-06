@@ -910,28 +910,10 @@ std::unique_ptr<ProtoMesh> Resources::implLoadMeshMain(std::string name) {
     try {
       auto loaded = loadGltfSkinnedModel(it->second.file);
       if(AnimRetarget::enabled()) {
-        for(const auto& libPath : it->second.animations) {
-          if(const auto* lib = implLoadAnimationLibrary(libPath))
-            AnimRetarget::mergeLibrary(loaded, *lib);
-          }
-        if(it->second.useDefaultAnimations) {
-          std::vector<std::string> nodeNames;
-          std::vector<size_t>      nodeParents;
-          nodeNames.reserve(loaded.hierarchy.nodes.size());
-          nodeParents.reserve(loaded.hierarchy.nodes.size());
-          for(const auto& n : loaded.hierarchy.nodes) {
-            nodeNames.push_back(n.name);
-            nodeParents.push_back(n.parent_index < 0 ? SkeletonProfile::Invalid : size_t(n.parent_index));
-            }
-          const auto profile = SkeletonProfile::detect(nodeNames, nodeParents);
-          if(profile.isHumanoid()) {
-            const auto defPath = defaultHumanoidAnimLibrary();
-            if(!defPath.empty()) {
-              if(const auto* lib = implLoadAnimationLibrary(defPath))
-                AnimRetarget::mergeLibrary(loaded, *lib);
-              }
-            }
-          }
+        ResourcesInternal::applyGltfMeshAnimations(
+            loaded, key, it->second.animations, it->second.useDefaultAnimations,
+            [this](const std::filesystem::path& p) { return implLoadAnimationLibrary(p); },
+            [this]() { return defaultHumanoidAnimLibrary(); });
         }
       auto [proto, anim] = buildGltfSkinnedProtoMesh(std::move(loaded), name, key);
       animCache[name] = std::move(anim);

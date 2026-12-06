@@ -582,10 +582,15 @@ bool StreamMusicProvider::playFile(const std::filesystem::path& path,
     next->volume    = std::clamp(volume, 0.0f, 4.0f);
     next->name      = key;
 
+    const uint64_t nextStartFrame = next->stream->loopStartFrame;
+    const uint64_t nextEndFrame   = next->stream->loopEndFrame;
+
     std::lock_guard<std::mutex> guard(pendingSync);
     ++requestVersion;
     next->version   = requestVersion;
-    next->sameFile  = (!activePath.empty() && activePath == key);
+    next->sameFile  = (!activePath.empty() && activePath == key &&
+                       nextStartFrame == activeLoopStartFrame &&
+                       nextEndFrame == activeLoopEndFrame);
     stopPending     = false;
     ready           = std::move(next);
     themeStopped.store(false);
@@ -620,6 +625,9 @@ void StreamMusicProvider::prepareTheme(const ThemeRequest& request) {
   const std::string key = FileUtil::pathToUtf8(path.generic_string());
   stream->key = key;
 
+  const uint64_t nextStartFrame = stream->loopStartFrame;
+  const uint64_t nextEndFrame   = stream->loopEndFrame;
+
   auto next = std::make_unique<PreparedTrack>();
   next->stream    = std::move(stream);
   next->transType = request.theme.transsubtype;
@@ -631,8 +639,8 @@ void StreamMusicProvider::prepareTheme(const ThemeRequest& request) {
   std::lock_guard<std::mutex> guard(pendingSync);
   if(request.version == requestVersion && isEnabled()) {
     next->sameFile = (!activePath.empty() && activePath == key &&
-                      effectiveStartMs == activeLoopStartMs &&
-                      effectiveEndMs == activeLoopEndMs);
+                      nextStartFrame == activeLoopStartFrame &&
+                      nextEndFrame == activeLoopEndFrame);
     ready.swap(next);
     }
   }
@@ -685,6 +693,8 @@ void StreamMusicProvider::renderSound(int16_t* out, size_t n) {
       active.reset();
       fadingOut.reset();
       activePath.clear();
+      activeLoopStartFrame = 0;
+      activeLoopEndFrame   = 0;
       fadePos = 0;
       fadeLen = 0;
       stopPending = false;
@@ -708,11 +718,11 @@ void StreamMusicProvider::renderSound(int16_t* out, size_t n) {
         active     = std::move(ready->stream);
         activePath = active ? active->key : std::string();
         if(active) {
-          activeLoopStartMs = (active->loopStartFrame * 1000u) / active->srcRate;
-          activeLoopEndMs   = (active->loopEndFrame * 1000u) / active->srcRate;
+          activeLoopStartFrame = active->loopStartFrame;
+          activeLoopEndFrame   = active->loopEndFrame;
           } else {
-          activeLoopStartMs = 0;
-          activeLoopEndMs   = 0;
+          activeLoopStartFrame = 0;
+          activeLoopEndFrame   = 0;
           }
         if(Bench::isActive()) {
           benchmarkTheme = ready->name;

@@ -132,10 +132,10 @@ class StreamMusicProvider final : public Tempest::SoundProducer {
     uint64_t                       appliedVersion = 0;
     GameMusic::Tags                pendingTags    = GameMusic::Tags::Day;
     GameMusic::Tags                currentTags    = GameMusic::Tags::Day;
-    uint64_t                       pendingLoopStartMs = 0;
-    uint64_t                       pendingLoopEndMs   = 0;
-    uint64_t                       activeLoopStartMs  = 0;
-    uint64_t                       activeLoopEndMs    = 0;
+    uint64_t                       pendingLoopStartMs   = 0;
+    uint64_t                       pendingLoopEndMs     = 0;
+    uint64_t                       activeLoopStartFrame = 0;
+    uint64_t                       activeLoopEndFrame   = 0;
     std::optional<Def::MusicTheme> pendingMusic;
     std::string                    activePath;
     std::string                    benchmarkTheme;

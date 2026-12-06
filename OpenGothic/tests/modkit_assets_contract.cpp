@@ -1205,8 +1205,9 @@ void writeSyntheticMdhMdsMan(const fs::path& modelsDir) {
     hier.nodes.push_back(std::move(n));
     }
   ModelData::writeHierarchy(hier, modelsDir / "TESTHUM.MDH.json");
+  ModelData::writeHierarchy(hier, modelsDir / "SKEL_BASE.MDH.json");
 
-  auto makeMan = [&](const char* clipName, uint32_t frames) {
+  auto makeMan = [&](const std::string& prefix, const char* clipName, uint32_t frames) {
     asset::ModelAnimation man{};
     man.name        = clipName;
     man.layer       = 1;
@@ -1226,15 +1227,16 @@ void writeSyntheticMdhMdsMan(const fs::path& modelsDir) {
         s.rotation = {1.f, 0.f, 0.f, 0.f};
         }
       }
-    ModelData::writeAnimation(man, modelsDir / (std::string("TESTHUM-") + clipName + ".MAN.json"));
+    ModelData::writeAnimation(man, modelsDir / (prefix + "-" + clipName + ".MAN.json"));
     };
 
-  makeMan("S_1HATTACK", 10);
-  makeMan("S_2HATTACK", 10);
-  makeMan("S_KEEP", 8);
-  makeMan("S_CROSSPREC", 10);
-  makeMan("S_AUTHORED_EV", 10);
-  makeMan("S_SYMLINK_ESC", 10);
+  makeMan("TESTHUM", "S_1HATTACK", 10);
+  makeMan("TESTHUM", "S_2HATTACK", 10);
+  makeMan("TESTHUM", "S_KEEP", 8);
+  makeMan("TESTHUM", "S_CROSSPREC", 10);
+  makeMan("TESTHUM", "S_AUTHORED_EV", 10);
+  makeMan("TESTHUM", "S_SYMLINK_ESC", 10);
+  makeMan("SKEL_BASE", "S_CROSS_KEY", 10);
 
   asset::ModelScript script{};
   script.skeleton.name = "TESTHUM.MDH";
@@ -1360,6 +1362,25 @@ void writeSyntheticMdhMdsMan(const fs::path& modelsDir) {
   script.animations.push_back(std::move(symEsc));
   ModelData::writeScript(script, modelsDir / "TESTHUM.MSB.json");
 
+  // Second .MDS whose filename stem (SCRIPT_STEM) differs from its defaultMesh/skeleton (SKEL_BASE)
+  {
+    asset::ModelScript stemScript{};
+    stemScript.skeleton.name = "SKEL_BASE.MDH";
+
+    asset::MdsAnimation crossKey{};
+    crossKey.name        = "S_CROSS_KEY";
+    crossKey.layer       = 1;
+    crossKey.flags       = asset::AnimationFlags::IDLE;
+    crossKey.direction   = asset::AnimationDirection::FORWARD;
+    crossKey.first_frame = 0;
+    crossKey.last_frame  = 9;
+    crossKey.fps         = 25.f;
+    crossKey.speed       = 1.f;
+    crossKey.collision_volume_scale = 1.f;
+    stemScript.animations.push_back(std::move(crossKey));
+    ModelData::writeScript(stemScript, modelsDir / "SCRIPT_STEM.MSB.json");
+  }
+
   writeTextFile(modelsDir / "models.json", R"({
   "format": "gothic-models",
   "version": 1,
@@ -1371,7 +1392,10 @@ void writeSyntheticMdhMdsMan(const fs::path& modelsDir) {
     "TESTHUM-S_KEEP.MAN": "TESTHUM-S_KEEP.MAN.json",
     "TESTHUM-S_CROSSPREC.MAN": "TESTHUM-S_CROSSPREC.MAN.json",
     "TESTHUM-S_AUTHORED_EV.MAN": "TESTHUM-S_AUTHORED_EV.MAN.json",
-    "TESTHUM-S_SYMLINK_ESC.MAN": "TESTHUM-S_SYMLINK_ESC.MAN.json"
+    "TESTHUM-S_SYMLINK_ESC.MAN": "TESTHUM-S_SYMLINK_ESC.MAN.json",
+    "SKEL_BASE.MDH": "SKEL_BASE.MDH.json",
+    "SCRIPT_STEM.MSB": "SCRIPT_STEM.MSB.json",
+    "SKEL_BASE-S_CROSS_KEY.MAN": "SKEL_BASE-S_CROSS_KEY.MAN.json"
   }
 })");
   }
@@ -1751,6 +1775,38 @@ void testStreamMusicProvider(const fs::path& oggPath,
     resumedSum += std::abs(int32_t(pcm[i]));
   CHECK(resumedSum > 1000);
 
+  // 5. Codex P2: Normalized loop-bounds fast-path on same file with {0, 0} bounds updates volume in-place without restarting to frame 0
+  {
+    const fs::path sameFileWav = scratchDir / "same_file_loop.wav";
+    // 0..250 ms (11025 fr): SILENCE amp 0
+    // 250..1000 ms (33075 fr): 440 Hz tone amp 20000
+    writeSegmentedWav16(sameFileWav, 44100u, 2u, {
+      { 11025u,   0.0,     0 },
+      { 33075u, 440.0, 20000 },
+      });
+
+    auto chunkPeak = [&](size_t frames) {
+      provider.renderSound(pcm.data(), frames);
+      int32_t peak = 0;
+      for(size_t i = 0; i < frames * 2u; ++i)
+        peak = std::max<int32_t>(peak, std::abs(int32_t(pcm[i])));
+      return peak;
+      };
+
+    CHECK(provider.playFile(sameFileWav, 1.0f, true, Def::MusicTransitionType::IMMEDIATE, 0, 0));
+    int32_t bodyPeak1 = 0;
+    for(int c = 0; c < 4; ++c)
+      bodyPeak1 = chunkPeak(4096u); // 4 * 4096 = 16384 frames (~371.5 ms, inside 250..1000 ms)
+    CHECK(bodyPeak1 >= 17000);
+
+    // Switch to vol=0.4f on exact same file with {0, 0} bounds -> must NOT crossfade or restart to frame 0
+    CHECK(provider.playFile(sameFileWav, 0.4f, true, Def::MusicTransitionType::IMMEDIATE, 0, 0));
+    const int32_t immediatePeak = chunkPeak(4096u); // 371.5..464.4 ms -> immediate drop to 20000 * 0.4 = 8000
+    const int32_t followPeak    = chunkPeak(4096u); // 464.4..557.3 ms -> would be 0 if restarted to frame 0!
+    CHECK(immediatePeak >= 6500 && immediatePeak <= 9500);
+    CHECK(followPeak    >= 6500 && followPeak    <= 9500);
+  }
+
   std::cout << "PASS: StreamMusicProvider (.ogg minivorbis, .wav PCM16, loop wrap, IMMEDIATE/BEAT/MEASURE crossfade)\n";
   }
 
@@ -2089,18 +2145,27 @@ void testStandaloneMode(const fs::path& repoRoot, const fs::path& tmpRoot) {
   // Lower-priority mod_a animation overrides:
   //  - S_CROSSPREC (overridden by mod_b/content/meshes/meshes.json)
   //  - S_STACKED_ADD (added by mod_a absent from base .MDS, then replaced by mod_b)
+  //  - SKEL_BASE__S_CROSS_KEY (distinct skeletonKey overridden by mod_b under SCRIPT_STEM)
   writeSyntheticAnimJson(modADir / "content" / "animations" / "TESTHUM__S_CROSSPREC.json", "S_CROSSPREC", 15, 30.f, false);
   writeSyntheticAnimJson(modADir / "content" / "animations" / "TESTHUM__S_STACKED_ADD.json", "S_STACKED_ADD", 12, 30.f, false);
+  writeSyntheticAnimJson(modADir / "content" / "animations" / "SKEL_BASE__S_CROSS_KEY.json", "S_CROSS_KEY", 32, 30.f, false);
 
   writeTextFile(modBDir / "mod.json",
                 R"({"id":"mod_b","version":"1.0.0","sdk_api":"^2.0","dependencies":["mod_a"],"state_schema":1})");
   writeOverlayAssetFixture(repoRoot, modBDir, false);
+  // Same-file theme asset for StreamMusicProvider::playTheme {0, 0} fast-path verification
+  writeSegmentedWav16(modBDir / "content" / "music" / "same_file_theme.wav", 44100u, 2u, {
+    { 11025u,   0.0,     0 },
+    { 33075u, 440.0, 20000 },
+    });
 
   // Animation overrides in mod_b:
   // (a) Standalone glTF skinned model + clip override + adversarial paths via content/meshes/meshes.json
+  //     AND explicit sourceClip selection+replacement on a skinned GLB mesh (HUMANS_GLB_TEST.glb)
   //     AND higher-priority meshes.json override winning over mod_a/content/animations/TESTHUM__S_CROSSPREC.json
   //     AND single-clip sourceClip rename hint ("Walk" -> "S_WALK_RENAME")
   writeSyntheticHumanoidSkinnedGlb(modBDir / "content" / "meshes" / "HUMANS_MOD.glb", "S_RUN", 4, 0.3f);
+  writeSyntheticHumanoidSkinnedGlb(modBDir / "content" / "meshes" / "HUMANS_GLB_TEST.glb", "S_RUN", 4, 0.3f);
   writeSyntheticAnimOnlyGlb(modBDir / "content" / "meshes" / "override_s_run.glb", "IGNORED_SRC_NAME", 18, 1.4f);
   writeSyntheticAnimOnlyGlb(modBDir / "content" / "meshes" / "cross_prec_override.glb", "IGNORED_CROSS", 26, 1.0f);
   writeSyntheticAnimOnlyGlb(modBDir / "content" / "meshes" / "walk_single.glb", "Walk", 24, 1.1f);
@@ -2115,6 +2180,13 @@ void testStandaloneMode(const fs::path& repoRoot, const fs::path& tmpRoot) {
       "BAD_MIXED": "a\\..\\evil.glb"
     }
   },
+  "HUMANS_GLB_TEST": {
+    "glb": "HUMANS_GLB_TEST.glb",
+    "animations": false,
+    "overrides": {
+      "S_RUN": { "file": "walk_single.glb", "sourceClip": "Walk" }
+    }
+  },
   "TESTHUM": {
     "overrides": {
       "S_CROSSPREC": "cross_prec_override.glb",
@@ -2125,11 +2197,13 @@ void testStandaloneMode(const fs::path& repoRoot, const fs::path& tmpRoot) {
 
   // (b) Standalone .MDH / .MDS / .MAN skeleton clip replacement + proportional frame-event scaling
   //     + override-authored events (not double-scaled) + stacked add+replace + symlink escape + invalid fallback
+  //     + global layer order across distinct scriptStem (SCRIPT_STEM) vs skeletonKey (SKEL_BASE)
   writeSyntheticMdhMdsMan(modBDir / "content" / "models");
   writeSyntheticAnimOnlyGlb(modBDir / "content" / "animations" / "TESTHUM__S_1HATTACK.glb", "S_1HATTACK", 30, 1.5f);
   writeSyntheticAnimOnlyGlb(modBDir / "content" / "animations" / "TESTHUM__S_2HATTACK.glb", "S_2HATTACK", 20, 1.2f);
   writeSyntheticAnimJson(modBDir / "content" / "animations" / "TESTHUM__S_AUTHORED_EV.json", "S_AUTHORED_EV", 40, 30.f, true);
   writeSyntheticAnimJson(modBDir / "content" / "animations" / "TESTHUM__S_STACKED_ADD.json", "S_STACKED_ADD", 22, 30.f, true);
+  writeSyntheticAnimJson(modBDir / "content" / "animations" / "SCRIPT_STEM__S_CROSS_KEY.json", "S_CROSS_KEY", 16, 30.f, true);
   const fs::path outsideAnim = root / "outside_symlink_targets" / "outside_anim.glb";
   writeSyntheticAnimOnlyGlb(outsideAnim, "S_SYMLINK_ESC", 24, 1.3f);
   (void)tryCreateSymlink(outsideAnim, modBDir / "content" / "animations" / "TESTHUM__S_SYMLINK_ESC.glb");
@@ -2201,6 +2275,17 @@ void testStandaloneMode(const fs::path& repoRoot, const fs::path& tmpRoot) {
       CHECK(sk->sequence("BAD_BS") == nullptr);
       CHECK(sk->sequence("BAD_WIN") == nullptr);
       CHECK(sk->sequence("BAD_MIXED") == nullptr);
+      }
+
+    // Codex P2: GLB mesh explicit sourceClip ("Walk") selection & replacement onto "S_RUN" without leaving "Walk" unrenamed
+    CHECK(Resources::loadMesh("HUMANS_GLB_TEST.GLB") != nullptr);
+    const Skeleton* skGlb = Resources::loadSkeleton("HUMANS_GLB_TEST.GLB");
+    CHECK(skGlb != nullptr);
+    if(skGlb != nullptr) {
+      const auto* runSeq = skGlb->sequence("S_RUN");
+      CHECK(runSeq != nullptr && runSeq->data != nullptr && runSeq->data->numFrames == 24u);
+      CHECK(skGlb->sequence("Walk") == nullptr);
+      CHECK(skGlb->sequence("WALK") == nullptr);
       }
   }
 
@@ -2274,6 +2359,70 @@ void testStandaloneMode(const fs::path& repoRoot, const fs::path& tmpRoot) {
       const auto* walkRenamed = anim->sequence("S_WALK_RENAME");
       CHECK(walkRenamed != nullptr && walkRenamed->data != nullptr && walkRenamed->data->numFrames == 24u);
       }
+
+    // Codex P2: global layer order across distinct scriptStem (SCRIPT_STEM, mod_b 16f) vs skeletonKey (SKEL_BASE, mod_a 32f)
+    const Animation* stemAnim = Resources::loadAnimation("SCRIPT_STEM.MDS");
+    CHECK(stemAnim != nullptr);
+    if(stemAnim != nullptr) {
+      const auto* crossKey = stemAnim->sequence("S_CROSS_KEY");
+      CHECK(crossKey != nullptr && crossKey->data != nullptr && crossKey->data->numFrames == 16u);
+      }
+  }
+
+  // Codex P2: StreamMusicProvider::playTheme normalized loop-bounds fast-path ({0, 0} bounds across two themes on same file)
+  {
+    Def::MusicTheme themeA{};
+    themeA.file         = "same_file_theme.wav";
+    themeA.vol          = 1.0f;
+    themeA.loop         = 1;
+    themeA.transtype    = Def::MusicTransitionEffect::NONE;
+    themeA.transsubtype = Def::MusicTransitionType::IMMEDIATE;
+
+    Def::MusicTheme themeB = themeA;
+    themeB.vol             = 0.4f;
+
+    StreamMusicProvider themeProv(44100u, 2u);
+    std::vector<int16_t> buf(4096u * 2u, 0);
+    auto peakInChunk = [&](size_t frames) {
+      themeProv.renderSound(buf.data(), frames);
+      int32_t peak = 0;
+      for(size_t i = 0; i < frames * 2u; ++i)
+        peak = std::max<int32_t>(peak, std::abs(int32_t(buf[i])));
+      return peak;
+      };
+
+    themeProv.playTheme(themeA, GameMusic::Day, 0u, 0u);
+    bool started = false;
+    for(int attempt = 0; attempt < 200; ++attempt) {
+      if(peakInChunk(512u) > 0) {
+        started = true;
+        break;
+        }
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+    CHECK(started);
+
+    // Advance past 250 ms silent head into 250..1000 ms (amp 20000) body
+    int32_t peakHigh = 0;
+    for(int c = 0; c < 4; ++c)
+      peakHigh = peakInChunk(4096u);
+    CHECK(peakHigh >= 17000);
+
+    // Switch to themeB (same file, {0, 0} bounds, vol=0.4f): must update volume in-place without restarting to frame 0
+    themeProv.playTheme(themeB, GameMusic::Day, 0u, 0u);
+    bool updatedInPlace = false;
+    int32_t switchedPeak = 0;
+    for(int attempt = 0; attempt < 200; ++attempt) {
+      switchedPeak = peakInChunk(512u);
+      if(switchedPeak >= 6500 && switchedPeak <= 9500) {
+        updatedInPlace = true;
+        break;
+        }
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+    CHECK(updatedInPlace);
+    const int32_t sustainPeak = peakInChunk(4096u);
+    CHECK(sustainPeak >= 6500 && sustainPeak <= 9500);
   }
 
   std::cout << "PASS: Standalone mode (zero G2 files: SFX, music, VFX, particles, cameras, FightAi, fonts, video, anim overrides)\n";
