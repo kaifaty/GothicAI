@@ -610,7 +610,7 @@ async def chests_scenario(
 
     def note() -> str:
         # the body's note of the walk (not its own words «схожу к сундуку»)
-        done = ("[Ты сходил к своему сундуку", "[Не вышло", "[Тело не смогло")
+        done = ("[You opened your chest", "[You could not")
         return next((m.content for m in conv.history if m.content.startswith(done)), "") if conv else ""
 
     async def where() -> None:  # how far it is from the hero while it goes, for the log
@@ -635,10 +635,10 @@ async def chests_scenario(
     still = after is not None and any(i.item == bow for i in after.items)
     check(
         "fetched",
-        in_hands and not still and "достал" in note(),
+        in_hands and not still and "took out:" in note(),
         f"in hands {in_hands}, in the chest {still}: {note()}",
     )
-    check("missing", "пропало" in note() and "Золото" in note(), note())
+    check("missing", "Missing: Gold" in note(), note())
     def returned() -> bool:
         return conv is not None and any(m.content == BACK for m in conv.history)
 

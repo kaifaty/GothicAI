@@ -30,7 +30,22 @@
 
 Уведомления об отсутствии собеседника и об отказе NPC говорить берутся из `talk_text.py`. Для русского и польского это целые фразы с именами из игры. Имя жертвы следует после отдельной подписи, поэтому его можно оставить в именительном падеже. Действия героя во время разговора и завершение встречи попадают в память NPC по-английски.
 
+### English chest descriptions
+
+The server identifies items in a Gothic II NPC's chest by script ID. It gives the model the English item name and the inventory description when they differ. Counts and contents come from the NPC's last observation, including after loading a save. The game supplies the name for unknown items and for items with a state-dependent description. Standalone worlds use their own names.
+
+Cavalorn's dagger, gold and healing potion have built-in English labels. For other vanilla items the server reads an optional private English reference at `$GOTHIC_AI_DATA/reference/en/items.json` (default data directory `~/.local/share/gothic-ai`). Prepare it once on a machine with the English Steam edition of Night of the Raven:
+
+```sh
+content-convert programs "$ENGLISH_GAME_DIR" "$WORK/base/programs"
+content-convert npc-snapshot "$WORK/base" "$WORK/snapshot"
+```
+
+Copy `$WORK/snapshot/items.json` to the reference path on the machine running the AI server. The snapshot carries the English program fingerprint and covers 896 of 897 vanilla item constructors. The broken Eye of Innos uses game state and retains its in-game name. Keep the generated files outside git. Russian and Polish sessions use the same reference. The usual session language continues to govern NPC speech and subtitles.
+
 ## План и журнал
+
+2026-12-07. #2076. Chest descriptions, tool instructions and inspection notes use English. A private reference from the English edition supplies item labels by script ID.
 
 2026-12-06. В #2076 перенесены на английский описание видимого, результат `look`, строки наблюдений и инструкции свидетелю и собеседнику. Старые записи наблюдений читаются из существующих сохранений.
 
