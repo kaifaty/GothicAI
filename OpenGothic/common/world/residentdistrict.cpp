@@ -1617,7 +1617,19 @@ void ResidentDistrict::tick(World& owner) {
       lastMatHiZ = hiOcc.z;
       }
     struct Candidate { double dist2; uint32_t globalId; };
+    struct HorizGroup {
+      double                 horiz = 0;
+      uint32_t               gid   = 0;
+      Society::Paths::Sample point{};
+      };
+    struct DeferredRegion {
+      size_t                  regionIdx = 0;
+      std::vector<HorizGroup> groups;
+      size_t                  beginIdx  = 0;
+      };
     std::vector<Candidate> cands;
+    std::vector<Candidate> fallbackCands;
+    std::vector<DeferredRegion> deferredRegions;
     std::vector<uint32_t> groupList;
     const size_t nRegions = regions.size();
     const size_t startIdx = materializeScanCursor % nRegions;
@@ -1625,6 +1637,38 @@ void ResidentDistrict::tick(World& owner) {
     size_t overlapScanned = 0;
     bool budgetHit = false;
     size_t nextCursor = 0;
+    const double maxR2 = double(MaterializeRadius)*MaterializeRadius;
+    const auto appendGroupCandidates = [&](const Region& r, const Timeline& tl, uint32_t gid, double d2,
+                                           std::vector<Candidate>& dst) {
+      const auto& data = r.tpl->data;
+      const auto& group = tl.groups[gid];
+      for(uint32_t c=group.head; c!=Society::NoNpc; c=tl.nextInGroup[c]) {
+        if(!Society::npcPerson(tl.sim,c))
+          continue;
+        if(Society::isGuest(tl.sim,c)) {
+          const uint32_t g = tl.sim.s.guests[c-data.npcs.size()].residentId;
+          if(!bodies.contains(g) && !isDeadResident(g))
+            dst.push_back({d2,g});
+          continue;
+          }
+        const uint32_t firstLocal = r.tpl->firstOf(c);
+        const uint32_t firstGlobal = r.idOffset+firstLocal;
+        if(!bodies.contains(firstGlobal) && !isDeadResident(firstGlobal) && !migrated.contains(firstGlobal))
+          dst.push_back({d2,firstGlobal});
+        if(r.tpl->countOf(c)>1 && dst.size()<autoMaxBodies*2) {
+          const uint32_t rb = r.tpl->clockRowsOffset[c];
+          const uint32_t re = r.tpl->clockRowsOffset[size_t(c)+1];
+          for(uint32_t ri=rb; ri<re && dst.size()<autoMaxBodies*2; ++ri) {
+            const uint32_t loc = r.tpl->clockRowsIds[ri];
+            if(loc<=firstLocal)
+              continue;
+            const uint32_t g = r.idOffset+loc;
+            if(!bodies.contains(g) && !isDeadResident(g) && !migrated.contains(g))
+              dst.push_back({d2,g});
+            }
+          }
+        }
+      };
     for(size_t step=0; step<nRegions; ++step) {
       const size_t idx = (startIdx+step) % nRegions;
       auto& r = regions[idx];
@@ -1671,14 +1715,8 @@ void ResidentDistrict::tick(World& owner) {
                 tl.groupStamp[gid] = stamp;
                 groupList.push_back(gid);
                 }
-      struct HorizGroup {
-        double                 horiz = 0;
-        uint32_t               gid   = 0;
-        Society::Paths::Sample point{};
-        };
       std::vector<HorizGroup> horizGroups;
       horizGroups.reserve(groupList.size());
-      const double maxR2 = double(MaterializeRadius)*MaterializeRadius;
       for(uint32_t gid:groupList) {
         const auto& group = tl.groups[gid];
         const uint32_t sampleClock = group.head;
@@ -1703,44 +1741,25 @@ void ResidentDistrict::tick(World& owner) {
         worstCandDist2 = cands[targetCands-1].dist2;
         haveTargetCands = true;
         }
-      const auto& data = r->tpl->data;
-      for(const auto& hg:horizGroups) {
-        // Every remaining group has d2 = horiz + dy^2 >= horiz > worstCandDist2, so it cannot beat top-targetCands.
-        if(haveTargetCands && hg.horiz>worstCandDist2)
+      for(size_t hi=0; hi<horizGroups.size(); ++hi) {
+        const auto& hg = horizGroups[hi];
+        // Every remaining group has d2 = horiz + dy^2 >= horiz > worstCandDist2; defer them for fallback only.
+        if(haveTargetCands && hg.horiz>worstCandDist2) {
+          deferredRegions.push_back({idx,std::move(horizGroups),hi});
           break;
+          }
         const auto& group = tl.groups[hg.gid];
         const uint32_t sampleClock = group.head;
         const double dy = double(support(owner,*r->tpl,hg.point,Society::npcGuild(tl.sim,sampleClock)))-hero.y;
         const double d2 = hg.horiz+dy*dy;
-        if(d2>maxR2 || (haveTargetCands && d2>worstCandDist2))
+        if(d2>maxR2)
           continue;
-        const size_t before = cands.size();
-        for(uint32_t c=group.head; c!=Society::NoNpc; c=tl.nextInGroup[c]) {
-          if(!Society::npcPerson(tl.sim,c))
-            continue;
-          if(Society::isGuest(tl.sim,c)) {
-            const uint32_t g = tl.sim.s.guests[c-data.npcs.size()].residentId;
-            if(!bodies.contains(g) && !isDeadResident(g))
-              cands.push_back({d2,g});
-            continue;
-            }
-          const uint32_t firstLocal = r->tpl->firstOf(c);
-          const uint32_t firstGlobal = r->idOffset+firstLocal;
-          if(!bodies.contains(firstGlobal) && !isDeadResident(firstGlobal) && !migrated.contains(firstGlobal))
-            cands.push_back({d2,firstGlobal});
-          if(r->tpl->countOf(c)>1 && cands.size()<autoMaxBodies*2) {
-            const uint32_t rb = r->tpl->clockRowsOffset[c];
-            const uint32_t re = r->tpl->clockRowsOffset[size_t(c)+1];
-            for(uint32_t ri=rb; ri<re && cands.size()<autoMaxBodies*2; ++ri) {
-              const uint32_t loc = r->tpl->clockRowsIds[ri];
-              if(loc<=firstLocal)
-                continue;
-              const uint32_t g = r->idOffset+loc;
-              if(!bodies.contains(g) && !isDeadResident(g) && !migrated.contains(g))
-                cands.push_back({d2,g});
-              }
-            }
+        if(haveTargetCands && d2>worstCandDist2) {
+          appendGroupCandidates(*r,tl,hg.gid,d2,fallbackCands);
+          continue;
           }
+        const size_t before = cands.size();
+        appendGroupCandidates(*r,tl,hg.gid,d2,cands);
         if(cands.size()>before && cands.size()>=targetCands && (!haveTargetCands || d2<worstCandDist2)) {
           std::nth_element(cands.begin(),cands.begin()+std::ptrdiff_t(targetCands-1),cands.end(),
                            [](const Candidate& a, const Candidate& b) { return a.dist2<b.dist2; });
@@ -1761,6 +1780,32 @@ void ResidentDistrict::tick(World& owner) {
         break;
       if(materializeResident(owner,c.globalId,false))
         ++spawned;
+      }
+    // Fallback: if nearby candidates failed placement validation, evaluate deferred farther groups within MaterializeRadius.
+    if(bodies.size()<autoMaxBodies && spawned<MaxMaterializePerTick &&
+       (!fallbackCands.empty() || !deferredRegions.empty())) {
+      for(const auto& dr:deferredRegions) {
+        auto& r = regions[dr.regionIdx];
+        auto& tl = *r->front;
+        for(size_t hi=dr.beginIdx; hi<dr.groups.size(); ++hi) {
+          const auto& hg = dr.groups[hi];
+          const auto& group = tl.groups[hg.gid];
+          const uint32_t sampleClock = group.head;
+          const double dy = double(support(owner,*r->tpl,hg.point,Society::npcGuild(tl.sim,sampleClock)))-hero.y;
+          const double d2 = hg.horiz+dy*dy;
+          if(d2<=maxR2)
+            appendGroupCandidates(*r,tl,hg.gid,d2,fallbackCands);
+          }
+        }
+      std::sort(fallbackCands.begin(),fallbackCands.end(),[](const Candidate& a, const Candidate& b) {
+        return a.dist2!=b.dist2 ? a.dist2<b.dist2 : a.globalId<b.globalId;
+        });
+      for(const auto& c:fallbackCands) {
+        if(bodies.size()>=autoMaxBodies || spawned>=MaxMaterializePerTick)
+          break;
+        if(materializeResident(owner,c.globalId,false))
+          ++spawned;
+        }
       }
     }
   }
