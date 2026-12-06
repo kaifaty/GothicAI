@@ -91,7 +91,6 @@ def check_3d_geometry(build_dir: Path) -> list[dict[str, Any]]:
     v_cm = fit["verts_cm"].astype(np.float64)
     v_pca_cm = fit["verts_pca_cm"].astype(np.float64)
     skin_end = ict_io.PARTS["backhead"][1]
-    face_end = ict_io.PARTS["face"][1]
     v_skin = v_cm[:skin_end]
     rest_p = build_dir / "head_rest_skin.npz"
     if rest_p.is_file():
@@ -122,18 +121,20 @@ def check_3d_geometry(build_dir: Path) -> list[dict[str, Any]]:
             "detail": "upper cranial vault width above eyes",
         })
 
-    # 2. Skull-above-eyes / face-below-eyes proportion (reusing skull_check.py ratio!)
-    top_y = float(v_skin[:, 1].max())
-    chin_y = float(v_skin[lm_idx[ICT_LM_CHIN], 1]) if lm_idx is not None else float(v_skin[:face_end, 1].min())
-    skull_ratio = (top_y - eye_y_cm) / max(eye_y_cm - chin_y, 1.0)
-    ratio_dev = abs(skull_ratio - 0.96)
-    checks.append({
-        "name": "skull_above_over_face_below",
-        "value": round(skull_ratio, 3),
-        "threshold": "0.78..1.18 (ideal ~0.96)",
-        "status": _status(ratio_dev, warn=0.18, fail=0.26, higher_is_worse=True),
-        "detail": "skull_check vertical head proportion",
-    })
+    # 2. Skull-above-eyes / face-below-eyes proportion (reusing skull_check.py ratio; requires ICT chin landmark
+    # because M_Face extends down the front neck and below-cut vertices would corrupt a mesh-min fallback)
+    if lm_idx is not None:
+        top_y = float(v_skin[:, 1].max())
+        chin_y = float(v_skin[lm_idx[ICT_LM_CHIN], 1])
+        skull_ratio = (top_y - eye_y_cm) / max(eye_y_cm - chin_y, 1.0)
+        ratio_dev = abs(skull_ratio - 0.96)
+        checks.append({
+            "name": "skull_above_over_face_below",
+            "value": round(skull_ratio, 3),
+            "threshold": "0.78..1.18 (ideal ~0.96)",
+            "status": _status(ratio_dev, warn=0.18, fail=0.26, higher_is_worse=True),
+            "detail": "skull_check vertical head proportion",
+        })
 
     # 3. Eyeball L/R radius symmetry (catches asymmetric eyeballs!)
     r_l = float(np.linalg.norm(eye_l_pts - eye_l_c, axis=1).mean()) * 10.0
@@ -393,6 +394,29 @@ def check_2d_eye_lines(
         ("left_subj", list(range(87, 97)), 89, 93),   # viewer-right eye
     )
 
+    ang_coarse = np.radians(np.r_[np.arange(-30, 31, 6), np.arange(150, 211, 6)])
+    ca_c, sa_c = np.cos(ang_coarse), np.sin(ang_coarse)
+
+    def _iris_coarse_seed(l_img: np.ndarray, c0: np.ndarray, r0: float, eye_w: float, eye_h: float) -> np.ndarray:
+        """Locate iris center across +/-0.22 eye widths so fit_iris (±0.15*r0) can track large gaze shifts."""
+        step = max(0.22 * r0, 1.2)
+        d = max(0.10 * r0, 0.8)
+        x_lim = max(0.22 * eye_w, 0.30 * r0)
+        y_lim = max(0.16 * eye_h, 0.15 * r0)
+        best_s = -1e9
+        best_c = c0
+        for r in (0.85 * r0, r0, 1.15 * r0):
+            for dx in np.arange(-x_lim, x_lim + 0.5 * step, step):
+                for dy in np.arange(-y_lim, y_lim + 0.5 * step, step):
+                    x, y = float(c0[0] + dx), float(c0[1] + dy)
+                    out = ndimage.map_coordinates(l_img, [y + (r + d) * sa_c, x + (r + d) * ca_c], order=1)
+                    inn = ndimage.map_coordinates(l_img, [y + (r - d) * sa_c, x + (r - d) * ca_c], order=1)
+                    s = float(np.sort(out - inn)[len(ang_coarse) // 4:].mean()) - 0.02 * abs(dy)
+                    if s > best_s:
+                        best_s = s
+                        best_c = np.array([x, y], dtype=np.float64)
+        return best_c
+
     def _measure(rgb: np.ndarray, lm: np.ndarray) -> dict[str, dict[str, Any]]:
         img_f = rgb.astype(np.float64)
         l_img = ndimage.gaussian_filter(img_f @ lum_w, 0.6)
@@ -406,7 +430,8 @@ def check_2d_eye_lines(
             eye_h = float(pts[:, 1].max() - pts[:, 1].min())
             c0 = pts.mean(axis=0)
             r0 = max(eye_w * 0.24, 4.5)
-            cx, cy, r = eye_lines.fit_iris(l_img, c0, r0)
+            c_seed = _iris_coarse_seed(l_img, c0, r0, eye_w, eye_h)
+            cx, cy, r = eye_lines.fit_iris(l_img, c_seed, r0)
             # Horizontal fraction from inner canthus (0.0) to outer canthus (1.0)
             e_dir = (oc - ic) / max(eye_w, 1e-6)
             iris_x = float(np.dot(np.array([cx, cy]) - ic, e_dir) / max(eye_w, 1e-6))

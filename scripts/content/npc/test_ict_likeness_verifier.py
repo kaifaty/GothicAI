@@ -312,3 +312,33 @@ def test_3d_geometry_uses_exported_head_rest_skin_for_eyelids(tmp_path: Path, mo
     c_rest = {c["name"]: c for c in geom.check_3d_geometry(bdir)}
     assert c_rest["eyelid_opening_lr_asym_mm"]["status"] == "FAIL"
     assert c_rest["eyelid_opening_lr_asym_mm"]["value"] == pytest.approx(2.5, abs=0.05)
+
+    # Without vertex_indices.json, skull ratio must be skipped rather than using M_Face neck minimum
+    monkeypatch.setattr(geom, "_load_ict_landmark_indices", lambda: None)
+    c_no_lm = {c["name"]: c for c in geom.check_3d_geometry(bdir)}
+    assert "skull_above_over_face_below" not in c_no_lm
+
+
+def test_2d_eye_lines_detects_large_iris_shift_with_fixed_lid_landmarks() -> None:
+    pytest.importorskip("scipy")
+    yy, xx = np.mgrid[:512, :512]
+
+    def _make_eyes(shift_px: float) -> np.ndarray:
+        img = np.full((512, 512, 3), [185, 140, 115], dtype=np.uint8)
+        for cx in (194, 318):
+            img[210:238, cx - 22:cx + 22] = [235, 232, 228]
+            iris = np.hypot(xx - (cx + shift_px), yy - 224) <= 9.0
+            img[iris] = [40, 24, 16]
+        return img
+
+    lm106 = np.full((106, 2), [256.0, 260.0], dtype=np.float64)
+    lm106[33:43] = [[172 + i * (44.0 / 9.0), 224 + (-10 if i < 5 else 10)] for i in range(10)]
+    lm106[35], lm106[39] = [172.0, 224.0], [216.0, 224.0]
+    lm106[87:97] = [[296 + i * (44.0 / 9.0), 224 + (-10 if i < 5 else 10)] for i in range(10)]
+    lm106[89], lm106[93] = [296.0, 224.0], [340.0, 224.0]
+
+    # Shift render irises by +5.5 px (~0.125 eye width) while keeping eye contour landmarks fixed
+    checks, _ = geom.check_2d_eye_lines(_make_eyes(0.0), _make_eyes(5.5), lm106, lm106)
+    by_name = {c["name"]: c for c in checks}
+    assert by_name["eye_iris_x_shift"]["status"] == "FAIL"
+    assert by_name["eye_iris_x_shift"]["value"] >= 0.10
