@@ -126,4 +126,14 @@ def test_silver_vs_brown_hair_ramp_autodetect(tmp_path: Path) -> None:
     ).astype(np.float32)
     c0_b, c1_b, c2_b, is_silv_b = groom_shell._write_concept_hair_ramp(brown_cols, str(tmp_path / 'brown.png'))
     assert is_silv_b is False
-    assert float(c1_b.mean()) < 0.20
+    assert 0.08 < float(c1_b.mean()) < 0.20
+
+    # Jet-black / raven-black linear colors (~0.005..0.020 linear, e.g. Diego)
+    black_cols = np.clip(
+        rng.normal(0.012, 0.004, size=(400, 1)) * np.array([[1.02, 1.00, 0.98]]),
+        0.002, 0.06,
+    ).astype(np.float32)
+    c0_k, c1_k, c2_k, is_silv_k = groom_shell._write_concept_hair_ramp(black_cols, str(tmp_path / 'black.png'))
+    assert is_silv_k is False
+    assert float(c1_k.mean()) < 0.05
+    assert float(c2_k.mean()) < 0.14

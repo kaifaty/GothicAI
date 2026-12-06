@@ -333,6 +333,19 @@ def _project_concept_front_to_uv(skin_face, fit_dir, ict, xf):
     chin_bot_y = float(V_cm[lm68_v[8], 1])
     cheek_max_x = float(np.abs(V_cm[lm68_v[[1, 15]], 0]).mean())
     w_nz = np.clip((gnz - 0.28) / 0.24, 0.0, 1.0)
+    # Keep Concept's crisp photorealistic lips & dark lip-closing seam projected ALL the way around the curved
+    # lip roll (where gnz drops below 0.52 and would otherwise expose Cycles missed-ray dark scribbles!)
+    lip_cx = float(V_cm[lm68_v[48:68], 0].mean())
+    lip_top_y = float(V_cm[lm68_v[50:53], 1].max())
+    lip_bot_y = float(V_cm[lm68_v[56:59], 1].min())
+    lip_hw_c = float(0.5 * abs(V_cm[lm68_v[54], 0] - V_cm[lm68_v[48], 0]))
+    in_lip_zone = (
+        np.clip((lip_hw_c + 0.55 - np.abs(gx - lip_cx)) / 0.35, 0.0, 1.0)
+        * np.clip((lip_top_y + 0.35 - gy) / 0.25, 0.0, 1.0)
+        * np.clip((gy - (lip_bot_y - 0.35)) / 0.25, 0.0, 1.0)
+    )
+    w_nz_lip = np.clip((gnz + 0.25) / 0.35, 0.0, 1.0)
+    w_nz = np.maximum(w_nz, in_lip_zone * w_nz_lip)
     w_top = np.clip((brow_top_y + 2.8 - gy) / 1.8, 0.0, 1.0)      # fade smoothly before forehead hairline
     w_bot = np.clip((gy - (chin_bot_y - 0.8)) / 1.4, 0.0, 1.0)    # fade smoothly below chin onto neck
     w_side = np.clip((cheek_max_x * 0.96 - np.abs(gx)) / 1.8, 0.0, 1.0)
@@ -352,18 +365,19 @@ def _project_concept_front_to_uv(skin_face, fit_dir, ict, xf):
     core_m = w_mask > 0.75
     med_c = np.median(proj_c[core_m], axis=0)
     med_t = np.median(skin_face[core_m], axis=0)
-    # Use 60% Concept natural warmth + 40% Tripo target tone, then apply smooth local lighting ratio (delighting!)
-    target_mean = 0.60 * med_c + 0.40 * med_t
+    # Preserve 88% of Concept portrait's authentic skin ethnicity/warmth (only 12% Tripo target) so tanned
+    # Mediterranean/olive-bronze characters never whiten into pale European peach!
+    target_mean = 0.88 * med_c + 0.12 * med_t
     # Normalized delighting ratio removes left/right shadow slope while preserving lip/brow/beard local contrast
     lum_low_c = np.maximum(low_c @ np.array([0.2126, 0.7152, 0.0722]), 20.0)
     lum_low_t = np.maximum(low_t @ np.array([0.2126, 0.7152, 0.0722]), 20.0)
-    light_ratio = np.clip((lum_low_t / float(np.median(lum_low_t[core_m]))) / (lum_low_c / float(np.median(lum_low_c[core_m]))), 0.78, 1.28)
+    light_ratio = np.clip((lum_low_t / float(np.median(lum_low_t[core_m]))) / (lum_low_c / float(np.median(lum_low_c[core_m]))), 0.80, 1.24)
     proj_delit = np.clip(proj_c * light_ratio[..., None] * (target_mean / np.maximum(med_c, 10.0))[None, None], 0.0, 255.0)
 
     # Seamlessly blend Concept A face projection into Tripo skin
     blended = skin_face * (1.0 - w_mask[..., None]) + proj_delit * w_mask[..., None]
-    # Also gently shift Tripo's outer cheeks/ears/neck toward target_mean so zero halo exists at the boundary!
-    edge_corr = np.clip(target_mean / np.maximum(med_t, 10.0), 0.85, 1.18)
+    # Match Tripo's outer cheeks/ears/neck to Concept's true skin tone so zero pale/dark halo exists at the boundary!
+    edge_corr = np.clip(target_mean / np.maximum(med_t, 10.0), 0.72, 1.18)
     print(f'Projected Concept A face -> M_Face UV (coverage={(w_mask > 0.5).mean()*100:.1f}%, med_c={med_c.round(1)}, med_t={med_t.round(1)})', flush=True)
     return blended, edge_corr
 
@@ -418,7 +432,7 @@ def _generate_eye_and_mouth_textures(out_dir, fit_dir, eye_style='auto'):
         prof = np.array([float(np.median(rlum[(dr_s >= bins[i]) & (dr_s < bins[i + 1])])) for i in range(59)])
         r_src_iris = float(bins[1 + int(np.argmax(np.diff(prof)))])
 
-        r_dst_iris = 0.098 * S
+        r_dst_iris = 0.125 * S
         scale_px = r_src_iris / r_dst_iris
         yy, xx = np.mgrid[:S, :S]
         dx = xx - S * 0.5
@@ -431,9 +445,10 @@ def _generate_eye_and_mouth_textures(out_dir, fit_dir, eye_style='auto'):
         sy = np.clip(cy_s + r_map * np.sin(ang), 0.0, rh - 1.001)
         eye_img = np.stack([ndimage.map_coordinates(raw_im[..., c], [sy, sx], order=1) for c in range(3)], axis=-1)
 
-        # Recolor iris stroma to muted, sophisticated Concept-A steel-grey-sage (NO neon blue contact-lens look!)
+        # Recolor FULL iris stroma out to rn=1.16 (covers the entire outer rim of grey_eye.png so ZERO
+        # unrecolored pale blue-grey halo ring ever surrounds a dark brown iris!)
         rn = rr / r_dst_iris
-        iris_w = np.clip((rn - 0.25) / 0.07, 0.0, 1.0) * np.clip((0.97 - rn) / 0.07, 0.0, 1.0)
+        iris_w = np.clip((rn - 0.24) / 0.07, 0.0, 1.0) * np.clip((1.16 - rn) / 0.09, 0.0, 1.0)
         st_lum = (eye_img @ np.array([0.2126, 0.7152, 0.0722])) / 255.0
         st_med = float(np.median(st_lum[(rn > 0.36) & (rn < 0.78)]))
         st_ratio = np.clip(1.0 + 1.35 * (st_lum / max(st_med, 0.08) - 1.0), 0.26, 1.75)
@@ -464,19 +479,48 @@ def _generate_eye_and_mouth_textures(out_dir, fit_dir, eye_style='auto'):
             eye_img = eye_img * (1.0 - 0.80 * pupil_core) + pupil_grad * (0.80 * pupil_core)
             print(f'Eye style: PALE ICY NECROMANCER (il={il:.1f}, tgt={tgt_col.round(1)})', flush=True)
         else:
-            muted_iris = 0.70 * iris_srgb + 0.30 * np.array([il, il, il], dtype=np.float32)
-            tgt_col = np.clip(muted_iris * np.array([1.15, 1.22, 1.12], dtype=np.float32), 64.0, 152.0)
+            is_dark_brown = (il < 62.0) and (float(iris_srgb[0]) > float(iris_srgb[2]) * 1.18)
+            if is_dark_brown:
+                # Deep velvety espresso-brown Mediterranean irises (e.g. Diego): rich dark brown matching
+                # Concept A without brightening into glassy orange-amber under noon sun!
+                ch_br = iris_srgb / max(il, 1.0)
+                warm_ref = np.array([1.45, 0.90, 0.58], dtype=np.float32)
+                ch_br = 0.55 * ch_br + 0.45 * warm_ref
+                ch_br /= float(ch_br @ np.array([0.2126, 0.7152, 0.0722]))
+                tgt_col = np.clip(ch_br * 20.0, np.array([16.0, 9.0, 5.0]), np.array([42.0, 24.0, 14.0])).astype(np.float32)
+                warm_col = np.clip(tgt_col * np.array([1.24, 1.15, 0.92], dtype=np.float32), 10.0, 58.0)
+                print(f'Eye style: RICH DARK BROWN (il={il:.1f}, tgt={tgt_col.round(1)})', flush=True)
+            else:
+                muted_iris = 0.70 * iris_srgb + 0.30 * np.array([il, il, il], dtype=np.float32)
+                tgt_col = np.clip(muted_iris * np.array([1.15, 1.22, 1.12], dtype=np.float32), 64.0, 152.0)
+                warm_col = tgt_col * np.array([1.28, 1.14, 0.78], dtype=np.float32)
             # Subtle warm amber-hazel collarette ring around pupil (gives organic depth!)
             coll = np.exp(-((rn - 0.41) / 0.13) ** 2)[..., None]
-            warm_col = tgt_col * np.array([1.28, 1.14, 0.78], dtype=np.float32)
             # Jimenez (2012) concave iris internal light bounce / caustic:
-            # Upper iris (dy < 0) sits deep in lid/cornea shadow; lower iris crescent (dy > 0) glows softly with refracted light!
+            # Upper iris (dy < 0) sits deep in lid/cornea shadow; lower iris crescent (dy > 0) glows softly!
             y_norm = np.clip(dy / max(r_dst_iris, 1.0), -1.0, 1.0)
-            caustic = (0.74 + 0.26 * (y_norm + 1.0) * 0.5 + 0.22 * np.clip(y_norm, 0.0, 1.0) ** 1.4)[..., None]
-            # Crisp dark limbal edge fade on outer 15% of iris
-            limb_dark = (1.0 - 0.38 * np.clip((rn - 0.80) / 0.18, 0.0, 1.0) ** 1.5)[..., None]
-            recol = st_ratio[..., None] * (tgt_col[None, None] * (1.0 - 0.34 * coll) + warm_col[None, None] * (0.34 * coll)) * caustic * limb_dark
-            eye_img = eye_img * (1.0 - 0.86 * iris_w[..., None]) + recol * (0.86 * iris_w[..., None])
+            if is_dark_brown:
+                caustic = (0.78 + 0.18 * (y_norm + 1.0) * 0.5 + 0.12 * np.clip(y_norm, 0.0, 1.0) ** 1.4)[..., None]
+            else:
+                caustic = (0.74 + 0.26 * (y_norm + 1.0) * 0.5 + 0.22 * np.clip(y_norm, 0.0, 1.0) ** 1.4)[..., None]
+            # Crisp dark limbal edge fade on outer iris rim (stronger on dark brown eyes to eliminate any pale outer ring!)
+            limb_str = 0.72 if is_dark_brown else 0.38
+            limb_dark = (1.0 - limb_str * np.clip((rn - 0.78) / 0.22, 0.0, 1.0) ** 1.4)[..., None]
+            recol = st_ratio[..., None] * (tgt_col[None, None] * (1.0 - 0.30 * coll) + warm_col[None, None] * (0.30 * coll)) * caustic * limb_dark
+            blend_w = 0.99 if is_dark_brown else 0.86
+            eye_img = eye_img * (1.0 - blend_w * iris_w[..., None]) + recol * (blend_w * iris_w[..., None])
+
+            # Warm natural living sclera + gentle upper-eyelid ambient shadow + subtle warm peripheral vascularity
+            # (eliminates cold icy-blue-grey sky cast on the outer sclera!)
+            scl_w = np.clip((rn - 1.06) / 0.12, 0.0, 1.0)
+            scl_warm = np.array([1.035, 0.985, 0.925], dtype=np.float32)
+            # Gentle upper-lid cast shadow darkening the upper sclera smoothly (dy < 0)
+            lid_shad = 1.0 - 0.20 * np.clip((-dy / (r_dst_iris * 1.6) - 0.05), 0.0, 1.0)
+            # Subtle warm pink peripheral conjunctiva tint toward corners (rn > 1.55)
+            periph_pink = np.clip((rn - 1.55) / 1.10, 0.0, 1.0)
+            scl_tint = (scl_warm[None, None] * (1.0 - 0.14 * periph_pink[..., None])
+                        + np.array([1.04, 0.88, 0.84], dtype=np.float32)[None, None] * (0.14 * periph_pink[..., None])) * lid_shad[..., None]
+            eye_img = eye_img * (1.0 - scl_w[..., None]) + np.clip(eye_img * scl_tint, 0.0, 255.0) * scl_w[..., None]
 
             # Crisp deep jet-black pupil core with gentle center gradient (ensures eye_material's `< p3` finds exact center!)
             pupil_core = np.clip((0.30 - rn) / 0.05, 0.0, 1.0)[..., None]
@@ -492,16 +536,15 @@ def _generate_eye_and_mouth_textures(out_dir, fit_dir, eye_style='auto'):
     # 2 & 3. Physically accurate 3D-geometry-driven PBR Teeth, Gums & Tongue (albedo + ORM with interdental & oral AO!)
     _bake_oral_textures(out_dir)
 
-    # 4. Eyelashes (512x512 RGBA): fine sparse tapered natural dark-brown upper lash hairs (no heavy mascara bar!)
+    # 4. Eyelashes (512x512 RGBA): clean dark espresso root-hugging lash line (zero crusty pale-brown fringe!)
     ly, lx = np.mgrid[:512, :512]
     u_l = lx / 512.0
     v_l = 1.0 - ly / 512.0
-    # Narrow 28% duty-cycle individual hairs so alpha-mask renders wispy delicate eyelashes
-    strand = np.clip((np.sin(u_l * 2.0 * np.pi * 110.0 + 0.35 * np.sin(u_l * 29.0)) - 0.42) / 0.40, 0.0, 1.0)
-    taper = np.clip((1.0 - v_l) * 1.8, 0.0, 1.0) * np.clip(v_l * 5.0, 0.0, 1.0)
-    alpha = np.clip(strand * taper * 210.0, 0, 255).astype(np.uint8)
+    strand = np.clip((np.sin(u_l * 2.0 * np.pi * 125.0 + 0.35 * np.sin(u_l * 31.0)) - 0.52) / 0.36, 0.0, 1.0)
+    taper = np.clip((0.68 - v_l) * 2.2, 0.0, 1.0) * np.clip(v_l * 6.0, 0.0, 1.0)
+    alpha = np.clip(strand * taper * 205.0, 0, 255).astype(np.uint8)
     lash = np.zeros((512, 512, 4), dtype=np.uint8)
-    lash[..., :3] = [44, 32, 24]
+    lash[..., :3] = [20, 16, 14]
     lash[..., 3] = alpha
     Image.fromarray(lash).save(os.path.join(out_dir, 'lashes.png'))
 
@@ -603,7 +646,8 @@ def run_compose(argv):
     skin[:, 2048:] = c_bald[:, 2048:]
     nrm[:, 2048:] = n_bald[:, 2048:]
 
-    # Ears & top-of-forehead hairline edge use matched Tripo bald (so hair never paints dark smudges on ears or hairline!)
+    # Ears, temples & forehead hairline edge use matched Tripo bald so dark sculpted hair on `full` NEVER
+    # leaves vertical dark smudges on bare temples outside the 3D Hair Curves hairline!
     xx_f = np.arange(2048, dtype=np.float32) / 2048.0
     yy_f = np.arange(H, dtype=np.float32) / H
     ear_u = np.clip((0.185 - xx_f) / 0.045, 0.0, 1.0) + np.clip((xx_f - 0.815) / 0.045, 0.0, 1.0)
@@ -617,9 +661,39 @@ def run_compose(argv):
     cheek_f = c_full[720:1120, 520:760].mean((0, 1))
     cheek_b = c_bald[720:1120, 520:760].mean((0, 1))
     bald_matched = np.clip(c_bald * (cheek_f / np.maximum(cheek_b, 1.0))[None, None], 0.0, 255.0)
+    # Detect painted hair on outer temples/upper forehead (u < 0.29 or u > 0.71 or y < 0.20, keeping brows intact!)
+    # where `full` is darker than `bald_matched`, and replace cleanly with bare `bald_matched` skin!
+    lum_f_m = c_full[:, :2048] @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+    lum_b_m = bald_matched[:, :2048] @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+    temple_zone = (
+        ((xx_f[None, :] < 0.285) | (xx_f[None, :] > 0.715)) & (yy_f[:, None] < 0.52)
+    ) | (yy_f[:, None] < 0.17)
+    dark_hair_on_skin = temple_zone & ((lum_b_m - lum_f_m) > 12.0)
+    temple_hair_w = ndimage.gaussian_filter(
+        ndimage.binary_dilation(dark_hair_on_skin, iterations=5).astype(np.float32), 4.0
+    )[..., None]
+    blend_bald = np.maximum(blend_bald, np.clip(temple_hair_w, 0.0, 1.0))
+
     skin[:, :2048] = skin[:, :2048] * (1.0 - blend_bald) + bald_matched[:, :2048] * blend_bald
     skin[:, 2048:] = bald_matched[:, 2048:]
-    nrm[:, :2048] = nrm[:, :2048] * (1.0 - blend_bald) + n_bald[:, :2048] * blend_bald
+    # Combine hairless `n_bald` (on hair/mustache/brows/temples/ears/backhead -> ZERO clay hair lumps!) with
+    # `n_full` on clean bare facial skin (cheeks, nasolabial folds, nose, forehead, chin) where Tripo FULL
+    # preserves Concept's 65% deeper sculpted nasolabial folds, cheekbones, and chin cleft!
+    hair_on_full = ((lum_b_m - lum_f_m) > 12.0) | (lum_f_m < 62.0)
+    hair_nrm_mask = ndimage.gaussian_filter(
+        ndimage.binary_dilation(hair_on_full, iterations=12).astype(np.float32), 8.0
+    )
+    bare_face_nrm_w = np.clip(
+        (1.0 - np.clip(hair_nrm_mask, 0.0, 1.0))
+        * (1.0 - blend_bald[..., 0])
+        * np.clip((xx_f[None, :] - 0.24) / 0.06, 0.0, 1.0)
+        * np.clip((0.76 - xx_f[None, :]) / 0.06, 0.0, 1.0)
+        * np.clip((yy_f[:, None] - 0.14) / 0.05, 0.0, 1.0)
+        * np.clip((0.76 - yy_f[:, None]) / 0.08, 0.0, 1.0),
+        0.0, 1.0,
+    )[..., None]
+    nrm = n_bald.copy()
+    nrm[:, :2048] = n_bald[:, :2048] * (1.0 - bare_face_nrm_w) + n_full[:, :2048] * bare_face_nrm_w
 
     # Project original 2D Concept portrait directly onto frontal M_Face UV (1:1 likeness of brows, eyelids,
     # caruncle, nose, lips, pores & 3-day stubble!) with seamless delighting into Tripo 3.5 on temples/ears/neck!
@@ -663,12 +737,17 @@ def run_compose(argv):
             skin[1070:1235, 780:1268] = lip_patch * (1.0 - lip_w) + lip_ref[None, None] * lip_w
             nrm[1070:1235, 780:1268] = nrm[1070:1235, 780:1268] * (1.0 - lip_w) + np.array([0.0, 0.0, 1.0])[None, None] * lip_w
 
-    # Fill any tiny black missed-ray hole inside M_Face (lum < 8) with matched Tripo bald
+    # Fill any tiny black missed-ray holes inside M_Face (lum < 10): inside dark mustache/beard zones,
+    # inpaint from nearest valid neighboring face pixels so Cycles misses NEVER punch tan skin spots into dark hair!
     face_sub = skin[:, :2048]
     missed_f = (face_sub.max(axis=-1) < 10.0) & (c_bald[:, :2048].max(axis=-1) > 20.0)
     if missed_f.any():
+        _, nn_idx = ndimage.distance_transform_edt(missed_f, return_indices=True)
+        inpaint_f = face_sub[nn_idx[0], nn_idx[1]]
+        inpaint_lum = inpaint_f @ np.array([0.2126, 0.7152, 0.0722], dtype=np.float32)
+        fill_src = np.where((inpaint_lum < 70.0)[..., None], inpaint_f, bald_matched[:, :2048])
         mw = ndimage.gaussian_filter(ndimage.binary_dilation(missed_f, iterations=3).astype(np.float32), 2.0)[..., None]
-        skin[:, :2048] = face_sub * (1.0 - mw) + bald_matched[:, :2048] * mw
+        skin[:, :2048] = face_sub * (1.0 - mw) + fill_src * mw
 
     # Paint ONLY exact ICT mouth_socket & eye_socket UV polygons dark (never touch outer M_BackHead scalp!)
     uv_s = ict_for_sock['uvs']
@@ -690,19 +769,21 @@ def run_compose(argv):
         skin[max(0, int(ys.min()) - 2):min(H, int(ys.max()) + 3), max(0, int(xs.min()) - 2):min(W, int(xs.max()) + 3)] = col_s
         nrm[max(0, int(ys.min()) - 2):min(H, int(ys.max()) + 3), max(0, int(xs.min()) - 2):min(W, int(xs.max()) + 3)] = np.array([0.0, 0.0, 1.0], dtype=np.float32)
 
-    # Warm sunlit skin balance (gentler when Concept A's own rich warm photo skin is projected!)
+    # Preserve authentic Concept skin tone without artificial brightening when Concept projection is active
     if has_concept_proj:
-        skin = np.clip(skin * np.array([1.05, 1.02, 0.96], dtype=np.float32)[None, None], 0.0, 255.0)
+        skin = np.clip(skin * np.array([1.00, 1.00, 0.98], dtype=np.float32)[None, None], 0.0, 255.0)
     else:
         skin = np.clip(skin * np.array([1.13, 1.05, 0.90], dtype=np.float32)[None, None], 0.0, 255.0)
 
-    # Subtle healthy lip vitality (natural warm rose tint inside vermilion oval so lips never look chalky)
-    lip_v = skin[1070:1235, 780:1268]
-    lip_mask = ndimage.gaussian_filter(lip_oval.astype(np.float32), 6.0)[..., None]
-    skin[1070:1235, 780:1268] = np.clip(
-        lip_v * (1.0 - 0.16 * lip_mask) + (lip_v * np.array([1.08, 0.96, 0.95], dtype=np.float32)[None, None]) * (0.16 * lip_mask),
-        0.0, 255.0,
-    )
+    # Subtle healthy lip vitality ONLY when falling back to Tripo without Concept photo projection
+    # (Concept portraits already carry authentic weathered lip color; extra rose tint washes out tan/dark lips!)
+    if not has_concept_proj:
+        lip_v = skin[1070:1235, 780:1268]
+        lip_mask = ndimage.gaussian_filter(lip_oval.astype(np.float32), 6.0)[..., None]
+        skin[1070:1235, 780:1268] = np.clip(
+            lip_v * (1.0 - 0.16 * lip_mask) + (lip_v * np.array([1.08, 0.96, 0.95], dtype=np.float32)[None, None]) * (0.16 * lip_mask),
+            0.0, 255.0,
+        )
 
     # Subtle natural eyebrow undertone ONLY when falling back to Tripo without Concept photo projection
     if not has_concept_proj:
@@ -732,43 +813,75 @@ def run_compose(argv):
         rim_w = np.clip((yy_f - 0.72) / 0.22, 0.0, 1.0)[:, None, None]
         skin = skin * (1.0 - 0.92 * rim_w) + body_rgb[None, None] * (0.92 * rim_w)
 
-    # AAA Skin Micro-Normal: high-pass filter removes low-frequency "lumpy clay" scan ripples from Tripo 3.5
-    # on cheeks & forehead while preserving crisp anatomical creases + fine 2-scale procedural skin pores!
+    # AAA Skin Sculpted Normal & Wrinkle Preservation:
+    # Use a wide macro-tilt high-pass (sigma=64, 0.25) so broad 15-40 px anatomical folds (nasolabial folds,
+    # cheek overhang, brow ridge, mentolabial chin sulcus & chin cleft) survive at full 3D depth!
+    # First sanitize exploded Cycles inner-lip-seam normals (watertight Tripo closed-mouth rays hit the opposite
+    # lip and spike |nx,ny| -> 0.8..1.0 across ICT's rolled inner lip vermilion at x=[795..1253], y=[1055..1260]!).
+    ny_g, nx_g = np.mgrid[:H, :2048]
+    lip_seam_ell = np.exp(-(((nx_g - 1024.0) / 210.0) ** 2 + ((ny_g - 1157.0) / 82.0) ** 2) ** 1.4).astype(np.float32)
+    lip_inner_core = np.exp(-(((nx_g - 1024.0) / 185.0) ** 2 + ((ny_g - 1157.0) / 56.0) ** 2) ** 1.6).astype(np.float32)
     nx_raw = nrm[..., 0].copy()
     ny_raw = nrm[..., 1].copy()
-    nx_lo = ndimage.gaussian_filter(nx_raw, sigma=8.5)
-    ny_lo = ndimage.gaussian_filter(ny_raw, sigma=8.5)
-    nx_hp = nx_raw - 0.72 * nx_lo
-    ny_hp = ny_raw - 0.72 * ny_lo
+    # Clamp & smoothly suppress grazing Cycles normal explosions strictly inside the closed-lip fold,
+    # keeping subtle natural vertical lip micro-striae!
+    lip_spike = np.clip((np.hypot(nx_raw[:, :2048], ny_raw[:, :2048]) - 0.28) / 0.24, 0.0, 1.0)
+    lip_clean_w = np.clip(np.maximum(lip_inner_core * 0.88, lip_seam_ell * lip_spike), 0.0, 0.94)
+    nx_raw[:, :2048] *= (1.0 - lip_clean_w)
+    ny_raw[:, :2048] *= (1.0 - lip_clean_w)
 
-    nrm_gain = np.full((H, W), 0.34, dtype=np.float32)
-    # Soften Tripo's sculpted stubble normal bumps on lower cheeks/jaw (M_Face y > 0.54*H)
-    lower_cheek = np.clip((yy_f - 0.54) / 0.08, 0.0, 1.0)
-    nrm_gain[:, :2048] = 0.34 * (1.0 - 0.55 * lower_cheek[:, None])
+    nx_lo = ndimage.gaussian_filter(nx_raw, sigma=64.0)
+    ny_lo = ndimage.gaussian_filter(ny_raw, sigma=64.0)
+    nx_hp = nx_raw - 0.25 * nx_lo
+    ny_hp = ny_raw - 0.25 * ny_lo
+
+    age_gain = float(np.clip(0.86 * wrinkle_age, 0.65, 1.22))
+    nrm_gain = np.full((H, W), age_gain, dtype=np.float32)
+    # Keep lower neck & backhead gently softer while keeping the full face & nasolabial folds sharp
+    neck_soft = np.clip((yy_f - 0.72) / 0.16, 0.0, 1.0)
+    nrm_gain[:, :2048] = age_gain * (1.0 - 0.55 * neck_soft[:, None])
+    nrm_gain[:, 2048:] = 0.38
     rng = np.random.default_rng(1)
-    # Two-scale realistic skin pores (fine cellular pores + micro grain)
+    # Two-scale realistic skin pores (fine cellular pores + weathered micro grain) + subtle vertical lip striae
     noise_a = rng.standard_normal((H, W)).astype(np.float32)
     noise_b = rng.standard_normal((H, W)).astype(np.float32)
-    pore_u = ndimage.gaussian_filter(noise_a, 0.9) * 0.032 + ndimage.gaussian_filter(noise_b, 2.4) * 0.018
-    pore_v = ndimage.gaussian_filter(np.roll(noise_a, 1, axis=0), 0.9) * 0.032 + ndimage.gaussian_filter(np.roll(noise_b, 1, axis=1), 2.4) * 0.018
+    pore_scale = float(np.clip(wrinkle_age, 0.85, 1.30))
+    pore_u = (ndimage.gaussian_filter(noise_a, 0.9) * 0.036 + ndimage.gaussian_filter(noise_b, 2.4) * 0.022) * pore_scale
+    pore_v = (ndimage.gaussian_filter(np.roll(noise_a, 1, axis=0), 0.9) * 0.036 + ndimage.gaussian_filter(np.roll(noise_b, 1, axis=1), 2.4) * 0.022) * pore_scale
+    lip_striae = ndimage.gaussian_filter(rng.standard_normal((H, 2048)).astype(np.float32), (8.0, 1.4)) * 0.042 * lip_seam_ell
+    pore_u[:, :2048] = pore_u[:, :2048] * (1.0 - 0.7 * lip_seam_ell) + lip_striae
+    pore_v[:, :2048] = pore_v[:, :2048] * (1.0 - 0.7 * lip_seam_ell)
     nx = np.clip(nx_hp * nrm_gain + pore_u, -0.95, 0.95)
     ny = np.clip(ny_hp * nrm_gain + pore_v, -0.95, 0.95)
-    # Keep eyelid rims, nostril creases, and lower-face beard/mustache zone free of Tripo's sculpted clay ridges:
-    # 3D strands provide all mustache/beard texture, so suppressing sculpted clay lumps below the nose base (y > 0.44*H)
-    # eliminates "lumpy mud" under the 3D mustache and erases the two Cycles cage-ray pinhole rings on the nostrils!
-    ny_g, nx_g = np.mgrid[:H, :2048]
+    # Smooth ONLY tight inner eyelid slits & nostril pinholes (keep under-eye bags, crow's feet, nasolabial folds crisp!)
     lid_sm = np.maximum(
-        np.exp(-((nx_g - 712.0) / 135.0) ** 2 - ((ny_g - 592.0) / 72.0) ** 2),
-        np.exp(-((nx_g - 1336.0) / 135.0) ** 2 - ((ny_g - 592.0) / 72.0) ** 2),
+        np.exp(-((nx_g - 712.0) / 108.0) ** 2 - ((ny_g - 592.0) / 42.0) ** 2),
+        np.exp(-((nx_g - 1336.0) / 108.0) ** 2 - ((ny_g - 592.0) / 42.0) ** 2),
     ).astype(np.float32)
-    # Suppress sculpted clay mustache/beard worms on lower face (y > 880 in M_Face, keeping fine pores!)
-    beard_sculpt_m = np.clip((ny_g - 870.0) / 70.0, 0.0, 1.0) * np.exp(-((nx_g - 1024.0) / 620.0) ** 2)
-    # Rebuild nx/ny with suppressed clay mustache sculpt (still keeping clean fine skin pores!)
-    clay_keep = 1.0 - 0.85 * beard_sculpt_m
-    nx[:, :2048] = np.clip(nx_hp[:, :2048] * nrm_gain[:, :2048] * clay_keep + pore_u[:, :2048], -0.95, 0.95)
-    ny[:, :2048] = np.clip(ny_hp[:, :2048] * nrm_gain[:, :2048] * clay_keep + pore_v[:, :2048], -0.95, 0.95)
-    nx[:, :2048] *= (1.0 - 0.88 * lid_sm)
-    ny[:, :2048] *= (1.0 - 0.88 * lid_sm)
+    nx[:, :2048] *= (1.0 - 0.82 * lid_sm)
+    ny[:, :2048] *= (1.0 - 0.82 * lid_sm)
+
+    # Geometric crease/wrinkle cavity map from normal divergence (d(nx)/dx + d(ny)/dy):
+    # Combine fine creases (sigma=1.6) + broader anatomical folds like nasolabial & mentolabial creases (sigma=4.2),
+    # strictly excluding eyelid slits AND inner lip seam so lips stay clean while nasolabial folds read deeply!
+    dnx_f = ndimage.gaussian_filter(nx_hp[:, :2048], 1.6, order=[0, 1])
+    dny_f = ndimage.gaussian_filter(ny_hp[:, :2048], 1.6, order=[1, 0])
+    dnx_b = ndimage.gaussian_filter(nx_hp[:, :2048], 4.2, order=[0, 1])
+    dny_b = ndimage.gaussian_filter(ny_hp[:, :2048], 4.2, order=[1, 0])
+    div_face = ndimage.gaussian_filter(np.clip(dnx_f + dny_f, 0.0, 0.5), 1.8) + 1.45 * ndimage.gaussian_filter(np.clip(dnx_b + dny_b, 0.0, 0.35), 2.5)
+    # Keep cavity strictly inside facial skin (exclude outer ear/neck border, eyelid slits, and inner lip vermilion!)
+    cav_gate = (
+        np.clip((xx_f[None, :] - 0.16) / 0.06, 0.0, 1.0)
+        * np.clip((0.84 - xx_f[None, :]) / 0.06, 0.0, 1.0)
+        * np.clip((yy_f[:, None] - 0.08) / 0.05, 0.0, 1.0)
+        * np.clip((0.76 - yy_f[:, None]) / 0.08, 0.0, 1.0)
+        * (1.0 - lid_sm)
+        * (1.0 - lip_seam_ell)
+    )
+    crease_cav = np.clip((div_face - 0.012) / 0.065, 0.0, 1.0) * cav_gate
+    # Keep albedo cavity ultra-subtle (0.025) so forehead wrinkles read as sculpted 3D skin relief, NEVER dark pencil scratches!
+    cav_albedo_w = float(np.clip(0.025 * wrinkle_age, 0.0, 0.05))
+    skin[:, :2048] *= (1.0 - cav_albedo_w * crease_cav[..., None])
 
     # Also clean any bright specular/missed-ray speck on the lower-jaw beard border (e.g. bright dot on chin corner)
     jaw_p = skin[1240:1520, 460:1580]
@@ -795,14 +908,15 @@ def run_compose(argv):
     # Save skin_game.png (clean 4K delighted Tripo 3.5 face + matched ears/backhead!)
     Image.fromarray(np.clip(np.round(skin), 0, 255).astype(np.uint8)).save(os.path.join(out_dir, 'skin_game.png'))
 
-    # Save skin_orm.png (1024x512: R=255 no baked AO except deep nostril cavity, G=realistic skin roughness)
+    # Save skin_orm.png (1024x512: R=cavity AO, G=realistic satin-matte weathered skin roughness)
     oh, ow = 512, 1024
-    rough = np.full((oh, ow), 0.56, dtype=np.float32)
+    rough = np.full((oh, ow), 0.64, dtype=np.float32)
     gy, gx = np.mgrid[:oh, :ow]
-    # Exact ICT M_Face UV coordinates: forehead (256,120), eyes (178/334,148), nose_tip (256,201), lips (256,251)
-    rough -= 0.11 * np.exp(-((gx - 256.0) / 38.0) ** 2 - ((gy - 201.0) / 48.0) ** 2)   # nose T-zone sheen
-    rough -= 0.07 * np.exp(-((gx - 256.0) / 90.0) ** 2 - ((gy - 120.0) / 36.0) ** 2)   # forehead sheen
-    rough -= 0.19 * np.exp(-((gx - 256.0) / 40.0) ** 2 - ((gy - 251.0) / 14.0) ** 2)   # moist lips
+    # Exact ICT M_Face UV coordinates (512x512 left half = 0.25x of 2048x2048):
+    # forehead (256,120), eyes (178/334,148), nose_tip (256,201), actual ICT lips (256,289.2)!
+    rough -= 0.07 * np.exp(-((gx - 256.0) / 36.0) ** 2 - ((gy - 201.0) / 46.0) ** 2)   # gentle nose T-zone sheen
+    rough -= 0.03 * np.exp(-((gx - 256.0) / 88.0) ** 2 - ((gy - 120.0) / 36.0) ** 2)   # calm matte-satin forehead (zero sun blowout!)
+    rough -= 0.08 * np.exp(-((gx - 256.0) / 46.0) ** 2 - ((gy - 289.2) / 16.0) ** 2)   # natural weathered satin lips (zero shiny lipstick glare!)
     # Moist tear-line / waterline & caruncle sheen around both eyelid openings (adds live ocular rim highlight!)
     rough -= 0.30 * np.exp(-((gx - 178.0) / 26.0) ** 2 - ((gy - 148.0) / 11.0) ** 2)
     rough -= 0.30 * np.exp(-((gx - 334.0) / 26.0) ** 2 - ((gy - 148.0) / 11.0) ** 2)
@@ -811,12 +925,22 @@ def run_compose(argv):
         np.exp(-(((gx - 234.6) / 7.8) ** 2 + ((gy - 227.0) / 5.8) ** 2) ** 1.3),
         np.exp(-(((gx - 277.4) / 7.8) ** 2 + ((gy - 227.0) / 5.8) ** 2) ** 1.3),
     ).astype(np.float32)
+    # Clean horizontal lip-closing seam AO (gives firm, crisp, defined mouth line without Cycles normal noise!)
+    lip_seam_ao = np.exp(-(((gx - 256.0) / 44.0) ** 2 + ((gy - 289.2) / 3.8) ** 2) ** 1.3).astype(np.float32)
     rough = np.maximum(rough, 0.94 * nos_cav_orm)
     # Backhead & neck rim matte (0.86)
     rough[:, 512:] = 0.86
     rough[int(0.86 * oh):, :] = 0.86
+    # Downsample geometric crease cavity map to ORM resolution (512x512 left half) for crisp sunlit wrinkle & nasolabial AO!
+    cav_orm = np.zeros((oh, ow), dtype=np.float32)
+    cav_orm[:, :512] = np.asarray(
+        Image.fromarray(np.clip(np.round(crease_cav * 255.0), 0, 255).astype(np.uint8)).resize((512, oh), Image.BILINEAR),
+        dtype=np.float32,
+    ) / 255.0
+    cav_ao_str = float(np.clip(0.34 * wrinkle_age, 0.0, 0.46))
     orm = np.zeros((oh, ow, 3), dtype=np.uint8)
-    orm[..., 0] = np.clip(np.round(255.0 * (1.0 - 0.90 * nos_cav_orm)), 12, 255).astype(np.uint8)
+    ao_val = (1.0 - 0.90 * nos_cav_orm) * (1.0 - cav_ao_str * cav_orm) * (1.0 - 0.30 * lip_seam_ao)
+    orm[..., 0] = np.clip(np.round(255.0 * ao_val), 12, 255).astype(np.uint8)
     orm[..., 1] = np.clip(np.round(np.clip(rough, 0.22, 0.95) * 255.0), 0, 255).astype(np.uint8)
     Image.fromarray(orm).save(os.path.join(out_dir, 'skin_orm.png'))
 

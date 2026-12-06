@@ -60,10 +60,12 @@ def main():
     wrinkle_age = str(opt('--wrinkle-age', '1.0'))
     beard_style = str(opt('--beard-style', 'auto'))
     eye_style = str(opt('--eye-style', 'auto'))
-    instance_id = (opt('--instance', 'PC_HERO') or 'PC_HERO').strip().upper()
+    head_scale = str(opt('--head-scale', '1.16'))
+    instance_raw = (opt('--instance', 'PC_HERO') or 'PC_HERO').strip().upper()
+    instance_ids = [s.strip().upper() for s in instance_raw.split(',') if s.strip()] or ['PC_HERO']
     slug = (opt('--slug', '') or '').strip().lower()
     if not slug:
-        slug = 'hero' if instance_id == 'PC_HERO' else instance_id.lower()
+        slug = 'hero' if instance_ids[0] == 'PC_HERO' else instance_ids[0].lower()
     mat_folder = 'head' if slug == 'hero' else f'head_{slug}'
     mat_prefix = f'OWN_{slug.upper()}_HEAD'
     body_tex = opt('--body-tex', '')
@@ -78,7 +80,8 @@ def main():
     wrinkle_flags = ['--wrinkle-age', wrinkle_age] if float(wrinkle_age) != 1.0 else []
     eye_flags = ['--eye-style', eye_style] if eye_style != 'auto' else []
     beard_flags = ['--beard-style', beard_style] if beard_style != 'auto' else []
-    id_flags = ['--instance', instance_id, '--slug', slug]
+    scale_flags = ['--head-scale', head_scale] if float(head_scale) != 1.16 else []
+    id_flags = ['--instance', ','.join(instance_ids), '--slug', slug, *scale_flags]
 
     # 0. Auto-convert Tripo 3.5 model.glb -> raw.npz when raw.npz is not yet present
     for d in (full_dir, bald_dir):
@@ -169,7 +172,7 @@ def main():
         os.path.join(bake_dir, 'eye.png'),
         os.path.join(bake_dir, 'skin_game.png'),
         eye_dir,
-        '--share', '1.12',
+        '--share', '0.90',
         '--depth',
     ])
     _run([
@@ -185,7 +188,7 @@ def main():
     eye_orm_p = os.path.join(eye_dir, 'eye_orm.png')
     eorm = np.asarray(Image.open(eye_orm_p).convert('RGB')).copy()
     cornea_dome = eorm[..., 2] > 4
-    eorm[cornea_dome, 1] = np.minimum(eorm[cornea_dome, 1], 7)   # 7/255 = 0.027 wet cornea mirror catchlight!
+    eorm[cornea_dome, 1] = np.minimum(eorm[cornea_dome, 1], 14)  # 14/255 = 0.055 crisp wet cornea catchlight without blue sky washout!
     Image.fromarray(eorm).save(eye_orm_p)
 
     eye_tmp = os.path.join(content_root, 'materials', 'eye-tmp')
@@ -199,7 +202,7 @@ def main():
     prof = json.load(open(face_json_p))
     prof.setdefault('eyes', {})['lid_shade'] = {
         'about': "The lids' shade over the balls for the eye shader (reports/content/2026-11-hero-head/eye-shader.md).",
-        'part': 'face', 'upper_cm': 0.42, 'lower_cm': 0.12, 'upper_edge': 0.14, 'lower_edge': 0.65,
+        'part': 'face', 'upper_cm': 0.44, 'lower_cm': 0.10, 'upper_edge': 0.18, 'lower_edge': 0.78,
     }
     json.dump(prof, open(face_json_p, 'w'), indent=2, ensure_ascii=False)
 
@@ -242,10 +245,11 @@ def main():
     json.dump(m, open(mp, 'w'), indent=2)
     cp = os.path.join(content_root, 'characters', 'characters.json')
     c = json.load(open(cp))
-    c[instance_id]['groom'] = f'{slug}/head.groom'
+    for iid in instance_ids:
+        c[iid]['groom'] = f'{slug}/head.groom'
     json.dump(c, open(cp, 'w'), indent=2)
 
-    print(f'BUILD_ICT_HEAD DONE ({instance_id} -> {slug}) -> {content_root}', flush=True)
+    print(f'BUILD_ICT_HEAD DONE ({",".join(instance_ids)} -> {slug}) -> {content_root}', flush=True)
 
 
 if __name__ == '__main__':

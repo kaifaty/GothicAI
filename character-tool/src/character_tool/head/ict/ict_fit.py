@@ -534,8 +534,19 @@ def main():
     d_fb, nn_fb = tree_b.query(Vf_k)
     # Signed protrusion of full outside bald (> 0.18 cm = 1.8 mm means hair or thick beard!)
     signed_fb = ((Vf_k - Vb_k[nn_fb]) * Nb_k[nn_fb]).sum(1)
-    # Bare face on full: forward-facing, close to bald (<= 2.2 mm protrusion), above collar
-    bare_f_mask = (signed_fb < 0.22) & (Vf_k[:, 2] > ict_eye_mid[2] - 7.5) & (Vf_k[:, 1] > lmf[8, 1] - 4.0)
+    # Bare face on full: forward-facing, tight to bald (<= 1.4 mm protrusion so temple hair edge NEVER pulls skin!)
+    # Exception: central bare nose (bridge + tip + alae) allows up to 4.5 mm protrusion so Tripo FULL's exact
+    # aquiline nose length/hump is NEVER discarded as "hair" if Tripo BALD sculpted a slightly shorter nose!
+    in_nose_f = (
+        (np.abs(Vf_k[:, 0] - ict_eye_mid[0]) < 2.8)
+        & (Vf_k[:, 1] > lmf[33, 1] - 0.15) & (Vf_k[:, 1] < ict_eye_mid[1] + 0.8)
+        & (Vf_k[:, 2] > ict_eye_mid[2] - 1.5)
+    )
+    bare_f_mask = (
+        ((signed_fb < 0.14) | (in_nose_f & (signed_fb < 0.45)))
+        & (Vf_k[:, 2] > ict_eye_mid[2] - 7.5)
+        & (Vf_k[:, 1] > lmf[8, 1] - 4.0)
+    )
     Vf_bare = Vf_k[bare_f_mask]
     Nf_bare = Nf_k[bare_f_mask]
     Vb = Vb_k
@@ -575,12 +586,13 @@ def main():
         # Blend frontal (X, Y) strongly (85%) toward original Concept A while keeping Tripo 3.5's 3D depth Z!
         lm_target_base[:, :2] = 0.85 * c68_cm[lm_sel_base] + 0.15 * lm_target_base[:, :2]
 
-        # Also lock 4 lower jaw/gonion width anchors (4, 6, 10, 12 — strictly away from ear tragus!) to Concept A!
-        jaw_sel = [4, 6, 10, 12]
+        # Also lock 6 lower jaw/gonion width anchors (4, 5, 6, 10, 11, 12 — continuous smooth jaw arc strictly
+        # away from ear tragus!) to Concept A so Tripo BALD never collapses a broad square jaw into a narrow V-chin!
+        jaw_sel = [4, 5, 6, 10, 11, 12]
         jaw_tgt = lmb[jaw_sel].copy()
         jaw_tgt[:, :2] = 0.85 * c68_cm[jaw_sel] + 0.15 * jaw_tgt[:, :2]
         lm_sel = np.array(lm_sel_base + jaw_sel, dtype=np.int32)
-        lm_w = np.array(lm_w_base + [2.0] * len(jaw_sel), dtype=np.float64)
+        lm_w = np.array(lm_w_base + [2.2] * len(jaw_sel), dtype=np.float64)
         lm_target = np.vstack([lm_target_base, jaw_tgt])
     else:
         lm_sel = np.array(lm_sel_base, dtype=np.int32)
@@ -667,16 +679,20 @@ def main():
     # Smooth rest-Laplacian preservation (preserves ICT's clean ear/lip/lid differential geometry!)
     L_rest = L @ V_skin
 
-    # Eye-opening mask on skin (verts within 1.50 cm of eye centers stay smooth & sealed around eyeball — zero socket gap!)
+    # Tight eyelid-margin mask strictly around the eye aperture slit (0.52 cm keeps ALL upper/lower lash-line
+    # margin vertices like 1575 protected from noisy Tripo lashes WITHOUT freezing the brow ridge or under-eye bags!)
     eye_l_c = V_pca[ict_io.PARTS['eye_l'][0]:ict_io.PARTS['eye_l'][1]].mean(0)
     eye_r_c = V_pca[ict_io.PARTS['eye_r'][0]:ict_io.PARTS['eye_r'][1]].mean(0)
+    slit_l = V_pca[lm_idx_all[42:48]].mean(0)
+    slit_r = V_pca[lm_idx_all[36:42]].mean(0)
     in_eye_open = (
-        (np.linalg.norm(V_skin - eye_l_c, axis=1) < 1.50)
-        | (np.linalg.norm(V_skin - eye_r_c, axis=1) < 1.50)
+        ((np.abs(V_skin[:, 0] - slit_l[0]) < 1.35) & (np.abs(V_skin[:, 1] - slit_l[1]) < 0.52) & (V_skin[:, 2] > eye_l_c[2] + 0.15))
+        | ((np.abs(V_skin[:, 0] - slit_r[0]) < 1.35) & (np.abs(V_skin[:, 1] - slit_r[1]) < 0.52) & (V_skin[:, 2] > eye_r_c[2] + 0.15))
     )
-    # Lip seam guard: keep inner mouth slit clean by lowering blind surface weight right between lips
+    # Lip seam guard: protect ONLY the tight 4.4 mm inner mouth slit so NRICP still fits the character's
+    # exact Concept upper/lower lip thickness & vermilion ridge instead of keeping generic puffy ICT lips!
     lip_c = 0.5 * (lmf[51] + lmf[57])
-    in_lip_slit = (np.abs(V_skin[:, 0] - lip_c[0]) < 2.8) & (np.abs(V_skin[:, 1] - lip_c[1]) < 0.45) & (V_skin[:, 2] > lip_c[2] - 1.5)
+    in_lip_slit = (np.abs(V_skin[:, 0] - lip_c[0]) < 2.6) & (np.abs(V_skin[:, 1] - lip_c[1]) < 0.22) & (V_skin[:, 2] > lip_c[2] - 1.5)
     # Inner nostril cavity guard: Tripo 3.5 is watertight (no deep nostril cavities), so ICT's internal
     # nasal-cavity lining vertices MUST NOT be pulled outward onto the outer nose wings (prevents self-intersection!).
     Vn0_skin = ict_io.compute_vertex_normals(V0[:skin_end], tris_skin)
@@ -694,14 +710,20 @@ def main():
     # Dense vertex-level hair/beard classification relative to bald
     # On face bare skin (nose, cheeks, forehead, brows, chin front if shaved, upper/lower lip outer): use Tripo full!
     # On scalp/backhead/ears/heavy beard: use aligned Tripo bald!
+    # Coarse-to-fine 6-stage NRICP: stages 1-4 lock global/regional anatomy with L_rest = L @ V_pca;
+    # stages 5-6 progressively relax L_rest toward current geometry and drop alpha to 0.38 so Tripo 3.5's
+    # true sculpted nose bridge/hump, narrow alar wings, brow ridge, cheekbones, nasolabial folds & chin cleft
+    # transfer crisply onto ICT's ~9,000-vertex face mesh instead of melting back into generic ICT PCA!
     sched = [
-        (35.0, 2.5, 3.0),
-        (16.0, 1.8, 1.6),
-        (7.5,  1.2, 0.7),
-        (3.8,  0.8, 0.22),
-        (2.2,  0.5, 0.0),
+        (35.0, 2.5, 3.0,  0.00, 1.0),
+        (16.0, 1.8, 1.6,  0.00, 1.0),
+        (7.5,  1.2, 0.7,  0.00, 1.0),
+        (3.8,  0.8, 0.22, 0.00, 1.0),
+        (1.4,  0.55, 0.0, 0.45, 1.3),
+        (0.38, 0.42, 0.0, 0.75, 1.8),
     ]
-    for stage_i, (alpha, d_max, lm_mult) in enumerate(sched):
+    for stage_i, (alpha, d_max, lm_mult, relax_rest, face_boost) in enumerate(sched):
+        L_stage_rest = (1.0 - relax_rest) * L_rest + relax_rest * (L @ V_skin) if relax_rest > 0.0 else L_rest
         for _ in range(3):
             Vn = ict_io.compute_vertex_normals(V_skin, tris_skin)
             df, idf = tree_f_bare.query(V_skin)
@@ -709,75 +731,114 @@ def main():
             nf_agree = (Vn * Nf_bare[idf]).sum(1)
             nb_agree = (Vn * Nb[idb]).sum(1)
 
-            # Face bare skin -> Tripo full; ears, backhead, scalp, mustache/beard -> Tripo bald
-            # Smoothly transition to bald in mustache/beard (below nose base lmf[33]) where full stands out > 1 mm
-            in_beard = (V_skin[:, 1] < lmf[33, 1] + 0.15) & (V_skin[:, 2] > ict_eye_mid[2] - 4.5)
+            # Face bare skin -> Tripo full; ears, backhead, scalp, outer temples, mustache/beard -> Tripo bald.
+            # Keep bare cheeks & nasolabial folds outside the central mustache/chin-beard locked strictly onto
+            # Tripo FULL (which carries Concept's crisp sculpted nasolabial folds & cheek overhang!), while
+            # smoothly fading into bald wherever Tripo FULL protrudes with mustache/beard hair!
+            lip_hw_cm = float(0.5 * abs(lmf[54, 0] - lmf[48, 0]))
+            in_beard = (
+                (V_skin[:, 1] < lmf[33, 1] + 0.15)
+                & (V_skin[:, 2] > ict_eye_mid[2] - 4.5)
+                & ((np.abs(V_skin[:, 0] - lip_c[0]) < lip_hw_cm + 0.85) | (V_skin[:, 1] < lmf[57, 1] - 0.8))
+            )
+            in_nose_v = (
+                (np.abs(V_skin[:, 0] - ict_eye_mid[0]) < 2.6)
+                & (V_skin[:, 1] > lmf[33, 1] - 0.05) & (V_skin[:, 1] < ict_eye_mid[1] + 0.6)
+                & (V_skin[:, 2] > ict_eye_mid[2] - 1.2)
+            )
+            temple_fade = np.clip((6.2 - np.abs(V_skin[:, 0])) / 1.4, 0.0, 1.0)
             # Soft blend weight t_full in [0, 1] avoids any hard 1-mm step at the hairline or mustache border!
             full_valid = (~ict_back) & (~ict_ear) & (df < d_max) & (nf_agree > 0.35)
-            t_full = np.where(full_valid, np.clip((0.28 - (df - db)) / 0.20, 0.0, 1.0), 0.0)
-            t_full = np.where(in_beard, np.clip((0.06 - (df - db)) / 0.12, 0.0, 1.0) * full_valid, t_full)
+            t_full = np.where(full_valid, np.clip((0.20 - (df - db)) / 0.18, 0.0, 1.0) * temple_fade, 0.0)
+            t_full = np.where(in_nose_v & full_valid, 1.0, t_full)
+            t_full = np.where(in_beard, np.clip((0.06 - (df - db)) / 0.12, 0.0, 1.0) * full_valid * temple_fade, t_full)
 
             tgt = t_full[:, None] * Vf_bare[idf] + (1.0 - t_full[:, None]) * Vb[idb]
             dist = t_full * df + (1.0 - t_full) * db
             nag = t_full * nf_agree + (1.0 - t_full) * nb_agree
 
-            w_data = np.where((dist < d_max) & (nag > 0.30) & (~below_collar), 1.0, 0.0)
+            w_face_mul = np.where((~ict_back) & (~ict_ear), face_boost, 1.0)
+            w_data = np.where((dist < d_max) & (nag > 0.30) & (~below_collar), w_face_mul, 0.0)
             # Stronger ear detail lock in final stages so ICT's 500-quad ear captures Tripo 3.5's exact helix/lobe!
             w_data = np.where(ict_ear & (db < d_max) & (nb_agree > 0.15), 1.8, w_data)
-            w_data = np.where(in_eye_open | in_lip_slit, 0.08, w_data)
+            w_data = np.where(in_eye_open | in_lip_slit, 0.14, w_data)
             w_data = np.where(in_nostril_cavity, 0.0, w_data)
             # Weakly anchor below-collar shoulders to PCA rest so neck stays cleanly shaped
             w_rest = np.where(below_collar, 0.6, 0.0)
 
             w_lm_v = np.zeros(skin_end, dtype=np.float64)
             tgt_lm = np.zeros_like(V_skin)
-            # Release coarse jaw silhouette anchors after stage 2 so single jaw vertices never spike out of the mesh!
+            # Decay jaw silhouette anchors smoothly through stage 4 (instead of dropping at stage 2) so Concept A's
+            # true broad square lower jaw & gonion width stay locked instead of shrinking -1.6 cm into Tripo BALD!
             stage_lm_w = lm_w.copy()
-            if stage_i >= 2 and len(stage_lm_w) > len(lm_w_base):
-                stage_lm_w[len(lm_w_base):] = 0.0
+            if len(stage_lm_w) > len(lm_w_base):
+                jaw_decay = [1.0, 0.85, 0.65, 0.45, 0.25, 0.15][min(stage_i, 5)]
+                stage_lm_w[len(lm_w_base):] *= jaw_decay
             w_lm_v[lm_idx] = stage_lm_w * lm_mult
+            # Keep eye-contour (36..47), lip-contour (48..67), and gentle lower-jaw contour anchors active through
+            # final stages 5-6 so eyelid/lip contours & broad square jawline stay locked to Concept A!
+            if lm_mult == 0.0:
+                is_eye_lm = (lm_sel >= 36) & (lm_sel <= 47)
+                is_lip_lm = (lm_sel >= 48) & (lm_sel <= 67)
+                is_jaw_lm = np.isin(lm_sel, [4, 5, 6, 8, 10, 11, 12])
+                w_lm_v[lm_idx[is_eye_lm]] = stage_lm_w[is_eye_lm] * 0.22
+                w_lm_v[lm_idx[is_lip_lm]] = stage_lm_w[is_lip_lm] * 0.35
+                w_lm_v[lm_idx[is_jaw_lm]] = stage_lm_w[is_jaw_lm] * 0.45
             tgt_lm[lm_idx] = lm_target
 
-            # Solve (alpha * L^T L + diag(w_data + w_lm_v + w_rest)) V = alpha * L^T L_rest + w_data*tgt + w_lm*tgt_lm + w_rest*V_pca
+            # Solve (alpha * L^T L + diag(w_data + w_lm_v + w_rest)) V = alpha * L^T L_stage_rest + w_data*tgt + w_lm*tgt_lm + w_rest*V_pca
             A_sp = alpha * LTL + sparse.diags(w_data + w_lm_v + w_rest)
-            rhs_sp = alpha * (L.T @ L_rest) + w_data[:, None] * tgt + w_lm_v[:, None] * tgt_lm + w_rest[:, None] * V_pca[:skin_end]
+            rhs_sp = alpha * (L.T @ L_stage_rest) + w_data[:, None] * tgt + w_lm_v[:, None] * tgt_lm + w_rest[:, None] * V_pca[:skin_end]
             V_skin = np.column_stack([spsolve(A_sp, rhs_sp[:, c]) for c in range(3)])
 
         lm_e = np.linalg.norm(V_skin[lm_idx] - lm_target, axis=1) * 10.0
         face_d = np.minimum(tree_f_bare.query(V_skin[:face_end])[0],
                             tree_b.query(V_skin[:face_end])[0]) * 10.0
-        print(f'Pass 2 stage {stage_i+1} (alpha={alpha:4.1f}): face med={np.median(face_d):.2f} mm, p95={np.percentile(face_d,95):.2f} mm, lm med={np.median(lm_e):.2f} mm', flush=True)
+        print(f'Pass 2 stage {stage_i+1} (alpha={alpha:4.2f}): face med={np.median(face_d):.2f} mm, p95={np.percentile(face_d,95):.2f} mm, lm med={np.median(lm_e):.2f} mm', flush=True)
 
-    # Smooth eyelid margins on M_Face: NRICP pulls 2 sparse MediaPipe landmark vertices on each upper/lower
-    # lid while neighbors follow loosely, which can leave a subtle "wavy" rim on the lower eyelid.
-    # Run 4 iterations of differential Laplacian smoothing strictly on eyelid rim vertices (preserving the
-    # inner/outer eye corners and overall shape while guaranteeing a silky-smooth C2 anatomical lid arc!).
-    eye_rim_l = (np.linalg.norm(V_skin - eye_l_c, axis=1) < 1.65) & (V_skin[:, 2] > eye_l_c[2] + 0.15)
-    eye_rim_r = (np.linalg.norm(V_skin - eye_r_c, axis=1) < 1.65) & (V_skin[:, 2] > eye_r_c[2] + 0.15)
+    # Smooth ONLY the tight lash-line rim centered on the ACTUAL fitted eye slits (V_skin, 0.62 cm vertically),
+    # pinning ONLY the 4 canthal corners (36, 39, 42, 45) so ALL upper/lower margin vertices stay 100% silky-smooth!
+    slit_l_fit = V_skin[lm_idx_all[42:48]].mean(0)
+    slit_r_fit = V_skin[lm_idx_all[36:42]].mean(0)
+    eye_rim_l = (np.abs(V_skin[:, 0] - slit_l_fit[0]) < 1.45) & (np.abs(V_skin[:, 1] - slit_l_fit[1]) < 0.62) & (V_skin[:, 2] > eye_l_c[2] + 0.15)
+    eye_rim_r = (np.abs(V_skin[:, 0] - slit_r_fit[0]) < 1.45) & (np.abs(V_skin[:, 1] - slit_r_fit[1]) < 0.62) & (V_skin[:, 2] > eye_r_c[2] + 0.15)
     eye_rim = eye_rim_l | eye_rim_r
-    # Keep inner/outer eye corners (36, 39, 42, 45) anchored!
     eye_rim[lm_idx_all[[36, 39, 42, 45]]] = False
-    # Differential smoothing: smooth the displacement (V_skin - V_pca) so ICT's clean anatomical lid curve
-    # is preserved without shrinking the lid inward!
     disp_lid = (V_skin - V_pca[:skin_end]).copy()
-    for _ in range(5):
-        # Uniform neighbor average via graph Laplacian: L @ x = x - avg(neighbors) -> avg = x - L @ x
+    for _ in range(3):
         avg_d = disp_lid - (L @ disp_lid)
-        disp_lid[eye_rim] = 0.45 * disp_lid[eye_rim] + 0.55 * avg_d[eye_rim]
+        disp_lid[eye_rim] = 0.55 * disp_lid[eye_rim] + 0.45 * avg_d[eye_rim]
     V_skin[eye_rim] = V_pca[:skin_end][eye_rim] + disp_lid[eye_rim]
 
-    # Differential Laplacian spike guard: relax any isolated single-vertex NRICP spike > 0.8 mm
-    # (e.g. jaw/nostril landmark pinches) while keeping 100% of macro Concept likeness & Tripo 3D detail!
+    # Differential Laplacian spike guard: relax ONLY true isolated single-vertex spikes > 1.6 mm
+    # (preserving real sharp aquiline nose wings, nasolabial creases, and deep chin clefts!)
     disp_all = (V_skin - V_pca[:skin_end]).copy()
-    for _ in range(5):
+    for _ in range(4):
         lap_d = L @ disp_all
         mag = np.linalg.norm(lap_d, axis=1)
-        spike = (mag > 0.08) & (~ict_ear) & (~below_collar)
+        spike = (mag > 0.16) & (~ict_ear) & (~below_collar)
         if not spike.any():
             break
         avg_d = disp_all - lap_d
-        disp_all[spike] = 0.20 * disp_all[spike] + 0.80 * avg_d[spike]
+        disp_all[spike] = 0.25 * disp_all[spike] + 0.75 * avg_d[spike]
     V_skin = V_pca[:skin_end] + disp_all
+
+    # Anatomical cranial vault & temporal fullness guard:
+    # Some Tripo BALD reconstructions pinch the bare parietal/temple skull vault narrower than natural male
+    # anatomy (< 15.3 cm parietal width -> narrow cone-head above the cheekbones in front view!). Smoothly
+    # restore upper cranial vault width to >= 15.45 cm (max +4.5% lateral, fading smoothly to 0 below eyes!).
+    eye_y_v = float(V_skin[lm_idx_all[36:48], 1].mean())
+    par_mask = (V_skin[:, 1] > eye_y_v + 2.5) & (V_skin[:, 1] < eye_y_v + 7.5)
+    if par_mask.any():
+        par_w_cm = float(V_skin[par_mask, 0].max() - V_skin[par_mask, 0].min())
+        if par_w_cm < 15.35:
+            cx_v = float(np.median(V_skin[:, 0]))
+            scale_x = min(15.45 / max(par_w_cm, 12.0), 1.048)
+            w_up = np.clip((V_skin[:, 1] - (eye_y_v + 0.5)) / 3.5, 0.0, 1.0)
+            # Keep ears untouched laterally while smoothly broadening upper temples & parietal vault
+            w_vault = w_up * (~ict_ear).astype(np.float64)
+            V_skin[:, 0] = cx_v + (V_skin[:, 0] - cx_v) * (1.0 + (scale_x - 1.0) * w_vault)
+            print(f'Cranial vault width guard: parietal {par_w_cm:.2f} -> {par_w_cm*scale_x:.2f} cm (x{scale_x:.3f})', flush=True)
 
     # 6. Propagate smooth non-rigid delta (V_skin - V_pca[:skin_end]) cleanly to ALL interior parts (26,719 verts!)
     V_fitted = V_pca.copy()
@@ -809,7 +870,16 @@ def main():
                         lip_u_fit[1] - 0.12, lip_u_fit[2] - 0.55], dtype=np.float64)
     V_fitted[g_a:t_b] = (oral_raw - inc_raw) * s_or + inc_tgt
 
-    # Eyeballs: STRICTLY RIGID SPHERES seated tightly against the inner eyelid margins (ZERO dark socket gap!)
+    # Eyeballs: STRICTLY RIGID, BILATERALLY IDENTICAL-DIAMETER SPHERES seated tightly against inner eyelid margins!
+    # Using one shared mean eye scale prevents 5-6% L/R eyeball size asymmetry from noisy lid landmarks.
+    eye_scales = []
+    for lm_slice in (slice(42, 48), slice(36, 42)):
+        lid_pca = V_pca[lm_idx_all[lm_slice]]
+        lid_fit = V_fitted[lm_idx_all[lm_slice]]
+        eye_scales.append(
+            np.linalg.norm(lid_fit[3] - lid_fit[0]) / max(np.linalg.norm(lid_pca[3] - lid_pca[0]), 1e-6)
+        )
+    scale_e_sym = float(np.clip(0.5 * (eye_scales[0] + eye_scales[1]), 0.90, 1.10))
     for pname, lm_slice in (('eye_l', slice(42, 48)), ('eye_r', slice(36, 42))):
         a, b = ict_io.PARTS[pname]
         ep0 = V_pca[a:b]
@@ -817,11 +887,7 @@ def main():
         lid_pca = V_pca[lm_idx_all[lm_slice]]
         lid_fit = V_fitted[lm_idx_all[lm_slice]]
         c_shift = lid_fit.mean(0) - lid_pca.mean(0)
-        scale_e = float(np.clip(
-            np.linalg.norm(lid_fit[3] - lid_fit[0]) / max(np.linalg.norm(lid_pca[3] - lid_pca[0]), 1e-6),
-            0.90, 1.10,
-        ))
-        V_fitted[a:b] = (ep0 - c0) * scale_e + (c0 + c_shift)
+        V_fitted[a:b] = (ep0 - c0) * scale_e_sym + (c0 + c_shift)
 
     # 7. Pass 3: Mark-Free 52 ARKit Blendshapes via Sumner-Popovic Deformation Transfer!
     print('Pass 3: Transferring all 52 MIT ARKit blendshapes via Sumner-Popovic Deformation Transfer...', flush=True)

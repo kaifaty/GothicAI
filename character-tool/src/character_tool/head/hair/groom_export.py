@@ -107,7 +107,10 @@ if BEARD:
     ok = rooted(bp); bp, br, bt, bk = bp[ok], br[ok], bt[ok], bk[ok]; cut_off += int((~ok).sum())
     dense.append((bp, br))
     for sel, k, gk in ((bk != 5, 8, 3), (bk == 5, 3, 4)):
-        i = np.nonzero(sel)[0]; rng.shuffle(i); groups.append((resample(bp[i], k), br[i], bt[i]))
+        i = np.nonzero(sel)[0]
+        if len(i) == 0:
+            continue
+        rng.shuffle(i); groups.append((resample(bp[i], k), br[i], bt[i]))
         group_stiff.append(None); group_kinds.append(gk)
 
 # ---- the density of hair and the head in a grid (metres, the human's frame)
