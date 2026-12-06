@@ -42,7 +42,7 @@ def test_intent_targets_must_be_around():
     assert intent is not None and intent.target == "PC_THIEF"
 
     intent, reason = executor.check_intent(Intent("flee", target="ORC_WARRIOR"), SNAP)
-    assert intent is None and "ORC_WARRIOR" in reason and "PC_THIEF (Диего, 6 м)" in reason
+    assert intent is None and "ORC_WARRIOR" in reason and "PC_THIEF (Диего, 6 m)" in reason
 
 
 def test_fight_reason_is_checked_after_target_normalisation():
@@ -192,7 +192,7 @@ async def test_follow_intent_moves_the_body_after_the_line_and_is_remembered():
     again = FakeBackend("Идём.", delay=0)
     await _turn(again, FakeGame(), store, "Ну что?")
     situation = again.calls[0][1][-2].content
-    assert "Твоё намерение: цель — идти за героем" in situation
+    assert "Your intent: You want to follow the hero" in situation
 
 
 async def test_the_same_intent_twice_is_not_carried_out_twice():
