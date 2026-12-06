@@ -1538,6 +1538,28 @@ void checkClusterPages() {
     require(installed,"streaming feedback must always include at least one dependency-ready page");
     }
 
+  // Adversarial malformed page rejection: vertexBitStride smaller than component widths
+  // or vertexWordOffset at end of page must be rejected by both validate() and decodeCluster().
+  {
+    auto badAsset = asset;
+    const auto& ph0 = badAsset.pages[0];
+    ClusterPages::InPageHeader hdr0 {};
+    std::memcpy(&hdr0, badAsset.pageBlob.data() + ph0.blobOffset, sizeof(hdr0));
+    const size_t clOff = size_t(ph0.blobOffset) + size_t(hdr0.clusterTableWordOffset) * 4u;
+    ClusterPages::InPageCluster cl0 {};
+    std::memcpy(&cl0, badAsset.pageBlob.data() + clOff, sizeof(cl0));
+    cl0.bitCounts = (cl0.bitCounts & ~0x1Fu) | 31u; // posBitsX = 31
+    cl0.colorBitsAndStride &= ~(0xFFu << 16u);      // vertexBitStride = 0
+    cl0.dataOffsets = (cl0.dataOffsets & ~0xFFFFu) | ((ph0.byteSize / 4u) & 0xFFFFu);
+    std::memcpy(badAsset.pageBlob.data() + clOff, &cl0, sizeof(cl0));
+    require(!ClusterPages::validate(badAsset),
+            "validate() must reject cluster whose component bit widths exceed vertexBitStride");
+    ClusterPages::DecodedCluster dc;
+    std::span<const uint8_t> badPage(badAsset.pageBlob.data() + ph0.blobOffset, ph0.byteSize);
+    require(!ClusterPages::decodeCluster(badPage, 0u, dc),
+            "decodeCluster() must reject cluster whose component bit widths exceed vertexBitStride");
+  }
+
   std::cout << "cluster-pages: digest=0x" << std::hex << digest1 << std::dec
             << " pages=" << asset.pages.size() << " (root=" << asset.rootPageCount << ")"
             << " bvhNodes=" << asset.bvhNodes.size()

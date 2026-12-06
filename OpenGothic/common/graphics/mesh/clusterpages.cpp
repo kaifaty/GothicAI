@@ -120,11 +120,50 @@ uint32_t readBits(std::span<const uint32_t> words, uint32_t baseWord, uint32_t b
     return 0u;
   const uint32_t wordIdx = baseWord + (bitOffset >> 5u);
   const uint32_t shift   = bitOffset & 31u;
+  if(wordIdx >= words.size())
+    return 0u;
   uint32_t val = words[wordIdx] >> shift;
-  if(shift + bitCount > 32u)
+  if(shift + bitCount > 32u) {
+    if(wordIdx + 1u >= words.size())
+      return 0u;
     val |= (words[wordIdx + 1u] << (32u - shift));
+    }
   const uint32_t mask = bitCount >= 32u ? 0xFFFFFFFFu : ((1u << bitCount) - 1u);
   return val & mask;
+  }
+
+bool validInPageCluster(const InPageCluster& cl, uint32_t groupCount, uint32_t totalWords) {
+  const uint32_t vCount = cl.vertexCount();
+  const uint32_t tCount = cl.triangleCount();
+  if(vCount == 0u || vCount > ClusterLod::MaxVertices || tCount == 0u || tCount > ClusterLod::MaxTriangles)
+    return false;
+  const uint32_t lRef = cl.localRefined();
+  const uint32_t lPar = cl.localParent();
+  if(lPar >= groupCount || (lRef != NoLocalGroup && lRef >= groupCount))
+    return false;
+  const uint32_t pbX = cl.posBitsX(), pbY = cl.posBitsY(), pbZ = cl.posBitsZ();
+  const uint32_t ubU = cl.uvBitsU(),  ubV = cl.uvBitsV();
+  const uint32_t cbR = cl.colorBitsR(), cbG = cl.colorBitsG(), cbB = cl.colorBitsB(), cbA = cl.colorBitsA();
+  if(cbR > 8u || cbG > 8u || cbB > 8u || cbA > 8u)
+    return false;
+  const uint32_t expectedStride = pbX + pbY + pbZ + (OctBits * 2u) + ubU + ubV + cbR + cbG + cbB + cbA;
+  const uint32_t vStride = cl.vertexBitStride();
+  if(vStride < expectedStride)
+    return false;
+  const uint32_t idxDeltaBits = cl.indexDeltaBits();
+  if(idxDeltaBits == 0u || idxDeltaBits > 6u)
+    return false;
+  if(!std::isfinite(cl.uvStep) || !(cl.uvStep >= 0.f))
+    return false;
+  const uint32_t triBitStride = 6u + idxDeltaBits * 2u;
+  const uint32_t vWordOff = cl.vertexWordOffset();
+  const uint32_t iWordOff = cl.indexWordOffset();
+  const uint32_t vWordsNeeded = (vCount * vStride + 31u) / 32u;
+  const uint32_t iWordsNeeded = (tCount * triBitStride + 31u) / 32u;
+  if(vWordOff > totalWords || vWordsNeeded > totalWords - vWordOff ||
+     iWordOff > totalWords || iWordsNeeded > totalWords - iWordOff)
+    return false;
+  return true;
   }
 
 ClusterLod::Sphere mergeSpheres(const ClusterLod::Sphere& a, const ClusterLod::Sphere& b) {
@@ -1038,6 +1077,23 @@ bool validate(const Asset& asset) {
        hdr.clusterIdsWordOffset > words ||
        size_t(hdr.clusterIdsWordOffset) + size_t(hdr.clusterCount) > words)
       return false;
+    const uint8_t* pagePtr = asset.pageBlob.data() + ph.blobOffset;
+    for(uint32_t g = 0; g < hdr.groupCount; ++g) {
+      InPageGroup ig {};
+      std::memcpy(&ig, pagePtr + size_t(hdr.groupTableWordOffset) * 4u + size_t(g) * sizeof(ig), sizeof(ig));
+      if(ig.globalGroupIndex >= asset.groups.size())
+        return false;
+      }
+    for(uint32_t ci = 0; ci < hdr.clusterCount; ++ci) {
+      InPageCluster cl {};
+      std::memcpy(&cl, pagePtr + size_t(hdr.clusterTableWordOffset) * 4u + size_t(ci) * sizeof(cl), sizeof(cl));
+      if(!validInPageCluster(cl, hdr.groupCount, words))
+        return false;
+      uint32_t globalIdx = 0;
+      std::memcpy(&globalIdx, pagePtr + size_t(hdr.clusterIdsWordOffset + ci) * 4u, 4u);
+      if(globalIdx >= asset.clusterCount)
+        return false;
+      }
     totalClusters += ph.clusterCount;
     }
   if(totalClusters != asset.clusterCount)
@@ -1082,14 +1138,13 @@ bool decodeCluster(std::span<const uint8_t> pageBytes, uint32_t localClusterInde
   uint32_t globalIdx = 0;
   std::memcpy(&globalIdx, pageBytes.data() + size_t(hdr.clusterIdsWordOffset + localClusterIndex) * 4u, 4u);
 
+  if(!validInPageCluster(cl, hdr.groupCount, totalWords))
+    return false;
+
   const uint32_t vCount = cl.vertexCount();
   const uint32_t tCount = cl.triangleCount();
-  if(vCount == 0u || vCount > ClusterLod::MaxVertices || tCount == 0u || tCount > ClusterLod::MaxTriangles)
-    return false;
   const uint32_t lRef = cl.localRefined();
   const uint32_t lPar = cl.localParent();
-  if(lPar >= hdr.groupCount || (lRef != NoLocalGroup && lRef >= hdr.groupCount))
-    return false;
 
   InPageGroup parGroup {};
   std::memcpy(&parGroup, pageBytes.data() + size_t(hdr.groupTableWordOffset) * 4u + size_t(lPar) * sizeof(parGroup),
@@ -1106,13 +1161,7 @@ bool decodeCluster(std::span<const uint8_t> pageBytes, uint32_t localClusterInde
   const uint32_t iWordOff = cl.indexWordOffset();
   const uint32_t vStride  = cl.vertexBitStride();
   const uint32_t idxDeltaBits = cl.indexDeltaBits();
-  if(idxDeltaBits == 0u || idxDeltaBits > 6u)
-    return false;
   const uint32_t triBitStride = 6u + idxDeltaBits * 2u;
-  const uint32_t vWordsNeeded = (vCount * vStride + 31u) / 32u;
-  const uint32_t iWordsNeeded = (tCount * triBitStride + 31u) / 32u;
-  if(vWordOff + vWordsNeeded > totalWords || iWordOff + iWordsNeeded > totalWords)
-    return false;
 
   std::span<const uint32_t> words(reinterpret_cast<const uint32_t*>(pageBytes.data()), totalWords);
 
