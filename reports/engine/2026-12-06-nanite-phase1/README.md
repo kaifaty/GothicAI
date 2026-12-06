@@ -48,3 +48,31 @@
 - **Windows (`ryzen-win`, MSVC x64):** сборка `Gothic2Notr.exe` + `gothic-cluster-lod-test.exe` (включая `engine-platform-link` и `engine-rpg-link`), все 1440p прогоны `exit=0`.
 - **Linux (`dev-ubuntu`, GCC x64):** суточный прогон `npc-day-parity` (`exit=0`) — `npc-day.csv` и `npc-day-events.csv` побитово идентичны эталону (`cmp` exit 0).
 - **Локальные артефакты (вне git):** `.bench-out/nanite-phase1-1/`, `.bench/npc-day-parity-20261206-213342/`.
+
+---
+
+## Шаг 1.2 — Сжатые 64 КБ страницы кластеров и офлайн 4-арный BVH
+
+### Реализация
+1. **Детерминированный модуль [`clusterpages.h`](../../../OpenGothic/common/graphics/mesh/clusterpages.h) / [`clusterpages.cpp`](../../../OpenGothic/common/graphics/mesh/clusterpages.cpp) в `gothic-cluster-lod` (`-ffp-contract=off` / `/fp:precise`):**
+   - **Глобальная целочисленная решётка позиций без трещин:** точный двоичный шаг `DefaultWorldPositionStep = 1/8 см` (`maxErr ≤ 0,625 мм`, общий для всех чанков мира — стыки соседних чанков квантуются побитово идентично) и адаптивный двоичный шаг объекта (`MinObjectPositionStep = 1/64 см`, ~14 бит по габариту меша). Декодирование `float(qOrigin + delta) * positionStep` в `int32` гарантирует побитовое совпадение общих вершин между соседними кластерами и чанками.
+   - **Компактные атрибуты и O(1)-декодирование для GPU (`std430`):**
+     - `oct8x2` нормали (`16 бит`, макс. ошибка `< 0,85°`), адаптивные квантованные UV (`MinUvStep = 1/1024`, ≤ 10 бит/ось), lossless дельта-упаковка RGBA8 цветов (0 бит при константном цвете, `ClusterFlagGreyRgb` 1 канал для серого запечённого света `.wcb`), sweep-line сортировка локальных вершин вдоль главной оси кластера + циклический mod-64 поворот треугольников (сохраняет обход, O(1) доступ `6 + 2·idxDeltaBits` бит/треуг.).
+   - **Страницы `≤ 64 КБ` (`Root` + `Streaming`) и зависимости DAG:** терминальные кластеры укладываются в `Root`-страницы; дети каждой нетерминальной группы (`parentGroup`) атомарно попадают в одну `Streaming`-страницу с сохранением `groupChildPage[]` и списка предковых зависимостей `pageDeps[]` (гарантирует 0 дыр, 0 двойных отрисовок и 0 трещин при любом частичном префиксном стриминге и LRU-вытеснении).
+   - **4-арный иерархический BVH (`BvhNode` 192 Б, `BvhChild` 48 Б, `std430`):** разделённые по уровням LOD пространственные поддеревья с консервативными `lodBounds`, `minOwnErrorCm`, `maxParentErrorCm` и функцией `selectCutBvh` (побитовое совпадение с `ClusterLod::selectCut`).
+2. **Форматы `.clod` v3 и `.wcb` v7 с полной обратной совместимостью:**
+   - [`.clod` v3 (`meshclusterlod.{h,cpp}`)](../../../OpenGothic/common/meshclusterlod.cpp): 64-байтный заголовок + сжатые страницы и 4-арный BVH + `readPaged()`; чтение старых `.clod` v2 сохранено полностью, обновлён валидатор [`scripts/content/building_set.py`](../../../scripts/content/building_set.py).
+   - [`.wcb` v7 (`worldchunkbinary.{h,cpp}`, `worldchunkcook.cpp`)](../../../OpenGothic/common/worldchunkbinary.cpp): добавлены секции 13 (`bvh nodes`), 14 (`page headers`), 15 (`page data`, смещение `pageBlobFileOffset()` для прямого чтения страниц); чтение `.wcb` v2–v6 (включая полную иерархию v6 без перепекания) сохранено.
+   - Попутная правка [`OpenGothic/CMakeLists.txt`](../../../OpenGothic/CMakeLists.txt): при `OPENGOTHIC_ENABLE_FRAME_PROFILE=ON` на Windows `TEMPEST_BUILD_SHARED` отключается, чтобы `Tempest` линковался с `FrameProfile` без LNK2019.
+
+### Замеры и верификация Шага 1.2
+
+| Метрика / проверка | Результат |
+|---|---|
+| Сжатие геометрии к GPU-буферам `PackedMesh` (холм 72×72, `.wcb` / `.clod`) | **`4,04×`** (`812 → 201 КБ`) / **`4,36×`** (`810 → 186 КБ`) — выше порога `≥ 4×` |
+| 56 высокополигональных `.clod` (`highpoly-84m`, 7M уник. треуг., `ryzen-win`) | v2 `210,56 МиБ` → **v3 `111,05 МиБ`** (`1,90×` к v2 на диске, **`~5×`** к GPU VBO+IBO); время конвертации **`49,0 с`** (`0,87 с/тайл`, `0` ошибок) |
+| `NEWWORLD` 403 чанка (`473 502` треуг., Mac ARM64 `cook-world` → `.wcb` v7) | Конвертация **`2,4 с`** (`3,06 с` с тканью и `fartiles`), `verify-cooked-world` PASS (`2,5 с`) |
+| Побитовый детерминизм ARM64 (AppleClang) == x86-64 (MSVC `ryzen-win`) | **`0xdd9f85bc5ab1d0c3 == 0xdd9f85bc5ab1d0c3`** (100 % совпадение) |
+| Щели на стыках кластеров и соседних чанков (`gothic-cluster-lod-test`) | **0** внутренних щелей, **16/16** побитово совпавших рёбер на стыке двух независимо квантованных чанков |
+| Паритет 4-арного BVH (`selectCutBvh == selectCut`) и частичный стриминг | Побитовое совпадение по всем 24 ракурсам/порогам; 0 трещин/дыр/двойных отрисовок на каждом шаге фаззинга префиксного стриминга |
+| Контракты Mac & Windows + Python | `gothic-cluster-lod-test` (ARM64 + x64), `gothic-wcb-contract` (403 чанка + v6 откат), `gothic-wcb-source-contract`, `gothic-mesh-impostor-test` (`46/46` + v2/v3 `.clod`), `gothic-island-content-test` (`42 588`), `gothic-island-program-test` (`835`), `engine-{platform,rpg}-link`, `scripts/check.py run` (`56/56`) |

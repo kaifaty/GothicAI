@@ -266,7 +266,22 @@ struct Fixture {
       const auto graph = MeshClusterLod::build(mesh, {}, locked);
       require(std::ranges::any_of(graph.clusters, [](const auto& c) { return c.level > 0; }),
               "grid fixture must simplify into >= 2 cluster LOD levels");
-      MeshClusterLod::write(src, bytes.size(), crc, graph);
+      // Verify backward-compatible .clod v2 read + readPaged, then write current v3.
+      MeshClusterLod::write(src, bytes.size(), crc, graph, MeshClusterLod::LegacyVersion);
+      const auto v2Size = std::filesystem::file_size(dst);
+      const auto v2Graph = MeshClusterLod::read(src, bytes.size(), crc, mesh, locked);
+      const auto v2Paged = MeshClusterLod::readPaged(src, bytes.size(), crc);
+      require(v2Graph && v2Graph->clusters.size() == graph.clusters.size() &&
+              v2Paged && v2Paged->version == MeshClusterLod::LegacyVersion && ClusterPages::validate(v2Paged->asset),
+              "legacy .clod v2 must remain readable and upgradable via readPaged");
+      MeshClusterLod::write(src, bytes.size(), crc, graph, MeshClusterLod::CurrentVersion);
+      const auto v3Size = std::filesystem::file_size(dst);
+      const auto v3Graph = MeshClusterLod::read(src, bytes.size(), crc, mesh, locked);
+      const auto v3Paged = MeshClusterLod::readPaged(src, bytes.size(), crc);
+      require(v3Graph && v3Graph->clusters.size() == graph.clusters.size() &&
+              v3Paged && v3Paged->version == MeshClusterLod::CurrentVersion && ClusterPages::validate(v3Paged->asset) &&
+              v3Size < v2Size,
+              ".clod v3 must validate, round-trip and shrink disk size vs v2");
       require(std::filesystem::is_regular_file(dst), ".clod sidecar must be written");
       };
     buildClod(glb, clod);

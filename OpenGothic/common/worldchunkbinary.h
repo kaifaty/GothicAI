@@ -17,7 +17,7 @@
 //
 //   offset size  header field
 //        0    4  magic "GWCB"
-//        4    4  version (6; v2 has sections 1–5; v3–v4 have 1–10; v5 has 1–11)
+//        4    4  version (7; v2 has sections 1–5; v3–v4 have 1–10; v5 has 1–11; v6 has 1–12; v7 adds 13–15)
 //        8    4  0x01020304 (byte order check)
 //       12    4  header size (144)
 //       16    8  file size
@@ -49,6 +49,9 @@
 //     10      8 vertex refs     chunk position and feature indices u32
 //     11     48 texture input   flags, materialCount, lockedCount, opaqueDdsCount u32; canonical input SHA-256
 //     12      8 contacts        sorted cross-chunk non-manifold pins: (position, None) or (posA < posB) u32 x2
+//     13    192 bvh nodes       4-way ClusterPages::BvhNode array (std430 GPU-aligned)
+//     14     48 page headers    ClusterPages::PageHeader descriptors for 64 KiB compressed pages
+//     15      1 page data       PageDataHeader + groupChildPage + pageDeps + 16B-aligned compressed pageBlob
 //
 // Positions, features and materials are in first use: the order in which the
 // GLB's triangles (by ordinal, then corner) first name them. A position or
@@ -69,6 +72,7 @@
 // against the table above, and the writer stores field by field.
 
 #include "graphics/mesh/clusterlod.h"
+#include "graphics/mesh/clusterpages.h"
 #include "worldchunkmanifest.h"
 
 #include <array>
@@ -83,7 +87,8 @@
 
 namespace wcb {
 
-constexpr uint32_t Version             = 6;
+constexpr uint32_t Version             = 7;
+constexpr uint32_t MinHierarchyVersion = 6; // v6 has full ClusterLod hierarchy; v7 adds compressed pages + 4-way BVH
 constexpr uint32_t OldHierarchyVersion = 3; // v3–v5 geometry is still readable as level 0
 constexpr uint32_t LegacyVersion       = 2;
 constexpr uint32_t HeaderSize     = 144;
@@ -127,6 +132,17 @@ struct ContactPin {
   uint32_t b = None;
 
   bool operator==(const ContactPin&) const = default;
+  };
+
+struct PageDataHeader {
+  float    positionStep  = ClusterPages::DefaultWorldPositionStep;
+  uint32_t rootPageCount = 0;
+  uint32_t clusterCount  = 0;
+  uint32_t groupCount    = 0;
+  uint32_t depCount      = 0;
+  uint32_t blobOffset    = 0; // byte offset of pageBlob inside section 15 (16-byte aligned)
+  uint32_t blobBytes     = 0;
+  uint32_t reserved      = 0;
   };
 
 struct HierarchyView {
@@ -283,7 +299,13 @@ struct CookedChunkData {
   wcb::HierarchyView                              hierarchy;
   wcb::TextureInput                               textureInput;
   std::vector<wcb::ContactPin>                    contacts;
+  ClusterPages::Asset                             clusterPages;
   };
+
+// Builds compressed 64 KiB pages + 4-way BVH on the shared world position grid for one chunk.
+ClusterPages::Asset buildChunkClusterPages(std::span<const wcb::Position> positions,
+                                           std::span<const wcb::Feature> features,
+                                           const wcb::HierarchyView& hierarchy);
 
 std::vector<uint8_t> encodeCookedChunk(const CookedChunkData& data, uint32_t version = wcb::Version);
 
@@ -309,6 +331,15 @@ class CookedChunk {
     bool                           hasTextureInput() const { return hasTextureInputRecord; }
     const wcb::TextureInput&       textureInput() const { return textureInputRecord; }
     std::span<const wcb::ContactPin> contacts() const { return contactSpan; }
+    bool                           hasClusterPages() const { return hasClusterPagesData; }
+    const wcb::PageDataHeader&     pageDataHeader() const { return pageDataHead; }
+    uint64_t                       pageBlobFileOffset() const { return pageBlobOffsetInFile; }
+    std::span<const ClusterPages::BvhNode>    bvhNodes() const { return bvhNodeSpan; }
+    std::span<const ClusterPages::PageHeader> pageHeaders() const { return pageHeaderSpan; }
+    std::span<const uint32_t>                 groupChildPages() const { return groupChildPageSpan; }
+    std::span<const uint32_t>                 pageDeps() const { return pageDepSpan; }
+    std::span<const uint8_t>                  pageBlob() const { return pageBlobSpan; }
+    ClusterPages::Asset            toClusterPagesAsset() const;
     std::string_view               string(const wcb::StringRef& ref) const;
     asset::Material                material(size_t i) const;
     size_t                         byteSize() const { return bytes.size(); }
@@ -332,6 +363,14 @@ class CookedChunk {
     wcb::TextureInput              textureInputRecord {};
     std::span<const wcb::ContactPin> contactSpan;
     bool                           hasTextureInputRecord = false;
+    bool                           hasClusterPagesData = false;
+    wcb::PageDataHeader            pageDataHead {};
+    uint64_t                       pageBlobOffsetInFile = 0;
+    std::span<const ClusterPages::BvhNode>    bvhNodeSpan;
+    std::span<const ClusterPages::PageHeader> pageHeaderSpan;
+    std::span<const uint32_t>                 groupChildPageSpan;
+    std::span<const uint32_t>                 pageDepSpan;
+    std::span<const uint8_t>                  pageBlobSpan;
     uint32_t                       formatVersion = 0;
     uint32_t                       addedCount = 0;
   };

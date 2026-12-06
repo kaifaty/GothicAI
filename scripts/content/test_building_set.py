@@ -300,6 +300,23 @@ def test_enable_replaces_only_materials_and_meshes(tmp_path, monkeypatch):
         building_set.enable('missing')
 
 
+def test_fresh_clod_accepts_v3_and_rejects_corrupt_v3(tmp_path):
+    glb = tmp_path / 'rock.glb'
+    clod = tmp_path / 'rock.clod'
+    raw_glb = b'glb rock v3 payload'
+    glb.write_bytes(raw_glb)
+    # 1 group (24B) + 1 BVH node (192B) + 1 page header (48B) + 0 deps + 64B page blob
+    payload = bytes(24 + 192 + 48 + 64)
+    header = building_set.CLOD_V3_HEADER.pack(
+        b'GCLD', 3, 1, 1, len(raw_glb), zlib.crc32(raw_glb), zlib.crc32(payload),
+        65536, 1, 1, 1, 1, 1, 0, 64, 1.0 / 256.0,
+    )
+    clod.write_bytes(header + payload)
+    assert building_set.fresh_clod(glb, clod)
+    clod.write_bytes(header + payload[:-1] + b'\x01')
+    assert not building_set.fresh_clod(glb, clod)
+
+
 def test_enable_needs_fresh_convex_parts_for_tables_and_cupboards(tmp_path, monkeypatch):
     monkeypatch.setenv('GOTHIC_AI_DATA', str(tmp_path))
     staged(tmp_path, 'roofs-1', {'ROOF_01.TGA': 'roofs-1-roof-01'})

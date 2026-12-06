@@ -1241,8 +1241,31 @@ void hierarchyRoundTrip(const fs::path& root) {
   require(stats.textureIndexPresent,"cooking with base textures/textures.json must record index presence");
   const auto path=dir/"chunks/0_0.wcb";
   const auto bytes=fileBytes(path);
-  require(get32(bytes,4)==wcb::Version && get32(bytes,124)==12,"the cook must write v6 with twelve sections");
+  require(get32(bytes,4)==wcb::Version && get32(bytes,124)==15,"the cook must write v7 with fifteen sections");
   const auto chunk=CookedChunk::open(bytes,path.string());
+  require(chunk.hasClusterPages() && !chunk.bvhNodes().empty() && !chunk.pageHeaders().empty(),
+          "v7 must include compressed cluster pages and 4-way BVH");
+  {
+    const auto cpAsset = chunk.toClusterPagesAsset();
+    require(ClusterPages::validate(cpAsset),"v7 cooked chunk cluster pages must validate");
+    // Backward compatibility: re-encode as v6 (12 sections) and confirm full hierarchy still opens cleanly.
+    CookedChunkData v6Data;
+    v6Data.header = chunk.header();
+    v6Data.positions.assign(chunk.positions().begin(),chunk.positions().end());
+    v6Data.features.assign(chunk.features().begin(),chunk.features().end());
+    v6Data.triangles.assign(chunk.triangles().begin(),chunk.triangles().end());
+    for(size_t mi=0; mi<chunk.materials().size(); ++mi)
+      v6Data.materials.emplace_back(chunk.materials()[mi].source,chunk.material(mi));
+    v6Data.hierarchy = chunk.hierarchy();
+    v6Data.textureInput = chunk.textureInput();
+    v6Data.contacts.assign(chunk.contacts().begin(),chunk.contacts().end());
+    const auto v6Bytes = encodeCookedChunk(v6Data,wcb::MinHierarchyVersion);
+    require(get32(v6Bytes,4)==wcb::MinHierarchyVersion && get32(v6Bytes,124)==12,"v6 encode must write 12 sections");
+    const auto v6Chunk = CookedChunk::open(v6Bytes,"v6_compat.wcb",{},true);
+    require(v6Chunk.version()==wcb::MinHierarchyVersion && !v6Chunk.hasClusterPages() &&
+            v6Chunk.hierarchy().clusters.size()==chunk.hierarchy().clusters.size(),
+            "v6 backward compatibility must load full hierarchy without cluster pages");
+  }
   const auto hierarchy=chunk.hierarchy();
   require(hierarchy.vertices.size()==3 && hierarchy.clusters.size()==1 && hierarchy.groups.size()==1 &&
           hierarchy.vertexIndices.size()==3 && hierarchy.indices.size()==3,"a single triangle's cooked hierarchy");

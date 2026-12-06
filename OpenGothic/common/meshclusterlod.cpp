@@ -22,24 +22,47 @@ using ClusterLod::NoGroup;
 using ClusterLod::Sphere;
 using ClusterLod::Vertex;
 
-constexpr size_t SectionCount = 5;
-struct Header {
-  std::array<char,4>                  magic = {'G','C','L','D'};
-  uint32_t                           version = 2;
+constexpr size_t SectionCountV2 = 5;
+constexpr uint32_t LoaderVersion  = 1;
+constexpr uint32_t BuilderVersion = 1;
+
+struct HeaderV2 {
+  std::array<char,4>                   magic = {'G','C','L','D'};
+  uint32_t                             version = LegacyVersion;
   // Bump the relevant revision when GLB decoding or graph construction changes the cooked output.
   // The content set validator in scripts/content/building_set.py checks the same revisions.
-  uint32_t                           loaderVersion = 1;
-  uint32_t                           builderVersion = 1;
-  uint32_t                           glbSize = 0;
-  uint32_t                           glbCrc32 = 0;
-  uint32_t                           payloadCrc32 = 0;
-  std::array<uint32_t,SectionCount>   counts = {};
+  uint32_t                             loaderVersion = LoaderVersion;
+  uint32_t                             builderVersion = BuilderVersion;
+  uint32_t                             glbSize = 0;
+  uint32_t                             glbCrc32 = 0;
+  uint32_t                             payloadCrc32 = 0;
+  std::array<uint32_t,SectionCountV2>  counts = {};
+  };
+
+struct HeaderV3 {
+  std::array<char,4> magic          = {'G','C','L','D'};
+  uint32_t           version        = CurrentVersion;
+  uint32_t           loaderVersion  = LoaderVersion;
+  uint32_t           builderVersion = BuilderVersion;
+  uint32_t           glbSize        = 0;
+  uint32_t           glbCrc32       = 0;
+  uint32_t           payloadCrc32   = 0;
+  uint32_t           pageSize       = ClusterPages::PageSizeBytes;
+  uint32_t           rootPageCount  = 0;
+  uint32_t           totalPageCount = 0;
+  uint32_t           bvhNodeCount   = 0;
+  uint32_t           groupCount     = 0;
+  uint32_t           clusterCount   = 0;
+  uint32_t           depCount       = 0;
+  uint32_t           pageBlobBytes  = 0;
+  float              positionStep   = ClusterPages::MinObjectPositionStep;
   };
 
 static_assert(std::endian::native==std::endian::little);
 static_assert(sizeof(float)==4 && std::numeric_limits<float>::is_iec559);
-static_assert(sizeof(Header)==48 && sizeof(Vertex)==36 && sizeof(Cluster)==48 && sizeof(Group)==20);
-constexpr size_t Strides[SectionCount] = {sizeof(Vertex),sizeof(uint32_t),sizeof(uint8_t),sizeof(Cluster),sizeof(Group)};
+static_assert(sizeof(HeaderV2)==48 && sizeof(HeaderV3)==64);
+static_assert(sizeof(Vertex)==36 && sizeof(Cluster)==48 && sizeof(Group)==20);
+constexpr size_t StridesV2[SectionCountV2] = {sizeof(Vertex),sizeof(uint32_t),sizeof(uint8_t),sizeof(Cluster),sizeof(Group)};
 
 std::filesystem::path pathFor(const std::filesystem::path& glb) {
   auto path = glb;
@@ -125,6 +148,87 @@ bool valid(const Graph& graph, const asset::StaticMesh& mesh, std::span<const ui
   return true;
   }
 
+std::optional<Graph> parseV2(std::span<const uint8_t> bytes, size_t glbSize, uint32_t glbCrc32) {
+  if(bytes.size()<sizeof(HeaderV2))
+    return std::nullopt;
+  HeaderV2 h;
+  std::memcpy(&h,bytes.data(),sizeof(h));
+  if(h.magic!=std::array<char,4>{'G','C','L','D'} || h.version!=LegacyVersion ||
+     h.loaderVersion!=LoaderVersion || h.builderVersion!=BuilderVersion ||
+     h.glbSize!=glbSize || h.glbCrc32!=glbCrc32)
+    return std::nullopt;
+  uint64_t payloadSize = 0;
+  for(size_t i=0; i<h.counts.size(); ++i)
+    payloadSize += uint64_t(h.counts[i])*StridesV2[i];
+  if(payloadSize!=bytes.size()-sizeof(HeaderV2))
+    return std::nullopt;
+  const uint8_t* payload = bytes.data()+sizeof(HeaderV2);
+  if(uint32_t(mz_crc32(0,payload,size_t(payloadSize)))!=h.payloadCrc32)
+    return std::nullopt;
+  Graph graph;
+  const auto* p = payload;
+  get(p,graph.vertices,h.counts[0]);
+  get(p,graph.vertexIndices,h.counts[1]);
+  get(p,graph.indices,h.counts[2]);
+  get(p,graph.clusters,h.counts[3]);
+  get(p,graph.groups,h.counts[4]);
+  return graph;
+  }
+
+std::optional<PagedFile> parseV3(std::span<const uint8_t> bytes, size_t glbSize, uint32_t glbCrc32) {
+  if(bytes.size()<sizeof(HeaderV3))
+    return std::nullopt;
+  HeaderV3 h;
+  std::memcpy(&h,bytes.data(),sizeof(h));
+  if(h.magic!=std::array<char,4>{'G','C','L','D'} || h.version!=CurrentVersion ||
+     h.loaderVersion!=LoaderVersion || h.builderVersion!=BuilderVersion ||
+     h.glbSize!=glbSize || h.glbCrc32!=glbCrc32 || h.pageSize!=ClusterPages::PageSizeBytes)
+    return std::nullopt;
+  const uint64_t metaSize =
+    uint64_t(h.groupCount)*sizeof(Group) +
+    uint64_t(h.groupCount)*sizeof(uint32_t) +
+    uint64_t(h.bvhNodeCount)*sizeof(ClusterPages::BvhNode) +
+    uint64_t(h.totalPageCount)*sizeof(ClusterPages::PageHeader) +
+    uint64_t(h.depCount)*sizeof(uint32_t);
+  const uint64_t payloadSize = metaSize + uint64_t(h.pageBlobBytes);
+  if(payloadSize!=bytes.size()-sizeof(HeaderV3))
+    return std::nullopt;
+  const uint8_t* payload = bytes.data()+sizeof(HeaderV3);
+  if(uint32_t(mz_crc32(0,payload,size_t(payloadSize)))!=h.payloadCrc32)
+    return std::nullopt;
+
+  PagedFile out;
+  out.version = CurrentVersion;
+  out.pageBlobFileOffset = sizeof(HeaderV3) + metaSize;
+  out.asset.positionStep  = h.positionStep;
+  out.asset.rootPageCount = h.rootPageCount;
+  out.asset.clusterCount  = h.clusterCount;
+
+  const auto* p = payload;
+  get(p,out.asset.groups,h.groupCount);
+  get(p,out.asset.groupChildPage,h.groupCount);
+  get(p,out.asset.bvhNodes,h.bvhNodeCount);
+  get(p,out.asset.pages,h.totalPageCount);
+  get(p,out.asset.pageDeps,h.depCount);
+  get(p,out.asset.pageBlob,h.pageBlobBytes);
+  if(!ClusterPages::validate(out.asset))
+    return std::nullopt;
+  return out;
+  }
+
+std::optional<std::vector<uint8_t>> readAllBytes(const std::filesystem::path& path) {
+  std::ifstream file(path,std::ios::binary|std::ios::ate);
+  if(!file)
+    return std::nullopt;
+  const auto size = file.tellg();
+  if(size<8 || !file.seekg(0))
+    return std::nullopt;
+  std::vector<uint8_t> bytes((size_t(size)));
+  if(!file.read(reinterpret_cast<char*>(bytes.data()),std::streamsize(bytes.size())))
+    return std::nullopt;
+  return bytes;
+  }
+
 }
 
 bool alphaTest(const asset::Material& material) {
@@ -159,56 +263,99 @@ Graph build(const asset::StaticMesh& mesh, const GltfMeshColors& colors, std::sp
   return ClusterLod::build(vertices,triangles,std::vector<uint8_t>(vertices.size()));
   }
 
-void write(const std::filesystem::path& glb, size_t glbSize, uint32_t glbCrc32, const Graph& graph) {
-  Header header;
-  header.glbSize  = narrow(glbSize);
-  header.glbCrc32 = glbCrc32;
-  header.counts   = {narrow(graph.vertices.size()),narrow(graph.vertexIndices.size()),narrow(graph.indices.size()),
-                     narrow(graph.clusters.size()),narrow(graph.groups.size())};
-  std::vector<uint8_t> bytes(sizeof(Header)+graph.byteSize());
-  auto* p = bytes.data()+sizeof(Header);
-  put(p,graph.vertices);
-  put(p,graph.vertexIndices);
-  put(p,graph.indices);
-  put(p,graph.clusters);
-  put(p,graph.groups);
-  header.payloadCrc32 = uint32_t(mz_crc32(0,bytes.data()+sizeof(Header),graph.byteSize()));
-  std::memcpy(bytes.data(),&header,sizeof(Header));
+void write(const std::filesystem::path& glb, size_t glbSize, uint32_t glbCrc32, const Graph& graph,
+           uint32_t version) {
+  if(version==LegacyVersion) {
+    HeaderV2 header;
+    header.glbSize  = narrow(glbSize);
+    header.glbCrc32 = glbCrc32;
+    header.counts   = {narrow(graph.vertices.size()),narrow(graph.vertexIndices.size()),narrow(graph.indices.size()),
+                       narrow(graph.clusters.size()),narrow(graph.groups.size())};
+    std::vector<uint8_t> bytes(sizeof(HeaderV2)+graph.byteSize());
+    auto* p = bytes.data()+sizeof(HeaderV2);
+    put(p,graph.vertices);
+    put(p,graph.vertexIndices);
+    put(p,graph.indices);
+    put(p,graph.clusters);
+    put(p,graph.groups);
+    header.payloadCrc32 = uint32_t(mz_crc32(0,bytes.data()+sizeof(HeaderV2),graph.byteSize()));
+    std::memcpy(bytes.data(),&header,sizeof(HeaderV2));
+    writeCookedFile(pathFor(glb),bytes);
+    return;
+    }
+  if(version!=CurrentVersion)
+    throw std::invalid_argument("mesh cluster LOD: unsupported .clod version "+std::to_string(version));
+
+  const auto asset = ClusterPages::build(graph, ClusterPages::BuildOptions{
+    .minPositionStep = ClusterPages::MinObjectPositionStep,
+    .minUvStep       = ClusterPages::MinUvStep,
+    });
+  HeaderV3 header;
+  header.glbSize        = narrow(glbSize);
+  header.glbCrc32       = glbCrc32;
+  header.rootPageCount  = asset.rootPageCount;
+  header.totalPageCount = narrow(asset.pages.size());
+  header.bvhNodeCount   = narrow(asset.bvhNodes.size());
+  header.groupCount     = narrow(asset.groups.size());
+  header.clusterCount   = asset.clusterCount;
+  header.depCount       = narrow(asset.pageDeps.size());
+  header.pageBlobBytes  = narrow(asset.pageBlob.size());
+  header.positionStep   = asset.positionStep;
+
+  const size_t payloadSize = asset.totalByteSize();
+  std::vector<uint8_t> bytes(sizeof(HeaderV3)+payloadSize);
+  auto* p = bytes.data()+sizeof(HeaderV3);
+  put(p,asset.groups);
+  put(p,asset.groupChildPage);
+  put(p,asset.bvhNodes);
+  put(p,asset.pages);
+  put(p,asset.pageDeps);
+  put(p,asset.pageBlob);
+  header.payloadCrc32 = uint32_t(mz_crc32(0,bytes.data()+sizeof(HeaderV3),payloadSize));
+  std::memcpy(bytes.data(),&header,sizeof(HeaderV3));
   writeCookedFile(pathFor(glb),bytes);
+  }
+
+std::optional<PagedFile> readPaged(const std::filesystem::path& glb, size_t glbSize, uint32_t glbCrc32) {
+  const auto bytes = readAllBytes(pathFor(glb));
+  if(!bytes || bytes->size()<8)
+    return std::nullopt;
+  uint32_t version = 0;
+  std::memcpy(&version,bytes->data()+4,4);
+  if(version==CurrentVersion)
+    return parseV3(*bytes,glbSize,glbCrc32);
+  if(version==LegacyVersion) {
+    const auto graph = parseV2(*bytes,glbSize,glbCrc32);
+    if(!graph)
+      return std::nullopt;
+    PagedFile out;
+    out.version = LegacyVersion;
+    out.asset   = ClusterPages::build(*graph, ClusterPages::BuildOptions{
+      .minPositionStep = ClusterPages::MinObjectPositionStep,
+      .minUvStep       = ClusterPages::MinUvStep,
+      });
+    return out;
+    }
+  return std::nullopt;
   }
 
 std::optional<Graph> read(const std::filesystem::path& glb, size_t glbSize, uint32_t glbCrc32,
                           const asset::StaticMesh& mesh, std::span<const uint8_t> twoSided) {
-  std::ifstream file(pathFor(glb),std::ios::binary|std::ios::ate);
-  if(!file)
+  const auto bytes = readAllBytes(pathFor(glb));
+  if(!bytes || bytes->size()<8)
     return std::nullopt;
-  const auto size = file.tellg();
-  if(size<std::streamoff(sizeof(Header)) || !file.seekg(0))
-    return std::nullopt;
-  Header h;
-  const Header expected;
-  if(!file.read(reinterpret_cast<char*>(&h),sizeof(h)) || h.magic!=expected.magic || h.version!=expected.version ||
-     h.loaderVersion!=expected.loaderVersion || h.builderVersion!=expected.builderVersion ||
-     h.glbSize!=glbSize || h.glbCrc32!=glbCrc32)
-    return std::nullopt;
-  uint64_t payloadSize = 0;
-  for(size_t i=0; i<h.counts.size(); ++i)
-    payloadSize += uint64_t(h.counts[i])*Strides[i];
-  const auto end = uint64_t(size);
-  if(payloadSize!=end-sizeof(Header) || payloadSize>std::numeric_limits<size_t>::max())
-    return std::nullopt;
-  std::vector<uint8_t> payload((size_t(payloadSize)));
-  if(!file.read(reinterpret_cast<char*>(payload.data()),std::streamsize(payload.size())) ||
-     uint32_t(mz_crc32(0,payload.data(),payload.size()))!=h.payloadCrc32)
-    return std::nullopt;
-  Graph graph;
-  const auto* p = payload.data();
-  get(p,graph.vertices,h.counts[0]);
-  get(p,graph.vertexIndices,h.counts[1]);
-  get(p,graph.indices,h.counts[2]);
-  get(p,graph.clusters,h.counts[3]);
-  get(p,graph.groups,h.counts[4]);
-  if(!valid(graph,mesh,twoSided))
+  uint32_t version = 0;
+  std::memcpy(&version,bytes->data()+4,4);
+  std::optional<Graph> graph;
+  if(version==LegacyVersion) {
+    graph = parseV2(*bytes,glbSize,glbCrc32);
+    } else if(version==CurrentVersion) {
+    const auto paged = parseV3(*bytes,glbSize,glbCrc32);
+    if(!paged)
+      return std::nullopt;
+    graph = ClusterPages::decodeToGraph(paged->asset);
+    }
+  if(!graph || !valid(*graph,mesh,twoSided))
     return std::nullopt;
   return graph;
   }

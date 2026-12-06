@@ -385,7 +385,7 @@ std::optional<WorldChunkMesh> CookedChunkSource::readCooked(size_t cell, std::sp
     checkCookedCell(chunk,cell,cells[cell],set.source,*index,name);
     world.glb.verify();
     auto mesh = readMesh(chunk,cell,sources,landscape,world,name);
-    if(readHierarchy && chunk.version()==wcb::Version)
+    if(readHierarchy && chunk.version()>=wcb::MinHierarchyVersion)
       mesh.clusterHierarchy = std::make_shared<const CookedChunk>(std::move(chunk));
     return mesh;
     }
