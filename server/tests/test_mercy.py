@@ -296,9 +296,9 @@ async def test_opportunity_uses_conversational_model_once_and_sets_native_outcom
     conv = rig.dialogue.conversations[NPC]
     assert conv.intent.attitude == "wary"
     assert rig.memory.intent(conv.branch, NPC) == conv.intent.to_json()
-    assert "отношение к герою — настороженное" in conv.intent.describe()
+    assert "Your attitude toward the hero is wary." in conv.intent.describe_en()
     situation, _, _ = await rig.dialogue._situation(conv, None)
-    assert f"Твоё намерение: {conv.intent.describe()}" in situation
+    assert f"Your intent: {conv.intent.describe_en()}" in situation
     [trigger] = [op for row in rig.fake.graph for op in row["ops"] if op.get("steps")]
     assert [s["target"][-1] for s in trigger["steps"]] == [1, 2, 3]
     assert [s["value"] for s in trigger["steps"]] == [["var", "FIGHT_LOST"], ["int", 0], ["int", 1]]

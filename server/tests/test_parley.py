@@ -1251,7 +1251,7 @@ async def test_quick_summaries_include_the_same_balance_without_waiting_for_exte
         brief, _, _ = await dialogue._situation(conv, None, brief=True)
         balance = parley.balance(BRAGO)
         assert balance and balance in brief and balance in parley.situation(BRAGO)
-        assert conv.intent.describe() in brief
+        assert conv.intent.describe_en() in brief
         assert balance in dialogue._brief(conv)
         request = [
             *conv.history, Message("developer", brief + "\n" + REACT_HINT), Message("user", "Я убью вас!")

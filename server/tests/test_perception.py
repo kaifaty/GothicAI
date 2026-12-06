@@ -100,9 +100,10 @@ def test_the_view_replaces_the_omniscient_lines_of_the_situation():
     snap = NpcSnapshot.model_validate(fake.snapshot(LOBART))
     sight = desk([lobarts_view()]).sight(LOBART, None)
     text = render_situation(snap, None, sight)
-    assert "Рядом:" not in text and "Гильдия героя" not in text and "Ты у точки" not in text.split("\n")[1]
-    assert "Видишь: Хильда" in text and text.split("\n")[1].endswith(", утро.")
-    assert "Твой инвентарь:" in text  # what it has, as before
+    assert "Nearby:" not in text and "The hero is a commoner" not in text
+    assert "Your waypoint is" not in text.split("\n")[1]
+    assert "Видишь: Хильда" in text and text.split("\n")[1].endswith(", morning.")
+    assert "Your inventory:" in text  # what it has, as before
     # a free npc nobody asked a snapshot of: what it sees is all there is
     assert "Видишь: Хильда" in render_situation(None, None, sight)
 

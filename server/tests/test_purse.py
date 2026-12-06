@@ -332,6 +332,11 @@ async def test_npc_without_purse_keeps_unrestricted_gold_deals(purse):
         ([], Message("user", "Дай немного золота"), True),
         ([("user", "Дай немного золота")], Message("user", "Согласен"), True),
         (
+            [("user", "Дай немного золота"), ("developer", "[You meet the hero again, day 3]")],
+            Message("user", "Что мне делать?"),
+            False,
+        ),
+        (
             [("user", "Дай немного золота"), ("developer", "[Новая встреча с героем, день 3]")],
             Message("user", "Что мне делать?"),
             False,

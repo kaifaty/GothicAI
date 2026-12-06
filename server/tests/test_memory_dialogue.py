@@ -67,8 +67,8 @@ async def test_a_new_conversation_is_noted_as_a_new_meeting():
 
     contents = [m.content for m in dialogue.conversations[XARDAS].history]
     assert contents[:2] == ["Привет", "Опять ты."]
-    assert contents[2] == "[Герой ушёл, не дослушав тебя]"
-    assert contents[3] == "[Новая встреча с героем, день 1, 08:00]"
+    assert contents[2] == "[The hero walked away before you finished speaking]"
+    assert contents[3] == "[You meet the hero again, day 1, 08:00]"
     assert contents[4:] == ["Это снова я", "Опять ты."]
 
 

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from .chronicle import Chronicle, Fact
 from .contracts import GOLD, STASH_FILE, Give
+from .memory import MEETING_NOTES
 
 if TYPE_CHECKING:
     from .deals import Deal, Debt
@@ -33,7 +34,7 @@ def meeting_words(conv: Conversation) -> tuple[str, ...]:
     """Only the hero's words since the last meeting note, including the uncommitted turn."""
     words = []
     for entry in reversed(conv.memory.entries):
-        if entry.role == "developer" and entry.content.startswith("[Новая встреча с героем"):
+        if entry.role == "developer" and entry.content.startswith(MEETING_NOTES):
             break
         if entry.role == "user":
             words.append(entry.content)

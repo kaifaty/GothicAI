@@ -36,8 +36,12 @@ DEFAULT_PATH = Path(os.environ.get("GOTHIC_AI_DATA", Path.home() / ".local" / "s
 LOAD_LIMIT = 100  # newest messages read back for one npc (older ones should be summarized already)
 PATCHES = "*"  # the "npc" of story graph patches and facts: they belong to the branch
 SEARCH_SCAN = 2000  # how far back a search looks
+MEETING_NOTES = ("[You meet the hero again", "[Новая встреча с героем")
 SEARCH_NOTES = (
-    "[Новая встреча с героем",
+    *MEETING_NOTES,
+    "[You ended the conversation",
+    "[The hero walked away",
+    "[The hero interrupted you",
     "[Ты закончил разговор",
     "[Герой ушёл",
     "[Герой перебил тебя",

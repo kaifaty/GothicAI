@@ -1317,7 +1317,9 @@ async def m5c_free_npc(
     scripted = Habit("react to the player", "ZS_OBSERVEPLAYER")
     results: dict[str, str] = {}
     catalog = set(info.event_activities or [])
-    missing = {habit.state, "ZS_SIT_BENCH", "ZS_SIT_CHAIR", "ZS_SIT_THRONE", "ZS_SAW", "ZS_COOK_STOVE"} - catalog
+    missing = {
+        habit.state, "ZS_SIT_BENCH", "ZS_SIT_CHAIR", "ZS_SIT_THRONE", "ZS_SAW", "ZS_COOK_STOVE",
+    } - catalog
     results["event_catalog"] = (
         f"{'done' if not missing and scripted.state not in catalog else 'failed'} "
         f"({len(catalog)} event states, planned {habit.state}, missing {sorted(missing)})"
@@ -1510,7 +1512,7 @@ async def m5e_talk(
 
     # 3. the hero draws his weapon mid-conversation
     await link.debug("player_weapon", state="melee")
-    ok = await _until(lambda: any("достал оружие" in n for n in notes(npc)), 8)
+    ok = await _until(lambda: any("drew a weapon" in n for n in notes(npc)), 8)
     for _ in range(10):  # not while the drawing animation plays
         await asyncio.sleep(0.5)
         try:
