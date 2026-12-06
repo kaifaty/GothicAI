@@ -480,20 +480,31 @@ def check_ground(A: State, B: State, region, tol: float, cell: float = 1.0):
             'chunks': sorted(rows.values(), key=lambda w: w['chunk'])}
 
 
-def check_objects(base: Path, world: str, content: Path | None, A: State, B: State, region):
-    vobs, layers = census.load_vobs(base, world, content)
+def check_objects(base: Path, world: str, content: Path | None, A: State, B: State, region,
+                  vobs_data=None):
+    if vobs_data is None:
+        vobs, layers = census.load_vobs(base, world, content)
+        base_vobs, _ = census.load_vobs(base, world, None)
+    else:
+        vobs, layers, base_vobs = vobs_data
+    base_pos = {v.id: v.position for v in base_vobs if v.id is not None}
     pos = np.array([v.position for v in vobs], np.float64).reshape(-1, 3) / 100.0
     chunks = chunk_of(pos[:, 0], pos[:, 2])
     inside = in_region(chunks, region)
     vobs = [v for v, k in zip(vobs, inside) if k]
     pos, chunks = pos[inside], chunks[inside]
-    gx, gz = -pos[:, 0], pos[:, 2]
-    colA, colB = A.columns.column(gx, gz), B.columns.column(gx, gz)
-    ga, _ = colA.below(pos[:, 1] + OBJECT_REACH_M)
+    pos_a = np.array([base_pos.get(v.id, v.position) if v.id is not None else v.position for v in vobs],
+                     np.float64).reshape(-1, 3) / 100.0
+    colA, colB = A.columns.column(-pos_a[:, 0], pos_a[:, 2]), B.columns.column(-pos[:, 0], pos[:, 2])
+    ga, _ = colA.below(pos_a[:, 1] + OBJECT_REACH_M)
     gb, _ = colB.below(pos[:, 1] + OBJECT_REACH_M)
     d = gb - ga
+    residual = d - (pos[:, 1] - pos_a[:, 1])
+    ground_moved = (np.abs(d) > OBJECT_TOLERANCE_M) | (np.isfinite(ga) != np.isfinite(gb))
+    need_reseat = ground_moved & ((np.abs(residual) > OBJECT_TOLERANCE_M) | (np.isfinite(ga) != np.isfinite(gb)))
+    reseated = int((ground_moved & ~need_reseat).sum())
     moved = []
-    for i in np.nonzero((np.abs(d) > OBJECT_TOLERANCE_M) | (np.isfinite(ga) != np.isfinite(gb)))[0]:
+    for i in np.nonzero(need_reseat)[0]:
         v = vobs[i]
         moved.append({'id': v.id, 'key': v.key, 'source': v.source, 'kind': v.kind, 'visual': v.visual,
                       'class': wc.object_class(v.visual) if v.visual else None, 'chunk': chunk_name(chunks[i]),
@@ -501,7 +512,7 @@ def check_objects(base: Path, world: str, content: Path | None, A: State, B: Sta
                       'ground_b_m': r(gb[i]), 'change_m': r(d[i])})
     moved.sort(key=lambda o: -abs(o['change_m'] if o['change_m'] is not None else 1e9))
     return {'objects': len(vobs), 'with_ground_a': int(np.isfinite(ga).sum()), 'change_m': stats(d),
-            'moved': moved, 'vob_layers': layers,
+            'reseated': reseated, 'moved': moved, 'vob_layers': layers,
             'chunks_changed': sorted({chunk_name(c) for c in chunks[np.isfinite(d) & (d != 0)]}
                                      | {o['chunk'] for o in moved})}
 
@@ -523,13 +534,25 @@ def walk_check(base: Path, world: str, content: Path | None, region=None, path_t
                ground_tol: float = 0.30) -> dict:
     t0, c0 = time.time(), time.process_time()
     net = read_waynet(base, world)
+    vobs, layers = census.load_vobs(base, world, content)
+    base_vobs, _ = census.load_vobs(base, world, None)
     load = None
+    load_a = None
     if region is not None:      # the region, and every chunk an edge taken by the region passes, with a ring
         sc = net.sample_chunks()
         taken = np.repeat(net.edges_in(region), np.diff(net.seg))
         load = ring(set(region) | {(int(x), int(z)) for x, z in np.unique(sc[taken], axis=0)})
+        base_pos = {v.id: v.position for v in base_vobs if v.id is not None}
+        orig_chunks: set[tuple[int, int]] = set()
+        for v in vobs:
+            if v.id is not None and v.id in base_pos and census.vob_chunk(v) in region:
+                orig = (int(math.floor(base_pos[v.id][0] / (census.CHUNK_M * 100))),
+                        int(math.floor(base_pos[v.id][2] / (census.CHUNK_M * 100))))
+                if orig not in load:
+                    orig_chunks.add(orig)
+        load_a = load | ring(orig_chunks) if orig_chunks else load
     sea = census.sea_level(base, world)
-    A = load_state(base, world, None, load, sea)
+    A = load_state(base, world, None, load_a, sea)
     B = load_state(base, world, content, load, sea)
     changed = {f.coords for f in B.mesh.files if f.from_content and (region is None or f.coords in region)}
     R = {'world': world, 'base': str(base), 'content': str(content) if content else None,
@@ -542,7 +565,7 @@ def walk_check(base: Path, world: str, content: Path | None, region=None, path_t
     R['waypoints'], grounds = check_waypoints(net, A, B, region, path_tol)
     R['edges'] = check_edges(net, grounds, A, B, region, path_tol)
     R['ground'] = check_ground(A, B, region, ground_tol)
-    R['objects'] = check_objects(base, world, content, A, B, region)
+    R['objects'] = check_objects(base, world, content, A, B, region, vobs_data=(vobs, layers, base_vobs))
     R['slope_histogram'] = slope_histogram(A, B, changed)
     w, e, g = R['waypoints'], R['edges'], R['ground']
     R['failures'] = {'waypoints_over_tolerance': len(w['over_tolerance']),
@@ -645,9 +668,10 @@ def markdown(R: dict, short: bool = False) -> str:
 
     o = R['objects']
     out.append('## Objects\n')
+    reseated_note = f' ({o["reseated"]} already re-seated by vobs.d)' if o.get('reseated') else ''
     out.append(f'{o["objects"]:,} vobs of B with children; ground under them found in A for {o["with_ground_a"]:,}. '
                f'{len(o["moved"])} have ground moved by more than {L["object_tolerance_m"]} m (or found in one state '
-               f'only): the input of the re-seat tool (`{R["world"]}_walk_objects.json`).\n')
+               f'only){reseated_note}: the input of the re-seat tool (`{R["world"]}_walk_objects.json`).\n')
     out.append(table(STAT_HEAD, [stat_row('ground B − A', o['change_m'])]))
     if o['moved']:
         shown, more = cut(o['moved'], short)
@@ -702,9 +726,11 @@ def main(argv=None) -> int:
         a.out.mkdir(parents=True, exist_ok=True)
         (a.out / f'{a.world}_walk.md').write_text(text)
         (a.out / f'{a.world}_walk.json').write_text(json.dumps(R, indent=1, default=float))
+        applied_move_layers = [L['file'] for L in R['objects']['vob_layers'] if not L['rejected'] and L['moved']]
         (a.out / f'{a.world}_walk_objects.json').write_text(json.dumps(
             {'world': a.world, 'base': R['base'], 'content': R['content'],
-             'tolerance_m': OBJECT_TOLERANCE_M, 'objects': R['objects']['moved']}, indent=1))
+             'tolerance_m': OBJECT_TOLERANCE_M, 'applied_move_layers': applied_move_layers,
+             'objects': R['objects']['moved']}, indent=1))
     return 0 if R['passed'] else 1
 
 

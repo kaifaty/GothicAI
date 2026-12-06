@@ -185,6 +185,26 @@ def test_ground_moved_under_an_object_lists_it_in_its_own_file(tmp_path, dy):
     assert (o['id'], o['visual'], o['position_cm'], o['change_m']) == (7, TREE[1], list(TREE[2]), dy)
 
 
+def test_horizontally_relocated_vob_from_outside_region_samples_original_ground(tmp_path):
+    # Chunk 0_0 (region under check) and distant chunk 5_0 (outside ring(0_0)), both at y = 0.
+    base = make_world(tmp_path / 'base', {
+        '0_0': [square(0, 0, 16, y=0.0)],
+        '5_0': [square(320, 0, 16, y=0.0)],
+    }, vobs=[(7, TREE[1], (32500, 0, 500))])
+    waynet(base, {'P0': (200, 50, 850), 'P1': (1400, 50, 850)})
+    content = tmp_path / 'content'
+    vobs_d = content / 'worlds' / 'TEST' / 'vobs.d'
+    vobs_d.mkdir(parents=True)
+    # Move vob 7 horizontally from 5_0 into 0_0 onto unchanged ground at the same height y = 0.
+    (vobs_d / 'relocate.json').write_text(json.dumps({
+        'format': 1,
+        'move': [{'id': 7, 'position': [500.0, 0.0, 500.0], 'yaw_deg': 0.0}],
+    }))
+    R = walk.walk_check(base, 'TEST', content, region={(0, 0)})
+    assert R['objects']['moved'] == []
+    assert R['objects']['with_ground_a'] == 1
+
+
 def test_a_removed_layer_and_an_added_layer(tmp_path):
     R = check(*world(tmp_path, lambda i, j: 0.0, upper=[square(8, 12, 4, y=5)]))
     g = R['ground']
