@@ -139,8 +139,7 @@ size_t stateArrayBytes(const Society::State& s) {
   return bytes(s.place)+bytes(s.dest)+bytes(s.depart)+bytes(s.arrive)+bytes(s.bodySeq)+
          bytes(s.entry)+bytes(s.stateEntry)+bytes(s.stateEnd)+bytes(s.state)+bytes(s.stateStart)+bytes(s.flags)+
          bytes(s.needLevel)+bytes(s.needZones)+bytes(s.needState)+bytes(s.needSince)+bytes(s.needSeq)+bytes(s.needAt)+
-         bytes(s.mode)+bytes(s.want)+bytes(s.deferred)+bytes(s.actType)+bytes(s.actKind)+
-         bytes(s.actPoint)+bytes(s.actObject)+bytes(s.actBegin)+bytes(s.actMin)+bytes(s.actEnd)+bytes(s.actFinish)+
+         bytes(s.mode)+bytes(s.want)+bytes(s.deferred)+bytes(s.actSlot)+bytes(s.chosenActs)+bytes(s.freeActSlots)+
          bytes(s.actSeq)+bytes(s.recheckSeq)+bytes(s.objectUse)+bytes(s.pointUse)+
          bytes(s.routineTarget)+bytes(s.routineKind)+bytes(s.routineWait)+bytes(s.forecastFor)+bytes(s.asked)+
          bytes(s.guests)+bytes(s.freeGuests);
@@ -1448,8 +1447,9 @@ bool ResidentDistrict::materializeResidentCore(World& owner, uint32_t globalId, 
 
   if(sim.s.state[i]!=Society::NoState) {
     Society::SimTime endSec = sim.s.stateEnd[i];
-    if(sim.config.decisions && Society::Mode(sim.s.mode[i])==Society::Mode::Chosen && sim.s.actEnd[i]!=Society::NeverSimTime)
-      endSec = sim.s.actEnd[i];
+    if(sim.config.decisions && Society::Mode(sim.s.mode[i])==Society::Mode::Chosen)
+      if(const auto* act = Society::chosenActivity(sim.s,i); act && act->end!=Society::NeverSimTime)
+        endSec = act->end;
     auto end = gtime();
     end.addMilis(uint64_t(std::max<Society::SimTime>(0,endSec))*1000);
     const auto stateFn = sim.s.state[i]<r->tpl->stateFns.size()
@@ -1671,7 +1671,14 @@ void ResidentDistrict::tick(World& owner) {
                 tl.groupStamp[gid] = stamp;
                 groupList.push_back(gid);
                 }
-      const auto& data = r->tpl->data;
+      struct HorizGroup {
+        double                 horiz = 0;
+        uint32_t               gid   = 0;
+        Society::Paths::Sample point{};
+        };
+      std::vector<HorizGroup> horizGroups;
+      horizGroups.reserve(groupList.size());
+      const double maxR2 = double(MaterializeRadius)*MaterializeRadius;
       for(uint32_t gid:groupList) {
         const auto& group = tl.groups[gid];
         const uint32_t sampleClock = group.head;
@@ -1680,12 +1687,34 @@ void ResidentDistrict::tick(World& owner) {
         const auto point = Society::location(tl.sim,sampleClock,uint16_t(ms%1000));
         const double dx = double(point.at[0])-hero.x, dz = double(point.at[2])-hero.z;
         const double horiz = dx*dx+dz*dz;
-        if(horiz>double(MaterializeRadius)*MaterializeRadius)
+        if(horiz>maxR2)
           continue;
-        const double dy = double(support(owner,*r->tpl,point,Society::npcGuild(tl.sim,sampleClock)))-hero.y;
-        const double d2 = horiz+dy*dy;
-        if(d2>double(MaterializeRadius)*MaterializeRadius)
+        horizGroups.push_back({horiz,gid,point});
+        }
+      std::sort(horizGroups.begin(),horizGroups.end(),[](const HorizGroup& a, const HorizGroup& b) {
+        return a.horiz!=b.horiz ? a.horiz<b.horiz : a.gid<b.gid;
+        });
+      const size_t targetCands = std::max<size_t>(autoMaxBodies*2,16);
+      double worstCandDist2 = maxR2;
+      bool   haveTargetCands = false;
+      if(cands.size()>=targetCands) {
+        std::nth_element(cands.begin(),cands.begin()+std::ptrdiff_t(targetCands-1),cands.end(),
+                         [](const Candidate& a, const Candidate& b) { return a.dist2<b.dist2; });
+        worstCandDist2 = cands[targetCands-1].dist2;
+        haveTargetCands = true;
+        }
+      const auto& data = r->tpl->data;
+      for(const auto& hg:horizGroups) {
+        // Every remaining group has d2 = horiz + dy^2 >= horiz > worstCandDist2, so it cannot beat top-targetCands.
+        if(haveTargetCands && hg.horiz>worstCandDist2)
+          break;
+        const auto& group = tl.groups[hg.gid];
+        const uint32_t sampleClock = group.head;
+        const double dy = double(support(owner,*r->tpl,hg.point,Society::npcGuild(tl.sim,sampleClock)))-hero.y;
+        const double d2 = hg.horiz+dy*dy;
+        if(d2>maxR2 || (haveTargetCands && d2>worstCandDist2))
           continue;
+        const size_t before = cands.size();
         for(uint32_t c=group.head; c!=Society::NoNpc; c=tl.nextInGroup[c]) {
           if(!Society::npcPerson(tl.sim,c))
             continue;
@@ -1711,6 +1740,12 @@ void ResidentDistrict::tick(World& owner) {
                 cands.push_back({d2,g});
               }
             }
+          }
+        if(cands.size()>before && cands.size()>=targetCands && (!haveTargetCands || d2<worstCandDist2)) {
+          std::nth_element(cands.begin(),cands.begin()+std::ptrdiff_t(targetCands-1),cands.end(),
+                           [](const Candidate& a, const Candidate& b) { return a.dist2<b.dist2; });
+          worstCandDist2 = cands[targetCands-1].dist2;
+          haveTargetCands = true;
           }
         }
       if(cands.size()>=autoMaxBodies*8)

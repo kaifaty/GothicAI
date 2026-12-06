@@ -1014,8 +1014,9 @@ void checkPlaces() {
       size_t n = 0;
       for(uint32_t i=0; i<w.npcs.size(); ++i) {
         n += held[i]==target ? 1 : 0;
-        n += sim.s.mode[i]==uint8_t(Society::Mode::Chosen) && Society::OptionType(sim.s.actType[i])==type &&
-             (type==Society::OptionType::Object ? sim.s.actObject[i] : sim.s.actPoint[i])==id ? 1 : 0;
+        const auto* act = sim.s.mode[i]==uint8_t(Society::Mode::Chosen) ? Society::chosenActivity(sim.s,i) : nullptr;
+        n += act!=nullptr && Society::OptionType(act->type)==type &&
+             (type==Society::OptionType::Object ? act->object : act->point)==id ? 1 : 0;
         }
       return n;
       };
@@ -1416,7 +1417,7 @@ void checkCheckpoint(const fs::path& root) {
   sameBytes("checkpoint: a resumed world divergent from the uninterrupted run",expected,continueRun(restored));
 
   // SharedCaches must match per-Sim Paths/Nearby byte for byte, and hot Pending stays compact.
-  static_assert(sizeof(Society::Pending)<=16,"Pending queue entry must stay <= 16 bytes");
+  static_assert(sizeof(Society::Pending)<=12,"Pending queue entry must stay <= 12 bytes");
   Society::SharedCaches shared(w);
   auto simLocal  = Society::makeSim(w,{Seed,true});
   auto simShared = Society::makeSim(w,{Seed,true},&shared);

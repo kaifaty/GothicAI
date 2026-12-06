@@ -420,35 +420,37 @@ uint16_t& holders(State& s, OptionType type, uint32_t object, uint32_t point) {
 
 void scheduleActivity(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
-  Time next = s.actEnd[npc]==NeverSimTime ? Never : Time(s.actEnd[npc]);
-  if(s.deferred[npc]!=0 && s.actMin[npc]!=NeverSimTime)
-    next = std::min(next,Time(s.actMin[npc]));
+  const auto* act = chosenActivity(s,npc);
+  Time next = act->end==NeverSimTime ? Never : Time(act->end);
+  if(s.deferred[npc]!=0 && act->minEnd!=NeverSimTime)
+    next = std::min(next,Time(act->minEnd));
   s.actSeq[npc] = push(s,std::max(next,s.now),npc,Pending::Activity)+1;
   }
 
 void release(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
-  auto& h = holders(s,OptionType(s.actType[npc]),s.actObject[npc],s.actPoint[npc]);
+  const auto* act = chosenActivity(s,npc);
+  auto& h = holders(s,OptionType(act->type),act->object,act->point);
   if(h==0)
     throw std::logic_error("society core: a reservation is released twice");
   --h;
-  const auto target=targetOf(OptionType(s.actType[npc]),s.actObject[npc],s.actPoint[npc]);
+  const auto target = targetOf(OptionType(act->type),act->object,act->point);
   sim.places.removeChosen(target,npc);
   changedPlace(sim,target);
   s.actSeq[npc]   = 0;
-  s.actKind[npc]  = NoKind;
   s.deferred[npc] = 0;
+  freeChosenActivity(s,npc);
   }
 
 void emitOption(Sim& sim, EventKind kind, uint32_t npc, uint8_t reason) {
-  const auto& s = sim.s;
-  emit(sim,kind,npc,reason,s.actKind[npc],s.actPoint[npc],s.actObject[npc]);
+  const auto* act = chosenActivity(sim.s,npc);
+  emit(sim,kind,npc,reason,act->kind,act->point,act->object);
   }
 
 // The chosen activity stops before its end: on the way it failed, at its place it finished.
 void stopChosen(Sim& sim, uint32_t npc, FinishReason reason) {
   auto& s = sim.s;
-  if(s.actBegin[npc]<0)
+  if(chosenActivity(s,npc)->begin<0)
     emitOption(sim,EventKind::ActionFailed,npc,uint8_t(FailReason::Interrupted)); else
     emitOption(sim,EventKind::ActivityFinished,npc,uint8_t(reason));
   release(sim,npc);
@@ -524,14 +526,15 @@ void startChosen(Sim& sim, uint32_t npc, const Option& o) {
   auto& s = sim.s;
   s.mode[npc]      = uint8_t(Mode::Chosen);
   s.flags[npc]     = uint8_t(s.flags[npc] & ~PendingStart);
-  s.actType[npc]   = uint8_t(o.type);
-  s.actKind[npc]   = o.kind;
-  s.actPoint[npc]  = o.point;
-  s.actObject[npc] = o.object;
-  s.actBegin[npc]  = NoSimTime;
-  s.actMin[npc]    = NeverSimTime;
-  s.actEnd[npc]    = NeverSimTime;
-  s.actFinish[npc] = uint8_t(FinishReason::MaxTime);
+  auto& act        = allocChosenActivity(s,npc);
+  act.type         = uint8_t(o.type);
+  act.kind         = o.kind;
+  act.point        = o.point;
+  act.object       = o.object;
+  act.begin        = NoSimTime;
+  act.minEnd       = NeverSimTime;
+  act.end          = NeverSimTime;
+  act.finish       = uint8_t(FinishReason::MaxTime);
   s.actSeq[npc]    = 0;
   s.deferred[npc]  = 0;
   const uint32_t freed = releaseRoutine(sim,npc);
@@ -702,8 +705,8 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b, RowNeedMemo& memo) {
   const auto& idx = sim.nearbyIndexAt(w.points.graph[origin]);
   const int64_t offset = w.points.graphCm[origin];
   const double  speed  = npcWalkSpeed(sim,npc);
-  const bool    actPoint = mode==Mode::Chosen;
-  const uint32_t npcG = npcGuild(sim,npc);
+  const auto*   act    = mode==Mode::Chosen ? chosenActivity(s,npc) : nullptr;
+  const uint32_t npcG  = npcGuild(sim,npc);
   const size_t n = needCount(w);
   const bool useMask = n<=64 && !w.stateFillMask.empty();
   uint64_t critMask = 0;
@@ -753,10 +756,12 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b, RowNeedMemo& memo) {
           const uint32_t point = isPt ? id : w.objects.waypoint[id];
           const auto type = isPt ? OptionType::Point : OptionType::Object;
           const uint32_t object = isPt ? NoObject : id;
-          const Access acc = targetAccessFast(w,npc,npcG,ki.target,kAt);
-          const bool mine = (actPoint && OptionType(s.actType[npc])==type && s.actKind[npc]==kind &&
-                             s.actPoint[npc]==point && s.actObject[npc]==object) || s.routineTarget[npc]==ki.target;
+          const bool mine = (act!=nullptr && OptionType(act->type)==type && act->kind==kind &&
+                             act->point==point && act->object==object) || s.routineTarget[npc]==ki.target;
           const uint32_t use = uint32_t(holders(s,type,object,point))-(mine ? 1u : 0u);
+          if(use>=cap && closed>=ClosedPerKind)
+            continue;
+          const Access acc = targetAccessFast(w,npc,npcG,ki.target,kAt);
           const bool prelimOk = canAllow && acc!=Access::Other && use<cap;
           if(!prelimOk && closed>=ClosedPerKind)
             continue;
@@ -809,8 +814,8 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b, RowNeedMemo& memo) {
         const uint32_t point = isPt ? id : w.objects.waypoint[id];
         const auto type = isPt ? OptionType::Point : OptionType::Object;
         const uint32_t object = isPt ? NoObject : id;
-        const bool mine = (actPoint && OptionType(s.actType[npc])==type && s.actKind[npc]==kind &&
-                           s.actPoint[npc]==point && s.actObject[npc]==object) || s.routineTarget[npc]==ki.target;
+        const bool mine = (act!=nullptr && OptionType(act->type)==type && act->kind==kind &&
+                           act->point==point && act->object==object) || s.routineTarget[npc]==ki.target;
         const uint32_t use = uint32_t(holders(s,type,object,point))-(mine ? 1u : 0u);
         if(use>=cap)
           continue;
@@ -860,8 +865,8 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b, RowNeedMemo& memo) {
       o.point  = point;
       o.object = object;
       o.travel = ahead+travel;
-      const bool mine = (actPoint && OptionType(s.actType[npc])==type && s.actKind[npc]==kind && s.actPoint[npc]==point &&
-                         s.actObject[npc]==object) || s.routineTarget[npc]==targetOf(type,object,point);
+      const bool mine = (act!=nullptr && OptionType(act->type)==type && act->kind==kind && act->point==point &&
+                         act->object==object) || s.routineTarget[npc]==targetOf(type,object,point);
       o.use = uint32_t(holders(s,type,object,point))-(mine ? 1u : 0u);
       const bool ok = acc!=Access::Other && guildMay(sim,npc,kind) && o.use<w.config.objectKinds.capacity[kind] &&
                       o.travel<=d.travelLimit && (h==Hold::Free || fillsCritFast(o.state));
@@ -917,24 +922,62 @@ void buildRow(Sim& sim, uint32_t npc, DecisionBatch& b, RowNeedMemo& memo) {
   thread_local std::vector<double> underVec;
   std::span<double> under;
   if(n<=8) {
-    const bool inactive = (s.flags[npc] & NeedInactive)!=0;
-    const bool nMoving  = (s.flags[npc] & NeedMoving)!=0;
-    const uint16_t nState = s.needState[npc];
-    const Time nSince = s.needSince[npc];
-    const size_t baseIdx = size_t(npc)*n;
-    for(size_t k=0; k<n; ++k) {
-      const double dk = needDecay(sim,npc,k);
-      memo.decay[k] = dk;
-      const double rk = inactive ? 0.0 : needRate(w,k,dk,nState,nMoving);
-      memo.now[k]   = needLevelAt(s.needLevel[baseIdx+k],rk,nSince,s.now);
-      memo.under[k] = 0.0;
+    auto& cache = sim.sameSecCache;
+    const uint8_t nFlags = uint8_t(s.flags[npc] & (NeedInactive | NeedMoving));
+    const uint32_t cSlot = (cache.at==s.now && cache.needWidth==n && npc<cache.slotOf.size())
+                           ? cache.slotOf[npc] : NoNpc;
+    bool hit = false;
+    if(cSlot!=NoNpc) {
+      const auto& ce = cache.entries[cSlot];
+      if(ce.needSince==s.needSince[npc] && ce.needState==s.needState[npc] &&
+         ce.entry==s.entry[npc] && ce.flags==nFlags && ce.held==uint8_t(h)) {
+        hit = true;
+        memo.forecastRun = ce.forecastRun;
+        memo.hasUnder    = ce.hasUnder!=0;
+        memo.valid       = true;
+        under = {const_cast<double*>(ce.under),n};
+        }
       }
-    under = {memo.under,n};
-    if(h==Hold::Free) {
-      memo.forecastRun = forecastWith(sim,npc,{memo.now,n},{memo.decay,n},under);
-      memo.hasUnder    = memo.forecastRun>=0;
+    if(!hit) {
+      const bool inactive = (nFlags & NeedInactive)!=0;
+      const bool nMoving  = (nFlags & NeedMoving)!=0;
+      const uint16_t nState = s.needState[npc];
+      const Time nSince = s.needSince[npc];
+      const size_t baseIdx = size_t(npc)*n;
+      for(size_t k=0; k<n; ++k) {
+        const double dk = needDecay(sim,npc,k);
+        memo.decay[k] = dk;
+        const double rk = inactive ? 0.0 : needRate(w,k,dk,nState,nMoving);
+        memo.now[k]   = needLevelAt(s.needLevel[baseIdx+k],rk,nSince,s.now);
+        memo.under[k] = 0.0;
+        }
+      under = {memo.under,n};
+      if(h==Hold::Free) {
+        memo.forecastRun = forecastWith(sim,npc,{memo.now,n},{memo.decay,n},under);
+        memo.hasUnder    = memo.forecastRun>=0;
+        }
+      memo.valid = true;
+      if(cache.at==s.now && cache.needWidth==n && npc<cache.slotOf.size()) {
+        const uint32_t newSlot = uint32_t(cache.entries.size());
+        auto& ce = cache.entries.emplace_back();
+        ce.npc         = npc;
+        ce.forecastRun = memo.forecastRun;
+        ce.needSince   = s.needSince[npc];
+        ce.needState   = s.needState[npc];
+        ce.entry       = s.entry[npc];
+        ce.flags       = nFlags;
+        ce.held        = uint8_t(h);
+        ce.hasUnder    = memo.hasUnder ? 1u : 0u;
+        for(size_t k=0; k<n; ++k) {
+          ce.now[k]   = memo.now[k];
+          ce.decay[k] = memo.decay[k];
+          ce.under[k] = memo.under[k];
+          }
+        if(cache.slotOf[npc]==NoNpc)
+          cache.touched.push_back(npc);
+        cache.slotOf[npc] = newSlot;
+        }
       }
-    memo.valid = true;
     } else {
     underVec.resize(n);
     under = underVec;
@@ -1036,14 +1079,7 @@ void sizeDecisions(Sim& sim) {
   s.mode.resize(n);
   s.want.resize(n);
   s.deferred.resize(n);
-  s.actType.resize(n);
-  s.actKind.resize(n);
-  s.actPoint.resize(n);
-  s.actObject.resize(n);
-  s.actBegin.resize(n);
-  s.actMin.resize(n);
-  s.actEnd.resize(n);
-  s.actFinish.resize(n);
+  s.actSlot.resize(n,NoActSlot);
   s.actSeq.resize(n);
   s.recheckSeq.resize(n);
   s.forecastFor.resize(n);
@@ -1062,14 +1098,9 @@ void resetDecisions(Sim& sim) {
   std::fill(s.mode.begin(),s.mode.end(),uint8_t(Mode::Routine));
   std::fill(s.want.begin(),s.want.end(),0);
   std::fill(s.deferred.begin(),s.deferred.end(),0);
-  std::fill(s.actType.begin(),s.actType.end(),0);
-  std::fill(s.actKind.begin(),s.actKind.end(),NoKind);
-  std::fill(s.actPoint.begin(),s.actPoint.end(),NoPoint);
-  std::fill(s.actObject.begin(),s.actObject.end(),NoObject);
-  std::fill(s.actBegin.begin(),s.actBegin.end(),NoSimTime);
-  std::fill(s.actMin.begin(),s.actMin.end(),NeverSimTime);
-  std::fill(s.actEnd.begin(),s.actEnd.end(),NeverSimTime);
-  std::fill(s.actFinish.begin(),s.actFinish.end(),uint8_t(FinishReason::MaxTime));
+  std::fill(s.actSlot.begin(),s.actSlot.end(),NoActSlot);
+  s.chosenActs.clear();
+  s.freeActSlots.clear();
   std::fill(s.actSeq.begin(),s.actSeq.end(),0);
   std::fill(s.recheckSeq.begin(),s.recheckSeq.end(),0);
   std::fill(s.forecastFor.begin(),s.forecastFor.end(),NoSimTime);
@@ -1095,32 +1126,29 @@ void clearDecisionsForSync(Sim& sim, uint32_t npc) {
     s.routineWait[npc] = 0;
     }
   if(modeOf(s,npc)==Mode::Chosen) {
-    const auto target = targetOf(OptionType(s.actType[npc]),s.actObject[npc],s.actPoint[npc]);
+    const auto* act = chosenActivity(s,npc);
+    const auto target = targetOf(OptionType(act->type),act->object,act->point);
     release(sim,npc);
     refill(sim,target,npc);
     }
   const uint32_t freed = releaseRoutine(sim,npc);
   refill(sim,freed,npc);
-  s.mode[npc]      = uint8_t(Mode::Routine);
-  s.actType[npc]   = 0;
-  s.actKind[npc]   = NoKind;
-  s.actPoint[npc]  = NoPoint;
-  s.actObject[npc] = NoObject;
-  s.actBegin[npc]  = NoSimTime;
-  s.actMin[npc]    = NeverSimTime;
-  s.actEnd[npc]    = NeverSimTime;
-  s.actFinish[npc] = uint8_t(FinishReason::MaxTime);
+  s.mode[npc] = uint8_t(Mode::Routine);
+  freeChosenActivity(s,npc);
   }
 
 // A decision is asked now, or held until the chosen activity's least time is over (the walk to it included).
 void ask(Sim& sim, uint32_t npc, uint8_t cause) {
   auto& s = sim.s;
-  if(modeOf(s,npc)==Mode::Chosen && (s.actBegin[npc]<0 || s.now<s.actMin[npc])) {
-    const bool first = s.deferred[npc]==0;
-    s.deferred[npc] = uint8_t(s.deferred[npc] | cause);
-    if(first && s.actBegin[npc]>=0)
-      scheduleActivity(sim,npc);
-    return;
+  if(modeOf(s,npc)==Mode::Chosen) {
+    const auto* act = chosenActivity(s,npc);
+    if(act->begin<0 || s.now<act->minEnd) {
+      const bool first = s.deferred[npc]==0;
+      s.deferred[npc] = uint8_t(s.deferred[npc] | cause);
+      if(first && act->begin>=0)
+        scheduleActivity(sim,npc);
+      return;
+      }
     }
   if(s.want[npc]==0)
     s.asked.push_back(npc);
@@ -1243,11 +1271,13 @@ bool evict(Sim& sim, uint32_t target) {
   const uint32_t j = sim.places.firstChosen(target);
   if(j!=NoNpc) {
     const uint8_t held = s.deferred[j];
-    if(s.actBegin[j]<0)
+    if(chosenActivity(s,j)->begin<0)
       emitOption(sim,EventKind::ActionFailed,j,uint8_t(FailReason::Evicted)); else
       emitOption(sim,EventKind::ActivityFinished,j,uint8_t(FinishReason::Evicted));
     release(sim,j);
     s.mode[j] = uint8_t(Mode::Finished);
+    if(sim.sameSecCache.at==s.now)
+      sim.sameSecCache.invalidate(j);
     ask(sim,j,uint8_t(CauseFinished | held));
     return true;
     }
@@ -1334,35 +1364,39 @@ void routinePlace(Sim& sim, uint32_t npc) {
 
 void arrivedChosen(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
-  s.bodySeq[npc]  = 0;
-  s.actBegin[npc] = toSimTime(s.now);
+  s.bodySeq[npc] = 0;
+  auto* act = chosenActivity(s,npc);
+  act->begin = toSimTime(s.now);
   thread_local std::vector<double> levels;
   levelsNow(sim,npc,levels);
   bool full = false;
   // In an anchor entry the goal is out of danger, not the setpoint: its end says so (FinishReason::AboveLow).
   const bool anchored = hold(sim,npc)==Hold::Anchor;
-  const Time dur = duration(sim,npc,s.actKind[npc],s.state[npc],levels,anchored,full);
-  const Time longest = Time(sim.world->config.objectKinds.minutes[s.actKind[npc]])*60;
-  s.actEnd[npc]    = toSimTime(s.now+dur);
-  s.actFinish[npc] = uint8_t(!full ? FinishReason::MaxTime : anchored ? FinishReason::AboveLow : FinishReason::Setpoint);
-  s.actMin[npc]    = toSimTime(s.now+std::min(dec(sim).minDwell,longest));
+  const Time dur = duration(sim,npc,act->kind,s.state[npc],levels,anchored,full);
+  const Time longest = Time(sim.world->config.objectKinds.minutes[act->kind])*60;
+  act->end    = toSimTime(s.now+dur);
+  act->finish = uint8_t(!full ? FinishReason::MaxTime : anchored ? FinishReason::AboveLow : FinishReason::Setpoint);
+  act->minEnd = toSimTime(s.now+std::min(dec(sim).minDwell,longest));
   scheduleActivity(sim,npc);
   }
 
 void onActivity(Sim& sim, uint32_t npc) {
   auto& s = sim.s;
   s.actSeq[npc] = 0;
-  if(modeOf(s,npc)!=Mode::Chosen || s.actBegin[npc]<0)
+  if(modeOf(s,npc)!=Mode::Chosen)
     return;
-  if(s.actEnd[npc]!=NeverSimTime && s.now>=s.actEnd[npc]) {
+  const auto* act = chosenActivity(s,npc);
+  if(act->begin<0)
+    return;
+  if(act->end!=NeverSimTime && s.now>=act->end) {
     const uint8_t held = s.deferred[npc];
-    emitOption(sim,EventKind::ActivityFinished,npc,s.actFinish[npc]);
+    emitOption(sim,EventKind::ActivityFinished,npc,act->finish);
     release(sim,npc);
     s.mode[npc] = uint8_t(Mode::Finished);
     ask(sim,npc,uint8_t(CauseFinished | held));
     return;
     }
-  if(s.deferred[npc]!=0 && s.actMin[npc]!=NeverSimTime && s.now>=s.actMin[npc]) {
+  if(s.deferred[npc]!=0 && act->minEnd!=NeverSimTime && s.now>=act->minEnd) {
     const uint8_t held = s.deferred[npc];
     s.deferred[npc] = 0;
     ask(sim,npc,held);
@@ -1373,15 +1407,21 @@ void onActivity(Sim& sim, uint32_t npc) {
 size_t buildBatchInPlace(Sim& sim) {
   auto& s = sim.s;
   auto& b = s.batch;
-  auto& cache = sim.batchCache;
+  auto& cache = sim.sameSecCache;
   b.clear();
   b.stride = dec(sim).menu;
-  cache.clear();
   const size_t nNeeds = needCount(*sim.world);
   const bool trackCache = nNeeds<=8;
   if(trackCache) {
-    cache.at        = s.now;
-    cache.needWidth = nNeeds;
+    if(cache.at!=s.now || cache.needWidth!=nNeeds) {
+      cache.clear();
+      cache.at        = s.now;
+      cache.needWidth = nNeeds;
+      }
+    if(cache.slotOf.size()<s.place.size())
+      cache.slotOf.resize(s.place.size(),NoNpc);
+    } else if(cache.at!=-1) {
+    cache.clear();
     }
   thread_local std::vector<uint32_t> asked;
   asked.swap(s.asked);
@@ -1396,6 +1436,7 @@ size_t buildBatchInPlace(Sim& sim) {
     // A guard whose post is in force does not decide, whatever it did (a chosen activity may end in the seconds
     // between the post's start and its state's): back to the routine.
     if(hold(sim,npc)==Hold::Post) {
+      cache.invalidate(npc);
       routine(sim,npc);
       continue;
       }
@@ -1411,29 +1452,20 @@ size_t buildBatchInPlace(Sim& sim) {
       allowed += b.mask[row*K+j];
     emit(sim,EventKind::DecisionRequested,npc,cause,b.count[row],allowed);
     ++s.decisions;
-    if(allowed>1) {
-      if(trackCache && memo.valid) {
-        cache.npc.push_back(npc);
-        cache.hasUnder.push_back(memo.hasUnder ? 1u : 0u);
-        cache.now.insert(cache.now.end(),memo.now,memo.now+nNeeds);
-        cache.decay.insert(cache.decay.end(),memo.decay,memo.decay+nNeeds);
-        cache.under.insert(cache.under.end(),memo.under,memo.under+nNeeds);
-        }
+    if(allowed>1)
       continue;
-      }
     // Only the routine is allowed: the core answers itself.
     b.npc.pop_back();
     b.cause.pop_back();
     b.count.pop_back();
     b.menu.resize(row*K);
     b.mask.resize(row*K);
+    cache.invalidate(npc);
     emit(sim,EventKind::ActionChosen,npc,uint8_t(Chooser::Routine),NoKind,NoPoint,NoObject);
     routine(sim,npc);
     decided(sim,npc);
     }
   asked.clear();
-  if(b.size()==0)
-    cache.clear();
   return b.size();
   }
 
@@ -1458,7 +1490,6 @@ void applyChoices(Sim& sim, std::span<const Choice> choices) {
       throw std::logic_error("society core: the choice of "+sim.world->npcs.key[c.npc]+", option "+
                              std::to_string(c.option)+", is out of its mask");
     }
-  sim.batchCache.clear();
   thread_local DecisionBatch rows;
   rows.clear();
   std::swap(rows,b);
@@ -1468,14 +1499,18 @@ void applyChoices(Sim& sim, std::span<const Choice> choices) {
     const auto& o = rows.menu[r*K+choices[r].option];
     emit(sim,EventKind::ActionChosen,npc,uint8_t(choices[r].by),o.kind,o.point,o.object);
     if(o.type==OptionType::Routine) {
+      sim.sameSecCache.invalidate(npc);
       routine(sim,npc);
       return;
       }
     const auto mode = modeOf(s,npc);
-    const bool same = mode==Mode::Chosen && OptionType(s.actType[npc])==o.type && s.actKind[npc]==o.kind &&
-                      s.actPoint[npc]==o.point && s.actObject[npc]==o.object;
-    if(same)
+    const auto* act = mode==Mode::Chosen ? chosenActivity(s,npc) : nullptr;
+    const bool same = act!=nullptr && OptionType(act->type)==o.type && act->kind==o.kind &&
+                      act->point==o.point && act->object==o.object;
+    if(same) {
+      sim.sameSecCache.invalidate(npc);
       return;
+      }
     // A place taken since the menu was made (by an earlier row of this batch): a chosen activity goes on; otherwise
     // the NPC is asked again at this second, with the menu as it is now.
     const uint32_t own = s.routineTarget[npc]==targetOf(o.type,o.object,o.point) ? 1u : 0u;
@@ -1485,6 +1520,7 @@ void applyChoices(Sim& sim, std::span<const Choice> choices) {
         ask(sim,npc,rows.cause[r]);
       return;
       }
+    sim.sameSecCache.invalidate(npc);
     if(mode==Mode::Chosen)
       stopChosen(sim,npc,FinishReason::Switched);
     startChosen(sim,npc,o);
@@ -1604,7 +1640,8 @@ inline double aheadDriveN(const Config::Decisions& d, const double* x, const dou
   }
 
 template<size_t StaticN>
-void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> scores, size_t dynN) {
+void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> scores, size_t dynN,
+                       SameSecondCache* mutCache) {
   const auto& w = *sim.world;
   const auto& s = sim.s;
   const auto& d = w.config.decisions;
@@ -1613,71 +1650,126 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
   const bool fastNM = (d.n==4.0 && d.m==2.0);
   double nowBuf[8], hBuf[8], decayBuf[8], underBuf[8], seenBuf[8], routineRateBuf[8], afterWalkBuf[8];
   thread_local std::vector<double> nowVec, hVec, decayVec, underVec, seenVec, routineRateVec, afterWalkVec;
-  double *now, *h, *decay, *under, *seen, *routineRate, *afterWalk;
+  double *nowTmp, *h, *decayTmp, *underTmp, *seen, *routineRateTmp, *afterWalkTmp;
   if constexpr(StaticN!=0 && StaticN<=8) {
-    now = nowBuf; h = hBuf; decay = decayBuf; under = underBuf;
-    seen = seenBuf; routineRate = routineRateBuf; afterWalk = afterWalkBuf;
+    nowTmp = nowBuf; h = hBuf; decayTmp = decayBuf; underTmp = underBuf;
+    seen = seenBuf; routineRateTmp = routineRateBuf; afterWalkTmp = afterWalkBuf;
     } else if(n<=8) {
-    now = nowBuf; h = hBuf; decay = decayBuf; under = underBuf;
-    seen = seenBuf; routineRate = routineRateBuf; afterWalk = afterWalkBuf;
+    nowTmp = nowBuf; h = hBuf; decayTmp = decayBuf; underTmp = underBuf;
+    seen = seenBuf; routineRateTmp = routineRateBuf; afterWalkTmp = afterWalkBuf;
     } else {
     nowVec.resize(n); hVec.resize(n); decayVec.resize(n); underVec.resize(n);
     seenVec.resize(n); routineRateVec.resize(n); afterWalkVec.resize(n);
-    now = nowVec.data(); h = hVec.data(); decay = decayVec.data(); under = underVec.data();
-    seen = seenVec.data(); routineRate = routineRateVec.data(); afterWalk = afterWalkVec.data();
+    nowTmp = nowVec.data(); h = hVec.data(); decayTmp = decayVec.data(); underTmp = underVec.data();
+    seen = seenVec.data(); routineRateTmp = routineRateVec.data(); afterWalkTmp = afterWalkVec.data();
     }
-  const auto& cache = sim.batchCache;
-  const bool canUseCache = cache.at==s.now && cache.needWidth==n && cache.npc.size()==b.size();
+  const SameSecondCache* readCache = mutCache ? mutCache : &sim.sameSecCache;
+  const bool cacheActive = n<=8 && readCache->at==s.now && readCache->needWidth==n;
+  SameSecondCache::ScoreItem optMemo[MenuSize];
+
   for(size_t r=0; r<b.size(); ++r) {
     const uint32_t npc = b.npc[r];
     const auto held = Society::detail::hold(sim,npc);
+    const uint8_t nFlags = uint8_t(s.flags[npc] & (NeedInactive | NeedMoving));
+    uint32_t cSlot = (cacheActive && npc<readCache->slotOf.size()) ? readCache->slotOf[npc] : NoNpc;
+    if(cSlot!=NoNpc) {
+      const auto& ce = readCache->entries[cSlot];
+      if(ce.needSince!=s.needSince[npc] || ce.needState!=s.needState[npc] ||
+         ce.entry!=s.entry[npc] || ce.flags!=nFlags || ce.held!=uint8_t(held))
+        cSlot = NoNpc;
+      }
+
+    const double *now, *decay, *under;
     bool hasUnder = false;
-    if(canUseCache && cache.npc[r]==npc) {
-      const size_t off = r*n;
-      for(size_t k=0; k<n; ++k) {
-        now[k]   = cache.now[off+k];
-        decay[k] = cache.decay[off+k];
-        under[k] = cache.under[off+k];
-        }
-      hasUnder = cache.hasUnder[r]!=0;
+    if(cSlot!=NoNpc) {
+      const auto& ce = readCache->entries[cSlot];
+      now      = ce.now;
+      decay    = ce.decay;
+      under    = ce.under;
+      hasUnder = ce.hasUnder!=0;
       } else {
-      const bool inactive = (s.flags[npc] & NeedInactive)!=0;
-      const bool nMoving  = (s.flags[npc] & NeedMoving)!=0;
+      const bool inactive = (nFlags & NeedInactive)!=0;
+      const bool nMoving  = (nFlags & NeedMoving)!=0;
       const uint16_t nState = s.needState[npc];
       const Time nSince = s.needSince[npc];
       const size_t baseIdx = size_t(npc)*n;
       for(size_t k=0; k<n; ++k) {
         const double dk = needDecay(sim,npc,k);
-        decay[k] = dk;
+        decayTmp[k] = dk;
         const double rk = inactive ? 0.0 : needRate(w,k,dk,nState,nMoving);
-        now[k]   = needLevelAt(s.needLevel[baseIdx+k],rk,nSince,s.now);
+        nowTmp[k]   = needLevelAt(s.needLevel[baseIdx+k],rk,nSince,s.now);
         }
       // Foresight: in a free entry, a need that would be critical in the next anchor run counts at its forecast low,
       // so what fills it now is worth what it saves there.
       if(held==Society::detail::Hold::Free) {
-        const Time fr = Society::detail::forecastWith(sim,npc,{now,n},{decay,n},{under,n});
+        const Time fr = Society::detail::forecastWith(sim,npc,{nowTmp,n},{decayTmp,n},{underTmp,n});
         hasUnder = fr>=0;
         } else {
         for(size_t k=0; k<n; ++k)
-          under[k] = 0.0;
+          underTmp[k] = 0.0;
+        }
+      now   = nowTmp;
+      decay = decayTmp;
+      under = underTmp;
+      }
+
+    const auto mode = Mode(s.mode[npc]);
+    const auto* act = mode==Mode::Chosen ? chosenActivity(s,npc) : nullptr;
+    const bool anchored = held==Society::detail::Hold::Anchor;
+    const auto& r0 = b.menu[r*K];
+    const double *routineRate, *afterWalk;
+    bool   fixedWalk = false;
+    double base      = 0.0;
+    bool   canMemoEntry = false;
+
+    if(cSlot!=NoNpc && readCache->entries[cSlot].routineReady &&
+       readCache->entries[cSlot].r0State==r0.state && readCache->entries[cSlot].r0Travel==r0.travel) {
+      const auto& ce = readCache->entries[cSlot];
+      routineRate  = ce.routineRate;
+      afterWalk    = ce.afterWalk;
+      fixedWalk    = ce.fixedWalk!=0;
+      base         = ce.base;
+      canMemoEntry = true;
+      } else {
+      // The routine's state as it is done at its point: into bed is asleep there (FollowStates).
+      uint16_t routineState = r0.state;
+      if(routineState!=NoState && w.followState[routineState]!=NoState)
+        routineState = w.followState[routineState];
+      double* rrDst = (mutCache && cSlot!=NoNpc) ? mutCache->entries[cSlot].routineRate : routineRateTmp;
+      double* awDst = (mutCache && cSlot!=NoNpc) ? mutCache->entries[cSlot].afterWalk   : afterWalkTmp;
+      for(size_t k=0; k<n; ++k)
+        rrDst[k] = needRate(w,k,decay[k],routineState,false);
+      // Precompute post-walk state once when r0.travel <= d.horizon (every span >= d.horizon walks the full r0.travel).
+      fixedWalk = r0.travel<=d.horizon;
+      if(fixedWalk) {
+        for(size_t k=0; k<n; ++k)
+          awDst[k] = now[k];
+        runWalkN<StaticN>(decay,r0.travel,awDst,n);
+        for(size_t k=0; k<n; ++k)
+          seen[k] = awDst[k];
+        runRatesN<StaticN>(rrDst,d.horizon-r0.travel,seen,n);
+        } else {
+        for(size_t k=0; k<n; ++k)
+          seen[k] = now[k];
+        const Time walkT = std::min(r0.travel,d.horizon);
+        runWalkN<StaticN>(decay,walkT,seen,n);
+        runRatesN<StaticN>(rrDst,d.horizon-walkT,seen,n);
+        }
+      base        = aheadDriveN<StaticN>(d,seen,under,hasUnder,fastNM,n);
+      routineRate = rrDst;
+      afterWalk   = awDst;
+      if(mutCache && cSlot!=NoNpc) {
+        auto& ce = mutCache->entries[cSlot];
+        ce.r0State      = r0.state;
+        ce.r0Travel     = r0.travel;
+        ce.fixedWalk    = fixedWalk ? 1u : 0u;
+        ce.base         = base;
+        ce.scoreHead    = NoNpc;
+        ce.routineReady = 1u;
+        canMemoEntry    = true;
         }
       }
-    const auto mode = Mode(s.mode[npc]);
-    const bool anchored = held==Society::detail::Hold::Anchor;
-    // The routine's state as it is done at its point: into bed is asleep there (FollowStates).
-    const auto& r0 = b.menu[r*K];
-    uint16_t routineState = r0.state;
-    if(routineState!=NoState && w.followState[routineState]!=NoState)
-      routineState = w.followState[routineState];
-    for(size_t k=0; k<n; ++k)
-      routineRate[k] = needRate(w,k,decay[k],routineState,false);
-    // Precompute post-walk state once when r0.travel <= d.horizon (every span >= d.horizon walks the full r0.travel).
-    const bool fixedWalk = r0.travel<=d.horizon;
-    if(fixedWalk) {
-      for(size_t k=0; k<n; ++k)
-        afterWalk[k] = now[k];
-      runWalkN<StaticN>(decay,r0.travel,afterWalk,n);
-      }
+
     // The drive after `span` seconds of the routine: its walk, then its state.
     const auto routineOver = [&](Time span) {
       if(fixedWalk) {
@@ -1693,9 +1785,9 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
         }
       return aheadDriveN<StaticN>(d,seen,under,hasUnder,fastNM,n);
       };
-    const double base = routineOver(d.horizon);
     Time   lastSpan  = d.horizon;
     double lastRBase = base;
+    size_t optMemoCount = 0;
     const size_t cnt = b.count[r];
     const Option* menuRow = b.menu.data()+r*K;
     const uint8_t* maskRow = b.mask.data()+r*K;
@@ -1710,35 +1802,79 @@ void teacherScoresImpl(const Sim& sim, const DecisionBatch& b, std::span<float> 
         out = float(mode!=Mode::Chosen ? d.inertia : 0.0);
         continue;
         }
-      // The walk, the activity, then the routine as the routine option itself goes — the walk back to its point (only
-      // decay; the rest of the window when longer), then its state — over the window: at least the walk and an hour
-      // of the activity, so a far place gets its due; against the routine over the same window.
-      for(size_t k=0; k<n; ++k)
-        h[k] = now[k];
-      runWalkN<StaticN>(decay,o.travel,h,n);
-      bool full = false;
-      const Time dur  = Society::detail::durationWith(sim,o.kind,o.state,h,decay,n,anchored,full);
-      const Time span = std::max(d.horizon,o.travel+std::min(dur,d.horizon));
-      const Time act  = std::min(dur,span-o.travel);
-      runStandingN<StaticN>(w,decay,o.state,act,h,n);
-      const Time rest = span-o.travel-act;
-      const Time back = std::min(o.back,rest);
-      runWalkN<StaticN>(decay,back,h,n);
-      runRatesN<StaticN>(routineRate,rest-back,h,n);
-      const bool current = mode==Mode::Chosen && OptionType(s.actType[npc])==o.type && s.actKind[npc]==o.kind &&
-                           s.actPoint[npc]==o.point && s.actObject[npc]==o.object;
-      double rBase;
-      if(span==d.horizon) {
-        rBase = base;
-        } else if(span==lastSpan) {
-        rBase = lastRBase;
-        } else {
-        rBase = routineOver(span);
-        lastSpan = span;
-        lastRBase = rBase;
+      const bool current = act!=nullptr && OptionType(act->type)==o.type && act->kind==o.kind &&
+                           act->point==o.point && act->object==o.object;
+      double baseScore = 0.0;
+      bool found = false;
+      if(canMemoEntry) {
+        for(uint32_t ci=readCache->entries[cSlot].scoreHead; ci!=NoNpc; ) {
+          const auto& chunk = readCache->scoreChunks[ci];
+          for(uint32_t m=0; m<chunk.count; ++m) {
+            const auto& it = chunk.items[m];
+            if(it.kind==o.kind && it.travel==o.travel && it.back==o.back && it.state==o.state) {
+              baseScore = it.baseScore;
+              found = true;
+              break;
+              }
+            }
+          if(found)
+            break;
+          ci = chunk.next;
+          }
         }
-      double score = rBase-aheadDriveN<StaticN>(d,h,under,hasUnder,fastNM,n);
-      score -= d.travelCost*double(o.travel);
+      if(!found && optMemoCount>0) {
+        for(size_t m=0; m<optMemoCount; ++m) {
+          const auto& it = optMemo[m];
+          if(it.kind==o.kind && it.travel==o.travel && it.back==o.back && it.state==o.state) {
+            baseScore = it.baseScore;
+            found = true;
+            break;
+            }
+          }
+        }
+      if(!found) {
+        // The walk, the activity, then the routine as the routine option itself goes — the walk back to its point (only
+        // decay; the rest of the window when longer), then its state — over the window: at least the walk and an hour
+        // of the activity, so a far place gets its due; against the routine over the same window.
+        for(size_t k=0; k<n; ++k)
+          h[k] = now[k];
+        runWalkN<StaticN>(decay,o.travel,h,n);
+        bool full = false;
+        const Time dur  = Society::detail::durationWith(sim,o.kind,o.state,h,decay,n,anchored,full);
+        const Time span = std::max(d.horizon,o.travel+std::min(dur,d.horizon));
+        const Time actT = std::min(dur,span-o.travel);
+        runStandingN<StaticN>(w,decay,o.state,actT,h,n);
+        const Time rest = span-o.travel-actT;
+        const Time back = std::min(o.back,rest);
+        runWalkN<StaticN>(decay,back,h,n);
+        runRatesN<StaticN>(routineRate,rest-back,h,n);
+        double rBase;
+        if(span==d.horizon) {
+          rBase = base;
+          } else if(span==lastSpan) {
+          rBase = lastRBase;
+          } else {
+          rBase = routineOver(span);
+          lastSpan = span;
+          lastRBase = rBase;
+          }
+        baseScore = rBase-aheadDriveN<StaticN>(d,h,under,hasUnder,fastNM,n);
+        baseScore -= d.travelCost*double(o.travel);
+        if(mutCache && canMemoEntry) {
+          auto& ce = mutCache->entries[cSlot];
+          if(ce.scoreHead==NoNpc || mutCache->scoreChunks[ce.scoreHead].count==SameSecondCache::ScoreChunk::Cap) {
+            const uint32_t newIdx = uint32_t(mutCache->scoreChunks.size());
+            auto& ch = mutCache->scoreChunks.emplace_back();
+            ch.next = ce.scoreHead;
+            ce.scoreHead = newIdx;
+            }
+          auto& ch = mutCache->scoreChunks[ce.scoreHead];
+          ch.items[ch.count++] = {o.travel,o.back,baseScore,o.kind,o.state};
+          } else if(optMemoCount<MenuSize) {
+          optMemo[optMemoCount++] = {o.travel,o.back,baseScore,o.kind,o.state};
+          }
+        }
+      double score = baseScore;
       if(current)
         score += d.inertia;
       out = float(score);
@@ -1753,17 +1889,21 @@ void teacherScores(const Sim& sim, const DecisionBatch& b, std::span<float> scor
   if(scores.size()<b.size()*b.stride)
     throw std::invalid_argument("society core: the teacher's scores need [rows × K] slots");
   if(n==7)
-    teacherScoresImpl<7>(sim,b,scores,7);
+    teacherScoresImpl<7>(sim,b,scores,7,nullptr);
   else
-    teacherScoresImpl<0>(sim,b,scores,n);
+    teacherScoresImpl<0>(sim,b,scores,n,nullptr);
   }
 
 void teacher(Sim& sim, const DecisionBatch& b, std::vector<Choice>& out) {
   const auto& d = sim.world->config.decisions;
   const size_t K = b.stride;
+  const size_t n = needCount(*sim.world);
   thread_local std::vector<float> scores;
   scores.assign(b.size()*K,0.f);
-  teacherScores(sim,b,scores);
+  if(n==7)
+    teacherScoresImpl<7>(sim,b,scores,7,&sim.sameSecCache);
+  else
+    teacherScoresImpl<0>(sim,b,scores,n,&sim.sameSecCache);
   out.clear();
   out.reserve(b.size());
   const size_t maxTop = std::max<size_t>(1,d.top);

@@ -361,10 +361,12 @@ void ResidentDistrict::bindPlaceReservation(World& owner, const Society::Sim& si
   std::string_view fpName;
   if(sim.config.decisions) {
     if(Society::Mode(sim.s.mode[slot])==Society::Mode::Chosen) {
-      if(sim.s.actObject[slot]!=Society::NoObject && sim.s.actObject[slot]<data.objects.size())
-        scheme = data.objects.scheme[sim.s.actObject[slot]];
-      else if(sim.s.actPoint[slot]!=Society::NoPoint && sim.s.actPoint[slot]<data.points.size())
-        fpName = data.points.name[sim.s.actPoint[slot]];
+      if(const auto* act = Society::chosenActivity(sim.s,slot)) {
+        if(act->object!=Society::NoObject && act->object<data.objects.size())
+          scheme = data.objects.scheme[act->object];
+        else if(act->point!=Society::NoPoint && act->point<data.points.size())
+          fpName = data.points.name[act->point];
+        }
       } else {
       const uint32_t rt = sim.s.routineTarget[slot];
       if(rt!=Society::NoObject) {
