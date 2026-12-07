@@ -308,3 +308,179 @@ def test_smooth_neck_twist_weights_linear_twist_and_strips_jaw() -> None:
     top_wm = {jnames[int(j)]: float(w) for j, w in zip(oj[2], ow[2]) if w > 1e-4}
     assert np.isclose(top_wm.get("Head", 0.0), 1.0, atol=1e-5)
 
+
+def test_fit_garment_torso_depth_compresses_bloated_chest_and_keeps_clearance() -> None:
+    from character_tool.body.soma.soma_archetype import fit_garment_torso_depth
+
+    # Synthetic body cylinder: depth 24 cm (Z in [-12, +12]) across Y=85..156
+    ang = np.linspace(0, 2 * np.pi, 32, endpoint=False)
+    ys = np.linspace(86.0, 156.0, 20)
+    b_pts, g_pts = [], []
+    for y in ys:
+        for a in ang:
+            b_pts.append([14.0 * np.cos(a), y, 12.0 * np.sin(a)])
+            # Bloated Tripo garment: depth 34 cm (+5 cm front & back air!)
+            g_pts.append([15.5 * np.cos(a), y, 17.0 * np.sin(a)])
+    body_co = np.array(b_pts, dtype=np.float32)
+    gar_co = np.array(g_pts, dtype=np.float32)
+
+    out, st = fit_garment_torso_depth(gar_co, body_co, front_clearance_cm=1.6, back_clearance_cm=1.3)
+    assert st["chest_depth_before_cm"] > 33.0
+    assert 26.5 <= st["chest_depth_after_cm"] <= 28.0
+    # Guarantee minimum clearance: front chest garment stays strictly in front of body skin
+    mc = (out[:, 1] >= 126.0) & (out[:, 1] <= 144.0) & (np.abs(out[:, 0]) <= 10.0)
+    assert float(out[mc, 2].max()) >= float(body_co[mc, 2].max()) + 1.0
+
+
+def test_soma_head_stitch_zero_seam_gap_and_glb_skin(tmp_path) -> None:
+    from character_tool.body.soma.soma_head_stitch import (
+        JOINT_NAMES_HEAD,
+        _read_accessor,
+        read_glb,
+        stitch_head_and_soma_body,
+        write_glb,
+    )
+
+    # Build a synthetic head dome GLB (open bottom rim at y_g=162 cm, radius 5 cm, + 1 morph target!)
+    n_seg = 16
+    rings = [
+        (0.0, 5.0),    # bottom rim (glTF x=0.0 -> Gothic up=0 -> y_g=162)
+        (-0.04, 6.5),  # mid jaw (up=4 -> y_g=166)
+        (-0.12, 7.0),  # brow (up=12 -> y_g=174)
+        (-0.20, 0.01), # crown cap (up=20 -> y_g=182)
+    ]
+    ang = np.linspace(0, 2 * np.pi, n_seg, endpoint=False)
+    h_pos, h_nrm, h_uv = [], [], []
+    for xg, r in rings:
+        for a in ang:
+            y = r * 0.01 * np.sin(a)
+            z = r * 0.01 * np.cos(a)
+            h_pos.append([xg, y, z])
+            h_nrm.append([0.0, np.sin(a), np.cos(a)])
+            h_uv.append([a / (2 * np.pi), (-xg) / 0.20])
+    h_pos = np.array(h_pos, dtype=np.float32)
+    h_nrm = np.array(h_nrm, dtype=np.float32)
+    h_uv = np.array(h_uv, dtype=np.float32)
+    h_tris = []
+    for ri in range(len(rings) - 1):
+        for si in range(n_seg):
+            s1 = (si + 1) % n_seg
+            a0 = ri * n_seg + si
+            a1 = ri * n_seg + s1
+            b0 = (ri + 1) * n_seg + si
+            b1 = (ri + 1) * n_seg + s1
+            h_tris.append([a0, a1, b1])
+            h_tris.append([a0, b1, b0])
+    h_idx = np.array(h_tris, dtype=np.uint16).ravel()
+    # Morph target that moves ALL verts by +1 cm -> seam rim must be clamped to 0.0 while brow keeps 100%!
+    morph_dp = np.tile(np.array([0.01, 0.0, 0.0], dtype=np.float32), (len(h_pos), 1))
+    morph_dn = np.zeros_like(morph_dp)
+
+    bin_buf = bytearray()
+    bvs, accs = [], []
+
+    def add_arr(arr: np.ndarray, ctype: int, atype: str) -> int:
+        while len(bin_buf) % 4 != 0:
+            bin_buf.append(0)
+        off = len(bin_buf)
+        raw = np.ascontiguousarray(arr).tobytes()
+        bin_buf.extend(raw)
+        bv = len(bvs)
+        bvs.append({"buffer": 0, "byteOffset": off, "byteLength": len(raw)})
+        acc = len(accs)
+        accs.append({"bufferView": bv, "componentType": ctype, "count": int(arr.shape[0]), "type": atype})
+        return acc
+
+    a_pos = add_arr(h_pos, 5126, "VEC3")
+    a_nrm = add_arr(h_nrm, 5126, "VEC3")
+    a_uv = add_arr(h_uv, 5126, "VEC2")
+    a_idx = add_arr(h_idx, 5123, "SCALAR")
+    a_mdp = add_arr(morph_dp, 5126, "VEC3")
+    a_mdn = add_arr(morph_dn, 5126, "VEC3")
+
+    gltf = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "face", "mesh": 0}],
+        "materials": [{"name": "OWN_TEST_HEAD"}],
+        "meshes": [{
+            "name": "face",
+            "extras": {"targetNames": ["jawOpen"]},
+            "primitives": [{
+                "attributes": {"POSITION": a_pos, "NORMAL": a_nrm, "TEXCOORD_0": a_uv},
+                "indices": a_idx,
+                "material": 0,
+                "targets": [{"POSITION": a_mdp, "NORMAL": a_mdn}],
+            }],
+        }],
+        "buffers": [{"byteLength": len(bin_buf)}],
+        "bufferViews": bvs,
+        "accessors": accs,
+    }
+    in_glb = tmp_path / "head_in.glb"
+    out_glb = tmp_path / "head_out.glb"
+    write_glb(in_glb, gltf, bin_buf)
+
+    # Head socket matrix: Gothic BIP01 HEAD convention (local +X = up +Y, local +Y = -X, local +Z = +Z) at y_g=62.0 (floor=-100 -> y_floor=162)
+    m_sock = np.array([
+        [0.0, -1.0, 0.0, 0.0],
+        [1.0,  0.0, 0.0, 62.0],
+        [0.0,  0.0, 1.0, 0.0],
+        [0.0,  0.0, 0.0, 1.0],
+    ], dtype=np.float64)
+
+    # Synthetic SOMA-X neck cylinder in Gothic rig_bind space (y_g = 52..65 cm -> floor=152..165 cm, radius 5.5 cm)
+    ys_neck = np.linspace(52.0, 65.0, 8)
+    s_pos, s_nrm = [], []
+    for y in ys_neck:
+        for a in ang:
+            s_pos.append([5.5 * np.sin(a), y, 5.5 * np.cos(a)])
+            s_nrm.append([np.sin(a), 0.0, np.cos(a)])
+    s_pos = np.array(s_pos, dtype=np.float64)
+    s_nrm = np.array(s_nrm, dtype=np.float64)
+    s_tris = []
+    for ri in range(len(ys_neck) - 1):
+        for si in range(n_seg):
+            s1 = (si + 1) % n_seg
+            a0 = ri * n_seg + si
+            a1 = ri * n_seg + s1
+            b0 = (ri + 1) * n_seg + si
+            b1 = (ri + 1) * n_seg + s1
+            s_tris.append([a0, b1, a1])
+            s_tris.append([a0, b0, b1])
+    s_tri_v = np.array(s_tris, dtype=np.int32)
+    s_tri_l = np.arange(len(s_tri_v) * 3, dtype=np.int32).reshape(-1, 3)
+    s_uv = np.zeros((len(s_tri_v) * 3, 2), dtype=np.float32) + 0.5
+    s_ln = s_nrm[s_tri_v.ravel()]
+    jnames = ["Hips", "Chest", "Neck1", "Neck2", "Head"]
+    s_j4 = np.zeros((len(s_pos), 4), dtype=np.int32)
+    s_j4[:, 0] = 2
+    s_w4 = np.zeros((len(s_pos), 4), dtype=np.float32)
+    s_w4[:, 0] = 1.0
+
+    co_out, tv_out, tl_out, uv_out, ln_out, j4_out, w4_out, rep = stitch_head_and_soma_body(
+        in_glb, out_glb, m_sock, s_pos, s_tri_v, s_tri_l, s_uv, s_ln, s_j4, s_w4,
+        jnames, y_n1_g=54.0, floor_y=-100.0,
+    )
+    assert rep["head_rim_verts"] == n_seg
+    assert rep["max_seam_gap_mm"] == 0.0
+    assert rep["bridge_tris"] == 2 * n_seg
+    assert rep["head_skinned_verts"] >= n_seg
+
+    # Inspect output GLB: valid skin + JOINTS_0 + WEIGHTS_0 + clamped rim morph!
+    og, ob = read_glb(out_glb)
+    assert len(og["skins"]) == 1
+    assert [og["nodes"][j]["name"] for j in og["skins"][0]["joints"]] == list(JOINT_NAMES_HEAD)
+    assert og["nodes"][0]["skin"] == 0
+    fp = og["meshes"][0]["primitives"][0]
+    assert "JOINTS_0" in fp["attributes"] and "WEIGHTS_0" in fp["attributes"]
+    jw_out = _read_accessor(og, ob, fp["attributes"]["WEIGHTS_0"])
+    assert np.allclose(jw_out.sum(axis=1), 1.0, atol=1e-5)
+    # Morph delta at rim (first n_seg verts) must be 0.0, while brow ring (2*n_seg..3*n_seg) stays intact!
+    mdp_out = _read_accessor(og, ob, fp["targets"][0]["POSITION"])
+    assert np.max(np.abs(mdp_out[:n_seg])) < 1e-6
+    assert np.min(np.abs(mdp_out[2 * n_seg : 3 * n_seg, 0])) > 0.009
+
+
+
