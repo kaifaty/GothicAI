@@ -474,8 +474,19 @@ void Renderer::setupSettings() {
     const char* envDisp = std::getenv("OPENGOTHIC_DISPLACEMENT");
     const bool  fromEnv = envDisp!=nullptr && *envDisp!='\0' && Displacement::parseSwitch(envDisp, dispOn);
     Displacement::setEnabled(dispOn);
+    float dispPx = Displacement::DefaultTargetPx;
+    if(::Settings::has("INTERNAL", "displacementPx"))
+      dispPx = ::Settings::getF("INTERNAL", "displacementPx");
+    if(const char* envPx = std::getenv("OPENGOTHIC_DISPLACEMENT_PX"); envPx!=nullptr && *envPx!='\0') {
+      char* end = nullptr;
+      const float parsed = std::strtof(envPx, &end);
+      if(end!=envPx && *end=='\0')
+        dispPx = parsed;
+      }
+    Displacement::setTargetPx(dispPx);
     Log::i("render: displacement = ", dispOn ? "on" : "off",
-           fromEnv ? " by OPENGOTHIC_DISPLACEMENT" : " by [INTERNAL] displacement");
+           fromEnv ? " by OPENGOTHIC_DISPLACEMENT" : " by [INTERNAL] displacement",
+           " (targetPx=", Displacement::targetPx(), ")");
   }
 
   // volumetric point lights in fog (graphics/volumetriclights.h): [INTERNAL] volumetricLights=1, OPENGOTHIC_VOLUMETRIC_LIGHTS wins

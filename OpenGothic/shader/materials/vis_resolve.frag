@@ -20,6 +20,7 @@ layout(binding = 7)         uniform sampler   samplerMain;
 #if defined(MATERIAL_MAPS)
 layout(binding = 8)         uniform texture2D textureNormal[];
 layout(binding = 9)         uniform texture2D textureOrm[];
+layout(binding = 13, std430) readonly buffer  VisDispPatchBuf { uvec2     visDispPatches[];   };
 #endif
 #if defined(VISBUF_ATT)
 layout(binding = 10)        uniform usampler2D visIdTex;
@@ -65,6 +66,9 @@ struct Vertex {
 #include "materials/cluster_page_decode.glsl"
 
 #if defined(MATERIAL_MAPS)
+#define DISP_HAS_HEIGHT_SAMPLER 1
+#define DISP_HEIGHT_SAMPLER samplerMain
+#include "materials/vis_displacement.glsl"
 // Include specular AA, window glow, hearth fire, projection & parallax helpers
 // (they reference scene, bucket[], textureMain/Normal/Orm, samplerMain, shInp).
 #define GBUFFER 1
@@ -310,9 +314,32 @@ void main() {
 #endif
 
   if(visValid) {
-  const uint visClusterIdx = (visId >> 7u) - 1u;
   const bool frontFacing   = ((visId >> 6u) & 1u) != 0u;
+#if defined(MATERIAL_MAPS)
+  const bool isDisplaced   = (visId & VIS_ID_DISPLACED_BIT) != 0u;
+  uint visClusterIdx       = 0u;
+  uint primId              = 0u;
+  uint dispE01             = 1u;
+  uint dispE12             = 1u;
+  uint dispE20             = 1u;
+  uint dispMicroId         = 0u;
+  if(isDisplaced) {
+    const uint  patchIdx = ((visId & 0x7FFFFFFFu) >> 7u) - 1u;
+    const uvec2 patchRec = visDispPatches[patchIdx];
+    visClusterIdx        = patchRec.x;
+    primId               = patchRec.y & 0x3Fu;
+    dispE01              = ((patchRec.y >> 6u) & 7u) + 1u;
+    dispE12              = ((patchRec.y >> 9u) & 7u) + 1u;
+    dispE20              = ((patchRec.y >> 12u) & 7u) + 1u;
+    dispMicroId          = visId & 0x3Fu;
+    } else {
+    visClusterIdx        = (visId >> 7u) - 1u;
+    primId               = visId & 0x3Fu;
+    }
+#else
+  const uint visClusterIdx = (visId >> 7u) - 1u;
   const uint primId        = visId & 0x3Fu;
+#endif
   clusterTag               = float((visClusterIdx & 0xFFFFu) + 1u);
 
   const uvec4 cl = visPayload[visClusterIdx];
@@ -322,9 +349,16 @@ void main() {
   const uint clusterLevel   = (cl.w & 0xFFu); // non-zero only when OPENGOTHIC_CLUSTER_LOD=levels
 
   const uvec3 tri = pagedProcessPrimitive(pagedMeshletId, primId);
+#if defined(MATERIAL_MAPS)
+  vec3 sn0Local, sn1Local, sn2Local;
+  const Vertex v0 = isDisplaced ? pagedPullVertexSmooth(pagedMeshletId, tri.x, sn0Local) : pagedPullVertex(pagedMeshletId, tri.x);
+  const Vertex v1 = isDisplaced ? pagedPullVertexSmooth(pagedMeshletId, tri.y, sn1Local) : pagedPullVertex(pagedMeshletId, tri.y);
+  const Vertex v2 = isDisplaced ? pagedPullVertexSmooth(pagedMeshletId, tri.z, sn2Local) : pagedPullVertex(pagedMeshletId, tri.z);
+#else
   const Vertex v0 = pagedPullVertex(pagedMeshletId, tri.x);
   const Vertex v1 = pagedPullVertex(pagedMeshletId, tri.y);
   const Vertex v2 = pagedPullVertex(pagedMeshletId, tri.z);
+#endif
 
   mat4x3 mat = mat4x3(1.0);
   mat4x3 prevMat = mat4x3(1.0);
@@ -341,13 +375,63 @@ void main() {
       }
     }
 
-  const vec3 n0 = hasInst ? (mat * vec4(v0.normal, 0.0)) : v0.normal;
-  const vec3 n1 = hasInst ? (mat * vec4(v1.normal, 0.0)) : v1.normal;
-  const vec3 n2 = hasInst ? (mat * vec4(v2.normal, 0.0)) : v2.normal;
+  vec3 n0 = hasInst ? (mat * vec4(v0.normal, 0.0)) : v0.normal;
+  vec3 n1 = hasInst ? (mat * vec4(v1.normal, 0.0)) : v1.normal;
+  vec3 n2 = hasInst ? (mat * vec4(v2.normal, 0.0)) : v2.normal;
 
-  const vec3 p0 = hasInst ? (mat * vec4(v0.pos, 1.0) + n0 * fatness) : v0.pos;
-  const vec3 p1 = hasInst ? (mat * vec4(v1.pos, 1.0) + n1 * fatness) : v1.pos;
-  const vec3 p2 = hasInst ? (mat * vec4(v2.pos, 1.0) + n2 * fatness) : v2.pos;
+  vec3 p0 = hasInst ? (mat * vec4(v0.pos, 1.0) + n0 * fatness) : v0.pos;
+  vec3 p1 = hasInst ? (mat * vec4(v1.pos, 1.0) + n1 * fatness) : v1.pos;
+  vec3 p2 = hasInst ? (mat * vec4(v2.pos, 1.0) + n2 * fatness) : v2.pos;
+
+  vec2 uv0 = v0.uv;
+  vec2 uv1 = v1.uv;
+  vec2 uv2 = v2.uv;
+
+  vec3 d0Prev = hasInst ? ((prevMat - mat) * vec4(v0.pos, 1.0)) : vec3(0.0);
+  vec3 d1Prev = hasInst ? ((prevMat - mat) * vec4(v1.pos, 1.0)) : vec3(0.0);
+  vec3 d2Prev = hasInst ? ((prevMat - mat) * vec4(v2.pos, 1.0)) : vec3(0.0);
+
+#if defined(MATERIAL_MAPS)
+  if(isDisplaced) {
+    const uint N = max(dispE01, max(dispE12, dispE20));
+    const vec3 sn0 = hasInst ? normalize(mat * vec4(sn0Local, 0.0)) : sn0Local;
+    const vec3 sn1 = hasInst ? normalize(mat * vec4(sn1Local, 0.0)) : sn1Local;
+    const vec3 sn2 = hasInst ? normalize(mat * vec4(sn2Local, 0.0)) : sn2Local;
+    const uvec3 mt = dispMicroTriVerts(dispMicroId, N);
+    const Bucket bDisp = bucket[bucketId];
+    const vec2 dAnim = dispTexAnim(bDisp, scene.tickCount32);
+    const float screenH = float(push.screenH);
+
+    vec3 mp[3], mn[3], msn[3];
+    vec2 muv[3];
+    for(uint c = 0u; c < 3u; ++c) {
+      const uint vIdx = (c == 0u) ? mt.x : ((c == 1u) ? mt.y : mt.z);
+      const uvec2 ij  = dispVertToGrid(vIdx, N);
+      dispEvalGridAttr(ij, N, dispE01, dispE12, dispE20,
+                       p0, p1, p2, n0, n1, n2, sn0, sn1, sn2, uv0, uv1, uv2,
+                       mp[c], mn[c], msn[c], muv[c]);
+      const float offCm = dispSampleOffsetCm(mp[c], muv[c], dAnim, bucketId, bDisp, screenH);
+      mp[c] += msn[c] * offCm;
+      }
+    if(scene.motionVectors != 0u && hasInst) {
+      // Interpolate rigid instance motion delta onto the displaced micro-triangle vertices.
+      vec3 dummyN, dummySn;
+      vec2 dummyUv;
+      for(uint c = 0u; c < 3u; ++c) {
+        const uint vIdx = (c == 0u) ? mt.x : ((c == 1u) ? mt.y : mt.z);
+        const uvec2 ij  = dispVertToGrid(vIdx, N);
+        vec3 md;
+        dispEvalGridAttr(ij, N, dispE01, dispE12, dispE20,
+                         d0Prev, d1Prev, d2Prev, n0, n1, n2, sn0, sn1, sn2, uv0, uv1, uv2,
+                         md, dummyN, dummySn, dummyUv);
+        if(c == 0u) d0Prev = md; else if(c == 1u) d1Prev = md; else d2Prev = md;
+        }
+      }
+    p0  = mp[0];  p1  = mp[1];  p2  = mp[2];
+    n0  = mn[0];  n1  = mn[1];  n2  = mn[2];
+    uv0 = muv[0]; uv1 = muv[1]; uv2 = muv[2];
+    }
+#endif
 
   const vec4 clip0 = scene.viewProject * vec4(p0, 1.0);
   const vec4 clip1 = scene.viewProject * vec4(p1, 1.0);
@@ -370,7 +454,7 @@ void main() {
 
   const mat3 posMat  = mat3(p0, p1, p2);
   const mat3 normMat = mat3(n0, n1, n2);
-  const mat3x2 uvMat = mat3x2(v0.uv, v1.uv, v2.uv);
+  const mat3x2 uvMat = mat3x2(uv0, uv1, uv2);
 
   const vec3 pos    = posMat * weights;
   const vec3 dpdx   = posMat * dx;
@@ -384,15 +468,12 @@ void main() {
   // Motion vectors (exact match with vertex_process.glsl + main_gbuffer.frag).
   vec2 motion = vec2(0.0);
   if(scene.motionVectors != 0u && hasInst) {
-    const vec3 d0 = (prevMat - mat) * vec4(v0.pos, 1.0);
-    const vec3 d1 = (prevMat - mat) * vec4(v1.pos, 1.0);
-    const vec3 d2 = (prevMat - mat) * vec4(v2.pos, 1.0);
     const vec3 prevStatic = mat3((scene.reprojectClip * clip0).xyw,
                                  (scene.reprojectClip * clip1).xyw,
                                  (scene.reprojectClip * clip2).xyw) * weights;
-    const vec3 prevDelta  = mat3((scene.viewProjectPrev * vec4(d0, 0.0)).xyw,
-                                 (scene.viewProjectPrev * vec4(d1, 0.0)).xyw,
-                                 (scene.viewProjectPrev * vec4(d2, 0.0)).xyw) * weights;
+    const vec3 prevDelta  = mat3((scene.viewProjectPrev * vec4(d0Prev, 0.0)).xyw,
+                                 (scene.viewProjectPrev * vec4(d1Prev, 0.0)).xyw,
+                                 (scene.viewProjectPrev * vec4(d2Prev, 0.0)).xyw) * weights;
     const float w0 = prevStatic.z;
     const float w1 = prevStatic.z + prevDelta.z;
     if(w0 > 0.0 && w1 > 0.0)
@@ -530,6 +611,15 @@ void main() {
       vec2 xy = nm.ag * 2.0 - 1.0;
       vec3 tangentNormal = vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy))));
       outNormal = encodeNormal(mappedNormal(normal, dpdx, dpdy, duvdx, duvdy, tangentNormal));
+      } else if(isDisplaced) {
+      // Height-only displaced material without a normal map: shade from the displaced micro-triangle normal.
+      vec3 gFace = cross(p1 - p0, p2 - p0);
+      if(dot(gFace, gFace) > 1e-12) {
+        gFace = normalize(gFace);
+        if(dot(gFace, normal) < 0.0)
+          gFace = -gFace;
+        outNormal = encodeNormal(gFace);
+        }
       }
     }
 

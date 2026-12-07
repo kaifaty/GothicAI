@@ -960,6 +960,15 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
     visSwRaster32Depth = computeShader("vis_sw_raster32_depth.comp.sprv");
     visSwRaster32Id    = computeShader("vis_sw_raster32_id.comp.sprv");
     }
+  if(opts.doMaterialMaps) {
+    visDispSplit = computeShader("vis_disp_split.comp.sprv");
+    if(use64) {
+      visDispSwRaster = computeShader("vis_disp_sw_raster64.comp.sprv");
+      } else {
+      visDispSwRaster32Depth = computeShader("vis_disp_sw_raster32_depth.comp.sprv");
+      visDispSwRaster32Id    = computeShader("vis_disp_sw_raster32_id.comp.sprv");
+      }
+    }
 
   {
     RenderState st;
@@ -973,12 +982,24 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
     auto fs   = device.shader(shFs.data, shFs.len);
     visHwRaster = device.pipeline(Triangles, st, vs, fs);
 
+    if(opts.doMaterialMaps) {
+      auto shDvs = GothicShader::get("vis_disp_hw_raster.vert.sprv");
+      auto dvs   = device.shader(shDvs.data, shDvs.len);
+      visDispHwRaster = device.pipeline(Triangles, st, dvs, fs);
+      }
+
     if(opts.doMeshShading) {
       auto shMs  = GothicShader::get("vis_hw_raster.mesh.sprv");
       auto shMfs = GothicShader::get(use64 ? "vis_hw_raster64_mesh.frag.sprv" : "vis_hw_raster_att_mesh.frag.sprv");
       auto ms    = device.shader(shMs.data, shMs.len);
       auto mfs   = device.shader(shMfs.data, shMfs.len);
       visHwRasterMesh = device.pipeline(st, Shader(), ms, mfs);
+
+      if(opts.doMaterialMaps) {
+        auto shDms = GothicShader::get("vis_disp_hw_raster.mesh.sprv");
+        auto dms   = device.shader(shDms.data, shDms.len);
+        visDispHwRasterMesh = device.pipeline(st, Shader(), dms, mfs);
+        }
       }
   }
 

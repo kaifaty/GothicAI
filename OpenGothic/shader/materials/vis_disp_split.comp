@@ -1,0 +1,178 @@
+#version 450
+
+#extension GL_ARB_separate_shader_objects : enable
+#extension GL_GOOGLE_include_directive : enable
+
+#include "common.glsl"
+#include "scene.glsl"
+#include "materials/vis_displacement.glsl"
+
+// Nanite Phase 3.2 — Displaced Cluster -> Tessellated Patch Splitter.
+// 1 workgroup (64 lanes) per displaced cluster:
+//   1) Cooperative vertex decode + world transform into shared memory.
+//   2) 1 lane per base triangle (<= 64): symmetric dispTessEdge() on all 3 edges -> (e01, e12, e20) in [1..8],
+//      allocates a compact 8-byte patch record in visDispPatches[], and routes each patch to either
+//      the SW compute micro-rasterizer or the HW Mesh/Vertex rasterizer.
+layout(local_size_x = 64) in;
+
+layout(binding = 0, std140) uniform           UboScene          { SceneDesc scene;              };
+layout(binding = 1, std430) readonly  buffer  VisPayBuf         { uvec4     visPayload[];       };
+layout(binding = 2, std430) readonly  buffer  Mem               { uint      instanceMem[];      };
+layout(binding = 3, std140) readonly  buffer  Bbo               { Bucket    bucket[];           };
+layout(binding = 4, std430) readonly  buffer  PoolWordsBuf      { uint      clusterPageWords[]; };
+layout(binding = 5, std430) readonly  buffer  VisClusterIndBuf  { uint      visDrawIndirect[];  };
+layout(binding = 6, std430) readonly  buffer  VisIdxBuf         { uint      visIndexLists[];    };
+layout(binding = 7, std430) buffer            VisDispIndBuf     { uint      visDispIndirect[];  };
+layout(binding = 8, std430) buffer            VisDispAllocBuf   { uint      visDispAlloc[];     };
+layout(binding = 9, std430) writeonly buffer  VisDispPatchBuf   { uvec2     visDispPatches[];   };
+layout(binding = 10, std430) writeonly buffer VisDispIdxBuf     { uint      visDispIndexLists[]; };
+
+layout(push_constant, std430) uniform UboPush {
+  uint  screenW;
+  uint  screenH;
+  uint  visCap;
+  uint  patchCap;
+  float swThresholdPx;
+  float targetPx;
+  float znear;
+  uint  flags;      // bit0: swEnabled
+  uint  maxGroupsX;
+  } push;
+
+struct Vertex {
+  vec3 pos;
+  vec3 normal;
+  vec2 uv;
+  uint color;
+  };
+
+#define MESH_TYPE 1
+#define T_LANDSCAPE 0
+#define T_OBJ 1
+#include "materials/cluster_page_decode.glsl"
+
+Instance pullInstance(uint i) {
+  i *= 16u;
+  Instance ret;
+  ret.mat[0][0]   = uintBitsToFloat(instanceMem[i + 0u]);
+  ret.mat[0][1]   = uintBitsToFloat(instanceMem[i + 1u]);
+  ret.mat[0][2]   = uintBitsToFloat(instanceMem[i + 2u]);
+  ret.mat[1][0]   = uintBitsToFloat(instanceMem[i + 3u]);
+  ret.mat[1][1]   = uintBitsToFloat(instanceMem[i + 4u]);
+  ret.mat[1][2]   = uintBitsToFloat(instanceMem[i + 5u]);
+  ret.mat[2][0]   = uintBitsToFloat(instanceMem[i + 6u]);
+  ret.mat[2][1]   = uintBitsToFloat(instanceMem[i + 7u]);
+  ret.mat[2][2]   = uintBitsToFloat(instanceMem[i + 8u]);
+  ret.mat[3][0]   = uintBitsToFloat(instanceMem[i + 9u]);
+  ret.mat[3][1]   = uintBitsToFloat(instanceMem[i + 10u]);
+  ret.mat[3][2]   = uintBitsToFloat(instanceMem[i + 11u]);
+  ret.fatness     = uintBitsToFloat(instanceMem[i + 12u]);
+  ret.animPtr     = instanceMem[i + 13u];
+  ret.deformPtr   = instanceMem[i + 14u];
+  ret.deformCount = instanceMem[i + 15u];
+  return ret;
+  }
+
+shared vec3   sWorldPos[64];
+shared float  sViewZ[64];
+shared mat4x3 sMat;
+shared float  sFatness;
+shared uint   sHasInst;
+shared uint   sVisClusterIdx;
+shared uint   sMeshletId;
+shared uint   sVertCount;
+shared uint   sPrimCount;
+shared uint   sDispParams;
+shared uint   sDispFadePacked;
+shared float  sDispMaxCm;
+
+void main() {
+  const uint dispCount = visDrawIndirect[14];
+  const uint lane      = gl_LocalInvocationID.x;
+  const float projY    = scene.project[1][1];
+  const float screenH  = float(push.screenH);
+  const bool  swOn     = (push.flags & 1u) != 0u && push.swThresholdPx > 0.0;
+
+  for(uint dIdx = gl_WorkGroupID.x; dIdx < dispCount; dIdx += gl_NumWorkGroups.x) {
+    if(lane == 0u) {
+      const uint visClusterIdx = visIndexLists[push.visCap * 2u + dIdx];
+      const uvec4 cl           = visPayload[visClusterIdx];
+      const uvec2 counts       = pagedProcessMeshlet(cl.y);
+      const Bucket b           = bucket[cl.z];
+      sVisClusterIdx  = visClusterIdx;
+      sMeshletId      = cl.y;
+      sVertCount      = min(counts.x, 64u);
+      sPrimCount      = min(counts.y, 64u);
+      sDispParams     = b.dispParams;
+      sDispFadePacked = b.dispFadePacked;
+      sDispMaxCm      = max(b.dispMaxCm, 0.0);
+      if(cl.x != 0xFFFFFFFFu) {
+        Instance obj = pullInstance(cl.x);
+        applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
+        sMat     = obj.mat;
+        sFatness = obj.fatness;
+        sHasInst = 1u;
+        } else {
+        sMat     = mat4x3(1.0);
+        sFatness = 0.0;
+        sHasInst = 0u;
+        }
+      }
+    barrier();
+
+    const uint vertCount = sVertCount;
+    const uint primCount = sPrimCount;
+    const uint meshletId = sMeshletId;
+    if(lane < vertCount) {
+      const Vertex v = pagedPullVertex(meshletId, lane);
+      vec3 pos = v.pos;
+      if(sHasInst != 0u) {
+        const vec3 worldNormal = sMat * vec4(v.normal, 0.0);
+        pos = sMat * vec4(v.pos, 1.0) + worldNormal * sFatness;
+        }
+      sWorldPos[lane] = pos;
+      sViewZ[lane]    = (scene.view * vec4(pos, 1.0)).z;
+      }
+    barrier();
+
+    if(lane < primCount) {
+      const uvec3 tri = pagedProcessPrimitive(meshletId, lane);
+      const vec3 p0 = sWorldPos[tri.x];
+      const vec3 p1 = sWorldPos[tri.y];
+      const vec3 p2 = sWorldPos[tri.z];
+      const float zMin = min(sViewZ[tri.x], min(sViewZ[tri.y], sViewZ[tri.z]));
+      const float zMax = max(sViewZ[tri.x], max(sViewZ[tri.y], sViewZ[tri.z]));
+
+      if(zMax + sDispMaxCm >= push.znear * 0.5) {
+        float px01, px12, px20;
+        const uint e01 = dispTessEdge(p0, p1, scene.camPos, projY, screenH, push.targetPx, sDispParams, sDispFadePacked, px01);
+        const uint e12 = dispTessEdge(p1, p2, scene.camPos, projY, screenH, push.targetPx, sDispParams, sDispFadePacked, px12);
+        const uint e20 = dispTessEdge(p2, p0, scene.camPos, projY, screenH, push.targetPx, sDispParams, sDispFadePacked, px20);
+        const uint N   = max(e01, max(e12, e20));
+
+        const uint patchIdx = atomicAdd(visDispAlloc[0], 1u);
+        if(patchIdx < push.patchCap) {
+          const uint packed = (lane & 0x3Fu) | ((e01 - 1u) << 6u) | ((e12 - 1u) << 9u) | ((e20 - 1u) << 12u);
+          visDispPatches[patchIdx] = uvec2(sVisClusterIdx, packed);
+
+          const float microPx = max(px01, max(px12, px20)) / float(N);
+          const bool nearSafe = (zMin > push.znear + sDispMaxCm + 4.0);
+          const bool useSw    = swOn && nearSafe && (microPx <= push.swThresholdPx);
+          if(useSw) {
+            const uint swIdx = atomicAdd(visDispIndirect[11], 1u);
+            visDispIndexLists[push.patchCap + swIdx] = patchIdx;
+            atomicMax(visDispIndirect[8], min(swIdx + 1u, push.maxGroupsX));
+            } else {
+            const uint hwIdx = atomicAdd(visDispIndirect[1], 1u);
+            visDispIndexLists[hwIdx] = patchIdx;
+            atomicMax(visDispIndirect[4], hwIdx + 1u);
+            }
+          } else {
+          atomicMin(visDispAlloc[0], push.patchCap);
+          atomicAdd(visDispIndirect[7], 1u);
+          }
+        }
+      }
+    barrier();
+    }
+  }

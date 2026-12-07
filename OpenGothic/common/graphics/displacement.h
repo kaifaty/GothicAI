@@ -30,6 +30,10 @@ constexpr float    MaxFadeCm          = 65535.0f;
 constexpr uint8_t  MinSubdiv          = 1u;
 constexpr uint8_t  MaxSubdiv          = 8u;
 constexpr uint8_t  DefaultMaxSubdiv   = 8u;
+constexpr float    DefaultTargetPx    = 1.75f;    // micro-triangle target edge size in pixels (1.5-2.0 px)
+constexpr float    MinTargetPx        = 0.5f;
+constexpr float    MaxTargetPx        = 16.0f;
+constexpr uint32_t VisIdDisplacedBit  = 0x80000000u;
 
 struct Params final {
   float   scaleCm     = 0.f;                // world displacement range in cm (0 = off)
@@ -118,6 +122,99 @@ inline bool enabled() {
 inline void setEnabled(std::optional<bool> ov) {
   enabledOverride() = ov;
   }
+
+inline std::optional<float>& targetPxOverride() {
+  static std::optional<float> ov;
+  return ov;
+  }
+
+inline float clampTargetPx(float px) {
+  if(!std::isfinite(px))
+    return DefaultTargetPx;
+  return std::clamp(px, MinTargetPx, MaxTargetPx);
+  }
+
+inline float targetPx() {
+  if(const auto& ov = targetPxOverride(); ov.has_value())
+    return clampTargetPx(*ov);
+  if(const char* env = std::getenv("OPENGOTHIC_DISPLACEMENT_PX"); env!=nullptr && *env!='\0') {
+    char* end = nullptr;
+    const float parsed = std::strtof(env, &end);
+    if(end!=env && *end=='\0')
+      return clampTargetPx(parsed);
+    }
+  return DefaultTargetPx;
+  }
+
+inline void setTargetPx(std::optional<float> ov) {
+  targetPxOverride() = ov.has_value() ? std::optional<float>(clampTargetPx(*ov)) : std::nullopt;
+  }
+
+// Watertight micro-tessellation math matching OpenGothic/shader/materials/vis_displacement.glsl 1-to-1.
+// Snapped-perimeter triangular grid of side N = max(e01, e12, e20) in [1..8]:
+//   - Max vertices:        (N+1)*(N+2)/2 <= 45 (fits in 64-lane SW / Mesh Shader workgroup)
+//   - Max micro-triangles: N*N <= 64 (fits in 6-bit microTriId in VisBuffer)
+//   - Consistent CCW perimeter snapping (up on e01 & e12, down on e20 = up on v2->v0) is
+//     proven manifold and T-junction-free across all 512 (e01, e12, e20) in [1..8]^3 tuples.
+namespace Tess {
+
+constexpr uint32_t rowStart(uint32_t j, uint32_t n) {
+  return (j * (2u * n + 3u - j)) / 2u;
+  }
+
+constexpr uint32_t vertCount(uint32_t n) {
+  return ((n + 1u) * (n + 2u)) / 2u;
+  }
+
+constexpr uint32_t microTriCount(uint32_t n) {
+  return n * n;
+  }
+
+constexpr uint32_t snapEdgeUp(uint32_t idx, uint32_t e, uint32_t n) {
+  return (2u * idx * e + n) / (2u * n);
+  }
+
+constexpr uint32_t snapEdgeDown(uint32_t idx, uint32_t e, uint32_t n) {
+  return (2u * idx * e + n - 1u) / (2u * n);
+  }
+
+struct GridCoord { uint32_t i = 0, j = 0; };
+struct MicroTri  { uint32_t a = 0, b = 0, c = 0; };
+
+inline GridCoord vertToGrid(uint32_t vIdx, uint32_t n) {
+  const uint32_t total = vertCount(n);
+  const uint32_t r = total - 1u - vIdx;
+  uint32_t m = uint32_t((std::sqrt(float(8u * r + 1u)) - 1.0f) * 0.5f);
+  while(((m + 1u) * (m + 2u)) / 2u <= r)
+    ++m;
+  while((m * (m + 1u)) / 2u > r)
+    --m;
+  const uint32_t j = n - m;
+  const uint32_t i = vIdx - rowStart(j, n);
+  return {i, j};
+  }
+
+inline MicroTri microTriVerts(uint32_t microIdx, uint32_t n) {
+  const uint32_t total = n * n;
+  const uint32_t rem = total - 1u - microIdx;
+  uint32_t k = uint32_t(std::sqrt(float(rem)));
+  while((k + 1u) * (k + 1u) <= rem)
+    ++k;
+  while(k * k > rem)
+    --k;
+  const uint32_t j = n - 1u - k;
+  const uint32_t rowBase = total - (k + 1u) * (k + 1u);
+  const uint32_t loc = microIdx - rowBase;
+  const uint32_t i = loc >> 1u;
+  const bool isDown = (loc & 1u) != 0u;
+  const uint32_t r0 = rowStart(j, n);
+  const uint32_t r1 = rowStart(j + 1u, n);
+  if(isDown)
+    return {r0 + i + 1u, r1 + i + 1u, r1 + i};
+  return {r0 + i, r0 + i + 1u, r1 + i};
+  }
+
+} // namespace Tess
 
 // Strict parser for materials.json "displacement":
 //   - bool: true -> DefaultScaleCm (4 cm, orm.a), false -> off
