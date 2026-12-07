@@ -263,25 +263,45 @@ float emberBreath(vec3 pos) {
 
 void main() {
   const ivec2 pixel = ivec2(gl_FragCoord.xy);
-  if(pixel.x < 0 || pixel.y < 0 || uint(pixel.x) >= push.screenW || uint(pixel.y) >= push.screenH)
-    discard;
+  const bool inBounds = pixel.x >= 0 && pixel.y >= 0 &&
+                        uint(pixel.x) < push.screenW && uint(pixel.y) < push.screenH;
 
+  uint visId = 0u;
 #if defined(VISBUF_ATT)
-  const uint visId = texelFetch(visIdTex, pixel, 0).r;
-  if(visId == 0u)
-    discard;
+  if(inBounds)
+    visId = texelFetch(visIdTex, pixel, 0).r;
+  const bool visValid = inBounds && (visId != 0u);
 #else
-  const uvec2 v64 = visBuf64[uint(pixel.y) * push.screenW + uint(pixel.x)];
-  const uint visId    = v64.x;
-  const uint depthKey = v64.y;
-  if(depthKey == 0u || visId == 0u)
-    discard;
-  gl_FragDepth = uintBitsToFloat(0xFFFFFFFFu - depthKey);
+  uint depthKey = 0u;
+  if(inBounds) {
+    const uvec2 v64 = visBuf64[uint(pixel.y) * push.screenW + uint(pixel.x)];
+    visId    = v64.x;
+    depthKey = v64.y;
+    }
+  const bool visValid = inBounds && (depthKey != 0u) && (visId != 0u);
+  gl_FragDepth = visValid ? uintBitsToFloat(0xFFFFFFFFu - depthKey) : 1.0;
 #endif
 
+  vec3 shadedNormal = vec3(0.0);
+  vec3 geoDnDx      = vec3(0.0);
+  vec3 geoDnDy      = vec3(0.0);
+  float clusterTag  = 0.0;
+#if defined(MATERIAL_MAPS)
+  bool applySpecAa  = false;
+#endif
+
+  outDiffuse = vec4(0.0);
+  outNormal  = 0u;
+  outMotion  = vec2(0.0);
+#if defined(MATERIAL_MAPS)
+  outOrm     = vec4(1.0, 1.0, 0.0, 0.0);
+#endif
+
+  if(visValid) {
   const uint visClusterIdx = (visId >> 7u) - 1u;
   const bool frontFacing   = ((visId >> 6u) & 1u) != 0u;
   const uint primId        = visId & 0x3Fu;
+  clusterTag               = float((visClusterIdx & 0xFFFFu) + 1u);
 
   const uvec4 cl = visPayload[visClusterIdx];
   const uint instanceId     = cl.x;
@@ -496,7 +516,10 @@ void main() {
 
   if((scene.viewFlags & VF_SPECULAR_AA) != 0u && outOrm.a > 0.5) {
     const float nLen = max(length(normal), 1e-6);
-    outOrm.g = specularAaRoughness(outOrm.g, dndx / nLen, dndy / nLen, SpecularAaVariance, SpecularAaThreshold);
+    geoDnDx = dndx / nLen;
+    geoDnDy = dndy / nLen;
+    shadedNormal = decodeNormal(outNormal);
+    applySpecAa = true;
     }
 
   const float glow = bucket[bucketId].emissive;
@@ -538,7 +561,27 @@ void main() {
 
   if(clusterLevel != 0u)
     outDiffuse.rgb = debugColors[(clusterLevel - 1u) % uint(debugColors.length())];
+  if((scene.viewFlags & VF_TREE_OCCLUSION_PROBE) != 0u)
+    outNormal = 0u;
 #if defined(HISTORY_OWNER)
   outHistoryOwner = 0u;
 #endif
+  }
+
+#if defined(MATERIAL_MAPS)
+  // Uniform-control-flow screen-space derivatives of the final mapped normal (matches main_gbuffer.frag:262),
+  // falling back to analytical geometric derivatives whenever a 2x2 quad crosses a cluster or background edge.
+  const vec3  mapDnDx = dFdx(shadedNormal);
+  const vec3  mapDnDy = dFdy(shadedNormal);
+  const float tagDx   = dFdx(clusterTag);
+  const float tagDy   = dFdy(clusterTag);
+  if(applySpecAa) {
+    const vec3 dnDx = (tagDx == 0.0) ? mapDnDx : geoDnDx;
+    const vec3 dnDy = (tagDy == 0.0) ? mapDnDy : geoDnDy;
+    outOrm.g = specularAaRoughness(outOrm.g, dnDx, dnDy, SpecularAaVariance, SpecularAaThreshold);
+    }
+#endif
+
+  if(!visValid)
+    discard;
   }

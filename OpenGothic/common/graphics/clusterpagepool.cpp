@@ -229,6 +229,7 @@ void ClusterPagePool::resetDevice() {
   instancesDirty_      = !instancesCpu_.empty();
   ownerInstDirty_      = !instancesCpu_.empty();
   pageTasksValid_      = false;
+  visQueueReady_       = false;
   }
 
 void ClusterPagePool::ensureDummyBuffers() const {
@@ -652,6 +653,7 @@ void ClusterPagePool::ioWorkerLoop() {
 
 void ClusterPagePool::prepareFrame(Encoder<CommandBuffer>& cmd, uint8_t fId) {
   std::lock_guard<std::mutex> lk(mutex_);
+  visQueueReady_ = false;
   if(pageTableCpu_.empty())
     return;
   ++frameIndex_;
@@ -998,6 +1000,7 @@ void ClusterPagePool::cullView(const void* ownerTag,
     cmd.setBinding(1, visDrawIndirectZeroGpu_);
     cmd.setPipeline(Shaders::inst().copyBuf);
     cmd.dispatchThreads(8u);
+    visQueueReady_ = true;
     }
   const auto& visIndBuf = routeVis ? visDrawIndirectGpu_ : dummySsbo_;
   const auto& visPayBuf = routeVis ? visPayloadGpu_      : dummySsbo_;

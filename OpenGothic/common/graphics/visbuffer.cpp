@@ -97,7 +97,7 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
                             const StorageBuffer& instanceSsbo,
                             const StorageBuffer& bucketSsbo,
                             const ClusterPagePool& pool) {
-  if(!activeThisFrame_ || zbuffer.w()<=0 || zbuffer.h()<=0)
+  if(!activeThisFrame_ || !pool.visQueueReady() || zbuffer.w()<=0 || zbuffer.h()<=0)
     return;
 
   const uint32_t w = uint32_t(zbuffer.w());
@@ -157,7 +157,7 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
                         const StorageBuffer& instancePrevSsbo,
                         const ClusterPagePool& pool,
                         bool withHistoryOwner) {
-  if(!activeThisFrame_ || width_==0u || height_==0u)
+  if(!activeThisFrame_ || !pool.visQueueReady() || width_==0u || height_==0u)
     return;
 
   auto& shaders = Shaders::inst();

@@ -329,6 +329,7 @@ class ClusterPagePool final {
     const Tempest::StorageBuffer& instancesSsbo() const;
     const Tempest::StorageBuffer& visDrawIndirectSsbo() const;
     const Tempest::StorageBuffer& visPayloadSsbo() const;
+    bool                          visQueueReady() const { return visQueueReady_; }
 
     // Frame lifecycle (called from Renderer / DrawCommands).
     void prepareFrame(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
@@ -459,6 +460,7 @@ class ClusterPagePool final {
     bool                         instancesDirty_      = false;
     bool                         ownerInstDirty_      = false;
     bool                         pageTasksValid_      = false;
+    bool                         visQueueReady_       = false;
 
     mutable Tempest::StorageBuffer dummySsbo_;
     Tempest::StorageBuffer       poolGpu_;
