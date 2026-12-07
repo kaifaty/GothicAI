@@ -31,12 +31,13 @@ void vsmPairCapRecords(Tempest::Device& device) {
     };
   static_assert(sizeof(Cluster)==48);
   struct Cmd     { uint32_t vertexCount, instanceCount, firstVertex, firstInstance, writeOffset; };
-  struct Light   { float pos[3], range, color[3], cookie, sourceSize, nearLimit, padding[2]; }; // LightSource, scene.glsl
+  struct Light   { float pos[3], range, color[3], cookie, sourceSize, nearLimit, volScale, volOffsetY, shadowRange, pad[3]; }; // LightSource, scene.glsl
   struct Header  { // VsmHeader of vsm_common.glsl
     uint32_t pageCount, meshletCount, counterM, counterV, pagePerMip[16];
     int32_t  pageBbox[16][4];
     uint32_t pageOmniCount, pageListCount, pagePlaced, omniTileOverflow, omniTileLightsMax, pairSpill;
     uint32_t candidateCount, clusterPairs, admitBits[9], admitPrevBits[9], pairDemand[16+16*16];
+    uint32_t uncachedOmniCount, uncachedSunCount, cachedBits[128], dynEntryBits[128];
     };
   const auto prefix = [](uint32_t bins) { // the first bins drawn, the rest left out
     std::array<uint32_t,9> ret = {};
@@ -588,7 +589,7 @@ void vsmLayoutRecords(Tempest::Device& device) {
     uint32_t pad[3];
     };
   static_assert(sizeof(Cluster)==48);
-  struct Light   { float pos[3], range, color[3], cookie, sourceSize, nearLimit, padding[2]; }; // LightSource, scene.glsl
+  struct Light   { float pos[3], range, color[3], cookie, sourceSize, nearLimit, volScale, volOffsetY, shadowRange, pad[3]; }; // LightSource, scene.glsl
   struct Entry   { int x, y, mip, w, h; };
   const size_t headerWords = shaders.vsmClear.sizeofBuffer(0, 0)/sizeof(uint32_t);
   const size_t admitAt     = 4 + 16 + 16*4 + 8; // VsmHeader: counts, pagePerMip, pageBbox, then 8 counters
@@ -869,12 +870,13 @@ void vsmGridAlignRecords(Tempest::Device& device) {
     };
   static_assert(sizeof(Cluster)==48);
   struct Cmd { uint32_t vertexCount, instanceCount, firstVertex, firstInstance, writeOffset; };
-  struct Light { float pos[3], range, color[3], cookie, sourceSize, nearLimit, padding[2]; };
+  struct Light { float pos[3], range, color[3], cookie, sourceSize, nearLimit, volScale, volOffsetY, shadowRange, pad[3]; };
   struct Header {
     uint32_t pageCount, meshletCount, counterM, counterV, pagePerMip[16];
     int32_t  pageBbox[16][4];
     uint32_t pageOmniCount, pageListCount, pagePlaced, omniTileOverflow, omniTileLightsMax, pairSpill;
     uint32_t candidateCount, clusterPairs, admitBits[9], admitPrevBits[9], pairDemand[16+16*16];
+    uint32_t uncachedOmniCount, uncachedSunCount, cachedBits[128], dynEntryBits[128];
     };
   const size_t headerSize = shaders.vsmClear.sizeofBuffer(0, 0);
 

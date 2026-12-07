@@ -76,11 +76,14 @@ void LightGroup::Light::setEnabled(bool e) {
 
   // a lamp switched back on takes its range again (the lamps of a house, houselamps.h)
   auto& ssbo = owner->lightSourceData[id];
-  const float r = e ? clampRange(data.currentRange()) : 0;
-  if(ssbo.range == r)
+  const float r  = e ? clampRange(data.currentRange()) : 0;
+  const float sr = e ? clampRange(std::max(data.range(), data.currentRange())) : 0;
+  if(ssbo.range == r && ssbo.shadowRange == sr)
     return;
-  ssbo.range = r;
-  owner->noteSpatialChangeLocked(id);
+  const bool shadowChanged = (ssbo.shadowRange != sr);
+  ssbo.range       = r;
+  ssbo.shadowRange = sr;
+  owner->noteSpatialChangeLocked(id, shadowChanged);
   owner->markAsDurtyNoSync(id);
   }
 
@@ -97,10 +100,11 @@ void LightGroup::Light::setRange(float r) {
 
   auto& ssbo = owner->lightSourceData[id];
   const float nr = data.isEnabled() ? clampRange(r) : 0;
-  if(ssbo.range == nr)
+  if(ssbo.range == nr && ssbo.shadowRange == nr)
     return;
-  ssbo.range = nr;
-  owner->noteSpatialChangeLocked(id);
+  ssbo.range       = nr;
+  ssbo.shadowRange = nr;
+  owner->noteSpatialChangeLocked(id, true);
   owner->markAsDurtyNoSync(id);
   }
 
@@ -215,11 +219,12 @@ LightGroup::Light LightGroup::add(const asset::LightPreset& vob) {
   auto   lx = Light(*this, id);
 
   auto& ssbo = lightSourceData[lx.id];
-  ssbo.pos        = l.position();
-  ssbo.range      = l.isEnabled() ? clampRange(l.range()) : 0;
-  ssbo.color      = l.color();
-  ssbo.volScale   = 1.f;
-  ssbo.volOffsetY = 0.f;
+  ssbo.pos         = l.position();
+  ssbo.range       = l.isEnabled() ? clampRange(l.range()) : 0;
+  ssbo.shadowRange = ssbo.range;
+  ssbo.color       = l.color();
+  ssbo.volScale    = 1.f;
+  ssbo.volOffsetY  = 0.f;
 
   auto& data = lightSourceDesc[lx.id];
   data = std::move(l);
@@ -387,12 +392,19 @@ size_t LightGroup::alloc(bool dynamic) {
       animatedLights.insert(ret);
       animatedDirty = true;
       }
+    lightMoveStreak[ret]  = 0u;
+    lightMovedInTick[ret] = 0u;
+    bumpSpatialEpochLocked(ret, false);
     markAsDurtyNoSync(ret);
     spatialDirty = true;
     return ret;
     }
   lightSourceData.emplace_back();
   lightSourceDesc.emplace_back();
+  lightSpatialEpoch.push_back(1u);
+  lightMoveStreak.push_back(0u);
+  lightMovedInTick.push_back(0u);
+  ++spatialEpochRev;
   duryBit.resize((lightSourceData.size()+32u-1u)/32u);
 
   auto ret = lightSourceData.size()-1;
@@ -414,10 +426,17 @@ void LightGroup::free(size_t id) {
   if(id+1==lightSourceData.size()) {
     lightSourceData.pop_back();
     lightSourceDesc.pop_back();
+    lightSpatialEpoch.pop_back();
+    lightMoveStreak.pop_back();
+    lightMovedInTick.pop_back();
+    ++spatialEpochRev;
     duryBit.resize((lightSourceData.size()+32u-1u)/32u);
     } else {
     lightSourceDesc[id].setRange(0);
-    lightSourceData[id] = LightSsbo();
+    lightSourceData[id]  = LightSsbo();
+    lightMoveStreak[id]  = 0u;
+    lightMovedInTick[id] = 0u;
+    bumpSpatialEpochLocked(id, false);
     freeList.push_back(id);
     }
   }
@@ -459,7 +478,21 @@ uint64_t LightGroup::spatialKey(int32_t cx, int32_t cz) {
   return (uint64_t(uint32_t(cx)) << 32) | uint64_t(uint32_t(cz));
   }
 
-void LightGroup::noteSpatialChangeLocked(size_t id) {
+void LightGroup::bumpSpatialEpochLocked(size_t id, bool countAsMove) {
+  if(id >= lightSpatialEpoch.size())
+    return;
+  uint32_t next = lightSpatialEpoch[id] + 1u;
+  if(next == 0u)
+    next = 1u;
+  lightSpatialEpoch[id] = next;
+  if(countAsMove && id < lightMovedInTick.size())
+    lightMovedInTick[id] = 1u;
+  ++spatialEpochRev;
+  }
+
+void LightGroup::noteSpatialChangeLocked(size_t id, bool affectsShadow) {
+  if(affectsShadow)
+    bumpSpatialEpochLocked(id, true);
   if(spatialDirty)
     return;
   if(id >= spatialEntries.size()) {
@@ -621,6 +654,9 @@ void LightGroup::tick(uint64_t time) {
   if(freeze)
     time = 0;
   std::lock_guard<std::mutex> guard(sync);
+  const bool timeAdvanced = (time != lastTickTime);
+  if(timeAdvanced)
+    lastTickTime = time;
   if(animatedDirty) {
     animatedLightIds.clear();
     animatedLightIds.reserve(animatedLights.size());
@@ -636,21 +672,49 @@ void LightGroup::tick(uint64_t time) {
       continue;
     light.update(time);
 
-    const Vec3  pos        = light.currentPosition();
-    const Vec3  color      = light.currentColor();
-    const float range      = light.isEnabled() ? clampRange(light.currentRange()) : 0.f;
-    const float sourceSize = light.currentSourceSize();
+    const Vec3  pos         = light.currentPosition();
+    const Vec3  color       = light.currentColor();
+    const float range       = light.isEnabled() ? clampRange(light.currentRange()) : 0.f;
+    const float shadowRange = light.isEnabled() ? clampRange(std::max(light.range(), light.currentRange())) : 0.f;
+    const float sourceSize  = light.currentSourceSize();
 
-    if(dst.pos==pos && dst.color==color && dst.range==range && dst.sourceSize==sourceSize)
+    if(dst.pos==pos && dst.color==color && dst.range==range && dst.shadowRange==shadowRange && dst.sourceSize==sourceSize)
       continue;
-    const bool spatialChanged = (dst.pos!=pos || dst.range!=range);
-    dst.pos        = pos;
-    dst.color      = color;
-    dst.range      = range;
-    dst.sourceSize = sourceSize;
-    if(spatialChanged)
-      noteSpatialChangeLocked(i);
+    const bool gridChanged   = (dst.pos!=pos || dst.range!=range);
+    const bool shadowChanged = (dst.pos!=pos || dst.shadowRange!=shadowRange);
+    dst.pos         = pos;
+    dst.color       = color;
+    dst.range       = range;
+    dst.shadowRange = shadowRange;
+    dst.sourceSize  = sourceSize;
+    if(gridChanged || shadowChanged)
+      noteSpatialChangeLocked(i, shadowChanged);
     markAsDurtyNoSync(i);
+    }
+  // Update per-light continuous-motion streaks once per game tick advance so moving lights
+  // (torches carried by walking NPCs, flying fireballs, jittering flames, periodic 10fps range_ani)
+  // bypass static omni caching cleanly (published epoch = 0) and resume caching once still for ~0.25 s.
+  if(timeAdvanced) {
+    constexpr uint8_t VolatileWindowTicks = 16u;
+    const size_t n = lightMoveStreak.size();
+    for(size_t i = 0; i < n; ++i) {
+      const uint8_t prev     = lightMoveStreak[i];
+      const bool    wasVol   = (prev > VolatileWindowTicks);
+      uint8_t       next     = prev;
+      if(lightMovedInTick[i] != 0u) {
+        // First move starts the window (1..16); a second move within the window promotes to volatile (17..32).
+        next = (prev == 0u) ? VolatileWindowTicks : uint8_t(VolatileWindowTicks * 2u);
+        lightMovedInTick[i] = 0u;
+        } else if(prev > 0u) {
+        next = uint8_t(prev - 1u);
+        }
+      if(next != prev) {
+        lightMoveStreak[i] = next;
+        const bool isVol = (next > VolatileWindowTicks);
+        if(isVol != wasVol)
+          ++spatialEpochRev;
+        }
+      }
     }
   }
 
@@ -668,6 +732,28 @@ bool LightGroup::updateLights() {
 
 void LightGroup::prepareGlobals(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId) {
   pubCount = lightSourceData.size();
+
+  // Publish per-light spatial epochs for VSM static omni-lamp caching (0 = volatile/moving light).
+  {
+    std::lock_guard<std::mutex> guard(sync);
+    pubSpatialSlot = fId;
+    auto& dstBuf   = lightSpatialEpochSsbo[fId];
+    const size_t n = std::max<size_t>(1u, lightSpatialEpoch.size());
+    if(spatialEpochUploaded[fId] != spatialEpochRev || dstBuf.byteSize() < n * sizeof(uint32_t)) {
+      pubSpatialEpochs.resize(n);
+      std::fill(pubSpatialEpochs.begin(), pubSpatialEpochs.end(), 0u);
+      for(size_t i = 0; i < lightSpatialEpoch.size(); ++i)
+        pubSpatialEpochs[i] = (lightMoveStreak[i] > 16u) ? 0u : lightSpatialEpoch[i];
+      auto& device = Resources::device();
+      if(dstBuf.byteSize() < n * sizeof(uint32_t)) {
+        Resources::recycle(std::move(dstBuf));
+        dstBuf = device.ssbo(Tempest::BufferHeap::Upload, pubSpatialEpochs.data(), n * sizeof(uint32_t));
+        } else {
+        dstBuf.update(pubSpatialEpochs.data(), 0, n * sizeof(uint32_t));
+        }
+      spatialEpochUploaded[fId] = spatialEpochRev;
+      }
+  }
 
   // publish the cookie handles by value and load the white fallback here, at prep: recording (Renderer::drawLights)
   // only reads publishedCookie, never cookieTex which tick/streaming mutate, nor a lazy loadTexture at record time

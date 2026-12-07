@@ -11,21 +11,35 @@
 #include <cstdlib>
 #include <optional>
 #include <string_view>
+#include <vector>
 
-// Nanite Phase 3.3 — Virtual Shadow Map Static Sun Page Cache (platform layer).
+// Nanite Phase 3.3 + 5.1b — Virtual Shadow Map Static Sun & Omni Page Cache (platform layer).
 //
-// Caches static sun shadow pages in a persistent 8192x8192 Depth16 atlas keyed by exact
-// VsmSunGrid world-page coordinates (wx, wy, mip) via a 32x32x16 toroidal tag table:
-//   - Stationary sun & static scene -> 0 dirty static pages, 0 static culling/rasterization;
-//     cached 128x128 tiles copy directly into the per-frame atlas before dynamic overlay.
-//   - Camera walk -> only newly uncovered border pages are dirty; evicted trailing toroidal
-//     cells reuse their physical slots in-place with 0 leaks.
-//   - Sun direction delta > threshold (~0.05 deg), depth snap change, chunk stream/world rev
-//     change, displacement toggle, or physical slot saturation -> O(1) epoch invalidation.
-// Runtime switch: [INTERNAL] vsmCache=0|1 (default 1), OPENGOTHIC_VSM_CACHE=0|1 overrides INI.
+// Caches static sun shadow pages and static omni-lamp cube faces in a shared persistent 8192x8192 Depth16
+// atlas (64x64 = 4096 physical 128x128 tiles, +0 MB extra VRAM):
+//   - Rows 0..31  (2048 tiles): Sun static pages keyed by exact VsmSunGrid world coordinates (wx, wy, mip)
+//     via a 32x32x16 toroidal tag table with in-place physical slot reuse.
+//   - Rows 32..63 (2048 tiles): Omni-lamp static cube faces partitioned into 3 zero-fragmentation size buckets:
+//       * 80 slots of 4x4  (rows 32..51, 1280 tiles)
+//       * 96 slots of 2x2  (rows 52..57,  384 tiles)
+//       * 384 slots of 1x1 (rows 58..63,  384 tiles)
+//     Keyed by (lightId * 6 + face, lightSpatialEpoch, worldStaticEpoch, faceSize) with LRU eviction and
+//     automatic uncached fallback for volatile/moving lamps or bucket overflow.
+//   - Per-tile persistent ownership in per-frame pageData skips full 8192x8192 clears and redundant
+//     staticPageData -> pageData copies on every clean static tile (Vulkan & Apple Metal TBDR).
+// Runtime switches:
+//   - [INTERNAL] vsmCache=0|1 (default 1), OPENGOTHIC_VSM_CACHE=0|1 overrides INI.
+//   - [INTERNAL] vsmOmniCache=0|1 (default 1), OPENGOTHIC_VSM_OMNI_CACHE=0|1 overrides INI.
 namespace VsmCache {
 
+constexpr uint32_t PagePerRow         = 64u;   // 8192 / 128
 constexpr uint32_t MaxPhysicalPages   = 4096u; // 64x64 pages of 128x128 in 8192x8192 atlas
+constexpr uint32_t SunStaticRows      = 32u;
+constexpr uint32_t MaxSunPhysicalPages = SunStaticRows * PagePerRow; // 2048 (rows 0..31)
+constexpr uint32_t OmniSlots4         = 80u;   // rows 32..51: 16x5 blocks of 4x4 (1280 tiles)
+constexpr uint32_t OmniSlots2         = 96u;   // rows 52..57: 32x3 blocks of 2x2 (384 tiles)
+constexpr uint32_t OmniSlots1         = 384u;  // rows 58..63: 64x6 blocks of 1x1 (384 tiles)
+constexpr uint32_t OmniTotalSlots     = OmniSlots4 + OmniSlots2 + OmniSlots1; // 560
 constexpr uint32_t TableDim           = uint32_t(VsmSunGrid::PageTableSize); // 32
 constexpr uint32_t TableMips          = uint32_t(VsmSunGrid::PageMips);      // 16
 constexpr uint32_t ToroidalCells      = TableDim * TableDim * TableMips;     // 16384
@@ -60,6 +74,51 @@ inline bool enabled() {
 
 inline void setEnabled(std::optional<bool> ov) {
   enabledOverride() = ov;
+  }
+
+inline std::optional<bool>& omniEnabledOverride() {
+  static std::optional<bool> ov;
+  return ov;
+  }
+
+inline bool omniCacheEnabled() {
+  if(const auto& ov = omniEnabledOverride(); ov.has_value())
+    return *ov;
+  bool on = true;
+  if(const char* env = std::getenv("OPENGOTHIC_VSM_OMNI_CACHE"); env!=nullptr && *env!='\0')
+    parseSwitch(env, on);
+  return on;
+  }
+
+inline void setOmniCacheEnabled(std::optional<bool> ov) {
+  omniEnabledOverride() = ov;
+  }
+
+// Physical top-left tile coordinates in staticPageData (rows 32..63) for an omni cache slot [0..559].
+inline uint32_t omniSlotSize(uint32_t slot) {
+  if(slot < OmniSlots4)
+    return 4u;
+  if(slot < OmniSlots4 + OmniSlots2)
+    return 2u;
+  return 1u;
+  }
+
+inline uint32_t omniSlotPhysBase(uint32_t slot) {
+  if(slot < OmniSlots4) {
+    const uint32_t col = (slot % 16u) * 4u;
+    const uint32_t row = 32u + (slot / 16u) * 4u;
+    return row * PagePerRow + col;
+    }
+  if(slot < OmniSlots4 + OmniSlots2) {
+    const uint32_t i   = slot - OmniSlots4;
+    const uint32_t col = (i % 32u) * 2u;
+    const uint32_t row = 52u + (i / 32u) * 2u;
+    return row * PagePerRow + col;
+    }
+  const uint32_t i   = slot - (OmniSlots4 + OmniSlots2);
+  const uint32_t col = i % 64u;
+  const uint32_t row = 58u + (i / 64u);
+  return row * PagePerRow + col;
   }
 
 inline float sunCosThreshold() {
@@ -119,6 +178,35 @@ class Controller final {
     bool          valid_       = false;
   };
 
+// CPU epoch controller for static omni-lamp faces: independent of sun direction and camera height.
+// Invalidates only on world/static geometry revision changes or explicit world reset.
+class OmniController final {
+  public:
+    uint32_t epoch() const { return epoch_; }
+    bool     valid() const { return valid_; }
+
+    void invalidate() {
+      valid_ = false;
+      }
+
+    bool update(uint64_t staticRev, bool forceInvalidate = false) {
+      if(!valid_ || forceInvalidate || staticRev != staticRev_) {
+        ++epoch_;
+        if(epoch_ == 0u)
+          epoch_ = 1u;
+        staticRev_ = staticRev;
+        valid_     = true;
+        return true;
+        }
+      return false;
+      }
+
+  private:
+    uint32_t epoch_     = 0u;
+    uint64_t staticRev_ = 0u;
+    bool     valid_     = false;
+  };
+
 // Pure CPU mirror of vsm_cache_sync.comp's 32x32x16 toroidal tag table for unit contract verification.
 class ToroidalTable final {
   public:
@@ -155,13 +243,13 @@ class ToroidalTable final {
       const int32_t wy = worldOrig.y + int32_t(localY) - int32_t(TableDim / 2u);
       auto& tag = tags_[toroidalIndex(wx, wy, mip)];
       if(tag.epoch == epoch_ && tag.wx == wx && tag.wy == wy &&
-         tag.physSlot >= 0 && uint32_t(tag.physSlot) < MaxPhysicalPages)
+         tag.physSlot >= 0 && uint32_t(tag.physSlot) < MaxSunPhysicalPages)
         return {true, false, uint32_t(tag.physSlot)};
 
       uint32_t slot = 0xFFFFFFFFu;
-      if(tag.epoch == epoch_ && tag.physSlot >= 0 && uint32_t(tag.physSlot) < MaxPhysicalPages) {
+      if(tag.epoch == epoch_ && tag.physSlot >= 0 && uint32_t(tag.physSlot) < MaxSunPhysicalPages) {
         slot = uint32_t(tag.physSlot); // in-place reuse of scrolled-out toroidal cell
-        } else if(allocCursor_ < MaxPhysicalPages) {
+        } else if(allocCursor_ < MaxSunPhysicalPages) {
         slot = allocCursor_++;
         } else {
         overflow_ = true;
@@ -176,6 +264,110 @@ class ToroidalTable final {
     uint32_t                       epoch_       = 0u;
     uint32_t                       allocCursor_ = 0u;
     bool                           overflow_    = false;
+  };
+
+// Pure CPU mirror of vsm_omni_cache_sync.comp's 3-bucket static omni-face pool (80x 4x4, 96x 2x2, 384x 1x1).
+class OmniPoolTable final {
+  public:
+    struct SlotMeta {
+      uint32_t faceKey       = 0u; // faceIdx + 1, 0 = empty
+      uint32_t lightEpoch    = 0u;
+      uint32_t worldEpoch    = 0u;
+      uint32_t lastUsedFrame = 0u;
+      };
+    struct AccessResult {
+      bool     hit      = false;
+      bool     cached   = false;
+      uint32_t slot     = 0xFFFFFFFFu;
+      uint32_t physBase = 0xFFFFFFFFu;
+      };
+
+    void reset(uint32_t maxFaces) {
+      meta_.fill(SlotMeta{});
+      faceToSlot_.assign(maxFaces, 0xFFFFFFFFu);
+      }
+
+    // Processes a frame's active omni faces in the same 2-phase order as vsm_omni_cache_sync.comp
+    // (hits & in-place refreshes mark lastUsedFrame first so LRU eviction never evicts a live face).
+    std::vector<AccessResult> syncFrame(uint32_t worldEpoch, uint32_t frameNo,
+                                        const std::vector<std::array<uint32_t, 3>>& faces) {
+      // faces[i] = {faceIdx, size (1|2|4), lightEpoch (0 = volatile/uncached)}
+      std::vector<AccessResult> out(faces.size());
+      std::array<std::vector<size_t>, 3> misses;
+      auto bucketOf = [](uint32_t sz) -> uint32_t { return sz==4u ? 0u : (sz==2u ? 1u : 2u); };
+      auto bucketBegin = [](uint32_t b) -> uint32_t {
+        return b==0u ? 0u : (b==1u ? OmniSlots4 : OmniSlots4 + OmniSlots2);
+        };
+      auto bucketEnd = [](uint32_t b) -> uint32_t {
+        return b==0u ? OmniSlots4 : (b==1u ? OmniSlots4 + OmniSlots2 : OmniTotalSlots);
+        };
+
+      // Phase 1: hits, in-place refreshes, and release of resized old slots.
+      for(size_t i = 0; i < faces.size(); ++i) {
+        const uint32_t faceIdx = faces[i][0];
+        const uint32_t sz      = faces[i][1];
+        const uint32_t lightEp = faces[i][2];
+        if(lightEp == 0u || faceIdx >= faceToSlot_.size() || (sz != 1u && sz != 2u && sz != 4u))
+          continue; // uncached / volatile
+        const uint32_t key     = faceIdx + 1u;
+        const uint32_t oldSlot = faceToSlot_[faceIdx];
+        if(oldSlot < OmniTotalSlots && meta_[oldSlot].faceKey == key) {
+          if(omniSlotSize(oldSlot) == sz) {
+            auto& m = meta_[oldSlot];
+            const bool isHit = (m.lightEpoch == lightEp && m.worldEpoch == worldEpoch);
+            m.lightEpoch    = lightEp;
+            m.worldEpoch    = worldEpoch;
+            m.lastUsedFrame = frameNo;
+            out[i]          = {isHit, true, oldSlot, omniSlotPhysBase(oldSlot)};
+            continue;
+            }
+          // Size changed -> free old slot in its old bucket immediately.
+          meta_[oldSlot]       = SlotMeta{};
+          faceToSlot_[faceIdx] = 0xFFFFFFFFu;
+          }
+        misses[bucketOf(sz)].push_back(i);
+        }
+
+      // Phase 2: LRU allocation per size bucket from slots not used in frameNo.
+      for(uint32_t b = 0u; b < 3u; ++b) {
+        if(misses[b].empty())
+          continue;
+        std::vector<uint32_t> cands;
+        for(uint32_t s = bucketBegin(b); s < bucketEnd(b); ++s) {
+          if(meta_[s].faceKey == 0u || (meta_[s].lastUsedFrame != frameNo && (frameNo - meta_[s].lastUsedFrame) >= 2u))
+            cands.push_back(s);
+          }
+        std::stable_sort(cands.begin(), cands.end(), [&](uint32_t a, uint32_t c) {
+          const bool ae = (meta_[a].faceKey == 0u);
+          const bool ce = (meta_[c].faceKey == 0u);
+          if(ae != ce)
+            return ae;
+          return (frameNo - meta_[a].lastUsedFrame) > (frameNo - meta_[c].lastUsedFrame);
+          });
+        const size_t n = std::min(misses[b].size(), cands.size());
+        for(size_t k = 0; k < n; ++k) {
+          const size_t   i       = misses[b][k];
+          const uint32_t s       = cands[k];
+          const uint32_t faceIdx = faces[i][0];
+          const uint32_t lightEp = faces[i][2];
+          if(meta_[s].faceKey != 0u) {
+            const uint32_t oldFace = meta_[s].faceKey - 1u;
+            if(oldFace < faceToSlot_.size() && faceToSlot_[oldFace] == s)
+              faceToSlot_[oldFace] = 0xFFFFFFFFu;
+            }
+          meta_[s]             = {faceIdx + 1u, lightEp, worldEpoch, frameNo};
+          faceToSlot_[faceIdx] = s;
+          out[i]               = {false, true, s, omniSlotPhysBase(s)};
+          }
+        }
+      return out;
+      }
+
+    const SlotMeta& slotMeta(uint32_t slot) const { return meta_[slot]; }
+
+  private:
+    std::array<SlotMeta, OmniTotalSlots> meta_ {};
+    std::vector<uint32_t>                faceToSlot_;
   };
 
 } // namespace VsmCache

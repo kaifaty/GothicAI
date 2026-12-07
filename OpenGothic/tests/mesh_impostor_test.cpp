@@ -1205,6 +1205,139 @@ void runGpuTest(const Fixture& fx) {
       require(maeVsmTree <= 0.5,
               "rigged wind tree VsmCache=1 must match VsmCache=0 within 0.5/255 MAE");
     }
+
+    // Phase 5.1b contract: VSM static omni-lamp cache + persistent pageData copy/clear skip.
+    // Exercises: stationary + color-flickering omni lamp (100% cache hit), moving lamp invalidation,
+    // dynamic blocker entering and leaving the lamp's shadow cone (clean static restore, 0 ghost shadows).
+    if(Shaders::isVsmSupported()) {
+      struct OmniSeq {
+        Tempest::Pixmap flicker;
+        Tempest::Pixmap moved;
+        Tempest::Pixmap dynIn;
+        Tempest::Pixmap dynOut;
+        };
+
+      auto renderOmniSeq = [&](bool vsmCacheOn, bool omniCacheOn) -> OmniSeq {
+        VisBuffer::setEnabledOverride(true);
+        Displacement::setEnabled(false);
+        WorldView oView(std::pair{Tempest::Vec3{-1000, -200, -1000}, Tempest::Vec3{1000, 600, 1000}}, "OMNI_VSM.ZEN");
+
+        // Large receiver wall at z = -80 cm, static blocker pillar at z = +20 cm, dynamic blocker initially parked off-screen.
+        auto wall = oView.addStaticView("OWN_DISP_BLOCK.3DS");
+        Tempest::Matrix4x4 mWall = Tempest::Matrix4x4::mkIdentity();
+        mWall.translate(0.f, 0.f, -80.f);
+        mWall.scale(4.5f, 3.0f, 0.35f);
+        wall.setObjMatrix(mWall);
+
+        auto pillar = oView.addStaticView("OWN_DISP_BLOCK.3DS");
+        Tempest::Matrix4x4 mPillar = Tempest::Matrix4x4::mkIdentity();
+        mPillar.translate(-55.f, 45.f, 20.f);
+        mPillar.scale(0.45f, 0.9f, 0.45f);
+        pillar.setObjMatrix(mPillar);
+
+        auto dynBox = oView.addView(Resources::loadMesh("own_disp_block.3ds"), 0);
+        Tempest::Matrix4x4 mParked = Tempest::Matrix4x4::mkIdentity();
+        mParked.translate(0.f, -500.f, 0.f);
+        mParked.scale(0.45f, 0.9f, 0.45f);
+        dynBox.setObjMatrix(mParked);
+
+        asset::LightPreset lp{};
+        lp.range = 900.f;
+        lp.color = {255, 220, 175, 255};
+        auto lamp = oView.addLight(lp, 0u);
+        lamp.setPosition(-15.f, 95.f, 140.f);
+        lamp.setColor({3.5f, 2.8f, 1.9f});
+
+        services.game.view = &oView;
+        camera.setPosition({0.f, 105.f, 340.f});
+        camera.setAngles({0.f, -90.f});
+        GameServices::inst().toggleVsm();
+        VsmCache::setEnabled(vsmCacheOn);
+        VsmCache::setOmniCacheEnabled(omniCacheOn);
+        renderer.onWorldChanged();
+        renderer.resetTemporal();
+        const uint64_t savedTicks = services.game.ticks;
+        const int64_t  savedTime  = services.game.time;
+        services.game.ticks = 50000u;
+        services.game.time  = 0; // midnight (sunActive == false -> exercises night omni-only static cache path)
+
+        auto drawN = [&](int count) -> Tempest::Pixmap {
+          for(int i = 0; i < count; ++i) {
+            const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+            Resources::resetRecycled(fId);
+            Resources::updateTextures(nullptr);
+            services.game.ticks += 16u;
+            Tempest::CommandBuffer cmd;
+            {
+              auto enc = cmd.startEncoding(device);
+              renderer.draw(frame, enc, fId, oView, camera);
+            }
+            device.submit(cmd).wait();
+            }
+          auto pix = device.readPixels(frame);
+          if(pix.format() != Tempest::TextureFormat::RGBA8)
+            pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+          return pix;
+          };
+
+        OmniSeq seq;
+        // 1. Warm up + color flicker (spatialEpoch unchanged -> 100% omni cache hit + persistent pageData skip).
+        (void)drawN(3);
+        lamp.setColor({2.4f, 1.8f, 1.2f});
+        (void)drawN(2);
+        lamp.setColor({3.5f, 2.8f, 1.9f});
+        seq.flicker = drawN(2);
+
+        // 2. Move lamp laterally -> invalidates only this lamp's faces and refreshes shadow cleanly.
+        lamp.setPosition(95.f, 100.f, 140.f);
+        seq.moved = drawN(2);
+
+        // 3. Dynamic blocker enters lamp cone -> dynamic shadow overlaid onto cached static face.
+        Tempest::Matrix4x4 mIn = Tempest::Matrix4x4::mkIdentity();
+        mIn.translate(55.f, 55.f, 35.f);
+        mIn.scale(0.55f, 0.9f, 0.55f);
+        dynBox.setObjMatrix(mIn);
+        seq.dynIn = drawN(2);
+
+        // 4. Dynamic blocker leaves -> pageData restores clean static face with zero ghost shadow.
+        dynBox.setObjMatrix(mParked);
+        seq.dynOut = drawN(2);
+
+        services.game.ticks = savedTicks;
+        services.game.time  = savedTime;
+        VsmCache::setOmniCacheEnabled(std::nullopt);
+        VsmCache::setEnabled(std::nullopt);
+        GameServices::inst().toggleVsm();
+        device.waitIdle();
+        return seq;
+        };
+
+      const auto omniCached   = renderOmniSeq(true,  true);
+      const auto omniUncached = renderOmniSeq(false, false);
+
+      int maxFlicker = 0, maxMoved = 0, maxDynIn = 0, maxDynOut = 0, maxDynSignal = 0, maxMoveSignal = 0;
+      const double maeFlicker    = imageMae(omniCached.flicker, omniUncached.flicker, 0, 0, 256, 256, maxFlicker);
+      const double maeMoved      = imageMae(omniCached.moved,   omniUncached.moved,   0, 0, 256, 256, maxMoved);
+      const double maeDynIn      = imageMae(omniCached.dynIn,   omniUncached.dynIn,   0, 0, 256, 256, maxDynIn);
+      const double maeDynOut     = imageMae(omniCached.dynOut,  omniUncached.dynOut,  0, 0, 256, 256, maxDynOut);
+      const double maeDynSignal  = imageMae(omniCached.dynIn,   omniCached.dynOut,    0, 0, 256, 256, maxDynSignal);
+      const double maeMoveSignal = imageMae(omniCached.flicker, omniCached.moved,     0, 0, 256, 256, maxMoveSignal);
+
+      VisBuffer::setEnabledOverride(std::nullopt);
+      services.game.view = &view;
+      camera.setAngles({0.f, -90.f});
+      renderer.onWorldChanged();
+
+      std::cout << "GPU VSM omni cache parity: flickerMae=" << maeFlicker << " (max=" << maxFlicker
+                << ") movedMae=" << maeMoved << " (max=" << maxMoved
+                << ") dynInMae=" << maeDynIn << " (max=" << maxDynIn
+                << ") dynOutMae=" << maeDynOut << " (max=" << maxDynOut
+                << ") moveSignal=" << maeMoveSignal << " dynSignal=" << maeDynSignal << "\n";
+      require(maeMoveSignal > 1.0 && maeDynSignal > 1.0,
+              "omni lamp shadow test scene must produce visible moving-lamp and dynamic-blocker shadow deltas");
+      require(maeFlicker <= 0.5 && maeMoved <= 0.5 && maeDynIn <= 0.5 && maeDynOut <= 0.5,
+              "VSM static omni cache + persistent pageData must match uncached VSM within 0.5/255 MAE across flicker, move, and dynamic overlay");
+    }
   }
 
   // Also verify standalone GLB (no .clod) switches cleanly between 3D and impostor on GPU.

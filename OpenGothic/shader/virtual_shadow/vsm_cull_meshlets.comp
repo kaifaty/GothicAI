@@ -76,8 +76,10 @@ int shadowMeshlets(const Cluster cluster) {
 bool meshletInEntry(const vec4 local, const Instance obj, const float scale, const float pad, const uint data) {
   const vec4 sphere = vec4(obj.mat*vec4(local.xyz, 1.0), (local.w + pad)*scale);
   if(vsmPageIsOmni(data)) {
-    const uvec2 light = unpackLightId(data);
-    return vsmOmniFaceTest(sphere, lights[light.x].pos, lights[light.x].range, light.y);
+    const uvec2       light  = unpackLightId(data);
+    const LightSource lx     = lights[light.x];
+    const float       sRange = lx.shadowRange > 0.0 ? lx.shadowRange : lx.range;
+    return vsmOmniFaceTest(sphere, lx.pos, sRange, light.y);
     }
   vec4  aabb     = vec4(0);
   float depthMax = 0;

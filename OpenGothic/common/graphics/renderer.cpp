@@ -173,7 +173,9 @@ void Renderer::onWorldChanged() {
   boughHiZDiag.valid  = false;
   gi.resetHistory      = true;
   vsm.cacheCtrl.invalidate();
+  vsm.omniCtrl.invalidate();
   vsm.staticPageInit   = false;
+  vsm.pageDataInit     = false;
   wet.state            = Wetness::State{};
   wet.lastTick         = 0;
   motionBlur.lastTick  = 0;

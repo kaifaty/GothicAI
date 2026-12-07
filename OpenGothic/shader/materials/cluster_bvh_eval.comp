@@ -258,11 +258,26 @@ bool isWindDynamicPagedInst(const PagedInstance inst) {
   return false;
   }
 
-bool vsmPagedSunMipAllowed(const uint casterMask, const bool isAlwaysDyn, const bool isWindDyn, const int sunMip) {
+bool vsmEntryIsCached(const uint entry) {
+  return entry < uint(VSM_MAX_PAGES) &&
+         (vsm.header.cachedBits[entry >> 5u] & (1u << (entry & 31u))) != 0u;
+  }
+
+bool vsmPagedSunMipAllowed(const uint casterMask, const bool isAlwaysDyn, const bool isWindDyn,
+                           const int sunMip, const uint entry) {
   if(casterMask == 1u)
     return !isAlwaysDyn && (!isWindDyn || sunMip >= 2);
   if(casterMask == 2u)
-    return isAlwaysDyn || (isWindDyn && sunMip <= 1);
+    return isAlwaysDyn || (isWindDyn && sunMip <= 1) || !vsmEntryIsCached(entry);
+  return true;
+  }
+
+bool vsmPagedOmniAllowed(const uint casterMask, const bool isAlwaysDyn, const bool isWindDyn,
+                         const int dim, const uint entry) {
+  if(casterMask == 1u)
+    return !isAlwaysDyn && (!isWindDyn || dim <= 2);
+  if(casterMask == 2u)
+    return isAlwaysDyn || (isWindDyn && dim > 2) || !vsmEntryIsCached(entry);
   return true;
   }
 #endif
@@ -277,8 +292,10 @@ void emitVsmCutCluster(const VsmCutCluster c) {
   const uint casterMask = (push.flags >> 12u) & 3u;
   const bool isAlwaysDyn = (casterMask != 0u) ? isAlwaysDynamicPagedInst(inst) : false;
   const bool isWindDyn   = (casterMask != 0u) ? isWindDynamicPagedInst(inst) : false;
-  const bool skipOmni = (casterMask == 1u);
-  const bool skipSun  = (casterMask == 2u) && !isAlwaysDyn && !isWindDyn;
+  const bool skipOmni = ((casterMask == 1u) && (isAlwaysDyn || vsm.header.pageOmniCount == 0u)) ||
+                        ((casterMask == 2u) && !isAlwaysDyn && !isWindDyn && vsm.header.uncachedOmniCount == 0u);
+  const bool skipSun  = ((casterMask == 1u) && (isAlwaysDyn || vsm.header.pagePlaced <= vsm.header.pageOmniCount)) ||
+                        ((casterMask == 2u) && !isAlwaysDyn && !isWindDyn && vsm.header.uncachedSunCount == 0u);
   vec4 sunAabb = vec4(0.0);
   float sunDepthMax = 0.0;
   const bool sunOk = !skipSun && vsmProjectSphere(scene.viewProject, c.bounds, sunAabb, sunDepthMax);
@@ -301,15 +318,18 @@ void emitVsmCutCluster(const VsmCutCluster c) {
     uint bin = 0u;
     int  sunMip = 16;
     if(vsmPageIsOmni(data)) {
-      if(skipOmni || unpackVsmPageSize(data) == ivec2(0))
+      const ivec2 sz = unpackVsmPageSize(data);
+      if(skipOmni || sz == ivec2(0) || !vsmPagedOmniAllowed(casterMask, isAlwaysDyn, isWindDyn, sz.x, entry))
         continue;
-      const uvec2 light = unpackLightId(data);
-      hit = vsmOmniFaceTest(c.bounds, lights[light.x].pos, lights[light.x].range, light.y);
+      const uvec2       light  = unpackLightId(data);
+      const LightSource lx     = lights[light.x];
+      const float       sRange = lx.shadowRange > 0.0 ? lx.shadowRange : lx.range;
+      hit = vsmOmniFaceTest(c.bounds, lx.pos, sRange, light.y);
       if(hit)
-        bin = vsmLampBin(length(lights[light.x].pos - scene.camPos));
+        bin = vsmLampBin(length(lx.pos - scene.camPos));
       } else if(sunOk) {
       const ivec3 page = unpackVsmPageInfo(data);
-      if(!vsmPagedSunMipAllowed(casterMask, isAlwaysDyn, isWindDyn, page.z))
+      if(!vsmPagedSunMipAllowed(casterMask, isAlwaysDyn, isWindDyn, page.z, entry))
         continue;
       const ivec2 sz = unpackVsmPageSize(data);
       if(sz == ivec2(0))
@@ -482,8 +502,10 @@ void evalOneCluster(const uint pagedInstIdx,
   const uint casterMask = (push.flags >> 12u) & 3u;
   const bool isAlwaysDyn = (casterMask != 0u) ? isAlwaysDynamicPagedInst(inst) : false;
   const bool isWindDyn   = (casterMask != 0u) ? isWindDynamicPagedInst(inst) : false;
-  const bool skipOmni = (casterMask == 1u);
-  const bool skipSun  = (casterMask == 2u) && !isAlwaysDyn && !isWindDyn;
+  const bool skipOmni = ((casterMask == 1u) && (isAlwaysDyn || vsm.header.pageOmniCount == 0u)) ||
+                        ((casterMask == 2u) && !isAlwaysDyn && !isWindDyn && vsm.header.uncachedOmniCount == 0u);
+  const bool skipSun  = ((casterMask == 1u) && (isAlwaysDyn || vsm.header.pagePlaced <= vsm.header.pageOmniCount)) ||
+                        ((casterMask == 2u) && !isAlwaysDyn && !isWindDyn && vsm.header.uncachedSunCount == 0u);
   vec4 sunAabb = vec4(0.0);
   float sunDepthMax = 0.0;
   const bool sunOk = !skipSun && vsmProjectSphere(scene.viewProject, bounds, sunAabb, sunDepthMax);
@@ -496,15 +518,18 @@ void evalOneCluster(const uint pagedInstIdx,
     bool hit = false;
     uint bin = 0u;
     if(vsmPageIsOmni(data)) {
-      if(skipOmni || unpackVsmPageSize(data) == ivec2(0))
+      const ivec2 sz = unpackVsmPageSize(data);
+      if(skipOmni || sz == ivec2(0) || !vsmPagedOmniAllowed(casterMask, isAlwaysDyn, isWindDyn, sz.x, entry))
         continue;
-      const uvec2 light = unpackLightId(data);
-      hit = vsmOmniFaceTest(bounds, lights[light.x].pos, lights[light.x].range, light.y);
+      const uvec2       light  = unpackLightId(data);
+      const LightSource lx     = lights[light.x];
+      const float       sRange = lx.shadowRange > 0.0 ? lx.shadowRange : lx.range;
+      hit = vsmOmniFaceTest(bounds, lx.pos, sRange, light.y);
       if(hit)
-        bin = vsmLampBin(length(lights[light.x].pos - scene.camPos));
+        bin = vsmLampBin(length(lx.pos - scene.camPos));
       } else if(sunOk) {
       const ivec3 page = unpackVsmPageInfo(data);
-      if(!vsmPagedSunMipAllowed(casterMask, isAlwaysDyn, isWindDyn, page.z))
+      if(!vsmPagedSunMipAllowed(casterMask, isAlwaysDyn, isWindDyn, page.z, entry))
         continue;
       const ivec2 sz = unpackVsmPageSize(data);
       if(sz == ivec2(0))

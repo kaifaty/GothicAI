@@ -110,10 +110,12 @@ struct LightSource {
   float range;
   vec3  color;
   float cookie; // 0: none; else the light mask's slot (integer part) and the light's yaw in turns (fraction)
-  float sourceSize; // cm: the flame's size, which sets the soft edge of its shadow (VSM, light.frag)
-  float nearLimit;  // the lamp's own limit of the light near it in place of scene.lampNearKnee; 0: the common one
-  float volScale;   // volumetric fog weight (0 skips static 2002 ambient-fill lights, 1 real fire/lamp/magic)
-  float volOffsetY; // cm Y-shift from light.pos to the visual flame (e.g. +85 cm on base FIRETREE_LAMP)
+  float sourceSize;  // cm: the flame's size, which sets the soft edge of its shadow (VSM, light.frag)
+  float nearLimit;   // the lamp's own limit of the light near it in place of scene.lampNearKnee; 0: the common one
+  float volScale;    // volumetric fog weight (0 skips static 2002 ambient-fill lights, 1 real fire/lamp/magic)
+  float volOffsetY;  // cm Y-shift from light.pos to the visual flame (e.g. +85 cm on base FIRETREE_LAMP)
+  float shadowRange; // stable maxRange for VSM shadow projection so range_animation_scale keeps VSM faces 100% cached
+  float pad0, pad1, pad2;
   };
 
 struct MorphDesc {

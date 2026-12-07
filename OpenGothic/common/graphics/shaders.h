@@ -197,7 +197,7 @@ class Shaders {
     Tempest::ComputePipeline vsmPackDraw0, vsmPackDraw1;
     Tempest::ComputePipeline vsmCullMeshletsStats, vsmPackDraw0Stats, vsmPackDraw1Stats, vsmCountPrimitives;
     Tempest::ComputePipeline vsmFogPages, vsmFogShadow;
-    Tempest::ComputePipeline vsmCacheSync, vsmDispSplit;
+    Tempest::ComputePipeline vsmCacheSync, vsmOmniCacheSync, vsmPagePrepare, vsmDispSplit;
     Tempest::RenderPipeline  vsmCacheClear, vsmCacheCopy;
     Tempest::RenderPipeline  vsmDispRaster, vsmDispRasterMesh, vsmDispRasterMeshMp4;
     Tempest::RenderPipeline  vsmDirectLight;
