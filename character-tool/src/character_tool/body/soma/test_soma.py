@@ -194,3 +194,52 @@ def test_archetype_and_pose_audit_dqs_and_auto_tuck() -> None:
     assert rep["tucked_verts"] >= int(center_mask.sum())
     assert float(tucked[center_mask, 2].max()) < 9.9
 
+
+def test_apply_archetype_refreshes_backup_on_new_fit(tmp_path) -> None:
+    from character_tool.body.soma.soma_archetype import apply_archetype_to_run
+
+    jnames = [
+        "Root", "Hips", "Chest", "Neck1", "Neck2", "Head",
+        "LeftArm", "LeftForeArm", "LeftHand",
+        "RightArm", "RightForeArm", "RightHand",
+        "LeftLeg", "LeftShin", "LeftFoot",
+        "RightLeg", "RightShin", "RightFoot",
+    ]
+    parents = [-1, 0, 1, 2, 3, 4, 2, 6, 7, 2, 9, 10, 1, 12, 13, 1, 15, 16]
+    pos = {
+        "Root": [0, 0, 0], "Hips": [0, 95, 0], "Chest": [0, 135, 0],
+        "Neck1": [0, 150, 0], "Neck2": [0, 156, 0], "Head": [0, 162, 0],
+        "LeftArm": [17, 145, 0], "LeftForeArm": [35, 125, 0], "LeftHand": [50, 105, 0],
+        "RightArm": [-17, 145, 0], "RightForeArm": [-35, 125, 0], "RightHand": [-50, 105, 0],
+        "LeftLeg": [10, 92, 0], "LeftShin": [10, 50, 0], "LeftFoot": [10, 8, 0],
+        "RightLeg": [-10, 92, 0], "RightShin": [-10, 50, 0], "RightFoot": [-10, 8, 0],
+    }
+    bt = np.tile(np.eye(4, dtype=np.float64), (len(jnames), 1, 1))
+    for i, n in enumerate(jnames):
+        bt[i, :3, 3] = pos[n]
+
+    def write_fit(z_shift: float) -> None:
+        verts = np.array([[0.0, 130.0, 10.0 + z_shift], [5.0, 152.0, 0.0]], dtype=np.float32)
+        np.savez_compressed(
+            tmp_path / "fitted_soma.npz",
+            verts_outfit=verts,
+            joint_names=np.array(jnames),
+            parent_indices=np.array(parents, dtype=np.int32),
+            bind_transforms=bt,
+        )
+
+    # First fit + repeated archetype application must be idempotent
+    write_fit(0.0)
+    apply_archetype_to_run(tmp_path, "gothic_male_hero")
+    v_once = np.load(tmp_path / "fitted_soma.npz")["verts_outfit"].copy()
+    apply_archetype_to_run(tmp_path, "gothic_male_hero")
+    v_twice = np.load(tmp_path / "fitted_soma.npz")["verts_outfit"].copy()
+    assert np.allclose(v_once, v_twice, atol=1e-5)
+
+    # Re-running fit (new unsculpted fitted_soma.npz without 'archetype') MUST refresh backup
+    write_fit(5.0)
+    apply_archetype_to_run(tmp_path, "gothic_male_hero")
+    v_refit = np.load(tmp_path / "fitted_soma.npz")["verts_outfit"]
+    assert float(v_refit[0, 2] - v_once[0, 2]) > 4.5
+
+

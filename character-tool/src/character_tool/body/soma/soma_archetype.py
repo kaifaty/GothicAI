@@ -333,11 +333,14 @@ def build_reusable_archetype_base(
 
 
 def apply_archetype_to_run(run_dir: Path, archetype_name: str = "gothic_male_hero") -> dict:
-    """Apply a Gothic archetype idempotently to run_dir/fitted_soma.npz (preserving pre-sculpt backup)."""
+    """Apply a Gothic archetype idempotently to run_dir/fitted_soma.npz (refreshing pre-sculpt backup on new fits)."""
     spec = get_archetype(archetype_name)
     npz_path = run_dir / "fitted_soma.npz"
     backup_path = run_dir / "fitted_soma_pre_sculpt.npz"
-    if not backup_path.exists():
+    current = dict(np.load(npz_path, allow_pickle=True))
+    # Refresh the pre-sculpt backup whenever fitted_soma.npz is a fresh unsculpted fit (no 'archetype' marker),
+    # while keeping repeated calls to apply_archetype_to_run idempotent against the stored backup.
+    if (not backup_path.exists()) or ("archetype" not in current):
         shutil.copy2(npz_path, backup_path)
 
     data = dict(np.load(backup_path, allow_pickle=True))

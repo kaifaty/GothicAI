@@ -304,6 +304,7 @@ def run_fit(
     out_dir: Path,
     soma_dir: Path = DEFAULT_SOMA_DIR,
     target_height_cm: float = 183.0,
+    archetype_name: str = "gothic_male_hero",
 ) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     soma = load_soma(soma_dir)
@@ -359,6 +360,9 @@ def run_fit(
 
     j4, w4 = soma.top4_skinning()
     out_npz = out_dir / "fitted_soma.npz"
+    backup_npz = out_dir / "fitted_soma_pre_sculpt.npz"
+    if backup_npz.exists():
+        backup_npz.unlink()
     np.savez_compressed(
         out_npz,
         verts_naked=verts_naked_pose,
@@ -382,10 +386,17 @@ def run_fit(
         segment_haircap=soma.segments.get("haircap", np.array([], dtype=np.int32)),
     )
 
+    if archetype_name and archetype_name.lower() != "none":
+        from .soma_archetype import apply_archetype_to_run
+
+        arch_res = apply_archetype_to_run(out_dir, archetype_name)
+        print("Applied Gothic archetype:", json.dumps(arch_res["metrics"]))
+
     meta = {
         "naked_glb": str(naked_glb),
         "outfit_glb": str(outfit_glb),
         "target_height_cm": target_height_cm,
+        "archetype": archetype_name,
         "soma_scale": round(s_soma, 5),
         "M_naked_cm": M_naked.tolist(),
         "M_outfit_cm": M_outfit.tolist(),
@@ -410,8 +421,10 @@ def main() -> None:
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--soma-dir", type=Path, default=DEFAULT_SOMA_DIR)
     ap.add_argument("--height-cm", type=float, default=183.0)
+    ap.add_argument("--archetype", default="gothic_male_hero",
+                    help="Gothic SOMA-X archetype preset applied after fitting (or 'none' to skip)")
     args = ap.parse_args()
-    run_fit(args.naked, args.outfit, args.out, args.soma_dir, args.height_cm)
+    run_fit(args.naked, args.outfit, args.out, args.soma_dir, args.height_cm, archetype_name=args.archetype)
 
 
 if __name__ == "__main__":

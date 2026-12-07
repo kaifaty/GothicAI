@@ -256,10 +256,26 @@ def export_hero(
     skin_jw_src = skin_d.get("joint_weights_raw", skin_d["joint_weights"])
     skin_j4, skin_w4 = fold_top4_weights(skin_ji_src, skin_jw_src, parent_indices, fallback_joint=hips_id)
 
+    # Keep body skin and garment strictly aligned on the same archetype sculpt:
+    # - Normal flow (soma_fit -> soma_blender_bake -> soma_export): fitted_soma.npz already carries
+    #   'archetype' == archetype_name, so body_skin.npz is sculpted and outfit_v9.npz receives the
+    #   matching smooth displacement field here.
+    # - Unsculpted run (soma_fit --archetype none): apply the selected archetype sculpt to BOTH body
+    #   skin and garment consistently.
+    # - Mismatched archetype: fail fast instead of exporting a body/garment mismatch.
+    stored_arch = str(fitted["archetype"]) if "archetype" in fitted else None
+    if stored_arch is not None and stored_arch != archetype_name:
+        raise ValueError(
+            f"fitted_soma.npz was sculpted with archetype {stored_arch!r}, but --archetype {archetype_name!r} "
+            f"was requested. Re-run apply_archetype_to_run(run_dir, {archetype_name!r}) and soma_blender_bake.py "
+            f"--skip-skin-bake --reuse-outfit first."
+        )
+    skin_co_in = skin_d["co"]
+    if stored_arch is None:
+        skin_co_in, _ = apply_archetype_sculpt(skin_co_in, bt_soma_raw, joint_names, arch)
+
     outfit_ji_src = outfit_d.get("joint_indices_raw", outfit_d["joint_indices"])
     outfit_jw_src = outfit_d.get("joint_weights_raw", outfit_d["joint_weights"])
-    # Apply the exact same smooth Gothic archetype sculpt displacement field to the garment so the tunic
-    # collar, shoulders, chest, and sleeves expand in lockstep with the sculpted Hero body underneath!
     outfit_co_sculpted, _ = apply_archetype_sculpt(outfit_d["co"], bt_soma_raw, joint_names, arch)
     outfit_j4, outfit_w4, garment_stats = refine_garment_weights(
         outfit_co_sculpted,
@@ -284,7 +300,7 @@ def export_hero(
         audit_twists.append(("Neck2", "Head", "Neck1", "Head", 0.5))
 
     skin_co_audited, pose_audit = audit_and_tuck_poses(
-        skin_d["co"],
+        skin_co_in,
         skin_d["tri_v"],
         skin_j4,
         skin_w4,

@@ -127,9 +127,33 @@
 
 ### Принятое решение (2026-12-07)
 
-1. **База тела и скелета — NVIDIA SOMA-X (`Apache 2.0`):** `18 054` чистых квадов (`36 108` тр., `LOD1 9 006` тр.), 128-мерная PCA-модель телосложений, единая игровая UV-развёртка `uv_coord_st2` в `[0..1]`, 78-костный скелет `SOMA` (родной для Kimodo) + 12 скручивающих костей (`twist_bones`), без зависимости от `HUM_RIG_MPFB`.
-2. **Геометрия и 4K PBR — Tripo 3.5 (`v3.5-20261108`, multiview) → SOMA-X:** аналогично конвейеру голов `Tripo 3.5 → ICT-FaceKit`, Tripo 3.5 даёт высокополигональный скан тела и стартового наряда (`HUM_BODY_NAKED_V9`) с 4K PBR-картами, которые переносятся на чистую топологию и риг SOMA-X через PCA+NRICP и Cycles 4K Cage Bake.
-3. **Пилот и параллельный апгрейд движка:** первым собираем **главного героя (`PC_HERO`)** (голое тело SOMA-X + аутентичный стартовый наряд Gothic 2 `V9` с коротким рукавом, X-швами, заплаткой и сапогами со шнуровкой), а параллельно вливаем этап **B1** (`sheen` + `detail_normal` + `two_sided` на `BK_SKIN`).
+1. **База тела и скелета — NVIDIA SOMA-X (`Apache 2.0`):** `18 054` чистых квадов (`36 108` тр., `LOD1 9 006` тр.), 128-мерная PCA-модель телосложений, единая игровая UV-развёртка `uv_coord_st2` в `[0..1]`, 110-костный скелет `SOMA` (78 основных + 32 производственных twist-кости + `Neck2` как 33-я twist-кость 50% после перепривязки `Head -> Neck1`), без зависимости от `HUM_RIG_MPFB`.
+2. **Геометрия и 4K PBR — Tripo 3.5 (`v3.5-20261108`, multiview) → SOMA-X:** аналогично конвейеру голов `Tripo 3.5 → ICT-FaceKit`, Tripo 3.5 даёт высокополигональный скан тела и стартового наряда (`HUM_BODY_NAKED_V9`) с 4K PBR-картами, которые переносятся на чистую топологию и риг SOMA-X через PCA+LBS и Cycles 4K Cage Bake.
+3. **Пилот и апгрейды движка:** первым собран **главный герой (`PC_HERO`)** (голое тело SOMA-X + аутентичный стартовый наряд Gothic 2 `V9`), влиты этап **B1** (PR #2109: `sheen` + `detail_normal` + `two_sided` на `BK_SKIN`) и **DQS** в OpenGothic (PR #2119).
+
+---
+
+## Как работает сейчас
+
+- **Назначение:** сборка игровых тел и одежды на 110-костном рендер-скелете `HUM_RIG_SOMA` (`2` draw calls: кожа + 4K-атлас наряда) с бесшовной стыковкой к 4K ICT-головам и без «эффекта фантика» на суставах.
+- **Модули (`character-tool/src/character_tool/body/soma/`):**
+  - `soma_io.py` — загрузка `SOMA_neutral.npz`, `SOMA_template_rig.usda`, `SOMA_procedural_transforms.json` (из `~/.local/share/gothic-ai/soma-x/assets/`).
+  - `soma_archetype.py` — переиспользуемые архетипы (`gothic_male_hero`, `gothic_male_standard`, `gothic_male_heavy`): мышечный скульпт, диагональные трапеции, `+18%` шея, нормализация длины рук `0,91×` (`55,8 см`), перепривязка `Head -> Neck1` (`Neck2` 50% twist) и сохранение базы `soma_gothic_male_base.npz`.
+  - `soma_fit.py` — выравнивание Tripo 3.5 сканов (`naked/model.glb`, `outfit/model.glb`), PCA+LBS подгонка и автоматическое применение `--archetype` (с обновлением `fitted_soma_pre_sculpt.npz` на каждом новом фите).
+  - `soma_blender_bake.py` — извлечение одежды по цилиндрическим координатам предплечья (целые 5-палые кисти SOMA-X), ретопология до ~40k тр., перенос до 8 raw-весов, 4K Cycles PBR-запекание (`albedo/normal/roughness/metallic/ao`), инпейнтинг промахов лучей и удаление глубоко скрытой кожи.
+  - `soma_skin_transfer.py` — семантические маски (`Head/Neck1/Neck2 -> Chest`, запрет `Left* ↔ Right*` кросс-подмешивания), топологическое сглаживание складок, авто-блокировка металлических пряжек/заклёпок по `outfit_metallic.png` и иерархическая свёртка весов в топ-4 (`fold_top4_weights`).
+  - `soma_pose_audit.py` — 6-позный DQS-валидатор (`Idle`, `HeadTurn60`, `ArmsUp2H`, `CombatHunch1H`, `DeepCrouchSit`, `FullSprint`), синхронный с `shader/materials/skin_dqs.glsl`, с автоматическим многопозным подгибом скрытой кожи (`pose_audit.json`).
+  - `soma_export.py` — экспорт `HUM_BODY_HERO.MDM`, `HUM_RIG_SOMA.MDH`, `render-rigs.json` (33 twist-кости, 30-костный анатомический кулак, сокет `ZS_RIGHTHAND` на `RightHandMiddle2`), 4K DDS с Toksvig Specular AA и линейным согласованием цвета шеи с `hero-head-v2`.
+- **Порядок запуска:** `python3 -m character_tool.body.soma.soma_fit ...` → `blender -b --python .../soma_blender_bake.py -- <run_dir>` → `python3 -m character_tool.body.soma.soma_export ...` → `character-tool body install <staged> <test_content>` (полные команды в [`character-tool/README.md`](../../../character-tool/README.md#конвейер-тел-нового-поколения-nvidia-soma-x--tripo-35)).
+- **Выключатели:** `--archetype <имя|none>` (в `soma_fit` и `soma_export`, проверяется совпадение между телом и одеждой), `--no-auto-tuck`, `--skip-skin-bake`, `--reuse-outfit`, `--skip-dds`; в движке `--no-render-rig` и `OPENGOTHIC_SKIN_DQS=0`.
+- **Проверки:** `pytest character-tool/src/character_tool/body/soma/test_soma.py` (7 тестов: математика, ориентация скана, Toksvig/detail_normal, иерархический топ-4, маски и авто-блокировка пряжек, DQS 150° + авто-подгиб, обновление pre-sculpt бэкапа); в игре — 1080p стенд (`hero_full_verify.bench`) в изолированных корнях `~/.local/share/gothic-ai/content-tests/{hero-soma-naked,hero-soma-v1}`.
+- **Ограничения:** внешние ассеты SOMA-X и Tripo GLB/4K-текстуры хранятся вне git (`~/.local/share/gothic-ai/soma-x/`); перенос в рабочий контент (`working-48`) выполняется только после визуального одобрения пользователя; сейчас поддержан стартовый вариант `HUM_BODY_NAKED0` (`variant 9`), доспехи `ITAR_*` и массовые NPC остаются на следующих этапах (`B3`).
+
+## План и журнал
+
+- **2026-12-07 — этап B1 (`BK_SKIN` шейдеры, PR #2109):** добавлены Charlie Fabric Sheen, тайловая `detail_normal` и `two_sided` на `BK_SKIN`.
+- **2026-12-07 — Dual-Quaternion Skinning в OpenGothic (PR #2119):** добавлен точный vertex-origin-shifted DQS (Kavan 2008) в `skin_dqs.glsl`, `vertex_process.glsl`, `vsm_rendering.comp` и `RenderRig::encodeDqsPalette` (`OPENGOTHIC_SKIN_DQS=0` для отката).
+- **2026-12-07 — конвейер SOMA-X + 5 улучшений скининга (PR #2120):** реализованы `soma_io`, `soma_archetype`, `soma_fit`, `soma_blender_bake`, `soma_skin_transfer`, `soma_pose_audit`, `soma_export`; герой `PC_HERO` (обнажённый и `V9`) проверен в 1080p с DQS (`0` пробитий рукавов/ворота, чистый 60° поворот шеи и хват меча; артефакты прогонов — `~/.local/share/gothic-ai/soma-x/hero-run-1/`).
 
 ---
 
