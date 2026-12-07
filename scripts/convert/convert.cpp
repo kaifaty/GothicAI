@@ -98,6 +98,7 @@
 #include "game/definitions/effectdefinitiondata.h"
 #include "game/definitions/fightdefinitiondata.h"
 #include "game/definitions/menudefinitions.h"
+#include "import/basegothic_ui.h"
 #include "game/definitions/musicdefinitiondata.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "game/definitions/nativeworldplacement.h"
@@ -265,8 +266,11 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
   verify(ProgramData::visualFxProgram(index),EffectDefinitionData::stockVisualProgram,"VisualFx.dat",
          EffectDefinitionData::visualSection,EffectDefinitionData::readVisuals);
   bound(MenuDefinitions::section(base,sourceProfile->menuSha256));
-  require(MenuDefinitions::read(base,sourceProfile->menuSha256).menus.contains("MENU_MAIN"),
+  const auto sourceMenus=MenuDefinitions::read(base,sourceProfile->menuSha256);
+  require(sourceMenus.menus.contains("MENU_MAIN"),
           "projection source has no MENU_MAIN definition");
+  if(fs::exists(base/"ui"))
+    BaseGothicUi::verifyUi(base,&sourceMenus);
 
   for(const auto& [name, sha]:index.programs) {
     const auto path="programs/"+name;
@@ -375,6 +379,8 @@ void prepareProgramProjection(const fs::path& source, const fs::path& output, Pr
     for(const auto& record:outputManifest["files"].GetArray())
       require(kept.at(record["path"].GetString())==record["sha256"].GetString(),
               std::string("projection source file changed: ")+record["path"].GetString());
+    if(fs::exists(out/"ui"))
+      BaseGothicUi::verifyUi(out,&sourceMenus);
     }
   catch(...) {
     if(!temporary) {
@@ -1199,6 +1205,140 @@ int selfTest() {
     rejected=std::string_view(error.what()).find("invalid or duplicate constant identity")!=std::string_view::npos;
     }
   require(rejected,"native catalog separates routine IDs and named constants");
+  }
+
+  // base_gothic UI export and parity verification.
+  {
+  const auto uiBase=dir/"ui-base";
+  fs::create_directories(uiBase);
+  MenuDefinitions::Catalog menuCat;
+  {
+    MenuDefinitions::Menu mainMenu{};
+    mainMenu.back_pic    = "STARTSCREEN.TGA";
+    mainMenu.back_world  = "NEWWORLD.ZEN";
+    mainMenu.music_theme = "SYS_MENU";
+    mainMenu.flags       = static_cast<MenuDefinitions::MenuFlag>(
+      MenuDefinitions::MenuFlag::EXCLUSIVE | MenuDefinitions::MenuFlag::SHOW_INFO);
+    mainMenu.default_outgame = 0;
+    mainMenu.default_ingame  = 1;
+    mainMenu.pos_x = 0;
+    mainMenu.pos_y = 0;
+    mainMenu.dim_x = 8191;
+    mainMenu.dim_y = 8191;
+    mainMenu.items[0] = "MENUITEM_MAIN_NEWGAME";
+    mainMenu.items[1] = "MENUITEM_MAIN_OPTIONS";
+    menuCat.menus.emplace("MENU_MAIN",std::move(mainMenu));
+
+    MenuDefinitions::MenuItem newItem{};
+    newItem.type        = MenuDefinitions::MenuItemType::TEXT;
+    newItem.text[0]     = "New Game";
+    newItem.fontname    = "FONT_OLD_20_WHITE.TGA";
+    newItem.pos_x       = 0;
+    newItem.pos_y       = 2500;
+    newItem.dim_x       = 8191;
+    newItem.dim_y       = 600;
+    newItem.flags       = static_cast<MenuDefinitions::MenuItemFlag>(
+      MenuDefinitions::MenuItemFlag::SELECTABLE | MenuDefinitions::MenuItemFlag::CENTERED);
+    newItem.on_sel_action[0]   = int32_t(MenuDefinitions::MenuItemSelectAction::START_MENU);
+    newItem.on_sel_action_s[0] = "MENU_NEW";
+    newItem.on_event_action[0] = int32_t(MenuDefinitions::MenuItemSelectEvent::INIT);
+    menuCat.items.emplace("MENUITEM_MAIN_NEWGAME",std::move(newItem));
+
+    MenuDefinitions::MenuItem optItem{};
+    optItem.type        = MenuDefinitions::MenuItemType::TEXT;
+    optItem.text[0]     = "Options";
+    optItem.fontname    = "FONT_OLD_20_WHITE.TGA";
+    optItem.pos_x       = 0;
+    optItem.pos_y       = 3200;
+    optItem.dim_x       = 8191;
+    optItem.dim_y       = 600;
+    optItem.flags       = MenuDefinitions::MenuItemFlag::SELECTABLE;
+    optItem.on_sel_action[0]   = int32_t(MenuDefinitions::MenuItemSelectAction::START_MENU);
+    optItem.on_sel_action_s[0] = "MENU_OPTIONS";
+    menuCat.items.emplace("MENUITEM_MAIN_OPTIONS",std::move(optItem));
+
+    MenuDefinitions::Menu optMenu{};
+    optMenu.back_pic = "MENU_INGAME.TGA";
+    optMenu.items[0] = "MENUITEM_VID_RES_CHOICE";
+    optMenu.items[1] = "MENUITEM_VID_BRIGHTNESS";
+    optMenu.items[2] = "MENUITEM_KEY_JUMP";
+    optMenu.items[3] = "MENUITEM_LOG_LIST";
+    menuCat.menus.emplace("MENU_OPT_VIDEO",std::move(optMenu));
+
+    MenuDefinitions::MenuItem choiceItem{};
+    choiceItem.type     = MenuDefinitions::MenuItemType::CHOICEBOX;
+    choiceItem.text[0]  = "640x480|800x600|1920x1080";
+    choiceItem.flags    = static_cast<MenuDefinitions::MenuItemFlag>(
+      MenuDefinitions::MenuItemFlag::SELECTABLE | MenuDefinitions::MenuItemFlag::HOR_SELECTABLE);
+    choiceItem.on_chg_set_option_section = "VIDEO";
+    choiceItem.on_chg_set_option         = "zVidResFullscreenX";
+    choiceItem.on_sel_action[0]          = int32_t(MenuDefinitions::MenuItemSelectAction::EXECUTE_COMMANDS);
+    choiceItem.on_sel_action_s[0]        = "EFFECTS";
+    menuCat.items.emplace("MENUITEM_VID_RES_CHOICE",std::move(choiceItem));
+
+    MenuDefinitions::MenuItem sliderItem{};
+    sliderItem.type          = MenuDefinitions::MenuItemType::SLIDER;
+    sliderItem.user_float[0] = 10.f;
+    sliderItem.user_string[0]= "BAR_MISC.TGA";
+    sliderItem.flags         = static_cast<MenuDefinitions::MenuItemFlag>(
+      MenuDefinitions::MenuItemFlag::SELECTABLE | MenuDefinitions::MenuItemFlag::NEEDS_APPLY);
+    menuCat.items.emplace("MENUITEM_VID_BRIGHTNESS",std::move(sliderItem));
+
+    MenuDefinitions::MenuItem keyItem{};
+    keyItem.type     = MenuDefinitions::MenuItemType::INPUT;
+    keyItem.flags    = MenuDefinitions::MenuItemFlag::SELECTABLE;
+    keyItem.on_chg_set_option_section = "KEYS";
+    keyItem.on_chg_set_option         = "keyJump";
+    menuCat.items.emplace("MENUITEM_KEY_JUMP",std::move(keyItem));
+
+    MenuDefinitions::MenuItem listItem{};
+    listItem.type  = MenuDefinitions::MenuItemType::LISTBOX;
+    listItem.flags = MenuDefinitions::MenuItemFlag::MULTILINE;
+    menuCat.items.emplace("MENUITEM_LOG_LIST",std::move(listItem));
+
+    MenuDefinitions::Action vidAct{MenuDefinitions::Action::Kind::Video, "MENU_OPT_VIDEO"};
+    MenuDefinitions::Action applyVid{MenuDefinitions::Action::Kind::ApplyVideoOptions, {}};
+    MenuDefinitions::Action applyPerf{MenuDefinitions::Action::Kind::ApplyPerformanceOptions, {}};
+    menuCat.actions.emplace(1,std::vector<MenuDefinitions::Action>{vidAct,applyVid,applyPerf});
+  }
+  const std::string menuSha(NativeBaseCatalog::russian.menuSha256);
+  MenuDefinitions::write(uiBase,menuSha,menuCat);
+  NativeBaseCatalog::Selection uiSel;
+  uiSel.profile          = &NativeBaseCatalog::russian;
+  uiSel.outputUnitSha256 = uiSel.profile->outputUnitSha256;
+  uiSel.fight            = BaseImport::sha256("ui test fight");
+  uiSel.language         = 3;
+  uiSel.directorFirstId  = 502;
+  uiSel.states           = {{1,"ZS_TEST",std::nullopt,std::nullopt}};
+  uiSel.initialState     = {{20,"INTS",std::vector<int32_t>{1}}};
+  uiSel.constants        = {{"CONST_INT",{25,std::vector<int32_t>{2}}}};
+  uiSel.identities       = {{{100,"NPC_TEST"}},{{200,"IT_TEST"}},{{300,"DIA_TEST"}}};
+  uiSel.routines         = {{400,"RTN_TEST"}};
+  uiSel.itemCallbacks    = {{500,"EQ_TEST"}};
+  uiSel.npcCallbacks     = {{499,"B_TEST"}};
+  uiSel.npcConstructor.members = {{"C_NPC.ID",{450,1,NativeBaseCatalog::NpcConstructorType::Integer}}};
+  uiSel.npcConstructor.calls   = {{"CREATEINVITEM",{451,false,{NativeBaseCatalog::NpcConstructorType::Instance,NativeBaseCatalog::NpcConstructorType::Integer}}}};
+  NativeBaseCatalog::write(uiBase,uiSel);
+
+  BaseGothicUi::exportUi(uiBase);
+  BaseGothicUi::verifyUi(uiBase,&menuCat);
+  BaseGothicUi::verifyUi(uiBase,nullptr);
+
+  // Verify mod.json has "ui": [...] and menus.json rejects tampered back_tex.
+  const auto manifestDoc = DefinitionJson::read(uiBase/"mod.json");
+  require(manifestDoc.HasMember("ui") && manifestDoc["ui"].IsArray() && manifestDoc["ui"].Size()==7,
+          "base_gothic mod.json ui array exported");
+  auto brokenMenus = DefinitionJson::read(uiBase/"ui/menus.json");
+  brokenMenus["ui_screens"][0]["back_tex"].SetString("TAMPERED.TGA");
+  DefinitionJson::write(uiBase/"ui/menus.json",brokenMenus);
+  bool uiRejected = false;
+  try {
+    BaseGothicUi::verifyUi(uiBase,&menuCat);
+    }
+  catch(const std::runtime_error&) {
+    uiRejected = true;
+    }
+  require(uiRejected,"BaseGothicUi::verifyUi must reject tampered back_tex");
   }
 
   fs::remove_all(dir);

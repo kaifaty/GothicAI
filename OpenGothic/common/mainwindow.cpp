@@ -18,7 +18,6 @@
 #include <cstdlib>
 #include <cstring>
 
-#include "ui/crosshair.h"
 #include "ui/dialogmenu.h"
 #include "ui/menuroot.h"
 #include "ui/stacklayout.h"
@@ -133,16 +132,6 @@ MainWindow::MainWindow(Device& device)
       return modHud.statusSummary();
     return "unknown";
     };
-
-  barBack    = Resources::loadTexture("BAR_BACK.TGA");
-  barHp      = Resources::loadTexture("BAR_HEALTH.TGA");
-  barMisc    = Resources::loadTexture("BAR_MISC.TGA");
-  barMana    = Resources::loadTexture("BAR_MANA.TGA");
-
-  focusImg   = Resources::loadTexture("FOCUS_HIGHLIGHT.TGA");
-
-  loadBox    = Resources::loadTexture("PROGRESS.TGA");
-  loadVal    = Resources::loadTexture("PROGRESS_BAR.TGA");
 
   Gothic::inst().onStartGame   .bind(this,&MainWindow::startGame);
   Gothic::inst().onLoadGame    .bind(this,&MainWindow::loadGame);
@@ -318,80 +307,8 @@ void MainWindow::setupUi() {
 void MainWindow::paintEvent(PaintEvent& event) {
   Painter p(event);
   auto world = Gothic::inst().world();
-  auto st    = Gothic::inst().checkLoading();
 
-  if(!Gothic::inst().isInGame() && st==Gothic::LoadState::Idle && background.isEmpty()) {
-    background = Resources::loadTextureUncached("STARTSCREEN.TGA");
-    }
-
-  if(world==nullptr && !background.isEmpty()) {
-    p.setBrush(Color(0.0));
-    p.drawRect(0,0,w(),h());
-
-    if(st==Gothic::LoadState::Idle) {
-      p.setBrush(Brush(background,Painter::NoBlend));
-      p.drawRect(0,0,w(),h(),
-                 0,0,background.w(),background.h());
-      }
-    }
-
-  if(world!=nullptr) {
-    world->globalFx()->scrBlend(p,Rect(0,0,w(),h()));
-    }
-
-  if(st!=Gothic::LoadState::Idle && st!=Gothic::LoadState::Finalize) {
-    if(st==Gothic::LoadState::Saving) {
-      drawSaving(p);
-      } else {
-      if(auto back = Gothic::inst().loadingBanner()) {
-        p.setBrush(Brush(*back,Painter::NoBlend));
-        p.drawRect(0,0,this->w(),this->h(),
-                   0,0,back->w(),back->h());
-        }
-      if(loadBox!=nullptr && !loadBox->isEmpty()) {
-        drawLoading(p,int(w()*0.92)-loadBox->w(), int(h()*0.12), loadBox->w(),loadBox->h());
-        }
-      }
-    } else {
-    if(world!=nullptr && world->view() && !Gothic::inst().isHudHidden()){
-      auto& camera = *Gothic::inst().camera();
-
-      auto vp = camera.viewProj();
-      p.setBrush(Color(1.0));
-
-      drawMsg(p);
-
-      auto focus = world->validateFocus(player.focus());
-      paintFocus(p,focus,vp);
-      paintCrosshair(p,vp);
-
-      if(auto pl = Gothic::inst().player()){
-        if (!Gothic::inst().isDesktop()) {
-          auto& opt = Settings::options();
-          float hp  = float(pl->attribute(ATR_HITPOINTS))/float(pl->attribute(ATR_HITPOINTSMAX));
-          float mp  = float(pl->attribute(ATR_MANA))     /float(pl->attribute(ATR_MANAMAX));
-
-          bool showHealthBar = opt.showHealthBar;
-          bool showManaBar   = (opt.showManaBar==2) || (opt.showManaBar==1 && (pl->weaponState()==WeaponState::Mage || inventory.isActive()));
-          bool showSwimBar   = (opt.showSwimBar==2) || (opt.showSwimBar==1 && pl->isDive());
-
-          if(showHealthBar)
-            drawBar(p,barHp, 10, h()-10, hp, AlignLeft | AlignBottom);
-          drawStamina(p,*pl,showHealthBar);
-          if(showManaBar)
-            drawBar(p,barMana, w()-10, h()-10, mp, AlignRight | AlignBottom);
-          if(showSwimBar) {
-            uint32_t gl = pl->guild();
-            auto     v  = float(pl->world().script().guildVal().dive_time[gl]);
-            if(v>0) {
-              auto t = float(pl->diveTime())/1000.f;
-              drawBar(p,barMisc,w()/2,h()-10, (v-t)/(v), AlignHCenter | AlignBottom);
-              }
-            }
-          }
-        }
-      }
-    }
+  systemHud.paint(p, *this, w(), h(), player, dialogs, inventory.isActive(), fps.get());
 
   if(auto c = Gothic::inst().camera()) {
     DbgPainter dbg(p,c->viewProj(),w(),h());
@@ -408,24 +325,7 @@ void MainWindow::paintEvent(PaintEvent& event) {
 
   renderer.dbgDraw(p);
 
-  const float scale = Gothic::interfaceScale(this);
-  if(Gothic::inst().doFrate() && !Gothic::inst().isDesktop()) {
-    char fpsT[64]={};
-    std::snprintf(fpsT,sizeof(fpsT),"fps = %.2f",fps.get());
-
-    auto& fnt = Resources::font(scale);
-    fnt.drawText(p,5,fnt.pixelSize()+5,fpsT);
-    }
-
   if(!Gothic::inst().isDesktop() && world!=nullptr) {
-    if(Gothic::inst().doClock()) {
-      auto hour = world->time().hour();
-      auto min  = world->time().minute();
-      auto& fnt = Resources::font(scale);
-      string_frm clockT(int(hour),":",int(min));
-      fnt.drawText(p,w()-fnt.textSize(clockT).w-5,fnt.pixelSize()+5,clockT);
-      }
-
     auto c = Gothic::inst().camera();
     if(Gothic::inst().doVobBox() && c!=nullptr) {
       DbgPainter dbg(p,c->viewProj(),w(),h());
@@ -1030,271 +930,6 @@ void MainWindow::focusEvent(FocusEvent &event) {
     setCursorPosition(Point(w()/2,h()/2));
   }
 
-void MainWindow::paintFocus(Painter& p, const Focus& focus, const Matrix4x4& vp) {
-  if(!focus || dialogs.isActive())
-    return;
-
-  const float scale = Gothic::interfaceScale(this);
-  auto        world = Gothic::inst().world();
-  auto        pl    = world==nullptr ? nullptr : world->player();
-  if(pl==nullptr)
-    return;
-
-  auto pw  = 1.f;
-  auto pos = focus.displayPosition();
-  vp.project(pos.x,pos.y,pos.z,pw);
-
-  if(pw<=0.f)
-    return;
-
-  pos /= pw;
-
-  int   ix  = int((0.5f*pos.x+0.5f)*float(w()));
-  int   iy  = int((0.5f*pos.y+0.5f)*float(h()));
-  auto& fnt = Resources::font(scale);
-
-  auto tsize = fnt.textSize(focus.displayName());
-  ix-=tsize.w/2;
-  if(iy<tsize.h)
-    iy = tsize.h;
-  if(iy>h())
-    iy = h();
-  fnt.drawText(p,ix,iy,focus.displayName());
-
-  if(focus.npc!=nullptr && !focus.npc->isDead()) {
-    float hp = float(focus.npc->attribute(ATR_HITPOINTS))/float(focus.npc->attribute(ATR_HITPOINTSMAX));
-    drawBar(p,barHp, w()/2,10, hp, AlignHCenter|AlignTop);
-    }
-
-  const int foc = Settings::getI("GAME","highlightMeleeFocus");
-  if(focus.npc!=nullptr  &&
-     (foc==1 || foc==3) &&
-     player.isPressed(KeyCodec::ActionGeneric) &&
-     pl->weaponState()!=WeaponState::NoWeapon &&
-     pl->weaponState()!=WeaponState::Fist) {
-    auto tr = vp;
-    tr.mul(focus.npc->transform());
-
-    const auto b    = focus.npc->bounds();
-    const auto bbox = b.bbox; //focus.npc->bBox();
-
-    Vec3 bx[] = {
-      {bbox[0].x, bbox[0].y, bbox[0].z},
-      {bbox[1].x, bbox[0].y, bbox[0].z},
-      {bbox[1].x, bbox[1].y, bbox[0].z},
-      {bbox[0].x, bbox[1].y, bbox[0].z},
-      {bbox[0].x, bbox[0].y, bbox[1].z},
-      {bbox[1].x, bbox[0].y, bbox[1].z},
-      {bbox[1].x, bbox[1].y, bbox[1].z},
-      {bbox[0].x, bbox[1].y, bbox[1].z},
-      };
-
-    int min[2]={ix,iy-20}, max[2]={ix,iy-20};
-    for(int i=0; i<8; ++i) {
-      tr.project(bx[i]);
-      int x = int((bx[i].x*0.5f+0.5f)*float(w()));
-      int y = int((bx[i].y*0.5f+0.5f)*float(h()));
-      min[0] = std::min(x,min[0]);
-      min[1] = std::min(y,min[1]);
-      max[0] = std::max(x,max[0]);
-      max[1] = std::max(y,max[1]);
-      }
-
-    paintFocus(p,Rect(min[0],min[1],max[0]-min[0],max[1]-min[1]));
-    }
-
-  // focusImg
-  /*
-  if(auto pl = focus.interactive){
-    pl->marchInteractives(p,vp,w(),h());
-    }*/
-  }
-
-void MainWindow::paintCrosshair(Painter& p, const Matrix4x4& vp) {
-  // aiming by hand (game/archery): a chevron "v", its tip where it aims, brackets round it as far apart as
-  // the arrow may go off - the sway, the trembling, the bow not turned to it yet - closing in as it
-  // steadies. The arrow drops: far off one holds over
-  auto  camera = Gothic::inst().camera();
-  Vec3  at;
-  float spread = 0;
-  if(camera==nullptr || dialogs.isActive() || !player.crosshair(at,spread))
-    return;
-  if(player.isCrosshairCentered()) {
-    // it aims at the center of the screen: there, this frame (the point is the last frame's)
-    at = Vec3(0,0,0);
-    } else {
-    float pw = 1.f;
-    vp.project(at.x,at.y,at.z,pw);
-    if(pw<=0.f)
-      return;
-    at /= pw;
-    }
-
-  const float scale = Gothic::interfaceScale(this);
-  const float x     = (0.5f*at.x+0.5f)*float(w());
-  const float y     = (0.5f*at.y+0.5f)*float(h());
-  const float r     = Crosshair::radius(spread,camera->fovY(),float(h()),scale);
-  Crosshair::paint(p,Crosshair::shape(x,y,r,scale),scale);
-  }
-
-void MainWindow::paintFocus(Painter& p, Rect rect) {
-  if(focusImg==nullptr)
-    return;
-  const int w2 = focusImg->w();
-  const int h2 = focusImg->h();
-  const int w  = w2/2;
-  const int h  = h2/2;
-
-  if(rect.w<w) {
-    int dw = w-rect.w;
-    rect.x -= dw/2;
-    rect.w += dw;
-    }
-  if(rect.h<h) {
-    int dh = h-rect.h;
-    rect.y -= dh/2;
-    rect.h += dh;
-    }
-
-  p.setBrush(Brush(*focusImg,Painter::Add));
-  p.drawRect(rect.x,         rect.y,         w,h, 0,0, w, h);
-  p.drawRect(rect.x+rect.w-w,rect.y,         w,h, w,0, w2,h);
-  p.drawRect(rect.x,         rect.y+rect.h-h,w,h, 0,h, w, h2);
-  p.drawRect(rect.x+rect.w-w,rect.y+rect.h-h,w,h, w,h, w2,h2);
-  }
-
-int MainWindow::barHeight() const {
-  if(barBack==nullptr)
-    return 0;
-  const float scale = Gothic::interfaceScale(this);
-  const float destW = 200.f*scale*float(std::min(w(),800))/800.f;
-  return int(float(barBack->h())*destW/float(std::max(barBack->w(),1)));
-  }
-
-void MainWindow::drawStamina(Painter& p, const Npc& pl, bool aboveHealth) {
-  // The hidden meter of melee shows only in a fight: a weapon of melee drawn, or still filling up after it.
-  // Thin gold under the frame of the health bar, as the game's own bars; spent to nothing it dims and
-  // marks the quarter it must come back to before a blow or a jump back.
-  if(!pl.hasStamina())
-    return;
-  const auto ws    = pl.weaponState();
-  const bool melee = ws==WeaponState::Fist || ws==WeaponState::W1H || ws==WeaponState::W2H;
-  const float v    = pl.staminaFraction();
-  if(!melee && v>=1.f)
-    return;
-  constexpr float height = .6f;
-  const int   gap  = std::max(1,int(2.f*Gothic::interfaceScale(this)));
-  const int   y    = h()-10-(aboveHealth ? barHeight()+gap : 0);
-  if(pl.isStaminaExhausted())
-    drawBar(p,barMisc,10,y,v,AlignLeft|AlignBottom,height,Color(.55f,.42f,.32f,1.f),.25f); else
-    drawBar(p,barMisc,10,y,v,AlignLeft|AlignBottom,height);
-  }
-
-void MainWindow::drawBar(Painter &p, const Tempest::Texture2d* bar, int x, int y, float v, AlignFlag flg,
-                         float height, const Tempest::Color& tint, float mark) {
-  if(barBack==nullptr || bar==nullptr)
-    return;
-  const float scale   = Gothic::interfaceScale(this);
-  const float destW   = 200.f*scale*float(std::min(w(),800))/800.f;
-  const float k       = float(destW)/float(std::max(barBack->w(),1));
-  const float destH   = float(barBack->h())*k*height;
-  const float destHin = float(destH)*24.f/32.f;
-  //const float destHin = 20;//float(destH)*24.f/32.f;
-
-  v = std::max(0.f,std::min(v,1.f));
-  if(flg & AlignRight)
-    x-=int(destW);
-  else if(flg & AlignHCenter)
-    x-=int(destW)/2;
-  if(flg & AlignBottom)
-    y-=int(destH);
-
-  p.setBrush(*barBack);
-  p.drawRect(x,y,int(destW),int(destH), 0,0,barBack->w(),barBack->h());
-
-  int   dy = int(0.5f*(destH-destHin));
-  float pd = 9.f*k;
-  p.setBrush(Brush(*bar,tint,Painter::Alpha));
-  p.drawRect(x+int(pd),y+dy,int(float(destW-pd*2)*v),int(destHin),
-             0,0,bar->w(),bar->h());
-  if(mark>0.f && mark<1.f) {
-    const int mx = x+int(pd)+int(float(destW-pd*2)*mark);
-    p.setBrush(Brush(Color(.9f,.8f,.55f,.9f),Painter::Alpha));
-    p.drawRect(mx,y+dy,std::max(1,int(scale)),int(destHin));
-    }
-  }
-
-void MainWindow::drawMsg(Tempest::Painter& p) {
-  if(barBack==nullptr)
-    return;
-  const float scale   = Gothic::interfaceScale(this);
-  const float destW   = 200.f*scale*float(std::min(w(),800))/800.f;
-  const float k       = float(destW)/float(std::max(barBack->w(),1));
-  const float destH   = float(barBack->h())*k;
-
-  const int y = 10 + int(destH) + 10;
-  dialogs.drawMsg(p, y);
-  }
-
-void MainWindow::drawProgress(Painter &p, int x, int y, int w, int h, float v) {
-  if(v<0.1f)
-    v=0.1f;
-  p.setBrush(*loadBox);
-  p.drawRect(x,y,w,h, 0,0,loadBox->w(),loadBox->h());
-
-  int paddL = int((float(w)*75.f)/float(loadBox->w()));
-  int paddT = int((float(h)*10.f)/float(loadBox->h()));
-
-  p.setBrush(*loadVal);
-  p.drawRect(x+paddL,y+paddT,int(float(w-2*paddL)*v),h-2*paddT,
-             0,0,loadVal->w(),loadVal->h());
-  }
-
-void MainWindow::drawLoading(Painter &p, int x, int y, int w, int h) {
-  float v = float(Gothic::inst().loadingProgress())/100.f;
-  drawProgress(p,x,y,w,h,v);
-  }
-
-void MainWindow::drawSaving(Painter &p) {
-  if(auto back = Gothic::inst().loadingBanner()) {
-    p.setBrush(Brush(*back,Painter::NoBlend));
-    p.drawRect(0,0,this->w(),this->h(),
-               0,0,back->w(),back->h());
-    }
-
-  if(saveback==nullptr)
-    saveback = Resources::loadTexture("SAVING.TGA");
-  if(saveback==nullptr)
-    return;
-
-  const float scale = Gothic::interfaceScale(this);
-  int         szX   = Settings::options().saveGameImageSize.w;
-  int         szY   = Settings::options().saveGameImageSize.h;
-
-  if(szX<=460 || szY<=300) {
-    // way too small otherwise
-    szX = 460;
-    szY = 300;
-    }
-  szX = int(float(szX)*scale);
-  szY = int(float(szY)*scale);
-  drawSaving(p,*saveback,szX,szY,scale);
-  }
-
-void MainWindow::drawSaving(Painter& p, const Tempest::Texture2d& back, int sw, int sh, float scale) {
-  const int x = (w()-sw)/2, y = (h()-sh)/2;
-
-  // SAVING.TGA is semi-transparent image with the idea to accomulate alpha over time
-  // ... for loop for now
-  p.setBrush(back);
-  for(int i=0;i<10;++i) {
-    p.drawRect(x,y,sw,sh, 0,0,back.w(),back.h());
-    }
-
-  float v = float(Gothic::inst().loadingProgress())/100.f;
-  drawProgress(p, x+int(100.f*scale), y+sh-int(75.f*scale), sw-2*int(100.f*scale), int(40.f*scale), v);
-  }
-
 void MainWindow::isDialogClosed(bool& ret) {
   ret = !(dialogs.isActive() || document.isActive());
   }
@@ -1586,7 +1221,7 @@ void MainWindow::startGame(std::string_view slot) {
     return std::make_unique<GameSession>(slot);
     });
 
-  background = Texture2d();
+  systemHud.clearBackground();
   update();
   }
 
@@ -1617,7 +1252,7 @@ void MainWindow::loadGame(std::string_view slot) {
     return std::make_unique<GameSession>(s);
     });
 
-  background = Texture2d();
+  systemHud.clearBackground();
   update();
   }
 

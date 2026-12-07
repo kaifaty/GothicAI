@@ -7,6 +7,7 @@
 #include "game/definitions/effectdefinitiondata.h"
 #include "game/definitions/fightdefinitiondata.h"
 #include "game/definitions/menudefinitions.h"
+#include "import/basegothic_ui.h"
 #include "game/definitions/musicdefinitiondata.h"
 #include "game/definitions/sfxdefinitiondata.h"
 #include "itemdefinitions.h"
@@ -357,8 +358,10 @@ void NativeBaseCatalog::verify(const std::filesystem::path& base, const Selectio
           "native catalog selection differs from its source");
   verifyIdentities(base,selected.identities,*selected.profile);
   require(!FightDefinitions::read(base,selected.fight).empty(),"native catalog base has no fight tactics");
-  require(MenuDefinitions::read(base,selected.profile->menuSha256).menus.contains("MENU_MAIN"),
+  const auto menus = MenuDefinitions::read(base,selected.profile->menuSha256);
+  require(menus.menus.contains("MENU_MAIN"),
           "native catalog base has no main menu");
+  BaseGothicUi::verifyUi(base,&menus);
   (void)CameraDefinitionData::read(base,CameraDefinitionData::stockProgram);
   (void)SfxDefinitionData::read(base,SfxDefinitionData::stockProgram);
   (void)MusicDefinitionData::read(base,MusicDefinitionData::stockProgram);

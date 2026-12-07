@@ -113,7 +113,7 @@ foreach(source zenkitlog daedalus/vm daedalus/vm_bytecode daedalus/script daedal
                utils/fileutil dmusic/sourcefile dmusic/riff dmusic/segment dmusic/track dmusic/style dmusic/band
                dmusic/reference dmusic/info dmusic/pattern musicdata dmusic/musicrecord dmusic/dlscollection dmusic/wave dmusic/soundfont
                dmusic/hydra dmusic/directmusic dmusic/directmusicimport dmusic/dlsruntime dmusic/dxmusicsource dmusic/mixer dmusic/music dmusic/patternlist dmusic/styleruntime dmusic/waveruntime
-               import/musicrender import/basegothicexport
+               import/musicrender import/basegothicexport import/basegothic_ui
                videodata videoimport bink/video bink/frame)
   list(REMOVE_ITEM OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/${source}.cpp")
 endforeach()
@@ -1249,6 +1249,18 @@ endif()
 add_custom_target(check-modkit-patches
   COMMAND $<TARGET_FILE:gothic-modkit-patches-contract>
   DEPENDS gothic-modkit-patches-contract USES_TERMINAL)
+
+# Phase M3 declarative UI, theming & MENU.DAT removal contract.
+add_executable(gothic-modkit-ui-contract EXCLUDE_FROM_ALL tests/modkit_ui_contract.cpp)
+target_link_libraries(gothic-modkit-ui-contract PRIVATE OpenGothic AiBridge)
+target_include_directories(gothic-modkit-ui-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(gothic-modkit-ui-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-ui-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-ui
+  COMMAND $<TARGET_FILE:gothic-modkit-ui-contract>
+  DEPENDS gothic-modkit-ui-contract USES_TERMINAL)
 
 # installation
 install(TARGETS Gothic2Notr DESTINATION bin)

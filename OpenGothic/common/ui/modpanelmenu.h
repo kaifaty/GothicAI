@@ -30,6 +30,7 @@ class ModPanelMenu : public Tempest::Widget {
     void setSystemActionHandler(std::function<bool(std::string_view panelId, std::string_view actionId)> fn) {
       systemActionHandler = std::move(fn);
       }
+    void setThemeId(std::string id) { themeIdOverride = std::move(id); }
     void onWorldChanged();
     bool isActive() const { return active; }
     bool isEditingText() const { return !editingInputId.empty(); }
@@ -101,5 +102,6 @@ class ModPanelMenu : public Tempest::Widget {
     int                                     bodyScrollPx     = 0;
     int                                     maxBodyScroll    = 0;
     bool                                    active           = false;
+    std::string                             themeIdOverride;
     std::function<bool(std::string_view, std::string_view)> systemActionHandler;
   };

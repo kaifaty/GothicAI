@@ -1,0 +1,93 @@
+{
+  "ui_screens": [
+    {
+      "id": "gothic:menu_options",
+      "theme_id": "gothic:default",
+      "title": "Options",
+      "back_tex": "MENU_INGAME.TGA",
+      "bounds": { "x": 0, "y": 0, "w": 8191, "h": 8191, "coord_mode": "gothic_8192" },
+      "flags": ["EXCLUSIVE"],
+      "default_outgame": 1,
+      "default_ingame": 1,
+      "pause_game": true,
+      "exclusive": true,
+      "root": [
+        {
+          "id": "MENUITEM_OPT_TITLE",
+          "kind": "text",
+          "text": "Options",
+          "font": "engine_font.json",
+          "flags": ["CENTERED"],
+          "align": "center",
+          "rect": { "x": 0, "y": 1400, "w": 8191, "h": 600, "coord_mode": "gothic_8192" }
+        },
+        {
+          "id": "MENUITEM_OPT_SFX_VOL",
+          "kind": "slider",
+          "text": "Sound Volume",
+          "texture": "BAR_MISC.TGA",
+          "font": "engine_font.json",
+          "flags": ["SELECTABLE"],
+          "min_val": 0.0,
+          "max_val": 1.0,
+          "step": 0.05,
+          "on_change": "SOUND",
+          "on_chg_action": "soundVolume",
+          "rect": { "x": 1600, "y": 2600, "w": 5000, "h": 500, "coord_mode": "gothic_8192" }
+        },
+        {
+          "id": "MENUITEM_OPT_MUSIC_VOL",
+          "kind": "slider",
+          "text": "Music Volume",
+          "texture": "BAR_MISC.TGA",
+          "font": "engine_font.json",
+          "flags": ["SELECTABLE"],
+          "min_val": 0.0,
+          "max_val": 1.0,
+          "step": 0.05,
+          "on_change": "SOUND",
+          "on_chg_action": "musicVolume",
+          "rect": { "x": 1600, "y": 3300, "w": 5000, "h": 500, "coord_mode": "gothic_8192" }
+        },
+        {
+          "id": "MENUITEM_OPT_BRIGHTNESS",
+          "kind": "slider",
+          "text": "Brightness",
+          "texture": "BAR_MISC.TGA",
+          "font": "engine_font.json",
+          "flags": ["SELECTABLE"],
+          "min_val": 0.0,
+          "max_val": 1.0,
+          "step": 0.05,
+          "on_change": "VIDEO",
+          "on_chg_action": "zVidBrightness",
+          "rect": { "x": 1600, "y": 4000, "w": 5000, "h": 500, "coord_mode": "gothic_8192" }
+        },
+        {
+          "id": "MENUITEM_OPT_SUBTITLES",
+          "kind": "choicebox",
+          "text": "Subtitles",
+          "font": "engine_font.json",
+          "flags": ["SELECTABLE", "HOR_SELECTABLE"],
+          "options": ["Off", "On"],
+          "choice_text": "Off|On",
+          "on_change": "GAME",
+          "on_chg_action": "subTitles",
+          "rect": { "x": 1600, "y": 4700, "w": 5000, "h": 500, "coord_mode": "gothic_8192" }
+        },
+        {
+          "id": "MENUITEM_OPT_BACK",
+          "kind": "text",
+          "text": "Back",
+          "font": "engine_font.json",
+          "flags": ["SELECTABLE", "CENTERED"],
+          "align": "center",
+          "rect": { "x": 0, "y": 5600, "w": 8191, "h": 500, "coord_mode": "gothic_8192" },
+          "on_select_actions": [
+            { "type": "BACK", "arg": "" }
+          ]
+        }
+      ]
+    }
+  ]
+}
