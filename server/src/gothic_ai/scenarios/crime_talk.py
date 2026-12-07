@@ -248,7 +248,8 @@ async def crime_talk(
         await next_meeting()
         heard = await _until(lambda: knows(LOBART, cid, "heard"), 15)
         situation = service.situation(LOBART) or ""
-        if not check("heard_summary", heard and "You heard from" in situation and "Хильд" in situation, situation):
+        heard_hilda = heard and "You heard from" in situation and "Хильд" in situation
+        if not check("heard_summary", heard_hilda, situation):
             return _logged(results)
         await stand(LOBART, field, face="PLAYER")
         await stand(HILDA, field)

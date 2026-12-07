@@ -131,7 +131,8 @@ async def test_a_crime_seen_is_evidence_for_the_same_caught_memory_trust_and_rum
         r.kind == "caught" and r.crime == "C1" and r.known[LOBART] == 0 for r in rumors.rumors.values()
     )
     assert dialogue.conversations[LOBART].intent.attitude == "wary"
-    assert any("Ты уличил героя во лжи" in e.content for e in dialogue.conversations[LOBART].memory.entries)
+    memory = dialogue.conversations[LOBART].memory
+    assert any("You caught the hero lying" in entry.content for entry in memory.entries)
     assert "He has lied to you before" in (Trust(chronicle).situation(LOBART) or "")
 
 

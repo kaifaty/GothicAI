@@ -124,7 +124,7 @@ async def lead_scenario(
         off.silent("дано: Малет молчит (предложение проводить показано)", who=npc, when="отведи меня")
         off.silent("дано: Малет молчит (старт провожатого)", who=npc, when="You are guiding the hero")
         off.silent("дано: Малет молчит (герой отстал)", who=npc, when="The hero fell", times=2)
-        off.silent("дано: Малет молчит (пришли к мельнице)", who=npc, when="Вы пришли")
+        off.silent("дано: Малет молчит (пришли к мельнице)", who=npc, when="You have arrived")
     book = guide.book
     mill = book.get(to) if book is not None else None
     if mill is None or mill.center is None:

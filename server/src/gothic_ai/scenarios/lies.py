@@ -583,7 +583,9 @@ async def vanilla_given(
     await asyncio.sleep(2)
     await vanilla.prepare(npc)
     situation = vanilla.situation(npc) or ""
-    check("letter", "Ватрас" in situation and "Your original line on completion" in situation, situation[:400])
+    check(
+        "letter", "Ватрас" in situation and "Your original line on completion" in situation, situation[:400]
+    )
 
     # the hero says so
     talk.hear("Кавалорн, Браго и его парни мертвы.", None, {"via": "scenario"})
