@@ -86,13 +86,30 @@ ARCHETYPES: dict[str, ArchetypeSpec] = {
         trapezius_lift_cm=1.70,
         supraclavicular_fill_cm=1.05,
     ),
+    "none": ArchetypeSpec(
+        name="none",
+        build_scale=(1.0, 1.0, 1.0),
+        arm_len_scale=1.0,
+        clavicle_drop_deg=8.0,
+        upper_arm_base=0.0,
+        upper_arm_peak=0.0,
+        forearm_gain=0.0,
+        thigh_gain=0.0,
+        calf_gain=0.0,
+        chest_depth_gain=0.0,
+        neck_width_gain=0.0,
+        neck_depth_gain=0.0,
+        trapezius_lift_cm=0.0,
+        supraclavicular_fill_cm=0.0,
+    ),
 }
 
 
 def get_archetype(name: str = "gothic_male_hero") -> ArchetypeSpec:
-    if name not in ARCHETYPES:
+    key = name.lower() if name.lower() == "none" else name
+    if key not in ARCHETYPES:
         raise ValueError(f"Unknown Gothic SOMA-X archetype {name!r}; expected one of {sorted(ARCHETYPES)}")
-    return ARCHETYPES[name]
+    return ARCHETYPES[key]
 
 
 def _smoothstep(x: np.ndarray, a: float, b: float) -> np.ndarray:

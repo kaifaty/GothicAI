@@ -243,3 +243,44 @@ def test_apply_archetype_refreshes_backup_on_new_fit(tmp_path) -> None:
     assert float(v_refit[0, 2] - v_once[0, 2]) > 4.5
 
 
+def test_none_archetype_and_out_of_range_pose_audit() -> None:
+    from character_tool.body.soma.soma_archetype import get_archetype
+    from character_tool.body.soma.soma_pose_audit import audit_and_tuck_poses
+
+    none_spec = get_archetype("none")
+    assert none_spec.build_scale == (1.0, 1.0, 1.0)
+    assert none_spec.arm_len_scale == 1.0
+    assert none_spec.trapezius_lift_cm == 0.0
+
+    # Covered skin vertex that escapes >3 cm outside garment in a pose MUST be reported (not masked as -99)
+    gx, gy = np.meshgrid(np.linspace(-6.0, 6.0, 5), np.linspace(114.0, 126.0, 5))
+    g_co = np.column_stack([gx.ravel(), gy.ravel(), np.full(gx.size, 10.0)])
+    g_tris = []
+    for r in range(4):
+        for c in range(4):
+            i0 = r * 5 + c
+            g_tris.append([i0, i0 + 1, i0 + 6])
+            g_tris.append([i0, i0 + 6, i0 + 5])
+    g_tri = np.array(g_tris, dtype=np.int32)
+    s_co = g_co.copy()
+    s_co[:, 2] = 9.7  # cleanly covered in rest pose
+    # Put skin on bone 1 (rotates 45 deg around X -> moves > 5 cm away from stationary bone 0 garment!)
+    bt2 = np.tile(np.eye(4, dtype=np.float64), (2, 1, 1))
+    bt2[1, 1, 3] = 100.0
+    j_gar = np.zeros((len(g_co), 4), dtype=np.int32)
+    j_skn = np.zeros((len(s_co), 4), dtype=np.int32)
+    j_skn[:, 0] = 1
+    w_one = np.zeros((len(g_co), 4), dtype=np.float32)
+    w_one[:, 0] = 1.0
+    _, rep = audit_and_tuck_poses(
+        s_co, g_tri, j_skn, w_one, g_co, g_tri, j_gar, w_one,
+        bt2, ["Hips", "Spine1"], [-1, 0],
+        auto_tuck=False,
+        poses={"Escape": {"Spine1": (35.0, 0.0, 0.0)}},
+    )
+    assert rep["before"]["Escape"]["out_of_range_verts"] > 0
+    assert rep["before"]["Escape"]["penetrating_verts"] > 0
+    assert rep["before"]["Escape"]["max_penetration_mm"] > 30.0
+
+
+

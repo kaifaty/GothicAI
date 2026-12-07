@@ -259,24 +259,27 @@ def export_hero(
     # Keep body skin and garment strictly aligned on the same archetype sculpt:
     # - Normal flow (soma_fit -> soma_blender_bake -> soma_export): fitted_soma.npz already carries
     #   'archetype' == archetype_name, so body_skin.npz is sculpted and outfit_v9.npz receives the
-    #   matching smooth displacement field here.
+    #   matching smooth displacement field here (or no sculpt when archetype == 'none').
     # - Unsculpted run (soma_fit --archetype none): apply the selected archetype sculpt to BOTH body
-    #   skin and garment consistently.
+    #   skin and garment consistently (no-op when archetype == 'none').
     # - Mismatched archetype: fail fast instead of exporting a body/garment mismatch.
     stored_arch = str(fitted["archetype"]) if "archetype" in fitted else None
-    if stored_arch is not None and stored_arch != archetype_name:
+    if stored_arch is not None and stored_arch != arch.name:
         raise ValueError(
-            f"fitted_soma.npz was sculpted with archetype {stored_arch!r}, but --archetype {archetype_name!r} "
-            f"was requested. Re-run apply_archetype_to_run(run_dir, {archetype_name!r}) and soma_blender_bake.py "
+            f"fitted_soma.npz was sculpted with archetype {stored_arch!r}, but --archetype {arch.name!r} "
+            f"was requested. Re-run apply_archetype_to_run(run_dir, {arch.name!r}) and soma_blender_bake.py "
             f"--skip-skin-bake --reuse-outfit first."
         )
     skin_co_in = skin_d["co"]
-    if stored_arch is None:
+    if stored_arch is None and arch.name != "none":
         skin_co_in, _ = apply_archetype_sculpt(skin_co_in, bt_soma_raw, joint_names, arch)
 
     outfit_ji_src = outfit_d.get("joint_indices_raw", outfit_d["joint_indices"])
     outfit_jw_src = outfit_d.get("joint_weights_raw", outfit_d["joint_weights"])
-    outfit_co_sculpted, _ = apply_archetype_sculpt(outfit_d["co"], bt_soma_raw, joint_names, arch)
+    if arch.name != "none":
+        outfit_co_sculpted, _ = apply_archetype_sculpt(outfit_d["co"], bt_soma_raw, joint_names, arch)
+    else:
+        outfit_co_sculpted = outfit_d["co"].copy()
     outfit_j4, outfit_w4, garment_stats = refine_garment_weights(
         outfit_co_sculpted,
         outfit_d["tri_v"],
@@ -358,12 +361,23 @@ def export_hero(
                 ws.append((wk, loc, n))
             weights.append(ws)
 
-        # Mirror X and apply inverse-transpose build scale (1/sx, 1/sy, 1/sz) for loop normals
-        nr = np.c_[-ln_s[:, 0] / sc[0], ln_s[:, 1] / sc[1], ln_s[:, 2] / sc[2]]
-        nr /= np.maximum(np.linalg.norm(nr, axis=1, keepdims=True), 1e-9)
+        # Recompute smooth area-weighted shading normals from the final deformed Gothic geometry P
+        # (reflecting archetype sculpt, multi-pose auto-tuck, build scale, and nonlinear arm-length normalization!),
+        # oriented to agree with the mirrored pre-deform loop normals.
+        nr_ref = np.c_[-ln_s[:, 0] / sc[0], ln_s[:, 1] / sc[1], ln_s[:, 2] / sc[2]]
+        nr_ref /= np.maximum(np.linalg.norm(nr_ref, axis=1, keepdims=True), 1e-9)
 
         loop_vertex = np.zeros(len(uv), dtype=np.int64)
         loop_vertex[tri_l.ravel()] = tri_v.ravel()
+        fn_g = np.cross(P[tri_v[:, 1]] - P[tri_v[:, 0]], P[tri_v[:, 2]] - P[tri_v[:, 0]])
+        if float(np.sum(fn_g * nr_ref[tri_l].mean(axis=1))) < 0.0:
+            fn_g = -fn_g
+        vn_g = np.zeros((nv, 3), dtype=np.float64)
+        for corner in range(3):
+            np.add.at(vn_g, tri_v[:, corner], fn_g)
+        vn_len = np.linalg.norm(vn_g, axis=1, keepdims=True)
+        nr_geom = np.where(vn_len[loop_vertex] > 1e-9, vn_g[loop_vertex] / np.maximum(vn_len[loop_vertex], 1e-9), nr_ref)
+        nr = nr_geom / np.maximum(np.linalg.norm(nr_geom, axis=1, keepdims=True), 1e-9)
         uv_g = np.c_[uv[:, 0], 1.0 - uv[:, 1]]
         key = np.c_[loop_vertex, np.round(uv_g * 1e5), np.round(nr * 1e4)]
         _, first, inverse = np.unique(key, axis=0, return_index=True, return_inverse=True)

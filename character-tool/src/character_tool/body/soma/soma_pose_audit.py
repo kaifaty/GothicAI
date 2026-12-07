@@ -477,6 +477,7 @@ def audit_and_tuck_poses(
             gn = posed_gnorms[pname]
             pen_mm = 0.0
             n_poke = 0
+            n_oob = 0
             if len(covered_idx) > 0:
                 p_sub = ps[covered_idx]                  # (M, 3)
                 g_pts = pg[rest_anchors]                 # (M, K, 3)
@@ -486,18 +487,19 @@ def audit_and_tuck_poses(
                 best = np.argmin(dists, axis=1)
                 rows = np.arange(len(covered_idx))
                 best_d = dists[rows, best]
-                signed_near = np.where(
-                    best_d < 3.0,
-                    np.sum(diffs[rows, best] * g_nrm[rows, best], axis=1),
-                    -99.0,
-                )
+                # Keep exact signed distance against rest-anchored garment neighbors even when best_d >= 3.0 cm
+                # so severe deformation escapes are always surfaced and reported rather than masked as -99.0.
+                signed_near = np.sum(diffs[rows, best] * g_nrm[rows, best], axis=1)
+                oob = best_d >= 3.0
+                n_oob = int(np.sum(oob))
                 worst_pen[covered_idx] = np.maximum(worst_pen[covered_idx], signed_near)
-                poking = signed_near > 0.0
+                poking = (signed_near > 0.0) | oob
                 n_poke = int(np.sum(poking))
-                pen_mm = float(np.max(signed_near[poking]) * 10.0) if n_poke > 0 else 0.0
+                pen_mm = float(np.max(np.where(poking, np.maximum(signed_near, 0.0), 0.0)) * 10.0) if n_poke > 0 else 0.0
             per_pose[pname] = {
                 "max_penetration_mm": round(pen_mm, 2),
                 "penetrating_verts": n_poke,
+                "out_of_range_verts": n_oob,
                 "skin_stretch": _edge_stretch_stats(cur_skin_co, ps, skin_tri_v),
                 "garment_stretch": _edge_stretch_stats(co_g, pg, garment_tri_v),
             }

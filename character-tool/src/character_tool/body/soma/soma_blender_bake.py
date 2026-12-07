@@ -110,9 +110,10 @@ def import_aligned_glb(glb_path: Path, M_soma_cm: np.ndarray, name: str) -> bpy.
     bpy.ops.import_scene.gltf(filepath=str(glb_path))
     added = [o for o in bpy.data.objects if o not in before]
     meshes = [o for o in added if o.type == "MESH"]
+    non_meshes = [o for o in added if o.type != "MESH"]
     if not meshes:
         raise RuntimeError(f"No mesh imported from {glb_path}")
-    # Join if multiple meshes
+    # Join if multiple meshes (bpy.ops.object.join removes all joined source meshes except active)
     bpy.ops.object.select_all(action="DESELECT")
     for m in meshes:
         m.select_set(True)
@@ -120,13 +121,13 @@ def import_aligned_glb(glb_path: Path, M_soma_cm: np.ndarray, name: str) -> bpy.
     if len(meshes) > 1:
         bpy.ops.object.join()
     obj = bpy.context.view_layer.objects.active
-    # Unparent while keeping transform, remove empty parents
+    # Unparent while keeping transform, remove empty parents (never touch joined/deleted mesh objects)
     if obj.parent is not None:
         mw = obj.matrix_world.copy()
         obj.parent = None
         obj.matrix_world = mw
-    for o in added:
-        if o != obj and o.name in bpy.data.objects:
+    for o in non_meshes:
+        if o.name in bpy.data.objects:
             bpy.data.objects.remove(o, do_unlink=True)
     # Apply alignment transform in Blender world space
     M_align = soma_mat_to_blender_world(M_soma_cm)
