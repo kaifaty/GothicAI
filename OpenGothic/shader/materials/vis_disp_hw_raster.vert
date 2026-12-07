@@ -14,7 +14,7 @@ layout(local_size_x = 64) in;
 layout(triangles, max_vertices = 64, max_primitives = 64) out;
 #endif
 
-// Nanite Phase 3.2 — HW Mesh / Vertex Rasterizer for Displaced Micro-Tessellated Patches.
+// Nanite Phase 3.2/3.3 — HW Mesh / Vertex Rasterizer for Displaced Patches (micro-tess & whole-cluster N=1).
 // Shares binding layout 0..6 and vis_hw_raster*.frag (binding 5 = visBuf64 on 64-bit Vulkan) with vis_hw_raster.vert.
 layout(binding = 0, std140) uniform           UboScene          { SceneDesc scene;               };
 layout(binding = 1, std430) readonly  buffer  VisPayBuf         { uvec4     visPayload[];        };
@@ -25,6 +25,9 @@ layout(binding = 6, std430) readonly  buffer  VisDispIdxBuf     { uint      visD
 layout(binding = 7, std430) readonly  buffer  VisDispPatchBuf   { uvec2     visDispPatches[];    };
 layout(binding = 8)         uniform texture2D textureOrm[];
 layout(binding = 9)         uniform sampler   samplerDisp;
+#if !defined(GL_VERTEX_SHADER)
+layout(binding = 10, std430) readonly buffer  VisDispIndBuf     { uint      visDispIndirect[];   };
+#endif
 
 layout(push_constant, std430) uniform UboPush {
   uint clusterOffset;
@@ -111,11 +114,43 @@ layout(location = 0) flat out uint visClusterAndPrim;
 void main() {
   const uint  patchIdx = visDispIndexLists[push.clusterOffset + uint(gl_InstanceIndex)];
   const uvec2 patchRec = visDispPatches[patchIdx];
-  const uint  primId   = patchRec.y & 0x3Fu;
-  const uint  e01      = ((patchRec.y >> 6u) & 7u) + 1u;
-  const uint  e12      = ((patchRec.y >> 9u) & 7u) + 1u;
-  const uint  e20      = ((patchRec.y >> 12u) & 7u) + 1u;
-  const uint  N        = max(e01, max(e12, e20));
+  const uvec4 cl       = visPayload[patchRec.x];
+  const Bucket b       = bucket[cl.z];
+  const vec2 texAnim   = dispTexAnim(b, scene.tickCount32);
+
+  if(patchRec.y == DISP_PATCH_WHOLE_CLUSTER) {
+    const uint primId  = uint(gl_VertexIndex) / 3u;
+    const uvec2 counts = pagedProcessMeshlet(cl.y);
+    if(primId >= min(counts.y, 64u)) {
+      gl_Position = vec4(0.0, 0.0, 2.0, 1.0);
+      visClusterAndPrim = 0u;
+      return;
+      }
+    const uvec3 tri   = pagedProcessPrimitive(cl.y, primId);
+    const uint corner = uint(gl_VertexIndex) - primId * 3u;
+    const uint vIdx   = (corner == 0u) ? tri.x : ((corner == 1u) ? tri.y : tri.z);
+    vec3 sn;
+    const Vertex v = pagedPullVertexSmooth(cl.y, vIdx, sn);
+    vec3 wPos = v.pos;
+    vec3 wSmooth = sn;
+    if(cl.x != 0xFFFFFFFFu) {
+      Instance obj = pullInstance(cl.x);
+      applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
+      const vec3 wn = obj.mat * vec4(v.normal, 0.0);
+      wPos    = obj.mat * vec4(v.pos, 1.0) + wn * obj.fatness;
+      wSmooth = normalize(obj.mat * vec4(sn, 0.0));
+      }
+    const float dispCm = dispSampleOffsetCm(wPos, v.uv, texAnim, cl.z, b, float(push.screenH));
+    gl_Position = scene.viewProject * vec4(wPos + wSmooth * dispCm, 1.0);
+    visClusterAndPrim = ((patchRec.x + 1u) << 7u) | (primId & 0x3Fu);
+    return;
+    }
+
+  const uint primId = patchRec.y & 0x3Fu;
+  const uint e01    = ((patchRec.y >> 6u) & 7u) + 1u;
+  const uint e12    = ((patchRec.y >> 9u) & 7u) + 1u;
+  const uint e20    = ((patchRec.y >> 12u) & 7u) + 1u;
+  const uint N      = max(e01, max(e12, e20));
 
   const uint microId = uint(gl_VertexIndex) / 3u;
   if(microId >= N * N) {
@@ -124,7 +159,6 @@ void main() {
     return;
     }
 
-  const uvec4 cl = visPayload[patchRec.x];
   vec3 p0, p1, p2, n0, n1, n2, sn0, sn1, sn2;
   vec2 uv0, uv1, uv2;
   loadBaseTriangle(cl, primId, p0, p1, p2, n0, n1, n2, sn0, sn1, sn2, uv0, uv1, uv2);
@@ -139,8 +173,6 @@ void main() {
   dispEvalGridAttr(ij, N, e01, e12, e20, p0, p1, p2, n0, n1, n2, sn0, sn1, sn2, uv0, uv1, uv2,
                    wPos, wNorm, wSmooth, wUv);
 
-  const Bucket b = bucket[cl.z];
-  const vec2 texAnim = dispTexAnim(b, scene.tickCount32);
   const float dispCm = dispSampleOffsetCm(wPos, wUv, texAnim, cl.z, b, float(push.screenH));
   gl_Position = scene.viewProject * vec4(wPos + wSmooth * dispCm, 1.0);
   visClusterAndPrim = VIS_ID_DISPLACED_BIT | ((patchIdx + 1u) << 7u) | (microId & 0x3Fu);
@@ -151,57 +183,112 @@ out gl_MeshPerVertexEXT {
   } gl_MeshVerticesEXT[];
 layout(location = 0) perprimitiveEXT flat out uint visClusterAndPrim[];
 
-shared vec3 sP[3];
-shared vec3 sN[3];
-shared vec3 sSN[3];
-shared vec2 sUv[3];
-shared vec2 sTexAnim;
-shared uint sPatchIdx;
-shared uint sBucketId;
-shared uint sE01;
-shared uint sE12;
-shared uint sE20;
-shared uint sNMax;
-shared uint sVertCount;
-shared uint sMicroCount;
+shared vec3   sP[3];
+shared vec3   sN[3];
+shared vec3   sSN[3];
+shared vec2   sUv[3];
+shared vec2   sTexAnim;
+shared mat4x3 sMat;
+shared float  sFatness;
+shared uint   sHasInst;
+shared uint   sWholeCluster;
+shared uint   sVisClusterIdx;
+shared uint   sMeshletId;
+shared uint   sPatchIdx;
+shared uint   sBucketId;
+shared uint   sE01;
+shared uint   sE12;
+shared uint   sE20;
+shared uint   sNMax;
+shared uint   sVertCount;
+shared uint   sMicroCount;
 
 void main() {
-  const uint lane = gl_LocalInvocationID.x;
+  const uint lane  = gl_LocalInvocationID.x;
+  const uint hwIdx = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
+  if(hwIdx >= visDispIndirect[1]) {
+    SetMeshOutputsEXT(0u, 0u);
+    return;
+    }
   if(lane == 0u) {
-    const uint  patchIdx = visDispIndexLists[push.clusterOffset + gl_WorkGroupID.x];
+    const uint  patchIdx = visDispIndexLists[push.clusterOffset + hwIdx];
     const uvec2 patchRec = visDispPatches[patchIdx];
     const uvec4 cl       = visPayload[patchRec.x];
-    const uint  primId   = patchRec.y & 0x3Fu;
-    const uint  e01      = ((patchRec.y >> 6u) & 7u) + 1u;
-    const uint  e12      = ((patchRec.y >> 9u) & 7u) + 1u;
-    const uint  e20      = ((patchRec.y >> 12u) & 7u) + 1u;
-    const uint  N        = max(e01, max(e12, e20));
+    sPatchIdx      = patchIdx;
+    sVisClusterIdx = patchRec.x;
+    sMeshletId     = cl.y;
+    sBucketId      = cl.z;
+    sTexAnim       = dispTexAnim(bucket[cl.z], scene.tickCount32);
 
-    sPatchIdx   = patchIdx;
-    sBucketId   = cl.z;
-    sE01        = e01;
-    sE12        = e12;
-    sE20        = e20;
-    sNMax       = N;
-    sVertCount  = dispVertCount(N);
-    sMicroCount = N * N;
-    sTexAnim    = dispTexAnim(bucket[cl.z], scene.tickCount32);
+    if(patchRec.y == DISP_PATCH_WHOLE_CLUSTER) {
+      const uvec2 counts = pagedProcessMeshlet(cl.y);
+      sWholeCluster = 1u;
+      sVertCount    = min(counts.x, 64u);
+      sMicroCount   = min(counts.y, 64u);
+      if(cl.x != 0xFFFFFFFFu) {
+        Instance obj = pullInstance(cl.x);
+        applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
+        sMat     = obj.mat;
+        sFatness = obj.fatness;
+        sHasInst = 1u;
+        } else {
+        sMat     = mat4x3(1.0);
+        sFatness = 0.0;
+        sHasInst = 0u;
+        }
+      } else {
+      const uint primId = patchRec.y & 0x3Fu;
+      const uint e01    = ((patchRec.y >> 6u) & 7u) + 1u;
+      const uint e12    = ((patchRec.y >> 9u) & 7u) + 1u;
+      const uint e20    = ((patchRec.y >> 12u) & 7u) + 1u;
+      const uint N      = max(e01, max(e12, e20));
 
-    vec3 p0, p1, p2, n0, n1, n2, sn0, sn1, sn2;
-    vec2 uv0, uv1, uv2;
-    loadBaseTriangle(cl, primId, p0, p1, p2, n0, n1, n2, sn0, sn1, sn2, uv0, uv1, uv2);
-    sP[0]  = p0;  sP[1]  = p1;  sP[2]  = p2;
-    sN[0]  = n0;  sN[1]  = n1;  sN[2]  = n2;
-    sSN[0] = sn0; sSN[1] = sn1; sSN[2] = sn2;
-    sUv[0] = uv0; sUv[1] = uv1; sUv[2] = uv2;
+      sWholeCluster = 0u;
+      sE01          = e01;
+      sE12          = e12;
+      sE20          = e20;
+      sNMax         = N;
+      sVertCount    = dispVertCount(N);
+      sMicroCount   = N * N;
+
+      vec3 p0, p1, p2, n0, n1, n2, sn0, sn1, sn2;
+      vec2 uv0, uv1, uv2;
+      loadBaseTriangle(cl, primId, p0, p1, p2, n0, n1, n2, sn0, sn1, sn2, uv0, uv1, uv2);
+      sP[0]  = p0;  sP[1]  = p1;  sP[2]  = p2;
+      sN[0]  = n0;  sN[1]  = n1;  sN[2]  = n2;
+      sSN[0] = sn0; sSN[1] = sn1; sSN[2] = sn2;
+      sUv[0] = uv0; sUv[1] = uv1; sUv[2] = uv2;
+      }
     }
   barrier();
 
-  const uint N          = sNMax;
   const uint vertCount  = sVertCount;
   const uint microCount = sMicroCount;
   SetMeshOutputsEXT(vertCount, microCount);
 
+  if(sWholeCluster != 0u) {
+    if(lane < vertCount) {
+      vec3 sn;
+      const Vertex v = pagedPullVertexSmooth(sMeshletId, lane, sn);
+      vec3 wPos = v.pos;
+      vec3 wSmooth = sn;
+      if(sHasInst != 0u) {
+        const vec3 wn = sMat * vec4(v.normal, 0.0);
+        wPos    = sMat * vec4(v.pos, 1.0) + wn * sFatness;
+        wSmooth = normalize(sMat * vec4(sn, 0.0));
+        }
+      const Bucket b = bucket[sBucketId];
+      const float dispCm = dispSampleOffsetCm(wPos, v.uv, sTexAnim, sBucketId, b, float(push.screenH));
+      gl_MeshVerticesEXT[lane].gl_Position = scene.viewProject * vec4(wPos + wSmooth * dispCm, 1.0);
+      }
+    if(lane < microCount) {
+      gl_PrimitiveTriangleIndicesEXT[lane] = pagedProcessPrimitive(sMeshletId, lane);
+      visClusterAndPrim[lane] = ((sVisClusterIdx + 1u) << 7u) | (lane & 0x3Fu);
+      }
+    return;
+    }
+
+  const uint N = sNMax;
   if(lane < vertCount) {
     const uvec2 ij = dispVertToGrid(lane, N);
     vec3 wPos, wNorm, wSmooth;

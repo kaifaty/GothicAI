@@ -748,6 +748,15 @@ add_shader(vsm_pack_draws1_stats.comp   virtual_shadow/vsm_pack_draws.comp -DPAS
 add_shader(vsm_count_primitives.comp   virtual_shadow/vsm_count_primitives.comp)
 add_shader(vsm_visibility_pass.comp  virtual_shadow/vsm_visibility_pass.comp -DVIRTUAL_SHADOW)
 add_shader(vsm_cull_meshlets.comp    virtual_shadow/vsm_cull_meshlets.comp)
+add_shader(vsm_cache_sync.comp       virtual_shadow/vsm_cache_sync.comp)
+add_shader(vsm_cache_clear.vert      virtual_shadow/vsm_cache_clear.vert)
+add_shader(vsm_cache_clear.frag      virtual_shadow/vsm_cache_clear.frag)
+add_shader(vsm_cache_copy.vert       virtual_shadow/vsm_cache_copy.vert)
+add_shader(vsm_cache_copy.frag       virtual_shadow/vsm_cache_copy.frag)
+add_shader(vsm_disp_split.comp       virtual_shadow/vsm_disp_split.comp)
+add_shader(vsm_disp_raster.vert      virtual_shadow/vsm_disp_raster.vert)
+add_shader(vsm_disp_raster.mesh      virtual_shadow/vsm_disp_raster.vert -S mesh)
+add_shader(vsm_disp_raster.frag      virtual_shadow/vsm_disp_raster.frag)
 # virtual shadows: omni lights
 add_shader(vsm_cull_lights.comp      virtual_shadow/vsm_cull_lights.comp)
 add_shader(vsm_mark_omni_pages.comp  virtual_shadow/vsm_mark_omni_pages.comp)
@@ -779,7 +788,7 @@ add_shader(cloth_gpu_shadow.frag       cloth/cloth_gpu_shadow.frag)
 
 add_custom_command(
   OUTPUT     ${HEADER} ${CPP}
-  DEPENDS    ${OPENGOTHIC_SHADERS_SPRV}
+  DEPENDS    ${OPENGOTHIC_SHADERS_SPRV} "${CMAKE_SOURCE_DIR}/shader/link_shaders.cmake"
   COMMAND    ${CMAKE_COMMAND} -E make_directory "${PROJECT_BINARY_DIR}/sprv/"
   COMMAND    ${CMAKE_COMMAND} -P "${CMAKE_SOURCE_DIR}/shader/link_shaders.cmake"
   WORKING_DIRECTORY "${PROJECT_BINARY_DIR}"

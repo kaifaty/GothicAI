@@ -211,6 +211,10 @@ void ClusterPagePool::resetDevice() {
   vsmInstSliceGpu_   = {};
   vsmInstPagesGpu_   = {};
   vsmCutClustersGpu_ = {};
+  vsmDispClustersGpu_= {};
+  vsmDispIndGpu_     = {};
+  vsmDispIndZeroGpu_ = {};
+  vsmDispCap_        = 0u;
   visDrawIndirectGpu_      = {};
   visDrawIndirectPass2Gpu_ = {};
   visDrawIndirectZeroGpu_  = {};
@@ -547,6 +551,36 @@ void ClusterPagePool::setInstanceVisBuffer(uint32_t pagedInstanceId, bool visBuf
     instancesCpu_[pagedInstanceId].flags = nextFlags;
     instancesDirty_ = true;
     }
+  }
+
+void ClusterPagePool::setInstanceDynamic(uint32_t pagedInstanceId, bool dynamic) {
+  std::lock_guard<std::mutex> lk(mutex_);
+  if(pagedInstanceId >= instancesCpu_.size())
+    return;
+  const uint32_t nextFlags = dynamic ? (instancesCpu_[pagedInstanceId].flags | 16u)
+                                     : (instancesCpu_[pagedInstanceId].flags & ~16u);
+  if(instancesCpu_[pagedInstanceId].flags != nextFlags) {
+    instancesCpu_[pagedInstanceId].flags = nextFlags;
+    instancesDirty_ = true;
+    }
+  }
+
+void ClusterPagePool::resetVsmDispQueue(Encoder<CommandBuffer>& cmd) {
+  std::lock_guard<std::mutex> lk(mutex_);
+  auto& device = Resources::device();
+  if(vsmDispClustersGpu_.isEmpty()) {
+    constexpr uint32_t Cap = 65536u;
+    const uint32_t initInd[4] = {0u, 1u, 1u, 0u};
+    vsmDispCap_         = Cap;
+    vsmDispClustersGpu_ = device.ssbo(BufferHeap::Device, Uninitialized, size_t(Cap) * 16u);
+    vsmDispIndGpu_      = device.ssbo(BufferHeap::Device, Uninitialized, sizeof(initInd));
+    vsmDispIndZeroGpu_  = device.ssbo(initInd, sizeof(initInd));
+    }
+  cmd.setFramebuffer({});
+  cmd.setBinding(0, vsmDispIndGpu_);
+  cmd.setBinding(1, vsmDispIndZeroGpu_);
+  cmd.setPipeline(Shaders::inst().copyBuf);
+  cmd.dispatchThreads(4u);
   }
 
 void ClusterPagePool::removeInstance(uint32_t pagedInstanceId) {
@@ -1354,10 +1388,18 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
                               float lodProjection,
                               float lodHeight,
                               const Vec4& lodCamera,
-                              const Vec4& lodForwardAndGuard) {
+                              const Vec4& lodForwardAndGuard,
+                              uint32_t casterMask) {
   std::lock_guard<std::mutex> lk(mutex_);
   if(poolGpu_.isEmpty() || instancesGpu_.isEmpty())
     return;
+
+  ensureDummyBuffers();
+  const bool vsmDispOn = Displacement::enabled() && Shaders::options().doMaterialMaps &&
+                         !vsmDispClustersGpu_.isEmpty() && !vsmDispIndGpu_.isEmpty();
+  const uint32_t baseFlags = (emit ? 1u : 0u) | (vsmDispOn ? 2048u : 0u) | ((casterMask & 3u) << 12u);
+  const StorageBuffer& dispClBuf  = vsmDispOn ? vsmDispClustersGpu_ : dummySsbo_;
+  const StorageBuffer& dispIndBuf = vsmDispOn ? vsmDispIndGpu_      : dummySsbo_;
 
   const bool useBvh = bvhEnabled() && !bvhNodesGpu_.isEmpty() && !ownerInstIdsGpu_.isEmpty();
   OwnerTaskRange range {};
@@ -1401,7 +1443,7 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
         lodPx,
         lodProjection,
         lodHeight,
-        emit ? 1u : 0u,
+        baseFlags,
         range.first,
         pairCap,
         lodCamera,
@@ -1460,6 +1502,10 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
       cmd.setBinding(13, vsmInstSliceGpu_);
       cmd.setBinding(14, vsmInstPagesGpu_);
       cmd.setBinding(15, vsmCutClustersGpu_);
+      if(emit) {
+        cmd.setBinding(16, dispClBuf);
+        cmd.setBinding(17, dispIndBuf);
+        }
       };
 
     if(range.maxLeaves <= leafCap) {
@@ -1533,7 +1579,7 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
       lodPx,
       lodProjection,
       lodHeight,
-      emit ? 1u : 0u,
+      baseFlags,
       range.first,
       pairCap,
       lodCamera,
@@ -1558,6 +1604,8 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
   cmd.setBinding(9,  groupChildPageGpu_);
   cmd.setBinding(10, vsmPageList);
   cmd.setBinding(11, lights);
+  cmd.setBinding(12, dispClBuf);
+  cmd.setBinding(13, dispIndBuf);
   cmd.setPipeline(Shaders::inst().clusterPageCullVsm);
   for(uint32_t off = 0u; off < range.count; off += maxGroupsX) {
     const uint32_t chunk = std::min(maxGroupsX, range.count - off);

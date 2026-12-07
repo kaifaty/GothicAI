@@ -74,6 +74,8 @@ layout(binding = 9, std430) readonly  buffer  GroupChildBuf   { uint          gr
 #if defined(VSM)
 layout(binding = 10, std430) buffer           PagesBuf        { VsmHeader header; uint pageList[]; } vsm;
 layout(binding = 11, std430) readonly buffer  LightsBuf       { LightSource   lights[];         };
+layout(binding = 12, std430) buffer           VsmDispClBuf    { uvec4         vsmDispClusters[]; };
+layout(binding = 13, std430) buffer           VsmDispIndBuf   { uint          vsmDispInd[];      };
 #else
 layout(binding = 10, std430) buffer           FeedbackBuf     { uint          pagePriority[];   };
 #if defined(HIZ)
@@ -254,11 +256,43 @@ bool prevHiZOccluded(const vec4 sphere) {
   }
 #endif
 
+#if defined(VSM)
+bool isDynamicPagedInst(const PagedInstance inst) {
+  if(inst.instanceId == INVALID_INDEX)
+    return false;
+  if((inst.flags & 16u) != 0u)
+    return true;
+  const uint bFlags = bucket[inst.bucketId].flags;
+  if((bFlags & (BK_SKIN | BK_MORPH | BK_STRAND | BK_FOLIAGE | BK_WATER)) != 0u)
+    return true;
+  const uint base   = inst.instanceId * 16u;
+  const uint defPtr = instanceMem[base + 14u];
+  const uint defCnt = instanceMem[base + 15u];
+  if(defCnt != 0u)
+    return true;
+  if((defPtr & GpuWindMask) == GpuWindTag && scene.worldWind.w > 0.5)
+    return true;
+  return false;
+  }
+#endif
+
 void runTask(const uint localTask, const uint laneStart, const uint laneStride) {
   const PageTask task = pageTasks[push.taskOffset + localTask];
   const PagedInstance inst = pagedInstances[task.pagedInstIdx];
   if((inst.flags & 1u) == 0u)
     return;
+#if defined(VSM)
+  if(vsm.header.pageCount == 0u)
+    return;
+  const uint casterMask = (push.flags >> 12u) & 3u;
+  const bool isDynInst = (casterMask != 0u) ? isDynamicPagedInst(inst) : false;
+  if(casterMask == 1u && isDynInst)
+    return;
+  if(casterMask == 2u && !isDynInst && vsm.header.pageOmniCount == 0u)
+    return;
+  const bool skipOmni = (casterMask == 1u);
+  const bool skipSun  = (casterMask == 2u) && !isDynInst;
+#endif
   // Shadow-only instances (e.g. paged meshes currently drawn via an impostor card) skip V_Main/V_HiZ
   // while continuing to cast shadows in V_Shadow0/1 and V_Vsm.
   if((inst.flags & 4u) != 0u && (push.flags & 8u) != 0u)
@@ -441,14 +475,30 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
     const bool vsmEmit = (push.flags & 1u) != 0u;
     vec4 sunAabb = vec4(0.0);
     float sunDepthMax = 0.0;
-    const bool sunOk = vsmProjectSphere(scene.viewProject, bounds, sunAabb, sunDepthMax);
+    const bool sunOk = !skipSun && vsmProjectSphere(scene.viewProject, bounds, sunAabb, sunDepthMax);
     const uint pageCount = vsm.header.pageCount;
     const uint pairCap = push.pairCap;
+
+    bool canDispNear = false;
+    if(vsmEmit && (push.flags & 2048u) != 0u) {
+      const Bucket bDisp = bucket[inst.bucketId];
+      if((bDisp.extraFlags & BK2_DISPLACEMENT) != 0u && bDisp.dispScaleCm > 0.0) {
+        const float fadeEndCm = float((bDisp.dispFadePacked >> 16u) & 0xFFFFu);
+        const float minDistCm = max(length(bounds.xyz - scene.camPos) - bounds.w, 0.0);
+        canDispNear = (minDistCm < fadeEndCm);
+        }
+      }
+
     for(uint entry = 0u; entry < pageCount; ++entry) {
       const uint data = vsm.pageList[entry];
+      if(data == 0u)
+        continue;
       bool hit = false;
       uint bin = 0u;
+      int  sunMip = 16;
       if(vsmPageIsOmni(data)) {
+        if(skipOmni || unpackVsmPageSize(data) == ivec2(0))
+          continue;
         const uvec2 light = unpackLightId(data);
         hit = vsmOmniFaceTest(bounds, lights[light.x].pos, lights[light.x].range, light.y);
         if(hit)
@@ -456,9 +506,13 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
         } else if(sunOk) {
         const ivec3 page = unpackVsmPageInfo(data);
         const ivec2 sz = unpackVsmPageSize(data);
+        if(sz == ivec2(0))
+          continue;
         hit = vsmEntryOverlap(vsmPageTableBox(sunAabb, uint(page.z), scene.vsmPageOrigin), page, sz);
-        if(hit)
+        if(hit) {
           bin = vsmSunBin(page, sz);
+          sunMip = page.z;
+          }
         }
       if(!hit)
         continue;
@@ -468,6 +522,15 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
         }
       if((vsm.header.admitBits[bin / 32u] & (1u << (bin % 32u))) == 0u)
         continue;
+      if(canDispNear && sunMip <= 2) {
+        const uint dSlot = atomicAdd(vsmDispInd[3], 1u);
+        if(dSlot < vsmDispClusters.length()) {
+          vsmDispClusters[dSlot] = uvec4(inst.instanceId, pagedMeshletId, inst.bucketId, entry);
+          atomicMax(vsmDispInd[0], min(dSlot + 1u, push.maxGroupsX));
+          continue;
+          }
+        atomicMin(vsmDispInd[3], vsmDispClusters.length());
+        }
       const uint at = atomicAdd(vsm.header.meshletCount, 1u);
       if(at >= pairCap)
         break;

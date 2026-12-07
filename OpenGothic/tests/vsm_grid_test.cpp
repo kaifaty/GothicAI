@@ -2,6 +2,7 @@
 // per-mip world-page invariance across positive/negative page origins, and aligned mip bounds.
 // CPU only: no device, no game data.
 #include "graphics/vsmgrid.h"
+#include "graphics/vsmcache.h"
 
 #include <Tempest/Matrix4x4>
 
@@ -187,6 +188,136 @@ void mipBiasRangeAndAlignedBounds() {
       }
     }
   }
+void staticPageCacheContract() {
+  // 1. VsmCache::Controller epoch transitions.
+  VsmCache::Controller ctrl;
+  const Vec3 sun0 = Vec3::normalize(Vec3(0.4f, 0.7f, -0.58f));
+  require(ctrl.update(sun0, 0.5f, 1u, false), "first update must initialize and invalidate epoch");
+  const uint32_t ep1 = ctrl.epoch();
+  require(ep1 == 1u && ctrl.valid(), "initial epoch must be 1");
+
+  // Identical state -> cache hit (no invalidation).
+  require(!ctrl.update(sun0, 0.5f, 1u, false), "stationary sun/world must hit cache");
+  require(ctrl.epoch() == ep1, "cache hit must preserve epoch");
+
+  // Tiny sun jitter (0.02 deg < 0.05 deg threshold) -> still hits cache.
+  const double smallRad = 0.02 * (3.14159265358979323846 / 180.0);
+  const Vec3 sunSmall = Vec3::normalize(Vec3(sun0.x * float(std::cos(smallRad)) - sun0.z * float(std::sin(smallRad)),
+                                             sun0.y,
+                                             sun0.x * float(std::sin(smallRad)) + sun0.z * float(std::cos(smallRad))));
+  require(!ctrl.update(sunSmall, 0.5f, 1u, false), "sun delta < 0.05 deg must keep cache warm");
+
+  // Sun angle delta 0.15 deg (> 0.05 deg) -> invalidates and bumps epoch.
+  const double bigRad = 0.15 * (3.14159265358979323846 / 180.0);
+  const Vec3 sunBig = Vec3::normalize(Vec3(sun0.x * float(std::cos(bigRad)) - sun0.z * float(std::sin(bigRad)),
+                                           sun0.y,
+                                           sun0.x * float(std::sin(bigRad)) + sun0.z * float(std::cos(bigRad))));
+  require(ctrl.update(sunBig, 0.5f, 1u, false), "sun delta > 0.05 deg must invalidate cache");
+  require(ctrl.epoch() == ep1 + 1u, "sun invalidation must increment epoch");
+
+  // Depth snap anchor change (camera rose/dropped by a DepthSnapCm step) -> invalidates.
+  require(ctrl.update(sunBig, 0.502f, 1u, false), "depthTz shift must invalidate cache");
+  require(!ctrl.update(sunBig, 0.502f, 1u, false), "same depthTz must hit cache");
+
+  // Static scene revision change (chunk streamed or static object added/removed) -> invalidates.
+  require(ctrl.update(sunBig, 0.502f, 2u, false), "staticRev change must invalidate cache");
+  require(!ctrl.update(sunBig, 0.502f, 2u, false), "same staticRev must hit cache");
+
+  // Displacement runtime toggle -> invalidates so shadow silhouettes update.
+  require(ctrl.update(sunBig, 0.502f, 2u, true), "dispEnabled toggle must invalidate cache");
+  require(!ctrl.update(sunBig, 0.502f, 2u, true), "steady dispEnabled must hit cache");
+
+  // Explicit world-change invalidate() -> invalidates on next frame.
+  ctrl.invalidate();
+  require(ctrl.update(sunBig, 0.502f, 2u, true), "invalidate() must force next-frame rebuild");
+
+  // 2. VsmCache::ToroidalTable hit/miss, camera walk border-only dirty, 0 physical slot leaks, overflow guard.
+  VsmCache::ToroidalTable tbl;
+  tbl.beginEpoch(1u);
+
+  // Warm 8x8 center window across mips 0..4 (320 pages).
+  // Use orig0.x = 15 -> orig1.x = 16 where mipWorldOrigin rounds identically for mips 1..4 (8, 4, 2, 1)
+  // so a +1 mip-0 camera step shifts ONLY mip 0!
+  uint32_t warmMisses = 0u, warmHits = 0u;
+  uint32_t slotMap[5][8][8] = {};
+  const Point orig0 = {15, -16};
+  for(uint32_t m = 0u; m < 5u; ++m) {
+    for(uint32_t y = 0u; y < 8u; ++y) {
+      for(uint32_t x = 0u; x < 8u; ++x) {
+        const auto r = tbl.access(12u + x, 12u + y, m, orig0);
+        require(!r.hit && !r.overflow && r.physSlot < VsmCache::MaxPhysicalPages, "cold page must miss and allocate");
+        slotMap[m][y][x] = r.physSlot;
+        ++warmMisses;
+        }
+      }
+    }
+  require(warmMisses == 320u && tbl.allocatedSlots() == 320u, "cold warm-up must allocate exactly 320 slots");
+
+  // Stationary second frame -> 100% cache hit, 0 dirty pages, exact same physical slots!
+  for(uint32_t m = 0u; m < 5u; ++m) {
+    for(uint32_t y = 0u; y < 8u; ++y) {
+      for(uint32_t x = 0u; x < 8u; ++x) {
+        const auto r = tbl.access(12u + x, 12u + y, m, orig0);
+        require(r.hit && !r.overflow && r.physSlot == slotMap[m][y][x],
+                "stationary second frame must hit exact cached physical slot");
+        ++warmHits;
+        }
+      }
+    }
+  require(warmHits == 320u && tbl.allocatedSlots() == 320u, "stationary frame must keep 0 new allocations");
+
+  // Walk camera by +1 mip-0 page (orig0.x = 15 -> 16):
+  //   mip 0 shifts by 1 page -> 7x8 = 56 hits + 8 border misses!
+  //   mips 1..4 stay on identical rounded world origin (8, 4, 2, 1) -> 100% hits!
+  const Point orig1 = {16, -16};
+  uint32_t stepHits = 0u, stepMisses = 0u;
+  for(uint32_t m = 0u; m < 5u; ++m) {
+    for(uint32_t y = 0u; y < 8u; ++y) {
+      for(uint32_t x = 0u; x < 8u; ++x) {
+        const auto r = tbl.access(12u + x, 12u + y, m, orig1);
+        require(!r.overflow, "1-page camera walk must not overflow");
+        if(r.hit)
+          ++stepHits;
+        else
+          ++stepMisses;
+        }
+      }
+    }
+  require(stepMisses == 8u && stepHits == 312u, "1-page camera walk must dirty only 8 mip-0 border pages");
+
+  // Long walk (200 mip-0 pages): toroidal cells wrap every 32 pages and reuse physical slots in-place (0 slot leaks!).
+  for(int32_t step = 2; step <= 200; ++step) {
+    const Point po = {15 + step, -16};
+    for(uint32_t m = 0u; m < 5u; ++m) {
+      for(uint32_t y = 0u; y < 8u; ++y) {
+        for(uint32_t x = 0u; x < 8u; ++x) {
+          const auto r = tbl.access(12u + x, 12u + y, m, po);
+          require(!r.overflow && r.physSlot < VsmCache::MaxPhysicalPages, "long walk must reuse slots without overflow");
+          }
+        }
+      }
+    }
+  // Max unique toroidal cells touched across 5 mips x 8 rows x 32 wrap columns = 5 * 8 * 32 = 1280 slots.
+  require(tbl.allocatedSlots() <= 5u * 8u * 32u && !tbl.overflowed(),
+          "200-page walk must cap physical slot usage via toroidal in-place reuse");
+
+  // Overflow guard: filling > MaxPhysicalPages unique toroidal cells in one epoch reports overflow cleanly.
+  tbl.beginEpoch(2u);
+  uint32_t allocated = 0u, overflows = 0u;
+  for(uint32_t m = 0u; m < 6u; ++m) {
+    for(uint32_t y = 0u; y < 32u; ++y) {
+      for(uint32_t x = 0u; x < 32u; ++x) {
+        const auto r = tbl.access(x, y, m, {0, 0});
+        if(r.overflow)
+          ++overflows;
+        else
+          ++allocated;
+        }
+      }
+    }
+  require(allocated == VsmCache::MaxPhysicalPages && overflows == (6u * 1024u - VsmCache::MaxPhysicalPages) && tbl.overflowed(),
+          "overflow past 4096 physical slots must be guarded cleanly");
+  }
 }
 
 int main() {
@@ -195,6 +326,7 @@ int main() {
     subPageStillness();
     perMipWorldGridInvariance();
     mipBiasRangeAndAlignedBounds();
+    staticPageCacheContract();
     std::cout << "{\"test\":\"vsm_grid\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }

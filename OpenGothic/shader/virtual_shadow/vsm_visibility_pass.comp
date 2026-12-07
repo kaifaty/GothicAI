@@ -17,6 +17,8 @@ const uint NumThreads = gl_WorkGroupSize.x*gl_WorkGroupSize.y*gl_WorkGroupSize.z
 layout(push_constant, std430) uniform UboPush {
   int  meshletCount;
   uint candidateCap;  // DrawCommands::vsmPairCap
+  uint casterMask;    // 0=All, 1=StaticDirty (sun cache miss), 2=DynamicOverlay (dynamic sun + all omni)
+  uint pad0;
   } push;
 layout(binding = 0, std140) uniform UboScene    { SceneDesc   scene;         };
 // a cluster and the page entry its sphere touches (vsm_cull_meshlets.comp takes its meshlets): the cluster's id, the
@@ -235,10 +237,38 @@ bool pageHiZTest(ivec4 iaabb, float depthMax, const ivec3 at, const ivec2 sz) {
   return false;
   }
 
+bool isDynamicCluster(const Cluster cluster, const uint mip) {
+  if(cluster.instanceId == 0xFFFFFFFFu)
+    return false;
+  const uint bFlags = bucket[cluster.bucketId].flags;
+  if((bFlags & (BK_SKIN | BK_MORPH | BK_STRAND | BK_WATER)) != 0u)
+    return true;
+  if(cluster.pad0 != 0u)
+    return true;
+  const uint base   = cluster.instanceId * 16u;
+  const uint defPtr = instanceMem[base + 14u];
+  const uint defCnt = instanceMem[base + 15u];
+  if(defCnt != 0u)
+    return true;
+  // Wind-swaying trees/foliage stay dynamic on near mips (0..1, ~16 m around camera) where leaf
+  // shadow motion is visible, and bake into staticPageData on mid/far mips (>= 2, sub-texel sway).
+  if(mip <= 1u) {
+    if((bFlags & BK_FOLIAGE) != 0u)
+      return true;
+    if((defPtr & GpuWindMask) == GpuWindTag && scene.worldWind.w > 0.5)
+      return true;
+    }
+  return false;
+  }
+
 void runCluster(const uint clusterId, const uint mip) {
   Cluster cluster = clusters[clusterId];
   if(cluster.sphere.w<=0.f || cluster.meshletCount<=0)
     return; // disabled or deleted
+  if(push.casterMask == 1u && isDynamicCluster(cluster, mip))
+    return;
+  if(push.casterMask == 2u && !isDynamicCluster(cluster, mip))
+    return;
   if(cluster.instanceId == 0xFFFFFFFF)
     cluster.sphere.w += max(bucket[cluster.bucketId].dispMaxCm, 0.0);
 
@@ -305,7 +335,7 @@ void runCluster(const uint clusterId, const uint mip) {
 
     if(!pageBoundsTest(aabb, page, sz))
       continue;
-    if(!pageHiZTest(iaabb, depthMax, page, sz))
+    if(push.casterMask != 1u && !pageHiZTest(iaabb, depthMax, page, sz))
       continue;
     // atomicAdd(vsm.header.counterV, cluster.meshletCount);
 
@@ -379,7 +409,11 @@ void mainOmniLights() {
   }
 
 void main() {
+  if(vsm.header.pageCount == 0u)
+    return;
   if(gl_GlobalInvocationID.y==VSM_PAGE_MIPS) {
+    if(push.casterMask == 1u)
+      return;
     mainOmniLights();
     return;
     }

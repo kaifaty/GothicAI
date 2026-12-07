@@ -166,6 +166,7 @@ class SceneGlobals final {
     void                      setGrassDrawn(bool drawn) { grassDrawn = drawn; }
     bool                      grassContactActive() const { return (uboGlobalCpu.viewFlags & VF_GRASS_CONTACT)!=0; }
     Tempest::Point            screenRes() const { return uboGlobalCpu.screenRes; }
+    float                     vsmDepthTz() const { return uboGlobalCpu.viewVirtualShadow.at(3, 2); }
 
     const Tempest::Matrix4x4  viewProjectLwc() const;
     const Tempest::Matrix4x4  viewProjectLwcInv() const;

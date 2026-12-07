@@ -193,6 +193,12 @@ void admit() {
   }
 
 void main() {
+  if(vsm.header.pageCount == 0u)
+    return;
+  const uint count = min(vsm.header.candidateCount, push.pairCap);
+  if(count == 0u && (push.emit == 0u || gl_WorkGroupID.x != 0u))
+    return;
+
   if(push.emit!=0u && gl_LocalInvocationIndex==0) {
     admit();
     if(gl_WorkGroupID.x==0) {
@@ -202,7 +208,6 @@ void main() {
     }
   barrier();
 
-  const uint count = min(vsm.header.candidateCount, push.pairCap);
   for(uint c=gl_WorkGroupID.x; c<count; c+=gl_NumWorkGroups.x)
     cullCandidate(c);
   }

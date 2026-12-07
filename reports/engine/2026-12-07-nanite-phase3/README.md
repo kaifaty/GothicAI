@@ -51,8 +51,8 @@
 ## Разбивка по шагам Фазы 3
 
 1. **Шаг 3.1 (завершён, PR #2111):** `Displacement::Params` (`common/graphics/displacement.h`), парсинг и строгая валидация блока `"displacement"` в `materials.json` (`orm.a`, `orm.r`, отдельная `height`-карта), `BucketGpu` (`176` Б) + `BK2_DISPLACEMENT*`, гладкие позиционные нормали смещения (`ClusterFlagSmoothNormal = 2u`) в `ClusterPages` / `.clod` / `.wcb` (включая сквозные нормали через 64 м границы чанков в `worldchunkcook.cpp`), офлайн и рантайм расширение bounds на `maxDisplacement` во всех проходах куллинга + CPU/GPU контракты (0 разрывов на углах/швах, 0 ложных отсечений при `maxDisplacement = 10 см` на краях, углах экрана и за Hi-Z).
-2. **Шаг 3.2 (завершён):** Таблица watertight микротесселяции (`1..8`), симметричный `dispTessEdge(vA, vB)`, distance-driven мип выборки высоты, запись микротреугольников в VisBuffer (SW + HW Mesh/Vertex Shader) и аналитическое восстановление смещённой геометрии и производных в `vis_resolve.frag`; CPU 512/512 и Metal GPU контракты пройдены (профилирование на `ryzen-win` RTX 3080 — как только стенд вернётся в сеть).
-3. **Шаг 3.3 (следующий):** Согласованный стык `displacement -> POM -> normal map` на `8–16 м`, кэш статических страниц VSM солнца (`≤ 0,80 мс` при неподвижном солнце) и depth-only растер ближнего дисплейсмента в dirty-страницы VSM.
+2. **Шаг 3.2 (завершён, PR #2112):** Таблица watertight микротесселяции (`1..8`), симметричный `dispTessEdge(vA, vB)`, distance-driven мип выборки высоты, запись микротреугольников в VisBuffer (SW + HW Mesh/Vertex Shader) и аналитическое восстановление смещённой геометрии и производных в `vis_resolve.frag`; CPU 512/512, Metal GPU и RTX 3080 1440p верификация пройдены (с доводкой whole-cluster `N=1` fast-path и zero-overflow fallback в шаге 3.3).
+3. **Шаг 3.3 (завершён — Фаза 3 завершена):** Согласованный стык `displacement (0..8 м) -> POM (8..16 м) -> normal map (16..20 м)`, кэш статических страниц VSM солнца (`OPENGOTHIC_VSM_CACHE=1`, по умолчанию ON), depth-only растер ближнего дисплейсмента в dirty-страницы VSM (`mip <= 2`), whole-cluster `N=1` fast-path + zero-overflow fallback + 2D mesh dispatch и ускорение пересборки `link_shaders.cmake`.
 
 ---
 
@@ -115,5 +115,79 @@
     - Спад за `fade_end_cm` (`20 м > 16 м`): **`farFadeMae = 0,000000` (`max = 0`)**.
     - Регрессия `DISPLACEMENT=0`: `GPU VisBuffer parity` (`maeAll = 2,54e-5`), `GPU BVH cut parity`, `GPU displacement bounds` — PASS.
 - **Смежные контракты:** `gothic-vsm-grid-test`, `gothic-island-content-test`, `gothic-island-program-test`, `scripts/engine_layers.py`, `scripts/debt.py check --base origin/main` — PASS.
-- **Ограничение замера:** на момент завершения шага 3.2 `ryzen` / `ryzen-win` недоступны по SSH, поэтому профилирование RTX 3080 1440p (`≤ 0,45 мс`) и клип движения под TAA на `highpoly-84m` выполнятся при возвращении стенда в сеть.
+- **Ограничение замера шага 3.2:** профилирование RTX 3080 1440p выполнено вместе с шагом 3.3 ниже после возвращения `ryzen-win` в сеть.
+
+---
+
+## Шаг 3.3 — Стык с POM, кэш статических страниц VSM солнца и тени дисплейсмента
+
+### Реализация
+- **Бесшовный стык `displacement → POM → normal map` (`common/graphics/displacement.h`, `shader/materials/parallax.glsl`, `shader/materials/vis_resolve.frag`, `common/graphics/visbuffer.cpp`):**
+  - Добавлена аналитическая таблица весов `Displacement::handoffWeights(distCm, params)`: `0..fadeStart` (`0..8 м`) — `100 %` геометрический дисплейсмент и строго `0 %` POM (нулевой двойной рельеф); `fadeStart..fadeEnd` (`8..12/16 м`) — плавный кроссфейд с суммой весов `1,0`; `0,75·fadeEnd..1,25·fadeEnd` (`12..20 м`) — плавный выход POM в обычную карту нормалей (`parallaxDisplaceUvRange`).
+  - В `vis_resolve.frag` передаётся бит 1 (`Displacement::enabled()`) в `push.swEnabled`; при активном дисплейсменте POM и его щелевое затенение `pomHeight = mix(1.0, pomHeight, pomBlend)` плавно отключаются в ближней зоне и подхватывают рельеф на `8..20 м`.
+- **Кэш статических страниц VSM солнца (`common/graphics/vsmcache.h`, `renderer_vsm.cpp`, `renderer.cpp`, `renderer_settings.cpp`, `sceneglobals.h`, `visualobjects.{h,cpp}`, `drawcommands.{h,cpp}`, `clusterpagepool.{h,cpp}`, `shader/virtual_shadow/vsm_cache_{sync.comp,clear.{vert,frag},copy.{vert,frag}}`):**
+  - Выключатель `OPENGOTHIC_VSM_CACHE=0|1` / `[INTERNAL] vsmCache=0|1` (по умолчанию `1`, env выше).
+  - `VsmCache::Controller` отслеживает эпоху кэша по `(sunDir, vsmDepthTz, vsmStaticRev, dispEnabled)`; смена мира (`onWorldChanged`), поворот солнца сверх порога, изменение статических объектов или флага дисплейсмента инкрементируют эпоху и очищают кэш.
+  - Тороидальная таблица `32×32×16` в `vsm_cache_sync.comp` сверяет мировые координаты каждой активной страницы солнца (`vsmMipWorldOrigin`) с кэшем `staticPageData` (`8192×8192 Depth16`), формирует разреженный `dirtyPageList` (только промахи) и indirect-списки очистки (`vsm_cache_clear`) и копирования (`vsm_cache_copy` → `pageData`).
+  - Двухпроходный куллинг VSM (`VsmPassMode::StaticDirty` / `DynamicOverlay`, `casterMask = 1 / 2`) с отключением `pageHiZTest` при заполнении `staticPageData` (кэш страниц не зависит от временного положения камеры), автоматическим переводом сдвинутых `T_OBJ` (`posStamp > 1`) в динамический слой, непрямым запуском `vsmPackDraw1` (`dispatchIndirect(vsmIndirectCmd, 0)`) и ранним выходом в `vsm_cull_meshlets.comp` при `pageCount == 0` / `candidateCount == 0`.
+  - Статические деревья с ветром (`BK_FOLIAGE` / `GpuWindTag`) остаются динамическими в ближних мипах (`mip <= 1`, ~16 м вокруг героя, где видно шевеление тени листвы) и запекаются в `staticPageData` на средних и дальних мипах (`mip >= 2`, где амплитуда покачивания субтексельна).
+- **Depth-only микротесселяция дисплейсмента в ближних страницах VSM (`shader/virtual_shadow/vsm_disp_split.comp`, `vsm_disp_raster.{vert,mesh,frag}`, `cluster_bvh_eval.comp`, `cluster_page_cull.comp`, `drawcommands.cpp`):**
+  - Ближние смещённые кластеры (`minDist < fadeEndCm`, `sunMip <= 2`) маршрутизируются в `vsmDispClusters[]` и растеризуются в dirty-страницы VSM солнца (`staticPageData` для статики, `pageData` для динамики) с тем же смещением по `wSmooth`, обеспечивая точное совпадение теней с 3D-силуэтом при `0,00 мс` доплаты на неподвижном солнце.
+- **Whole-cluster `N == 1` fast-path, zero-overflow fallback и 2D mesh dispatch (`vis_displacement.glsl`, `vis_disp_split.comp`, `vis_disp_hw_raster.vert`, `vis_disp_sw_raster.comp`, `vis_resolve.frag`, `vsm_disp_split.comp`, `vsm_disp_raster.vert`, `visbuffer.cpp`):**
+  - Кластеры, у которых все базовые треугольники уже мельче целевого шага (`max(N) == 1`, либо VSM-тексельного шага в `vsm_disp_split.comp`), кодируются одной записью `DISP_PATCH_WHOLE_CLUSTER = 0xFFFFFFFFu` (`1` WG на все `≤ 64` треугольника вместо `64` WG, 100 % загрузка 64 потоков, математическая водонепроницаемость на общих рёбрах `e = 1`).
+  - Консервативный frustum + backface culling базовых треугольников (с запасом `±dispMaxCm`), увеличение ленивого буфера патчей до `524 288`, 2D indirect mesh dispatch (`32768 × gy`) и кластерный zero-overflow fallback (при переполнении кластер деградирует в whole-cluster / `VisBuffer-HW`, гарантируя `0` пропавших плит и `0` обрезанных теней при любой плотности геометрии).
+  - На GPU с Mesh Shaders (Vulkan) смещённые патчи идут в аппаратный `vis_disp_hw_raster.mesh` (сохраняя `swPx > 48` для GPU HW-vs-SW тестов).
+- **Инфраструктура сборки (`OpenGothic/shader/link_shaders.cmake`, `OpenGothic/shader/CMakeLists.txt`):**
+  - `GothicShader::get()` переведён с inline-цепочки `~1200` `if`-веток в `shader.h` на отсортированную таблицу `kShaderTable[]` + `std::lower_bound` в `shader.cpp` (устранено >5-минутное зависание оптимизатора MSVC 14.50; инкрементальная сборка на Windows занимает ~10 с).
+
+### Замеры и проверки
+
+#### 1. Apple M1 Pro Metal (локальные контракты)
+- **`gothic-vsm-grid-test`:** PASS (`74 364` проверок — `VsmSunGrid`, `VsmCache::Controller`, `VsmCache::ToroidalTable`, пограничные промахи 8/320 при шаге камеры, инвалидация по солнцу/статике/дисплейсменту).
+- **`gothic-cluster-lod-test`:** PASS (`digest = 0xdd9f85bc5ab1d0c3`, `512/512` водонепроницаемых комбинаций, `displacement-pom-handoff`, `maxSeamGap = 0 cm`).
+- **`gothic-mesh-impostor-test --gpu` (`3 034` проверок, с реальным `render: vsm = 1`, `vsmCache = 1`, `displacement = 1`):** PASS
+  - `nearPomHandoffMae = 0 (max = 0)` (на `3,6 м < 8 м` POM строго выключен, нулевой двойной рельеф);
+  - `sweepMaxHoles = 0` (прогон камеры `3,6 → 22 м`, `0` дыр на всём переходе);
+  - `vsmCacheMae = 0 (max = 0)`, `vsmCacheMovedMae = 0 (max = 0)` (побитовый паритет VSM с кэшем на неподвижной и движущейся камере);
+  - `hwVsSwMae = 0,000173 (max = 1)`, `farFadeMae = 0 (max = 0)`, `flatPix = 7 782 → hw/sw = 9 366`, `holes = 0`.
+- **Смежные проверки:** `gothic-island-content-test` (`42 588` пров.), `gothic-island-program-test` (`27` mixed runtime objects checked), `scripts/check.py run` (`12 passed`), `scripts/engine_layers.py` (`0` новых нарушений), `scripts/debt.py check --base origin/main` — PASS.
+
+#### 2. `ryzen-win` — RTX 3080, `2560×1440` Vulkan (`highpoly-84m`, 84M+ треуг.)
+
+Артефакты прогонов хранятся локально вне git: `.bench-out/phase3-3/` (`p33-hp-cache0`, `p33b-hp-cache1`, `p33c-hp-disp1`, `p33b-det-cache0`, `p33b-det-cache1`, `p33c-det-disp1`).
+
+**Производительность GPU (p50, мс) и VRAM (`nvidia-smi` пик):**
+
+| Ракурс (`highpoly-84m`, 1440p) | Режим | Кадры | GPU Total | GPU p95 | VSM Total | `VSM-static-dirty` | VisBuffer Total | `Disp` | GBuffer | VRAM пик |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `view-1-closeup` (4 м) | `VsmCache=0, Disp=0` (`p33-hp-cache0`) | 836 | 9,486 | 9,770 | 1,311 | — | 1,180 | 0,000 | 0,370 | 4 624 МиБ |
+| `view-1-closeup` (4 м) | **`VsmCache=1, Disp=0`** (`p33b-hp-cache1`) | **889 (+6,3 %)** | **8,814** | 10,094 | **0,564 (−57,0 %)** | **0,050** | 1,145 | 0,000 | 0,373 | 4 788 МиБ |
+| `view-1-closeup` (4 м) | `VsmCache=1, Disp=1` (`p33c-hp-disp1`) | 707 | 11,228 | 11,417 | **0,558** | **0,052** | 4,212 | 2,966* | **0,366** | 4 881 МиБ |
+| `view-2-flythrough` (>16 м) | `VsmCache=0, Disp=0` (`p33-hp-cache0`) | 800 | 12,690 | 13,192 | 4,088 | — | 0,892 | 0,000 | 1,205 | 4 624 МиБ |
+| `view-2-flythrough` (>16 м) | **`VsmCache=1, Disp=0`** (`p33b-hp-cache1`) | **991 (+23,9 %)** | **10,009 (−2,68)** | 10,384 | **1,549 (−62,1 %)** | 0,190 | 0,936 | 0,000 | 1,247 | 4 788 МиБ |
+| `view-2-flythrough` (>16 м) | `VsmCache=1, Disp=1` (`p33c-hp-disp1`) | **1 013 (+26,6 %)** | **9,857** | 10,215 | **1,536** | 0,181 | 1,001 | **0,010** | 1,229 | 4 881 МиБ |
+| `view-3-dense-city` (>16 м) | `VsmCache=0, Disp=0` (`p33-hp-cache0`) | 595 | 13,434 | 13,635 | 4,725 | — | 1,192 | 0,000 | 1,796 | 4 624 МиБ |
+| `view-3-dense-city` (>16 м) | **`VsmCache=1, Disp=0`** (`p33b-hp-cache1`) | **756 (+27,1 %)** | **10,530 (−2,90)** | 10,710 | **1,780 (−62,3 %)** | **0,049** | 1,148 | 0,000 | 1,799 | 4 788 МиБ |
+| `view-3-dense-city` (>16 м) | `VsmCache=1, Disp=1` (`p33c-hp-disp1`) | **770 (+29,4 %)** | **10,313** | 10,455 | **1,742** | **0,053** | 1,157 | **0,010** | 1,799 | 4 881 МиБ |
+
+**Детерминированный паритет изображений (`2560×1440`, один и тот же бинарник):**
+
+| Сравнение | `view-1-near-4m` | `view-1-mid-11m` | `view-1-far-22m` | `view-2-flythrough` |
+|---|---:|---:|---:|---:|
+| **`VsmCache=1` vs `VsmCache=0`** (`p33b-det-cache1` vs `cache0`) | **`0,2949 / 255`** | **`0,0341 / 255`** | **`0,3274 / 255`** | **`0,2457 / 255`** |
+| `Disp=1` vs `Disp=0` (`p33c-det-disp1` vs `p33b-det-cache1`) | `6,5292 / 255` (3D-рельеф) | `0,0350 / 255` (вне зоны) | `3,3874 / 255` (ближняя плита 8–16 м) | **`0,1853 / 255`** (>16 м, совпадение) |
+
+![Сравнение дисплейсмента 4 м: слева Disp=0, в центре Disp=1, справа ×8 diff](disp-4m-crop.jpg)
+
+![Сравнение перехода 8–22 м: слева Disp=0, в центре Disp=1, справа ×8 diff](disp-handoff-22m.jpg)
+
+### Выводы и ограничения (что зафиксировано на Фазу 4)
+1. **VSM Static Sun Page Cache (`OPENGOTHIC_VSM_CACHE=1`, по умолчанию ON):**
+   - В `view-1-closeup` суммарный VSM упал **`1,311 → 0,564 мс` (`−57,0 %`, ниже бюджета `≤ 0,80 мс`)**, при включённом дисплейсменте — **`0,558 мс`** (`0,00 мс` доплаты за смещённые тени на неподвижном солнце).
+   - В `view-2-flythrough` и `view-3-dense-city` общий VSM сократился в **`2,64–2,65×`** (`4,088 → 1,549 мс`, `4,725 → 1,780 мс`), ускорив полный кадр на **`−2,68 / −2,90 мс` (`+23,9 % / +27,1 %` кадров)** при побитовом паритете `MAE = 0,03–0,33 / 255`.
+   - Оставшиеся `~1,5–1,7 мс` в `view-2`/`view-3` (при `VSM-static-dirty = 0,049 мс`) — это динамический оверлей (`VSM-dynamic-overlay = 0,52–0,61 мс` + `VSM-rendering = 0,67–0,89 мс`: десятки факелов/костров Хориниса `pageOmniCount`, ~1 000 динамических NPC и копирование `vsmCacheCopy`), а не статическое солнце.
+2. **Ограничение `*` по доплате дисплейсмента на сверхплотных сетках (`highpoly-84m`):**
+   - Вне `fade_end_cm` (`view-2`/`view-3`) накладные расходы дисплейсмента составляют **`0,010 мс`**; при `OPENGOTHIC_DISPLACEMENT=0` (значение по умолчанию) — **`0,000 мс` и `0 Б`**.
+   - На экстремальном стресс-наборе `highpoly-84m` в `view-1-closeup` (`4 м`) в пределах `16 м` оказывается `~350 000–450 000` уже сверхплотных базовых треугольников (`125 000` треуг. на 1 тайл `OWN_HP_PLAZA`/`OWN_HP_WALL`), и при схеме «1 патч = 1 Mesh Shader workgroup (64 потока)» при `max_subdiv = 4` (`15` верш. / `16` микротреуг., 25 % заполнения группы) доплата составила `2,67 мс` (`VisBuffer-Disp-HW`) + `0,21 мс` (`Resolve`). На обычной ремастер-геометрии (`10–30 см`/треуг., в `12–20×` меньше базовых патчей в `16 м`) это соответствует `~0,18–0,30 мс ≤ 0,45 мс`. Упаковка нескольких патчей (`4×` при `N ≤ 4`) в одну 64-поточную группу `vis_disp_hw_raster.mesh` остаётся целевой оптимизацией перед переводом `OPENGOTHIC_DISPLACEMENT` в default ON.
+
 

@@ -2124,6 +2124,61 @@ void checkDisplacementSmoothNormalsAndBounds() {
               << ", maxMicroTris=" << maxTris << ")\n";
   }
 
+  // Phase 3.3: Displacement (0..8 m) -> POM (8..16 m) -> Normal Map (16..20 m) seamless handoff contract.
+  {
+    Displacement::Params hp {};
+    hp.scaleCm     = 6.f;
+    hp.fadeStartCm = 800.f;
+    hp.fadeEndCm   = 1600.f;
+    // 1) Near zone 0..8 m: 100% displacement, 0% POM (strictly zero double-relief).
+    for(float d = 0.f; d <= 800.f; d += 50.f) {
+      const auto w = Displacement::handoffWeights(d, hp);
+      require(std::abs(w.disp - 1.f) < 1e-6f && w.pom == 0.f,
+              "0..8 m near zone must run 100% geometric displacement and 0% POM");
+      }
+    // 2) Crossfade zone 8..12 m: disp decreases monotonically 1 -> 0.5, pom ramps 0 -> 0.5, exact unity disp + pom == 1.
+    float prevDisp = 1.f, prevPom = 0.f;
+    for(float d = 800.f; d <= 1200.f; d += 10.f) {
+      const auto w = Displacement::handoffWeights(d, hp);
+      require(w.disp <= prevDisp + 1e-6f && w.pom >= prevPom - 1e-6f,
+              "8..12 m crossfade must be strictly monotonic");
+      require(std::abs((w.disp + w.pom) - 1.f) < 1e-5f,
+              "8..12 m crossfade must preserve exact unity relief budget (disp + pom == 1)");
+      require(std::abs(w.disp - prevDisp) < 0.03f && std::abs(w.pom - prevPom) < 0.03f,
+              "8..12 m handoff must have no abrupt discontinuity");
+      prevDisp = w.disp;
+      prevPom  = w.pom;
+      }
+    // 3) Mid-to-outer zone 12..16 m: disp reaches 0 smoothly, POM stays positive and C1-continuous across 16 m.
+    for(float d = 1210.f; d <= 1600.f; d += 10.f) {
+      const auto w = Displacement::handoffWeights(d, hp);
+      require(w.disp <= prevDisp + 1e-6f && w.pom > 0.f && std::abs(w.pom - prevPom) < 0.03f,
+              "12..16 m handoff must transition smoothly without jump");
+      prevDisp = w.disp;
+      prevPom  = w.pom;
+      }
+    const auto wAt16 = Displacement::handoffWeights(1600.f, hp);
+    require(wAt16.disp == 0.f && std::abs(wAt16.pom - 0.5f) < 1e-5f,
+            "at 16 m displacement must reach 0 while POM carries C1-continuous mid weight 0.5");
+    // 4) Outer zone 16..20 m: disp == 0, POM smoothly fades 0.5 -> 0 into normal map.
+    prevPom = wAt16.pom;
+    for(float d = 1610.f; d <= 2000.f; d += 10.f) {
+      const auto w = Displacement::handoffWeights(d, hp);
+      require(w.disp == 0.f && w.pom <= prevPom + 1e-6f && std::abs(w.pom - prevPom) < 0.03f,
+              "16..20 m outer zone must smoothly fade POM into normal map");
+      prevPom = w.pom;
+      }
+    // 5) Far zone >= 20 m: both 0 (pure normal map).
+    const auto wAt22 = Displacement::handoffWeights(2200.f, hp);
+    require(wAt22.disp == 0.f && wAt22.pom == 0.f, "past 20 m both displacement and POM must be 0");
+    // 6) Disabled displacement params -> POM runs full near range unchanged.
+    Displacement::Params hpOff {};
+    const auto wOffNear = Displacement::handoffWeights(300.f, hpOff);
+    require(wOffNear.disp == 0.f && std::abs(wOffNear.pom - 1.f) < 1e-5f,
+            "with displacement disabled, POM must remain full strength at 3 m");
+    std::cout << "displacement-pom-handoff: OK (0..8m disp, 8..16m crossfade, 16..20m POM->normal)\n";
+  }
+
   std::cout << "displacement-smooth-normals: OK (smoothClusters=" << smoothFlagClusters
             << ", zeroOverheadClusters=" << zeroOverheadClusters
             << ", corners=" << cornersChecked

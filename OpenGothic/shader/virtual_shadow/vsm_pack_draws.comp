@@ -86,7 +86,8 @@ void mainCmd() {
 
 #if defined(PASS0)
   if(gl_GlobalInvocationID.x==0) {
-    //indirectCmd = uvec3((vsm.header.meshletCount+gl_WorkGroupSize.x-1)/gl_WorkGroupSize.x, 1, 1);
+    const uint cnt = min(vsm.header.meshletCount, payloadSrc.length());
+    indirectCmd = uvec3((cnt + gl_WorkGroupSize.x - 1u) / gl_WorkGroupSize.x, 1u, 1u);
     }
 #endif
   }
