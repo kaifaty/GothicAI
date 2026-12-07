@@ -157,6 +157,7 @@ void HeadSkin::setup(const GltfHeadMesh* h) {
   invBindSockBind.clear();
   pose.clear();
   shownMat.clear();
+  bodyUsesDqs = false;
   nonIdentity = false;
   poseDirty   = false;
   if(head==nullptr || head->skin.empty())
@@ -189,6 +190,7 @@ void HeadSkin::setup(const GltfHeadMesh* h) {
   }
 
 void HeadSkin::bindSkeleton(const Skeleton* skel, const RenderRig* rig, size_t headSourceBone) {
+  bodyUsesDqs = (rig!=nullptr);
   if(!hasSkin())
     return;
   const auto& names = head->skin.jointNames;
@@ -217,6 +219,13 @@ void HeadSkin::bindSkeleton(const Skeleton* skel, const RenderRig* rig, size_t h
     invBindSockBind[j] = invBind*sockBind;
     }
   poseDirty = true;
+  }
+
+void HeadSkin::setBodyUsesDqs(bool on) {
+  if(bodyUsesDqs==on)
+    return;
+  bodyUsesDqs = on;
+  poseDirty   = true;
   }
 
 bool HeadSkin::applyRelative(const std::vector<Matrix4x4>& next) {
@@ -283,17 +292,18 @@ void HeadSkin::deformVertex(uint32_t v, Vec3& p, Vec3& n) const {
   if(j0>=nJ)
     return;
 
+  const bool useDqs = bodyUsesDqs && RenderRig::dqsEnabled();
   const Vec3 t0 = applyPoint(pose[j0].mat,p);
   if(w0>=0.9999f) {
     p = t0;
-    n = RenderRig::dqsEnabled() ? dqsRotate(pose[j0].quat,n) : applyVector(pose[j0].mat,n);
+    n = useDqs ? dqsRotate(pose[j0].quat,n) : applyVector(pose[j0].mat,n);
     const float l = n.quadLength();
     if(l>1e-12f)
       n = n/std::sqrt(l);
     return;
     }
 
-  if(!RenderRig::dqsEnabled()) {
+  if(!useDqs) {
     Vec3 pout = t0*w0;
     Vec3 nout = applyVector(pose[j0].mat,n)*w0;
     for(int k=1; k<4; ++k) {

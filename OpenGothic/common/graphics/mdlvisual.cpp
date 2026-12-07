@@ -515,7 +515,7 @@ void MdlVisual::setVisualBody(Npc& npc, MeshObjects::Mesh &&h, MeshObjects::Mesh
   // a new view of the head: the face goes to it again (the anims go on)
   const auto* hm = headMesh();
   const auto* fp = proto!=nullptr ? proto->face.get() : nullptr;
-  if(faceState || (hm!=nullptr && fp!=nullptr)) {
+  if(faceState || (hm!=nullptr && (fp!=nullptr || !hm->skin.empty()))) {
     auto& fs = ensureFace();
     fs.face.setup(hm,fp);
     // the jumps of the eyes repeat for the same npc (the test bench)
@@ -2116,11 +2116,13 @@ void MdlVisual::updateEyes(Npc& npc, uint64_t now) {
   }
 
 bool MdlVisual::updatesFace(const Npc& npc) const {
-  return (faceState && faceState->face.isActive()) || &npc==Eyes::probeNpc;
+  return (faceState && (faceState->face.isActive() || faceState->face.hasSkin())) || &npc==Eyes::probeNpc;
   }
 
 void MdlVisual::updateFace(Npc& npc) {
-  if(!faceState || !faceState->face.isActive()) {
+  const bool hasProfile = faceState && faceState->face.isActive();
+  const bool hasSkin    = faceState && faceState->face.hasSkin();
+  if(!hasProfile && !hasSkin) {
     if(&npc==Eyes::probeNpc)
       Eyes::subjectProbe = Eyes::Probe();
     return;
@@ -2128,36 +2130,43 @@ void MdlVisual::updateFace(Npc& npc) {
   auto& fs = *faceState;
   const bool     probing = &npc==FaceRig::probeNpc;
   const uint64_t now     = npc.world().tickCount();
-  // the gestures of the line, far too: a face seen again shows them as they go
-  fs.cueStarts.clear();
-  fs.cues.update(*fs.face.faceProfile(),now,talkState ? talkState->blink.lastBlink() : uint64_t(0),fs.cueStarts);
-  updateBrows(npc,now,probing);
-  for(auto& s:fs.cueStarts.cues)
-    playCue(s.name,s.mirror,s.hold,s.at,now);
-  // a lie: the leak of the felt emotion, the liar's blinks (ordinary ones keep away from them), a smile put on
-  if(fs.cueStarts.leak)
-    fs.face.startLeak(fs.cueStarts.leakFelt,fs.cueStarts.leakLower,fs.cueStarts.leakAt,now);
-  if(!fs.cueStarts.reserve.empty()) {
-    auto& bl = ensureTalk().blink;
-    for(auto r:fs.cueStarts.reserve)
-      bl.reserve(r);
-    }
-  for(uint32_t i=0; i<fs.cueStarts.blinks && EyeBlink::isEnabled(); ++i)
-    fs.face.startAnim("R_EYESBLINK",1,now+SpeechCues::LiarBlinkHold,now);
-  fs.face.setPosed(fs.cueStarts.posed,now);
-  // a far face stays as it was last shown, as a far one does not blink; its eyes stop
-  if(!head.view.isEmpty() && (npc.processPolicy()<=NpcProcessPolicy::AiNormal || probing)) {
-    updateEyes(npc,now);
-    fs.voiceFace.play(fs.face,now);
-    if(fs.face.hasSkin() && skInst!=nullptr && head.boneId<skInst->boneCount()) {
-      const Matrix4x4 headMat = headMesh()!=nullptr ? uniformHeadFrame(attachMatrix(head.boneId)) : attachMatrix(head.boneId);
-      const bool useRig = bodyRig!=nullptr && groomRig && !groomRig->rigPalette.empty();
-      const Matrix4x4* pal = useRig ? groomRig->rigPalette.data()
-                                    : (renderedPose.empty() ? skInst->transform() : renderedPose.data());
-      const size_t palCount = useRig ? groomRig->rigPalette.size() : skInst->boneCount();
-      fs.face.setSkinPose(headMat,pal,palCount);
+  if(hasProfile) {
+    // the gestures of the line, far too: a face seen again shows them as they go
+    fs.cueStarts.clear();
+    fs.cues.update(*fs.face.faceProfile(),now,talkState ? talkState->blink.lastBlink() : uint64_t(0),fs.cueStarts);
+    updateBrows(npc,now,probing);
+    for(auto& s:fs.cueStarts.cues)
+      playCue(s.name,s.mirror,s.hold,s.at,now);
+    // a lie: the leak of the felt emotion, the liar's blinks (ordinary ones keep away from them), a smile put on
+    if(fs.cueStarts.leak)
+      fs.face.startLeak(fs.cueStarts.leakFelt,fs.cueStarts.leakLower,fs.cueStarts.leakAt,now);
+    if(!fs.cueStarts.reserve.empty()) {
+      auto& bl = ensureTalk().blink;
+      for(auto r:fs.cueStarts.reserve)
+        bl.reserve(r);
       }
-    const auto r = fs.face.update(now);
+    for(uint32_t i=0; i<fs.cueStarts.blinks && EyeBlink::isEnabled(); ++i)
+      fs.face.startAnim("R_EYESBLINK",1,now+SpeechCues::LiarBlinkHold,now);
+    fs.face.setPosed(fs.cueStarts.posed,now);
+    }
+  // a far face keeps its last expression and stops blinking/eyes, while neck skinning still tracks the live body pose
+  const bool near = npc.processPolicy()<=NpcProcessPolicy::AiNormal || probing;
+  if(!head.view.isEmpty() && ((hasProfile && near) || hasSkin)) {
+    if(hasSkin && skInst!=nullptr && head.boneId<skInst->boneCount()) {
+      const Matrix4x4 headMat = headMesh()!=nullptr ? uniformHeadFrame(attachMatrix(head.boneId)) : attachMatrix(head.boneId);
+      size_t palCount = 0;
+      const Matrix4x4* pal = skinPalette(palCount);
+      if(pal!=nullptr && palCount>0)
+        fs.face.setSkinPose(headMat,pal,palCount);
+      }
+    FaceRig::Result r = FaceRig::Result::Same;
+    if(hasProfile && near) {
+      updateEyes(npc,now);
+      fs.voiceFace.play(fs.face,now);
+      r = fs.face.update(now);
+      } else {
+      r = fs.face.updateSkinOnly();
+      }
     if(r!=FaceRig::Result::Same) {
       const auto start = std::chrono::steady_clock::now();
       if(r==FaceRig::Result::Deformed) {
@@ -2174,7 +2183,7 @@ void MdlVisual::updateFace(Npc& npc) {
       fs.faceUploadUs = float(std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start).count());
       }
     }
-  if(probing) {
+  if(probing && hasProfile) {
     fs.face.probe(FaceRig::subjectProbe,now);
     FaceRig::subjectProbe.uploadUs    = fs.faceUploadUs;
     FaceRig::subjectProbe.accents     = uint32_t(fs.voiceBrows.accents().size());
@@ -2182,8 +2191,12 @@ void MdlVisual::updateFace(Npc& npc) {
     FaceRig::subjectProbe.listenNods  = fs.listenFace.nods();
     FaceRig::subjectProbe.listenFaces = fs.listenFace.faces();
     }
-  if(&npc==Eyes::probeNpc)
-    fs.eyes.probe(Eyes::subjectProbe);
+  if(&npc==Eyes::probeNpc) {
+    if(hasProfile)
+      fs.eyes.probe(Eyes::subjectProbe);
+    else
+      Eyes::subjectProbe = Eyes::Probe();
+    }
   }
 
 void MdlVisual::startMMAnim(Npc& npc, std::string_view anim, std::string_view bone) {

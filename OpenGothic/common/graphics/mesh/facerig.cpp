@@ -1490,9 +1490,44 @@ Vec4 FaceRig::evalWrinkles(const std::vector<float>& w) const {
   return Vec4(ch[0],ch[1],ch[2],ch[3]);
   }
 
+FaceRig::Result FaceRig::updateSkinOnly() {
+  if(head==nullptr || !skin.hasSkin())
+    return Result::Same;
+  const bool skinActive = skin.isActive();
+  const bool skinDirty  = skin.isDirty();
+  if(!skinActive && !isActive()) {
+    if(!deformed && !dirty)
+      return Result::Same;
+    skin.markShown();
+    deformed = false;
+    dirty    = false;
+    return Result::Rest;
+    }
+  const bool whole = dirty || !deformed;
+  if(!whole && !skinDirty)
+    return Result::Same;
+  if(whole && !skinActive && !hasLidShade())
+    return Result::Same;
+  changedFirst = uint32_t(-1);
+  changedEnd   = 0;
+  if(basePos.size()!=head->mesh.positions.size() || deform.size()!=head->renderVertexIds.size()*2) {
+    prepare();
+    lidMargins();
+    }
+  writeSkin();
+  skin.markShown();
+  if(whole) {
+    changedFirst = 0;
+    changedEnd   = uint32_t(head->renderVertexIds.size());
+    }
+  deformed = true;
+  dirty    = false;
+  return Result::Deformed;
+  }
+
 FaceRig::Result FaceRig::update(uint64_t now) {
   if(!isActive())
-    return Result::Same;
+    return skin.hasSkin() ? updateSkinOnly() : Result::Same;
   runs.erase(std::remove_if(runs.begin(),runs.end(),[&](const CueRun& r) {
     return now>r.start && float(now-r.start)>profile->cues[r.cue].span(r.hold);
     }),runs.end());

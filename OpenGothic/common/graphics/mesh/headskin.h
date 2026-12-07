@@ -20,6 +20,8 @@ class HeadSkin final {
   public:
     void setup(const GltfHeadMesh* head);
     void bindSkeleton(const Skeleton* skel, const RenderRig* rig, size_t headSourceBone);
+    // Override whether the bound body uses DQS (set automatically by bindSkeleton from rig!=nullptr).
+    void setBodyUsesDqs(bool on);
     // Compute head-local relative bone transforms from the live world head frame and body palette.
     // Returns true when the relative neck pose changed since the last applied frame.
     bool updatePose(const Tempest::Matrix4x4& headWorldFrame, const Tempest::Matrix4x4* bodyPalette, size_t bodyCount);
@@ -51,6 +53,7 @@ class HeadSkin final {
     std::vector<Tempest::Matrix4x4> invBindSockBind;  // inv(M_bone_bind[j]) * M_sock_bind
     std::vector<JointPose>          pose;
     std::vector<Tempest::Matrix4x4> shownMat;
+    bool                            bodyUsesDqs = false;
     bool                            nonIdentity = false;
     bool                            poseDirty   = false;
   };

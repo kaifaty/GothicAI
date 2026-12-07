@@ -3103,6 +3103,7 @@ void headDqsSkinningCases() {
   rig.setup(&head, prof.get());
   require(rig.hasSkin(), "head skin must be detected");
   rig.bindSkin(&skel, nullptr, 2);  // socket = Head bone (index 2)
+  rig.setSkinBodyUsesDqs(true);     // match RenderRig GPU DQS path for the 5 km DQS seam test
 
   // Construct an extreme posed world frame at 5 km from origin (500,000 cm) with 60-deg yaw + 25-deg pitch + 20-deg roll!
   auto rotMat = [](Vec3 axis, float deg) {
@@ -3212,6 +3213,51 @@ void headDqsSkinningCases() {
   // Raw morph delta is (0, -3, +1); because v1 has 30% Neck2 (-30 deg relative yaw/pitch/roll),
   // the actual displacement in head local space must differ significantly from raw (0, -3, +1)!
   require(std::abs(dLocal.x) > 0.1f, "morph delta must be transformed by neck DQS skinning (morph-before-skin)");
+
+  // Far-range updateSkinOnly() must keep frozen facial morphs intact while tracking live neck pose!
+  const Matrix4x4 mN2Far = mN1 * transMat(0.f, 6.f, 0.f) * rotMat({0,1,0}, -20.f);
+  const Matrix4x4 mHdFar = mN2Far * transMat(0.f, 6.f, 0.f) * rotMat({0,1,0}, -20.f);
+  const Matrix4x4 palFar[3] = {mN1, mN2Far, mHdFar};
+  rig.setSkinPose(mHdFar, palFar, 3);
+  require(rig.updateSkinOnly() == FaceRig::Result::Deformed, "far updateSkinOnly must update neck pose");
+  const Vec3 v1Far(rig.deformation()[2].x, rig.deformation()[2].y, rig.deformation()[2].z);
+  require((v1Far - v1After).length() > 0.5f, "far neck turn must visibly move skinned jaw vertex");
+  // Returning neck to rest while far must restore rest neck WITHOUT dropping the frozen jawOpen morph!
+  const Matrix4x4 palRest[3] = {skel.tr[0], skel.tr[1], skel.tr[2]};
+  rig.setSkinPose(skel.tr[2], palRest, 3);
+  require(rig.updateSkinOnly() == FaceRig::Result::Deformed, "far rest neck must keep frozen face deformation");
+  const Vec3 v1FarRest(rig.deformation()[2].x, rig.deformation()[2].y, rig.deformation()[2].z);
+  require(close(v1FarRest.y, -5.f, 1e-3f) && close(v1FarRest.z, 9.f, 1e-3f),
+          "far rest neck must preserve frozen jawOpen morph (0, -2-3, 8+1)");
+
+  // Vanilla body without RenderRig (rig == nullptr -> bodyUsesDqs == false) must match body LBS!
+  {
+    FaceRig lbsRig;
+    lbsRig.setup(&head, prof.get());
+    lbsRig.bindSkin(&skel, nullptr, 2);  // no RenderRig -> automatic LBS mode
+    lbsRig.setSkinPose(mHd, palette, 3);
+    require(lbsRig.update(10) == FaceRig::Result::Deformed, "vanilla LBS head skin must deform");
+    const Vec3 bodyLbsPos = tWorld[1]*0.50f + tWorld[0]*0.25f + tWorld[2]*0.25f;
+    const Vec3 headLbsLocal(lbsRig.deformation()[0].x, lbsRig.deformation()[0].y, lbsRig.deformation()[0].z);
+    const Vec3 headLbsWorld = worldPoint(mHd, headLbsLocal);
+    const float lbsErrCm = (headLbsWorld - bodyLbsPos).length();
+    require(lbsErrCm < 0.05f, "vanilla body LBS seam mismatch: " + std::to_string(lbsErrCm) + " cm");
+  }
+
+  // Skinned head WITHOUT optional FaceProfile must still deform its neck and clear cleanly at rest!
+  {
+    FaceRig noProfRig;
+    noProfRig.setup(&head, nullptr);
+    require(!noProfRig.isActive() && noProfRig.hasSkin(), "no-profile skinned head must report hasSkin");
+    noProfRig.bindSkin(&skel, nullptr, 2);
+    noProfRig.setSkinBodyUsesDqs(true);
+    noProfRig.setSkinPose(mHd, palette, 3);
+    require(noProfRig.update(10) == FaceRig::Result::Deformed, "no-profile skinned head must deform");
+    const Vec3 npPos = worldPoint(mHd, {noProfRig.deformation()[0].x, noProfRig.deformation()[0].y, noProfRig.deformation()[0].z});
+    require((npPos - bodyWorldPos).length() < 0.05f, "no-profile skinned head seam must match DQS body");
+    noProfRig.setSkinPose(skel.tr[2], palRest, 3);
+    require(noProfRig.update(20) == FaceRig::Result::Rest, "no-profile skinned head must return Rest at identity");
+  }
 
   // Also test binary GLB loading of a skinned head (skins + JOINTS_0 + WEIGHTS_0 + rigid unskinned part)
   {

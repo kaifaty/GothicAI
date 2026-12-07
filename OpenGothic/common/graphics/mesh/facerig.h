@@ -317,12 +317,17 @@ class FaceRig final {
     void   bindSkin(const Skeleton* skel, const RenderRig* rig, size_t headSourceBone) {
       skin.bindSkeleton(skel,rig,headSourceBone);
       }
+    void   setSkinBodyUsesDqs(bool on) {
+      skin.setBodyUsesDqs(on);
+      }
     void   setSkinPose(const Tempest::Matrix4x4& headWorldFrame, const Tempest::Matrix4x4* bodyPalette, size_t bodyCount) {
       skin.updatePose(headWorldFrame,bodyPalette,bodyCount);
       }
     void   setSkinRelativePose(const Tempest::Matrix4x4* relBones, size_t count) {
       skin.setRelativePose(relBones,count);
       }
+    // Update only neck/jaw skeletal skinning (for skinned heads without a FaceProfile, or AiFar NPCs with frozen expressions)
+    Result updateSkinOnly();
     // the face from the voice (speech_face, SpeechFace): the weights of its track now as head targets, how far it
     // shows (0..1), and whether the track was made with an emotion. Set by the owner each frame before update. While
     // it shows, VISEME (the mouth by loudness) and the brows of the voice give way to it, the mouth shapes of the
