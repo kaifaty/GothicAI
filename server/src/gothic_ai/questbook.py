@@ -39,7 +39,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -703,6 +703,7 @@ class QuestBook:
         places: PlaceBook | None = None,
         dialogue: DialogueManager | None = None,
         journal: Journal | None = None,
+        plot_npcs: Iterable[str] | None = None,
     ) -> None:
         self.link = link
         self.graph = graph
@@ -712,7 +713,7 @@ class QuestBook:
         self.places = places
         self.dialogue = dialogue
         self.journal = journal or Journal()
-        self.rules = Rules.of(graph)
+        self.rules = Rules.of(graph, plot_npcs=plot_npcs)
         self.quests: dict[str, Quest] = {}  # by id, in the order they were made
         self._version = -1
         self._generation = 0

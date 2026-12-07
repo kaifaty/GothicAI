@@ -202,7 +202,7 @@ async def serve(args: argparse.Namespace) -> int:
     log.info("lines in a fight: %s", quick_at or "the conversational model")
     log.info("wolves hear the hero: %s", "off" if not args.beasts else f"tone by {quick_at or 'the rules'}")
     if world_pack is not None:
-        graph = storygraph.load(world_pack.story_graph_path) if world_pack.story_graph_path else None
+        graph = world_pack.load_story_graph()
         place_book = places.PlaceBook(world_pack.places_data) if world_pack.places_data else None
     else:
         graph = (
@@ -416,12 +416,24 @@ async def places_cmd(args: argparse.Namespace) -> int:
             if p.get("id") in ids:
                 names[p["id"]] = {k: str(p.get(k, "")) for k in ("ru", "where_ru", "en", "where_en")}
         print(f"{len(names)} names kept from {args.names}", flush=True)
+    pack_arg = getattr(args, "world_pack", None)
+    wp = WorldPack.from_dir(Path(pack_arg)) if pack_arg else None
+    label_instr = (
+        str(wp.prompts["places_label"])
+        if wp and "places_label" in wp.prompts
+        else places.LABEL_INSTRUCTIONS
+    )
+    kind_instr = (
+        str(wp.prompts["places_kind"])
+        if wp and "places_kind" in wp.prompts
+        else places.KIND_INSTRUCTIONS
+    )
     llm = _backend(args)
     try:
         fresh = [g for g in groups if g.id not in names]
         if fresh:
-            names |= await places.label(fresh, llm, among=groups)
-        kind = await places.kinds(groups, names, surveys, llm)
+            names |= await places.label(fresh, llm, among=groups, instructions=label_instr)
+        kind = await places.kinds(groups, names, surveys, llm, instructions=kind_instr)
     finally:
         await llm.aclose()
     book = places.book(groups, names, data.get("world"), surveys, kind)
@@ -435,8 +447,16 @@ async def lore_cmd(args: argparse.Namespace) -> int:
     """The book of facts (lore.py): who and what is where, as each npc of the world knows it from its
     dialogs. Picks up where a run stopped; `--who`: only these, afresh."""
     data = json.loads(await asyncio.to_thread(Path(args.dump).read_text, encoding="utf-8"))
-    book = places.PlaceBook.load()
-    graph = _story_graph(args, Path(args.game_dir) if args.game_dir else None)
+    pack_arg = getattr(args, "world_pack", None)
+    wp = WorldPack.from_dir(Path(pack_arg)) if pack_arg else None
+    book = (
+        places.PlaceBook(wp.places_data)
+        if wp is not None and wp.places_data
+        else places.PlaceBook.load()
+    )
+    graph = wp.load_story_graph() if wp is not None else _story_graph(
+        args, Path(args.game_dir) if args.game_dir else None
+    )
     if book is None or graph is None:
         print("lore: needs the book of places and the story graph", file=sys.stderr)
         return 2
@@ -463,9 +483,12 @@ async def lore_cmd(args: argparse.Namespace) -> int:
         text = json.dumps(book_data, ensure_ascii=False, indent=1)
         out.write_text(text, encoding="utf-8")
 
+    lore_instr = str(wp.prompts["lore_extract"]) if wp and "lore_extract" in wp.prompts else lore.INSTRUCTIONS
     llm = _backend(args)
     try:
-        facts = await lore.build(npcs, graph, book, people, llm, done=done, save=save)
+        facts = await lore.build(
+            npcs, graph, book, people, llm, done=done, save=save, instructions=lore_instr
+        )
     finally:
         await llm.aclose()
     save(facts)
@@ -1399,6 +1422,7 @@ def main() -> None:
     p.add_argument("--area", action="append", help="only these parts of the world (FARM1, CITY...)")
     p.add_argument("--dry-run", action="store_true", help="only show the groups, no model calls")
     p.add_argument("--names", help="keep the names of this book (read through already), name only the rest")
+    p.add_argument("--world-pack", help="optional WorldPack directory for place prompts")
     _add_llm_args(p)
 
     p = sub.add_parser("lore", help="who and what is where, as each npc knows it from its dialogs (lore.py)")
@@ -1406,6 +1430,10 @@ def main() -> None:
     p.add_argument("--out", default=str(lore.LORE), help="the book of facts to write")
     p.add_argument("--who", action="append", help="only these npc's, afresh")
     p.add_argument("--story-graph", help="storygraph JSON (default: made from the game's scripts and cached)")
+    p.add_argument(
+        "--world-pack",
+        help="optional WorldPack directory for places, storygraph, and lore prompt",
+    )
     _add_llm_args(p)
 
     p = sub.add_parser("login", help="sign in to a provider")

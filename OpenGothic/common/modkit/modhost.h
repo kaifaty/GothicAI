@@ -88,7 +88,9 @@ class ModHost final {
                             std::vector<std::string>& warnings,
                             std::string& error);
 
-    std::string_view activeGameId() const noexcept { return gameId; }
+    std::string_view             activeGameId() const noexcept { return gameId; }
+    const std::filesystem::path& activeGameDir() const noexcept { return activeGamePath; }
+    std::filesystem::path        activeAiPackDir() const;
 
     bool hasMods() const noexcept { return !mods.empty(); }
     bool hasSavedNpcRemap() const noexcept { return savedNpcRemapPresent; }
@@ -284,6 +286,8 @@ class ModHost final {
     ModHostConfig                             config;
     ContentRegistry*                          activeRegistry = nullptr;
     std::string                               gameId;
+    std::filesystem::path                     activeGamePath;
+    std::string                               activeAiPackRel;
     std::vector<ModManifest>                  orderedManifests;
     std::vector<std::unique_ptr<ModRuntime>>  mods;
     ModStateStore                             state;

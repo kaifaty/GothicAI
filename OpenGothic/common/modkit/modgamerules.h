@@ -90,7 +90,12 @@ class ModGameRules final : public GameRules {
     const GuildTraits& guildTraits() const override { return traits; }
     const GuildRecord& guildVal() const override    { return guilds; }
     Attitude personAttitude(const Npc& a, const Npc& b) const override;
+    Attitude guildAttitude(const Npc& a, const Npc& b) const override;
     bool isFriendlyFire(const Npc& src, const Npc& dst) const override;
+    bool isGuildWolf(uint32_t guild) const override;
+    bool isHumanGuild(uint32_t guild) const override;
+    bool isBanditGuild(uint32_t guild) const override;
+    std::string_view guildName(uint32_t guild) const override;
 
     // Damage and native combat tactics.
     DamageValue damageValue(Npc& src, Npc& other, const Bullet* bullet, bool isSpell, const Damage& spellDamage, CollideMask mask, int critRoll = -1) override;
@@ -119,6 +124,7 @@ class ModGameRules final : public GameRules {
     AiOuputPipe* openDlgOuput(Npc& player, Npc& npc) override;
     auto dialogChoices(std::shared_ptr<NpcRecord> self, std::shared_ptr<NpcRecord> npc, const std::vector<uint32_t>& except, bool includeImp) -> std::vector<DlgChoice> override;
     std::string_view messageFromSvm(std::string_view id, int voice) const override;
+    std::string_view messageByName(std::string_view id) const override;
     uint32_t messageTime(std::string_view id) const override;
     void printCannotUseError(Npc& npc, int32_t attribute, int32_t value) override;
     void printCannotCastError(Npc& npc, int32_t playerMagic, int32_t itemMagic) override;

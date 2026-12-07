@@ -99,6 +99,7 @@
 #include "game/definitions/fightdefinitiondata.h"
 #include "game/definitions/menudefinitions.h"
 #include "import/basegothic_ui.h"
+#include "import/basegothic_ai.h"
 #include "game/definitions/musicdefinitiondata.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "game/definitions/nativeworldplacement.h"
@@ -1340,6 +1341,25 @@ int selfTest() {
     }
   require(uiRejected,"BaseGothicUi::verifyUi must reject tampered back_tex");
   }
+  {
+  const fs::path aiSrc = dir/"ai_src";
+  const fs::path aiOut = dir/"ai_out";
+  fs::create_directories(aiSrc);
+  {
+    std::ofstream f(aiSrc/"world.json");
+    f << "{\"id\":\"base_gothic\",\"is_gothic_default\":true}\n";
+  }
+  {
+    std::ofstream f(aiSrc/"voices.json");
+    f << "{\"hero_voice\":\"15\"}\n";
+  }
+  BaseGothicAi::exportAi(aiOut,aiSrc);
+  require(fs::is_regular_file(aiOut/"ai/world.json"),"BaseGothicAi::exportAi must copy world.json");
+  require(fs::is_regular_file(aiOut/"ai/voices.json"),"BaseGothicAi::exportAi must copy voices.json");
+  const fs::path emptyOut = dir/"ai_empty";
+  BaseGothicAi::exportAi(emptyOut,dir/"missing_ai_src");
+  require(!fs::exists(emptyOut/"ai"),"BaseGothicAi::exportAi must be a no-op when source dir is missing");
+  }
 
   fs::remove_all(dir);
   std::cout << "self-test passed\n";
@@ -1355,10 +1375,19 @@ int main(int argc, char** argv) {
       BaseImport::onZenkitLog(level,component,message);
       });
 #ifdef _WIN32
-    const auto args=FileUtil::windowsArguments(1);
+    const auto rawArgs=FileUtil::windowsArguments(1);
 #else
-    const std::vector<std::string> args(argv+1,argv+argc);
+    const std::vector<std::string> rawArgs(argv+1,argv+argc);
 #endif
+    std::vector<std::string> args;
+    args.reserve(rawArgs.size());
+    for(size_t i=0; i<rawArgs.size(); ++i) {
+      if(rawArgs[i]=="--ai-gamedata" && i+1<rawArgs.size()) {
+        BaseGothicAi::setGamedataDir(FileUtil::pathFromUtf8(rawArgs[++i]));
+        continue;
+        }
+      args.push_back(rawArgs[i]);
+      }
     const auto path=[&](size_t i) { return FileUtil::pathFromUtf8(args[i]); };
     if(args.size()==1 && args[0]=="formats") {
       std::cout << "{\"base\":\"" << BaseFormatSha256 << "\",\"videos\":\"" << VideoData::formatSha256()

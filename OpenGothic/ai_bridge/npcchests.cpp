@@ -1,5 +1,5 @@
 #include "npcchests.h"
-#include "game/gamescript.h"
+#include "game/storyscripthost.h"
 
 #include <algorithm>
 #include <cctype>
@@ -11,6 +11,7 @@
 #include <rapidjson/writer.h>
 
 #include "game/inventory.h"
+#include "npcfind.h"
 #include "utils/ascii.h"
 #include "world/objects/interactive.h"
 #include "world/objects/item.h"
@@ -31,7 +32,7 @@ std::string upper(std::string_view s) {
   }
 
 std::string npcSymbol(World& world, const Npc& npc) {
-  return std::string(world.script().storyNpcName(npc.instanceSymbol()));
+  return AiNpc::npcSymbol(world,npc);
   }
 
 float dist(const Tempest::Vec3& a, const Tempest::Vec3& b) {
@@ -42,7 +43,7 @@ float dist(const Tempest::Vec3& a, const Tempest::Vec3& b) {
 bool hasKey(World& world, Npc& npc, Interactive& chest) {
   if(chest.keyName().empty())
     return false;
-  const auto key = world.script().findItemInstance(chest.keyName());
+  const auto key = AiNpc::findItemInstance(world,chest.keyName());
   return key && npc.inventory().itemCount(*key)>0;
   }
 
@@ -80,15 +81,14 @@ void writeStart(World& world, Interactive& chest, rapidjson::Writer<rapidjson::S
                          : 1;
     if(count<=0)
       continue;
-    auto& script = world.script();
-    auto id = script.findItemInstance(itemToken);
+    auto id = AiNpc::findItemInstance(world,itemToken);
     if(!id)
-      id = script.findItemInstance(upper(itemToken));
+      id = AiNpc::findItemInstance(world,upper(itemToken));
     if(!id)
       continue;
-    const auto sym  = script.storyItemName(*id);
-    const auto inst = sym.empty() ? upper(itemToken) : std::string(sym);
-    const auto name = script.itemNameForQuery(*id).value_or("");
+    const auto sym  = AiNpc::itemSymbol(world,*id);
+    const auto inst = sym.empty() ? upper(itemToken) : sym;
+    const auto name = AiNpc::itemDisplayName(world,*id);
     w.StartObject();
     w.Key("item");  w.String(inst.data(),rapidjson::SizeType(inst.size()));
     w.Key("name");  w.String(name.data(),rapidjson::SizeType(name.size()));
@@ -101,7 +101,7 @@ void writeStart(World& world, Interactive& chest, rapidjson::Writer<rapidjson::S
 void writeItems(World& world, Interactive& chest, rapidjson::Writer<rapidjson::StringBuffer>& w) {
   w.StartArray();
   for(auto it = chest.inventory().iterator(Inventory::T_Ransack); it.isValid(); ++it) {
-    const auto sym  = world.script().storyItemName(uint32_t(it->clsId()));
+    const auto sym  = AiNpc::itemSymbol(world,it->clsId());
     const auto name = it->displayName();
     w.StartObject();
     w.Key("item");  w.String(sym.data(),rapidjson::SizeType(sym.size()));

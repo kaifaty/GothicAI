@@ -12,7 +12,6 @@ from .dialogue_state import Conversation, SceneLine, ScenePlay, Voice
 from .dialogue_text import to_game_text
 from .face_track import HeldVoice
 from .game import GameError
-from .persona import MOOD_DELIVERY
 from .protocol import HushCmd, LineVoice, Mood, SayAudioCmd, SayCmd, SayEndCmd
 from .tts import TtsClient, TtsError, WordMatcher, WordTiming
 
@@ -83,9 +82,10 @@ class DialogueVoiceMixin:
             chunks.append((pcm, pending_words.copy() or None))
             pending_words.clear()
 
-        mood = MOOD_DELIVERY[line.mood] if line.mood else ""
-        style = "; ".join(s for s in (mood, QUIET_STYLE if quiet else "") if s)
-        persona = self.personas.get(line.npc, line.name)
+        mood = self.mood_delivery.get(line.mood, "") if line.mood else ""
+        quiet_style = str(self._prompt("quiet_style", QUIET_STYLE))
+        style = "; ".join(s for s in (mood, quiet_style if quiet else "") if s)
+        persona = self.personas.get(line.npc, line.name, guild=self.guild_of(line.npc))
         try:
             speech = await self._scene_tts.stream(
                 line.text, persona.voice_id, persona.voice, start, chunk, style, on_words=words
@@ -145,7 +145,7 @@ class DialogueVoiceMixin:
             else:
                 held.chunks.append((pcm, timings))
 
-        persona = self.personas.get(npc, name)
+        persona = self.personas.get(npc, name, guild=self.guild_of(npc))
         try:
             async with self._story_order:
                 speech = await self._story_tts.stream(

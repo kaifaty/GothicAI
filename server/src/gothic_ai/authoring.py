@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import logging
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -319,6 +320,7 @@ class Author:
         dialogue: DialogueManager | None = None,
         journal: Journal | None = None,
         book: QuestBook | None = None,
+        plot_npcs: Iterable[str] | None = None,
     ) -> None:
         self.link = link
         self.graph = graph
@@ -333,9 +335,17 @@ class Author:
         self.dialogue = dialogue
         self.journal = journal or Journal()
         self.book = book or QuestBook(
-            link, graph, patches, chronicle, director, places=places, dialogue=dialogue, journal=self.journal
+            link,
+            graph,
+            patches,
+            chronicle,
+            director,
+            places=places,
+            dialogue=dialogue,
+            journal=self.journal,
+            plot_npcs=plot_npcs,
         )
-        self.rules = Rules.of(graph)
+        self.rules = Rules.of(graph, plot_npcs=plot_npcs)
         self.old: dict[str, OldQuest] = {}  # made before the book, by id
         link.listeners.append(self._on_message)
         if dialogue is not None:

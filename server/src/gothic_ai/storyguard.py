@@ -34,15 +34,25 @@ def asleep(state: str) -> bool:
 class StoryGuard:
     """Whose body stays where it is."""
 
-    def __init__(self, graph: StoryGraph | None) -> None:
+    def __init__(
+        self,
+        graph: StoryGraph | None,
+        *,
+        plot_npcs: Iterable[str] | None = None,
+    ) -> None:
         self.graph = graph
-        self.rules = Rules.of(graph) if graph is not None else None
+        self._plot_prefixes = (
+            PLOT_NPCS if plot_npcs is None else tuple(str(p).upper() for p in plot_npcs)
+        )
+        self.rules = (
+            Rules.of(graph, plot_npcs=self._plot_prefixes) if graph is not None else None
+        )
         self.posts = set(_readers(graph, (POST_CALL,))) if graph is not None else set()
 
     def plot(self, npc: str) -> bool:
         if self.rules is not None:
             return self.rules.plot_npc(npc)
-        return npc.upper().startswith(PLOT_NPCS)
+        return bool(self._plot_prefixes) and npc.upper().startswith(self._plot_prefixes)
 
     def body(self, npc: str, state: str = "", *, lang: str = "ru") -> str | None:
         """Why the npc must stay where it is (Russian, for the journal and the console), or None if it may

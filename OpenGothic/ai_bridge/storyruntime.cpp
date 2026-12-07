@@ -8,10 +8,8 @@
 #include "definitionjson.h"
 #include "execcore.h"
 #include "exprjson.h"
-#include "game/definitions/basescripts.h"
-#include "stocklanguage.h"
-#include "game/gamescript.h"
-#include "gothic.h"
+#include "game/gamehost.h"
+#include "game/storyscripthost.h"
 #include "resources.h"
 #include "world/world.h"
 
@@ -26,7 +24,7 @@ struct PreparedQueries {
   std::map<std::string,ExprP,std::less<>> conditions;
   };
 
-PreparedQueries readPreparedQueries() {
+PreparedQueries readPreparedQueries(std::string_view expectedSha256) {
   using namespace DefinitionJson;
   const auto path = Resources::baseDir()/"storygraph"/"story.json";
   if(!std::filesystem::exists(path))
@@ -35,7 +33,7 @@ PreparedQueries readPreparedQueries() {
   const auto graph = DefinitionJson::read(path);
   const auto& sources = at(graph,"sources");
   require(integer(at(graph,"version"))==1 &&
-          string(at(sources,"program_native_sha256"))==baseStockProfile().gameSha256,
+          string(at(sources,"program_native_sha256"))==expectedSha256,
           "prepared story graph differs from the active stock program");
 
   const auto& functions = at(graph,"functions");
@@ -242,9 +240,9 @@ StoryRuntime::StoryRuntime(std::function<std::string(const std::string&,const st
 
 StoryRuntime::~StoryRuntime() = default;
 
-GameScript* StoryRuntime::script() const {
-  World* w = Gothic::inst().world();
-  return (w!=nullptr && w->hasScript()) ? &w->script() : nullptr;
+IStoryScriptHost* StoryRuntime::script() const {
+  World* w = GameHost::inst().activeWorld();
+  return w!=nullptr ? w->rules().storyHost() : nullptr;
   }
 
 void StoryRuntime::clear() {
@@ -258,7 +256,7 @@ void StoryRuntime::clear() {
   }
 
 std::string StoryRuntime::addVar(const std::string& name, int32_t first) {
-  if(name.rfind(OwnSymbols::Prefix,0)!=0)
+  if(name.rfind(DirectorSymbolPrefix,0)!=0)
     return name + ": a variable of the director's is named DIR_...";
   if(auto* sc = script()) {
     if(auto err = whyNotVar(*sc,name); !err.empty())
@@ -289,11 +287,11 @@ void StoryRuntime::ensureVars() {
     }
   }
 
-std::string StoryRuntime::whyNotVar(GameScript& script, const std::string& name) {
-  if(name.rfind(OwnSymbols::Prefix,0)!=0)
+std::string StoryRuntime::whyNotVar(IStoryScriptHost& script, const std::string& name) {
+  if(name.rfind(DirectorSymbolPrefix,0)!=0)
     return name + ": a variable of the director's is named DIR_...";
-  auto* own = script.ownSymbols().find(name);
-  if(own!=nullptr ? own->kind!=OwnSymbols::Kind::Int : script.storySymbolIndex(name).has_value())
+  const auto own = script.findDirectorSymbol(name);
+  if(own ? own->kind!=IStoryScriptHost::DirectorSymbolKind::Int : script.storySymbolIndex(name).has_value())
     return name + " is taken";
   return {};
   }
@@ -301,14 +299,14 @@ std::string StoryRuntime::whyNotVar(GameScript& script, const std::string& name)
 std::optional<int32_t> StoryRuntime::intOf(const std::string& name) {
   ensureVars();
   if(auto* sc = script())
-    return sc->ownSymbols().intValue(name);
+    return sc->directorIntValue(name);
   return std::nullopt;
   }
 
 bool StoryRuntime::setInt(const std::string& name, int32_t value) {
   ensureVars();
   auto* sc = script();
-  return sc!=nullptr && sc->ownSymbols().setInt(name,value);
+  return sc!=nullptr && sc->setDirectorIntValue(name,value);
   }
 
 void StoryRuntime::ensurePredicates() {
@@ -319,7 +317,7 @@ void StoryRuntime::ensurePredicates() {
   PreparedQueries queries;
   try {
     if(sc->usesVerifiedNpcProgram())
-      queries = readPreparedQueries();
+      queries = readPreparedQueries(sc->stockGameSha256());
     }
   catch(const std::exception& e) {
     Log::e("[story] prepared queries unavailable: ",e.what());
@@ -441,7 +439,7 @@ std::optional<storygraph::NativeValue> StoryRuntime::evaluate(const ExprP& e, st
     *instanceName = host->instanceName(result->inst);
     if(instanceName->empty())
       *instanceName = "?";
-    else if(!instanceName->starts_with(OwnSymbols::Prefix))
+    else if(!instanceName->starts_with(DirectorSymbolPrefix))
       *instanceName = storygraph::ident(*instanceName);
     }
   return result;

@@ -531,16 +531,24 @@ bool GameScript::npc_checkinfo(std::shared_ptr<daedalus::INpc> npcRef, int imp) 
     bool valid=false;
     if(info->condition)
       valid = dialogFunction(uint32_t(info->condition))!=0;
-    if(Gothic::inst().dialogFilterFn)
-      Gothic::inst().dialogFilterFn(*info,valid);
+    if(GameHost::inst().dialogFilterFn) {
+      const DialogNodeRef ref{
+        info->symbol_index(),
+        info->condition > 0 ? uint32_t(info->condition) : 0u,
+        info->information > 0 ? uint32_t(info->information) : 0u,
+        info->npc > 0 ? uint32_t(info->npc) : 0u,
+        };
+      GameHost::inst().dialogFilterFn(ref, valid);
+      }
     if(valid) {
       return true;
       }
     }
-  if(Gothic::inst().dialogExtraFn) {
+  if(GameHost::inst().dialogExtraFn) {
     std::vector<DlgChoice> extra;
-    Gothic::inst().dialogExtraFn(static_cast<const daedalus::INpc&>(n->handle()),imp!=0,extra);
-    return !extra.empty();
+    GameHost::inst().dialogExtraFn(static_cast<const daedalus::INpc&>(n->handle()).symbol_index(),imp!=0,extra);
+    if(!extra.empty())
+      return true;
     }
   return false;
   }

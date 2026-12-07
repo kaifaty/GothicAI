@@ -62,7 +62,6 @@ from .dialogue_constants import STEP_RETRIES as STEP_RETRIES
 from .dialogue_constants import SUMMARY_FIRST_S as SUMMARY_FIRST_S
 from .dialogue_constants import SUMMARY_INSTRUCTIONS as SUMMARY_INSTRUCTIONS
 from .dialogue_constants import SURRENDER_CLASSIFIER as SURRENDER_CLASSIFIER
-from .dialogue_constants import SVM_EVENTS as SVM_EVENTS
 from .dialogue_constants import SVM_HINT as SVM_HINT
 from .dialogue_constants import SVM_QUIET_S as SVM_QUIET_S
 from .dialogue_constants import SVM_RECOVER_S as SVM_RECOVER_S
@@ -70,6 +69,7 @@ from .dialogue_constants import SVM_REPLY_S as SVM_REPLY_S
 from .dialogue_constants import SVM_WORDS_MAX as SVM_WORDS_MAX
 from .dialogue_constants import TALK_WARM_S as TALK_WARM_S
 from .dialogue_constants import TTS_PAUSE as TTS_PAUSE
+from .dialogue_constants import default_svm_events as default_svm_events
 from .dialogue_quick import DialogueQuickMixin
 from .dialogue_state import Conversation as Conversation
 from .dialogue_state import FirstReaction as FirstReaction
@@ -195,9 +195,20 @@ class DialogueManager(
         quick: LLMBackend | None = None,
         svm_lines: bool = True,
         face: FaceVoice | None = None,
+        world_pack: Any = None,
     ) -> None:
         self.link = link
         self.face = face  # v63: face tracks of voiced lines (face_track.py), None: none
+        pack = world_pack or getattr(personas, "world_pack", None)
+        self.world_pack = pack
+        self.killer_guilds = frozenset(pack.meta.killer_guilds) if pack is not None else KILLERS
+        self.svm_events: dict[str, Any] = (
+            dict(pack.svm_events) if pack is not None else default_svm_events()
+        )
+        self.prompts: dict[str, Any] = dict(pack.prompts) if pack is not None else {}
+        self.mood_delivery: dict[str, str] = (
+            dict(pack.voices_config.mood_delivery) if pack is not None else dict(MOOD_DELIVERY)
+        )
         # debug `--debug-leak`: every [felt:...] leaks, on this half or "any" (face_cues.py); None: by chance
         self.debug_leak: str | None = None
         self.journal = journal or Journal()  # lines and actions for the launcher (see journal.py)
@@ -412,8 +423,9 @@ class DialogueManager(
         prompt = f"Прежняя сводка: {conv.memory.summary or 'нет'}\n\nНовые записи:\n{records}"
         text = ""
         try:
+            summary_tmpl = str(self._prompt("summary_instructions", SUMMARY_INSTRUCTIONS))
             events = self.llm.stream(
-                instructions=SUMMARY_INSTRUCTIONS.format(name=conv.persona.name),
+                instructions=summary_tmpl.format(name=conv.persona.name),
                 messages=[Message("user", prompt)],
             )
             async for event in with_deadlines(
@@ -547,7 +559,12 @@ class DialogueManager(
         conv = self.conversations.get(npc)
         if conv is None:
             branch = self._current_branch()
-            conv = Conversation(npc, self.personas.get(npc, name), branch, self.memory.load(branch, npc))
+            conv = Conversation(
+                npc,
+                self.personas.get(npc, name, guild=self.guild_of(npc)),
+                branch,
+                self.memory.load(branch, npc),
+            )
             if conv.memory.intent:
                 conv.intent = Intent.from_json(conv.memory.intent)
             self.conversations[npc] = conv
@@ -898,14 +915,18 @@ class DialogueManager(
         finally:
             conv.first_sounds.append(sound_said)
             if trace is not None and attempt:
+                react_hint = str(self._prompt("react_hint", REACT_HINT))
                 situation = next(
                     item.content for item in reversed(request or [])
                     if isinstance(item, Message) and item.role == "developer"
-                ).removesuffix("\n" + REACT_HINT)
-                trace.event("first_words", **attempt, situation=situation, hint=REACT_HINT)
+                ).removesuffix("\n" + react_hint)
+                trace.event("first_words", **attempt, situation=situation, hint=react_hint)
         if reaction.gesture is not None:
             reaction.gesture()
         return said
+
+    def _prompt(self, key: str, default: Any) -> Any:
+        return self.prompts.get(key, default)
 
     async def acknowledge(self, npc: str, name: str) -> None:
         """The npc's short answer to the hero's order (orders.py, the order is in its history already):
@@ -914,7 +935,8 @@ class DialogueManager(
         if self.quick is None:
             return
         conv = self.open(npc, name)
-        request: list[Item] = [*conv.history, Message("developer", f"{self._brief(conv)}\n{ACK_HINT}")]
+        ack_hint = str(self._prompt("ack_hint", ACK_HINT))
+        request: list[Item] = [*conv.history, Message("developer", f"{self._brief(conv)}\n{ack_hint}")]
         words, mood = await self._quick_words(conv, request)
         if words:
             await self._say(conv, words, None, overlay=True, mood=mood)
@@ -1095,7 +1117,7 @@ class DialogueManager(
                             conv.persona.voice,
                             start if held is None else held.start,
                             voiced,
-                            MOOD_DELIVERY[mood] if mood else "",
+                            self.mood_delivery.get(mood, "") if mood else "",
                             on_words=words,
                         )
                         if pending_words:

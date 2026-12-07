@@ -7,7 +7,8 @@
 #include <utility>
 
 #include "commandline.h"
-#include "gothic.h"
+#include "game/gamehost.h"
+#include "game/storyscripthost.h"
 #include "utils/ascii.h"
 #include "world/aiqueue.h"
 #include "world/objects/npc.h"
@@ -17,6 +18,7 @@
 
 #include "jsonread.h"
 #include "jsonwriter.h"
+#include "npcfind.h"
 
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
@@ -53,14 +55,14 @@ DialogGraph::DialogGraph(std::function<void(std::string&&)> send,
   const char* env = std::getenv("GOTHIC_AI_STORYCHECK");
   checking = env!=nullptr ? std::string_view(env)=="1" : CommandLine::inst().isDevMode();
 
-  auto& g = Gothic::inst();
-  g.dialogFilterFn       = [this](const daedalus::IInfo& info, bool& visible) { onFilter(info,visible); };
-  g.dialogChoiceFilterFn = [this](const daedalus::IInfo& info, int32_t fn) { return onChoiceFilter(info,fn); };
-  g.dialogExtraFn        = [this](const daedalus::INpc& npc, bool important, std::vector<GameScript::DlgChoice>& out) {
-    onExtra(npc,important,out);
+  auto& g = GameHost::inst();
+  g.dialogFilterFn       = [this](const DialogNodeRef& info, bool& visible) { onFilter(info,visible); };
+  g.dialogChoiceFilterFn = [this](const DialogNodeRef& info, int32_t fn) { return onChoiceFilter(info,fn); };
+  g.dialogExtraFn        = [this](uint32_t npcSymbolIndex, bool important, std::vector<::DlgChoice>& out) {
+    onExtra(npcSymbolIndex,important,out);
     };
-  g.dialogExtraExecFn    = [this](const GameScript::DlgChoice& dlg, Npc& player, Npc& npc) { onExec(dlg,player,npc); };
-  g.dialogExtraChoicesFn = [this](const GameScript::DlgChoice& dlg, std::vector<GameScript::DlgChoice>& out) {
+  g.dialogExtraExecFn    = [this](const ::DlgChoice& dlg, Npc& player, Npc& npc) { onExec(dlg,player,npc); };
+  g.dialogExtraChoicesFn = [this](const ::DlgChoice& dlg, std::vector<::DlgChoice>& out) {
     onChoices(dlg,out);
     };
   g.onDialogChosen.bind(this,&DialogGraph::onChosen);
@@ -90,7 +92,7 @@ DialogGraph::DialogGraph(std::function<void(std::string&&)> send,
   }
 
 DialogGraph::~DialogGraph() {
-  auto& g = Gothic::inst();
+  auto& g = GameHost::inst();
   g.dialogFilterFn       = nullptr;
   g.dialogChoiceFilterFn = nullptr;
   g.dialogExtraFn        = nullptr;
@@ -132,7 +134,7 @@ std::string DialogGraph::applyOp(const rapidjson::Value& op) {
       const auto name = upper(std::string(m.name.GetString(),m.name.GetStringLength()));
       if(!m.value.IsInt())
         return "vars: " + name + " is not an integer";
-      if(name.rfind(OwnSymbols::Prefix,0)!=0)
+      if(name.rfind(DirectorSymbolPrefix,0)!=0)
         return "vars: " + name + ": a variable of the director's is named DIR_...";
       if(sc!=nullptr) {
         if(auto err = StoryRuntime::whyNotVar(*sc,name); !err.empty())
@@ -240,7 +242,7 @@ std::string DialogGraph::readNode(const rapidjson::Value& v, Node& n) {
     return "add_node: a dialog the player picks needs a description";
   auto* sc = rt.script();
   if(sc!=nullptr) {
-    if(sc->storySymbolIndex(n.id.starts_with(OwnSymbols::Prefix) ? n.id : storygraph::symbolName(n.id)))
+    if(sc->storySymbolIndex(n.id.starts_with(DirectorSymbolPrefix) ? n.id : storygraph::symbolName(n.id)))
       return "add_node: " + n.id + " is a script symbol";
     if(!sc->storyNpcId(n.npc))
       return "add_node: no npc " + n.npc;
@@ -305,13 +307,13 @@ std::string DialogGraph::readNode(const rapidjson::Value& v, Node& n) {
   return {};
   }
 
-std::optional<uint32_t> DialogGraph::functionOf(GameScript& script, const std::string& node, bool condition,
+std::optional<uint32_t> DialogGraph::functionOf(IStoryScriptHost& script, const std::string& node, bool condition,
                                                 std::string& error) const {
   const auto symbol = storygraph::symbolName(node);
   if(auto fn = script.storyDialogFunction(symbol,condition))
     return fn;
   const auto kind = script.storySymbolKind(symbol);
-  if(kind==GameScript::SymbolKind::Info) {
+  if(kind==IStoryScriptHost::SymbolKind::Info) {
     error = node + " has no " + (condition ? "condition" : "information");
     return std::nullopt;
     }
@@ -322,7 +324,7 @@ std::optional<uint32_t> DialogGraph::functionOf(GameScript& script, const std::s
   return std::nullopt;
   }
 
-const storygraph::Program* DialogGraph::replacedProgram(GameScript& sc, uint32_t fn) {
+const storygraph::Program* DialogGraph::replacedProgram(IStoryScriptHost& sc, uint32_t fn) {
   if(replacedFor!=&sc) {
     replacedFns.clear();
     for(auto& [key,r] : replaced) {
@@ -344,14 +346,14 @@ const storygraph::Program* DialogGraph::replacedProgram(GameScript& sc, uint32_t
   return it!=replacedFns.end() ? it->second : nullptr;
   }
 
-void DialogGraph::check(const daedalus::IInfo& info, bool visible) {
+void DialogGraph::check(const DialogNodeRef& info, bool visible) {
   auto* sc = rt.script();
-  if(sc==nullptr || info.condition==0)
+  if(sc==nullptr || info.conditionFn==0)
     return;
-  if(!replaced.empty() && replacedProgram(*sc,uint32_t(info.condition))!=nullptr)
+  if(!replaced.empty() && replacedProgram(*sc,info.conditionFn)!=nullptr)
     return;
 
-  const auto name = std::string(sc->storyDialogName(info.symbol_index()));
+  const auto name = std::string(sc->storyDialogName(info.symbolIndex));
   const auto e = rt.originalCondition(name);
   if(!e || usesRandom(e))
     return;
@@ -369,7 +371,7 @@ void DialogGraph::check(const daedalus::IInfo& info, bool visible) {
     }
   }
 
-void DialogGraph::onFilter(const daedalus::IInfo& info, bool& visible) {
+void DialogGraph::onFilter(const DialogNodeRef& info, bool& visible) {
   if(checking)
     check(info,visible);
   if(disabled.empty() && conditions.empty())
@@ -377,7 +379,7 @@ void DialogGraph::onFilter(const daedalus::IInfo& info, bool& visible) {
   auto* sc = rt.script();
   if(sc==nullptr)
     return;
-  const auto name = storygraph::ident(sc->storyDialogName(info.symbol_index()));
+  const auto name = storygraph::ident(sc->storyDialogName(info.symbolIndex));
   if(disabled.count(name)) {
     visible = false;
     return;
@@ -398,16 +400,16 @@ void DialogGraph::onFilter(const daedalus::IInfo& info, bool& visible) {
     }
   }
 
-bool DialogGraph::onChoiceFilter(const daedalus::IInfo&, int32_t fn) {
+bool DialogGraph::onChoiceFilter(const DialogNodeRef&, int32_t fn) {
   auto* sc = rt.script();
   return disabled.empty() || sc==nullptr || disabled.count(storygraph::ident(sc->storyProgramName(uint32_t(fn))))==0;
   }
 
-void DialogGraph::onExtra(const daedalus::INpc& npc, bool important, std::vector<GameScript::DlgChoice>& out) {
+void DialogGraph::onExtra(uint32_t npcSymbolIndex, bool important, std::vector<::DlgChoice>& out) {
   auto* sc = rt.script();
   if(nodes.empty() || sc==nullptr)
     return;
-  const auto name = sc->storyNpcName(npc.symbol_index());
+  const auto name = sc->storyNpcName(npcSymbolIndex);
   if(name.empty())
     return;
   const auto [self,other] = sc->storyActors();
@@ -421,7 +423,7 @@ void DialogGraph::onExtra(const daedalus::INpc& npc, bool important, std::vector
       if(!r || !*r)
         continue;
       }
-    GameScript::DlgChoice ch;
+    ::DlgChoice ch;
     ch.title    = important ? std::string() : n.description;
     ch.sort     = n.nr;
     ch.external = id;
@@ -429,7 +431,7 @@ void DialogGraph::onExtra(const daedalus::INpc& npc, bool important, std::vector
     }
   }
 
-void DialogGraph::onExec(const GameScript::DlgChoice& dlg, Npc& player, Npc& npc) {
+void DialogGraph::onExec(const ::DlgChoice& dlg, Npc& player, Npc& npc) {
   for(auto& [node,list] : offering)
     for(size_t i=0; i<list.size(); ++i) {
       if(list[i].id!=dlg.external)
@@ -453,10 +455,8 @@ void DialogGraph::onExec(const GameScript::DlgChoice& dlg, Npc& player, Npc& npc
     Npc& speaker  = l.hero ? player : npc;
     Npc& listener = l.hero ? npc : player;
     auto id = l.id;
-    if(id.empty()) {
-      const auto name = sc ? std::string(sc->storyNpcName(speaker.instanceSymbol())) : std::string{};
-      id = addLine(name,l.text);
-      }
+    if(id.empty())
+      id = addLine(AiNpc::npcSymbol(npc.world(),speaker),l.text);
     speaker.aiPush(AiQueue::aiOutput(listener,id,0));
     }
   if(sc==nullptr)
@@ -480,7 +480,7 @@ void DialogGraph::runOwn(const std::string& node, const std::vector<storygraph::
     }
   }
 
-void DialogGraph::onChoices(const GameScript::DlgChoice& dlg, std::vector<GameScript::DlgChoice>& out) {
+void DialogGraph::onChoices(const ::DlgChoice& dlg, std::vector<::DlgChoice>& out) {
   // after a dialog of the director, or after one of its choices (picked, so no longer offered): what the
   // dialog offers now
   auto owner = choiceOf.find(dlg.external);
@@ -491,7 +491,7 @@ void DialogGraph::onChoices(const GameScript::DlgChoice& dlg, std::vector<GameSc
   for(auto& c : it->second) {
     if(disabled.count(c.id))
       continue;
-    GameScript::DlgChoice ch;
+    ::DlgChoice ch;
     ch.title    = c.text;
     ch.sort     = i++;  // in the order they were offered (Info_AddChoice shows the last first)
     ch.external = c.id;
@@ -517,17 +517,17 @@ bool DialogGraph::onScript(uint32_t fn, int32_t& result) {
   return true;
   }
 
-void DialogGraph::onChosen(const GameScript::DlgChoice& dlg, Npc& player, Npc& npc) {
+void DialogGraph::onChosen(const ::DlgChoice& dlg, Npc& player, Npc& npc) {
   auto* sc = rt.script();
-  if(sc==nullptr || &player==&npc)
+  if(&player==&npc)
     return;
   std::string node = dlg.external;
-  if(node.empty() && dlg.handle!=nullptr) {
-    const auto symbol = dlg.scriptFn==uint32_t(dlg.handle->information) ? sc->storyDialogName(dlg.handle->symbol_index())
-                                                                       : sc->storyProgramName(dlg.scriptFn);
+  if(node.empty() && dlg.infoSymbol!=0 && sc!=nullptr) {
+    const auto symbol = dlg.scriptFn==dlg.infoFn ? sc->storyDialogName(dlg.infoSymbol)
+                                                 : sc->storyProgramName(dlg.scriptFn);
     node = storygraph::ident(symbol);
     }
-  const auto npcName = sc->storyNpcName(npc.instanceSymbol());
+  const auto npcName = AiNpc::npcSymbol(npc.world(),npc);
   if(node.empty() || npcName.empty())
     return;
   send(JsonWriter("dialog_chosen")
@@ -541,16 +541,16 @@ void DialogGraph::onChosen(const GameScript::DlgChoice& dlg, Npc& player, Npc& n
 
 std::vector<std::string> DialogGraph::offered(World& world, Npc& npc) {
   std::vector<std::string> ret;
-  Npc* player = world.player();
-  auto& sc    = world.script();
+  Npc*  player = world.player();
+  auto* sc     = world.rules().storyHost();
   if(player==nullptr)
     return ret;
   // important dialogs start on their own and hide the others; list both
   for(bool important : {true,false}) {
     for(auto& ch : npc.dialogChoices(*player,{},important)) {
       std::string id = ch.external;
-      if(id.empty() && ch.handle!=nullptr)
-        id = storygraph::ident(sc.storyDialogName(ch.handle->symbol_index()));
+      if(id.empty() && ch.infoSymbol!=0 && sc!=nullptr)
+        id = storygraph::ident(sc->storyDialogName(ch.infoSymbol));
       if(!id.empty() && std::find(ret.begin(),ret.end(),id)==ret.end())
         ret.push_back(id);
       }
@@ -559,8 +559,8 @@ std::vector<std::string> DialogGraph::offered(World& world, Npc& npc) {
   }
 
 bool DialogGraph::choose(World& world, Npc& npc, std::string_view node, std::string& error) {
-  Npc* player = world.player();
-  auto& sc    = world.script();
+  Npc*  player = world.player();
+  auto* sc     = world.rules().storyHost();
   if(player==nullptr) {
     error = "no world";
     return false;
@@ -568,24 +568,24 @@ bool DialogGraph::choose(World& world, Npc& npc, std::string_view node, std::str
   const auto id = upper(node);
   for(bool important : {true,false}) {
     for(auto& ch : npc.dialogChoices(*player,{},important)) {
-      if(ch.external==id || (ch.handle!=nullptr && storygraph::ident(sc.storyDialogName(ch.handle->symbol_index()))==id)) {
-        Gothic::inst().dialogExec(ch,*player,npc);
+      if(ch.external==id || (ch.infoSymbol!=0 && sc!=nullptr && storygraph::ident(sc->storyDialogName(ch.infoSymbol))==id)) {
+        GameHost::inst().execDialogChoice(ch,*player,npc);
         return true;
         }
       }
     }
   // a choice that a dialog of the director, this npc's, offers now
-  const auto self = sc.storyNpcName(npc.instanceSymbol());
+  const auto self = AiNpc::npcSymbol(world,npc);
   for(auto& [node,list] : offering) {
     auto made = nodes.find(node);
     if(self.empty() || made==nodes.end() || made->second.npc!=self)
       continue;
     for(auto& c : list)
       if(c.id==id) {
-        GameScript::DlgChoice ch;
+        ::DlgChoice ch;
         ch.title    = c.text;
         ch.external = c.id;
-        Gothic::inst().dialogExec(ch,*player,npc);
+        GameHost::inst().execDialogChoice(ch,*player,npc);
         return true;
         }
     }
@@ -598,23 +598,28 @@ std::vector<std::pair<std::string,std::string>> DialogGraph::choices(World& worl
   Npc* player = world.player();
   if(player==nullptr)
     return ret;
-  GameScript::DlgChoice dlg;
+  ::DlgChoice dlg;
   dlg.external = upper(node);
   // as the dialog menu asks after the lines
-  for(auto& ch : Gothic::inst().updateDialog(dlg,*player,npc))
+  for(auto& ch : GameHost::inst().updateDialogChoices(dlg,*player,npc))
     ret.emplace_back(ch.external.empty() ? std::to_string(ch.scriptFn) : ch.external, ch.title);
   return ret;
   }
 
 bool DialogGraph::evaluate(World& world, Npc* npc, const rapidjson::Value& expr, std::string& json,
                            std::string& error) {
+  auto* sc = world.rules().storyHost();
+  if(sc==nullptr) {
+    error = "no story script";
+    return false;
+    }
   auto e = storygraph::readExpr(expr,error);
   if(e==nullptr)
     return false;
   error = rt.checkExpr(e);
   if(!error.empty())
     return false;
-  auto [self,other] = world.script().storyActors();
+  auto [self,other] = sc->storyActors();
   std::string instanceName;
   auto r = rt.evaluate(e,error,npc!=nullptr ? npc : self,world.player()!=nullptr ? world.player() : other,&instanceName);
   if(!r)

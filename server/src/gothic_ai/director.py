@@ -322,6 +322,7 @@ class Director:
         pacing: Pacing | None = None,
         settle_s: float = SETTLE_S,
         book: QuestBook | None = None,
+        plot_npcs: Iterable[str] | None = None,
     ) -> None:
         self.link = link
         self.graph = graph
@@ -333,7 +334,7 @@ class Director:
         self.pacing = pacing or Pacing()
         self.settle_s = settle_s
         self.book = book
-        self.rules = Rules.of(graph)
+        self.rules = Rules.of(graph, plot_npcs=plot_npcs)
         self.repairs: list[Repair] = []
         self.given_up: set[str] = set()  # quests no repair was found for, in this session
         self._queue: asyncio.Queue[str | None] = asyncio.Queue()

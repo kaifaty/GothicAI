@@ -143,3 +143,49 @@ std::optional<bool> GameScript::queryNpcKnowsInfo(const Npc& npc, std::string_vi
     return doesNpcKnowInfo(*npc.handlePtr(),info->symbol_index());
   return std::nullopt;
   }
+
+std::string_view GameScript::stockGameSha256() const {
+  return baseStockProfile().gameSha256;
+  }
+
+std::optional<IStoryScriptHost::DirectorSymbolInfo> GameScript::findDirectorSymbol(std::string_view name) const {
+  if(const auto* entry = own.find(name)) {
+    return DirectorSymbolInfo{
+      entry->kind == OwnSymbols::Kind::Npc ? DirectorSymbolKind::Npc : DirectorSymbolKind::Int,
+      entry->index
+      };
+    }
+  return std::nullopt;
+  }
+
+std::optional<int32_t> GameScript::directorIntValue(std::string_view name) const {
+  return own.intValue(name);
+  }
+
+bool GameScript::setDirectorIntValue(std::string_view name, int32_t value) {
+  return own.setInt(name, value);
+  }
+
+bool GameScript::isGuildWolf(uint32_t guild) const {
+  return guild == GIL_WOLF;
+  }
+
+bool GameScript::isHumanGuild(uint32_t guild) const {
+  return guild < GIL_SEPERATOR_HUM;
+  }
+
+bool GameScript::isBanditGuild(uint32_t guild) const {
+  return guild == GIL_BDT;
+  }
+
+std::string_view GameScript::guildName(uint32_t guild) const {
+  if(const auto* catalog = baseNativeCatalog()) {
+    if(const auto* constant = NativeBaseCatalog::findConstant(*catalog, "TXT_GUILDS")) {
+      if(const auto* values = std::get_if<std::vector<std::string>>(&constant->values)) {
+        if(guild < values->size())
+          return (*values)[guild];
+        }
+      }
+    }
+  return {};
+  }

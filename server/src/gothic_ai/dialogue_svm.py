@@ -9,7 +9,7 @@ from collections.abc import Callable
 from contextlib import aclosing
 from typing import Any
 
-from .dialogue_constants import PREWARM_SLOTS, SVM_QUIET_S, SVM_REPLY_S, SVM_WORDS_MAX
+from .dialogue_constants import PREWARM_SLOTS, SVM_HINT, SVM_QUIET_S, SVM_REPLY_S, SVM_WORDS_MAX
 from .dialogue_state import Conversation
 from .dialogue_text import (
     _FIRST_SENTENCE,
@@ -164,7 +164,10 @@ class DialogueSvmMixin:
                 (seen.name if seen else None) or self._nearby.get(target, ("", 0))[0]
                 or (card.name if card else target)
             )
-        hint = svm_hint(msg.svm, msg.text, target_name=target_name, self_target=target == conv.npc)
+        hint = svm_hint(
+            msg.svm, msg.text, target_name=target_name, self_target=target == conv.npc,
+            hint=str(self._prompt("svm_hint", SVM_HINT)), events=self.svm_events,
+        )
         try:
             async with (
                 asyncio.timeout_at(received + SVM_REPLY_S),

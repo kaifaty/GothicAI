@@ -12,8 +12,10 @@
 #include <unordered_set>
 #include <vector>
 
-#include "gothic.h"
+#include "game/gamehost.h"
+#include "game/storyscripthost.h"
 #include "jsonwriter.h"
+#include "npcfind.h"
 #include "stuckprogress.h"
 #include "world/benchhooks.h"
 #include "world/objects/interactive.h"
@@ -27,7 +29,7 @@ constexpr uint64_t SampleEveryMs = 250;
 StuckProgress::Point point(const Tempest::Vec3& p) { return {p.x,p.y,p.z}; }
 
 std::string symbol(World& world, const Npc& npc) {
-  return std::string(world.script().storyNpcName(npc.instanceSymbol()));
+  return AiNpc::npcSymbol(world,npc);
   }
 
 void position(JsonWriter& out, std::string_view key, StuckProgress::Point p) {
@@ -83,7 +85,7 @@ struct StuckLogger::Impl final {
     }
 
   void tick(uint64_t) {
-    auto* world = Gothic::inst().world();
+    auto* world = GameHost::inst().activeWorld();
     if(world==nullptr || paused)
       return;
     if(lastWorld!=world || world->tickCount()<now) {
@@ -107,7 +109,7 @@ struct StuckLogger::Impl final {
       const bool inRange = !fixedCenter || dx*dx+dy*dy+dz*dz<=radius*radius;
       const auto* activity = npc->interactive();
       const bool occupied = activity!=nullptr && !activity->isLadder() && !activity->isTrueDoor(*npc);
-      const bool dialog = Gothic::inst().isNpcInDialogFn && Gothic::inst().isNpcInDialog(*npc);
+      const bool dialog = GameHost::inst().isNpcInDialogFn && GameHost::inst().isNpcInDialog(*npc);
       // A queued destination may already be visible while an uninterruptible
       // drink/eat animation finishes. Its root sway is not attempted walking.
       const bool itemInteraction = (npc->bodyState() & BS_MAX)==(BS_ITEMINTERACT & BS_MAX);
@@ -240,7 +242,7 @@ struct StuckLogger::Impl final {
     }
 
   void loading() {
-    if(Gothic::inst().checkLoading()!=Gothic::LoadState::Saving) {
+    if(GameHost::inst().loadState()!=GameHost::LoadState::Saving) {
       finish("world_unloaded");
       lastWorld = nullptr;
       }
@@ -282,10 +284,10 @@ StuckLogger::StuckLogger(const char* path):impl(std::make_unique<Impl>(path)) {
   if(impl->file==nullptr)
     return;
   Impl::current = impl.get();
-  auto& gothic = Gothic::inst();
-  gothic.onTick.bind(impl.get(),&Impl::tick);
-  gothic.onStartLoading.bind(impl.get(),&Impl::loading);
-  gothic.onSessionUnload.bind(impl.get(),&Impl::unloaded);
+  auto& host = GameHost::inst();
+  host.onTick.bind(impl.get(),&Impl::tick);
+  host.onStartLoading.bind(impl.get(),&Impl::loading);
+  host.onSessionUnload.bind(impl.get(),&Impl::unloaded);
   Bench::stuckBegin = [](World& w, std::string_view label, float radius) { return beginObservation(w,label,radius); };
   Bench::stuckEnd = [](World& w) { return endObservation(w); };
   Tempest::Log::i("[stuck] logging to ",path);
@@ -295,10 +297,10 @@ StuckLogger::~StuckLogger() {
   if(impl->file==nullptr)
     return;
   impl->finish("game_exit");
-  auto& gothic = Gothic::inst();
-  gothic.onTick.ubind(impl.get(),&Impl::tick);
-  gothic.onStartLoading.ubind(impl.get(),&Impl::loading);
-  gothic.onSessionUnload.ubind(impl.get(),&Impl::unloaded);
+  auto& host = GameHost::inst();
+  host.onTick.ubind(impl.get(),&Impl::tick);
+  host.onStartLoading.ubind(impl.get(),&Impl::loading);
+  host.onSessionUnload.ubind(impl.get(),&Impl::unloaded);
   Bench::stuckBegin = nullptr;
   Bench::stuckEnd = nullptr;
   Impl::current = nullptr;

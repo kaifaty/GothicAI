@@ -4,7 +4,7 @@
 
 #include <algorithm>
 
-#include "game/gamescript.h"
+#include "game/storyscripthost.h"
 #include "utils/ascii.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
@@ -13,6 +13,7 @@
 
 #include "jsonread.h"
 #include "jsonwriter.h"
+#include "npcfind.h"
 #include "storyruntime.h"
 
 #include <rapidjson/stringbuffer.h>
@@ -33,13 +34,11 @@ std::string upper(std::string_view s) {
   }
 
 std::string symbolOf(World& world, const Npc* npc) {
-  if(npc==nullptr)
-    return {};
-  return std::string(world.script().storyNpcName(npc->instanceSymbol()));
+  return npc!=nullptr ? AiNpc::npcSymbol(world,*npc) : std::string();
   }
 
 Npc* bySymbol(World& world, const std::string& symbol) {
-  const auto id = world.script().storyNpcId(symbol);
+  const auto id = AiNpc::npcInstanceId(world,symbol);
   return id ? world.findNpcByInstance(*id) : nullptr;
   }
 
@@ -120,7 +119,7 @@ std::string StoryTriggers::apply(const rapidjson::Value& op) {
   return {};
   }
 
-std::string StoryTriggers::check(const Trigger& t, GameScript& sc) const {
+std::string StoryTriggers::check(const Trigger& t, IStoryScriptHost& sc) const {
   if(!t.npc.empty() && !sc.storyNpcId(t.npc))
     return "no npc " + t.npc;
   if(t.when!=nullptr) {
@@ -133,7 +132,7 @@ std::string StoryTriggers::check(const Trigger& t, GameScript& sc) const {
   return {};
   }
 
-bool StoryTriggers::ready(Trigger& t, GameScript& sc) {
+bool StoryTriggers::ready(Trigger& t, IStoryScriptHost& sc) {
   if(t.checkedFor!=&sc) {
     t.checkedFor = &sc;
     t.broken     = check(t,sc);

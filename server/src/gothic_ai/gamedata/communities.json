@@ -1,6 +1,12 @@
 {
  "version": 1,
  "world": "NEWWORLD",
+ "locations": {
+  "1": "oldcamp",
+  "2": "city",
+  "3": "monastery",
+  "4": "farm"
+ },
  "report_delays": {
   "theft": 1440,
   "sheep": 1440,

@@ -28,6 +28,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -312,6 +313,7 @@ class Amends:
         dialogue: DialogueManager | None = None,
         journal: Journal | None = None,
         crimes: Crimes | None = None,
+        plot_npcs: Iterable[str] | None = None,
     ) -> None:
         self.link = link
         self.graph = graph
@@ -322,7 +324,7 @@ class Amends:
         self.dialogue = dialogue
         self.journal = journal or Journal()
         self.crimes = crimes
-        self.rules = Rules.of(graph)
+        self.rules = Rules.of(graph, plot_npcs=plot_npcs)
         self.lies: dict[str, Lie | CrimeCase] = {}
         self.storylets: dict[str, Storylet] = {}  # by id
         self.looked: dict[str, list[str]] = {}  # lie -> npc's looked at for it

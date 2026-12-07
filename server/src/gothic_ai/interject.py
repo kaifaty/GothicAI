@@ -162,7 +162,11 @@ class Interjections:
     ) -> Reaction | None:
         npc = e.id.upper()
         conv = self.dialogue.conversations.get(npc)
-        persona = conv.persona if conv is not None else self.dialogue.personas.get(npc, e.name)
+        persona = (
+            conv.persona
+            if conv is not None
+            else self.dialogue.personas.get(npc, e.name, guild=e.guild)
+        )
         ctx = NpcContext(
             npc, e.name, e.guild, e.distance, e.in_view, traits=persona.traits, view=self.view_of(npc)
         )

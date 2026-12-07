@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import uuid
-from pathlib import Path
+from collections.abc import Mapping
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 from .chronicle import Chronicle, Fact
 from .crime_law import DAY_MINUTES, game_minutes
 from .crime_law_graph import (
-    CITY_GATE_NPCS,
     city_entry_blocked,
     city_entry_program,
     law_var,
@@ -29,14 +28,7 @@ if TYPE_CHECKING:
     from .crimes import Crimes
     from .dialogue import Conversation, DialogueManager
 
-KEEPERS = {
-    "MIL_310_STADTWACHE": (100, 60),
-    "MIL_333_STADTWACHE": (100, 60),
-    "MIL_305_TORWACHE": (0, 0),
-}
 log = logging.getLogger(__name__)
-VOUCHERS = json.loads((Path(__file__).parent / "gamedata" / "gates.json").read_text())
-APPRENTICES = {"VLK_413_BOSPER": 1, "VLK_412_HARAD": 2, "VLK_417_CONSTANTINO": 3}
 VOUCH_FOR_HERO = Tool(
     "vouch_for_hero",
     "Поручиться за героя перед городскими воротами на двое игровых суток. Решай по своему характеру: "
@@ -46,16 +38,10 @@ VOUCH_FOR_HERO = Tool(
     {"type": "object", "properties": {"note": {"type": "string", "maxLength": 200}},
      "required": ["note"], "additionalProperties": False},
 )
-GROUNDS = {
-    "PASSIERSCHEIN": "у героя пропуск",
-    "ZUMSCHMIED": "на герое одежда фермера, он знает про кузнеца от Малета",
-    "CONSTANTINO": "у героя травы для Константино, поручение выполняется",
-    "PASSASCITIZEN": "герой — ученик городского мастера",
-    "PASSASMIL": "герой служит в ополчении",
-    "PASSASMAGE": "герой — маг Огня",
-    "PASSASSLD": "герой — наёмник",
-}
 _RUNNING: set[tuple[GameLink, str]] = set()
+_GATE_RUN_CTX: ContextVar[tuple[bool, Mapping[str, Any] | None, Any] | None] = ContextVar(
+    "_GATE_RUN_CTX", default=None,
+)
 
 
 class GateResultUnknown(GameError):
@@ -111,11 +97,42 @@ class Gates:
     all_tools: tuple[Tool, ...] = (LET_PASS, VOUCH_FOR_HERO)
 
     def __init__(
-        self, link: GameLink, dialogue: DialogueManager, chronicle: Chronicle, graph: StoryGraph,
-        *, crimes: Crimes | None = None,
+        self,
+        link: GameLink,
+        dialogue: DialogueManager,
+        chronicle: Chronicle,
+        graph: StoryGraph,
+        *,
+        crimes: Crimes | None = None,
+        config: Mapping[str, Any] | None = None,
     ) -> None:
         self.link, self.dialogue, self.chronicle, self.graph = link, dialogue, chronicle, graph
         self.crimes = crimes
+        if config is None:
+            from .worldpack import WorldPack
+
+            cfg: Mapping[str, Any] = WorldPack.default().gates
+        else:
+            cfg = config
+        self.config: dict[str, Any] = dict(cfg)
+        self.community: str = str(cfg.get("community") or "")
+        self.keepers: dict[str, dict[str, Any]] = {
+            str(k).upper(): dict(v) for k, v in cfg.get("keepers", {}).items()
+        }
+        self.city_gate_npcs: set[str] = {str(x).upper() for x in cfg.get("city_gate_npcs", ())}
+        self.vouchers: dict[str, dict[str, Any]] = {
+            str(k).upper(): dict(v) for k, v in cfg.get("vouchers", {}).items()
+        }
+        app = cfg.get("apprentices") or {}
+        self.apprentices_var: str = str(app.get("var") or "PLAYER_ISAPPRENTICE")
+        self.apprentices: dict[str, int] = {
+            str(k).upper(): int(v) for k, v in app.get("masters", {}).items()
+        }
+        self.grounds_map: dict[str, str] = {
+            str(k).upper(): str(v) for k, v in cfg.get("grounds", {}).items()
+        }
+        self.vouch_observers: tuple[str, ...] = tuple(str(x).upper() for x in cfg.get("vouch_observers", ()))
+        self.guard_guilds: set[int] = {int(g) for g in cfg.get("guard_guilds", (1, 2))}
         self._posts: set[str] = set()
         self.grounds: dict[str, dict[str, Node]] = {}
         self.blocked: set[str] = set()
@@ -142,13 +159,18 @@ class Gates:
         self.grounds.pop(npc, None)
         self.blocked.discard(npc)
         self.vouches.pop(npc, None)
-        if npc not in KEEPERS:
-            if npc in VOUCHERS:
+        if npc not in self.keepers:
+            if npc in self.vouchers:
                 self._now = game_minutes(await self.link.story_state()) or 0
             return
-        nodes = [n for n in self.graph.dialogs_of(npc) if n.id.rsplit("_", 1)[-1] in GROUNDS]
+        nodes = [n for n in self.graph.dialogs_of(npc) if n.id.rsplit("_", 1)[-1] in self.grounds_map]
         values = await self.link.story_eval(
-            npc, [_post(self.graph, npc), city_entry_blocked(), *(_ground(n) for n in nodes)]
+            npc,
+            [
+                _post(self.graph, npc),
+                city_entry_blocked(community=self.community or "city", gates_config=self.config),
+                *(_ground(n) for n in nodes),
+            ],
         )
         if not values or not values[0]:
             return
@@ -161,7 +183,7 @@ class Gates:
     def situation(self, npc: str) -> str | None:
         npc = npc.upper()
         if not self.on_post(npc):
-            if npc in VOUCHERS:
+            if npc in self.vouchers:
                 return (
                     "Ворота: ты можешь поручиться за героя на двое суток, если он убедит тебя. "
                     "За известное городу преступление героя ты отвечаешь своим добрым именем. "
@@ -173,7 +195,7 @@ class Gates:
             lines.append("Известно неоплаченное преступление героя: проход закрыт по любому основанию.")
         else:
             lines.extend(
-                f"{GROUNDS[n.id.rsplit('_', 1)[-1]]} (basis {n.id})."
+                f"{self.grounds_map[n.id.rsplit('_', 1)[-1]]} (basis {n.id})."
                 for n in self.grounds.get(npc, {}).values()
             )
             for vouch in self.vouches.get(npc, []):
@@ -184,7 +206,8 @@ class Gates:
                 )
             if not self.grounds.get(npc) and not self.vouches.get(npc):
                 lines.append("Подтверждённых оснований сейчас нет.")
-        start, minimum = KEEPERS[npc]
+        keeper = self.keepers[npc]
+        start, minimum = int(keeper.get("start_gold", 0)), int(keeper.get("min_gold", 0))
         if self._caught(npc):
             minimum *= 2
             start *= 2
@@ -209,13 +232,13 @@ class Gates:
         return "\n".join(lines)
 
     def tools(self, npc: str) -> list[Tool]:
-        return ([VOUCH_FOR_HERO] if npc.upper() in VOUCHERS else []) + (
+        return ([VOUCH_FOR_HERO] if npc.upper() in self.vouchers else []) + (
             [LET_PASS] if self.on_post(npc) else []
         )
 
     async def _vouch(self, conv: Conversation, call: ToolCall) -> ToolOutcome:
         npc = conv.npc.upper()
-        if npc not in VOUCHERS:
+        if npc not in self.vouchers:
             return ToolOutcome("Rejected: you cannot vouch for city admission.", "rejected")
         note = str(call.arguments.get("note", "")).strip()
         if not 1 <= len(note) <= 200:
@@ -229,7 +252,7 @@ class Gates:
         assert at is not None
         self._now = at
         self.chronicle.record({
-            "fact": "gate_vouch", "id": uuid.uuid4().hex, "npc": npc, **VOUCHERS[npc],
+            "fact": "gate_vouch", "id": uuid.uuid4().hex, "npc": npc, **self.vouchers[npc],
             "note": note, "at": at, "expires": at + 2 * DAY_MINUTES,
             **{k: int(state[k]) for k in ("day", "hour", "minute")},
         })
@@ -278,19 +301,27 @@ class Gates:
                 return True
         quests = [q.var for q in self.graph.quests_of(about)
                   if any(self.graph.nodes[n].npc == about for n in q.running)]
-        state = await self.link.story_state(vars=["PLAYER_ISAPPRENTICE", *quests])
+        state = await self.link.story_state(vars=[self.apprentices_var, *quests])
         values = state.get("vars", {})
-        if about in APPRENTICES and values.get("PLAYER_ISAPPRENTICE") == APPRENTICES[about]:
+        if about in self.apprentices and values.get(self.apprentices_var) == self.apprentices[about]:
             return True
         return any(values.get(q) in (1, 2) for q in quests)
 
     def _caught(self, npc: str) -> bool:
         return any(f.get("npc") == npc and f.get("gate_claim") for f in self.chronicle.facts("caught"))
 
+    def _keepers(self) -> Mapping[str, Mapping[str, Any]]:
+        keepers = getattr(self, "keepers", None)
+        if keepers is not None:
+            return keepers
+        from .worldpack import WorldPack
+
+        return {str(k).upper(): v for k, v in WorldPack.default().gates.get("keepers", {}).items()}
+
     def news(self, npc: str, to: str) -> tuple[str, str] | None:
         """Only the sponsor's word and the claim its actual listener knows can be carried."""
         npc, to = npc.upper(), to.upper()
-        if to in KEEPERS:
+        if to in self._keepers():
             heard = {f["vouch"] for f in self.chronicle.facts("gate_vouch_heard") if f.get("to") == to}
             for v in reversed(self._active(self._now)):
                 if v["npc"] == npc and v["id"] not in heard:
@@ -304,7 +335,7 @@ class Gates:
 
     async def told(self, key: str, npc: str, to: str) -> None:
         kind, id = key.removeprefix("gate:").split(":", 1)
-        if kind == "vouch" and to in KEEPERS:
+        if kind == "vouch" and to in self._keepers():
             session = self.link.session
             state = await self.link.story_state()
             if session is not self.link.session:
@@ -368,7 +399,7 @@ class Gates:
     def _city_person(self, person: dict[str, Any]) -> bool:
         guild, npctype = int(person.get("guild", -1)), int(person.get("npctype", 0))
         if self.crimes is not None:
-            return self.crimes.community(guild, npctype) == "city"
+            return bool(self.community and self.crimes.community(guild, npctype) == self.community)
         return guild in (1, 2, 3) and npctype not in (3, 4)
 
     async def _expose(self, claim: Fact, how: str) -> None:
@@ -379,16 +410,32 @@ class Gates:
         if any(f.get("gate_claim") == id for f in self.chronicle.facts("caught")):
             return
         npc = claim["npc"]
-        guards = list(CITY_GATE_NPCS) if npc in CITY_GATE_NPCS else [npc]
+        guards = sorted(self.city_gate_npcs) if npc in self.city_gate_npcs else [npc]
         steps = [
             {"do": "set", "target": ["field", ["inst", guard], "AIVAR", 14], "value": ["int", 0]}
             for guard in guards
         ] + [
-            {"do": "set", "target": ["var", f"MIL_{guard.split('_')[1]}_SCHONMALREINGELASSEN"],
-             "value": ["int", 0]} for guard in guards
+            {
+                "do": "set",
+                "target": [
+                    "var",
+                    str(
+                        self.keepers.get(guard, {}).get("admission_var")
+                        or f"MIL_{guard.split('_')[1]}_SCHONMALREINGELASSEN"
+                    ),
+                ],
+                "value": ["int", 0],
+            }
+            for guard in guards
         ]
         # Revocation is unconditional, including when the hero has an unpaid crime.
-        await _run(self.link, "PC_HERO", steps, ["int", 1], ["int", 1])
+        token = _GATE_RUN_CTX.set((
+            False, self.config, self.crimes.law_rules if self.crimes is not None else None,
+        ))
+        try:
+            await _run(self.link, "PC_HERO", steps, ["int", 1], ["int", 1])
+        finally:
+            _GATE_RUN_CTX.reset(token)
         if session is not self.link.session:
             return
         lie = Lie(f"SAID_GATE_{id}", npc, "Привратник", claim["claim"], "проход в город", said=True)
@@ -398,7 +445,7 @@ class Gates:
         if session is not self.link.session:
             return
         for guard in people:
-            if (guard["npc"] == npc or guard.get("guild") not in (1, 2)
+            if (guard["npc"] == npc or guard.get("guild") not in self.guard_guilds
                     or not self._city_person(guard)):
                 continue
             self.chronicle.record({
@@ -458,11 +505,13 @@ class Gates:
             await asyncio.sleep(1)
 
     def _on_fact(self, fact: Fact) -> None:
-        if fact.get("fact") != "crime_known" or fact.get("community") != "city":
+        if not self.community:
+            return
+        if fact.get("fact") != "crime_known" or fact.get("community") != self.community:
             return
         deed = next((f for f in self.chronicle.facts("crime") if f.get("id") == fact.get("crime")), None)
         at = game_minutes(fact)
-        if deed is None or deed.get("community") != "city" or at is None:
+        if deed is None or deed.get("community") != self.community or at is None:
             return
         for v in self.chronicle.facts("gate_vouch"):
             if not v["at"] <= at < v["expires"] + 3 * DAY_MINUTES:
@@ -471,13 +520,15 @@ class Gates:
                    for f in self.chronicle.facts("gate_vouch_broken")):
                 continue
             title = f"{v['name']} поручился за преступника"
-            observers = [npc for npc in ("MIL_311_ANDRE", "PAL_200_HAGEN") if npc != v["npc"]]
+            observers = [npc for npc in self.vouch_observers if npc != v["npc"]]
             self.chronicle.record({
                 "fact": "gate_vouch_broken", "id": uuid.uuid4().hex, "vouch": v["id"],
                 "npc": v["npc"], "name": v["name"], "crime": deed["id"], "title": title,
                 "crime_kind": deed["kind"],
                 "witnesses": observers,
-                "witness_names": {npc: VOUCHERS[npc]["name"] for npc in observers},
+                "witness_names": {
+                    npc: self.vouchers[npc]["name"] for npc in observers if npc in self.vouchers
+                },
                 "at": at, "day": at // DAY_MINUTES,
             })
             self.dialogue.remember(
@@ -487,9 +538,15 @@ class Gates:
             )
 
     async def _allowed(self, npc: str) -> str:
-        if npc not in KEEPERS:
+        if npc not in self.keepers:
             return "you are not a gatekeeper for these gates"
-        values = await self.link.story_eval(npc, [_post(self.graph, npc), city_entry_blocked()])
+        values = await self.link.story_eval(
+            npc,
+            [
+                _post(self.graph, npc),
+                city_entry_blocked(community=self.community or "city", gates_config=self.config),
+            ],
+        )
         if len(values) != 2 or not values[0]:
             return "you are not at your post"
         if values[1] is None or values[1]:
@@ -546,12 +603,26 @@ class Gates:
                     }
                 if node is not None:
                     program = await self.link.story_program(node.id, own=True)
-                    await _run(
-                        self.link, npc, _quiet(program["steps"]), _ground(node), _post(self.graph, npc)
-                    )
+                    token = _GATE_RUN_CTX.set((
+                        True, self.config, self.crimes.law_rules if self.crimes is not None else None,
+                    ))
+                    try:
+                        await _run(
+                            self.link, npc, _quiet(program["steps"]), _ground(node), _post(self.graph, npc)
+                        )
+                    finally:
+                        _GATE_RUN_CTX.reset(token)
                     await self.link.story_effect(npc, [{"do": "knows", "info": node.id}])
                 else:
-                    await _run(self.link, npc, _admission(npc), ["int", 1], _post(self.graph, npc))
+                    token = _GATE_RUN_CTX.set((
+                        True, self.config, self.crimes.law_rules if self.crimes is not None else None,
+                    ))
+                    try:
+                        await _run(
+                            self.link, npc, _admission(npc, self.config), ["int", 1], _post(self.graph, npc)
+                        )
+                    finally:
+                        _GATE_RUN_CTX.reset(token)
                     if claim_fact is not None and session is self.link.session:
                         self.chronicle.record(claim_fact)
             except GateResultUnknown as error:
@@ -571,7 +642,7 @@ class Gates:
         npc = npc.upper()
         if reason := await self._allowed(npc):
             return reason
-        _, minimum = KEEPERS[npc]
+        minimum = int(self.keepers[npc].get("min_gold", 0))
         if self._caught(npc):
             minimum *= 2
         if not minimum:
@@ -594,28 +665,42 @@ class Gates:
         if after:
             raise GameError("a gate bribe supports only an immediate gold transfer")
         number = npc.split("_", 2)[1]
-        steps += _admission(npc)
+        absolution_var = str(
+            self.keepers.get(npc, {}).get("absolution_var") or f"MIL_{number}_PERSONAL_ABSOLUTIONLEVEL"
+        )
+        steps += _admission(npc, self.config)
         steps.append(
             {
                 "do": "set",
-                "target": ["var", f"MIL_{number}_PERSONAL_ABSOLUTIONLEVEL"],
+                "target": ["var", absolution_var],
                 "value": ["+", ["fn", "B_GETCURRENTABSOLUTIONLEVEL", ["inst", "SELF"]], ["int", 1]],
             }
         )
-        await _run(self.link, npc, steps, enough, _post(self.graph, npc))
+        token = _GATE_RUN_CTX.set((
+            True, self.config, self.crimes.law_rules if self.crimes is not None else None,
+        ))
+        try:
+            await _run(self.link, npc, steps, enough, _post(self.graph, npc))
+        finally:
+            _GATE_RUN_CTX.reset(token)
 
 
-def _admission(npc: str) -> list[dict[str, Any]]:
-    number = npc.split("_", 2)[1]
+def _admission(npc: str, gates_config: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
+    keepers = (gates_config or {}).get("keepers", {})
+    keeper = keepers.get(npc.upper(), {})
+    partner = keeper.get("partner_inst")
     targets = ["SELF"]
-    if npc in CITY_GATE_NPCS:
-        targets.append("STADTWACHE_333" if number == "310" else "STADTWACHE_310")
+    if partner:
+        targets.append(str(partner))
+    admission_var = str(
+        keeper.get("admission_var") or f"MIL_{npc.split('_', 2)[1]}_SCHONMALREINGELASSEN"
+    )
     return [
         *(
             {"do": "set", "target": ["field", ["inst", who], "AIVAR", 14], "value": ["int", 1]}
             for who in targets
         ),
-        {"do": "set", "target": ["var", f"MIL_{number}_SCHONMALREINGELASSEN"], "value": ["int", 1]},
+        {"do": "set", "target": ["var", admission_var], "value": ["int", 1]},
         {"do": "call", "call": ["fn", "B_CHECKLOG"]},
     ]
 
@@ -711,8 +796,22 @@ async def play_gate_effects(link: GameLink, npc: str, effects: list[dict[str, An
 
 
 async def _run(
-    link: GameLink, npc: str, steps: list[dict[str, Any]], condition: list[Any], post: list[Any]
+    link: GameLink,
+    npc: str,
+    steps: list[dict[str, Any]],
+    condition: list[Any],
+    post: list[Any],
 ) -> None:
+    ctx = _GATE_RUN_CTX.get()
+    if ctx is not None:
+        keeper, gates_config, law_rules = ctx
+    else:
+        from .worldpack import WorldPack
+
+        gates_config = WorldPack.default().gates
+        keepers = {str(k).upper() for k in gates_config.get("keepers", ())}
+        keeper = npc.upper() in keepers
+        law_rules = None
     # A transient state trigger runs without opening a native menu, also in a normal (non-dev) game.
     # Its program checks law and funds in the same game tick as the stores and the transfer.
     trigger = "DIR_GATE_" + npc.upper()
@@ -737,8 +836,11 @@ async def _run(
             "then": [{"do": "set", "target": ["var", result], "value": ["int", 1]}, *steps],
         }
     ]
-    if npc in KEEPERS:
-        body = city_entry_program("DIR_GATE_PASS", "information", body)
+    community = str((gates_config or {}).get("community") or "city")
+    if keeper:
+        body = city_entry_program(
+            "DIR_GATE_PASS", "information", body, gates_config=gates_config, law_rules=law_rules
+        )
     listening = False
     try:
         # Removing the old program must succeed before resetting its one-shot counter.
@@ -746,7 +848,10 @@ async def _run(
         await link.patch_graph(
             [
                 {"op": "vars", "vars": {
-                    law_var("city"): 0, **projection_values("city", []), trigger: 0, result: 0,
+                    law_var(community): 0,
+                    **projection_values(community, [], law_rules=law_rules),
+                    trigger: 0,
+                    result: 0,
                 }},
             ]
         )

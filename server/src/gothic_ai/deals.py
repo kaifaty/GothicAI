@@ -632,6 +632,7 @@ class Deals:
         parley: Parley | None = None,
         gates: Gates | None = None,
         bounty: Bounty | None = None,
+        world_pack: Any = None,
     ) -> None:
         self.link = link
         self.dialogue = dialogue
@@ -647,10 +648,21 @@ class Deals:
         self.parley = parley
         self.gates = gates
         self.bounty = bounty
+        pack = (
+            world_pack
+            or getattr(getattr(dialogue, "personas", None), "world_pack", None)
+            or getattr(dialogue, "world_pack", None)
+        )
+        self._killer_guilds = (
+            frozenset(pack.meta.killer_guilds)
+            if pack is not None
+            else frozenset(getattr(dialogue, "killer_guilds", (9,)))
+        )
+        stash_data = pack.stash if pack is not None else None
         self.chronicle.npc_cheat_enabled = cheat
         self.roster: Callable[[], Mapping[str, RosterEntry]] = dict
-        self.stash = Stash(chronicle, labels=self.item_labels)
-        self.purse = Purse(chronicle)
+        self.stash = Stash(chronicle, labels=self.item_labels, data=stash_data)
+        self.purse = Purse(chronicle, data=stash_data)
         # what the npc knows it keeps in its chests (chests.py): a thing it offers may be there
         self.in_chests: Callable[[str], dict[str, tuple[int, str]]] = lambda npc: {}
         # the tasks of the deals and their rewards: a TurnExtension of its own (cli.py)
@@ -1149,9 +1161,7 @@ class Deals:
             return None, ""
         if self.parley is None:
             return None, "truces are disabled."
-        from .dialogue import KILLERS
-
-        if self.dialogue.guild_of(npc) not in KILLERS:
+        if self.dialogue.guild_of(npc) not in self._killer_guilds:
             return None, "only a bandit can offer a truce with their gang."
         if not isinstance(raw, dict) or set(raw) != {"hours"}:
             return None, "truce must contain hours, from 1 to 24 game hours."

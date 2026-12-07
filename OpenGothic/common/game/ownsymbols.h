@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game/definitions/scriptvars.h"
+#include "game/scripttypes.h"
 
 #include <cstdint>
 #include <optional>
@@ -17,7 +18,7 @@ class OwnSymbols final {
     using Entry = ScriptVars::SymbolDefinition;
 
     static constexpr std::string_view SaveEntry = ScriptVars::SymbolEntry;
-    static constexpr std::string_view Prefix    = "DIR_";  // every name of ours
+    static constexpr std::string_view Prefix    = DirectorSymbolPrefix;  // every name of ours
 
     explicit OwnSymbols(ScriptVars::State& state) : state(state) {}
     OwnSymbols(const OwnSymbols&) = delete;

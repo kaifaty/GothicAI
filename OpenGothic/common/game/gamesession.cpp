@@ -766,8 +766,16 @@ void GameSession::updateAnimation(uint64_t dt) {
   }
 
 std::vector<GameScript::DlgChoice> GameSession::updateDialog(const GameScript::DlgChoice &dlg, Npc& player, Npc& npc) {
-  if(!vm)
-    return {};
+  if(!vm) {
+    std::vector<::DlgChoice> ret;
+    if(dlg.handle == nullptr && !dlg.external.empty() && Gothic::inst().dialogExtraChoicesFn) {
+      Gothic::inst().dialogExtraChoicesFn(dlg, ret);
+      std::sort(ret.begin(), ret.end(), [](const ::DlgChoice& l, const ::DlgChoice& r) {
+        return std::tie(l.sort, l.scriptFn) < std::tie(r.sort, r.scriptFn);
+        });
+      }
+    return ret;
+    }
   return vm->updateDialog(dlg,player,npc);
   }
 
@@ -798,9 +806,9 @@ std::string_view GameSession::messageFromSvm(std::string_view id, int voice) con
   }
 
 std::string_view GameSession::messageByName(std::string_view id) const {
-  if(!wrld || !vm)
+  if(!wrld || !activeRules)
     return "";
-  return vm->messageByName(id);
+  return activeRules->messageByName(id);
   }
 
 uint32_t GameSession::messageTime(std::string_view id) const {

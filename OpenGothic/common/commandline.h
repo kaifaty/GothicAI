@@ -55,6 +55,7 @@ class CommandLine {
     std::string_view    modsDir()          const { return modsPath;   }
     std::string_view    standaloneGame()   const { return gameSpec;   }
     std::string_view    engineCoreDir()    const { return engineCore; }
+    std::string_view    aiGamedataDir()    const { return aiGamedataPath; }
     bool                isStandaloneGame() const { return !gameSpec.empty(); }
 
     std::string         wrldDef;
@@ -66,6 +67,7 @@ class CommandLine {
     std::string         modsPath;
     std::string         gameSpec;
     std::string         engineCore;
+    std::string         aiGamedataPath;
     bool                devmode      = false;
     bool                noMenu       = false;
     bool                noIntro      = false;  // -nointro: no videos, the start's dialog counts as told
