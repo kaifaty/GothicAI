@@ -248,7 +248,7 @@ async def crime_talk(
         await next_meeting()
         heard = await _until(lambda: knows(LOBART, cid, "heard"), 15)
         situation = service.situation(LOBART) or ""
-        if not check("heard_summary", heard and "со слов" in situation and "Хильд" in situation, situation):
+        if not check("heard_summary", heard and "You heard from" in situation and "Хильд" in situation, situation):
             return _logged(results)
         await stand(LOBART, field, face="PLAYER")
         await stand(HILDA, field)
@@ -259,7 +259,7 @@ async def crime_talk(
         prompt = await dialogue.situation(LOBART, "Лобарт")
         check(
             "prompt_knowledge",
-            "со слов" in prompt and "Хильд" in prompt and service.describe(crime) in prompt,
+            "You heard from" in prompt and "Хильд" in prompt and service.describe(crime) in prompt,
             [line for line in prompt.splitlines() if service.describe(crime) in line],
         )
         if off is not None:
@@ -417,7 +417,7 @@ async def crime_talk(
         snap = link.snapshots.get(LOBART)
         if not check(
             "suspect_opened",
-            opened.status == "done" and "пропало" in (note or ""),
+            opened.status == "done" and "Missing:" in (note or ""),
             {
                 "status": opened.status,
                 "detail": note,
@@ -428,7 +428,7 @@ async def crime_talk(
             return _logged(results)
         check(
             "suspect_knowledge",
-            knows(LOBART, cid, "suspects") and "подозрева" in (service.situation(LOBART) or ""),
+            knows(LOBART, cid, "suspects") and "You suspect this" in (service.situation(LOBART) or ""),
             service.situation(LOBART),
         )
         check("suspect_concern", any(cid in c.key for c in concerns.of(LOBART)), concerns.of(LOBART))

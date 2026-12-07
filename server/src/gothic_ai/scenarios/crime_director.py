@@ -472,7 +472,7 @@ async def crime_director(
         finally:
             if held:
                 dialogue.return_body(conv, "scenario-crime-chest")
-        if not check("missing_noticed", opened.status == "done" and "пропало" in note, note):
+        if not check("missing_noticed", opened.status == "done" and "Missing:" in note, note):
             return _logged(results)
         occasion = await deed(cid)
         if occasion is None:

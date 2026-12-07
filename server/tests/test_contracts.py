@@ -148,7 +148,7 @@ async def test_too_few_learning_points_the_offer_goes():
         await _until(lambda: XARDAS not in deals.open)
         assert chronicle.facts("deal") == [] and fake.taught == []
         await _until(lambda: any("learning points" in m.content for _, msgs, _ in llm.calls for m in msgs))
-        assert "notice" in fake.statuses
+        await _until(lambda: "notice" in fake.statuses)
     finally:
         await link_cm.__aexit__(None, None, None)
 

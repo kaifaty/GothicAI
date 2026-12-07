@@ -212,7 +212,7 @@ async def lie_found_out(
             break
         await asyncio.sleep(0.25)
     check("attack", ok)
-    check("rumor", any("Слух" in n for n in notes(bystander)), notes(bystander)[-1:])
+    check("rumor", any("Rumor:" in n for n in notes(bystander)), notes(bystander)[-1:])
 
     # Inspect Jora's assembled situation without creating a model turn just to capture it.
     conv = dialogue.open(bystander, talk.people[bystander].name, warm=False)
@@ -382,7 +382,7 @@ async def vanilla_lie(
     conv = dialogue.open(giver, name, warm=False)
     situation, _, sight = await dialogue._situation(conv, None)
     offered = [tool.name for tool in dialogue._offered(giver, sight)]
-    check("quest_in_situation", "Ты ждёшь от героя" in situation and "accept_quest" in offered)
+    check("quest_in_situation", "You asked the hero to complete" in situation and "accept_quest" in offered)
 
     # The given acceptance drives the real quest ending and records the actual truth.
     await link.debug(
@@ -420,7 +420,7 @@ async def vanilla_lie(
     await link.attach(bystander)  # held there
     ok = await _until(lambda: any(f.get("quest") == RUEBEN for f in facts("rumor")), 20)
     found = next((f for f in facts("found_out") if f.get("quest") == RUEBEN), None)
-    check("found_out", found is not None and "наутро" in found.get("how", ""), found)
+    check("found_out", found is not None and "discovered the next morning" in found.get("how", ""), found)
     intent = dialogue.conversations[giver].intent if giver in dialogue.conversations else None
     check("hostile", intent is not None and intent.attitude == "hostile", intent)
     refuses = await link.evaluate(["call", "NPC_REFUSETALK", ["inst", "SELF"]], giver)
@@ -1485,7 +1485,7 @@ async def amends_storylet(
         removed = {op["node"] for op in amends.patches.ops() if op.get("op") == "remove_node"}
         check("menu_clean", {s.talk, s.pay} <= removed, sorted({s.talk, s.pay} - removed))
     line = Trust(amends.chronicle).situation(s.npc) or ""
-    check("forgiven", "он загладил вину" in line, line.splitlines()[-1:])
+    check("forgiven", "He made amends for lying" in line, line.splitlines()[-1:])
     return _logged(results)
 
 

@@ -1393,7 +1393,7 @@ async def book_stages(
             advanced and book.progress(q.id).stage == 2
             and bool(terms)
             and any(f.get("stage") == 2 for f in stages) and not reached
-            and "Снято тобой:" in situation
+            and "Requirement waived:" in situation
         )
         check(
             "amended", accepted,
@@ -1464,7 +1464,7 @@ async def book_stages(
             f"{original_reward} -> {(gold, xp)}",
         )
         situation = book.situation(successor) or ""
-        check("successor_knows", "принял" in situation.lower() and "Хильд" in situation, situation)
+        check("successor_knows", "took over" in situation.lower() and "Хильд" in situation, situation)
 
     await _save_or_fail(link, slot)
     loaded = asyncio.ensure_future(wait_message(link, Session, lambda m: m.reason == "load"))
@@ -1486,7 +1486,7 @@ async def book_stages(
         check(
             "terms_after_load",
             any(f.get("drop") == [gid] and f.get("why") == why for f in terms)
-            and "Снято тобой:" in situation and why in situation,
+            and "Requirement waived:" in situation and why in situation,
             f"terms={terms}; {situation}",
         )
     if director is not None:
@@ -1935,7 +1935,7 @@ async def author_chain(
     check(
         "knows",
         all(q.title in situation and chains.book.progress(q.id).state == "done" for q in quests)
-        and situation.count("герой выполнил") == len(quests),
+        and situation.count("The hero completed") == len(quests),
         situation,
     )
     snap = await link.snapshot(giver, fresh=True)

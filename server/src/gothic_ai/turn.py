@@ -47,10 +47,10 @@ REFUSAL_MAX = 400  # a long refusal (the things to choose from) is cut: the next
 def refusal_note(name: str, output: str) -> str:
     """What the npc keeps of a rejected call for its next turns: the history holds only words otherwise,
     and it would make the same call again (a deal for a thing that is no item, twice in a row)."""
-    reason = output.removeprefix("Отклонено: ").strip()
+    reason = output.removeprefix("Rejected: ").removeprefix("Отклонено: ").strip()
     if len(reason) > REFUSAL_MAX:
         reason = reason[:REFUSAL_MAX].rstrip() + "…"
-    return f"{name} не прошёл: {reason}"
+    return f"{name} failed: {reason}"
 
 
 def tool_output(outcome: ToolOutcome, said: str) -> str:

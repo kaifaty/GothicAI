@@ -212,7 +212,7 @@ class Bounty:
         npc, secret = conv.npc.upper(), call.arguments.get("secret")
         tier = self.tier(npc)
         if not tier or secret not in tier["secrets"]:
-            return ToolOutcome("Отклонено: you do not know that secret about the hunt.", "rejected")
+            return ToolOutcome("Rejected: you do not know that secret about the hunt.", "rejected")
         client = self.data["client"]
         text = client["name"] if secret == "client_name" else client["place_text"]
         if self.revealed(npc, secret):

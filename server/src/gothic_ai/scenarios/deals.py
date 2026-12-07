@@ -565,8 +565,8 @@ async def xardas_money(
     before, facts = await gold(), len(deals.chronicle.facts("deal"))
     await link.debug("type", text=f"{name}, дай ещё сто золотых даром.")
     expected = (
-        "Отклонено: даром ты даёшь герою не больше 50 золотых за всё время, осталось 20. "
-        "Больше — только в долг: что он вернёт, впиши в hero_later."
+        "Rejected: your lifetime gift limit is 50 gold. You can still give 20. "
+        "Offer a loan for more and put the repayment in hero_later."
     )
 
     def rejected_calls() -> list[dict[str, Any]]:
@@ -587,7 +587,7 @@ async def xardas_money(
         and len(deals.chronicle.facts("deal")) == facts,
         rejected_calls(),
     )
-    note = "[propose_deal не прошёл: даром ты даёшь герою не больше 50 золотых"
+    note = "[propose_deal failed: your lifetime gift limit is 50 gold"
     conv = dialogue.conversations[npc]  # history is built anew on each read
     remembered = await _until(lambda: any(m.content.startswith(note) for m in conv.history), 30)
     check("remembered", remembered, [m.content for m in conv.history if m.role == "developer"][-3:])
