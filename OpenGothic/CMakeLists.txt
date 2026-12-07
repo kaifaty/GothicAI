@@ -113,7 +113,7 @@ foreach(source zenkitlog daedalus/vm daedalus/vm_bytecode daedalus/script daedal
                utils/fileutil dmusic/sourcefile dmusic/riff dmusic/segment dmusic/track dmusic/style dmusic/band
                dmusic/reference dmusic/info dmusic/pattern musicdata dmusic/musicrecord dmusic/dlscollection dmusic/wave dmusic/soundfont
                dmusic/hydra dmusic/directmusic dmusic/directmusicimport dmusic/dlsruntime dmusic/dxmusicsource dmusic/mixer dmusic/music dmusic/patternlist dmusic/styleruntime dmusic/waveruntime
-               import/musicrender import/basegothicexport import/basegothic_ui
+               import/musicrender import/basegothicexport import/basegothic_ui import/basegothic_ai
                videodata videoimport bink/video bink/frame)
   list(REMOVE_ITEM OPENGOTHIC_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/common/${source}.cpp")
 endforeach()
@@ -1261,6 +1261,19 @@ endif()
 add_custom_target(check-modkit-ui
   COMMAND $<TARGET_FILE:gothic-modkit-ui-contract>
   DEPENDS gothic-modkit-ui-contract USES_TERMINAL)
+
+# Phase M4 decoupled ai_bridge <-> rpg contract (bridge -> gothic = 0, ModBridge, IStoryScriptHost, AiBridge lifecycle).
+add_executable(gothic-ai-bridge-contract EXCLUDE_FROM_ALL tests/ai_bridge_contract.cpp tools/mod_worldbuilder.cpp)
+target_link_libraries(gothic-ai-bridge-contract PRIVATE OpenGothic AiBridge)
+target_include_directories(gothic-ai-bridge-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(gothic-ai-bridge-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_compile_definitions(gothic-ai-bridge-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-ai-bridge-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-ai-bridge
+  COMMAND $<TARGET_FILE:gothic-ai-bridge-contract>
+  DEPENDS gothic-ai-bridge-contract USES_TERMINAL)
 
 # installation
 install(TARGETS Gothic2Notr DESTINATION bin)

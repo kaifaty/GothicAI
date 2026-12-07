@@ -7,7 +7,7 @@
 
 #include <Tempest/Log>
 
-#include "game/gamescript.h"
+#include "game/storyscripthost.h"
 #include "graphics/mesh/animation.h"
 #include "world/aiqueue.h"
 #include "world/waypoint.h"
@@ -85,7 +85,7 @@ void BeastWatch::tick(World& world) {
 
   std::vector<std::pair<Npc*,Wolf*>> near;
   world.detectNpc(hero->position(),ScanRadius,[&](Npc& n) {
-    if(&n==hero || n.guild()!=GIL_WOLF)
+    if(&n==hero || !world.rules().isGuildWolf(n.guild()))
       return;
     auto it = wolves.find(&n);
     if(it!=wolves.end() && it->second.instance!=n.instanceSymbol()) {
@@ -307,7 +307,7 @@ std::string BeastWatch::console(World& world, std::string_view what, int64_t ms,
   Npc*  best  = nullptr;
   float bestD = 0;
   world.detectNpc(hero->position(),ScanRadius,[&](Npc& n) {
-    if(&n==hero || n.guild()!=GIL_WOLF || n.isDead())
+    if(&n==hero || !world.rules().isGuildWolf(n.guild()) || n.isDead())
       return;
     const float d = n.qDistTo(*hero);
     if(best==nullptr || d<bestD) {
@@ -400,7 +400,7 @@ void BeastWatch::release(World& world, Npc& npc, Wolf& w, std::string_view to, u
   }
 
 bool BeastWatch::intercept(World& world, Npc& self, Npc& other, Npc* victim, PercType perc) {
-  if(self.guild()!=GIL_WOLF)
+  if(!world.rules().isGuildWolf(self.guild()))
     return false;
   auto it = wolves.find(&self);
   Npc* hero = world.player();
@@ -471,7 +471,7 @@ Npc* BeastWatch::locate(World& world, Npc* ptr, const Wolf& w) {
   }
 
 std::string BeastWatch::idOf(World& world, const Npc& npc, const Wolf& w) const {
-  return std::string(world.script().storyNpcName(npc.instanceSymbol())) + "#" + std::to_string(w.serial);
+  return AiNpc::npcSymbol(world,npc) + "#" + std::to_string(w.serial);
   }
 
 std::string BeastWatch::stateOf(World& world, Npc& npc, const Wolf& w, Npc& hero) const {

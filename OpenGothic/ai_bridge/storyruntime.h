@@ -12,7 +12,7 @@
 #include "storygraph/nativeexec.h"
 #include "storygraph/predicates.h"
 
-class GameScript;
+class IStoryScriptHost;
 class Npc;
 
 // The director's programs, read-only queries and story variables shared by dialogs and triggers.
@@ -22,11 +22,11 @@ class StoryRuntime final {
     explicit StoryRuntime(std::function<std::string(const std::string&,const std::string&)> ownLine);
     ~StoryRuntime();
 
-    GameScript* script() const;
+    IStoryScriptHost* script() const;
 
     // Restored variables keep their saved values.
     std::string            addVar(const std::string& name, int32_t first);
-    static std::string     whyNotVar(GameScript& script, const std::string& name);
+    static std::string     whyNotVar(IStoryScriptHost& script, const std::string& name);
     size_t                 varCount() const { return vars.size(); }
     std::optional<int32_t> intOf(const std::string& name);
     bool                   setInt(const std::string& name, int32_t value);
@@ -58,9 +58,9 @@ class StoryRuntime final {
 
     std::map<std::string,int32_t>                  vars;
     std::set<std::string>                          varsMade;
-    GameScript*                                    varsFor = nullptr;
+    IStoryScriptHost*                              varsFor = nullptr;
 
-    GameScript*                                    preparedFor = nullptr;
+    IStoryScriptHost*                              preparedFor = nullptr;
     std::map<std::string,storygraph::Helper>       preparedHelpers;
     std::map<std::string,storygraph::ExprP,std::less<>> preparedConditions;
     std::set<std::string>                          reported;

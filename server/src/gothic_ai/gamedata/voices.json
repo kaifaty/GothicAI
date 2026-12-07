@@ -1,0 +1,24 @@
+{
+  "hero_voice": "15",
+  "female_indexes": ["16", "17"],
+  "default_voice": "A middle-aged man with an ordinary, slightly rough voice, speaking calmly",
+  "female_voice": "A middle-aged woman with an ordinary, clear voice, speaking calmly",
+  "mood_delivery": {
+    "neutral": "",
+    "friendly": "say warmly and kindly, with a slight smile in the voice",
+    "angry": "say angrily, with irritation and force",
+    "hostile": "say coldly and menacingly, in a low threatening voice",
+    "afraid": "say fearfully, in a tense trembling voice",
+    "pain": "say through pain, strained and breathless, as if wounded"
+  },
+  "npc_profiles": {
+    "NONE_100_XARDAS": "An old man with a deep, low, calm and wise voice, speaking slowly and gravely",
+    "BAU_950_LOBART": "A gruff farmer in his fifties with a low, weathered, slightly hoarse male voice, speaking curtly and bluntly",
+    "BAU_951_HILDA": "A middle-aged farm wife with a firm, clear, slightly husky woman's voice, speaking briskly and sharply, like a strict housewife",
+    "BAU_954_MALETH": "A wiry shepherd of about forty with a dry, wary, slightly nasal male voice, speaking warily and to the point",
+    "BAU_952_VINO": "A young farmhand with a lazy, slightly slurred, mocking male voice, speaking loosely with a sneer",
+    "MIL_311_ANDRE": "A militia commander in his forties with a firm, clear, commanding baritone, speaking evenly and with authority"
+  },
+  "guild_defaults": {},
+  "voice_catalog": {}
+}

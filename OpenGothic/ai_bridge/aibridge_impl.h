@@ -16,17 +16,20 @@
 #include <vector>
 
 #include "beasts.h"
+#include "bridge_host.h"
 #include "chatoverlay.h"
 #include "dialoggraph.h"
 #include "fateend.h"
 #include "game/bodycontroller.h"
-#include "game/gamescript.h"
-#include "gothic.h"
+#include "game/gamehost.h"
+#include "game/storyscripthost.h"
+#include "gameservices.h"
 #include "linelibrary.h"
 #include "modkit/contentregistry.h"
 #include "modkit/modhost.h"
 #include "necromancy.h"
 #include "npccontroller.h"
+#include "npcfind.h"
 #include "npcobserver.h"
 #include "npcview.h"
 #include "playervoice.h"
@@ -48,35 +51,30 @@
 #undef far
 #endif
 
-namespace {
+namespace bridge_detail {
 
-std::string npcSymbol(World& world, Npc& npc) {
-  if(world.hasScript())
-    return std::string(world.script().storyNpcName(npc.instanceSymbol()));
-  if(const auto* mh = world.modHost()) {
-    if(const auto* reg = mh->registry()) {
-      if(const auto* def = reg->findNpcByRuntimeId(uint32_t(npc.instanceSymbol())))
-        return def->aiPersona.empty() ? def->id : def->aiPersona;
-      }
-    }
-  return npc.isPlayer() ? std::string("PC_HERO") : std::string();
+inline std::string npcSymbol(World& world, const Npc& npc) {
+  return AiNpc::npcSymbol(world, npc);
   }
 
 // An NPC of the world by its instance name.
-Npc* npcBySymbol(World& world, std::string_view symbol) {
-  if(world.hasScript()) {
-    const auto id = world.script().storyNpcId(symbol);
-    return id ? world.findNpcByInstance(*id) : nullptr;
+inline Npc* npcBySymbol(World& world, std::string_view symbol) {
+  if(const auto id = AiNpc::npcInstanceId(world, symbol)) {
+    if(Npc* n = world.findNpcByInstance(*id))
+      return n;
     }
   for(uint32_t i = 0; i < world.npcCount(); ++i) {
     Npc* n = world.npcById(i);
-    if(n != nullptr && npcSymbol(world, *n) == symbol)
+    if(n != nullptr && AiNpc::iequals(AiNpc::npcSymbol(world, *n), symbol))
       return n;
     }
   return nullptr;
   }
 
-}
+} // namespace bridge_detail
+
+using bridge_detail::npcSymbol;
+using bridge_detail::npcBySymbol;
 
 struct Voice final {
   std::string                  line;
@@ -99,6 +97,9 @@ struct AiBridge::Impl final {
   Impl();
   ~Impl();
 
+  void bindHost();
+  void unbindHost();
+
   // A session is one line of play: a new game or a loaded save starts a new branch. The server
   // keeps npc memories per branch; the memory head (`seq`) it reports goes into every save, and a
   // load branches off what the save remembers. World changes keep the branch.
@@ -115,7 +116,7 @@ struct AiBridge::Impl final {
   void onStartLoading();
   void onSessionUnload() {
     playerVoice.finish();
-    if(auto world = Gothic::inst().world()) {
+    if(auto world = GameHost::inst().activeWorld()) {
       if(!saving)
         if(auto* pl = world->player())
           pl->setPlayerPose(false,"world reset");
@@ -264,6 +265,8 @@ struct AiBridge::Impl final {
     int32_t     heard = 0;   // accents it heard
     };
   std::unordered_map<std::string,Addressed> addressed;  // speaker -> its line said to an npc now
+  static constexpr uint64_t ThinkMax = 12000;  // ms: no answer by then, it stops thinking
+
   bool                         pttHeld     = false;
   uint64_t                     listenUntil = 0;  // after the key: until the final transcript, at most
   uint64_t                     thinkUntil  = 0;  // no answer by then: it stops thinking

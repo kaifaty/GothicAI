@@ -84,6 +84,47 @@ def test_rpg_reaching_the_vm_through_a_gothic_header_fails_with_the_chain(tmp_pa
     assert "game/gamerules.h" in message
 
 
+def test_bridge_reaching_gothic_fails_with_the_chain(tmp_path):
+    tree = dict(TREE)
+    tree["ai_bridge/bridge.h"] = '#pragma once\n#include "game/gamescript.h"\n'
+    tree["ai_bridge/bridge.cpp"] = '#include "bridge.h"\n'
+    result = guard(tmp_path, tree)
+    assert result.returncode != 0
+    message = " ".join(result.stderr.split())
+    assert "2 of 2 bridge files reach gothic files through includes" in message
+    assert "[bridge] ai_bridge/bridge.h:2 -> common/game/gamescript.h" in message
+    assert "[bridge] ai_bridge/bridge.cpp:1 -> ai_bridge/bridge.h:2 -> common/game/gamescript.h" in message
+
+
+def test_bridge_transitive_rpg_to_gothic_without_vm_fails(tmp_path):
+    tree = dict(TREE)
+    tree["common/game/constants.h"] = "#pragma once\n"
+    tree["common/world/helper.h"] = '#pragma once\n#include "game/constants.h"\n'
+    tree["ai_bridge/bridge.cpp"] = '#include "world/helper.h"\n'
+    result = guard(tmp_path, tree)
+    assert result.returncode != 0
+    message = " ".join(result.stderr.split())
+    assert "1 of 1 bridge files reach gothic files through includes" in message
+    assert "[bridge] ai_bridge/bridge.cpp:1 -> common/world/helper.h:2 -> common/game/constants.h" in message
+
+
+def test_bridge_allows_program_h_but_forbids_lifter_and_stock_programs(tmp_path):
+    tree = dict(TREE)
+    tree["ai_bridge/storygraph/program.h"] = "#pragma once\n"
+    tree["ai_bridge/bridge.cpp"] = '#include "storygraph/program.h"\n'
+    ok_result = guard(tmp_path, tree)
+    assert ok_result.returncode == 0, ok_result.stderr
+
+    bad_tree = dict(tree)
+    bad_tree["common/game/definitions/stockstoryprograms.h"] = "#pragma once\n"
+    bad_tree["ai_bridge/bridge.cpp"] = '#include "game/definitions/stockstoryprograms.h"\n'
+    bad_result = guard(tmp_path, bad_tree)
+    assert bad_result.returncode != 0
+    assert "[bridge] ai_bridge/bridge.cpp:1 -> common/game/definitions/stockstoryprograms.h" in " ".join(
+        bad_result.stderr.split()
+    )
+
+
 def test_rules_read_by_the_guard_are_layer_rules(tmp_path):
     script = tmp_path / "rules.cmake"
     script.write_text(f'include("{GUARD.as_posix()}")\n'

@@ -21,6 +21,7 @@
 #include <vector>
 
 class Bullet;
+class IStoryScriptHost;
 class Item;
 class Npc;
 class Serialize;
@@ -86,7 +87,14 @@ class GameRules {
     virtual const GuildTraits& guildTraits() const = 0;
     virtual const GuildRecord& guildVal() const = 0;
     virtual Attitude personAttitude(const Npc& a, const Npc& b) const = 0;
+    virtual Attitude guildAttitude(const Npc& a, const Npc& b) const { return personAttitude(a, b); }
     virtual bool isFriendlyFire(const Npc& src, const Npc& dst) const = 0;
+    virtual bool isGuildWolf(uint32_t /*guild*/) const { return false; }
+    virtual bool isHumanGuild(uint32_t guild) const {
+      return guildTraits().has(int64_t(guild), GuildTraits::Human);
+      }
+    virtual bool isBanditGuild(uint32_t /*guild*/) const { return false; }
+    virtual std::string_view guildName(uint32_t /*guild*/) const { return {}; }
 
     // Damage and native combat tactics.
     // A scheduled exchange supplies its own melee roll; native damage draws from the script stream.
@@ -118,6 +126,7 @@ class GameRules {
     virtual AiOuputPipe* openDlgOuput(Npc& player, Npc& npc) = 0;
     virtual auto dialogChoices(std::shared_ptr<NpcRecord> self, std::shared_ptr<NpcRecord> npc, const std::vector<uint32_t>& except, bool includeImp) -> std::vector<DlgChoice> = 0;
     virtual std::string_view messageFromSvm(std::string_view id, int voice) const = 0;
+    virtual std::string_view messageByName(std::string_view /*id*/) const { return {}; }
     virtual uint32_t messageTime(std::string_view id) const = 0;
     virtual void printCannotUseError(Npc& npc, int32_t attribute, int32_t value) = 0;
     virtual void printCannotCastError(Npc& npc, int32_t playerMagic, int32_t itemMagic) = 0;
@@ -155,4 +164,6 @@ class GameRules {
     virtual void startupFloorBeforeKeep(Npc& npc) = 0;
     virtual std::array<int32_t,3> storyNpcTypes() = 0;
     virtual size_t scriptStatePayloadSize() const = 0;
+    virtual IStoryScriptHost* storyHost() { return nullptr; }
+    virtual const IStoryScriptHost* storyHost() const { return nullptr; }
   };

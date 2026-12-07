@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import json
-from collections.abc import Iterable
-from pathlib import Path
-from typing import TYPE_CHECKING
+from collections.abc import Iterable, Mapping
+from typing import TYPE_CHECKING, Any
 
 from .chronicle import Chronicle, Fact
 from .contracts import GOLD, Give
@@ -54,22 +52,48 @@ class Bounty:
         chronicle: Chronicle,
         *,
         perception: PerceptionDesk | None = None,
+        data: Mapping[str, Any] | None = None,
     ) -> None:
         self.link, self.dialogue, self.chronicle = link, dialogue, chronicle
         self.perception = perception
-        self.data = json.loads((Path(__file__).parent / "gamedata/bandit_bounty.json").read_text())
+        if data is None:
+            from .worldpack import WorldPack
+
+            cfg: Mapping[str, Any] = WorldPack.default().bounty
+        else:
+            cfg = data
+        self.data: dict[str, Any] = dict(cfg)
+        def _str_opt(key: str, default: str) -> str:
+            val = self.data.get(key)
+            return default if val is None else str(val)
+
+        self.lure_npc: str = _str_opt("lure_npc", LURE).upper()
+        self.world: str = _str_opt("world", "NEWWORLD.ZEN").upper()
+        self.friend_var: str = _str_opt("friend_var", "BDT13_FRIEND")
+        self.betray_var: str = _str_opt("betray_var", "BDT13_DEXTER_VERRATEN")
+        self.quest_var: str = _str_opt("quest_var", "MIS_STECKBRIEFE")
+        client = self.data.get("client") or {}
+        self.hideout_place: str = str(self.data.get("hideout_place") or client.get("place") or "")
+        self.bandit_guilds: frozenset[int] = frozenset(
+            int(g) for g in self.data.get("bandit_guilds", (9,))
+        )
+        self.witness_radius_cm: int = int(self.data.get("witness_radius_cm", 1500))
         self._friend = False
         dialogue.on_calm.append(self._calmed)
         link.listeners.append(self._on_message)
 
     def tier(self, npc: str) -> dict | None:
         npc = npc.upper()
-        # The client keeps his vanilla knowledge, including who hired him.
-        if (self.link.world or "").upper() != "NEWWORLD.ZEN" or npc == self.data["client"]["npc"]:
+        if not self.data:
             return None
-        if npc in self.data["npcs"]:
-            return self.data["npcs"][npc]
-        return self.data["default"] if self.dialogue.guild_of(npc) == 9 else None
+        client = self.data.get("client") or {}
+        # The client keeps his vanilla knowledge, including who hired him.
+        if (self.link.world or "").upper() != self.world or npc == str(client.get("npc", "")).upper():
+            return None
+        npcs = self.data.get("npcs") or {}
+        if npc in npcs:
+            return npcs[npc]
+        return self.data.get("default") if self.dialogue.guild_of(npc) in self.bandit_guilds else None
 
     def validate_sale(
         self, npc: str, secret: str, hero_gives: Iterable[Give], npc_gives: Iterable[Give]
@@ -143,12 +167,14 @@ class Bounty:
                         self._hurt(npc.id, down=True)
 
     async def prepare(self, npc: str) -> None:
-        if npc.upper() == LURE and self.tier(npc):
+        if npc.upper() == self.lure_npc and self.tier(npc):
             self._friend = await self._bond()
 
     async def _bond(self) -> bool:
-        state = await self.link.story_state(vars=["BDT13_FRIEND"])
-        return state.get("vars", {}).get("BDT13_FRIEND") == 1
+        if not self.friend_var:
+            return False
+        state = await self.link.story_state(vars=[self.friend_var])
+        return state.get("vars", {}).get(self.friend_var) == 1
 
     def situation(self, npc: str) -> str | None:
         tier = self.tier(npc)
@@ -163,21 +189,29 @@ class Bounty:
             f"Твоё знание (тайна client_name): заказчика зовут {client['name']}.",
             f"Твоё знание (тайна client_place): {client['place_text']} ({client['place']}).",
         ])
-        if tier["seen_client"]:
+        if tier.get("seen_client"):
             reward = self.data["reward"]
+            client_obj = client.get("name_accusative") or (
+                "Декстера" if client.get("name") == "Декстер" else str(client.get("name", ""))
+            )
+            lead_hint = f" и предложить lead к {self.hideout_place}" if self.hideout_place else ""
             lines.append(
-                f"Ты сам видел Декстера. Он платит {reward['alive']} золотых за героя живым, "
+                f"Ты сам видел {client_obj}. Он платит {reward['alive']} золотых за героя живым, "
                 f"{reward['dead']} за мёртвого; пленника надо привести к нему. "
-                "Это знаешь ты; можешь требовать от героя пойти с тобой и предложить lead к CASTLEMINE_HUT."
+                f"Это знаешь ты; можешь требовать от героя пойти с тобой{lead_hint}."
             )
         else:
-            lines.append("Сам ты заказчика не видел; из вашей шайки его видел только Браго. Сумму не знаешь.")
+            raw_seen = self.data.get("seen_by_label")
+            seen_by = str(raw_seen) if raw_seen is not None else "Браго"
+            lines.append(
+                f"Сам ты заказчика не видел; из вашей шайки его видел только {seen_by}. Сумму не знаешь."
+            )
         lines.append(
             f"Имя и место не выдавай без tell_secret: продаёшь тайну условием secret в сделке "
             f"не дешевле {tier['minimum_gold']} золотых; либо допрос после поражения герою и calm."
         )
-        if npc.upper() == LURE and self._friend:
-            lines.append("BDT13_FRIEND: герой тебе друг; можешь раскрыть тайну через tell_secret.")
+        if npc.upper() == self.lure_npc and self._friend:
+            lines.append(f"{self.friend_var}: герой тебе друг; можешь раскрыть тайну через tell_secret.")
         if (fight := self._fight(npc)) and fight["state"] == "calm":
             lines.append("Ты проиграл герою и прекратил драку: он может допросить тебя через tell_secret.")
         for secret in tier["secrets"]:
@@ -196,11 +230,17 @@ class Bounty:
 
     def _witnesses(self, npc: str) -> dict[str, str]:
         snap = self.link.snapshots.get(npc)
-        witnesses = {o.id: o.name for o in snap.nearby_npcs
-                     if o.guild == 9 and not o.dead and o.distance <= 1500} if snap else {}
+        witnesses = {
+            o.id: o.name
+            for o in snap.nearby_npcs
+            if o.guild in self.bandit_guilds and not o.dead and o.distance <= self.witness_radius_cm
+        } if snap else {}
         if self.perception and (view := self.perception.view(npc)):
-            witnesses.update({o.id: o.name for o in view.sees
-                              if o.guild == 9 and o.body != "dead" and o.distance <= 1500})
+            witnesses.update({
+                o.id: o.name
+                for o in view.sees
+                if o.guild in self.bandit_guilds and o.body != "dead" and o.distance <= self.witness_radius_cm
+            })
         witnesses.pop(npc, None)
         return witnesses
 
@@ -222,24 +262,27 @@ class Bounty:
         fight = self._fight(npc)
         leverage = "paid" if paid else ("beaten" if fight and fight["state"] == "calm" else "")
         try:
-            if not leverage and npc == LURE and await self._bond():
+            if not leverage and npc == self.lure_npc and await self._bond():
                 leverage = "bond"
             if not leverage:
                 return ToolOutcome(
                     "Отклонено: нет рычага — нужна оплаченная сделка secret, поражение герою и calm "
-                    "или дружба BDT13_FRIEND у зазывалы.", "rejected",
+                    f"или дружба {self.friend_var} у зазывалы.",
+                    "rejected",
                 )
-            if not self.chronicle.facts("bounty_secret"):
+            if not self.chronicle.facts("bounty_secret") and self.betray_var:
                 # Read the native guard too: an earlier request may have applied but timed out.
-                state = await self.link.story_state(vars=["BDT13_DEXTER_VERRATEN", "MIS_STECKBRIEFE"])
+                vars_to_read = [self.betray_var] + ([self.quest_var] if self.quest_var else [])
+                state = await self.link.story_state(vars=vars_to_read)
                 variables = state.get("vars", {})
-                if variables.get("BDT13_DEXTER_VERRATEN", 0) != 1:
-                    effects = [{"do": "set", "var": "BDT13_DEXTER_VERRATEN", "value": 1}]
-                    if variables.get("MIS_STECKBRIEFE", 0) <= 1:
-                        effects.extend([
-                            {"do": "set", "var": "MIS_STECKBRIEFE", "value": 1},
-                            {"do": "journal", **self.data["journal"]},
-                        ])
+                if variables.get(self.betray_var, 0) != 1:
+                    effects: list[dict[str, Any]] = [
+                        {"do": "set", "var": self.betray_var, "value": 1}
+                    ]
+                    if self.quest_var and variables.get(self.quest_var, 0) <= 1:
+                        effects.append({"do": "set", "var": self.quest_var, "value": 1})
+                        if self.data.get("journal"):
+                            effects.append({"do": "journal", **self.data["journal"]})
                     await self.link.story_effect(npc, effects)
         except (GameError, TimeoutError) as err:
             return ToolOutcome(

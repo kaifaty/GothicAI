@@ -36,12 +36,22 @@ struct GltfHeadMesh {
     std::string name;
     std::vector<Delta> vertices;
     };
+  struct Skin {
+    struct Influence {
+      uint16_t joints[4]  = {};
+      float    weights[4] = {};
+      };
+    std::vector<std::string> jointNames;
+    std::vector<Influence>   vertices;  // parallel to mesh.positions when non-empty
+    bool empty() const { return jointNames.empty() || vertices.empty(); }
+    };
 
   // Parts and targets address these logical vertices, before meshlet duplication.
   // normals is parallel to positions. Normalize normals after blending deltas.
   asset::StaticMesh mesh;
   std::vector<Part> parts;
   std::vector<Target> targets;
+  Skin skin;
   // Filled when uploaded: render vertex -> logical vertex, UINT32_MAX for padding.
   // Expand blended logical positions/normals through this map for setDeformation.
   std::vector<uint32_t> renderVertexIds;

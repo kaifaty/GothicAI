@@ -103,13 +103,20 @@ def npc_dialog_key(symbol: str) -> str:
     return parts[-1]
 
 
-def npc_lines(lines: dict[str, str], symbol: str) -> list[tuple[str, str]]:
+def npc_lines(
+    lines: dict[str, str], symbol: str, *, hero_voice: str | None = HERO_VOICE
+) -> list[tuple[str, str]]:
     """Lines spoken by the npc itself in its own dialogs (hero lines excluded), sorted by name."""
     prefix = f"DIA_{npc_dialog_key(symbol)}_"
     out = []
     for name, text in sorted(lines.items()):
         parts = name.split("_")
-        if name.startswith(prefix) and len(parts) >= 4 and parts[-2] != HERO_VOICE and text:
+        if (
+            name.startswith(prefix)
+            and len(parts) >= 4
+            and (hero_voice is None or parts[-2] != hero_voice)
+            and text
+        ):
             out.append((name, text))
     return out
 

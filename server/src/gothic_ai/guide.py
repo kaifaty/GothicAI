@@ -19,7 +19,7 @@ import asyncio
 import logging
 import math
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -112,6 +112,7 @@ class Guide:
         whereabouts: Whereabouts | None = None,
         companion: Callable[[str], bool] = lambda npc: False,
         journal: Journal | None = None,
+        special_guides: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> None:
         self.link = link
         self.dialogue = dialogue
@@ -122,6 +123,15 @@ class Guide:
         self.whereabouts = whereabouts  # a place by its name, as `where` finds it
         self.companion = companion
         self.journal = journal or dialogue.journal
+        if special_guides is None:
+            from .worldpack import WorldPack
+
+            guides = WorldPack.default().meta.special_guides
+        else:
+            guides = special_guides
+        self.special_guides: dict[str, dict[str, Any]] = {
+            str(k).upper(): dict(v) for k, v in guides.items()
+        }
         self.leads: dict[str, Lead] = {}  # npc -> its way under way
         self.meet_too = False  # meetings.py is on: the npc is told it may set the hero a meeting too
         self._tasks: dict[str, asyncio.Task[None]] = {}
@@ -159,12 +169,14 @@ class Guide:
                 "You can offer to guide the hero (lead) as part of a deal, for free or for payment. "
                 "Use where to find the place and the route."
             )
-        if npc == "BDT_1014_BANDIT_L" and lead.way.place.id == "CASTLEMINE_HUT":
-            return "You are guiding the hero to Dexter for a reward. " + (
-                ("The hero fell behind and you are waiting.")
-                if lead.state == "waiting"
-                else "The hero is following you."
-            )
+        special = self.special_guides.get(f"{npc}:{lead.way.place.id}")
+        if special is not None:
+            waiting_msg = special.get("situation_waiting") or special.get("waiting_message")
+            going_msg = special.get("situation_going") or special.get("going_message")
+            if lead.state == "waiting" and waiting_msg:
+                return str(waiting_msg)
+            if lead.state != "waiting" and going_msg:
+                return str(going_msg)
         if lead.state == "waiting":
             return (
                 f"You are guiding the hero to {lead.way.title('en')}, but the hero fell behind. You are "
@@ -203,9 +215,11 @@ class Guide:
         if place is None or place.center is None or not place.points:
             return None, f"unknown place “{what}”. Look it up with where and use its ID"
         own = {p.id for e in entries if (p := self.book.of(e.waypoint)) is not None}
-        # Dexter's outdoor hut cluster has no entrance in the book; Brago knows this way himself.
-        dexter = npc == "BDT_1014_BANDIT_L" and place.id == "CASTLEMINE_HUT" and not meet
-        if place.kind == "house" and place.id not in own and not dexter:
+        special = self.special_guides.get(f"{npc}:{place.id}")
+        allow_house_entry = bool(
+            special and (special.get("allow_outdoor_house") or special.get("allow_house_entry"))
+        ) and not meet
+        if place.kind == "house" and place.id not in own and not allow_house_entry:
             door = self.book.way_in(place, here)
             if door is None:
                 return None, f"{place.en} is someone else's home and you do not know the entrance"

@@ -913,11 +913,14 @@ void Gothic::load(std::string_view slot) {
   }
 
 std::vector<GameScript::DlgChoice> Gothic::updateDialog(const GameScript::DlgChoice &dlg, Npc& player, Npc& npc) {
+  if(!game)
+    return {};
   return game->updateDialog(dlg,player,npc);
   }
 
 void Gothic::dialogExec(const GameScript::DlgChoice &dlg, Npc& player, Npc& npc) {
-  game->dialogExec(dlg,player,npc);
+  if(game)
+    game->dialogExec(dlg,player,npc);
   }
 
 void Gothic::openDialogPipe(Npc &player, Npc &npc, AiOuputPipe *&pipe) {
@@ -925,11 +928,11 @@ void Gothic::openDialogPipe(Npc &player, Npc &npc, AiOuputPipe *&pipe) {
   }
 
 bool Gothic::isNpcInDialog(const Npc& npc) const {
-  return isNpcInDialogFn(&npc);
+  return isNpcInDialogFn && isNpcInDialogFn(&npc);
   }
 
 bool Gothic::isInDialog() const {
-  return isNpcInDialogFn(nullptr);
+  return isNpcInDialogFn && isNpcInDialogFn(nullptr);
   }
 
 const FightAi& Gothic::fai() {

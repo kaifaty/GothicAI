@@ -8,8 +8,9 @@
 #include <cstdio>
 #include <limits>
 
-#include "game/gamescript.h"
+#include "game/gamehost.h"
 #include "game/inventory.h"
+#include "game/storyscripthost.h"
 #include "modkit/contentregistry.h"
 #include "modkit/itemprops.h"
 #include "utils/ascii.h"
@@ -21,7 +22,6 @@
 #include "world/waypoint.h"
 #include "world/world.h"
 #include "commandline.h"
-#include "gothic.h"
 
 #include "jsonread.h"
 #include "jsonwriter.h"
@@ -67,10 +67,8 @@ Npc* findNpc(World& world, std::string_view name, const Npc* near = nullptr) {
   }
 
 std::string npcId(World& world, Npc& npc) {
-  if(npc.isPlayer())
-    return "PLAYER";
-  const auto name = world.script().storyNpcName(npc.instanceSymbol());
-  return name.empty() ? "?" : std::string(name);
+  const auto name = AiNpc::npcId(world,npc);
+  return name.empty() ? "?" : name;
   }
 
 std::string_view percName(PercType p) {
@@ -90,8 +88,8 @@ std::string_view percName(PercType p) {
   }
 
 std::string itemSymbol(World& world, size_t cls) {
-  const auto name = world.script().storyItemName(uint32_t(cls));
-  return name.empty() ? "?" : std::string(name);
+  const auto name = AiNpc::itemSymbol(world,cls);
+  return name.empty() ? "?" : name;
   }
 
 std::string itemName(const Inventory& inv, size_t cls) {
@@ -102,7 +100,8 @@ std::string itemName(const Inventory& inv, size_t cls) {
   }
 
 std::string scriptString(World& world, std::string_view name, std::string_view fallback) {
-  return std::string(world.script().stringSymbol(name,fallback));
+  auto* sh = world.rules().storyHost();
+  return sh!=nullptr ? std::string(sh->stringSymbol(name,fallback)) : std::string(fallback);
   }
 
 // "pos": [x,y,z], "points": [names]: the waypoint nearest to pos, of these points if given (a place: its
@@ -179,8 +178,7 @@ bool NpcController::attach(World& world, std::string_view symbolName, std::strin
   if(find(symbol)!=nullptr)
     return true;
 
-  const auto id = world.script().storyNpcId(symbol);
-  Npc*       npc = id ? world.findNpcByInstance(*id) : nullptr;
+  Npc* npc = findNpc(world,symbol);
   if(npc==nullptr) {
     err = "npc not found in current world: " + symbol;
     return false;
@@ -198,7 +196,7 @@ bool NpcController::attach(World& world, std::string_view symbolName, std::strin
     err = "npc is down";
     return false;
     }
-  if(Gothic::inst().isNpcInDialog(*npc)) {
+  if(GameHost::inst().isNpcInDialog(*npc)) {
     err = "npc is in dialog";
     return false;
     }
@@ -315,7 +313,8 @@ void NpcController::action(World& world, const rapidjson::Value& msg) {
 
   if(type=="debug_add_item") {
     // test helper: put an item into the npc's inventory (only with -devmode)
-    const auto cls = world.script().findItemInstance(str(args,"item"));
+    auto* sh = world.rules().storyHost();
+    const auto cls = sh!=nullptr ? sh->findItemInstance(str(args,"item")) : std::nullopt;
     if(!CommandLine::inst().isDevMode() || !cls) {
       emitActionResult(id,symbol,"rejected",!cls ? "unknown item" : "needs -devmode",-1);
       return;
@@ -446,7 +445,7 @@ bool NpcController::startAction(World& world, Controlled& c, Action& a, const ra
 
   if(a.type=="give_item") {
     const auto   name = upper(str(args,"item"));
-    const auto   cls  = world.script().findItemInstance(name);
+    const auto   cls  = AiNpc::findItemInstance(world,name);
     const size_t have = cls ? npc.inventory().itemCount(*cls) : 0;
     if(have==0) {
       err = "npc has no item " + name;
@@ -474,7 +473,7 @@ bool NpcController::startAction(World& world, Controlled& c, Action& a, const ra
     // a thing lying about (v22): it walks up to the nearest of that kind and picks it up, as the scripts'
     // AI_GotoItem and AI_TakeItem do
     const auto   name = upper(str(args,"item"));
-    const auto   cls  = world.script().findItemInstance(name);
+    const auto   cls  = AiNpc::findItemInstance(world,name);
     Item*        it   = nullptr;
     float        best = TakeRange*TakeRange;
     if(cls) {
@@ -513,8 +512,8 @@ bool NpcController::startAction(World& world, Controlled& c, Action& a, const ra
       if(!args.HasMember(key.data()) || !args[key.data()].IsArray())
         return true;
       for(auto& m:args[key.data()].GetArray()) {
-        const auto   name = upper(str(m,"item"));
-        const auto   cls  = world.script().findItemInstance(name);
+        const auto name = upper(str(m,"item"));
+        const auto cls  = AiNpc::findItemInstance(world,name);
         if(!cls) {
           err = "unknown item " + name;
           return false;
@@ -864,7 +863,7 @@ bool NpcController::giveItem(World& world, Controlled& c, const Action& a, std::
     std::string msg = name + ": ";
     msg += count==1 ? scriptString(world,"PRINT_ITEMERHALTEN","предмет получен")
                     : std::to_string(count) + " " + scriptString(world,"PRINT_ITEMSERHALTEN","items");
-    Gothic::inst().onPrint(msg);
+    GameHost::inst().onPrint(msg);
     }
   return true;
   }

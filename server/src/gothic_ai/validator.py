@@ -432,20 +432,23 @@ class Rules:
     plot_npcs: set[str]
     plot_vars: set[str]
     plot_nodes: set[str]  # dialogs that change the chapter
+    plot_prefixes: tuple[str, ...] = ()
 
     @classmethod
-    def of(cls, graph: StoryGraph) -> Rules:
+    def of(cls, graph: StoryGraph, *, plot_npcs: Iterable[str] | None = None) -> Rules:
+        prefixes = PLOT_NPCS if plot_npcs is None else tuple(str(p).upper() for p in plot_npcs)
         chapter = {n.id for n in graph.nodes.values() if any(e["do"] == "chapter" for e in n.effects)}
         npcs = {graph.nodes[n].npc for n in chapter}
-        npcs |= {n.npc for n in graph.nodes.values() if n.npc.startswith(PLOT_NPCS)}
+        if prefixes:
+            npcs |= {n.npc for n in graph.nodes.values() if n.npc.startswith(prefixes)}
         plot_vars = {"KAPITEL"}
         for n in chapter:
             plot_vars |= graph.nodes[n].reads
-        return cls(plot_npcs=npcs, plot_vars=plot_vars, plot_nodes=chapter)
+        return cls(plot_npcs=npcs, plot_vars=plot_vars, plot_nodes=chapter, plot_prefixes=prefixes)
 
     def plot_npc(self, npc: str) -> bool:
         npc = npc.upper()
-        return npc in self.plot_npcs or npc.startswith(PLOT_NPCS)
+        return npc in self.plot_npcs or (bool(self.plot_prefixes) and npc.startswith(self.plot_prefixes))
 
 
 @dataclass

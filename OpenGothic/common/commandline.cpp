@@ -62,6 +62,7 @@ CommandLine::CommandLine(int argc, const char** argv) {
   // OPENGOTHIC_GAME=<path_or_id>: standalone RPG game package; --game <path_or_id> wins
   gameSpec = pathToUtf8(envPath("OPENGOTHIC_GAME"));
   engineCore = pathToUtf8(envPath("OPENGOTHIC_ENGINE_CORE"));
+  aiGamedataPath = pathToUtf8(envPath("GOTHIC_AI_GAMEDATA"));
   if(argc<1)
     return;
 
@@ -129,6 +130,11 @@ CommandLine::CommandLine(int argc, const char** argv) {
       ++i;
       if(i<argc)
         engineCore = argv[i];
+      }
+    else if(arg=="--ai-gamedata") {
+      ++i;
+      if(i<argc)
+        aiGamedataPath = argv[i];
       }
     else if(arg=="-benchmark") {
       isBenchmark = Benchmark::Normal;

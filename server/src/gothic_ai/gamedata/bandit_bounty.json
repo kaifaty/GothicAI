@@ -1,4 +1,12 @@
 {
+  "lure_npc": "BDT_1013_BANDIT_L",
+  "world": "NEWWORLD.ZEN",
+  "friend_var": "BDT13_FRIEND",
+  "betray_var": "BDT13_DEXTER_VERRATEN",
+  "quest_var": "MIS_STECKBRIEFE",
+  "hideout_place": "CASTLEMINE_HUT",
+  "bandit_guilds": [9],
+  "witness_radius_cm": 1500,
   "client": {"npc": "BDT_1060_DEXTER", "name": "Декстер", "place": "CASTLEMINE_HUT", "place_text": "дом Декстера: логово на крутой скале у большой фермы, рядом со сторожевой башней и шахтами"},
   "reward": {"alive": 300, "dead": 150},
   "public": "Героя ищут: за его голову платят, по рукам ходят листовки с его лицом. Об этом можешь говорить свободно и угрожать ему этим.",

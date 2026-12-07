@@ -1235,6 +1235,15 @@ bool RenderRig::socket(size_t sourceNode, const Matrix4x4* palette, Matrix4x4& o
   return false;
   }
 
+bool RenderRig::socketBind(size_t sourceNode, Matrix4x4& out) const {
+  for(const auto& s:sockets)
+    if(s.source==sourceNode) {
+      out = own->tr[s.bone]*s.offset;
+      return true;
+      }
+  return false;
+  }
+
 size_t RenderRig::sourceOf(size_t i) const {
   if(i>=bone.size())
     return None;

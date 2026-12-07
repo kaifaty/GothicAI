@@ -1,5 +1,6 @@
 #include "baseimport.h"
 #include "import/basegothicexport.h"
+#include "import/basegothic_ai.h"
 #include "import/basegothic_ui.h"
 #include "asset/fromzenkit.h"
 #include "basemesh.h"
@@ -767,6 +768,7 @@ void build(const fs::path& gothic, const fs::path& out, const Progress& progress
   fs::remove_all(out/"content");
   fs::remove_all(out/"data");
   fs::remove_all(out/"ui");
+  fs::remove_all(out/"ai");
   for(const char* kind:{"worlds","zen","textures","meshes","models","fonts","programs","definitions","outputunits","audio","music","sources"})
     fs::remove_all(out/kind);
   const fs::path contentOut = out/"content";
@@ -838,6 +840,7 @@ void build(const fs::path& gothic, const fs::path& out, const Progress& progress
   if(progress) progress("base import: base_gothic package");
   BaseGothicExport::write(out);
   BaseGothicUi::exportUi(out);
+  BaseGothicAi::exportAi(out);
   require(identify(gothic).json==identity.json,"installation changed during base import");
   writeBaseMetadata(out,identity);
   }

@@ -6,7 +6,7 @@ import logging
 from typing import Any
 
 from . import executor
-from .dialogue_constants import CALM_ATTITUDES, KILLERS
+from .dialogue_constants import CALM_ATTITUDES
 from .dialogue_state import Conversation, TurnState
 from .dialogue_text import follow_agreement, game_time
 from .executor import Intent
@@ -190,7 +190,7 @@ class DialogueBodyMixin:
                     conv, conv.calm or Intent(), self.link.snapshots.get(conv.npc), body=False
                 )
                 return f"Ты не напал: {why}", False
-        reason = "AR_SUDDENENEMYINFERNO" if self.guild_of(conv.npc) in KILLERS else "AR_NONE"
+        reason = "AR_SUDDENENEMYINFERNO" if self.guild_of(conv.npc) in self.killer_guilds else "AR_NONE"
         try:
             await self.link.story_effect(conv.npc, [{"do": "attack", "reason": reason}])
         except (GameError, TimeoutError) as err:
@@ -211,7 +211,8 @@ class DialogueBodyMixin:
             return "", True  # it changed its mind before it was done talking
         attitude = native_attitude
         if attitude is None:
-            attitude = CALM_ATTITUDES.get(intent.attitude, "ATT_NEUTRAL")
+            calm_map = self._prompt("calm_attitudes", CALM_ATTITUDES)
+            attitude = calm_map.get(intent.attitude, "ATT_NEUTRAL")
         try:
             await self.link.story_effect(
                 conv.npc, [*(effects or []), {"do": "calm", "attitude": attitude}], check=bool(effects),

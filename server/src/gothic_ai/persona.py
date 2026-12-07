@@ -20,9 +20,9 @@ from . import characters
 from .brain.day import Habit
 from .characters import Card
 from .gamedata import speech_instruction
-from .gamedata.ou import game_lines, npc_lines, voice_index
+from .gamedata.ou import game_lines, npc_dialog_key, npc_lines, voice_index
 from .protocol import Mood
-from .worldpack import WorldMeta
+from .worldpack import NEUTRAL_DEFAULT_VOICE, NEUTRAL_FEMALE_VOICE, WorldMeta
 
 if TYPE_CHECKING:
     from .cast import Person
@@ -178,7 +178,7 @@ def biography(
     card: Card | None = None,
     *,
     biographies: Mapping[str, str] | None = None,
-    resident_fallback: str = "a resident of Khorinis",
+    resident_fallback: str = "a local resident",
 ) -> str:
     """Who the npc is, to it («Ты — …»): a hand-written biography, else its character card (characters.py),
     else its name."""
@@ -200,13 +200,15 @@ def render_instructions(
     *,
     meta: WorldMeta | None = None,
     biographies: Mapping[str, str] | None = None,
+    rules_template: str | None = None,
 ) -> str:
     meta = meta or WorldMeta()
+    rules = rules_template or RULES
     parts = [
         f"You are {name}, {meta.setting}. {meta.hero_intro}",
         biography(npc, name, card, biographies=biographies, resident_fallback=meta.resident_fallback),
         *(about or []),
-        RULES.format(name=name, world_boundary=meta.world_boundary, speech=speech_instruction()),
+        rules.format(name=name, world_boundary=meta.world_boundary, speech=speech_instruction()),
     ]
     if sample_lines:
         examples = "\n".join(f"- {line}" for line in sample_lines)
@@ -244,7 +246,35 @@ class PersonaProvider:
         self._biographies: Mapping[str, str] = (
             world_pack.biographies if world_pack is not None else BIOGRAPHIES
         )
-        self._voices: Mapping[str, str] = world_pack.voices if world_pack is not None else VOICES
+        if world_pack is not None:
+            vc = world_pack.voices_config
+            self._voices: Mapping[str, str] = world_pack.voices
+            self._hero_voice: str | None = vc.hero_voice
+            self._female_indexes: frozenset[str] = frozenset(vc.female_indexes)
+            self._default_voice: str = vc.default_voice or NEUTRAL_DEFAULT_VOICE
+            self._female_voice: str = vc.female_voice or NEUTRAL_FEMALE_VOICE
+            self._guild_defaults: Mapping[str, str] = vc.guild_defaults
+            self._voice_catalog: Mapping[str, str] = vc.voice_catalog
+            self._rules_template: str | None = (
+                str(world_pack.prompts["persona_rules"])
+                if "persona_rules" in world_pack.prompts
+                else None
+            )
+            self._ou_lines = world_pack.ou_lines
+            self._has_data_ou = bool(getattr(world_pack, "has_data_ou", False))
+            self._ou_removed: frozenset[str] = frozenset(getattr(world_pack, "ou_removed", ()))
+        else:
+            self._voices = VOICES
+            self._hero_voice = "15"
+            self._female_indexes = frozenset(FEMALE_INDEXES)
+            self._default_voice = DEFAULT_VOICE
+            self._female_voice = FEMALE_VOICE
+            self._guild_defaults = {}
+            self._voice_catalog = {}
+            self._rules_template = None
+            self._ou_lines = {}
+            self._has_data_ou = False
+            self._ou_removed = frozenset()
         self._traits: Mapping[str, str] = world_pack.traits if world_pack is not None else TRAITS
         self._habits: Mapping[str, list[Habit]] = world_pack.habits if world_pack is not None else HABITS
         self.people = people  # the director's characters on this branch (cast.py), by id
@@ -254,6 +284,13 @@ class PersonaProvider:
         self._lines_warned = False
         self._lines_loading = False
         self._lines_lock = threading.Condition()
+        if self._has_data_ou:
+            self._lines = {
+                str(k).upper(): str(v.get("text", ""))
+                for k, v in self._ou_lines.items()
+                if str(v.get("text", "")).strip()
+            }
+            self._lines_read = True
 
     def habits_of(self, npc: str) -> list[Habit]:
         return list(self._habits.get(npc.upper(), ()))
@@ -302,14 +339,14 @@ class PersonaProvider:
                 self._lines_loading = False
                 self._lines_lock.notify_all()
 
-    def get(self, npc: str, name: str) -> Persona:
+    def get(self, npc: str, name: str, *, guild: int | None = None) -> Persona:
         npc = npc.upper()
         person = self.people(npc)
         if person is not None:
             return self._person(npc, name, person)
         self._game_lines()
         with self._lines_lock:
-            return self._get(npc, name)
+            return self._get(npc, name, guild)
 
     def brief(self, npc: str, name: str) -> str:
         """Who the npc is, for a prompt written for someone else (a scene of two, gossip.py). Its card speaks
@@ -348,18 +385,24 @@ class PersonaProvider:
             parts += [f"- {line}" for line in pick_samples(list(samples), BRIEF_SAMPLES)]
         return "\n".join(parts)
 
-    def _voice(self, npc: str, index: str | None) -> str:
-        """The TTS voice: a hand-written one, else the card's (once cards have voices), else a man's or a
-        woman's by the original actor (`index`)."""
+    def _voice(self, npc: str, index: str | None, guild: int | None = None) -> str:
+        """The TTS voice: a hand-written one, else the card's (once cards have voices), else catalog/guild
+        default, else a man's or a woman's by the original actor (`index`)."""
         card = self.cards.get(npc)
-        return (
-            self._voices.get(npc)
-            or getattr(card, "voice", "")
-            or (FEMALE_VOICE if index in FEMALE_INDEXES else DEFAULT_VOICE)
+        card_voice = getattr(card, "voice", "")
+        catalog_voice = self._voice_catalog.get(card_voice, "") if card_voice else ""
+        if not catalog_voice and index is not None:
+            catalog_voice = self._voice_catalog.get(index, "")
+        guild_voice = self._guild_defaults.get(str(guild), "") if guild is not None else ""
+        fallback_voice = (
+            self._female_voice
+            if (index is not None and index in self._female_indexes)
+            else self._default_voice
         )
+        return self._voices.get(npc) or card_voice or catalog_voice or guild_voice or fallback_voice
 
     @cache  # noqa: B019 - one provider per server run
-    def _get(self, npc: str, name: str) -> Persona:
+    def _get(self, npc: str, name: str, guild: int | None = None) -> Persona:
         samples, index = self._original(npc)
         card = self.cards.get(npc)
         return Persona(
@@ -372,8 +415,9 @@ class PersonaProvider:
                 card,
                 meta=self._meta,
                 biographies=self._biographies,
+                rules_template=self._rules_template,
             ),
-            self._voice(npc, index),
+            self._voice(npc, index, guild=guild),
             self._traits.get(npc) or (card.en if card else None),
         )
 
@@ -392,6 +436,7 @@ class PersonaProvider:
                 person_parts(person),
                 meta=self._meta,
                 biographies=self._biographies,
+                rules_template=self._rules_template,
             ),
             person.voice,
             person.en,
@@ -400,12 +445,56 @@ class PersonaProvider:
 
     @cache  # noqa: B019 - one provider per server run
     def _original(self, npc: str) -> tuple[tuple[str, ...], str | None]:
-        """Its sample lines from OU.BIN and its original voice actor (gamedata/ou.py): none without the
-        game."""
-        if self.game_dir is None:
+        """Its sample lines from unified ou.json and/or OU.BIN (gamedata/ou.py)."""
+        npc = npc.upper()
+        prefixes = (f"DIA_{npc}_", f"DIA_{npc_dialog_key(npc)}_")
+        combined: dict[str, tuple[str, str | None]] = {}
+
+        if not self._has_data_ou and self.game_dir is not None:
+            for k, text in npc_lines(self._lines or {}, npc, hero_voice=self._hero_voice):
+                key_u = k.upper()
+                if key_u in self._ou_removed:
+                    continue
+                parts = key_u.split("_")
+                idx = parts[-2] if len(parts) >= 4 else None
+                combined[key_u] = (text, idx)
+
+        if self._ou_lines:
+            for raw_key, entry in self._ou_lines.items():
+                key_u = str(raw_key).upper()
+                speaker = str(entry.get("speaker") or "").upper()
+                if speaker:
+                    if speaker != npc:
+                        continue
+                elif not key_u.startswith(prefixes):
+                    continue
+                voice = str(entry.get("voice") or "").strip()
+                if self._hero_voice and voice == self._hero_voice:
+                    continue
+                parts = key_u.split("_")
+                if not voice and len(parts) >= 2 and parts[-2].isdigit():
+                    if self._hero_voice and parts[-2] == self._hero_voice:
+                        continue
+                text = str(entry.get("text") or "").strip()
+                if text:
+                    combined[key_u] = (text, voice or None)
+                else:
+                    combined.pop(key_u, None)
+
+        if not combined:
             return (), None
-        lines = npc_lines(self._lines or {}, npc)
-        samples = tuple(pick_samples([text for _, text in lines]))
-        index = voice_index(lines)
-        log.info("persona %s: %d original lines, %d samples, voice %s", npc, len(lines), len(samples), index)
+
+        matched = sorted((k, text) for k, (text, _) in combined.items())
+        samples = tuple(pick_samples([text for _, text in matched]))
+        explicit_voices = [v for _, (_, v) in combined.items() if v]
+        if explicit_voices:
+            from collections import Counter
+
+            index: str | None = Counter(explicit_voices).most_common(1)[0][0]
+        else:
+            index = voice_index(matched)
+        log.info(
+            "persona %s: %d lines, %d samples, voice %s",
+            npc, len(matched), len(samples), index,
+        )
         return samples, index

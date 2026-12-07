@@ -397,15 +397,22 @@ class Stash:
     """What npc's keep but don't carry (gamedata/stash.json), less what the chronicle says they gave."""
 
     def __init__(
-        self, chronicle: Chronicle, path: Path = STASH_FILE, *, labels: Mapping[str, str] | None = None
+        self,
+        chronicle: Chronicle,
+        path: Path | None = STASH_FILE,
+        *,
+        labels: Mapping[str, str] | None = None,
+        data: Mapping[str, Any] | None = None,
     ) -> None:
         self.labels = labels or {}
         self.chronicle = chronicle
         self.base: dict[str, dict[str, int]] = {}
         self.names: dict[str, str] = {}  # item -> its name in the game, as last read
-        if path.is_file():
-            data = json.loads(path.read_text(encoding="utf-8"))
-            for npc, items in data.get("stash", {}).items():
+        loaded: Mapping[str, Any] | None = data
+        if loaded is None and path is not None and path.is_file():
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+        if loaded is not None:
+            for npc, items in loaded.get("stash", {}).items():
                 kept = self.base.setdefault(npc.upper(), {})
                 for x in items:
                     kept[str(x["item"]).upper()] = kept.get(str(x["item"]).upper(), 0) + int(x["count"])

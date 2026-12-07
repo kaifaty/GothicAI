@@ -174,11 +174,23 @@ void validateSubset(cgltf_data& data, bool head) {
       if(uri.compare(0,5,"data:")!=0)
         reject("external image URI is not supported");
       }
-  if(data.skins_count!=0)
+  if(!head && data.skins_count!=0)
     reject("skins are not supported");
+  if(head && data.skins_count>1)
+    reject("at most one skin is supported for heads");
+  if(head && data.skins_count==1) {
+    const auto& skin = data.skins[0];
+    if(skin.joints_count==0 || skin.joints_count>65535)
+      reject("head skin must reference 1..65535 joints");
+    for(size_t j=0; j<skin.joints_count; ++j)
+      if(skin.joints[j]==nullptr || skin.joints[j]->name==nullptr || skin.joints[j]->name[0]=='\0')
+        reject("each head skin joint must have a non-empty name");
+    }
   for(size_t i=0; i<data.nodes_count; ++i) {
-    if(data.nodes[i].skin!=nullptr)
+    if(!head && data.nodes[i].skin!=nullptr)
       reject("skins are not supported");
+    if(head && data.nodes[i].skin!=nullptr && (data.skins_count==0 || data.nodes[i].skin!=&data.skins[0]))
+      reject("head node references unknown skin");
     if(!head && data.nodes[i].weights_count!=0)
       reject("morph targets are not supported");
     if(data.nodes[i].has_mesh_gpu_instancing)
@@ -191,11 +203,24 @@ void validateSubset(cgltf_data& data, bool head) {
     for(size_t p=0; p<mesh.primitives_count; ++p) {
       if(!head && mesh.primitives[p].targets_count!=0)
         reject("morph targets are not supported");
+      bool hasJoints=false, hasWeights=false;
       for(size_t a=0; head && a<mesh.primitives[p].attributes_count; ++a) {
-        const auto type=mesh.primitives[p].attributes[a].type;
-        if(type==cgltf_attribute_type_joints || type==cgltf_attribute_type_weights)
-          reject("JOINTS_0/WEIGHTS_0 skinning is not supported for heads");
+        const auto& attr=mesh.primitives[p].attributes[a];
+        if(attr.type==cgltf_attribute_type_joints) {
+          if(attr.index!=0)
+            reject("only JOINTS_0 is supported for heads");
+          hasJoints=true;
+          }
+        if(attr.type==cgltf_attribute_type_weights) {
+          if(attr.index!=0)
+            reject("only WEIGHTS_0 is supported for heads");
+          hasWeights=true;
+          }
         }
+      if(hasJoints!=hasWeights)
+        reject("head skinning requires both JOINTS_0 and WEIGHTS_0");
+      if(hasJoints && data.skins_count==0)
+        reject("JOINTS_0/WEIGHTS_0 requires a glTF skin");
       if(mesh.primitives[p].has_draco_mesh_compression)
         reject("compressed primitives are not supported");
       }
@@ -486,8 +511,10 @@ class Converter {
           }
         state.streams.push_back({&node,position,normal,uv,wedgeBase});
         }
-      if(head!=nullptr)
+      if(head!=nullptr) {
+        addSkin(node,primitive,position->count);
         addTargets(primitive,transform,names,posBase,*normal);
+        }
       for(size_t i=0; i<count; i+=3) {
         asset::MeshTriangle triangle;
         for(unsigned corner=0; corner<3; ++corner) {
@@ -502,6 +529,58 @@ class Converter {
         if(transform.determinant<0)
           std::swap(triangle.wedges[1],triangle.wedges[2]);
         submesh.triangles.push_back(triangle);
+        }
+      }
+
+    void addSkin(const cgltf_node& node, const cgltf_primitive& primitive, size_t vertexCount) {
+      if(head==nullptr || head->skin.jointNames.empty())
+        return;
+      const auto* joints  = attribute(primitive,cgltf_attribute_type_joints,0);
+      const auto* weights = attribute(primitive,cgltf_attribute_type_weights,0);
+      if(node.skin==nullptr || joints==nullptr || weights==nullptr) {
+        head->skin.vertices.resize(head->skin.vertices.size()+vertexCount);
+        return;
+        }
+      if(joints->count!=vertexCount || weights->count!=vertexCount)
+        reject("JOINTS_0/WEIGHTS_0 count does not match POSITION");
+      if(joints->type!=cgltf_type_vec4 || joints->normalized ||
+         !(joints->component_type==cgltf_component_type_r_8u || joints->component_type==cgltf_component_type_r_16u))
+        reject("JOINTS_0 must use non-normalized UNSIGNED_BYTE or UNSIGNED_SHORT VEC4");
+      if(weights->type!=cgltf_type_vec4 ||
+         !((weights->component_type==cgltf_component_type_r_32f && !weights->normalized) ||
+           ((weights->component_type==cgltf_component_type_r_8u || weights->component_type==cgltf_component_type_r_16u) && weights->normalized)))
+        reject("WEIGHTS_0 must use float or normalized unsigned VEC4");
+
+      const size_t jointCount = head->skin.jointNames.size();
+      const size_t base = head->skin.vertices.size();
+      head->skin.vertices.resize(base+vertexCount);
+      for(size_t i=0; i<vertexCount; ++i) {
+        cgltf_uint jv[4] = {};
+        cgltf_float wv[4] = {};
+        if(!cgltf_accessor_read_uint(joints,i,jv,4) || !cgltf_accessor_read_float(weights,i,wv,4))
+          reject("cannot read JOINTS_0 or WEIGHTS_0");
+        std::array<std::pair<float,uint16_t>,4> pairs;
+        float sum = 0.f;
+        for(size_t k=0; k<4; ++k) {
+          if(!std::isfinite(wv[k]) || wv[k]<0.f)
+            reject("invalid negative or non-finite skin weight");
+          if(wv[k]>1e-6f) {
+            if(jv[k]>=jointCount)
+              reject("JOINTS_0 index out of range");
+            pairs[k] = {wv[k], uint16_t(jv[k])};
+            sum += wv[k];
+            } else {
+            pairs[k] = {0.f, 0u};
+            }
+          }
+        if(sum<=1e-6f)
+          continue;
+        std::sort(pairs.begin(),pairs.end(),[](const auto& a, const auto& b) { return a.first>b.first; });
+        auto& inf = head->skin.vertices[base+i];
+        for(size_t k=0; k<4; ++k) {
+          inf.joints[k]  = pairs[k].second;
+          inf.weights[k] = pairs[k].first/sum;
+          }
         }
       }
 
@@ -555,6 +634,11 @@ std::vector<GltfMeshNode> loadScene(const std::filesystem::path& path, std::vect
     reject(std::string("parse failed: ")+resultName(result));
   const std::unique_ptr<cgltf_data,decltype(&cgltf_free)> data(parsed,cgltf_free);
   validateSubset(*data,head!=nullptr);
+  if(head!=nullptr && data->skins_count==1) {
+    head->skin.jointNames.reserve(data->skins[0].joints_count);
+    for(size_t j=0; j<data->skins[0].joints_count; ++j)
+      head->skin.jointNames.push_back(decodedString(data->skins[0].joints[j]->name));
+    }
   Converter converter(head);
   std::vector<GltfMeshNode> meshes;
   std::vector<const cgltf_node*> pending;

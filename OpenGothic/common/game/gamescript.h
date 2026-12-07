@@ -25,6 +25,7 @@
 #include "game/aiouputpipe.h"
 #include "game/constants.h"
 #include "game/scripttypes.h"
+#include "game/storyscripthost.h"
 #include "game/gamerules.h"
 #include "game/gothicguildtraits.h"
 #include "game/questlog.h"
@@ -53,9 +54,7 @@ class ParticleFx;
 class Serialize;
 class Gothic;
 
-namespace storygraph { using StoryArgument = std::variant<int32_t,float,std::string,Npc*>; }
-
-class GameScript final : public GameRules {
+class GameScript final : public GameRules, public IStoryScriptHost {
   public:
     GameScript(GameSession &owner);
     ~GameScript() override;
@@ -64,20 +63,23 @@ class GameScript final : public GameRules {
     using PerDist = ::PerDist;
     using PhysicalSpell = ::PhysicalSpell;
 
-    using SymbolKind = ScriptSymbolCatalog::Kind;
+    using SymbolKind = ::StorySymbolKind;
 
-    std::optional<int32_t>    globalIntSymbol(std::string_view name) const;
-    std::string_view          stringSymbol(std::string_view name, std::string_view fallback) const;
-    bool                      isPartyMember(const Npc& npc);
-    std::optional<bool>       queryNpcKnowsInfo(const Npc& npc, std::string_view name);
-    std::optional<std::string> itemNameForQuery(size_t instance);
-    std::optional<int32_t>     itemValueForQuery(size_t instance) const;
-    std::optional<int32_t>     intConstant(std::string_view name) const;
-    std::optional<uint32_t>    findItemInstance(std::string_view name) const;
-    bool                      setGlobalIntSymbol(std::string_view name, int32_t value);
-    void                      setPartyMember(Npc& npc, bool active);
-    bool                      markNpcInfoKnown(const Npc& npc, std::string_view name);
-    void                      endDirectorDialog(Npc& npc);
+    IStoryScriptHost*       storyHost() override { return this; }
+    const IStoryScriptHost* storyHost() const override { return this; }
+
+    std::optional<int32_t>    globalIntSymbol(std::string_view name) const override;
+    std::string_view          stringSymbol(std::string_view name, std::string_view fallback) const override;
+    bool                      isPartyMember(const Npc& npc) override;
+    std::optional<bool>       queryNpcKnowsInfo(const Npc& npc, std::string_view name) override;
+    std::optional<std::string> itemNameForQuery(size_t instance) override;
+    std::optional<int32_t>     itemValueForQuery(size_t instance) const override;
+    std::optional<int32_t>     intConstant(std::string_view name) const override;
+    std::optional<uint32_t>    findItemInstance(std::string_view name) const override;
+    bool                      setGlobalIntSymbol(std::string_view name, int32_t value) override;
+    void                      setPartyMember(Npc& npc, bool active) override;
+    bool                      markNpcInfoKnown(const Npc& npc, std::string_view name) override;
+    void                      endDirectorDialog(Npc& npc) override;
     void                      applyStartupPlacementOverrides(World& wrld);
 
     std::string_view symbolName(size_t id) override;
@@ -118,18 +120,18 @@ class GameScript final : public GameRules {
     Npc*         findNpc(NpcRecord* npc) override;
     auto         createItem(Item& owner, size_t instance, uint32_t& kind) -> std::shared_ptr<ItemRecord> override;
     auto         createItem(size_t instance) -> std::shared_ptr<ItemRecord> override;
-    auto         createItemForQuery(size_t instance) -> std::shared_ptr<ItemRecord>;
+    auto         createItemForQuery(size_t instance) -> std::shared_ptr<ItemRecord> override;
     void         registerStockItems(modkit::ContentRegistry& registry) const;
     auto         loadItem(Serialize& fin, Item& owner, uint32_t& kind) -> std::shared_ptr<ItemRecord> override;
     void         attachItem(const std::shared_ptr<ItemRecord>& item, Item& owner) override;
     void         initializeInstanceItem(const std::shared_ptr<daedalus::IItem>& item, size_t instance);
-    bool         exchangeNpcRoutine(Npc& npc, std::string_view name);
+    bool         exchangeNpcRoutine(Npc& npc, std::string_view name) override;
     void         resetVarPointers();
 
     void         initDialogs();
     void         refreshPatchedContent(const modkit::ContentRegistry& registry);
     void         refreshPatchedDialogs(const modkit::ContentRegistry& registry);
-    bool         hasPatchedOutputUnit(std::string_view key) const;
+    bool         hasPatchedOutputUnit(std::string_view key) const override;
     bool         hasPatchedTradeFunction(std::string_view upperFn) const;
     void         saveQuests(Serialize& fout);
     void         loadQuests(Serialize& fin);
@@ -141,46 +143,47 @@ class GameScript final : public GameRules {
     void         savePerc(Serialize& fout);
     void         loadPerc(Serialize& fin);
 
-    bool         usesVerifiedNpcProgram() const { return nativeRoutineProgram; }
+    bool         usesVerifiedNpcProgram() const override { return nativeRoutineProgram; }
+    std::string_view stockGameSha256() const override;
     bool         ownsNativeBennetProgram(uint32_t function) const;
     // The caller binds the ambient NPC context for stock dialogs.
-    bool         invokeStockProgram(uint32_t id, int32_t& result, bool* failed = nullptr);
-    const storygraph::Program* preparedStockProgram(uint32_t id);
-    std::string_view storyProgramName(uint32_t id);
-    std::string_view storySymbolName(uint32_t id);
-    std::optional<int32_t> storySymbolIndex(std::string_view name);
-    std::optional<SymbolKind> storySymbolKind(std::string_view name);
-    std::optional<uint32_t> storyScriptFunctionId(std::string_view name);
-    bool storySlotWritable(std::string_view name);
-    std::string addStoryVariable(std::string_view name, int32_t first);
-    Npc* directorNpc(std::string_view name);
-    std::optional<uint32_t> storyNpcId(std::string_view name);
-    std::string_view storyNpcName(uint32_t id);
-    std::string_view storyItemName(uint32_t id);
-    std::vector<std::string_view> storyRoutineVariants(int32_t npcId) const;
-    std::optional<storygraph::NativeFunction> storyFunction(std::string_view name);
-    std::unique_ptr<storygraph::NativeExecutionHost> makeStoryHost(Npc* self, Npc* other, bool effects = false);
+    bool         invokeStockProgram(uint32_t id, int32_t& result, bool* failed = nullptr) override;
+    const storygraph::Program* preparedStockProgram(uint32_t id) override;
+    std::string_view storyProgramName(uint32_t id) override;
+    std::string_view storySymbolName(uint32_t id) override;
+    std::optional<int32_t> storySymbolIndex(std::string_view name) override;
+    std::optional<SymbolKind> storySymbolKind(std::string_view name) override;
+    std::optional<uint32_t> storyScriptFunctionId(std::string_view name) override;
+    bool storySlotWritable(std::string_view name) override;
+    std::string addStoryVariable(std::string_view name, int32_t first) override;
+    Npc* directorNpc(std::string_view name) override;
+    std::optional<uint32_t> storyNpcId(std::string_view name) override;
+    std::string_view storyNpcName(uint32_t id) override;
+    std::string_view storyItemName(uint32_t id) override;
+    std::vector<std::string_view> storyRoutineVariants(int32_t npcId) const override;
+    std::optional<storygraph::NativeFunction> storyFunction(std::string_view name) override;
+    std::unique_ptr<storygraph::NativeExecutionHost> makeStoryHost(Npc* self, Npc* other, bool effects = false) override;
     std::string checkStoryProgram(const storygraph::Program& program, size_t arguments = 0, bool choices = false,
-                                  bool effects = true);
+                                  bool effects = true) override;
     storygraph::NativeInterpreter::Result runStoryProgram(const storygraph::Program& program, Npc* self, Npc* other,
       bool effects = true, std::function<std::string(const std::string&,const std::string&)> ownLine = {},
-      std::function<bool(const storygraph::Step&)> choices = {}, const std::vector<storygraph::NativeValue>& args = {});
+      std::function<bool(const storygraph::Step&)> choices = {}, const std::vector<storygraph::NativeValue>& args = {}) override;
     storygraph::NativeInterpreter::Result callStoryFunction(std::string_view name, Npc* self, Npc* other,
-      const std::vector<storygraph::StoryArgument>& args = {});
+      const std::vector<storygraph::StoryArgument>& args = {}) override;
     // symbols of ours: the AI director's story variables and npc's
     inline auto& ownSymbols() { return own; }
+    std::optional<DirectorSymbolInfo> findDirectorSymbol(std::string_view name) const override;
+    std::optional<int32_t>            directorIntValue(std::string_view name) const override;
+    bool                              setDirectorIntValue(std::string_view name, int32_t value) override;
     bool loadDirectorState(Serialize& fin);
-    std::optional<uint32_t> addDirectorNpcSymbol(std::string_view name, std::string_view like, std::string& why);
+    std::optional<uint32_t> addDirectorNpcSymbol(std::string_view name, std::string_view like, std::string& why) override;
 
-    struct DirectorNpcLook {
-      std::string head;
-      int32_t     gender = 0, face = 0, skin = 0, armor = -1;
-      };
-    bool hasDirectorNpcVisual() const;
+    using DirectorNpcLook = ::DirectorNpcLook;
+    bool hasDirectorNpcVisual() const override;
     void setupDirectorNpcEquipment(Npc& npc, const DirectorNpcLook* look,
-                                   std::span<const std::pair<uint32_t,int32_t>> items);
+                                   std::span<const std::pair<uint32_t,int32_t>> items) override;
 
-    auto         questLog() const -> const QuestLog&;
+    auto         questLog() const -> const QuestLog& override;
     void         syncModQuest(const modkit::QuestRuntimeState& quest, std::string_view newEntry);
 
     const World& world() const;
@@ -227,10 +230,10 @@ class GameScript final : public GameRules {
 
     // the hero has heard this dialog of the npc's, as when it is played (Npc_KnowsInfo)
     void                        setNpcInfoKnown(const NpcRecord& npc, const daedalus::IInfo& info);
-    bool                        doesNpcKnowInfo(const NpcRecord& npc, size_t infoInstance) const;
-    std::pair<Npc*,Npc*>         storyActors();
-    std::string_view            storyDialogName(uint32_t info) const;
-    std::optional<uint32_t>      storyDialogFunction(std::string_view name, bool condition = false) const;
+    bool                        doesNpcKnowInfo(const NpcRecord& npc, size_t infoInstance) const override;
+    std::pair<Npc*,Npc*>         storyActors() override;
+    std::string_view            storyDialogName(uint32_t info) const override;
+    std::optional<uint32_t>      storyDialogFunction(std::string_view name, bool condition = false) const override;
     size_t                      findSymbolIndex(std::string_view s) override;
 
     const AiState&              aiState  (ScriptFn id) override;
@@ -241,8 +244,9 @@ class GameScript final : public GameRules {
     int32_t                     directRuneManaCost(int32_t splId) override;
 
     auto dialogChoices(std::shared_ptr<NpcRecord> self, std::shared_ptr<NpcRecord> npc, const std::vector<uint32_t> &except, bool includeImp) -> std::vector<DlgChoice> override;
-    auto updateDialog (const GameScript::DlgChoice &dlg, Npc &player, Npc &npc) -> std::vector<GameScript::DlgChoice>;
+    auto updateDialog (const GameScript::DlgChoice &dlg, Npc &player, Npc &npc) -> std::vector<GameScript::DlgChoice> override;
     void exec(const DlgChoice &dlg, Npc &player, Npc &npc);
+    void execDialog(const DlgChoice &dlg, Npc &player, Npc &npc) override { exec(dlg, player, npc); }
 
     void  printCannotUseError         (Npc &npc, int32_t atr, int32_t nValue) override;
     void  printCannotCastError        (Npc &npc, int32_t plM, int32_t itM) override;
@@ -278,21 +282,25 @@ class GameScript final : public GameRules {
     bool isAttack     (const Npc &pl) const override;
     bool usesAiStateStatus() const override { return true; }
     // the npc's important dialogs count as told to the player: it will not stop him to talk (test helper)
-    void skipImportantInfos(Npc& npc, Npc& pl);
+    void skipImportantInfos(Npc& npc, Npc& pl) override;
 
     std::string_view spellCastAnim(Npc& npc, Item&  fn) override;
     std::string_view messageFromSvm(std::string_view id,int voice) const override;
-    std::string_view originalMessageName(std::string_view id) const;
-    std::string_view messageByName (std::string_view id) const;
+    std::string_view originalMessageName(std::string_view id) const override;
+    std::string_view messageByName (std::string_view id) const override;
     std::string      resolveOutputAudioCue(std::string_view outputname) const;
     uint32_t         messageTime   (std::string_view id) const override;
 
     void     printNothingToGet() override;
     float    tradeValueMultiplier() const override { return tradeValMult; }
     void     useInteractive(const std::shared_ptr<NpcRecord>& hnpc, std::string_view func) override;
-    Attitude guildAttitude(const Npc& p0,const Npc& p1) const;
+    Attitude guildAttitude(const Npc& p0,const Npc& p1) const override;
     Attitude personAttitude(const Npc& p0,const Npc& p1) const override;
     bool     isFriendlyFire(const Npc& src, const Npc& dst) const override;
+    bool     isGuildWolf(uint32_t guild) const override;
+    bool     isHumanGuild(uint32_t guild) const override;
+    bool     isBanditGuild(uint32_t guild) const override;
+    std::string_view guildName(uint32_t guild) const override;
 
     BodyState schemeToBodystate(std::string_view sc) override;
 
@@ -301,7 +309,7 @@ class GameScript final : public GameRules {
     StartupFloor& startupFloor() { return floorDefer; }
 
     const ActivityEvents::Record* eventActivity(ScriptFn init) override;
-    std::vector<std::string_view> eventActivityNames();
+    std::vector<std::string_view> eventActivityNames() override;
     void         runActivityGesture(Npc& npc, const ActivityEvents::Record& activity) override;
     bool         routineTimerDue(const Npc& npc, ScriptFn loop) const override;
     std::optional<gtime> monsterRoutineWindowEnd(const Npc& npc, ScriptFn loop, gtime now) const override;
