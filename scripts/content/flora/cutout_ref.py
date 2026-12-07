@@ -32,23 +32,43 @@ def cutout_reference(
     alpha_in = arr[..., 3]
     h, w = rgb.shape[:2]
 
-    # If input already has meaningful transparency, preserve it; otherwise segment from studio corners
+    # If input already has meaningful transparency, preserve it; otherwise fit a 2D quadratic studio backdrop
+    # plane to the outer border so studio gradients/vignettes are stripped without eating bright interior bulbs.
     if float((alpha_in < 245).mean()) > 0.08:
         fg = alpha_in > 24
     else:
-        pad = max(4, min(h, w) // 24)
-        corners = np.concatenate([
-            rgb[:pad, :pad].reshape(-1, 3),
-            rgb[:pad, w - pad :].reshape(-1, 3),
-            rgb[h - pad :, :pad].reshape(-1, 3),
-            rgb[h - pad :, w - pad :].reshape(-1, 3),
-        ], axis=0)
-        bg = np.median(corners, axis=0)
-        dist = np.linalg.norm(rgb - bg[None, None, :], axis=-1)
-        bg_seed = dist < bg_tol
-        lbl, _ = ndimage.label(bg_seed)
-        border_labels = set(np.unique(np.concatenate([lbl[0, :], lbl[-1, :], lbl[:, 0], lbl[:, -1]]))) - {0}
-        fg = ~np.isin(lbl, list(border_labels)) if border_labels else (dist >= bg_tol)
+        b = max(4, min(h, w) // 48)
+        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+        xn = (xx / max(float(w), 1.0)) * 2.0 - 1.0
+        yn = (yy / max(float(h), 1.0)) * 2.0 - 1.0
+        border = np.zeros((h, w), dtype=bool)
+        border[:b, :] = True
+        border[-b:, :] = True
+        border[:, :b] = True
+        border[:, -b:] = True
+        chroma_all = rgb.max(axis=-1) - rgb.min(axis=-1)
+        bg_samp = border & (chroma_all < 18.0)
+        if int(bg_samp.sum()) < 32:
+            bg_samp = border
+        bx, by = xn[bg_samp], yn[bg_samp]
+        A = np.stack([np.ones_like(bx), bx, by, bx * bx, bx * by, by * by], axis=-1)
+        A_full = np.stack([np.ones_like(xn), xn, yn, xn * xn, xn * yn, yn * yn], axis=-1)
+        bg_fit = np.empty_like(rgb)
+        for c in range(3):
+            coef, *_ = np.linalg.lstsq(A, rgb[bg_samp, c], rcond=None)
+            bg_fit[..., c] = np.tensordot(A_full, coef, axes=([-1], [0]))
+        dist = np.linalg.norm(rgb - bg_fit, axis=-1)
+        bg_cand = (dist < bg_tol) & (chroma_all < max(22.0, bg_tol))
+        seed = np.zeros((h, w), dtype=bool)
+        seed[0, :] = bg_cand[0, :]
+        seed[-1, :] = bg_cand[-1, :]
+        seed[:, 0] = bg_cand[:, 0]
+        seed[:, -1] = bg_cand[:, -1]
+        if seed.any():
+            bg_mask = ndimage.binary_propagation(seed, mask=bg_cand)
+            fg = ~bg_mask
+        else:
+            fg = dist >= bg_tol
 
     shadow_stripped = 0
     if strip_shadow:
