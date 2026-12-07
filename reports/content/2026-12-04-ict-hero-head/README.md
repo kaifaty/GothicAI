@@ -43,3 +43,21 @@
 
 - Игровой тестовый каталог контента (`.glb`, `.dds`, `head.groom`, треки Audio2Face): `~/.local/share/gothic-ai/content-tests/hero-head-ict-tripo35/`
 - Рабочие прогоны и полные кадры/видео проверок (`khorinis-full-v42`, `step3-motion-speech-v11`, `tail-motion-v2`): `~/.local/share/gothic-ai/mpfb/work/ict-variant-a-35/`
+
+---
+
+## Обновление: Вариант B (`hero-head-v2`, рабочий набор `working-47`, 2026-12-07)
+
+Пересобран новый концепт Безымянного (**Вариант B — суровый каноничный образ «после Долины Рудников»**, ~35–37 лет, ближе к костяку оригинальной головы Gothic 2 `HUM_HEAD_V18_C0`): широковатое квадратное лицо, тяжёлые надбровья, спокойный прищур серо-голубых глаз, холодный тёмно-русый / оливково-пепельный тон волос без рыжины, короткий низкий хвост на тонком шнурке и классическая бородка с усами + 3-дневная щетина по челюсти.
+
+- **Исходники Tripo 3.5 (`v3.5-20261108`, 4 выровненных орто-вида `full` + 4 `bald`):** `130 cr` (`~$1.30`, `full/model.glb` `4.91M` треугольников, `bald/model.glb` `4.94M` треугольников).
+- **Сборка:** `build_ict_head.py --instance PC_HERO --slug hero --beard-style full --wrinkle-age 1.15 --head-scale 1.16` на обновлённом `ict_bake.py` (с исправленной инверсией оси `Y` нормалей из Cycles и Toksvig Specular AA в `skin_orm.png`) и откалиброванных шейдерах `skin_brdf.glsl` / `ambient_light.frag`.
+- **Метрики:**
+  - подгонка `BALD->FULL` `0.45 мм`, финальный face error `0.05 мм`, `jaw_angle_width_err_mm = 0.33 мм`, `eyelid_opening_lr_asym_mm = 0.0 мм`, `eyeball_lr_radius_diff_mm = 0.001 мм`, `lip_normal_exploded_pct = 0.0%`, `skin_orm_lip_y_err_px = 0.7 px`;
+  - грум `head.groom`: `105 616` прядей (`41 824` скальп + `2 376` хвост с 16 гайдами + `3 017` пушковые + `26 424` усы/бородка/брови + `31 975` щетина, `0` отброшенных, `23.2 МБ`), рампа `[ASH-BROWN]`, хвост `tie_z - ear_bot_z = -0.80 см`, проникновение в уши `0.01%`;
+  - `head.glb`: `23.61 МБ`, 51 ARKit blendshape, роговица и `LidShade`.
+- **Выкладка и архив:** `hero-head-v2` включён в `working-47` (`~/.local/share/gothic-ai/content/`), опубликован в `/Volumes/shared/gothic-ai/play-content/`, бэкап в `/Volumes/shared/gothic-ai/content-staging-mac/{hero-head-v2,working-47}` и `/Volumes/shared/gothic-ai/npc-heads-backup/hero-v2-{ict,build}/`.
+
+![Герой v2 (Вариант B) против концепта B — 6 ракурсов и полный рост](hero_v2_angles.jpg)
+
+![Кожа и текстуры Героя v2 при 09:30, 12:00, 15:30 и 17:00 + макро 1:1](hero_v2_sun.jpg)
