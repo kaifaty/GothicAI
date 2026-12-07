@@ -87,8 +87,9 @@ def _stage_generate_remote(recipe: flora_recipe.FloraRecipe, work_dir: Path, rgb
                 _run([
                     "ssh", host,
                     f"cd ~/gothic-ai/mesh3d && source .venv-trellis2/bin/activate && "
-                    f"python generate_trellis.py --image {rdir}/rgba/{sp.name}.png "
-                    f"--out-dir {rdir}/raw/{sp.name} --seed {recipe.trellis_seed} "
+                    f"python generate_trellis.py --root ~/gothic-ai/mesh3d --model trellis2 "
+                    f"--image {rdir}/rgba/{sp.name}.png "
+                    f"--output {rdir}/raw/{sp.name} --seed {recipe.trellis_seed} "
                     f"--pipeline-type {recipe.trellis_resolution}",
                 ])
             if sp.refiner == "direct3d_v3":
@@ -136,17 +137,20 @@ def _stage_qem(recipe: flora_recipe.FloraRecipe, work_dir: Path) -> None:
             continue
         mid_p = mid_dir / f"{sp.name}_40k.npz"
         if not mid_p.is_file():
-            # Stage 3A: GPU CuMesh 40k + repair on dev-ubuntu
+            # Stage 3A: GPU CuMesh 40k + repair on dev-ubuntu (convert TRELLIS Z-up -> OpenGothic Y-up)
             _run([
                 "ssh", host,
-                f"cd ~/gothic-ai/mesh3d && source .venv-trellis2/bin/activate && python - <<'PY'\n"
+                f"mkdir -p {rdir}/mid40k && cd ~/gothic-ai/mesh3d && source .venv-trellis2/bin/activate && python - <<'PY'\n"
                 f"import numpy as np, torch, cumesh\n"
                 f"d = np.load('{rdir}/raw/{sp.name}/raw.npz')\n"
+                f"vi = d['vertices'].astype(np.float32) if 'vertices' in d else d['v'].astype(np.float32)\n"
+                f"fi = d['faces'].astype(np.int32) if 'faces' in d else d['f'].astype(np.int32)\n"
+                f"vy = np.empty_like(vi); vy[:, 0] = vi[:, 0]; vy[:, 1] = vi[:, 2]; vy[:, 2] = -vi[:, 1]\n"
                 f"m = cumesh.CuMesh()\n"
-                f"m.init(torch.from_numpy(d['v'].astype(np.float32)).cuda(), torch.from_numpy(d['f'].astype(np.int32)).cuda())\n"
+                f"m.init(torch.from_numpy(vy).cuda(), torch.from_numpy(fi).cuda())\n"
                 f"m.remove_duplicate_faces(); m.repair_non_manifold_edges(); m.simplify(40000); m.repair_non_manifold_edges()\n"
                 f"v, f = m.read()\n"
-                f"np.savez('{rdir}/mid40k/{sp.name}_40k.npz', v=v.cpu().numpy(), f=f.cpu().numpy())\n"
+                f"np.savez('{rdir}/mid40k/{sp.name}_40k.npz', vertices=v.cpu().numpy(), faces=f.cpu().numpy())\n"
                 f"PY",
             ])
             _run(["scp", "-q", f"{host}:{rdir}/mid40k/{sp.name}_40k.npz", str(mid_p)])
@@ -192,10 +196,35 @@ def _stage_bake_and_export(recipe: flora_recipe.FloraRecipe, work_dir: Path, sta
                 arr = np.asarray(Image.open(out_mat / f"{name}.png").convert(mode), dtype=np.float32) / 255.0
                 write_dds(out_mat / f"{name}.dds", arr, normal=False, linear_alpha=lin_a)
     else:
+        # Standalone vob GPU cuBVH bake on dev-ubuntu for trellis2 species lacking local baked NPZ
+        trellis_vobs = [
+            sp for sp in recipe.species
+            if sp.route == "trellis2" and not (work_dir / "baked" / f"{sp.name}_baked.npz").is_file()
+        ]
+        if trellis_vobs and (work_dir / "qem_lods").is_dir():
+            host = recipe.gpu_host
+            rdir = recipe.remote_dir
+            pack_script = _REPO_ROOT / "scripts" / "content" / "grass" / "build_flora_mesh_pack.py"
+            _run(["scp", "-q", str(pack_script), f"{host}:~/gothic-ai/mesh3d/build_flora_mesh_pack.py"])
+            _run(["scp", "-q", str(_HERE / "bake_vob_pbr.py"), f"{host}:~/gothic-ai/mesh3d/bake_vob_pbr.py"])
+            _run(["ssh", host, f"mkdir -p {rdir}/qem_lods {rdir}/baked"])
+            _run(["rsync", "-az", f"{work_dir / 'qem_lods'}/", f"{host}:{rdir}/qem_lods/"])
+            sp_names = " ".join(sp.name for sp in trellis_vobs)
+            tex_sz = max(sp.vob_tex_size for sp in trellis_vobs)
+            _run([
+                "ssh", host,
+                f"cd ~/gothic-ai/mesh3d && source .venv-trellis2/bin/activate && "
+                f"python bake_vob_pbr.py --raw-dir {rdir}/raw --qem-dir {rdir}/qem_lods "
+                f"--out-dir {rdir}/baked --tex-size {tex_sz} --species {sp_names}",
+            ])
+            (work_dir / "baked").mkdir(parents=True, exist_ok=True)
+            _run(["rsync", "-az", f"{host}:{rdir}/baked/", f"{work_dir / 'baked'}/"])
+
         # Standalone vob export for each species in recipe
         for sp in recipe.species:
             npz_candidates = [
                 work_dir / "lacy_overrides" / f"{sp.name}_lod0" / "override.npz",
+                work_dir / "baked" / f"{sp.name}_baked.npz",
                 work_dir / "baked" / f"{sp.name}_lod0.npz",
                 work_dir / "qem_lods" / f"{sp.name}_lod0.npz",
             ]
@@ -209,7 +238,9 @@ def _stage_bake_and_export(recipe: flora_recipe.FloraRecipe, work_dir: Path, sta
                 slug=sp.slug,
                 height_m=sp.height_m,
                 bury_frac=sp.bury_frac,
+                min_y_m=sp.min_y_m,
                 two_sided=sp.two_sided,
+                clean_shards=sp.clean_shards,
                 albedo_path=work_dir / "baked" / f"{sp.name}_albedo.png",
                 normal_path=work_dir / "baked" / f"{sp.name}_normal.png",
                 orm_path=work_dir / "baked" / f"{sp.name}_orm.png",

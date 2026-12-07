@@ -41,6 +41,7 @@ layout(binding = 15, std430) buffer           VsmCutBuf       { VsmCutCluster vs
 layout(binding = 16, std430) buffer           VsmDispClBuf    { uvec4         vsmDispClusters[]; };
 layout(binding = 17, std430) buffer           VsmDispIndBuf   { uint          vsmDispInd[];      };
 #endif
+layout(binding = 18, std430) readonly buffer  MatLutBuf       { uvec2         matLut[];          };
 #else
 layout(binding = 11, std430) buffer           FeedbackBuf     { uint          pagePriority[];   };
 #if defined(HIZ)
@@ -54,6 +55,7 @@ layout(binding = 16, std430) writeonly buffer VisIdxBuf       { uint          vi
 layout(binding = 17)        uniform sampler2D prevHiZ;
 layout(binding = 18, std430) writeonly buffer VisDisocBuf     { uvec4         visDisoccluded[]; };
 #endif
+layout(binding = 19, std430) readonly buffer  MatLutBuf       { uvec2         matLut[];          };
 #endif
 #include "materials/vis_tree_deform.glsl"
 
@@ -285,7 +287,8 @@ bool vsmPagedOmniAllowed(const uint casterMask, const bool isAlwaysDyn, const bo
 #if defined(VSM) && defined(VSM_EMIT)
 void emitVsmCutCluster(const VsmCutCluster c) {
   const PagedInstance inst = pagedInstances[c.pagedInstIdx];
-  const uint commandId = inst.commandId;
+  const uint clBucketId = c.reserved0;
+  const uint commandId  = c.reserved1;
   const uvec2 slice = vsmInstSlice[c.pagedInstIdx];
   const bool useSlice = (slice.x != INVALID_INDEX);
   const uint count = useSlice ? slice.y : vsm.header.pageCount;
@@ -301,7 +304,7 @@ void emitVsmCutCluster(const VsmCutCluster c) {
   const bool sunOk = !skipSun && vsmProjectSphere(scene.viewProject, c.bounds, sunAabb, sunDepthMax);
   const uint pairCap = push.pairCap;
 
-  const Bucket bDisp = bucket[inst.bucketId];
+  const Bucket bDisp = bucket[clBucketId];
   bool canDispNear = false;
   if((push.flags & 2048u) != 0u && (bDisp.extraFlags & BK2_DISPLACEMENT) != 0u && bDisp.dispScaleCm > 0.0) {
     const float fadeEndCm = float((bDisp.dispFadePacked >> 16u) & 0xFFFFu);
@@ -347,7 +350,7 @@ void emitVsmCutCluster(const VsmCutCluster c) {
     if(canDispNear && sunMip <= 2) {
       const uint dSlot = atomicAdd(vsmDispInd[3], 1u);
       if(dSlot < vsmDispClusters.length()) {
-        vsmDispClusters[dSlot] = uvec4(inst.instanceId, c.pagedMeshletId, inst.bucketId, entry);
+        vsmDispClusters[dSlot] = uvec4(inst.instanceId, c.pagedMeshletId, clBucketId, entry);
         atomicMax(vsmDispInd[0], min(dSlot + 1u, push.maxGroupsX));
         continue;
         }
@@ -357,7 +360,7 @@ void emitVsmCutCluster(const VsmCutCluster c) {
     if(at >= pairCap)
       break;
     atomicAdd(cmd[commandId].instanceCount, 1u);
-    payload[at] = uvec4(inst.instanceId, c.pagedMeshletId, inst.bucketId, (commandId << 16u) | (entry & 0x1FFFu));
+    payload[at] = uvec4(inst.instanceId, c.pagedMeshletId, clBucketId, (commandId << 16u) | (entry & 0x1FFFu));
     }
   }
 #endif
@@ -380,8 +383,19 @@ void evalOneCluster(const uint pagedInstIdx,
   const uint clWord = clusterTableWordOffset + localIdx * 16u;
   const uint materialAndCounts = pageWords[clWord + 7u];
   const uint clMaterial = materialAndCounts & 0xFFFFu;
-  if(inst.materialIndex != INVALID_INDEX && clMaterial != inst.materialIndex)
+  uint clBucketId  = inst.bucketId;
+  uint clCommandId = inst.commandId;
+  if((inst.flags & 64u) != 0u) {
+    if(clMaterial >= inst.commandId)
+      return;
+    const uvec2 lut = matLut[inst.bucketId + clMaterial];
+    if(lut.x == INVALID_INDEX)
+      return;
+    clBucketId  = lut.x;
+    clCommandId = lut.y;
+    } else if(inst.materialIndex != INVALID_INDEX && clMaterial != inst.materialIndex) {
     return;
+    }
 
   // 1. Parent group check (did our coarser ancestor refine down to us?).
   const uint groupRefs = pageWords[clWord + 8u];
@@ -490,8 +504,8 @@ void evalOneCluster(const uint pagedInstIdx,
   VsmCutCluster rec;
   rec.pagedInstIdx   = pagedInstIdx;
   rec.pagedMeshletId = pagedMeshletId;
-  rec.reserved0      = 0u;
-  rec.reserved1      = 0u;
+  rec.reserved0      = clBucketId;
+  rec.reserved1      = clCommandId;
   rec.bounds         = bounds;
   emitVsmCutCluster(rec);
 #else
@@ -549,8 +563,8 @@ void evalOneCluster(const uint pagedInstIdx,
       VsmCutCluster rec;
       rec.pagedInstIdx   = pagedInstIdx;
       rec.pagedMeshletId = pagedMeshletId;
-      rec.reserved0      = 0u;
-      rec.reserved1      = 0u;
+      rec.reserved0      = clBucketId;
+      rec.reserved1      = clCommandId;
       rec.bounds         = bounds;
       vsmCutClusters[at] = rec;
       const uint groups = min(((at + 1u) + 63u) >> 6u, push.maxGroupsX);
@@ -587,9 +601,9 @@ void evalOneCluster(const uint pagedInstIdx,
     const uint visCap  = visPayload.length();
     const uint visSlot = atomicAdd(visDrawIndirect[12], 1u);
     if(visSlot < visCap) {
-      visPayload[visSlot] = uvec4(inst.instanceId, pagedMeshletId, inst.bucketId,
+      visPayload[visSlot] = uvec4(inst.instanceId, pagedMeshletId, clBucketId,
                                   (debugLevel & 0xFFu) | (inst.rigPoseRef << 8u));
-      const Bucket bDisp = bucket[inst.bucketId];
+      const Bucket bDisp = bucket[clBucketId];
       bool routeDisp = false;
       if((push.flags & 2048u) != 0u && (bDisp.extraFlags & BK2_DISPLACEMENT) != 0u && bDisp.dispScaleCm > 0.0) {
         const float fadeEndCm = float((bDisp.dispFadePacked >> 16u) & 0xFFFFu);
@@ -603,8 +617,10 @@ void evalOneCluster(const uint pagedInstIdx,
         return;
         }
       const vec2 pxSize = abs(clAabb.zw - clAabb.xy) * scene.screenRes;
-      // Cap SW admission below vis_sw_raster's 4096 px span limit so oversized clusters always route to HW.
-      const float maxSwPx = min(push.swThresholdPx, 3072.0);
+      // Cap SW admission below vis_sw_raster's 4096 px span limit; use tighter 12 px cap for landscape
+      // so larger stock terrain triangles use HW mesh raster while dense subpixel terrain uses SW.
+      const float effSwPx = hasTransform ? push.swThresholdPx : min(push.swThresholdPx, 12.0);
+      const float maxSwPx = min(effSwPx, 3072.0);
       const bool useSw = ((push.flags & 128u) != 0u) && (clDepthMin > 0.0) &&
                          (max(pxSize.x, pxSize.y) <= maxSwPx);
       if(useSw) {
@@ -630,7 +646,7 @@ void evalOneCluster(const uint pagedInstIdx,
     atomicAdd(visDrawIndirect[7], 1u);
     }
 
-  const uint commandId = inst.commandId;
+  const uint commandId = clCommandId;
   const uint cap = commandId < cmdCap.length() ? cmdCap[commandId] : 0u;
   const uint slot = atomicAdd(cmd[commandId].instanceCount, 1u);
   if(slot >= cap) {
@@ -639,7 +655,7 @@ void evalOneCluster(const uint pagedInstIdx,
     }
   const uint writeOffset = cmd[commandId].writeOffset + slot;
   const uint payloadW = (push.flags & 4u) != 0u ? (debugLevel << 24u) : debugLevel;
-  payload[writeOffset] = uvec4(inst.instanceId, pagedMeshletId, inst.bucketId, payloadW);
+  payload[writeOffset] = uvec4(inst.instanceId, pagedMeshletId, clBucketId, payloadW);
 #endif
   }
 
@@ -647,17 +663,21 @@ void evalLeafCluster(const uvec4 lf, const uint ci, const bool forceL0, const bo
   const uint pagedInstIdx = lf.x;
   const PagedInstance inst = pagedInstances[pagedInstIdx];
   const bool hasTransform = (inst.instanceId != INVALID_INDEX);
+  const bool isMatLut     = (inst.flags & 64u) != 0u;
   mat4x3 mat = mat4x3(1.0);
   float objScale = 1.0;
-  const Bucket bx = bucket[inst.bucketId];
-  float fatnessPad = max(bx.dispMaxCm, 0.0);
-  if(hasTransform) {
-    Instance obj = pullInstance(inst.instanceId);
-    if((bx.flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
-      applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
-    mat = obj.mat;
-    objScale = clusterLodScale(mat);
-    fatnessPad += abs(obj.fatness) + pagedFoliageWindPadWorld(bx, mat, objScale, (inst.flags & 32u) != 0u);
+  float fatnessPad = 0.0;
+  if(!isMatLut) {
+    const Bucket bx = bucket[inst.bucketId];
+    fatnessPad = max(bx.dispMaxCm, 0.0);
+    if(hasTransform) {
+      Instance obj = pullInstance(inst.instanceId);
+      if((bx.flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
+        applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
+      mat = obj.mat;
+      objScale = clusterLodScale(mat);
+      fatnessPad += abs(obj.fatness) + pagedFoliageWindPadWorld(bx, mat, objScale, (inst.flags & 32u) != 0u);
+      }
     }
   const uint poolSlot = lf.y >> 10u;
   const uint clusterStart = lf.y & 0x3FFu;

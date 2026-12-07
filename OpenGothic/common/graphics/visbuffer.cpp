@@ -24,6 +24,7 @@ namespace {
 std::optional<bool>  gEnabledOverride;
 std::optional<bool>  gLandscapeVisBufferOverride;
 std::optional<bool>  gTreeVisBufferOverride;
+std::optional<bool>  gTileBinningOverride;
 std::optional<float> gSwThresholdOverride;
 
 float envOrIniFloat(const char* env, const char* setting, float defVal) {
@@ -76,6 +77,10 @@ void VisBuffer::setTreeVisBufferOverride(std::optional<bool> overrideValue) {
   gTreeVisBufferOverride = overrideValue;
   }
 
+void VisBuffer::setTileBinningOverride(std::optional<bool> overrideValue) {
+  gTileBinningOverride = overrideValue;
+  }
+
 void VisBuffer::setSwThresholdOverride(std::optional<float> overridePx) {
   gSwThresholdOverride = overridePx;
   }
@@ -122,7 +127,11 @@ bool VisBuffer::landscapeVisBufferEnabled() {
     return false;
   if(gLandscapeVisBufferOverride.has_value())
     return *gLandscapeVisBufferOverride;
-  static const bool on = envOrIniEnabled("OPENGOTHIC_LANDSCAPE_VISBUFFER", "landscapeVisBuffer", true);
+  // Default off until remaster terrain density exceeds ~15M tris: on RTX 3080 1440p,
+  // base-x1 (473K tris) is +0.16..+0.50 ms and base-g16 (7.58M tris) is +0.17..+0.39 ms
+  // (GBuffer -1.25 ms, VSM-dynamic-overlay -0.10 ms vs VisBuffer-Resolve +0.88 ms).
+  // Enable via OPENGOTHIC_LANDSCAPE_VISBUFFER=1 or [INTERNAL] landscapeVisBuffer=1.
+  static const bool on = envOrIniEnabled("OPENGOTHIC_LANDSCAPE_VISBUFFER", "landscapeVisBuffer", false);
   return on;
   }
 
@@ -132,6 +141,15 @@ bool VisBuffer::treeVisBufferEnabled() {
   if(gTreeVisBufferOverride.has_value())
     return *gTreeVisBufferOverride;
   static const bool on = envOrIniEnabled("OPENGOTHIC_TREE_VISBUFFER", "treeVisBuffer", true);
+  return on;
+  }
+
+bool VisBuffer::tileBinningEnabled() {
+  if(!enabled())
+    return false;
+  if(gTileBinningOverride.has_value())
+    return *gTileBinningOverride;
+  static const bool on = envOrIniEnabled("OPENGOTHIC_VIS_TILE_BINNING", "visTileBinning", true);
   return on;
   }
 
@@ -197,9 +215,11 @@ void VisBuffer::resize(uint32_t w, uint32_t h) {
 void VisBuffer::reset() {
   width_                    = 0;
   height_                   = 0;
+  tileMaxCount_             = 0;
   dispPatchCap_             = 0;
   activeThisFrame_          = false;
   rasterizedEarlyThisFrame_ = false;
+  tilesClassifiedThisFrame_ = false;
   prevHiZValid_             = false;
   Resources::recycle(std::move(visBuf64_));
   Resources::recycle(std::move(visIdTex_));
@@ -211,8 +231,30 @@ void VisBuffer::reset() {
   Resources::recycle(std::move(visDispIndirectZero_));
   Resources::recycle(std::move(visDispAlloc_));
   Resources::recycle(std::move(visDispAllocZero_));
+  Resources::recycle(std::move(tileCoords_));
+  Resources::recycle(std::move(tileIndirect_));
+  Resources::recycle(std::move(tileIndirectZero_));
   Resources::recycle(std::move(dummySsbo_));
   Resources::recycle(std::move(prevHiZ_));
+  }
+
+void VisBuffer::ensureTileBinningBuffers() {
+  const uint32_t tilesX   = (width_  + 15u) / 16u;
+  const uint32_t tilesY   = (height_ + 15u) / 16u;
+  const uint32_t maxTiles = std::max(1u, tilesX * tilesY);
+  auto& device = Resources::device();
+  if(tileIndirectZero_.isEmpty()) {
+    uint32_t initInd[MaxTileBins * 4u] = {};
+    for(uint32_t b = 0u; b < MaxTileBins; ++b)
+      initInd[b * 4u + 0u] = 6u; // vertexCount = 6 (2 triangles per 16/32/64 tile quad), instanceCount = 0
+    tileIndirectZero_ = device.ssbo(initInd, sizeof(initInd));
+    tileIndirect_     = device.ssbo(BufferHeap::Device, Uninitialized, sizeof(initInd));
+    }
+  if(tileCoords_.isEmpty() || tileMaxCount_ < maxTiles) {
+    tileMaxCount_ = maxTiles;
+    Resources::recycle(std::move(tileCoords_));
+    tileCoords_ = device.ssbo(BufferHeap::Device, Uninitialized, size_t(MaxTileBins) * size_t(maxTiles) * sizeof(uint32_t));
+    }
   }
 
 void VisBuffer::ensureDispQueues() {
@@ -651,6 +693,57 @@ void VisBuffer::runEarlyTwoPass(Encoder<CommandBuffer>& cmd,
     }
   }
 
+void VisBuffer::classifyTiles(Encoder<CommandBuffer>& cmd,
+                              const SceneGlobals& scene,
+                              const DrawBuckets& buckets,
+                              const ClusterPagePool& pool) {
+  tilesClassifiedThisFrame_ = false;
+  if(!activeThisFrame_ || !tileBinningEnabled() || !pool.visQueueReady() || width_==0u || height_==0u)
+    return;
+  auto& shaders = Shaders::inst();
+  if(shaders.visTileClassify.isEmpty() || shaders.visResolveTileLight.isEmpty() ||
+     shaders.visResolveTileHeavy.isEmpty() || shaders.visResolveTileLandscape.isEmpty())
+    return;
+
+  ensureTileBinningBuffers();
+  const bool     use64      = uses64BitAtomics();
+  const bool     swActive32 = !use64 && swRasterEnabled() && !visDepth32_.isEmpty() && !visSwId32_.isEmpty();
+  const uint32_t flags      = (swActive32 ? 1u : 0u) | (Displacement::enabled() ? 2u : 0u);
+  const uint32_t groupsX    = (width_  + 63u) / 64u;
+  const uint32_t groupsY    = (height_ + 63u) / 64u;
+
+  cmd.setDebugMarker("VisBuffer-TileClassify");
+  cmd.setFramebuffer({});
+  cmd.setBinding(0, tileIndirect_);
+  cmd.setBinding(1, tileIndirectZero_);
+  cmd.setPipeline(shaders.copyBuf);
+  cmd.dispatchThreads(MaxTileBins * 4u);
+
+  struct ClassifyPush {
+    uint32_t screenW;
+    uint32_t screenH;
+    uint32_t flags;
+    uint32_t maxTiles;
+    } push = { width_, height_, flags, tileMaxCount_ };
+
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, pool.visPayloadSsbo());
+  cmd.setBinding(2, buckets.ssbo());
+  if(use64) {
+    cmd.setBinding(3, visBuf64_);
+    } else {
+    cmd.setBinding(3, visIdTex_, Sampler::nearest(ClampMode::ClampToEdge));
+    cmd.setBinding(4, swActive32 ? visDepth32_ : dummySsbo_);
+    cmd.setBinding(5, swActive32 ? visSwId32_  : dummySsbo_);
+    }
+  cmd.setBinding(6, tileCoords_);
+  cmd.setBinding(7, tileIndirect_);
+  cmd.setPushData(push);
+  cmd.setPipeline(shaders.visTileClassify);
+  cmd.dispatch(size_t(groupsX), size_t(groupsY), 1u);
+  tilesClassifiedThisFrame_ = true;
+  }
+
 void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
                         const SceneGlobals& scene,
                         const DrawBuckets& buckets,
@@ -662,11 +755,9 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
     return;
 
   auto& shaders = Shaders::inst();
-  const auto& pso = (withHistoryOwner && !shaders.visResolveHist.isEmpty())
-                        ? shaders.visResolveHist
-                        : shaders.visResolve;
-  if(pso.isEmpty())
-    return;
+  const bool useBinned = tilesClassifiedThisFrame_ && tileBinningEnabled() &&
+                         !shaders.visResolveTileLight.isEmpty() && !shaders.visResolveTileHeavy.isEmpty() &&
+                         !shaders.visResolveTileLandscape.isEmpty();
 
   const bool use64      = uses64BitAtomics();
   const bool swActive32 = !use64 && swRasterEnabled() && !visDepth32_.isEmpty() && !visSwId32_.isEmpty();
@@ -675,7 +766,7 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
     uint32_t screenW;
     uint32_t screenH;
     uint32_t flags;
-    uint32_t pad1;
+    uint32_t tileOffset;
     } push = { width_, height_, resolveFlags, 0u };
 
   cmd.setDebugMarker("VisBuffer-Resolve");
@@ -688,9 +779,8 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
   cmd.setBinding(6, buckets.textures());
   cmd.setBinding(7, Sampler::anisotrophy());
   if(Shaders::options().doMaterialMaps) {
-    cmd.setBinding(8,  buckets.normals());
-    cmd.setBinding(9,  buckets.orm());
-    cmd.setBinding(13, !visDispPatches_.isEmpty() ? visDispPatches_ : dummySsbo_);
+    cmd.setBinding(8, buckets.normals());
+    cmd.setBinding(9, buckets.orm());
     }
   if(use64) {
     cmd.setBinding(10, visBuf64_);
@@ -699,6 +789,53 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
     cmd.setBinding(11, swActive32 ? visDepth32_ : dummySsbo_);
     cmd.setBinding(12, swActive32 ? visSwId32_  : dummySsbo_);
     }
+
+  if(useBinned) {
+    const auto& psoLight = (withHistoryOwner && !shaders.visResolveTileLightHist.isEmpty())
+                               ? shaders.visResolveTileLightHist
+                               : shaders.visResolveTileLight;
+    const auto& psoHeavy = (withHistoryOwner && !shaders.visResolveTileHeavyHist.isEmpty())
+                               ? shaders.visResolveTileHeavyHist
+                               : shaders.visResolveTileHeavy;
+    const auto& psoLnd   = (withHistoryOwner && !shaders.visResolveTileLandscapeHist.isEmpty())
+                               ? shaders.visResolveTileLandscapeHist
+                               : shaders.visResolveTileLandscape;
+    cmd.setBinding(18, tileCoords_);
+
+    // Bin 0: TILE_LIGHT (low-VGPR rigid/static objects & plain architectural landscape + SpecularAA + motion).
+    push.tileOffset = 0u;
+    cmd.setPushData(push);
+    cmd.setPipeline(psoLight);
+    cmd.drawIndirect(tileIndirect_, 0u);
+
+    // Bin 1: TILE_HEAVY (displacement, near POM, rigged tree wind, antitile, projection, emissive, foliage, SSS).
+    if(Shaders::options().doMaterialMaps)
+      cmd.setBinding(13, !visDispPatches_.isEmpty() ? visDispPatches_ : dummySsbo_);
+    cmd.setBinding(14, pool.treePoseMetaSsbo());
+    cmd.setBinding(15, pool.treePosesSsbo());
+    push.tileOffset = tileMaxCount_;
+    cmd.setPushData(push);
+    cmd.setPipeline(psoHeavy);
+    cmd.drawIndirect(tileIndirect_, 16u);
+
+    // Bin 2: TILE_LANDSCAPE (natural terrain height-blend & grass/track; zero object/disp/tree/pom/antitile/proj VGPRs).
+    cmd.setBinding(16, scene.landscapeSeams != nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);
+    if(Shaders::options().doMaterialMaps)
+      cmd.setBinding(17, scene.grassBorder != nullptr ? *scene.grassBorder : scene.grassBorderNone);
+    push.tileOffset = tileMaxCount_ * 2u;
+    cmd.setPushData(push);
+    cmd.setPipeline(psoLnd);
+    cmd.drawIndirect(tileIndirect_, 32u);
+    return;
+    }
+
+  const auto& pso = (withHistoryOwner && !shaders.visResolveHist.isEmpty())
+                        ? shaders.visResolveHist
+                        : shaders.visResolve;
+  if(pso.isEmpty())
+    return;
+  if(Shaders::options().doMaterialMaps)
+    cmd.setBinding(13, !visDispPatches_.isEmpty() ? visDispPatches_ : dummySsbo_);
   cmd.setBinding(14, pool.treePoseMetaSsbo());
   cmd.setBinding(15, pool.treePosesSsbo());
   cmd.setBinding(16, scene.landscapeSeams != nullptr ? *scene.landscapeSeams : scene.landscapeSeamsNone);

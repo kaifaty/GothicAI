@@ -7,7 +7,7 @@ Writes directly to a staged OPENGOTHIC_CONTENT root matching `pack_prop.py` conv
   - materials/<slug>/albedo.dds      (DXT1 sRGB)
   - materials/<slug>/normal.dds      (DXT5nm tangent-space with OpenGothic green-channel flip)
   - materials/<slug>/orm.dds         (DXT1 linear AO / Roughness / Metallic)
-  - materials/materials.json         ({"<MAT_KEY>.TGA": {..., "two_sided": true}})
+  - materials/materials.json         ({"<MAT_KEY>.TGA": {..., "two_sided": "flip"}})
 
 Pure NumPy/Pillow GLB writer — zero Blender startup overhead and deterministic in CI tests.
 """
@@ -126,6 +126,73 @@ def write_glb_mesh(
     return {"glb": str(out_path), "verts": int(len(pos)), "tris": int(len(faces)), "bytes": total_len}
 
 
+def clean_floating_shards(
+    v: np.ndarray,
+    f: np.ndarray,
+    n: np.ndarray,
+    uv: np.ndarray,
+    tan4: np.ndarray | None,
+    alb: np.ndarray | None = None,
+    *,
+    white_luma: float = 0.72,
+    white_chroma: float = 0.06,
+    min_comp_ratio: float = 0.12,
+    weld_grid: float = 200.0,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray | None, dict[str, int]]:
+    """Strip detached floating backdrop shards and bright neutral-white studio flaps before GLB export."""
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    f_orig = len(f)
+    keep_f = np.ones(f_orig, dtype=bool)
+    removed_white = 0
+    if alb is not None and f_orig > 0:
+        h, w = alb.shape[:2]
+        f_uv = uv[f].mean(axis=1)
+        px = np.clip((f_uv[:, 0] * w).astype(np.int32), 0, w - 1)
+        py = np.clip(((1.0 - f_uv[:, 1]) * h).astype(np.int32), 0, h - 1)
+        fc = alb[py, px, :3]
+        f_luma = fc.mean(axis=-1)
+        f_chroma = fc.max(axis=-1) - fc.min(axis=-1)
+        bad_white = (f_luma > white_luma) & (f_chroma < white_chroma)
+        if int((~bad_white).sum()) >= max(8, int(f_orig * 0.25)):
+            keep_f &= ~bad_white
+            removed_white = int(bad_white.sum())
+
+    f_filt = f[keep_f]
+    if len(f_filt) == 0:
+        return v, f, n, uv, tan4, {"removed_white": 0, "removed_detached": 0, "components": 1}
+
+    # Spatial weld vertices so UV seams never split true connected plant components
+    pos_q = np.round(v * weld_grid).astype(np.int64)
+    _, inv = np.unique(pos_q, axis=0, return_inverse=True)
+    f_w = inv[f_filt]
+    n_w = int(inv.max()) + 1
+    rows = np.concatenate([f_w[:, 0], f_w[:, 1], f_w[:, 2], f_w[:, 1], f_w[:, 2], f_w[:, 0]])
+    cols = np.concatenate([f_w[:, 1], f_w[:, 2], f_w[:, 0], f_w[:, 0], f_w[:, 1], f_w[:, 2]])
+    adj = csr_matrix((np.ones(len(rows), dtype=np.int8), (rows, cols)), shape=(n_w, n_w))
+    n_comp, labels = connected_components(adj, directed=False)
+    comp_ids = labels[f_w[:, 0]]
+    counts = np.bincount(comp_ids)
+    main_comp = int(np.argmax(counts))
+    valid_comps = counts >= max(8, int(counts[main_comp] * min_comp_ratio))
+    keep_c = valid_comps[comp_ids]
+    f_clean = f_filt[keep_c]
+    removed_detached = int((~keep_c).sum())
+
+    used_v, new_idx = np.unique(f_clean.reshape(-1), return_inverse=True)
+    v_c = v[used_v]
+    n_c = n[used_v]
+    uv_c = uv[used_v]
+    tan_c = tan4[used_v] if tan4 is not None else None
+    f_c = new_idx.reshape(-1, 3).astype(np.uint32)
+    return v_c, f_c, n_c, uv_c, tan_c, {
+        "removed_white": removed_white,
+        "removed_detached": removed_detached,
+        "components": int(n_comp),
+    }
+
+
 def export_vob_bundle(
     npz_path: Path,
     staged_root: Path,
@@ -134,7 +201,9 @@ def export_vob_bundle(
     slug: str,
     height_m: float = 0.65,
     bury_frac: float = 0.04,
+    min_y_m: float | None = None,
     two_sided: bool = True,
+    clean_shards: bool = False,
     albedo_path: Path | None = None,
     normal_path: Path | None = None,
     orm_path: Path | None = None,
@@ -150,23 +219,7 @@ def export_vob_bundle(
     t_sgn = d["tsign"].astype(np.float32) if "tsign" in d else None
     tan4 = np.hstack([t_vec, t_sgn[:, None]]) if (t_vec is not None and t_sgn is not None) else None
 
-    # Normalize plant height & root burial into Gothic world units (meters -> OpenGothic glTF meters, ground at y=0)
-    y_min, y_max = float(v[:, 1].min()), float(v[:, 1].max())
-    cur_h = max(y_max - y_min, 1e-4)
-    scale = height_m / cur_h
-    v[:, 0] -= 0.5 * (float(v[:, 0].min()) + float(v[:, 0].max()))
-    v[:, 2] -= 0.5 * (float(v[:, 2].min()) + float(v[:, 2].max()))
-    v[:, 1] = (v[:, 1] - y_min) * scale - height_m * bury_frac
-    v[:, 0] *= scale
-    v[:, 2] *= scale
-
-    mat_key = f"OWN_{slug.upper().replace('-', '_')}.TGA"
-    glb_path = staged_root / "meshes" / slug / "model.glb"
-    glb_info = write_glb_mesh(
-        glb_path, v, f, n, uv, tangents=tan4, material_name=mat_key, mesh_name=visual, double_sided=two_sided
-    )
-
-    # Load PBR maps from explicit paths or NPZ fields
+    # Load PBR maps from explicit paths or NPZ fields (before optional shard cleanup so albedo is available)
     def _get_map(path: Path | None, key: str, mode: str) -> np.ndarray:
         if path is not None and path.is_file():
             with Image.open(path) as im:
@@ -178,6 +231,34 @@ def export_vob_bundle(
     alb = _get_map(albedo_path, "alb", "RGB")[..., :3]
     nrm_01 = _get_map(normal_path, "nrm", "RGB")[..., :3]
     orm_raw = _get_map(orm_path, "orm", "RGBA")
+
+    clean_info: dict[str, int] | None = None
+    if clean_shards:
+        v, f, n, uv, tan4, clean_info = clean_floating_shards(v, f, n, uv, tan4, alb=alb)
+
+    # Normalize plant height & root/pivot placement into Gothic world units (meters -> OpenGothic glTF meters).
+    # Center XZ around basal mass (bottom 35% of height) so upright stems anchor at (0, 0).
+    y_min, y_max = float(v[:, 1].min()), float(v[:, 1].max())
+    cur_h = max(y_max - y_min, 1e-4)
+    scale = height_m / cur_h
+    base_mask = v[:, 1] <= (y_min + 0.35 * cur_h)
+    if int(base_mask.sum()) >= 16:
+        cx = float(np.median(v[base_mask, 0]))
+        cz = float(np.median(v[base_mask, 2]))
+    else:
+        cx = 0.5 * (float(v[:, 0].min()) + float(v[:, 0].max()))
+        cz = 0.5 * (float(v[:, 2].min()) + float(v[:, 2].max()))
+    target_min_y = float(min_y_m) if min_y_m is not None else (-height_m * bury_frac)
+    v[:, 0] = (v[:, 0] - cx) * scale
+    v[:, 2] = (v[:, 2] - cz) * scale
+    v[:, 1] = (v[:, 1] - y_min) * scale + target_min_y
+
+    mat_key = f"OWN_{slug.upper().replace('-', '_')}.TGA"
+    glb_path = staged_root / "meshes" / slug / "model.glb"
+    glb_info = write_glb_mesh(
+        glb_path, v, f, n, uv, tangents=tan4, material_name=mat_key, mesh_name=visual, double_sided=two_sided
+    )
+
     # Engine vob ORM is 3-channel (R=AO, G=Roughness, B=Metallic=0.0 for organic flora)
     orm_vob = np.stack([orm_raw[..., 0], orm_raw[..., 1], np.zeros_like(orm_raw[..., 0])], axis=-1)
 
@@ -198,6 +279,7 @@ def export_vob_bundle(
         write_dds(mat_dir / "normal.dds", nrm_vec, normal=True, linear_alpha=False)
         write_dds(mat_dir / "orm.dds", orm_vob, normal=False, linear_alpha=False)
 
+    # OpenGothic resources_textures.cpp requires two_sided as a string ("flip" | "same" | "off"), never a boolean.
     mat_entry = {
         "albedo": f"{slug}/albedo.dds",
         "normal": f"{slug}/normal.dds",
@@ -205,7 +287,7 @@ def export_vob_bundle(
         "scale": 1.0,
         "antitile": "off",
         "antitile_cell": 1,
-        "two_sided": bool(two_sided),
+        "two_sided": "flip" if two_sided else "off",
     }
     mat_table_p = staged_root / "materials" / "materials.json"
     mat_table = json.loads(mat_table_p.read_text()) if mat_table_p.is_file() else {}
@@ -217,13 +299,16 @@ def export_vob_bundle(
     mesh_table[visual] = {"glb": f"{slug}/model.glb"}
     mesh_table_p.write_text(json.dumps(mesh_table, indent=2) + "\n")
 
-    return {
+    res: dict[str, Any] = {
         "visual": visual,
         "slug": slug,
         "material_key": mat_key,
         "glb": glb_info,
         "staged_root": str(staged_root),
     }
+    if clean_info is not None:
+        res["clean_shards"] = clean_info
+    return res
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -234,6 +319,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--slug", required=True)
     p.add_argument("--height-m", type=float, default=0.65)
     p.add_argument("--bury-frac", type=float, default=0.04)
+    p.add_argument("--min-y-m", type=float, default=None, help="Explicit bottom Y pivot in meters (overrides --bury-frac)")
+    p.add_argument("--clean-shards", action="store_true", help="Strip detached floating/white backdrop shards")
     p.add_argument("--albedo", type=Path, default=None)
     p.add_argument("--normal", type=Path, default=None)
     p.add_argument("--orm", type=Path, default=None)
@@ -246,6 +333,8 @@ def main(argv: list[str] | None = None) -> int:
         slug=args.slug,
         height_m=args.height_m,
         bury_frac=args.bury_frac,
+        min_y_m=args.min_y_m,
+        clean_shards=args.clean_shards,
         albedo_path=args.albedo,
         normal_path=args.normal,
         orm_path=args.orm,

@@ -110,6 +110,64 @@ void readStringArray(const rapidjson::Value& obj, const char* field, std::vector
     }
   }
 
+bool isSafeRelativeModPath(std::string_view rel) noexcept {
+  if(rel.empty())
+    return false;
+  if(rel.front() == '/' || rel.front() == '\\')
+    return false;
+  if(rel.size() >= 2 && rel[1] == ':')
+    return false;
+  if(rel.find('\\') != std::string_view::npos)
+    return false;
+  size_t pos = 0;
+  while(pos < rel.size()) {
+    size_t slash = rel.find('/', pos);
+    if(slash == std::string_view::npos)
+      slash = rel.size();
+    const std::string_view seg = rel.substr(pos, slash - pos);
+    if(seg == "..")
+      return false;
+    pos = slash + 1;
+    }
+  return true;
+  }
+
+bool readSafePathArray(const rapidjson::Value& obj, const char* field,
+                       std::vector<std::string>& out, std::string& error) {
+  auto it = obj.FindMember(field);
+  if(it == obj.MemberEnd())
+    return true;
+  if(!it->value.IsArray()) {
+    error = std::string("mod.json field '") + field + "' must be an array";
+    return false;
+    }
+  for(const auto& el : it->value.GetArray()) {
+    if(!el.IsString()) {
+      error = std::string("mod.json field '") + field + "' entries must be strings";
+      return false;
+      }
+    const std::string_view rel(el.GetString(), el.GetStringLength());
+    if(!isSafeRelativeModPath(rel)) {
+      error = std::string("mod.json unsafe path in '") + field + "': '" + std::string(rel) + "'";
+      return false;
+      }
+    out.emplace_back(rel);
+    }
+  return true;
+  }
+
+bool isFieldPrefixConflict(std::string_view parent, std::string_view child) noexcept {
+  if(child.size() <= parent.size() || child.compare(0, parent.size(), parent) != 0)
+    return false;
+  const char next = child[parent.size()];
+  return next == '.' || next == '[';
+  }
+
+bool fieldsConflict(std::string_view a, std::string_view b) noexcept {
+  return a == b || a == "*" || b == "*" ||
+         isFieldPrefixConflict(a, b) || isFieldPrefixConflict(b, a);
+  }
+
 template<class Map>
 typename Map::const_iterator findWithAlias(const Map& map, std::string_view id) {
   if(auto it = map.find(id); it != map.end())
@@ -151,6 +209,8 @@ std::string ContentRegistry::resolveCanonicalId(std::string_view id) const {
         || routinesById.find(candidate)   != routinesById.end()
         || activitiesById.find(candidate) != activitiesById.end()
         || stringsById.find(candidate)    != stringsById.end()
+        || uiScreensById.find(candidate)  != uiScreensById.end()
+        || uiThemesById.find(candidate)   != uiThemesById.end()
         || (hasRulesDef && candidate == activeRulesDef.id);
     };
   if(existsExact(id))
@@ -286,8 +346,12 @@ bool ContentRegistry::parseManifestJson(std::string_view jsonText, ModManifest& 
   readStringArray(doc, "load_after", out.loadAfter);
   readStringArray(doc, "conflicts", out.conflicts);
   readStringArray(doc, "permissions", out.permissions);
-  readStringArray(doc, "data", out.dataFiles);
-  readStringArray(doc, "patches", out.patchFiles);
+  if(!readSafePathArray(doc, "data", out.dataFiles, error))
+    return false;
+  if(!readSafePathArray(doc, "ui", out.uiFiles, error))
+    return false;
+  if(!readSafePathArray(doc, "patches", out.patchFiles, error))
+    return false;
   return true;
   }
 
@@ -941,6 +1005,8 @@ bool ContentRegistry::freeze(std::string& error) {
     return false;
   if(!validateDomainsFreeze(error))
     return false;
+  if(!validateUiFreeze(error))
+    return false;
   removedItemIds.clear();
   for(const auto& rec : patchHistoryLog) {
     if(rec.domain == "items" && rec.op == "remove") {
@@ -957,6 +1023,7 @@ void ContentRegistry::clear() {
   frozen        = false;
   clearV2();
   clearDomains();
+  clearUi();
   nextModItemId = ModItemIdBase;
   itemsById.clear();
   itemIdByRuntime.clear();
@@ -1082,6 +1149,29 @@ std::vector<PatchProvenanceRecord> ContentRegistry::patchConflicts() const {
       conflicts.push_back(rec);
     }
   return conflicts;
+  }
+
+void ContentRegistry::recordPatchField(const std::string& modId, std::string_view domain,
+                                       const std::string& targetId, const std::string& field,
+                                       std::string_view op, std::vector<std::string>& warnings) {
+  const auto key = std::make_pair(targetId, field);
+  std::string prevMod;
+  for(auto it = patchHistoryLog.rbegin(); it != patchHistoryLog.rend(); ++it) {
+    if(it->domain != domain || it->targetId != targetId || !fieldsConflict(it->field, field))
+      continue;
+    if(it->modId != modId) {
+      prevMod = it->modId;
+      warnings.push_back("Patch conflict on " + targetId + "." + field + ": '" + modId +
+                         "' overwrites '" + prevMod + "'");
+      break;
+      }
+    if(it->field == field || isFieldPrefixConflict(it->field, field))
+      break;
+    }
+  patchProvenance[key] = modId;
+  patchHistoryLog.push_back(PatchProvenanceRecord{
+    std::string(domain), targetId, field, std::string(op),
+    modId, std::move(prevMod), static_cast<uint64_t>(patchHistoryLog.size())});
   }
 
 } // namespace modkit

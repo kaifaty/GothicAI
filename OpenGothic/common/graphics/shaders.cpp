@@ -1069,10 +1069,34 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
     auto fs   = device.shader(shFs.data, shFs.len);
     visResolve = device.pipeline(Triangles, st, vs, fs);
 
+    // Phase 5.2 + 5.4: hierarchical 64/32/16 tile-based material binning (LIGHT / HEAVY / LANDSCAPE).
+    visTileClassify = computeShader(use64 ? "vis_tile_classify64.comp.sprv" : "vis_tile_classify32.comp.sprv");
+    auto shTileVs   = GothicShader::get("vis_tile_quad.vert.sprv");
+    auto tileVs     = device.shader(shTileVs.data, shTileVs.len);
+    auto shLightFs  = GothicShader::get(string_frm("vis_resolve_light", modeTok, ormTok, ".frag.sprv"));
+    auto lightFs    = device.shader(shLightFs.data, shLightFs.len);
+    auto shHeavyFs  = GothicShader::get(string_frm("vis_resolve_heavy", modeTok, ormTok, ".frag.sprv"));
+    auto heavyFs    = device.shader(shHeavyFs.data, shHeavyFs.len);
+    auto shLndFs    = GothicShader::get(string_frm("vis_resolve_lnd", modeTok, ormTok, ".frag.sprv"));
+    auto lndFs      = device.shader(shLndFs.data, shLndFs.len);
+    visResolveTileLight     = device.pipeline(Triangles, st, tileVs, lightFs);
+    visResolveTileHeavy     = device.pipeline(Triangles, st, tileVs, heavyFs);
+    visResolveTileLandscape = device.pipeline(Triangles, st, tileVs, lndFs);
+
     if(historySupported) {
       auto shHfs = GothicShader::get(string_frm("vis_resolve", modeTok, ormTok, "_hist.frag.sprv"));
       auto hfs   = device.shader(shHfs.data, shHfs.len);
       visResolveHist = device.pipeline(Triangles, st, vs, hfs);
+
+      auto shLightHfs = GothicShader::get(string_frm("vis_resolve_light", modeTok, ormTok, "_hist.frag.sprv"));
+      auto lightHfs   = device.shader(shLightHfs.data, shLightHfs.len);
+      auto shHeavyHfs = GothicShader::get(string_frm("vis_resolve_heavy", modeTok, ormTok, "_hist.frag.sprv"));
+      auto heavyHfs   = device.shader(shHeavyHfs.data, shHeavyHfs.len);
+      auto shLndHfs   = GothicShader::get(string_frm("vis_resolve_lnd", modeTok, ormTok, "_hist.frag.sprv"));
+      auto lndHfs     = device.shader(shLndHfs.data, shLndHfs.len);
+      visResolveTileLightHist     = device.pipeline(Triangles, st, tileVs, lightHfs);
+      visResolveTileHeavyHist     = device.pipeline(Triangles, st, tileVs, heavyHfs);
+      visResolveTileLandscapeHist = device.pipeline(Triangles, st, tileVs, lndHfs);
       }
   }
   }

@@ -169,6 +169,28 @@ Vertex pagedPullVertex(const uint meshletId, const uint vertId) {
   uint unusedSkin;
   return pagedPullVertexAll(meshletId, vertId, unusedSmooth, unusedSkin);
   }
+
+// Position-only fast decode for HW/SW VisBuffer rasterization (skips octahedral normal, UV, color, skin).
+vec3 pagedPullPosition(const uint meshletId, const uint vertId) {
+  uint pageBaseWord;
+  const uint clWord = pagedClusterHeaderWord(meshletId, pageBaseWord);
+  const float posStep = uintBitsToFloat(clusterPageWords[pageBaseWord + 4u]);
+  const ivec3 qOrigin = ivec3(int(clusterPageWords[clWord + 4u]),
+                              int(clusterPageWords[clWord + 5u]),
+                              int(clusterPageWords[clWord + 6u]));
+  const uint bitCounts          = clusterPageWords[clWord + 9u];
+  const uint colorBitsAndStride = clusterPageWords[clWord + 10u];
+  const uint vWordOff           = pageBaseWord + (clusterPageWords[clWord + 15u] & 0xFFFFu);
+  const uint pbX     = bitCounts & 0x1Fu;
+  const uint pbY     = (bitCounts >> 5u) & 0x1Fu;
+  const uint pbZ     = (bitCounts >> 10u) & 0x1Fu;
+  const uint vStride = (colorBitsAndStride >> 16u) & 0xFFu;
+  uint bit = vertId * vStride;
+  const uint dx = pagedReadBits(vWordOff, bit, pbX); bit += pbX;
+  const uint dy = pagedReadBits(vWordOff, bit, pbY); bit += pbY;
+  const uint dz = pagedReadBits(vWordOff, bit, pbZ);
+  return vec3(qOrigin + ivec3(int(dx), int(dy), int(dz))) * posStep;
+  }
 #endif
 
 #endif

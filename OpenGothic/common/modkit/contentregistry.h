@@ -2,6 +2,7 @@
 
 #include "itemprops.h"
 #include "modnarrative.h"
+#include "modui_screens.h"
 #include "modv2_domains.h"
 #include "modv2schemas.h"
 #include "world/records/itemrecord.h"
@@ -44,6 +45,7 @@ struct ModManifest final {
   std::vector<std::string>       conflicts;
   std::vector<std::string>       permissions;
   std::vector<std::string>       dataFiles;
+  std::vector<std::string>       uiFiles;
   std::vector<std::string>       patchFiles;
   };
 
@@ -139,12 +141,22 @@ class ContentRegistry final {
     bool registerActivity(ActivityDef def, std::string& error);
     bool registerString(StringEntryDef def, std::string& error);
 
+    // Phase M3 declarative UI Stage Pass 1: system screens & themes.
+    bool registerUiScreen(UiScreenDef def, std::string& error, bool allowOverride = false);
+    bool registerUiTheme(UiThemeDef def, std::string& error, bool allowOverride = false);
+    bool loadUiJson(const std::string& modId, std::string_view jsonText, std::string& error,
+                    bool allowOverride = false);
+    bool loadUiDataStringsJson(const std::string& modId, std::string_view jsonText, std::string& error);
+
     // Data Stage Pass 1 JSON loader (`data/*.json`: {"items", "recipes", "quests", "dialogs", "factions"}).
     bool loadDataJson(const std::string& modId, std::string_view jsonText, std::string& error);
 
     // Data Stage Pass 2 JSON patches (`patches/*.json`: {"patches": [...]}).
     bool applyPatchesJson(const std::string& modId, std::string_view jsonText,
                           std::vector<std::string>& warnings, std::string& error);
+    // UI-scoped Pass 2 patches (applies ui_screens, ui_themes, strings; skips unloaded RPG domains).
+    bool applyUiPatchesJson(const std::string& modId, std::string_view jsonText,
+                            std::vector<std::string>& warnings, std::string& error);
 
     // Validates cross-references (recipe ingredients/outputs/tools exist) and locks registry immutable.
     bool freeze(std::string& error);
@@ -192,6 +204,8 @@ class ContentRegistry final {
     const StringEntryDef*            findString(std::string_view canonicalId) const;
     std::string_view                 findStringText(std::string_view canonicalId,
                                                     std::string_view locale = "default") const;
+    const UiScreenDef*               findUiScreen(std::string_view canonicalId) const;
+    const UiThemeDef*                findUiTheme(std::string_view canonicalId) const;
 
     const std::map<std::string, ItemArchetype,   std::less<>>& items()    const noexcept { return itemsById; }
     const std::map<std::string, RecipeDef,       std::less<>>& recipes()  const noexcept { return recipesById; }
@@ -209,6 +223,8 @@ class ContentRegistry final {
     const std::map<std::string, RoutineDef,      std::less<>>& routines()   const noexcept { return routinesById; }
     const std::map<std::string, ActivityDef,     std::less<>>& activities() const noexcept { return activitiesById; }
     const std::map<std::string, StringEntryDef,  std::less<>>& strings()    const noexcept { return stringsById; }
+    const std::map<std::string, UiScreenDef,     std::less<>>& uiScreens()  const noexcept { return uiScreensById; }
+    const std::map<std::string, UiThemeDef,      std::less<>>& uiThemes()   const noexcept { return uiThemesById; }
 
     size_t itemCount()    const noexcept { return itemsById.size(); }
     size_t recipeCount()  const noexcept { return recipesById.size(); }
@@ -226,6 +242,8 @@ class ContentRegistry final {
     size_t routineCount()      const noexcept { return routinesById.size(); }
     size_t activityCount()     const noexcept { return activitiesById.size(); }
     size_t stringCount()       const noexcept { return stringsById.size(); }
+    size_t uiScreenCount()     const noexcept { return uiScreensById.size(); }
+    size_t uiThemeCount()      const noexcept { return uiThemesById.size(); }
 
     const std::vector<PatchProvenanceRecord>& patchHistory() const noexcept { return patchHistoryLog; }
     std::vector<PatchProvenanceRecord>        patchConflicts() const;
@@ -258,6 +276,15 @@ class ContentRegistry final {
     bool validateDomainsFreeze(std::string& error) const;
     void clearDomains();
 
+    void recordPatchField(const std::string& modId, std::string_view domain, const std::string& targetId,
+                          const std::string& field, std::string_view op, std::vector<std::string>& warnings);
+    bool tryApplyUiPatchEntry(const std::string& modId, std::string_view domainHint,
+                              std::string_view target, std::string_view op,
+                              const void* patchObjPtr, bool uiScopeOnly,
+                              std::vector<std::string>& warnings, std::string& error, bool& handled);
+    bool validateUiFreeze(std::string& error) const;
+    void clearUi();
+
     bool frozen = false;
     uint32_t nextModItemId  = ModItemIdBase;
     uint32_t nextModNpcId   = ModNpcIdBase;
@@ -285,6 +312,8 @@ class ContentRegistry final {
     std::map<std::string, RoutineDef,     std::less<>>  routinesById;
     std::map<std::string, ActivityDef,    std::less<>>  activitiesById;
     std::map<std::string, StringEntryDef, std::less<>>  stringsById;
+    std::map<std::string, UiScreenDef,    std::less<>>  uiScreensById;
+    std::map<std::string, UiThemeDef,     std::less<>>  uiThemesById;
     // Tracks last modifier per (targetId, field) to emit deterministic multi-mod conflict warnings.
     std::map<std::pair<std::string, std::string>, std::string> patchProvenance;
     std::vector<PatchProvenanceRecord>                         patchHistoryLog;

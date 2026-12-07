@@ -69,6 +69,10 @@ class Gothic final : public GameServices, public GameHost {
     std::string_view             standaloneGameTitle() const noexcept;
     std::unique_ptr<GameRules>   createStandaloneRules() const;
 
+    void                           initFrontendUi();
+    void                           refreshFrontendUi();
+    const modkit::ContentRegistry& uiRegistry() const noexcept;
+
     std::string_view menuMain() const;
 
     void         setGame(std::unique_ptr<GameSession> &&w);
@@ -350,6 +354,7 @@ class Gothic final : public GameServices, public GameHost {
 #endif
 
     std::unique_ptr<GameSession>            game, pendingGame;
+    modkit::ContentRegistry                 frontendRegistry;
     ChronicleData                           chronicleBook;
     std::unique_ptr<FightAi>                fight;
     std::unique_ptr<CameraDefinitions>      camDef;

@@ -13,6 +13,7 @@ _FLORA_DIR = Path(__file__).resolve().parent
 if str(_FLORA_DIR) not in sys.path:
     sys.path.insert(0, str(_FLORA_DIR))
 
+import bake_vob_pbr  # noqa: E402
 import cutout_ref  # noqa: E402
 import export_vob  # noqa: E402
 import flora_install  # noqa: E402
@@ -219,6 +220,79 @@ def test_vob_export_glb_roundtrip_critic_and_safe_install(tmp_path: Path) -> Non
     assert "EXISTING_BARREL" in merged_m and "NW_NATURE_FERN_01" in merged_m
     merged_mat = json.loads((content_root / "materials/materials.json").read_text())
     assert "EXISTING.TGA" in merged_mat and "OWN_FLORA_TEST_FERN.TGA" in merged_mat
+    # OpenGothic resources_textures.cpp requires two_sided as a string ("flip" | "same" | "off"), never a bool
+    assert merged_mat["OWN_FLORA_TEST_FERN.TGA"]["two_sided"] == "flip"
+
+
+def test_cutout_gradient_backdrop_preserves_bright_bulb(tmp_path: Path) -> None:
+    # Smooth 2D studio gradient backdrop (#A0A0A0 top-left -> #EAEAEA bottom-right) with a green plant + bright white turnip bulb inside
+    h, w = 128, 128
+    yy, xx = np.mgrid[:h, :w].astype(np.float32)
+    bg = np.clip(165.0 + 55.0 * (yy / h) + 25.0 * (xx / w), 0, 255)
+    img = np.stack([bg, bg, bg], axis=-1).astype(np.uint8)
+    img[22:72, 40:88] = [54, 128, 42]      # leafy turnip top
+    img[72:102, 48:80] = [238, 224, 206]   # bright pale turnip bulb enclosed by dark-brown collar/outline
+    img[72:102, 48:51] = [132, 92, 62]
+    img[72:102, 77:80] = [132, 92, 62]
+    img[99:102, 48:80] = [132, 92, 62]
+    src = tmp_path / "beet_grad.png"
+    dst = tmp_path / "beet_cut.png"
+    Image.fromarray(img).save(src)
+    info = cutout_ref.cutout_reference(src, dst, strip_shadow=False, out_size=128)
+    assert info["fg_coverage"] > 0.15
+    out = np.asarray(Image.open(dst))
+    # All four corners of the gradient backdrop must be transparent
+    assert out[2, 2, 3] == 0 and out[2, -3, 3] == 0 and out[-3, 2, 3] == 0 and out[-3, -3, 3] == 0
+    # Lower center (bright pale bulb) must stay opaque!
+    assert out[96, 64, 3] > 200
+
+
+def test_export_vob_min_y_pivot_clean_shards_and_roughness_helper(tmp_path: Path) -> None:
+    v, f, n, uv = _make_3d_bush_mesh()
+    alb, nrm, orm = _make_organic_pbr_tiles()
+    # Add a detached pure-white floating backdrop flap + a tiny detached green speck
+    flap_v = np.array([[0.8, 0.0, 0.8], [1.1, 0.0, 0.8], [0.95, 0.02, 1.1]], dtype=np.float32)
+    flap_n = np.array([[0.0, 1.0, 0.0]] * 3, dtype=np.float32)
+    flap_uv = np.array([[0.02, 0.98], [0.04, 0.98], [0.03, 0.96]], dtype=np.float32)
+    alb_w = alb.copy()
+    alb_w[:10, :10] = 0.95  # pure neutral white corner sampled by the flap
+    base = len(v)
+    v2 = np.vstack([v, flap_v])
+    f2 = np.vstack([f, np.array([[base, base + 1, base + 2]], dtype=np.uint32)])
+    n2 = np.vstack([n, flap_n])
+    uv2 = np.vstack([uv, flap_uv])
+
+    npz_p = tmp_path / "mushroom.npz"
+    np.savez(npz_p, v=v2, f=f2, n=n2, uv=uv2, alb=alb_w, nrm=nrm, orm=orm)
+    staged = tmp_path / "staged"
+    info = export_vob.export_vob_bundle(
+        npz_p,
+        staged,
+        visual="ITPL_MUSHROOM_01",
+        slug="flora-itpl-mushroom-01",
+        height_m=0.32,
+        min_y_m=-0.16,
+        two_sided=False,
+        clean_shards=True,
+        write_dds_maps=False,
+    )
+    assert info["clean_shards"]["removed_white"] >= 1
+    assert info["glb"]["tris"] == len(f)
+    v_glb, _, _ = geom.load_glb_mesh(Path(info["glb"]["glb"]))
+    assert abs(float(v_glb[:, 1].min()) - (-0.16)) < 1e-4
+    assert abs(float(v_glb[:, 1].max()) - 0.16) < 1e-4
+    mats = json.loads((staged / "materials/materials.json").read_text())
+    assert mats["OWN_FLORA_ITPL_MUSHROOM_01.TGA"]["two_sided"] == "off"
+
+    # bake_vob_pbr roughness key extraction (`roughness` > `rough` > default) + Z-up -> Y-up
+    r_pref = bake_vob_pbr.extract_roughness({"roughness": np.array([0.4, 0.7]), "rough": np.array([0.1, 0.1])}, 2)
+    assert np.allclose(r_pref, [0.4, 0.7])
+    r_leg = bake_vob_pbr.extract_roughness({"rough": np.array([0.5, 0.8])}, 2)
+    assert np.allclose(r_leg, [0.5, 0.8])
+    r_def = bake_vob_pbr.extract_roughness({}, 3, default=0.62)
+    assert np.allclose(r_def, [0.62, 0.62, 0.62])
+    yup = bake_vob_pbr.trellis_zup_to_yup(np.array([[1.0, 2.0, 3.0]], dtype=np.float32))
+    assert np.allclose(yup, [[1.0, 3.0, -2.0]])
 
 
 def test_recipe_loader_and_neural_evaluator(tmp_path: Path) -> None:
@@ -231,11 +305,15 @@ def test_recipe_loader_and_neural_evaluator(tmp_path: Path) -> None:
         "refiner": "direct3d_v3",
         "refiner_resolution": 1024,
         "strip_shadow": True,
+        "min_y_m": -0.16,
+        "clean_shards": True,
+        "vob_tex_size": 1024,
     }))
     rec = flora_recipe.load_recipe(rec_p)
     assert rec.target == "vob" and len(rec.species) == 1
     assert rec.species[0].visual == "ITPL_HEALTH_HERB_01" and rec.species[0].strip_shadow
     assert rec.species[0].refiner == "direct3d_v3" and rec.species[0].refiner_resolution == 1024
+    assert rec.species[0].min_y_m == -0.16 and rec.species[0].clean_shards is True and rec.species[0].vob_tex_size == 1024
 
     # Axis round-trip for Direct3D-V3 refiner (TRELLIS.2 Z-up <-> Direct3D-V3 Y-up)
     pts = np.array([[0.2, -0.3, 0.8], [-0.4, 0.5, 0.1]], dtype=np.float32)

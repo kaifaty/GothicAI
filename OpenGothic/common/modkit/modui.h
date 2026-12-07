@@ -39,6 +39,12 @@ struct UiLimits final {
   static constexpr int32_t  MaxPanelWidth      = 980;
   static constexpr int32_t  MinPanelHeight     = 240;
   static constexpr int32_t  MaxPanelHeight     = 680;
+  static constexpr uint32_t MaxScreenDepth     = 12;
+  static constexpr uint32_t MaxScreenNodes     = 512;
+  static constexpr size_t   MaxScreensTotal    = 64;
+  static constexpr size_t   MaxThemesTotal     = 32;
+  static constexpr int32_t  MaxScreenWidth     = 3840;
+  static constexpr int32_t  MaxScreenHeight    = 2160;
   };
 
 enum class PanelTone : uint8_t {
@@ -67,23 +73,107 @@ enum class HudAnchor : uint8_t {
   };
 
 enum class UiNodeKind : uint8_t {
-  VStack      = 0,
-  HStack      = 1,
-  Card        = 2,
-  Text        = 3,
-  KeyValue    = 4,
-  Bar         = 5,
-  Badge       = 6,
-  Button      = 7,
-  ItemPreview = 8,
-  Image       = 9,
-  Divider     = 10,
-  Spacer      = 11,
-  Tabs        = 12,
-  List        = 13,
-  Toggle      = 14,
-  Slider      = 15,
-  Input       = 16,
+  VStack        = 0,
+  HStack        = 1,
+  Card          = 2,
+  Text          = 3,
+  KeyValue      = 4,
+  Bar           = 5,
+  Badge         = 6,
+  Button        = 7,
+  ItemPreview   = 8,
+  Image         = 9,
+  Divider       = 10,
+  Spacer        = 11,
+  Tabs          = 12,
+  List          = 13,
+  Toggle        = 14,
+  Slider        = 15,
+  Input         = 16,
+  ItemGrid      = 17,
+  SaveSlotList  = 18,
+  DocumentView  = 19,
+  DialogChoices = 20,
+  KeyBind       = 21,
+  ChoiceBox     = 22,
+  };
+
+enum class UiCoordMode : uint8_t {
+  Auto       = 0,
+  Normalized = 1,
+  Gothic8192 = 2,
+  LogicalPx  = 3,
+  };
+
+struct UiRectSpec final {
+  float       x            = 0.f;
+  float       y            = 0.f;
+  float       w            = 0.f;
+  float       h            = 0.f;
+  float       frameX       = 0.f;
+  float       frameY       = 0.f;
+  float       frameW       = 0.f;
+  float       frameH       = 0.f;
+  UiCoordMode coordMode    = UiCoordMode::Auto;
+  bool        hasRect      = false;
+  bool        dontScaleDim = false;
+  bool        dontScalePos = false;
+  bool        alignCenter  = false;
+  };
+
+namespace UiNodeFlag {
+inline constexpr uint32_t None               = 0u;
+inline constexpr uint32_t Chromakeyed        = 1u << 0;
+inline constexpr uint32_t Transparent        = 1u << 1;
+inline constexpr uint32_t Selectable         = 1u << 2;
+inline constexpr uint32_t Movable            = 1u << 3;
+inline constexpr uint32_t Centered           = 1u << 4;
+inline constexpr uint32_t Disabled           = 1u << 5;
+inline constexpr uint32_t Fade               = 1u << 6;
+inline constexpr uint32_t Effects            = 1u << 7;
+inline constexpr uint32_t OnlyOutgame        = 1u << 8;
+inline constexpr uint32_t OnlyIngame         = 1u << 9;
+inline constexpr uint32_t PerfOption         = 1u << 10;
+inline constexpr uint32_t Multiline          = 1u << 11;
+inline constexpr uint32_t NeedsApply         = 1u << 12;
+inline constexpr uint32_t NeedsRestart       = 1u << 13;
+inline constexpr uint32_t ExtendedMenu       = 1u << 14;
+inline constexpr uint32_t HorSelectable      = 1u << 15;
+inline constexpr uint32_t Overtop            = 1u << 16;
+inline constexpr uint32_t Exclusive          = 1u << 17;
+inline constexpr uint32_t NoAnimation        = 1u << 18;
+inline constexpr uint32_t DontScaleDimension = 1u << 19;
+inline constexpr uint32_t DontScalePosition  = 1u << 20;
+inline constexpr uint32_t AlignCenter        = 1u << 21;
+inline constexpr uint32_t ShowInfo           = 1u << 22;
+inline constexpr uint32_t HideIfOptionSet    = 1u << 23;
+} // namespace UiNodeFlag
+
+enum class UiSelectActionKind : uint8_t {
+  None                    = 0,
+  Back                    = 1,
+  StartMenu               = 2,
+  StartItem               = 3,
+  Close                   = 4,
+  ConCommands             = 5,
+  PlaySound               = 6,
+  ExecuteCommands         = 7,
+  NewGame                 = 8,
+  LeaveGame               = 9,
+  SaveGameSave            = 10,
+  SaveGameLoad            = 11,
+  SetDefault              = 12,
+  SetAlternative          = 13,
+  Video                   = 14,
+  ApplyVideoOptions       = 15,
+  ApplyPerformanceOptions = 16,
+  Custom                  = 17,
+  };
+
+struct UiSelectAction final {
+  UiSelectActionKind kind = UiSelectActionKind::None;
+  std::string        type;
+  std::string        arg;
   };
 
 struct UiOptionItem final {
@@ -128,6 +218,35 @@ struct UiNode final {
   bool                      spin       = true;  // Y-axis spin for ItemPreview
   std::vector<UiOptionItem> options;            // Tabs options or List items
   std::vector<UiNode>       children;
+
+  // Phase M3 system UI schema fields.
+  std::string                 bind;              // data binding key (e.g. "hero.hp", "dialog.choices")
+  std::string                 visibleWhen;       // visibility condition key/expr
+  UiRectSpec                  rect;              // explicit position/size spec
+  std::string                 font;              // font name/type hint
+  std::string                 action;            // primary action ID
+  std::string                 onEvent;           // event action hook/id
+  std::vector<UiSelectAction> onSelectActions;   // structured select actions
+  std::vector<UiSelectAction> onEventActions;    // structured event actions
+  std::string                 choiceText;        // G2 CHOICEBOX enum string "Label#Opt0|Opt1"
+  int32_t                     columns       = 0; // ItemGrid columns
+  int32_t                     slotSize      = 0; // ItemGrid slot pixel size
+  std::string                 gridSource;        // ItemGrid source ("player_inv", "other_inv", ...)
+  bool                        dragDrop      = false;
+  bool                        show3dPreview = false;
+  uint32_t                    flags         = UiNodeFlag::None;
+  std::string                 hideOptionSection;
+  std::string                 hideOption;
+  int32_t                     hideOnValue   = 0;
+  std::string                 onChange;          // option section (e.g. "GAME", "VIDEO", "KEYS")
+  std::string                 onChgAction;       // option key / change action
+  std::array<std::string, 4>  userStrings{};
+  std::array<float, 4>        userFloats{};
+  int32_t                     alpha          = 255;
+  std::string                 alphaMode;
+  float                       openDelay      = 0.f;
+  float                       openDuration   = 0.f;
+  float                       sizeStartScale = 1.f;
   };
 
 // Phase 4 v1.0 flat row & action definitions (fully supported in v1.1).
@@ -266,45 +385,57 @@ inline std::string_view hudAnchorName(HudAnchor a) noexcept {
   }
 
 inline bool parseUiNodeKind(std::string_view s, UiNodeKind& out) noexcept {
-  if(s == "vstack")       { out = UiNodeKind::VStack;      return true; }
-  if(s == "hstack")       { out = UiNodeKind::HStack;      return true; }
-  if(s == "card")         { out = UiNodeKind::Card;        return true; }
-  if(s == "text")         { out = UiNodeKind::Text;        return true; }
-  if(s == "kv")           { out = UiNodeKind::KeyValue;    return true; }
-  if(s == "bar")          { out = UiNodeKind::Bar;         return true; }
-  if(s == "badge")        { out = UiNodeKind::Badge;       return true; }
-  if(s == "button")       { out = UiNodeKind::Button;      return true; }
-  if(s == "item_preview") { out = UiNodeKind::ItemPreview; return true; }
-  if(s == "image")        { out = UiNodeKind::Image;       return true; }
-  if(s == "divider")      { out = UiNodeKind::Divider;     return true; }
-  if(s == "spacer")       { out = UiNodeKind::Spacer;      return true; }
-  if(s == "tabs")         { out = UiNodeKind::Tabs;        return true; }
-  if(s == "list")         { out = UiNodeKind::List;        return true; }
-  if(s == "toggle")       { out = UiNodeKind::Toggle;      return true; }
-  if(s == "slider")       { out = UiNodeKind::Slider;      return true; }
-  if(s == "input")        { out = UiNodeKind::Input;       return true; }
+  if(s == "vstack")         { out = UiNodeKind::VStack;        return true; }
+  if(s == "hstack")         { out = UiNodeKind::HStack;        return true; }
+  if(s == "card")           { out = UiNodeKind::Card;          return true; }
+  if(s == "text")           { out = UiNodeKind::Text;          return true; }
+  if(s == "kv")             { out = UiNodeKind::KeyValue;      return true; }
+  if(s == "bar")            { out = UiNodeKind::Bar;           return true; }
+  if(s == "badge")          { out = UiNodeKind::Badge;         return true; }
+  if(s == "button")         { out = UiNodeKind::Button;        return true; }
+  if(s == "item_preview")   { out = UiNodeKind::ItemPreview;   return true; }
+  if(s == "image")          { out = UiNodeKind::Image;         return true; }
+  if(s == "divider")        { out = UiNodeKind::Divider;       return true; }
+  if(s == "spacer")         { out = UiNodeKind::Spacer;        return true; }
+  if(s == "tabs")           { out = UiNodeKind::Tabs;          return true; }
+  if(s == "list")           { out = UiNodeKind::List;          return true; }
+  if(s == "toggle")         { out = UiNodeKind::Toggle;        return true; }
+  if(s == "slider")         { out = UiNodeKind::Slider;        return true; }
+  if(s == "input")          { out = UiNodeKind::Input;         return true; }
+  if(s == "item_grid")      { out = UiNodeKind::ItemGrid;      return true; }
+  if(s == "save_slot_list") { out = UiNodeKind::SaveSlotList;  return true; }
+  if(s == "document_view")  { out = UiNodeKind::DocumentView;  return true; }
+  if(s == "dialog_choices") { out = UiNodeKind::DialogChoices; return true; }
+  if(s == "key_bind" || s == "keybind") { out = UiNodeKind::KeyBind; return true; }
+  if(s == "choicebox" || s == "choice_box" || s == "select") { out = UiNodeKind::ChoiceBox; return true; }
   return false;
   }
 
 inline std::string_view uiNodeKindName(UiNodeKind k) noexcept {
   switch(k) {
-    case UiNodeKind::VStack:      return "vstack";
-    case UiNodeKind::HStack:      return "hstack";
-    case UiNodeKind::Card:        return "card";
-    case UiNodeKind::Text:        return "text";
-    case UiNodeKind::KeyValue:    return "kv";
-    case UiNodeKind::Bar:         return "bar";
-    case UiNodeKind::Badge:       return "badge";
-    case UiNodeKind::Button:      return "button";
-    case UiNodeKind::ItemPreview: return "item_preview";
-    case UiNodeKind::Image:       return "image";
-    case UiNodeKind::Divider:     return "divider";
-    case UiNodeKind::Spacer:      return "spacer";
-    case UiNodeKind::Tabs:        return "tabs";
-    case UiNodeKind::List:        return "list";
-    case UiNodeKind::Toggle:      return "toggle";
-    case UiNodeKind::Slider:      return "slider";
-    case UiNodeKind::Input:       return "input";
+    case UiNodeKind::VStack:        return "vstack";
+    case UiNodeKind::HStack:        return "hstack";
+    case UiNodeKind::Card:          return "card";
+    case UiNodeKind::Text:          return "text";
+    case UiNodeKind::KeyValue:      return "kv";
+    case UiNodeKind::Bar:           return "bar";
+    case UiNodeKind::Badge:         return "badge";
+    case UiNodeKind::Button:        return "button";
+    case UiNodeKind::ItemPreview:   return "item_preview";
+    case UiNodeKind::Image:         return "image";
+    case UiNodeKind::Divider:       return "divider";
+    case UiNodeKind::Spacer:        return "spacer";
+    case UiNodeKind::Tabs:          return "tabs";
+    case UiNodeKind::List:          return "list";
+    case UiNodeKind::Toggle:        return "toggle";
+    case UiNodeKind::Slider:        return "slider";
+    case UiNodeKind::Input:         return "input";
+    case UiNodeKind::ItemGrid:      return "item_grid";
+    case UiNodeKind::SaveSlotList:  return "save_slot_list";
+    case UiNodeKind::DocumentView:  return "document_view";
+    case UiNodeKind::DialogChoices: return "dialog_choices";
+    case UiNodeKind::KeyBind:       return "key_bind";
+    case UiNodeKind::ChoiceBox:     return "choicebox";
     }
   return "text";
   }
@@ -317,10 +448,82 @@ inline bool isInteractiveUiNode(UiNodeKind k) noexcept {
     case UiNodeKind::Toggle:
     case UiNodeKind::Slider:
     case UiNodeKind::Input:
+    case UiNodeKind::ItemGrid:
+    case UiNodeKind::SaveSlotList:
+    case UiNodeKind::DocumentView:
+    case UiNodeKind::DialogChoices:
+    case UiNodeKind::KeyBind:
+    case UiNodeKind::ChoiceBox:
       return true;
     default:
       return false;
     }
+  }
+
+inline UiCoordMode parseUiCoordMode(std::string_view s) noexcept {
+  if(s == "normalized")                      return UiCoordMode::Normalized;
+  if(s == "gothic_8192" || s == "8192")      return UiCoordMode::Gothic8192;
+  if(s == "logical_px"  || s == "px")        return UiCoordMode::LogicalPx;
+  return UiCoordMode::Auto;
+  }
+
+inline std::string_view uiCoordModeName(UiCoordMode m) noexcept {
+  switch(m) {
+    case UiCoordMode::Auto:       return "auto";
+    case UiCoordMode::Normalized: return "normalized";
+    case UiCoordMode::Gothic8192: return "gothic_8192";
+    case UiCoordMode::LogicalPx:  return "logical_px";
+    }
+  return "auto";
+  }
+
+inline uint32_t parseUiNodeFlag(std::string_view s) noexcept {
+  if(s == "CHROMAKEYED" || s == "chromakeyed")                   return UiNodeFlag::Chromakeyed;
+  if(s == "TRANSPARENT" || s == "transparent")                   return UiNodeFlag::Transparent;
+  if(s == "SELECTABLE"  || s == "selectable")                    return UiNodeFlag::Selectable;
+  if(s == "MOVABLE"     || s == "movable")                       return UiNodeFlag::Movable;
+  if(s == "CENTERED"    || s == "centered")                      return UiNodeFlag::Centered;
+  if(s == "DISABLED"    || s == "disabled")                      return UiNodeFlag::Disabled;
+  if(s == "FADE"        || s == "fade")                          return UiNodeFlag::Fade;
+  if(s == "EFFECTS"     || s == "effects")                       return UiNodeFlag::Effects;
+  if(s == "ONLY_OUTGAME" || s == "only_outgame")                 return UiNodeFlag::OnlyOutgame;
+  if(s == "ONLY_INGAME"  || s == "only_ingame")                  return UiNodeFlag::OnlyIngame;
+  if(s == "PERF_OPTION"  || s == "perf_option")                  return UiNodeFlag::PerfOption;
+  if(s == "MULTILINE"    || s == "multiline")                    return UiNodeFlag::Multiline;
+  if(s == "NEEDS_APPLY"  || s == "needs_apply")                  return UiNodeFlag::NeedsApply;
+  if(s == "NEEDS_RESTART" || s == "needs_restart")               return UiNodeFlag::NeedsRestart;
+  if(s == "EXTENDED_MENU" || s == "extended_menu")               return UiNodeFlag::ExtendedMenu;
+  if(s == "HOR_SELECTABLE" || s == "hor_selectable")             return UiNodeFlag::HorSelectable;
+  if(s == "OVERTOP"      || s == "overtop")                      return UiNodeFlag::Overtop;
+  if(s == "EXCLUSIVE"    || s == "exclusive")                    return UiNodeFlag::Exclusive;
+  if(s == "NO_ANIMATION" || s == "no_animation")                 return UiNodeFlag::NoAnimation;
+  if(s == "DONT_SCALE_DIMENSION" || s == "dont_scale_dimension") return UiNodeFlag::DontScaleDimension;
+  if(s == "DONT_SCALE_POSITION"  || s == "dont_scale_position")  return UiNodeFlag::DontScalePosition;
+  if(s == "ALIGN_CENTER" || s == "align_center")                 return UiNodeFlag::AlignCenter;
+  if(s == "SHOW_INFO"    || s == "show_info")                    return UiNodeFlag::ShowInfo;
+  if(s == "HIDE_IF_OPTION_SET" || s == "hide_if_option_set")     return UiNodeFlag::HideIfOptionSet;
+  return UiNodeFlag::None;
+  }
+
+inline UiSelectActionKind parseUiSelectActionKind(std::string_view s) noexcept {
+  if(s == "BACK" || s == "back")                                         return UiSelectActionKind::Back;
+  if(s == "START_MENU" || s == "start_menu")                             return UiSelectActionKind::StartMenu;
+  if(s == "START_ITEM" || s == "start_item")                             return UiSelectActionKind::StartItem;
+  if(s == "CLOSE" || s == "close")                                       return UiSelectActionKind::Close;
+  if(s == "CON_COMMANDS" || s == "con_commands")                         return UiSelectActionKind::ConCommands;
+  if(s == "PLAY_SOUND" || s == "play_sound")                             return UiSelectActionKind::PlaySound;
+  if(s == "EXECUTE_COMMANDS" || s == "execute_commands")                 return UiSelectActionKind::ExecuteCommands;
+  if(s == "NEW_GAME" || s == "new_game")                                 return UiSelectActionKind::NewGame;
+  if(s == "LEAVE_GAME" || s == "leave_game")                             return UiSelectActionKind::LeaveGame;
+  if(s == "SAVEGAME_SAVE" || s == "savegame_save")                       return UiSelectActionKind::SaveGameSave;
+  if(s == "SAVEGAME_LOAD" || s == "savegame_load")                       return UiSelectActionKind::SaveGameLoad;
+  if(s == "SETDEFAULT" || s == "set_default")                            return UiSelectActionKind::SetDefault;
+  if(s == "SETALTERNATIVE" || s == "set_alternative")                    return UiSelectActionKind::SetAlternative;
+  if(s == "Video" || s == "VIDEO" || s == "video")                       return UiSelectActionKind::Video;
+  if(s == "ApplyVideoOptions" || s == "APPLY_VIDEO_OPTIONS")             return UiSelectActionKind::ApplyVideoOptions;
+  if(s == "ApplyPerformanceOptions" || s == "APPLY_PERFORMANCE_OPTIONS") return UiSelectActionKind::ApplyPerformanceOptions;
+  if(!s.empty())                                                         return UiSelectActionKind::Custom;
+  return UiSelectActionKind::None;
   }
 
 inline float quantizeSliderValue(float minVal, float maxVal, float step, float raw) noexcept {
@@ -349,7 +552,9 @@ inline void truncateUtf8(std::string& s, size_t maxBytes) {
   }
 
 inline void sanitizeUiNodeList(std::vector<UiNode>& nodes, uint32_t depth,
-                               uint32_t& budget, bool allowInteractive) {
+                               uint32_t& budget, bool allowInteractive,
+                               uint32_t maxDepth = UiLimits::MaxDepth,
+                               int32_t maxExtent = 512) {
   std::vector<UiNode> clean;
   clean.reserve(nodes.size());
   for(auto& n : nodes) {
@@ -363,12 +568,30 @@ inline void sanitizeUiNodeList(std::vector<UiNode>& nodes, uint32_t depth,
     n.progress = std::clamp(n.progress, 0.f, 1.f);
     if(!std::isfinite(n.flex) || n.flex <= 0.f)
       n.flex = 1.f;
-    n.flex   = std::clamp(n.flex, 0.1f, 8.f);
-    n.gap    = (n.gap >= 0) ? std::clamp(n.gap, 0, 48) : -1;
-    n.pad    = (n.pad >= 0) ? std::clamp(n.pad, 0, 48) : -1;
-    n.width  = std::clamp(n.width,  0, 512);
-    n.height = std::clamp(n.height, 0, 512);
-    n.size   = std::clamp(n.size,   0, 256);
+    n.flex     = std::clamp(n.flex, 0.1f, 8.f);
+    n.gap      = (n.gap >= 0) ? std::clamp(n.gap, 0, 48) : -1;
+    n.pad      = (n.pad >= 0) ? std::clamp(n.pad, 0, 48) : -1;
+    n.width    = std::clamp(n.width,  0, maxExtent);
+    n.height   = std::clamp(n.height, 0, maxExtent);
+    n.size     = std::clamp(n.size,   0, std::max<int32_t>(256, maxExtent));
+    n.alpha    = std::clamp(n.alpha,  0, 255);
+    n.columns  = std::clamp(n.columns,  0, 32);
+    n.slotSize = std::clamp(n.slotSize, 0, 512);
+    if(!std::isfinite(n.rect.x))      n.rect.x = 0.f;
+    if(!std::isfinite(n.rect.y))      n.rect.y = 0.f;
+    if(!std::isfinite(n.rect.w))      n.rect.w = 0.f;
+    if(!std::isfinite(n.rect.h))      n.rect.h = 0.f;
+    if(!std::isfinite(n.rect.frameX)) n.rect.frameX = 0.f;
+    if(!std::isfinite(n.rect.frameY)) n.rect.frameY = 0.f;
+    if(!std::isfinite(n.rect.frameW)) n.rect.frameW = 0.f;
+    if(!std::isfinite(n.rect.frameH)) n.rect.frameH = 0.f;
+    if(!std::isfinite(n.openDelay) || n.openDelay < 0.f)           n.openDelay = 0.f;
+    if(!std::isfinite(n.openDuration) || n.openDuration < 0.f)     n.openDuration = 0.f;
+    if(!std::isfinite(n.sizeStartScale) || n.sizeStartScale < 0.f) n.sizeStartScale = 1.f;
+    for(float& uf : n.userFloats) {
+      if(!std::isfinite(uf))
+        uf = 0.f;
+      }
 
     if(n.kind == UiNodeKind::Tabs) {
       if(n.options.size() > UiLimits::MaxTabsOptions)
@@ -392,10 +615,10 @@ inline void sanitizeUiNodeList(std::vector<UiNode>& nodes, uint32_t depth,
       truncateUtf8(n.value, size_t(n.maxLength));
       }
 
-    if(depth + 1u >= UiLimits::MaxDepth) {
+    if(depth + 1u >= maxDepth) {
       n.children.clear();
       } else if(!n.children.empty()) {
-      sanitizeUiNodeList(n.children, depth + 1u, budget, allowInteractive);
+      sanitizeUiNodeList(n.children, depth + 1u, budget, allowInteractive, maxDepth, maxExtent);
       }
     clean.push_back(std::move(n));
     }
