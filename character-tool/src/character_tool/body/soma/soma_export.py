@@ -28,7 +28,7 @@ from .soma_archetype import (
     reparent_neck2_twist,
 )
 from .soma_pose_audit import audit_and_tuck_poses, write_pose_audit
-from .soma_skin_transfer import fold_top4_weights, refine_garment_weights
+from .soma_skin_transfer import fold_top4_weights, refine_garment_weights, smooth_neck_twist_weights
 
 FLOOR = fit.FLOOR  # 99.95 cm
 F_MIRROR = np.diag([-1.0, 1.0, 1.0])
@@ -254,6 +254,9 @@ def export_hero(
     hips_id = sidx.get("Hips", 0)
     skin_ji_src = skin_d.get("joint_indices_raw", skin_d["joint_indices"])
     skin_jw_src = skin_d.get("joint_weights_raw", skin_d["joint_weights"])
+    skin_ji_src, skin_jw_src = smooth_neck_twist_weights(
+        skin_d["co"], skin_ji_src, skin_jw_src, joint_names, bt_soma_raw
+    )
     skin_j4, skin_w4 = fold_top4_weights(skin_ji_src, skin_jw_src, parent_indices, fallback_joint=hips_id)
 
     # Keep body skin and garment strictly aligned on the same archetype sculpt:
@@ -589,9 +592,10 @@ def export_hero(
 
     soma_head_pos = rig_bind[sidx["Head"]][:3, 3]
     gothic_head_pos = G("BIP01 HEAD")[:3, 3]
-    # Seat hero-head-v2 flush onto the scaled SOMA-X neck (strong heroic warrior neck proportion, zero ridge/gap!)
-    head_dy = float(159.6 * sc[1] - 161.2 - 1.8)
-    head_shift = np.array([0.0, head_dy, float(soma_head_pos[2] - gothic_head_pos[2])], dtype=np.float64)
+    # Seat hero-head-v2 naturally on the SOMA-X neck centerline (avoid sinking the head into shoulders
+    # and center the skull base cleanly over the neck axis).
+    head_dy = float(159.6 * sc[1] - 161.2 - 1.5)
+    head_shift = np.array([0.0, head_dy, float(soma_head_pos[2] - gothic_head_pos[2] - 0.6)], dtype=np.float64)
     print(f"[rig] Build scale={sc.tolist()}, Head socket shift (dy, dz) cm = ({head_shift[1]:.2f}, {head_shift[2]:.2f})")
 
     # 32 NVIDIA SOMA-X procedural limb twist bones + Neck2 50% twist bone (prevents LBS neck collapse on 60° head turns!)

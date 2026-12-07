@@ -358,3 +358,76 @@ def refine_garment_weights(
         "rigid_verts_total": sum(c["verts"] for c in rigid_clusters),
     }
     return j4, w4, stats
+
+
+def smooth_neck_twist_weights(
+    co_soma: np.ndarray,
+    joint_indices: np.ndarray,
+    joint_weights: np.ndarray,
+    joint_names: list[str],
+    bind_transforms: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Re-distribute SOMA-X neck skin weights along a smooth Bernstein gradient (Neck1 -> Neck2 -> Head).
+
+    SOMA-X's native neck weights concentrate almost all 60-deg head yaw into a narrow 3 cm band under
+    the jaw (jumping from Neck1=0.45 / Neck2=0.17 at y=157 cm to Jaw=0.50 at y=160 cm), which creates
+    a visual pinch under the jaw on head turns. Redistributing the neck-chain weight share via the
+    quadratic Bernstein basis ``((1-t)^2, 2*t*(1-t), t^2)`` over ``(Neck1, Neck2, Head)`` (with ``Neck2``
+    taking 50% twist) produces an exact linear twist angle ``theta(t) = t * theta_head`` across the full
+    neck height while preserving Chest/Shoulder base weights at the collarbone.
+    """
+    sidx = {n: i for i, n in enumerate(joint_names)}
+    if not all(k in sidx for k in ("Neck1", "Neck2", "Head")):
+        return joint_indices, joint_weights
+
+    n1_i, n2_i, hd_i = sidx["Neck1"], sidx["Neck2"], sidx["Head"]
+    jaw_i = sidx.get("Jaw", -1)
+    co = np.asarray(co_soma, dtype=np.float64)
+    bt = np.asarray(bind_transforms, dtype=np.float64)
+    y_n1 = float(bt[n1_i, 1, 3])
+    y_lo = y_n1 - 1.5
+    y_hi = max(y_n1 + 12.0, 163.5)
+
+    ji_in = np.asarray(joint_indices, dtype=np.int32)
+    jw_in = np.asarray(joint_weights, dtype=np.float64)
+    nv, k_in = ji_in.shape
+    k_out = max(k_in, 8)
+    out_j = np.zeros((nv, k_out), dtype=np.int32)
+    out_w = np.zeros((nv, k_out), dtype=np.float32)
+    out_j[:, :k_in] = ji_in
+    out_w[:, :k_in] = jw_in.astype(np.float32)
+
+    neck_chain = {n1_i, n2_i, hd_i}
+    if jaw_i >= 0:
+        neck_chain.add(jaw_i)
+
+    # Affect neck cylinder & upper trapezius transition (sy >= y_lo and |x| < 11.5 cm)
+    neck_mask = (co[:, 1] >= y_lo) & (np.abs(co[:, 0]) < 11.5)
+    for vi in np.where(neck_mask)[0]:
+        acc: dict[int, float] = {}
+        chain_w = 0.0
+        for j, w in zip(ji_in[vi], jw_in[vi]):
+            wf = float(w)
+            if wf <= 1e-5:
+                continue
+            jj = int(j)
+            if jj in neck_chain:
+                chain_w += wf
+            else:
+                acc[jj] = acc.get(jj, 0.0) + wf
+        if chain_w <= 1e-4:
+            continue
+        t = float(np.clip((co[vi, 1] - y_lo) / max(y_hi - y_lo, 1e-6), 0.0, 1.0))
+        acc[n1_i] = acc.get(n1_i, 0.0) + chain_w * ((1.0 - t) ** 2)
+        acc[n2_i] = acc.get(n2_i, 0.0) + chain_w * (2.0 * t * (1.0 - t))
+        acc[hd_i] = acc.get(hd_i, 0.0) + chain_w * (t * t)
+        pairs = sorted(acc.items(), key=lambda kv: -kv[1])[:k_out]
+        tot = sum(w for _, w in pairs) or 1.0
+        out_j[vi] = 0
+        out_w[vi] = 0.0
+        for k, (jj, ww) in enumerate(pairs):
+            out_j[vi, k] = jj
+            out_w[vi, k] = float(ww / tot)
+
+    return out_j, out_w
+
