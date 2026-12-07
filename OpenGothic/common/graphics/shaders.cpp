@@ -1069,10 +1069,24 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
     auto fs   = device.shader(shFs.data, shFs.len);
     visResolve = device.pipeline(Triangles, st, vs, fs);
 
+    // Phase 5.4: 8x8 tile-based material binning for VisBuffer resolve (Vulkan + Apple Metal TBDR).
+    visTileClassify = computeShader(use64 ? "vis_tile_classify64.comp.sprv" : "vis_tile_classify32.comp.sprv");
+    auto shTileVs   = GothicShader::get("vis_tile_quad.vert.sprv");
+    auto tileVs     = device.shader(shTileVs.data, shTileVs.len);
+    auto shLightFs  = GothicShader::get(string_frm("vis_resolve_light", modeTok, ormTok, ".frag.sprv"));
+    auto lightFs    = device.shader(shLightFs.data, shLightFs.len);
+    visResolveTileLight = device.pipeline(Triangles, st, tileVs, lightFs);
+    visResolveTileHeavy = device.pipeline(Triangles, st, tileVs, fs);
+
     if(historySupported) {
       auto shHfs = GothicShader::get(string_frm("vis_resolve", modeTok, ormTok, "_hist.frag.sprv"));
       auto hfs   = device.shader(shHfs.data, shHfs.len);
       visResolveHist = device.pipeline(Triangles, st, vs, hfs);
+
+      auto shLightHfs = GothicShader::get(string_frm("vis_resolve_light", modeTok, ormTok, "_hist.frag.sprv"));
+      auto lightHfs   = device.shader(shLightHfs.data, shLightHfs.len);
+      visResolveTileLightHist = device.pipeline(Triangles, st, tileVs, lightHfs);
+      visResolveTileHeavyHist = device.pipeline(Triangles, st, tileVs, hfs);
       }
   }
   }

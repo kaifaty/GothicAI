@@ -27,6 +27,7 @@ class VisBuffer final {
   public:
     static bool  enabled();
     static bool  treeVisBufferEnabled();
+    static bool  tileBinningEnabled();
     static bool  uses64BitAtomics();
     static bool  swRasterEnabled();
     static float swThresholdPx();
@@ -34,12 +35,14 @@ class VisBuffer final {
     static bool  twoPassHiZEnabled();
     static void  setEnabledOverride(std::optional<bool> overrideValue);
     static void  setTreeVisBufferOverride(std::optional<bool> overrideValue);
+    static void  setTileBinningOverride(std::optional<bool> overrideValue);
     static void  setSwThresholdOverride(std::optional<float> overridePx);
 
     bool activeThisFrame() const { return activeThisFrame_; }
     void setActiveThisFrame(bool active) {
       activeThisFrame_          = active;
       rasterizedEarlyThisFrame_ = false;
+      tilesClassifiedThisFrame_ = false;
       }
 
     bool rasterizedEarlyThisFrame() const { return rasterizedEarlyThisFrame_; }
@@ -70,6 +73,11 @@ class VisBuffer final {
                          bool continuousCamera,
                          const std::function<void(Tempest::StorageImage*)>& buildHiZFn);
 
+    void classifyTiles(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                       const SceneGlobals& scene,
+                       const DrawBuckets& buckets,
+                       const ClusterPagePool& pool);
+
     void resolve(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
                  const SceneGlobals& scene,
                  const DrawBuckets& buckets,
@@ -81,12 +89,17 @@ class VisBuffer final {
   private:
     void clearBuffer(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer& buf);
     void ensureDispQueues();
+    void ensureTileBinningBuffers();
+
+    static constexpr uint32_t MaxTileBins = 4u;
 
     uint32_t               width_                    = 0;
     uint32_t               height_                   = 0;
+    uint32_t               tileMaxCount_             = 0;
     uint32_t               dispPatchCap_             = 0;
     bool                   activeThisFrame_          = false;
     bool                   rasterizedEarlyThisFrame_ = false;
+    bool                   tilesClassifiedThisFrame_ = false;
     bool                   prevHiZValid_             = false;
     Tempest::StorageBuffer visBuf64_;
     Tempest::Attachment    visIdTex_;
@@ -98,6 +111,9 @@ class VisBuffer final {
     Tempest::StorageBuffer visDispIndirectZero_;
     Tempest::StorageBuffer visDispAlloc_;
     Tempest::StorageBuffer visDispAllocZero_;
+    Tempest::StorageBuffer tileCoords_;
+    Tempest::StorageBuffer tileIndirect_;
+    Tempest::StorageBuffer tileIndirectZero_;
     Tempest::StorageBuffer dummySsbo_;
     Tempest::StorageImage  prevHiZ_;
   };

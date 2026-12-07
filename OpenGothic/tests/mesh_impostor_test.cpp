@@ -1338,6 +1338,84 @@ void runGpuTest(const Fixture& fx) {
       require(maeFlicker <= 0.5 && maeMoved <= 0.5 && maeDynIn <= 0.5 && maeDynOut <= 0.5,
               "VSM static omni cache + persistent pageData must match uncached VSM within 0.5/255 MAE across flicker, move, and dynamic overlay");
     }
+
+    // Phase 5.4 contract: 8x8 tile-based material binning for VisBuffer resolve (LIGHT / HEAVY / EMPTY).
+    // Exercises pure-LIGHT (heavyCount==0), pure-HEAVY (lightCount==0), and mixed LIGHT+HEAVY scenes
+    // (including Metal drawIndirect with instanceCount==0 and 2x2 SpecularAA quad boundary invariance).
+    {
+      auto renderBinnedPair = [&](bool withLight, bool withHeavy, float swPx) -> std::pair<double, int> {
+        const uint64_t ticksBase = services.game.ticks;
+        auto captureOne = [&](bool binningOn) -> Tempest::Pixmap {
+          VisBuffer::setEnabledOverride(true);
+          VisBuffer::setTileBinningOverride(binningOn);
+          VisBuffer::setSwThresholdOverride(swPx);
+          Displacement::setEnabled(withHeavy);
+
+          WorldView bView(std::pair{Tempest::Vec3{-1000, -200, -1000}, Tempest::Vec3{1000, 600, 1000}}, "TILE_BIN.ZEN");
+          MeshObjects::Mesh lightObj, heavyObj;
+          if(withLight) {
+            lightObj = bView.addStaticView("OWN_PROP.3DS");
+            Tempest::Matrix4x4 mL = Tempest::Matrix4x4::mkIdentity();
+            mL.translate(withHeavy ? -95.f : 0.f, 20.f, 0.f);
+            lightObj.setObjMatrix(mL);
+            }
+          if(withHeavy) {
+            heavyObj = bView.addStaticView("OWN_DISP_BLOCK.3DS");
+            Tempest::Matrix4x4 mH = Tempest::Matrix4x4::mkIdentity();
+            mH.translate(withLight ? 95.f : 0.f, 0.f, 0.f);
+            heavyObj.setObjMatrix(mH);
+            }
+
+          services.game.view = &bView;
+          camera.setPosition({0.f, 110.f, 360.f});
+          camera.setAngles({0.f, -90.f});
+          renderer.onWorldChanged();
+          renderer.resetTemporal();
+          services.game.ticks = ticksBase;
+          for(int i = 0; i < 6; ++i) {
+            const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+            Resources::resetRecycled(fId);
+            Resources::updateTextures(nullptr);
+            services.game.ticks += 16u;
+            Tempest::CommandBuffer cmd;
+            {
+              auto enc = cmd.startEncoding(device);
+              renderer.draw(frame, enc, fId, bView, camera);
+            }
+            device.submit(cmd).wait();
+            }
+          auto pix = device.readPixels(frame);
+          if(pix.format() != Tempest::TextureFormat::RGBA8)
+            pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+          device.waitIdle();
+          return pix;
+          };
+
+        const auto binned   = captureOne(true);
+        const auto unbinned = captureOne(false);
+        int maxDiff = 0;
+        const double mae = imageMae(binned, unbinned, 0, 0, 256, 256, maxDiff);
+        return {mae, maxDiff};
+        };
+
+      const auto [lightMae, lightMax] = renderBinnedPair(true,  false, 0.f);
+      const auto [heavyMae, heavyMax] = renderBinnedPair(false, true,  0.f);
+      const auto [mixedMae, mixedMax] = renderBinnedPair(true,  true,  64.f);
+
+      VisBuffer::setTileBinningOverride(std::nullopt);
+      VisBuffer::setSwThresholdOverride(std::nullopt);
+      VisBuffer::setEnabledOverride(std::nullopt);
+      Displacement::setEnabled(false);
+      services.game.view = &view;
+      camera.setAngles({0.f, -90.f});
+      renderer.onWorldChanged();
+
+      std::cout << "GPU VisBuffer tile binning parity: pureLightMae=" << lightMae << " (max=" << lightMax
+                << ") pureHeavyMae=" << heavyMae << " (max=" << heavyMax
+                << ") mixedSwMae=" << mixedMae << " (max=" << mixedMax << ")\n";
+      require(lightMae <= 0.05 && heavyMae <= 0.05 && mixedMae <= 0.05,
+              "8x8 tile-binned vis_resolve must match fullscreen resolve within 0.05/255 MAE across pure-LIGHT, pure-HEAVY, and mixed HW+SW scenes");
+    }
   }
 
   // Also verify standalone GLB (no .clod) switches cleanly between 3D and impostor on GPU.
