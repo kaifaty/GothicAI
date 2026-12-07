@@ -528,6 +528,7 @@ void exportNpcs(const fs::path& out, StockContext& ctx) {
       std::vector<std::pair<std::string, uint32_t>> inventory;
 
       if(auto it = npcLib.npcs.find(symName); it != npcLib.npcs.end()) {
+        const std::string symUpper = upperAscii(symName);
         for(const auto& step : it->second.steps) {
           if(const auto* f = std::get_if<NpcDefinitions::Field>(&step)) {
             if(f->binding == "C_NPC.NAME" && f->value.kind == NpcDefinitions::Value::Kind::String && !f->value.text.empty())
@@ -554,22 +555,28 @@ void exportNpcs(const fs::path& out, StockContext& ctx) {
                 protections[kProt[f->index]] = f->value.integer;
               }
             } else if(const auto* call = std::get_if<NpcDefinitions::Call>(&step)) {
-            if(call->function == "EQUIPITEM" && call->args.size() >= 1 &&
-               call->args[0].kind == NpcDefinitions::Value::Kind::Symbol) {
-              const std::string itemCid = canonicalItemOf(ctx, call->args[0].text);
+            const bool isTargetSelf =
+                !call->args.empty() &&
+                (call->args[0].kind == NpcDefinitions::Value::Kind::Self ||
+                 (call->args[0].kind == NpcDefinitions::Value::Kind::Symbol &&
+                  upperAscii(call->args[0].text) == symUpper));
+            if(isTargetSelf && call->function == "EQUIPITEM" && call->args.size() >= 2 &&
+               call->args[1].kind == NpcDefinitions::Value::Kind::Symbol) {
+              const std::string itemCid = canonicalItemOf(ctx, call->args[1].text);
               if(ctx.exportedItems.contains(itemCid))
                 equipment.push_back(itemCid);
-              } else if(call->function == "CREATEINVITEM" && call->args.size() >= 1 &&
-                        call->args[0].kind == NpcDefinitions::Value::Kind::Symbol) {
-              const std::string itemCid = canonicalItemOf(ctx, call->args[0].text);
+              } else if(isTargetSelf && call->function == "CREATEINVITEM" && call->args.size() >= 2 &&
+                        call->args[1].kind == NpcDefinitions::Value::Kind::Symbol) {
+              const std::string itemCid = canonicalItemOf(ctx, call->args[1].text);
               if(ctx.exportedItems.contains(itemCid))
                 inventory.emplace_back(itemCid, 1u);
-              } else if(call->function == "CREATEINVITEMS" && call->args.size() >= 2 &&
-                        call->args[0].kind == NpcDefinitions::Value::Kind::Symbol &&
-                        call->args[1].kind == NpcDefinitions::Value::Kind::Int) {
-              const std::string itemCid = canonicalItemOf(ctx, call->args[0].text);
+              } else if(isTargetSelf && call->function == "CREATEINVITEMS" && call->args.size() >= 3 &&
+                        call->args[1].kind == NpcDefinitions::Value::Kind::Symbol &&
+                        call->args[2].kind == NpcDefinitions::Value::Kind::Int &&
+                        call->args[2].integer > 0) {
+              const std::string itemCid = canonicalItemOf(ctx, call->args[1].text);
               if(ctx.exportedItems.contains(itemCid))
-                inventory.emplace_back(itemCid, uint32_t(std::max(1, call->args[1].integer)));
+                inventory.emplace_back(itemCid, uint32_t(call->args[2].integer));
               }
             }
           }

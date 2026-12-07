@@ -1244,6 +1244,13 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
       "skeleton": "HUMANS.MDS",
       "guild": 1,
       "level": 5
+    },
+    {
+      "id": "patch_mod_a:any_scout",
+      "name": "AnyWorld Scout",
+      "skeleton": "HUMANS.MDS",
+      "guild": 1,
+      "level": 5
     }
   ]
 })");
@@ -1266,7 +1273,8 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
        << R"({"id":"patch_mod_a:spawn_custom_scout","world_id":"base_gothic:newworld","kind":"npc",)"
        << R"("archetype_id":"patch_mod_a:custom_scout","pos":[150.0,250.0,350.0],"yaw":90.0},)"
        << R"({"id":"patch_mod_a:spawn_wp_scout","world_id":"base_gothic:newworld","kind":"npc",)"
-       << R"("archetype_id":"patch_mod_a:wp_scout","waypoint":"START","yaw":223.0})"
+       << R"("archetype_id":"patch_mod_a:wp_scout","waypoint":"START","yaw":223.0},)"
+       << R"({"id":"patch_mod_a:spawn_any_scout","kind":"npc","archetype_id":"patch_mod_a:any_scout","pos":[200.0,250.0,400.0]})"
        << R"(]})";
     writeTextFile(modADir / "data" / "placements.json", pl.str());
   }
@@ -1287,6 +1295,7 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
        << R"({"domain":"npcs","target":"base_gothic:vlk_413_bosper","op":"merge","set":{"level":44,"attrs.str":111}},)"
        << R"({"domain":"npcs","target":"base_gothic:vlk_407_hakon","op":"merge","set":{"inventory":[{"item_id":"base_gothic:itfo_cheese","count":4}]}},)"
        << R"({"domain":"npcs","target":"base_gothic:mil_312_wulfgar","op":"merge","set":{"inventory":[]}},)"
+       << R"({"domain":"npcs","target":"base_gothic:bau_935_bronko","op":"array_add","field":"inventory","value":{"item_id":"base_gothic:itfo_cheese","count":2}},)"
        << R"({"domain":"npcs","target":"base_gothic:vlk_410_baltram","op":"disable"},)"
        << R"({"domain":"placements","target":"base_gothic:newworld_12","op":"merge","field":"yaw","value":137.0},)"
        << R"({"domain":"dialogs","target":"base_gothic:dia_matteo_exit","op":"merge","field":"title","value":"PATCHED_MATTEO_EXIT"},)"
@@ -1391,8 +1400,9 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
   const auto ringIdOpt   = reg.runtimeIdOfItem("base_gothic:itmi_silverring");
   const auto scoutRtOpt  = reg.runtimeIdOfNpc("patch_mod_a:custom_scout");
   const auto wpScoutOpt  = reg.runtimeIdOfNpc("patch_mod_a:wp_scout");
+  const auto anyScoutOpt = reg.runtimeIdOfNpc("patch_mod_a:any_scout");
   CHECK(swordIdOpt.has_value() && cheeseIdOpt.has_value() && teethIdOpt.has_value() && goldIdOpt.has_value() && ringIdOpt.has_value());
-  CHECK(scoutRtOpt.has_value() && *scoutRtOpt >= modkit::ContentRegistry::ModNpcIdBase && wpScoutOpt.has_value());
+  CHECK(scoutRtOpt.has_value() && *scoutRtOpt >= modkit::ContentRegistry::ModNpcIdBase && wpScoutOpt.has_value() && anyScoutOpt.has_value());
 
   // Codex P1 (4819989698) & P2 (4820353373, 4820353377): declarative mod NPC spawn, 1x inventory, and waypoint+yaw without pos
   {
@@ -1416,6 +1426,8 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
       CHECK(std::fabs(wpScout->rotation() - 223.0f) < 1.0f);
       CHECK((wpScout->position() - startWp->position()).quadLength() < 500.f * 500.f);
       }
+    // Codex P2 (4820997538): world-agnostic placement (world_id == "") spawns exact 1x
+    CHECK(world->findNpcByInstance(*anyScoutOpt, 0) != nullptr && world->findNpcByInstance(*anyScoutOpt, 1) == nullptr);
   }
   Item* heroSword = player->addItem(*swordIdOpt, 1u);
   CHECK(heroSword != nullptr);
@@ -1581,6 +1593,14 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
     if(wulfgar != nullptr) {
       CHECK(countInv(wulfgar, true) >= 1u && countInv(wulfgar, false) == 0u);
       }
+    // Codex P2 (4820997531): exported constructor equipment/inventory preserved on array_add
+    const auto* bronkoArch = reg.findNpc("base_gothic:bau_935_bronko");
+    CHECK(bronkoArch != nullptr && !bronkoArch->equipment.empty() && bronkoArch->inventory.size() >= 2u);
+    const auto bronkoIdOpt = reg.runtimeIdOfNpc("base_gothic:bau_935_bronko");
+    Npc* bronko = bronkoIdOpt ? world->findNpcByInstance(*bronkoIdOpt) : nullptr;
+    CHECK(bronko != nullptr);
+    if(bronko != nullptr)
+      CHECK(countInv(bronko, true) >= 1u && bronko->itemCount(*goldIdOpt) >= 35u && bronko->itemCount(*cheeseIdOpt) == 2u);
   }
 
   // Codex P2 (4820522649): trade live-symbol item_symbol grants (RI_PROTFIRE02) exported & granted

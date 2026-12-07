@@ -218,8 +218,12 @@ void GameScript::spawnModAddedPlacements(std::string_view startupTag) {
       defWorld = defWorld.substr(colon + 1);
     if(const size_t dot = defWorld.rfind('.'); dot != std::string_view::npos)
       defWorld = defWorld.substr(0, dot);
-    if(!defWorld.empty() && !eqIgnoreCase(defWorld, startupTag))
+    if(defWorld.empty()) {
+      if(eqIgnoreCase(startupTag, "global"))
+        continue;
+      } else if(!eqIgnoreCase(defWorld, startupTag)) {
       continue;
+      }
 
     if(def.kind == "npc") {
       const auto* npcArch = reg.findNpc(def.archetypeId);
