@@ -873,7 +873,32 @@ void testCodexReviewRegressions(const fs::path& tmpRoot) {
     CHECK(rev.patchConflicts().size() == 1u);
   }
 
-  std::cout << "PASS: Codex regressions (ID-less rules.json merge & parent/child damage conflict badge)\n";
+  // Codex P2 (4820353366): once:false in patches/*.json (batches[i].once, array_add, set)
+  {
+    ContentRegistry reg;
+    std::string err;
+    ItemRecord g{};
+    g.name = "Gold";
+    g.value = 1;
+    CHECK(reg.registerStockItem("base_gothic:itmi_gold", 10u, g, err));
+    CHECK(reg.loadDataJson("base_gothic", R"({
+      "trades": [{ "id": "base_gothic:tr_test", "trader_id": "base_gothic:npc_0",
+        "batches": [{ "id": "LATCH_0", "once": true, "grants": [{ "item_id": "base_gothic:itmi_gold", "amount": 1 }] }] }]
+    })", err));
+    std::vector<std::string> pw;
+    CHECK(reg.applyPatchesJson("p_once", R"({"patches":[
+      {"domain":"trades","target":"base_gothic:tr_test","op":"merge","field":"batches[0].once","value":false},
+      {"domain":"trades","target":"base_gothic:tr_test","op":"array_add","field":"batches","value":{"id":"b1","once":false,"grants":[{"item_id":"base_gothic:itmi_gold","amount":2}]}}
+    ]})", pw, err));
+    const auto* tr = reg.findTrade("base_gothic:tr_test");
+    CHECK(tr != nullptr && tr->batches.size() == 2u && !tr->batches[0].once && !tr->batches[1].once);
+    CHECK(reg.applyPatchesJson("p_once_set", R"({"patches":[
+      {"domain":"trades","target":"base_gothic:tr_test","op":"set","field":"batches","value":[{"id":"b2","once":false,"grants":[{"item_id":"base_gothic:itmi_gold","amount":3}]}]}
+    ]})", pw, err));
+    CHECK(tr->batches.size() == 1u && !tr->batches[0].once);
+  }
+
+  std::cout << "PASS: Codex regressions (ID-less rules.json, parent/child damage conflict, trade batch once:false)\n";
   }
 
 void testAdversarialBoundaryProbes() {
@@ -1197,7 +1222,16 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
       "skeleton": "HUMANS.MDS",
       "guild": 1,
       "level": 12,
-      "attrs": { "hp": 180, "hp_max": 180, "str": 40 }
+      "attrs": { "hp": 180, "hp_max": 180, "str": 40 },
+      "equipment": ["base_gothic:itmw_1h_sld_sword"],
+      "inventory": [{ "item_id": "base_gothic:itfo_cheese", "count": 3 }]
+    },
+    {
+      "id": "patch_mod_a:wp_scout",
+      "name": "Waypoint Scout",
+      "skeleton": "HUMANS.MDS",
+      "guild": 1,
+      "level": 5
     }
   ]
 })");
@@ -1218,7 +1252,9 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
        << R"("pos":[)" << chestAPos.x << "," << chestAPos.y << "," << chestAPos.z << R"(],"locked":false},)"
        << R"({"id":"patch_mod_a:newworld_mob_)" << chestBId << R"(","world_id":"base_gothic:newworld","kind":"mob","locked":false},)"
        << R"({"id":"patch_mod_a:spawn_custom_scout","world_id":"base_gothic:newworld","kind":"npc",)"
-       << R"("archetype_id":"patch_mod_a:custom_scout","pos":[150.0,250.0,350.0],"yaw":90.0})"
+       << R"("archetype_id":"patch_mod_a:custom_scout","pos":[150.0,250.0,350.0],"yaw":90.0},)"
+       << R"({"id":"patch_mod_a:spawn_wp_scout","world_id":"base_gothic:newworld","kind":"npc",)"
+       << R"("archetype_id":"patch_mod_a:wp_scout","waypoint":"START","yaw":223.0})"
        << R"(]})";
     writeTextFile(modADir / "data" / "placements.json", pl.str());
   }
@@ -1232,6 +1268,10 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
        << R"({"domain":"trades","target":")" << latchedTradeId << R"(","op":"array_add","field":"batches[)" << latchedBatchIdx << R"(].grants","value":{"item_id":"base_gothic:itmw_1h_sld_sword","amount":1}},)"
        << R"({"domain":"trades","target":")" << repeatableTradeId << R"(","op":"array_add","field":"batches[)" << repeatableBatchIdx << R"(].grants","value":{"item_id":"base_gothic:itmw_1h_sld_sword","amount":3}},)"
        << R"({"domain":"trophies","target":"base_gothic:trophy_taught_0_0","op":"merge","set":{"talent":"unconditional","grants[0].amount":5}},)"
+       << R"({"domain":"trophies","target":"base_gothic:trophy_rand_0_0_0","op":"merge","set":{"talent":"unconditional","grants":[{"item_id":"base_gothic:itmi_silverring","amount":1,"chance":1.0}]}},)"
+       << R"({"domain":"trophies","target":"base_gothic:trophy_rand_0_0_1","op":"merge","set":{"talent":"unconditional","grants":[{"item_id":"base_gothic:itmw_1h_sld_sword","amount":1,"chance":1.0}]}},)"
+       << R"({"domain":"npcs","target":"base_gothic:vlk_413_bosper","op":"merge","set":{"level":44,"attrs.str":111}},)"
+       << R"({"domain":"placements","target":"base_gothic:newworld_12","op":"merge","field":"yaw","value":137.0},)"
        << R"({"domain":"dialogs","target":"base_gothic:dia_matteo_exit","op":"merge","field":"title","value":"PATCHED_MATTEO_EXIT"},)"
        << R"({"domain":"ou","target":"base_gothic:svm_1_milgreetings","op":"merge","field":"text.default","value":"PATCHED_FOR_THE_KING_UTF8"},)"
        << R"({"domain":"svm","target":"base_gothic:svm.1.milgreetings","op":"merge","field":"text.default","value":"SVM_PATCHED_GREET"})"
@@ -1315,11 +1355,13 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
   const auto cheeseIdOpt = reg.runtimeIdOfItem("base_gothic:itfo_cheese");
   const auto teethIdOpt  = reg.runtimeIdOfItem("base_gothic:itat_teeth");
   const auto goldIdOpt   = reg.runtimeIdOfItem("base_gothic:itmi_gold");
+  const auto ringIdOpt   = reg.runtimeIdOfItem("base_gothic:itmi_silverring");
   const auto scoutRtOpt  = reg.runtimeIdOfNpc("patch_mod_a:custom_scout");
-  CHECK(swordIdOpt.has_value() && cheeseIdOpt.has_value() && teethIdOpt.has_value() && goldIdOpt.has_value());
-  CHECK(scoutRtOpt.has_value() && *scoutRtOpt >= modkit::ContentRegistry::ModNpcIdBase);
+  const auto wpScoutOpt  = reg.runtimeIdOfNpc("patch_mod_a:wp_scout");
+  CHECK(swordIdOpt.has_value() && cheeseIdOpt.has_value() && teethIdOpt.has_value() && goldIdOpt.has_value() && ringIdOpt.has_value());
+  CHECK(scoutRtOpt.has_value() && *scoutRtOpt >= modkit::ContentRegistry::ModNpcIdBase && wpScoutOpt.has_value());
 
-  // Codex P1 (4819989698): Declarative mod NPC (>= ModNpcIdBase) placement spawned cleanly in G2 NEWWORLD.ZEN
+  // Codex P1 (4819989698) & P2 (4820353373, 4820353377): declarative mod NPC spawn, 1x inventory, and waypoint+yaw without pos
   {
     Npc* scout = world->findNpcByInstance(*scoutRtOpt);
     CHECK(scout != nullptr);
@@ -1327,6 +1369,19 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
       CHECK(scout->displayName() == "Custom Scout");
       CHECK(scout->attribute(ATR_HITPOINTSMAX) == 180);
       CHECK(scout->attribute(ATR_STRENGTH) == 40);
+      CHECK(scout->itemCount(*swordIdOpt) == 1u && scout->itemCount(*cheeseIdOpt) == 3u);
+      }
+    modkit::RealWorldAdapter rwa(*world);
+    const modkit::EntityId txId = rwa.spawnNpc("patch_mod_a:custom_scout", modkit::Vec3f{180.f, 250.f, 350.f}, "");
+    Npc* txScout = world->findNpcByEntityId(txId);
+    CHECK(txScout != nullptr && txScout->itemCount(*swordIdOpt) == 1u && txScout->itemCount(*cheeseIdOpt) == 3u);
+
+    Npc* wpScout = world->findNpcByInstance(*wpScoutOpt);
+    const auto* startWp = world->findPoint("START");
+    CHECK(wpScout != nullptr && startWp != nullptr);
+    if(wpScout != nullptr && startWp != nullptr) {
+      CHECK(std::fabs(wpScout->rotation() - 223.0f) < 1.0f);
+      CHECK((wpScout->position() - startWp->position()).quadLength() < 500.f * 500.f);
       }
   }
   Item* heroSword = player->addItem(*swordIdOpt, 1u);
@@ -1347,6 +1402,11 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
   Npc* matteo = world->findNpcByInstance(*matteoIdOpt);
   CHECK(matteo != nullptr);
   if(matteo != nullptr) {
+    // Codex P2 (4820353377): stock placement yaw patch without pos override preserves active routine point
+    const auto* matteoTaWp = world->findPoint("NW_CITY_MATTEO");
+    CHECK(matteoTaWp != nullptr && std::fabs(matteo->rotation() - 137.0f) < 1.0f);
+    if(matteoTaWp != nullptr)
+      CHECK((matteo->position() - matteoTaWp->position()).quadLength() < 2000.f * 2000.f);
     const size_t beforeSwords = matteo->itemCount(*swordIdOpt);
     const auto resMat = vm->callStoryFunction("B_GIVETRADEINV_MATTEO", matteo, player, {matteo});
     CHECK(resMat.ok);
@@ -1448,6 +1508,10 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
   Npc* bosper = world->findNpcByInstance(*bosperIdOpt);
   CHECK(bosper != nullptr);
   if(bosper != nullptr) {
+    // Codex P2 (4820353351): stock NPC constructor patch (level/attrs.str) preserves stock guild/name/HP
+    CHECK(bosper->handle().level == 44);
+    CHECK(bosper->attribute(ATR_STRENGTH) == 111);
+    CHECK(!bosper->displayName().empty() && bosper->guild() == GIL_VLK && bosper->attribute(ATR_HITPOINTSMAX) > 0);
     bosper->setSimTier(NpcSimTier::Full);
     bosper->setProcessPolicy(NpcProcessPolicy::AiNormal);
     bosper->handle().aivar[49] = 0;
@@ -1459,7 +1523,7 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
     }
 
   // (3) Verify wolf death trophy patched & read back in giveDeathTrophies
-  // Also Codex P2 (4819989678): patched mod-added trophy is evaluated ONLY once (exact 7 gold, not doubled to 14)
+  // Also Codex P2 (4819989678 & 4820353360): patched mod-added trophy evaluated once; choice-group returns first match only
   Npc* wolf = world->addNpc("WOLF", "START");
   CHECK(wolf != nullptr);
   if(wolf != nullptr) {
@@ -1469,6 +1533,16 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
     world->tick(50);
     CHECK(wolf->itemCount(*teethIdOpt) >= beforeTeeth + 5u);
     CHECK(wolf->itemCount(*goldIdOpt) == beforeGold + 7u);
+    }
+  Npc* gobbo = world->addNpc("GOBBO_GREEN", "START");
+  CHECK(gobbo != nullptr);
+  if(gobbo != nullptr) {
+    const size_t beforeRing  = gobbo->itemCount(*ringIdOpt);
+    const size_t beforeSword = gobbo->itemCount(*swordIdOpt);
+    gobbo->changeAttribute(ATR_HITPOINTS, -gobbo->attribute(ATR_HITPOINTSMAX) - 10, false);
+    world->tick(50);
+    CHECK(gobbo->itemCount(*ringIdOpt) == beforeRing + 1u);
+    CHECK(gobbo->itemCount(*swordIdOpt) == beforeSword);
     }
 
   // (4) Verify starting chest placement (pos, yaw, locked, key_item, pick_lock_combo, loot, disabled) in Interactive

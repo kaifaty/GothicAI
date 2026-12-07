@@ -869,6 +869,7 @@ void GameSession::initScripts(bool firstTime) {
   LoadProbe::Startup::Scope placementProbe(LoadProbe::Startup::NpcPlacement);
   LoadProbe::Startup::Detail::Scope placement("placement_phase");
   wrld->resetPositionToTA();
+  vm->applyStartupPlacementOverrides(*wrld);
   placement.stop();
   vm->startupFloor().end();
   if(firstTime && LoadProbe::enabled())

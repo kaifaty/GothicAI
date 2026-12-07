@@ -354,12 +354,14 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
 
   patchedItemRuntimeIds.clear();
   disabledItemRuntimeIds.clear();
+  patchedNpcFields.clear();
   patchedTradeFns.clear();
   hasModAddedTrades = false;
   suppressedStockTrophies.clear();
   patchedTrophyIds.clear();
   hasModAddedTrophies = false;
   patchedPlacementIds.clear();
+  patchedPlacementYawIds.clear();
   removedPlacementIds.clear();
   hasModAddedPlacements = false;
 
@@ -371,6 +373,7 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
     std::string_view op;
     };
   std::unordered_map<std::string, std::vector<PatchedFieldOp>> patchedItemFields;
+  std::unordered_map<std::string, std::vector<std::pair<std::string, std::string>>> patchedNpcFieldsByTarget;
   std::unordered_set<std::string> patchedItemIds;
   std::unordered_set<std::string> removedItemIds;
   std::unordered_set<std::string> patchedTradeIds;
@@ -388,6 +391,9 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
         if(rec.op != "disable")
           patchedItemFields[rec.targetId].push_back(PatchedFieldOp{rec.field, rec.op});
         }
+      } else if(rec.domain == "npcs") {
+      if(rec.op != "remove" && rec.op != "disable")
+        patchedNpcFieldsByTarget[rec.targetId].emplace_back(rec.field, rec.op);
       } else if(rec.domain == "trades") {
       if(rec.op == "remove")
         removedTradeIds.insert(rec.targetId);
@@ -399,12 +405,22 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
       else
         patchedTrophyIdSet.insert(rec.targetId);
       } else if(rec.domain == "placements") {
-      if(rec.op == "remove")
+      if(rec.op == "remove") {
         removedPlacementIds.insert(rec.targetId);
-      else
+        } else {
         patchedPlacementIds.insert(rec.targetId);
+        if(rec.op != "disable" && rec.field == "yaw")
+          patchedPlacementYawIds.insert(rec.targetId);
+        }
       } else if(rec.domain == "rules") {
       rulesPatched = true;
+      }
+    }
+
+  for(auto& [targetId, fields] : patchedNpcFieldsByTarget) {
+    if(const auto* arch = registry.findNpc(targetId)) {
+      if(!arch->disabled && arch->runtimeId < modkit::ContentRegistry::ModNpcIdBase)
+        patchedNpcFields[arch->runtimeId] = std::move(fields);
       }
     }
 

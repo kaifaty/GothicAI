@@ -118,10 +118,10 @@ bool GameScript::shouldSpawnStockPlacement(std::string_view canonicalPlacementId
                                            const NativeWorldPlacement::Spawn& fallbackRow,
                                            NativeWorldPlacement::Spawn& outRow,
                                            std::optional<Tempest::Vec3>& outPos,
-                                           float& outYaw) {
+                                           std::optional<float>& outYaw) {
   outRow = fallbackRow;
   outPos.reset();
-  outYaw = 0.f;
+  outYaw.reset();
   if(canonicalPlacementId.empty())
     return true;
   if(removedPlacementIds.contains(std::string(canonicalPlacementId)))
@@ -164,10 +164,12 @@ bool GameScript::shouldSpawnStockPlacement(std::string_view canonicalPlacementId
     }
   if(!outRow.npc && disabledItemRuntimeIds.contains(outRow.instance))
     return false;
-  if(def->pos.has_value()) {
+  if(def->pos.has_value() &&
+     std::isfinite(def->pos->x) && std::isfinite(def->pos->y) && std::isfinite(def->pos->z))
     outPos = Tempest::Vec3{def->pos->x, def->pos->y, def->pos->z};
+  if(std::isfinite(def->yaw) &&
+     (def->yaw != 0.f || patchedPlacementYawIds.contains(std::string(canonicalPlacementId))))
     outYaw = def->yaw;
-    }
   return true;
   }
 
@@ -207,13 +209,28 @@ void GameScript::spawnModAddedPlacements(std::string_view startupTag) {
       if(def.pos.has_value()) {
         if(!std::isfinite(def.pos->x) || !std::isfinite(def.pos->y) || !std::isfinite(def.pos->z))
           continue;
-        if(Npc* spawned = world().addNpc(sym, Tempest::Vec3{def.pos->x, def.pos->y, def.pos->z})) {
-          if(std::isfinite(def.yaw) && def.yaw != 0.f)
+        const Tempest::Vec3 targetPos{def.pos->x, def.pos->y, def.pos->z};
+        if(Npc* spawned = world().addNpc(sym, targetPos)) {
+          std::optional<float> yawOpt;
+          if(std::isfinite(def.yaw) && def.yaw != 0.f) {
+            yawOpt = def.yaw;
             spawned->setDirection(def.yaw);
-          spawned->updateTransform();
+            spawned->updateTransform();
+            }
+          startupPlacementOverrides.push_back(StartupPlacementOverride{
+            spawned->entityId().raw, targetPos, yawOpt});
           }
         } else if(!def.waypoint.empty() && world().findPoint(def.waypoint, false) != nullptr) {
-        nativeWorldSpawn({uint32_t(sym), def.waypoint, true});
+        if(std::isfinite(def.yaw) && def.yaw != 0.f) {
+          if(Npc* spawned = world().addNpc(sym, def.waypoint)) {
+            spawned->setDirection(def.yaw);
+            spawned->updateTransform();
+            startupPlacementOverrides.push_back(StartupPlacementOverride{
+              spawned->entityId().raw, std::nullopt, def.yaw});
+            }
+          } else {
+          nativeWorldSpawn({uint32_t(sym), def.waypoint, true});
+          }
         }
       } else {
       const auto* itemArch = reg.findItem(def.archetypeId);
@@ -229,6 +246,22 @@ void GameScript::spawnModAddedPlacements(std::string_view startupTag) {
         }
       }
     }
+  }
+
+void GameScript::applyStartupPlacementOverrides(World& wrld) {
+  if(startupPlacementOverrides.empty())
+    return;
+  for(const auto& ov : startupPlacementOverrides) {
+    Npc* npc = wrld.findNpcByEntityId(modkit::EntityId{ov.entityRaw});
+    if(npc == nullptr)
+      continue;
+    if(ov.pos.has_value())
+      npc->setPosition(*ov.pos);
+    if(ov.yaw.has_value())
+      npc->setDirection(*ov.yaw);
+    npc->updateTransform();
+    }
+  startupPlacementOverrides.clear();
   }
 
 void GameScript::invokeWorldTrigger(std::string_view name) {
@@ -269,18 +302,28 @@ void GameScript::runStartup(std::string_view name) {
     for(size_t i = 0; i < nativeWorldPlacement.dragonIsland.size(); ++i) {
       NativeWorldPlacement::Spawn adjusted;
       std::optional<Tempest::Vec3> overridePos;
-      float overrideYaw = 0.f;
+      std::optional<float> overrideYaw;
       if(shouldSpawnStockPlacement("base_gothic:dragonisland_" + std::to_string(i),
                                    nativeWorldPlacement.dragonIsland[i], adjusted, overridePos, overrideYaw)) {
         if(overridePos.has_value()) {
           if(adjusted.npc) {
             if(Npc* spawned = world().addNpc(adjusted.instance, *overridePos)) {
-              if(overrideYaw != 0.f)
-                spawned->setDirection(overrideYaw);
-              spawned->updateTransform();
+              if(overrideYaw.has_value()) {
+                spawned->setDirection(*overrideYaw);
+                spawned->updateTransform();
+                }
+              startupPlacementOverrides.push_back(StartupPlacementOverride{
+                spawned->entityId().raw, *overridePos, overrideYaw});
               }
             } else {
             world().addItem(adjusted.instance, *overridePos);
+            }
+          } else if(adjusted.npc && overrideYaw.has_value()) {
+          if(Npc* spawned = world().addNpc(adjusted.instance, adjusted.point)) {
+            spawned->setDirection(*overrideYaw);
+            spawned->updateTransform();
+            startupPlacementOverrides.push_back(StartupPlacementOverride{
+              spawned->entityId().raw, std::nullopt, overrideYaw});
             }
           } else {
           nativeWorldSpawn(adjusted);
@@ -323,17 +366,27 @@ void GameScript::runStartup(std::string_view name) {
         ++spawnIdx;
         Spawn adjusted;
         std::optional<Tempest::Vec3> overridePos;
-        float overrideYaw = 0.f;
+        std::optional<float> overrideYaw;
         if(shouldSpawnStockPlacement(cid, value, adjusted, overridePos, overrideYaw)) {
           if(overridePos.has_value()) {
             if(adjusted.npc) {
               if(Npc* spawned = world().addNpc(adjusted.instance, *overridePos)) {
-                if(overrideYaw != 0.f)
-                  spawned->setDirection(overrideYaw);
-                spawned->updateTransform();
+                if(overrideYaw.has_value()) {
+                  spawned->setDirection(*overrideYaw);
+                  spawned->updateTransform();
+                  }
+                startupPlacementOverrides.push_back(StartupPlacementOverride{
+                  spawned->entityId().raw, *overridePos, overrideYaw});
                 }
               } else {
               world().addItem(adjusted.instance, *overridePos);
+              }
+            } else if(adjusted.npc && overrideYaw.has_value()) {
+            if(Npc* spawned = world().addNpc(adjusted.instance, adjusted.point)) {
+              spawned->setDirection(*overrideYaw);
+              spawned->updateTransform();
+              startupPlacementOverrides.push_back(StartupPlacementOverride{
+                spawned->entityId().raw, std::nullopt, overrideYaw});
               }
             } else {
             nativeWorldSpawn(adjusted);

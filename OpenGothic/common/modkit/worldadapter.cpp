@@ -389,8 +389,9 @@ EntityId RealWorldAdapter::spawnNpc(std::string_view archetypeId, std::optional<
   if(spawned == nullptr)
     return EntityId{};
 
-  // Populate declarative equipment & inventory for SDK v2.0 NPC archetypes.
-  if(npcArch != nullptr) {
+  // GameScript::initializeInstanceNpc and ModGameRules::initializeInstanceNpc already
+  // populate equipment & inventory for SDK v2.0 NPCs (>= ModNpcIdBase) during World::addNpc.
+  if(npcArch != nullptr && !wrld.hasScript() && sym < ContentRegistry::ModNpcIdBase) {
     for(const auto& itemId : npcArch->equipment) {
       if(const auto* itemArch = wrld.contentRegistry().findItem(itemId); itemArch != nullptr && !itemArch->disabled) {
         if(auto* it = spawned->addItem(itemArch->runtimeId, 1))

@@ -61,6 +61,69 @@ int32_t fixedTalentLearnCost(int32_t talent, int32_t skill) {
     }
   }
 
+void applyModNpcVisual(Npc& actor, const modkit::NpcArchetypeDef& arch) {
+  const std::string& visSource = !arch.model.empty() ? arch.model : arch.skeleton;
+  if(visSource.empty())
+    return;
+  std::string vis = visSource;
+  std::string ext;
+  if(vis.size() > 4) {
+    ext = vis.substr(vis.size() - 4);
+    for(auto& c : ext)
+      c = char(std::tolower(static_cast<unsigned char>(c)));
+    }
+  if(ext == ".glb") {
+    for(auto& c : vis)
+      c = char(std::toupper(static_cast<unsigned char>(c)));
+    if(Resources::isSkinnedGltfVisual(vis)) {
+      actor.setVisual(vis);
+      actor.setVisualBody(0, 0, 0, 0, vis, "");
+      actor.setAnim(Npc::Anim::Idle);
+      } else {
+      vis = vis.substr(0, vis.size() - 4) + ".3DS";
+      actor.setVisualBody(0, 0, 0, 0, vis, "");
+      }
+    } else if(ext == ".3ds" || ext == ".mrm") {
+    actor.setVisualBody(0, 0, 0, 0, vis, "");
+    } else {
+    actor.setVisual(vis);
+    }
+  }
+
+void applyNpcAttrKey(NpcRecord& rec, std::string_view key, int32_t value) noexcept {
+  if(key == "hp" || key == "hitpoints")
+    rec.attribute[ATR_HITPOINTS] = value;
+  else if(key == "hp_max" || key == "hitpoints_max")
+    rec.attribute[ATR_HITPOINTSMAX] = value;
+  else if(key == "mana")
+    rec.attribute[ATR_MANA] = value;
+  else if(key == "mana_max")
+    rec.attribute[ATR_MANAMAX] = value;
+  else if(key == "str" || key == "strength")
+    rec.attribute[ATR_STRENGTH] = value;
+  else if(key == "dex" || key == "dexterity")
+    rec.attribute[ATR_DEXTERITY] = value;
+  else if(key == "regen_hp" || key == "regenerate_hp")
+    rec.attribute[ATR_REGENERATEHP] = value;
+  else if(key == "regen_mana" || key == "regenerate_mana")
+    rec.attribute[ATR_REGENERATEMANA] = value;
+  }
+
+void applyNpcProtKey(NpcRecord& rec, std::string_view key, int32_t value) noexcept {
+  if(key == "edge")
+    rec.protection[PROT_EDGE] = value;
+  else if(key == "blunt")
+    rec.protection[PROT_BLUNT] = value;
+  else if(key == "point")
+    rec.protection[PROT_POINT] = value;
+  else if(key == "fire")
+    rec.protection[PROT_FIRE] = value;
+  else if(key == "magic")
+    rec.protection[PROT_MAGIC] = value;
+  else if(key == "fall")
+    rec.protection[PROT_FALL] = value;
+  }
+
 } // namespace
 
 auto GameScript::createNpc(Npc& owner, size_t instance, std::string_view waypoint, uint32_t& kind) -> std::shared_ptr<NpcRecord> {
@@ -132,32 +195,7 @@ void GameScript::initializeInstanceNpc(const std::shared_ptr<NpcInstance>& npc, 
 
     if(npc->user_ptr != nullptr) {
       if(Npc* actor = findNpc(npc)) {
-        const std::string& visSource = !arch->model.empty() ? arch->model : arch->skeleton;
-        if(!visSource.empty()) {
-          std::string vis = visSource;
-          std::string ext;
-          if(vis.size() > 4) {
-            ext = vis.substr(vis.size() - 4);
-            for(auto& c : ext)
-              c = char(std::tolower(static_cast<unsigned char>(c)));
-            }
-          if(ext == ".glb") {
-            for(auto& c : vis)
-              c = char(std::toupper(static_cast<unsigned char>(c)));
-            if(Resources::isSkinnedGltfVisual(vis)) {
-              actor->setVisual(vis);
-              actor->setVisualBody(0, 0, 0, 0, vis, "");
-              actor->setAnim(Npc::Anim::Idle);
-              } else {
-              vis = vis.substr(0, vis.size() - 4) + ".3DS";
-              actor->setVisualBody(0, 0, 0, 0, vis, "");
-              }
-            } else if(ext == ".3ds" || ext == ".mrm") {
-            actor->setVisualBody(0, 0, 0, 0, vis, "");
-            } else {
-            actor->setVisual(vis);
-            }
-          }
+        applyModNpcVisual(*actor, *arch);
 
         auto resolveItemRtId = [&](std::string_view itemId) -> std::optional<uint32_t> {
           if(auto rtId = owner.contentRegistry().runtimeIdOfItem(itemId))
@@ -202,6 +240,86 @@ void GameScript::initializeInstanceNpc(const std::shared_ptr<NpcInstance>& npc, 
   auto& ctorSlot = *ownedInstance(*model);
   RestoreObject constructor{ctorSlot, std::exchange(ctorSlot, std::static_pointer_cast<NpcInstance>(npc))};
   initializeNpcDefinition(npc,*model);
+
+  if(!patchedNpcFields.empty()) {
+    auto pIt = patchedNpcFields.find(id);
+    if(pIt == patchedNpcFields.end() && *model != id)
+      pIt = patchedNpcFields.find(*model);
+    if(pIt != patchedNpcFields.end()) {
+      if(const auto* arch = owner.contentRegistry().findNpcByRuntimeId(pIt->first)) {
+        bool applyVisual = false;
+        bool applyEquip  = false;
+        bool applyInv    = false;
+        for(const auto& [field, op] : pIt->second) {
+          if(field == "name")
+            npc->name[0] = arch->name;
+          else if(field == "guild")
+            npc->guild = int32_t(std::min<uint32_t>(arch->guild, GuildRecord::count - 1));
+          else if(field == "level")
+            npc->level = arch->level;
+          else if(field == "fight_tactic")
+            npc->fight_tactic = arch->fightTactic;
+          else if(field == "is_boss")
+            npc->type = arch->isBoss ? NpcType::G2_MAIN : NpcType::G2_AMBIENT;
+          else if(field == "attrs") {
+            for(const auto& [ak, av] : arch->attrs)
+              applyNpcAttrKey(*npc, ak, av);
+            } else if(field.starts_with("attrs.")) {
+            const std::string ak = field.substr(6);
+            if(auto aIt = arch->attrs.find(ak); aIt != arch->attrs.end())
+              applyNpcAttrKey(*npc, ak, aIt->second);
+            } else if(field == "protections") {
+            if(op == "set")
+              std::fill(std::begin(npc->protection), std::end(npc->protection), 0);
+            for(const auto& [pk, pv] : arch->protections)
+              applyNpcProtKey(*npc, pk, pv);
+            } else if(field.starts_with("protections.")) {
+            const std::string pk = field.substr(12);
+            auto prIt = arch->protections.find(pk);
+            applyNpcProtKey(*npc, pk, prIt != arch->protections.end() ? prIt->second : 0);
+            } else if(field == "model" || field == "glb" || field == "skeleton") {
+            applyVisual = true;
+            } else if(field == "equipment" || field.starts_with("equipment.") || field.starts_with("equipment[")) {
+            applyEquip = true;
+            } else if(field == "inventory" || field.starts_with("inventory.") || field.starts_with("inventory[")) {
+            applyInv = true;
+            }
+          }
+        if((applyVisual || applyEquip || applyInv) && npc->user_ptr != nullptr) {
+          if(Npc* actor = findNpc(npc)) {
+            if(applyVisual)
+              applyModNpcVisual(*actor, *arch);
+            auto resolveItemRtId = [&](std::string_view itemId) -> std::optional<uint32_t> {
+              if(auto rtId = owner.contentRegistry().runtimeIdOfItem(itemId))
+                return rtId;
+              const size_t idx = findSymbolIndex(itemId);
+              if(idx != size_t(-1) && idx <= UINT32_MAX)
+                return uint32_t(idx);
+              return std::nullopt;
+              };
+            if(applyEquip) {
+              for(const auto& itemId : arch->equipment) {
+                if(auto rtId = resolveItemRtId(itemId)) {
+                  if(actor->itemCount(*rtId) == 0)
+                    actor->addItem(*rtId, 1);
+                  actor->useItem(*rtId, Item::NSLOT, true);
+                  }
+                }
+              }
+            if(applyInv) {
+              for(const auto& entry : arch->inventory) {
+                if(entry.count == 0)
+                  continue;
+                if(auto rtId = resolveItemRtId(entry.itemId))
+                  actor->addItem(*rtId, entry.count);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
   if(npc->daily_routine!=0) {
     const auto routine = routineDefinitions.routines.find(uint32_t(npc->daily_routine));
     if(routine==routineDefinitions.routines.end())

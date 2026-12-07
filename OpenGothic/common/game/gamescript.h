@@ -78,6 +78,7 @@ class GameScript final : public GameRules {
     void                      setPartyMember(Npc& npc, bool active);
     bool                      markNpcInfoKnown(const Npc& npc, std::string_view name);
     void                      endDirectorDialog(Npc& npc);
+    void                      applyStartupPlacementOverrides(World& wrld);
 
     std::string_view symbolName(size_t id) override;
     ScriptFn         findFunction(std::string_view name) override;
@@ -929,12 +930,13 @@ class GameScript final : public GameRules {
                                    const NativeWorldPlacement::Spawn& fallbackRow,
                                    NativeWorldPlacement::Spawn& outRow,
                                    std::optional<Tempest::Vec3>& outPos,
-                                   float& outYaw);
+                                   std::optional<float>& outYaw);
 
     GameSession&                                                owner;
     std::unordered_set<uint32_t>                                patchedItemRuntimeIds;
     std::unordered_map<uint32_t, ItemRecord>                    baselineStockItems;
     std::unordered_set<uint32_t>                                disabledItemRuntimeIds;
+    std::unordered_map<uint32_t, std::vector<std::pair<std::string, std::string>>> patchedNpcFields;
     std::unordered_set<uint32_t>                                disabledDialogInfoIds;
     std::unordered_map<std::string, std::string>                patchedOuKeys;
     std::unordered_set<std::string>                             removedOuKeys;
@@ -946,8 +948,15 @@ class GameScript final : public GameRules {
     std::vector<std::string>                                    patchedTrophyIds;
     bool                                                        hasModAddedTrophies = false;
     std::unordered_set<std::string>                             patchedPlacementIds;
+    std::unordered_set<std::string>                             patchedPlacementYawIds;
     std::unordered_set<std::string>                             removedPlacementIds;
     bool                                                        hasModAddedPlacements = false;
+    struct StartupPlacementOverride {
+      uint64_t                     entityRaw = 0;
+      std::optional<Tempest::Vec3> pos;
+      std::optional<float>         yaw;
+      };
+    std::vector<StartupPlacementOverride>                       startupPlacementOverrides;
     ItemDefinitionRuntime::Definitions                          itemDefinitions;
     RoutineDefinitionRuntime::Definitions                       routineDefinitions;
     NpcDefinitionRuntime::Definitions                           npcDefinitions;
