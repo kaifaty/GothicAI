@@ -1,4 +1,5 @@
 #include "clusterpagepool.h"
+#include "displacement.h"
 
 #include <Tempest/Device>
 #include <Tempest/Log>
@@ -283,13 +284,15 @@ void ClusterPagePool::ensureVisBufferQueues() {
     // [0..3]   VkDrawIndirectCommand {192, hwCount, 0, 0}
     // [4..7]   VkDrawMeshTasksIndirectCommandEXT {hwCount, 1, 1, overflowCount}
     // [8..10]  VkDispatchIndirectCommand {swGroupsX, 1, 1}
-    // [11]     swCount, [12] visTotalCount, [13] disocCount, [14..15] reserved
+    // [11]     swCount, [12] visTotalCount, [13] disocCount, [14] dispClusterCount, [15] reserved
     // [16..18] VkDispatchIndirectCommand {disocGroupsX, 1, 1}, [19] reserved
-    const uint32_t initVis[20] = {
+    // [20..22] VkDispatchIndirectCommand {dispClusterGroupsX, 1, 1}, [23] reserved
+    const uint32_t initVis[24] = {
       192u, 0u, 0u, 0u,
       0u,   1u, 1u, 0u,
       0u,   1u, 1u, 0u,
       0u,   0u, 0u, 0u,
+      0u,   1u, 1u, 0u,
       0u,   1u, 1u, 0u,
       };
     visDrawIndirectZeroGpu_  = device.ssbo(initVis, sizeof(initVis));
@@ -305,7 +308,7 @@ void ClusterPagePool::ensureVisBufferQueues() {
       }
     visPayloadCap_     = cap;
     visPayloadGpu_     = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 16u);
-    visIndexListsGpu_  = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 2u * sizeof(uint32_t));
+    visIndexListsGpu_  = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 3u * sizeof(uint32_t));
     visDisoccludedGpu_ = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 16u);
     }
   }
@@ -1024,6 +1027,7 @@ void ClusterPagePool::cullView(const void* ownerTag,
 
   const bool routeVis   = visBufferActive && (viewId == SceneGlobals::V_Main) && !skipVisEligible;
   const bool routeSw    = routeVis && (visSwThresholdPx > 0.f);
+  const bool routeDisp  = routeVis && Displacement::enabled() && Shaders::options().doMaterialMaps;
   const bool usePrevHiZ = routeVis && withHiZ && (hiZ != nullptr) && (prevHiZ != nullptr);
   ensureDummyBuffers();
   if(routeVis) {
@@ -1032,7 +1036,7 @@ void ClusterPagePool::cullView(const void* ownerTag,
     cmd.setBinding(0, visDrawIndirectGpu_);
     cmd.setBinding(1, visDrawIndirectZeroGpu_);
     cmd.setPipeline(Shaders::inst().copyBuf);
-    cmd.dispatchThreads(20u);
+    cmd.dispatchThreads(24u);
     visQueueReady_ = true;
     }
   const auto& visIndBuf   = routeVis ? visDrawIndirectGpu_ : dummySsbo_;
@@ -1050,7 +1054,8 @@ void ClusterPagePool::cullView(const void* ownerTag,
                          (routeSw ? 128u : 0u) |
                          (skipVisEligible ? 256u : 0u) |
                          (visOnly ? 512u : 0u) |
-                         (usePrevHiZ ? 1024u : 0u);
+                         (usePrevHiZ ? 1024u : 0u) |
+                         (routeDisp ? 2048u : 0u);
   const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
 
   if(useBvh) {
@@ -1277,10 +1282,11 @@ void ClusterPagePool::retestVisDisoccluded(Encoder<CommandBuffer>& cmd,
   cmd.setBinding(0, visDrawIndirectPass2Gpu_);
   cmd.setBinding(1, visDrawIndirectZeroGpu_);
   cmd.setPipeline(Shaders::inst().copyBuf);
-  cmd.dispatchThreads(20u);
+  cmd.dispatchThreads(24u);
 
   const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
-  const bool routeSw = (visSwThresholdPx > 0.f);
+  const bool routeSw   = (visSwThresholdPx > 0.f);
+  const bool routeDisp = Displacement::enabled() && Shaders::options().doMaterialMaps;
   struct RetestPush {
     uint32_t instCount;
     float    znear;
@@ -1302,7 +1308,7 @@ void ClusterPagePool::retestVisDisoccluded(Encoder<CommandBuffer>& cmd,
       0.f,
       0.f,
       0.f,
-      routeSw ? 128u : 0u,
+      (routeSw ? 128u : 0u) | (routeDisp ? 2048u : 0u),
       0u,
       0u,
       Vec4(),

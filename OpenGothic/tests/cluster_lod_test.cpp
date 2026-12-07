@@ -2019,6 +2019,111 @@ void checkDisplacementSmoothNormalsAndBounds() {
     require(matchedSeamVerts == 2u, "both shared cross-chunk seam vertices must be matched");
   }
 
+  // 5. Step 3.2 watertight micro-tessellation contract: exact integer proof across ALL 512 (e01,e12,e20) in [1..8]^3.
+  {
+    require(std::abs(Displacement::targetPx() - Displacement::DefaultTargetPx) < 1e-6f,
+            "default displacement targetPx must match 1.75 px");
+    Displacement::setTargetPx(2.0f);
+    require(std::abs(Displacement::targetPx() - 2.0f) < 1e-6f, "displacement targetPx override must apply");
+    Displacement::setTargetPx(0.1f);
+    require(std::abs(Displacement::targetPx() - Displacement::MinTargetPx) < 1e-6f, "targetPx must clamp low");
+    Displacement::setTargetPx(std::nullopt);
+
+    // Common denominator LCM(1..8) = 840 -> exact integer barycentric coordinates (u, v) in [0..840].
+    constexpr int64_t Den = 840;
+    struct BaryI {
+      int64_t u, v;
+      bool operator<(const BaryI& o) const { return (u != o.u) ? (u < o.u) : (v < o.v); }
+      bool operator==(const BaryI& o) const = default;
+      };
+    auto evalBary = [](uint32_t i, uint32_t j, uint32_t n, uint32_t e01, uint32_t e12, uint32_t e20) -> BaryI {
+      if(j == 0u) {
+        if(i == 0u) return {0, 0};
+        if(i == n)  return {Den, 0};
+        const int64_t k = int64_t(Displacement::Tess::snapEdgeUp(i, e01, n));
+        return {(k * Den) / int64_t(e01), 0};
+        }
+      if(i == 0u) {
+        if(j == n) return {0, Den};
+        const int64_t k = int64_t(Displacement::Tess::snapEdgeDown(j, e20, n));
+        return {0, (k * Den) / int64_t(e20)};
+        }
+      if(i + j == n) {
+        const int64_t k = int64_t(Displacement::Tess::snapEdgeUp(j, e12, n));
+        const int64_t t = (k * Den) / int64_t(e12);
+        return {Den - t, t};
+        }
+      return {(int64_t(i) * Den) / int64_t(n), (int64_t(j) * Den) / int64_t(n)};
+      };
+
+    uint32_t maxVerts = 0u, maxTris = 0u;
+    for(uint32_t n = 1u; n <= 8u; ++n) {
+      const uint32_t vc = Displacement::Tess::vertCount(n);
+      require(vc <= 45u, "micro-tessellation vertex count must fit 64-lane workgroup (<= 45)");
+      maxVerts = std::max(maxVerts, vc);
+      for(uint32_t v = 0u; v < vc; ++v) {
+        const auto g = Displacement::Tess::vertToGrid(v, n);
+        require(g.j <= n && g.i <= n - g.j && Displacement::Tess::rowStart(g.j, n) + g.i == v,
+                "vertToGrid bijection must invert rowStart exactly");
+        }
+      }
+
+    for(uint32_t e01 = 1u; e01 <= 8u; ++e01) {
+      for(uint32_t e12 = 1u; e12 <= 8u; ++e12) {
+        for(uint32_t e20 = 1u; e20 <= 8u; ++e20) {
+          const uint32_t n  = std::max({e01, e12, e20});
+          const uint32_t mc = Displacement::Tess::microTriCount(n);
+          require(mc <= 64u, "micro-triangle count must fit 6-bit VisBuffer microId (<= 64)");
+          maxTris = std::max(maxTris, mc);
+
+          std::map<std::pair<BaryI, BaryI>, int> dirEdges;
+          int64_t sumDet = 0;
+          for(uint32_t t = 0u; t < mc; ++t) {
+            const auto mt = Displacement::Tess::microTriVerts(t, n);
+            const auto ga = Displacement::Tess::vertToGrid(mt.a, n);
+            const auto gb = Displacement::Tess::vertToGrid(mt.b, n);
+            const auto gc = Displacement::Tess::vertToGrid(mt.c, n);
+            const auto pa = evalBary(ga.i, ga.j, n, e01, e12, e20);
+            const auto pb = evalBary(gb.i, gb.j, n, e01, e12, e20);
+            const auto pc = evalBary(gc.i, gc.j, n, e01, e12, e20);
+            const int64_t det = (pb.u - pa.u) * (pc.v - pa.v) - (pb.v - pa.v) * (pc.u - pa.u);
+            require(det >= 0, "watertight micro-tessellation must never produce inverted/flipped micro-triangles");
+            if(det == 0)
+              continue;
+            sumDet += det;
+            ++dirEdges[{pa, pb}];
+            ++dirEdges[{pb, pc}];
+            ++dirEdges[{pc, pa}];
+            }
+          require(sumDet == Den * Den, "non-degenerate micro-triangles must partition exact unit triangle area");
+
+          std::map<std::pair<BaryI, BaryI>, int> expectedBoundary;
+          for(uint32_t k = 0u; k < e01; ++k)
+            expectedBoundary[{{(int64_t(k) * Den) / int64_t(e01), 0}, {(int64_t(k + 1u) * Den) / int64_t(e01), 0}}] = 1;
+          for(uint32_t k = 0u; k < e12; ++k) {
+            const int64_t t0 = (int64_t(k) * Den) / int64_t(e12);
+            const int64_t t1 = (int64_t(k + 1u) * Den) / int64_t(e12);
+            expectedBoundary[{{Den - t0, t0}, {Den - t1, t1}}] = 1;
+            }
+          for(uint32_t k = 0u; k < e20; ++k)
+            expectedBoundary[{{0, (int64_t(e20 - k) * Den) / int64_t(e20)}, {0, (int64_t(e20 - k - 1u) * Den) / int64_t(e20)}}] = 1;
+
+          std::map<std::pair<BaryI, BaryI>, int> unmatched;
+          for(const auto& [edge, cnt] : dirEdges) {
+            require(cnt == 1, "no duplicate directed micro-edges allowed");
+            const auto rev = dirEdges.find({edge.second, edge.first});
+            if(rev == dirEdges.end() || rev->second == 0)
+              unmatched[edge] = 1;
+            }
+          require(unmatched == expectedBoundary,
+                  "boundary micro-edges must match exact e01/e12/e20 segments with 0 T-junctions");
+          }
+        }
+      }
+    std::cout << "displacement-microtess-table: OK (512/512 tuples watertight, maxVerts=" << maxVerts
+              << ", maxMicroTris=" << maxTris << ")\n";
+  }
+
   std::cout << "displacement-smooth-normals: OK (smoothClusters=" << smoothFlagClusters
             << ", zeroOverheadClusters=" << zeroOverheadClusters
             << ", corners=" << cornersChecked

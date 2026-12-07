@@ -1321,7 +1321,7 @@ void Renderer::drawGBuffer(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& 
                             DrawCommands::HistoryDraw history, Attachment* winners) {
   if(visBuffer.activeThisFrame() && !visBuffer.rasterizedEarlyThisFrame()) {
     visBuffer.rasterizeHw(cmd, view.sceneGlobals(), zbuffer,
-                          view.visualObjects().instanceSsbo(), view.drawBuckets().ssbo(),
+                          view.visualObjects().instanceSsbo(), view.drawBuckets(),
                           ClusterPagePool::inst());
     }
   cmd.setDebugMarker("GBuffer");

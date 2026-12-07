@@ -133,6 +133,176 @@ void writeDxt5Dds(const std::filesystem::path& path, uint32_t width, uint32_t he
   require(bool(out), "unable to write DDS " + path.string());
   }
 
+// Patterned DXT5 ORM DDS with high-contrast cobblestone height in alpha (4x4 blocks: 255 ridges, 20 grout)
+// and full mip chain so trilinear height sampling + mip selection are exercised on real GPU hardware.
+void writePatternedHeightOrmDds(const std::filesystem::path& path, uint32_t size) {
+  std::filesystem::create_directories(path.parent_path());
+  uint32_t mipCount = 1u;
+  for(uint32_t s = size; s > 1u; s >>= 1u)
+    ++mipCount;
+
+  auto makeBlock = [](uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    std::array<uint8_t, 16> blk {};
+    blk[0] = a;
+    blk[1] = a;
+    const uint16_t c565 = uint16_t(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+    blk[8] = uint8_t(c565 & 0xFFu);
+    blk[9] = uint8_t(c565 >> 8u);
+    blk[10] = blk[8];
+    blk[11] = blk[9];
+    return blk;
+    };
+
+  size_t payloadBytes = 0;
+  uint32_t mw = size, mh = size;
+  for(uint32_t m = 0; m < mipCount; ++m) {
+    payloadBytes += size_t((mw + 3u) / 4u) * size_t((mh + 3u) / 4u) * 16u;
+    mw = std::max(1u, mw / 2u);
+    mh = std::max(1u, mh / 2u);
+    }
+
+  std::vector<uint8_t> bytes(128 + payloadBytes, 0);
+  auto putWord = [&](size_t at, uint32_t v) {
+    for(size_t i = 0; i < 4; ++i)
+      bytes[at * 4 + i] = uint8_t(v >> (i * 8));
+    };
+  putWord(0,  0x20534444u);
+  putWord(1,  124u);
+  putWord(2,  0xA1007u);
+  putWord(3,  size);
+  putWord(4,  size);
+  putWord(5,  ((size + 3u) / 4u) * ((size + 3u) / 4u) * 16u);
+  putWord(7,  mipCount);
+  putWord(19, 32u);
+  putWord(20, 4u);
+  putWord(21, 0x35545844u);
+  putWord(27, 0x401008u);
+
+  size_t off = 128;
+  mw = size;
+  mh = size;
+  for(uint32_t m = 0; m < mipCount; ++m) {
+    const uint32_t bxCount = (mw + 3u) / 4u;
+    const uint32_t byCount = (mh + 3u) / 4u;
+    for(uint32_t by = 0; by < byCount; ++by) {
+      for(uint32_t bx = 0; bx < bxCount; ++bx) {
+        const float u = (float(bx) + 0.5f) / float(bxCount);
+        const float v = (float(by) + 0.5f) / float(byCount);
+        const float wave = 0.5f + 0.5f * std::sin(u * 4.f * 3.14159265f) * std::sin(v * 4.f * 3.14159265f);
+        const float hNorm = (m >= mipCount - 2u) ? 0.65f : std::clamp(0.15f + 0.85f * wave, 0.f, 1.f);
+        const uint8_t hByte = uint8_t(std::lround(hNorm * 255.f));
+        const auto blk = makeBlock(245, 195, 0, hByte);
+        std::memcpy(bytes.data() + off, blk.data(), 16);
+        off += 16;
+        }
+      }
+    mw = std::max(1u, mw / 2u);
+    mh = std::max(1u, mh / 2u);
+    }
+
+  std::ofstream out(path, std::ios::binary);
+  out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+  require(bool(out), "unable to write patterned DDS " + path.string());
+  }
+
+// Builds a hard-edge 90-degree subdivided stone cube GLB (6 faces x side x side) in metres
+// so ClusterPages encodes ClusterFlagSmoothNormal on edges/corners for Step 3.2 GPU crack testing.
+void writeHardCubeGlb(const std::filesystem::path& path, std::string_view matName, uint16_t gridN) {
+  std::filesystem::create_directories(path.parent_path());
+  struct Face { float o[3], u[3], v[3], n[3]; };
+  constexpr float H = 0.65f; // 1.3 m cube centered at (0, 1.0, 0) m -> (0, 100, 0) cm
+  const std::array<Face, 6> faces = {{
+    {{-H, 1.f - H,  H}, { 2*H, 0, 0}, {0,  2*H, 0}, { 0,  0,  1}},
+    {{ H, 1.f - H, -H}, {-2*H, 0, 0}, {0,  2*H, 0}, { 0,  0, -1}},
+    {{ H, 1.f - H,  H}, {0, 0, -2*H}, {0,  2*H, 0}, { 1,  0,  0}},
+    {{-H, 1.f - H, -H}, {0, 0,  2*H}, {0,  2*H, 0}, {-1,  0,  0}},
+    {{-H, 1.f + H,  H}, { 2*H, 0, 0}, {0, 0, -2*H}, { 0,  1,  0}},
+    {{-H, 1.f - H, -H}, { 2*H, 0, 0}, {0, 0,  2*H}, { 0, -1,  0}},
+    }};
+
+  std::vector<float> pos, nrm, uv;
+  std::vector<uint16_t> idx;
+  for(const auto& f : faces) {
+    const uint16_t base = uint16_t(pos.size() / 3u);
+    for(uint16_t y = 0; y <= gridN; ++y) {
+      const float tv = float(y) / float(gridN);
+      for(uint16_t x = 0; x <= gridN; ++x) {
+        const float tu = float(x) / float(gridN);
+        pos.push_back(f.o[0] + f.u[0] * tu + f.v[0] * tv);
+        pos.push_back(f.o[1] + f.u[1] * tu + f.v[1] * tv);
+        pos.push_back(f.o[2] + f.u[2] * tu + f.v[2] * tv);
+        nrm.push_back(f.n[0]); nrm.push_back(f.n[1]); nrm.push_back(f.n[2]);
+        uv.push_back(tu); uv.push_back(tv);
+        }
+      }
+    const uint16_t stride = uint16_t(gridN + 1u);
+    for(uint16_t y = 0; y < gridN; ++y) {
+      for(uint16_t x = 0; x < gridN; ++x) {
+        const uint16_t i00 = uint16_t(base + y * stride + x);
+        const uint16_t i10 = uint16_t(i00 + 1u);
+        const uint16_t i01 = uint16_t(i00 + stride);
+        const uint16_t i11 = uint16_t(i01 + 1u);
+        idx.push_back(i00); idx.push_back(i10); idx.push_back(i11);
+        idx.push_back(i00); idx.push_back(i11); idx.push_back(i01);
+        }
+      }
+    }
+
+  std::vector<uint8_t> bin;
+  for(float v : pos) real(bin, v);
+  const size_t normOff = bin.size();
+  for(float v : nrm) real(bin, v);
+  const size_t uvOff = bin.size();
+  for(float v : uv) real(bin, v);
+  const size_t idxOff = bin.size();
+  for(uint16_t i : idx) {
+    bin.push_back(uint8_t(i & 0xFFu));
+    bin.push_back(uint8_t(i >> 8u));
+    }
+  const size_t idxLen = idx.size() * 2u;
+  const size_t binLen = bin.size();
+  while(bin.size() % 4 != 0)
+    bin.push_back(0);
+
+  const uint32_t vCount = uint32_t(pos.size() / 3u);
+  std::string json =
+    "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0}],"
+    "\"buffers\":[{\"byteLength\":" + std::to_string(binLen) + "}],"
+    "\"bufferViews\":["
+      "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":" + std::to_string(normOff) + "},"
+      "{\"buffer\":0,\"byteOffset\":" + std::to_string(normOff) + ",\"byteLength\":" + std::to_string(uvOff - normOff) + "},"
+      "{\"buffer\":0,\"byteOffset\":" + std::to_string(uvOff) + ",\"byteLength\":" + std::to_string(idxOff - uvOff) + "},"
+      "{\"buffer\":0,\"byteOffset\":" + std::to_string(idxOff) + ",\"byteLength\":" + std::to_string(idxLen) + "}"
+    "],"
+    "\"accessors\":["
+      "{\"bufferView\":0,\"componentType\":5126,\"count\":" + std::to_string(vCount) + ",\"type\":\"VEC3\","
+        "\"min\":[-0.65,0.35,-0.65],\"max\":[0.65,1.65,0.65]},"
+      "{\"bufferView\":1,\"componentType\":5126,\"count\":" + std::to_string(vCount) + ",\"type\":\"VEC3\"},"
+      "{\"bufferView\":2,\"componentType\":5126,\"count\":" + std::to_string(vCount) + ",\"type\":\"VEC2\"},"
+      "{\"bufferView\":3,\"componentType\":5123,\"count\":" + std::to_string(idx.size()) + ",\"type\":\"SCALAR\"}"
+    "],"
+    "\"materials\":[{\"name\":\"" + std::string(matName) + "\",\"alphaMode\":\"OPAQUE\"}],"
+    "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},"
+      "\"indices\":3,\"material\":0,\"mode\":4}]}]}";
+  while(json.size() % 4 != 0)
+    json += ' ';
+
+  std::vector<uint8_t> out;
+  word(out, 0x46546c67u);
+  word(out, 2u);
+  word(out, uint32_t(12 + 8 + json.size() + 8 + bin.size()));
+  word(out, uint32_t(json.size()));
+  word(out, 0x4e4f534au);
+  out.insert(out.end(), json.begin(), json.end());
+  word(out, uint32_t(bin.size()));
+  word(out, 0x004e4942u);
+  out.insert(out.end(), bin.begin(), bin.end());
+
+  std::ofstream file(path, std::ios::binary);
+  file.write(reinterpret_cast<const char*>(out.data()), std::streamsize(out.size()));
+  require(bool(file), "unable to write cube GLB " + path.string());
+  }
+
 // Builds a simplifiable vertical grid GLB (side x side vertices) in metres so MeshClusterLod produces >= 2 levels.
 void writeGridGlb(const std::filesystem::path& path, std::string_view matName, uint16_t side,
                   std::string_view alphaMode = "OPAQUE") {
@@ -222,8 +392,10 @@ struct Fixture {
   std::filesystem::path standaloneGlb;
   std::filesystem::path winGlb;
   std::filesystem::path blendGlb;
+  std::filesystem::path dispBlockGlb;
   std::filesystem::path clod;
   std::filesystem::path winClod;
+  std::filesystem::path dispBlockClod;
   std::filesystem::path lodGlb;
   std::filesystem::path atlasAlbedo;
   std::filesystem::path atlasSurface;
@@ -238,8 +410,10 @@ struct Fixture {
     standaloneGlb = content / "meshes/prop/standalone.glb";
     winGlb = content / "meshes/prop/grid-win.glb";
     blendGlb = content / "meshes/prop/grid-blend.glb";
+    dispBlockGlb = content / "meshes/prop/disp-block.glb";
     clod = content / "meshes/prop/grid.clod";
     winClod = content / "meshes/prop/grid-win.clod";
+    dispBlockClod = content / "meshes/prop/disp-block.clod";
     lodGlb = content / "meshes/prop/lod1.glb";
     atlasAlbedo = content / "meshes/prop/atlas-albedo.dds";
     atlasSurface = content / "meshes/prop/atlas-surface.dds";
@@ -249,6 +423,8 @@ struct Fixture {
     std::filesystem::create_directories(root / "game");
     writeDxt5Dds(content / "materials/wood.dds", 8, 8, 1, 180, 120, 70, 255);
     writeDxt5Dds(content / "materials/orm.dds", 8, 8, 1, 255, 190, 0, 255);
+    writeDxt5Dds(content / "materials/disp-stone.dds", 16, 16, 1, 205, 130, 65, 255);
+    writePatternedHeightOrmDds(content / "materials/disp-orm.dds", 64);
     writeDxt5Dds(atlasAlbedo, MeshLevels::ImpostorAtlasSize, MeshLevels::ImpostorAtlasSize,
                  MeshLevels::ImpostorMipCount, 40, 210, 80, 255);
     // Surface: octahedral normal (0, 1, 0) -> (128, 128), zero flags, mid-plane depth (a=128 -> 0.0).
@@ -264,6 +440,7 @@ struct Fixture {
     writeGridGlb(winGlb, "OWN_IMPOSTOR_WIN", 21);
     writeGridGlb(blendGlb, "OWN_IMPOSTOR_WOOD", 6, "BLEND");
     writeGridGlb(lodGlb, "OWN_IMPOSTOR_WOOD", 4);
+    writeHardCubeGlb(dispBlockGlb, "OWN_DISP_STONE", 8);
 
     // Build real .clod cluster hierarchies beside grid.glb and grid-win.glb.
     auto buildClod = [](const std::filesystem::path& src, const std::filesystem::path& dst) {
@@ -294,10 +471,13 @@ struct Fixture {
       };
     buildClod(glb, clod);
     buildClod(winGlb, winClod);
+    buildClod(dispBlockGlb, dispBlockClod);
 
     textFile(content / "materials/materials.json",
              R"({"OWN_IMPOSTOR_WOOD.TGA":{"albedo":"wood.dds","orm":"orm.dds"},)"
-             R"("OWN_IMPOSTOR_WIN.TGA":{"albedo":"wood.dds","orm":"orm.dds","emissive":0.5,"window":{}}})");
+             R"("OWN_IMPOSTOR_WIN.TGA":{"albedo":"wood.dds","orm":"orm.dds","emissive":0.5,"window":{}},)"
+             R"("OWN_DISP_STONE.TGA":{"albedo":"disp-stone.dds","orm":"disp-orm.dds",)"
+             R"("displacement":{"scale_cm":18.0,"center":0.15,"max_subdiv":8,"fade_start_cm":800,"fade_end_cm":1600}}})");
     }
 
   ~Fixture() {
@@ -437,7 +617,8 @@ void runGpuTest(const Fixture& fx) {
                R"("OWN_STANDALONE":{"glb":"prop/standalone.glb","impostor":{)"
                R"("albedo":"prop/atlas-albedo.dds","surface":"prop/atlas-surface.dds","orm":"prop/atlas-orm.dds","px":48}},)"
                R"("OWN_WIN_PROP":{"glb":"prop/grid-win.glb","impostor":{)"
-               R"("albedo":"prop/atlas-albedo.dds","surface":"prop/atlas-surface.dds","orm":"prop/atlas-orm.dds","px":48}}})");
+               R"("albedo":"prop/atlas-albedo.dds","surface":"prop/atlas-surface.dds","orm":"prop/atlas-orm.dds","px":48}},)"
+               R"("OWN_DISP_BLOCK":{"glb":"prop/disp-block.glb"}})");
 
 #if defined(__APPLE__)
   Tempest::MetalApi api;
@@ -609,6 +790,159 @@ void runGpuTest(const Fixture& fx) {
     require(maeSw <= 0.5 && maeSwObj <= 0.5,
             "VisBuffer=1 SW (32/64-bit) must match VisBuffer=0 pixel output within 0.5/255 MAE");
     require(gVisImp > 4000, "VisBuffer=1 must still respect shadowOnly impostor override");
+
+    // Step 3.2 GPU contract: Watertight Micro-Tessellation (SW + HW) & vis_resolve on hard-edge 90-deg cube.
+    {
+      Displacement::setEnabled(true);
+      Displacement::setTargetPx(1.75f);
+      WorldView dispView(std::pair{Tempest::Vec3{-1000, -100, -1000}, Tempest::Vec3{1000, 500, 1000}}, "DISP.ZEN");
+      auto dispItem = dispView.addStaticView("OWN_DISP_BLOCK.3DS");
+      Tempest::Matrix4x4 rot = Tempest::Matrix4x4::mkIdentity();
+      rot.translate(0.f, 100.f, 0.f);
+      rot.rotateOY(35.f);
+      rot.rotateOX(14.f);
+      rot.translate(0.f, -100.f, 0.f);
+      dispItem.setObjMatrix(rot);
+
+      services.game.view = &dispView;
+      auto drawDispFrames = [&](Tempest::Vec3 camPos, float yawDeg = -90.f) {
+        camera.setPosition(camPos);
+        camera.setAngles({0.f, yawDeg});
+        renderer.onWorldChanged();
+        renderer.resetTemporal();
+        for(int i = 0; i < 4; ++i) {
+          const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+          Resources::resetRecycled(fId);
+          Resources::updateTextures(nullptr);
+          services.game.ticks += 16;
+          Tempest::CommandBuffer cmd;
+          {
+            auto enc = cmd.startEncoding(device);
+            renderer.draw(frame, enc, fId, dispView, camera);
+          }
+          device.submit(cmd).wait();
+          }
+        auto pix = device.readPixels(frame);
+        if(pix.format() != Tempest::TextureFormat::RGBA8)
+          pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+        return pix;
+        };
+
+      // Sky is blue-dominant (B >= R), warm stone cube is red/orange-dominant (R > B + 8).
+      auto isStonePix = [](const Tempest::Pixmap& p, uint32_t x, uint32_t y) {
+        const auto* d = reinterpret_cast<const uint8_t*>(p.data());
+        const size_t o = (size_t(y) * p.w() + x) * 4u;
+        return int(d[o + 0]) > int(d[o + 2]) + 8;
+        };
+      auto analyzeStone = [&](const Tempest::Pixmap& p, int& stoneCount, int& interiorHoles, double& lumaVar) {
+        stoneCount = 0;
+        interiorHoles = 0;
+        const auto* d = reinterpret_cast<const uint8_t*>(p.data());
+        std::vector<int> rowMin(p.h(), int(p.w())), rowMax(p.h(), -1);
+        for(uint32_t y = 0; y < p.h(); ++y) {
+          for(uint32_t x = 0; x < p.w(); ++x) {
+            if(isStonePix(p, x, y)) {
+              ++stoneCount;
+              rowMin[y] = std::min(rowMin[y], int(x));
+              rowMax[y] = std::max(rowMax[y], int(x));
+              }
+            }
+          }
+        // Check interior scanlines of the rotated cube (2-pixel inset from silhouette edge) for 0 sky-hole cracks.
+        double sumL = 0.0, sumL2 = 0.0;
+        int interiorN = 0;
+        for(uint32_t y = 4; y + 4 < p.h(); ++y) {
+          if(rowMax[y] - rowMin[y] < 16)
+            continue;
+          for(int x = rowMin[y] + 4; x <= rowMax[y] - 4; ++x) {
+            if(!isStonePix(p, uint32_t(x), y)) {
+              // Confirm all 4 directions within 6 px have stone (true interior crack, not outer silhouette concavity).
+              bool nL = false, nR = false, nU = false, nD = false;
+              for(int k = 1; k <= 6; ++k) {
+                if(x - k >= 0 && isStonePix(p, uint32_t(x - k), y)) nL = true;
+                if(x + k < int(p.w()) && isStonePix(p, uint32_t(x + k), y)) nR = true;
+                if(int(y) - k >= 0 && isStonePix(p, uint32_t(x), y - uint32_t(k))) nU = true;
+                if(y + uint32_t(k) < p.h() && isStonePix(p, uint32_t(x), y + uint32_t(k))) nD = true;
+                }
+              if(nL && nR && nU && nD)
+                ++interiorHoles;
+              } else {
+              const size_t o = (size_t(y) * p.w() + uint32_t(x)) * 4u;
+              const double l = 0.299 * d[o] + 0.587 * d[o + 1] + 0.114 * d[o + 2];
+              sumL += l;
+              sumL2 += l * l;
+              ++interiorN;
+              }
+            }
+          }
+        const double mean = interiorN > 0 ? (sumL / double(interiorN)) : 0.0;
+        lumaVar = interiorN > 0 ? std::max(0.0, sumL2 / double(interiorN) - mean * mean) : 0.0;
+        };
+
+      VisBuffer::setEnabledOverride(true);
+      // 1. Displaced HW first so DrawBuckets::commit() sees Displacement::enabled() == true and sets BK2_DISPLACEMENT.
+      Displacement::setEnabled(true);
+      VisBuffer::setSwThresholdOverride(0.f);
+      services.game.ticks = savedTicks;
+      const auto imgDispHw = drawDispFrames({0.f, 100.f, 360.f});
+
+      // 2. Displaced SW (DISPLACEMENT=1, SW_PX=64 -> 100% vis_disp_sw_raster)
+      VisBuffer::setSwThresholdOverride(64.f);
+      services.game.ticks = savedTicks;
+      const auto imgDispSw = drawDispFrames({0.f, 100.f, 360.f});
+
+      // 3. Slight camera rotation stability probe (no cracks on yaw change)
+      services.game.ticks = savedTicks;
+      const auto imgDispRot = drawDispFrames({0.f, 100.f, 360.f}, -89.f);
+
+      // 4. Distance fade past fade_end_cm (2000 cm > 1600 cm): displaced must match flat baseline
+      services.game.ticks = savedTicks;
+      const auto imgDispFar = drawDispFrames({0.f, 100.f, 2000.f});
+
+      // 5. Flat baseline (DISPLACEMENT=0 runtime toggle on the same committed bucket)
+      Displacement::setEnabled(false);
+      VisBuffer::setSwThresholdOverride(32.f);
+      services.game.ticks = savedTicks;
+      const auto imgFlat = drawDispFrames({0.f, 100.f, 360.f});
+      services.game.ticks = savedTicks;
+      const auto imgFlatFar = drawDispFrames({0.f, 100.f, 2000.f});
+
+      VisBuffer::setSwThresholdOverride(std::nullopt);
+      VisBuffer::setEnabledOverride(std::nullopt);
+      Displacement::setTargetPx(std::nullopt);
+      Displacement::setEnabled(false);
+      services.game.view = &view;
+      camera.setAngles({0.f, -90.f});
+      renderer.onWorldChanged();
+
+      int pixFlat = 0, holesFlat = 0, pixHw = 0, holesHw = 0, pixSw = 0, holesSw = 0, pixRot = 0, holesRot = 0;
+      double varFlat = 0.0, varHw = 0.0, varSw = 0.0, varRot = 0.0;
+      analyzeStone(imgFlat,   pixFlat, holesFlat, varFlat);
+      analyzeStone(imgDispHw, pixHw,   holesHw,   varHw);
+      analyzeStone(imgDispSw, pixSw,   holesSw,   varSw);
+      analyzeStone(imgDispRot, pixRot, holesRot,  varRot);
+
+      int maxHwSw = 0, maxFar = 0;
+      const double maeHwSw = imageMae(imgDispHw, imgDispSw, 0, 0, imgDispHw.w(), imgDispHw.h(), maxHwSw);
+      const double maeFar  = imageMae(imgDispFar, imgFlatFar, 0, 0, imgDispFar.w(), imgDispFar.h(), maxFar);
+      std::cout << "GPU displacement micro-tess (90-deg cube, scale=18 cm): flatPix=" << pixFlat
+                << " hwPix=" << pixHw << " (holes=" << holesHw << ", lumaVar=" << varHw
+                << ") swPix=" << pixSw << " (holes=" << holesSw << ", lumaVar=" << varSw
+                << ") rotHoles=" << holesRot
+                << " hwVsSwMae=" << maeHwSw << " (max=" << maxHwSw
+                << ") farFadeMae=" << maeFar << " (max=" << maxFar << ")\n";
+      require(pixFlat > 4000, "flat baseline cube must cover central viewport");
+      require(pixHw > pixFlat + 400 && pixSw > pixFlat + 400,
+              "18 cm outward displacement must visibly expand 3D silhouette on both HW and SW");
+      require(holesHw == 0 && holesSw == 0 && holesRot == 0,
+              "displaced 90-degree hard-edge cube must have 0 interior crack/sky-hole pixels on HW, SW, and motion");
+      require(maeHwSw <= 0.5,
+              "displaced micro-tessellation HW vs SW must match within 0.5/255 MAE");
+      require(varHw > varFlat + 2.0 && varSw > varFlat + 2.0,
+              "displaced height-only surface must exhibit real micro-triangle relief shading");
+      require(maeFar <= 0.1,
+              "displacement past fade_end_cm (20 m > 16 m) must fade cleanly to undisplaced baseline");
+    }
   }
 
   // Also verify standalone GLB (no .clod) switches cleanly between 3D and impostor on GPU.

@@ -56,7 +56,7 @@ class VisBuffer final {
                      const SceneGlobals& scene,
                      Tempest::ZBuffer& zbuffer,
                      const Tempest::StorageBuffer& instanceSsbo,
-                     const Tempest::StorageBuffer& bucketSsbo,
+                     const DrawBuckets& buckets,
                      const ClusterPagePool& pool,
                      bool isPass2 = false);
 
@@ -78,9 +78,11 @@ class VisBuffer final {
 
   private:
     void clearBuffer(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer& buf);
+    void ensureDispQueues();
 
     uint32_t               width_                    = 0;
     uint32_t               height_                   = 0;
+    uint32_t               dispPatchCap_             = 0;
     bool                   activeThisFrame_          = false;
     bool                   rasterizedEarlyThisFrame_ = false;
     bool                   prevHiZValid_             = false;
@@ -88,6 +90,12 @@ class VisBuffer final {
     Tempest::Attachment    visIdTex_;
     Tempest::StorageBuffer visDepth32_;
     Tempest::StorageBuffer visSwId32_;
+    Tempest::StorageBuffer visDispPatches_;
+    Tempest::StorageBuffer visDispIndexLists_;
+    Tempest::StorageBuffer visDispIndirect_;
+    Tempest::StorageBuffer visDispIndirectZero_;
+    Tempest::StorageBuffer visDispAlloc_;
+    Tempest::StorageBuffer visDispAllocZero_;
     Tempest::StorageBuffer dummySsbo_;
     Tempest::StorageImage  prevHiZ_;
   };
