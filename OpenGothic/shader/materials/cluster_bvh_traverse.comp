@@ -256,6 +256,10 @@ bool loadInstanceState(const PagedInstance inst,
     return false;
   if((inst.flags & 4u) != 0u && (push.flags & 8u) != 0u)
     return false;
+  if((push.flags & 256u) != 0u && (inst.flags & 8u) != 0u)
+    return false;
+  if((push.flags & 512u) != 0u && (inst.flags & 8u) == 0u)
+    return false;
   const uint noCanopy = VF_HIZ | VF_HIZ_NO_CANOPY;
   if(inst.instanceId != INVALID_INDEX && (scene.viewFlags & noCanopy) == noCanopy &&
      (bucket[inst.bucketId].flags & BK_CANOPY) != 0u)

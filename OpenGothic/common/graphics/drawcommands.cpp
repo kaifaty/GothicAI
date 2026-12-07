@@ -530,7 +530,8 @@ const StorageBuffer& DrawCommands::activeClusterCut() const {
   return (cur->hasLevels && cur->clusterCount>0 && !clusterCut.isEmpty()) ? clusterCut : noClusterCut;
   }
 
-void DrawCommands::visibilityPass(Encoder<CommandBuffer>& cmd, int pass, bool useHistory, bool visBufferActive) {
+void DrawCommands::visibilityPass(Encoder<CommandBuffer>& cmd, int pass, bool useHistory, bool visBufferActive,
+                                  bool skipVisEligible) {
   static bool freeze = false;
   if(freeze)
     return;
@@ -655,6 +656,8 @@ void DrawCommands::visibilityPass(Encoder<CommandBuffer>& cmd, int pass, bool us
       const uint32_t pagedDebug = viewport==SceneGlobals::V_Main
                                       ? (clusterLodDebug(true) | (useHistory ? 2u : 0u))
                                       : 0u;
+      const bool routeVis = visBufferActive && viewport==SceneGlobals::V_Main && !skipVisEligible;
+      const bool skipVis  = skipVisEligible && (viewport==SceneGlobals::V_HiZ || viewport==SceneGlobals::V_Main);
       ClusterPagePool::inst().cullView(&owner, cmd, scene, viewport, view.visClusters, view.indirectCmd,
                                        cmdCapsGpu, owner.instanceSsbo(), buckets.ssbo(),
                                        viewport==SceneGlobals::V_Main ? scene.hiZ : nullptr,
@@ -662,11 +665,39 @@ void DrawCommands::visibilityPass(Encoder<CommandBuffer>& cmd, int pass, bool us
                                        viewport==SceneGlobals::V_Main,
                                        lod.thresholdPx, lod.projection, lod.height,
                                        lod.camera, lod.forwardAndGuard, pagedDebug, ordered,
-                                       visBufferActive && viewport==SceneGlobals::V_Main,
-                                       (visBufferActive && viewport==SceneGlobals::V_Main && VisBuffer::swRasterEnabled())
-                                           ? VisBuffer::swThresholdPx() : 0.f);
+                                       routeVis,
+                                       (routeVis && VisBuffer::swRasterEnabled())
+                                           ? VisBuffer::effectiveSwThresholdPx() : 0.f,
+                                       skipVis, false, nullptr);
       }
     }
+  }
+
+void DrawCommands::cullVisBufferPass1(Encoder<CommandBuffer>& cmd, const Texture2d* prevHiZ) {
+  if(!isViewEnabled(SceneGlobals::V_Main) || cmdCapsGpu.isEmpty() ||
+     !ClusterPagePool::inst().hasVisBufferInstances(&owner))
+    return;
+  auto& view = views[SceneGlobals::V_Main];
+  usesSsbo(view.visClusters, cur->maxPayload*sizeof(uint32_t)*4);
+  const LodPush lod = clusterLodView(true, scene);
+  const bool ordered = pubOrdered;
+  ClusterPagePool::inst().cullView(&owner, cmd, scene, SceneGlobals::V_Main, view.visClusters, view.indirectCmd,
+                                   cmdCapsGpu, owner.instanceSsbo(), buckets.ssbo(),
+                                   scene.hiZ, true, true,
+                                   lod.thresholdPx, lod.projection, lod.height,
+                                   lod.camera, lod.forwardAndGuard, clusterLodDebug(true), ordered,
+                                   true, VisBuffer::effectiveSwThresholdPx(),
+                                   false, true, prevHiZ);
+  }
+
+void DrawCommands::cullVisBufferPass2(Encoder<CommandBuffer>& cmd) {
+  if(!isViewEnabled(SceneGlobals::V_Main) || cmdCapsGpu.isEmpty() || scene.hiZ==nullptr)
+    return;
+  auto& view = views[SceneGlobals::V_Main];
+  usesSsbo(view.visClusters, cur->maxPayload*sizeof(uint32_t)*4);
+  ClusterPagePool::inst().retestVisDisoccluded(cmd, scene, view.visClusters, view.indirectCmd, cmdCapsGpu,
+                                               owner.instanceSsbo(), buckets.ssbo(),
+                                               *scene.hiZ, VisBuffer::effectiveSwThresholdPx());
   }
 
 void DrawCommands::writeTreeOcclusionDecisions(std::ostream& out) {

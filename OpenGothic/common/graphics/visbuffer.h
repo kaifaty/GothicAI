@@ -3,34 +3,51 @@
 #include <Tempest/Attachment>
 #include <Tempest/CommandBuffer>
 #include <Tempest/StorageBuffer>
+#include <Tempest/StorageImage>
 #include <Tempest/ZBuffer>
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 
 class ClusterPagePool;
 class DrawBuckets;
 class SceneGlobals;
+class WorldView;
 
-// Visibility Buffer (Nanite Phase 2.1):
+// Visibility Buffer (Nanite Phase 2.1-2.3):
 //   - On Vulkan GPUs with VK_KHR_shader_atomic_int64 (bufferInt64Atomics):
-//     64-bit SSBO (depthKey:hi32 | visId:lo32) written via atomicMax in vis_hw_raster64*,
-//     resolved into the active G-Buffer + gl_FragDepth in vis_resolve*.
+//     64-bit SSBO (depthKey:hi32 | visId:lo32) written via atomicMax in vis_sw_raster64 + vis_hw_raster64*,
+//     2-pass Hi-Z occlusion directly from upper 32 bits of visBuf64, resolved into G-Buffer + gl_FragDepth.
 //   - On Apple Silicon Metal / GPUs without 64-bit buffer atomics:
-//     R32U Attachment (visId) + hardware ZBuffer written by vis_hw_raster_att*,
-//     resolved into the active G-Buffer in vis_resolve_att*.
-// Default OFF in Step 2.1-2.2 (OPENGOTHIC_VISBUFFER=1 or [INTERNAL] visBuffer=1); promoted in Step 2.3.
+//     R32U Attachment + ZBuffer HW path + portable 2-pass 32-bit Compute SW rasterizer (visDepth32 + visSwId32),
+//     enriched Hi-Z from min(zbuffer, visDepth32), resolved into G-Buffer + gl_FragDepth.
+// Default ON since Step 2.3 (disable via OPENGOTHIC_VISBUFFER=0 or [INTERNAL] visBuffer=0).
 class VisBuffer final {
   public:
     static bool  enabled();
     static bool  uses64BitAtomics();
     static bool  swRasterEnabled();
     static float swThresholdPx();
+    static float effectiveSwThresholdPx();
+    static bool  twoPassHiZEnabled();
     static void  setEnabledOverride(std::optional<bool> overrideValue);
     static void  setSwThresholdOverride(std::optional<float> overridePx);
 
     bool activeThisFrame() const { return activeThisFrame_; }
-    void setActiveThisFrame(bool active) { activeThisFrame_ = active; }
+    void setActiveThisFrame(bool active) {
+      activeThisFrame_          = active;
+      rasterizedEarlyThisFrame_ = false;
+      }
+
+    bool rasterizedEarlyThisFrame() const { return rasterizedEarlyThisFrame_; }
+    void setRasterizedEarlyThisFrame(bool done) { rasterizedEarlyThisFrame_ = done; }
+    bool prevHiZValid() const { return prevHiZValid_ && !prevHiZ_.isEmpty(); }
+    void setPrevHiZValid(bool valid) { prevHiZValid_ = valid; }
+    bool hasDepthForHiZ() const;
+
+    const Tempest::StorageBuffer& depthSsbo() const;
+    Tempest::StorageImage&        ensurePrevHiZ(uint32_t hw, uint32_t hh);
 
     void resize(uint32_t w, uint32_t h);
     void reset();
@@ -40,7 +57,16 @@ class VisBuffer final {
                      Tempest::ZBuffer& zbuffer,
                      const Tempest::StorageBuffer& instanceSsbo,
                      const Tempest::StorageBuffer& bucketSsbo,
-                     const ClusterPagePool& pool);
+                     const ClusterPagePool& pool,
+                     bool isPass2 = false);
+
+    void runEarlyTwoPass(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                         WorldView& view,
+                         Tempest::ZBuffer& zbuffer,
+                         uint32_t hiZW,
+                         uint32_t hiZH,
+                         bool continuousCamera,
+                         const std::function<void(Tempest::StorageImage*)>& buildHiZFn);
 
     void resolve(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
                  const SceneGlobals& scene,
@@ -51,9 +77,17 @@ class VisBuffer final {
                  bool withHistoryOwner);
 
   private:
-    uint32_t               width_           = 0;
-    uint32_t               height_          = 0;
-    bool                   activeThisFrame_ = false;
+    void clearBuffer(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer& buf);
+
+    uint32_t               width_                    = 0;
+    uint32_t               height_                   = 0;
+    bool                   activeThisFrame_          = false;
+    bool                   rasterizedEarlyThisFrame_ = false;
+    bool                   prevHiZValid_             = false;
     Tempest::StorageBuffer visBuf64_;
     Tempest::Attachment    visIdTex_;
+    Tempest::StorageBuffer visDepth32_;
+    Tempest::StorageBuffer visSwId32_;
+    Tempest::StorageBuffer dummySsbo_;
+    Tempest::StorageImage  prevHiZ_;
   };

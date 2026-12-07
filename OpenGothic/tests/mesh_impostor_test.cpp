@@ -571,28 +571,41 @@ void runGpuTest(const Fixture& fx) {
 
     const uint64_t savedTicks = services.game.ticks;
     VisBuffer::setEnabledOverride(false);
+    VisBuffer::setSwThresholdOverride(0.f);
     services.game.ticks = savedTicks;
     renderer.resetTemporal();
     const auto imgVisOff = drawFrames(VisualObjects::BenchImpostors::Off, {0.f, 100.f, 400.f});
     VisBuffer::setEnabledOverride(true);
+    VisBuffer::setSwThresholdOverride(0.f);
     services.game.ticks = savedTicks;
     renderer.resetTemporal();
-    const auto imgVisOn  = drawFrames(VisualObjects::BenchImpostors::Off, {0.f, 100.f, 400.f});
+    const auto imgVisHw  = drawFrames(VisualObjects::BenchImpostors::Off, {0.f, 100.f, 400.f});
+    VisBuffer::setSwThresholdOverride(64.f);
+    services.game.ticks = savedTicks;
+    renderer.resetTemporal();
+    const auto imgVisSw  = drawFrames(VisualObjects::BenchImpostors::Off, {0.f, 100.f, 400.f});
     const auto imgVisImp = drawFrames(VisualObjects::BenchImpostors::Force, {0.f, 100.f, 400.f});
+    VisBuffer::setSwThresholdOverride(std::nullopt);
     VisBuffer::setEnabledOverride(std::nullopt);
 
-    int maxDiffAll = 0, maxDiffObj = 0;
-    const double maeAll = imageMae(imgVisOff, imgVisOn, 0, 0, imgVisOff.w(), imgVisOff.h(), maxDiffAll);
-    const double maeObj = imageMae(imgVisOff, imgVisOn, 80, 80, 176, 176, maxDiffObj);
-    const auto cVisOn = centerRgb(imgVisOn);
+    int maxDiffAll = 0, maxDiffObj = 0, maxDiffSw = 0, maxDiffSwObj = 0;
+    const double maeAll   = imageMae(imgVisOff, imgVisHw, 0, 0, imgVisOff.w(), imgVisOff.h(), maxDiffAll);
+    const double maeObj   = imageMae(imgVisOff, imgVisHw, 80, 80, 176, 176, maxDiffObj);
+    const double maeSw    = imageMae(imgVisOff, imgVisSw, 0, 0, imgVisOff.w(), imgVisOff.h(), maxDiffSw);
+    const double maeSwObj = imageMae(imgVisOff, imgVisSw, 80, 80, 176, 176, maxDiffSwObj);
+    const auto cVisOn = centerRgb(imgVisSw);
     const int gVisImp = greenExcess(imgVisImp, 80, 176);
-    std::cout << "GPU VisBuffer parity (" << (VisBuffer::uses64BitAtomics() ? "64bit-ssbo" : "r32u-att")
-              << "): maeAll=" << maeAll << " (max=" << maxDiffAll << "), maeObj=" << maeObj
-              << " (max=" << maxDiffObj << "), center=(" << cVisOn[0] << "," << cVisOn[1] << "," << cVisOn[2]
+    std::cout << "GPU VisBuffer parity (" << (VisBuffer::uses64BitAtomics() ? "64bit-ssbo" : "r32u-att+sw32")
+              << "): hw maeAll=" << maeAll << " (max=" << maxDiffAll << "), maeObj=" << maeObj
+              << " (max=" << maxDiffObj << "); sw64 maeAll=" << maeSw << " (max=" << maxDiffSw
+              << "), maeObj=" << maeSwObj << " (max=" << maxDiffSwObj << "), center=("
+              << cVisOn[0] << "," << cVisOn[1] << "," << cVisOn[2]
               << "), forceImpGreen=" << gVisImp << "\n";
-    require(cVisOn[0] > cVisOn[2] + 15, "VisBuffer=1 frame must render the warm brown .clod mesh");
+    require(cVisOn[0] > cVisOn[2] + 15, "VisBuffer=1 SW frame must render the warm brown .clod mesh");
     require(maeAll <= 0.5 && maeObj <= 0.5,
-            "VisBuffer=1 must match VisBuffer=0 pixel output within 0.5/255 MAE");
+            "VisBuffer=1 HW must match VisBuffer=0 pixel output within 0.5/255 MAE");
+    require(maeSw <= 0.5 && maeSwObj <= 0.5,
+            "VisBuffer=1 SW (32/64-bit) must match VisBuffer=0 pixel output within 0.5/255 MAE");
     require(gVisImp > 4000, "VisBuffer=1 must still respect shadowOnly impostor override");
   }
 

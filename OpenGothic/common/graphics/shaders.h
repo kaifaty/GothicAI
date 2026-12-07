@@ -136,16 +136,16 @@ class Shaders {
     // HUD
 
     // HiZ
-    Tempest::ComputePipeline hiZPot, hiZMip;
-    Tempest::ComputePipeline hizHistoryPot, hizHistoryMip, hizHistoryClassify, hizHistoryCompact, hizHistorySample, hizHistoryVerify;
+    Tempest::ComputePipeline hiZPot, hiZPotVis, hiZMip;
+    Tempest::ComputePipeline hizHistoryPot, hizHistoryPotVis, hizHistoryMip, hizHistoryClassify, hizHistoryCompact, hizHistorySample, hizHistoryVerify;
 
     // Cluster
     Tempest::ComputePipeline clusterInit, clusterPatch, clusterLodCut;
-    Tempest::ComputePipeline clusterPageUpload, clusterPageCull, clusterPageCullHiZ, clusterPageCullVsm;
+    Tempest::ComputePipeline clusterPageUpload, clusterPageCull, clusterPageCullHiZ, clusterPageCullHiZ2, clusterPageCullVsm;
     Tempest::ComputePipeline clusterBvhTraverse, clusterBvhTraverseHiZ, clusterBvhTraverseVsm;
-    Tempest::ComputePipeline clusterBvhEval, clusterBvhEvalHiZ, clusterBvhEvalVsm, clusterBvhEvalVsmEmit;
-    // Visibility Buffer (Nanite Phase 2.1-2.2)
-    Tempest::ComputePipeline visClear, visSwRaster;
+    Tempest::ComputePipeline clusterBvhEval, clusterBvhEvalHiZ, clusterBvhEvalHiZ2, clusterBvhEvalVsm, clusterBvhEvalVsmEmit;
+    // Visibility Buffer (Nanite Phase 2.1-2.3)
+    Tempest::ComputePipeline visClear, visSwRaster, visSwRaster32Depth, visSwRaster32Id, visHiZRetest;
     Tempest::RenderPipeline  visHwRaster, visHwRasterMesh;
     Tempest::RenderPipeline  visResolve, visResolveHist;
     Tempest::ComputePipeline visibilityPassSh, visibilityPassHiZ, visibilityPassHiZCr;

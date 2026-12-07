@@ -1729,9 +1729,9 @@ void WorldView::updateFrustrum(const Frustrum fr[]) {
   }
 
 void WorldView::visibilityPass(Tempest::Encoder<Tempest::CommandBuffer>& cmd, int pass, bool history,
-                               bool visBufferActive) {
+                               bool visBufferActive, bool skipVisEligible) {
   cmd.setDebugMarker("Visibility");
-  visuals.visibilityPass(cmd, pass, history, visBufferActive);
+  visuals.visibilityPass(cmd, pass, history, visBufferActive, skipVisEligible);
   }
 
 bool WorldView::hasPagedVisBufferInstances() const {

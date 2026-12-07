@@ -10,6 +10,11 @@ layout(binding = 1, r32f) uniform writeonly image2D hiZ;
 #else
 layout(binding = 1, r16) uniform writeonly image2D hiZ;
 #endif
+#if defined(VISBUF_64)
+layout(binding = 2, std430) readonly buffer VisBuf64Raw   { uvec2 visBuf64[];   };
+#elif defined(VISBUF_32)
+layout(binding = 2, std430) readonly buffer VisDepth32Buf { uint  visDepth32[]; };
+#endif
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
@@ -50,6 +55,15 @@ void main() {
       if(any(greaterThanEqual(at,srcSz)))
         continue;
       float zv = texelFetch(zbuffer, at, 0).r;
+#if defined(VISBUF_64)
+      const uint visDk = visBuf64[uint(at.y) * srcSz.x + uint(at.x)].y;
+      if(visDk != 0u)
+        zv = min(zv, uintBitsToFloat(0xFFFFFFFFu - visDk));
+#elif defined(VISBUF_32)
+      const uint visDk = visDepth32[uint(at.y) * srcSz.x + uint(at.x)];
+      if(visDk != 0u)
+        zv = min(zv, uintBitsToFloat(0xFFFFFFFFu - visDk));
+#endif
       z = max(z, zv);
       }
     }

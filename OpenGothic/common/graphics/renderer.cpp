@@ -875,9 +875,17 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     return;
     }
 
+  const bool visActive = VisBuffer::enabled() && !captureLandscapeDepth && treeProbe==nullptr &&
+                         !settings.pathTraceEnabled && ((DrawCommands::hiddenTypes >> DrawCommands::Static) & 1u)==0u &&
+                         wview.hasPagedVisBufferInstances();
+  const bool visTwoPass = visActive && VisBuffer::twoPassHiZEnabled() && !bool(treeHistory.request);
+  visBuffer.setActiveThisFrame(visActive);
+  if(!visTwoPass)
+    visBuffer.setPrevHiZValid(false);
+
   { FrameProfile::Scope z(FrameProfile::Zone::VisibilityCpu);
     ClusterPagePool::inst().prepareFrame(cmd, fId);
-    wview.visibilityPass(cmd, 0);
+    wview.visibilityPass(cmd, 0, false, false, visTwoPass);
     }
   if(!captureLandscapeDepth) {
     FrameProfile::Scope z(FrameProfile::Zone::SkyPrepare);
@@ -901,6 +909,11 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     DrawCommands::hiddenTypes = ~(1u << DrawCommands::Landscape);
   drawHiZ (cmd, wview);
   buildHiZ(cmd);
+  if(visTwoPass) {
+    visBuffer.runEarlyTwoPass(cmd, wview, zbuffer, uint32_t(hiz.hiZ.w()), uint32_t(hiz.hiZ.h()),
+                              camHistory.continuous && !taa.shot,
+                              [&](StorageImage* dst){ buildHiZ(cmd, dst, false); });
+    }
   frameGraph.recordPass("HiZ", ResNone, ResHiZ | ResDepth);
   if(treeProbe!=nullptr)
     copyProbeDepth(treeProbe->occluderDepth);
@@ -910,15 +923,8 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
   const bool history = historyView && DrawCommands::treeHistoryEnabled() &&
                        wview.treeHistoryCommands().prepareHistory(cmd, textureCast<const Texture2d&>(
                            usesAttachment(treeHistory.winners, TextureFormat::R32U, zbuffer.size())), fId);
-  const bool visActive = VisBuffer::enabled() &&
-                         !captureLandscapeDepth &&
-                         treeProbe==nullptr &&
-                         !settings.pathTraceEnabled &&
-                         ((DrawCommands::hiddenTypes >> DrawCommands::Static) & 1u)==0u &&
-                         wview.hasPagedVisBufferInstances();
-  visBuffer.setActiveThisFrame(visActive);
   { FrameProfile::Scope z(FrameProfile::Zone::VisibilityCpu);
-  wview.visibilityPass(cmd, 1, history, visActive);
+  wview.visibilityPass(cmd, 1, history, visActive, visTwoPass);
   ClusterPagePool::inst().recordFeedbackReadback(cmd, fId);
   if(treeProbe==nullptr && !captureLandscapeDepth)
     wview.visibilityStats(cmd, fId);
@@ -1268,16 +1274,21 @@ void Renderer::drawHiZ(Encoder<CommandBuffer>& cmd, WorldView& view) {
   view.drawHiZ(cmd);
   }
 
-void Renderer::buildHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Tempest::StorageImage* history) {
+void Renderer::buildHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Tempest::StorageImage* history, bool isHistoryFormat) {
+  const bool isHist = (history!=nullptr) && isHistoryFormat;
   auto& image = history!=nullptr ? *history : hiz.hiZ;
-  const auto& potPipeline = history!=nullptr ? shaders.hizHistoryPot : shaders.hiZPot;
-  const auto& mipPipeline = history!=nullptr ? shaders.hizHistoryMip : shaders.hiZMip;
+  const bool useVis = visBuffer.hasDepthForHiZ() && !(isHist ? shaders.hizHistoryPotVis.isEmpty() : shaders.hiZPotVis.isEmpty());
+  const auto& potPipeline = isHist ? (useVis ? shaders.hizHistoryPotVis : shaders.hizHistoryPot)
+                                   : (useVis ? shaders.hiZPotVis        : shaders.hiZPot);
+  const auto& mipPipeline = isHist ? shaders.hizHistoryMip : shaders.hiZMip;
   assert(image.w()<=128 && image.h()<=128); // shader limitation
 
-  cmd.setDebugMarker(history!=nullptr ? "HiZ-history-mip" : "HiZ-mip");
+  cmd.setDebugMarker(isHist ? "HiZ-history-mip" : "HiZ-mip");
   cmd.setFramebuffer({});
   cmd.setBinding(0, zbuffer, Sampler::nearest(ClampMode::ClampToEdge));
   cmd.setBinding(1, image);
+  if(useVis)
+    cmd.setBinding(2, visBuffer.depthSsbo());
   cmd.setPipeline(potPipeline);
   cmd.dispatch(size_t(image.w()), size_t(image.h()));
 
@@ -1308,7 +1319,7 @@ void Renderer::buildHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd, Tempest::
 
 void Renderer::drawGBuffer(Encoder<CommandBuffer>& cmd, uint8_t fId, WorldView& view,
                             DrawCommands::HistoryDraw history, Attachment* winners) {
-  if(visBuffer.activeThisFrame()) {
+  if(visBuffer.activeThisFrame() && !visBuffer.rasterizedEarlyThisFrame()) {
     visBuffer.rasterizeHw(cmd, view.sceneGlobals(), zbuffer,
                           view.visualObjects().instanceSsbo(), view.drawBuckets().ssbo(),
                           ClusterPagePool::inst());

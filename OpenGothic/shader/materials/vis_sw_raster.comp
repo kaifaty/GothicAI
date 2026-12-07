@@ -29,6 +29,11 @@ layout(binding = 4, std430) readonly  buffer  VisIndBuf    { uint      visDrawIn
 layout(binding = 5, std430) readonly  buffer  VisIdxBuf    { uint      visIndexLists[];    };
 #if defined(VISBUF_64)
 layout(binding = 6, std430) buffer            VisBuf64     { uint64_t  visBuf64[];         };
+#elif defined(VISBUF_32_DEPTH)
+layout(binding = 6, std430) buffer            VisDepth32   { uint      visDepth32[];       };
+#elif defined(VISBUF_32_ID)
+layout(binding = 6, std430) readonly  buffer  VisDepth32   { uint      visDepth32[];       };
+layout(binding = 8, std430) buffer            VisSwId32    { uint      visSwId32[];        };
 #endif
 layout(binding = 7)         uniform sampler2D zbufferTex;
 
@@ -91,9 +96,15 @@ void writeVisPixel(const int px, const int py, const uint rowBase, const float z
     if(z <= zLimit) {
       const float zOut = min(z, existingZ);
       const uint depthKey = 0xFFFFFFFFu - floatBitsToUint(zOut);
+      const uint pixIdx = rowBase + uint(px);
 #if defined(VISBUF_64)
       const uint64_t packed = (uint64_t(depthKey) << 32ul) | uint64_t(payload);
-      atomicMax(visBuf64[rowBase + uint(px)], packed);
+      atomicMax(visBuf64[pixIdx], packed);
+#elif defined(VISBUF_32_DEPTH)
+      atomicMax(visDepth32[pixIdx], depthKey);
+#elif defined(VISBUF_32_ID)
+      if(depthKey == visDepth32[pixIdx])
+        atomicMax(visSwId32[pixIdx], payload);
 #endif
       }
     }

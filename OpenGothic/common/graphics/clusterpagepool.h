@@ -328,6 +328,7 @@ class ClusterPagePool final {
     const Tempest::StorageBuffer& groupChildPageSsbo() const;
     const Tempest::StorageBuffer& instancesSsbo() const;
     const Tempest::StorageBuffer& visDrawIndirectSsbo() const;
+    const Tempest::StorageBuffer& visDrawIndirectPass2Ssbo() const;
     const Tempest::StorageBuffer& visPayloadSsbo() const;
     const Tempest::StorageBuffer& visIndexListsSsbo() const;
     uint32_t                      visPayloadCapacity() const { return visPayloadCap_; }
@@ -355,7 +356,19 @@ class ClusterPagePool final {
                   uint32_t lodDebug,
                   bool ordered = false,
                   bool visBufferActive = false,
-                  float visSwThresholdPx = 0.f);
+                  float visSwThresholdPx = 0.f,
+                  bool skipVisEligible = false,
+                  bool visOnly = false,
+                  const Tempest::Texture2d* prevHiZ = nullptr);
+    void retestVisDisoccluded(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                              const SceneGlobals& scene,
+                              const Tempest::StorageBuffer& visClusters,
+                              const Tempest::StorageBuffer& indirectCmd,
+                              const Tempest::StorageBuffer& cmdCaps,
+                              const Tempest::StorageBuffer& instanceSsbo,
+                              const Tempest::StorageBuffer& bucketSsbo,
+                              const Tempest::Texture2d& hiZ,
+                              float visSwThresholdPx);
     void cullVsm(const void* ownerTag,
                  Tempest::Encoder<Tempest::CommandBuffer>& cmd,
                  const SceneGlobals& scene,
@@ -480,9 +493,11 @@ class ClusterPagePool final {
     Tempest::StorageBuffer       vsmInstPagesGpu_;
     Tempest::StorageBuffer       vsmCutClustersGpu_;
     Tempest::StorageBuffer       visDrawIndirectGpu_;
+    Tempest::StorageBuffer       visDrawIndirectPass2Gpu_;
     Tempest::StorageBuffer       visDrawIndirectZeroGpu_;
     Tempest::StorageBuffer       visPayloadGpu_;
     Tempest::StorageBuffer       visIndexListsGpu_;
+    Tempest::StorageBuffer       visDisoccludedGpu_;
     uint32_t                     visPayloadCap_ = 0;
     Tempest::StorageBuffer       pagePriorityGpu_;
     Tempest::StorageBuffer       feedbackRead_[FramesInFlight];

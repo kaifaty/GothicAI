@@ -90,3 +90,53 @@
 | `128` | `0,745 / 0,068 / 0,848` (**`1,661 мс`**) | `0,537 / 0,050 / 0,312` (**`0,900 мс`**) | `0,731 / 0,045 / 0,290` (**`1,066 мс`**) | `1,46×` | `1755 МГц` |
 
 - **Итог шага 2.2:** оптимум `SW_PX = 32` ускорил растеризацию субпиксельной геометрии в `view-3-dense-city` в **`2,12×`** (`1,134 → 0,534 мс`), снизив суммарный `VisBuffer (SW + HW + Resolve)` до **`0,994 / 0,777 / 0,824 мс`** по всем трём ракурсам (менее половины бюджета `≤ 1,75 мс`, и в **`3,85×`** быстрее исходного прямого G-Buffer `3,175 мс` на `view-3-dense-city`). Пик VRAM `4 661–4 721 МиБ` (0 OOM). Локальные артефакты и кропы: `.bench-out/phase2-2/`.
+
+---
+
+## Шаг 2.3 — 2-Pass Hi-Z из глубины VisBuffer, 32-бит SW-паритет на Mac Metal и включение по умолчанию
+
+### Реализация
+- **Прямой Hi-Z из глубины VisBuffer (`OpenGothic/shader/hiz/hiz_pot.comp`, `renderer.{h,cpp}`, `shaders.{h,cpp}`):** добавлены варианты `hiz_pot_vis{64,32}` и `hiz_history_pot_vis{64,32}`, сворачивающие `min(zbuffer, visDepth)` напрямую из старших 32 бит `visBuf64[]` (Vulkan) или `visDepth32[]` (Metal) без дополнительного прохода копирования глубины.
+- **2-проходный окклюжн-куллинг VisBuffer (`visbuffer.{h,cpp}`, `clusterpagepool.{h,cpp}`, `cluster_bvh_eval.comp`, `cluster_page_cull.comp`, `vis_hiz_retest.comp`, `drawcommands.{h,cpp}`):**
+  - Включение по умолчанию флагом `OPENGOTHIC_VISBUFFER_HIZ` / `[INTERNAL] visBufferHiZ` (default `1`).
+  - Pass 1 (`cullVisBufferPass1`) отсекает статические кластеры по `prevHiZ` (8-угловая консервативная репроекция через `scene.reprojectClip * scene.viewProject`), откладывая закрытые кандидаты в `visDisoccluded[]`, и растеризует видимые в `VisBuffer-SW` + `VisBuffer-HW` до `visibilityPass(1)` и `drawGBuffer`.
+  - Обогащённый `hiz.hiZ` строится из `min(zbuffer, visDepth)` и сразу используется `vis_hiz_retest.comp` (Pass 2: повторный тест `visDisoccluded[]` + дорастеризация открывшихся кластеров), `visibilityPass(1)` (отсечение остальных vob’ов/деревьев/травы за VisBuffer-окклюдерами) и `drawTreeHistory`. После Pass 2 сохраняется `prevHiZ_` для следующего кадра.
+- **Портативный 32-битный Compute SW-растеризатор для Apple Silicon Metal (`!uses64BitAtomics()`):**
+  - `vis_sw_raster.comp` компилируется в два 32-битных варианта: `-DVISBUF_32_DEPTH` (`atomicMax(visDepth32[idx], depthKey)`) и `-DVISBUF_32_ID` (`if(depthKey == visDepth32[idx]) atomicMax(visSwId32[idx], payload)`). Порог на 32-бит пути ограничен `64.0` пкс (`effectiveSwThresholdPx()`).
+  - `vis_resolve.frag` под `-DVISBUF_ATT` композитирует `visDepth32` + `visSwId32` поверх `visIdTex` и записывает `gl_FragDepth` (`ZWriteEnabled(true)` на обоих путях).
+- **Исправление порядка барьеров `dispatchIndirect` в Tempest (`vcommandbuffer.cpp`, `dxcommandbuffer.cpp`):**
+  - В `VCommandBuffer::dispatchIndirect` и `DxCommandBuffer::dispatchIndirect` запись `S_Compute` стояла до `S_Indirect`, из-за чего потребление предыдущих `S_Compute → S_Indirect` зависимостей (`clusterBvhTraverseHiZ → bvhIndirectGpu_`) очищало `uavWrite[S_Indirect].depend[S_Compute]` и стирало только что записанную зависимость `visDrawIndirectGpu_` / `visDrawIndirectPass2Gpu_`. Перестановка `S_Indirect` перед `S_Compute` полностью устранила гонку `ComputeWrite → DrawIndirect` (на `view-1-closeup`: `767/782` пропусков → **`0/856`**).
+- **Включение по умолчанию:** `OPENGOTHIC_VISBUFFER` / `[INTERNAL] visBuffer` переведены в `true` (откат одной переменной `OPENGOTHIC_VISBUFFER=0` / `[INTERNAL] visBuffer=0`).
+
+### Замеры и проверки (2026-12-07)
+
+**1. Apple M1 Pro Metal (`gothic-mesh-impostor-test --gpu`, `r32u-att + sw32`):**
+- Живой паритет `VISBUFFER=0` против `VISBUFFER=1 SW_PX=0` (HW) и `VISBUFFER=1 SW_PX=64` (32-бит Compute SW) на `.clod` v3:
+  - `hw: maeAll = 2.543e-05/255 (max=1), maeObj = 0.00018/255 (max=1)`
+  - `sw64: maeAll = 2.543e-05/255 (max=1), maeObj = 0.00018/255 (max=1)`
+- Все проверки: `gothic-cluster-lod-test`, `gothic-mesh-impostor-test --gpu` (`2 960` пров.), `gothic-island-content-test` (`42 588` пров.), `gothic-island-program-test` (`835` пров.), `scripts/engine_layers.py`, `scripts/debt.py check --base origin/main`, `scripts/check.py run` (`12/12`) — PASS.
+
+**2. `ryzen-win` RTX 3080 (`2560×1440`, Vulkan 64-bit SSBO + 2-Pass Hi-Z, включено по умолчанию):**
+- **Детерминированный визуальный паритет (`highpoly-shots-det-p22.bench`, `Default ON` против `OPENGOTHIC_VISBUFFER=0`):**
+  - `view-1-closeup`: **`MAE = 0,1702/255`** (`px(>2) = 0,909%`).
+  - `view-2-flythrough`: **`MAE = 0,1867/255`** (`px(>2) = 1,559%`).
+  - Визуальная приёмка кропов с 16× диффом (`crop_v1_vis0_vs_default.jpg`, `crop_v2_vis0_vs_default.jpg` в `.bench-out/phase2-3b/`): 0 дыр, 0 артефактов, чистая граница кирпичной стены и булыжника.
+- **Производительность `highpoly-84m` (`2560×1440`, одна сборка, `VISBUFFER=0` vs `HIZ=0` vs `Default ON`):**
+
+| Сцена (`2560×1440`) | Режим | `Vis` (SW / HW / Res) | `HiZ` | `GBuffer` | **GPU Total p50** | Кадров (окно) | Пропусков |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `view-1-closeup` | `VISBUFFER=0` | `0,000 мс` | `0,089` | `2,626` | `10,858 мс` | `737` | — |
+| `view-1-closeup` | `VIS=1, HIZ=0` | `1,017` (`0,027 / 0,125 / 0,865`) | `0,088` | `0,376` | `9,384 мс` | `849` | `0/849` |
+| `view-1-closeup` | **`Default ON`** | **`1,006`** (`0,031 / 0,127 / 0,848`) | `0,582` | **`0,342`** | **`9,294 мс` (`−1,564 мс`)** | **`856` (`+16,1%`)** | **`0/856`** |
+| `view-2-flythrough` | `VISBUFFER=0` | `0,000 мс` | `0,124` | `2,481` | `13,450 мс` | `735` | — |
+| `view-2-flythrough` | `VIS=1, HIZ=0` | `0,878` (`0,520 / 0,015 / 0,319`) | `0,121` | `1,206` | `12,833 мс` | `775` | `0/775` |
+| `view-2-flythrough` | **`Default ON`** | **`0,785`** (`0,455 / 0,020 / 0,323`) | `0,399` | **`1,160`** | **`12,655 мс` (`−0,795 мс`)** | **`789` (`+7,3%`)** | **`0/789`** |
+| `view-3-dense-city` | `VISBUFFER=0` | `0,000 мс` | `0,132` | `3,271` | `14,498 мс` | `551` | — |
+| `view-3-dense-city` | `VIS=1, HIZ=0` | `1,058` (`0,735 / 0,012 / 0,313`) | `0,132` | `1,609` | `13,783 мс` | `583` | `0/583` |
+| `view-3-dense-city` | **`Default ON`** | **`1,094`** (`0,771 / 0,016 / 0,317`) | `0,402` | `1,742` | **`13,558 мс` (`−0,940 мс`)** | **`587` (`+6,5%`)** | **`0/587`** |
+
+- **Итоги шага 2.3 и всей Фазы 2:**
+  - `Default ON` (`OPENGOTHIC_VISBUFFER=1`, `OPENGOTHIC_VISBUFFER_HIZ=1`, `SW_PX=32`) быстрее и `VISBUFFER=0`, и `HIZ=0` на **всех трёх ракурсах** (`2 232` кадра против `2 023` для `VISBUFFER=0`, **`+10,3%`** суммарной пропускной способности; пик VRAM `4 610 МиБ` против `4 673 МиБ`, 0 OOM).
+  - Подсистемный бюджет `VisBuffer (SW + HW + Resolve) ≤ 1,75 мс` выполнен с запасом: **`1,006 / 0,785 / 1,094 мс`** (замеры подсистемы приводятся отдельно от целевого бюджета 8,33 мс на полный кадр игры).
+  - Совместимость `NEWWORLD g16` (`streaming-flythrough.bench`, `2560×1440`, `Default ON`): `run p50 = 8,521 мс` (`117,4 FPS`), `fly p50 = 9,238 мс` (`108,3 FPS`), `VisBuffer = 0,000 мс`, `17 670` сегментных кадров (`20 372` всего), пик VRAM `4 898 МиБ`, 0 OOM.
+  - Симуляция и логика NPC не затрагивались (изменения строго в `common/graphics/`, `shader/` и `Tempest/Engine/gapi/`). Локальные артефакты и кропы: `.bench-out/phase2-3b/`.

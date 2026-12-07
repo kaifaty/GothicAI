@@ -1787,8 +1787,8 @@ void VisualObjects::preFrameUpdateMorph() {
   }
 
 void VisualObjects::visibilityPass(Tempest::Encoder<Tempest::CommandBuffer> &cmd, int pass, bool history,
-                                   bool visBufferActive) {
-  drawCmd.visibilityPass(cmd, pass, history, visBufferActive);
+                                   bool visBufferActive, bool skipVisEligible) {
+  drawCmd.visibilityPass(cmd, pass, history, visBufferActive, skipVisEligible);
   }
 
 void VisualObjects::visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId) {
