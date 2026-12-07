@@ -83,6 +83,8 @@ uint32_t DrawClusters::alloc(const Bucket& bucket, size_t firstMeshlet, size_t m
   }
 
 void DrawClusters::free(uint32_t id, uint32_t numCluster) {
+  if(numCluster == 0 || id == uint32_t(-1))
+    return;
   freeLevels(id, numCluster);
   freeShadows(id, numCluster);
   for(size_t i=0; i<numCluster; ++i) {

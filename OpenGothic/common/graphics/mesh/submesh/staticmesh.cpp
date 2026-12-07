@@ -13,6 +13,8 @@
 #include "graphics/meshlevels.h"
 #include "graphics/rtproxyblas.h"
 #include "graphics/shaders.h"
+#include "graphics/visbuffer.h"
+#include "worldchunkbinary.h"
 
 struct LandscapePages::State {
   static constexpr size_t PageMeshlets = 4096;
@@ -174,6 +176,15 @@ StaticMesh::StaticMesh(const PackedMesh& mesh) :clusterLevels(mesh.clusterLevels
       meshletSpheres.emplace_back(b.pos.x, b.pos.y, b.pos.z, b.r);
     }
 
+  if(mesh.cookedChunk!=nullptr && mesh.cookedChunk->hasClusterPages() &&
+     Resources::hasGraphicsDevice() && ClusterPagePool::enabled() &&
+     VisBuffer::enabled() && VisBuffer::landscapeVisBufferEnabled()) {
+    pagedAsset = ClusterPagePool::inst().registerLandscapeAsset(
+        mesh.cookedChunk->toClusterPagesAsset(),
+        mesh.cookedChunk->filePath(),
+        mesh.cookedChunk->pageBlobFileOffset());
+    }
+
   if(Resources::hasGraphicsDevice() && Shaders::options().doRtScene) {
     LoadProbe::Vobs::Scope probe("mesh_gpu");
     for(size_t i=0;i<mesh.subMeshes.size();++i) {
@@ -196,6 +207,14 @@ StaticMesh::StaticMesh(const PackedMesh& mesh, LandscapePages& pages)
       sub[i].rtOffset  = sub[i].iboOffset;
       sub[i].rtLength  = sub[i].iboLength;
       }
+    }
+  if(mesh.cookedChunk!=nullptr && mesh.cookedChunk->hasClusterPages() &&
+     Resources::hasGraphicsDevice() && ClusterPagePool::enabled() &&
+     VisBuffer::enabled() && VisBuffer::landscapeVisBufferEnabled()) {
+    pagedAsset = ClusterPagePool::inst().registerLandscapeAsset(
+        mesh.cookedChunk->toClusterPagesAsset(),
+        mesh.cookedChunk->filePath(),
+        mesh.cookedChunk->pageBlobFileOffset());
     }
   bbox.assign(mesh.bbox());
   drawn = bbox;

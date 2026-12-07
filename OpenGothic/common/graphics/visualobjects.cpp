@@ -45,7 +45,9 @@ static RtScene::Category toRtCategory(DrawCommands::Type t) {
   }
 
 static bool isVisBufferEligible(DrawCommands::Type type, const Material& mat, bool isGhost, uint32_t deformCount) {
-  if(type!=DrawCommands::Static || mat.alpha!=Material::Solid || isGhost || deformCount!=0u)
+  const bool typeOk = (type==DrawCommands::Static) ||
+                      (type==DrawCommands::Landscape && VisBuffer::landscapeVisBufferEnabled());
+  if(!typeOk || mat.alpha!=Material::Solid || isGhost || deformCount!=0u)
     return false;
   if(mat.hair || mat.strand || mat.eye || mat.skin || mat.hasWrinkle() || mat.hasDetailNormal() ||
      mat.sheen>0.f || mat.isStreamBed || mat.aquaticFlora!=0 || mat.waterfallKind!=Waterfalls::Kind::None)
@@ -786,7 +788,7 @@ VisualObjects::Item VisualObjects::get(const AnimMesh& mesh, const Material& mat
 VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& mat,
                                        size_t iboOff, size_t iboLen, const PackedMesh::Cluster* cluster,
                                        DrawCommands::Type type, const Vec3* texturePosition, const TexelDensity* texel,
-                                       std::span<const PackedMesh::ClusterLevel> levels) {
+                                       std::span<const PackedMesh::ClusterLevel> levels, uint32_t pagedMaterial) {
   LoadProbe::Vobs::Scope probe("draw_instance");
   std::lock_guard<std::recursive_mutex> guard(textureSync);
   // return Item();
@@ -803,9 +805,30 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
   obj.iboLen    = uint32_t(iboLen);
   obj.bucketId  = bucketsMem.alloc(mat, mesh);
   obj.cmdId     = drawCmd.commandId(mat, type, obj.bucketId.toInt());
-  obj.clusterCount = uint32_t(iboLen/PackedMesh::MaxInd);
-  obj.clusterId = clusterId(cluster, mesh.firstMeshlet()+iboOff/PackedMesh::MaxInd, obj.clusterCount,
-                           obj.bucketId.toInt(), obj.cmdId, levels);
+  const bool usePagedLandscape = (type==DrawCommands::Landscape && mesh.pagedAsset!=nullptr &&
+                                  pagedMaterial!=uint32_t(-1) && obj.cmdId!=uint16_t(-1) &&
+                                  isVisBufferEligible(type, mat, mat.isGhost, 0u) &&
+                                  ClusterPagePool::enabled());
+  if(usePagedLandscape) {
+    const uint32_t meshletCount = uint32_t(iboLen/PackedMesh::MaxInd);
+    drawCmd.addClusters(obj.cmdId, meshletCount);
+    const uint32_t maxPaged = pagedMaterial < mesh.pagedAsset->submeshMaxClusters.size()
+                                  ? mesh.pagedAsset->submeshMaxClusters[pagedMaterial] : 0u;
+    if(maxPaged > meshletCount) {
+      obj.pagedMainCmdId      = obj.cmdId;
+      obj.pagedPayloadReserve = maxPaged - meshletCount;
+      drawCmd.addClusters(obj.pagedMainCmdId, obj.pagedPayloadReserve);
+      }
+    obj.clusterCount    = 0u;
+    obj.clusterId       = uint32_t(-1);
+    obj.pagedInstanceId = ClusterPagePool::inst().addInstance(
+        this, *mesh.pagedAsset, ClusterPages::InvalidIndex, obj.bucketId.toInt(), obj.cmdId, pagedMaterial,
+        /*isLandscape=*/true, /*visBufferEligible=*/true);
+    } else {
+    obj.clusterCount = uint32_t(iboLen/PackedMesh::MaxInd);
+    obj.clusterId = clusterId(cluster, mesh.firstMeshlet()+iboOff/PackedMesh::MaxInd, obj.clusterCount,
+                             obj.bucketId.toInt(), obj.cmdId, levels);
+    }
   obj.alpha     = mat.alpha;
   obj.timeShift = -scene.tickCount;
 
@@ -871,9 +894,11 @@ void VisualObjects::free(size_t id) {
     drawCmd.addClusters(obj.pagedMainCmdId, -obj.pagedPayloadReserve);
   if(obj.impostorShadowCmd!=uint16_t(-1))
     setImpostorShadow(obj, false);
-  drawCmd.removeBough(obj.clusterId);
-  freeLevelBand(obj);
-  clustersMem.free(obj.clusterId, obj.clusterCount);
+  if(obj.clusterCount>0 && obj.clusterId!=uint32_t(-1)) {
+    drawCmd.removeBough(obj.clusterId);
+    freeLevelBand(obj);
+    clustersMem.free(obj.clusterId, obj.clusterCount);
+    }
   if(Shaders::options().doRtScene) {
     // the slot goes at the next frame; a reused id is marked again by its new object
     std::lock_guard<std::mutex> guard(rtSync);

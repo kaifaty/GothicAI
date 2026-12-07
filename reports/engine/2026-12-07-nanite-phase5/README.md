@@ -156,3 +156,53 @@
 - **Детерминированный паритет (`highpoly-shots-det.bench`, `2560×1440`, `TAA=0`, `tileBin=1` vs `0`):** `view-1-closeup` — **`MAE = 0,05729 / 255`** (`p99.9 = 11`, `max = 90`), что **ниже собственного межкадрового шума `OFF1 vs OFF2`** (`MAE = 0,07128 / 255`, `p99.9 = 12`, `max = 126` из-за живой воды/SSR); на ×8 диффе город, скалы, дома и дисплейсмент-блоки совпадают без швов на границах тайлов.
 
 ![Паритет тайл-биннинга VisBuffer Resolve: OFF, ON и ×8 diff (полный кадр и 1:1 кроп)](tile-binning-parity.jpg)
+
+---
+
+## Шаг 5.2 — Перевод `T_LANDSCAPE` в `VisBuffer` (`.wcb v7` → `ClusterPagePool`, Per-Chunk Material LUT, корзина `TILE_LANDSCAPE` и `pagedPullPosition`)
+
+Дата: 2026-12-08. Ветка: `feat/nanite-phase5-2-landscape-visbuffer`.
+
+### Цель и критерии приёмки
+- Подключить сжатые 64 КиБ страницы `.wcb v7` ландшафта напрямую в `ClusterPagePool` и `VisBuffer` (вкл. `landscape_blend.glsl`, `grass_ground.glsl`, `grass_track.glsl`, `L_LandscapeSeam = 16`, `L_GrassBorder = 17`, точный порядок `SpecularAA` до `grassGround`, отсечение SW ландшафта `≤ 12` пкс) за переключателем `OPENGOTHIC_LANDSCAPE_VISBUFFER=0|1` / `[INTERNAL] landscapeVisBuffer=0|1`.
+- Исключить взрыв инстансов `ClusterPagePool` на 403–463 чанках мира и не раздувать VGPR основных корзин `VIS_RESOLVE_LIGHT`/`VIS_RESOLVE_HEAVY`.
+- Проверить визуальный паритет на Apple M1 Pro Metal (`OPENGOTHIC_MS=1` и `=0`) и на `ryzen-win` RTX 3080 (`2560×1440` Vulkan) на базах `base-x1-m3` (`473K` треуг.) и `base-g16-m3` (`7,58M` треуг.), принять решение по умолчанию по фактическому профилю GPU.
+
+### Реализация и ключевые оптимизации
+1. **Per-Chunk Material LUT в `ClusterPagePool` (`clusterpagepool.{h,cpp}`, `cluster_bvh_{traverse,eval}.comp`, `cluster_page_cull.comp`, `vis_hiz_retest.comp`):**
+   - Все непрозрачные материалы одного чанка `(ownerTag, assetId)` объединяются в **1 `PagedInstance`** (`flags |= 64u`, `bucketId = lutOffset`, `commandId = lutCount`) поверх `matLutGpu_` (`uvec2(bucketId, commandId)` на локальный материал), сокращая число задач пула в ~4× (`tasks = 2 186…3 227` вместо `~14 000`) и снижая оверхед `VisBuffer-Cull-P1` на `base-x1` до `+0,008…0,023 мс`.
+   - Упакованный хендл `0x80000000u | ((gpuId & 0x7FFFFu) << 12u) | (materialIndex & 0xFFFu)` полностью сохраняет API `VisualObjects`/`Landscape` (`updateInstanceBinding`, `setInstanceActive`, `removeInstance`).
+2. **Умная 3-корзинная классификация (`vis_tile_classify.comp`, `vis_resolve.frag`, `visbuffer.cpp`, `shaders.{h,cpp}`):**
+   - Простая архитектура `T_LANDSCAPE` (стены, крыши, мостовые Хориниса без `landscapeMeta` и травы) уходит в лёгкую **Bin 0 (`VIS_RESOLVE_LIGHT`)**; архитектура с окнами/эмиссивом/POM/антитайлингом — в **Bin 1 (`VIS_RESOLVE_HEAVY`)**; природный рельеф (`landscapeMeta != 0` или `BK_GRASS|BK_GROUND|BK_VERGE|BK_TRACK`) — в выделенную **Bin 2 (`VIS_RESOLVE_LANDSCAPE`)** без кода и биндингов `parallax`/`antitile`/`projection`/`disp`/`tree`/`instanceMem`/`motion`.
+   - В `vis_resolve.frag` `dFdx/dFdy(shadedNormal)` и `specularAaRoughness` вычисляются в uniform control flow **до** `grassOwnGround` / `applyLandscapeBlendAfterGrass` / `grassGround` (точное совпадение с `main_gbuffer.frag:275,558-575`).
+3. **Универсальные ускорения куллинга и растеризации (работают и при `OPENGOTHIC_LANDSCAPE_VISBUFFER=0`):**
+   - **Позиционный декодер `pagedPullPosition()` (`cluster_page_decode.glsl`, `vis_hw_raster.vert`, `vis_sw_raster.comp`):** для всего ландшафта и всех жёстких объектов без деформации/fatness/листвы пропускается декодирование октаэдральной нормали, UV, цвета и скина — ускорило `VisBuffer-SW` на **`−35,8 %`** (`0,827 → 0,531 мс` в `view-3-dense-city`, **`−0,296 мс`**) и **`−17,3 %`** в `view-2` (`0,503 → 0,416 мс`).
+   - **Динамический размер `bvhLeavesGpu_` до `2M` листьев (`clusterpagepool.cpp`):** устранил ежекадровый multi-batch fallback на `base-g16-m3` (`−0,55 мс` суммарно по `VisBuffer-Cull-P1`, `VSM-static-dirty` и `VSM-dynamic-overlay`).
+   - **Битовый скан VSM (`cluster_bvh_traverse.comp`):** пропуск слов солнца/omni по `skipSun`/`skipOmni` в `VSM-static-dirty` и скан `~vsm.header.cachedBits[w]` для статичных инстансов в `VSM-dynamic-overlay` (`−0,097 мс` на `base-g16-m3`).
+
+### Замеры и проверки
+
+#### 1. Apple M1 Pro Metal (`OPENGOTHIC_MS=1` и `OPENGOTHIC_MS=0`)
+- `gothic-mesh-impostor-test --gpu` (`3 064` проверок, оба режима `MS=1` и `MS=0`) — **PASS**:
+  - `GPU landscape VisBuffer parity: hwVsLegacyMae = 0,03695 (max = 10), hwVsSwMae = 0,02291 (max = 7)`;
+  - `GPU VisBuffer tile binning parity: pureLightMae = 0, pureHeavyMae = 0, mixedSwMae = 0 (max = 0)`.
+- `gothic-wcb-contract` (синтетические `.wcb v7` 15 секций + обратная совместимость v6 + `ClusterPages::validate`), `gothic-island-content-test` (`42 588` пров.), `gothic-island-program-test` (`835` пров.), `gothic-cluster-lod-test`, `gothic-vsm-grid-test` (`79 114` пров.), `scripts/engine_layers.py` (`0` нарушений) — **PASS**.
+
+#### 2. `ryzen-win` RTX 3080 (`2560×1440` Vulkan, `highpoly-nanite.bench`, `Disp=1`, `MP4=1`, `VsmOmniCache=1`, `TileBin=1`)
+
+Артефакты прогонов (вне git): `D:\gothic-ai\nanite-phase0\runs\p52{opt,v2,v3,v4}-*`.
+
+| База / ракурс (`2560×1440`) | `GBuffer` Δ | `VisBuf-Resolve` Δ | `VisBuf-HW` Δ | `VSM-dyn` Δ | `HiZ-occ` Δ | `TOTAL_GPU` P50 (`OFF → ON`) |
+|---|---:|---:|---:|---:|---:|---:|
+| **`base-g16-m3` (`7,58M` треуг.) `view-3-dense-city`** | **`−1,248 мс`** | `+0,879 мс` | `+0,139 мс` | **`−0,097 мс`** | **`−0,060 мс`** | `11,937 → 12,110 мс` (`+0,174 мс`, `+1,5 %`) |
+| `base-g16-m3` `view-2-flythrough` | **`−0,696 мс`** | `+0,514 мс` | `+0,123 мс` | **`−0,039 мс`** | **`−0,043 мс`** | `10,530 → 10,840 мс` (`+0,310 мс`, `+2,9 %`) |
+| `base-g16-m3` `view-1-closeup` | `−0,200 мс` | `+0,303 мс` | `+0,126 мс` | **`−0,050 мс`** | `−0,015 мс` | `10,043 → 10,427 мс` (`+0,385 мс`, `+3,8 %`) |
+| `base-x1-m3` (`473K` треуг.) `view-3-dense-city` | `−0,752 мс` | `+0,750 мс` | `+0,120 мс` | `+0,046 мс` | **`−0,105 мс`** | `10,300 → 10,456 мс` (`+0,156 мс`, `+1,5 %`) |
+| `base-x1-m3` `view-2-flythrough` | `−0,407 мс` | `+0,432 мс` | `+0,099 мс` | `+0,001 мс` | **`−0,095 мс`** | `9,693 → 10,009 мс` (`+0,316 мс`, `+3,3 %`) |
+| `base-x1-m3` `view-1-closeup` | `−0,114 мс` | `+0,292 мс` | `+0,126 мс` | `−0,002 мс` | `−0,032 мс` | `10,251 → 10,748 мс` (`+0,497 мс`, `+4,8 %`) |
+
+- **Универсальный выигрыш на `OFF` от `pagedPullPosition()` + VSM bit-scan:** `VisBuffer-SW` снизился с **`0,827 → 0,531 мс` (`−0,296 мс`, `−35,8 %`)** в `view-3-dense-city` и с `0,503 → 0,416 мс` (`−0,087 мс`) в `view-2`, `VisBuffer-Resolve` удержался на `0,128–0,138 мс`.
+- **Решение по значению по умолчанию:** на оригинальном низкополигональном `NEWWORLD` (`473K` треуг., крупные треугольники `50–200` пкс без квад-овердроу) аппаратный `GBuffer` быстрее декодирования `VisBuffer` на `+0,16…0,50 мс`; на `base-g16` (`7,58M` треуг.) `GBuffer` уже теряет **`1,25 мс`**, а `VisBuffer` практически выходит в паритет (`+0,17 мс`) и масштабируется `O(пикселей)` для более плотного ремастер-ландшафта (`> 15M` треуг.). По аналогии с `OPENGOTHIC_DISPLACEMENT=0` переключатель `OPENGOTHIC_LANDSCAPE_VISBUFFER` оставлен **`0` по умолчанию** (opt-in через `OPENGOTHIC_LANDSCAPE_VISBUFFER=1` / `[INTERNAL] landscapeVisBuffer=1`), чтобы сохранить чистый выигрыш `−0,30 мс` на текущей базе без регрессий.
+- **Детерминированный паритет (`landscape-det-p52v7.bench`, `2560×1440`, `TAA=0`):** `view-meadow-far` **`MAE = 0,169/255`**, `view-meadow` **`MAE = 0,397/255`**, `view-market` **`MAE = 0,521/255`** (нулевой цветовой сдвиг `signed_mean = −0,009`, мелкая рябь `±1/255` из-за фазы 0,6 мм целочисленной сетки `floor(pos.xz * 16.0)` в `grassValueNoise` при 16-битном квантовании координат чанка; 0 швов на стыках 64 м чанков и тайлов).
+
+![Паритет ландшафта в VisBuffer: OFF, ON и ×8 diff](landscape-visbuf-parity.jpg)

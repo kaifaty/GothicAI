@@ -6,17 +6,17 @@
 #include "common.glsl"
 #include "scene.glsl"
 
-// Nanite Phase 5.4 — Hierarchical 64x64 / 32x32 / 16x16 Tile-Based Material Classifier
+// Nanite Phase 5.2 + 5.4 — Hierarchical 64x64 / 32x32 / 16x16 Tile-Based Material Classifier
 // for Deferred VisBuffer Resolve.
 // Classifies each 64x64 super-tile (16x16 workgroup iterating 4x4 coalesced 16x16 sub-tiles)
 // and coalesces uniform regions into 64x64 or 32x32 quads (3.1% / 6.25% diagonal 2x2 helper-quad
 // overhead vs 25% on 8x8 quads), while preserving 16x16 precision along sky/material boundaries:
 //   - TILE_EMPTY (skipped completely — zero shading on sky, water, transparent/legacy pixels)
-//   - Bin 0 (TILE_LIGHT): simple rigid/static solid PBR/ORM + SpecularAA + motion vectors (low VGPR)
-//   - Bin 1 (TILE_HEAVY): displaced micro-tess, active near POM/displacement, rigged tree wind,
-//                         antitile, projection, window glow, hearth fire, foliage, crown, SSS.
-// Preserves multiples of 2x2 hardware quads so dFdx/dFdy in specularAaRoughness
-// and Apple Metal TBDR single-render-pass tile memory remain 100% intact.
+//   - Bin 0 (TILE_LIGHT):     plain rigid PBR/ORM objects AND architectural landscape + SpecularAA + motion (low VGPR)
+//   - Bin 1 (TILE_HEAVY):     complex objects & architectural landscape (disp, near POM, rigged trees, antitile, proj, window, foliage, SSS)
+//   - Bin 2 (TILE_LANDSCAPE): natural terrain landscape only (landscape_blend, grass_ground/track; no obj/disp/tree/pom/antitile/proj)
+// Mixed natural-landscape + object/arch 16x16 boundary tiles emit into both Bin 2 and Bin 0/1; each shader discards
+// non-matching pixels after uniform dFdx/dFdy so neither shader carries the other's VGPR footprint.
 layout(local_size_x = 16, local_size_y = 16) in;
 
 layout(binding = 0, std140) uniform           UboScene        { SceneDesc scene;            };
@@ -40,8 +40,9 @@ layout(push_constant, std430) uniform UboPush {
   } push;
 
 const uint VIS_ID_DISPLACED_BIT = 0x80000000u;
-const uint TILE_VALID_BIT       = 1u;
-const uint TILE_HEAVY_BIT       = 2u;
+const uint TILE_OBJ_LIGHT_BIT   = 1u;
+const uint TILE_OBJ_HEAVY_BIT   = 2u;
+const uint TILE_LANDSCAPE_BIT   = 4u;
 const float POM_FADE_END_CM     = 1600.0;
 // Generous triangle-span margin for whole-cluster N=1 vertex displacement (a single roof/wall
 // triangle may span several meters, so its near vertex can enter dispFadeEnd while a pixel lies farther).
@@ -87,50 +88,72 @@ uint classifyPixel(const uvec2 px) {
   if(visId == 0u)
     return 0u;
 
-  uint mask = TILE_VALID_BIT;
-  if((visId & VIS_ID_DISPLACED_BIT) != 0u) {
-    return mask | TILE_HEAVY_BIT;
+  if((visId & VIS_ID_DISPLACED_BIT) != 0u)
+    return TILE_OBJ_HEAVY_BIT;
+
+  const uint   visClusterIdx = (visId >> 7u) - 1u;
+  const uvec4  cl            = visPayload[visClusterIdx];
+  const bool   isLandscape   = (cl.x == 0xFFFFFFFFu);
+  const Bucket b             = bucket[cl.z];
+  const uint   bFlags        = b.flags;
+
+  if(isLandscape) {
+    const bool hasGrass = (bFlags & (BK_GRASS | BK_GROUND | BK_VERGE | BK_TRACK)) != 0u;
+    const bool hasBlend = (b.landscapeMeta != 0u) &&
+                          ((scene.viewFlags2 & (VF2_LANDSCAPE_BLEND | VF2_LANDSCAPE_CLIFF)) != 0u);
+    if(hasGrass || hasBlend)
+      return TILE_LANDSCAPE_BIT;
+    } else {
+    const uint rigPoseRef = cl.w >> 8u;
+    if(rigPoseRef != 0u)
+      return TILE_OBJ_HEAVY_BIT;
     }
 
-  const uint  visClusterIdx = (visId >> 7u) - 1u;
-  const uvec4 cl            = visPayload[visClusterIdx];
-  const uint  rigPoseRef    = cl.w >> 8u;
-  if(cl.x == 0xFFFFFFFFu || rigPoseRef != 0u) {
-    return mask | TILE_HEAVY_BIT;
-    }
-
-  const Bucket b      = bucket[cl.z];
-  const uint   bFlags = b.flags;
   const uint alwaysHeavyFlags = BK_ANTITILE | BK_PROJECTION | BK_WINDOW |
                                 BK_FOLIAGE | BK_CROWN | BK_SSS;
-  if((bFlags & alwaysHeavyFlags) != 0u || b.emissive > 0.0) {
-    return mask | TILE_HEAVY_BIT;
-    }
+  if((bFlags & alwaysHeavyFlags) != 0u || b.emissive > 0.0)
+    return TILE_OBJ_HEAVY_BIT;
 
   // Distance-aware check for POM and whole-cluster N=1 displacement:
   // viewZ <= length(camPos - pos), so beyond maxRangeCm neither effect can activate.
-  const bool dispOn = ((push.flags & 2u) != 0u) &&
+  const bool dispOn = !isLandscape && ((push.flags & 2u) != 0u) &&
                       ((b.extraFlags & BK2_DISPLACEMENT) != 0u) &&
                       (b.dispScaleCm > 0.0);
   const bool pomOn  = ((scene.viewFlags2 & VF2_PARALLAX) != 0u) &&
                       ((bFlags & (BK_PARALLAX | BK_ORM)) == (BK_PARALLAX | BK_ORM));
   if(dispOn || pomOn) {
-    if(!hasDepth) {
-      return mask | TILE_HEAVY_BIT;
-      }
+    if(!hasDepth)
+      return TILE_OBJ_HEAVY_BIT;
     const float dispFadeEnd = dispOn ? float((b.dispFadePacked >> 16u) & 0xFFFFu) : 0.0;
     const float dispRange   = dispOn ? (dispFadeEnd + DISP_TRI_MARGIN_CM) : 0.0;
     const float pomRange    = pomOn ? ((dispOn ? dispFadeEnd * 1.25 : POM_FADE_END_CM) + 100.0) : 0.0;
     if(viewZ <= max(dispRange, pomRange))
-      mask |= TILE_HEAVY_BIT;
+      return TILE_OBJ_HEAVY_BIT;
     }
-  return mask;
+  return TILE_OBJ_LIGHT_BIT;
   }
 
 void emitTile(const uint bin, const uint x16, const uint y16, const uint sizeLog2) {
   const uint slot = atomicAdd(tileIndirect[bin * 4u + 1u], 1u);
   if(slot < push.maxTiles)
     tileCoords[bin * push.maxTiles + slot] = (x16 & 0x3FFu) | ((y16 & 0x3FFu) << 10u) | ((sizeLog2 & 3u) << 20u);
+  }
+
+// Normalized sub-tile code:
+//   0 = EMPTY
+//   1 = pure LIGHT (bin 0)
+//   2 = pure HEAVY (bin 1)
+//   4 = pure LANDSCAPE (bin 2)
+//   5 = mixed LIGHT + LANDSCAPE (bin 0 + bin 2)
+//   6 = mixed HEAVY + LANDSCAPE (bin 1 + bin 2)
+void emitCode(const uint code, const uint x16, const uint y16, const uint sizeLog2) {
+  const uint objKind = code & 3u;
+  if(objKind == 1u)
+    emitTile(0u, x16, y16, sizeLog2);
+  else if(objKind == 2u)
+    emitTile(1u, x16, y16, sizeLog2);
+  if((code & 4u) != 0u)
+    emitTile(2u, x16, y16, sizeLog2);
   }
 
 void main() {
@@ -161,8 +184,10 @@ void main() {
   if(gl_LocalInvocationIndex == 0u) {
     uint b[16];
     for(uint i = 0u; i < 16u; ++i) {
-      const uint m = sSubMask[i];
-      b[i] = ((m & TILE_VALID_BIT) == 0u) ? 0u : (((m & TILE_HEAVY_BIT) != 0u) ? 2u : 1u);
+      const uint m       = sSubMask[i];
+      const uint objKind = ((m & TILE_OBJ_HEAVY_BIT) != 0u) ? 2u : (((m & TILE_OBJ_LIGHT_BIT) != 0u) ? 1u : 0u);
+      const uint lsBit   = ((m & TILE_LANDSCAPE_BIT) != 0u) ? 4u : 0u;
+      b[i] = objKind | lsBit;
       }
 
     const uint gx16 = gl_WorkGroupID.x * 4u;
@@ -179,7 +204,7 @@ void main() {
 
     if(allSame) {
       if(b0 != 0u)
-        emitTile(b0 - 1u, gx16, gy16, 2u); // 64x64 super-tile
+        emitCode(b0, gx16, gy16, 2u); // 64x64 super-tile
       } else {
       for(uint qy = 0u; qy < 2u; ++qy) {
         for(uint qx = 0u; qx < 2u; ++qx) {
@@ -190,12 +215,12 @@ void main() {
           const uint qb  = b[i00];
           if(qb == b[i01] && qb == b[i10] && qb == b[i11]) {
             if(qb != 0u)
-              emitTile(qb - 1u, gx16 + qx * 2u, gy16 + qy * 2u, 1u); // 32x32 quadrant
+              emitCode(qb, gx16 + qx * 2u, gy16 + qy * 2u, 1u); // 32x32 quadrant
             } else {
-            if(b[i00] != 0u) emitTile(b[i00] - 1u, gx16 + qx * 2u + 0u, gy16 + qy * 2u + 0u, 0u); // 16x16
-            if(b[i01] != 0u) emitTile(b[i01] - 1u, gx16 + qx * 2u + 1u, gy16 + qy * 2u + 0u, 0u);
-            if(b[i10] != 0u) emitTile(b[i10] - 1u, gx16 + qx * 2u + 0u, gy16 + qy * 2u + 1u, 0u);
-            if(b[i11] != 0u) emitTile(b[i11] - 1u, gx16 + qx * 2u + 1u, gy16 + qy * 2u + 1u, 0u);
+            if(b[i00] != 0u) emitCode(b[i00], gx16 + qx * 2u + 0u, gy16 + qy * 2u + 0u, 0u); // 16x16
+            if(b[i01] != 0u) emitCode(b[i01], gx16 + qx * 2u + 1u, gy16 + qy * 2u + 0u, 0u);
+            if(b[i10] != 0u) emitCode(b[i10], gx16 + qx * 2u + 0u, gy16 + qy * 2u + 1u, 0u);
+            if(b[i11] != 0u) emitCode(b[i11], gx16 + qx * 2u + 1u, gy16 + qy * 2u + 1u, 0u);
             }
           }
         }

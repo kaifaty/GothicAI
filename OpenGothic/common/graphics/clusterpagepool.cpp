@@ -11,6 +11,7 @@
 #include <fstream>
 #include <string_view>
 
+#include "graphics/drawcommands.h"
 #include "graphics/shaders.h"
 #include "resources.h"
 #include "settings.h"
@@ -203,6 +204,7 @@ void ClusterPagePool::resetDevice() {
   groupChildPageGpu_ = {};
   bvhNodesGpu_       = {};
   instancesGpu_      = {};
+  matLutGpu_         = {};
   pageTasksGpu_      = {};
   ownerInstIdsGpu_   = {};
   rigBonesGpu_       = {};
@@ -244,6 +246,7 @@ void ClusterPagePool::resetDevice() {
   groupChildPageDirty_ = !groupChildPageCpu_.empty();
   bvhNodesDirty_       = !bvhNodesCpu_.empty();
   instancesDirty_      = !instancesCpu_.empty();
+  matLutDirty_         = !matLutCpu_.empty();
   ownerInstDirty_      = !instancesCpu_.empty();
   rigBonesDirty_       = !rigBonesCpu_.empty();
   rigJobsDirty_        = !rigJobsCpu_.empty();
@@ -496,6 +499,37 @@ std::shared_ptr<ClusterPagePool::Asset> ClusterPagePool::registerAsset(MeshClust
   return handle;
   }
 
+std::shared_ptr<ClusterPagePool::Asset> ClusterPagePool::registerLandscapeAsset(ClusterPages::Asset&& asset,
+                                                                                const std::filesystem::path& filePath,
+                                                                                uint64_t pageBlobFileOffset) {
+  if(asset.pages.empty() || asset.bvhNodes.empty() || asset.rootPageCount == 0u)
+    return nullptr;
+  MeshClusterLod::PagedMetadata meta;
+  meta.filePath           = filePath;
+  meta.pageBlobFileOffset = pageBlobFileOffset;
+  meta.positionStep       = asset.positionStep;
+  meta.clusterCount       = asset.clusterCount;
+  meta.groups             = std::move(asset.groups);
+  meta.groupChildPage     = std::move(asset.groupChildPage);
+  meta.bvhNodes           = std::move(asset.bvhNodes);
+  meta.pages              = std::move(asset.pages);
+  meta.pageDeps           = std::move(asset.pageDeps);
+  if(filePath.empty()) {
+    // In-memory cooked chunk (e.g. unit test without disk .wcb): upload all pages as root pages.
+    meta.rootPageCount = uint32_t(meta.pages.size());
+    meta.rootPagesBlob = std::move(asset.pageBlob);
+    } else {
+    meta.rootPageCount = asset.rootPageCount;
+    size_t rootEnd = 0u;
+    for(uint32_t pid = 0u; pid < meta.rootPageCount && pid < meta.pages.size(); ++pid)
+      rootEnd = std::max(rootEnd, size_t(meta.pages[pid].blobOffset) + size_t(meta.pages[pid].byteSize));
+    if(rootEnd > asset.pageBlob.size())
+      return nullptr;
+    meta.rootPagesBlob.assign(asset.pageBlob.begin(), asset.pageBlob.begin() + ptrdiff_t(rootEnd));
+    }
+  return registerAsset(std::move(meta), {});
+  }
+
 void ClusterPagePool::unregisterAsset(uint32_t assetId) {
   std::lock_guard<std::mutex> lk(mutex_);
   if(assetId >= assets_.size() || !assets_[assetId].alive)
@@ -522,6 +556,68 @@ uint32_t ClusterPagePool::addInstance(const void* ownerTag, const Asset& asset, 
                                       uint32_t commandId, uint32_t materialIndex, bool isLandscape,
                                       bool visBufferEligible) {
   std::lock_guard<std::mutex> lk(mutex_);
+  // Phase 5.2 Per-Chunk Material LUT: coalesce all solid materials of a landscape chunk asset
+  // into a single PagedInstance (10-15x fewer BVH traversals in VisBuffer-Cull & VSM).
+  if(isLandscape && instanceId == ClusterPages::InvalidIndex && visBufferEligible &&
+     materialIndex != ClusterPages::InvalidIndex && materialIndex < 4096u &&
+     materialIndex < asset.submeshMaxClusters.size()) {
+    const std::pair<const void*, uint32_t> key{ownerTag, asset.assetId};
+    uint32_t gpuId = InvalidInstance;
+    if(const auto it = chunkLutByOwnerAsset_.find(key); it != chunkLutByOwnerAsset_.end()) {
+      gpuId = it->second;
+      } else {
+      if(!freeInstances_.empty()) {
+        gpuId = freeInstances_.back();
+        freeInstances_.pop_back();
+        } else {
+        gpuId = uint32_t(instancesCpu_.size());
+        instancesCpu_.emplace_back();
+        instanceOwners_.push_back(nullptr);
+        }
+      const uint32_t lutCount  = uint32_t(asset.submeshMaxClusters.size());
+      const uint32_t lutOffset = uint32_t(matLutCpu_.size());
+      matLutCpu_.resize(size_t(lutOffset) + size_t(lutCount));
+      matLutSaved_.resize(size_t(lutOffset) + size_t(lutCount));
+      matLutActive_.resize(size_t(lutOffset) + size_t(lutCount), 0u);
+
+      GpuInstance gi {};
+      gi.assetId         = asset.assetId;
+      gi.instanceId      = ClusterPages::InvalidIndex;
+      gi.bucketId        = lutOffset;
+      gi.commandId       = lutCount;
+      gi.materialIndex   = ClusterPages::InvalidIndex;
+      gi.bvhRootNode     = asset.bvhNodeOffset;
+      gi.pageTableOffset = asset.pageTableOffset;
+      gi.groupOffset     = asset.groupOffset;
+      gi.pageCount       = asset.pageCount;
+      gi.rootPageCount   = asset.rootPageCount;
+      gi.flags           = 1u | 2u | 8u | 64u | (asset.offlineWindBounds ? 32u : 0u);
+      gi.rigPoseRef      = 0u;
+      instancesCpu_[gpuId]  = gi;
+      instanceOwners_[gpuId] = ownerTag;
+      chunkLutByOwnerAsset_[key] = gpuId;
+      chunkLutByGpuInst_[gpuId]  = {gpuId, lutOffset, lutCount, 0u, 0u, ownerTag, asset.assetId};
+      instancesDirty_ = true;
+      ownerInstDirty_ = true;
+      pageTasksValid_ = false;
+      }
+    auto& grp = chunkLutByGpuInst_[gpuId];
+    const uint32_t slot = grp.lutOffset + materialIndex;
+    matLutSaved_[slot]  = {bucketId, commandId};
+    matLutCpu_[slot]    = {bucketId, commandId};
+    matLutActive_[slot] = 1u;
+    ++grp.refCount;
+    ++grp.activeCount;
+    if((instancesCpu_[gpuId].flags & 1u) == 0u) {
+      instancesCpu_[gpuId].flags |= 1u;
+      instancesDirty_ = true;
+      ownerInstDirty_ = true;
+      pageTasksValid_ = false;
+      }
+    matLutDirty_ = true;
+    return MatLutHandleBit | ((gpuId & 0x7FFFFu) << 12u) | (materialIndex & 0xFFFu);
+    }
+
   uint32_t id = InvalidInstance;
   if(!freeInstances_.empty()) {
     id = freeInstances_.back();
@@ -590,6 +686,22 @@ uint32_t ClusterPagePool::addInstance(const void* ownerTag, const Asset& asset, 
 
 void ClusterPagePool::updateInstanceBinding(uint32_t pagedInstanceId, uint32_t bucketId, uint32_t commandId) {
   std::lock_guard<std::mutex> lk(mutex_);
+  if((pagedInstanceId & MatLutHandleBit) != 0u) {
+    const uint32_t gpuId  = (pagedInstanceId >> 12u) & 0x7FFFFu;
+    const uint32_t matIdx = pagedInstanceId & 0xFFFu;
+    const auto it = chunkLutByGpuInst_.find(gpuId);
+    if(it == chunkLutByGpuInst_.end() || matIdx >= it->second.lutCount)
+      return;
+    const uint32_t slot = it->second.lutOffset + matIdx;
+    if(matLutSaved_[slot].bucketId != bucketId || matLutSaved_[slot].commandId != commandId) {
+      matLutSaved_[slot] = {bucketId, commandId};
+      if(matLutActive_[slot] != 0u) {
+        matLutCpu_[slot] = {bucketId, commandId};
+        matLutDirty_ = true;
+        }
+      }
+    return;
+    }
   if(pagedInstanceId >= instancesCpu_.size())
     return;
   auto& gi = instancesCpu_[pagedInstanceId];
@@ -602,6 +714,37 @@ void ClusterPagePool::updateInstanceBinding(uint32_t pagedInstanceId, uint32_t b
 
 void ClusterPagePool::setInstanceActive(uint32_t pagedInstanceId, bool active) {
   std::lock_guard<std::mutex> lk(mutex_);
+  if((pagedInstanceId & MatLutHandleBit) != 0u) {
+    const uint32_t gpuId  = (pagedInstanceId >> 12u) & 0x7FFFFu;
+    const uint32_t matIdx = pagedInstanceId & 0xFFFu;
+    const auto it = chunkLutByGpuInst_.find(gpuId);
+    if(it == chunkLutByGpuInst_.end() || matIdx >= it->second.lutCount)
+      return;
+    auto& grp = it->second;
+    const uint32_t slot = grp.lutOffset + matIdx;
+    const uint8_t want = active ? 1u : 0u;
+    if(matLutActive_[slot] == want)
+      return;
+    matLutActive_[slot] = want;
+    if(active) {
+      matLutCpu_[slot] = matLutSaved_[slot];
+      ++grp.activeCount;
+      } else {
+      matLutCpu_[slot] = {ClusterPages::InvalidIndex, ClusterPages::InvalidIndex};
+      if(grp.activeCount > 0u)
+        --grp.activeCount;
+      }
+    matLutDirty_ = true;
+    const uint32_t prevFlags = instancesCpu_[gpuId].flags;
+    const uint32_t nextFlags = (grp.activeCount > 0u) ? (prevFlags | 1u) : (prevFlags & ~1u);
+    if(prevFlags != nextFlags) {
+      instancesCpu_[gpuId].flags = nextFlags;
+      instancesDirty_ = true;
+      ownerInstDirty_ = true;
+      pageTasksValid_ = false;
+      }
+    return;
+    }
   if(pagedInstanceId >= instancesCpu_.size())
     return;
   const uint32_t prevFlags = instancesCpu_[pagedInstanceId].flags;
@@ -629,6 +772,8 @@ void ClusterPagePool::setInstanceActive(uint32_t pagedInstanceId, bool active) {
 
 void ClusterPagePool::setInstanceShadowOnly(uint32_t pagedInstanceId, bool shadowOnly) {
   std::lock_guard<std::mutex> lk(mutex_);
+  if((pagedInstanceId & MatLutHandleBit) != 0u)
+    return;
   if(pagedInstanceId >= instancesCpu_.size())
     return;
   const uint32_t nextFlags = shadowOnly ? (instancesCpu_[pagedInstanceId].flags | 4u)
@@ -643,6 +788,8 @@ void ClusterPagePool::setInstanceShadowOnly(uint32_t pagedInstanceId, bool shado
 
 void ClusterPagePool::setInstanceVisBuffer(uint32_t pagedInstanceId, bool visBufferEligible) {
   std::lock_guard<std::mutex> lk(mutex_);
+  if((pagedInstanceId & MatLutHandleBit) != 0u)
+    return;
   if(pagedInstanceId >= instancesCpu_.size())
     return;
   const uint32_t nextFlags = visBufferEligible ? (instancesCpu_[pagedInstanceId].flags | 8u)
@@ -655,6 +802,8 @@ void ClusterPagePool::setInstanceVisBuffer(uint32_t pagedInstanceId, bool visBuf
 
 void ClusterPagePool::setInstanceDynamic(uint32_t pagedInstanceId, bool dynamic) {
   std::lock_guard<std::mutex> lk(mutex_);
+  if((pagedInstanceId & MatLutHandleBit) != 0u)
+    return;
   if(pagedInstanceId >= instancesCpu_.size())
     return;
   const uint32_t nextFlags = dynamic ? (instancesCpu_[pagedInstanceId].flags | 16u)
@@ -685,6 +834,49 @@ void ClusterPagePool::resetVsmDispQueue(Encoder<CommandBuffer>& cmd) {
 
 void ClusterPagePool::removeInstance(uint32_t pagedInstanceId) {
   std::lock_guard<std::mutex> lk(mutex_);
+  if((pagedInstanceId & MatLutHandleBit) != 0u) {
+    const uint32_t gpuId  = (pagedInstanceId >> 12u) & 0x7FFFFu;
+    const uint32_t matIdx = pagedInstanceId & 0xFFFu;
+    const auto it = chunkLutByGpuInst_.find(gpuId);
+    if(it == chunkLutByGpuInst_.end() || matIdx >= it->second.lutCount)
+      return;
+    auto& grp = it->second;
+    const uint32_t slot = grp.lutOffset + matIdx;
+    if(matLutActive_[slot] != 0u && grp.activeCount > 0u)
+      --grp.activeCount;
+    matLutActive_[slot] = 0u;
+    matLutSaved_[slot]  = {ClusterPages::InvalidIndex, ClusterPages::InvalidIndex};
+    matLutCpu_[slot]    = {ClusterPages::InvalidIndex, ClusterPages::InvalidIndex};
+    matLutDirty_        = true;
+    if(grp.refCount > 0u)
+      --grp.refCount;
+    if(grp.refCount == 0u) {
+      chunkLutByOwnerAsset_.erase({grp.ownerTag, grp.assetId});
+      chunkLutByGpuInst_.erase(it);
+      auto& gi = instancesCpu_[gpuId];
+      gi.flags      = 0u;
+      gi.assetId    = ClusterPages::InvalidIndex;
+      gi.rigPoseRef = 0u;
+      if(gpuId < instanceOwners_.size())
+        instanceOwners_[gpuId] = nullptr;
+      freeInstances_.push_back(gpuId);
+      instancesDirty_ = true;
+      ownerInstDirty_ = true;
+      pageTasksValid_ = false;
+      if(chunkLutByGpuInst_.empty()) {
+        matLutCpu_.clear();
+        matLutSaved_.clear();
+        matLutActive_.clear();
+        matLutDirty_ = false;
+        }
+      } else if(grp.activeCount == 0u && (instancesCpu_[gpuId].flags & 1u) != 0u) {
+      instancesCpu_[gpuId].flags &= ~1u;
+      instancesDirty_ = true;
+      ownerInstDirty_ = true;
+      pageTasksValid_ = false;
+      }
+    return;
+    }
   if(pagedInstanceId >= instancesCpu_.size())
     return;
   auto& gi = instancesCpu_[pagedInstanceId];
@@ -732,12 +924,18 @@ bool ClusterPagePool::hasActiveInstances(const void* ownerTag) const {
   return false;
   }
 
-bool ClusterPagePool::hasVisBufferInstances(const void* ownerTag) const {
+bool ClusterPagePool::hasVisBufferInstances(const void* ownerTag, uint32_t hiddenTypes) const {
   std::lock_guard<std::mutex> lk(mutex_);
+  const bool hideStatic    = ((hiddenTypes >> DrawCommands::Static) & 1u) != 0u;
+  const bool hideLandscape = ((hiddenTypes >> DrawCommands::Landscape) & 1u) != 0u;
   for(size_t i=0; i<instancesCpu_.size(); ++i) {
-    if((instancesCpu_[i].flags & 9u) != 9u)
+    const uint32_t f = instancesCpu_[i].flags;
+    if((f & 9u) != 9u)
       continue;
-    if((instancesCpu_[i].flags & 4u) != 0u)
+    if((f & 4u) != 0u)
+      continue;
+    const bool isLand = (f & 2u) != 0u;
+    if(isLand ? hideLandscape : hideStatic)
       continue;
     if(ownerTag != nullptr && (i >= instanceOwners_.size() || instanceOwners_[i] != ownerTag))
       continue;
@@ -1039,6 +1237,11 @@ void ClusterPagePool::prepareFrame(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     uploadBuffer(cmd, instancesGpu_, instancesCpu_.data(), instancesCpu_.size() * sizeof(GpuInstance));
     instancesDirty_ = false;
     }
+  if(matLutDirty_ && !matLutCpu_.empty()) {
+    cmd.setFramebuffer({});
+    uploadBuffer(cmd, matLutGpu_, matLutCpu_.data(), matLutCpu_.size() * sizeof(MatLutEntry));
+    matLutDirty_ = false;
+    }
 
   const bool useBvh = bvhEnabled();
   if(useBvh) {
@@ -1241,7 +1444,8 @@ void ClusterPagePool::cullView(const void* ownerTag,
                                float visSwThresholdPx,
                                bool skipVisEligible,
                                bool visOnly,
-                               const Texture2d* prevHiZ) {
+                               const Texture2d* prevHiZ,
+                               uint32_t hiddenTypes) {
   std::lock_guard<std::mutex> lk(mutex_);
   if(poolGpu_.isEmpty() || instancesGpu_.isEmpty())
     return;
@@ -1281,7 +1485,9 @@ void ClusterPagePool::cullView(const void* ownerTag,
   const auto& visIdxBuf   = routeVis ? visIndexListsGpu_   : dummySsbo_;
   const auto& visDisocBuf = routeVis ? visDisoccludedGpu_  : dummySsbo_;
 
-  const bool mainOrHiZ = (viewId == SceneGlobals::V_Main || viewId == SceneGlobals::V_HiZ);
+  const bool mainOrHiZ     = (viewId == SceneGlobals::V_Main || viewId == SceneGlobals::V_HiZ);
+  const bool hideStatic    = ((hiddenTypes >> DrawCommands::Static) & 1u) != 0u;
+  const bool hideLandscape = ((hiddenTypes >> DrawCommands::Landscape) & 1u) != 0u;
   const uint32_t flags = (emitFeedback ? 1u : 0u) |
                          ((lodDebug & 1u) << 1u) |
                          ((lodDebug & 2u) << 1u) |
@@ -1292,11 +1498,14 @@ void ClusterPagePool::cullView(const void* ownerTag,
                          (skipVisEligible ? 256u : 0u) |
                          (visOnly ? 512u : 0u) |
                          (usePrevHiZ ? 1024u : 0u) |
-                         (routeDisp ? 2048u : 0u);
+                         (routeDisp ? 2048u : 0u) |
+                         (hideStatic ? 16384u : 0u) |
+                         (hideLandscape ? 32768u : 0u);
   const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
 
   if(useBvh) {
-    ensureBvhScratchBuffers(false, range.maxInstLeaves);
+    const uint32_t targetLeaves = uint32_t(std::min<uint64_t>(std::max<uint64_t>(range.maxLeaves, range.maxInstLeaves), 2097152u));
+    ensureBvhScratchBuffers(false, targetLeaves);
     const uint64_t leafCap = uint64_t(bvhLeavesGpu_.byteSize() / 16u);
     struct BvhPush {
       uint32_t instCount;
@@ -1393,6 +1602,8 @@ void ClusterPagePool::cullView(const void* ownerTag,
         cmd.setBinding(17, *prevHiZ, Sampler::nearest(ClampMode::ClampToEdge));
         cmd.setBinding(18, visDisocBuf);
         }
+      ensureDummyBuffers();
+      cmd.setBinding(19, matLutGpu_.isEmpty() ? dummySsbo_ : matLutGpu_);
       cmd.setPushData(push);
       cmd.setPipeline(usePrevHiZ ? Shaders::inst().clusterBvhEvalHiZ2
                                  : ((withHiZ && hiZ != nullptr) ? Shaders::inst().clusterBvhEvalHiZ
@@ -1482,6 +1693,8 @@ void ClusterPagePool::cullView(const void* ownerTag,
     cmd.setBinding(16, *prevHiZ, Sampler::nearest(ClampMode::ClampToEdge));
     cmd.setBinding(17, visDisocBuf);
     }
+  ensureDummyBuffers();
+  cmd.setBinding(18, matLutGpu_.isEmpty() ? dummySsbo_ : matLutGpu_);
   cmd.setPipeline(usePrevHiZ ? Shaders::inst().clusterPageCullHiZ2
                              : ((withHiZ && hiZ != nullptr) ? Shaders::inst().clusterPageCullHiZ
                                                             : Shaders::inst().clusterPageCull));
@@ -1571,6 +1784,8 @@ void ClusterPagePool::retestVisDisoccluded(Encoder<CommandBuffer>& cmd,
   cmd.setBinding(11, visClusters);
   cmd.setBinding(12, indirectCmd);
   cmd.setBinding(13, cmdCaps);
+  ensureDummyBuffers();
+  cmd.setBinding(14, matLutGpu_.isEmpty() ? dummySsbo_ : matLutGpu_);
   cmd.setPushData(push);
   cmd.setPipeline(Shaders::inst().visHiZRetest);
   cmd.dispatchIndirect(visDrawIndirectGpu_, 64u);
@@ -1592,15 +1807,19 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
                               float lodHeight,
                               const Vec4& lodCamera,
                               const Vec4& lodForwardAndGuard,
-                              uint32_t casterMask) {
+                              uint32_t casterMask,
+                              uint32_t hiddenTypes) {
   std::lock_guard<std::mutex> lk(mutex_);
   if(poolGpu_.isEmpty() || instancesGpu_.isEmpty())
     return;
 
   ensureDummyBuffers();
-  const bool vsmDispOn = Displacement::enabled() && Shaders::options().doMaterialMaps &&
-                         !vsmDispClustersGpu_.isEmpty() && !vsmDispIndGpu_.isEmpty();
-  const uint32_t baseFlags = (emit ? 1u : 0u) | (vsmDispOn ? 2048u : 0u) | ((casterMask & 3u) << 12u);
+  const bool vsmDispOn     = Displacement::enabled() && Shaders::options().doMaterialMaps &&
+                             !vsmDispClustersGpu_.isEmpty() && !vsmDispIndGpu_.isEmpty();
+  const bool hideStatic    = ((hiddenTypes >> DrawCommands::Static) & 1u) != 0u;
+  const bool hideLandscape = ((hiddenTypes >> DrawCommands::Landscape) & 1u) != 0u;
+  const uint32_t baseFlags = (emit ? 1u : 0u) | (vsmDispOn ? 2048u : 0u) | ((casterMask & 3u) << 12u) |
+                             (hideStatic ? 16384u : 0u) | (hideLandscape ? 32768u : 0u);
   const StorageBuffer& dispClBuf  = vsmDispOn ? vsmDispClustersGpu_ : dummySsbo_;
   const StorageBuffer& dispIndBuf = vsmDispOn ? vsmDispIndGpu_      : dummySsbo_;
 
@@ -1623,7 +1842,8 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
   const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
 
   if(useBvh) {
-    ensureBvhScratchBuffers(true, range.maxInstLeaves, pairCap);
+    const uint32_t targetLeaves = uint32_t(std::min<uint64_t>(std::max<uint64_t>(range.maxLeaves, range.maxInstLeaves), 2097152u));
+    ensureBvhScratchBuffers(true, targetLeaves, pairCap);
     const uint64_t leafCap = uint64_t(bvhLeavesGpu_.byteSize() / 16u);
     struct BvhPush {
       uint32_t instCount;
@@ -1709,6 +1929,8 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
         cmd.setBinding(16, dispClBuf);
         cmd.setBinding(17, dispIndBuf);
         }
+      ensureDummyBuffers();
+      cmd.setBinding(18, matLutGpu_.isEmpty() ? dummySsbo_ : matLutGpu_);
       };
 
     if(range.maxLeaves <= leafCap) {
@@ -1809,6 +2031,8 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
   cmd.setBinding(11, lights);
   cmd.setBinding(12, dispClBuf);
   cmd.setBinding(13, dispIndBuf);
+  ensureDummyBuffers();
+  cmd.setBinding(14, matLutGpu_.isEmpty() ? dummySsbo_ : matLutGpu_);
   cmd.setPipeline(Shaders::inst().clusterPageCullVsm);
   for(uint32_t off = 0u; off < range.count; off += maxGroupsX) {
     const uint32_t chunk = std::min(maxGroupsX, range.count - off);

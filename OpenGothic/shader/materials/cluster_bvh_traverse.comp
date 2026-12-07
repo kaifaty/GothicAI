@@ -327,14 +327,18 @@ bool loadInstanceState(const PagedInstance inst,
   fatnessPad = 0.0;
   if((inst.flags & 1u) == 0u || inst.bvhRootNode == INVALID_INDEX)
     return false;
+  const bool isLandscape = (inst.flags & 2u) != 0u;
+  if(isLandscape ? ((push.flags & 32768u) != 0u) : ((push.flags & 16384u) != 0u))
+    return false;
   if((inst.flags & 4u) != 0u && (push.flags & 8u) != 0u)
     return false;
   if((push.flags & 256u) != 0u && (inst.flags & 8u) != 0u)
     return false;
   if((push.flags & 512u) != 0u && (inst.flags & 8u) == 0u)
     return false;
+  const bool isMatLut = (inst.flags & 64u) != 0u;
   const uint noCanopy = VF_HIZ | VF_HIZ_NO_CANOPY;
-  if(inst.instanceId != INVALID_INDEX && (scene.viewFlags & noCanopy) == noCanopy &&
+  if(!isMatLut && inst.instanceId != INVALID_INDEX && (scene.viewFlags & noCanopy) == noCanopy &&
      (bucket[inst.bucketId].flags & BK_CANOPY) != 0u)
     return false;
 #if defined(VSM)
@@ -352,15 +356,18 @@ bool loadInstanceState(const PagedInstance inst,
     }
 #endif
   hasTransform = (inst.instanceId != INVALID_INDEX);
-  const Bucket bx = bucket[inst.bucketId];
-  fatnessPad = max(bx.dispMaxCm, 0.0);
-  if(hasTransform) {
-    Instance obj = pullInstance(inst.instanceId);
-    if((bx.flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
-      applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
-    mat = obj.mat;
-    objScale = clusterLodScale(mat);
-    fatnessPad += abs(obj.fatness) + pagedFoliageWindPadWorld(bx, mat, objScale, (inst.flags & 32u) != 0u);
+  fatnessPad = 0.0;
+  if(!isMatLut) {
+    const Bucket bx = bucket[inst.bucketId];
+    fatnessPad = max(bx.dispMaxCm, 0.0);
+    if(hasTransform) {
+      Instance obj = pullInstance(inst.instanceId);
+      if((bx.flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
+        applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
+      mat = obj.mat;
+      objScale = clusterLodScale(mat);
+      fatnessPad += abs(obj.fatness) + pagedFoliageWindPadWorld(bx, mat, objScale, (inst.flags & 32u) != 0u);
+      }
     }
   return true;
   }
@@ -502,9 +509,32 @@ void main() {
   const bool rootSunOk = !skipSun && vsmProjectSphere(scene.viewProject, instBounds, rootSunAabb, rootSunDepthMax);
   const uint totalVsmPages = vsm.header.pageCount;
   if(vsmCasterMask == 1u) {
-    // StaticDirty: dirtyVsm.header.cachedBits[128] is the exact bitmask of dirty sun (0..63) & omni (64..127) entries.
-    for(uint w = tid; w < VSM_PAGE_WORDS; w += 64u) {
+    // StaticDirty: dirtyVsm.header.cachedBits[0..63] = dirty sun, [64..127] = dirty omni.
+    const uint wStart = skipSun  ? 64u : 0u;
+    const uint wEnd   = skipOmni ? 64u : VSM_PAGE_WORDS;
+    for(uint w = wStart + tid; w < wEnd; w += 64u) {
       uint mask = vsm.header.cachedBits[w];
+      while(mask != 0u) {
+        const uint bit   = uint(findLSB(mask));
+        mask            &= (mask - 1u);
+        const uint entry = (w << 5u) | bit;
+        if(vsmTestEntry(instBounds, rootSunOk, rootSunAabb, entry, skipSun, skipOmni, vsmCasterMask, vsmAlwaysDyn, vsmWindDyn)) {
+          const uint idx = atomicAdd(sInstPageCount, 1u);
+          if(idx < INST_PAGE_CAP)
+            sInstPages[idx] = entry;
+          }
+        }
+      }
+    } else if(vsmCasterMask == 2u && !vsmAlwaysDyn && !vsmWindDyn) {
+    // DynamicOverlay for static instances (e.g. landscape chunks): only uncached entries can match,
+    // so bit-scan ~cachedBits[w] instead of linearly scanning all 300+ VSM pages per chunk.
+    const uint fullWords = totalVsmPages >> 5u;
+    const uint remBits   = totalVsmPages & 31u;
+    const uint wordCount = min(fullWords + (remBits != 0u ? 1u : 0u), VSM_PAGE_WORDS);
+    for(uint w = tid; w < wordCount; w += 64u) {
+      uint mask = ~vsm.header.cachedBits[w];
+      if(w == fullWords && remBits != 0u)
+        mask &= ((1u << remBits) - 1u);
       while(mask != 0u) {
         const uint bit   = uint(findLSB(mask));
         mask            &= (mask - 1u);

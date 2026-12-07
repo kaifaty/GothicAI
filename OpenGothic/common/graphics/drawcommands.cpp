@@ -682,14 +682,14 @@ void DrawCommands::visibilityPass(Encoder<CommandBuffer>& cmd, int pass, bool us
                                        routeVis,
                                        (routeVis && VisBuffer::swRasterEnabled())
                                            ? VisBuffer::effectiveSwThresholdPx() : 0.f,
-                                       skipVis, false, nullptr);
+                                       skipVis, false, nullptr, hiddenTypes);
       }
     }
   }
 
 void DrawCommands::cullVisBufferPass1(Encoder<CommandBuffer>& cmd, const Texture2d* prevHiZ) {
   if(!isViewEnabled(SceneGlobals::V_Main) || cmdCapsGpu.isEmpty() ||
-     !ClusterPagePool::inst().hasVisBufferInstances(&owner))
+     !ClusterPagePool::inst().hasVisBufferInstances(&owner, hiddenTypes))
     return;
   auto& view = views[SceneGlobals::V_Main];
   usesSsbo(view.visClusters, cur->maxPayload*sizeof(uint32_t)*4);
@@ -701,7 +701,7 @@ void DrawCommands::cullVisBufferPass1(Encoder<CommandBuffer>& cmd, const Texture
                                    lod.thresholdPx, lod.projection, lod.height,
                                    lod.camera, lod.forwardAndGuard, clusterLodDebug(true), ordered,
                                    true, VisBuffer::effectiveSwThresholdPx(),
-                                   false, true, prevHiZ);
+                                   false, true, prevHiZ, hiddenTypes);
   }
 
 void DrawCommands::cullVisBufferPass2(Encoder<CommandBuffer>& cmd) {
@@ -903,7 +903,7 @@ void DrawCommands::visibilityVsm(Encoder<CommandBuffer>& cmd, const StorageBuffe
                                       owner.instanceSsbo(), buckets.ssbo(),
                                       activePageList, *scene.lights, cap, cull.emit!=0u,
                                       pagedVsmLod.thresholdPx, pagedVsmLod.projection, pagedVsmLod.height,
-                                      pagedVsmLod.camera, pagedVsmLod.forwardAndGuard, uint32_t(mode));
+                                      pagedVsmLod.camera, pagedVsmLod.forwardAndGuard, uint32_t(mode), hiddenTypes);
       }
     }
 

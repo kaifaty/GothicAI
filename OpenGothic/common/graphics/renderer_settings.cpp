@@ -515,6 +515,12 @@ void Renderer::setupSettings() {
            omniEnv ? " by OPENGOTHIC_VSM_OMNI_CACHE" : " by [INTERNAL] vsmOmniCache");
   }
   {
+    const char* envLsVis = std::getenv("OPENGOTHIC_LANDSCAPE_VISBUFFER");
+    const bool  lsVisOn  = VisBuffer::landscapeVisBufferEnabled();
+    Log::i("render: landscape visbuffer = ", lsVisOn ? "on" : "off",
+           (envLsVis!=nullptr && *envLsVis!='\0') ? " by OPENGOTHIC_LANDSCAPE_VISBUFFER" : " by [INTERNAL] landscapeVisBuffer");
+  }
+  {
     const char* envTile = std::getenv("OPENGOTHIC_VIS_TILE_BINNING");
     const bool  tileOn  = VisBuffer::tileBinningEnabled();
     Log::i("render: visbuffer tile binning = ", tileOn ? "on" : "off",

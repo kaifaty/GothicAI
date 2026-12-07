@@ -5,8 +5,10 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <memory>
 #include <span>
+#include <utility>
 #include <vector>
 
 // Pure CPU LRU & DAG-prefix residency policy core (testable without GPU / Tempest).
@@ -314,6 +316,9 @@ class ClusterPagePool final {
 
     std::shared_ptr<Asset> registerAsset(MeshClusterLod::PagedMetadata&& meta,
                                          std::vector<uint32_t> submeshMaxClusters);
+    std::shared_ptr<Asset> registerLandscapeAsset(ClusterPages::Asset&& asset,
+                                                  const std::filesystem::path& filePath,
+                                                  uint64_t pageBlobFileOffset);
 
     uint32_t addInstance(const void* ownerTag, const Asset& asset, uint32_t instanceId, uint32_t bucketId,
                          uint32_t commandId, uint32_t materialIndex, bool isLandscape = false,
@@ -326,7 +331,7 @@ class ClusterPagePool final {
     void     removeInstance(uint32_t pagedInstanceId);
 
     bool     hasActiveInstances(const void* ownerTag = nullptr) const;
-    bool     hasVisBufferInstances(const void* ownerTag = nullptr) const;
+    bool     hasVisBufferInstances(const void* ownerTag = nullptr, uint32_t hiddenTypes = 0u) const;
     Stats    stats() const;
 
     const Tempest::StorageBuffer& poolSsbo() const;
@@ -378,7 +383,8 @@ class ClusterPagePool final {
                   float visSwThresholdPx = 0.f,
                   bool skipVisEligible = false,
                   bool visOnly = false,
-                  const Tempest::Texture2d* prevHiZ = nullptr);
+                  const Tempest::Texture2d* prevHiZ = nullptr,
+                  uint32_t hiddenTypes = 0u);
     void retestVisDisoccluded(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
                               const SceneGlobals& scene,
                               const Tempest::StorageBuffer& visClusters,
@@ -404,7 +410,8 @@ class ClusterPagePool final {
                  float lodHeight,
                  const Tempest::Vec4& lodCamera,
                  const Tempest::Vec4& lodForwardAndGuard,
-                 uint32_t casterMask = 0u);
+                 uint32_t casterMask = 0u,
+                 uint32_t hiddenTypes = 0u);
     void recordFeedbackReadback(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     void resetDevice();
 
@@ -490,9 +497,32 @@ class ClusterPagePool final {
       uint32_t maxInstLeaves = 0;
       };
 
+    struct alignas(8) MatLutEntry {
+      uint32_t bucketId  = ClusterPages::InvalidIndex;
+      uint32_t commandId = ClusterPages::InvalidIndex;
+      };
+    static_assert(sizeof(MatLutEntry) == 8);
+
+    struct ChunkLutGroup {
+      uint32_t    gpuInstId   = InvalidInstance;
+      uint32_t    lutOffset   = 0u;
+      uint32_t    lutCount    = 0u;
+      uint32_t    refCount    = 0u;
+      uint32_t    activeCount = 0u;
+      const void* ownerTag    = nullptr;
+      uint32_t    assetId     = ClusterPages::InvalidIndex;
+      };
+
+    static constexpr uint32_t MatLutHandleBit = 0x80000000u;
+
     std::vector<GpuInstance>     instancesCpu_;
     std::vector<const void*>     instanceOwners_;
     std::vector<uint32_t>        freeInstances_;
+    std::vector<MatLutEntry>     matLutCpu_;
+    std::vector<MatLutEntry>     matLutSaved_;
+    std::vector<uint8_t>         matLutActive_;
+    std::unordered_map<uint32_t, ChunkLutGroup> chunkLutByGpuInst_;
+    std::map<std::pair<const void*, uint32_t>, uint32_t> chunkLutByOwnerAsset_;
     std::vector<uint8_t>         pageInFlight_;
     std::vector<PageTask>        pageTasksCpu_;
     std::unordered_map<const void*, OwnerTaskRange> ownerTaskRanges_;
@@ -510,6 +540,7 @@ class ClusterPagePool final {
     bool                         groupChildPageDirty_ = false;
     bool                         bvhNodesDirty_       = false;
     bool                         instancesDirty_      = false;
+    bool                         matLutDirty_         = false;
     bool                         ownerInstDirty_      = false;
     bool                         rigBonesDirty_       = false;
     bool                         rigJobsDirty_        = false;
@@ -523,6 +554,7 @@ class ClusterPagePool final {
     Tempest::StorageBuffer       groupChildPageGpu_;
     Tempest::StorageBuffer       bvhNodesGpu_;
     Tempest::StorageBuffer       instancesGpu_;
+    Tempest::StorageBuffer       matLutGpu_;
     Tempest::StorageBuffer       pageTasksGpu_;
     Tempest::StorageBuffer       ownerInstIdsGpu_;
     Tempest::StorageBuffer       rigBonesGpu_;

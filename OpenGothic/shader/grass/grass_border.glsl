@@ -6,7 +6,9 @@
 // (common/graphics/grass/grassborder.h). A head of 4 words (the table's side, 0 with no piece at all; the bin, cm),
 // the table of side*side words wrapped round the world (offset << 6 | count), then 5 words a piece. Bound in the
 // landscape's G-buffer pass with bindless textures alone (DrawCommands::setBindings).
+#ifndef L_GrassBorder
 const uint L_GrassBorder = 26;
+#endif
 layout(binding = L_GrassBorder, std430) readonly buffer GrassBorderBuf { uint grassBorder[]; };
 
 // The nearest piece within `limit` of a place, cm (not over Grass::BorderPad): Grass::nearestBorder

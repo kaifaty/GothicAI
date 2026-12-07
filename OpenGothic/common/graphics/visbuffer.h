@@ -26,6 +26,7 @@ class WorldView;
 class VisBuffer final {
   public:
     static bool  enabled();
+    static bool  landscapeVisBufferEnabled();
     static bool  treeVisBufferEnabled();
     static bool  tileBinningEnabled();
     static bool  uses64BitAtomics();
@@ -34,6 +35,7 @@ class VisBuffer final {
     static float effectiveSwThresholdPx();
     static bool  twoPassHiZEnabled();
     static void  setEnabledOverride(std::optional<bool> overrideValue);
+    static void  setLandscapeVisBufferOverride(std::optional<bool> overrideValue);
     static void  setTreeVisBufferOverride(std::optional<bool> overrideValue);
     static void  setTileBinningOverride(std::optional<bool> overrideValue);
     static void  setSwThresholdOverride(std::optional<float> overridePx);

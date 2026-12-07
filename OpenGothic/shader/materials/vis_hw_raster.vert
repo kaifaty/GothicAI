@@ -69,19 +69,6 @@ Instance pullInstance(uint i) {
   return ret;
   }
 
-vec4 transformPagedVertex(Vertex v, const uint packedSkin, const uint instanceId,
-                          const uint bucketId, const uint rigPoseRef) {
-  vec3 pos = v.pos;
-  if(instanceId != 0xFFFFFFFFu) {
-    Instance obj = pullInstance(instanceId);
-    applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
-    visDeformTreeVertex(v.pos, v.normal, v.color, packedSkin, bucket[bucketId], obj.mat, rigPoseRef, false);
-    const vec3 worldNormal = obj.mat * vec4(v.normal, 0.0);
-    pos = obj.mat * vec4(v.pos, 1.0) + worldNormal * obj.fatness;
-    }
-  return scene.viewProject * vec4(pos, 1.0);
-  }
-
 #if defined(GL_VERTEX_SHADER)
 out gl_PerVertex {
   invariant vec4 gl_Position;
@@ -101,9 +88,24 @@ void main() {
   const uvec3 tri = pagedProcessPrimitive(cl.y, primId);
   const uint corner = uint(gl_VertexIndex) - primId * 3u;
   const uint vertId = corner == 0u ? tri.x : (corner == 1u ? tri.y : tri.z);
-  uint packedSkin;
-  const Vertex v = pagedPullVertexSkinned(cl.y, vertId, packedSkin);
-  gl_Position = transformPagedVertex(v, packedSkin, cl.x, cl.z, cl.w >> 8u);
+  if(cl.x == 0xFFFFFFFFu) {
+    gl_Position = scene.viewProject * vec4(pagedPullPosition(cl.y, vertId), 1.0);
+    } else {
+    const uint rigPoseRef = cl.w >> 8u;
+    Instance obj = pullInstance(cl.x);
+    applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
+    if(rigPoseRef == 0u && obj.fatness == 0.0 && (bucket[cl.z].flags & BK_FOLIAGE) == 0u) {
+      const vec3 pos = obj.mat * vec4(pagedPullPosition(cl.y, vertId), 1.0);
+      gl_Position = scene.viewProject * vec4(pos, 1.0);
+      } else {
+      uint packedSkin;
+      Vertex v = pagedPullVertexSkinned(cl.y, vertId, packedSkin);
+      visDeformTreeVertex(v.pos, v.normal, v.color, packedSkin, bucket[cl.z], obj.mat, rigPoseRef, false);
+      const vec3 worldNormal = obj.mat * vec4(v.normal, 0.0);
+      const vec3 pos = obj.mat * vec4(v.pos, 1.0) + worldNormal * obj.fatness;
+      gl_Position = scene.viewProject * vec4(pos, 1.0);
+      }
+    }
   visClusterAndPrim = ((visClusterIdx + 1u) << 7u) | (primId & 0x3Fu);
   }
 #else
@@ -128,9 +130,24 @@ void main() {
 
   const uint lane = gl_LocalInvocationID.x;
   if(lane < vertCount) {
-    uint packedSkin;
-    const Vertex v = pagedPullVertexSkinned(cl.y, lane, packedSkin);
-    gl_MeshVerticesEXT[lane].gl_Position = transformPagedVertex(v, packedSkin, cl.x, cl.z, cl.w >> 8u);
+    if(cl.x == 0xFFFFFFFFu) {
+      gl_MeshVerticesEXT[lane].gl_Position = scene.viewProject * vec4(pagedPullPosition(cl.y, lane), 1.0);
+      } else {
+      const uint rigPoseRef = cl.w >> 8u;
+      Instance obj = pullInstance(cl.x);
+      applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
+      if(rigPoseRef == 0u && obj.fatness == 0.0 && (bucket[cl.z].flags & BK_FOLIAGE) == 0u) {
+        const vec3 pos = obj.mat * vec4(pagedPullPosition(cl.y, lane), 1.0);
+        gl_MeshVerticesEXT[lane].gl_Position = scene.viewProject * vec4(pos, 1.0);
+        } else {
+        uint packedSkin;
+        Vertex v = pagedPullVertexSkinned(cl.y, lane, packedSkin);
+        visDeformTreeVertex(v.pos, v.normal, v.color, packedSkin, bucket[cl.z], obj.mat, rigPoseRef, false);
+        const vec3 worldNormal = obj.mat * vec4(v.normal, 0.0);
+        const vec3 pos = obj.mat * vec4(v.pos, 1.0) + worldNormal * obj.fatness;
+        gl_MeshVerticesEXT[lane].gl_Position = scene.viewProject * vec4(pos, 1.0);
+        }
+      }
     }
   if(lane < primCount) {
     gl_PrimitiveTriangleIndicesEXT[lane] = pagedProcessPrimitive(cl.y, lane);

@@ -879,9 +879,11 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
     return;
     }
 
+  const bool visAnyVisible = (((DrawCommands::hiddenTypes >> DrawCommands::Static) & 1u)==0u ||
+                              ((DrawCommands::hiddenTypes >> DrawCommands::Landscape) & 1u)==0u);
   const bool visActive = VisBuffer::enabled() && !captureLandscapeDepth && treeProbe==nullptr &&
-                         !settings.pathTraceEnabled && ((DrawCommands::hiddenTypes >> DrawCommands::Static) & 1u)==0u &&
-                         wview.hasPagedVisBufferInstances();
+                         !settings.pathTraceEnabled && visAnyVisible &&
+                         wview.hasPagedVisBufferInstances(DrawCommands::hiddenTypes);
   const bool visTwoPass = visActive && VisBuffer::twoPassHiZEnabled() && !bool(treeHistory.request);
   visBuffer.setActiveThisFrame(visActive);
   if(!visTwoPass)

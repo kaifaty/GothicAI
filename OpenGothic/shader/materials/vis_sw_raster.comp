@@ -340,10 +340,14 @@ void main() {
     const uint primCount = sPrimCount;
     const uint meshletId = sMeshletId;
     if(lane < vertCount) {
-      uint packedSkin;
-      Vertex v = pagedPullVertexSkinned(meshletId, lane, packedSkin);
-      vec3 pos = v.pos;
-      if(sHasInst != 0u) {
+      vec3 pos;
+      if(sHasInst == 0u) {
+        pos = pagedPullPosition(meshletId, lane);
+        } else if(sRigPoseRef == 0u && sFatness == 0.0 && (bucket[sBucketId].flags & BK_FOLIAGE) == 0u) {
+        pos = sMat * vec4(pagedPullPosition(meshletId, lane), 1.0);
+        } else {
+        uint packedSkin;
+        Vertex v = pagedPullVertexSkinned(meshletId, lane, packedSkin);
         visDeformTreeVertex(v.pos, v.normal, v.color, packedSkin, bucket[sBucketId], sMat, sRigPoseRef, false);
         const vec3 worldNormal = sMat * vec4(v.normal, 0.0);
         pos = sMat * vec4(v.pos, 1.0) + worldNormal * sFatness;
