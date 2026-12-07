@@ -189,9 +189,21 @@ void VisualObjects::Item::setDeformation(const Tempest::Vec4* vertices, size_t p
       }
     if(obj.wind!=asset::AnimationType::NONE)
       owner->syncWindState(id);
+    if(obj.pagedInstanceId!=uint32_t(-1)) {
+      const auto& mat = obj.bucketId->mat;
+      const bool visEligible = obj.type==DrawCommands::Static && mat.alpha==Material::Solid &&
+                               !obj.isGhost && mat.twoSided==Material::TwoSided::Off &&
+                               !mat.hair && !mat.strand && !mat.eye && !mat.skin &&
+                               !mat.hasWrinkle() && !mat.foliage.on &&
+                               !mat.isStreamBed && mat.aquaticFlora==0 &&
+                               mat.waterfallKind==Waterfalls::Kind::None;
+      ClusterPagePool::inst().setInstanceVisBuffer(obj.pagedInstanceId, visEligible);
+      }
     owner->updateInstance(id);
     return;
     }
+  if(obj.pagedInstanceId!=uint32_t(-1))
+    ClusterPagePool::inst().setInstanceVisBuffer(obj.pagedInstanceId, false);
   const auto size = size_t(count)*2*sizeof(Tempest::Vec4);
   const bool same = obj.deformCount==count && obj.deformFirst==first;
   // the same range as before: only the vertices that changed are written
@@ -583,8 +595,15 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     obj.pagedMainCmdId      = obj.cmdId;
     obj.pagedPayloadReserve = mesh.pagedAsset->submeshMaxClusters[pagedSubIndex];
     drawCmd.addClusters(obj.pagedMainCmdId, obj.pagedPayloadReserve);
+    const bool visEligible = obj.type==DrawCommands::Static && mat.alpha==Material::Solid &&
+                             !mat.isGhost && mat.twoSided==Material::TwoSided::Off &&
+                             !mat.hair && !mat.strand && !mat.eye && !mat.skin &&
+                             !mat.hasWrinkle() && !mat.foliage.on &&
+                             !mat.isStreamBed && mat.aquaticFlora==0 &&
+                             mat.waterfallKind==Waterfalls::Kind::None;
     obj.pagedInstanceId     = ClusterPagePool::inst().addInstance(
-        this, *mesh.pagedAsset, instanceId, obj.bucketId.toInt(), obj.pagedMainCmdId, pagedSubIndex, false);
+        this, *mesh.pagedAsset, instanceId, obj.bucketId.toInt(), obj.pagedMainCmdId, pagedSubIndex, false,
+        visEligible);
     }
   const auto firstMeshlet = iboOff/PackedMesh::MaxInd;
   const auto meshletCount = iboLen/PackedMesh::MaxInd;
@@ -1087,6 +1106,13 @@ void VisualObjects::setAsGhost(size_t id, bool g) {
     if(obj.pagedMainCmdId!=uint16_t(-1) && obj.pagedPayloadReserve>0)
       drawCmd.addClusters(obj.pagedMainCmdId, +obj.pagedPayloadReserve);
     ClusterPagePool::inst().updateInstanceBinding(obj.pagedInstanceId, obj.bucketId.toInt(), obj.pagedMainCmdId);
+    const bool visEligible = !g && obj.type==DrawCommands::Static && mat.alpha==Material::Solid &&
+                             obj.deformCount==0 && mat.twoSided==Material::TwoSided::Off &&
+                             !mat.hair && !mat.strand && !mat.eye && !mat.skin &&
+                             !mat.hasWrinkle() && !mat.foliage.on &&
+                             !mat.isStreamBed && mat.aquaticFlora==0 &&
+                             mat.waterfallKind==Waterfalls::Kind::None;
+    ClusterPagePool::inst().setInstanceVisBuffer(obj.pagedInstanceId, visEligible);
     }
   if(!g && obj.type==DrawCommands::Static && obj.levelSub!=NoLevels && obj.bucketId->staticMesh->impostor.px>0.f)
     setImpostorShadow(obj, true);
@@ -1760,8 +1786,9 @@ void VisualObjects::preFrameUpdateMorph() {
     }
   }
 
-void VisualObjects::visibilityPass(Tempest::Encoder<Tempest::CommandBuffer> &cmd, int pass, bool history) {
-  drawCmd.visibilityPass(cmd, pass, history);
+void VisualObjects::visibilityPass(Tempest::Encoder<Tempest::CommandBuffer> &cmd, int pass, bool history,
+                                   bool visBufferActive) {
+  drawCmd.visibilityPass(cmd, pass, history, visBufferActive);
   }
 
 void VisualObjects::visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId) {

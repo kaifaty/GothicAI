@@ -43,6 +43,8 @@ layout(binding = 11, std430) buffer           FeedbackBuf     { uint          pa
 layout(binding = 12)        uniform sampler2D hiZ;
 #endif
 layout(binding = 13, std430) readonly buffer  CmdCapBuf       { uint          cmdCap[];         };
+layout(binding = 14, std430) buffer           VisIndBuf       { uint          visDrawIndirect[]; };
+layout(binding = 15, std430) writeonly buffer VisPayBuf       { uvec4         visPayload[];     };
 #endif
 
 Instance pullInstance(uint i) {
@@ -377,6 +379,22 @@ void evalOneCluster(const uint pagedInstIdx,
   if((push.flags & 1u) != 0u && globalPageId < pagePriority.length())
     atomicOr(pagePriority[globalPageId], 0x80000000u);
 
+  const uint level = (pageWords[clWord + 9u] >> 25u) & 0x7Fu;
+  const uint debugLevel = (push.flags & 2u) != 0u ? (level + 1u) : 0u;
+  // Route eligible solid static clusters to the Visibility Buffer queue (bit 6 of push.flags & bit 3 of inst.flags).
+  // Overflow falls through cleanly to DrawCommands so zero triangles are ever dropped.
+  if((push.flags & 64u) != 0u && (inst.flags & 8u) != 0u) {
+    const uint visSlot = atomicAdd(visDrawIndirect[1], 1u);
+    const uint visCap  = visPayload.length();
+    if(visSlot < visCap) {
+      atomicMax(visDrawIndirect[4], visSlot + 1u);
+      visPayload[visSlot] = uvec4(inst.instanceId, pagedMeshletId, inst.bucketId, debugLevel);
+      return;
+      }
+    atomicMin(visDrawIndirect[1], visCap);
+    atomicAdd(visDrawIndirect[7], 1u);
+    }
+
   const uint commandId = inst.commandId;
   const uint cap = commandId < cmdCap.length() ? cmdCap[commandId] : 0u;
   const uint slot = atomicAdd(cmd[commandId].instanceCount, 1u);
@@ -385,8 +403,6 @@ void evalOneCluster(const uint pagedInstIdx,
     return;
     }
   const uint writeOffset = cmd[commandId].writeOffset + slot;
-  const uint level = (pageWords[clWord + 9u] >> 25u) & 0x7Fu;
-  const uint debugLevel = (push.flags & 2u) != 0u ? (level + 1u) : 0u;
   const uint payloadW = (push.flags & 4u) != 0u ? (debugLevel << 24u) : debugLevel;
   payload[writeOffset] = uvec4(inst.instanceId, pagedMeshletId, inst.bucketId, payloadW);
 #endif

@@ -24,6 +24,7 @@
 #include "graphics/renderer.h"
 #include "graphics/sceneglobals.h"
 #include "graphics/shaders.h"
+#include "graphics/visbuffer.h"
 #include "graphics/visualobjects.h"
 #include "graphics/worldview.h"
 
@@ -543,6 +544,57 @@ void runGpuTest(const Fixture& fx) {
   require(g3d < 50 && gForce > 4000, "forcing impostor on a .clod object must draw the green impostor atlas card");
   require(gFar > 100 && cFar[1] > cFar[0] + 25, "Auto mode at far distance must switch .clod to the impostor card");
   require(gBack < 50, "returning close from far impostor must restore the 3D .clod mesh");
+
+  // Step 2.1 contract: Visibility Buffer (OPENGOTHIC_VISBUFFER=1) vs ordinary G-Buffer path (0)
+  // pixel parity + clean interaction with impostor shadowOnly toggle on live GPU hardware.
+  {
+    auto imageMae = [](const Tempest::Pixmap& a, const Tempest::Pixmap& b,
+                       uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, int& maxDiffOut) {
+      const auto* da = reinterpret_cast<const uint8_t*>(a.data());
+      const auto* db = reinterpret_cast<const uint8_t*>(b.data());
+      double sum = 0.0;
+      size_t count = 0;
+      int maxD = 0;
+      for(uint32_t y = y0; y < y1; ++y)
+        for(uint32_t x = x0; x < x1; ++x) {
+          const size_t o = (size_t(y) * a.w() + x) * 4u;
+          for(size_t c = 0; c < 3u; ++c) {
+            const int d = std::abs(int(da[o + c]) - int(db[o + c]));
+            sum += double(d);
+            maxD = std::max(maxD, d);
+            ++count;
+            }
+          }
+      maxDiffOut = maxD;
+      return count > 0 ? (sum / double(count)) : 0.0;
+      };
+
+    const uint64_t savedTicks = services.game.ticks;
+    VisBuffer::setEnabledOverride(false);
+    services.game.ticks = savedTicks;
+    renderer.resetTemporal();
+    const auto imgVisOff = drawFrames(VisualObjects::BenchImpostors::Off, {0.f, 100.f, 400.f});
+    VisBuffer::setEnabledOverride(true);
+    services.game.ticks = savedTicks;
+    renderer.resetTemporal();
+    const auto imgVisOn  = drawFrames(VisualObjects::BenchImpostors::Off, {0.f, 100.f, 400.f});
+    const auto imgVisImp = drawFrames(VisualObjects::BenchImpostors::Force, {0.f, 100.f, 400.f});
+    VisBuffer::setEnabledOverride(std::nullopt);
+
+    int maxDiffAll = 0, maxDiffObj = 0;
+    const double maeAll = imageMae(imgVisOff, imgVisOn, 0, 0, imgVisOff.w(), imgVisOff.h(), maxDiffAll);
+    const double maeObj = imageMae(imgVisOff, imgVisOn, 80, 80, 176, 176, maxDiffObj);
+    const auto cVisOn = centerRgb(imgVisOn);
+    const int gVisImp = greenExcess(imgVisImp, 80, 176);
+    std::cout << "GPU VisBuffer parity (" << (VisBuffer::uses64BitAtomics() ? "64bit-ssbo" : "r32u-att")
+              << "): maeAll=" << maeAll << " (max=" << maxDiffAll << "), maeObj=" << maeObj
+              << " (max=" << maxDiffObj << "), center=(" << cVisOn[0] << "," << cVisOn[1] << "," << cVisOn[2]
+              << "), forceImpGreen=" << gVisImp << "\n";
+    require(cVisOn[0] > cVisOn[2] + 15, "VisBuffer=1 frame must render the warm brown .clod mesh");
+    require(maeAll <= 0.5 && maeObj <= 0.5,
+            "VisBuffer=1 must match VisBuffer=0 pixel output within 0.5/255 MAE");
+    require(gVisImp > 4000, "VisBuffer=1 must still respect shadowOnly impostor override");
+  }
 
   // Also verify standalone GLB (no .clod) switches cleanly between 3D and impostor on GPU.
   item = view.addStaticView("OWN_STANDALONE.3DS");

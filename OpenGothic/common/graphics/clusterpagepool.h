@@ -286,7 +286,7 @@ class ClusterPagePool final {
       uint32_t groupOffset     = 0;
       uint32_t pageCount       = 0;
       uint32_t rootPageCount   = 0;
-      uint32_t flags           = 0; // bit0=active, bit1=landscape
+      uint32_t flags           = 0; // bit0=active, bit1=landscape, bit2=shadowOnly, bit3=visBufferEligible
       uint32_t reserved        = 0;
       };
     static_assert(sizeof(GpuInstance) == 48);
@@ -310,13 +310,16 @@ class ClusterPagePool final {
                                          std::vector<uint32_t> submeshMaxClusters);
 
     uint32_t addInstance(const void* ownerTag, const Asset& asset, uint32_t instanceId, uint32_t bucketId,
-                         uint32_t commandId, uint32_t materialIndex, bool isLandscape = false);
+                         uint32_t commandId, uint32_t materialIndex, bool isLandscape = false,
+                         bool visBufferEligible = false);
     void     updateInstanceBinding(uint32_t pagedInstanceId, uint32_t bucketId, uint32_t commandId);
     void     setInstanceActive(uint32_t pagedInstanceId, bool active);
     void     setInstanceShadowOnly(uint32_t pagedInstanceId, bool shadowOnly);
+    void     setInstanceVisBuffer(uint32_t pagedInstanceId, bool visBufferEligible);
     void     removeInstance(uint32_t pagedInstanceId);
 
     bool     hasActiveInstances(const void* ownerTag = nullptr) const;
+    bool     hasVisBufferInstances(const void* ownerTag = nullptr) const;
     Stats    stats() const;
 
     const Tempest::StorageBuffer& poolSsbo() const;
@@ -324,6 +327,8 @@ class ClusterPagePool final {
     const Tempest::StorageBuffer& pageTableSsbo() const;
     const Tempest::StorageBuffer& groupChildPageSsbo() const;
     const Tempest::StorageBuffer& instancesSsbo() const;
+    const Tempest::StorageBuffer& visDrawIndirectSsbo() const;
+    const Tempest::StorageBuffer& visPayloadSsbo() const;
 
     // Frame lifecycle (called from Renderer / DrawCommands).
     void prepareFrame(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
@@ -345,7 +350,8 @@ class ClusterPagePool final {
                   const Tempest::Vec4& lodCamera,
                   const Tempest::Vec4& lodForwardAndGuard,
                   uint32_t lodDebug,
-                  bool ordered = false);
+                  bool ordered = false,
+                  bool visBufferActive = false);
     void cullVsm(const void* ownerTag,
                  Tempest::Encoder<Tempest::CommandBuffer>& cmd,
                  const SceneGlobals& scene,
@@ -415,6 +421,7 @@ class ClusterPagePool final {
     void unregisterAsset(uint32_t assetId);
     void ensureDummyBuffers() const;
     void ensureBvhScratchBuffers(bool forVsm, uint32_t minLeaves = 0u, uint32_t minVsmCuts = 0u);
+    void ensureVisBufferQueues();
     void ensurePoolCapacity(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint32_t neededSlots);
     void ioWorkerLoop();
     void stopIoWorker();
@@ -467,6 +474,9 @@ class ClusterPagePool final {
     Tempest::StorageBuffer       vsmInstSliceGpu_;
     Tempest::StorageBuffer       vsmInstPagesGpu_;
     Tempest::StorageBuffer       vsmCutClustersGpu_;
+    Tempest::StorageBuffer       visDrawIndirectGpu_;
+    Tempest::StorageBuffer       visDrawIndirectZeroGpu_;
+    Tempest::StorageBuffer       visPayloadGpu_;
     Tempest::StorageBuffer       pagePriorityGpu_;
     Tempest::StorageBuffer       feedbackRead_[FramesInFlight];
     uint32_t                     feedbackReadWords_[FramesInFlight] = {};

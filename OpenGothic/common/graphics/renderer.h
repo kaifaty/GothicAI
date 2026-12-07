@@ -27,6 +27,7 @@
 #include "eyeadaptation.h"
 #include "hizhistoryverify.h"
 #include "rendergraph.h"
+#include "visbuffer.h"
 
 class Camera;
 
@@ -547,6 +548,7 @@ class Renderer final {
     struct {
       Tempest::StorageImage     hiZ;
       } hiz;
+    VisBuffer                   visBuffer;
 
     struct {
       const uint32_t            atlasDim  = 256; // sqrt(maxProbes)

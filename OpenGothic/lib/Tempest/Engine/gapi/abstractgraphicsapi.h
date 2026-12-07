@@ -487,6 +487,7 @@ namespace Tempest {
 
           bool     storeAndAtomicVs  = false;
           bool     storeAndAtomicFs  = false;
+          bool     bufferInt64Atomics = false;
 
           bool     memoryModel       = false;
           bool     spatialUpscale    = false;

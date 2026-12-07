@@ -180,6 +180,7 @@ void Shaders::compileShaders() noexcept {
     }
   compileGpuParticlesShaders();
   compileClothGpuShaders(historySupported);
+  compileVisBufferShaders(historySupported);
 
   directLight      = postEffect(string_frm("direct_light", materialMaps),    RenderState::ZTestMode::NoEqual);
   directLightSh    = postEffect(string_frm("direct_light_sh", materialMaps), RenderState::ZTestMode::NoEqual);
@@ -938,6 +939,58 @@ const RenderPipeline* Shaders::materialPipeline(const Material& mat, DrawCommand
     }
 
   return &b.pipeline;
+  }
+
+void Shaders::compileVisBufferShaders(bool historySupported) {
+  if(!opts.doBindless)
+    return;
+  auto& device = Resources::device();
+  const bool use64 = device.properties().bufferInt64Atomics;
+  if(use64)
+    visClear = computeShader("vis_clear.comp.sprv");
+
+  {
+    RenderState st;
+    st.setCullFaceMode(RenderState::CullMode::Front);
+    st.setZTestMode   (RenderState::ZTestMode::LEqual);
+    st.setZWriteEnabled(!use64);
+
+    auto shVs = GothicShader::get("vis_hw_raster.vert.sprv");
+    auto shFs = GothicShader::get(use64 ? "vis_hw_raster64.frag.sprv" : "vis_hw_raster_att.frag.sprv");
+    auto vs   = device.shader(shVs.data, shVs.len);
+    auto fs   = device.shader(shFs.data, shFs.len);
+    visHwRaster = device.pipeline(Triangles, st, vs, fs);
+
+    if(opts.doMeshShading) {
+      auto shMs  = GothicShader::get("vis_hw_raster.mesh.sprv");
+      auto shMfs = GothicShader::get(use64 ? "vis_hw_raster64_mesh.frag.sprv" : "vis_hw_raster_att_mesh.frag.sprv");
+      auto ms    = device.shader(shMs.data, shMs.len);
+      auto mfs   = device.shader(shMfs.data, shMfs.len);
+      visHwRasterMesh = device.pipeline(st, Shader(), ms, mfs);
+      }
+  }
+
+  {
+    RenderState st;
+    st.setCullFaceMode(RenderState::CullMode::NoCull);
+    st.setZTestMode   (use64 ? RenderState::ZTestMode::LEqual : RenderState::ZTestMode::Always);
+    st.setZWriteEnabled(use64);
+
+    auto shVs = GothicShader::get("triangle.vert.sprv");
+    auto vs   = device.shader(shVs.data, shVs.len);
+
+    const char* modeTok = use64 ? "" : "_att";
+    const char* ormTok  = opts.doMaterialMaps ? "_orm" : "";
+    auto shFs = GothicShader::get(string_frm("vis_resolve", modeTok, ormTok, ".frag.sprv"));
+    auto fs   = device.shader(shFs.data, shFs.len);
+    visResolve = device.pipeline(Triangles, st, vs, fs);
+
+    if(historySupported) {
+      auto shHfs = GothicShader::get(string_frm("vis_resolve", modeTok, ormTok, "_hist.frag.sprv"));
+      auto hfs   = device.shader(shHfs.data, shHfs.len);
+      visResolveHist = device.pipeline(Triangles, st, vs, hfs);
+      }
+  }
   }
 
 RenderPipeline Shaders::postEffect(std::string_view name) {

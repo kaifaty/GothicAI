@@ -76,6 +76,8 @@ layout(binding = 10, std430) buffer           FeedbackBuf     { uint          pa
 layout(binding = 11)        uniform sampler2D hiZ;
 #endif
 layout(binding = 12, std430) readonly buffer  CmdCapBuf       { uint          cmdCap[];         };
+layout(binding = 13, std430) buffer           VisIndBuf       { uint          visDrawIndirect[]; };
+layout(binding = 14, std430) writeonly buffer VisPayBuf       { uvec4         visPayload[];     };
 #endif
 
 Instance pullInstance(uint i) {
@@ -400,9 +402,23 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
       payload[at] = uvec4(inst.instanceId, pagedMeshletId, inst.bucketId, (commandId << 16u) | (entry & 0x1FFFu));
       }
 #else
-    // 4. Mark current page as actively used for LRU, then emit into DrawCommands payload[].
+    // 4. Mark current page as actively used for LRU, then emit into VisBuffer or DrawCommands payload[].
     if((push.flags & 1u) != 0u && task.globalPageId < pagePriority.length())
       atomicOr(pagePriority[task.globalPageId], 0x80000000u);
+
+    const uint level = (pageWords[clWord + 9u] >> 25u) & 0x7Fu;
+    const uint debugLevel = (push.flags & 2u) != 0u ? (level + 1u) : 0u;
+    if((push.flags & 64u) != 0u && (inst.flags & 8u) != 0u) {
+      const uint visSlot = atomicAdd(visDrawIndirect[1], 1u);
+      const uint visCap  = visPayload.length();
+      if(visSlot < visCap) {
+        atomicMax(visDrawIndirect[4], visSlot + 1u);
+        visPayload[visSlot] = uvec4(inst.instanceId, pagedMeshletId, inst.bucketId, debugLevel);
+        continue;
+        }
+      atomicMin(visDrawIndirect[1], visCap);
+      atomicAdd(visDrawIndirect[7], 1u);
+      }
 
     const uint cap = commandId < cmdCap.length() ? cmdCap[commandId] : 0u;
     const uint slot = atomicAdd(cmd[commandId].instanceCount, 1u);
@@ -411,8 +427,6 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
       continue;
       }
     const uint writeOffset = cmd[commandId].writeOffset + slot;
-    const uint level = (pageWords[clWord + 9u] >> 25u) & 0x7Fu;
-    const uint debugLevel = (push.flags & 2u) != 0u ? (level + 1u) : 0u;
     const uint payloadW = (push.flags & 4u) != 0u ? (debugLevel << 24u) : debugLevel;
     payload[writeOffset] = uvec4(inst.instanceId, pagedMeshletId, inst.bucketId, payloadW);
 #endif
