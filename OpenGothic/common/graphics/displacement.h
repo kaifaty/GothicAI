@@ -177,6 +177,24 @@ inline void setTargetPx(std::optional<float> ov) {
   targetPxOverride() = ov.has_value() ? std::optional<float>(clampTargetPx(*ov)) : std::nullopt;
   }
 
+inline std::optional<bool>& multiPatchOverride() {
+  static std::optional<bool> ov;
+  return ov;
+  }
+
+inline bool multiPatchEnabled() {
+  if(const auto& ov = multiPatchOverride(); ov.has_value())
+    return *ov;
+  bool on = true;
+  if(const char* env = std::getenv("OPENGOTHIC_DISP_MULTIPATCH"); env!=nullptr && *env!='\0')
+    parseSwitch(env, on);
+  return on;
+  }
+
+inline void setMultiPatchEnabled(std::optional<bool> ov) {
+  multiPatchOverride() = ov;
+  }
+
 // Watertight micro-tessellation math matching OpenGothic/shader/materials/vis_displacement.glsl 1-to-1.
 // Snapped-perimeter triangular grid of side N = max(e01, e12, e20) in [1..8]:
 //   - Max vertices:        (N+1)*(N+2)/2 <= 45 (fits in 64-lane SW / Mesh Shader workgroup)

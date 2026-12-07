@@ -150,7 +150,7 @@ class Shaders {
     Tempest::ComputePipeline visClear, visSwRaster, visSwRaster32Depth, visSwRaster32Id, visHiZRetest;
     Tempest::ComputePipeline visDispSplit, visDispSwRaster, visDispSwRaster32Depth, visDispSwRaster32Id;
     Tempest::RenderPipeline  visHwRaster, visHwRasterMesh, visHwRasterTwoSided, visHwRasterMeshTwoSided;
-    Tempest::RenderPipeline  visDispHwRaster, visDispHwRasterMesh;
+    Tempest::RenderPipeline  visDispHwRaster, visDispHwRasterMesh, visDispHwRasterMeshMp4;
     Tempest::RenderPipeline  visResolve, visResolveHist;
     Tempest::ComputePipeline visibilityPassSh, visibilityPassHiZ, visibilityPassHiZCr;
     Tempest::ComputePipeline visibilityPassShOrd, visibilityPassHiZOrd, visibilityPassHiZCrOrd;
@@ -199,7 +199,7 @@ class Shaders {
     Tempest::ComputePipeline vsmFogPages, vsmFogShadow;
     Tempest::ComputePipeline vsmCacheSync, vsmDispSplit;
     Tempest::RenderPipeline  vsmCacheClear, vsmCacheCopy;
-    Tempest::RenderPipeline  vsmDispRaster, vsmDispRasterMesh;
+    Tempest::RenderPipeline  vsmDispRaster, vsmDispRasterMesh, vsmDispRasterMeshMp4;
     Tempest::RenderPipeline  vsmDirectLight;
     Tempest::RenderPipeline  vsmDbg;
 

@@ -200,6 +200,114 @@ void main() {
   [[unroll]] for(int i = 0; i < 4; ++i)
     gl_ClipDistance[i] = clip[i];
   }
+#elif defined(MULTIPATCH4)
+// Nanite Phase 5.1 — 4x Multi-Patch Packed VSM Mesh Shader (N <= 4: <= 60 verts & <= 64 prims / WG).
+out gl_MeshPerVertexEXT {
+  invariant vec4 gl_Position;
+  float gl_ClipDistance[4];
+  } gl_MeshVerticesEXT[];
+
+shared vec3 sMpP[4][3];
+shared vec3 sMpN[4][3];
+shared vec3 sMpSN[4][3];
+shared vec2 sMpUv[4][3];
+shared vec2 sMpTexAnim[4];
+shared uint sMpBucketId[4];
+shared uint sMpShadowPageId[4];
+shared uint sMpPageData[4];
+shared uint sMpE01[4];
+shared uint sMpE12[4];
+shared uint sMpE20[4];
+shared uint sMpNMax[4];
+shared uint sMpVCnt[4];
+shared uint sMpMCnt[4];
+
+void main() {
+  const uint lane     = gl_LocalInvocationID.x;
+  const uint grpIdx   = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
+  const uint totalMp  = vsmDispPatchInd[11];
+  const uint baseSlot = grpIdx * 4u;
+  if(baseSlot >= totalMp) {
+    SetMeshOutputsEXT(0u, 0u);
+    return;
+    }
+  const uint activeSubs = min(4u, totalMp - baseSlot);
+  const uint halfCap    = vsmDispPatches.length() >> 1u;
+
+  if(lane < activeSubs) {
+    const uvec2 patchRec = vsmDispPatches[halfCap + baseSlot + lane];
+    const uvec4 cl       = vsmDispClusters[patchRec.x];
+    const uint  primId   = patchRec.y & 0x3Fu;
+    const uint  e01      = ((patchRec.y >> 6u) & 7u) + 1u;
+    const uint  e12      = ((patchRec.y >> 9u) & 7u) + 1u;
+    const uint  e20      = ((patchRec.y >> 12u) & 7u) + 1u;
+    const uint  N        = min(max(e01, max(e12, e20)), 4u);
+
+    sMpBucketId[lane]     = cl.z;
+    sMpShadowPageId[lane] = cl.w;
+    sMpPageData[lane]     = vsm.pageList[cl.w];
+    sMpTexAnim[lane]      = dispTexAnim(bucket[cl.z], scene.tickCount32);
+    sMpE01[lane]          = e01;
+    sMpE12[lane]          = e12;
+    sMpE20[lane]          = e20;
+    sMpNMax[lane]         = N;
+    sMpVCnt[lane]         = dispVertCount(N);
+    sMpMCnt[lane]         = N * N;
+
+    vec3 p0, p1, p2, n0, n1, n2, sn0, sn1, sn2;
+    vec2 uv0, uv1, uv2;
+    loadBaseTriangle(cl, primId, p0, p1, p2, n0, n1, n2, sn0, sn1, sn2, uv0, uv1, uv2);
+    sMpP[lane][0]  = p0;  sMpP[lane][1]  = p1;  sMpP[lane][2]  = p2;
+    sMpN[lane][0]  = n0;  sMpN[lane][1]  = n1;  sMpN[lane][2]  = n2;
+    sMpSN[lane][0] = sn0; sMpSN[lane][1] = sn1; sMpSN[lane][2] = sn2;
+    sMpUv[lane][0] = uv0; sMpUv[lane][1] = uv1; sMpUv[lane][2] = uv2;
+    } else if(lane < 4u) {
+    sMpVCnt[lane] = 0u;
+    sMpMCnt[lane] = 0u;
+    }
+  barrier();
+
+  const uint v0Cnt = sMpVCnt[0];
+  const uint v1Cnt = sMpVCnt[1];
+  const uint v2Cnt = sMpVCnt[2];
+  const uint v3Cnt = sMpVCnt[3];
+  const uint m0Cnt = sMpMCnt[0];
+  const uint m1Cnt = sMpMCnt[1];
+  const uint m2Cnt = sMpMCnt[2];
+  const uint m3Cnt = sMpMCnt[3];
+  const uint totalVerts = v0Cnt + v1Cnt + v2Cnt + v3Cnt;
+  const uint totalPrims = m0Cnt + m1Cnt + m2Cnt + m3Cnt;
+  SetMeshOutputsEXT(totalVerts, totalPrims);
+
+  const uint sub     = lane >> 4u;
+  const uint subLane = lane & 15u;
+  if(sub < activeSubs) {
+    const uint N  = sMpNMax[sub];
+    const uint vb = (sub == 0u) ? 0u : ((sub == 1u) ? v0Cnt : ((sub == 2u) ? (v0Cnt + v1Cnt) : (v0Cnt + v1Cnt + v2Cnt)));
+    const uint mb = (sub == 0u) ? 0u : ((sub == 1u) ? m0Cnt : ((sub == 2u) ? (m0Cnt + m1Cnt) : (m0Cnt + m1Cnt + m2Cnt)));
+    if(subLane < sMpVCnt[sub]) {
+      const uvec2 ij = dispVertToGrid(subLane, N);
+      vec3 wPos, wNorm, wSmooth;
+      vec2 wUv;
+      dispEvalGridAttr(ij, N, sMpE01[sub], sMpE12[sub], sMpE20[sub],
+                       sMpP[sub][0],  sMpP[sub][1],  sMpP[sub][2],
+                       sMpN[sub][0],  sMpN[sub][1],  sMpN[sub][2],
+                       sMpSN[sub][0], sMpSN[sub][1], sMpSN[sub][2],
+                       sMpUv[sub][0], sMpUv[sub][1], sMpUv[sub][2],
+                       wPos, wNorm, wSmooth, wUv);
+      const uint bId = sMpBucketId[sub];
+      const Bucket b = bucket[bId];
+      const float dispCm = dispSampleOffsetCm(wPos, wUv, sMpTexAnim[sub], bId, b, max(scene.screenRes.y, 1.0));
+      const vec4 pos4 = scene.viewProject * vec4(wPos + wSmooth * dispCm, 1.0);
+      float clip[4];
+      gl_MeshVerticesEXT[vb + subLane].gl_Position = mapViewportOrthoVsm(sMpPageData[sub], sMpShadowPageId[sub], pos4, clip);
+      [[unroll]] for(int i = 0; i < 4; ++i)
+        gl_MeshVerticesEXT[vb + subLane].gl_ClipDistance[i] = clip[i];
+      }
+    if(subLane < sMpMCnt[sub])
+      gl_PrimitiveTriangleIndicesEXT[mb + subLane] = dispMicroTriVerts(subLane, N) + uvec3(vb);
+    }
+  }
 #else
 out gl_MeshPerVertexEXT {
   invariant vec4 gl_Position;

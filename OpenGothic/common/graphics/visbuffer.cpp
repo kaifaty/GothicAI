@@ -207,12 +207,14 @@ void VisBuffer::ensureDispQueues() {
   auto& device = Resources::device();
   constexpr uint32_t DefaultPatchCap = 524288u; // 4 MiB patches + 4 MiB HW/SW lists (allocated lazily when displacement=1)
   dispPatchCap_ = DefaultPatchCap;
-  // [0..3]  VkDrawIndirectCommand {192, dispHwPatchCount, 0, 0}
-  // [4..7]  VkDrawMeshTasksIndirectCommandEXT {dispHwPatchCount, 1, 1, overflowCount}
-  // [8..10] VkDispatchIndirectCommand {dispSwPatchGroupsX, 1, 1}
-  // [11]    dispSwPatchCount
-  const uint32_t initInd[12] = {
+  // [0..3]   VkDrawIndirectCommand {192, dispHwPatchCount, 0, 0}
+  // [4..7]   VkDrawMeshTasksIndirectCommandEXT {dispHwGx, dispHwGy, 1, overflowCount}
+  // [8..10]  VkDispatchIndirectCommand {dispSwPatchGroupsX, 1, 1}
+  // [11]     dispSwPatchCount
+  // [12..15] VkDrawMeshTasksIndirectCommandEXT {dispMp4Gx, dispMp4Gy, 1, dispMp4PatchCount}
+  const uint32_t initInd[16] = {
     192u, 0u, 0u, 0u,
+    0u,   1u, 1u, 0u,
     0u,   1u, 1u, 0u,
     0u,   1u, 1u, 0u,
     };
@@ -222,7 +224,7 @@ void VisBuffer::ensureDispQueues() {
   visDispAllocZero_    = device.ssbo(initAlloc, sizeof(initAlloc));
   visDispAlloc_        = device.ssbo(BufferHeap::Device, Uninitialized, sizeof(initAlloc));
   visDispPatches_      = device.ssbo(BufferHeap::Device, Uninitialized, size_t(dispPatchCap_) * 8u);
-  visDispIndexLists_   = device.ssbo(BufferHeap::Device, Uninitialized, size_t(dispPatchCap_) * 2u * sizeof(uint32_t));
+  visDispIndexLists_   = device.ssbo(BufferHeap::Device, Uninitialized, size_t(dispPatchCap_) * 3u * sizeof(uint32_t));
   }
 
 void VisBuffer::clearBuffer(Encoder<CommandBuffer>& cmd, const StorageBuffer& buf) {
@@ -283,7 +285,7 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
     cmd.setBinding(0, visDispIndirect_);
     cmd.setBinding(1, visDispIndirectZero_);
     cmd.setPipeline(shaders.copyBuf);
-    cmd.dispatchThreads(12u);
+    cmd.dispatchThreads(16u);
     if(!isPass2) {
       cmd.setBinding(0, visDispAlloc_);
       cmd.setBinding(1, visDispAllocZero_);
@@ -303,6 +305,7 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
     const float dispSwPx        = (swPx <= 0.f) ? 0.f
                                 : (swPx > 48.f) ? swPx
                                 : (Shaders::options().doMeshShading ? 0.f : std::min(swPx * 0.125f, 1.5f));
+    const bool useDispMp4 = useMesh && Displacement::multiPatchEnabled() && !shaders.visDispHwRasterMeshMp4.isEmpty();
     struct DispSplitPush {
       uint32_t screenW;
       uint32_t screenH;
@@ -317,7 +320,7 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
       } splitPush = {
         w, h, pool.visPayloadCapacity(), dispPatchCap_,
         dispSwPx, Displacement::targetPx(), scene.znear,
-        swRasterEnabled() ? 1u : 0u, maxGroupsX, maxMeshX,
+        (swRasterEnabled() ? 1u : 0u) | (useDispMp4 ? 2u : 0u), maxGroupsX, maxMeshX,
         };
     cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Main]);
     cmd.setBinding(1,  pool.visPayloadSsbo());
@@ -435,6 +438,13 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
         cmd.dispatchMeshIndirect(visDispIndirect_, 16u);
       else
         cmd.drawIndirect(visDispIndirect_, 0u);
+      if(useMesh && Displacement::multiPatchEnabled() && !shaders.visDispHwRasterMeshMp4.isEmpty()) {
+        RasterPush pushMp4 = push;
+        pushMp4.clusterOffset = dispPatchCap_ * 2u;
+        cmd.setPushData(pushMp4);
+        cmd.setPipeline(shaders.visDispHwRasterMeshMp4);
+        cmd.dispatchMeshIndirect(visDispIndirect_, 48u);
+        }
       }
     return;
     }
@@ -493,6 +503,13 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
       cmd.dispatchMeshIndirect(visDispIndirect_, 16u);
     else
       cmd.drawIndirect(visDispIndirect_, 0u);
+    if(useMesh && Displacement::multiPatchEnabled() && !shaders.visDispHwRasterMeshMp4.isEmpty()) {
+      RasterPush pushMp4 = push;
+      pushMp4.clusterOffset = dispPatchCap_ * 2u;
+      cmd.setPushData(pushMp4);
+      cmd.setPipeline(shaders.visDispHwRasterMeshMp4);
+      cmd.dispatchMeshIndirect(visDispIndirect_, 48u);
+      }
     }
 
   if(swRasterEnabled() && !shaders.visSwRaster32Depth.isEmpty() && !shaders.visSwRaster32Id.isEmpty()) {

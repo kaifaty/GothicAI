@@ -22,14 +22,14 @@ layout(binding = 3, std430) readonly  buffer  Mem               { uint      inst
 layout(binding = 4, std140) readonly  buffer  Bbo               { Bucket    bucket[];           };
 layout(binding = 5, std430) readonly  buffer  PoolWordsBuf      { uint      clusterPageWords[]; };
 layout(binding = 6, std430) readonly  buffer  PagesBuf          { VsmHeader header; uint pageList[]; } vsm;
-layout(binding = 7, std430) buffer            VsmPatchIndBuf    { uint      vsmDispPatchInd[];  }; // [0..3]=VS ind, [4..6]=MS ind, [7]=count
+layout(binding = 7, std430) buffer            VsmPatchIndBuf    { uint      vsmDispPatchInd[];  }; // [0..3]=VS, [4..6]=MS1, [7]=cnt1, [8..10]=MS4, [11]=cnt4
 layout(binding = 8, std430) writeonly buffer  VsmPatchBuf       { uvec2     vsmDispPatches[];   };
 
 layout(push_constant, std430) uniform UboPush {
   uint  patchCap;
   float targetPx;
   uint  maxGroupsX;
-  uint  pad0;
+  uint  flags;      // bit0: multiPatch4Enabled
   } push;
 
 struct Vertex {
@@ -109,6 +109,14 @@ void updateVsmInd(const uint patchIdx) {
   const uint gy = (cnt + push.maxGroupsX - 1u) / push.maxGroupsX;
   atomicMax(vsmDispPatchInd[4], gx);
   atomicMax(vsmDispPatchInd[5], gy);
+  }
+
+void updateVsmMp4Ind(const uint mpCnt) {
+  const uint grps = (mpCnt + 3u) >> 2u;
+  const uint gx   = min(grps, push.maxGroupsX);
+  const uint gy   = (grps + push.maxGroupsX - 1u) / push.maxGroupsX;
+  atomicMax(vsmDispPatchInd[8], gx);
+  atomicMax(vsmDispPatchInd[9], gy);
   }
 
 void main() {
@@ -202,23 +210,42 @@ void main() {
 
     const uint visCount = sVisCount;
     if(visCount > 0u) {
+      const bool mp4On     = (push.flags & 1u) != 0u;
+      const uint halfCap   = push.patchCap >> 1u;
+      const uint singleCap = mp4On ? halfCap : push.patchCap;
       if(lane == 0u) {
         if(sMaxN <= 1u) {
           const uint slot = atomicAdd(vsmDispPatchInd[7], 1u);
-          if(slot < push.patchCap) {
+          if(slot < singleCap) {
             vsmDispPatches[slot] = uvec2(dIdx, DISP_PATCH_WHOLE_CLUSTER);
             updateVsmInd(slot);
             } else {
-            atomicMin(vsmDispPatchInd[7], push.patchCap);
+            atomicMin(vsmDispPatchInd[7], singleCap);
+            }
+          } else if(mp4On) {
+          // VSM sSubCap <= 4, so every split VSM patch has N <= 4 and packs 4x into one mesh workgroup.
+          const uint base = atomicAdd(vsmDispPatchInd[11], visCount);
+          if(base + visCount <= halfCap) {
+            sBasePatch = halfCap + base;
+            updateVsmMp4Ind(base + visCount);
+            } else {
+            atomicMin(vsmDispPatchInd[11], halfCap);
+            const uint slot = atomicAdd(vsmDispPatchInd[7], 1u);
+            if(slot < singleCap) {
+              vsmDispPatches[slot] = uvec2(dIdx, DISP_PATCH_WHOLE_CLUSTER);
+              updateVsmInd(slot);
+              } else {
+              atomicMin(vsmDispPatchInd[7], singleCap);
+              }
             }
           } else {
           const uint base = atomicAdd(vsmDispPatchInd[7], visCount);
-          if(base + visCount <= push.patchCap) {
+          if(base + visCount <= singleCap) {
             sBasePatch = base;
             updateVsmInd(base + visCount - 1u);
             } else {
-            atomicMin(vsmDispPatchInd[7], push.patchCap);
-            if(base < push.patchCap) {
+            atomicMin(vsmDispPatchInd[7], singleCap);
+            if(base < singleCap) {
               vsmDispPatches[base] = uvec2(dIdx, DISP_PATCH_WHOLE_CLUSTER);
               updateVsmInd(base);
               }
