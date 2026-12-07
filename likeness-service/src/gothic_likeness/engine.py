@@ -18,8 +18,11 @@ from .metrics import (
     align_portrait_by_eyes,
     compute_dinov2_zone_cosines,
     compute_landmark_geometry,
+    compute_object_dino_metrics,
     compute_parsing_and_color_metrics,
     encode_image_b64,
+    extract_subject_mask,
+    frame_subject_square,
     mask_head_foreground,
     render_parsing_overlay,
     transform_points_2d,
@@ -370,3 +373,13 @@ class LikenessEngine:
             "aligned_lm106": np.round(lm_al, 2).tolist(),
             "seg_classes_present": sorted(int(v) for v in np.unique(seg)),
         }
+
+    def compare_dino(self, concept_rgb: np.ndarray, render_rgb: np.ndarray) -> dict[str, Any]:
+        """Generic DINOv2 + silhouette + CIELAB comparison for non-face subjects (flora, props)."""
+        mask_c = extract_subject_mask(concept_rgb)
+        mask_r = extract_subject_mask(render_rgb)
+        sq_c, sq_mc, asp_c = frame_subject_square(concept_rgb, mask_c, out_size=448)
+        sq_r, sq_mr, asp_r = frame_subject_square(render_rgb, mask_r, out_size=448)
+        cls_c, pat_c = self._dinov2_features(sq_c)
+        cls_r, pat_r = self._dinov2_features(sq_r)
+        return compute_object_dino_metrics(cls_c, cls_r, pat_c, pat_r, sq_c, sq_r, sq_mc, sq_mr, asp_c, asp_r)
