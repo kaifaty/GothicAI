@@ -493,13 +493,13 @@ void testHeadlessJoltActiveRagdoll(const std::filesystem::path& dir, bool isReal
 
   RagdollController controller(std::move(router), flatGround, roles, bindRots);
   StepCommand cmd;
-  // Simulate 2.0 full seconds at OpenGothic's exact 60 Hz Jolt rate (30 Hz policy control).
+  // Simulate 2.0 full seconds at OpenGothic's exact 60 Hz tick with 2 Jolt substeps (120 Hz, matching collisionworld.cpp).
   JoltActiveDriver probeDriver;
   probeDriver.bind(roles, bindRots);
   for(int sub = 0; sub < 120; ++sub) {
     controller.setCommand(cmd);
     controller.fixedStep(1.f / 60.f, *ragdoll, phys);
-    phys.Update(1.f / 60.f, 1, &tempAlloc, &jobSys);
+    phys.Update(1.f / 60.f, 2, &tempAlloc, &jobSys);
     }
 
   const auto lastStats = controller.lastDriveStats();
@@ -523,7 +523,7 @@ void testHeadlessJoltActiveRagdoll(const std::filesystem::path& dir, bool isReal
   for(int sub = 0; sub < 120; ++sub) {
     controller.setCommand(walkCmd);
     controller.fixedStep(1.f / 60.f, *ragdoll, phys);
-    phys.Update(1.f / 60.f, 1, &tempAlloc, &jobSys);
+    phys.Update(1.f / 60.f, 2, &tempAlloc, &jobSys);
     }
   BodyObservationInput walkObs;
   require(probeDriver.extractObservation(*ragdoll, phys, flatGround, walkObs), "post-walk observation finite");
@@ -541,7 +541,7 @@ void testHeadlessJoltActiveRagdoll(const std::filesystem::path& dir, bool isReal
   for(int sub = 0; sub < 240; ++sub) {
     controller.setCommand(stopCmd);
     controller.fixedStep(1.f / 60.f, *ragdoll, phys);
-    phys.Update(1.f / 60.f, 1, &tempAlloc, &jobSys);
+    phys.Update(1.f / 60.f, 2, &tempAlloc, &jobSys);
     }
   BodyObservationInput rollObs;
   require(probeDriver.extractObservation(*ragdoll, phys, flatGround, rollObs), "post-roll observation finite");

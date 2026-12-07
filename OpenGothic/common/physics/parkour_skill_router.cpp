@@ -765,7 +765,7 @@ StepOutput SkillRouter::step(const BodyObservationInput& state, const StepComman
             } else {
             flt.allowedKindMask = (1u << 2);
             flt.minV0 = std::max(0.65f, std::min(desSpd - 0.35f, curSpd - 0.50f));
-            flt.maxV0 = std::min(desSpd + 0.30f, curSpd + 0.55f);
+            flt.maxV0 = std::min(desSpd + 0.15f, curSpd + 0.45f);
             }
           } else {
           if(curSpd < 0.85f) {
@@ -1203,9 +1203,13 @@ JoltActiveDriver::DriveStats JoltActiveDriver::applyMotorTargets(const StepOutpu
     ++stats.drivenMotors;
     };
 
-  // Abdomen: split 50/50 across Spine + Chest on 17-part rigs, or 100% Pelvis->Chest on 15-part rigs.
+  // Abdomen: split 50/50 across Spine + Chest on 17-part rigs (2x per-joint kp/kv so two series
+  // springs match 15-part humanoid.xml effective stiffness!), or 100% Pelvis->Chest on 15-part rigs.
   if(spinePart.joltPartIndex > 0) {
-    const auto pd = jointPdForRole(BoneRole::Spine);
+    auto pd = jointPdForRole(BoneRole::Spine);
+    pd.kp *= 2.f;
+    pd.kv *= 2.f;
+    pd.maxTorqueNm *= 1.5f;
     driveJoint(spinePart.joltPartIndex, bindings[0].bindRotPolicy, spinePart.bindRotPolicy,
                0.5f * q[0], 0.5f * q[1], 0.5f * q[2], pd);
     driveJoint(bindings[1].joltPartIndex, spinePart.bindRotPolicy, bindings[1].bindRotPolicy,
@@ -1215,9 +1219,12 @@ JoltActiveDriver::DriveStats JoltActiveDriver::applyMotorTargets(const StepOutpu
                q[0], q[1], q[2], jointPdForRole(BoneRole::Chest));
     }
 
-  // Neck: split 50/50 across Neck + Head on 17-part rigs, or 100% Chest->Head on 15-part rigs.
+  // Neck: split 50/50 across Neck + Head on 17-part rigs (2x per-joint kp/kv to prevent head droop!).
   if(neckPart.joltPartIndex > 0) {
-    const auto pd = jointPdForRole(BoneRole::Neck);
+    auto pd = jointPdForRole(BoneRole::Neck);
+    pd.kp *= 2.f;
+    pd.kv *= 2.f;
+    pd.maxTorqueNm *= 1.5f;
     driveJoint(neckPart.joltPartIndex, bindings[1].bindRotPolicy, neckPart.bindRotPolicy,
                0.5f * q[3], 0.5f * q[4], 0.5f * q[5], pd);
     driveJoint(bindings[2].joltPartIndex, neckPart.bindRotPolicy, bindings[2].bindRotPolicy,
@@ -1332,11 +1339,33 @@ void JoltActiveDriver::preparePhysicsBodies(JPH::Ragdoll& ragdoll, JPH::PhysicsS
           soleBottomCh = std::max(soleBottomCh, -bindAnkleY);
         }
       }
-    // Support polygon matches the real boot sole: 5.0 cm heel behind ankle, 18.0 cm forefoot/toe ahead
-    // (1.90 m Hero boot is ~23 cm long; keeps ankles solidly supported during stand, stride, and braking).
-    const JPH::Vec3 boxCtrCh(0.f, soleBottomCh + soleHalfY, 0.065f);
+    // Match humanoid.xml foot support polygon (9.0 x 5.5 x 17.7 cm at +4.5 cm forward of ankle),
+    // scaled proportionally to character height (1.0x on 1.75 m X-SOMA/humanoid.xml, ~1.10x on 1.90 m Hero).
+    float footScale = 1.f;
+    if(settings != nullptr && bindings[0].joltPartIndex >= 0 &&
+       size_t(bindings[0].joltPartIndex) < settings->mParts.size()) {
+      const float pelvY = float(settings->mParts[size_t(bindings[0].joltPartIndex)].mPosition.GetY());
+      if(pelvY > 0.65f && pelvY < 1.35f)
+        footScale = std::clamp(pelvY / 0.88f, 0.85f, 1.18f);
+      }
+    // Anchor shoe-box directly relative to the actual ankle joint pivot (GetLocalSpacePosition2),
+    // which handles both rigs where body origin == ankle (OpenGothic / X-SOMA) and rigs where body
+    // origin == foot COM (headless humanoid.xml contract test)!
+    JPH::Vec3 ankleCh = JPH::Vec3::sZero();
+    if(settings != nullptr && pi > 0) {
+      const auto& map = settings->GetBodyIndexToConstraintIndex();
+      const int cIdx = (size_t(pi) < map.size()) ? map[size_t(pi)] : (pi - 1);
+      if(cIdx >= 0 && size_t(cIdx) < ragdoll.GetConstraintCount()) {
+        const auto* base = ragdoll.GetConstraint(cIdx);
+        if(base != nullptr && base->GetSubType() == JPH::EConstraintSubType::SwingTwist) {
+          const auto* st = static_cast<const JPH::SwingTwistConstraint*>(base);
+          ankleCh = bindRotJolt * (comOld + st->GetLocalSpacePosition2());
+          }
+        }
+      }
+    const JPH::Vec3 boxCtrCh(ankleCh.GetX(), soleBottomCh + soleHalfY, ankleCh.GetZ() + 0.045f * footScale);
     const JPH::Vec3 soleCenterLocal = soleRot * boxCtrCh;
-    JPH::ShapeRefC box  = new JPH::BoxShape(JPH::Vec3(0.050f, soleHalfY, 0.115f));
+    JPH::ShapeRefC box  = new JPH::BoxShape(JPH::Vec3(0.045f * footScale, soleHalfY, 0.0885f * footScale));
     JPH::ShapeRefC sole = new JPH::RotatedTranslatedShape(soleCenterLocal, soleRot, box);
     const JPH::Vec3 comDelta = comOld - sole->GetCenterOfMass();
     JPH::ShapeRefC finalSole = (comDelta.LengthSq() > 1.e-8f)
@@ -1344,16 +1373,55 @@ void JoltActiveDriver::preparePhysicsBodies(JPH::Ragdoll& ragdoll, JPH::PhysicsS
       : sole;
     bi.SetShape(bid, finalSole, false, JPH::EActivation::Activate);
     }
-  // Ensure passive constraint limits allow full athletic roll/mantle ROM (160 deg = 2.8 rad; policy enforces exact anatomical limits).
+  // Raise PGS solver iterations on the active parkour hero's articulated chain (28 vel / 12 pos)
+  // so coupled leg/torso springs converge tightly without multi-frame lag. Preserve exact anatomical
+  // 1-DoF hinge limits on knees/elbows and tight ankle limits built by Ragdoll; only ensure ball
+  // joints (torso, shoulders, hips) allow full athletic ROM (2.6 rad) for rolls and mantles.
+  auto isBallRomPart = [&](int32_t pi) -> bool {
+    if(pi == spinePart.joltPartIndex)
+      return true;
+    for(size_t ci : {size_t(1), size_t(3), size_t(6), size_t(9), size_t(12)}) {
+      if(bindings[ci].joltPartIndex == pi)
+        return true;
+      }
+    return false;
+    };
   for(size_t i = 0; i < ragdoll.GetConstraintCount(); ++i) {
     auto* base = ragdoll.GetConstraint(int(i));
-    if(base != nullptr && base->GetSubType() == JPH::EConstraintSubType::SwingTwist) {
-      auto* st = static_cast<JPH::SwingTwistConstraint*>(base);
-      st->SetNormalHalfConeAngle(std::max(st->GetNormalHalfConeAngle(), 2.8f));
-      st->SetPlaneHalfConeAngle(std::max(st->GetPlaneHalfConeAngle(), 2.8f));
-      st->SetTwistMinAngle(std::min(st->GetTwistMinAngle(), -2.8f));
-      st->SetTwistMaxAngle(std::max(st->GetTwistMaxAngle(),  2.8f));
+    if(base == nullptr)
+      continue;
+    base->SetNumVelocityStepsOverride(24);
+    base->SetNumPositionStepsOverride(12);
+    }
+  if(settings != nullptr) {
+    const auto& map = settings->GetBodyIndexToConstraintIndex();
+    auto widenConstraint = [&](int32_t pi, float normCone, float planeCone, float twistLim) {
+      if(pi <= 0 || size_t(pi) >= ragdoll.GetBodyCount())
+        return;
+      const int cIdx = (size_t(pi) < map.size()) ? map[size_t(pi)] : int(pi - 1);
+      if(cIdx < 0 || size_t(cIdx) >= ragdoll.GetConstraintCount())
+        return;
+      auto* base = ragdoll.GetConstraint(cIdx);
+      if(base != nullptr && base->GetSubType() == JPH::EConstraintSubType::SwingTwist) {
+        auto* st = static_cast<JPH::SwingTwistConstraint*>(base);
+        st->SetNormalHalfConeAngle(std::max(st->GetNormalHalfConeAngle(), normCone));
+        st->SetPlaneHalfConeAngle(std::max(st->GetPlaneHalfConeAngle(), planeCone));
+        st->SetTwistMinAngle(std::min(st->GetTwistMinAngle(), -twistLim));
+        st->SetTwistMaxAngle(std::max(st->GetTwistMaxAngle(),  twistLim));
+        }
+      };
+    // Ball joints (torso, shoulders, hips): full athletic ROM for rolls and mantles.
+    for(size_t pi = 1; pi < ragdoll.GetBodyCount(); ++pi) {
+      if(isBallRomPart(int32_t(pi)))
+        widenConstraint(int32_t(pi), 2.6f, 2.6f, 2.6f);
       }
+    // Ankles: allow full -45..+50 deg dorsiflexion/plantarflexion (ragdoll_rig caps dorsiflexion at +18 deg)
+    // while keeping tight lateral/twist limits (~26 deg) so ankles never collapse sideways onto tiptoes!
+    for(size_t footCi : {size_t(11), size_t(14)})
+      widenConstraint(bindings[footCi].joltPartIndex, 0.95f, 0.45f, 0.45f);
+    // Neck & head: allow full athletic chin-tuck (~49 deg) during shoulder rolls.
+    widenConstraint(neckPart.joltPartIndex, 0.85f, 0.65f, 0.80f);
+    widenConstraint(bindings[2].joltPartIndex, 0.85f, 0.65f, 0.80f);
     }
   }
 
