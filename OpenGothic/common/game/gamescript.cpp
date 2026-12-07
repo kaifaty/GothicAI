@@ -17,6 +17,7 @@
 #include "game/definitions/gameplaydefinitions.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "game/definitions/spelldefinitions.h"
+#include "game/gamesession.h"
 #include "game/serialize.h"
 #include "game/definitions/scriptvars.h"
 #include "game/herodeed.h"
@@ -489,6 +490,8 @@ void GameScript::initSettings() {
   auto lang = Settings::getI("GAME", "language");
   if(vmLang!=lang) {
     vmLang = lang;
+    if(svm)
+      svm->setContentRegistry(owner.contentRegistry().isFrozen() ? &owner.contentRegistry() : nullptr, activeLocaleCode());
     initDialogs();
     }
   }
@@ -497,6 +500,8 @@ void GameScript::initDialogs() {
   loadDialogOU();
   dialogsInfo.clear();
   readDialogInfos();
+  if(owner.contentRegistry().isFrozen())
+    refreshPatchedDialogs(owner.contentRegistry());
   }
 
 void GameScript::loadDialogOU() {
@@ -526,31 +531,6 @@ std::optional<uint32_t> GameScript::npcTemplateId(uint32_t instance) const {
   if(NativeBaseCatalog::findIdentity(catalog->identities.npcs,instance)!=nullptr)
     return instance;
   return std::nullopt;
-  }
-
-void GameScript::initializeInstanceNpc(const std::shared_ptr<NpcInstance>& npc, size_t instance) {
-  LoadProbe::Startup::Detail::Scope detail("npc_init",[&] { return std::string(storyNpcName(uint32_t(instance))); });
-  LoadProbe::Startup::Scope startupProbe(LoadProbe::Startup::Script);
-  if(instance>UINT32_MAX)
-    throw BaseStore::Error("Invalid NPC identity");
-  const auto id = uint32_t(instance);
-  const auto model = npcTemplateId(id);
-  auto* alias = ownedInstance(id);
-  if(!model || alias==nullptr)
-    throw BaseStore::Error("Unknown NPC identity "+std::to_string(id));
-
-  npc->setRecordIdentity(id);
-  *alias = npc;
-  ScopeVar context(storyActorSlot("SELF"),npc);
-  // The authored constructor can name its own template when instantiating a director NPC.
-  ScopeVar constructor(*ownedInstance(*model),npc);
-  initializeNpcDefinition(npc,*model);
-  if(npc->daily_routine!=0) {
-    const auto routine = routineDefinitions.routines.find(uint32_t(npc->daily_routine));
-    if(routine==routineDefinitions.routines.end())
-      throw BaseStore::Error("Missing prepared daily routine ID "+std::to_string(npc->daily_routine));
-    addPreparedRoutine(findNpc(npc),routine->second);
-    }
   }
 
 void GameScript::saveQuests(Serialize &fout) {
@@ -786,6 +766,8 @@ size_t GameScript::findSymbolIndex(std::string_view name) {
   if(name.find(':')!=std::string_view::npos) {
     if(const auto modId = owner.contentRegistry().runtimeIdOfItem(name))
       return size_t(*modId);
+    if(const auto npcId = owner.contentRegistry().runtimeIdOfNpc(name))
+      return size_t(*npcId);
     }
   if(const auto id = storySymbolIndex(name))
     return uint32_t(*id);
@@ -843,6 +825,8 @@ std::vector<GameScript::DlgChoice> GameScript::dialogChoices(std::shared_ptr<Npc
   for(int important=includeImp ? 1 : 0;important>=0;--important){
     for(auto& i:hDialog) {
       const daedalus::IInfo& info = *i;
+      if(disabledDialogInfoIds.contains(info.symbol_index()))
+        continue;
       if(info.important!=important)
         continue;
       const auto* bennet = bennetOreDialog(info);
@@ -1172,6 +1156,9 @@ void GameScript::invokeItem(Npc *npc, ScriptFn fn) {
   }
 
 int GameScript::invokeMana(Npc &npc, Npc* target, int mana) {
+  if(npc.activeWeapon()!=nullptr && npc.activeWeapon()->isSpellOrRune() &&
+     disabledSpellRuntimeIds.contains(npc.activeWeapon()->spellId()))
+    return SPL_SENDSTOP;
   ItemActorScope self(storyActorSlot("SELF"),&npc);
   ItemActorScope other(storyActorSlot("OTHER"),target);
   if(usesNativeShrinkSpell(npc.activeWeapon()))
@@ -1185,6 +1172,9 @@ int GameScript::invokeMana(Npc &npc, Npc* target, int mana) {
   }
 
 int GameScript::invokeManaRelease(Npc &npc, Npc* target, int mana) {
+  if(npc.activeWeapon()!=nullptr && npc.activeWeapon()->isSpellOrRune() &&
+     disabledSpellRuntimeIds.contains(npc.activeWeapon()->spellId()))
+    return SPL_SENDSTOP;
   ItemActorScope self(storyActorSlot("SELF"),&npc);
   ItemActorScope other(storyActorSlot("OTHER"),target);
   if(usesNativeShrinkSpell(npc.activeWeapon()))
@@ -1200,6 +1190,8 @@ int GameScript::invokeManaRelease(Npc &npc, Npc* target, int mana) {
   }
 
 void GameScript::invokeSpell(Npc &npc, Npc* target, Item &it) {
+  if(disabledSpellRuntimeIds.contains(it.spellId()))
+    return;
   const auto& tag=spellFxInstanceNames.at(uint16_t(it.spellId()));
   string_frm name("Spell_Cast_",tag);
   ItemActorScope self(storyActorSlot("SELF"),&npc);
@@ -1210,7 +1202,7 @@ void GameScript::invokeSpell(Npc &npc, Npc* target, Item &it) {
     return;
     }
   // The original transform spells apply their form through active spell info.
-  if(function=="SPELL_CAST_TRANSFORM" || runStockSpellCast(npc,function,0))
+  if(function=="SPELL_CAST_TRANSFORM" || runStockSpellCast(npc,function,0,it.spellId()))
     return;
   throw std::runtime_error("unknown spell effect "+function);
   }
@@ -1285,11 +1277,11 @@ std::string_view GameScript::spellCastAnim(Npc&, Item &it) {
   }
 
 bool GameScript::aiOutput(Npc &npc, std::string_view outputname, bool overlay) {
-  string_frm name(outputname,".WAV");
+  const std::string audioCue = resolveOutputAudioCue(outputname);
   uint64_t   dt = 0;
 
   std::shared_ptr<LipSync::Track> voice;
-  world().addDlgSound(name, npc.mapHeadBone(), WorldSound::talkRange, dt, &voice);
+  world().addDlgSound(audioCue, npc.mapHeadBone(), WorldSound::talkRange, dt, &voice);
   npc.startSpeech(std::move(voice));
   npc.setAiOutputBarrier(messageTime(outputname),overlay);
 
@@ -1350,6 +1342,19 @@ std::string_view GameScript::messageByName(std::string_view id) const {
   if(auto& fn = Gothic::inst().externalMessageFn; fn && fn(id,ext,extTime))
     return ext;
 
+  if(!patchedOuKeys.empty() || !removedOuKeys.empty()) {
+    std::string upper;
+    upper.reserve(id.size());
+    for(char c : id)
+      upper.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+    if(removedOuKeys.contains(upper))
+      return "";
+    if(const auto it = patchedOuKeys.find(upper); it != patchedOuKeys.end()) {
+      if(const auto* entry = owner.contentRegistry().findString(it->second))
+        return entry->disabled ? "" : resolvePatchedStringText(*entry);
+      }
+    }
+
   const auto* blk = OutputUnits::originalBlock(dialogs,dialogNames,id);
   if(blk == nullptr)
     return "";
@@ -1372,8 +1377,8 @@ uint32_t GameScript::messageTime(std::string_view id) const {
   if(time>0)
     return time;
 
-  string_frm name(id,".WAV");
-  auto s = Resources::loadSoundBuffer(name);
+  const std::string audioCue = resolveOutputAudioCue(id);
+  auto s = Resources::loadSoundBuffer(audioCue);
   if(s.timeLength()>0) {
     time = uint32_t(s.timeLength());
     } else {
@@ -1569,6 +1574,10 @@ Item* GameScript::findItemById(const std::shared_ptr<daedalus::DaedalusInstance>
 Npc* GameScript::findNpcById(size_t id) {
   if(id>UINT32_MAX)
     return nullptr;
+  if(id>=modkit::ContentRegistry::ModNpcIdBase) {
+    const auto* arch = owner.contentRegistry().findNpcByRuntimeId(uint32_t(id));
+    return (arch != nullptr && !arch->disabled) ? world().findNpcByInstance(id) : nullptr;
+    }
   auto* alias = ownedInstance(uint32_t(id));
   if(alias==nullptr)
     return nullptr;

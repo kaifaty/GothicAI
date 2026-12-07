@@ -1,8 +1,12 @@
 #include "gamescript_inventorytransfer.h"
 
 #include "daedalus/classes.h"
+#include "modkit/contentregistry.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
+#include "world/world.h"
+
+#include <limits>
 
 namespace InventoryTransfer {
 
@@ -14,6 +18,10 @@ Result run(Npc* giver, Npc* taker, uint32_t item, int32_t amount,
   const bool giving = giver!=nullptr && giver->isPlayer();
   if(giving && amount>int32_t(giver->itemCount(item)))
     return result;
+  if(taker!=nullptr && item <= std::numeric_limits<uint32_t>::max()) {
+    if(const auto* arch = taker->world().contentRegistry().findItemByRuntimeId(item); arch!=nullptr && arch->disabled)
+      return result;
+    }
   result.value = 1;
   if(amount==0)
     return result;

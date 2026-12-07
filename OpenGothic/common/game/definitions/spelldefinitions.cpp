@@ -24,3 +24,15 @@ const SpellRecord& SpellDefinitions::find(std::string_view instanceName) const {
   static constexpr SpellRecord szero = {};
   return szero;
   }
+
+SpellRecord* SpellDefinitions::findMutable(std::string_view instanceName) {
+  std::string upper;
+  upper.reserve(6 + instanceName.size());
+  for(char ch : instanceName)
+    upper.push_back(char(std::toupper(static_cast<unsigned char>(ch))));
+  if(!upper.starts_with("SPELL_"))
+    upper.insert(0, "SPELL_");
+  if(const auto spell = spl.find(std::string_view(upper)); spell!=spl.end())
+    return spell->second.get();
+  return nullptr;
+  }

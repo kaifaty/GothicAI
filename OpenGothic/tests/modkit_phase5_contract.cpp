@@ -46,16 +46,18 @@ void testDisabledParsingAndContentResolution(const std::filesystem::path& tmp) {
   const auto modsDir = tmp / "mods";
   writeFile(modsDir / "mod_a" / "mod.json", R"({"id":"mod_a","version":"1.0.0","sdk_api":"1.0.0"})");
   writeFile(modsDir / "mod_a" / "content" / "meshes" / "meshes.json",
-            R"({"TEST_MOD_A":{"glb":"only_a.glb"},"TEST_SHARED":{"glb":"from_a.glb"}})");
+            R"({"TEST_MOD_A":{"glb":"only_a.glb"},"TEST_MOD_STACK":{"glb":"mod_a_stack.glb"},"TEST_SHARED":{"glb":"from_a.glb"}})");
   writeFile(modsDir / "mod_a" / "content" / "meshes" / "only_a.glb", "glTF");
+  writeFile(modsDir / "mod_a" / "content" / "meshes" / "mod_a_stack.glb", "glTF");
   writeFile(modsDir / "mod_a" / "content" / "meshes" / "from_a.glb", "glTF");
 
   // mod_b depends on mod_a, so mod_b/content MUST appear AFTER mod_a/content.
   writeFile(modsDir / "mod_b" / "mod.json",
             R"({"id":"mod_b","version":"1.0.0","sdk_api":"1.0.0","dependencies":["mod_a"]})");
   writeFile(modsDir / "mod_b" / "content" / "meshes" / "meshes.json",
-            R"({"TEST_MOD_B":{"glb":"only_b.glb"},"TEST_SHARED":{"glb":"from_b.glb"}})");
+            R"({"TEST_MOD_B":{"glb":"only_b.glb"},"TEST_MOD_STACK":{"glb":"mod_b_stack.glb"},"TEST_SHARED":{"glb":"from_b.glb"}})");
   writeFile(modsDir / "mod_b" / "content" / "meshes" / "only_b.glb", "glTF");
+  writeFile(modsDir / "mod_b" / "content" / "meshes" / "mod_b_stack.glb", "glTF");
   writeFile(modsDir / "mod_b" / "content" / "meshes" / "from_b.glb", "glTF");
 
   // mod_no_content has no content/ directory and must be omitted cleanly.
@@ -106,15 +108,15 @@ void testResourcesMultiRootMeshStacking(const std::filesystem::path& tmp) {
 
   Resources::setExtraContentDirs(dirs);
   const auto allDirs = Resources::contentDirs();
-  require(allDirs.size() == 3 && allDirs[0] == baseContent && allDirs[1] == dirs[0] && allDirs[2] == dirs[1],
-          "Resources::contentDirs must return [OPENGOTHIC_CONTENT, mod_a/content, mod_b/content]");
+  require(allDirs.size() == 3 && allDirs[0] == dirs[0] && allDirs[1] == dirs[1] && allDirs[2] == baseContent,
+          "Resources::contentDirs must return lowest-to-highest [mod_a/content, mod_b/content, OPENGOTHIC_CONTENT]");
 
   const auto worldDirs = Resources::worldOverrideDirs("NEWWORLD.ZEN");
   require(worldDirs.size() == 3 &&
-          worldDirs[0] == baseContent / "worlds" / "NEWWORLD" &&
-          worldDirs[1] == dirs[0] / "worlds" / "NEWWORLD" &&
-          worldDirs[2] == dirs[1] / "worlds" / "NEWWORLD",
-          "Resources::worldOverrideDirs must cover base content + all mod content roots");
+          worldDirs[0] == dirs[0] / "worlds" / "NEWWORLD" &&
+          worldDirs[1] == dirs[1] / "worlds" / "NEWWORLD" &&
+          worldDirs[2] == baseContent / "worlds" / "NEWWORLD",
+          "Resources::worldOverrideDirs must cover all mod content roots then OPENGOTHIC_CONTENT");
 
   const auto meshes = Resources::meshReplacementFiles();
   require(meshes.count("TEST_BASE") == 1 && meshes.at("TEST_BASE").filename() == "base.glb",
@@ -123,15 +125,19 @@ void testResourcesMultiRootMeshStacking(const std::filesystem::path& tmp) {
           "mod_a mesh entry must be indexed");
   require(meshes.count("TEST_MOD_B") == 1 && meshes.at("TEST_MOD_B").filename() == "only_b.glb",
           "mod_b mesh entry must be indexed");
-  require(meshes.count("TEST_SHARED") == 1 && meshes.at("TEST_SHARED").filename() == "from_b.glb",
-          "higher-priority mod_b must override mod_a and base content on TEST_SHARED");
+  require(meshes.count("TEST_MOD_STACK") == 1 && meshes.at("TEST_MOD_STACK").filename() == "mod_b_stack.glb",
+          "higher-priority mod_b must override mod_a on TEST_MOD_STACK");
+  require(meshes.count("TEST_SHARED") == 1 && meshes.at("TEST_SHARED").filename() == "from_base.glb",
+          "OPENGOTHIC_CONTENT must preserve highest user override precedence over mods on TEST_SHARED");
 
-  // Disable mod_b -> TEST_SHARED falls back to mod_a, TEST_MOD_B disappears.
+  // Disable mod_b -> TEST_MOD_STACK falls back to mod_a, TEST_MOD_B disappears, OPENGOTHIC_CONTENT stays highest.
   Resources::setExtraContentDirs({dirs[0]});
   const auto meshesWithoutB = Resources::meshReplacementFiles();
   require(meshesWithoutB.count("TEST_MOD_B") == 0, "disabled mod_b mesh must be removed on re-index");
-  require(meshesWithoutB.count("TEST_SHARED") == 1 && meshesWithoutB.at("TEST_SHARED").filename() == "from_a.glb",
-          "disabling mod_b must fall back to mod_a on TEST_SHARED");
+  require(meshesWithoutB.count("TEST_MOD_STACK") == 1 && meshesWithoutB.at("TEST_MOD_STACK").filename() == "mod_a_stack.glb",
+          "disabling mod_b must fall back to mod_a on TEST_MOD_STACK");
+  require(meshesWithoutB.count("TEST_SHARED") == 1 && meshesWithoutB.at("TEST_SHARED").filename() == "from_base.glb",
+          "OPENGOTHIC_CONTENT must keep precedence on TEST_SHARED when mod_b is disabled");
 
   Resources::setExtraContentDirs({});
   std::puts("PASS: Phase 5A multi-root Resources::contentDirs & mesh override stacking");

@@ -1289,6 +1289,13 @@ void GameMenu::updateSavTitle(GameMenu::Item& sel) {
           const auto cliMods = CommandLine::hasInstance() ? CommandLine::inst().modsDir() : std::string_view{};
           activeMods = modkit::activeModManifests(cliMods);
           }
+        auto stripRootGame = [](auto& list) {
+          list.erase(std::remove_if(list.begin(), list.end(), [](const auto& m) {
+            return m.id == "gothic" || m.id == "base_gothic";
+            }), list.end());
+          };
+        stripRootGame(savedMods);
+        stripRootGame(activeMods);
         sel.savModDiff = modkit::compareSaveMods(savedMods, activeMods);
         }
       }

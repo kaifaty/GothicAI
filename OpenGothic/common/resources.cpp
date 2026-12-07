@@ -165,6 +165,7 @@ Resources::~Resources() {
   ClusterPagePool::inst().resetDevice();
   ResourcesInternal::resetModDataDirs();
   inst=nullptr;
+  setExtraContentDirs({});
   }
 
 Tempest::Device& Resources::device() {

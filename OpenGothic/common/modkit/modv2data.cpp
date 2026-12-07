@@ -96,6 +96,15 @@ std::string lowerStem(std::string_view p) {
   return s;
   }
 
+template<class Map>
+typename Map::const_iterator findWithAlias(const Map& map, std::string_view id) {
+  if(auto it = map.find(id); it != map.end())
+    return it;
+  if(const auto alias = ContentRegistry::canonicalAliasId(id); !alias.empty())
+    return map.find(alias);
+  return map.end();
+  }
+
 } // namespace
 
 bool ContentRegistry::registerWorld(WorldDef def, std::string& error) {
@@ -115,7 +124,46 @@ bool ContentRegistry::registerWorld(WorldDef def, std::string& error) {
     error = "Duplicate world id: '" + def.id + "'";
     return false;
     }
+  if(const auto alias = canonicalAliasId(def.id); !alias.empty() && worldsById.find(alias) != worldsById.end()) {
+    error = "Duplicate world alias id: '" + def.id + "'";
+    return false;
+    }
   worldsById.emplace(def.id, std::move(def));
+  return true;
+  }
+
+bool ContentRegistry::registerStockNpc(std::string canonicalId, uint32_t fixedId, NpcArchetypeDef def, std::string& error) {
+  if(frozen) {
+    error = "ContentRegistry is frozen";
+    return false;
+    }
+  if(!isValidCanonicalId(canonicalId)) {
+    error = "Invalid stock npc id: '" + canonicalId + "'";
+    return false;
+    }
+  if(!def.ownerMod.empty() && namespaceOf(canonicalId) != def.ownerMod) {
+    error = "NPC '" + canonicalId + "' must belong to mod namespace '" + def.ownerMod + ":'";
+    return false;
+    }
+  if(npcsById.find(canonicalId) != npcsById.end()) {
+    error = "Duplicate npc id: '" + canonicalId + "'";
+    return false;
+    }
+  if(const auto alias = canonicalAliasId(canonicalId); !alias.empty() && npcsById.find(alias) != npcsById.end()) {
+    error = "Duplicate npc alias id: '" + canonicalId + "'";
+    return false;
+    }
+  if(npcIdByRuntime.find(fixedId) != npcIdByRuntime.end()) {
+    error = "Duplicate stock npc runtime id: " + std::to_string(fixedId);
+    return false;
+    }
+  def.id        = std::move(canonicalId);
+  def.runtimeId = fixedId;
+  if(def.ownerMod.empty())
+    def.ownerMod = std::string(namespaceOf(def.id));
+  const std::string key = def.id;
+  npcsById.emplace(key, std::move(def));
+  npcIdByRuntime.emplace(fixedId, key);
   return true;
   }
 
@@ -136,6 +184,14 @@ bool ContentRegistry::registerNpc(NpcArchetypeDef def, std::string& error) {
     error = "Duplicate npc id: '" + def.id + "'";
     return false;
     }
+  if(const auto alias = canonicalAliasId(def.id); !alias.empty() && npcsById.find(alias) != npcsById.end()) {
+    error = "Duplicate npc alias id: '" + def.id + "'";
+    return false;
+    }
+  if(def.ownerMod.empty())
+    def.ownerMod = std::string(namespaceOf(def.id));
+  while(npcIdByRuntime.find(nextModNpcId) != npcIdByRuntime.end())
+    ++nextModNpcId;
   const uint32_t rtId = nextModNpcId++;
   def.runtimeId = rtId;
   const std::string key = def.id;
@@ -161,7 +217,46 @@ bool ContentRegistry::registerMob(MobDef def, std::string& error) {
     error = "Duplicate mob id: '" + def.id + "'";
     return false;
     }
+  if(const auto alias = canonicalAliasId(def.id); !alias.empty() && mobsById.find(alias) != mobsById.end()) {
+    error = "Duplicate mob alias id: '" + def.id + "'";
+    return false;
+    }
   mobsById.emplace(def.id, std::move(def));
+  return true;
+  }
+
+bool ContentRegistry::registerStockSpell(std::string canonicalId, int32_t fixedId, SpellDef def, std::string& error) {
+  if(frozen) {
+    error = "ContentRegistry is frozen";
+    return false;
+    }
+  if(!isValidCanonicalId(canonicalId)) {
+    error = "Invalid stock spell id: '" + canonicalId + "'";
+    return false;
+    }
+  if(!def.ownerMod.empty() && namespaceOf(canonicalId) != def.ownerMod) {
+    error = "Spell '" + canonicalId + "' must belong to mod namespace '" + def.ownerMod + ":'";
+    return false;
+    }
+  if(spellsById.find(canonicalId) != spellsById.end()) {
+    error = "Duplicate spell id: '" + canonicalId + "'";
+    return false;
+    }
+  if(const auto alias = canonicalAliasId(canonicalId); !alias.empty() && spellsById.find(alias) != spellsById.end()) {
+    error = "Duplicate spell alias id: '" + canonicalId + "'";
+    return false;
+    }
+  if(spellIdByRuntime.find(fixedId) != spellIdByRuntime.end()) {
+    error = "Duplicate stock spell runtime id: " + std::to_string(fixedId);
+    return false;
+    }
+  def.id        = std::move(canonicalId);
+  def.runtimeId = fixedId;
+  if(def.ownerMod.empty())
+    def.ownerMod = std::string(namespaceOf(def.id));
+  const std::string key = def.id;
+  spellsById.emplace(key, std::move(def));
+  spellIdByRuntime.emplace(fixedId, key);
   return true;
   }
 
@@ -182,6 +277,14 @@ bool ContentRegistry::registerSpell(SpellDef def, std::string& error) {
     error = "Duplicate spell id: '" + def.id + "'";
     return false;
     }
+  if(const auto alias = canonicalAliasId(def.id); !alias.empty() && spellsById.find(alias) != spellsById.end()) {
+    error = "Duplicate spell alias id: '" + def.id + "'";
+    return false;
+    }
+  if(def.ownerMod.empty())
+    def.ownerMod = std::string(namespaceOf(def.id));
+  while(spellIdByRuntime.find(nextModSpellId) != spellIdByRuntime.end())
+    ++nextModSpellId;
   const int32_t rtId = nextModSpellId++;
   def.runtimeId = rtId;
   const std::string key = def.id;
@@ -207,6 +310,10 @@ bool ContentRegistry::registerStatusEffect(StatusEffectDef def, std::string& err
     error = "Duplicate status effect id: '" + def.spec.id + "'";
     return false;
     }
+  if(const auto alias = canonicalAliasId(def.spec.id); !alias.empty() && statusesById.find(alias) != statusesById.end()) {
+    error = "Duplicate status effect alias id: '" + def.spec.id + "'";
+    return false;
+    }
   const std::string key = def.spec.id;
   statusesById.emplace(key, std::move(def));
   return true;
@@ -225,13 +332,22 @@ bool ContentRegistry::mergeRules(const RulesDef& def, std::string& error) {
     error = "Rules '" + def.id + "' must belong to mod namespace '" + def.ownerMod + ":'";
     return false;
     }
+  const std::string preservedId = activeRulesDef.id;
   activeRulesDef = def;
+  if(activeRulesDef.id.empty()) {
+    if(!preservedId.empty())
+      activeRulesDef.id = preservedId;
+    else if(!activeRulesDef.ownerMod.empty())
+      activeRulesDef.id = activeRulesDef.ownerMod + ":rules";
+    else
+      activeRulesDef.id = "base_gothic:rules";
+    }
   hasRulesDef    = true;
   return true;
   }
 
 const WorldDef* ContentRegistry::findWorld(std::string_view canonicalId) const {
-  auto it = worldsById.find(canonicalId);
+  auto it = findWithAlias(worldsById, canonicalId);
   return it != worldsById.end() ? &it->second : nullptr;
   }
 
@@ -242,6 +358,8 @@ const WorldDef* ContentRegistry::findWorldByFile(std::string_view worldFile) con
     return direct;
   const std::string target = lowerStem(worldFile);
   for(const auto& [id, w] : worldsById) {
+    if(w.disabled)
+      continue;
     if(!w.worldFile.empty() && lowerStem(w.worldFile) == target)
       return &w;
     if(!w.contentDir.empty() && lowerStem(w.contentDir) == target)
@@ -251,7 +369,7 @@ const WorldDef* ContentRegistry::findWorldByFile(std::string_view worldFile) con
   }
 
 const NpcArchetypeDef* ContentRegistry::findNpc(std::string_view canonicalId) const {
-  auto it = npcsById.find(canonicalId);
+  auto it = findWithAlias(npcsById, canonicalId);
   return it != npcsById.end() ? &it->second : nullptr;
   }
 
@@ -270,12 +388,12 @@ std::optional<uint32_t> ContentRegistry::runtimeIdOfNpc(std::string_view canonic
   }
 
 const MobDef* ContentRegistry::findMob(std::string_view canonicalId) const {
-  auto it = mobsById.find(canonicalId);
+  auto it = findWithAlias(mobsById, canonicalId);
   return it != mobsById.end() ? &it->second : nullptr;
   }
 
 const SpellDef* ContentRegistry::findSpell(std::string_view canonicalId) const {
-  auto it = spellsById.find(canonicalId);
+  auto it = findWithAlias(spellsById, canonicalId);
   return it != spellsById.end() ? &it->second : nullptr;
   }
 
@@ -287,7 +405,7 @@ const SpellDef* ContentRegistry::findSpellByRuntimeId(int32_t runtimeId) const {
   }
 
 const StatusEffectDef* ContentRegistry::findStatusEffect(std::string_view canonicalId) const {
-  auto it = statusesById.find(canonicalId);
+  auto it = findWithAlias(statusesById, canonicalId);
   return it != statusesById.end() ? &it->second : nullptr;
   }
 
@@ -393,6 +511,8 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
             def.mobs.push_back(std::move(mp));
           }
         }
+      if(auto it = wVal.FindMember("disabled"); it != wVal.MemberEnd() && it->value.IsBool())
+        def.disabled = it->value.GetBool();
       if(!registerWorld(std::move(def), error))
         return false;
       }
@@ -500,8 +620,24 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
             def.lootTable.push_back(std::move(le));
           }
         }
-      if(!registerNpc(std::move(def), error))
+      if(auto it = nVal.FindMember("disabled"); it != nVal.MemberEnd() && it->value.IsBool())
+        def.disabled = it->value.GetBool();
+      if(auto rtIt = nVal.FindMember("runtime_id"); rtIt != nVal.MemberEnd()) {
+        if(modId != "base_gothic") {
+          error = "Only 'base_gothic' may specify explicit runtime_id for NPC '" + def.id + "'";
+          return false;
+          }
+        if(!rtIt->value.IsUint()) {
+          error = "NPC 'runtime_id' must be an unsigned integer for '" + def.id + "'";
+          return false;
+          }
+        const uint32_t fixedId = rtIt->value.GetUint();
+        const std::string npcId = def.id;
+        if(!registerStockNpc(npcId, fixedId, std::move(def), error))
+          return false;
+        } else if(!registerNpc(std::move(def), error)) {
         return false;
+        }
       }
     }
 
@@ -538,6 +674,8 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
             def.loot.push_back(std::move(e));
           }
         }
+      if(auto it = mVal.FindMember("disabled"); it != mVal.MemberEnd() && it->value.IsBool())
+        def.disabled = it->value.GetBool();
       if(!registerMob(std::move(def), error))
         return false;
       }
@@ -577,8 +715,24 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
         def.range = float(it->value.GetDouble());
       if(auto it = sVal.FindMember("damage"); it != sVal.MemberEnd() && it->value.IsInt())
         def.damage = it->value.GetInt();
-      if(!registerSpell(std::move(def), error))
+      if(auto it = sVal.FindMember("disabled"); it != sVal.MemberEnd() && it->value.IsBool())
+        def.disabled = it->value.GetBool();
+      if(auto rtIt = sVal.FindMember("runtime_id"); rtIt != sVal.MemberEnd()) {
+        if(modId != "base_gothic") {
+          error = "Only 'base_gothic' may specify explicit runtime_id for spell '" + def.id + "'";
+          return false;
+          }
+        if(!rtIt->value.IsInt()) {
+          error = "Spell 'runtime_id' must be an integer for '" + def.id + "'";
+          return false;
+          }
+        const int32_t fixedId = rtIt->value.GetInt();
+        const std::string spellId = def.id;
+        if(!registerStockSpell(spellId, fixedId, std::move(def), error))
+          return false;
+        } else if(!registerSpell(std::move(def), error)) {
         return false;
+        }
       }
     }
 
@@ -631,6 +785,8 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
         if(auto it = mObj.FindMember("mana_tick_delta"); it != mObj.MemberEnd() && it->value.IsInt())
           def.spec.manaTickDelta = it->value.GetInt();
         }
+      if(auto it = stVal.FindMember("disabled"); it != stVal.MemberEnd() && it->value.IsBool())
+        def.disabled = it->value.GetBool();
       if(!registerStatusEffect(std::move(def), error))
         return false;
       }
@@ -647,6 +803,8 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
     def.ownerMod = modId;
     if(auto it = rVal.FindMember("id"); it != rVal.MemberEnd() && it->value.IsString())
       def.id.assign(it->value.GetString(), it->value.GetStringLength());
+    else
+      def.id.clear();
     if(auto it = rVal.FindMember("start_attrs"); it != rVal.MemberEnd() && it->value.IsObject()) {
       for(auto m = it->value.MemberBegin(); m != it->value.MemberEnd(); ++m) {
         if(m->value.IsInt())
@@ -693,6 +851,8 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
       def.combatFormulaHook.assign(it->value.GetString(), it->value.GetStringLength());
     if(auto it = rVal.FindMember("level_up_hook"); it != rVal.MemberEnd() && it->value.IsString())
       def.levelUpHook.assign(it->value.GetString(), it->value.GetStringLength());
+    if(auto it = rVal.FindMember("disabled"); it != rVal.MemberEnd() && it->value.IsBool())
+      def.disabled = it->value.GetBool();
     if(!mergeRules(def, error))
       return false;
     }
@@ -702,63 +862,71 @@ bool ContentRegistry::loadV2DataJson(const std::string& modId, std::string_view 
 
 bool ContentRegistry::validateV2Freeze(std::string& error) const {
   for(const auto& [id, npc] : npcsById) {
-    if(!npc.faction.empty() && factionsById.find(npc.faction) == factionsById.end()) {
+    if(npc.disabled)
+      continue;
+    if(!npc.faction.empty() && findFaction(npc.faction) == nullptr) {
       error = "NPC '" + id + "' references unknown faction '" + npc.faction + "'";
       return false;
       }
     for(const auto& eq : npc.equipment) {
-      if(itemsById.find(eq) == itemsById.end()) {
+      if(findItem(eq) == nullptr) {
         error = "NPC '" + id + "' references unknown equipment item '" + eq + "'";
         return false;
         }
       }
     for(const auto& inv : npc.inventory) {
-      if(itemsById.find(inv.itemId) == itemsById.end()) {
+      if(findItem(inv.itemId) == nullptr) {
         error = "NPC '" + id + "' references unknown inventory item '" + inv.itemId + "'";
         return false;
         }
       }
     for(const auto& lt : npc.lootTable) {
-      if(itemsById.find(lt.itemId) == itemsById.end()) {
+      if(findItem(lt.itemId) == nullptr) {
         error = "NPC '" + id + "' references unknown loot item '" + lt.itemId + "'";
         return false;
         }
       }
     }
   for(const auto& [id, mob] : mobsById) {
-    if(!mob.keyItem.empty() && itemsById.find(mob.keyItem) == itemsById.end()) {
+    if(mob.disabled)
+      continue;
+    if(!mob.keyItem.empty() && findItem(mob.keyItem) == nullptr) {
       error = "Mob '" + id + "' references unknown key_item '" + mob.keyItem + "'";
       return false;
       }
     for(const auto& lt : mob.loot) {
-      if(itemsById.find(lt.itemId) == itemsById.end()) {
+      if(findItem(lt.itemId) == nullptr) {
         error = "Mob '" + id + "' references unknown loot item '" + lt.itemId + "'";
         return false;
         }
       }
     }
   for(const auto& [id, w] : worldsById) {
+    if(w.disabled)
+      continue;
     for(const auto& sp : w.spawns) {
-      if(npcsById.find(sp.npcId) == npcsById.end()) {
+      if(findNpc(sp.npcId) == nullptr) {
         error = "World '" + id + "' spawn references unknown NPC '" + sp.npcId + "'";
         return false;
         }
       }
     for(const auto& mp : w.mobs) {
-      if(mobsById.find(mp.mobId) == mobsById.end()) {
+      if(findMob(mp.mobId) == nullptr) {
         error = "World '" + id + "' placement references unknown mob '" + mp.mobId + "'";
         return false;
         }
       }
     for(const auto& z : w.zones) {
-      if(!z.applyStatus.empty() && statusesById.find(z.applyStatus) == statusesById.end()) {
+      if(!z.applyStatus.empty() && findStatusEffect(z.applyStatus) == nullptr) {
         error = "World '" + id + "' zone '" + z.id + "' references unknown status '" + z.applyStatus + "'";
         return false;
         }
       }
     }
   for(const auto& [id, sp] : spellsById) {
-    if(!sp.applyStatus.empty() && statusesById.find(sp.applyStatus) == statusesById.end()) {
+    if(sp.disabled)
+      continue;
+    if(!sp.applyStatus.empty() && findStatusEffect(sp.applyStatus) == nullptr) {
       error = "Spell '" + id + "' references unknown apply_status '" + sp.applyStatus + "'";
       return false;
       }

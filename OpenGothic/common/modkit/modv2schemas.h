@@ -82,6 +82,7 @@ struct WorldDef final {
   std::vector<WorldZoneDef>         zones;
   std::vector<WorldSpawnDef>        spawns;
   std::vector<WorldMobPlacementDef> mobs;
+  bool                              disabled = false;
   std::string                       ownerMod;
   };
 
@@ -126,6 +127,7 @@ struct NpcArchetypeDef final {
   std::string                    aiPersona;
   bool                           isMonster = false;
   bool                           isBoss    = false;
+  bool                           disabled  = false;
   std::string                    ownerMod;
   };
 
@@ -141,6 +143,7 @@ struct MobDef final {
   std::string                    pickLockCombo;
   std::vector<NpcInventoryEntry> loot;
   std::string                    onUseEvent; // custom event emitted on interaction
+  bool                           disabled = false;
   std::string                    ownerMod;
   };
 
@@ -163,6 +166,7 @@ struct SpellDef final {
   std::string sfx;
   std::string onCastHook;
   std::string applyStatus;             // optional canonical StatusEffectDef ID applied on successful cast
+  bool        disabled = false;
   std::string ownerMod;
   };
 
@@ -201,6 +205,7 @@ struct StatusEffectDef final {
   StatusSpec  spec{};
   std::string name;
   std::string description;
+  bool        disabled = false;
   std::string ownerMod;
   };
 
@@ -234,6 +239,7 @@ struct RulesDef final {
   std::string                    hudPreset           = "default"; // "default" | "minimal" | "custom"
   std::string                    combatFormulaHook;
   std::string                    levelUpHook;
+  bool                           disabled = false;
   std::string                    ownerMod;
 
   int32_t xpRequiredForLevel(int32_t targetLevel) const noexcept {

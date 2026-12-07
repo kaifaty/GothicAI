@@ -23,6 +23,7 @@ class ModGameRules final : public GameRules {
       std::string playerArchetype = "PC_HERO";
       uint32_t    rngSeed         = 0x52504731u; // "RPG1"
       std::function<uint32_t(uint32_t)> remapSavedItemId;
+      std::function<uint32_t(uint32_t)> remapSavedNpcId;
       };
 
     ModGameRules();
@@ -30,7 +31,8 @@ class ModGameRules final : public GameRules {
     ~ModGameRules() override;
 
     void setContentRegistry(const ContentRegistry* reg) noexcept { registry = reg; }
-    void setRemapCallback(std::function<uint32_t(uint32_t)> fn)  { config.remapSavedItemId = std::move(fn); }
+    void setRemapCallback(std::function<uint32_t(uint32_t)> fn)    { config.remapSavedItemId = std::move(fn); }
+    void setNpcRemapCallback(std::function<uint32_t(uint32_t)> fn) { config.remapSavedNpcId = std::move(fn); }
     void setCombatFormulaCallback(std::function<CombatFormulaResult(const CombatFormulaInput&)> fn) {
       combatFormulaFn = std::move(fn);
       }

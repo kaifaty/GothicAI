@@ -4,8 +4,10 @@
 
 #include "game/definitions/basescripts.h"
 #include "game/definitions/nativebasecatalog.h"
+#include "game/gamesession.h"
 #include "gothic.h"
 #include "game/npcactivityhost.h"
+#include "modkit/contentregistry.h"
 #include "resources.h"
 #include "world/objects/npc.h"
 #include "world/world.h"
@@ -13,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cctype>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -70,6 +73,84 @@ void GameScript::giveDeathTrophies(const std::shared_ptr<daedalus::INpc>& actor)
     return;
 
   const auto self=std::dynamic_pointer_cast<daedalus::INpc>(storyActorSlot("SELF"));
+  const auto& reg = owner.contentRegistry();
+  const auto& catalog=*nativeDeathTrophies;
+  const auto& talent=std::get<ScriptVars::Array<int32_t>>(*runtimeState.find("PLAYER_TALENT_TAKEANIMALTROPHY"));
+
+  auto toUpper = [](std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for(char c : s)
+      out.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+    return out;
+    };
+  auto canonicalTrophyKey = [](std::string_view id) {
+    const std::string alias = modkit::ContentRegistry::canonicalAliasId(id);
+    return alias.empty() ? std::string(id) : alias;
+    };
+  auto matchesDefTarget = [&](std::string_view targetStr) -> bool {
+    if(targetStr.starts_with("species:")) {
+      const std::string_view specSuffix = targetStr.substr(8);
+      const std::string upperSpec = toUpper(specSuffix);
+      std::optional<int32_t> speciesVal = intConstant(upperSpec);
+      if(!speciesVal.has_value() && !upperSpec.starts_with("ID_"))
+        speciesVal = intConstant("ID_" + upperSpec);
+      if(!speciesVal.has_value() && !upperSpec.empty() &&
+         std::all_of(upperSpec.begin(), upperSpec.end(), [](char c) { return c >= '0' && c <= '9'; }))
+        speciesVal = int32_t(std::atoi(upperSpec.c_str()));
+      if(!speciesVal.has_value())
+        return false;
+      const int32_t actorSpecies = actor ? actor->aivar[species] : 0;
+      const int32_t selfSpecies  = self  ? self->aivar[species]  : 0;
+      return actorSpecies == *speciesVal || selfSpecies == *speciesVal;
+      }
+    if(const auto npcRt = reg.runtimeIdOfNpc(targetStr)) {
+      const uint32_t actorId = uint32_t(hlp_getinstanceid(actor));
+      return actorId == *npcRt || (actor && actor->symbol_index() == *npcRt);
+      }
+    const size_t colon = targetStr.find(':');
+    const std::string_view sym = (colon != std::string_view::npos) ? targetStr.substr(colon + 1) : targetStr;
+    const auto symId = storyNpcId(toUpper(sym));
+    return symId.has_value() && uint32_t(hlp_getinstanceid(actor)) == *symId;
+    };
+  auto matchesDefTalent = [&](const modkit::TrophyDef& def) -> bool {
+    if(def.talent.empty() || def.talent == "unconditional")
+      return true;
+    if(def.talent.starts_with("random_")) {
+      const size_t drawIdx = size_t(std::atoi(def.talent.substr(7).c_str()));
+      if(drawIdx >= catalog.randomized.size())
+        return false;
+      const int32_t roll = std::get<ScriptVars::Array<int32_t>>(*runtimeState.find(catalog.randomized[drawIdx].result)).values[0];
+      if(def.chanceThreshold < 0)
+        return true;
+      return def.chanceExact ? (roll == def.chanceThreshold) : (roll <= def.chanceThreshold);
+      }
+    if(std::all_of(def.talent.begin(), def.talent.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+      const size_t idx = size_t(std::atoi(def.talent.c_str()));
+      return idx < talent.values.size() && talent.values[idx] == yes;
+      }
+    if(const auto talConst = intConstant(toUpper(def.talent))) {
+      const size_t idx = size_t(*talConst);
+      return idx < talent.values.size() && talent.values[idx] == yes;
+      }
+    return false;
+    };
+  auto grantDef = [&](const modkit::TrophyDef& def) {
+    for(const auto& g : def.grants) {
+      if(g.amount == 0 || g.chance <= 0.f)
+        continue;
+      if(g.chance < 1.f) {
+        const int32_t threshold = int32_t(g.chance * 1000.f);
+        if(hlp_random(1000) >= threshold)
+          continue;
+        }
+      const auto* itemArch = reg.findItem(g.itemId);
+      if(itemArch == nullptr || itemArch->disabled)
+        continue;
+      createinvitems(actor, int32_t(itemArch->runtimeId), int32_t(g.amount));
+      }
+    };
+
   const auto matches=[&](const Trophy& trophy) {
     if(trophy.match==Match::Instance)
       return hlp_getinstanceid(*ownedInstance(trophy.symbol))==hlp_getinstanceid(actor);
@@ -80,33 +161,95 @@ void GameScript::giveDeathTrophies(const std::shared_ptr<daedalus::INpc>& actor)
     for(const auto& item : trophy.grants)
       createinvitems(actor,item.item,item.amount);
     };
-  const auto choose=[&](const Trophies& choices,std::optional<int32_t> roll) {
-    for(const auto& trophy : choices) {
+
+  std::unordered_set<std::string> evaluatedTrophyIds;
+  const auto choose=[&](const Trophies& choices,std::optional<int32_t> roll,std::string_view idPrefix) {
+    auto markRemainingChoiceGroupEvaluated = [&](size_t fromIdx) {
+      for(size_t i = fromIdx; i < choices.size(); ++i) {
+        if(suppressedStockTrophies.contains(&choices[i])) {
+          const std::string cid = std::string(idPrefix) + std::to_string(i);
+          evaluatedTrophyIds.insert(canonicalTrophyKey(cid));
+          }
+        }
+      };
+    for(size_t rowIdx = 0; rowIdx < choices.size(); ++rowIdx) {
+      const auto& trophy = choices[rowIdx];
+      if(suppressedStockTrophies.contains(&trophy)) {
+        const std::string cid = std::string(idPrefix) + std::to_string(rowIdx);
+        evaluatedTrophyIds.insert(canonicalTrophyKey(cid));
+        if(const auto* def = reg.findTrophy(cid); def != nullptr && !def->disabled) {
+          if(matchesDefTalent(*def) && matchesDefTarget(def->target)) {
+            grantDef(*def);
+            markRemainingChoiceGroupEvaluated(rowIdx + 1);
+            return;
+            }
+          }
+        continue;
+        }
       const bool chance=!trophy.chance || (trophy.chance->exact ? roll.value()==trophy.chance->threshold
                                                                 : roll.value()<=trophy.chance->threshold);
       if(chance && matches(trophy)) {
         grant(trophy);
+        markRemainingChoiceGroupEvaluated(rowIdx + 1);
         return;
         }
       }
     };
 
-  const auto& catalog=*nativeDeathTrophies;
-  const auto& talent=std::get<ScriptVars::Array<int32_t>>(*runtimeState.find("PLAYER_TALENT_TAKEANIMALTROPHY"));
   for(const auto& taught : catalog.taught) {
     if(talent.values[taught.index]!=yes)
       continue;
-    for(const auto& trophy : taught.trophies)
+    for(size_t rowIdx = 0; rowIdx < taught.trophies.size(); ++rowIdx) {
+      const auto& trophy = taught.trophies[rowIdx];
+      if(suppressedStockTrophies.contains(&trophy)) {
+        const std::string cid = "base_gothic:trophy_taught_" + std::to_string(taught.index) + "_" + std::to_string(rowIdx);
+        evaluatedTrophyIds.insert(canonicalTrophyKey(cid));
+        if(const auto* def = reg.findTrophy(cid); def != nullptr && !def->disabled) {
+          if(matchesDefTalent(*def) && matchesDefTarget(def->target))
+            grantDef(*def);
+          }
+        continue;
+        }
       if(matches(trophy))
         grant(trophy);
+      }
     }
-  choose(catalog.unconditional,std::nullopt);
+  choose(catalog.unconditional, std::nullopt, "base_gothic:trophy_unconditional_");
   // These draws advance the session RNG even for NPCs without any matching trophy.
-  for(const auto& draw : catalog.randomized) {
+  for(size_t drawIdx = 0; drawIdx < catalog.randomized.size(); ++drawIdx) {
+    const auto& draw = catalog.randomized[drawIdx];
     const auto roll=hlp_random(draw.bound);
     std::get<ScriptVars::Array<int32_t>>(*runtimeState.find(draw.result)).values[0]=roll;
-    for(const auto& choices : draw.choices)
-      choose(choices,roll);
+    for(size_t choiceIdx = 0; choiceIdx < draw.choices.size(); ++choiceIdx) {
+      const std::string prefix = "base_gothic:trophy_rand_" + std::to_string(drawIdx) + "_" + std::to_string(choiceIdx) + "_";
+      choose(draw.choices[choiceIdx], roll, prefix);
+      }
+    }
+
+  if(!patchedTrophyIds.empty() || hasModAddedTrophies) {
+    auto evalDef = [&](const modkit::TrophyDef& def) {
+      if(def.disabled || !matchesDefTarget(def.target) || !matchesDefTalent(def))
+        return;
+      grantDef(def);
+      };
+
+    for(const auto& id : patchedTrophyIds) {
+      if(const auto* def = reg.findTrophy(id)) {
+        const std::string key = canonicalTrophyKey(def->id);
+        if(!evaluatedTrophyIds.insert(key).second)
+          continue;
+        evalDef(*def);
+        }
+      }
+    if(hasModAddedTrophies) {
+      for(const auto& [id, def] : reg.trophies()) {
+        if(def.ownerMod != "base_gothic" && def.ownerMod != "gothic") {
+          if(evaluatedTrophyIds.contains(canonicalTrophyKey(id)))
+            continue;
+          evalDef(def);
+          }
+        }
+      }
     }
   if(actor)
     actor->aivar[given]=yes;

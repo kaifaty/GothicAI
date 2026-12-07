@@ -275,23 +275,29 @@ std::filesystem::path Resources::baseDir() {
   return inst->automaticBase.path;
   }
 
-std::filesystem::path Resources::worldBaseDir(std::string_view world) {
+std::filesystem::path Resources::baseContentRoot() {
   const auto root = baseDir();
+  return root.empty() ? root : (root / "content");
+  }
+
+std::filesystem::path Resources::worldBaseDir(std::string_view world) {
+  const auto root = baseContentRoot();
   return root.empty() ? root : worldContentDir(root,world);
   }
 
 void Resources::indexBaseContent() {
   const auto root = baseDir();
-  baseTextures.load(root,"textures");
-  baseMeshes.load(root,"meshes");
-  baseZen.load(root,"zen");
-  baseModels.load(root,"models");
+  const auto content = baseContentRoot();
+  baseTextures.load(content,"textures");
+  baseMeshes.load(content,"meshes");
+  baseZen.load(content,"zen");
+  baseModels.load(content,"models");
   indexContentModels();
-  baseFonts.load(root,"fonts");
+  baseFonts.load(content,"fonts");
   if(auto* game=GameBaseContent::inst())
     game->index(root);
-  baseAudio = AudioData::readIndex(root/"audio");
-  baseMusic = MusicData::readIndex(root/"music");
+  baseAudio = AudioData::readIndex(content/"audio");
+  baseMusic = MusicData::readIndex(content/"music");
   baseWorlds.clear();
   std::ifstream manifestFile(root/"base-files.json",std::ios::binary);
   const std::string text{std::istreambuf_iterator<char>(manifestFile),std::istreambuf_iterator<char>()};
@@ -301,7 +307,8 @@ void Resources::indexBaseContent() {
     throw std::runtime_error("invalid base file manifest");
   for(const auto& entry:manifest["files"].GetArray()) {
     const std::filesystem::path file(entry["path"].GetString());
-    if(file.parent_path().parent_path()=="worlds" && file.filename()=="world.json")
+    const auto parentParent = file.parent_path().parent_path();
+    if((parentParent=="content/worlds" || parentParent=="worlds") && file.filename()=="world.json")
       baseWorlds.emplace(file.parent_path().filename().string());
     }
   }
@@ -515,12 +522,12 @@ std::vector<std::filesystem::path> Resources::extraContentDirs() {
 
 std::vector<std::filesystem::path> Resources::contentDirs() {
   std::vector<std::filesystem::path> out;
-  if(auto base = contentDir(); !base.empty())
-    out.push_back(std::move(base));
   for(const auto& extra : extraContentStorage()) {
     if(!extra.empty())
       out.push_back(extra);
     }
+  if(auto base = contentDir(); !base.empty())
+    out.push_back(std::move(base));
   return out;
   }
 
@@ -594,7 +601,17 @@ Resources::WayHeightInputs Resources::wayHeightInputs(std::string_view world) {
           files.push_back(wcolPath);
         }
       }
+    const auto baseContent = !isStandaloneMode() ? baseContentRoot() : std::filesystem::path();
+    std::error_code baseEc;
+    const auto baseNorm = baseContent.empty() ? std::filesystem::path()
+                                              : std::filesystem::weakly_canonical(baseContent, baseEc);
     for(const auto& extraRoot : extraContentStorage()) {
+      if(!baseNorm.empty()) {
+        std::error_code exEc;
+        const auto exNorm = std::filesystem::weakly_canonical(extraRoot, exEc);
+        if(exNorm == baseNorm || extraRoot.lexically_normal() == baseContent.lexically_normal())
+          continue;
+        }
       const auto extraWorld = worldContentDir(extraRoot, world);
       field(fs::absolute(extraWorld).lexically_normal().generic_string());
       if(!collectContentWorld(extraWorld))

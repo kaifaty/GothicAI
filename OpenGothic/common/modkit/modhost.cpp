@@ -767,11 +767,12 @@ bool ModHost::loadFromDirectory(const std::filesystem::path& modsRoot,
   return loadResolvedMods(dirByMod, registry, /*registerGothicStockBase=*/true, warnings, error);
   }
 
-bool ModHost::loadStandaloneGame(const std::filesystem::path& gameDir,
-                                 const std::filesystem::path& extraModsRoot,
-                                 ContentRegistry& registry,
-                                 std::vector<std::string>& warnings,
-                                 std::string& error) {
+bool ModHost::loadGamePackage(const std::filesystem::path& gameDir,
+                              const std::filesystem::path& extraModsRoot,
+                              ContentRegistry& registry,
+                              bool registerGothicStockBaseFallback,
+                              std::vector<std::string>& warnings,
+                              std::string& error) {
   for(auto& m : mods)
     closeModLua(*m);
   mods.clear();
@@ -784,29 +785,25 @@ bool ModHost::loadStandaloneGame(const std::filesystem::path& gameDir,
   if(!resolveStandaloneGame(gameDir.string(), {}, gameManifest, resolvedGameDir, error))
     return false;
 
-  std::vector<ModManifest> combined;
   std::map<std::string, std::filesystem::path> dirByMod;
-  dirByMod[gameManifest.id] = resolvedGameDir;
-  combined.push_back(gameManifest);
-
-  if(!extraModsRoot.empty()) {
-    std::vector<ModManifest> addons;
-    std::map<std::string, std::filesystem::path> addonDirs;
-    const auto disabledIds = disabledModIdsFromEnv();
-    if(!discoverMods(extraModsRoot, disabledIds, addons, addonDirs, error, /*includeGames=*/false))
-      return false;
-    for(auto& m : addons) {
-      if(m.id == gameManifest.id)
-        continue;
-      dirByMod[m.id] = addonDirs.at(m.id);
-      combined.push_back(std::move(m));
-      }
-    }
-
-  if(!ContentRegistry::resolveLoadOrder(combined, orderedManifests, error))
+  const auto disabledIds = disabledModIdsFromEnv();
+  if(!discoverMods(extraModsRoot, disabledIds, orderedManifests, dirByMod, error,
+                   /*includeGames=*/false, resolvedGameDir))
     return false;
+  if(orderedManifests.empty()) {
+    dirByMod[gameManifest.id] = resolvedGameDir;
+    orderedManifests.push_back(gameManifest);
+    }
   gameId = gameManifest.id;
-  return loadResolvedMods(dirByMod, registry, /*registerGothicStockBase=*/false, warnings, error);
+  return loadResolvedMods(dirByMod, registry, registerGothicStockBaseFallback, warnings, error);
+  }
+
+bool ModHost::loadStandaloneGame(const std::filesystem::path& gameDir,
+                                 const std::filesystem::path& extraModsRoot,
+                                 ContentRegistry& registry,
+                                 std::vector<std::string>& warnings,
+                                 std::string& error) {
+  return loadGamePackage(gameDir, extraModsRoot, registry, /*registerGothicStockBaseFallback=*/false, warnings, error);
   }
 
 bool ModHost::loadResolvedMods(const std::map<std::string, std::filesystem::path>& dirByMod,
@@ -1416,6 +1413,8 @@ void ModHost::collectDialogChoices(IWorldAdapter& world, EntityId npc, std::stri
     };
 
   for(const auto* dlg : dialogs) {
+    if(dlg->ownerMod == "base_gothic" || ContentRegistry::namespaceOf(dlg->id) == "base_gothic")
+      continue;
     if(dlg->important != important)
       continue;
     if(!dlg->permanent && state.hasOnceKey(dlg->ownerMod, "dialog:" + dlg->id))
@@ -1621,8 +1620,19 @@ bool ModHost::load(SaveArchive& fin,
                    std::unordered_map<uint32_t, uint32_t>& outSaveRemap,
                    std::vector<std::string>& outMissingArchetypes,
                    std::string& error) {
+  std::unordered_map<uint32_t, uint32_t> unusedNpcRemap;
+  return load(fin, outSaveRemap, unusedNpcRemap, outMissingArchetypes, error);
+  }
+
+bool ModHost::load(SaveArchive& fin,
+                   std::unordered_map<uint32_t, uint32_t>& outSaveRemap,
+                   std::unordered_map<uint32_t, uint32_t>& outNpcSaveRemap,
+                   std::vector<std::string>& outMissingArchetypes,
+                   std::string& error) {
   outSaveRemap.clear();
+  outNpcSaveRemap.clear();
   outMissingArchetypes.clear();
+  savedNpcRemapPresent = false;
 
   if(activeRegistry != nullptr && fin.setEntry("mods/manifest.json")) {
     std::string manifestJson;
@@ -1634,7 +1644,8 @@ bool ModHost::load(SaveArchive& fin,
       manifestJson.clear();
       }
     if(!manifestJson.empty()) {
-      if(!activeRegistry->buildSaveRemap(manifestJson, outSaveRemap, outMissingArchetypes, error))
+      savedNpcRemapPresent = ContentRegistry::manifestHasNpcRegistryMap(manifestJson);
+      if(!activeRegistry->buildSaveRemap(manifestJson, outSaveRemap, outNpcSaveRemap, outMissingArchetypes, error))
         return false;
       }
     }

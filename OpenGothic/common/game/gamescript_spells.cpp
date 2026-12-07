@@ -158,7 +158,8 @@ constexpr StockSpellCast stockSpellCasts[] = {
 }
 
 int32_t GameScript::directRuneManaCost(int32_t spellId) {
-  if(spellId<0 || size_t(spellId)>=spellFxInstanceNames.size() || hasScriptedMagicState(spellId))
+  if(disabledSpellRuntimeIds.contains(spellId) ||
+     spellId<0 || size_t(spellId)>=spellFxInstanceNames.size() || hasScriptedMagicState(spellId))
     return 0;
   const auto phys = physicalSpell(spellId);
   if(phys==PhysicalSpell::WindFist || phys==PhysicalSpell::Whirlwind || phys==PhysicalSpell::IceCube)
@@ -186,7 +187,7 @@ int32_t GameScript::directRuneManaCost(int32_t spellId) {
   if(cast==std::end(stockSpellCasts) || !cast->summon.forHero.empty() ||
      cast->payment!=StockSpellPayment::ScrollOrRune || cast->cost.empty())
     return 0;
-  const int32_t cost = itemRuntimeInt(rule->cost);
+  const int32_t cost = stockSpellManaCost(spellId, rule->cost);
   return cost>0 ? cost : 0;
   }
 
@@ -210,7 +211,7 @@ std::optional<int> GameScript::runStockSpellMana(Npc& caster, int mana) {
 
   const auto available=self->attribute[ATR_MANA];
   if(rule->charge) {
-    const auto step=itemRuntimeInt(rule->cost);
+    const auto step=stockSpellManaCost(active->spellId(), rule->cost);
     if(available<step)
       return rule->denied;
 
@@ -231,7 +232,7 @@ std::optional<int> GameScript::runStockSpellMana(Npc& caster, int mana) {
 
   const auto scroll=npc_getactivespellisscroll(self);
   const auto scrollCost=itemRuntimeInt("SPL_COST_SCROLL");
-  const auto runeCost=itemRuntimeInt(rule->cost);
+  const auto runeCost=stockSpellManaCost(active->spellId(), rule->cost);
   if(!((scroll && available>=scrollCost) || available>=runeCost))
     return rule->denied;
   if(!rule->transformTo.empty()) {
@@ -242,8 +243,13 @@ std::optional<int> GameScript::runStockSpellMana(Npc& caster, int mana) {
   return SPL_SENDCAST;
   }
 
-bool GameScript::runStockSpellCast(Npc& caster, std::string_view function, int32_t level) {
+bool GameScript::runStockSpellCast(Npc& caster, std::string_view function, int32_t level, int32_t spellId) {
   const auto self=std::static_pointer_cast<daedalus::INpc>(caster.handlePtr());
+  const int32_t activeSpellId = (spellId >= 0)
+    ? spellId
+    : ((caster.activeWeapon() != nullptr && caster.activeWeapon()->isSpellOrRune())
+         ? caster.activeWeapon()->spellId()
+         : -1);
   auto& mana=self->attribute[ATR_MANA];
   auto& selection=self->aivar[20]; // AIV_SELECTSPELL
   if(function=="SPELL_CAST_HEAL" || function=="SPELL_CAST_PALHEAL") {
@@ -262,7 +268,9 @@ bool GameScript::runStockSpellCast(Npc& caster, std::string_view function, int32
       // Each stock test queries the active spell, publishing its item instance.
       if(npc_getactivespell(self)!=itemRuntimeInt(heal.spell))
         continue;
-      mana-=itemRuntimeInt(npc_getactivespellisscroll(self) ? "SPL_COST_SCROLL" : heal.cost);
+      mana -= npc_getactivespellisscroll(self)
+                ? itemRuntimeInt("SPL_COST_SCROLL")
+                : stockSpellManaCost(activeSpellId, heal.cost);
       npc_changeattribute(self,ATR_HITPOINTS,itemRuntimeInt(heal.amount));
       return true;
       }
@@ -278,7 +286,7 @@ bool GameScript::runStockSpellCast(Npc& caster, std::string_view function, int32
   if(function=="SPELL_CAST_FEAR")
     ai_setnpcstostate(self,int(findFunction("ZS_MAGICFLEE").ptr),1000);
   if(cast->payment==StockSpellPayment::ChargeStep) {
-    mana-=itemRuntimeInt(cast->cost);
+    mana-=stockSpellManaCost(activeSpellId, cast->cost);
     if(mana<0)
       mana=0;
     }
@@ -286,7 +294,9 @@ bool GameScript::runStockSpellCast(Npc& caster, std::string_view function, int32
     mana=npc_getactivespellisscroll(self) ? mana-itemRuntimeInt("SPL_COST_SCROLL") : 0;
     }
   else if(!cast->cost.empty()) {
-    mana-=itemRuntimeInt(npc_getactivespellisscroll(self) ? "SPL_COST_SCROLL" : cast->cost);
+    mana -= npc_getactivespellisscroll(self)
+              ? itemRuntimeInt("SPL_COST_SCROLL")
+              : stockSpellManaCost(activeSpellId, cast->cost);
     }
   const auto& summon = cast->summon;
   if(!summon.forHero.empty()) {

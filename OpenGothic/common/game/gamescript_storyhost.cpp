@@ -214,9 +214,13 @@ class GameScript::StockPrograms::Host final : public NativeExecutionHost {
 
     void resolveOutputKey(std::string& key, bool originalLine) const override {
       if(originalLine) {
+        if(owner.script.hasPatchedOutputUnit(key))
+          return;
         key = owner.script.originalMessageName(key);
         return;
         }
+      if(owner.script.hasPatchedOutputUnit(key))
+        return;
       const auto hasBlock = [&](std::string_view name) {
         const auto block = OutputUnits::blockByName(owner.script.dialogs,name);
         return block && block->name==name;

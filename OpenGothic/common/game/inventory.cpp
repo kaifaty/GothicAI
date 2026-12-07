@@ -300,12 +300,18 @@ Item* Inventory::addItem(std::string_view name, size_t count, World &owner) {
 Item* Inventory::addItem(size_t itemSymbol, size_t count, World &owner) {
   if(count<=0)
     return nullptr;
-  sorted=false;
-  ++changeVersion;
 
   const modkit::ItemArchetype* arch = nullptr;
-  if(itemSymbol <= std::numeric_limits<uint32_t>::max())
-    arch = owner.contentRegistry().findItemByRuntimeId(uint32_t(itemSymbol));
+  if(itemSymbol <= std::numeric_limits<uint32_t>::max()) {
+    const uint32_t rtId = uint32_t(itemSymbol);
+    arch = owner.contentRegistry().findItemByRuntimeId(rtId);
+    if((arch != nullptr && arch->disabled) ||
+       owner.contentRegistry().isItemDisabled(owner.rules().symbolName(itemSymbol)))
+      return nullptr;
+    }
+
+  sorted=false;
+  ++changeVersion;
 
   const bool stackable = (arch==nullptr) ? true : arch->stackable;
   const modkit::ItemInstanceProps* defProps =

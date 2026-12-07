@@ -248,7 +248,7 @@ auto ModGameRules::npcRecord(size_t id) -> std::shared_ptr<NpcRecord> {
 
 size_t ModGameRules::goldItemId() const {
   if(registry != nullptr) {
-    if(auto id = registry->runtimeIdOfItem("gothic:itmi_gold"))
+    if(auto id = registry->runtimeIdOfItem("base_gothic:itmi_gold"))
       return size_t(*id);
     }
   return size_t(-1);
@@ -330,8 +330,12 @@ auto ModGameRules::loadNpc(Serialize& fin, Npc* owner, uint32_t& kind) -> std::s
   auto rec = std::make_shared<NpcRecord>();
   uint32_t symbol = 0;
   fin.read(symbol);
+  const uint32_t originalSymbol = symbol;
+  const bool savedAsModNpc = (originalSymbol >= ContentRegistry::ModNpcIdBase);
+  if(config.remapSavedNpcId)
+    symbol = config.remapSavedNpcId(originalSymbol);
   kind = symbol;
-  fin.readNpc(*rec,Serialize::RecordSource::Mod);
+  fin.readNpc(*rec, savedAsModNpc ? Serialize::RecordSource::Mod : Serialize::RecordSource::Gothic);
   if(owner != nullptr)
     npcOwners[rec.get()] = owner;
   return rec;
@@ -389,11 +393,13 @@ auto ModGameRules::createItem(size_t instance) -> std::shared_ptr<ItemRecord> {
 auto ModGameRules::loadItem(Serialize& fin, Item&, uint32_t& kind) -> std::shared_ptr<ItemRecord> {
   uint32_t symbol = 0;
   fin.read(symbol);
-  if(symbol >= ContentRegistry::ModItemIdBase && config.remapSavedItemId)
-    symbol = config.remapSavedItemId(symbol);
+  const uint32_t originalSymbol = symbol;
+  const bool savedAsModItem = (originalSymbol >= ContentRegistry::ModItemIdBase);
+  if(config.remapSavedItemId)
+    symbol = config.remapSavedItemId(originalSymbol);
   kind = symbol;
   auto rec = createItem(symbol);
-  fin.readItem(*rec,Serialize::RecordSource::Mod);
+  fin.readItem(*rec, savedAsModItem ? Serialize::RecordSource::Mod : Serialize::RecordSource::Gothic);
   return rec;
   }
 

@@ -60,15 +60,34 @@ void writeStart(World& world, Interactive& chest, rapidjson::Writer<rapidjson::S
       part.remove_suffix(1);
     if(part.empty())
       continue;
-    const size_t colon = part.find(':');
-    const auto   inst  = upper(part.substr(0,colon));
-    const long   count = colon==std::string_view::npos ? 1 : std::strtol(std::string(part.substr(colon+1)).c_str(),nullptr,10);
+    const size_t colon = part.rfind(':');
+    bool hasCountSuffix = false;
+    if(colon != std::string_view::npos && colon + 1 < part.size()) {
+      const std::string_view suffix = part.substr(colon + 1);
+      hasCountSuffix = std::all_of(suffix.begin(), suffix.end(), [](char c) {
+        return c >= '0' && c <= '9';
+        });
+      }
+    std::string_view itemToken = hasCountSuffix ? part.substr(0, colon) : part;
+    while(!itemToken.empty() && std::isspace(static_cast<unsigned char>(itemToken.front())))
+      itemToken.remove_prefix(1);
+    while(!itemToken.empty() && std::isspace(static_cast<unsigned char>(itemToken.back())))
+      itemToken.remove_suffix(1);
+    if(itemToken.empty())
+      continue;
+    const long count = hasCountSuffix
+                         ? std::strtol(std::string(part.substr(colon + 1)).c_str(), nullptr, 10)
+                         : 1;
     if(count<=0)
       continue;
     auto& script = world.script();
-    const auto id = script.findItemInstance(inst);
+    auto id = script.findItemInstance(itemToken);
+    if(!id)
+      id = script.findItemInstance(upper(itemToken));
     if(!id)
       continue;
+    const auto sym  = script.storyItemName(*id);
+    const auto inst = sym.empty() ? upper(itemToken) : std::string(sym);
     const auto name = script.itemNameForQuery(*id).value_or("");
     w.StartObject();
     w.Key("item");  w.String(inst.data(),rapidjson::SizeType(inst.size()));

@@ -470,7 +470,11 @@ PanelSpec ModHost::buildModHubPanel() const {
   const auto panels   = registeredPanels(true);
   const auto settings = registeredSettings(true);
   const auto hotkeys  = registeredHotkeys(true);
-  const auto stList   = statuses();
+  const auto stList     = statuses();
+  const auto conflicts  = (activeRegistry != nullptr) ? activeRegistry->patchConflicts()
+                                                      : std::vector<PatchProvenanceRecord>{};
+  const auto history    = (activeRegistry != nullptr) ? activeRegistry->patchHistory()
+                                                      : std::vector<PatchProvenanceRecord>{};
 
   PanelSpec spec;
   spec.id       = "gothic:mod_hub";
@@ -492,7 +496,11 @@ PanelSpec ModHost::buildModHubPanel() const {
     tabs.selected = "panels";
   tabs.options.push_back(UiOptionItem{"panels",   "Panels",          "", std::to_string(panels.size()), PanelTone::Accent, true});
   tabs.options.push_back(UiOptionItem{"settings", "Settings & Keys", "", std::to_string(settings.size() + hotkeys.size()), PanelTone::Good, true});
-  tabs.options.push_back(UiOptionItem{"mods",     "Loaded Mods",     "", std::to_string(stList.size()), PanelTone::Normal, true});
+  tabs.options.push_back(UiOptionItem{"mods",     "Loaded Mods",     "",
+                                      conflicts.empty()
+                                        ? std::to_string(stList.size())
+                                        : std::to_string(stList.size()) + " (" + std::to_string(conflicts.size()) + "!)",
+                                      conflicts.empty() ? PanelTone::Normal : PanelTone::Warn, true});
   spec.body.push_back(std::move(tabs));
 
   if(spec.body[0].selected == "panels") {
@@ -641,6 +649,56 @@ PanelSpec ModHost::buildModHubPanel() const {
     row.children = {std::move(list), std::move(detail)};
     spec.body.push_back(std::move(row));
 
+    if(!conflicts.empty()) {
+      UiNode conflictCard;
+      conflictCard.kind  = UiNodeKind::Card;
+      conflictCard.title = "Patch Conflicts (" + std::to_string(conflicts.size()) + ")";
+      conflictCard.tone  = PanelTone::Warn;
+      constexpr size_t kMaxConflictRows = 8;
+      const size_t shown = std::min(conflicts.size(), kMaxConflictRows);
+      for(size_t i = 0; i < shown; ++i) {
+        const auto& c = conflicts[i];
+        UiNode kv;
+        kv.kind  = UiNodeKind::KeyValue;
+        kv.label = c.targetId + "." + c.field;
+        kv.value = c.previousModId + " -> " + c.modId;
+        kv.tone  = PanelTone::Warn;
+        conflictCard.children.push_back(std::move(kv));
+        }
+      if(conflicts.size() > kMaxConflictRows) {
+        UiNode more;
+        more.kind = UiNodeKind::Text;
+        more.text = "... and " + std::to_string(conflicts.size() - kMaxConflictRows) + " more conflict(s)";
+        more.tone = PanelTone::Muted;
+        conflictCard.children.push_back(std::move(more));
+        }
+      spec.body.push_back(std::move(conflictCard));
+      } else if(!history.empty()) {
+      UiNode provCard;
+      provCard.kind  = UiNodeKind::Card;
+      provCard.title = "Patch Provenance (" + std::to_string(history.size()) + ")";
+      provCard.tone  = PanelTone::Normal;
+      constexpr size_t kMaxProvRows = 6;
+      const size_t shown = std::min(history.size(), kMaxProvRows);
+      for(size_t i = 0; i < shown; ++i) {
+        const auto& r = history[i];
+        UiNode kv;
+        kv.kind  = UiNodeKind::KeyValue;
+        kv.label = r.targetId + "." + r.field;
+        kv.value = r.modId + " [" + r.op + "]";
+        kv.tone  = PanelTone::Accent;
+        provCard.children.push_back(std::move(kv));
+        }
+      if(history.size() > kMaxProvRows) {
+        UiNode more;
+        more.kind = UiNodeKind::Text;
+        more.text = "... and " + std::to_string(history.size() - kMaxProvRows) + " more patched field(s)";
+        more.tone = PanelTone::Muted;
+        provCard.children.push_back(std::move(more));
+        }
+      spec.body.push_back(std::move(provCard));
+      }
+
     spec.actions.push_back(PanelActionDef{"open_selected", "Open Panel", chosen != nullptr});
     spec.actions.push_back(PanelActionDef{"close", "Close", true});
     } else if(spec.body[0].selected == "settings") {
@@ -777,6 +835,56 @@ PanelSpec ModHost::buildModHubPanel() const {
     row.children = {std::move(list), std::move(detail)};
     spec.body.push_back(std::move(row));
 
+    if(!conflicts.empty()) {
+      UiNode conflictCard;
+      conflictCard.kind  = UiNodeKind::Card;
+      conflictCard.title = "Patch Conflicts (" + std::to_string(conflicts.size()) + ")";
+      conflictCard.tone  = PanelTone::Warn;
+      constexpr size_t kMaxConflictRows = 8;
+      const size_t shown = std::min(conflicts.size(), kMaxConflictRows);
+      for(size_t i = 0; i < shown; ++i) {
+        const auto& c = conflicts[i];
+        UiNode kv;
+        kv.kind  = UiNodeKind::KeyValue;
+        kv.label = c.targetId + "." + c.field;
+        kv.value = c.previousModId + " -> " + c.modId;
+        kv.tone  = PanelTone::Warn;
+        conflictCard.children.push_back(std::move(kv));
+        }
+      if(conflicts.size() > kMaxConflictRows) {
+        UiNode more;
+        more.kind = UiNodeKind::Text;
+        more.text = "... and " + std::to_string(conflicts.size() - kMaxConflictRows) + " more conflict(s)";
+        more.tone = PanelTone::Muted;
+        conflictCard.children.push_back(std::move(more));
+        }
+      spec.body.push_back(std::move(conflictCard));
+      } else if(!history.empty()) {
+      UiNode provCard;
+      provCard.kind  = UiNodeKind::Card;
+      provCard.title = "Patch Provenance (" + std::to_string(history.size()) + ")";
+      provCard.tone  = PanelTone::Normal;
+      constexpr size_t kMaxProvRows = 6;
+      const size_t shown = std::min(history.size(), kMaxProvRows);
+      for(size_t i = 0; i < shown; ++i) {
+        const auto& r = history[i];
+        UiNode kv;
+        kv.kind  = UiNodeKind::KeyValue;
+        kv.label = r.targetId + "." + r.field;
+        kv.value = r.modId + " [" + r.op + "]";
+        kv.tone  = PanelTone::Accent;
+        provCard.children.push_back(std::move(kv));
+        }
+      if(history.size() > kMaxProvRows) {
+        UiNode more;
+        more.kind = UiNodeKind::Text;
+        more.text = "... and " + std::to_string(history.size() - kMaxProvRows) + " more patched field(s)";
+        more.tone = PanelTone::Muted;
+        provCard.children.push_back(std::move(more));
+        }
+      spec.body.push_back(std::move(provCard));
+      }
+
     if(!hubState.statusNote.empty()) {
       UiNode note;
       note.kind = UiNodeKind::Badge;
@@ -789,6 +897,28 @@ PanelSpec ModHost::buildModHubPanel() const {
     spec.actions.push_back(PanelActionDef{"close", "Close", true});
     } else {
     // Loaded Mods tab
+    UiNode badgeRow;
+    badgeRow.kind = UiNodeKind::HStack;
+    badgeRow.gap  = 8;
+    {
+      UiNode cBadge;
+      cBadge.kind = UiNodeKind::Badge;
+      cBadge.id   = "patch_conflict_badge";
+      cBadge.text = "Patch Conflicts: " + std::to_string(conflicts.size());
+      cBadge.tone = conflicts.empty() ? PanelTone::Good : PanelTone::Warn;
+      badgeRow.children.push_back(std::move(cBadge));
+
+      if(!history.empty()) {
+        UiNode pBadge;
+        pBadge.kind = UiNodeKind::Badge;
+        pBadge.id   = "patch_history_badge";
+        pBadge.text = "Patched Fields: " + std::to_string(history.size());
+        pBadge.tone = PanelTone::Accent;
+        badgeRow.children.push_back(std::move(pBadge));
+        }
+    }
+    spec.body.push_back(std::move(badgeRow));
+
     const ModStatus* chosenMod = nullptr;
     for(const auto& st : stList) {
       if(st.id == hubState.selectedMod) {
@@ -841,6 +971,20 @@ PanelSpec ModHost::buildModHubPanel() const {
       addKv("Lua Memory", std::to_string(chosenMod->liveBytes / 1024u) + " KiB");
       addKv("Faults", std::to_string(chosenMod->faultCount),
             chosenMod->faultCount > 0 ? PanelTone::Warn : PanelTone::Good);
+      if(!history.empty()) {
+        size_t modEdits = 0;
+        size_t modConf  = 0;
+        for(const auto& r : history) {
+          if(r.modId == chosenMod->id)
+            ++modEdits;
+          if(!r.previousModId.empty() && (r.modId == chosenMod->id || r.previousModId == chosenMod->id))
+            ++modConf;
+          }
+        addKv("Patch Edits",
+              modConf > 0 ? (std::to_string(modEdits) + " (" + std::to_string(modConf) + " conflicts)")
+                          : std::to_string(modEdits),
+              modConf > 0 ? PanelTone::Warn : PanelTone::Normal);
+        }
 
       if(!chosenMod->lastError.empty()) {
         UiNode div; div.kind = UiNodeKind::Divider;
@@ -870,6 +1014,56 @@ PanelSpec ModHost::buildModHubPanel() const {
     row.gap      = 12;
     row.children = {std::move(list), std::move(detail)};
     spec.body.push_back(std::move(row));
+
+    if(!conflicts.empty()) {
+      UiNode conflictCard;
+      conflictCard.kind  = UiNodeKind::Card;
+      conflictCard.title = "Patch Conflicts (" + std::to_string(conflicts.size()) + ")";
+      conflictCard.tone  = PanelTone::Warn;
+      constexpr size_t kMaxConflictRows = 8;
+      const size_t shown = std::min(conflicts.size(), kMaxConflictRows);
+      for(size_t i = 0; i < shown; ++i) {
+        const auto& c = conflicts[i];
+        UiNode kv;
+        kv.kind  = UiNodeKind::KeyValue;
+        kv.label = c.targetId + "." + c.field;
+        kv.value = c.previousModId + " -> " + c.modId;
+        kv.tone  = PanelTone::Warn;
+        conflictCard.children.push_back(std::move(kv));
+        }
+      if(conflicts.size() > kMaxConflictRows) {
+        UiNode more;
+        more.kind = UiNodeKind::Text;
+        more.text = "... and " + std::to_string(conflicts.size() - kMaxConflictRows) + " more conflict(s)";
+        more.tone = PanelTone::Muted;
+        conflictCard.children.push_back(std::move(more));
+        }
+      spec.body.push_back(std::move(conflictCard));
+      } else if(!history.empty()) {
+      UiNode provCard;
+      provCard.kind  = UiNodeKind::Card;
+      provCard.title = "Patch Provenance (" + std::to_string(history.size()) + ")";
+      provCard.tone  = PanelTone::Normal;
+      constexpr size_t kMaxProvRows = 6;
+      const size_t shown = std::min(history.size(), kMaxProvRows);
+      for(size_t i = 0; i < shown; ++i) {
+        const auto& r = history[i];
+        UiNode kv;
+        kv.kind  = UiNodeKind::KeyValue;
+        kv.label = r.targetId + "." + r.field;
+        kv.value = r.modId + " [" + r.op + "]";
+        kv.tone  = PanelTone::Accent;
+        provCard.children.push_back(std::move(kv));
+        }
+      if(history.size() > kMaxProvRows) {
+        UiNode more;
+        more.kind = UiNodeKind::Text;
+        more.text = "... and " + std::to_string(history.size() - kMaxProvRows) + " more patched field(s)";
+        more.tone = PanelTone::Muted;
+        provCard.children.push_back(std::move(more));
+        }
+      spec.body.push_back(std::move(provCard));
+      }
 
     if(!hubState.statusNote.empty()) {
       UiNode note;

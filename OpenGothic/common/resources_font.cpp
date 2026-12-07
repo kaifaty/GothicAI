@@ -240,8 +240,18 @@ bool parseModFontEntry(const rapidjson::Value& val, ModFontEntry& out) {
 
 std::unique_ptr<GthFont> Resources::implLoadUtf8Font(FontType type, float scale) {
   std::error_code ec;
+  const auto baseContent = !isStandaloneMode() ? baseContentRoot() : std::filesystem::path();
+  const auto baseCanon   = baseContent.empty() ? std::filesystem::path()
+                                               : std::filesystem::weakly_canonical(baseContent, ec);
+  const auto baseLex     = baseContent.lexically_normal();
   const auto dirs = contentDirs();
   for(auto it = dirs.rbegin(); it != dirs.rend(); ++it) {
+    if(!baseContent.empty()) {
+      std::error_code cmpEc;
+      const auto canon = std::filesystem::weakly_canonical(*it, cmpEc);
+      if((!baseCanon.empty() && !cmpEc && canon == baseCanon) || it->lexically_normal() == baseLex)
+        continue;
+      }
     const auto jsonPath = (*it) / "fonts" / "engine_font.json";
     if(!std::filesystem::is_regular_file(jsonPath, ec))
       continue;
@@ -479,8 +489,18 @@ std::unique_ptr<GthFont> Resources::implLoadModFont(std::string_view name, FontT
     }
 
   std::error_code ec;
+  const auto baseContent = !isStandaloneMode() ? baseContentRoot() : std::filesystem::path();
+  const auto baseCanon   = baseContent.empty() ? std::filesystem::path()
+                                               : std::filesystem::weakly_canonical(baseContent, ec);
+  const auto baseLex     = baseContent.lexically_normal();
   const auto dirs = contentDirs();
   for(auto it = dirs.rbegin(); it != dirs.rend(); ++it) {
+    if(!baseContent.empty()) {
+      std::error_code cmpEc;
+      const auto canon = std::filesystem::weakly_canonical(*it, cmpEc);
+      if((!baseCanon.empty() && !cmpEc && canon == baseCanon) || it->lexically_normal() == baseLex)
+        continue;
+      }
     const auto fontsDir = (*it) / "fonts";
     if(!std::filesystem::is_directory(fontsDir, ec) || ec)
       continue;

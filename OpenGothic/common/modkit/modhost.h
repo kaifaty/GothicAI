@@ -71,6 +71,15 @@ class ModHost final {
                            std::vector<std::string>& warnings,
                            std::string& error);
 
+    // Loads a root game package (`base_gothic` or standalone `ashvale_demo`) at position 0
+    // followed by optional addon mods from `extraModsRoot`, tagging saves with `game_id`.
+    bool loadGamePackage(const std::filesystem::path& gameDir,
+                         const std::filesystem::path& extraModsRoot,
+                         ContentRegistry& registry,
+                         bool registerGothicStockBaseFallback,
+                         std::vector<std::string>& warnings,
+                         std::string& error);
+
     // Loads a standalone game package (`kind == "game"`) plus optional addon mods from `extraModsRoot`,
     // without calling `registerStockBase()`, and tags v58 saves with `game_id`.
     bool loadStandaloneGame(const std::filesystem::path& gameDir,
@@ -82,6 +91,7 @@ class ModHost final {
     std::string_view activeGameId() const noexcept { return gameId; }
 
     bool hasMods() const noexcept { return !mods.empty(); }
+    bool hasSavedNpcRemap() const noexcept { return savedNpcRemapPresent; }
     bool hasDamageHook()        const noexcept { return (fastFlags & FlagDamageHook)        != 0; }
     bool hasSpellCastHook()     const noexcept { return (fastFlags & FlagSpellCastHook)     != 0; }
     bool hasLootRollHook()      const noexcept { return (fastFlags & FlagLootRollHook)      != 0; }
@@ -178,6 +188,11 @@ class ModHost final {
     void save(SaveArchive& fout) const;
     bool load(SaveArchive& fin,
               std::unordered_map<uint32_t, uint32_t>& outSaveRemap,
+              std::vector<std::string>& outMissingArchetypes,
+              std::string& error);
+    bool load(SaveArchive& fin,
+              std::unordered_map<uint32_t, uint32_t>& outSaveRemap,
+              std::unordered_map<uint32_t, uint32_t>& outNpcSaveRemap,
               std::vector<std::string>& outMissingArchetypes,
               std::string& error);
 
@@ -295,7 +310,8 @@ class ModHost final {
     IWorldAdapter*                            currentWorld   = nullptr;
     ModRuntime*                               currentMod     = nullptr;
     TxPlan*                                   currentTx      = nullptr;
-    bool                                      inReadOnlyHook = false;
+    bool                                      inReadOnlyHook       = false;
+    bool                                      savedNpcRemapPresent = false;
   };
 
 } // namespace modkit

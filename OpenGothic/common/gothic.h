@@ -258,6 +258,7 @@ class Gothic final : public GameServices, public GameHost {
     std::string_view                      messageFromSvm(std::string_view id, int voice) const;
     std::string_view                      messageByName (std::string_view id) const;
     uint32_t                              messageTime   (std::string_view id) const;
+    std::string                           messageAudio  (std::string_view msg) const;
 
     static std::u16string                 nestedPath(const std::initializer_list<const char16_t*> &name, Tempest::Dir::FileType type);
     void                                  bindNativeGameApi(storygraph::NativeExternals& operations);

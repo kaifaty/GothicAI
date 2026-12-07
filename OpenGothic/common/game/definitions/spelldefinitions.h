@@ -14,7 +14,8 @@ class SpellDefinitions final {
     explicit SpellDefinitions(const GameplayDefinitions& records);
 
     const SpellRecord& find(std::string_view instanceName) const;
+    SpellRecord*       findMutable(std::string_view instanceName);
 
   private:
-    std::map<std::string,std::shared_ptr<const SpellRecord>,std::less<>> spl;
+    std::map<std::string,std::shared_ptr<SpellRecord>,std::less<>> spl;
   };

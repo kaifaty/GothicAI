@@ -240,10 +240,11 @@ bool DialogMenu::aiOutput(Npc &npc, std::string_view msg) {
   current.txt     = Gothic::inst().messageByName(msg);
   current.msgTime = Gothic::inst().messageTime(msg);
   current.time    = current.msgTime + (dlgAnimation ? ANIM_TIME*2 : 0);
-  auto voice      = Resources::loadSoundBuffer(string_frm(msg,".wav"));
+  const auto cue  = Gothic::inst().messageAudio(msg);
+  auto voice      = Resources::loadSoundBuffer(cue);
   currentSnd      = soundDevice.load(voice);
   curentIsPl      = (pl==&npc);
-  npc.startSpeech(voice,string_frm(msg,".WAV"));  // named as WorldSound::addDlgSound names a line
+  npc.startSpeech(voice, cue);  // named as WorldSound::addDlgSound names a line
 
   currentSnd.play();
   npc.setAiOutputBarrier(current.msgTime,false);

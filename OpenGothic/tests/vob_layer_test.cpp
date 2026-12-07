@@ -77,10 +77,10 @@ struct Fixture {
     const auto* dir=mkdtemp(pattern.data());
     require(dir!=nullptr,"temporary fixture directory");
     root=dir; base=root/"base"; content=root/"content";
-    world=base/"worlds/TEST"; layers=content/"worlds/TEST/vobs.d";
+    world=base/"content/worlds/TEST"; layers=content/"worlds/TEST/vobs.d";
     auto data=original();
     WorldData::write(data,world);
-    fs::create_directories(base/"meshes");
+    fs::create_directories(base/"content/meshes");
     asset::StaticMesh mesh;
     mesh.positions={{0,0,0},{100,0,0},{0,100,0}};
     mesh.bbox.min={0,0,0}; mesh.bbox.max={100,100,0};
@@ -89,8 +89,8 @@ struct Fixture {
     sub.mat.name="BASE"; sub.mat.group=asset::MaterialGroup::STONE;
     sub.wedges={{{0,0,1},{0,0},0},{{0,0,1},{1,0},1},{{0,0,1},{0,1},2}};
     sub.triangles={{{0,1,2}}};
-    writeBaseMesh(mesh,"BASE",base/"meshes/BASE.glb");
-    textFile(base/"meshes/meshes.json",R"({"format":"gothic-meshes","version":1,"archives":[],"meshes":{"BASE":"BASE.glb"}})");
+    writeBaseMesh(mesh,"BASE",base/"content/meshes/BASE.glb");
+    textFile(base/"content/meshes/meshes.json",R"({"format":"gothic-meshes","version":1,"archives":[],"meshes":{"BASE":"BASE.glb"}})");
     }
   ~Fixture() { std::error_code error; fs::remove_all(root,error); }
   static WorldData::Data original() {
@@ -1321,7 +1321,7 @@ struct WorldDataContract {
         require(gothic.loadParticleFx("OWN_TEST_SMOKE",true)==nullptr,"empty content exposes no custom particle names");
       GameMusic music;
       if(phase==0) {
-        const auto data=WorldData::read(Resources::baseDir()/"worlds/NEWWORLD");
+        const auto data=WorldData::read(Resources::worldBaseDir("NEWWORLD.ZEN"));
         bool foundRemoved=false,foundMoved=false;
         for(const auto& vob:data.vobs) {
           if(vob->type!=asset::VirtualObjectType::zCVob || !vob->children.empty() || MovableVobs::classify(*vob)!=nullptr)
@@ -1358,7 +1358,7 @@ struct WorldDataContract {
                  emitter("save-fire","fire_medium")+","+
                  emitter("save-sparks","Fire_Sparks.PfX")+
                  R"(,{"key":"save-flies","kind":"emitter","pfx":"FLIES","position":[10,20,30],"rotation":[[0,0,1],[0,1,0],[-1,0,0]]},{"key":"save-light","kind":"light","position":[10,20,30],"yaw_deg":0,"range":400,"color":[255,100,20]}]})");
-        const auto baseWorld=Resources::baseDir()/"worlds/NEWWORLD";
+        const auto baseWorld=Resources::worldBaseDir("NEWWORLD.ZEN");
         const auto checked=VobLayer::check(baseWorld,layer,ParticleContent::nameChecker(),fixture.content);
         require(checked.errors.empty() && checked.added==6 && checked.lit==1,"offline checker accepts base and custom PFX names in different cases with optional suffix");
         require(subprocess({GOTHIC_CONTENT_CONVERT,"check-vob-layer",baseWorld.string(),layer.string(),fixture.content.string()})==0,

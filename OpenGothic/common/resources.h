@@ -385,6 +385,7 @@ class Resources final {
     static bool                      hasWorld(std::string_view name);
 
     static std::filesystem::path              baseDir();
+    static std::filesystem::path              baseContentRoot();
     static std::filesystem::path              worldBaseDir(std::string_view world);
     static void                               setStandaloneMode(bool enabled);
     static bool                               isStandaloneMode();
