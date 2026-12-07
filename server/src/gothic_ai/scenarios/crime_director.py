@@ -270,7 +270,7 @@ async def crime_director(
         off.silent(
             "дано: Хильда молчит (сделка молчания состоялась)",
             who=HILDA,
-            when="сделка состоялась",
+            when="the deal is complete",
         )
         log.info("given: дано: Хильда подходит к герою (FixedDecider react=approach_talk)")
         own = initiative is None

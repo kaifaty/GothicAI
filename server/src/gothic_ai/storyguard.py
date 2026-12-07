@@ -44,12 +44,12 @@ class StoryGuard:
             return self.rules.plot_npc(npc)
         return npc.upper().startswith(PLOT_NPCS)
 
-    def body(self, npc: str, state: str = "") -> str | None:
+    def body(self, npc: str, state: str = "", *, lang: str = "ru") -> str | None:
         """Why the npc must stay where it is (Russian, for the journal and the console), or None if it may
         walk. `state` is its script state from the roster."""
         if self.plot(npc):
-            return "сюжетный: только слова"
-        return self.on_duty(npc, state)
+            return "plot character: dialogue only" if lang == "en" else "сюжетный: только слова"
+        return self.on_duty(npc, state, lang=lang)
 
     def harm(
         self, npc: str, *, target: str = "", state: str = "", target_state: str = "",
@@ -75,14 +75,14 @@ class StoryGuard:
                 return f"{item.upper()}: вещь должна остаться у своего сюжетного владельца"
         return None
 
-    def on_duty(self, npc: str, state: str = "") -> str | None:
+    def on_duty(self, npc: str, state: str = "", *, lang: str = "ru") -> str | None:
         """Why the npc's body is the scripts' right now (Russian): at its post, or leading or following the
         hero; else None. Such a body is never held, while a plot npc that is not on duty may be."""
         state = state.upper()
         if npc.upper() in self.posts or state.startswith(POST_STATES):
-            return "стоит на посту"
+            return "on duty" if lang == "en" else "стоит на посту"
         if state.startswith(ESCORT_STATES):
-            return "ведёт или сопровождает героя по скриптам"
+            return "scripted escort" if lang == "en" else "ведёт или сопровождает героя по скриптам"
         return None
 
     def placed(self) -> dict[str, list[str]]:

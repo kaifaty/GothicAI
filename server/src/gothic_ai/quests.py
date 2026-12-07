@@ -44,12 +44,12 @@ CHECK_EVERY_S = 1.0
 
 PAY_TOOL = Tool(
     PAY_REWARD,
-    "Отдать герою обещанную награду за твоё поручение (список поручений — в обстановке). Вызывай, только "
-    "если веришь, что он его выполнил. Своими глазами ты этого не видел: решай по его словам, по тому, что "
-    "он принёс и показал, и по тому, как ты к нему относишься. Тело подойдёт и отдаст после реплики.",
+    "Pay the promised reward for a listed quest only if you believe the hero completed it. You did not "
+    "see it yourself. Weigh the hero's account, the evidence presented and your trust. You will hand over "
+    "the reward after speaking.",
     {
         "type": "object",
-        "properties": {"quest": {"type": "string", "description": "id поручения из обстановки, например Q1"}},
+        "properties": {"quest": {"type": "string", "description": "Quest ID from the situation, e.g. Q1"}},
         "required": ["quest"],
         "additionalProperties": False,
     },
@@ -181,12 +181,12 @@ class QuestBoard:
             if q.giver != npc.upper():
                 continue
             if q.found_out:
-                state = "Ты знаешь, что герой солгал тебе об этом и забрал награду."
+                state = "You know the hero lied about this and took the reward."
             elif q.paid:
-                state = "Ты поверил герою, что это сделано, и заплатил."
+                state = "You believed the hero had completed it and paid."
             else:
-                state = "Сделано ли — не знаешь: знаешь только то, что видел сам и что тебе сказали."
-            lines.append(f"Твоё поручение герою (id {q.id}): {q.title}. Награда: {q.reward()}. {state}")
+                state = "You do not know whether the task is complete. Rely on what you have seen and heard."
+            lines.append(f"Your quest for the hero (ID {q.id}): {q.title}. Reward: {q.reward()}. {state}")
         return "\n".join(lines) or None
 
     all_tools: tuple[Tool, ...] = (PAY_TOOL,)
@@ -202,21 +202,21 @@ class QuestBoard:
             return None
         q = self.quests.get(str(call.arguments.get("quest", "")).upper())
         if q is None or q.giver != conv.npc:
-            return ToolOutcome("Отклонено: нет такого твоего поручения.", "rejected")
+            return ToolOutcome("Rejected: you have no such quest.", "rejected")
         if q.paid:
-            return ToolOutcome("Отклонено: за это ты уже заплатил.", "rejected")
+            return ToolOutcome("Rejected: you have already paid for this.", "rejected")
         # what it sees for itself, it does not take on his word
         d = self.chronicle.seen(q.tag, q.giver)
         if d is not None and d <= SEE_CM:
-            return ToolOutcome(f"Отклонено: одно из них живо — у тебя на глазах, в {_m(d)} м.", "rejected")
+            return ToolOutcome(f"Rejected: you can see one of the targets alive, {_m(d)} m away.", "rejected")
         if self.trust.broken(q.giver) and not self.done(q):
             return ToolOutcome(
-                f"Отклонено: {self.trust.of(q.giver).broken_reason()}. {WORD_BROKEN}", "rejected"
+                f"Rejected: {self.trust.of(q.giver).broken_reason()}. {WORD_BROKEN}", "rejected"
             )
         # never more than the giver has
         args, reason = executor.check_give({"item": q.reward_item, "count": q.reward_count}, snap)
         if args is None:
-            return ToolOutcome(f"Отклонено: {reason}", "rejected")
+            return ToolOutcome(f"Rejected: {reason}", "rejected")
         q.paid = True  # also for a second call in this turn
         give = ToolCall("give_item", args, call.call_id)
 
@@ -224,7 +224,7 @@ class QuestBoard:
             return await self._pay(q, conv, give, snap)
 
         dialogue.after_speech(conv, job)
-        return ToolOutcome("Принято: отдашь награду после реплики.", "accepted")
+        return ToolOutcome("Accepted: you will hand over the reward after speaking.", "accepted")
 
     async def _pay(
         self, q: Quest, conv: Conversation, give: ToolCall, snap: Snapshot | None
@@ -246,7 +246,7 @@ class QuestBoard:
             self.chronicle.record({"fact": "lie", "quest": q.id, "npc": q.giver, "truth": truth})
             self.journal.add("lie", npc=q.giver, name=q.giver_name, quest=q.id, truth=truth)
             await self._watch()
-        return f"Ты отдал герою награду за поручение «{q.title}»: {q.reward_name} ×{count}", True
+        return f"You rewarded the hero for “{q.title}”: {q.reward_name} ×{count}", True
 
     # --- finding out --------------------------------------------------------------------------
 
@@ -258,7 +258,7 @@ class QuestBoard:
                 if q.lie and not q.found_out:
                     d = self.chronicle.seen(q.tag, q.giver)
                     if d is not None and d <= SEE_CM:
-                        await self.found_out(q, f"увидел их живыми в {_m(d)} м от себя")
+                        await self.found_out(q, f"saw them alive, {_m(d)} m away")
 
     async def found_out(self, q: Quest, how: str) -> None:
         """The giver learns the truth: it remembers, turns against the hero, acts, and tells others."""
@@ -292,7 +292,7 @@ class Lie:
 
     def claim(self) -> str:
         """What he claimed, as one says it after «он»: «уверял, что сделал «…»» or «сказал «…»»."""
-        return f"сказал «{self.title}»" if self.said else f"уверял, что сделал «{self.title}»"
+        return f"said “{self.title}”" if self.said else f"claimed to have completed “{self.title}”"
 
 
 async def unmask(
@@ -324,8 +324,8 @@ async def unmask(
     dialogue.remember(
         lie.giver,
         lie.giver_name,
-        f"Ты узнал правду: герой солгал тебе, что выполнил твоё поручение «{lie.title}», — ты {how}. "
-        f"А награду ({lie.reward}) он у тебя взял",
+        f"You learned the hero lied about completing “{lie.title}”: you {how}. "
+        f"He took the reward ({lie.reward}).",
     )
     agenda = "make the hero answer for lying to you and taking your reward"
     dialogue.change_intent(lie.giver, lie.giver_name, attitude="hostile", agenda=agenda)
@@ -340,8 +340,8 @@ async def unmask(
         log.warning("lie %s: consequences: %s", lie.quest, err)
         people = []
     rumor = (
-        f"Слух: {lie.giver_name} при тебе рассказывал, что герой его обманул — сказал, что выполнил "
-        f"поручение «{lie.title}», взял награду ({lie.reward}), а это неправда"
+        f"Rumor: {lie.giver_name} told you the hero lied about completing "
+        f"“{lie.title}” and took the reward ({lie.reward})."
     )
     _tell(dialogue, chronicle, lie, "found_out", rumor, people, day)
 
@@ -391,7 +391,7 @@ async def caught(
     dialogue.remember(
         lie.giver,
         lie.giver_name,
-        f"Ты уличил героя во лжи: он {lie.claim()}, а ты {how}. На слово ты ему больше не веришь",
+        f"You caught the hero lying: he {lie.claim()}, but you {how}. You no longer take his word.",
     )
     conv = dialogue.open(lie.giver, lie.giver_name)
     if conv.intent.attitude != "hostile":
@@ -410,7 +410,7 @@ async def caught(
         people = []
     if session is not link.session:
         return
-    rumor = f"Слух: {lie.giver_name} при тебе уличил героя во лжи — тот {lie.claim()}, а это неправда"
+    rumor = f"Rumor: you heard {lie.giver_name} catch the hero lying: he {lie.claim()}."
     _tell(dialogue, chronicle, lie, "caught", rumor, people, day)
 
 

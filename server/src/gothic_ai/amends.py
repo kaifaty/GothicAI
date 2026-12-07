@@ -165,7 +165,7 @@ class CrimeCase:
         return f"crime:{self.crime}"
 
     def words(self) -> str:
-        return self.description.removeprefix("герой ")
+        return self.description.removeprefix("the hero ").removeprefix("герой ")
 
 
 @dataclass

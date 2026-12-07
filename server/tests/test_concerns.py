@@ -51,7 +51,7 @@ async def test_a_broken_debt_is_the_lenders_concern():
         assert c is not None and (c.key, c.npc, c.rank) == ("debt_broken:d1", LOBART, 0)
         assert c.en == "make the hero pay back the 25 gold he owes you; his day has passed"
         assert len(c.en.split()) <= 15 and len(c.en) <= AGENDA_MAX
-        assert c.ru == "герой не вернул тебе долг в срок: 25 золотых до конца дня 3"
+        assert c.ru == "the hero missed the debt deadline: 25 gold by the end of day 3"
         assert concerns.agenda(LOBART) == c.en
         # the hero owes nothing to the others
         assert concerns.of(XARDAS) == [] and concerns.agenda(XARDAS) is None
@@ -84,7 +84,7 @@ async def test_a_debt_due_today_reminds_and_not_before():
         assert seen[-1] == (LOBART, reminder)
         (c,) = concerns.of(LOBART)
         assert (c.key, c.rank) == ("debt_due:d1", 2)
-        assert c.ru == "сегодня последний день: герой должен вернуть тебе 25 золотых"
+        assert c.ru == "today is the last day for the hero to return 25 gold"
 
         # he pays it back in a deal: the deals know before the facts are told
         o = await deals.propose(LOBART, "Лобарт", {"repay": ["d1"]}, None)
@@ -106,12 +106,12 @@ async def test_a_lie_found_out_or_caught_until_forgiven():
         c = concerns.top(LOBART)
         assert c is not None and (c.key, c.rank) == (f"lied:{WOLF}", 1)
         assert c.en == "make the hero answer for lying to you and taking your reward"
-        assert c.ru == "герой обманул тебя: взял награду за «Убить волка», а дела не сделал"
+        assert c.ru == "the hero deceived you by taking the reward for “Убить волка” without doing the work"
         chronicle.record(_lie("caught", XARDAS, "MIS_BOOK", "Принести книгу"))
         c = concerns.top(XARDAS)
         assert c is not None and c.key == f"lied:{BOOK}"
         assert c.en == "make the hero prove what he claims; never take his word again"
-        assert c.ru == "герой обманул тебя: уверял, что сделал «Принести книгу», а это неправда"
+        assert c.ru == "the hero lied to you about completing “Принести книгу”"
         assert all(len(e.split()) <= 15 for e in (concerns.agenda(LOBART), c.en) if e)
 
         # forgiven in a deal
@@ -248,7 +248,8 @@ async def test_a_crime_witness_has_a_choice_without_a_forced_quest():
         assert (c.key, c.npc, c.rank, c.en) == ("crime_witness:C1", LOBART, 1, CRIME_WITNESS_EN)
         assert len(c.en.split()) <= 15 and len(c.en) <= AGENDA_MAX
         assert all(
-            t in c.ru for t in ("ты видел сам", POTION, "рассказать", "промолчать", "плату", "crime:C1")
+            t in c.ru
+            for t in ("you witnessed this", POTION, "tell others", "keep quiet", "payment", "crime:C1")
         )
         assert "silence" in c.ru and "hero_gives" in c.ru
         assert not chronicle.facts("line") and not chronicle.facts("amends")

@@ -845,7 +845,7 @@ class Witnesses:
             return self.crimes.describe(crime)
         if self.crimes is not None:
             description = self.crimes.describe(crime)
-            return description.replace("герой ", f"{t.about_name} ", 1) + f" (дело {crime['id']})"
+            return f"{t.about_name} {description.removeprefix('the hero ')} (deed {crime['id']})"
         victim = "на тебя" if crime.get("victim") == t.npc else "на другого человека"
         item = str(crime.get("item_name") or crime.get("item") or "чужую вещь")
         where = " из твоего сундука" if crime.get("chest") and crime.get("owner") == t.npc else ""

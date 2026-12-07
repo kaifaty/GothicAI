@@ -4,6 +4,8 @@
 
 ## Как работает сейчас
 
+Модель получает условия сделки, цены, сведения о доверии и преступлениях, поручения и результаты квестовых инструментов на английском. Окно сделки и уведомления игроку используют язык игры. Сервер формирует обе версии из одних условий, сохраняя ID, количество и срок. Для предметов в контексте сделки используется английское название по ID, если оно есть в справочнике. Имена из установки и цитаты сохраняются.
+
 The model receives English instructions for appraising, proposing and withdrawing deals, including the guide and meeting hints. A cover story supplied in `cover.vouch` is speech and uses the game language.
 
 Для внутреннего контекста разговора сервер берёт английские описания из `characters.json`, `lore.json` и `places.json`. Например, Кавалорн получает один и тот же факт о пещере бандитов и в русском, и в польском сеансе. В старых наборах мира у факта может быть только исходный текст. В этом случае он остаётся доступен NPC. Оригинальные цитаты и реплики игрока сохраняют свой язык.
@@ -46,6 +48,8 @@ content-convert npc-snapshot "$WORK/base" "$WORK/snapshot"
 Copy `$WORK/snapshot/items.json` to the reference path on the machine running the AI server. The snapshot carries the English program fingerprint and covers 896 of 897 vanilla item constructors. The broken Eye of Innos uses game state and retains its in-game name. Keep the generated files outside git. Russian and Polish sessions use the same reference. The usual session language continues to govern NPC speech and subtitles.
 
 ## План и журнал
+
+2026-12-07. #2076. Added Russian and Polish deal windows and notices. Moved deal results, trust, deeds, errands and quest dialogue context to English.
 
 2026-12-07. #2076. Migrated the deal tool descriptions and parameter help to English, including the variants for gate guards, truces, cover and bounty secrets.
 

@@ -1145,7 +1145,7 @@ async def authored_quest(
     left = await link.offered_dialogs(giver)
     check("once", give not in left and done not in left, " ".join(left))
     await _until(lambda: book.progress(q.id).state == "done", 5)
-    check("knows", "ты заплатил" in (book.situation(giver) or ""), book.situation(giver) or "")
+    check("knows", "you paid" in (book.situation(giver) or ""), book.situation(giver) or "")
     return _logged(results)
 
 
@@ -1538,7 +1538,7 @@ async def book_stages(
     )
     await _until(lambda: book.progress(q.id).state == "done", 5)
     situation = book.situation(successor) or ""
-    check("knows", "ты заплатил" in situation, situation)
+    check("knows", "you paid" in situation, situation)
     if amend is not None:
         outcomes = [f for f in book.chronicle.facts("quest_outcome") if f.get("quest") == q.id]
         check(
@@ -1547,7 +1547,8 @@ async def book_stages(
     if director is not None:
         left = [*left, *await link.offered_dialogs(HILDA)]
         check("once", not any(n.startswith(f"{q.id}_") for n in left), left)
-        check("book_done", book.progress(q.id).state == "done" and "герой выполнил" in situation, situation)
+        check("book_done",
+              book.progress(q.id).state == "done" and "The hero completed" in situation, situation)
     return _logged(results)
 
 

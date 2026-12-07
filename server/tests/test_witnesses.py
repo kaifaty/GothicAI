@@ -375,7 +375,7 @@ async def test_a_witness_called_over_tells_what_it_saw_and_the_lie_is_caught_by_
     c = w.chronicle.facts("caught")[0]
     assert (c["npc"], c["said"], c["witness"], c["witness_name"]) == (LOBART, True, HILDA, "Хильда")
     assert c["how"].startswith("узнал со слов: Хильда, today at 09:35") and c["testimony"]
-    assert "он уже лгал тебе: «всё утро был в городе» — узнал со слов: Хильда" in (
+    assert "He has lied to you before: «всё утро был в городе» — узнал со слов: Хильда" in (
         w.trust.situation(LOBART) or ""
     )
     assert w.dialogue.conversations[LOBART].intent.attitude == "wary"
@@ -787,9 +787,9 @@ def test_a_lie_told_by_a_witness_is_retold_so():
         in lie.words()
     )
     ref = LieRef(f"caught:{LOBART}:SAID_X_1", "всё утро был в городе", LOBART, "Лобарт", said=True)
-    assert ref.words(LOBART) == "обманул тебя: сказал «всё утро был в городе», а это неправда"
+    assert ref.words(LOBART) == "lied to you by saying “всё утро был в городе”"
     assert ref.words(HILDA) == (
-        "обманул человека по имени Лобарт: сказал «всё утро был в городе», а это неправда"
+        "lied to Лобарт by saying “всё утро был в городе”"
     )
 
 

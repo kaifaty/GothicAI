@@ -113,17 +113,17 @@ class Concerns:
             if d.npc != npc or d.paid:
                 continue
             if d.broken:
-                ru = f"герой не вернул тебе долг в срок: {d.what()}"
+                ru = f"the hero missed the debt deadline: {d.what()}"
                 out.append(Concern(f"debt_broken:{d.id}", npc, RANK["debt_broken"], _debt_en(d), ru))
             elif self.deals.day == d.due:
-                ru = f"сегодня последний день: герой должен вернуть тебе {d.give.text()}"
+                ru = f"today is the last day for the hero to return {d.give.text()}"
                 out.append(Concern(f"debt_due:{d.id}", npc, RANK["debt_due"], _debt_en(d), ru))
         known, forgiven, _ = self.deals.lies_of(npc)
         for key, lie in known.items():
             if lie.about != npc or key in forgiven:
                 continue  # a rumor of a lie to someone else is not its own grievance
             en = LIED_EN["found_out" if key.startswith("found_out:") else "caught"]
-            out.append(Concern(f"lied:{key}", npc, RANK["lied"], en, f"герой {lie.words(npc)}"))
+            out.append(Concern(f"lied:{key}", npc, RANK["lied"], en, f"the hero {lie.words(npc)}"))
         out += self._crime_witnesses(npc)
         for more in self.extra:
             out += more(npc)
@@ -159,9 +159,9 @@ class Concerns:
             ):
                 continue
             ru = (
-                f"ты видел сам: {crimes.describe(crime)}; можешь рассказать, промолчать или потребовать "
-                "плату за молчание. Реши по своему характеру. Если требуешь плату, предложи сделку "
-                f"silence с id crime:{crime['id']} и ценой в hero_gives"
+                f"you witnessed this: {crimes.describe(crime)}. You may tell others, keep quiet, or ask for "
+                "payment for silence. Decide in character. To demand payment, propose a deal with "
+                f"silence ID crime:{crime['id']} and the price in hero_gives"
             )
             out.append(
                 Concern(f"crime_witness:{crime['id']}", npc, RANK["crime_witness"], CRIME_WITNESS_EN, ru)

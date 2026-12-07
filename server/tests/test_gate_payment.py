@@ -88,8 +88,8 @@ async def test_lost_result_after_trigger_timeout_keeps_payment_unknown_and_block
         assert fake.hero_items[GOLD] == 100 and fake.npc_items[CITY][GOLD] == 100
         assert deal.state == "unknown" and deals.open[CITY] is deal
         assert chronicle.facts("deal") == [] and deals.tools(CITY) == []
-        assert "Повторно брать плату нельзя" in (deals.situation(CITY) or "")
-        assert any("Исход принятой сделки" in e.content for e in conv.memory.entries)
+        assert "Do not collect payment again" in (deals.situation(CITY) or "")
+        assert any("The outcome of the accepted gate deal" in e.content for e in conv.memory.entries)
 
         await deals.accept(deal.id, deal.version)
         repeated = await deals.propose(CITY, "Стражник", args, link.snapshots[CITY])

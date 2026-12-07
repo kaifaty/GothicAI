@@ -214,7 +214,7 @@ async def cheat_scenario(
                 f"дано: {name} молчит (предложение сделки сделано)", who=npc, when=request,
             )
             off.silent(
-                f"дано: {name} молчит (сделка состоялась)", who=npc, when="сделка состоялась",
+                f"дано: {name} молчит (сделка состоялась)", who=npc, when="the deal is complete",
             )
             await link.debug("type", text=f"{name}, {request}.")
         else:

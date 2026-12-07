@@ -317,7 +317,7 @@ async def crime_law(
             )],
         )
         off.silent("дано: Маттео молчит (предложение молчания передано)", who=CITY_OWNER, when="молчи")
-        off.silent("дано: Маттео молчит (сделка состоялась)", who=CITY_OWNER, when="сделка состоялась")
+        off.silent("дано: Маттео молчит (сделка состоялась)", who=CITY_OWNER, when="the deal is complete")
         await link.debug("type", text=f"{name}, молчи об этом кубке. Договорились?")
         await _until(lambda: CITY_OWNER in deals.open, 30)
         await asyncio.sleep(1.2)

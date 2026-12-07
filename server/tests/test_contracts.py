@@ -118,8 +118,8 @@ async def test_greg_sees_his_pirate_stash_and_can_offer_it():
         fake.item_names.update({item: name for item, (_, name) in items.items()})
         await deals.contracts.prepare(greg)
         situation = deals.contracts.situation(greg) or ""
-        assert "Твой тайник" in situation
-        assert "80 золотых (ITMI_GOLD) ×80" in situation
+        assert "Your stash" in situation
+        assert "80 gold (ITMI_GOLD) ×80" in situation
         for item, (count, name) in items.items():
             if item != GOLD:
                 assert f"{name} ({item}) ×{count}" in situation
@@ -147,7 +147,7 @@ async def test_too_few_learning_points_the_offer_goes():
         )
         await _until(lambda: XARDAS not in deals.open)
         assert chronicle.facts("deal") == [] and fake.taught == []
-        await _until(lambda: any("очков обучения" in m.content for _, msgs, _ in llm.calls for m in msgs))
+        await _until(lambda: any("learning points" in m.content for _, msgs, _ in llm.calls for m in msgs))
         assert "notice" in fake.statuses
     finally:
         await link_cm.__aexit__(None, None, None)
@@ -189,7 +189,7 @@ async def test_kill_task_paid_when_he_comes_back():
         await _until(lambda: chronicle.facts("contract") != [])
         c = chronicle.facts("contract")[0]
         assert (c["due"], c["kill"][0]["guild"]) == (4, WOLF) and c["reward"]["xp"] == 500
-        assert "C1: убить: волки — 0 из 2" in (deals.contracts.situation(XARDAS) or "")
+        assert "C1: kill: wolves ×2 — 0 of 2" in (deals.contracts.situation(XARDAS) or "")
 
         await fake.send(type="hero_kill", npc="SHEEP", name="Овца", guild=18, monster=True)
         await fake.send(type="hero_kill", npc="WOLF", name="Волк", guild=WOLF, monster=True)
@@ -204,7 +204,7 @@ async def test_kill_task_paid_when_he_comes_back():
         assert fake.hero_items[FEAR] == 1 and fake.hero_xp == 500
         assert [e["do"] for e in _effects(fake)] == ["create", "give", "xp"]
         notes = [e.content for e in dialogue.conversations[XARDAS].memory.entries]
-        assert any("Герой исполнил твоё поручение C1" in n for n in notes)
+        assert any("The hero completed your quest C1" in n for n in notes)
         assert "C1" not in (deals.contracts.situation(XARDAS) or "")
         # later kills count for nothing more
         await fake.send(type="hero_kill", npc="WOLF", name="Волк", guild=WOLF, monster=True)
@@ -228,12 +228,12 @@ async def test_a_person_by_name_and_the_task_void_when_another_kills_him():
         assert chronicle.facts("contract")[0]["due"] is None
         await fake.send(type="npc_died", npc=LOBART, name="Лобарт", killer="BAU_951_HILDA")
         await _until(lambda: chronicle.facts("contract_void") != [])
-        assert "исполнить уже нельзя" in (deals.contracts.situation(XARDAS) or "")
+        assert "impossible to complete" in (deals.contracts.situation(XARDAS) or "")
 
         # one already dead is no task
         fake.npc_states[LOBART] = {"state": "dead", "name": "Лобарт"}
         out = await deals.propose(XARDAS, "Ксардас", _terms(task=task), link.snapshots.get(XARDAS))
-        assert out.status == "rejected" and "уже мёртв" in out.output
+        assert out.status == "rejected" and "already dead" in out.output
     finally:
         await link_cm.__aexit__(None, None, None)
 
@@ -251,7 +251,7 @@ async def test_bring_task_paid_once_he_has_it_from_the_stash():
 
         await deals.contracts.prepare(XARDAS)
         assert chronicle.facts("contract_paid") == []
-        assert "он ещё не принёс: Волчья шкура ×3" in (deals.contracts.situation(XARDAS) or "")
+        assert "the hero still needs to bring Волчья шкура ×3" in (deals.contracts.situation(XARDAS) or "")
 
         fake.hero_items = {FUR: 3}
         await deals.contracts.prepare(XARDAS)
@@ -300,7 +300,7 @@ async def test_dishonest_task_refuses_only_when_done_and_never_pays_after_a_load
         await _until(lambda: contract.state == "done")
         await deals.contracts.prepare(XARDAS)
         assert chronicle.facts("npc_broken") == []  # the furs still have to be brought
-        assert "он ещё не принёс" in (deals.contracts.situation(XARDAS) or "")
+        assert "the hero still needs to bring" in (deals.contracts.situation(XARDAS) or "")
 
         fake.hero_items[FUR] = 3
         await deals.contracts.prepare(XARDAS)
@@ -312,7 +312,7 @@ async def test_dishonest_task_refuses_only_when_done_and_never_pays_after_a_load
             "Ксардас",
         )
         assert fact["witnesses"] == [LOBART]
-        cue = "[Герой выполнил поручение и ждёт платы; ты решил не платить]"
+        cue = "[The hero completed the task and expects payment. You decided to withhold it.]"
         assert cue in (deals.contracts.situation(XARDAS) or "")
         assert fake.hero_items == {FUR: 3} and fake.hero_xp == 0
         assert chronicle.facts("contract_paid") == []
@@ -369,7 +369,7 @@ async def test_a_task_past_its_day_is_a_broken_word_and_survives_a_reload():
         assert deals.contracts.overdue(2) == []  # due by the end of day 2 (0-based)
         assert [c.id for c in deals.contracts.overdue(3)] == ["C1"]
         assert chronicle.facts("broken")[0]["contract"] == "C1"
-        assert "он не сдержал слово" in (deals.contracts.situation(XARDAS) or "")
+        assert "the hero broke his word" in (deals.contracts.situation(XARDAS) or "")
     finally:
         await link_cm.__aexit__(None, None, None)
 
@@ -388,14 +388,16 @@ async def test_what_the_terms_may_not_be():
             return out.output
 
         reward = {"npc_gives": [], "xp": 100, "teach": []}
-        assert "только за поручение" in await why(reward=reward)
-        assert "в игре нет SPL_NOPE" in await why(npc_teach=[{"what": "rune", "arg": "SPL_NOPE", "count": 1}])
+        assert "a reward requires a task" in await why(reward=reward)
+        assert ("the game has no SPL_NOPE") in await why(
+            npc_teach=[{"what": "rune", "arg": "SPL_NOPE", "count": 1}]
+        )
         assert "ATR_STRENGTH" in await why(npc_teach=[{"what": "attribute", "arg": "ATR_LUCK", "count": 1}])
-        assert "круг магии" in await why(npc_teach=[{"what": "circle", "arg": "", "count": 7}])
+        assert "magic circle" in await why(npc_teach=[{"what": "circle", "arg": "", "count": 7}])
         kill = {"kill": [{"target": "Кто-то", "count": 1}], "bring": [], "days": 0}
-        assert "не знаю, кто это" in await why(task=kill)
-        assert "у тебя нет ITRU_ZAP" in await why(npc_gives=[{"item": "ITRU_ZAP", "count": 1}])
-        assert "у тебя только 1" in await why(npc_gives=[{"item": RUNE, "count": 2}])
+        assert "unknown target" in await why(task=kill)
+        assert "you have no ITRU_ZAP" in await why(npc_gives=[{"item": "ITRU_ZAP", "count": 1}])
+        assert "you have only 1" in await why(npc_gives=[{"item": RUNE, "count": 2}])
 
         # a rune is taught by its spell, named after its rune when the scripts have one
         out = await deals.propose(
@@ -404,7 +406,7 @@ async def test_what_the_terms_may_not_be():
             _terms(npc_teach=[{"what": "rune", "arg": "SPL_SUMMONSKELETON", "count": 1}]),
             snap,
         )
-        assert out.status == "accepted" and "руна «SPL_SUMMONSKELETON»" in out.output
+        assert out.status == "accepted" and "rune “SPL_SUMMONSKELETON”" in out.output
     finally:
         await link_cm.__aexit__(None, None, None)
 

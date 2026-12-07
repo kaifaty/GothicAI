@@ -458,7 +458,7 @@ class InitiativeDesk:
         if self._partner(npc):
             walk.cancel()
             if occ is not None:  # he spoke first: it knows what it came for
-                self.dialogue.remember(npc, name, f"Ты сам шёл к герою: {occ.ru}")
+                self.dialogue.remember(npc, name, f"You were approaching the hero: {occ.ru}")
             return
         outcome = walk.result()
         entry = self.talk.people.get(npc)
@@ -475,7 +475,7 @@ class InitiativeDesk:
             if world != self._world:
                 return
             if self._partner(npc):  # he spoke to it while it waited
-                self.dialogue.remember(npc, name, f"Ты сам шёл к герою: {occ.ru}")
+                self.dialogue.remember(npc, name, f"You were approaching the hero: {occ.ru}")
                 return
             if self.floor_busy():
                 return self._skip(npc, name, "рядом болтают")
@@ -585,13 +585,10 @@ class InitiativeDesk:
 def _cue(occ: Occasion) -> str:
     if occ.key.startswith("agenda:"):
         return (
-            f"[Ты сам подошёл к герою, он тебя не звал. Чего ты от него хочешь: {occ.ru}. Заговори с ним "
-            "первым — коротко и в своём характере.]"
+            f"[You approached the hero uninvited. What you want: {occ.ru}. Speak first, "
+            "briefly and in character.]"
         )
-    return (
-        f"[Ты сам подошёл к герою, он тебя не звал. Повод: {occ.ru}. Заговори с ним первым — коротко, по "
-        "делу и в своём характере.]"
-    )
+    return f"[You approached the hero uninvited. Reason: {occ.ru}. Speak first, briefly and in character.]"
 
 
 def _minute(day: int, hour: int, minute: int) -> int:

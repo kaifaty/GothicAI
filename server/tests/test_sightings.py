@@ -125,14 +125,14 @@ async def test_a_crime_seen_is_evidence_for_the_same_caught_memory_trust_and_rum
     assert outputs[0].startswith("Отклонено: он этого не говорил")
     caught = chronicle.facts("caught")
     assert len(caught) == 1 and caught[0]["crime"] == "C1" and caught[0]["said"]
-    assert caught[0]["how"].startswith("сам видел:")
+    assert caught[0]["how"].startswith("saw firsthand:")
     assert chronicle.facts("belief") == []  # ordinary denials are not quest completion beliefs
     assert any(
         r.kind == "caught" and r.crime == "C1" and r.known[LOBART] == 0 for r in rumors.rumors.values()
     )
     assert dialogue.conversations[LOBART].intent.attitude == "wary"
     assert any("Ты уличил героя во лжи" in e.content for e in dialogue.conversations[LOBART].memory.entries)
-    assert "он уже лгал тебе" in (Trust(chronicle).situation(LOBART) or "")
+    assert "He has lied to you before" in (Trust(chronicle).situation(LOBART) or "")
 
 
 async def test_crime_rumors_and_suspicions_do_not_become_own_seen_evidence():
@@ -464,7 +464,7 @@ async def test_a_seen_trace_is_a_catch_lie_evidence_line_in_the_model_prompt(kin
     assert len(caught) == 1
     assert caught[0]["title"] == lie
     assert f"{description}; in Lobart's farmyard" in caught[0]["how"]
-    assert caught[0]["how"].startswith("сам видел: ")  # the trace, without claiming to have seen its maker
+    assert caught[0]["how"].startswith("saw firsthand: ")  # saw the trace, not its maker
 
 
 async def test_a_lie_about_where_he_was_is_caught_by_what_it_saw():
@@ -500,12 +500,12 @@ async def test_a_lie_about_where_he_was_is_caught_by_what_it_saw():
     assert outputs[0].startswith("Отклонено: он этого не говорил")  # words he did not say
     c = chronicle.facts("caught")[0]
     assert (c["npc"], c["title"], c["said"]) == (LOBART, "всё утро был в городе", True)
-    assert c["how"].startswith("сам видел его today 08:10–08:14, about an hour ago — on the pasture")
+    assert c["how"].startswith("saw him today 08:10–08:14, about an hour ago — on the pasture")
     assert dialogue.conversations[LOBART].intent.attitude == "wary"
     trust = Trust(chronicle)
-    assert "он уже лгал тебе: «всё утро был в городе» — сам видел его" in (trust.situation(LOBART) or "")
+    assert "He has lied to you before: «всё утро был в городе» — saw him" in (trust.situation(LOBART) or "")
     heard = [e.content for e in dialogue.conversations[HILDA].memory.entries]
-    assert any("тот сказал «всё утро был в городе», а это неправда" in t for t in heard)
+    assert any("he said “всё утро был в городе”" in t for t in heard)
 
 
 def test_a_lie_in_words_is_retold_as_words():

@@ -325,7 +325,7 @@ async def crime_talk(
         )
         off.silent(
             "дано: Хильда молчит (сделка молчания состоялась)",
-            who=HILDA, when="сделка состоялась",
+            who=HILDA, when="the deal is complete",
         )
         await link.debug("type", text="Хильда, молчи об этом кубке. Договорились?")
         await _until(lambda: HILDA in deals.open, 30)

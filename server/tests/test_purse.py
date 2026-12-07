@@ -12,13 +12,13 @@ from tests.fake_game import FakeGame
 from tests.test_deals import GOLD, POTION, _setup, _shown
 from tests.test_dialogue import LOBART, XARDAS, _until
 
-UNASKED = "Отклонено: герой не просил у тебя денег, а сам ты их не предлагаешь."
+UNASKED = "Rejected: the hero has not asked you for money and you do not offer it unprompted."
 GIFT = (
-    "Отклонено: даром ты даёшь герою не больше 50 золотых за всё время, осталось {left}. "
-    "Больше — только в долг: что он вернёт, впиши в hero_later."
+    "Rejected: your lifetime gift limit is 50 gold. You can still give {left}. "
+    "Offer a loan for more and put the repayment in hero_later."
 )
 LOAN = (
-    "Отклонено: в долг — не больше 200 золотых; сейчас он должен тебе {owed}, с этой сделкой будет {after}."
+    "Rejected: the loan limit is 200 gold. The hero owes {owed} now and would owe {after} after this deal."
 )
 REQUEST = ("дай немного золота",)
 
@@ -73,7 +73,7 @@ async def test_gold_requires_request_before_window(purse, words):
 @pytest.mark.parametrize(
     "word",
     [
-        "золота",
+        "золота", "Pożycz mi trochę złota", "Potrzebuję pieniędzy",
         "монеты",
         "денег",
         "деньги",

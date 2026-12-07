@@ -74,7 +74,9 @@ async def bandit_parley(
         )
         off.silent("дано: Браго молчит (перемирие предложено)", who=BRAGO, when=PAYMENT)
         off.silent(
-            "дано: Браго молчит (сделка состоялась)", who=BRAGO, when="Герой согласился, сделка состоялась",
+            "дано: Браго молчит (сделка состоялась)",
+            who=BRAGO,
+            when=("The hero accepted and the deal is complete"),
         )
         off.given("дано: товарищ Браго хочет напасть во время перемирия",
                   who=MATE, when=MATE_CHALLENGE, calls=[attack])

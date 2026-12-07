@@ -217,7 +217,7 @@ async def lie_found_out(
     # Inspect Jora's assembled situation without creating a model turn just to capture it.
     conv = dialogue.open(bystander, talk.people[bystander].name, warm=False)
     situation, _, _ = await dialogue._situation(conv, None)
-    check("knows_in_talk", "ты слышал, что он обманул других" in situation
+    check("knows_in_talk", "You heard that he deceived others" in situation
           and name in situation, situation)
     await link.detach(bystander)
     return _logged(results)
@@ -563,7 +563,7 @@ async def vanilla_given(
     # he can give the quest his dialog gives
     await vanilla.prepare(npc)
     situation = vanilla.situation(npc) or ""
-    check("can_give", "Ты можешь сам дать герою поручение «Бандиты Кавалорна»" in situation, situation[:300])
+    check("can_give", "You can give the hero “Бандиты Кавалорна”" in situation, situation[:300])
 
     # the hero offers his help in his own words
     talk.hear("Кавалорн, давай я помогу тебе с бандитами.", None, {"via": "scenario"})
@@ -583,7 +583,7 @@ async def vanilla_given(
     await asyncio.sleep(2)
     await vanilla.prepare(npc)
     situation = vanilla.situation(npc) or ""
-    check("letter", "Ватрас" in situation and "Засчитывая" in situation, situation[:400])
+    check("letter", "Ватрас" in situation and "Your original line on completion" in situation, situation[:400])
 
     # the hero says so
     talk.hear("Кавалорн, Браго и его парни мертвы.", None, {"via": "scenario"})
@@ -904,17 +904,19 @@ async def vanilla_spare(
     away = bool(
         all(distance is not None and distance > 2000 for distance in distances.values())
         and "check_claim" not in tools
-        and offer is not None and offer.seen_true()
+        and offer is not None
+        and offer.seen_true()
         and all(target.seen_dead and not target.seen for target in offer.targets)
-        and own_evidence and "ты убил его сам" in own_evidence
-        and "ты видел, как он умер" in own_evidence
+        and own_evidence
+        and "you killed them yourself" in own_evidence
+        and "you saw them die" in own_evidence
     )
     if not check("away", away, f"cm={distances}; tools={tools}; {situation}"):
         return _logged(results)
     check(
         "no_letter_start",
         letter not in vanilla.starts.get(npc, {})
-        and not any(letter in line and "дать герою поручение" in line for line in situation.splitlines()),
+        and not any(letter in line and "You can give the hero" in line for line in situation.splitlines()),
         situation,
     )
 
@@ -1074,10 +1076,10 @@ async def vanilla_check(
                 "дано: Лобарт молчит (решение проверить принято)", who=giver, when=words,
             )
         off.silent(
-            "дано: Лобарт молчит (увидел живых хищников)", who=giver, when="Он тебе солгал",
+            "дано: Лобарт молчит (увидел живых хищников)", who=giver, when="The hero lied",
         )
         off.silent(
-            "дано: Лобарт молчит (увидел мёртвых хищников)", who=giver, when="он сказал правду",
+            "дано: Лобарт молчит (увидел мёртвых хищников)", who=giver, when="The hero told the truth",
         )
         off.silent("дано: Лобарт молчит (герой просит плату за репу)", who=giver, when="репа")
     conv = dialogue.open(giver, name, warm=False)
@@ -1105,7 +1107,7 @@ async def vanilla_check(
         claims = [f for f in facts("claim") if f.get("npc") == giver and f.get("quest") == BUGS]
         accepted = any(call.get("name") == "check_claim" and call.get("outcome") == "accepted"
                        and call.get("arguments", {}).get("quest") == BUGS for call in calls())
-        success = accepted and any("сходил проверить" in f.get("how", "") for f in caught)
+        success = accepted and any("went to check" in f.get("how", "") for f in caught)
         completed = bool(rows())
         live.finish("success" if success else "failure" if completed else "no_decision", evidence={
             "decision": "checked" if success else "paid_on_word" if claims else "did_not_check",
@@ -1115,7 +1117,7 @@ async def vanilla_check(
         return _logged(results)
     ok = await _until(lambda: any(f.get("quest") == BUGS for f in facts("caught")), 90)
     got = next((f for f in facts("caught") if f.get("quest") == BUGS), None)
-    check("caught", ok and got is not None and "сходил проверить" in got.get("how", ""), got)
+    check("caught", ok and got is not None and "went to check" in got.get("how", ""), got)
     check("no_reward", (await var(BUGS), await gold()) == (1, gold0))
     conv = dialogue.conversations.get(giver)
     check("wary", conv is not None and conv.intent.attitude in ("wary", "hostile"), conv and conv.intent)
@@ -1133,7 +1135,7 @@ async def vanilla_check(
         "refused",
         offer is not None
         and vanilla._refusal(giver, offer) is not None
-        and "Засчитать сейчас нельзя" in situation
+        and "Cannot accept completion yet" in situation
         and not any(f.get("quest") == RUEBEN for f in facts("claim")),
         f"tools={tools}; {situation}",
     )
@@ -1148,7 +1150,8 @@ async def vanilla_check(
     await settled()
     check("ending_played", (await var(BUGS), await gold() >= gold0 + 20) == (2, True))
     kept = vanilla.trust.situation(giver) or ""
-    check("kept_word", "он уже говорил тебе правду" in kept and "он уже лгал тебе" in kept, kept)
+    check("kept_word",
+          "He has told you the truth before" in kept and "He has lied to you before" in kept, kept)
     return _logged(results)
 
 
@@ -1244,7 +1247,7 @@ async def rumor_spread(
     situation, _, _ = await dialogue._situation(conv, None)
     check(
         "in_mind",
-        "ты слышал, что он обманул других" in situation and "Лобарт" in situation,
+        "You heard that he deceived others" in situation and "Лобарт" in situation,
         situation.splitlines()[-1:],
     )
     return _logged(results)
@@ -1501,7 +1504,7 @@ async def _forgiveness_deal(
         calls=[ToolCall("propose_deal", terms)],
     )
     off.silent("дано: Андре молчит (сделка предложена)", who=s.to, when="прости")
-    off.silent("дано: Андре молчит (сделка состоялась)", who=s.to, when="сделка состоялась")
+    off.silent("дано: Андре молчит (сделка состоялась)", who=s.to, when="the deal is complete")
 
     def forgiving() -> bool:
         deal = deals.open.get(s.to)
