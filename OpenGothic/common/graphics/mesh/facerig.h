@@ -2,6 +2,7 @@
 
 #include <Tempest/Vec>
 
+#include "headskin.h"
 #include "lidshade.h"
 
 #include <cstdint>
@@ -311,6 +312,17 @@ class FaceRig final {
     std::vector<float> strength(std::string_view name) const;
     // the eyeballs turned so (Eyes): the balls are turned in the deformation, the lids follow by the profile's table
     void   setEyes(const EyeTurn& left, const EyeTurn& right);
+    // Optional CPU-DQS neck/jaw skinning (glTF JOINTS_0/WEIGHTS_0), evaluated after blendshapes & eyes
+    bool   hasSkin() const { return skin.hasSkin(); }
+    void   bindSkin(const Skeleton* skel, const RenderRig* rig, size_t headSourceBone) {
+      skin.bindSkeleton(skel,rig,headSourceBone);
+      }
+    void   setSkinPose(const Tempest::Matrix4x4& headWorldFrame, const Tempest::Matrix4x4* bodyPalette, size_t bodyCount) {
+      skin.updatePose(headWorldFrame,bodyPalette,bodyCount);
+      }
+    void   setSkinRelativePose(const Tempest::Matrix4x4* relBones, size_t count) {
+      skin.setRelativePose(relBones,count);
+      }
     // the face from the voice (speech_face, SpeechFace): the weights of its track now as head targets, how far it
     // shows (0..1), and whether the track was made with an emotion. Set by the owner each frame before update. While
     // it shows, VISEME (the mouth by loudness) and the brows of the voice give way to it, the mouth shapes of the
@@ -388,8 +400,8 @@ class FaceRig final {
     void   mix(uint64_t now, std::vector<float>& out) const;
     Tempest::Vec4 evalWrinkles(const std::vector<float>& w) const;
     void   blend();
-    void   turnEyes();
     void   writeEyes();
+    void   writeSkin();
     void   lidMargins();
     void   prepare();
     void   write(uint32_t v);
@@ -431,6 +443,7 @@ class FaceRig final {
     LidShade                   lidEdges[2];             // the lids' edges over each ball as the face shows them
     std::vector<uint8_t>       lidVertex;               // per logical vertex: one of the lids' (their edges move)
     bool                       lidShadeOn = false;
+    HeadSkin                   skin;
     uint32_t                   changedFirst = 0, changedEnd = 0;
     float                      blendUs = 0;
     uint32_t                   blends  = 0;

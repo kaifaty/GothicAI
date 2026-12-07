@@ -335,6 +335,8 @@ bool MdlVisual::bindBodyRig() {
     }
   bodyRig = rig;
   view.setSkeleton(rig!=nullptr ? &rig->skeleton() : skeleton);
+  if(faceState && faceState->face.hasSkin())
+    faceState->face.bindSkin(skinSkeleton(),bodyRig,head.boneId);
   if(bodyRig==was)
     return false;
   // the effects on the skin (burning, spells): the new body's emitter mesh and its bones
@@ -1368,7 +1370,8 @@ Vec3 MdlVisual::mapEyes() const {
     return mapHeadBone();
   Vec3 at = Vec3(EyesUp,0,0);
   eyesInHead(at);
-  renderedBone(bone).project(at);
+  const auto headMat = headMesh()!=nullptr ? uniformHeadFrame(attachMatrix(bone)) : attachMatrix(bone);
+  headMat.project(at);
   return at;
   }
 
@@ -2091,7 +2094,7 @@ void MdlVisual::updateEyes(Npc& npc, uint64_t now) {
   auto& fs = *faceState;
   Eyes::Input in;
   in.now      = now;
-  in.head     = headMesh()!=nullptr ? uniformHeadFrame(renderedBone(head.boneId)) : renderedBone(head.boneId);
+  in.head     = headMesh()!=nullptr ? uniformHeadFrame(attachMatrix(head.boneId)) : attachMatrix(head.boneId);
   in.target   = fs.lookSource!=Gaze::Source::None;
   in.at       = fs.lookAt;
   // Gaze aims the head at one's head bone, the eyes go to its eyes (the bone is at the neck)
@@ -2146,6 +2149,14 @@ void MdlVisual::updateFace(Npc& npc) {
   if(!head.view.isEmpty() && (npc.processPolicy()<=NpcProcessPolicy::AiNormal || probing)) {
     updateEyes(npc,now);
     fs.voiceFace.play(fs.face,now);
+    if(fs.face.hasSkin() && skInst!=nullptr && head.boneId<skInst->boneCount()) {
+      const Matrix4x4 headMat = headMesh()!=nullptr ? uniformHeadFrame(attachMatrix(head.boneId)) : attachMatrix(head.boneId);
+      const bool useRig = bodyRig!=nullptr && groomRig && !groomRig->rigPalette.empty();
+      const Matrix4x4* pal = useRig ? groomRig->rigPalette.data()
+                                    : (renderedPose.empty() ? skInst->transform() : renderedPose.data());
+      const size_t palCount = useRig ? groomRig->rigPalette.size() : skInst->boneCount();
+      fs.face.setSkinPose(headMat,pal,palCount);
+      }
     const auto r = fs.face.update(now);
     if(r!=FaceRig::Result::Same) {
       const auto start = std::chrono::steady_clock::now();

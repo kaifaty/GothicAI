@@ -953,6 +953,7 @@ void FaceRig::setup(const GltfHeadMesh* h, const FaceProfile* p) {
     lidEdges[i] = LidShade();
     }
   lidShadeOn = eyeShaderEnabled();
+  skin.setup(head);
   if(!isActive())
     return;
   if(auto v = profile->find("VISEME"))
@@ -1522,13 +1523,16 @@ FaceRig::Result FaceRig::update(uint64_t now) {
       zero = false;
       break;
       }
-  // with the lids' shade the neutral face keeps its deformation: the shade is in it
-  if(zero && !hasLidShade()) {
+  const bool skinActive = skin.isActive();
+  const bool skinDirty  = skin.isDirty();
+  // with the lids' shade or active neck skinning the neutral face keeps its deformation
+  if(zero && !hasLidShade() && !skinActive) {
     if(!deformed && !dirty)
       return Result::Same;
     applied  = want;
     wrinkles = Vec4();
     eyeShown[0] = eyeShown[1] = EyeTurn();
+    skin.markShown();
     deformed = false;
     dirty    = false;
     return Result::Rest;
@@ -1537,7 +1541,7 @@ FaceRig::Result FaceRig::update(uint64_t now) {
   bool changed = dirty || !deformed;
   for(size_t i=0; i<want.size() && !changed; ++i)
     changed = std::abs(want[i]-applied[i])>Changed;
-  if(!changed && !turned)
+  if(!changed && !turned && !skinDirty)
     return Result::Same;
   const bool whole = dirty || !deformed;  // the view has none of it: a rest or a new view
   if(hasEyes()) {
@@ -1559,9 +1563,21 @@ FaceRig::Result FaceRig::update(uint64_t now) {
     applied  = want;
     wrinkles = evalWrinkles(applied);
     blend();
+    if(skinDirty || (whole && skinActive))
+      writeSkin();
     } else {
-    turnEyes();
+    changedFirst = uint32_t(-1);
+    changedEnd   = 0;
+    if(basePos.size()!=head->mesh.positions.size() || deform.size()!=head->renderVertexIds.size()*2) {
+      prepare();
+      lidMargins();
+      }
+    if(turned)
+      writeEyes();
+    if(skinDirty)
+      writeSkin();
     }
+  skin.markShown();
   if(whole) {
     changedFirst = 0;
     changedEnd   = uint32_t(head->renderVertexIds.size());
@@ -1653,6 +1669,8 @@ void FaceRig::write(uint32_t v) {
         w = 1.f + lidEdges[i].light(p-e.center,e.radius,ey->shade->params);
       break;
       }
+  if(skin.isActive() && skin.isSkinnedVertex(v))
+    skin.deformVertex(v,p,n);
   for(uint32_t i=drawnFirst[v]; i<drawnFirst[v+1]; ++i) {
     const uint32_t r = drawn[i];
     changedFirst = std::min(changedFirst,r);
@@ -1722,6 +1740,11 @@ void FaceRig::writeEyes() {
         write(v);
   }
 
+void FaceRig::writeSkin() {
+  for(uint32_t v:skin.skinnedVertices())
+    write(v);
+  }
+
 void FaceRig::lidMargins() {
   if(!hasLidShade())
     return;
@@ -1734,17 +1757,6 @@ float FaceRig::lidLight(uint32_t drawnVertex) const {
   if(size_t(drawnVertex)*2+1>=deform.size() || deform[size_t(drawnVertex)*2+1].w<0.5f)
     return -1;
   return deform[size_t(drawnVertex)*2+1].w-1.f;
-  }
-
-void FaceRig::turnEyes() {
-  // only the balls turned: their vertices, the rest of the head as it is
-  if(basePos.size()!=head->mesh.positions.size() || deform.size()!=head->renderVertexIds.size()*2) {
-    prepare();
-    lidMargins();
-    }
-  changedFirst = uint32_t(-1);
-  changedEnd   = 0;
-  writeEyes();
   }
 
 void FaceRig::probe(Probe& p, uint64_t now) const {
