@@ -275,7 +275,7 @@ void GameScript::refreshPatchedDialogs(const modkit::ContentRegistry& registry) 
   removedUiStringKeys.clear();
   msgTimings.clear();
 
-  std::unordered_set<std::string> patchedDialogIds;
+  std::unordered_map<std::string, std::unordered_set<std::string>> patchedDialogFields;
   std::unordered_set<std::string> removedDialogIds;
   std::unordered_set<std::string> patchedStringIds;
   std::unordered_set<std::string> removedStringIds;
@@ -284,7 +284,7 @@ void GameScript::refreshPatchedDialogs(const modkit::ContentRegistry& registry) 
       if(rec.op == "remove")
         removedDialogIds.insert(rec.targetId);
       else
-        patchedDialogIds.insert(rec.targetId);
+        patchedDialogFields[rec.targetId].insert(rec.field);
       } else if(rec.domain == "strings") {
       if(rec.op == "remove")
         removedStringIds.insert(rec.targetId);
@@ -309,7 +309,7 @@ void GameScript::refreshPatchedDialogs(const modkit::ContentRegistry& registry) 
       if(const auto* ident = NativeBaseCatalog::findIdentity(catalog->identities.dialogs, toUpperSuffix(id)))
         disabledDialogInfoIds.insert(ident->id);
       }
-    for(const auto& id : patchedDialogIds) {
+    for(const auto& [id, fields] : patchedDialogFields) {
       const auto* dlg = registry.findDialog(id);
       if(dlg == nullptr)
         continue;
@@ -321,10 +321,15 @@ void GameScript::refreshPatchedDialogs(const modkit::ContentRegistry& registry) 
         continue;
         }
       if(auto* info = findInfo(ident->id)) {
-        info->description = dlg->title;
-        info->nr          = dlg->nr;
-        info->important   = dlg->important ? 1 : 0;
-        info->permanent   = dlg->permanent ? 1 : 0;
+        const bool allFields = fields.contains("");
+        if(allFields || fields.contains("title") || fields.contains("description"))
+          info->description = dlg->title;
+        if(allFields || fields.contains("nr"))
+          info->nr = dlg->nr;
+        if(allFields || fields.contains("important"))
+          info->important = dlg->important ? 1 : 0;
+        if(allFields || fields.contains("permanent"))
+          info->permanent = dlg->permanent ? 1 : 0;
         }
       }
     }
@@ -387,6 +392,10 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
       bennetOre->ore = std::move(ore);
       }
     }
+  for(const auto& [rtId, baseRoutine] : baselineStockRoutines) {
+    if(auto it = routineDefinitions.routines.find(rtId); it != routineDefinitions.routines.end())
+      it->second = baseRoutine;
+    }
 
   patchedItemRuntimeIds.clear();
   disabledItemRuntimeIds.clear();
@@ -420,6 +429,8 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
   std::unordered_set<std::string> removedTradeIds;
   std::unordered_set<std::string> patchedTrophyIdSet;
   std::unordered_set<std::string> removedTrophyIdSet;
+  std::unordered_set<std::string> patchedRoutineIds;
+  std::unordered_set<std::string> removedRoutineIds;
   bool rulesPatched = false;
 
   for(const auto& rec : registry.patchHistory()) {
@@ -456,6 +467,11 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
         if(rec.op != "disable" && rec.field == "world_id")
           relocatedPlacementIds.insert(rec.targetId);
         }
+      } else if(rec.domain == "routines") {
+      if(rec.op == "remove")
+        removedRoutineIds.insert(rec.targetId);
+      else
+        patchedRoutineIds.insert(rec.targetId);
       } else if(rec.domain == "rules") {
       rulesPatched = true;
       }
@@ -497,6 +513,75 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
     (void)id;
     if(item.disabled)
       disabledItemRuntimeIds.insert(item.runtimeId);
+    }
+
+  auto findStockRoutineEntry = [&](std::string_view canonicalId, const modkit::RoutineDef* rtn)
+      -> std::unordered_map<uint32_t, RoutineDefinitionRuntime::Routine>::iterator {
+    const std::string primary = toUpperSuffix(canonicalId);
+    if(auto nIt = routineDefinitions.names.find(primary); nIt != routineDefinitions.names.end()) {
+      if(auto rIt = routineDefinitions.routines.find(nIt->second); rIt != routineDefinitions.routines.end())
+        return rIt;
+      }
+    if(rtn != nullptr && !rtn->npcId.empty()) {
+      const std::string alt = toUpperSuffix(rtn->npcId);
+      if(alt != primary) {
+        if(auto nIt = routineDefinitions.names.find(alt); nIt != routineDefinitions.names.end()) {
+          if(auto rIt = routineDefinitions.routines.find(nIt->second); rIt != routineDefinitions.routines.end())
+            return rIt;
+          }
+        }
+      }
+    return routineDefinitions.routines.end();
+    };
+
+  auto clearStockRoutine = [&](std::string_view canonicalId, const modkit::RoutineDef* rtn) {
+    auto rIt = findStockRoutineEntry(canonicalId, rtn);
+    if(rIt == routineDefinitions.routines.end())
+      return;
+    baselineStockRoutines.try_emplace(rIt->first, rIt->second);
+    rIt->second.rows.clear();
+    };
+
+  for(const auto& id : removedRoutineIds)
+    clearStockRoutine(id, registry.findRoutine(id));
+  for(const auto& [id, rtn] : registry.routines()) {
+    if(rtn.disabled)
+      clearStockRoutine(id, &rtn);
+    }
+
+  if(const auto* catalog = baseNativeCatalog()) {
+    for(const auto& id : patchedRoutineIds) {
+      const auto* rtn = registry.findRoutine(id);
+      if(rtn == nullptr || rtn->disabled)
+        continue;
+      auto rIt = findStockRoutineEntry(id, rtn);
+      if(rIt == routineDefinitions.routines.end())
+        continue;
+      baselineStockRoutines.try_emplace(rIt->first, rIt->second);
+      std::vector<RoutineDefinitionRuntime::Row> nextRows;
+      nextRows.reserve(rtn->rows.size());
+      for(const auto& srcRow : rtn->rows) {
+        const std::string upperState = toUpperSuffix(srcRow.stateId);
+        std::optional<uint32_t> resolvedState;
+        for(const auto& st : catalog->states) {
+          if(st.name == upperState) {
+            resolvedState = st.id;
+            break;
+            }
+          }
+        if(!resolvedState.has_value())
+          continue;
+        RoutineDefinitionRuntime::Row dstRow;
+        dstRow.startHour   = srcRow.startHour;
+        dstRow.startMinute = srcRow.startMinute;
+        dstRow.endHour     = srcRow.endHour;
+        dstRow.endMinute   = srcRow.endMinute;
+        dstRow.state       = *resolvedState;
+        dstRow.waypoint    = srcRow.waypoint;
+        nextRows.push_back(std::move(dstRow));
+        }
+      rIt->second.rows = std::move(nextRows);
+      }
     }
 
   for(const auto& id : patchedItemIds) {

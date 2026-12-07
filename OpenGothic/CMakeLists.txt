@@ -1239,7 +1239,7 @@ add_custom_target(check-modkit-assets
 
 # Phase M2 universal patches/*.json, base_gothic root package & v57-v59 save compatibility contract.
 add_executable(gothic-modkit-patches-contract EXCLUDE_FROM_ALL tests/modkit_patches_contract.cpp tests/modkit_patches_relocation_contract.cpp)
-target_link_libraries(gothic-modkit-patches-contract PRIVATE OpenGothic)
+target_link_libraries(gothic-modkit-patches-contract PRIVATE OpenGothic AiBridge)
 target_include_directories(gothic-modkit-patches-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(gothic-modkit-patches-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
 target_compile_definitions(gothic-modkit-patches-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
