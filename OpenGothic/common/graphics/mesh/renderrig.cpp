@@ -10,6 +10,8 @@
 #include <cctype>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
@@ -414,8 +416,9 @@ std::unique_ptr<RenderRig> RenderRig::build(const RenderRigSpec& spec, const ass
   r->bone.resize(count);
   for(size_t i=0; i<count; ++i) {
     auto& b = r->bone[i];
-    b.parent = rig.nodes[i].parent;
-    b.local  = (b.parent!=None ? inverse(rig.tr[b.parent]) : inverse(src.tr[r->sourceRoot]))*rig.tr[i];
+    b.parent   = rig.nodes[i].parent;
+    b.local    = (b.parent!=None ? inverse(rig.tr[b.parent]) : inverse(src.tr[r->sourceRoot]))*rig.tr[i];
+    b.bindRotT = IkMath::transpose(IkMath::rotationOf(rig.tr[i]));
     }
   std::vector<uint8_t> listed(count,0);
   for(const auto& sb:spec.bones) {
@@ -1241,6 +1244,42 @@ size_t RenderRig::sourceOf(size_t i) const {
     i = bone[i].parent;
     }
   return sourceRoot;
+  }
+
+bool RenderRig::dqsEnabled() {
+  static const bool enabled = []() {
+    const char* env = std::getenv("OPENGOTHIC_SKIN_DQS");
+    return env==nullptr || std::strcmp(env,"0")!=0;
+    }();
+  return enabled;
+  }
+
+void RenderRig::encodeDqsPalette(const Matrix4x4* pose, size_t count, Matrix4x4* out) const {
+  const size_t n = std::min(count, bone.size());
+  for(size_t i=0; i<n; ++i) {
+    Matrix4x4 m = pose[i];
+    const Vec3 c0 = IkMath::normalize(Vec3(m.at(0,0), m.at(0,1), m.at(0,2)));
+    const Vec3 r1 = Vec3(m.at(1,0), m.at(1,1), m.at(1,2));
+    const Vec3 c1 = IkMath::normalize(r1 - c0*IkMath::dot(c0, r1));
+    const Vec3 c2 = IkMath::cross(c0, c1);
+    IkMath::Quat q;
+    if(IkMath::length(c0)>=IkMath::Eps && IkMath::length(c1)>=IkMath::Eps) {
+      const Mat3 rot = IkMath::fromColumns(c0, c1, c2);
+      q = IkMath::toQuat(IkMath::mul(rot, bone[i].bindRotT));
+      const float len = std::sqrt(q.w*q.w + q.x*q.x + q.y*q.y + q.z*q.z);
+      if(len>IkMath::Eps) {
+        const float inv = (q.w<0.f ? -1.f : 1.f)/len;
+        q.w *= inv; q.x *= inv; q.y *= inv; q.z *= inv;
+        } else {
+        q = IkMath::Quat();
+        }
+      }
+    m.set(0, 3, 2.f*q.x);
+    m.set(1, 3, 2.f*q.y);
+    m.set(2, 3, 2.f*q.z);
+    m.set(3, 3, 2.f*q.w);
+    out[i] = m;
+    }
   }
 
 RenderRigIndex::RenderRigIndex(Lookup lookup, Report report)

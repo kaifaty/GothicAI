@@ -188,6 +188,12 @@ class RenderRig final {
     // ancestor's, else the source's root node; size_t(-1) - no such bone
     size_t           sourceOf(size_t bone) const;
 
+    // Pack dual-quaternion skinning rotation deltas (2 * q_delta of R_world * R_bind^T) into the unused 4th row
+    // of each GPU palette matrix (shader/materials/skin_dqs.glsl). out[i] may alias pose[i].
+    void             encodeDqsPalette(const Tempest::Matrix4x4* pose, size_t count, Tempest::Matrix4x4* out) const;
+    // Runtime switch: enabled by default; set OPENGOTHIC_SKIN_DQS=0 to fall back to classic LBS.
+    static bool      dqsEnabled();
+
   private:
     RenderRig() = default;
 
@@ -200,6 +206,7 @@ class RenderRig final {
       size_t             source = None;  // source node of the turn; None - rigid behind the parent
       Tempest::Matrix4x4 local;          // bind pose under the parent's
       IkMath::Mat3       turn = {};      // R_source_bind^T * align * R_bind: R = R_source(t) * turn
+      IkMath::Mat3       bindRotT = {};  // R_bind^T for GPU dual-quaternion delta rotation
       Role               role = Role::Plain;
       size_t             part = 0;       // the leg, the fingers or the twist
       float              share = 0;      // of the finger's bend
