@@ -387,6 +387,10 @@ void testHeadlessJoltActiveRagdoll(const std::filesystem::path& dir, bool isReal
 
   JPH::PhysicsSystem phys;
   phys.Init(1024, 0, 1024, 1024, bpIface, objVsBp, objPair);
+  JPH::PhysicsSettings ps = phys.GetPhysicsSettings();
+  ps.mNumVelocitySteps = 24;
+  ps.mNumPositionSteps = 12;
+  phys.SetPhysicsSettings(ps);
   phys.SetGravity(JPH::Vec3(0.f, -9.81f, 0.f));
 
   // Static floor at y = 0 with friction 1.0 matching humanoid_model.py.
@@ -532,7 +536,15 @@ void testHeadlessJoltActiveRagdoll(const std::filesystem::path& dir, bool isReal
     require(walkObs.rootPos.z >= 0.72f, "real trained loco pack stays upright while walking at 60 Hz Jolt");
     }
 
-  // Test RollForward trigger from walking: must move forward and hand off back to loco!
+  // Test RollForward from clean native-sprint entry (vel.x = 2.6 m/s, matching Hybrid Variant 1!).
+  {
+    auto& bi2 = phys.GetBodyInterface();
+    for(size_t i = 0; i < ragdoll->GetBodyCount(); ++i) {
+      const auto bid = ragdoll->GetBodyID(int(i));
+      bi2.SetLinearVelocity(bid, JPH::Vec3(0.f, 0.f, 2.6f));
+      }
+  }
+  probeDriver.extractObservation(*ragdoll, phys, flatGround, walkObs);
   const float preRollX = walkObs.rootPos.x;
   require(controller.requestManeuver(ManeuverKind::RollForward, 0.f,
                                      {walkObs.rootPos.x, walkObs.rootPos.y, 0.f}, 0.f),
@@ -575,6 +587,10 @@ void testHeadlessJoltTableMantle(const std::filesystem::path& dir) {
 
   JPH::PhysicsSystem phys;
   phys.Init(1024, 0, 1024, 1024, bpIface, objVsBp, objPair);
+  JPH::PhysicsSettings ps = phys.GetPhysicsSettings();
+  ps.mNumVelocitySteps = 24;
+  ps.mNumPositionSteps = 12;
+  phys.SetPhysicsSettings(ps);
   phys.SetGravity(JPH::Vec3(0.f, -9.81f, 0.f));
 
   auto& bi = phys.GetBodyInterface();
@@ -665,18 +681,23 @@ void testHeadlessJoltTableMantle(const std::filesystem::path& dir) {
   JoltActiveDriver probe;
   probe.bind(roles, bindRots);
 
-  StepCommand runCmd{2.8f, 0.f, 0.f, true};
-  bool triggered = false;
+  // Hybrid Variant 1 entry: spawn at x = 0.65 m (-0.95 m before 0.78 m table edge) with Gothic sprint vx = 3.2 m/s!
+  for(size_t i = 0; i < ragdoll->GetBodyCount(); ++i) {
+    const auto bid = ragdoll->GetBodyID(int(i));
+    auto p = bi.GetPosition(bid);
+    bi.SetPosition(bid, JPH::RVec3(p.GetX(), p.GetY(), p.GetZ() + 0.65f), JPH::EActivation::Activate);
+    bi.SetLinearVelocity(bid, JPH::Vec3(0.f, 0.f, 3.2f));
+    }
+  controller.fixedStep(0.f, *ragdoll, phys);
+  bool triggered = controller.requestManeuver(ManeuverKind::Table78Mantle, 0.78f, {1.60f, 0.f, 0.f}, 0.f);
   float peakZ = 0.f;
-  for(int sub = 0; sub < 240; ++sub) {
+  for(int sub = 0; sub < 180; ++sub) {
     BodyObservationInput dbg;
     probe.extractObservation(*ragdoll, phys, tableGround, dbg);
     peakZ = std::max(peakZ, dbg.rootPos.z);
-    if(!triggered && dbg.rootPos.x >= 0.75f)
-      triggered = controller.requestManeuver(ManeuverKind::Table78Mantle, 0.78f, {1.60f, dbg.rootPos.y, 0.f}, 0.f);
-    controller.setCommand(triggered ? StepCommand{} : runCmd);
+    controller.setCommand(StepCommand{});
     controller.fixedStep(1.f / 60.f, *ragdoll, phys);
-    phys.Update(1.f / 60.f, 1, &tempAlloc, &jobSys);
+    phys.Update(1.f / 60.f, 2, &tempAlloc, &jobSys);
     }
   BodyObservationInput endObs;
   probe.extractObservation(*ragdoll, phys, tableGround, endObs);

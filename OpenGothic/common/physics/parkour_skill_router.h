@@ -322,6 +322,9 @@ class RagdollController final {
     bool isSkillEnabled(SkillBit bit) const;
     uint8_t activeSkillBit() const;
     bool inManeuver() const;
+    float activeSeconds() const { return activeSec; }
+    float settledUprightSeconds() const { return settledUprightSec; }
+    bool isUpright() const { return uprightNow; }
 
     // Called from Ragdoll::prepareKinematicStep on every Jolt fixed step.
     void fixedStep(float deltaSeconds, JPH::Ragdoll& ragdoll, JPH::PhysicsSystem& system);
@@ -336,8 +339,11 @@ class RagdollController final {
     StepCommand                  command;
     StepOutput                   lastStepOut;
     JoltActiveDriver::DriveStats lastStats;
-    float                        accumSec    = ControlPeriodSec; // evaluate immediately on first step
-    bool                         initialized = false;
+    float                        accumSec          = ControlPeriodSec; // evaluate immediately on first step
+    float                        activeSec         = 0.f;
+    float                        settledUprightSec = 0.f;
+    bool                         uprightNow        = true;
+    bool                         initialized       = false;
   };
 
 } // namespace Parkour

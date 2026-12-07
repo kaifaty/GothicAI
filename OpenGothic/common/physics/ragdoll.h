@@ -191,6 +191,9 @@ class Ragdoll final {
     void setParkourSkillEnabled(Parkour::SkillBit bit, bool enabled);
     bool parkourInManeuver() const;
     uint8_t parkourActiveSkillBit() const;
+    float parkourActiveSec() const;
+    float parkourSettledUprightSec() const;
+    bool parkourIsUpright() const;
     std::vector<RagdollBrace::MotorProbe> motorProbes() const;
     State state() const;
     // Rejects incompatible, nonfinite or malformed states without changing bodies.

@@ -161,7 +161,7 @@ void PlayerControl::onKeyPressed(KeyCodec::Action a, Tempest::KeyEvent::KeyType 
     return;
     }
   if(a==Action::Dodge) {
-    if(pl!=nullptr && pl->isParkourSkillpacksActive())
+    if(pl!=nullptr)
       pl->tryTriggerParkourManeuver(true);
     return;
     }
@@ -1155,6 +1155,14 @@ void PlayerControl::implMove(uint64_t dt) {
       }
     }
 
+
+  if(ctrl[Action::Jump] && !pl.isInWater() && !pl.isSwim() && !pl.isDive() && bs!=BS_CLIMB &&
+     !pl.isInAir() && !pl.isFalling() && !pl.isSlide() &&
+     !pl.isAttackAnim() && !pl.isCasting() && !(bs==BS_JUMP && pl.isFlyAnim()) &&
+     pl.tryTriggerParkourManeuver(false)) {
+    ctrl[Action::Jump] = false;
+    return;
+    }
 
   if(Settings::physicsFlags().traversal && pl.hasBufferedTraversalJump() &&
      !pl.isInWater() && !pl.isSwim() && !pl.isDive() && bs!=BS_CLIMB &&

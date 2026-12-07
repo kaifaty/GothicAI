@@ -55,6 +55,13 @@ bool Npc::addSpellImpulse(const Vec3& impulseNs, bool reaction, Npc* culprit) {
     bodyImpactLaunchCulprit=culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
     return true;
     }
+  if(!isDown() && isPlayer() && isHuman()) {
+    const float horizNs = std::hypot(impulseNs.x, impulseNs.z);
+    if(horizNs >= 90.f && horizNs <= 450.f && triggerParkourPushRecovery(impulseNs)) {
+      bodyImpactLaunchCulprit = culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
+      return true;
+      }
+    }
   if(isDown()) {
     pendingSpellImpulse += impulseNs;
     spellImpulseCulprit = culprit!=nullptr ? culprit->handlePtr() : std::weak_ptr<NpcRecord>();
@@ -444,7 +451,7 @@ void Npc::prepareRagdollImpl() {
       }
     }
   updateRagdollQuestAnchor(true);
-  if(isLiveRagdollFall())
+  if(isLiveRagdollFall() || parkourActive)
     return;
   const bool enabled = physFlags.ragdoll;
   if(!enabled) {

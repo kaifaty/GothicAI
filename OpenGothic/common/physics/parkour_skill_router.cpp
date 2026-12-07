@@ -2,6 +2,7 @@
 
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Collision/GroupFilterTable.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
@@ -283,53 +284,69 @@ bool SkillRouter::requestManeuver(ManeuverKind kind, float obstacleHeightM,
                                   const Vec3f& anchorPosPolicy, float anchorYawRad) {
   if(maneuverActive || !parkourBank)
     return false;
-  const int32_t cid = parkourBank->selectParkourClip(skillMaskBits, uint8_t(kind), obstacleHeightM);
+  int32_t cid = parkourBank->selectParkourClip(skillMaskBits, uint8_t(kind), obstacleHeightM);
   if(cid < 0)
-    return false;
-  const auto& meta = parkourBank->parkourClip(size_t(cid));
-  if(!hasPack(meta.skillBit))
     return false;
 
   int32_t startFrame = 0;
   float clipOffX = 0.f;
   float clipOffY = 0.f;
 
-  if(meta.scenario == 0) {
-    // Open-ground maneuver (e.g. RollForward): anchorPosPolicy is Hero's current XY + floor Z.
-    // Clips start around f0.x = -1.80 m, so subtract fStart.xy so frame startFrame begins right at Hero's XY!
-    if(hasLastObs) {
-      const float fwdSpd = std::cos(anchorYawRad) * lastObsVel.x + std::sin(anchorYawRad) * lastObsVel.y;
-      if(fwdSpd >= 2.0f && meta.length > 20)
-        startFrame = 14;
-      else if(fwdSpd >= 1.0f && meta.length > 16)
-        startFrame = 10;
-      }
-    const auto fStart = parkourBank->sampleFrame(size_t(cid), startFrame);
-    clipOffX = fStart.rootPos[0];
-    clipOffY = fStart.rootPos[1];
-    } else if(hasLastObs) {
-    // Obstacle maneuver (Fence / Table78 / Crate105): x = 0 in clip space is the obstacle front face.
-    // Pick the clip approach frame whose rootPos.x matches Hero's signed distance to anchorPosPolicy,
-    // keeping x = 0 pinned to the real physical obstacle edge with zero jump!
+  // For obstacle maneuvers (Fence / Table78 / Crate105), evaluate all matching clips at the closest
+  // obstacle height and pick the (clip, startFrame) pair that best matches Hero's distance AND approach
+  // speed to the obstacle front face (x = 0 in clip space), so fast sprints pick fast-entry clips!
+  if(parkourBank->parkourClip(size_t(cid)).scenario != 0 && hasLastObs) {
+    const float bestH = parkourBank->parkourClip(size_t(cid)).obstacleH;
     const float dx = lastObsPos.x - anchorPosPolicy.x;
     const float dy = lastObsPos.y - anchorPosPolicy.y;
     const float heroLocalX = std::cos(anchorYawRad) * dx + std::sin(anchorYawRad) * dy;
-    float bestErr = std::numeric_limits<float>::infinity();
+    const float heroFwdV   = std::cos(anchorYawRad) * lastObsVel.x + std::sin(anchorYawRad) * lastObsVel.y;
+    float bestCost = std::numeric_limits<float>::infinity();
+    int32_t bestCid = cid;
     int32_t bestT = 0;
-    const int32_t maxSearch = std::max(1, int32_t(meta.length) - 12);
-    for(int32_t t = 0; t < maxSearch; ++t) {
-      const auto ft = parkourBank->sampleFrame(size_t(cid), t);
-      if(ft.rootPos[0] > -0.22f)
-        break; // don't skip past the hand-plant / launch before the obstacle front face
-      const float err = std::abs(ft.rootPos[0] - heroLocalX);
-      if(err < bestErr) {
-        bestErr = err;
-        bestT   = t;
+    for(size_t i = 0; i < parkourBank->clipCount(); ++i) {
+      const auto& cm = parkourBank->parkourClip(i);
+      if(cm.maneuverKind != uint8_t(kind) || cm.skillBit >= MaxSkills ||
+         ((skillMaskBits >> cm.skillBit) & 1ull) == 0ull || !hasPack(cm.skillBit))
+        continue;
+      if(std::abs(cm.obstacleH - bestH) > 0.08f)
+        continue;
+      const int32_t maxSearch = std::max(1, int32_t(cm.length) - 12);
+      for(int32_t t = 0; t < maxSearch; ++t) {
+        const auto ft = parkourBank->sampleFrame(i, t);
+        if(ft.rootPos[0] > -0.22f)
+          break; // don't skip past hand-plant / launch before obstacle front face
+        const float cost = std::abs(ft.rootPos[0] - heroLocalX) + 0.18f * std::abs(ft.linVel[0] - heroFwdV);
+        if(cost < bestCost) {
+          bestCost = cost;
+          bestCid  = int32_t(i);
+          bestT    = t;
+          }
         }
       }
+    cid = bestCid;
     startFrame = bestT;
     const auto fStart = parkourBank->sampleFrame(size_t(cid), startFrame);
     clipOffX = 0.f;
+    clipOffY = fStart.rootPos[1];
+    }
+
+  const auto& meta = parkourBank->parkourClip(size_t(cid));
+  if(!hasPack(meta.skillBit))
+    return false;
+
+  if(meta.scenario == 0) {
+    // Open-ground maneuver (e.g. RollForward): anchorPosPolicy is Hero's current XY + floor Z.
+    // Frames 6..10 are the upright-to-lean push-off (t>=14 is already airborne at vz=+1.39 m/s!).
+    if(hasLastObs) {
+      const float fwdSpd = std::cos(anchorYawRad) * lastObsVel.x + std::sin(anchorYawRad) * lastObsVel.y;
+      if(fwdSpd >= 2.0f && meta.length > 16)
+        startFrame = 8;
+      else if(fwdSpd >= 1.0f && meta.length > 12)
+        startFrame = 6;
+      }
+    const auto fStart = parkourBank->sampleFrame(size_t(cid), startFrame);
+    clipOffX = fStart.rootPos[0];
     clipOffY = fStart.rootPos[1];
     }
 
@@ -1073,13 +1090,30 @@ bool JoltActiveDriver::extractObservation(const JPH::Ragdoll& ragdoll,
     }
 
   // Relative joint Euler angles & angular velocities for the 12 actuated joints (28 DoF).
+  // For 3-DoF ball joints, intrinsic XYZ has two exact solutions: principal (|ry| <= pi/2) and
+  // supplementary (rx+pi, pi-ry, rz+pi). Picking the solution with smaller anatomical limit violation
+  // accurately recovers deep athletic hip tucks (ry in [-135 deg, -90 deg]) without +-180 deg gimbal flip!
+  const auto& dofLimits = anatomicalLimitsRad();
   auto read3Dof = [&](size_t parentCi, size_t childCi, size_t dofOffset) {
-    const QuatWxyz relQ = quatMul(quatConj(bodyRotPolicy[parentCi]), bodyRotPolicy[childCi]);
-    float rx = 0.f, ry = 0.f, rz = 0.f;
-    quatToEulerXYZ(relQ, rx, ry, rz);
-    outObs.dofPos[dofOffset + 0] = rx;
-    outObs.dofPos[dofOffset + 1] = ry;
-    outObs.dofPos[dofOffset + 2] = rz;
+    const QuatWxyz relQ = quatNorm(quatMul(quatConj(bodyRotPolicy[parentCi]), bodyRotPolicy[childCi]));
+    float rx1 = 0.f, ry1 = 0.f, rz1 = 0.f;
+    quatToEulerXYZ(relQ, rx1, ry1, rz1);
+    const float rx2 = wrapAngleRad(rx1 + Pi);
+    const float ry2 = wrapAngleRad(Pi - ry1);
+    const float rz2 = wrapAngleRad(rz1 + Pi);
+    auto viol = [&](float v, size_t idx) -> float {
+      const float lo = dofLimits[idx].minRad;
+      const float hi = dofLimits[idx].maxRad;
+      if(v < lo) return lo - v;
+      if(v > hi) return v - hi;
+      return 0.f;
+      };
+    const float cost1 = viol(rx1, dofOffset) + viol(ry1, dofOffset + 1) + viol(rz1, dofOffset + 2);
+    const float cost2 = viol(rx2, dofOffset) + viol(ry2, dofOffset + 1) + viol(rz2, dofOffset + 2);
+    const bool useAlt = (cost2 + 1.e-3f < cost1);
+    outObs.dofPos[dofOffset + 0] = useAlt ? rx2 : rx1;
+    outObs.dofPos[dofOffset + 1] = useAlt ? ry2 : ry1;
+    outObs.dofPos[dofOffset + 2] = useAlt ? rz2 : rz1;
 
     const Vec3f relW = quatRotateInv(bodyRotPolicy[parentCi],
                                      vecSub(bodyAngVelPolicy[childCi], bodyAngVelPolicy[parentCi]));
@@ -1087,20 +1121,20 @@ bool JoltActiveDriver::extractObservation(const JPH::Ragdoll& ragdoll,
     outObs.dofVel[dofOffset + 1] = relW.y;
     outObs.dofVel[dofOffset + 2] = relW.z;
     };
+  // Exact 1-DoF hinge twist extraction around +Y (knees, 0..150 deg) and +Z (elbows, -145..+145 deg):
+  // never folds at +-90 deg like asin() in quatToEulerXYZ!
   auto read1DofY = [&](size_t parentCi, size_t childCi, size_t dofIdx) {
-    const QuatWxyz relQ = quatMul(quatConj(bodyRotPolicy[parentCi]), bodyRotPolicy[childCi]);
-    float rx = 0.f, ry = 0.f, rz = 0.f;
-    quatToEulerXYZ(relQ, rx, ry, rz);
-    outObs.dofPos[dofIdx] = ry;
+    QuatWxyz relQ = quatNorm(quatMul(quatConj(bodyRotPolicy[parentCi]), bodyRotPolicy[childCi]));
+    if(relQ.w < 0.f) relQ = {-relQ.w, -relQ.x, -relQ.y, -relQ.z};
+    outObs.dofPos[dofIdx] = wrapAngleRad(2.f * std::atan2(relQ.y, relQ.w));
     const Vec3f relW = quatRotateInv(bodyRotPolicy[parentCi],
                                      vecSub(bodyAngVelPolicy[childCi], bodyAngVelPolicy[parentCi]));
     outObs.dofVel[dofIdx] = relW.y;
     };
   auto read1DofZ = [&](size_t parentCi, size_t childCi, size_t dofIdx) {
-    const QuatWxyz relQ = quatMul(quatConj(bodyRotPolicy[parentCi]), bodyRotPolicy[childCi]);
-    float rx = 0.f, ry = 0.f, rz = 0.f;
-    quatToEulerXYZ(relQ, rx, ry, rz);
-    outObs.dofPos[dofIdx] = rz;
+    QuatWxyz relQ = quatNorm(quatMul(quatConj(bodyRotPolicy[parentCi]), bodyRotPolicy[childCi]));
+    if(relQ.w < 0.f) relQ = {-relQ.w, -relQ.x, -relQ.y, -relQ.z};
+    outObs.dofPos[dofIdx] = wrapAngleRad(2.f * std::atan2(relQ.z, relQ.w));
     const Vec3f relW = quatRotateInv(bodyRotPolicy[parentCi],
                                      vecSub(bodyAngVelPolicy[childCi], bodyAngVelPolicy[parentCi]));
     outObs.dofVel[dofIdx] = relW.z;
@@ -1191,9 +1225,9 @@ JoltActiveDriver::DriveStats JoltActiveDriver::applyMotorTargets(const StepOutpu
     st->SetMaxFrictionTorque(0.f);
     for(auto* motor : {&st->GetSwingMotorSettings(), &st->GetTwistMotorSettings()}) {
       motor->mSpringSettings.mMode      = JPH::ESpringMode::StiffnessAndDamping;
-      motor->mSpringSettings.mStiffness = pd.kp;
-      motor->mSpringSettings.mDamping   = pd.kv;
-      motor->SetTorqueLimit(pd.maxTorqueNm);
+      motor->mSpringSettings.mStiffness = pd.kp * 1.45f;
+      motor->mSpringSettings.mDamping   = pd.kv * 1.08f;
+      motor->SetTorqueLimit(pd.maxTorqueNm * 1.20f);
       }
     st->SetTargetOrientationBS(qBsJolt);
 
@@ -1267,7 +1301,11 @@ RagdollController::RagdollController(std::unique_ptr<SkillRouter> inRouter,
 
 bool RagdollController::requestManeuver(ManeuverKind kind, float obstacleHeightM,
                                         const Vec3f& anchorPosPolicy, float anchorYawRad) {
-  return router && router->requestManeuver(kind, obstacleHeightM, anchorPosPolicy, anchorYawRad);
+  if(!router || !router->requestManeuver(kind, obstacleHeightM, anchorPosPolicy, anchorYawRad))
+    return false;
+  settledUprightSec = 0.f;
+  accumSec          = ControlPeriodSec; // evaluate maneuver policy on the very next physics step
+  return true;
   }
 
 void RagdollController::setSkillEnabled(SkillBit bit, bool enabled) {
@@ -1289,25 +1327,39 @@ bool RagdollController::inManeuver() const {
 
 void JoltActiveDriver::preparePhysicsBodies(JPH::Ragdoll& ragdoll, JPH::PhysicsSystem& system) const {
   auto& bi = system.GetBodyInterfaceNoLock();
-  // Low sliding friction on torso/pelvis/head so shoulder rolls preserve forward momentum over the back;
-  // full 1.0 traction on hands, forearms, shins, and flat shoe-box feet for standing, running, and mantles.
+  // Match Phase 1 humanoid_model.py (contype=2, conaffinity=1, friction=1.0 on all limbs):
+  // disable intra-ragdoll self-collisions so deep parkour tucks (knees to chest, arms across torso)
+  // never jam against own limbs, while every part still collides cleanly with floor & world obstacles.
+  const uint32_t nBodies = uint32_t(ragdoll.GetBodyCount());
+  JPH::Ref<JPH::GroupFilterTable> noSelfFilter = new JPH::GroupFilterTable(nBodies);
+  for(uint32_t a = 0; a < nBodies; ++a)
+    for(uint32_t b = a; b < nBodies; ++b)
+      noSelfFilter->DisableCollision(a, b);
   for(size_t i = 0; i < ragdoll.GetBodyCount(); ++i) {
     const JPH::BodyID bid = ragdoll.GetBodyID(int(i));
     if(bid.IsInvalid())
       continue;
-    bi.SetFriction(bid, 0.20f);
+    bi.SetFriction(bid, 1.0f);
     bi.SetRestitution(bid, 0.f);
     JPH::BodyLockWrite lock(system.GetBodyLockInterfaceNoLock(), bid);
     if(lock.Succeeded() && lock.GetBody().IsDynamic()) {
-      auto* mp = lock.GetBody().GetMotionProperties();
+      auto& body = lock.GetBody();
+      const auto gid = body.GetCollisionGroup().GetGroupID();
+      const uint32_t useGid = (gid != JPH::CollisionGroup::cInvalidGroup) ? gid : 1u;
+      body.SetCollisionGroup(JPH::CollisionGroup(noSelfFilter.GetPtr(), useGid, uint32_t(i)));
+      auto* mp = body.GetMotionProperties();
       mp->SetLinearDamping(0.02f);
       mp->SetAngularDamping(0.05f);
+      // Match MuJoCo humanoid_model.py joint armature (0.02 kg*m^2) on rotational inertia axes:
+      // without armature, light distal limbs (hands I=0.0005, feet I=0.0033) have invI=300..2000,
+      // starving Jolt PGS joint motor torque propagation during jumps, hand-plants, and rolls!
+      const JPH::Vec3 invI = mp->GetInverseInertiaDiagonal();
+      auto addArmature = [](float invAxis) -> float {
+        return (invAxis > 0.f) ? (1.f / (1.f / invAxis + 0.025f)) : 0.f;
+        };
+      mp->SetInverseInertia(JPH::Vec3(addArmature(invI.GetX()), addArmature(invI.GetY()), addArmature(invI.GetZ())),
+                            mp->GetInertiaRotation());
       }
-    }
-  for(size_t eeCi : {size_t(4), size_t(5), size_t(7), size_t(8), size_t(10), size_t(11), size_t(13), size_t(14)}) {
-    const int32_t pi = bindings[eeCi].joltPartIndex;
-    if(pi >= 0 && size_t(pi) < ragdoll.GetBodyCount())
-      bi.SetFriction(ragdoll.GetBodyID(pi), 1.0f);
     }
   // Replace round capsule feet with flat shoe-box soles (9.6 cm wide x 5.5 cm tall x 19.0 cm long)
   // anchored directly under the ankle joint (5.0 cm heel behind ankle, 14.0 cm forefoot ahead, matching
@@ -1430,7 +1482,9 @@ void RagdollController::fixedStep(float deltaSeconds, JPH::Ragdoll& ragdoll, JPH
     return;
   if(!initialized)
     driver.preparePhysicsBodies(ragdoll, system);
-  accumSec += std::max(deltaSeconds, 0.f);
+  const float dt = std::max(deltaSeconds, 0.f);
+  activeSec += dt;
+  accumSec  += dt;
   if(!initialized || accumSec >= ControlPeriodSec - 1.e-4f) {
     BodyObservationInput obs;
     if(driver.extractObservation(ragdoll, system, groundHeightFn, obs)) {
@@ -1439,6 +1493,18 @@ void RagdollController::fixedStep(float deltaSeconds, JPH::Ragdoll& ragdoll, JPH
         initialized = true;
         }
       lastStepOut = router->step(obs, command);
+      const QuatWxyz rq = quatNorm(obs.rootRotWxyz);
+      const float upZ   = 1.f - 2.f * (rq.x * rq.x + rq.y * rq.y);
+      const float relZ  = obs.rootPos.z - obs.groundZ;
+      const float spdXY      = std::hypot(obs.rootLinVel.x, obs.rootLinVel.y);
+      const float angXY      = std::hypot(obs.rootAngVelW.x, obs.rootAngVelW.y);
+      const float desSpd     = std::hypot(command.desiredVelX, command.desiredVelY);
+      const float maxExitSpd = std::max(0.85f, desSpd + 0.85f);
+      uprightNow = (upZ >= 0.88f && relZ >= 0.68f);
+      if(!router->inManeuver() && uprightNow && spdXY <= maxExitSpd && angXY <= 2.2f)
+        settledUprightSec += ControlPeriodSec;
+      else
+        settledUprightSec = 0.f;
       }
     accumSec = std::fmod(accumSec, ControlPeriodSec);
     }

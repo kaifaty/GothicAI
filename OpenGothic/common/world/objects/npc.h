@@ -602,6 +602,7 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void      setParkourSkillEnabled(uint8_t skillBit, bool enabled);
     bool      isParkourSkillEnabled(uint8_t skillBit) const;
     bool      tryTriggerParkourManeuver(bool preferRoll);
+    bool      triggerParkourPushRecovery(const Tempest::Vec3& impulseNs);
     void      stopParkourSkillpacks(bool blend = true);
     struct BodyImpactWindow final {
       uint64_t until = 0;
@@ -1233,6 +1234,8 @@ class Npc final : public AnimationGroundSound, public ParticleTarget, public Cam
     void               releaseRagdoll(bool blend);
     bool               recoverRagdoll(bool force = false);
     bool               createRagdoll(const Tempest::Vec3* overrideVelocityCmS = nullptr);
+    bool               attachParkourSkillpacks(const Tempest::Vec3* overrideVelocityCmS = nullptr);
+    void               exitParkourToLocomotion(bool blend);
     void               updateRagdollQuestAnchor(bool checkedNotSimplified = false);
     void               prepareRagdollImpl();
     void               prepareLivingBodyImpl();

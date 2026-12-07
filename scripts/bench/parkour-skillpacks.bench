@@ -1,7 +1,7 @@
-# Phase 2B live hero Active Ragdoll Skill Packs bench (run with OPENGOTHIC_PARKOUR_SKILLPACKS=1):
-# 1) Open flat Khorinis cobblestones: calm stand -> smooth walk -> run -> calm stop (loco.parkournet)
-# 2) Open flat Khorinis cobblestones: forward parkour roll -> 1-stage upright handoff (acrobatics -> loco)
-# 3) Coragon's tavern table (~79 cm): mantle onto table top -> calm stand (climb -> loco)
+# Phase 2B live hero Hybrid Active Ragdoll Skill Packs bench (OPENGOTHIC_PARKOUR_SKILLPACKS=1):
+# 1) Open sunlit Khorinis cobblestones: 100% native full-skeleton X-SOMA locomotion (stand -> walk -> run -> stop)
+# 2) Coragon's tavern table (~79 cm): native sprint -> Jump physical Table78Mantle -> smooth blend back to native X-SOMA stand
+# 3) Open sunlit Khorinis cobblestones: native sprint -> Dodge physical RollForward -> upright handoff -> smooth blend back to native X-SOMA walk
 # @timeout 240
 seed 73401
 cheat god
@@ -12,61 +12,69 @@ ragdoll on
 living on
 walkmode walk
 
-# Case 1: Flat sunlit Khorinis cobblestones — full body, stride & boots 100% visible (stand -> walk -> stop)
+# Case 1: Calm everyday locomotion (full-skeleton X-SOMA + Motion Matching + FootIK + Lean, zero RL hijack)
 label parkour-loco
 goto NW_CITY_MERCHANT_TRADE_04
 clear 3000
 face wp NW_CITY_MERCHANT_PATH_09
-face rel -10
-wait 600
+face rel 22
+wait 500
 watch player
 cam follow 280 110 120
-wait 500
+wait 400
 rec parkour-loco
-wait 900
+wait 500
 walkmode walk
-hold forward 2200
-wait 2200
-wait 1600
+hold forward 1800
+wait 1800
+walkmode run
+hold forward 1200
+wait 1200
+wait 800
 pos
 stop
 
-# Case 2: Forward parkour roll on flat cobblestones -> 1-stage seamless handoff to calm stand
+# Case 2: Hybrid Table Mantle (native sprint -> Jump -> physical Table78Mantle onto 79 cm tabletop -> blend back to native stand)
+label parkour-table
+release all
+character prop table
+clear 3000
+goto pos 8470 128 1170
+face 90
+wait 500
+walkmode run
+watch player
+cam at 8770 250 1310 8470 210 1360
+wait 400
+rec parkour-table
+hold forward 450
+wait 200
+tap jump
+wait 2800
+pos
+stop
+character cleanup
+
+# Case 3: Hybrid Parkour Roll (native sprint -> Dodge -> physical RollForward -> upright -> blend back to native walk)
 label parkour-roll
 release all
 goto NW_CITY_MERCHANT_TRADE_04
 clear 3000
 face wp NW_CITY_MERCHANT_PATH_09
-wait 600
+face rel 22
+wait 500
 watch player
 cam follow 300 115 120
 wait 400
 walkmode run
 rec parkour-roll
 hold forward 700
-wait 400
+wait 550
 tap dodge
-wait 2800
-pos
-stop
-
-# Case 3: Coragon's tavern table mantle -> calm stand on top
-label parkour-table
-release all
-character prop table
-clear 3000
-goto pos 8470 128 1215
-face 90
-wait 600
-walkmode run
-watch player
-cam at 8770 250 1310 8470 210 1360
-wait 400
-rec parkour-table
-hold forward 550
-wait 250
-tap jump
 wait 2600
+walkmode walk
+hold forward 1100
+wait 1100
+wait 500
 pos
 stop
-character cleanup
