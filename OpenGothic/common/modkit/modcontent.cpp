@@ -408,13 +408,21 @@ SaveModDiff compareSaveMods(const std::vector<SavedModEntry>& savedMods,
   SaveModDiff diff;
   diff.savedMods = savedMods;
 
+  auto isRootGothicGame = [](std::string_view id) noexcept {
+    return id == "base_gothic" || id == "gothic";
+    };
+
   std::unordered_map<std::string_view, const ModManifest*> activeById;
   activeById.reserve(activeMods.size());
-  for(const auto& m : activeMods)
-    activeById.emplace(m.id, &m);
+  for(const auto& m : activeMods) {
+    if(!isRootGothicGame(m.id))
+      activeById.emplace(m.id, &m);
+    }
 
   std::set<std::string_view> savedIds;
   for(const auto& sm : savedMods) {
+    if(isRootGothicGame(sm.id))
+      continue;
     savedIds.insert(sm.id);
     const auto it = activeById.find(sm.id);
     if(it == activeById.end()) {
@@ -434,7 +442,7 @@ SaveModDiff compareSaveMods(const std::vector<SavedModEntry>& savedMods,
     }
 
   for(const auto& am : activeMods) {
-    if(savedIds.count(am.id) == 0)
+    if(!isRootGothicGame(am.id) && savedIds.count(am.id) == 0)
       diff.addedMods.push_back(SavedModEntry{am.id, am.version, am.stateSchema});
     }
   return diff;

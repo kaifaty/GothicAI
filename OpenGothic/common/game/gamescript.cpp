@@ -17,6 +17,7 @@
 #include "game/definitions/gameplaydefinitions.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "game/definitions/spelldefinitions.h"
+#include "game/gamesession.h"
 #include "game/serialize.h"
 #include "game/definitions/scriptvars.h"
 #include "game/herodeed.h"
@@ -489,6 +490,8 @@ void GameScript::initSettings() {
   auto lang = Settings::getI("GAME", "language");
   if(vmLang!=lang) {
     vmLang = lang;
+    if(svm)
+      svm->setContentRegistry(owner.contentRegistry().isFrozen() ? &owner.contentRegistry() : nullptr, activeLocaleCode());
     initDialogs();
     }
   }
@@ -497,6 +500,8 @@ void GameScript::initDialogs() {
   loadDialogOU();
   dialogsInfo.clear();
   readDialogInfos();
+  if(owner.contentRegistry().isFrozen())
+    refreshPatchedDialogs(owner.contentRegistry());
   }
 
 void GameScript::loadDialogOU() {
@@ -786,6 +791,8 @@ size_t GameScript::findSymbolIndex(std::string_view name) {
   if(name.find(':')!=std::string_view::npos) {
     if(const auto modId = owner.contentRegistry().runtimeIdOfItem(name))
       return size_t(*modId);
+    if(const auto npcId = owner.contentRegistry().runtimeIdOfNpc(name))
+      return size_t(*npcId);
     }
   if(const auto id = storySymbolIndex(name))
     return uint32_t(*id);
@@ -843,6 +850,8 @@ std::vector<GameScript::DlgChoice> GameScript::dialogChoices(std::shared_ptr<Npc
   for(int important=includeImp ? 1 : 0;important>=0;--important){
     for(auto& i:hDialog) {
       const daedalus::IInfo& info = *i;
+      if(disabledDialogInfoIds.contains(info.symbol_index()))
+        continue;
       if(info.important!=important)
         continue;
       const auto* bennet = bennetOreDialog(info);
@@ -1285,11 +1294,33 @@ std::string_view GameScript::spellCastAnim(Npc&, Item &it) {
   }
 
 bool GameScript::aiOutput(Npc &npc, std::string_view outputname, bool overlay) {
+  std::string audioCue;
+  if(!patchedOuKeys.empty()) {
+    std::string upper;
+    upper.reserve(outputname.size());
+    for(char c : outputname)
+      upper.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+    if(const auto it = patchedOuKeys.find(upper); it != patchedOuKeys.end()) {
+      if(const auto* entry = owner.contentRegistry().findString(it->second); entry != nullptr && !entry->audio.empty())
+        audioCue = entry->audio;
+      }
+    }
+  std::string wavStorage;
+  std::string_view soundKey;
+  if(!audioCue.empty()) {
+    if(audioCue.find('.') != std::string::npos)
+      soundKey = audioCue;
+    else {
+      wavStorage = audioCue + ".WAV";
+      soundKey = wavStorage;
+      }
+    }
   string_frm name(outputname,".WAV");
+  const std::string_view finalAudio = soundKey.empty() ? std::string_view(name) : soundKey;
   uint64_t   dt = 0;
 
   std::shared_ptr<LipSync::Track> voice;
-  world().addDlgSound(name, npc.mapHeadBone(), WorldSound::talkRange, dt, &voice);
+  world().addDlgSound(finalAudio, npc.mapHeadBone(), WorldSound::talkRange, dt, &voice);
   npc.startSpeech(std::move(voice));
   npc.setAiOutputBarrier(messageTime(outputname),overlay);
 
@@ -1349,6 +1380,19 @@ std::string_view GameScript::messageByName(std::string_view id) const {
   uint32_t         extTime = 0;
   if(auto& fn = Gothic::inst().externalMessageFn; fn && fn(id,ext,extTime))
     return ext;
+
+  if(!patchedOuKeys.empty() || !removedOuKeys.empty()) {
+    std::string upper;
+    upper.reserve(id.size());
+    for(char c : id)
+      upper.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+    if(removedOuKeys.contains(upper))
+      return "";
+    if(const auto it = patchedOuKeys.find(upper); it != patchedOuKeys.end()) {
+      if(const auto* entry = owner.contentRegistry().findString(it->second))
+        return entry->disabled ? std::string_view{} : resolvePatchedStringText(*entry);
+      }
+    }
 
   const auto* blk = OutputUnits::originalBlock(dialogs,dialogNames,id);
   if(blk == nullptr)

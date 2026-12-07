@@ -162,6 +162,7 @@ Resources::~Resources() {
   writeCensus();
   ResourcesInternal::resetModDataDirs();
   inst=nullptr;
+  setExtraContentDirs({});
   }
 
 Tempest::Device& Resources::device() {

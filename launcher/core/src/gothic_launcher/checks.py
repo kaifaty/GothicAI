@@ -125,9 +125,9 @@ def _polish_media(selected: base.Base) -> Check:
     voice = "DIA_LOBART_MOREWORK_05_01.WAV"
     missing = Check("polish", False, "Польская локализация",
                     "Для польских скриптов и субтитров нужны шрифты и озвучка польского издания")
-    fonts = selected.json("fonts/fonts.json")["fonts"]
-    textures = selected.json("textures/textures.json")["textures"]
-    audio = selected.json("audio/audio.json")
+    fonts = selected.json("content/fonts/fonts.json")["fonts"]
+    textures = selected.json("content/textures/textures.json")["textures"]
+    audio = selected.json("content/audio/audio.json")
     sound = audio["sounds"].get(voice, {})
     payload = audio["payloads"].get(POLISH_VOICE, {})
     wav = f"{POLISH_VOICE[:2]}/{POLISH_VOICE}.wav"
@@ -136,13 +136,13 @@ def _polish_media(selected: base.Base) -> Check:
             or sound.get("source_sha256") != POLISH_VOICE or payload.get("file") != wav):
         return missing
     files = {
-        f"fonts/{font}.FNT.json": POLISH_FONT,
-        f"fonts/{font}.FNT.bin": POLISH_GLYPHS,
-        f"textures/{font}.dds": POLISH_ATLAS,
+        f"content/fonts/{font}.FNT.json": POLISH_FONT,
+        f"content/fonts/{font}.FNT.bin": POLISH_GLYPHS,
+        f"content/textures/{font}.dds": POLISH_ATLAS,
     }
     if any(hashlib.sha256(selected.read(path)).hexdigest() != sha for path, sha in files.items()):
         return missing
-    line = selected.read(f"audio/{wav}")
+    line = selected.read(f"content/audio/{wav}")
     if len(line) != payload["size"] or hashlib.sha256(line).hexdigest() != POLISH_VOICE:
         return missing
     return STOCK_LANGUAGES["gothic2-notr-pl"].check

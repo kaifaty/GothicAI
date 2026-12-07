@@ -9,6 +9,7 @@
 #include <Tempest/MemReader>
 #include <Tempest/MemWriter>
 #include <cstdlib>
+#include <filesystem>
 
 #include "utils/string_frm.h"
 #include "worldstatestorage.h"
@@ -125,6 +126,8 @@ GameSession::GameSession(std::string file, std::unique_ptr<GameRules> customRule
     vm->initPerceptions();
     }
   initMods();
+  if(vm)
+    vm->refreshPatchedContent(modRegistry);
   if(LoadProbe::enabled())
     LoadProbe::mark("scripts_vm",LoadProbe::msSince(probeT));
 
@@ -262,9 +265,12 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
     }
 
   initMods();
+  if(vm)
+    vm->refreshPatchedContent(modRegistry);
   {
     modkit::SaveModDiff modDiff;
-    if(hdr.version >= 58 && fin.setEntry("mods/manifest.json")) {
+    hasSavedManifest = (hdr.version >= 58 && fin.setEntry("mods/manifest.json"));
+    if(hasSavedManifest) {
       std::string manifestJson;
       try {
         fin.read(manifestJson);
@@ -275,7 +281,9 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
       std::string savedGameId;
       if(!manifestJson.empty() && modkit::parseSavedGameId(manifestJson, savedGameId)) {
         const auto activeGame = modRuntime.activeGameId();
-        if(!activeGame.empty() && savedGameId != activeGame) {
+        const bool g2Alias = (savedGameId == "gothic" && activeGame == "base_gothic") ||
+                             (savedGameId == "base_gothic" && activeGame == "gothic");
+        if(!activeGame.empty() && savedGameId != activeGame && !g2Alias) {
           Log::e("[modkit] save game_id mismatch: save='", savedGameId, "' active='", activeGame, "'");
           modLoadWarning = "Save belongs to game '" + savedGameId + "'";
           }
@@ -288,16 +296,16 @@ GameSession::GameSession(Serialize &fin, std::unique_ptr<GameRules> customRules)
 
     std::vector<std::string> missingArchetypes;
     std::string modLoadErr;
-    if(!modRuntime.load(fin, savedItemRemap, missingArchetypes, modLoadErr))
+    if(!modRuntime.load(fin, savedItemRemap, savedNpcRemap, missingArchetypes, modLoadErr))
       Log::e("Modkit save load warning: ", modLoadErr);
     for(const auto& missing : missingArchetypes)
-      Log::e("Modkit save references missing item archetype: ", missing);
+      Log::e("Modkit save references missing archetype: ", missing);
     if(modDiff.hasWarning()) {
       const std::string summary = modDiff.shortWarning();
       Log::e("[modkit] save mod mismatch: ", summary);
       modLoadWarning = "Save warning: " + summary;
       } else if(!missingArchetypes.empty()) {
-      modLoadWarning = "Save warning: " + std::to_string(missingArchetypes.size()) + " missing mod item(s)";
+      modLoadWarning = "Save warning: " + std::to_string(missingArchetypes.size()) + " missing mod archetype(s)";
       }
   }
 
@@ -426,9 +434,6 @@ void GameSession::setupSettings() {
   }
 
 void GameSession::initMods() {
-  if(vm)
-    vm->registerStockItems(modRegistry);
-
   const auto cliMods = CommandLine::hasInstance() ? CommandLine::inst().modsDir() : std::string_view{};
   const auto root    = modkit::activeModsRoot(cliMods);
 
@@ -440,13 +445,23 @@ void GameSession::initMods() {
     if(!ok)
       Log::e("Modkit standalone game load failed (", Gothic::inst().standaloneGameDir().string(), "): ", err);
     } else {
-    ok = modRuntime.loadFromDirectory(root, modRegistry, warnings, err);
-    if(!ok)
-      Log::e("Modkit load failed (", root.string(), "): ", err);
+    std::error_code ec;
+    if(std::filesystem::is_regular_file(Resources::baseDir() / "mod.json", ec)) {
+      ok = modRuntime.loadGamePackage(Resources::baseDir(), root, modRegistry, false, warnings, err);
+      if(!ok)
+        Log::e("Modkit game package load failed (", Resources::baseDir().string(), "): ", err);
+      } else {
+      if(vm)
+        vm->registerStockItems(modRegistry);
+      ok = modRuntime.loadFromDirectory(root, modRegistry, warnings, err);
+      if(!ok)
+        Log::e("Modkit load failed (", root.string(), "): ", err);
+      }
     }
   if(auto* mr = dynamic_cast<modkit::ModGameRules*>(activeRules.get())) {
     mr->setContentRegistry(&modRegistry);
     mr->setRemapCallback([this](uint32_t savedId) { return remapSavedItemId(savedId); });
+    mr->setNpcRemapCallback([this](uint32_t savedId) { return remapSavedNpcId(savedId); });
     mr->setCombatFormulaCallback([this](const modkit::CombatFormulaInput& in) {
       if(!modRuntime.hasCombatFormulaHook() || wrld == nullptr)
         return modkit::CombatFormulaResult{};
@@ -480,6 +495,16 @@ void GameSession::initMods() {
 uint32_t GameSession::remapSavedItemId(uint32_t savedId) const {
   if(const auto it = savedItemRemap.find(savedId); it!=savedItemRemap.end())
     return it->second;
+  if(hasSavedManifest && savedId >= modkit::ContentRegistry::ModItemIdBase)
+    return uint32_t(-1);
+  return savedId;
+  }
+
+uint32_t GameSession::remapSavedNpcId(uint32_t savedId) const {
+  if(const auto it = savedNpcRemap.find(savedId); it!=savedNpcRemap.end())
+    return it->second;
+  if(hasSavedManifest && savedId >= modkit::ContentRegistry::ModNpcIdBase)
+    return uint32_t(-1);
   return savedId;
   }
 

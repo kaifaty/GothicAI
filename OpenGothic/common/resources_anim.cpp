@@ -500,7 +500,24 @@ void Resources::indexContentModels() {
   contentModels.clear();
   renderRigs.reset();
   std::filesystem::path rigFile;
+  auto normalizeDir = [](std::filesystem::path path) {
+    path = path.lexically_normal();
+    if(path.filename().empty() && path.has_parent_path())
+      path = path.parent_path();
+    return path;
+    };
+  const auto baseContent = !isStandaloneMode() ? baseContentRoot() : std::filesystem::path();
+  std::error_code baseEc;
+  const auto baseCanon   = baseContent.empty() ? std::filesystem::path()
+                                               : std::filesystem::weakly_canonical(baseContent, baseEc);
+  const auto baseLex     = normalizeDir(baseContent);
   for(const auto& root : contentDirs()) {
+    if(!baseContent.empty()) {
+      std::error_code ec;
+      const auto canon = std::filesystem::weakly_canonical(root, ec);
+      if((!baseCanon.empty() && !ec && canon == baseCanon) || normalizeDir(root) == baseLex)
+        continue;
+      }
     const auto folder = root/"models";
     const auto index = folder/"models.json";
     std::ifstream file(index,std::ios::binary);
@@ -562,10 +579,27 @@ void Resources::indexMeshOverrides() {
 
   const auto dirs = contentDirs();
   uint64_t nextOrder = 0;
+  auto normalizeDir = [](std::filesystem::path path) {
+    path = path.lexically_normal();
+    if(path.filename().empty() && path.has_parent_path())
+      path = path.parent_path();
+    return path;
+    };
+  const auto baseContent = !isStandaloneMode() ? baseContentRoot() : std::filesystem::path();
+  std::error_code baseEc;
+  const auto baseCanon   = baseContent.empty() ? std::filesystem::path()
+                                               : std::filesystem::weakly_canonical(baseContent, baseEc);
+  const auto baseLex     = normalizeDir(baseContent);
 
   // Process each content layer lowest-to-highest so higher-priority mods always win
   // regardless of whether overrides are declared in meshes.json or animations/.
   for(const auto& baseRoot : dirs) {
+    if(!baseContent.empty()) {
+      std::error_code ec;
+      const auto canon = std::filesystem::weakly_canonical(baseRoot, ec);
+      if((!baseCanon.empty() && !ec && canon == baseCanon) || normalizeDir(baseRoot) == baseLex)
+        continue;
+      }
     const auto root = baseRoot / "meshes";
     std::error_code meshEc;
     if(std::ifstream file(root/"meshes.json",std::ios::binary); file) {
@@ -578,6 +612,9 @@ void Resources::indexMeshOverrides() {
       table.Parse<rapidjson::kParseValidateEncodingFlag>(text.data(),text.size());
       if(table.HasParseError() || !table.IsObject()) {
         Log::e("meshes: invalid meshes.json in \"",root.string(),"\"");
+        } else if(table.HasMember("format") && table["format"].IsString() &&
+                  std::string_view(table["format"].GetString(),table["format"].GetStringLength())=="gothic-meshes") {
+        // Converted base-content index (<base>/content/meshes/meshes.json), not a mod override manifest.
         } else {
         size_t count = 0;
         for(const auto& entry:table.GetObject()) {

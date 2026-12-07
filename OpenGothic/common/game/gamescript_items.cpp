@@ -3,6 +3,7 @@
 #include "basestore.h"
 #include "game/definitions/nativebasecatalog.h"
 #include "game/definitions/basescripts.h"
+#include "game/gamesession.h"
 #include "gothic.h"
 #include "loadprobe.h"
 #include "modkit/contentregistry.h"
@@ -40,6 +41,18 @@ void GameScript::setItemRuntimeInt(std::string_view name, int32_t value) {
   }
 
 std::string_view GameScript::itemRuntimeText(std::string_view name) const {
+  if(!patchedUiStringKeys.empty() || !removedUiStringKeys.empty()) {
+    std::string upper;
+    upper.reserve(name.size());
+    for(char c : name)
+      upper.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+    if(removedUiStringKeys.contains(upper))
+      return {};
+    if(const auto it = patchedUiStringKeys.find(upper); it != patchedUiStringKeys.end()) {
+      if(const auto* entry = owner.contentRegistry().findString(it->second))
+        return entry->disabled ? std::string_view{} : resolvePatchedStringText(*entry);
+      }
+    }
   if(const auto* field=std::get_if<ScriptVars::Array<std::string>>(runtimeState.find(name)))
     return field->values.front();
   if(const auto* constant=NativeBaseCatalog::findConstant(*baseNativeCatalog(),name))
@@ -63,11 +76,12 @@ auto GameScript::createItemForQuery(size_t instance) -> std::shared_ptr<ItemReco
   const auto id=uint32_t(instance);
   if(id>=modkit::ContentRegistry::ModItemIdBase) {
     const auto* arch = owner.contentRegistry().findItemByRuntimeId(id);
-    if(arch==nullptr)
-      throw std::runtime_error("missing mod item archetype "+std::to_string(id));
-    static_cast<ItemRecord&>(*item) = arch->record;
-    item->setRecordIdentity(id);
-    return item;
+    if(arch!=nullptr) {
+      static_cast<ItemRecord&>(*item) = arch->record;
+      item->setRecordIdentity(id);
+      return item;
+      }
+    throw std::runtime_error("missing mod item archetype "+std::to_string(id));
     }
   if(id==itemDefinitions.brokenEye) {
     static_cast<ItemRecord&>(*item)=brokenEyePrepared;
@@ -86,10 +100,14 @@ void GameScript::registerStockItems(modkit::ContentRegistry& registry) const {
     return;
   std::string regErr;
   for(const auto& ident : catalog->identities.items) {
-    std::string canonical = "gothic:";
+    std::string canonical = "base_gothic:";
     canonical.reserve(canonical.size() + ident.name.size());
     for(char c : ident.name)
       canonical.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+    if(const auto baseIt = baselineStockItems.find(ident.id); baseIt!=baselineStockItems.end()) {
+      registry.registerStockItem(canonical, ident.id, baseIt->second, regErr);
+      continue;
+      }
     if(ident.id == itemDefinitions.brokenEye) {
       registry.registerStockItem(canonical, ident.id, brokenEyePrepared, regErr);
       continue;

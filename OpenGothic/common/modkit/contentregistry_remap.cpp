@@ -36,7 +36,10 @@ std::string ContentRegistry::serializeManifestJson(const std::vector<ModManifest
   w.Key("registry_map");
   w.StartObject();
   for(const auto& [canonicalId, item] : itemsById) {
-    w.Key(canonicalId.data(), rapidjson::SizeType(canonicalId.size()));
+    const std::string emittedId = (canonicalId.compare(0, 7, "gothic:") == 0)
+                                    ? canonicalAliasId(canonicalId)
+                                    : canonicalId;
+    w.Key(emittedId.data(), rapidjson::SizeType(emittedId.size()));
     w.Uint(item.runtimeId);
     }
   w.EndObject();
@@ -45,7 +48,10 @@ std::string ContentRegistry::serializeManifestJson(const std::vector<ModManifest
     w.Key("npc_registry_map");
     w.StartObject();
     for(const auto& [canonicalId, npc] : npcsById) {
-      w.Key(canonicalId.data(), rapidjson::SizeType(canonicalId.size()));
+      const std::string emittedId = (canonicalId.compare(0, 7, "gothic:") == 0)
+                                      ? canonicalAliasId(canonicalId)
+                                      : canonicalId;
+      w.Key(emittedId.data(), rapidjson::SizeType(emittedId.size()));
       w.Uint(npc.runtimeId);
       }
     w.EndObject();

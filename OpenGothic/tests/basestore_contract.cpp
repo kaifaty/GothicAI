@@ -498,7 +498,7 @@ void offlineResources(const fs::path& source, const fs::path& reference, const f
       {
         Resources resources;
         Resources::loadBase();
-        require(Resources::worldBaseDir("NEWWORLD.ZEN")==reference/"worlds/NEWWORLD",
+        require(Resources::worldBaseDir("NEWWORLD.ZEN")==reference/"content/worlds/NEWWORLD",
                 "offline Resources did not reach the native base after all family checks");
       }
       _exit(0);
@@ -1162,7 +1162,7 @@ int main() {
         {
         Resources resources;
         Resources::loadBase();
-        require(Resources::worldBaseDir("NEWWORLD.ZEN")==base/"worlds/NEWWORLD","engine did not select automatic base");
+        require(Resources::worldBaseDir("NEWWORLD.ZEN")==base/"content/worlds/NEWWORLD","engine did not select automatic base");
         // Bound only the destruction: selection hashes the installation and takes longer.
         alarm(5);
         }

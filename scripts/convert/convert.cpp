@@ -580,16 +580,16 @@ int selfTest() {
   require(rejected,"unsupported font record version must be rejected");
 
   const auto media=dir/"mixed-polish-media";
-  fs::create_directories(media/"fonts");
-  std::ofstream(media/"fonts/fonts.json") << R"({"fonts":{"FONT_OLD_10_WHITE.FNT":"FONT_OLD_10_WHITE.FNT.json"}})";
+  fs::create_directories(media/"content/fonts");
+  std::ofstream(media/"content/fonts/fonts.json") << R"({"fonts":{"FONT_OLD_10_WHITE.FNT":"FONT_OLD_10_WHITE.FNT.json"}})";
   asset::Font foreignFont;
   foreignFont.name="FONT_OLD_10_WHITE.TGA";
   foreignFont.height=18;
   foreignFont.glyphs.resize(256);
-  FontData::writeFont(foreignFont,foreignFont.name,media/"fonts/FONT_OLD_10_WHITE.FNT.json");
+  FontData::writeFont(foreignFont,foreignFont.name,media/"content/fonts/FONT_OLD_10_WHITE.FNT.json");
   std::string reason;
   try { BaseStore::verifyPolishMedia(media); } catch(const std::runtime_error& e) { reason=e.what(); }
-  require(reason.find("incompatible media: fonts/FONT_OLD_10_WHITE.FNT.bin")!=std::string::npos,
+  require(reason.find("incompatible media: content/fonts/FONT_OLD_10_WHITE.FNT.bin")!=std::string::npos,
           "Polish font selection accepted another glyph table under the original name");
   }
 

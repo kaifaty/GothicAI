@@ -156,6 +156,8 @@ ItemUid RealWorldAdapter::giveItem(EntityId entity, std::string_view canonicalIt
   if(!rtId.has_value())
     return ItemUid{};
   const auto* arch = wrld.contentRegistry().findItemByRuntimeId(*rtId);
+  if(arch != nullptr && arch->disabled)
+    return ItemUid{};
 
   if(!props.has_value() || props->empty()) {
     Item* added = npc->addItem(size_t(*rtId), count);
@@ -373,6 +375,9 @@ bool RealWorldAdapter::setLevel(EntityId entity, int32_t newLevel, int32_t lpDel
   }
 
 EntityId RealWorldAdapter::spawnNpc(std::string_view archetypeId, std::optional<Vec3f> pos, std::string_view waypoint) {
+  const auto* npcArch = wrld.contentRegistry().findNpc(archetypeId);
+  if(npcArch != nullptr && npcArch->disabled)
+    return EntityId{};
   const size_t sym = wrld.rules().findSymbolIndex(archetypeId);
   if(sym == size_t(-1))
     return EntityId{};
@@ -385,16 +390,16 @@ EntityId RealWorldAdapter::spawnNpc(std::string_view archetypeId, std::optional<
     return EntityId{};
 
   // Populate declarative equipment & inventory for SDK v2.0 NPC archetypes.
-  if(const auto* arch = wrld.contentRegistry().findNpc(archetypeId)) {
-    for(const auto& itemId : arch->equipment) {
-      if(auto rtId = wrld.contentRegistry().runtimeIdOfItem(itemId)) {
-        if(auto* it = spawned->addItem(*rtId, 1))
+  if(npcArch != nullptr) {
+    for(const auto& itemId : npcArch->equipment) {
+      if(const auto* itemArch = wrld.contentRegistry().findItem(itemId); itemArch != nullptr && !itemArch->disabled) {
+        if(auto* it = spawned->addItem(itemArch->runtimeId, 1))
           spawned->useItem(it->clsId(), Item::NSLOT, true);
         }
       }
-    for(const auto& inv : arch->inventory) {
-      if(auto rtId = wrld.contentRegistry().runtimeIdOfItem(inv.itemId))
-        spawned->addItem(*rtId, inv.count);
+    for(const auto& inv : npcArch->inventory) {
+      if(const auto* itemArch = wrld.contentRegistry().findItem(inv.itemId); itemArch != nullptr && !itemArch->disabled)
+        spawned->addItem(itemArch->runtimeId, inv.count);
       }
     }
   return spawned->entityId();
@@ -409,10 +414,10 @@ bool RealWorldAdapter::despawnNpc(EntityId entity) {
   }
 
 ItemUid RealWorldAdapter::spawnItem(std::string_view canonicalItemId, Vec3f pos, uint32_t count) {
-  const auto rtId = wrld.contentRegistry().runtimeIdOfItem(canonicalItemId);
-  if(!rtId.has_value() || count == 0)
+  const auto* arch = wrld.contentRegistry().findItem(canonicalItemId);
+  if(arch == nullptr || arch->disabled || count == 0)
     return ItemUid{};
-  auto* item = wrld.addItem(size_t(*rtId), Tempest::Vec3{pos.x, pos.y, pos.z});
+  auto* item = wrld.addItem(size_t(arch->runtimeId), Tempest::Vec3{pos.x, pos.y, pos.z});
   if(item == nullptr)
     return ItemUid{};
   if(count > 1)
@@ -618,6 +623,8 @@ ItemUid HeadlessWorldAdapter::giveItem(EntityId entity, std::string_view canonic
   if(!a || count == 0)
     return ItemUid{};
   const auto* arch = registry.findItem(canonicalItemId);
+  if(arch != nullptr && arch->disabled)
+    return ItemUid{};
 
   std::optional<ItemInstanceProps> finalProps = props;
   if(!finalProps.has_value() && arch != nullptr && arch->defaultProps.has_value())
@@ -863,6 +870,9 @@ bool HeadlessWorldAdapter::setLevel(EntityId entity, int32_t newLevel, int32_t l
   }
 
 EntityId HeadlessWorldAdapter::spawnNpc(std::string_view archetypeId, std::optional<Vec3f> pos, std::string_view waypoint) {
+  const auto* arch = registry.findNpc(archetypeId);
+  if(arch != nullptr && arch->disabled)
+    return EntityId{};
   Vec3f p{};
   if(pos.has_value()) {
     p = *pos;
@@ -874,7 +884,7 @@ EntityId HeadlessWorldAdapter::spawnNpc(std::string_view archetypeId, std::optio
   const EntityId id = addActor(std::string(archetypeId), false);
   auto* a = findActor(id);
   a->pose = EntityPose{p.x, p.y, p.z, 0.f};
-  if(const auto* arch = registry.findNpc(archetypeId)) {
+  if(arch != nullptr) {
     a->level = arch->level;
     for(const auto& [k, v] : arch->attrs)
       a->attrs[k] = v;
@@ -905,7 +915,8 @@ bool HeadlessWorldAdapter::despawnNpc(EntityId entity) {
   }
 
 ItemUid HeadlessWorldAdapter::spawnItem(std::string_view canonicalItemId, Vec3f pos, uint32_t count) {
-  if(registry.findItem(canonicalItemId) == nullptr || count == 0)
+  const auto* arch = registry.findItem(canonicalItemId);
+  if(arch == nullptr || arch->disabled || count == 0)
     return ItemUid{};
   const ItemUid uid = ids.allocItem();
   spawnedItems.push_back(GroundItem{uid, std::string(canonicalItemId), pos, count});
@@ -977,7 +988,7 @@ size_t spawnStandaloneWorldMobs(World& world, bool startup) {
   uint32_t nextVobId = 0x72000000u;
   for(const auto& mp : wdef->mobs) {
     const auto* mdef = reg.findMob(mp.mobId);
-    if(mdef == nullptr)
+    if(mdef == nullptr || mdef->disabled)
       continue;
 
     const bool isChest = (mdef->scheme == "CHEST" || !mdef->loot.empty());
@@ -991,6 +1002,8 @@ size_t spawnStandaloneWorldMobs(World& world, bool startup) {
       std::string contents;
       for(const auto& l : mdef->loot) {
         if(l.itemId.empty() || l.count == 0)
+          continue;
+        if(const auto* itArch = reg.findItem(l.itemId); itArch != nullptr && itArch->disabled)
           continue;
         if(!contents.empty())
           contents.push_back(',');

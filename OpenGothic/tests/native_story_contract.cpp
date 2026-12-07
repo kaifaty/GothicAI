@@ -2747,7 +2747,7 @@ QuestLog::Quest takeLobartQuest(World& world) {
   const auto polish=isPolishStock();
   const auto workText=polish ? "Szukam pracy." : "Я ищу работу.";
   require(offer->title==workText,"the work offer must display the original menu text");
-  const auto audio=AudioData::readIndex(Resources::baseDir()/"audio");
+  const auto audio=AudioData::readIndex(Resources::baseContentRoot()/"audio");
   const auto checkLine=[&](std::string_view key, std::string_view text, std::string_view wavHash) {
     const auto* first=hero->aiQueueFront();
     require(first && first->act==AI_Output && first->target==lobart && first->s0==key,

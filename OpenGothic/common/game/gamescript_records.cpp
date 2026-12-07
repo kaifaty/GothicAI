@@ -15,6 +15,7 @@
 #include "game/definitions/nativebasecatalog.h"
 #include "game/gamesession.h"
 #include "game/serialize.h"
+#include "modkit/contentregistry.h"
 #include "resources.h"
 #include "world/objects/item.h"
 #include "world/objects/npc.h"
@@ -87,13 +88,40 @@ auto GameScript::loadNpc(Serialize& fin, Npc* owner, uint32_t& kind) -> std::sha
   npc->user_ptr = owner;
   uint32_t symbol = 0;
   fin.read(symbol);
+  const uint32_t originalSymbol = symbol;
+  const bool savedAsModNpc = (originalSymbol >= modkit::ContentRegistry::ModNpcIdBase);
+  symbol = this->owner.remapSavedNpcId(originalSymbol);
+  const auto source = savedAsModNpc ? Serialize::RecordSource::Mod : Serialize::RecordSource::Gothic;
+
+  if(symbol >= modkit::ContentRegistry::ModNpcIdBase) {
+    if(this->owner.contentRegistry().findNpcByRuntimeId(symbol) != nullptr) {
+      npc->setRecordIdentity(symbol);
+      kind = npc->symbol_index();
+      fin.readNpc(*npc, source);
+      return npc;
+      }
+    if(savedAsModNpc) {
+      npc->setRecordIdentity(symbol);
+      kind = symbol;
+      fin.readNpc(*npc, source);
+      return npc;
+      }
+    }
+
   auto* alias = ownedInstance(symbol);
-  if(alias==nullptr || !npcTemplateId(symbol))
+  if(alias==nullptr || !npcTemplateId(symbol)) {
+    if(savedAsModNpc) {
+      npc->setRecordIdentity(uint32_t(-1));
+      kind = uint32_t(-1);
+      fin.readNpc(*npc, source);
+      return npc;
+      }
     throw BaseStore::Error("Unknown NPC identity in save: "+std::to_string(symbol));
+    }
   npc->setRecordIdentity(symbol);
   *alias = npc;
   kind = npc->symbol_index();
-  fin.readNpc(*npc);
+  fin.readNpc(*npc, source);
   return npc;
   }
 
@@ -373,12 +401,34 @@ auto GameScript::loadItem(Serialize& fin, Item& owner, uint32_t& kind) -> std::s
   item->user_ptr = &owner;
   uint32_t symbol = 0;
   fin.read(symbol);
-  const bool modItem = symbol>=modkit::ContentRegistry::ModItemIdBase;
-  if(modItem)
-    symbol = this->owner.remapSavedItemId(symbol);
+  const uint32_t originalSymbol = symbol;
+  const bool savedAsModItem = (originalSymbol >= modkit::ContentRegistry::ModItemIdBase);
+  symbol = this->owner.remapSavedItemId(originalSymbol);
+  const auto source = savedAsModItem ? Serialize::RecordSource::Mod : Serialize::RecordSource::Gothic;
+
+  const auto& reg = this->owner.contentRegistry();
+  const auto* modArch = (symbol >= modkit::ContentRegistry::ModItemIdBase)
+                          ? reg.findItemByRuntimeId(symbol)
+                          : nullptr;
+  const bool removedOrDisabled =
+      disabledItemRuntimeIds.contains(symbol) ||
+      (symbol >= modkit::ContentRegistry::ModItemIdBase && (modArch == nullptr || modArch->disabled));
+  const bool canBind = !removedOrDisabled &&
+                       ((symbol >= modkit::ContentRegistry::ModItemIdBase)
+                          ? true
+                          : (ownedInstance(symbol) != nullptr &&
+                             (itemDefinitions.items.contains(symbol) || itemDefinitions.brokenEye == symbol)));
+  if(!canBind) {
+    ItemRecord scratch;
+    fin.readItem(scratch, source);
+    item->setRecordIdentity(uint32_t(-1));
+    kind = uint32_t(-1);
+    return item;
+    }
+
   bindPreparedItem(item,symbol);
   kind = item->symbol_index();
-  fin.readItem(*item,modItem ? Serialize::RecordSource::Mod : Serialize::RecordSource::Gothic);
+  fin.readItem(*item, source);
   return item;
   }
 

@@ -1,0 +1,571 @@
+#include "gamescript.h"
+
+#include "gamescript_programs.h"
+
+#include <algorithm>
+#include <cctype>
+#include <iterator>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+#include "game/definitions/basescripts.h"
+#include "game/definitions/nativebasecatalog.h"
+#include "game/gamesession.h"
+#include "modkit/contentregistry.h"
+#include "outputunits.h"
+#include "world/objects/item.h"
+
+namespace {
+
+bool parseItemDamageIndex(std::string_view raw, uint32_t& outIdx) noexcept {
+  auto eqIgnoreCase = [](std::string_view a, std::string_view b) {
+    if(a.size() != b.size())
+      return false;
+    for(size_t i = 0; i < a.size(); ++i) {
+      if(std::tolower(static_cast<unsigned char>(a[i])) != static_cast<unsigned char>(b[i]))
+        return false;
+      }
+    return true;
+    };
+  if(eqIgnoreCase(raw, "barrier") || raw == "0") { outIdx = DamageType::BARRIER; return true; }
+  if(eqIgnoreCase(raw, "blunt")   || raw == "1") { outIdx = DamageType::BLUNT;   return true; }
+  if(eqIgnoreCase(raw, "edge")    || raw == "2") { outIdx = DamageType::EDGE;    return true; }
+  if(eqIgnoreCase(raw, "fire")    || raw == "3") { outIdx = DamageType::FIRE;    return true; }
+  if(eqIgnoreCase(raw, "fly")     || raw == "4") { outIdx = DamageType::FLY;     return true; }
+  if(eqIgnoreCase(raw, "magic")   || raw == "5") { outIdx = DamageType::MAGIC;   return true; }
+  if(eqIgnoreCase(raw, "point")   || raw == "6") { outIdx = DamageType::POINT;   return true; }
+  if(eqIgnoreCase(raw, "fall")    || raw == "7") { outIdx = DamageType::FALL;    return true; }
+  return false;
+  }
+
+bool parseBracketIndex(std::string_view field, std::string_view prefix, size_t limit, size_t& outIdx) noexcept {
+  if(!field.starts_with(prefix))
+    return false;
+  std::string_view rest = field.substr(prefix.size());
+  if(rest.size() < 3 || rest.front() != '[' || rest.back() != ']')
+    return false;
+  rest = rest.substr(1, rest.size() - 2);
+  if(rest.empty())
+    return false;
+  size_t val = 0;
+  for(char c : rest) {
+    if(c < '0' || c > '9')
+      return false;
+    val = val * 10u + size_t(c - '0');
+    if(val >= limit)
+      return false;
+    }
+  outIdx = val;
+  return true;
+  }
+
+bool parseSubKeyOrBracket(std::string_view field, std::string_view prefix, std::string_view& outSub) noexcept {
+  if(!field.starts_with(prefix))
+    return false;
+  std::string_view rest = field.substr(prefix.size());
+  if(rest.starts_with(".")) {
+    outSub = rest.substr(1);
+    return !outSub.empty();
+    }
+  if(rest.size() >= 3 && rest.front() == '[' && rest.back() == ']') {
+    outSub = rest.substr(1, rest.size() - 2);
+    return !outSub.empty();
+    }
+  return false;
+  }
+
+void recomputePatchedItemDamage(ItemRecord& rec) noexcept {
+  int32_t total = 0;
+  int32_t mask  = 0;
+  for(uint32_t i = 0; i < DamageType::NUM; ++i) {
+    if(rec.damage[i] > 0) {
+      total += rec.damage[i];
+      mask  |= int32_t(1u << i);
+      }
+    }
+  rec.damage_total = total;
+  rec.damage_type  = mask;
+  }
+
+void overlayPatchedItemField(ItemRecord& dst, const ItemRecord& src, std::string_view field, std::string_view op) {
+  if(field == "base_value" || field == "value") { dst.value = src.value; return; }
+  if(field == "name")           { dst.name = src.name; return; }
+  if(field == "name_id")        { dst.name_id = src.name_id; return; }
+  if(field == "description")    { dst.description = src.description; return; }
+  if(field == "visual")         { dst.visual = src.visual; return; }
+  if(field == "visual_change")  { dst.visual_change = src.visual_change; return; }
+  if(field == "effect")         { dst.effect = src.effect; return; }
+  if(field == "scheme_name")    { dst.scheme_name = src.scheme_name; return; }
+  if(field == "weight")         { dst.weight = src.weight; return; }
+  if(field == "hp")             { dst.hp = src.hp; return; }
+  if(field == "hp_max")         { dst.hp_max = src.hp_max; return; }
+  if(field == "main_flag")      { dst.main_flag = src.main_flag; return; }
+  if(field == "flags")          { dst.flags = src.flags; return; }
+  if(field == "category")       { dst.main_flag = src.main_flag; dst.flags = src.flags; return; }
+  if(field == "range")          { dst.range = src.range; return; }
+  if(field == "wear")           { dst.wear = src.wear; return; }
+  if(field == "material")       { dst.material = src.material; return; }
+  if(field == "nutrition")      { dst.nutrition = src.nutrition; return; }
+  if(field == "munition")       { dst.munition = src.munition; return; }
+  if(field == "spell")          { dst.spell = src.spell; return; }
+  if(field == "mag_circle")     { dst.mag_circle = src.mag_circle; return; }
+  if(field == "owner_guild")    { dst.owner_guild = src.owner_guild; return; }
+  if(field == "disguise_guild") { dst.disguise_guild = src.disguise_guild; return; }
+  if(field == "visual_skin")    { dst.visual_skin = src.visual_skin; return; }
+  if(field == "inv_zbias")      { dst.inv_zbias = src.inv_zbias; return; }
+  if(field == "inv_rot_x")      { dst.inv_rot_x = src.inv_rot_x; return; }
+  if(field == "inv_rot_y")      { dst.inv_rot_y = src.inv_rot_y; return; }
+  if(field == "inv_rot_z")      { dst.inv_rot_z = src.inv_rot_z; return; }
+  if(field == "inv_animate")    { dst.inv_animate = src.inv_animate; return; }
+  if(field == "damage_total")   { dst.damage_total = src.damage_total; return; }
+  if(field == "damage_type")    { dst.damage_type = src.damage_type; return; }
+
+  if(field == "damage") {
+    for(uint32_t i = 0; i < DamageType::NUM; ++i) {
+      if(op == "set" || src.damage[i] != 0)
+        dst.damage[i] = src.damage[i];
+      }
+    recomputePatchedItemDamage(dst);
+    return;
+    }
+
+  if(field == "protection") {
+    for(uint32_t i = 0; i < DamageType::NUM; ++i) {
+      if(op == "set" || src.protection[i] != 0)
+        dst.protection[i] = src.protection[i];
+      }
+    return;
+    }
+
+  std::string_view sub;
+  if(parseSubKeyOrBracket(field, "damage", sub)) {
+    uint32_t dIdx = 0;
+    if(parseItemDamageIndex(sub, dIdx)) {
+      dst.damage[dIdx] = src.damage[dIdx];
+      recomputePatchedItemDamage(dst);
+      }
+    return;
+    }
+
+  if(parseSubKeyOrBracket(field, "protection", sub)) {
+    uint32_t dIdx = 0;
+    if(parseItemDamageIndex(sub, dIdx))
+      dst.protection[dIdx] = src.protection[dIdx];
+    return;
+    }
+
+  size_t idx = 0;
+  if(parseBracketIndex(field, "text", ItemRecord::text_count, idx)) {
+    dst.text[idx] = src.text[idx];
+    return;
+    }
+  if(parseBracketIndex(field, "count", ItemRecord::text_count, idx)) {
+    dst.count[idx] = src.count[idx];
+    return;
+    }
+  if(parseBracketIndex(field, "cond_atr", ItemRecord::condition_count, idx)) {
+    dst.cond_atr[idx] = src.cond_atr[idx];
+    return;
+    }
+  if(parseBracketIndex(field, "cond_value", ItemRecord::condition_count, idx)) {
+    dst.cond_value[idx] = src.cond_value[idx];
+    return;
+    }
+  if(parseBracketIndex(field, "change_atr", ItemRecord::condition_count, idx)) {
+    dst.change_atr[idx] = src.change_atr[idx];
+    return;
+    }
+  if(parseBracketIndex(field, "change_value", ItemRecord::condition_count, idx)) {
+    dst.change_value[idx] = src.change_value[idx];
+    return;
+    }
+  }
+
+} // namespace
+
+std::string_view GameScript::activeLocaleCode() const noexcept {
+  const auto* catalog = baseNativeCatalog();
+  if(catalog != nullptr && catalog->profile == &NativeBaseCatalog::polish)
+    return "pl";
+  return "ru";
+  }
+
+std::string_view GameScript::resolvePatchedStringText(const modkit::StringEntryDef& entry) const noexcept {
+  if(entry.disabled)
+    return {};
+  const std::string_view locale = activeLocaleCode();
+  if(!locale.empty()) {
+    if(auto it = entry.text.find(std::string(locale)); it != entry.text.end() && !it->second.empty())
+      return it->second;
+    }
+  if(auto it = entry.text.find("default"); it != entry.text.end() && !it->second.empty())
+    return it->second;
+  if(auto it = entry.text.find("en"); it != entry.text.end() && !it->second.empty())
+    return it->second;
+  if(!entry.text.empty())
+    return entry.text.begin()->second;
+  return {};
+  }
+
+bool GameScript::hasPatchedOutputUnit(std::string_view key) const {
+  if(patchedOuKeys.empty() && removedOuKeys.empty())
+    return false;
+  std::string upper;
+  upper.reserve(key.size());
+  for(char c : key)
+    upper.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+  return patchedOuKeys.contains(upper) || removedOuKeys.contains(upper);
+  }
+
+bool GameScript::hasPatchedTradeFunction(std::string_view upperFn) const {
+  if(patchedTradeFns.empty())
+    return false;
+  std::string upper;
+  upper.reserve(upperFn.size());
+  for(char c : upperFn)
+    upper.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+  return patchedTradeFns.contains(upper);
+  }
+
+void GameScript::refreshPatchedDialogs(const modkit::ContentRegistry& registry) {
+  disabledDialogInfoIds.clear();
+  patchedOuKeys.clear();
+  removedOuKeys.clear();
+  patchedUiStringKeys.clear();
+  removedUiStringKeys.clear();
+
+  std::unordered_set<std::string> patchedDialogIds;
+  std::unordered_set<std::string> removedDialogIds;
+  std::unordered_set<std::string> patchedStringIds;
+  std::unordered_set<std::string> removedStringIds;
+  for(const auto& rec : registry.patchHistory()) {
+    if(rec.domain == "dialogs") {
+      if(rec.op == "remove")
+        removedDialogIds.insert(rec.targetId);
+      else
+        patchedDialogIds.insert(rec.targetId);
+      } else if(rec.domain == "strings") {
+      if(rec.op == "remove")
+        removedStringIds.insert(rec.targetId);
+      else
+        patchedStringIds.insert(rec.targetId);
+      }
+    }
+
+  const auto* catalog = baseNativeCatalog();
+  auto toUpperSuffix = [](std::string_view canonicalId) {
+    const size_t colon = canonicalId.find(':');
+    const std::string_view suffix = (colon != std::string_view::npos) ? canonicalId.substr(colon + 1) : canonicalId;
+    std::string out;
+    out.reserve(suffix.size());
+    for(char c : suffix)
+      out.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+    return out;
+    };
+
+  if(catalog != nullptr) {
+    for(const auto& id : removedDialogIds) {
+      if(const auto* ident = NativeBaseCatalog::findIdentity(catalog->identities.dialogs, toUpperSuffix(id)))
+        disabledDialogInfoIds.insert(ident->id);
+      }
+    for(const auto& id : patchedDialogIds) {
+      const auto* dlg = registry.findDialog(id);
+      if(dlg == nullptr)
+        continue;
+      const auto* ident = NativeBaseCatalog::findIdentity(catalog->identities.dialogs, toUpperSuffix(id));
+      if(ident == nullptr)
+        continue;
+      if(dlg->disabled) {
+        disabledDialogInfoIds.insert(ident->id);
+        continue;
+        }
+      if(auto* info = findInfo(ident->id)) {
+        info->description = dlg->title;
+        info->nr          = dlg->nr;
+        info->important   = dlg->important ? 1 : 0;
+        info->permanent   = dlg->permanent ? 1 : 0;
+        }
+      }
+    }
+
+  for(const auto& id : removedStringIds) {
+    const std::string upper = toUpperSuffix(id);
+    removedOuKeys.insert(upper);
+    removedUiStringKeys.insert(upper);
+    }
+
+  for(const auto& [id, entry] : registry.strings()) {
+    const bool modAdded = (entry.ownerMod != "base_gothic" && entry.ownerMod != "gothic");
+    const bool patched  = patchedStringIds.contains(id);
+    if(!patched && !modAdded)
+      continue;
+    const std::string upper = toUpperSuffix(id);
+    if(entry.category == "ui" || entry.category == "general")
+      patchedUiStringKeys[upper] = id;
+    if(entry.category == "ou" || entry.category == "general" ||
+       OutputUnits::originalBlock(dialogs, dialogNames, upper) != nullptr) {
+      patchedOuKeys[upper] = id;
+      if(!entry.disabled) {
+        if(const auto* blk = OutputUnits::originalBlock(dialogs, dialogNames, upper)) {
+          if(auto msg = OutputUnits::message(*blk))
+            msg->text = std::string(resolvePatchedStringText(entry));
+          }
+        }
+      }
+    }
+
+  if(!patchedUiStringKeys.empty() || !removedUiStringKeys.empty()) {
+    inventoryTransferText = {
+      findItemInstance("ITMI_GOLD").value(),
+      itemRuntimeText("PRINT_GOLDGEGEBEN"),itemRuntimeText("PRINT_GOLDERHALTEN"),
+      itemRuntimeText("PRINT_ADDON_GEGEBEN"),itemRuntimeText("PRINT_ADDON_ERHALTEN"),
+      itemRuntimeText("PRINT_ITEMSGEGEBEN"),itemRuntimeText("PRINT_ITEMSERHALTEN"),
+      itemRuntimeInt("YPOS_GOLDGIVEN"),itemRuntimeInt("YPOS_GOLDTAKEN"),
+      itemRuntimeInt("YPOS_ITEMGIVEN"),itemRuntimeInt("YPOS_ITEMTAKEN")
+      };
+    inventoryTransferFont = itemRuntimeText("FONT_SCREENSMALL");
+    if(bennetOre != nullptr) {
+      bennetOre->notices = inventoryTransferText;
+      bennetOre->font    = inventoryTransferFont;
+      }
+    }
+  }
+
+void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) {
+  for(const auto& [runtimeId, baseRec] : baselineStockItems) {
+    if(runtimeId == itemDefinitions.brokenEye)
+      brokenEyePrepared = baseRec;
+    else if(auto it = itemDefinitions.items.find(runtimeId); it != itemDefinitions.items.end())
+      it->second = baseRec;
+    if(runtimeId == goldInstance)
+      goldTxt = baseRec.name;
+    if(bennetOre != nullptr && runtimeId == 6928) {
+      auto ore = std::make_shared<ItemInstance>();
+      static_cast<ItemRecord&>(*ore) = baseRec;
+      ore->setRecordIdentity(6928);
+      bennetOre->ore = std::move(ore);
+      }
+    }
+
+  patchedItemRuntimeIds.clear();
+  disabledItemRuntimeIds.clear();
+  patchedTradeFns.clear();
+  hasModAddedTrades = false;
+  suppressedStockTrophies.clear();
+  patchedTrophyIds.clear();
+  hasModAddedTrophies = false;
+  patchedPlacementIds.clear();
+  removedPlacementIds.clear();
+  hasModAddedPlacements = false;
+
+  if(svm)
+    svm->setContentRegistry(&registry, activeLocaleCode());
+
+  struct PatchedFieldOp {
+    std::string_view field;
+    std::string_view op;
+    };
+  std::unordered_map<std::string, std::vector<PatchedFieldOp>> patchedItemFields;
+  std::unordered_set<std::string> patchedItemIds;
+  std::unordered_set<std::string> removedItemIds;
+  std::unordered_set<std::string> patchedTradeIds;
+  std::unordered_set<std::string> removedTradeIds;
+  std::unordered_set<std::string> patchedTrophyIdSet;
+  std::unordered_set<std::string> removedTrophyIdSet;
+  bool rulesPatched = false;
+
+  for(const auto& rec : registry.patchHistory()) {
+    if(rec.domain == "items") {
+      if(rec.op == "remove") {
+        removedItemIds.insert(rec.targetId);
+        } else {
+        patchedItemIds.insert(rec.targetId);
+        if(rec.op != "disable")
+          patchedItemFields[rec.targetId].push_back(PatchedFieldOp{rec.field, rec.op});
+        }
+      } else if(rec.domain == "trades") {
+      if(rec.op == "remove")
+        removedTradeIds.insert(rec.targetId);
+      else
+        patchedTradeIds.insert(rec.targetId);
+      } else if(rec.domain == "trophies") {
+      if(rec.op == "remove")
+        removedTrophyIdSet.insert(rec.targetId);
+      else
+        patchedTrophyIdSet.insert(rec.targetId);
+      } else if(rec.domain == "placements") {
+      if(rec.op == "remove")
+        removedPlacementIds.insert(rec.targetId);
+      else
+        patchedPlacementIds.insert(rec.targetId);
+      } else if(rec.domain == "rules") {
+      rulesPatched = true;
+      }
+    }
+
+  auto toUpperSuffix = [](std::string_view canonicalId) {
+    const size_t colon = canonicalId.find(':');
+    const std::string_view suffix = (colon != std::string_view::npos) ? canonicalId.substr(colon + 1) : canonicalId;
+    std::string out;
+    out.reserve(suffix.size());
+    for(char c : suffix)
+      out.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+    return out;
+    };
+
+  if(const auto* catalog = baseNativeCatalog()) {
+    for(const auto& id : removedItemIds) {
+      if(const auto* ident = NativeBaseCatalog::findIdentity(catalog->identities.items, toUpperSuffix(id)))
+        disabledItemRuntimeIds.insert(ident->id);
+      }
+    }
+
+  for(const auto& id : patchedItemIds) {
+    const auto* arch = registry.findItem(id);
+    if(arch == nullptr)
+      continue;
+    if(arch->disabled) {
+      disabledItemRuntimeIds.insert(arch->runtimeId);
+      continue;
+      }
+    if(arch->runtimeId < modkit::ContentRegistry::ModItemIdBase) {
+      const bool isBrokenEye = (arch->runtimeId == itemDefinitions.brokenEye);
+      auto defIt = isBrokenEye ? itemDefinitions.items.end() : itemDefinitions.items.find(arch->runtimeId);
+      if(!isBrokenEye && defIt == itemDefinitions.items.end())
+        continue;
+      if(!baselineStockItems.contains(arch->runtimeId))
+        baselineStockItems.emplace(arch->runtimeId, isBrokenEye ? brokenEyePrepared : defIt->second);
+      ItemRecord& dst = isBrokenEye ? brokenEyePrepared : defIt->second;
+      if(auto fIt = patchedItemFields.find(id); fIt != patchedItemFields.end()) {
+        for(const auto& fo : fIt->second)
+          overlayPatchedItemField(dst, arch->record, fo.field, fo.op);
+        }
+      patchedItemRuntimeIds.insert(arch->runtimeId);
+      if(arch->runtimeId == goldInstance)
+        goldTxt = dst.name;
+      if(bennetOre != nullptr && arch->runtimeId == 6928) {
+        auto ore = std::make_shared<ItemInstance>();
+        static_cast<ItemRecord&>(*ore) = dst;
+        ore->setRecordIdentity(6928);
+        bennetOre->ore = std::move(ore);
+        }
+      }
+    }
+
+  if(rulesPatched)
+    tradeValMult = registry.rules().tradeMultiplier;
+
+  refreshPatchedDialogs(registry);
+
+  for(const auto& [id, trade] : registry.trades()) {
+    const bool modAdded = (trade.ownerMod != "base_gothic" && trade.ownerMod != "gothic");
+    if(modAdded)
+      hasModAddedTrades = true;
+    if(!patchedTradeIds.contains(id) && !modAdded)
+      continue;
+    std::string upperFn;
+    if(!trade.functionName.empty()) {
+      upperFn.reserve(trade.functionName.size());
+      for(char c : trade.functionName)
+        upperFn.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+      } else {
+      upperFn = toUpperSuffix(id);
+      }
+    if(!upperFn.empty())
+      patchedTradeFns[upperFn] = id;
+    }
+  for(const auto& id : removedTradeIds) {
+    const std::string upperFn = toUpperSuffix(id);
+    if(!upperFn.empty())
+      patchedTradeFns[upperFn] = std::string{};
+    }
+  for(const auto& [upperFn, tradeId] : patchedTradeFns) {
+    (void)tradeId;
+    using Actor = std::shared_ptr<daedalus::INpc>;
+    nativeExternals.insert_or_assign(upperFn, storygraph::makeNativeInternal(std::function<void(Actor)>{
+      [this, upperFn](const Actor& actor) {
+        applyPatchedTradesForTrader(actor, upperFn);
+        }
+      }));
+    }
+
+  auto suppressStockTrophyById = [&](std::string_view canonicalId) {
+    if(!nativeDeathTrophies)
+      return;
+    const size_t colon = canonicalId.find(':');
+    const std::string_view local = (colon != std::string_view::npos) ? canonicalId.substr(colon + 1) : canonicalId;
+    if(!local.starts_with("trophy_"))
+      return;
+    const std::string_view rest = local.substr(7);
+    auto parseUInt = [](std::string_view s, size_t& out) -> bool {
+      if(s.empty())
+        return false;
+      size_t val = 0;
+      for(char c : s) {
+        if(c < '0' || c > '9')
+          return false;
+        val = val * 10 + size_t(c - '0');
+        }
+      out = val;
+      return true;
+      };
+    if(rest.starts_with("taught_")) {
+      const std::string_view tail = rest.substr(7);
+      const size_t sep = tail.find('_');
+      size_t talIdx = 0, rowIdx = 0;
+      if(sep != std::string_view::npos && parseUInt(tail.substr(0, sep), talIdx) && parseUInt(tail.substr(sep + 1), rowIdx)) {
+        for(const auto& talent : nativeDeathTrophies->taught) {
+          if(talent.index == talIdx && rowIdx < talent.trophies.size())
+            suppressedStockTrophies.insert(&talent.trophies[rowIdx]);
+          }
+        }
+      } else if(rest.starts_with("unconditional_")) {
+      size_t rowIdx = 0;
+      if(parseUInt(rest.substr(14), rowIdx) && rowIdx < nativeDeathTrophies->unconditional.size())
+        suppressedStockTrophies.insert(&nativeDeathTrophies->unconditional[rowIdx]);
+      } else if(rest.starts_with("rand_")) {
+      const std::string_view tail = rest.substr(5);
+      const size_t sep1 = tail.find('_');
+      const size_t sep2 = (sep1 != std::string_view::npos) ? tail.find('_', sep1 + 1) : std::string_view::npos;
+      size_t dIdx = 0, cIdx = 0, rIdx = 0;
+      if(sep1 != std::string_view::npos && sep2 != std::string_view::npos &&
+         parseUInt(tail.substr(0, sep1), dIdx) &&
+         parseUInt(tail.substr(sep1 + 1, sep2 - sep1 - 1), cIdx) &&
+         parseUInt(tail.substr(sep2 + 1), rIdx)) {
+        if(dIdx < nativeDeathTrophies->randomized.size() &&
+           cIdx < nativeDeathTrophies->randomized[dIdx].choices.size() &&
+           rIdx < nativeDeathTrophies->randomized[dIdx].choices[cIdx].size()) {
+          suppressedStockTrophies.insert(&nativeDeathTrophies->randomized[dIdx].choices[cIdx][rIdx]);
+          }
+        }
+      }
+    };
+
+  for(const auto& id : patchedTrophyIdSet) {
+    patchedTrophyIds.push_back(id);
+    suppressStockTrophyById(id);
+    }
+  for(const auto& id : removedTrophyIdSet)
+    suppressStockTrophyById(id);
+
+  for(const auto& [id, trophy] : registry.trophies()) {
+    (void)id;
+    if(trophy.ownerMod != "base_gothic" && trophy.ownerMod != "gothic") {
+      hasModAddedTrophies = true;
+      break;
+      }
+    }
+
+  for(const auto& [id, placement] : registry.placements()) {
+    (void)id;
+    if(placement.ownerMod != "base_gothic" && placement.ownerMod != "gothic") {
+      hasModAddedPlacements = true;
+      break;
+      }
+    }
+  }

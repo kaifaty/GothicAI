@@ -12,6 +12,7 @@
 #include <random>
 #include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <variant>
 
 #include <Tempest/Matrix4x4>
@@ -40,7 +41,7 @@
 #include "storygraph/nativeexec.h"
 
 namespace storygraph { struct Program; struct Value; }
-namespace modkit { class ContentRegistry; struct QuestRuntimeState; }
+namespace modkit { class ContentRegistry; struct QuestRuntimeState; struct StringEntryDef; struct TradeDef; }
 
 class GameSession;
 class GameStoryExternals;
@@ -125,6 +126,10 @@ class GameScript final : public GameRules {
     void         resetVarPointers();
 
     void         initDialogs();
+    void         refreshPatchedContent(const modkit::ContentRegistry& registry);
+    void         refreshPatchedDialogs(const modkit::ContentRegistry& registry);
+    bool         hasPatchedOutputUnit(std::string_view key) const;
+    bool         hasPatchedTradeFunction(std::string_view upperFn) const;
     void         saveQuests(Serialize& fout);
     void         loadQuests(Serialize& fin);
     void         saveBennetProgress(Serialize& fout) const;
@@ -914,8 +919,35 @@ class GameScript final : public GameRules {
 
     void onWldInstanceRemoved(const daedalus::DaedalusInstance* obj);
     void makeCurrent(Item* w);
+    std::string_view activeLocaleCode() const noexcept;
+    std::string_view resolvePatchedStringText(const modkit::StringEntryDef& entry) const noexcept;
+    bool applyPatchedTradesForTrader(const std::shared_ptr<daedalus::INpc>& actor, std::string_view functionName);
+    bool applyPatchedTrade(const std::shared_ptr<daedalus::INpc>& actor, const modkit::TradeDef& tradeDef);
+    bool applyModAddedTrades(const std::shared_ptr<daedalus::INpc>& actor);
+    void spawnModAddedPlacements(std::string_view startupKey);
+    bool shouldSpawnStockPlacement(std::string_view canonicalPlacementId,
+                                   const NativeWorldPlacement::Spawn& fallbackRow,
+                                   NativeWorldPlacement::Spawn& outRow,
+                                   std::optional<Tempest::Vec3>& outPos,
+                                   float& outYaw);
 
     GameSession&                                                owner;
+    std::unordered_set<uint32_t>                                patchedItemRuntimeIds;
+    std::unordered_map<uint32_t, ItemRecord>                    baselineStockItems;
+    std::unordered_set<uint32_t>                                disabledItemRuntimeIds;
+    std::unordered_set<uint32_t>                                disabledDialogInfoIds;
+    std::unordered_map<std::string, std::string>                patchedOuKeys;
+    std::unordered_set<std::string>                             removedOuKeys;
+    std::unordered_map<std::string, std::string>                patchedUiStringKeys;
+    std::unordered_set<std::string>                             removedUiStringKeys;
+    std::unordered_map<std::string, std::string>                patchedTradeFns;
+    bool                                                        hasModAddedTrades = false;
+    std::unordered_set<const DeathTrophyDefinitions::Trophy*>   suppressedStockTrophies;
+    std::vector<std::string>                                    patchedTrophyIds;
+    bool                                                        hasModAddedTrophies = false;
+    std::unordered_set<std::string>                             patchedPlacementIds;
+    std::unordered_set<std::string>                             removedPlacementIds;
+    bool                                                        hasModAddedPlacements = false;
     ItemDefinitionRuntime::Definitions                          itemDefinitions;
     RoutineDefinitionRuntime::Definitions                       routineDefinitions;
     NpcDefinitionRuntime::Definitions                           npcDefinitions;

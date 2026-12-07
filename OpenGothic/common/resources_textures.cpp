@@ -128,8 +128,20 @@ void Resources::indexHdTextures() {
     };
   if(const char* dir = std::getenv("OPENGOTHIC_TEXTURES"); dir!=nullptr && dir[0]!='\0')
     scanDir(dir, false);
-  for(const auto& extra : extraContentDirs())
+  const auto baseContent = !isStandaloneMode() ? baseContentRoot() : std::filesystem::path();
+  std::error_code baseEc;
+  const auto baseCanon = baseContent.empty() ? std::filesystem::path()
+                                             : std::filesystem::weakly_canonical(baseContent, baseEc);
+  const auto baseLex   = baseContent.lexically_normal();
+  for(const auto& extra : extraContentDirs()) {
+    if(!baseContent.empty()) {
+      std::error_code ec;
+      const auto canon = std::filesystem::weakly_canonical(extra, ec);
+      if((!baseCanon.empty() && !ec && canon == baseCanon) || extra.lexically_normal() == baseLex)
+        continue;
+      }
     scanDir(extra/"textures", true);
+    }
   }
 
 void Resources::indexMaterialMaps() {

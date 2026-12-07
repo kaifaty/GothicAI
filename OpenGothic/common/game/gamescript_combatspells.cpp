@@ -593,12 +593,17 @@ void GameScript::showRemainingCanyonRazors() {
   }
 
 void GameScript::settleNpcInventory(Npc& npc,bool death) {
+  const int32_t prevInvChapter = npc.handle().aivar[49];
   const auto run = [&](std::string_view name) {
     const auto result = callStoryFunction(name,&npc,findNpc(nativeNpc("OTHER")),{&npc});
     if(!result.ok)
       throw std::runtime_error(std::string(name)+": "+result.error);
     };
   run("B_GIVETRADEINV");
+  if(hasModAddedTrades && !death && !isDead(npc) && !isUnconscious(npc) &&
+     npc.handle().aivar[49] > prevInvChapter) {
+    applyModAddedTrades(std::static_pointer_cast<daedalus::INpc>(npc.handlePtr()));
+    }
   if(death)
     giveDeathTrophies(std::static_pointer_cast<daedalus::INpc>(npc.handlePtr()));
   run("B_CLEARRUNEINV");

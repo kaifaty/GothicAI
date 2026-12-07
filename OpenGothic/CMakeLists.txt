@@ -1237,6 +1237,19 @@ add_custom_target(check-modkit-assets
   COMMAND $<TARGET_FILE:gothic-modkit-assets-contract>
   DEPENDS gothic-modkit-assets-contract USES_TERMINAL)
 
+# Phase M2 universal patches/*.json, base_gothic root package & v57-v59 save compatibility contract.
+add_executable(gothic-modkit-patches-contract EXCLUDE_FROM_ALL tests/modkit_patches_contract.cpp)
+target_link_libraries(gothic-modkit-patches-contract PRIVATE OpenGothic)
+target_include_directories(gothic-modkit-patches-contract PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(gothic-modkit-patches-contract SYSTEM BEFORE PRIVATE ${PROJECT_SOURCE_DIR}/lib/rapidjson/include)
+target_compile_definitions(gothic-modkit-patches-contract PRIVATE MODKIT_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
+if(NOT MSVC)
+  target_compile_options(gothic-modkit-patches-contract PRIVATE -Wall -Wconversion -Werror)
+endif()
+add_custom_target(check-modkit-patches
+  COMMAND $<TARGET_FILE:gothic-modkit-patches-contract>
+  DEPENDS gothic-modkit-patches-contract USES_TERMINAL)
+
 # installation
 install(TARGETS Gothic2Notr DESTINATION bin)
 install(FILES "${engine_font_dir}/OFL.txt" DESTINATION share/licenses/OpenGothic/ptserif)

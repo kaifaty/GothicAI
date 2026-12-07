@@ -784,12 +784,13 @@ int BaseImport::convertPlacementDefinitions(const fs::path& base) {
     program.name=name;
     program.data=ProgramData::readProgram(index.dir/(name+".json"),&program.sha256);
     if(program.sha256!=sha) throw std::runtime_error("placement definitions: program SHA differs: "+name);
-    if(corpus(program,base/"worlds").empty()) continue;
+    const fs::path worldsDir = fs::is_directory(base/"content"/"worlds") ? (base/"content"/"worlds") : (base/"worlds");
+    if(corpus(program,worldsDir).empty()) continue;
     ++programs;
     const auto file=base/"definitions"/sha/"placement.json";
-    const auto counts=NpcSnapshot::writePlacements(program,file,base/"worlds");
+    const auto counts=NpcSnapshot::writePlacements(program,file,worldsDir);
     total+=counts.total; captured+=counts.captured; steps+=counts.steps; deferred+=counts.deferred;
-    if(NpcSnapshot::verifyPlacements(program,file,base/"worlds")!=0)
+    if(NpcSnapshot::verifyPlacements(program,file,worldsDir)!=0)
       throw std::runtime_error("placement definitions: fresh VM comparison failed: "+name);
     }
   const auto ms=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count();

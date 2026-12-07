@@ -1,0 +1,1375 @@
+// Phase M2 universal patches/*.json & base_gothic contract (`gothic-modkit-patches-contract`):
+//   Part A (always runs, 0 Gothic II files):
+//     - "gothic:*" <-> "base_gothic:*" canonical aliasing across ContentRegistry & ModStateStore reputation
+//     - All 17 Data Stage domains + singleton rules patched via patches/*.json
+//       (ops: merge, set, remove, array_add, array_remove, disable; dot & bracket nested paths)
+//     - Derived ItemArchetype damage_total / damage_type recalculation on damage edits
+//     - Deterministic patchProvenance + conflict warnings + ModHost::buildModHubPanel() exposure
+//     - "remove" vs "disable" & freeze() cross-reference validation
+//     - compareSaveMods root migration ("gothic" -> "base_gothic") tolerance
+//   Part B (`--g2 <g2_or_base_dir>` or `--g2-only <dir>`):
+//     - base_gothic single-copy package (<base>/{mod.json, data/, content/}, 0 symlinks) mounted at pos 0
+//     - OPENGOTHIC_CONTENT preserves highest user override precedence in Resources::contentDirs()
+//     - Live GameSession("NEWWORLD.ZEN") G2 runtime patch readback (0 C++ edits):
+//         * base_gothic:itmw_1h_sld_sword damage + value
+//         * Stock merchant trades (B_GIVETRADEINV_MATTEO via dialog/story fn & Bosper via settleNpcInventory)
+//           + patched item price
+//         * Wolf death trophy (trophies) via giveDeathTrophies
+//         * Starting chest placement (placements in Interactive: pos/yaw, locked, key_item, pick_lock_combo, loot, disabled)
+//         * Localization string (ou + svm) patched while preserving original .WAV playback cue
+//         * Multi-mod conflict provenance visible in ModHost::buildModHubPanel()
+//     - v57, v58 ("gothic:*", CP1251 RecordSource::Gothic), and v59 ("base_gothic:*", npc_registry_map) save/load
+//       + removed/disabled item archive alignment check
+
+#define MINIZ_NO_ZLIB_COMPATIBLE_NAMES
+#include "miniz.h"
+
+#include "commandline.h"
+#include "gamemusic.h"
+#include "game/gamesession.h"
+#include "game/gamescript.h"
+#include "game/inventory.h"
+#include "game/rpgvocabulary.h"
+#include "game/savegameheader.h"
+#include "game/serialize.h"
+#include "gothic.h"
+#include "modkit/contentregistry.h"
+#include "modkit/modcontent.h"
+#include "modkit/modhost.h"
+#include "modkit/modstate.h"
+#include "modkit/modui.h"
+#include "modkit/worldadapter.h"
+#include "resources.h"
+#include "utils/utf8.h"
+#include "world/objects/interactive.h"
+#include "world/objects/item.h"
+#include "world/objects/npc.h"
+#include "world/world.h"
+#include "worlddata.h"
+
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+#include <rapidjson/document.h>
+#include <rapidjson/stringbuffer.h>
+#include <rapidjson/writer.h>
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+#include <Tempest/MemReader>
+#include <Tempest/MemWriter>
+#include <Tempest/Pixmap>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+namespace {
+
+int failCount = 0;
+
+void expect(bool cond, const char* expr, int line) {
+  if(!cond) {
+    std::fprintf(stderr, "FAIL line %d: %s\n", line, expr);
+    ++failCount;
+    }
+  }
+
+#define CHECK(expr) expect(bool(expr), #expr, __LINE__)
+
+void setEnvVar(const char* name, const char* value) {
+#if defined(_WIN32)
+  _putenv_s(name, value ? value : "");
+#else
+  if(value != nullptr)
+    setenv(name, value, 1);
+  else
+    unsetenv(name);
+#endif
+  }
+
+void writeTextFile(const fs::path& path, std::string_view text) {
+  if(path.has_parent_path())
+    fs::create_directories(path.parent_path());
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  if(!out)
+    throw std::runtime_error("cannot write " + path.string());
+  out.write(text.data(), std::streamsize(text.size()));
+  }
+
+std::string serializeLenPrefixedString(std::string_view s) {
+  std::string out;
+  const uint32_t len = uint32_t(s.size());
+  out.resize(sizeof(uint32_t) + len);
+  std::memcpy(out.data(), &len, sizeof(uint32_t));
+  if(len > 0)
+    std::memcpy(out.data() + sizeof(uint32_t), s.data(), len);
+  return out;
+  }
+
+std::string replaceFirst(std::string s, std::string_view from, std::string_view to) {
+  size_t pos = 0;
+  while((pos = s.find(from, pos)) != std::string::npos) {
+    s.replace(pos, from.size(), to);
+    pos += to.size();
+    }
+  return s;
+  }
+
+std::vector<uint8_t> repackSaveZip(const std::vector<uint8_t>& srcBytes,
+                                   uint16_t overrideVersion,
+                                   bool dropManifest,
+                                   const std::string* overrideManifestJson,
+                                   const std::string* overrideReputationJson) {
+  mz_zip_archive zr{};
+  if(!mz_zip_reader_init_mem(&zr, srcBytes.data(), srcBytes.size(), 0))
+    throw std::runtime_error("repackSaveZip: reader init failed");
+
+  struct Entry {
+    std::string          name;
+    std::vector<uint8_t> data;
+    };
+  std::vector<Entry> entries;
+  const mz_uint n = mz_zip_reader_get_num_files(&zr);
+  for(mz_uint i = 0; i < n; ++i) {
+    mz_zip_archive_file_stat st{};
+    if(!mz_zip_reader_file_stat(&zr, i, &st))
+      continue;
+    std::string ename(st.m_filename);
+    if(dropManifest && ename == "mods/manifest.json")
+      continue;
+    size_t sz = 0;
+    void* ptr = mz_zip_reader_extract_to_heap(&zr, i, &sz, 0);
+    if(ptr == nullptr) {
+      mz_zip_reader_end(&zr);
+      throw std::runtime_error("repackSaveZip: extract failed for " + ename);
+      }
+    std::vector<uint8_t> bytes(reinterpret_cast<const uint8_t*>(ptr),
+                               reinterpret_cast<const uint8_t*>(ptr) + sz);
+    mz_free(ptr);
+
+    static constexpr size_t kSaveTagBytes = 16u; // sizeof("OpenGothic/Save")
+    if(ename == "header" && bytes.size() >= kSaveTagBytes + sizeof(uint16_t)) {
+      std::memcpy(bytes.data() + kSaveTagBytes, &overrideVersion, sizeof(uint16_t));
+      } else if(ename == "mods/manifest.json" && overrideManifestJson != nullptr) {
+      const std::string framed = serializeLenPrefixedString(*overrideManifestJson);
+      bytes.assign(framed.begin(), framed.end());
+      } else if(ename == "mods/reputation.json" && overrideReputationJson != nullptr) {
+      const std::string framed = serializeLenPrefixedString(*overrideReputationJson);
+      bytes.assign(framed.begin(), framed.end());
+      }
+    entries.push_back(Entry{std::move(ename), std::move(bytes)});
+    }
+  mz_zip_reader_end(&zr);
+
+  mz_zip_archive zw{};
+  if(!mz_zip_writer_init_heap(&zw, 0, srcBytes.size() + 4096u))
+    throw std::runtime_error("repackSaveZip: writer init failed");
+  for(const auto& e : entries) {
+    if(!mz_zip_writer_add_mem(&zw, e.name.c_str(), e.data.data(), e.data.size(), mz_uint(MZ_DEFAULT_COMPRESSION))) {
+      mz_zip_writer_end(&zw);
+      throw std::runtime_error("repackSaveZip: add failed for " + e.name);
+      }
+    }
+  void* outPtr = nullptr;
+  size_t outSz = 0;
+  if(!mz_zip_writer_finalize_heap_archive(&zw, &outPtr, &outSz)) {
+    mz_zip_writer_end(&zw);
+    throw std::runtime_error("repackSaveZip: finalize failed");
+    }
+  std::vector<uint8_t> out(reinterpret_cast<const uint8_t*>(outPtr),
+                           reinterpret_cast<const uint8_t*>(outPtr) + outSz);
+  mz_free(outPtr);
+  mz_zip_writer_end(&zw);
+  return out;
+  }
+
+void testCanonicalAliasingAndSaveCompare() {
+  modkit::ContentRegistry reg;
+  reg.registerStockBase();
+
+  ItemRecord swordRec{};
+  swordRec.name      = "Rough Sword";
+  swordRec.main_flag = int32_t(ITM_CAT_NF);
+  swordRec.flags     = ItemFlag::SWORD;
+  swordRec.value     = 40;
+  swordRec.damage[DamageType::EDGE] = 25;
+  swordRec.damage_total = 25;
+  swordRec.damage_type  = 1 << DamageType::EDGE;
+
+  ItemRecord goldRec{};
+  goldRec.name      = "Gold";
+  goldRec.main_flag = int32_t(ITM_CAT_NONE);
+  goldRec.value     = 1;
+
+  modkit::NpcArchetypeDef bosper{};
+  bosper.id    = "base_gothic:vlk_413_bosper";
+  bosper.name  = "Bosper";
+  bosper.guild = 1;
+
+  modkit::SpellDef bolt{};
+  bolt.id       = "base_gothic:spl_firebolt";
+  bolt.name     = "Firebolt";
+  bolt.costMana = 5;
+
+  std::string err;
+  CHECK(reg.registerStockItem("base_gothic:itmw_1h_sld_sword", 6782u, swordRec, err));
+  CHECK(reg.registerStockItem("base_gothic:itmi_gold", 10u, goldRec, err));
+  CHECK(reg.registerStockNpc("base_gothic:vlk_413_bosper", 413u, bosper, err));
+  CHECK(reg.registerStockSpell("base_gothic:spl_firebolt", 5, bolt, err));
+
+  // Cross-reference using legacy "gothic:*" aliases must resolve against "base_gothic:*" stock records.
+  CHECK(reg.loadDataJson("alias_mod", R"({
+  "recipes": [
+    {
+      "id": "alias_mod:forged_sword",
+      "title": "Reforged Sword",
+      "station_scheme": "BSANVIL",
+      "requires_tool": "gothic:itmw_1h_sld_sword",
+      "ingredients": [{ "item": "gothic:itmi_gold", "count": 2 }],
+      "outputs": [{ "item": "gothic:itmw_1h_sld_sword", "count": 1 }]
+    }
+  ],
+  "trades": [
+    {
+      "id": "alias_mod:bosper_extra",
+      "trader_id": "gothic:vlk_413_bosper",
+      "batches": [
+        { "id": "b0", "grants": [{ "item_id": "gothic:itmi_gold", "amount": 5 }] }
+      ]
+    }
+  ],
+  "trophies": [
+    {
+      "id": "alias_mod:bosper_trophy",
+      "target": "gothic:vlk_413_bosper",
+      "talent": "0",
+      "grants": [{ "item_id": "gothic:itmi_gold", "amount": 1, "chance": 1.0 }]
+    }
+  ]
+})", err));
+  CHECK(err.empty());
+  CHECK(reg.freeze(err));
+
+  CHECK(reg.findItem("gothic:itmw_1h_sld_sword") == reg.findItem("base_gothic:itmw_1h_sld_sword"));
+  CHECK(reg.runtimeIdOfItem("gothic:itmi_gold") == std::optional<uint32_t>(10u));
+  CHECK(reg.findNpc("gothic:vlk_413_bosper") == reg.findNpc("base_gothic:vlk_413_bosper"));
+  CHECK(reg.findSpell("gothic:spl_firebolt") == reg.findSpell("base_gothic:spl_firebolt"));
+  CHECK(reg.findFaction("gothic:blacksmiths") == reg.findFaction("base_gothic:blacksmiths"));
+
+  // ModStateStore faction reputation aliasing
+  modkit::ModStateStore state;
+  CHECK(modkit::ModStateStore::normalizeFactionKey("gothic:blacksmiths") == "base_gothic:blacksmiths");
+  CHECK(state.modifyReputation("gothic:blacksmiths", 15) == 15);
+  CHECK(state.reputation("base_gothic:blacksmiths") == 15);
+  CHECK(state.modifyReputation("base_gothic:blacksmiths", 5) == 20);
+  CHECK(state.reputation("gothic:blacksmiths") == 20);
+  CHECK(state.reputations().size() == 1u);
+
+  modkit::ModStateStore restored;
+  CHECK(restored.deserializeReputationJson(R"({"gothic:blacksmiths":12,"base_gothic:blacksmiths":8})", err));
+  CHECK(restored.reputation("base_gothic:blacksmiths") == 20);
+  CHECK(restored.reputation("gothic:blacksmiths") == 20);
+
+  // compareSaveMods root migration ("gothic" -> "base_gothic")
+  std::vector<modkit::SavedModEntry> savedMods = {
+    {"gothic", "1.0.0", 1u},
+    {"alias_mod", "1.0.0", 1u},
+    };
+  std::vector<modkit::ModManifest> activeMods;
+  {
+    modkit::ModManifest rootM;
+    rootM.id = "base_gothic";
+    rootM.version = "1.0.0";
+    rootM.stateSchema = 1u;
+    rootM.kind = modkit::ModKind::Game;
+    activeMods.push_back(rootM);
+    modkit::ModManifest addonM;
+    addonM.id = "alias_mod";
+    addonM.version = "1.0.0";
+    addonM.stateSchema = 1u;
+    activeMods.push_back(addonM);
+  }
+  const auto diff = modkit::compareSaveMods(savedMods, activeMods);
+  CHECK(!diff.hasWarning());
+
+  std::cout << "PASS: Canonical aliasing (gothic:* <-> base_gothic:*), ModStateStore reputation, and compareSaveMods root migration\n";
+  }
+
+void testAll17DomainsPatchesAndModHub(const fs::path& repoRoot, const fs::path& tmpRoot) {
+  const fs::path root       = tmpRoot / "synthetic_17_domains";
+  const fs::path gameDir    = root / "game";
+  const fs::path modsDir    = root / "mods";
+  const fs::path modADir    = modsDir / "patch_mod_a";
+  const fs::path modBDir    = modsDir / "patch_mod_b";
+  const fs::path engineCore = repoRoot / "assets" / "engine-core";
+
+  fs::remove_all(root);
+  fs::create_directories(gameDir / "data");
+  fs::create_directories(gameDir / "content" / "worlds" / "MEADOW");
+
+  writeTextFile(gameDir / "mod.json", R"({
+  "id": "base_gothic",
+  "version": "1.0.0",
+  "sdk_api": "^2.0",
+  "kind": "game",
+  "title": "Synthetic Base Gothic",
+  "game": { "entry_world": "MEADOW.ZEN", "start_waypoint": "START", "rules": "data/rules.json" },
+  "data": [
+    "data/items.json", "data/recipes.json", "data/quests.json", "data/dialogs.json",
+    "data/factions.json", "data/worlds.json", "data/npcs.json", "data/mobs.json",
+    "data/spells.json", "data/statuses.json", "data/rules.json",
+    "data/trades.json", "data/trophies.json", "data/placements.json",
+    "data/routines.json", "data/activities.json", "data/strings.json"
+  ]
+})");
+
+  writeTextFile(gameDir / "data" / "items.json", R"({
+  "items": [
+    {
+      "id": "base_gothic:itmw_1h_sld_sword",
+      "runtime_id": 6782,
+      "name": "Rough Sword",
+      "description": "Stock sword",
+      "category": "weapon_1h",
+      "base_value": 40,
+      "damage": { "edge": 25 },
+      "ai_tags": ["melee", "steel"]
+    },
+    {
+      "id": "base_gothic:itmi_gold",
+      "runtime_id": 10,
+      "name": "Gold",
+      "category": "misc",
+      "base_value": 1
+    },
+    {
+      "id": "base_gothic:itmi_unused_scrap",
+      "runtime_id": 11,
+      "name": "Unused Scrap",
+      "category": "misc",
+      "base_value": 2
+    },
+    {
+      "id": "base_gothic:itmi_disabled_relic",
+      "runtime_id": 12,
+      "name": "Disabled Relic",
+      "category": "misc",
+      "base_value": 50
+    }
+  ]
+})");
+  writeTextFile(gameDir / "data" / "recipes.json", R"({
+  "recipes": [
+    {
+      "id": "base_gothic:rec_sword",
+      "title": "Forge Sword",
+      "station_scheme": "BSANVIL",
+      "ingredients": [{ "item": "base_gothic:itmi_gold", "count": 2 }],
+      "outputs": [{ "item": "base_gothic:itmw_1h_sld_sword", "count": 1 }]
+    }
+  ]
+})");
+  writeTextFile(gameDir / "data" / "quests.json", R"({
+  "quests": [
+    {
+      "id": "base_gothic:q_smith",
+      "title": "Smith Apprentice",
+      "summary": "Initial summary",
+      "ai_tags": ["craft"]
+    }
+  ]
+})");
+  writeTextFile(gameDir / "data" / "dialogs.json", R"({
+  "dialogs": [
+    {
+      "id": "base_gothic:dlg_matteo",
+      "npc": "VLK_416_MATTEO",
+      "title": "Trade",
+      "nr": 5,
+      "important": false,
+      "lines": [{ "speaker": "npc", "text": "Stock line" }]
+    }
+  ]
+})");
+  writeTextFile(gameDir / "data" / "factions.json", R"({
+  "factions": [
+    { "id": "base_gothic:blacksmiths", "name": "Smiths", "description": "Original smiths" }
+  ]
+})");
+  writeTextFile(gameDir / "data" / "worlds.json", R"({
+  "worlds": [
+    {
+      "id": "base_gothic:meadow",
+      "world_file": "MEADOW.ZEN",
+      "start_waypoint": "START",
+      "weather": "clear",
+      "start_point": [0, 0, 0]
+    }
+  ]
+})");
+  writeTextFile(gameDir / "data" / "npcs.json", R"({
+  "npcs": [
+    {
+      "id": "base_gothic:vlk_416_matteo",
+      "runtime_id": 11969,
+      "name": "Matteo",
+      "level": 10,
+      "attrs": { "str": 25 },
+      "ai_tags": ["merchant"]
+    }
+  ]
+})");
+  writeTextFile(gameDir / "data" / "mobs.json", R"({
+  "mobs": [
+    {
+      "id": "base_gothic:chest_big",
+      "name": "Big Chest",
+      "scheme": "CHESTBIG",
+      "locked": false
+    }
+  ]
+})");
+  writeTextFile(gameDir / "data" / "spells.json", R"({
+  "spells": [
+    {
+      "id": "base_gothic:spl_firebolt",
+      "runtime_id": 5,
+      "name": "Firebolt",
+      "cost_mana": 5,
+      "damage": 25
+    }
+  ]
+})");
+  writeTextFile(gameDir / "data" / "statuses.json", R"({
+  "statuses": [
+    {
+      "id": "base_gothic:st_burn",
+      "name": "Burning",
+      "duration_ms": 3000,
+      "tags": ["debuff", "fire"]
+    }
+  ]
+})");
+  writeTextFile(gameDir / "data" / "rules.json", R"({
+  "rules": {
+    "id": "base_gothic:rules",
+    "xp_base": 500,
+    "combat": { "parry": true }
+  }
+})");
+  writeTextFile(gameDir / "data" / "trades.json", R"({
+  "trades": [
+    {
+      "id": "base_gothic:trade_matteo",
+      "trader_id": "base_gothic:vlk_416_matteo",
+      "batches": [
+        { "id": "batch_0", "grants": [{ "item_id": "base_gothic:itmi_gold", "amount": 10 }] }
+      ]
+    }
+  ]
+})");
+  writeTextFile(gameDir / "data" / "trophies.json", R"({
+  "trophies": [
+    {
+      "id": "base_gothic:trophy_wolf",
+      "target": "species:id_wolf",
+      "talent": "0",
+      "grants": [{ "item_id": "base_gothic:itmi_gold", "amount": 2, "chance": 1.0 }]
+    }
+  ]
+})");
+  writeTextFile(gameDir / "data" / "placements.json", R"({
+  "placements": [
+    {
+      "id": "base_gothic:chest_0",
+      "world_id": "base_gothic:meadow",
+      "kind": "mob",
+      "vob_name": "CHEST_0",
+      "pos": [10, 20, 30],
+      "yaw": 0,
+      "locked": false,
+      "loot": [{ "item_id": "base_gothic:itmi_gold", "count": 5 }]
+    }
+  ]
+})");
+  writeTextFile(gameDir / "data" / "routines.json", R"({
+  "routines": [
+    {
+      "id": "base_gothic:rtn_matteo",
+      "npc_id": "base_gothic:vlk_416_matteo",
+      "rows": [{ "start_hour": 8, "start_minute": 0, "end_hour": 20, "end_minute": 0, "state_id": "ZS_STAND_GUARDS", "waypoint": "WP_OLD" }]
+    }
+  ]
+})");
+  writeTextFile(gameDir / "data" / "activities.json", R"({
+  "activities": [
+    {
+      "id": "base_gothic:act_smith",
+      "kind": "mob",
+      "scheme": "BSANVIL",
+      "timer_seconds": 10,
+      "gestures": ["G1"]
+    }
+  ]
+})");
+  writeTextFile(gameDir / "data" / "strings.json", R"({
+  "strings": [
+    {
+      "id": "base_gothic:ou_greet",
+      "category": "ou",
+      "audio": "SVM_1_MILGreetings.WAV",
+      "text": { "default": "For the King!", "ru": "За короля!" }
+    }
+  ]
+})");
+
+  // Mod A patches all 17 domains + exercises all 6 patch ops (merge, set, remove, array_add, array_remove, disable)
+  writeTextFile(modADir / "mod.json", R"({
+  "id": "patch_mod_a",
+  "version": "1.0.0",
+  "sdk_api": "^2.0",
+  "patches": ["patches/all_domains.json"]
+})");
+  writeTextFile(modADir / "patches" / "all_domains.json", R"({
+  "patches": [
+    { "domain": "items", "target": "gothic:itmw_1h_sld_sword", "op": "merge", "set": { "damage": { "edge": 55, "fire": 15 }, "base_value": 250 } },
+    { "domain": "items", "target": "base_gothic:itmw_1h_sld_sword", "op": "set", "field": "description", "value": "Tempered Sword" },
+    { "domain": "items", "target": "base_gothic:itmw_1h_sld_sword", "op": "array_add", "field": "ai_tags", "value": "enchanted" },
+    { "domain": "items", "target": "base_gothic:itmw_1h_sld_sword", "op": "array_remove", "field": "ai_tags", "value": "steel" },
+    { "domain": "items", "target": "base_gothic:itmi_unused_scrap", "op": "remove" },
+    { "domain": "items", "target": "base_gothic:itmi_disabled_relic", "op": "disable" },
+
+    { "domain": "recipes", "target": "base_gothic:rec_sword", "op": "merge", "field": "title", "value": "Master Sword" },
+    { "domain": "quests", "target": "base_gothic:q_smith", "op": "array_add", "field": "ai_tags", "value": "urgent" },
+    { "domain": "dialogs", "target": "base_gothic:dlg_matteo", "op": "set", "field": "lines[0].text", "value": "Patched dialog" },
+    { "domain": "factions", "target": "gothic:blacksmiths", "op": "merge", "field": "name", "value": "Master Smiths" },
+    { "domain": "worlds", "target": "base_gothic:meadow", "op": "merge", "set": { "weather": "rain", "start_point.x": 42.5 } },
+    { "domain": "npcs", "target": "base_gothic:vlk_416_matteo", "op": "merge", "set": { "level": 18, "attrs.str": 65 } },
+    { "domain": "mobs", "target": "base_gothic:chest_big", "op": "merge", "set": { "name": "Reinforced Chest", "locked": true } },
+    { "domain": "spells", "target": "base_gothic:spl_firebolt", "op": "merge", "set": { "cost_mana": 8, "damage": 45 } },
+    { "domain": "statuses", "target": "base_gothic:st_burn", "op": "merge", "field": "duration_ms", "value": 6000 },
+    { "domain": "rules", "target": "rules", "op": "merge", "set": { "xp_base": 750, "combat.parry": false } },
+    { "domain": "trades", "target": "base_gothic:trade_matteo", "op": "merge", "field": "batches[0].grants[0].amount", "value": 33 },
+    { "domain": "trophies", "target": "base_gothic:trophy_wolf", "op": "array_add", "field": "grants", "value": { "item_id": "base_gothic:itmw_1h_sld_sword", "amount": 1, "chance": 1.0 } },
+    { "domain": "placements", "target": "base_gothic:chest_0", "op": "merge", "set": { "pos.x": 123.0, "yaw": 90.0, "locked": true, "key_item": "base_gothic:itmi_gold", "pick_lock_combo": "LRRL" } },
+    { "domain": "routines", "target": "base_gothic:rtn_matteo", "op": "merge", "field": "rows[0].waypoint", "value": "WP_MARKET" },
+    { "domain": "activities", "target": "base_gothic:act_smith", "op": "array_add", "field": "gestures", "value": "G2" },
+    { "domain": "strings", "target": "base_gothic:ou_greet", "op": "merge", "field": "text.ru", "value": "За Инноса и Короля!" }
+  ]
+})");
+
+  // Mod B depends on Mod A and intentionally conflicts on sword edge damage
+  writeTextFile(modBDir / "mod.json", R"({
+  "id": "patch_mod_b",
+  "version": "1.0.0",
+  "sdk_api": "^2.0",
+  "dependencies": ["patch_mod_a"],
+  "patches": ["patches/conflict.json"]
+})");
+  writeTextFile(modBDir / "patches" / "conflict.json", R"({
+  "patches": [
+    { "domain": "items", "target": "base_gothic:itmw_1h_sld_sword", "op": "merge", "field": "damage.edge", "value": 85 }
+  ]
+})");
+
+  modkit::ContentRegistry reg;
+  modkit::ModHost host;
+  std::vector<std::string> warnings;
+  std::string err;
+  const bool loaded17 = host.loadGamePackage(gameDir, modsDir, reg, false, warnings, err);
+  if(!loaded17)
+    std::fprintf(stderr, "loadGamePackage error: %s\n", err.c_str());
+  CHECK(loaded17);
+  CHECK(err.empty());
+  CHECK(host.activeGameId() == "base_gothic");
+  CHECK(host.manifests().size() == 3u && host.manifests()[0].id == "base_gothic");
+
+  // Verify derived damage_total (85 + 15 = 100) + damage_type (EDGE | FIRE)
+  const auto* sword = reg.findItem("base_gothic:itmw_1h_sld_sword");
+  CHECK(sword != nullptr);
+  if(sword != nullptr) {
+    CHECK(sword->record.damage[DamageType::EDGE] == 85);
+    CHECK(sword->record.damage[DamageType::FIRE] == 15);
+    CHECK(sword->record.damage_total == 100);
+    CHECK(sword->record.damage_type == ((1 << DamageType::EDGE) | (1 << DamageType::FIRE)));
+    CHECK(sword->record.value == 250);
+    CHECK(sword->record.description == "Tempered Sword");
+    CHECK(sword->aiTags == (std::vector<std::string>{"melee", "enchanted"}));
+    }
+
+  // Verify remove vs disable
+  CHECK(reg.findItem("base_gothic:itmi_unused_scrap") == nullptr);
+  const auto* disRelic = reg.findItem("base_gothic:itmi_disabled_relic");
+  CHECK(disRelic != nullptr && disRelic->disabled && disRelic->runtimeId == 12u);
+
+  // Verify all other domains patched
+  CHECK(reg.findRecipe("base_gothic:rec_sword")->title == "Master Sword");
+  CHECK(reg.findQuest("base_gothic:q_smith")->aiTags == (std::vector<std::string>{"craft", "urgent"}));
+  CHECK(reg.findDialog("base_gothic:dlg_matteo")->lines[0].text == "Patched dialog");
+  CHECK(reg.findFaction("base_gothic:blacksmiths")->name == "Master Smiths");
+  CHECK(reg.findWorld("base_gothic:meadow")->weather == "rain");
+  CHECK(std::fabs(reg.findWorld("base_gothic:meadow")->startPoint->x - 42.5f) < 1e-3f);
+  CHECK(reg.findNpc("base_gothic:vlk_416_matteo")->level == 18);
+  CHECK(reg.findNpc("base_gothic:vlk_416_matteo")->attrs.at("str") == 65);
+  CHECK(reg.findMob("base_gothic:chest_big")->locked);
+  CHECK(reg.findSpell("base_gothic:spl_firebolt")->costMana == 8);
+  CHECK(reg.findSpell("base_gothic:spl_firebolt")->damage == 45);
+  CHECK(reg.findStatusEffect("base_gothic:st_burn")->spec.durationMs == 6000u);
+  CHECK(reg.rules().xpBase == 750 && !reg.rules().combat.parry);
+  CHECK(reg.findTrade("base_gothic:trade_matteo")->batches[0].grants[0].amount == 33u);
+  CHECK(reg.findTrophy("base_gothic:trophy_wolf")->grants.size() == 2u);
+  {
+    const auto* pl = reg.findPlacement("base_gothic:chest_0");
+    CHECK(pl != nullptr && pl->pos.has_value() && std::fabs(pl->pos->x - 123.0f) < 1e-3f);
+    CHECK(pl != nullptr && std::fabs(pl->yaw - 90.0f) < 1e-3f && pl->locked);
+    CHECK(pl != nullptr && pl->keyItem == "base_gothic:itmi_gold" && pl->pickLockCombo == "LRRL");
+  }
+  CHECK(reg.findRoutine("base_gothic:rtn_matteo")->rows[0].waypoint == "WP_MARKET");
+  CHECK(reg.findActivity("base_gothic:act_smith")->gestures == (std::vector<std::string>{"G1", "G2"}));
+  {
+    const auto* str = reg.findString("base_gothic:ou_greet");
+    CHECK(str != nullptr && str->audio == "SVM_1_MILGreetings.WAV");
+    CHECK(reg.findStringText("base_gothic:ou_greet", "ru") == "За Инноса и Короля!");
+    CHECK(reg.findStringText("base_gothic:ou_greet", "default") == "For the King!");
+  }
+
+  // Verify conflict warning + provenance + ModHub panel exposure
+  bool sawConflictWarning = false;
+  for(const auto& w : warnings) {
+    if(w.find("Patch conflict on base_gothic:itmw_1h_sld_sword.damage.edge") != std::string::npos &&
+       w.find("patch_mod_b") != std::string::npos &&
+       w.find("patch_mod_a") != std::string::npos) {
+      sawConflictWarning = true;
+      break;
+      }
+    }
+  CHECK(sawConflictWarning);
+  CHECK(!reg.patchHistory().empty());
+  const auto conflicts = reg.patchConflicts();
+  CHECK(conflicts.size() == 1u);
+  if(!conflicts.empty()) {
+    CHECK(conflicts[0].domain == "items");
+    CHECK(conflicts[0].targetId == "base_gothic:itmw_1h_sld_sword");
+    CHECK(conflicts[0].field == "damage.edge");
+    CHECK(conflicts[0].previousModId == "patch_mod_a");
+    CHECK(conflicts[0].modId == "patch_mod_b");
+    }
+
+  modkit::HeadlessWorldAdapter hubWorld(reg);
+  hubWorld.addActor("HERO", true);
+  host.openModHub(hubWorld);
+  CHECK(hubWorld.activePanel().has_value());
+  bool sawConflictTabBadge = false;
+  if(hubWorld.activePanel().has_value() && !hubWorld.activePanel()->body.empty()) {
+    for(const auto& opt : hubWorld.activePanel()->body[0].options) {
+      if(opt.id == "mods" && opt.badge.find("(1!)") != std::string::npos)
+        sawConflictTabBadge = true;
+      }
+    }
+  CHECK(sawConflictTabBadge);
+
+  host.dispatchPanelChange(hubWorld, "gothic:mod_hub", "hub_tab", "tabs", std::string("mods"));
+  bool sawConflictCard = false;
+  bool sawConflictRow  = false;
+  if(hubWorld.activePanel().has_value()) {
+    for(const auto& node : hubWorld.activePanel()->body) {
+      if(node.kind == modkit::UiNodeKind::Card && node.title.find("Patch Conflicts (1)") != std::string::npos) {
+        sawConflictCard = true;
+        for(const auto& child : node.children) {
+          if(child.label == "base_gothic:itmw_1h_sld_sword.damage.edge" &&
+             child.value == "patch_mod_a -> patch_mod_b")
+            sawConflictRow = true;
+          }
+        }
+      }
+    }
+  CHECK(sawConflictCard && sawConflictRow);
+
+  // Switch ModHub to "mods" tab via synthetic world adapter or inspect provenance card on panel
+  // (Verify freeze fails cleanly when a referenced item is "remove"d)
+  {
+    modkit::ContentRegistry badReg;
+    CHECK(badReg.loadDataJson("base_gothic", R"({
+      "items": [{ "id": "base_gothic:itmi_gold", "runtime_id": 10, "name": "Gold", "category": "misc", "base_value": 1 }],
+      "recipes": [{
+        "id": "base_gothic:rec_gold", "title": "Need Gold", "station_scheme": "BSANVIL",
+        "ingredients": [{ "item": "base_gothic:itmi_gold", "count": 1 }],
+        "outputs": [{ "item": "base_gothic:itmi_gold", "count": 1 }]
+      }]
+    })", err));
+    std::vector<std::string> w;
+    CHECK(badReg.applyPatchesJson("rm_mod", R"({"patches":[{"domain":"items","target":"base_gothic:itmi_gold","op":"remove"}]})", w, err));
+    CHECK(!badReg.freeze(err));
+  }
+  (void)engineCore;
+  std::cout << "PASS: All 17 domains + rules patches/*.json, derived item damage, remove/disable freeze, provenance & ModHub badge\n";
+  }
+
+void testAdversarialBoundaryProbes() {
+  using namespace modkit;
+  std::string err;
+  std::vector<std::string> warnings;
+
+  // 1. Out-of-range array indices & malformed/deep paths must fail cleanly without UB
+  {
+    ContentRegistry reg;
+    reg.registerStockBase();
+    CHECK(reg.loadDataJson("base_gothic", R"({
+      "items": [{ "id": "base_gothic:itmi_gold", "runtime_id": 10, "name": "Gold", "category": "misc", "base_value": 1, "ai_tags": ["coin"] }],
+      "trades": [{ "id": "base_gothic:tr_0", "trader_id": "base_gothic:npc_0", "batches": [{ "id": "b0", "grants": [{ "item_id": "base_gothic:itmi_gold", "amount": 1 }] }] }],
+      "trophies": [{ "id": "base_gothic:tf_0", "target": "species:id_wolf", "talent": "0", "grants": [{ "item_id": "base_gothic:itmi_gold", "amount": 1, "chance": 1.0 }] }],
+      "routines": [{ "id": "base_gothic:rt_0", "npc_id": "base_gothic:npc_0", "rows": [{ "start_hour": 8, "end_hour": 20, "state_id": "ZS_STAND", "waypoint": "WP_0" }] }]
+    })", err));
+
+    const char* badPatches[] = {
+      R"({"patches":[{"domain":"trophies","target":"base_gothic:tf_0","op":"merge","field":"grants[999].amount","value":5}]})",
+      R"({"patches":[{"domain":"trades","target":"base_gothic:tr_0","op":"merge","field":"batches[999].grants[0].amount","value":5}]})",
+      R"({"patches":[{"domain":"trades","target":"base_gothic:tr_0","op":"merge","field":"batches[0].grants[999].amount","value":5}]})",
+      R"({"patches":[{"domain":"routines","target":"base_gothic:rt_0","op":"merge","field":"rows[999].waypoint","value":"X"}]})",
+      R"({"patches":[{"domain":"items","target":"base_gothic:itmi_gold","op":"merge","field":"ai_tags[999]","value":"x"}]})",
+      R"({"patches":[{"domain":"items","target":"base_gothic:itmi_gold","op":"merge","field":"text[999]","value":"x"}]})",
+      R"({"patches":[{"domain":"items","target":"base_gothic:itmi_gold","op":"merge","field":"damage[999]","value":1}]})",
+      R"({"patches":[{"domain":"items","target":"base_gothic:itmi_gold","op":"merge","field":"protection[999]","value":1}]})",
+      R"({"patches":[{"domain":"items","target":"base_gothic:itmi_gold","op":"array_remove","field":"ai_tags","value":999}]})",
+      R"({"patches":[{"domain":"items","target":"base_gothic:itmi_gold","op":"merge","field":"","value":1}]})",
+      R"({"patches":[{"domain":"items","target":"base_gothic:itmi_gold","op":"merge","field":".base_value","value":1}]})",
+      R"({"patches":[{"domain":"items","target":"base_gothic:itmi_gold","op":"merge","field":"damage.","value":1}]})",
+      R"({"patches":[{"domain":"trophies","target":"base_gothic:tf_0","op":"merge","field":"grants[]","value":1}]})",
+      R"({"patches":[{"domain":"trophies","target":"base_gothic:tf_0","op":"merge","field":"grants[abc]","value":1}]})",
+      R"({"patches":[{"domain":"trophies","target":"base_gothic:tf_0","op":"merge","field":"grants[999999999999999999999999999999]","value":1}]})",
+      R"({"patches":[{"domain":"trophies","target":"base_gothic:tf_0","op":"merge","field":"grants[0]extra","value":1}]})",
+      R"({"patches":[{"domain":"items","target":"base_gothic:itmi_gold","op":"merge","field":"a.b.c.d.e.f","value":1}]})"
+    };
+    for(const char* p : badPatches) {
+      std::string pErr;
+      std::vector<std::string> pw;
+      CHECK(!reg.applyPatchesJson("bad_mod", p, pw, pErr));
+      CHECK(!pErr.empty());
+      }
+  }
+
+  // 2. Cross-domain collision & explicit domain disambiguation + cyclic load order
+  {
+    ContentRegistry reg;
+    CHECK(reg.loadDataJson("col_mod", R"({
+      "items":  [{ "id": "col_mod:shared_id", "name": "Fire Orb", "category": "misc", "base_value": 10 }],
+      "spells": [{ "id": "col_mod:shared_id", "name": "Fire Bolt", "cost_mana": 5, "damage": 20 }]
+    })", err));
+    // Explicit domain disambiguates spells vs items
+    CHECK(reg.applyPatchesJson("p_mod", R"({
+      "patches": [{ "domain": "spells", "target": "col_mod:shared_id", "op": "merge", "field": "cost_mana", "value": 42 }]
+    })", warnings, err));
+    CHECK(reg.findSpell("col_mod:shared_id")->costMana == 42);
+    CHECK(reg.findItem("col_mod:shared_id")->record.value == 10);
+    // Omitted domain hits first domain (items) and fails cleanly on spell-only field
+    std::string colErr;
+    CHECK(!reg.applyPatchesJson("p_mod", R"({
+      "patches": [{ "target": "col_mod:shared_id", "op": "merge", "field": "cost_mana", "value": 99 }]
+    })", warnings, colErr));
+
+    ModManifest mx, my;
+    mx.id = "mod_x"; mx.version = "1.0.0"; mx.dependencies = {"mod_y"};
+    my.id = "mod_y"; my.version = "1.0.0"; my.loadAfter = {"mod_x"};
+    std::vector<ModManifest> ordered;
+    std::string cycErr;
+    CHECK(!ContentRegistry::resolveLoadOrder({mx, my}, ordered, cycErr));
+    CHECK(!cycErr.empty());
+  }
+
+  // 3. "gothic:*" vs "base_gothic:*" alias conflict provenance + remove vs disable freeze rules
+  {
+    ContentRegistry reg;
+    ItemRecord goldRec{};
+    goldRec.name = "Gold";
+    goldRec.value = 1;
+    CHECK(reg.registerStockItem("base_gothic:itmi_gold", 10u, goldRec, err));
+    CHECK(reg.loadDataJson("base_gothic", R"({
+      "trades": [{ "id": "base_gothic:tr_gold", "trader_id": "base_gothic:npc_0", "batches": [{ "id": "b0", "grants": [{ "item_id": "base_gothic:itmi_gold", "amount": 1 }] }] }],
+      "trophies": [{ "id": "base_gothic:tf_gold", "target": "species:id_wolf", "talent": "0", "grants": [{ "item_id": "base_gothic:itmi_gold", "amount": 1, "chance": 1.0 }] }],
+      "placements": [{ "id": "base_gothic:pl_gold", "world_id": "NEWWORLD.ZEN", "kind": "mob", "loot": [{ "item_id": "base_gothic:itmi_gold", "count": 1 }] }]
+    })", err));
+
+    std::vector<std::string> cw;
+    CHECK(reg.applyPatchesJson("mod_a", R"({"patches":[{"domain":"items","target":"gothic:itmi_gold","op":"merge","field":"base_value","value":2}]})", cw, err));
+    CHECK(reg.applyPatchesJson("mod_b", R"({"patches":[{"domain":"items","target":"base_gothic:itmi_gold","op":"merge","field":"base_value","value":3}]})", cw, err));
+    CHECK(reg.patchConflicts().size() == 1u);
+    CHECK(reg.patchConflicts()[0].targetId == "base_gothic:itmi_gold");
+    CHECK(reg.patchConflicts()[0].previousModId == "mod_a");
+    CHECK(reg.patchConflicts()[0].modId == "mod_b");
+
+    // Disable keeps runtime ID valid and allows freeze() even with active dependents
+    CHECK(reg.applyPatchesJson("mod_c", R"({"patches":[{"domain":"items","target":"gothic:itmi_gold","op":"disable"}]})", cw, err));
+    CHECK(reg.findItem("base_gothic:itmi_gold")->disabled);
+    CHECK(reg.runtimeIdOfItem("base_gothic:itmi_gold") == std::optional<uint32_t>(10u));
+    CHECK(reg.freeze(err));
+  }
+  {
+    // Removing an item referenced by trades / trophies / placements fails freeze()
+    for(const char* depJson : {
+          R"({"items":[{"id":"base_gothic:itmi_gold","runtime_id":10,"name":"Gold","category":"misc","base_value":1}],"trades":[{"id":"base_gothic:t0","trader_id":"base_gothic:npc_0","batches":[{"id":"b0","grants":[{"item_id":"base_gothic:itmi_gold","amount":1}]}]}]})",
+          R"({"items":[{"id":"base_gothic:itmi_gold","runtime_id":10,"name":"Gold","category":"misc","base_value":1}],"trophies":[{"id":"base_gothic:tf0","target":"species:id_wolf","talent":"0","grants":[{"item_id":"base_gothic:itmi_gold","amount":1}]}]})",
+          R"({"items":[{"id":"base_gothic:itmi_gold","runtime_id":10,"name":"Gold","category":"misc","base_value":1}],"placements":[{"id":"base_gothic:pl0","world_id":"NEWWORLD.ZEN","kind":"mob","loot":[{"item_id":"base_gothic:itmi_gold","count":1}]}]})"
+        }) {
+      ContentRegistry bad;
+      CHECK(bad.loadDataJson("base_gothic", depJson, err));
+      std::vector<std::string> w;
+      CHECK(bad.applyPatchesJson("rm", R"({"patches":[{"domain":"items","target":"base_gothic:itmi_gold","op":"remove"}]})", w, err));
+      std::string fErr;
+      CHECK(!bad.freeze(fErr));
+      }
+    // Removing the item succeeds if the dependent trophy is disabled
+    ContentRegistry okDisabled;
+    CHECK(okDisabled.loadDataJson("base_gothic", R"({
+      "items":[{"id":"base_gothic:itmi_gold","runtime_id":10,"name":"Gold","category":"misc","base_value":1}],
+      "trophies":[{"id":"base_gothic:tf0","target":"species:id_wolf","talent":"0","grants":[{"item_id":"base_gothic:itmi_gold","amount":1}]}]
+    })", err));
+    std::vector<std::string> w;
+    CHECK(okDisabled.applyPatchesJson("rm", R"({"patches":[{"domain":"items","target":"base_gothic:itmi_gold","op":"remove"},{"domain":"trophies","target":"base_gothic:tf0","op":"disable"}]})", w, err));
+    CHECK(okDisabled.freeze(err));
+  }
+
+  // 4. Malformed npc_registry_map boundaries + gothic:* alias remap + string_view stability after freeze()
+  {
+    ContentRegistry reg;
+    NpcArchetypeDef bosper{};
+    bosper.id = "base_gothic:vlk_413_bosper";
+    bosper.name = "Bosper";
+    CHECK(reg.registerStockNpc("base_gothic:vlk_413_bosper", 413u, bosper, err));
+    for(int i = 0; i < 500; ++i) {
+      StringEntryDef s;
+      s.id = "str_mod:k_" + std::to_string(i);
+      s.ownerMod = "str_mod";
+      s.text["default"] = "Value_" + std::to_string(i);
+      CHECK(reg.registerString(std::move(s), err));
+      }
+    CHECK(reg.freeze(err));
+
+    const std::string_view sv = reg.findStringText("str_mod:k_499", "default");
+    CHECK(sv == "Value_499");
+
+    std::unordered_map<uint32_t, uint32_t> itemMap, npcMap;
+    std::vector<std::string> missing;
+    std::string rErr;
+    CHECK(!reg.buildSaveRemap(R"({"format":1,"registry_map":{},"npc_registry_map":[]})", itemMap, npcMap, missing, rErr));
+    CHECK(!reg.buildSaveRemap(R"({"format":1,"registry_map":{},"npc_registry_map":{"base_gothic:vlk_413_bosper":"bad"}})", itemMap, npcMap, missing, rErr));
+    CHECK(!reg.buildSaveRemap(R"({"format":1,"registry_map":{},"npc_registry_map":{"base_gothic:vlk_413_bosper":-1}})", itemMap, npcMap, missing, rErr));
+    CHECK(!reg.buildSaveRemap(R"({"format":1,"npc_registry_map":{}})", itemMap, npcMap, missing, rErr));
+    CHECK(reg.buildSaveRemap(R"({"format":1,"registry_map":{},"npc_registry_map":{"gothic:vlk_413_bosper":99999,"mod_x:gone":55555}})",
+                             itemMap, npcMap, missing, rErr));
+    CHECK(npcMap[99999u] == 413u);
+    CHECK(missing.size() == 1u && missing[0] == "mod_x:gone");
+    CHECK(sv == "Value_499");
+  }
+
+  std::cout << "PASS: Adversarial boundary probes (paths, indices, cross-domain, cycles, alias conflicts, remove/disable, malformed npc_registry_map, string_view stability)\n";
+  }
+
+void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRoot, const fs::path& g2Arg) {
+  fs::path gothicDir = g2Arg;
+  if(fs::is_regular_file(g2Arg / "base.json")) {
+    setEnvVar("OPENGOTHIC_BASE", g2Arg.string().c_str());
+    if(const char* envG2 = std::getenv("GOTHIC_DIR"); envG2 != nullptr && *envG2 != '\0')
+      gothicDir = fs::path(envG2);
+    } else {
+    setEnvVar("OPENGOTHIC_BASE", nullptr);
+    }
+  setEnvVar("OPENGOTHIC_BASE_STORE", "");
+  setEnvVar("OPENGOTHIC_MODS_DISABLED", nullptr);
+  setEnvVar("OPENGOTHIC_GAME", nullptr);
+  setEnvVar("OPENGOTHIC_ENGINE_CORE", nullptr);
+
+  const fs::path modsRoot = tmpRoot / "g2_patch_mods";
+  const fs::path modADir  = modsRoot / "patch_mod_a";
+  const fs::path modBDir  = modsRoot / "patch_mod_b";
+  const fs::path userContent = tmpRoot / "user_content";
+  fs::remove_all(modsRoot);
+  fs::remove_all(userContent);
+  fs::create_directories(userContent / "textures");
+  writeTextFile(userContent / "textures" / "USER_DUMMY.TXT", "ok");
+
+  // Step 1: Probe stock base_gothic layout + discover a real starting chest VOB in NEWWORLD.ZEN
+  fs::path baseRoot;
+  uint32_t chestAId = 0;
+  std::string chestAVobName;
+  Tempest::Vec3 chestAPos{};
+  uint32_t chestBId = 0;
+  std::string chestBVobName;
+  {
+    setEnvVar("OPENGOTHIC_CONTENT", nullptr);
+    setEnvVar("OPENGOTHIC_MODS", nullptr);
+    const std::string g2Str = gothicDir.string();
+    const char* argv[] = {"gothic-modkit-patches-contract", "-g", g2Str.c_str(), "-nomenu", "-nointro"};
+    CommandLine cmd(int(sizeof(argv) / sizeof(argv[0])), argv);
+    Resources res;
+    Gothic g;
+    g.setupGlobalScripts();
+
+    baseRoot = Resources::baseDir();
+    CHECK(!baseRoot.empty());
+    CHECK(fs::is_regular_file(baseRoot / "mod.json"));
+    CHECK(fs::is_regular_file(baseRoot / "data" / "items.json"));
+    CHECK(fs::is_regular_file(baseRoot / "data" / "trades.json"));
+    CHECK(fs::is_regular_file(baseRoot / "data" / "trophies.json"));
+    CHECK(fs::is_regular_file(baseRoot / "data" / "placements.json"));
+    CHECK(fs::is_regular_file(baseRoot / "data" / "ou.json"));
+    CHECK(fs::is_regular_file(baseRoot / "data" / "svm.json"));
+    CHECK(fs::is_directory(baseRoot / "content" / "worlds"));
+    CHECK(fs::is_directory(baseRoot / "content" / "audio"));
+    // Single-copy check: no duplicate asset dirs at baseRoot/ and zero symlinks anywhere under baseRoot
+    CHECK(!fs::exists(baseRoot / "textures"));
+    CHECK(!fs::exists(baseRoot / "worlds"));
+    CHECK(!fs::exists(baseRoot / "audio"));
+    CHECK(!fs::exists(baseRoot / "music"));
+    size_t symlinks = 0;
+    for(const auto& entry : fs::recursive_directory_iterator(baseRoot, fs::directory_options::skip_permission_denied)) {
+      std::error_code ec;
+      if(entry.is_symlink(ec))
+        ++symlinks;
+      }
+    CHECK(symlinks == 0u);
+
+    // Find two oCMobContainer chests in NEWWORLD.ZEN
+    const auto worldData = WorldData::read(Resources::worldBaseDir("NEWWORLD.ZEN"));
+    std::function<void(const std::vector<std::shared_ptr<asset::VirtualObject>>&)> visit;
+    visit = [&](const std::vector<std::shared_ptr<asset::VirtualObject>>& vobs) {
+      for(const auto& v : vobs) {
+        if(v->type == asset::VirtualObjectType::oCMobContainer) {
+          const auto* c = dynamic_cast<const asset::VContainer*>(v.get());
+          if(c != nullptr) {
+            if(chestAId == 0 && !c->contents.empty()) {
+              chestAId      = c->id;
+              chestAVobName = c->vob_name;
+              chestAPos     = {c->position.x, c->position.y, c->position.z};
+              } else if(chestBId == 0 && c->id != chestAId && !c->contents.empty()) {
+              chestBId      = c->id;
+              chestBVobName = c->vob_name;
+              }
+            }
+          }
+        visit(v->children);
+        }
+      };
+    visit(worldData.vobs);
+    CHECK(chestAId != 0 && chestBId != 0);
+  }
+
+  // Step 2: Create two addon mods patching stock G2 records via patches/*.json ONLY (0 C++ changes)
+  // Mod A: registers starter chest placement entries + patches sword damage, trades, trophies, ou, svm
+  writeTextFile(modADir / "mod.json", R"({
+  "id": "patch_mod_a",
+  "version": "1.0.0",
+  "sdk_api": "^2.0",
+  "data": ["data/placements.json"],
+  "patches": ["patches/mod_a.json"]
+})");
+  {
+    std::ostringstream pl;
+    pl << R"({"placements":[)"
+       << R"({"id":"patch_mod_a:newworld_mob_)" << chestAId << R"(","world_id":"base_gothic:newworld","kind":"mob",)"
+       << R"("pos":[)" << chestAPos.x << "," << chestAPos.y << "," << chestAPos.z << R"(],"locked":false},)"
+       << R"({"id":"patch_mod_a:newworld_mob_)" << chestBId << R"(","world_id":"base_gothic:newworld","kind":"mob","locked":false})"
+       << R"(]})";
+    writeTextFile(modADir / "data" / "placements.json", pl.str());
+  }
+  writeTextFile(modADir / "patches" / "mod_a.json", R"({
+  "patches": [
+    { "domain": "items", "target": "base_gothic:itmw_1h_sld_sword", "op": "merge", "field": "damage.edge", "value": 77 },
+    { "domain": "items", "target": "base_gothic:itfo_cheese", "op": "merge", "field": "base_value", "value": 777 },
+    { "domain": "trades", "target": "base_gothic:b_givetradeinv_matteo", "op": "array_add", "field": "batches[0].grants", "value": { "item_id": "base_gothic:itmw_1h_sld_sword", "amount": 3 } },
+    { "domain": "trades", "target": "base_gothic:b_givetradeinv_bosper", "op": "array_add", "field": "batches[0].grants", "value": { "item_id": "base_gothic:itmw_1h_sld_sword", "amount": 2 } },
+    { "domain": "trophies", "target": "base_gothic:trophy_taught_0_0", "op": "merge", "set": { "talent": "unconditional", "grants[0].amount": 5 } },
+    { "domain": "ou", "target": "base_gothic:svm_1_milgreetings", "op": "merge", "field": "text.default", "value": "PATCHED_FOR_THE_KING_UTF8" },
+    { "domain": "svm", "target": "base_gothic:svm.1.milgreetings", "op": "merge", "field": "text.default", "value": "SVM_PATCHED_GREET" }
+  ]
+})");
+
+  // Mod B depends on Mod A: overwrites sword edge damage (conflict!), patches chest A & disables chest B
+  writeTextFile(modBDir / "mod.json", R"({
+  "id": "patch_mod_b",
+  "version": "1.0.0",
+  "sdk_api": "^2.0",
+  "dependencies": ["patch_mod_a"],
+  "patches": ["patches/mod_b.json"]
+})");
+  {
+    std::ostringstream mb;
+    mb << R"({"patches":[)"
+       << R"({"domain":"items","target":"base_gothic:itmw_1h_sld_sword","op":"merge","set":{"damage.edge":99,"base_value":432}},)"
+       << R"({"domain":"placements","target":"patch_mod_a:newworld_mob_)" << chestAId << R"(","op":"merge","set":{)"
+       << R"("pos.y":)" << (chestAPos.y + 50.0f) << R"(,"yaw":45.0,"locked":true,"key_item":"base_gothic:itmi_gold","pick_lock_combo":"LRRL",)"
+       << R"("loot":[{"item_id":"base_gothic:itmw_1h_sld_sword","count":4}]}},)"
+       << R"({"domain":"placements","target":"patch_mod_a:newworld_mob_)" << chestBId << R"(","op":"disable"})"
+       << R"(]})";
+    writeTextFile(modBDir / "patches" / "mod_b.json", mb.str());
+  }
+
+  // Step 3: Mount base_gothic + mods + OPENGOTHIC_CONTENT and launch live GameSession("NEWWORLD.ZEN")
+  const std::string g2Str   = gothicDir.string();
+  const std::string modsStr = modsRoot.string();
+  const std::string userStr = userContent.string();
+  const std::string coreStr = (repoRoot / "assets" / "engine-core").string();
+  setEnvVar("OPENGOTHIC_CONTENT", userStr.c_str());
+  setEnvVar("OPENGOTHIC_MODS", modsStr.c_str());
+  setEnvVar("OPENGOTHIC_ENGINE_CORE", coreStr.c_str());
+
+  const char* argv[] = {
+    "gothic-modkit-patches-contract",
+    "-g", g2Str.c_str(),
+    "--mods", modsStr.c_str(),
+    "--engine-core", coreStr.c_str(),
+    "-nomenu",
+    "-nointro",
+    };
+  CommandLine cmd(int(sizeof(argv) / sizeof(argv[0])), argv);
+  Resources res;
+  Gothic gothic;
+  gothic.isNpcInDialogFn = [](const Npc*) { return false; };
+  gothic.setupGlobalScripts();
+
+  // Verify contentDirs() precedence: engine-core < base_gothic/content < mod_a < mod_b < OPENGOTHIC_CONTENT
+  const auto cdirs = Resources::contentDirs();
+  CHECK(!cdirs.empty() && cdirs.back() == fs::path(userStr));
+  size_t posBase = size_t(-1), posCore = size_t(-1), posUser = cdirs.size() - 1u;
+  for(size_t i = 0; i < cdirs.size(); ++i) {
+    std::error_code ec;
+    if(fs::equivalent(cdirs[i], baseRoot / "content", ec))
+      posBase = i;
+    else if(fs::equivalent(cdirs[i], fs::path(coreStr), ec))
+      posCore = i;
+    }
+  CHECK(posCore != size_t(-1) && posBase != size_t(-1));
+  CHECK(posCore < posBase && posBase < posUser);
+
+  GameMusic music;
+  auto session = std::make_unique<GameSession>("NEWWORLD.ZEN");
+  auto* vm    = session->script();
+  auto* world = session->world();
+  Npc* player = session->player();
+  CHECK(vm != nullptr && world != nullptr && player != nullptr);
+
+  const auto& reg  = session->contentRegistry();
+  const auto& host = session->modHost();
+  CHECK(host.activeGameId() == "base_gothic");
+  CHECK(!host.manifests().empty() && host.manifests()[0].id == "base_gothic");
+  CHECK(host.manifests()[0].kind == modkit::ModKind::Game);
+
+  // (1) Verify stock sword (base_gothic:itmw_1h_sld_sword) damage & price patched in GameScript
+  const auto swordIdOpt  = reg.runtimeIdOfItem("base_gothic:itmw_1h_sld_sword");
+  const auto cheeseIdOpt = reg.runtimeIdOfItem("base_gothic:itfo_cheese");
+  const auto teethIdOpt  = reg.runtimeIdOfItem("base_gothic:itat_teeth");
+  CHECK(swordIdOpt.has_value() && cheeseIdOpt.has_value() && teethIdOpt.has_value());
+  Item* heroSword = player->addItem(*swordIdOpt, 1u);
+  CHECK(heroSword != nullptr);
+  if(heroSword != nullptr) {
+    CHECK(heroSword->handle().damage[DamageType::EDGE] == 99);
+    CHECK(heroSword->handle().damage_total == 99);
+    CHECK(heroSword->cost() == 432);
+    // Regression M2: patching damage/base_value on a stock weapon must preserve stock equip requirements
+    CHECK(heroSword->handle().cond_value[2] == 50);
+    }
+
+  // (2) Verify stock merchant trade patched in BOTH dialogFunction (Matteo) & settleNpcInventory (Bosper) + item price
+  const auto matteoIdOpt = reg.runtimeIdOfNpc("base_gothic:vlk_416_matteo");
+  const auto bosperIdOpt = reg.runtimeIdOfNpc("base_gothic:vlk_413_bosper");
+  CHECK(matteoIdOpt.has_value() && bosperIdOpt.has_value());
+
+  Npc* matteo = world->findNpcByInstance(*matteoIdOpt);
+  CHECK(matteo != nullptr);
+  if(matteo != nullptr) {
+    const size_t beforeSwords = matteo->itemCount(*swordIdOpt);
+    const auto resMat = vm->callStoryFunction("B_GIVETRADEINV_MATTEO", matteo, player, {matteo});
+    CHECK(resMat.ok);
+    CHECK(matteo->itemCount(*swordIdOpt) >= beforeSwords + 3u);
+    bool sawPatchedCheese = false;
+    for(auto it = matteo->inventory().iterator(Inventory::T_Inventory); it.isValid(); ++it) {
+      if(it->clsId() == *cheeseIdOpt) {
+        CHECK(it->cost() == 777);
+        // Regression M2: patching only base_value on a stock item must preserve its stock main_flag & on_state callback
+        CHECK(it->handle().main_flag == int32_t(ITM_CAT_FOOD));
+        CHECK(it->handle().on_state[0] != 0);
+        sawPatchedCheese = true;
+        }
+      }
+    CHECK(sawPatchedCheese);
+    }
+
+  // Regression M2: base_gothic exported item categories and NPC protections must match Gothic II bitmasks & DamageType indices
+  {
+    const auto* palArmor = reg.findItem("base_gothic:itar_pal_m");
+    CHECK(palArmor != nullptr);
+    if(palArmor != nullptr) {
+      CHECK(palArmor->record.main_flag == int32_t(ITM_CAT_ARMOR));
+      CHECK(!palArmor->stackable);
+      }
+    const auto* healthPot = reg.findItem("base_gothic:itpo_health_01");
+    CHECK(healthPot != nullptr);
+    if(healthPot != nullptr)
+      CHECK(healthPot->record.main_flag == int32_t(ITM_CAT_POTION));
+    const auto* fireRune = reg.findItem("base_gothic:itru_firebolt");
+    CHECK(fireRune != nullptr);
+    if(fireRune != nullptr)
+      CHECK(fireRune->record.main_flag == int32_t(ITM_CAT_RUNE));
+
+    const auto* troll = reg.findNpc("base_gothic:troll");
+    CHECK(troll != nullptr);
+    if(troll != nullptr) {
+      auto pMagic = troll->protections.find("magic");
+      auto pPoint = troll->protections.find("point");
+      CHECK(pMagic != troll->protections.end() && pMagic->second == 250);
+      CHECK(pPoint != troll->protections.end() && pPoint->second == -1);
+      }
+  }
+
+  Npc* bosper = world->findNpcByInstance(*bosperIdOpt);
+  CHECK(bosper != nullptr);
+  if(bosper != nullptr) {
+    bosper->setSimTier(NpcSimTier::Full);
+    bosper->setProcessPolicy(NpcProcessPolicy::AiNormal);
+    bosper->handle().aivar[49] = 0;
+    const size_t beforeSwords = bosper->itemCount(*swordIdOpt);
+    const auto resBos = vm->callStoryFunction("B_GIVETRADEINV", bosper, bosper, {bosper});
+    CHECK(resBos.ok);
+    const size_t afterSwords = bosper->itemCount(*swordIdOpt);
+    CHECK(afterSwords >= beforeSwords + 2u);
+    }
+
+  // (3) Verify wolf death trophy patched & read back in giveDeathTrophies
+  Npc* wolf = world->addNpc("WOLF", "START");
+  CHECK(wolf != nullptr);
+  if(wolf != nullptr) {
+    const size_t beforeTeeth = wolf->itemCount(*teethIdOpt);
+    wolf->changeAttribute(ATR_HITPOINTS, -wolf->attribute(ATR_HITPOINTSMAX) - 10, false);
+    world->tick(50);
+    CHECK(wolf->itemCount(*teethIdOpt) >= beforeTeeth + 5u);
+    }
+
+  // (4) Verify starting chest placement (pos, yaw, locked, key_item, pick_lock_combo, loot, disabled) in Interactive
+  Interactive* foundChestA = nullptr;
+  Interactive* foundChestB = nullptr;
+  for(uint32_t i = 0; ; ++i) {
+    Interactive* mob = world->mobsiById(i);
+    if(mob == nullptr)
+      break;
+    if(mob->zenId() == chestAId)
+      foundChestA = mob;
+    else if(mob->zenId() == chestBId)
+      foundChestB = mob;
+    }
+  CHECK(foundChestA != nullptr && foundChestB != nullptr);
+  if(foundChestA != nullptr) {
+    if(std::fabs(foundChestA->position().y - (chestAPos.y + 50.0f)) >= 1.0f) {
+      std::fprintf(stderr, "DIAG chestA id=%u vob='%s' posY=%.2f expected=%.2f locked=%d key='%s' pick='%s' swords=%zu\n",
+                   chestAId, chestAVobName.c_str(), foundChestA->position().y, chestAPos.y + 50.0f,
+                   int(foundChestA->isLocked()), std::string(foundChestA->keyName()).c_str(),
+                   std::string(foundChestA->pickLockCode()).c_str(),
+                   foundChestA->inventory().itemCount(*swordIdOpt));
+      }
+    CHECK(std::fabs(foundChestA->position().y - (chestAPos.y + 50.0f)) < 1.0f);
+    CHECK(foundChestA->isLocked());
+    CHECK(foundChestA->keyName() == "base_gothic:itmi_gold");
+    CHECK(foundChestA->pickLockCode() == "LRRL");
+    CHECK(foundChestA->inventory().itemCount(*swordIdOpt) == 4u);
+    }
+  if(foundChestB != nullptr) {
+    if(!foundChestB->startItems().empty() || !foundChestB->inventory().isEmpty()) {
+      std::fprintf(stderr, "DIAG chestB id=%u vob='%s' locked=%d startItems='%s' invEmpty=%d\n",
+                   chestBId, chestBVobName.c_str(), int(foundChestB->isLocked()),
+                   std::string(foundChestB->startItems()).c_str(),
+                   int(foundChestB->inventory().isEmpty()));
+      }
+    CHECK(!foundChestB->isLocked());
+    CHECK(foundChestB->startItems().empty());
+    CHECK(foundChestB->inventory().isEmpty());
+    }
+
+  // (5) Verify OU & SVM localization strings patched while preserving original .WAV audio cue
+  CHECK(session->messageByName("SVM_1_MILGreetings") == "PATCHED_FOR_THE_KING_UTF8");
+  CHECK(vm->originalMessageName("SVM_1_MILGreetings") == "SVM_1_MILGreetings");
+  const auto* ouEntry = reg.findString("base_gothic:svm_1_milgreetings");
+  CHECK(ouEntry != nullptr && ouEntry->audio == "SVM_1_MILGreetings.WAV");
+  CHECK(session->messageFromSvm("$MILGreetings", 1) == "SVM_PATCHED_GREET");
+
+  // (6) Verify multi-mod conflict provenance & ModHub badge in G2 session
+  CHECK(reg.patchConflicts().size() == 1u);
+  {
+    modkit::HeadlessWorldAdapter g2HubWorld(reg);
+    g2HubWorld.addActor("HERO", true);
+    session->modHost().openModHub(g2HubWorld);
+    bool g2SawConflictBadge = false;
+    if(g2HubWorld.activePanel().has_value() && !g2HubWorld.activePanel()->body.empty()) {
+      for(const auto& opt : g2HubWorld.activePanel()->body[0].options) {
+        if(opt.id == "mods" && opt.badge.find("(1!)") != std::string::npos)
+          g2SawConflictBadge = true;
+        }
+      }
+    CHECK(g2SawConflictBadge);
+  }
+
+  // (7) Verify v57, v58 ("gothic:*", CP1251 RecordSource::Gothic), and v59 ("base_gothic:*", npc_registry_map) saves
+  session->modHost().stateStore().modifyReputation("gothic:blacksmiths", 25);
+  std::vector<uint8_t> saveV59Bytes;
+  {
+    Tempest::MemWriter w(saveV59Bytes);
+    Serialize fout(w);
+    Tempest::Pixmap emptyThumb;
+    session->save(fout, "M2 Save V59", emptyThumb);
+  }
+  CHECK(!saveV59Bytes.empty());
+
+  std::string savedManifestV59;
+  std::string savedRepV59;
+  {
+    Tempest::MemReader r(saveV59Bytes);
+    Serialize fin(r);
+    CHECK(fin.setEntry("mods/manifest.json"));
+    fin.read(savedManifestV59);
+    CHECK(fin.setEntry("mods/reputation.json"));
+    fin.read(savedRepV59);
+  }
+  CHECK(savedManifestV59.find("\"game_id\":\"base_gothic\"") != std::string::npos);
+  CHECK(savedManifestV59.find("\"npc_registry_map\"") != std::string::npos);
+  CHECK(savedManifestV59.find("\"base_gothic:itmw_1h_sld_sword\"") != std::string::npos);
+
+  const std::string v58Manifest = replaceFirst(
+      replaceFirst(savedManifestV59, "\"game_id\":\"base_gothic\"", "\"game_id\":\"gothic\""),
+      "\"base_gothic:", "\"gothic:");
+  const std::string v58Rep = replaceFirst(savedRepV59, "\"base_gothic:", "\"gothic:");
+
+  const std::vector<uint8_t> saveV58Bytes = repackSaveZip(saveV59Bytes, 58u, false, &v58Manifest, &v58Rep);
+  const std::vector<uint8_t> saveV57Bytes = repackSaveZip(saveV59Bytes, 57u, true, nullptr, nullptr);
+
+  // Direct GameScript::loadItem test for v58 CP1251 RecordSource::Gothic + disabled/removed item archive alignment
+  {
+    std::vector<uint8_t> streamBytes;
+    {
+      Tempest::MemWriter w(streamBytes);
+      Serialize fout(w);
+      fout.setVersion(58u);
+      fout.setGlobalVersion(58u);
+      fout.setEntry("v58_items");
+      uint32_t symSword = *swordIdOpt;
+      ItemRecord cpRec{};
+      cpRec.name        = "\xCC\xE5\xF7";     // "Меч" in Windows-1251
+      cpRec.description = "\xCE\xEF\xE8\xF1"; // "Опис" in Windows-1251
+      cpRec.value       = 123;
+      fout.write(symSword, cpRec);
+
+      uint32_t missingSym = modkit::ContentRegistry::ModItemIdBase + 7777u;
+      ItemRecord remRec{};
+      remRec.name = "RemovedModSword";
+      uint32_t sentinel = 0xC0FFEE42u;
+      fout.write(missingSym, remRec, sentinel);
+    }
+    Tempest::MemReader r(streamBytes);
+    Serialize fin(r);
+    fin.setVersion(58u);
+    fin.setGlobalVersion(58u);
+    CHECK(fin.setEntry("v58_items"));
+
+    Item scratchItem(*world, *swordIdOpt, Item::T_Inventory);
+    uint32_t kindLoaded = 0;
+    auto loadedCp = vm->loadItem(fin, scratchItem, kindLoaded);
+    CHECK(loadedCp != nullptr);
+    if(loadedCp != nullptr && loadedCp->name != "\xD0\x9C\xD0\xB5\xD1\x87") {
+      std::fprintf(stderr, "DIAG cp1251 loaded name='%s' (len=%zu) desc='%s'\n",
+                   loadedCp->name.c_str(), loadedCp->name.size(), loadedCp->description.c_str());
+      }
+    CHECK(loadedCp->name == "\xD0\x9C\xD0\xB5\xD1\x87");        // UTF-8 "Меч"
+    CHECK(loadedCp->description == "\xD0\x9E\xD0\xBF\xD0\xB8\xD1\x81"); // UTF-8 "Опис"
+
+    uint32_t remKind = 0;
+    auto loadedMissing = vm->loadItem(fin, scratchItem, remKind);
+    CHECK(loadedMissing != nullptr && remKind == uint32_t(-1));
+    uint32_t sentinelOut = 0;
+    fin.read(sentinelOut);
+    CHECK(sentinelOut == 0xC0FFEE42u);
+  }
+
+  session.reset();
+
+  auto checkReload = [&](const std::vector<uint8_t>& bytes, bool checkRep, const char* label) {
+    Tempest::MemReader r(bytes);
+    Serialize fin(r);
+    auto reloaded = std::make_unique<GameSession>(fin);
+    CHECK(reloaded->takeModLoadWarning().empty());
+    CHECK(reloaded->player() != nullptr);
+    if(reloaded->player() != nullptr) {
+      CHECK(reloaded->player()->itemCount(*swordIdOpt) >= 1u);
+      }
+    if(checkRep) {
+      CHECK(reloaded->modHost().stateStore().reputation("base_gothic:blacksmiths") == 25);
+      CHECK(reloaded->modHost().stateStore().reputation("gothic:blacksmiths") == 25);
+      }
+    CHECK(reloaded->world() != nullptr && reloaded->world()->findNpcByInstance(*matteoIdOpt) != nullptr);
+    std::cout << "PASS: Reloaded " << label << " save cleanly\n";
+    };
+
+  checkReload(saveV59Bytes, true,  "v59 (base_gothic:*, npc_registry_map)");
+  checkReload(saveV58Bytes, true,  "v58 (gothic:* -> base_gothic:* migration)");
+  checkReload(saveV57Bytes, false, "v57 (no mods/manifest.json)");
+  std::cout << "PASS: Live G2 base_gothic + patches/*.json runtime hooks & v57-v59 saves\n";
+  }
+
+} // namespace
+
+int main(int argc, char** argv) {
+  fs::path g2Path;
+  bool g2Only = false;
+  for(int i = 1; i + 1 < argc; ++i) {
+    if(std::strcmp(argv[i], "--g2") == 0) {
+      g2Path = argv[++i];
+      } else if(std::strcmp(argv[i], "--g2-only") == 0) {
+      g2Path = argv[++i];
+      g2Only = true;
+      }
+    }
+
+  const fs::path tmpRoot = fs::temp_directory_path() / "gothic_modkit_patches_contract";
+  std::error_code ec;
+  fs::remove_all(tmpRoot, ec);
+  fs::create_directories(tmpRoot);
+
+  try {
+    const fs::path repoRoot(MODKIT_REPO_ROOT);
+
+    if(!g2Only) {
+      testCanonicalAliasingAndSaveCompare();
+      testAll17DomainsPatchesAndModHub(repoRoot, tmpRoot);
+      testAdversarialBoundaryProbes();
+      }
+    if(!g2Path.empty())
+      testG2BaseAndRuntimePatches(repoRoot, tmpRoot, g2Path);
+    }
+  catch(const std::exception& ex) {
+    std::fprintf(stderr, "UNHANDLED EXCEPTION: %s\n", ex.what());
+    fs::remove_all(tmpRoot, ec);
+    return 1;
+    }
+
+  fs::remove_all(tmpRoot, ec);
+  if(failCount != 0) {
+    std::fprintf(stderr, "gothic-modkit-patches-contract: %d failure(s)\n", failCount);
+    return 1;
+    }
+  std::cout << "ALL PHASE M2 MODKIT PATCHES CONTRACT TESTS PASSED\n";
+  return 0;
+  }

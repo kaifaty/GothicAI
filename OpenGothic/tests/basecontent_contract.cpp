@@ -619,7 +619,7 @@ struct BaseContentContract {
     }
 
   static size_t models(const fs::path& base) {
-    const auto index=json(base/"models/models.json");
+    const auto index=json(base/"content/models/models.json");
     require(index.HasMember("format") && index["format"].IsString() &&
             std::string_view(index["format"].GetString())=="gothic-models" && index["version"]==1,
             "model index must use gothic-models version 1");
@@ -959,7 +959,7 @@ struct BaseContentContract {
     }
 
   static size_t fonts(const fs::path& base, const Resources& resources, GothicText::Codepage page) {
-    const auto index=json(base/"fonts/fonts.json");
+    const auto index=json(base/"content/fonts/fonts.json");
     require(index.HasMember("format") && index["format"].IsString() &&
             std::string_view(index["format"].GetString())=="gothic-fonts" && index["version"]==1,
             "font index must use gothic-fonts version 1");
@@ -980,7 +980,7 @@ struct BaseContentContract {
       zenkit::Font source;
       source.load(reader.get());
       std::string atlas;
-      const auto loaded=FontData::readFont(base/"fonts"/(name+".json"),&atlas);
+      const auto loaded=FontData::readFont(base/"content/fonts"/(name+".json"),&atlas);
       require(source.name==loaded.name,name+": exact name bytes differ");
       equal(source.height,loaded.height,name+" height");
       equal(source.glyphs.size(),loaded.glyphs.size(),name+" glyph count");
@@ -2481,7 +2481,7 @@ struct BaseContentContract {
     }
 
   static void musicIntegrity(const fs::path& base,const fs::path& temporary) {
-    const auto original=MusicData::readIndex(base/"music");
+    const auto original=MusicData::readIndex(base/"content/music");
     const auto it=std::find_if(original.tracks.begin(),original.tracks.end(),
                                [](const auto& kv) { return !kv.second.failure && !kv.second.file.empty(); });
     require(it!=original.tracks.end(),"music integrity check needs a rendered track");
@@ -2518,9 +2518,10 @@ struct BaseContentContract {
 
   static void musicRuntime(const fs::path& base,const fs::path& temporary,const fs::path& censusPath) {
     const auto fixture=temporary/"music-runtime-base";
-    fs::create_directories(fixture);
-    linkBaseParts(base,fixture,{"music"});
-    fs::copy(base/"music",fixture/"music",fs::copy_options::recursive);
+    fs::create_directories(fixture/"content");
+    linkBaseParts(base,fixture,{"content"});
+    linkBaseParts(base/"content",fixture/"content",{"music"});
+    fs::copy(base/"content/music",fixture/"content/music",fs::copy_options::recursive);
     setenv("OPENGOTHIC_BASE",fixture.c_str(),1);
     std::string selectedKey;
     MusicData::Track selected;
@@ -2542,7 +2543,7 @@ struct BaseContentContract {
     require(provider.playFile(path,1.0f,true),"StreamMusicProvider must open rendered WAV payload");
     std::vector<int16_t> pcm(4096u*2u,0);
     provider.renderSound(pcm.data(),4096);
-    const auto file=fixture/"music"/selected.file;
+    const auto file=fixture/"content/music"/selected.file;
     auto corrupt=gothicglb::readFile(file);
     corrupt.at(0)^=1;
     gothicglb::writeFile(file,corrupt.data(),corrupt.size());
@@ -2567,7 +2568,7 @@ struct BaseContentContract {
     }
 
   static void musicCorpus(const fs::path& base) {
-    const auto index=MusicData::readIndex(base/"music");
+    const auto index=MusicData::readIndex(base/"content/music");
     zenkit::Vfs oracle;
     const auto gothic=fs::path(CommandLine::inst().rootPath()); fs::path work;
     const auto archives=BaseImport::mountRuntime(oracle,gothic,work);
@@ -2592,8 +2593,8 @@ struct BaseContentContract {
     }
 
   static void audioCorpus(const fs::path& base) {
-    const auto index=AudioData::readIndex(base/"audio");
-    const auto nativeJson=json(base/"audio/audio.json");
+    const auto index=AudioData::readIndex(base/"content/audio");
+    const auto nativeJson=json(base/"content/audio/audio.json");
     const auto sources=json(base/"sources/sources.json");
     std::map<std::string,const rapidjson::Value*> sourceRows;
     for(const auto& row:sources["files"].GetArray()) sourceRows.emplace(gothicglb::jsonToString(row["request"],"request"),&row);
@@ -3158,7 +3159,7 @@ struct BaseContentContract {
       for(const bool forceMips:{false,true}) {
         auto input=entry->open_read();
         const auto original=decodeArchive(*input,compiled,forceMips);
-        const auto converted=Resources::decodeBaseTexture(base/"textures"/file,forceMips);
+        const auto converted=Resources::decodeBaseTexture(base/"content/textures"/file,forceMips);
         texture(original,converted,key+" forceMips="+std::to_string(forceMips));
         }
       dds+=fs::path(file).extension()==".dds";
@@ -3172,7 +3173,7 @@ struct BaseContentContract {
       zenkit::MultiResolutionMesh archiveMesh;
       archiveMesh.load(input.get());
       const auto original=asset::fromZenKit(archiveMesh);
-      const auto converted=readBaseMesh(base/"meshes"/file);
+      const auto converted=readBaseMesh(base/"content/meshes"/file);
       auto difference=compareBaseMeshes(original,converted);
       require(difference.empty(),key+": "+difference);
       bool replaced=true;
@@ -3213,39 +3214,33 @@ struct BaseContentContract {
 
     const auto invalid=temporary/"invalid";
     for(const auto* kind:{"textures","meshes"}) {
-      fs::create_directories(invalid/kind);
-      auto index=json(base/kind/(std::string(kind)+".json"));
-      auto& size=index["archives"][0]["size"];
-      const auto old=size.GetUint64();
-      size.SetUint64(old+1);
-      writeJson(invalid/kind/(std::string(kind)+".json"),index);
-      std::printf("Reject %s archive size: %llu -> %llu\n",kind,
-                  static_cast<unsigned long long>(old),static_cast<unsigned long long>(old+1));
+      fs::create_directories(invalid/"content"/kind);
+      auto index=json(base/"content"/kind/(std::string(kind)+".json"));
+      auto& size=index["archives"][0]["size"]; const auto old=size.GetUint64(); size.SetUint64(old+1);
+      writeJson(invalid/"content"/kind/(std::string(kind)+".json"),index);
+      std::printf("Reject %s archive size: %llu -> %llu\n",kind,static_cast<unsigned long long>(old),static_cast<unsigned long long>(old+1));
       }
     setenv("OPENGOTHIC_BASE",invalid.c_str(),1);
     bool rejected=false;
-    try {
-      Resources resources;
-      Resources::loadBase();
-      }
+    try { Resources resources; Resources::loadBase(); }
     catch(const BaseStore::Error& error) { rejected=std::string(error.what()).find("content-convert resolve <game directory>")!=std::string::npos; }
     require(rejected,"invalid explicit base must fail with recovery instructions");
 
     for(const std::string kind:{"models","fonts","programs","outputunits","audio","music"}) {
+      const bool inContent = (kind=="models" || kind=="fonts" || kind=="audio" || kind=="music");
       const auto incomplete=temporary/("missing-"+kind+"-index");
-      fs::create_directories(incomplete/kind);
-      fs::copy_file(base/"base.json",incomplete/"base.json");
-      linkBaseParts(base,incomplete,{"base.json",kind});
-      for(const auto& file:fs::directory_iterator(base/kind))
-        if(file.path().filename()!=kind+".json") fs::create_symlink(file.path(),incomplete/kind/file.path().filename());
+      const auto srcDir = inContent ? (base/"content"/kind) : (base/kind);
+      const auto dstDir = inContent ? (incomplete/"content"/kind) : (incomplete/kind);
+      fs::create_directories(dstDir); fs::copy_file(base/"base.json",incomplete/"base.json");
+      if(inContent) { linkBaseParts(base,incomplete,{"base.json","content"}); linkBaseParts(base/"content",incomplete/"content",{kind}); }
+      else { linkBaseParts(base,incomplete,{"base.json",kind}); }
+      for(const auto& file:fs::directory_iterator(srcDir))
+        if(file.path().filename()!=kind+".json") fs::create_symlink(file.path(),dstDir/file.path().filename());
       setenv("OPENGOTHIC_BASE",incomplete.c_str(),1);
       std::string missingIndexError;
-      try {
-        Resources resources;
-        Resources::loadBase();
-        }
+      try { Resources resources; Resources::loadBase(); }
       catch(const BaseStore::Error& error) { missingIndexError=error.what(); }
-      require(missingIndexError.find("missing or unreadable base file: "+(incomplete/kind/(kind+".json")).string())!=std::string::npos &&
+      require(missingIndexError.find("missing or unreadable base file: "+(dstDir/(kind+".json")).string())!=std::string::npos &&
               missingIndexError.find("content-convert resolve <game directory>")!=std::string::npos,
               "base without "+kind+"/"+kind+".json must fail with recovery instructions");
       }

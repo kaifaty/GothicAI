@@ -181,34 +181,62 @@ Gothic::Gothic() {
     ouDef = "OU";
     }
 
+  std::vector<std::filesystem::path> modContentDirs;
+  std::vector<std::filesystem::path> modDataDirs;
+  std::vector<std::filesystem::path> modPkgDirs;
   if(const auto modsRoot = modkit::activeModsRoot(CommandLine::inst().modsDir()); !modsRoot.empty()) {
     std::string modErr;
-    auto modContentDirs = modkit::resolveModContentDirs(modsRoot, modkit::disabledModIdsFromEnv(), modErr);
+    modContentDirs = modkit::resolveModContentDirs(modsRoot, modkit::disabledModIdsFromEnv(), modErr);
     if(!modErr.empty())
       Log::e("[modkit] content stack error (", modsRoot.string(), "): ", modErr);
     else if(!modContentDirs.empty())
       Log::i("[modkit] mounted ", modContentDirs.size(), " mod content layer(s) from ", modsRoot.string());
-    Resources::setExtraContentDirs(std::move(modContentDirs));
 
     std::string dataErr;
-    auto modDataDirs = modkit::resolveModDataDirs(modsRoot, modkit::disabledModIdsFromEnv(), dataErr);
+    modDataDirs = modkit::resolveModDataDirs(modsRoot, modkit::disabledModIdsFromEnv(), dataErr);
     if(!dataErr.empty() && dataErr != modErr)
       Log::e("[modkit] data stack error (", modsRoot.string(), "): ", dataErr);
-    Resources::setModDataDirs(std::move(modDataDirs));
 
     std::string pkgErr;
-    auto modPkgDirs = modkit::resolveModPackageDirs(modsRoot, modkit::disabledModIdsFromEnv(), pkgErr);
+    modPkgDirs = modkit::resolveModPackageDirs(modsRoot, modkit::disabledModIdsFromEnv(), pkgErr);
     if(!pkgErr.empty() && pkgErr != modErr && pkgErr != dataErr)
       Log::e("[modkit] package stack error (", modsRoot.string(), "): ", pkgErr);
-    Resources::setPackageDirs(std::move(modPkgDirs));
-    } else {
-    Resources::setExtraContentDirs({});
-    Resources::setModDataDirs({});
-    Resources::setPackageDirs({});
     }
 
+  Resources::setExtraContentDirs({});
+  Resources::setModDataDirs({});
+  Resources::setPackageDirs({});
   Resources::loadBase({.projectedOnly=true,.catalogVersion=NativeBaseCatalog::catalogVersion,
                        .oldestCatalogVersion=NativeBaseCatalog::oldestCatalogVersion});
+
+  std::vector<std::filesystem::path> layers;
+  std::vector<std::filesystem::path> dataLayers;
+  std::vector<std::filesystem::path> packageLayers;
+  std::error_code ec;
+  if(const auto coreDir = modkit::findEngineCoreDir(CommandLine::inst().engineCoreDir()); !coreDir.empty()) {
+    layers.push_back(coreDir);
+    packageLayers.push_back(coreDir);
+    if(const auto coreData = coreDir / "data"; std::filesystem::is_directory(coreData, ec))
+      dataLayers.push_back(coreData);
+    }
+  if(const auto baseContent = Resources::baseContentRoot();
+     !baseContent.empty() && std::filesystem::is_directory(baseContent, ec))
+    layers.push_back(baseContent);
+  if(const auto baseRoot = Resources::baseDir(); !baseRoot.empty()) {
+    packageLayers.push_back(baseRoot);
+    if(const auto baseData = baseRoot / "data"; std::filesystem::is_directory(baseData, ec))
+      dataLayers.push_back(baseData);
+    }
+  for(auto& d : modContentDirs)
+    layers.push_back(std::move(d));
+  for(auto& d : modDataDirs)
+    dataLayers.push_back(std::move(d));
+  for(auto& d : modPkgDirs)
+    packageLayers.push_back(std::move(d));
+
+  Resources::setModDataDirs(std::move(dataLayers));
+  Resources::setPackageDirs(std::move(packageLayers));
+  Resources::setExtraContentDirs(std::move(layers));
 
   Settings::inst().onSettingsChanged.bind(this,&Gothic::setupSettings);
   setupSettings();
