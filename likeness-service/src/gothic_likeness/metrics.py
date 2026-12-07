@@ -426,3 +426,153 @@ def render_parsing_overlay(
         edge = mc & (~ndimage.binary_erosion(mc, iterations=2))
         out[edge] = np.array(col, dtype=np.float32)
     return np.clip(np.round(out), 0, 255).astype(np.uint8)
+
+
+def extract_subject_mask(rgb: np.ndarray, *, tol: float = 22.0) -> np.ndarray:
+    """Estimate foreground subject mask against a uniform studio backdrop sampled from corners."""
+    arr = rgb.astype(np.float32)
+    h, w = arr.shape[:2]
+    pad = max(4, min(h, w) // 24)
+    corners = np.concatenate([
+        arr[:pad, :pad].reshape(-1, 3),
+        arr[:pad, w - pad :].reshape(-1, 3),
+        arr[h - pad :, :pad].reshape(-1, 3),
+        arr[h - pad :, w - pad :].reshape(-1, 3),
+    ], axis=0)
+    bg = np.median(corners, axis=0)
+    dist = np.linalg.norm(arr - bg[None, None, :], axis=-1)
+    # Border-connected flood fill marks true background while keeping interior dark/bright plant details
+    bg_seed = dist < tol
+    lbl, _ = ndimage.label(bg_seed)
+    border_labels = set(np.unique(np.concatenate([lbl[0, :], lbl[-1, :], lbl[:, 0], lbl[:, -1]]))) - {0}
+    if not border_labels:
+        return dist >= tol
+    is_bg = np.isin(lbl, list(border_labels))
+    return ~is_bg
+
+
+def frame_subject_square(
+    rgb: np.ndarray,
+    mask: np.ndarray,
+    *,
+    out_size: int = 448,
+    margin: float = 0.08,
+    bg_rgb: tuple[int, int, int] = (96, 96, 96),
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Crop foreground subject tightly into a square canvas on neutral grey; returns (rgb, mask, aspect_wh)."""
+    ys, xs = np.nonzero(mask)
+    if len(ys) < 32:
+        im = np.asarray(Image.fromarray(rgb).resize((out_size, out_size), Image.Resampling.BICUBIC), dtype=np.uint8)
+        m = np.ones((out_size, out_size), dtype=bool)
+        return im, m, float(rgb.shape[1]) / max(float(rgb.shape[0]), 1.0)
+    y0, y1 = int(ys.min()), int(ys.max()) + 1
+    x0, x1 = int(xs.min()), int(xs.max()) + 1
+    bw, bh = max(1, x1 - x0), max(1, y1 - y0)
+    aspect_wh = bw / float(bh)
+    crop_rgb = rgb[y0:y1, x0:x1].copy()
+    crop_m = mask[y0:y1, x0:x1]
+    crop_rgb[~crop_m] = np.asarray(bg_rgb, dtype=np.uint8)
+
+    usable = max(16, int(round(out_size * (1.0 - 2.0 * margin))))
+    scale = usable / float(max(bw, bh))
+    nw, nh = max(1, int(round(bw * scale))), max(1, int(round(bh * scale)))
+    im_rs = np.asarray(Image.fromarray(crop_rgb).resize((nw, nh), Image.Resampling.BICUBIC), dtype=np.uint8)
+    m_rs = np.asarray(
+        Image.fromarray(crop_m.astype(np.uint8) * 255).resize((nw, nh), Image.Resampling.NEAREST),
+        dtype=np.uint8,
+    ) > 127
+
+    canvas = np.empty((out_size, out_size, 3), dtype=np.uint8)
+    canvas[...] = np.asarray(bg_rgb, dtype=np.uint8)
+    m_canvas = np.zeros((out_size, out_size), dtype=bool)
+    ox = (out_size - nw) // 2
+    oy = (out_size - nh) // 2
+    canvas[oy : oy + nh, ox : ox + nw] = np.where(m_rs[..., None], im_rs, np.asarray(bg_rgb, dtype=np.uint8))
+    m_canvas[oy : oy + nh, ox : ox + nw] = m_rs
+    return canvas, m_canvas, aspect_wh
+
+
+def compute_object_dino_metrics(
+    cls_c: np.ndarray,
+    cls_r: np.ndarray,
+    patches_c: np.ndarray,
+    patches_r: np.ndarray,
+    rgb_c: np.ndarray,
+    rgb_r: np.ndarray,
+    mask_c: np.ndarray,
+    mask_r: np.ndarray,
+    aspect_c: float,
+    aspect_r: float,
+) -> dict[str, Any]:
+    """Compare non-face botanical/prop subjects via DINOv2 CLS + foreground patches, silhouette, and CIELAB."""
+    c_cls = np.asarray(cls_c, dtype=np.float64)
+    r_cls = np.asarray(cls_r, dtype=np.float64)
+    c_cls /= max(float(np.linalg.norm(c_cls)), 1e-9)
+    r_cls /= max(float(np.linalg.norm(r_cls)), 1e-9)
+    global_cos = float(np.dot(c_cls, r_cls))
+
+    pc = np.asarray(patches_c, dtype=np.float64)
+    pr = np.asarray(patches_r, dtype=np.float64)
+    pc /= np.maximum(np.linalg.norm(pc, axis=-1, keepdims=True), 1e-9)
+    pr /= np.maximum(np.linalg.norm(pr, axis=-1, keepdims=True), 1e-9)
+    grid_cos = np.sum(pc * pr, axis=-1)
+    gh, gw = grid_cos.shape
+
+    union_m = np.logical_or(mask_c, mask_r)
+    m_grid = np.asarray(
+        Image.fromarray(union_m.astype(np.uint8) * 255).resize((gw, gh), Image.Resampling.BILINEAR),
+        dtype=np.uint8,
+    ) > 64
+    fg_patch_cos = float(grid_cos[m_grid].mean()) if m_grid.any() else float(grid_cos.mean())
+
+    band_defs = {
+        "top_canopy": (0.0, 0.36),
+        "mid_body": (0.33, 0.70),
+        "base_stems": (0.66, 1.0),
+    }
+    bands: dict[str, float] = {}
+    for bname, (y0, y1) in band_defs.items():
+        iy0, iy1 = int(np.floor(y0 * gh)), max(int(np.ceil(y1 * gh)), 1)
+        bm = m_grid[iy0:iy1, :]
+        vals = grid_cos[iy0:iy1, :][bm] if bm.any() else grid_cos[iy0:iy1, :]
+        bands[bname] = round(float(vals.mean()), 4)
+
+    sil_iou = mask_iou(mask_c, mask_r)
+    fill_c = float(mask_c.mean())
+    fill_r = float(mask_r.mean())
+    aspect_dev = abs(aspect_r - aspect_c) / max(aspect_c, 1e-4)
+
+    color_info: dict[str, Any] | None = None
+    if int(mask_c.sum()) >= 32 and int(mask_r.sum()) >= 32:
+        lab_c = rgb_to_lab(rgb_c)[mask_c]
+        lab_r = rgb_to_lab(rgb_r)[mask_r]
+        med_c = np.median(lab_c, axis=0)
+        med_r = np.median(lab_r, axis=0)
+        color_info = {
+            "delta_e": round(float(np.linalg.norm(med_r - med_c)), 2),
+            "chroma_de": round(float(np.hypot(med_r[1] - med_c[1], med_r[2] - med_c[2])), 2),
+            "delta_l": round(float(med_r[0] - med_c[0]), 2),
+            "delta_a": round(float(med_r[1] - med_c[1]), 2),
+            "delta_b": round(float(med_r[2] - med_c[2]), 2),
+            "concept_lab": [round(float(v), 1) for v in med_c],
+            "render_lab": [round(float(v), 1) for v in med_r],
+        }
+
+    return {
+        "dinov2": {
+            "global_cls_cosine": round(global_cos, 4),
+            "patch_fg_cosine": round(fg_patch_cos, 4),
+            "patch_mean_cosine": round(float(grid_cos.mean()), 4),
+            "band_cosines": bands,
+        },
+        "silhouette": {
+            "iou": sil_iou,
+            "aspect_ratio_concept": round(aspect_c, 4),
+            "aspect_ratio_render": round(aspect_r, 4),
+            "aspect_ratio_dev": round(aspect_dev, 4),
+            "fill_concept": round(fill_c, 4),
+            "fill_render": round(fill_r, 4),
+            "fill_ratio_diff": round(abs(fill_r - fill_c), 4),
+        },
+        "color_lab": color_info,
+    }
