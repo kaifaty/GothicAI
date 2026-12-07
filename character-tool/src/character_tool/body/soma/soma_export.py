@@ -23,10 +23,12 @@ from .. import dds, fit
 from .soma_archetype import (
     apply_archetype_sculpt,
     build_arm_anchors,
+    fit_garment_torso_depth,
     get_archetype,
     normalize_arm_points,
     reparent_neck2_twist,
 )
+from .soma_head_stitch import stitch_head_and_soma_body
 from .soma_pose_audit import audit_and_tuck_poses, write_pose_audit
 from .soma_skin_transfer import fold_top4_weights, refine_garment_weights, smooth_neck_twist_weights
 
@@ -178,6 +180,8 @@ def export_hero(
     archetype_name: str = "gothic_male_hero",
     skip_dds: bool = False,
     auto_tuck: bool = True,
+    head_glb_path: Path | None = None,
+    head_glb_out: Path | None = None,
 ) -> None:
     arch = get_archetype(archetype_name)
     if build_scale is None:
@@ -281,6 +285,9 @@ def export_hero(
     outfit_jw_src = outfit_d.get("joint_weights_raw", outfit_d["joint_weights"])
     if arch.name != "none":
         outfit_co_sculpted, _ = apply_archetype_sculpt(outfit_d["co"], bt_soma_raw, joint_names, arch)
+        full_body_co = fitted["verts_outfit"]
+        outfit_co_sculpted, tailor_stats = fit_garment_torso_depth(outfit_co_sculpted, full_body_co)
+        print(f"[garment-tailor] {json.dumps(tailor_stats)}")
     else:
         outfit_co_sculpted = outfit_d["co"].copy()
     outfit_j4, outfit_w4, garment_stats = refine_garment_weights(
@@ -329,6 +336,59 @@ def export_hero(
         )
     )
 
+    # Compute head socket frame early so AAA head-to-body neck stitching shares the exact same bind matrix
+    soma_head_pos = rig_bind[sidx["Head"]][:3, 3]
+    gothic_head_pos = G("BIP01 HEAD")[:3, 3]
+    # Center hero-head-v2's anatomical neck opening cleanly over SOMA-X's upper neck axis (no forward thrust)
+    head_dy = float(159.6 * sc[1] - 161.2 - 1.5)
+    head_shift = np.array([0.0, head_dy, float(soma_head_pos[2] - gothic_head_pos[2] - 1.6)], dtype=np.float64)
+    m_head_sock_g = G("BIP01 HEAD").copy()
+    m_head_sock_g[:3, 3] += head_shift
+
+    skin_pre_gothic = False
+    skin_locked_normals: dict[int, np.ndarray] | None = None
+    skin_co_for_write = skin_co_audited
+    if head_glb_path is not None:
+        out_glb = head_glb_out if head_glb_out is not None else (out_root / "characters" / "hero" / "head.glb")
+        skin_p_g = s2g_pos(skin_co_audited, apply_scale=True)
+        ln0 = skin_d["loop_normal"].astype(np.float64)
+        skin_ln_g = np.c_[-ln0[:, 0] / sc[0], ln0[:, 1] / sc[1], ln0[:, 2] / sc[2]]
+        skin_ln_g /= np.maximum(np.linalg.norm(skin_ln_g, axis=1, keepdims=True), 1e-9)
+        (
+            skin_co_for_write,
+            st_tri_v,
+            st_tri_l,
+            st_uv,
+            st_ln_g,
+            skin_j4,
+            skin_w4,
+            stitch_rep,
+        ) = stitch_head_and_soma_body(
+            head_glb_path,
+            out_glb,
+            m_head_sock_g,
+            skin_p_g,
+            skin_d["tri_v"],
+            skin_d["tri_l"],
+            skin_d["uv"],
+            skin_ln_g,
+            skin_j4,
+            skin_w4,
+            joint_names,
+            y_n1_g=float(rig_bind[sidx["Neck1"]][1, 3]),
+            floor_y=-FLOOR,
+        )
+        skin_locked_normals = stitch_rep.pop("_locked_normals", None)
+        skin_d = {
+            **skin_d,
+            "tri_v": st_tri_v,
+            "tri_l": st_tri_l,
+            "uv": st_uv,
+            "loop_normal": st_ln_g,
+        }
+        skin_pre_gothic = True
+        print(f"[head-stitch] {json.dumps(stitch_rep)} -> {out_glb}")
+
     def write_part(
         d: dict,
         co_s: np.ndarray,
@@ -337,6 +397,8 @@ def export_hero(
         matname: str,
         texname: str,
         tex_size: int,
+        pre_gothic: bool = False,
+        locked_normals: dict[int, np.ndarray] | None = None,
     ) -> tuple[dict, dict]:
         co_s = np.asarray(co_s, dtype=np.float64)
         tri_l = d["tri_l"].astype(np.int64)
@@ -349,7 +411,7 @@ def export_hero(
         nv = len(co_s)
         assert nv <= 65535, f"{matname}: vertex count {nv} exceeds 16-bit MDM limit"
 
-        P = s2g_pos(co_s, apply_scale=True)
+        P = co_s if pre_gothic else s2g_pos(co_s, apply_scale=True)
         inv_bind = {n: np.linalg.inv(rig_bind[n]) for n in np.unique(j4[w4 > 0]).tolist()}
         Ph = np.c_[P, np.ones(nv)]
         weights = []
@@ -367,8 +429,11 @@ def export_hero(
         # Recompute smooth area-weighted shading normals from the final deformed Gothic geometry P
         # (reflecting archetype sculpt, multi-pose auto-tuck, build scale, and nonlinear arm-length normalization!),
         # oriented to agree with the mirrored pre-deform loop normals.
-        nr_ref = np.c_[-ln_s[:, 0] / sc[0], ln_s[:, 1] / sc[1], ln_s[:, 2] / sc[2]]
-        nr_ref /= np.maximum(np.linalg.norm(nr_ref, axis=1, keepdims=True), 1e-9)
+        if pre_gothic:
+            nr_ref = ln_s / np.maximum(np.linalg.norm(ln_s, axis=1, keepdims=True), 1e-9)
+        else:
+            nr_ref = np.c_[-ln_s[:, 0] / sc[0], ln_s[:, 1] / sc[1], ln_s[:, 2] / sc[2]]
+            nr_ref /= np.maximum(np.linalg.norm(nr_ref, axis=1, keepdims=True), 1e-9)
 
         loop_vertex = np.zeros(len(uv), dtype=np.int64)
         loop_vertex[tri_l.ravel()] = tri_v.ravel()
@@ -380,6 +445,9 @@ def export_hero(
             np.add.at(vn_g, tri_v[:, corner], fn_g)
         vn_len = np.linalg.norm(vn_g, axis=1, keepdims=True)
         nr_geom = np.where(vn_len[loop_vertex] > 1e-9, vn_g[loop_vertex] / np.maximum(vn_len[loop_vertex], 1e-9), nr_ref)
+        if locked_normals:
+            for vi_lock, n_lock in locked_normals.items():
+                nr_geom[loop_vertex == vi_lock] = n_lock
         nr = nr_geom / np.maximum(np.linalg.norm(nr_geom, axis=1, keepdims=True), 1e-9)
         uv_g = np.c_[uv[:, 0], 1.0 - uv[:, 1]]
         key = np.c_[loop_vertex, np.round(uv_g * 1e5), np.round(nr * 1e4)]
@@ -443,11 +511,11 @@ def export_hero(
     MESH = "HUM_BODY_HERO.MDM"
     RIGNAME = "HUM_RIG_SOMA"
     parts, reports = [], []
-    for d, co_arr, j_arr, w_arr, mat_name, tex_name in (
-        (skin_d, skin_co_audited, skin_j4, skin_w4, "OWN_HERO_BODY_SOMA", "OWN_HERO_BODY_SOMA.TGA"),
-        (outfit_d, outfit_co_sculpted, outfit_j4, outfit_w4, "OWN_HERO_OUTFIT_V9", "OWN_HERO_OUTFIT_V9.TGA"),
+    for d, co_arr, j_arr, w_arr, mat_name, tex_name, is_pg, lock_n in (
+        (skin_d, skin_co_for_write, skin_j4, skin_w4, "OWN_HERO_BODY_SOMA", "OWN_HERO_BODY_SOMA.TGA", skin_pre_gothic, skin_locked_normals),
+        (outfit_d, outfit_co_sculpted, outfit_j4, outfit_w4, "OWN_HERO_OUTFIT_V9", "OWN_HERO_OUTFIT_V9.TGA", False, None),
     ):
-        p, r = write_part(d, co_arr, j_arr, w_arr, mat_name, tex_name, 4096)
+        p, r = write_part(d, co_arr, j_arr, w_arr, mat_name, tex_name, 4096, pre_gothic=is_pg, locked_normals=lock_n)
         parts.append(p)
         reports.append(r)
 
@@ -504,16 +572,13 @@ def export_hero(
         "Neck1": "NECK",
         "Head": "HEAD",
     }
+    # Keep Spine1/Spine2/Chest at natural SOMA-X upright posture (align = identity) instead of forcing
+    # Gothic HUMANS.MDH's -10.4 deg backward thoracic tilt + +8.4 deg lumbar hyperlordosis onto SOMA-X's
+    # already straight anatomical spine (which puffed the chest out like a barrel in idle!).
     CHAIN = {
-        "Spine1": "Spine2",
-        "Spine2": "Chest",
-        "Chest": "Neck1",
         "Neck1": "Head",
     }
     DIRS = {
-        "Spine1": G("BIP01 SPINE1")[:3, 3] - G("BIP01 SPINE")[:3, 3],
-        "Spine2": G("BIP01 SPINE2")[:3, 3] - G("BIP01 SPINE1")[:3, 3],
-        "Chest":  G("BIP01 NECK")[:3, 3]   - G("BIP01 SPINE2")[:3, 3],
         "Neck1":  G("BIP01 HEAD")[:3, 3]   - G("BIP01 NECK")[:3, 3],
     }
     for Side, S in (("Left", "L"), ("Right", "R")):
@@ -590,12 +655,6 @@ def export_hero(
         off = np.linalg.inv(Mb) @ Mg
         return {"bone": bone, "offset": off.T.reshape(-1).tolist()}
 
-    soma_head_pos = rig_bind[sidx["Head"]][:3, 3]
-    gothic_head_pos = G("BIP01 HEAD")[:3, 3]
-    # Seat hero-head-v2 naturally on the SOMA-X neck centerline (avoid sinking the head into shoulders
-    # and center the skull base cleanly over the neck axis).
-    head_dy = float(159.6 * sc[1] - 161.2 - 1.5)
-    head_shift = np.array([0.0, head_dy, float(soma_head_pos[2] - gothic_head_pos[2] - 0.6)], dtype=np.float64)
     print(f"[rig] Build scale={sc.tolist()}, Head socket shift (dy, dz) cm = ({head_shift[1]:.2f}, {head_shift[2]:.2f})")
 
     # 32 NVIDIA SOMA-X procedural limb twist bones + Neck2 50% twist bone (prevents LBS neck collapse on 60° head turns!)
@@ -837,6 +896,10 @@ def main() -> None:
                     help="Override athletic body build scale (sx sy sz); defaults to archetype preset")
     ap.add_argument("--skip-dds", action="store_true", help="Reuse existing 4K DDS maps in --out")
     ap.add_argument("--no-auto-tuck", action="store_true", help="Disable automatic 6-pose skin tuck")
+    ap.add_argument("--head-glb", type=Path, default=None,
+                    help="Optional head.glb to stitch 1-to-1 onto SOMA-X neck with shared normals & DQS skinning")
+    ap.add_argument("--head-glb-out", type=Path, default=None,
+                    help="Destination path for the skinned/normal-matched head.glb (default: <out>/characters/hero/head.glb)")
     args = ap.parse_args()
     export_hero(
         args.run, args.mdh, args.orig_mdm, args.head_skin, args.out, args.variant,
@@ -844,6 +907,8 @@ def main() -> None:
         archetype_name=args.archetype,
         skip_dds=args.skip_dds,
         auto_tuck=not args.no_auto_tuck,
+        head_glb_path=args.head_glb,
+        head_glb_out=args.head_glb_out,
     )
 
 
