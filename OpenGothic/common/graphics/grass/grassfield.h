@@ -236,12 +236,14 @@ class GrassField final {
     std::vector<const Tempest::Texture2d*> slotSward; // of a ground with its own layers the sward's map
     std::vector<Grass::Params>          slotParams;
     std::array<Tempest::IndexBuffer<uint16_t>, Grass::PackSizes.size()> packBuffers;
+    std::array<Tempest::IndexBuffer<uint32_t>, Grass::PackSizes.size()> floraMeshIbo;
     Tempest::StorageBuffer              borderGpu;
     std::vector<uint32_t>               borderCpu;
     Stats                               last;
     // a frame's draws and the table of their spans (prepare)
     std::vector<Draw>                   draws;
     const Tempest::IndexBuffer<uint16_t>* drawIbo = nullptr;
+    const Tempest::IndexBuffer<uint32_t>* drawFloraMeshIbo = nullptr;
     const Tempest::StorageBuffer*        drawIndirect = nullptr;
     std::vector<uint32_t>               spanCpu;
     Tempest::StorageBuffer              spanGpu[2];      // by the frame in flight (Resources::MaxFramesInFlight)
@@ -255,6 +257,14 @@ class GrassField final {
     const Tempest::Texture2d*           floraAlbedo = nullptr;
     const Tempest::Texture2d*           floraNormal = nullptr;
     const Tempest::Texture2d*           floraOrm    = nullptr;
+    const Tempest::Texture2d*           floraMeshAlbedo = nullptr;
+    const Tempest::Texture2d*           floraMeshNormal = nullptr;
+    const Tempest::Texture2d*           floraMeshOrm    = nullptr;
+    Tempest::StorageBuffer              floraMeshVertsGpu;
+    Tempest::StorageBuffer              floraMeshIdxGpu;
+    uint32_t                            floraMeshLod0Verts = 0;
+    uint32_t                            floraMeshLod1Verts = 0;
+    bool                                floraMeshTextured  = false;
     struct CullFrame final {
       Tempest::DescriptorArray cells;
       Tempest::StorageBuffer   draws, blocks, compact, windows, stats;

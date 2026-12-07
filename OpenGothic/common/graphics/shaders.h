@@ -85,7 +85,8 @@ class Shaders {
     // Projected PBR world decals (world detail plan step D5): DBuffer box pass + G-buffer composite
     Tempest::RenderPipeline  worldDecal, worldDecalApply;
     Tempest::RenderPipeline  grass[2], grassCulled[2];      // plain opaque blades (early_fragment_tests), indexed by historyOwner
-    Tempest::RenderPipeline  grassFlora[2], grassFloraCulled[2]; // ears & procedural flora (alpha discard), indexed by historyOwner
+    Tempest::RenderPipeline  grassFlora[2], grassFloraCulled[2]; // ears & distant flora cards (alpha discard), indexed by historyOwner
+    Tempest::RenderPipeline  grassMesh[2], grassMeshCulled[2];   // true 3D volumetric flora meshes (early_fragment_tests), indexed by historyOwner
     Tempest::ComputePipeline grassCull, grassCullFinish;
     Tempest::ComputePipeline grassContactMask;
     Tempest::ComputePipeline grassBend;

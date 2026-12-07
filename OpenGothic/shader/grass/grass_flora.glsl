@@ -36,11 +36,11 @@ float grassKindHeightStep(uint kind) {
 // Shared maximum strip width for conservative GPU culling bounds (grass_cull.comp).
 float grassFloraMaxWidth(uint kind) {
   if(kind == GrassKindFlower)
-    return 26.0; // covers 3D multi-card wildflowers, broadleaf clover/plantain clumps, and grass panicles
+    return 26.0; // covers 3D wildflowers, broadleaf clover/plantain rosettes, and grass panicles
   if(kind == GrassKindFern)
-    return GrassFernMaxWidth;
+    return 38.0; // covers 6-frond 3D shuttlecock woodland/swamp fern rosette
   if(kind == GrassKindCattail)
-    return GrassCattailHeadWidth;
+    return 24.0; // covers 3D cattail stalk + fanning sword leaves
   return 0.0;
   }
 

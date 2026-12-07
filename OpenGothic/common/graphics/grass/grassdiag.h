@@ -152,6 +152,25 @@ inline bool velvetGroundOff() {
   return value;
   }
 
+// OPENGOTHIC_GRASS_FLORA_MESH=0: disable true 3D volumetric flora meshes (flowers, ferns, cattails) in the near ring
+// (reports/render-features/2026-12-07-volumetric-plants)
+inline bool floraMeshOff() {
+  static const bool value = [] {
+    const char* e = std::getenv("OPENGOTHIC_GRASS_FLORA_MESH");
+    return e!=nullptr && e[0]=='0' && e[1]=='\0';
+    }();
+  return value;
+  }
+
+// OPENGOTHIC_GRASS_VBLADE=0: flatten physical 3D V-trough cross-section on macro grass blades back to 2D ribbons
+inline bool vBladeOff() {
+  static const bool value = [] {
+    const char* e = std::getenv("OPENGOTHIC_GRASS_VBLADE");
+    return e!=nullptr && e[0]=='0' && e[1]=='\0';
+    }();
+  return value;
+  }
+
 // OPENGOTHIC_GRASS_FINE=0: the short sward keeps its broad blades where the record asks for fine ones
 inline bool fineOff() {
   static const bool value = [] {

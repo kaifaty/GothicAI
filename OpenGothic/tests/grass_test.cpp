@@ -8,6 +8,7 @@
 #include "graphics/grass/grassauto.h"
 #include "graphics/grass/grassbend.h"
 #include "graphics/grass/grassbladeatlas.h"
+#include "graphics/grass/grassfloramesh.h"
 #include "graphics/grass/grassdiag.h"
 #include "graphics/grass/grassfield.h"
 #include "graphics/grass/grassflora.h"
@@ -491,7 +492,7 @@ void packIndices() {
         }
       base += count;
       }
-    // Verify extended index slices: 3D flora (5, 6), ultra-near 6-seg (7), and 3x/2x GPU clump folding (8..13)
+    // Verify extended index slices: 3D flora (5, 6), ultra-near (7), GPU clumps (8..13)
     for(const uint8_t fl : {Grass::Flora3DNearLink, Grass::Flora3DFarLink, Grass::UltraNearLink,
                             Grass::Clump3NearLink, Grass::Clump2MidLink,
                             Grass::Clump3UltraLink, Grass::Clump2NearLink,
@@ -503,6 +504,10 @@ void packIndices() {
       for(size_t i=0; i<count; ++i)
         require(indices[start+i]<pack*verts, "extended index must stay within packed vertex range");
       }
+    // Verify 32-bit flora mesh IBO supports high-poly LOD0 (e.g. 6000 tris = 18000 verts) at every pack size
+    const auto fIbo = Grass::floraMeshIboIndices(18000u, pack);
+    require(fIbo.size() == size_t(18000u) * pack && fIbo.back() == 18000u * pack - 1u,
+            "32-bit flora mesh IBO must handle high-poly LOD0 across all pack sizes without uint16 overflow");
     }
   }
 
@@ -1501,12 +1506,76 @@ void autoBiomes() {
   }
   }
 
+void floraMeshLib() {
+  require(!Grass::floraMeshOff() && !Grass::vBladeOff(),
+          "3D volumetric flora meshes and macro 3D V-section blades must be enabled by default");
+  const auto lib = Grass::buildFloraMeshLibrary();
+  require(lib.triCount.size()==Grass::FloraMeshSpeciesCount, "all 10 botanical species must be built");
+  require(lib.lod0Stride==Grass::FloraMeshVerts && lib.lod1Stride==Grass::FloraMeshVerts && !lib.textured,
+          "procedural fallback library must report FloraMeshVerts strides and textured=false");
+  require(lib.indices.size()==Grass::FloraMeshHeaderUints + size_t(Grass::FloraMeshSpeciesCount)*Grass::FloraMeshVerts,
+          "index table must hold 4-uint header plus fixed stride FloraMeshVerts per species");
+  require(lib.indices[0]==lib.lod0Stride && lib.indices[1]==lib.lod1Stride &&
+          lib.indices[2]==Grass::FloraMeshHeaderUints && lib.indices[3]==Grass::FloraMeshSpeciesCount,
+          "GPU index header must match library metadata");
+  require(!lib.vertices.empty(), "flora mesh vertex buffer must be non-empty");
+  for(const auto& v : lib.vertices) {
+    require(std::isfinite(v.px) && std::isfinite(v.py) && std::isfinite(v.pz), "vertex position must be finite");
+    const float nLen = std::sqrt(v.nx*v.nx + v.ny*v.ny + v.nz*v.nz);
+    require(nLen > 0.95f && nLen < 1.05f, "vertex normal must be unit length");
+    require(v.rough >= 0.15f && v.rough <= 0.98f && v.ao >= 0.15f && v.ao <= 1.0f, "PBR params must stay in range");
+    }
+  for(uint32_t s = 0; s < Grass::FloraMeshSpeciesCount; ++s) {
+    require(lib.triCount[s] >= 80u && lib.triCount[s] <= Grass::FloraMeshTris,
+            "each 3D botanical species must have rich non-empty geometry within FloraMeshTris");
+    const size_t base = Grass::FloraMeshHeaderUints + size_t(s) * Grass::FloraMeshVerts;
+    const size_t active = size_t(lib.triCount[s]) * 3u;
+    for(size_t i = 0; i < active; ++i)
+      require(lib.indices[base + i] < lib.vertices.size(), "active flora mesh index must be in vertex bounds");
+    for(size_t i = active; i < Grass::FloraMeshVerts; ++i)
+      require(lib.indices[base + i] == 0xFFFFFFFFu, "unused tail slots must be 0xFFFFFFFFu sentinel");
+    }
+
+  // Round-trip test for external 2-LOD PBR pack loader (loadFloraMeshPack)
+  const auto tmpPath = std::filesystem::temp_directory_path() / "gothic_flora_mesh_pack_test.bin";
+  {
+    const uint32_t hdr[8] = {
+      Grass::FloraMeshFileMagic, Grass::FloraMeshFileVersion, Grass::FloraMeshSpeciesCount, 2u,
+      6u, 3u, 3u, Grass::FloraMeshSpeciesCount * (6u + 3u)
+      };
+    Grass::FloraMeshVertex verts[3] = {};
+    verts[1].px = 0.5f; verts[2].py = 1.0f;
+    std::vector<uint32_t> idx(Grass::FloraMeshSpeciesCount * 9u, 0xFFFFFFFFu);
+    for(uint32_t s = 0; s < Grass::FloraMeshSpeciesCount; ++s) {
+      idx[s * 6u + 0u] = 0u; idx[s * 6u + 1u] = 1u; idx[s * 6u + 2u] = 2u;
+      idx[Grass::FloraMeshSpeciesCount * 6u + s * 3u + 0u] = 0u;
+      idx[Grass::FloraMeshSpeciesCount * 6u + s * 3u + 1u] = 1u;
+      idx[Grass::FloraMeshSpeciesCount * 6u + s * 3u + 2u] = 2u;
+      }
+    std::ofstream out(tmpPath, std::ios::binary);
+    out.write(reinterpret_cast<const char*>(hdr), sizeof(hdr));
+    out.write(reinterpret_cast<const char*>(verts), sizeof(verts));
+    out.write(reinterpret_cast<const char*>(idx.data()), std::streamsize(idx.size() * sizeof(uint32_t)));
+    }
+  Grass::FloraMeshLibrary loaded;
+  require(Grass::loadFloraMeshPack(tmpPath, loaded), "valid 2-LOD PBR pack must load cleanly");
+  std::error_code ec;
+  std::filesystem::remove(tmpPath, ec);
+  require(loaded.textured && loaded.lod0Stride == 6u && loaded.lod1Stride == 3u && loaded.vertices.size() == 3u,
+          "loaded 2-LOD PBR pack must preserve strides, vertices and textured flag");
+  require(loaded.indices[2] == Grass::FloraMeshHeaderUints + Grass::FloraMeshSpeciesCount * 6u,
+          "loaded 2-LOD PBR pack must place LOD1 table right after LOD0 table");
+  for(uint32_t s = 0; s < Grass::FloraMeshSpeciesCount; ++s)
+    require(loaded.triCount[s] == 1u && loaded.lod1TriCount[s] == 1u, "loaded pack must tally triangles per LOD");
+  }
+
 }
 
 int main() {
   try {
     environmentFallbacks();
     bladeAtlas();
+    floraMeshLib();
     records();
     bucketBits();
     switches();
