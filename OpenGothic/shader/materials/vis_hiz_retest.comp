@@ -23,6 +23,9 @@ layout(binding = 7, std430) writeonly buffer  VisPayBuf       { uvec4         vi
 layout(binding = 8, std430) writeonly buffer  VisIdxBuf       { uint          visIndexLists[];     };
 layout(binding = 9, std430) readonly  buffer  VisDisocBuf     { uvec4         visDisoccluded[];    };
 layout(binding = 10)        uniform sampler2D hiZ;
+layout(binding = 11, std430) writeonly buffer SsboGlob        { uvec4         payload[];           };
+layout(binding = 12, std430) buffer           IndirectBuf     { IndirectCmd   cmd[];               };
+layout(binding = 13, std430) readonly  buffer CmdCapBuf       { uint          cmdCap[];            };
 
 Instance pullInstance(uint i) {
   i *= 16u;
@@ -144,6 +147,16 @@ void main() {
     if(visSlot >= visCap) {
       atomicMin(visDrawIndirect[12], visCap);
       atomicAdd(visDrawIndirect[7], 1u);
+      const uint commandId = inst.commandId;
+      const uint cap = commandId < cmdCap.length() ? cmdCap[commandId] : 0u;
+      const uint slot = atomicAdd(cmd[commandId].instanceCount, 1u);
+      if(slot < cap) {
+        const uint writeOffset = cmd[commandId].writeOffset + slot;
+        const uint payloadW = (push.flags & 4u) != 0u ? (debugLevel << 24u) : debugLevel;
+        payload[writeOffset] = uvec4(inst.instanceId, pagedMeshletId, inst.bucketId, payloadW);
+        } else {
+        atomicMin(cmd[commandId].instanceCount, cap);
+        }
       continue;
       }
     visPayload[visSlot] = uvec4(inst.instanceId, pagedMeshletId, inst.bucketId, debugLevel);

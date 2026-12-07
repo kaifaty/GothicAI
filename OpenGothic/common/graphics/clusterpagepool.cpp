@@ -1259,6 +1259,9 @@ void ClusterPagePool::cullView(const void* ownerTag,
 
 void ClusterPagePool::retestVisDisoccluded(Encoder<CommandBuffer>& cmd,
                                            const SceneGlobals& scene,
+                                           const StorageBuffer& visClusters,
+                                           const StorageBuffer& indirectCmd,
+                                           const StorageBuffer& cmdCaps,
                                            const StorageBuffer& instanceSsbo,
                                            const StorageBuffer& bucketSsbo,
                                            const Texture2d& hiZ,
@@ -1322,6 +1325,9 @@ void ClusterPagePool::retestVisDisoccluded(Encoder<CommandBuffer>& cmd,
   cmd.setBinding(8,  visIndexListsGpu_);
   cmd.setBinding(9,  visDisoccludedGpu_);
   cmd.setBinding(10, hiZ, Sampler::nearest(ClampMode::ClampToEdge));
+  cmd.setBinding(11, visClusters);
+  cmd.setBinding(12, indirectCmd);
+  cmd.setBinding(13, cmdCaps);
   cmd.setPushData(push);
   cmd.setPipeline(Shaders::inst().visHiZRetest);
   cmd.dispatchIndirect(visDrawIndirectGpu_, 64u);

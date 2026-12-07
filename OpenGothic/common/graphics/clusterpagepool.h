@@ -362,6 +362,9 @@ class ClusterPagePool final {
                   const Tempest::Texture2d* prevHiZ = nullptr);
     void retestVisDisoccluded(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
                               const SceneGlobals& scene,
+                              const Tempest::StorageBuffer& visClusters,
+                              const Tempest::StorageBuffer& indirectCmd,
+                              const Tempest::StorageBuffer& cmdCaps,
                               const Tempest::StorageBuffer& instanceSsbo,
                               const Tempest::StorageBuffer& bucketSsbo,
                               const Tempest::Texture2d& hiZ,

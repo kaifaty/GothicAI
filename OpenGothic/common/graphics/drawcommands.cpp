@@ -691,9 +691,12 @@ void DrawCommands::cullVisBufferPass1(Encoder<CommandBuffer>& cmd, const Texture
   }
 
 void DrawCommands::cullVisBufferPass2(Encoder<CommandBuffer>& cmd) {
-  if(!isViewEnabled(SceneGlobals::V_Main) || scene.hiZ==nullptr)
+  if(!isViewEnabled(SceneGlobals::V_Main) || cmdCapsGpu.isEmpty() || scene.hiZ==nullptr)
     return;
-  ClusterPagePool::inst().retestVisDisoccluded(cmd, scene, owner.instanceSsbo(), buckets.ssbo(),
+  auto& view = views[SceneGlobals::V_Main];
+  usesSsbo(view.visClusters, cur->maxPayload*sizeof(uint32_t)*4);
+  ClusterPagePool::inst().retestVisDisoccluded(cmd, scene, view.visClusters, view.indirectCmd, cmdCapsGpu,
+                                               owner.instanceSsbo(), buckets.ssbo(),
                                                *scene.hiZ, VisBuffer::effectiveSwThresholdPx());
   }
 

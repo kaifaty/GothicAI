@@ -491,8 +491,6 @@ void evalOneCluster(const uint pagedInstIdx,
       }
     atomicMin(visDrawIndirect[12], visCap);
     atomicAdd(visDrawIndirect[7], 1u);
-    if((push.flags & 512u) != 0u)
-      return;
     }
 
   const uint commandId = inst.commandId;

@@ -514,8 +514,6 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
         }
       atomicMin(visDrawIndirect[12], visCap);
       atomicAdd(visDrawIndirect[7], 1u);
-      if((push.flags & 512u) != 0u)
-        continue;
       }
 
     const uint cap = commandId < cmdCap.length() ? cmdCap[commandId] : 0u;
