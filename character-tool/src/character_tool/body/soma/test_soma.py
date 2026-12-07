@@ -1,0 +1,196 @@
+"""Unit tests for the SOMA-X body/outfit pipeline (no external binary assets required)."""
+from __future__ import annotations
+
+import numpy as np
+
+from character_tool.body.soma.soma_export import (
+    _make_detail_normal_cloth,
+    _make_detail_normal_skin,
+    _mat_to_quat_wxyz,
+    _toksvig_roughness,
+)
+from character_tool.body.soma.soma_fit import _detect_rotation_to_soma, _rot_between
+
+
+def test_rot_between_and_quat_roundtrip() -> None:
+    a = np.array([1.0, 0.0, 0.0])
+    b = np.array([0.0, 1.0, 0.0])
+    R = _rot_between(a, b)
+    assert np.allclose(R @ a, b, atol=1e-6)
+    assert np.isclose(np.linalg.det(R), 1.0, atol=1e-6)
+    q = _mat_to_quat_wxyz(R)
+    assert len(q) == 4
+    assert np.isclose(np.linalg.norm(q), 1.0, atol=1e-6)
+    assert np.isclose(q[0], np.cos(np.pi / 4.0), atol=1e-5)
+
+
+def test_detect_rotation_to_soma_handles_x_forward_scan() -> None:
+    rng = np.random.default_rng(7)
+    # Synthetic standing humanoid facing +X (depth along X, arm span along Z, height along Y)
+    torso = rng.uniform([-0.09, 0.20, -0.35], [0.09, 0.98, 0.35], size=(5000, 3))
+    ankle = rng.uniform([-0.04, 0.09, -0.10], [0.04, 0.13, 0.10], size=(400, 3))
+    feet = rng.uniform([-0.02, 0.00, -0.10], [0.14, 0.05, 0.10], size=(400, 3))  # toes protrude toward +X
+    pts = np.vstack([torso, ankle, feet])
+    R = _detect_rotation_to_soma(pts)
+    rot = pts @ R.T
+    # After rotation, toes must protrude toward +Z and height stays along Y
+    feet_rot = rot[len(torso) + len(ankle):]
+    ankle_rot = rot[len(torso):len(torso) + len(ankle)]
+    assert float(feet_rot[:, 2].mean() - ankle_rot[:, 2].mean()) > 0.04
+    assert np.isclose(np.linalg.det(R), 1.0, atol=1e-6)
+
+
+def test_toksvig_and_detail_normals_valid() -> None:
+    cloth_n = _make_detail_normal_cloth(64)
+    skin_n = _make_detail_normal_skin(64)
+    for n in (cloth_n, skin_n):
+        assert n.shape == (64, 64, 3)
+        norms = np.linalg.norm(n, axis=-1)
+        assert np.allclose(norms, 1.0, atol=1e-4)
+        assert float(n[..., 2].min()) > 0.4
+
+    flat_n = np.zeros((32, 32, 3), dtype=np.float32)
+    flat_n[..., 2] = 1.0
+    rough = np.full((32, 32), 0.45, dtype=np.float32)
+    r_flat = _toksvig_roughness(flat_n, rough)
+    assert np.allclose(r_flat, 0.45, atol=1e-3)
+
+    # High-frequency alternating normals must increase effective roughness
+    checker = flat_n.copy()
+    checker[::2, ::2, 0] = 0.6
+    checker[::2, ::2, 2] = 0.8
+    checker[1::2, 1::2, 0] = -0.6
+    checker[1::2, 1::2, 2] = 0.8
+    r_noisy = _toksvig_roughness(checker, rough)
+    assert float(r_noisy.mean()) > 0.50
+
+
+def test_fold_top4_weights_preserves_hierarchy() -> None:
+    from character_tool.body.soma.soma_skin_transfer import fold_top4_weights
+
+    # Chain: 0 (Hips) -> 1 (Spine) -> 2 (Arm) -> 3 (ForeArm) -> 4 (Hand) -> 5 (Thumb1) -> 6 (Thumb2)
+    parents = [-1, 0, 1, 2, 3, 4, 5]
+    # Vertex has 6 influences: top-4 are (0, 2, 3, 4); dropped are 5 (0.04, parent=4) and 6 (0.02, ancestor=4)
+    ji = np.array([[0, 2, 3, 4, 5, 6]], dtype=np.int32)
+    jw = np.array([[0.35, 0.25, 0.20, 0.14, 0.04, 0.02]], dtype=np.float32)
+    j4, w4 = fold_top4_weights(ji, jw, parents)
+    weights_by_joint = {int(j): float(w) for j, w in zip(j4[0], w4[0]) if w > 0}
+    assert np.isclose(sum(weights_by_joint.values()), 1.0, atol=1e-6)
+    # Both Thumb1 (0.04) and Thumb2 (0.02) MUST fold into Hand (4): 0.14 + 0.04 + 0.02 = 0.20 (NOT uniformly scaled!)
+    assert np.isclose(weights_by_joint[4], 0.20, atol=1e-5)
+    assert np.isclose(weights_by_joint[0], 0.35, atol=1e-5)
+    assert np.isclose(weights_by_joint[2], 0.25, atol=1e-5)
+
+
+def test_refine_garment_weights_masks_and_auto_rigid_lock() -> None:
+    from character_tool.body.soma.soma_skin_transfer import refine_garment_weights
+
+    joint_names = ["Hips", "Spine1", "Chest", "Neck1", "Head", "LeftLeg", "RightLeg"]
+    parents = [-1, 0, 1, 2, 3, 0, 0]
+
+    # Build a small 2-part synthetic mesh:
+    # - Part A (verts 0..5): metallic buckle cluster at x=0, y=104, z=10 (6 verts, 4 tris)
+    # - Part B (verts 6..8): left leg fabric at x=+8, y=70, z=0 with bogus RightLeg bleed & Neck1 bleed!
+    co = np.array([
+        [-1.0, 103.0, 10.0], [1.0, 103.0, 10.0], [1.0, 105.0, 10.0],
+        [-1.0, 105.0, 10.0], [0.0, 104.0, 10.5], [0.0, 103.5, 10.5],
+        [7.0, 70.0, 0.0], [9.0, 70.0, 0.0], [8.0, 72.0, 0.0],
+    ], dtype=np.float64)
+    tri_v = np.array([
+        [0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 5], [0, 1, 5],
+        [6, 7, 8],
+    ], dtype=np.int32)
+    tri_l = np.arange(tri_v.size, dtype=np.int32).reshape(-1, 3)
+    # Put buckle UVs in left half (u=0.25 -> metallic=1.0), leg cloth in right half (u=0.75 -> metallic=0.0)
+    uv = np.zeros((tri_v.size, 2), dtype=np.float32)
+    uv[:15, 0] = 0.25
+    uv[:15, 1] = 0.5
+    uv[15:, 0] = 0.75
+    uv[15:, 1] = 0.5
+    met_img = np.zeros((16, 16), dtype=np.float32)
+    met_img[:, :8] = 1.0
+
+    ji = np.zeros((len(co), 4), dtype=np.int32)
+    jw = np.zeros((len(co), 4), dtype=np.float32)
+    # Buckle verts have mixed Spine1 (0.65) + Hips (0.35)
+    for i in range(6):
+        ji[i, :2] = [1, 0]
+        jw[i, :2] = [0.65, 0.35]
+    # Left leg cloth verts have LeftLeg (0.5) + bogus RightLeg (0.3) + bogus Neck1 (0.2)
+    for i in range(6, 9):
+        ji[i, :3] = [5, 6, 3]
+        jw[i, :3] = [0.5, 0.3, 0.2]
+
+    j4, w4, stats = refine_garment_weights(
+        co, tri_v, ji, jw, joint_names, parents,
+        tri_l=tri_l, uv=uv, metallic_img=met_img, smooth_iters=1,
+    )
+    # 1. Buckle cluster (6 verts) must be 100% rigidly locked to Spine1 (joint 1)!
+    assert stats["rigid_verts_total"] == 6
+    assert stats["rigid_clusters"][0]["bone"] == "Spine1"
+    for i in range(6):
+        assert int(j4[i, 0]) == 1 and np.isclose(w4[i, 0], 1.0, atol=1e-5)
+    # 2. Left leg cloth must have ZERO Neck1/Head (3,4) and ZERO RightLeg (6)!
+    for i in range(6, 9):
+        active = {int(j) for j, w in zip(j4[i], w4[i]) if w > 1e-4}
+        assert 3 not in active and 4 not in active and 6 not in active
+        assert 5 in active and 2 in active  # LeftLeg + Chest (from stripped Neck1)
+
+
+def test_archetype_and_pose_audit_dqs_and_auto_tuck() -> None:
+    from character_tool.body.soma.soma_archetype import (
+        get_archetype,
+        reparent_neck2_twist,
+    )
+    from character_tool.body.soma.soma_pose_audit import audit_and_tuck_poses, eval_dqs_mesh
+
+    spec = get_archetype("gothic_male_hero")
+    assert spec.arm_len_scale == 0.91
+    jn = ["Root", "Neck1", "Neck2", "Head"]
+    assert reparent_neck2_twist(jn, [-1, 0, 1, 2]) == [-1, 0, 1, 1]
+
+    # Exact DQS cylinder twist test: 150-deg twist at 50/50 weights must preserve radius == 10.0 cm!
+    bt = np.tile(np.eye(4, dtype=np.float64), (2, 1, 1))
+    bt[1, 1, 3] = 30.0
+    pt = bt.copy()
+    th = np.deg2rad(150.0)
+    pt[1, :3, :3] = np.array([
+        [np.cos(th), 0.0, np.sin(th)],
+        [0.0, 1.0, 0.0],
+        [-np.sin(th), 0.0, np.cos(th)],
+    ])
+    v_rest = np.array([[10.0, 15.0, 0.0]], dtype=np.float64)
+    j4 = np.array([[0, 1, 0, 0]], dtype=np.int32)
+    w4 = np.array([[0.5, 0.5, 0.0, 0.0]], dtype=np.float32)
+    v_out = eval_dqs_mesh(v_rest, j4, w4, bt, pt)
+    radius = float(np.hypot(v_out[0, 0], v_out[0, 2]))
+    assert np.isclose(radius, 10.0, atol=1e-4)
+
+    # Auto-tuck test: skin patch poking +0.4 cm outside flat garment patch gets tucked cleanly inside (0.0 mm!)
+    gx, gy = np.meshgrid(np.linspace(-10.0, 10.0, 9), np.linspace(110.0, 130.0, 9))
+    g_co = np.column_stack([gx.ravel(), gy.ravel(), np.full(gx.size, 10.0)])
+    g_tris = []
+    for r in range(8):
+        for c in range(8):
+            i0 = r * 9 + c
+            g_tris.append([i0, i0 + 1, i0 + 10])
+            g_tris.append([i0, i0 + 10, i0 + 9])
+    g_tri = np.array(g_tris, dtype=np.int32)
+    # Skin patch sitting at z=10.4 (poking +4 mm through garment at z=10.0 in the center!)
+    s_co = g_co.copy()
+    s_co[:, 2] = 9.7
+    center_mask = (np.abs(s_co[:, 0]) <= 3.0) & (np.abs(s_co[:, 1] - 120.0) <= 3.0)
+    s_co[center_mask, 2] = 10.4
+    j_id = np.zeros((len(g_co), 4), dtype=np.int32)
+    w_id = np.zeros((len(g_co), 4), dtype=np.float32)
+    w_id[:, 0] = 1.0
+    bt1 = np.eye(4, dtype=np.float64)[None, :, :]
+    tucked, rep = audit_and_tuck_poses(
+        s_co, g_tri, j_id, w_id, g_co, g_tri, j_id, w_id,
+        bt1, ["Hips"], [-1], poses={"Rest": {}},
+    )
+    assert rep["before"]["Rest"]["max_penetration_mm"] >= 3.5
+    assert rep["after"]["Rest"]["max_penetration_mm"] == 0.0
+    assert rep["tucked_verts"] >= int(center_mask.sum())
+    assert float(tucked[center_mask, 2].max()) < 9.9
+
