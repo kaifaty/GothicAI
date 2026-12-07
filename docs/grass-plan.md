@@ -30,7 +30,8 @@
 | Точный 3D-бокс корней и `SquareBounds::maxHeightCm` квадрата 2 м вместо запаса клетки `CellMargin + reach` | PR #2054 | `OPENGOTHIC_GRASS_TIGHT=0` |
 | PBR-атлас травинок `1024×1024` (4 полосы: Albedo/Normal/ORM, `Sampler::anisotrophy`, `early_fragment_tests`), 2×2 Voronoi микро-розетки `Ø 3–7 см` и 5-ярусная высота до ~55–60 см | PR #2087 | `OPENGOTHIC_GRASS_BLADE_TEX=0` |
 | 3D-разнотравье луга (`KindFlower`, 3/2 скрещённые изогнутые карточки в `packIndices`, 8 видов из Blender 5.3.0 Cycles `2048×2048` в `materials/grass_flora/`, закреплённый mip 0 в `loadOptionalLinearTexture`) | PR #2087 | `OPENGOTHIC_GRASS_FLORA_3D=0` |
-| GPU Multi-Blade Clump Folding (`Clump3MacroLink` 3×14 / `Clump3UltraLink` 3×7 / `Clump3NearLink` 5+4+4 на `0–5,5 м` луга, `Clump2MacroLink` 2×12 / `Clump2NearLink` 2×6 / `Clump2MidLink` 2×2 до `14 м`; проективный UV трапеции без диагонального излома, `0 Б` доп. RAM) + бархатный дёрн и синхронные 2D-волны ветра на дальних холмах | `feat/grass-lush-sea` | `OPENGOTHIC_GRASS_CLUMP_FOLD=0`, `OPENGOTHIC_GRASS_VELVET_GROUND=0` |
+| GPU Multi-Blade Clump Folding (`Clump3MacroLink` 3×14 / `Clump3UltraLink` 3×7 / `Clump3NearLink` 5+4+4 на `0–5,5 м` луга, `Clump2MacroLink` 2×12 / `Clump2NearLink` 2×6 / `Clump2MidLink` 2×2 до `14 м`; проективный UV трапеции без диагонального излома, `0 Б` доп. RAM) + бархатный дёрн и синхронные 2D-волны ветра на дальних холмах | PR #2096 | `OPENGOTHIC_GRASS_CLUMP_FOLD=0`, `OPENGOTHIC_GRASS_VELVET_GROUND=0` |
+| Объёмные 3D-растения с 3-уровневым PBR LOD (10 видов из TRELLIS.2 `1024_cascade` + 4K PBR-атлас в `materials/grass_flora_mesh/`, `LOD0` ~5,4k tris `0–3,2/4,2/5 м` → `LOD1` ~2,2k tris до `9,5/12/15 м` → `LOD2` 2K-карточки, 32-битный `floraMeshIbo`, 0 `discard`, встроенный процедурный fallback) + физическое 3D V-сечение (3 вершины по ширине) макро-травинок `0–2,6 м` | `feat/grass-volumetric-plants` | `OPENGOTHIC_GRASS_FLORA_MESH=0`, `OPENGOTHIC_GRASS_VBLADE=0` |
 
 ### Числа на 2026-11-19
 

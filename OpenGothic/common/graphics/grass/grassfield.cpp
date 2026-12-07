@@ -10,6 +10,7 @@
 
 #include "graphics/grass/grassauto.h"
 #include "graphics/grass/grassbladeatlas.h"
+#include "graphics/grass/grassfloramesh.h"
 #include "graphics/grass/grassdiag.h"
 #include "graphics/sceneglobals.h"
 #include "graphics/shaders.h"
@@ -71,6 +72,39 @@ GrassField::GrassField(SceneGlobals& scene, std::vector<ChunkId> ids, const std:
       floraAlbedo = nullptr;
       floraNormal = nullptr;
       floraOrm    = nullptr;
+      }
+    if(!Grass::floraMeshOff()) {
+      Grass::FloraMeshLibrary lib;
+      floraMeshAlbedo = loadOpt("grass_flora_mesh/albedo");
+      floraMeshNormal = loadOpt("grass_flora_mesh/normal");
+      floraMeshOrm    = loadOpt("grass_flora_mesh/orm");
+      bool loadedPack = false;
+      if(floraMeshAlbedo!=nullptr && floraMeshNormal!=nullptr && floraMeshOrm!=nullptr) {
+        std::error_code ec;
+        for(const auto& root : Resources::contentDirs()) {
+          if(root.empty())
+            continue;
+          const auto binPath = root / "materials" / "grass_flora_mesh" / "meshes.bin";
+          if(std::filesystem::is_regular_file(binPath, ec) && Grass::loadFloraMeshPack(binPath, lib)) {
+            loadedPack = true;
+            Log::i("grass: loaded 3D PBR flora mesh pack (", lib.vertices.size(), " verts, LOD0 ",
+                   lib.lod0Stride/3u, " tris, LOD1 ", lib.lod1Stride/3u, " tris)");
+            break;
+            }
+          }
+        }
+      if(!loadedPack) {
+        floraMeshAlbedo = nullptr;
+        floraMeshNormal = nullptr;
+        floraMeshOrm    = nullptr;
+        lib = Grass::buildFloraMeshLibrary();
+        }
+      auto& dev = Resources::device();
+      floraMeshVertsGpu  = dev.ssbo(lib.vertices.data(), lib.vertices.size()*sizeof(Grass::FloraMeshVertex));
+      floraMeshIdxGpu    = dev.ssbo(lib.indices.data(),  lib.indices.size()*sizeof(uint32_t));
+      floraMeshLod0Verts = lib.lod0Stride;
+      floraMeshLod1Verts = lib.lod1Stride;
+      floraMeshTextured  = lib.textured;
       }
     }
 

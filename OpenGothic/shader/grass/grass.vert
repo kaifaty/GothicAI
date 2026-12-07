@@ -233,9 +233,10 @@ void main() {
   const bool isPacked = push.pack!=1u;
   const int  n        = int(push.segments & 0xFFu);
   const bool bladeTex = (push.segments & 0x100u)!=0u;
+  const bool vBladeOn = (push.segments & 0x200u)!=0u;
   const int  verts    = (n == 5) ? 18 : ((n == 6) ? 8 : ((n == 7) ? 13 : ((n == 8) ? 29 :
-                        ((n == 9) ? 10 : ((n == 10) ? 45 : ((n == 11) ? 26 : ((n == 12) ? 87 :
-                        ((n == 13) ? 50 : (2*n + 1)))))))));
+                        ((n == 9) ? 10 : ((n == 10) ? 45 : ((n == 11) ? 26 : ((n == 12) ? 111 :
+                        ((n == 13) ? 74 : (2*n + 1)))))))));
   int vertex = gl_VertexIndex;
   uint bladeIndex;
 #if defined(GRASS_GPU_CULL)
@@ -276,14 +277,15 @@ void main() {
   const uvec4 b = blade[bladeIndex];
 
   // Decode GPU multi-blade clump folding:
-  //   mode 8  (Clump3NearLink):  5+4+4 segs   (29 verts, 1.8..5.5 m meadow)
-  //   mode 9  (Clump2MidLink):   2+2 segs     (10 verts, 5.5..14 m meadow / 2.4..14 m forest)
-  //   mode 10 (Clump3UltraLink): 7+7+7 segs   (45 verts, 0.6..1.8 m meadow)
-  //   mode 11 (Clump2NearLink):  6+6 segs     (26 verts, 0.6..2.4 m forest)
-  //   mode 12 (Clump3MacroLink): 14+14+14 segs (87 verts, <0.6 m sq -> 0..2.6 m meadow, sub-pixel sagitta)
-  //   mode 13 (Clump2MacroLink): 12+12 segs   (50 verts, <0.6 m sq -> 0..2.6 m forest)
-  int subBlade = 0;
-  int nSeg     = (n == 7) ? 6 : min(n, 4);
+  //   mode 8  (Clump3NearLink):  5+4+4 segs     (29 verts, 1.8..5.5 m meadow)
+  //   mode 9  (Clump2MidLink):   2+2 segs       (10 verts, 5.5..14 m meadow / 2.4..14 m forest)
+  //   mode 10 (Clump3UltraLink): 7+7+7 segs     (45 verts, 0.6..1.8 m meadow)
+  //   mode 11 (Clump2NearLink):  6+6 segs       (26 verts, 0.6..2.4 m forest)
+  //   mode 12 (Clump3MacroLink): 12+12+12 V-3D  (111 verts, <0.6 m sq -> 0..2.6 m meadow, 3-wide folded V-trough)
+  //   mode 13 (Clump2MacroLink): 12+12 V-3D     (74 verts,  <0.6 m sq -> 0..2.6 m forest, 3-wide folded V-trough)
+  int  subBlade = 0;
+  int  nSeg     = (n == 7) ? 6 : min(n, 4);
+  bool vStrip   = false;
   if(n == 8) {
     if(vertex < 11)      { subBlade = 0; nSeg = 5; }
     else if(vertex < 20) { subBlade = 1; nSeg = 4; vertex -= 11; }
@@ -299,12 +301,14 @@ void main() {
     if(vertex < 13)      { subBlade = 0; nSeg = 6; }
     else                 { subBlade = 1; nSeg = 6; vertex -= 13; }
     } else if(n == 12) {
-    if(vertex < 29)      { subBlade = 0; nSeg = 14; }
-    else if(vertex < 58) { subBlade = 1; nSeg = 14; vertex -= 29; }
-    else                 { subBlade = 2; nSeg = 14; vertex -= 58; }
+    vStrip = true; nSeg = 12;
+    if(vertex < 37)      { subBlade = 0; }
+    else if(vertex < 74) { subBlade = 1; vertex -= 37; }
+    else                 { subBlade = 2; vertex -= 74; }
     } else if(n == 13) {
-    if(vertex < 25)      { subBlade = 0; nSeg = 12; }
-    else                 { subBlade = 1; nSeg = 12; vertex -= 25; }
+    vStrip = true; nSeg = 12;
+    if(vertex < 37)      { subBlade = 0; }
+    else                 { subBlade = 1; vertex -= 37; }
     }
 
   vec3        root   = grassBladeRoot(b, push.origin.xyz);
@@ -367,10 +371,18 @@ void main() {
   const float nearSlim  = mix(1.0, push.shape.x>0.0 ? mix(0.48, 0.74, clamp((height - 4.0)/12.0, 0.0, 1.0)) : hSlim, nearMask);
   const float width     = max(grassBladeWidth(b, push.shape)*nearSlim*widen, thin);
 
-  // the vertex: two at each link, one at the tip (nSeg set above for modes 1..9)
-  int   k    = min(vertex >> 1, nSeg);
-  float t    = float(k)/float(nSeg);
-  float side = k==nSeg ? 0.0 : ((vertex & 1)==0 ? -0.5 : 0.5);
+  // the vertex: 2 wide for regular strips, 3 wide (left, recessed V-keel, right) for macro 3D V-trough strips, 1 at tip
+  int   k;
+  float side;
+  if(vStrip) {
+    k = min(vertex / 3, nSeg);
+    const int col = vertex - k * 3;
+    side = (k == nSeg) ? 0.0 : (col == 0 ? -0.5 : (col == 1 ? 0.0 : 0.5));
+    } else {
+    k    = min(vertex >> 1, nSeg);
+    side = k==nSeg ? 0.0 : ((vertex & 1)==0 ? -0.5 : 0.5);
+    }
+  float t = float(k)/float(nSeg);
 
   // Organic rosette outward fan for plain grass: outer blades fan radially away from the tussock crown
   // with extra outward lean, while inner shoots arch taller and fuller — breaks isolated grid/quill alignment.
@@ -543,8 +555,22 @@ void main() {
       }
     }
   outTangent = sideV;
+  // Physical 3D V-trough cross-section on macro blades (modes 12/13): recessed central keel + lifted outer rims
+  // oriented in stable blade-local frame so blades never collapse paper-thin edge-on and catch distinct facet light.
+  const vec3  bladeUp  = vec3(-fwd.x, 1.0, -fwd.y);
+  const float vDepth   = (vStrip && vBladeOn && k < nSeg) ? (across * 0.34 * sin(t * 3.14159265) * (1.0 - 0.25 * t)) : 0.0;
+  const float foldSign = 0.35 - (1.0 - abs(side) * 2.0); // +0.35 at rims, -0.65 at center keel
+  vec3        foldN    = cross(sideV, dir);
+  const float fLen     = length(foldN);
+  foldN = fLen > 1e-4 ? (foldN / fLen) : vec3(0.0, 1.0, 0.0);
+  if(dot(foldN, bladeUp) < 0.0)
+    foldN = -foldN;
 #endif
+#if defined(GRASS_PLAIN)
+  const vec3  off   = sideV*(side*across) + foldN*(foldSign*vDepth);
+#else
   const vec3  off   = sideV*(side*across);
+#endif
   const vec3  pos   = root + stem + off;
 
   const vec4 clip = scene.viewProject*vec4(pos,1.0);
@@ -572,13 +598,20 @@ void main() {
 #else
     if(nSeg >= 2 && nearMask > 0.001) {
       const vec3 dirP = bladeDir(tiltP, t);
+      vec3 sideVP = sideVBase;
       vec3 sOrthoP = sideVBase - dirP * dot(sideVBase, dirP);
       const float sLenP = length(sOrthoP);
       if(sLenP > 1e-3) {
         sOrthoP /= sLenP;
         const vec3 bNormP = cross(dirP, sOrthoP);
-        offPrev = (sOrthoP * cos(twAng) + bNormP * sin(twAng)) * (side * across);
+        sideVP = sOrthoP * cos(twAng) + bNormP * sin(twAng);
         }
+      vec3 foldNP = cross(sideVP, dirP);
+      const float fLenP = length(foldNP);
+      foldNP = fLenP > 1e-4 ? (foldNP / fLenP) : vec3(0.0, 1.0, 0.0);
+      if(dot(foldNP, bladeUp) < 0.0)
+        foldNP = -foldNP;
+      offPrev = sideVP * (side * across) + foldNP * (foldSign * vDepth);
       }
 #endif
       stemPrev = bladePoint(tiltP, k, nSeg, heightPrev);
@@ -636,8 +669,9 @@ void main() {
   const vec3 toCam = scene.camPos - pos;
   if(dot(face, toCam) < 0.0)
     face = -face;
-  face = normalize(face + vec3(0.0, 0.72, 0.0) + sideV*(side*1.85));
-  const float bladeN = mix(0.22, 0.64, t);
+  const float sideTilt = (vStrip && vBladeOn) ? 2.25 : 1.85;
+  face = normalize(face + vec3(0.0, 0.72, 0.0) + sideV*(side*sideTilt));
+  const float bladeN = (vStrip && vBladeOn) ? mix(0.30, 0.74, t) : mix(0.22, 0.64, t);
 #else
   float bladeN = mix(0.20, 0.52, t);
   if(flora3d) {

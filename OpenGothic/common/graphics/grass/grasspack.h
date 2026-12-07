@@ -61,18 +61,31 @@ inline bool setBenchPack(std::string_view text) {
 //   9:    2-blade fanned GPU pair  (2x 2-seg blades = 10 verts, 6 tris) — mid-near meadow (5.5..14 m) / forest (2.4..14 m)
 //   10:   3-blade ultra-near smooth clump (3x 7-seg blades = 45 verts, 39 tris) — close meadow (0.6..1.8 m)
 //   11:   2-blade near smooth pair (2x 6-seg blades = 26 verts, 22 tris) — close forest (0.6..2.4 m)
-//   12:   3-blade macro spline clump (3x 14-seg blades = 87 verts, 81 tris) — macro meadow (<0.6 m sq -> 0..2.6 m)
-//   13:   2-blade macro spline pair (2x 12-seg blades = 50 verts, 46 tris) — macro forest (<0.6 m sq -> 0..2.6 m)
-constexpr uint8_t Flora3DNearLink = 5;
-constexpr uint8_t Flora3DFarLink  = 6;
-constexpr uint8_t UltraNearLink   = 7;
-constexpr uint8_t Clump3NearLink  = 8;
-constexpr uint8_t Clump2MidLink   = 9;
-constexpr uint8_t Clump3UltraLink = 10;
-constexpr uint8_t Clump2NearLink  = 11;
-constexpr uint8_t Clump3MacroLink = 12;
-constexpr uint8_t Clump2MacroLink = 13;
-constexpr uint8_t MaxLinkModes    = 13;
+//   12:   3-blade macro 3D V-trough clump (3x 12-seg V-blades = 111 verts, 138 tris) — macro meadow (<0.6 m sq -> 0..2.6 m)
+//   13:   2-blade macro 3D V-trough pair  (2x 12-seg V-blades = 74 verts,  92 tris)  — macro forest (<0.6 m sq -> 0..2.6 m)
+//   14:   True 3D volumetric flora mesh LOD0 (high-poly PBR close-up, drawn via dedicated 32-bit IBO, 0 discard)
+//   15:   True 3D volumetric flora mesh LOD1 (mid-near PBR mesh, drawn via dedicated 32-bit IBO, 0 discard)
+constexpr uint8_t  Flora3DNearLink   = 5;
+constexpr uint8_t  Flora3DFarLink    = 6;
+constexpr uint8_t  UltraNearLink     = 7;
+constexpr uint8_t  Clump3NearLink    = 8;
+constexpr uint8_t  Clump2MidLink     = 9;
+constexpr uint8_t  Clump3UltraLink   = 10;
+constexpr uint8_t  Clump2NearLink    = 11;
+constexpr uint8_t  Clump3MacroLink   = 12;
+constexpr uint8_t  Clump2MacroLink   = 13;
+constexpr uint8_t  FloraMeshLod0Link = 14;
+constexpr uint8_t  FloraMeshLod1Link = 15;
+constexpr uint8_t  FloraMeshLink     = FloraMeshLod0Link;
+constexpr uint8_t  MaxPackLinkModes  = 13; // stored in uint16_t packIndices(pack)
+constexpr uint8_t  MaxLinkModes      = 15;
+
+constexpr uint32_t FloraMeshTris     = 216; // built-in procedural fallback triangle budget
+constexpr uint32_t FloraMeshVerts    = FloraMeshTris * 3u;
+
+constexpr bool isFloraMeshLink(uint8_t links) {
+  return links == FloraMeshLod0Link || links == FloraMeshLod1Link;
+  }
 
 constexpr size_t packTrisPerBlade(uint8_t links) {
   if(links == Flora3DNearLink)
@@ -90,9 +103,11 @@ constexpr size_t packTrisPerBlade(uint8_t links) {
   if(links == Clump2NearLink)
     return 22; // 11 (6-seg) + 11 (6-seg)
   if(links == Clump3MacroLink)
-    return 81; // 27 (14-seg) x 3 — sub-pixel sagitta (<0.4 px) in 4K macro close-up
+    return 138; // 46 (12-seg 3D V-trough) x 3 — physical 3D folded V-channel with sub-pixel curve
   if(links == Clump2MacroLink)
-    return 46; // 23 (12-seg) x 2 — sub-pixel smooth woodland macro tufts
+    return 92;  // 46 (12-seg 3D V-trough) x 2 — smooth 3D woodland macro tufts
+  if(isFloraMeshLink(links))
+    return FloraMeshTris;
   return size_t(2*links - 1);
   }
 
@@ -112,9 +127,11 @@ constexpr size_t packVertsPerBlade(uint8_t links) {
   if(links == Clump2NearLink)
     return 26; // 13 (6-seg) + 13 (6-seg)
   if(links == Clump3MacroLink)
-    return 87; // 29 (14-seg) x 3
+    return 111; // 37 (3*12+1) x 3
   if(links == Clump2MacroLink)
-    return 50; // 25 (12-seg) x 2
+    return 74;  // 37 (3*12+1) x 2
+  if(isFloraMeshLink(links))
+    return FloraMeshVerts;
   return size_t(2*links + 1);
   }
 
@@ -138,7 +155,7 @@ constexpr size_t packIndexOffset(uint8_t links, uint32_t pack) {
 inline std::vector<uint16_t> packIndices(uint32_t pack) {
   static_assert(PackSizes.back()*packVertsPerBlade(Clump3MacroLink)-1 <= std::numeric_limits<uint16_t>::max());
   std::vector<uint16_t> index;
-  index.reserve(packIndexOffset(MaxLinkModes, pack) + packIndexCount(MaxLinkModes, pack));
+  index.reserve(packIndexOffset(MaxPackLinkModes, pack) + packIndexCount(MaxPackLinkModes, pack));
   auto appendStrip = [&](uint32_t first, uint32_t segs) {
     for(uint32_t k=0; k+1<segs; ++k) {
       const uint32_t v = first + 2*k;
@@ -148,6 +165,21 @@ inline std::vector<uint16_t> packIndices(uint32_t pack) {
     const uint32_t v = first + 2*(segs-1);
     const uint16_t tip[] = {uint16_t(v), uint16_t(v+1), uint16_t(v+2)};
     index.insert(index.end(), std::begin(tip), std::end(tip));
+    };
+  // 3-vertex-wide physical 3D V-trough blade (left edge, recessed center keel, right edge + 1 tip = 3*s+1 verts, 4*s-2 tris)
+  auto appendVStrip = [&](uint32_t first, uint32_t segs) {
+    for(uint32_t k=0; k+1<segs; ++k) {
+      const uint32_t v = first + 3*k;
+      const uint16_t quads[] = {
+        uint16_t(v+0), uint16_t(v+1), uint16_t(v+3), uint16_t(v+1), uint16_t(v+4), uint16_t(v+3),
+        uint16_t(v+1), uint16_t(v+2), uint16_t(v+4), uint16_t(v+2), uint16_t(v+5), uint16_t(v+4),
+        };
+      index.insert(index.end(), std::begin(quads), std::end(quads));
+      }
+    const uint32_t v = first + 3*(segs-1);
+    const uint32_t tip = v + 3;
+    const uint16_t tips[] = {uint16_t(v+0), uint16_t(v+1), uint16_t(tip), uint16_t(v+1), uint16_t(v+2), uint16_t(tip)};
+    index.insert(index.end(), std::begin(tips), std::end(tips));
     };
   for(uint8_t s=MaxSegments; s>=1; --s) {
     for(uint32_t copy=0; copy<pack; ++copy)
@@ -203,19 +235,28 @@ inline std::vector<uint16_t> packIndices(uint32_t pack) {
     appendStrip(base,       6u);
     appendStrip(base + 13u, 6u);
     }
-  // Mode 12 (Clump3MacroLink): 3-blade macro spline clump (three 14-seg blades = 87 verts, 81 tris)
+  // Mode 12 (Clump3MacroLink): 3-blade macro 3D V-trough clump (three 12-seg V-blades = 111 verts, 138 tris)
   for(uint32_t copy=0; copy<pack; ++copy) {
-    const uint32_t base = copy*87u;
-    appendStrip(base,       14u);
-    appendStrip(base + 29u, 14u);
-    appendStrip(base + 58u, 14u);
+    const uint32_t base = copy*111u;
+    appendVStrip(base,       12u);
+    appendVStrip(base + 37u, 12u);
+    appendVStrip(base + 74u, 12u);
     }
-  // Mode 13 (Clump2MacroLink): 2-blade macro spline pair (two 12-seg blades = 50 verts, 46 tris)
+  // Mode 13 (Clump2MacroLink): 2-blade macro 3D V-trough pair (two 12-seg V-blades = 74 verts, 92 tris)
   for(uint32_t copy=0; copy<pack; ++copy) {
-    const uint32_t base = copy*50u;
-    appendStrip(base,       12u);
-    appendStrip(base + 25u, 12u);
+    const uint32_t base = copy*74u;
+    appendVStrip(base,       12u);
+    appendVStrip(base + 37u, 12u);
     }
+  return index;
+  }
+
+// Sequential 32-bit index buffer for vertex-pulled 3D PBR flora meshes (LOD0/LOD1 can reach 6k+ tris per plant).
+inline std::vector<uint32_t> floraMeshIboIndices(uint32_t maxVertsPerPlant, uint32_t pack) {
+  const size_t total = size_t(maxVertsPerPlant) * size_t(pack);
+  std::vector<uint32_t> index(total);
+  for(size_t i = 0; i < total; ++i)
+    index[i] = uint32_t(i);
   return index;
   }
 
