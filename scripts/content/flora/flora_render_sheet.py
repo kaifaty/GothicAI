@@ -156,8 +156,11 @@ def _run_blender_renders(args: argparse.Namespace) -> None:
         mesh.from_pydata(v_zup.tolist(), [], f.tolist())
         uv_layer = mesh.uv_layers.new(name="UVMap")
         uv_flat = uv[f.ravel()]
-        # OpenGL V=0 bottom vs GFLM atlas V=0 top: flip V for Blender Image Texture
-        uv_bl = np.stack([uv_flat[:, 0], 1.0 - uv_flat[:, 1]], axis=-1)
+        # GFLM atlas packs V=0 at top of PNG (needs 1-v for Blender), whereas NPZ tiles already use V=0 at bottom
+        if args.gflm is not None:
+            uv_bl = np.stack([uv_flat[:, 0], 1.0 - uv_flat[:, 1]], axis=-1)
+        else:
+            uv_bl = uv_flat
         uv_layer.data.foreach_set("uv", uv_bl.ravel().astype(np.float32))
         mesh.update()
         obj = bpy.data.objects.new("FloraSubject", mesh)

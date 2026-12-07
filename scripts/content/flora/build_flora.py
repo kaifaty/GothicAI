@@ -73,22 +73,38 @@ def _stage_generate_remote(recipe: flora_recipe.FloraRecipe, work_dir: Path, rgb
     if trellis_species:
         host = recipe.gpu_host
         rdir = recipe.remote_dir
-        _run(["ssh", host, f"mkdir -p {rdir}/rgba {rdir}/raw"])
+        _run(["ssh", host, f"mkdir -p {rdir}/rgba {rdir}/raw {rdir}/refined"])
+        needs_d3d = any(sp.refiner == "direct3d_v3" for sp in trellis_species)
+        if needs_d3d:
+            _run(["scp", "-q", str(_HERE / "refine_direct3d_v3.py"), f"{host}:~/gothic-ai/mesh3d/refine_direct3d_v3.py"])
         for sp in trellis_species:
             local_raw = work_dir / "raw" / sp.name / "raw.npz"
-            if local_raw.is_file():
-                continue
-            rgba_p = rgba_map.get(sp.name)
-            if rgba_p is None or not rgba_p.is_file():
-                raise FileNotFoundError(f"Missing RGBA cutout for trellis2 species {sp.name!r}")
-            _run(["scp", "-q", str(rgba_p), f"{host}:{rdir}/rgba/{sp.name}.png"])
-            _run([
-                "ssh", host,
-                f"cd ~/gothic-ai/mesh3d && source .venv-trellis2/bin/activate && "
-                f"python generate_trellis.py --image {rdir}/rgba/{sp.name}.png "
-                f"--out-dir {rdir}/raw/{sp.name} --seed {recipe.trellis_seed} "
-                f"--pipeline-type {recipe.trellis_resolution}",
-            ])
+            if not local_raw.is_file():
+                rgba_p = rgba_map.get(sp.name)
+                if rgba_p is None or not rgba_p.is_file():
+                    raise FileNotFoundError(f"Missing RGBA cutout for trellis2 species {sp.name!r}")
+                _run(["scp", "-q", str(rgba_p), f"{host}:{rdir}/rgba/{sp.name}.png"])
+                _run([
+                    "ssh", host,
+                    f"cd ~/gothic-ai/mesh3d && source .venv-trellis2/bin/activate && "
+                    f"python generate_trellis.py --image {rdir}/rgba/{sp.name}.png "
+                    f"--out-dir {rdir}/raw/{sp.name} --seed {recipe.trellis_seed} "
+                    f"--pipeline-type {recipe.trellis_resolution}",
+                ])
+            if sp.refiner == "direct3d_v3":
+                # Stage 2b: latent-free SDF geometry refinement via Direct3D-V3 (MIT, ~5.6-6.1 GB peak VRAM)
+                _run([
+                    "ssh", host,
+                    f"export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True && "
+                    f"export PYTHONPATH=$HOME/gothic-ai/mesh3d/repos/Direct3D-V3 && "
+                    f"$HOME/gothic-ai/mesh3d/.venv-direct3d-v3/bin/python $HOME/gothic-ai/mesh3d/refine_direct3d_v3.py "
+                    f"--model $HOME/gothic-ai/mesh3d/models/Direct3D-V3 "
+                    f"--raw-npz {rdir}/raw/{sp.name}/raw.npz "
+                    f"--image {rdir}/rgba/{sp.name}.png --background-removed "
+                    f"--out-dir {rdir}/refined/{sp.name} "
+                    f"--resolution {sp.refiner_resolution} --max-tokens {sp.refiner_max_tokens} && "
+                    f"cp -f {rdir}/refined/{sp.name}/raw.npz {rdir}/raw/{sp.name}/raw.npz",
+                ])
 
     if lacy_species:
         if recipe.scans_dir is None or not recipe.scans_dir.is_dir():

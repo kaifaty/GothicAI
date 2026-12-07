@@ -53,6 +53,11 @@ def _decimate_in_blender(in_npz: Path, out_npz: Path, target_faces: int) -> tupl
     out_v = np.array([[vt.co.x, vt.co.y, vt.co.z] for vt in bm.verts], dtype=np.float32)
     out_f = np.array([[vt.index for vt in fc.verts] for fc in bm.faces if len(fc.verts) == 3], dtype=np.uint32)
     bm.free()
+    # Drop degenerate zero-area slivers produced by aggressive collapse
+    if len(out_f) > 0:
+        v0, v1, v2 = out_v[out_f[:, 0]], out_v[out_f[:, 1]], out_v[out_f[:, 2]]
+        areas = 0.5 * np.linalg.norm(np.cross(v1 - v0, v2 - v0), axis=-1)
+        out_f = out_f[areas >= 1e-10]
 
     out_npz.parent.mkdir(parents=True, exist_ok=True)
     np.savez(out_npz, v=out_v, f=out_f)

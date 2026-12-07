@@ -10,7 +10,7 @@
 |---|---|---|
 | Единый оркестратор с пропуском шагов и гейтом критика | [`scripts/content/flora/build_flora.py`](../scripts/content/flora/build_flora.py), [`flora_recipe.py`](../scripts/content/flora/flora_recipe.py) | работает для `target: "grass_pack"` и `target: "vob"` |
 | Вырезка студийного референса с удалением контактной тени | [`scripts/content/flora/cutout_ref.py`](../scripts/content/flora/cutout_ref.py) | работает (`--strip-shadow`) |
-| Маршрут A: TRELLIS.2-4B (`1024_cascade`) + 2-этапный QEM | `generate_trellis.py` (`dev-ubuntu`) + [`simplify_qem.py`](../scripts/content/flora/simplify_qem.py) + [`build_flora_mesh_pack.py`](../scripts/content/grass/build_flora_mesh_pack.py) | работает (`CuMesh 40k` → Blender sequential QEM `LOD0`/`LOD1` + GPU `cuBVH` PBR-запечка, `0%` чёрных промахов) |
+| Маршрут A: TRELLIS.2-4B (`1024_cascade`) + опциональный рефайн `Direct3D-V3` + 2-этапный QEM | `generate_trellis.py` (`dev-ubuntu`) + [`refine_direct3d_v3.py`](../scripts/content/flora/refine_direct3d_v3.py) + [`simplify_qem.py`](../scripts/content/flora/simplify_qem.py) + [`build_flora_mesh_pack.py`](../scripts/content/grass/build_flora_mesh_pack.py) | работает (`refiner: "direct3d_v3"` в `flora.json`: 100% MIT latent-free SDF `512→1024`, ~5,6–6,1 ГБ пик VRAM, +55–60% плотности текселей UV, затем `CuMesh 40k` → Blender QEM `LOD0`/`LOD1` + GPU `cuBVH` PBR-запечка) |
 | Маршрут B: ажурные 3D-растения + реальные макро-фотосканы | [`scripts/content/grass/build_lacy_species.py`](../scripts/content/grass/build_lacy_species.py) | работает (`0 discard`, 4 полосы фотосканов, multi-scale Sobel normal + микро-AO) |
 | Экспорт отдельных растений-вобов (GLB + DDS + JSON) | [`scripts/content/flora/export_vob.py`](../scripts/content/flora/export_vob.py) | работает (чистый NumPy glTF 2.0 writer, DXT5nm с инверсией зелёного канала под OpenGothic, `"two_sided": true`) |
 | Безопасная установка со слиянием `meshes.json` и `materials.json` | [`scripts/content/flora/flora_install.py`](../scripts/content/flora/flora_install.py) | работает (`--dry` без записи) |
@@ -31,6 +31,7 @@
 |---|---|---|
 | 1. Вырезка | Удаление студийного фона и контактной тени у основания (чтобы тень не превратилась в «блин» под розеткой) | `cutout_ref.py --strip-shadow` |
 | 2. Генерация 3D | **Маршрут A** (`trellis2`): цветы, широколистные, кусты, грибы, травы на `dev-ubuntu`. **Маршрут B** (`lacy_photo`): папоротники, злаки, осока с сотнями раздельных перьев/чешуек | `generate_trellis.py` или `build_lacy_species.py` |
+| 2b. Рефайн геометрии (опц.) | `"refiner": "direct3d_v3"` — прогоняет сырой меш `TRELLIS.2` через `Direct3D-V3` (MIT, `--coarse-mesh`, `512→1024`, без VecShape/Qwen), возвращает в систему координат `TRELLIS.2` и переносит его нативный PBR (`color`, `roughness`) | `refine_direct3d_v3.py` (`dev-ubuntu`, `.venv-direct3d-v3`) |
 | 3. Упрощение (2-stage QEM) | GPU `CuMesh.simplify(40k)` + ремонт топологии → Blender последовательный Garland-Heckbert QEM в `LOD0` (`5.4k`) и `LOD1` (`2.2k`) | `simplify_qem.py` |
 | 4. Запечка и упаковка | Для `grass_pack`: 4K атлас + `GFLM` `meshes.bin` + 4K DXT1/DXT5 DDS. Для `vob`: `meshes/<slug>/model.glb` + DXT1/DXT5nm DDS + `meshes.json`/`materials.json` | `build_flora_mesh_pack.py` / `export_vob.py` |
 | 5. 3-слойный критик | 1) CPU 3D/LOD/PBR-валидатор + автодиагнозы; 2) 6-панельный `flora_audit_sheet.jpg` в Blender + `POST /compare-dino` (`DINOv2-small`, силуэт, CIELAB); 3) опциональный `--vlm` | `flora_render_sheet.py`, `verify_flora.py` |
@@ -92,4 +93,5 @@ uv run --no-project --with numpy --with pillow --with scipy \
 
 ## Журнал
 
+- 2026-12-07 — проведён A/B-пилот и встроен опциональный этап `"refiner": "direct3d_v3"` ([`refine_direct3d_v3.py`](../scripts/content/flora/refine_direct3d_v3.py), `dev-ubuntu` `.venv-direct3d-v3`, веса в `~/gothic-ai/mesh3d/models/Direct3D-V3/`): пошаговый стриминг `DINOv3 → 512 → 1024` держит пик VRAM в `5,6–6,1 ГБ` (`69–81 с`/растение); на `plantain` и `poppy` выросли плотность текселей UV (`+55–60%`), `normal_relief_rms` (`+8–13%`) и силуэт `IoU` (`poppy`: `0.348 → 0.444`, `DINOv2 cls`: `0.716 → 0.730`).
 - 2026-12-07 — собран единый пайплайн флоры (`scripts/content/flora/`) для `GrassField`-паков и отдельных растений-вобов Готики, добавлен `POST /compare-dino` в `likeness-service/` (`0 МБ` лишней VRAM) и 3-слойный критик (`flora_verify_geom.py` + `flora_render_sheet.py` + `verify_flora.py`), откалиброван на реальных итерациях `v2..v5` ([отчёт калибровки](../reports/content/2026-12-07-flora-pipeline/README.md)).

@@ -8,12 +8,16 @@ from typing import Any
 
 VALID_TARGETS = ("grass_pack", "vob")
 VALID_ROUTES = ("trellis2", "lacy_photo")
+VALID_REFINERS = ("none", "direct3d_v3")
 
 
 @dataclass
 class SpeciesSpec:
     name: str
     route: str = "trellis2"
+    refiner: str = "none"
+    refiner_resolution: int = 1024
+    refiner_max_tokens: int = 100_000
     concept: Path | None = None
     strip_shadow: bool = False
     is_flower: bool = False
@@ -67,12 +71,18 @@ def load_recipe(path: Path) -> FloraRecipe:
         route = str(item.get("route", "trellis2")).strip().lower()
         if route not in VALID_ROUTES:
             raise ValueError(f"Unsupported species route {route!r}; expected {VALID_ROUTES}")
+        refiner = str(item.get("refiner", data.get("refiner", "none"))).strip().lower()
+        if refiner not in VALID_REFINERS:
+            raise ValueError(f"Unsupported species refiner {refiner!r}; expected {VALID_REFINERS}")
         sp_name = str(item["name"]).strip()
         slug = str(item.get("slug") or f"flora-{sp_name.lower().replace('_', '-')}")
         visual = str(item.get("visual") or sp_name.upper())
         specs.append(SpeciesSpec(
             name=sp_name,
             route=route,
+            refiner=refiner,
+            refiner_resolution=int(item.get("refiner_resolution", data.get("refiner_resolution", 1024))),
+            refiner_max_tokens=int(item.get("refiner_max_tokens", data.get("refiner_max_tokens", 100_000))),
             concept=_resolve_opt_path(rdir, item.get("concept")),
             strip_shadow=bool(item.get("strip_shadow", False)),
             is_flower=bool(item.get("is_flower", False)),

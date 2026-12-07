@@ -18,6 +18,7 @@ import export_vob  # noqa: E402
 import flora_install  # noqa: E402
 import flora_recipe  # noqa: E402
 import flora_verify_geom as geom  # noqa: E402
+import refine_direct3d_v3  # noqa: E402
 import verify_flora  # noqa: E402
 
 
@@ -227,11 +228,21 @@ def test_recipe_loader_and_neural_evaluator(tmp_path: Path) -> None:
         "name": "health_herb",
         "visual": "ITPL_HEALTH_HERB_01",
         "route": "trellis2",
+        "refiner": "direct3d_v3",
+        "refiner_resolution": 1024,
         "strip_shadow": True,
     }))
     rec = flora_recipe.load_recipe(rec_p)
     assert rec.target == "vob" and len(rec.species) == 1
     assert rec.species[0].visual == "ITPL_HEALTH_HERB_01" and rec.species[0].strip_shadow
+    assert rec.species[0].refiner == "direct3d_v3" and rec.species[0].refiner_resolution == 1024
+
+    # Axis round-trip for Direct3D-V3 refiner (TRELLIS.2 Z-up <-> Direct3D-V3 Y-up)
+    pts = np.array([[0.2, -0.3, 0.8], [-0.4, 0.5, 0.1]], dtype=np.float32)
+    rt = refine_direct3d_v3.d3d_yup_to_trellis_zup(refine_direct3d_v3.trellis_zup_to_d3d_yup(pts))
+    assert np.allclose(rt, pts, atol=1e-6)
+    aligned = refine_direct3d_v3.align_refined_to_coarse(pts * 2.5 + 1.0, pts)
+    assert np.allclose(aligned, pts, atol=1e-5)
 
     neural_checks = verify_flora.evaluate_neural_checks({
         "dinov2": {"global_cls_cosine": 0.81, "patch_fg_cosine": 0.72, "band_cosines": {"top_canopy": 0.75}},
