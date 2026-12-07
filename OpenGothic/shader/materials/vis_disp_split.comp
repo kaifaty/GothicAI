@@ -38,7 +38,7 @@ layout(push_constant, std430) uniform UboPush {
   float swThresholdPx;
   float targetPx;
   float znear;
-  uint  flags;      // bit0: swEnabled
+  uint  flags;      // bit0: swEnabled, bit1: multiPatch4Enabled
   uint  maxGroupsX;
   uint  maxMeshGroupsX;
   } push;
@@ -94,11 +94,18 @@ shared uint   sVisCount;
 shared uint   sMaxN;
 shared uint   sAllSw;
 shared uint   sBasePatch;
+shared uint   sHw1Count;
+shared uint   sSwCount;
+shared uint   sMp4Count;
+shared uint   sHw1Base;
+shared uint   sSwBase;
+shared uint   sMp4Base;
 shared uint   sTriPacked[64];
 shared uint   sTriSlot[64];
-shared uint   sTriUseSw[64];
+shared uint   sTriQueue[64];     // 0: hw1, 1: sw, 2: mp4
+shared uint   sTriQueueSlot[64];
 
-void pushDispPatch(const uint patchIdx, const bool useSw) {
+void pushDispPatchSingle(const uint patchIdx, const bool useSw) {
   if(useSw) {
     const uint swIdx = atomicAdd(visDispIndirect[11], 1u);
     visDispIndexLists[push.patchCap + swIdx] = patchIdx;
@@ -114,12 +121,21 @@ void pushDispPatch(const uint patchIdx, const bool useSw) {
     }
   }
 
+void fallbackToRegularHw(const uint visClusterIdx) {
+  const uint hwIdx = atomicAdd(visDrawIndirect[1], 1u);
+  visIndexLists[hwIdx] = visClusterIdx;
+  const uint hwCnt = hwIdx + 1u;
+  atomicMax(visDrawIndirect[4], min(hwCnt, 32768u));
+  atomicMax(visDrawIndirect[5], (hwCnt + 32767u) >> 15u);
+  }
+
 void main() {
   const uint dispCount = visDrawIndirect[14];
   const uint lane      = gl_LocalInvocationID.x;
   const float projY    = scene.project[1][1];
   const float screenH  = float(push.screenH);
   const bool  swOn     = (push.flags & 1u) != 0u && push.swThresholdPx > 0.0;
+  const bool  mp4On    = (push.flags & 2u) != 0u;
 
   for(uint dIdx = gl_WorkGroupID.x; dIdx < dispCount; dIdx += gl_NumWorkGroups.x) {
     if(lane == 0u) {
@@ -138,6 +154,12 @@ void main() {
       sMaxN           = 0u;
       sAllSw          = swOn ? 1u : 0u;
       sBasePatch      = 0xFFFFFFFFu;
+      sHw1Count       = 0u;
+      sSwCount        = 0u;
+      sMp4Count       = 0u;
+      sHw1Base        = 0u;
+      sSwBase         = 0u;
+      sMp4Base        = 0u;
       if(cl.x != 0xFFFFFFFFu) {
         Instance obj = pullInstance(cl.x);
         applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
@@ -225,8 +247,17 @@ void main() {
           atomicAnd(sAllSw, 0u);
 
         sTriPacked[lane] = (lane & 0x3Fu) | ((e01 - 1u) << 6u) | ((e12 - 1u) << 9u) | ((e20 - 1u) << 12u);
-        sTriUseSw[lane]  = useSw ? 1u : 0u;
         sTriSlot[lane]   = atomicAdd(sVisCount, 1u);
+        if(useSw) {
+          sTriQueue[lane]     = 1u;
+          sTriQueueSlot[lane] = atomicAdd(sSwCount, 1u);
+          } else if(mp4On && N <= 4u) {
+          sTriQueue[lane]     = 2u;
+          sTriQueueSlot[lane] = atomicAdd(sMp4Count, 1u);
+          } else {
+          sTriQueue[lane]     = 0u;
+          sTriQueueSlot[lane] = atomicAdd(sHw1Count, 1u);
+          }
         atomicMax(sMaxN, N);
         }
       }
@@ -240,29 +271,46 @@ void main() {
           const uint slot = atomicAdd(visDispAlloc[0], 1u);
           if(slot < push.patchCap) {
             visDispPatches[slot] = uvec2(sVisClusterIdx, DISP_PATCH_WHOLE_CLUSTER);
-            pushDispPatch(slot, sAllSw != 0u);
+            pushDispPatchSingle(slot, sAllSw != 0u);
             } else {
             atomicMin(visDispAlloc[0], push.patchCap);
             atomicAdd(visDispIndirect[7], 1u);
-            const uint hwIdx = atomicAdd(visDrawIndirect[1], 1u);
-            visIndexLists[hwIdx] = sVisClusterIdx;
-            atomicMax(visDrawIndirect[4], hwIdx + 1u);
+            fallbackToRegularHw(sVisClusterIdx);
             }
           } else {
           // Reserve all visible patches atomically; on overflow degrade cleanly to whole-cluster (zero holes).
           const uint base = atomicAdd(visDispAlloc[0], visCount);
           if(base + visCount <= push.patchCap) {
             sBasePatch = base;
+            if(sHw1Count > 0u) {
+              const uint hb    = atomicAdd(visDispIndirect[1], sHw1Count);
+              const uint hwCnt = hb + sHw1Count;
+              sHw1Base         = hb;
+              atomicMax(visDispIndirect[4], min(hwCnt, push.maxMeshGroupsX));
+              atomicMax(visDispIndirect[5], (hwCnt + push.maxMeshGroupsX - 1u) / push.maxMeshGroupsX);
+              }
+            if(sSwCount > 0u) {
+              const uint sb    = atomicAdd(visDispIndirect[11], sSwCount);
+              const uint swCnt = sb + sSwCount;
+              sSwBase          = sb;
+              atomicMax(visDispIndirect[8], min(swCnt, push.maxGroupsX));
+              }
+            if(sMp4Count > 0u) {
+              const uint mb     = atomicAdd(visDispIndirect[15], sMp4Count);
+              const uint mpCnt  = mb + sMp4Count;
+              const uint mpGrps = (mpCnt + 3u) >> 2u;
+              sMp4Base          = mb;
+              atomicMax(visDispIndirect[12], min(mpGrps, push.maxMeshGroupsX));
+              atomicMax(visDispIndirect[13], (mpGrps + push.maxMeshGroupsX - 1u) / push.maxMeshGroupsX);
+              }
             } else {
             atomicMin(visDispAlloc[0], push.patchCap);
             atomicAdd(visDispIndirect[7], 1u);
             if(base < push.patchCap) {
               visDispPatches[base] = uvec2(sVisClusterIdx, DISP_PATCH_WHOLE_CLUSTER);
-              pushDispPatch(base, false);
+              pushDispPatchSingle(base, false);
               } else {
-              const uint hwIdx = atomicAdd(visDrawIndirect[1], 1u);
-              visIndexLists[hwIdx] = sVisClusterIdx;
-              atomicMax(visDrawIndirect[4], hwIdx + 1u);
+              fallbackToRegularHw(sVisClusterIdx);
               }
             }
           }
@@ -274,7 +322,13 @@ void main() {
       if(basePatch != 0xFFFFFFFFu && localSlot != 0xFFFFFFFFu) {
         const uint patchIdx = basePatch + localSlot;
         visDispPatches[patchIdx] = uvec2(sVisClusterIdx, sTriPacked[lane]);
-        pushDispPatch(patchIdx, sTriUseSw[lane] != 0u);
+        const uint q = sTriQueue[lane];
+        if(q == 1u)
+          visDispIndexLists[push.patchCap + sSwBase + sTriQueueSlot[lane]] = patchIdx;
+        else if(q == 2u)
+          visDispIndexLists[push.patchCap * 2u + sMp4Base + sTriQueueSlot[lane]] = patchIdx;
+        else
+          visDispIndexLists[sHw1Base + sTriQueueSlot[lane]] = patchIdx;
         }
       }
     barrier();

@@ -936,9 +936,10 @@ void DrawCommands::visibilityVsm(Encoder<CommandBuffer>& cmd, const StorageBuffe
     auto& device = Resources::device();
     if(vsmDispPatches.isEmpty()) {
       constexpr uint32_t PatchCap = 524288u;
-      const uint32_t initPatchInd[8] = {
-        192u, 0u, 0u, 0u, // [0..3] VkDrawIndirectCommand (64 micro-tris * 3 verts)
-        0u,   1u, 1u, 0u, // [4..6] VkDrawMeshTasksIndirectCommandEXT, [7] patchCount
+      const uint32_t initPatchInd[12] = {
+        192u, 0u, 0u, 0u, // [0..3]  VkDrawIndirectCommand (64 micro-tris * 3 verts)
+        0u,   1u, 1u, 0u, // [4..6]  VkDrawMeshTasksIndirectCommandEXT (single/whole), [7] singleCount
+        0u,   1u, 1u, 0u, // [8..10] VkDrawMeshTasksIndirectCommandEXT (mp4), [11] mp4Count
         };
       vsmDispPatchCap     = PatchCap;
       vsmDispPatches      = device.ssbo(Tempest::BufferHeap::Device, Tempest::Uninitialized, size_t(PatchCap) * 8u);
@@ -948,13 +949,15 @@ void DrawCommands::visibilityVsm(Encoder<CommandBuffer>& cmd, const StorageBuffe
     cmd.setBinding(0, vsmDispPatchInd);
     cmd.setBinding(1, vsmDispPatchIndZero);
     cmd.setPipeline(shaders.copyBuf);
-    cmd.dispatchThreads(8u);
+    cmd.dispatchThreads(12u);
 
+    const bool useVsmMp4 = Shaders::options().doMeshShading && Displacement::multiPatchEnabled() &&
+                           !shaders.vsmDispRasterMeshMp4.isEmpty();
     const uint32_t maxMeshX = Shaders::options().doMeshShading
                                 ? std::min<uint32_t>(std::max<uint32_t>(1u, uint32_t(device.properties().meshlets.maxGroups.x)), 32768u)
                                 : vsmDispPatchCap;
-    struct SplitPush { uint32_t patchCap; float targetPx; uint32_t maxGroupsX; uint32_t pad0; } sp = {
-      vsmDispPatchCap, Displacement::targetPx(), maxMeshX, 0u
+    struct SplitPush { uint32_t patchCap; float targetPx; uint32_t maxGroupsX; uint32_t flags; } sp = {
+      vsmDispPatchCap, Displacement::targetPx(), maxMeshX, useVsmMp4 ? 1u : 0u
       };
     cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Vsm]);
     cmd.setBinding(1, pool.vsmDispClustersSsbo());
@@ -1025,6 +1028,10 @@ void DrawCommands::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
       cmd.setBinding(9, vsmDispPatchInd);
       cmd.setPipeline(shaders.vsmDispRasterMesh);
       cmd.dispatchMeshIndirect(vsmDispPatchInd, 16u);
+      if(Displacement::multiPatchEnabled() && !shaders.vsmDispRasterMeshMp4.isEmpty()) {
+        cmd.setPipeline(shaders.vsmDispRasterMeshMp4);
+        cmd.dispatchMeshIndirect(vsmDispPatchInd, 32u);
+        }
       } else {
       cmd.setPipeline(shaders.vsmDispRaster);
       cmd.drawIndirect(vsmDispPatchInd, 0u);

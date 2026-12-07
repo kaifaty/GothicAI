@@ -614,6 +614,10 @@ void Shaders::compileShaders() noexcept {
         sh      = GothicShader::get("vsm_disp_raster.mesh.sprv");
         auto ms = device.shader(sh.data, sh.len);
         vsmDispRasterMesh = device.pipeline(dstate, Shader(), ms, fs);
+
+        sh        = GothicShader::get("vsm_disp_raster_mp4.mesh.sprv");
+        auto mp4s = device.shader(sh.data, sh.len);
+        vsmDispRasterMeshMp4 = device.pipeline(dstate, Shader(), mp4s, fs);
         }
     }
 
@@ -1040,6 +1044,10 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
         auto shDms = GothicShader::get("vis_disp_hw_raster.mesh.sprv");
         auto dms   = device.shader(shDms.data, shDms.len);
         visDispHwRasterMesh = device.pipeline(st, Shader(), dms, mfs);
+
+        auto shDmp4 = GothicShader::get("vis_disp_hw_raster_mp4.mesh.sprv");
+        auto dmp4   = device.shader(shDmp4.data, shDmp4.len);
+        visDispHwRasterMeshMp4 = device.pipeline(st, Shader(), dmp4, mfs);
         }
       }
   }

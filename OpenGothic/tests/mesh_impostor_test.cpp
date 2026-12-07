@@ -958,9 +958,20 @@ void runGpuTest(const Fixture& fx) {
       VisBuffer::setEnabledOverride(true);
       // 1. Displaced HW first so DrawBuckets::commit() sees Displacement::enabled() == true and sets BK2_DISPLACEMENT.
       Displacement::setEnabled(true);
+      Displacement::setMultiPatchEnabled(true);
       VisBuffer::setSwThresholdOverride(0.f);
       services.game.ticks = savedTicks;
       const auto imgDispHw = drawDispFrames({0.f, 100.f, 360.f});
+      services.game.ticks = savedTicks;
+      const auto imgDispHwMidMp4 = drawDispFrames({0.f, 100.f, 650.f});
+
+      // 1b. Phase 5.1 Multi-Patch 4x parity: mp4=1 vs mp4=0 on both 3.6 m (mixed N) and 6.5 m (N <= 4).
+      Displacement::setMultiPatchEnabled(false);
+      services.game.ticks = savedTicks;
+      const auto imgDispHwSingle = drawDispFrames({0.f, 100.f, 360.f});
+      services.game.ticks = savedTicks;
+      const auto imgDispHwMidSingle = drawDispFrames({0.f, 100.f, 650.f});
+      Displacement::setMultiPatchEnabled(true);
 
       // 2. Displaced SW (DISPLACEMENT=1, SW_PX=64 -> 100% vis_disp_sw_raster)
       VisBuffer::setSwThresholdOverride(64.f);
@@ -1008,10 +1019,15 @@ void runGpuTest(const Fixture& fx) {
       services.game.ticks = savedTicks;
       const auto imgVsmCachedMoved = drawDispFrames({32.f, 100.f, 360.f}, -90.f, false);
       VsmCache::setEnabled(false);
+      Displacement::setMultiPatchEnabled(true);
       services.game.ticks = savedTicks;
       const auto imgVsmUncached = drawDispFrames({0.f, 100.f, 360.f});
       services.game.ticks = savedTicks;
       const auto imgVsmUncachedMoved = drawDispFrames({32.f, 100.f, 360.f}, -90.f, false);
+      Displacement::setMultiPatchEnabled(false);
+      services.game.ticks = savedTicks;
+      const auto imgVsmUncachedSingle = drawDispFrames({0.f, 100.f, 360.f});
+      Displacement::setMultiPatchEnabled(std::nullopt);
       VsmCache::setEnabled(std::nullopt);
       if(Shaders::isVsmSupported())
         GameServices::inst().toggleVsm();
@@ -1041,16 +1057,23 @@ void runGpuTest(const Fixture& fx) {
       analyzeStone(imgDispRot, pixRot, holesRot,  varRot);
 
       int maxHwSw = 0, maxFar = 0, maxNearPom = 0, maxVsmCache = 0, maxVsmMoved = 0;
+      int maxMp4Near = 0, maxMp4Mid = 0, maxVsmMp4 = 0;
       const double maeHwSw     = imageMae(imgDispHw, imgDispSw, 0, 0, imgDispHw.w(), imgDispHw.h(), maxHwSw);
       const double maeFar      = imageMae(imgDispFar, imgFlatFar, 0, 0, imgDispFar.w(), imgDispFar.h(), maxFar);
       const double maeNearPom  = imageMae(imgDispNearPomOn, imgDispNearPomOff, 0, 0, imgDispHw.w(), imgDispHw.h(), maxNearPom);
       const double maeVsmCache = imageMae(imgVsmCached, imgVsmUncached, 0, 0, imgDispHw.w(), imgDispHw.h(), maxVsmCache);
       const double maeVsmMoved = imageMae(imgVsmCachedMoved, imgVsmUncachedMoved, 0, 0, imgDispHw.w(), imgDispHw.h(), maxVsmMoved);
+      const double maeMp4Near  = imageMae(imgDispHw, imgDispHwSingle, 0, 0, imgDispHw.w(), imgDispHw.h(), maxMp4Near);
+      const double maeMp4Mid   = imageMae(imgDispHwMidMp4, imgDispHwMidSingle, 0, 0, imgDispHw.w(), imgDispHw.h(), maxMp4Mid);
+      const double maeVsmMp4   = imageMae(imgVsmUncached, imgVsmUncachedSingle, 0, 0, imgDispHw.w(), imgDispHw.h(), maxVsmMp4);
       std::cout << "GPU displacement micro-tess (90-deg cube, scale=18 cm): flatPix=" << pixFlat
                 << " hwPix=" << pixHw << " (holes=" << holesHw << ", lumaVar=" << varHw
                 << ") swPix=" << pixSw << " (holes=" << holesSw << ", lumaVar=" << varSw
                 << ") rotHoles=" << holesRot
                 << " hwVsSwMae=" << maeHwSw << " (max=" << maxHwSw
+                << ") mp4NearMae=" << maeMp4Near << " (max=" << maxMp4Near
+                << ") mp4MidMae=" << maeMp4Mid << " (max=" << maxMp4Mid
+                << ") vsmMp4Mae=" << maeVsmMp4 << " (max=" << maxVsmMp4
                 << ") farFadeMae=" << maeFar << " (max=" << maxFar
                 << ") nearPomHandoffMae=" << maeNearPom << " (max=" << maxNearPom
                 << ") sweepMaxHoles=" << sweepMaxHoles
@@ -1063,6 +1086,8 @@ void runGpuTest(const Fixture& fx) {
               "displaced 90-degree hard-edge cube must have 0 interior crack/sky-hole pixels on HW, SW, motion, and zoom sweep");
       require(maeHwSw <= 0.5,
               "displaced micro-tessellation HW vs SW must match within 0.5/255 MAE");
+      require(maeMp4Near <= 0.001 && maeMp4Mid <= 0.001 && maeVsmMp4 <= 0.001,
+              "4x multi-patch displacement (VisBuffer near/mid + VSM) must match single-patch within 0.001/255 MAE");
       require(varHw > varFlat + 2.0 && varSw > varFlat + 2.0,
               "displaced height-only surface must exhibit real micro-triangle relief shading");
       require(maeFar <= 0.1,
