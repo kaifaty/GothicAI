@@ -25,8 +25,8 @@ def _decimate_in_blender(in_npz: Path, out_npz: Path, target_faces: int) -> tupl
     import bpy  # type: ignore
 
     d = np.load(in_npz)
-    v = d["v"].astype(np.float32)
-    f = d["f"].astype(np.int32)
+    v = (d["vertices"] if "vertices" in d else d["v"]).astype(np.float32)
+    f = (d["faces"] if "faces" in d else d["f"]).astype(np.int32)
 
     bpy.ops.wm.read_factory_settings(use_empty=True)
     mesh = bpy.data.meshes.new("FloraQEM")
@@ -60,7 +60,7 @@ def _decimate_in_blender(in_npz: Path, out_npz: Path, target_faces: int) -> tupl
         out_f = out_f[areas >= 1e-10]
 
     out_npz.parent.mkdir(parents=True, exist_ok=True)
-    np.savez(out_npz, v=out_v, f=out_f)
+    np.savez(out_npz, vertices=out_v, faces=out_f, v=out_v, f=out_f)
     return len(out_v), len(out_f)
 
 

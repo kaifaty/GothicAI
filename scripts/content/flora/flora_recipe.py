@@ -29,6 +29,9 @@ class SpeciesSpec:
     visual: str = ""
     slug: str = ""
     two_sided: bool = True
+    min_y_m: float | None = None
+    clean_shards: bool = False
+    vob_tex_size: int = 1024
 
 
 @dataclass
@@ -93,6 +96,9 @@ def load_recipe(path: Path) -> FloraRecipe:
             visual=visual,
             slug=slug,
             two_sided=bool(item.get("two_sided", True)),
+            min_y_m=(float(item["min_y_m"]) if item.get("min_y_m") is not None else None),
+            clean_shards=bool(item.get("clean_shards", data.get("clean_shards", False))),
+            vob_tex_size=int(item.get("vob_tex_size", data.get("vob_tex_size", 1024))),
         ))
 
     return FloraRecipe(
