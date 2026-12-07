@@ -45,6 +45,7 @@ layout(binding = 12)        uniform sampler2D hiZ;
 layout(binding = 13, std430) readonly buffer  CmdCapBuf       { uint          cmdCap[];         };
 layout(binding = 14, std430) buffer           VisIndBuf       { uint          visDrawIndirect[]; };
 layout(binding = 15, std430) writeonly buffer VisPayBuf       { uvec4         visPayload[];     };
+layout(binding = 16, std430) writeonly buffer VisIdxBuf       { uint          visIndexLists[];  };
 #endif
 
 Instance pullInstance(uint i) {
@@ -78,25 +79,6 @@ bool frustumSphereTest(vec4 sphere) {
   return true;
   }
 
-#if defined(HIZ)
-float hiZFetch(in ivec2 ibbox[2]) {
-  if(ibbox[0] == ibbox[1])
-    return texelFetch(hiZ, ibbox[0], 0).x;
-  const uint sz  = max(uint(ibbox[1].x - ibbox[0].x), uint(ibbox[1].y - ibbox[0].y));
-  const int  mip = findMSB(sz - 1u) + 1;
-  ibbox[0].x >>= mip;
-  ibbox[0].y >>= mip;
-  const ivec2 hiZsize = textureSize(hiZ, mip);
-  float z = texelFetchOffset(hiZ, ibbox[0], mip, ivec2(0, 0)).x;
-  if(ibbox[0].x + 1 < hiZsize.x)
-    z = max(z, texelFetchOffset(hiZ, ibbox[0], mip, ivec2(1, 0)).x);
-  if(ibbox[0].y + 1 < hiZsize.y)
-    z = max(z, texelFetchOffset(hiZ, ibbox[0], mip, ivec2(0, 1)).x);
-  if(ibbox[0].x + 1 < hiZsize.x && ibbox[0].y + 1 < hiZsize.y)
-    z = max(z, texelFetchOffset(hiZ, ibbox[0], mip, ivec2(1, 1)).x);
-  return z;
-  }
-
 bool projectSphere(const vec4 sphere, out vec4 aabb, out float depthMin) {
   const vec3 c = (scene.view * vec4(sphere.xyz, 1.0)).xyz;
   const float R = sphere.w;
@@ -125,6 +107,25 @@ bool projectSphere(const vec4 sphere, out vec4 aabb, out float depthMin) {
   return true;
   }
 
+#if defined(HIZ)
+float hiZFetch(in ivec2 ibbox[2]) {
+  if(ibbox[0] == ibbox[1])
+    return texelFetch(hiZ, ibbox[0], 0).x;
+  const uint sz  = max(uint(ibbox[1].x - ibbox[0].x), uint(ibbox[1].y - ibbox[0].y));
+  const int  mip = findMSB(sz - 1u) + 1;
+  ibbox[0].x >>= mip;
+  ibbox[0].y >>= mip;
+  const ivec2 hiZsize = textureSize(hiZ, mip);
+  float z = texelFetchOffset(hiZ, ibbox[0], mip, ivec2(0, 0)).x;
+  if(ibbox[0].x + 1 < hiZsize.x)
+    z = max(z, texelFetchOffset(hiZ, ibbox[0], mip, ivec2(1, 0)).x);
+  if(ibbox[0].y + 1 < hiZsize.y)
+    z = max(z, texelFetchOffset(hiZ, ibbox[0], mip, ivec2(0, 1)).x);
+  if(ibbox[0].x + 1 < hiZsize.x && ibbox[0].y + 1 < hiZsize.y)
+    z = max(z, texelFetchOffset(hiZ, ibbox[0], mip, ivec2(1, 1)).x);
+  return z;
+  }
+
 bool hiZTest(vec4 sbbox, float depthMin) {
   if(depthMin <= 0.0)
     return true;
@@ -139,17 +140,26 @@ bool hiZTest(vec4 sbbox, float depthMin) {
   }
 #endif
 
-bool sphereVisible(const vec4 sphere) {
+bool sphereVisibleProj(const vec4 sphere, out vec4 aabb, out float depthMin) {
+  aabb = vec4(0.0, 0.0, 1.0, 1.0);
+  depthMin = 0.0;
   if(!frustumSphereTest(sphere))
     return false;
 #if defined(HIZ)
-  vec4 aabb;
-  float depthMin;
   projectSphere(sphere, aabb, depthMin);
   if(!hiZTest(aabb, depthMin))
     return false;
+#else
+  if((push.flags & 128u) != 0u)
+    projectSphere(sphere, aabb, depthMin);
 #endif
   return true;
+  }
+
+bool sphereVisible(const vec4 sphere) {
+  vec4 aabb;
+  float depthMin;
+  return sphereVisibleProj(sphere, aabb, depthMin);
   }
 #endif
 
@@ -309,7 +319,9 @@ void evalOneCluster(const uint pagedInstIdx,
   else
     bounds.w += fatnessPad;
 #if !defined(VSM)
-  if(!sphereVisible(bounds))
+  vec4 clAabb;
+  float clDepthMin;
+  if(!sphereVisibleProj(bounds, clAabb, clDepthMin))
     return;
 #endif
 
@@ -382,16 +394,28 @@ void evalOneCluster(const uint pagedInstIdx,
   const uint level = (pageWords[clWord + 9u] >> 25u) & 0x7Fu;
   const uint debugLevel = (push.flags & 2u) != 0u ? (level + 1u) : 0u;
   // Route eligible solid static clusters to the Visibility Buffer queue (bit 6 of push.flags & bit 3 of inst.flags).
-  // Overflow falls through cleanly to DrawCommands so zero triangles are ever dropped.
+  // Small strictly-in-front-of-near clusters route to SW compute raster (bit 7 of push.flags);
+  // large / near-clipped clusters route to HW mesh/vertex raster. Overflow falls through cleanly to DrawCommands.
   if((push.flags & 64u) != 0u && (inst.flags & 8u) != 0u) {
-    const uint visSlot = atomicAdd(visDrawIndirect[1], 1u);
     const uint visCap  = visPayload.length();
+    const uint visSlot = atomicAdd(visDrawIndirect[12], 1u);
     if(visSlot < visCap) {
-      atomicMax(visDrawIndirect[4], visSlot + 1u);
       visPayload[visSlot] = uvec4(inst.instanceId, pagedMeshletId, inst.bucketId, debugLevel);
+      const vec2 pxSize = abs(clAabb.zw - clAabb.xy) * scene.screenRes;
+      const bool useSw = ((push.flags & 128u) != 0u) && (clDepthMin > 0.0) &&
+                         (max(pxSize.x, pxSize.y) <= push.swThresholdPx);
+      if(useSw) {
+        const uint swIdx = atomicAdd(visDrawIndirect[11], 1u);
+        visIndexLists[visCap + swIdx] = visSlot;
+        atomicMax(visDrawIndirect[8], min(swIdx + 1u, push.maxGroupsX));
+        } else {
+        const uint hwIdx = atomicAdd(visDrawIndirect[1], 1u);
+        visIndexLists[hwIdx] = visSlot;
+        atomicMax(visDrawIndirect[4], hwIdx + 1u);
+        }
       return;
       }
-    atomicMin(visDrawIndirect[1], visCap);
+    atomicMin(visDrawIndirect[12], visCap);
     atomicAdd(visDrawIndirect[7], 1u);
     }
 

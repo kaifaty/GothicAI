@@ -144,8 +144,8 @@ class Shaders {
     Tempest::ComputePipeline clusterPageUpload, clusterPageCull, clusterPageCullHiZ, clusterPageCullVsm;
     Tempest::ComputePipeline clusterBvhTraverse, clusterBvhTraverseHiZ, clusterBvhTraverseVsm;
     Tempest::ComputePipeline clusterBvhEval, clusterBvhEvalHiZ, clusterBvhEvalVsm, clusterBvhEvalVsmEmit;
-    // Visibility Buffer (Nanite Phase 2.1)
-    Tempest::ComputePipeline visClear;
+    // Visibility Buffer (Nanite Phase 2.1-2.2)
+    Tempest::ComputePipeline visClear, visSwRaster;
     Tempest::RenderPipeline  visHwRaster, visHwRasterMesh;
     Tempest::RenderPipeline  visResolve, visResolveHist;
     Tempest::ComputePipeline visibilityPassSh, visibilityPassHiZ, visibilityPassHiZCr;

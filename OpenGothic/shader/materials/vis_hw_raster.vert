@@ -19,6 +19,7 @@ layout(binding = 1, std430) readonly  buffer  VisPayBuf    { uvec4     visPayloa
 layout(binding = 2, std430) readonly  buffer  Mem          { uint      instanceMem[];      };
 layout(binding = 3, std140) readonly  buffer  Bbo          { Bucket    bucket[];           };
 layout(binding = 4, std430) readonly  buffer  PoolWordsBuf { uint      clusterPageWords[]; };
+layout(binding = 6, std430) readonly  buffer  VisIdxBuf    { uint      visIndexLists[];    };
 
 layout(push_constant, std430) uniform UboPush {
   uint clusterOffset;
@@ -79,7 +80,7 @@ out gl_PerVertex {
 layout(location = 0) flat out uint visClusterAndPrim;
 
 void main() {
-  const uint visClusterIdx = push.clusterOffset + uint(gl_InstanceIndex);
+  const uint visClusterIdx = visIndexLists[push.clusterOffset + uint(gl_InstanceIndex)];
   const uvec4 cl = visPayload[visClusterIdx];
   const uvec2 counts = pagedProcessMeshlet(cl.y);
   const uint primId = uint(gl_VertexIndex) / 3u;
@@ -102,7 +103,7 @@ out gl_MeshPerVertexEXT {
 layout(location = 0) perprimitiveEXT flat out uint visClusterAndPrim[];
 
 void main() {
-  const uint visClusterIdx = push.clusterOffset + gl_WorkGroupID.x;
+  const uint visClusterIdx = visIndexLists[push.clusterOffset + gl_WorkGroupID.x];
   const uvec4 cl = visPayload[visClusterIdx];
   const uvec2 counts = pagedProcessMeshlet(cl.y);
   const uint vertCount = min(counts.x, 64u);

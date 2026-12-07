@@ -11,6 +11,7 @@
 
 #include "graphics/clusterlodrender.h"
 #include "graphics/clusterpagepool.h"
+#include "graphics/visbuffer.h"
 #include "graphics/mesh/submesh/animmesh.h"
 #include "graphics/mesh/submesh/staticmesh.h"
 #include "graphics/mesh/submesh/packedmesh.h"
@@ -661,7 +662,9 @@ void DrawCommands::visibilityPass(Encoder<CommandBuffer>& cmd, int pass, bool us
                                        viewport==SceneGlobals::V_Main,
                                        lod.thresholdPx, lod.projection, lod.height,
                                        lod.camera, lod.forwardAndGuard, pagedDebug, ordered,
-                                       visBufferActive && viewport==SceneGlobals::V_Main);
+                                       visBufferActive && viewport==SceneGlobals::V_Main,
+                                       (visBufferActive && viewport==SceneGlobals::V_Main && VisBuffer::swRasterEnabled())
+                                           ? VisBuffer::swThresholdPx() : 0.f);
       }
     }
   }

@@ -213,6 +213,8 @@ void ClusterPagePool::resetDevice() {
   visDrawIndirectGpu_     = {};
   visDrawIndirectZeroGpu_ = {};
   visPayloadGpu_          = {};
+  visIndexListsGpu_       = {};
+  visPayloadCap_          = 0u;
   pagePriorityGpu_   = {};
   for(uint32_t i=0; i<FramesInFlight; ++i) {
     feedbackRead_[i]      = {};
@@ -276,9 +278,16 @@ void ClusterPagePool::ensureBvhScratchBuffers(bool forVsm, uint32_t minLeaves, u
 void ClusterPagePool::ensureVisBufferQueues() {
   auto& device = Resources::device();
   if(visDrawIndirectGpu_.isEmpty()) {
-    // [0..3] VkDrawIndirectCommand {192, count, 0, 0}
-    // [4..7] VkDrawMeshTasksIndirectCommandEXT {count, 1, 1, overflowCount}
-    const uint32_t initVis[8] = { 192u, 0u, 0u, 0u, 0u, 1u, 1u, 0u };
+    // [0..3]   VkDrawIndirectCommand {192, hwCount, 0, 0}
+    // [4..7]   VkDrawMeshTasksIndirectCommandEXT {hwCount, 1, 1, overflowCount}
+    // [8..10]  VkDispatchIndirectCommand {swGroupsX, 1, 1}
+    // [11]     swCount, [12] visTotalCount, [13..15] reserved
+    const uint32_t initVis[16] = {
+      192u, 0u, 0u, 0u,
+      0u,   1u, 1u, 0u,
+      0u,   1u, 1u, 0u,
+      0u,   0u, 0u, 0u,
+      };
     visDrawIndirectZeroGpu_ = device.ssbo(initVis, sizeof(initVis));
     visDrawIndirectGpu_     = device.ssbo(BufferHeap::Device, Uninitialized, sizeof(initVis));
     }
@@ -289,7 +298,9 @@ void ClusterPagePool::ensureVisBufferQueues() {
       const uint32_t maxMeshX = std::max<uint32_t>(1u, uint32_t(device.properties().meshlets.maxGroups.x));
       cap = std::min(cap, maxMeshX);
       }
-    visPayloadGpu_ = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 16u);
+    visPayloadCap_    = cap;
+    visPayloadGpu_    = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 16u);
+    visIndexListsGpu_ = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 2u * sizeof(uint32_t));
     }
   }
 
@@ -306,6 +317,11 @@ const StorageBuffer& ClusterPagePool::visDrawIndirectSsbo() const {
 const StorageBuffer& ClusterPagePool::visPayloadSsbo() const {
   ensureDummyBuffers();
   return !visPayloadGpu_.isEmpty() ? visPayloadGpu_ : dummySsbo_;
+  }
+
+const StorageBuffer& ClusterPagePool::visIndexListsSsbo() const {
+  ensureDummyBuffers();
+  return !visIndexListsGpu_.isEmpty() ? visIndexListsGpu_ : dummySsbo_;
   }
 
 const StorageBuffer& ClusterPagePool::bvhNodesSsbo() const {
@@ -970,7 +986,8 @@ void ClusterPagePool::cullView(const void* ownerTag,
                                const Vec4& lodForwardAndGuard,
                                uint32_t lodDebug,
                                bool ordered,
-                               bool visBufferActive) {
+                               bool visBufferActive,
+                               float visSwThresholdPx) {
   std::lock_guard<std::mutex> lk(mutex_);
   if(poolGpu_.isEmpty() || instancesGpu_.isEmpty())
     return;
@@ -992,6 +1009,7 @@ void ClusterPagePool::cullView(const void* ownerTag,
     }
 
   const bool routeVis = visBufferActive && (viewId == SceneGlobals::V_Main);
+  const bool routeSw  = routeVis && (visSwThresholdPx > 0.f);
   ensureDummyBuffers();
   if(routeVis) {
     ensureVisBufferQueues();
@@ -999,11 +1017,12 @@ void ClusterPagePool::cullView(const void* ownerTag,
     cmd.setBinding(0, visDrawIndirectGpu_);
     cmd.setBinding(1, visDrawIndirectZeroGpu_);
     cmd.setPipeline(Shaders::inst().copyBuf);
-    cmd.dispatchThreads(8u);
+    cmd.dispatchThreads(16u);
     visQueueReady_ = true;
     }
   const auto& visIndBuf = routeVis ? visDrawIndirectGpu_ : dummySsbo_;
   const auto& visPayBuf = routeVis ? visPayloadGpu_      : dummySsbo_;
+  const auto& visIdxBuf = routeVis ? visIndexListsGpu_   : dummySsbo_;
 
   const bool mainOrHiZ = (viewId == SceneGlobals::V_Main || viewId == SceneGlobals::V_HiZ);
   const uint32_t flags = (emitFeedback ? 1u : 0u) |
@@ -1011,7 +1030,8 @@ void ClusterPagePool::cullView(const void* ownerTag,
                          ((lodDebug & 2u) << 1u) |
                          (mainOrHiZ ? 8u : 0u) |
                          (ordered ? 16u : 0u) |
-                         (routeVis ? 64u : 0u);
+                         (routeVis ? 64u : 0u) |
+                         (routeSw ? 128u : 0u);
   const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
 
   if(useBvh) {
@@ -1029,7 +1049,7 @@ void ClusterPagePool::cullView(const void* ownerTag,
       Vec4     lodCamera;
       Vec4     lodForwardAndGuard;
       uint32_t maxGroupsX;
-      uint32_t pad0;
+      float    swThresholdPx;
       uint32_t pad1;
       uint32_t pad2;
       } push = {
@@ -1044,7 +1064,7 @@ void ClusterPagePool::cullView(const void* ownerTag,
         lodCamera,
         lodForwardAndGuard,
         maxGroupsX,
-        0u,
+        routeSw ? visSwThresholdPx : 0.f,
         0u,
         0u,
         };
@@ -1107,6 +1127,7 @@ void ClusterPagePool::cullView(const void* ownerTag,
       cmd.setBinding(13, cmdCaps);
       cmd.setBinding(14, visIndBuf);
       cmd.setBinding(15, visPayBuf);
+      cmd.setBinding(16, visIdxBuf);
       cmd.setPushData(push);
       cmd.setPipeline((withHiZ && hiZ != nullptr) ? Shaders::inst().clusterBvhEvalHiZ
                                                   : Shaders::inst().clusterBvhEval);
@@ -1151,6 +1172,10 @@ void ClusterPagePool::cullView(const void* ownerTag,
     uint32_t pairCap;
     Vec4     lodCamera;
     Vec4     lodForwardAndGuard;
+    uint32_t maxGroupsX;
+    float    swThresholdPx;
+    uint32_t pad0;
+    uint32_t pad1;
     } push = {
       range.count,
       scene.znear,
@@ -1162,8 +1187,12 @@ void ClusterPagePool::cullView(const void* ownerTag,
       0u,
       lodCamera,
       lodForwardAndGuard,
+      maxGroupsX,
+      routeSw ? visSwThresholdPx : 0.f,
+      0u,
+      0u,
       };
-  static_assert(sizeof(Push) == 64);
+  static_assert(sizeof(Push) == 80);
 
   cmd.setFramebuffer({});
   cmd.setBinding(0,  scene.uboGlobal[viewId]);
@@ -1182,6 +1211,7 @@ void ClusterPagePool::cullView(const void* ownerTag,
   cmd.setBinding(12, cmdCaps);
   cmd.setBinding(13, visIndBuf);
   cmd.setBinding(14, visPayBuf);
+  cmd.setBinding(15, visIdxBuf);
   cmd.setPipeline((withHiZ && hiZ != nullptr) ? Shaders::inst().clusterPageCullHiZ
                                               : Shaders::inst().clusterPageCull);
   if(ordered) {
@@ -1382,6 +1412,10 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
     uint32_t pairCap;
     Vec4     lodCamera;
     Vec4     lodForwardAndGuard;
+    uint32_t maxGroupsX;
+    float    swThresholdPx;
+    uint32_t pad0;
+    uint32_t pad1;
     } push = {
       range.count,
       scene.znear,
@@ -1393,8 +1427,12 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
       pairCap,
       lodCamera,
       lodForwardAndGuard,
+      maxGroupsX,
+      0.f,
+      0u,
+      0u,
       };
-  static_assert(sizeof(Push) == 64);
+  static_assert(sizeof(Push) == 80);
 
   cmd.setFramebuffer({});
   cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Vsm]);
