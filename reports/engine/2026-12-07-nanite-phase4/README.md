@@ -41,11 +41,11 @@
    - `ClusterFlagTreeSkin = 4u`: компактный 32-битный скин на вершину (`b0:12 | b1:12 | w:8`, до 4 096 костей) только в скиновых кластерах; 0 байт оверхеда и 100 % обратная совместимость для `.clod` v2/v3 и `.wcb` v7.
    - `ClusterPages::TreeBone` (32 Б, `pivot[3], parent, axis[3], kind`) и `ClusterPages::BuildOptions::{vertexSkin, vertexWindPadCm, materialWindPadCm}` — консервативное расширение `InPageCluster::bounds`, `BvhChild::bounds` и `PageHeader::bounds` (с сохранением исходных `lodBounds` для выбора среза).
    - `.clod` v4 (`SkinnedVersion = 4`) расширяет заголовок v3 полями `boneCount`, `rigHeightCm`, `rigMaxWindTravelCm` и секцией `TreeBone[]` перед `pageBlob`.
-   - `content-convert cook-tree-clod <glb|firg> <materials.json> <out.clod> [rig.json]` для запекания деревьев (как геометрических `.firg` с 274-костным ригом, так и `.glb` с `BK_FOLIAGE`) в сжатые 64 КБ страницы + 4-арный BVH.
+   - `content-convert cook-tree-clod <glb|firg> <materials.json> <target.glb> [rig.json]` для запекания деревьев (как геометрических `.firg` с 274-костным ригом, так и `.glb` с `BK_FOLIAGE`) в сжатые 64 КБ страницы + 4-арный BVH рядом с `<target.glb>`.
 2. **GPU-поза ветра `tree_pose.comp` в `ClusterPagePool`:**
-   - Единый compute-проход `tree_pose.comp` (1 workgroup = 64 потока на экземпляр дерева с ригом; 3-ступенчатая иерархия `Root → Trunk → Whorl → Shoot` в shared memory `sPose[512]` с общим fallback для произвольной глубины).
+   - Единый compute-проход `tree_pose.comp` (1 workgroup = 64 потока на экземпляр дерева с ригом; 3-ступенчатая иерархия `Root → Trunk → Whorl → Shoot` в shared memory `sPose[384]` с общим fallback для произвольной глубины).
    - Считает `current` и `previous` палитры по игровому `SceneDesc` (`foliageWind`/`Prev`, `foliagePhase`/`Prev`, `foliageSwing`/`Prev`, `foliageFront`, `foliageFade`) и положению экземпляра (бегущий фронт порывов + хэш места).
-   - Автоматический пропуск дальних замерших деревьев (`fade.x == 0 && prevFade.x == 0` → `curBase = INVALID_INDEX, prevBase = INVALID_INDEX`, 0 чтений палитры в растре/resolve/VSM) и безопасный фазовый биннинг при превышении лимита индивидуальных слотов (без переполнения памяти).
+   - Автоматический пропуск дальних замерших деревьев (`fade.x == 0` → `curBase = INVALID_POSE, prevBase = INVALID_POSE`, 0 чтений палитры в растре/resolve/VSM) и безопасный откат в позу покоя при достижении потолка буфера поз (без переполнения памяти).
    - Запускается 1 раз за кадр в `ClusterPagePool::updateTreePoses(...)` до `VisBuffer` и `VSM`.
 3. **Единая деформация и двусторонний `VisBuffer` (`vis_tree_deform.glsl`, `vis_sw_raster.comp`, `vis_hw_raster.{vert,mesh}`, `vis_resolve.frag`, `main.vert`):**
    - Общий GLSL-модуль `vis_tree_deform.glsl`: если кластер имеет `CLUSTER_FLAG_TREE_SKIN` и валидный слот позы → костный скиннинг из `treePosesRaw[]`; иначе если `BK_FOLIAGE` → штатная `foliageMove(...)`. Используется в SW-растре, HW-растре, Resolve (current + previous для TAAU motion vectors) и VSM (`main.vert`, слоты `L_TreePoseInstMap = 10`, `L_TreePoseMeta = 11`, `L_TreePoses = 27` для `T_OBJ`, строго непересекающиеся с `Morph`/`Landscape` и `< 31` для Apple Metal).
@@ -60,7 +60,7 @@
 
 ### Критерии приёмки
 - **Тесты CPU/GPU (Mac Metal + CI):**
-  - `gothic-cluster-lod-test`: побитовый roundtrip `ClusterFlagTreeSkin`, `.clod` v4 с 274-костным ригом, доказательство консервативности ветровых сфер (0 вершин вне bounds на всех фазах ветра).
+  - `gothic-cluster-lod-test`: побитовый roundtrip `ClusterFlagTreeSkin`, 4-уровневый костный риг и доказательство консервативности ветровых сфер (0 вершин вне bounds на крайних фазах `±TreeWindAngleLimit`).
   - `gothic-mesh-impostor-test --gpu`: паритет `VisBuffer (HW + SW + 2-Pass Hi-Z)` vs прямой `DrawCommands` для `BK_FOLIAGE` + `BK_CROWN` + `BK_TWO_SIDED` + костного скина `tree_pose.comp` (`MAE ≤ 0,5/255`, `HW vs SW MAE ≤ 0,5/255`, 0 дыр, проверка motion vectors).
   - `gothic-vsm-grid-test`, `gothic-island-{content,program}-test`, `scripts/check.py run`, `scripts/engine_layers.py`, `scripts/debt.py check --base origin/main` — PASS.
 - **Производительность и визуал (`ryzen-win`, RTX 3080, `2560×1440` Vulkan):**

@@ -2409,9 +2409,9 @@ void checkTreeRigClusterPages() {
           const Point p1 = applyBoneChain(dc.vertices[v].position, dc.skin[v].second, signScale);
           const float t  = float(dc.skin[v].weight) / 255.f;
           const Point dp = {
-            p0[0] * (1.f - t) + p1[0] * t,
-            p0[1] * (1.f - t) + p1[1] * t,
-            p0[2] * (1.f - t) + p1[2] * t,
+            p0[0] * t + p1[0] * (1.f - t),
+            p0[1] * t + p1[1] * (1.f - t),
+            p0[2] * t + p1[2] * (1.f - t),
             };
           const float distCl = std::sqrt(
             (dp[0] - dc.meta.bounds.center[0]) * (dp[0] - dc.meta.bounds.center[0]) +
