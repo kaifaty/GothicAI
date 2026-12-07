@@ -1338,7 +1338,7 @@ async def trace_memory(
         "caught",
         len(caught) == 1
         and bool(_trace_evidence_line(f"- В1: {caught[0].get('how', '')}", observed, sightings.place_text)[0])
-        and "сам видел:" in caught[0].get("how", ""),
+        and "saw firsthand:" in caught[0].get("how", ""),
         caught,
     )
     await release("done")

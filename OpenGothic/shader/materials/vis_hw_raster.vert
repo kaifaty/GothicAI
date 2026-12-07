@@ -19,7 +19,12 @@ layout(binding = 1, std430) readonly  buffer  VisPayBuf    { uvec4     visPayloa
 layout(binding = 2, std430) readonly  buffer  Mem          { uint      instanceMem[];      };
 layout(binding = 3, std140) readonly  buffer  Bbo          { Bucket    bucket[];           };
 layout(binding = 4, std430) readonly  buffer  PoolWordsBuf { uint      clusterPageWords[]; };
-layout(binding = 6, std430) readonly  buffer  VisIdxBuf    { uint      visIndexLists[];    };
+layout(binding = 6, std430) readonly  buffer  VisIdxBuf       { uint      visIndexLists[];    };
+layout(binding = 7, std430) readonly  buffer  TreePoseMetaBuf { uvec4     treePoseMeta[];     };
+layout(binding = 8, std430) readonly  buffer  TreePoseBuf     { vec4      treePosesRaw[];     };
+#if !defined(GL_VERTEX_SHADER)
+layout(binding = 9, std430) readonly  buffer  VisIndBuf       { uint      visDrawIndirect[];  };
+#endif
 
 layout(push_constant, std430) uniform UboPush {
   uint clusterOffset;
@@ -39,6 +44,8 @@ struct Vertex {
 #define T_LANDSCAPE 0
 #define T_OBJ 1
 #include "materials/cluster_page_decode.glsl"
+#define VIS_TREE_HAS_POSE_BUFFERS 1
+#include "materials/vis_tree_deform.glsl"
 
 Instance pullInstance(uint i) {
   i *= 16u;
@@ -62,11 +69,13 @@ Instance pullInstance(uint i) {
   return ret;
   }
 
-vec4 transformPagedVertex(const Vertex v, const uint instanceId, const uint bucketId) {
+vec4 transformPagedVertex(Vertex v, const uint packedSkin, const uint instanceId,
+                          const uint bucketId, const uint rigPoseRef) {
   vec3 pos = v.pos;
   if(instanceId != 0xFFFFFFFFu) {
     Instance obj = pullInstance(instanceId);
     applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
+    visDeformTreeVertex(v.pos, v.normal, v.color, packedSkin, bucket[bucketId], obj.mat, rigPoseRef, false);
     const vec3 worldNormal = obj.mat * vec4(v.normal, 0.0);
     pos = obj.mat * vec4(v.pos, 1.0) + worldNormal * obj.fatness;
     }
@@ -92,8 +101,9 @@ void main() {
   const uvec3 tri = pagedProcessPrimitive(cl.y, primId);
   const uint corner = uint(gl_VertexIndex) - primId * 3u;
   const uint vertId = corner == 0u ? tri.x : (corner == 1u ? tri.y : tri.z);
-  const Vertex v = pagedPullVertex(cl.y, vertId);
-  gl_Position = transformPagedVertex(v, cl.x, cl.z);
+  uint packedSkin;
+  const Vertex v = pagedPullVertexSkinned(cl.y, vertId, packedSkin);
+  gl_Position = transformPagedVertex(v, packedSkin, cl.x, cl.z, cl.w >> 8u);
   visClusterAndPrim = ((visClusterIdx + 1u) << 7u) | (primId & 0x3Fu);
   }
 #else
@@ -103,7 +113,13 @@ out gl_MeshPerVertexEXT {
 layout(location = 0) perprimitiveEXT flat out uint visClusterAndPrim[];
 
 void main() {
-  const uint visClusterIdx = visIndexLists[push.clusterOffset + gl_WorkGroupID.x];
+  const uint workIdx = gl_WorkGroupID.y * 32768u + gl_WorkGroupID.x;
+  const uint hwLimit = (push.clusterOffset == 0u) ? visDrawIndirect[1] : visDrawIndirect[25];
+  if(workIdx >= hwLimit) {
+    SetMeshOutputsEXT(0u, 0u);
+    return;
+    }
+  const uint visClusterIdx = visIndexLists[push.clusterOffset + workIdx];
   const uvec4 cl = visPayload[visClusterIdx];
   const uvec2 counts = pagedProcessMeshlet(cl.y);
   const uint vertCount = min(counts.x, 64u);
@@ -112,8 +128,9 @@ void main() {
 
   const uint lane = gl_LocalInvocationID.x;
   if(lane < vertCount) {
-    const Vertex v = pagedPullVertex(cl.y, lane);
-    gl_MeshVerticesEXT[lane].gl_Position = transformPagedVertex(v, cl.x, cl.z);
+    uint packedSkin;
+    const Vertex v = pagedPullVertexSkinned(cl.y, lane, packedSkin);
+    gl_MeshVerticesEXT[lane].gl_Position = transformPagedVertex(v, packedSkin, cl.x, cl.z, cl.w >> 8u);
     }
   if(lane < primCount) {
     gl_PrimitiveTriangleIndicesEXT[lane] = pagedProcessPrimitive(cl.y, lane);

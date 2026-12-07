@@ -126,11 +126,14 @@ class WorldView {
     const VisualObjects& visualObjects() const { return visuals; }
     DrawCommands& treeHistoryCommands() { return visuals.treeHistoryCommands(); }
     void visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
-    void visibilityVsm  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats);
+    void visibilityVsm  (Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats,
+                         const Tempest::StorageBuffer* vsmPageListOverride = nullptr,
+                         DrawCommands::VsmPassMode mode = DrawCommands::VsmPassMode::All);
 
     void drawHiZ        (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void drawShadow     (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId, uint8_t layer);
-    void drawVsm        (Tempest::Encoder<Tempest::CommandBuffer>& cmd);
+    void drawVsm        (Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                         const Tempest::StorageBuffer* vsmPageListOverride = nullptr);
     void prepareGrass   (Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t frameId,
                          const Tempest::Texture2d& hiZ, float depthRoundoff = 0.f);
     void prepareGrassCpu(uint8_t frameId);

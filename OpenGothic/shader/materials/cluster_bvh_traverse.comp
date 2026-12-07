@@ -45,6 +45,7 @@ layout(binding = 12, std430) writeonly buffer InstPagesBuf    { uint          vs
 #elif defined(HIZ)
 layout(binding = 9)          uniform sampler2D hiZ;
 #endif
+#include "materials/vis_tree_deform.glsl"
 
 shared uint  sStack[STACK_CAP];
 shared uint  sStackTop;
@@ -162,33 +163,85 @@ bool sphereVisible(const vec4 sphere) {
   return true;
   }
 #else
-bool vsmTestEntry(const vec4 sphere, const bool sunOk, const vec4 sunAabb, const uint entry) {
+bool isAlwaysDynamicPagedInst(const PagedInstance inst) {
+  if(inst.instanceId == INVALID_INDEX)
+    return false;
+  if((inst.flags & 16u) != 0u)
+    return true;
+  const uint bFlags = bucket[inst.bucketId].flags;
+  if((bFlags & (BK_SKIN | BK_MORPH | BK_STRAND | BK_WATER)) != 0u)
+    return true;
+  const uint base   = inst.instanceId * 16u;
+  const uint defCnt = instanceMem[base + 15u];
+  return defCnt != 0u;
+  }
+
+bool isWindDynamicPagedInst(const PagedInstance inst) {
+  if(inst.instanceId == INVALID_INDEX)
+    return false;
+  if(inst.rigPoseRef != 0u && scene.foliageWind.w > 0.0)
+    return true;
+  const uint bFlags = bucket[inst.bucketId].flags;
+  if((bFlags & BK_FOLIAGE) != 0u && scene.foliageWind.w > 0.0)
+    return true;
+  const uint base   = inst.instanceId * 16u;
+  const uint defPtr = instanceMem[base + 14u];
+  const uint defCnt = instanceMem[base + 15u];
+  if(defCnt == 0u && (defPtr & GpuWindMask) == GpuWindTag && scene.worldWind.w > 0.5)
+    return true;
+  return false;
+  }
+
+bool vsmPagedSunMipAllowed(const uint casterMask, const bool isAlwaysDyn, const bool isWindDyn, const int sunMip) {
+  if(casterMask == 1u)
+    return !isAlwaysDyn && (!isWindDyn || sunMip >= 2);
+  if(casterMask == 2u)
+    return isAlwaysDyn || (isWindDyn && sunMip <= 1);
+  return true;
+  }
+
+bool vsmTestEntry(const vec4 sphere, const bool sunOk, const vec4 sunAabb, const uint entry,
+                  const bool skipSun, const bool skipOmni,
+                  const uint casterMask, const bool isAlwaysDyn, const bool isWindDyn) {
   const uint data = vsm.pageList[entry];
+  if(data == 0u)
+    return false;
   if(vsmPageIsOmni(data)) {
+    if(skipOmni)
+      return false;
+    const ivec2 sz = unpackVsmPageSize(data);
+    if(sz == ivec2(0))
+      return false;
     const uvec2 light = unpackLightId(data);
     return vsmOmniFaceTest(sphere, lights[light.x].pos, lights[light.x].range, light.y);
     }
-  if(!sunOk)
+  if(skipSun || !sunOk)
     return false;
   const ivec3 page = unpackVsmPageInfo(data);
+  if(!vsmPagedSunMipAllowed(casterMask, isAlwaysDyn, isWindDyn, page.z))
+    return false;
   const ivec2 sz = unpackVsmPageSize(data);
+  if(sz == ivec2(0))
+    return false;
   return vsmEntryOverlap(vsmPageTableBox(sunAabb, uint(page.z), scene.vsmPageOrigin), page, sz);
   }
 
-bool vsmAnyOverlapLocal(const vec4 sphere, const uint instPagesCount) {
+bool vsmAnyOverlapLocal(const vec4 sphere, const uint instPagesCount,
+                        const bool skipSun, const bool skipOmni,
+                        const uint casterMask, const bool isAlwaysDyn, const bool isWindDyn) {
   vec4 sunAabb = vec4(0.0);
   float sunDepthMax = 0.0;
-  const bool sunOk = vsmProjectSphere(scene.viewProject, sphere, sunAabb, sunDepthMax);
+  const bool sunOk = !skipSun && vsmProjectSphere(scene.viewProject, sphere, sunAabb, sunDepthMax);
   if(instPagesCount <= INST_PAGE_CAP) {
     for(uint i = 0u; i < instPagesCount; ++i) {
-      if(vsmTestEntry(sphere, sunOk, sunAabb, sInstPages[i]))
+      if(vsmTestEntry(sphere, sunOk, sunAabb, sInstPages[i], skipSun, skipOmni, casterMask, isAlwaysDyn, isWindDyn))
         return true;
       }
     return false;
     }
   const uint pageCount = vsm.header.pageCount;
   for(uint entry = 0u; entry < pageCount; ++entry) {
-    if(vsmTestEntry(sphere, sunOk, sunAabb, entry))
+    if(vsmTestEntry(sphere, sunOk, sunAabb, entry, skipSun, skipOmni, casterMask, isAlwaysDyn, isWindDyn))
       return true;
     }
   return false;
@@ -202,7 +255,12 @@ bool childMaySurvive(const BvhChild ch,
                      const float fatnessPad,
                      const bool forceL0,
                      const bool forceTop,
-                     const uint instPagesCount) {
+                     const uint instPagesCount,
+                     const bool skipSun,
+                     const bool skipOmni,
+                     const uint casterMask,
+                     const bool isAlwaysDyn,
+                     const bool isWindDyn) {
   if(ch.flagsAndCount == 0u)
     return false;
 
@@ -231,7 +289,7 @@ bool childMaySurvive(const BvhChild ch,
     visBnd.w += fatnessPad;
 
 #if defined(VSM)
-  return vsmAnyOverlapLocal(visBnd, instPagesCount);
+  return vsmAnyOverlapLocal(visBnd, instPagesCount, skipSun, skipOmni, casterMask, isAlwaysDyn, isWindDyn);
 #else
   if(sphereVisible(visBnd))
     return true;
@@ -267,16 +325,26 @@ bool loadInstanceState(const PagedInstance inst,
 #if defined(VSM)
   if(vsm.header.pageCount == 0u)
     return false;
+  const uint casterMask = (push.flags >> 12u) & 3u;
+  if(casterMask != 0u) {
+    const bool isAlwaysDyn = isAlwaysDynamicPagedInst(inst);
+    const bool isWindDyn   = isWindDynamicPagedInst(inst);
+    if(casterMask == 1u && isAlwaysDyn)
+      return false;
+    if(casterMask == 2u && !isAlwaysDyn && !isWindDyn && vsm.header.pageOmniCount == 0u)
+      return false;
+    }
 #endif
   hasTransform = (inst.instanceId != INVALID_INDEX);
-  fatnessPad = max(bucket[inst.bucketId].dispMaxCm, 0.0);
+  const Bucket bx = bucket[inst.bucketId];
+  fatnessPad = max(bx.dispMaxCm, 0.0);
   if(hasTransform) {
     Instance obj = pullInstance(inst.instanceId);
-    if((bucket[inst.bucketId].flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
+    if((bx.flags & (BK_SKIN | BK_MORPH | BK_STRAND)) == 0u)
       applyWorldWind(obj.mat, obj.deformPtr, obj.deformCount, scene.worldWind);
     mat = obj.mat;
     objScale = clusterLodScale(mat);
-    fatnessPad += abs(obj.fatness);
+    fatnessPad += abs(obj.fatness) + pagedFoliageWindPadWorld(bx, mat, objScale, (inst.flags & 32u) != 0u);
     }
   return true;
   }
@@ -323,7 +391,7 @@ void runInstanceOrdered(const uint pagedInstIdx, const bool forceL0, const bool 
       const BvhChild ch = node.children[k];
       if((ch.flagsAndCount & BVH_LEAF_BIT) == 0u)
         continue;
-      if(!childMaySurvive(ch, hasTransform, mat, objScale, fatnessPad, forceL0, forceTop, 0u))
+      if(!childMaySurvive(ch, hasTransform, mat, objScale, fatnessPad, forceL0, forceTop, 0u, false, false, 0u, false, false))
         continue;
       const uint localPage = ch.childIndex >> 10u;
       const uint globalPage = inst.pageTableOffset + localPage;
@@ -341,7 +409,7 @@ void runInstanceOrdered(const uint pagedInstIdx, const bool forceL0, const bool 
       const BvhChild ch = node.children[k];
       if(ch.flagsAndCount == 0u || (ch.flagsAndCount & BVH_LEAF_BIT) != 0u)
         continue;
-      if(!childMaySurvive(ch, hasTransform, mat, objScale, fatnessPad, forceL0, forceTop, 0u))
+      if(!childMaySurvive(ch, hasTransform, mat, objScale, fatnessPad, forceL0, forceTop, 0u, false, false, 0u, false, false))
         continue;
       if(sp < STACK_CAP)
         sStack[sp++] = inst.bvhRootNode + ch.childIndex;
@@ -379,7 +447,17 @@ void main() {
 
   const uint tid = gl_LocalInvocationID.x;
   uint instPagesCount = 0u;
+  bool skipSun = false;
+  bool skipOmni = false;
+  uint vsmCasterMask = 0u;
+  bool vsmAlwaysDyn  = false;
+  bool vsmWindDyn    = false;
 #if defined(VSM)
+  vsmCasterMask = (push.flags >> 12u) & 3u;
+  vsmAlwaysDyn  = isAlwaysDynamicPagedInst(inst);
+  vsmWindDyn    = isWindDynamicPagedInst(inst);
+  skipOmni = (vsmCasterMask == 1u);
+  skipSun  = (vsmCasterMask == 2u) && !vsmAlwaysDyn && !vsmWindDyn;
   // Build compact per-instance overlapping VSM page list in 64-wide parallel.
   // Turns O(nodes * 300 pages) into O(nodes * 2..8 pages) and skips off-shadow instances in 1 us!
   if(tid == 0u)
@@ -401,10 +479,10 @@ void main() {
 
   vec4 rootSunAabb = vec4(0.0);
   float rootSunDepthMax = 0.0;
-  const bool rootSunOk = vsmProjectSphere(scene.viewProject, instBounds, rootSunAabb, rootSunDepthMax);
+  const bool rootSunOk = !skipSun && vsmProjectSphere(scene.viewProject, instBounds, rootSunAabb, rootSunDepthMax);
   const uint totalVsmPages = vsm.header.pageCount;
   for(uint entry = tid; entry < totalVsmPages; entry += 64u) {
-    if(vsmTestEntry(instBounds, rootSunOk, rootSunAabb, entry)) {
+    if(vsmTestEntry(instBounds, rootSunOk, rootSunAabb, entry, skipSun, skipOmni, vsmCasterMask, vsmAlwaysDyn, vsmWindDyn)) {
       const uint idx = atomicAdd(sInstPageCount, 1u);
       if(idx < INST_PAGE_CAP)
         sInstPages[idx] = entry;
@@ -466,7 +544,8 @@ void main() {
 
     if(nodeSlot < batch) {
       const BvhChild ch = bvhNodes[nodeIdx].children[childSlot];
-      if(childMaySurvive(ch, hasTransform, mat, objScale, fatnessPad, forceL0, forceTop, instPagesCount)) {
+      if(childMaySurvive(ch, hasTransform, mat, objScale, fatnessPad, forceL0, forceTop, instPagesCount,
+                         skipSun, skipOmni, vsmCasterMask, vsmAlwaysDyn, vsmWindDyn)) {
         if((ch.flagsAndCount & BVH_LEAF_BIT) != 0u) {
           const uint localPage = ch.childIndex >> 10u;
           const uint globalPage = inst.pageTableOffset + localPage;

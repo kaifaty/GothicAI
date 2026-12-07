@@ -71,14 +71,14 @@ async def test_dishonest_refuses_once_and_intent_survives_reload_and_card_change
         deal = deals.open[XARDAS]
         assert "не собираешься" not in (deals.situation(XARDAS) or "")
         await deals.accept(deal.id, deal.version)
-        assert "ты не собираешься выполнять" in deals.situation(XARDAS)
+        assert "You do not intend to honor" in deals.situation(XARDAS)
         assert not chronicle.facts("npc_broken")
         fake.day = 2
         await deals.prepare(XARDAS)
         assert POTION not in fake.hero_items
         broken = chronicle.facts("npc_broken")[0]
         assert broken["how"] == "unpaid" and broken["witnesses"] == ["HEARER"]
-        assert "ты решил не отдавать" in deals.situation(XARDAS)
+        assert "You decided to withhold" in deals.situation(XARDAS)
         deals.cards = {XARDAS: CARD}
         deals.reload()
         await deals.prepare(XARDAS)
@@ -116,7 +116,7 @@ async def test_honest_shortage_is_not_cheating_and_retries():
         await deals.link.snapshot(XARDAS)
         await deals.prepare(XARDAS)
         assert not chronicle.facts("npc_broken") and not chronicle.facts("npc_later_paid")
-        assert "тебе нечем заплатить" in deals.situation(XARDAS)
+        assert "you can no longer supply" in deals.situation(XARDAS)
         fake.npc_items[XARDAS] = {POTION: 1}
         await deals.link.snapshot(XARDAS)
         await deals.prepare(XARDAS)

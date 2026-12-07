@@ -146,7 +146,7 @@ async def test_justification_wins_over_plain_hearsay_but_never_direct_evidence(k
         "heard", "fought", HILDA, "Хильда",
     )
     assert knowledge.crimes.excuse(MALETH, crime["id"]) == excuse
-    assert "Хильда говорит: Лобарт дрался с ним" in knowledge.crimes.situation(MALETH)
+    assert "Хильда says: Лобарт fought him" in knowledge.crimes.situation(MALETH)
     # Without CrimeReact only a recorded personal side suppresses consequences.
     assert not knowledge.crimes.does_not_blame(MALETH, crime)
     learn(knowledge, MALETH, crime["id"], "seen")
@@ -193,7 +193,8 @@ async def test_witness_testimony_teaches_its_recipient_the_exact_deed(knowledge)
 
 
 @pytest.mark.parametrize(
-    "degree,word", [("seen", "видел"), ("heard", "со слов"), ("suspects", "подозреваешь")]
+    "degree,word",
+    [("seen", "You saw this yourself"), ("heard", "You heard from"), ("suspects", "You suspect this")]
 )
 async def test_summary_names_the_deed_time_place_and_source(knowledge, degree, word):
     crime = theft(knowledge)
@@ -202,12 +203,12 @@ async def test_summary_names_the_deed_time_place_and_source(knowledge, degree, w
     summary = knowledge.crimes.situation(LOBART)
     assert summary is not None
     assert word in summary and "ITFO_BREAD" in summary
-    assert "в доме Лобарта" in summary and "день 3, 09:15" in summary
+    assert "in Lobart's house" in summary and "day 3, 09:15" in summary
     assert "ITFO_APPLE" not in summary and "22:" not in summary
     if degree == "heard":
         assert "Хильд" in summary and "2" in summary
     if degree == "suspects":
-        assert "догадка" in summary
+        assert "did not witness the deed" in summary
 
 
 async def test_forgiven_and_silenced_are_visible_without_erasing_knowledge(knowledge):
@@ -217,7 +218,8 @@ async def test_forgiven_and_silenced_are_visible_without_erasing_knowledge(knowl
     (known,) = knowledge.crimes.known(LOBART)
     assert known.degree == "seen" and known.forgiven and known.silenced
     summary = knowledge.crimes.situation(LOBART)
-    assert summary is not None and "простил" in summary and "молчать" in summary
+    assert summary is not None
+    assert "You forgave this deed" in summary and "You promised to keep this deed secret" in summary
     assert knowledge.crimes.attitude(LOBART) is None
     assert not knowledge.trust.of(LOBART).broken
 
@@ -292,7 +294,7 @@ async def test_enemy_witness_keeps_truth_without_attitude_change_before_or_after
     assert crime is not None and crime["witnesses"] == [HILDA, MALETH]
     assert knowledge.crimes.side(HILDA, crime["id"])["why"] == "fought"
     assert knowledge.crimes.known(HILDA)[0].degree == "seen"
-    assert "Ты видел сам" in knowledge.crimes.situation(HILDA)
+    assert "You saw this yourself" in knowledge.crimes.situation(HILDA)
     assert knowledge.crimes.attitude(HILDA) is None
     assert knowledge.crimes.distrust(HILDA) == []
     assert knowledge.crimes.distrust(MALETH)
@@ -517,7 +519,7 @@ async def test_suspicion_is_recorded_once_and_its_question_is_raised_once(knowle
     assert len(knowledge.chronicle.facts("crime_suspected")) == 1
     (concern,) = knowledge.crimes.concerns(LOBART)
     assert concern.key == f"crime_suspected:{crime['id']}"
-    assert concern.npc == LOBART and "подозреваешь" in concern.ru
+    assert concern.npc == LOBART and "you suspect the hero" in concern.ru
     knowledge.chronicle.record({"fact": "initiative", "npc": LOBART, "occasion": concern.key})
     assert knowledge.crimes.concerns(LOBART) == []
     assert knowledge.crimes.known(LOBART)[0].degree == "suspects"

@@ -145,10 +145,12 @@ class Shaders {
     Tempest::ComputePipeline clusterPageUpload, clusterPageCull, clusterPageCullHiZ, clusterPageCullHiZ2, clusterPageCullVsm;
     Tempest::ComputePipeline clusterBvhTraverse, clusterBvhTraverseHiZ, clusterBvhTraverseVsm;
     Tempest::ComputePipeline clusterBvhEval, clusterBvhEvalHiZ, clusterBvhEvalHiZ2, clusterBvhEvalVsm, clusterBvhEvalVsmEmit;
+    Tempest::ComputePipeline treePose;
     // Visibility Buffer (Nanite Phase 2.1-2.3)
     Tempest::ComputePipeline visClear, visSwRaster, visSwRaster32Depth, visSwRaster32Id, visHiZRetest;
     Tempest::ComputePipeline visDispSplit, visDispSwRaster, visDispSwRaster32Depth, visDispSwRaster32Id;
-    Tempest::RenderPipeline  visHwRaster, visHwRasterMesh, visDispHwRaster, visDispHwRasterMesh;
+    Tempest::RenderPipeline  visHwRaster, visHwRasterMesh, visHwRasterTwoSided, visHwRasterMeshTwoSided;
+    Tempest::RenderPipeline  visDispHwRaster, visDispHwRasterMesh;
     Tempest::RenderPipeline  visResolve, visResolveHist;
     Tempest::ComputePipeline visibilityPassSh, visibilityPassHiZ, visibilityPassHiZCr;
     Tempest::ComputePipeline visibilityPassShOrd, visibilityPassHiZOrd, visibilityPassHiZCrOrd;
@@ -195,6 +197,9 @@ class Shaders {
     Tempest::ComputePipeline vsmPackDraw0, vsmPackDraw1;
     Tempest::ComputePipeline vsmCullMeshletsStats, vsmPackDraw0Stats, vsmPackDraw1Stats, vsmCountPrimitives;
     Tempest::ComputePipeline vsmFogPages, vsmFogShadow;
+    Tempest::ComputePipeline vsmCacheSync, vsmDispSplit;
+    Tempest::RenderPipeline  vsmCacheClear, vsmCacheCopy;
+    Tempest::RenderPipeline  vsmDispRaster, vsmDispRasterMesh;
     Tempest::RenderPipeline  vsmDirectLight;
     Tempest::RenderPipeline  vsmDbg;
 

@@ -769,7 +769,7 @@ async def test_the_director_hands_over_a_book_quest_and_the_book_finishes_it(gra
             "DIR_Q1_DONE",
         )
         assert memory.remembered[-1][0] == LOBART and "Ты принял" in memory.remembered[-1][2]
-        assert "Ты принял поручение умершего (Хильда)" in book.situation(LOBART)
+        assert "You took over the late Хильда's quest" in book.situation(LOBART)
 
         # The same stage triggers and turn-in id keep driving the repaired quest.
         fake.vars["DIR_Q1_STAGE"] = 3
@@ -780,7 +780,7 @@ async def test_the_director_hands_over_a_book_quest_and_the_book_finishes_it(gra
         await _until(lambda: book.progress("DIR_Q1").state == "done")
         assert (
             book.situation(LOBART)
-            == f"Поручение «Репа для Хильды» герой выполнил, ты заплатил: {q.reward()}."
+            == f"The hero completed “Репа для Хильды” and you paid: {q.reward()}."
         )
         assert memory.remembered[-1][:2] == (LOBART, "Лобарт")
         assert memory.remembered[-1][2].startswith("Герой пришёл к тебе с поручением «Репа для Хильды»")

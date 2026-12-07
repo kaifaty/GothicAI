@@ -36,6 +36,9 @@ layout(binding = 6, std430) readonly  buffer  VisDepth32   { uint      visDepth3
 layout(binding = 8, std430) buffer            VisSwId32    { uint      visSwId32[];        };
 #endif
 layout(binding = 7)         uniform sampler2D zbufferTex;
+layout(binding = 9,  std140) readonly buffer  Bbo             { Bucket    bucket[];           };
+layout(binding = 10, std430) readonly buffer  TreePoseMetaBuf { uvec4     treePoseMeta[];     };
+layout(binding = 11, std430) readonly buffer  TreePoseBuf     { vec4      treePosesRaw[];     };
 
 layout(push_constant, std430) uniform UboPush {
   uint screenW;
@@ -55,6 +58,8 @@ struct Vertex {
 #define T_LANDSCAPE 0
 #define T_OBJ 1
 #include "materials/cluster_page_decode.glsl"
+#define VIS_TREE_HAS_POSE_BUFFERS 1
+#include "materials/vis_tree_deform.glsl"
 
 Instance pullInstance(uint i) {
   i *= 16u;
@@ -84,6 +89,9 @@ shared float  sFatness;
 shared uint   sHasInst;
 shared uint   sVisClusterIdx;
 shared uint   sMeshletId;
+shared uint   sBucketId;
+shared uint   sRigPoseRef;
+shared uint   sTwoSided;
 shared uint   sVertCount;
 shared uint   sPrimCount;
 
@@ -112,22 +120,31 @@ void writeVisPixel(const int px, const int py, const uint rowBase, const float z
 
 // Constant 8-bit subpixel grid (SUB = 256) matching NVIDIA Ampere HW rasterizer for every SW triangle
 // so adjacent triangles always quantize shared vertices identically (0 cracks at any threshold).
-void rasterizeTriangleSmall(const ivec2 q0, const ivec2 q1, const ivec2 q2,
-                            const float z0, const float z1, const float z2,
-                            const uint payload) {
+void rasterizeTriangleSmall(ivec2 q0, ivec2 q1, ivec2 q2,
+                            float z0, float z1, float z2,
+                            uint payload, const bool twoSided) {
   const int   SUB    = 256;
   const int   HALF   = 128;
   const float invSub = 1.0 / 256.0;
 
-  const ivec2 e01 = q1 - q0;
-  const ivec2 e12 = q2 - q1;
-  const ivec2 e20 = q0 - q2;
+  ivec2 e01 = q1 - q0;
+  ivec2 e12 = q2 - q1;
+  ivec2 e20 = q0 - q2;
 
   // Vulkan VK_FRONT_FACE_CLOCKWISE + VK_CULL_MODE_FRONT_BIT (Y-down screen space):
   // visible back-facing (CCW on screen) triangles have strictly negative signed area.
-  const int areaSub = e01.x * (q2.y - q0.y) - e01.y * (q2.x - q0.x);
-  if(areaSub >= 0)
-    return;
+  int areaSub = e01.x * (q2.y - q0.y) - e01.y * (q2.x - q0.x);
+  if(areaSub >= 0) {
+    if(!twoSided || areaSub == 0)
+      return;
+    const ivec2 qt = q1; q1 = q2; q2 = qt;
+    const float zt = z1; z1 = z2; z2 = zt;
+    e01 = q1 - q0;
+    e12 = q2 - q1;
+    e20 = q0 - q2;
+    areaSub = -areaSub;
+    payload |= 64u; // gl_FrontFacing = true (matches vis_hw_raster.frag for BK_TWO_SIDED_FLIP)
+    }
 
   const int minQx = min(q0.x, min(q1.x, q2.x));
   const int maxQx = max(q0.x, max(q1.x, q2.x));
@@ -196,23 +213,35 @@ void rasterizeTriangleSmall(const ivec2 q0, const ivec2 q1, const ivec2 q2,
 #if defined(VISBUF_64)
 // Exact 64-bit edge evaluator on the same 8-bit subpixel grid (SUB = 256) for > 64 px triangles
 // when OPENGOTHIC_VISBUFFER_SW_PX > 64: prevents int32 overflow while keeping shared edges watertight.
-void rasterizeTriangleLarge(const ivec2 q0, const ivec2 q1, const ivec2 q2,
-                            const float z0, const float z1, const float z2,
-                            const uint payload) {
+void rasterizeTriangleLarge(ivec2 q0, ivec2 q1, ivec2 q2,
+                            float z0, float z1, float z2,
+                            uint payload, const bool twoSided) {
   const int64_t SUB  = 256l;
   const int     HALF = 128;
   const float   invSub = 1.0 / 256.0;
 
-  const int64_t e01x = int64_t(q1.x) - int64_t(q0.x);
-  const int64_t e01y = int64_t(q1.y) - int64_t(q0.y);
-  const int64_t e12x = int64_t(q2.x) - int64_t(q1.x);
-  const int64_t e12y = int64_t(q2.y) - int64_t(q1.y);
-  const int64_t e20x = int64_t(q0.x) - int64_t(q2.x);
-  const int64_t e20y = int64_t(q0.y) - int64_t(q2.y);
+  int64_t e01x = int64_t(q1.x) - int64_t(q0.x);
+  int64_t e01y = int64_t(q1.y) - int64_t(q0.y);
+  int64_t e12x = int64_t(q2.x) - int64_t(q1.x);
+  int64_t e12y = int64_t(q2.y) - int64_t(q1.y);
+  int64_t e20x = int64_t(q0.x) - int64_t(q2.x);
+  int64_t e20y = int64_t(q0.y) - int64_t(q2.y);
 
-  const int64_t areaSub = e01x * (int64_t(q2.y) - int64_t(q0.y)) - e01y * (int64_t(q2.x) - int64_t(q0.x));
-  if(areaSub >= 0l)
-    return;
+  int64_t areaSub = e01x * (int64_t(q2.y) - int64_t(q0.y)) - e01y * (int64_t(q2.x) - int64_t(q0.x));
+  if(areaSub >= 0l) {
+    if(!twoSided || areaSub == 0l)
+      return;
+    const ivec2 qt = q1; q1 = q2; q2 = qt;
+    const float zt = z1; z1 = z2; z2 = zt;
+    e01x = int64_t(q1.x) - int64_t(q0.x);
+    e01y = int64_t(q1.y) - int64_t(q0.y);
+    e12x = int64_t(q2.x) - int64_t(q1.x);
+    e12y = int64_t(q2.y) - int64_t(q1.y);
+    e20x = int64_t(q0.x) - int64_t(q2.x);
+    e20y = int64_t(q0.y) - int64_t(q2.y);
+    areaSub = -areaSub;
+    payload |= 64u;
+    }
 
   const int minQx = min(q0.x, min(q1.x, q2.x));
   const int maxQx = max(q0.x, max(q1.x, q2.x));
@@ -288,6 +317,9 @@ void main() {
       const uvec2 counts = pagedProcessMeshlet(cl.y);
       sVisClusterIdx = visClusterIdx;
       sMeshletId     = cl.y;
+      sBucketId      = cl.z;
+      sRigPoseRef    = cl.w >> 8u;
+      sTwoSided      = (bucket[cl.z].flags & BK_TWO_SIDED) != 0u ? 1u : 0u;
       sVertCount     = min(counts.x, 64u);
       sPrimCount     = min(counts.y, 64u);
       if(cl.x != 0xFFFFFFFFu) {
@@ -308,9 +340,11 @@ void main() {
     const uint primCount = sPrimCount;
     const uint meshletId = sMeshletId;
     if(lane < vertCount) {
-      const Vertex v = pagedPullVertex(meshletId, lane);
+      uint packedSkin;
+      Vertex v = pagedPullVertexSkinned(meshletId, lane, packedSkin);
       vec3 pos = v.pos;
       if(sHasInst != 0u) {
+        visDeformTreeVertex(v.pos, v.normal, v.color, packedSkin, bucket[sBucketId], sMat, sRigPoseRef, false);
         const vec3 worldNormal = sMat * vec4(v.normal, 0.0);
         pos = sMat * vec4(v.pos, 1.0) + worldNormal * sFatness;
         }
@@ -348,11 +382,12 @@ void main() {
           const ivec2 q1 = ivec2(round(p1 * 256.0));
           const ivec2 q2 = ivec2(round(p2 * 256.0));
           const uint payload = ((sVisClusterIdx + 1u) << 7u) | (lane & 0x3Fu);
+          const bool twoSided = (sTwoSided != 0u);
           if(span <= 64.0)
-            rasterizeTriangleSmall(q0, q1, q2, ndc0.z, ndc1.z, ndc2.z, payload);
+            rasterizeTriangleSmall(q0, q1, q2, ndc0.z, ndc1.z, ndc2.z, payload, twoSided);
 #if defined(VISBUF_64)
           else
-            rasterizeTriangleLarge(q0, q1, q2, ndc0.z, ndc1.z, ndc2.z, payload);
+            rasterizeTriangleLarge(q0, q1, q2, ndc0.z, ndc1.z, ndc2.z, payload, twoSided);
 #endif
           }
         }

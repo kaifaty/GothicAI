@@ -325,11 +325,13 @@ bool MdlVisual::bindBodyRig() {
     if(bodyRig!=rig)
       gr.rigGait = gr.rigGaitNow = RenderRig::Gait();
     gr.rigPalette.resize(rig->bones());
+    gr.gpuPalette.resize(rig->bones());
     }
   else if(groomRig) {
     if(bodyRig!=rig)
       groomRig->rigGait = groomRig->rigGaitNow = RenderRig::Gait();
     groomRig->rigPalette.clear();
+    groomRig->gpuPalette.clear();
     }
   bodyRig = rig;
   view.setSkeleton(rig!=nullptr ? &rig->skeleton() : skeleton);
@@ -389,7 +391,13 @@ void MdlVisual::pushBodyPose() {
     for(size_t i=0; i<gr.rigPalette.size() && i<bind.size(); ++i)
       gr.rigPalette[i] = pos*bind[i];
     }
-  view.setPose(pos,gr.rigPalette.data());
+  const Matrix4x4* animBones = gr.rigPalette.data();
+  if(RenderRig::dqsEnabled()) {
+    gr.gpuPalette.resize(gr.rigPalette.size());
+    bodyRig->encodeDqsPalette(gr.rigPalette.data(),gr.rigPalette.size(),gr.gpuPalette.data());
+    animBones = gr.gpuPalette.data();
+    }
+  view.setPose(pos,gr.rigPalette.data(),animBones);
   }
 
 Matrix4x4 MdlVisual::attachMatrix(size_t node) const {

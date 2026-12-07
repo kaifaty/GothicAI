@@ -2330,7 +2330,7 @@ async def test_a_rejected_call_stays_in_the_history_for_the_next_turn():
         history = dialogue.conversations[XARDAS].history
         assert [m.role for m in history] == ["user", "assistant", "developer"]
         assert history[1].content == "Держи свиток."
-        assert history[2].content.startswith("[give_item не прошёл: У тебя нет предмета ITSC_FIREBALL")
+        assert history[2].content.startswith("[give_item failed: У тебя нет предмета ITSC_FIREBALL")
         assert "Отклонено" not in history[2].content
 
         await dialogue.say_as_player(XARDAS, "Ну так дай.")
@@ -2342,11 +2342,12 @@ async def test_a_rejected_call_stays_in_the_history_for_the_next_turn():
 
 def test_a_refusal_note_keeps_the_reason_and_cuts_a_long_one():
     assert refusal_note("propose_deal", "Отклонено: нет таких предметов: ITWR_CAVALORNLETTER.") == (
-        "propose_deal не прошёл: нет таких предметов: ITWR_CAVALORNLETTER."
+        "propose_deal failed: нет таких предметов: ITWR_CAVALORNLETTER."
     )
-    assert refusal_note("give_item", "У героя нет места.") == "give_item не прошёл: У героя нет места."
+    assert refusal_note("propose_deal", "Rejected: unknown item.") == "propose_deal failed: unknown item."
+    assert refusal_note("give_item", "У героя нет места.") == "give_item failed: У героя нет места."
     long = refusal_note("propose_deal", "Отклонено: " + "предмет, " * 100)
-    assert len(long) <= len("propose_deal не прошёл: ") + REFUSAL_MAX + 1 and long.endswith("…")
+    assert len(long) <= len("propose_deal failed: ") + REFUSAL_MAX + 1 and long.endswith("…")
 
 
 async def test_first_words_do_not_end_a_turn_after_a_silent_accepted_call():
@@ -2715,7 +2716,7 @@ async def test_a_rejection_after_the_quick_fight_line_keeps_the_next_step_silent
     assert "ничего не говори" not in result.output
     history = dialogue.conversations[XARDAS].history
     assert history[-2].content == "Держись!"
-    assert history[-1].content.startswith("[give_item не прошёл: У тебя нет предмета ITSC_FIREBALL")
+    assert history[-1].content.startswith("[give_item failed: У тебя нет предмета ITSC_FIREBALL")
 
 
 async def test_surrender_probe_uses_a_separate_slot_and_leaves_the_npc_cache_intact():

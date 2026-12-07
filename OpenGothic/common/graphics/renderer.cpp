@@ -172,6 +172,8 @@ void Renderer::onWorldChanged() {
   treeHistory.valid   = false;
   boughHiZDiag.valid  = false;
   gi.resetHistory      = true;
+  vsm.cacheCtrl.invalidate();
+  vsm.staticPageInit   = false;
   wet.state            = Wetness::State{};
   wet.lastTick         = 0;
   motionBlur.lastTick  = 0;
@@ -885,6 +887,7 @@ void Renderer::recordFrame(Tempest::Attachment& result, Encoder<CommandBuffer>& 
 
   { FrameProfile::Scope z(FrameProfile::Zone::VisibilityCpu);
     ClusterPagePool::inst().prepareFrame(cmd, fId);
+    ClusterPagePool::inst().updateTreePoses(cmd, wview.sceneGlobals(), wview.visualObjects().instanceSsbo());
     wview.visibilityPass(cmd, 0, false, false, visTwoPass);
     }
   if(!captureLandscapeDepth) {

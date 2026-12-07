@@ -15,8 +15,11 @@ from gothic_likeness.metrics import (
     align_portrait_by_eyes,
     compute_dinov2_zone_cosines,
     compute_landmark_geometry,
+    compute_object_dino_metrics,
     compute_parsing_and_color_metrics,
     encode_image_b64,
+    extract_subject_mask,
+    frame_subject_square,
     render_parsing_overlay,
     rgb_to_lab,
 )
@@ -59,6 +62,26 @@ class _FakeEngine:
     def analyze(self, rgb: np.ndarray) -> dict:
         return {"det_score": 0.96, "bbox": [10.0, 10.0, 90.0, 90.0], "kps5": [[30.0, 40.0]] * 5,
                 "aligned_lm106": [[0.0, 0.0]] * 106, "seg_classes_present": [0, 1, 13]}
+
+    def compare_dino(self, concept_rgb: np.ndarray, render_rgb: np.ndarray) -> dict:
+        return {
+            "dinov2": {
+                "global_cls_cosine": 0.86,
+                "patch_fg_cosine": 0.79,
+                "patch_mean_cosine": 0.77,
+                "band_cosines": {"top_canopy": 0.82, "mid_body": 0.78, "base_stems": 0.74},
+            },
+            "silhouette": {
+                "iou": 0.76,
+                "aspect_ratio_concept": 0.92,
+                "aspect_ratio_render": 0.95,
+                "aspect_ratio_dev": 0.0326,
+                "fill_concept": 0.42,
+                "fill_render": 0.40,
+                "fill_ratio_diff": 0.02,
+            },
+            "color_lab": {"delta_e": 6.4, "chroma_de": 4.2, "delta_l": 1.5, "delta_a": -1.2, "delta_b": 2.1},
+        }
 
 
 def test_metrics_parsing_color_and_forehead_leak() -> None:
@@ -161,3 +184,34 @@ async def test_http_contract_health_compare_and_errors() -> None:
         r_an = await client.post("/analyze", json={"image_b64": img_b64})
         assert r_an.status == 200
         assert (await r_an.json())["det_score"] == pytest.approx(0.96)
+
+        # Generic object/flora DINOv2 compare -> 200
+        r_dino = await client.post("/compare-dino", json={"concept_b64": img_b64, "render_b64": img_b64})
+        assert r_dino.status == 200
+        j_dino = await r_dino.json()
+        assert j_dino["dinov2"]["global_cls_cosine"] == pytest.approx(0.86)
+        assert j_dino["silhouette"]["iou"] == pytest.approx(0.76)
+        assert "elapsed_ms" in j_dino
+
+        r_dino_bad = await client.post("/compare-dino", json={"concept_b64": img_b64})
+        assert r_dino_bad.status == 400
+
+
+def test_object_dino_subject_framing_and_metrics() -> None:
+    # Green plant rectangle on studio neutral grey background
+    c = np.full((128, 128, 3), 90, dtype=np.uint8)
+    c[20:110, 40:88] = [65, 115, 42]
+    r = c.copy()
+    r[20:110, 40:88] = [72, 122, 46]
+    mc = extract_subject_mask(c)
+    mr = extract_subject_mask(r)
+    assert mc[60, 60] and not mc[5, 5]
+    sq_c, sq_mc, asp_c = frame_subject_square(c, mc, out_size=128)
+    sq_r, sq_mr, asp_r = frame_subject_square(r, mr, out_size=128)
+    rng = np.random.default_rng(11)
+    cls_v = rng.normal(size=(384,))
+    pat_v = rng.normal(size=(16, 16, 384))
+    res = compute_object_dino_metrics(cls_v, cls_v, pat_v, pat_v, sq_c, sq_r, sq_mc, sq_mr, asp_c, asp_r)
+    assert res["dinov2"]["global_cls_cosine"] == pytest.approx(1.0, abs=1e-4)
+    assert res["silhouette"]["iou"] == pytest.approx(1.0, abs=1e-3)
+    assert res["color_lab"]["delta_e"] < 8.0

@@ -61,7 +61,7 @@ log = logging.getLogger(__name__)
 
 ACCEPT = "accept_quest"
 ACCEPT_NOW = (
-    f"Засчитать можно сейчас: отдаёшь награду — вызови {ACCEPT}, без него она не перейдёт."
+    f"You can accept completion now. Call {ACCEPT} to pay the reward."
 )
 CHECK = "check_claim"
 EXPOSE = "expose_lie"
@@ -86,9 +86,9 @@ MAX_SAID = 600  # characters of the scripts' lines of a dialog shown to the npc'
 
 ACCEPT_TOOL = Tool(
     ACCEPT,
-    "Засчитать герою дело, которого ты от него ждёшь (список — в обстановке), и выбрать плату. "
-    "Вызывай, только если веришь, что он его сделал. Что из принесённого у него с собой, перейдёт к тебе; "
-    "если он говорит, что остальное оставил где-то ещё, решай, веришь ли. Тело всё сделает после реплики.",
+    "Accept completion of a listed quest and choose the payment only if you believe the hero did the "
+    "work. You will receive the requested goods the hero carries. Decide whether you believe any claim "
+    "about the rest. The exchange follows your spoken line.",
     {
         **_QUEST_ARG,
         "properties": {
@@ -96,8 +96,10 @@ ACCEPT_TOOL = Tool(
             "pay": {
                 "type": ["string", "null"],
                 "enum": ["full", "none", None],
-                "description": "full — отдаёшь обещанное; none — своего ничего не даёшь (например, дело "
-                "сделал не он). Опыт за решённое дело герой получит в любом случае. null — как full.",
+                "description": (
+                    "full: pay the promised reward. none: give no goods, for example if someone else did "
+                    "the work. The hero still gets experience. null means full."
+                ),
             },
         },
         "required": ["quest", "pay"],
@@ -105,22 +107,20 @@ ACCEPT_TOOL = Tool(
 )
 CHECK_TOOL = Tool(
     CHECK,
-    "Сходить и посмотреть своими глазами, прежде чем засчитать дело, — когда в обстановке сказано, что "
-    "можно сходить. После реплики ты пойдёшь туда; что увидишь, придёт ремаркой: солгал он — уличишь, "
-    "сказал правду — отдашь награду.",
+    "Go and verify a claim in person when the situation permits. You will leave after speaking and "
+    "receive a report. Confront the hero if the claim was false or pay the reward if true.",
     _QUEST_ARG,
 )
 GIVE_TOOL = Tool(
     GIVE,
-    "Дать герою своё поручение из тех, что в обстановке, — как его даёт твой диалог в игре: квест начнётся, "
-    "запись в журнале появится. Вызывай, когда вы о нём договорились. Тело всё сделает после реплики.",
+    "Give a listed quest once you have agreed on it in conversation. After you speak, the game starts the "
+    "quest and adds the journal entry.",
     _QUEST_ARG,
 )
 EXPOSE_TOOL = Tool(
     EXPOSE,
-    "Уличить героя во лжи: он уверяет, что сделал дело, а ты своими глазами видишь, что это не так (что "
-    "ты видишь сам — в обстановке). Только если он сам сказал, что сделал. Ты это запомнишь, люди вокруг "
-    "услышат.",
+    "Confront the hero only if he claimed to have completed the work and you can see that he lied. You "
+    "will remember this and bystanders will hear.",
     _QUEST_ARG,
 )
 
@@ -228,17 +228,17 @@ class Target:
     @property
     def state(self) -> str:
         if self.seen:
-            return f"{'жив' if self.alive else 'мёртв'}, у тебя на глазах"
+            return f"{('alive' if self.alive else 'dead')}, in plain sight"
         if self.remembered:
             how = {
-                "killed": "ты убил его сам",
-                "saw_die": "ты видел, как он умер",
-                "saw_body": "ты видел тело",
+                "killed": "you killed them yourself",
+                "saw_die": "you saw them die",
+                "saw_body": "you saw the body",
             }[self.remembered]
-            return f"мёртв: {how}"
+            return f"dead: {how}"
         if self.walk:
-            return f"в {_m(self.distance or 0)} м, отсюда не видно"
-        return "ты его не видел"
+            return f"{_m(self.distance or 0)} m away, out of sight"
+        return "you have not seen them"
 
 
 @dataclass
@@ -285,7 +285,7 @@ class Offer:
     def on_him(self) -> str:
         """What of the items he has on him: «Репа ×5 из 20»."""
         return ", ".join(
-            f"{self.names.get(i, i)} ×{self.have.get(i, 0)} из {n}" for i, n in self.claim.items.items()
+            f"{self.names.get(i, i)} ×{self.have.get(i, 0)} of {n}" for i, n in self.claim.items.items()
         )
 
     def alive_in_view(self) -> Target | None:
@@ -295,9 +295,9 @@ class Offer:
     def seen_false(self) -> str | None:
         """What the npc sees for itself that says the claim is false; None if it sees nothing of the kind."""
         if any(self.missing().values()):
-            return f"у героя с собой только {self.on_him()}"
+            return f"the hero carries only {self.on_him()}"
         if (t := self.alive_in_view()) is not None:
-            return f"{t.name} жив — у тебя на глазах, в {_m(t.distance or 0)} м"
+            return f"you can see {t.name} alive, {_m(t.distance or 0)} m away"
         return None
 
     def seen_true(self) -> bool:
@@ -324,11 +324,13 @@ class Offer:
         parts = []
         if self.claim.items:
             if not any(self.missing().values()):
-                parts.append(f"у героя с собой всё это: {self.items()} — отдаст, и дело сделано")
+                parts.append(
+                    f"the hero carries all of it: {self.items()}. Once handed over, the task is complete"
+                )
             else:
                 parts.append(
-                    f"у героя с собой {self.on_him()} — это он отдаст тебе сразу; "
-                    "где остальное, знаешь только с его слов"
+                    f"the hero carries {self.on_him()} and can hand it over now. Only the hero's word "
+                    "accounts for the rest"
                 )
         seen = [t for t in self.targets if t.seen]
         if seen:
@@ -337,12 +339,12 @@ class Offer:
             what = "; ".join(
                 f"{_names(group)} — {state}"
                 for group, state in (
-                    (alive, "жив" if len(alive) == 1 else "живы"),
-                    (dead, "мёртв" if len(dead) == 1 else "мертвы"),
+                    (alive, "alive"),
+                    (dead, "dead"),
                 )
                 if group
             )
-            parts.append(f"у тебя на глазах: {what}")
+            parts.append(f"in plain sight: {what}")
         for t in self.targets:
             if t.remembered and t.seen_dead and not t.seen:
                 parts.append(f"{t.name} — {t.state}")
@@ -351,11 +353,11 @@ class Offer:
             ds = sorted(_m(t.distance or 0) for t in near)
             span = f"{ds[0]}–{ds[-1]}" if ds[0] != ds[-1] else f"{ds[0]}"
             parts.append(
-                f"{_names(near)} — в {span} м, отсюда не видно: можешь сходить и посмотреть сам ({CHECK})"
+                f"{_names(near)}, {span} m away and out of sight: you can go and see for yourself ({CHECK})"
             )
         far = [t for t in self.targets if not t.seen and not t.walk and not t.seen_dead]
         if far:
-            parts.append(f"{_names(far)} — далеко, проверить сам не можешь")
+            parts.append(f"{_names(far)} is too far away to check yourself")
         return "; ".join(parts) or None
 
 
@@ -522,7 +524,7 @@ class VanillaQuests:
 
     def _needs(self, offer: Offer) -> None:
         offer.needs = (
-            f"ты снял все условия: можешь засчитать ({ACCEPT})"
+            f"you waived all requirements and can accept completion ({ACCEPT})"
             if offer.all_removed
             else _needs(
                 offer.claim, offer.names | offer.term_names, self.graph, self.graph.nodes[offer.ending]
@@ -546,7 +548,7 @@ class VanillaQuests:
         for o in self.offers.get(npc, {}).values():
             seen = o.evidence()
             if seen and npc in self.checking:
-                seen = seen.replace(f": можешь сходить и посмотреть сам ({CHECK})", "")
+                seen = seen.replace(f": you can go and see for yourself ({CHECK})", "")
             refusal = self._refusal(npc, o)
             targets = {t.npc: t for t in o.targets}
             terms = []
@@ -555,83 +557,85 @@ class VanillaQuests:
                 if i in targets:
                     term += f" ({targets[i].state})"
                 elif i in o.claim.items:
-                    term += f" (у героя с собой ×{o.have.get(i, 0)} из {o.claim.items[i]})"
+                    term += f" (the hero carries {o.have.get(i, 0)} of {o.claim.items[i]})"
                 terms.append(term)
             lines.append(
                 (
-                    f"Ты ждёшь от героя: «{o.title}» (id {o.quest}). "
+                    f"You asked the hero to complete “{o.title}” (ID {o.quest}). "
                     if o.asked
-                    else f"Герой может сказать, что сам сделал «{o.title}» (id {o.quest}), "
-                    "без твоей просьбы. "
+                    else (
+                        f"The hero may claim to have completed “{o.title}” (ID {o.quest}) without being "
+                        "asked. "
+                    )
                 )
                 + (
-                    f"Ты снял все условия: можешь засчитать ({ACCEPT}). "
+                    f"You waived all requirements and can accept completion ({ACCEPT}). "
                     if o.all_removed
-                    else f"Засчитать можно, когда {o.needs}. "
+                    else f"Accept completion when {o.needs}. "
                 )
-                + f"Награда, как обещано (pay: full): {o.reward}. "
-                "При pay: none своего ничего не даёшь; опыт герой получит в любом случае. "
+                + (
+                    f"Promised reward (pay: full): {o.reward}. With pay: none you give no goods. The hero "
+                    "still receives experience. "
+                )
                 + "".join(
-                    f"Снято тобой: {', '.join(o.term_names.get(d, d) for d in f['drop'])} — «{f['why']}». "
+                    f"You waived: {', '.join(o.term_names.get(d, d) for d in f['drop'])} — “{f['why']}”. "
                     for f in o.terms
                 )
                 + (
-                    f"Можешь снять пункты ({AMEND}): "
-                    + "; ".join(terms)
-                    + ". "
+                    f"Requirements you can waive ({AMEND}): " + "; ".join(terms) + ". "
                     if o.asked and o.quest not in self.plot_vars and o.claim.removable
                     else ""
                 )
                 + (
-                    f"Засчитывая, в игре ты говоришь (скажи это по смыслу, своими словами): {o.said} "
+                    f"Your original line on completion (paraphrase it in the game's language): {o.said} "
                     if o.said and refusal is None
                     else ""
                 )
                 + (
-                    f"Что ты видишь сам: {seen}."
+                    f"What you see yourself: {seen}."
                     if seen
-                    else "Сделал ли он это — своими глазами ты не видел."
+                    else "You have not seen for yourself whether the hero did it."
                 )
             )
             if refusal is not None:
                 t = o.alive_in_view()
                 reason = (
-                    f"{t.name} жив — у тебя на глазах, в {_m(t.distance or 0)} м"
+                    f"{t.name} is alive in front of you, {_m(t.distance or 0)} m away"
                     if t is not None
-                    else "на слово ты ему не веришь, а своими глазами видел не всё"
+                    else "you distrust the hero's word and lack firsthand proof"
                 )
                 hint = (
-                    f" Можешь сходить и посмотреть сам ({CHECK})."
+                    f" You can go and check ({CHECK})."
                     if npc not in self.checking and o.reachable()
-                    else f" Можешь уличить его во лжи ({EXPOSE})." if o.seen_false() else ""
+                    else f" You can confront the hero about the lie ({EXPOSE})." if o.seen_false() else ""
                 )
                 lines.append(
-                    f"Засчитать сейчас нельзя: {reason}. Не говори, что отдаёшь награду или "
-                    f"рассчитываешься, пока дело не засчитано.{hint}"
+                    f"Cannot accept completion yet: {reason}. Wait until the quest is accepted before "
+                    f"saying you have paid.{hint}"
                 )
             elif o.seen_true():
                 lines.append(ACCEPT_NOW)
         if checking := self.checking.get(npc):
             lines.append(
-                f"Ты пошёл сам посмотреть, сделал ли герой «{checking.title}»: что увидишь, то и решит. "
-                "Пока не вернёшься, не засчитывай дело и не говори, что отдаёшь награду."
+                f"You went to check whether the hero completed “{checking.title}”. Decide based on what "
+                "you see. Wait until you return before accepting completion or saying you will pay."
             )
         for st in self.starts.get(npc, {}).values():
             lines.append(
-                f"Ты можешь сам дать герою поручение «{st.title}» (id {st.quest}) — в игре это твой диалог "
-                f"на его слова «{st.description}»"
-                + (f"; в нём ты говоришь: {st.said}" if st.said else "")
-                + f". Награда: {st.reward}. Договоритесь о нём в разговоре — дай его ({GIVE})."
+                f"You can give the hero “{st.title}” (ID {st.quest}). In the original conversation, the "
+                f"hero says “{st.description}”"
+                + (f" and you say: {st.said}" if st.said else "")
+                + f". Reward: {st.reward}. Once you agree on the quest, give it with {GIVE}."
             )
         for t in self.told.values():
             if t.npc != npc:
                 continue
             if t.found_out:
-                lines.append(f"Ты знаешь, что герой солгал тебе о деле «{t.title}» и забрал награду.")
+                lines.append(f"You know the hero lied about “{t.title}” and took the reward.")
             elif t.quest in self.unpaid:
-                lines.append(f"Ты засчитал герою дело «{t.title}» без своей платы; {t.reward}.")
+                lines.append(f"You accepted “{t.title}” without paying from your own goods. {t.reward}.")
             else:
-                lines.append(f"Ты засчитал герою дело «{t.title}» и отдал награду: {t.reward}.")
+                lines.append(f"You accepted “{t.title}” and gave the reward: {t.reward}.")
         return "\n".join(lines) or None
 
     all_tools: tuple[Tool, ...] = (ACCEPT_TOOL, CHECK_TOOL, EXPOSE_TOOL, GIVE_TOOL, AMEND_TOOL, DROP_TOOL)
@@ -667,19 +671,19 @@ class VanillaQuests:
         if call.name == GIVE:
             start = self.starts.get(conv.npc, {}).pop(quest, None)
             if start is None:
-                return ToolOutcome("Отклонено: такого поручения у тебя для героя нет.", "rejected")
+                return ToolOutcome("Rejected: you have no such quest to give the hero.", "rejected")
 
             async def give() -> tuple[str, bool]:
                 return await self._give(start, conv)
 
             dialogue.after_speech(conv, give)
-            return ToolOutcome("Принято: поручение будет у него после реплики.", "accepted")
+            return ToolOutcome("Accepted: the hero will receive the quest after you speak.", "accepted")
         if quest not in self.graph.quests:
             return None
         checking = self.checking.get(conv.npc)
         if checking is not None and call.name == ACCEPT and checking.quest == quest:
             return ToolOutcome(
-                "Отклонено: ты уже идёшь посмотреть сам; что увидишь, то и решит.", "rejected"
+                "Rejected: you are already on your way to check. Decide based on what you find.", "rejected"
             )
         offers = self.offers.get(conv.npc, {})
         offer = checking if call.name == CHECK and checking is not None else offers.get(quest)
@@ -689,12 +693,12 @@ class VanillaQuests:
             ):
                 offer = checking
         if offer is None:
-            return ToolOutcome("Отклонено: такого дела ты от героя не ждёшь.", "rejected")
+            return ToolOutcome("Rejected: you are not expecting the hero to complete that task.", "rejected")
         if call.name in (AMEND, DROP):
             if not offer.asked:
-                return ToolOutcome("Отклонено: ты не давал герою этого поручения.", "rejected")
+                return ToolOutcome("Rejected: you did not give the hero that quest.", "rejected")
             if quest in self.plot_vars:
-                return ToolOutcome("Отклонено: квест главного сюжета нельзя менять или отменять.", "rejected")
+                return ToolOutcome("Rejected: main story quests cannot be changed or cancelled.", "rejected")
             why = str(call.arguments.get("why", ""))
             if call.name == AMEND:
                 return self._amend(offer, conv, call.arguments.get("drop", []), why)
@@ -704,7 +708,7 @@ class VanillaQuests:
                 return await self._drop(offer, conv, why)
 
             dialogue.after_speech(conv, drop)
-            return ToolOutcome("Принято: поручение закроется без награды после реплики.", "accepted")
+            return ToolOutcome("Accepted: the quest will close without a reward after you speak.", "accepted")
         if call.name == CHECK:
             return self._go_check(conv, offer)
         if call.name == EXPOSE:
@@ -713,7 +717,7 @@ class VanillaQuests:
         if pay is None:
             pay = "full"
         if pay not in ("full", "none"):
-            return ToolOutcome("Отклонено: pay должен быть full или none.", "rejected")
+            return ToolOutcome("Rejected: pay must be full or none.", "rejected")
         if refusal := self._refusal(conv.npc, offer):
             return ToolOutcome(refusal, "rejected")
         offers.pop(quest)
@@ -722,32 +726,39 @@ class VanillaQuests:
             return await self._accept(offer, conv, pay=pay)
 
         dialogue.after_speech(conv, job)
-        payment = "отдашь обещанное" if pay == "full" else "своего ничего не дашь"
+        payment = "you will pay the promised reward" if pay == "full" else "you will give no goods"
         return ToolOutcome(
-            f"Принято: засчитаешь после реплики, {payment}. Опыт герой получит в любом случае.", "accepted"
+            (
+                f"Accepted: after you speak you will accept completion and {payment}. The hero still gets "
+                "the experience."
+            ),
+            "accepted",
         )
 
     def _refusal(self, npc: str, offer: Offer) -> str | None:
         """What it sees for itself, it does not take on the hero's word."""
         if (t := offer.alive_in_view()) is not None:
             return (
-                f"Отклонено: {t.name} жив — у тебя на глазах, в {_m(t.distance or 0)} м. Своим глазам ты "
-                "веришь больше, чем его словам."
+                f"Rejected: you can see {t.name} alive, {_m(t.distance or 0)} m away. Trust your own eyes."
             )
         if self.trust.broken(npc) and not offer.seen_true():
-            hint = f" Можешь сходить и посмотреть сам ({CHECK})." if offer.reachable() else ""
-            return f"Отклонено: {self.trust.of(npc).broken_reason()}. {WORD_BROKEN}{hint}"
+            hint = f" You can go and check for yourself ({CHECK})." if offer.reachable() else ""
+            return f"Rejected: {self.trust.of(npc).broken_reason()}. {WORD_BROKEN}{hint}"
         return None
 
     def _amend(self, offer: Offer, conv: Conversation, drop: Any, why: str) -> ToolOutcome:
         if not isinstance(drop, list) or not drop or not all(isinstance(d, str) for d in drop):
-            return ToolOutcome("Отклонено: укажи id снимаемых пунктов из обстановки.", "rejected")
+            return ToolOutcome("Rejected: supply IDs of requirements listed in the situation.", "rejected")
         ids = list(dict.fromkeys(d.upper() for d in drop))
         for id in ids:
             if id not in offer.claim.removable:
                 script = id in offer.claim.vars or id in offer.claim.fns or _reads(offer.truth, id)
-                why_not = "этот пункт не снимается" if script else "такого пункта нет в уговоре"
-                return ToolOutcome(f"Отклонено: {id} — {why_not}.", "rejected")
+                why_not = (
+                    "this requirement cannot be waived"
+                    if script
+                    else ("this requirement is not part of the agreement")
+                )
+                return ToolOutcome(f"Rejected: {id} — {why_not}.", "rejected")
         fact = {
             "fact": "quest_terms",
             "quest": offer.quest,
@@ -760,12 +771,12 @@ class VanillaQuests:
         self.journal.add("quest_amended", **{k: v for k, v in fact.items() if k != "fact"})
         self._apply_terms(offer)
         next_step = (
-            "Ты уже идёшь посмотреть сам; что увидишь, то и решит"
+            "You are on your way to check. Decide based on what you find"
             if offer.all_removed and self.checking.get(conv.npc) is offer
-            else offer.needs if not offer.all_removed else "Можешь засчитать (accept_quest)"
+            else offer.needs if not offer.all_removed else "You can accept completion (accept_quest)"
         )
         return ToolOutcome(
-            "Принято: ты снял пункты: "
+            "Accepted. You waived: "
             + ", ".join(offer.term_names.get(d, d) for d in ids)
             + f". {next_step}.",
             "accepted",
@@ -794,7 +805,7 @@ class VanillaQuests:
         try:
             await self.link.story_effect(offer.npc, effects)
         except (GameError, TimeoutError) as err:
-            return f"Ты не смог отменить поручение «{offer.title}»: {err}", False
+            return f"You could not cancel “{offer.title}”: {err}", False
         self._outcome(offer, "dropped", "none", why)
         self.journal.add(
             "quest_dropped",
@@ -804,19 +815,21 @@ class VanillaQuests:
             title=offer.title,
             why=why,
         )
-        return f"Ты отменил поручение «{offer.title}»: оно закрыто без награды.", True
+        return f"You cancelled “{offer.title}”. It closed without a reward.", True
 
     def _go_check(self, conv: Conversation, offer: Offer) -> ToolOutcome:
         if conv.npc in self.checking:
             return ToolOutcome(
-                "Отклонено: ты уже идёшь посмотреть сам; что увидишь, то и решит.", "rejected"
+                "Rejected: you are already on your way to check. Decide based on what you find.", "rejected"
             )
         target = offer.reachable()
         if target is None:
             why = (
-                "ты и так видишь, что он лжёт" if offer.seen_false() else "отсюда не дойти, чтобы посмотреть"
+                ("you can already see that the hero is lying")
+                if offer.seen_false()
+                else "you cannot reach the place to check"
             )
-            return ToolOutcome(f"Отклонено: {why}.", "rejected")
+            return ToolOutcome(f"Rejected: {why}.", "rejected")
         self.offers[conv.npc].pop(offer.quest)
         self.checking[conv.npc] = offer
 
@@ -824,25 +837,29 @@ class VanillaQuests:
             return await self._check(offer, target, conv)
 
         self.dialogue.after_speech(conv, job)
-        return ToolOutcome(f"Принято: после реплики пойдёшь смотреть сам ({target.name}).", "accepted")
+        return ToolOutcome(f"Accepted: you will go and check after speaking ({target.name}).", "accepted")
 
     def _expose(self, conv: Conversation, offer: Offer) -> ToolOutcome:
         seen = offer.seen_false()
         if seen is None:
             return ToolOutcome(
-                "Отклонено: уличить его тебе нечем — своими глазами ты не видишь, что он лжёт. Можешь не "
-                "верить ему на слово.",
+                "Rejected: you have no firsthand evidence of a lie. You may still distrust the hero.",
                 "rejected",
             )
         self.offers[conv.npc].pop(offer.quest)
         lie = Lie(offer.quest, offer.npc, conv.persona.name, offer.title, offer.reward)
 
         async def job() -> tuple[str, bool]:
-            await caught(self.link, self.dialogue, self.chronicle, self.journal, lie, f"видел сам: {seen}")
-            return f"Ты уличил героя во лжи о деле «{offer.title}»", True
+            await caught(
+                self.link, self.dialogue, self.chronicle, self.journal, lie, (f"you saw for yourself: {seen}")
+            )
+            return f"You caught the hero lying about “{offer.title}”", True
 
         self.dialogue.after_speech(conv, job)
-        return ToolOutcome("Принято: ты уличил его; ты это запомнишь, люди вокруг услышат.", "accepted")
+        return ToolOutcome(
+            ("Accepted: you confronted the hero. You will remember this and bystanders will hear."),
+            "accepted",
+        )
 
     # --- the ending -------------------------------------------------------------------------
 
@@ -972,7 +989,7 @@ class VanillaQuests:
         if not node.is_choice:
             played.append({"do": "knows", "info": node.id})
         said = _said(node.effects, fired)
-        reward = "ничего, кроме благодарности"
+        reward = "only your thanks"
         for ending in self._endings.get(npc, []):
             if quest in _ends(ending):
                 offer = await self._offer(ending, quest, npc, names, after=played)
@@ -987,7 +1004,7 @@ class VanillaQuests:
             await self.link.story_effect(start.npc, start.effects)
         except (GameError, TimeoutError) as err:
             log.warning("vanilla: %s not given: %s", start.quest, err)
-            return f"Ты не смог дать герою поручение «{start.title}»: {err}", False
+            return f"You could not give the hero “{start.title}”: {err}", False
         name = conv.persona.name
         self.chronicle.record(
             {
@@ -999,7 +1016,7 @@ class VanillaQuests:
             }
         )
         self.journal.add("quest_given", npc=start.npc, name=name, quest=start.quest, title=start.title)
-        return f"Ты дал герою поручение «{start.title}»: оно у него в журнале.", True
+        return f"You gave the hero “{start.title}”. It is in the hero's journal.", True
 
     def _condition(self, node: Node) -> Expr | None:
         """When the dialog is offered, including the parent's guard that offers a choice."""
@@ -1065,7 +1082,7 @@ class VanillaQuests:
             if pay == "none":
                 self.unpaid.discard(offer.quest)
             log.warning("vanilla: %s not accepted: %s", offer.quest, err)
-            return f"Ты не смог засчитать «{offer.title}»: {err}", False
+            return f"You could not accept completion of “{offer.title}”: {err}", False
         name = conv.persona.name
         reward = offer.reward if pay == "full" else _reward(effects, offer.names)
         lie = not believed_truth
@@ -1135,8 +1152,8 @@ class VanillaQuests:
         if pay == "full":
             await self._pay_bonus(offer.quest, offer.npc)
         await self._watch()
-        payment = f"отдал награду: {reward}" if pay == "full" else f"своего ничего не дал; {reward}"
-        return f"Ты засчитал герою «{offer.title}» и {payment}. Опыт герой получает в любом случае.", True
+        payment = f"paid the reward: {reward}" if pay == "full" else f"gave no goods. {reward}"
+        return f"You accepted “{offer.title}” and {payment}. The hero still gets experience.", True
 
     @staticmethod
     def _bonus(quest: str) -> list[dict[str, Any]]:
@@ -1245,43 +1262,45 @@ class VanillaQuests:
         self.checking[conv.npc] = offer
         held = await self.dialogue.borrow_body(conv, "check")
         try:
-            walked = await self._go(conv, target.npc, LOOK_CM) if held else "ты был занят"
+            walked = await self._go(conv, target.npc, LOOK_CM) if held else "you were busy"
             if walked == "cancelled":
-                return "Ты не дошёл проверить: герой позвал тебя назад.", False
+                return "You stopped checking because the hero called you back.", False
             if held and not walked:
                 await self._face(conv, target.npc)  # to see it, it looks that way
             if any(f.get("quest") == offer.quest for f in self.chronicle.facts("quest_outcome")):
-                return f"Поручение «{offer.title}» уже закрыто.", True
+                return f"“{offer.title}” is already closed.", True
             self._apply_terms(offer)  # the giver may have changed the agreement while walking
             try:
                 await self._evidence(offer.npc, [offer])
             except (GameError, TimeoutError) as err:
-                return f"Ты не смог проверить: {err}", False
+                return f"You could not check: {err}", False
             seen = [t for t in offer.targets if t.seen_dead]
             alive = sorted((t for t in offer.targets if t.seen and t.alive), key=lambda t: t.distance or 0)
             if alive:
                 t = alive[0]
-                how = f"сходил проверить и увидел: {t.name} жив, в {_m(t.distance or 0)} м от тебя"
+                how = f"went to check and saw {t.name} alive, {_m(t.distance or 0)} m away"
                 lie = Lie(offer.quest, offer.npc, conv.persona.name, offer.title, offer.reward)
                 await caught(self.link, self.dialogue, self.chronicle, self.journal, lie, how)
-                note, ok = f"Ты {how}", True
-                cue = f"Ты сходил проверить слова героя о деле «{offer.title}»: {t.name} жив. Он тебе солгал"
+                note, ok = f"You {how}", True
+                cue = (
+                    f"You checked the hero's claim about “{offer.title}” and found {t.name} alive. The "
+                    "hero lied."
+                )
             elif not seen and not offer.all_removed:
-                return f"Ты не дошёл, чтобы посмотреть самому{f' ({walked})' if walked else ''}", False
+                return f"You could not reach the place to check{(f' ({walked})' if walked else '')}", False
             else:
                 paid, ok = await self._accept(offer, conv, checked=True)
                 dead = (
-                    f"{_names(seen)} — {'мёртв' if len(seen) == 1 else 'мертвы'}"
+                    f"{_names(seen)} — dead"
                     if seen
-                    else "ты снял все условия"
+                    else "you waived all requirements"
                 )
-                note = f"Ты сходил проверить: {dead}. {paid}"
-                cue = f"Ты сходил проверить слова героя о деле «{offer.title}»: {dead}, он сказал правду"
+                note = f"You went to check: {dead}. {paid}"
+                cue = f"You checked the hero's claim about “{offer.title}”: {dead}. The hero told the truth"
                 cue += f". {paid}"
                 if ok and offer.said:
                     cue += (
-                        " В игре при этом ты говоришь (скажи это по смыслу, своими словами): "
-                        f"{offer.said}"
+                        f" Your original line (paraphrase it in the game's language): {offer.said}"
                     )
             if held:
                 await self._go(conv, "PLAYER", BACK_CM)  # to say it to his face
@@ -1349,7 +1368,7 @@ class VanillaQuests:
                     if d is not None and d <= SEE_CM:
                         await self.found_out(
                             t,
-                            f"увидел живым того, кого герой будто бы убил, в {_m(d)} м от себя",
+                            f"saw the purported victim alive, {_m(d)} m away",
                         )
             if asyncio.get_running_loop().time() - last >= MORNING_EVERY_S:
                 last = asyncio.get_running_loop().time()
@@ -1374,7 +1393,11 @@ class VanillaQuests:
                 self.chronicle.record({"fact": "lie_mended", "quest": t.quest, "npc": t.npc})
                 continue
             await self.found_out(
-                t, f"наутро хватился того, что герой будто бы принёс ({t.items}), — а этого нет"
+                t,
+                (
+                    f"discovered the next morning that the goods the hero claimed to bring ({t.items}) "
+                    "were missing"
+                ),
             )
 
     async def found_out(self, t: Told, how: str) -> None:
@@ -1660,28 +1683,31 @@ def _pays(effects: list[dict[str, Any]]) -> bool:
 
 def _reward(effects: list[dict[str, Any]], names: dict[str, str]) -> str:
     parts = [
-        gold_text(e["count"])
+        gold_text(e["count"], "en")
         if e["item"] == "ITMI_GOLD"
         else f"{names.get(e['item'], e['item'])} ×{e['count']}"
         for e in effects
         if e["do"] == "give" and not e.get("take")
     ]
-    parts += [f"опыт +{e['amount']}" for e in effects if e["do"] == "xp"]
-    return ", ".join(parts) or "ничего, кроме благодарности"
+    parts += [f"experience +{e['amount']}" for e in effects if e["do"] == "xp"]
+    return ", ".join(parts) or "only your thanks"
 
 
 def _needs(claim: Claim, names: dict[str, str], graph: StoryGraph, node: Node) -> str:
     parts = []
     if claim.items:
         parts.append(
-            "герой принесёт тебе " + ", ".join(f"{names.get(i, i)} ×{n}" for i, n in claim.items.items())
+            "the hero brings you " + ", ".join(f"{names.get(i, i)} ×{n}" for i, n in claim.items.items())
         )
     if claim.dead:
-        parts.append("будут мертвы: " + _names([Target(d, names.get(d, d), False, None) for d in claim.dead]))
+        parts.append(
+            ("these targets are dead: ")
+            + _names([Target(d, names.get(d, d), False, None) for d in claim.dead])
+        )
     if claim.knows:
         said = [graph.nodes[k].description for k in claim.knows if k in graph.nodes]
-        parts.append("герой поговорит об этом: " + "; ".join(f"«{s}»" for s in said if s))
-    return "; ".join(parts) or f"герой скажет «{node.description}»"
+        parts.append("the hero discusses: " + "; ".join(f"«{s}»" for s in said if s))
+    return "; ".join(parts) or f"the hero says “{node.description}”"
 
 
 def _said(effects: list[dict[str, Any]], fired: set[int]) -> str:

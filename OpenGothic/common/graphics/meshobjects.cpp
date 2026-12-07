@@ -68,9 +68,10 @@ void MeshObjects::Mesh::setPose(const Tempest::Matrix4x4& obj, const Pose &p) {
   setPose(obj,p.transform());
   }
 
-void MeshObjects::Mesh::setPose(const Tempest::Matrix4x4& obj, const Tempest::Matrix4x4* bones) {
+void MeshObjects::Mesh::setPose(const Tempest::Matrix4x4& obj, const Tempest::Matrix4x4* bones,
+                                const Tempest::Matrix4x4* animBones) {
   if(anim!=nullptr)
-    anim->set(bones);
+    anim->set(animBones!=nullptr ? animBones : bones);
   implSetObjMatrix(obj,bones);
   }
 

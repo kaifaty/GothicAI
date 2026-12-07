@@ -12,7 +12,7 @@ from tests.test_cover import CoverWorld
 from tests.test_perception import HILDA, LOBART, MALETH
 from tests.test_witnesses import ANDRE, AT_8, DAY, World, lobart
 
-SAID = "Это Малет взял кубок"
+SAID = "Это Малет took кубок"
 
 
 def npc_theft(world, *, id="N1", culprit=MALETH, minute=AT_8, seen_by=HILDA):
@@ -59,8 +59,8 @@ async def test_npc_deeds_are_truthful_even_when_the_witness_covers_or_fears_the_
         fact = w.chronicle.facts("testimony")[0]
         assert (fact["about"], fact["about_name"], fact["at"]) == (MALETH, "Малет", w.witnesses.now)
         situation = w.witnesses.situation(LOBART) or ""
-        assert "С1: Хильда" in situation and "Малет взял кубок" in situation and "дело N1" in situation
-        assert "герой взял" not in situation
+        assert "С1: Хильда" in situation and "Малет took кубок" in situation and "deed N1" in situation
+        assert "the hero took" not in situation
         assert w.witnesses.told(LOBART, "С1") is None
         assert not w.witnesses.any(LOBART)
         assert w.witnesses.concerns(LOBART) == []

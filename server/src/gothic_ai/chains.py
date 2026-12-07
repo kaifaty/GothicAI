@@ -336,7 +336,7 @@ class ChainAuthor:
             return self._npc_crime_context(deed, nearby)
         crime = deed["id"]
         out = [
-            f"Дело {crime}. Правда режиссёра: {self.crimes.describe(deed)}.",
+            f"Дело {crime}. Правда режиссёра: {self.crimes.describe(deed, 'ru')}.",
             f"Место дела: {deed.get('waypoint') or deed.get('place')}.",
             "Люди знают только своё. Правда режиссёра не становится знанием заказчика; "
             "подозрение не доказывает вину героя. Реплики и knows опирай на знание говорящего.",

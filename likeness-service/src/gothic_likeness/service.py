@@ -115,6 +115,36 @@ class LikenessService:
         res["elapsed_ms"] = round((time.perf_counter() - t0) * 1000.0, 1)
         return web.json_response(res)
 
+    async def compare_dino(self, request: web.Request) -> web.Response:
+        if self.engine is None:
+            return web.json_response({"error": "loading"}, status=503)
+        try:
+            payload = await request.json()
+        except Exception:
+            return web.json_response({"error": "Expected JSON body"}, status=400)
+        if not isinstance(payload, dict):
+            return web.json_response({"error": "Expected JSON object"}, status=400)
+        c_b64 = payload.get("concept_b64")
+        r_b64 = payload.get("render_b64")
+        if not isinstance(c_b64, str) or not c_b64 or not isinstance(r_b64, str) or not r_b64:
+            return web.json_response({"error": "concept_b64 and render_b64 are required"}, status=400)
+        try:
+            concept_rgb = decode_image_b64(c_b64)
+            render_rgb = decode_image_b64(r_b64)
+        except Exception:
+            return web.json_response({"error": "Invalid base64 image"}, status=400)
+        t0 = time.perf_counter()
+        try:
+            res = await asyncio.get_running_loop().run_in_executor(
+                self._worker,
+                lambda: self.engine.compare_dino(concept_rgb, render_rgb),
+            )
+        except Exception:
+            log.exception("DINOv2 comparison failed")
+            return web.json_response({"error": "DINOv2 comparison failed"}, status=500)
+        res["elapsed_ms"] = round((time.perf_counter() - t0) * 1000.0, 1)
+        return web.json_response(res)
+
     async def close(self, app: web.Application) -> None:
         await asyncio.to_thread(self._worker.shutdown, wait=True)
 
@@ -123,6 +153,7 @@ def create_app(service: LikenessService) -> web.Application:
     app = web.Application(client_max_size=MAX_BODY_BYTES)
     app.router.add_get("/health", service.health)
     app.router.add_post("/compare", service.compare)
+    app.router.add_post("/compare-dino", service.compare_dino)
     app.router.add_post("/analyze", service.analyze)
     app.on_cleanup.append(service.close)
     return app

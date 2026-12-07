@@ -49,7 +49,7 @@ async def test_a_lie_is_paid_found_out_and_spread():
         assert "(Герой отдаёт шкуры)" in llm.calls[0][1][-1].content  # his words, not a remark
         assert any(a["action"] == "give_item" for a in fake.received if a["type"] == "action")
         assert chronicle.facts("lie")[0]["truth"] == "killed 1 of 2"
-        assert "Ты поверил герою" in board.situation(XARDAS)
+        assert "You believed the hero" in board.situation(XARDAS)
         assert "pay_reward" not in [t.name for t in dialogue._offered(XARDAS)]  # paid already
 
         # a wolf that lives turns up 8 m from the giver, behind a wall: nothing yet
@@ -69,10 +69,10 @@ async def test_a_lie_is_paid_found_out_and_spread():
         assert [e["do"] for e in effects] == ["refuse_talk", "attack"]  # the hero is 3 m away
         assert dialogue.conversations[XARDAS].intent.attitude == "hostile"
         told = [e.content for e in dialogue.conversations[XARDAS].memory.entries]
-        assert any("герой солгал тебе" in t and "8 м" in t for t in told)
+        assert any("hero lied" in t and "8 m" in t for t in told)
         heard = [e.content for e in dialogue.conversations["PC_THIEF"].memory.entries]
-        assert any(t.startswith("[Слух: Ксардас") for t in heard)
-        assert "солгал тебе об этом" in board.situation(XARDAS)
+        assert any(t.startswith("[Rumor: Ксардас") for t in heard)
+        assert "lied about this" in board.situation(XARDAS)
     finally:
         await link_cm.__aexit__(None, None, None)
 
@@ -119,15 +119,12 @@ async def test_pay_reward_names_the_actual_trust_reason(lied):
         conv = dialogue.open(XARDAS, "Ксардас")
         result = await board.handle(dialogue, conv, ToolCall("pay_reward", {"quest": q.id}, "c1"), None)
         assert result is not None and result.status == "rejected"
-        reason = (
-            "его дела подорвали твоё доверие "
-            "(ты поручился за него, а он совершил преступление: «theft»)"
-        )
+        reason = "his deeds undermined your trust (you vouched for him and he committed a crime: theft)"
         if lied:
-            reason = f"он уже лгал тебе; {reason}"
+            reason = f"he has lied to you before; {reason}"
         else:
-            assert "лгал" not in result.output
-        assert result.output == f"Отклонено: {reason}. {WORD_BROKEN}"
+            assert "lied" not in result.output
+        assert result.output == f"Rejected: {reason}. {WORD_BROKEN}"
         assert not q.paid and chronicle.facts("paid") == []
     finally:
         await link_cm.__aexit__(None, None, None)

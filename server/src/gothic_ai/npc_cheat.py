@@ -16,11 +16,11 @@ if TYPE_CHECKING:
 
 HEARD_CM = 1500
 INTENT_LABELS = {
-    "silence": "молчание",
-    "cover": "прикрытие",
-    "contract": "плату за поручение",
-    "npc_later": "передачу обещанных вещей позже",
-    "meet": "встречу",
+    "silence": "silence",
+    "cover": "cover",
+    "contract": "the quest reward",
+    "npc_later": "delivery of the promised goods",
+    "meet": "the meeting",
 }
 
 

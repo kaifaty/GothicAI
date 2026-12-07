@@ -129,7 +129,7 @@ async def test_unpaid_and_unknown_secrets_are_rejected_without_effects():
         assert outcome.status == "rejected" and "нет рычага" in outcome.output
         for npc, secret in ((MATE, "client_name"), (BRAGO, "raven")):
             outcome = await disclose(dialogue, bounty, npc, secret)
-            assert outcome.status == "rejected" and "не знаешь" in outcome.output
+            assert outcome.status == "rejected" and "you do not know that secret" in outcome.output
         assert not chronicle.facts("bounty_secret") and not chronicle.facts("bounty_betrayal")
         assert not fake.story
 

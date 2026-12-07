@@ -22,24 +22,26 @@ float parallaxSampleHeight(uint tId, vec2 uv, vec2 gradX, vec2 gradY, bool useAo
 
 // Compute POM-displaced UV and hit height in [0, 1] (0 = deep mortar crevice, 1 = raised stone surface).
 // Returns original uv unchanged if outside distance/angle range or degenerate cotangent frame.
-vec2 parallaxDisplaceUv(uint tId,
-                        vec2 uv,
-                        vec2 duvdx,
-                        vec2 duvdy,
-                        vec3 pos,
-                        vec3 normal,
-                        vec3 dpdx,
-                        vec3 dpdy,
-                        float scale,
-                        bool useAo,
-                        out float hitHeight) {
+vec2 parallaxDisplaceUvRange(uint tId,
+                             vec2 uv,
+                             vec2 duvdx,
+                             vec2 duvdy,
+                             vec3 pos,
+                             vec3 normal,
+                             vec3 dpdx,
+                             vec3 dpdy,
+                             float scale,
+                             bool useAo,
+                             float fadeStartCm,
+                             float fadeEndCm,
+                             out float hitHeight) {
   hitHeight = 1.0;
   if(scale <= 1e-4)
     return uv;
 
   const vec3  toCam   = scene.camPos - pos;
   const float camDist = length(toCam);
-  const float distFade = 1.0 - smoothstep(PomFadeStartCm, PomFadeEndCm, camDist);
+  const float distFade = 1.0 - smoothstep(fadeStartCm, fadeEndCm, camDist);
   if(distFade <= 0.001)
     return uv;
 
@@ -121,6 +123,21 @@ vec2 parallaxDisplaceUv(uint tId,
   const float bestD   = mix(loD, hiD, w);
   hitHeight           = clamp(1.0 - bestD, 0.0, 1.0);
   return uv + maxShift * bestD;
+  }
+
+vec2 parallaxDisplaceUv(uint tId,
+                        vec2 uv,
+                        vec2 duvdx,
+                        vec2 duvdy,
+                        vec3 pos,
+                        vec3 normal,
+                        vec3 dpdx,
+                        vec3 dpdy,
+                        float scale,
+                        bool useAo,
+                        out float hitHeight) {
+  return parallaxDisplaceUvRange(tId, uv, duvdx, duvdy, pos, normal, dpdx, dpdy, scale, useAo,
+                                 PomFadeStartCm, PomFadeEndCm, hitHeight);
   }
 
 #endif

@@ -205,12 +205,24 @@ void ClusterPagePool::resetDevice() {
   instancesGpu_      = {};
   pageTasksGpu_      = {};
   ownerInstIdsGpu_   = {};
+  rigBonesGpu_       = {};
+  rigJobsGpu_        = {};
+  rigInstMapGpu_     = {};
+  treePoseMetaGpu_   = {};
+  treePosesGpu_      = {};
+  treePoseAllocGpu_  = {};
+  treePoseAllocZeroGpu_ = {};
+  treePoseCapacityBones_ = 0u;
   bvhIndirectGpu_    = {};
   bvhIndirectZeroGpu_= {};
   bvhLeavesGpu_      = {};
   vsmInstSliceGpu_   = {};
   vsmInstPagesGpu_   = {};
   vsmCutClustersGpu_ = {};
+  vsmDispClustersGpu_= {};
+  vsmDispIndGpu_     = {};
+  vsmDispIndZeroGpu_ = {};
+  vsmDispCap_        = 0u;
   visDrawIndirectGpu_      = {};
   visDrawIndirectPass2Gpu_ = {};
   visDrawIndirectZeroGpu_  = {};
@@ -233,6 +245,9 @@ void ClusterPagePool::resetDevice() {
   bvhNodesDirty_       = !bvhNodesCpu_.empty();
   instancesDirty_      = !instancesCpu_.empty();
   ownerInstDirty_      = !instancesCpu_.empty();
+  rigBonesDirty_       = !rigBonesCpu_.empty();
+  rigJobsDirty_        = !rigJobsCpu_.empty();
+  rigInstMapDirty_     = !rigInstMapCpu_.empty();
   pageTasksValid_      = false;
   visQueueReady_       = false;
   }
@@ -287,12 +302,16 @@ void ClusterPagePool::ensureVisBufferQueues() {
     // [11]     swCount, [12] visTotalCount, [13] disocCount, [14] dispClusterCount, [15] reserved
     // [16..18] VkDispatchIndirectCommand {disocGroupsX, 1, 1}, [19] reserved
     // [20..22] VkDispatchIndirectCommand {dispClusterGroupsX, 1, 1}, [23] reserved
-    const uint32_t initVis[24] = {
+    // [24..27] VkDrawIndirectCommand {192, hw2SidedCount, 0, 0}
+    // [28..31] VkDrawMeshTasksIndirectCommandEXT {hw2SidedCount, 1, 1, 0}
+    const uint32_t initVis[32] = {
       192u, 0u, 0u, 0u,
       0u,   1u, 1u, 0u,
       0u,   1u, 1u, 0u,
       0u,   0u, 0u, 0u,
       0u,   1u, 1u, 0u,
+      0u,   1u, 1u, 0u,
+      192u, 0u, 0u, 0u,
       0u,   1u, 1u, 0u,
       };
     visDrawIndirectZeroGpu_  = device.ssbo(initVis, sizeof(initVis));
@@ -300,15 +319,13 @@ void ClusterPagePool::ensureVisBufferQueues() {
     visDrawIndirectPass2Gpu_ = device.ssbo(BufferHeap::Device, Uninitialized, sizeof(initVis));
     }
   if(visPayloadGpu_.isEmpty()) {
+    // 2D mesh dispatch (X <= 32768, Y <= 16) supports the full 524,288 cluster capacity even on
+    // GPUs with meshlets.maxGroups.x == 65,535 (e.g. NVIDIA RTX 3080).
     constexpr uint32_t DefaultVisPayloadCap = 524288u; // 8 MiB
-    uint32_t cap = DefaultVisPayloadCap;
-    if(Shaders::options().doMeshShading) {
-      const uint32_t maxMeshX = std::max<uint32_t>(1u, uint32_t(device.properties().meshlets.maxGroups.x));
-      cap = std::min(cap, maxMeshX);
-      }
+    const uint32_t cap = DefaultVisPayloadCap;
     visPayloadCap_     = cap;
     visPayloadGpu_     = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 16u);
-    visIndexListsGpu_  = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 3u * sizeof(uint32_t));
+    visIndexListsGpu_  = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 4u * sizeof(uint32_t));
     visDisoccludedGpu_ = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 16u);
     }
   }
@@ -336,6 +353,26 @@ const StorageBuffer& ClusterPagePool::visPayloadSsbo() const {
 const StorageBuffer& ClusterPagePool::visIndexListsSsbo() const {
   ensureDummyBuffers();
   return !visIndexListsGpu_.isEmpty() ? visIndexListsGpu_ : dummySsbo_;
+  }
+
+const StorageBuffer& ClusterPagePool::treePoseInstMapSsbo() const {
+  ensureDummyBuffers();
+  return !rigInstMapGpu_.isEmpty() ? rigInstMapGpu_ : dummySsbo_;
+  }
+
+const StorageBuffer& ClusterPagePool::treePoseMetaSsbo() const {
+  ensureDummyBuffers();
+  return !treePoseMetaGpu_.isEmpty() ? treePoseMetaGpu_ : dummySsbo_;
+  }
+
+const StorageBuffer& ClusterPagePool::treePosesSsbo() const {
+  ensureDummyBuffers();
+  return !treePosesGpu_.isEmpty() ? treePosesGpu_ : dummySsbo_;
+  }
+
+bool ClusterPagePool::hasRiggedTrees() const {
+  std::lock_guard<std::mutex> lk(mutex_);
+  return !rigJobsCpu_.empty() && !rigBonesCpu_.empty();
   }
 
 const StorageBuffer& ClusterPagePool::bvhNodesSsbo() const {
@@ -430,6 +467,17 @@ std::shared_ptr<ClusterPagePool::Asset> ClusterPagePool::registerAsset(MeshClust
   rec.pageDeps           = std::move(meta.pageDeps);
   assets_.push_back(std::move(rec));
 
+  const bool     hasTreeRig        = meta.hasTreeRig();
+  const bool     offlineWindBounds = meta.hasOfflineWindBounds();
+  const uint32_t rigBoneOffset     = uint32_t(rigBonesCpu_.size());
+  const uint32_t rigBoneCount      = uint32_t(meta.rigBones.size());
+  const float    rigHeightCm       = meta.rigHeightCm;
+  const float    rigMaxWindTravel  = meta.rigMaxWindTravelCm;
+  if(hasTreeRig) {
+    rigBonesCpu_.insert(rigBonesCpu_.end(), meta.rigBones.begin(), meta.rigBones.end());
+    rigBonesDirty_ = true;
+    }
+
   auto handle = std::make_shared<Asset>();
   handle->assetId            = assetId;
   handle->pageTableOffset    = pageTableOffset;
@@ -438,6 +486,12 @@ std::shared_ptr<ClusterPagePool::Asset> ClusterPagePool::registerAsset(MeshClust
   handle->pageCount          = assets_.back().pageCount;
   handle->rootPageCount      = assets_.back().rootPageCount;
   handle->clusterCount       = assets_.back().clusterCount;
+  handle->hasTreeRig         = hasTreeRig;
+  handle->offlineWindBounds  = offlineWindBounds;
+  handle->rigBoneOffset      = rigBoneOffset;
+  handle->rigBoneCount       = rigBoneCount;
+  handle->rigHeightCm        = rigHeightCm;
+  handle->rigMaxWindTravelCm = rigMaxWindTravel;
   handle->submeshMaxClusters = std::move(submeshMaxClusters);
   return handle;
   }
@@ -488,7 +542,44 @@ uint32_t ClusterPagePool::addInstance(const void* ownerTag, const Asset& asset, 
   gi.groupOffset     = asset.groupOffset;
   gi.pageCount       = asset.pageCount;
   gi.rootPageCount   = asset.rootPageCount;
-  gi.flags           = 1u | (isLandscape ? 2u : 0u) | (visBufferEligible ? 8u : 0u);
+  gi.flags           = 1u | (isLandscape ? 2u : 0u) | (visBufferEligible ? 8u : 0u) |
+                       (asset.offlineWindBounds ? 32u : 0u);
+  gi.rigPoseRef      = 0u;
+  if(asset.hasTreeRig && instanceId != ClusterPages::InvalidIndex) {
+    uint32_t jobIdx = ClusterPages::InvalidIndex;
+    if(const auto it = instToRigJob_.find(instanceId); it != instToRigJob_.end()) {
+      jobIdx = it->second;
+      ++rigJobRefCounts_[jobIdx];
+      ++rigJobActiveCounts_[jobIdx];
+      rigJobsCpu_[jobIdx].boneCountAndActive |= 0x10000u;
+      rigJobsDirty_ = true;
+      } else {
+      if(!freeRigJobs_.empty()) {
+        jobIdx = freeRigJobs_.back();
+        freeRigJobs_.pop_back();
+        } else {
+        jobIdx = uint32_t(rigJobsCpu_.size());
+        rigJobsCpu_.emplace_back();
+        rigJobRefCounts_.push_back(0u);
+        rigJobActiveCounts_.push_back(0u);
+        }
+      TreeRigJob job;
+      job.instanceId         = instanceId;
+      job.boneOffset         = asset.rigBoneOffset;
+      job.boneCountAndActive = (asset.rigBoneCount & 0xFFFFu) | 0x10000u;
+      std::memcpy(&job.heightBits, &asset.rigHeightCm, sizeof(float));
+      rigJobsCpu_[jobIdx]         = job;
+      rigJobRefCounts_[jobIdx]    = 1u;
+      rigJobActiveCounts_[jobIdx] = 1u;
+      instToRigJob_[instanceId]   = jobIdx;
+      if(rigInstMapCpu_.size() <= instanceId)
+        rigInstMapCpu_.resize(size_t(instanceId) + 1u, 0u);
+      rigInstMapCpu_[instanceId] = jobIdx + 1u;
+      rigJobsDirty_    = true;
+      rigInstMapDirty_ = true;
+      }
+    gi.rigPoseRef = jobIdx + 1u;
+    }
   instancesCpu_[id]  = gi;
   instanceOwners_[id] = ownerTag;
   instancesDirty_    = true;
@@ -513,10 +604,23 @@ void ClusterPagePool::setInstanceActive(uint32_t pagedInstanceId, bool active) {
   std::lock_guard<std::mutex> lk(mutex_);
   if(pagedInstanceId >= instancesCpu_.size())
     return;
-  const uint32_t nextFlags = active ? (instancesCpu_[pagedInstanceId].flags | 1u)
-                                    : (instancesCpu_[pagedInstanceId].flags & ~1u);
-  if(instancesCpu_[pagedInstanceId].flags != nextFlags) {
+  const uint32_t prevFlags = instancesCpu_[pagedInstanceId].flags;
+  const uint32_t nextFlags = active ? (prevFlags | 1u) : (prevFlags & ~1u);
+  if(prevFlags != nextFlags) {
     instancesCpu_[pagedInstanceId].flags = nextFlags;
+    const uint32_t rigRef = instancesCpu_[pagedInstanceId].rigPoseRef;
+    if(rigRef != 0u && (rigRef - 1u) < rigJobsCpu_.size()) {
+      const uint32_t jobIdx = rigRef - 1u;
+      if(active)
+        ++rigJobActiveCounts_[jobIdx];
+      else if(rigJobActiveCounts_[jobIdx] > 0u)
+        --rigJobActiveCounts_[jobIdx];
+      if(rigJobActiveCounts_[jobIdx] > 0u)
+        rigJobsCpu_[jobIdx].boneCountAndActive |= 0x10000u;
+      else
+        rigJobsCpu_[jobIdx].boneCountAndActive &= 0xFFFFu;
+      rigJobsDirty_ = true;
+      }
     instancesDirty_ = true;
     ownerInstDirty_ = true;
     pageTasksValid_ = false;
@@ -549,12 +653,65 @@ void ClusterPagePool::setInstanceVisBuffer(uint32_t pagedInstanceId, bool visBuf
     }
   }
 
+void ClusterPagePool::setInstanceDynamic(uint32_t pagedInstanceId, bool dynamic) {
+  std::lock_guard<std::mutex> lk(mutex_);
+  if(pagedInstanceId >= instancesCpu_.size())
+    return;
+  const uint32_t nextFlags = dynamic ? (instancesCpu_[pagedInstanceId].flags | 16u)
+                                     : (instancesCpu_[pagedInstanceId].flags & ~16u);
+  if(instancesCpu_[pagedInstanceId].flags != nextFlags) {
+    instancesCpu_[pagedInstanceId].flags = nextFlags;
+    instancesDirty_ = true;
+    }
+  }
+
+void ClusterPagePool::resetVsmDispQueue(Encoder<CommandBuffer>& cmd) {
+  std::lock_guard<std::mutex> lk(mutex_);
+  auto& device = Resources::device();
+  if(vsmDispClustersGpu_.isEmpty()) {
+    constexpr uint32_t Cap = 65536u;
+    const uint32_t initInd[4] = {0u, 1u, 1u, 0u};
+    vsmDispCap_         = Cap;
+    vsmDispClustersGpu_ = device.ssbo(BufferHeap::Device, Uninitialized, size_t(Cap) * 16u);
+    vsmDispIndGpu_      = device.ssbo(BufferHeap::Device, Uninitialized, sizeof(initInd));
+    vsmDispIndZeroGpu_  = device.ssbo(initInd, sizeof(initInd));
+    }
+  cmd.setFramebuffer({});
+  cmd.setBinding(0, vsmDispIndGpu_);
+  cmd.setBinding(1, vsmDispIndZeroGpu_);
+  cmd.setPipeline(Shaders::inst().copyBuf);
+  cmd.dispatchThreads(4u);
+  }
+
 void ClusterPagePool::removeInstance(uint32_t pagedInstanceId) {
   std::lock_guard<std::mutex> lk(mutex_);
   if(pagedInstanceId >= instancesCpu_.size())
     return;
-  instancesCpu_[pagedInstanceId].flags = 0u;
-  instancesCpu_[pagedInstanceId].assetId = ClusterPages::InvalidIndex;
+  auto& gi = instancesCpu_[pagedInstanceId];
+  if(gi.rigPoseRef != 0u && (gi.rigPoseRef - 1u) < rigJobsCpu_.size()) {
+    const uint32_t jobIdx = gi.rigPoseRef - 1u;
+    if((gi.flags & 1u) != 0u && rigJobActiveCounts_[jobIdx] > 0u)
+      --rigJobActiveCounts_[jobIdx];
+    if(rigJobRefCounts_[jobIdx] > 0u)
+      --rigJobRefCounts_[jobIdx];
+    if(rigJobRefCounts_[jobIdx] == 0u) {
+      const uint32_t instId = rigJobsCpu_[jobIdx].instanceId;
+      instToRigJob_.erase(instId);
+      if(instId < rigInstMapCpu_.size()) {
+        rigInstMapCpu_[instId] = 0u;
+        rigInstMapDirty_ = true;
+        }
+      rigJobsCpu_[jobIdx]         = {};
+      rigJobActiveCounts_[jobIdx] = 0u;
+      freeRigJobs_.push_back(jobIdx);
+      } else if(rigJobActiveCounts_[jobIdx] == 0u) {
+      rigJobsCpu_[jobIdx].boneCountAndActive &= 0xFFFFu;
+      }
+    rigJobsDirty_ = true;
+    }
+  gi.flags      = 0u;
+  gi.assetId    = ClusterPages::InvalidIndex;
+  gi.rigPoseRef = 0u;
   if(pagedInstanceId < instanceOwners_.size())
     instanceOwners_[pagedInstanceId] = nullptr;
   freeInstances_.push_back(pagedInstanceId);
@@ -981,6 +1138,86 @@ void ClusterPagePool::prepareFrame(Encoder<CommandBuffer>& cmd, uint8_t fId) {
     }
   }
 
+void ClusterPagePool::updateTreePoses(Encoder<CommandBuffer>& cmd,
+                                      const SceneGlobals& scene,
+                                      const StorageBuffer& instanceSsbo) {
+  std::lock_guard<std::mutex> lk(mutex_);
+  if(rigJobsCpu_.empty() || rigBonesCpu_.empty() || Shaders::inst().treePose.isEmpty())
+    return;
+
+  uint32_t activeBoneDemand = 0u;
+  for(const auto& job : rigJobsCpu_)
+    if((job.boneCountAndActive & 0x10000u) != 0u)
+      activeBoneDemand += (job.boneCountAndActive & 0xFFFFu);
+
+  if(activeBoneDemand == 0u && !rigJobsDirty_ && !rigInstMapDirty_ && !treePoseMetaGpu_.isEmpty())
+    return;
+
+  cmd.setDebugMarker("ClusterTreePose");
+  cmd.setFramebuffer({});
+  if(rigBonesDirty_ || rigBonesGpu_.isEmpty()) {
+    uploadBuffer(cmd, rigBonesGpu_, rigBonesCpu_.data(), rigBonesCpu_.size() * sizeof(ClusterPages::TreeBone));
+    rigBonesDirty_ = false;
+    }
+  if(rigJobsDirty_ || rigJobsGpu_.isEmpty()) {
+    uploadBuffer(cmd, rigJobsGpu_, rigJobsCpu_.data(), rigJobsCpu_.size() * sizeof(TreeRigJob));
+    rigJobsDirty_ = false;
+    }
+  if((rigInstMapDirty_ || rigInstMapGpu_.isEmpty()) && !rigInstMapCpu_.empty()) {
+    uploadBuffer(cmd, rigInstMapGpu_, rigInstMapCpu_.data(), rigInstMapCpu_.size() * sizeof(uint32_t));
+    rigInstMapDirty_ = false;
+    }
+
+  auto& device = Resources::device();
+  if(treePoseAllocGpu_.isEmpty()) {
+    const uint32_t zero[2] = {0u, 0u};
+    treePoseAllocZeroGpu_ = device.ssbo(zero, sizeof(zero));
+    treePoseAllocGpu_     = device.ssbo(BufferHeap::Device, Uninitialized, sizeof(zero));
+    }
+  const size_t metaBytes = rigJobsCpu_.size() * 16u;
+  if(treePoseMetaGpu_.byteSize() < metaBytes) {
+    Resources::recycle(std::move(treePoseMetaGpu_));
+    treePoseMetaGpu_ = device.ssbo(BufferHeap::Device, Uninitialized, std::max<size_t>(metaBytes, 64u));
+    }
+  const uint32_t targetBones = std::clamp<uint32_t>(activeBoneDemand * 2u, 4096u, 1572864u);
+  if(treePoseCapacityBones_ < targetBones || treePosesGpu_.isEmpty()) {
+    uint32_t cap = std::max<uint32_t>(4096u, treePoseCapacityBones_ * 2u);
+    while(cap < targetBones)
+      cap = std::min<uint32_t>(cap * 2u, 1572864u);
+    Resources::recycle(std::move(treePosesGpu_));
+    treePosesGpu_          = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 48u);
+    treePoseCapacityBones_ = cap;
+    }
+
+  cmd.setBinding(0, treePoseAllocGpu_);
+  cmd.setBinding(1, treePoseAllocZeroGpu_);
+  cmd.setPipeline(Shaders::inst().copyBuf);
+  cmd.dispatchThreads(2u);
+
+  const uint32_t totalJobs  = uint32_t(rigJobsCpu_.size());
+  const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(device.properties().compute.maxGroups.x));
+  struct PosePush {
+    uint32_t jobCount;
+    uint32_t maxPoseBones;
+    uint32_t jobOffset;
+    uint32_t pad0;
+    };
+  cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);
+  cmd.setBinding(1, instanceSsbo);
+  cmd.setBinding(2, rigBonesGpu_);
+  cmd.setBinding(3, rigJobsGpu_);
+  cmd.setBinding(4, treePoseMetaGpu_);
+  cmd.setBinding(5, treePosesGpu_);
+  cmd.setBinding(6, treePoseAllocGpu_);
+  cmd.setPipeline(Shaders::inst().treePose);
+  for(uint32_t off = 0u; off < totalJobs; off += maxGroupsX) {
+    const uint32_t chunk = std::min(maxGroupsX, totalJobs - off);
+    const PosePush push  = {chunk, treePoseCapacityBones_, off, 0u};
+    cmd.setPushData(push);
+    cmd.dispatch(chunk, 1u, 1u);
+    }
+  }
+
 void ClusterPagePool::cullView(const void* ownerTag,
                                Encoder<CommandBuffer>& cmd,
                                const SceneGlobals& scene,
@@ -1036,7 +1273,7 @@ void ClusterPagePool::cullView(const void* ownerTag,
     cmd.setBinding(0, visDrawIndirectGpu_);
     cmd.setBinding(1, visDrawIndirectZeroGpu_);
     cmd.setPipeline(Shaders::inst().copyBuf);
-    cmd.dispatchThreads(24u);
+    cmd.dispatchThreads(32u);
     visQueueReady_ = true;
     }
   const auto& visIndBuf   = routeVis ? visDrawIndirectGpu_ : dummySsbo_;
@@ -1282,7 +1519,7 @@ void ClusterPagePool::retestVisDisoccluded(Encoder<CommandBuffer>& cmd,
   cmd.setBinding(0, visDrawIndirectPass2Gpu_);
   cmd.setBinding(1, visDrawIndirectZeroGpu_);
   cmd.setPipeline(Shaders::inst().copyBuf);
-  cmd.dispatchThreads(24u);
+  cmd.dispatchThreads(32u);
 
   const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
   const bool routeSw   = (visSwThresholdPx > 0.f);
@@ -1354,10 +1591,18 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
                               float lodProjection,
                               float lodHeight,
                               const Vec4& lodCamera,
-                              const Vec4& lodForwardAndGuard) {
+                              const Vec4& lodForwardAndGuard,
+                              uint32_t casterMask) {
   std::lock_guard<std::mutex> lk(mutex_);
   if(poolGpu_.isEmpty() || instancesGpu_.isEmpty())
     return;
+
+  ensureDummyBuffers();
+  const bool vsmDispOn = Displacement::enabled() && Shaders::options().doMaterialMaps &&
+                         !vsmDispClustersGpu_.isEmpty() && !vsmDispIndGpu_.isEmpty();
+  const uint32_t baseFlags = (emit ? 1u : 0u) | (vsmDispOn ? 2048u : 0u) | ((casterMask & 3u) << 12u);
+  const StorageBuffer& dispClBuf  = vsmDispOn ? vsmDispClustersGpu_ : dummySsbo_;
+  const StorageBuffer& dispIndBuf = vsmDispOn ? vsmDispIndGpu_      : dummySsbo_;
 
   const bool useBvh = bvhEnabled() && !bvhNodesGpu_.isEmpty() && !ownerInstIdsGpu_.isEmpty();
   OwnerTaskRange range {};
@@ -1401,7 +1646,7 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
         lodPx,
         lodProjection,
         lodHeight,
-        emit ? 1u : 0u,
+        baseFlags,
         range.first,
         pairCap,
         lodCamera,
@@ -1460,6 +1705,10 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
       cmd.setBinding(13, vsmInstSliceGpu_);
       cmd.setBinding(14, vsmInstPagesGpu_);
       cmd.setBinding(15, vsmCutClustersGpu_);
+      if(emit) {
+        cmd.setBinding(16, dispClBuf);
+        cmd.setBinding(17, dispIndBuf);
+        }
       };
 
     if(range.maxLeaves <= leafCap) {
@@ -1533,7 +1782,7 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
       lodPx,
       lodProjection,
       lodHeight,
-      emit ? 1u : 0u,
+      baseFlags,
       range.first,
       pairCap,
       lodCamera,
@@ -1558,6 +1807,8 @@ void ClusterPagePool::cullVsm(const void* ownerTag,
   cmd.setBinding(9,  groupChildPageGpu_);
   cmd.setBinding(10, vsmPageList);
   cmd.setBinding(11, lights);
+  cmd.setBinding(12, dispClBuf);
+  cmd.setBinding(13, dispIndBuf);
   cmd.setPipeline(Shaders::inst().clusterPageCullVsm);
   for(uint32_t off = 0u; off < range.count; off += maxGroupsX) {
     const uint32_t chunk = std::min(maxGroupsX, range.count - off);

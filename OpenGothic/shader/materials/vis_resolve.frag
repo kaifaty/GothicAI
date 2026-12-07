@@ -29,6 +29,8 @@ layout(binding = 12, std430) readonly buffer   VisSwId32Buf    { uint      visSw
 #else
 layout(binding = 10, std430) readonly buffer  VisBuf64Raw     { uvec2     visBuf64[];         };
 #endif
+layout(binding = 14, std430) readonly buffer  TreePoseMetaBuf { uvec4     treePoseMeta[];     };
+layout(binding = 15, std430) readonly buffer  TreePoseBuf     { vec4      treePosesRaw[];     };
 
 layout(push_constant, std430) uniform UboPush {
   uint screenW;
@@ -64,6 +66,9 @@ struct Vertex {
 #define T_OBJ 1
 #define BINDLESS 1
 #include "materials/cluster_page_decode.glsl"
+#define VIS_TREE_HAS_POSE_BUFFERS 1
+#include "materials/vis_tree_deform.glsl"
+#include "lighting/crown_light.glsl"
 
 #if defined(MATERIAL_MAPS)
 #define DISP_HAS_HEIGHT_SAMPLER 1
@@ -276,7 +281,7 @@ void main() {
 #if defined(VISBUF_ATT)
   uint swDepthKey = 0u;
   if(inBounds) {
-    if(push.swEnabled != 0u) {
+    if((push.swEnabled & 1u) != 0u) {
       const uint pixIdx = uint(pixel.y) * push.screenW + uint(pixel.x);
       swDepthKey = visDepth32[pixIdx];
       if(swDepthKey != 0u)
@@ -347,17 +352,25 @@ void main() {
   const uint pagedMeshletId = cl.y;
   bucketId                  = cl.z;
   const uint clusterLevel   = (cl.w & 0xFFu); // non-zero only when OPENGOTHIC_CLUSTER_LOD=levels
+  const uint rigPoseRef     = (cl.w >> 8u);
 
   const uvec3 tri = pagedProcessPrimitive(pagedMeshletId, primId);
+  uint sk0 = 0xFFFFFFFFu, sk1 = 0xFFFFFFFFu, sk2 = 0xFFFFFFFFu;
+  const Bucket bMeta = bucket[bucketId];
 #if defined(MATERIAL_MAPS)
+  const Bucket bDispMeta = bMeta;
+  const bool isClusterDisp = !isDisplaced && ((push.swEnabled & 2u) != 0u) &&
+                             ((bDispMeta.extraFlags & BK2_DISPLACEMENT) != 0u) &&
+                             (bDispMeta.dispScaleCm > 0.0);
+  bool dispClusterOffset = false;
   vec3 sn0Local, sn1Local, sn2Local;
-  const Vertex v0 = isDisplaced ? pagedPullVertexSmooth(pagedMeshletId, tri.x, sn0Local) : pagedPullVertex(pagedMeshletId, tri.x);
-  const Vertex v1 = isDisplaced ? pagedPullVertexSmooth(pagedMeshletId, tri.y, sn1Local) : pagedPullVertex(pagedMeshletId, tri.y);
-  const Vertex v2 = isDisplaced ? pagedPullVertexSmooth(pagedMeshletId, tri.z, sn2Local) : pagedPullVertex(pagedMeshletId, tri.z);
+  Vertex v0 = pagedPullVertexAll(pagedMeshletId, tri.x, sn0Local, sk0);
+  Vertex v1 = pagedPullVertexAll(pagedMeshletId, tri.y, sn1Local, sk1);
+  Vertex v2 = pagedPullVertexAll(pagedMeshletId, tri.z, sn2Local, sk2);
 #else
-  const Vertex v0 = pagedPullVertex(pagedMeshletId, tri.x);
-  const Vertex v1 = pagedPullVertex(pagedMeshletId, tri.y);
-  const Vertex v2 = pagedPullVertex(pagedMeshletId, tri.z);
+  Vertex v0 = pagedPullVertexSkinned(pagedMeshletId, tri.x, sk0);
+  Vertex v1 = pagedPullVertexSkinned(pagedMeshletId, tri.y, sk1);
+  Vertex v2 = pagedPullVertexSkinned(pagedMeshletId, tri.z, sk2);
 #endif
 
   mat4x3 mat = mat4x3(1.0);
@@ -375,6 +388,19 @@ void main() {
       }
     }
 
+  const vec3 restPos0 = v0.pos;
+  const vec3 restPos1 = v1.pos;
+  const vec3 restPos2 = v2.pos;
+  const vec3 restNrm0 = v0.normal;
+  const vec3 restNrm1 = v1.normal;
+  const vec3 restNrm2 = v2.normal;
+
+  if(hasInst) {
+    visDeformTreeVertex(v0.pos, v0.normal, v0.color, sk0, bMeta, mat, rigPoseRef, false);
+    visDeformTreeVertex(v1.pos, v1.normal, v1.color, sk1, bMeta, mat, rigPoseRef, false);
+    visDeformTreeVertex(v2.pos, v2.normal, v2.color, sk2, bMeta, mat, rigPoseRef, false);
+    }
+
   vec3 n0 = hasInst ? (mat * vec4(v0.normal, 0.0)) : v0.normal;
   vec3 n1 = hasInst ? (mat * vec4(v1.normal, 0.0)) : v1.normal;
   vec3 n2 = hasInst ? (mat * vec4(v2.normal, 0.0)) : v2.normal;
@@ -383,13 +409,47 @@ void main() {
   vec3 p1 = hasInst ? (mat * vec4(v1.pos, 1.0) + n1 * fatness) : v1.pos;
   vec3 p2 = hasInst ? (mat * vec4(v2.pos, 1.0) + n2 * fatness) : v2.pos;
 
+  if(hasInst && (bMeta.flags & BK_CROWN) != 0u) {
+    float open0 = unpackUnorm4x8(v0.color).a;
+    float open1 = unpackUnorm4x8(v1.color).a;
+    float open2 = unpackUnorm4x8(v2.color).a;
+    n0 = n0 * inversesqrt(max(dot(n0, n0), 1e-12));
+    n1 = n1 * inversesqrt(max(dot(n1, n1), 1e-12));
+    n2 = n2 * inversesqrt(max(dot(n2, n2), 1e-12));
+    if((bMeta.flags & BK_FOLIAGE) != 0u && (bMeta.foliage >> 24u) == FoliageAnchorField) {
+      const vec3  at = foliageFrontAt(mat[3].z, scene.foliageFront.xy, scene.foliageFrontK, scene.foliageWind, scene.foliageSwing);
+      const float l  = foliageFieldLight(bMeta.foliage, mat[3], at.x, scene.foliageWind, scene.foliagePhase);
+      const vec3  tilt = vec3(scene.foliageWind.x, 0.0, scene.foliageWind.y) * (FoliageFieldNormalTan * l);
+      n0 = normalize(n0 - tilt);
+      n1 = normalize(n1 - tilt);
+      n2 = normalize(n2 - tilt);
+      open0 = min(open0 + FoliageFieldSheen * l, 1.0);
+      open1 = min(open1 + FoliageFieldSheen * l, 1.0);
+      open2 = min(open2 + FoliageFieldSheen * l, 1.0);
+      }
+    n0 *= (0.5 + 0.5 * open0);
+    n1 *= (0.5 + 0.5 * open1);
+    n2 *= (0.5 + 0.5 * open2);
+    }
+
   vec2 uv0 = v0.uv;
   vec2 uv1 = v1.uv;
   vec2 uv2 = v2.uv;
 
-  vec3 d0Prev = hasInst ? ((prevMat - mat) * vec4(v0.pos, 1.0)) : vec3(0.0);
-  vec3 d1Prev = hasInst ? ((prevMat - mat) * vec4(v1.pos, 1.0)) : vec3(0.0);
-  vec3 d2Prev = hasInst ? ((prevMat - mat) * vec4(v2.pos, 1.0)) : vec3(0.0);
+  vec3 d0Prev = vec3(0.0);
+  vec3 d1Prev = vec3(0.0);
+  vec3 d2Prev = vec3(0.0);
+  if(scene.motionVectors != 0u && hasInst) {
+    vec3 prevL0 = restPos0, prevN0 = restNrm0;
+    vec3 prevL1 = restPos1, prevN1 = restNrm1;
+    vec3 prevL2 = restPos2, prevN2 = restNrm2;
+    visDeformTreeVertex(prevL0, prevN0, v0.color, sk0, bMeta, mat, rigPoseRef, true);
+    visDeformTreeVertex(prevL1, prevN1, v1.color, sk1, bMeta, mat, rigPoseRef, true);
+    visDeformTreeVertex(prevL2, prevN2, v2.color, sk2, bMeta, mat, rigPoseRef, true);
+    d0Prev = (prevMat - mat) * vec4(prevL0, 1.0) + mat * vec4(prevL0 - v0.pos, 0.0);
+    d1Prev = (prevMat - mat) * vec4(prevL1, 1.0) + mat * vec4(prevL1 - v1.pos, 0.0);
+    d2Prev = (prevMat - mat) * vec4(prevL2, 1.0) + mat * vec4(prevL2 - v2.pos, 0.0);
+    }
 
 #if defined(MATERIAL_MAPS)
   if(isDisplaced) {
@@ -430,6 +490,20 @@ void main() {
     p0  = mp[0];  p1  = mp[1];  p2  = mp[2];
     n0  = mn[0];  n1  = mn[1];  n2  = mn[2];
     uv0 = muv[0]; uv1 = muv[1]; uv2 = muv[2];
+    } else if(isClusterDisp) {
+    // Whole-cluster N=1 displaced fast-path (or overflow fallback): displace base vertices along smooth normals.
+    const vec3 sn0 = hasInst ? normalize(mat * vec4(sn0Local, 0.0)) : sn0Local;
+    const vec3 sn1 = hasInst ? normalize(mat * vec4(sn1Local, 0.0)) : sn1Local;
+    const vec3 sn2 = hasInst ? normalize(mat * vec4(sn2Local, 0.0)) : sn2Local;
+    const vec2 dAnim = dispTexAnim(bDispMeta, scene.tickCount32);
+    const float screenH = float(push.screenH);
+    const float o0 = dispSampleOffsetCm(p0, uv0, dAnim, bucketId, bDispMeta, screenH);
+    const float o1 = dispSampleOffsetCm(p1, uv1, dAnim, bucketId, bDispMeta, screenH);
+    const float o2 = dispSampleOffsetCm(p2, uv2, dAnim, bucketId, bDispMeta, screenH);
+    p0 += sn0 * o0;
+    p1 += sn1 * o1;
+    p2 += sn2 * o2;
+    dispClusterOffset = (o0 != 0.0 || o1 != 0.0 || o2 != 0.0);
     }
 #endif
 
@@ -516,8 +590,30 @@ void main() {
      !isAntitile && !proj.on) {
     const float pomScale = bucket[bucketId].parallaxScale * scene.pomParams.x;
     const bool  useAo    = (bFlags & BK_PARALLAX_AO) != 0u;
-    uv = parallaxDisplaceUv(diffuseTexId, uv, duvdx, duvdy, pos, normal,
-                            dpdx, dpdy, pomScale, useAo, pomHeight);
+    const bool  hasDispHandoff = ((push.swEnabled & 2u) != 0u) &&
+                                 ((bucket[bucketId].extraFlags & BK2_DISPLACEMENT) != 0u) &&
+                                 (bucket[bucketId].dispScaleCm > 0.0);
+    if(hasDispHandoff) {
+      // Phase 3.3 seamless handoff: 0..fadeStart = 100% geometric displacement (POM off),
+      // fadeStart..fadeEnd = smooth crossfade into POM, fadeEnd..1.25*fadeEnd = POM -> normal map.
+      const float camDist      = length(scene.camPos - pos);
+      const float dispW        = dispFadeWeight(camDist, bucket[bucketId].dispFadePacked);
+      const float pomRamp      = clamp(1.0 - dispW, 0.0, 1.0);
+      const float fadeEndCm    = float((bucket[bucketId].dispFadePacked >> 16u) & 0xFFFFu);
+      const float pomFadeStart = fadeEndCm * 0.75;
+      const float pomFadeEnd   = fadeEndCm * 1.25;
+      const float pomOuter     = 1.0 - smoothstep(pomFadeStart, pomFadeEnd, camDist);
+      const float pomBlend     = pomRamp * pomOuter;
+      if(pomBlend > 0.001) {
+        uv = parallaxDisplaceUvRange(diffuseTexId, uv, duvdx, duvdy, pos, normal,
+                                     dpdx, dpdy, pomScale * pomRamp, useAo,
+                                     pomFadeStart, pomFadeEnd, pomHeight);
+        pomHeight = mix(1.0, pomHeight, pomBlend);
+        }
+      } else {
+      uv = parallaxDisplaceUv(diffuseTexId, uv, duvdx, duvdy, pos, normal,
+                              dpdx, dpdy, pomScale, useAo, pomHeight);
+      }
     }
 
   vec4 t;
@@ -611,7 +707,7 @@ void main() {
       vec2 xy = nm.ag * 2.0 - 1.0;
       vec3 tangentNormal = vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy))));
       outNormal = encodeNormal(mappedNormal(normal, dpdx, dpdy, duvdx, duvdy, tangentNormal));
-      } else if(isDisplaced) {
+      } else if(isDisplaced || dispClusterOffset) {
       // Height-only displaced material without a normal map: shade from the displaced micro-triangle normal.
       vec3 gFace = cross(p1 - p0, p2 - p0);
       if(dot(gFace, gFace) > 1e-12) {
@@ -629,6 +725,25 @@ void main() {
     geoDnDy = dndy / nLen;
     shadedNormal = decodeNormal(outNormal);
     applySpecAa = true;
+    }
+
+  if((bFlags & BK_FOLIAGE) != 0u) {
+    const uint  fBits   = bucket[bucketId].foliage;
+    const bool  autoFol = (fBits >> 24u) == FoliageAnchorAuto;
+    const float through = (!autoFol || (scene.viewFlags2 & VF2_FOLIAGE_AUTO) != 0u) ? foliageTranslucency(fBits) : 0.0;
+    if(through > 0.0) {
+      outOrm.b     = through;
+      outDiffuse.a = float(int(outDiffuse.a * 255.0 + 0.5) | GBufFoliageBit) / 255.0;
+      }
+    }
+  if((bFlags & BK_CROWN) != 0u) {
+    const float openness = crownOpenness(normal);
+    if((scene.viewFlags & VF_CROWN_MASK) != 0u) {
+      outDiffuse.rgb = crownMask(openness, outOrm.b);
+      } else if(outOrm.a > 0.5) {
+      outOrm.a     = gbufCrownShadeCode(crownShade(openness));
+      outDiffuse.a = float(int(outDiffuse.a * 255.0 + 0.5) | GBufCrownBit) / 255.0;
+      }
     }
 
   const float glow = bucket[bucketId].emissive;
@@ -662,6 +777,11 @@ void main() {
         outDiffuse.rgb *= 1.0 - share;
         }
       }
+    }
+#else
+  if((bucket[bucketId].flags & BK_FOLIAGE) != 0u && (scene.viewFlags2 & VF2_FOLIAGE_AUTO) != 0u) {
+    if(foliageTranslucency(bucket[bucketId].foliage) > 0.0)
+      outDiffuse.a = float(int(outDiffuse.a * 255.0 + 0.5) | GBufFoliageBit) / 255.0;
     }
 #endif
 

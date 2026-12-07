@@ -1742,8 +1742,9 @@ void WorldView::visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, u
   visuals.visibilityStats(cmd, fId);
   }
 
-void WorldView::visibilityVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats) {
-  visuals.visibilityVsm(cmd, geometryStats);
+void WorldView::visibilityVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats,
+                              const Tempest::StorageBuffer* vsmPageListOverride, DrawCommands::VsmPassMode mode) {
+  visuals.visibilityVsm(cmd, geometryStats, vsmPageListOverride, mode);
   }
 
 void WorldView::drawHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
@@ -1759,8 +1760,9 @@ void WorldView::drawShadow(Tempest::Encoder<CommandBuffer>& cmd, uint8_t fId, ui
   pfxGroup.drawShadow(cmd,fId,layer);
   }
 
-void WorldView::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
-  visuals.drawVsm(cmd);
+void WorldView::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                        const Tempest::StorageBuffer* vsmPageListOverride) {
+  visuals.drawVsm(cmd, vsmPageListOverride);
   }
 
 void WorldView::prepareGrassCpu(uint8_t fId) {

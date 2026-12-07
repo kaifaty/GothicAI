@@ -588,6 +588,9 @@ def game(config: Config, layout: Layout, ports: Ports, save: str | None = None, 
         }),
         **mods_env(config, layout),
     }
+    env["GOTHIC_DUB_LANG"] = stock_language(layout.stock_program)
+    if s.language:
+        env["GAME_LANG"] = s.language
     if s.chat_scale is not None:
         env["GOTHIC_AI_CHAT_SCALE"] = f"{s.chat_scale:g}"
     if config.settings.llm.body_net is not None:

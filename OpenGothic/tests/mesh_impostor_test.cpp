@@ -393,9 +393,11 @@ struct Fixture {
   std::filesystem::path winGlb;
   std::filesystem::path blendGlb;
   std::filesystem::path dispBlockGlb;
+  std::filesystem::path treeRigGlb;
   std::filesystem::path clod;
   std::filesystem::path winClod;
   std::filesystem::path dispBlockClod;
+  std::filesystem::path treeRigClod;
   std::filesystem::path lodGlb;
   std::filesystem::path atlasAlbedo;
   std::filesystem::path atlasSurface;
@@ -411,9 +413,11 @@ struct Fixture {
     winGlb = content / "meshes/prop/grid-win.glb";
     blendGlb = content / "meshes/prop/grid-blend.glb";
     dispBlockGlb = content / "meshes/prop/disp-block.glb";
+    treeRigGlb = content / "meshes/prop/tree-rig.glb";
     clod = content / "meshes/prop/grid.clod";
     winClod = content / "meshes/prop/grid-win.clod";
     dispBlockClod = content / "meshes/prop/disp-block.clod";
+    treeRigClod = content / "meshes/prop/tree-rig.clod";
     lodGlb = content / "meshes/prop/lod1.glb";
     atlasAlbedo = content / "meshes/prop/atlas-albedo.dds";
     atlasSurface = content / "meshes/prop/atlas-surface.dds";
@@ -424,6 +428,7 @@ struct Fixture {
     writeDxt5Dds(content / "materials/wood.dds", 8, 8, 1, 180, 120, 70, 255);
     writeDxt5Dds(content / "materials/orm.dds", 8, 8, 1, 255, 190, 0, 255);
     writeDxt5Dds(content / "materials/disp-stone.dds", 16, 16, 1, 205, 130, 65, 255);
+    writeDxt5Dds(content / "materials/tree-needles.dds", 16, 16, 1, 52, 132, 56, 255);
     writePatternedHeightOrmDds(content / "materials/disp-orm.dds", 64);
     writeDxt5Dds(atlasAlbedo, MeshLevels::ImpostorAtlasSize, MeshLevels::ImpostorAtlasSize,
                  MeshLevels::ImpostorMipCount, 40, 210, 80, 255);
@@ -441,6 +446,7 @@ struct Fixture {
     writeGridGlb(blendGlb, "OWN_IMPOSTOR_WOOD", 6, "BLEND");
     writeGridGlb(lodGlb, "OWN_IMPOSTOR_WOOD", 4);
     writeHardCubeGlb(dispBlockGlb, "OWN_DISP_STONE", 8);
+    writeGridGlb(treeRigGlb, "OWN_TREE_NEEDLES", 21);
 
     // Build real .clod cluster hierarchies beside grid.glb and grid-win.glb.
     auto buildClod = [](const std::filesystem::path& src, const std::filesystem::path& dst) {
@@ -473,11 +479,79 @@ struct Fixture {
     buildClod(winGlb, winClod);
     buildClod(dispBlockGlb, dispBlockClod);
 
+    // Phase 4.1: build a rigged wind tree .clod v4 sidecar and verify full v4 roundtrip.
+    {
+      std::vector<uint8_t> bytes;
+      const auto mesh = loadGltfMesh(treeRigGlb, &bytes);
+      const auto crc  = uint32_t(mz_crc32(0, bytes.data(), bytes.size()));
+      std::vector<ClusterLod::Vertex> verts;
+      std::vector<ClusterLod::Triangle> tris;
+      std::vector<ClusterLod::Skin> skin;
+      std::vector<ClusterPages::TreeBone> rig = {
+        {{0.f,   0.f, 0.f}, ClusterPages::InvalidIndex, {0.f, 1.f, 0.f}, 0u}, // root
+        {{0.f,  40.f, 0.f}, 0u,                         {0.f, 1.f, 0.f}, 1u}, // trunk
+        {{0.f, 110.f, 0.f}, 1u,                         {1.f, 0.f, 0.f}, 2u}, // whorl
+        {{0.f, 160.f, 0.f}, 2u,                         {0.f, 0.f, 1.f}, 3u}, // shoot
+        };
+      require(ClusterPages::validateTreeRig(rig), "GPU tree rig fixture must be valid");
+      const auto& sub = mesh.sub_meshes[0];
+      verts.reserve(sub.wedges.size());
+      skin.reserve(sub.wedges.size());
+      for(size_t i = 0; i < sub.wedges.size(); ++i) {
+        const auto& w = sub.wedges[i];
+        const auto& p = mesh.positions[w.index];
+        ClusterLod::Vertex v {};
+        v.position = {p.x, p.y, p.z};
+        v.normal   = {w.normal.x, w.normal.y, w.normal.z};
+        v.uv       = {w.texture.x, w.texture.y};
+        v.color    = 0xFFFFFFFFu;
+        verts.push_back(v);
+        const float h = std::clamp(p.y / 200.f, 0.f, 1.f);
+        if(h < 0.35f)
+          skin.push_back({0u, 1u, uint8_t(std::lround((h / 0.35f) * 255.f))});
+        else if(h < 0.70f)
+          skin.push_back({1u, 2u, uint8_t(std::lround(((h - 0.35f) / 0.35f) * 255.f))});
+        else
+          skin.push_back({2u, 3u, uint8_t(std::lround(((h - 0.70f) / 0.30f) * 255.f))});
+        }
+      for(const auto& tri : sub.triangles)
+        tris.push_back({{tri.wedges[0], tri.wedges[1], tri.wedges[2]}, 0u, false});
+      std::vector<uint8_t> locks(verts.size(), 0u);
+      ClusterLod::BuildStats bStats;
+      const auto graph = ClusterLod::buildFoliage(verts, tris, locks, bStats, false, skin);
+      std::vector<float> windPad(graph.vertices.size(), 0.f);
+      float maxTravel = 0.f;
+      for(size_t i = 0; i < graph.vertices.size(); ++i) {
+        windPad[i] = ClusterPages::computeTreeWindTravel(rig, graph.vertices[i].position, graph.skin[i]);
+        maxTravel  = std::max(maxTravel, windPad[i]);
+        }
+      ClusterPages::BuildOptions opts {};
+      opts.vertexSkin         = graph.skin;
+      opts.vertexWindPadCm    = windPad;
+      opts.rigBones           = rig;
+      opts.rigHeightCm        = 200.f;
+      opts.rigMaxWindTravelCm = maxTravel;
+      const auto built = ClusterPages::build(graph, opts);
+      require(ClusterPages::validate(built), "built rigged tree ClusterPages::Asset must validate");
+      MeshClusterLod::writePagedAsset(treeRigGlb, bytes.size(), crc, built, MeshClusterLod::PagedFlagOfflineWindBounds);
+      auto rPaged = MeshClusterLod::readPaged(treeRigGlb, bytes.size(), crc);
+      auto rMeta  = MeshClusterLod::readPagedMetadata(treeRigGlb, bytes.size(), crc);
+      require(rPaged && rPaged->version == MeshClusterLod::SkinnedVersion &&
+              ClusterPages::digest64(rPaged->asset) == ClusterPages::digest64(built),
+              ".clod v4 readPaged must roundtrip digest bit-for-bit");
+      require(rMeta && rMeta->hasTreeRig() && rMeta->hasOfflineWindBounds() &&
+              rMeta->rigBones.size() == rig.size() && rMeta->rigHeightCm == 200.f,
+              ".clod v4 readPagedMetadata must preserve rig bones and wind bounds");
+    }
+
     textFile(content / "materials/materials.json",
              R"({"OWN_IMPOSTOR_WOOD.TGA":{"albedo":"wood.dds","orm":"orm.dds"},)"
              R"("OWN_IMPOSTOR_WIN.TGA":{"albedo":"wood.dds","orm":"orm.dds","emissive":0.5,"window":{}},)"
              R"("OWN_DISP_STONE.TGA":{"albedo":"disp-stone.dds","orm":"disp-orm.dds",)"
-             R"("displacement":{"scale_cm":18.0,"center":0.15,"max_subdiv":8,"fade_start_cm":800,"fade_end_cm":1600}}})");
+             R"("parallax":{"scale":0.04,"source":"alpha"},)"
+             R"("displacement":{"scale_cm":18.0,"center":0.15,"max_subdiv":8,"fade_start_cm":800,"fade_end_cm":1600}},)"
+             R"("OWN_TREE_NEEDLES.TGA":{"albedo":"tree-needles.dds","orm":"orm.dds","two_sided":"flip",)"
+             R"("foliage":{"anchor":"tree","wind":1.0,"flutter":1.0,"translucency":0.35}}})");
     }
 
   ~Fixture() {
@@ -618,7 +692,8 @@ void runGpuTest(const Fixture& fx) {
                R"("albedo":"prop/atlas-albedo.dds","surface":"prop/atlas-surface.dds","orm":"prop/atlas-orm.dds","px":48}},)"
                R"("OWN_WIN_PROP":{"glb":"prop/grid-win.glb","impostor":{)"
                R"("albedo":"prop/atlas-albedo.dds","surface":"prop/atlas-surface.dds","orm":"prop/atlas-orm.dds","px":48}},)"
-               R"("OWN_DISP_BLOCK":{"glb":"prop/disp-block.glb"}})");
+               R"("OWN_DISP_BLOCK":{"glb":"prop/disp-block.glb"},)"
+               R"("OWN_TREE_RIG":{"glb":"prop/tree-rig.glb"}})");
 
 #if defined(__APPLE__)
   Tempest::MetalApi api;
@@ -805,10 +880,11 @@ void runGpuTest(const Fixture& fx) {
       dispItem.setObjMatrix(rot);
 
       services.game.view = &dispView;
-      auto drawDispFrames = [&](Tempest::Vec3 camPos, float yawDeg = -90.f) {
+      auto drawDispFrames = [&](Tempest::Vec3 camPos, float yawDeg = -90.f, bool resetWorld = true) {
         camera.setPosition(camPos);
         camera.setAngles({0.f, yawDeg});
-        renderer.onWorldChanged();
+        if(resetWorld)
+          renderer.onWorldChanged();
         renderer.resetTemporal();
         for(int i = 0; i < 4; ++i) {
           const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
@@ -899,6 +975,48 @@ void runGpuTest(const Fixture& fx) {
       services.game.ticks = savedTicks;
       const auto imgDispFar = drawDispFrames({0.f, 100.f, 2000.f});
 
+      // 4b. Phase 3.3 GPU handoff contract: at 360 cm (< 8 m fade_start_cm), POM must be strictly 0
+      //     (benchParallax=1 vs benchParallax=0 must be bit-identical -> zero double-relief).
+      Renderer::benchParallax = 1;
+      services.game.ticks = savedTicks;
+      const auto imgDispNearPomOn = drawDispFrames({0.f, 100.f, 360.f});
+      Renderer::benchParallax = 0;
+      services.game.ticks = savedTicks;
+      const auto imgDispNearPomOff = drawDispFrames({0.f, 100.f, 360.f});
+      Renderer::benchParallax = 1;
+      // 4c. Phase 3.3 GPU camera-zoom sweep across 3.6 m -> 22 m (0 interior cracks at every distance).
+      int sweepMaxHoles = 0;
+      for(float distCm : {600.f, 800.f, 1000.f, 1200.f, 1400.f, 1600.f, 1800.f}) {
+        services.game.ticks = savedTicks;
+        const auto sweepImg = drawDispFrames({0.f, 100.f, distCm});
+        int sp = 0, sh = 0;
+        double sv = 0.0;
+        analyzeStone(sweepImg, sp, sh, sv);
+        sweepMaxHoles = std::max(sweepMaxHoles, sh);
+        }
+
+      // 4d. Phase 3.3 GPU VSM Static Page Cache parity (VsmCache=1 warm frames vs VsmCache=0 uncached)
+      //     with real VSM enabled (`render: vsm = 1`) and displaced near VSM shadows active!
+      if(Shaders::isVsmSupported())
+        GameServices::inst().toggleVsm();
+      // toggleVsm() calls setupSettings(), so re-enable displacement explicitly for the VSM displacement path.
+      Displacement::setEnabled(true);
+      VsmCache::setEnabled(true);
+      services.game.ticks = savedTicks;
+      const auto imgVsmCached = drawDispFrames({0.f, 100.f, 360.f});
+      // Camera walk while sun stays stationary (no onWorldChanged -> exercises warm cache + border-dirty clear).
+      services.game.ticks = savedTicks;
+      const auto imgVsmCachedMoved = drawDispFrames({32.f, 100.f, 360.f}, -90.f, false);
+      VsmCache::setEnabled(false);
+      services.game.ticks = savedTicks;
+      const auto imgVsmUncached = drawDispFrames({0.f, 100.f, 360.f});
+      services.game.ticks = savedTicks;
+      const auto imgVsmUncachedMoved = drawDispFrames({32.f, 100.f, 360.f}, -90.f, false);
+      VsmCache::setEnabled(std::nullopt);
+      if(Shaders::isVsmSupported())
+        GameServices::inst().toggleVsm();
+      Renderer::benchParallax = -1;
+
       // 5. Flat baseline (DISPLACEMENT=0 runtime toggle on the same committed bucket)
       Displacement::setEnabled(false);
       VisBuffer::setSwThresholdOverride(32.f);
@@ -922,26 +1040,145 @@ void runGpuTest(const Fixture& fx) {
       analyzeStone(imgDispSw, pixSw,   holesSw,   varSw);
       analyzeStone(imgDispRot, pixRot, holesRot,  varRot);
 
-      int maxHwSw = 0, maxFar = 0;
-      const double maeHwSw = imageMae(imgDispHw, imgDispSw, 0, 0, imgDispHw.w(), imgDispHw.h(), maxHwSw);
-      const double maeFar  = imageMae(imgDispFar, imgFlatFar, 0, 0, imgDispFar.w(), imgDispFar.h(), maxFar);
+      int maxHwSw = 0, maxFar = 0, maxNearPom = 0, maxVsmCache = 0, maxVsmMoved = 0;
+      const double maeHwSw     = imageMae(imgDispHw, imgDispSw, 0, 0, imgDispHw.w(), imgDispHw.h(), maxHwSw);
+      const double maeFar      = imageMae(imgDispFar, imgFlatFar, 0, 0, imgDispFar.w(), imgDispFar.h(), maxFar);
+      const double maeNearPom  = imageMae(imgDispNearPomOn, imgDispNearPomOff, 0, 0, imgDispHw.w(), imgDispHw.h(), maxNearPom);
+      const double maeVsmCache = imageMae(imgVsmCached, imgVsmUncached, 0, 0, imgDispHw.w(), imgDispHw.h(), maxVsmCache);
+      const double maeVsmMoved = imageMae(imgVsmCachedMoved, imgVsmUncachedMoved, 0, 0, imgDispHw.w(), imgDispHw.h(), maxVsmMoved);
       std::cout << "GPU displacement micro-tess (90-deg cube, scale=18 cm): flatPix=" << pixFlat
                 << " hwPix=" << pixHw << " (holes=" << holesHw << ", lumaVar=" << varHw
                 << ") swPix=" << pixSw << " (holes=" << holesSw << ", lumaVar=" << varSw
                 << ") rotHoles=" << holesRot
                 << " hwVsSwMae=" << maeHwSw << " (max=" << maxHwSw
-                << ") farFadeMae=" << maeFar << " (max=" << maxFar << ")\n";
+                << ") farFadeMae=" << maeFar << " (max=" << maxFar
+                << ") nearPomHandoffMae=" << maeNearPom << " (max=" << maxNearPom
+                << ") sweepMaxHoles=" << sweepMaxHoles
+                << " vsmCacheMae=" << maeVsmCache << " (max=" << maxVsmCache
+                << ") vsmCacheMovedMae=" << maeVsmMoved << " (max=" << maxVsmMoved << ")\n";
       require(pixFlat > 4000, "flat baseline cube must cover central viewport");
       require(pixHw > pixFlat + 400 && pixSw > pixFlat + 400,
               "18 cm outward displacement must visibly expand 3D silhouette on both HW and SW");
-      require(holesHw == 0 && holesSw == 0 && holesRot == 0,
-              "displaced 90-degree hard-edge cube must have 0 interior crack/sky-hole pixels on HW, SW, and motion");
+      require(holesHw == 0 && holesSw == 0 && holesRot == 0 && sweepMaxHoles == 0,
+              "displaced 90-degree hard-edge cube must have 0 interior crack/sky-hole pixels on HW, SW, motion, and zoom sweep");
       require(maeHwSw <= 0.5,
               "displaced micro-tessellation HW vs SW must match within 0.5/255 MAE");
       require(varHw > varFlat + 2.0 && varSw > varFlat + 2.0,
               "displaced height-only surface must exhibit real micro-triangle relief shading");
       require(maeFar <= 0.1,
               "displacement past fade_end_cm (20 m > 16 m) must fade cleanly to undisplaced baseline");
+      require(maeNearPom <= 0.05,
+              "in 0..8 m near zone POM must be suppressed to 0 (no double-relief)");
+      require(maeVsmCache <= 0.5 && maeVsmMoved <= 0.5,
+              "VSM static page cache (vsmCache=1, stationary + walk) with displaced shadows must match uncached VSM within 0.5/255 MAE");
+    }
+
+    // Phase 4.1 contract: rigged wind tree (.clod v4 + two_sided="flip" + foliage) on VisBuffer
+    // (HW + SW + vis_resolve + tree_pose.comp) vs direct DrawCommands (treeVisBuffer=0), front & back views,
+    // plus active wind animation and VSM static page cache parity.
+    {
+      const auto* treeProto = Resources::loadMesh("own_tree_rig.3ds");
+      require(treeProto != nullptr && !treeProto->attach.empty(), "own_tree_rig.3ds must load");
+      const auto& treeMesh = treeProto->attach[0];
+      require(treeMesh.pagedAsset != nullptr && treeMesh.pagedAsset->hasTreeRig &&
+              treeMesh.pagedAsset->offlineWindBounds && treeMesh.pagedAsset->rigBoneCount == 4u,
+              "own_tree_rig.3ds must register a rigged .clod v4 ClusterPageAsset");
+
+      auto renderRigTree = [&](bool treeVisOn, float swPx, Tempest::Vec3 camPos, float yawDeg, uint64_t ticksBase,
+                               bool withVsm = false, bool vsmCacheOn = true) {
+        VisBuffer::setEnabledOverride(true);
+        VisBuffer::setTreeVisBufferOverride(treeVisOn);
+        VisBuffer::setSwThresholdOverride(swPx);
+        WorldView treeView(std::pair{Tempest::Vec3{-1000, -100, -1000}, Tempest::Vec3{1000, 500, 1000}}, "TREE_RIG.ZEN");
+        auto treeItem = treeView.addStaticView("OWN_TREE_RIG.3DS");
+        treeItem.setObjMatrix(Tempest::Matrix4x4::mkIdentity());
+        services.game.view = &treeView;
+        camera.setPosition(camPos);
+        camera.setAngles({0.f, yawDeg});
+        const bool toggledVsm = withVsm && Shaders::isVsmSupported();
+        if(toggledVsm)
+          GameServices::inst().toggleVsm();
+        VsmCache::setEnabled(vsmCacheOn);
+        renderer.onWorldChanged();
+        renderer.resetTemporal();
+        services.game.ticks = ticksBase;
+        for(int i = 0; i < 6; ++i) {
+          const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
+          Resources::resetRecycled(fId);
+          Resources::updateTextures(nullptr);
+          services.game.ticks = ticksBase + uint64_t(i) * 16u;
+          Tempest::CommandBuffer cmd;
+          {
+            auto enc = cmd.startEncoding(device);
+            renderer.draw(frame, enc, fId, treeView, camera);
+          }
+          device.submit(cmd).wait();
+          }
+        auto pix = device.readPixels(frame);
+        if(pix.format() != Tempest::TextureFormat::RGBA8)
+          pix = Tempest::Pixmap(pix, Tempest::TextureFormat::RGBA8);
+        VsmCache::setEnabled(std::nullopt);
+        if(toggledVsm)
+          GameServices::inst().toggleVsm();
+        device.waitIdle();
+        return pix;
+        };
+
+      const uint64_t tWind0 = 12000u;
+      const uint64_t tWind1 = 13800u;
+      // Warm up streaming pages once so all comparisons evaluate the identical resident cut.
+      (void)renderRigTree(true, 0.f, {0.f, 100.f, 400.f}, -90.f, tWind0);
+      ::usleep(50000);
+      (void)renderRigTree(true, 0.f, {0.f, 100.f, 400.f}, -90.f, tWind0);
+      const auto frontVisHw = renderRigTree(true,  0.f,  {0.f, 100.f,  400.f}, -90.f, tWind0);
+      const auto frontVisSw = renderRigTree(true,  64.f, {0.f, 100.f,  400.f}, -90.f, tWind0);
+      const auto frontDir   = renderRigTree(false, 0.f,  {0.f, 100.f,  400.f}, -90.f, tWind0);
+      const auto backVisHw  = renderRigTree(true,  0.f,  {0.f, 100.f, -400.f},  90.f, tWind0);
+      const auto backVisSw  = renderRigTree(true,  64.f, {0.f, 100.f, -400.f},  90.f, tWind0);
+      const auto backDir    = renderRigTree(false, 0.f,  {0.f, 100.f, -400.f},  90.f, tWind0);
+      const auto frontWind1 = renderRigTree(true,  0.f,  {0.f, 100.f,  400.f}, -90.f, tWind1);
+
+      int maxF = 0, maxFSw = 0, maxB = 0, maxBSw = 0, maxWind = 0;
+      const double maeFront   = imageMae(frontVisHw, frontDir,   0, 0, 256, 256, maxF);
+      const double maeFrontSw = imageMae(frontVisHw, frontVisSw, 0, 0, 256, 256, maxFSw);
+      const double maeBack    = imageMae(backVisHw,  backDir,    0, 0, 256, 256, maxB);
+      const double maeBackSw  = imageMae(backVisHw,  backVisSw,  0, 0, 256, 256, maxBSw);
+      const double maeWind    = imageMae(frontVisHw, frontWind1, 0, 0, 256, 256, maxWind);
+      const int gFront = greenExcess(frontVisHw, 64, 192);
+      const int gBack  = greenExcess(backVisHw,  64, 192);
+
+      double maeVsmTree = 0.0;
+      int maxVsmTree = 0;
+      if(Shaders::isVsmSupported()) {
+        const auto vsmOn  = renderRigTree(true, 32.f, {0.f, 100.f, 400.f}, -90.f, tWind0, true, true);
+        const auto vsmOff = renderRigTree(true, 32.f, {0.f, 100.f, 400.f}, -90.f, tWind0, true, false);
+        maeVsmTree = imageMae(vsmOn, vsmOff, 0, 0, 256, 256, maxVsmTree);
+        }
+
+      VisBuffer::setTreeVisBufferOverride(std::nullopt);
+      VisBuffer::setSwThresholdOverride(std::nullopt);
+      VisBuffer::setEnabledOverride(std::nullopt);
+      services.game.view = &view;
+      camera.setAngles({0.f, -90.f});
+      renderer.onWorldChanged();
+
+      std::cout << "GPU rigged tree VisBuffer parity: frontPix=" << gFront << " backPix=" << gBack
+                << " frontMae=" << maeFront << " (max=" << maxF << ")"
+                << " frontHwSwMae=" << maeFrontSw << " (max=" << maxFSw << ")"
+                << " backMae=" << maeBack << " (max=" << maxB << ")"
+                << " backHwSwMae=" << maeBackSw << " (max=" << maxBSw << ")"
+                << " windDeltaMae=" << maeWind << " (max=" << maxWind << ")"
+                << " vsmCacheMae=" << maeVsmTree << " (max=" << maxVsmTree << ")\n";
+      require(gFront > 3000 && gBack > 3000,
+              "two-sided rigged foliage tree must render visibly from both front and back views");
+      require(maeFront <= 0.5 && maeBack <= 0.5,
+              "rigged tree VisBuffer (front & two-sided back) must match direct DrawCommands within 0.5/255 MAE");
+      require(maeFrontSw <= 0.5 && maeBackSw <= 0.5,
+              "rigged tree VisBuffer HW vs SW must match within 0.5/255 MAE on both front and back faces");
+      require(maeWind > 0.15 && maxWind > 5,
+              "tree_pose.comp wind deformation must visibly animate the rigged tree over time");
+      require(maeVsmTree <= 0.5,
+              "rigged wind tree VsmCache=1 must match VsmCache=0 within 0.5/255 MAE");
     }
   }
 

@@ -18,9 +18,26 @@ constexpr uint32_t InvalidIndex   = 0xFFFFFFFFu;
 constexpr uint32_t BvhLeafBit     = 0x80000000u;
 constexpr uint32_t PageFlagRoot            = 1u;
 constexpr uint32_t PageFlagSmoothNormals   = 2u;
+constexpr uint32_t PageFlagTreeSkin        = 4u;
 constexpr uint32_t ClusterFlagGreyRgb      = 1u;
 constexpr uint32_t ClusterFlagSmoothNormal = 2u;
+constexpr uint32_t ClusterFlagTreeSkin     = 4u;
 constexpr uint32_t MaxLeafClusters         = 8u;
+constexpr uint32_t MaxTreeBones            = 4096u; // 12-bit bone indices in ClusterFlagTreeSkin
+
+// GPU-aligned tree wind rig bone (32 bytes, std430-ready; mirrors TreeNanite::Bone & tree_pose.comp).
+// kind: 0 = Root, 1 = Trunk, 2 = Whorl, 3 = Shoot.
+struct TreeBone {
+  ClusterLod::Point pivot  = {0.f, 0.f, 0.f};
+  uint32_t          parent = InvalidIndex;
+  ClusterLod::Point axis   = {0.f, 1.f, 0.f};
+  uint32_t          kind   = 0u;
+  };
+
+static_assert(sizeof(TreeBone) == 32);
+
+// Upper rotation angles in radians per bone kind (matches tree_nanite_pose.comp / tree_pose.comp).
+constexpr std::array<float, 4> TreeWindAngleLimit = {0.f, 0.022f, 0.025f, 0.10f};
 
 // Exact binary power-of-two quantization grid steps (centimetres).
 // Using an identical power-of-two grid across adjacent world chunks guarantees
@@ -143,21 +160,35 @@ struct BuildOptions {
   // Optional per-vertex smooth positional displacement normals (parallel to graph.vertices, e.g.
   // stitched across 64 m world chunk boundaries). Empty => computed deterministically from graph.
   std::span<const ClusterLod::Point> smoothNormals             = {};
+  // Optional per-vertex tree wind skinning (parallel to graph.vertices; defaults to graph.skin when empty).
+  std::span<const ClusterLod::Skin>  vertexSkin                = {};
+  // Optional per-vertex conservative wind travel in cm (parallel to graph.vertices) to inflate visibility bounds.
+  std::span<const float>             vertexWindPadCm           = {};
+  // Optional per-material conservative wind travel in cm (indexed by Cluster::material).
+  std::span<const float>             materialWindPadCm         = {};
+  // Optional bone rig stored on the resulting Asset (for .clod v4 skinned wind trees).
+  std::span<const TreeBone>          rigBones                  = {};
+  float                              rigHeightCm               = 0.f;
+  float                              rigMaxWindTravelCm        = 0.f;
   };
 
 // Self-contained paged cluster hierarchy + 4-way BVH for one mesh or world chunk.
 struct Asset {
-  float                          positionStep  = DefaultWorldPositionStep;
-  uint32_t                       rootPageCount = 0;
-  uint32_t                       clusterCount  = 0;
-  std::vector<ClusterLod::Group> groups;         // parallel to source Graph::groups
-  std::vector<uint32_t>          groupChildPage; // page holding clusters whose parentGroup == g (or InvalidIndex)
+  float                          positionStep       = DefaultWorldPositionStep;
+  uint32_t                       rootPageCount      = 0;
+  uint32_t                       clusterCount       = 0;
+  std::vector<ClusterLod::Group> groups;            // parallel to source Graph::groups
+  std::vector<uint32_t>          groupChildPage;    // page holding clusters whose parentGroup == g (or InvalidIndex)
   std::vector<BvhNode>           bvhNodes;
   std::vector<PageHeader>        pages;
-  std::vector<uint32_t>          pageDeps;       // flattened dependency lists indexed by PageHeader::{depOffset,depCount}
-  std::vector<uint8_t>           pageBlob;       // concatenated 16-byte-aligned compressed pages
+  std::vector<uint32_t>          pageDeps;          // flattened dependency lists indexed by PageHeader::{depOffset,depCount}
+  std::vector<uint8_t>           pageBlob;          // concatenated 16-byte-aligned compressed pages
+  std::vector<TreeBone>          rigBones;          // optional tree wind rig (empty for non-rigged meshes)
+  float                          rigHeightCm        = 0.f;
+  float                          rigMaxWindTravelCm = 0.f;
 
   bool empty() const { return pages.empty(); }
+  bool hasTreeRig() const { return !rigBones.empty(); }
   size_t pageByteSize() const { return pageBlob.size(); }
   size_t totalByteSize() const {
     return groups.size() * sizeof(ClusterLod::Group) +
@@ -165,6 +196,7 @@ struct Asset {
            bvhNodes.size() * sizeof(BvhNode) +
            pages.size() * sizeof(PageHeader) +
            pageDeps.size() * sizeof(uint32_t) +
+           rigBones.size() * sizeof(TreeBone) +
            pageBlob.size();
     }
   };
@@ -214,11 +246,20 @@ bool validatePageBytes(std::span<const uint8_t> pageBytes, uint32_t expectedPage
                        uint32_t expectedClusterCount, float expectedPositionStep,
                        uint32_t groupCount, uint32_t totalClusterCount);
 
+// Validate a tree wind bone rig (topological parent < index, unit-nonzero axes, <= MaxTreeBones).
+bool validateTreeRig(std::span<const TreeBone> bones);
+
+// Conservative upper bound on a skinned vertex's wind travel in cm (matches TreeNanite::windTravel).
+float computeTreeWindTravel(std::span<const TreeBone> bones,
+                            const ClusterLod::Point& pos,
+                            const ClusterLod::Skin& skin);
+
 // Decode one cluster from raw page bytes into vertices (<= 64) and local triangle indices (<= 192).
 struct DecodedCluster {
   ClusterLod::Cluster             meta {};
   std::vector<ClusterLod::Vertex> vertices;
   std::vector<ClusterLod::Point>  smoothNormals; // displacement normals (parallel to vertices; == shading normal if unsplit)
+  std::vector<ClusterLod::Skin>   skin;          // populated when ClusterFlagTreeSkin is set
   std::vector<uint8_t>            indices;
   uint32_t                        globalClusterIndex = 0;
   };

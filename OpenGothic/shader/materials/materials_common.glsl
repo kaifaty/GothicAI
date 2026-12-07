@@ -58,6 +58,9 @@ const uint L_FogOcc     = 22; // the sun's bits along the ray of the volumetric 
 const uint L_WaterfallFluid  = 28; // 1024x1024 GPU-generated curl-advected fluid filament & normal map
 const uint L_WaterfallFoam   = 29; // 1024x1024 GPU-generated lacy spider-web bubble foam & normal map
 const uint L_ClusterPagePool = 30; // Fixed-cap 64 KiB compressed cluster page pool (Nanite Phase 1.3)
+const uint L_TreePoseInstMap = L_MorphId; // T_OBJ only (disjoint with T_MORPH L_MorphId)
+const uint L_TreePoseMeta    = L_Morph;   // T_OBJ only (disjoint with T_MORPH L_Morph)
+const uint L_TreePoses       = 27;        // T_OBJ only (disjoint with T_LANDSCAPE L_LandscapeSeam)
 const uint L_EnvField       = 26; // 128x128 RGBA8 ElementalField clipmap (WATER/FORWARD only; disjoint with GBUFFER-only L_GrassBorder)
 const uint L_RiverFlow      = 23; // 128x128 RGBA8 LOD1 river flow/rapids map (WATER only; disjoint with GBUFFER L_FringeMain)
 const uint L_RiverSim       = 24; // 256x256 RGBA16F LOD0 2.5D wave/wake sim (WATER only; disjoint with GBUFFER L_FringeNormal)
@@ -180,6 +183,12 @@ layout(binding = L_Vbo,      std430) readonly buffer Vbo  { float   vertices[]; 
 #endif
 #if ((MESH_TYPE==T_LANDSCAPE) || (MESH_TYPE==T_OBJ)) && !defined(TREE_BOUGH_CARDS)
 layout(binding = L_ClusterPagePool, std430) readonly buffer ClusterPagePoolBuf { uint clusterPageWords[]; };
+#endif
+#if (MESH_TYPE==T_OBJ) && !defined(TREE_BOUGH_CARDS) && !defined(GL_FRAGMENT_SHADER)
+layout(binding = L_TreePoseInstMap, std430) readonly buffer TreePoseInstMapBuf { uint  treePoseInstMap[]; };
+layout(binding = L_TreePoseMeta,    std430) readonly buffer TreePoseMetaBuf    { uvec4 treePoseMeta[];    };
+layout(binding = L_TreePoses,       std430) readonly buffer TreePoseBuf        { vec4  treePosesRaw[];    };
+uint pagedTreeSkin = 0xFFFFFFFFu;
 #endif
 
 #if defined(GL_FRAGMENT_SHADER) && defined(MAT_UV)

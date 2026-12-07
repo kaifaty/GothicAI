@@ -72,7 +72,8 @@ class MeshObjects final {
         float  setTextureOwner(const Tempest::Vec3& position, bool spatial);
         void   setSkeleton (const Skeleton* sk);
         void   setPose     (const Tempest::Matrix4x4& obj, const Pose& p);
-        void   setPose     (const Tempest::Matrix4x4& obj, const Tempest::Matrix4x4* bones);
+        void   setPose     (const Tempest::Matrix4x4& obj, const Tempest::Matrix4x4* bones,
+                            const Tempest::Matrix4x4* animBones = nullptr);
         void   setAsGhost  (bool g);
         void   setFatness  (float f);
         void   setWind     (asset::AnimationType m, float intensity);

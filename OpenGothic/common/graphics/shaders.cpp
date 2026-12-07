@@ -133,6 +133,7 @@ void Shaders::compileShaders() noexcept {
   clusterPatch        = computeShader("cluster_patch.comp.sprv");
   clusterLodCut       = computeShader("cluster_lod_cut.comp.sprv");
   clusterPageUpload   = computeShader("cluster_page_upload.comp.sprv");
+  treePose            = computeShader("tree_pose.comp.sprv");
   clusterPageCull     = computeShader("cluster_page_cull.comp.sprv");
   clusterPageCullHiZ  = computeShader("cluster_page_cull_hiz.comp.sprv");
   clusterPageCullHiZ2 = computeShader("cluster_page_cull_hiz2.comp.sprv");
@@ -580,6 +581,42 @@ void Shaders::compileShaders() noexcept {
     vsmFogPages        = computeShader("vsm_fog_mark_pages.comp.sprv");
     vsmFogShadow       = computeShader("vsm_fog_shadow.comp.sprv");
 
+    vsmCacheSync       = computeShader("vsm_cache_sync.comp.sprv");
+    vsmDispSplit       = computeShader("vsm_disp_split.comp.sprv");
+    {
+      RenderState cstate;
+      cstate.setCullFaceMode(RenderState::CullMode::NoCull);
+      cstate.setZTestMode(RenderState::ZTestMode::Always);
+      cstate.setZWriteEnabled(true);
+      auto sh = GothicShader::get("vsm_cache_clear.vert.sprv");
+      auto vs = device.shader(sh.data, sh.len);
+      sh      = GothicShader::get("vsm_cache_clear.frag.sprv");
+      auto fs = device.shader(sh.data, sh.len);
+      vsmCacheClear = device.pipeline(Triangles, cstate, vs, fs);
+
+      sh = GothicShader::get("vsm_cache_copy.vert.sprv");
+      vs = device.shader(sh.data, sh.len);
+      sh = GothicShader::get("vsm_cache_copy.frag.sprv");
+      fs = device.shader(sh.data, sh.len);
+      vsmCacheCopy = device.pipeline(Triangles, cstate, vs, fs);
+    }
+    {
+      RenderState dstate;
+      dstate.setCullFaceMode(RenderState::CullMode::Front);
+      dstate.setZTestMode(RenderState::ZTestMode::Greater);
+      dstate.setZWriteEnabled(true);
+      auto sh = GothicShader::get("vsm_disp_raster.frag.sprv");
+      auto fs = device.shader(sh.data, sh.len);
+      sh      = GothicShader::get("vsm_disp_raster.vert.sprv");
+      auto vs = device.shader(sh.data, sh.len);
+      vsmDispRaster = device.pipeline(Triangles, dstate, vs, fs);
+      if(opts.doMeshShading) {
+        sh      = GothicShader::get("vsm_disp_raster.mesh.sprv");
+        auto ms = device.shader(sh.data, sh.len);
+        vsmDispRasterMesh = device.pipeline(dstate, Shader(), ms, fs);
+        }
+    }
+
     vsmDirectLight     = postEffect(string_frm("direct_light_vsm", materialMaps), RenderState::ZTestMode::NoEqual);
     if(!opts.doMaterialMaps)
       vsmDirectLightWet = postEffect("direct_light_vsm_orm", RenderState::ZTestMode::NoEqual);
@@ -981,6 +1018,9 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
     auto vs   = device.shader(shVs.data, shVs.len);
     auto fs   = device.shader(shFs.data, shFs.len);
     visHwRaster = device.pipeline(Triangles, st, vs, fs);
+    RenderState st2 = st;
+    st2.setCullFaceMode(RenderState::CullMode::NoCull);
+    visHwRasterTwoSided = device.pipeline(Triangles, st2, vs, fs);
 
     if(opts.doMaterialMaps) {
       auto shDvs = GothicShader::get("vis_disp_hw_raster.vert.sprv");
@@ -993,7 +1033,8 @@ void Shaders::compileVisBufferShaders(bool historySupported) {
       auto shMfs = GothicShader::get(use64 ? "vis_hw_raster64_mesh.frag.sprv" : "vis_hw_raster_att_mesh.frag.sprv");
       auto ms    = device.shader(shMs.data, shMs.len);
       auto mfs   = device.shader(shMfs.data, shMfs.len);
-      visHwRasterMesh = device.pipeline(st, Shader(), ms, mfs);
+      visHwRasterMesh         = device.pipeline(st,  Shader(), ms, mfs);
+      visHwRasterMeshTwoSided = device.pipeline(st2, Shader(), ms, mfs);
 
       if(opts.doMaterialMaps) {
         auto shDms = GothicShader::get("vis_disp_hw_raster.mesh.sprv");
