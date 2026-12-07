@@ -363,6 +363,7 @@ def validate_ops(
     *,
     law_rules: LawRules | None = None,
     gates_config: Mapping[str, Any] | None = None,
+    plot_npcs: Iterable[str] | None = None,
 ) -> list[str]:
     """Run the ordinary validator with a narrow exception for the lawkeepers' law dialogs.
 
@@ -398,6 +399,6 @@ def validate_ops(
         def plot_npc(self, npc: str) -> bool:
             return False  # exact law node allowlist above; plot_nodes/plot_vars still apply
 
-    rules = Rules.of(story.graph)
-    scoped = LawRules(rules.plot_npcs, rules.plot_vars, rules.plot_nodes)
+    rules = Rules.of(story.graph, plot_npcs=plot_npcs)
+    scoped = LawRules(rules.plot_npcs, rules.plot_vars, rules.plot_nodes, rules.plot_prefixes)
     return validate(ops, story, scoped)

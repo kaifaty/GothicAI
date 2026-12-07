@@ -78,6 +78,10 @@ GROUPS = tuple(Group(p, p, ("uv", "run", "--locked", "--with", "pytest-timeout",
         "uv", "run", "--no-project", "--with", "pytest-timeout", "--with", "pytest",
         "--with", "numpy", "--with", "scipy", *PYTEST,
     )),
+    Group("character-tool", "character-tool", (
+        "uv", "run", "--no-project", "--with", "pytest-timeout", "--with", "pytest",
+        "--with", "numpy", "--with", "pillow", "--with", "scipy", "--with-editable", ".", *PYTEST,
+    )),
 )
 
 # Exact repository paths only: exclusions must not silently hide future tests.

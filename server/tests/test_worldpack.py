@@ -1251,7 +1251,7 @@ async def test_zero_python_mod_overlay_e2e(tmp_path: Path) -> None:
     assert herbalist_p.voice == "Soft herbalist voice from characters.json"
     druid_p = personas.get("ASH_DRUID", "Друид")
     assert druid_p.voice == "Calm herbalist sage voice"
-    assert personas._voice("ASH_NOVICE", None, guild=12) == "Gentle grove-keeper voice"
+    assert personas.get("ASH_NOVICE", "Новичок", guild=12).voice == "Gentle grove-keeper voice"
 
     # 2. Modified world prompt & persona_rules rendered in PersonaProvider
     assert "Ember-Forged Valley of Ashvale" in smith_p.instructions
@@ -2050,6 +2050,172 @@ async def test_regression_delayed_hello_past_half_second_resolves_ashvale_demo(
             assert state.world_pack is not None
             assert state.world_pack.meta.game_id == "ashvale_demo"
             assert not state.world_pack.is_gothic_default
+    finally:
+        serve_task.cancel()
+        await asyncio.gather(serve_task, return_exceptions=True)
+        memory.close()
+        assert exit_codes == []
+
+
+def test_addon_data_ou_overlay_preserves_original_ou_bin_lines(tmp_path: Path, monkeypatch: Any) -> None:
+    """An addon <mod>/data/ou.json overlay on WorldPack.default() must preserve OU.BIN lines."""
+    from gothic_ai.gamedata import ou
+
+    game_dir = tmp_path / "game"
+    game_dir.mkdir()
+    monkeypatch.setattr(
+        ou,
+        "native_messages",
+        lambda _game: [(b"DIA_EDDA_HI_17_00.WAV", "Проходи, не задерживайся на улице.")],
+    )
+
+    mod_dir = tmp_path / "mods" / "addon_lines"
+    _write_json(
+        mod_dir / "data" / "ou.json",
+        {
+            "ou": [
+                {
+                    "id": "DIA_ADDON_MAGE_GREET_01_00",
+                    "speaker": "ADDON_MAGE",
+                    "voice": "01",
+                    "text": {"default": "The arcane seal holds for now."},
+                }
+            ]
+        },
+    )
+    (mod_dir / "ai").mkdir(parents=True, exist_ok=True)
+
+    pack = WorldPack.default().with_overlays([mod_dir / "ai"])
+    assert not pack.has_data_ou
+    assert "DIA_ADDON_MAGE_GREET_01_00" in pack.ou_lines
+
+    personas = PersonaProvider(game_dir, world_pack=pack)
+    edda = personas.get("VLK_471_EDDA", "Эдда")
+    assert "Проходи, не задерживайся на улице." in edda.instructions
+    mage = personas.get("ADDON_MAGE", "Маг")
+    assert "The arcane seal holds for now." in mage.instructions
+
+
+async def test_plot_npcs_propagates_to_story_validators_and_session(tmp_path: Path) -> None:
+    """world.json plot_npcs must apply across StoryGuard and all story validators."""
+    base_dir = tmp_path / "plot_base" / "ai"
+    ov_dir = tmp_path / "plot_ov" / "ai"
+    _write_json(
+        base_dir / "world.json",
+        {"id": "plot_demo", "title": "PlotDemo", "plot_npcs": ["BASE_PROTECTED", "OLD_GUARD"]},
+    )
+    _write_json(
+        base_dir / "story.json",
+        {
+            "version": 1,
+            "nodes": [
+                {
+                    "id": "DIA_CUSTOM_KING_HI",
+                    "kind": "info",
+                    "npc": "CUSTOM_KING",
+                    "description": "King greeting",
+                    "writes": [],
+                    "nr": 1,
+                    "condition": ["int", 1],
+                    "effects": [],
+                },
+                {
+                    "id": "DIA_OLD_GUARD_HI",
+                    "kind": "info",
+                    "npc": "OLD_GUARD",
+                    "description": "Guard greeting",
+                    "writes": [],
+                    "nr": 1,
+                    "condition": ["int", 1],
+                    "effects": [],
+                },
+            ],
+            "functions": {},
+            "instances": {"CUSTOM_KING": "C_NPC", "OLD_GUARD": "C_NPC"},
+            "vars": {},
+            "quests": [],
+        },
+    )
+    _write_json(
+        ov_dir / "world.json",
+        {"plot_npcs": {"add": ["CUSTOM_KING"], "remove": ["OLD_GUARD"]}},
+    )
+
+    pack = WorldPack.from_dir(base_dir, game_id="plot_demo").with_overlays([ov_dir])
+    assert pack.meta.plot_npcs == ("BASE_PROTECTED", "CUSTOM_KING")
+
+    memory = MemoryStore(tmp_path / "plot_prop.db")
+    state = ServerState()
+    done = asyncio.Event()
+    exit_codes: list[int] = []
+    args = _session_args()
+    args.no_director = False
+    env = SessionEnv(
+        args=args,
+        state=state,
+        llm=FakeBackend(script=[], delay=0),
+        memory=memory,
+        asr=None,
+        tts=None,
+        face=None,
+        decider=None,
+        quick=None,
+        graph=None,
+        place_book=None,
+        journal=Journal(None),
+        trace=None,
+        done=done,
+        personas=PersonaProvider(None),
+        budget=Budget(),
+        tone_quick=None,
+        source=None,
+        set_exit_code=exit_codes.append,
+    )
+
+    async def on_link(link: GameLink) -> None:
+        await run_session(env, link)
+
+    server = GameServer(host="127.0.0.1", port=0, on_link=on_link)
+    serve_task = asyncio.create_task(server.serve_forever())
+    try:
+        await server.started.wait()
+        url = f"ws://127.0.0.1:{server.port}"
+        async with connect(url) as ws:
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "hello",
+                        "protocol": PROTOCOL_VERSION,
+                        "client": "plot-test",
+                        "codepage": "utf-8",
+                        "game_id": "plot_demo",
+                        "ai_pack": str(base_dir),
+                        "ai_overlays": [str(ov_dir)],
+                    }
+                )
+            )
+            await ws.send(json.dumps({"type": "session", "branch": "plot-1", "reason": "new_game"}))
+            for _ in range(40):
+                if state.consequences is not None and state.author is not None and state.book is not None:
+                    break
+                await asyncio.sleep(0.025)
+            assert state.guard is not None and state.guard.rules is not None
+            assert state.director is not None
+            assert state.amends is not None
+            assert state.book is not None
+            assert state.author is not None
+            assert state.consequences is not None
+            for validator_rules in (
+                state.guard.rules,
+                state.director.rules,
+                state.amends.rules,
+                state.book.rules,
+                state.author.rules,
+                state.author.book.rules,
+                state.consequences.rules,
+            ):
+                assert validator_rules.plot_npc("CUSTOM_KING") is True
+                assert validator_rules.plot_npc("OLD_GUARD") is False
     finally:
         serve_task.cancel()
         await asyncio.gather(serve_task, return_exceptions=True)

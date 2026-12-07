@@ -339,14 +339,14 @@ class PersonaProvider:
                 self._lines_loading = False
                 self._lines_lock.notify_all()
 
-    def get(self, npc: str, name: str) -> Persona:
+    def get(self, npc: str, name: str, *, guild: int | None = None) -> Persona:
         npc = npc.upper()
         person = self.people(npc)
         if person is not None:
             return self._person(npc, name, person)
         self._game_lines()
         with self._lines_lock:
-            return self._get(npc, name)
+            return self._get(npc, name, guild)
 
     def brief(self, npc: str, name: str) -> str:
         """Who the npc is, for a prompt written for someone else (a scene of two, gossip.py). Its card speaks
@@ -402,7 +402,7 @@ class PersonaProvider:
         return self._voices.get(npc) or card_voice or catalog_voice or guild_voice or fallback_voice
 
     @cache  # noqa: B019 - one provider per server run
-    def _get(self, npc: str, name: str) -> Persona:
+    def _get(self, npc: str, name: str, guild: int | None = None) -> Persona:
         samples, index = self._original(npc)
         card = self.cards.get(npc)
         return Persona(
@@ -417,7 +417,7 @@ class PersonaProvider:
                 biographies=self._biographies,
                 rules_template=self._rules_template,
             ),
-            self._voice(npc, index),
+            self._voice(npc, index, guild=guild),
             self._traits.get(npc) or (card.en if card else None),
         )
 

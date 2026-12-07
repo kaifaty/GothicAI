@@ -764,7 +764,8 @@ class GossipDesk:
 
     def _she(self, npc: str, name: str) -> bool:
         """A woman, by her voice (a hand-written one says so, else the original actor's: persona.py)."""
-        return "woman" in self.dialogue.personas.get(npc, name).voice.lower()
+        persona = self.dialogue.personas.get(npc, name, guild=self.dialogue.guild_of(npc))
+        return "woman" in persona.voice.lower()
 
     # --- the sight tier -----------------------------------------------------------------------------
 

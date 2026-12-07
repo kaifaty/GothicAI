@@ -559,7 +559,12 @@ class DialogueManager(
         conv = self.conversations.get(npc)
         if conv is None:
             branch = self._current_branch()
-            conv = Conversation(npc, self.personas.get(npc, name), branch, self.memory.load(branch, npc))
+            conv = Conversation(
+                npc,
+                self.personas.get(npc, name, guild=self.guild_of(npc)),
+                branch,
+                self.memory.load(branch, npc),
+            )
             if conv.memory.intent:
                 conv.intent = Intent.from_json(conv.memory.intent)
             self.conversations[npc] = conv

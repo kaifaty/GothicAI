@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from .chronicle import Fact
@@ -44,9 +44,11 @@ class CrimeLawRuntime:
         patches: StoryPatches,
         *,
         gates_config: Mapping[str, Any] | None = None,
+        plot_npcs: Iterable[str] | None = None,
     ) -> None:
         self.link, self.crimes, self.graph, self.patches = link, crimes, graph, patches
         self.gates_config = gates_config
+        self.plot_npcs = plot_npcs
         self.chronicle = crimes.chronicle
         self.law = CrimeLaw(crimes)
         self._lock = asyncio.Lock()
@@ -150,7 +152,13 @@ class CrimeLawRuntime:
             ops += ambient_ops(self.graph, self._ambient, {})
             state = await self.link.story_state(symbols=names_in(ops))
             story = Story(self.graph, WorldState.from_game(state)).then(self.patches.static)
-            errors = validate_ops(ops, story, law_rules=self.crimes.law_rules, gates_config=self.gates_config)
+            errors = validate_ops(
+                ops,
+                story,
+                law_rules=self.crimes.law_rules,
+                gates_config=self.gates_config,
+                plot_npcs=self.plot_npcs,
+            )
             if errors:
                 raise GameError("crime law patches: " + "; ".join(errors))
             self._programs = ops

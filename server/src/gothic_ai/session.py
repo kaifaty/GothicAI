@@ -481,7 +481,12 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
         state.dialogue.extensions.append(state.crimes)
         if graph is not None and pack.law.law_communities:
             state.crime_law = CrimeLawRuntime(
-                link, state.crimes, graph, state.story, gates_config=pack.gates,
+                link,
+                state.crimes,
+                graph,
+                state.story,
+                gates_config=pack.gates,
+                plot_npcs=pack.meta.plot_npcs,
             )
         state.crime_memory = CrimeMemoryRuntime(link, state.crimes)
         state.crime_react = CrimeReact(
@@ -746,6 +751,7 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
             dialogue=state.dialogue,
             journal=journal,
             book=state.book,
+            plot_npcs=pack.meta.plot_npcs,
         )
         # the scripts' quests in their givers' conversations, and the hero's lies about them
         state.vanilla = VanillaQuests(
@@ -769,6 +775,7 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
             dialogue=state.dialogue,
             journal=journal,
             crimes=state.crimes,
+            plot_npcs=pack.meta.plot_npcs,
         )
         # the director's own characters (docs/director.md, stage 2): the branch keeps them, and whoever
         # reads npc's by id reads them as the scripts' own: their cards, persona and voice
@@ -791,6 +798,7 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
             places=place_book,
             dialogue=state.dialogue,
             journal=journal,
+            plot_npcs=pack.meta.plot_npcs,
         )
         state.director.book = state.book
         state.author = Author(
@@ -805,6 +813,7 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
             dialogue=state.dialogue,
             journal=journal,
             book=state.book,
+            plot_npcs=pack.meta.plot_npcs,
         )
         if state.casting is not None:
             state.chains = ChainAuthor(
@@ -833,6 +842,7 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
             state.director,
             dialogue=state.dialogue,
             journal=journal,
+            plot_npcs=pack.meta.plot_npcs,
         )
         # Off scenarios own model calls, except those exercising these queues themselves.
         if args.scenario not in {"live_npc", "live_director"} and (
@@ -849,10 +859,13 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
     elif graph is not None and state.crimes is not None:
         # A victim's rule-driven demand remains available without background story authoring.
         # Neither repair nor optional Amends queues run in this mode; CrimeMeet calls demand.
-        amends_director = Director(link, graph, state.story, state.chronicle, llm)
+        amends_director = Director(
+            link, graph, state.story, state.chronicle, llm, plot_npcs=pack.meta.plot_npcs,
+        )
         state.amends = Amends(
             link, graph, state.story, state.chronicle, amends_director, llm,
             dialogue=state.dialogue, journal=journal, crimes=state.crimes,
+            plot_npcs=pack.meta.plot_npcs,
         )
     # rumors of the hero's lies go round the people that know each other (story graph, stage 5)
     state.rumors = Rumors(

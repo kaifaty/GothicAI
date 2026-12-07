@@ -208,7 +208,7 @@ class GameLink:
 
     # --- receiving --------------------------------------------------------------
 
-    async def peek_hello(self, timeout: float = 5.0) -> Hello | None:
+    async def peek_hello(self, timeout: float = 2.0) -> Hello | None:
         """Read the initial ``hello`` frame before session setup; any other frame stays queued for ``run``."""
         if self.hello is not None:
             return self.hello
@@ -1200,7 +1200,7 @@ class GameServer:
             self._link_changed.notify_all()
 
         if self.on_link is not None:
-            await link.peek_hello(timeout=5.0)
+            await link.peek_hello(timeout=2.0)
         session = asyncio.create_task(self.on_link(link)) if self.on_link else None
         if session is not None:
             session.add_done_callback(_log_session_error)

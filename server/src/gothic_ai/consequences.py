@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -173,6 +174,7 @@ class LieConsequences:
         *,
         dialogue: DialogueManager | None = None,
         journal: Journal | None = None,
+        plot_npcs: Iterable[str] | None = None,
     ) -> None:
         self.link = link
         self.graph = graph
@@ -181,7 +183,7 @@ class LieConsequences:
         self.director = director
         self.dialogue = dialogue
         self.journal = journal or Journal()
-        self.rules = Rules.of(graph)
+        self.rules = Rules.of(graph, plot_npcs=plot_npcs)
         self._lock = asyncio.Lock()
         self._background: set[asyncio.Task[Any]] = set()
         chronicle.on_fact.append(self._on_fact)

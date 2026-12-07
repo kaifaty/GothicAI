@@ -289,8 +289,7 @@ class WorldPack:
             voices_config, voices = _merge_voices(
                 voices_config, _read_json(overlay / "voices.json"), voices, biographies, traits, habits
             )
-            if _merge_ou_dir(ou_lines, overlay, removed=ou_removed):
-                has_data_ou = True
+            _merge_ou_dir(ou_lines, overlay, removed=ou_removed)
 
             if (candidate := overlay / "story.json").is_file():
                 if story_graph_path is None:
