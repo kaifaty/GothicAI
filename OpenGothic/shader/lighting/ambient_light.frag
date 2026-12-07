@@ -162,13 +162,14 @@ void main() {
     } else
   if((scene.viewFlags2 & VF2_SKIN_SSS)!=0u && isGBufSkin(diff4.a)) {
     const vec3 sky = skyIrradiance(norm);
-    const vec3 diffuseLight = scene.ambient + sky*0.8*(orm.a>0.5 ? orm.r : 1.0) +
+    const float skinAo = (orm.a>0.5 ? orm.r : 1.0);
+    const vec3 diffuseLight = scene.ambient + sky*0.8*skinAo +
                               (norm.y*0.25+0.75) * NightAmbient * Fd_Lambert;
     color = linear * diffuseLight;
     const float z = texelFetch(gbufferDepth, fragCoord, 0).r;
     const vec4  pos = scene.viewProjectInv * vec4(uv*2.0 - 1.0, z, 1.0);
     const vec3  view = normalize(scene.camPos - pos.xyz/pos.w);
-    color += skinEnvSpecular(linear, sky*0.8 + scene.ambient, norm, view, orm.g, orm.a>0.5);
+    color += skinEnvSpecular(linear, sky*0.8 + scene.ambient, norm, view, orm.g, orm.a>0.5) * skinAo;
     } else
   if(orm.a>0.5) {
     // Map AO occludes only diffuse sky light. Screen-space visibility below

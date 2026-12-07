@@ -636,6 +636,13 @@ def run_compose(argv):
     c_bald = np.asarray(Image.open(p_bald_col).convert('RGB'), dtype=np.float32)
     n_full = np.asarray(Image.open(p_full_nrm).convert('RGB'), dtype=np.float32) / 255.0 * 2.0 - 1.0
     n_bald = np.asarray(Image.open(p_bald_nrm).convert('RGB'), dtype=np.float32) / 255.0 * 2.0 - 1.0
+    # Blender Cycles bakes tangent normals in OpenGL convention (+Y = up in image = +v_blender),
+    # whereas OpenGothic mappedNormal() (main_gbuffer.frag), skin_material.py, ict_wrinkles.py,
+    # and det_gy (-dH/dy_image) use Vulkan/DirectX UV convention (+Y = down in image = +v_vulkan).
+    # Flip Y here so concave forehead wrinkles, brow furrows, eye bags and nasolabial folds shade
+    # right-side up instead of lighting as inverted raised ridges under angled sun & sky!
+    n_full[..., 1] = -n_full[..., 1]
+    n_bald[..., 1] = -n_bald[..., 1]
 
     # Left half [0:2048] is M_Face (clean Tripo full face + clean Tripo bald on ears/far hairline edges!)
     # Right half [2048:4096] is M_BackHead (clean Tripo bald cranium + back neck!)
@@ -832,8 +839,9 @@ def run_compose(argv):
 
     nx_lo = ndimage.gaussian_filter(nx_raw, sigma=64.0)
     ny_lo = ndimage.gaussian_filter(ny_raw, sigma=64.0)
-    nx_hp = nx_raw - 0.25 * nx_lo
-    ny_hp = ny_raw - 0.25 * ny_lo
+    # Lightly denoise Tripo's raw mesh triangle facet edges (sigma=1.0) while preserving real folds
+    nx_hp = ndimage.gaussian_filter(nx_raw - 0.25 * nx_lo, sigma=1.0)
+    ny_hp = ndimage.gaussian_filter(ny_raw - 0.25 * ny_lo, sigma=1.0)
 
     age_gain = float(np.clip(0.86 * wrinkle_age, 0.65, 1.22))
     nrm_gain = np.full((H, W), age_gain, dtype=np.float32)
@@ -902,20 +910,22 @@ def run_compose(argv):
     ).astype(np.float32)
 
     # Combine physical micro-heightfields and take analytical gradient (-dH/dx, -dH/dy)
+    # Keep wrinkle & grain slopes natural (6-14 deg organic rounded folds, never 27 deg razor shelves that
+    # catch bright white specular lines along forehead creases under angled sun or zenith sky!).
     concept_boost = 1.0 if has_concept_proj else 0.65
     h_face_detail = (
-        h_wrinkle_c * (2.60 * concept_boost)
-        + h_grain_c * (1.75 * concept_boost)
-        + h_pore_cell * (0.145 * pore_zone)
+        h_wrinkle_c * (1.15 * concept_boost)
+        + h_grain_c * (0.75 * concept_boost)
+        + h_pore_cell * (0.115 * pore_zone)
     ) * pore_scale
-    det_gx = -ndimage.gaussian_filter(h_face_detail, 0.75, order=[0, 1])
-    det_gy = -ndimage.gaussian_filter(h_face_detail, 0.75, order=[1, 0])
+    det_gx = -ndimage.gaussian_filter(h_face_detail, 1.0, order=[0, 1])
+    det_gy = -ndimage.gaussian_filter(h_face_detail, 1.0, order=[1, 0])
     # Subtle vertical lip micro-striae strictly on lip vermilion
-    lip_h = ndimage.gaussian_filter(rng.standard_normal((H, 2048)).astype(np.float32), (9.0, 1.5)) * 0.065 * lip_seam_ell
-    det_gx = det_gx + (-ndimage.gaussian_filter(lip_h, 0.7, order=[0, 1]))
-    det_nx = np.clip(det_gx, -0.45, 0.45)
-    det_ny = np.clip(det_gy, -0.45, 0.45)
-    det_nz = np.sqrt(np.maximum(1.0 - det_nx * det_nx - det_ny * det_ny, 0.05))
+    lip_h = ndimage.gaussian_filter(rng.standard_normal((H, 2048)).astype(np.float32), (9.0, 1.5)) * 0.055 * lip_seam_ell
+    det_gx = det_gx + (-ndimage.gaussian_filter(lip_h, 0.85, order=[0, 1]))
+    det_nx = np.clip(det_gx, -0.24, 0.24)
+    det_ny = np.clip(det_gy, -0.24, 0.24)
+    det_nz = np.sqrt(np.maximum(1.0 - det_nx * det_nx - det_ny * det_ny, 0.15))
 
     # Backhead soft skin grain (low frequency, no harsh noise)
     bh_h = ndimage.gaussian_filter(rng.standard_normal((H, 2048)).astype(np.float32), 2.0) * 0.045
@@ -923,8 +933,15 @@ def run_compose(argv):
     bh_ny = np.clip(-ndimage.gaussian_filter(bh_h, 0.8, order=[1, 0]), -0.20, 0.20)
 
     # Reoriented Normal Mapping (RNM) blend: rotates micro-pores & fine Concept wrinkles onto macro Tripo relief!
-    bx = np.clip(nx_hp * nrm_gain, -0.92, 0.92)
-    by = np.clip(ny_hp * nrm_gain, -0.92, 0.92)
+    # Soft-compress extreme sculpted clay ledges (>28 deg) with smooth tanh knee so forehead/brow creases
+    # read as supple organic skin folds instead of sharp polygonal shelves while keeping 0-18 deg relief 1:1.
+    bx_raw = nx_hp * nrm_gain
+    by_raw = ny_hp * nrm_gain
+    b_mag = np.sqrt(bx_raw * bx_raw + by_raw * by_raw)
+    b_cap = 0.48
+    b_scale = np.where(b_mag > 1e-6, (b_cap * np.tanh(b_mag / b_cap)) / np.maximum(b_mag, 1e-6), 1.0)
+    bx = np.clip(bx_raw * b_scale, -0.52, 0.52)
+    by = np.clip(by_raw * b_scale, -0.52, 0.52)
     bz = np.sqrt(np.maximum(1.0 - bx * bx - by * by, 0.04))
 
     dnx_full = np.concatenate([det_nx, bh_nx], axis=1)
@@ -1001,12 +1018,12 @@ def run_compose(argv):
     # Save high-res skin_orm.png (2048x1024 -> 1024x1024 face: R=cavity AO, G=micro-broken skin roughness!)
     oh, ow = 1024, 2048
     os_f = oh / 512.0  # 2.0x relative to legacy 512x512 canonical face coords
-    rough = np.full((oh, ow), 0.59, dtype=np.float32)
+    rough = np.full((oh, ow), 0.66, dtype=np.float32)
     gy, gx = np.mgrid[:oh, :ow]
     # Exact ICT M_Face UV coordinates scaled to 1024x1024 left half:
     # forehead (256,120), eyes (178/334,148), nose_tip (256,201), actual ICT lips (256,289.2)!
-    rough -= 0.08 * np.exp(-((gx - 256.0 * os_f) / (36.0 * os_f)) ** 2 - ((gy - 201.0 * os_f) / (46.0 * os_f)) ** 2)   # nose T-zone sheen
-    rough -= 0.04 * np.exp(-((gx - 256.0 * os_f) / (88.0 * os_f)) ** 2 - ((gy - 120.0 * os_f) / (36.0 * os_f)) ** 2)   # forehead micro-satin
+    rough -= 0.07 * np.exp(-((gx - 256.0 * os_f) / (36.0 * os_f)) ** 2 - ((gy - 201.0 * os_f) / (46.0 * os_f)) ** 2)   # gentle nose T-zone sheen
+    rough -= 0.02 * np.exp(-((gx - 256.0 * os_f) / (88.0 * os_f)) ** 2 - ((gy - 120.0 * os_f) / (36.0 * os_f)) ** 2)   # calm velvety forehead (no grazing glare!)
     rough -= 0.08 * np.exp(-((gx - 256.0 * os_f) / (46.0 * os_f)) ** 2 - ((gy - 289.2 * os_f) / (16.0 * os_f)) ** 2)   # weathered satin lips
     # Moist tear-line / waterline & caruncle sheen around both eyelid openings
     rough -= 0.28 * np.exp(-((gx - 178.0 * os_f) / (26.0 * os_f)) ** 2 - ((gy - 148.0 * os_f) / (11.0 * os_f)) ** 2)
@@ -1017,7 +1034,7 @@ def run_compose(argv):
         np.exp(-(((gx - 277.4 * os_f) / (7.8 * os_f)) ** 2 + ((gy - 227.0 * os_f) / (5.8 * os_f)) ** 2) ** 1.3),
     ).astype(np.float32)
     lip_seam_ao = np.exp(-(((gx - 256.0 * os_f) / (44.0 * os_f)) ** 2 + ((gy - 289.2 * os_f) / (3.8 * os_f)) ** 2) ** 1.3).astype(np.float32)
-    # Downsample macro geometric crease cavity & fine pore/wrinkle cavity to 1024x1024 face ORM!
+    # Downsample macro geometric crease cavity, fine pore/wrinkle cavity, and micro-normal slope variance (Toksvig AA!)
     cav_orm = np.zeros((oh, ow), dtype=np.float32)
     cav_orm[:, :oh] = np.asarray(
         Image.fromarray(np.clip(np.round(crease_cav * 255.0), 0, 255).astype(np.uint8)).resize((oh, oh), Image.BILINEAR),
@@ -1028,14 +1045,25 @@ def run_compose(argv):
         Image.fromarray(np.clip(np.round(detail_cav * 255.0), 0, 255).astype(np.uint8)).resize((oh, oh), Image.BILINEAR),
         dtype=np.float32,
     ) / 255.0
-    # Micro-roughness breakup: pores & wrinkle valleys are rougher (+0.15 matte), ridges stay livelier satin -> tactile specular!
-    rough = rough + 0.15 * det_cav_orm + 0.10 * cav_orm
+    # Baking-time Toksvig normal-variance Specular AA across the FINAL combined normal map (both sculpted
+    # Tripo folds and fine Concept wrinkles/pores): steep wrinkle walls widen their specular lobe naturally!
+    nx_face_lo = ndimage.gaussian_filter(nx[:, :2048], 3.0)
+    ny_face_lo = ndimage.gaussian_filter(ny[:, :2048], 3.0)
+    hf_nx = nx[:, :2048] - nx_face_lo
+    hf_ny = ny[:, :2048] - ny_face_lo
+    norm_var = np.clip((hf_nx * hf_nx + hf_ny * hf_ny) / (0.24 * 0.24), 0.0, 1.0)
+    slope_orm = np.zeros((oh, ow), dtype=np.float32)
+    slope_orm[:, :oh] = np.asarray(
+        Image.fromarray(np.clip(np.round(norm_var * 255.0), 0, 255).astype(np.uint8)).resize((oh, oh), Image.BILINEAR),
+        dtype=np.float32,
+    ) / 255.0
+    rough = np.sqrt(np.clip(rough * rough + 0.28 * slope_orm, 0.04, 0.90)) + 0.12 * det_cav_orm + 0.08 * cav_orm
     rough = np.maximum(rough, 0.94 * nos_cav_orm)
     # Backhead & neck rim matte (0.86)
     rough[:, oh:] = 0.86
     rough[int(0.86 * oh):, :] = 0.86
-    cav_ao_str = float(np.clip(0.34 * wrinkle_age, 0.0, 0.46))
-    det_ao_str = float(np.clip(0.28 * wrinkle_age, 0.0, 0.36))
+    cav_ao_str = float(np.clip(0.22 * wrinkle_age, 0.0, 0.30))
+    det_ao_str = float(np.clip(0.18 * wrinkle_age, 0.0, 0.24))
     orm = np.zeros((oh, ow, 3), dtype=np.uint8)
     ao_val = (
         (1.0 - 0.90 * nos_cav_orm)
