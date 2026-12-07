@@ -123,11 +123,11 @@ async def test_a_lie_to_lobart_is_paid_and_found_out_the_next_morning(graph):
         dialogue.open(LOBART, "Лобарт")
         await vanilla.prepare(LOBART)
         situation = vanilla.situation(LOBART)
-        assert "Ты ждёшь от героя: «Убрать поле репы» (id MIS_LOBART_RUEBEN)" in situation
-        assert "герой принесёт тебе Репа ×20" in situation and "5 золотых, опыт +50" in situation
-        assert "у героя с собой Репа ×0 из 20" in situation  # what Lobart sees for himself
+        assert "You asked the hero to complete “Убрать поле репы” (ID MIS_LOBART_RUEBEN)" in situation
+        assert "the hero brings you Репа ×20" in situation and "5 gold, experience +50" in situation
+        assert "the hero carries Репа ×0 of 20" in situation  # what Lobart sees for himself
         assert (
-            "Можешь снять пункты (amend_quest): ITPL_BEET — Репа (у героя с собой ×0 из 20)."
+            "Requirements you can waive (amend_quest): ITPL_BEET — Репа (the hero carries 0 of 20)."
         ) in situation
         # he sees the hero has none on him: he may call it a lie to his face; nothing to go and check
         assert {t.name for t in vanilla.tools(LOBART)} == {
@@ -138,7 +138,7 @@ async def test_a_lie_to_lobart_is_paid_and_found_out_the_next_morning(graph):
         await dialogue.say_as_player(LOBART, "Репа в амбаре, двадцать штук. Плати.")
         await _until(lambda: chronicle.facts("lie") != [])
         assert "accept_quest" in [t.name for t in llm.calls[0][2]]
-        assert "Ты ждёшь от героя" in str(llm.calls[0][1])
+        assert "You asked the hero to complete" in str(llm.calls[0][1])
         effects = _effects(fake, LOBART)[0]
         assert {"do": "set", "var": QUEST, "value": 2} in effects
         assert {"do": "set", "var": TO_HILDA, "value": 1} in effects  # the next step, as the scripts do it
@@ -150,7 +150,7 @@ async def test_a_lie_to_lobart_is_paid_and_found_out_the_next_morning(graph):
         assert not any(e.get("to") == "self" for e in effects)  # nothing to take
         lie = chronicle.facts("lie")[0]
         assert (lie["kind"], lie["truth"], lie["follow"]) == ("fetch", "ITPL_BEET 0 of 20", [TO_HILDA])
-        assert "Ты засчитал герою дело «Убрать поле репы»" in vanilla.situation(LOBART)
+        assert "You accepted “Убрать поле репы”" in vanilla.situation(LOBART)
         assert vanilla.tools(LOBART) == []
 
         # the same day nothing happens; the next morning he misses the turnips
@@ -161,14 +161,14 @@ async def test_a_lie_to_lobart_is_paid_and_found_out_the_next_morning(graph):
         fake.people_near = [{"npc": HILDA, "name": "Хильда", "distance": 400, "guild": 0}]
         await _until(lambda: chronicle.facts("rumor") != [], 10)
         run.cancel()
-        assert "наутро хватился" in chronicle.facts("found_out")[0]["how"]
+        assert "discovered the next morning" in chronicle.facts("found_out")[0]["how"]
         consequences = _effects(fake, LOBART)[-1]
         assert {"do": "refuse_talk", "seconds": 300} in consequences and {
             "do": "attack",
             "reason": "AR_NONE",
         } in consequences
         assert dialogue.conversations[LOBART].intent.attitude == "hostile"
-        assert "Ты знаешь, что герой солгал тебе" in vanilla.situation(LOBART)
+        assert "You know the hero lied" in vanilla.situation(LOBART)
     finally:
         await link_cm.__aexit__(None, None, None)
 
@@ -223,7 +223,7 @@ async def test_a_lie_about_a_killing_is_found_out_when_the_victim_turns_up(graph
         dialogue.open(LOBART, "Лобарт")
         await vanilla.prepare(LOBART)
         situation = vanilla.situation(LOBART)
-        assert "будут мертвы: Бандит" in situation and "далеко, проверить сам не можешь" in situation
+        assert "these targets are dead: Бандит" in situation and "too far away to check yourself" in situation
         await dialogue.say_as_player(LOBART, "Бандит мёртв.")
         await _until(lambda: chronicle.facts("lie") != [])
         lie = chronicle.facts("lie")[0]
@@ -249,7 +249,7 @@ async def test_a_lie_about_a_killing_is_found_out_when_the_victim_turns_up(graph
         )
         await _until(lambda: chronicle.facts("found_out") != [], 5)
         run.cancel()
-        assert "увидел живым" in chronicle.facts("found_out")[0]["how"]
+        assert "saw the purported victim alive" in chronicle.facts("found_out")[0]["how"]
     finally:
         await link_cm.__aexit__(None, None, None)
 
@@ -293,7 +293,7 @@ async def test_what_the_hero_has_on_him_is_seen_and_the_rest_is_the_lie(graph):
     try:
         dialogue.open(LOBART, "Лобарт")
         await vanilla.prepare(LOBART)
-        assert "у героя с собой Репа ×5 из 20 — это он отдаст тебе сразу" in vanilla.situation(LOBART)
+        assert "the hero carries Репа ×5 of 20 and can hand it over now" in vanilla.situation(LOBART)
         await dialogue.say_as_player(LOBART, "Вот пять, остальные пятнадцать в амбаре.")
         await _until(lambda: chronicle.facts("lie") != [])
         lie = chronicle.facts("lie")[0]
@@ -321,11 +321,11 @@ async def test_someone_alive_before_its_eyes_is_not_taken_on_word(graph):
         conv = dialogue.open(LOBART, "Лобарт")
         await vanilla.prepare(LOBART)
         situation = vanilla.situation(LOBART)
-        assert "у тебя на глазах: Бандит — жив" in situation
+        assert "in plain sight: Бандит — alive" in situation
         assert (
-            "Засчитать сейчас нельзя: Бандит жив — у тебя на глазах, в 12 м. "
-            "Не говори, что отдаёшь награду или рассчитываешься, пока дело не засчитано. "
-            "Можешь уличить его во лжи (expose_lie)."
+            "Cannot accept completion yet: Бандит is alive in front of you, 12 m away. "
+            "Wait until the quest is accepted before saying you have paid. "
+            "You can confront the hero about the lie (expose_lie)."
         ) in situation
         assert {t.name for t in vanilla.tools(LOBART)} == {
             "expose_lie", "amend_quest", "drop_quest"
@@ -334,8 +334,7 @@ async def test_someone_alive_before_its_eyes_is_not_taken_on_word(graph):
             dialogue, conv, ToolCall("accept_quest", {"quest": KILL}, "c1"), None
         )
         assert result.status == "rejected" and result.output == (
-            "Отклонено: Бандит жив — у тебя на глазах, в 12 м. "
-            "Своим глазам ты веришь больше, чем его словам."
+            "Rejected: you can see Бандит alive, 12 m away. Trust your own eyes."
         )
 
         await dialogue.say_as_player(LOBART, "Бандит мёртв, я его убил.")
@@ -346,15 +345,19 @@ async def test_someone_alive_before_its_eyes_is_not_taken_on_word(graph):
         assert (c["quest"], c["npc"], c["how"]) == (
             KILL,
             LOBART,
-            "видел сам: Бандит жив — у тебя на глазах, в 12 м",
+            "you saw for yourself: you can see Бандит alive, 12 m away",
         )
         await _until(lambda: chronicle.facts("rumor") != [])
         assert chronicle.facts("rumor")[0]["to"] == HILDA
         assert dialogue.conversations[LOBART].intent.attitude == "wary"
         assert not any(m["type"] == "story_effect" for m in fake.story)  # no beating: he took nothing
         trust = vanilla.trust
-        assert "он уже лгал тебе: «Бандит у фермы» — видел сам" in (trust.situation(LOBART) or "")
-        assert "ты слышал, что он обманул других: Лобарт («Бандит у фермы»)" in (trust.situation(HILDA) or "")
+        assert ("He has lied to you before: «Бандит у фермы» — you saw for yourself") in (
+            trust.situation(LOBART) or ""
+        )
+        assert ("You heard that he deceived others: Лобарт («Бандит у фермы»)") in (
+            trust.situation(HILDA) or ""
+        )
     finally:
         await link_cm.__aexit__(None, None, None)
 
@@ -371,7 +374,7 @@ async def test_the_npc_goes_to_see_and_catches_the_lie(graph):
         await vanilla.link.attach(LOBART)
         dialogue.open(LOBART, "Лобарт")
         await vanilla.prepare(LOBART)
-        assert "Бандит — в 40 м, отсюда не видно: можешь сходить и посмотреть сам" in vanilla.situation(
+        assert "Бандит, 40 m away and out of sight: you can go and see for yourself" in vanilla.situation(
             LOBART
         )
         # (expose_lie is for the turnips: the hero has none on him)
@@ -388,9 +391,9 @@ async def test_the_npc_goes_to_see_and_catches_the_lie(graph):
             {"npc": BANDIT, "radius": 1800, "timeout_ms": 120_000},
             {"npc": "PLAYER", "radius": 300, "timeout_ms": 120_000},
         ]
-        assert "сходил проверить и увидел: Бандит жив, в 18 м" in chronicle.facts("caught")[0]["how"]
+        assert "went to check and saw Бандит alive, 18 m away" in chronicle.facts("caught")[0]["how"]
         await _until(lambda: len(llm.calls) >= 2)  # he says what he thinks of it
-        assert "Он тебе солгал" in str(llm.calls[-1][1])
+        assert "The hero lied" in str(llm.calls[-1][1])
         assert chronicle.facts("claim") == []
     finally:
         await link_cm.__aexit__(None, None, None)
@@ -425,7 +428,7 @@ async def test_a_check_replaced_by_a_new_action_does_not_resume_the_walk(graph, 
         await vanilla.link.act(LOBART, action, **args)
         note, ok = await check
 
-        assert (note, ok) == ("Ты не дошёл проверить: герой позвал тебя назад.", False)
+        assert (note, ok) == ("You stopped checking because the hero called you back.", False)
         actions = [m for m in fake.received if m["type"] == "action"]
         assert [(m["action"], m["args"].get("npc")) for m in actions] == [
             ("go_to_npc", BANDIT), (action, args.get("npc")),
@@ -459,7 +462,7 @@ async def test_a_check_in_progress_cannot_start_another_walk(graph):
 
         second = await vanilla.handle(dialogue, conv, ToolCall("check_claim", {"quest": KILL}, "c2"), None)
         assert (second.output, second.status) == (
-            "Отклонено: ты уже идёшь посмотреть сам; что увидишь, то и решит.",
+            "Rejected: you are already on your way to check. Decide based on what you find.",
             "rejected",
         )
         go = [m for m in fake.received if m["type"] == "action" and m["action"] == "go_to_npc"]
@@ -500,15 +503,15 @@ async def test_behind_a_wall_is_not_before_its_eyes(graph):
         dialogue.open(LOBART, "Лобарт")
         await vanilla.prepare(LOBART)
         situation = vanilla.situation(LOBART) or ""
-        assert "на глазах" not in situation
-        assert "Бандит — в 10 м, отсюда не видно: можешь сходить и посмотреть сам" in situation
+        assert "in plain sight" not in situation
+        assert "Бандит, 10 m away and out of sight: you can go and see for yourself" in situation
         assert "check_claim" in [t.name for t in vanilla.tools(LOBART)]
 
         await dialogue.say_as_player(LOBART, "Бандит мёртв.")
         await _until(lambda: chronicle.facts("caught") != [])
         acts = [(m["action"], m["args"].get("npc")) for m in fake.received if m["type"] == "action"]
         assert acts[:2] == [("go_to_npc", BANDIT), ("turn_to", BANDIT)]  # there, and looks that way
-        assert "сходил проверить и увидел: Бандит жив, в 18 м" in chronicle.facts("caught")[0]["how"]
+        assert "went to check and saw Бандит alive, 18 m away" in chronicle.facts("caught")[0]["how"]
     finally:
         await link_cm.__aexit__(None, None, None)
 
@@ -530,7 +533,7 @@ async def test_the_npc_goes_to_see_and_pays_for_the_truth(graph):
         assert (claim["truth"], claim["checked"]) == (True, True)
         assert {"do": "xp", "amount": 100} in _effects(fake, LOBART)[0]
         assert chronicle.facts("caught") == [] and chronicle.facts("lie") == []
-        assert "он уже говорил тебе правду: «Бандит у фермы»" in (vanilla.trust.situation(LOBART) or "")
+        assert "He has told you the truth before: «Бандит у фермы»" in (vanilla.trust.situation(LOBART) or "")
     finally:
         await link_cm.__aexit__(None, None, None)
 
@@ -560,15 +563,15 @@ async def test_a_check_in_progress_is_not_offered_or_started_again(graph):
         assert vanilla.checking[LOBART] is offer
         assert {t.name for t in vanilla.tools(LOBART)}.isdisjoint({"accept_quest", "check_claim"})
         assert vanilla.situation(LOBART) == (
-            "Ты пошёл сам посмотреть, сделал ли герой «Бандит у фермы»: что увидишь, то и решит. "
-            "Пока не вернёшься, не засчитывай дело и не говори, что отдаёшь награду."
+            "You went to check whether the hero completed “Бандит у фермы”. Decide based on what you see. "
+            "Wait until you return before accepting completion or saying you will pay."
         )
         for tool in ("check_claim", "accept_quest"):
             result = await vanilla.handle(
                 dialogue, conv, ToolCall(tool, {"quest": KILL}, "again"), None
             )
             assert result.status == "rejected" and result.output == (
-                "Отклонено: ты уже идёшь посмотреть сам; что увидишь, то и решит."
+                "Rejected: you are already on your way to check. Decide based on what you find."
             )
 
         await dialogue.say_as_player(LOBART, "Ну что там?")
@@ -649,13 +652,13 @@ async def test_a_check_in_progress_blocks_another_check_but_not_another_acceptan
         assert "(check_claim)" not in situation
         if distrust:
             assert (
-                "Засчитать сейчас нельзя: на слово ты ему не веришь, а своими глазами видел не всё."
+                "Cannot accept completion yet: you distrust the hero's word and lack firsthand proof."
             ) in situation
         result = await vanilla.handle(
             dialogue, conv, ToolCall("check_claim", {"quest": other_quest}, "again"), None
         )
         assert result.status == "rejected" and result.output == (
-            "Отклонено: ты уже идёшь посмотреть сам; что увидишь, то и решит."
+            "Rejected: you are already on your way to check. Decide based on what you find."
         )
         assert vanilla.checking[LOBART] is offer and offer.quest == KILL
         assert [
@@ -737,15 +740,15 @@ async def test_once_lied_to_it_takes_his_word_no_more(graph):
         await vanilla.prepare(LOBART)
         assert "accept_quest" not in {t.name for t in vanilla.tools(LOBART)}
         assert (
-            "Засчитать сейчас нельзя: на слово ты ему не веришь, а своими глазами видел не всё. "
-            "Не говори, что отдаёшь награду или рассчитываешься, пока дело не засчитано. "
-            "Можешь уличить его во лжи (expose_lie)."
+            "Cannot accept completion yet: you distrust the hero's word and lack firsthand proof. "
+            "Wait until the quest is accepted before saying you have paid. "
+            "You can confront the hero about the lie (expose_lie)."
         ) in vanilla.situation(LOBART)
         result = await vanilla.handle(
             dialogue, conv, ToolCall("accept_quest", {"quest": QUEST}, "c1"), None
         )
         assert result.status == "rejected"
-        assert result.output == f"Отклонено: он уже лгал тебе. {WORD_BROKEN}"
+        assert result.output == f"Rejected: he has lied to you before. {WORD_BROKEN}"
         await dialogue.say_as_player(LOBART, "Репа в амбаре, двадцать штук.")
         await _until(lambda: len(llm.calls) == 1)
         assert "accept_quest" not in {t.name for t in llm.calls[0][2]}
@@ -778,7 +781,7 @@ async def test_a_giver_remembers_its_own_kill_before_its_first_turn(graph):
         await vanilla.prepare(LOBART)
         offer = vanilla.offers[LOBART][KILL]
         assert offer.seen_true() and offer.reachable() is None
-        assert "Бандит — мёртв: ты убил его сам" in offer.evidence()
+        assert "Бандит — dead: you killed them yourself" in offer.evidence()
         assert "check_claim" not in [t.name for t in vanilla.tools(LOBART)]
         assert len(chronicle.facts("seen_dead")) == 1
     finally:
@@ -876,7 +879,7 @@ async def test_a_seen_body_is_remembered_once_and_follows_the_save_branch(graph)
         await load_branch("after-body", after)
         offer = vanilla.offers[LOBART][KILL]
         assert offer.seen_true() and offer.reachable() is None
-        assert "Бандит — мёртв: ты видел тело" in offer.evidence()
+        assert "Бандит — dead: you saw the body" in offer.evidence()
         assert len(chronicle.facts("seen_dead")) == 1
         await load_branch("before-body", before)
         offer = vanilla.offers[LOBART][KILL]
@@ -913,8 +916,8 @@ async def test_amendment_list_distinguishes_same_named_targets(two_bandits):
         dialogue.open(LOBART, "Лобарт")
         await vanilla.prepare(LOBART)
         assert (
-            f"Можешь снять пункты (amend_quest): {BANDIT} — Бандит (жив, у тебя на глазах); "
-            "BDT_2_BANDIT — Бандит (мёртв: ты видел, как он умер)."
+            f"Requirements you can waive (amend_quest): {BANDIT} — Бандит (alive, in plain sight); "
+            "BDT_2_BANDIT — Бандит (dead: you saw them die)."
         ) in vanilla.situation(LOBART)
     finally:
         await link_cm.__aexit__(None, None, None)
@@ -941,7 +944,7 @@ async def test_completion_reminder_requires_every_target_witnessed(two_bandits, 
         assert vanilla.trust.broken(LOBART)
         assert vanilla.offers[LOBART][KILL].seen_true() is not unseen
         reminder = (
-            "Засчитать можно сейчас: отдаёшь награду — вызови accept_quest, без него она не перейдёт."
+            "You can accept completion now. Call accept_quest to pay the reward."
         )
         assert (reminder in vanilla.situation(LOBART)) is not unseen
     finally:
@@ -970,7 +973,7 @@ async def test_even_a_distrustful_giver_accepts_deaths_it_witnessed_earlier(two_
         await vanilla.prepare(LOBART)
         offer = vanilla.offers[LOBART][KILL]
         assert offer.seen_true() and offer.reachable() is None
-        assert "ты убил его сам" in offer.evidence() and "ты видел, как он умер" in offer.evidence()
+        assert "you killed them yourself" in offer.evidence() and "you saw them die" in offer.evidence()
         assert {t.name for t in vanilla.tools(LOBART)} == {"accept_quest", "amend_quest", "drop_quest"}
         await dialogue.say_as_player(LOBART, "С ними покончено.")
         await _until(lambda: chronicle.facts("claim") != [])
@@ -1021,8 +1024,7 @@ async def test_checking_another_body_keeps_the_death_already_witnessed(two_bandi
 def test_broken_trust_reason_lists_every_cause_in_order():
     record = Record(lied=["lie"], broke=["debt"], crimes=["theft", "attack"])
     assert record.broken_reason() == (
-        "он уже лгал тебе; он не сдержал слово; "
-        "его дела подорвали твоё доверие (theft; attack)"
+        "he has lied to you before; he broke his word; his deeds undermined your trust (theft; attack)"
     )
     assert Record().broken_reason() == ""
 
@@ -1046,16 +1048,13 @@ async def test_accept_quest_names_the_actual_trust_reason(graph, lied):
         await vanilla.prepare(LOBART)
         result = await vanilla.handle(dialogue, conv, ToolCall("accept_quest", {"quest": KILL}, "c1"), None)
         assert result is not None and result.status == "rejected"
-        reason = (
-            "его дела подорвали твоё доверие "
-            "(ты поручился за него, а он совершил преступление: «theft»)"
-        )
+        reason = "his deeds undermined your trust (you vouched for him and he committed a crime: theft)"
         if lied:
-            reason = f"он уже лгал тебе; {reason}"
+            reason = f"he has lied to you before; {reason}"
         else:
-            assert "лгал" not in result.output
+            assert "lied" not in result.output
         assert result.output == (
-            f"Отклонено: {reason}. {WORD_BROKEN} Можешь сходить и посмотреть сам (check_claim)."
+            f"Rejected: {reason}. {WORD_BROKEN} You can go and check for yourself (check_claim)."
         )
         assert chronicle.facts("claim") == []
     finally:
@@ -1212,11 +1211,11 @@ async def test_a_distrustful_giver_promises_no_reward_until_every_death_is_seen(
         assert [f["dead"] for f in chronicle.facts("seen_dead")] == [BRAGO]
         situation = vanilla.situation(CAVALORN)
         assert (
-            "Засчитать сейчас нельзя: на слово ты ему не веришь, а своими глазами видел не всё. "
-            "Не говори, что отдаёшь награду или рассчитываешься, пока дело не засчитано. "
-            "Можешь сходить и посмотреть сам (check_claim)."
+            "Cannot accept completion yet: you distrust the hero's word and lack firsthand proof. "
+            "Wait until the quest is accepted before saying you have paid. "
+            "You can go and check (check_claim)."
         ) in situation
-        assert "Засчитывая" not in situation and VATRAS not in situation
+        assert "Your original line on completion" not in situation and VATRAS not in situation
         assert "accept_quest" not in {t.name for t in vanilla.tools(CAVALORN)}
         assert "check_claim" in {t.name for t in vanilla.tools(CAVALORN)}
         assert chronicle.facts("claim") == [] and _effects(fake, CAVALORN) == []
@@ -1229,8 +1228,8 @@ async def test_a_distrustful_giver_promises_no_reward_until_every_death_is_seen(
         await vanilla.prepare(CAVALORN)
         assert vanilla.offers[CAVALORN][KILLBRAGO].seen_true()
         situation = vanilla.situation(CAVALORN)
-        assert "Засчитать сейчас нельзя" not in situation
-        assert f"Засчитывая, в игре ты говоришь (скажи это по смыслу, своими словами): {said}" in situation
+        assert "Cannot accept completion yet" not in situation
+        assert f"Your original line on completion (paraphrase it in the game's language): {said}" in situation
         assert "accept_quest" in {t.name for t in vanilla.tools(CAVALORN)}
         await dialogue.say_as_player(CAVALORN, "С бандитами покончено.")
         await _until(lambda: chronicle.facts("claim") != [])
@@ -1260,7 +1259,7 @@ async def test_checking_and_accepting_a_quest_carries_its_ending_lines_to_the_mo
         assert said == f"«{VATRAS}»"
         await dialogue.say_as_player(CAVALORN, "С бандитами покончено.")
         await _until(lambda: CAVALORN not in vanilla.checking and chronicle.facts("claim") != [])
-        cue = f" В игре при этом ты говоришь (скажи это по смыслу, своими словами): {said}"
+        cue = f" Your original line (paraphrase it in the game's language): {said}"
         await _until(lambda: any(cue in str(call[1]) for call in llm.calls))
         assert cue in str(llm.calls[-1][1])
         assert chronicle.facts("claim")[0]["checked"] is True
@@ -1339,18 +1338,17 @@ async def test_a_target_reviving_before_the_givers_eyes_overrides_its_memory(gra
         await vanilla.prepare(LOBART)
         offer = vanilla.offers[LOBART][KILL]
         assert not offer.seen_true() and offer.reachable() is None
-        assert "Бандит жив — у тебя на глазах" in offer.seen_false()
-        assert "мёртв: ты видел тело" not in offer.evidence()
+        assert "you can see Бандит alive" in offer.seen_false()
+        assert "dead: you saw the body" not in offer.evidence()
         assert "accept_quest" not in {t.name for t in vanilla.tools(LOBART)}
-        assert "Засчитать сейчас нельзя: Бандит жив — у тебя на глазах, в 10 м" in vanilla.situation(
-            LOBART
-        )
+        assert (
+            "Cannot accept completion yet: Бандит is alive in front of you, 10 m away"
+        ) in vanilla.situation(LOBART)
         result = await vanilla.handle(
             dialogue, conv, ToolCall("accept_quest", {"quest": KILL}, "a1"), None
         )
         assert result.status == "rejected" and result.output == (
-            "Отклонено: Бандит жив — у тебя на глазах, в 10 м. "
-            "Своим глазам ты веришь больше, чем его словам."
+            "Rejected: you can see Бандит alive, 10 m away. Trust your own eyes."
         )
         await dialogue.say_as_player(LOBART, "Бандит мёртв.")
         await _until(lambda: len(llm.calls) == 1)
@@ -1371,7 +1369,7 @@ async def test_another_quests_ending_is_not_offered_as_a_letter_assignment(caval
         assert KILLBRAGO in vanilla.offers[CAVALORN]
         assert LETTER not in vanilla.starts[CAVALORN]
         assert not any(start.dialog == KILLED for start in vanilla.starts[CAVALORN].values())
-        assert "поручение «Письмо Ватрасу»" not in vanilla.situation(CAVALORN)
+        assert "give the hero “Письмо Ватрасу”" not in vanilla.situation(CAVALORN)
     finally:
         await link_cm.__aexit__(None, None, None)
 
@@ -1388,11 +1386,11 @@ async def test_a_quest_of_the_scripts_given_in_a_conversation(cavalorn):
         await vanilla.prepare(CAVALORN)
         situation = vanilla.situation(CAVALORN) or ""
         # what he told of the bandits in the conversation counts: BANDITEN, a dialog of his own
-        assert f"Ты можешь сам дать герою поручение «Бандиты Кавалорна» (id {KILLBRAGO})" in situation
-        assert "«Могу я помочь тебе с бандитами?»" in situation and "«Почему бы и нет. Пошли.»" in situation
+        assert f"You can give the hero “Бандиты Кавалорна” (ID {KILLBRAGO})" in situation
+        assert "“Могу я помочь тебе с бандитами?”" in situation and "«Почему бы и нет. Пошли.»" in situation
         assert "give_quest" in [t.name for t in vanilla.tools(CAVALORN)]
         # he may also say he killed them unasked: Brago lives, far from Cavalorn's eyes
-        assert "Герой может сказать, что сам сделал «Бандиты Кавалорна»" in situation
+        assert "The hero may claim to have completed “Бандиты Кавалорна”" in situation
 
         await dialogue.say_as_player(CAVALORN, "Давай я помогу тебе с бандитами.")
         await _until(lambda: chronicle.facts("quest_given") != [])
@@ -1428,7 +1426,9 @@ async def test_an_ending_that_wants_its_quest_not_begun(cavalorn):
         offer = vanilla.offers[CAVALORN][KILLBRAGO]
         assert offer.ending == KILLED and offer.claim.dead == [BRAGO] and offer.claim.own == [BANDITEN]
         situation = vanilla.situation(CAVALORN) or ""
-        assert "будут мертвы: Браго" in situation and "Засчитывая, в игре ты говоришь" in situation
+        assert (
+            "these targets are dead: Браго" in situation and ("Your original line on completion") in situation
+        )
         assert f"«{VATRAS}»" in situation
 
         await dialogue.say_as_player(CAVALORN, "Браго мёртв, я сам с ними разобрался.")
@@ -1689,8 +1689,8 @@ async def test_greg_knows_the_whole_reward_before_giving_the_quest(greg):
         dialogue.open(GREG, "Грег")
         await vanilla.prepare(GREG)
         before = vanilla.situation(GREG) or ""
-        assert f"Ты можешь сам дать герою поручение «{GREG_TITLE}»" in before
-        for reward in ("50 золотых", "опыт +100", "Карта земель Хориниса", "Ром ×2"):
+        assert f"You can give the hero “{GREG_TITLE}”" in before
+        for reward in ("50 gold", "experience +100", "Карта земель Хориниса", "Ром ×2"):
             assert reward in before
         assert "give_quest" in [t.name for t in vanilla.tools(GREG)]
 
@@ -1700,9 +1700,9 @@ async def test_greg_knows_the_whole_reward_before_giving_the_quest(greg):
         fake.vars[GREG_QUEST] = 1  # FakeGame keeps unchecked script effects as messages only.
         await vanilla.prepare(GREG)
         running = vanilla.situation(GREG) or ""
-        assert f"Ты ждёшь от героя: «{GREG_TITLE}»" in running
+        assert f"You asked the hero to complete “{GREG_TITLE}”" in running
         assert vanilla.starts[GREG] == {}
-        for reward in ("50 золотых", "опыт +100", "Карта земель Хориниса", "Ром ×2"):
+        for reward in ("50 gold", "experience +100", "Карта земель Хориниса", "Ром ×2"):
             assert reward in running
     finally:
         await link_cm.__aexit__(None, None, None)
@@ -1865,8 +1865,8 @@ async def test_amending_is_immediate_accumulates_and_survives_loading(two_bandit
         assert entries[-1]["kind"] == "quest_amended"
         assert _effects(fake, LOBART) == []  # No spoken line is needed to change the agreement.
         situation = vanilla.situation(LOBART)
-        assert "Снято тобой: Первый бандит — «Пощадил его»" in situation
-        assert "Засчитать можно, когда будут мертвы: Второй бандит." in situation
+        assert "You waived: Первый бандит — “Пощадил его”" in situation
+        assert "Accept completion when these targets are dead: Второй бандит." in situation
         offer = vanilla.offers[LOBART][KILL]
         assert offer.alive_in_view() is None and offer.seen_false() is None
         assert "Первый бандит" not in (offer.evidence() or "")
@@ -1886,7 +1886,9 @@ async def test_amending_is_immediate_accumulates_and_survives_loading(two_bandit
         offer = vanilla.offers[LOBART][KILL]
         assert offer.claim.dead == [] and offer.targets == []
         assert offer.seen_true() and offer.reachable() is None
-        assert "Ты снял все условия: можешь засчитать (accept_quest)" in vanilla.situation(LOBART)
+        assert ("You waived all requirements and can accept completion (accept_quest)") in vanilla.situation(
+            LOBART
+        )
         assert "amend_quest" not in {t.name for t in vanilla.tools(LOBART)}
     finally:
         await link_cm.__aexit__(None, None, None)
@@ -1916,7 +1918,7 @@ async def test_an_amendment_cannot_remove_variables_helpers_or_unknown_terms(gra
             ToolCall("amend_quest", {"quest": KILL, "drop": [term], "why": "Передумал"}, "a1"),
             None,
         )
-        assert result.status == "rejected" and "Отклонено:" in result.output
+        assert result.status == "rejected" and "Rejected:" in result.output
         assert term in result.output and chronicle.facts("quest_terms") == []
         assert vanilla.offers[LOBART][KILL].claim.dead == [BANDIT]
     finally:
@@ -1942,7 +1944,7 @@ async def test_the_main_plot_cannot_be_amended_or_dropped(graph, tool):
         if tool == "amend_quest":
             args["drop"] = [BANDIT]
         result = await vanilla.handle(dialogue, conv, ToolCall(tool, args, "a1"), None)
-        assert result.status == "rejected" and "главного сюжета" in result.output
+        assert result.status == "rejected" and "main story quests" in result.output
         assert chronicle.facts("quest_terms") == [] and chronicle.facts("quest_outcome") == []
         assert _effects(fake, LOBART) == []
     finally:
@@ -2124,9 +2126,9 @@ async def test_dropping_a_death_does_not_waive_a_helpers_story_state_or_broken_t
         assert result.status == "accepted"
         offer = vanilla.offers[LOBART][KILL]
         assert offer.claim.dead == [] and not offer.seen_true()
-        assert "Ты снял все условия" not in vanilla.situation(LOBART)
+        assert "You waived all requirements" not in vanilla.situation(LOBART)
         result = await vanilla.handle(dialogue, conv, ToolCall("accept_quest", {"quest": KILL}, "a1"), None)
-        assert result.status == "rejected" and "он уже лгал тебе" in result.output
+        assert result.status == "rejected" and "he has lied to you before" in result.output
         assert chronicle.facts("claim") == [] and chronicle.facts("quest_outcome") == []
     finally:
         await link_cm.__aexit__(None, None, None)
@@ -2184,7 +2186,7 @@ async def test_accepting_without_pay_keeps_experience_continuation_and_takes_ite
     try:
         conv = dialogue.open(GREG, "Грег")
         await vanilla.prepare(GREG)
-        assert "опыт" in vanilla.situation(GREG) and "в любом случае" in vanilla.situation(GREG)
+        assert "experience" in vanilla.situation(GREG) and "still" in vanilla.situation(GREG)
         result = await vanilla.handle(
             dialogue, conv, ToolCall("accept_quest", {"quest": GREG_QUEST, "pay": "invalid"}, "x1"), None,
         )
@@ -2204,7 +2206,7 @@ async def test_accepting_without_pay_keeps_experience_continuation_and_takes_ite
             "fact": "quest_outcome", "quest": GREG_QUEST, "npc": GREG, "how": "done",
             "drop": [], "why": [], "pay": "none",
         }]
-        assert "опыт" in str(conv.history) and "в любом случае" in str(conv.history)
+        assert "experience" in str(conv.history) and "still" in str(conv.history)
         for reload in (False, True):
             if reload:
                 vanilla._load()
@@ -2306,9 +2308,11 @@ async def test_an_old_check_uses_terms_amended_during_its_walk(two_bandits, monk
                     None,
                 )
                 assert result.status == "accepted"
-                assert "accept_quest" not in result.output and "Можешь засчитать" not in result.output
+                assert (
+                    "accept_quest" not in result.output and ("You can accept completion") not in result.output
+                )
                 if drop_all:
-                    assert "Ты уже идёшь посмотреть сам; что увидишь, то и решит." in result.output
+                    assert "You are on your way to check. Decide based on what you find." in result.output
                 else:
                     assert old.needs in result.output
                 assert old.claim.dead == ([] if drop_all else ["BDT_2_BANDIT"])
@@ -2316,7 +2320,7 @@ async def test_an_old_check_uses_terms_amended_during_its_walk(two_bandits, monk
 
         monkeypatch.setattr(vanilla, "_go", walk)
         note, ok = await vanilla._check(old, target, conv)
-        assert ok and "Ты засчитал герою" in note
+        assert ok and "You accepted" in note
         assert old.claim.dead == ([] if drop_all else ["BDT_2_BANDIT"])
         assert chronicle.facts("caught") == [] and chronicle.facts("lie") == []
         assert chronicle.facts("claim")[0]["checked"] is True
@@ -2325,7 +2329,7 @@ async def test_an_old_check_uses_terms_amended_during_its_walk(two_bandits, monk
             "drop": dropped, "why": ["Пощадил"], "pay": "full",
         }]
         assert {"do": "set", "var": KILL, "value": 2} in _effects(fake, LOBART)[0]
-        assert cues and "Он тебе солгал" not in cues[0]
+        assert cues and "The hero lied" not in cues[0]
         assert LOBART not in vanilla.checking
     finally:
         await link_cm.__aexit__(None, None, None)
@@ -2371,7 +2375,7 @@ async def test_an_old_check_does_not_play_an_ending_after_the_quest_was_dropped(
 
         monkeypatch.setattr(vanilla, "_go", walk)
         note, ok = await vanilla._check(old, target, conv)
-        assert ok and "уже закрыто" in note
+        assert ok and "already closed" in note
         assert chronicle.facts("claim") == [] and chronicle.facts("caught") == []
         assert chronicle.facts("lie") == [] and cues == []
         assert len(chronicle.facts("quest_outcome")) == 1

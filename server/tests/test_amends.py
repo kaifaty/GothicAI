@@ -135,11 +135,11 @@ async def test_andre_hears_of_the_lie_and_asks_for_amends(graph):
         await fake.send(type="dialog_chosen", npc=ANDRE, node=pay["id"], made=True)
         await _until(lambda: chronicle.facts("amends") != [])
         await _until(lambda: _ops(fake)[-1] == {"op": "enable", "node": JOIN})
-        assert "он загладил вину за ложь: «Убрать поле репы» — заплатил 50 золотых" in Trust(
+        assert "He made amends for lying: «Убрать поле репы» — paid 50 gold" in Trust(
             chronicle
         ).situation(ANDRE)
         # Lobart was not paid: his word is still broken for him
-        assert "он уже лгал тебе" in Trust(chronicle).situation(LOBART)
+        assert "He has lied to you before" in Trust(chronicle).situation(LOBART)
         # all of it is in the branch: a load brings back where it stands
         amends._load()
         assert amends.storylets[s.id].stage == "done"
@@ -187,7 +187,7 @@ async def test_amends_to_the_one_lied_to(graph):
         await _until(lambda: chronicle.facts("amends") != [])
         # Lobart was paid: the lie no longer breaks the hero's word with him
         line = Trust(chronicle).situation(LOBART) or ""
-        assert "он уже лгал тебе" not in line and "он загладил вину за ложь" in line
+        assert "He has lied to you before" not in line and "He made amends for lying" in line
     finally:
         await link_cm.__aexit__(None, None, None)
 
@@ -269,7 +269,7 @@ async def test_amends_made_in_a_deal(graph):
         assert {"op": "remove_node", "node": s.talk} in _ops(fake)  # his talk leaves the menu
         fact = chronicle.facts("amends")[0]
         assert (fact["id"], fact["gold"], fact["lie"]) == (s.id, 40, LIE)
-        assert "заплатил 40 золотых" in (Trust(chronicle).situation(ANDRE) or "")
+        assert "paid 40 gold" in (Trust(chronicle).situation(ANDRE) or "")
         amends._load()
         assert amends.storylets[s.id].stage == "done"
     finally:

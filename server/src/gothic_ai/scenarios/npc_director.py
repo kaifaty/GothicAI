@@ -228,7 +228,7 @@ async def npc_director(
         finally:
             if held:
                 dialogue.return_body(conv, "scenario-npc-director-chest")
-        if not check("loss_discovered", opened.status == "done" and "пропало" in note, note):
+        if not check("loss_discovered", opened.status == "done" and "Missing:" in note, note):
             return _logged(results)
 
         await link.debug("player_goto", waypoint=ROAD)

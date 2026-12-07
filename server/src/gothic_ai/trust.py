@@ -36,7 +36,7 @@ def is_meeting(key: str) -> bool:
     return str(key).startswith("meet-")
 
 
-WORD_BROKEN = "На слово ты ему больше не веришь: засчитаешь только то, что увидишь сам."
+WORD_BROKEN = "You no longer take the hero at his word. Credit only what you have seen yourself."
 
 
 @dataclass
@@ -58,11 +58,11 @@ class Record:
         """Why this npc no longer takes the hero's word."""
         reasons = []
         if self.lied:
-            reasons.append("он уже лгал тебе")
+            reasons.append("he has lied to you before")
         if self.broke:
-            reasons.append("он не сдержал слово")
+            reasons.append("he broke his word")
         if self.crimes:
-            reasons.append(f"его дела подорвали твоё доверие ({'; '.join(self.crimes)})")
+            reasons.append(f"his deeds undermined your trust ({'; '.join(self.crimes)})")
         return "; ".join(reasons)
 
 
@@ -101,35 +101,35 @@ class Trust:
                     r.lied.append(f"«{title}»{f' — {how}' if how else ''}")
                 case "amends" if not f.get("crime") and npc in (f.get("npc"), f.get("to")):
                     gold = int(f.get("gold", 0))
-                    r.amended.append(f"«{title}»{f' — заплатил {gold} золотых' if gold else ''}")
+                    r.amended.append(f"«{title}»{f' — paid {gold} gold' if gold else ''}")
                 case "deal" if f.get("npc") == npc and f.get("forgive"):
                     gold = int(f.get("gold", 0))
                     for key in f["forgive"]:
                         if str(key).startswith("crime:"):
                             continue
                         what = titles.get(_lie(key)[0]) or _lie(key)[0]
-                        r.amended.append(f"«{what}»{f' — заплатил {gold} золотых' if gold else ''}")
+                        r.amended.append(f"«{what}»{f' — paid {gold} gold' if gold else ''}")
                 case "broken" if f.get("npc") == npc and f.get("promise") == "meet":
-                    r.broke.append(f"обещал прийти на встречу ({f.get('what', '')}), а не пришёл")
+                    r.broke.append(f"promised to attend a meeting ({f.get('what', '')}) but did not come")
                 case "broken" if f.get("npc") == npc:
-                    r.broke.append(f"обещал вернуть {f.get('what', '')}, а не вернул")
+                    r.broke.append(f"promised to return {f.get('what', '')} but did not")
                 case "gate_vouch_broken" if f.get("npc") == npc:
                     kind = f.get("crime_kind") or next(
                         (deed["kind"] for deed in facts
                          if deed.get("fact") == "crime" and deed.get("id") == f.get("crime")),
                         "",
                     )
-                    r.crimes.append(f"ты поручился за него, а он совершил преступление: «{kind}»")
+                    r.crimes.append(f"you vouched for him and he committed a crime: {kind}")
                 case "rumor" if f.get("to") == npc and f.get("kind") == "broken":
                     about = f.get("about_name") or f.get("about", "")
                     teller = f.get("from_name") if int(f.get("hops", 1)) > 1 else None
-                    told = f", со слов: {teller}" if teller else ""
-                    what = "не пришёл на встречу" if is_meeting(f.get("quest", "")) else "не вернул долг"
+                    told = f", as reported by {teller}" if teller else ""
+                    what = "missed a meeting" if is_meeting(f.get("quest", "")) else "did not repay a debt"
                     r.heard.append(f"{about} ({what}: {f.get('title', '')}{told})")
                 case "rumor" if f.get("to") == npc and f.get("kind") in {"caught", "found_out"}:
                     about = f.get("about_name") or f.get("name") or f.get("from", "")
                     teller = f.get("from_name") if int(f.get("hops", 1)) > 1 else None
-                    r.heard.append(f"{about} («{title}»{f', со слов: {teller}' if teller else ''})")
+                    r.heard.append(f"{about} («{title}»{f', as reported by {teller}' if teller else ''})")
                 case "claim" if f.get("npc") == npc and f.get("truth"):
                     r.kept.append(f"«{title}»")
         r.heard = list(dict.fromkeys(r.heard))
@@ -150,18 +150,18 @@ class Trust:
         r = self.of(npc)
         lines = []
         if r.lied:
-            lines.append(f"- он уже лгал тебе: {'; '.join(r.lied)}. {WORD_BROKEN}")
+            lines.append(f"- He has lied to you before: {'; '.join(r.lied)}. {WORD_BROKEN}")
         if r.broke:
-            lines.append(f"- он не сдержал слово: {'; '.join(r.broke)}.{'' if r.lied else ' ' + WORD_BROKEN}")
+            lines.append(f"- He broke his word: {'; '.join(r.broke)}.{('' if r.lied else ' ' + WORD_BROKEN)}")
         if r.crimes:
-            lines.append(f"- его дела подорвали твоё доверие: {'; '.join(r.crimes)}. {WORD_BROKEN}")
+            lines.append(f"- His deeds undermined your trust: {'; '.join(r.crimes)}. {WORD_BROKEN}")
         if r.heard:
-            lines.append(f"- ты слышал, что он обманул других: {', '.join(r.heard)}")
+            lines.append(f"- You heard that he deceived others: {', '.join(r.heard)}")
         if r.kept:
-            lines.append(f"- он уже говорил тебе правду: {', '.join(r.kept)}")
+            lines.append(f"- He has told you the truth before: {', '.join(r.kept)}")
         if r.amended:
-            lines.append(f"- он загладил вину за ложь: {'; '.join(r.amended)}")
-        return "Что ты знаешь о честности героя:\n" + "\n".join(lines) if lines else None
+            lines.append(f"- He made amends for lying: {'; '.join(r.amended)}")
+        return "What you know about the hero's honesty:\n" + "\n".join(lines) if lines else None
 
     all_tools: tuple[Tool, ...] = ()
 

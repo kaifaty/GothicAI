@@ -551,7 +551,7 @@ async def test_live_vcheck_records_execution_instead_of_promised_check(
     trace = TraceWriter(tmp_path / "traces")
     suite = LiveSuite("live_lies", trace)
     npc = scenario.LOBART
-    caught = {"npc": npc, "quest": scenario.BUGS, "how": "сходил проверить: хищники живы"}
+    caught = {"npc": npc, "quest": scenario.BUGS, "how": "went to check and saw the field raiders alive"}
     facts = {}
 
     async def debug(command, **kwargs):

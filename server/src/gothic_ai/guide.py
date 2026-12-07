@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from .chronicle import Chronicle
+from .deal_text import term
 from .game import GameError, GameLink
 from .journal import Journal
 from .llm import Tool, ToolCall
@@ -67,9 +68,18 @@ class Way:
     pos: tuple[float, float, float]
     door: bool = False  # up to its way in only
 
-    def title(self) -> str:
+    def title(self, lang: str = "ru") -> str:
         """For the deal's window and the npc: «мельница фермы Лобарта», «дом Лобарта, до входа»."""
-        return f"{self.place.ru}, до входа" if self.door else self.place.ru
+        name = self.place.ru if lang == "ru" else (self.place.en or self.place.ru)
+        return term("door", lang, name) if self.door else name
+
+    def location(self, lang: str) -> str:
+        if lang == "ru":
+            return self.where_ru()
+        name = self.place.en or self.place.ru
+        if self.door:
+            return term("at_door", lang, name)
+        return (self.place.where_en or name) if lang == "en" else name
 
     def where_ru(self) -> str:
         return f"у входа: {self.place.ru}" if self.door else self.place.where_ru
@@ -150,12 +160,17 @@ class Guide:
                 "Use where to find the place and the route."
             )
         if npc == "BDT_1014_BANDIT_L" and lead.way.place.id == "CASTLEMINE_HUT":
-            return "Ты ведёшь героя к Декстеру за награду; " + (
-                "он отстал: ты ждёшь его." if lead.state == "waiting" else "он идёт за тобой."
+            return "You are guiding the hero to Dexter for a reward. " + (
+                ("The hero fell behind and you are waiting.")
+                if lead.state == "waiting"
+                else "The hero is following you."
             )
         if lead.state == "waiting":
-            return f"Ты ведёшь героя — {lead.way.title()}, но он отстал: ты ждёшь его."
-        return f"Ты ведёшь героя — {lead.way.title()}; он идёт за тобой."
+            return (
+                f"You are guiding the hero to {lead.way.title('en')}, but the hero fell behind. You are "
+                "waiting."
+            )
+        return f"You are guiding the hero to {lead.way.title("en")}. The hero is following you."
 
     def tools(self, npc: str) -> list[Tool]:
         return []
@@ -172,12 +187,12 @@ class Guide:
     ) -> tuple[Way | None, str]:
         """Where the npc would lead the hero for a deal's `lead` (`what`: a place's id or name), or wait for
         him for its `meet` (meetings.py: there it may be already, and it needs a waypoint to stand at); or why
-        not (Russian, for the model)."""
+        not (for the model)."""
         npc, what = npc.upper(), what.strip()
         if self.book is None:
-            return None, "ты не знаешь здешних мест"
+            return None, "you do not know the local places"
         if npc in self.leads and not meet:
-            return None, "ты уже ведёшь героя"
+            return None, "you are already guiding the hero"
         why, entries = await self._free(npc)
         if why is not None:
             return None, why
@@ -186,27 +201,27 @@ class Guide:
         if place is None and what and self.whereabouts is not None:
             place = self.whereabouts.named(what, here)
         if place is None or place.center is None or not place.points:
-            return None, f"ты не знаешь такого места: «{what}». Найди его через where и назови по id"
+            return None, f"unknown place “{what}”. Look it up with where and use its ID"
         own = {p.id for e in entries if (p := self.book.of(e.waypoint)) is not None}
         # Dexter's outdoor hut cluster has no entrance in the book; Brago knows this way himself.
         dexter = npc == "BDT_1014_BANDIT_L" and place.id == "CASTLEMINE_HUT" and not meet
         if place.kind == "house" and place.id not in own and not dexter:
             door = self.book.way_in(place, here)
             if door is None:
-                return None, f"{place.ru} — чужой дом, а где в него вход, ты не знаешь"
+                return None, f"{place.en} is someone else's home and you do not know the entrance"
             way = Way(place, (door.outside,), door.pos, door=True)
         else:
             way = Way(place, place.waynet, place.center)
         if meet and not way.points:
-            return None, f"{place.ru}: там негде встать и ждать. Выбери место у дороги или у дома"
+            return None, f"there is nowhere to wait at {place.en}. Choose somewhere by a road or a house"
         if here is not None:
             far = math.dist(here, way.pos)
             if far > LEAD_CM:
-                go = "пойдёшь" if meet else "поведёшь"
-                return None, f"{place.ru} — слишком далеко отсюда ({round(far / 100)} м), туда ты не {go}"
+                go = "go" if meet else "guide the hero"
+                return None, f"{place.en} is too far away ({round(far / 100)} m). You cannot {go} there"
             at = self.book.of(snap.npc.nearest_waypoint) if snap is not None else None
             if not meet and (far <= ARRIVE_CM or (not way.door and at is not None and at.id == place.id)):
-                return None, f"вы и так здесь: {place.where_ru}"
+                return None, f"you are already here: {place.where_en}"
         return way, ""
 
     async def free(self, npc: str) -> str | None:
@@ -216,13 +231,13 @@ class Guide:
     async def _free(self, npc: str) -> tuple[str | None, list[RoutineEntry]]:
         """Why the npc may not leave its spot to lead the hero (None: it may), and its routine."""
         if self.companion(npc):
-            return "ты и так идёшь с героем: пойди первым (go_to), он пойдёт за тобой", []
+            return "you already accompany the hero. Go first with go_to and the hero will follow", []
         entry = self.talk.people.get(npc)
-        if (why := self.guard.body(npc, entry.state if entry is not None else "")) is not None:
-            return f"тебе нельзя уходить отсюда ({why})", []
+        if (why := self.guard.body(npc, entry.state if entry is not None else "", lang="en")) is not None:
+            return f"you must stay here ({why})", []
         entries = await self._routine(npc)
         if any(e.state.upper().startswith(ESCORT_STATES) for e in entries):
-            return "тебе нельзя уходить: по распорядку ты уже ведёшь или сопровождаешь героя", entries
+            return "your routine already requires you to guide or escort the hero", entries
         return None, entries
 
     async def _routine(self, npc: str) -> list[RoutineEntry]:
@@ -248,8 +263,8 @@ class Guide:
         self.journal.add("lead", npc=npc, name=name, place=way.place.id, door=way.door, deal=deal)
         turn = self.dialogue.event_turn(
             npc,
-            f"[Герой согласился, сделка состоялась: ты ведёшь его — {way.title()}. Скажи коротко, чтобы шёл "
-            "за тобой.]",
+            f"[The hero accepted the deal. You are guiding the hero to {way.title('en')}. Briefly ask the "
+            "hero to follow.]",
             tools=(),
             kind="lead",
         )
@@ -270,7 +285,7 @@ class Guide:
             if conv.voice is not None:
                 await conv.voice.join()
             if not await self.talk.hold(npc, LEAD):
-                await self._over(lead, "taken", "Ты не смог пойти: тебя не отпускают")
+                await self._over(lead, "taken", "You could not go because you must stay here")
                 return
             self.talk.stop_listening(npc)  # it walks ahead: what it answers him is said on the move
             how = await self._walk(lead)
@@ -375,7 +390,7 @@ class Guide:
             lead.calls += 1
             self.dialogue.event_turn(
                 lead.npc,
-                f"[Герой отстал: он в {round(hero[0] / 100)} м позади. Позови его — пусть идёт за тобой.]",
+                f"[The hero fell {round(hero[0] / 100)} m behind. Call out and ask the hero to follow.]",
                 tools=(),
                 kind="lead",
             )
@@ -403,23 +418,35 @@ class Guide:
             case "arrived":
                 if self.talk.partner is not None and self.talk.partner.npc == npc:
                     await self.talk.listen(npc)  # it stands by him while the conversation lasts
-                self.dialogue.note(npc, f"Ты привёл героя, куда он просил: {way.where_ru()}")
+                self.dialogue.note(
+                    npc, (f"You brought the hero to the requested destination: {way.location('en')}")
+                )
                 turn = self.dialogue.event_turn(
-                    npc, f"[Вы пришли: {way.where_ru()}. Скажи герою, что пришли.]", kind="lead"
+                    npc, f"[You have arrived: {way.location("en")}. Tell the hero.]", kind="lead"
                 )
                 await self._said(npc, turn)
             case "lost":
                 self.dialogue.note(
-                    npc, f"Ты вёл героя ({way.title()}), но он отстал и не пришёл; ты вернулся к своим делам"
+                    npc,
+                    (
+                        f"You were guiding the hero ({way.title('en')}), but the hero fell behind and "
+                        "never came. You returned to your routine"
+                    ),
                 )
             case "failed":
-                self.dialogue.note(npc, f"Ты не смог дойти с героем ({way.title()}): дорогу не пройти")
+                self.dialogue.note(
+                    npc, (f"You could not reach {way.title('en')} with the hero because the route is blocked")
+                )
                 turn = self.dialogue.event_turn(
-                    npc, "[Ты не смог довести героя: дорогу туда не пройти. Скажи ему.]", kind="lead"
+                    npc,
+                    ("[The route is blocked and you could not guide the hero there. Explain what happened.]"),
+                    kind="lead",
                 )
                 await self._said(npc, turn)
             case "taken":
-                self.dialogue.note(npc, why or f"Тебя отвлекли, и ты не довёл героя ({way.title()})")
+                self.dialogue.note(
+                    npc, why or (f"You were interrupted while guiding the hero ({way.title('en')})")
+                )
 
     async def _said(self, npc: str, turn: asyncio.Task[None] | None) -> None:
         """Its words are said before its body goes back to its business."""

@@ -542,7 +542,7 @@ async def test_the_book_makes_a_quest_and_follows_it(graph):  # noqa: F811
         # given, the stages through their triggers, done
         await fake.send(type="dialog_chosen", npc=HILDA, node="DIR_Q1_GIVE", made=True)
         await _until(lambda: book.progress("DIR_Q1").state == "given")
-        assert "Ты дал герою поручение «Украденное вино» (id DIR_Q1): найти вора и вернуть вино." in (
+        assert "You gave the hero “Украденное вино” (ID DIR_Q1): найти вора и вернуть вино." in (
             book.situation(HILDA) or ""
         )
         await fake.send(type="trigger_fired", id="DIR_Q1_S1G1", count=1, npc="PC_HERO", other="PC_HERO")
@@ -551,7 +551,7 @@ async def test_the_book_makes_a_quest_and_follows_it(graph):  # noqa: F811
         await fake.send(type="dialog_chosen", npc=HILDA, node="DIR_Q1_DONE", made=True)
         await _until(lambda: book.progress("DIR_Q1").state == "done")
         assert (
-            "Поручение «Украденное вино» герой выполнил, ты заплатил: 20 золотых, опыт +40."
+            "The hero completed “Украденное вино” and you paid: 20 gold, experience +40."
             == book.situation(HILDA)
         )
         facts = [f["fact"] for f in chronicle.facts() if f["fact"].startswith("story_quest")]
@@ -734,7 +734,7 @@ async def test_the_save_has_the_truth_the_book_catches_up(graph):  # noqa: F811
         fake.vars["DIR_Q1"] = 3
         await book.settle()
         assert book.progress("DIR_Q1").state == "failed"
-        assert book.situation(HILDA) == "Поручение «Украденное вино» герой не выполнил в срок."
+        assert book.situation(HILDA) == "The hero did not complete “Украденное вино” in time."
     finally:
         await link_cm.__aexit__(None, None, None)
 
@@ -893,7 +893,7 @@ async def test_handover_replaces_the_same_node_and_keeps_the_required_effects(gr
         ]
         assert book.dead_ends(await book.world()) == []
         await book.settle(LOBART)
-        assert "принял поручение умершего (Хильда)" in book.situation(LOBART)
+        assert "took over the late Хильда's quest" in book.situation(LOBART)
         # The original stage triggers still bring the quest to its original turn-in id.
         fake.vars["DIR_Q1_STAGE"] = 3
         await book.settle(LOBART)
@@ -901,7 +901,7 @@ async def test_handover_replaces_the_same_node_and_keeps_the_required_effects(gr
         await fake.send(type="dialog_chosen", npc=LOBART, node=done.node, made=True)
         await _until(lambda: book.progress(q.id).state == "done")
         assert (
-            book.situation(LOBART) == "Поручение «Украденное вино» герой выполнил, ты заплатил: 20 золотых."
+            book.situation(LOBART) == "The hero completed “Украденное вино” and you paid: 20 gold."
         )
     finally:
         await link_cm.__aexit__(None, None, None)
@@ -1133,8 +1133,8 @@ async def test_amending_advances_the_current_stage_and_survives_the_saved_branch
         await fake.send(type="trigger_fired", id="DIR_Q1_S1", count=1, npc="PC_HERO", other="PC_HERO")
         await _until(lambda: book.progress(q.id).stage == 2)
         situation = book.situation(HILDA)
-        assert "Снято тобой: дойти до поля — «Не нужно никуда идти»" in situation
-        assert "Можешь снять цели (amend_quest): DIR_Q1_S2G1 — добыть Вино ×2" in situation
+        assert "Requirement waived: reach поля — “Не нужно никуда идти”" in situation
+        assert "You can waive these requirements (amend_quest): DIR_Q1_S2G1 — obtain Вино ×2" in situation
         assert "DIR_Q1_S1G1 —" not in situation and "DIR_Q1_S3G1 —" not in situation
         after = store.head("A")
         await _until(lambda: fake.heads[-1:] == [("A", after)])
@@ -1152,8 +1152,8 @@ async def test_amending_advances_the_current_stage_and_survives_the_saved_branch
         await fake.send(type="session", branch="C", parent="A", parent_seq=before, reason="load")
         await _until(lambda: patches.branch == "C" and chronicle.branch == "C")
         assert not chronicle.facts("quest_terms") and not chronicle.facts("quest_outcome")
-        assert "Снято тобой:" not in book.situation(HILDA)
-        assert "DIR_Q1_S1G1 — дойти до поля" in book.situation(HILDA)
+        assert "Requirement waived:" not in book.situation(HILDA)
+        assert "DIR_Q1_S1G1 — reach поля" in book.situation(HILDA)
     finally:
         await book.close()
         await link_cm.__aexit__(None, None, None)
@@ -1181,14 +1181,14 @@ async def test_completed_goals_of_the_current_stage_cannot_be_amended(graph, com
         assert book.progress(q.id).stage == 1
         situation = book.situation(HILDA)
         assert "DIR_Q1_S1G1 —" not in situation
-        assert "DIR_Q1_S1G2 — подождать 1 дн." in situation
+        assert "DIR_Q1_S1G2 — wait 1 day" in situation
         conv = SimpleNamespace(npc=HILDA, persona=SimpleNamespace(name="Хильда"))
         result = await book.handle(
             None, conv,
             ToolCall("amend_quest", {"quest": q.id, "drop": ["DIR_Q1_S1G1"], "why": "Передумала"}, "a1"),
             None,
         )
-        assert result.status == "rejected" and "эта цель уже выполнена" in result.output
+        assert result.status == "rejected" and "this objective is already complete" in result.output
         assert not chronicle.facts("quest_terms") and not fake.story
         result = await book.handle(
             None, conv,
@@ -1203,11 +1203,14 @@ async def test_completed_goals_of_the_current_stage_cannot_be_amended(graph, com
         await link_cm.__aexit__(None, None, None)
 
 
-@pytest.mark.parametrize("goal, reason", [
-    ("DIR_Q1_S1G1", "этот пункт не снимается"),
-    ("DIR_Q1_S3G1", "этот пункт не снимается"),
-    ("DIR_Q1_S4G1", "такого пункта нет в уговоре"),
-])
+@pytest.mark.parametrize(
+    "goal, reason",
+    [
+        ("DIR_Q1_S1G1", "this requirement cannot be waived"),
+        ("DIR_Q1_S3G1", "this requirement cannot be waived"),
+        ("DIR_Q1_S4G1", "this requirement is not part of the agreement"),
+    ],
+)
 async def test_vanilla_turn_in_and_unknown_goals_cannot_be_removed(graph, goal, reason):  # noqa: F811
     fake = FakeGame(branch="A")
     link_cm, book, _, chronicle = await _book(fake, MemoryStore(":memory:"), graph)
@@ -1276,13 +1279,13 @@ async def test_the_giver_or_repair_successor_can_amend_and_drop_a_given_quest(gr
         result = await book.handle(dialogue, conv, call, None)
         assert result.status == "accepted" and len(pending) == 1
         result = await book.handle(dialogue, conv, call, None)
-        assert result.status == "rejected" and "поручение уже отменяется" in result.output
+        assert result.status == "rejected" and "quest is already being cancelled" in result.output
         result = await book.handle(
             dialogue, conv,
             ToolCall("amend_quest", {"quest": q.id, "drop": ["DIR_Q1_S1G1"], "why": "Не ходи"}, "a2"),
             None,
         )
-        assert result.status == "rejected" and "поручение уже отменяется" in result.output
+        assert result.status == "rejected" and "quest is already being cancelled" in result.output
         assert len(pending) == 1
         assert not chronicle.facts("quest_outcome")
         effects = book.link.story_effect

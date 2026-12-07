@@ -184,7 +184,7 @@ async def test_the_author_makes_a_quest_after_a_rejected_proposal(graph):
         )
         await fake.send(type="dialog_chosen", npc=HILDA, node="DIR_Q1_DONE", made=True)
         await _until(lambda: book.progress("DIR_Q1").state == "done")
-        assert "ты заплатил: 20 золотых, опыт +50" in (book.situation(HILDA) or "")
+        assert "you paid: 20 gold, experience +50" in (book.situation(HILDA) or "")
 
         # a load of the branch brings it back as it stands: the description from the log, the rest from facts
         book.quests.clear()

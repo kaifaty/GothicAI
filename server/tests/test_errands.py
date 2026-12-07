@@ -122,7 +122,7 @@ class _Guide:
     book = BOOK
 
     async def free(self, npc: str) -> str | None:
-        return "тебе нельзя уходить отсюда (сюжетный: только слова)" if npc.startswith("NONE_") else None
+        return "you must stay here (plot character: dialogue only)" if npc.startswith("NONE_") else None
 
 
 def _desk(facts: list[dict[str, Any]] | None = None, graph: Any = None):
@@ -151,22 +151,22 @@ async def test_what_an_errand_may_be():
     assert (goal.to, goal.start, goal.title) == (ANDRE, 3 * DAY + 7 * 60, "репа в амбаре")
     assert (
         errands.situation(LOBART)
-        == "Ты собрался в день 4, 07:00: рассказать о герое (репа в амбаре) — кому: Андре."
+        == "You plan to tell Андре the news about the hero (репа в амбаре), on day 4 at 07:00."
     )
     busy = (await errands.plan(LOBART, "Лобарт", {**DAWN, "who": "Пек"}, snap))[1]
-    assert busy.startswith("у тебя уже есть поручение")
+    assert busy.startswith("you already have an errand")
     other, *_ = _desk()
     assert (await other.plan(LOBART, "Лобарт", {**DAWN, "who": "Ворон"}, snap))[
         1
-    ] == "ты не знаешь, кто такой «Ворон»"
+    ] == "unknown person: Ворон"
     assert (await other.plan(LOBART, "Лобарт", {**DAWN, "day": 3, "hour": 6}, snap))[1].startswith(
-        "это время уже"
+        "the time has passed"
     )
     assert (await other.plan(HILDA, "Хильда", DAWN, snap))[1] == (
-        "Андре уже знает все новости, которые ты можешь рассказать"
+        "Андре already knows all the news you can share"
     )
     plot = (await other.plan("NONE_100_XARDAS", "Ксардас", DAWN, snap))[1]
-    assert plot == "тебе нельзя уходить отсюда (сюжетный: только слова)"
+    assert plot == "you must stay here (plot character: dialogue only)"
 
 
 async def test_in_front_of_the_hero_it_walks_there_and_tells_him():
@@ -194,7 +194,7 @@ async def test_in_front_of_the_hero_it_walks_there_and_tells_him():
     assert rumors.told == [(LOBART, ANDRE)]
     done = chronicle.facts("goal_done")[0]
     assert (done["goal"], done["to"], done["how"]) == (goal.id, ANDRE, "near") and "instead_of" not in done
-    assert notes[-1] == "Ты рассказал о герое (репа в амбаре) — кому: Андре"
+    assert notes[-1] == "You told Андре the news about the hero (репа в амбаре)"
 
 
 async def test_the_fork_another_militiaman_hears_it_instead():
@@ -222,8 +222,8 @@ async def test_nobody_there_it_waits_and_gives_up():
     await _until(lambda: goal.state == "there")
     errands.tick(goal.start + 30)  # 30 minutes later, still nobody
     await _until(lambda: goal.state == "failed")
-    assert chronicle.facts("goal_failed")[0]["why"] == "не застал на месте: Андре"
-    assert notes[-1].startswith("Поручение не вышло: рассказать о герое (репа в амбаре) — кому: Андре")
+    assert chronicle.facts("goal_failed")[0]["why"] == "did not find Андре there"
+    assert notes[-1].startswith("The errand failed: tell Андре the news about the hero (репа в амбаре)")
 
 
 async def test_far_from_the_hero_nothing_walks_the_fact_comes_when_it_would_be_there():
@@ -403,12 +403,12 @@ async def test_hilda_takes_lobart_the_gold_and_never_a_mission_item():
             HILDA, "Хильда", {**give, "item": "ITWR_CANTHARS_KOMPROBRIEF_MIS", "count": 1}, snap
         )
     )[1]
-    assert letter == "Письмо — вещь для задания: такие не отдают"
+    assert letter == "Письмо is a quest item and cannot be given away"
     beet = (await errands.plan(HILDA, "Хильда", {**give, "item": "ITPL_BEET", "count": 5}, snap))[1]
-    assert beet == "Репа по сюжету должна быть у Лобарт: её не отдают"
+    assert beet == "Лобарт needs Репа for the story and cannot give it away"
     assert (await errands.plan(HILDA, "Хильда", {**give, "count": 40}, snap))[
         1
-    ] == "у тебя только 30 шт.: Золото"
+    ] == "you have only 30 of Золото"
     goal, why = await errands.plan(HILDA, "Хильда", give, snap)
     assert goal is not None and why == ""
     talk.people[HILDA] = RosterEntry(id=HILDA, name="Хильда", distance=400)

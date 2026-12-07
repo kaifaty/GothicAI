@@ -37,13 +37,16 @@ from .brain.planner import TAKES_BODY, NpcPlanner, NpcRecord
 from .budget import Budget
 from .chronicle import Chronicle, Fact
 from .concerns import RANK, Concern
+from .deal_text import term
 from .game import GameError, GameLink
+from .gamedata import session_language
 from .guide import Guide, Way
 from .initiative import TOOLS
 from .journal import Journal
 from .llm import Tool, ToolCall
 from .npc_cheat import breach, keeps
 from .protocol import GameMessage, Loading, Session, Snapshot
+from .talk_text import notice
 from .turn import ToolOutcome
 
 if TYPE_CHECKING:
@@ -87,12 +90,12 @@ class MeetTerm:
     start: int  # game minutes from day 0, 00:00
     end: int
 
-    def when(self) -> str:
+    def when(self, lang: str = "ru") -> str:
         """«день 3, 06:00–08:00»: days as the npc sees them in its situation (from 1)."""
-        return f"день {self.start // DAY + 1}, {clock(self.start)}–{clock(self.end)}"
+        return f"{term('day', lang, self.start // DAY + 1)}, {clock(self.start)}–{clock(self.end)}"
 
-    def text(self) -> str:
-        return f"{self.way.where_ru()}, {self.when()}"
+    def text(self, lang: str = "ru") -> str:
+        return f"{self.way.location(lang)}, {self.when(lang)}"
 
 
 @dataclass
@@ -158,7 +161,7 @@ class Meetings:
         if choice not in TAKES_BODY and any(
             m.npc == rec.id and m.state in ("going", "there") for m in self.meetings.values()
         ):
-            return "на встрече с героем"
+            return "at a meeting with the hero"
         return self._next_allow(rec, choice) if self._next_allow is not None else None
 
     def _on_message(self, msg: GameMessage) -> None:
@@ -215,28 +218,28 @@ class Meetings:
             return None, ""
         now = _now(snap) if snap is not None else self.now
         if now is None:
-            return None, "не знаешь, который час"
+            return None, "you do not know the time"
         try:
             day, hour, minute = int(raw.get("day", 0)), int(raw.get("hour", -1)), int(raw.get("minute", 0))
             hours = int(raw.get("hours", 2))
         except (TypeError, ValueError):
-            return None, "встреча — числами: день, час, минута, сколько часов ждёшь"
+            return None, "supply numeric day, hour, minute and waiting hours"
         if day < 1 or not 0 <= hour <= 23 or not 0 <= minute <= 59:
-            return None, "день — номер дня игры, как в «Время: день N»; час 0–23, минута 0–59"
+            return None, "use the game day from 'Time: day N', hour 0–23 and minute 0–59"
         if not 1 <= hours <= MAX_HOURS:
-            return None, f"ждать можно от 1 до {MAX_HOURS} часов"
+            return None, f"you can wait for 1 to {MAX_HOURS} hours"
         start = (day - 1) * DAY + hour * 60 + minute
         if start < now + MIN_AHEAD:
             return (
                 None,
-                f"это время уже прошло или вот-вот наступит: сейчас день {now // DAY + 1}, {clock(now)}",
+                f"that time has passed or is too close. It is day {now // DAY + 1} at {clock(now)}",
             )
         if start > now + MAX_DAYS * DAY:
-            return None, f"так далеко вперёд не загадывай: не дальше {MAX_DAYS} дней"
+            return None, f"choose a time within {MAX_DAYS} days"
         end = start + hours * 60
         busy = [m for m in self.meetings.values() if m.npc == npc.upper() and m.state in OPEN]
         if any(m.term.start < end and start < m.term.end for m in busy):
-            return None, f"в это время у тебя уже встреча: {busy[0].term.text()}"
+            return None, f"you already have a meeting then: {busy[0].term.text('en')}"
         way, why = await self.guide.way(npc, where, snap, meet=True)
         if way is None:
             return None, why
@@ -256,7 +259,7 @@ class Meetings:
         self.chronicle.record(m.fact())
         self.journal.add("meet", npc=npc, name=name, meet=m.id, what=term.text())
         log.info("meeting %s with %s: %s, sets off %d min ahead", m.id, npc, term.text(), lead)
-        self._diary(m, f"{name} будет ждать меня {term.text()}.", "LOG_RUNNING")
+        self._diary(m, notice("meet_wait", npc=name, place=term.text(session_language())), "LOG_RUNNING")
         return m
 
     # --- TurnExtension --------------------------------------------------------------------------
@@ -274,19 +277,18 @@ class Meetings:
                 continue
             match m.state:
                 case "agreed":
-                    lines.append(f"Ты договорился с героем о встрече: {m.term.text()}.")
+                    lines.append(f"You arranged a meeting with the hero: {m.term.text("en")}.")
                 case "going":
-                    lines.append(f"Ты идёшь на встречу с героем: {m.term.text()}.")
+                    lines.append(f"You are on your way to meet the hero: {m.term.text("en")}.")
                 case "there":
                     lines.append(
-                        f"Ты ждёшь героя на встрече: {m.term.way.where_ru()}, до {clock(m.term.end)}."
+                        f"You are waiting for the hero {m.term.way.location('en')} until {clock(m.term.end)}."
                     )
                 case "no_show":
-                    lines.append(f"Ты не пришёл на обещанную встречу с героем: {m.term.text()}.")
+                    lines.append(f"You missed your meeting with the hero: {m.term.text("en")}.")
                 case "missed" if not m.raised:
                     lines.append(
-                        f"Герой не пришёл на встречу, о которой вы договорились: {m.term.text()}. Он не "
-                        "сдержал слово."
+                        f"The hero missed your meeting: {m.term.text("en")}. The hero broke his word."
                     )
                     if self.talk.partner is not None and self.talk.partner.npc == npc:
                         self._raised(m)  # it has it in front of it while talking to him: told
@@ -309,7 +311,7 @@ class Meetings:
             key = f"meet_missed:{m.id}"
             if m.npc != npc or m.state != "missed" or m.raised or key in spoken:
                 continue
-            ru = f"герой не пришёл на встречу, о которой вы договорились: {m.term.text()}"
+            ru = f"the hero missed your meeting: {m.term.text('en')}"
             out.append(Concern(key, npc, RANK["debt_broken"], "make the hero answer for not coming to the "
                                "meeting he promised", ru))  # fmt: skip
         return out
@@ -389,7 +391,7 @@ class Meetings:
             **self._when(),
         )
         log.info("meeting %s: %s chose not to come", m.id, m.npc)
-        self._diary(m, f"{m.name} не пришёл на обещанную встречу.", "LOG_FAILED")
+        self._diary(m, notice("meet_absent", npc=m.name), "LOG_FAILED")
 
     async def _walk(self, m: Meeting, world: int) -> None:
         """There, and it waits till the end."""
@@ -413,7 +415,7 @@ class Meetings:
             log.info("meeting %s: %s is there, %s", m.id, m.npc, m.term.text())
             self.journal.add("meet_there", npc=m.npc, name=m.name, meet=m.id)
             self.dialogue.remember(
-                m.npc, m.name, f"Ты пришёл на встречу с героем и ждёшь его: {m.term.text()}"
+                m.npc, m.name, f"You arrived and are waiting for the hero: {m.term.text('en')}"
             )
             if self.now is not None and self._came(m, self.now):
                 self._kept(m)
@@ -439,12 +441,12 @@ class Meetings:
         )
         self.journal.add("meet_kept", npc=m.npc, name=m.name, meet=m.id)
         log.info("meeting %s kept: the hero came to %s", m.id, m.npc)
-        self._diary(m, "Я пришёл на встречу.", "LOG_SUCCESS")
+        self._diary(m, notice("meet_kept"), "LOG_SUCCESS")
         self._spawn(self._greet(m, self._world))
 
     async def _greet(self, m: Meeting, world: int) -> None:
         """It speaks first: he came as they agreed (the way initiative.py opens a conversation)."""
-        npc, note = m.npc, f"Герой пришёл на встречу, как вы договорились: {m.term.text()}"
+        npc, note = m.npc, f"The hero came to your meeting as agreed: {m.term.text('en')}"
         if self.talk.partner is not None or (self.budget is not None and not self.budget.allow(npc)):
             self.dialogue.remember(npc, m.name, note)
             return
@@ -457,7 +459,7 @@ class Meetings:
             return
         self.dialogue.event_turn(
             npc,
-            f"[{note}. Заговори с ним первым.]",
+            f"[{note}. Speak first.]",
             relevant=lambda: self.talk.partner is not None and self.talk.partner.npc == npc,
             tools=TOOLS,
             kind="meet",
@@ -467,7 +469,7 @@ class Meetings:
         """The end of the meeting's time: he did not come (it waited), or it did not get there."""
         if m.state == "there":
             m.state = "missed"
-            what = m.term.text()
+            what = m.term.text("en")
             fact = {"fact": "broken", "promise": "meet", "meet": m.id, "npc": m.npc, "name": m.name}
             self.chronicle.record({**fact, "what": what, **self._when()})
             self.journal.add("meet_missed", npc=m.npc, name=m.name, meet=m.id)
@@ -475,9 +477,9 @@ class Meetings:
             self.dialogue.remember(
                 m.npc,
                 m.name,
-                f"Герой не пришёл на встречу, о которой вы договорились: {what}. Он не сдержал слово",
+                f"The hero missed your meeting: {what}. He broke his word.",
             )
-            self._diary(m, "Я не пришёл на встречу.", "LOG_FAILED")
+            self._diary(m, notice("meet_missed"), "LOG_FAILED")
             return
         m.state = "failed"
         self.chronicle.record(
@@ -485,8 +487,8 @@ class Meetings:
         )
         self.journal.add("meet_failed", npc=m.npc, name=m.name, meet=m.id)
         log.info("meeting %s failed: %s did not get there", m.id, m.npc)
-        self.dialogue.remember(m.npc, m.name, f"Ты так и не дошёл до места встречи с героем: {m.term.text()}")
-        self._diary(m, f"{m.name} так и не пришёл.", "LOG_OBSOLETE")
+        self.dialogue.remember(m.npc, m.name, f"You did not reach the meeting place: {m.term.text('en')}")
+        self._diary(m, notice("meet_no_show", npc=m.name), "LOG_OBSOLETE")
 
     def _raised(self, m: Meeting) -> None:
         m.raised = True
@@ -499,7 +501,7 @@ class Meetings:
 
     def _diary(self, m: Meeting, text: str, status: str) -> None:
         """Its topic in the game's diary: «Встреча: Малет, день 3»."""
-        topic = f"Встреча: {m.name}, день {m.term.start // DAY + 1}"
+        topic = notice("meet_topic", npc=m.name, day=str(m.term.start // DAY + 1))
         effect = {"do": "journal", "topic": topic, "text": text, "status": status}
         self._spawn(self._effect(m.npc, effect))
 

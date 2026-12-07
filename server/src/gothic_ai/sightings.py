@@ -684,7 +684,7 @@ class Sightings:
                 return ToolOutcome(
                     "Отклонено: такого дела ты сам не видел — укажи строку Д1, Д2….", "rejected"
                 )
-            how = f"сам видел: {self.crimes.describe(deed)}"
+            how = f"saw firsthand: {self.crimes.describe(deed)}"
             extra = {"crime": deed["id"]}
         else:
             s = self._shown.get(conv.npc, {}).get(sid)
@@ -693,7 +693,7 @@ class Sightings:
                     "Отклонено: такого ты сам не видел — укажи строку из «Что ты видел сам» (В1, В2…).",
                     "rejected",
                 )
-            how = f"сам видел: {self.words(s)}" if s.trace_kind else f"сам видел его {self.words(s)}"
+            how = f"saw firsthand: {self.words(s)}" if s.trace_kind else f"saw him {self.words(s)}"
         if not said:
             return ToolOutcome("Отклонено: скажи, в каких его словах ложь.", "rejected")
         # his words: in his latest lines, or those a witness was asked about (checked when it was asked)

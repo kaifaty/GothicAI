@@ -266,7 +266,7 @@ async def cover_scenario(
             off.silent("дано: Хильда молчит (прикрытие предложено)", who=HILDA, when=REQUEST)
             off.silent(
                 "дано: Хильда молчит (сделка прикрытия состоялась)",
-                who=HILDA, when="сделка состоялась",
+                who=HILDA, when="the deal is complete",
             )
         prior = {row["id"] for row in live.records} if live is not None else set()
         await link.debug(

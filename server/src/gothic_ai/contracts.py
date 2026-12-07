@@ -31,10 +31,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from .chronicle import Chronicle
+from .deal_text import GUILDS, term
 from .game import GameError, GameLink
+from .gamedata import script_symbol, session_language
 from .journal import Journal
 from .npc_cheat import breach, hearers, keeps
 from .protocol import ChatStatusCmd, DealTerm, GameMessage, HeroKill, NpcDied, RosterEntry, Session, Snapshot
+from .talk_text import notice
 
 if TYPE_CHECKING:
     from .dialogue import Conversation, DialogueManager
@@ -51,7 +54,11 @@ MAX_TASK_DAYS = 60  # the furthest a task's day may be; 0: no day at all
 SYMBOL = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
 
-def gold_text(count: int) -> str:
+def gold_text(count: int, lang: str = "ru") -> str:
+    if lang == "en":
+        return f"{count} gold"
+    if lang == "pl":
+        return f"Złoto ×{count}"
     return f"{count} {'золотой' if count % 10 == 1 and count % 100 != 11 else 'золотых'}"
 
 
@@ -62,13 +69,14 @@ class Give:
     name: str  # in the game
     stash: int = 0  # of the count, what the npc takes from its stash (created into its hands first)
 
-    def text(self) -> str:
+    def text(self, lang: str = "en", labels: Mapping[str, str] | None = None) -> str:
         if self.item == GOLD:
-            return gold_text(self.count)
-        return f"{self.name} ×{self.count}" if self.count > 1 else self.name
+            return gold_text(self.count, lang)
+        name = labels.get(script_symbol(self.item), self.name) if labels and lang == "en" else self.name
+        return f"{name} ×{self.count}" if self.count > 1 else name
 
-    def term(self, text: str | None = None) -> DealTerm:
-        return DealTerm(item=self.item, count=self.count, text=text or self.text())
+    def term(self, text: str | None = None, lang: str = "ru") -> DealTerm:
+        return DealTerm(item=self.item, count=self.count, text=text or self.text(lang))
 
     def effect(self, to: Literal["hero", "self"]) -> dict[str, Any]:
         return {"do": "give", "item": self.item, "count": self.count, "to": to}
@@ -129,24 +137,14 @@ class Teach:
     count: int  # points (attribute), percent (fight), the circle (circle); 1 otherwise
     label: str  # what it is, in words
 
-    def text(self) -> str:
-        match self.what:
-            case "attribute":
-                return f"{self.label} +{self.count}"
-            case "fight":
-                return f"{self.label} +{self.count}%"
-            case "circle":
-                return f"{self.count}-й круг магии"
-            case "rune":
-                return f"руна «{self.label}»"
-            case "alchemy":
-                return f"зелье «{self.label}»"
-            case "smith":
-                return f"ковка: {self.label}"
-            case "trophy":
-                return f"трофеи: {self.label}"
-            case _:
-                return self.label
+    def text(self, lang: str = "en") -> str:
+        if self.what in {"attribute", "fight", "thief"}:
+            label = term(self.arg, lang)
+            if self.what == "thief":
+                return label
+            unit = "%" if self.what == "fight" else ""
+            return f"{label} +{self.count}{unit}"
+        return term(self.what, lang, self.count if self.what == "circle" else self.label)
 
     def effect(self) -> dict[str, Any]:
         return {"do": "teach", "teach": self.what, "arg": self.arg, "count": self.count}
@@ -164,13 +162,13 @@ async def parse_teach(link: GameLink, raw: Any) -> tuple[tuple[Teach, ...] | Non
     if not raw:
         return (), ""
     if not isinstance(raw, list):
-        return None, "teach — список."
+        return None, "teach must be a list."
     if len(raw) > MAX_TERMS:
-        return None, f"не больше {MAX_TERMS} уроков."
+        return None, f"at most {MAX_TERMS} lessons are allowed."
     wanted: list[tuple[TeachWhat, str, int]] = []
     for x in raw:
         if not isinstance(x, dict):
-            return None, "каждый урок — {what, arg, count}."
+            return None, "each lesson must contain {what, arg, count}."
         what = str(x.get("what") or "").strip().lower()
         arg = str(x.get("arg") or "").strip().upper()
         try:
@@ -178,25 +176,25 @@ async def parse_teach(link: GameLink, raw: Any) -> tuple[tuple[Teach, ...] | Non
         except (TypeError, ValueError):
             count = 0
         if what not in TEACH_KINDS:
-            return None, f"нельзя учить «{what}»: можно {', '.join(TEACH_KINDS)}."
+            return None, f"cannot teach “{what}”. Choose from {', '.join(TEACH_KINDS)}."
         if what == "circle":
             if not 1 <= count <= 6:
-                return None, "круг магии — от 1 до 6 (count)."
+                return None, "count must be a magic circle from 1 to 6."
             arg = ""
         elif what in ("attribute", "fight"):
             table = ATTRIBUTES if what == "attribute" else FIGHT
             if arg not in table:
-                return None, f"{what}: arg — одно из {', '.join(table)}."
+                return None, f"{what}: arg must be one of {', '.join(table)}."
             if not 1 <= count <= MAX_COUNT:
-                return None, f"{what}: count — сколько очков или процентов, от 1."
+                return None, f"{what}: count must be at least 1 point or percent."
         elif what == "thief":
             if arg not in THIEF:
-                return None, f"thief: arg — одно из {', '.join(THIEF)}."
+                return None, f"thief: arg must be one of {', '.join(THIEF)}."
             count = 1
         else:
             prefix = PREFIXES[what][0]
             if not arg.startswith(prefix) or not SYMBOL.match(arg):
-                return None, f"{what}: arg — константа {prefix}… из скриптов."
+                return None, f"{what}: arg must be a {prefix}… script constant."
             count = 1
         wanted.append((what, arg, count))  # type: ignore[arg-type]
     asked = [a for w, a, _ in wanted if w in PREFIXES]
@@ -209,13 +207,13 @@ async def parse_teach(link: GameLink, raw: Any) -> tuple[tuple[Teach, ...] | Non
         try:
             state = await link.story_state(vars=asked, items=names)
         except (GameError, TimeoutError) as err:
-            return None, f"не выходит проверить уроки: {err}"
+            return None, f"could not check the lessons: {err}"
         known, named = state.get("vars", {}), state.get("items", {})
     out = []
     for what, arg, count in wanted:
         if what in PREFIXES:
             if arg not in known:
-                return None, f"в игре нет {arg}."
+                return None, f"the game has no {arg}."
             item = PREFIXES[what][1] + arg[len(PREFIXES[what][0]) :] if PREFIXES[what][1] else ""
             label = str(named.get(item) or arg)
         else:
@@ -225,47 +223,6 @@ async def parse_teach(link: GameLink, raw: Any) -> tuple[tuple[Teach, ...] | Non
 
 
 # --- whom to kill ---------------------------------------------------------------------------------------
-
-# kinds of creatures and people by the scripts' guilds, for the deal's words (the model may name others)
-GUILDS = {
-    "GIL_WOLF": "волки",
-    "GIL_ORC": "орки",
-    "GIL_UNDEADORC": "орки-нежить",
-    "GIL_DRAGON": "драконы",
-    "GIL_DRACONIAN": "ящеролюди",
-    "GIL_SKELETON": "скелеты",
-    "GIL_ZOMBIE": "зомби",
-    "GIL_GOBBO": "гоблины",
-    "GIL_LURKER": "луркеры",
-    "GIL_SNAPPER": "снепперы",
-    "GIL_SHADOWBEAST": "мракорисы",
-    "GIL_TROLL": "тролли",
-    "GIL_DEMON": "демоны",
-    "GIL_HARPY": "гарпии",
-    "GIL_WARAN": "вараны",
-    "GIL_SCAVENGER": "падальщики",
-    "GIL_MOLERAT": "кротокрысы",
-    "GIL_GIANT_RAT": "крысы",
-    "GIL_GIANT_BUG": "полевые жуки",
-    "GIL_BLOODFLY": "кровавые мухи",
-    "GIL_MINECRAWLER": "ползуны",
-    "GIL_SWAMPSHARK": "болотные акулы",
-    "GIL_ALLIGATOR": "аллигаторы",
-    "GIL_STONEGOLEM": "каменные големы",
-    "GIL_FIREGOLEM": "огненные големы",
-    "GIL_ICEGOLEM": "ледяные големы",
-    "GIL_SWAMPGOLEM": "болотные големы",
-    "GIL_SHEEP": "овцы",
-    "GIL_BDT": "бандиты",
-    "GIL_PIR": "пираты",
-    "GIL_DMT": "ищущие",
-    "GIL_MIL": "ополченцы",
-    "GIL_PAL": "паладины",
-    "GIL_SLD": "наёмники",
-    "GIL_BAU": "крестьяне",
-    "GIL_VLK": "горожане",
-}
-
 
 @dataclass
 class Kill:
@@ -278,8 +235,9 @@ class Kill:
     def matches(self, msg: HeroKill) -> bool:
         return msg.guild == self.guild if self.guild is not None else msg.npc.upper() == self.target
 
-    def text(self) -> str:
-        return f"{self.label} ×{self.count}" if self.count > 1 else self.label
+    def text(self, lang: str = "en") -> str:
+        label = term(self.target, lang) if self.target in GUILDS else self.label
+        return f"{label} ×{self.count}" if self.count > 1 else label
 
     def fact(self) -> dict[str, Any]:
         return {"target": self.target, "guild": self.guild, "label": self.label, "count": self.count}
@@ -293,29 +251,28 @@ async def parse_kills(
     if not raw:
         return (), ""
     if not isinstance(raw, list):
-        return None, "kill — список."
+        return None, "kill must be a list."
     if len(raw) > MAX_TERMS:
-        return None, f"не больше {MAX_TERMS} целей."
+        return None, f"at most {MAX_TERMS} targets are allowed."
     asked: list[tuple[str, int]] = []
     for x in raw:
         if not isinstance(x, dict):
-            return None, "каждая цель — {target, count}."
+            return None, "each target must contain {target, count}."
         target = str(x.get("target") or "").strip()
         try:
             count = int(x.get("count") or 1)
         except (TypeError, ValueError):
             count = 1
         if not target:
-            return None, "у цели нет target."
+            return None, "target is required."
         if not 1 <= count <= MAX_COUNT:
-            return None, f"неверное число целей: {count}."
+            return None, f"invalid target count: {count}."
         if not SYMBOL.match(target.upper()):
             symbol = names(target) if names is not None else None
             if symbol is None:
                 return (
                     None,
-                    f"не знаю, кто это — «{target}». Назови его символом из скриптов "
-                    "или вид по гильдии (GIL_…).",
+                    f"unknown target “{target}”. Use a script symbol or a guild (GIL_…).",
                 )
             target = symbol
         asked.append((target.upper(), count))
@@ -324,20 +281,20 @@ async def parse_kills(
     try:
         state = await link.story_state(vars=guilds, symbols=people, npcs=people)
     except (GameError, TimeoutError) as err:
-        return None, f"не выходит проверить цели: {err}"
+        return None, f"could not check the targets: {err}"
     values, kinds, npcs = state.get("vars", {}), state.get("symbols", {}), state.get("npcs", {})
     out = []
     for target, count in asked:
         if target.startswith("GIL_"):
             if target not in values:
-                return None, f"в игре нет гильдии {target}."
+                return None, f"unknown guild: {target}."
             out.append(Kill(target, int(values[target]), GUILDS.get(target, target), count))
             continue
         if kinds.get(target) != "npc":
-            return None, f"в игре нет такого человека или существа: {target}."
+            return None, f"unknown person or creature: {target}."
         seen = npcs.get(target, {})
         if seen.get("state") == "dead":
-            return None, f"{seen.get('name') or target} уже мёртв."
+            return None, f"{seen.get('name') or target} is already dead."
         out.append(Kill(target, None, str(seen.get("name") or target), 1))
     return tuple(out), ""
 
@@ -361,15 +318,15 @@ class Reward:
     def __bool__(self) -> bool:
         return bool(self.gives or self.xp or self.teach)
 
-    def parts(self) -> list[str]:
-        out = [g.text() for g in self.gives]
+    def parts(self, lang: str = "en", labels: Mapping[str, str] | None = None) -> list[str]:
+        out = [g.text(lang, labels) for g in self.gives]
         if self.xp:
-            out.append(f"опыт +{self.xp}")
-        out += [f"учишь: {t.text()}" for t in self.teach]
+            out.append(term("reward_xp", lang, self.xp))
+        out += [term("reward_teach", lang, t.text(lang)) for t in self.teach]
         return out
 
-    def text(self) -> str:
-        return ", ".join(self.parts()) or "ничего"
+    def text(self, labels: Mapping[str, str] | None = None) -> str:
+        return ", ".join(self.parts(labels=labels)) or "nothing"
 
     def fact(self) -> dict[str, Any]:
         return {
@@ -395,13 +352,13 @@ class Task:
     def __bool__(self) -> bool:
         return bool(self.kill or self.bring)
 
-    def parts(self) -> list[str]:
-        out = [f"убить: {k.text()}" for k in self.kill]
-        out += [f"принести: {g.text()}" for g in self.bring]
+    def parts(self, lang: str = "en", labels: Mapping[str, str] | None = None) -> list[str]:
+        out = [term("kill", lang, k.text(lang)) for k in self.kill]
+        out += [term("bring", lang, g.text(lang, labels)) for g in self.bring]
         return out
 
-    def when(self) -> str:
-        return f"до конца дня {self.due + 1}" if self.due is not None else "без срока"
+    def when(self, lang: str = "en") -> str:
+        return term("due", lang, self.due + 1) if self.due is not None else term("no_deadline", lang)
 
     def text(self) -> str:
         return f"{', '.join(self.parts())} ({self.when()})"
@@ -426,9 +383,9 @@ class Contract:
     def kills_done(self) -> bool:
         return all(k.done >= k.count for k in self.kill)
 
-    def progress(self) -> str:
-        parts = [f"убить: {k.label} — {min(k.done, k.count)} из {k.count}" for k in self.kill]
-        parts += [f"принести: {g.text()}" for g in self.bring]
+    def progress(self, labels: Mapping[str, str] | None = None) -> str:
+        parts = [f"kill: {k.text()} — {min(k.done, k.count)} of {k.count}" for k in self.kill]
+        parts += [term("bring", "en", g.text(labels=labels)) for g in self.bring]
         return "; ".join(parts)
 
     def what(self) -> str:
@@ -439,7 +396,10 @@ class Contract:
 class Stash:
     """What npc's keep but don't carry (gamedata/stash.json), less what the chronicle says they gave."""
 
-    def __init__(self, chronicle: Chronicle, path: Path = STASH_FILE) -> None:
+    def __init__(
+        self, chronicle: Chronicle, path: Path = STASH_FILE, *, labels: Mapping[str, str] | None = None
+    ) -> None:
+        self.labels = labels or {}
         self.chronicle = chronicle
         self.base: dict[str, dict[str, int]] = {}
         self.names: dict[str, str] = {}  # item -> its name in the game, as last read
@@ -475,10 +435,13 @@ class Stash:
         for i in unnamed:
             self.names[i] = str(state.get("items", {}).get(i) or i)
 
+    def model_name(self, item: str, fallback: str | None = None) -> str:
+        return self.labels.get(script_symbol(item)) or fallback or self.names.get(item) or item
+
     def text(self, npc: str) -> str:
         left = self.left(npc)
         return "; ".join(
-            f"{gold_text(c) if i == GOLD else self.names.get(i, i)} ({i}) ×{c}" for i, c in left.items()
+            f"{gold_text(c, 'en') if i == GOLD else self.model_name(i)} ({i}) ×{c}" for i, c in left.items()
         )
 
 
@@ -545,28 +508,28 @@ class Contracts:
         lines = []
         if self.stash.left(npc):
             lines.append(
-                "Твой тайник — вещи, которые ты держишь не при себе, но в сделке можешь отдать так же, "
-                "как из "
-                f"инвентаря (npc_gives по идентификатору): {self.stash.text(npc)}."
+                f"Your stash contains items you can offer by ID in npc_gives: {self.stash.text(npc)}."
             )
         mine = [c for c in self.of(npc) if c.state in ("open", "done", "broken", "void", "unpaid")]
         if mine:
-            lines.append("Твои поручения герою (уговор заключён; награда обещана за исполнение):")
+            lines.append("Quests the hero agreed to complete for you:")
             for c in mine:
                 state = {
                     "open": "",
-                    "done": " — исполнено, награда ждёт его",
-                    "broken": " — срок прошёл, он не сдержал слово",
-                    "void": " — исполнить уже нельзя: цель погибла не от его руки",
-                    "unpaid": " — исполнено, ты не заплатил",
+                    "done": " — complete, reward pending",
+                    "broken": " — overdue, the hero broke his word",
+                    "void": " — impossible to complete: someone else killed the target",
+                    "unpaid": " — complete, you have not paid",
                 }[c.state]
                 why = f" ({c.missing})" if c.missing else ""
                 lines.append(
-                    f"- {c.id}: {c.progress()}; срок: {Task(due=c.due).when()}; "
-                    f"награда: {c.reward.text()}{state}{why}"
+                    f"- {c.id}: {c.progress(self.stash.labels)}. Deadline: {Task(due=c.due).when()}. Reward: "
+                    f"{c.reward.text(self.stash.labels)}{state}{why}"
                 )
                 if c.state == "unpaid":
-                    lines.append("[Герой выполнил поручение и ждёт платы; ты решил не платить]")
+                    lines.append(
+                        "[The hero completed the task and expects payment. You decided to withhold it.]"
+                    )
         return "\n".join(lines) or None
 
     all_tools: tuple[Tool, ...] = ()
@@ -641,8 +604,12 @@ class Contracts:
                 c.state = "done"
                 self.chronicle.record({"fact": "contract_done", "contract": c.id, "npc": c.npc})
                 self.journal.add("contract_done", npc=c.npc, name=c.name, contract=c.id)
-                more = f": осталось принести {', '.join(g.text() for g in c.bring)}" if c.bring else ""
-                self._spawn(self._notice(f"Поручение исполнено ({c.name}) — вернись за наградой{more}"))
+                if c.bring:
+                    items = ", ".join(g.text(session_language()) for g in c.bring)
+                    message = notice("task_bring", npc=c.name, items=items)
+                else:
+                    message = notice("task_done", npc=c.name)
+                self._spawn(self._notice(message))
 
     def on_died(self, msg: NpcDied) -> None:
         """One to be killed died by another hand: the task can't be done."""
@@ -659,8 +626,8 @@ class Contracts:
                 self.dialogue.remember(
                     c.npc,
                     c.name,
-                    f"{msg.name or msg.npc} погиб не от руки героя: "
-                    f"твоё поручение {c.id} исполнить уже нельзя",
+                    f"Someone else killed {msg.name or msg.npc}. The hero can no longer complete your "
+                    f"quest {c.id}",
                 )
 
     # --- the reward -------------------------------------------------------------------------------------
@@ -687,7 +654,9 @@ class Contracts:
                     amount is None or int(amount) < g.count
                     for g, amount in zip(c.bring, amounts, strict=True)
                 ):
-                    return self._unpaid(c, f"он ещё не принёс: {', '.join(g.text() for g in c.bring)}")
+                    return self._unpaid(
+                        c, (f"the hero still needs to bring {', '.join(g.text() for g in c.bring)}")
+                    )
             c.state, c.missing = "unpaid", ""
             breach(
                 self.chronicle,
@@ -709,7 +678,7 @@ class Contracts:
             count, name = have.get(g.item, (0, g.name))
             got = split(g.item, g.count, name or g.name, count, kept.get(g.item, 0))
             if got is None:
-                return self._unpaid(c, f"тебе нечем заплатить: нет {g.text()}")
+                return self._unpaid(c, f"you cannot pay because you lack {g.text()}")
             gives.append(got)
         day = await _day(self.link)
         effects = [t.effect() for t in c.reward.teach]
@@ -725,12 +694,14 @@ class Contracts:
                 error = str(err)
                 if "missing: hero LP" in error:
                     return self._unpaid(
-                        c, "у героя не хватает очков обучения на то, чему ты обещал его научить"
+                        c, "the hero lacks learning points for the promised training"
                     )
                 if "missing: hero" in error:
-                    return self._unpaid(c, f"он ещё не принёс: {', '.join(g.text() for g in c.bring)}")
+                    return self._unpaid(
+                        c, (f"the hero still needs to bring {', '.join(g.text() for g in c.bring)}")
+                    )
                 if "missing: npc" in error:
-                    return self._unpaid(c, "тебе нечем заплатить: у тебя уже нет того, что ты обещал")
+                    return self._unpaid(c, "you no longer have the promised goods")
                 log.info("contract %s: %s", c.id, error)
                 return False
         c.state, c.missing = "paid", ""
@@ -748,13 +719,13 @@ class Contracts:
         )
         self.journal.add("contract_paid", npc=c.npc, name=c.name, contract=c.id, reward=c.reward.text())
         log.info("contract %s with %s paid: %s", c.id, c.npc, c.reward.text())
-        brought = f" Он принёс: {', '.join(g.text() for g in c.bring)}." if c.bring else ""
+        brought = f" The hero brought {', '.join(g.text() for g in c.bring)}." if c.bring else ""
         self.dialogue.note(
             c.npc,
-            f"Герой исполнил твоё поручение {c.id} ({c.what()}).{brought} Ты, как уговорились, отдал ему "
-            f"награду: {c.reward.text()}",
+            f"The hero completed your quest {c.id} ({c.what()}).{brought} You paid the promised reward: "
+            f"{c.reward.text()}",
         )
-        await self._notice("Награда получена")
+        await self._notice(notice("reward"))
         return True
 
     def _unpaid(self, c: Contract, why: str) -> bool:

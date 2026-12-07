@@ -40,7 +40,7 @@ LOBART, MALETH, VINO, GUARD = "BAU_950_LOBART", "BAU_954_MALETH", "BAU_952_VINO"
 WORDS = "Долг за тобой, парень."
 # the hero borrowed 25 gold till the end of day 1 (0, as the game counts), and it is day 1: a broken word
 KEY = "debt_broken:d1"
-OWED = "герой не вернул тебе долг в срок: 25 золотых до конца дня 1"
+OWED = "the hero missed the debt deadline: 25 gold by the end of day 1"
 AGENDA = "make the hero pay back the 25 gold he owes you; his day has passed"
 REMEMBERS = "You already spoke to the hero about it today at {}."
 RUEBEN = ["==", ["var", "MIS_LOBART_RUEBEN"], ["int", 0]]  # he has not asked the hero about turnips yet
@@ -597,9 +597,9 @@ async def test_the_lender_walks_up_and_speaks_first(tmp_path):
     # the first words: on the occasion, with the conversation's tools, a deal among them
     ((_, request, tools),) = s.llm.calls
     cue = request[-1].content
-    assert cue.startswith("[Ты сам подошёл к герою, он тебя не звал.") and f"Повод: {OWED}." in cue
-    assert "25 золотых" in cue
-    assert "- d1: 25 золотых до конца дня 1 — срок прошёл" in request[-2].content  # repay it by its id
+    assert cue.startswith("[You approached the hero uninvited.") and f"Reason: {OWED}." in cue
+    assert "25 gold" in cue
+    assert "- d1: 25 gold by the end of day 1 — overdue" in request[-2].content  # repay it by its id
     names = {t.name for t in tools}
     assert names <= set(TOOLS) and "propose_deal" in names
     (turn,) = [r for r in read(s.trace.path()) if r["type"] == "turn"]
@@ -634,7 +634,7 @@ async def test_a_witness_can_approach_about_a_case_only_once(tmp_path):
         await _comes_up(s)
         (fact,) = s.chronicle.facts("initiative")
         assert fact["occasion"] == "crime_witness:C1"
-        assert "промолчать" in s.llm.calls[0][1][-1].content
+        assert "keep quiet" in s.llm.calls[0][1][-1].content
         assert "silence" in s.llm.calls[0][1][-1].content
         # The concern remains for the conversation; this case never prompts another approach,
         # including after a day and after reloading the saved initiative facts.
@@ -666,7 +666,7 @@ async def test_the_heros_next_words_go_to_it(tmp_path):
     request = s.llm.calls[1][1]
     assert request[-1].content == "Ну, чего тебе?"
     said = [getattr(m, "content", None) for m in request]
-    assert WORDS in said and any(c.startswith("[Ты сам подошёл к герою") for c in said if c)  # one talk
+    assert WORDS in said and any(c.startswith("[You approached the hero") for c in said if c)  # one talk
 
 
 async def test_no_budget_no_walk(tmp_path):
@@ -841,7 +841,7 @@ async def test_hero_spoke_first_while_it_walked(tmp_path):
         await _until(lambda: s.desk.active is None)
 
     history = [m.content for m in s.dialogue.conversations[LOBART].history]
-    assert f"[Ты сам шёл к герою: {OWED}]" in history  # it knows why it came
+    assert f"[You were approaching the hero: {OWED}]" in history  # it knows why it came
     ((_, request, _),) = s.llm.calls  # his words only: no turn of the desk's
     assert request[-1].content == "Лобарт, чего тебе?"
     assert s.chronicle.facts("initiative") == [] and _skipped(s) == []
@@ -866,7 +866,7 @@ async def test_hero_spoke_first_on_its_way(tmp_path, moving):
     assert (LOBART in s.fake.attached) is not moving  # held to listen, or kept working
     assert len(s.llm.calls) == 1 and s.chronicle.facts("initiative") == [] and _skipped(s) == []
     history = [m.content for m in s.dialogue.conversations[LOBART].history]
-    assert f"[Ты сам шёл к герою: {OWED}]" in history
+    assert f"[You were approaching the hero: {OWED}]" in history
 
 
 async def test_one_per_occasion_per_game_hour_and_the_facts_line(tmp_path):
@@ -1048,5 +1048,5 @@ async def test_the_hero_speaks_to_it_while_it_waits(tmp_path):
         await _until(lambda: s.desk.active is None)
 
     history = [m.content for m in s.dialogue.conversations[LOBART].history]
-    assert f"[Ты сам шёл к герою: {OWED}]" in history  # it knows why it came
+    assert f"[You were approaching the hero: {OWED}]" in history  # it knows why it came
     assert len(s.llm.calls) == 1 and _skipped(s) == [] and s.chronicle.facts("initiative") == []

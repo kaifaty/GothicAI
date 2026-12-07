@@ -76,11 +76,11 @@ class Bounty:
     ) -> str | None:
         tier = self.tier(npc)
         if not tier or secret not in tier["secrets"]:
-            return "ты не знаешь этой тайны об охоте"
+            return "you do not know that secret about the hunt"
         gold = sum(g.count for g in hero_gives if g.item == GOLD)
         gold -= sum(g.count for g in npc_gives if g.item == GOLD)
         if gold < tier["minimum_gold"]:
-            return f"за эту тайну нужно не меньше {tier['minimum_gold']} золотых сейчас"
+            return f"you require at least {tier['minimum_gold']} gold now for that secret"
         return None
 
     def revealed(self, npc: str, secret: str) -> Fact | None:
@@ -212,7 +212,7 @@ class Bounty:
         npc, secret = conv.npc.upper(), call.arguments.get("secret")
         tier = self.tier(npc)
         if not tier or secret not in tier["secrets"]:
-            return ToolOutcome("Отклонено: ты не знаешь этой тайны об охоте.", "rejected")
+            return ToolOutcome("Rejected: you do not know that secret about the hunt.", "rejected")
         client = self.data["client"]
         text = client["name"] if secret == "client_name" else client["place_text"]
         if self.revealed(npc, secret):

@@ -414,7 +414,7 @@ async def trace_crime(
             "caught_debris",
             len(debris_facts) == 1
             and "crime" not in debris_facts[0]
-            and "сам видел:" in debris_facts[0].get("how", "")
+            and "saw firsthand:" in debris_facts[0].get("how", "")
             and bool(_trace_evidence_line(
                 f"- В1: {debris_facts[0].get('how', '')}", observed, sightings.place_text,
             )[0]),

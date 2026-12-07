@@ -40,7 +40,7 @@ async def test_surrendered_murder_has_no_fight_excuse_and_costs_more(system, sta
     assert crime["surrendered"] and "lawful_fight" not in crime
     assert crimes.side(HILDA, crime["id"]) is None
     assert crimes.sides.heard_reason(HILDA, crime) is None
-    assert "убил того, кто сдался" in crimes.situation(HILDA)
+    assert "killed someone who had surrendered" in crimes.situation(HILDA)
     chronicle.record({"fact": "crime_known", "community": "farm", "crime": crime["id"]})
     assert CrimeLaw(crimes).debt("farm") == 800
 
@@ -79,7 +79,7 @@ async def test_hero_yield_betrayal_reaches_witness_with_ordinary_attack_debt(sys
         assert crime is None
         return
     assert crime["kind"] == "attack" and crime["yield_broken"] and "surrendered" not in crime
-    assert "сдался в бою" in crimes.situation(HILDA) and "ударил его" in crimes.situation(HILDA)
+    assert "surrendered to" in crimes.situation(HILDA) and "attacked him" in crimes.situation(HILDA)
     chronicle.record({"fact": "crime_known", "community": "farm", "crime": crime["id"]})
     assert CrimeLaw(crimes).debt("farm") == 50
 
@@ -759,10 +759,10 @@ async def test_enemy_witness_fears_only_other_violence_and_understands_its_side(
     assert afraid(LEE, cards, system.crimes, courage=2)
     ally_situation = system.crimes.situation(HILDA)
     outsider_situation = system.crimes.situation(LEE)
-    assert "Ты видел сам" in ally_situation
-    assert " Жертва была твоим врагом: ты не винишь героя." in ally_situation
-    assert "Ты видел сам" in outsider_situation
-    assert "ты не винишь героя" not in outsider_situation
+    assert "You saw this yourself" in ally_situation
+    assert " The victim was your enemy. You do not blame the hero." in ally_situation
+    assert "You saw this yourself" in outsider_situation
+    assert "You do not blame the hero" not in outsider_situation
 
     system.crimes.record(deed(
         id="other-murder", kind="murder", victim="OTHER_VICTIM", victim_guild=8, witnesses=[HILDA],

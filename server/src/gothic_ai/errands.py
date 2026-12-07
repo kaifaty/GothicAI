@@ -68,23 +68,29 @@ Do = Literal["tell", "give"]
 
 PLAN_TOOL = Tool(
     PLAN,
-    "Поручение самому себе: сходить к человеку и рассказать ему, что ты знаешь о герое (tell), или отнести "
-    "ему вещь из своего инвентаря (give) — сейчас или в назначенный час. Где его искать, ты знаешь сам: где "
-    "он будет в это время по распорядку. Сначала скажи вслух, что сделаешь. Вещи для задания и то, что нужно "
-    "по сюжету, не отдают.",
+    "Visit someone to share what you know about the hero (tell) or deliver an item you carry (give). Go "
+    "now or at a set time. Find them by their routine. Tell the hero what you will do before leaving. "
+    "Keep items needed for quests or the story.",
     {
         "type": "object",
         "properties": {
-            "do": {"type": "string", "enum": ["tell", "give"], "description": "рассказать или отнести"},
-            "who": {"type": "string", "description": "к кому: имя, как его зовут, или id"},
-            "item": {"type": "string", "description": "give: id вещи из твоего инвентаря; tell: пусто"},
-            "count": {"type": "integer", "description": "give: сколько; tell: 0"},
+            "do": {
+                "type": "string",
+                "enum": ["tell", "give"],
+                "description": ("Tell someone news or deliver an item"),
+            },
+            "who": {"type": "string", "description": "Recipient's name or ID"},
+            "item": {
+                "type": "string",
+                "description": ("For give, an item ID from your inventory. For tell, leave empty"),
+            },
+            "count": {"type": "integer", "description": "Quantity for give, 0 for tell"},
             "day": {
                 "type": "integer",
-                "description": "когда выйти: день игры, как в «Время: день N»; 0 — сейчас",
+                "description": "Departure day from 'Time: day N', or 0 to go now",
             },
-            "hour": {"type": "integer", "description": "час, 0–23 (при day 0 не важен)"},
-            "minute": {"type": "integer", "description": "минута, 0–59"},
+            "hour": {"type": "integer", "description": "Hour, 0–23 (ignored for day 0)"},
+            "minute": {"type": "integer", "description": "Minute, 0–59"},
         },
         "required": ["do", "who", "item", "count", "day", "hour", "minute"],
         "additionalProperties": False,
@@ -114,14 +120,14 @@ class Goal:
 
     def what(self) -> str:
         if self.do == "tell":
-            news = "о герое" if self.subject == "PLAYER" else "новость"
-            return f"рассказать {news} ({self.title}) — кому: {self.to_name}"
-        return f"отнести {self.item_name}, {self.count} шт. — кому: {self.to_name}"
+            news = "news about the hero" if self.subject == "PLAYER" else "news"
+            return f"tell {self.to_name} the {news} ({self.title})"
+        return f"deliver {self.item_name} ×{self.count} to {self.to_name}"
 
     def when(self, now: int | None) -> str:
         if now is not None and self.start <= now + 1:
-            return "сейчас"
-        return f"в день {self.start // DAY + 1}, {clock(self.start)}"
+            return "now"
+        return f"on day {self.start // DAY + 1} at {clock(self.start)}"
 
     def fact(self) -> Fact:
         return {"fact": "goal", "id": self.id, "npc": self.npc, "name": self.name, "do": self.do,
@@ -265,13 +271,13 @@ class Errands:
                 continue
             match g.state:
                 case "agreed" | "away":
-                    lines.append(f"Ты собрался {g.when(self.now)}: {g.what()}.")
+                    lines.append(f"You plan to {g.what()}, {g.when(self.now)}.")
                 case "leaving" | "going" | "there":
-                    lines.append(f"Ты идёшь по поручению: {g.what()}.")
+                    lines.append(f"You are on your way to {g.what()}.")
         if not lines and self.tools(npc):
             lines.append(
-                "Можешь сам сходить к человеку: рассказать ему о герое или отнести вещь, сейчас или в "
-                "назначенный час (plan)."
+                "You can visit someone to share news about the hero or deliver an item, now or at a set "
+                "time (plan)."
             )
         return "\n".join(lines) or None
 
@@ -283,8 +289,8 @@ class Errands:
         npc = conv.npc.upper()
         goal, why = await self.plan(npc, conv.persona.name, call.arguments, snap)
         if goal is None:
-            return ToolOutcome(f"Не выйдет: {why}.", "rejected")
-        return ToolOutcome(f"Принято: {goal.when(self.now)} ты пойдёшь {goal.what()}.", "accepted")
+            return ToolOutcome(f"Rejected: {why}.", "rejected")
+        return ToolOutcome(f"Accepted: you will {goal.what()}, {goal.when(self.now)}.", "accepted")
 
     async def plan(self, npc: str, name: str, raw: Any, snap: Snapshot | None) -> tuple[Goal | None, str]:
         """The goal of a `plan` call, recorded, or None with why not (Russian, for the model)."""
@@ -295,25 +301,25 @@ class Errands:
             return None, why
         social = self.social()
         if social is None:
-            return None, "ты не знаешь, где кого искать"
+            return None, "you do not know where to find anyone"
         do = str(raw.get("do") or "")
         if do not in ("tell", "give"):
-            return None, "do — tell (рассказать) или give (отнести)"
+            return None, "do must be tell or give"
         to, why = self._who(npc, str(raw.get("who") or ""), social)
         if to is None:
             return None, why
         now = _now(snap) if snap is not None else self.now
         if now is None:
-            return None, "ты не знаешь, который час"
+            return None, "you do not know the current time"
         start, why = _start(raw, now)
         if start is None:
             return None, why
         if (
             busy := next((g for g in self.goals.values() if g.npc == npc and g.state in OPEN), None)
         ) is not None:
-            return None, f"у тебя уже есть поручение: {busy.what()}"
+            return None, f"you already have an errand: {busy.what()}"
         if self._spot(to, start, social) is None:
-            return None, f"ты не знаешь, где в это время будет {social.names.get(to, to)}"
+            return None, f"you do not know where {social.names.get(to, to)} will be at that time"
         goal = Goal(
             f"goal-{uuid.uuid4().hex[:6]}",
             npc,
@@ -330,7 +336,7 @@ class Errands:
             else:
                 rumor = self._rumor(npc, to)
                 if rumor is None:
-                    return None, f"{goal.to_name} уже знает все новости, которые ты можешь рассказать"
+                    return None, f"{goal.to_name} already knows all the news you can share"
                 goal.rumor, goal.subject = rumor.key, rumor.subject
                 goal.title = rumor.title if rumor.is_player else rumor.description()
         else:
@@ -347,7 +353,7 @@ class Errands:
         """The npc it means, by id or by name (its acquaintances first)."""
         raw = raw.strip()
         if not raw:
-            return None, "к кому — имя или id"
+            return None, "supply the recipient's name or ID"
         if raw.upper() in social.names:
             who = raw.upper()
         else:
@@ -359,15 +365,15 @@ class Errands:
             known = [p for p in named if p in social.ties.get(npc, {})]
             pick = known or named
             if not pick:
-                return None, f"ты не знаешь, кто такой «{raw}»"
+                return None, f"unknown person: {raw}"
             if len(pick) > 1:
-                return None, f"«{raw}» — таких несколько, назови по имени или id"
+                return None, f"several people match {raw}. Use a name or ID"
             who = pick[0]
         if who == npc:
-            return None, "это ты сам"
+            return None, "that is you"
         rumors = self.rumors()
         if rumors is not None and who in rumors.dead:
-            return None, f"{social.names.get(who, who)} мёртв"
+            return None, f"{social.names.get(who, who)} is dead"
         return who, ""
 
     def _rumor(self, npc: str, to: str) -> Rumor | None:
@@ -388,20 +394,20 @@ class Errands:
         try:
             n = int(count or 1)
         except (TypeError, ValueError):
-            return "count — число"
+            return "count must be a number"
         if not item or n <= 0:
-            return "что отнести — id вещи и сколько"
+            return "specify an item ID and quantity to deliver"
         have = next((i for i in snap.npc.inventory if i.item.upper() == item), None) if snap else None
         if have is None:
-            return f"у тебя нет {item}"
+            return f"you do not have {item}"
         if have.count < n:
-            return f"у тебя только {have.count} шт.: {have.name}"
+            return f"you have only {have.count} of {have.name}"
         if have.mission:
-            return f"{have.name} — вещь для задания: такие не отдают"
+            return f"{have.name} is a quest item and cannot be given away"
         holders = self.checked.get(item, set())
         if goal.npc in holders or goal.to in holders:
             who = goal.name if goal.npc in holders else goal.to_name
-            return f"{have.name} по сюжету должна быть у {who}: её не отдают"
+            return f"{who} needs {have.name} for the story and cannot give it away"
         goal.item, goal.item_name, goal.count = item, have.name, n
         return ""
 
@@ -456,7 +462,7 @@ class Errands:
             return
         there = self._spot(g.to, now)
         if there is None or here is None:
-            return self._fail(g, f"не знал, где {g.to_name}")
+            return self._fail(g, f"did not know where to find {g.to_name}")
         walk = _walk_min(here, there.pos)
         there = self._spot(g.to, now + walk) or there
         near = hero is not None and (
@@ -514,7 +520,7 @@ class Errands:
             g.tries += 1
         log.info("goal %s: %s's walk %s (%s), try %d", g.id, g.npc, status, detail, g.tries)
         if g.tries >= TRIES:
-            return self._fail(g, f"так и не дошёл туда, где {g.to_name}")
+            return self._fail(g, f"could not reach {g.to_name}")
         g.state, g.retry = "agreed", (self.now or g.start) + RETRY_MIN
 
     async def _by(self, npc: str, other: str) -> bool:
@@ -550,7 +556,7 @@ class Errands:
                     log.info("goal %s: %s is not there, %s hears it instead", g.id, g.to, others[0]["npc"])
                     return await self._near(g, str(others[0]["npc"]))
             if self.now is not None and self.now >= until:
-                return self._fail(g, f"не застал на месте: {g.to_name}")
+                return self._fail(g, f"did not find {g.to_name} there")
             await asyncio.sleep(TICK_S)
 
     def _of(self, g: Goal) -> Rumor | None:
@@ -563,7 +569,7 @@ class Errands:
         if g.do == "give":
             out = await self.bodies.act(g.npc, "give", npc=to, item=g.item, count=g.count, timeout=GIVE_S)
             if out.status != "done":
-                return self._fail(g, f"не отдал ({out.status}: {out.detail}) — кому: {g.to_name}")
+                return self._fail(g, f"could not deliver {out.status} ({out.detail}) to {g.to_name}")
             seen = await self._seen_by(g.npc, to)
             self._gave(g, to, seen)
             return self._done(g, to, "near")
@@ -571,14 +577,14 @@ class Errands:
             return await self._tell_gate(g, to, "near", self._world)
         rumors, rumor = self.rumors(), self._of(g)
         if rumors is None or rumor is None:
-            return self._fail(g, "забыл, о чём хотел рассказать")
+            return self._fail(g, "forgot the news to share")
         for _ in range(TELL_TRIES):
             status = rumors.tell(rumor, g.npc, to)
             if status != "wait":
                 break
             await asyncio.sleep(TELL_EVERY_S)
         if status == "wait":
-            return self._fail(g, f"так и не улучил минуту рассказать — кому: {g.to_name}")
+            return self._fail(g, f"could not find time to speak to {g.to_name}")
         self._done(g, to, "near" if status == "told" else "knew")
 
     def _far(self, g: Goal) -> None:
@@ -588,33 +594,33 @@ class Errands:
         there = spot is not None and "SLEEP" not in spot.state and (rumors is None or g.to not in rumors.dead)
         if g.do == "give":
             if not there:
-                return self._fail(g, f"не застал на месте: {g.to_name}")
+                return self._fail(g, f"did not find {g.to_name} there")
             self._spawn(self._give_far(g, self._world))
             return
         if g.rumor.startswith("gate:"):
             if not there:
-                return self._fail(g, f"не застал на месте: {g.to_name}")
+                return self._fail(g, f"did not find {g.to_name} there")
             g.state = "there"
             self._spawn(self._tell_gate(g, g.to, "far", self._world))
             return
         rumor = self._of(g)
         if rumors is None or rumor is None:
-            return self._fail(g, "забыл, о чём хотел рассказать")
+            return self._fail(g, "forgot the news to share")
         to = g.to if there else self._stand_in(g, rumor)
         if to is None:
-            return self._fail(g, f"не застал на месте: {g.to_name}")
+            return self._fail(g, f"did not find {g.to_name} there")
         status = rumors.tell(rumor, g.npc, to)
         self._done(g, to, "far" if status == "told" else "knew")
 
     async def _tell_gate(self, g: Goal, to: str, how: str, world: int) -> None:
         """Gate news is addressed to this person: another guard cannot receive it in its place."""
         if to != g.to or self.gate_told is None:
-            return self._fail(g, f"не передал новость адресату: {g.to_name}")
+            return self._fail(g, f"could not tell the recipient: {g.to_name}")
         try:
             await self.gate_told(g.rumor, g.npc, to)
         except (GameError, TimeoutError) as err:
             if world == self._world:
-                self._fail(g, f"не передал новость: {str(err) or type(err).__name__}")
+                self._fail(g, f"could not pass on the news: {str(err) or type(err).__name__}")
             return
         if world == self._world:
             self._done(g, to, how)
@@ -644,7 +650,7 @@ class Errands:
             await self.link.story_effect(g.npc, [effect], check=True)
         except (GameError, TimeoutError) as err:
             if world == self._world:
-                self._fail(g, f"не отдал ({str(err) or type(err).__name__}) — кому: {g.to_name}")
+                self._fail(g, f"could not give {str(err) or type(err).__name__} to {g.to_name}")
             return
         if world != self._world or g.state != "away":
             return
@@ -685,15 +691,15 @@ class Errands:
         self.journal.add("goal_done", npc=g.npc, goal=g.id, to=to, how=how)
         log.info("goal %s done (%s): %s -> %s", g.id, how, g.npc, to)
         if g.do == "give":
-            note = f"Ты отнёс {g.item_name}, {g.count} шт. — кому: {to_name}"
+            note = f"You delivered {g.item_name} ×{g.count} to {to_name}"
         elif how == "knew":
-            news = "о герое" if g.subject == "PLAYER" else f"новость ({g.title})"
-            note = f"Ты пришёл рассказать {news}, а он уже знал — кому: {to_name}"
+            news = "news about the hero" if g.subject == "PLAYER" else f"news ({g.title})"
+            note = f"You came to tell {to_name} the {news}, but they already knew"
         else:
-            news = "о герое" if g.subject == "PLAYER" else "новость"
-            note = f"Ты рассказал {news} ({g.title}) — кому: {to_name}"
+            news = "news about the hero" if g.subject == "PLAYER" else "news"
+            note = f"You told {to_name} the {news} ({g.title})"
             if to != g.to:
-                note += f"; не застал: {g.to_name}"
+                note += f"; could not find {g.to_name}"
         self.dialogue.remember(g.npc, g.name, note)
 
     def _fail(self, g: Goal, why: str) -> None:
@@ -704,7 +710,7 @@ class Errands:
         )
         self.journal.add("goal_failed", npc=g.npc, goal=g.id, why=why)
         log.info("goal %s failed: %s %s", g.id, g.npc, why)
-        self.dialogue.remember(g.npc, g.name, f"Поручение не вышло: {g.what()} — {why}")
+        self.dialogue.remember(g.npc, g.name, f"The errand failed: {g.what()} — {why}")
 
     def concerns(self, npc: str) -> list[Concern]:
         """A thing it was to take someone and did not: it may tell the hero so (concerns.py). Until the day is
@@ -716,7 +722,7 @@ class Errands:
             g = self.goals.get(f.get("goal", ""))
             if g is None or g.npc != npc or g.do != "give" or f.get("day") != today:
                 continue
-            ru = f"не вышло поручение: {g.what()} — {f.get('why', '')}"
+            ru = f"the errand failed: {g.what()} — {f.get('why', '')}"
             out.append(Concern(f"errand_failed:{g.id}", npc, RANK["errand"], "tell the hero your errand for "
                                "him came to nothing", ru))  # fmt: skip
         return out
@@ -742,16 +748,16 @@ def _start(raw: dict[str, Any], now: int) -> tuple[int | None, str]:
     try:
         day, hour, minute = int(raw.get("day") or 0), int(raw.get("hour") or 0), int(raw.get("minute") or 0)
     except (TypeError, ValueError):
-        return None, "когда — числами: день, час, минута (день 0 — сейчас)"
+        return None, "supply numeric day, hour and minute (day 0 for now)"
     if day <= 0:
         return now, ""
     if not 0 <= hour <= 23 or not 0 <= minute <= 59:
-        return None, "час 0–23, минута 0–59"
+        return None, "use hour 0–23 and minute 0–59"
     start = (day - 1) * DAY + hour * 60 + minute
     if start < now - 1:
-        return None, f"это время уже прошло: сейчас день {now // DAY + 1}, {clock(now)}"
+        return None, f"the time has passed: it is day {now // DAY + 1}, {clock(now)}"
     if start > now + MAX_DAYS * DAY:
-        return None, f"так далеко вперёд не загадывай: не дальше {MAX_DAYS} дней"
+        return None, f"choose a time within {MAX_DAYS} days"
     return start, ""
 
 

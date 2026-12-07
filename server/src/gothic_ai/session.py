@@ -551,12 +551,14 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
     # deals the npc's offer the hero in conversation: a window, the player accepts (docs/npc-tools.md)
     if graph is not None and not args.no_gates:
         state.gates = Gates(link, state.dialogue, state.chronicle, graph, crimes=state.crimes)
+    item_labels = english_item_labels() if pack.is_gothic_default else None
     state.deals = Deals(
         link,
         state.dialogue,
         state.chronicle,
         journal=journal,
         names=lambda name: symbol_by_name(personas.cards, name),
+        item_labels=item_labels,
         things=graph.things_of if graph is not None else None,
         crimes=state.crimes,
         cover=not args.no_cover and not args.no_crimes,
@@ -577,7 +579,7 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
         # what lies in its chest, as it knows, and it goes to take it out (docs/npc-tools.md «Сундуки»)
         state.chests = ChestDesk(
             link, memory, places=place_book, journal=journal, crimes=state.crimes,
-            item_labels=english_item_labels() if pack.is_gothic_default else None,
+            item_labels=item_labels,
         )
         state.dialogue.extensions.append(state.chests)
         state.deals.in_chests = state.chests.in_chests

@@ -581,7 +581,7 @@ async def npc_far(
             note = await chests.looked(LOBART, CHEST, opened.detail)
             suspected = [f for f in facts("npc_crime_suspected")
                          if f.get("crime") == cid and f.get("suspect") == HILDA]
-            if not check("owner_suspects", "пропало" in note and len(suspected) == 1,
+            if not check("owner_suspects", "Missing:" in note and len(suspected) == 1,
                          {"note": note, "suspected": suspected}):
                 return _logged(results)
             # Keep the borrowed body busy until the hero has left; accusation belongs to the far rule.

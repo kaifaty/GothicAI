@@ -156,7 +156,7 @@ async def gate_scenario(
             })],
         )
         off.silent("дано: стражник молчит (предложение показано)", who=GUARD, when="сто золотых")
-        off.silent("дано: стражник молчит (сделка состоялась)", who=GUARD, when="сделка состоялась")
+        off.silent("дано: стражник молчит (сделка состоялась)", who=GUARD, when="the deal is complete")
         # Both guards have the same display name; supply the intended focus as voice input does.
         talk.hear("Я заплачу сто золотых. Позволишь пройти в город?", GUARD)
         await _until(lambda: GUARD in deals.open, 30)
