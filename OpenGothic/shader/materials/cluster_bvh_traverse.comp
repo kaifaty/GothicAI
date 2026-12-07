@@ -192,11 +192,26 @@ bool isWindDynamicPagedInst(const PagedInstance inst) {
   return false;
   }
 
-bool vsmPagedSunMipAllowed(const uint casterMask, const bool isAlwaysDyn, const bool isWindDyn, const int sunMip) {
+bool vsmEntryIsCached(const uint entry) {
+  return entry < uint(VSM_MAX_PAGES) &&
+         (vsm.header.cachedBits[entry >> 5u] & (1u << (entry & 31u))) != 0u;
+  }
+
+bool vsmPagedSunMipAllowed(const uint casterMask, const bool isAlwaysDyn, const bool isWindDyn,
+                           const int sunMip, const uint entry) {
   if(casterMask == 1u)
     return !isAlwaysDyn && (!isWindDyn || sunMip >= 2);
   if(casterMask == 2u)
-    return isAlwaysDyn || (isWindDyn && sunMip <= 1);
+    return isAlwaysDyn || (isWindDyn && sunMip <= 1) || !vsmEntryIsCached(entry);
+  return true;
+  }
+
+bool vsmPagedOmniAllowed(const uint casterMask, const bool isAlwaysDyn, const bool isWindDyn,
+                         const int dim, const uint entry) {
+  if(casterMask == 1u)
+    return !isAlwaysDyn && (!isWindDyn || dim <= 2);
+  if(casterMask == 2u)
+    return isAlwaysDyn || (isWindDyn && dim > 2) || !vsmEntryIsCached(entry);
   return true;
   }
 
@@ -207,18 +222,18 @@ bool vsmTestEntry(const vec4 sphere, const bool sunOk, const vec4 sunAabb, const
   if(data == 0u)
     return false;
   if(vsmPageIsOmni(data)) {
-    if(skipOmni)
-      return false;
     const ivec2 sz = unpackVsmPageSize(data);
-    if(sz == ivec2(0))
+    if(skipOmni || sz == ivec2(0) || !vsmPagedOmniAllowed(casterMask, isAlwaysDyn, isWindDyn, sz.x, entry))
       return false;
-    const uvec2 light = unpackLightId(data);
-    return vsmOmniFaceTest(sphere, lights[light.x].pos, lights[light.x].range, light.y);
+    const uvec2       light  = unpackLightId(data);
+    const LightSource lx     = lights[light.x];
+    const float       sRange = lx.shadowRange > 0.0 ? lx.shadowRange : lx.range;
+    return vsmOmniFaceTest(sphere, lx.pos, sRange, light.y);
     }
   if(skipSun || !sunOk)
     return false;
   const ivec3 page = unpackVsmPageInfo(data);
-  if(!vsmPagedSunMipAllowed(casterMask, isAlwaysDyn, isWindDyn, page.z))
+  if(!vsmPagedSunMipAllowed(casterMask, isAlwaysDyn, isWindDyn, page.z, entry))
     return false;
   const ivec2 sz = unpackVsmPageSize(data);
   if(sz == ivec2(0))
@@ -331,7 +346,8 @@ bool loadInstanceState(const PagedInstance inst,
     const bool isWindDyn   = isWindDynamicPagedInst(inst);
     if(casterMask == 1u && isAlwaysDyn)
       return false;
-    if(casterMask == 2u && !isAlwaysDyn && !isWindDyn && vsm.header.pageOmniCount == 0u)
+    if(casterMask == 2u && !isAlwaysDyn && !isWindDyn &&
+       vsm.header.uncachedOmniCount == 0u && vsm.header.uncachedSunCount == 0u)
       return false;
     }
 #endif
@@ -456,8 +472,12 @@ void main() {
   vsmCasterMask = (push.flags >> 12u) & 3u;
   vsmAlwaysDyn  = isAlwaysDynamicPagedInst(inst);
   vsmWindDyn    = isWindDynamicPagedInst(inst);
-  skipOmni = (vsmCasterMask == 1u);
-  skipSun  = (vsmCasterMask == 2u) && !vsmAlwaysDyn && !vsmWindDyn;
+  skipOmni = ((vsmCasterMask == 1u) && (vsmAlwaysDyn || vsm.header.pageOmniCount == 0u)) ||
+             ((vsmCasterMask == 2u) && !vsmAlwaysDyn && !vsmWindDyn && vsm.header.uncachedOmniCount == 0u);
+  skipSun  = ((vsmCasterMask == 1u) && (vsmAlwaysDyn || vsm.header.pagePlaced <= vsm.header.pageOmniCount)) ||
+             ((vsmCasterMask == 2u) && !vsmAlwaysDyn && !vsmWindDyn && vsm.header.uncachedSunCount == 0u);
+  if(skipOmni && skipSun)
+    return;
   // Build compact per-instance overlapping VSM page list in 64-wide parallel.
   // Turns O(nodes * 300 pages) into O(nodes * 2..8 pages) and skips off-shadow instances in 1 us!
   if(tid == 0u)
@@ -481,11 +501,28 @@ void main() {
   float rootSunDepthMax = 0.0;
   const bool rootSunOk = !skipSun && vsmProjectSphere(scene.viewProject, instBounds, rootSunAabb, rootSunDepthMax);
   const uint totalVsmPages = vsm.header.pageCount;
-  for(uint entry = tid; entry < totalVsmPages; entry += 64u) {
-    if(vsmTestEntry(instBounds, rootSunOk, rootSunAabb, entry, skipSun, skipOmni, vsmCasterMask, vsmAlwaysDyn, vsmWindDyn)) {
-      const uint idx = atomicAdd(sInstPageCount, 1u);
-      if(idx < INST_PAGE_CAP)
-        sInstPages[idx] = entry;
+  if(vsmCasterMask == 1u) {
+    // StaticDirty: dirtyVsm.header.cachedBits[128] is the exact bitmask of dirty sun (0..63) & omni (64..127) entries.
+    for(uint w = tid; w < VSM_PAGE_WORDS; w += 64u) {
+      uint mask = vsm.header.cachedBits[w];
+      while(mask != 0u) {
+        const uint bit   = uint(findLSB(mask));
+        mask            &= (mask - 1u);
+        const uint entry = (w << 5u) | bit;
+        if(vsmTestEntry(instBounds, rootSunOk, rootSunAabb, entry, skipSun, skipOmni, vsmCasterMask, vsmAlwaysDyn, vsmWindDyn)) {
+          const uint idx = atomicAdd(sInstPageCount, 1u);
+          if(idx < INST_PAGE_CAP)
+            sInstPages[idx] = entry;
+          }
+        }
+      }
+    } else {
+    for(uint entry = tid; entry < totalVsmPages; entry += 64u) {
+      if(vsmTestEntry(instBounds, rootSunOk, rootSunAabb, entry, skipSun, skipOmni, vsmCasterMask, vsmAlwaysDyn, vsmWindDyn)) {
+        const uint idx = atomicAdd(sInstPageCount, 1u);
+        if(idx < INST_PAGE_CAP)
+          sInstPages[idx] = entry;
+        }
       }
     }
   barrier();

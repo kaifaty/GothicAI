@@ -489,8 +489,9 @@ void Renderer::setupSettings() {
            " (targetPx=", Displacement::targetPx(), ")");
   }
 
-  // VSM static sun page cache (Nanite Phase 3.3, graphics/vsmcache.h): on by default,
+  // VSM static sun & omni page cache (Nanite Phase 3.3 + 5.1b, graphics/vsmcache.h): on by default,
   // [INTERNAL] vsmCache=0|1, OPENGOTHIC_VSM_CACHE=0|1 wins; OPENGOTHIC_VSM_CACHE_SUN_DEG overrides angle threshold.
+  // [INTERNAL] vsmOmniCache=0|1, OPENGOTHIC_VSM_OMNI_CACHE=0|1 toggles static omni-lamp face caching.
   {
     bool vsmCacheOn = true;
     const auto iniCache = ::Settings::getS("INTERNAL", "vsmCache");
@@ -501,6 +502,16 @@ void Renderer::setupSettings() {
     VsmCache::setEnabled(vsmCacheOn);
     Log::i("render: vsm cache = ", vsmCacheOn ? "on" : "off",
            fromEnv ? " by OPENGOTHIC_VSM_CACHE" : " by [INTERNAL] vsmCache");
+
+    bool vsmOmniOn = true;
+    const auto iniOmni = ::Settings::getS("INTERNAL", "vsmOmniCache");
+    if(!iniOmni.empty())
+      VsmCache::parseSwitch(iniOmni, vsmOmniOn);
+    const char* envOmni = std::getenv("OPENGOTHIC_VSM_OMNI_CACHE");
+    const bool  omniEnv = envOmni!=nullptr && *envOmni!='\0' && VsmCache::parseSwitch(envOmni, vsmOmniOn);
+    VsmCache::setOmniCacheEnabled(vsmOmniOn);
+    Log::i("render: vsm omni cache = ", vsmOmniOn ? "on" : "off",
+           omniEnv ? " by OPENGOTHIC_VSM_OMNI_CACHE" : " by [INTERNAL] vsmOmniCache");
   }
 
   // volumetric point lights in fog (graphics/volumetriclights.h): [INTERNAL] volumetricLights=1, OPENGOTHIC_VOLUMETRIC_LIGHTS wins

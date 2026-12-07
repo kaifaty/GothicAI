@@ -612,8 +612,9 @@ void main() {
     if(facetL<OmniFacetMinCos && (scene.vsmStudy & VSM_STUDY_LAMP_FACET)==0u)
       planeN = shadowNormal;
     // too faint to show a soft edge: under ~1/500 of white before the tonemapper
-    const bool  faint  = max(color.r, max(color.g, color.b))*light*max(1.0, scene.exposure)*0.25 < 0.002;
-    const float shadow = omniShadow(pos.xyz - cenPosition.xyz, planeN, cenPosition.w, lights[lightId].sourceSize, faint);
+    const bool  faint   = max(color.r, max(color.g, color.b))*light*max(1.0, scene.exposure)*0.25 < 0.002;
+    const float shadowR = lights[lightId].shadowRange > 0.0 ? lights[lightId].shadowRange : cenPosition.w;
+    const float shadow  = omniShadow(pos.xyz - cenPosition.xyz, planeN, shadowR, lights[lightId].sourceSize, faint);
     if((scene.vsmStudy & VSM_STUDY_CLASS)!=0u) {
       // bench `vsm study 4`: by the facet's own cosine to the lamp (red turned away, yellow under OmniFacetMinCos,
       // blue-grey the rest) and by the shadow's answer (dark shadowed, bright lit)

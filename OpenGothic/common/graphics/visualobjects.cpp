@@ -94,7 +94,7 @@ void VisualObjects::Item::setObjMatrix(const Tempest::Matrix4x4& pos, const Vec3
       }
     owner->updateRtAs(id);
     ++obj.posStamp; // the level cache's selection inputs moved
-    if(obj.type==DrawCommands::Static || obj.type==DrawCommands::Movable) {
+    if(obj.type==DrawCommands::Static) {
       if(obj.posStamp==1u) {
         owner->bumpVsmStaticRev();
         }
@@ -714,8 +714,20 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     }
   updateInstance(id);
   updateRtAs(id);
-  if(type==DrawCommands::Static || type==DrawCommands::Movable)
+  if(type==DrawCommands::Movable) {
+    // Movable objects (NPC items, weapons, mugs, loot, doors) always render in DynamicOverlay so
+    // frequent NPC routine item attach/detach never invalidates the static VSM sun/omni caches.
+    obj.vsmDynamic = true;
+    for(uint32_t i=0; i<obj.clusterCount; ++i)
+      clustersMem[obj.clusterId+i].pad[0] |= 1u;
+    if(obj.clusterCount>0)
+      clustersMem.markClusters(obj.clusterId, obj.clusterCount);
+    if(obj.pagedInstanceId!=uint32_t(-1))
+      ClusterPagePool::inst().setInstanceDynamic(obj.pagedInstanceId, true);
+    }
+  else if(type==DrawCommands::Static) {
     bumpVsmStaticRev();
+    }
   return Item(*this, id);
   }
 

@@ -301,7 +301,7 @@ void staticPageCacheContract() {
   require(tbl.allocatedSlots() <= 5u * 8u * 32u && !tbl.overflowed(),
           "200-page walk must cap physical slot usage via toroidal in-place reuse");
 
-  // Overflow guard: filling > MaxPhysicalPages unique toroidal cells in one epoch reports overflow cleanly.
+  // Overflow guard: filling > MaxSunPhysicalPages unique toroidal cells in one epoch reports overflow cleanly.
   tbl.beginEpoch(2u);
   uint32_t allocated = 0u, overflows = 0u;
   for(uint32_t m = 0u; m < 6u; ++m) {
@@ -315,8 +315,110 @@ void staticPageCacheContract() {
         }
       }
     }
-  require(allocated == VsmCache::MaxPhysicalPages && overflows == (6u * 1024u - VsmCache::MaxPhysicalPages) && tbl.overflowed(),
-          "overflow past 4096 physical slots must be guarded cleanly");
+  require(allocated == VsmCache::MaxSunPhysicalPages &&
+          overflows == (6u * 1024u - VsmCache::MaxSunPhysicalPages) && tbl.overflowed(),
+          "overflow past 2048 sun physical slots must be guarded cleanly");
+  }
+
+void omniPageCacheContract() {
+  // 1. OmniController is independent of sun direction / height, invalidating only on staticRev or force.
+  VsmCache::OmniController ctrl;
+  require(ctrl.update(1u), "first OmniController update must initialize");
+  const uint32_t ep1 = ctrl.epoch();
+  require(ep1 == 1u && ctrl.valid(), "initial omni epoch must be 1");
+  require(!ctrl.update(1u), "same staticRev must keep omni cache warm");
+  require(ctrl.update(2u) && ctrl.epoch() == ep1 + 1u, "staticRev bump must invalidate omni cache");
+  ctrl.invalidate();
+  require(ctrl.update(2u) && ctrl.epoch() == ep1 + 2u, "explicit invalidate must bump omni epoch");
+
+  // 2. Physical tile layout invariant: rows 0..47 belong to sun [0..3071]; rows 48..63 belong to omni [3072..4095],
+  //    every omni slot (32x 4x4, 64x 2x2, 256x 1x1) maps strictly inside [3072..4095] with zero overlap.
+  std::array<uint8_t, VsmCache::MaxPhysicalPages> tileUsed {};
+  uint32_t omniTileCount = 0u;
+  for(uint32_t s = 0u; s < VsmCache::OmniTotalSlots; ++s) {
+    const uint32_t sz   = VsmCache::omniSlotSize(s);
+    const uint32_t base = VsmCache::omniSlotPhysBase(s);
+    const uint32_t col  = base % VsmCache::PagePerRow;
+    const uint32_t row  = base / VsmCache::PagePerRow;
+    require(row >= VsmCache::SunStaticRows && row + sz <= VsmCache::PagePerRow && col + sz <= VsmCache::PagePerRow,
+            "omni slot must stay strictly inside staticPageData rows 48..63");
+    for(uint32_t dy = 0u; dy < sz; ++dy) {
+      for(uint32_t dx = 0u; dx < sz; ++dx) {
+        const uint32_t t = (row + dy) * VsmCache::PagePerRow + (col + dx);
+        require(t >= VsmCache::MaxSunPhysicalPages && t < VsmCache::MaxPhysicalPages, "omni tile out of bounds");
+        require(tileUsed[t] == 0u, "omni cache slots must never overlap");
+        tileUsed[t] = 1u;
+        ++omniTileCount;
+        }
+      }
+    }
+  require(omniTileCount == (VsmCache::MaxPhysicalPages - VsmCache::MaxSunPhysicalPages),
+          "omni buckets must pack rows 48..63 completely (1024 tiles)");
+
+  // 3. OmniPoolTable: hit on color flicker, in-place refresh on spatialEpoch bump, resize without leaks,
+  //    volatile bypass (epoch == 0), LRU eviction, and overflow fallback.
+  VsmCache::OmniPoolTable pool;
+  pool.reset(600u);
+
+  // Frame 1 (cold): 3 faces of sizes 1x1, 2x2, 4x4 -> all miss & cache.
+  const auto r1 = pool.syncFrame(1u, 1u, {{0u, 1u, 10u}, {6u, 2u, 20u}, {12u, 4u, 30u}});
+  require(r1.size() == 3u && !r1[0].hit && r1[0].cached && !r1[1].hit && r1[1].cached && !r1[2].hit && r1[2].cached,
+          "cold omni faces must miss and allocate slots");
+  require(VsmCache::omniSlotSize(r1[0].slot) == 1u &&
+          VsmCache::omniSlotSize(r1[1].slot) == 2u &&
+          VsmCache::omniSlotSize(r1[2].slot) == 4u, "allocated slots must match requested face size");
+
+  // Frame 2 (color flicker only -> same spatialEpoch): 100% cache hit, exact same slots.
+  const auto r2 = pool.syncFrame(1u, 2u, {{0u, 1u, 10u}, {6u, 2u, 20u}, {12u, 4u, 30u}});
+  require(r2[0].hit && r2[0].slot == r1[0].slot &&
+          r2[1].hit && r2[1].slot == r1[1].slot &&
+          r2[2].hit && r2[2].slot == r1[2].slot,
+          "stationary / color-flickering lamps must achieve 100% omni cache hit");
+
+  // Frame 3 (lamp #1 moved -> lightEpoch 20->21): in-place refresh in same slot; lamps #0 and #2 remain hit.
+  const auto r3 = pool.syncFrame(1u, 3u, {{0u, 1u, 10u}, {6u, 2u, 21u}, {12u, 4u, 30u}});
+  require(r3[0].hit && !r3[1].hit && r3[1].cached && r3[1].slot == r1[1].slot && r3[2].hit,
+          "moving one lamp must refresh only that lamp in-place");
+
+  // Frame 4 (camera zoomed closer to lamp #0: 1x1 -> 2x2): old 1x1 slot freed immediately, new 2x2 slot allocated.
+  const auto r4 = pool.syncFrame(1u, 4u, {{0u, 2u, 10u}, {6u, 2u, 21u}, {12u, 4u, 30u}});
+  require(!r4[0].hit && r4[0].cached && VsmCache::omniSlotSize(r4[0].slot) == 2u &&
+          pool.slotMeta(r1[0].slot).faceKey == 0u,
+          "resizing face must free old slot in old bucket and allocate in new bucket");
+  require(r4[1].hit && r4[2].hit, "unaffected faces must stay cached on sibling resize");
+
+  // Frame 5 (volatile/moving lamp with lightEpoch == 0): uncached bypass, does not disturb cached faces.
+  const auto r5 = pool.syncFrame(1u, 5u, {{18u, 4u, 0u}, {12u, 4u, 30u}});
+  require(!r5[0].cached && !r5[0].hit && r5[1].hit && r5[1].slot == r1[2].slot,
+          "volatile lamp (epoch=0) must bypass static omni pool cleanly");
+
+  // Frame 7 (bucket overflow: 88 live 4x4 faces in one frame > 80 slots; age >= 2 from frame 5): 80 cached + 8 safe uncached fallbacks.
+  std::vector<std::array<uint32_t, 3>> flood;
+  for(uint32_t i = 0u; i < VsmCache::OmniSlots4 + 8u; ++i)
+    flood.push_back({100u + i, 4u, 1u});
+  const auto r7 = pool.syncFrame(1u, 7u, flood);
+  uint32_t cachedCnt = 0u, uncachedCnt = 0u;
+  for(const auto& x : r7) {
+    if(x.cached)
+      ++cachedCnt;
+    else
+      ++uncachedCnt;
+    }
+  require(cachedCnt == VsmCache::OmniSlots4 && uncachedCnt == 8u,
+          "4x4 bucket overflow must cache OmniSlots4 faces and fall back cleanly on the excess 8");
+
+  // Frame 9 (LRU eviction with age >= 2 anti-thrash guard: keep first 40 from frame 7 + 40 new -> kept hit, new evict unused).
+  std::vector<std::array<uint32_t, 3>> nextWave;
+  const uint32_t half4 = VsmCache::OmniSlots4 / 2u;
+  for(uint32_t i = 0u; i < half4; ++i)
+    nextWave.push_back({100u + i, 4u, 1u});
+  for(uint32_t i = 0u; i < half4; ++i)
+    nextWave.push_back({300u + i, 4u, 1u});
+  const auto r9 = pool.syncFrame(1u, 9u, nextWave);
+  for(uint32_t i = 0u; i < half4; ++i)
+    require(r9[i].hit && r9[i].cached, "surviving live faces must hit during partial LRU wave");
+  for(uint32_t i = half4; i < VsmCache::OmniSlots4; ++i)
+    require(!r9[i].hit && r9[i].cached, "new faces must evict unused slots without touching live faces");
   }
 }
 
@@ -327,6 +429,7 @@ int main() {
     perMipWorldGridInvariance();
     mipBiasRangeAndAlignedBounds();
     staticPageCacheContract();
+    omniPageCacheContract();
     std::cout << "{\"test\":\"vsm_grid\",\"passed\":true,\"assertions\":" << assertions << "}\n";
     return 0;
     }

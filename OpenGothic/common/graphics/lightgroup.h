@@ -61,6 +61,7 @@ class LightGroup final {
     void   tick(uint64_t time);
     bool   updateLights();
     auto&  lightsSsbo() const { return lightSourceSsbo; }
+    const Tempest::StorageBuffer& lightSpatialEpochs() const { return lightSpatialEpochSsbo[pubSpatialSlot]; }
 
     void   prepareGlobals(Tempest::Encoder<Tempest::CommandBuffer> &cmd, uint8_t fId);
 
@@ -94,13 +95,17 @@ class LightGroup final {
 
     struct LightSsbo {
       Tempest::Vec3 pos;
-      float         range  = 0;
+      float         range       = 0;
       Tempest::Vec3 color;
-      float         cookie = 0; // scene.glsl LightSource
-      float         sourceSize = 6;  // cm, VobLayer::DefaultLightSourceCm
-      float         nearLimit  = 0;  // the lamp's own limit of the light near it (vobs.d "near"), 0: the common one
-      float         volScale   = 1;  // volumetric scattering weight (0 skips static ambient-fill lights)
-      float         volOffsetY = 0;  // cm Y-shift from light.pos to the visual flame (e.g. +85 cm on FIRETREE_LAMP)
+      float         cookie      = 0; // scene.glsl LightSource
+      float         sourceSize  = 6; // cm, VobLayer::DefaultLightSourceCm
+      float         nearLimit   = 0; // the lamp's own limit of the light near it (vobs.d "near"), 0: the common one
+      float         volScale    = 1; // volumetric scattering weight (0 skips static ambient-fill lights)
+      float         volOffsetY  = 0; // cm Y-shift from light.pos to the visual flame (e.g. +85 cm on FIRETREE_LAMP)
+      float         shadowRange = 0; // stable maxRange for VSM projection so range_ani stays cached
+      float         pad0        = 0;
+      float         pad1        = 0;
+      float         pad2        = 0;
       };
 
     struct VsmSsbo {
@@ -120,7 +125,8 @@ class LightGroup final {
     void                       markAsDurty(size_t id);
     void                       markAsDurtyNoSync(size_t id);
     void                       resetDurty();
-    void                       noteSpatialChangeLocked(size_t id);
+    void                       noteSpatialChangeLocked(size_t id, bool affectsShadow = true);
+    void                       bumpSpatialEpochLocked(size_t id, bool countAsMove);
     void                       rebuildSpatialGridLocked() const;
     static int32_t             spatialCoord(float cm);
     static uint64_t            spatialKey(int32_t cx, int32_t cz);
@@ -136,6 +142,14 @@ class LightGroup final {
     std::vector<size_t>              freeList;
     std::vector<LightSource>         lightSourceDesc;
     std::vector<LightSsbo>           lightSourceData;
+    std::vector<uint32_t>            lightSpatialEpoch;
+    std::vector<uint32_t>            pubSpatialEpochs;
+    std::vector<uint8_t>             lightMoveStreak;
+    std::vector<uint8_t>             lightMovedInTick;
+    uint64_t                         lastTickTime       = UINT64_MAX;
+    uint64_t                         spatialEpochRev    = 1u;
+    uint64_t                         spatialEpochUploaded[Resources::MaxFramesInFlight] = {};
+    uint8_t                          pubSpatialSlot     = 0u;
     size_t                           pubCount = 0;
     Tempest::Texture2d               pubCookie[MaxCookies];
     Tempest::Texture2d               pubCookieWhite;
@@ -157,6 +171,7 @@ class LightGroup final {
     mutable bool                      spatialDirty    = true;
 
     Tempest::StorageBuffer           lightSourceSsbo;
+    Tempest::StorageBuffer           lightSpatialEpochSsbo[Resources::MaxFramesInFlight];
     Tempest::StorageBuffer           patchSsbo[Resources::MaxFramesInFlight];
   };
 

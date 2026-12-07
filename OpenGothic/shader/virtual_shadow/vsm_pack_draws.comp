@@ -117,6 +117,8 @@ void mainClusters() {
   if(writeOffset + at >= end)
     atomicAdd(vsm.header.pairSpill, 1);
   payload[writeOffset + at] = uvec4(instanceId, meshletId, bucketId, pageId);
+  if(pageId < uint(VSM_MAX_PAGES))
+    atomicOr(vsm.header.dynEntryBits[pageId >> 5u], 1u << (pageId & 31u));
   //payload[writeOffset + at] = uvec4(index+1);
   }
 #endif

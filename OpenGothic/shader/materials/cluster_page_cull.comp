@@ -287,11 +287,26 @@ bool isWindDynamicPagedInst(const PagedInstance inst) {
   return false;
   }
 
-bool vsmPagedSunMipAllowed(const uint casterMask, const bool isAlwaysDyn, const bool isWindDyn, const int sunMip) {
+bool vsmEntryIsCached(const uint entry) {
+  return entry < uint(VSM_MAX_PAGES) &&
+         (vsm.header.cachedBits[entry >> 5u] & (1u << (entry & 31u))) != 0u;
+  }
+
+bool vsmPagedSunMipAllowed(const uint casterMask, const bool isAlwaysDyn, const bool isWindDyn,
+                           const int sunMip, const uint entry) {
   if(casterMask == 1u)
     return !isAlwaysDyn && (!isWindDyn || sunMip >= 2);
   if(casterMask == 2u)
-    return isAlwaysDyn || (isWindDyn && sunMip <= 1);
+    return isAlwaysDyn || (isWindDyn && sunMip <= 1) || !vsmEntryIsCached(entry);
+  return true;
+  }
+
+bool vsmPagedOmniAllowed(const uint casterMask, const bool isAlwaysDyn, const bool isWindDyn,
+                         const int dim, const uint entry) {
+  if(casterMask == 1u)
+    return !isAlwaysDyn && (!isWindDyn || dim <= 2);
+  if(casterMask == 2u)
+    return isAlwaysDyn || (isWindDyn && dim > 2) || !vsmEntryIsCached(entry);
   return true;
   }
 #endif
@@ -309,10 +324,15 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
   const bool isWindDyn   = (casterMask != 0u) ? isWindDynamicPagedInst(inst) : false;
   if(casterMask == 1u && isAlwaysDyn)
     return;
-  if(casterMask == 2u && !isAlwaysDyn && !isWindDyn && vsm.header.pageOmniCount == 0u)
+  if(casterMask == 2u && !isAlwaysDyn && !isWindDyn &&
+     vsm.header.uncachedOmniCount == 0u && vsm.header.uncachedSunCount == 0u)
     return;
-  const bool skipOmni = (casterMask == 1u);
-  const bool skipSun  = (casterMask == 2u) && !isAlwaysDyn && !isWindDyn;
+  const bool skipOmni = ((casterMask == 1u) && (isAlwaysDyn || vsm.header.pageOmniCount == 0u)) ||
+                        ((casterMask == 2u) && !isAlwaysDyn && !isWindDyn && vsm.header.uncachedOmniCount == 0u);
+  const bool skipSun  = ((casterMask == 1u) && (isAlwaysDyn || vsm.header.pagePlaced <= vsm.header.pageOmniCount)) ||
+                        ((casterMask == 2u) && !isAlwaysDyn && !isWindDyn && vsm.header.uncachedSunCount == 0u);
+  if(skipOmni && skipSun)
+    return;
 #endif
   // Shadow-only instances (e.g. paged meshes currently drawn via an impostor card) skip V_Main/V_HiZ
   // while continuing to cast shadows in V_Shadow0/1 and V_Vsm.
@@ -519,15 +539,18 @@ void runTask(const uint localTask, const uint laneStart, const uint laneStride) 
       uint bin = 0u;
       int  sunMip = 16;
       if(vsmPageIsOmni(data)) {
-        if(skipOmni || unpackVsmPageSize(data) == ivec2(0))
+        const ivec2 sz = unpackVsmPageSize(data);
+        if(skipOmni || sz == ivec2(0) || !vsmPagedOmniAllowed(casterMask, isAlwaysDyn, isWindDyn, sz.x, entry))
           continue;
-        const uvec2 light = unpackLightId(data);
-        hit = vsmOmniFaceTest(bounds, lights[light.x].pos, lights[light.x].range, light.y);
+        const uvec2       light  = unpackLightId(data);
+        const LightSource lx     = lights[light.x];
+        const float       sRange = lx.shadowRange > 0.0 ? lx.shadowRange : lx.range;
+        hit = vsmOmniFaceTest(bounds, lx.pos, sRange, light.y);
         if(hit)
-          bin = vsmLampBin(length(lights[light.x].pos - scene.camPos));
+          bin = vsmLampBin(length(lx.pos - scene.camPos));
         } else if(sunOk) {
         const ivec3 page = unpackVsmPageInfo(data);
-        if(!vsmPagedSunMipAllowed(casterMask, isAlwaysDyn, isWindDyn, page.z))
+        if(!vsmPagedSunMipAllowed(casterMask, isAlwaysDyn, isWindDyn, page.z, entry))
           continue;
         const ivec2 sz = unpackVsmPageSize(data);
         if(sz == ivec2(0))

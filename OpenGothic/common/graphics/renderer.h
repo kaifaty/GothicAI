@@ -632,10 +632,22 @@ class Renderer final {
       Tempest::StorageBuffer    cacheDrawZero;
       Tempest::StorageBuffer    dirtySlots;
       Tempest::StorageBuffer    copyPairs;
+      Tempest::StorageBuffer    frameTileStatic;
+      Tempest::StorageBuffer    frameTileUnused;
+      Tempest::StorageBuffer    staticTileGen;
+      Tempest::StorageBuffer    omniFaceSlot;
+      Tempest::StorageBuffer    omniCacheMeta;
+      Tempest::StorageBuffer    pageDataOwner;
+      Tempest::StorageBuffer    pagePrepDraw;
+      Tempest::StorageBuffer    pagePrepDrawZero;
+      Tempest::StorageBuffer    pageClearSlots;
       Tempest::StorageBuffer    pageTblOmni;
       Tempest::StorageBuffer    visibleLights;
       VsmCache::Controller      cacheCtrl;
+      VsmCache::OmniController  omniCtrl;
+      uint32_t                  omniCacheFrame = 0u;
       bool                      staticPageInit = false;
+      bool                      pageDataInit   = false;
 
       Tempest::StorageImage     vsmDbg;
 

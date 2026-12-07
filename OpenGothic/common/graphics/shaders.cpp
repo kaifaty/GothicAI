@@ -582,6 +582,8 @@ void Shaders::compileShaders() noexcept {
     vsmFogShadow       = computeShader("vsm_fog_shadow.comp.sprv");
 
     vsmCacheSync       = computeShader("vsm_cache_sync.comp.sprv");
+    vsmOmniCacheSync   = computeShader("vsm_omni_cache_sync.comp.sprv");
+    vsmPagePrepare     = computeShader("vsm_page_prepare.comp.sprv");
     vsmDispSplit       = computeShader("vsm_disp_split.comp.sprv");
     {
       RenderState cstate;
