@@ -12,33 +12,34 @@ ragdoll on
 living on
 walkmode walk
 
-# Case 1: Wide flat sunlit field — full body & feet visible (stand -> walk -> stop)
+# Case 1: Flat sunlit Khorinis cobblestones — full body, stride & boots 100% visible (stand -> walk -> stop)
 label parkour-loco
-goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
-wait 600
+goto NW_CITY_MERCHANT_TRADE_04
 clear 3000
-face -145
+face wp NW_CITY_MERCHANT_PATH_09
+face rel -10
+wait 600
 watch player
-cam follow 340 130 200
+cam follow 280 110 120
 wait 500
 rec parkour-loco
 wait 900
 walkmode walk
 hold forward 2200
 wait 2200
-wait 1400
+wait 1600
 pos
 stop
 
-# Case 2: Forward parkour roll -> 1-stage seamless handoff to calm stand
+# Case 2: Forward parkour roll on flat cobblestones -> 1-stage seamless handoff to calm stand
 label parkour-roll
 release all
-goto NW_BIGFARM_VORPOSTEN1_01_RIGHTFIELD_02
-wait 600
+goto NW_CITY_MERCHANT_TRADE_04
 clear 3000
-face -145
+face wp NW_CITY_MERCHANT_PATH_09
+wait 600
 watch player
-cam follow 340 130 200
+cam follow 300 115 120
 wait 400
 walkmode run
 rec parkour-roll
@@ -55,12 +56,12 @@ release all
 character prop table
 clear 3000
 goto pos 8470 128 1215
-wait 500
 face 90
+wait 600
 walkmode run
 watch player
 cam at 8770 250 1310 8470 210 1360
-wait 500
+wait 400
 rec parkour-table
 hold forward 550
 wait 250

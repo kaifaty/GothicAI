@@ -3,6 +3,7 @@
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -667,34 +668,48 @@ StepOutput SkillRouter::step(const BodyObservationInput& state, const StepComman
         locoAnchorClipY   = fWrap.rootPos[1];
         locoAnchorClipYaw = calcHeadingYaw({fWrap.rootRotWxyz[0], fWrap.rootRotWxyz[1], fWrap.rootRotWxyz[2], fWrap.rootRotWxyz[3]});
         }
+      const bool bothFeetDown = (state.eeContact[2] > 0.5f && state.eeContact[3] > 0.5f);
       const float driftXY = std::hypot(state.rootPos.x - locoAnchorPos.x, state.rootPos.y - locoAnchorPos.y);
-      if(driftXY > 0.65f) {
+      if(!bothFeetDown || driftXY > 0.65f) {
         locoAnchorPos.x = state.rootPos.x;
         locoAnchorPos.y = state.rootPos.y;
         }
       if(cmd.hasDesiredYaw) {
-        const float dYaw = std::clamp(wrapAngleRad(cmd.desiredYaw - locoAnchorYaw), -0.08f, 0.08f);
+        // Never corkscrew a standing character 180 deg on planted feet: stay within +-12.5 deg of physical yaw.
+        const float curYaw    = calcHeadingYaw(quatNorm(state.rootRotWxyz));
+        const float targetYaw = wrapAngleRad(curYaw + std::clamp(wrapAngleRad(cmd.desiredYaw - curYaw), -0.22f, 0.22f));
+        const float dYaw      = std::clamp(wrapAngleRad(targetYaw - locoAnchorYaw), -0.05f, 0.05f);
         locoAnchorYaw = wrapAngleRad(locoAnchorYaw + dYaw);
         }
       locoSinceMatch = 0;
       } else {
-      const bool startMovingNow = (desSpd >= 0.15f && cm.kind == 0);
-      const bool stopNow        = (desSpd < 0.15f && cm.kind != 0 && curSpd < 0.45f);
-      if(locoSinceMatch >= 6 || nearEnd || startMovingNow || stopNow) {
+      const bool wantStand      = (desSpd < 0.15f);
+      const bool wantRun        = (desSpd >= 2.2f);
+      const bool startMovingNow = (!wantStand && cm.kind == 0);
+      const bool stopNow        = (wantStand && cm.kind != 0 && curSpd < 0.18f);
+      const bool brakeNow       = (wantStand && cm.kind != 0 && cm.kind != 3 && cm.kind != 6 && curSpd >= 0.18f);
+      const bool promoteWalk    = (!wantStand && !wantRun && cm.kind == 1 && curSpd >= 0.55f && locoSinceMatch >= 16);
+      const bool promoteRun     = (wantRun && cm.kind != 5 && curSpd >= 0.85f && locoSinceMatch >= 16);
+      const bool modeChanged    = startMovingNow || stopNow || brakeNow || promoteWalk || promoteRun;
+      // Match Phase 1 DReConMotionMatcher dwell (36 frames = 1.2 s) so full natural human strides
+      // complete without mid-step clip thrashing!
+      const int32_t dwellSteps  = (cm.kind == 3 || cm.kind == 6) ? 90 : 36;
+      if(locoSinceMatch >= dwellSteps || nearEnd || modeChanged) {
         const float yaw = calcHeadingYaw(quatNorm(state.rootRotWxyz));
-        const float cy = std::cos(-yaw);
-        const float sy = std::sin(-yaw);
+        const float wantYaw = cmd.hasDesiredYaw ? wrapAngleRad(cmd.desiredYaw) : yaw;
+        const float qYaw = wantStand ? locoAnchorYaw : wantYaw;
+        const float cy = std::cos(-qYaw);
+        const float sy = std::sin(-qYaw);
         const float desLocX = cy * cmd.desiredVelX - sy * cmd.desiredVelY;
         const float desLocY = sy * cmd.desiredVelX + cy * cmd.desiredVelY;
         const float curLocX = cy * state.rootLinVel.x - sy * state.rootLinVel.y;
         const float curLocY = sy * state.rootLinVel.x + cy * state.rootLinVel.y;
 
-        // Critically-damped velocity spring (halflife=0.22s, matching Phase 1 motion_matcher.py)
-        // so starting from standstill smoothly selects start_walk / start_run instead of snapping mid-sprint.
+        // Critically-damped velocity spring (halflife=0.25s, matching Phase 1 motion_matcher.py)
         auto predictTraj = [](float cvx, float cvy, float dvx, float dvy,
                               float& d6x, float& d6y, float& d12x, float& d12y, float& v6x, float& v6y) {
           constexpr float dt = 1.f / 30.f;
-          const float y = (4.f * 0.69314718f) / 0.22f;
+          const float y = (4.f * 0.69314718f) / 0.25f;
           const float eydt = std::exp(-y * dt);
           float px = 0.f, py = 0.f;
           float vx = cvx, vy = cvy;
@@ -722,7 +737,6 @@ StepOutput SkillRouter::step(const BodyObservationInput& state, const StepComman
         const Vec3f lfLoc = quatRotate(qHeadInv, vecSub(state.bodyPosW[14], state.rootPos));
         qf[12] = rfLoc.x; qf[13] = rfLoc.y; qf[14] = rfLoc.z;
         qf[15] = lfLoc.x; qf[16] = lfLoc.y; qf[17] = lfLoc.z;
-        // [22..23] pelvis pitch & roll matching export_parkour_net.py!
         const float sinP = std::clamp(2.f * (rootQNorm.w * rootQNorm.y - rootQNorm.z * rootQNorm.x), -1.f, 1.f);
         qf[22] = std::asin(sinP);
         qf[23] = std::atan2(2.f * (rootQNorm.w * rootQNorm.x + rootQNorm.y * rootQNorm.z),
@@ -730,53 +744,80 @@ StepOutput SkillRouter::step(const BodyObservationInput& state, const StepComman
         qf[24] = state.dofPos[15]; qf[25] = state.dofPos[17];
         qf[26] = state.dofPos[22]; qf[27] = state.dofPos[24];
 
-        // Straight-forward locomotion: populate desired heading-change features qf[8..11] = 0
-        // and prefer straight forward strides over turning clips when moving straight.
+        // Exact Phase 1 motion_matcher.py mode-gated candidate pools + speed brackets.
         SmallNet::ParkourClipBank::LocoQueryFilter flt;
         flt.curClip    = int32_t(locoClipId);
         flt.curFrame   = locoFrame;
-        flt.hysteresis = (nearEnd || startMovingNow || stopNow) ? 0.f : 25.f;
-        if(desSpd < 0.15f) {
-          flt.allowedKindMask = (curSpd < 0.45f) ? (1u << 0) : ((1u << 0) | (1u << 3) | (1u << 6));
-          } else if(desSpd < 2.2f) {
-          flt.allowedKindMask = (curSpd < 0.45f) ? (1u << 1) : ((1u << 1) | (1u << 2));
-          if(curSpd < 0.45f) flt.minV0 = 0.25f; // skip idle lead-in frames on start_walk
+        flt.hysteresis = (nearEnd || modeChanged) ? 0.f : 6.f;
+        if(wantStand) {
+          if(curSpd < 0.18f) {
+            flt.allowedKindMask = (1u << 0);
+            } else {
+            flt.allowedKindMask = (curSpd > 1.75f) ? (1u << 6) : (1u << 3);
+            flt.minV0 = std::max(0.f, curSpd - 0.55f);
+            flt.maxV0 = curSpd + 0.45f;
+            }
+          } else if(!wantRun) {
+          if(curSpd < 0.42f) {
+            flt.allowedKindMask = (1u << 1);
+            flt.minV0 = 0.15f;
+            flt.maxV0 = curSpd + 0.45f;
+            } else {
+            flt.allowedKindMask = (1u << 2);
+            flt.minV0 = std::max(0.65f, std::min(desSpd - 0.35f, curSpd - 0.50f));
+            flt.maxV0 = std::min(desSpd + 0.30f, curSpd + 0.55f);
+            }
           } else {
-          // Launch cleanly via straight start_walk/walk into straight run (kind=5) to avoid curved start_run turn-ins.
-          flt.allowedKindMask = (curSpd < 0.85f) ? ((1u << 1) | (1u << 2)) : (1u << 5);
-          if(curSpd < 0.85f) flt.minV0 = 0.40f;
+          if(curSpd < 0.85f) {
+            flt.allowedKindMask = (1u << 1) | (1u << 2);
+            flt.minV0 = std::max(0.35f, curSpd);
+            } else {
+            flt.allowedKindMask = (1u << 5);
+            flt.minV0 = std::max(1.40f, curSpd - 0.60f);
+            }
           }
 
         const auto match = locoBank->queryLoco(qf, flt);
-        if(match.valid && (match.clipId != locoClipId || std::abs(int32_t(match.frame) - locoFrame) > 3)) {
-          const auto curVirtual = evaluateLocoRef(0, state);
+        if(match.valid && (nearEnd || modeChanged || match.clipId != locoClipId || std::abs(int32_t(match.frame) - locoFrame) > 5)) {
+          const auto prevRef = evaluateLocoRef(0, state);
           locoClipId = match.clipId;
           locoFrame  = int32_t(match.frame);
           const uint8_t newKind = locoBank->locoClip(locoClipId).kind;
           if(newKind == 0) {
-            // Entering calm stand: lock anchor ONCE at current standing spot.
             locoAnchorPos = {state.rootPos.x, state.rootPos.y, state.groundZ};
+            } else if(startMovingNow) {
+            // Leaving calm stand: re-center near physical pelvis (75% sim + 25% virtual).
+            locoAnchorPos = {
+              0.75f * state.rootPos.x + 0.25f * prevRef.rootPos[0],
+              0.75f * state.rootPos.y + 0.25f * prevRef.rootPos[1],
+              state.groundZ,
+              };
             } else {
-            // Moving: DReCon virtual-root coupling keeps forward stride lead while capping drift <= 0.35 m.
-            float ax = curVirtual.rootPos[0] + 0.35f * (state.rootPos.x - curVirtual.rootPos[0]);
-            float ay = curVirtual.rootPos[1] + 0.35f * (state.rootPos.y - curVirtual.rootPos[1]);
+            // Continuous stride loop: NEVER drag virtual root backward during active walking/running
+            // (matches drecon_planner.py / motion_matcher.py); only cap drift <= 0.55 m against walls.
+            float ax = prevRef.rootPos[0];
+            float ay = prevRef.rootPos[1];
             const float dx = ax - state.rootPos.x;
             const float dy = ay - state.rootPos.y;
             const float dist = std::hypot(dx, dy);
-            if(dist > 0.35f) {
-              const float sc = 0.35f / dist;
+            if(dist > 0.55f) {
+              const float sc = 0.55f / dist;
               ax = state.rootPos.x + dx * sc;
               ay = state.rootPos.y + dy * sc;
               }
             locoAnchorPos = {ax, ay, state.groundZ};
             }
-          // Smoothly track desired heading (wrap to [-Pi, Pi]) so clip yaw aligns with desired velocity.
-          const float wantYaw = cmd.hasDesiredYaw ? wrapAngleRad(cmd.desiredYaw) : yaw;
-          locoAnchorYaw = wantYaw;
+          locoAnchorYaw = qYaw;
           const auto f0 = locoBank->sampleFrame(locoClipId, locoFrame);
           locoAnchorClipX   = f0.rootPos[0];
           locoAnchorClipY   = f0.rootPos[1];
           locoAnchorClipYaw = calcHeadingYaw({f0.rootRotWxyz[0], f0.rootRotWxyz[1], f0.rootRotWxyz[2], f0.rootRotWxyz[3]});
+
+          // Smooth quadratic inertialization across EVERY loco clip switch (eliminates jerky stride snaps!).
+          inertializeLeft   = (newKind == 0) ? InertializeFrames : ((newKind == 3 || newKind == 6) ? 6 : 8);
+          inertializeDeltaZ = prevRef.rootPos[2] - (locoAnchorPos.z + f0.rootPos[2]);
+          for(size_t i = 0; i < DofCount; ++i)
+            inertializeDeltaDp[i] = prevRef.dofPos[i] - f0.dofPos[i];
           }
         locoSinceMatch = 0;
         }
@@ -895,9 +936,10 @@ void JoltActiveDriver::bind(const std::vector<BoneRole>& partRoles,
 
   // T-pose limb alignment: if a rig's bind pose is A-pose (arms angled down, e.g. legacy BIP01),
   // rotate each arm's bind reference frame to horizontal T-pose (+Y left / -Y right) via shortest arc.
+  // Propagate forearm alignment onto hands as well so neutral wrist hold never twists the wrists!
   // On X-SOMA (already horizontal T-pose), shortestArcQuat is identity (0 deg correction).
   if(bindWorldPosJolt.size() == partRoles.size()) {
-    auto alignLimbToTPose = [&](size_t parentCi, size_t childCi, Vec3f canonicalDir) {
+    auto alignLimbToTPose = [&](size_t parentCi, size_t childCi, Vec3f canonicalDir, int32_t extraChildCi = -1) {
       const int32_t pIdx = bindings[parentCi].joltPartIndex;
       const int32_t cIdx = bindings[childCi].joltPartIndex;
       if(pIdx < 0 || cIdx < 0 || size_t(pIdx) >= bindWorldPosJolt.size() || size_t(cIdx) >= bindWorldPosJolt.size())
@@ -908,11 +950,20 @@ void JoltActiveDriver::bind(const std::vector<BoneRole>& partRoles,
       // Policy expects q_world_in_Tpose = q_align * q_world_in_bind => q_bind_Tpose = q_align * q_bind_raw.
       const QuatWxyz qAlign = shortestArcQuat(dir, canonicalDir);
       bindings[parentCi].bindRotPolicy = quatNorm(quatMul(qAlign, bindings[parentCi].bindRotPolicy));
+      if(extraChildCi >= 0 && bindings[size_t(extraChildCi)].joltPartIndex >= 0)
+        bindings[size_t(extraChildCi)].bindRotPolicy = quatNorm(quatMul(qAlign, bindings[size_t(extraChildCi)].bindRotPolicy));
       };
-    alignLimbToTPose(3, 4, {0.f, -1.f, 0.f}); // RightUpperArm -> RightLowerArm (-Y in Policy T-pose)
-    alignLimbToTPose(4, 5, {0.f, -1.f, 0.f}); // RightLowerArm -> RightHand
-    alignLimbToTPose(6, 7, {0.f,  1.f, 0.f}); // LeftUpperArm  -> LeftLowerArm  (+Y in Policy T-pose)
-    alignLimbToTPose(7, 8, {0.f,  1.f, 0.f}); // LeftLowerArm  -> LeftHand
+    alignLimbToTPose(3, 4, {0.f, -1.f, 0.f});     // RightUpperArm -> RightLowerArm (-Y in Policy T-pose)
+    alignLimbToTPose(4, 5, {0.f, -1.f, 0.f}, 5);  // RightLowerArm + RightHand
+    alignLimbToTPose(6, 7, {0.f,  1.f, 0.f});     // LeftUpperArm  -> LeftLowerArm  (+Y in Policy T-pose)
+    alignLimbToTPose(7, 8, {0.f,  1.f, 0.f}, 8);  // LeftLowerArm  + LeftHand
+    // Align legs to vertical -Z in Policy T-pose so rigs with sloped bind-pose legs (e.g. legacy BIP01,
+    // whose ankles sit ~8 cm behind hips in bind pose) place ankles directly under the pelvis at q=0.
+    // On X-SOMA and humanoid.xml (already vertical), shortestArcQuat is identity (0 deg).
+    alignLimbToTPose(9,  10, {0.f, 0.f, -1.f});   // RightThigh -> RightCalf
+    alignLimbToTPose(10, 11, {0.f, 0.f, -1.f});   // RightCalf  -> RightFoot
+    alignLimbToTPose(12, 13, {0.f, 0.f, -1.f});   // LeftThigh  -> LeftCalf
+    alignLimbToTPose(13, 14, {0.f, 0.f, -1.f});   // LeftCalf   -> LeftFoot
     }
   }
 
@@ -952,9 +1003,12 @@ bool JoltActiveDriver::extractObservation(const JPH::Ragdoll& ragdoll,
     const auto& pFoot = settings->mParts[size_t(bindings[11].joltPartIndex)];
     const float pelvY = float(pPelv.mPosition.GetY());
     float footBottomY = float(pFoot.mPosition.GetY()) - 0.05f;
-    if(pFoot.GetShape() != nullptr) {
-      const auto wb = pFoot.GetShape()->GetWorldSpaceBounds(
-        JPH::Mat44::sRotationTranslation(pFoot.mRotation, JPH::Vec3(pFoot.mPosition)),
+    const JPH::BodyID rFootId = bodyOf(11);
+    const JPH::ShapeRefC footShape = !rFootId.IsInvalid() ? bi.GetShape(rFootId) : JPH::ShapeRefC(pFoot.GetShape());
+    if(footShape != nullptr) {
+      const JPH::Vec3 footComWorld = JPH::Vec3(pFoot.mPosition) + pFoot.mRotation * footShape->GetCenterOfMass();
+      const auto wb = footShape->GetWorldSpaceBounds(
+        JPH::Mat44::sRotationTranslation(pFoot.mRotation, footComWorld),
         JPH::Vec3::sReplicate(1.f));
       footBottomY = wb.mMin.GetY();
       }
@@ -1248,8 +1302,11 @@ void JoltActiveDriver::preparePhysicsBodies(JPH::Ragdoll& ragdoll, JPH::PhysicsS
     if(pi >= 0 && size_t(pi) < ragdoll.GetBodyCount())
       bi.SetFriction(ragdoll.GetBodyID(pi), 1.0f);
     }
-  // Replace round capsule feet with flat shoe-box soles (9 cm wide x 5.5 cm tall x 17.7 cm long)
-  // so ankle motors have real ground support polygon for standing & walking balance.
+  // Replace round capsule feet with flat shoe-box soles (9.6 cm wide x 5.5 cm tall x 19.0 cm long)
+  // anchored directly under the ankle joint (5.0 cm heel behind ankle, 14.0 cm forefoot ahead, matching
+  // humanoid.xml support polygon), with sole BOTTOM flush with the bind ground plane (Y=0) and
+  // CenterOfMass preserved identically via OffsetCenterOfMassShape (zero deltaCOM on ankle constraint!).
+  const auto* settings = ragdoll.GetRagdollSettings();
   for(size_t footCi : {size_t(11), size_t(14)}) {
     const int32_t pi = bindings[footCi].joltPartIndex;
     if(pi < 0 || size_t(pi) >= ragdoll.GetBodyCount())
@@ -1258,11 +1315,34 @@ void JoltActiveDriver::preparePhysicsBodies(JPH::Ragdoll& ragdoll, JPH::PhysicsS
     if(bid.IsInvalid())
       continue;
     const JPH::ShapeRefC oldShape = bi.GetShape(bid);
-    const JPH::Vec3 soleCenter = oldShape ? oldShape->GetLocalBounds().GetCenter() : JPH::Vec3::sZero();
-    JPH::ShapeRefC box = new JPH::BoxShape(JPH::Vec3(0.045f, 0.0275f, 0.0885f));
-    const JPH::Quat soleRot = policyToJoltQuat(quatConj(bindings[footCi].bindRotPolicy)).Normalized();
-    JPH::ShapeRefC sole = new JPH::RotatedTranslatedShape(soleCenter, soleRot, box);
-    bi.SetShape(bid, sole, false, JPH::EActivation::Activate);
+    const JPH::Quat bindRotJolt   = policyToJoltQuat(bindings[footCi].bindRotPolicy).Normalized();
+    const JPH::Quat soleRot       = bindRotJolt.Conjugated().Normalized();
+    const JPH::Vec3 comOld        = oldShape ? oldShape->GetCenterOfMass() : JPH::Vec3::sZero();
+    constexpr float soleHalfY     = 0.0275f;
+    float soleBottomCh            = -0.055f;
+    if(oldShape) {
+      const JPH::Mat44 comBindXf = JPH::Mat44::sRotationTranslation(bindRotJolt, bindRotJolt * comOld);
+      const auto charBounds      = oldShape->GetWorldSpaceBounds(comBindXf, JPH::Vec3::sReplicate(1.f));
+      soleBottomCh               = charBounds.mMin.GetY();
+      if(settings != nullptr && size_t(pi) < settings->mParts.size()) {
+        const float bindAnkleY = float(settings->mParts[size_t(pi)].mPosition.GetY());
+        // Clamp against bind-pose ground plane (Y=0) so HitZones toe-sphere padding below the boot
+        // sole cannot push the collider below the visual boot bottom!
+        if(bindAnkleY > 0.04f && bindAnkleY < 0.25f)
+          soleBottomCh = std::max(soleBottomCh, -bindAnkleY);
+        }
+      }
+    // Support polygon matches the real boot sole: 5.0 cm heel behind ankle, 18.0 cm forefoot/toe ahead
+    // (1.90 m Hero boot is ~23 cm long; keeps ankles solidly supported during stand, stride, and braking).
+    const JPH::Vec3 boxCtrCh(0.f, soleBottomCh + soleHalfY, 0.065f);
+    const JPH::Vec3 soleCenterLocal = soleRot * boxCtrCh;
+    JPH::ShapeRefC box  = new JPH::BoxShape(JPH::Vec3(0.050f, soleHalfY, 0.115f));
+    JPH::ShapeRefC sole = new JPH::RotatedTranslatedShape(soleCenterLocal, soleRot, box);
+    const JPH::Vec3 comDelta = comOld - sole->GetCenterOfMass();
+    JPH::ShapeRefC finalSole = (comDelta.LengthSq() > 1.e-8f)
+      ? JPH::ShapeRefC(new JPH::OffsetCenterOfMassShape(sole, comDelta))
+      : sole;
+    bi.SetShape(bid, finalSole, false, JPH::EActivation::Activate);
     }
   // Ensure passive constraint limits allow full athletic roll/mantle ROM (160 deg = 2.8 rad; policy enforces exact anatomical limits).
   for(size_t i = 0; i < ragdoll.GetConstraintCount(); ++i) {

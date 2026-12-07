@@ -23,6 +23,12 @@ inline float gothicRotRadToPolicyYaw(float rotRad) {
   return rotRad - 0.5f * Pi;
   }
 
+inline float wrapAngleRad(float a) {
+  while(a >  Pi) a -= 2.f * Pi;
+  while(a < -Pi) a += 2.f * Pi;
+  return a;
+  }
+
 } // namespace
 
 bool Npc::isParkourSkillpacksActive() const {
@@ -182,8 +188,9 @@ bool Npc::tickParkourSkillpacks(uint64_t /*dt*/) {
     return false;
     }
 
-  // If teleported (e.g. goto / zone jump), Npc::position() diverges from the ragdoll pelvis:
-  // cleanly release and re-spawn upright at the new location on the same tick.
+  // If teleported (e.g. goto / zone jump) or snapped by a scripted face (>30 deg in a single tick),
+  // cleanly release and re-spawn upright at the new location/orientation on the same tick.
+  const float curPsi = gothicRotRadToPolicyYaw(rotationRad());
   if(parkourActive && ragdoll) {
     const auto pelv = ragdoll->pelvisTransform();
     const Vec3 pCm(pelv.at(3,0), pelv.at(3,1), pelv.at(3,2));
@@ -191,7 +198,9 @@ bool Npc::tickParkourSkillpacks(uint64_t /*dt*/) {
     const float dx = npcPos.x - pCm.x;
     const float dy = (npcPos.y + 88.f) - pCm.y;
     const float dz = npcPos.z - pCm.z;
-    if((dx * dx + dy * dy + dz * dz) > 150.f * 150.f) {
+    const bool teleported = (dx * dx + dy * dy + dz * dz) > 150.f * 150.f;
+    const bool snappedYaw = parkourHasDesiredYaw && std::abs(wrapAngleRad(curPsi - parkourDesiredYaw)) > 0.50f;
+    if(teleported || snappedYaw) {
       stopParkourSkillpacks(false);
       }
     }
@@ -246,8 +255,10 @@ bool Npc::tickParkourSkillpacks(uint64_t /*dt*/) {
     } else {
     cmd.desiredVelX   = 0.f;
     cmd.desiredVelY   = 0.f;
-    cmd.desiredYaw    = gothicRotRadToPolicyYaw(rotationRad());
+    cmd.desiredYaw    = curPsi;
     cmd.hasDesiredYaw = true;
+    parkourDesiredYaw    = curPsi;
+    parkourHasDesiredYaw = true;
     }
   ragdoll->setParkourCommand(cmd);
 
