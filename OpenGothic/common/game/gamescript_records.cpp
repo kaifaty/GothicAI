@@ -297,6 +297,34 @@ void GameScript::initializeInstanceNpc(const std::shared_ptr<NpcInstance>& npc, 
                 return uint32_t(idx);
               return std::nullopt;
               };
+            if(applyEquip || applyInv) {
+              struct ExistingItem {
+                modkit::ItemUid uid;
+                size_t          clsId    = 0;
+                uint32_t        count    = 0;
+                bool            equipped = false;
+                };
+              std::vector<ExistingItem> toRemove;
+              for(auto it = actor->inventory().iterator(Inventory::T_Inventory); it.isValid(); ++it) {
+                const bool eq = it.isEquipped();
+                if((applyEquip && eq) || (applyInv && !eq))
+                  toRemove.push_back(ExistingItem{it->uid(), it->clsId(), uint32_t(it.count()), eq});
+                }
+              for(const auto& item : toRemove) {
+                if(item.equipped) {
+                  if(item.uid.valid())
+                    actor->unequipItemByUid(item.uid);
+                  else
+                    actor->unequipItem(item.clsId);
+                  }
+                if(item.count > 0) {
+                  if(item.uid.valid())
+                    actor->delItemByUid(item.uid, item.count);
+                  else
+                    actor->delItem(item.clsId, item.count);
+                  }
+                }
+              }
             if(applyEquip) {
               for(const auto& itemId : arch->equipment) {
                 if(auto rtId = resolveItemRtId(itemId)) {

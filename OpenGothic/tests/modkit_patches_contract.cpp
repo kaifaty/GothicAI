@@ -776,6 +776,15 @@ void testCodexReviewRegressions(const fs::path& tmpRoot) {
     CHECK(reg.rules().xpBase == 600);
     CHECK(reg.rules().xpStep == 250);
     CHECK(reg.rules().lpPerLevel == 15);
+    // Codex P2 (4820884434): rules.xp_thresholds supports array_add & array_remove cleanly
+    {
+      ContentRegistry xpReg;
+      std::vector<std::string> xpWarn;
+      std::string xpErr;
+      CHECK(xpReg.loadDataJson("base_gothic", R"({"rules":{"xp_thresholds":[500,1500]}})", xpErr));
+      CHECK(xpReg.applyPatchesJson("rules_mod_b", R"({"patches":[{"domain":"rules","target":"base_gothic:rules","op":"array_add","field":"xp_thresholds","value":3000},{"domain":"rules","target":"base_gothic:rules","op":"array_remove","field":"xp_thresholds","value":500}]})", xpWarn, xpErr) && xpErr.empty());
+      CHECK((xpReg.rules().xpThresholds == std::vector<int32_t>{1500, 3000}));
+    }
 
     // Explicit foreign "id" in data/rules.json must still be rejected
     ContentRegistry badReg;
@@ -1276,6 +1285,8 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
        << R"({"domain":"trades","target":"base_gothic:b_givetradeinv_addon_samuel","op":"array_add","field":"batches[0].grants","value":{"item_id":"base_gothic:itmw_1h_sld_sword","amount":1}},)"
        << R"({"domain":"trades","target":"base_gothic:b_givetradeinv_addon_samuel","op":"array_add","field":"batches[0].grants","value":{"item_symbol":"ITFO_CHEESE","amount":2}},)"
        << R"({"domain":"npcs","target":"base_gothic:vlk_413_bosper","op":"merge","set":{"level":44,"attrs.str":111}},)"
+       << R"({"domain":"npcs","target":"base_gothic:vlk_407_hakon","op":"merge","set":{"inventory":[{"item_id":"base_gothic:itfo_cheese","count":4}]}},)"
+       << R"({"domain":"npcs","target":"base_gothic:mil_312_wulfgar","op":"merge","set":{"inventory":[]}},)"
        << R"({"domain":"npcs","target":"base_gothic:vlk_410_baltram","op":"disable"},)"
        << R"({"domain":"placements","target":"base_gothic:newworld_12","op":"merge","field":"yaw","value":137.0},)"
        << R"({"domain":"dialogs","target":"base_gothic:dia_matteo_exit","op":"merge","field":"title","value":"PATCHED_MATTEO_EXIT"},)"
@@ -1548,6 +1559,28 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
   {
     const auto baltramIdOpt = reg.runtimeIdOfNpc("base_gothic:vlk_410_baltram");
     CHECK(baltramIdOpt.has_value() && world->findNpcByInstance(*baltramIdOpt) == nullptr);
+  }
+
+  // Codex P2 (4820884420): stock NPC inventory replacement preserves equipment and clears old stock inventory
+  {
+    auto countInv = [](Npc* n, bool eqOnly) -> size_t {
+      size_t total = 0;
+      for(auto it = n->inventory().iterator(Inventory::T_Inventory); it.isValid(); ++it)
+        if(it.isEquipped() == eqOnly)
+          total += it.count();
+      return total;
+      };
+    const auto hakonIdOpt   = reg.runtimeIdOfNpc("base_gothic:vlk_407_hakon");
+    const auto wulfgarIdOpt = reg.runtimeIdOfNpc("base_gothic:mil_312_wulfgar");
+    Npc* hakon   = hakonIdOpt ? world->findNpcByInstance(*hakonIdOpt) : nullptr;
+    Npc* wulfgar = wulfgarIdOpt ? world->findNpcByInstance(*wulfgarIdOpt) : nullptr;
+    CHECK(hakon != nullptr && wulfgar != nullptr);
+    if(hakon != nullptr) {
+      CHECK(countInv(hakon, true) >= 1u && countInv(hakon, false) == 4u && hakon->itemCount(*cheeseIdOpt) == 4u);
+      }
+    if(wulfgar != nullptr) {
+      CHECK(countInv(wulfgar, true) >= 1u && countInv(wulfgar, false) == 0u);
+      }
   }
 
   // Codex P2 (4820522649): trade live-symbol item_symbol grants (RI_PROTFIRE02) exported & granted

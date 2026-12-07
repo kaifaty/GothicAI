@@ -1309,16 +1309,6 @@ bool applyRulesPath(RulesDef& rules, const std::vector<PathSeg>& segs, std::stri
     if(k == "combat_formula_hook")   return expectString(val, rules.combatFormulaHook, fullPath, error);
     if(k == "level_up_hook")         return expectString(val, rules.levelUpHook, fullPath, error);
     if(k == "disabled")              return expectBool(val, rules.disabled, fullPath, error);
-    if(k == "xp_thresholds") {
-      if(!val.IsArray()) { error = "Patch 'xp_thresholds' must be an array"; return false; }
-      std::vector<int32_t> next;
-      for(const auto& el : val.GetArray()) {
-        if(!el.IsInt()) { error = "xp_thresholds element must be int"; return false; }
-        next.push_back(el.GetInt());
-        }
-      rules.xpThresholds = std::move(next);
-      return true;
-      }
     }
   if(k == "xp_thresholds") {
     if(segs.size() == 1 && op == "array_add") {
@@ -1332,6 +1322,16 @@ bool applyRulesPath(RulesDef& rules, const std::vector<PathSeg>& segs, std::stri
       if(!expectInt32(val, v, fullPath, error)) return false;
       rules.xpThresholds.erase(std::remove(rules.xpThresholds.begin(), rules.xpThresholds.end(), v),
                                rules.xpThresholds.end());
+      return true;
+      }
+    if(segs.size() == 1 && (op == "set" || op == "merge")) {
+      if(!val.IsArray()) { error = "Patch 'xp_thresholds' must be an array"; return false; }
+      std::vector<int32_t> next;
+      for(const auto& el : val.GetArray()) {
+        if(!el.IsInt()) { error = "xp_thresholds element must be int"; return false; }
+        next.push_back(el.GetInt());
+        }
+      rules.xpThresholds = std::move(next);
       return true;
       }
     if(segs.size() == 2 && segs[1].index.has_value() && *segs[1].index < rules.xpThresholds.size())
