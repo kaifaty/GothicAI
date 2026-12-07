@@ -94,7 +94,7 @@ inline void setOmniCacheEnabled(std::optional<bool> ov) {
   omniEnabledOverride() = ov;
   }
 
-// Physical top-left tile coordinates in staticPageData (rows 48..63) for an omni cache slot [0..351].
+// Physical top-left tile coordinates in staticPageData (rows 32..63) for an omni cache slot [0..559].
 inline uint32_t omniSlotSize(uint32_t slot) {
   if(slot < OmniSlots4)
     return 4u;
@@ -266,7 +266,7 @@ class ToroidalTable final {
     bool                           overflow_    = false;
   };
 
-// Pure CPU mirror of vsm_omni_cache_sync.comp's 3-bucket static omni-face pool (32x 4x4, 64x 2x2, 256x 1x1).
+// Pure CPU mirror of vsm_omni_cache_sync.comp's 3-bucket static omni-face pool (80x 4x4, 96x 2x2, 384x 1x1).
 class OmniPoolTable final {
   public:
     struct SlotMeta {

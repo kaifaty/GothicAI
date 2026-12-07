@@ -9,7 +9,7 @@
 
 // Nanite Phase 3.3 + 5.1b — VSM Static Sun Page Cache Sync.
 // Inspects every active sun page in this frame's 32x32x16 pageTbl, looks up its exact world-grid
-// coordinate (wx, wy, mip) in the 32x32x16 toroidal cache table (rows 0..47 = 3072 tiles of staticPageData),
+// coordinate (wx, wy, mip) in the 32x32x16 toroidal cache table (rows 0..31 = 2048 tiles of staticPageData),
 // and emits:
 //   - frameTileStatic[dstSlot]: physical static tile index (or VSM_TILE_UNCACHED on overflow)
 //   - staticTileGen[staticSlot]: incremented on every cache miss so vsm_page_prepare invalidates stale pageData

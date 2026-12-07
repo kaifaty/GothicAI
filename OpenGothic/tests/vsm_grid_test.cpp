@@ -331,8 +331,8 @@ void omniPageCacheContract() {
   ctrl.invalidate();
   require(ctrl.update(2u) && ctrl.epoch() == ep1 + 2u, "explicit invalidate must bump omni epoch");
 
-  // 2. Physical tile layout invariant: rows 0..47 belong to sun [0..3071]; rows 48..63 belong to omni [3072..4095],
-  //    every omni slot (32x 4x4, 64x 2x2, 256x 1x1) maps strictly inside [3072..4095] with zero overlap.
+  // 2. Physical tile layout invariant: rows 0..31 belong to sun [0..2047]; rows 32..63 belong to omni [2048..4095],
+  //    every omni slot (80x 4x4, 96x 2x2, 384x 1x1) maps strictly inside [2048..4095] with zero overlap.
   std::array<uint8_t, VsmCache::MaxPhysicalPages> tileUsed {};
   uint32_t omniTileCount = 0u;
   for(uint32_t s = 0u; s < VsmCache::OmniTotalSlots; ++s) {
@@ -341,7 +341,7 @@ void omniPageCacheContract() {
     const uint32_t col  = base % VsmCache::PagePerRow;
     const uint32_t row  = base / VsmCache::PagePerRow;
     require(row >= VsmCache::SunStaticRows && row + sz <= VsmCache::PagePerRow && col + sz <= VsmCache::PagePerRow,
-            "omni slot must stay strictly inside staticPageData rows 48..63");
+            "omni slot must stay strictly inside staticPageData rows 32..63");
     for(uint32_t dy = 0u; dy < sz; ++dy) {
       for(uint32_t dx = 0u; dx < sz; ++dx) {
         const uint32_t t = (row + dy) * VsmCache::PagePerRow + (col + dx);
@@ -353,7 +353,7 @@ void omniPageCacheContract() {
       }
     }
   require(omniTileCount == (VsmCache::MaxPhysicalPages - VsmCache::MaxSunPhysicalPages),
-          "omni buckets must pack rows 48..63 completely (1024 tiles)");
+          "omni buckets must pack rows 32..63 completely (2048 tiles)");
 
   // 3. OmniPoolTable: hit on color flicker, in-place refresh on spatialEpoch bump, resize without leaks,
   //    volatile bypass (epoch == 0), LRU eviction, and overflow fallback.

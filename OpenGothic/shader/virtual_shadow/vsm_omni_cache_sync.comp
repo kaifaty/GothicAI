@@ -10,7 +10,7 @@
 // Runs as a single 256-lane workgroup right after vsm_cache_sync.comp (sun):
 //   1. Marks vsm.header.cachedBits[entry] for every active sun stripe whose tiles are all cached.
 //   2. Resolves every active omni face (1x1, 2x2, 4x4) against the 3-bucket static omni pool
-//      in rows 48..63 of staticPageData (32x 4x4, 64x 2x2, 256x 1x1):
+//      in rows 32..63 of staticPageData (80x 4x4, 96x 2x2, 384x 1x1):
 //        - Hit (same lightSpatialEpoch & omniWorldEpoch & size) -> 0 static geometry rendered!
 //        - In-place refresh (same slot size, changed epoch)     -> reuses slot in-place, emits dirty entry.
 //        - Miss (new face or resized face)                      -> allocates empty or LRU slot not used this frame.
@@ -28,7 +28,7 @@ layout(binding = 0, std430) buffer            PagesBuf      { VsmHeader header; 
 layout(binding = 1, std430) buffer            DirtyPagesBuf { VsmHeader header; uint pageList[]; } dirtyVsm;
 layout(binding = 2, std430) readonly buffer   LightEpochBuf { uint      lightSpatialEpoch[]; };
 layout(binding = 3, std430) buffer            FaceSlotBuf   { uint      omniFaceSlot[]; };
-layout(binding = 4, std430) buffer            OmniMetaBuf   { uvec4     omniCacheMeta[]; };    // [352]: (faceIdx+1, lightEp, worldEp, lastUsedFrame)
+layout(binding = 4, std430) buffer            OmniMetaBuf   { uvec4     omniCacheMeta[]; };    // [560]: (faceIdx+1, lightEp, worldEp, lastUsedFrame)
 layout(binding = 5, std430) buffer            FrameTileBuf  { uint      frameTileStatic[]; };  // [4096]: staticTile | VSM_TILE_UNCACHED | VSM_TILE_UNUSED
 layout(binding = 6, std430) buffer            StaticGenBuf  { uint      staticTileGen[]; };    // [4096]: monotonic content generation per static tile
 layout(binding = 7, std430) buffer            CacheDrawBuf  { uint      cacheDraw[]; };        // [0..3]=clearInd, [8]=dirty, [12]=omniHits, [13]=omniMisses

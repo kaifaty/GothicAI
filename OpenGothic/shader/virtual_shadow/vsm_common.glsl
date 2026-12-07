@@ -24,14 +24,14 @@ const int VSM_MAX_PAGES     = VSM_PAGE_PER_ROW * VSM_PAGE_PER_ROW; // 4096
 const int VSM_CLIPMAP_SIZE  = VSM_PAGE_SIZE * VSM_PAGE_TBL_SIZE;
 // Shared 8192x8192 staticPageData atlas layout (VsmCache, common/graphics/vsmcache.h):
 //   rows  0..31 (2048 tiles): sun static pages (1x1)
-//   rows 32..55 (1536 tiles): 96 omni 4x4 face slots [0..95]
-//   rows 56..61 ( 384 tiles): 96 omni 2x2 face slots [96..191]
-//   rows 62..63 ( 128 tiles): 128 omni 1x1 face slots [192..319]
+//   rows 32..51 (1280 tiles): 80 omni 4x4 face slots [0..79]
+//   rows 52..57 ( 384 tiles): 96 omni 2x2 face slots [80..175]
+//   rows 58..63 ( 384 tiles): 384 omni 1x1 face slots [176..559]
 const uint VSM_MAX_SUN_STATIC_PAGES = 32u * uint(VSM_PAGE_PER_ROW); // 2048
 const uint VSM_OMNI_SLOTS_4         = 80u;
 const uint VSM_OMNI_SLOTS_2         = 96u;
 const uint VSM_OMNI_SLOTS_1         = 384u;
-const uint VSM_OMNI_TOTAL_SLOTS     = VSM_OMNI_SLOTS_4 + VSM_OMNI_SLOTS_2 + VSM_OMNI_SLOTS_1; // 320
+const uint VSM_OMNI_TOTAL_SLOTS     = VSM_OMNI_SLOTS_4 + VSM_OMNI_SLOTS_2 + VSM_OMNI_SLOTS_1; // 560
 const uint VSM_PAGE_WORDS           = uint((VSM_MAX_PAGES + 31) / 32); // 128
 const uint VSM_TILE_UNCACHED        = 0xFFFFFFFEu;
 const uint VSM_TILE_UNUSED          = 0xFFFFFFFFu;
