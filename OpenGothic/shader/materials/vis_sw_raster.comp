@@ -135,10 +135,13 @@ void rasterizeTriangle(const vec2 p0, const vec2 p1, const vec2 p2,
   const int stepY20 = -e20.x * SUB;
 
   // NDC z is affine in screen space (projective invariant of z/w).
+  // Use delta form z0 + u*(z1-z0) + v*(z2-z0) so constant-Z triangles have 0 ULP error.
   const float invArea = -1.0 / float(areaSub);
-  float zRow = (float(row12) * z0 + float(row20) * z1 + float(row01) * z2) * invArea;
-  const float dzDx = (float(stepX12) * z0 + float(stepX20) * z1 + float(stepX01) * z2) * invArea;
-  const float dzDy = (float(stepY12) * z0 + float(stepY20) * z1 + float(stepY01) * z2) * invArea;
+  const float dz10 = z1 - z0;
+  const float dz20 = z2 - z0;
+  float zRow = z0 + (float(row20) * dz10 + float(row01) * dz20) * invArea;
+  const float dzDx = (float(stepX20) * dz10 + float(stepX01) * dz20) * invArea;
+  const float dzDy = (float(stepY20) * dz10 + float(stepY01) * dz20) * invArea;
 
   row01 += bias01;
   row12 += bias12;
@@ -154,8 +157,12 @@ void rasterizeTriangle(const vec2 p0, const vec2 p1, const vec2 p2,
       if((c01 | c12 | c20) >= 0) {
         if(z >= 0.0 && z <= 1.0) {
           const float existingZ = texelFetch(zbufferTex, ivec2(px, py), 0).r;
-          if(z <= existingZ) {
-            const uint depthKey = 0xFFFFFFFFu - floatBitsToUint(z);
+          // Allow 8 ULP slack so HW drawHiZ prepass depth never self-rejects the same triangle in SW;
+          // clamp stored depth to existingZ so vis_resolve's LEqual gl_FragDepth always passes too.
+          const float zLimit = (existingZ < 1.0) ? uintBitsToFloat(floatBitsToUint(existingZ) + 8u) : 1.0;
+          if(z <= zLimit) {
+            const float zOut = min(z, existingZ);
+            const uint depthKey = 0xFFFFFFFFu - floatBitsToUint(zOut);
 #if defined(VISBUF_64)
             const uint64_t packed = (uint64_t(depthKey) << 32ul) | uint64_t(payload);
             atomicMax(visBuf64[rowBase + uint(px)], packed);
@@ -234,17 +241,19 @@ void main() {
         const float maxPx = max(p0.x, max(p1.x, p2.x));
         const float minPy = min(p0.y, min(p1.y, p2.y));
         const float maxPy = max(p0.y, max(p1.y, p2.y));
-        // Quick subpixel empty-bbox cull (rejects ~50% of subpixel micro-triangles in 4 ops).
-        if(ceil(minPx - 0.5) <= floor(maxPx - 0.5) &&
-           ceil(minPy - 0.5) <= floor(maxPy - 0.5) &&
-           maxPx >= 0.0 && minPx <= viewport.x &&
-           maxPy >= 0.0 && minPy <= viewport.y) {
-          const float span = max(maxPx - minPx, maxPy - minPy);
-          // Keep |e| <= 16384 subpixels so 2 * |e|^2 <= 5.37e8 (< INT32_MAX / 4): zero signed int overflow.
-          const int subShift = (span <= 64.0) ? 8 : ((span <= 1024.0) ? 4 : 2);
+        const float span = max(maxPx - minPx, maxPy - minPy);
+        // Keep |e| <= 16384 subpixels so 2 * |e|^2 <= 5.37e8 (< INT32_MAX / 4): zero signed int overflow.
+        const int subShift = (span <= 64.0) ? 8 : ((span <= 1024.0) ? 4 : 2);
+        // Expand quick empty-bbox cull conservatively by max subpixel rounding error (0.5 / SUB)
+        // so snapped vertices in rasterizeTriangle can never be falsely rejected.
+        const float snapPad = 0.5 / float(1 << subShift);
+        if(span <= 4096.0 &&
+           ceil(minPx - 0.5 - snapPad) <= floor(maxPx - 0.5 + snapPad) &&
+           ceil(minPy - 0.5 - snapPad) <= floor(maxPy - 0.5 + snapPad) &&
+           maxPx + snapPad >= 0.0 && minPx - snapPad <= viewport.x &&
+           maxPy + snapPad >= 0.0 && minPy - snapPad <= viewport.y) {
           const uint payload = ((sVisClusterIdx + 1u) << 7u) | (lane & 0x3Fu);
-          if(span <= 4096.0)
-            rasterizeTriangle(p0, p1, p2, ndc0.z, ndc1.z, ndc2.z, payload, subShift);
+          rasterizeTriangle(p0, p1, p2, ndc0.z, ndc1.z, ndc2.z, payload, subShift);
           }
         }
       }

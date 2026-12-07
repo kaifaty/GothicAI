@@ -402,8 +402,10 @@ void evalOneCluster(const uint pagedInstIdx,
     if(visSlot < visCap) {
       visPayload[visSlot] = uvec4(inst.instanceId, pagedMeshletId, inst.bucketId, debugLevel);
       const vec2 pxSize = abs(clAabb.zw - clAabb.xy) * scene.screenRes;
+      // Cap SW admission below vis_sw_raster's 4096 px span limit so oversized clusters always route to HW.
+      const float maxSwPx = min(push.swThresholdPx, 3072.0);
       const bool useSw = ((push.flags & 128u) != 0u) && (clDepthMin > 0.0) &&
-                         (max(pxSize.x, pxSize.y) <= push.swThresholdPx);
+                         (max(pxSize.x, pxSize.y) <= maxSwPx);
       if(useSw) {
         const uint swIdx = atomicAdd(visDrawIndirect[11], 1u);
         visIndexLists[visCap + swIdx] = visSlot;
