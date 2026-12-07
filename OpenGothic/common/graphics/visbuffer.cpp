@@ -191,13 +191,8 @@ void VisBuffer::ensureDispQueues() {
   if(!visDispPatches_.isEmpty())
     return;
   auto& device = Resources::device();
-  constexpr uint32_t DefaultPatchCap = 262144u; // 2 MiB patches + 2 MiB HW/SW lists
-  uint32_t cap = DefaultPatchCap;
-  if(Shaders::options().doMeshShading) {
-    const uint32_t maxMeshX = std::max<uint32_t>(1u, uint32_t(device.properties().meshlets.maxGroups.x));
-    cap = std::min(cap, maxMeshX);
-    }
-  dispPatchCap_ = cap;
+  constexpr uint32_t DefaultPatchCap = 524288u; // 4 MiB patches + 4 MiB HW/SW lists (allocated lazily when displacement=1)
+  dispPatchCap_ = DefaultPatchCap;
   // [0..3]  VkDrawIndirectCommand {192, dispHwPatchCount, 0, 0}
   // [4..7]  VkDrawMeshTasksIndirectCommandEXT {dispHwPatchCount, 1, 1, overflowCount}
   // [8..10] VkDispatchIndirectCommand {dispSwPatchGroupsX, 1, 1}
@@ -212,8 +207,8 @@ void VisBuffer::ensureDispQueues() {
   visDispIndirect_     = device.ssbo(BufferHeap::Device, Uninitialized, sizeof(initInd));
   visDispAllocZero_    = device.ssbo(initAlloc, sizeof(initAlloc));
   visDispAlloc_        = device.ssbo(BufferHeap::Device, Uninitialized, sizeof(initAlloc));
-  visDispPatches_      = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 8u);
-  visDispIndexLists_   = device.ssbo(BufferHeap::Device, Uninitialized, size_t(cap) * 2u * sizeof(uint32_t));
+  visDispPatches_      = device.ssbo(BufferHeap::Device, Uninitialized, size_t(dispPatchCap_) * 8u);
+  visDispIndexLists_   = device.ssbo(BufferHeap::Device, Uninitialized, size_t(dispPatchCap_) * 2u * sizeof(uint32_t));
   }
 
 void VisBuffer::clearBuffer(Encoder<CommandBuffer>& cmd, const StorageBuffer& buf) {
@@ -282,8 +277,18 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
       cmd.dispatchThreads(4u);
       }
 
-    const uint32_t maxGroupsX = std::max<uint32_t>(1u, uint32_t(Resources::device().properties().compute.maxGroups.x));
-    const float swPx = effectiveSwThresholdPx();
+    const auto& devProps        = Resources::device().properties();
+    const uint32_t maxGroupsX   = std::max<uint32_t>(1u, uint32_t(devProps.compute.maxGroups.x));
+    const uint32_t maxMeshX     = Shaders::options().doMeshShading
+                                    ? std::min<uint32_t>(std::max<uint32_t>(1u, uint32_t(devProps.meshlets.maxGroups.x)), 32768u)
+                                    : dispPatchCap_;
+    const float swPx            = effectiveSwThresholdPx();
+    // On Mesh-Shader GPUs (Vulkan), HW Mesh + hardware rasterizer/Early-Z runs displaced micro-patches
+    // ~6-10x faster than 1-patch-per-WG compute SW; keep SW active when explicitly forced (> 48 px,
+    // e.g. GPU HW-vs-SW parity tests) or on non-mesh backends (Metal) for tiny micro-triangles.
+    const float dispSwPx        = (swPx <= 0.f) ? 0.f
+                                : (swPx > 48.f) ? swPx
+                                : (Shaders::options().doMeshShading ? 0.f : std::min(swPx * 0.125f, 1.5f));
     struct DispSplitPush {
       uint32_t screenW;
       uint32_t screenH;
@@ -294,10 +299,11 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
       float    znear;
       uint32_t flags;
       uint32_t maxGroupsX;
+      uint32_t maxMeshGroupsX;
       } splitPush = {
         w, h, pool.visPayloadCapacity(), dispPatchCap_,
-        swPx, Displacement::targetPx(), scene.znear,
-        swRasterEnabled() ? 1u : 0u, maxGroupsX,
+        dispSwPx, Displacement::targetPx(), scene.znear,
+        swRasterEnabled() ? 1u : 0u, maxGroupsX, maxMeshX,
         };
     cmd.setBinding(0,  scene.uboGlobal[SceneGlobals::V_Main]);
     cmd.setBinding(1,  pool.visPayloadSsbo());
@@ -388,6 +394,8 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
       cmd.setBinding(7, visDispPatches_);
       cmd.setBinding(8, buckets.orm());
       cmd.setBinding(9, Sampler::trillinear());
+      if(useMesh)
+        cmd.setBinding(10, visDispIndirect_);
       cmd.setPushData(push);
       cmd.setPipeline(useMesh ? shaders.visDispHwRasterMesh : shaders.visDispHwRaster);
       if(useMesh)
@@ -428,6 +436,8 @@ void VisBuffer::rasterizeHw(Encoder<CommandBuffer>& cmd,
     cmd.setBinding(7, visDispPatches_);
     cmd.setBinding(8, buckets.orm());
     cmd.setBinding(9, Sampler::trillinear());
+    if(useMesh)
+      cmd.setBinding(10, visDispIndirect_);
     cmd.setPushData(push);
     cmd.setPipeline(useMesh ? shaders.visDispHwRasterMesh : shaders.visDispHwRaster);
     if(useMesh)
@@ -571,14 +581,15 @@ void VisBuffer::resolve(Encoder<CommandBuffer>& cmd,
   if(pso.isEmpty())
     return;
 
-  const bool use64     = uses64BitAtomics();
+  const bool use64      = uses64BitAtomics();
   const bool swActive32 = !use64 && swRasterEnabled() && !visDepth32_.isEmpty() && !visSwId32_.isEmpty();
+  const uint32_t resolveFlags = (swActive32 ? 1u : 0u) | (Displacement::enabled() ? 2u : 0u);
   struct ResolvePush {
     uint32_t screenW;
     uint32_t screenH;
-    uint32_t swEnabled;
+    uint32_t flags;
     uint32_t pad1;
-    } push = { width_, height_, swActive32 ? 1u : 0u, 0u };
+    } push = { width_, height_, resolveFlags, 0u };
 
   cmd.setDebugMarker("VisBuffer-Resolve");
   cmd.setBinding(0, scene.uboGlobal[SceneGlobals::V_Main]);

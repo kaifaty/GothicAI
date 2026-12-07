@@ -201,6 +201,17 @@ vec2 vsmMipPageBias(int mip, ivec2 pageOrigin) {
   return vec2(rem) / float(1 << mip);
   }
 
+// Integer world-page index at the centre of mip's virtual page table (table cell 16),
+// mirrored in VsmSunGrid::mipWorldOrigin.
+ivec2 vsmMipWorldOrigin(int mip, ivec2 pageOrigin) {
+  if(mip<=0 || mip>=VSM_PAGE_MIPS)
+    return pageOrigin;
+  const int   mask     = (1 << mip) - 1;
+  const int   halfSpan = 1 << (mip - 1);
+  const ivec2 rem      = ((pageOrigin + halfSpan) & mask) - halfSpan;
+  return (pageOrigin - rem) >> mip;
+  }
+
 vec2 vsmSunPagePos(vec2 shPos, int mip, ivec2 pageOrigin) {
   return (shPos/float(1 << mip)*0.5 + 0.5)*float(VSM_PAGE_TBL_SIZE) + vsmMipPageBias(mip, pageOrigin);
   }

@@ -477,6 +477,7 @@ struct Fixture {
              R"({"OWN_IMPOSTOR_WOOD.TGA":{"albedo":"wood.dds","orm":"orm.dds"},)"
              R"("OWN_IMPOSTOR_WIN.TGA":{"albedo":"wood.dds","orm":"orm.dds","emissive":0.5,"window":{}},)"
              R"("OWN_DISP_STONE.TGA":{"albedo":"disp-stone.dds","orm":"disp-orm.dds",)"
+             R"("parallax":{"scale":0.04,"source":"alpha"},)"
              R"("displacement":{"scale_cm":18.0,"center":0.15,"max_subdiv":8,"fade_start_cm":800,"fade_end_cm":1600}}})");
     }
 
@@ -805,10 +806,11 @@ void runGpuTest(const Fixture& fx) {
       dispItem.setObjMatrix(rot);
 
       services.game.view = &dispView;
-      auto drawDispFrames = [&](Tempest::Vec3 camPos, float yawDeg = -90.f) {
+      auto drawDispFrames = [&](Tempest::Vec3 camPos, float yawDeg = -90.f, bool resetWorld = true) {
         camera.setPosition(camPos);
         camera.setAngles({0.f, yawDeg});
-        renderer.onWorldChanged();
+        if(resetWorld)
+          renderer.onWorldChanged();
         renderer.resetTemporal();
         for(int i = 0; i < 4; ++i) {
           const auto fId = uint8_t((step++) % Resources::MaxFramesInFlight);
@@ -899,6 +901,48 @@ void runGpuTest(const Fixture& fx) {
       services.game.ticks = savedTicks;
       const auto imgDispFar = drawDispFrames({0.f, 100.f, 2000.f});
 
+      // 4b. Phase 3.3 GPU handoff contract: at 360 cm (< 8 m fade_start_cm), POM must be strictly 0
+      //     (benchParallax=1 vs benchParallax=0 must be bit-identical -> zero double-relief).
+      Renderer::benchParallax = 1;
+      services.game.ticks = savedTicks;
+      const auto imgDispNearPomOn = drawDispFrames({0.f, 100.f, 360.f});
+      Renderer::benchParallax = 0;
+      services.game.ticks = savedTicks;
+      const auto imgDispNearPomOff = drawDispFrames({0.f, 100.f, 360.f});
+      Renderer::benchParallax = 1;
+      // 4c. Phase 3.3 GPU camera-zoom sweep across 3.6 m -> 22 m (0 interior cracks at every distance).
+      int sweepMaxHoles = 0;
+      for(float distCm : {600.f, 800.f, 1000.f, 1200.f, 1400.f, 1600.f, 1800.f}) {
+        services.game.ticks = savedTicks;
+        const auto sweepImg = drawDispFrames({0.f, 100.f, distCm});
+        int sp = 0, sh = 0;
+        double sv = 0.0;
+        analyzeStone(sweepImg, sp, sh, sv);
+        sweepMaxHoles = std::max(sweepMaxHoles, sh);
+        }
+
+      // 4d. Phase 3.3 GPU VSM Static Page Cache parity (VsmCache=1 warm frames vs VsmCache=0 uncached)
+      //     with real VSM enabled (`render: vsm = 1`) and displaced near VSM shadows active!
+      if(Shaders::isVsmSupported())
+        GameServices::inst().toggleVsm();
+      // toggleVsm() calls setupSettings(), so re-enable displacement explicitly for the VSM displacement path.
+      Displacement::setEnabled(true);
+      VsmCache::setEnabled(true);
+      services.game.ticks = savedTicks;
+      const auto imgVsmCached = drawDispFrames({0.f, 100.f, 360.f});
+      // Camera walk while sun stays stationary (no onWorldChanged -> exercises warm cache + border-dirty clear).
+      services.game.ticks = savedTicks;
+      const auto imgVsmCachedMoved = drawDispFrames({32.f, 100.f, 360.f}, -90.f, false);
+      VsmCache::setEnabled(false);
+      services.game.ticks = savedTicks;
+      const auto imgVsmUncached = drawDispFrames({0.f, 100.f, 360.f});
+      services.game.ticks = savedTicks;
+      const auto imgVsmUncachedMoved = drawDispFrames({32.f, 100.f, 360.f}, -90.f, false);
+      VsmCache::setEnabled(std::nullopt);
+      if(Shaders::isVsmSupported())
+        GameServices::inst().toggleVsm();
+      Renderer::benchParallax = -1;
+
       // 5. Flat baseline (DISPLACEMENT=0 runtime toggle on the same committed bucket)
       Displacement::setEnabled(false);
       VisBuffer::setSwThresholdOverride(32.f);
@@ -922,26 +966,37 @@ void runGpuTest(const Fixture& fx) {
       analyzeStone(imgDispSw, pixSw,   holesSw,   varSw);
       analyzeStone(imgDispRot, pixRot, holesRot,  varRot);
 
-      int maxHwSw = 0, maxFar = 0;
-      const double maeHwSw = imageMae(imgDispHw, imgDispSw, 0, 0, imgDispHw.w(), imgDispHw.h(), maxHwSw);
-      const double maeFar  = imageMae(imgDispFar, imgFlatFar, 0, 0, imgDispFar.w(), imgDispFar.h(), maxFar);
+      int maxHwSw = 0, maxFar = 0, maxNearPom = 0, maxVsmCache = 0, maxVsmMoved = 0;
+      const double maeHwSw     = imageMae(imgDispHw, imgDispSw, 0, 0, imgDispHw.w(), imgDispHw.h(), maxHwSw);
+      const double maeFar      = imageMae(imgDispFar, imgFlatFar, 0, 0, imgDispFar.w(), imgDispFar.h(), maxFar);
+      const double maeNearPom  = imageMae(imgDispNearPomOn, imgDispNearPomOff, 0, 0, imgDispHw.w(), imgDispHw.h(), maxNearPom);
+      const double maeVsmCache = imageMae(imgVsmCached, imgVsmUncached, 0, 0, imgDispHw.w(), imgDispHw.h(), maxVsmCache);
+      const double maeVsmMoved = imageMae(imgVsmCachedMoved, imgVsmUncachedMoved, 0, 0, imgDispHw.w(), imgDispHw.h(), maxVsmMoved);
       std::cout << "GPU displacement micro-tess (90-deg cube, scale=18 cm): flatPix=" << pixFlat
                 << " hwPix=" << pixHw << " (holes=" << holesHw << ", lumaVar=" << varHw
                 << ") swPix=" << pixSw << " (holes=" << holesSw << ", lumaVar=" << varSw
                 << ") rotHoles=" << holesRot
                 << " hwVsSwMae=" << maeHwSw << " (max=" << maxHwSw
-                << ") farFadeMae=" << maeFar << " (max=" << maxFar << ")\n";
+                << ") farFadeMae=" << maeFar << " (max=" << maxFar
+                << ") nearPomHandoffMae=" << maeNearPom << " (max=" << maxNearPom
+                << ") sweepMaxHoles=" << sweepMaxHoles
+                << " vsmCacheMae=" << maeVsmCache << " (max=" << maxVsmCache
+                << ") vsmCacheMovedMae=" << maeVsmMoved << " (max=" << maxVsmMoved << ")\n";
       require(pixFlat > 4000, "flat baseline cube must cover central viewport");
       require(pixHw > pixFlat + 400 && pixSw > pixFlat + 400,
               "18 cm outward displacement must visibly expand 3D silhouette on both HW and SW");
-      require(holesHw == 0 && holesSw == 0 && holesRot == 0,
-              "displaced 90-degree hard-edge cube must have 0 interior crack/sky-hole pixels on HW, SW, and motion");
+      require(holesHw == 0 && holesSw == 0 && holesRot == 0 && sweepMaxHoles == 0,
+              "displaced 90-degree hard-edge cube must have 0 interior crack/sky-hole pixels on HW, SW, motion, and zoom sweep");
       require(maeHwSw <= 0.5,
               "displaced micro-tessellation HW vs SW must match within 0.5/255 MAE");
       require(varHw > varFlat + 2.0 && varSw > varFlat + 2.0,
               "displaced height-only surface must exhibit real micro-triangle relief shading");
       require(maeFar <= 0.1,
               "displacement past fade_end_cm (20 m > 16 m) must fade cleanly to undisplaced baseline");
+      require(maeNearPom <= 0.05,
+              "in 0..8 m near zone POM must be suppressed to 0 (no double-relief)");
+      require(maeVsmCache <= 0.5 && maeVsmMoved <= 0.5,
+              "VSM static page cache (vsmCache=1, stationary + walk) with displaced shadows must match uncached VSM within 0.5/255 MAE");
     }
   }
 

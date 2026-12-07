@@ -316,6 +316,7 @@ class ClusterPagePool final {
     void     setInstanceActive(uint32_t pagedInstanceId, bool active);
     void     setInstanceShadowOnly(uint32_t pagedInstanceId, bool shadowOnly);
     void     setInstanceVisBuffer(uint32_t pagedInstanceId, bool visBufferEligible);
+    void     setInstanceDynamic(uint32_t pagedInstanceId, bool dynamic);
     void     removeInstance(uint32_t pagedInstanceId);
 
     bool     hasActiveInstances(const void* ownerTag = nullptr) const;
@@ -333,6 +334,11 @@ class ClusterPagePool final {
     const Tempest::StorageBuffer& visIndexListsSsbo() const;
     uint32_t                      visPayloadCapacity() const { return visPayloadCap_; }
     bool                          visQueueReady() const { return visQueueReady_; }
+    const Tempest::StorageBuffer& vsmDispClustersSsbo() const { return vsmDispClustersGpu_; }
+    const Tempest::StorageBuffer& vsmDispIndSsbo() const { return vsmDispIndGpu_; }
+    uint32_t                      vsmDispCapacity() const { return vsmDispCap_; }
+    bool                          hasVsmDispQueue() const { return !vsmDispClustersGpu_.isEmpty() && !vsmDispIndGpu_.isEmpty(); }
+    void                          resetVsmDispQueue(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
 
     // Frame lifecycle (called from Renderer / DrawCommands).
     void prepareFrame(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
@@ -384,7 +390,8 @@ class ClusterPagePool final {
                  float lodProjection,
                  float lodHeight,
                  const Tempest::Vec4& lodCamera,
-                 const Tempest::Vec4& lodForwardAndGuard);
+                 const Tempest::Vec4& lodForwardAndGuard,
+                 uint32_t casterMask = 0u);
     void recordFeedbackReadback(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     void resetDevice();
 
@@ -492,6 +499,10 @@ class ClusterPagePool final {
     Tempest::StorageBuffer       vsmInstSliceGpu_;
     Tempest::StorageBuffer       vsmInstPagesGpu_;
     Tempest::StorageBuffer       vsmCutClustersGpu_;
+    Tempest::StorageBuffer       vsmDispClustersGpu_;
+    Tempest::StorageBuffer       vsmDispIndGpu_;
+    Tempest::StorageBuffer       vsmDispIndZeroGpu_;
+    uint32_t                     vsmDispCap_ = 0u;
     Tempest::StorageBuffer       visDrawIndirectGpu_;
     Tempest::StorageBuffer       visDrawIndirectPass2Gpu_;
     Tempest::StorageBuffer       visDrawIndirectZeroGpu_;

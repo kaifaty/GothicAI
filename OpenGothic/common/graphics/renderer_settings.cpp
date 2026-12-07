@@ -489,6 +489,20 @@ void Renderer::setupSettings() {
            " (targetPx=", Displacement::targetPx(), ")");
   }
 
+  // VSM static sun page cache (Nanite Phase 3.3, graphics/vsmcache.h): on by default,
+  // [INTERNAL] vsmCache=0|1, OPENGOTHIC_VSM_CACHE=0|1 wins; OPENGOTHIC_VSM_CACHE_SUN_DEG overrides angle threshold.
+  {
+    bool vsmCacheOn = true;
+    const auto iniCache = ::Settings::getS("INTERNAL", "vsmCache");
+    if(!iniCache.empty())
+      VsmCache::parseSwitch(iniCache, vsmCacheOn);
+    const char* envCache = std::getenv("OPENGOTHIC_VSM_CACHE");
+    const bool  fromEnv  = envCache!=nullptr && *envCache!='\0' && VsmCache::parseSwitch(envCache, vsmCacheOn);
+    VsmCache::setEnabled(vsmCacheOn);
+    Log::i("render: vsm cache = ", vsmCacheOn ? "on" : "off",
+           fromEnv ? " by OPENGOTHIC_VSM_CACHE" : " by [INTERNAL] vsmCache");
+  }
+
   // volumetric point lights in fog (graphics/volumetriclights.h): [INTERNAL] volumetricLights=1, OPENGOTHIC_VOLUMETRIC_LIGHTS wins
   settings.volumetricLightsEnabled = true;
   {

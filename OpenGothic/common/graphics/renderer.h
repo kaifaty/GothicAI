@@ -28,6 +28,7 @@
 #include "hizhistoryverify.h"
 #include "rendergraph.h"
 #include "visbuffer.h"
+#include "vsmcache.h"
 
 class Camera;
 
@@ -620,10 +621,21 @@ class Renderer final {
       Tempest::StorageImage     pageTbl;
       Tempest::StorageImage     pageHiZ;
       Tempest::ZBuffer          pageData;
+      Tempest::ZBuffer          staticPageData;
       Tempest::StorageBuffer    pageList;
       Tempest::StorageBuffer    pageListTmp;
+      Tempest::StorageBuffer    dirtyPageList;
+      Tempest::StorageBuffer    cacheTags;
+      Tempest::StorageBuffer    cacheAlloc;
+      Tempest::StorageBuffer    cacheAllocZero;
+      Tempest::StorageBuffer    cacheDraw;
+      Tempest::StorageBuffer    cacheDrawZero;
+      Tempest::StorageBuffer    dirtySlots;
+      Tempest::StorageBuffer    copyPairs;
       Tempest::StorageBuffer    pageTblOmni;
       Tempest::StorageBuffer    visibleLights;
+      VsmCache::Controller      cacheCtrl;
+      bool                      staticPageInit = false;
 
       Tempest::StorageImage     vsmDbg;
 

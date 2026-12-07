@@ -276,7 +276,7 @@ void main() {
 #if defined(VISBUF_ATT)
   uint swDepthKey = 0u;
   if(inBounds) {
-    if(push.swEnabled != 0u) {
+    if((push.swEnabled & 1u) != 0u) {
       const uint pixIdx = uint(pixel.y) * push.screenW + uint(pixel.x);
       swDepthKey = visDepth32[pixIdx];
       if(swDepthKey != 0u)
@@ -350,10 +350,16 @@ void main() {
 
   const uvec3 tri = pagedProcessPrimitive(pagedMeshletId, primId);
 #if defined(MATERIAL_MAPS)
+  const Bucket bDispMeta = bucket[bucketId];
+  const bool isClusterDisp = !isDisplaced && ((push.swEnabled & 2u) != 0u) &&
+                             ((bDispMeta.extraFlags & BK2_DISPLACEMENT) != 0u) &&
+                             (bDispMeta.dispScaleCm > 0.0);
+  bool dispClusterOffset = false;
+  const bool needSmooth = isDisplaced || isClusterDisp;
   vec3 sn0Local, sn1Local, sn2Local;
-  const Vertex v0 = isDisplaced ? pagedPullVertexSmooth(pagedMeshletId, tri.x, sn0Local) : pagedPullVertex(pagedMeshletId, tri.x);
-  const Vertex v1 = isDisplaced ? pagedPullVertexSmooth(pagedMeshletId, tri.y, sn1Local) : pagedPullVertex(pagedMeshletId, tri.y);
-  const Vertex v2 = isDisplaced ? pagedPullVertexSmooth(pagedMeshletId, tri.z, sn2Local) : pagedPullVertex(pagedMeshletId, tri.z);
+  const Vertex v0 = needSmooth ? pagedPullVertexSmooth(pagedMeshletId, tri.x, sn0Local) : pagedPullVertex(pagedMeshletId, tri.x);
+  const Vertex v1 = needSmooth ? pagedPullVertexSmooth(pagedMeshletId, tri.y, sn1Local) : pagedPullVertex(pagedMeshletId, tri.y);
+  const Vertex v2 = needSmooth ? pagedPullVertexSmooth(pagedMeshletId, tri.z, sn2Local) : pagedPullVertex(pagedMeshletId, tri.z);
 #else
   const Vertex v0 = pagedPullVertex(pagedMeshletId, tri.x);
   const Vertex v1 = pagedPullVertex(pagedMeshletId, tri.y);
@@ -430,6 +436,20 @@ void main() {
     p0  = mp[0];  p1  = mp[1];  p2  = mp[2];
     n0  = mn[0];  n1  = mn[1];  n2  = mn[2];
     uv0 = muv[0]; uv1 = muv[1]; uv2 = muv[2];
+    } else if(isClusterDisp) {
+    // Whole-cluster N=1 displaced fast-path (or overflow fallback): displace base vertices along smooth normals.
+    const vec3 sn0 = hasInst ? normalize(mat * vec4(sn0Local, 0.0)) : sn0Local;
+    const vec3 sn1 = hasInst ? normalize(mat * vec4(sn1Local, 0.0)) : sn1Local;
+    const vec3 sn2 = hasInst ? normalize(mat * vec4(sn2Local, 0.0)) : sn2Local;
+    const vec2 dAnim = dispTexAnim(bDispMeta, scene.tickCount32);
+    const float screenH = float(push.screenH);
+    const float o0 = dispSampleOffsetCm(p0, uv0, dAnim, bucketId, bDispMeta, screenH);
+    const float o1 = dispSampleOffsetCm(p1, uv1, dAnim, bucketId, bDispMeta, screenH);
+    const float o2 = dispSampleOffsetCm(p2, uv2, dAnim, bucketId, bDispMeta, screenH);
+    p0 += sn0 * o0;
+    p1 += sn1 * o1;
+    p2 += sn2 * o2;
+    dispClusterOffset = (o0 != 0.0 || o1 != 0.0 || o2 != 0.0);
     }
 #endif
 
@@ -516,8 +536,30 @@ void main() {
      !isAntitile && !proj.on) {
     const float pomScale = bucket[bucketId].parallaxScale * scene.pomParams.x;
     const bool  useAo    = (bFlags & BK_PARALLAX_AO) != 0u;
-    uv = parallaxDisplaceUv(diffuseTexId, uv, duvdx, duvdy, pos, normal,
-                            dpdx, dpdy, pomScale, useAo, pomHeight);
+    const bool  hasDispHandoff = ((push.swEnabled & 2u) != 0u) &&
+                                 ((bucket[bucketId].extraFlags & BK2_DISPLACEMENT) != 0u) &&
+                                 (bucket[bucketId].dispScaleCm > 0.0);
+    if(hasDispHandoff) {
+      // Phase 3.3 seamless handoff: 0..fadeStart = 100% geometric displacement (POM off),
+      // fadeStart..fadeEnd = smooth crossfade into POM, fadeEnd..1.25*fadeEnd = POM -> normal map.
+      const float camDist      = length(scene.camPos - pos);
+      const float dispW        = dispFadeWeight(camDist, bucket[bucketId].dispFadePacked);
+      const float pomRamp      = clamp(1.0 - dispW, 0.0, 1.0);
+      const float fadeEndCm    = float((bucket[bucketId].dispFadePacked >> 16u) & 0xFFFFu);
+      const float pomFadeStart = fadeEndCm * 0.75;
+      const float pomFadeEnd   = fadeEndCm * 1.25;
+      const float pomOuter     = 1.0 - smoothstep(pomFadeStart, pomFadeEnd, camDist);
+      const float pomBlend     = pomRamp * pomOuter;
+      if(pomBlend > 0.001) {
+        uv = parallaxDisplaceUvRange(diffuseTexId, uv, duvdx, duvdy, pos, normal,
+                                     dpdx, dpdy, pomScale * pomRamp, useAo,
+                                     pomFadeStart, pomFadeEnd, pomHeight);
+        pomHeight = mix(1.0, pomHeight, pomBlend);
+        }
+      } else {
+      uv = parallaxDisplaceUv(diffuseTexId, uv, duvdx, duvdy, pos, normal,
+                              dpdx, dpdy, pomScale, useAo, pomHeight);
+      }
     }
 
   vec4 t;
@@ -611,7 +653,7 @@ void main() {
       vec2 xy = nm.ag * 2.0 - 1.0;
       vec3 tangentNormal = vec3(xy, sqrt(max(0.0, 1.0 - dot(xy, xy))));
       outNormal = encodeNormal(mappedNormal(normal, dpdx, dpdy, duvdx, duvdy, tangentNormal));
-      } else if(isDisplaced) {
+      } else if(isDisplaced || dispClusterOffset) {
       // Height-only displaced material without a normal map: shade from the displaced micro-triangle normal.
       vec3 gFace = cross(p1 - p0, p2 - p0);
       if(dot(gFace, gFace) > 1e-12) {

@@ -36,6 +36,7 @@ class DrawCommands {
     static bool     hidePfxObjects; // debug (test bench), `view hide pfx` only: the particles of PfxObjects too
 
     enum class HistoryDraw : uint8_t { Off, Unfiltered, Early, EarlyVerify, Filtered };
+    enum class VsmPassMode : uint32_t { All = 0, StaticDirty = 1, DynamicOverlay = 2 };
     static bool treeHistoryEnabled();
 
     struct DrawCmd {
@@ -82,7 +83,9 @@ class DrawCommands {
     void     cullVisBufferPass2(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void     visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cmd, uint8_t fId);
     void     writeTreeOcclusionDecisions(std::ostream& out);
-    void     visibilityVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats);
+    void     visibilityVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats,
+                           const Tempest::StorageBuffer* vsmPageListOverride = nullptr,
+                           VsmPassMode mode = VsmPassMode::All);
 
     void     drawHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
     void     drawCommon(Tempest::Encoder<Tempest::CommandBuffer>& cmd, SceneGlobals::VisCamera viewId, Material::AlphaFunc func,
@@ -101,7 +104,8 @@ class DrawCommands {
     const Tempest::StorageBuffer& historyStatus() const { return history.status; }
     uint32_t historyClusterCount() const;
 
-    void     drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd);
+    void     drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                     const Tempest::StorageBuffer* vsmPageListOverride = nullptr);
 
   private:
     enum TaskLinkpackage : uint8_t {
@@ -193,7 +197,8 @@ class DrawCommands {
 
     void                     setBindings(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const DrawCmd& cx,
                                          SceneGlobals::VisCamera viewId, const Tempest::StorageBuffer& payload,
-                                         PassBindState& st);
+                                         PassBindState& st,
+                                         const Tempest::StorageBuffer* vsmPageListOverride = nullptr);
     void                     sampleHistory(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::Texture2d& owners, uint32_t phase);
 
     VisualObjects&           owner;
@@ -247,6 +252,10 @@ class DrawCommands {
     Tempest::StorageBuffer   treeOcclusionDecisions;
     Tempest::StorageBuffer   vsmIndirectCmd;
     Tempest::StorageBuffer   vsmCandidates; // vsm_visibility_pass.comp: a cluster and a page entry, for the meshlets' pass
+    Tempest::StorageBuffer   vsmDispPatches;
+    Tempest::StorageBuffer   vsmDispPatchInd;
+    Tempest::StorageBuffer   vsmDispPatchIndZero;
+    uint32_t                 vsmDispPatchCap = 0;
     // Shared per-frame cluster LOD cut (cluster_lod_cut.comp), read by HiZ, main, shadow and VSM visibility passes.
     Tempest::StorageBuffer   clusterCut, noClusterCut;
     Tempest::StorageBuffer   cmdCapsGpu;

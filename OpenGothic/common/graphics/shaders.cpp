@@ -580,6 +580,42 @@ void Shaders::compileShaders() noexcept {
     vsmFogPages        = computeShader("vsm_fog_mark_pages.comp.sprv");
     vsmFogShadow       = computeShader("vsm_fog_shadow.comp.sprv");
 
+    vsmCacheSync       = computeShader("vsm_cache_sync.comp.sprv");
+    vsmDispSplit       = computeShader("vsm_disp_split.comp.sprv");
+    {
+      RenderState cstate;
+      cstate.setCullFaceMode(RenderState::CullMode::NoCull);
+      cstate.setZTestMode(RenderState::ZTestMode::Always);
+      cstate.setZWriteEnabled(true);
+      auto sh = GothicShader::get("vsm_cache_clear.vert.sprv");
+      auto vs = device.shader(sh.data, sh.len);
+      sh      = GothicShader::get("vsm_cache_clear.frag.sprv");
+      auto fs = device.shader(sh.data, sh.len);
+      vsmCacheClear = device.pipeline(Triangles, cstate, vs, fs);
+
+      sh = GothicShader::get("vsm_cache_copy.vert.sprv");
+      vs = device.shader(sh.data, sh.len);
+      sh = GothicShader::get("vsm_cache_copy.frag.sprv");
+      fs = device.shader(sh.data, sh.len);
+      vsmCacheCopy = device.pipeline(Triangles, cstate, vs, fs);
+    }
+    {
+      RenderState dstate;
+      dstate.setCullFaceMode(RenderState::CullMode::Front);
+      dstate.setZTestMode(RenderState::ZTestMode::Greater);
+      dstate.setZWriteEnabled(true);
+      auto sh = GothicShader::get("vsm_disp_raster.frag.sprv");
+      auto fs = device.shader(sh.data, sh.len);
+      sh      = GothicShader::get("vsm_disp_raster.vert.sprv");
+      auto vs = device.shader(sh.data, sh.len);
+      vsmDispRaster = device.pipeline(Triangles, dstate, vs, fs);
+      if(opts.doMeshShading) {
+        sh      = GothicShader::get("vsm_disp_raster.mesh.sprv");
+        auto ms = device.shader(sh.data, sh.len);
+        vsmDispRasterMesh = device.pipeline(dstate, Shader(), ms, fs);
+        }
+    }
+
     vsmDirectLight     = postEffect(string_frm("direct_light_vsm", materialMaps), RenderState::ZTestMode::NoEqual);
     if(!opts.doMaterialMaps)
       vsmDirectLightWet = postEffect("direct_light_vsm_orm", RenderState::ZTestMode::NoEqual);

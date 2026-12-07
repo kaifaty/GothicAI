@@ -82,6 +82,21 @@ void VisualObjects::Item::setObjMatrix(const Tempest::Matrix4x4& pos, const Vec3
       }
     owner->updateRtAs(id);
     ++obj.posStamp; // the level cache's selection inputs moved
+    if(obj.type==DrawCommands::Static || obj.type==DrawCommands::Movable) {
+      if(obj.posStamp==1u) {
+        owner->bumpVsmStaticRev();
+        }
+      else if(!obj.vsmDynamic) {
+        obj.vsmDynamic = true;
+        for(uint32_t i=0; i<obj.clusterCount; ++i)
+          owner->clustersMem[obj.clusterId+i].pad[0] |= 1u;
+        if(obj.clusterCount>0)
+          owner->clustersMem.markClusters(obj.clusterId, obj.clusterCount);
+        if(obj.pagedInstanceId!=uint32_t(-1))
+          ClusterPagePool::inst().setInstanceDynamic(obj.pagedInstanceId, true);
+        owner->bumpVsmStaticRev();
+        }
+      }
     if(obj.wind!=asset::AnimationType::NONE && !owner->canUseGpuWind(obj))
       owner->windEntriesDirty = true;
     obj.pos = pos;
@@ -150,6 +165,9 @@ void VisualObjects::Item::setVisible(bool visible) {
     ClusterPagePool::inst().setInstanceActive(obj.pagedInstanceId, visible);
     ClusterPagePool::inst().setInstanceShadowOnly(obj.pagedInstanceId, obj.level.impostor());
     }
+  if(!obj.vsmDynamic &&
+     (obj.type==DrawCommands::Landscape || obj.type==DrawCommands::Static || obj.type==DrawCommands::Movable))
+    owner->bumpVsmStaticRev();
   owner->updateRtAs(id);
   }
 
@@ -694,6 +712,8 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     }
   updateInstance(id);
   updateRtAs(id);
+  if(type==DrawCommands::Static || type==DrawCommands::Movable)
+    bumpVsmStaticRev();
   return Item(*this, id);
   }
 
@@ -794,6 +814,8 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     }
   { FrameProfile::Scope timing(FrameProfile::Zone::TextureDemand); updateTextureDemand(id); }
   updateRtAs(id);
+  if(type==DrawCommands::Landscape || type==DrawCommands::Static || type==DrawCommands::Movable)
+    bumpVsmStaticRev();
   return Item(*this, id);
   }
 
@@ -825,6 +847,9 @@ void VisualObjects::free(size_t id) {
 
   const uint32_t meshletCount = (obj.iboLen/PackedMesh::MaxInd);
 
+  if(!obj.vsmDynamic &&
+     (obj.type==DrawCommands::Landscape || obj.type==DrawCommands::Static || obj.type==DrawCommands::Movable))
+    bumpVsmStaticRev();
   drawCmd.addClusters(obj.cmdId, -meshletCount);
   if(obj.pagedInstanceId!=uint32_t(-1))
     ClusterPagePool::inst().removeInstance(obj.pagedInstanceId);
@@ -1083,6 +1108,9 @@ void VisualObjects::setAsGhost(size_t id, bool g) {
   auto  mat = bx.mat;
 
   const uint32_t meshletCount = (obj.iboLen/PackedMesh::MaxInd);
+  if(!obj.vsmDynamic &&
+     (obj.type==DrawCommands::Landscape || obj.type==DrawCommands::Static || obj.type==DrawCommands::Movable))
+    bumpVsmStaticRev();
   drawCmd.addClusters(obj.cmdId, -meshletCount);
   if(obj.impostorShadowCmd!=uint16_t(-1))
     setImpostorShadow(obj, false);
@@ -1798,8 +1826,9 @@ void VisualObjects::visibilityStats(Tempest::Encoder<Tempest::CommandBuffer>& cm
   drawCmd.visibilityStats(cmd, fId);
   }
 
-void VisualObjects::visibilityVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats) {
-  drawCmd.visibilityVsm(cmd, geometryStats);
+void VisualObjects::visibilityVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd, const Tempest::StorageBuffer* geometryStats,
+                                  const Tempest::StorageBuffer* vsmPageListOverride, DrawCommands::VsmPassMode mode) {
+  drawCmd.visibilityVsm(cmd, geometryStats, vsmPageListOverride, mode);
   }
 
 void VisualObjects::drawMultiply(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
@@ -1923,8 +1952,9 @@ void VisualObjects::drawShadow(Tempest::Encoder<Tempest::CommandBuffer>& cmd, in
   drawCmd.drawCommon(cmd, view, Material::AlphaTest);
   }
 
-void VisualObjects::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {
-  drawCmd.drawVsm(cmd);
+void VisualObjects::drawVsm(Tempest::Encoder<Tempest::CommandBuffer>& cmd,
+                            const Tempest::StorageBuffer* vsmPageListOverride) {
+  drawCmd.drawVsm(cmd, vsmPageListOverride);
   }
 
 void VisualObjects::drawHiZ(Tempest::Encoder<Tempest::CommandBuffer>& cmd) {

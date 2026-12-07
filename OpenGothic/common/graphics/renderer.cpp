@@ -172,6 +172,8 @@ void Renderer::onWorldChanged() {
   treeHistory.valid   = false;
   boughHiZDiag.valid  = false;
   gi.resetHistory      = true;
+  vsm.cacheCtrl.invalidate();
+  vsm.staticPageInit   = false;
   wet.state            = Wetness::State{};
   wet.lastTick         = 0;
   motionBlur.lastTick  = 0;
