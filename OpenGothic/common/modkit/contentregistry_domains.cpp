@@ -81,9 +81,10 @@ bool parseTradeGrantArray(const rapidjson::Value& obj, const char* key,
       return false;
       }
     TradeGrantDef grant;
-    grant.itemId = strOfAny(entry, "item_id", "item");
-    if(grant.itemId.empty()) {
-      error = std::string("Trade grant in '") + key + "' requires 'item_id'";
+    grant.itemId     = strOfAny(entry, "item_id", "item");
+    grant.itemSymbol = strOf(entry, "item_symbol");
+    if(grant.itemId.empty() && grant.itemSymbol.empty()) {
+      error = std::string("Trade grant in '") + key + "' requires 'item_id' or 'item_symbol'";
       return false;
       }
     if(auto aIt = entry.FindMember("amount"); aIt != entry.MemberEnd() && aIt->value.IsUint())
@@ -619,6 +620,13 @@ bool ContentRegistry::loadDomainsJson(const std::string& modId, std::string_view
 bool ContentRegistry::validateDomainsFreeze(std::string& error) const {
   auto validateTradeGrants = [&](const std::string& tradeId, const std::vector<TradeGrantDef>& grants) {
     for(const auto& g : grants) {
+      if(g.itemId.empty()) {
+        if(g.itemSymbol.empty()) {
+          error = "Trade '" + tradeId + "' grant requires 'item_id' or 'item_symbol'";
+          return false;
+          }
+        continue;
+        }
       if(findItem(g.itemId) == nullptr) {
         error = "Trade '" + tradeId + "' references unknown item '" + g.itemId + "'";
         return false;

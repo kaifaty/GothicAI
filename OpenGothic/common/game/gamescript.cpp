@@ -1269,33 +1269,11 @@ std::string_view GameScript::spellCastAnim(Npc&, Item &it) {
   }
 
 bool GameScript::aiOutput(Npc &npc, std::string_view outputname, bool overlay) {
-  std::string audioCue;
-  if(!patchedOuKeys.empty()) {
-    std::string upper;
-    upper.reserve(outputname.size());
-    for(char c : outputname)
-      upper.push_back(char(std::toupper(static_cast<unsigned char>(c))));
-    if(const auto it = patchedOuKeys.find(upper); it != patchedOuKeys.end()) {
-      if(const auto* entry = owner.contentRegistry().findString(it->second); entry != nullptr && !entry->audio.empty())
-        audioCue = entry->audio;
-      }
-    }
-  std::string wavStorage;
-  std::string_view soundKey;
-  if(!audioCue.empty()) {
-    if(audioCue.find('.') != std::string::npos)
-      soundKey = audioCue;
-    else {
-      wavStorage = audioCue + ".WAV";
-      soundKey = wavStorage;
-      }
-    }
-  string_frm name(outputname,".WAV");
-  const std::string_view finalAudio = soundKey.empty() ? std::string_view(name) : soundKey;
+  const std::string audioCue = resolveOutputAudioCue(outputname);
   uint64_t   dt = 0;
 
   std::shared_ptr<LipSync::Track> voice;
-  world().addDlgSound(finalAudio, npc.mapHeadBone(), WorldSound::talkRange, dt, &voice);
+  world().addDlgSound(audioCue, npc.mapHeadBone(), WorldSound::talkRange, dt, &voice);
   npc.startSpeech(std::move(voice));
   npc.setAiOutputBarrier(messageTime(outputname),overlay);
 
@@ -1391,8 +1369,8 @@ uint32_t GameScript::messageTime(std::string_view id) const {
   if(time>0)
     return time;
 
-  string_frm name(id,".WAV");
-  auto s = Resources::loadSoundBuffer(name);
+  const std::string audioCue = resolveOutputAudioCue(id);
+  auto s = Resources::loadSoundBuffer(audioCue);
   if(s.timeLength()>0) {
     time = uint32_t(s.timeLength());
     } else {

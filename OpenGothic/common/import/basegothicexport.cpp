@@ -821,18 +821,27 @@ void exportTrades(const fs::path& out, const StockContext& ctx) {
           if(g.amount <= 0)
             continue;
           std::string itemCid;
-          if(g.itemSymbol) {
-            if(auto it = ctx.itemByIdx.find(*g.itemSymbol); it != ctx.itemByIdx.end())
-              itemCid = canonicalItemOf(ctx, it->second);
-            }
-          if(itemCid.empty() && g.item > 0) {
+          std::string itemSymName;
+          if(g.item > 0) {
             if(auto it = ctx.itemByIdx.find(uint32_t(g.item)); it != ctx.itemByIdx.end())
               itemCid = canonicalItemOf(ctx, it->second);
             }
-          if(itemCid.empty() || !ctx.exportedItems.contains(itemCid))
+          if(g.itemSymbol) {
+            if(itemCid.empty()) {
+              if(auto it = ctx.itemByIdx.find(*g.itemSymbol); it != ctx.itemByIdx.end())
+                itemCid = canonicalItemOf(ctx, it->second);
+              }
+            if(auto sIt = ctx.symbolByIdx.find(*g.itemSymbol); sIt != ctx.symbolByIdx.end())
+              itemSymName = sIt->second;
+            }
+          const bool hasItemId = !itemCid.empty() && ctx.exportedItems.contains(itemCid);
+          if(!hasItemId && itemSymName.empty())
             continue;
           Json gObj(rapidjson::kObjectType);
-          addStr(gObj, "item_id", itemCid, a);
+          if(hasItemId)
+            addStr(gObj, "item_id", itemCid, a);
+          if(!itemSymName.empty())
+            addStr(gObj, "item_symbol", itemSymName, a);
           gObj.AddMember("amount", uint32_t(g.amount), a);
           gArr.PushBack(std::move(gObj), a);
           }

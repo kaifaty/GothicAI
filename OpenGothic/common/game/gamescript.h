@@ -284,6 +284,7 @@ class GameScript final : public GameRules {
     std::string_view messageFromSvm(std::string_view id,int voice) const override;
     std::string_view originalMessageName(std::string_view id) const;
     std::string_view messageByName (std::string_view id) const;
+    std::string      resolveOutputAudioCue(std::string_view outputname) const;
     uint32_t         messageTime   (std::string_view id) const override;
 
     void     printNothingToGet() override;
@@ -936,6 +937,7 @@ class GameScript final : public GameRules {
     std::unordered_set<uint32_t>                                patchedItemRuntimeIds;
     std::unordered_map<uint32_t, ItemRecord>                    baselineStockItems;
     std::unordered_set<uint32_t>                                disabledItemRuntimeIds;
+    std::unordered_set<uint32_t>                                disabledNpcRuntimeIds;
     std::unordered_map<uint32_t, std::vector<std::pair<std::string, std::string>>> patchedNpcFields;
     std::unordered_set<uint32_t>                                disabledDialogInfoIds;
     std::unordered_map<std::string, std::string>                patchedOuKeys;

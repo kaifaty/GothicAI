@@ -785,27 +785,15 @@ bool ModHost::loadGamePackage(const std::filesystem::path& gameDir,
   if(!resolveStandaloneGame(gameDir.string(), {}, gameManifest, resolvedGameDir, error))
     return false;
 
-  std::vector<ModManifest> combined;
   std::map<std::string, std::filesystem::path> dirByMod;
-  dirByMod[gameManifest.id] = resolvedGameDir;
-  combined.push_back(gameManifest);
-
-  if(!extraModsRoot.empty()) {
-    std::vector<ModManifest> addons;
-    std::map<std::string, std::filesystem::path> addonDirs;
-    const auto disabledIds = disabledModIdsFromEnv();
-    if(!discoverMods(extraModsRoot, disabledIds, addons, addonDirs, error, /*includeGames=*/false))
-      return false;
-    for(auto& m : addons) {
-      if(m.id == gameManifest.id)
-        continue;
-      dirByMod[m.id] = addonDirs.at(m.id);
-      combined.push_back(std::move(m));
-      }
-    }
-
-  if(!ContentRegistry::resolveLoadOrder(combined, orderedManifests, error))
+  const auto disabledIds = disabledModIdsFromEnv();
+  if(!discoverMods(extraModsRoot, disabledIds, orderedManifests, dirByMod, error,
+                   /*includeGames=*/false, resolvedGameDir))
     return false;
+  if(orderedManifests.empty()) {
+    dirByMod[gameManifest.id] = resolvedGameDir;
+    orderedManifests.push_back(gameManifest);
+    }
   gameId = gameManifest.id;
   return loadResolvedMods(dirByMod, registry, registerGothicStockBaseFallback, warnings, error);
   }

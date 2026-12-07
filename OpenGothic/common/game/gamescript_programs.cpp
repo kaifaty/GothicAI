@@ -259,23 +259,34 @@ bool GameScript::applyPatchedTrade(const std::shared_ptr<daedalus::INpc>& actor,
   const int32_t no      = npcRuleInt("FALSE");
   const auto hero = std::dynamic_pointer_cast<daedalus::INpc>(storyActorSlot("HERO"));
 
-  auto grantList = [&](const std::vector<modkit::TradeGrantDef>& grants) {
-    for(const auto& g : grants) {
-      if(g.amount == 0)
-        continue;
-      const auto* arch = reg.findItem(g.itemId);
-      if(arch == nullptr || arch->disabled)
-        continue;
-      createinvitems(actor, int32_t(arch->runtimeId), int32_t(g.amount));
-      }
-    };
-
   auto upperStr = [](std::string_view s) {
     std::string out;
     out.reserve(s.size());
     for(char c : s)
       out.push_back(char(std::toupper(static_cast<unsigned char>(c))));
     return out;
+    };
+
+  auto grantList = [&](const std::vector<modkit::TradeGrantDef>& grants) {
+    for(const auto& g : grants) {
+      if(g.amount == 0)
+        continue;
+      if(!g.itemSymbol.empty()) {
+        const std::string upperSym = upperStr(g.itemSymbol);
+        if(const auto symVal = globalIntSymbol(upperSym)) {
+          if(*symVal > 0)
+            createinvitems(actor, *symVal, int32_t(g.amount));
+          continue;
+          }
+        if(const size_t idx = findSymbolIndex(upperSym); idx != size_t(-1) && idx <= INT32_MAX && idx > 0)
+          createinvitems(actor, int32_t(idx), int32_t(g.amount));
+        continue;
+        }
+      const auto* arch = reg.findItem(g.itemId);
+      if(arch == nullptr || arch->disabled)
+        continue;
+      createinvitems(actor, int32_t(arch->runtimeId), int32_t(g.amount));
+      }
     };
 
   for(const auto& batch : tradeDef.batches) {

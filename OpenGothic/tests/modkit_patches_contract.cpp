@@ -63,6 +63,7 @@
 #include <Tempest/Pixmap>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -77,6 +78,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -1211,6 +1213,7 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
   "id": "patch_mod_a",
   "version": "1.0.0",
   "sdk_api": "^2.0",
+  "dependencies": ["base_gothic"],
   "data": ["data/placements.json", "data/npcs.json", "data/trophies.json"],
   "patches": ["patches/mod_a.json"]
 })");
@@ -1270,10 +1273,14 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
        << R"({"domain":"trophies","target":"base_gothic:trophy_taught_0_0","op":"merge","set":{"talent":"unconditional","grants[0].amount":5}},)"
        << R"({"domain":"trophies","target":"base_gothic:trophy_rand_0_0_0","op":"merge","set":{"talent":"unconditional","grants":[{"item_id":"base_gothic:itmi_silverring","amount":1,"chance":1.0}]}},)"
        << R"({"domain":"trophies","target":"base_gothic:trophy_rand_0_0_1","op":"merge","set":{"talent":"unconditional","grants":[{"item_id":"base_gothic:itmw_1h_sld_sword","amount":1,"chance":1.0}]}},)"
+       << R"({"domain":"trades","target":"base_gothic:b_givetradeinv_addon_samuel","op":"array_add","field":"batches[0].grants","value":{"item_id":"base_gothic:itmw_1h_sld_sword","amount":1}},)"
+       << R"({"domain":"trades","target":"base_gothic:b_givetradeinv_addon_samuel","op":"array_add","field":"batches[0].grants","value":{"item_symbol":"ITFO_CHEESE","amount":2}},)"
        << R"({"domain":"npcs","target":"base_gothic:vlk_413_bosper","op":"merge","set":{"level":44,"attrs.str":111}},)"
+       << R"({"domain":"npcs","target":"base_gothic:vlk_410_baltram","op":"disable"},)"
        << R"({"domain":"placements","target":"base_gothic:newworld_12","op":"merge","field":"yaw","value":137.0},)"
        << R"({"domain":"dialogs","target":"base_gothic:dia_matteo_exit","op":"merge","field":"title","value":"PATCHED_MATTEO_EXIT"},)"
        << R"({"domain":"ou","target":"base_gothic:svm_1_milgreetings","op":"merge","field":"text.default","value":"PATCHED_FOR_THE_KING_UTF8"},)"
+       << R"({"domain":"ou","target":"base_gothic:dia_xardas_aboutlester_15_05","op":"merge","field":"audio","value":"DIA_Xardas_KdfSecret_14_04.WAV"},)"
        << R"({"domain":"svm","target":"base_gothic:svm.1.milgreetings","op":"merge","field":"text.default","value":"SVM_PATCHED_GREET"})"
        << R"(]})";
     writeTextFile(modADir / "patches" / "mod_a.json", ma.str());
@@ -1298,6 +1305,21 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
        << R"({"domain":"placements","target":"patch_mod_a:newworld_mob_)" << chestBId << R"(","op":"disable"})"
        << R"(]})";
     writeTextFile(modBDir / "patches" / "mod_b.json", mb.str());
+  }
+
+  // Codex P2 (4820522640): Add-on declaring "dependencies": ["base_gothic"] resolves cleanly
+  {
+    std::vector<modkit::ModManifest> ordered;
+    std::map<std::string, fs::path>  dirByMod;
+    std::string                      depErr;
+    CHECK(modkit::discoverMods(modsRoot, {}, ordered, dirByMod, depErr, false, baseRoot) && depErr.empty());
+    CHECK(ordered.size() == 3u && ordered[0].id == "base_gothic" && ordered[1].id == "patch_mod_a" && ordered[2].id == "patch_mod_b");
+    (void)modkit::resolveModContentDirs(modsRoot, {}, depErr, baseRoot);
+    CHECK(depErr.empty());
+    modkit::ContentRegistry depReg;
+    modkit::ModHost         depHost;
+    std::vector<std::string> depWarn;
+    CHECK(depHost.loadGamePackage(baseRoot, modsRoot, depReg, true, depWarn, depErr) && depErr.empty());
   }
 
   // Step 3: Mount base_gothic + mods + OPENGOTHIC_CONTENT and launch live GameSession("NEWWORLD.ZEN")
@@ -1522,6 +1544,31 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
     CHECK(afterSwords >= beforeSwords + 2u);
     }
 
+  // Codex P2 (4820522647): disabled NPC archetype suppresses unpatched stock placement
+  {
+    const auto baltramIdOpt = reg.runtimeIdOfNpc("base_gothic:vlk_410_baltram");
+    CHECK(baltramIdOpt.has_value() && world->findNpcByInstance(*baltramIdOpt) == nullptr);
+  }
+
+  // Codex P2 (4820522649): trade live-symbol item_symbol grants (RI_PROTFIRE02) exported & granted
+  {
+    const auto* samTrade = reg.findTrade("base_gothic:b_givetradeinv_addon_samuel");
+    bool        sawRiSym = false;
+    if(samTrade != nullptr && !samTrade->batches.empty()) {
+      for(const auto& g : samTrade->batches[0].grants)
+        if(g.itemSymbol == "RI_PROTFIRE02")
+          sawRiSym = true;
+      }
+    CHECK(sawRiSym);
+    const auto riProt = vm->globalIntSymbol("RI_PROTFIRE02");
+    Npc*       samuel = world->addNpc("PIR_1351_ADDON_SAMUEL", "START");
+    CHECK(riProt.has_value() && *riProt > 0 && samuel != nullptr);
+    if(riProt.has_value() && *riProt > 0 && samuel != nullptr) {
+      const auto resSam = vm->callStoryFunction("B_GIVETRADEINV_ADDON_SAMUEL", samuel, player, {samuel});
+      CHECK(resSam.ok && samuel->itemCount(*cheeseIdOpt) == 2u && samuel->itemCount(*swordIdOpt) >= 1u && samuel->itemCount(*goldIdOpt) >= 100u);
+      }
+  }
+
   // (3) Verify wolf death trophy patched & read back in giveDeathTrophies
   // Also Codex P2 (4819989678 & 4820353360): patched mod-added trophy evaluated once; choice-group returns first match only
   Npc* wolf = world->addNpc("WOLF", "START");
@@ -1590,6 +1637,11 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
   const auto* ouEntry = reg.findString("base_gothic:svm_1_milgreetings");
   CHECK(ouEntry != nullptr && ouEntry->audio == "SVM_1_MILGreetings.WAV");
   CHECK(session->messageFromSvm("$MILGreetings", 1) == "SVM_PATCHED_GREET");
+  // Codex P2 (4820522653): patched OU audio cue propagates to resolveOutputAudioCue & messageTime
+  const uint32_t origCueMs    = uint32_t(Resources::loadSoundBuffer("DIA_Xardas_ABOUTLESTER_15_05.WAV").timeLength());
+  const uint32_t patchedCueMs = uint32_t(Resources::loadSoundBuffer("DIA_Xardas_KdfSecret_14_04.WAV").timeLength());
+  CHECK(vm->resolveOutputAudioCue("DIA_Xardas_ABOUTLESTER_15_05") == "DIA_Xardas_KdfSecret_14_04.WAV");
+  CHECK(patchedCueMs > origCueMs && session->messageTime("DIA_Xardas_ABOUTLESTER_15_05") == patchedCueMs);
 
   // (6) Verify multi-mod conflict provenance & ModHub badge in G2 session
   CHECK(reg.patchConflicts().size() == 1u);
@@ -1706,7 +1758,17 @@ void testG2BaseAndRuntimePatches(const fs::path& repoRoot, const fs::path& tmpRo
     CHECK(sentinelOut == 0xC0FFEE42u);
   }
 
-  session.reset();
+  // Also verify Gothic::messageAudio & Gothic::messageTime on active game session (Codex P2 4820522653)
+  gothic.startLoad("", [&](std::unique_ptr<GameSession>&&) { return std::move(session); });
+  while(gothic.checkLoading() == Gothic::LoadState::Loading)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  CHECK(gothic.finishLoading());
+  CHECK(gothic.messageAudio("DIA_Xardas_ABOUTLESTER_15_05") == "DIA_Xardas_KdfSecret_14_04.WAV");
+  CHECK(gothic.messageTime("DIA_Xardas_ABOUTLESTER_15_05") == patchedCueMs);
+  gothic.startLoad("", [](std::unique_ptr<GameSession>&&) -> std::unique_ptr<GameSession> { return nullptr; });
+  while(gothic.checkLoading() == Gothic::LoadState::Loading)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  CHECK(gothic.finishLoading());
 
   auto checkReload = [&](const std::vector<uint8_t>& bytes, bool checkRep, const char* label) {
     Tempest::MemReader r(bytes);

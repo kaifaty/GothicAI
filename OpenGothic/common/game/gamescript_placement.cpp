@@ -108,8 +108,15 @@ int32_t GameScript::nativeWorldActorId(std::string_view name,bool npc) {
   }
 
 void GameScript::nativeWorldSpawn(const NativeWorldPlacement::Spawn& row) {
-  if(!row.npc && disabledItemRuntimeIds.contains(row.instance))
+  if(row.npc) {
+    if(disabledNpcRuntimeIds.contains(row.instance))
+      return;
+    if(const auto* npcArch = owner.contentRegistry().findNpcByRuntimeId(row.instance);
+       npcArch != nullptr && npcArch->disabled)
+      return;
+    } else if(disabledItemRuntimeIds.contains(row.instance)) {
     return;
+    }
   nativeWorldOperation(row.npc ? "WLD_INSERTNPC" : "WLD_INSERTITEM",
                       {NativeValue::integer(int32_t(row.instance)),NativeValue::str(row.point)});
   }
@@ -122,14 +129,27 @@ bool GameScript::shouldSpawnStockPlacement(std::string_view canonicalPlacementId
   outRow = fallbackRow;
   outPos.reset();
   outYaw.reset();
-  if(canonicalPlacementId.empty())
-    return true;
+  const auto& reg = owner.contentRegistry();
+  auto isNpcDisabled = [&](uint32_t instanceId) {
+    if(disabledNpcRuntimeIds.contains(instanceId))
+      return true;
+    if(const auto* npcArch = reg.findNpcByRuntimeId(instanceId); npcArch != nullptr && npcArch->disabled)
+      return true;
+    return false;
+    };
+  if(canonicalPlacementId.empty()) {
+    if(fallbackRow.npc)
+      return !isNpcDisabled(fallbackRow.instance);
+    return !disabledItemRuntimeIds.contains(fallbackRow.instance);
+    }
   if(removedPlacementIds.contains(std::string(canonicalPlacementId)))
     return false;
-  if(!patchedPlacementIds.contains(std::string(canonicalPlacementId)))
-    return !(!fallbackRow.npc && disabledItemRuntimeIds.contains(fallbackRow.instance));
+  if(!patchedPlacementIds.contains(std::string(canonicalPlacementId))) {
+    if(fallbackRow.npc)
+      return !isNpcDisabled(fallbackRow.instance);
+    return !disabledItemRuntimeIds.contains(fallbackRow.instance);
+    }
 
-  const auto& reg = owner.contentRegistry();
   const auto* def = reg.findPlacement(canonicalPlacementId);
   if(def == nullptr || def->disabled)
     return false;
@@ -162,6 +182,8 @@ bool GameScript::shouldSpawnStockPlacement(std::string_view canonicalPlacementId
         }
       }
     }
+  if(outRow.npc && isNpcDisabled(outRow.instance))
+    return false;
   if(!outRow.npc && disabledItemRuntimeIds.contains(outRow.instance))
     return false;
   if(def->pos.has_value() &&

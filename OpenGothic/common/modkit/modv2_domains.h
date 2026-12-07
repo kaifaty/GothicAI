@@ -16,7 +16,8 @@ namespace modkit {
 // --- data/trades.json ---
 
 struct TradeGrantDef final {
-  std::string itemId; // canonical item ID
+  std::string itemId;     // canonical item ID
+  std::string itemSymbol; // optional Daedalus item/global symbol (e.g. "RI_PROTFIRE02")
   uint32_t    amount = 1;
   };
 

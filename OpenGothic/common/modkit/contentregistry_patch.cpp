@@ -435,8 +435,10 @@ bool parseTradeGrantObj(const rapidjson::Value& obj, TradeGrantDef& grant,
     return false;
     }
   grant.itemId = strOfAny(obj, "item_id", "item");
-  if(grant.itemId.empty()) {
-    error = "Trade grant in '" + std::string(field) + "' requires 'item_id'";
+  if(auto s = obj.FindMember("item_symbol"); s != obj.MemberEnd() && !expectString(s->value, grant.itemSymbol, field, error))
+    return false;
+  if(grant.itemId.empty() && grant.itemSymbol.empty()) {
+    error = "Trade grant in '" + std::string(field) + "' requires 'item_id' or 'item_symbol'";
     return false;
     }
   if(auto a = obj.FindMember("amount"); a != obj.MemberEnd() && a->value.IsUint())
@@ -1385,13 +1387,14 @@ bool applyTradeBatchPath(TradeBatchDef& batch, const std::vector<PathSeg>& segs,
     return patchStructVector(
       grants, segs, idx + 1, op, val, fullPath, error,
       parseTradeGrantObj,
-      [](const TradeGrantDef& g) { return g.itemId; },
+      [](const TradeGrantDef& g) { return g.itemId.empty() ? g.itemSymbol : g.itemId; },
       [](TradeGrantDef& g, const std::vector<PathSeg>& s, size_t j, std::string_view,
          const rapidjson::Value& v, std::string_view fp, std::string& err) {
         if(j + 1 != s.size() || s[j].index.has_value()) { err = "Invalid trade grant path"; return false; }
         const std::string& gk = s[j].key;
         if(gk == "item_id" || gk == "item") return expectString(v, g.itemId, fp, err);
-        if(gk == "amount" || gk == "count") return expectUint32(v, g.amount, fp, err);
+        if(gk == "item_symbol")              return expectString(v, g.itemSymbol, fp, err);
+        if(gk == "amount" || gk == "count")  return expectUint32(v, g.amount, fp, err);
         err = "Unsupported trade grant field '" + gk + "'";
         return false;
         });

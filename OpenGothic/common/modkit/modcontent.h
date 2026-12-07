@@ -63,7 +63,8 @@ bool discoverMods(const std::filesystem::path& modsRoot,
                   std::vector<ModManifest>& outOrdered,
                   std::map<std::string, std::filesystem::path>& outDirByMod,
                   std::string& error,
-                  bool includeGames = false);
+                  bool includeGames = false,
+                  const std::filesystem::path& rootGameDir = {});
 
 // Resolves a standalone `--game <path_or_id>` package (validates `kind == "game"` and `game.entry_world`).
 bool resolveStandaloneGame(std::string_view gameSpec,
@@ -85,19 +86,22 @@ std::vector<ModManifest> activeModManifests(std::string_view cliModsDir, std::st
 // later mods override earlier mods and OPENGOTHIC_CONTENT).
 std::vector<std::filesystem::path> resolveModContentDirs(const std::filesystem::path& modsRoot,
                                                          const std::set<std::string>& disabledIds,
-                                                         std::string& error);
+                                                         std::string& error,
+                                                         const std::filesystem::path& rootGameDir = {});
 
 // Returns existing `<mod>/data` directories in topological load order (lowest priority first,
 // later mods override earlier mods).
 std::vector<std::filesystem::path> resolveModDataDirs(const std::filesystem::path& modsRoot,
                                                       const std::set<std::string>& disabledIds,
-                                                      std::string& error);
+                                                      std::string& error,
+                                                      const std::filesystem::path& rootGameDir = {});
 
 // Returns active `<mod>` root directories in topological load order (lowest priority first),
 // regardless of whether each mod provides `content/`, `data/`, or both.
 std::vector<std::filesystem::path> resolveModPackageDirs(const std::filesystem::path& modsRoot,
                                                          const std::set<std::string>& disabledIds,
-                                                         std::string& error);
+                                                         std::string& error,
+                                                         const std::filesystem::path& rootGameDir = {});
 
 // Parses the `mods` array from a v58 save's `mods/manifest.json`.
 bool parseSavedModsJson(std::string_view savedManifestJson,

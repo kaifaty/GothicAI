@@ -232,12 +232,30 @@ bool GameScript::hasPatchedTradeFunction(std::string_view upperFn) const {
   return patchedTradeFns.contains(upper);
   }
 
+std::string GameScript::resolveOutputAudioCue(std::string_view outputname) const {
+  if(!patchedOuKeys.empty()) {
+    std::string upper;
+    upper.reserve(outputname.size());
+    for(char c : outputname)
+      upper.push_back(char(std::toupper(static_cast<unsigned char>(c))));
+    if(const auto it = patchedOuKeys.find(upper); it != patchedOuKeys.end()) {
+      if(const auto* entry = owner.contentRegistry().findString(it->second); entry != nullptr && !entry->audio.empty()) {
+        if(entry->audio.find('.') != std::string::npos)
+          return entry->audio;
+        return entry->audio + ".WAV";
+        }
+      }
+    }
+  return std::string(outputname) + ".WAV";
+  }
+
 void GameScript::refreshPatchedDialogs(const modkit::ContentRegistry& registry) {
   disabledDialogInfoIds.clear();
   patchedOuKeys.clear();
   removedOuKeys.clear();
   patchedUiStringKeys.clear();
   removedUiStringKeys.clear();
+  msgTimings.clear();
 
   std::unordered_set<std::string> patchedDialogIds;
   std::unordered_set<std::string> removedDialogIds;
@@ -354,6 +372,7 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
 
   patchedItemRuntimeIds.clear();
   disabledItemRuntimeIds.clear();
+  disabledNpcRuntimeIds.clear();
   patchedNpcFields.clear();
   patchedTradeFns.clear();
   hasModAddedTrades = false;
@@ -376,6 +395,7 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
   std::unordered_map<std::string, std::vector<std::pair<std::string, std::string>>> patchedNpcFieldsByTarget;
   std::unordered_set<std::string> patchedItemIds;
   std::unordered_set<std::string> removedItemIds;
+  std::unordered_set<std::string> removedNpcIds;
   std::unordered_set<std::string> patchedTradeIds;
   std::unordered_set<std::string> removedTradeIds;
   std::unordered_set<std::string> patchedTrophyIdSet;
@@ -392,7 +412,9 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
           patchedItemFields[rec.targetId].push_back(PatchedFieldOp{rec.field, rec.op});
         }
       } else if(rec.domain == "npcs") {
-      if(rec.op != "remove" && rec.op != "disable")
+      if(rec.op == "remove")
+        removedNpcIds.insert(rec.targetId);
+      else if(rec.op != "disable")
         patchedNpcFieldsByTarget[rec.targetId].emplace_back(rec.field, rec.op);
       } else if(rec.domain == "trades") {
       if(rec.op == "remove")
@@ -439,6 +461,15 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
       if(const auto* ident = NativeBaseCatalog::findIdentity(catalog->identities.items, toUpperSuffix(id)))
         disabledItemRuntimeIds.insert(ident->id);
       }
+    for(const auto& id : removedNpcIds) {
+      if(const auto* ident = NativeBaseCatalog::findIdentity(catalog->identities.npcs, toUpperSuffix(id)))
+        disabledNpcRuntimeIds.insert(ident->id);
+      }
+    }
+  for(const auto& [id, npc] : registry.npcs()) {
+    (void)id;
+    if(npc.disabled)
+      disabledNpcRuntimeIds.insert(npc.runtimeId);
     }
 
   for(const auto& id : patchedItemIds) {
