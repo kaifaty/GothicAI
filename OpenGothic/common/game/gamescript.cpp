@@ -1156,6 +1156,9 @@ void GameScript::invokeItem(Npc *npc, ScriptFn fn) {
   }
 
 int GameScript::invokeMana(Npc &npc, Npc* target, int mana) {
+  if(npc.activeWeapon()!=nullptr && npc.activeWeapon()->isSpellOrRune() &&
+     disabledSpellRuntimeIds.contains(npc.activeWeapon()->spellId()))
+    return SPL_SENDSTOP;
   ItemActorScope self(storyActorSlot("SELF"),&npc);
   ItemActorScope other(storyActorSlot("OTHER"),target);
   if(usesNativeShrinkSpell(npc.activeWeapon()))
@@ -1169,6 +1172,9 @@ int GameScript::invokeMana(Npc &npc, Npc* target, int mana) {
   }
 
 int GameScript::invokeManaRelease(Npc &npc, Npc* target, int mana) {
+  if(npc.activeWeapon()!=nullptr && npc.activeWeapon()->isSpellOrRune() &&
+     disabledSpellRuntimeIds.contains(npc.activeWeapon()->spellId()))
+    return SPL_SENDSTOP;
   ItemActorScope self(storyActorSlot("SELF"),&npc);
   ItemActorScope other(storyActorSlot("OTHER"),target);
   if(usesNativeShrinkSpell(npc.activeWeapon()))
@@ -1184,6 +1190,8 @@ int GameScript::invokeManaRelease(Npc &npc, Npc* target, int mana) {
   }
 
 void GameScript::invokeSpell(Npc &npc, Npc* target, Item &it) {
+  if(disabledSpellRuntimeIds.contains(it.spellId()))
+    return;
   const auto& tag=spellFxInstanceNames.at(uint16_t(it.spellId()));
   string_frm name("Spell_Cast_",tag);
   ItemActorScope self(storyActorSlot("SELF"),&npc);

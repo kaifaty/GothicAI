@@ -946,6 +946,7 @@ class GameScript final : public GameRules {
     std::unordered_map<uint32_t, ActivityDefinitionRuntime::Phase> baselineStockActivityPhases;
     std::unordered_map<std::string, SpellRecord>                baselineStockSpells;
     std::unordered_map<int32_t, int32_t>                        patchedSpellManaByRuntimeId;
+    std::unordered_set<int32_t>                                 disabledSpellRuntimeIds;
     std::unordered_set<uint32_t>                                disabledItemRuntimeIds;
     std::unordered_set<uint32_t>                                disabledNpcRuntimeIds;
     std::unordered_map<uint32_t, std::vector<std::pair<std::string, std::string>>> patchedNpcFields;
@@ -955,6 +956,8 @@ class GameScript final : public GameRules {
     std::unordered_map<std::string, std::string>                patchedUiStringKeys;
     std::unordered_set<std::string>                             removedUiStringKeys;
     std::unordered_map<std::string, std::string>                patchedTradeFns;
+    std::unordered_set<std::string>                             relocatedTradeIds;
+    std::pair<const daedalus::INpc*, std::string>               lastAppliedPatchedTrade;
     bool                                                        hasModAddedTrades = false;
     std::unordered_set<const DeathTrophyDefinitions::Trophy*>   suppressedStockTrophies;
     std::vector<std::string>                                    patchedTrophyIds;

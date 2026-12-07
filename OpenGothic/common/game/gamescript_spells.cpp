@@ -158,7 +158,8 @@ constexpr StockSpellCast stockSpellCasts[] = {
 }
 
 int32_t GameScript::directRuneManaCost(int32_t spellId) {
-  if(spellId<0 || size_t(spellId)>=spellFxInstanceNames.size() || hasScriptedMagicState(spellId))
+  if(disabledSpellRuntimeIds.contains(spellId) ||
+     spellId<0 || size_t(spellId)>=spellFxInstanceNames.size() || hasScriptedMagicState(spellId))
     return 0;
   const auto phys = physicalSpell(spellId);
   if(phys==PhysicalSpell::WindFist || phys==PhysicalSpell::Whirlwind || phys==PhysicalSpell::IceCube)

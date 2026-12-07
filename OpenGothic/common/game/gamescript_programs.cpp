@@ -340,8 +340,17 @@ bool GameScript::applyPatchedTradesForTrader(const std::shared_ptr<daedalus::INp
     return false;
   if(it->second.empty())
     return true; // removed stock trade
-  if(const auto* def = owner.contentRegistry().findTrade(it->second))
-    return applyPatchedTrade(actor, *def);
+  if(const auto* def = owner.contentRegistry().findTrade(it->second)) {
+    if(relocatedTradeIds.contains(def->id) && !def->traderId.empty()) {
+      const auto targetNpcId = storyNpcId(def->traderId);
+      if(!targetNpcId || actor == nullptr || *targetNpcId != actor->symbol_index())
+        return true;
+      }
+    const bool ok = applyPatchedTrade(actor, *def);
+    if(ok && actor != nullptr)
+      lastAppliedPatchedTrade = {actor.get(), def->id};
+    return ok;
+    }
   return true;
   }
 
@@ -362,8 +371,15 @@ bool GameScript::applyModAddedTrades(const std::shared_ptr<daedalus::INpc>& acto
     }
   bool applied = false;
   for(const auto* td : owner.contentRegistry().tradesForTrader(lookupKey)) {
-    if(td == nullptr || td->ownerMod == "base_gothic" || td->ownerMod == "gothic")
+    if(td == nullptr)
       continue;
+    const bool isStock = (td->ownerMod == "base_gothic" || td->ownerMod == "gothic");
+    if(isStock && !relocatedTradeIds.contains(td->id))
+      continue;
+    if(lastAppliedPatchedTrade.first == actor.get() && lastAppliedPatchedTrade.second == td->id) {
+      lastAppliedPatchedTrade = {};
+      continue;
+      }
     applied |= applyPatchedTrade(actor, *td);
     }
   return applied;

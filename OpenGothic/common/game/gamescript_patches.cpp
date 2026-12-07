@@ -439,10 +439,13 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
 
   patchedItemRuntimeIds.clear();
   patchedSpellManaByRuntimeId.clear();
+  disabledSpellRuntimeIds.clear();
   disabledItemRuntimeIds.clear();
   disabledNpcRuntimeIds.clear();
   patchedNpcFields.clear();
   patchedTradeFns.clear();
+  relocatedTradeIds.clear();
+  lastAppliedPatchedTrade = {};
   hasModAddedTrades = false;
   suppressedStockTrophies.clear();
   patchedTrophyIds.clear();
@@ -475,6 +478,7 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
   std::unordered_set<std::string> removedActivityIds;
   std::unordered_map<std::string, std::unordered_set<std::string>> patchedActivityFields;
   std::unordered_map<std::string, std::unordered_set<std::string>> patchedSpellFields;
+  std::unordered_set<std::string> removedSpellIds;
   bool rulesPatched = false;
 
   for(const auto& rec : registry.patchHistory()) {
@@ -494,8 +498,11 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
       } else if(rec.domain == "trades") {
       if(rec.op == "remove")
         removedTradeIds.insert(rec.targetId);
-      else
+      else {
         patchedTradeIds.insert(rec.targetId);
+        if(rec.op != "disable" && (rec.field == "trader_id" || rec.field.empty()))
+          relocatedTradeIds.insert(rec.targetId);
+        }
       } else if(rec.domain == "trophies") {
       if(rec.op == "remove")
         removedTrophyIdSet.insert(rec.targetId);
@@ -522,7 +529,9 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
       else
         patchedActivityFields[rec.targetId].insert(rec.field);
       } else if(rec.domain == "spells") {
-      if(rec.op != "remove" && rec.op != "disable")
+      if(rec.op == "remove")
+        removedSpellIds.insert(rec.targetId);
+      else if(rec.op != "disable")
         patchedSpellFields[rec.targetId].insert(rec.field);
       } else if(rec.domain == "rules") {
       rulesPatched = true;
@@ -704,6 +713,8 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
         }
       }));
     }
+  if(!relocatedTradeIds.empty())
+    hasModAddedTrades = true;
 
   auto suppressStockTrophyById = [&](std::string_view canonicalId) {
     if(!nativeDeathTrophies)
@@ -872,6 +883,39 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
           pt.gestures.push_back(ActivityDefinitions::PointActivity::Gesture{anim, pt.timed()});
         }
       }
+    }
+
+  auto markDisabledSpellByName = [&](std::string_view canonicalOrTag) {
+    std::string tag = toUpperSuffix(canonicalOrTag);
+    if(tag.starts_with("SPELL_"))
+      tag.erase(0, 6);
+    if(tag.empty())
+      return;
+    for(size_t i = 0; i < spellFxInstanceNames.size(); ++i) {
+      const auto& fxName = spellFxInstanceNames[i];
+      if(fxName.size() != tag.size())
+        continue;
+      bool eq = true;
+      for(size_t j = 0; j < fxName.size(); ++j) {
+        if(std::toupper(static_cast<unsigned char>(fxName[j])) != static_cast<unsigned char>(tag[j])) {
+          eq = false;
+          break;
+          }
+        }
+      if(eq)
+        disabledSpellRuntimeIds.insert(int32_t(i));
+      }
+    };
+  for(const auto& id : removedSpellIds)
+    markDisabledSpellByName(id);
+  for(const auto& [id, sp] : registry.spells()) {
+    if(!sp.disabled)
+      continue;
+    if(sp.runtimeId >= 0)
+      disabledSpellRuntimeIds.insert(sp.runtimeId);
+    markDisabledSpellByName(id);
+    if(!sp.name.empty())
+      markDisabledSpellByName(sp.name);
     }
 
   for(const auto& [id, fields] : patchedSpellFields) {

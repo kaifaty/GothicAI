@@ -604,6 +604,17 @@ bool patchStructVector(std::vector<ElemT>& vec, const std::vector<PathSeg>& segs
     return false;
     }
   if(idx + 1 == segs.size()) {
+    if(op == "merge" && val.IsObject()) {
+      ElemT merged = vec[i];
+      for(auto m = val.MemberBegin(); m != val.MemberEnd(); ++m) {
+        const std::string mk(m->name.GetString(), m->name.GetStringLength());
+        const std::vector<PathSeg> subSeg{PathSeg{mk, std::nullopt}};
+        if(!patchSubPath(merged, subSeg, 0, op, m->value, std::string(fullPath) + "." + mk, error))
+          return false;
+        }
+      vec[i] = std::move(merged);
+      return true;
+      }
     ElemT parsed{};
     if(!parseElem(val, parsed, fullPath, error))
       return false;

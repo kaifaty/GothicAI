@@ -11,6 +11,9 @@
 //   - Bridge NPC lookup (`4822929885`): storyNpcId (exact & uppercase) and storyNpcName resolve declarative mod NPCs cleanly
 //   - Patched spell cost_mana (`4824117331`): directRuneManaCost, invokeMana admission/rejection, and invokeSpell mana debit
 //   - Disabled NPC boundary filtering (`4824117342`): wld_spawnnpcrange and wld_insertnpc skip disabled stock NPCs
+//   - Array element merge preservation (`4824945958`): op:"merge" on batches[0] preserves omitted fields while op:"set" replaces
+//   - Patched stock trade trader_id relocation (`4824945949`): B_GIVETRADEINV_MATTEO skips Matteo and grants to new owner Bartok
+//   - Disabled/removed stock spells (`4824945936`): directRuneManaCost==0, invokeMana/Release==SPL_SENDSTOP, invokeSpell no mana debit
 
 #include "ai_bridge/npcchests.h"
 #include "asset/activitydefinitions.h"
@@ -98,6 +101,58 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
   setEnvLocal("OPENGOTHIC_GAME", nullptr);
   setEnvLocal("OPENGOTHIC_CONTENT", nullptr);
   setEnvLocal("OPENGOTHIC_ENGINE_CORE", nullptr);
+
+  // Step 0 (4824945958): Array element `op: "merge"` preserves omitted fields while `op: "set"` replaces
+  {
+    modkit::ContentRegistry creg;
+    std::string cerr;
+    modkit::ItemArchetype gold;
+    gold.id        = "base_gothic:itmi_gold";
+    gold.runtimeId = 1;
+    gold.ownerMod  = "base_gothic";
+    RCHECK(creg.registerItem(std::move(gold), cerr));
+
+    auto makeTrade = [](std::string id) {
+      modkit::TradeDef td;
+      td.id           = std::move(id);
+      td.traderId     = "base_gothic:vlk_416_matteo";
+      td.functionName = "B_GIVETRADEINV_TEST";
+      td.ownerMod     = "base_gothic";
+      modkit::TradeBatchDef b;
+      b.id             = "CH1_KEEP";
+      b.minimumChapter = 1;
+      b.once           = true;
+      b.grants.push_back(modkit::TradeGrantDef{"base_gothic:itmi_gold", {}, 10u});
+      td.batches.push_back(std::move(b));
+      return td;
+      };
+    RCHECK(creg.registerTrade(makeTrade("base_gothic:t_merge"), cerr));
+    RCHECK(creg.registerTrade(makeTrade("base_gothic:t_set"), cerr));
+
+    std::vector<std::string> warns;
+    const bool ok = creg.applyPatchesJson("patch_mod", R"({
+  "patches": [
+    {"domain":"trades","target":"base_gothic:t_merge","op":"merge","field":"batches[0]","value":{"minimum_chapter":5}},
+    {"domain":"trades","target":"base_gothic:t_set","op":"set","field":"batches[0]","value":{"minimum_chapter":5}}
+  ]
+})", warns, cerr);
+    RCHECK(ok && cerr.empty());
+    const auto* tm = creg.findTrade("base_gothic:t_merge");
+    const auto* ts = creg.findTrade("base_gothic:t_set");
+    RCHECK(tm != nullptr && tm->batches.size() == 1u);
+    if(tm != nullptr && !tm->batches.empty()) {
+      RCHECK(tm->batches[0].minimumChapter == 5);
+      RCHECK(tm->batches[0].id == "CH1_KEEP");
+      RCHECK(tm->batches[0].grants.size() == 1u && tm->batches[0].grants[0].itemId == "base_gothic:itmi_gold" &&
+             tm->batches[0].grants[0].amount == 10u);
+      }
+    RCHECK(ts != nullptr && ts->batches.size() == 1u);
+    if(ts != nullptr && !ts->batches.empty()) {
+      RCHECK(ts->batches[0].minimumChapter == 5);
+      RCHECK(ts->batches[0].id.empty());
+      RCHECK(ts->batches[0].grants.empty());
+      }
+  }
 
   // Step 1: Discover a real oCItem VOB and an owned oCMobContainer chest in NEWWORLD.ZEN
   std::string vobItemUpper;
@@ -210,6 +265,8 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
        << R"({"domain":"spells","target":"base_gothic:spell_firebolt","op":"merge","field":"damage_type","value":"fire"},)"
        << R"({"domain":"spells","target":"base_gothic:spell_firebolt","op":"merge","field":"range","value":4321.0},)"
        << R"({"domain":"spells","target":"base_gothic:spell_firebolt","op":"merge","field":"cost_mana","value":42},)"
+       << R"({"domain":"trades","target":"base_gothic:b_givetradeinv_matteo","op":"merge","field":"trader_id","value":"base_gothic:vlk_440_bartok"},)"
+       << R"({"domain":"trades","target":"base_gothic:b_givetradeinv_matteo","op":"array_add","field":"batches[0].grants","value":{"item_id":"base_gothic:itmw_1h_sld_sword","amount":17}},)"
        << R"({"domain":"npcs","target":"base_gothic:summoned_skeleton","op":"disable"})"
        << R"(]})";
     writeFileText(modDir / "patches" / "r5.json", js.str());
@@ -221,6 +278,7 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
   setEnvLocal("OPENGOTHIC_MODS", modsStr.c_str());
   setEnvLocal("OPENGOTHIC_ENGINE_CORE", coreStr.c_str());
 
+  {
   const char* argv[] = {
     "gothic-modkit-patches-contract",
     "-g", g2Str.c_str(),
@@ -480,6 +538,29 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
       RCHECK(vm->storyNpcName(*bridgeModOpt) == "reloc_mod:bridge_scout");
       RCHECK(world->findNpcByInstance(*bridgeModOpt, 0) != nullptr);
       }
+
+    // 4824945949: Patched stock trade trader_id skips old owner Matteo and grants to new owner Bartok
+    const auto matteoOpt = reg.runtimeIdOfNpc("base_gothic:vlk_416_matteo");
+    const auto swordOpt  = reg.runtimeIdOfItem("base_gothic:itmw_1h_sld_sword");
+    RCHECK(matteoOpt.has_value() && bartokOpt.has_value() && swordOpt.has_value());
+    if(matteoOpt.has_value() && bartokOpt.has_value() && swordOpt.has_value()) {
+      Npc* matteoNpc = world->findNpcByInstance(*matteoOpt, 0);
+      Npc* bartokNpc = world->findNpcByInstance(*bartokOpt, 0);
+      RCHECK(matteoNpc != nullptr && bartokNpc != nullptr);
+      if(matteoNpc != nullptr && bartokNpc != nullptr) {
+        const size_t matteoBefore = matteoNpc->itemCount(*swordOpt);
+        RCHECK(vm->callStoryFunction("B_GIVETRADEINV_MATTEO", matteoNpc, player, {matteoNpc}).ok);
+        RCHECK(matteoNpc->itemCount(*swordOpt) == matteoBefore);
+
+        bartokNpc->handle().aivar[49] = 0;
+        const size_t bartokBefore = bartokNpc->itemCount(*swordOpt);
+        const size_t uncSym       = vm->findSymbolIndex("ZS_UNCONSCIOUS");
+        RCHECK(uncSym != size_t(-1));
+        if(uncSym != size_t(-1))
+          vm->invokeState(bartokNpc, player, nullptr, ScriptFn(uncSym));
+        RCHECK(bartokNpc->itemCount(*swordOpt) == bartokBefore + 17u);
+        }
+      }
   }
 
   // Step 4: Verify OLDWORLD.ZEN (relocated ygiant_bug_vinoritual1 spawned 1x; relocated kervo_lurker1 suppressed)
@@ -496,8 +577,72 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
     if(owWorld != nullptr && lurkerOpt.has_value())
       RCHECK(owWorld->findNpcByInstance(*lurkerOpt) == nullptr);
   }
+  }
+
+  // Step 5 (4824945936): Disabled (spell_firebolt) and removed (spell_icebolt) stock spells reject casting & keep mana intact
+  {
+    const fs::path spellModsRoot = tmpRoot / "round9_spell_mods";
+    const fs::path spellModDir   = spellModsRoot / "spell_off_mod";
+    fs::remove_all(spellModsRoot);
+    writeFileText(spellModDir / "mod.json", R"({
+  "id": "spell_off_mod",
+  "version": "1.0.0",
+  "sdk_api": "^2.0",
+  "dependencies": ["base_gothic"],
+  "patches": ["patches/spell_off.json"]
+})");
+    writeFileText(spellModDir / "patches" / "spell_off.json", R"({
+  "patches": [
+    {"domain":"spells","target":"base_gothic:spell_firebolt","op":"disable"},
+    {"domain":"spells","target":"base_gothic:spell_icebolt","op":"remove"}
+  ]
+})");
+    const std::string spellModsStr = spellModsRoot.string();
+    setEnvLocal("OPENGOTHIC_MODS", spellModsStr.c_str());
+    const char* sargv[] = {
+      "gothic-modkit-patches-contract",
+      "-g", g2Str.c_str(),
+      "--mods", spellModsStr.c_str(),
+      "--engine-core", coreStr.c_str(),
+      "-nomenu",
+      "-nointro",
+      };
+    CommandLine scmd(int(sizeof(sargv) / sizeof(sargv[0])), sargv);
+    Resources sres;
+    Gothic sgothic;
+    sgothic.isNpcInDialogFn = [](const Npc*) { return false; };
+    sgothic.setupGlobalScripts();
+
+    auto ssession = std::make_unique<GameSession>("NEWWORLD.ZEN");
+    auto* svm     = ssession->script();
+    Npc* splayer  = ssession->player();
+    const auto& sreg = ssession->contentRegistry();
+    RCHECK(svm != nullptr && splayer != nullptr);
+
+    auto verifyBlockedSpell = [&](const char* spellConst, const char* runeCanonicalId) {
+      const auto splId    = svm->intConstant(spellConst);
+      const auto runeOpt  = sreg.runtimeIdOfItem(runeCanonicalId);
+      RCHECK(splId.has_value() && runeOpt.has_value());
+      if(!splId.has_value() || !runeOpt.has_value())
+        return;
+      RCHECK(svm->directRuneManaCost(*splId) == 0);
+      Item* rune = splayer->addItem(*runeOpt, 1u);
+      RCHECK(rune != nullptr);
+      RCHECK(splayer->drawSpell(*splId));
+      RCHECK(splayer->activeWeapon() != nullptr && splayer->activeWeapon()->isSpellOrRune());
+      splayer->changeAttribute(ATR_MANAMAX, 100 - splayer->attribute(ATR_MANAMAX), false);
+      splayer->changeAttribute(ATR_MANA, 50 - splayer->attribute(ATR_MANA), false);
+      RCHECK(splayer->attribute(ATR_MANA) == 50);
+      RCHECK(svm->invokeMana(*splayer, nullptr, 0) == SPL_SENDSTOP);
+      RCHECK(svm->invokeManaRelease(*splayer, nullptr, 0) == SPL_SENDSTOP);
+      svm->invokeSpell(*splayer, nullptr, *splayer->activeWeapon());
+      RCHECK(splayer->attribute(ATR_MANA) == 50);
+      };
+    verifyBlockedSpell("SPL_FIREBOLT", "base_gothic:itru_firebolt");
+    verifyBlockedSpell("SPL_ICEBOLT", "base_gothic:itru_icebolt");
+  }
 
 #undef RCHECK
-  std::cout << "PASS: Round-5, Round-6, Round-7 & Round-8 Codex P2 regressions (UI stringSymbol, disabled/removed item filtering, placement world_id relocation, routine schedule, lesson caption, NpcChests startItems, activities, dialog npc owner, spellDesc+cost_mana, mod bridge storyNpcId/Name, disabled NPC dynamic spawn)\n";
+  std::cout << "PASS: Round-5..Round-9 Codex P2 regressions (UI stringSymbol, disabled/removed item filtering, placement world_id relocation, routine schedule, lesson caption, NpcChests startItems, activities, dialog npc owner, spellDesc+cost_mana, mod bridge storyNpcId/Name, disabled NPC dynamic spawn, array merge, relocated trade trader_id, disabled/removed spells)\n";
   return localFails;
   }
