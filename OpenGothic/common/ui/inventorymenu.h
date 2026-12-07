@@ -96,10 +96,14 @@ class InventoryMenu : public Tempest::Widget {
     LootMode                  lootMode   =LootMode::Normal;
     InventoryRenderer         renderer;
 
-    size_t                    columsCount = 5;
-    int32_t                   scrollDelta = 0;
+    size_t                    columsCount    = 5;
+    size_t                    otherColsCount = 5;
+    int32_t                   scrollDelta    = 0;
 
-    size_t                    rowsCount() const;
+    bool                      isOtherActive() const noexcept;
+    size_t                    activeCols() const noexcept;
+    size_t                    activeRows() const;
+    size_t                    rowsCount(bool other = false) const;
 
     Tempest::Size             slotSize() const;
     int                       infoHeight() const;
@@ -128,5 +132,6 @@ class InventoryMenu : public Tempest::Widget {
     void          drawHeader(Tempest::Painter& p, std::string_view title, int x, int y);
     void          drawInfo  (Tempest::Painter& p);
 
-    mutable size_t cachedVisRows = 0;
+    mutable size_t cachedVisRows      = 0;
+    mutable size_t cachedOtherVisRows = 0;
   };

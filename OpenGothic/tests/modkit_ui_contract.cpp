@@ -32,6 +32,7 @@
 #include "modkit/modui.h"
 #include "modkit/modui_screens.h"
 #include "resources.h"
+#include "settings.h"
 #include "ui/chapterscreen.h"
 #include "ui/dialogmenu.h"
 #include "ui/documentmenu.h"
@@ -45,8 +46,11 @@
 #include "ui/systemhud.h"
 #include "ui/systemscreens.h"
 #include "utils/keycodec.h"
+#include "world/objects/npc.h"
+#include "world/world.h"
 
 #include <Tempest/Device>
+#include <Tempest/PaintDevice>
 #include <Tempest/Painter>
 #include <Tempest/Pixmap>
 #include <Tempest/TextureAtlas>
@@ -58,6 +62,7 @@
 #endif
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -312,6 +317,14 @@ void testEngineCoreLayer0Screens(const fs::path& repoRoot) {
         const auto* node = ModUiRenderer::findNodeById(hudScr->root, nid);
         CHECK(node != nullptr && !node->visibleWhen.empty());
         }
+      }
+
+    // Codex R2 P2: assets/engine-core/ui/options.json must bind sound slider to SOUND.soundVolume.
+    const auto* optScr = reg.findUiScreen("gothic:menu_options");
+    CHECK(optScr != nullptr);
+    if(optScr != nullptr) {
+      const auto* sndSlider = ModUiRenderer::findNodeById(optScr->root, "MENUITEM_OPT_SFX_VOL");
+      CHECK(sndSlider != nullptr && sndSlider->onChange == "SOUND" && sndSlider->onChgAction == "soundVolume");
       }
   }
 
@@ -1350,6 +1363,92 @@ void testHudVisibilityAndDisabledGuards(const fs::path& repoRoot, const fs::path
   std::cout << "PASS (h): SystemHud visible_when / Disabled evaluation & DocumentMenu/ChapterScreen disabled guard\n";
   }
 
+struct CountingPaintDevice final : Tempest::PaintDevice {
+  size_t pointsAdded  = 0;
+  size_t stateChanges = 0;
+
+  void   clear() override {}
+  void   addPoint(const Point&) override { ++pointsAdded; }
+  void   commitPoints() override {}
+  void   beginPaint(bool, uint32_t, uint32_t) override {}
+  void   endPaint() override {}
+  size_t pushState() override { return 0; }
+  void   popState(size_t) override {}
+  void   setState(const TexPtr&, const Tempest::Color&, Tempest::TextureFormat, Tempest::ClampMode) override { ++stateChanges; }
+  void   setState(const Tempest::Sprite&, const Tempest::Color&) override { ++stateChanges; }
+  void   setTopology(Tempest::Topology) override {}
+  void   setBlend(const Blend) override {}
+  };
+
+struct PaintableDialogMenu final : DialogMenu {
+  using DialogMenu::DialogMenu;
+  void paintNow(Tempest::PaintEvent& e) { paintEvent(e); }
+  void mouseDownNow(Tempest::MouseEvent& e) { mouseDownEvent(e); }
+  };
+
+// Exercises DialogMenu::paintEvent on live Xardas dialog and returns rendered vertex counts
+// for subtitle phase and choice-menu phase.
+void measureDialogRenderPoints(Tempest::Device& device, KeyCodec& keyCodec,
+                               size_t& outSubPoints, size_t& outChoicePoints) {
+  outSubPoints    = 0;
+  outChoicePoints = 0;
+  auto* world = Gothic::inst().world();
+  auto* pl    = Gothic::inst().player();
+  if(world == nullptr || pl == nullptr)
+    return;
+
+  Settings::setI("GAME", "subTitles", 1);
+  Settings::setI("GAME", "subTitlesPlayer", 1);
+
+  const size_t xardasIdx = world->script().findSymbolIndex("NONE_100_XARDAS");
+  Npc* xardas = (xardasIdx != size_t(-1)) ? world->findNpcByInstance(xardasIdx) : nullptr;
+  CHECK(xardas != nullptr);
+  if(xardas == nullptr)
+    return;
+
+  InventoryMenu       invMenu(keyCodec);
+  PaintableDialogMenu dlgMenu(invMenu);
+  dlgMenu.resize(1280, 720);
+
+  Gothic::inst().onDialogPipe.bind(&dlgMenu, &DialogMenu::openPipe);
+  Gothic::inst().isNpcInDialogFn = std::bind(&DialogMenu::isNpcInDialog, &dlgMenu, std::placeholders::_1);
+
+  xardas->startDialog(*pl);
+  Tempest::TextureAtlas ta(device);
+  for(int step = 0; step < 30; ++step) {
+    world->tick(50);
+    dlgMenu.tick(250);
+    CountingPaintDevice cpd;
+    Tempest::PaintEvent pe(cpd, ta, 1280, 720);
+    dlgMenu.paintNow(pe);
+    outSubPoints = std::max(outSubPoints, cpd.pointsAdded);
+    if(outSubPoints > 0 && dlgMenu.entries().empty())
+      break;
+    }
+
+  // Skip through greeting lines until dialog choices become active.
+  Tempest::MouseEvent rclick(10, 10, Tempest::Event::ButtonRight, Tempest::Event::M_NoModifier,
+                             0, 0, Tempest::Event::MouseDown);
+  for(int step = 0; step < 40 && dlgMenu.entries().empty(); ++step) {
+    dlgMenu.mouseDownNow(rclick);
+    world->tick(50);
+    dlgMenu.tick(50);
+    }
+  dlgMenu.tick(250);
+  CHECK(!dlgMenu.entries().empty());
+
+  {
+    CountingPaintDevice cpd;
+    Tempest::PaintEvent pe(cpd, ta, 1280, 720);
+    dlgMenu.paintNow(pe);
+    outChoicePoints = cpd.pointsAdded;
+  }
+
+  dlgMenu.clear();
+  Gothic::inst().onDialogPipe.ubind(&dlgMenu, &DialogMenu::openPipe);
+  Gothic::inst().isNpcInDialogFn = [](const Npc*) { return false; };
+  }
+
 // (g) Regression test for P0 0x0 GameMenu / MenuRoot::setMenu visibility bug
 //     and P0 GameMenu::onKeyboard / onMouseDown UAF after popMenu() / closeAll().
 void testMenuRootAndGameMenuSizing(const fs::path& repoRoot, const fs::path& tmpRoot, const fs::path& g2Arg) {
@@ -1565,6 +1664,14 @@ void testMenuRootAndGameMenuSizing(const fs::path& repoRoot, const fs::path& tmp
       Tempest::Widget       hudOwner;
       hudOwner.resize(1280, 720);
       sysHud.paint(p, hudOwner, 1280, 720, pc, dlgMenu, false, 60.0);
+    }
+
+    // Live DialogMenu::paintEvent with normal gothic:dialog must emit vertices for both subtitle & choice phases.
+    {
+      size_t subPts = 0, choicePts = 0;
+      measureDialogRenderPoints(*device, keyCodec, subPts, choicePts);
+      CHECK(subPts > 0u);
+      CHECK(choicePts > 0u);
     }
 
     {
@@ -1911,6 +2018,241 @@ void testCodexRound1Regressions(const fs::path& repoRoot, const fs::path& tmpRoo
   std::cout << "PASS (i): Nested vstack/card SystemScreens interaction, ModPanelMenu pre-game UI & SavNameDialog live draft\n";
   }
 
+// (j) Codex Review Round 2 P2 regressions:
+//     1. assets/engine-core/ui/options.json sound slider binds to SOUND.soundVolume.
+//     2. Root-level Slider/Toggle/ChoiceBox (LogicalPx) in SystemScreens reflect live updated
+//        Settings / Item::value when painted (via syncNodeFromItems -> paintedHits).
+//     3. (G2) DialogMenu::paintEvent suppresses both subtitle & choice rendering when
+//        visible_when: "false" is patched onto gothic:dialog nodes.
+void testCodexRound2Regressions(const fs::path& repoRoot, const fs::path& tmpRoot, const fs::path& g2Arg) {
+  std::unique_ptr<Tempest::AbstractGraphicsApi> api;
+  std::unique_ptr<Tempest::Device>              device;
+  try {
+#if defined(__APPLE__)
+    api = std::make_unique<Tempest::MetalApi>(Tempest::ApiFlags::NoFlags);
+#else
+    api = std::make_unique<Tempest::VulkanApi>(Tempest::ApiFlags::NoFlags);
+#endif
+    device = std::make_unique<Tempest::Device>(*api);
+    }
+  catch(const std::exception& ex) {
+    std::cout << "NOTE: Skipping live Codex R2 Painter checks (no GPU device: " << ex.what() << ")\n";
+    return;
+    }
+
+  const bool isG2 = !g2Arg.empty();
+  const std::string coreStr = (repoRoot / "assets" / "engine-core").string();
+
+  if(!isG2) {
+    const fs::path gameDir = tmpRoot / "codex_r2_game";
+    fs::create_directories(gameDir / "content");
+    writeTextFile(gameDir / "mod.json", R"({
+  "id": "codex_r2_demo",
+  "version": "1.0.0",
+  "sdk_api": "^2.0",
+  "kind": "game",
+  "title": "Codex R2 Demo",
+  "game": { "entry_world": "EMPTY.ZEN", "start_waypoint": "START" },
+  "state_schema": 1
+})");
+    const fs::path modsDir = tmpRoot / "codex_r2_mods";
+    writeTextFile(modsDir / "codex_r2_mod" / "mod.json", R"({
+  "id": "codex_r2_mod",
+  "version": "1.0.0",
+  "sdk_api": "^2.0",
+  "patches": ["patches/r2_root_controls.json"]
+})");
+    writeTextFile(modsDir / "codex_r2_mod" / "patches" / "r2_root_controls.json", R"({
+  "patches": [{
+    "domain": "ui_screens",
+    "target": "gothic:pause_menu",
+    "op": "merge",
+    "set": {
+      "bounds": {"x": 0, "y": 0, "w": 1280, "h": 720, "coord_mode": "logical_px"},
+      "root": [
+        {"id": "r2_slider", "kind": "slider", "label": "Root Vol",
+         "min_val": 0.0, "max_val": 1.0, "step": 0.05,
+         "on_change": "SOUND", "on_chg_action": "soundVolume",
+         "rect": {"x": 100, "y": 100, "w": 400, "h": 48, "coord_mode": "logical_px"}},
+        {"id": "r2_toggle", "kind": "toggle", "label": "Root Subtitles",
+         "on_change": "GAME", "on_chg_action": "subTitles",
+         "rect": {"x": 100, "y": 170, "w": 400, "h": 40, "coord_mode": "logical_px"}},
+        {"id": "r2_choice", "kind": "choicebox", "label": "Root Mode",
+         "options": ["OptA", "OptB", "OptC"], "choice_text": "OptA|OptB|OptC",
+         "on_change": "GAME", "on_chg_action": "animatedWindows",
+         "rect": {"x": 100, "y": 230, "w": 400, "h": 40, "coord_mode": "logical_px"}}
+      ]
+    }
+  }]
+})");
+
+    const std::string gameStr = gameDir.string();
+    const std::string modsStr = modsDir.string();
+    setEnvVar("OPENGOTHIC_MODS", nullptr);
+    setEnvVar("OPENGOTHIC_ENGINE_CORE", nullptr);
+    setEnvVar("OPENGOTHIC_CONTENT", "");
+    setEnvVar("OPENGOTHIC_BASE", nullptr);
+    setEnvVar("OPENGOTHIC_BASE_STORE", "");
+    setEnvVar("OPENGOTHIC_GAME", nullptr);
+
+    const char* argv[] = {
+      "gothic-modkit-ui-contract",
+      "--game", gameStr.c_str(),
+      "--mods", modsStr.c_str(),
+      "--engine-core", coreStr.c_str(),
+      "-nomenu",
+      "-nointro",
+    };
+    CommandLine cmd(int(sizeof(argv) / sizeof(argv[0])), argv);
+    Resources   res(*device);
+    Shaders     shaders;
+    Gothic      gothic;
+    gothic.setupGlobalScripts();
+    gothic.refreshFrontendUi();
+    KeyCodec    keyCodec;
+    GameMusic   music;
+
+    // Verify options.json binding in live uiRegistry() too.
+    const auto* optScr = gothic.uiRegistry().findUiScreen("gothic:menu_options");
+    CHECK(optScr != nullptr);
+    if(optScr != nullptr) {
+      const auto* snd = ModUiRenderer::findNodeById(optScr->root, "MENUITEM_OPT_SFX_VOL");
+      CHECK(snd != nullptr && snd->onChange == "SOUND" && snd->onChgAction == "soundVolume");
+      }
+
+    // Root-level LogicalPx Slider / Toggle / ChoiceBox must sync live Settings / Item::value before painting.
+    Settings::setF("SOUND", "soundVolume", 0.25f);
+    SystemScreens::State st;
+    st.screenId = "MENU_PAUSE";
+    SystemScreens::initItems(st);
+    CHECK(st.items.size() == 3u);
+
+    auto setRootValue = [&](std::string_view id, int32_t val) {
+      for(auto& it : st.items) {
+        if(it.name == id)
+          it.value = val;
+        }
+      };
+
+    Settings::setF("SOUND", "soundVolume", 0.75f);
+    setRootValue("r2_toggle", 1);
+    setRootValue("r2_choice", 2);
+
+    MenuRoot root(keyCodec);
+    root.resize(1280, 720);
+    Tempest::Widget dummyOwner;
+    dummyOwner.resize(1280, 720);
+    Tempest::VectorImage  img;
+    Tempest::TextureAtlas ta(*device);
+
+    auto repaintAndFind = [&](std::string_view id, ModUiRenderer::ControlHit& out) -> bool {
+      Tempest::PaintEvent pe(img, ta, 1280, 720);
+      Tempest::Painter    p(pe);
+      SystemScreens::paint(st, p, dummyOwner, root, 1280, 720, nullptr, nullptr);
+      for(const auto& h : st.paintedHits) {
+        if(h.id == id) {
+          out = h;
+          return true;
+          }
+        }
+      return false;
+      };
+
+    ModUiRenderer::ControlHit hit{};
+    CHECK(repaintAndFind("r2_slider", hit) && std::fabs(hit.numVal - 0.75f) < 0.06f);
+    CHECK(repaintAndFind("r2_toggle", hit) && hit.checked);
+    CHECK(repaintAndFind("r2_choice", hit) && hit.numVal == 2.f && hit.textVal == "OptC");
+
+    // Mutate again and verify live resync on subsequent paint without re-initItems().
+    Settings::setF("SOUND", "soundVolume", 0.40f);
+    setRootValue("r2_toggle", 0);
+    setRootValue("r2_choice", 1);
+
+    CHECK(repaintAndFind("r2_slider", hit) && std::fabs(hit.numVal - 0.40f) < 0.06f);
+    CHECK(repaintAndFind("r2_toggle", hit) && !hit.checked);
+    CHECK(repaintAndFind("r2_choice", hit) && hit.numVal == 1.f && hit.textVal == "OptB");
+
+    std::cout << "PASS (j-standalone): options.json soundVolume & root-level LogicalPx Slider/Toggle/ChoiceBox sync\n";
+    return;
+    }
+
+  // G2 mode: verify DialogMenu::paintEvent suppresses both subtitle & choice rendering when visible_when="false".
+  std::error_code ec;
+  const bool isBasePackage = fs::is_regular_file(g2Arg / "mod.json", ec) &&
+                             fs::is_directory(g2Arg / "ui", ec);
+  fs::path gothicDir;
+  if(!isBasePackage)
+    gothicDir = g2Arg;
+  else if(const char* envG2 = std::getenv("GOTHIC_DIR"); envG2 != nullptr && envG2[0] != '\0')
+    gothicDir = envG2;
+  else if(fs::is_directory("/Volumes/DevSSD/Dev/games/Gothic II", ec))
+    gothicDir = "/Volumes/DevSSD/Dev/games/Gothic II";
+
+  if(gothicDir.empty() || !fs::is_directory(gothicDir, ec)) {
+    std::cout << "NOTE: Skipping G2 DialogMenu visible_when suppression check (GOTHIC_DIR not found)\n";
+    return;
+    }
+
+  const fs::path dlgModsDir = tmpRoot / "g2_dialog_suppress_mods";
+  writeTextFile(dlgModsDir / "dlg_suppress_mod" / "mod.json", R"({
+  "id": "dlg_suppress_mod",
+  "version": "1.0.0",
+  "sdk_api": "^2.0",
+  "patches": ["patches/hide_dialog.json"]
+})");
+  writeTextFile(dlgModsDir / "dlg_suppress_mod" / "patches" / "hide_dialog.json", R"({
+  "patches": [{
+    "domain": "ui_screens",
+    "target": "gothic:dialog",
+    "op": "merge",
+    "set": {
+      "nodes.dlg_subtitle.visible_when": "false",
+      "nodes.dlg_choices.visible_when":  "false"
+    }
+  }]
+})");
+
+  setEnvVar("OPENGOTHIC_MODS", nullptr);
+  setEnvVar("OPENGOTHIC_ENGINE_CORE", nullptr);
+  setEnvVar("OPENGOTHIC_CONTENT", "");
+  setEnvVar("OPENGOTHIC_GAME", nullptr);
+  if(isBasePackage) {
+    setEnvVar("OPENGOTHIC_BASE", g2Arg.string().c_str());
+    setEnvVar("OPENGOTHIC_BASE_STORE", "");
+    } else {
+    setEnvVar("OPENGOTHIC_BASE", nullptr);
+    }
+
+  const std::string g2Str   = gothicDir.string();
+  const std::string modsStr = dlgModsDir.string();
+  const char* argv[] = {
+    "gothic-modkit-ui-contract",
+    "-g", g2Str.c_str(),
+    "--mods", modsStr.c_str(),
+    "--engine-core", coreStr.c_str(),
+    "-nomenu",
+    "-nointro",
+  };
+  CommandLine cmd(int(sizeof(argv) / sizeof(argv[0])), argv);
+  Resources   res(*device);
+  Shaders     shaders;
+  shaders.waitCompiler();
+  Gothic      gothic;
+  gothic.isNpcInDialogFn = [](const Npc*) { return false; };
+  gothic.setupGlobalScripts();
+  KeyCodec    keyCodec;
+  GameMusic   music;
+  gothic.setGame(std::make_unique<GameSession>("NEWWORLD.ZEN"));
+
+  size_t subPts = 1, choicePts = 1;
+  measureDialogRenderPoints(*device, keyCodec, subPts, choicePts);
+  CHECK(subPts == 0u);
+  CHECK(choicePts == 0u);
+  gothic.clearGame();
+
+  std::cout << "PASS (j-g2): DialogMenu::paintEvent suppresses subtitle & choice rendering via visible_when=\"false\"\n";
+  }
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1941,10 +2283,12 @@ int main(int argc, char** argv) {
       testStandaloneRestyleAndHudOverlay(repoRoot, tmpRoot);
       testMenuRootAndGameMenuSizing(repoRoot, tmpRoot, {});
       testCodexRound1Regressions(repoRoot, tmpRoot);
+      testCodexRound2Regressions(repoRoot, tmpRoot, {});
       }
     if(!g2Path.empty()) {
       testG2BaseAndLiveSession(repoRoot, tmpRoot, g2Path);
       testMenuRootAndGameMenuSizing(repoRoot, tmpRoot, g2Path);
+      testCodexRound2Regressions(repoRoot, tmpRoot, g2Path);
       }
     }
   catch(const std::exception& ex) {

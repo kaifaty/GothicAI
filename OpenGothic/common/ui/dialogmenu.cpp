@@ -484,9 +484,52 @@ void DialogMenu::paintEvent(Tempest::PaintEvent &e) {
         renderScreen.bounds.coordMode = modkit::UiCoordMode::Normalized;
         }
 
+      ModUiRenderer::UiDataResolver resolver;
+      resolver.evalCondition = [&](std::string_view expr, bool& out) -> bool {
+        if(expr == "dialog.show_subtitle") { out = showSub; return true; }
+        if(expr == "dialog.has_choices")   { out = showChoices; return true; }
+        return false;
+        };
+      resolver.getString = [&](std::string_view key, std::string& out) -> bool {
+        if(key == "dialog.subtitle") {
+          out = (showSub && current.time > da && current.time < current.msgTime + da)
+              ? current.txt
+              : std::string{};
+          return true;
+          }
+        if(key == "dialog.pscreen") {
+          out.clear();
+          return true;
+          }
+        return false;
+        };
+      resolver.getDialogChoices = [&](std::string_view, std::vector<ModUiRenderer::DialogChoiceItem>& out) -> bool {
+        out.clear();
+        out.reserve(choice.size());
+        for(size_t i = 0; i < choice.size(); ++i) {
+          ModUiRenderer::DialogChoiceItem item;
+          item.index    = i;
+          item.id       = std::to_string(i);
+          item.text     = choice[i].title;
+          item.enabled  = true;
+          item.selected = (i == dlgSel);
+          out.push_back(std::move(item));
+          }
+        return true;
+        };
+
+      ModUiRenderer::PaintContext ctx{
+        p, scale, nullptr, nullptr, 0.f, nullptr, nullptr, nullptr, nullptr,
+        {}, {}, {}, {}, {}, false, false, theme, &reg, locale, &resolver, nullptr
+        };
+
       std::vector<modkit::UiNode> filteredRoot;
       filteredRoot.reserve(renderScreen.root.size());
       for(const auto& node : renderScreen.root) {
+        if(!node.enabled || (node.flags & modkit::UiNodeFlag::Disabled) != 0)
+          continue;
+        if(!ModUiRenderer::evaluateVisibleWhen(ctx, node))
+          continue;
         if(node.bind == "dialog.pscreen")
           continue;
 
@@ -542,18 +585,18 @@ void DialogMenu::paintEvent(Tempest::PaintEvent &e) {
           if(!showChoices && choiceAnimTime == 0)
             continue;
           const Texture2d* chTex = !node.texture.empty() ? Resources::loadTexture(node.texture) : nullptr;
-          if(chTex == nullptr && theme != nullptr && theme->id != "gothic:default" && !theme->panelBackTex.empty())
+          if(chTex == nullptr && theme != nullptr && !theme->disabled && theme->id != "gothic:default" && !theme->panelBackTex.empty())
             chTex = Resources::loadTexture(theme->panelBackTex);
           if(chTex == nullptr)
             chTex = tex;
           if((chTex != nullptr && !chTex->isEmpty()) || (choiceAnimTime < ANIM_TIME && dlgAnimation)) {
             const Rect nr = ModUiRenderer::resolveNodeRect(node, 0, 0, w(), h(), scale);
-            const GthFont* hiF = (theme != nullptr && !theme->fontHighlight.empty() && theme->id != "gothic:default")
+            const GthFont* hiF = (theme != nullptr && !theme->disabled && !theme->fontHighlight.empty() && theme->id != "gothic:default")
                 ? &Resources::font(theme->fontHighlight, Resources::FontType::Hi, scale)
                 : nullptr;
             const GthFont* normF = (!node.font.empty())
                 ? &Resources::font(node.font, Resources::FontType::Normal, scale)
-                : ((theme != nullptr && !theme->fontNormal.empty() && theme->id != "gothic:default")
+                : ((theme != nullptr && !theme->disabled && !theme->fontNormal.empty() && theme->id != "gothic:default")
                        ? &Resources::font(theme->fontNormal, Resources::FontType::Normal, scale)
                        : nullptr);
             paintChoice(p, nr.x, nr.y, nr.w, nr.h, chTex, hiF, normF);
@@ -567,44 +610,6 @@ void DialogMenu::paintEvent(Tempest::PaintEvent &e) {
         }
       renderScreen.root = std::move(filteredRoot);
 
-      ModUiRenderer::UiDataResolver resolver;
-      resolver.evalCondition = [&](std::string_view expr, bool& out) -> bool {
-        if(expr == "dialog.show_subtitle") { out = showSub; return true; }
-        if(expr == "dialog.has_choices")   { out = showChoices; return true; }
-        return false;
-        };
-      resolver.getString = [&](std::string_view key, std::string& out) -> bool {
-        if(key == "dialog.subtitle") {
-          out = (showSub && current.time > da && current.time < current.msgTime + da)
-              ? current.txt
-              : std::string{};
-          return true;
-          }
-        if(key == "dialog.pscreen") {
-          out.clear();
-          return true;
-          }
-        return false;
-        };
-      resolver.getDialogChoices = [&](std::string_view, std::vector<ModUiRenderer::DialogChoiceItem>& out) -> bool {
-        out.clear();
-        out.reserve(choice.size());
-        for(size_t i = 0; i < choice.size(); ++i) {
-          ModUiRenderer::DialogChoiceItem item;
-          item.index    = i;
-          item.id       = std::to_string(i);
-          item.text     = choice[i].title;
-          item.enabled  = true;
-          item.selected = (i == dlgSel);
-          out.push_back(std::move(item));
-          }
-        return true;
-        };
-
-      ModUiRenderer::PaintContext ctx{
-        p, scale, nullptr, nullptr, 0.f, nullptr, nullptr, nullptr, nullptr,
-        {}, {}, {}, {}, {}, false, false, theme, &reg, locale, &resolver, nullptr
-        };
       ModUiRenderer::paintScreen(ctx, renderScreen, 0, 0, w(), h());
       } else {
       const int dw = std::min(w(), int(600 * scale));

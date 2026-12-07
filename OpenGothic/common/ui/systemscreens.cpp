@@ -1219,7 +1219,7 @@ void collectScreenItems(const modkit::UiNode& node, bool nested, uint32_t inheri
 void syncNodeFromItems(modkit::UiNode& node, const std::vector<Item>& items) {
   if(!node.id.empty()) {
     for(const auto& it : items) {
-      if(it.isNestedChild && it.name == node.id) {
+      if(it.name == node.id) {
         if(it.hasTextOverride) {
           node.text  = it.textOverride;
           node.value = it.textOverride;
@@ -1548,13 +1548,9 @@ void paint(State& st, Painter& p, const Widget& widget, const MenuRoot& owner, i
     const int  szY = nr.h;
 
     if(isStandaloneSystemNode(it.node)) {
-      if(!it.node.children.empty()) {
-        modkit::UiNode renderNode = it.node;
-        syncNodeFromItems(renderNode, st.items);
-        ModUiRenderer::paintNode(ctx, renderNode, x, y, szX, szY, clipTop, clipBot);
-        } else {
-        ModUiRenderer::paintNode(ctx, it.node, x, y, szX, szY, clipTop, clipBot);
-        }
+      modkit::UiNode renderNode = it.node;
+      syncNodeFromItems(renderNode, st.items);
+      ModUiRenderer::paintNode(ctx, renderNode, x, y, szX, szY, clipTop, clipBot);
       continue;
       }
 

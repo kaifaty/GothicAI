@@ -32,7 +32,7 @@
           "max_val": 1.0,
           "step": 0.05,
           "on_change": "SOUND",
-          "on_chg_action": "sfxVolume",
+          "on_chg_action": "soundVolume",
           "rect": { "x": 1600, "y": 2600, "w": 5000, "h": 500, "coord_mode": "gothic_8192" }
         },
         {

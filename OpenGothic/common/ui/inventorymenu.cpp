@@ -279,9 +279,10 @@ void InventoryMenu::processMove(KeyEvent& e) {
   }
 
 void InventoryMenu::moveLeft(bool usePage) {
-  auto& sel = activePageSel();
+  auto&        sel  = activePageSel();
+  const size_t cols = activeCols();
 
-  if(usePage && sel.sel%columsCount==0 && page>0)
+  if(usePage && sel.sel%cols==0 && page>0)
     page--;
   else if(sel.sel>0)
     sel.sel--;
@@ -290,29 +291,32 @@ void InventoryMenu::moveLeft(bool usePage) {
 void InventoryMenu::moveRight(bool usePage) {
   auto&        pg     = activePage();
   auto&        sel    = activePageSel();
+  const size_t cols   = activeCols();
   const size_t pCount = pagesCount();
 
-  if(usePage && ((sel.sel+1u)%columsCount==0 || sel.sel+1u==pg.size() || pg.size()==0) && page+1u<pCount)
+  if(usePage && ((sel.sel+1u)%cols==0 || sel.sel+1u==pg.size() || pg.size()==0) && page+1u<pCount)
     page++;
   else if(sel.sel+1<pg.size())
     sel.sel++;
   }
 
 void InventoryMenu::moveUp() {
-  auto& sel = activePageSel();
+  auto&        sel  = activePageSel();
+  const size_t cols = activeCols();
 
-  if(sel.sel>=columsCount)
-    sel.sel -= columsCount;
+  if(sel.sel>=cols)
+    sel.sel -= cols;
   else
     moveLeft(false);
   }
 
 void InventoryMenu::moveDown() {
-  auto& pg  = activePage();
-  auto& sel = activePageSel();
+  auto&        pg   = activePage();
+  auto&        sel  = activePageSel();
+  const size_t cols = activeCols();
 
-  if(sel.sel+columsCount<pg.size())
-    sel.sel += columsCount;
+  if(sel.sel+cols<pg.size())
+    sel.sel += cols;
   else
     moveRight(false);
   }
@@ -419,9 +423,22 @@ void InventoryMenu::mouseWheelEvent(MouseEvent &e) {
   adjustScroll();
   }
 
-size_t InventoryMenu::rowsCount() const {
-  if(cachedVisRows > 0)
-    return cachedVisRows;
+bool InventoryMenu::isOtherActive() const noexcept {
+  return pageOth!=nullptr && page==0;
+  }
+
+size_t InventoryMenu::activeCols() const noexcept {
+  return std::max<size_t>(1, isOtherActive() ? otherColsCount : columsCount);
+  }
+
+size_t InventoryMenu::activeRows() const {
+  return rowsCount(isOtherActive());
+  }
+
+size_t InventoryMenu::rowsCount(bool other) const {
+  const size_t cached = other ? cachedOtherVisRows : cachedVisRows;
+  if(cached > 0)
+    return cached;
   int iy=30+34+70;
   return std::max<size_t>(1, size_t((h()-iy-infoHeight()-20)/std::max(1, slotSize().h)));
   }
@@ -560,10 +577,12 @@ void InventoryMenu::onTakeStuff() {
   }
 
 void InventoryMenu::adjustScroll() {
-  auto& page = activePage();
-  auto& sel  = activePageSel();
+  auto&        page   = activePage();
+  auto&        sel    = activePageSel();
+  const size_t cols   = activeCols();
+  const size_t hcount = activeRows();
   sel.sel = std::min(sel.sel, std::max<size_t>(page.size(),1)-1);
-  while(sel.sel<sel.scroll*columsCount) {
+  while(sel.sel<sel.scroll*cols) {
     if(sel.scroll<=1){
       sel.scroll=0;
       return;
@@ -571,8 +590,7 @@ void InventoryMenu::adjustScroll() {
     sel.scroll-=1;
     }
 
-  const size_t hcount=rowsCount();
-  while(sel.sel>=(sel.scroll+hcount)*columsCount) {
+  while(sel.sel>=(sel.scroll+hcount)*cols) {
     sel.scroll+=1;
     }
   }
@@ -688,6 +706,7 @@ void InventoryMenu::drawAll(Painter &p, Npc &player, DrawPass pass) {
     else if(isOtherGrid(n))
       otherCols = size_t(n.columns);
     }
+  otherColsCount = otherCols;
 
   auto* wld = Gothic::inst().world();
   auto currency = wld ? std::string(wld->script().currencyName()) : std::string("Gold");
@@ -743,7 +762,9 @@ void InventoryMenu::drawAll(Painter &p, Npc &player, DrawPass pass) {
     const int gap  = (node.gap >= 0) ? int(float(node.gap) * scale) : std::max(1, int(4 * scale));
     const Rect nr  = ModUiRenderer::resolveNodeRect(node, 0, 0, w(), h(), scale);
     const int visR = std::max(1, (nr.h + gap) / std::max(1, ch + gap));
-    if(!other)
+    if(other)
+      cachedOtherVisRows = size_t(visR);
+    else
       cachedVisRows = size_t(visR);
 
     const bool firstDrawn = (slotIdx == int(loc.scroll) * cols);

@@ -247,8 +247,23 @@ void SystemHud::paint(Painter& p, const Widget& owner, int w, int h,
           return (fallback != nullptr && !fallback->isEmpty()) ? fallback : nullptr;
           };
 
-        std::vector<modkit::UiNode> filteredRoot;
-        filteredRoot.reserve(renderScreen.root.size());
+        if((renderScreen.flags & modkit::UiNodeFlag::Transparent) == 0 && !renderScreen.backTex.empty()) {
+          if(const Texture2d* scrBack = Resources::loadTexture(renderScreen.backTex);
+             scrBack != nullptr && !scrBack->isEmpty()) {
+            p.setBrush(*scrBack);
+            p.drawRect(0, 0, w, h, 0, 0, scrBack->w(), scrBack->h());
+            }
+          }
+
+        std::vector<modkit::UiNode> autoBatch;
+        const auto flushAutoBatch = [&]() {
+          if(autoBatch.empty())
+            return;
+          const int pad = (theme != nullptr) ? int(float(theme->padding) * scale) : int(12.f * scale);
+          ModUiRenderer::paintList(ctx, autoBatch, pad, pad, std::max(1, w - pad * 2), 0, h);
+          autoBatch.clear();
+          };
+
         for(const auto& node : renderScreen.root) {
           if(!node.enabled || (node.flags & modkit::UiNodeFlag::Disabled) != 0)
             continue;
@@ -257,22 +272,18 @@ void SystemHud::paint(Painter& p, const Widget& owner, int w, int h,
           if(node.bind == "hero.focus_name" || node.bind == "hud.focus" ||
              node.bind == "dialog.messages" || node.bind == "gothic.loading_progress")
             continue;
-          if(node.bind == "hud.hp_back") {
+
+          if(node.bind == "hud.hp_back" || node.bind == "hud.mana_back" || node.bind == "hud.swim_back") {
+            const bool vis = (node.bind == "hud.hp_back")
+                ? showHealthBar
+                : ((node.bind == "hud.mana_back") ? showManaBar : showSwimBar);
             const Texture2d* bt = !node.texture.empty() ? Resources::loadTexture(node.texture) : nullptr;
-            if(showHealthBar && bt != nullptr && !bt->isEmpty())
-              filteredRoot.push_back(node);
-            continue;
-            }
-          if(node.bind == "hud.mana_back") {
-            const Texture2d* bt = !node.texture.empty() ? Resources::loadTexture(node.texture) : nullptr;
-            if(showManaBar && bt != nullptr && !bt->isEmpty())
-              filteredRoot.push_back(node);
-            continue;
-            }
-          if(node.bind == "hud.swim_back") {
-            const Texture2d* bt = !node.texture.empty() ? Resources::loadTexture(node.texture) : nullptr;
-            if(showSwimBar && bt != nullptr && !bt->isEmpty())
-              filteredRoot.push_back(node);
+            if(!vis || bt == nullptr || bt->isEmpty())
+              continue;
+            flushAutoBatch();
+            const Rect nr = ModUiRenderer::resolveNodeRect(node, 0, 0, w, h, scale);
+            if(nr.w > 0 && nr.h > 0)
+              ModUiRenderer::paintNode(ctx, node, nr.x, nr.y, nr.w, nr.h, 0, h);
             continue;
             }
 
@@ -282,6 +293,7 @@ void SystemHud::paint(Painter& p, const Widget& owner, int w, int h,
             const Texture2d* fill = nullptr;
             Color tint(1, 1, 1, 1);
             float mark = -1.f;
+            bool isNativeBar = true;
             if(node.bind == "hero.hp" || node.bind == "hud.hp") {
               vis = showHealthBar;
               val = hp;
@@ -303,23 +315,31 @@ void SystemHud::paint(Painter& p, const Widget& owner, int w, int h,
                 mark = 0.25f;
                 }
               } else {
-              filteredRoot.push_back(node);
-              continue;
+              isNativeBar = false;
               }
-            if(!vis)
-              continue;
-            if(fill != nullptr) {
-              const Rect nr = ModUiRenderer::resolveNodeRect(node, 0, 0, w, h, scale);
-              const Texture2d* back = (hasBackNodes && hasBackTex) ? nullptr : barBack;
-              drawBarRect(p, back, fill, nr.x, nr.y, nr.w, nr.h, val, scale, tint, mark);
-              continue;
+            if(isNativeBar) {
+              if(!vis)
+                continue;
+              if(fill != nullptr) {
+                flushAutoBatch();
+                const Rect nr = ModUiRenderer::resolveNodeRect(node, 0, 0, w, h, scale);
+                const Texture2d* back = (hasBackNodes && hasBackTex) ? nullptr : barBack;
+                drawBarRect(p, back, fill, nr.x, nr.y, nr.w, nr.h, val, scale, tint, mark);
+                continue;
+                }
               }
             }
-          filteredRoot.push_back(node);
-          }
-        renderScreen.root = std::move(filteredRoot);
 
-        ModUiRenderer::paintScreen(ctx, renderScreen, 0, 0, w, h);
+          if(node.rect.hasRect || node.rect.coordMode != modkit::UiCoordMode::Auto) {
+            flushAutoBatch();
+            const Rect nr = ModUiRenderer::resolveNodeRect(node, 0, 0, w, h, scale);
+            if(nr.w > 0 && nr.h > 0)
+              ModUiRenderer::paintNode(ctx, node, nr.x, nr.y, nr.w, nr.h, 0, h);
+            } else {
+            autoBatch.push_back(node);
+            }
+          }
+        flushAutoBatch();
         } else {
         if(showHealthBar)
           drawBar(p, owner, w, barHp, 10, h - 10, hp, AlignLeft | AlignBottom);
