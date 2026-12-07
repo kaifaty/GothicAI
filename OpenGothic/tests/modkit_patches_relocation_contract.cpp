@@ -5,15 +5,22 @@
 //   - Patched routine schedule (`4822291689`): live Npc routine reflects patched rows; removed routine yields 0 rows cleanly
 //   - Lesson dialog caption preservation (`4822291700`): unrelated field patch keeps `(cost, LP)` suffix; title patch updates description
 //   - AI bridge chest startItems (`4822291704`): NpcChests::of parses canonical `ns:item[:count]` into valid `start` + `items` JSON
+//   - Activity patches (`4822929851`): eventActivity() reflects patched mob/point fields; removed activity erased cleanly
+//   - Patched dialog npc owner (`4822929862`): moving stock dialog `npc` removes it from old NPC and exposes it on new NPC
+//   - Patched spell fields (`4822929869`): spellDesc(SPL_FIREBOLT) honors patched damage/damage_type/range while preserving other fields
+//   - Bridge NPC lookup (`4822929885`): storyNpcId (exact & uppercase) and storyNpcName resolve declarative mod NPCs cleanly
 
 #include "ai_bridge/npcchests.h"
+#include "asset/activitydefinitions.h"
 #include "commandline.h"
 #include "game/gamescript.h"
 #include "game/gamesession.h"
+#include "game/rpgvocabulary.h"
 #include "gothic.h"
 #include "modkit/contentregistry.h"
 #include "resources.h"
 #include "world/objects/npc.h"
+#include "world/records/spellrecord.h"
 #include "world/world.h"
 #include "worlddata.h"
 
@@ -152,14 +159,26 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
   "version": "1.0.0",
   "sdk_api": "^2.0",
   "dependencies": ["base_gothic"],
-  "data": ["data/placements.json"],
+  "data": ["data/npcs.json", "data/placements.json"],
   "patches": ["patches/r5.json"]
+})");
+  writeFileText(modDir / "data" / "npcs.json", R"({
+  "npcs": [
+    {
+      "id": "reloc_mod:bridge_scout",
+      "name": "Bridge Scout",
+      "skeleton": "HUMANS.MDS",
+      "guild": 1,
+      "level": 5
+    }
+  ]
 })");
   {
     std::ostringstream pl;
     pl << R"({"placements":[)"
        << R"({"id":"reloc_mod:newworld_mob_)" << ownedChestId << R"(","world_id":"base_gothic:newworld","kind":"mob","locked":false,)"
-       << R"("loot":[{"item_id":"base_gothic:itmi_gold","count":5},{"item_id":"base_gothic:itfo_apple","count":1}]})"
+       << R"("loot":[{"item_id":"base_gothic:itmi_gold","count":5},{"item_id":"base_gothic:itfo_apple","count":1}]},)"
+       << R"({"id":"reloc_mod:spawn_bridge_scout","world_id":"base_gothic:newworld","kind":"npc","archetype_id":"reloc_mod:bridge_scout","waypoint":"START"})"
        << R"(]})";
     writeFileText(modDir / "data" / "placements.json", pl.str());
   }
@@ -176,7 +195,17 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
        << R"({"domain":"routines","target":"base_gothic:rtn_start_425","op":"set","field":"rows","value":[{"start_hour":6,"start_minute":15,"end_hour":19,"end_minute":45,"state_id":"ZS_STAND_GUARDING","waypoint":"START"}]},)"
        << R"({"domain":"routines","target":"base_gothic:rtn_start_413","op":"remove"},)"
        << R"({"domain":"dialogs","target":"base_gothic:dia_bartok_teachsneak","op":"merge","field":"nr","value":777},)"
-       << R"({"domain":"dialogs","target":"base_gothic:dia_thorben_teach","op":"merge","field":"title","value":"THORBEN_TRAIN_PATCHED"})"
+       << R"({"domain":"dialogs","target":"base_gothic:dia_thorben_teach","op":"merge","field":"title","value":"THORBEN_TRAIN_PATCHED"},)"
+       << R"({"domain":"dialogs","target":"base_gothic:dia_thorben_teach","op":"merge","field":"npc","value":"base_gothic:vlk_440_bartok"},)"
+       << R"({"domain":"activities","target":"base_gothic:zs_stand_guarding","op":"merge","field":"approach_distance","value":777},)"
+       << R"({"domain":"activities","target":"base_gothic:zs_stand_guarding","op":"merge","field":"timer_seconds","value":17},)"
+       << R"({"domain":"activities","target":"base_gothic:zs_stand_guarding","op":"merge","field":"scheme","value":"GUARD_PATCHED"},)"
+       << R"({"domain":"activities","target":"base_gothic:zs_smith_anvil","op":"merge","field":"approach_distance","value":333},)"
+       << R"({"domain":"activities","target":"base_gothic:zs_smith_anvil","op":"merge","field":"scheme","value":"ANVIL_PATCHED"},)"
+       << R"({"domain":"activities","target":"base_gothic:zs_cook_cauldron","op":"remove"},)"
+       << R"({"domain":"spells","target":"base_gothic:spell_firebolt","op":"merge","field":"damage","value":123},)"
+       << R"({"domain":"spells","target":"base_gothic:spell_firebolt","op":"merge","field":"damage_type","value":"fire"},)"
+       << R"({"domain":"spells","target":"base_gothic:spell_firebolt","op":"merge","field":"range","value":4321.0})"
        << R"(]})";
     writeFileText(modDir / "patches" / "r5.json", js.str());
   }
@@ -280,7 +309,7 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
         }
       }
 
-    // 4822291700: Patching unrelated field preserves lessonCaption() `(cost, LP)` suffix; patching title updates description
+    // 4822291700 & 4822929862: Lesson caption preserved on nr patch; title + npc owner move removes from Thorben and exposes on Bartok
     RCHECK(vm->setGlobalIntSymbol("BARTOK_TEACHPLAYER", 1));
     RCHECK(vm->setGlobalIntSymbol("THORBEN_TEACHPLAYER", 1));
     const auto bartokOpt  = reg.runtimeIdOfNpc("base_gothic:vlk_440_bartok");
@@ -292,12 +321,16 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
       if(bartokNpc != nullptr) {
         const auto choices = vm->dialogChoices(player->handlePtr(), bartokNpc->handlePtr(), {}, false);
         bool sawBartokLesson = false;
+        bool sawMovedPatchedTitle = false;
         const std::string_view prefix = "\xD0\x9D\xD0\xB0\xD1\x83\xD1\x87\xD0\xB8 \xD0\xBC\xD0\xB5\xD0\xBD\xD1\x8F \xD0\xBA\xD1\x80\xD0\xB0\xD1\x81\xD1\x82\xD1\x8C\xD1\x81\xD1\x8F!";
         for(const auto& ch : choices) {
           if(ch.sort == 777 && ch.title.rfind(prefix.data(), 0) == 0 && ch.title.size() > prefix.size())
             sawBartokLesson = true;
+          if(ch.title == "THORBEN_TRAIN_PATCHED")
+            sawMovedPatchedTitle = true;
           }
         RCHECK(sawBartokLesson);
+        RCHECK(sawMovedPatchedTitle);
         }
       }
     if(thorbenOpt.has_value()) {
@@ -305,12 +338,12 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
       RCHECK(thorbenNpc != nullptr);
       if(thorbenNpc != nullptr) {
         const auto choices = vm->dialogChoices(player->handlePtr(), thorbenNpc->handlePtr(), {}, false);
-        bool sawPatchedTitle = false;
+        bool sawOnOldOwner = false;
         for(const auto& ch : choices) {
           if(ch.title == "THORBEN_TRAIN_PATCHED")
-            sawPatchedTitle = true;
+            sawOnOldOwner = true;
           }
-        RCHECK(sawPatchedTitle);
+        RCHECK(!sawOnOldOwner);
         }
       }
 
@@ -359,6 +392,56 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
         RCHECK(foundPatchedChest);
         }
       }
+
+    // 4822929851: Activity patches propagate into live activityDefinitions; removed activity phases are erased cleanly
+    const size_t guardSym    = vm->findSymbolIndex("ZS_STAND_GUARDING");
+    const size_t anvilSym    = vm->findSymbolIndex("ZS_SMITH_ANVIL");
+    const size_t cauldronSym = vm->findSymbolIndex("ZS_COOK_CAULDRON");
+    RCHECK(guardSym != size_t(-1) && anvilSym != size_t(-1) && cauldronSym != size_t(-1));
+    const auto* guardRec = vm->eventActivity(ScriptFn(guardSym));
+    RCHECK(guardRec != nullptr && guardRec->point != nullptr);
+    if(guardRec != nullptr && guardRec->point != nullptr) {
+      RCHECK(guardRec->point->approachDistance == 777);
+      RCHECK(guardRec->point->timerSeconds == 17);
+      RCHECK(guardRec->point->point == "GUARD_PATCHED");
+      }
+    const auto* anvilRec = vm->eventActivity(ScriptFn(anvilSym));
+    RCHECK(anvilRec != nullptr && anvilRec->mob != nullptr);
+    if(anvilRec != nullptr && anvilRec->mob != nullptr) {
+      RCHECK(anvilRec->mob->approachDistance == 333);
+      RCHECK(anvilRec->mob->scheme == "ANVIL_PATCHED");
+      }
+    RCHECK(vm->eventActivity(ScriptFn(cauldronSym)) == nullptr);
+    {
+      const auto names = vm->eventActivityNames();
+      bool sawCauldron = false;
+      for(const auto nm : names) {
+        if(nm == "ZS_COOK_CAULDRON")
+          sawCauldron = true;
+        }
+      RCHECK(!sawCauldron);
+    }
+
+    // 4822929869: Patched spell damage / damage_type / range propagate into GameScript::spellDesc while preserving unpatched fields
+    const auto fireboltId = vm->intConstant("SPL_FIREBOLT");
+    RCHECK(fireboltId.has_value());
+    if(fireboltId.has_value()) {
+      const auto& sp = vm->spellDesc(*fireboltId);
+      RCHECK(sp.damage_per_level == 123);
+      RCHECK(sp.damage_type == (1 << PROT_FIRE));
+      RCHECK(sp.target_collect_range == 4321);
+      RCHECK(sp.time_per_mana > 0.f || sp.target_collect_algo != 0 || sp.can_turn_during_invest != 0);
+      }
+
+    // 4822929885: GameScript::storyNpcId (exact & uppercase) and storyNpcName resolve declarative mod NPCs cleanly
+    const auto bridgeModOpt = reg.runtimeIdOfNpc("reloc_mod:bridge_scout");
+    RCHECK(bridgeModOpt.has_value() && *bridgeModOpt >= modkit::ContentRegistry::ModNpcIdBase);
+    if(bridgeModOpt.has_value()) {
+      RCHECK(vm->storyNpcId("reloc_mod:bridge_scout") == bridgeModOpt);
+      RCHECK(vm->storyNpcId("RELOC_MOD:BRIDGE_SCOUT") == bridgeModOpt);
+      RCHECK(vm->storyNpcName(*bridgeModOpt) == "reloc_mod:bridge_scout");
+      RCHECK(world->findNpcByInstance(*bridgeModOpt, 0) != nullptr);
+      }
   }
 
   // Step 4: Verify OLDWORLD.ZEN (relocated ygiant_bug_vinoritual1 spawned 1x; relocated kervo_lurker1 suppressed)
@@ -377,6 +460,6 @@ int testRound5PatchRegressions(const fs::path& repoRoot, const fs::path& tmpRoot
   }
 
 #undef RCHECK
-  std::cout << "PASS: Round-5 & Round-6 Codex P2 regressions (UI stringSymbol, disabled/removed item filtering, placement world_id relocation, routine schedule, lesson caption, NpcChests startItems)\n";
+  std::cout << "PASS: Round-5, Round-6 & Round-7 Codex P2 regressions (UI stringSymbol, disabled/removed item filtering, placement world_id relocation, routine schedule, lesson caption, NpcChests startItems, activities, dialog npc owner, spellDesc, mod bridge storyNpcId/Name)\n";
   return localFails;
   }

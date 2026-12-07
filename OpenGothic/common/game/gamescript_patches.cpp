@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -15,6 +16,7 @@
 
 #include "game/definitions/basescripts.h"
 #include "game/definitions/nativebasecatalog.h"
+#include "game/definitions/spelldefinitions.h"
 #include "game/gamesession.h"
 #include "modkit/contentregistry.h"
 #include "outputunits.h"
@@ -330,6 +332,10 @@ void GameScript::refreshPatchedDialogs(const modkit::ContentRegistry& registry) 
           info->important = dlg->important ? 1 : 0;
         if(allFields || fields.contains("permanent"))
           info->permanent = dlg->permanent ? 1 : 0;
+        if((allFields || fields.contains("npc")) && !dlg->npc.empty()) {
+          if(const auto npcRtId = storyNpcId(dlg->npc))
+            info->npc = int32_t(*npcRtId);
+          }
         }
       }
     }
@@ -396,6 +402,22 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
     if(auto it = routineDefinitions.routines.find(rtId); it != routineDefinitions.routines.end())
       it->second = baseRoutine;
     }
+  for(const auto& [name, baseMob] : baselineStockMobActivities) {
+    if(auto it = activityDefinitions.activities.find(name); it != activityDefinitions.activities.end())
+      it->second = baseMob;
+    }
+  for(const auto& [name, basePt] : baselineStockPointActivities) {
+    if(auto it = activityDefinitions.points.find(name); it != activityDefinitions.points.end())
+      it->second = basePt;
+    }
+  for(const auto& [symId, basePhase] : baselineStockActivityPhases)
+    activityDefinitions.phases.insert_or_assign(symId, basePhase);
+  if(spells) {
+    for(const auto& [name, baseSpell] : baselineStockSpells) {
+      if(SpellRecord* rec = spells->findMutable(name))
+        *rec = baseSpell;
+      }
+    }
 
   patchedItemRuntimeIds.clear();
   disabledItemRuntimeIds.clear();
@@ -431,6 +453,9 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
   std::unordered_set<std::string> removedTrophyIdSet;
   std::unordered_set<std::string> patchedRoutineIds;
   std::unordered_set<std::string> removedRoutineIds;
+  std::unordered_set<std::string> removedActivityIds;
+  std::unordered_map<std::string, std::unordered_set<std::string>> patchedActivityFields;
+  std::unordered_map<std::string, std::unordered_set<std::string>> patchedSpellFields;
   bool rulesPatched = false;
 
   for(const auto& rec : registry.patchHistory()) {
@@ -472,6 +497,14 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
         removedRoutineIds.insert(rec.targetId);
       else
         patchedRoutineIds.insert(rec.targetId);
+      } else if(rec.domain == "activities") {
+      if(rec.op == "remove")
+        removedActivityIds.insert(rec.targetId);
+      else
+        patchedActivityFields[rec.targetId].insert(rec.field);
+      } else if(rec.domain == "spells") {
+      if(rec.op != "remove" && rec.op != "disable")
+        patchedSpellFields[rec.targetId].insert(rec.field);
       } else if(rec.domain == "rules") {
       rulesPatched = true;
       }
@@ -725,6 +758,142 @@ void GameScript::refreshPatchedContent(const modkit::ContentRegistry& registry) 
     if(placement.ownerMod != "base_gothic" && placement.ownerMod != "gothic") {
       hasModAddedPlacements = true;
       break;
+      }
+    }
+
+  std::unordered_set<std::string> disabledUpperActivityNames;
+  for(const auto& id : removedActivityIds)
+    disabledUpperActivityNames.insert(toUpperSuffix(id));
+  for(const auto& [id, act] : registry.activities()) {
+    if(act.disabled)
+      disabledUpperActivityNames.insert(toUpperSuffix(id));
+    }
+  if(!disabledUpperActivityNames.empty()) {
+    for(auto it = activityDefinitions.phases.begin(); it != activityDefinitions.phases.end(); ) {
+      if(disabledUpperActivityNames.contains(std::string(it->second.name))) {
+        baselineStockActivityPhases.try_emplace(it->first, it->second);
+        it = activityDefinitions.phases.erase(it);
+        } else {
+        ++it;
+        }
+      }
+    }
+
+  for(const auto& [id, fields] : patchedActivityFields) {
+    const auto* act = registry.findActivity(id);
+    if(act == nullptr || act->disabled)
+      continue;
+    const std::string upperName = toUpperSuffix(id);
+    auto hasField = [&](std::string_view k) {
+      return fields.contains("") || fields.contains(std::string(k));
+      };
+    auto hasGestures = [&]() {
+      if(fields.contains(""))
+        return true;
+      for(const auto& f : fields) {
+        if(f == "gestures" || f.starts_with("gestures.") || f.starts_with("gestures["))
+          return true;
+        }
+      return false;
+      };
+    if(auto mIt = activityDefinitions.activities.find(upperName); mIt != activityDefinitions.activities.end()) {
+      baselineStockMobActivities.try_emplace(upperName, mIt->second);
+      auto& mob = mIt->second;
+      if(hasField("scheme"))
+        mob.scheme = act->scheme;
+      if(hasField("approach"))
+        mob.approach = (act->approach == "distance")
+                         ? ActivityDefinitions::Approach::Distance
+                         : ActivityDefinitions::Approach::NearestWaypoint;
+      if(hasField("approach_distance"))
+        mob.approachDistance = act->approachDistance;
+      if(hasField("walk_mode"))
+        mob.walkMode = act->walkMode;
+      if(hasField("busy_body_state"))
+        mob.busyBodyState = act->busyBodyState;
+      if(hasField("perceptions_hook"))
+        mob.perceptions = act->perceptionsHook;
+      if(hasField("timer_seconds")) {
+        if(!mob.timer.has_value())
+          mob.timer = ActivityDefinitions::MobActivity::Timer{};
+        mob.timer->timerSeconds = act->timerSeconds;
+        }
+      if(hasGestures()) {
+        if(!mob.timer.has_value())
+          mob.timer = ActivityDefinitions::MobActivity::Timer{};
+        const auto prevGestures = std::move(mob.timer->gestures);
+        mob.timer->gestures.clear();
+        mob.timer->gestures.reserve(act->gestures.size());
+        for(size_t i = 0; i < act->gestures.size(); ++i) {
+          ActivityDefinitions::MobActivity::Timer::Gesture g;
+          g.animation   = act->gestures[i];
+          g.throughRoll = (i < prevGestures.size()) ? prevGestures[i].throughRoll : int32_t(i);
+          mob.timer->gestures.push_back(std::move(g));
+          }
+        }
+      } else if(auto pIt = activityDefinitions.points.find(upperName); pIt != activityDefinitions.points.end()) {
+      baselineStockPointActivities.try_emplace(upperName, pIt->second);
+      auto& pt = pIt->second;
+      if(hasField("scheme"))
+        pt.point = act->scheme;
+      if(hasField("approach_distance"))
+        pt.approachDistance = act->approachDistance;
+      if(hasField("walk_mode"))
+        pt.walkMode = act->walkMode;
+      if(hasField("busy_body_state"))
+        pt.enterBodyState = act->busyBodyState;
+      if(hasField("timer_seconds"))
+        pt.timerSeconds = act->timerSeconds;
+      if(hasField("perceptions_hook"))
+        pt.perceptions = act->perceptionsHook;
+      if(hasGestures()) {
+        pt.gestures.clear();
+        pt.gestures.reserve(act->gestures.size());
+        for(const auto& anim : act->gestures)
+          pt.gestures.push_back(ActivityDefinitions::PointActivity::Gesture{anim, pt.timed()});
+        }
+      }
+    }
+
+  if(spells) {
+    for(const auto& [id, fields] : patchedSpellFields) {
+      const auto* sp = registry.findSpell(id);
+      if(sp == nullptr || sp->disabled)
+        continue;
+      std::string key = toUpperSuffix(id);
+      if(key.starts_with("SPELL_"))
+        key.erase(0, 6);
+      SpellRecord* rec = spells->findMutable(key);
+      if(rec == nullptr && !sp->name.empty()) {
+        key = toUpperSuffix(sp->name);
+        if(key.starts_with("SPELL_"))
+          key.erase(0, 6);
+        rec = spells->findMutable(key);
+        }
+      if(rec == nullptr)
+        continue;
+      baselineStockSpells.try_emplace(key, *rec);
+      auto hasField = [&](std::string_view k) {
+        return fields.contains("") || fields.contains(std::string(k));
+        };
+      if(hasField("damage"))
+        rec->damage_per_level = sp->damage;
+      if(hasField("damage_type")) {
+        std::string dt;
+        dt.reserve(sp->damageType.size());
+        for(char c : sp->damageType)
+          dt.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+        if(dt == "fire")         rec->damage_type = (1 << PROT_FIRE);
+        else if(dt == "edge")    rec->damage_type = (1 << PROT_EDGE);
+        else if(dt == "blunt")   rec->damage_type = (1 << PROT_BLUNT);
+        else if(dt == "point")   rec->damage_type = (1 << PROT_POINT);
+        else if(dt == "fly")     rec->damage_type = (1 << PROT_FLY);
+        else if(dt == "barrier") rec->damage_type = (1 << PROT_BARRIER);
+        else if(dt == "fall")    rec->damage_type = (1 << PROT_FALL);
+        else                     rec->damage_type = (1 << PROT_MAGIC);
+        }
+      if(hasField("range"))
+        rec->target_collect_range = int32_t(std::lround(std::max(0.f, sp->range)));
       }
     }
   }

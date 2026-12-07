@@ -939,6 +939,10 @@ class GameScript final : public GameRules {
     std::unordered_set<uint32_t>                                patchedItemRuntimeIds;
     std::unordered_map<uint32_t, ItemRecord>                    baselineStockItems;
     std::unordered_map<uint32_t, RoutineDefinitionRuntime::Routine> baselineStockRoutines;
+    std::unordered_map<std::string, ActivityDefinitions::MobActivity> baselineStockMobActivities;
+    std::unordered_map<std::string, ActivityDefinitions::PointActivity> baselineStockPointActivities;
+    std::unordered_map<uint32_t, ActivityDefinitionRuntime::Phase> baselineStockActivityPhases;
+    std::unordered_map<std::string, SpellRecord>                baselineStockSpells;
     std::unordered_set<uint32_t>                                disabledItemRuntimeIds;
     std::unordered_set<uint32_t>                                disabledNpcRuntimeIds;
     std::unordered_map<uint32_t, std::vector<std::pair<std::string, std::string>>> patchedNpcFields;

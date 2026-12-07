@@ -34,11 +34,30 @@ std::optional<uint32_t> GameScript::findItemInstance(std::string_view name) cons
 std::optional<uint32_t> GameScript::storyNpcId(std::string_view name) {
   if(const auto* npc = NativeBaseCatalog::findIdentity(baseNativeCatalog()->identities.npcs,name))
     return npc->id;
+  if(name.find(':')!=std::string_view::npos) {
+    if(const auto* arch = owner.contentRegistry().findNpc(name)) {
+      if(!arch->disabled)
+        return arch->runtimeId;
+      }
+    std::string lower;
+    lower.reserve(name.size());
+    for(char c : name)
+      lower.push_back(char(std::tolower(static_cast<unsigned char>(c))));
+    if(const auto* arch = owner.contentRegistry().findNpc(lower)) {
+      if(!arch->disabled)
+        return arch->runtimeId;
+      }
+    }
   const auto* generated = own.find(name);
   return generated!=nullptr && generated->kind==OwnSymbols::Kind::Npc ? std::optional(generated->index) : std::nullopt;
   }
 
 std::string_view GameScript::storyNpcName(uint32_t id) {
+  if(id>=modkit::ContentRegistry::ModNpcIdBase) {
+    if(const auto* arch = owner.contentRegistry().findNpcByRuntimeId(id))
+      return arch->id;
+    return {};
+    }
   if(const auto* npc = NativeBaseCatalog::findIdentity(baseNativeCatalog()->identities.npcs,id))
     return npc->name;
   const auto* generated = own.find(id);
