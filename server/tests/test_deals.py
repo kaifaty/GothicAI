@@ -1140,11 +1140,11 @@ async def test_gate_deal_request_schema_is_available_only_on_post(
         ]
         assert ("let_pass" in tool.parameters["properties"]) is (enabled and on_post)
         assert ("let_pass" in tool.parameters["required"]) is (enabled and on_post)
-        assert ("Пропуск через ворота" in tool.description) is (enabled and on_post)
+        assert ("grant passage (let_pass: true)" in tool.description) is (enabled and on_post)
         assert ("cover" in tool.parameters["properties"]) is cover
         assert ("truce" in tool.parameters["properties"]) is parley_enabled
         assert ("truce" in tool.parameters["required"]) is parley_enabled
-        assert ("Только бандитам" in tool.description) is parley_enabled
+        assert ("Bandits can offer a truce" in tool.description) is parley_enabled
     finally:
         await link_cm.__aexit__(None, None, None)
 

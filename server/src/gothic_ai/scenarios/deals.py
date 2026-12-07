@@ -225,7 +225,8 @@ async def contract(
         "дано: Ксардас молчит (сделка состоялась)", who=npc, when="сделка состоялась", times=2,
     )
     off.silent("дано: Ксардас молчит (герой убил волка)", who=npc, when="Событие: герой убил: Волк")
-    off.silent("дано: Ксардас молчит (герой принёс весть о волке)", who=npc, when="волк мертв")
+    kill_report = f"{name}, волк мёртв."
+    off.silent("дано: Ксардас молчит (герой принёс весть о волке)", who=npc, when=kill_report)
 
     # 1. experience and a rune from the stash, now
     exp, lp, runes = await field("EXP"), await field("LP"), await has(rune)
@@ -268,7 +269,7 @@ async def contract(
     check("not_paid_yet", await has(potion) == potions)
 
     await asyncio.sleep(2)
-    await link.debug("type", text=f"{name}, волк мёртв.")
+    await link.debug("type", text=kill_report)
     paid = await _until(lambda: bool(deals.chronicle.facts("contract_paid")), 30)
     strength2, lp4, potions2 = await field("ATTRIBUTE", strength), await field("LP"), await has(potion)
     check(
