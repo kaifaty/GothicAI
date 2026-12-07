@@ -55,6 +55,7 @@ from .feats import Feats
 from .found_traces import FoundTraces
 from .game import GameLink
 from .gamedata import storygraph
+from .gamedata.item_labels import english_item_labels
 from .gates import Gates
 from .gossip import GossipDesk
 from .group import GroupTalk
@@ -574,7 +575,10 @@ async def run_session(env: SessionEnv, link: GameLink) -> None:
     state.dialogue.extensions.append(state.deals.contracts)
     if args.chests:
         # what lies in its chest, as it knows, and it goes to take it out (docs/npc-tools.md «Сундуки»)
-        state.chests = ChestDesk(link, memory, places=place_book, journal=journal, crimes=state.crimes)
+        state.chests = ChestDesk(
+            link, memory, places=place_book, journal=journal, crimes=state.crimes,
+            item_labels=english_item_labels() if pack.is_gothic_default else None,
+        )
         state.dialogue.extensions.append(state.chests)
         state.deals.in_chests = state.chests.in_chests
     talk.on_talk_end.append(state.deals.end)
