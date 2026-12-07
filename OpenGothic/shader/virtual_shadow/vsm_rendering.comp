@@ -12,6 +12,7 @@ layout(local_size_x = 16, local_size_y = 16) in;
 #include "virtual_shadow/vsm_common.glsl"
 #include "common.glsl"
 #include "scene.glsl"
+#include "materials/skin_dqs.glsl"
 
 const uint NumThreads    = gl_WorkGroupSize.x*gl_WorkGroupSize.y*gl_WorkGroupSize.z;
 const uint NumTilesX     = VSM_PAGE_SIZE/gl_WorkGroupSize.x;
@@ -154,11 +155,18 @@ Vertex pullVertexA(const uint instanceId, const uint meshletId, const uint bucke
   vec3 pos  = vec3(0);
   vec3 dpos = normal*obj.fatness;
   {
-    const vec3  t0 = (pullMatrix(boneId.x)*vec4(pos0,1.0)).xyz;
-    const vec3  t1 = (pullMatrix(boneId.y)*vec4(pos1,1.0)).xyz;
-    const vec3  t2 = (pullMatrix(boneId.z)*vec4(pos2,1.0)).xyz;
-    const vec3  t3 = (pullMatrix(boneId.w)*vec4(pos3,1.0)).xyz;
-    pos = (t0*weight.x + t1*weight.y + t2*weight.z + t3*weight.w) + dpos;
+    const mat4 m0 = pullMatrix(boneId.x);
+    const mat4 m1 = pullMatrix(boneId.y);
+    const mat4 m2 = pullMatrix(boneId.z);
+    const mat4 m3 = pullMatrix(boneId.w);
+    const vec3 t0 = mat4x3(m0) * vec4(pos0, 1.0);
+    const vec3 t1 = mat4x3(m1) * vec4(pos1, 1.0);
+    const vec3 t2 = mat4x3(m2) * vec4(pos2, 1.0);
+    const vec3 t3 = mat4x3(m3) * vec4(pos3, 1.0);
+    vec4 dqsQuat;
+    bool useDqs;
+    const vec3 dqsOff = skinBlendOffset(m0, m1, m2, m3, t0, t1, t2, t3, weight, dqsQuat, useDqs);
+    pos = (useDqs ? (t0 + dqsOff) : (t0*weight.x + t1*weight.y + t2*weight.z + t3*weight.w)) + dpos;
   }
 
   Vertex ret;
