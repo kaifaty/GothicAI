@@ -194,7 +194,7 @@ void VisualObjects::Item::setDeformation(const Tempest::Vec4* vertices, size_t p
       const bool visEligible = obj.type==DrawCommands::Static && mat.alpha==Material::Solid &&
                                !obj.isGhost && mat.twoSided==Material::TwoSided::Off &&
                                !mat.hair && !mat.strand && !mat.eye && !mat.skin &&
-                               !mat.hasWrinkle() && !mat.foliage.on &&
+                               !mat.hasWrinkle() && !mat.hasDetailNormal() && mat.sheen<=0.f && !mat.foliage.on &&
                                !mat.isStreamBed && mat.aquaticFlora==0 &&
                                mat.waterfallKind==Waterfalls::Kind::None;
       ClusterPagePool::inst().setInstanceVisBuffer(obj.pagedInstanceId, visEligible);
@@ -598,7 +598,7 @@ VisualObjects::Item VisualObjects::get(const StaticMesh& mesh, const Material& m
     const bool visEligible = obj.type==DrawCommands::Static && mat.alpha==Material::Solid &&
                              !mat.isGhost && mat.twoSided==Material::TwoSided::Off &&
                              !mat.hair && !mat.strand && !mat.eye && !mat.skin &&
-                             !mat.hasWrinkle() && !mat.foliage.on &&
+                             !mat.hasWrinkle() && !mat.hasDetailNormal() && mat.sheen<=0.f && !mat.foliage.on &&
                              !mat.isStreamBed && mat.aquaticFlora==0 &&
                              mat.waterfallKind==Waterfalls::Kind::None;
     obj.pagedInstanceId     = ClusterPagePool::inst().addInstance(
@@ -1109,7 +1109,7 @@ void VisualObjects::setAsGhost(size_t id, bool g) {
     const bool visEligible = !g && obj.type==DrawCommands::Static && mat.alpha==Material::Solid &&
                              obj.deformCount==0 && mat.twoSided==Material::TwoSided::Off &&
                              !mat.hair && !mat.strand && !mat.eye && !mat.skin &&
-                             !mat.hasWrinkle() && !mat.foliage.on &&
+                             !mat.hasWrinkle() && !mat.hasDetailNormal() && mat.sheen<=0.f && !mat.foliage.on &&
                              !mat.isStreamBed && mat.aquaticFlora==0 &&
                              mat.waterfallKind==Waterfalls::Kind::None;
     ClusterPagePool::inst().setInstanceVisBuffer(obj.pagedInstanceId, visEligible);

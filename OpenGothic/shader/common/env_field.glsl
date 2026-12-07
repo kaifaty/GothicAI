@@ -85,7 +85,7 @@ void applyEnvSurface(vec3 worldP, vec3 geomN, vec3 shadeN, float timeSec, vec4 e
   const float frost = env.b;
   if(heat <= 0.004 && burn <= 0.004 && frost <= 0.004)
     return;
-  if(isGBufSkin(outDiffuse.a) || isGBufHair(outDiffuse.a) || isGBufEye(outDiffuse.a))
+  if(isGBufSkin(outDiffuse.a) || isGBufHair(outDiffuse.a) || isGBufEye(outDiffuse.a) || isGBufCloth(outDiffuse.a))
     return;
 
   // Ground/slope mask prevents 2D XZ clipmap stretching up sheer vertical cliffs or standing NPC torsos.

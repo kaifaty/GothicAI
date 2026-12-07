@@ -241,6 +241,19 @@ void mainGBuffer(vec4 t) {
         applyMappedNormal = true;
       }
 #endif
+#if defined(ANTITILE_MATERIAL)
+    if((bucket[bucketId].extraFlags & BK2_DETAIL_NORMAL)!=0u) {
+      const float dScale  = bucket[bucketId].fringeBottom0;
+      const float dStr    = bucket[bucketId].fringeBottom1;
+      const vec4  dnTex   = fringeTexture(1u, bucket[bucketId].fringeTex, uv * dScale,
+                                          duvdx * (dScale * scene.mipGradScale),
+                                          duvdy * (dScale * scene.mipGradScale));
+      const vec2  dnXy    = (dnTex.ag * 2.0 - 1.0) * dStr;
+      const vec3  detailN = normalize(vec3(dnXy, sqrt(max(0.0, 1.0 - min(dot(dnXy, dnXy), 0.99)))));
+      tangentNormal       = blendNormalRnm(tangentNormal, detailN);
+      applyMappedNormal   = true;
+      }
+#endif
     if(applyMappedNormal)
       outNormal = encodeNormal(mappedNormal(normal, dpdx, dpdy, duvdx, duvdy, tangentNormal));
     }
@@ -339,6 +352,15 @@ void mainGBuffer(vec4 t) {
     else if(outOrm.a>0.5) {
       outOrm.a     = gbufCrownShadeCode(crownShade(openness));
       outDiffuse.a = float(int(outDiffuse.a*255.0 + 0.5) | GBufCrownBit)/255.0;
+      }
+    }
+  if((bucket[bucketId].extraFlags & BK2_SHEEN)!=0u && outOrm.a>0.5 &&
+     (bucket[bucketId].flags & (BK_HAIR | BK_EYE | BK_SSS | BK_FOLIAGE | BK_CROWN | BK_WINDOW))==0u) {
+    // Charlie fabric sheen: attenuate by (1 - metallic) so metal rivets/buckles sharing the same atlas keep full GGX.
+    const float effSheen = bucket[bucketId].sheen * (1.0 - outOrm.b);
+    if(effSheen > 0.005) {
+      outOrm.a     = clothEncodeSheen(effSheen);
+      outDiffuse.a = float(int(outDiffuse.a*255.0 + 0.5) | GBufClothBits)/255.0;
       }
     }
   const float glow = bucket[bucketId].emissive;

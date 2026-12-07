@@ -182,7 +182,7 @@ vec3 reconstructGeomNormal(ivec2 px, ivec2 res, vec3 pC, float linZ, vec3 viewV,
 void main() {
   const ivec2 fragCoord = ivec2(gl_FragCoord.xy);
   const float hint      = texelFetch(gbufDiffuse, fragCoord, 0).a;
-  if(isGBufWater(hint) || isGBufHair(hint) || isGBufEye(hint) || isGBufSkin(hint) || isGBufFoliage(hint) || isGBufCrown(hint))
+  if(isGBufWater(hint) || isGBufHair(hint) || isGBufEye(hint) || isGBufSkin(hint) || isGBufFoliage(hint) || isGBufCrown(hint) || isGBufCloth(hint))
     discard;
 
   const vec4 orm = gbufOrmMaterial(texelFetch(gbufOrm, fragCoord, 0), hint);

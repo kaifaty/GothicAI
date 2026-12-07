@@ -19,14 +19,6 @@ vec4 unpackWrinkleWeights(uint bits) {
   ) * (1.0 / 127.0);
   }
 
-// Reoriented Normal Mapping (Barré-Brisebois & Hill 2012):
-// rotates base skin micro-relief (pores) onto the dynamic wrinkle fold without washing out detail.
-vec3 blendNormalRnm(vec3 baseN, vec3 detailN) {
-  const vec3 t = baseN + vec3(0.0, 0.0, 1.0);
-  const vec3 u = detailN * vec3(-1.0, -1.0, 1.0);
-  return normalize(t * dot(t, u) - u * t.z);
-  }
-
 bool applySkinWrinkle(in Bucket mat, uint packedWrinkles, vec2 uv, vec2 dx, vec2 dy,
                       inout vec3 tangentNormal, inout vec3 albedo, inout vec3 orm) {
   if(packedWrinkles==0u)

@@ -226,7 +226,7 @@ void main() {
   if((int(hint * 255.0 + 0.5) & (1 << 2)) != 0)
     return;
   if(isGBufWater(hint) || isGBufSkin(hint) || isGBufHair(hint) || isGBufEye(hint) ||
-     isGBufFoliage(hint) || isGBufCrown(hint) || isGBufWindow(hint))
+     isGBufFoliage(hint) || isGBufCrown(hint) || isGBufWindow(hint) || isGBufCloth(hint))
     return;
   if(hasOrm && ormIn.a > 0.5 && ormIn.a < 0.995)
     return; // glowing embers / charcoal

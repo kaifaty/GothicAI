@@ -38,12 +38,17 @@ const float EmissiveOrmCode   = 0.49;
 const int   GBufFoliageBit = 1 << 6;
 const int   GBufWindowBit  = 1 << 7;
 const int   GBufGrassBits  = GBufFoliageBit | GBufWindowBit;
+const int   GBufCrownBit   = 1 << 0;
+// Cloth with Charlie fabric sheen (materials.json "sheen"): bits 0 and 7 without bit 6 (crowns never carry window
+// glow, so 0x81 is disjoint from crowns, windows, foliage and grass). Encodes sheen strength [0..1] in gbufOrm.a.
+const int   GBufClothMask  = GBufCrownBit | GBufFoliageBit | GBufWindowBit;
+const int   GBufClothBits  = GBufCrownBit | GBufWindowBit;
 const vec3  WindowColour   = vec3(1.0, 0.45, 0.10);
 const float WindowMeshPeak = 0.17;
 
 bool isGBufWindow(float v) {
   int x = int(v*255.0 + 0.5);
-  return (x & GBufGrassBits)==GBufWindowBit;
+  return (x & GBufClothMask)==GBufWindowBit;
   }
 
 bool isGBufFoliage(float v) {
@@ -56,15 +61,28 @@ bool isGBufGrass(float v) {
   return (x & GBufGrassBits)==GBufGrassBits;
   }
 
-// A tree's crown (lighting/crown_light.glsl): bit 0 of the hint bits. Such a pixel keeps the shade of the crown at
-// its depth in the ORM alpha, in the code of a glow's share (1 at the outside: the alpha of any own material) - a
-// crown does not glow. Every light pass multiplies its light by it; with the foliage bit the sky and the lamps come
-// through the leaf as the sun does
-const int   GBufCrownBit = 1 << 0;
-
+// A tree's crown (lighting/crown_light.glsl): bit 0 of the hint bits (excluding cloth bit-combo 0x81). Such a pixel
+// keeps the shade of the crown at its depth in the ORM alpha, in the code of a glow's share (1 at the outside: the
+// alpha of any own material) - a crown does not glow. Every light pass multiplies its light by it; with the foliage
+// bit the sky and the lamps come through the leaf as the sun does
 bool isGBufCrown(float v) {
   int x = int(v*255+0.5);
-  return (x & GBufCrownBit)!=0;
+  return (x & GBufCrownBit)!=0 && (x & GBufGrassBits)!=GBufWindowBit;
+  }
+
+bool isGBufCloth(float v) {
+  int x = int(v*255.0 + 0.5);
+  return (x & GBufClothMask)==GBufClothBits;
+  }
+
+float clothEncodeSheen(float sheen) {
+  return mix(0.55, 0.99, clamp(sheen, 0.0, 1.0));
+  }
+
+float clothDecodeSheen(float ormA) {
+  if(ormA>=0.995)
+    return 0.5;
+  return clamp((ormA - 0.55)/(0.99 - 0.55), 0.0, 1.0);
   }
 
 float gbufCrownShadeCode(float shade) {
@@ -87,7 +105,7 @@ vec3 emberColour(float share) {
 bool isGBufHair(float v);
 
 vec3 emissiveMeshGlow(vec4 orm, float hint, float sunIntensity, float exposure) {
-  if(orm.a<=0.5 || orm.a>=0.999 || isGBufCrown(hint) || isGBufHair(hint))
+  if(orm.a<=0.5 || orm.a>=0.999 || isGBufCrown(hint) || isGBufHair(hint) || isGBufCloth(hint))
     return vec3(0);
   const float share = (1.0 - orm.a)/EmissiveOrmCode;
   const float gain  = min(EmissiveSunRatio * sunIntensity * exposure, EmissiveMaxGain);
@@ -290,6 +308,14 @@ float hairDecodeRoughness(float ormA) {
 // Strictly 0 for legacy hair cards / GRM1 (orm.a == 1.0 -> 0.40) and all dry hair.
 float hairWetHint(float roughness) {
   return clamp((0.38 - roughness)/(0.38 - 0.22), 0.0, 1.0);
+  }
+
+// Reoriented Normal Mapping (Barré-Brisebois & Hill 2012):
+// rotates a micro-detail or wrinkle tangent-space normal onto the macro base normal without washing out relief.
+vec3 blendNormalRnm(vec3 baseN, vec3 detailN) {
+  const vec3 t = baseN + vec3(0.0, 0.0, 1.0);
+  const vec3 u = detailN * vec3(-1.0, -1.0, 1.0);
+  return normalize(t * dot(t, u) - u * t.z);
   }
 
 float packHiZ(float z) {

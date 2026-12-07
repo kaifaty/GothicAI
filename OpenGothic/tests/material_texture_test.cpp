@@ -3260,6 +3260,7 @@ void textureBudgetLevels(Tempest::Device& device, const Fixture& fixture) {
   }
 
 #include "draw_buckets_d5_test.h"
+#include "cloth_detail_test.h"
 
 int main(int argc, char** argv) {
   try {
@@ -3324,6 +3325,7 @@ int main(int argc, char** argv) {
     fringeRecords(device,fixture);
     foliageRecords(device,fixture);
     foliageTreeRecords(device,fixture);
+    clothDetailRecords(device,fixture);
     crownLightPixels(device,fixture);
     grassHintPixels(device,fixture);
     vsmRecords(device);

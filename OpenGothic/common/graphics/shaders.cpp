@@ -691,9 +691,10 @@ const RenderPipeline* Shaders::materialPipeline(const Material& mat, DrawCommand
   if(bough==Bough::Cards && (t!=DrawCommands::Movable || alpha!=Material::AlphaTest || (pt!=T_Main && pt!=T_HistoryGBuffer)))
     return nullptr;
 
-  // materials.json "two_sided": an object's mesh without culling in every pass, the same shaders. The world mesh,
-  // skins, morphs and particles are drawn as they were
-  const bool twoSided = (mat.twoSided!=Material::TwoSided::Off && t==DrawCommands::Movable);
+  // materials.json "two_sided": static/movable objects and skinned characters without culling in every pass,
+  // the same shaders. The world mesh, morphs and particles are drawn as they were
+  const bool twoSided = (mat.twoSided!=Material::TwoSided::Off &&
+                         (t==DrawCommands::Movable || t==DrawCommands::Animated));
   // Waterfall curtains write depth (with discard outside ragged edges) so Gothic's overlapping self-intersecting
   // 2002 waterfall polygons never double-blend into diagonal shards and TAA reprojects at the waterfall's true depth.
   const bool waterfallDepth = (alpha==Material::Transparent && mat.isWaterfallBody() && pt==T_Main);

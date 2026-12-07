@@ -111,17 +111,22 @@ Material::Material(const asset::Material& m, bool enableAlphaTest, bool requireA
     eye = maps.eye;
     skin = (maps.skin || SkinSss::isGothicSkinTexture(m.texture)) && !hair && !eye;
     wrinkle = skin ? maps.wrinkle : Wrinkle();
+    detailNormal = (!hair && !eye && !strand && projectionTile<=0.f && !maps.grass.on &&
+                    !maps.layers.present() && !maps.layers.hasTrack() && !wrinkle.present())
+                     ? maps.detailNormal : DetailNormal();
+    sheen = (!hair && !eye && !skin && !maps.foliage.on && !maps.window.on && emissive<=0.f && !maps.grass.on)
+              ? maps.sheen : 0.f;
     foliage = maps.foliage;
     twoSided = maps.twoSided;
     grass = maps.grass;
     layers = maps.layers;
     window = emissive>0.f ? maps.window : WindowGlow::Params();
-    if(!foliage.on && !hair && !eye && !skin && !grass.on && !window.on && alpha!=Water)
+    if(!foliage.on && !hair && !eye && !skin && sheen<=0.f && !grass.on && !window.on && alpha!=Water)
       foliage = FoliageAuto::autoParams(m.name, m.texture);
-    if(!window.on && !foliage.on && !hair && !eye && !skin && !grass.on && alpha!=Water &&
+    if(!window.on && !foliage.on && !hair && !eye && !skin && sheen<=0.f && !grass.on && alpha!=Water &&
        emissive<=0.f && antitile==Material::Antitile::Off && projectionTile<=0.f)
       WindowAuto::autoParams(m.name, m.texture, window, emissive);
-    if(!window.on && !foliage.on && !hair && !eye && !skin && !grass.on && alpha!=Water &&
+    if(!window.on && !foliage.on && !hair && !eye && !skin && sheen<=0.f && !grass.on && alpha!=Water &&
        emissive<=0.f && antitile==Material::Antitile::Off && projectionTile<=0.f)
       HearthFire::autoEmberParams(m.name, m.texture, emberAuto, emissive, false);
     parallax = (maps.orm!=nullptr && !hair && !eye && !skin && maps.antitile==Material::Antitile::Off &&
@@ -191,6 +196,8 @@ bool Material::operator ==(const Material& other) const {
          eye==other.eye &&
          skin==other.skin &&
          wrinkle==other.wrinkle &&
+         detailNormal==other.detailNormal &&
+         sheen==other.sheen &&
          parallax==other.parallax &&
          landscapeMeta==other.landscapeMeta &&
          waterfallKind==other.waterfallKind &&
